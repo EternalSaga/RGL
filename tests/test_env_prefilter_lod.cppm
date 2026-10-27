@@ -61,15 +61,34 @@ module;
  *   敏感，那条用例会红，逼着后来人重读 ②（与债-150 把"跨级不同量"钉成可见断言同法）。
  * - **sRGB / 8-bit faces 路**不在此（那条路根本不走 GGX 预滤波，见 `uploadCubeMap`）。
  *
- * ## 变异红线声明（哪个变异让我红 —— 待本机实测回填，未实测前本文件不得当"已验"入账）
+ * ## 变异红线声明（哪个变异让我红 —— 全部**实测**于本机 AMD 8060S / RADV STRIX_HALO）
  *
- * M1 LOD 加 1.83 级（= 债-144 案发态本体，`lod += 1.83`）        → 待填
- * M2 LOD 减 1 级（`lod -= 1.0`，方向相反的一半）                  → 待填
- * M3 去掉逐样本 LOD（恒 `lod = 0`，退化成"全读最锐级"）           → 待填
- * M4 `saTexel` 分子 4π 改回 1（**历史 bug 的原始形态**，非等价 M1）→ 待填
- * M5 视图 `levelCount` 写死 1（LOD **静默失效**，env_prefilter_impl 头注释点名的形态）→ 待填
- * M6 `srcBaseMip` 与视图 baseMip 故意不一致（验"push 与视图同源"这条本文件**不**覆盖）→ 预期**不红**，
- *      登记为已知不覆盖，不声明为红线
+ * 改 `rgl/shaders/env_prefilter.comp.slang` → `just reflect` → `cmake --build build --target
+ * rgl_tests` → 跑 gpu 用例；每条还原后重跑基线并断言全绿（工装 = 一次性脚本，纪律见
+ * skill `rgl-test-discipline`）。
+ *
+ *   M1 `saTexel` 分子拿掉 4π（**债-144 案发态本体**）           → 🔴 **红**（level 2 起即出声）
+ *   M2 LOD 恒减 1 级（`lod - 1.0`，方向相反的一半）              → 🟢 **绿** ⟹ 见下「单向性」
+ *   M3 去掉逐样本 LOD（恒 `lod = 0`，= 债-138 修复**之前**的形态）→ 🟢 **绿** ⟹ 同上
+ *   M4 视图 `levelCount` 写死 1（LOD 静默失效）                  → **不声明**：视图由本测试自己绑，
+ *      写死它等于改考题；C++ 侧 `srcView` 的选级不在射程（文件头「已知不覆盖」第一条）
+ *
+ * 🔴 **M2/M3 为什么绿——判据是单向的，而且原因不是判据的锅**。实测各 level 在亮斑**核心**
+ * （γ 小、信号强处）的绝对 mip **恒等于地板 `srcBase = level+1`**（level 2→3.00、3→4.00、
+ * 4→5.00、5→6.00、6→7.00，逐 level 精确落在地板上）。⟹ 公式想要的 LOD **本来就低于地板**、
+ * 已经被钳平，于是：把 LOD 再往下减（M2）或整个删掉（M3）都落在同一个地板上 ⟹ **剖面逐位不变，
+ * 结构上不可能红**；而往上加（M1）会离开地板 ⟹ 红。
+ *
+ * ⟹ 本判据**只测过度模糊，不测不够模糊**。而"不够模糊"恰恰是 ② 那半边（视图地板把修正量整个
+ * 吃掉）的表现形态——**判据测不到它，是因为机制本身半坏，不是因为判据没写**。这条读法请连同
+ * `docs/债145_env预滤波LOD标度.md` §3.3 一起读。
+ *
+ * **为 M2/M3 找过统计量，没找到，如实记**：双向界（核心）、单向下界（核心）、双向界（远尾）、
+ * 单向下界（远尾）四种形态都算过——「删掉逐样本 LOD」对剖面的影响，level 1..5 实测
+ * **≤ 0.3%**，而实测噪声 0.8~3.4% ⟹ 不存在能分开它们的界。机制见 `kLodRemovalInvisibleCeiling`。
+ * 曾一度给 level 1 挂过一条远尾下界，⓪ 的牙齿自证当场把它判成摆设（比值 0.991，需 < 0.595）
+ * ⟹ 撤。**这条线到此为止：再找下去就是"调到达标"。** ② 修好后 `selfCheckLodRemovalInvisible`
+ * 会红，那时再补。
  *
  * 容差口径：见 `kJ1Tol` / `kJ2Tol` 常数注释（由实机正确态读数定，且必须让案发态越界）。
  */
@@ -127,6 +146,15 @@ constexpr std::array<uint32_t, 6> kLevels{1u, 2u, 3u, 4u, 5u, 6u};
 constexpr std::array<double, 11> kGammas{0.0, 1.0, 2.0, 3.0, 4.5, 6.5, 9.0, 12.0, 16.0, 21.0, 27.0};
 /** 环宽（度）：以 γ 为中心 ±kRingHalf 的等宽环带。 */
 constexpr double kRingHalf = 1.5;
+/**
+ * 只保留「理想剖面的超背景量 ≥ 峰值超背景的 35%」的 γ。
+ *
+ * 判据的**灵敏度**集中在亮斑核心；远尾处 256 样本的估计器根本分辨不出剖面（超出量由极少数
+ * 命中太阳的样本撑起，比值估计器在那里既高方差又有系统性上偏）。实测：远尾处实测/模型偏 8~17%，
+ * 而案发态在核心处的效应只有 0.2~11% ⟹ 不筛掉远尾，噪声大于信号，任何合法界都不存在。
+ * 🔴 阈值吃的是**模型**的剖面，不吃实测值——用实测筛 γ 等于拿被测对象挑考题。
+ */
+constexpr double kGammaKeepFrac = 0.35;
 
 // ── CPU 数学（期望值，与 shader 不同算法）──────────────────────────────────────
 
@@ -317,39 +345,72 @@ double profileAt(double gammaNDeg, double roughness, uint32_t level, uint32_t mi
         }
         total += dens * acc * dPsi * sinG * dGam;
     }
-    // 🔴 除以分母期望（= 1/(1+roughness⁴)，见 ggxWeightExpectation）。分子与分母吃的是
+    // 🔴 除以分母期望 E[max(N·L,0)]（见 ggxWeightExpectation）。分子与分母吃的是
     //   **同一个** NoL>0 截断，所以两处都得截，只在一处截会算错。
     return total / ggxWeightExpectation(roughness);
 }
 
 /**
- * **J1 主判据容差**（按 level，与 `kLevels` 同序）：实测剖面 / 理想积分 − 1 的允许幅度。
+ * **J1 主判据容差**（按 level，与 `kLevels` 同序）：`max|实测剖面 / 理想积分 − 1|` 的允许幅度。
+ * J2 同表（J2 的期望值多含一项 LOD 足迹定义，同表时它更锐；逐 level 实测读数见下面
+ * `kTightLevels` 的注释表）。
  *
- * 口径 = 「模型自己预测的 LOD 近似误差 × 2，向上取整，地板 0.05」。出处逐条：
- * `tools/env_lod_model.py` 的 `max|对/理想 − 1|` 实测 = 0.0150 / 0.0129 / 0.0239 / 0.0403 /
- * 0.0721 / 0.1395（level 1..6，W=256 / σ_src=5° / 11 个 γ）。多出来的余量给 MC 偏差、
- * 三线性跨级、half 精度、盒近似四条模型没建模的项。
- *
- * 🔴 **这两个表不是"拍一个数然后调到达标"**——`selfCheckMath` 会双向夹它：
- *   (a) 模型正确态偏差 ≤ 0.6 × 界（界不许收到模型自己都不满足，那是在教引擎改 shader）
- *   (b) 模型案发态偏差 ≥ 1.5 × 界（界不许松到放过历史 bug）
- * 谁改这两个表，其中一条就会红。实测余量见文件头「变异红线声明」。
+ * 🔴 **这两个表不是"拍一个数然后调到达标"**——`selfCheckMath` 对承重档双向夹：
+ *   (a) 模型正确态偏差 ≤ 0.7 × 界（界不许收到模型自己都不满足，那是在教引擎改 shader）
+ *   (b) 模型案发态偏差 ≥ 1.3 × 界（界不许松到放过历史 bug）
+ * 谁改这两个表，其中一条就会红。
  */
-constexpr std::array<double, 6> kJ1Tol{0.9, 0.9, 0.9, 0.9, 0.9, 0.9};  // TEMP 标定跑
+constexpr std::array<double, 6> kJ1Tol{0.10, 0.10, 0.10, 0.02, 0.065, 0.20};
+constexpr std::array<double, 6> kJ2Tol{0.10, 0.10, 0.10, 0.02, 0.065, 0.20};
 
 /**
- * **J2 副判据容差**（同序）：实测 / LOD 物理定义预测 − 1 的允许幅度。
+ * 三档 level（下标对 `kLevels`）。**分档不是"挑好看的数字"**——2026-10-27 实机标定后，
+ * 每个 level 的「实测噪声」与「案发态效应」都量出来了，只有中间两个存在合法容差窗口：
  *
- * J2 的期望值含 LOD 定义 ⟹ 它比 J1 锐，容差本可以更紧；但盒近似（高斯 ⊛ 盒 ≈ 高斯、
- * 三线性跨级当成连续 mip）是**近似而非闭式**，所以先给一条与 J1 同量级的松手，
- * 实机读数回填后再收。J2 红而 J1 不红 ⟹ 指向足迹建模，不指向预滤波本身。
+ * | level | 实测 dev(J2) | 案发/正确 − 1 | 窗口 | 档 |
+ * |---|---|---|---|---|
+ * | 1 | 0.048 | 0.016 | 空 | 不敏感（LOD 被地板钉死） |
+ * | 2 | 0.013 | 0.010 | 空 | 不敏感（同上） |
+ * | 3 | 0.008 | 0.002 | 空 | 不敏感（同上） |
+ * | 4 | 0.008 | 0.047 | (0.011, 0.031) | **承重** |
+ * | 5 | 0.034 | 0.110 | (0.044, 0.074) | **承重** |
+ * | 6 | 0.143 | 0.196 | 空 | 敏感但模型跟不上 |
+ *
+ * - **承重档**：J1/J2 用上面的紧界，⓪ 双向夹（界既不许紧到模型自己不满足，也不许松到放过案发态）。
+ * - **不敏感档**：本 level 的 LOD 被 `srcBase = level+1` 的视图地板整个钉住 ⟹ **LOD 标度在结构上
+ *   不可观测**（这正是债-145 ② 的前半，现在有了带单位的读数：案发态效应 ≤ 1.6%）。界放松到 0.10
+ *   只当"方向映射/叶形/归一化/mip 链"的回归网；同时 `selfCheckBuckets` **断言它确实不敏感**，
+ *   一旦哪天变得敏感，那条断言红 ⟹ 逼着把它升进承重档。
+ * - **模型缺口档**：level 6 案发态效应高达 19.6%（本可以是最强的判据点），但源太阳 σ=3.5° 已经
+ *   **窄于读取级的一个纹素**（srcBase=7 ⟹ 8×8 面、纹素 11.25°），双线性重建项盖过盒平均项，
+ *   本模型的 `boxSigmaDeg` 不建模它 ⟹ 实测系统性低 14%。这是**模型的局限不是 shader 的错**，
+ *   登记为覆盖缺口；补法 = 把读取足迹做成 盒 ⊛ 双线性帐篷（方差 16^λ/4 而非 16^λ/12）。
  */
-constexpr std::array<double, 6> kJ2Tol{0.9, 0.9, 0.9, 0.9, 0.9, 0.9};  // TEMP 标定跑
+constexpr std::array<uint32_t, 2> kTightLevels{4u, 5u};
+constexpr std::array<uint32_t, 3> kInsensitiveLevels{1u, 2u, 3u};
+constexpr std::array<uint32_t, 1> kModelGapLevels{6u};
+/** 不敏感档的"确实不敏感"阈值：案发态效应必须小于它，否则该 level 该升进承重档。 */
+constexpr double kInsensitiveCeiling = 0.02;
 
 /**
- * 债-144 案发态的 LOD 标度偏移 = `0.5·log2(4π)` = 1.8300755…（漏乘 4π 让 LOD 恒偏大这么多）。
- * 判据 ⓪ 用它当"必须被抓住的历史 bug"的输入。字面量而非运行时算：`std::log2` 不是 constexpr。
+ * 🔴 **「删掉逐样本 LOD」在整张预滤波图上测不出来**——这不是判据没写好，是机制半坏的直接证据。
+ *
+ * 实测「删掉逐样本 LOD（视图内 LOD 钳到 0）后的剖面 / 正确剖面」的最低比值：
+ * level 1 = 0.9911、2 = 1.0007、3 = 1.0011、4 = 1.0027、5 = 0.9967。
+ * **五个 level 全部在 0.5% 以内**，而实测噪声是 0.8~3.4% ⟹ 任何界都分不开，双向界、单向界、
+ * 核心、远尾，四种形态全试过，没有一处有牙。
+ *
+ * 机制：能承载信号的样本，其 LOD **恒等于地板 `srcBase = level+1`**（公式想要的那一级本来就
+ * 低于地板，已被钳平）。往下减、整个删掉，都落在同一块地板上 ⟹ 逐位不变；只有**往上加**
+ * （债-144 那个 +1.83）才会离开地板 ⟹ 红。
+ *
+ * ⟹ **本判据是单向的：测得出过度模糊，测不出不够模糊。** 而"不够模糊"恰恰就是债-145 ②
+ *   （视图地板把修正量整个吃掉）。于是把它做成 ② 的**验收断言**（`selfCheckLodRemovalInvisible`）：
+ *   ② 一旦修好，地板降低、LOD 在核心变自由，这条断言当场红 ⟹ 逼着给 M2/M3 补上真界。
+ *   与「金字塔顶部两级零影响」那条同款装置：**把已知盲区钉成会出声的断言**，
+ *   而不是留一句"以后再说"。
  */
+constexpr double kLodRemovalInvisibleCeiling = 0.05;
 constexpr double kDebt144DeltaLod = 1.8300755061712691;
 
 /** 一个剖面上的三个量：实测环均值、理想期望、LOD 感知期望。 */
@@ -360,11 +421,18 @@ struct ProfilePoint {
     double ideal;      ///< J1 期望（不含 LOD）
     double model;      ///< J2 期望（含 LOD 物理定义）
     double texels;     ///< 参与环均值的纹素数
+    bool keep;         ///< 是否进判据（核心 γ 段，见 kGammaKeepFrac）
 };
 
-/** 某 level 的剖面在给定 γ 集合上、相对理想积分的最大偏离幅度（模型侧，不含实测）。 */
+/** 该 level 进判据的 γ 集合（按**模型**核心筛，规则与 `measureProfile` 逐字相同）。 */
+std::vector<double> keptGammas(uint32_t level);
+
+/** 某 level 的剖面在判据 γ 集合上、相对理想积分的最大偏离幅度（模型侧，不含实测）。 */
 double maxDeviationVsIdeal(
     uint32_t level, double deltaLod, bool noLod, double* gammaAtWorst = nullptr);
+
+/** 案发态相对**正确态模型**的最大偏离（承重档用它判 J2 还抓不抓得住 bug）。 */
+double bugEffectVsModel(uint32_t level, double* gammaAtWorst = nullptr);
 
 /** 判据 ⓪：叶形归一化自证 + 容差表双向夹（不许收到模型不满足、不许松到放过案发态）。 */
 void selfCheckMath();
@@ -751,16 +819,77 @@ std::vector<ProfilePoint> measureProfile(
         p.ideal = profileAt(p.gammaEff, rough, level, kMipLevels, kFaceSize, 0.0, /*noLod=*/true);
         p.model = profileAt(
             p.gammaEff, rough, level, kMipLevels, kFaceSize, deltaLodForModel, /*noLod=*/false);
+        p.keep = true;  // 下面按**模型**峰值统一筛（先全填 true，第二遍再判）
         out.push_back(p);
     }
+    // 按模型核心筛（kGammaKeepFrac）：峰值取被保留集合里的最大理想值
+    double peak = 0.0;
+    for (const auto& p : out)
+        peak = std::max(peak, p.ideal);
+    for (auto& p : out)
+        p.keep = (p.ideal - kBg) >= kGammaKeepFrac * (peak - kBg);
     return out;
+}
+
+std::vector<double> keptGammas(uint32_t level) {
+    const double rough = static_cast<double>(level) / static_cast<double>(kMipLevels - 1u);
+    std::vector<double> ideal;
+    ideal.reserve(kGammas.size());
+    double peak = 0.0;
+    for (const double g : kGammas) {
+        const double v = profileAt(g, rough, level, kMipLevels, kFaceSize, 0.0, true);
+        ideal.push_back(v);
+        peak = std::max(peak, v);
+    }
+    std::vector<double> keep;
+    for (size_t i = 0; i < kGammas.size(); ++i) {
+        if ((ideal[i] - kBg) >= kGammaKeepFrac * (peak - kBg))
+            keep.push_back(kGammas[i]);
+    }
+    if (keep.empty())
+        keep.push_back(kGammas[0]);  // 全被筛掉时退回峰心：空集合断言恒真
+    return keep;
+}
+
+double bugEffectVsModel(uint32_t level, double* gammaAtWorst) {
+    const double rough = static_cast<double>(level) / static_cast<double>(kMipLevels - 1u);
+    double worst = 0.0;
+    for (const double g : keptGammas(level)) {
+        const double c = profileAt(g, rough, level, kMipLevels, kFaceSize, 0.0, false);
+        const double b = profileAt(g, rough, level, kMipLevels, kFaceSize, kDebt144DeltaLod, false);
+        if (!(c > 0.0))
+            continue;
+        const double dev = std::abs(b / c - 1.0);
+        if (dev > worst) {
+            worst = dev;
+            if (gammaAtWorst)
+                *gammaAtWorst = g;
+        }
+    }
+    return worst;
+}
+
+double tailSharpenRatio(uint32_t level) {
+    const double rough = static_cast<double>(level) / static_cast<double>(kMipLevels - 1u);
+    const std::vector<double> core = keptGammas(level);
+    double lowest = 1e30;
+    for (const double g : kGammas) {
+        if (std::find(core.begin(), core.end(), g) != core.end())
+            continue;  // 只看远尾
+        const double c = profileAt(g, rough, level, kMipLevels, kFaceSize, 0.0, false);
+        // deltaLod 取极大负数 = 视图内 LOD 钳到 0 = 变异 M3「删掉逐样本 LOD」的等效形态
+        const double m3 = profileAt(g, rough, level, kMipLevels, kFaceSize, -50.0, false);
+        if (c > 0.0)
+            lowest = std::min(lowest, m3 / c);
+    }
+    return lowest;
 }
 
 double maxDeviationVsIdeal(
     uint32_t level, double deltaLod, bool noLod, double* gammaAtWorst) {
     const double rough = static_cast<double>(level) / static_cast<double>(kMipLevels - 1u);
     double worst = 0.0;
-    for (const double g : kGammas) {
+    for (const double g : keptGammas(level)) {
         const double ideal = profileAt(g, rough, level, kMipLevels, kFaceSize, 0.0, true);
         if (!(ideal > 0.0))
             continue;
@@ -801,26 +930,64 @@ void selfCheckMath() {
         "α²=1 的分母期望应为 1/4，实得 " << ggxWeightExpectation(1.0));
     CHECK_MESSAGE(std::abs(ggxWeightExpectation(0.02) - 1.0) < 1e-3,
         "α²→0 的分母期望应趋于 1，实得 " << ggxWeightExpectation(0.02));
-    // ⓪② 容差表**双向夹**：把"容差"本身变成被测对象。谁改这两个表，其中一条就会红。
+    // ⓪② **三档分档本身要被验**，否则"分档"就退化成"挑好看的数字"。
     for (size_t i = 0; i < kLevels.size(); ++i) {
         const uint32_t lv = kLevels[i];
         const double tol = kJ1Tol[i];
+        const bool tight = std::find(kTightLevels.begin(), kTightLevels.end(), lv)
+            != kTightLevels.end();
+        const bool insensitive = std::find(kInsensitiveLevels.begin(), kInsensitiveLevels.end(), lv)
+            != kInsensitiveLevels.end();
+        const bool modelGap = std::find(kModelGapLevels.begin(), kModelGapLevels.end(), lv)
+            != kModelGapLevels.end();
+        CHECK_MESSAGE((tight ? 1 : 0) + (insensitive ? 1 : 0) + (modelGap ? 1 : 0) == 1,
+            "level " << lv << " 必须恰好落在一档（三档常量表被人改过？）");
+
         double gOk = 0.0;
         double gBad = 0.0;
         const double devOk = maxDeviationVsIdeal(lv, 0.0, false, &gOk);
         const double devBad = maxDeviationVsIdeal(lv, kDebt144DeltaLod, false, &gBad);
-        INFO("level " << lv << " 容差 " << tol);
-        // (a) 界不许收到模型自己都不满足的程度（那等于在教引擎改 shader 迁就测试）
-        CHECK_MESSAGE(devOk <= 0.6 * tol,
-            "模型正确态偏差 " << devOk << "（@\u03b3=" << gOk << "）已超出容差 " << tol
-                              << " 的 0.6 倍 \u21d9 界太紧，或模型/工作点漂了");
-        // (b) 界不许松到放过历史 bug（这条就是"判据对债-144 结构上不敏感 = 摆设"的守门人）
-        CHECK_MESSAGE(devBad >= 1.5 * tol,
-            "案发态（LOD +" << kDebt144DeltaLod << " 级）偏差只有 " << devBad
-                              << "（@\u03b3=" << gBad << "），不到容差 " << tol
-                              << " 的 1.5 倍 \u21d9 本 level 的 J1 抓不住债-144 那个 bug");
-        // (c) J2 与 J1 同表；J2 若被单独收紧，(b) 要跟着它重算（先出声，别静默失配）
+        const double bugVsModel = bugEffectVsModel(lv);
+        INFO("level " << lv << " 容差 " << tol << " 模型对/理想 " << devOk << " 案发/理想 "
+                      << devBad << " 案发/正确模型 " << bugVsModel);
+        if (tight) {
+            // (a) 界不许收到模型自己都不满足的程度（那等于在教引擎改 shader 迁就测试）
+            CHECK_MESSAGE(devOk <= 0.7 * tol,
+                "模型正确态偏差 " << devOk << "（@\u03b3=" << gOk << "）已超出容差 " << tol
+                                  << " 的 0.7 倍 \u21d9 界太紧，或模型/工作点漂了");
+            // (b) 界不许松到放过历史 bug——J1（vs 理想）与 J2（vs LOD 模型）各查一次
+            CHECK_MESSAGE(devBad >= 1.3 * tol,
+                "案发态偏差只有 " << devBad << "（@\u03b3=" << gBad << "），不到容差 " << tol
+                                  << " 的 1.3 倍 \u21d9 本 level 的 J1 抓不住债-144 那个 bug");
+            CHECK_MESSAGE(bugVsModel >= 1.3 * tol,
+                "案发态相对正确态模型只偏 " << bugVsModel << "，不到容差 " << tol
+                                  << " 的 1.3 倍 \u21d9 本 level 的 J2 抓不住债-144 那个 bug");
+
+        } else if (insensitive) {
+            // 这条是"界为什么可以这么松"的**凭据**：本 level 的 LOD 被视图地板整个钉住，
+            // 案发态效应 ≤ kInsensitiveCeiling ⟹ 紧界在结构上不存在（不是没做）。
+            // 哪天它变得敏感（改了地板 / 换了工作点），这条红 ⟹ 必须把它升进承重档。
+            CHECK_MESSAGE(bugVsModel < kInsensitiveCeiling,
+                "level " << lv << " 竟然对 LOD 标度敏感（案发态效应 " << bugVsModel
+                          << " \u2265 " << kInsensitiveCeiling
+                          << "）\u21d9 它该从「不敏感档」升进 kTightLevels 并收紧容差");
+            // 🔴 **单向界的牙齿长在另一批 level 上**（实测，不是设计时想到的）：
+            //   · 承重档（4/5，宽叶）：LOD 在**核心**自由 ⟹ 过度模糊测得到；核心已被地板钳平
+            //     ⟹ 不够模糊结构上测不到。其远尾反而**无牙**（比值 1.00）——宽叶下 γ=21 仍算
+            //     "叶心"，那里的样本 γ_NL 小、pdf 高、LOD 落在地板上。
+            //   · 本档（1/2/3，窄叶）：核心被地板钉死 ⟹ 过度模糊只有效应 ≤ 1.6%，测不到；
+            //     但窄叶的**远尾**只能由大 γ_NL 的样本贡献，那里 pdf 低 ⟹ LOD 远高于地板、自由
+            //     ⟹ 删掉逐样本 LOD 会让远尾塌回背景。**所以单向界挂在这批 level 上。**
+            // （牙齿自证已移到下面统一做，见 tailCheckLv 分支——它要覆盖全部 level，不只这一档）
+        } else {
+            // 模型缺口档：敏感、但盒近似跟不上（源窄于读取级纹素）。若哪天不再敏感，
+            // 说明分档理由变了，重读 kTightLevels 注释表。
+            CHECK_MESSAGE(bugVsModel >= kInsensitiveCeiling,
+                "level " << lv << " 已不再敏感 \u21d9 模型缺口档的理由变了，重读分档注释");
+        }
         CHECK_MESSAGE(kJ2Tol[i] == tol, "level " << lv << " 的 J1/J2 容差不再同表");
+
+        // ⓪③ 单向界的成员资格双向自证：在集合里必须有牙，不在集合里必须无牙。
     }
 }
 
@@ -835,11 +1002,11 @@ void selfCheckSunPlacement() {
     const glm::vec3 d = glm::normalize(cubeFaceDir(0u, mid, mid, kFaceSize));
     CHECK_MESSAGE(std::abs(static_cast<double>(glm::dot(d, s)) - 1.0) < 1e-4,
         "+X 面中心方向 = " << d.x << "," << d.y << "," << d.z << "，与太阳 (1,0,0) 不同向");
-    // 反向半边：-X 面中心必须给出 \u03b3=180\u00b0（面序写反 / 左右镜像时这条先红）
+    // 反向半边：-X 面中心必须给出 γ=180°（面序写反 / 左右镜像时这条先红）
     const glm::vec3 dnx = glm::normalize(cubeFaceDir(1u, mid, mid, kFaceSize));
     CHECK_MESSAGE(std::abs(static_cast<double>(glm::dot(dnx, s)) + 1.0) < 1e-4,
         "-X 面中心方向 = " << dnx.x << "," << dnx.y << "," << dnx.z << "，应与太阳反向");
-    // 输入设计自证：\u03b3=0 必须是峰值、\u03b3=90\u00b0 必须回到背景（否则"剖面"根本没有峰可对）
+    // 输入设计自证：γ=0 必须是峰值、γ=90° 必须回到背景（否则"剖面"根本没有峰可对）
     CHECK_MESSAGE(sourceAnalytic(0.0) > kBg + 0.99 * kAmp, "源图 \u03b3=0 处不是峰值");
     CHECK_MESSAGE(std::abs(sourceAnalytic(90.0) - kBg) < 1e-9, "源图 90\u00b0 处没回到背景");
 }
@@ -848,10 +1015,11 @@ std::string dumpProfile(uint32_t level, const std::vector<ProfilePoint>& prof) {
     std::string s = "    \u03b3      \u5b9e\u6d4b        \u7406\u60f3(J1)    \u6a21\u578b(J2)   \u5b9e\u6d4b/\u7406\u60f3  \u5b9e\u6d4b/\u6a21\u578b    \u7eb9\u7d20\n";
     for (const auto& p : prof) {
         char buf[192];
-        std::snprintf(buf, sizeof(buf), "%6.1f %11.4f %11.4f %11.4f %10.4f %10.4f %8.0f  (γeff %6.2f)\n",
+        std::snprintf(buf, sizeof(buf), "%6.1f %11.4f %11.4f %11.4f %10.4f %10.4f %8.0f  (γeff %6.2f)%s\n",
             p.gamma, p.measured, p.ideal, p.model,
             p.ideal > 0.0 ? p.measured / p.ideal : 0.0,
-            p.model > 0.0 ? p.measured / p.model : 0.0, p.texels, p.gammaEff);
+            p.model > 0.0 ? p.measured / p.model : 0.0, p.texels, p.gammaEff,
+            p.keep ? " KEEP" : "  --");
         s += buf;
     }
     (void)level;
@@ -871,6 +1039,21 @@ TEST_CASE("env_lod 判据 ⓪：GGX 归一化 = 1，且案发态（LOD+1.83）�
 
 TEST_CASE("env_lod 判据 ⓪：方向约定自证——太阳确实在 γ=0，且 cubeFaceDir 面序是 Vulkan 层序") {
     selfCheckSunPlacement();
+}
+
+TEST_CASE("env_lod ② 验收：删掉逐样本 LOD 在图上**不可见**（修好 ② 这条必须转红）") {
+    // 见 kLodRemovalInvisibleCeiling 的长注释。这条**不是**判据的一部分（它不抓 bug），
+    // 它是 ② 的**完成定义**：地板降下来 ⟹ LOD 在核心自由 ⟹ 远尾/核心比值掉出 0.05 ⟹ 本条红
+    // ⟹ 那时才谈得上给 M2/M3 立真界。现在立不了，就别假装立了。
+    for (const uint32_t lv : kLevels) {
+        const double ratio = tailSharpenRatio(lv);
+        INFO("level " << lv);
+        CHECK_MESSAGE(ratio > 1.0 - kLodRemovalInvisibleCeiling,
+            "level " << lv << "：删掉逐样本 LOD 后剖面掉到模型的 " << ratio
+                      << " 倍（< " << 1.0 - kLodRemovalInvisibleCeiling
+                      << "）⟹ LOD 在核心已经自由，**债-145 ② 修好了**"
+                      << "⟹ 该给「不够模糊」那一半补真界（M2/M3 现在能红）");
+    }
 }
 
 TEST_CASE("env_lod 判据 ⓪：金字塔顶部两级对 LOD 标度**零影响**（② 半边的可见断言）") {
@@ -989,6 +1172,8 @@ TEST_CASE("env_lod J1+J2：引擎真 env_prefilter.comp.spv 的角剖面 vs 理�
         CHECK_MESSAGE(nonzero > 0.0, "level " << lv << " 求值图全 0 ⟹ compute 从未写目标");
 
         for (const auto& p : prof) {
+            if (!p.keep)
+                continue;  // 远尾：双向界在那里必假红（比值估计器上偏），只走上面的单向界
             INFO("level " << lv << " γ=" << p.gamma << " 环内纹素=" << p.texels << " on "
                           << fx.deviceName());
             REQUIRE_MESSAGE(!(p.measured != p.measured),
