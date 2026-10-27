@@ -19,9 +19,14 @@ module;
  *
  * 夹具 `testing::gpu::Fixture` 用的是**引擎真** `DeviceContext`，而引擎的特性链没开
  * `accelerationStructure` / `rayQuery`（`features.cppm` 的清单里没有）。按 `rtgi_plan.md` §8 的
- * 红线「门关态不启用 RT 扩展」，引擎侧**也不该**无条件开。于是本测试从夹具的 physical device 上
- * **另建一个带 RT 能力的逻辑 device**：夹具只贡献"选哪张卡"，device 形态由本文件自己声明。
- * ⟹ 引擎侧零改动（交付路径零风险），且顺带把"刀 3 要造的那个 device 长什么样"先写出来验一遍。
+ * 硬性要求「门关态不启用 RT 扩展」，引擎侧**也不该**无条件开。于是本测试从夹具的 physical device
+ * 上**另建一个逻辑 device**：夹具只贡献"选哪张卡"。
+ *
+ * 🔴 但这个 device **不是**随便一个裸 device：扩展清单吃 `RGL::getDeviceExtensions()`、required
+ * 特性链吃 `RGL::buildRequestedFeatures()`，本文件只在链尾追加 RT 的两条特性与三个扩展（与
+ * `vkdevice.cppm` 的 optional 条件链接同一手法）。⟹ "引擎那堆扩展 + descriptor heap + shader
+ * object 与 RT 共存"这件事**就是被测对象**（实测 12 项扩展、6 用例 823 断言、VVL 零 error）。
+ * 刀 1 曾把这条列为不覆盖，刀 2 收回来。
  *
  * ## 场景（合成、确定性、零 RNG）
  *
@@ -55,6 +60,19 @@ module;
  *   改成 `stride - 36u`（值错、参数仍在用）才拿到真读数。skill 里那条「谓词类变异要保留参数使用」
  *   说的就是这个，本轮又踩了一次。
  *
+ * ### 刀 2 的三条（heap + shader object 通路；同样实测）
+ *
+ *   B1 交换 rays/hits 两个 binding 的槽号      → 🔴 红（TC4 + TC5）⟹ mapping 真按槽号路由
+ *   B2 传给映射烘焙的 descriptorSize 翻倍      → 🔴 红（TC4 + TC5）⟹ 槽→字节的换算参与寻址
+ *   B3 TC5 的因果激励抽走（"换 TLAS"没发生）   → 🔴 只红 TC5 ⟹ 那条 differ>0 不是白给的
+ *
+ * 三条还原后基线均复绿（且**同时**核对 VVL error 行数为 0，见下面那条教训）。
+ *
+ * ⚠ **B4 未做，登记为不覆盖**：把 heap 槽里的 AS 描述符**整个不写**（留全零 = 地址 0 的 null
+ *   描述符）。它本该是"阳性锚点"最直接的形态，但 null AS 可能挂死设备或让驱动报错，一旦挂死
+ *   会连带其后所有用例不跑（`test_descriptor_heap_ubo` 的同款反向对照因此**单独成用例**并要求
+ *   用 `-tc=` 隔离运行）。本文件没做这个隔离，所以宁可写"没测"。
+ *
  * **A6 预期不红（登记为已知不覆盖，不是漏跑）**：把 `instanceCustomIndex` 改成与数组下标相同。
  *   实测 Q3 的读数是 **TLAS 数组下标**，所以这条本来就分不开 ⟹ 本文件对 customIndex 的依赖只有
  *   "把它写成 ≠ 下标"这一个方向；反过来"customIndex 会不会影响 instanceIndex"**没被测过**。
@@ -74,7 +92,32 @@ module;
  * - **Q6** BLAS 直吃 48B 交错 stride（`pIndexData = nullptr`）⟹ **不需要为 RT 另建 position-only 池**
  *   （那是债-108 的形态，与 RT 无关，别把它当 RT 的前置）。
  * - **Q-heap** `vkGetAccelerationStructureDeviceAddressKHR` 返回的地址 **256 对齐** ⟹ 刀 2 那条
- *   "AS 设备地址塞进 `pAddressRange` 写进 descriptor heap"的编码形态在本机可用。
+ *   "AS 设备地址塞进 `pAddressRange` 写进 descriptor heap"的编码形态在本机可用（TC6 钉成断言）。
+ *
+ * ### 刀 2 的读数（heap + shader object 通路，TC4/TC5/TC6）
+ *
+ * - **通路成立**：AS 描述符写进引擎 `VmaDescriptorHeap` 的槽、经引擎 `makeMappedComputeByBinding`
+ *   的 binding→heapOffset 映射读取、`bindResourceHeapEXT` + `bindShadersEXT` + `pushDataEXT`
+ *   派发 ⟹ 命中事实与经典 descriptor set 通路**逐字段相同**（TC4 逐条对拍）。
+ * - **heap 统一步长 = 32B**（= max(buffer 16, image 32)），**AS 描述符实测宽 = 16B** ⟹ 装得下。
+ *   🔴 这个宽度的**权威来源是 `vkGetPhysicalDeviceDescriptorSizeEXT(phys, type)`**，不是 heap 的
+ *   属性结构——`VkPhysicalDeviceDescriptorHeapPropertiesEXT` 里**没有** AS 描述符宽度字段
+ *   （`accelerationStructureDescriptorSize` 是 descriptor **buffer** 那个结构的字段）。本文件
+ *   第一版按"heap 属性里有个 AS 字段没被算进 max"来描述这个风险，**字段名归错结构了**；风险本身
+ *   仍然真（引擎公式是 `max(buffer, image)`，不含 AS），只是要量它得用 per-type 查询。TC6 就是
+ *   那条断言：换一台 AS 描述符比 image 还宽的机器，它会红，而那时 `createDescriptorHeap` 必须把
+ *   AS 宽度也算进 max。
+ * - `minResourceHeapReservedRange = 0` ⟹ 本机用户槽从 0 开始。
+ * - push constant 在 shader object 下**必须**走 `vkCmdPushDataEXT`（与 descriptor heap 互斥），
+ *   本文件按 `evssm_shadow` 的先例写，offset = 0。
+ *
+ * 🔴🔴 **本文件欠的一条纪律（刀 1 整刀都被它盖住了）**：第一版 `makeBuffer` 给 buffer 加了
+ * `eShaderDeviceAddress` 用途，却**没给内存分配挂 `VkMemoryAllocateFlagsInfo`
+ * (VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT)**。VVL 每次绑定都在喊
+ * `VUID-vkBindBufferMemory-shaderDeviceAddress-03323`，**刀 1 的日志里就有 28 条**，而 doctest
+ * 全绿 ⟹ 我跑完只看退出码，整整一刀没发现。RADV 照样给了能用的地址，所以这是"能跑但错"的形态：
+ * 换驱动或换分配器就是空地址。⟹ **gpu 套件的"绿"= doctest 退出码 0 且日志 `[error]` 行数为 0**，
+ * 两个都要看。查法：`./build/tests/rgl_tests --test-suite=gpu … | grep -c '\[error\]'`。
  *
  * 🔴 **两条环境事实，价值高于上面所有读数**：
  *
@@ -98,13 +141,9 @@ module;
  *
  * ## 已知不覆盖（写出来防"没测"被读成"测过"）
  *
- * - **descriptor heap + shader object 通路**：本文件走**经典 descriptor set**（测试侧例外，同
- *   `test_mip_gen_chain` 的「描述符红线」声明）。引擎真正要用的那条路（AS 描述符写进 heap 槽）由
- *   **刀 2** 覆盖。规范与驱动源码两侧已把编码形态定死（`data.pAddressRange` 装 AS 设备地址、256
- *   对齐；VUID-11454 + RADV `radv_WriteResourceDescriptorsEXT` 的 AS 分支，→
- *   `docs/rtgi批1_加速结构装配.md` §1），但**没跑过就是没跑过**。
- * - **引擎的 device 形态**：本文件自建 device，所以"引擎那堆扩展 + shader object 与 RT 共存"这件事
- *   **不在本判据射程内**（刀 3 的门关态三锚 + 门开冒烟才覆盖它）。
+ * - **null AS 描述符**（槽不写、留全零）：见上面 B4，可能挂设备，未做隔离，**没测**。
+ * - **门关态**：本文件恒开 RT，所以"门关时引擎不启用 RT 扩展、画面逐位不变"这件事不在这里验
+ *   （刀 3 的三枚截图锚负责）。
  * - **NV / ANV 驱动**：只在绑定的这台 RADV 上跑。三驱动能力门 clean no-op 是刀 3 的账。
  * - **索引化几何**：BLAS 走 `pIndexData = nullptr` + stride 48（glTF 加载期已去索引展开），
  *   索引路径未测。
@@ -122,6 +161,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <string>
 #include <vector>
@@ -132,6 +172,10 @@ import rlstd;
 import rlvk;
 import model_types_generated;   // RGL::ModelVertex = 48B 交错布局的单一真相源（自带 static_assert）
 import test_device_primitives;  // gpu::Fixture（只借它选卡、拿 physical device）
+import features;                // getDeviceExtensions（引擎必需扩展清单的唯一声明点）
+import features_generated;      // buildRequestedFeatures / FeatureChain / FeatureChainTail
+import VmaRaii;                 // VmaAllocatorRAII / VmaDescriptorHeap（引擎 heap 封装）
+import shader;                  // makeMappedComputeByBinding（引擎 binding→heap 映射烘焙）
 
 namespace RGL::testing::rtasm {
 
@@ -368,6 +412,22 @@ struct RtDevice {
     std::vector<RawBuf> owned;
     std::vector<VkAccelerationStructureKHR> createdAs;  // 析构时要逐个销毁（VVL 报 leaked）
 
+    // ── 刀 2 那套：引擎形态的绑定通路（raii device + VMA + descriptor heap）───────
+    // 🔴 声明顺序 = 析构逆序，这条顺序是**功能性的**：heap（VMA buffer）必须在 alloc 之前没，
+    //    alloc 必须在 device 之前没。写反 = vmaDestroyAllocator 见到已销毁的 device。
+    std::unique_ptr<vk::raii::Device> raii;
+    std::unique_ptr<vk::raii::CommandPool> raiiPool;
+    std::unique_ptr<vk::raii::CommandBuffer> raiiCmd;  // 刀 2 用它调 bindResourceHeap/bindShaders
+    std::unique_ptr<RGL::VmaAllocatorRAII> alloc;
+    RGL::VmaDescriptorHeap heap;
+    /// `vkGetPhysicalDeviceDescriptorSizeEXT(AS)` 的实测读数（0 = 入口取不到）。
+    /// 🔴 heap 的属性结构里**没有** AS 描述符宽度字段（那是 descriptor **buffer** 的
+    /// `accelerationStructureDescriptorSize`），per-type 查询才是权威来源。
+    uint64_t asDescriptorSize = 0;
+    /// AS 句柄 → 背身 buffer 大小（heap 写描述符时 `pAddressRange->size` 要用；规范说该字段
+    /// 对 AS 不参与寻址、可为 0，但"给一个合法范围"是规范建议的自我校验形态，所以照实给）。
+    std::vector<std::pair<VkAccelerationStructureKHR, VkDeviceSize>> asSizes;
+
     RtDevice() = default;
     RtDevice(const RtDevice&) = delete;
     RtDevice& operator=(const RtDevice&) = delete;
@@ -376,7 +436,7 @@ struct RtDevice {
     ~RtDevice();
 
     RawBuf makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hostVisible);
-    void submit();
+    void submit(VkCommandBuffer cb);
 };
 
 RtDevice::~RtDevice() {
@@ -394,7 +454,8 @@ RtDevice::~RtDevice() {
     }
     if (pool != VK_NULL_HANDLE)
         ::vkDestroyCommandPool(dev, pool, nullptr);
-    ::vkDestroyDevice(dev, nullptr);
+    // device 由 raii 成员销毁（声明顺序保证它在 heap/alloc 之后才没）；此处**不许**再
+    // vkDestroyDevice —— 那会让 raii 析构时对已销毁句柄再调一次。
 }
 
 RawBuf RtDevice::makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hostVisible) {
@@ -407,8 +468,18 @@ RawBuf RtDevice::makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool h
     RGL_RT_CHECK(::vkCreateBuffer(dev, &bi, nullptr, &b.buf));
     VkMemoryRequirements req{};
     ::vkGetBufferMemoryRequirements(dev, b.buf, &req);
+    // 🔴 带 eShaderDeviceAddress 用途的 buffer，其**内存分配**必须显式声明要设备地址。
+    //    漏了不报错也不出空地址——RADV 照样给一个能用的地址，于是判据全绿而 VVL 每次绑定都在
+    //    喊 VUID-vkBindBufferMemory-shaderDeviceAddress-03323（本文件第一版就漏了这条，
+    //    且"测试全绿"把它盖了整整一刀）。换驱动/换分配器这就是空地址。
+    VkMemoryAllocateFlagsInfo addrFlags{};
+    addrFlags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    const bool wantsDeviceAddress = (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0u;
+    if (wantsDeviceAddress)
+        addrFlags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo ai{};
     ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    ai.pNext = wantsDeviceAddress ? &addrFlags : nullptr;
     ai.allocationSize = req.size;  // 🔴 取**需求**而非请求值（同 test_device_primitives_impl）
     ai.memoryTypeIndex = findMemoryType(req.memoryTypeBits, hostVisible
             ? static_cast<VkMemoryPropertyFlags>(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
@@ -426,11 +497,11 @@ RawBuf RtDevice::makeBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool h
     return owned.back();
 }
 
-void RtDevice::submit() {
+void RtDevice::submit(VkCommandBuffer cb) {
     VkSubmitInfo si{};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &cmd;
+    si.pCommandBuffers = &cb;
     RGL_RT_CHECK(::vkQueueSubmit(queue, 1, &si, nullptr));
     RGL_RT_CHECK(::vkQueueWaitIdle(queue));
 }
@@ -480,47 +551,41 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
         }
     REQUIRE_MESSAGE(found, "找不到 graphics 队列族");
 
-    float prio = 1.0f;
-    VkDeviceQueueCreateInfo qci{};
-    qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    qci.queueFamilyIndex = d.family;
-    qci.queueCount = 1;
-    qci.pQueuePriorities = &prio;
+    // 🔴 扩展与 required 特性**吃引擎的唯一声明点**，不在本文件重抄一份：
+    //    `kDeviceExtensions()` 给 descriptor heap / shader object / descriptor buffer 等，
+    //    `buildRequestedFeatures()` 给对应的 required 特性位（含 bufferDeviceAddress 与
+    //    synchronization2 —— 本文件的 BDA 与 vkCmdPipelineBarrier2 就靠它们）。
+    //    本文件只追加 RT 的增量。这样"引擎那堆扩展 + shader object 与 RT 共存"这件事
+    //    **就是被测对象本身**（刀 1 文件头曾把它列为不覆盖，现在收回来）。
+    std::vector<const char*> exts = RGL::getDeviceExtensions();
+    exts.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    exts.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    exts.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 
-    static const char* exts[] = {
-        VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
-        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+    auto chain = RGL::buildRequestedFeatures();
     VkPhysicalDeviceAccelerationStructureFeaturesKHR asf{};
     asf.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     asf.accelerationStructure = VK_TRUE;
     VkPhysicalDeviceRayQueryFeaturesKHR rqf{};
     rqf.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
     rqf.rayQuery = VK_TRUE;
-    // 下面两条不是 RT 的要求，是**本文件的写法**要求的：BDA（AS 构建输入 / scratch / 实例数组全按
-    // 设备地址喂）与 synchronization2（vkCmdPipelineBarrier2）。VVL 实测报
-    // VUID-vkGetBufferDeviceAddress-bufferDeviceAddress-03324 与
-    // VUID-vkCmdPipelineBarrier2-synchronization2-03848 —— 都是先报错才知道要开。
-    VkPhysicalDeviceVulkan12Features vk12{};
-    vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    vk12.bufferDeviceAddress = VK_TRUE;
-    VkPhysicalDeviceVulkan13Features vk13{};
-    vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    vk13.synchronization2 = VK_TRUE;
     asf.pNext = &rqf;
-    rqf.pNext = &vk12;
-    vk12.pNext = &vk13;
+    // 挂在 required 链尾（与 vkdevice 的 optional 条件链接同一手法）
+    chain.get<RGL::FeatureChainTail>().pNext = &asf;
 
-    VkDeviceCreateInfo dci{};
-    dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    dci.pNext = &asf;
-    dci.queueCreateInfoCount = 1;
-    dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 3;
-    dci.ppEnabledExtensionNames = exts;
-    RGL_RT_CHECK(::vkCreateDevice(d.phys, &dci, nullptr, &d.dev));
+    const float prio = 1.0f;
+    const std::array<vk::DeviceQueueCreateInfo, 1> qcis{
+        vk::DeviceQueueCreateInfo{{}, d.family, 1, &prio}};
+    vk::DeviceCreateInfo dci{};
+    dci.pNext = &chain.get<vk::PhysicalDeviceFeatures2>();
+    dci.setQueueCreateInfos(qcis);
+    dci.setPEnabledExtensionNames(exts);
+    d.raii = std::make_unique<vk::raii::Device>(fx.physical(), dci);
+    const vk::Device rdev = *d.raii;  // raii → vk:: 一次转换，vk:: → 句柄再一次（不能连转）
+    d.dev = rdev;
+    MESSAGE("device 就绪：扩展 " << exts.size() << " 项（引擎 required 清单 + RT 3 项）");
 
     VkCommandPoolCreateInfo cpi{};
-
     cpi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpi.queueFamilyIndex = d.family;
     cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -533,6 +598,51 @@ void initRtDevice(RtDevice& d, const Fixture& fx) {
     RGL_RT_CHECK(::vkAllocateCommandBuffers(d.dev, &cai, &d.cmd));
     ::vkGetDeviceQueue(d.dev, d.family, 0, &d.queue);
     d.rt.load(d.dev);
+
+    // ── 刀 2 前置：raii 命令缓冲 + VMA + descriptor heap ────────────────────────
+    vk::CommandPoolCreateInfo raiiPoolInfo{};
+    raiiPoolInfo.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer;
+    raiiPoolInfo.queueFamilyIndex = d.family;
+    d.raiiPool = std::make_unique<vk::raii::CommandPool>(*d.raii, raiiPoolInfo);
+    vk::CommandBufferAllocateInfo cbai{};
+    cbai.commandPool = *d.raiiPool;
+    cbai.level = vk::CommandBufferLevel::ePrimary;
+    cbai.commandBufferCount = 1;
+    auto cbs = d.raii->allocateCommandBuffers(cbai);
+    REQUIRE(cbs.size() == 1);
+    d.raiiCmd = std::make_unique<vk::raii::CommandBuffer>(std::move(cbs.front()));
+
+    // per-type 描述符宽度：入口是 **instance 级**，且不经 libvulkan.so 直接导出（同 AS 那批），
+    // 所以走 vkGetInstanceProcAddr；取不到不 FAIL —— 它只影响一条"宽度够不够"的断言。
+    auto* getSize = reinterpret_cast<PFN_vkGetPhysicalDeviceDescriptorSizeEXT>(
+        ::vkGetInstanceProcAddr(*fx.instance(), "vkGetPhysicalDeviceDescriptorSizeEXT"));
+    if (getSize != nullptr)
+        d.asDescriptorSize = static_cast<uint64_t>(
+            getSize(d.phys, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR));
+
+    d.alloc = std::make_unique<RGL::VmaAllocatorRAII>(
+        *fx.instance(), d.phys, d.dev, fx.apiVersion());
+    // heap 参数**照引擎 Resources::createDescriptorHeap 的公式**（本刀要验的正是"引擎那条
+    // 公式 + 引擎那个封装"装不装得下 AS 描述符，所以这里刻意不改公式）。
+    auto props = fx.physical().getProperties2<vk::PhysicalDeviceProperties2,
+        vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
+    auto& hp = props.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
+    const uint32_t descriptorSize = static_cast<uint32_t>(
+        std::max(hp.bufferDescriptorSize, hp.imageDescriptorSize));
+    const uint32_t reservedSlots = static_cast<uint32_t>(
+        (hp.minResourceHeapReservedRange + descriptorSize - 1) / descriptorSize);
+    const uint32_t capacity = reservedSlots + 8;  // AS 1 + rays 1 + hits 1，留余量
+    auto made = d.alloc->createDescriptorHeap(*d.raii, capacity, descriptorSize,
+        vk::BufferUsageFlagBits::eDescriptorHeapEXT, reservedSlots, hp.resourceHeapAlignment,
+        "test/rt_heap");
+    REQUIRE_MESSAGE(made.has_value(), "引擎 createDescriptorHeap 失败");
+    d.heap = std::move(*made);
+    // heap 整体清零：反向对照的"不写"必须是确定全零（同 test_descriptor_heap_ubo 的教训）
+    std::memset(d.heap.pMappedData, 0, static_cast<size_t>(d.heap.getHeapSize()));
+    MESSAGE("heap 步长 = " << d.heap.getDescriptorSize() << "B（= max(buffer "
+                           << hp.bufferDescriptorSize << ", image " << hp.imageDescriptorSize
+                           << ")），AS 描述符实测宽 = " << d.asDescriptorSize << "B，reserved = "
+                           << d.heap.getReservedSlots() << " 槽");
 }
 
 // ── 加速结构装配 ────────────────────────────────────────────────────────────────
@@ -551,6 +661,15 @@ VkDeviceAddress asDeviceAddress(const RtDevice& d, VkAccelerationStructureKHR as
     MESSAGE("Q-heap 读数：AS 设备地址 = " << a << "，256 对齐 = "
                                          << ((a % 256u) == 0u ? "是" : "否"));
     return a;
+}
+
+/** 查 AS 背身 buffer 大小（heap 写描述符时 `pAddressRange->size` 要用）。 */
+VkDeviceSize asSizeOf(const RtDevice& d, VkAccelerationStructureKHR as) {
+    for (const auto& [h, sz] : d.asSizes)
+        if (h == as)
+            return sz;
+    REQUIRE_MESSAGE(false, "查不到该 AS 的背身大小（createAs 没登记）");
+    return 0;
 }
 
 /**
@@ -595,6 +714,7 @@ VkAccelerationStructureKHR createAs(RtDevice& d, VkDeviceSize size,
     VkAccelerationStructureKHR as = VK_NULL_HANDLE;
     RGL_RT_CHECK(d.rt.createAs(d.dev, &ci, nullptr, &as));
     d.createdAs.push_back(as);
+    d.asSizes.emplace_back(as, size);
     return as;
 }
 
@@ -662,7 +782,7 @@ VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, ui
     d.rt.cmdBuild(d.cmd, 1, &bg, &ranges);
     emitBuildBarrier(d.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
     RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
-    d.submit();
+    d.submit(d.cmd);
     return as;
 }
 
@@ -742,7 +862,7 @@ VkAccelerationStructureKHR buildTlas(RtDevice& d, VkAccelerationStructureKHR bla
     d.rt.cmdBuild(d.cmd, 1, &bg, &ranges);
     emitBuildBarrier(d.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
     RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
-    d.submit();
+    d.submit(d.cmd);
     return as;
 }
 
@@ -776,6 +896,104 @@ std::vector<GpuRay> packRays(uint32_t rayFlags) {
         g.tMaxFlags = glm::vec4(flagBits, 0.0f, 0.0f, 0.0f);
         out.push_back(g);
     }
+    return out;
+}
+
+/** 往引擎 descriptor heap 的某个槽写一条描述符（机制照 `vkresources` 的写路径）。 */
+void writeHeapDesc(const RtDevice& d, uint32_t slot, vk::DescriptorType type, uint64_t addr,
+    uint64_t size) {
+    const vk::DeviceAddressRangeEXT range{addr, size};
+    vk::ResourceDescriptorInfoEXT desc{};
+    desc.type = type;
+    desc.data.pAddressRange = &range;  // 🔴 AS 也走这个成员：union 里没有 AS 专属分支
+    auto slotAddr = d.heap.getSlotCpuAddress(slot);
+    REQUIRE_MESSAGE(slotAddr.has_value(), "heap 槽 " << slot << " 越界");
+    d.raii->writeResourceDescriptorsEXT(desc,
+        vk::HostAddressRangeEXT{*slotAddr, d.heap.getDescriptorSize()});
+}
+
+/**
+ * 刀 2 的往返：AS 描述符写进**引擎 descriptor heap 的槽**，shader 经**引擎 shader object 的
+ * binding→heapOffset 映射**读它，派发走 bindResourceHeapEXT + bindShadersEXT + pushDataEXT。
+ *
+ * 与 `runTrace`（经典 descriptor set + 传统 pipeline）的**唯一**区别就是这条绑定通路：射线集、
+ * 期望值、命中事实的读回形态全部共用 ⟹ 两侧读数不一致时，能归因到绑定通路本身。
+ */
+std::vector<GpuHit> runTraceViaHeap(RtDevice& d, VkAccelerationStructureKHR tlas,
+    const std::vector<GpuRay>& inRays) {
+    const VkDeviceSize rayBytes = sizeof(GpuRay) * inRays.size();
+    const VkDeviceSize hitBytes = sizeof(GpuHit) * inRays.size();
+    const VkBufferUsageFlags storage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    RawBuf rayBuf = d.makeBuffer(rayBytes, storage, /*hostVisible=*/true);
+    std::memcpy(rayBuf.mapped, inRays.data(), static_cast<size_t>(rayBytes));
+    RawBuf hitBuf = d.makeBuffer(hitBytes, storage, /*hostVisible=*/true);
+
+    const uint32_t base = d.heap.getReservedSlots();
+    const uint32_t slotTlas = base + 0u;
+    const uint32_t slotRays = base + 1u;
+    const uint32_t slotHits = base + 2u;
+    writeHeapDesc(d, slotTlas, vk::DescriptorType::eAccelerationStructureKHR,
+        asDeviceAddress(d, tlas), asSizeOf(d, tlas));
+    writeHeapDesc(d, slotRays, vk::DescriptorType::eStorageBuffer, rayBuf.addr, rayBytes);
+    writeHeapDesc(d, slotHits, vk::DescriptorType::eStorageBuffer, hitBuf.addr, hitBytes);
+
+    // 引擎的映射烘焙：binding → **槽号**（×descriptorSize 的换算在 makeMappedCompute 内）
+    const std::array<std::pair<uint32_t, RGL::HeapSlot>, 3> bindingToSlot{{
+        {0, RGL::HeapSlot{slotTlas}},
+        {1, RGL::HeapSlot{slotRays}},
+        {2, RGL::HeapSlot{slotHits}},
+    }};
+    auto shaderObj = RGL::makeMappedComputeByBinding(*d.raii,
+        RGL_TEST_SHADER_DIR "/rt_hit.comp.spv",
+        std::span<const std::pair<uint32_t, RGL::HeapSlot>>(bindingToSlot),
+        d.heap.getDescriptorSize());
+
+    const uint32_t rayCount = static_cast<uint32_t>(inRays.size());
+    d.raiiCmd->reset();
+    vk::CommandBufferBeginInfo beginInfo{};
+    beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
+    d.raiiCmd->begin(beginInfo);
+
+    // host 写（描述符 + buffer 内容）→ GPU 读。dst 必须含 eResourceHeapReadEXT：漏它 =
+    // 描述符堆的读侧没排序（同 test_descriptor_heap_ubo 记的"采样恒 garbage"先例）。
+    vk::MemoryBarrier2 pre{};
+    pre.srcStageMask = vk::PipelineStageFlagBits2::eHost;
+    pre.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
+    pre.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+    pre.dstAccessMask = vk::AccessFlagBits2::eResourceHeapReadEXT | vk::AccessFlagBits2::eShaderRead
+        | vk::AccessFlagBits2::eShaderWrite;
+    vk::DependencyInfo dep0{};
+    dep0.setMemoryBarriers(pre);
+    d.raiiCmd->pipelineBarrier2(dep0);
+
+    d.raiiCmd->bindResourceHeapEXT(vk::BindHeapInfoEXT(vk::DeviceAddressRangeEXT{
+                                       d.heap.getGpuAddress(), d.heap.getHeapSize()},
+                                       0,
+                                       static_cast<vk::DeviceSize>(d.heap.getReservedSlots())
+                                           * d.heap.getDescriptorSize()));
+    const std::array<vk::ShaderStageFlagBits, 1> stages{vk::ShaderStageFlagBits::eCompute};
+    const std::array<vk::ShaderEXT, 1> handles{*shaderObj};
+    d.raiiCmd->bindShadersEXT(stages, handles);
+    // push constant 在 shader object 下走 pushDataEXT（与 descriptor heap 互斥，不是可选项）
+    d.raiiCmd->pushDataEXT(
+        vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&rayCount, sizeof(rayCount))));
+    d.raiiCmd->dispatch((rayCount + 31u) / 32u, 1, 1);
+
+    vk::MemoryBarrier2 post{};
+    post.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+    post.srcAccessMask = vk::AccessFlagBits2::eShaderWrite;
+    post.dstStageMask = vk::PipelineStageFlagBits2::eHost;
+    post.dstAccessMask = vk::AccessFlagBits2::eHostRead;
+    vk::DependencyInfo dep1{};
+    dep1.setMemoryBarriers(post);
+    d.raiiCmd->pipelineBarrier2(dep1);
+    d.raiiCmd->end();
+
+    const vk::CommandBuffer rawCmd = *d.raiiCmd;  // 同 device 句柄：raii → vk:: → 句柄
+    d.submit(rawCmd);
+    std::vector<GpuHit> out(rayCount);
+    std::memcpy(out.data(), hitBuf.mapped, static_cast<size_t>(hitBytes));
     return out;
 }
 
@@ -900,7 +1118,7 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
     dep.pMemoryBarriers = &toHost;
     ::vkCmdPipelineBarrier2(d.cmd, &dep);
     RGL_RT_CHECK(::vkEndCommandBuffer(d.cmd));
-    d.submit();
+    d.submit(d.cmd);
 
     std::vector<GpuHit> out(rayCount);
     std::memcpy(out.data(), hitBuf.mapped, static_cast<size_t>(hitBytes));
@@ -923,11 +1141,17 @@ struct Scene {
     RawBuf vertices;
     VkAccelerationStructureKHR blas = VK_NULL_HANDLE;
     VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+    /// 只含实例 0 的第二枚 TLAS。**TC5 的因果激励靠它**：把 heap 槽里那条 AS 描述符的
+    /// **内容**从 `tlas` 换成 `tlasReduced`，shader object 与槽号全不变 ⟹ 读数若跟着变，
+    /// 才证明"结果来自槽里的描述符"，而不是编译期烘进了 shader object。
+    VkAccelerationStructureKHR tlasReduced = VK_NULL_HANDLE;
     std::vector<InstanceSpec> insts;
 
     explicit Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn = makeInstances(),
         VkDeviceSize stride = sizeof(ModelVertex));
     std::vector<GpuHit> trace(uint32_t rayFlags) const;
+    std::vector<GpuHit> traceViaHeap(uint32_t rayFlags,
+        VkAccelerationStructureKHR whichTlas) const;
 };
 
 Scene::Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn, VkDeviceSize stride)
@@ -948,10 +1172,18 @@ Scene::Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn, VkDeviceSize 
     std::memcpy(vertices.mapped, v.data(), sizeof(ModelVertex) * v.size());
     blas = buildBlas(dev, vertices.addr, static_cast<uint32_t>(v.size()), stride);
     tlas = buildTlas(dev, blas, insts);
+    // 缩减版 TLAS 只在多实例场景下存在（TC3 会拿单实例场景复用本结构，那时它是空的）
+    if (insts.size() >= 2u)
+        tlasReduced = buildTlas(dev, blas, {insts[0]});
 }
 
 std::vector<GpuHit> Scene::trace(uint32_t rayFlags) const {
     return runTrace(dev, tlas, packRays(rayFlags));
+}
+
+std::vector<GpuHit> Scene::traceViaHeap(uint32_t rayFlags,
+    VkAccelerationStructureKHR whichTlas) const {
+    return runTraceViaHeap(dev, whichTlas, packRays(rayFlags));
 }
 
 /**
@@ -1128,6 +1360,94 @@ TEST_CASE("rt_asm TC3：从 TLAS 拿掉实例 1 —— 只准影响打它的那�
     CHECK_MESSAGE(becameMiss > 0,
         "没有任何一条射线原本命中实例 1 ⟹ TC3 的判据在空集合上恒真，激励要重设");
     CHECK_MESSAGE(unchanged > 0, "所有射线都命中实例 1 ⟹「其余不变」这半边没测到东西");
+}
+
+TEST_CASE("rt_asm TC4：heap + shader object 通路（引擎真正形态）与闭式解一致") {
+    const Fixture fx;
+    const Scene s(fx);
+    const auto viaHeap = s.traceViaHeap(0u, s.tlas);
+    compareWithClosedForm(s, viaHeap, /*cullBack=*/false, "TC4");
+
+    // 🔴 与经典 descriptor set 通路**逐字段相同**：两条路唯一的区别就是绑定形态，所以
+    // 命中事实必须逐位一致。不一致 = 其中一条路在悄悄改数据，而两侧都可能"看着是对的"。
+    const auto viaSet = s.trace(0u);
+    REQUIRE(viaSet.size() == viaHeap.size());
+    for (size_t i = 0; i < viaSet.size(); ++i) {
+        INFO("第 " << i << " 条：" << rays()[i].what);
+        CHECK_MESSAGE(sameHitFacts(viaSet[i], viaHeap[i]),
+            "同一场景、同一射线，heap 通路与 descriptor set 通路的命中事实不同 ⟹ 绑定通路之一在改数据"
+                << "（set: hit=" << viaSet[i].hitKind << " inst=" << viaSet[i].instanceIndex
+                << " t=" << viaSet[i].distanceT << " / heap: hit=" << viaHeap[i].hitKind
+                << " inst=" << viaHeap[i].instanceIndex << " t=" << viaHeap[i].distanceT << "）");
+    }
+    // 激励存在性（否则上面整段在空集合上恒真）
+    size_t hitCount = 0;
+    for (const auto& h : viaHeap)
+        hitCount += h.hitKind == 1u ? 1u : 0u;
+    const bool mixed = hitCount > 0 && hitCount < viaHeap.size();
+    CHECK_MESSAGE(mixed, "heap 通路的命中数 = " << hitCount << "/" << viaHeap.size()
+                   << "（既不全中也不全空才算激励成立）");
+}
+
+TEST_CASE("rt_asm TC5：换掉 heap 槽里的 AS 描述符内容，读数必须跟着换（阳性锚点）") {
+    const Fixture fx;
+    const Scene s(fx);
+    // 同一个 Scene、同一个 heap、同样的槽号、同样的射线，**只换描述符指向的 TLAS**
+    //（缩减版 = 只含实例 0）。若结果不跟着变，说明槽里的内容根本没被读（比如映射在
+    // vkCreateShadersEXT 期被驱动缓存成了别的东西），那 TC4 的"一致"就毫无意义。
+    const std::vector<InstanceSpec> reduced{s.insts[0]};
+    const auto hits = s.traceViaHeap(0u, s.tlasReduced);
+    REQUIRE(hits.size() == rays().size());
+
+    size_t hitCount = 0;
+    for (size_t i = 0; i < rays().size(); ++i) {
+        const RayCase& rc = rays()[i];
+        const CpuHit want = cpuTrace(rc.origin, rc.dir, rc.tMax, reduced, /*cullBack=*/false);
+        const GpuHit got = hits[i];
+        INFO("第 " << i << " 条：" << rc.what);
+        CHECK_MESSAGE(got.hitKind == (want.hit ? 1u : 0u),
+            "缩减 TLAS 下命中与否不符：GPU=" << got.hitKind << " 闭式=" << (want.hit ? 1u : 0u));
+        if (got.hitKind == 1u) {
+            ++hitCount;
+            // 实例 1 已经不在被指向的加速结构里 ⟹ 报告它 = 读的是旧描述符/旧 TLAS
+            CHECK_MESSAGE(got.instanceIndex == 0u,
+                "仍报告命中实例 " << got.instanceIndex << " ⟹ 槽里的描述符没换过来");
+            CHECK(got.primitiveIndex < 2u);
+        }
+    }
+    // 阳性锚点的另一半：缩减前后必须**确实有差别**，否则"跟着变"没被观察到
+    const auto full = s.traceViaHeap(0u, s.tlas);
+    size_t differ = 0;
+    for (size_t i = 0; i < full.size(); ++i)
+        differ += sameHitFacts(full[i], hits[i]) ? 0u : 1u;
+    CHECK_MESSAGE(differ > 0,
+        "换成缩减 TLAS 后 10 条射线的命中事实**一条都没变** ⟹ 这条通路根本没在读 heap 槽");
+    const bool stillSomeHit = hitCount > 0;
+    CHECK_MESSAGE(stillSomeHit, "缩减后全打空 ⟹ 激励退化，上面的逐条对拍无从判起");
+}
+
+TEST_CASE("rt_asm TC6：heap 装得下 AS 描述符（步长与地址对齐两条前提）") {
+    const Fixture fx;
+    const Scene s(fx);
+    // 🔴 引擎的 heap 步长公式 = max(bufferDescriptorSize, imageDescriptorSize)，**不含** AS。
+    // 而 heap 的属性结构里没有 AS 描述符宽度字段（那是 descriptor **buffer** 的
+    // accelerationStructureDescriptorSize），per-type 查询 vkGetPhysicalDeviceDescriptorSizeEXT
+    // 才是权威。本机实测：步长 32B、AS 16B ⟹ 装得下。换一台"AS 描述符比 image 还宽"的机器，
+    // 这条会红，而那时引擎的 createDescriptorHeap 必须把 AS 宽度也算进 max。
+    const uint64_t stride = s.dev.heap.getDescriptorSize();
+    if (s.dev.asDescriptorSize > 0) {
+        CHECK_MESSAGE(s.dev.asDescriptorSize <= stride,
+            "AS 描述符宽 " << s.dev.asDescriptorSize << "B > heap 步长 " << stride
+                          << "B ⟹ 引擎的 max(buffer,image) 公式在这台机器上会静默越界");
+        MESSAGE("TC6 读数：heap 步长 " << stride << "B ≥ AS 描述符 " << s.dev.asDescriptorSize << "B");
+    } else {
+        MESSAGE("TC6：vkGetPhysicalDeviceDescriptorSizeEXT 入口取不到，本条退化为只查地址对齐");
+    }
+    // 刀 2 的编码形态（pAddressRange 装 AS 设备地址）依赖 256 对齐：
+    // VUID-VkResourceDescriptorInfoEXT-type-11454
+    const VkDeviceAddress a = asDeviceAddress(s.dev, s.tlas);
+    CHECK_MESSAGE((a % 256u) == 0u,
+        "AS 设备地址 " << a << " 不是 256 的倍数 ⟹ 规范要求的 heap 编码形态在这台机器上不可用");
 }
 
 }  // TEST_SUITE("gpu")

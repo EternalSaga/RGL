@@ -45,6 +45,7 @@ using vk::ColorBlendEquationEXT;
 using vk::ColorComponentFlagBits;
 using vk::ColorComponentFlags;
 using vk::ColorSpaceKHR;
+using vk::CommandBuffer;  // 句柄本体（此前只导了它的 Info/Level/Usage 一族）
 using vk::CommandBufferAllocateInfo;
 using vk::CommandBufferBeginInfo;
 using vk::CommandBufferLevel;

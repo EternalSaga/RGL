@@ -53,10 +53,15 @@
 - **对象矩阵表不能直接喂 TLAS**：`scene_data.cppm` 那张表是 4×vec4 **列主序 64B**，而
   `VkTransformMatrixKHR` 是 `float matrix[3][4]`（**3×4 行主序 48B**）⟹ 必须逐实例压缩转置，
   不能 memcpy。世界矩阵本身可以从 `render_list_impl` 的 `state.matrices[slot]` 取（稠密域）。
-- **heap 步长少算一项**（潜在坑，本机不发作）：`Resources::createDescriptorHeap` 的步长取
-  `max(bufferDescriptorSize, imageDescriptorSize)`，**没把 `accelerationStructureDescriptorSize`
-  算进 max**。本机读数 16 < 32 ⟹ 装得下；换一台 AS 描述符更宽的机器就会静默越界。刀 3 接线时
-  一并补，并在测试里钉一条"AS 描述符宽度 ≤ heap 步长"的断言。
+- **heap 步长公式不含 AS**（潜在坑，本机不发作）：`Resources::createDescriptorHeap` 的步长取
+  `max(bufferDescriptorSize, imageDescriptorSize)`。而 AS 描述符在 heap 里多宽，**不在 heap 的
+  属性结构里**——`VkPhysicalDeviceDescriptorHeapPropertiesEXT` 没有 AS 字段
+  （`accelerationStructureDescriptorSize` 是 descriptor **buffer** 那个结构的字段；本文件第一版
+  把这个字段名归给了 heap，2026-10-27 刀 2 实测时订正）。权威查询 =
+  **`vkGetPhysicalDeviceDescriptorSizeEXT(phys, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)`**
+  （instance 级，且不经 `libvulkan.so` 直接导出，要 `vkGetInstanceProcAddr`）。
+  本机实测：步长 32B、AS 16B ⟹ 装得下。判据已钉（`test_rt_assembly` TC6）；换一台 AS 比 image 宽
+  的机器它会红，那时才需要动公式——**现在改公式是凭猜的修法**。
 
 ## 2. 刀 1 的实测答案（2026-10-27，本机 AMD Radeon 8060S / RADV STRIX_HALO / Mesa 26.2.4）
 
@@ -96,6 +101,27 @@
 顺带量到、刀 2 直接依赖的一条：`vkGetAccelerationStructureDeviceAddressKHR` 返回的地址
 **256 对齐**（VUID-11454 对 heap 写路径的要求）⟹ §1 那条"`pAddressRange` 装 AS 设备地址"的
 编码形态在本机可用。
+
+### 2c. 刀 2 的实测答案（heap + shader object 通路，2026-10-27）
+
+| 问题 | 实测答案 |
+|---|---|
+| AS 描述符能不能进 descriptor heap 的槽 | ✅ **能**。`writeResourceDescriptorsEXT` 以 `type = eAccelerationStructureKHR` + `data.pAddressRange = {AS 设备地址, AS 大小}` 写入，shader 经引擎 `makeMappedComputeByBinding` 的映射读到 ⟹ 命中事实与经典 descriptor set 通路**逐字段相同**（TC4 逐条对拍 10 条射线） |
+| 规范那条编码形态对不对 | ✅ 对。`VkResourceDescriptorDataEXT` 这个 union 里确实没有 AS 成员，AS 就吃 `pAddressRange`；`size` 按规范可为 0，本文件给真实大小（规范建议的自我校验形态）。AS 设备地址本机 256 对齐 ⟹ VUID-11454 满足 |
+| heap 统一步长装得下吗 | ✅ 本机步长 32B = max(buffer 16, image 32)，AS 描述符 **16B**（per-type 查询实测）。TC6 钉成断言 |
+| 槽里的描述符是不是**派发时**读的 | ✅ 是。TC5：同一个 shader object、同一批槽、同一组射线，只把 AS 描述符指向的 TLAS 换成缩减版 ⟹ 读数跟着变，且没有任何一条再报告实例 1 |
+| push constant 怎么办 | 必须走 `vkCmdPushDataEXT`（与 descriptor heap 互斥），offset = 0，照 `evssm_shadow` 的先例 |
+| device 形态 | 扩展吃 `getDeviceExtensions()`、required 特性吃 `buildRequestedFeatures()`，链尾追加 RT 两条特性 + 三个扩展 ⟹ **12 项扩展下 RT 与 descriptor heap / shader object 共存无冲突**，VVL 零 error |
+
+三条变异（B1 交换槽号 / B2 descriptorSize 翻倍 / B3 抽走 TC5 的因果激励）**全红**，归因干净：
+B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**——可能挂设备，未做隔离。
+
+🔴🔴 **刀 2 顺带抓到一条盖了整刀的漏**：`makeBuffer` 给 buffer 加了 `eShaderDeviceAddress` 用途，
+却没给内存分配挂 `VkMemoryAllocateFlagsInfo(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT)`。VVL 每次绑定
+都在喊 `VUID-vkBindBufferMemory-shaderDeviceAddress-03323`，**刀 1 的日志里就有 28 条**，而 doctest
+全绿——因为我只看退出码。RADV 照样给了能用的地址，所以这是"能跑但错"：换驱动或换分配器就是空地址。
+⟹ **gpu 套件的"绿"= doctest 退出码 0 且日志 `[error]` 行数为 0**，两个都要看。这条已经写进
+`test_rt_assembly.cppm` 文件头，且变异工装从本轮起每轮同时数 VVL error 行数。
 
 ## 3. 刀 1 的判据设计
 
@@ -163,7 +189,7 @@
 | 1 | 刀 1 探针（BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式） | `tests/test_rt_assembly.cppm` + `tests/shaders/rt_hit.comp.slang` | ✅ 3 用例 419 断言全绿 |
 | 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ Q7 除外（未测，已登记） |
 | 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
-| 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 | ⬜ |
+| 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
 | 5 | 刀 3：引擎模块 + 创建期门 + 反射登记 + 门关态三锚 | 新增 rlgfx 层模块（名字待定） | ⬜ |
-| 6 | 顺带修：heap 步长的 `max()` 补 `accelerationStructureDescriptorSize` | `rgl/vkresources_impl.cppm` | ⬜ |
+| 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
 | 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ⬜ |
