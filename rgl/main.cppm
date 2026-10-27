@@ -25,6 +25,7 @@ import sampler_library;    // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;        // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import asset_table;        // AssetTable（装配 helper 参数，F 拆出）
+import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
 import meshlet_geometry;     // MeshletGeometryStore（★1-a0 簇产物 4 段的 GPU 侧持有者）
@@ -222,6 +223,21 @@ export struct UploadedModel {
 	std::vector<uint32_t> assetIds;    // per-primitive 网格资产 id
 	ModelTextureIds textureIds;        // per-primitive 纹理资产 id 四元组（base/normal/orm/emissive，Phase 8 ③）
 	uint32_t instances = 0;            // entities 引用计数（日志）
+	/**
+	 * 该模型的资产 sidecar（`models/<name>.rgl.lua`，债-161 批 B；nullopt = 无 sidecar = 门关）。
+	 * 键与 `file` 一对一（A6），装载点 = `uploadModelFile`（对账 + 风格合并都在那里，失败即拒启动）。
+	 * 🔴 **它不是风格的第二份真相**：管线条目吃的是装载期已并进 `GltfPrimitive::style` 的投影，
+	 * 本字段现存的消费 = `asset.unitScale`（rootTransform）+ 后续 Phase 的 bounds/pack 对账
+	 * （plan §4）。aa_target（内存合成模型）恒 nullopt。
+	 */
+	std::optional<AssetProfile> profile;
+
+	/**
+	 * 该模型的**资产单位修正**（rootTransformOf 的 unitScale 入参）。无 sidecar = 1.0f
+	 * ⟹ applyUnitScale 恒等早退 ⟹ 逐位不变。读法收在本函数一处：消费侧（main:scene）不必
+	 * import asset_profile 就能拿到那枚数，"profile 缺省语义"因此只有一个拼写处。
+	 */
+	float unitScale() const { return profile ? profile->asset.unitScale : 1.0f; }
 };
 
 /** A0+A1+A2 上传产物（资产数据在 Resources 资产表；GltfModel 活到 C 阶段管线烘焙）。 */
@@ -291,9 +307,10 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
 /**
  * C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry 按
  * (规格,顶点 slot,base/normal/orm/emissive 纹理 slot,sampler slot) 组合去重兜底）。
- * 风格派生：primitive.unlit → "unlit"，否则 "pbr" 再经 scene.lua material_rules pattern
- * 匹配（有序首个命中）→ deferred_styles 表（缺失回落 deferred_geometry）。forward 的
- * styles 表半边已随刀②.2 删除。DIAG style_dist/tex_dist：per-模型风格/纹理 slot 分布日志。
+ * 风格派生（债-161 批 B 换源）：查序 = primitive.unlit → "unlit"；否则 sidecar 精确名登记
+ * （primitive.style，装载期已并进）；否则 scene.lua material_styles pattern 兜底（有序首个
+ * 命中，默认集已空）；否则 "pbr" → deferred_styles 表（缺失回落 deferred_geometry）。
+ * forward 的 styles 表半边已随刀②.2 删除。DIAG style_dist/tex_dist：per-模型风格/纹理 slot 分布日志。
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 								ShaderRegistry& pipelines, Resources& resources,
@@ -545,6 +562,7 @@ export void wireMeshletPostRegistration(entt::registry& registry, const Uploaded
  * 材质风格 → 管线规格名派生的 **GltfPrimitive 适配层**（★1-a1ii-α 起 bakePipelineEntries 与
  * bakeMeshletEntries **共用**——叠加与本体必须走同一映射，否则 frag 静默接错；原为
  * bakePipelineEntries 内 lambda，抬出 = 单一真相源）。
+ * 债-161 批 B 起多搬一格：`prim.style`（sidecar 装载期合并的精确名登记）→ profileStyle。
  * 🔴 判据本体不在这里，在 `scene_config` 的 `resolvePipelineSpecName`（含 blend 走透明族的护栏）——
  * 本函数只把 prim 的三个字段搬过去。为什么搬：main 的 CXX_MODULES FILE_SET 只有可执行文件能
  * import，判据住在这里就**写不出单测**（透明混合管线刀1 实测撞到此墙）。

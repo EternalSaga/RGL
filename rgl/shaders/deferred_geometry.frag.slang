@@ -14,8 +14,9 @@ import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + DX flip-G 解
 // Phase 8 批次 F：材质类别宏 → emissive.a 通道（light pass 按类分支复刻已删除的 forward 专属
 // shader 视觉——历史对偶：1=植被 wrap+透射、2=光源本色；light.frag 头注）。本文件 = 标准 PBR 本体
 //（class 0）；类别变体 = deferred_geometry_vegetation/light.frag.slang 先 #define 再
-// #include 本文件（常量折叠进 SPV，实测包装器编译成立）。路由 = scene.lua
-// material_styles（材质名→风格）+ deferred_styles（风格→本组变体规格名），零 heap 契约改动。
+// #include 本文件（常量折叠进 SPV，实测包装器编译成立）。路由 = 资产 sidecar 的精确名
+// 登记（materials 段 → GltfPrimitive::style；未登记时 scene.lua material_styles 兜底）
+// → deferred_styles（风格→本组变体规格名），零 heap 契约改动（债-161 批 B 换源）。
 //
 // ── 湿面调制（Phase 15 批 15.2 子步 B，main 内「湿面调制」段）──
 // **为什么住 G-buffer（本设计的全部理由）**：三项调制（粗糙度空间变化 / 水膜法线扰动 /

@@ -150,6 +150,83 @@ glm::mat4 productionRelative(const SceneEntityDesc& ent, const glm::dvec3& origi
 
 /** 两个同形矩阵是否**逐位**相同（double 侧先收窄再比——直接 memcmp 一个 double 与一个 float
  *  比的是那个 double 的低位 32 位，实测会给出「值相同却全红」的假差异，别这么写）。 */
+/** double×double 版逐位差异计数（unitScale 那组用例的算子：两侧都是生产域 double，
+ *  上面那份收 float 的会先把 double 收窄掉 ⟹ 看不见「乘 1.0 有没有动最后一位」以外的东西，
+ *  而本批要的正是「一条乘法路径与一条字面量路径是否逐位同数」）。 */
+int bitwiseDiffCountDD(const glm::dmat4& a, const glm::dmat4& b) {
+	int diff = 0;
+	for (int col = 0; col < 4; ++col)
+		for (int row = 0; row < 4; ++row)
+			if (const double v = a[col][row]; std::memcmp(&v, &b[col][row], sizeof(double)) != 0)
+				++diff;
+	return diff;
+}
+
+}  // namespace
+
+// ── 资产单位修正（债-161 批 B）─────────────────────────────────────────────────
+// 判据本体 = scene_config_impl.cppm::rootTransformOf 的 scale 因子（走 applyUnitScale）。
+// 🔴 **变异红线**：
+//  A 把 `applyUnitScale(ent.scale, unitScale)` 换成直接 `ent.scale`（接线删掉）→ ② 出厂迁移
+//    等价红（新形态少乘 0.01 ⟹ 与旧形态差 100 倍，16 分量全分家）；
+//  B 换成裸乘 `ent.scale * unitScale`（丢掉恒等早退）→ ① 门关逐位不变**在有限输入上仍绿**
+//    （这就是诚实的边界：恒等早退守的是结构，不是这条断言能抓的行为）——所以 ① 的价值是
+//    **契约**：任何未来改写（加 epsilon / 换域中转 / 融合成一次乘法）破坏恒等 ⟹ 当场红。
+//    恒等早退为什么必须是早退 → asset_profile.cppm::applyUnitScale 头注释（同
+//    coordinate_rebase::motionWithOriginShift 那条纪律）。
+//  C unitScale 用反（乘到 position 上 / 取倒数）→ ②③ 同时红。
+TEST_CASE("rootTransformOf 的 unitScale：门关逐位不变 + 出厂迁移等价（0.01 从 entities 搬进 sidecar）") {
+	// ① 门关（无 sidecar / 键缺失 = 1.0f）：与不传第二参**逐位相同**（默认参数本身也是被测面）
+	SceneEntityDesc e = entityAt(kFar + 0.3, -12.25, 7.5);
+	e.rotation = glm::vec3{17.0f, -29.0f, 43.0f};
+	e.scale = 0.32f;
+	CHECK(bitwiseDiffCountDD(rootTransformOf(e, 1.0f), rootTransformOf(e)) == 0);
+	// 属性扫描（写死种子）：门关不是只对本样本成立——任意位姿 × 任意实例缩放
+	{
+		testing::Lcg rng(kSeed + 7u);
+		int cases = 0;
+		for (int i = 0; i < 2000; ++i) {
+			SceneEntityDesc s = entityAt(rng.uniform(-1e6, 1e6), rng.uniform(-1e6, 1e6),
+			                             rng.uniform(-1e6, 1e6));
+			s.rotation = glm::vec3{static_cast<float>(rng.uniform(-360.0, 360.0)),
+			                       static_cast<float>(rng.uniform(-360.0, 360.0)),
+			                       static_cast<float>(rng.uniform(-360.0, 360.0))};
+			s.scale = static_cast<float>(rng.uniform(0.01, 4.0));
+			CHECK(bitwiseDiffCountDD(rootTransformOf(s, 1.0f), rootTransformOf(s)) == 0);
+			++cases;
+		}
+		MESSAGE("【读数】门关（unitScale=1.0f）逐位不变：样本 " << cases << " 组 × 16 分量，差异 = 0");
+	}
+
+	// ② 🔴 **出厂迁移等价**（本批逐位不变红线的算术理由）：旧形态把 bistro 的厘米修正写成
+	//    `entities[].scale = 0.01`（unitScale 缺省 1.0），新形态写成 `scale` 缺省 1.0 +
+	//    sidecar `asset.unitScale = 0.01`。两条路径必须**逐位同数**：
+	//      旧：S(0.01f)                     —— 字面量直接进 float
+	//      新：applyUnitScale(1.0f, 0.01f) = 1.0f × 0.01f —— 乘 1.0 是精确运算（IEEE 754）
+	//    ⟹ 同一个 float 0.01f ⟹ 同一个根矩阵。截图三锚逐位不变是它的**实测**判据（本条
+	//    只解释为什么成立，不替代实测）。
+	const SceneEntityDesc oldForm = [] {
+		SceneEntityDesc o;
+		o.scale = 0.01f;
+		return o;
+	}();
+	const SceneEntityDesc newForm;  // scale = 1.0f（scene.lua 删键后的缺省）
+	CHECK(bitwiseDiffCountDD(rootTransformOf(newForm, 0.01f), rootTransformOf(oldForm)) == 0);
+	// 对角线上那枚数本身也钉一下（② 只比了矩阵；这里钉「乘完还是 0.01f，不是 0.010000000001」）
+	CHECK(static_cast<float>(rootTransformOf(newForm, 0.01f)[0][0]) == 0.01f);
+
+	// ③ 区分力守卫（阳性锚点）：unitScale **真的在乘**。没有这一条，②可能只是"两边都忽略了
+	//    第二参数"（变异 A/B 的另一种失效形态）。
+	CHECK(bitwiseDiffCountDD(rootTransformOf(newForm, 0.02f), rootTransformOf(oldForm)) != 0);
+	CHECK(static_cast<float>(rootTransformOf(newForm, 100.0f)[0][0]) == 100.0f);
+	// 实例缩放与单位修正是**两个独立因子**（scale=2 × unit=0.01 = 0.02，不是互相覆盖）
+	SceneEntityDesc twice;
+	twice.scale = 2.0f;
+	CHECK(static_cast<float>(rootTransformOf(twice, 0.01f)[0][0]) == 0.02f);
+}
+
+namespace {
+
 int bitwiseDiffCount(const glm::dmat4& a, const glm::mat4& b) {
 	int diff = 0;
 	for (int col = 0; col < 4; ++col)

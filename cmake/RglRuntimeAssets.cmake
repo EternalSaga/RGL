@@ -45,7 +45,9 @@ add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 
 # ─── assets/*.rgl.lua → build models/（债-161：每模型资产 sidecar，与 glb 同名一对一）────
 # sidecar 是纯文本（**不走 LFS**，.gitignore 无匹配规则）；装载器 = rgl/asset_profile.cppm
-# （批 A 零生产接线，批 B 起 main_assets 按 models/<name>.rgl.lua 就近装载）。
+# 装载点 = main_assets::loadAndMergeProfile（按 models/<name>.rgl.lua 就近装载 + 对账，
+# 债-161 Phase 1 已落地）⟹ **这一行没拷到 = 出厂画面直接变**（引擎按门关态跑：无 unitScale、
+# 风格全落 pbr），启动日志会有一条 warn 但不会拒启动。
 # 新增 sidecar 需在此加一行 + just config（照 MODEL_GLB 形态）。
 set(ASSET_RGL_LUA_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua")

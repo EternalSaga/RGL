@@ -45,6 +45,18 @@ export struct GltfPrimitive {
 	float metallic = 1.0f;          // pbrMetallicRoughness.metallicFactor（缺省 1.0）
 	float roughness = 1.0f;         // pbrMetallicRoughness.roughnessFactor（缺省 1.0）
 	bool unlit = false;             // material.extensions["KHR_materials_unlit"] 存在性
+	/**
+	 * 材质**风格键**（"light" / "vegetation" / …，进 deferred_styles 查表）——
+	 * 🔴 **loader 自己不填它**：本字段是资产 sidecar（`models/<name>.rgl.lua` 的 materials 段）
+	 * 在装载期的**合并落点**（债-161 批 B，唯一写入者 = `asset_profile::applyProfileStyles`）。
+	 * 为什么住 GltfPrimitive 而不是 MaterialAsset：风格在 **C1 烘管线条目**时就要用，而材质资产
+	 * 要到 C2 `registerScene` 才进表（同 `alphaModeBlend` 那条时序契约，见
+	 * `main_assets.cppm::validateBlendSupport` 头注释「判据源只能是 GltfPrimitive」）——
+	 * 挂 MaterialAsset 会让 C1 拿不到登记，回落面重新变成「按名字猜」。
+	 * nullopt = 未登记（门关态 / 本资产没这条登记）⟹ 查序走 pattern 回落（退役中的兼容层）。
+	 * 追加在**末尾**且带默认值 ⟹ 既有聚合初始化点不到它（同 PipelineSpec::taskSpv 那条纪律）。
+	 */
+	std::optional<std::string> style;
 };
 
 /**

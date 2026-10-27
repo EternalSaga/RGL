@@ -9,8 +9,10 @@ module;
 #include <string>
 
 // 债-161 批 A：asset_profile（每模型资产 sidecar 装载器 + 判据本体）的单测。
-// 被测对象 = rgl/asset_profile.cppm（rlbase，零 VkDevice）。批 A **零生产接线**——
-// 本文件是这批判据的唯一机器出口（护栏先于实现）。
+// 被测对象 = rgl/asset_profile.cppm（rlbase，零 VkDevice）。批 B 起它有生产消费者
+// （main:assets 装载点 + scene_config 的 rootTransformOf），本文件钉的是**判据本体**；
+// 接线本身（装载点调不调、顺序对不对）单测打不到——它的机器出口 = 出厂截图三锚逐位不变
+// + 「primCount 改错 ⟹ 拒启动」的 e2e 读数（→ docs/还债总账.md 债-161 行）。
 //
 // ## 变异红线（每条变异 → 哪条用例红；rgl-test-discipline）
 //
@@ -40,6 +42,23 @@ module;
 //     「出厂草稿解析」对应断言红；给它加任意未知键 → 零 warn 断言红（草稿必须在 lint 下
 //     干净，批 B 接线前它是唯一入库样本）。
 //
+// 批 B 接线新增（三个吃 loader 产物的纯函数 + 路径约定）：
+//
+// 13. `sidecarPathFor` 的 `replace_extension` 改成 `+=`（不去旧扩展名）→ 「.glb → .rgl.lua」
+//     红（拼出 bistro_exterior.glb.rgl.lua = 永远找不到 sidecar = 静默门关，出厂画面会漂）；
+//     改成按整个路径找点（`find('.')` 不区分目录段）→ 「archive.old/a.glb」那条红
+//     （sidecar 落到不存在的目录 ⟹ 同上静默）。
+// 14. `countDistinctMaterialIndices` 的去重删掉（返回 primitives.size()）→ 「1591 图元 /
+//     132 材质」那条红（读成 1591）；`insert` 前跳过 -1 → 「-1 占一格」红（口径漂 =
+//     对账键自己先错，materialCount 从此在正常资产上报假失配）。
+// 15. `applyProfileStyles` 的精确名查表换成"全部图元都写"（去掉 `if (!style) continue`）→
+//     「未登记留 nullopt」红（未登记图元被写进空串 = 运行期查序把 nullopt 与"登记为空"混掉）；
+//     0 命中判据删掉 → 「登记名 0 命中 = 启动错误」红（登记错了静默通过 = 本批要杀的形态）；
+//     unlit 分支删掉 → 「unlit 登记不生效 + warn」红（登记静默覆盖资产元数据）。
+// 16. 出厂草稿的 22 条登记与真实 bistro 的**逐名对账**（0 命中即启动错误）在单测里**打不到**
+//     ——它要 481MB glb，判据落在校验点 e2e（任务验收 4/5：改 primCount / 改名 sidecar）。
+//     本文件只钉「草稿解析干净 + 22 条数值」，不假装钉住了名字对账。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -51,6 +70,7 @@ export module test_asset_profile;
 
 import rlstd;
 import asset_profile;
+import gltf_loader;  // GltfModel / GltfPrimitive（批 B 合并点与对账实得分的输入形态）
 import vkerror;
 import rllogger;
 
@@ -139,6 +159,25 @@ class LogTailer {
 /** 断言 delta 里出现「asset profile: 未知键 '<key>'」warn 行（与 lint 文案逐字同拼写）。 */
 bool hasUnknownKeyWarn(const std::string& delta, std::string_view key) {
 	return delta.find("asset profile: 未知键 '" + std::string(key) + "'") != std::string::npos;
+}
+
+/**
+ * 合成 loader 产物（批 B 两个吃 GltfModel 的纯函数的输入）。
+ * 顶点数据与这两条判据无关（合并只看 materialName/unlit，对账只看 materialIndex），留空。
+ * @param materials 逐图元的 (材质名, materialIndex)，顺序 = primitive 序
+ * @param unlitNames 名字在此列表内的图元置 unlit（登记与元数据冲突那格的输入）
+ */
+GltfModel makeModel(std::initializer_list<std::pair<const char*, int>> materials,
+	std::initializer_list<const char*> unlitNames = {}) {
+	GltfModel model;
+	for (const auto& [name, index] : materials) {
+		GltfPrimitive prim;
+		prim.materialName = name;
+		prim.materialIndex = index;
+		prim.unlit = std::ranges::find(unlitNames, prim.materialName) != unlitNames.end();
+		model.primitives.push_back(std::move(prim));
+	}
+	return model;
 }
 
 /** 合成 profile（判据纯函数的输入不走文件——装载路径由 loadAssetProfile 组用例单独覆盖）。 */
@@ -404,6 +443,105 @@ TEST_CASE("applyUnitScale 正常路径：2.0×0.5 = 1.0（恒真早退的变异�
 	CHECK(std::bit_cast<uint32_t>(applyUnitScale(0.01f, 100.0f)) == std::bit_cast<uint32_t>(1.0f));
 	CHECK(std::bit_cast<uint32_t>(applyUnitScale(-0.0f, 2.0f)) == std::bit_cast<uint32_t>(-0.0f));
 	CHECK(std::bit_cast<uint32_t>(applyUnitScale(3.0f, 0.0f)) == std::bit_cast<uint32_t>(0.0f));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 批 B 接线：路径约定 + 对账实得分 + 风格合并（三个吃 loader 产物的纯函数）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("sidecarPathFor：同名兄弟文件（A6 一对一的键）；目录段带点不许动") {
+	// 变异红线 13。每条都是"拼错 = 找不到文件 = 静默门关"的形态，所以钉**字符串逐字**。
+	CHECK(sidecarPathFor("models/bistro_exterior.glb") == "models/bistro_exterior.rgl.lua");
+	CHECK(sidecarPathFor("models/a.gltf") == "models/a.rgl.lua");  // 换扩展名，不是追加
+	CHECK(sidecarPathFor("models/no_ext") == "models/no_ext.rgl.lua");
+	// 目录段带点：只动文件名的扩展名（filesystem::path 的语义，这里钉住它别被"顺手简化"掉）
+	CHECK(sidecarPathFor("models/archive.old/a.glb") == "models/archive.old/a.rgl.lua");
+	// 相对/绝对/Windows 分隔符都不改写目录（装载点传的就是 SceneEntityDesc::file 原值）
+	CHECK(sidecarPathFor("/abs/dir/x.glb") == "/abs/dir/x.rgl.lua");
+	// 已知边界（如实记，不当判据）：键 = 去扩展名的文件名 ⟹ 同目录 a.glb 与 a.gltf 会指向
+	// 同一份 a.rgl.lua。仓库内无此形态（glb 一对一），出现时由对账键当场炸（一份 profile
+	// 对不上两个资产的计数），不额外加机制。
+	CHECK(sidecarPathFor("a.glb") == sidecarPathFor("a.gltf"));
+}
+
+TEST_CASE("countDistinctMaterialIndices：按 materialIndex 去重；-1 占一格；1591/132 不读成 1591") {
+	// 变异红线 14。口径 = AssetTable 的材质去重键个数（模块头「对账键口径」）。
+	CHECK(countDistinctMaterialIndices(GltfModel{}) == 0);  // 空模型（先钉算子不是恒 0）
+	CHECK(countDistinctMaterialIndices(makeModel({{"A", 0}})) == 1);
+	CHECK(countDistinctMaterialIndices(makeModel({{"A", 0}, {"B", 0}, {"C", 1}})) == 2);
+	// -1「无材质」占一格：buildMaterialAssets 真给它建一条默认材质（口径逐字照它）
+	CHECK(countDistinctMaterialIndices(makeModel({{"", -1}, {"", -1}})) == 1);
+	CHECK(countDistinctMaterialIndices(makeModel({{"", -1}, {"B", 0}})) == 2);
+	// bistro 实测口径：1591 图元共用 132 材质 ⟹ 132（去重删掉就读成 1591，对账键当场失效）
+	GltfModel bistroLike;
+	for (int i = 0; i < 1591; ++i) {
+		GltfPrimitive prim;
+		prim.materialIndex = i % 132;
+		bistroLike.primitives.push_back(std::move(prim));
+	}
+	CHECK(countDistinctMaterialIndices(bistroLike) == 132);
+	// 反向半边：名字相同但 index 不同 = 两个材质（去重键是 index，不是名字）
+	CHECK(countDistinctMaterialIndices(makeModel({{"Same", 0}, {"Same", 1}})) == 2);
+}
+
+TEST_CASE("applyProfileStyles：精确名写进 style；未登记留 nullopt；unlit 登记不生效且 warn") {
+	// 变异红线 15。
+	const auto profile = makeProfile({{"Lamp_A", "light"}, {"Tree_A", "vegetation"}});
+	{
+		auto model = makeModel({{"Lamp_A", 0}, {"Tree_A", 1}, {"Wall_Stone", 2}});
+		REQUIRE(applyProfileStyles(model, profile).has_value());
+		REQUIRE(model.primitives[0].style.has_value());
+		CHECK(*model.primitives[0].style == "light");
+		REQUIRE(model.primitives[1].style.has_value());
+		CHECK(*model.primitives[1].style == "vegetation");
+		// 未登记 = nullopt（**不是**空串：运行期查序靠 nullopt/空串分辨"没登记"，
+		// 写成空串 = pattern 回落永远不触发，静默把兜底面关掉）
+		CHECK_FALSE(model.primitives[2].style.has_value());
+	}
+	// 同名多图元（bistro 的真实形态：1591 图元 / 132 材质）⟹ 每枚都写，且不算 0 命中
+	// （登记面收窄成只有 Lamp_A：上面那份 profile 的另一条 Tree_A 在这份模型里就是
+	// 0 命中，正是下一条用例的输入）
+	const auto lampOnly = makeProfile({{"Lamp_A", "light"}});
+	{
+		auto model = makeModel({{"Lamp_A", 0}, {"Lamp_A", 0}, {"Lamp_A", 0}});
+		REQUIRE(applyProfileStyles(model, lampOnly).has_value());
+		REQUIRE(model.primitives[0].style.has_value());
+		CHECK(*model.primitives[0].style == "light");
+		REQUIRE(model.primitives[2].style.has_value());
+		CHECK(*model.primitives[2].style == "light");
+	}
+	// 登记落在 unlit 图元上 = warn 且**不写**（资产元数据优先，静默失效更糟）
+	{
+		LogTailer log;
+		auto model = makeModel({{"Lamp_A", 0}}, {"Lamp_A"});
+		REQUIRE(applyProfileStyles(model, lampOnly).has_value());  // 名字存在 ⟹ 不是 0 命中
+		CHECK_FALSE(model.primitives[0].style.has_value());
+		const std::string delta = log.delta();
+		CHECK(delta.find("KHR_materials_unlit") != std::string::npos);
+		CHECK(delta.find("Lamp_A") != std::string::npos);
+	}
+	// 空登记（sidecar 存在但没有 materials）= 什么都不写、不报错（空 sidecar ≠ 缺 sidecar）
+	{
+		auto model = makeModel({{"Lamp_A", 0}});
+		REQUIRE(applyProfileStyles(model, AssetProfile{}).has_value());
+		CHECK_FALSE(model.primitives[0].style.has_value());
+	}
+}
+
+TEST_CASE("applyProfileStyles：登记名 0 命中 = 启动错误（点名名字）；且失败路径不写任何 style") {
+	// 变异红线 15（0 命中判据）。plan §6 弱点①：登记即真相的另一半 = 登记错了要炸，
+	// 静默走回落 = 把"改名/删材质"藏进画面里（bistro 的 22 条靠这条钉住，e2e 见任务验收 4）。
+	const auto profile = makeProfile({{"Lamp_A", "light"}, {"Renamed_Away", "vegetation"}});
+	auto model = makeModel({{"Lamp_A", 0}, {"Wall_Stone", 1}});
+	const auto r = applyProfileStyles(model, profile);
+	REQUIRE_FALSE(r.has_value());
+	CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+	CHECK(msgHas(r.error(), "0 命中"));
+	CHECK(msgHas(r.error(), "Renamed_Away"));   // 点名未命中的那个
+	CHECK_FALSE(msgHas(r.error(), "Lamp_A"));   // 命中的不冤枉（消息只列未命中者）
+	// 🔴 失败路径不留半成品：顺序判据（存在性先于投影）——否则"启动错误"与"已改写的模型"
+	//    同时存在，抛异常前的状态取决于哪条判据先跑
+	CHECK_FALSE(model.primitives[0].style.has_value());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

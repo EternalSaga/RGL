@@ -2,11 +2,13 @@ module;
 #include <sol/sol.hpp>
 #include <glm/glm.hpp>
 #include <fmt/format.h>
+#include <filesystem>  // sidecarPathFor 的扩展名替换（GMF 例外清单成员，同 main_assets）
 export module asset_profile;
 
 import rlstd;
 import vkerror;
 import rllogger;
+import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分的输入形态，见模块头）
 
 /**
  * asset_profile —— 每模型资产 sidecar（`models/<name>.rgl.lua`，债-161）的装载器 + 判据本体。
@@ -17,9 +19,21 @@ import rllogger;
  * GMF 有 lua_read.cppm 先例（本模块的解析函数逐个 <100 行，不到拆 :impl 的门槛；若批 B 接线
  * 时膨胀再拆，缝已按职责画好：类型+判据在接口，装载在下方 loadAssetProfile）。
  *
- * ## 消费者（批 A = 护栏先于实现，**零生产接线**）
- * 批 B 的 scene_config / main_assets 装配（合并点 → docs/资产元数据_plan.md §3）+
- * tests/test_asset_profile.cppm。本批 main 不 import 本模块，出厂截图逐位不变是硬判据。
+ * ## 消费者（批 B 起有生产接线）
+ * `main_assets.cppm::uploadModelFile` = 装载点（模型解析后、顶点上传前）→ 本模块的
+ * `loadAssetProfile` + `reconcileAssetCounts` + `applyProfileStyles`；`scene_config` 的
+ * `rootTransformOf` 吃 `applyUnitScale`；`tests/test_asset_profile.cppm` 钉判据。
+ * 出厂截图三锚逐位不变 = 批 B 的硬判据（读数 → docs/还债总账.md 债-161 行）。
+ *
+ * ## 合并点与查序（为什么 import gltf_loader）
+ * 判据的**输入形态**就是 loader 产物：`primCount` 对 `GltfModel::primitives.size()`、
+ * `materialCount` 对 primitives 的 distinct materialIndex、风格按 `GltfPrimitive::materialName`
+ * 精确名查表。把这三个函数写在消费侧（main_assets）= 判据住在**只有可执行文件能 import** 的
+ * 分区里，`just test` 一条都打不到（同 `resolvePipelineSpecName` 当年从 main 抬进 scene_config
+ * 的理由）；写在 model_importer = 对账口径的**定义处**（本文件上方）与**实现处**分两处。
+ * ⟹ 缝 = 「sidecar 的事实如何投影到 loader 产物」，它天然吃 gltf_loader 的类型
+ * （同 rlbase 层，无逆向边）。运行期（C1 烘焙 / 每帧）不再需要 profile 对象：风格在装载期
+ * 并进 `GltfPrimitive::style`，单位修正在装载期并进 rootTransform（查序本体 → scene_config）。
  *
  * ## A6 落点（一对一裁决 + useProfile 门）
  * sidecar 与资产**严格一对一**：一个 glb 一份 `<name>.rgl.lua`，禁止 profile 反向认领资产
@@ -178,6 +192,53 @@ export float applyUnitScale(float entityScale, float unitScale) {
 		return entityScale;  // 门关：逐位返回入参，不引入任何新舍入
 	return entityScale * unitScale;
 }
+
+/**
+ * sidecar 路径约定 = 与模型**同名兄弟文件**（换扩展名为 `.rgl.lua`；A6「严格一对一」的载体。
+ * 键 = 文件名，不做任何模糊匹配——模糊匹配就是本计划要杀的 pattern 连连看）。
+ * `models/bistro_exterior.glb` → `models/bistro_exterior.rgl.lua`；路径段带点
+ * （`models/archive.old/a.glb`）只动**文件名**的扩展名；无扩展名 = 追加。
+ * @param modelFile 模型路径（CWD 相对，SceneEntityDesc::file 原值）
+ * @return sidecar 路径（**不保证存在**——存在性是 loadAssetProfile 三态出口之一）
+ */
+export std::string sidecarPathFor(std::string_view modelFile) {
+	std::filesystem::path p{std::string(modelFile)};
+	p.replace_extension(".rgl.lua");
+	return p.string();
+}
+
+/**
+ * 对账键 `materialCount` 的**实得分**：primitives 引用的 distinct materialIndex 个数
+ * （口径逐字见模块头「对账键口径」——不是 JSON `materials` 数组的字面 count）。
+ * -1「无材质」占一格：`model_importer_impl::buildMaterialAssets` 真给它建一条默认材质。
+ * @param model loader 产物
+ * @return distinct materialIndex 个数（空模型 = 0）
+ */
+export uint32_t countDistinctMaterialIndices(const GltfModel& model) {
+	std::set<int> distinct;
+	for (const auto& prim : model.primitives)
+		distinct.insert(prim.materialIndex);
+	return static_cast<uint32_t>(distinct.size());
+}
+
+/**
+ * **合并点本体**（plan §3「装载产物增风格字段」）：把 profile 的 materials 段按精确名投影进
+ * `GltfPrimitive::style`（写入者只有本函数——字段住在 loader，判据住在这里）。
+ * 未命中的图元留 nullopt = 未登记，运行期查序自行回落（scene_config::resolvePipelineSpecName）。
+ *
+ * 三条口径都不静默（plan §6 弱点①「0 命中或多命中即启动错误点名」——多命中那半边已由
+ * 装载期重名检查承担）：
+ *  - 🔴 **登记名 0 命中 = 启动错误**：sidecar 是显式登记，登记了资产里不存在的材质名
+ *    （改名 / 抄串 / 删材质）与计数对账失配同罪——「登记即真相」的另一半是登记错了要炸。
+ *  - 登记落在 `unlit` 图元上 = **warn 且不写** style：`KHR_materials_unlit` 是资产自己的
+ *    元数据，优先级高于按名字登记（查序里同一条顺序，两处不会给出不同答案），
+ *    静默吞掉一条登记更糟。
+ *  - 无 profile（门关）⟹ 调用方根本不进本函数 ⟹ style 全 nullopt = 现状逐位不变。
+ * @param model   loader 产物（就地写 `primitives[].style`）
+ * @param profile 已装载的 sidecar（materials 已保证精确名唯一）
+ * @return 有登记名 0 命中 = ConfigLoadFailed（消息点名全部未命中名）；否则 ok
+ */
+export std::expected<void, Error> applyProfileStyles(GltfModel& model, const AssetProfile& profile);
 
 namespace {
 
@@ -508,7 +569,59 @@ std::expected<void, Error> parsePack(sol::table root, AssetProfile& profile,
 	return {};
 }
 
+/**
+ * 合并的**生效半边**：逐图元按精确名查表写 `prim.style`（登记落在 unlit 图元上 = warn
+ * 且不写，理由见 applyProfileStyles 接口注释）。与「存在半边」（findUnregisteredNames）
+ * 分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记有没有落到图元上」与
+ * 「登记的名字在不在资产里」，unlit 图元恰好是两者唯一不同答案的那一格。
+ */
+void projectProfileStyles(GltfModel& model, const AssetProfile& profile) {
+	auto* logger = RLLogger::getInstance();
+	for (auto& prim : model.primitives) {
+		const std::string* style = styleForMaterial(profile, prim.materialName);
+		if (!style)
+			continue;
+		if (prim.unlit) {
+			if (logger)
+				logger->warn("asset profile: 材质 '{}' 登记 style='{}'，但图元带 "
+					"KHR_materials_unlit ⟹ 资产元数据优先，本条登记不生效",
+					prim.materialName, *style);
+			continue;
+		}
+		prim.style = *style;
+	}
+}
+
+/**
+ * 合并的**存在半边**：返回登记了、但资产里一个图元都不叫这个名字的材质名（逗号串，
+ * 无未命中 = 空串）。判据 = 「资产里出现过的材质名」集合，**含 unlit 图元的名字**——
+ * 登记存在性与登记生效性是两件事，后者上面已 warn，这里不该再把它报成"名字不存在"。
+ */
+std::string findUnregisteredNames(const AssetProfile& profile, const GltfModel& model) {
+	std::set<std::string> names;
+	for (const auto& prim : model.primitives)
+		names.insert(prim.materialName);
+	std::string missed;
+	for (const auto& m : profile.materials)
+		if (!names.contains(m.name))
+			missed += (missed.empty() ? "" : ", ") + m.name;
+	return missed;
+}
+
 }  // namespace
+
+/** applyProfileStyles 定义（三态与出声口径见接口注释；两半本体在上方匿名 namespace）。 */
+std::expected<void, Error> applyProfileStyles(GltfModel& model, const AssetProfile& profile) {
+	if (profile.materials.empty())
+		return {};  // 登记面为空：既无投影可做，也无 0 命中可报（空 sidecar ≠ 缺 sidecar）
+	// 🔴 顺序 = 先**存在性**后**投影**：登记错了（0 命中）⟹ 一个 style 都没写，
+	// 失败路径不留半成品状态（与 main_assets 里「对账在合并之前」同一条纪律）。
+	if (const std::string missed = findUnregisteredNames(profile, model); !missed.empty())
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("asset profile: materials 登记 0 命中（资产里没有这些材质名）：{}", missed)});
+	projectProfileStyles(model, profile);
+	return {};
+}
 
 /** loadAssetProfile 定义（三态契约见接口注释）：沙箱 dofile + 段调度 + 未知键 lint。 */
 std::expected<std::optional<AssetProfile>, Error> loadAssetProfile(

@@ -54,6 +54,7 @@ import scene_context;
 import shader_registry;
 import builtin_geometry;
 import asset_table;
+import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
@@ -106,6 +107,65 @@ const MeshletAsset* loadMeshletForModel(const std::string& modelFile, MeshletAss
 	// std::map 节点地址稳定（插入后不搬家）⟹ 返回的指针在容器存活期内一直有效。
 	return &store.byFile.emplace(modelFile, std::move(*loaded)).first->second;
 }
+/**
+ * 资产 sidecar 的**装载点**（债-161 批 B；plan §3「装载期合并」+ A6「同名兄弟文件一对一」）。
+ * 三态出口与失败口径（判据本体在 asset_profile，此处只定**启动语义**）：
+ *  - 文件缺失 → 返回 nullopt（门关 = 现状行为逐位不变）+ loadAssetProfile 自己的 warn；
+ *  - 登记错（解析/类型/重名）、计数对账失配、登记名 0 命中 → **抛**（拒启动，消息点名
+ *    登记值与实得值）。sidecar 是**显式登记**，登记错了炸在登记处，比带着错值渲染完再
+ *    归因便宜一整条链（同 validateBlendSupport 把 VVL 崩溃提前到装配期那条裁决）。
+ * 顺序契约：对账在风格合并**之前**——对账失败时 `prim.style` 一个都没写，不留半成品状态。
+ * @param modelFile 模型路径（CWD 相对，= UploadedModel::file）
+ * @param model     已解析的 loader 产物（就地写 primitives[].style）
+ * @return 已装载的 profile（交 UploadedModel 持有，unitScale 与后续 Phase 消费）；门关 = nullopt
+ * @note 任一失败 → 抛 std::runtime_error（orThrow 口径）
+ */
+std::optional<AssetProfile> loadAndMergeProfile(const std::string& modelFile, GltfModel& model) {
+	auto profile = orThrow(loadAssetProfile(sidecarPathFor(modelFile)),
+		"资产 sidecar 装载失败");
+	if (!profile)
+		return {};  // 门关：无 sidecar = 无对账、无合并、无登记（warn 已在 loader 里出过）
+	const uint32_t prims = static_cast<uint32_t>(model.primitives.size());
+	const uint32_t mats = countDistinctMaterialIndices(model);
+	orThrow(reconcileAssetCounts(*profile, prims, mats), "资产 sidecar 对账失败");
+	orThrow(applyProfileStyles(model, *profile), "资产 sidecar 风格合并失败");
+	// 生效证据（申报 ≠ 发射权：门开了到底吃没吃到，得在日志里读得到，不能只靠截图反推）
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("asset profile: {} ← {} 生效 unitScale={} prims={} mats={} styles={}",
+			modelFile, sidecarPathFor(modelFile), profile->asset.unitScale, prims, mats,
+			profile->materials.size());
+	return profile;
+}
+
+/**
+ * pattern 回落审计（债-161 批 B）：把「`material_styles` 兼容层正在被依赖」在装载期
+ * **一次一个材质名**地点名（不在 resolvePipelineSpecName 里出声的理由：它是纯函数，而 C1
+ * 每图元调一次、叠加条目再调一次 = 出厂规模下 3000+ 行同一条 warn）。
+ * 🔴 判据与查序**同源**：匹配本体只有 `patternStyleForMaterial` 一份；「未登记」的判据 =
+ * 装载期合并没写进 `prim.style`；unlit 图元不吃名字路由（与查序同一条顺序，两处不会给出
+ * 不同答案）。出厂态 materialRules 为空 ⟹ 首行早退 = 零日志零成本。
+ */
+void warnPatternFallbacks(const SceneConfig& scene, const GltfModel& model,
+	const std::string& modelFile) {
+	if (scene.materialRules.empty())
+		return;
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	std::vector<std::string_view> seen;
+	for (const auto& prim : model.primitives) {
+		if (prim.unlit || prim.style || std::ranges::find(seen, prim.materialName) != seen.end())
+			continue;
+		const std::string* hit = patternStyleForMaterial(scene, prim.materialName);
+		if (!hit)
+			continue;
+		logger->warn("scene: 材质 '{}' 走 material_styles pattern 回落（风格 '{}'）——pattern 表是"
+			"退役中的兼容层，请登记进 {} 的同名 sidecar（.rgl.lua）",
+			prim.materialName, *hit, modelFile);
+		seen.push_back(prim.materialName);
+	}
+}
+
 /** deferred light 条目的阴影描述槽（Phase 11 批 11.2）。为何抽出成函数而不内联：它为
  *  assembleBackEnd 多了一个返回值分支（认知复杂度 +1，已触 15 阈值）。
  * 与 bakePipelineEntries 里的同名 ensure 幂等（按名缓存，同尺寸/格式 → 同槽，不重建图）。
@@ -238,6 +298,7 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 			return;  // 同文件已上传（instancing 共享资产）
 		}
 		std::unique_ptr<GltfModel> mesh;
+		std::optional<AssetProfile> profile;
 		if (target)
 			mesh = std::make_unique<GltfModel>(aaTargetModel());  // 零文件依赖、零新 shader
 		else {
@@ -245,12 +306,16 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 			if (!modelResult)
 				throw std::runtime_error(modelResult.error().describe());
 			mesh = std::make_unique<GltfModel>(std::move(*modelResult));
+			// 债-161 批 B：sidecar 装载 + 对账 + 风格合并（在顶点上传**之前**——登记错了
+			// 不该先付一遍 481MB 上传的钱；aa_target 是内存合成模型，无"路径旁的 sidecar"）
+			profile = loadAndMergeProfile(key, *mesh);
+			warnPatternFallbacks(scene, *mesh, key);
 		}
 		auto assetIdsResult = uploadModelMeshes(device, resources, assets, *mesh);
 		if (!assetIdsResult)
 			throw std::runtime_error(assetIdsResult.error().describe());
 		out.models.push_back(UploadedModel{.file = key, .model = std::move(mesh),
-			.assetIds = std::move(*assetIdsResult), .instances = 1});
+			.assetIds = std::move(*assetIdsResult), .instances = 1, .profile = std::move(profile)});
 		// ★0-b2 簇产物加载 + ★1-a0 4 段 GPU 上传（按 file 去重后每文件至多一次）。门关 = 本块
 		// 不执行（逐位不变构造性成立）；门开也只进 meshlets / meshletGeometry 两个容器 + 日志，
 		// 不碰上面的上传路径、不建条目、不领 heap slot ⟹ 图像仍逐位不变。
@@ -308,7 +373,9 @@ void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& de
  *  能 import。原 forward 半边（styleMap + 缺 style 抛错）已随刀②.2 删除，
  *  docs/archive/图变体收敛_plan.md §5。 */
 std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimitive& prim) {
-	return resolvePipelineSpecName(scene, prim.materialName, prim.unlit, prim.alphaModeBlend);
+	// prim.style = sidecar 精确名登记的装载期投影（nullopt = 未登记 ⟹ 查序自行回落 pattern）
+	return resolvePipelineSpecName(scene, prim.materialName, prim.unlit, prim.alphaModeBlend,
+		prim.style ? std::string_view{*prim.style} : std::string_view{});
 }
 /** C1 管线条目烘焙（per unique 模型；风格派生 + 条目去重 + DIAG 分布日志）。 */
 void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
@@ -335,10 +402,11 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 		// 字段即数据源，与 MaterialAsset 一致性由 registerScene 金丝雀保证）→ 风格键经
 		// deferred_styles 表映射到管线规格名（缺表回落 deferred_geometry；forward 的 styles 表
 		// 半边已随刀②.2 删除）。
-		// Phase 8 批次 F：材质风格 = scene.lua material_styles 连连看（材质名含 pattern →
-		// 风格键，有序首个命中；默认规则 {Emissive→light, Foliage→vegetation}）。deferred 经
-		// deferredStyleMap 落规格名（植被/光源两路专属视觉对齐；deferred 变体把类别写进
-		// G-buffer emissive.a，light.frag 分支复刻已删除的 forward 视觉——历史对偶）。
+		// 材质风格（债-161 批 B 换源）= 资产 sidecar 的精确名登记（装载期已并进
+		// GltfPrimitive::style）；scene.lua material_styles 的 pattern 连连看退为**未登记时的
+		// 兼容层**（默认集已清空，命中由装载期审计点名）。deferred 经 deferredStyleMap 落规格名
+		// （植被/光源两路专属视觉对齐；deferred 变体把类别写进 G-buffer emissive.a，
+		// light.frag 分支按类分支——债-131 的 isLamp 入口就是这条风格键，plan §1.2）。
 		// 风格 → 管线规格名 = resolvePrimitiveSpecName 共享函数（★1-a1ii-α：派生逻辑抬出，
 		// 叠加条目与本体条目同源；原 lambda 删除——独立计分注释随宿主一并搬至定义处）。
 		auto addPrimitiveEntry = [&](const GltfPrimitive& prim, size_t i) {

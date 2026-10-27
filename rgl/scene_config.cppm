@@ -69,6 +69,8 @@ export struct SceneEntityDesc {
 	// rotation/scale **不在**绝对层——欧拉角与均匀缩放是方向/尺度量，平移无关，保持 float。
 	glm::dvec3 position{0.0, 0.0, 0.0};
 	glm::vec3 rotation{0.0f};
+	/** **实例**均匀缩放（债-161 批 B 归位：资产单位修正不住这里，住 sidecar 的 asset.unitScale，
+	 *  两者经 applyUnitScale 相乘——见 rootTransformOf 头注释）。 */
 	float scale = 1.0f;
 };
 
@@ -84,6 +86,12 @@ export struct SceneConfig {
 	// forward 规格与 styles 配置键同刀消失（docs/archive/图变体收敛_plan.md §5）。
 	// Phase 8 批次 F：材质名连连看规则表（有序，首个命中生效）——材质名含 pattern → 风格键。
 	// 风格键经 deferredStyleMap 落规格名；空 = 全走 pbr。
+	// 🔴 **债-161 批 B 起它是退役中的兼容层**：风格的第一来源是资产 sidecar 的精确名登记
+	// （`models/<name>.rgl.lua` → `GltfPrimitive::style`），本表只在**未登记**时兜底，命中即
+	// warn 点名（查序 → resolvePipelineSpecName）。默认集里**不再有** pattern（原
+	// {Emissive→light, Foliage→vegetation} 是 bistro 的命名习惯，已按实测全量迁进它的
+	// sidecar）⟹ 出厂态本表为空 = 回落面为空。字段与 `material_styles` 解析**保留**：
+	// 无 sidecar 的资产（第三方 glb 直读）仍靠它路由，清零即删（plan §3）。
 	std::vector<std::pair<std::string, std::string>> materialRules;
 	std::map<std::string, std::string> deferredStyleMap;  // 风格名→deferred 规格名（缺省风格 = deferred_geometry）
 	// 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批风格键**在透明族里的落点。
@@ -211,9 +219,11 @@ export inline constexpr std::string_view kTransparentSpec = "transparent";
  * CXX_MODULES FILE_SET 只有可执行文件自己能 import，"blend 永远拿不到 G-buffer 规格"
  * 这条护栏在 main 里写不出测试；本模块在 rlbase，`just test` 直接打）。
  *
- * 两步，各管一个独立维度：
- *  ① **风格键**：`unlit` → "unlit"，否则 "pbr" 再经 scene.lua `material_styles` pattern
- *     有序首个命中改写（植被 / 光源）；
+ * 三步，各管一个独立维度：
+ *  ① **风格键**（查序 = 登记优先，债-161 批 B）：`unlit` → "unlit"（资产自带元数据，
+ *     不参与名字路由）；否则 `profileStyle` 非空 → 用它（= 资产 sidecar 的**精确名登记**，
+ *     登记即真相）；否则 `material_styles` pattern 有序首个命中（**退役中的兼容层**，
+ *     命中即 warn 点名）；否则 "pbr"。
  *  ② **族**：`alphaModeBlend` 决定查 `transparent_styles` 还是 `deferred_styles`，
  *     缺格回落各自族的基础规格（② 是透明混合管线刀1 新加的那一步）。
  *
@@ -228,10 +238,26 @@ export inline constexpr std::string_view kTransparentSpec = "transparent";
  * @param materialName glTF 材质名（pattern 匹配对象，可为空）
  * @param unlit glTF `KHR_materials_unlit` 存在性
  * @param alphaModeBlend glTF `alphaMode == "BLEND"`
+ * @param profileStyle 资产 sidecar 登记的风格键（`GltfPrimitive::style` 解包值；空 = 未登记
+ *                     ⟹ 走 pattern 回落。优先级见 ①，判据本体只有一处）
  * @return 管线规格名（交 `ShaderRegistry::findSpec` 落 SPV 对）
  */
 export std::string resolvePipelineSpecName(const SceneConfig& scene,
-	std::string_view materialName, bool unlit, bool alphaModeBlend);
+	std::string_view materialName, bool unlit, bool alphaModeBlend,
+	std::string_view profileStyle = {});
+
+/**
+ * 材质名 pattern 连连看的**匹配本体**（有序首个命中）。债-161 批 B 起它只剩两个消费者：
+ * `resolvePipelineSpecName` 查序的第二档（回落）与装载期回落审计（main_assets 的 warn）。
+ * 抽成函数的理由不是复用本身，是**只留一份匹配循环**：查序与审计各写一遍 `find`，
+ * 「首中序」这条语义就有两个真相源（改一处漏一处 = 审计报的与路由做的不一致，
+ * 而那正是本批要杀的病形态）。出厂态 `materialRules` 为空 ⟹ 本函数恒返回 nullptr。
+ * @param scene        场景配置（materialRules 有序规则表）
+ * @param materialName glTF 材质名（子串匹配对象，可为空）
+ * @return 命中的风格键指针（指向 scene 内部，生命周期随 scene）；无命中 = nullptr
+ */
+export const std::string* patternStyleForMaterial(const SceneConfig& scene,
+	std::string_view materialName);
 
 /**
  * 从 Lua 配置（configs/scene.lua）初始化场景（字段可选，缺省回落默认值）。
@@ -279,10 +305,21 @@ export inline glm::dvec3 wetSceneAnchorOf(const SceneConfig& scene) {
  * 判据 = tests/test_root_transform_absolute.cppm（保真度 + 乘法顺序同构 + 生产点落库三组）。
  * 依赖方向不变：本模块在 rlbase，只认 glm 与自己的配置类型，不认任何执行层模块。
  *
- * @param ent 一条 entity 声明（position 绝对层 double，rotation/scale float）
+ * ## 资产单位修正（债-161 批 B）
+ * `unitScale` = 该 entity 所用**资产**的 unitScale（sidecar `asset.unitScale`，经
+ * `applyUnitScale(ent.scale, unitScale)` 与实例缩放相乘）。它存在的全部理由：
+ * 「bistro 是厘米单位」是资产固有事实，过去被写成 `entities[].scale = 0.01`
+ * （实例变换），本批把它搬回 sidecar，`scale` 恢复"实例缩放"本义。
+ * 🔴 **门关（无 sidecar / 键缺失）= 1.0f ⟹ `applyUnitScale` 恒等早退逐位返回 ent.scale**，
+ * 不引入任何新舍入（早退为什么必须是早退 → asset_profile::applyUnitScale 头注释）。
+ * 出厂迁移（scale 0.01 → scale 缺省 1.0 + unitScale 0.01）的逐位等价判据 =
+ * tests/test_root_transform_absolute.cppm「出厂迁移等价」用例 + 三锚截图。
+ *
+ * @param ent       一条 entity 声明（position 绝对层 double，rotation/scale float）
+ * @param unitScale 资产单位修正（> 0；1.0f = 无 sidecar / 未登记 = 逐位不变）
  * @return 根位姿矩阵（**绝对层 double**：批 3 第二刀起平移列不再经 float 影子；
  *         线性部分仍是 float 合成的无损提升，理由见函数体注释与 SceneEntityDesc 契约）
  */
-export glm::dmat4 rootTransformOf(const SceneEntityDesc& ent);
+export glm::dmat4 rootTransformOf(const SceneEntityDesc& ent, float unitScale = 1.0f);
 
 }  // namespace RGL

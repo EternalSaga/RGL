@@ -1,7 +1,10 @@
 # 资产元数据（per-model 参数与模型绑定的分家与承载）
 
-> **状态**：调研（2026-10-27 立）。方向已与用户对话确认（sidecar 先行 → 收编打包产物 →
-> glb 扩展等触发条件），**未开工、未排期**。开工时需用户放行（它会动出厂截图锚的装配路径）。
+> **状态**：现行（2026-10-27 立，同日 Phase 1 落地：批 A `983b390` = 装载器 + 判据 + 出厂
+> 草稿，批 B = 接线 + 出厂迁移 + 验收）。**Phase 1 已落地**：`asset` + `materials` 两段生效，
+> `pack` 段只存不读；出厂三锚逐位不变 + 对账阳性锚 e2e + 五条变异读数 → 债-161 行。
+> **Phase 2 未做、等触发**（前置 = Phase 1 结案后 `meshlet_pack` 那条线开工）；Phase 3 是条件
+> 路由。本文的分家判据/A6 裁决/弱点仍然现行——**动 sidecar 格式或消费点前先读本文 §2/§3/§6**。
 > 台账挂号：债-161（→ `docs/还债总账.md` §2.3）。
 > ⚠ 本文与「HDR 过曝判据」那条在途线无关，勿混读。
 
@@ -71,10 +74,19 @@ return {
 }
 ```
 
-- **合并点**：装载产物 `GltfPrimitive`/`MaterialAsset` 增风格与单位字段，`AssetTable`
-  （ECS 规范 5：资产层单一数据源）成唯一消费面；`bakePipelineEntries` /
-  `resolvePipelineSpecName` 的查表顺序改为 **sidecar 登记 →（缺登记时）pattern 表回落 + 告警**，
-  pattern 表清零即删。
+- **合并点（落地形态，与上面草案有三处差别——照草案实现会踩坑，逐条记在这）**：
+  1. `materials` 是**数组** `{ name=…, style=… }`，不是"材质名直接当键"的 map：Lua 表**重复键
+     静默覆盖** ⟹ map 形态下 §6 弱点①要求的"多命中即启动错误"结构性写不出来（数组形态可检，
+     判据 = `asset_profile.cppm::parseMaterials` + tests）。
+  2. 风格字段只进 **`GltfPrimitive::style`**，不进 `MaterialAsset`：风格在 **C1 烘管线条目**时
+     就要用，而材质资产要到 C2 `registerScene` 才进表（同 `alphaModeBlend` 那条时序契约，
+     `main_assets.cppm::validateBlendSupport` 头注释）。挂 MaterialAsset = C1 拿不到登记。
+  3. 合并发生在**装载期**（`main_assets::loadAndMergeProfile`：解析模型后、顶点上传前），
+     运行期与 C1 都不再需要 profile 对象；profile 本体随 `UploadedModel::profile` 活着，
+     现存消费 = `asset.unitScale`（`rootTransformOf`），bounds/pack 留给 Phase 2。
+  查表顺序已按本文落地：**sidecar 精确名登记 →（未登记时）pattern 表回落 + 装载期审计点名 →
+  pbr**（`resolvePipelineSpecName`，`unlit` 元数据排在登记之前）。C++ 默认 pattern 集已清空
+  ⟹ 出厂态回落面为空；pattern 表清零即删这条仍然成立。
 - **缺省语义**：sidecar 缺失 = 现状逐位不变（门关态护栏照常成立）；某键缺失 = 该键现状值。
 - **验收判据（Phase 1 的硬门）**：把 bistro 全部在册参数迁进 sidecar 后，出厂态与门关态
   **截图逐位不变**（`just regress` 现行三锚，配方 → skill `rgl-verify`，锚值不在本文抄）。
@@ -83,7 +95,7 @@ return {
 
 | 阶段 | 内容 | 机器判据 | 触发/前置 |
 |---|---|---|---|
-| **1 sidecar** | Lua profile：`asset` + `materials` 两段生效；scene.lua 删 `material_styles`、entities.scale 语义归位 | 新纯函数单测进 rlbase（profile 解析 + 合并 + 对账键失配必红，含反向用例）；逐位迁移验收；未知键 lint 复用现成键轨迹 | 用户放行（动装配路径） |
+| **1 sidecar**（✅ 已落地 2026-10-27，批 A `983b390` + 批 B；逐位与 e2e 读数 → 债-161 行） | Lua profile：`asset` + `materials` 两段生效；scene.lua 删 `material_styles`、entities.scale 语义归位（**追加**：C++ 默认 pattern 集一并清空，否则"回落面为空"不成立） | 新纯函数单测进 rlbase（profile 解析 + 合并 + 对账键失配必红，含反向用例）；逐位迁移验收；未知键 lint 复用现成键轨迹 | 用户放行（动装配路径） |
 | **2 收编产物** | `pack` 段进 meshlet_pack 产物尾部新段（抬 formatVersion）；CLI 门槛从命令行退场、进 configFingerprint | 既有段表自洽校验 + 工具版本拒读纪律自动覆盖；打包器单测同侧 | Phase 1 结案 |
 | **3 切换触发** | ① DCC 往返需求出现 → profile 挪 `extras`/自定义 extension（loader 泛型扩展读取现成）② 运行时 meshlet-first → 纹理改走产物，多 buffer 限制消失 | —— | **条件路由**：没有触发就永久停在 Phase 2 |
 
@@ -107,6 +119,12 @@ return {
   接受它——这是"零成本出声"与"哈希重算 1s"之间的选择，先例立场见 §3 注释（同 meshlet_asset 裁决 1）。
 - 数字纪律：本文所有 bistro 读数（1591/132/包围球）抄自 scene.lua 注释，**开工时按 `just reflect`
   口径实测复核后再入正式 sidecar**，别把注释当真相源。
+  ✅ **已按实测复核入库**（2026-10-27 批 A）：`primCount=1591` / `materialCount=132` 复核成立，
+  但**口径不是 JSON 字面数**——materialCount = primitives 引用的 distinct materialIndex 个数
+  （未被引用的材质不进资产表，两口径在 bistro 上恰好重合）；`Emissive` 含串的材质实测 **12** 条
+  （scene.lua 原注释写 10，已按实测登记并改注释）；本文草案的包围球 `center=(-3.4,0.6,17.7)
+  r=59.7` 是 **castle_of_loarre 的**（抄串），bistro 实测 = `(14.37,8.56,2.98) r=116.26`；
+  纹理实测 405 张（注释写 395）。真相源 = `models/bistro_exterior.rgl.lua` + loader 日志行。
 
 ## 7. 指针
 

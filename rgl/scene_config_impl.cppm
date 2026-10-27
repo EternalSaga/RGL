@@ -11,6 +11,7 @@ import vkerror;
 import rllogger;
 import scene_context;
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（这里与 camera_config_impl 曾各有一份逐行同构副本）
+import asset_profile;  // 债-161 批 B：applyUnitScale（rootTransformOf 的资产单位修正，恒等早退 = 门关逐位不变）
 
 namespace RGL {
 
@@ -65,7 +66,13 @@ SceneConfig defaultSceneConfig() {
 		{"transparent_unlit", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent_unlit.frag.spv"},
 	};
-	cfg.materialRules = {{"Emissive", "light"}, {"Foliage", "vegetation"}};
+	// 原 cfg.materialRules = {{Emissive→light}, {Foliage→vegetation}} 已删（债-161 批 B）：
+	// 那两条是 **bistro 的命名习惯**被编译进引擎当全局默认，换资产即整批静默作废，且它让
+	// 「回落面」永远非空 ⟹ pattern 表永远删不掉（plan §3「pattern 表清零即删」）。
+	// 风格的第一来源 = 资产 sidecar 精确名登记（bistro 的 22 条已按实测迁进
+	// models/bistro_exterior.rgl.lua）；本表**默认空**，只在 scene.lua 写了 material_styles
+	// 时才有内容（无 sidecar 的资产的兜底路，命中即 warn）。判据 =
+	// tests/test_scene_config.cppm「缺文件回落默认」+「查序」两组。
 	// unlit 必须上榜（2026-10-18）：缺表回落 deferred_geometry = KHR_materials_unlit
 	// 材质被静默打光（D1 破口本体，见 deferred_geometry_unlit.frag.slang 头注）。
 	cfg.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
@@ -80,16 +87,33 @@ SceneConfig defaultSceneConfig() {
 	return cfg;
 }
 
-/** resolvePipelineSpecName 定义（契约见 scene_config.cppm，两步派生 + blend 护栏都在那里）。 */
+/** patternStyleForMaterial 定义（契约见 scene_config.cppm：匹配本体只此一份，查序与审计共用）。 */
+const std::string* patternStyleForMaterial(const SceneConfig& scene, std::string_view materialName) {
+	for (const auto& [pattern, styleKey] : scene.materialRules)
+		if (materialName.find(pattern) != std::string_view::npos)
+			return &styleKey;
+	return nullptr;
+}
+
+/**
+ * resolvePipelineSpecName 定义（契约见 scene_config.cppm，三步派生 + blend 护栏都在那里）。
+ * 🔴 查序（债-161 批 B）：`unlit` 元数据 → sidecar 精确名登记 → pattern 回落 → pbr。
+ * 前两条**互斥且有序**：登记是显式真相，命中就不再问 pattern（否则改名/加登记时
+ * 两条来源同时生效，谁赢取决于谁先写——正是本批要杀的形态）；unlit 排在登记之前，
+ * 因为它是资产自己声明的元数据而不是按名字猜（登记落在 unlit 图元上由
+ * asset_profile::applyProfileStyles 当场 warn，不静默失效）。
+ * 本函数**不出声**（它是纯函数，而 C1 每图元调一次 = 一次刷屏 1591×2 行）：「pattern 回落
+ * 正在被依赖」这件事由装载期审计点名一次一个材质名，判据源同一个
+ * patternStyleForMaterial（→ main_assets.cppm::warnPatternFallbacks）。
+ */
 std::string resolvePipelineSpecName(const SceneConfig& scene, std::string_view materialName,
-	bool unlit, bool alphaModeBlend) {
+	bool unlit, bool alphaModeBlend, std::string_view profileStyle) {
 	std::string style = unlit ? "unlit" : "pbr";
 	if (!unlit) {
-		for (const auto& [pattern, styleKey] : scene.materialRules)
-			if (materialName.find(pattern) != std::string_view::npos) {
-				style = styleKey;
-				break;
-			}
+		if (!profileStyle.empty())
+			style = std::string{profileStyle};
+		else if (const std::string* hit = patternStyleForMaterial(scene, materialName))
+			style = *hit;  // 兼容层（装载期审计对它点名一次一个名字，见函数头）
 	}
 	// 🔴 族判据在风格查表**之前**：blend 图元永不查 deferredStyleMap（护栏本体，理由见接口注释）
 	const auto& map = alphaModeBlend ? scene.transparentStyleMap : scene.deferredStyleMap;
@@ -600,7 +624,7 @@ std::vector<std::string> sceneConfigKnownKeys() {
 	return keys;
 }
 
-glm::dmat4 rootTransformOf(const SceneEntityDesc& ent) {
+glm::dmat4 rootTransformOf(const SceneEntityDesc& ent, float unitScale) {
 	// 平移在 **double 域**起步（相对坐标批 3 第二刀，docs/相对坐标地基_plan.md §3 批 3）：
 	// ent.position 本来就是绝对层 double，旧式 `glm::translate(glm::mat4(1.0f),
 	// glm::vec3(ent.position))` 在**生成的那一刻**就把它收窄回 float ⟹ 绝对层拿到的只是
@@ -616,7 +640,10 @@ glm::dmat4 rootTransformOf(const SceneEntityDesc& ent) {
 	rs = glm::rotate(rs, glm::radians(ent.rotation.x), glm::vec3(1.0f, 0.0f, 0.0f));
 	rs = glm::rotate(rs, glm::radians(ent.rotation.y), glm::vec3(0.0f, 1.0f, 0.0f));
 	rs = glm::rotate(rs, glm::radians(ent.rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
-	rs = glm::scale(rs, glm::vec3(ent.scale));
+	// 均匀缩放 = 实例缩放 × 资产单位修正（债-161 批 B）。🔴 走 applyUnitScale 而不是直接乘：
+	// unitScale == 1.0f（无 sidecar / 键缺失 = 门关）时它**逐位返回 ent.scale**，
+	// 恒等由结构保证，不赌「乘 1.0 恰好不舍入」（纪律 → asset_profile::applyUnitScale 头注释）。
+	rs = glm::scale(rs, glm::vec3(applyUnitScale(ent.scale, unitScale)));
 	return glm::translate(glm::dmat4(1.0), ent.position) * glm::dmat4(rs);
 }
 

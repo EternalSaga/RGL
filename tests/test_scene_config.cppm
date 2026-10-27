@@ -146,7 +146,7 @@ bool hasUnknownKeyWarn(const std::string& delta, std::string_view prefix, std::s
 // scene_config
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 9 管线 + 两族各 3 风格 + 空 entities") {
+TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 9 管线 + 两族各 3 风格 + **空 pattern 表** + 空 entities") {
 	// 缺文件路径：temp 目录下不存在的名
 	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_scene.lua").string();
 	auto r = loadSceneConfig(missing);
@@ -157,7 +157,13 @@ TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 
 	// **实际行为**：缺文件路径**不经 parseEntities**，entities 保持**空**——
 	// 与"存在但空的 lua"不同（下一条），这个不对称是既有语义，钉住防"顺手统一"。
 	CHECK(r->pipelines.size() == 9);
-	CHECK(r->materialRules.size() == 2);
+	// 🔴 债-161 批 B：默认集里**不再有** material_styles pattern（原 {Emissive→light,
+	// Foliage→vegetation} 是 bistro 的命名习惯被编译进引擎当全局默认）。风格的第一来源 =
+	// 资产 sidecar 精确名登记；本表为空 ⟹ **出厂态回落面为空**（plan §3「pattern 表清零即删」
+	// 的前置）。这条断言就是"回落面为空"的机器形态：把它改回 == 2 的唯一途径是往
+	// defaultSceneConfig 里塞回 bistro 专用 pattern。
+	CHECK(r->materialRules.empty());
+	CHECK(patternStyleForMaterial(*r, "Emissive_Lamp") == nullptr);  // 兜底面对出厂名不响应
 	CHECK(r->deferredStyleMap.size() == 3);
 	// unlit 2026-10-18 起**必须在榜**（.at 缺键即抛 = 断言）：KHR_materials_unlit 材质
 	// 回落 deferred_geometry 被静默打光 = D1 破口本体（探针重立实测抓出）。
@@ -564,7 +570,12 @@ return { environment = { dir = "sky", faces = { "px", "nx", "py", "ny", "pz", "n
 TEST_CASE("resolvePipelineSpecName：blend 决定族、风格决定族内哪一支；blend 永不拿 G-buffer 规格") {
 	// ⚠ **不是 `SceneConfig d;`**：materialRules / 两张风格表**没有类内初始化器**，默认构造 =
 	// 全空（默认值住 defaultSceneConfig()，同 DiagnosticsConfig 的"结构体默认 = 交付形态"不同）。
-	const SceneConfig d = defaultSceneConfig();
+	// ⚠ 债-161 批 B 起 defaultSceneConfig() 的 materialRules **也是空的**（默认集删了），
+	// 而本用例要验的正是"pattern 兜底 + 族判据"这套机制本身 ⟹ 规则表在此**显式铺**，
+	// 不靠任何默认（铺的就是被测机制的输入，不是被测码的副本）。
+	SceneConfig d = defaultSceneConfig();
+	d.materialRules = {{std::string("Emissive"), std::string("light")},
+		{std::string("Foliage"), std::string("vegetation")}};
 	// ① blend=false：与刀1 之前逐字同结果（回归锚，四条覆盖 unlit/两 pattern/回落）
 	CHECK(resolvePipelineSpecName(d, "", true, false) == "deferred_geometry_unlit");
 	CHECK(resolvePipelineSpecName(d, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
@@ -598,6 +609,76 @@ TEST_CASE("resolvePipelineSpecName：blend 决定族、风格决定族内哪一�
 	one.transparentStyleMap["vegetation"] = "my_blend_veg";
 	CHECK(resolvePipelineSpecName(one, "Foliage_Tree_01", false, true) == "my_blend_veg");
 	CHECK(resolvePipelineSpecName(one, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
+}
+
+// ── 查序（债-161 批 B）：unlit 元数据 → sidecar 精确名登记 → pattern 回落 → pbr ──────────
+// 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName 的第 ① 步。
+// 🔴 **变异红线**（本用例存在的全部理由；rgl-test-discipline §变异）：
+//  E 查序反过来（pattern 先吃：把 profileStyle 分支挪到 pattern 之后，或把 `else if` 改成
+//    `if`）→ 「登记与 pattern 冲突时登记赢」红。**这条就是任务要的"查序反过来应红"**：
+//    出厂态（pattern 表空）它不响，所以必须有一张两侧都给值的表——本用例的 d 就是那张表。
+//  F profileStyle 判据写成恒真（`if (true)` / 去掉 !empty()）→ 「未登记时仍走 pattern」红、
+//    「pbr 回落」红（专防"登记永远赢，包括没登记的时候"这种把 nullopt 读成空串的形状）。
+//  G profileStyle 判据恒假（删掉那一支）→ 登记三条全红（= 接线白做，回落面吞掉登记）。
+//  H unlit 与登记的先后反过来（登记吃 unlit）→ 「unlit 压过登记」红。
+//  I 族判据被动过（blend 拿 deferred）→ 由上面那条用例的 ③ 穷尽形式守着，本用例只补
+//    「登记换的是**风格**不是**族**」这一格（profileStyle 非空 + blend=true 必须落透明族）。
+TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 > pbr；登记换风格不换族") {
+	SceneConfig d = defaultSceneConfig();
+	d.materialRules = {{std::string("Emissive"), std::string("light")},
+		{std::string("Foliage"), std::string("vegetation")}};
+	// ① 登记命中 ⟹ 用它，**不再问 pattern**（两侧给不同的值才测得出先后：材质名刻意同时
+	//    含 "Emissive"（pattern → light）与登记给 vegetation）
+	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "vegetation")
+		== "deferred_geometry_vegetation");
+	CHECK(resolvePipelineSpecName(d, "Foliage_Tree", false, false, "light")
+		== "deferred_geometry_light");
+	// ② 未登记（profileStyle 空 = GltfPrimitive::style == nullopt）⟹ pattern 兜底照旧
+	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false) == "deferred_geometry_light");
+	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "") == "deferred_geometry_light");
+	// ③ 两侧都不中 ⟹ pbr 回落（deferred 本体）
+	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "") == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "pbr") == "deferred_geometry");
+	// ④ unlit 是资产自己的元数据，压过按名字登记（裁决 → resolvePipelineSpecName 头注释）
+	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", true, false, "vegetation")
+		== "deferred_geometry_unlit");
+	// ⑤ 登记换的是**风格**，族判据（blend → 透明族）一格不动：同一个登记值两族各落一次
+	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, true, "vegetation")
+		== "transparent_vegetation");
+	CHECK(resolvePipelineSpecName(d, "Wall_Stone", false, false, "vegetation")
+		== "deferred_geometry_vegetation");
+	// ⑥ 出厂态（pattern 表为空 = defaultSceneConfig 原样）：登记是唯一来源，未登记必落 pbr。
+	//    这条钉的是"删掉 C++ 默认集"之后出厂回落面确实为空（与上面「缺文件回落默认」那条
+	//    的 materialRules.empty() 互为表里：那里数表，这里问结果）。
+	const SceneConfig factory = defaultSceneConfig();
+	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false) == "deferred_geometry");
+	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false, "light")
+		== "deferred_geometry_light");
+}
+
+// ── patternStyleForMaterial：匹配本体（查序第二档与装载期回落审计共用的那一份循环）──────
+// 变异红线：J 首中 → 末中（去掉 return）→ 「两条都命中取第一条」红；
+// K `find` 改成精确 ==（匹配算子换掉）→ 「子串命中」红；
+// L 空表返回非空（比如回落 "pbr"）→ 「空表 nullptr」红——审计与查序都靠 nullptr 分辨"没命中"。
+TEST_CASE("patternStyleForMaterial：有序首个命中；子串/大小写/空表各归位；命中返回表内值") {
+	SceneConfig d = defaultSceneConfig();
+	d.materialRules = {{std::string("Emissive"), std::string("light")},
+		{std::string("Foliage"), std::string("vegetation")}};
+	const std::string* hit = patternStyleForMaterial(d, "Paris_StringLights_Emissive");
+	REQUIRE(hit != nullptr);
+	CHECK(*hit == "light");
+	CHECK(patternStyleForMaterial(d, "Foliage_Trunk") != nullptr);
+	// 子串即命中（这是 pattern 的本行，与 sidecar 的精确名相对）；大小写敏感
+	CHECK(patternStyleForMaterial(d, "emissive_lamp") == nullptr);
+	CHECK(patternStyleForMaterial(d, "Wall_Stone") == nullptr);
+	// 两条都命中 ⟹ 取**第一条**（有序首中；审计与查序共用同一份顺序）
+	const std::string* both = patternStyleForMaterial(d, "Foliage_Emissive_Mix");
+	REQUIRE(both != nullptr);
+	CHECK(*both == "light");
+	// 空表 = 出厂态 ⟹ 恒 nullptr（回落面为空的判据源）
+	CHECK(patternStyleForMaterial(defaultSceneConfig(), "Emissive_Lamp") == nullptr);
+	// 空材质名（未命名材质）不被任何非空 pattern 命中
+	CHECK(patternStyleForMaterial(d, "") == nullptr);
 }
 
 TEST_CASE("scene_config：transparent_styles 与 deferred_styles 各自覆盖默认（共用 parseStyleMap）") {

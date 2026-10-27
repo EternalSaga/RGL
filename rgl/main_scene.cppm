@@ -94,9 +94,11 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 			continue;
 		auto& um = assets.models[assets.modelOf.at(
 			target ? std::string(aaTarget::kModelKey) : ent.file)];
+		// unitScale = 该模型 sidecar 的资产单位修正（债-161 批 B；无 sidecar = 1.0f = 逐位不变，
+		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
 		registerScene(registry, *um.model, std::span<const uint32_t>(um.assetIds),
 			std::span<const uint32_t>(um.textureIds.base), resources, table,
-			rootTransformOf(ent));
+			rootTransformOf(ent, um.unitScale()));
 	}
 	// scene data 容量契约（Phase 5 批次 2，Phase 6 instancing 改**实例矩阵槽**计数
 	//——资产共享后 meshSize < 槽数才是常态）：对象矩阵表按实例槽索引，超容量 =

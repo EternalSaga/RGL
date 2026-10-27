@@ -576,7 +576,7 @@ class Piece:
     def __post_init__(self):
         if self.color not in PAL.values():
             raise ValueError(f"piece {self.name}: color {self.color} not in fixed PAL")
-        # 材质名连连看防御（configs/scene.lua material_styles：材质名含 "Emissive" →
+        # 材质名连连看防御（material_styles pattern：材质名含 "Emissive" →
         # light 风格、含 "Foliage" → 植被风格）：非自发光 piece 的名字若意外包含这两个
         # 子串，会被静默改路由、渲染到另一条管线上，piece 颜色对应的"预期值"整个作废。
         # style_routed=True = 作者显式声明这次路由是设计（见字段注）。
@@ -1934,7 +1934,8 @@ def scene_blend_sort() -> Scene:
 # 任何"只给一臂改几何"的写法都会让另一臂跟着变，所以想不同源都难。
 #
 # ## 为什么是三支 lit 变体、为什么 α 取两档
-# 三个 pane 的**材质名**分别命中 configs/scene.lua material_styles 的两条 pattern（"Foliage"
+# 三个 pane 的**材质名**分别命中 material_styles 的两条 pattern（qa/configs/blend_lit/scene.lua
+# 自带那两条；债-161 批 B 起出厂配置与 C++ 默认集都不再有 pattern）（"Foliage"
 # → vegetation、"Emissive" → light），第三条不命中 = pbr 回落。⟹ 一次运行把
 # transparent / transparent_vegetation / transparent_light 三支 SPV 全打上像素。
 # （OPAQUE 臂同名字走 deferred_geometry 那三格 —— 名字换的是**族**，两臂各得其所。）

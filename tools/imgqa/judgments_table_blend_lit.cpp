@@ -161,7 +161,12 @@ const std::vector<JudgmentInfo>& blendLitPixelJudgments()
              "实现，故两处注释互指——改一处必须改另一处）",
              "rgl/utils.cppm 的 vulkanDebugCallback（severity 映射的真相源：什么落 [error]）",
              "本机实测（2026-10-24）：两臂各一次启动，[error] = 0 + 0（`just smoke` 对同一份"
-             "冻结配置独立读数亦为 errors=0 warnings=0）"}},
+             "冻结配置独立读数亦为 errors=0 warnings=0）",
+             "⚠ 读数已过时到 2026-10-27（债-161 批 B）：本条判据只看 [error]，warning 侧"
+             "现在**按设计**有 3 条（models/blend_lit.rgl.lua 不存在 = sidecar 门关 1 条 + "
+             "pane_Foliage/pane_Emissive 各 1 条 pattern 回落点名）。后两条正是本靶靠 pattern "
+             "路由的证据，不是回归；本靶的 material_styles 已随 C++ 默认集删除而写进"
+             "qa/configs/blend_lit/scene.lua 自己（不写 = 三支 pane 只剩一支 SPV 在画）"}},
     };
     return kPart;
 }

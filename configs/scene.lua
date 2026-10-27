@@ -5,13 +5,19 @@ return {
     -- model = "models/grass_variations.glb",  -- 快速排查模型（4 primitive / 1 张内嵌 PNG，全 BLEND）
     -- model = "models/castle_of_loarre.glb",  -- Loarre 城堡：11 primitive / 1 纹理，包围球 center=(-3.4,0.6,17.7) r=59.7
     -- model = "models/kyoto_fushimi_inari_taisha_temple.glb",  -- 伏见稻荷大社：18 primitive / 3 纹理，包围球 center≈(0,0,0) r=73.3
-    model = "models/bistro_exterior.glb",  -- Phase 7 D1 测试主场景：2.8M 三角 / 1591 primitive / 395 纹理
+    model = "models/bistro_exterior.glb",  -- Phase 7 D1 测试主场景。它的**资产固有事实**
+                                           -- （primitive/材质计数、包围球、单位修正、材质风格
+                                           -- 登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
+                                           -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
 
     -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
     -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
-    -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity
+    -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity。
+    -- scale = **实例缩放**（债-161 批 B 归位）：bistro 的厘米单位修正不是实例属性，
+    -- 住 models/bistro_exterior.rgl.lua 的 asset.unitScale = 0.01，两者经 applyUnitScale 相乘
+    -- （无 sidecar 的资产 = 1.0 ⟹ 逐位不变）。
     entities = {
-        { type = "model", file = "models/bistro_exterior.glb", scale = 0.01 },
+        { type = "model", file = "models/bistro_exterior.glb" },
     },
 
     -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
@@ -87,15 +93,14 @@ return {
     -- 本段非空 = 整表覆盖 C++ 默认集；deferred_geometry 本体与 transparent 族四条经 findSpec 的
     -- C++ 回落词表（kMeshFragSpecs）命中，不必在此列出。
 
-    -- Phase 8 批次 F：材质名连连看规则表（有序，首个命中生效；材质名含 pattern → 风格键）。
-    -- 材质名 = glTF 官方元数据（loader 透出 materialName）；bistro 全 132 材质：Foliage_ 前缀
-    -- = 植被（含 OPAQUE 花床/枝干），Emissive 含串 = 12 光源（2026-10-27 实测，原注释写 10），
-    -- 其余落 pbr。
-    -- ⚠ 本表是 light.frag 里 isLamp 分支（×1/4 自发光电平）的**唯一入口**——那 0.25 的口径待裁 → 债-131。
-    material_styles = {
-        { pattern = "Emissive", style = "light" },
-        { pattern = "Foliage", style = "vegetation" },
-    },
+    -- 材质风格（deferred_styles 的键）的第一来源 = **资产 sidecar 的精确名登记**：
+    -- models/<name>.rgl.lua 的 materials 段，装载期并进图元（GltfPrimitive::style，债-161）。
+    -- bistro 的 22 条（12 light + 10 vegetation，按实测全量枚举）已登记进它的 sidecar，
+    -- 本块随之删除；C++ 默认集也一并清空 ⟹ 出厂态回落面为空。
+    -- material_styles 保留为**未登记资产的兜底**（有序首个命中；命中会被装载期审计一次一个
+    -- 材质名点名，pattern 表清零即删）。写它 = 靠材质名子串猜分类，能登记就别回落。
+    -- ⚠ light.frag 的 isLamp 分支（×1/4 自发光电平，取值已裁 → 债-131）入口 = 风格键 "light"，
+    --   现在吃的是登记，不再是名字猜测。
     -- Phase 8 批次 F：风格→deferred 路线规格名（未列风格回落 deferred_geometry 本体；
     -- 变体把类别写进 G-buffer emissive.a，light pass 按类分支——当年对齐的是 forward 专属
     -- 视觉（历史对偶，forward 已随刀②.2 删除）。
@@ -109,7 +114,8 @@ return {
     -- 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批风格键**在透明族里的落点。
     -- 为什么两张表而不是一条命名约定：约定 = 靠字符串猜的第二个真相源，加风格/改名时没有
     -- 任何东西替你核对两族是否同数；表是显式的，缺哪一格回落哪一格写在 resolvePipelineSpecName。
-    -- 分工：材质名经 material_styles 得**风格键**，alphaMode=="BLEND" 决定查**哪张表**
+    -- 分工：材质名经 sidecar 登记（未登记时 material_styles 兜底）得**风格键**，
+    -- alphaMode=="BLEND" 决定查**哪张表**
     --（blend 图元永不查 deferred_styles —— 透明 pass 只挂一张色附件，5-MRT 条目画进去是
     -- VVL 才炸的形态），风格键决定族内哪一支。pbr 不上榜 = 两族的回落值本身。
     transparent_styles = {

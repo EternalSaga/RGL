@@ -257,7 +257,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/lua_read.cppm"   # 批 0（相对坐标计划）：配置层公共 Lua 三元表读取，scene_config_impl 与 camera_config_impl 共用那一份
-    "${CMAKE_CURRENT_SOURCE_DIR}/asset_profile.cppm"  # 债-161 批 A：每模型资产 sidecar（models/<name>.rgl.lua）装载器 + 对账/风格/单位纯函数——判据零 VkDevice（sol2 解析 + 查表 + 乘法）⟹ rlbase；批 A **零生产消费者**（护栏先于实现，接线在批 B），判据 = tests/test_asset_profile.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_profile.cppm"  # 债-161 Phase 1：每模型资产 sidecar（models/<name>.rgl.lua）装载器 + 对账/风格/单位纯函数——判据零 VkDevice（sol2 解析 + 查表 + 一次乘法）⟹ rlbase。消费者两面：main:assets 的装载点（解析模型后、上传前）+ scene_config:impl 的 rootTransformOf（applyUnitScale）；它 import gltf_loader 是因为**判据的输入形态就是 loader 产物**（primCount/materialCount/style 三条都吃 GltfModel），写在 main 里就进不了 `just test`（同 resolvePipelineSpecName 当年从 main 抬进 scene_config 的理由）。判据 = tests/test_asset_profile.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config_keys.cppm"  # 键名真相源 + 未知键 lint 分区（kRuntimeKeys / collectPresentKeys / lintUnknownRuntimeKeys / runtimeConfigKnownKeys），自 runtime_config_impl 拆出（拆前 481/500 代码行；判据 = 输入输出类型 + 消费方：本分区进出全是键名（std::string_view / RuntimeKeyTrace），**没有一处写 RuntimeConfig 字段**，且它同时是 tests 覆盖率断言与 gate_lint 读的对外名单——"改一个字段"与"改一份对外承诺的名单"不该落在同一个 diff 里；留下的装配函数恰好相反，存在理由就是"键 → 字段"）
