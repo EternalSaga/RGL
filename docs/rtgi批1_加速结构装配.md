@@ -400,6 +400,45 @@ E3 接缝不取模 → 🔴 红（④d）｜E5 纬度除数写死 → 🔴 红�
 **"我以为应该怎样"不是判据；但"实测与定理冲突"也不是把定理改掉的许可。**
 
 
+## 4f. 5b 的开工 brief（2026-10-27 夜做完的设计核查，逐条带出处）
+
+5b（引擎模块 + 启动期真建 AS）是本批最后一格。今晚没开工它，但把它**卡住的三个设计问题**查清了；
+下面每条都是本机头文件/规范/源码实测，不是推测——明天直接从"写代码"开始，不必再查一遍。
+
+1. 🔴 **几何 buffer 必须补 usage 位，这条有 VUID**。`VUID-vkCmdBuildAccelerationStructuresKHR-geometry-03673`
+   （出处 `Vulkan-Docs/chapters/commonvalidity/build_acceleration_structure_device_common.adoc:29-36`）：
+   `triangles.vertexData` / `indexData` / `transformData` / `aabbs.data` / `instances.data`
+   **的来源 buffer 必须带 `VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR`**。
+   而 `builtin_geometry_impl.cppm:44` 的 `makeGeometryBuffer` 只给 `eShaderDeviceAddress | eStorageBuffer`
+   ⟹ **不能直接把引擎几何 buffer 喂给 BLAS**。（夹具头注释早就记了这条，本轮补上了 VUID 号。）
+   改法：`makeGeometryBuffer` 在门开时多挂这个位——它是 buffer usage，不是设备特性，门关时不出现。
+2. ✅ **入口点不必手写 PFN 表**（与刀 1 的环境事实②不冲突，那条说的是"不经 loader 导出"，
+   而 hpp dispatcher 正是解决办法）：vcpkg 头**声明了** AS——`vulkan_core.h` 有
+   `vkCreateAccelerationStructureKHR`，`vulkan_raii.hpp` 有 `createAccelerationStructureKHR`（4 处）。
+   ⟹ 走 `vk::raii::Device` 的方法即可，现例 = `texture_upload_impl.cppm` 的
+   `dev.writeResourceDescriptorsEXT(...)`（其注释原话："loader 不导出该设备级扩展符号，只能走
+   hpp dispatcher"）。⚠ **但 `VkRayFlagsKHR` 确实没声明**（本轮再 grep `vulkan_core.h` 零命中）
+   ⟹ ray flags 仍只能用 slang 侧实测的数值（`CULL_BACK = 0x10`，见 §2b 环境事实①）。
+3. ⚠ **枚举名是 `eBottomLevel`，不是 `eBottomLevelKHR`**（`vulkan_enums.hpp:7460`）。照 C 名加后缀
+   会编不过——而这是那种会浪费一轮 4 分钟构建编译周期的错。
+4. **分层归属**：`builtin_geometry` 在 `RGL_SCENE_MODULE_SOURCES`；新的 AS 装配模块要 VkDevice
+   ⟹ 属 **rlgfx**（`RGL_GFX_MODULE_SOURCES`），rlscene 的 builtin_geometry 向下 import 它。
+   归属完整性闸门会在 configure 期点名漏登记。
+5. **`rtgiOn` 目前是 `DeviceContext` 私有成员、无公开读法**。§6b 写过"别为测试加 getter（那是
+   预留接口，加了就是死代码）"——**现在前提变了**：5b 有两个真消费者（几何 buffer 要不要挂 usage
+   位、启动期要不要建 AS），所以 `rtgiEnabled()` 是被判据要求加的，不是预留。
+6. **启动期一次性提交**有现成件：命令缓冲从 `device.getGraphicsCommandPool()` 分配，提交走
+   `vulkan_utils::submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(), ...)`
+   （现例 `texture_upload_impl.cppm:229`，其上一行注释指向机制文档）。
+7. **barrier 的 dst 阶段不能写 `RAY_TRACING_SHADER_BIT_KHR`**（`VUID-VkMemoryBarrier2-dstStageMask-07946`
+   要 `rayTracingPipeline` 特性，本路线只开 ray **query**）⟹ 写 `COMPUTE_SHADER`。
+8. **显存账按构建次数记，不按 AS 个数**：本机 2 三角形的 BLAS `as=576B` 而 **`scratch=65848B`**，
+   且 scratch 每次构建都要（§2 读数）。
+9. **可以省掉的一步**：TC8 已证退化三角形不产生交叠（规范保证）⟹ **装配路径不需要过滤退化三角形**。
+   但近退化薄片不在豁免内，那条留给 GI 侧法向求交口径。
+10. **验收口径不变**：第一条必须是"门开态真建出一枚 AS，建不出来就红"（焊死 §6b 的 M3），
+    门关态三枚截图锚逐位不变。
+
 ## 5. 交付清单（本批收账口径）
 
 | # | 交付 | 写在哪 | 状态 |
