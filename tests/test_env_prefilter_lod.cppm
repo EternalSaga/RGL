@@ -84,8 +84,11 @@ module;
  * `docs/债145_env预滤波LOD标度.md` §3.3 一起读。
  *
  * **为 M2/M3 找过统计量，没找到，如实记**：双向界（核心）、单向下界（核心）、双向界（远尾）、
- * 单向下界（远尾）四种形态都算过——「删掉逐样本 LOD」对剖面的影响，level 1..5 实测
- * **≤ 0.3%**，而实测噪声 0.8~3.4% ⟹ 不存在能分开它们的界。机制见 `kLodRemovalInvisibleCeiling`。
+ * 单向下界（远尾）四种形态都算过——「删掉逐样本 LOD」对剖面的影响**全链 ≤ 0.5%**（level 1..8
+ * 核心逐个实测，见 `kLodRemovalInvisibleCeiling` 的表），而实测噪声 0.8~3.4% ⟹ 不存在能分开
+ * 它们的界。同表的第二行（M1 的效应）却**随 level 单调升到 33.8%（level 7）**——那是全链最
+ * 敏感的档位，恰好也是模型最跟不上的地方，本文件只覆盖到 6。
+ * 敏感的档位，而它恰好是模型最跟不上的地方（源已窄于读取级纹素），本文件只覆盖到 level 6。
  * 曾一度给 level 1 挂过一条远尾下界，⓪ 的牙齿自证当场把它判成摆设（比值 0.991，需 < 0.595）
  * ⟹ 撤。**这条线到此为止：再找下去就是"调到达标"。** ② 修好后 `selfCheckLodRemovalInvisible`
  * 会红，那时再补。
@@ -395,19 +398,26 @@ constexpr double kInsensitiveCeiling = 0.02;
 /**
  * 🔴 **「删掉逐样本 LOD」在整张预滤波图上测不出来**——这不是判据没写好，是机制半坏的直接证据。
  *
- * 实测「删掉逐样本 LOD（视图内 LOD 钳到 0）后的剖面 / 正确剖面」的最低比值：
- * level 1 = 0.9911、2 = 1.0007、3 = 1.0011、4 = 1.0027、5 = 0.9967。
- * **五个 level 全部在 0.5% 以内**，而实测噪声是 0.8~3.4% ⟹ 任何界都分不开，双向界、单向界、
- * 核心、远尾，四种形态全试过，没有一处有牙。
+ * 实测「删掉逐样本 LOD（视图内 LOD 钳到 0）后的剖面 / 正确剖面」的比值，**逐 level**（模型侧，
+ * W=1024 / L=11 / σ_src=3.5°，在判据真正求值的核心 γ 集合上取最小）：
+ *
+ * ```
+ *   level      1      2      3      4      5      6      7      8   |  9   10
+ *   删LOD →  0.9995 0.9984 0.9974 0.9966 0.9949 1.0000 1.0000 1.0000 | 恒等 恒等
+ *   +1.83 →  0.016 0.010 0.002 0.047 0.110 0.196 0.338 0.242 | 0.000 0.000
+ * ```
+ *
+ * **两行一起读**：往下删全链 ≤ 0.5%（噪声 0.8~3.4% ⟹ 分不开），往上加最大到 **33.8%**。
+ * ⟹ 本判据**单向**：测得出过度模糊，测不出不够模糊。远尾另测一遍同样无牙（level 1..5 =
+ * 0.9911 / 1.0007 / 1.0011 / 1.0027 / 0.9967），双向界、单向界、核心、远尾**四种形态全试过**。
  *
  * 机制：能承载信号的样本，其 LOD **恒等于地板 `srcBase = level+1`**（公式想要的那一级本来就
  * 低于地板，已被钳平）。往下减、整个删掉，都落在同一块地板上 ⟹ 逐位不变；只有**往上加**
- * （债-144 那个 +1.83）才会离开地板 ⟹ 红。
+ * （债-144 那个 +1.83）才会离开地板 ⟹ 红。level 9/10 更彻底：`srcMaxLod = 0`，LOD 按构造是常量。
  *
- * ⟹ **本判据是单向的：测得出过度模糊，测不出不够模糊。** 而"不够模糊"恰恰就是债-145 ②
- *   （视图地板把修正量整个吃掉）。于是把它做成 ② 的**验收断言**（`selfCheckLodRemovalInvisible`）：
- *   ② 一旦修好，地板降低、LOD 在核心变自由，这条断言当场红 ⟹ 逼着给 M2/M3 补上真界。
- *   与「金字塔顶部两级零影响」那条同款装置：**把已知盲区钉成会出声的断言**，
+ * ⟹ "不够模糊"恰恰就是债-145 ②（视图地板把修正量整个吃掉）。于是把它做成 ② 的**验收断言**
+ *   （下面那条用例）：② 一旦修好、地板降低、LOD 在核心变自由，这条断言当场红 ⟹ 逼着给 M2/M3
+ *   补真界。与「金字塔顶部两级零影响」同款装置：**把已知盲区钉成会出声的断言**，
  *   而不是留一句"以后再说"。
  */
 constexpr double kLodRemovalInvisibleCeiling = 0.05;
@@ -869,13 +879,19 @@ double bugEffectVsModel(uint32_t level, double* gammaAtWorst) {
     return worst;
 }
 
-double tailSharpenRatio(uint32_t level) {
+/**
+ * 「删掉逐样本 LOD」后剖面的最低比值（= 1.0 ⟹ 完全不可见）。**在核心 γ 集合上求**。
+ *
+ * ⚠ 第一版这里遍历的是**远尾**（判据不看的 γ），而 level 6 以上的远尾是**空集** ⟹ 循环一次不跑、
+ *   返回初值 1e30 ⟹ 断言恒真（skill `rgl-test-discipline`「对空集合的断言要加前提守卫」）。
+ *   改成核心集合后两个问题一起消失：核心是判据真正求值的地方，且 `keptGammas` 保证非空。
+ */
+double lodRemovalRatio(uint32_t level) {
     const double rough = static_cast<double>(level) / static_cast<double>(kMipLevels - 1u);
     const std::vector<double> core = keptGammas(level);
+    REQUIRE_MESSAGE(!core.empty(), "level " << level << " 的核心 γ 集合为空（keptGammas 坏了）");
     double lowest = 1e30;
-    for (const double g : kGammas) {
-        if (std::find(core.begin(), core.end(), g) != core.end())
-            continue;  // 只看远尾
+    for (const double g : core) {
         const double c = profileAt(g, rough, level, kMipLevels, kFaceSize, 0.0, false);
         // deltaLod 取极大负数 = 视图内 LOD 钳到 0 = 变异 M3「删掉逐样本 LOD」的等效形态
         const double m3 = profileAt(g, rough, level, kMipLevels, kFaceSize, -50.0, false);
@@ -1043,10 +1059,14 @@ TEST_CASE("env_lod 判据 ⓪：方向约定自证——太阳确实在 γ=0，�
 
 TEST_CASE("env_lod ② 验收：删掉逐样本 LOD 在图上**不可见**（修好 ② 这条必须转红）") {
     // 见 kLodRemovalInvisibleCeiling 的长注释。这条**不是**判据的一部分（它不抓 bug），
-    // 它是 ② 的**完成定义**：地板降下来 ⟹ LOD 在核心自由 ⟹ 远尾/核心比值掉出 0.05 ⟹ 本条红
+    // 它是 ② 的**完成定义**：地板降下来 ⟹ LOD 在核心变自由 ⟹ 比值掉出 0.05 ⟹ 本条红
     // ⟹ 那时才谈得上给 M2/M3 立真界。现在立不了，就别假装立了。
-    for (const uint32_t lv : kLevels) {
-        const double ratio = tailSharpenRatio(lv);
+    //
+    // 覆盖 = level 1..L-3，即**除顶部两级之外**的全部档位（顶部两级 `srcMaxLod = 0`、LOD 按构造
+    // 是常量，由「金字塔顶部两级零影响」那条单独钉）。本用例查的是更值得查的那批：那里的 LOD
+    // **名义上自由**、写出来像个逐样本修正，实际逐位等于地板。
+    for (uint32_t lv = 1u; lv + 2u < kMipLevels; ++lv) {
+        const double ratio = lodRemovalRatio(lv);
         INFO("level " << lv);
         CHECK_MESSAGE(ratio > 1.0 - kLodRemovalInvisibleCeiling,
             "level " << lv << "：删掉逐样本 LOD 后剖面掉到模型的 " << ratio
@@ -1057,7 +1077,8 @@ TEST_CASE("env_lod ② 验收：删掉逐样本 LOD 在图上**不可见**（修
 }
 
 TEST_CASE("env_lod 判据 ⓪：金字塔顶部两级对 LOD 标度**零影响**（② 半边的可见断言）") {
-    // 这条断言的输入形态**能**违反它：把 srcViewBaseCount 的地板改掉，level 7 就会变得敏感。
+    // 顶部两级 `srcMaxLod = 0` ⟹ 视图内 LOD 按构造是常量，两态**逐数相同**。这条断言的输入形态
+    // **能**违反它：把 `srcViewBaseCount` 的地板/级数改掉，顶部两级就会变得敏感。
     // 它红 = 地板改了 ⟹ 必须回去重读债-145 ②（不是"这条测试坏了"）。
     for (const uint32_t lv : {kMipLevels - 2u, kMipLevels - 1u}) {
         for (const double g : kGammas) {
