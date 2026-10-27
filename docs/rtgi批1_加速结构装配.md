@@ -76,7 +76,7 @@
 | Q4 | `VkTransformMatrixKHR` 的 3×4 行主序怎么摆 | ✅ `matrix[r][c] = m[c][r]`（glm 列主序 → 行主序转置）。担保方式不是"看着像对的"：实例 1 带 **45° 旋转**，于是有两条方向相反的判据——射线 (2.7,0) 在菱形内、外接方框外（摆错→漏命中），射线 (1.8,1.8) 在菱形外、外接方框内（摆错→多命中） |
 | Q5 | 背面剔除与绕序的约定 | ✅ `CULL_BACK` 剔掉的正是 CPU 模型 `dot(cross(e1,e2),dir) > 0` 判出的那一面（从 −z 侧朝 +z 打面向 +z 的 quad）。不剔时正/背面**都**命中，剔背面后正面仍命中、背面掉。绕序约定与"从 +z 看逆时针 = 面向 +z"一致 |
 | Q6 | BLAS 直吃 48B 交错 stride | ✅ 通。`pIndexData = nullptr` + `vertexStride = 48` + `vertexFormat = R32G32B32_SFLOAT` ⟹ 取每顶点前 12B 当 position，normal/uv/tangent 躺在 buffer 里不被读。**不需要为 RT 另建 position-only 池**（那是债-108 的形态，与 RT 无关） |
-| Q7 | 退化三角形 | ⚠ **未测**——本场景两三角形面积非零。要测得换输入，登记为覆盖缺口，不写"已验" |
+| Q7 | 退化三角形 | ✅ **TC8 已测**：0/4 条射线命中（两条精确打在退化三角形的线段/点上），构建 VVL 零 error。**且这不是本机行为**——规范 `acceleration-structure-degenerate-prims` 原文 "Degenerate triangles do not generate any intersections."，其对"退化"的定义按**分量重合**给（TC8 的两枚各命中定义一种）⟹ **5b 装配不需要过滤退化三角形**。🔴 但规范只豁免**精确**退化：**近退化薄片照常求交**（TC8 的锚点 = 面积 4e-4 的三角形被命中，是它的存在性证明）⟹ 别把这条读成"简化产物无害"，病态法向要由 GI 侧兜 |
 | Q8 | 索引化几何（引擎内建 cube 那种带索引的）能不能进 BLAS、命中事实变不变 | ✅ 能，且与去索引版**逐字段相同**（含 `primitiveIndex` 与重心坐标的语义都没变）。`as` / `scratch` 与去索引版**逐字节相同** ⟹ RT 不构成"继续为 RT 保留去索引展开的那份顶点"的理由。三件引擎侧事实与三条变异实测 → §2d |
 
 ### 2b. 三条"不查就会重踩"的环境事实
@@ -405,7 +405,7 @@ E3 接缝不取模 → 🔴 红（④d）｜E5 纬度除数写死 → 🔴 红�
 | # | 交付 | 写在哪 | 状态 |
 |---|---|---|---|
 | 1 | 刀 1 探针（BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式） | `tests/test_rt_assembly.cppm` + `tests/shaders/rt_hit.comp.slang` | ✅ 3 用例 419 断言全绿 |
-| 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ Q7 除外（未测，已登记） |
+| 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ **Q1…Q7 全部有答案**（Q7 由 TC8 收，8 用例 27319 断言、VVL 零 error；变异 F1/F2/F3 全红） |
 | 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
 | 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
 | 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
@@ -478,4 +478,5 @@ enabled —— 出处 `Vulkan-Docs/chapters/accelstructures.adoc:476`，本机�
 **设备本身**零 RT 扩展、零 RT 特性结构——这条验收的真正口径（设备形态与"RT 代码不存在"相同）
 成立；要连探测也省掉，得把配置门穿进生成的 `queryOptionalFeatures`，那是设计改动，本批没做。
 | 9 | 刀 5：程序化几何生成器（盒 / UV 球）+ 三条光追依赖性质的闭式判据 | `rgl/procedural_geometry.cppm` + `tests/test_procedural_geometry.cppm` | ✅ 9 用例 999 断言全绿；六条变异 D1…D6 全红；判据 ③ 抓到生成器自己的接缝翻号 bug（18/288） |
+| 9b | 刀 6b：Q7 退化三角形（TC8，纯增量，未碰 TC1…TC7 夹具） | `tests/test_rt_assembly.cppm` TC8 | ✅ 0/4 命中 + 规范保证 + 近退化不豁免这条反向结论；变异 F1/F2/F3 全红，并记下一条方法学：**变异红了要读是哪一行红**（F1/F2 撞在前提自检上，主判据的活性靠 F3 单独证） |
 | 10 | 刀 6：解析球判据（内接 + 封闭）+ 结案 §4d 悬案 + 修掉接缝 1e-7 裂缝 | `tests/test_procedural_geometry.cppm` 判据 ④a…④d + `rgl/procedural_geometry_impl.cppm` 接缝焊接 | ✅ 13 用例 1288 断言全绿；C++/Python 两套实现互验到 6 位有效数字；两条根因定性（解析式漏平方 + 改了没重建）；变异 E1…E6 含**两条如实负结果**（E4 首版绿 ⟹ 护栏未被证明有牙；E6 绿 ⟹ 变异不在采样射线上） |

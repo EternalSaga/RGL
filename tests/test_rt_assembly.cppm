@@ -223,9 +223,12 @@ module;
  *     · `transformData` 非零（BLAS 内的逐几何预变换——实例变换是 Q4，另一件事）；
  *     · 索引 buffer 与顶点 buffer **同一块**（引擎现在也是分开的两块，形态一致，但没实测过合并）。
  *   另外尺寸账只量到"2 三角形时索引化与去索引同尺寸"，没量顶点数 / 索引宽度在大网格上的影响。
- * - **退化三角形**（Q7）：本场景两三角形面积非零，**没有**测零面积输入的行为。要测得换输入
- *   ——注意这与 A6 是两种不同的缺口：Q7 是「没做」，A6 是「做了也不会红」，两者都别被读成
- *   「验过了」。
+ * - **退化三角形（Q7）：TC8 已测**（两种退化形态各一枚 + 微小非零锚点，0/4 条射线命中，
+ *   VVL 零 error）。**但**它只覆盖"精确退化"（规范按**分量重合**定义的那种）——
+ *   **近退化**（微小但非零的薄片）规范**不豁免**、会正常求交，TC8 的锚点正是打在这一条上
+ *   （面积 4e-4 的三角形被命中）。真正会坏 GI 的是后者，见 TC8 头注释。
+ * - **一个 BLAS 里多枚 geometry**：TC8 是"一枚 BLAS 装 4 个三角形"，仍是一个 geometry 条目
+ *   （`geometryCount = 1`），所以 `geometryIndex` 恒 0 那条断言依旧分不开"恒 0"与"驱动不写"。
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
@@ -1721,6 +1724,158 @@ TEST_CASE("rt_asm TC7：索引化 BLAS（引擎内建 cube 同型）与去索引
                                 << " u=" << indexed[firstHit].baryU
                                 << " v=" << indexed[firstHit].baryV);
 }
+
+// ── TC8：退化三角形（Q7，刀 1 登记的唯一"没做"缺口）────────────────────────────
+/**
+ * 零面积三角形喂进 BLAS 会怎样？
+ *
+ * 为什么这是个**工程问题**而不是学术问题：网格简化（meshoptimizer 的 `simplify_permissive`、
+ * 以及 LOD 链上的位置-only 简化）**会造出退化三角形**，而 GI 的命中着色要用
+ * `cross(dPdu, dPdv)` 求几何法向——一枚被报出来的零面积命中会给法向带来 0/0。
+ * 答案只有两种，且**设计后果相反**：
+ *   · 永不命中 ⟹ BLAS 输入不需要过滤退化三角形（省一遍网格遍历）；
+ *   · 会被命中 ⟹ 必须在装配期剔除，否则远处糊掉的 LOD 会在 GI 里点出亮斑。
+ * 所以这条不是"补个覆盖率"，是 5b 装配逻辑的输入条件。
+ *
+ * 🔴 **阳性锚点是本用例的骨架，不是装饰**：一枚零面积三角形的足迹是**线段或点**（测度为零），
+ * 所以"没命中它"天然有一个廉价解释——"小东西本来就打不到"。为了让结论不空转，场景里放一枚
+ * **半幅 1e-2 的非零面积**三角形（T2）并让一条射线精确穿过它：这条**必须**命中（REQUIRE）。
+ * 它红了就说明"射线太细打不到小三角形"，此时"退化三角形不被命中"这个结论**不成立**，
+ * 用例以红结束而不是给一个空转的绿。
+ *
+ * ⚠ 本用例**不复用 `Scene`**：它把 `kLocalPositions` 写死了。这里直接用自由函数
+ *   （`initRtDevice` / `makeBuffer` / `buildBlas` / `buildTlas` / `runTrace`）自建场景 ⟹ 对
+ *   TC1…TC7 的夹具**零改动**，本批主判据没有因为补一条缺口而被碰。
+ *
+ * ## 实测（本机 RADV STRIX_HALO，但结论**不限于本机**——见下）
+ *
+ * - 构建成功、`[error]` 行数 **0** ⟹ 退化输入不违反任何 VUID。
+ * - **0/4 条射线命中退化三角形**，其中两条（`(0.5,0)` 穿共线足迹、`(0.5,0.5)` 穿重合点足迹）
+ *   是**精确**打在退化三角形的线段/点上取的。
+ * - 锚点成立：面积 `4e-4` 的非零三角形被正常命中（prim=2，t=1.5）⟹ 上面那条不是空转。
+ * - 全部命中点的重心坐标有限。
+ *
+ * 🔴 **这不是"本机驱动如此"，是规范保证**：`acceleration-structure-degenerate-prims` 原文
+ * "Degenerate triangles do not generate any intersections."，且它对"退化"的定义是**按分量重合**
+ * （"three vertices that have at least two of the (X), (Y), or (Z) components identical,
+ * therefore forming a line or point"）——本用例的两枚正好各命中定义的一种（T0 三点 Y/Z 全同、
+ * T1 两顶点重合）。⟹ **5b 的装配路径不需要过滤退化三角形**，省一遍网格遍历。
+ *
+ * 🔴🔴 **但真正会坏 GI 的不是退化，是近退化**：规范只豁免"精确分量重合"，一枚**微小但非零**的
+ * 薄片（LOD 链上位置-only 简化的典型产物）**照常求交**——本用例的锚点就是它的存在性证明。
+ * 命中它会给出一组数值上病态的重心坐标，而命中着色的几何法向是 `cross(dPdu, dPdv)` ⟹ 分母接近
+ * 零。⟹ 结论要反过来用：**别拿"退化不命中"当"简化产物无害"的依据**；病态薄片得由 GI 侧的
+ * 法向求交口径兜（本用例只保证有限，不保证良态）。
+ *
+ * ## 变异 F1…F3（全部实测红；每条还原后重跑基线全绿且 VVL 零 error）
+ *
+ *   F1 锚点三角形改成共线      → 🔴 红在 `area2(2) > 1e-6`（**前提自检**那行）
+ *   F2 T1 改成实心三角形        → 🔴 红在 `area2(1) == 0`（**前提自检**那行）
+ *   F3 主判据阈值改成 `>= 4`    → 🔴 红在 `CHECK(notDegenerate)`（**主判据**那行）
+ *
+ * 🔴 **F1/F2 教的东西比 F3 多**：它们本来是想打主判据的，却先撞在前提自检上——因为两者都改了
+ * 几何，而本用例开头就钉着"这两枚的面积必须为零"。**前提自检越严，改输入的变异就越到不了主判据**。
+ * ⟹ 方法学：**变异红了要读是哪一行红**；只读颜色会把"前提检查抓住了"误记成"主判据抓住了"。
+ * 主判据自身的活性由 F3 单独证（前提全真、只动断言），而它之所以**不可能**被合法输入触发，
+ * 是因为规范保证退化不命中——这条断言的存在意义正是"哪天驱动违反规范就会红"。
+ */
+TEST_CASE("rt_asm TC8：退化三角形（Q7）——零面积输入会不会被命中、会不会挡光") {
+    const Fixture fx;
+    RtDevice dev;
+    initRtDevice(dev, fx);
+
+    // 4 枚三角形（去索引展开 12 顶点 ⟹ primitiveIndex 就是这里的 0..3）：
+    //   T0 共线三点：面积 0，足迹 = 线段 {y=0, z=−1, x∈[−1,1]}
+    //   T1 两顶点重合：面积 0，足迹 = 线段 {z=−1, (x,y) 从 (0,0) 到 (1,1)}
+    //   T2 微小但**非零**面积（半幅 1e-2，z=−1.5）——🔴 阳性锚点
+    //   T3 大背景（z=−2，覆盖整个取样区）
+    const std::array<glm::vec3, 12> degeneratePositions{{
+        {-1.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f, -1.0f},         // T0 共线
+        {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f, -1.0f},          // T1 重合
+        {-1e-2f, -1e-2f, -1.5f}, {1e-2f, -1e-2f, -1.5f}, {0.0f, 1e-2f, -1.5f},  // T2 微小非零
+        {-10.0f, -10.0f, -2.0f}, {10.0f, -10.0f, -2.0f}, {0.0f, 10.0f, -2.0f},  // T3 背景
+    }};
+    // 闭式自证：两枚退化三角形的有向面积**确实**为零（否则本用例测的根本不是退化输入）
+    const auto area2 = [&](size_t t) {
+        const glm::vec3 a = degeneratePositions[3u * t];
+        const glm::vec3 b = degeneratePositions[3u * t + 1u];
+        const glm::vec3 c = degeneratePositions[3u * t + 2u];
+        return glm::length(glm::cross(b - a, c - a));
+    };
+    CHECK_MESSAGE(area2(0) == 0.0f, "T0 面积非零（" << area2(0) << "）⟹ 它不是退化三角形，本用例失效");
+    CHECK_MESSAGE(area2(1) == 0.0f, "T1 面积非零（" << area2(1) << "）⟹ 同上");
+    // 锚点三角形必须**非零**且非病态（1e-4 量级，远大于 float 在 1.0 附近的 eps）
+    CHECK_MESSAGE(area2(2) > 1e-6f, "T2 面积退化成 0 ⟹ 阳性锚点不存在，本用例结论会空转");
+
+    const std::vector<ModelVertex> v = fillInterleaved(degeneratePositions);
+    RawBuf verts = dev.makeBuffer(static_cast<VkDeviceSize>(sizeof(ModelVertex) * v.size()),
+        kBlasInputUsage, /*hostVisible=*/true);
+    std::memcpy(verts.mapped, v.data(), sizeof(ModelVertex) * v.size());
+    // 构建本身要成功（`buildBlas` 内部 REQUIRE 尺寸非零）——退化输入不该让构建器罢工
+    const VkAccelerationStructureKHR blas = buildBlas(dev, verts.addr,
+        static_cast<uint32_t>(v.size()), sizeof(ModelVertex), "退化输入");
+    const VkAccelerationStructureKHR tlas = buildTlas(dev, blas, {InstanceSpec{glm::mat4(1.0f), 0u}});
+
+    struct DegenerateCase {
+        glm::vec3 origin;
+        uint32_t expectPrim;  ///< 期望命中的三角形（0/1 = 退化，2 = 微小锚点，3 = 背景）
+        float expectT;
+        std::string_view what;
+    };
+    // 每条射线的 origin 都**精确**落在某个特征点上（沿 −Z 打，tMax = 10）
+    const std::vector<DegenerateCase> cases{{
+        {{0.0f, 0.0f, 0.0f}, 2u, 1.5f, "同时穿 T0 线段、T1 重合点、T2 中心 ⟹ 锚点：微小非零必须打到"},
+        {{0.5f, 0.0f, 0.0f}, 3u, 2.0f, "精确穿 T0（共线退化）的足迹 ⟹ 该打到背景"},
+        {{0.5f, 0.5f, 0.0f}, 3u, 2.0f, "精确穿 T1（顶点重合退化）的足迹 ⟹ 该打到背景"},
+        {{0.3f, 0.7f, 0.0f}, 3u, 2.0f, "谁都不穿（背景控制，证明场景本身能打到）"},
+    }};
+
+    std::vector<GpuRay> raysIn;
+    raysIn.reserve(cases.size());
+    for (const auto& c : cases) {
+        GpuRay g{};
+        g.originW = glm::vec4(c.origin, 0.0f);
+        g.dirW = glm::vec4(0.0f, 0.0f, -1.0f, 10.0f);
+        g.tMaxFlags = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);  // flags = NONE（不剔除）
+        raysIn.push_back(g);
+    }
+    const auto hits = runTrace(dev, tlas, raysIn);
+    REQUIRE_MESSAGE(hits.size() == cases.size(), "射线数与结果数不等 ⟹ 读回错位");
+
+    // 🔴 锚点先行（REQUIRE）：它不成立时后面全是空转，不许给绿
+    // ⚠ 复合表达式要先落成具名 bool：doctest 对 `a == 1u && b == 2u` 直接
+    // static_assert「Expression Too Complex Please Rewrite As Binary Comparison!」
+    const bool anchorHit = hits[0].hitKind == 1u && hits[0].primitiveIndex == 2u;
+    REQUIRE_MESSAGE(anchorHit,
+        "阳性锚点丢失：穿 T2 中心的射线没打到那枚半幅 1e-2 的三角形（hitKind="
+            << hits[0].hitKind << " prim=" << hits[0].primitiveIndex
+            << "）⟹ 说明小三角形根本打不到，那「退化三角形没被命中」是空转结论，不成立");
+
+    size_t degenerateHits = 0;
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const auto& h = hits[i];
+        INFO("第 " << i << " 条：" << cases[i].what);
+        REQUIRE_MESSAGE(h.hitKind == 1u, "完全没命中 ⟹ 背景三角形都没打到，场景是坏的");
+        CHECK_MESSAGE(h.distanceT == doctest::Approx(cases[i].expectT).epsilon(1e-4),
+            "t=" << h.distanceT << " 与期望 " << cases[i].expectT << " 不符");
+        // 主判据：**没有一条**射线报出退化三角形（prim 0/1）
+        const bool notDegenerate = h.primitiveIndex >= 2u;
+        degenerateHits += notDegenerate ? 0u : 1u;
+        CHECK_MESSAGE(notDegenerate, "命中了退化三角形 prim=" << h.primitiveIndex
+                                                          << "（t=" << h.distanceT << " u=" << h.baryU
+                                                          << " v=" << h.baryV
+                                                          << "）⟹ 装配期必须过滤零面积输入");
+        // 命中着色会直接吃这两个重心坐标：退化命中若带 NaN，GI 法向就是 NaN
+        const bool baryFinite = std::isfinite(h.baryU) && std::isfinite(h.baryV);
+        CHECK_MESSAGE(baryFinite,
+            "重心坐标非有限（u=" << h.baryU << " v=" << h.baryV << "）⟹ 命中着色的法向会是 NaN");
+    }
+
+    MESSAGE("Q7 读数：4 条射线（其中 2 条精确穿过退化三角形的足迹、1 条同时穿过两枚退化 + 锚点）"
+            "命中退化三角形的条数 = "
+            << degenerateHits << "；微小非零（面积 " << area2(2) << "）正常命中 ⟹ 结论不空转");
+}
+
 
 }  // TEST_SUITE("gpu")
 
