@@ -1,0 +1,115 @@
+# 资产元数据（per-model 参数与模型绑定的分家与承载）
+
+> **状态**：调研（2026-10-27 立）。方向已与用户对话确认（sidecar 先行 → 收编打包产物 →
+> glb 扩展等触发条件），**未开工、未排期**。开工时需用户放行（它会动出厂截图锚的装配路径）。
+> 台账挂号：债-161（→ `docs/还债总账.md` §2.3）。
+> ⚠ 本文与「HDR 过曝判据」那条在途线无关，勿混读。
+
+## 0. 结论速览与拍板
+
+问题：**大量"调参"事实上属于某一个模型，却住在通用配置、shader 常量或工具命令行里。**
+换模型 = 整批路由作废；而"场景=单模型"的现状把这种错位藏住了。
+
+| # | 拍板 | 内容 |
+|---|---|---|
+| **A1** | **参数分家，不是搬家** | 参数分三层：**资产固有**（换场景也不变）→ 跟模型走；**look 预设**（曝光/天光/太阳/AO 强度）→ 住场景，今天"绑 bistro"只因场景里只有 bistro，属 look 预设概念缺席，不属放错文件；**引擎全局**（TAA 档、阴影形态）→ 已在 runtime/shadow.lua，位置对。**只有第一类进本计划。** |
+| **A2** | **承载 = 每模型一个 Lua sidecar**（`models/<name>.rgl.lua`），装载期合并进资产层 | 选 Lua 的三条理由全是现成的：项目配置层本来就是 Lua（`lua_read` 沙箱 + 键轨迹 + 未知键 lint 全复用）；易读且**能写注释**（现在包围球/单位修正挤在 scene.lua 注释里，正是因为没有带注释的键值表可用）；零新依赖（工具语言纪律：Python 侧只准 stdlib，这里根本不涉及）。 |
+| **A3** | **不改 glb 本体，不自建全量序列化格式** | 481MB 第三方资产写进去 = 每次重导出，且参数迭代被资产迭代绑架；"自有格式"该做的只是**把打包产物当引擎热路径**（已有先例），不是造 glb 的替代品——glb 的价值恰在 DCC 互换。 |
+| **A4** | **中期收编进 meshlet_pack 产物** | 产物已有全套版本纪律（magic / formatVersion / toolVersion / 段表自洽 / sourceSha1 / configFingerprint），"打包口径参与缓存键"已是现实。sidecar 的 `pack` 段进产物 = 同一台车的第二节车厢，**布局改动抬 formatVersion**（现值口径以 `tools/meshlet_pack/format.h` 版本史为准，本文不抄）。 |
+| **A5** | **glb 扩展（`extras` / `extensionsUsed`）只在触发条件到来时做** | 触发条件 = 资产编辑器/RPC 编辑线需要"人在 DCC 里改参数再导出"。届时它是唯一能活着走过导出的存放处，而 loader 的泛型扩展读取路径（`KHR_materials_emissive_strength` 同机制）已经在了，切换成本小。 |
+
+## 1. 现状盘点（三类错位，均为实测）
+
+1. **通用配置里住资产固有值**（`configs/scene.lua`）：
+   - `material_styles` 材质名 pattern → 风格路由（`Emissive`/`Foliage`）——bistro 的命名习惯，
+     消费点 = `resolvePipelineSpecName`（`rgl/scene_config.cppm`）。注释自认是 `light.frag`
+     光源分支的唯一入口。"靠全局字符串猜测给某个资产分类" = 第二真相源形态（项目哲学 1）。
+   - `entities` 里 `scale = 0.01` —— bistro 厘米单位的**单位修正**，被写成实例变换。
+   - 注释里抄各模型包围球/primitive 数/纹理数 —— 纯资产元数据没地方放。
+2. **shader 常量里住某资产的补偿值**：`isLamp ? 0.25`（`rgl/shaders/light.frag.slang` 与
+   `rgl/shaders/transparent.frag.slang` 两处）= 当年对齐 bistro 灯具自发光电平的补偿。
+   ⚠ **取值问题已被债-131 裁决关闭（保持净 0.125），本文不得重开**；本文只接它的
+   **路由半边**——`Emissive` 这个名字 pattern 今天仍是该分支的入口，入口该吃资产登记而不是猜名。
+3. **工具链口径隐式绑模型**：`tools/bistro_pack.py` 为 bistro 烘 Lengyel 平滑切线；
+   `tools/meshlet_pack` 的 `--must-l0-diag` 等门槛是对着这份资产调的，住命令行。
+
+顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`rgl/texture_pool.cppm`
+warn + 回落白纹理）。产物路线走通后该限制随"运行时不再直读 glb"消失——这是 A4 的搭车收益，不是前置。
+
+## 2. 分家判据（一句话测试）
+
+一个参数属不属于 sidecar：**"同场景摆两个模型，这条参数是否各拿一份、且两份都成立？"**
+- 是 → 资产固有（例：单位修正、材质分类、emissive 口径、打包门槛）。
+- 否（只能有一份）→ look/场景层（例：env 强度、太阳方向、exposure、ao.strength）。
+- 与场景/模型都无关（例：TAA clip_mode）→ 引擎全局，别动。
+
+look 层的正确演化 = 独立成**场景 look 预设**（"Bistro 户外正午"这类整组标定值），那是本文的
+邻线不是本文的范围；本文禁止把 look 参数塞进 sidecar（否则只是把 scene.lua 的混乱搬了个家）。
+
+## 3. sidecar 设计草案
+
+```lua
+-- models/bistro_exterior.rgl.lua —— 资产固有参数（键 = 装载器校验项，缺省 = 现状行为）
+return {
+    asset = {
+        -- sourceSha1 = "<hex>",  -- 仅日志身份，运行期**不重算**（裁决同 meshlet_asset 裁决 1：
+                                  -- 481MB 重算 ≈1s，不为启动路径付这个钱）
+        unitScale = 0.01,          -- 资产单位修正（与 entities[].scale 相乘，后者恢复"实例缩放"本义）
+        primCount = 1591,          -- 🔴 对账键：与实装载结果不符 = 启动**错误**点名
+        materialCount = 132,       --（这两条代替"运行期不校验哈希"的身份缺口：漂了的 sidecar
+                                   -- 大概率先在这里出声，且成本 = 0）
+        bounds = { center = { -3.4, 0.6, 17.7 }, radius = 59.7 },  -- 文档性数据 + 剔除健全性对账
+    },
+    materials = {                  -- 键 = glTF 材质名（资产内唯一身份；见 §6 关于键的两点）
+        Foliage_TreeA = { style = "vegetation" },
+        Emissive_Lamp_01 = { style = "light" },
+    },
+    pack = {                       -- Phase 2 起由 meshlet_pack 消费，Phase 1 只存不读
+        mustL0Diag = 100,
+    },
+}
+```
+
+- **合并点**：装载产物 `GltfPrimitive`/`MaterialAsset` 增风格与单位字段，`AssetTable`
+  （ECS 规范 5：资产层单一数据源）成唯一消费面；`bakePipelineEntries` /
+  `resolvePipelineSpecName` 的查表顺序改为 **sidecar 登记 →（缺登记时）pattern 表回落 + 告警**，
+  pattern 表清零即删。
+- **缺省语义**：sidecar 缺失 = 现状逐位不变（门关态护栏照常成立）；某键缺失 = 该键现状值。
+- **验收判据（Phase 1 的硬门）**：把 bistro 全部在册参数迁进 sidecar 后，出厂态与门关态
+  **截图逐位不变**（`just regress` 现行三锚，配方 → skill `rgl-verify`，锚值不在本文抄）。
+
+## 4. 阶段
+
+| 阶段 | 内容 | 机器判据 | 触发/前置 |
+|---|---|---|---|
+| **1 sidecar** | Lua profile：`asset` + `materials` 两段生效；scene.lua 删 `material_styles`、entities.scale 语义归位 | 新纯函数单测进 rlbase（profile 解析 + 合并 + 对账键失配必红，含反向用例）；逐位迁移验收；未知键 lint 复用现成键轨迹 | 用户放行（动装配路径） |
+| **2 收编产物** | `pack` 段进 meshlet_pack 产物尾部新段（抬 formatVersion）；CLI 门槛从命令行退场、进 configFingerprint | 既有段表自洽校验 + 工具版本拒读纪律自动覆盖；打包器单测同侧 | Phase 1 结案 |
+| **3 切换触发** | ① DCC 往返需求出现 → profile 挪 `extras`/自定义 extension（loader 泛型扩展读取现成）② 运行时 meshlet-first → 纹理改走产物，多 buffer 限制消失 | —— | **条件路由**：没有触发就永久停在 Phase 2 |
+
+## 5. 会顺带变便宜的事（不做承诺，只记方向）
+
+- 新模型入场 = 写一份 sidecar（一次性的显式登记），不再改通用配置里的全局表。
+- 植被 wrap/透射**系数**留 shader（算法形状），每材质的**强度**类参数可进 profile——粒度按 §2 测试切。
+- 债-131 的结构半边（两处 0.25 收成 `pbr.slang` 一份常量）与 Phase 1 无依赖，先做后做都成立；
+  本文只负责让"哪些材质走 class 2"这个**入口**以后吃登记。
+
+## 6. 明确不做 / 已知弱点如实记
+
+- **不做**：全量自有场景/资产序列化替代 glb；现在就往 glb 写扩展；look 参数进 sidecar；
+  运行期重算源文件哈希承重。
+- **弱点 ①（键的稳定性）**：sidecar 用材质名当键——glTF 里除名字没有更稳的身份
+  （index 随导出顺序漂，更差）。缓解 = sidecar 的作用域是**单个资产**，登记即写死，
+  不再对任意模型做字符串猜测；名字重名/漏名/多名的处置 = **0 命中或多命中即启动错误点名**
+  （不静默走回落）。
+- **弱点 ②（对账键的天花板）**：prim/material 计数一致不代表 sidecar 没漂（同数不同名）。
+  接受它——这是"零成本出声"与"哈希重算 1s"之间的选择，先例立场见 §3 注释（同 meshlet_asset 裁决 1）。
+- 数字纪律：本文所有 bistro 读数（1591/132/包围球）抄自 scene.lua 注释，**开工时按 `just reflect`
+  口径实测复核后再入正式 sidecar**，别把注释当真相源。
+
+## 7. 指针
+
+- 消费点：`rgl/scene_config.cppm`（`resolvePipelineSpecName`）· `rgl/main_assets.cppm`
+  （`bakePipelineEntries`）· `rgl/asset_table.cppm`（`MaterialAsset`）· `rgl/gltf_loader.cppm`
+- 工具侧：`tools/meshlet_pack/format.h`（版本纪律真相源）· `tools/bistro_pack.py`
+- 关联账：债-161（本计划挂号）· 债-131（取值已裁，勿重开）
+- 先例形态：`rgl/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）
