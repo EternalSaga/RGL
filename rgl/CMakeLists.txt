@@ -248,6 +248,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
+    "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_context.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/camera_config_impl.cppm"
