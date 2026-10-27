@@ -602,15 +602,38 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
         patch_lua(STAGING / f"{target}.lua", key, value)
 
 
+def engine_env(syncval: bool) -> dict[str, str]:
+    """引擎运行环境：配置目录**恒**指向本工具的 staging。
+
+    🔴 外部设的 `RGL_CONFIG_DIR` 在这里会被**忽略**，且现在会**出声**（以前是静默覆盖）。
+    原因是本工具把「配置基准 + `--set` 注入」铺进 staging 后再注入引擎；外部值若生效，
+    `--set` 就白写了。两条正路：
+
+      - 要基于别的配置目录跑冒烟/截图 → `--config-base <目录>`（它就是"staging 从哪儿铺"的开关）。
+      - 要不经本工具直接开引擎（窗口模式）→ 那才轮得到 `RGL_CONFIG_DIR=<目录> ./rgl`，
+        因为**环境变量是引擎自己的契约**（`rgl/main_startup.cppm` 的 getenv），
+        `--config-base` 只是本工具在它上面包的一层。
+
+    实测踩过的坑：`RGL_CONFIG_DIR=<某目录> just shot` 看着生效，截到的其实是默认出厂场景
+    （日志会打「配置 : 基准=仓库 configs/」）——静默覆盖最容易导致错误归因。
+    """
+    external = os.environ.get("RGL_CONFIG_DIR")
+    if external:
+        print(f"[smoke] 注意：忽略外部 RGL_CONFIG_DIR={external}；本工具恒用 staging "
+              f"{STAGING}，换配置基准请走 --config-base", file=sys.stderr)
+    env = dict(os.environ, RGL_CONFIG_DIR=str(STAGING))
+    if syncval:
+        env["VK_LAYER_VALIDATE_SYNC"] = "1"
+    return env
+
+
 def run_engine(exe: Path, timeout: int, syncval: bool = False) -> tuple[int, str, float]:
     """跑引擎到自行退出（llm_debug 拍完收工）；返回 (退出码, 合并输出, 墙钟秒)。
 
     syncval = True 时置 `VK_LAYER_VALIDATE_SYNC=1`（VVL 同步验证在本机的唯一有效开关，
     理由与"哪几个写法是 no-op"见模块 docstring 第 1/2 条）。
     """
-    env = dict(os.environ, RGL_CONFIG_DIR=str(STAGING))
-    if syncval:
-        env["VK_LAYER_VALIDATE_SYNC"] = "1"
+    env = engine_env(syncval)
     started = time.monotonic()
     try:
         proc = subprocess.run([f"./{EXE_NAME}"], cwd=BUILD_RGL, env=env, timeout=timeout,
@@ -674,9 +697,7 @@ def run_engine_with_state(exe: Path, timeout: int, syncval: bool,
     ② 取快照与等退出并行（fetch_state 在 proc.wait 之前跑）。
     退出码 / 超时语义与 run_engine 逐条相同（超时 = kill + FAIL，日志尾部照贴）。
     """
-    env = dict(os.environ, RGL_CONFIG_DIR=str(STAGING))
-    if syncval:
-        env["VK_LAYER_VALIDATE_SYNC"] = "1"
+    env = engine_env(syncval)
     started = time.monotonic()
     deadline = started + timeout
     with open(LOG_PATH, "w", encoding="utf-8", errors="replace") as logf:
