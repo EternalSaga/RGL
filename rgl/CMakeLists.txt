@@ -239,6 +239,8 @@ set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/camera.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/cube.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/aa_target.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gbuffer_contract.cppm"

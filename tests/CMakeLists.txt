@@ -80,6 +80,8 @@ set(RGL_TEST_SOURCES
                                  # + 🔴 阳性锚点「先收窄形态必须因平移改变差向量」+ 分辨力锚点
                                  # + M3/M4 分离（相减侧与落库侧各自独立承重，无一条冗余）
     test_cube_geometry.cppm     # 内建 cube 顶点/索引契约
+    test_procedural_geometry.cppm # RTGI 批 1：程序化几何三条光追依赖性质（绕序朝外/全局索引/UV 手性）闭式判据
+                                     # —— 纯 CPU；阳性锚点 = 同一检查必须把内建 cube 判为朝内
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
