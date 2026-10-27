@@ -25,6 +25,7 @@ import sampler_library;    // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;        // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import asset_table;        // AssetTable（装配 helper 参数，F 拆出）
+import rt_assembly;        // RtAssembly（RTGI 刀 5b：buildSceneBlas 入参，启动期 BLAS 装配表）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
@@ -283,6 +284,23 @@ export UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resour
 								 SamplerLibrary& samplers, AssetTable& assets, const SceneConfig& scene,
 								 bool meshletAssets, MeshletAssetStore& meshlets,
 								 MeshletGeometryStore& meshletGeometry);
+
+/**
+ * RTGI 批 1 刀 5b：遍历资产表的每个网格资产，逐个建一枚 BLAS，最后一次性提交（门开才执行）。
+ *
+ * 这条真实调用就是 `docs/rtgi批1_加速结构装配.md` §6b 的 **M3** 的堵法：「三条扩展照 push、特性结构
+ * 不链」在 `vkCreateDevice` 上零报错，冒烟与单测都抓不到，只有第一次真正调 AS 构建入口才炸
+ * （`VUID-vkCmdBuildAccelerationStructuresKHR-accelerationStructure-08923`）。
+ *
+ * 🔴 调用时序契约 = `uploadModelAssets` **成功返回之后**（它才把顶点/索引 buffer 建出来，
+ * `MeshAsset::vertexBuffer` / `indexBuffer` 在此之前是空的）。
+ *
+ * @param rtAssembly 装配表（调用方保证其存活期覆盖本函数；见 main_impl 的声明处红线）
+ * @param assets 资产表（只读 `meshSize()` / `get()`，不写回任何字段）
+ * @note 任一资产构建失败或批量提交失败 → **抛** std::runtime_error（启动期 fail-fast：门是显式
+ *       打开的，建不出来就是坏了，不许静默降级成"没建"）
+ */
+export void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets);
 
 /**
  * Phase 5.5 环境 cubemap 上传（scene.lua environment 段，faces 按 Vulkan 层序 0-5）+

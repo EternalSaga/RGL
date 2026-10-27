@@ -32,6 +32,7 @@ import sampler_library;  // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;  // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import asset_table;
+import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS 装配表，门控构造）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
 import vk_renderer;
@@ -153,6 +154,49 @@ void checkPushDataLimits(const DeviceContext& device) {
 		throw std::runtime_error(fmt::format(
 			"push data limit (maxPushConstantsSize={}, maxPushDataSize={}) < sizeof(DrawArgs) ({})",
 			maxPushConstants, maxPushData, sizeof(DrawArgs)));
+}
+
+/**
+ * RTGI 批 1 刀 5b：门开时给资产表里每个网格资产建一枚 BLAS（契约见 main.cppm 声明处）。
+ *
+ * 逐资产的地址口径（🔴 本函数唯一容易错的地方）：`MeshAsset::vertexBuffer` 是所在 **16MB 拼接块**的
+ * 共享 buffer，`vertexOffset` 才是本 primitive 在块内的字节偏移 ⟹ 顶点基址必须两者相加。按整块算
+ * 不会编译失败、也不会让 VVL 出声，只是同一块里所有 primitive 的 AS **全部指向第一个**——症状要到
+ * 批 2 有消费者才看得见，那时已经没人怀疑得到这里。
+ *
+ * 索引：`indexBuffer` 有值 = 带索引（内建 cube），`nullopt` = 去索引展开（模型路，glTF 加载期同形）；
+ * 索引元素个数直接取 `MeshAsset::indexCount`（上传方按数据源给），**不在这里按三角形数反推**。
+ * 三角形数/步长/顶点数一律取 `MeshAsset` 的现成字段（RTGI 批 1 前序刀刚补的旁路信息），不在这里推。
+ */
+void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
+	for (uint32_t id = 0; id < assets.meshSize(); ++id) {
+		const auto& mesh = assets.get(id);
+		// 🔴 "带不带索引"这件事只认 `indexBuffer`，而索引**个数**读 `indexCount` 字段——两者必须
+		// 同起同落，不一致就是资产表自己写坏了（在这里当场炸，而不是让 AS 建出一枚指向空索引的）
+		if (mesh.indexBuffer.has_value() != (mesh.indexCount > 0u))
+			throw std::runtime_error(fmt::format(
+				"rtgi: 网格资产 {} 的索引自相矛盾（buffer={} 元素数={}）", id,
+				mesh.indexBuffer.has_value(), mesh.indexCount));
+		const bool indexed = mesh.indexBuffer.has_value();
+		// 🔴 指定初始化（债-118：位置式聚合初始化让"同类型换序、字段改名、漏项"三件事全部静默不红）
+		const BlasInput input{
+			.vertexAddress = mesh.vertexBuffer->getDeviceAddress() + mesh.vertexOffset,
+			.vertexCount = mesh.vertexCount,
+			.vertexStride = mesh.vertexStride,
+			.indexAddress = indexed ? mesh.indexBuffer->getDeviceAddress() : 0,
+			.indexCount = mesh.indexCount,  // 取字段，不按 triangleCount * 3 反推（理由见 MeshAsset::indexCount）
+			// label 只进错误消息，两种几何各一枚字面量（够归因到"哪条路"）；必须是静态存活的
+			// 字面量——BlasInput::label 是 string_view，在这里拼 std::string 会当场悬空。
+			.label = indexed ? "mesh/builtin" : "mesh/model",
+		};
+		if (auto built = rtAssembly.buildBlas(input); !built)
+			throw std::runtime_error(fmt::format("rtgi: 网格资产 {} 建 BLAS 失败：{}", id,
+				built.error().describe()));
+	}
+	// 提交与等待集中在最后一次往返（1591 次构建 ≠ 1591 次 submit）
+	if (auto submitted = rtAssembly.submitBuilds(); !submitted)
+		throw std::runtime_error(fmt::format("rtgi: BLAS 批量提交失败：{}",
+			submitted.error().describe()));
 }
 
 /**
@@ -525,6 +569,13 @@ int main() {
 		// 放进 main() 局部块 = 块尾析构 = GPU 侧引用已释放的 VA）。本批无人消费，★1-a1 起
 		// 若被 Renderer 引用，须按 assetTable 的同一条规则挪到 backEnd 之前声明。
 		MeshletGeometryStore meshletGeometry;
+		// RTGI 批 1 刀 5b：启动期 BLAS 装配表（门开才有条目；门关 = 空容器、零 Vulkan 调用）。
+		// 🔴 声明序必须与 meshletGeometry 同作用域且紧随其后（AGENTS 生命周期红线：元素是 AS 句柄 +
+		// 其背身 VmaBuffer，放进 main() 更内层的局部块 = 块尾析构 = 之后 GPU 侧引用已释放的 VA；
+		// 而它也不得比 vkDevice 活得更久——本行在 vkDevice 之后 ⟹ 析构序正好相反）。
+		// 门关态构造**不碰设备**：命令缓冲 / scratch / 背身 buffer 全部惰性到第一次 buildBlas，
+		// 因此出厂设备形态与"本模块不存在"逐位相同（判据 = 门关态冒烟里没有 BLAS 汇总行）。
+		RtAssembly rtAssembly(vkDevice, vkResources);
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -564,6 +615,15 @@ int main() {
 		// 局部对象 UAF 教训，docs/archive/heap_texture_research.md §12.6/§12.7）
 		auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 			configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
+		// RTGI 批 1 刀 5b：门开才真的建加速结构（门关一行都不执行）。这次真实调用是
+		// docs/rtgi批1_加速结构装配.md §6b 那条 M3 缺口的堵法——"扩展照 push 而特性结构不链"在
+		// vkCreateDevice 上零报错，只有第一次调 AS 构建入口才炸。
+		// 🔴 时序契约两条：① 必须在 uploadModelAssets **之后**（它才把顶点/索引 buffer 建出来，
+		//    MeshAsset::vertexBuffer 在此之前是空的）；② 与后面的管线烘焙 / ECS 注册 / Renderer
+		//    **无依赖关系**（本批没有任何 shader 消费这些 BLAS，第一个消费者是批 2 的 ray query
+		//    pass，届时才建 TLAS）——这是刻意的，不是漏接线。
+		if (vkDevice.rtgiEnabled())
+			buildSceneBlas(rtAssembly, assetTable);
 		if (configs.scene.environment.enabled)
 			uploadEnvironment(vkResources, env, vkDevice, configs.scene, registry);  // 时序契约见定义处注释
 

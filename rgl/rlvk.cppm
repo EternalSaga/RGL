@@ -23,6 +23,13 @@ using vk::operator^;
 using vk::operator~;
 using vk::AccessFlagBits2;
 using vk::AccessFlags2;
+using vk::AccelerationStructureBuildGeometryInfoKHR;  // RTGI 刀 5b：BLAS 构建信息（rt_assembly）
+using vk::AccelerationStructureBuildRangeInfoKHR;     // RTGI 刀 5b：逐几何的 primitiveCount 载体
+using vk::AccelerationStructureBuildSizesInfoKHR;     // RTGI 刀 5b：getBuildSizes 的读数
+using vk::AccelerationStructureBuildTypeKHR;          // RTGI 刀 5b：eDevice（设备侧构建）
+using vk::AccelerationStructureCreateInfoKHR;         // RTGI 刀 5b：AS 句柄创建（buffer + size + type）
+using vk::AccelerationStructureGeometryKHR;           // RTGI 刀 5b：三角形几何描述
+using vk::AccelerationStructureTypeKHR;               // RTGI 刀 5b：eBottomLevel
 using vk::ApplicationInfo;
 using vk::ArrayProxy;
 using vk::AttachmentLoadOp;
@@ -37,6 +44,8 @@ using vk::BufferImageCopy;
 using vk::BufferMemoryBarrier2;
 using vk::BufferUsageFlagBits;
 using vk::BufferUsageFlags;
+using vk::BuildAccelerationStructureFlagBitsKHR;  // RTGI 刀 5b：ePreferFastTrace
+using vk::BuildAccelerationStructureModeKHR;      // RTGI 刀 5b：eBuild
 using vk::CalibratedTimestampInfoKHR;
 using vk::ClearColorValue;
 using vk::ClearDepthStencilValue;
@@ -108,6 +117,8 @@ using vk::Format;
 using vk::FormatFeatureFlagBits;
 using vk::FormatFeatureFlags;
 using vk::FrontFace;
+using vk::GeometryFlagBitsKHR;  // RTGI 刀 5b：eOpaque（几何不参与相交判定）
+using vk::GeometryTypeKHR;      // RTGI 刀 5b：eTriangles
 using vk::GraphicsPipelineCreateInfo;  // 批 11.3-1b：测试侧传统管线（mesh + 保守光栅状态）
 using vk::HostAddressRangeConstEXT;
 using vk::HostAddressRangeEXT;
@@ -128,6 +139,7 @@ using vk::ImageUsageFlags;
 using vk::ImageView;
 using vk::ImageViewCreateInfo;
 using vk::ImageViewType;
+using vk::IndexType;  // RTGI 刀 5b：eUint32（内建几何索引）/ eNoneKHR（去索引展开）
 using vk::InstanceCreateInfo;
 using vk::LayerProperties;
 using vk::makeVersion;
@@ -144,6 +156,7 @@ using vk::PastPresentationTimingEXT;          // Phase 9.3 present_timing 结果
 using vk::PastPresentationTimingInfoEXT;      // Phase 9.3 collect 输入描述
 using vk::PastPresentationTimingPropertiesEXT;  // Phase 9.3 collect 输出缓冲描述
 using vk::PhysicalDeviceAccelerationStructureFeaturesKHR;  // RTGI 整组门：AS 特性结构（vkdevice 成员）
+using vk::PhysicalDeviceAccelerationStructurePropertiesKHR;  // RTGI 刀 5b：scratch 地址对齐是设备属性
 using vk::PhysicalDeviceConservativeRasterizationPropertiesEXT;  // 批 11.3-1b：§9 能力 golden
 using vk::PhysicalDeviceDepthClipEnableFeaturesEXT;
 using vk::PhysicalDeviceDescriptorBufferFeaturesEXT;
@@ -249,6 +262,7 @@ using vk::WriteDescriptorSet;
 }
 
 export namespace vk::raii {
+using vk::raii::AccelerationStructureKHR;  // RTGI 刀 5b：BLAS 句柄（析构即 destroyAccelerationStructureKHR）
 using vk::raii::Buffer;
 using vk::raii::CommandBuffer;
 using vk::raii::CommandPool;

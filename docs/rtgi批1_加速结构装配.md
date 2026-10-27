@@ -448,6 +448,94 @@ E3 接缝不取模 → 🔴 红（④d）｜E5 纬度除数写死 → 🔴 红�
 | 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
 | 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
 | 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
+| 5b | 引擎模块 + 启动期真建 BLAS（**M3 由此焊死**）。反射登记本刀**不需要**：不新增 shader，而 `reflection_tool` 认 AS 参数这件事早在刀 3 第一件事就量过（→ §4）。🔴 验证场景 = 程序化场景，不是 bistro（→ §4b） | `rgl/rt_assembly.cppm` + `_impl.cppm`（rlgfx，pImpl 薄接口）+ `main_impl.cppm::buildSceneBlas` | ✅ **门开态 1591 条 BLAS 真建出来、VVL errors=0**；门关态零 BLAS 零分配、三枚截图锚各连跑两次逐位命中。**M3 变异亲验**：把 AS 特性位改成 FALSE ⟹ 冒烟 `FAIL errors=60`（40 条 `accelerationStructure feature was not enabled`），还原后复绿——这条缺口从「单测绿 + 冒烟绿」变成会红。⚠ **实测代价（重要，影响批 2 的取舍）**：AS backing **471 MiB**（≈ 顶点数据 448 MB 的 105%，`PREFER_FAST_TRACE`）/ scratch 峰值 9.98 MiB / 整段 **315 ms** ⟹ **开 RT 约等于把几何显存翻倍** |
+| 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
+| 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ✅ 权威值 = **48B**（`model_schema.lua` vertexLayouts：position@0/normal@12/uv@24/tangent@32，生成物 `static_assert(sizeof(ModelVertex) == 48)` 守着）。⚠ 改 `.slang` 注释会触发反射 SHA1 护栏 FATAL ⟹ 必须 `just reflect`（只有清单变，产物不变） |
+| 8 | 刀 3b-0：索引化几何那条路（引擎内建 cube 同型：`uint32` 索引 + 48B 交错顶点） | 同测试文件 TC7 + 本文件 §2d | ✅ 出厂态 7 用例 1355 断言、VVL 零 error；三条变异（C1 索引宽度声明错 / C2 索引置换 / C3 少建一个三角形）全红且**只红 TC7**。射线集从 10 条增到 11 条（新增那条打"实例 1 的第二个三角形"，原来 6 个命中里 `primitiveIndex == 1` 只有 1 条、实例 1 的第二个三角形一次都没打到），故上面 1 / 4 两行的 419 与 823 是各自收账时的读数，不是当前值 |
+
+## 4e. 一个**会反复咬门禁**的 clang 崩溃（已定性到 LLVM 中端，附复现与缓解读数）
+
+`just gates` 第 2 步（`just test`）编译测试模块时 clang 22.1.8 **前端崩溃**（`exit code 139` =
+SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_absolute_domain.cppm` 一次、
+`test_render_origin.cppm` 两次。
+
+### 定性（三次实验，逐条可复跑）
+
+1. **不是这份源码上的确定性 bug**：clang 崩溃时会落盘复现材料（`/tmp/<文件>-<哈希>.cppm` 预处理源
+   + `.sh` 重放脚本）。第 1、2 次撞后各拿那份**逐字节相同**的输入按原始 `-cc1` 命令单独重放
+   ⟹ **各 3 次全部通过**。当时据此判"并发下的状态问题"。
+2. 🔴 **第 3 次把这个结论推翻了**：同一手法重放第 3 次的输入，**单独跑就炸**——三次跑出
+   `通过 / SIGABRT / SIGSEGV` 三种结果，而**没有任何并发**、输入逐字节相同。
+   ⟹ 不是竞争。栈顶两次分别停在 `Running pass "rpo-function-attrs"`（优化器）与 `Code generation`，
+   **同输入每次崩在别的 pass** ⟹ 编译器内部状态不确定（未初始化内存那一类），不是某个 pass 的
+   确定性缺陷。
+3. **缓解档实测**（同一输入各跑 3 次）：`-O2` 崩 1/3、`-O1` 崩 0/3、`-O0` 崩 0/3。
+   ⚠ 样本极小，只能说"与优化器 bug 一致"，**不能说降档能治好**。
+
+### 处置口径（已被本轮验证有效）
+
+- 🔴 **门禁红了先分形态**：`139`/`135` 是**工具崩了**，不是"编不过"，更不是"判据红"——只有最后
+  一种说明代码有问题（同族读数纪律：D5 的 BUILD FAILED、E6 的变异没落在采样集合上）。
+- **重跑一次再判定**。本轮第 3 次撞后重跑 `just test` 单独 RC=0、204803 断言全过，三枚截图锚随后
+  逐位命中 ⟹ 崩溃与改动无关。
+- ⚠ 子 agent 曾自陈"可能是我并发跑了两个 ninja 才造出这个崩溃"——**该归因不成立**：第 3 次是在
+  完全没有并发的情况下撞的，且单独重放也炸。别把工具链问题接成自己的操作问题（那会导向错误的
+  规避动作，比如强制串行构建）。
+
+### 尚未做（明确挂着，不在本批）
+
+**没有**给该 TU 降优化档、**没有**拆文件。为一个编译器崩溃改动构建形态，日后会顺手盖掉真问题；
+且"哪个 TU 会崩"本身在漂（已见两个文件）。要收口得先回答"换 clang 版本是否消失"——
+登记为独立债（见 `docs/还债总账.md`），不在 RTGI 批内。
+
+## 4f. 5b 的开工 brief（2026-10-27 夜做完的设计核查，逐条带出处）
+
+5b（引擎模块 + 启动期真建 AS）是本批最后一格。今晚没开工它，但把它**卡住的三个设计问题**查清了；
+下面每条都是本机头文件/规范/源码实测，不是推测——明天直接从"写代码"开始，不必再查一遍。
+
+1. 🔴 **几何 buffer 必须补 usage 位，这条有 VUID**。`VUID-vkCmdBuildAccelerationStructuresKHR-geometry-03673`
+   （出处 `Vulkan-Docs/chapters/commonvalidity/build_acceleration_structure_device_common.adoc:29-36`）：
+   `triangles.vertexData` / `indexData` / `transformData` / `aabbs.data` / `instances.data`
+   **的来源 buffer 必须带 `VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR`**。
+   而 `builtin_geometry_impl.cppm:44` 的 `makeGeometryBuffer` 只给 `eShaderDeviceAddress | eStorageBuffer`
+   ⟹ **不能直接把引擎几何 buffer 喂给 BLAS**。（夹具头注释早就记了这条，本轮补上了 VUID 号。）
+   改法：`makeGeometryBuffer` 在门开时多挂这个位——它是 buffer usage，不是设备特性，门关时不出现。
+2. ✅ **入口点不必手写 PFN 表**（与刀 1 的环境事实②不冲突，那条说的是"不经 loader 导出"，
+   而 hpp dispatcher 正是解决办法）：vcpkg 头**声明了** AS——`vulkan_core.h` 有
+   `vkCreateAccelerationStructureKHR`，`vulkan_raii.hpp` 有 `createAccelerationStructureKHR`（4 处）。
+   ⟹ 走 `vk::raii::Device` 的方法即可，现例 = `texture_upload_impl.cppm` 的
+   `dev.writeResourceDescriptorsEXT(...)`（其注释原话："loader 不导出该设备级扩展符号，只能走
+   hpp dispatcher"）。⚠ **但 `VkRayFlagsKHR` 确实没声明**（本轮再 grep `vulkan_core.h` 零命中）
+   ⟹ ray flags 仍只能用 slang 侧实测的数值（`CULL_BACK = 0x10`，见 §2b 环境事实①）。
+3. ⚠ **枚举名是 `eBottomLevel`，不是 `eBottomLevelKHR`**（`vulkan_enums.hpp:7460`）。照 C 名加后缀
+   会编不过——而这是那种会浪费一轮 4 分钟构建编译周期的错。
+4. **分层归属**：`builtin_geometry` 在 `RGL_SCENE_MODULE_SOURCES`；新的 AS 装配模块要 VkDevice
+   ⟹ 属 **rlgfx**（`RGL_GFX_MODULE_SOURCES`），rlscene 的 builtin_geometry 向下 import 它。
+   归属完整性闸门会在 configure 期点名漏登记。
+5. **`rtgiOn` 目前是 `DeviceContext` 私有成员、无公开读法**。§6b 写过"别为测试加 getter（那是
+   预留接口，加了就是死代码）"——**现在前提变了**：5b 有两个真消费者（几何 buffer 要不要挂 usage
+   位、启动期要不要建 AS），所以 `rtgiEnabled()` 是被判据要求加的，不是预留。
+6. **启动期一次性提交**有现成件：命令缓冲从 `device.getGraphicsCommandPool()` 分配，提交走
+   `vulkan_utils::submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(), ...)`
+   （现例 `texture_upload_impl.cppm:229`，其上一行注释指向机制文档）。
+7. **barrier 的 dst 阶段不能写 `RAY_TRACING_SHADER_BIT_KHR`**（`VUID-VkMemoryBarrier2-dstStageMask-07946`
+   要 `rayTracingPipeline` 特性，本路线只开 ray **query**）⟹ 写 `COMPUTE_SHADER`。
+8. **显存账按构建次数记，不按 AS 个数**：本机 2 三角形的 BLAS `as=576B` 而 **`scratch=65848B`**，
+   且 scratch 每次构建都要（§2 读数）。
+9. **可以省掉的一步**：TC8 已证退化三角形不产生交叠（规范保证）⟹ **装配路径不需要过滤退化三角形**。
+   但近退化薄片不在豁免内，那条留给 GI 侧法向求交口径。
+10. **验收口径不变**：第一条必须是"门开态真建出一枚 AS，建不出来就红"（焊死 §6b 的 M3），
+    门关态三枚截图锚逐位不变。
+
+## 5. 交付清单（本批收账口径）
+
+| # | 交付 | 写在哪 | 状态 |
+|---|---|---|---|
+| 1 | 刀 1 探针（BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式） | `tests/test_rt_assembly.cppm` + `tests/shaders/rt_hit.comp.slang` | ✅ 3 用例 419 断言全绿 |
+| 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ **Q1…Q7 全部有答案**（Q7 由 TC8 收，8 用例 27319 断言、VVL 零 error；变异 F1/F2/F3 全红） |
+| 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
+| 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
+| 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
 | 5b | 引擎模块 + 反射登记（真正建 AS、跑启动期 dispatch）。🔴 **验证场景 = 程序化场景，不是 bistro**（→ §4b） | 新增 rlgfx 层模块（名字待定） | ⬜ |
 | 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
 | 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ✅ 权威值 = **48B**（`model_schema.lua` vertexLayouts：position@0/normal@12/uv@24/tangent@32，生成物 `static_assert(sizeof(ModelVertex) == 48)` 守着）。⚠ 改 `.slang` 注释会触发反射 SHA1 护栏 FATAL ⟹ 必须 `just reflect`（只有清单变，产物不变） |

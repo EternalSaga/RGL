@@ -138,7 +138,9 @@ std::expected<uint32_t, Error> uploadBuiltinCube(
 		// stride 取顶点类型本身（RGL::Vertex = 24 字节，**不是** ModelVertex 的 48）；
 		// 顶点数取数据源大小（带索引 ⟹ 不等于 triangleCount * 3）。两者都是 AS 构建的输入。
 		static_cast<uint32_t>(sizeof(RGL::Vertex)),
-		static_cast<uint32_t>(cubeVertices.size()));
+		static_cast<uint32_t>(cubeVertices.size()),
+		// 索引元素个数取**数据源本身**的大小（上面那个 triangleCount 是它的 /3，两者同源不同值）
+		static_cast<uint32_t>(cubeIndices.size()));
 	if (logger)
 		logger->info("builtin cube: 资产 {} / 顶点槽 {} 索引槽 {} / {} 三角形",
 			assetId, *vertexSlot, *indexSlot, cubeIndices.size() / 3);

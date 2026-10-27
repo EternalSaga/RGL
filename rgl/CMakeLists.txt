@@ -348,6 +348,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/asset_table.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_geometry.cppm"   # ★1-a0：簇产物 4 段的 GPU 侧持有者（要 VkDevice → rlgfx）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_geometry_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly.cppm"        # RTGI 刀 5b：启动期 BLAS 装配表（要 VkDevice → rlgfx；接口 unit 刻意不含 vk 类型）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_impl.cppm"   # 同上：AS 句柄/scratch/命令缓冲全在实现分区（pImpl 的缝）
 )
 
 set(RGL_SCENE_MODULE_SOURCES

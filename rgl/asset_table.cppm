@@ -76,6 +76,12 @@ export struct MeshAsset {
 	// 索引 buffer（批次 3：cube 资产带索引；模型 primitive 去索引展开 = nullopt）
 	std::optional<VmaBuffer> indexBuffer;
 	std::optional<uint32_t> indexHeapSlot;
+	// 索引**元素个数**（RTGI 批 1）：0 = 去索引展开，与 `indexBuffer.has_value()` 同起同落。
+	// 🔴 为什么不让消费方自己按 `triangleCount * 3` 推：那是把"索引数 = 3×三角形数"这条闭式关系
+	//   抄成第二份，而它只在三角形数**由索引算出**时才成立（`cubeIndices.size()/3` 那条）。一旦
+	//   出现"按顶点算三角形数"的资产（模型路就是），推出来的索引数就是错的，且错得不会出声。
+	//   单一来源 = 上传方手里那个 `cubeIndices.size()`（见 builtin_geometry 的调用点）。
+	uint32_t indexCount = 0;
 	// Phase 11 批 11.2：阴影 depth-only 管线条目下标（ShaderRegistry::addShadowEntry 返回，
 	// main 经 bindShadowToAsset 写回）。为何单独一个而不复用 pipelineIndex：两者绑的不是同一个
 	// 纹理 buffer ——pipelineIndex 指向“读纹理 + 纹理槽”的模型管线，阴影管线只读顶点，
@@ -237,9 +243,12 @@ export class AssetTable {
 	 *        在本文件写死任一数字都是抄一份会静默变错的副本（见 MeshAsset 顶点布局两件套注释）
 	 * @param vertexCount 顶点数——带索引几何的顶点数**不等于** `triangleCount * 3`
 	 *        （那是去索引展开才有的闭式关系），只能由调用方按数据源给（cube = cubeVertices.size()）
+	 * @param indexCount 索引元素个数——由调用方按数据源给（cube = cubeIndices.size()），
+	 *        **不要**在这里或消费方按 `triangleCount * 3` 反推（理由见 MeshAsset::indexCount 注释）
 	 */
 	uint32_t addIndexedMesh(VmaBuffer vertexBuffer, uint32_t vertexSlot, VmaBuffer indexBuffer,
-		uint32_t indexSlot, uint32_t triangleCount, uint32_t vertexStride, uint32_t vertexCount) {
+		uint32_t indexSlot, uint32_t triangleCount, uint32_t vertexStride, uint32_t vertexCount,
+		uint32_t indexCount) {
 		// 🔴 指定初始化，理由同 addMesh（债-118）。
 		meshes.push_back(MeshAsset{
 			.kind = AssetKind::Builtin,
@@ -253,6 +262,7 @@ export class AssetTable {
 			.vertexOffset = 0,
 			.indexBuffer = std::move(indexBuffer),
 			.indexHeapSlot = indexSlot,
+			.indexCount = indexCount,
 		});
 		return static_cast<uint32_t>(meshes.size() - 1);
 	}
