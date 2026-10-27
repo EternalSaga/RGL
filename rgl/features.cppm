@@ -85,6 +85,35 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
 }
 
 /**
+ * RTGI（光线查询路线）设备侧**整组门**：配置要了（`runtime.lua` 的 `rtgi.enabled`）**且**
+ * 三条扩展对应的能力全部探测可用，才算支持。与上面 presentTimingSupported 同族：
+ * 两个调用点（本模块 getDeviceExtensions 的扩展启用、vkdevice 构造期算 rtgiOn，其结果同时
+ * 供 feature 结构条件链接与启动日志）**必须走这同一个函数**，不可各自重写条件——
+ * 分叉一次就再也查不出来。
+ *
+ * 为什么必须是「整组」而不是逐位单独放行：部分启用 = 扩展进了设备、特性位也置了，
+ * 而代码里永远没人用它（启了扩展永不使用）。那种设备形态既拿不到任何 RT 能力，
+ * 又让"门关态与 RT 代码不存在逐位相同"这条验收口径失效（多启的扩展会改变驱动的内部布局选择）。
+ *
+ * 三条扩展的分工：acceleration_structure 与 ray_query 各带一个 feature 位；
+ * deferred_host_operations 没有 feature 位（故它是 optional_extensions 的纯扩展位），
+ * 但它是前两条的 depends 前置，规范上必须一起启用，缺一即 vkCreateDevice 失败。
+ *
+ * ⚠ 本函数**不含** ray tracing pipeline：本路线只用 ray query（docs/rtgi_plan.md §8 拍板⑤），
+ * 也不含 VK_KHR_buffer_device_address：本仓已启 Vulkan 1.2 核心的 bufferDeviceAddress 特性位。
+ *
+ * @param wanted 调用方**是否要** RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
+ *        🔴 传的是配置门，不是"驱动支持"：门不开时下面三个能力位再齐也不启用，
+ *        这样出厂设备形态与"RT 代码不存在"逐位相同（docs/rtgi_plan.md §8 的硬性要求）。
+ * @param opt queryOptionalFeatures 探测结果
+ * @return true = 门开且三项能力齐备（可启用三条扩展 + 链接两个 feature 结构）；
+ *         门开而能力不齐 = false = 整体不启用，回落与门关完全相同的设备形态
+ */
+export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
+	return wanted && opt.accelerationStructure && opt.rayQuery && opt.deferredHostOperations;
+}
+
+/**
  * edS3 depthClip 动态状态**双条件能力门**（同 presentTimingSupported 家族）：
  * extendedDynamicState3DepthClipEnable 只是把旧扩展的 depth clip 静态状态"动态化"，
  * VUID-vkCmdSetDepthClipEnableEXT-depthClipEnable-07451 查的是旧扩展
@@ -117,9 +146,11 @@ export bool conservativeModeDynamicSupported(const OptionalFeatureSupport& opt) 
  * 跨驱动降级不破坏启动。depthClipBase 依赖 extended_dynamic_state_3 为底座
  *（VUID-07451，两者须同开，见函数内逐条追加）。
  * @param opt queryOptionalFeatures 探测结果
+ * @param rtgiWanted 调用方是否要 RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
+ *        只作为入参喂给 rtgiSupported，本函数不自己判"驱动支持"——见该函数注释。
  * @return 待启用扩展列表（必需 + 命中的可选）
  */
-export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport& opt) {
+export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport& opt, bool rtgiWanted = false) {
 	auto extensions = kDeviceExtensions();
 	if (opt.depthClipEnable || opt.conservativeRasterizationDynamic)
 		extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);  // 底座：depthClip 动态化与保守光栅动态模式共用（批 11.3 1b）
@@ -149,6 +180,15 @@ export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport
 		break;
 	case RGL::DeviceFaultBackend::none:
 		break;  // 两条都不可用 = 整模块 no-op，一个扩展都不启用
+	}
+	// RTGI 整组门（rtgiSupported）：三条一起启用，与 vkdevice 侧两个 feature 结构的条件链接
+	// 同一个判定。deferred_host_operations 没有 feature 结构（纯扩展启用），但它是另两条的
+	// depends 前置——实测只删它：vkCreateDevice 报「Missing extension required to enable
+	// device extension VK_KHR_acceleration_structure」（冒烟 errors=1，2026-10-27）。
+	if (rtgiSupported(rtgiWanted, opt)) {
+		extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+		extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+		extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 	}
 	return extensions;
 }

@@ -25,6 +25,23 @@ module;
  *                  conservativeRasterizationDynamic 的 || 条件删掉 →
  *                  "保守动态位单独抬 edS3"用例红（EDS3 缺席）
  *   无参 getDeviceExtensions ：9 项必需清单删一项 → size==9 红（换名 → has() 红）
+ *   rtgiSupported            ：删 `&& wanted` → "wanted=false 三能力全真"那 8 组红；
+ *                  删 `&& opt.rayQuery`（或另两个能力位任一）→ 对应"只缺一个"组合红
+ *                  （16 组合全举，恰有 4 个"缺一/缺门"组合覆盖四处 &&）
+ *   RT 三扩展整组            ：把 push 三条的 if 条件删成无条件追加 → 门关反向用例红；
+ *                  把三条 push 注释掉（= 只链特性结构不启扩展）→ 正向用例红；
+ *                  把任一条移出 if → 对应"缺一能力"用例红
+ *
+ * 🔴 **M3 预期不红（登记为已知不覆盖，不是漏跑）**：反向分叉——三条扩展照 push，但
+ * `DeviceContext::createDevice` 里**不链接**那两个 RT 特性结构。实测单测与冒烟**都绿**
+ *（errors=0，20 项扩展）。原因是结构性的：链接动作在私有静态函数体内，导出面上没有
+ * "本 device 启用了哪些特性结构"的可查路径；而 VVL 在 vkCreateDevice 上没有
+ * "pNext 缺某扩展的 feature 结构"这条检查（启扩展不链结构 = 零报错，RADV 把特性当 FALSE）。
+ * ⟹ 本文件对 RT 门的覆盖是**单向**的：查得住"启扩展不链结构"，查不住"链结构不启扩展"的反面。
+ * 堵法不在本文件（给 DeviceContext 加一个只为测试存在的 getter = 无判据的预留接口），
+ * 而是 RTGI 批 1 刀 3b 的第一条验收：门开态真建一枚 AS，建不出来即红
+ *（`VUID-vkCmdBuildAccelerationStructuresKHR-accelerationStructure-08923`）。
+ * 读数与推理 → `docs/rtgi批1_加速结构装配.md` §6b。
  */
 #include <doctest/doctest.h>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
@@ -184,6 +201,61 @@ TEST_CASE("getDeviceExtensions(opt)：present_timing 三扩展整组启用/整�
 		CHECK_FALSE(has(e, VK_EXT_PRESENT_TIMING_EXTENSION_NAME));
 		CHECK_FALSE(has(e, VK_KHR_PRESENT_ID_2_EXTENSION_NAME));
 		CHECK_FALSE(has(e, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME));
+	}
+}
+
+TEST_CASE("rtgiSupported 真值表：配置门 × 三能力位 all-or-nothing（16 组合全举）") {
+	// 为什么值得单独一条：RTGI 的门是**设备创建期**的（docs/rtgi_plan.md §8），跑错方向的代价
+	// 是"出厂设备形态与 RT 代码不存在不同"，而那在冒烟里看不出来（门关态本来就什么都不发生）。
+	// 真值表把两侧都钉住：门不开时能力再齐也不启用 / 缺一能力时门开了也不启用。
+	for (const bool wanted : {false, true})
+		for (const bool as : {false, true})
+			for (const bool rq : {false, true})
+				for (const bool dho : {false, true}) {
+					OptionalFeatureSupport opt;
+					opt.accelerationStructure = as;
+					opt.rayQuery = rq;
+					opt.deferredHostOperations = dho;
+					INFO("wanted=" << wanted << " as=" << as << " rq=" << rq << " dho=" << dho);
+					CHECK(rtgiSupported(wanted, opt) == (wanted && as && rq && dho));
+				}
+}
+
+TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门关整组不进") {
+	// 正向（若 push 代码从未生效，这一条就红 = 下面反向用例的阳性对照）：门开 + 三能力齐
+	// → 三条扩展全进，且 deferred_host_operations 与另两条**同进**（它是 depends 前置，
+	// 实测漏它 vkCreateDevice 报 "Missing extension required to enable device extension
+	// VK_KHR_acceleration_structure"）。
+	OptionalFeatureSupport all;
+	all.accelerationStructure = true;
+	all.rayQuery = true;
+	all.deferredHostOperations = true;
+	{
+		const auto exts = getDeviceExtensions(all, true);
+		CHECK(has(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
+		CHECK(has(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME));
+		CHECK(has(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+	}
+	// 门关（出厂默认）= 一个 RT 扩展都不启用：不是"启了但没用"，设备形态必须与
+	// "RT 代码不存在"相同。能力位全真也拦得住，才证明门真的在决策链上。
+	{
+		const auto exts = getDeviceExtensions(all, false);
+		CHECK_FALSE(has(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
+		CHECK_FALSE(has(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME));
+		CHECK_FALSE(has(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
+		CHECK(exts.size() == kRequired.size());  // 其余可选位全 false ⟹ 只剩必需清单
+	}
+	// 缺任一能力 = 整组不进（部分启用 = 启了扩展永不使用，验收口径禁止）。
+	for (int missing = 0; missing < 3; ++missing) {
+		OptionalFeatureSupport opt = all;
+		if (missing == 0) opt.accelerationStructure = false;
+		if (missing == 1) opt.rayQuery = false;
+		if (missing == 2) opt.deferredHostOperations = false;
+		const auto e = getDeviceExtensions(opt, true);
+		INFO("missing bit #" << missing);
+		CHECK_FALSE(has(e, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
+		CHECK_FALSE(has(e, VK_KHR_RAY_QUERY_EXTENSION_NAME));
+		CHECK_FALSE(has(e, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
 	}
 }
 

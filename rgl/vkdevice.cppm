@@ -72,11 +72,12 @@ export struct DgcSupport {
  * 存链头指针（非拷贝），pNext 不能悬空；
  * ② eds3Feature / depthClipBaseFeature / robustness2Feature 必须为类成员——
  * createDevice 条件链接它们的 pNext 进 required 链尾，成员保活（生命周期与
- * DeviceContext 一致）避免悬垂；
+ * DeviceContext 一致）避免悬垂；rtgiAsFeature / rtgiRqFeature 同一条规则（RTGI 门开才链接）；
  * ③ raii 对象（physicalDevices / device / 三个 CommandPool）必须经成员
  * 初始化列表初始化，绝不在函数体内初始化；
  * ④ 成员声明顺序 = 初始化依赖顺序（vkInstance→physicalDevices→physicalDevice→
- * dgcSupport→queueManager→optionalFeatures→featuresChain→五 optional 结构→checked→
+ * dgcSupport→queueManager→optionalFeatures→featuresChain→五 optional 结构→
+ * deviceFaultSupport→两个 fault 结构→rtgiOn→两个 RT 结构→checked→
  * device→队列→命令池；checked 是纯顺序锚定成员，见其行内注释）。
  */
 export class DeviceContext {
@@ -87,7 +88,8 @@ export class DeviceContext {
 	 * dgcSupport（DGC 能力位派生）→ queueManager → optionalFeatures（探测）→ featuresChain（required 链）→
 	 * eds3Feature → depthClipBaseFeature → robustness2Feature → presentTimingFeature →
 	 * presentId2Feature（五个 optional 结构，
-	 * 按支持位初始化）→ checked（校验前移）→ device → 图形队列 + 图形命令池
+	 * 按支持位初始化）→ deviceFaultSupport → 两个 fault 结构 → rtgiOn（RTGI 整组门决策）→
+	 * 两个 RT 结构 → checked（校验前移）→ device → 图形队列 + 图形命令池
 	 *（eResetCommandBuffer）。**只有一条队列**：桌面 / APU 的 family 0 是全功能族，
 	 * 旧版多出来的 compute/transfer 两个句柄恒被钳回同一条队列且零使用，已删
 	 *（判据与"将来怎么拿第二条队列"的形态 → `QueueFamilyManager` 类注释）。
@@ -96,6 +98,11 @@ export class DeviceContext {
 	 *        🔴 传的是门，不是"驱动支持"：启用 `deviceFaultReportMasked` 后驱动可以内部恢复
 	 *        故障而不再报 device lost，默认开 = 可能把要查的 hang 变成"什么都没发生"。门不开
 	 *        = feature 位传 FALSE，通路仍在（device lost 后照样能查 fault）。
+	 * @param rtgiWanted 调用方**是否要** RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
+	 *        🔴 传的是门，不是"驱动支持"：门不开时**一个 RT 扩展都不启用、一个 RT 特性结构都不
+	 *        链接**（不是"启了但没用"），这样出厂设备形态与"RT 代码不存在"逐位相同
+	 *        （docs/rtgi_plan.md §8 的硬性要求）。门开而设备能力不齐 = 整体不启用，回落同一形态。
+	 *        判定条件只写在 `features.cppm` 的 `rtgiSupported` 一处，本类不重写。
 	 * @note 失败路径：pickPhysicalDevice 失败 / precheckDevice 扩展或 feature 缺失抛
 	 *   std::runtime_error（describe() 带 [Code]）；raii Device / CommandPool 构造
 	 *   失败抛 vk::SystemError（createCommandPool 的 expected Error 分支是预留路径，
@@ -103,7 +110,7 @@ export class DeviceContext {
 	 *   时抛 bad_expected_access（打分制不查图形能力，故此路径理论可达；旧版此处是
 	 *   std::map::at 抛 out_of_range，语义相同、信息更少）
 	 */
-	DeviceContext(RGL::AppContext& vkInstance, bool faultPollWanted = false)
+	DeviceContext(RGL::AppContext& vkInstance, bool faultPollWanted = false, bool rtgiWanted = false)
 		: vkInstance(vkInstance),
 		  physicalDevices(vkInstance.getInstance()),
 	  physicalDevice([result = RGL::pickPhysicalDevice(physicalDevices)]() {
@@ -143,11 +150,17 @@ export class DeviceContext {
 	      optionalFeatures.deviceFaultVendorBinaryKhr, optionalFeatures.deviceFaultVendorBinaryExt)),
 	  deviceFaultKhrFeature(initDeviceFaultKhrFeature(deviceFaultSupport)),
 	  deviceFaultExtFeature(initDeviceFaultExtFeature(deviceFaultSupport)),
+	  /** RTGI 整组门的决策（🔴 必须先于下面两个 feature 结构——它们按它置位，同
+	   *  deviceFaultSupport 的位置与理由）。条件只写在 features.cppm 的 rtgiSupported 一处：
+	   *  配置门 × 三项设备能力，缺一即整体不启用（与 getDeviceExtensions 的扩展启用同源）。 */
+	  rtgiOn(RGL::rtgiSupported(rtgiWanted, optionalFeatures)),
+	  rtgiAsFeature(initRtgiAsFeature(rtgiOn)),
+	  rtgiRqFeature(initRtgiRqFeature(rtgiOn)),
 	  /** 校验前移：必须在 raii::Device 构造（device 成员）之前——feature/extension
 	   * 不支持时 raii 构造器先抛 vk::SystemError（不透明），自定义 Error 路径不可达
 	   *（旧实现在构造体校验 = 失败路径死代码）。本成员只为钉死初始化顺序。 */
 	  checked(precheckDevice(*physicalDevice, featuresChain)),
-	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature)),
+	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature)),
 		  graphicsQueue(queueManager.getQueue(device).value()),
 		  graphicsCommandPool(createCommandPool(device, queueManager.getFamilyIndex(),
 			  vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
@@ -388,6 +401,35 @@ export class DeviceContext {
 	}
 
 	/**
+	 * RTGI 的 acceleration_structure feature 结构初始化（sType + 整组门置位）。
+	 *
+	 * 入参是**已算好的决策**（rtgiOn 成员），本函数不重算门：条件只住在 features.cppm 的
+	 * rtgiSupported 一处，扩展启用（getDeviceExtensions）与这里的特性置位因此不可能分叉。
+	 * 门关 = 结构照旧构造但**不进 pNext 链**（见 createDevice），设备看不到任何 RT 特性结构。
+	 * @param rtgiOn RTGI 整组门决策（配置门 × 三项设备能力）
+	 * @return feature 结构（存入 rtgiAsFeature 成员，门开才链接进链尾）
+	 */
+	static vk::PhysicalDeviceAccelerationStructureFeaturesKHR initRtgiAsFeature(bool rtgiOn) {
+		vk::PhysicalDeviceAccelerationStructureFeaturesKHR f{};
+		f.sType = vk::StructureType::ePhysicalDeviceAccelerationStructureFeaturesKHR;
+		f.accelerationStructure = rtgiOn ? VK_TRUE : VK_FALSE;
+		return f;
+	}
+
+	/**
+	 * RTGI 的 ray_query feature 结构初始化（sType + 整组门置位；与 acceleration_structure
+	 * 同门同进退，理由见 initRtgiAsFeature）。
+	 * @param rtgiOn RTGI 整组门决策（配置门 × 三项设备能力）
+	 * @return feature 结构（存入 rtgiRqFeature 成员，门开才链接进链尾）
+	 */
+	static vk::PhysicalDeviceRayQueryFeaturesKHR initRtgiRqFeature(bool rtgiOn) {
+		vk::PhysicalDeviceRayQueryFeaturesKHR f{};
+		f.sType = vk::StructureType::ePhysicalDeviceRayQueryFeaturesKHR;
+		f.rayQuery = rtgiOn ? VK_TRUE : VK_FALSE;
+		return f;
+	}
+
+	/**
 	 * 创建 raii Device：先按支持位条件链接 optional feature 结构进 required 链尾（见
 	 * 体内注释），再组装 DeviceCreateInfo（pNext = required 链头、queue create infos
 	 * 来自 QueueFamilyManager、扩展 = required 恒启用 + optional 按探测追加）并打日志，
@@ -405,6 +447,12 @@ export class DeviceContext {
 	 * @param deviceFaultSupport device fault 探测结论（决定链接哪一个后端结构，none = 都不链）
 	 * @param deviceFaultKhrFeature device fault KHR feature 结构（backend==khr 时链接）
 	 * @param deviceFaultExtFeature device fault EXT feature 结构（backend==ext 时链接）
+	 * @param rtgiWanted 配置门（= `runtime.lua` 的 `rtgi.enabled`）；只用于日志区分
+	 *   「门没要」与「门要了但能力不齐」两种关态，不参与链接判据（判据 = 下面的 rtgiOn）
+	 * @param rtgiOn RTGI 整组门决策（rtgiSupported 的结果；与 getDeviceExtensions 的三条
+	 *   扩展启用同一个值）——false = 两个 RT 结构都不链接
+	 * @param rtgiAsFeature acceleration_structure feature 结构（rtgiOn 为真时链接）
+	 * @param rtgiRqFeature ray_query feature 结构（与 rtgiAsFeature 同门链接）
 	 * @return 创建好的 raii Device
 	 * @note 扩展/feature 支持须先经 precheckDevice（校验前移，见构造器）；raii 构造
 	 *   失败抛 vk::SystemError
@@ -420,7 +468,11 @@ export class DeviceContext {
 		vk::PhysicalDevicePresentId2FeaturesKHR& presentId2Feature,
 		const RGL::DeviceFaultSupport& deviceFaultSupport,
 		vk::PhysicalDeviceFaultFeaturesKHR& deviceFaultKhrFeature,
-		vk::PhysicalDeviceFaultFeaturesEXT& deviceFaultExtFeature) {
+		vk::PhysicalDeviceFaultFeaturesEXT& deviceFaultExtFeature,
+		bool rtgiWanted,
+		bool rtgiOn,
+		vk::PhysicalDeviceAccelerationStructureFeaturesKHR& rtgiAsFeature,
+		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature) {
 		// 条件链接 optional feature 结构进 required 链尾（spec：vkCreateDevice pNext 链只含
 		// "已启用扩展"的 feature 结构——FALSE 结构挂未启用扩展 = UB，RADV 实测启动后首次分配
 		// 即崩）。仅启用者链接；未启用 = 链尾保持 nullptr。扩展启用（getDeviceExtensions）
@@ -449,6 +501,14 @@ export class DeviceContext {
 		case RGL::DeviceFaultBackend::none:
 			break;  // 整模块 no-op：不链任何结构
 		}
+		// RTGI 整组门（与 getDeviceExtensions 的三条扩展启用同一个 rtgiOn）：门开才把两个 RT
+		// 特性结构挂进链尾。两处判据必须同值：这里链了而那三条扩展没启用 = "链了未启用扩展的
+		// 结构" = 未定义行为（见上方 spec 注释）。门关 = 一个都不链、一个扩展也不启，
+		// 设备形态因此与"RT 代码不存在"相同。
+		if (rtgiOn) {
+			rtgiRqFeature.pNext = optHead; optHead = &rtgiRqFeature;
+			rtgiAsFeature.pNext = optHead; optHead = &rtgiAsFeature;
+		}
 		featuresChain.get<RGL::FeatureChainTail>().pNext = optHead;
 
 		// core 可选特性（与上面 optional 扩展结构的条件链接不同：VkPhysicalDeviceFeatures2
@@ -469,8 +529,9 @@ export class DeviceContext {
 		deviceCreateInfo.setPNext(&featuresChain.get<vk::PhysicalDeviceFeatures2>());
 		deviceCreateInfo.setQueueCreateInfos(queueManager.getQueueCreateInfos());
 
-		// required 恒启用 + optional 按探测支持位追加（与上方条件链接同源一致）
-		std::vector<const char*> extensions = RGL::getDeviceExtensions(optionalFeatures);
+		// required 恒启用 + optional 按探测支持位追加（与上方条件链接同源一致）；
+		// rtgiWanted 透传给 getDeviceExtensions，让它内部按 rtgiSupported 决定启不启三条 RT 扩展
+		std::vector<const char*> extensions = RGL::getDeviceExtensions(optionalFeatures, rtgiWanted);
 #ifdef RGL_AFTERMATH  // 编译期开关（rgl/CMakeLists.txt option）：Aftermath 富 dump 前置
 		// NVIDIA Aftermath 富 dump——探测 diagnostics_config 扩展（NV-only，RADV/Intel
 		// 无 = 整体 no-op），命中则加两扩展 + 链 config(flags=15：错误报告/资源跟踪/
@@ -512,6 +573,14 @@ export class DeviceContext {
 				optionalFeatures.presentTiming, optionalFeatures.presentId2,
 				optionalFeatures.calibratedTimestampsKhr,
 				RGL::presentTimingSupported(optionalFeatures));
+			// RTGI 门**恒打一行**（含两种关态）：三种形态必须一眼可分——
+			// wanted=false = 配置没要；wanted=true 而 enabled=false = 门要了但能力不齐（回落
+			// 与门关完全相同的设备形态）；enabled=true = 三条扩展 + 两个特性结构都已生效。
+			// 少了这行，"日志里没有 RT 扩展"会被读成"启用了但没用到"。
+			logger->info("Device rtgi gate: wanted={} accelerationStructure={} rayQuery={} "
+				"deferredHostOps={} -> enabled={}（关 = 一个 RT 扩展都不启用、一个 RT 特性结构都不链）",
+				rtgiWanted, optionalFeatures.accelerationStructure, optionalFeatures.rayQuery,
+				optionalFeatures.deferredHostOperations, rtgiOn);
 		}
 
 		return vk::raii::Device(physicalDevice, deviceCreateInfo);
@@ -559,6 +628,13 @@ export class DeviceContext {
 	RGL::DeviceFaultSupport deviceFaultSupport;
 	vk::PhysicalDeviceFaultFeaturesKHR deviceFaultKhrFeature;
 	vk::PhysicalDeviceFaultFeaturesEXT deviceFaultExtFeature;
+	// RTGI 整组门（docs/rtgi_plan.md §8）：rtgiOn 是**决策**（配置门 × 三项设备能力，条件只住在
+	// features.cppm 的 rtgiSupported 一处），🔴 必须先于下面两个 feature 结构初始化——它们按它
+	// 置位。两个结构必须是类成员而非构造期栈上临时量：CreateInfo 的 pNext 引用的结构要活得
+	// 比 vkCreateDevice 久（AGENTS.md 的生命周期要求，先例 vkinstance / vkdevice）。
+	bool rtgiOn = false;
+	vk::PhysicalDeviceAccelerationStructureFeaturesKHR rtgiAsFeature;
+	vk::PhysicalDeviceRayQueryFeaturesKHR rtgiRqFeature;
 	bool checked;  // 仅用于钉死初始化顺序：precheckDevice 先于 device 构造（见构造器）
 	vk::raii::Device device;  // raii Device（初始化列表由 createDevice 构造；扩展/feature 校验已前移到 checked）
 	vk::Queue graphicsQueue;  // 图形队列（vk::Queue C 句柄，按值）；主渲染队列，也是**唯一**队列

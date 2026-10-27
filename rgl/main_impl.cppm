@@ -495,7 +495,10 @@ int main() {
 		AppContext vkInstance(pre.window.get(), pre.headless);
 		// 第二参 = diagnostics.fault_poll（masked fault 轮询门）。🔴 传的是**门**不是"驱动支持"：
 		// 启用 deviceFaultReportMasked 后驱动可以内部恢复故障而不报 device lost，默认不开。
-		DeviceContext vkDevice(vkInstance, diagnostics().faultPoll);
+		// 第三参 = runtime.rtgi.enabled（RTGI 设备创建期门）。同样🔴 传的是**门**不是"驱动支持"：
+		// 门不开时一个 RT 扩展都不启用、一个 RT 特性结构都不链接（出厂设备形态与"RT 代码不存在"
+		// 逐位相同）；门开而能力不齐 = 整体不启用，判定与三种形态的日志见 features.cppm / vkdevice.cppm。
+		DeviceContext vkDevice(vkInstance, diagnostics().faultPoll, configs.runtime.rtgiEnabled);
 		checkPushDataLimits(vkDevice);
 		// 末位 = 内部渲染分辨率倍率（批 14.3，默认 1.0 = 交付路径逐位不变）
 		Swapchain vkSwapchain(vkDevice, pre.window.get(), pre.headless, pre.headlessW,

@@ -277,6 +277,29 @@ return {
         rebase = true,
     },
 
+    -- ── RTGI（光线查询路线的全局光）总门 ——🔴 **设备创建期**门，不是运行期开关 ──
+    -- 关（出厂默认）= 逻辑 device **一个 RT 扩展都不启用、一个 RT 特性结构都不链接**，
+    --   不是"启了但没用"。为什么必须做到这一层：运行期分支挡不住着色器/驱动对源码差异的
+    --   重排，而"启用了扩展但没用"本身就改变了设备形态 ⟹ 门关态必须与"RT 代码不存在"
+    --   逐位相同（docs/rtgi_plan.md §8 的硬性要求；与上面 ssr.enabled「图里根本没有那个
+    --   pass」是同一种结构性旁路）。
+    -- 开 = 请求启用三条扩展（VK_KHR_acceleration_structure + VK_KHR_ray_query +
+    --   VK_KHR_deferred_host_operations，第三条是前两条的 depends 前置，必须一起启用）与
+    --   两个特性结构（accelerationStructure / rayQuery）。
+    --   🔴 **整组**启用：三项能力缺一即整体不启用（部分启用 = 启了扩展永不使用），回落到与
+    --   门关完全相同的形态，不坏启动。判定条件唯一住在 rgl/features.cppm 的 rtgiSupported，
+    --   本文件不重述它，只看配置这一枚布尔。
+    --   生效现场看启动日志 `Device rtgi gate: wanted=… -> enabled=…` 那一行，三种形态一眼可分：
+    --   wanted=false（门没要）/ wanted=true enabled=false（门要了但这台设备能力不齐）/
+    --   enabled=true（三条扩展已出现在上面的扩展清单里）。
+    -- 本键**只到设备形态**：渲染图里还没有任何 RT pass，开了它画面逐位不变（RTGI 批 2 起
+    -- 才建加速结构）。改它要走重启（创建期量，RuntimeConfig 只在启动期读一次）。
+    -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
+    -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
+    rtgi = {
+        enabled = false,  -- 关 = 设备不启用任何 RT 扩展；开 = 需设备能力齐备，缺则整体 no-op 回落关
+    },
+
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
     show_after = -1,
 

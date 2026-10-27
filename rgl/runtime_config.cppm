@@ -686,6 +686,27 @@ export struct RuntimeConfig {
 	 */
 	bool coordinateRebase = true;
 
+	/**
+	 * RTGI（光线查询路线的全局光）总门（configs/runtime.lua `rtgi = { enabled = … }`，**默认
+	 * false = 门关**）。**设备创建期**量——它决定逻辑 device 启不启用那三条 RT 扩展、链不链
+	 * 那两个特性结构，改它要走重启（RuntimeConfig 只在启动期 load 一次）。
+	 *
+	 * 🔴 为什么必须是创建期门而不是运行期 if：运行期分支挡不住着色器与驱动对源码差异的重排，
+	 * 而「启用了扩展但没用」本身就改变了设备形态。门关 = 一个 RT 扩展都不启用、一个 RT 特性
+	 * 结构都不链接， ⟹ 出厂设备形态与「RT 代码不存在」逐位相同（`docs/rtgi_plan.md` §8 的
+	 * 硬性要求，与 `ssrEnabled`「图里根本没有那个 pass」是同一种结构性旁路）。
+	 *
+	 * 门开 ≠ 一定生效：还要设备能力齐备（accelerationStructure + rayQuery +
+	 * deferredHostOperations 三项）。缺任一项 = 整体不启用，回落到与门关完全相同的形态，
+	 * 并在启动日志 `Device rtgi gate:` 那一行出声（wanted=true 而 enabled=false 即第三态）。
+	 * 判定条件唯一住在 `features.cppm` 的 `rtgiSupported`，本字段只是它的第一个入参。
+	 *
+	 * 消费链：loadRuntimeConfig → main 构造 `DeviceContext` 时传第三参 → rtgiOn 决策 →
+	 * getDeviceExtensions（启用）与 createDevice（链接）两处同源消费。本批**只到设备形态**，
+	 * 渲染图里还没有任何 RT pass（RTGI 批 2 起才建加速结构）。
+	 */
+	bool rtgiEnabled = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

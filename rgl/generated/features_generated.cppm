@@ -37,8 +37,11 @@ export struct OptionalFeatureSupport {
     bool deviceFaultVendorBinaryKhr = false;
     bool deviceFaultVendorBinaryExt = false;
     bool deviceFaultExt = false;
+    bool accelerationStructure = false;
+    bool rayQuery = false;
     bool calibratedTimestamps = false;
     bool calibratedTimestampsKhr = false;
+    bool deferredHostOperations = false;
 };
 
 namespace {
@@ -106,8 +109,17 @@ export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevi
         auto f_deviceFaultExt = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceFaultFeaturesEXT>();
         s.deviceFaultExt = f_deviceFaultExt.get<vk::PhysicalDeviceFaultFeaturesEXT>().deviceFault != 0;
     }
+    if (extensionAvailable(device, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)) {
+        auto f_accelerationStructure = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceAccelerationStructureFeaturesKHR>();
+        s.accelerationStructure = f_accelerationStructure.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure != 0;
+    }
+    if (extensionAvailable(device, VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
+        auto f_rayQuery = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceRayQueryFeaturesKHR>();
+        s.rayQuery = f_rayQuery.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery != 0;
+    }
     s.calibratedTimestamps = extensionAvailable(device, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     s.calibratedTimestampsKhr = extensionAvailable(device, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    s.deferredHostOperations = extensionAvailable(device, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     return s;
 }
 

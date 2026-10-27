@@ -59,10 +59,13 @@
         {"vk_type": "vk::PhysicalDeviceFaultFeaturesKHR", "path": "deviceFaultReportMasked", "field": "deviceFaultReportMaskedKhr", "extension": "VK_KHR_DEVICE_FAULT_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceFaultFeaturesKHR", "path": "deviceFaultVendorBinary", "field": "deviceFaultVendorBinaryKhr", "extension": "VK_KHR_DEVICE_FAULT_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceFaultFeaturesEXT", "path": "deviceFaultVendorBinary", "field": "deviceFaultVendorBinaryExt", "extension": "VK_EXT_DEVICE_FAULT_EXTENSION_NAME"},
-        {"vk_type": "vk::PhysicalDeviceFaultFeaturesEXT", "path": "deviceFault", "field": "deviceFaultExt", "extension": "VK_EXT_DEVICE_FAULT_EXTENSION_NAME"}
+        {"vk_type": "vk::PhysicalDeviceFaultFeaturesEXT", "path": "deviceFault", "field": "deviceFaultExt", "extension": "VK_EXT_DEVICE_FAULT_EXTENSION_NAME"},
+        {"vk_type": "vk::PhysicalDeviceAccelerationStructureFeaturesKHR", "path": "accelerationStructure", "field": "accelerationStructure", "extension": "VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME"},
+        {"vk_type": "vk::PhysicalDeviceRayQueryFeaturesKHR", "path": "rayQuery", "field": "rayQuery", "extension": "VK_KHR_RAY_QUERY_EXTENSION_NAME"}
     ],
     "optional_extensions": [
         {"field": "calibratedTimestamps", "extension": "VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"},
-        {"field": "calibratedTimestampsKhr", "extension": "VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"}
+        {"field": "calibratedTimestampsKhr", "extension": "VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"},
+        {"field": "deferredHostOperations", "extension": "VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME"}
     ]
 }

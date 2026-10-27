@@ -172,9 +172,13 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
   实例层的 `headless`（`vkinstance.cppm` 按配置追加 surface 扩展）与编译期的 `RGL_AFTERMATH`。
   🔴 门必须在**创建期**（不建 shader object、不领 heap 槽、不 dispatch），不能是运行时旁路——
   理由同 `ssrEnabled` 的注释：运行时分支挡不住 slang 对源码差异的浮点重排。
-- **`reflection_tool` 认不认 AS 参数**（未验）：`compute_bindings_generated` 的编码表里没有 AS
-  这一类；若它报"既非读也非写"，hazard 判据对这条边**静默失明**（同 `docs/compute_调研.md` §9 N3
-  那类"heap buffer 访问 syncval 全盲"）。刀 3 第一件事就是量这个，量不出来就当场开债。
+- ✅ **`reflection_tool` 认 AS 参数（2026-10-27 刀 3 第一件事，已量，结论是好的）**：拿
+  `tests/shaders/rt_hit.comp.slang` 直跑 `reflection_tool compute-access`，产物里
+  `{"binding": 0, "param": "g_tlas", "access": "read"}` ⟹ 方向被认成**读**，hazard 判据对这条边
+  **不是**盲的。方向来自 Slang 的 `getResourceAccess()`，而它认得 `RaytracingAccelerationStructure`。
+  顺带一条既有形态（不是 RT 引入的）：push constant 也会进这张表且 `binding` 与真资源**重号**
+  （`g_rayCount` 与 `g_tlas` 都是 0）、`access = "none"`；`cull.comp.slang` 早就这样，
+  `none` 既非 readable 也非 writable ⟹ 不参与 hazard 相交，无害。
 - **R7 护栏**：新增 `ByteAddressBuffer` 声明即 ERROR，而 RT 的 instance 数组正是"固定 Vulkan 侧
   布局 + 按字节访问"的头号温床 ⟹ 刀 3 想绕开它只有一个办法：**走反射生成物**（样板 =
   `cull_tables.slang` + `cull_tables_schema.lua`），不是加豁免名单。
@@ -190,6 +194,56 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
 | 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ Q7 除外（未测，已登记） |
 | 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
 | 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
-| 5 | 刀 3：引擎模块 + 创建期门 + 反射登记 + 门关态三锚 | 新增 rlgfx 层模块（名字待定） | ⬜ |
+| 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
+| 5b | 引擎模块 + 反射登记（真正建 AS、跑启动期 dispatch） | 新增 rlgfx 层模块（名字待定） | ⬜ |
 | 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
 | 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ⬜ |
+
+## 6. 刀 3a（创建期门）的实测与一条**没堵上的口子**（2026-10-27）
+
+门走的是"配置门 × 能力探测 → 单一决策函数 → 扩展启用与特性链接同源消费"这条既有路
+（样板 = `presentTimingSupported` 的整组门 + `deriveDeviceFaultSupport` 的"门控决定只写一处"）。
+判定条件唯一住在 `features.cppm::rtgiSupported(wanted, opt)`，`vkdevice.cppm` 的 `rtgiOn` 与
+`getDeviceExtensions` 都吃它。
+
+**实测**（本机 8060S / RADV STRIX_HALO）：
+
+| 态 | 启动日志 | 扩展数 | RT 扩展条数 | 画面 |
+|---|---|---|---|---|
+| 门关（出厂默认） | `wanted=false … -> enabled=false` | 17 | **0** | 三枚截图锚各连跑两次**逐位命中**登记值 |
+| 门开 | `wanted=true … -> enabled=true` | 20 | 3 | `errors=0 warnings=0`，p50/p95 与门关相同（本批门只到设备形态，图里没有 RT pass） |
+
+三态可分（`wanted=false` / `wanted=true enabled=false` / `enabled=true`）恒打一行日志——少了它，
+"日志里没有 RT 扩展"会被读成"启用了但没用到"。
+
+### 6b. 一条**冒烟和单测都抓不到**的分叉（登记为缺口，刀 3b 顺手堵）
+
+三条变异实测（每条还原后重跑基线全绿）：
+
+| 变异 | 单测 | 冒烟 |
+|---|---|---|
+| M1 三条扩展不 push、特性结构照链 | 🔴 红（3 断言） | — |
+| M2 `rtgiSupported` 删掉 `&& opt.rayQuery` | 🔴 红（4 断言，真值表） | — |
+| **M3 三条扩展照 push、特性结构不链** | 🟢 **绿** | 🟢 **绿**（errors=0） |
+
+M1/M2 由 `tests/test_features_gates.cppm` 新增的两条用例兜住（16 组合真值表 + 三扩展整组
+正/反/缺一三查）。**M3 谁都抓不到**，原因是结构性的：链接动作在 `DeviceContext::createDevice`
+这个私有静态函数体内，导出面上没有"这个 device 启用了哪些特性结构"的可查路径；而 VVL 在
+`vkCreateDevice` 上**没有**"pNext 里缺某扩展的 feature 结构"这条检查（实测：启扩展不链结构，
+零报错，RADV 直接把特性当 FALSE）。
+
+⟹ **别把 M3 读成"反正没人用所以无害"**：它的案发形态是"设备声明了 RT 扩展、而
+`accelerationStructure` 特性为 FALSE"，那时第一次真正调 AS 构建入口才炸
+（`VUID-vkCmdBuildAccelerationStructuresKHR-accelerationStructure-08923`：该 feature must be
+enabled —— 出处 `Vulkan-Docs/chapters/accelstructures.adoc:476`，本机规范克隆已核），
+离改坏的那一行已经隔了一个模块。**堵法 = 刀 3b 的第一条验收**：门开态真建一枚 AS，建不出来就红。这样"扩展启用"与
+"特性链接"被一次真实调用焊在一起，不需要给 `DeviceContext` 加一个只为测试存在的 getter
+（那是要判据才加的预留接口，加了就是死代码）。
+
+### 6c. 门关态"零新增 Vulkan 调用"这条验收**没做到字面为零**（如实记）
+
+能力探测走的是 `features_config.json` 的单一声明点机制，门关时 `queryOptionalFeatures` 仍会多打
+3 次 `vkEnumerateDeviceExtensionProperties` + 2 次 `vkGetPhysicalDeviceFeatures2`（物理设备查询，
+发生在 `vkCreateDevice` **之前**，与 presentTiming 等每一条既有 optional 位同价）。
+**设备本身**零 RT 扩展、零 RT 特性结构——这条验收的真正口径（设备形态与"RT 代码不存在"相同）
+成立；要连探测也省掉，得把配置门穿进生成的 `queryOptionalFeatures`，那是设计改动，本批没做。

@@ -92,6 +92,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.shadow_proxy",
 	"meshlet.coplanar",
 	"coordinate.rebase",
+	"rtgi.enabled",
 	"show_after",
 	"present_mode",
 	"ui_font",

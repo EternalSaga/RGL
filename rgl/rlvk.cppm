@@ -143,6 +143,7 @@ using vk::Offset3D;
 using vk::PastPresentationTimingEXT;          // Phase 9.3 present_timing 结果项
 using vk::PastPresentationTimingInfoEXT;      // Phase 9.3 collect 输入描述
 using vk::PastPresentationTimingPropertiesEXT;  // Phase 9.3 collect 输出缓冲描述
+using vk::PhysicalDeviceAccelerationStructureFeaturesKHR;  // RTGI 整组门：AS 特性结构（vkdevice 成员）
 using vk::PhysicalDeviceConservativeRasterizationPropertiesEXT;  // 批 11.3-1b：§9 能力 golden
 using vk::PhysicalDeviceDepthClipEnableFeaturesEXT;
 using vk::PhysicalDeviceDescriptorBufferFeaturesEXT;
@@ -162,6 +163,7 @@ using vk::PhysicalDevicePresentId2FeaturesKHR;  // Phase 9.3 feature 结构（vk
 using vk::PhysicalDevicePresentTimingFeaturesEXT;  // Phase 9.3 feature 结构（vkdevice 成员）
 using vk::PhysicalDeviceProperties;
 using vk::PhysicalDeviceProperties2;
+using vk::PhysicalDeviceRayQueryFeaturesKHR;      // RTGI 整组门：ray query 特性结构（vkdevice 成员）
 using vk::PhysicalDeviceRobustness2FeaturesKHR;
 using vk::PhysicalDeviceShaderCorePropertiesAMD;
 using vk::PhysicalDeviceShaderObjectFeaturesEXT;

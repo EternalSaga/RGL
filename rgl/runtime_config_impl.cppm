@@ -291,6 +291,29 @@ static void readCoordinateBlock(const sol::table& root, RuntimeConfig& cfg, Runt
 	readBoolKey(coordinate, "rebase", cfg.coordinateRebase);
 }
 
+/**
+ * `rtgi` 嵌套块解析：只有一枚**设备创建期**布尔门 `enabled`，缺块 / 缺键 = 保持结构体默认
+ * （`rtgiEnabled = false` = 门关）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，
+ * 无扁平键双读兼容——两个真相源是本项目反复登记的反模式）。
+ *
+ * 与 coordinate 块同族（一枚创建期门、不搬系数），与 ssr/wet 的每帧调参块不同。本函数
+ * **只看配置**，不看设备能力：能力齐不齐由 `features.cppm` 的 `rtgiSupported` 在
+ * `DeviceContext` 构造期判（配置层也判不了——那时物理设备还没选）。写了 true 而设备不齐
+ * = 整体不启用 + 启动日志 `Device rtgi gate:` 那行出声，配置层刻意不拦也不 warn
+ * （拦了 = 「写了 true 什么都不知道」的静默形态；出声的活由唯一能看见能力的那一处干）。
+ * 键轨迹在块入口**无条件**记一枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径）。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（缺块/缺键时原样保留默认）
+ * @param trace 键轨迹
+ */
+static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("rtgi.enabled");
+	sol::table rtgi = root["rtgi"];
+	if (!rtgi.valid() || !rtgi.is<sol::table>())
+		return;
+	readBoolKey(rtgi, "enabled", cfg.rtgiEnabled);
+}
+
 /** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析 + parseLlm。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
 	std::string_view path, RuntimeKeyTrace* trace) {
@@ -364,6 +387,9 @@ static void readCoordinateBlock(const sol::table& root, RuntimeConfig& cfg, Runt
 		// 门关 = 显式 false = projectionSystem 把原点钉零；门开 = projectionSystem 每帧算动态原点，
 		// 配置层不拦——理由 → readCoordinateBlock 注释）
 		readCoordinateBlock(root, cfg, *trace);
+		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
+		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
+		readRtgiBlock(root, cfg, *trace);
 		trace->read.emplace_back("show_after");
 		sol::optional<int> showAfter = root["show_after"];
 		if (showAfter)
