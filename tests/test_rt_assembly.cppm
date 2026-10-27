@@ -1,6 +1,10 @@
 module;
 /**
- * test_rt_assembly —— [gpu] RTGI 批 1 刀 1：加速结构装配 + ray query 命中事实（Q1…Q7 的读数）
+ * test_rt_assembly —— [gpu] RTGI 批 1：加速结构装配 + ray query 命中事实（Q1…Q8 的读数）
+ *
+ * 同一个文件按刀累加：刀 1 = BLAS/TLAS 装配与命中事实（TC1…TC3）、刀 2 = descriptor heap +
+ * shader object 那条引擎真正要用的绑定通路（TC4…TC6）、刀 4 = **索引化几何**那条路（TC7）。
+ * 引擎侧零改动，全部判据住在本文件与 `tests/shaders/rt_hit.comp.slang`。
  *
  * ## 为什么这条测试先于任何引擎 RT 代码存在
  *
@@ -25,7 +29,8 @@ module;
  * 🔴 但这个 device **不是**随便一个裸 device：扩展清单吃 `RGL::getDeviceExtensions()`、required
  * 特性链吃 `RGL::buildRequestedFeatures()`，本文件只在链尾追加 RT 的两条特性与三个扩展（与
  * `vkdevice.cppm` 的 optional 条件链接同一手法）。⟹ "引擎那堆扩展 + descriptor heap + shader
- * object 与 RT 共存"这件事**就是被测对象**（实测 12 项扩展、6 用例 823 断言、VVL 零 error）。
+ * object 与 RT 共存"这件事**就是被测对象**（实测 12 项扩展；刀 4 出厂态 7 用例 1355 断言、
+ * VVL 零 error）。
  * 刀 1 曾把这条列为不覆盖，刀 2 收回来。
  *
  * ## 场景（合成、确定性、零 RNG）
@@ -36,6 +41,12 @@ module;
  * 平移 (3,0,0) + 缩放 2（Q4 的靶）。两实例的 `instanceCustomIndex` 故意写成**与数组下标不同**的
  * 值（Q3 的靶：分不清"下标"与"customIndex"的测试，正好会在这两者上给出不同读数）。
  *
+ * 🔴 **同一个 device 里有两枚 BLAS、两种几何形态**（刀 4 加的）：上面那枚是**去索引展开**（6 顶点，
+ * glTF 加载期同形），另一枚是**索引化**（4 个不同顶点 + 6 个 `uint32` 索引，引擎内建 cube 同形）。
+ * 两者的三角形在世界里**逐点相同**（索引版的顶点直接取去索引版数组的成员，TC7 里当场回读自证），
+ * 所以"两版命中事实逐字段相同"是判据而不是巧合。两枚 TLAS 共用同一组实例、同一条射线集，
+ * 且建在**同一个 device** 上 ⟹ 读数若有差异，不能拿"换了 device / 换了驱动状态"当解释。
+ *
  * ## 期望值的出处（独立第二实现，不共享 shader 的任何东西）
  *
  * CPU 侧自己写一份 Möller–Trumbore（先乘实例变换再求交），与 GPU 命中事实逐条对拍。两侧唯一共享
@@ -43,7 +54,8 @@ module;
  * **「用 (t,u,v) 重建出的世界命中点 == 用射线方程算出的命中点」**——它把"哪个顶点对应哪一维"
  * 的排列错也照样抓出来，而单看 u/v 两个数看不出。
  *
- * ## 变异红线声明（五条，全部**实测**于本机 AMD 8060S / RADV STRIX_HALO / Mesa 26.2.4）
+ * ## 变异红线声明（A1…A6 / B1…B4 / C1…C3，全部**实测**于本机 AMD 8060S / RADV STRIX_HALO /
+ * Mesa 26.2.4）
  *
  * 本文件的"被测对象"是**后端装配路径**，夹具（顶点数据 / 变换 / 实例数组 / 参考实现）本身就是被
  * 研究的东西，所以变异打在夹具上是合法的——它验的是"断言抓不抓得住这个量"，不是"引擎对不对"。
@@ -77,12 +89,39 @@ module;
  *   实测 Q3 的读数是 **TLAS 数组下标**，所以这条本来就分不开 ⟹ 本文件对 customIndex 的依赖只有
  *   "把它写成 ≠ 下标"这一个方向；反过来"customIndex 会不会影响 instanceIndex"**没被测过**。
  *
+ * ### 刀 4 的三条（索引化几何那条路；同样实测于本机）
+ *
+ *   C1 索引数据是 `uint32`、声明成 `VK_INDEX_TYPE_UINT16` → 🔴 红（**只红 TC7**，16 断言）
+ *      第一条红的是 `CHECK(mixed)`：「索引化版命中数 = 0/11」——按 UINT16 读 6 个索引拿到的是
+ *      `{0,0,1, 0,2,0}`，两个三角形都退化成零面积 ⟹ **全部打空**。随后 7 条 `sameHitFacts` +
+ *      7 条闭式命中判据 + 1 条 `prim1 > 0` 跟着红。
+ *      🔴 关键读数：这枚**坏**BLAS 的 `as` / `scratch` 与正确构建**逐字节相同**（576B / 65848B），
+ *      VVL 也零 error ⟹ "建得出来、尺寸正常、验证层不喊"三条加起来一个都抓不住它。
+ *   C2 索引换成另一个置换 `{0,1,3, 0,3,2}` → 🔴 红（**只红 TC7**，20 断言）。两半的分法变了但
+ *      合并后的 quad 不变 ⟹ 先红在夹具自证（"索引展开后与去索引版第 2 点不同"），**判据本体同样红**：
+ *      7 条 `sameHitFacts` + 闭式侧的 instanceIndex / primitiveIndex / 距离 / 重心重建点各红若干。
+ *      （夹具自证故意写成 `CHECK` 不是 `REQUIRE`，就是为了让后者有机会一起红——否则这条变异
+ *      只证明"夹具断言在响"，不证明"命中事实的比对抓得住"。）
+ *   C3 `primitiveCount` 2 → 1（只建第一个三角形）→ 🔴 红（**只红 TC7**，5 断言）：**读数**是打第二个
+ *      三角形的两条射线（#1 命中实例 0 的三角形 1、#10 命中实例 1 的三角形 1）从命中变**打空**，
+ *      而不是改命中同一枚 BLAS 的三角形 0（闭式侧的命中与否判据跟着红 2 条 + `prim1 > 0` 红 1 条）。
+ *      解释（不是读数）：那两条的 x 落在实例 0 的 quad 之外，而实例 1 的三角形 0 是菱形另一半。
+ *      顺带量到 1 三角形的 BLAS 是 `as=384B` / `scratch=65780B`，比 2 三角形的 576B / 65848B 小
+ *      ⟹ 尺寸确实跟着 primitiveCount 走，于是"索引化与去索引同尺寸"不能拿"尺寸与几何无关"解释
+ *      （顶点数 4 vs 6 才是没被量出来的那个）。
+ *
+ * 三条都**只红 TC7**（TC1…TC6 打的是去索引那枚 TLAS，索引化那枚只有 TC7 打）⟹ 归因干净。
+ * 每条还原后重跑基线全绿，且每轮同时核对 VVL `[error]` 行数为 0（三条变异实测均为 0）。
+ * 变异形态都保留了变量使用（C1 写 `static_cast<VkIndexType>(kEngineIndexType - 1)`、C3 写
+ * `indexCount / 3u - 1u`），拿到的都是判据红而不是 `-Werror=unused-*` 的编译失败。
+ *
  * ## 实测读数（本机；逐问的完整表 → `docs/rtgi批1_加速结构装配.md` §2）
  *
  * - **Q1** 2 三角形的 BLAS：`as=576B`、**`scratch=65848B`**；TLAS 2 实例 `704B` / 1 实例 `448B`。
  *   ⚠ scratch 是**每次构建**要的、不是每 AS 常驻 ⟹ 装配批的显存账要按"构建次数 × 64KB"记，
  *   只记 AS 本体会少一个量级。
- * - **Q2** ray query 在带 RT 能力的 device 上跑得通（10 条射线逐条与闭式一致）。
+ * - **Q2** ray query 在带 RT 能力的 device 上跑得通（11 条射线逐条与闭式一致；刀 4 起射线集从
+ *   10 条增到 11 条，TC1…TC6 按 11 条重跑过，结论不变）。
  * - **Q3** `CommittedInstanceIndex()` = **TLAS 数组下标**（不是 `instanceCustomIndex`）
  *   ⟹ `instanceIndex → objectSlot` 的映射可以直接用实例数组下标，不需要反查表。
  * - **Q4** `VkTransformMatrixKHR` 的摆法 = `matrix[r][c] = m[c][r]`（列主序 → 3×4 行主序转置）。
@@ -110,6 +149,35 @@ module;
  * - `minResourceHeapReservedRange = 0` ⟹ 本机用户槽从 0 开始。
  * - push constant 在 shader object 下**必须**走 `vkCmdPushDataEXT`（与 descriptor heap 互斥），
  *   本文件按 `evssm_shadow` 的先例写，offset = 0。
+ *
+ * ### 刀 4 的读数（索引化几何那条路，TC7）
+ *
+ * - **Q8 索引元素类型 = `uint32_t`**（引擎内建 cube 的实测口径，不是"通常是 uint16"）：数据源
+ *   `rgl/cube.cppm:43` 的 `std::vector<uint32_t> cubeIndices`、上传按 `sizeof(uint32_t)` 算字节
+ *   `rgl/builtin_geometry_impl.cppm:107-108`、消费侧 `rgl/shaders/cube.mesh.slang:28` 按 `*4` 的
+ *   **字节**步长从 `ByteAddressBuffer` 里 Load —— 三处互证。
+ * - **引擎的索引 buffer 不是顶点输入，是 storage buffer**：usage = `eShaderDeviceAddress |
+ *   eStorageBuffer`（`builtin_geometry_impl.cppm:44-45`，全仓 grep 不到 `eIndexBuffer`）⟹ 索引是
+ *   mesh shader 自己读、自己 gather 顶点。BLAS 要的 `..._BUILD_INPUT_READ_ONLY` 是**另一块** buffer，
+ *   两者不共用（本文件也照此各建各的）。
+ * - **命中事实逐字段相同**：11 条射线（7 命中 / 4 打空）打索引化 TLAS 与打去索引 TLAS，
+ *   `hitKind` / `instanceIndex` / `geometryIndex` / `primitiveIndex` / `distanceT` / `baryU` / `baryV`
+ *   **七个字段全部逐位相同**（例：#0 两版都是 t=1 prim=0 u=0 v=0.5）。⟹ 索引化**没有**改变
+ *   `primitiveIndex` 的语义（仍是"索引缓冲区里第几个三角形"），也**没有**改变重心坐标的参照顶点
+ *   约定（仍按索引顺序 (i0,i1,i2) 的 (v0,v1,v2) 展开）⟹ 两版可以共用同一份 CPU 闭式对拍，
+ *   不需要各写一套。
+ * - **`geometryIndex` 命中态恒 0**（一枚 BLAS 一个 geometry），两版都是。
+ * - **`as` / `scratch` 与去索引版逐字节相同**：索引化 2 三角形 = `as=576B` / `scratch=65848B`，
+ *   去索引 2 三角形（顶点 6 枚 vs 索引版 4 枚 + 24B 索引）= `as=576B` / `scratch=65848B`。
+ *   ⟹ 就这台机器、这个三角形数量而言，**索引化不比去索引贵**，RT 不构成"继续保留去索引展开的那份
+ *   顶点池"的理由（那份展开的代价在顶点 buffer 体积上，不在 AS 上）。
+ *   ⚠ 这条**只**说明"顶点数 4 vs 6 没改变 AS 尺寸"，**不**说明尺寸与几何无关：C3 变异把
+ *   `primitiveCount` 从 2 压到 1，尺寸就掉到 `as=384B` / `scratch=65780B` ⟹ 尺寸跟着**三角形数**走。
+ *   要量出顶点数/索引宽度在大网格上的影响，本刀没做（登记在下面）。
+ * - **顺带修掉一条诊断缺陷**：doctest 的 `filldata<T*>` 把**任何**指针按地址打印（只有
+ *   `const char[N]` 才按字符串打），所以 `RayCase::what` 这类 `const char*` 成员在 MESSAGE/INFO 里
+ *   输出的是 `0x55…`。本文件的 `INFO` 只在失败时才输出、而它一直是绿的，于是这条一直没人看见
+ *   （刀 4 第一次给 TC7 加成功 MESSAGE 时才露出来）。已改成 `std::string_view` / `std::string`。
  *
  * 🔴🔴 **本文件欠的一条纪律（刀 1 整刀都被它盖住了）**：第一版 `makeBuffer` 给 buffer 加了
  * `eShaderDeviceAddress` 用途，却**没给内存分配挂 `VkMemoryAllocateFlagsInfo`
@@ -145,8 +213,16 @@ module;
  * - **门关态**：本文件恒开 RT，所以"门关时引擎不启用 RT 扩展、画面逐位不变"这件事不在这里验
  *   （刀 3 的三枚截图锚负责）。
  * - **NV / ANV 驱动**：只在绑定的这台 RADV 上跑。三驱动能力门 clean no-op 是刀 3 的账。
- * - **索引化几何**：BLAS 走 `pIndexData = nullptr` + stride 48（glTF 加载期已去索引展开），
- *   索引路径未测。
+ * - **索引化几何（刀 4 已测，剩下的缺口照实写）**：**测了**——`uint32` 索引 + 48B 交错顶点的 BLAS，
+ *   与去索引版命中事实逐字段相同（TC7，含 `geometryIndex` 恒 0 与三条变异 C1/C2/C3）。
+ *   **仍没测**的有四样，别把这句读成"索引化整条路都验过了"：
+ *     · `VK_INDEX_TYPE_UINT16` 本身（引擎内建几何只用 `uint32`，测一个引擎不用的形态没有归属；
+ *       C1 只验了"宽度声明错会被抓住"，没验"UINT16 能用"）；
+ *     · 一个 BLAS 里**多枚 geometry**（本文件恒 `geometryCount = 1`，所以 `geometryIndex` 恒 0
+ *       这条断言分不开"恒 0"与"驱动根本没写这个字段"）；
+ *     · `transformData` 非零（BLAS 内的逐几何预变换——实例变换是 Q4，另一件事）；
+ *     · 索引 buffer 与顶点 buffer **同一块**（引擎现在也是分开的两块，形态一致，但没实测过合并）。
+ *   另外尺寸账只量到"2 三角形时索引化与去索引同尺寸"，没量顶点数 / 索引宽度在大网格上的影响。
  * - **退化三角形**（Q7）：本场景两三角形面积非零，**没有**测零面积输入的行为。要测得换输入
  *   ——注意这与 A6 是两种不同的缺口：Q7 是「没做」，A6 是「做了也不会红」，两者都别被读成
  *   「验过了」。
@@ -164,6 +240,7 @@ module;
 #include <memory>
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import 带进来
 #include <string>
+#include <string_view>
 #include <vector>
 
 export module test_rt_assembly;
@@ -209,6 +286,34 @@ const std::array<glm::vec3, 6> kLocalPositions{{
     {-1.0f, -1.0f, -1.0f}, {1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, -1.0f},
     {-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, -1.0f}, {-1.0f, 1.0f, -1.0f},
 }};
+
+/**
+ * 索引化那一路的顶点：**4 个互不相同**的 quad 角点（上面 6 顶点里 `[3]`/`[4]` 是 `[0]`/`[2]`
+ * 的重复）。元素直接取 `kLocalPositions` 的成员、不另写一遍坐标 ⟹ "索引展开后与去索引版逐点
+ * 相同"是**构造性事实**，TC7 才有资格拿"两版命中事实相同"当判据（否则只是两份手抄坐标碰巧相等）。
+ */
+const std::array<glm::vec3, 4> kQuadCorners{{
+    kLocalPositions[0], kLocalPositions[1], kLocalPositions[2], kLocalPositions[5],
+}};
+
+/// 索引（2 三角形 × 3 = 6 个）。展开后必须逐点等于 `kLocalPositions`，TC7 里当场自证。
+constexpr std::array<uint32_t, 6> kQuadIndices{{0u, 1u, 2u, 0u, 2u, 3u}};
+
+/**
+ * 引擎内建几何的索引元素类型 = **`uint32_t`**，不是"通常是 uint16"。三处互证：
+ *   · 数据源 `rgl/cube.cppm:43` `export const std::vector<uint32_t> cubeIndices`（36 个索引）；
+ *   · 上传 `rgl/builtin_geometry_impl.cppm:107-108` 按 `sizeof(uint32_t)` 算字节；
+ *   · 消费 `rgl/shaders/cube.mesh.slang:28` 从 `ByteAddressBuffer` 里按 `*4` 的**字节**步长 Load。
+ *
+ * ⚠ 引擎给这块索引 buffer 的 usage 是 `eShaderDeviceAddress | eStorageBuffer`
+ *   （`builtin_geometry_impl.cppm:44-45`，全仓 grep 不到 `eIndexBuffer`）—— 索引是 mesh shader
+ *   自己读的普通 storage buffer，**不是**光栅管线的索引顶点输入。**本探针不复用那个 usage**：
+ *   BLAS 输入要求 `..._ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR`，是另一块 buffer。
+ */
+constexpr VkIndexType kEngineIndexType = VK_INDEX_TYPE_UINT32;
+constexpr uint32_t kEngineIndexSize = 4u;  ///< 与 `kEngineIndexType` 同一事实的字节写法
+static_assert(sizeof(kQuadIndices[0]) == kEngineIndexSize,
+    "索引元素的实际宽度与要声明的 VkIndexType 不符（C1 变异要抓的就是这一对）");
 
 /// 实例变换（列主序 glm 表达，装配时转成 3×4 行主序）。
 struct InstanceSpec {
@@ -295,7 +400,11 @@ struct RayCase {
     glm::vec3 origin;
     glm::vec3 dir;
     float tMax;
-    const char* what;
+    /// 🔴 `std::string_view` 而不是 `const char*`：doctest 的 `filldata<T*>` 把**任何**指针按
+    /// 地址打印（只有 `const char[N]` 才按字符串打），所以 `const char*` 成员在 MESSAGE/INFO 里
+    /// 输出的是 `0x55…`，失败信息里那句"这条射线考什么"根本读不出来。本文件第一版就是这样，
+    /// 因为 INFO 只在失败时才输出、而它一直是绿的。
+    std::string_view what;
 };
 
 const std::vector<RayCase>& rays() {
@@ -310,6 +419,12 @@ const std::vector<RayCase>& rays() {
         {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 0.5f, "tMax 截在实例 0 之前"},
         {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100.0f, "侧向打空"},
         {{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 1.0f}, 100.0f, "从 −z 侧朝 +z 打（背面）"},
+        // 🔴 追加在**末尾**：TC2 用下标 0 / 9 钉住"正面/背面"那一对，插中间会把它们挪位。
+        // 为什么要有这条：本机实测原 10 条的 6 个命中里，`primitiveIndex == 1` 只出现 1 次
+        //（第 1 条，实例 0 的第二个三角形），而"实例 1 的第二个三角形"这条组合**一次都没被
+        // 打到**（第 5 条 (0,2.7) 落在两三角形共享的那条对角线上，驱动把它记给了 prim 0）。
+        // 索引化那一路要验的正是"索引 → 顶点"的映射，第二个三角形打不到就等于没验。
+        {{-1.5f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, 100.0f, "实例 1 的第二个三角形内部（prim=1）"},
     };
     return r;
 }
@@ -373,7 +488,8 @@ void RtApi::load(VkDevice dev) {
     auto get = [dev](const char* name) {
         void* p = reinterpret_cast<void*>(::vkGetDeviceProcAddr(dev, name));
         REQUIRE_MESSAGE(p != nullptr,
-            "vkGetDeviceProcAddr(\"" << name << "\") 返回空 ⟹ 扩展没真启用");
+            "vkGetDeviceProcAddr(\"" << std::string(name)
+                                      << "\") 返回空 ⟹ 扩展没真启用");  // std::string：见 RayCase::what 的注
         return p;
     };
     createAs = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -518,7 +634,8 @@ void requireRtSupport(VkPhysicalDevice phys) {
     for (const char* e : kNeed) {
         const bool found = std::any_of(props.begin(), props.end(),
             [&](const VkExtensionProperties& p) { return std::strcmp(p.extensionName, e) == 0; });
-        CHECK_MESSAGE(found, "物理设备不 advertise " << e << " ⟹ 本判据无从谈起");
+        CHECK_MESSAGE(found,
+            "物理设备不 advertise " << std::string(e) << " ⟹ 本判据无从谈起");  // 同上：指针会打成地址
     }
     VkPhysicalDeviceAccelerationStructureFeaturesKHR asf{};
     asf.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
@@ -719,14 +836,24 @@ VkAccelerationStructureKHR createAs(RtDevice& d, VkDeviceSize size,
 }
 
 /**
- * 建 BLAS：吃**交错 48B** 的顶点 buffer（Q6）。
+ * 建 BLAS。两种几何形态走**同一个函数**（刀 4 的判据是"两版命中事实相同"，那么除了几何描述，
+ * 其余装配代码必须逐字共用，否则不一致会被归因到别处）：
  *
- * `pIndexData = nullptr` + `vertexStride = sizeof(ModelVertex)` + `vertexFormat = R32G32B32_SFLOAT`
- * ⟹ Vulkan 从每个 stride 里取前 12B 当 position，normal/uv/tangent 原样躺在 buffer 里不被读。
- * 这就是"BLAS 直吃引擎现有顶点池"的形态，不需要为 RT 另建一份 position-only。
+ *  · **去索引**（`indexAddr == 0`，Q6）：`indexData` 留 NULL + `vertexStride = 48` +
+ *    `vertexFormat = R32G32B32_SFLOAT` ⟹ Vulkan 从每个 stride 里取前 12B 当 position，
+ *    normal/uv/tangent 原样躺在 buffer 里不被读。这就是"BLAS 直吃引擎现有顶点池"的形态。
+ *  · **索引化**（`indexAddr != 0`，Q8）：`indexData` 指索引 buffer + `indexType = UINT32`
+ *    （引擎内建几何同型）⟹ 顶点数从"3×三角形数"降到"不同顶点数"，三角形位置不变。
+ *    `maxVertex` 是索引能取到的最大顶点号（`vertexCount - 1`），`primitiveCount` 改由
+ *    **索引数**除以 3 给出（与引擎 `cubeIndices.size() / 3` 同一口径）。
+ *
+ * @param label 只进 MESSAGE，用于区分两版的 Q1 / Q8 尺寸读数
+ * @param stride 🔴 只为变异 A2 存在（把顶点步长改错）；正常路径恒传 `sizeof(ModelVertex)`
  */
 VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, uint32_t vertexCount,
-    VkDeviceSize stride) {
+    VkDeviceSize stride, std::string_view label, VkDeviceAddress indexAddr = 0,
+    VkIndexType indexType = VK_INDEX_TYPE_NONE_KHR, uint32_t indexCount = 0) {
+    const bool indexed = indexAddr != 0u;
     VkAccelerationStructureGeometryKHR geom{};
     geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
     geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -737,7 +864,16 @@ VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, ui
     geom.geometry.triangles.vertexData.deviceAddress = vertexAddr;
     geom.geometry.triangles.vertexStride = stride;
     geom.geometry.triangles.maxVertex = vertexCount - 1u;
-    geom.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+    geom.geometry.triangles.indexType = indexType;
+    if (indexed) {
+        // 本文件自己钉一条：索引地址按元素宽度对齐（buffer 设备地址实测远大于此，但"驱动给了
+        // 一个对齐地址"不是断言）。读半字节正是"元素宽度错"这类错的物理形态。
+        REQUIRE_MESSAGE((indexAddr % kEngineIndexSize) == 0u,
+            "索引地址 " << indexAddr << " 不是 " << kEngineIndexSize << " 的倍数");
+        geom.geometry.triangles.indexData.deviceAddress = indexAddr;
+    }
+    // 非索引化时 indexData 保持 0：规范 `accelstructures.adoc:1155`——indexType 为 NONE 时它
+    // **必须**是 NULL（本头文件里 indexData 是**按值**的 union，没有 pIndexData 可置空）。
     geom.geometry.triangles.transformData.deviceAddress = 0;
 
     VkAccelerationStructureBuildGeometryInfoKHR bg{};
@@ -749,7 +885,9 @@ VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, ui
     bg.geometryCount = 1;
     bg.pGeometries = &geom;
 
-    uint32_t primCount = vertexCount / 3u;
+    // 三角形数：索引化看索引、去索引看顶点（引擎两侧同口径：cubeIndices.size()/3、
+    // gltf 的 triangleCount = vertices.size()/3）
+    const uint32_t primCount = indexed ? indexCount / 3u : vertexCount / 3u;
     VkAccelerationStructureBuildSizesInfoKHR sizes{};
     sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
     d.rt.getBuildSizes(d.dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bg, &primCount,
@@ -759,9 +897,10 @@ VkAccelerationStructureKHR buildBlas(RtDevice& d, VkDeviceAddress vertexAddr, ui
     REQUIRE_MESSAGE(sizesSane, "vkGetAccelerationStructureBuildSizesKHR 报 0（as="
                               << sizes.accelerationStructureSize << " scratch="
                               << sizes.buildScratchSize << "）");
-    MESSAGE("Q1 读数：BLAS as=" << sizes.accelerationStructureSize
-                                << "B scratch=" << sizes.buildScratchSize << "B（2 三角形，stride "
-                                << stride << "）");
+    MESSAGE("BLAS 尺寸（" << label << "）：as=" << sizes.accelerationStructureSize
+                          << "B scratch=" << sizes.buildScratchSize << "B（" << primCount
+                          << " 三角形，stride " << stride << "，"
+                          << (indexed ? "索引化" : "去索引") << "）");
 
     RawBuf backing{};
     const VkAccelerationStructureKHR as = createAs(d, sizes.accelerationStructureSize,
@@ -1134,13 +1273,26 @@ std::vector<GpuHit> runTrace(RtDevice& d, VkAccelerationStructureKHR tlas,
 /**
  * 装配一次、多档 flags 复用的现场（AS 构建不便宜，别每个用例重建）。
  *
+ * 现场里**同时**有两条几何形态、共用同一个 device / 同一组实例数组 / 同一组射线：
+ *  · `blas` / `tlas` = 去索引展开（6 顶点，glTF 加载期同形）；
+ *  · `blasIndexed` / `tlasIndexed` = 索引化（4 顶点 + 6 个 uint32 索引，引擎内建 cube 同形）。
+ * 两枚 BLAS 的三角形在世界里**逐点相同**（顶点直接取 `kLocalPositions` 的成员，见 `kQuadCorners`），
+ * 所以"两版命中事实逐字段相同"是判据，而不是巧合。放同一个 device 里还有一层意思：
+ * 读数若有差异，不能拿"换了个 device / 换了份驱动状态"当解释。
+ *
  * ⚠ `stride` 参数只为变异 A2 存在（把 BLAS 的顶点步长改错）；正常路径恒传 `sizeof(ModelVertex)`。
  */
 struct Scene {
     mutable RtDevice dev;
     RawBuf vertices;
+    /// 索引化那一路的顶点（4 枚）与索引（6 个 uint32），各自独立 buffer——**不复用** `vertices`：
+    /// 复用就得让同一块 buffer 同时是"6 顶点"与"4 顶点"两种解释，读起来分不清哪个 maxVertex 归谁。
+    RawBuf corners;
+    RawBuf indices;
     VkAccelerationStructureKHR blas = VK_NULL_HANDLE;
     VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+    VkAccelerationStructureKHR blasIndexed = VK_NULL_HANDLE;
+    VkAccelerationStructureKHR tlasIndexed = VK_NULL_HANDLE;
     /// 只含实例 0 的第二枚 TLAS。**TC5 的因果激励靠它**：把 heap 槽里那条 AS 描述符的
     /// **内容**从 `tlas` 换成 `tlasReduced`，shader object 与槽号全不变 ⟹ 读数若跟着变，
     /// 才证明"结果来自槽里的描述符"，而不是编译期烘进了 shader object。
@@ -1150,28 +1302,57 @@ struct Scene {
     explicit Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn = makeInstances(),
         VkDeviceSize stride = sizeof(ModelVertex));
     std::vector<GpuHit> trace(uint32_t rayFlags) const;
+    /// 打**索引化**那枚 TLAS（TC7 用；射线集与 `trace` 完全相同）。
+    std::vector<GpuHit> traceIndexed(uint32_t rayFlags) const;
     std::vector<GpuHit> traceViaHeap(uint32_t rayFlags,
         VkAccelerationStructureKHR whichTlas) const;
 };
 
-Scene::Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn, VkDeviceSize stride)
-    : insts(std::move(instsIn)) {
-    initRtDevice(dev, fx);
-    // 顶点用**引擎真实的 48B 交错 ModelVertex** 布局（Q6 的靶）：position@0，其余填而不读。
-    std::vector<ModelVertex> v(kLocalPositions.size());
-    for (size_t i = 0; i < kLocalPositions.size(); ++i) {
-        v[i].position = kLocalPositions[i];
+/** 把一组位置铺成引擎的 48B 交错 `ModelVertex`（position@0，其余字段填而不读）。 */
+template <size_t N>
+std::vector<ModelVertex> fillInterleaved(const std::array<glm::vec3, N>& pos) {
+    std::vector<ModelVertex> v(pos.size());
+    for (size_t i = 0; i < pos.size(); ++i) {
+        v[i].position = pos[i];
         v[i].normal = glm::vec3(0.0f, 0.0f, 1.0f);
         v[i].uv = glm::vec2(0.5f);
         v[i].tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
     }
+    return v;
+}
+
+/// BLAS 输入 buffer 的 usage：构建期只读 + 设备地址（索引与顶点同一条要求）。
+/// 🔴 与引擎给索引 buffer 的那份 usage（`eShaderDeviceAddress | eStorageBuffer`，见
+/// `kEngineIndexType` 的注释）**不是一回事**——那是 mesh shader 运行期读的 storage buffer，
+/// 这是 AS 构建器的输入。本文件自己建的 buffer 自己给 usage。
+constexpr VkBufferUsageFlags kBlasInputUsage =
+    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+
+Scene::Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn, VkDeviceSize stride)
+    : insts(std::move(instsIn)) {
+    initRtDevice(dev, fx);
+    // 顶点用**引擎真实的 48B 交错 ModelVertex** 布局（Q6 的输入）：position@0，其余填而不读。
+    const std::vector<ModelVertex> v = fillInterleaved(kLocalPositions);
     vertices = dev.makeBuffer(static_cast<VkDeviceSize>(sizeof(ModelVertex) * v.size()),
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-            | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        /*hostVisible=*/true);
+        kBlasInputUsage, /*hostVisible=*/true);
     std::memcpy(vertices.mapped, v.data(), sizeof(ModelVertex) * v.size());
-    blas = buildBlas(dev, vertices.addr, static_cast<uint32_t>(v.size()), stride);
+    blas = buildBlas(dev, vertices.addr, static_cast<uint32_t>(v.size()), stride, "去索引");
     tlas = buildTlas(dev, blas, insts);
+
+    // ── 索引化那一路（Q8）：4 顶点 + 6 索引，三角形位置与上面逐点相同 ─────────────
+    const std::vector<ModelVertex> cornersV = fillInterleaved(kQuadCorners);
+    corners = dev.makeBuffer(static_cast<VkDeviceSize>(sizeof(ModelVertex) * cornersV.size()),
+        kBlasInputUsage, /*hostVisible=*/true);
+    std::memcpy(corners.mapped, cornersV.data(), sizeof(ModelVertex) * cornersV.size());
+    const VkDeviceSize indexBytes = sizeof(kQuadIndices[0]) * kQuadIndices.size();
+    indices = dev.makeBuffer(indexBytes, kBlasInputUsage, /*hostVisible=*/true);
+    std::memcpy(indices.mapped, kQuadIndices.data(), static_cast<size_t>(indexBytes));
+    blasIndexed = buildBlas(dev, corners.addr, static_cast<uint32_t>(cornersV.size()),
+        sizeof(ModelVertex), "索引化", indices.addr, kEngineIndexType,
+        static_cast<uint32_t>(kQuadIndices.size()));
+    tlasIndexed = buildTlas(dev, blasIndexed, insts);
+
     // 缩减版 TLAS 只在多实例场景下存在（TC3 会拿单实例场景复用本结构，那时它是空的）
     if (insts.size() >= 2u)
         tlasReduced = buildTlas(dev, blas, {insts[0]});
@@ -1179,6 +1360,10 @@ Scene::Scene(const Fixture& fx, std::vector<InstanceSpec> instsIn, VkDeviceSize 
 
 std::vector<GpuHit> Scene::trace(uint32_t rayFlags) const {
     return runTrace(dev, tlas, packRays(rayFlags));
+}
+
+std::vector<GpuHit> Scene::traceIndexed(uint32_t rayFlags) const {
+    return runTrace(dev, tlasIndexed, packRays(rayFlags));
 }
 
 std::vector<GpuHit> Scene::traceViaHeap(uint32_t rayFlags,
@@ -1202,7 +1387,7 @@ bool sameHitFacts(const GpuHit& a, const GpuHit& b) {
 
 /** 逐条把 GPU 命中事实与 CPU 闭式对拍；`cullBack` 决定参考实现剔不剔背面。 */
 void compareWithClosedForm(const Scene& s, const std::vector<GpuHit>& hits, bool cullBack,
-    const char* label) {
+    std::string_view label) {
     REQUIRE(hits.size() == rays().size());
     for (size_t i = 0; i < rays().size(); ++i) {
         const RayCase& rc = rays()[i];
@@ -1421,7 +1606,8 @@ TEST_CASE("rt_asm TC5：换掉 heap 槽里的 AS 描述符内容，读数必须�
     for (size_t i = 0; i < full.size(); ++i)
         differ += sameHitFacts(full[i], hits[i]) ? 0u : 1u;
     CHECK_MESSAGE(differ > 0,
-        "换成缩减 TLAS 后 10 条射线的命中事实**一条都没变** ⟹ 这条通路根本没在读 heap 槽");
+        "换成缩减 TLAS 后 " << rays().size()
+        << " 条射线的命中事实**一条都没变** ⟹ 这条通路根本没在读 heap 槽");
     const bool stillSomeHit = hitCount > 0;
     CHECK_MESSAGE(stillSomeHit, "缩减后全打空 ⟹ 激励退化，上面的逐条对拍无从判起");
 }
@@ -1448,6 +1634,92 @@ TEST_CASE("rt_asm TC6：heap 装得下 AS 描述符（步长与地址对齐两�
     const VkDeviceAddress a = asDeviceAddress(s.dev, s.tlas);
     CHECK_MESSAGE((a % 256u) == 0u,
         "AS 设备地址 " << a << " 不是 256 的倍数 ⟹ 规范要求的 heap 编码形态在这台机器上不可用");
+}
+
+TEST_CASE("rt_asm TC7：索引化 BLAS（引擎内建 cube 同型）与去索引版命中事实逐字段相同") {
+    const Fixture fx;
+    const Scene s(fx);
+
+    // ── 夹具自证（CHECK 而非 REQUIRE）────────────────────────────────────────────
+    // "两版命中事实相同"这条判据的全部力气来自"两版三角形逐点相同"。它现在是构造性的
+    //（kQuadCorners 的元素就是 kLocalPositions 的成员），但仍然当场回读一遍——
+    // 后来人改坐标时这句话就不再成立，而那时"命中事实不同"会被读成后端坏了。
+    // 🔴 用 CHECK 不用 REQUIRE：C2 那种"索引换成另一个置换"的变异若只红在这条自证上，
+    // 判据本体（下面的逐字段比对）就没被观察到；CHECK 让两条红都出来。
+    for (size_t i = 0; i < kLocalPositions.size(); ++i) {
+        const glm::vec3 want = kQuadCorners[kQuadIndices[i]];
+        INFO("索引展开的第 " << i << " 点");
+        CHECK_MESSAGE(glm::length(want - kLocalPositions[i]) == 0.0f,
+            "索引展开后与去索引版第 " << i << " 点不同 ⟹「两版命中事实相同」不成立");
+    }
+
+    const auto plain = s.trace(0u);
+    const auto indexed = s.traceIndexed(0u);
+    REQUIRE(plain.size() == indexed.size());
+
+    // 阳性锚点：激励必须存在（全命中或全打空都让"逐字段相同"在空集合上恒真 = 假绿）
+    size_t hitCount = 0;
+    for (const auto& h : indexed)
+        hitCount += h.hitKind == 1u ? 1u : 0u;
+    const bool mixed = hitCount > 0 && hitCount < indexed.size();
+    CHECK_MESSAGE(mixed, "索引化版命中数 = " << hitCount << "/" << indexed.size()
+                   << "（既不全中也不全空才算激励成立）");
+
+    for (size_t i = 0; i < indexed.size(); ++i) {
+        INFO("第 " << i << " 条：" << rays()[i].what);
+        // 🔴 本刀最强的判据：索引读错元素宽度 / 索引与顶点错位 / primitiveIndex 语义变了，
+        // 三种错法都会让它红，而"AS 能建出来"不会。
+        CHECK_MESSAGE(sameHitFacts(plain[i], indexed[i]),
+            "索引化版与去索引版的命中事实不同（去索引: hit=" << plain[i].hitKind
+                << " inst=" << plain[i].instanceIndex << " prim=" << plain[i].primitiveIndex
+                << " t=" << plain[i].distanceT << " u=" << plain[i].baryU
+                << " v=" << plain[i].baryV << " / 索引化: hit=" << indexed[i].hitKind
+                << " inst=" << indexed[i].instanceIndex << " prim=" << indexed[i].primitiveIndex
+                << " t=" << indexed[i].distanceT << " u=" << indexed[i].baryU
+                << " v=" << indexed[i].baryV << "）");
+        // geometryIndex：一枚 BLAS 里只有一个 geometry ⟹ 命中时恒 0。不是 0 说明场景搭错了
+        //（比如误把两枚 geometry 建进了同一个 BLAS），而不是"驱动给了个新语义"。
+        if (indexed[i].hitKind == 1u) {
+            CHECK_MESSAGE(indexed[i].geometryIndex == 0u,
+                "索引化版 geometryIndex = " << indexed[i].geometryIndex << " ≠ 0");
+            CHECK_MESSAGE(plain[i].geometryIndex == 0u,
+                "去索引版 geometryIndex = " << plain[i].geometryIndex << " ≠ 0");
+        }
+    }
+    // 覆盖自证（C3 的激励本体）：**必须**有射线落在 `primitiveIndex == 1` 上。少了这条，
+    // 后来人改射线集把第二个三角形的激励删光时，"只建了第一个三角形"那种错会静默地不再变红
+    // ——判据还在，但它已经什么都抓不到了（空集合上的恒真）。
+    size_t prim1 = 0;
+    for (const auto& h : indexed)
+        prim1 += (h.hitKind == 1u && h.primitiveIndex == 1u) ? 1u : 0u;
+    CHECK_MESSAGE(prim1 > 0,
+        "没有任何一条射线命中 primitiveIndex == 1 ⟹ 第二个三角形没被激励到，C3 类错无从表现");
+
+    // 索引化版**自己**也要与闭式对拍，不能只靠"与去索引版相同"这一条腿（那条腿只说两版一致，
+    // 不说一致的那版是对的）。上面的夹具自证成立 ⟹ CPU 参考里那 6 个位置就是索引展开后的三角形。
+    compareWithClosedForm(s, indexed, /*cullBack=*/false, "TC7-indexed");
+
+    // 读数落盘（关系引擎该不该为 RT 保留去索引展开的那份顶点：primitiveIndex 与重心坐标在
+    // 索引化下**没有**变语义，所以两版可以共用同一份 CPU 闭式对拍，不需要各写一套）
+    size_t firstHit = indexed.size();
+    for (size_t i = 0; i < indexed.size(); ++i)
+        if (indexed[i].hitKind == 1u) {
+            firstHit = i;
+            break;
+        }
+    MESSAGE("TC7 读数：索引化与去索引 " << indexed.size() << " 条射线命中事实逐字段相同（命中 "
+                                       << hitCount << " / 打空 " << (indexed.size() - hitCount)
+                                       << "，其中 primitiveIndex==1 共 " << prim1
+                                       << " 条）；geometryIndex 命中态恒 0");
+    if (firstHit < indexed.size())
+        MESSAGE("TC7 读数（第 " << firstHit << " 条 " << rays()[firstHit].what << "）：去索引 t="
+                                << plain[firstHit].distanceT
+                                << " prim=" << plain[firstHit].primitiveIndex
+                                << " u=" << plain[firstHit].baryU << " v=" << plain[firstHit].baryV
+                                << " ／ 索引化 t=" << indexed[firstHit].distanceT
+                                << " prim=" << indexed[firstHit].primitiveIndex
+                                << " u=" << indexed[firstHit].baryU
+                                << " v=" << indexed[firstHit].baryV);
 }
 
 }  // TEST_SUITE("gpu")

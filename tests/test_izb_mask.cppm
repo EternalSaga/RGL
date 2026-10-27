@@ -366,7 +366,13 @@ TEST_CASE("izb_1d：光空间保守光栅 × IZB 走链 mask（OVER/DISABLED 双
         bindings[i].binding = i;
         bindings[i].descriptorType = vk::DescriptorType::eStorageBuffer;
         bindings[i].descriptorCount = 1;
-        bindings[i].stageFlags = vk::ShaderStageFlagBits::eCompute | vk::ShaderStageFlagBits::eAllGraphics;
+        // 🔴 `eAllGraphics` **不含** mesh / task 阶段（Vulkan 里 ALL_GRAPHICS = vertex/tess 三段/
+        // geometry/fragment，mesh 是后来加的、被刻意排除在外）。本用例的管线是 **mesh pipeline**，
+        // 只写 eAllGraphics ⟹ VVL 报 VUID-VkGraphicsPipelineCreateInfo-layout-07988
+        // （"shader 声明了资源变量但 layout 的 stage 不匹配"）。RADV 对此宽容、照常出图，
+        // 所以这条错在测试里**藏了很久**：doctest 全绿，日志里每跑一次喊两声。
+        bindings[i].stageFlags = vk::ShaderStageFlagBits::eCompute | vk::ShaderStageFlagBits::eAllGraphics
+            | vk::ShaderStageFlagBits::eMeshEXT;
     }
     vk::DescriptorSetLayoutCreateInfo li{};
     li.setBindings(bindings);

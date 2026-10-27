@@ -71,12 +71,13 @@
 | # | 问题 | 实测答案 |
 |---|---|---|
 | Q1 | AS 构建跑不跑通 | ✅ 通。2 三角形的 BLAS：`as=576B`、**`scratch=65848B`**；TLAS 2 实例 `as=704B`、1 实例 `448B`。scratch 是**每次构建**要的，不是每 AS——装配批要按"构建次数 × 64KB"记这块账，别只记 AS 本体 |
-| Q2 | ray query 在带 RT 能力的 device 上能不能真打到三角形 | ✅ 能。10 条射线逐条与 CPU Möller–Trumbore 对拍，`instanceIndex` / `primitiveIndex` / `distance` / 重心坐标重建点全部一致 |
+| Q2 | ray query 在带 RT 能力的 device 上能不能真打到三角形 | ✅ 能。11 条射线（刀 3b-0 起，原 10 条）逐条与 CPU Möller–Trumbore 对拍，`instanceIndex` / `primitiveIndex` / `distance` / 重心坐标重建点全部一致 |
 | Q3 | `CommittedInstanceIndex()` 返回什么 | ✅ **TLAS 数组下标**（不是 `instanceCustomIndex`）。分辨器：把 customIndex 写成 0xAA/0xAB，读数落在 {0,1} ⟹ 下标。⟹ `instanceIndex → objectSlot` 的映射**可以直接用实例数组下标**，不需要另建一张反查表 |
 | Q4 | `VkTransformMatrixKHR` 的 3×4 行主序怎么摆 | ✅ `matrix[r][c] = m[c][r]`（glm 列主序 → 行主序转置）。担保方式不是"看着像对的"：实例 1 带 **45° 旋转**，于是有两条方向相反的判据——射线 (2.7,0) 在菱形内、外接方框外（摆错→漏命中），射线 (1.8,1.8) 在菱形外、外接方框内（摆错→多命中） |
 | Q5 | 背面剔除与绕序的约定 | ✅ `CULL_BACK` 剔掉的正是 CPU 模型 `dot(cross(e1,e2),dir) > 0` 判出的那一面（从 −z 侧朝 +z 打面向 +z 的 quad）。不剔时正/背面**都**命中，剔背面后正面仍命中、背面掉。绕序约定与"从 +z 看逆时针 = 面向 +z"一致 |
 | Q6 | BLAS 直吃 48B 交错 stride | ✅ 通。`pIndexData = nullptr` + `vertexStride = 48` + `vertexFormat = R32G32B32_SFLOAT` ⟹ 取每顶点前 12B 当 position，normal/uv/tangent 躺在 buffer 里不被读。**不需要为 RT 另建 position-only 池**（那是债-108 的形态，与 RT 无关） |
 | Q7 | 退化三角形 | ⚠ **未测**——本场景两三角形面积非零。要测得换输入，登记为覆盖缺口，不写"已验" |
+| Q8 | 索引化几何（引擎内建 cube 那种带索引的）能不能进 BLAS、命中事实变不变 | ✅ 能，且与去索引版**逐字段相同**（含 `primitiveIndex` 与重心坐标的语义都没变）。`as` / `scratch` 与去索引版**逐字节相同** ⟹ RT 不构成"继续为 RT 保留去索引展开的那份顶点"的理由。三件引擎侧事实与三条变异实测 → §2d |
 
 ### 2b. 三条"不查就会重踩"的环境事实
 
@@ -106,7 +107,7 @@
 
 | 问题 | 实测答案 |
 |---|---|
-| AS 描述符能不能进 descriptor heap 的槽 | ✅ **能**。`writeResourceDescriptorsEXT` 以 `type = eAccelerationStructureKHR` + `data.pAddressRange = {AS 设备地址, AS 大小}` 写入，shader 经引擎 `makeMappedComputeByBinding` 的映射读到 ⟹ 命中事实与经典 descriptor set 通路**逐字段相同**（TC4 逐条对拍 10 条射线） |
+| AS 描述符能不能进 descriptor heap 的槽 | ✅ **能**。`writeResourceDescriptorsEXT` 以 `type = eAccelerationStructureKHR` + `data.pAddressRange = {AS 设备地址, AS 大小}` 写入，shader 经引擎 `makeMappedComputeByBinding` 的映射读到 ⟹ 命中事实与经典 descriptor set 通路**逐字段相同**（TC4 逐条对拍 11 条射线，刀 3b-0 起） |
 | 规范那条编码形态对不对 | ✅ 对。`VkResourceDescriptorDataEXT` 这个 union 里确实没有 AS 成员，AS 就吃 `pAddressRange`；`size` 按规范可为 0，本文件给真实大小（规范建议的自我校验形态）。AS 设备地址本机 256 对齐 ⟹ VUID-11454 满足 |
 | heap 统一步长装得下吗 | ✅ 本机步长 32B = max(buffer 16, image 32)，AS 描述符 **16B**（per-type 查询实测）。TC6 钉成断言 |
 | 槽里的描述符是不是**派发时**读的 | ✅ 是。TC5：同一个 shader object、同一批槽、同一组射线，只把 AS 描述符指向的 TLAS 换成缩减版 ⟹ 读数跟着变，且没有任何一条再报告实例 1 |
@@ -122,6 +123,80 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
 全绿——因为我只看退出码。RADV 照样给了能用的地址，所以这是"能跑但错"：换驱动或换分配器就是空地址。
 ⟹ **gpu 套件的"绿"= doctest 退出码 0 且日志 `[error]` 行数为 0**，两个都要看。这条已经写进
 `test_rt_assembly.cppm` 文件头，且变异工装从本轮起每轮同时数 VVL error 行数。
+
+### 2d. 刀 3b-0 的实测答案（索引化几何，2026-10-27，本机同型号）
+
+**为什么这一刀要做**：引擎的内建几何（cube）是**带索引**的（`AssetTable::addIndexedMesh`），而刀 1
+的 BLAS 走的是"无索引 + 48B 交错步长"（glTF 加载期已把索引展开掉）。加速结构真要进引擎，索引化那条
+路是必经的，不是可选。这一刀只在测试里量，引擎侧零改动。
+
+先量清三件引擎侧的事实（探针照它们建，不照"通常是 uint16"猜）：
+
+| 事实 | 读数 | 出处（三处互证） |
+|---|---|---|
+| 索引元素类型 | **`uint32_t`** | 数据源 `rgl/cube.cppm:43` 的 `std::vector<uint32_t> cubeIndices`（36 个索引）；上传按 `sizeof(uint32_t)` 算字节 `rgl/builtin_geometry_impl.cppm:107-108`；消费侧从 `ByteAddressBuffer` 按 `*4` 的**字节**步长 Load `rgl/shaders/cube.mesh.slang:28` |
+| 索引 buffer 的 usage | `eShaderDeviceAddress \| eStorageBuffer` —— 索引**不是**光栅管线的顶点输入，而是 mesh shader 自己读、自己 gather 顶点的普通 storage buffer（全仓 `rgl/*.cppm` grep 不到 `eIndexBuffer`） | `rgl/builtin_geometry_impl.cppm:44-45`（顶点与索引共用同一个 `makeGeometryBuffer`）；绑定面 `rgl/shaders/types.slang:19-20`（binding 1 = `indexBuffer`）+ `rgl/shader.cppm:553`（`slotIndex` = binding 1）+ `rgl/shader_registry_impl.cppm:454`（cube 条目回填索引槽） |
+| indexed mesh 的 `triangleCount` 口径 | **索引数 / 3**（cube：36 → 12 三角形）。`indexBuffer` / `indexHeapSlot` 是 `std::optional`，模型那两条恒 `nullopt`；`vertexOffset` 对 cube 恒 0、`groupCount` 恒 1 | `rgl/builtin_geometry_impl.cppm:126`、`rgl/asset_table.cppm:206-211`（`addIndexedMesh` 的字段顺序）、`rgl/gltf_loader.cppm:20`（模型侧 `triangleCount = vertices.size() / 3`，同一个"除以 3"口径） |
+| 内建几何一共几枚 | **1 枚**（cube）：8 顶点 / 36 索引 / 12 三角形。每个场景至多上传一次（`out.cubeAsset` 已存在就跳过） | `rgl/cube.cppm:18-50`、`rgl/main_assets.cppm:275-282` |
+
+探针侧的读数（`tests/test_rt_assembly.cppm` TC7；4 个不同顶点 + 6 个 `uint32` 索引摆出的两个三角形，
+与去索引版的 6 顶点**逐点相同**——索引版的顶点就是去索引版数组的成员，TC7 里当场回读自证）：
+
+| 问题 | 实测答案 |
+|---|---|
+| 索引化 BLAS 建不建得出来 | ✅ 建得出来，VVL 零 error。索引 buffer 的 usage 必须自己加 `..._ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY`（BLAS 输入的要求，与引擎给它那份 storage buffer 用途无关，是两块 buffer） |
+| 命中事实变不变 | ✅ **11 条射线（7 命中 / 4 打空）七个字段逐位相同**：`hitKind` / `instanceIndex` / `geometryIndex` / `primitiveIndex` / `distanceT` / `baryU` / `baryV`（例：#0 两版都是 t=1 prim=0 u=0 v=0.5）。⟹ 索引化**没有**改变 `primitiveIndex` 的语义（仍是"第几个三角形"），也**没有**改变重心坐标的参照顶点（仍按索引顺序 (i0,i1,i2) 展开）⟹ 两版共用同一份 CPU 闭式对拍，不需要各写一套 |
+| `geometryIndex` | ✅ 命中态恒 0（一枚 BLAS 一个 geometry），两版都是，已钉成断言 |
+| AS 尺寸账 | ✅ 索引化 `as=576B` / `scratch=65848B`，与去索引版**逐字节相同** ⟹ 同三角形数下顶点从 6 减到 4 **不改变** AS 尺寸。⚠ 但别读成"尺寸与几何无关"：C3 变异把三角形数从 2 压到 1，尺寸就掉到 `as=384B` / `scratch=65780B` ⟹ 尺寸跟着**三角形数**走，没被量出来的是顶点数与索引宽度在大网格上的影响 |
+| 引擎该不该为 RT 保留去索引展开 | ✅ 这条读数给出的答案是**不该**：索引化不比去索引贵（AS 侧），而去索引展开的代价在顶点 buffer 体积上。真正的取舍是"引擎现在只有内建几何带索引、模型本来就展开了"，与 RT 无关 |
+
+三条变异实测（每条还原后重跑基线全绿，且每轮同时核对 VVL `[error]` 行数为 0）：
+
+| 变异 | 结果 |
+|---|---|
+| C1 索引数据是 `uint32`、声明成 `VK_INDEX_TYPE_UINT16` | 🔴 红（只红 TC7，16 断言）。第一条红的是"命中数 = 0/11"那条激励断言：按 UINT16 读 6 个索引拿到 `{0,0,1, 0,2,0}`，两个三角形都退化成零面积 ⟹ 全部打空。🔴 **而这枚坏 BLAS 的 `as` / `scratch` 与正确构建逐字节相同、VVL 零 error** ⟹ "建得出来 + 尺寸正常 + 验证层不喊"三条加起来一个都抓不住它，只有命中事实抓得住 |
+| C2 索引换成另一个置换 `{0,1,3, 0,3,2}` | 🔴 红（只红 TC7，20 断言）。合并后的 quad 没变、只是两半的分法变了 ⟹ 先红在夹具自证，**判据本体同样红**（7 条逐字段比对 + 闭式侧的实例号 / 三角形号 / 距离 / 重心重建点）。夹具自证故意写成 `CHECK` 不是 `REQUIRE`，就是为了让判据本体有机会一起红 |
+| C3 `primitiveCount` 2 → 1 | 🔴 红（只红 TC7，5 断言）。**读数**：打第二个三角形的两条射线（#1 命中实例 0 的三角形 1、#10 命中实例 1 的三角形 1）从命中变**打空**，而不是改命中同一枚 BLAS 的三角形 0；闭式侧的命中与否判据跟着红 2 条、`prim1 > 0` 红 1 条。解释（不是读数）：那两条的 x 落在实例 0 的 quad 之外，而实例 1 的三角形 0 是菱形另一半 |
+
+顺带修掉一条**一直没人看见的诊断缺陷**：doctest 的 `filldata<T*>` 把任何指针按地址打印（只有
+`const char[N]` 才按字符串打），所以 `RayCase::what` 这类 `const char*` 成员在 `MESSAGE` / `INFO` 里
+输出的是 `0x55…`。本文件的 `INFO` 只在失败时才输出、而它一直是绿的，于是这条藏到了刀 3b-0 第一次给
+成功路径加 `MESSAGE` 才露出来。已改 `std::string_view` / `std::string`。
+
+**刀 3b-0 剩下的覆盖缺口**（写出来防"索引化整条路都验过了"这种读法）：`VK_INDEX_TYPE_UINT16` 本身
+（引擎不用它）、一枚 BLAS 里多枚 geometry（所以 `geometryIndex` 恒 0 分不开"恒 0"与"驱动没写这个
+字段"）、`transformData` 非零、索引与顶点合并在同一块 buffer。逐条见测试文件头「已知不覆盖」。
+
+### 2e. 顺手修掉一条**盖在绿色套件里**的验证层报错（2026-10-27，刀 3b-0 期间发现）
+
+给 gpu 套件数 `[error]` 行数（刀 2 定的那条口径，见 §2c 末）时，rt_asm 是 0，但**跑整个 gpu 套件
+有 2 条**，归属 `izb_1c`：
+
+```
+vkCreateGraphicsPipelines(): shader [VK_SHADER_STAGE_MESH_BIT_EXT] uses descriptor
+[Set 0, Binding 7, variable "params2"] but the VkDescriptorSetLayoutBinding::stageFlags was
+VERTEX|TESSELLATION_CONTROL|TESSELLATION_EVALUATION|GEOMETRY|FRAGMENT|COMPUTE
+VUID-VkGraphicsPipelineCreateInfo-layout-07988
+```
+
+**根因是一行测试代码里的枚举选错**：`tests/test_izb_mask.cppm` 的 set layout 写
+`eCompute | eAllGraphics`，而 **`eAllGraphics` 不含 mesh 阶段**（Vulkan 里 `ALL_GRAPHICS` =
+vertex / tess 三段 / geometry / fragment，mesh 与 task 是后来加的、被刻意排除在外）。本用例的管线
+是 **mesh pipeline**，那个 binding 正是 mesh shader 在读 ⟹ stage 不匹配。
+
+⚠ **一个容易读错的相邻事实**：`PipelineStageFlagBits2::eAllGraphics`（同步用的 stage2）**含**
+mesh——`meshlet_cull_service_impl.cppm` 的注释就写着"`eAllGraphics` 含 MeshShaderStage"，那句
+**对 stage2 成立、对描述符用的 `ShaderStageFlagBits` 不成立**。两个同名枚举、相反的成员集合，
+这条就是踩在这个差别上。
+
+**它为什么能藏这么久**：RADV 对此宽容、照常出图，doctest 全绿 ⟹ 每跑一次日志喊两声没人看。
+修法 = 加 `| vk::ShaderStageFlagBits::eMeshEXT`（一个词）。修完 **gpu 套件 57 用例 27230 断言、
+VVL error 行数 = 0**。
+
+🔴 **这条修的是"口径能不能用"，不只是那一行**：刀 2 把"绿 = 退出码 0 **且** `[error]` 行数为 0"
+写成纪律时，如果套件本身已经有 2 条，那条纪律**当场就是不可执行的**——要么没人再数，要么每个
+人都会遇到"这两条是不是我的"这种消耗。所以先把它清到 0，纪律才有牙齿。
+**以后往 gpu 套件加用例的人，顺手把这条守住：`--test-suite=gpu` 跑完 `[error]` 必须是 0。**
 
 ## 3. 刀 1 的判据设计
 
@@ -198,6 +273,7 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
 | 5b | 引擎模块 + 反射登记（真正建 AS、跑启动期 dispatch） | 新增 rlgfx 层模块（名字待定） | ⬜ |
 | 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
 | 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ⬜ |
+| 8 | 刀 3b-0：索引化几何那条路（引擎内建 cube 同型：`uint32` 索引 + 48B 交错顶点） | 同测试文件 TC7 + 本文件 §2d | ✅ 出厂态 7 用例 1355 断言、VVL 零 error；三条变异（C1 索引宽度声明错 / C2 索引置换 / C3 少建一个三角形）全红且**只红 TC7**。射线集从 10 条增到 11 条（新增那条打"实例 1 的第二个三角形"，原来 6 个命中里 `primitiveIndex == 1` 只有 1 条、实例 1 的第二个三角形一次都没打到），故上面 1 / 4 两行的 419 与 823 是各自收账时的读数，不是当前值 |
 
 ## 6. 刀 3a（创建期门）的实测与一条**没堵上的口子**（2026-10-27）
 
