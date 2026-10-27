@@ -89,6 +89,8 @@ ProceduralMesh makeUVSphere(float radius, uint32_t stacks, uint32_t slices) {
 	// 三角形里有 18 个手性相反（接缝列 + 两极带各一）。
 	// 接缝本身（UV 不连续）是球面参数化的固有代价，去不掉；能去掉的是**翻号**——而翻号才是
 	// 会让命中着色出错的性质（判据 ③ 钉的就是它，不是「没有接缝」）。
+	// ⚠ 而复制列的**位置**必须与 j = 0 逐位相同（见下方 `j % slices`），否则留 1e-7 裂缝
+	// → 光追里射线打在缝上两侧都不命中 = GI 沿接缝漏光。判据 = ④d（逐位比较，不是近似）。
 	const uint32_t ringVerts = slices + 1u;
 	const uint32_t poleSouth = 1u + (stacks - 1u) * ringVerts;
 
@@ -98,7 +100,12 @@ ProceduralMesh makeUVSphere(float radius, uint32_t stacks, uint32_t slices) {
 	for (uint32_t i = 1; i < stacks; ++i) {
 		const float theta = kPi * static_cast<float>(i) / static_cast<float>(stacks);
 		for (uint32_t j = 0; j < ringVerts; ++j) {
-			const float phi = 2.0f * kPi * static_cast<float>(j) / static_cast<float>(slices);
+			// 🔴 位置用 `j % slices`、UV 用 `j`（见下）。两者**故意不同源**：
+			// j = slices 是接缝的复制列，它的**位置**必须与 j = 0 **逐位相同**——若按 φ = 2π 重算，
+			// float 的 sin(2π) ≈ −8.7e-8 ≠ sin(0) = 0 ⟹ 接缝两侧顶点差 1e-7，光追里就是一条
+			// **裂缝**（射线打在缝上两侧都不命中 → GI 沿接缝漏光/火点）。而 UV 必须**单调不回绕**
+			// 才能让手性一致（判据 ③）。一份顶点同时满足这两条，只能靠"位置取模、UV 不取模"。
+			const float phi = 2.0f * kPi * static_cast<float>(j % slices) / static_cast<float>(slices);
 			const glm::vec3 p = spherePoint(radius, theta, phi);
 			// 法向 = 单位化位置（球面的闭式性质，判据逐顶点核对）。
 			// u 随 j **单调下降**（1 → 0），接缝处不再回绕 ⟹ 全网格 UV 手性一致。
