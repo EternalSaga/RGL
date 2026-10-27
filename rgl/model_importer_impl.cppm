@@ -150,8 +150,18 @@ static std::expected<void, Error> uploadChunk(RGL::DeviceContext& vkDevice, RGL:
 	auto& heap = res.getDescriptorHeap();
 	vk::BufferCreateInfo bufferInfo{};
 	bufferInfo.size = chunkBytes[c];
-	bufferInfo.usage = vk::BufferUsageFlagBits::eShaderDeviceAddress |
+	vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eShaderDeviceAddress |
 		vk::BufferUsageFlagBits::eStorageBuffer;
+	// RTGI 批 1：加速结构构建的输入 buffer 按规范必须带这个位
+	//（VUID-vkCmdBuildAccelerationStructuresKHR-geometry-03673：triangles.vertexData / indexData /
+	//  transformData 的来源 buffer 的 usage 都要含它）。⚠ 违反它落在**校验层报错**那一档（是条
+	//   VUID），驱动本身可能照收 ⟹ 本仓**没有**实测过缺位时的反应，别把"缺位也能跑"读成"合法"。
+	// 🔴 门关时**不进这个分支** ⟹ usage 与加位前逐位相同（回归锚点：门关态截图不变）。
+	// ⚠ 本函数只管最终几何块；上面 verifyVertexUpload 里的回读 staging（eTransferDst）
+	//   不是 AS 构建输入，**不挂**这个位。
+	if (vkDevice.rtgiEnabled())
+		usage |= vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR;
+	bufferInfo.usage = usage;
 	bufferInfo.sharingMode = vk::SharingMode::eExclusive;
 	VmaAllocationCreateInfo allocInfo{};
 	allocInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;

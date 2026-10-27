@@ -52,6 +52,19 @@ export struct MeshAsset {
 	std::shared_ptr<VmaBuffer> vertexBuffer;          // 顶点 buffer（模型 = 拼接 buffer 共享；cube = 独占 shared_ptr）
 	uint32_t heapSlot = 0;                            // 绝对 heap slot（= reservedSlots() + 偏移，见 uploadModelMeshes）
 	uint32_t triangleCount = 0;                       // primitive 三角形数
+	// 顶点布局两件套（RTGI 批 1）：构建加速结构时 VkAccelerationStructureGeometryTrianglesKHR 的
+	// vertexStride / vertexCount 要这两样，而光栅侧不需要（它按 mesh task group / 簇自己算），
+	// 所以这两个字段是**光追专用**的旁路信息，光栅路径零消费者。
+	// 🔴 值必须来自顶点类型本身（单一来源），不许在本文件写死字节数——两种几何的顶点类型
+	//   字节数不同（ModelVertex 48 / RGL::Vertex 24），抄常数就是抄一份会静默变错的副本：
+	//  · Model   = sizeof(ModelVertex)（权威 = 反射生成物 model_types_generated 的
+	//              static_assert(sizeof(ModelVertex) == 48)）；顶点数 = triangleCount * 3
+	//              （去索引展开的闭式关系，见 gltf_loader「triangleCount = vertices.size() / 3」，
+	//              doubleSided 背面副本复制同时翻倍顶点数与三角形数，关系不破）
+	//  · Builtin = sizeof(RGL::Vertex)（cube.cppm，24 字节）；顶点数由调用方传
+	//              cubeVertices.size()——带索引，**不**等于 triangleCount * 3
+	uint32_t vertexStride = 0;                        // 单个顶点的字节步长（= 顶点类型 sizeof）
+	uint32_t vertexCount = 0;                         // 本资产的顶点数
 	uint32_t groupCount = 0;                          // mesh task group 数（上传期按 shader 契约派生，D6：
 	                                                 //   model = ceil(triangleCount / kTrianglesPerGroup)，cube = 1 固定单 group——
 	                                                 //   cube mesh shader 恒输出 8 顶点/12 三角形，不套 ceil 公式（group>1 会越界读）；
@@ -176,9 +189,21 @@ export class AssetTable {
 	uint32_t addMesh(std::shared_ptr<VmaBuffer> vertexBuffer, uint32_t heapSlot,
 		uint32_t triangleCount, uint32_t vertexOffset) {
 		const uint32_t groupCount = (triangleCount + kTrianglesPerGroup - 1) / kTrianglesPerGroup;
-		meshes.push_back(
-			MeshAsset{AssetKind::Model, std::move(vertexBuffer), heapSlot, triangleCount, groupCount,
-				kInvalidPipelineIndex, vertexOffset, std::nullopt, std::nullopt});
+		// 🔴 指定初始化（AGENTS 项目哲学 2 / 债-118：位置式聚合初始化让「同类型换序、字段改名、
+		// 漏项」三件事全部静默不红，加字段正是最容易错序的时刻）。未列出的字段取默认成员初值。
+		meshes.push_back(MeshAsset{
+			.kind = AssetKind::Model,
+			.vertexBuffer = std::move(vertexBuffer),
+			.heapSlot = heapSlot,
+			.triangleCount = triangleCount,
+			.vertexStride = static_cast<uint32_t>(sizeof(ModelVertex)),  // 48 由反射生成物的 static_assert 保证，本文件不抄这个数
+			.vertexCount = triangleCount * 3,  // 去索引展开的闭式关系（见 MeshAsset 顶点布局两件套注释）
+			.groupCount = groupCount,
+			.pipelineIndex = kInvalidPipelineIndex,
+			.vertexOffset = vertexOffset,
+			.indexBuffer = std::nullopt,
+			.indexHeapSlot = std::nullopt,
+		});
 		return static_cast<uint32_t>(meshes.size() - 1);
 	}
 	/** @return 按 id 引用的 mesh 资产记录（无界检查，调用方保证 id 有效）。 */
@@ -202,11 +227,33 @@ export class AssetTable {
 	 * builtin_geometry 上传路径调用——Resources 不再创建 cube buffer）。
 	 * groupCount = 1 固定（cube mesh shader 恒输出 8 顶点/12 三角形，单 group，不套 ceil 公式）
 	 * → 资产 id。
+	 * @param vertexBuffer 顶点 buffer（独占所有权，入表时包进 shared_ptr）
+	 * @param vertexSlot 顶点 buffer 的绝对 heap 槽
+	 * @param indexBuffer 索引 buffer
+	 * @param indexSlot 索引 buffer 的绝对 heap 槽
+	 * @param triangleCount 三角形数
+	 * @param vertexStride 单个顶点字节步长——**必须由调用方按顶点类型 sizeof 传**：内建几何的
+	 *        顶点类型是 `RGL::Vertex`（24 字节），与模型的 `ModelVertex`（48 字节）不同，
+	 *        在本文件写死任一数字都是抄一份会静默变错的副本（见 MeshAsset 顶点布局两件套注释）
+	 * @param vertexCount 顶点数——带索引几何的顶点数**不等于** `triangleCount * 3`
+	 *        （那是去索引展开才有的闭式关系），只能由调用方按数据源给（cube = cubeVertices.size()）
 	 */
 	uint32_t addIndexedMesh(VmaBuffer vertexBuffer, uint32_t vertexSlot, VmaBuffer indexBuffer,
-		uint32_t indexSlot, uint32_t triangleCount) {
-		meshes.push_back(MeshAsset{AssetKind::Builtin, std::make_shared<VmaBuffer>(std::move(vertexBuffer)),
-			vertexSlot, triangleCount, 1, kInvalidPipelineIndex, 0, std::move(indexBuffer), indexSlot});
+		uint32_t indexSlot, uint32_t triangleCount, uint32_t vertexStride, uint32_t vertexCount) {
+		// 🔴 指定初始化，理由同 addMesh（债-118）。
+		meshes.push_back(MeshAsset{
+			.kind = AssetKind::Builtin,
+			.vertexBuffer = std::make_shared<VmaBuffer>(std::move(vertexBuffer)),
+			.heapSlot = vertexSlot,
+			.triangleCount = triangleCount,
+			.vertexStride = vertexStride,
+			.vertexCount = vertexCount,
+			.groupCount = 1,
+			.pipelineIndex = kInvalidPipelineIndex,
+			.vertexOffset = 0,
+			.indexBuffer = std::move(indexBuffer),
+			.indexHeapSlot = indexSlot,
+		});
 		return static_cast<uint32_t>(meshes.size() - 1);
 	}
 	/** @return mesh 资产记录数（模型 primitive + 内建几何）。 */

@@ -247,6 +247,23 @@ export class DeviceContext {
 	 *  消费者：main 的 device lost 出口（`reportDeviceFaultOnLost`）与 ecs 帧循环的 masked
 	 *  轮询（`pollDeviceFaults`）——两者都在 `backend == none` 时零调用返回。 */
 	const RGL::DeviceFaultSupport& getDeviceFaultSupport() const { return deviceFaultSupport; }
+	/**
+	 * RTGI 整组门的**决策结果**（直接读 rtgiOn 成员：配置门 `rtgi.enabled` × 三项设备能力，
+	 * 判定条件只住在 features.cppm 的 rtgiSupported 一处，本类不重算，因此与三条 RT 扩展的
+	 * 启用、两个 feature 结构的链接同源，不可能分叉）。
+	 *
+	 * 🔴 与 docs/rtgi批1_加速结构装配.md §6b 的关系——**§6b 没有被推翻，是它的前提变了**。
+	 * §6b 的原话是"不需要给 `DeviceContext` 加一个只为测试存在的 getter（那是要判据才加的
+	 * 预留接口，加了就是死代码）"，它反对的对象是**没有消费者的预留**（当时 M3 那条分叉已由
+	 * "门开态真建一枚 AS" 的验收堵掉，确实不需要读法）。现在加它，是因为同文档 §4f 点名的两个
+	 * **真消费者**已经落地：① 几何 buffer 创建要不要追加 AS 构建输入的 usage 位（§4f 第 1 条，
+	 * 门关时 usage 必须逐位不变）；② 启动期要不要真的构建加速结构（§4f 第 10 条的验收）。
+	 * 本访问器是**被这两个判据要求加的**，不是预留接口——后来者若要再加第三个消费者，
+	 * 先确认它同样有真调用点。
+	 * @return RTGI 门是否真的开着（false 含"门没要"与"门要了但设备能力不齐"两种关态，不区分；
+	 *  区分它们看启动日志的 `Device rtgi gate:` 一行）
+	 */
+	[[nodiscard]] bool rtgiEnabled() const { return rtgiOn; }
 
    private:
 	/**

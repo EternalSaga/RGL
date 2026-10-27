@@ -35,14 +35,24 @@ namespace {
  * @param bytes 字节数（= data 大小）
  * @param name 日志名（如 "cube.vertices"）；同时作债-31 逐分配归因名——台账只存指针不拷贝，
  *        **必须静态存活**（本文件两处调用方均传字符串字面量，新增调用方勿传临时 std::string）
+ * @param rtgiOn RTGI 门是否开着（= `DeviceContext::rtgiEnabled()`）。门开才追加
+ *        eAccelerationStructureBuildInputReadOnlyKHR——见下方 usage 处的 VUID 说明
  * @return VmaBuffer（带 BDA 设备地址）；失败 Error（VMA buffer 创建）
  */
 std::expected<RGL::VmaBuffer, Error> makeGeometryBuffer(RGL::Resources& res,
-	vk::raii::Device& device, const void* data, vk::DeviceSize bytes, const char* name) {
+	vk::raii::Device& device, const void* data, vk::DeviceSize bytes, const char* name, bool rtgiOn) {
 	vk::BufferCreateInfo info{};
 	info.size = bytes;
-	info.usage = vk::BufferUsageFlagBits::eShaderDeviceAddress |
+	vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eShaderDeviceAddress |
 		vk::BufferUsageFlagBits::eStorageBuffer;
+	// RTGI 批 1：加速结构构建的输入 buffer 按规范必须带这个位
+	//（VUID-vkCmdBuildAccelerationStructuresKHR-geometry-03673：triangles.vertexData / indexData /
+	//  transformData 的来源 buffer 的 usage 都要含它）。⚠ 违反它落在**校验层报错**那一档（是条
+	//   VUID），驱动本身可能照收 ⟹ 本仓**没有**实测过缺位时的反应，别把"缺位也能跑"读成"合法"。
+	// 🔴 门关时**不进这个分支** ⟹ usage 与加位前逐位相同（回归锚点：门关态截图不变）。
+	if (rtgiOn)
+		usage |= vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR;
+	info.usage = usage;
 	info.sharingMode = vk::SharingMode::eExclusive;
 	VmaAllocationCreateInfo alloc{};
 	alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -107,10 +117,11 @@ std::expected<uint32_t, Error> uploadBuiltinCube(
 	const vk::DeviceSize indexBytes =
 		static_cast<vk::DeviceSize>(cubeIndices.size() * sizeof(uint32_t));
 
-	auto vertexResult = makeGeometryBuffer(res, device, cubeVertices.data(), vertexBytes, "cube.vertices");
+	const bool rtgiOn = vkDevice.rtgiEnabled();  // 门开才给几何 buffer 挂 AS 构建输入的 usage 位
+	auto vertexResult = makeGeometryBuffer(res, device, cubeVertices.data(), vertexBytes, "cube.vertices", rtgiOn);
 	if (!vertexResult)
 		return std::unexpected(std::move(vertexResult).error());
-	auto indexResult = makeGeometryBuffer(res, device, cubeIndices.data(), indexBytes, "cube.indices");
+	auto indexResult = makeGeometryBuffer(res, device, cubeIndices.data(), indexBytes, "cube.indices", rtgiOn);
 	if (!indexResult)
 		return std::unexpected(std::move(indexResult).error());
 
@@ -123,7 +134,11 @@ std::expected<uint32_t, Error> uploadBuiltinCube(
 
 	const uint32_t assetId = assets.addIndexedMesh(std::move(*vertexResult), *vertexSlot,
 		std::move(*indexResult), *indexSlot,
-		static_cast<uint32_t>(cubeIndices.size() / 3));
+		static_cast<uint32_t>(cubeIndices.size() / 3),
+		// stride 取顶点类型本身（RGL::Vertex = 24 字节，**不是** ModelVertex 的 48）；
+		// 顶点数取数据源大小（带索引 ⟹ 不等于 triangleCount * 3）。两者都是 AS 构建的输入。
+		static_cast<uint32_t>(sizeof(RGL::Vertex)),
+		static_cast<uint32_t>(cubeVertices.size()));
 	if (logger)
 		logger->info("builtin cube: 资产 {} / 顶点槽 {} 索引槽 {} / {} 三角形",
 			assetId, *vertexSlot, *indexSlot, cubeIndices.size() / 3);
