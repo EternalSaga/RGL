@@ -1,0 +1,169 @@
+> **状态**：现行（2026-10-27 立）。RTGI 批 1 的任务文档 = 本文件的交付清单是收账口径。
+> 立项定案在 `docs/rtgi_plan.md`（阶梯 1→3→2、三处动态钩子、拍板⑥），本文件只管**批 1 怎么走**。
+
+# RTGI 批 1：加速结构装配 + ray query 命中图
+
+## 0. 本批在阶梯里的位置，以及为什么第一刀不是引擎代码
+
+`rtgi_plan.md` §8 的阶梯是 **形式 1（载入预烘）→ 3（异步重烘）→ 2（实时低精度）**，三形式共同的
+地基只有一个：**能建出加速结构、能在 compute 里 ray query 打到正确的三角形**。本批就交付这个
+地基，不碰着色链、不碰降噪、不碰渲染图。
+
+🔴 **第一刀落在设备原语层（`TEST_SUITE("gpu")`），不是引擎模块**，三条理由：
+
+1. **本批真正的风险不是"代码怎么写"，是"这台机器的驱动让不让跑"**。仓库里关于 ray query 的全部
+   证据只有一条：slang 能把它编成 SPIR-V（`tools/rt_probe/`）。**没有任何一条**关于"RADV 上
+   真能建出 AS 并打到三角形"的读数——而 `docs/mdi_plan.md` P7 那句"设备能力实测全 true"，本轮
+   查过，出处是 `vulkaninfo --json` 落盘的快照，**引擎代码里零处查过这两个 bool**。
+2. 探针路线**交付路径零风险**（同债-145 那次「判据写在哪个文件」的裁决：先例 `tests/test_mip_gen_chain.cppm` 跑引擎
+   真产物 SPV ⟹ 引擎侧零新增代码）。装配事实一旦在探针里量清，搬进引擎模块是机械活。
+3. 探针天然带**独立第二实现**：CPU 侧 Möller–Trumbore 求交是闭式的，命中距离/实例号/重心坐标
+   全部可解析预测 ⟹ 判据不需要基线图像，也不需要先有 GI 画面。
+
+**刀口划分**（每刀独立可验收）：
+
+| 刀 | 交付 | 回答什么 |
+|---|---|---|
+| 1 | `tests/test_rt_assembly.cppm` + `tests/shaders/rt_hit.comp.slang` | §2 那七个"必须实测才知道"的问题 |
+| 2 | 同一测试文件加 heap/shader-object 通路 | 装配接成引擎真正要用的形态（不走经典 descriptor set） |
+| 3 | 新增一个 rlgfx 层模块（名字到刀 3 才定得下来，届时登记进 `rgl/CMakeLists.txt` 的 rlgfx 清单）+ 配置门 + 反射登记 | 进引擎、门关态三锚逐位不变 |
+
+## 1. 已定死的事实（别再重查、别再推断）
+
+- **slang 侧可编**：`tools/rt_probe/README.md`（现有 `SLANG_FLAGS` 原样 → `OpCapability RayQueryKHR`，
+  `RaytracingAccelerationStructure` 落成 `UniformConstant` + 常规 `Binding/DescriptorSet`）。
+- **AS 描述符怎么进 descriptor heap —— 规范和驱动源码两侧都对上了**（本轮查，此前只是推断）：
+  - 规范 `VUID-VkResourceDescriptorInfoEXT-type-11454`：`type` 是
+    `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR` 时，**`data->pAddressRange->address` 必须是 256
+    的倍数** ⟹ 编码形态就是"把 AS 的**设备地址**塞进 `pAddressRange`"（`VkResourceDescriptorDataEXT`
+    这个 union 里根本没有 AS 成员，只有 `pImage`/`pTexelBuffer`/`pAddressRange`/`pTensorARM`）。
+    出处：`Vulkan-Docs/chapters/descriptorheaps.adoc:468-482`。
+  - 驱动侧：`ab/mesa-2625/src/src/amd/vulkan/radv_descriptors.c` 的
+    `radv_WriteResourceDescriptorsEXT` 有 `case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR`，
+    读的正是 `resource->data.pAddressRange` → `radv_write_accel_struct_descriptor(..., address)`。
+  - ⚠ 探针 README 当年写的"不需要新绑定模型"**结论对、理由薄**，现在换成上面两条硬证据。
+- **`VK_KHR_buffer_device_address` 不需要单独启用**：项目已启 Vulkan 1.2 core feature 位
+  （`features_config.json` → `features_generated.cppm` 的 `bufferDeviceAddress = VK_TRUE`）。
+  但 `VK_KHR_acceleration_structure` **依赖** `VK_KHR_deferred_host_operations`（`vk.xml` 的 depends
+  是合取），两个都得显式加。
+- **BLAS 可以直吃现有顶点 buffer**：`ModelVertex` 交错 48B（硬事实 =
+  `rgl/generated/model_types_generated.cppm` 的 `sizeof`/逐字段 `offsetof`），glTF 加载期已去索引
+  展开 ⟹ `pIndexData = nullptr` + `stride = 48`。⚠ `rgl/gltf_loader.cppm:18` 与
+  `rgl/shaders/model.mesh.slang:14` 的注释仍写"packed 32B"，**已过期**，别照它写。
+- **对象矩阵表不能直接喂 TLAS**：`scene_data.cppm` 那张表是 4×vec4 **列主序 64B**，而
+  `VkTransformMatrixKHR` 是 `float matrix[3][4]`（**3×4 行主序 48B**）⟹ 必须逐实例压缩转置，
+  不能 memcpy。世界矩阵本身可以从 `render_list_impl` 的 `state.matrices[slot]` 取（稠密域）。
+- **heap 步长少算一项**（潜在坑，本机不发作）：`Resources::createDescriptorHeap` 的步长取
+  `max(bufferDescriptorSize, imageDescriptorSize)`，**没把 `accelerationStructureDescriptorSize`
+  算进 max**。本机读数 16 < 32 ⟹ 装得下；换一台 AS 描述符更宽的机器就会静默越界。刀 3 接线时
+  一并补，并在测试里钉一条"AS 描述符宽度 ≤ heap 步长"的断言。
+
+## 2. 刀 1 的实测答案（2026-10-27，本机 AMD Radeon 8060S / RADV STRIX_HALO / Mesa 26.2.4）
+
+判据 = `tests/test_rt_assembly.cppm`（3 条用例 419 断言全绿）。**结论：路线成立**，且没有一条
+需要改设计。逐问：
+
+| # | 问题 | 实测答案 |
+|---|---|---|
+| Q1 | AS 构建跑不跑通 | ✅ 通。2 三角形的 BLAS：`as=576B`、**`scratch=65848B`**；TLAS 2 实例 `as=704B`、1 实例 `448B`。scratch 是**每次构建**要的，不是每 AS——装配批要按"构建次数 × 64KB"记这块账，别只记 AS 本体 |
+| Q2 | ray query 在带 RT 能力的 device 上能不能真打到三角形 | ✅ 能。10 条射线逐条与 CPU Möller–Trumbore 对拍，`instanceIndex` / `primitiveIndex` / `distance` / 重心坐标重建点全部一致 |
+| Q3 | `CommittedInstanceIndex()` 返回什么 | ✅ **TLAS 数组下标**（不是 `instanceCustomIndex`）。分辨器：把 customIndex 写成 0xAA/0xAB，读数落在 {0,1} ⟹ 下标。⟹ `instanceIndex → objectSlot` 的映射**可以直接用实例数组下标**，不需要另建一张反查表 |
+| Q4 | `VkTransformMatrixKHR` 的 3×4 行主序怎么摆 | ✅ `matrix[r][c] = m[c][r]`（glm 列主序 → 行主序转置）。担保方式不是"看着像对的"：实例 1 带 **45° 旋转**，于是有两条方向相反的判据——射线 (2.7,0) 在菱形内、外接方框外（摆错→漏命中），射线 (1.8,1.8) 在菱形外、外接方框内（摆错→多命中） |
+| Q5 | 背面剔除与绕序的约定 | ✅ `CULL_BACK` 剔掉的正是 CPU 模型 `dot(cross(e1,e2),dir) > 0` 判出的那一面（从 −z 侧朝 +z 打面向 +z 的 quad）。不剔时正/背面**都**命中，剔背面后正面仍命中、背面掉。绕序约定与"从 +z 看逆时针 = 面向 +z"一致 |
+| Q6 | BLAS 直吃 48B 交错 stride | ✅ 通。`pIndexData = nullptr` + `vertexStride = 48` + `vertexFormat = R32G32B32_SFLOAT` ⟹ 取每顶点前 12B 当 position，normal/uv/tangent 躺在 buffer 里不被读。**不需要为 RT 另建 position-only 池**（那是债-108 的形态，与 RT 无关） |
+| Q7 | 退化三角形 | ⚠ **未测**——本场景两三角形面积非零。要测得换输入，登记为覆盖缺口，不写"已验" |
+
+### 2b. 三条"不查就会重踩"的环境事实
+
+1. 🔴 **`VK_RAY_FLAG_CULL_BACK_FACING_TRIANGLES = 0x10`，而 `0x1` 是 `FORCE_OPAQUE`。**
+   第一版按"枚举从 1 开始数"写 0x1，症状是**剔除完全没发生**——几何本来就是 OPAQUE，强制它不改变
+   任何行为，于是**不报错、不出声，只是该被剔掉的那条背面射线照样命中**。位图常量的值必须从权威
+   处取，不许按序号推。
+   ⚠ 而且本环境的 Vulkan 头文件（vcpkg 357 / 系统 363）**根本不声明 `VkRayFlagsKHR`**——
+   `grep RAY_FLAG` 在 `vulkan_core.h` 里零命中。权威值是从 slang 侧实测出来的：写一个把四个
+   `RAY_FLAG_*` 常量存进 buffer 的 shader，`spirv-dis` 读操作数 ⟹ `NONE=0 / FORCE_OPAQUE=1 /
+   CULL_FRONT=0x20 / CULL_BACK=0x10`。**别再去头文件里找第二遍。**
+2. **KHR 设备级入口不经本仓库链接的 `libvulkan.so` 导出**：`vkCreateAccelerationStructureKHR` /
+   `vkGetAccelerationStructureBuildSizesKHR` / `vkCmdBuildAccelerationStructuresKHR` /
+   `vkGetAccelerationStructureDeviceAddressKHR` 全部 `undefined reference`，必须
+   `vkGetDeviceProcAddr` 取（core 1.2 的 `vkGetBufferDeviceAddress` 倒是导出的，所以引擎里那处
+   直调没问题）。取到空指针要当场出声，不许留进去段错误。
+3. **ray query 路线拿不到 `RAY_TRACING_SHADER` 这个同步阶段**：
+   `VUID-VkMemoryBarrier2-dstStageMask-07946` 要求 `rayTracingPipeline` 特性，而拍板⑤ 只开
+   ray **query**。ray query 是在**调用它的那个 shader** 里执行的 ⟹ AS 构建结果的可见性 barrier
+   要写 `COMPUTE_SHADER` 阶段。这条会咬每一个照抄 pipeline 版示例的人。
+
+顺带量到、刀 2 直接依赖的一条：`vkGetAccelerationStructureDeviceAddressKHR` 返回的地址
+**256 对齐**（VUID-11454 对 heap 写路径的要求）⟹ §1 那条"`pAddressRange` 装 AS 设备地址"的
+编码形态在本机可用。
+
+## 3. 刀 1 的判据设计
+
+**场景**（合成、确定性、零 RNG）：一枚 BLAS = 2 个三角形拼的单位 quad，落在 z = −1 平面，
+顶点用**引擎真实的 48B 交错 `ModelVertex`** 布局（Q6 的测试输入）。一枚 TLAS = 该 BLAS 的两个实例：
+实例 0 恒等，实例 1 = 平移 (3,0,0) + 缩放 2（Q4 的测试输入）。两个实例的 `instanceCustomIndex` 故意
+写成一个与数组下标不同的值（Q3 的分辨器）。
+
+**激励**：一组写死的射线——穿过 quad 内部、穿过两个三角形分界附近（让重心坐标有区分度）、
+打空（miss）、只可能命中第二个实例的位置（验 transform）、贴着边打。
+
+**期望值**：CPU 侧独立写一份 Möller–Trumbore（先乘实例变换再求交），与 shader 的命中事实逐条
+对拍。两侧**不共享任何常数**（不共享 TMin 之外的量，TMin 写进两侧同一个具名常量并注明是契约）。
+
+**阳性锚点**（改坏必须红；实测结果 → §5 交付清单第 3 行）：
+
+- A1 把实例 1 的变换矩阵按**列主序**摆（= 转置错）→ 必须红。
+- A2 把 BLAS 的 `vertex.stride` 从 48 改成 12 → 必须红（证明 Q6 真的吃的是 stride，不是巧合）。
+- A3 从 TLAS 里拿掉实例 1 → 命中第二个实例的那几条射线必须变 miss（**因果泄漏恒等式的 RT 版**：
+  `rtgi_plan.md` §5 判据 1 的形态在这里先走一遍便宜的）。
+- A4 把剔除标志去掉 → 背面那几条必须从 miss 变 hit（证明 Q5 两侧都真的在生效，不是恒命中）。
+
+**门关与纪律**：本刀**不碰引擎**，出厂图逐位不变是**结构性的**（没有新代码进构建路径），所以
+不跑截图锚；无设备机器上本用例必须 **FAIL 不 SKIP**（gpu 套件纪律）。
+
+### 3b. 刀 1 自己踩掉的两个坑（不写出来，后来人会把判据改回坏的样子）
+
+两条都是**测试自己的错**，不是后端的错。它们的共同点是：症状像"后端坏了"，真因在判据里。
+
+1. **`memcmp` 把回显字段也比进去了**。第一版 TC2/TC3 用 `memcmp(&a, &b, sizeof(GpuHit)) == 0`
+   判"其余射线逐位不变"，而 `GpuHit` 里带着 `echoFlags`（本条用了哪档剔除标志）。两档 dispatch
+   之间该字段**本就不同** ⟹ 每条射线都"变了"，"只该影响背面那一条"这半边判据整个失效。而且它是
+   以**全红**的方式失效的，很容易被读成"装配彻底坏了"去查后端。⟹ 改成 `sameHitFacts()`，只比
+   七个命中事实字段。
+2. **TC3 第一版断言写过头**：「拿掉实例 1 之后，原本命中它的射线必须变 miss」。实测第 9 条
+   （从 −z 侧朝 +z 打）照样命中——因为它改命中实例 0 了，而那**正是"取次近"的正确行为**。
+   ⟹ 判据换成两条各自成立、都不靠我猜的：**(a)** 缩减后场景的命中事实必须等于**那份场景的闭式解**；
+   **(b)** 任何射线都不许还报告 `instanceIndex == 1`。（a）管数值正确，（b）管"被删的几何仍在
+   贡献命中"这一类泄漏。
+
+教训口径：**"我以为应该怎样"不是判据，"独立第二实现算出什么"才是**。TC3 的 (a) 半边就是把猜测
+换成对拍之后，才既没漏掉泄漏、又没把正确行为误判成 bug。
+
+## 4. 刀 2 / 刀 3 的硬性约束（先写下来，免得刀 1 顺手做坏）
+
+- **门关态不启用 RT 扩展**（`rtgi_plan.md` §8）：设备扩展清单现在是 `features.cppm` 里的
+  `static const` 单例，required 与 optional 都吃它。要做成"按门追加"是**新机制**——现成先例只有
+  实例层的 `headless`（`vkinstance.cppm` 按配置追加 surface 扩展）与编译期的 `RGL_AFTERMATH`。
+  🔴 门必须在**创建期**（不建 shader object、不领 heap 槽、不 dispatch），不能是运行时旁路——
+  理由同 `ssrEnabled` 的注释：运行时分支挡不住 slang 对源码差异的浮点重排。
+- **`reflection_tool` 认不认 AS 参数**（未验）：`compute_bindings_generated` 的编码表里没有 AS
+  这一类；若它报"既非读也非写"，hazard 判据对这条边**静默失明**（同 `docs/compute_调研.md` §9 N3
+  那类"heap buffer 访问 syncval 全盲"）。刀 3 第一件事就是量这个，量不出来就当场开债。
+- **R7 护栏**：新增 `ByteAddressBuffer` 声明即 ERROR，而 RT 的 instance 数组正是"固定 Vulkan 侧
+  布局 + 按字节访问"的头号温床 ⟹ 刀 3 想绕开它只有一个办法：**走反射生成物**（样板 =
+  `cull_tables.slang` + `cull_tables_schema.lua`），不是加豁免名单。
+- **§3.1 那笔 barrier 账本批不付**：刀 1/2 全在测试里自建命令缓冲，刀 3 也只做**启动期一次性**
+  dispatch（先例 = `env_prefilter`：自己的 CB + `submitCmdBufferAndWait`）。图外编舞
+  （`OffGraphWorkTable` + `offgraph_sync` 边名）是**形式 3** 的账，触发条件写进 `rtgi_plan.md`。
+
+## 5. 交付清单（本批收账口径）
+
+| # | 交付 | 写在哪 | 状态 |
+|---|---|---|---|
+| 1 | 刀 1 探针（BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式） | `tests/test_rt_assembly.cppm` + `tests/shaders/rt_hit.comp.slang` | ✅ 3 用例 419 断言全绿 |
+| 2 | Q1…Q7 的实测答案（含"错了也可能看着对"那三条的实际约定） | 本文件 §2 / §2b + 测试文件头 | ✅ Q7 除外（未测，已登记） |
+| 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
+| 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 | ⬜ |
+| 5 | 刀 3：引擎模块 + 创建期门 + 反射登记 + 门关态三锚 | 新增 rlgfx 层模块（名字待定） | ⬜ |
+| 6 | 顺带修：heap 步长的 `max()` 补 `accelerationStructureDescriptorSize` | `rgl/vkresources_impl.cppm` | ⬜ |
+| 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ⬜ |

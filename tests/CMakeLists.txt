@@ -153,6 +153,8 @@ set(RGL_TEST_SOURCES
                                      # —— 棋盘/水平梯度/垂直梯度三条（后两条是对称对，只改对一轴必红）
     test_env_prefilter_lod.cppm      # 债-145 ①：引擎真 env_prefilter.comp.spv 的**逐样本 LOD 标度**判据
                                      # —— 判据 ⓪（纯 CPU，不在 gpu 套件）+ J1/J2 角剖面对拍（gpu 套件）
+    test_rt_assembly.cppm          # gpu 套件 RTGI 批 1 刀 1：BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式
+                                     # —— Q1…Q7 的读数（自建带 RT 能力的 device，引擎侧零改动）
                                      # —— 棋盘/水平梯度/垂直梯度三条（后两条是对称对，只改对一轴必红）
     test_mdi_drawindex.cppm          # gpu 套件 MDI 门：DrawIndex 语义 × stride16 × 零计数不跳号（docs/mdi_plan.md §6）
     test_mdi_task_probe.cppm         # gpu 套件 ★M-2 task 路机制探针：DrawIndex 只在 task 入口 + payload 通路自证 + 守卫 mesh 毒化检测器（docs/mdi_plan.md §19.12）
@@ -201,6 +203,8 @@ compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_spike.mesh.slang" IZB_SPI
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_spike.frag.slang" IZB_SPIKE_FRAG_SPV)
 # 11.3-1c：IZB 创建 + priming compute（grid-of-lists spike）
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_create.comp.slang" IZB_CREATE_SPV)
+# RTGI 批 1 刀 1：ray query 命中事实探针（tests/shaders/rt_hit.comp.slang，不入引擎 SPV 面）
+compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/rt_hit.comp.slang" RT_HIT_COMP_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_prime.comp.slang" IZB_PRIME_SPV)
 # 11.3-1d：光空间遮挡三角（mesh）× IZB 走链 mask（frag）
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/izb_mask.mesh.slang" IZB_MASK_MESH_SPV)
@@ -271,7 +275,8 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${MDI_TASK_PROBE_TASK_SPV} ${MDI_TASK_PROBE_MESH_SPV} ${MDI_TASK_PROBE_GUARD_MESH_SPV}
     ${MAPPING_TASK_TASK_SPV}
     ${DHEAP_UBO_COMP_SPV} ${DHEAP_UBO_WRONG_COMP_SPV}
-    ${DHEAP_STRIDE_COMP_SPV} ${DHEAP_STRIDE_WRONG_COMP_SPV})
+    ${DHEAP_STRIDE_COMP_SPV} ${DHEAP_STRIDE_WRONG_COMP_SPV}
+    ${RT_HIT_COMP_SPV})
 # 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
 #
 # 为什么不只链 rlbase（那样测试二进制里 Vulkan 符号恒 0，看起来更干净）：
