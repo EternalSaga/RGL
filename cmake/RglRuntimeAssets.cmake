@@ -43,6 +43,15 @@ set(MODEL_GLB_SOURCES
 rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 
+# ─── assets/*.rgl.lua → build models/（债-161：每模型资产 sidecar，与 glb 同名一对一）────
+# sidecar 是纯文本（**不走 LFS**，.gitignore 无匹配规则）；装载器 = rgl/asset_profile.cppm
+# （批 A 零生产接线，批 B 起 main_assets 按 models/<name>.rgl.lua 就近装载）。
+# 新增 sidecar 需在此加一行 + just config（照 MODEL_GLB 形态）。
+set(ASSET_RGL_LUA_SOURCES
+    "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua")
+rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
+add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
+
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
 # 新增素材目录需在此加 dir 名 + just config（GLOB 于 configure 时求值）。

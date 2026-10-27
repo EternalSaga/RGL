@@ -17,6 +17,7 @@
 | **A3** | **不改 glb 本体，不自建全量序列化格式** | 481MB 第三方资产写进去 = 每次重导出，且参数迭代被资产迭代绑架；"自有格式"该做的只是**把打包产物当引擎热路径**（已有先例），不是造 glb 的替代品——glb 的价值恰在 DCC 互换。 |
 | **A4** | **中期收编进 meshlet_pack 产物** | 产物已有全套版本纪律（magic / formatVersion / toolVersion / 段表自洽 / sourceSha1 / configFingerprint），"打包口径参与缓存键"已是现实。sidecar 的 `pack` 段进产物 = 同一台车的第二节车厢，**布局改动抬 formatVersion**（现值口径以 `tools/meshlet_pack/format.h` 版本史为准，本文不抄）。 |
 | **A5** | **glb 扩展（`extras` / `extensionsUsed`）只在触发条件到来时做** | 触发条件 = 资产编辑器/RPC 编辑线需要"人在 DCC 里改参数再导出"。届时它是唯一能活着走过导出的存放处，而 loader 的泛型扩展读取路径（`KHR_materials_emissive_strength` 同机制）已经在了，切换成本小。 |
+| **A6** | **sidecar 与资产严格一对一；一对多只准走"资产侧显式引用 profile"，禁止 profile 反向认领资产**（2026-10-27 开工拍板） | 三条独立理由：① **反向认领 = `material_styles` 换皮**——共享文件按名字/路径前缀命中多个资产，新资产静默继承、错配不发声，与本计划要杀的病同构（业界因此一致：Unity 每资产 `.meta`；UE 的 DefaultImportSettings 是**缺省回退**不是共享真相，跨资产数据走 DataTable 且**行键被资产显式引用**；USD 的共享 = 资产侧 `inherits`/`references` 显式弧，方向永远"我引用谁"）。② **对账键数学上不可共享**——`primCount`/`materialCount` 是单资产事实，塞进多资产文件即退化为"一文件多条目"，丢掉"一个漂只炸一个"的隔离性。③ **成本曲线**——重复可用增量改动补（Lua 加 `useProfile` 键即可），而 override/precedence 语义一旦埋下就是两个真相源，拆它要做语义迁移。样板重复的正解是**工具生成初稿**（`primCount`/`bounds` 本就可测，`meshlet_pack` 未来加 emit 模式起草，人只写判断类字段），不是共享文件。**活口**：`useProfile`（资产侧引用 + 本地覆盖）进格式不进 Phase 1 实现，触发条件 = ≥2 个模型且登记重复开始疼。 |
 
 ## 1. 现状盘点（三类错位，均为实测）
 
@@ -96,7 +97,8 @@ return {
 ## 6. 明确不做 / 已知弱点如实记
 
 - **不做**：全量自有场景/资产序列化替代 glb；现在就往 glb 写扩展；look 参数进 sidecar；
-  运行期重算源文件哈希承重。
+  运行期重算源文件哈希承重；**profile 反向认领资产**（一对多共享文件的唯一合法方向 =
+  资产侧 `useProfile` 显式引用，裁决 → A6）。
 - **弱点 ①（键的稳定性）**：sidecar 用材质名当键——glTF 里除名字没有更稳的身份
   （index 随导出顺序漂，更差）。缓解 = sidecar 的作用域是**单个资产**，登记即写死，
   不再对任意模型做字符串猜测；名字重名/漏名/多名的处置 = **0 命中或多命中即启动错误点名**

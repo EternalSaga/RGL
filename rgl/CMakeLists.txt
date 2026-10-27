@@ -208,14 +208,16 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 #
 # ## 分层与收益
 #
-#   rlbase(30 文件/22 模块) 值类型·数学·四份配置 loader·glTF·图像编解码·反射产物
+#   rlbase 值类型·数学·配置 loader·glTF·图像编解码·反射产物
 #                      ·profiler·RPC 传输·param_registry
 #        │  **整层 import 闭包不含 rlvk/VmaRaii/QueueFamilyManager —— 无 GPU 无窗口即可测**
-#   rlgfx(22/18)  Vulkan 抽象 + 实例/设备/交换链/资源/采样器/状态表
-#   rlscene(22/16) 场景数据·渲染图·环境·纹理·模型·draw list
-#   rlframe(33/18) 帧生命周期·捕获·拾取·剔除·帧循环 ECS·调试面·面板页
+#   rlgfx  Vulkan 抽象 + 实例/设备/交换链/资源/采样器/状态表
+#   rlscene 场景数据·渲染图·环境·纹理·模型·draw list
+#   rlframe 帧生命周期·捕获·拾取·剔除·帧循环 ECS·调试面·面板页
 #        │
-#   rgl(3/3)     main / main:impl / main:scene —— **含 main()，必须留可执行文件**
+#   rgl     main / main:impl / main:scene —— **含 main()，必须留可执行文件**
+#   （条数刻意不写：归属闸门以清单本体为准，注释里的数字没有机器消费、必漂——
+#    本行原带的计数已实测漂过一轮，2026-10-27 删）
 #
 # 收益：
 # ① 单元测试直接 import 真实引擎模块（同一次编译产物，不重编一份）；
@@ -255,6 +257,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/lua_read.cppm"   # 批 0（相对坐标计划）：配置层公共 Lua 三元表读取，scene_config_impl 与 camera_config_impl 共用那一份
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_profile.cppm"  # 债-161 批 A：每模型资产 sidecar（models/<name>.rgl.lua）装载器 + 对账/风格/单位纯函数——判据零 VkDevice（sol2 解析 + 查表 + 乘法）⟹ rlbase；批 A **零生产消费者**（护栏先于实现，接线在批 B），判据 = tests/test_asset_profile.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime_config_keys.cppm"  # 键名真相源 + 未知键 lint 分区（kRuntimeKeys / collectPresentKeys / lintUnknownRuntimeKeys / runtimeConfigKnownKeys），自 runtime_config_impl 拆出（拆前 481/500 代码行；判据 = 输入输出类型 + 消费方：本分区进出全是键名（std::string_view / RuntimeKeyTrace），**没有一处写 RuntimeConfig 字段**，且它同时是 tests 覆盖率断言与 gate_lint 读的对外名单——"改一个字段"与"改一份对外承诺的名单"不该落在同一个 diff 里；留下的装配函数恰好相反，存在理由就是"键 → 字段"）
