@@ -1,33 +1,36 @@
 #!/usr/bin/env python3
-"""债-145 判据的闭式参考模型：env 预滤波亮斑的角宽该是多少（stdlib-only）。
+"""债-145 判据的闭式参考模型：env 预滤波亮斑的**角剖面**该长什么样（stdlib-only）。
 
-**为什么存在**：`env_prefilter.comp.slang` 的逐样本 LOD 此前漏乘 4π（债-144，活了七天，
-判据全绿）。事后立的债-145 要一条「能抓 LOD 标度错」的判据，而它不能是「把 shader 的式子在
-CPU 再抄一遍」——债-138 那轮 CPU 同口径验证正是这么漏掉 4π 的（两侧常数不一致结构上验不出）。
-本模型把亮斑拆成三个**各自有独立出处**的方差项，任何一项错了都能被归因到那一项：
+## 为什么存在
 
-    σ_tot² = σ_src² + σ_lobe² + σ_box²
+`env_prefilter.comp.slang` 的逐样本 LOD 此前漏乘 4π（债-144，活了七天、判据全绿）。债-145 要
+一条「能抓 LOD 标度错」的判据，而它**不能是**「把 shader 的式子在 CPU 再抄一遍」——债-138 那轮
+CPU 同口径验证正是这么漏掉 4π 的（跑的是独立复刻的估计器，两侧常数不一致结构上验不出）。
 
-* `σ_src`  = 测试源的构造常数（合成 env 里那颗"太阳"的高斯 σ，由生成脚本写死，不是量出来的）。
-* `σ_lobe` = GGX 叶的半高角换算成高斯 σ。出处 = Heitz 2014 归一化式
-             `D = α²/(π·(cos²θ·(α²−1)+1)²)`，α = roughness²；半高解 `cos²θ = (1−α²√2)/(1−α²)`
-             是本文件自行求解的，**不读 shader**（shader 里根本没有这条——它只采样，不描述叶宽）。
-* `σ_box`  = 逐样本 LOD 的读取足迹。出处 = 一句几何事实：在 mip 级 m 上双线性读一张盒式降采样
-             金字塔，等效于对 2^m×2^m 个 mip0 纹素做平均；cube 面跨 90°、mip0 面边长 W
-             ⟹ 一个 mip0 纹素 ≈ 90/W 度；盒滤波方差 = 宽度²/12。
-             🔴 这一项**就是被测对象**，所以它必须来自"物理定义"而不是代码：
-             `m = srcBase + lod_view`，`srcBase = level+1`（源视图看不到被写的那一级）。
+本模型因此**不复刻估计器**，而是直接写它的**数学期望**：
 
-**判据形态**（对 shader 实测图求量，与本模型的预测对拍）：常值背景可被预滤波**逐位**保持
-（均匀不动点），于是 `out − 常值` 就是纯亮斑；对它求能量加权角二阶矩 `⟨θ²⟩`，
-`σ_meas = sqrt(⟨θ²⟩/2)`（2D 高斯 ⟨θ²⟩ = 2σ²）。该量有界、不需要基线图像、对 LOD 标度单调。
+    out(N) = ∫_{N·L>0} p(L|N) · (N·L) · src(L) dω_L ,   p(L|N) = D_GGX(γ/2, α) / 4
 
-**可行性读数**（`--report` 复现）：LOD 整体偏 +1.83 级（= 债-144 案发态）时，
-level 7 的锥内能量占比 0.412 → 0.160、level 8 的 σ 比 2.10× ⟹ 判据有力。
-level 10 两种形态**完全相同**（被 `srcBase = level+1` 的视图地板整个吃掉）——那不是判据失效，
-那是债-145 的 ② 半边（机制面），本模型把它读成"σ比 = 1.00"如实报出。
+分母那一项 `Σ NoL / N` 的期望恰好是 **1**（`∫D(H)(N·H)dω_H = 1` 就是 GGX NDF 的归一化本身），
+所以比值估计器在这里**没有分母**——这是本模型与 shader 最大的结构差异：shader 数样本，本模型
+积分。γ 是 N 与 L 的夹角，H 是 N 与 L 的半向量 ⟹ **θ_H = γ/2**（叶形因此比 D 的半宽高 2 倍）。
 
-用法：`python3 tools/env_lod_model.py [--w 2048] [--levels 1,3,5,7,8,9,10] [--delta 1.83]`
+## 三项出处各自独立（任何一项错了都能归因到那一项）
+
+* 叶形 `D` = Heitz 归一化式，本文件自行求解，**不读 shader**（shader 只采样，不描述叶形）。
+* 源 = 测试脚本写死的解析函数（常值 + 高斯太阳）。
+* 🔴 **LOD 项就是被测对象**，所以它写成物理定义而不是抄代码：一个样本覆盖
+  `saSample = 1/(N_s·pdf_L)`，源在 mip 级 m 的一个纹素覆盖 `saTexel·4^m`，两者相等那一级
+  就是该读的那一级；`m = srcBase + lod_view`，`srcBase = level+1`（源视图看不到被写的那一级）。
+  读取足迹的等效高斯 σ = `2^m·(90/W)/√12`（盒方差 = 宽²/12）。
+
+## 判据形态
+
+源与叶都关于太阳方向 S 旋转对称 ⟹ **剖面只依赖 γ_N = ∠(N,S)**。于是判据不是"比两张图"，
+而是比一条一维曲线 `P(γ)`：GPU 实测按 ∠(texel,S) 分环平均，本模型给同角度的解析预测。
+有界、不需要基线图像、对 LOD 标度单调，且失败信息直接点名"哪个角度不对"。
+
+用法：`python3 tools/env_lod_model.py --w 256 --levels 3,5,7 --sigma-src 2.0 --delta 1.83`
 """
 
 from __future__ import annotations
@@ -35,140 +38,163 @@ from __future__ import annotations
 import argparse
 import math
 
-# ── 出厂 env 的口径（san_giuseppe_bridge_4k 重投影面边长 / 级数 / 样本数）────────────
-# ⚠ 这三个数**不是判据的期望值**，只是默认工作点；判据跑在自己的小合成 env 上时由调用方覆写。
-DEFAULT_FACE_SIZE = 2048
-DEFAULT_MIP_LEVELS = 12
 SAMPLE_COUNT = 256  # env_prefilter.comp.slang::SAMPLE_COUNT
+SQRT2PI = math.sqrt(2.0 * math.pi)
 
 
-def texel_deg(face_size: int) -> float:
-    """cube 面中心附近一个 mip0 纹素的角宽（度）。一个面跨 90°。"""
-    return 90.0 / float(face_size)
+# ── GGX 叶（Heitz 2014 归一化式）──────────────────────────────────────────────
+def ggx_d(cos_h: float, roughness: float) -> float:
+    """D(h) = α² / (π·(cos²θ_h·(α²−1)+1)²)，α = roughness² ⟹ α² = roughness⁴。
+
+    归一化 ∫D(h)(n·h)dω_h = 1（本文件 `check_normalization` 自证这条，它是叶形的出处）。
+    """
+    a2 = roughness**4
+    c2 = cos_h * cos_h
+    d = c2 * (a2 - 1.0) + 1.0
+    return a2 / (math.pi * d * d)
 
 
+def check_normalization(roughness: float, n: int = 4000) -> float:
+    """∫D(h)·cosθ_h·2π sinθ_h dθ_h 的数值积分（应 = 1）。模型自己的凭证，不是被测码的。"""
+    s = 0.0
+    for i in range(n):
+        t0 = math.pi / 2.0 * i / n
+        t1 = math.pi / 2.0 * (i + 1) / n
+        f0 = ggx_d(math.cos(t0), roughness) * math.cos(t0) * math.sin(t0)
+        f1 = ggx_d(math.cos(t1), roughness) * math.cos(t1) * math.sin(t1)
+        s += 0.5 * (f0 + f1) * (t1 - t0)
+    return 2.0 * math.pi * s
+
+
+def pdf_l(cos_gamma: float, roughness: float) -> float:
+    """p_L(L|N) = D(H)/4，θ_H = γ/2（V=N 时 H→L 的 Jacobian 恰为 1/4）。"""
+    if cos_gamma <= 0.0:
+        return 0.0
+    half = math.cos(0.5 * math.acos(max(-1.0, min(1.0, cos_gamma))))
+    return ggx_d(half, roughness) * 0.25
+
+
+# ── 逐样本 LOD（被测对象的**物理定义**，不是代码）──────────────────────────────
 def sa_texel(face_size: int) -> float:
-    """一个源纹素覆盖的立体角（sr）：立方图 6 面各 W² 纹素铺满 4π 球面。"""
+    """一个 mip0 纹素的立体角：立方图 6 面各 W² 纹素铺满 4π 球面。"""
     return 4.0 * math.pi / (6.0 * face_size * face_size)
 
 
-def ggx_half_angle_deg(roughness: float) -> float:
-    """GGX 叶 D(θ) 降到峰值一半时的 θ（度）。
+def abs_mip_of_sample(cos_gamma: float, roughness: float, level: int,
+                      face_size: int, mip_levels: int, delta_lod: float = 0.0,
+                      no_lod: bool = False) -> float:
+    """一个落在 γ 处的样本**该读**的绝对 mip 级（连续值，含视图内钳位）。
 
-    D = α²/(π·d²)，d = cos²θ·(α²−1)+1，α² = roughness⁴。峰值在 cosθ=1：d = α²。
-    半高：d = α²·√2 ⟹ cos²θ = (1 − α²√2)/(1 − α²)。
+    定义：样本覆盖 saSample = 1/(N_s·pdf_L)；mip 级 m 的一个纹素覆盖 saTexel·4^m；
+    令两者相等解 m，再换算到视图内 LOD（视图起点 srcBase = level+1）并钳位，最后加回 srcBase。
+
+    `no_lod=True` 返回 -inf（= 读取足迹为零，源不被糊），只用于给判据算「理想态」对照，
+    它**不是**判据的期望值，是"这条判据到底在测什么"的自证基线。
     """
-    a2 = roughness**4
-    if a2 >= 1.0:
-        return 90.0
-    c2 = (1.0 - a2 * math.sqrt(2.0)) / (1.0 - a2)
-    c2 = max(0.0, min(1.0, c2))
-    return math.degrees(math.acos(math.sqrt(c2)))
-
-
-def lobe_sigma_deg(roughness: float) -> float:
-    """半高全宽 → 高斯 σ：FWHM = 2√(2 ln2)·σ。"""
-    return ggx_half_angle_deg(roughness) / (2.0 * math.sqrt(2.0 * math.log(2.0)))
-
-
-def view_base(level: int) -> int:
-    """源视图起始 mip（结构性防自引用：看不到正在写的那一级）。
-
-    ⚠ 末两级（level = mipLevels−2 / −1）走特殊视图，本模型按一般式给读数；
-    判据取样的 level 避开末两级，理由见模块头。
-    """
-    return level + 1
-
-
-def peak_sample_pdf(roughness: float) -> float:
-    """峰值 pdf 样本（θ_H = 0）的 pdf_L = D/4（V=N 时 H→L 的 Jacobian 是 1/4）。"""
-    a2 = roughness**4
-    d_peak = a2  # cos²θ = 1 ⟹ d = (α²−1)+1 = α²
-    d_val = a2 / (math.pi * d_peak * d_peak)
-    return max(d_val * 0.25, 1e-20)
-
-
-def lod_view(level: int, roughness: float, face_size: int, mip_levels: int) -> float:
-    """峰值 pdf 样本在**视图内**的 LOD（= 亮斑中心由最锐那批样本决定，故取下界）。
-
-    口径 = 物理定义：一个样本覆盖 saSample = 1/(N·pdf)，源在 mip 级 m 的一个纹素覆盖
-    saTexel·4^m，两者相等的那一级就是该读的那一级。
-    """
-    sa_sample = 1.0 / (SAMPLE_COUNT * peak_sample_pdf(roughness))
-    base = view_base(level)
-    src_max_lod = float(mip_levels - base) - 1.0
-    raw = 0.5 * math.log2(sa_sample / sa_texel(face_size)) - float(base)
-    return max(0.0, min(src_max_lod, raw))
+    if no_lod:
+        return float("-inf")
+    p = pdf_l(cos_gamma, roughness)
+    if p <= 0.0:
+        p = 1e-30
+    sa_sample = 1.0 / (SAMPLE_COUNT * p)
+    src_base = float(level + 1)
+    src_max_lod = float(mip_levels - int(src_base)) - 1.0
+    raw = 0.5 * math.log2(sa_sample / sa_texel(face_size)) - src_base
+    lod = max(0.0, min(max(src_max_lod, 0.0), raw)) + delta_lod
+    lod = max(0.0, min(max(src_max_lod, 0.0), lod))
+    return src_base + lod
 
 
 def box_sigma_deg(abs_mip: float, face_size: int) -> float:
-    """在绝对 mip 级 abs_mip 上读的等效高斯 σ（度）：盒宽 / √12。"""
-    box = (2.0**abs_mip) * texel_deg(face_size)
+    """在绝对 mip 级 abs_mip 上读的等效高斯 σ（度）：足迹 = 2^m 个 mip0 纹素，盒方差 = 宽²/12。"""
+    box = (2.0**abs_mip) * (90.0 / face_size)
     return box / math.sqrt(12.0)
 
 
-def predict_sigma_tot(
-    level: int,
-    sigma_src_deg: float,
-    face_size: int = DEFAULT_FACE_SIZE,
-    mip_levels: int = DEFAULT_MIP_LEVELS,
-    delta_lod: float = 0.0,
-) -> dict:
-    """一个 level 的预测：σ_tot = √(σ_src² + σ_lobe² + σ_box²)，并附各项分解与 LOD 读数。"""
-    rough = level / float(mip_levels - 1)
-    s_lobe = lobe_sigma_deg(max(rough, 1e-4))
-    base = view_base(level)
-    lod = lod_view(level, rough, face_size, mip_levels) + delta_lod
-    src_max_lod = float(mip_levels - base) - 1.0
-    lod = max(0.0, min(src_max_lod, lod))
-    s_box = box_sigma_deg(base + lod, face_size)
-    s_tot = math.sqrt(sigma_src_deg**2 + s_lobe**2 + s_box**2)
-    return dict(
-        level=level,
-        roughness=rough,
-        sigma_src=sigma_src_deg,
-        sigma_lobe=s_lobe,
-        lod_view=lod,
-        abs_mip=base + lod,
-        sigma_box=s_box,
-        sigma_tot=s_tot,
-    )
+# ── 解析源 ───────────────────────────────────────────────────────────────────
+def source(theta_deg: float, bg: float, amp: float, sigma_src_deg: float) -> float:
+    """常值背景 + 高斯太阳。背景不是凑数：预滤波对常值**逐位不动** ⟹ 背景减除是精确的。"""
+    return bg + amp * math.exp(-(theta_deg * theta_deg) / (2.0 * sigma_src_deg * sigma_src_deg))
 
 
-def concentration_in_cone(sigma_tot_deg: float, theta_ref_deg: float) -> float:
-    """2D 高斯落在 θ_ref 锥内的能量占比：有界 [0,1]，与幅度/总能量无关。"""
-    return 1.0 - math.exp(-(theta_ref_deg**2) / (2.0 * sigma_tot_deg**2))
+def source_blurred(theta_deg: float, bg: float, amp: float, sigma_src_deg: float,
+                   sigma_box_deg: float) -> float:
+    """源被 mip 级读取足迹糊过之后的样子（高斯 ⊛ 盒 ≈ 高斯，方差相加；幅度按能量守恒缩）。"""
+    s2 = sigma_src_deg * sigma_src_deg
+    p2 = s2 + sigma_box_deg * sigma_box_deg
+    if p2 <= 0.0:
+        return source(theta_deg, bg, amp, sigma_src_deg)
+    return bg + amp * (s2 / p2) * math.exp(-(theta_deg * theta_deg) / (2.0 * p2))
+
+
+# ── 预测剖面 ─────────────────────────────────────────────────────────────────
+def profile_at(gamma_n_deg: float, roughness: float, level: int, face_size: int,
+               mip_levels: int, bg: float, amp: float, sigma_src_deg: float,
+               delta_lod: float = 0.0, n_gam: int = 220, n_psi: int = 96,
+               no_lod: bool = False) -> float:
+    """输出方向 N（与太阳夹 γ_N）处的期望值：对 N 的半球做 2D 求积。
+
+    L 由 (γ, ψ) 参数化（γ = ∠(L,N)，ψ = 绕 N 的方位）；θ(L,S) 由球面余弦定理给出。
+    """
+    gn = math.radians(gamma_n_deg)
+    total = 0.0
+    d_gam = (math.pi / 2.0) / n_gam
+    d_psi = (2.0 * math.pi) / n_psi
+    for i in range(n_gam):
+        g = (i + 0.5) * d_gam
+        cos_g = math.cos(g)
+        sin_g = math.sin(g)
+        dens = pdf_l(cos_g, roughness) * cos_g  # p_L · (N·L)
+        if dens <= 0.0:
+            continue
+        m = abs_mip_of_sample(cos_g, roughness, level, face_size, mip_levels, delta_lod, no_lod)
+        sb = 0.0 if no_lod else box_sigma_deg(m, face_size)
+        # θ(L,S)：cos θ = cos γ_N cos γ + sin γ_N sin γ cos ψ
+        a = math.cos(gn) * cos_g
+        b = math.sin(gn) * sin_g
+        acc = 0.0
+        for j in range(n_psi):
+            psi = (j + 0.5) * d_psi
+            ct = a + b * math.cos(psi)
+            theta = math.degrees(math.acos(max(-1.0, min(1.0, ct))))
+            acc += source_blurred(theta, bg, amp, sigma_src_deg, sb)
+        total += dens * acc * d_psi * sin_g * d_gam
+    return total
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="债-145 判据闭式参考模型")
-    ap.add_argument("--w", type=int, default=DEFAULT_FACE_SIZE, help="mip0 面边长")
-    ap.add_argument("--levels", default="1,3,5,7,8,9,10", help="逗号分隔的 mip level")
+    ap = argparse.ArgumentParser(description="债-145 判据闭式参考模型（角剖面板）")
+    ap.add_argument("--w", type=int, default=256, help="源 cube mip0 面边长")
+    ap.add_argument("--levels", default="3,5,7", help="逗号分隔的 mip level")
+    ap.add_argument("--mip-levels", type=int, default=0, help="总级数（0 = log2(W)+1）")
     ap.add_argument("--delta", type=float, default=1.83, help="对照用的 LOD 整体偏移级数")
-    ap.add_argument("--sigma-src", type=float, default=1.5, help="合成太阳的高斯 σ（度）")
-    ap.add_argument("--cone", type=float, default=8.0, help="锥内占比的参考角（度）")
+    ap.add_argument("--sigma-src", type=float, default=2.0, help="合成太阳高斯 σ（度）")
+    ap.add_argument("--bg", type=float, default=1.0)
+    ap.add_argument("--amp", type=float, default=1000.0)
+    ap.add_argument("--gammas", default="0,2,4,6,9,12,16,20,26,34", help="剖面采样角（度）")
     a = ap.parse_args()
+    ml = a.mip_levels or (int(math.log2(a.w)) + 1)
 
-    levels = [int(s) for s in a.levels.split(",") if s.strip()]
-    print(
-        f"W={a.w} L={DEFAULT_MIP_LEVELS} N={SAMPLE_COUNT} 源太阳 σ={a.sigma_src}° "
-        f"锥={a.cone}°  偏移={a.delta} 级"
-    )
-    print(
-        f"{'lv':>3} {'rough':>6} {'叶σ':>7} {'LOD':>5} {'绝对mip':>7} {'盒σ':>7} "
-        f"{'σ_tot对':>8} {'C对':>6} | {'σ_tot偏':>8} {'C偏':>6} {'σ比':>5} {'ΔC':>7}"
-    )
-    for lv in levels:
-        ok = predict_sigma_tot(lv, a.sigma_src, a.w, DEFAULT_MIP_LEVELS, 0.0)
-        bad = predict_sigma_tot(lv, a.sigma_src, a.w, DEFAULT_MIP_LEVELS, a.delta)
-        c_ok = concentration_in_cone(ok["sigma_tot"], a.cone)
-        c_bad = concentration_in_cone(bad["sigma_tot"], a.cone)
-        print(
-            f"{lv:>3} {ok['roughness']:>6.3f} {ok['sigma_lobe']:>7.2f} {ok['lod_view']:>5.2f} "
-            f"{ok['abs_mip']:>7.2f} {ok['sigma_box']:>7.2f} {ok['sigma_tot']:>8.2f} {c_ok:>6.3f} | "
-            f"{bad['sigma_tot']:>8.2f} {c_bad:>6.3f} {bad['sigma_tot']/ok['sigma_tot']:>5.2f} "
-            f"{c_bad - c_ok:>+7.3f}"
-        )
+    print("模型自检：GGX 归一化 ∫D·cosθ·dω（应 = 1）")
+    for r in (0.1, 0.45, 0.9):
+        print(f"  roughness={r:>4}  →  {check_normalization(r):.6f}")
+
+    gammas = [float(s) for s in a.gammas.split(",")]
+    print(f"\nW={a.w} L={ml} N_s={SAMPLE_COUNT} 源σ={a.sigma_src}° bg={a.bg} amp={a.amp} "
+          f"偏移={a.delta} 级")
+    for lv in [int(s) for s in a.levels.split(",")]:
+        rough = lv / float(ml - 1)
+        print(f"\n=== level {lv}  (roughness {rough:.3f}) ===")
+        print(f"{'γ(°)':>6} {'正确态':>12} {'偏+1.83':>12} {'比值':>7} "
+              f"{'理想(无LOD)':>12} {'对/理想':>9} {'偏/理想':>9}")
+        for g in gammas:
+            ok = profile_at(g, rough, lv, a.w, ml, a.bg, a.amp, a.sigma_src, 0.0)
+            bad = profile_at(g, rough, lv, a.w, ml, a.bg, a.amp, a.sigma_src, a.delta)
+            ideal = profile_at(g, rough, lv, a.w, ml, a.bg, a.amp, a.sigma_src, no_lod=True)
+            print(f"{g:>6.1f} {ok:>12.4f} {bad:>12.4f} "
+                  f"{(bad / ok if ok > 0 else float('nan')):>7.3f} {ideal:>12.4f} "
+                  f"{(ok / ideal if ideal > 0 else float('nan')):>9.4f} "
+                  f"{(bad / ideal if ideal > 0 else float('nan')):>9.4f}")
     return 0
 
 
