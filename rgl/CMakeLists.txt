@@ -243,6 +243,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路而不是内建几何路 → 模块头（cube.mesh.slang 写死 12 三角形，第 13 个起静默截断）。判据 = tests/test_procedural_model.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧零顶点算术，实现侧要 GMF 进 glm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_presets.cppm"  # RTGI 批 2：程序化场景的**预设清单**（类型名 / 去重键 / 几何 / 外观四样一处）。零设备（取常量参数 → makeProceduralModel → 上外观）⟹ rlbase。**为什么不并进 procedural_model**：那份文件头自述"本模块不管外观""键归调用方"，它的判据是"搬运无损"，加外观就变成"转换 + 创作"两份判据；**为什么不进 main:assets**：接线住可执行文件分区，tests/ 打不到（不能 import main），而"预设是不是 12/2976 三角形""外观是不是钝金属"必须闭式可判。先例 = 下一行的 aa_target.cppm（同样内存合成 + kModelKey + 外观放 rlbase）。判据 = tests/test_procedural_presets.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/aa_target.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gbuffer_contract.cppm"

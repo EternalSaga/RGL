@@ -26,7 +26,8 @@ import sampler_library;  // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;  // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import gltf_loader;
-import aa_target;  // aaTargetModel()/kModelKey（细线抗锯齿靶内存合成，批 12.6 T4）
+// aa_target 的直接 import 已随本单元的键解析退场：合成模型的键与模型本体统一由
+// main.cppm::modelDedupKeyOf + procedural_presets 提供（定义在姊妹分区 main:assets）
 import model_importer;
 import texture_pool;
 import scene_config;
@@ -88,12 +89,14 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 	// C2：场景实体注册（per **entity**——同文件各实例独立 rootTransform/矩阵槽；
 	// 材质经 addMaterial find-or-add 去重，重复注册返回既有 id）
 	// 批 12.6 T4：aa_target 与 model 同路（差别只在去重键 = 合成模型的固定键）
+	// RTGI 批 2：全部 proc_* 预设同理（清单 = procedural_presets.cppm）。键**必须**与 main:assets
+	// 的上传循环算出同一个值，故两边都调 modelDedupKeyOf（各写一份 type == 链 = 两份真相，
+	// 漏改一处即 modelOf.at() 抛）
 	for (const auto& ent : scene.entities) {
-		const bool target = ent.type == "aa_target";
-		if (ent.type != "model" && !target)
+		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
+		if (ent.type != "model" && !synthKey)
 			continue;
-		auto& um = assets.models[assets.modelOf.at(
-			target ? std::string(aaTarget::kModelKey) : ent.file)];
+		auto& um = assets.models[assets.modelOf.at(synthKey ? *synthKey : ent.file)];
 		// unitScale = 该模型 sidecar 的资产单位修正（债-161 批 B；无 sidecar = 1.0f = 逐位不变，
 		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
 		registerScene(registry, *um.model, std::span<const uint32_t>(um.assetIds),

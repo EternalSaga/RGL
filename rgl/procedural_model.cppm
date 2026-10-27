@@ -1,4 +1,5 @@
 module;
+#include <fmt/format.h>  // diagnoseUploadableModel 的可归因消息（GMF include，同 asset_profile 惯例）
 /**
  * procedural_model —— 把 `ProceduralMesh` 转成引擎模型路吃的一份 `GltfModel`
  *（**纯 CPU、零设备、确定性**，rlbase）。
@@ -88,5 +89,34 @@ namespace RGL {
  *         都在 `imageIndex < 0` 处先返回回落纹理，**不会**去索引 `images`（本模块四个贴图下标恒 -1）。
  */
 export [[nodiscard]] GltfModel makeProceduralModel(const ProceduralMesh& mesh);
+
+/**
+ * 上传前对账：「这份模型能不能进 `uploadModelMeshes`」，能则返回 nullopt，不能则返回一条
+ * **可直接进异常/日志的可归因消息**（判据本体，零设备 ⟹ `just test` 打得到）。
+ *
+ * ## 为什么需要它（上一刀点名留给本刀的那道闸）
+ *
+ * 本模块对畸形输入返回**空模型**（`primitives.empty()`，见 `makeProceduralModel` 的 `@param`），
+ * 而 `uploadModelMeshes` 收到空模型**不报错**：它的 `computeChunks` 无条件
+ * `chunkBytes.push_back(0)` ⟹ 会为一个 **0 字节**的块去建 buffer。两种坏法叠在一起才是本闸的理由：
+ *  - 上游"输入畸形"是**静默**的（转换器不抛，这是刻意的：判据要能区分"空"与"错"）；
+ *  - 下游"0 字节 buffer"也是**静默**的（VVL 未必报，画面只是少一个东西）。
+ * ⟹ 中间必须有人出声，而"出声"的位置在**接线层**（它有 key 与启动语义），"判据"住在这里
+ *（rlbase，可测）。分开的理由与 `aa_target` 把键归调用方同一条：机制不越界去管启动语义。
+ *
+ * @param model   待上传的模型（合成模型或 loader 产物皆可——判据只看"空不空"这一条结构事实）
+ * @param modelKey 去重表里的键（只用于消息可归因：`builtin:proc_sphere` 还是某个 `.glb` 路径）
+ * @return 可上传 = `nullopt`；不可上传 = 点名 key 与实得 primitives 数的消息
+ */
+export [[nodiscard]] inline std::optional<std::string> diagnoseUploadableModel(
+	const GltfModel& model, std::string_view modelKey) {
+	if (!model.primitives.empty())
+		return {};
+	return fmt::format(
+		"模型 '{}' 是**空模型**（primitives = 0）—— 空模型会让 uploadModelMeshes 为一个 0 字节的块"
+		"建 buffer（computeChunks 无条件 push_back(0)），拒启动。合成模型只在几何参数畸形时到这里"
+		"（检查 makeBox 半轴 / makeUVSphere 半径与分段是否全部 > 0）；文件模型则检查该资产有没有图元。",
+		modelKey);
+}
 
 }  // namespace RGL

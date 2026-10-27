@@ -3,6 +3,7 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>  // rootTransformOf（translate/rotate/scale 组装，原 main_scene 的 lambda）
 #include <fmt/format.h>
+#include <fmt/ranges.h>  // kEntityTypes 白名单进错误消息（fmt::join，同 features.cppm 惯例）
 module scene_config:impl;
 
 import scene_config;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
@@ -258,6 +259,26 @@ void lintUnknownSceneKeys(const SceneKeyTrace& trace) {
 }
 
 /**
+ * `entities[].type` 的**白名单**（唯一一份：判据与错误消息同源，别抄两处——原形态是五个
+ * `ent.type != "..."` 串起来再在消息里手抄一遍 `(want model|cube|aa_target)`，加类型要改两处，
+ * 漏掉的那一处是静默的「配置里写了、解析器不认、回落默认」）。
+ *
+ * 各类型的归属：
+ *   - `model` = 文件路径驱动的 glTF（唯一要求 `file` 非空的类型）；
+ *   - `cube` = 内建索引几何（`builtin_geometry`，走 mesh shader 那条**独立**上传路）；
+ *   - `aa_target` / `proc_box` / `proc_sphere` / `proc_wall` / `proc_ground` = **内存合成**的
+ *     `GltfModel`，走 model 那条去重/上传/注册路，差别只在去重键是模块常量而不是路径。
+ *
+ * ⚠ 加类型的**同步面**（本文件之外，全部有测试钉住，漏一处即红）：`main:assets` 的上传分支、
+ * `main:scene` 的注册分支、`procedural_presets.cppm` 的预设表（proc_* 才需要）。
+ * 后两者都走 `proceduralPresetOf` 那**一张表**，所以 proc_* 加类型实际只动本表 + 预设表两处；
+ * 而本表里那四个 `proc_*` 字面量的**权威拼写**住在预设模块（绊线 = `tests/test_scene_config.cppm`
+ * 的白名单用例，它按 `procPreset::k*Type` 常量拼配置，改任一侧都红）。
+ */
+constexpr std::array<std::string_view, 7> kEntityTypes{
+	"model", "cube", "aa_target", "proc_box", "proc_sphere", "proc_wall", "proc_ground"};
+
+/**
  * entities 单条目解析（type/file/position/rotation/scale；错误消息逐字保持拆分前文案）。
  * @param item 条目表
  * @param i 条目序号（1 起，错误信息用）
@@ -266,10 +287,10 @@ void lintUnknownSceneKeys(const SceneKeyTrace& trace) {
 std::expected<SceneEntityDesc, Error> parseEntityItem(sol::table item, int i) {
 	SceneEntityDesc ent;
 	readStr(item, "type", ent.type);
-	if (ent.type != "model" && ent.type != "cube" && ent.type != "aa_target")
+	if (std::ranges::find(kEntityTypes, ent.type) == kEntityTypes.end())
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-			fmt::format("scene config: entities[{}] unknown type '{}' (want model|cube|aa_target)",
-				i, ent.type)});
+			fmt::format("scene config: entities[{}] unknown type '{}' (want {})", i, ent.type,
+				fmt::join(kEntityTypes, "|"))});
 	readStr(item, "file", ent.file);
 	if (ent.type == "model" && ent.file.empty())
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
@@ -289,8 +310,8 @@ std::expected<SceneEntityDesc, Error> parseEntityItem(sol::table item, int i) {
 
 /**
  * entities 段解析（Phase 6 批次 5：场景构成数据驱动列表，非空 = 权威；缺段 =
- * 回落旧 model/cube 字段合成，既有配置零改动等价）。type "model"|"cube"|"aa_target"，
- * transform 全可选（position/rotation 欧拉角度/scale 均匀）。
+ * 回落旧 model/cube 字段合成，既有配置零改动等价）。type 白名单 = `kEntityTypes`（判据与消息
+ * 同源，本注释不抄名单——抄一次漂一次），transform 全可选（position/rotation 欧拉角度/scale 均匀）。
  * 键轨迹在段入口**无条件**记全五个字段键（解析器全量问一遍 = 覆盖率护栏的输入，
  * 同 shadow applyTuningBlock 的口径；条目内重复读不重复记）。
  * @param root 配置根表

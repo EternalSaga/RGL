@@ -47,6 +47,8 @@ import environment;  // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import gltf_loader;
 import aa_target;  // aaTargetModel()/kModelKey（细线抗锯齿靶内存合成，批 12.6 T4）
+import procedural_presets;  // RTGI 批 2：proc_* 预设清单（类型名/键/几何/外观一处）
+import procedural_model;    // diagnoseUploadableModel（空模型不许进 uploadModelMeshes 的判据本体）
 import model_importer;
 import texture_pool;
 import scene_config;
@@ -262,6 +264,15 @@ void validateBlendSupport(const UploadedAssets& uploaded, const Environment& env
 			"mapping，Vulkan 会在建 shader 时报 VUID-VkShaderCreateInfoEXT-flags-11292。"
 			"修法：给 scene.lua 配 environment 段（hdr 或 dir/faces），或把该资产的材质改成 OPAQUE。");
 }
+/** 接口注释见 main.cppm（声明处）——本单元是它的**唯一定义处**，main:scene 的注册循环经主接口调用。 */
+std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent) {
+	if (ent.type == "aa_target")
+		return std::string(aaTarget::kModelKey);
+	if (const auto preset = proceduralPresetOf(ent.type))
+		return std::string(preset->key);  // 全部 proc_* 预设：合成模型的固定键
+	return {};  // model（键 = ent.file，由调用方取）/ cube / 未知类型
+}
+
 /** A0 内建 cube + A1 解析/顶点上传（全几何槽先于任何纹理槽）+ A2 纹理上传。
  *  ★0-b2：A1 去重循环里挂簇产物加载（门与惰性边界 → 接口注释 + loadMeshletForModel）。
  *  ★1-a0：加载成功后同处挂簇产物 4 段 GPU 上传（边界与回落口径 → meshlet_geometry）。 */
@@ -289,17 +300,23 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 	auto uploadModelFile = [&](const SceneEntityDesc& ent) {
 		// 批 12.6 T4：aa_target = **内存合成**的 GltfModel（aa_target.cppm），键固定、
 		// 与真模型走同一条去重/上传/注册路——不在 UploadedAssets 另立字段（那 = 第二份真相）
-		const bool target = ent.type == "aa_target";
-		if (ent.type != "model" && !target)
+		// RTGI 批 2：全部 proc_* 预设同理（清单 = procedural_presets.cppm）。键的来源
+		// 统一走 modelDedupKeyOf（与 main:scene 的注册循环同源 ⟹ 两处不可能算出不同的键，
+		// 而"同一枚球摆多个位置"的差分判据正依赖「同键 = 只上传一份几何」这条）
+		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
+		const bool synthesized = synthKey.has_value();  // 合成模型：无路径 ⟹ 无 sidecar、无簇产物
+		if (ent.type != "model" && !synthesized)
 			return;
-		const std::string key = target ? std::string(aaTarget::kModelKey) : ent.file;
+		const std::string key = synthesized ? *synthKey : ent.file;
 		if (auto [it, inserted] = out.modelOf.emplace(key, out.models.size()); !inserted) {
 			out.models[it->second].instances++;
 			return;  // 同文件已上传（instancing 共享资产）
 		}
 		std::unique_ptr<GltfModel> mesh;
 		std::optional<AssetProfile> profile;
-		if (target)
+		if (const auto preset = proceduralPresetOf(ent.type))
+			mesh = std::make_unique<GltfModel>(*preset->model);  // 几何 + 外观都在预设清单里
+		else if (synthesized)
 			mesh = std::make_unique<GltfModel>(aaTargetModel());  // 零文件依赖、零新 shader
 		else {
 			auto modelResult = loadGltfModel(ent.file);
@@ -307,10 +324,17 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 				throw std::runtime_error(modelResult.error().describe());
 			mesh = std::make_unique<GltfModel>(std::move(*modelResult));
 			// 债-161 批 B：sidecar 装载 + 对账 + 风格合并（在顶点上传**之前**——登记错了
-			// 不该先付一遍 481MB 上传的钱；aa_target 是内存合成模型，无"路径旁的 sidecar"）
+			// 不该先付一遍 481MB 上传的钱；合成模型无"路径旁的 sidecar"）
 			profile = loadAndMergeProfile(key, *mesh);
 			warnPatternFallbacks(scene, *mesh, key);
 		}
+		// 🔴 空模型**不许**进 uploadModelMeshes（它会为一个 0 字节的块建 buffer：computeChunks
+		// 无条件 push_back(0)）。判据本体在 procedural_model::diagnoseUploadableModel（rlbase，
+		// 两半边由 tests/test_procedural_presets.cppm 的「上传前对账」那条钉住：预设非空 = 阳性，
+		// 畸形几何的空模型必须出消息 = 反向）。本行只负责**出声**= 抛 → 启动期 catch 退出并点名
+		// 是哪个键。合成模型的"空"来自畸形几何参数，文件模型的"空"来自资产本身没有图元。
+		if (const auto why = diagnoseUploadableModel(*mesh, key))
+			throw std::runtime_error(*why);
 		auto assetIdsResult = uploadModelMeshes(device, resources, assets, *mesh);
 		if (!assetIdsResult)
 			throw std::runtime_error(assetIdsResult.error().describe());
@@ -319,9 +343,9 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 		// ★0-b2 簇产物加载 + ★1-a0 4 段 GPU 上传（按 file 去重后每文件至多一次）。门关 = 本块
 		// 不执行（逐位不变构造性成立）；门开也只进 meshlets / meshletGeometry 两个容器 + 日志，
 		// 不碰上面的上传路径、不建条目、不领 heap slot ⟹ 图像仍逐位不变。
-		// aa_target 是内存合成模型（key 不是文件路径，无"路径旁的产物"可言）不适用。
+		// 合成模型（key 不是文件路径，无"路径旁的产物"可言）不适用。
 		// 上传的失败口径（WARNING + 不落容器）→ meshlet_geometry::uploadMeshletGeometryInto。
-		if (!meshletAssets || target)
+		if (!meshletAssets || synthesized)
 			return;
 		if (const MeshletAsset* loaded = loadMeshletForModel(key, meshlets); loaded != nullptr)
 			uploadMeshletGeometryInto(*loaded, key, meshletGeometry, resources.getAllocator(), device.getDevice());

@@ -357,6 +357,26 @@ run:
         os.chdir(b); \
         subprocess.call([os.path.join('.', exe)])"  # './' 前缀：Python 3.12+ 起无路径分隔符的相对名改走 PATH 搜索（裸名 = FileNotFoundError）
 
+# 开**程序化场景**的窗口（RTGI 批 2：地面 + 三个盒子 + 同一枚球摆三个位置）。
+# 配置目录 = qa/configs/proc_scene，经 RGL_CONFIG_DIR 注入（引擎契约：只覆盖配置目录，
+# 资产仍按 CWD 相对解析 → rgl/main.cppm 的 configDir 注释）。
+# 🔴 **不进默认场景**：仓库 configs/ 一个字都不改 ⟹ 出厂截图锚与 just smoke 的默认路径
+#    逐位不变（这条是硬要求，不是保守：改了默认场景就要重立三枚截图锚）。
+# 前提 = qa/configs/proc_scene/runtime.lua 的 `headless = false`（那份 analytic 是 headless 的，
+#    直接复制过来开不出窗口）。
+# 同一条配方不影响 just smoke / just shot：它们自己把配置铺到 build/rgl/.smoke/ 并**覆写**
+#    RGL_CONFIG_DIR，与本配方各自注入各自的（要给这份场景出图：
+#    `just shot --config-base qa/configs/proc_scene --name proc_scene`）。
+run-procedural:
+    just check-run-ready
+    @python -c "import os,sys,subprocess; \
+        b='{{ BUILD }}/rgl'; \
+        cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_scene'); \
+        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
+        os.chdir(b); \
+        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+
 # agent 冒烟 / 截图（一次性配置，**不碰 build/rgl/configs 副本**）：配置铺到
 # build/rgl/.smoke/ 经 RGL_CONFIG_DIR 注入，跑完没有"需要复原"的状态；开头回显
 # 主机 / GPU / DGC 选路 / 二进制与 SPV 新鲜度 / 副本是否脏（三机轮换先认设备）。

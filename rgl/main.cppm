@@ -286,6 +286,23 @@ export UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resour
 								 MeshletGeometryStore& meshletGeometry);
 
 /**
+ * entity → 它在 `UploadedAssets::modelOf` 去重表里的**键**；不走模型路（`cube` / 未知类型）= nullopt。
+ *
+ * 键的来源只有两种：`"model"` = 文件路径（`ent.file`），其余（`aa_target` 与全部 `proc_*`
+ * 预设，清单 = `procedural_presets.cppm`）= 内存合成模型的**模块常量键**——合成模型没有路径，
+ * 拿 `ent.file`（空串）当键会让所有合成类型互相撞键，第二枚起直接复用第一枚的几何。
+ *
+ * 🔴 **为什么提到主接口而不是两个分区各写一份**：`main:assets` 的上传循环与 `main:scene` 的注册
+ * 循环**必须算出同一个键**——两处各写一份 `type ==` 三元链，加类型时漏改一处就是「上传了两份
+ * 几何」或 `modelOf.at()` 当场抛（`UploadedAssets` 注释里那条「不另立字段 = 第二份真相」是同一条
+ * 理由）。先例 = `orThrow` 因同样的跨分区共用而提到本接口。
+ *
+ * @param ent scene.lua 解析出的实体描述
+ * @return 去重键；nullopt = 该实体不走模型路
+ */
+export std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent);
+
+/**
  * RTGI 批 1 刀 5b：遍历资产表的每个网格资产，逐个建一枚 BLAS，最后一次性提交（门开才执行）。
  *
  * 这条真实调用就是 `docs/rtgi批1_加速结构装配.md` §6b 的 **M3** 的堵法：「三条扩展照 push、特性结构

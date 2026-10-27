@@ -55,10 +55,18 @@ export struct EnvironmentConfig {
 /**
  * 场景 entity 声明（Phase 6 批次 5，scene.lua entities 段）："场景里有什么"的
  * 数据驱动列表——每项注册为场景实体（画不画 = entity 有无，ECS 规范 3）。
- * type = "model"（file = glTF 路径）| "cube"（内建几何，无需 file，见 builtin_geometry）。
- * transform（仅 model/cube 通用）：position 世界平移 + rotation 欧拉角（度，
+ * type 的**白名单唯一真相源 = `scene_config_impl.cppm::kEntityTypes`**（本行不抄全名单，抄一次
+ * 漂一次），三类形态：
+ *   - `"model"`：文件驱动，`file` = glTF 路径（唯一强制要求 file 的类型）；
+ *   - `"cube"`：内建索引几何（见 builtin_geometry），走 mesh shader 那条独立上传路；
+ *   - `"aa_target"` / `"proc_box"` / `"proc_sphere"` / `"proc_wall"` / `"proc_ground"`：**内存合成**
+ *     的 `GltfModel`，走与 model 完全相同的去重/上传/注册路，差别只在去重键是模块常量而不是路径
+ *     （合成模型没有路径）。proc_* 各型的几何与外观清单 → `procedural_presets.cppm`。
+ * transform（三类通用）：position 世界平移 + rotation 欧拉角（度，
  * 应用序 X→Y→Z）+ scale 均匀缩放（约束同 Phase 5 已知近似②：world 法线 mat3
  * 直乘假定均匀缩放）。缺省 = identity（模型原始位姿）。
+ * ⚠ `scale` 是**单个 float**（均匀）——"拉平一块地面"只能靠把单位盒整体放大后取它的顶面，
+ * 写不出 `scale = {20, 0.1, 20}`；要非均匀缩放得先给本结构加 vec3，那是另一刀。
  */
 export struct SceneEntityDesc {
 	std::string type = "model";

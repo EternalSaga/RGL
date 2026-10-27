@@ -87,6 +87,12 @@ set(RGL_TEST_SOURCES
                                      # —— 转换器若排序/去重/合并顶点，不报错、不改像素，只把光追要的性质抹掉。
                                      # 另含手性 ±1 锚点（手写镜像 UV）、公式对拍（Lcg 写死种子）、
                                      # 包围球两条半边（装得下 / 不比闭式 sqrt(hx²+hy²+hz²) 大）、畸形输入出口
+    test_procedural_presets.cppm  # RTGI 批 2：程序化场景**预设清单**（proc_box / proc_sphere）。判的是"创作"那一半：
+                                     # 类型名→键→模型 成对 + 🔴 两键互不相同（撞键 = 三枚球其实是三种东西，§8.2 差分判据
+                                     # 的前提）/ 拓扑闭式 12 与 2976（期望值手算，不取被测常量）/ 单位尺度逐位 ±0.5
+                                     # （"靠实体 scale 变形状"的前提）/ 外观 metallic **恰为 0**（glTF 缺省 1.0 = 钝金属
+                                     # = 一片黑）+ 两预设不同色（AssetTable find-or-add 会归并同值材质）/
+                                     # 上传前对账两半边（预设非空 = 阳性；畸形几何的空模型必须出消息）
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
