@@ -241,6 +241,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/cube.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路而不是内建几何路 → 模块头（cube.mesh.slang 写死 12 三角形，第 13 个起静默截断）。判据 = tests/test_procedural_model.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧零顶点算术，实现侧要 GMF 进 glm）
     "${CMAKE_CURRENT_SOURCE_DIR}/aa_target.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gbuffer_contract.cppm"

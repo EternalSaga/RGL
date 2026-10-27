@@ -41,10 +41,10 @@ namespace RGL {
 /**
  * 一个程序化生成的三角网格（分离属性数组 / 全局索引）。
  *
- * 三个字段的**长度关系是契约**：`positions.size() == normals.size() * 2u`（法向是单位向量，
- * 分量数 = 位置 / 3 * 2 = 顶点数 × 2？不是——见下面的 `vertexCount()` 与 static 判据），
- * `indices.size() == triangleCount() * 3u`，且每个索引 < `vertexCount()`。
- * 长度自洽由构造期保证，判据在测试里逐条钉（不靠注释）。
+ * 四个数组的**长度关系是契约**（`V` = `vertexCount()`）：`positions.size() == normals.size() == 3V`
+ * （法向与位置**逐顶点一一对应、都是三分量**，所以两者长度相等——不相等），`uvs.size() == 2V`
+ * （UV 才是两分量），`indices.size() == 3 × triangleCount()`，且每个索引 `< V`。
+ * 自洽由构造期保证，判据在测试里逐条钉（不靠注释）。
  */
 export struct ProceduralMesh {
 	/** 顶点位置，xyz 连续（每顶点 3 个 float）。 */

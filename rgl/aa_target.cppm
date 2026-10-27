@@ -201,7 +201,15 @@ void appendQuad(std::vector<ModelVertex>& out, const TargetQuad& q) {
 		vert(q.c[0]), vert(q.c[2]), vert(q.c[3])});
 }
 
-/** 顶点集 → 保守包围球（球心 = 顶点盒中心，半径 = 到最远顶点距离；同 loader 口径）。 */
+/**
+ * 顶点集 → 保守包围球（球心 = 顶点盒中心，半径 = 到最远顶点距离）。
+ *
+ * ⚠ **口径与 loader 不同**（`gltf_loader_impl.cppm:510` 的 `enclosingSphere` 取**点集质心**为球心，
+ * 本函数取**盒中心**）。两者都是**保守界**（包住全部顶点），差别在性质不在对错：质心是浮点累加序的
+ * 函数（loader 自己的注释就点名"浮点加法不满足结合律"），盒中心只取逐分量 min/max，
+ * **与遍历序无关** ⟹ 本模块的确定性判据要的是后者。
+ * 原先这里写"同 loader 口径"是错的（会让人以为可以互换，或反过来"顺手改成质心"去对齐 loader）。
+ */
 BoundingSphere boundsOf(const std::vector<ModelVertex>& v) {
 	BoundingSphere b;
 	if (v.empty())

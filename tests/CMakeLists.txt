@@ -82,6 +82,11 @@ set(RGL_TEST_SOURCES
     test_cube_geometry.cppm     # 内建 cube 顶点/索引契约
     test_procedural_geometry.cppm # RTGI 批 1：程序化几何三条光追依赖性质（绕序朝外/全局索引/UV 手性）闭式判据
                                      # —— 纯 CPU；阳性锚点 = 同一检查必须把内建 cube 判为朝内
+    test_procedural_model.cppm  # RTGI 批 1：ProceduralMesh → GltfModel 转换器。核心不是"数量对不对"，是
+                                     # **把上游 test_procedural_geometry 的绕序/UV 手性两条判据在转换产物上重跑**
+                                     # —— 转换器若排序/去重/合并顶点，不报错、不改像素，只把光追要的性质抹掉。
+                                     # 另含手性 ±1 锚点（手写镜像 UV）、公式对拍（Lcg 写死种子）、
+                                     # 包围球两条半边（装得下 / 不比闭式 sqrt(hx²+hy²+hz²) 大）、畸形输入出口
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
