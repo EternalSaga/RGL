@@ -34,6 +34,14 @@
    不同字节），所以**只在文件哈希不同时才解码**去分「像素变了」还是「编码变了」。
    这条懒解码让常见路径零解码开销（1280×720 纯 Python 解一张约 2s，`floor --runs 5`
    会省掉十次）。
+5. **先问这张图有没有分辨力**（债-141 工作包 2，`clamp_stats` / `resolvable`）：钳位帧
+   （纯白 ≥ 10% 或纯黑 ≥ 50%）上「逐位相同」是**假绿**——2026-10-21 出厂画面整帧钳到白
+   （env faces SH 漏归一 ×6.5e4），`smoke` / `test` / `regress` 全绿了 8 天，比的正是
+   白屏帧上的 sha1。ab/floor/burst 每条都在 **sha 比对之前**跑 `clamp_gate`，钳位 ⟹
+   退出码 FAIL，**即使两侧逐位相同**。⚠ 比对算子本身一个字没改（逐位红线不动，
+   → skill `rgl-verify`）：加的是「被比的图够不够格被比」这一层。
+   本工具的三条子命令**两侧都判**（它没有靶配置入口，`--set` 只开门不改构图）；
+   smoke 侧黑/白的不对称射程（合成靶与 `dump_gbuf` 的大片纯黑是设计态）见 `clamp_state`。
 
 **归因三态**（`ab` 的结论；注意第三态**仍然 FAIL**）
 
@@ -358,6 +366,175 @@ def rel(path: Path) -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 2b. 钳位自检与亮度分位（债-141 工作包 2 · 2026-10-27）——「这张图到底有没有分辨力」
+#
+# **要防的东西**（`docs/还债总账.md` 债-141 / `docs/债140_跨驱动与上游取证.md` §8.1）：
+# 2026-10-21 的 env faces 回落 SH 漏乘 (2/size)² 立体角归一（×6.5e4）+ sRGB 当线性，让
+# **出厂画面整帧钳到白**，而 `smoke` / `test` / `regress` 全绿了 8 天。失效的不是比对算子
+# （逐位仍是红线），而是**被比的图**：钳到 255 之后任何上游差异都显示不出来，于是
+# "两档逐位相同"读起来像"两档等价"。本节因此只做一件事：**先问图有没有分辨力**，
+# 再谈位比/统计——顺序反了就是假绿。
+#
+# 为什么阈值粗到 10% / 50%：它守的是「整帧钳位」这一种形态，不是「局部过曝」（后者归
+# imgqa 的区域归因判据，那里有几何给区域）。交付地板实测（2026-10-27，8060S/RADV
+# STRIX_HALO，默认交付档）纯白 0.000% / 纯黑 0.088% ⟹ 白侧实测为零（离 10% 阈值无限远）、
+# 黑侧余量 568×，**没有灰区可讨价还价**；把阈值调细才是会被谈掉的那种判据。
+#
+# 这里是**共享实现**（单一来源）：`tools/smoke.py` 的出图自检、本工具的 ab/floor/burst
+# 三条子命令吃的是同一对阈值与同一个算子——两处各写一遍迟早漂成两个判据（债-64 那个病）。
+# ─────────────────────────────────────────────────────────────────────────────
+
+CLAMP_WHITE_MAX = 0.10  # 纯白占比 ≥ 10% ⟹ 零分辨力（一切档 FAIL）
+CLAMP_BLACK_MAX = 0.50  # 纯黑占比 ≥ 50% ⟹ 零分辨力（黑侧只在交付帧档 FAIL，射程见 clamp_state）
+LUMA_COEFFS = (0.2126, 0.7152, 0.0722)  # Rec.709（三系数和恰为 1 ⟹ 纯白图 p50 必为 255.0）
+
+
+def clamp_stats(png: Png) -> tuple[float, float]:
+    """纯白 / 纯黑像素占比（**逐像素**：纯白 = R=G=B=255，纯黑 = R=G=B=0）。
+
+    边界语义钉在「恰好 255 / 恰好 0」：254 不算钳白、1 不算钳黑（selftest 有全 254 与全 1
+    两条反向用例）。为什么不用「亮度 ≥ 250」这类近似阈值：钳位是**截断**的产物（线性值超过
+    1.0 被写到 255），只有恰 255 才是「这里的信息已经丢了」的证据；近似阈值会把一张只是很亮
+    的图误判成零分辨力，而误杀一次就有人来要豁免（零容差红线最怕的就是豁免清单）。
+
+    Alpha 不参与（只取前三个通道）：截图的 A 恒 255，而「白/黑」是颜色事实不是混合事实。
+    实现用按位与/或而不是逐像素 if：三字节 AND 后仍为 255 ⟺ 三者都是 255；OR 后为 0 ⟺
+    三者都是 0。语义与逐像素比较完全相同，1280×720 实测 0.05s（比解码本身便宜一个量级）。
+    """
+    nch = png.channels
+    if nch < 3:
+        raise PngError(f"钳位自检需要 RGB 通道（实得 {nch} 通道 = 灰度形态）")
+    px = png.pixels
+    r, g, b = px[0::nch], px[1::nch], px[2::nch]
+    n = len(r)
+    if n == 0:
+        # 空图上的占比判据恒真（0 ≥ 阈值 为假 ⟹ "有分辨力"），正是 skill 里那条
+        # 「对空集合的断言要加前提守卫」，这里直接响。
+        raise PngError("钳位自检拿到 0 像素的图")
+    white = bytes(x & y & z for x, y, z in zip(r, g, b)).count(255)
+    black = bytes(x | y | z for x, y, z in zip(r, g, b)).count(0)
+    return white / n, black / n
+
+
+CLAMP_OK = "ok"             # 两侧都在阈值内
+CLAMP_WARN = "warn"         # 黑侧越界但本档不判（诊断/靶档专属，仍然出声）
+CLAMP_CLAMPED = "clamped"   # 零分辨力 ⟹ 位比/统计判据作废
+
+
+def clamp_state(white: float, black: float, *,
+                judge_black: bool = True) -> tuple[str, str]:
+    """钳位判定的**本体**（吃统计量，不吃图）——smoke 与本工具共用同一个阈值口径。
+
+    返回 (状态, 说明)，状态 ∈ {`CLAMP_OK`, `CLAMP_WARN`, `CLAMP_CLAMPED`}。白侧对**一切档**
+    生效；黑侧由 `judge_black` 管（False = 越界只出声、不判红）。
+
+    🔴 **为什么不对称**（2026-10-27 本机 8060S / RADV STRIX_HALO 逐条实测 **15 条档** =
+    13 条既有档 + 2 条故意造钳位的对照臂；读数逐条抄在下面，本批日志未入库）：
+      · **白侧无一误报**：13 条既有档的纯白占比**全是 0.000%**（交付帧、`exposure=2.0` 臂、
+        1600×900 档、`dump_gbuf` 0-4 五通道、`qa/configs` 五个靶配置 = ssr_rig/analytic/
+        blend_lit/blend_sort/nm_rig）。两条对照臂
+        `scene:exposure=1000` ⟹ **91.592%**、`scene:environment.intensity=1000` ⟹
+        **32.364%**——债-141 的案发形态就是**钳白**，所以白侧必须一切档 FAIL。
+      · **黑侧大片纯黑在非交付帧上是设计态**，一律判红会**误杀 6 条既有档**：
+        `dump_gbuf` 2/4 通道 99.94% / 99.995%（那两个 G-buffer 通道本来就几乎空）、
+        0/3 通道 65.7%（天空背景 = 没有几何）、`qa/configs/ssr_rig` **93.6%**
+        （Justfile `ssr-target` 的靶，其负对照**要求全黑**——「SSR 关时凸包内必须全黑」）、
+        `qa/configs/analytic` 62.0%。护栏反过来咬自己人时，唯一的绕行办法就是手改配置
+        副本，而那正是 `tools/smoke.py` 立项目标里点名要消灭的双源。
+      · 黑侧**仍然每次都出声**（`CLAMP_WARN`），因为「黑屏」也是真事故形态——只是它只在
+        交付帧那一档才有资格 FAIL（交付帧实测地板纯黑 0.088%，余量 >500×）。
+    `judge_black` 由调用方给：smoke 传「本档是不是出厂交付档」（与曝光带同一个判据），
+    regress 的 ab/floor/burst 恒传 True（它没有靶配置入口，`--set` 只开门不改构图）。
+    """
+    if white >= CLAMP_WHITE_MAX:
+        return CLAMP_CLAMPED, (f"纯白 {white * 100:.3f}% ≥ {CLAMP_WHITE_MAX * 100:.0f}% "
+                               "（整帧钳到白：任何上游差异都显示不出来）")
+    if black >= CLAMP_BLACK_MAX:
+        if judge_black:
+            return CLAMP_CLAMPED, (f"纯黑 {black * 100:.3f}% ≥ "
+                                   f"{CLAMP_BLACK_MAX * 100:.0f}% （整帧钳到黑：同上）")
+        return CLAMP_WARN, (f"⚠ 纯黑 {black * 100:.3f}% 已过 {CLAMP_BLACK_MAX * 100:.0f}% 阈值，"
+                            "但本档不是交付帧 ⟹ 只出声不判（合成靶/诊断直读的大片纯黑是设计态，"
+                            "理由见 regress.clamp_state）")
+    return CLAMP_OK, (f"纯白 {white * 100:.3f}% / 纯黑 {black * 100:.3f}% "
+                      f"（阈值 {CLAMP_WHITE_MAX * 100:.0f}% / {CLAMP_BLACK_MAX * 100:.0f}%）")
+
+
+def clamp_verdict(white: float, black: float, *,
+                  judge_black: bool = True) -> tuple[bool, str]:
+    """`clamp_state` 的两值包装（True = 有分辨力）。要分「越界但没判」用 clamp_state。"""
+    state, note = clamp_state(white, black, judge_black=judge_black)
+    return state != CLAMP_CLAMPED, note
+
+
+
+def resolvable(png: Png) -> tuple[bool, str]:
+    """这张图有没有分辨力（钳位帧 = 没有）。判据的判据，先问它再问位比。"""
+    return clamp_verdict(*clamp_stats(png))
+
+
+def luma_percentiles(png: Png, ps: tuple[float, ...] = (0.50, 0.95)) -> tuple[float, ...]:
+    """Rec.709 亮度（**sRGB 字节域**，不做反伽马）的分位数。
+
+    口径与 2026-10-27 立曝光带时用的探针逐字同式（最近秩法，索引 = round(p·(n−1))，
+    见 selftest 的 ramp 用例）——换分位定义 = 换数 = 带失效，所以定义写在这里而不是
+    散在调用方。字节域而不是线性域是有意的：这条判据守的是「交付图是不是过曝」，而
+    钳位与人眼都发生在字节域（线性域求统计 → skill `rgl-verify` §imgqa 的第 ② 条约束
+    管的是**闭式解对拍**，与这里的「亮成一片了吗」不是一回事）。
+    """
+    nch = png.channels
+    if nch < 3:
+        raise PngError(f"亮度分位需要 RGB 通道（实得 {nch} 通道 = 灰度形态）")
+    px = png.pixels
+    cr, cg, cb = LUMA_COEFFS
+    lum = sorted(cr * x + cg * y + cb * z
+                 for x, y, z in zip(px[0::nch], px[1::nch], px[2::nch]))
+    n = len(lum)
+    if n == 0:
+        raise PngError("亮度分位拿到 0 像素的图")
+    return tuple(lum[min(n - 1, int(round(p * (n - 1))))] for p in ps)
+
+
+# 钳位读数按**文件 sha256** 记忆：判据 4（文件哈希相等 ⟹ 像素相等）保证同哈希必然同图，
+# 而 floor/ab/burst 的多次运行常常是同一张图跑 N 遍（burst 连拍 32 帧实测 1–2 种哈希）。
+# 缓存只省解码，**不省出声**——每帧各自打印自己的判定（读的是同一份事实）。
+_CLAMP_MEMO: dict[str, tuple[float, float]] = {}
+
+
+def clamp_gate(shots: list[Shot], bad: list[str]) -> None:
+    """对一批截图逐张做钳位自检；零分辨力的那张把 `tag#index` 追加进 bad（不抛异常）。
+
+    必须在**位比之前**跑：钳位帧上位比大概率是"相同"，先比完再问分辨力就会被读成已验。
+    """
+    for s in shots:
+        if s.sha not in _CLAMP_MEMO:
+            try:
+                _CLAMP_MEMO[s.sha] = clamp_stats(s.img())
+            except PngError as exc:
+                # 读不到像素 = 这张图连"能不能被比"都问不了。走 RegressError 的干净 FAIL
+                # （裸 traceback 会把"哪一张、为什么"淹在栈里，而 capture 已经把它复制进
+                # build/rgl/.regress/ 了，日志与 PNG 都在原地可查）。
+                raise RegressError(f"[{s.tag}#{s.index}] 钳位自检读不到像素：{exc}"
+                                   "——截图坏掉时位比同样不许跑（文件在 "
+                                   f"{rel(s.path)}）") from None
+        ok, note = clamp_verdict(*_CLAMP_MEMO[s.sha])
+        print(f"[regress] 钳位自检 {s.tag}#{s.index}: {note}" + ("" if ok else "  🔴"))
+        if not ok:
+            bad.append(f"{s.tag}#{s.index}")
+
+
+def clamp_finish(bad: list[str], rc: int) -> int:
+    """钳位帧 ⟹ 无论位比结论如何都 FAIL（`rc` 是位比自己的结论）。"""
+    if not bad:
+        return rc
+    print(f"[regress] 🔴 **零分辨力（钳位）**：{'、'.join(bad)}"
+          " —— 这些帧上「位比 / 统计判据」全部作废")
+    print("[regress]   逐位相同在钳位帧上是**假绿**（债-141：出厂全白 8 天而 smoke/test/"
+          "regress 全绿，栽的就是「白屏帧上比 sha1」）。先修曝光，再谈对比。")
+    return 1
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 3. 量具自检（判据工具自己要有自检 —— skill rgl-test-discipline 同一条纪律）
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -430,10 +607,115 @@ def selftest(quiet: bool = False) -> None:
         again = png_decode_bytes(png_encode(img.width, img.height, img.channels, img.pixels, 0))
         ok(again.pixels == img.pixels, "真实截图重编码往返逐位相同")
         checks.append(f"真实截图 filter 分布 {dict(img.filter_hist)}")
+        # 钳位/亮度在自检里**只报不判**（自检管量具坏没坏，不管这张图亮不亮——判定在
+        # ab/floor/burst 的 clamp_gate 与 smoke 的 image_verdict，那里才是要出声的地方）
+        wf, bf = clamp_stats(img)
+        rp50, rp95 = luma_percentiles(img)
+        checks.append(f"真实截图 {real[0].name}：纯白 {wf * 100:.3f}% 纯黑 {bf * 100:.3f}% "
+                      f"p50={rp50:.1f} p95={rp95:.1f}（只报读数）")
     else:
         checks.append("真实截图：无（跳过；跑过 just shot 后会自动纳入自检）")
 
-    # ⑥ 采集层的旗标守卫也在自检范围内：`--set` 若静默改坏配置，两侧量的都不是想要的档，
+    # ⑥ 钳位自检与亮度分位（债-141 工作包 2）：**判据的判据自己也要有自检**。
+    #    五个方向各钉一遍，缺一条就是给后来人留"改坏它也没人出声"的口子：
+    #      · 阳性锚点：全白 / 全黑必须响（不响 = 债-141 那个原病根本没修掉）
+    #      · 反向用例：渐变（含 0 与 255 两端各 1/256 像素）必须不响——少量纯白像素不是钳位
+    #      · 边界语义：全 254 / 全 1 必须不响——钉住「恰好 255 / 恰好 0 才算钳位」
+    #      · 阈值本体：白占比 0.09 不响、0.10 响——钉住 `>=` 而不是 `>`（弱化变异抓这条）
+    #      · 案发档：92% 纯白必须响——阈值宽度绑**实机读数**（91.592%），不绑抽象边界
+    #    变异红线：把 CLAMP_WHITE_MAX 调大（0.99）→ **0.10 边界用例与 92% 案发档用例**红
+    #    （注意：全白 100% 那条**不会**红，1.0 ≥ 0.99 照样成立——所以阈值宽度必须由边界与
+    #    案发档两条钉，别指望全白那条）；把 `>=` 改成 `>` → 0.10 边界用例红；
+    #    把 clamp_stats 的 `&`/`|` 写反 → **「单通道 255 / 单通道 0」两条语义用例**红。
+    #    ⚠ 这里曾写「全白或全黑用例红」——主 agent 2026-10-27 实测**该声明不成立**：
+    #    全白图在 `|` 语义下照样响、全黑在 `&` 语义下照样响，写反后全部既有用例全绿
+    #    （交付帧 e2e 也只把白占比从 0.000% 推到 4.333%，仍在阈值内）。AND/OR 语义只有
+    #    下面两条单通道用例守；删掉它们 = 把「三通道都饱和才算钳白」退回约定。
+    #    LUMA_COEFFS 改错（和 ≠ 1）→ 全白图的分位断言红。
+    def _flat(v: int, w: int = 8, h: int = 4, nch: int = 4) -> Png:
+        return Png(w, h, nch, bytes([v]) * (w * h * nch), ())
+
+    def _solid(rgb: tuple[int, int, int], w: int = 8, h: int = 4) -> Png:
+        px = bytes([rgb[0], rgb[1], rgb[2], 255]) * (w * h)
+        return Png(w, h, 4, px, ())
+
+    def _ramp(w: int = 256, h: int = 2, nch: int = 4) -> Png:
+        """0..255 的横向渐变（每行一遍，共 w×h 像素）：含纯白与纯黑各 1/256。"""
+        row = bytes(v for x in range(w) for v in (x, x, x, 255))
+        return Png(w, h, nch, row * h, ())
+
+    for name, png, want in (("全白", _flat(255), False), ("全黑", _flat(0), False),
+                            ("渐变（含 0/255 两端）", _ramp(), True),
+                            ("全 254（近白不钳）", _flat(254), True),
+                            ("全 1（近黑不钳）", _flat(1), True),
+                            # 单通道饱和不是钳位：钳位 = 三通道**都**截断（AND/OR 语义本体）。
+                            # 这两条是 `&`/`|` 写反变异的唯一守方（声明见上方变异红线）。
+                            ("R=255 而 GB=128（单通道饱和不钳）", _solid((255, 128, 128)), True),
+                            ("R=1 而 GB=0（单通道非零不钳黑）", _solid((1, 0, 0)), True)):
+        got, note = resolvable(png)
+        ok(got is want, f"钳位自检 {name}：期望{'不响' if want else '响'}，实得 {note}")
+    # 阈值本体（对称判据的每一半边各一条：白半边在这里钉，黑半边由全黑 + 全 1 两条钉）
+    for nwhite, want in ((9, True), (10, False)):  # 10×10 = 100 像素 ⟹ 0.09 / 0.10
+        px = bytearray(b"\x80\x80\x80\xff" * 100)
+        for i in range(nwhite):
+            px[i * 4:i * 4 + 3] = b"\xff\xff\xff"
+        got, note = resolvable(Png(10, 10, 4, bytes(px), ()))
+        ok(got is want, f"白占比 {nwhite / 100:.2f} 相对阈值 0.10：期望{'不响' if want else '响'}，"
+                        f"实得 {note}")
+    # 案发形态实测档（**不是**抽象边界）：2026-10-27 实机 `--set scene:exposure=1000` 的
+    # 交付帧纯白 **91.592%**（日志 /tmp/opencode/wp2/C5a_clamp_exposure1000.log）。为什么
+    # 光有"全白 100%"不够：把阈值调成 0.99 时全白用例**照样绿**（1.0 ≥ 0.99），而真实过曝
+    # 帧从来不是字面 100%——这条把阈值钉到"必须远低于案发档"，0.99 那种放宽会红在这里。
+    px = bytearray(b"\x80\x80\x80\xff" * 1000)
+    for i in range(920):  # 92% 纯白 + 8% 中灰
+        px[i * 4:i * 4 + 3] = b"\xff\xff\xff"
+    got, note = resolvable(Png(1000, 1, 4, bytes(px), ()))
+    ok(not got, f"92% 纯白（案发形态实测档 91.592%）必须响，实得 {note}")
+    # 三态与射程（黑侧的 judge_black 半边在这里钉死，smoke 只是传参方）：白侧越界**永远**
+    # clamped（judge_black 改不动它），黑侧越界在 judge_black=False 时降为 warn 而不是消失。
+    ok(clamp_state(0.0, 0.9)[0] == CLAMP_CLAMPED, "交付档：纯黑 90% 必须 clamped")
+    ok(clamp_state(0.0, 0.9, judge_black=False)[0] == CLAMP_WARN,
+       "非交付档：纯黑 90% 必须降为 warn（出声不判），不是 ok")
+    ok(clamp_state(0.9, 0.9, judge_black=False)[0] == CLAMP_CLAMPED,
+       "白侧不受 judge_black 管辖：纯白 90% 在非交付档照样 clamped")
+    ok(clamp_state(0.0, 0.001)[0] == CLAMP_OK, "交付地板（纯黑 0.1%）必须 ok")
+    # clamp_gate 的失败面：坏 PNG（写盘截断）必须转成 RegressError 的**干净 FAIL**，不是裸
+    # traceback——"哪一张、为什么"要留在输出里（反向用例：坏文件不许被当成"没触发"）。
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        broken = Path(d) / "broken.png"
+        whole2 = png_encode(4, 4, 4, bytes(64), 0)
+        broken.write_bytes(whole2[: len(whole2) // 2])
+        try:
+            clamp_gate([Shot("selftest", 0, broken, "deadbeef", 0, 0, 0.0)], [])
+        except RegressError as err:
+            checks.append(f"clamp_gate 把坏 PNG 转成干净 FAIL（{str(err)[:46]}…）")
+        else:
+            raise RegressError("自检失败：截断的 PNG 竟然没让 clamp_gate 出声")
+    # Alpha 不参与：A=0 的纯白像素照样算钳白（截图 A 恒 255，写反了不会被真实输入抓到）
+    ok(not resolvable(Png(4, 4, 4, bytes([255, 255, 255, 0]) * 16, ()))[0],
+       "A=0 的纯白像素仍算钳白（alpha 不参与）")
+    # 灰度形态必须响，而不是"按 RGB 猜一个通道数"去解（形态不支持一律 raise，见 §1 的纪律）
+    try:
+        clamp_stats(Png(4, 4, 1, bytes(16), ()))
+    except PngError:
+        checks.append("灰度图做钳位自检被拒绝（不降级）")
+    else:
+        raise RegressError("自检失败：灰度图竟然能做钳位自检")
+    # 亮度分位：系数和为 1 ⟹ 纯白/纯黑图的分位数是**闭式**的 255.0 / 0.0（不抄实现）。
+    # 容差 1e-6 只给浮点结合律（0.2126·255 + 0.7152·255 + 0.0722·255 在 float64 下是
+    # 254.99999999999997），系数写错任一项都会差 ≥0.1，量级差五个数量级。
+    ok(all(abs(v - 255.0) < 1e-6 for v in luma_percentiles(_flat(255), (0.01, 0.50, 0.95, 0.99))),
+       "全白图的分位必须为 255.0（Rec.709 三系数和 = 1 的闭式自证）")
+    ok(luma_percentiles(_flat(0)) == (0.0, 0.0), "全黑图的分位必须恰为 0.0")
+    p50, p95 = luma_percentiles(_ramp())
+    ok(126.0 <= p50 <= 129.0 and 240.0 <= p95 <= 244.0,
+       f"0..255 渐变分位（最近秩）应在 p50≈127.5 / p95≈242，实得 {p50:.1f}/{p95:.1f}")
+    # 通道数不是 4 的形态（RGB8）也要能算——判据不能只在引擎当前格式上成立
+    rgb = Png(256, 2, 3, bytes(v for x in range(256) for v in (x, x, x)) * 2, ())
+    ok(clamp_stats(rgb)[0] == 1 / 256, f"RGB8 形态的钳位统计（实得 {clamp_stats(rgb)}）")
+
+    # ⑦ 采集层的旗标守卫也在自检范围内：`--set` 若静默改坏配置，两侧量的都不是想要的档，
     # 而 ab/floor 全程绿（0 像素差照样判"逐位相同"）。smoke.selftest 的注释记着那次实测。
     # 包成 RegressError：量具自检的红要走本工具的报错口径，不要甩裸 traceback。
     try:
@@ -731,6 +1013,10 @@ def cmd_floor(args: argparse.Namespace) -> int:
     cfg = cfg_from(args)
     banner(cfg)
     shots = capture("floor", cfg, args.runs)
+    # 钳位自检在**地板统计之前**（每轮一张，含逐位相同的那些轮）：地板 = 0 差异在钳位帧上
+    # 只说明"这张图对噪声也没有分辨力"，不是"本机逐位稳定"（债-141 的假绿形态）。
+    clamped: list[str] = []
+    clamp_gate(shots, clamped)
     floor, kinds = floor_diff(shots)
     print(f"\n[regress] 同构建地板（{args.runs} 次）：{kinds} 种文件哈希 "
           f"{ {k[:8]: v for k, v in summarize('floor', shots).items()} }")
@@ -743,9 +1029,9 @@ def cmd_floor(args: argparse.Namespace) -> int:
     if kinds > 1:
         print("[regress] 结论：**本机存在 run-to-run 逐位漂移**。任何位比判据的 FAIL 都要先"
               "与这个地板对照再归因（ab 子命令自动做这件事）")
-        return 1
+        return clamp_finish(clamped, 1)
     print("[regress] 结论：本机构建在此配置下逐位稳定")
-    return 0 if not errs else 1
+    return clamp_finish(clamped, 0 if not errs else 1)
 
 
 def _check_expect(shots: list[Shot], expect: str) -> None:
@@ -776,11 +1062,17 @@ def cmd_ab(args: argparse.Namespace) -> int:
     print(f"[regress] A 侧构建…")
     print(f"[regress]   just build {run_build('A'):.1f}s")
     a = capture("A_worktree", cfg, args.runs)
+    # 🔴 钳位自检在 **sha 比对之前**、两侧各逐张（债-141 工作包 2）。为什么不等比完再问：
+    # 钳位帧上两侧大概率**就是**逐位相同（差异全被截断吃掉），"先比后问"会让 0 差异先出声、
+    # 把钳位降级成一句附注——本批 24 张白屏图的"on/off 逐位相同"正是这样被读成等价的。
+    clamped: list[str] = []
+    clamp_gate(a, clamped)
 
     with baseline_checkout(ref):
         print(f"[regress] B 侧构建（{ref[:12]}）…")
         print(f"[regress]   just build {run_build('B'):.1f}s")
         b = capture("B_baseline", cfg, args.runs)
+    clamp_gate(b, clamped)
 
     # 恢复后再构建一次：别把用户的 build 目录留在基线二进制上
     print(f"[regress] 恢复现场后重建工作树二进制…")
@@ -809,22 +1101,22 @@ def cmd_ab(args: argparse.Namespace) -> int:
         if pa == pb:
             print("[regress]   ⚠ 文件哈希不同但**像素逐位相同** ⟹ PNG 编码本身变了"
                   "（libpng 版本 / chunk 集合），画面没变")
-            return 1
+            return clamp_finish(clamped, 1)
 
     if cross.pixels == 0:
         print("[regress] 判定：**逐位相同** ✅（同构建内部若有漂移见上面地板）")
-        return 0
+        return clamp_finish(clamped, 0)
     floor = max(floor_a, floor_b, key=lambda d: (d.pixels, d.max_lsb))
     if within(cross, floor):
         print(f"[regress] 判定：**差异 ⊆ 既有 run-to-run 地板** ⟹ 不是本批引入"
               f"（地板 {floor}）")
         print("[regress]   红线是零容差 ⟹ **仍判 FAIL**。别去 git bisect 本批，"
               "但要把这条漂移本身登记成债（本机 nondeterminism）")
-        return 1
+        return clamp_finish(clamped, 1)
     print("[regress] 判定：**差异 ⊄ 地板** ⟹ 本批引入，逐位回归破了 ❌")
     print(f"[regress]   跨构建 {cross}")
     print(f"[regress]   地板     {floor}")
-    return 1
+    return clamp_finish(clamped, 1)
 
 
 def cmd_burst(args: argparse.Namespace) -> int:
@@ -872,6 +1164,11 @@ def cmd_burst(args: argparse.Namespace) -> int:
         groups[s.sha] = groups.get(s.sha, 0) + 1
     print(f"[regress] {args.n} 帧 → {len(groups)} 种文件哈希"
           + (f"，error 行 {len(errs)}" if errs else ""))
+    # 钳位自检逐帧（同哈希走缓存，见 _CLAMP_MEMO）。为什么连拍也要问：周期是**统计判据的
+    # 输入**，而钳位帧上"相邻帧差为 0"既可能是"无时域状态"也可能是"差异全被截断"——
+    # 这两种解释在钳位帧上无法区分，只能先排除后者（债-141 §8.1 那条纪律的连拍版）。
+    clamped: list[str] = []
+    clamp_gate(shots, clamped)
 
     period = _min_period([s.sha for s in shots])
     if period is None:
@@ -880,14 +1177,14 @@ def cmd_burst(args: argparse.Namespace) -> int:
         print(f"[regress] **实测最小同相位周期 = {period} 帧**（lag-{period} 全部逐位相同）")
         if args.expect_period and period != args.expect_period:
             print(f"[regress] 与期望周期 {args.expect_period} 不符 ❌")
-            return 1
+            return clamp_finish(clamped, 1)
     if args.lag:
         bad = [(i, i + args.lag) for i in range(args.n - args.lag)
                if shots[i].sha != shots[i + args.lag].sha]
         if not bad:
             print(f"[regress] lag-{args.lag} 同相位逐位相同 ✅（{args.n - args.lag} 对）")
             _lag_control(shots, args.lag)
-            return 0
+            return clamp_finish(clamped, 0)
         # 逐对报形态，不只报第一对：本机 TAA 交付档的 lag-16 残余差异只落在**固定几个
         # 像素**上（2026-10-09 实测 4 个锚点、恰 1 LSB），"哪几对不等、差在哪"就是归因
         # 信息（只报第一对会把它降级成一句"有 9 对不等"）。
@@ -898,8 +1195,8 @@ def cmd_burst(args: argparse.Namespace) -> int:
         if len(bad) > 12:
             print(f"[regress]   …其余 {len(bad) - 12} 对略")
         _lag_control(shots, args.lag)
-        return 1
-    return 0
+        return clamp_finish(clamped, 1)
+    return clamp_finish(clamped, 0)
 
 
 def _lag_control(shots: list[Shot], lag: int) -> None:

@@ -53,6 +53,22 @@ ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域
      `just smoke --sync` **必须 FAIL**（阴影图 DSAO→SRO 报 WRITE_AFTER_WRITE）；
      还原 → 重新 `just build` → 必须回 PASS。闸门不红 = 开关漂了或本档没生效。
 
+画面自检（债-141 工作包 2，2026-10-27）：出图后**必做**两条像素判据——① **钳位**：纯白
+（R=G=B=255）≥ 10% ⟹ 这张图**零分辨力**，FAIL；纯黑（全 0）≥ 50% 同样零分辨力，但**只在
+出厂交付档** FAIL、其余档出声不判（`dump_gbuf` 通道与合成靶的大片纯黑是设计态，逐条实测
+→ `regress.clamp_state`）；② **曝光带**：Rec.709 亮度（sRGB 字节域）p50 ∈ [40, 75] 且
+p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-build / --config-base / 渲染
+旗标），带覆盖时只报不判，`--band` 强制判。为什么要它们：
+2026-10-21 的 env faces 回落 SH 漏归一（×6.5e4）+ sRGB 当线性让出厂画面**整帧钳到白**，而
+本工具只数 `[error]` 级日志行——**过曝不产生 error**，于是全白 8 天而 smoke/test/regress
+全绿。两条判据互补而不是冗余：×2 曝光（原缺陷"2–4 倍过亮"的下界）纯白占比仍是 0.000% ⟹
+钳位抓不到，只有带抓得到（实测 p50 94.9 > 75）；反过来钳到白的档（实测 `exposure=1000` ⟹
+纯白 91.592%）在带只报不判时照样被钳位拦下，两条各守半边。
+🔴 **钳位帧上"两档逐位相同"是假绿不是等价证据**（→ `docs/债140_跨驱动与上游取证.md` §8.1
+「先问这张图有没有分辨力」），所以**白侧钳位对一切档生效**，`--set` 关掉不了它。
+阈值与算子的单一来源在 `tools/regress.py` §2b（`clamp_stats` / `clamp_state` /
+`resolvable` / `luma_percentiles`），本文件只做接线与判定，不复制第二个实现。
+
 用法:
     python tools/smoke.py smoke [--from-build] [--frames N] [--timeout S] [--sync]
                                 [--allow-stale]  # 陈旧产物默认拦下，见上"陈旧产物"段
@@ -77,9 +93,13 @@ ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域
                                # 'camera:mode=\"trackball\"'`；带空格的值同理（`--set
                                # 'camera:position="{ 1, 2, 3 }"'`）。上面的 python 直调无此问题。
 
+    python tools/smoke.py shot  --name x2 --set 'scene:exposure=2.0' --band
+                               # 强制按曝光带判定（默认带覆盖时只报不判）⟹ 出厂曝光 ×2
+                               # 实测 p50 94.9 > 75 ⟹ **带红**，退出码 1（灵敏度对照臂）
 退出码: 0 = PASS · 1 = FAIL（前置不满足 / 陈旧产物且未 --allow-stale / 引擎非零退出 /
         有 error 级日志 / 没出图 / 没拿到 /state 能力快照——能力判据不回落日志，
-        见上"能力判据的数据源"段）。
+        见上"能力判据的数据源"段 / 画面零分辨力（钳位）/ 出厂交付档曝光带出界——
+        见上"画面自检"段）。
 自检: python3 tools/smoke.py --selftest   # 量具自检（无引擎、毫秒级；同 just regress selftest）
 """
 
@@ -1147,6 +1167,155 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     return errors, warnings
 
 
+# ── 出图后的像素自检：钳位 + 曝光带（债-141 工作包 2 · 2026-10-27）────────────────
+# **要防的东西**：2026-10-21 的 env faces 回落 SH 漏归一（×6.5e4）+ sRGB 当线性让出厂画面
+# **整帧钳到白**，而 `smoke` / `test` / `regress` 全绿了 8 天（`docs/还债总账.md` 债-141、
+# `docs/债140_跨驱动与上游取证.md` §8.1 的「先问这张图有没有分辨力」）。本工具当时的失效
+# 形态最诚实也最坏：它只数 `[error]` 级日志行，而**过曝不产生 error**。
+#
+# 两条判据是**互补**的，不是冗余：
+#   · 钳位（阈值与算子在 `tools/regress.py` §2b，单一来源）守「整帧截断」——粗、绑配置松。
+#     **白侧对一切档 FAIL**（一张钳到白的图在任何档上都不该被当判据的底）；黑侧只在交付帧档
+#     FAIL、其余档出声不判（合成靶与 `dump_gbuf` 通道的大片纯黑是设计态 → `clamp_state`）。
+#   · 曝光带守「还没截断但已经偏亮/偏暗」——细、绑配置，所以只在出厂交付档自动判。
+#     灵敏度实测：`--set scene:exposure=2.0`（线性 ×2 ≈ 原缺陷「2–4 倍过亮」的下界）
+#     纯白占比仍是 **0.000%** ⟹ 钳位判据**抓不到** ×2，只有带抓得到（p50 94.9 > 75）。
+#     反过来钳到白的档（实测 `--set scene:exposure=1000` ⟹ 纯白 **91.592%**）在带**只报不
+#     判**的那一档照样被钳位拦下——白占比 ≥10% 时 p95 必为 255（合成图实测），所以两条在
+#     判定档下会同红，先红的是钳位（归因更准），而只有钳位红的时候是带被覆盖降级的时候。
+
+# 🔴 **带的出处**：机器 8060S / RADV STRIX_HALO；配置 = 仓库 `configs/` 出厂交付档
+# （aa=off、`scene:exposure=1.0`、`scene:environment.intensity=1.0`、HDR 素材不在场 ⟹ 走
+# **faces 回落路**，也就是债-141 的案发档）；出图 = `just shot`（1280×720，第 8 帧），
+# 像素 sha256 `bbc951f3…`。口径 = `regress.luma_percentiles`（Rec.709，sRGB 字节域，最近秩）。
+#
+#     交付帧【本包 2026-10-27 重测】 p1 4.1 / p50 **55.7** / p95 **231.1** / p99 233.9；
+#                                     纯白 0.000% / 纯黑 0.088%
+#     灵敏度臂【本包同日重测】        `--set scene:exposure=2.0` ⟹ p50 **94.9** /
+#                                     p95 244.2（纯白仍 0.000%）
+#     钳位对照臂【本包同日重测】      `--set scene:exposure=1000` ⟹ 纯白 **91.592%**
+#                                     `--set scene:environment.intensity=1000` ⟹ 纯白 **32.364%**
+#     原缺陷形态【债-141 台账记录，本包未复现】6.5e4 倍 ⟹ 整帧钳到白（纯白 ~100%）
+#
+# 带区间取「交付读数居中、灵敏度臂在带外」的粗档：p50 上下各留 ~1.4× / 0.72× 的余量，
+# p95 留 231.1 → [180, 250]。**故意不贴着读数写**——贴着写的带会在任何无关改动上误红，
+# 而误红一次就有人来加豁免（零容差红线最怕豁免清单）。
+#
+# 🔴 **重立带规程**（同截图锚的先例：改光照链后重测登记，**不许当场放宽**）：
+#   1. 只有当**光照/曝光链本身**被有意改动（tonemap / ACES / env 归一 / 出厂 exposure /
+#      交付机位）才允许重立；「这条带老红」不是理由——先归因，红得没道理就去修图。
+#   2. 重立 = 同一台机、同一份出厂配置重跑两臂：`just shot` 与
+#      `just shot --set 'scene:exposure=2.0' --band`，把新读数连同**日期 / 机器 / 像素
+#      sha256** 写进上面那个出处块，再改 BAND_* 常数（改常数不改注释 = 下次没人知道带是
+#      哪来的，也就没人知道它还能不能信）。
+#   3. **灵敏度臂必须仍在带外**。落回带内 = 这条带已经失去分辨力，重立无效（要换判据）。
+BAND_P50 = (40.0, 75.0)     # 出厂交付帧实测 55.7；×2 臂 94.9 必须在带外
+BAND_P95 = (180.0, 250.0)   # 出厂交付帧实测 231.1；×2 臂 244.2 在带内（p50 半边负责抓它）
+
+
+def band_verdict(p50: float, p95: float) -> tuple[bool, str]:
+    """曝光带判定本体（吃两个统计量，不吃图/磁盘/时钟）。返回 (是否越界, 越界描述)。"""
+    bad = []
+    if not (BAND_P50[0] <= p50 <= BAND_P50[1]):
+        bad.append(f"p50 {p50:.1f} ∉ [{BAND_P50[0]:.0f}, {BAND_P50[1]:.0f}]")
+    if not (BAND_P95[0] <= p95 <= BAND_P95[1]):
+        bad.append(f"p95 {p95:.1f} ∉ [{BAND_P95[0]:.0f}, {BAND_P95[1]:.0f}]")
+    return (bool(bad), "；".join(bad))
+
+
+def band_mode(*, overrides: list[str] | None = None, from_build: bool = False,
+              config_base=None, aa: str | None = None, ssr: bool = False,
+              render_scale: float | None = None, clip: int | None = None,
+              fsr_temporal: bool = False, fsr_jitter: bool = False,
+              force: bool = False) -> tuple[bool, str]:
+    """这次跑**该不该**按曝光带判定（纯函数，selftest 直接驱动）。返回 (判定?, 说明)。
+
+    带是按「出厂交付档那一帧」标的，所以任何**换配置基准**的来路都让它不再适用（只报不判）：
+    `--set`（含 `--set aa=…` 这类等价开法）、`--from-build`（跑 build 副本调试现场）、
+    `--config-base`（qa 靶配置：阴影/湿面全关，本来就不是交付帧）、以及会改渲染路径的具名
+    旗标 `--aa/--ssr/--render-scale/--clip/--fsr-*`。
+    🔴 **`--size` 故意不在列**：分位数是对**同一场景同一机位**的像素分布求的，换分辨率只是
+    换样本数——实测（2026-10-27，本机同一次构建两档）1280×720 与 1600×900 的 p50/p95 读数
+    **逐字相同**（55.7 / 231.1），纯黑 0.088% vs 0.087%。把它当"覆盖"会让每次 `--size`
+    都自动降级成只报不判——那正是这条判据最容易被静默绕过去的方式。
+    🔴 无论这里判不判，**白侧钳位照旧 FAIL**（与本函数返回什么无关）：只报不判降级的是
+    「亮了多少」这条细判据与**黑侧**钳位，不降级「整帧钳到白」这条粗判据（黑侧的射程实测
+    → `regress.clamp_state`）。反过来 `--band` 把黑侧也升回判定——这正是它存在的意义。
+    """
+    dev = []
+    if overrides:
+        dev.append(f"set[{', '.join(overrides)}]")
+    if from_build:
+        dev.append("from-build")
+    if config_base is not None:
+        dev.append(f"config-base={config_base}")
+    if aa:
+        dev.append(f"aa={aa}")
+    if ssr:
+        dev.append("ssr")
+    if render_scale is not None:
+        dev.append(f"render_scale={render_scale}")
+    if clip is not None:
+        dev.append(f"clip={clip}")
+    if fsr_temporal:
+        dev.append("fsr-temporal")
+    if fsr_jitter:
+        dev.append("fsr-jitter")
+    if force:
+        return True, "强制判定（--band）" + (f"，带覆盖 {dev} 已被旗标压过" if dev else "")
+    if dev:
+        return False, f"带覆盖 {dev} ⟹ 只报不判（带按出厂交付档标定）"
+    return True, "默认交付档 ⟹ 自动判定"
+
+
+def image_verdict(png, *, judge_band: bool, band_note: str = "", say=print) -> None:
+    """出图后的像素自检：① 钳位（白侧一切档 FAIL，黑侧见 `regress.clamp_state`）
+    ② 曝光带（`judge_band` 才判）。
+
+    与 `verdicts` 同一条可测性纪律：输入是**已解码的像素**，函数体不碰磁盘/时钟/网络——
+    解码由 main 做（它本来就要看图在不在盘上），selftest 因此能拿合成 Png 逐条驱动它。
+
+    🔴 顺序是判据的一部分：**先钳位、后带**，为的是**归因**而不是覆盖度。实测关系（2026-10-27
+    工作包 2，合成图验证）：白占比 ≥ 10% ⟹ 那些像素就是全图最大值 ⟹ **p95 必为 255**
+    ⟹ 带在判定档下**必然同红**。所以先判钳位不会"漏掉"带，只会把话说明白：带出界只说
+    "偏亮/偏暗"，钳位说的是"这张图已经不能当位比的底，先修曝光"。钳位真正**独立**于带的
+    地方在射程：带只在交付档判（`--set scene:exposure=1000` 那档带只报不判，实测靠钳位
+    FAIL），而 regress 的 ab/floor/burst 根本没有带。
+    """
+    # 延迟 import：`regress` 在**模块级** `import smoke`（采集层复用），smoke 反向若也写在
+    # 模块级就是循环 import——regress 执行到 `import smoke` 那行时自己还没定义任何名字，
+    # `from regress import clamp_stats` 会拿到半份模块。判据本体（阈值/算子）都在 regress，
+    # 这里只做接线与判定，不复制第二个实现。
+    import regress
+
+    white, black = regress.clamp_stats(png)
+    p50, p95 = regress.luma_percentiles(png)
+    say(f"画面   : 纯白 {white * 100:.3f}% 纯黑 {black * 100:.3f}%  "
+        f"Rec.709 p50={p50:.1f} p95={p95:.1f}（字节域）  曝光带：{band_note}")
+    # 黑侧与带同判据（只在交付帧档才有资格 FAIL，理由逐条写在 regress.clamp_state 的实测块
+    # 里：dump_gbuf 通道与合成靶的大片纯黑是**设计态**，一律判红会误杀 `just ssr-target` /
+    # `just analytic` 这类既有档）；白侧不受管辖——实测 13 条既有档无一误报，而债-141 的
+    # 案发形态就是钳白。
+    state, note = regress.clamp_state(white, black, judge_black=judge_band)
+    if state == regress.CLAMP_CLAMPED:
+        fail(f"画面零分辨力（钳位）：{note} —— 这张图上位比/统计/曝光带判据一律作废"
+             "（债-141：出厂全白 8 天而 smoke/test/regress 全绿，栽的就是「白屏帧上比 sha1」）。"
+             "先修曝光链再谈对比", say=say)
+    if state == regress.CLAMP_WARN:
+        say(f"画面   : {note}")
+    if not judge_band:
+        return
+    bad, note = band_verdict(p50, p95)
+    if bad:
+        fail(f"曝光带出界：{note} —— 出厂交付档实测 p50 55.7 / p95 231.1（2026-10-27，"
+             "8060S/RADV STRIX_HALO，faces 回落路）。先归因（env 归一 / exposure / tonemap /"
+             " 交付机位），改动了光照链才按 BAND_* 常数处的**重立带规程**重测登记，"
+             "**不许当场放宽区间**", say=say)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="RGL 一次性 headless 冒烟 / 截图（走 RGL_CONFIG_DIR，不碰配置副本）")
@@ -1217,6 +1386,12 @@ def parse_args() -> argparse.Namespace:
                          "`360ce0d2…`）。⚠ **别拿「11 与 13 必须不同」当对照**——静止机位下两者"
                          "逐位相同（`360ce0d2…` = 红线 B），臂 13 只在 `motion > 0` 时才分家，"
                          "这正是它转正零像素代价的原因；拿它当对照会把一个正确行为报成回归")
+    ap.add_argument("--band", action="store_true",
+                    help="强制按**曝光带**判定出图（p50/p95 落区间，见 BAND_* 常数的出处块），"
+                         "并把**黑侧**钳位一起升回判定。默认只在出厂交付档自动判（无 --set/"
+                         "--from-build/--config-base/渲染旗标），带覆盖时只报不判——本旗标把"
+                         "「只报」升回「判」，灵敏度对照臂（`--set 'scene:exposure=2.0'`）靠它"
+                         "才有判据。🔴 **白侧钳位不受本旗标管辖**：整帧钳到白在任何档都 FAIL")
     ap.add_argument("--timeout", type=int, default=90, help="引擎最长存活秒数（默认 90）")
     ap.add_argument("--sync", "--syncval", dest="sync", action="store_true",
                     help="在 VK_LAYER_VALIDATE_SYNC=1 下跑 = 打开 VVL 的同步验证（syncval），"
@@ -1309,6 +1484,24 @@ def main() -> int:
         ssr=args.ssr, fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
         clip=args.clip, sync=args.sync, aa_eff=aaEff, overrides=args.overrides,
         gbuf=gbuf, state=state))
+    # ── 出图后的像素自检（债-141 工作包 2）：钳位（一切档）+ 曝光带（出厂交付档）──────
+    # 位置在 `verdicts` **之后**：引擎崩 / 没出图 / 尺寸对不上，那些归因比"这张图是白的"
+    # 更有信息量，要先出声（verdicts 首条失败即退出，天然在前面）。
+    # 位置在结果汇总**之前**：钳位帧不该以 `结果 : PASS` 的形态离开终端——那正是本债的案发
+    # 形态（全白 8 天而三条命令全绿）。fail() 直接 exit(1)，退出码就是判据。
+    if exists:
+        judge, band_note = band_mode(
+            overrides=args.overrides, from_build=args.from_build,
+            config_base=args.config_base, aa=args.aa, ssr=args.ssr,
+            render_scale=args.render_scale, clip=args.clip,
+            fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter, force=args.band)
+        import regress  # 延迟 import 的理由 → image_verdict 的注释
+        try:
+            img = regress.png_decode_file(shot_path)
+        except (regress.PngError, OSError) as exc:
+            fail(f"截图解不开（{type(exc).__name__}: {exc}）——钳位/曝光带判据无法求值，"
+                 "这张图不能当画面判据（先 `python3 tools/regress.py selftest` 分读图器还是文件）")
+        image_verdict(img, judge_band=judge, band_note=band_note)
     kb = shot_path.stat().st_size // 1024
     if args.mode == "smoke" and gbuf is None:
         print(f"截图   : {kb} KB（冒烟探针，随 staging 丢弃）")
@@ -1345,7 +1538,12 @@ def selftest(quiet: bool = False) -> list[str]:
     FAIL；三态（拦/放行/豁免降级）与"非空但无害"的反向用例逐条钉住，拦截条件被改成恒不触发
     时这里要红（⑮ 组）。
 
-    🔴 三块都不许加"要引擎"的用例：selftest 被 regress 在**每次判定前**调用，慢一秒 = 每次
+    **④ 出图像素自检 `image_verdict`（债-141 工作包 2，2026-10-27）**——2026-10-21 出厂画面
+    整帧钳到白而 smoke/test/regress 全绿 8 天，病根是判据**看不见像素**。钳位与曝光带各要
+    阳性锚点（全白/全黑/×2 灵敏度臂必须红）与反向用例（全 254、出厂交付读数、只报不判档
+    不许红）（⑯ 组）。
+
+    🔴 四块都不许加"要引擎"的用例：selftest 被 regress 在**每次判定前**调用，慢一秒 = 每次
     回归慢一秒。
     """
     import tempfile
@@ -1914,9 +2112,136 @@ def selftest(quiet: bool = False) -> list[str]:
         f"配置/着色器源比二进制新不该拦、但注意行要在：msg={msg!r} out={out}")
     done.append("陈旧产物检查 guard_freshness：三态（拦/放行/豁免降级）+ 反向用例（非空但无害）逐条钉住")
 
+    # ⑯ 出图像素自检（债-141 工作包 2）：钳位 + 曝光带。
+    #    为什么这组必须存在：本债的原始失效形态是「全白帧上 smoke/test/regress 全绿 8 天」，
+    #    而当时的判据一条都**看不见像素**。新判据若自己没有用例，下一个改它的人同样看不见
+    #    "它已经瞎了"——判据工具自己要有自检（skill `rgl-test-discipline` 最后一条）。
+    #    变异红线（改坏下面任何一处，必须有一条用例红，答不出就是摆设）：
+    #      · `regress.CLAMP_WHITE_MAX` 调大（0.99）→ ⑯「92% 案发档」用例红（**全白 100% 那条
+    #        不会红**：1.0 ≥ 0.99 照样成立，所以阈值宽度必须由案发档那条钉）
+    #      · `image_verdict` 里钳位那条被挪到 `if not judge_band: return` **之后**
+    #        （= 带覆盖时钳位也免检）→ ⑯「只报不判档下钳位仍须红」红
+    #      · 黑侧的 `judge_black=judge_band` 接线改成恒 True → ⑯「非交付档全黑出声不红」红
+    #        （误杀 `just ssr-target` 那类靶档）；改成恒 False → ⑯「全黑必须红在钳位」红
+    #        （放过交付帧黑屏）。对称判据的每一半边各一条，别"顺手统一"
+    #      · `BAND_P50` 上界改成 255（= 放弃判定）→ ⑯「×2 灵敏度臂」红
+    #      · `BAND_P50` 下界改成 0 / `BAND_P95` 上界改成 255 → ⑯ 的四条边界用例红
+    #      · `band_mode` 的「带覆盖只报不判」被改成「永远判」→ ⑯ 的 --set 档用例红
+    #      · `band_mode` 把 `--size` 也算成覆盖 → ⑯ 的「--size 不算覆盖」用例红
+    import regress as _rg  # 延迟 import：循环 import 的理由见 image_verdict 的注释
+
+    def _img_px(vals: list[int], nch: int = 4) -> "_rg.Png":
+        """按逐像素亮度造图（R=G=B=v，A=255）——分位数由**构造**给定，不抄判据实现。"""
+        px = bytearray()
+        for v in vals:
+            px += bytes([v, v, v, 255])[:nch]
+        return _rg.Png(len(vals), 1, nch, bytes(px), ())
+
+    def _split(lo: int, hi: int) -> "_rg.Png":
+        """900 像素亮度 lo + 100 像素 hi ⟹ 最近秩下 p50 = lo、p95 = hi（n = 1000）。"""
+        return _img_px([lo] * 900 + [hi] * 100)
+
+    def img_run(png, *, judge_band: bool, note: str = "") -> tuple[str, list[str]]:
+        """跑一遍出图自检 → (FAIL 消息, 全部输出行)；没红 = FAIL 消息为空串。"""
+        out: list[str] = []
+        try:
+            image_verdict(png, judge_band=judge_band, band_note=note, say=out.append)
+        except SystemExit:
+            pass
+        return next((ln[len("[smoke] FAIL: "):] for ln in out
+                     if ln.startswith("[smoke] FAIL: ")), ""), out
+
+    # 夹具先回读自证（skill 的「锚点自己要先回读」）：构造的分布必须**真的**给出想要的
+    # 分位数，否则下面每一条"带红/带绿"验的都是一个不存在的输入。
+    # round(…, 3) 只给浮点（0.2126·56 + 0.7152·56 + 0.0722·56 = 55.99999999999999），
+    # 判据本体吃的是**未取整**的分位值，这里只是把夹具的期望写成能精确比较的形态。
+    def _p2(png) -> tuple[float, ...]:
+        return tuple(round(v, 3) for v in _rg.luma_percentiles(png))
+
+    vok(_p2(_split(56, 231)) == (56.0, 231.0) and _p2(_split(95, 244)) == (95.0, 244.0),
+        f"曝光带夹具自证：应为 (56,231)/(95,244)，实得 {_p2(_split(56, 231))} / {_p2(_split(95, 244))}")
+
+    # 阳性锚点：出厂交付读数（实测 p50 55.7 / p95 231.1 的整数化）不该红。没有这条，
+    # 上面与下面全部"会红"的用例都是廉价满足的（判据被改成恒真时只有它会红）。
+    msg, out = img_run(_split(56, 231), judge_band=True)
+    vok(not msg, f"出厂交付读数不该红，却红在 {msg[:80]!r}")
+    vok(any(ln.startswith("画面   : 纯白 0.000% 纯黑 0.000%") and "p50=56.0" in ln
+            and "p95=231.0" in ln for ln in out),
+        f"出图自检必须打读数行（钳位占比 + 分位数；只报不判时同样要打）：{out}")
+
+    # 钳位 = 债-141 的原病本体（阳性锚点）：全白 / 全黑必须红，且红在钳位那一条
+    msg, _ = img_run(_img_px([255] * 100), judge_band=True)
+    vok("零分辨力（钳位）" in msg and "纯白 100.000%" in msg, f"全白必须红在钳位：{msg[:80]!r}")
+    msg, _ = img_run(_img_px([0] * 100), judge_band=True)
+    vok("零分辨力（钳位）" in msg and "纯黑 100.000%" in msg, f"全黑必须红在钳位：{msg[:80]!r}")
+    # 案发档（阈值宽度绑**实机读数**，不绑抽象边界）：92% 纯白必须红。为什么不能只有全白
+    # 那两条：它们是字面 100%，把阈值放宽到 0.99 照样绿；而实机过曝帧从来不是字面 100%
+    # （2026-10-27 本机 `--set scene:exposure=1000` 测得纯白 **91.592%**）。
+    msg, _ = img_run(_img_px([255] * 920 + [128] * 80), judge_band=True)
+    vok("零分辨力（钳位）" in msg and "纯白 92.000%" in msg,
+        f"92% 纯白（案发档实测 91.592%）必须红在钳位：{msg[:80]!r}")
+    # 归因顺序（首条失败即退出）：12% 纯白在判定档下**两条都会红**（白占比 ≥10% ⟹ p95 必为
+    # 255，见 image_verdict 的实测关系），但必须先红在钳位上——"p95 出界"只说"偏亮"，钳位
+    # 才说"这张图不能当底"。把两条判据的先后换掉，这条红（needle 抓到串门）。
+    msg, _ = img_run(_img_px([255] * 120 + [56] * 880), judge_band=True)
+    vok(msg.startswith("画面零分辨力（钳位）") and not msg.startswith("曝光带出界"),
+        f"12% 纯白必须红在钳位而不是带：{msg[:80]!r}")
+    # 🔴 钳位**不受 judge_band 管辖**（「带覆盖时只报不判」只降级带，不降级钳位）。把
+    #    image_verdict 的接线改成"只判带"，上面两条照样红——是这一条把两者分开：缺它，
+    #    任何一次 `--set` 都会顺手把钳位也关掉（正是本债要消灭的绕法）。
+    msg, _ = img_run(_img_px([255] * 100), judge_band=False)
+    vok("零分辨力（钳位）" in msg, f"只报不判档下钳位仍须红：{msg[:80]!r}")
+    # 黑侧的射程（与白侧**故意**不对称，理由逐条写在 regress.clamp_state 的实测块里）：
+    # 交付帧档全黑必须红，非交付档必须**出声但不红**——把 judge_black 的接线改成恒 True 会
+    # 误杀 `just ssr-target`（靶的负对照要求全黑）与 dump_gbuf 2/4 通道，改成恒 False 会
+    # 放过交付帧黑屏。两条各钉一边，缺一条就是给"顺手统一"留口子。
+    msg, out = img_run(_img_px([0] * 100), judge_band=False)
+    vok(not msg and any("只出声不判" in ln for ln in out),
+        f"非交付档的全黑应出声不红：msg={msg[:60]!r} out={out[-1][:60]!r}")
+    # 近白不钳（边界语义与 regress 侧同源，这里再钉一次接线而不是只钉算子）
+    msg, _ = img_run(_img_px([254] * 100), judge_band=False)
+    vok(not msg, f"全 254 不该算钳位（只报不判档）：{msg[:80]!r}")
+
+    # 曝光带的**实测读数**（期望值出处 = 2026-10-27 实机两臂，不抄被测码）
+    bad, note = band_verdict(55.7, 231.1)
+    vok(not bad, f"出厂交付读数应落带内：{note!r}")
+    bad, note = band_verdict(94.9, 244.2)
+    vok(bad and "p50 94.9" in note and "p95" not in note,
+        f"×2 灵敏度臂（实测 p50 94.9）必须红、且只红在 p50 半边：{note!r}")
+    # 四条边各钉一次：只测上界的话，把下界改成 0、把 p95 上界改成 255 都没人红
+    for p50, p95, want in ((39.0, 231.1, "p50"), (76.0, 231.1, "p50"),
+                           (55.7, 179.0, "p95"), (55.7, 251.0, "p95")):
+        bad, note = band_verdict(p50, p95)
+        vok(bad and note.startswith(want), f"带边界 p50={p50} p95={p95} 应红在 {want}：{note!r}")
+    # 端到端（走 image_verdict 而不是只走 band_verdict）：×2 臂形态在判定时红、只报时不红
+    msg, _ = img_run(_split(95, 244), judge_band=True)
+    vok("曝光带出界" in msg and "p50 95.0" in msg, f"×2 臂形态应红在曝光带：{msg[:80]!r}")
+    msg, _ = img_run(_split(95, 244), judge_band=False)
+    vok(not msg, f"只报不判档不该红（把 judge_band 这个开关丢掉要红在这里）：{msg[:80]!r}")
+
+    # band_mode：出厂交付档自动判 / 带覆盖只报（并点名是哪条覆盖）/ --band 强制判
+    vok(band_mode() == (True, "默认交付档 ⟹ 自动判定"), f"无覆盖必须自动判：{band_mode()}")
+    judge, note = band_mode(overrides=["scene:exposure=2.0"])
+    vok(not judge and "只报不判" in note and "scene:exposure=2.0" in note,
+        f"--set 覆盖须降级为只报不判**且点名是哪条**：{judge} {note!r}")
+    judge, note = band_mode(overrides=["scene:exposure=2.0"], force=True)
+    vok(judge and "强制判定" in note, f"--band 必须压过覆盖继续判：{judge} {note!r}")
+    for kw in ({"from_build": True}, {"config_base": "qa/configs/ssr_rig"}, {"aa": "taa"},
+               {"ssr": True}, {"render_scale": 0.5}, {"clip": 13},
+               {"fsr_temporal": True}, {"fsr_jitter": True}):
+        judge, note = band_mode(**kw)
+        vok(not judge and "只报不判" in note, f"带覆盖 {kw} 应只报不判：{judge} {note!r}")
+    # 🔴 `--size` **不算覆盖**（分位数对同一场景同一机位换分辨率不敏感，见 band_mode 注释）：
+    #    把它算进去 = 每次 `--size` 都自动降级成只报不判 = 这条判据最省事的静默绕法。
+    vok("size" not in band_mode.__code__.co_varnames,
+        "--size 不许进 band_mode 的入参（算覆盖 = 给判据开静默豁免的口）")
+    done.append("出图像素自检：钳位（全白/全黑/92% 案发档响、全 254 不响、只报不判档照样响）"
+                "+ 曝光带（出厂读数绿、×2 灵敏度臂 94.9 红、四条边各一条）+ band_mode 三态逐条钉住")
+
     if not quiet:
         print(f"[smoke] 自检 {len(done)} 项通过（patch_lua 单行子表/多行块/两条护栏 + "
-              "判据段 verdicts 逐条会红 + 陈旧产物检查三态与反向用例）")
+              "判据段 verdicts 逐条会红 + 陈旧产物检查三态与反向用例 + 出图像素自检"
+              "钳位/曝光带）")
     return done
 
 
