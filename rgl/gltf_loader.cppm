@@ -15,8 +15,9 @@ export struct BoundingSphere {
 };
 
 /**
- * 去索引展开后的 primitive：vertices 按 ModelVertex packed 布局（32B，
- * model_schema.lua 的 vertexLayouts 是契约 source of truth）；
+ * 去索引展开后的 primitive：vertices 按 ModelVertex packed 布局（**48B**：position@0 / normal@12
+ * / uv@24 / tangent@32；model_schema.lua 的 vertexLayouts 是契约 source of truth，
+ * 尺寸由生成物里的 `static_assert(sizeof(ModelVertex) == 48)` 守着——注释漂了不影响构建）；
  * triangleCount = vertices.size() / 3。
  * 每个 glTF primitive 展开为一个实例（loadGltfModel 逐 primitive 产出）。
  */

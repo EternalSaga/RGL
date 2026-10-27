@@ -11,7 +11,8 @@ import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面�
 // 契约常量（schema 为 source of truth，改动只改 model_schema.lua 并重新生成）：
 //   kTrianglesPerGroup ↔ model_schema.lua 的 constants（C++ 侧消费生成常量
 //     model_types_generated::kTrianglesPerGroup，group 数派生；本文件字面量必须一致）
-//   kVertexStride / 字段偏移 ↔ model_schema.lua 的 vertexLayouts（ModelVertex，packed 32B）
+//   kVertexStride / 字段偏移 ↔ model_schema.lua 的 vertexLayouts（ModelVertex，packed 48B：
+//     position@0 / normal@12 / uv@24 / tangent@32）
 // 顶点数据是平铺字节流，按显式偏移读取（不用 Slang struct 布局）。
 
 [shader("mesh")]

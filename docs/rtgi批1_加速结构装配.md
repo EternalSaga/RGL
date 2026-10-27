@@ -411,8 +411,23 @@ E3 接缝不取模 → 🔴 红（④d）｜E5 纬度除数写死 → 🔴 红�
 | 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
 | 5b | 引擎模块 + 反射登记（真正建 AS、跑启动期 dispatch）。🔴 **验证场景 = 程序化场景，不是 bistro**（→ §4b） | 新增 rlgfx 层模块（名字待定） | ⬜ |
 | 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
-| 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ⬜ |
+| 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ✅ 权威值 = **48B**（`model_schema.lua` vertexLayouts：position@0/normal@12/uv@24/tangent@32，生成物 `static_assert(sizeof(ModelVertex) == 48)` 守着）。⚠ 改 `.slang` 注释会触发反射 SHA1 护栏 FATAL ⟹ 必须 `just reflect`（只有清单变，产物不变） |
 | 8 | 刀 3b-0：索引化几何那条路（引擎内建 cube 同型：`uint32` 索引 + 48B 交错顶点） | 同测试文件 TC7 + 本文件 §2d | ✅ 出厂态 7 用例 1355 断言、VVL 零 error；三条变异（C1 索引宽度声明错 / C2 索引置换 / C3 少建一个三角形）全红且**只红 TC7**。射线集从 10 条增到 11 条（新增那条打"实例 1 的第二个三角形"，原来 6 个命中里 `primitiveIndex == 1` 只有 1 条、实例 1 的第二个三角形一次都没打到），故上面 1 / 4 两行的 419 与 823 是各自收账时的读数，不是当前值 |
+
+## 4e. 一条**与代码无关**的门禁假红（记下来免得下次重新查）
+
+`just gates` 第 2 步（`just test`）编译 `tests/test_camera_absolute_domain.cppm` 时
+**clang 22.1.8 前端 SIGSEGV**（`clang frontend command failed with exit code 139`），
+而同一条命令重跑**直接通过**（`cmake --build --target rgl_tests -j 8` RC=0，零 error）。
+
+- 当时的情形：第 1 步 `just build` 已 ok，改动只有两处注释 + 反射清单（`just reflect` 重写过
+  生成物 mtime ⟹ 测试目标全量重编）。内存 24G 可用，不是 OOM。
+- **`139` 是崩溃，不是判据红，也不是编译错误**。本仓已有两条同族的读数纪律（D5 的
+  "BUILD FAILED 不是判据红"、E6 的"变异没落在采样集合上"），这是第三条：**门禁红先分清
+  "工具崩了 / 编不过 / 判据红"三种形态**，只有最后一种说明代码有问题。
+- 处置：**重跑一次再判定**。重跑绿了就按环境抖动记，不去改与它无关的代码；重跑仍红才当真。
+- 未定性（本机只撞到一次，复现不了）：疑似 modules 并行编译下的 BMI 竞争或 clang bug。
+  再撞第二次就值得单独开债（届时先试 `-j 1` 复现，能复现就是竞争，不能就是编译器问题）。
 
 ## 6. 刀 3a（创建期门）的实测与一条**没堵上的口子**（2026-10-27）
 

@@ -48,7 +48,7 @@ ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
 d8bc6ab1df5c304f916c4158f0617ff2c58b0838  rgl/shaders/meshlet.mesh.slang
 db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
-80fd0588817451286b00bb9dbeaed1db0800f39d  rgl/shaders/model.mesh.slang
+dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 109b471b7e2d56b03acdb887deae8c3f377b647a  rgl/shaders/model.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
@@ -99,7 +99,7 @@ ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
 d8bc6ab1df5c304f916c4158f0617ff2c58b0838  rgl/shaders/meshlet.mesh.slang
 db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
-80fd0588817451286b00bb9dbeaed1db0800f39d  rgl/shaders/model.mesh.slang
+dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 109b471b7e2d56b03acdb887deae8c3f377b647a  rgl/shaders/model.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
@@ -150,7 +150,7 @@ a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
 d8bc6ab1df5c304f916c4158f0617ff2c58b0838  rgl/shaders/meshlet.mesh.slang
 b4e1ba49e66440300ecb1edb896f74f534571df2  rgl/shaders/meshlet_cull.comp.slang
 db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
-80fd0588817451286b00bb9dbeaed1db0800f39d  rgl/shaders/model.mesh.slang
+dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 109b471b7e2d56b03acdb887deae8c3f377b647a  rgl/shaders/model.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
