@@ -125,6 +125,13 @@ namespace RGL::imgqa {
 /// 📄 正文在 `judgments_table_ssr.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& ssrDiffStructJudgments();
 
+/// 地基族 · **RTGI 逐像素闭式对拍**（`rtgi-hits`，10 条，RTGI 批 2 刀 4b-1）：正半三条
+/// （solid/sphere/miss）+ 非平凡性 + 反半四条（注入必须红且红在那一格）+ 弱模式两条。
+/// 容差两条线**不共享常数**（盒 = float32 舍入；球 = 逐像素推导的弦高界）——混用即做坏，
+/// 机器判据 = `rtgi-hits-inject-sphere`。族仍是 Foundation（启动期单帧命中事实，不涉时域），
+/// 缝按**仪器**切。📄 正文在 `judgments_table_rtgi.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& rtgiHitsJudgments();
+
 /// 地基族 · **差异形态判据**（`diffblock`，1 条）：U(r) 恰 0 = 「差异处处够薄，没有整块」
 /// （docs/mdi_plan.md §11.2，簇化轴 ★1-a1ii 的 A3/A4 形态闸门）。族仍是 Foundation，缝按
 /// **仪器**切。📄 正文在 `judgments_table_block.cpp`。

@@ -557,6 +557,10 @@ std::vector<SubcommandSpec> allSpecs()
     append(specsFlickerAndNoise());
     append(diffStructSpecs());
     append(diffBlockSpecs());
+    // `rtgi-hits` 排在表尾（正文住 `cli_table_rtgi.cpp`，主表 491 代码行撞护栏）。同各段的
+    // 理由：-h 顺序只是打印序，不挪既有条目；它是「吃冻结配置目录的闭式对拍族」最新的一台，
+    // 追加在尾不打断任何既有位置声明。
+    append(rtgiHitsSpecs());
     return table;
 }
 

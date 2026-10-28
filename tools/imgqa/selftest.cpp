@@ -284,7 +284,10 @@ void testJudgmentFamilies(Checker& c)
     // 102 → 108：`shadow-swim-wall`（债-139 竖直面对照批）六条 J-W1…J-W6，正文在
     // `judgments_table_swim_wall.cpp`；六条的容差理由与 guard 出处由上面两条逐条判据
     // （「必须有 guard 出处」/「容差理由 >20 字符」）强制，挂号本身另有 ⑮ 一条。
-    c.chk("判据总数 == 108（族拆分最容易掉条目）", all.size() == 108, std::to_string(all.size()));
+    // 108 → 118：`rtgi-hits`（RTGI 批 2 刀 4b-1 逐像素闭式对拍）十条 = 正半三条（solid /
+    // sphere / miss）+ 非平凡性 + 反半四条（字节注入必须恰红在注入格且 reason 对号）+ 弱模式
+    // 两条（格式 / 非平凡性），正文在 `judgments_table_rtgi.cpp`。
+    c.chk("判据总数 == 118（族拆分最容易掉条目）", all.size() == 118, std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
         switch (j.family) {
@@ -621,6 +624,12 @@ int cmdSelftest()
     testWallSeamGuards(c);
     testWallPlaneGeneric(c);
     testWallRegistration(c);
+    // `rtgi-hits`（RTGI 批 2 刀 4b-1）：数据消费层 → 闭式追交 → 决定 C 的推导本体 → 反半
+    // 端到端（顺序 = 依赖序：事实读错了后面三条的数不可解释）。
+    testRtgiSceneFacts(c);
+    testRtgiClosedForm(c);
+    testRtgiSagitta(c);
+    testRtgiInject(c);
     std::printf("%s：%d 条失败\n", c.bad ? "自检失败" : "自检通过", c.bad);
     return c.bad ? 1 : 0;
 }

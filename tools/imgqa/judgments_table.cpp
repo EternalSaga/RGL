@@ -472,6 +472,9 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         append(swimFlatJudgments());
         append(swimWallJudgments());
         append(swimFlatFarJudgments());
+        // `rtgi-hits`（RTGI 批 2 刀 4b-1，10 条）追加在尾：新仪器不插进既有族段（-h/check
+        // 顺序只是打印序，不挪既有条目的位置声明）。正文住 `judgments_table_rtgi.cpp`。
+        append(rtgiHitsJudgments());
         return v;
     }();
     return kAll;

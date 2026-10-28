@@ -232,6 +232,11 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
                  a.integer("--top"), a.get("--json"));
          } },
+        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开，同 `probe` 的
+        // `--config` 惯例）。容差/界全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        { "rtgi-hits", +[](const Args& a) {
+             return cmdRtgiHits(projectRoot() + "/" + a.get("--config"));
+         } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())
         return fn->second(P);

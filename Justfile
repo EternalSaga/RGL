@@ -210,6 +210,14 @@ imgqa *ARGS="":
     @cmake --build {{ BUILD }} --target imgqa
     {{ BUILD }}/tools/imgqa/imgqa {{ ARGS }}
 
+# rtgi-hits —— RTGI 批 2 刀 4b-1：逐像素闭式对拍（imgqa rtgi-hits 的具名入口，要真设备：
+# 它自己开着 rtgi.enabled 起跑一次引擎再读探针 bin）。默认 = qa/configs/proc_scene 全量对拍
+# （正半 9 万射线 + 反半字节注入）；`just rtgi-hits --config configs` = 出厂 bistro 弱判据。
+# 判什么/判不了什么 → `imgqa -h rtgi-hits`；容差理由 → `imgqa check`。
+rtgi-hits *ARGS="":
+    @cmake --build {{ BUILD }} --target imgqa
+    {{ BUILD }}/tools/imgqa/imgqa rtgi-hits {{ ARGS }}
+
 
 # 重跑反射管线（**条数不在这里抄**——本行曾写「10 条」而 cmake 那处写「11 条」，同一件事两份
 # 副本漂了一个数，没人发现；清单的唯一真相源 = 本文件下方 rgl_reflect_* 调用）。

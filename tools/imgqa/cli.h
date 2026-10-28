@@ -102,6 +102,11 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// flat 段之后（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> swimWallSpecs();
 
+/// `rtgi-hits` 段的正文在 `cli_table_rtgi.cpp`（RTGI 批 2 刀 4b-1 逐像素闭式对拍；同各段的
+/// 拆法：主表 491 代码行撞「单文件 < 500」护栏，缝按仪器切）。-h 位置 = 表尾（理由见
+/// `cli_table.cpp` 的 allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> rtgiHitsSpecs();
+
 /// 绑定到某个 spec 的解析结果。**默认值只能来自 spec**——旧的三参数
 /// `get(args, key, def)` 已删除：留着它，字面量默认值就还有地方活。
 /// 读未声明的 flag 直接抛（不抛 = 校验是摆设）。

@@ -39,6 +39,9 @@ add_executable(imgqa
     cli_table_swim_flat.cpp
     # `shadow-swim-wall` 的 spec 段（同 swim_flat 段的拆法，缝按仪器切）。
     cli_table_swim_wall.cpp
+    # `rtgi-hits` 的 spec 段（RTGI 批 2 刀 4b-1，同各段的拆法：主表 491 代码行撞 500，
+    # 缝按仪器切）。
+    cli_table_rtgi.cpp
     analytic.cpp
     ao_metrics.cpp
     # `field_diff_metric.{h,cpp}` = **连续量差的 mean/p99 口径层**（债-154）。它被两台仪器共用：
@@ -128,6 +131,9 @@ add_executable(imgqa
     # 区分力守卫），缝按仪器切（同 material / edge / ssr / block 段）。
     judgments_table_swim_flat.cpp
     judgments_table_swim_wall.cpp
+    # `rtgi-hits` 判据段（RTGI 批 2 刀 4b-1，10 条：正半三条 + 非平凡性 + 反半四条 + 弱两条），
+    # 缝按仪器切（同 block / ssr / 各 shadow 段）。
+    judgments_table_rtgi.cpp
     # `selftest`（护栏逼的五刀：selftest.cpp 1927 代码行 > 500），缝按**被测仪器**切、
     # 缝说明全文见 `selftest.h` 头注释。`selftest.cpp` 留**地基**（image.cpp 的图像算子 +
     # judge.cpp 的判据/反模式注册表 + cli.cpp 的 CLI 注册表）与 `cmdSelftest` 汇总路由
@@ -195,6 +201,11 @@ add_executable(imgqa
     # 五条判决线挂号，全部闭式不启引擎（合成 cov 场直打）。
     selftest_swim_flat.cpp
     selftest_swim_wall.cpp
+    # `rtgi-hits` 口径层（RTGI 批 2 刀 4b-1）自检：数据消费层（真实数据档装载 + 坏数据必炸）/
+    # OBB 与球的闭式锚 / 决定 C 的推导本体（G 夹逼、界公式、注入越界定理）/ 反半端到端 /
+    # 弱格式三臂 / bin 读盘往返，全部闭式不启引擎（合成场景直打 `rtgi_closed_form.cpp` 与
+    # `rtgi_hits_inject.cpp`）。
+    selftest_rtgi.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -426,7 +437,22 @@ add_executable(imgqa
     rig_attribution.cpp
     rig_shadow_field.cpp
     probe.cpp
-    registry_read.cpp)
+    registry_read.cpp
+    # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = docs/rtgi批2_场景TLAS.md §1.10）。
+    # 缝按**职责**切四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）：
+    #   · rtgi_scene_facts.cpp  = **数据消费层**——lua 子集解析器 + 两份数据档
+    #     （rgl/data/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
+    #     🔴 闭式侧不 import 引擎、不手抄数值（刀 4b-0 把参数搬进数据档就是为了这条路）。
+    #   · rtgi_closed_form.cpp  = **闭式追交层**（纯函数，selftest 直接打）：射线→期望命中 +
+    #     逐像素容差（盒 = float32 舍入；球 = 由生成器参数化枚举出的弦高界，决定 C）。
+    #   · rtgi_hits_inject.cpp  = **反半注入器**（纯函数）：hits 字节上造错值 + 「改没改」自检。
+    #   · rtgi_hits.cpp         = **仪器编排**：配置副本 + Engine 会话 + bin 读盘 + 前提守卫 +
+    #     正半/反半编排 + Verdict + logCall（样板 = probe.cpp 的「一台仪器一个 TU」；本台在撞
+    #     500 行护栏前按上面的缝先拆，不是先塞）。
+    rtgi_scene_facts.cpp
+    rtgi_closed_form.cpp
+    rtgi_hits_inject.cpp
+    rtgi_hits.cpp)
 
 target_compile_features(imgqa PRIVATE cxx_std_23)
 target_include_directories(imgqa PRIVATE ${OpenCV_INCLUDE_DIRS})

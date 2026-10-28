@@ -920,6 +920,14 @@ int cmdShadowSwimWall();
 int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double roughness,
     double metallic, Vec3 l, double intensity, int tol, bool lightOverride = false);
 
+/// 逐像素闭式对拍（RTGI 批 2 刀 4b-1，`rtgi-hits`）：引擎开着 rtgi.enabled 起跑 → 读探针
+/// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/procedural_presets.lua +
+/// <config>/scene.lua，闭式侧**不 import 引擎**）逐像素对拍 (hitKind, instanceIndex,
+/// distanceT)。判据成对：正半 = 真实射线全过；反半 = hits 字节注入必须恰红在注入格。
+/// entities 全 proc 预设 → 全量 + 反半；含 glb/cube → 弱判据（格式 + 非平凡性，🔴 不判
+/// 「该打中什么」）。全部论证 → `rtgi_hits.cpp` 头注释；容差理由 → `imgqa check`。
+int cmdRtgiHits(const std::string& configDir);
+
 /// 时域阳性锚点（批 12.6 T4，docs/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
 /// 比值（另配 TAA 全关的确定性地板组）。三条硬判据，理由见 temporal.cpp 头注释。
