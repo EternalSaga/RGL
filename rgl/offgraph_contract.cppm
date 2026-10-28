@@ -11,10 +11,15 @@ namespace RGL {
  *
  * ## 这一层解决什么
  *
- * 渲染图只跟 image attachment 的布局链（`RgAttachmentKind` 全是 image），所以四个逐帧主 CB
- * compute（meshlet_cull / IZB / EVSSM / FSR）全在图外：它们**自己录、自己发 barrier**，
- * 执行器既看不见也不负责。后果是三条位置契约只活在注释里、buffer 侧同步零对账（债-75），
- * 而「缺 barrier VVL 会报」这个指望在本项目**实测不成立**（同文 §4 / N3）。
+ * 渲染图的 `RgPassKind` **无 compute 档**，所以四个逐帧主 CB compute（meshlet_cull / IZB /
+ * EVSSM / FSR）由归属模块**自己录、自己发 barrier**，执行器既看不见也不负责。后果是三条位置
+ * 契约只活在注释里，而「缺 barrier VVL 会报」这个指望在本项目**实测不成立**（同文 §4 / N3）。
+ *
+ * ⚠ 本层原话把原因写成「图只跟 image 布局链（`RgAttachmentKind` 全是 image）」——**那条前提
+ * 已被批次 B2-3 自己作废**（buffer 档 + `storageRead/Write` 都进了词表，meshlet_cull 与 IZB 的
+ * 表都已注册成图附件）。owner 2026-10-28 裁：「compute 不进渲染图」是**伪结论**；仍然成立的
+ * 结构性理由只有「图的节点是 pass，表达不了 pass 内部」，**而它只对 IZB/EVSSM 成立**
+ * （全文 + 实测执行序 → `docs/compute_调研.md` §2）。
  *
  * 本层把**挂点**从注释变成**数据**，并做两件机器可查的事：
  * ① **位置契约**——工作项必须在它申报的相位被录制，挪位置就出声；

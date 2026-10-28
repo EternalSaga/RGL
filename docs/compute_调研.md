@@ -1,7 +1,8 @@
 # compute 现状调研：图外 compute、渲染图边界、队列归属
 
-> **状态**：`现行`（2026-10-14 立，同日 **§6 D1 定案**）。本篇 = **图外 compute 的事实基线 + 扩渲染图
-> 形态的定案载体**；批次切分在 §7，**没有排期**。
+> **状态**：`现行`（2026-10-14 立，同日 **§6 D1 定案**；**2026-10-28 owner 重裁：「compute 不进渲染图」
+> 是伪结论，真渲染图化推迟到逐帧实时 / 后台异步开工时再裁** → §2）。本篇 = **图外 compute 的事实基线 +
+> 扩渲染图形态的定案载体**；批次切分在 §7，**没有排期**。
 > 🔴 **读这篇先读 §7.22**：B1a / B1b / B2 各刀（含 D5 路线重切后的 ③′ / ④′ / B2-5）与其后四笔小账
 > （债-128 / 125 / 120 / 122 另一半）**均已落地**。§7 里的切刀表是**层层覆盖**式历史，现行表只有
 > §7.16 那一张；"还剩什么 / 明确不做什么"只在 §7.22。
@@ -51,11 +52,20 @@
   它们**永远不可能**进帧图——帧图描述的是每帧的工作。**用它们当「逐帧 compute 该在图外」的先例是范畴错误。**
 - **B 类（提交模型）**：`cull` 走 `cullCommandBuffers[frameSlot]`——独立命令缓冲 + 独立提交 +
   fence 读回。它在图外的原因是**它不在主命令缓冲上**，与「它是 compute」无关。**同样是范畴错误。**
-- **C 类（图表达不了）**：这才是真原因。这些 dispatch 的依赖是 storage buffer / scene data /
-  descriptor heap 槽，而图**没有描述 buffer 的词汇**（§2）。
-  最硬的例子：`EvssmShadow` **连 `VkImage` 句柄都没有**（阴影图归 RT 缓存，本模块只有 heap 槽），
-  它的依赖靠一条**全局 stage barrier**（`stageBarrier`，无句柄、纯执行依赖）表达——
-  这种形态在「attachment + layout」模型里**根本写不出来**。
+- **C 类（图表达不了）**：这才是真原因——但**"表达不了"分两半，2026-10-28 只余下一半成立**：
+  - ~~依赖面没有词汇~~ **已作废**：B2-3 给词表加了 `buffer` 档 + `storageRead/Write`，
+    `MeshletCullService` 的两张表（`registerBufferAttachment`）与 IZB 的 head/nodes
+    （`Renderer::syncIzbGraphAttachments`）**都已注册成图附件**。
+    ⟹ 图**能表达**这些 dispatch 的依赖（谁产谁消 / 写上界对账），**只是不能调度它们**
+    （`RgPassKind` 无 compute 档）。原句"图没有描述 buffer 的词汇"是 B2-3 之前的状态。
+  - **位置表达不了（仍成立，但只对 IZB/EVSSM）**：它们的 sandwich 录在 pass 循环内、
+    `beginRendering` **之前**（"barrier 已发射、renderpass 未开始"的缝隙），而图的节点是 pass。
+    最硬的例子：`EvssmShadow` **连 `VkImage` 句柄都没有**（阴影图归 RT 缓存，本模块只有 heap 槽），
+    它的依赖靠一条**全局 stage barrier**（`stageBarrier`，无句柄、纯执行依赖）表达——
+    这种形态在「attachment + layout」模型里**根本写不出来**。
+  - ⚠ meshlet_cull 与 FSR **不继承**这条借口：两者都落在干净的帧边（前者在 pass 循环之前，
+    后者 `fsrTonemapPassPre` 在 tonemap pass 之前）。**别把 IZB/EVSSM 的特殊位置当全类理由**——
+    那正是本节点名的"把 A/B 类当 C 类论据"的同一个错，只是换了两个类。
 - **D 类（vendor）**：FSR 是黑盒，图连"它内部有几个 pass"都不知道，谈不上纳图。
 
 ---
@@ -64,11 +74,18 @@
 
 三个枚举本体（**图的全部词汇表**）：
 
-- `RgPassKind` = `drawMesh` / `blit` / `drawLight` —— **无 compute**
-- `RgUsage` = `colorWrite` / `depthWrite` / `sampleRead` / `transferRead` / `transferWrite`
-  —— **无 storage 读写**（⚠ 本行 2026-10-14 前写的是 `read`/`write`/`readDepth`/`writeDepth`/
-  `blitRead`，那是改名前的旧名，**已漂**；名单口径按 §0 的规矩读枚举本体 `RgUsage`（`render_graph.cppm`，**行号会漂故不写**））
-- `RgAttachmentKind` = `swapchain` / `depth` / `offscreen` / `depthOffscreen` —— **无 buffer kind**
+- `RgPassKind` = `drawMesh` / `blit` / `drawLight` —— **仍无 compute 档**（图因此**不能调度** compute）
+- `RgUsage` = `colorWrite` / `depthWrite` / `sampleRead` / `transferRead` / `transferWrite` /
+  **`storageRead` / `storageWrite`** —— storage 读写**已由批次 B2-3 加入**，
+  ⟹ 图**已经能表达** compute 的依赖面（谁产谁消 / 写上界对账）
+- `RgAttachmentKind` = `swapchain` / `depth` / `offscreen` / `depthOffscreen` / **`buffer`** ——
+  buffer 档**已由 B2-3 加入**（首发客户 = `MeshletCullService` 的两张表；IZB 的 head/nodes
+  同样已注册，见 `Renderer::syncIzbGraphAttachments`）。图对 buffer 档**不产生布局链**，
+  只产生**校验**（枚举注释自己写明"三条差别都是机制而非细节"）
+
+⚠ 本清单 2026-10-28 前写的是「`RgUsage` 无 storage 读写」「`RgAttachmentKind` 无 buffer kind」
+两条——**那是 B2-3 落地前的旧状态，方向是低估**（本篇 §0 的规矩是"名单口径读枚举本体"，
+结果这份名单自己过期了而没人拦：文档检查只查悬空指针，不查枚举成员）。
 
 图的产出 = 每 attachment 的**最终 layout** + `beginRendering` 的 layout 条目 + `RgBarrierPlan`
 （pass 间 barrier）。`usageInfo`（`render_graph_usage.cppm`，B2-3 起是兄弟分区 `render_graph:usage`）
@@ -84,14 +101,42 @@
 | **pass 级** | `precheckPass`（同文件） | 只按 `pass.kind` **三路分派**，不查任何 kind 词表 |
 | **执行器构造期**（state 按 kind 分档、段名查词表） | `validateRenderGraphForExecutor`（`vkrenderer_impl.cppm`） | `throw std::runtime_error` |
 
-⟹ **加 buffer 档要改的是第一行那四处 + 三个 kind 谓词**（`aspectOf` / `isRtBackedKind` /
-`isDepthKind`，同文件 `render_graph.cppm` 的四个 kind 谓词段），而 `aspectOf` 对未知 kind **回落 `eColor`** = 一个静默的错方向，
-新 kind 必须显式给出取值而不是靠回落。
+⟹ **当年（B2-3 落地前）加 buffer 档要改的是第一行那四处 + 三个 kind 谓词**（`aspectOf` /
+`isRtBackedKind` / `isDepthKind`，同文件 `render_graph.cppm` 的四个 kind 谓词段），而 `aspectOf`
+对未知 kind **回落 `eColor`** = 一个静默的错方向，新 kind 必须显式给出取值而不是靠回落。
+（这段留作**加下一档时的施工图**，B2-3 已按它做过一遍。）
 
-🔴 **真正的不变式不是「compute 全在图外」，是「图只跟 image attachment 的布局链」。**
+🔴 **「compute 不进渲染图」是伪结论（owner 2026-10-28 拍板）。**
 
-这条才是决定"什么进得去、什么进不去"的东西。而它是一条**当前实现的范围限制**，
-不是关于 compute 的架构原理——**债-75 就是这条限制的账单**（§4）。
+它历史上被换成过两个说法，**两个现在都不成立**：
+
+1. 「图只跟 image attachment 的布局链」——**已被 B2-3 自己打破**（buffer 档 + storage 读写都进了词表，
+   meshlet_cull 与 IZB 的表都已注册成图附件）。图**能表达** compute 的依赖面，只是**不能调度**它。
+2. 「图没有 compute 的词汇」——同上，词汇有了，缺的是 `RgPassKind` 的 compute 档。
+   **那是"没扩"，不是"不能扩"。**
+
+**唯一仍然成立的结构性理由**（2026-10-28 实测执行序，`vkrenderer_passrec.cppm` 的 pass 循环）：
+
+```
+emitBarriers(pass.barriers)     ← 图的 barrier 已发射
+izbLightPassPre(...)  /  evssmLightPassPre(...)     ← sandwich 住在这个缝隙
+beginPassRendering(...)         ← renderpass 才开始
+```
+
+IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发射、renderpass 未开始"），
+而**图的节点是 pass**——表达不了 pass 内部。⟹ 就算给 `RgPassKind` 加 compute 档，这两位也住不进去。
+
+⚠ **但这条不适用于落在帧边的 compute**：meshlet_cull（pass 循环之前）、以及 RT 线要加的逐帧 RT pass
+都不继承这个借口。**别拿 IZB/EVSSM 的特殊位置当"全图外"的理由**——那正是 §1 四分类点名的
+"把 A/B 类当 C 类论据"的同一个错，只是换了两个类。
+
+🔴 **plan-only 那条边界约束的是"谁发 barrier"，不是"谁调度 pass"**（§5.2 B 档那条**仍然有效**的否决：
+图代发 barrier ⟹ 模块无从返回真实布局 ⟹ `layoutDrift` 对账变恒真）。
+**它推不出"不该有 compute pass 档"**——这两件事在本篇与 `offgraph_contract` 里被混用成一件了。
+
+**定案（owner 2026-10-28）**：真正的渲染图化**推迟**到**逐帧实时**（`docs/rtgi_plan.md` §8 形式 2）
+或**后台异步**（形式 3）开工时再裁。在此之前，图外那层照旧扩，但**每次扩面要记得这是在加深
+债-16 ②「两套执行世界观」**，不是中性接线。
 
 **图的边界之外、本来就不该进图的部分**（这些不是债，是设计）：descriptor/sampler heap 的
 host-write barrier、scene data staging 拷贝、swapchain 信号量、帧槽 fence。
@@ -262,8 +307,9 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
   用户 2026-10-14 拍板。原三形态的处置：**(a) 保留**为这套形态的对账半边、**(b) 是它的产物**、
   **(c) 的"执行器分发"明确不做**。定案形态四条：
 
-  1. `RgAttachmentKind` 加 **buffer 档**、`RgUsage` 加 **storage 读/写**——**打的是 §2 那条真不变式**
+  1. `RgAttachmentKind` 加 **buffer 档**、`RgUsage` 加 **storage 读/写**——**打的是 §2 当时那条范围限制**
      （图只跟 image attachment 的布局链），不是打"没有 compute pass kind"那个症状。依据 = §2.1。
+     ⚠ 本条**已落地**（B2-3），而它打的那条限制**也随之作废**——现状与剩下的真限制见 §2。
   2. 🔴 **plan-only 红线**：图出**计划 + 校验**，节点体**仍由模块录、仍由模块返回真实布局 / 真实发出的
      barrier**，执行器现场核对。**发射权第一版不许交给图**——一旦图代发 barrier，模块就无从返回真相，
      A 档 `layoutDrift` 那类对账对这类节点**变成恒真**，正是 §5.2 那条**仍然有效**的否决（B 档）的形态。
