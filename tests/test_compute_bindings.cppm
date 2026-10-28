@@ -31,10 +31,10 @@ module;
 //      SHA1 守卫 FATAL 拦下**（本文件根本跑不到）。这条红的是护栏，不是本文件——写在这里
 //      是为了别让后来人把"测试没红"读成"没生效"。
 //   ② **改 shader 的 binding 号并重新 reflect**：同上改 3→7 → 接口表跟着变 → 本文件
-//      「七个调用点」用例**必须红**（`primed` 期望 3 实得 7）。同一条覆盖"改名"：改名后
+//      「八个调用点」用例**必须红**（`primed` 期望 3 实得 7）。同一条覆盖"改名"：改名后
 //      表里查不到那个名字，`REQUIRE(got.has_value())` 红。
 //   ③ **把某枚 shader 从管线名单里摘掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（9 → 8）。
+//      rgl_reflect_compute_access 参数表少一行）→ 「覆盖锚点」用例**必须红**（10 → 9）。
 //      产品侧同时红：构造那枚 shader object 时抛"shader 不在接口表里"（表是承重的，不是装饰）。
 //   ④ **把判别子写错**（比如不再按 descriptor-table-slot 过滤，push 也收进来）→
 //      「覆盖锚点」里的**逐枚条数**断言红（每枚都多一条 push）。同一条也覆盖"过滤过宽把
@@ -43,7 +43,7 @@ module;
 //      调用点字面量），**启动即抛**并点名 shader + 错名 + 合法名清单。写在这里是为了说明
 //      这条的落点在运行期，不在本文件；它的单元等价形态 = 下面「三类报错各自可归因」的 ②。
 //   ⑥ **方向编码坏掉**（B2-2 加的 writable/readable：`accessToFlags` 把 `none` 也编成
-//      readable，或把 `readWrite` 编成只读）→ 「七个调用点」里逐条的 writable/readable 断言
+//      readable，或把 `readWrite` 编成只读）→ 「八个调用点」里逐条的 writable/readable 断言
 //      **必须红**（期望值出处 = 同一行的声明类型，不是生成物）；`none` 那条另由
 //      「none 编码锚点」独立守——两个方向不对称的失效面不该共用一条断言。
 //
@@ -119,7 +119,7 @@ TEST_CASE("阳性锚点：izb_create 的 head/nodes/depthTex（期望值 = shade
 	CHECK(find("depthTex").readable);  // Texture2D（:32）只读
 }
 
-TEST_CASE("阳性锚点：七个调用点用到的每个名字都解析到 shader 里的那个号（含方向）") {
+TEST_CASE("阳性锚点：八个调用点用到的每个名字都解析到 shader 里的那个号（含方向）") {
 	// 这张表 = 「调用点写的名字」与「shader 里的号 + 读写方向」的对应关系本体（= 改前手抄的那些
 	// 字面量）。号与名字逐条出处见行尾注释（打开 shader 读 `[[vk::binding(N)]]` 实参）；方向的
 	// 出处 = **同一行的声明类型**（`RW*` → writable，`readonly` / `StructuredBuffer` / `Texture2D`
@@ -165,6 +165,13 @@ TEST_CASE("阳性锚点：七个调用点用到的每个名字都解析到 shade
 		{"meshlet_cull.comp.slang", "cullItems", 0, false, true},       // readonly ByteAddressBuffer
 		{"meshlet_cull.comp.slang", "clusters", 1, false, true},        // readonly ByteAddressBuffer
 		{"meshlet_cull.comp.slang", "clusterVisible", 4, true, true},   // RWByteAddressBuffer
+		// rtgi_probe.comp.slang:37-39（rtgi_probe_impl.cppm 的探针 shader object，RTGI 批 2 刀 4）
+		// g_tlas 的声明类型是 RaytracingAccelerationStructure（**不是** ByteAddressBuffer，
+		// 所以 R7 那条"新增裸字节缓冲即 ERROR"不拦它）；只读。g_hits 是全表里唯一由探针写的
+		// RWStructuredBuffer ⟹ hazard 的写侧唯一。
+		{"rtgi_probe.comp.slang", "g_tlas", 0, false, true},  // RaytracingAccelerationStructure
+		{"rtgi_probe.comp.slang", "g_rays", 1, false, true},  // StructuredBuffer<RtgiProbeRay>
+		{"rtgi_probe.comp.slang", "g_hits", 2, true, true},   // RWStructuredBuffer<RtgiProbeHit>
 	};
 	for (const auto& e : kExpects) {
 		INFO("shader=" << e.shader << " name=" << e.name);
@@ -235,15 +242,15 @@ TEST_CASE("反向用例：不存在的名字 / 不存在的 shader → nullopt�
 	CHECK(*resolveComputeBinding("stream_fanout.comp.slang", "sequences") == 1);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 9 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 10 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：9 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：10 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数：cull / env_prefilter / evssm_downsample / evssm_moments /
-	// izb_create / izb_prime / meshlet_cull / mip_gen / stream_fanout）。
+	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / stream_fanout）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 9);
+	CHECK(shaders.size() == 10);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {
@@ -257,7 +264,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 9 枚 shader，逐枚�
 			CHECK(shaders[i - 1] < shaders[i]);
 
 		const auto bindings = computeBindings(shaders[i]);
-		// 九枚全都有 descriptor-table-slot 参数（push constant 不收）；某枚变空 = 判别子漂了
+		// 十枚全都有 descriptor-table-slot 参数（push constant 不收）；某枚变空 = 判别子漂了
 		// 或 shader 把 binding 全删了，两种都该出声。
 		REQUIRE_FALSE(bindings.empty());
 		for (unsigned j = 0; j < bindings.size(); ++j) {
@@ -272,10 +279,10 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 9 枚 shader，逐枚�
 		joined += shaders[i];
 		joined += ' ';
 	}
-	// 表里必须认得这七枚（= 七个调用点涉及的 shader）。少一枚 = 调用点启动即抛。
+	// 表里必须认得这八枚（= 八个调用点涉及的 shader）。少一枚 = 调用点启动即抛。
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang", "cull.comp.slang",
-	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang"})
+	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang"})
 		CHECK(contains(joined, need));
 }
 

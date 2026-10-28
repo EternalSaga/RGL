@@ -349,6 +349,26 @@ export class RtAssembly {
 	 */
 	[[nodiscard]] const std::vector<glm::mat4>& tlasWorldMatrices() const;
 
+	/**
+	 * TLAS 的**设备地址**（批 2 刀 4；未建 TLAS / 门关 = 0）。
+	 *
+	 * 存在的理由 = 刀 4 是第一个追这枚 TLAS 的消费者：ray query 的 `TraceRayInline` 吃的是写进
+	 * descriptor heap 的 AS 描述符，而描述符填的是**设备地址**（`pAddressRange.pAddress`）。此前
+	 * 全仓只给 BLAS 查过设备地址（`recordBlasAddress`），TLAS 的从未查过——本出口是那条空白的第一笔。
+	 * 地址在句柄创建后即可查（不必等 GPU 侧被追）。
+	 * @return TLAS 设备地址（0 = 未建，调用方据此拒跑探针而不是追空结构）
+	 */
+	[[nodiscard]] uint64_t tlasDeviceAddress() const;
+
+	/**
+	 * TLAS 背身字节（= AS 描述符 `pAddressRange.size`；未建 = 0）。
+	 *
+	 * 规范说 AS 描述符的 size 不参与寻址、可为 0，但"给一个合法范围"是规范建议的自我校验形态
+	 * （夹具 TC4 同口径照实给），故与 `tlasDeviceAddress()` 成对暴露。
+	 * @return TLAS 背身 buffer 字节数
+	 */
+	[[nodiscard]] uint64_t tlasSize() const;
+
    private:
 	/**
 	 * 全部成员（AS 句柄、backing/scratch buffer、命令缓冲、字节账）住实现分区。

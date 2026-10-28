@@ -27,17 +27,17 @@ module;
 // ## 🔴 变异红线声明（哪个变异让我红）
 //
 //   ① **改 shader 字段顺序**：把 `evssm_moments.comp.slang` 的 `mapSize` 与 `cols` 换序 →
-//      `just reflect` → 本文件「八枚 push struct」用例**必须红**（EvssmMomentsPush 的
+//      `just reflect` → 本文件「九枚 push struct」用例**必须红**（EvssmMomentsPush 的
 //      mapSize 期望 @0 实得 @4）。这正是旧的同义反复 assert 抓不到的那种变异——它当时全绿。
 //      （同时产品代码也会红：`{mapSize, cols, exponent}` 按位置发字段，值会串位但编得过，
 //      所以**只有本文件**能把它拦在测试里。）
 //   ② **把某枚 shader 从管线名单里删掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（8 → 7）。
+//      rgl_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（9 → 8）。
 //      同一条也覆盖"某枚 shader 哪天把 push constant 删了"：工具端的 selectivity 自检会先
 //      让 just reflect 直接失败，而名单层面的漏登记只有这条锚看得见。
 //   ③ **把 meshlet_cull.comp.slang 加进那条名单**（造第二个 MeshletCullPush 真相源）→
 //      「反向用例」与「总数锚」**双双红**（实测：`export struct` 数 8→9 与 `static_assert(sizeof(`
-//      数 8→9 各红一条，`MeshletCullPush` 那条红一条）。⚠ 实测还有一层更早的表现：两个模块
+//      数 9→10 各红一条，`MeshletCullPush` 那条红一条）。⚠ 实测还有一层更早的表现：两个模块
 //      导出同名 `RGL::MeshletCullPush` 会让 clang 22 在部分 TU 上直接编译失败（实录 =
 //      test_render_list_light.cppm 优化器段错误 exit 135）⟹ 这条变异的真话是「先编不过，
 //      编得过也测不过」，两种都拦得住，但别把它读成"只有断言在拦"。
@@ -49,7 +49,7 @@ module;
 //
 // C++ 里探测"某个名字存不存在"是**硬错误**而不是 SFINAE（`requires { typename RGL::X; }` 里 X
 // 不依赖模板参数 ⟹ 名字查找失败发生在概念定义点，直接编译失败，实测 clang 22 报 "no type named
-// 'Absent' in namespace"）。所以"生成物里恰好 8 个 struct""生成物里没有 MeshletCullPush"这两条
+// 'Absent' in namespace"）。所以"生成物里恰好 9 个 struct""生成物里没有 MeshletCullPush"这两条
 // 在类型层面写不出来，只能数产物文本里的 `export struct`。路径经 tests/CMakeLists.txt 的
 // RGL_COMPUTE_PUSH_CPPM 传入（生成物是**已提交文件**，源树路径稳定）。
 
@@ -84,7 +84,7 @@ size_t countOccurrences(const std::string& text, std::string_view needle) {
 
 }  // namespace
 
-TEST_CASE("八枚 compute push struct：sizeof 与逐字段 offsetof（期望值 = shader 声明序手算）") {
+TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值 = shader 声明序手算）") {
 	// ── cull.comp.slang `struct CullPush { float4 planes[6]; uint sequenceCount; }` ──
 	// scalar layout：float4 = 16B、数组紧排 ⟹ planes @0 占 96B，sequenceCount @96，总 100。
 	// 100 ≤ maxPushDataSize 且不是 16 的倍数——push 区没有"必须补齐到 16"的规矩（VkPushData 是
@@ -149,20 +149,29 @@ TEST_CASE("八枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(MipGenPush, srcMip) == 0);
 	CHECK(offsetof(MipGenPush, dstWidth) == 4);
 	CHECK(offsetof(MipGenPush, dstHeight) == 8);
+
+	// ── rtgi_probe.comp.slang `struct RtgiProbePush { uint pixelWidth; uint pixelHeight;
+	//      float tMax; uint rayFlags; }`（RTGI 批 2 刀 4 探针）── 期望值 = 声明序 + scalar
+	//      layout（逐字段紧排、对齐 4、零 padding）手算，不抄生成物。
+	CHECK(sizeof(RtgiProbePush) == 16);
+	CHECK(offsetof(RtgiProbePush, pixelWidth) == 0);
+	CHECK(offsetof(RtgiProbePush, pixelHeight) == 4);
+	CHECK(offsetof(RtgiProbePush, tMax) == 8);
+	CHECK(offsetof(RtgiProbePush, rayFlags) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 8 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 9 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 8 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度。
-	// 变异红线 ②：那条名单少一行 → 这里变 7 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 8);
+	// 9 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度。
+	// 变异红线 ②：那条名单少一行 → 这里变 8 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 9);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
-	// 从此没有编译期守卫，而总数仍是 8）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 8);
+	// 从此没有编译期守卫，而总数仍是 9）。
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 9);
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

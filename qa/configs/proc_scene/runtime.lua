@@ -26,6 +26,13 @@ return {
         strength = 0.0,
     },
 
+    -- RTGI 总门（批 2 刀 4 起本目录要跑启动期 ray query 命中探针，`--set rtgi.enabled=true`
+    -- 需要键**恰好命中 1 次**——tools/smoke.py::patch_lua 的护栏。默认关：本目录的日常用途
+    -- （人眼看 + 逐位差分）不吃 RT，探针只在刀 4 的验收冒烟里显式开门跑。
+    rtgi = {
+        enabled = false,
+    },
+
     llm_debug = false,
     llm_shot = {
         file = "screenshots/proc_scene.png",

@@ -150,6 +150,10 @@ rgl_shader(env_prefilter.comp ENV_PREFILTER_SPV)
 # 静态 shader DGC spike：per-entry 序列流扇出（docs/archive/radv_static_dgc_spike.md）。
 # 契约 = cull_tables.slang（与 cull.comp **同一份**元素类型，故本文件也零字节字面量）。
 rgl_shader(stream_fanout.comp STREAM_FANOUT_SPV cull_tables)
+# RTGI 批 2 刀 4：启动期一次性 ray query 命中探针（引擎第一个追射线的 pass）。契约 =
+# rtgi_probe.slang（射线输入 / 命中输出两张 buffer 的元素类型，经反射成 C++ 同一份布局）。
+# 🔴 契约**必须列 DEP**（R1）；descriptor heap + shader object，绑定通路 = 夹具 TC4 实测那条。
+rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -308,6 +312,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/scene_forward_types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/meshlet_cull_types_generated.cppm"   # ★1-a2-i：MeshletCullItem / cullPush（反射单一真相源）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/cull_tables_types_generated.cppm"   # GPU cull 三张表的元素契约：CullEntry / CullSequence / CullCount（cull.comp 与 stream_fanout.comp 共用；替换 gpu_cull.cppm 手抄镜像）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_types_generated.cppm"    # RTGI 刀 4：ray query 探针两张 buffer 的元素契约 RtgiProbeRay / RtgiProbeHit（rtgi_probe 的 CPU 射线生成 + GPU 读回共用；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/param_semantics_generated.cppm"
@@ -352,7 +357,11 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_geometry.cppm"   # ★1-a0：簇产物 4 段的 GPU 侧持有者（要 VkDevice → rlgfx）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_geometry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly.cppm"        # RTGI 刀 5b：启动期 BLAS 装配表（要 VkDevice → rlgfx；接口 unit 刻意不含 vk 类型）
-    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_impl.cppm"   # 同上：AS 句柄/scratch/命令缓冲全在实现分区（pImpl 的缝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_core.cppm"   # 同上：共享内核分区 :core（两条 VMA 分配路 / createAsEntry / emitBuildBarrier / Impl 定义）——刀 4 拆，两侧兄弟分区 import
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_impl.cppm"   # 同上：BLAS 流分区 :impl（buildBlas 录制 / submitBuilds 批量提交 + 构造/析构/访问器）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_tlas.cppm"   # 同上：TLAS 流分区 :tlas（buildTlas + 实例数组 helper + tlasDeviceAddress 出口）——刀 4 探针经它拿 TLAS 设备地址
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe.cppm"         # RTGI 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者，要 VkDevice → rlgfx；接口 unit 不含 vk 类型）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
 )
 
 set(RGL_SCENE_MODULE_SOURCES

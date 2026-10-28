@@ -175,6 +175,12 @@ set(RGL_TEST_SOURCES
                                       # —— 五条拒绝（空/重复槽/空洞/越表/零地址）+ 错误消息两两不同 + 合法形态不误报
                                       # —— 四枚实例常量钉值 + 与 vk 位域读回对账（mask 清零 = 射线一条不中）
                                       # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
+    test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
+                                      # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
+                                      # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
+                                      # —— probePlaneDistance 一正一反成对（proc_scene 中心整链 6.5121660 手算）
+                                      # —— 调色板前 9 色互异（免费强判据载体）+ miss 黑 + 取模确定性；距离灰度单调
+                                      # —— analyzeProbeHits 合成场景（直方图/dominant 同计数取小/越界/planeMatch/中心越界防御）
     test_mdi_drawindex.cppm          # gpu 套件 MDI 门：DrawIndex 语义 × stride16 × 零计数不跳号（docs/mdi_plan.md §6）
     test_mdi_task_probe.cppm         # gpu 套件 ★M-2 task 路机制探针：DrawIndex 只在 task 入口 + payload 通路自证 + 守卫 mesh 毒化检测器（docs/mdi_plan.md §19.12）
     test_meshlet_geometry.cppm       # gpu 套件 ★1-a0：簇产物 4 段 GPU 上传的设备级逐字节回读校验

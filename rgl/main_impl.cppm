@@ -33,6 +33,7 @@ import environment;  // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import asset_table;
 import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS 装配表，门控构造）
+import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一次性 ray query 命中探针）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
 import vk_renderer;
@@ -229,6 +230,29 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 	// 决定 B 的快照：读的是 `RtAssembly` 里**真正建进 TLAS 的那一份**（不是上面拼的 desc——
 	// 那样对账比的就是"我打算写的"vs"光栅用的"，而 TLAS 里到底有什么仍然没人看过）。
 	rg.ctx().emplace<RtgiTlasSnapshot>(RtgiTlasSnapshot{rtAssembly.tlasWorldMatrices()});
+}
+
+/**
+ * RTGI 批 2 刀 4：门开时跑一次启动期 ray query 命中探针（契约见 main.cppm 声明处）。
+ *
+ * 相机取 `Camera` context 的**绝对层** position/target/fov（🔴 探针射线在绝对空间生成，不做
+ * "相对→绝对"加法——`Camera::position` 本来就在绝对层，见 rtgi_probe.cppm 类注释 + §1.6）。
+ * 探针网格用接口固定常数（kProbeWidth×kProbeHeight），不吃渲染分辨率（探针是调试面，动它不动锚）。
+ */
+void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry& rg) {
+	const auto& camera = rg.ctx().get<Camera>();
+	// 🔴 指定初始化（债-118，同 buildSceneBlas 那条理由：位置式聚合初始化让"同类型换序"静默不红）
+	const RtgiProbeInput input{
+		.tlasAddress = rtAssembly.tlasDeviceAddress(),
+		.tlasSize = rtAssembly.tlasSize(),
+		.eye = camera.position,   // 绝对层 dvec3，直接取（探针自己按绝对空间造射线）
+		.target = camera.target,  // 绝对层 dvec3
+		.fovRadians = camera.fov,
+		.tMax = camera.farPlane,
+		.instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size()),
+	};
+	if (auto ran = probe.run(input); !ran)
+		throw std::runtime_error(fmt::format("rtgi: 探针运行失败：{}", ran.error().describe()));
 }
 
 /**
@@ -608,6 +632,11 @@ int main() {
 		// 门关态构造**不碰设备**：命令缓冲 / scratch / 背身 buffer 全部惰性到第一次 buildBlas，
 		// 因此出厂设备形态与"本模块不存在"逐位相同（判据 = 门关态冒烟里没有 BLAS 汇总行）。
 		RtAssembly rtAssembly(vkDevice, vkResources);
+		// RTGI 批 2 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者）。门关 = 构造
+		// 只存引用零 Vulkan 调用、且下面的 run 调用点整条不进（不建 shader object、不领 heap 槽、
+		// 不 dispatch）。🔴 声明序必须在 rtAssembly **之后**（同作用域）：本类描述符引用 TLAS 的
+		// 设备地址，逆序析构才是"先毁探针、再毁它追的那枚 TLAS"（AGENTS 生命周期红线）。
+		RtgiProbe rtgiProbe(vkDevice, vkResources);
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -693,6 +722,11 @@ int main() {
 		//    本刀没有任何 shader 消费这枚 TLAS（第一个消费者是刀 4 的 ray query pass）。
 		if (vkDevice.rtgiEnabled())
 			buildSceneTlas(rtAssembly, registry);
+		// RTGI 批 2 刀 4：门开才跑启动期 ray query 命中探针（门关一行不执行 = 零分配零 shader
+		// object）。🔴 时序 = buildSceneTlas 之后（探针吃 TLAS 设备地址）。这是引擎第一次真的追
+		// 射线——"RT 在引擎里跑通"这句话到这一行才有读数（此前只到"数据在 GPU 里躺着"）。
+		if (vkDevice.rtgiEnabled())
+			runRtgiProbe(rtgiProbe, rtAssembly, registry);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

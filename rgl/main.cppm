@@ -26,6 +26,7 @@ import environment;        // Environment（架构债务续账步骤 3）
 import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2）
 import asset_table;        // AssetTable（装配 helper 参数，F 拆出）
 import rt_assembly;        // RtAssembly（RTGI 刀 5b：buildSceneBlas 入参，启动期 BLAS 装配表）
+import rtgi_probe;          // RtgiProbe（RTGI 刀 4：runRtgiProbe 入参，启动期一次性 ray query 命中探针）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
@@ -333,6 +334,20 @@ export void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets);
  *       门是显式打开的，接不出来就是坏了，不许静默降级成"没接"）
  */
 export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg);
+
+/**
+ * RTGI 批 2 刀 4：门开时跑一次启动期 ray query 命中探针（引擎第一个追射线的 pass）。从
+ * `RtAssembly` 取 TLAS 设备地址/尺寸/实例数，从 registry ctx 取相机（`Camera`）与渲染尺寸，
+ * 喂给 `RtgiProbe::run`。门关 = 调用点整条不进（不建 shader object、不领 heap 槽、不 dispatch）。
+ *
+ * 🔴 调用时序契约：`buildSceneTlas` **之后**（探针吃 TLAS 设备地址，那要 TLAS 建好才有）。
+ * 探针失败（门关误调 / TLAS 未建 / 分配提交失败）→ **抛** std::runtime_error（与 BLAS/TLAS
+ * 同一条启动期 fail-fast 契约：门是显式打开的，追不出命中就是坏了，不许静默降级成"没追"）。
+ * @param probe 探针（调用方保证其存活期；须与 rtAssembly 同作用域、声明在其后）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 设备地址/尺寸/实例数）
+ * @param rg 场景 registry（只读 Camera / RenderExtent context）
+ */
+export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry& rg);
 
 /**
  * Phase 5.5 环境 cubemap 上传（scene.lua environment 段，faces 按 Vulkan 层序 0-5）+

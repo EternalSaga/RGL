@@ -20,6 +20,9 @@ db854a9ecd279d5f942795ad49d9379e91f67226  rgl/shaders/meshlet_cull.slang
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
 e2988b049852b816a531b82d53ffcd7d91e6d0a1  rgl/shaders/cull_tables_schema.lua
 69ebae222b5acfa4efbef3230e7f24fbff769ecd  tools/templates/types_cppm.inja
+bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
+06bf0e7590cab36c98388bc657cf133f388ccdad  rgl/shaders/rtgi_probe_schema.lua
+69ebae222b5acfa4efbef3230e7f24fbff769ecd  tools/templates/types_cppm.inja
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -28,6 +31,7 @@ f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 b4e1ba49e66440300ecb1edb896f74f534571df2  rgl/shaders/meshlet_cull.comp.slang
 563d9705e6adc8d3f706a33ff837d675bd76cd41  rgl/shaders/mip_gen.comp.slang
+d3d5c49af521606bd2f7f58516c2c4c8c947023f  rgl/shaders/rtgi_probe.comp.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
 335ef5666633ccd9be129876cc1ef884623a26f5  rgl/shaders/ao.frag.slang
 3cd739507582e10ccf96c9a7dadc21875e1f376f  rgl/shaders/ao_apply.frag.slang
@@ -53,6 +57,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
+bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 8889c5c6cf1cdd2b80edb912771ada7b338cba16  rgl/shaders/scene.slang
 8fe5a123abeb0d4c5d823c953fa90be0a5f1fdcd  rgl/shaders/scene_tables.slang
 e4ee3a43258c8d04f2acc64e906a76056a41773d  rgl/shaders/shadow.frag.slang
@@ -79,6 +84,7 @@ f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 b4e1ba49e66440300ecb1edb896f74f534571df2  rgl/shaders/meshlet_cull.comp.slang
 563d9705e6adc8d3f706a33ff837d675bd76cd41  rgl/shaders/mip_gen.comp.slang
+d3d5c49af521606bd2f7f58516c2c4c8c947023f  rgl/shaders/rtgi_probe.comp.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
 335ef5666633ccd9be129876cc1ef884623a26f5  rgl/shaders/ao.frag.slang
 3cd739507582e10ccf96c9a7dadc21875e1f376f  rgl/shaders/ao_apply.frag.slang
@@ -104,6 +110,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
+bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 8889c5c6cf1cdd2b80edb912771ada7b338cba16  rgl/shaders/scene.slang
 8fe5a123abeb0d4c5d823c953fa90be0a5f1fdcd  rgl/shaders/scene_tables.slang
 e4ee3a43258c8d04f2acc64e906a76056a41773d  rgl/shaders/shadow.frag.slang
@@ -129,6 +136,7 @@ f53fa5cbaab8f465ae2bdaf35b2664be9419b716  rgl/shaders/evssm_moments.comp.slang
 f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 563d9705e6adc8d3f706a33ff837d675bd76cd41  rgl/shaders/mip_gen.comp.slang
+d3d5c49af521606bd2f7f58516c2c4c8c947023f  rgl/shaders/rtgi_probe.comp.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
 335ef5666633ccd9be129876cc1ef884623a26f5  rgl/shaders/ao.frag.slang
 3cd739507582e10ccf96c9a7dadc21875e1f376f  rgl/shaders/ao_apply.frag.slang
@@ -155,6 +163,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 2e32e07500f87266c0d3425e5bef199898f469c2  rgl/shaders/normalmap.slang
 c9c25c3259c8ceb4aff7bcf162b1f17da7b5fa54  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
+bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 8889c5c6cf1cdd2b80edb912771ada7b338cba16  rgl/shaders/scene.slang
 8fe5a123abeb0d4c5d823c953fa90be0a5f1fdcd  rgl/shaders/scene_tables.slang
 e4ee3a43258c8d04f2acc64e906a76056a41773d  rgl/shaders/shadow.frag.slang
