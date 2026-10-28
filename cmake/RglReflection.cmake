@@ -164,6 +164,9 @@ rgl_reflect_slang(shaders/cull_tables.slang shaders/cull_tables_schema.lua cull_
 # RTGI 批 2 刀 4：ray query 探针的两张 buffer 元素契约（RtgiProbeRay / RtgiProbeHit）。
 # 契约类型**必须**住在可 import 的 .slang 里（R3 对入口单元类型的排除是刻意的），形态先例 = 上一行。
 rgl_reflect_slang(shaders/rtgi_probe.slang shaders/rtgi_probe_schema.lua rtgi_probe_types_generated)
+# RTGI 批 2 刀 5：SH9 探针网格的两张 buffer 元素契约（RtgiProbeGridCell / RtgiProbeGridColor）。
+# 同上一条的形态：契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
+rgl_reflect_slang(shaders/rtgi_probe_grid.slang shaders/rtgi_probe_grid_schema.lua rtgi_probe_grid_types_generated)
 
 # compute binding 表（B2，docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
@@ -178,6 +181,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/meshlet_cull.comp.slang
     shaders/mip_gen.comp.slang
     shaders/rtgi_probe.comp.slang
+    shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # 🔴 上面列出的全部 rgl_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
@@ -198,6 +202,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang
     shaders/rtgi_probe.comp.slang
+    shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）

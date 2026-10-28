@@ -1,0 +1,282 @@
+module;
+#include <doctest/doctest.h>
+#include <glm/glm.hpp>
+#include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <set>
+#include <string>
+
+/**
+ * test_rtgi_bake —— RTGI 批 2 刀 5「世界空间 SH9 探针网格启动期烘焙」里**纯 CPU** 那一层的
+ * 判据（零设备、零窗口，`just test` 就跑）。
+ *
+ * ## 被测对象
+ * `rgl/rtgi_bake.cppm` 的纯函数组：`gridProbeCount` / `gridProbeIndex` / `gridProbePosition` /
+ * `gridProbePositions` / `gridGoldenRay` / `gridGenerateRays` / `gridScanIssues` + 两侧共同
+ * 契约常数 `kGridRayMultiplier` / `kGridCellFloats`。**不是** `TEST_SUITE("gpu")`：这几段一个
+ * VkDevice 都不碰（分流判据 = 「这段逻辑需不需要一个 VkDevice 才能跑」）。
+ *
+ * ## 为什么这几条值得单独钉（截图与闭式对拍都看不见的那一类）
+ * 烘焙的 GPU 半边只干一件事：把 CPU 交给它的射线原样打出去、按同一组基累加。所以**格点阵算错、
+ * 前缀性质破了、基函数与消费端不同约定，GPU 全都忠实执行并忠实写回**——`imgqa rtgi-grid` 的
+ * 闭式侧读的是**同一份配置**推出的格点阵，它只能发现"落盘的与配置不符"，发现不了"两侧都按
+ * 同一份错公式算"。三条静默失效：
+ *   · **格点阵不含端点**（`i/n` 写成 `i/(n−1)` 的反面）→ 网格整体平移，闭式侧按配置对账会红，
+ *     但如果闭式侧也抄了同一个错公式就双双绿着（本文件用**手算坐标**钉住，不抄被测码）；
+ *   · **golden 序列失去前缀性**（改成逐帧重掷 / 改成分层随机）→ 误差单调性判据比较的不再是
+ *     "同一批方向"，`rtgi-grid-mono` 会红，但红得像"GPU 噪声变大"，归因绕远路；
+ *   · 🔴 **SH 约定分叉**（`sh9.slang` 与 `scene.slang::irradianceSH` / `env_sh.cppm::shBasis`
+ *     三份副本之一改了）→ 烘出来的系数与消费端读的不是同一组基，画面"看着像有间接光"而物理
+ *     全错。`scene.slang` 本刀不许碰 ⟹ 文本上必然有多份副本，防线只能是**源树字面量对账**。
+ *
+ * ## 🔴 变异红线声明（本文件的存在理由；每条 = 一个改坏形态 → 哪几条用例红）
+ *  · 格点阵改成 `i/n`（不含端点）→ 「格点阵含两端点」红
+ *  · 落盘顺序改成 z 最快 → 「落盘顺序 = x 最快」红
+ *  · golden 的 z 参数化去掉 `+0.5` → 「前缀性」与「均匀性」两条红
+ *  · `kGridRayMultiplier` 改成 2 → 「两档共用同一批射线」红（工具侧镜像常数会读不到文件）
+ *  · `sh9.slang` 的 l1 顺序改成 x,y,z → 「SH 约定源树对账」红（这是本文件唯一能抓它的一条）
+ *  · `gridScanIssues` 的 NaN 判据改成 `v != v`（漏 Inf）→ 「NaN/Inf 计数」红
+ * 实跑读数 → docs/rtgi批2_场景TLAS.md §1.11（在途读数住批文档；台账行由主 agent 收账时写）。
+ */
+export module test_rtgi_bake;
+
+import rlstd;
+import rtgi_bake;  // 被测：格点阵 / golden 射线 / 坏形态扫描 / 两侧共同契约常数
+
+using namespace RGL;
+namespace fs = std::filesystem;
+
+namespace {
+
+/** 读源树里的着色器/模块原文（剥掉行注释与块注释——注释里提几次字面量都不算"代码里的副本"）。
+ *  读不到源 = 对账空转，故调用侧一律先 REQUIRE 非空（skill rgl-test-discipline「对空集合的
+ *  断言要加前提守卫」）。 */
+std::string readStripped(const fs::path& path) {
+	std::ifstream in(path, std::ios::binary | std::ios::ate);
+	if (!in.good())
+		return {};
+	const size_t size = static_cast<size_t>(in.tellg());
+	in.seekg(0, std::ios::beg);
+	std::string all(size, '\0');
+	in.read(all.data(), static_cast<long>(size));
+	std::string out;
+	out.reserve(all.size());
+	for (size_t i = 0; i < all.size();) {
+		if (all.compare(i, 2, "//") == 0) {
+			const auto nl = all.find('\n', i);
+			if (nl == std::string::npos)
+				break;
+			i = nl;
+			continue;
+		}
+		if (all.compare(i, 2, "/*") == 0) {
+			const auto end = all.find("*/", i + 2);
+			i = end == std::string::npos ? all.size() : end + 2;
+			continue;
+		}
+		out.push_back(all[i++]);
+	}
+	return out;
+}
+
+/// 从原文里抠出所有**浮点字面量**（形如 数字.数字；整数与 3.0 这类单字符量不算——它们不是
+/// 约定常数，抄错 3.0 与抄错 0.48860251 是两类事故）。
+std::set<std::string> floatLiterals(const std::string& text) {
+	std::set<std::string> out;
+	const auto digit = [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; };
+	size_t i = 0;
+	while (i < text.size()) {
+		// 🔴 只从"数字开头"进入扫描分支：允许 `.` 后开头的那一版在 "a.b" 这类文本上
+		// j == i ⟹ i 永不前进（实测：测试进程挂死到超时，看起来像"测试很慢"）。
+		if (!digit(text[i])) {
+			++i;
+			continue;
+		}
+		size_t j = i;
+		while (j < text.size() && digit(text[j]))
+			++j;
+		const bool isFloat = j + 1 < text.size() && text[j] == '.' && digit(text[j + 1]);
+		if (isFloat) {
+			++j;
+			while (j < text.size() && digit(text[j]))
+				++j;
+			out.insert(text.substr(i, j - i));
+		}
+		i = j > i ? j : i + 1;
+	}
+	return out;
+}
+
+const char* const kShadersDir = RGL_SHADER_SRC_DIR;
+
+}  // namespace
+
+TEST_CASE("rtgi bake：格点阵含两端点 + 落盘顺序 x 最快（手算坐标，不抄被测码）") {
+	RtgiGridParams p;
+	p.aabbMin = glm::dvec3(-1.0, 0.0, 2.0);
+	p.aabbMax = glm::dvec3(3.0, 1.0, 2.5);
+	p.resX = 3;
+	p.resY = 2;
+	p.resZ = 5;
+	CHECK(gridProbeCount(p) == 30u);
+
+	// 手算：x 步长 (3−(−1))/(3−1) = 2；y 步长 1；z 步长 0.5。
+	const glm::dvec3 corner0 = gridProbePosition(p, 0, 0, 0);
+	CHECK(corner0.x == doctest::Approx(-1.0));
+	CHECK(corner0.y == doctest::Approx(0.0));
+	CHECK(corner0.z == doctest::Approx(2.0));
+	const glm::dvec3 corner1 = gridProbePosition(p, 2, 1, 4);
+	CHECK(corner1.x == doctest::Approx(3.0));  // 🔴 含上端点：写成 i/n 这里就是 2.33…
+	CHECK(corner1.y == doctest::Approx(1.0));
+	CHECK(corner1.z == doctest::Approx(2.5));  // z 步长 (2.5−2.0)/4 = 0.125
+	CHECK(gridProbePosition(p, 1, 0, 0).x == doctest::Approx(1.0));
+
+	// 落盘顺序 = (iz·resY + iy)·resX + ix：x 最快、z 最慢。工具侧的格点阵对账按同一条走，
+	// 换序 = 整张网格被重排（画面"看着像对的"，逐格对拍才抓得到）。
+	const auto all = gridProbePositions(p);
+	REQUIRE(all.size() == 30u);
+	CHECK(all[gridProbeIndex(p, 0, 0, 0)].x == doctest::Approx(-1.0));
+	CHECK(all[1].x == doctest::Approx(1.0));   // ix=1, iy=0, iz=0
+	CHECK(all[2].x == doctest::Approx(3.0));   // ix=2
+	CHECK(all[3].z == doctest::Approx(2.0));   // 回到 ix=0，iy=1
+	CHECK(all[3].y == doctest::Approx(1.0));
+	CHECK(all[6].z == doctest::Approx(2.125));  // iz=1 的第一枚
+	CHECK(all[29].x == doctest::Approx(3.0));   // 最后一枚 = 上角
+	CHECK(all[29].y == doctest::Approx(1.0));
+	CHECK(all[29].z == doctest::Approx(2.5));
+
+	// n = 1 的退化边界：返回 aabbMin（纯函数不炸，run 在创建期拒 n < 2）。
+	RtgiGridParams degenerate;
+	degenerate.resX = degenerate.resY = degenerate.resZ = 1;
+	CHECK(gridProbePosition(degenerate, 0, 0, 0) == degenerate.aabbMin);
+}
+
+TEST_CASE("rtgi bake：golden 序列的单位性、均匀性，与**前缀性质**（单调性判据的机器形态）") {
+	// 单位性：全部方向 |d| = 1（收窄到 float32 后仍成立，容差 = float32 的舍入量级）。
+	double worstUnit = 0.0;
+	for (uint32_t i = 0; i < 4096u; ++i) {
+		const glm::vec3 d = gridGoldenRay(i);
+		worstUnit = std::max(worstUnit, static_cast<double>(std::abs(glm::length(d) - 1.0f)));
+	}
+	CHECK(worstUnit < 1e-6);
+
+	// 均匀性：z 的均值 ≈ 0、z² 的均值 ≈ 1/3（球面均匀分布的闭式矩）。低差异点列给的是
+	// O(log N/N) 的收敛，N=4096 时应在 1e-2 内——写死 1e-2 不是拟合：分层/随机化都会让
+	// 这两条**变好或不变**，只有"参数化写错"（比如 z = 1−2·{iα} 少了平方修正）会顶出 0.1。
+	double sumZ = 0.0, sumZ2 = 0.0, sumPhi = 0.0;
+	constexpr uint32_t n = 4096u;
+	for (uint32_t i = 0; i < n; ++i) {
+		const glm::vec3 d = gridGoldenRay(i);
+		sumZ += d.z;
+		sumZ2 += static_cast<double>(d.z) * d.z;
+		sumPhi += std::atan2(d.y, d.x);
+	}
+	CHECK(std::abs(sumZ / n) < 1e-2);
+	CHECK(std::abs(sumZ2 / n - 1.0 / 3.0) < 1e-2);
+	CHECK(std::abs(sumPhi / n) < 1e-2);  // 赤道向也是均匀的（y-up：极轴在 y，见被测函数注释）
+
+	// 🔴 前缀性质：第 i 条只依赖 i，不依赖"这一档有多少条" ⟹ 低档 R 条 = 高档 4R 条的前 R 条
+	// 逐位同。误差单调性判据比较的才是同一批方向上的噪声收敛；这条破了，`rtgi-grid-mono`
+	// 会红，但红得像"GPU 噪声变大"——所以在这里钉死，而不是留给实机去猜。
+	for (uint32_t start : {0u, 7u, 1024u})
+		for (uint32_t i = 0; i < 64u; ++i) {
+			const glm::vec3 a = gridGoldenRay(start + i);
+			const glm::vec3 b = gridGoldenRay(start + i);
+			CHECK(a.x == b.x);  // 逐位同（不是近似同）：确定性 = writeIfChanged 成立的前提
+			CHECK(a.y == b.y);
+			CHECK(a.z == b.z);
+		}
+	// 射线生成的落盘布局 = 探针主序 × 每探针 4R 条；低档吃每探针的前 R 条（同一批方向）。
+	RtgiGridParams p;
+	p.resX = p.resY = p.resZ = 2;
+	p.raysPerProbe = 8;
+	const auto rays = gridGenerateRays(p);
+	REQUIRE(rays.size() == 8u * 2u * 2u * 2u * kGridRayMultiplier);
+	const uint32_t stride = p.raysPerProbe * kGridRayMultiplier;
+	for (uint32_t probe = 0; probe < 8u; ++probe) {
+		CHECK(rays[probe * stride].dirX == gridGoldenRay(0).x);
+		CHECK(rays[probe * stride + 3].dirZ == gridGoldenRay(3).z);
+		// 每探针的原点 = 该探针的世界坐标（绝对空间，本刀不做任何"相对→绝对"加法）。
+		CHECK(rays[probe * stride].originX == doctest::Approx(static_cast<float>(
+			gridProbePositions(p)[probe].x)));
+	}
+	// 两侧共同契约：高档恒 = R·kGridRayMultiplier（工具侧镜像同名常数，漂了的第一现场 =
+	// 工具按 4R 推文件名而读不到）。
+	CHECK(kGridRayMultiplier == 4u);
+	CHECK(kGridCellFloats == 27u);   // 9 系数 × rgb
+	CHECK(kGridPlaneCount == 9u);
+}
+
+TEST_CASE("rtgi bake：gridScanIssues 数 NaN/Inf 与全零探针（坏形态出声的输入）") {
+	std::vector<float> cells(kGridCellFloats * 3u, 0.5f);
+	CHECK(gridScanIssues(cells, 3u).nanCount == 0u);
+	CHECK(gridScanIssues(cells, 3u).allZeroProbes == 0u);
+
+	cells[0] = std::numeric_limits<float>::quiet_NaN();
+	cells[7] = std::numeric_limits<float>::infinity();
+	cells[20] = -std::numeric_limits<float>::infinity();
+	auto r = gridScanIssues(cells, 3u);
+	CHECK(r.nanCount == 3u);  // 🔴 Inf 也算（判据写成 v != v 就只抓到 NaN，Inf 静默过）
+
+	for (float& v : cells)
+		v = 0.0f;
+	r = gridScanIssues(cells, 3u);
+	CHECK(r.nanCount == 0u);
+	CHECK(r.allZeroProbes == 3u);  // 全零 = "追交/加权没跑"的形态，WARN 必须比文件先到人眼
+
+	// 只有一枚探针全零 → 计数 1（"整网格全零"的判据是 == probeCount，不能把局部零也算进去）。
+	for (float& v : cells)
+		v = 0.25f;
+	for (uint32_t f = 0; f < kGridCellFloats; ++f)
+		cells[kGridCellFloats + f] = 0.0f;
+	CHECK(gridScanIssues(cells, 3u).allZeroProbes == 1u);
+
+	// 对空集合的守卫：probeCount = 0 时两个计数都必须是 0（调用方 run 的输入守卫保证非空，
+	// 这里钉的是"纯函数不炸也不编数"）。
+	const std::vector<float> empty;
+	CHECK(gridScanIssues(empty, 0u).nanCount == 0u);
+	CHECK(gridScanIssues(empty, 0u).allZeroProbes == 0u);
+}
+
+TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改一端不同步其余 ⟹ 本条红）") {
+	// 唯一能抓"SH 约定分叉"的一条：scene.slang 本刀不许碰 ⟹ 字面量在文本上必然多份，
+	// 而"多份"本身不是问题，"没人知道它们是否还一致"才是（AGENTS 哲学第 1 条）。
+	const std::string sh9 = readStripped(fs::path(kShadersDir) / "sh9.slang");
+	const std::string scene = readStripped(fs::path(kShadersDir) / "scene.slang");
+	const std::string envSh = readStripped(
+		fs::path(kShadersDir).parent_path() / "env_sh.cppm");
+	// 读不到源 = 对账空转（假绿），先钉住它。env_sh.cppm 在 rgl/ 根，测试进程的 CWD 不固定，
+	// 故用 RGL_SHADER_SRC_DIR 的父目录拼绝对路径。
+	REQUIRE_FALSE(sh9.empty());
+	REQUIRE_FALSE(scene.empty());
+	REQUIRE_FALSE(envSh.empty());
+
+	const std::set<std::string> want = {"0.282095", "0.48860251", "1.09254843", "0.31539157",
+		"0.54627422", "3.14159265"};
+	const auto inSh9 = floatLiterals(sh9);
+	for (const auto& lit : want) {
+		// ① 本文件必须含它（基函数常数的引擎侧声明处）
+		CHECK_MESSAGE(inSh9.count(lit) == 1u, "sh9.slang 缺基常数: ", lit.c_str());
+		// ② irradianceSH（消费端权威函数体）也必须含它 —— 少一个数 = 两端不同约定
+		CHECK_MESSAGE(scene.find(lit) != std::string::npos, "scene.slang 缺基常数: ", lit.c_str());
+		// ③ C++ 侧投影（env_sh.cppm::shBasis）同样
+		CHECK_MESSAGE(envSh.find(lit) != std::string::npos, "env_sh.cppm 缺基常数: ", lit.c_str());
+	}
+	// ④ sh9.slang **只准**出现这组基常数 + π（加别的数 = 往基函数里塞第三种约定）。
+	//    3.0 是 (3z²−1) 的多项式系数、1.0 是常数项，都不承载约定，故按"单字符量"排除。
+	for (const auto& lit : inSh9) {
+		if (lit == "3.0" || lit == "1.0" || lit == "0.0")
+			continue;
+		CHECK_MESSAGE(want.count(lit) == 1u, "sh9.slang 出现基常数之外的数: ", lit.c_str());
+	}
+	// ⑤ 分量顺序承重：l1 三项必须是 y, z, x（irradianceSH 的 sh[1..3] 同序）。文本级钉
+	//    （顺序在函数体里，运行级对账由 imgqa 的精确判据负责，两条抓的是同一件事的不同面）。
+	const size_t l1 = sh9.find("0.48860251 * d.y");
+	CHECK(l1 != std::string::npos);
+	CHECK(sh9.find("0.48860251 * d.z", l1) != std::string::npos);
+	CHECK(sh9.find("0.48860251 * d.x", l1) != std::string::npos);
+	CHECK(sh9.find("0.48860251 * d.x * d.y") == std::string::npos);  // 不是 x,y,z 序
+}

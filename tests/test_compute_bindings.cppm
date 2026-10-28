@@ -242,15 +242,16 @@ TEST_CASE("反向用例：不存在的名字 / 不存在的 shader → nullopt�
 	CHECK(*resolveComputeBinding("stream_fanout.comp.slang", "sequences") == 1);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 10 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 11 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：10 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：11 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数：cull / env_prefilter / evssm_downsample / evssm_moments /
-	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / stream_fanout）。
+	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / rtgi_probe_grid /
+	// stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 10);
+	CHECK(shaders.size() == 11);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

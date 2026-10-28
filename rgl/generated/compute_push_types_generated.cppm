@@ -86,6 +86,23 @@ namespace RGL {
     static_assert(offsetof(MipGenPush, dstWidth) == 4, "Field MipGenPush.dstWidth offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(MipGenPush, dstHeight) == 8, "Field MipGenPush.dstHeight offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiProbeGridPush {
+        uint32_t probeCount;
+        uint32_t raysPerProbe;
+        uint32_t rayStride;
+        uint32_t instanceCount;
+        uint32_t counterIndex;
+        float tMax;
+        uint32_t rayFlags;
+    };
+    static_assert(sizeof(RtgiProbeGridPush) == 28, "Size of C++ struct RtgiProbeGridPush does not match shader reflection!");
+    static_assert(offsetof(RtgiProbeGridPush, raysPerProbe) == 4, "Field RtgiProbeGridPush.raysPerProbe offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, rayStride) == 8, "Field RtgiProbeGridPush.rayStride offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, instanceCount) == 12, "Field RtgiProbeGridPush.instanceCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, counterIndex) == 16, "Field RtgiProbeGridPush.counterIndex offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, tMax) == 20, "Field RtgiProbeGridPush.tMax offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, rayFlags) == 24, "Field RtgiProbeGridPush.rayFlags offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbePush {
         uint32_t pixelWidth;
         uint32_t pixelHeight;

@@ -132,6 +132,10 @@ namespace RGL::imgqa {
 /// 缝按**仪器**切。📄 正文在 `judgments_table_rtgi.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& rtgiHitsJudgments();
 
+/// `rtgi-grid` 段（RTGI 批 2 刀 5，14 条：正半六条 + 非平凡性 + 反半四条 + 敏感性 + 门关）。
+/// 正文住 `judgments_table_rtgi_grid.cpp`；拼接顺序只在 `judgments_table.cpp` 一处。
+[[nodiscard]] const std::vector<JudgmentInfo>& rtgiGridJudgments();
+
 /// 地基族 · **差异形态判据**（`diffblock`，1 条）：U(r) 恰 0 = 「差异处处够薄，没有整块」
 /// （docs/mdi_plan.md §11.2，簇化轴 ★1-a1ii 的 A3/A4 形态闸门）。族仍是 Foundation，缝按
 /// **仪器**切。📄 正文在 `judgments_table_block.cpp`。

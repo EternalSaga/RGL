@@ -1,0 +1,283 @@
+module;
+// GMF 只放第三方头（STL 走 import rlstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_probe）。
+#include <glm/glm.hpp>   // glm::dvec3 / glm::vec3（格点阵与射线的纯类型算术，非 Vulkan）
+export module rtgi_bake;
+
+import rlstd;
+import vk_device;
+import vk_resources;
+import vkerror;
+// 射线元素契约**复用刀 4 那一份**（RtgiProbeRay）：烘焙射线与探针射线是同一个字节形态，
+// 造第二个"射线 struct" = 第二个真相源（AGENTS 哲学第 1 条）。export import 同 rtgi_probe：
+// 消费者不必单独 import 生成物模块。
+export import rtgi_probe_types_generated;
+
+/**
+ * rtgi_bake —— 世界空间 SH9 辐照度探针网格的**启动期一次性烘焙**（RTGI 批 2 刀 5，rlgfx）。
+ * brief 全文 = `docs/rtgi批2_场景TLAS.md` §1.11（六条设计决定的原文）；本头注释只记模块边界。
+ *
+ * ## 它交付什么、不交付什么
+ *
+ * 交付：一张 `resX×resY×resZ` 的三维探针网格，每探针 9 个 **radiance 投影系数**（SH9，基函数
+ * = `shaders/sh9.slang`，与 `scene.slang::irradianceSH` / `env_sh.cppm::shBasis` 同一约定——
+ * 决定 A），由 ray query 追 TLAS 烘出，落盘供 `imgqa rtgi-grid` 闭式对拍。
+ * 🔴 **消费者一个都没有**：不接光照、不改任何 frag、不动渲染图（§4.2 + §1.11.1）。
+ *
+ * ## 为什么不是"图外第 5 个逐帧客户"（§1.11.1 的红字，别读漂）
+ *
+ * 本模块与刀 4 探针同档 = **启动期一次性**（自带 CB、随提交 waitIdle，先例 env_prefilter /
+ * mip_gen / rtgi_probe），不占 `kOffGraphWorkCount`、不碰 `RgPassKind`、不触发债-16 ②
+ * （那条账记的是**逐帧**图外 compute）。每帧化/增量重烘是形式 2/3 的事，届时才裁纳图。
+ *
+ * ## 两次烘焙 = 误差单调性判据的机器形态（决定 D）
+ *
+ * 同一批射线（golden 序列的**前缀性质**：低档 R 条 = 高档 4R 条的前 R 条，`gridGoldenRay`）、
+ * 同一组探针，`raysPerProbe` 取 R 与 4R 各烘一次、各落一份 `.bin`。闭式侧判
+ * `dev(R)/dev(4R) ≥ 1.5`（MC 噪声按 1/√N 收敛；写死 2.0 会把 GPU float 噪声读成失败——
+ * 阈值住在工具侧，本模块只负责把两档都烘出来）。
+ *
+ * ## 落盘契约（工具 `imgqa rtgi-grid` 的读入面；五件全走 `writeIfChanged`）
+ *
+ *  · `rtgi_grid_probes.bin` = 探针数 × 3×float32（世界坐标，**绝对空间**，格点序 = `gridProbeIndex`）
+ *  · `rtgi_grid_rays.bin`   = 探针数 × 4R × `RtgiProbeRay`（24B，决定 B：闭式侧**重放这批射线**）
+ *  · `rtgi_grid_hits.bin`   = 探针数 × 4R × uint32（0 = miss，k+1 = instanceIndex k；逐射线
+ *    命中事实 = 闭式侧"追交对不对"的逐条对拍面，刀 4b-1 的逐像素形态在网格里的等价物。
+ *    两档各写各的，落盘在高档之后 ⟹ 文件 = 高档全量，低档判据读每探针前缀）
+ *  · `rtgi_grid_cells_r{R}.bin` / `rtgi_grid_cells_r{4R}.bin` = 探针数 × `RtgiProbeGridCell`
+ *    （108B，布局声明处 = `shaders/rtgi_probe_grid.slang` 文件头）
+ * 🔴 探针坐标**落盘**而不是让闭式侧按公式重算：格点阵公式只有一份（本文件），闭式侧读产物 +
+ * 用配置里的 AABB/分辨率**对账**它（`imgqa rtgi-grid` 的守卫），公式漂了当场响。
+ *
+ * ## 门关态零 Vulkan 调用（红线，同 rtgi_probe）
+ *
+ * 构造只存引用与门位；buffer / 纹理 / 描述符槽 / shader object 全部**惰性**到 `run()`。
+ * 门 = `rtgiEnabled`（设备创建期量）：门关时装配层根本不调 `run()`——出厂态"网格烘焙产生
+ * 零命令"由这条构造性保证（三枚截图锚逐位不变的前提），判据 = 门关冒烟日志里没有本模块
+ * 任何一行 + `imgqa rtgi-grid` 的门关臂。
+ *
+ * ## 生命周期红线（AGENTS §生命周期红线）
+ *
+ * 本类持有 6 块 VmaBuffer + 9 枚 RGBA32F 3D VmaImage + 6 枚描述符堆槽 + 1 枚 shader object。
+ * 装配层必须把它声明在 `DeviceContext` / `Resources` **之后**、与 `rtAssembly` 同作用域
+ * （描述符引用 TLAS 设备地址 ⟹ 析构序必须"先毁本类、再毁 TLAS"，同 rtgi_probe 那条）。
+ */
+namespace RGL {
+
+/**
+ * 网格参数（configs/runtime.lua `rtgi.grid` 子表，决定 F；默认值唯一真相源 =
+ * `RuntimeConfig::rtgiGrid*` 成员初始化，本 struct 的默认只是"未注入配置时的同值兜底"，
+ * 装配层永远从 RuntimeConfig 显式构造它）。
+ *
+ * 🔴 AABB 是**绝对空间**（TLAS 住绝对空间，§1.6）且**显式写在场景配置里**——闭式侧解析
+ * 同一份配置对账，不许任何一侧"自动算包围盒"（第二个来源，场景一改就漂）。
+ */
+export struct RtgiGridParams {
+	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< 下 corner（含）
+	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< 上 corner（含）；须逐分量 > aabbMin
+	uint32_t resX = 8, resY = 4, resZ = 8;  ///< 每维格点数（**含两端点**，各须 ≥ 2）
+	uint32_t raysPerProbe = 256;            ///< 低档射线数 R（高档恒 = R·kGridRayMultiplier）
+};
+
+/**
+ * 高档/低档射线数倍率（误差单调性判据的"×4"）。🔴 这是**两侧共同契约**：引擎按它烘两档，
+ * `imgqa rtgi-grid` 按它推高档文件名与射线上界——漂了的第一现场 = 工具读不到文件/互推失败
+ * 而**大声抛**（不是静默错值），所以不另建生成物通道（同 kProbeTMin 的"出处点名"口径）。
+ */
+export inline constexpr uint32_t kGridRayMultiplier = 4u;
+
+/** 一条 cell 的 float 数（9 系数 × rgb；声明处 = rtgi_probe_grid.slang，此处只给纯函数用）。 */
+export inline constexpr uint32_t kGridCellFloats = 27u;
+
+/**
+ * 纹理平面数 = SH 系数数（每系数一枚 RGBA32F 3D 纹理，texel.rgb = c_l.rgb、a = 0；
+ * 汇总行"纹理 9×"与显存账共用本常数。工具侧经日志读数对账，不另抄——决定 E 的存储映射）。
+ */
+export inline constexpr uint32_t kGridPlaneCount = 9u;
+
+/** 探针总数（= 三维格点乘积；0 = 非法输入，由 `RtgiBake::run` 拒，纯函数不拒）。 */
+export inline uint32_t gridProbeCount(const RtgiGridParams& p) {
+	return p.resX * p.resY * p.resZ;
+}
+
+/**
+ * 格点 → 一维下标（**落盘顺序**，闭式侧按同一公式对账：x 最快、z 最慢的 row-major）。
+ * 下标 = (iz·resY + iy)·resX + ix。
+ */
+export inline uint32_t gridProbeIndex(const RtgiGridParams& p, uint32_t ix, uint32_t iy,
+	uint32_t iz) {
+	return (iz * p.resY + iy) * p.resX + ix;
+}
+
+/**
+ * 格点 → 世界坐标（**含两端点**的均匀格点阵：t = i/(n−1)，n ≥ 2）。
+ * n = 1 时返回 aabbMin（退化；`run` 在创建期就拒 n < 2，纯函数不炸是为了单测能钉这条边界）。
+ */
+export inline glm::dvec3 gridProbePosition(const RtgiGridParams& p, uint32_t ix, uint32_t iy,
+	uint32_t iz) {
+	const auto axis = [](double lo, double hi, uint32_t i, uint32_t n) {
+		if (n <= 1u)
+			return lo;
+		return lo + (hi - lo) * (static_cast<double>(i) / static_cast<double>(n - 1u));
+	};
+	return {axis(p.aabbMin.x, p.aabbMax.x, ix, p.resX),
+		axis(p.aabbMin.y, p.aabbMax.y, iy, p.resY),
+		axis(p.aabbMin.z, p.aabbMax.z, iz, p.resZ)};
+}
+
+/**
+ * 全部探针坐标（**落盘顺序** = `gridProbeIndex`；probes.bin 的内容就是它逐字节转存）。
+ * @return gridProbeCount(p) 个坐标
+ */
+export inline std::vector<glm::dvec3> gridProbePositions(const RtgiGridParams& p) {
+	std::vector<glm::dvec3> out;
+	out.reserve(gridProbeCount(p));
+	for (uint32_t iz = 0; iz < p.resZ; ++iz)
+		for (uint32_t iy = 0; iy < p.resY; ++iy)
+			for (uint32_t ix = 0; ix < p.resX; ++ix)
+				out.push_back(gridProbePosition(p, ix, iy, iz));
+	return out;
+}
+
+/**
+ * 第 i 条 golden 序列球面方向（单位向量，y-up；CPU 生成、逐条落盘——决定 B 的射线来源）。
+ *
+ * Kronecker 序列 `{i·α}`、`{i·β}`，α = 1/ρ、β = 1/ρ²，ρ = 塑数（x³ = x + 1 的唯一实根，
+ * 字面量即推导：1, α, β 有理无关 ⟹ 序列在环面上均匀分布，且**任意前缀**都均匀——
+ * 这正是"同一探针、射线数 ×4"要的前缀性质：低档 R 条 = 高档 4R 条的前 R 条，
+ * 单调性判据比较的才是同一批方向上的噪声收敛，而不是两批不同方向的差）。
+ *
+ * 🔴 与分层随机/逐帧重掷的差别（`docs/rtgi_plan.md` §8 确定性三条）：本序列无帧号输入、
+ * 无种子状态，第 i 条恒等第 i 条——两次启动逐位同（`writeIfChanged` 的"内容没变不重写"成立）。
+ */
+export inline glm::vec3 gridGoldenRay(uint32_t i) {
+	constexpr double rho = 1.3247179572447460;  // 塑数（x³=x+1 唯一实根）
+	constexpr double alpha = 1.0 / rho;
+	constexpr double beta = alpha * alpha;
+	constexpr double twoPi = 6.283185307179586476925286766559;  // 2π（球面参数化用，非 SH 约定）
+	const double zArg = (static_cast<double>(i) + 0.5) * alpha;
+	const double z = 1.0 - 2.0 * (zArg - std::floor(zArg));  // z ∈ (−1, 1]
+	const double pArg = static_cast<double>(i) * beta;
+	const double phi = twoPi * (pArg - std::floor(pArg));
+	const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+	// y-up：极轴落在 y（引擎世界系），x/z 是赤道面。收窄到 float32 是 buffer 布局必需。
+	return glm::vec3{static_cast<float>(r * std::cos(phi)), static_cast<float>(z),
+		static_cast<float>(r * std::sin(phi))};
+}
+
+/**
+ * 生成全部烘焙射线（**落盘顺序** = 探针主序 × 每探针 4R 条；低档吃每探针的前 R 条——
+ * `rayStride` 进 push 就是这条布局的声明）。原点 = 探针世界坐标（绝对空间，🔴 本刀不做
+ * 任何"相对→绝对"加法，同 rtgi_probe 接口注释 §1.6 那条硬约束）。
+ */
+export inline std::vector<RtgiProbeRay> gridGenerateRays(const RtgiGridParams& p) {
+	const auto probes = gridProbePositions(p);
+	const uint32_t rays = p.raysPerProbe * kGridRayMultiplier;
+	std::vector<RtgiProbeRay> out(static_cast<size_t>(probes.size()) * rays);
+	for (size_t pr = 0; pr < probes.size(); ++pr)
+		for (uint32_t i = 0; i < rays; ++i) {
+			const glm::vec3 d = gridGoldenRay(i);
+			out[pr * rays + i] = RtgiProbeRay{
+				.originX = static_cast<float>(probes[pr].x),
+				.originY = static_cast<float>(probes[pr].y),
+				.originZ = static_cast<float>(probes[pr].z),
+				.dirX = d.x, .dirY = d.y, .dirZ = d.z,
+			};
+		}
+	return out;
+}
+
+/**
+ * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
+ * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
+ */
+export struct RtgiBakeInput {
+	/** TLAS 设备地址（= `RtAssembly::tlasDeviceAddress()`；0 = 未建，`run` 直接拒）。 */
+	uint64_t tlasAddress = 0;
+	/** TLAS 背身字节（= `RtAssembly::tlasSize()`，AS 描述符 `pAddressRange.size`）。 */
+	uint64_t tlasSize = 0;
+	/** TLAS 实例数（= `RtAssembly::tlasWorldMatrices().size()`；颜色表长度必须等于它）。 */
+	uint32_t instanceCount = 0;
+	/**
+	 * instanceIndex（= objectSlot，决定 A 的稠密排布）→ 命中辐照度（决定 C：baseColor，
+	 * **线性域**）。装配层从 `view<MeshRef, MaterialRef>` → `AssetTable::getMaterial` 取，
+	 * 与闭式侧读的 `rgl/data/procedural_presets.lua` 同一来源（引擎吃 build 副本）。
+	 */
+	std::vector<glm::vec3> instanceColors;
+	/** 网格参数（configs/runtime.lua `rtgi.grid`）。 */
+	RtgiGridParams params;
+	/** 射线远界（= `Camera::farPlane`，米；与刀 4 探针同源）。 */
+	float tMax = 0.0f;
+};
+
+/**
+ * 烘焙结果的坏形态扫描（**纯函数**，判据在 tests/test_rtgi_bake.cppm；引擎侧只负责出声）：
+ * NaN/Inf 分量计数 + 全零探针计数。坏形态的归因（NaN = 求交/归一化坏了；全零 = 追交/加权
+ * 没跑）在 logGridSummary 的 WARN 文案里，本函数只数不判。
+ * @param cells 读回的 cell 数组（float32 展平，长度 = probeCount × kGridCellFloats）
+ * @param probeCount 网格探针数
+ */
+export struct GridScanResult {
+	uint32_t nanCount = 0;       ///< NaN/Inf 分量个数
+	uint32_t allZeroProbes = 0;  ///< 27 个分量全为 0 的探针个数
+};
+
+/**
+ * 扫描实现（对空数组恒返回全 0 ⟹ 调用方先钉 probeCount > 0——run 的输入守卫保证；
+ * skill rgl-test-discipline「对空集合的断言要加前提守卫」的写侧同款）。
+ */
+export inline GridScanResult gridScanIssues(const std::vector<float>& cells,
+	uint32_t probeCount) {
+	GridScanResult r;
+	for (const float v : cells)
+		if (!std::isfinite(v))
+			++r.nanCount;
+	for (uint32_t p = 0; p < probeCount; ++p) {
+		bool zero = true;
+		for (uint32_t f = 0; f < kGridCellFloats; ++f)
+			if (cells[static_cast<size_t>(p) * kGridCellFloats + f] != 0.0f)
+				zero = false;
+		if (zero)
+			++r.allZeroProbes;
+	}
+	return r;
+}
+
+/**
+ * 启动期一次性 SH9 探针网格烘焙。门关 = 装配层根本不构造/不调用（零分配零 shader object）。
+ *
+ * 用法（装配层）：门开、`buildTlas` 之后（且在 `runRtgiProbe` 同段——两者互不依赖，但都在
+ * TLAS 成形后）构造本类（只存引用）→ `run(input)`（自带两次 submit + waitIdle + 落盘 +
+ * 汇总日志）。析构只做销毁。
+ */
+export class RtgiBake {
+   public:
+	/**
+	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点）。
+	 * @param device 设备层（raii device、图形队列与命令池经它取；门位 `rtgiEnabled()`）
+	 * @param resources 资源层（VMA 分配器 + descriptor heap + compute 访问日志经它取）
+	 */
+	RtgiBake(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 buffer / 纹理 / shader object（描述符槽随 Resources 生命周期，本类不归还）。 */
+	~RtgiBake();
+
+	/** 禁拷贝：持有独占 GPU buffer/纹理与 raii shader object。 */
+	RtgiBake(const RtgiBake&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtgiBake& operator=(const RtgiBake&) = delete;
+
+	/**
+	 * 跑一次完整烘焙（两档射线）：CPU 生成射线 → 上传 → dispatch(R) → dispatch(4R) →
+	 * 读回 + 拷进 9 枚 RGBA32F 3D 纹理 → 落盘四件 → 打汇总行（含**格式能力读数**，决定 E）。
+	 * @param input TLAS + 颜色表 + 网格参数（见 `RtgiBakeInput`）
+	 * @return 成功 = 已落盘并打完汇总；Error = 门关 / 输入非法 / 分配或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> run(const RtgiBakeInput& input);
+
+   private:
+	/** 全部成员（buffer、纹理、槽号、shader object）住实现分区（接口 unit 不含 Vulkan 类型）。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+}  // namespace RGL

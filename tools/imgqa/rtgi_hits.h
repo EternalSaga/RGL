@@ -50,6 +50,16 @@ struct RtgiShape {
     uint32_t slices = 0;       ///< 球网格经线份数（决定 C 的推导输入）
 };
 
+/// 探针网格参数（刀 5，决定 F）：从 `<config>/runtime.lua` 的 `rtgi.grid` 子表读——
+/// 🔴 与引擎读**同一份文件同一组键**（AABB 不许闭式侧"自动算包围盒"= 第二个来源）。
+struct RtgiGridParams {
+    bool present = false;      ///< 配置里没有 rtgi.grid 子表 = false（rtgi-hits 不吃它，不炸）
+    double aabbMin[3] = {0, 0, 0};
+    double aabbMax[3] = {0, 0, 0};
+    uint32_t res[3] = {0, 0, 0};
+    uint32_t raysPerProbe = 0;
+};
+
 /// 一枚实例（= 一个 scene.lua entity = 一枚 TLAS 实例 = 一个 objectSlot）。
 struct RtgiInstance {
     std::string type;          ///< proc_box / proc_sphere / proc_wall / proc_ground
@@ -60,6 +70,9 @@ struct RtgiInstance {
     double px = 0.0, py = 0.0, pz = 0.0;
     double rx = 0.0, ry = 0.0, rz = 0.0;
     double scale = 1.0;
+    // 🔴 命中辐照度 = 预设 baseColor（刀 5 决定 C；**线性域**，与引擎 MaterialAsset::baseColor
+    // 同域——两侧都从 procedural_presets.lua 取，一个数值不手抄）。
+    double cr = 0.0, cg = 0.0, cb = 0.0;
 };
 
 /// 一份配置目录的闭式侧场景事实。
@@ -68,12 +81,16 @@ struct RtgiSceneFacts {
     double tMax = 0.0;                    ///< 射线远界 = camera.lua 的 far（探针 push 的 tMax）
     bool fullyModeled = false;            ///< 全部 entity 都是 proc 预设且无 cube ⟹ 全量对拍
     std::string weakReason;               ///< 非全量时的原因（点名第一条不可建模的 entity）
+    RtgiGridParams grid;                  ///< 刀 5 的网格参数（缺子表 = present false）
 };
 
-/// 读一份配置目录的场景事实（scene.lua + camera.lua）+ 预设数据档。
-/// 数据档路径 = `<projectRoot>/rgl/data/procedural_presets.lua`（与引擎读同一份文件本体）。
+/// 读一份配置目录的场景事实（scene.lua + camera.lua + runtime.lua 的 rtgi.grid）+ 预设数据档。
+/// 数据档路径 = `<projectRoot>/rgl/data/procedural_presets.lua`（与引擎读同一份文件本体）；
+/// `presetPathOverride` 非空 = 改读该文件（刀 5 输入敏感性判据读**引擎实际吃的** build 副本——
+/// 引擎按 CWD 相对 `data/procedural_presets.lua` 装载，那份才是它的真相源）。
 /// 解析失败 / 必填键缺失 / 值域非法 ⟹ **抛**（带文件与键名；「读错数据档」不许静默）。
-RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir);
+RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
+    const std::string& presetPathOverride = "");
 
 // ── 闭式追交层（rtgi_closed_form.cpp，纯函数）────────────────────────────────
 

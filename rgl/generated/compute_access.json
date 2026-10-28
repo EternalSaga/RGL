@@ -112,6 +112,20 @@
       ]
     },
     {
+      "shader": "rtgi_probe_grid.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_rays", "access": "read"},
+        {"binding": 2, "param": "g_colors", "access": "read"},
+        {"binding": 3, "param": "g_grid", "access": "readWrite"},
+        {"binding": 4, "param": "g_hitCounter", "access": "readWrite"},
+        {"binding": 5, "param": "g_planes", "access": "readWrite"},
+        {"binding": 6, "param": "g_hitInst", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "stream_fanout.comp.slang",
       "entry": "main",
       "params": [

@@ -298,6 +298,14 @@ return {
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
         enabled = false,  -- 关 = 设备不启用任何 RT 扩展；开 = 需设备能力齐备，缺则整体 no-op 回落关
+        -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
+        -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
+        -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
+        -- 🔴 网格 AABB 属**场景配置**（哪个场景烘哪块空间），要显式写在场景那份 runtime.lua 里
+        -- ——闭式侧（imgqa rtgi-grid）解析同一份，任何一侧"自动算包围盒"都是第二个来源。
+        -- 键形如：grid = { aabb_min = {-3.5,3.5,-4.5}, aabb_max = {2.5,5.5,1.5},
+        --               res = {8,4,8}, rays_per_probe = 256 }（现值示例 = qa/configs/proc_scene）
+        grid = {},
     },
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）

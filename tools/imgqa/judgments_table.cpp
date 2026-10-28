@@ -475,6 +475,9 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // `rtgi-hits`（RTGI 批 2 刀 4b-1，10 条）追加在尾：新仪器不插进既有族段（-h/check
         // 顺序只是打印序，不挪既有条目的位置声明）。正文住 `judgments_table_rtgi.cpp`。
         append(rtgiHitsJudgments());
+        // `rtgi-grid`（RTGI 批 2 刀 5，13 条）紧跟 rtgi-hits：同一套闭式对拍方法在网格粒度上的
+        // 延续，相邻能让 `imgqa check` 的读者看见容差分层是怎么从「逐像素距离」换到「逐系数积分」。
+        append(rtgiGridJudgments());
         return v;
     }();
     return kAll;

@@ -154,6 +154,10 @@ rgl_shader(stream_fanout.comp STREAM_FANOUT_SPV cull_tables)
 # rtgi_probe.slang（射线输入 / 命中输出两张 buffer 的元素类型，经反射成 C++ 同一份布局）。
 # 🔴 契约**必须列 DEP**（R1）；descriptor heap + shader object，绑定通路 = 夹具 TC4 实测那条。
 rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
+# RTGI 批 2 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 的缓存本体，零消费者）。契约 =
+# rtgi_probe_grid.slang（cell/color 两张 buffer 的元素类型）；DEP 另列 rtgi_probe（射线元素契约
+# **复用**刀 4 那份，不造第二个 RtgiProbeRay）与 sh9（SH 基函数唯一声明点，决定 A）。
+rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid sh9)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -319,6 +323,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/meshlet_cull_types_generated.cppm"   # ★1-a2-i：MeshletCullItem / cullPush（反射单一真相源）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/cull_tables_types_generated.cppm"   # GPU cull 三张表的元素契约：CullEntry / CullSequence / CullCount（cull.comp 与 stream_fanout.comp 共用；替换 gpu_cull.cppm 手抄镜像）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_types_generated.cppm"    # RTGI 刀 4：ray query 探针两张 buffer 的元素契约 RtgiProbeRay / RtgiProbeHit（rtgi_probe 的 CPU 射线生成 + GPU 读回共用；纯值零设备 ⟹ rlbase）
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_grid_types_generated.cppm"  # RTGI 刀 5：SH9 探针网格两张 buffer 的元素契约 RtgiProbeGridCell / RtgiProbeGridColor（rtgi_bake 的落盘布局声明处；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/param_semantics_generated.cppm"
@@ -368,6 +373,9 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_tlas.cppm"   # 同上：TLAS 流分区 :tlas（buildTlas + 实例数组 helper + tlasDeviceAddress 出口）——刀 4 探针经它拿 TLAS 设备地址
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe.cppm"         # RTGI 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者，要 VkDevice → rlgfx；接口 unit 不含 vk 类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
 )
 
 set(RGL_SCENE_MODULE_SOURCES

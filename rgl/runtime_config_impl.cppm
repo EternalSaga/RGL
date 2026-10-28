@@ -292,26 +292,82 @@ static void readCoordinateBlock(const sol::table& root, RuntimeConfig& cfg, Runt
 }
 
 /**
- * `rtgi` 嵌套块解析：只有一枚**设备创建期**布尔门 `enabled`，缺块 / 缺键 = 保持结构体默认
- * （`rtgiEnabled = false` = 门关）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，
- * 无扁平键双读兼容——两个真相源是本项目反复登记的反模式）。
+ * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
+ * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
+ * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
+ * 两个真相源是本项目反复登记的反模式）。
  *
- * 与 coordinate 块同族（一枚创建期门、不搬系数），与 ssr/wet 的每帧调参块不同。本函数
+ * 读一个可选的三分量数字表键（`{ a, b, c }` 形态，同 applyShotFields 的 size 读法）；
+ * 缺键/缺分量 = 保持默认（不回落别的数——默认值真相源在成员初始化）。
+ * @param block 嵌套块表（调用方保证为表）
+ * @param key   键名
+ * @param dst   三分量目标（逐分量独立可选：给了几个写几个——与 size 的 [1][2] 同形）
+ */
+static void readDouble3Key(const sol::table& block, const char* key, std::array<double, 3>& dst) {
+	sol::table t = block[key];
+	if (!t.valid() || !t.is<sol::table>())
+		return;
+	for (size_t i = 0; i < dst.size(); ++i) {
+		sol::optional<double> v = t[i + 1];  // lua 下标从 1 起
+		if (v)
+			dst[i] = *v;
+	}
+}
+
+/**
+ * 读一个可选的三分量非负整数表键（`res = { 8, 4, 8 }` 形态，同 readDouble3Key 的读法）。
+ * 值域（每维 ≥ 2）刻意**不在配置层校验**——理由同 readWetBlock：配置层拦了消融/调试形态、
+ * 又管不住 RPC/直调的写入方，权威校验在唯一消费点 `RtgiBake::run`（非法 = Error 出声）。
+ */
+static void readUInt3Key(const sol::table& block, const char* key, std::array<uint32_t, 3>& dst) {
+	sol::table t = block[key];
+	if (!t.valid() || !t.is<sol::table>())
+		return;
+	for (size_t i = 0; i < dst.size(); ++i) {
+		sol::optional<uint32_t> v = t[i + 1];
+		if (v)
+			dst[i] = *v;
+	}
+}
+
+/**
+ * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
+ * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
+ * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
+ * 两个真相源是本项目反复登记的反模式）。
+ *
+ * 与 coordinate 块同族（创建期门、不搬每帧系数），与 ssr/wet 的每帧调参块不同。本函数
  * **只看配置**，不看设备能力：能力齐不齐由 `features.cppm` 的 `rtgiSupported` 在
  * `DeviceContext` 构造期判（配置层也判不了——那时物理设备还没选）。写了 true 而设备不齐
  * = 整体不启用 + 启动日志 `Device rtgi gate:` 那行出声，配置层刻意不拦也不 warn
  * （拦了 = 「写了 true 什么都不知道」的静默形态；出声的活由唯一能看见能力的那一处干）。
- * 键轨迹在块入口**无条件**记一枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径）。
+ * 键轨迹在块入口**无条件**记全部六枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径；
+ * `rtgi.grid` 表名一条 = present 采集会记它，llm_debug 先例）。
  * @param root runtime.lua 顶层表
  * @param cfg 写入目标（缺块/缺键时原样保留默认）
  * @param trace 键轨迹
  */
 static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("rtgi.enabled");
+	trace.read.emplace_back("rtgi.grid");  // 表名一条（llm_debug 先例）：present 采集会记它，键表必须有它
+	trace.read.emplace_back("rtgi.grid.aabb_min");
+	trace.read.emplace_back("rtgi.grid.aabb_max");
+	trace.read.emplace_back("rtgi.grid.res");
+	trace.read.emplace_back("rtgi.grid.rays_per_probe");
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
 	readBoolKey(rtgi, "enabled", cfg.rtgiEnabled);
+	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
+	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
+	sol::table grid = rtgi["grid"];
+	if (!grid.valid() || !grid.is<sol::table>())
+		return;
+	readDouble3Key(grid, "aabb_min", cfg.rtgiGridAabbMin);
+	readDouble3Key(grid, "aabb_max", cfg.rtgiGridAabbMax);
+	readUInt3Key(grid, "res", cfg.rtgiGridRes);
+	if (sol::optional<uint32_t> rays = grid["rays_per_probe"]; rays && *rays > 0u)
+		cfg.rtgiGridRaysPerProbe = *rays;
 }
 
 /** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析 + parseLlm。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */

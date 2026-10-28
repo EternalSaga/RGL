@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 82 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 92 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -58,6 +58,14 @@
 //                                    决定 C 的推导本体（G 夹逼 + bound ≤ 2·G_chord/c 的注入
 //                                    越界定理）/ 反半端到端（合成 4 像素场景四条注入各恰红
 //                                    一格 + 恒等注入识破）/ 弱格式三臂 / bin 读盘往返
+//     · `selftest_rtgi_grid.cpp`   = **rtgi-grid 闭式几何层**（RTGI 批 2 刀 5）：SH 基正交归一与
+//                                    分量顺序 / 球面多边形矩三个闭式锚（八分球、球冠 1/n² 收敛、
+//                                    裁剪方向）/ 精确系数（原点对称 ⟹ 奇数 l 恒 0；球冠对独立
+//                                    闭式；遮挡对参考求积）
+//     · `selftest_rtgi_grid_replay.cpp` = **rtgi-grid 累加与判决层**（同上，与被测层同缝切开：
+//                                    那边到 511 代码行顶护栏）：重放两套累加对拍手工实现 / 方差
+//                                    累加器接错源 / 紧容差与逐格判定与单调性判决线 / 反半四条
+//                                    端到端 + 恒等注入识破 + 无靶必抛
 //
 //   为什么 Checker 必须住在这里：`chk` **只在失败时打印** ⟹ 全绿时 stdout 只有一句汇总，
 //   这套自检**没有「逐条通过」的正向读数**。每个 TU 各抄一份 Checker 的后果不是编译不过，
@@ -67,7 +75,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 730
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 793
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -155,7 +163,7 @@ std::string captureStdout(F fn)
     return out;
 }
 
-// ── 82 条测试的声明（定义按仪器族分散在二十个 TU；调用顺序只写在 `cmdSelftest`）──
+// ── 92 条测试的声明（定义按仪器族分散在二十个 TU；调用顺序只写在 `cmdSelftest`）──
 void testSrgb(Checker& c);
 void testObjectId(Checker& c);
 void testRegion(Checker& c);
@@ -255,5 +263,19 @@ void testRtgiSceneFacts(Checker& c);
 void testRtgiClosedForm(Checker& c);
 void testRtgiSagitta(Checker& c);
 void testRtgiInject(Checker& c);
+
+// —— `rtgi_grid_*`（`rtgi-grid` SH9 探针网格闭式对拍，RTGI 批 2 刀 5）——
+// 五个测试的缝 = 被测层（SH 基 / 球面多边形矩 / 精确闭式 / 重放与逐格判定 / 反半注入器），
+// 逐条说明见 `selftest_rtgi_grid.cpp` 头注。全部闭式不启引擎。
+void testRtgiGridBasis(Checker& c);
+void testRtgiGridMoments(Checker& c);
+void testRtgiGridExact(Checker& c);
+void testRtgiGridReplay(Checker& c);
+void testRtgiGridSigma(Checker& c);
+void testRtgiGridRayClass(Checker& c);
+void testRtgiGridMonoLine(Checker& c);
+void testRtgiGridOperatorTeeth(Checker& c);
+void testRtgiGridTolerance(Checker& c);
+void testRtgiGridInject(Checker& c);
 
 }  // namespace RGL::imgqa

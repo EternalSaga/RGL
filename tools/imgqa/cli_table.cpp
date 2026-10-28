@@ -561,6 +561,9 @@ std::vector<SubcommandSpec> allSpecs()
     // 理由：-h 顺序只是打印序，不挪既有条目；它是「吃冻结配置目录的闭式对拍族」最新的一台，
     // 追加在尾不打断任何既有位置声明。
     append(rtgiHitsSpecs());
+    // `rtgi-grid` 紧跟 rtgi-hits（同一族「吃冻结配置目录的闭式对拍」的下一台，相邻能让 -h 的
+    // 读者看见「逐像素命中事实」与「逐探针 SH 系数」是同一套方法的两个粒度）。
+    append(rtgiGridSpecs());
     return table;
 }
 

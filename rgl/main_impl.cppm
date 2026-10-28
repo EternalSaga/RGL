@@ -34,6 +34,7 @@ import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2�
 import asset_table;
 import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS 装配表，门控构造）
 import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一次性 ray query 命中探针）
+import rtgi_bake;    // RTGI 刀 5：RtgiBake / RtgiBakeInput / RtgiGridParams（启动期 SH9 网格烘焙）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
 import vk_renderer;
@@ -253,6 +254,62 @@ void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry
 	};
 	if (auto ran = probe.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 探针运行失败：{}", ran.error().describe()));
+}
+
+/**
+ * RTGI 批 2 刀 5：门开时跑一次启动期 SH9 探针网格烘焙（契约见 main.cppm 声明处；
+ * brief → `docs/rtgi批2_场景TLAS.md` §1.11）。
+ *
+ * 颜色表按 **objectSlot 稠密排布**（决定 A 的兑现点，同 TLAS 实例数组）：扫
+ * `view<MeshRef, MaterialRef>`，每枚实体把 `AssetTable::getMaterial(...).baseColor` 的
+ * **线性域 rgb** 写进 `colors[objectSlot]`。两条自洽守卫（坏形态都在装配层这一跳发生，
+ * shader 与闭式侧都看不见）：① 同一 slot 被两枚实体领 = 排布坏了（`NextObjectSlot` 单调
+ * 领取的契约被破坏）；② 有 slot 没填到颜色 = TLAS 实例数组与 registry 视图不同序。
+ * 🔴 baseColor 不许在这里做任何色彩空间换算——线性域是 glTF 契约（loader 原样透传），
+ * 闭式侧从数据档读的也是线性域，两侧同域才谈得上对拍（决定 C）。
+ */
+void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
+	const AssetTable& assets, const RuntimeConfig& runtime, float tMax) {
+	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
+	std::vector<glm::vec3> colors(instanceCount);
+	std::vector<bool> filled(instanceCount, false);
+	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
+		const uint32_t slot = meshRef.objectSlot;
+		if (slot >= instanceCount)
+			throw std::runtime_error(fmt::format(
+				"rtgi: 网格烘焙颜色表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
+				slot, instanceCount));
+		if (filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
+		const glm::vec4& bc = assets.getMaterial(matRef.material).baseColor;
+		colors[slot] = glm::vec3{bc.x, bc.y, bc.z};  // 线性域原样透传（决定 C 的同域对拍前提）
+		filled[slot] = true;
+	});
+	for (uint32_t slot = 0; slot < instanceCount; ++slot)
+		if (!filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领色——实例数组与 registry 视图不同序",
+				instanceCount, slot));
+	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
+	const RtgiBakeInput input{
+		.tlasAddress = rtAssembly.tlasDeviceAddress(),
+		.tlasSize = rtAssembly.tlasSize(),
+		.instanceCount = instanceCount,
+		.instanceColors = std::move(colors),
+		.params = RtgiGridParams{
+			.aabbMin = glm::dvec3{runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1],
+				runtime.rtgiGridAabbMin[2]},
+			.aabbMax = glm::dvec3{runtime.rtgiGridAabbMax[0], runtime.rtgiGridAabbMax[1],
+				runtime.rtgiGridAabbMax[2]},
+			.resX = runtime.rtgiGridRes[0], .resY = runtime.rtgiGridRes[1],
+			.resZ = runtime.rtgiGridRes[2],
+			.raysPerProbe = runtime.rtgiGridRaysPerProbe,
+		},
+		.tMax = tMax,
+	};
+	if (auto ran = bake.run(input); !ran)
+		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
 }
 
 /**
@@ -637,6 +694,11 @@ int main() {
 		// 不 dispatch）。🔴 声明序必须在 rtAssembly **之后**（同作用域）：本类描述符引用 TLAS 的
 		// 设备地址，逆序析构才是"先毁探针、再毁它追的那枚 TLAS"（AGENTS 生命周期红线）。
 		RtgiProbe rtgiProbe(vkDevice, vkResources);
+		// RTGI 批 2 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 的缓存本体，**零消费者**）。门关 =
+		// 构造只存引用零 Vulkan 调用、下面的 run 调用点整条不进（"网格烘焙产生零命令"的构造性保证，
+		// 三枚截图锚逐位不变的前提）。🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS
+		// 设备地址，逆序析构才是"先毁烘焙器、再毁它追的那枚 TLAS"，AGENTS 生命周期红线）。
+		RtgiBake rtgiBake(vkDevice, vkResources);
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -727,6 +789,13 @@ int main() {
 		// 射线——"RT 在引擎里跑通"这句话到这一行才有读数（此前只到"数据在 GPU 里躺着"）。
 		if (vkDevice.rtgiEnabled())
 			runRtgiProbe(rtgiProbe, rtAssembly, registry);
+		// RTGI 批 2 刀 5：门开才跑启动期 SH9 探针网格烘焙（门关一行不执行 = 零分配零 shader
+		// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。🔴 时序 = buildSceneTlas 之后
+		// （烘焙吃 TLAS 设备地址）；与刀 4 探针**互不依赖**（两者都只消费 TLAS，网格不消费探针
+		// 产物），先后无契约。tMax 与探针同源（Camera::farPlane，绝对层相机）。
+		if (vkDevice.rtgiEnabled())
+			runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
+				registry.ctx().get<Camera>().farPlane);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

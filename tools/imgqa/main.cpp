@@ -31,12 +31,27 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace RGL::imgqa {
 
 namespace {
+
+/// `--config` 的展开口径：**相对路径按工程根展开，绝对路径原样用**。
+///
+/// 原来三处（`probe` / `rtgi-hits` / `rtgi-grid`）无条件写 `projectRoot() + "/" + config`，
+/// 传绝对目录会被拼成 `/home/…/RGL//tmp/…/scene.lua` 这种垃圾路径，报的是「读不到数据档」
+/// ——一个**看起来像配置问题**的错，实际是路径拼接。实测撞出来的：拿一份临时的 bistro 配置
+/// （绝对路径）跑 `imgqa rtgi-grid`，rc=3 停在读盘，根本没走到判据。
+/// 🔴 本函数只**放宽**输入（相对路径的行为逐字不变），不改任何判据口径。
+std::string configDirOrRoot(const std::string& configDir)
+{
+    // 用标准库判绝对性（Windows 的 `C:/…` 与 `//` UNC 一并覆盖），不手写盘符前缀判断。
+    const std::filesystem::path p(configDir);
+    return p.is_absolute() || configDir.empty() ? configDir : projectRoot() + "/" + configDir;
+}
 
 /// 注册表里有这条命令、三条分派链却都没接 = 表与 dispatch 分家（两处必须一起改）。
 /// 正常走不到：main 先查过 findSubcommand。
@@ -147,7 +162,7 @@ int dispatchRig(const std::string& cmd, const Args& P)
         // 与 qa/configs/analytic 的 direction = (0.642788,0,-0.766044) 配对。
         const auto a = parse3(P.get("--albedo"));
         const auto lv = parse3(P.get("--light"));
-        return cmdProbe(projectRoot() + "/" + P.get("--config"), P.integer("--x"),
+        return cmdProbe(configDirOrRoot(P.get("--config")), P.integer("--x"),
             P.integer("--y"), {a[0], a[1], a[2]}, P.number("--rough"), P.number("--metal"),
             {lv[0], lv[1], lv[2]}, P.number("--intensity"), P.integer("--tol"),
             P.has("--light") || P.has("--intensity"));
@@ -235,7 +250,12 @@ int dispatch(const std::string& cmd, const Args& P)
         // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开，同 `probe` 的
         // `--config` 惯例）。容差/界全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
         { "rtgi-hits", +[](const Args& a) {
-             return cmdRtgiHits(projectRoot() + "/" + a.get("--config"));
+             return cmdRtgiHits(configDirOrRoot(a.get("--config")));
+         } },
+        // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开）。网格参数从该目录
+        // runtime.lua 的 rtgi.grid 读，容差全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        { "rtgi-grid", +[](const Args& a) {
+             return cmdRtgiGrid(configDirOrRoot(a.get("--config")));
          } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())

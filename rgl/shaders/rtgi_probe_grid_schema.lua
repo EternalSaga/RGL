@@ -1,0 +1,92 @@
+-- rtgi_probe_grid_schema.lua
+-- RTGI 批 2 刀 5：世界空间 SH9 辐照度探针网格的两张 buffer 元素契约
+-- （rtgi_probe_grid.slang 的 RtgiProbeGridCell / RtgiProbeGridColor）经 C API 反射生成 C++ struct
+-- （generated/rtgi_probe_grid_types_generated.cppm），CPU 落盘/纹理拷贝与 GPU 写侧共用一份布局。
+--
+-- 🔴 **本表是「提取清单 + 交叉校验期望值」，布局真相源 = rtgi_probe_grid.slang 的字段声明序**。
+-- reflection_tool slang 子命令拿编译器实查的 size/字段偏移/字段类型与本表逐项比对，不等即
+-- [FAIL] 中止生成（tools/generator.cppm::validateSlangVertexLayout）。写错本表只会拒绝生成，
+-- 不会生成出错位的结构体。
+--
+-- 期望值（108 = 27×4 与 16 = 3×4 + pad）的**独立**判据在 tests/test_rtgi_bake.cppm
+-- ——那份不抄本表也不抄生成物，出处是"全标量、4B 对齐、零 padding"的闭式算术。
+--
+-- 为什么必须走反射管线（而不是手写字节 + static_assert）：R3 闸门要求 StructuredBuffer 的
+-- 元素类型在反射生成契约集合内——完整理由 → rtgi_probe.slang / rtgi_probe_grid.slang 文件头。
+return {
+    vertexLayouts = {
+        -- 一条探针 cell：9 个 radiance 投影系数 × rgb = 27 个标量 float，108B 零 padding。
+        -- 系数含义 / 落盘布局 = rtgi_probe_grid.slang 文件头（两侧共同契约的原文）。
+        {
+            name = "RtgiProbeGridCell",
+            stride = 108,
+            attributes = {
+                { name = "c0r", type = "float", offset = 0 },
+                { name = "c0g", type = "float", offset = 4 },
+                { name = "c0b", type = "float", offset = 8 },
+                { name = "c1r", type = "float", offset = 12 },
+                { name = "c1g", type = "float", offset = 16 },
+                { name = "c1b", type = "float", offset = 20 },
+                { name = "c2r", type = "float", offset = 24 },
+                { name = "c2g", type = "float", offset = 28 },
+                { name = "c2b", type = "float", offset = 32 },
+                { name = "c3r", type = "float", offset = 36 },
+                { name = "c3g", type = "float", offset = 40 },
+                { name = "c3b", type = "float", offset = 44 },
+                { name = "c4r", type = "float", offset = 48 },
+                { name = "c4g", type = "float", offset = 52 },
+                { name = "c4b", type = "float", offset = 56 },
+                { name = "c5r", type = "float", offset = 60 },
+                { name = "c5g", type = "float", offset = 64 },
+                { name = "c5b", type = "float", offset = 68 },
+                { name = "c6r", type = "float", offset = 72 },
+                { name = "c6g", type = "float", offset = 76 },
+                { name = "c6b", type = "float", offset = 80 },
+                { name = "c7r", type = "float", offset = 84 },
+                { name = "c7g", type = "float", offset = 88 },
+                { name = "c7b", type = "float", offset = 92 },
+                { name = "c8r", type = "float", offset = 96 },
+                { name = "c8g", type = "float", offset = 100 },
+                { name = "c8b", type = "float", offset = 104 },
+            },
+        },
+        -- instanceIndex → 命中辐照度（baseColor 线性域，pad 恒 0）。
+        {
+            name = "RtgiProbeGridColor",
+            stride = 16,
+            attributes = {
+                { name = "r",   type = "float", offset = 0 },
+                { name = "g",   type = "float", offset = 4 },
+                { name = "b",   type = "float", offset = 8 },
+                { name = "pad", type = "float", offset = 12 },
+            },
+        },
+        -- 逐射线命中事实（0 = miss，k+1 = instanceIndex k）。落盘记录本体（两侧共同契约）。
+        {
+            name = "RtgiProbeGridHitRec",
+            stride = 4,
+            attributes = {
+                { name = "instPlusOne", type = "uint", offset = 0 },
+            },
+        },
+        -- 命中计数（uint[2]：低档 / 高档各一格；整数原子和与次序无关）。
+        {
+            name = "RtgiProbeGridCounter",
+            stride = 4,
+            attributes = {
+                { name = "hits", type = "uint", offset = 0 },
+            },
+        },
+        -- 纹理平面暂存的一 texel（一个系数的 rgb + 恒 0 的 a；平面主序映射见 .slang 文件头）。
+        {
+            name = "RtgiProbeGridPlaneTexel",
+            stride = 16,
+            attributes = {
+                { name = "r", type = "float", offset = 0 },
+                { name = "g", type = "float", offset = 4 },
+                { name = "b", type = "float", offset = 8 },
+                { name = "a", type = "float", offset = 12 },
+            },
+        },
+    },
+}

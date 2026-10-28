@@ -119,6 +119,17 @@ namespace RGL {
 		{"g_hits", 2, true, true},
 	}};
 
+	// rtgi_probe_grid.comp.slang（7 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 7> kComputeBindings_rtgi_probe_grid_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_rays", 1, false, true},
+		{"g_colors", 2, false, true},
+		{"g_grid", 3, true, true},
+		{"g_hitCounter", 4, true, true},
+		{"g_planes", 5, true, true},
+		{"g_hitInst", 6, true, true},
+	}};
+
 	// stream_fanout.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_stream_fanout_comp_slang{{
 		{"cullTable", 0, false, true},
@@ -134,7 +145,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 10> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 11> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
@@ -144,6 +155,7 @@ namespace RGL {
 		{"meshlet_cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_meshlet_cull_comp_slang)},
 		{"mip_gen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_mip_gen_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
+		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 	}};
 

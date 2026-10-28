@@ -928,6 +928,14 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
 /// 「该打中什么」）。全部论证 → `rtgi_hits.cpp` 头注释；容差理由 → `imgqa check`。
 int cmdRtgiHits(const std::string& configDir);
 
+/// 世界空间 SH9 探针网格的闭式对拍（RTGI 批 2 刀 5，`rtgi-grid`）：引擎开着 rtgi.enabled 起跑
+/// → 读烘焙落盘的五件（probes/rays/hits/cells_r{R}/cells_r{4R}）→ 独立第二实现算出每探针每
+/// 系数该是多少并对拍。🔴 判「追交 + 加权 + 归约 + 存储」，**不判**「物理对不对」（决定 C）。
+/// 精度分四层（决定 D）：紧层重放 / l=0·l=1 真闭式 / l=2 参考求积（自身由 l=0 钉住）/ 误差
+/// 单调性。判据成对：反半在 cells 字节上注入 + 输入敏感性（改预设色 ⟹ 按精确预测变）+ 门关
+/// 零命令。全部论证 → `rtgi_grid.cpp` 头注释；容差理由 → `imgqa check`。
+int cmdRtgiGrid(const std::string& configDir);
+
 /// 时域阳性锚点（批 12.6 T4，docs/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
 /// 比值（另配 TAA 全关的确定性地板组）。三条硬判据，理由见 temporal.cpp 头注释。

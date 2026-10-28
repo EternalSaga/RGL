@@ -93,6 +93,14 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.coplanar",
 	"coordinate.rebase",
 	"rtgi.enabled",
+	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（llm_debug 先例：表形态块的键 =
+	// 表名一条 + `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
+	// 拼错的键（collectPresentKeys 头注释）。
+	"rtgi.grid",
+	"rtgi.grid.aabb_min",
+	"rtgi.grid.aabb_max",
+	"rtgi.grid.res",
+	"rtgi.grid.rays_per_probe",
 	"show_after",
 	"present_mode",
 	"ui_font",
@@ -141,11 +149,37 @@ bool isKnownRuntimeKey(std::string_view key) {
 }  // namespace
 
 /**
+ * 一层子键采集（collectPresentKeys 的循环体，拆出守认知复杂度红线）：字符串子键记
+ * `块.子键`；若该子键**自身是表**且键表声明了 `块.子键.` 前缀（= 它也是固定字段块，
+ * 刀 5 的 `rtgi.grid` 是第一个孙子级块）→ 再钻一层记 `块.子键.孙键`。深度上限 2；
+ * 数字子键（headless_size/llm_shot.size 的 [1][2]）不是字符串 ⟹ 天然不贡献。
+ * @param block 已带点分前缀的块名（顶层 = 裸名，二层 = `父.子`）
+ * @param sub 本层表
+ * @param depth 剩余可钻深度（顶层调用 = 2）
+ */
+static void collectPresentLevel(const std::string& block, const sol::table& sub,
+	RuntimeKeyTrace& trace, int depth) {
+	for (auto&& child : sub) {
+		sol::optional<std::string> ck = child.first.as<sol::optional<std::string>>();
+		if (!ck)
+			continue;
+		const std::string dotted = fmt::format("{}.{}", block, *ck);
+		trace.present.push_back(dotted);
+		if (depth <= 1 || !declaresNestedKeys(dotted)
+			|| child.second.get_type() != sol::type::table)
+			continue;
+		collectPresentLevel(dotted, child.second.as<sol::table>(), trace, depth - 1);
+	}
+}
+
+/**
  * 「文件里实际出现的键」采集（diagnostics 的 collectPresentKeys 同构，未知键 lint
  * 的输入；present 来自文件本体不来自读取动作）。顶层键照旧记；债-129 第三刀：键表声明了
- * `块.` 点分前缀的块**下钻一层**，子键以 `块.子键` 追加——块内拼错的键此前完全静默
- * （拍板 A「meshlet.enable 改名 28 处」的硬前置护栏，旧名按拍板原文引）。数组形子表（headless_size 的
- * [1][2]）子键是数字不是字符串键 ⟹ 天然不贡献；非表值跳过；只钻一层不递归。
+ * `块.` 点分前缀的块**下钻**，子键以 `块.子键` 追加——块内拼错的键此前完全静默
+ * （拍板 A「meshlet.enable 改名 28 处」的硬前置护栏，旧名按拍板原文引）。刀 5 起下钻
+ * 深度上限 = 2（`rtgi.grid` = 第一个孙子级固定字段块；既有块没有"声明了点分子的表值子键"
+ * ⟹ 它们的采集逐键不变）。数组形子表（headless_size 的 [1][2]）子键是数字不是字符串键
+ * ⟹ 天然不贡献；非表值跳过。
  * @param root 配置根表
  * @param trace 键轨迹（present 追加目标）
  */
@@ -157,10 +191,7 @@ export void collectPresentKeys(const sol::table& root, RuntimeKeyTrace& trace) {
 		trace.present.push_back(*k);
 		if (!declaresNestedKeys(*k) || kv.second.get_type() != sol::type::table)
 			continue;
-		const sol::table sub = kv.second.as<sol::table>();
-		for (auto&& child : sub)
-			if (sol::optional<std::string> ck = child.first.as<sol::optional<std::string>>())
-				trace.present.push_back(fmt::format("{}.{}", *k, *ck));
+		collectPresentLevel(*k, kv.second.as<sol::table>(), trace, 2);
 	}
 }
 

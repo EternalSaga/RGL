@@ -707,6 +707,27 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiEnabled = false;
 
+	/**
+	 * RTGI 探针网格烘焙的**网格参数**（configs/runtime.lua `rtgi.grid = { aabb_min/aabb_max/
+	 * res/rays_per_probe }`，RTGI 批 2 刀 5，决定 F）。**没有自己的门**——烘焙与探针同档
+	 * （`rtgiEnabled` 开才跑），这组键只给参数不给开关（再加一枚门 = "rtgi 开了但网格忘了开"
+	 * 的第三种启动形态，验收口径只认两种）。
+	 *
+	 * 默认值（本行成员初始化 = **唯一真相源**，lua 侧不写 fallback）给一枚与 proc_scene
+	 * 取景同量级的立方体：出厂 rtgi 门关 ⟹ 这些默认值到不了 GPU（"门关 = 零命令"由
+	 * `rtgiEnabled` 的创建期门构造性保证，同 rtgiEnabled 注释）。
+	 *
+	 * 🔴 AABB 是**绝对空间**（TLAS 住绝对空间，§1.6），且必须**显式写在场景配置里**——
+	 * 闭式侧（`imgqa rtgi-grid`）解析同一份配置拿同一组数，**不许自动算包围盒**（第二个
+	 * 来源，场景一改就漂）。消费链：loadRuntimeConfig → main 的 runRtgiGridBake →
+	 * `RtgiBake::run(RtgiBakeInput.params)`；判据 = tests/test_rtgi_bake.cppm（格点阵纯函数）
+	 * + `just rtgi-grid`（闭式对拍）。
+	 */
+	std::array<double, 3> rtgiGridAabbMin = {-4.0, 0.5, -4.0};
+	std::array<double, 3> rtgiGridAabbMax = {4.0, 4.5, 4.0};   ///< 须逐分量 > aabb_min（run 拒非法）
+	std::array<uint32_t, 3> rtgiGridRes = {8, 4, 8};           ///< 每维格点数（含两端点，须 ≥ 2）
+	uint32_t rtgiGridRaysPerProbe = 256;                       ///< 低档射线数 R（高档恒 = 4R，误差单调性判据）
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;
@@ -749,7 +770,7 @@ export struct RuntimeConfig {
  */
 export struct RuntimeKeyTrace {
 	std::vector<std::string> read;     ///< 解析器读过的键（解析器总是全量问一遍 = 与文件内容无关）
-	std::vector<std::string> present;  ///< 文件里实际出现的键名：顶层 + 固定字段块下钻一层的 `块.子键`（债-129 第三刀；开放 map 只记表名）
+	std::vector<std::string> present;  ///< 文件里实际出现的键名：顶层 + 固定字段块下钻的 `块.子键[.孙键]`（债-129 第三刀；深度上限 2，刀 5 的 rtgi.grid 是第一个孙子级块；开放 map 只记表名）
 };
 
 /**

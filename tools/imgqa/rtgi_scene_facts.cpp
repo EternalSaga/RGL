@@ -309,6 +309,10 @@ struct LoadedPreset {
     std::string type;
     RtgiShape shape;
     std::string role;
+    // 刀 5（决定 C 的颜色来源）：appearance.baseColor 的**线性域** rgb（glTF baseColorFactor
+    // 契约，loader 原样透传；引擎侧 MaterialAsset::baseColor 同域）。值域按数据档严格面：
+    // 三分量 ∈ (0,1] 且 alpha 恰 1——读错/越界 = 抛（「静默回落」正是本层点名的藏笔误形态）。
+    double cr = 0.0, cg = 0.0, cb = 0.0;
 };
 
 /// box：geometry 缺省 = 地面继承（halfExtent 稍后从第一枚声明了 geometry 的 box 取）。
@@ -366,6 +370,32 @@ void applyShape(LoadedPreset& p, const LuaValue& entry, const char* file)
     throw std::runtime_error(std::string(file) + ": 未知 shape '" + shape + "'");
 }
 
+/// appearance.baseColor = { r, g, b, a } → 线性域 rgb（刀 5 决定 C 的辐照度来源；与引擎
+/// MaterialAsset::baseColor 同域——两侧都从 procedural_presets.lua 取，一个数值不手抄）。
+/// 严格面逐条 = 数据档头：三分量 ∈ (0,1] 且 alpha 恰 1，越界 = 抛，不回落。抽成函数是
+/// 认知复杂度红线（parsePresetEntry 已贴阈值，先例 applyAaKey）。
+void loadPresetBaseColor(const LuaValue& entry, LoadedPreset& p, const char* file)
+{
+    const auto& app = need(entry, "appearance", file);
+    if (app.kind != LuaValue::Kind::Table)
+        throw std::runtime_error(std::string(file) + ": appearance 不是表");
+    const auto& bc = need(app, "baseColor", file);
+    if (bc.kind != LuaValue::Kind::Table || bc.items.size() != 4)
+        throw std::runtime_error(std::string(file) + ": baseColor 必须是四元素表");
+    double* into[3] = {&p.cr, &p.cg, &p.cb};
+    for (size_t i = 0; i < 4; ++i) {
+        if (bc.items[i].kind != LuaValue::Kind::Number)
+            throw std::runtime_error(std::string(file) + ": baseColor 分量不是数字");
+        const double v = bc.items[i].number;
+        if (!(v > 0.0) || !(v <= 1.0))
+            throw std::runtime_error(std::string(file) + ": baseColor 分量必须 ∈ (0,1]");
+        if (i == 3 && v != 1.0)
+            throw std::runtime_error(std::string(file) + ": baseColor alpha 必须恰为 1");
+        if (i < 3)
+            *into[i] = v;
+    }
+}
+
 LoadedPreset parsePresetEntry(const LuaValue& e, const char* file)
 {
     LoadedPreset p;
@@ -376,6 +406,7 @@ LoadedPreset parsePresetEntry(const LuaValue& e, const char* file)
         p.role = role->str;
     }
     applyShape(p, e, file);
+    loadPresetBaseColor(e, p, file);
     return p;
 }
 
@@ -472,6 +503,10 @@ void loadEntities(const LuaValue& scene, const std::vector<LoadedPreset>& preset
         inst.type = type;
         inst.role = preset->role;
         inst.shape = preset->shape;
+        // 刀 5 决定 C：命中辐照度 = 预设 baseColor（线性域，随形状一起从数据档带过来）。
+        inst.cr = preset->cr;
+        inst.cg = preset->cg;
+        inst.cb = preset->cb;
         inst.slot = slot++;
         fillPose(inst, e, file);
         facts.instances.push_back(std::move(inst));
@@ -481,16 +516,78 @@ void loadEntities(const LuaValue& scene, const std::vector<LoadedPreset>& preset
         facts.weakReason = "场景含不可建模 entity：" + firstUnmodeled;
 }
 
-RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir)
+// ── 网格参数装载（刀 5，决定 F）──────────────────────────────────────────────
+
+/// `{ a, b, c }` 三元组 → double[3]（必填；缺键/错型 = 抛）。
+void readVec3Required(const LuaValue& table, const std::string& key, double out[3],
+    const char* file)
+{
+    const auto& v = need(table, key, file);
+    if (v.kind != LuaValue::Kind::Table || v.items.size() != 3)
+        throw std::runtime_error(std::string(file) + ": 键 " + key + " 不是三元素表");
+    for (size_t i = 0; i < 3; ++i) {
+        if (v.items[i].kind != LuaValue::Kind::Number)
+            throw std::runtime_error(std::string(file) + ": " + key + "[" + std::to_string(i)
+                + "] 不是数字");
+        out[i] = v.items[i].number;
+    }
+}
+
+/// `rtgi.grid` 子表 → RtgiGridParams。三种形态三种行为（决定 F 的字面兑现）：
+///  · 缺 `rtgi` / 缺 `grid` / **`grid = {}` 空表** = present false，**不炸**。空表是交付配置
+///    （configs/runtime.lua）的写法，意思是"全部用 RuntimeConfig 成员默认值"——默认值的唯一
+///    真相源在引擎侧，闭式侧**不许抄一份**（抄了就是第二个来源，引擎改默认值它静默漂）。
+///    所以本仪器（rtgi-grid）遇到 present false 自己抛"配置里没写"，而不是替它补默认值。
+///  · 子表在场但键缺/键坏 = 抛（写了半截 = 手误，与"没写"是两件事）。
+void loadGridParams(const std::string& configDir, RtgiSceneFacts& facts)
+{
+    const char* file = "runtime.lua";
+    const LuaValue root = parseLuaFile(configDir + "/runtime.lua");
+    const auto* rtgi = root.find("rtgi");
+    if (rtgi == nullptr || rtgi->kind != LuaValue::Kind::Table)
+        return;
+    const auto* grid = rtgi->find("grid");
+    if (grid == nullptr || grid->kind != LuaValue::Kind::Table)
+        return;
+    if (grid->names.empty() && grid->items.empty())
+        return;  // 空表 = "用引擎默认"，见上
+    RtgiGridParams& g = facts.grid;
+    g.present = true;
+    readVec3Required(*grid, "aabb_min", g.aabbMin, file);
+    readVec3Required(*grid, "aabb_max", g.aabbMax, file);
+    double res[3] = {0, 0, 0};
+    readVec3Required(*grid, "res", res, file);
+    for (int i = 0; i < 3; ++i) {
+        if (res[i] != std::floor(res[i]) || res[i] < 2.0 || res[i] > 4096.0)
+            throw std::runtime_error(std::string(file)
+                + ": rtgi.grid.res 每维必须是 [2,4096] 的整数（含两端点格点阵）");
+        g.res[i] = static_cast<uint32_t>(res[i]);
+    }
+    const double rays = needNum(*grid, "rays_per_probe", file);
+    if (rays != std::floor(rays) || rays < 1.0 || rays > 1048576.0)
+        throw std::runtime_error(std::string(file)
+            + ": rtgi.grid.rays_per_probe 必须是 [1,2^20] 的整数");
+    g.raysPerProbe = static_cast<uint32_t>(rays);
+    for (int i = 0; i < 3; ++i)
+        if (!(g.aabbMax[i] > g.aabbMin[i]))
+            throw std::runtime_error(std::string(file)
+                + ": rtgi.grid.aabb_max 必须逐分量 > aabb_min");
+}
+
+RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
+    const std::string& presetPathOverride)
 {
     RtgiSceneFacts facts;
-    const std::vector<LoadedPreset> presets
-        = loadPresets(projectRoot() + "/rgl/data/procedural_presets.lua");
+    const std::string presetPath = presetPathOverride.empty()
+        ? projectRoot() + "/rgl/data/procedural_presets.lua"
+        : presetPathOverride;
+    const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     loadEntities(parseLuaFile(configDir + "/scene.lua"), presets, facts);
     const LuaValue camera = parseLuaFile(configDir + "/camera.lua");
     facts.tMax = needNum(camera, "far", "camera.lua");
     if (facts.tMax <= 0.0)
         throw std::runtime_error("camera.lua: far 必须 > 0");
+    loadGridParams(configDir, facts);
     return facts;
 }
 

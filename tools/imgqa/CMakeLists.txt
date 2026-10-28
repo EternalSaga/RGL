@@ -42,6 +42,8 @@ add_executable(imgqa
     # `rtgi-hits` 的 spec 段（RTGI 批 2 刀 4b-1，同各段的拆法：主表 491 代码行撞 500，
     # 缝按仪器切）。
     cli_table_rtgi.cpp
+    # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
+    cli_table_rtgi_grid.cpp
     analytic.cpp
     ao_metrics.cpp
     # `field_diff_metric.{h,cpp}` = **连续量差的 mean/p99 口径层**（债-154）。它被两台仪器共用：
@@ -134,6 +136,9 @@ add_executable(imgqa
     # `rtgi-hits` 判据段（RTGI 批 2 刀 4b-1，10 条：正半三条 + 非平凡性 + 反半四条 + 弱两条），
     # 缝按仪器切（同 block / ssr / 各 shadow 段）。
     judgments_table_rtgi.cpp
+    # `rtgi-grid` 判据段（RTGI 批 2 刀 5，13 条：正半五条 + 非平凡性 + 反半四条 + 敏感性 + 门关），
+    # 缝按仪器切（同各段）。
+    judgments_table_rtgi_grid.cpp
     # `selftest`（护栏逼的五刀：selftest.cpp 1927 代码行 > 500），缝按**被测仪器**切、
     # 缝说明全文见 `selftest.h` 头注释。`selftest.cpp` 留**地基**（image.cpp 的图像算子 +
     # judge.cpp 的判据/反模式注册表 + cli.cpp 的 CLI 注册表）与 `cmdSelftest` 汇总路由
@@ -206,6 +211,15 @@ add_executable(imgqa
     # 弱格式三臂 / bin 读盘往返，全部闭式不启引擎（合成场景直打 `rtgi_closed_form.cpp` 与
     # `rtgi_hits_inject.cpp`）。
     selftest_rtgi.cpp
+    # `rtgi-grid` 口径层（RTGI 批 2 刀 5）自检，全部闭式不启引擎（合成场景直打三个纯函数层）。
+    # 🔴 两刀，缝 = **被测层**（不是行数找空位）：`selftest_rtgi_grid.cpp` 打 `rtgi_grid_sh.cpp`
+    # （SH 基正交归一与分量顺序 / 球面多边形矩的三个闭式锚 / 精确系数对独立闭式与参考求积）；
+    # `selftest_rtgi_grid_replay.cpp` 打 `rtgi_grid_replay.cpp` + `rtgi_grid_inject.cpp`（重放两套
+    # 累加对拍手工实现 / 方差累加器接错源 / 紧容差与逐格判定与单调性线 / 注入器端到端含恒等注入
+    # 识破与无靶必抛）。切开的触发点：前者 511 代码行顶到工具侧 500 上限；两层的共同前提只有
+    # 几何夹具（已收敛到 `selftest_rtgi_grid_common.h`，**只造输入不含判据**），判据彼此不共享。
+    selftest_rtgi_grid.cpp
+    selftest_rtgi_grid_replay.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -452,7 +466,32 @@ add_executable(imgqa
     rtgi_scene_facts.cpp
     rtgi_closed_form.cpp
     rtgi_hits_inject.cpp
-    rtgi_hits.cpp)
+    rtgi_hits.cpp
+    # `rtgi-grid`（RTGI 批 2 刀 5：世界空间 SH9 探针网格的闭式对拍，brief = 同文档 §1.11）。
+    # 缝按**失效形态**切六个 TU（混在一起红了分不清是谁坏）：
+    #   · rtgi_grid_sh.cpp     = **SH 与闭式几何层**（纯函数）：基函数（double、从 π 推导）、
+    #     球面凸包剪影、球面多边形 0/1 阶矩、遮挡容斥、探针间隙。失效形态 = 「算错」。
+    #   · rtgi_grid_replay.cpp = **重放 / 参考求积 / 逐格判定层**（纯函数）：两套 MC 累加 +
+    #     逐射线追交对拍 + 经纬 GL 参考实现 + 三层容差里紧的那一层。同上「算错」。
+    #   · rtgi_grid_inject.cpp = **反半注入器**（纯函数）：cells 字节上造错值 + 「改没改」自检。
+    #   · rtgi_grid_engine.cpp = **引擎会话与产物读盘层**：配置副本 / 跑一次 / 五件读盘 /
+    #     汇总行解析。失效形态 = 「跑不成、读错盘、日志格式漂」，被三个臂共用。
+    #   · rtgi_grid_judge.cpp  = **判据比较层**：把已算好的四套数（GPU cells / 同命中重放 /
+    #     精确闭式 / 参考求积）比成 Verdict——CellRun 记账、逐格界与聚合 RMS 两条成对口径、
+    #     缝隙带偏置、归因点名。失效形态 = 「判据口径错」（容差放错、归因写死、聚合稀释单格）。
+    #     🔴 拆出的触发点：加进「逐格统计界」后 rtgi_grid.cpp 到 513 代码行顶护栏；切的是
+    #     「怎么把数比成判决」vs「数怎么弄来 / 三臂什么顺序 / 台账怎么落」这两条职责边界，
+    #     不是给编排层找空位（理由全文见 rtgi_grid_judge.h 头注释）。
+    #   · rtgi_grid.cpp        = **基线臂编排**：前提守卫 + 装配 GridCtx + 调判据 + 反半 + 台账。
+    #   · rtgi_grid_arms.cpp   = **两条额外臂**（再跑两次引擎）：输入敏感性、门关零命令。
+    #     缝 = 生命周期阶段——基线判据一行不依赖它们，它们抛了正半读数也已经在 stdout 上。
+    rtgi_grid_sh.cpp
+    rtgi_grid_replay.cpp
+    rtgi_grid_inject.cpp
+    rtgi_grid_engine.cpp
+    rtgi_grid_judge.cpp
+    rtgi_grid.cpp
+    rtgi_grid_arms.cpp)
 
 target_compile_features(imgqa PRIVATE cxx_std_23)
 target_include_directories(imgqa PRIVATE ${OpenCV_INCLUDE_DIRS})

@@ -218,6 +218,14 @@ rtgi-hits *ARGS="":
     @cmake --build {{ BUILD }} --target imgqa
     {{ BUILD }}/tools/imgqa/imgqa rtgi-hits {{ ARGS }}
 
+# rtgi-grid —— RTGI 批 2 刀 5：世界空间 SH9 探针网格的闭式对拍（imgqa rtgi-grid 的具名入口，
+# 要真设备：它自己开着 rtgi.enabled 起跑**三次**引擎——基线 / 改预设色 / 门关——再读烘焙产物）。
+# 默认 = qa/configs/proc_scene（网格参数显式写在它的 runtime.lua `rtgi.grid` 里）。
+# 判什么/判不了什么 → `imgqa -h rtgi-grid`；容差理由 → `imgqa check`。
+rtgi-grid *ARGS="":
+    @cmake --build {{ BUILD }} --target imgqa
+    {{ BUILD }}/tools/imgqa/imgqa rtgi-grid {{ ARGS }}
+
 
 # 重跑反射管线（**条数不在这里抄**——本行曾写「10 条」而 cmake 那处写「11 条」，同一件事两份
 # 副本漂了一个数，没人发现；清单的唯一真相源 = 本文件下方 rgl_reflect_* 调用）。

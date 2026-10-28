@@ -287,7 +287,10 @@ void testJudgmentFamilies(Checker& c)
     // 108 → 118：`rtgi-hits`（RTGI 批 2 刀 4b-1 逐像素闭式对拍）十条 = 正半三条（solid /
     // sphere / miss）+ 非平凡性 + 反半四条（字节注入必须恰红在注入格且 reason 对号）+ 弱模式
     // 两条（格式 / 非平凡性），正文在 `judgments_table_rtgi.cpp`。
-    c.chk("判据总数 == 118（族拆分最容易掉条目）", all.size() == 118, std::to_string(all.size()));
+    // 118 → 132：`rtgi-grid`（RTGI 批 2 刀 5 SH9 探针网格闭式对拍）十四条 = 正半六条（逐射线
+    // 追交 / 紧累加 / 精确 l=0·1 / 单调性 / 参考 l=2）+ 参考自检 + 非平凡性 + 反半四条 + 输入
+    // 敏感性 + 门关零命令，正文在 `judgments_table_rtgi_grid.cpp`。
+    c.chk("判据总数 == 132（族拆分最容易掉条目）", all.size() == 132, std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
         switch (j.family) {
@@ -630,6 +633,18 @@ int cmdSelftest()
     testRtgiClosedForm(c);
     testRtgiSagitta(c);
     testRtgiInject(c);
+    // `rtgi-grid`（RTGI 批 2 刀 5）：基 → 矩 → 精确闭式 → 重放/判定 → 反半（顺序 = 依赖序：
+    // 基换序或矩符号错了，后面三段的"对拍一致"毫无意义）。
+    testRtgiGridBasis(c);
+    testRtgiGridMoments(c);
+    testRtgiGridExact(c);
+    testRtgiGridReplay(c);
+    testRtgiGridSigma(c);
+    testRtgiGridRayClass(c);
+    testRtgiGridMonoLine(c);
+    testRtgiGridOperatorTeeth(c);
+    testRtgiGridTolerance(c);
+    testRtgiGridInject(c);
     std::printf("%s：%d 条失败\n", c.bad ? "自检失败" : "自检通过", c.bad);
     return c.bad ? 1 : 0;
 }

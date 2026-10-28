@@ -160,18 +160,19 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiProbePush, rayFlags) == 12);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 9 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 10 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 9 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度。
-	// 变异红线 ②：那条名单少一行 → 这里变 8 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 9);
+	// 10 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// （第 10 枚 = rtgi_probe_grid.comp.slang 的 RtgiProbeGridPush，RTGI 批 2 刀 5）。
+	// 变异红线 ②：那条名单少一行 → 这里变 9 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 10);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 9）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 9);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 10);
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {
