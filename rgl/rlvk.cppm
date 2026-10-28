@@ -28,7 +28,10 @@ using vk::AccelerationStructureBuildRangeInfoKHR;     // RTGI 刀 5b：逐几何
 using vk::AccelerationStructureBuildSizesInfoKHR;     // RTGI 刀 5b：getBuildSizes 的读数
 using vk::AccelerationStructureBuildTypeKHR;          // RTGI 刀 5b：eDevice（设备侧构建）
 using vk::AccelerationStructureCreateInfoKHR;         // RTGI 刀 5b：AS 句柄创建（buffer + size + type）
+using vk::AccelerationStructureDeviceAddressInfoKHR;  // RTGI 批 2 刀 3：BLAS 设备地址（TLAS 实例引用它）
+using vk::AccelerationStructureGeometryInstancesDataKHR;  // RTGI 批 2 刀 3：TLAS 的几何载荷（instances.data）
 using vk::AccelerationStructureGeometryKHR;           // RTGI 刀 5b：三角形几何描述
+using vk::AccelerationStructureInstanceKHR;           // RTGI 批 2 刀 3：一枚 TLAS 实例（64B，含位域）
 using vk::AccelerationStructureTypeKHR;               // RTGI 刀 5b：eBottomLevel
 using vk::ApplicationInfo;
 using vk::ArrayProxy;
@@ -257,6 +260,7 @@ using vk::SystemError;
 using vk::TimeDomainEXT;
 using vk::TimeDomainKHR;                      // Phase 9.3 eSwapchainLocalEXT / eClockMonotonic
 using vk::to_string;
+using vk::TransformMatrixKHR;  // RTGI 批 2 刀 3：3×4 行主序（48B，尺寸断言在 rt_assembly_impl）
 using vk::Viewport;
 using vk::WriteDescriptorSet;
 }

@@ -320,6 +320,21 @@ export std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent);
 export void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets);
 
 /**
+ * RTGI 批 2 刀 3：门开时扫 `view<MeshRef, Transform>` 建实例数组，调 `RtAssembly::buildTlas`
+ * 接成一枚 TLAS，并把"真正建进去的那份世界矩阵"经 registry ctx `RtgiTlasSnapshot` 交给帧循环
+ * 的首帧对账（决定 B）。门关 = 调用点整条不进，ctx 不 emplace = 对账零执行。
+ *
+ * 🔴 调用时序契约两条：① **实体注册之后**（`MeshRef` 那时才成形）；② `buildSceneBlas` 之后
+ * （实例数组引用的是逐资产的 BLAS 设备地址）。
+ *
+ * @param rtAssembly 装配表（须已 `submitBuilds()`；本函数自带一次 submit + wait）
+ * @param rg 场景 registry（只读 view + emplace 一个 ctx）
+ * @note 构建失败 → **抛** std::runtime_error（与 `buildSceneBlas` 同一条启动期 fail-fast 契约：
+ *       门是显式打开的，接不出来就是坏了，不许静默降级成"没接"）
+ */
+export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg);
+
+/**
  * Phase 5.5 环境 cubemap 上传（scene.lua environment 段，faces 按 Vulkan 层序 0-5）+
  * SceneEnv 回填（intensity/mipRange）。**调用序契约**：env 纹理走纹理段，白纹理首槽由段
  * 首固定校验；env 上传仍须在管线烘焙前完成（addModelEntry 查 getEnvTexture 烘焙 binding 4/5）。

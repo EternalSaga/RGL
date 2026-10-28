@@ -1,3 +1,8 @@
+module;
+// GMF 只放第三方头（STL 走 import rlstd，Vulkan 类型一个都不出现在本接口里）。
+// glm 先例 = render_list.cppm（成员就是 std::vector<glm::mat4>）；fmt 先例 = utils.cppm。
+#include <glm/glm.hpp>  // glm::mat4 / glm::dmat4（TLAS 实例的世界变换）
+#include <fmt/format.h>  // 纯函数失败消息拼装（placeTlasInstances 的可归因错误串）
 export module rt_assembly;
 
 import rlstd;
@@ -6,7 +11,8 @@ import vk_resources;
 import vkerror;
 
 /**
- * rt_assembly —— 启动期为每个网格资产建一枚 BLAS 的装配表（RTGI 批 1 刀 5b，rlgfx）
+ * rt_assembly —— 启动期为每个网格资产建一枚 BLAS、并把它们接成一枚 TLAS 的装配表
+ * （RTGI 批 1 刀 5b + 批 2 刀 3，rlgfx）
  *
  * ## 本模块存在的唯一理由：把"扩展启了"与"特性链了"焊成一次真实调用
  *
@@ -20,11 +26,31 @@ import vkerror;
  * ⟹ 本模块就是那次"真实调用"：**门开态必须真的建出加速结构来，建不出来就红**。这是 AGENTS 哲学
  * 第 1 条的正面对偶——单一来源不承重，"访问路径必须消费那个来源"才承重。
  *
- * ## 目前没有任何 shader 消费这些 BLAS（刻意，不是漏）
+ * ## 目前没有任何 shader 消费这些加速结构（刻意，不是漏）
  *
- * 第一个消费者是批 2 的 ray query pass，届时才需要 TLAS 与实例数组。本批"数据在 GPU 里躺着"就是
- * 全部交付（与 ★1-a0 的 `meshlet_geometry` 同一交付形态）。所以：本模块**不**建 TLAS、**不**写
- * descriptor heap 槽、**不**加 shader/dispatch——加了就是没有消费者的预留。
+ * 批 1 交付的是"数据在 GPU 里躺着"的孤立 BLAS；批 2 刀 3 把它们接成一枚**可追的 TLAS**（`traceRayEXT`
+ * 的入参是 TLAS 句柄，BLAS 只能作为实例数组里的 `accelerationStructureReference` 被引用）。但**射线
+ * 本身还没有**：第一个消费者是刀 4 的 ray query compute pass。所以本模块**不**建 descriptor heap 槽、
+ * **不**写 shader、**不** dispatch、**不**做每帧 refit（拍板 ⑥）——加了就是没有消费者的预留。
+ *
+ * ## TLAS 为什么与 BLAS 同生共死在同一个类里（批 2 刀 3 的结构决定）
+ *
+ * TLAS 实例数组里存的是 BLAS 的**设备地址**。若把两者拆成两个类分开持有，"BLAS 还活着吗"就变成一条
+ * 人肉析构次序契约（先毁 BLAS 后毁 TLAS = TLAS 里全是悬空地址，而它不报错、只在被追时读垃圾）。
+ * 同一个类 ⟹ 成员声明顺序就是那条契约的机器表达（见实现分区 `Impl`）。
+ *
+ * ### 决定 A：实例数组下标 = `objectSlot`（稠密无洞）
+ *
+ * ray query 提交命中后 `CommittedInstanceIndex()` 返回的是**实例数组下标**，**不是**
+ * `instanceCustomIndex`（`docs/rtgi批1_加速结构装配.md` §2 Q3 的分辨器读数）。而 `objectSlot` 由
+ * `NextObjectSlot` 单调领取 ⟹ 天然稠密 `0..M-1`。把数组按 slot 排布，刀 4 的着色器就能拿
+ * `instanceIndex` 直接当 `objectIndex` 查 `ObjectDraw` / 材质表，**不需要任何反查表**。
+ * 排布这件事住在纯函数 `placeTlasInstances` 里（判据 = tests/test_rtgi_tlas，无设备、`just test` 跑）。
+ *
+ * ### `instanceCustomIndex` 恒 0，**故意不填 objectSlot**
+ *
+ * 两者同值 ⟹ "误读 customIndex" 这类错在刀 4 的判据上**永远看不出来**（Q3 那条分辨器正是靠两者不同
+ * 才成立）。命中索引的唯一契约 = 数组下标。
  *
  * ## 为什么是一次 submit，而不是一千五百九十一次
  *
@@ -77,6 +103,13 @@ export struct BlasInput {
 	/** 索引元素个数（带索引时 = 3×三角形数；去索引时忽略）。 */
 	uint32_t indexCount;
 	/**
+	 * 资产表下标（= `MeshRef.asset`）。批 1 不需要它（BLAS 之间互不引用），批 2 刀 3 起**必需**：
+	 * TLAS 实例按 `assetId` 反查这枚 BLAS 的设备地址（`blasDeviceAddresses()` 的数组下标就是它）。
+	 * 🔴 由调用方逐资产给，而不是"按 `buildBlas` 的调用顺序隐含排布"——顺序排布在调用点改了之后
+	 * 不会有任何编译错误，只会让 TLAS 把 A 网格挂到 B 实例上（读起来仍是"合法的几何"）。
+	 */
+	uint32_t assetId;
+	/**
 	 * 日志与失败消息里的资产身份，必须静态存活（本字段是 string_view）。
 	 *
 	 * ⚠ 它**不进** VMA 逐分配台账：那条台账存的是 `const char*` 裸指针（债-31 要求静态字面量），
@@ -88,10 +121,156 @@ export struct BlasInput {
 };
 
 /**
+ * 一枚 TLAS 实例的**输入**描述（装配层喂给 `buildTlas`；批 2 刀 3）。
+ *
+ * 刻意不含任何 Vulkan 类型，也**不含 BLAS 地址**——地址由 `assetId` 经本类的地址表查出，
+ * 调用方因此拿不到"把地址填错一位"这个口子（同 `BlasInput` 不携带顶点格式的理由）。
+ */
+export struct TlasInstanceDesc {
+	/** = `MeshRef.objectSlot`：🔴 **实例数组下标**（决定 A；刀 4 拿它当 objectIndex 查表）。 */
+	uint32_t objectSlot = 0;
+	/** = `MeshRef.asset`：选哪枚 BLAS（= `blasDeviceAddresses()` 的数组下标）。 */
+	uint32_t assetId = 0;
+	/**
+	 * 世界矩阵 = `Transform::absolute`（绝对层 double = 唯一被写的那份世界矩阵）。
+	 * 取 double 而不是 float：收窄只发生在 `placeTlasInstances` 一处（且被单测钉住），而"谁负责收窄"
+	 * 若散在调用点，第二个消费者出现时就会有两种答案。⚠ 它与光栅每帧那份的对账红线 → 类注释决定 B。
+	 */
+	glm::dmat4 world{1.0};
+};
+
+/** 按 `objectSlot` 排布好的一枚实例（`placeTlasInstances` 的产物；🔴 数组下标就是 objectSlot）。 */
+export struct TlasPlacedInstance {
+	/** 已收窄成 float 的世界矩阵（TLAS 实例变换只有 float 这一档，double 版不存在）。 */
+	glm::mat4 world{1.0f};
+	/**
+	 * 该资产的 BLAS 设备地址。0 = **本槽还没填**（内部哨兵：合法地址恒非 0，
+	 * `VUID-…-pInfos-12281` 允许引用为 0，但那是"空实例"的写法，不是本函数的漏填形态）。
+	 */
+	uint64_t blasAddress = 0;
+};
+
+/**
+ * 3×4 **行主序**变换（48B）= `vk::TransformMatrixKHR::matrix` 那个成员的**构造入参类型**
+ * （hpp 里成员本体是 `ArrayWrapper2D<float,3,4>`，而它有一个非 explicit 的构造函数正是从本类型来的
+ * ⟹ 本类型不是第二个布局真相源，而是那个成员的赋值接口）。
+ */
+export using TlasRowMajor3x4 = std::array<std::array<float, 4>, 3>;
+
+/**
+ * `VkAccelerationStructureInstanceKHR::instanceCustomIndex` 的取值：**恒 0**。
+ *
+ * 🔴 故意**不**填 `objectSlot`。两者同值 ⟹ "误读 customIndex" 这类错在刀 4 的判据上永远看不出来
+ * （`docs/rtgi批1_加速结构装配.md` §2 Q3 那条分辨器正是靠两者不同才成立）。命中索引的唯一契约 =
+ * 数组下标（决定 A）。判据 = tests/test_rtgi_tlas「四枚实例常量」那条（改值即红）。
+ */
+export constexpr uint32_t kTlasInstanceCustomIndex = 0u;
+
+/**
+ * 实例的可见性掩码：**全 1** = 任何射线过滤掩码都命中。
+ *
+ * 0 是"默认全剔"的物理形态——射线照发、一条不中，而画面照样是满的（刀 4 之前连这个都看不见）。
+ * 射线侧的过滤层真要建，也从射线 `rayMask` 那侧建，不靠把实例掩码清零来"隐藏"几何。
+ */
+export constexpr uint32_t kTlasInstanceMask = 0xFFu;
+
+/**
+ * 实例的 SBT 记录偏移：**恒 0**。本路线没有 RT 管线（拍板 ⑤ 只开 ray query），
+ * `VkStridedDeviceAddressRegionKHR` 那套根本不存在，本字段没有第二个合法值。
+ */
+export constexpr uint32_t kTlasInstanceSbtRecordOffset = 0u;
+
+/**
+ * 实例级 flags：**恒 0** = 不在实例级覆盖剔除与不透明度（夹具同口径：Q5 只由射线 flags 决定，
+ * 归因才干净）。以后要 `eForceOpaque` / 不透明度微图时改这里，一处。
+ */
+export constexpr uint32_t kTlasInstanceFlags = 0u;
+
+// 🔴 四枚取值必须落在各自**位域宽度**内（`VkAccelerationStructureInstanceKHR` 的
+// `instanceCustomIndex:24 / mask:8 / instanceShaderBindingTableRecordOffset:24 / flags:8`）。
+// 越界不报错、只被**静默截断**（mask 写成 0x1FF ⟹ 实际存进去 0xFF；customIndex 写成 1<<24 ⟹ 实际 0）。
+// 这四条断言把"以后改常量手滑"从运行期静默错换成编译期错（AGENTS 哲学 4：让错的东西编不过）。
+static_assert(kTlasInstanceCustomIndex < (1u << 24));
+static_assert(kTlasInstanceMask < (1u << 8));
+static_assert(kTlasInstanceSbtRecordOffset < (1u << 24));
+static_assert(kTlasInstanceFlags < (1u << 8));
+
+/**
+ * 4×4 **列主序**（glm / 引擎对象矩阵表）→ TLAS 实例要的 3×4 **行主序**（纯函数）。
+ *
+ * 式子 `out[row][col] = world[col][row]`（glm 的下标是 `[列][行]`）。🔴 **不能 memcpy**：两侧都是
+ * 48/64B 的 float 数组，memcpy 编得过、跑得通、VVL 一声不响，只有几何会"斜着摆"
+ * （`docs/rtgi批1_加速结构装配.md` §2 Q4 实测：转置写错时命中点逐分量不符）。
+ * 第 4 行（透视分量）被丢弃——TLAS 实例变换只吃仿射，规范里没有 4×4 的实例矩阵。
+ *
+ * @param world 4×4 列主序世界矩阵
+ * @return 3×4 行主序（调用点直接赋给 `vk::AccelerationStructureInstanceKHR::transform.matrix`）
+ */
+export inline TlasRowMajor3x4 instanceTransformRowMajor(const glm::mat4& world) {
+	TlasRowMajor3x4 out{};
+	for (uint32_t row = 0; row < 3u; ++row)
+		for (uint32_t col = 0; col < 4u; ++col)
+			out[row][col] = world[col][row];
+	return out;
+}
+
+/**
+ * 实例描述 → 「下标 = objectSlot」的稠密实例数组 + 逐槽 BLAS 地址（纯函数，零设备）。
+ *
+ * 本函数是**决定 A 的唯一落点**，也是本刀唯一"错了以后刀 4 会永久背一张反查表"的地方，
+ * 所以它不碰设备、不碰 Vulkan 类型，判据全在 `tests/test_rtgi_tlas.cppm`（`just test` 跑）。
+ *
+ * 三条拒绝（每条都是"静默分叉"的物理形态，宁可拒启动也不往下录）：
+ *  1. **槽重复**：同一个 objectSlot 两条实例 ⟹ 后者覆盖前者，被覆盖那条几何**从射线世界里消失**；
+ *  2. **槽空洞**：稠密是"instanceIndex 直接当 objectIndex"的前提，有洞 = 某个 objectIndex 背后
+ *     没有实例，光栅画着而射线打不到，且画面照样是满的；
+ *  3. **地址缺失/为 0**：`assetId` 越出地址表、或那枚资产根本没建出 BLAS。
+ *
+ * @param instances 实例描述（顺序**无关**——输出按 objectSlot 排，不认输入序）
+ * @param blasAddressByAsset 逐资产 BLAS 设备地址（= `blasDeviceAddresses()`）
+ * @return 成功 = 下标即 objectSlot 的稠密数组；Error = 上述三条之一（消息里带具体槽号/资产号）
+ */
+export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasInstances(
+	std::span<const TlasInstanceDesc> instances, std::span<const uint64_t> blasAddressByAsset) {
+	if (instances.empty())
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			"rtgi: TLAS 实例数组为空——门开着而场景没有 MeshRef 实体（不建空 TLAS）"});
+	// 先扫一遍定长度：objectSlot 是单调领取的稠密号，故上界 = max+1（不排序、不压紧）。
+	uint32_t slotCount = 0;
+	for (const auto& desc : instances)
+		slotCount = std::max(slotCount, desc.objectSlot + 1u);
+	std::vector<TlasPlacedInstance> placed(slotCount);  // blasAddress 默认 0 = "本槽还没填"的哨兵
+	for (const auto& desc : instances) {
+		if (placed[desc.objectSlot].blasAddress != 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS 实例槽 {} 重复（资产 {}）——一个槽两条实例，先录的那条会静默消失",
+				desc.objectSlot, desc.assetId)});
+		if (desc.assetId >= blasAddressByAsset.size())
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 槽 {} 引用的资产 {} 越出 BLAS 地址表（表长 {}）——MeshRef 晚于 buildSceneBlas？",
+				desc.objectSlot, desc.assetId, blasAddressByAsset.size())});
+		const uint64_t address = blasAddressByAsset[desc.assetId];
+		if (address == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 槽 {} 的资产 {} 没有 BLAS 设备地址（buildSceneBlas 未覆盖该资产）",
+				desc.objectSlot, desc.assetId)});
+		// 🔴 double → float 的唯一收窄点（TLAS 实例矩阵只有 float 这一档）
+		placed[desc.objectSlot] = TlasPlacedInstance{glm::mat4(desc.world), address};
+	}
+	// 空洞检查放在填完之后：哨兵 0 恰好就是"没被任何实例认领的槽"。
+	for (uint32_t slot = 0; slot < slotCount; ++slot)
+		if (placed[slot].blasAddress == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS 实例数组在槽 {} 处有洞（共 {} 槽）——objectSlot 不再稠密，"
+				"刀 4 的 instanceIndex→objectIndex 直查随之失效", slot, slotCount)});
+	return placed;
+}
+
+/**
  * 启动期加速结构装配表。门开才有条目；门关 = 空容器、零 Vulkan 调用。
  *
  * 用法（装配层，顺序固定）：构造 → 逐资产 `buildBlas`（只录制）→ `submitBuilds()`（提交 + 等待 +
- * 汇总日志）。析构只做销毁。
+ * 汇总日志）→ 实体注册期 `buildTlas(实例数组)`（自带一次提交 + 汇总日志）。析构只做销毁。
  */
 export class RtAssembly {
    public:
@@ -136,6 +315,39 @@ export class RtAssembly {
 	 * @return 条目数
 	 */
 	[[nodiscard]] uint32_t count() const;
+
+	/**
+	 * 用实例数组建**一枚** TLAS（批 2 刀 3）。与 BLAS 那批分开提交：本函数自己
+	 * `end()` → 一次 submit → 一次 wait → 打汇总行（调用点晚于 `submitBuilds()`——
+	 * `MeshRef` 要到实体注册期才成形，见 main 的接线注释）。
+	 *
+	 * 内部依次做：查三条设备上限并核对 `maxInstanceCount` → `placeTlasInstances`（决定 A）→
+	 * 逐实例 `fillInstanceTransform` + 填位域 → 分配 host-visible 实例数组 buffer（CPU 直写）→
+	 * 复用那块倍增 scratch → `cmdBuildAccelerationStructuresKHR`（`geometryType` = eInstances、
+	 * `geometryCount` = 1、`primitiveCount` = 实例数）。
+	 *
+	 * @param instances 实例描述（顺序无关；下标契约由 `placeTlasInstances` 保证）
+	 * @return 成功 = TLAS 已在设备上构建完成；Error = 门关 / 排布三条拒绝 /
+	 *         `maxInstanceCount` 不够（🔴 **不是静默截断**）/ 分配或构建失败
+	 */
+	[[nodiscard]] std::expected<void, Error> buildTlas(std::span<const TlasInstanceDesc> instances);
+
+	/**
+	 * 逐资产的 BLAS 设备地址表（🔴 数组下标 = `BlasInput::assetId`；门关 = 空）。
+	 *
+	 * 地址在**句柄创建后**即可查（不必等 `submitBuilds()`），但它的**内容**要到提交后才被 GPU 看见。
+	 * @return 常量引用的地址表（本类持有，调用方不拥有）
+	 */
+	[[nodiscard]] const std::vector<uint64_t>& blasDeviceAddresses() const;
+
+	/**
+	 * 真正建进 TLAS 的那份世界矩阵（🔴 数组下标 = objectSlot；门关 / 未建 TLAS = 空）。
+	 *
+	 * 存在的理由 = **决定 B 的首帧对账**：对账要比的两侧必须是"TLAS 里实际有的那一份"，
+	 * 而不是装配层"打算写进去的那一份"。读它的是 registry ctx `RtgiTlasSnapshot` 的装配点。
+	 * @return 常量引用的矩阵表（本类持有，调用方不拥有）
+	 */
+	[[nodiscard]] const std::vector<glm::mat4>& tlasWorldMatrices() const;
 
    private:
 	/**

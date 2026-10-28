@@ -876,4 +876,30 @@ export struct WetAnchor {
 	glm::dvec3 position{};  ///< 场景锚（绝对层）。出厂场景（entity 不写 position）⟹ 恰 (0,0,0)
 };
 
+/**
+ * TLAS 实例的世界矩阵快照（registry context，RTGI 批 2 刀 3 决定 B）。
+ *
+ * ## 它存在的全部理由：把"静默分叉"变成"出声"
+ * TLAS 实例取的是 `Transform::absolute`（注册期定型的**静态**真相源，**绝对空间**），而光栅每帧吃的是
+ * `RenderListState::matrices[slot]` = `toRelativeModel(spin.matrix, tf.absolute, origin.position)`
+ * （**减过渲染原点的相对空间**）。所以两份**天然差一个渲染原点平移**（出厂 `coordinate.rebase`
+ * 默认门开，本机实测原点 `(1.102, 0.750, 1.047)`），那是**按设计的事实**、不是坏了 —— 刀 4 必须
+ * 把原点加回射线原点，否则 GI 整体偏移（硬约束 → `docs/rtgi批2_场景TLAS.md` §1.6）。
+ * ⟹ 首帧的逐槽对账**扣掉这一个已知平移**、只对**残差**出声（残差 ≠ 0 才是真分叉：spin 开 /
+ * 动态物体 / 资产变换算错）。判据与算法住 `coordinate_rebase::reconcileTlasTransforms`
+ * （那里才有全仓唯一的那条减法），检查点 = `ecs` 帧循环 systems 链之后。
+ *
+ * ## 为什么 ctx 住 scene_context、函数住 coordinate_rebase
+ * ctx 是 registry 值类型（与 `WetAnchor` 同族）；而 `coordinate_rebase` 已经 `import scene_context`
+ * （复用 `quantizeShadowDistance`），函数若留在本模块就得反向 import `coordinate_rebase`
+ * ⟹ 同层循环 import（分层护栏 error）。留在 coordinate_rebase 还顺带满足另一条：对账算式
+ * **必须**用引擎那一条减法，自己再写一遍就是给"渲染原点怎么参与"开第二个真相源。
+ * 生产 = main 装配层（从 `RtAssembly::tlasWorldMatrices()` 拷一份，即"真正建进 TLAS 的那一份"）；
+ * **门关 = 本 ctx 根本不 emplace = 检查零执行**（存在即生效）。
+ */
+export struct RtgiTlasSnapshot {
+	/** 🔴 下标 = objectSlot；值 = 建 TLAS 实例时用的那份世界矩阵（float，已收窄，**绝对空间**）。 */
+	std::vector<glm::mat4> worldBySlot;
+};
+
 }  // namespace RGL

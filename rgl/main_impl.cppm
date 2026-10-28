@@ -185,6 +185,7 @@ void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
 			.vertexStride = mesh.vertexStride,
 			.indexAddress = indexed ? mesh.indexBuffer->getDeviceAddress() : 0,
 			.indexCount = mesh.indexCount,  // 取字段，不按 triangleCount * 3 反推（理由见 MeshAsset::indexCount）
+			.assetId = id,  // TLAS 实例靠它反查这枚 BLAS 的设备地址（批 2 刀 3）
 			// label 只进错误消息，两种几何各一枚字面量（够归因到"哪条路"）；必须是静态存活的
 			// 字面量——BlasInput::label 是 string_view，在这里拼 std::string 会当场悬空。
 			.label = indexed ? "mesh/builtin" : "mesh/model",
@@ -197,6 +198,37 @@ void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
 	if (auto submitted = rtAssembly.submitBuilds(); !submitted)
 		throw std::runtime_error(fmt::format("rtgi: BLAS 批量提交失败：{}",
 			submitted.error().describe()));
+}
+
+/**
+ * RTGI 批 2 刀 3：门开时把场景实体接成一枚 TLAS（契约见 main.cppm 声明处）。
+ *
+ * 实例数组的两条排布事实（都在 `RtAssembly` 那侧，本函数只搬场景事实）：
+ *  · 下标 = `MeshRef.objectSlot`（决定 A）——`placeTlasInstances` 里做，三条拒绝也在那儿；
+ *  · 世界矩阵 = `Transform::absolute`（决定 B 的另一半：与光栅那份的对账在帧循环里，
+ *    本函数负责把"真正建进 TLAS 的那一份"经 `RtgiTlasSnapshot` 交给它）。
+ *
+ * ⚠ 视图与光栅那条**刻意不同**：这里扫 `view<MeshRef, Transform>`（射线打得到 ≠ 画得出来，
+ * 无管线条目 / 0 三角形的实体照样进 TLAS），而 `renderListSystem` 扫的是
+ * `view<Transform, MeshRef, MaterialRef, CullSphere>` 再加两条守卫。两者的差集不是静默的：
+ * 首帧对账的 `光栅未写=` 计数把它读出来（读数进 INFO 行）。
+ */
+void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
+	std::vector<TlasInstanceDesc> instances;
+	instances.reserve(rg.ctx().get<NextObjectSlot>().next);  // 稠密 0..M-1（NextObjectSlot 单调领取）
+	rg.view<MeshRef, Transform>().each([&](const MeshRef& meshRef, const Transform& tf) {
+		// 🔴 指定初始化（债-118，同 buildSceneBlas 那条理由）
+		instances.push_back(TlasInstanceDesc{
+			.objectSlot = meshRef.objectSlot,
+			.assetId = meshRef.asset,
+			.world = tf.absolute,
+		});
+	});
+	if (auto built = rtAssembly.buildTlas(instances); !built)
+		throw std::runtime_error(fmt::format("rtgi: TLAS 构建失败：{}", built.error().describe()));
+	// 决定 B 的快照：读的是 `RtAssembly` 里**真正建进 TLAS 的那一份**（不是上面拼的 desc——
+	// 那样对账比的就是"我打算写的"vs"光栅用的"，而 TLAS 里到底有什么仍然没人看过）。
+	rg.ctx().emplace<RtgiTlasSnapshot>(RtgiTlasSnapshot{rtAssembly.tlasWorldMatrices()});
 }
 
 /**
@@ -653,6 +685,14 @@ int main() {
 		// ★M-1a：第四步就地建 MDI 行表载体（容量读的是本函数 emplace 的选级表 = 生效事实）。
 		wireMeshletPostRegistration(registry, assets, meshletAssets, assetTable, shaderRegistry,
 			vkResources, configs.runtime, vkDevice, meshletAssembly);
+
+		// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
+		// 🔴 时序契约 = **实体注册之后**（`MeshRef` 要到 registerSceneEntities 才成形，晚于
+		//    uploadModelAssets；实例数组要读它的 objectSlot/asset）且在 buildSceneBlas 之后
+		//    （`RtAssembly` 得先有逐资产的 BLAS 设备地址）。与 assembleBackEnd **无依赖**：
+		//    本刀没有任何 shader 消费这枚 TLAS（第一个消费者是刀 4 的 ray query pass）。
+		if (vkDevice.rtgiEnabled())
+			buildSceneTlas(rtAssembly, registry);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

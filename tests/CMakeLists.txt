@@ -169,6 +169,12 @@ set(RGL_TEST_SOURCES
     test_rt_assembly.cppm          # gpu 套件 RTGI 批 1 刀 1：BLAS/TLAS 装配 + ray query 命中事实 vs CPU 闭式
                                      # —— Q1…Q7 的读数（自建带 RT 能力的 device，引擎侧零改动）
                                      # —— 棋盘/水平梯度/垂直梯度三条（后两条是对称对，只改对一轴必红）
+     test_rtgi_tlas.cppm            # RTGI 批 2 刀 3（**纯 CPU**，零设备）：TLAS 装配里"今天所有判据面都看不见"的那三条
+                                      # —— 转置五形态逐格闭式（含"不转置必红"的非对称形态 + 对称形态枚数绊线）
+                                      # —— 实例数组下标 = objectSlot（乱序输入；地址按 assetId 查、世界矩阵按槽放）
+                                      # —— 五条拒绝（空/重复槽/空洞/越表/零地址）+ 错误消息两两不同 + 合法形态不误报
+                                      # —— 四枚实例常量钉值 + 与 vk 位域读回对账（mask 清零 = 射线一条不中）
+                                      # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
     test_mdi_drawindex.cppm          # gpu 套件 MDI 门：DrawIndex 语义 × stride16 × 零计数不跳号（docs/mdi_plan.md §6）
     test_mdi_task_probe.cppm         # gpu 套件 ★M-2 task 路机制探针：DrawIndex 只在 task 入口 + payload 通路自证 + 守卫 mesh 毒化检测器（docs/mdi_plan.md §19.12）
     test_meshlet_geometry.cppm       # gpu 套件 ★1-a0：簇产物 4 段 GPU 上传的设备级逐字节回读校验

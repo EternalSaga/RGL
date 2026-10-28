@@ -369,4 +369,115 @@ export glm::dvec2 wetAnchorOffset(const glm::dvec3& origin, const glm::dvec3& an
 	return glm::dvec2 { static_cast<float>(delta.x), static_cast<float>(delta.z) };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// RTGI 批 2 刀 3（决定 B 的第二版）：TLAS ↔ 光栅 首帧对账，**只对残差出声**
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// ## 为什么这三样住在本模块，而 ctx `RtgiTlasSnapshot` 住在 scene_context
+// 对账的算式**必须**用全仓唯一那条「绝对 → 相对」减法（本文件的 `toRelative`）——自己再写一遍
+// `m[3] -= origin` 就是给"渲染原点怎么参与"开第二个真相源，而这条检查判的**正是它**。
+// 而 `coordinate_rebase` 已经 `import scene_context`（复用 `quantizeShadowDistance`），函数若留在
+// 那边就得反向 import 本模块 ⟹ 同层循环 import（分层护栏 error）。
+//
+// ## 为什么判据从"原始偏差"换成"残差"（2026-10-28 改判，owner 拍定）
+// TLAS 住**绝对空间**（`Transform::absolute`），光栅住**减过渲染原点的相对空间**，所以两份**天然差
+// 一个原点平移**。出厂 `coordinate.rebase` 默认门开 ⟹ 按原始偏差判就是**每次启动必响、永远响**
+// （owner 亲跑的单变量实验：rebase=true 偏差 1.102e+00 = 原点 x；rebase=false 偏差 0.000e+00，
+// 1591 槽全比对）。
+// 恒响的警告等于没有警告：它会把人训练成跳过 `warnings=1`，于是真分叉来的时候它混在噪音里没人看见
+// （同 `docs/rtgi_plan.md` 里 `layoutDrift` 那一族"加了东西反而让判据失效"）。
+// ⟹ 现在**扣掉原点这一个已知量**，只对残差出声。这条检查真正判的是
+// **spin / 动态物体 / 资产变换算错**；rebase 平移不再判它——那是按设计的事实，刀 4 要显式把原点
+// 加回射线原点（硬约束 → `docs/rtgi批2_场景TLAS.md` §1.6）。
+
+/**
+ * 首帧 TLAS ↔ 光栅 对账的**读数**（每个数各对应一种不同的失效，缺一就没法归因）。
+ */
+export struct TlasReconcileReport {
+	uint32_t compared = 0;  ///< 真正比过的槽数（0 = 判据没跑到，别把"没 WARN"读成"对上了"）
+	/**
+	 * 光栅侧仍是 `resize` 的单位阵初值、而 TLAS 侧不是 ⟹ 这条实体**没进光栅那条 view**
+	 * （缺 MaterialRef/CullSphere，或资产无管线条目 / 0 三角形）。比它只会得到"初值 vs 真矩阵"
+	 * 的假残差，所以跳过不比——但**计数进 INFO 行**，"跳过"不是静默的。
+	 */
+	uint32_t rasterUnwritten = 0;
+	/** TLAS 有而光栅表没有的槽数（表长不够 = `kSceneMatrixCapacity` 那条容量契约破了）。 */
+	uint32_t beyondRaster = 0;
+	uint32_t worstSlot = 0;  ///< 最大**残差**落在哪个槽（可归因到具体实体）
+	/**
+	 * 🔴 **残差**（WARN 判在它上面）= 逐槽比 `raster[slot]` 与 `toRelative(tlas[slot], origin)`
+	 * 的最大分量差。出厂（rebase 开 + spin 关）实测 **1.192e-07**（float32 收窄的噪声底，见下面
+ * `kTlasReconcileWarn` 的口径），WARN 判在它上面。
+	 */
+	double maxResidual = 0.0;
+	/**
+	 * **原始**偏差（不扣原点），只进 INFO 行。留它的理由：只剩残差的话，将来有人看到"残差 0 但
+	 * 两份数值不同"会以为检查没跑；这个数就是"扣掉的那一个已知量"本身（≈ |渲染原点|）。
+	 */
+	double maxDeviation = 0.0;
+};
+
+/**
+ * 逐槽比对两份 per-objectSlot 世界矩阵表，**扣掉渲染原点这一个纯平移**（纯函数，零设备）。
+ *
+ * 期望值出处 = 闭式手算（`tests/test_rtgi_tlas` 三条新用例：阳性锚点"扣了原点 ⟹ 残差恰 0 而原始
+ * 偏差 = 原点量级" / 反向"额外平移 0.25 ⟹ 残差 = 0.25 且槽号对" / spin 形态"残差不为 0"），
+ * **不取被测码的输出当期望值**。
+ *
+ * @param raster 光栅那份（`FrameDrawList::sceneData.objectMatrices`，下标 = objectSlot，相对空间）
+ * @param tlas TLAS 那份（`RtgiTlasSnapshot::worldBySlot`，绝对空间）
+ * @param origin **本帧**渲染原点（`RenderOrigin::position`，绝对层）——🔴 必须与光栅那份**同一帧
+ *        同一个值**，否则扣的就不是同一个量，残差立刻变成假的
+ * @return 读数（调用方据 `maxResidual` 打 WARN、两个数都进 INFO）
+ */
+export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::mat4> raster,
+	std::span<const glm::mat4> tlas, const glm::dvec3& origin) {
+	TlasReconcileReport report;
+	const auto shared = std::min(raster.size(), tlas.size());
+	report.beyondRaster = static_cast<uint32_t>(tlas.size() - shared);
+	for (size_t slot = 0; slot < shared; ++slot) {
+		const glm::mat4& rasterMatrix = raster[slot];
+		const glm::mat4& tlasMatrix = tlas[slot];
+		if (rasterMatrix == glm::mat4(1.0f) && tlasMatrix != glm::mat4(1.0f)) {
+			++report.rasterUnwritten;
+			continue;
+		}
+		++report.compared;
+		// 🔴 残差 = 把 TLAS 那份用**同一个原点、同一条减法**搬到相对空间之后再比。
+		// float → double 的加宽是无损的，减法在 double 域做完**最后一步才收窄**（与 toRelative
+		// 同一条纪律）；光栅那侧本来就是这么算出来的 ⟹ 只差原点时两侧逐位相同。
+		const glm::mat4 tlasRelative = toRelative(glm::dmat4(tlasMatrix), origin);
+		double residual = 0.0;
+		double deviation = 0.0;
+		for (uint32_t col = 0; col < 4u; ++col) {
+			for (uint32_t row = 0; row < 4u; ++row) {
+				residual = std::max(residual,
+					static_cast<double>(std::abs(rasterMatrix[col][row] - tlasRelative[col][row])));
+				deviation = std::max(deviation,
+					static_cast<double>(std::abs(rasterMatrix[col][row] - tlasMatrix[col][row])));
+			}
+		}
+		report.maxDeviation = std::max(deviation, report.maxDeviation);
+		// 🔴 严格大于：两槽残差相等时保留**先出现**的那一格（确定性——否则同一条 WARN 两次跑
+		// 点名不同实体，读数就没法复现）。
+		if (residual > report.maxResidual) {
+			report.maxResidual = residual;
+			report.worstSlot = static_cast<uint32_t>(slot);
+		}
+	}
+	return report;
+}
+
+/**
+ * 对账 WARN 阈值（世界单位），判在**残差**上。
+ *
+ * 口径 = "扣掉原点这一个已知量之后，两份**本该逐位相同**时剩下的那条**噪声底**"。
+ * 🔴 实测它**不是 0**：出厂门开态本机实测残差 **1.192e-07**（= 2⁻²³ ≈ 1.0 附近一枚 float32 ULP，
+ * 槽 60），来源是 `VkTransformMatrixKHR` 的 float32 实例矩阵与"double 域减完原点再收窄"两条路径的
+ * 末位差 —— 不是 spin、不是动态物体。1e-6 给它留了 8.4 倍余量。
+ * ⚠ **这条噪声底随 |绝对值| 放大**（float32 ULP(1e6) = 0.0625）⟹ 推到远工作点时 WARN 会因收窄而响，
+ * 那是 §1.6 登记的独立债，不是本检查坏了。真分叉（spin / 动态物体）的量级是 1e-2 ~ 1e6。
+ */
+export constexpr double kTlasReconcileWarn = 1e-6;
+
 }  // namespace RGL

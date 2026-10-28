@@ -368,6 +368,60 @@ void faultPollTick(RGL::Renderer& renderer, bool faultPoll) {
 	    renderer.getDeviceContextRef().getDeviceFaultSupport());
 }
 
+/**
+ * RTGI 批 2 刀 3（决定 B 第二版）：**首帧一次性**对账 TLAS 与光栅的世界矩阵，🔴 **只对残差出声**。
+ *
+ * 两侧各是什么：TLAS 侧 = `RtgiTlasSnapshot::worldBySlot`（装配层从 `RtAssembly` 拷来的"真正建进
+ * TLAS 的那一份"，取 `Transform::absolute`，**绝对空间**）；光栅侧 = 本帧
+ * `FrameDrawList::sceneData.objectMatrices`（= `spin.matrix × toRelativeModel(absolute)`，
+ * **减过渲染原点的相对空间**）。两份天然差一个原点平移，而出厂 `coordinate.rebase` 默认门开
+ * ⟹ 按原始偏差判就是每次启动必响（单变量实测：rebase=true 偏差 1.102e+00 = 原点 x，rebase=false
+ * 偏差 0.000e+00）。恒响的警告等于没有警告 ⟹ 判据换成**扣掉原点后的残差**
+ * （算法与因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释）。
+ * 于是：rebase 开 + spin 关（= 出厂）残差 ~0 **不响**；spin 开 / 动态物体 / 资产变换算错 **响**。
+ *
+ * 🔴 时序：必须挂在 systems 链**之后**（本帧的 matrices 是 `renderListSystem` 写的），且只跑
+ * 一次（`done` 由调用方持有，同 `texelCanaryOnce` 的 `fired`）。门关 = 装配层根本不 emplace
+ * `RtgiTlasSnapshot` = 本函数一次 `find` 之后返回，零输出零分配（出厂态逐位不变的构造性保证）。
+ *
+ * @param done 一次性标记（调用方持有；**任何出口都置位**——第 2 帧起连 `ctx().find` 都不做，
+ *             门关态的每帧成本严格为一次布尔判断）
+ * @param rg registry（读 RtgiTlasSnapshot / FrameDrawList / RenderOrigin）
+ * @param logger 日志（可空 = 静默，与帧循环其余诊断通路同口径）
+ */
+void rtgiTlasReconcileOnce(bool& done, entt::registry& rg, RLLogger* logger) {
+	if (done)
+		return;
+	done = true;
+	const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
+	if (!snapshot)
+		return;  // 门关 / TLAS 未建：存在即生效，不做第二次判断
+	const auto* list = rg.ctx().find<FrameDrawList>();
+	if (!list)
+		return;  // 本帧还没跑过 renderListSystem（理论上到不了这里；到了也不该拿空表去比）
+	// `RenderOrigin` 由 main 装配期无条件 emplace（`wireTuningContexts`），与 render_list_impl 的
+	// `ctx().get<RenderOrigin>()` 同一前提。🔴 必须是**本帧**那一个：残差扣的就是它，取错帧 = 假的。
+	const auto& origin = rg.ctx().get<RenderOrigin>();
+	const auto report = reconcileTlasTransforms(
+		list->sceneData.objectMatrices, snapshot->worldBySlot, origin.position);
+	if (!logger)
+		return;
+	// INFO 行**无论是否超阈值都打**，且**残差与原始偏差两个数都在**：只剩残差的话，将来有人看到
+	// "残差 0 但两份数值不同"会以为检查没跑（原始偏差就是"扣掉的那一个已知量"）。
+	logger->info("rtgi: TLAS/光栅首帧对账 比对={} 槽 / 光栅未写={} / TLAS 越表={} / 残差={:.3e}"
+		"（槽 {}）/ 原始偏差={:.3e} / rebase={} 渲染原点=({:.3f}, {:.3f}, {:.3f})",
+		report.compared, report.rasterUnwritten, report.beyondRaster, report.maxResidual,
+		report.worstSlot, report.maxDeviation, origin.enabled, origin.position.x, origin.position.y,
+		origin.position.z);
+	if (report.maxResidual > kTlasReconcileWarn || report.beyondRaster > 0u)
+		logger->warn("rtgi: TLAS 与主画面**真分叉**（扣掉渲染原点后的残差 {:.6e} 在槽 {}，阈值 {:.1e}，"
+			"越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。两个来源：① spin 开 / 动态物体 /"
+			" 资产变换算错（TLAS 是注册期定型的静态世界矩阵，每帧 refit 未做 = 拍板 ⑥ 要还的债）；"
+			"② 远工作点上 VkTransformMatrixKHR 的 float32 表示不了绝对坐标（噪声底随 |绝对值| 走，"
+			"→ docs/rtgi批2_场景TLAS.md §1.6 那条已登记债）",
+			report.maxResidual, report.worstSlot, kTlasReconcileWarn, report.beyondRaster);
+}
+
 /** device lost 时抓一次 GPU fault 报告（device_fault；调用点判据见 drawFrameChecked 内注释）。
  * 与 faultPollTick 同属"诊断旁路"，区别只在门：轮询要 `diagnostics.fault_poll`，抓取**恒尝试**
  * ——设备都丢了，这是唯一一次问到"当时在访问哪个地址"的机会，没有理由再设门。
@@ -451,6 +505,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
+	// RTGI 刀 3 决定 B 的首帧对账：一次性标记（逻辑见 rtgiTlasReconcileOnce）
+	bool tlasReconciled = false;
 	// GPU fault masked 轮询门（device_fault；默认关 = 每帧零 Vulkan 调用，见下面调用点）
 	const bool faultPoll = diagnostics().faultPoll;
 
@@ -550,6 +606,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 			auto z = zone(system.name);  // 拦截点 1 核心：显式 system 列表全量计时
 			system.fn(rg, dt);
 		}
+
+		// RTGI 批 2 刀 3（决定 B）：TLAS 与主画面的世界矩阵首帧对账（🔴 必须在 systems 链**之后**——
+		// 比的是本帧 renderListSystem 刚写的那份 matrices）。门关 = ctx 不存在 = 零输出零分配；
+		// 一次性由函数内部的 done 标记保证（同 texelCanaryOnce 的 fired 形态）。
+		rtgiTlasReconcileOnce(tlasReconciled, rg, logger);
 
 		// texel 金丝雀（本帧 drawFrame 前，waitForIdle 已在函数内排空 in-flight）
 		texelCanaryOnce(canaryFired, canaryFrame, frame, renderer, assets);
