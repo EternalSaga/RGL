@@ -258,6 +258,35 @@ std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 	return {};
 }
 
+/**
+ * 实例号 → 命中发射色（决定 C：`baseColor`，线性域）+ 🔴 验证通道的覆盖
+ * （`rtgi.debug_emit_rgb_cycle`，刀 5b）。
+ *
+ * 单独成函数有两个理由，第二个是硬的：一是"发射色怎么来的"本来就是一件事，混在 `prepare`
+ * 的 buffer 装配里会让两件事一起变长；二是注入分支（`if` + 三个三元）把 `prepare` 的认知
+ * 复杂度推到 26 > 15、代码行 122 > 120——**护栏点名了，按职责拆，不是找空位**。
+ *
+ * 注入的用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开：出厂 bistro
+ * 实测系数三通道逐位相同（0/256 枚非灰），光看它分不出是哪一种。默认关 = 交付路径逐字节不变。
+ * 全文 → `RtgiBakeInput::debugEmitRgbCycle` 声明处。
+ */
+std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& input) {
+	std::vector<RtgiProbeGridColor> colors(input.instanceCount);
+	for (uint32_t i = 0; i < input.instanceCount; ++i) {
+		if (input.debugEmitRgbCycle) {
+			colors[i] = RtgiProbeGridColor{
+				.r = (i % 3u == 0u) ? 1.0f : 0.0f,
+				.g = (i % 3u == 1u) ? 1.0f : 0.0f,
+				.b = (i % 3u == 2u) ? 1.0f : 0.0f,
+				.pad = 0.0f};
+			continue;
+		}
+		const glm::vec3& c = input.instanceColors[i];
+		colors[i] = RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f};
+	}
+	return colors;
+}
+
 }  // namespace
 
 /**
@@ -368,11 +397,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// ④ 输入写映射 + flush（映射内存**不保证** host-coherent；先例 rt_assembly::writeInstanceBuffer）。
 	std::memcpy(raysBuf->getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
 	vmaFlushAllocation(raysBuf->allocatorBlock->handle, raysBuf->allocation, 0, rayBytes);
-	std::vector<RtgiProbeGridColor> colors(input.instanceCount);
-	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		const glm::vec3& c = input.instanceColors[i];
-		colors[i] = RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f};
-	}
+	const std::vector<RtgiProbeGridColor> colors = resolveEmitColors(input);
 	std::memcpy(colorsBuf->getMappedData(), colors.data(), static_cast<size_t>(colorBytes));
 	vmaFlushAllocation(colorsBuf->allocatorBlock->handle, colorsBuf->allocation, 0, colorBytes);
 	raysBuffer = std::move(*raysBuf);
@@ -606,7 +631,7 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 			RLLogger::getInstance()->warn("rtgi: grid 落盘失败（{}）——闭式对拍没东西可读，"
 				"检查 CWD 可写", dumped.failed);
 		logGridSummary(p, probeCount, hitsA, hitsB, filterLinear, msA, msB, rayBytes,
-			cellBytes, planeBytes, dumped);
+			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);
 		return {};
 	} catch (const vk::SystemError& e) {
 		return std::unexpected(Error{ErrorCode::VulkanError,

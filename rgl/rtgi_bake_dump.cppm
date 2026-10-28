@@ -116,7 +116,8 @@ void logGridHealth(const std::vector<float>& cellsHigh, uint32_t probeCount, uin
  */
 void logGridSummary(const RtgiGridParams& p, uint32_t probeCount, uint32_t hitsA,
 	uint32_t hitsB, bool filterLinear, double msA, double msB, vk::DeviceSize rayBytes,
-	vk::DeviceSize cellBytes, vk::DeviceSize planeBytes, const GridDumpResult& dumped) {
+	vk::DeviceSize cellBytes, vk::DeviceSize planeBytes, const GridDumpResult& dumped,
+	bool emitRgbCycle) {
 	auto* logger = RLLogger::getInstance();
 	if (!logger)
 		return;
@@ -125,13 +126,17 @@ void logGridSummary(const RtgiGridParams& p, uint32_t probeCount, uint32_t hitsA
 	logger->info("rtgi: grid bake {} 探针 ({}x{}x{}) / 射线 {}→{} 每探针（高档共 {} 条）/ "
 		"hits {} → {} / RGBA32SF filterLinear={} → 采样路径 {} / 显存: rays {:.2f}MB "
 		"cells {:.1f}KB planes {:.1f}KB 纹理 9×{:.1f}KB / 耗时 A {:.2f} ms B {:.2f} ms / "
-		"落盘：写入 {} / 内容未变跳过 {}（文件名见 dumpGridOutputs）",
+		"落盘：写入 {} / 内容未变跳过 {}（文件名见 dumpGridOutputs）{}",
 		probeCount, p.resX, p.resY, p.resZ, p.raysPerProbe,
 		p.raysPerProbe * kGridRayMultiplier, totalB, hitsA, hitsB, filterLinear,
 		filterLinear ? "硬件三线性（消费者可直接 sampler3D linear）"
 		             : "手工 8 角点插值（RGBA32SF 不可硬件线性过滤）",
 		rayBytes / 1048576.0, cellBytes / 1024.0, planeBytes / 1024.0,
-		planeBytes / kGridPlaneCount / 1024.0, msA, msB, dumped.written, dumped.skipped);
+		planeBytes / kGridPlaneCount / 1024.0, msA, msB, dumped.written, dumped.skipped,
+		// 🔴 注入态必须打进汇总行：否则"三通道分开"的注入读数会被当成交付读数（刀 5b 实测
+		// 出厂态是 0/256 非灰，两者只差这一行标注）。浅臂解析本行，见 rtgi_grid_engine。
+		emitRgbCycle ? " / 🔴 发射色 = 注入的红绿蓝循环（rtgi.debug_emit_rgb_cycle，"
+			 "验证通道）**本行读数不是交付态**" : "");
 	if (hitsB == 0u)
 		logger->warn("rtgi: grid 烘焙**全空**（{} 条射线一条不中）——射线没打出去 / TLAS 是空的 / "
 			"探针 AABB 罩在场景外，网格会全零而画面照样'看着像对的'，目检骗不过这条", totalB);

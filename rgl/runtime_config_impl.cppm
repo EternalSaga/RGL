@@ -354,10 +354,14 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.grid.aabb_max");
 	trace.read.emplace_back("rtgi.grid.res");
 	trace.read.emplace_back("rtgi.grid.rays_per_probe");
+	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
 	readBoolKey(rtgi, "enabled", cfg.rtgiEnabled);
+	// 🔴 验证通道（刀 5b）：开 = 发射色无视资产、按 instanceIndex%3 循环成红/绿/蓝。
+	// 用途与"为什么默认关"的全文 → runtime_config.cppm `rtgiGridDebugEmitRgbCycle` 声明处。
+	readBoolKey(rtgi, "debug_emit_rgb_cycle", cfg.rtgiGridDebugEmitRgbCycle);
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	sol::table grid = rtgi["grid"];

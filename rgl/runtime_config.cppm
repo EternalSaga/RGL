@@ -728,6 +728,21 @@ export struct RuntimeConfig {
 	std::array<uint32_t, 3> rtgiGridRes = {8, 4, 8};           ///< 每维格点数（含两端点，须 ≥ 2）
 	uint32_t rtgiGridRaysPerProbe = 256;                       ///< 低档射线数 R（高档恒 = 4R，误差单调性判据）
 
+	/**
+	 * 🔴 **验证通道，不是渲染特性**（RTGI 批 2 刀 5b，owner 定向）：开 = 烘焙的**命中发射色**
+	 * 无视资产、按 `instanceIndex % 3` 循环成纯红/绿/蓝。
+	 *
+	 * 存在理由 = 回答一个光看读数答不了的问题：出厂 bistro 的探针系数**三通道逐位相同**
+	 * （实测 0/256 枚非灰），这既可能是「glb 资产没颜色」，也可能是「发射色通路坏了」。
+	 * 两者在正常跑法下**长得一模一样**，只有注入已知颜色才能分开。实测注入后 241/256 枚非灰、
+	 * 且逐探针通道直接对应它打中的实例颜色 ⟹ 通路是好的，无色是**资产事实**
+	 * （bistro 132 枚材质无一写 `baseColorFactor`，全走 glTF 隐式默认白 → 债-169）。
+	 *
+	 * 默认 **false**：出厂态逐位不变（门关锚与三枚截图锚都不碰它），且它**不进任何判据的
+	 * 求值路径**——浅臂照常判，注入态由汇总行显式标出，别把注入读数当交付读数。
+	 */
+	bool rtgiGridDebugEmitRgbCycle = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

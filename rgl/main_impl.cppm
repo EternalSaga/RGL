@@ -297,6 +297,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.tlasSize = rtAssembly.tlasSize(),
 		.instanceCount = instanceCount,
 		.instanceColors = std::move(colors),
+		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = RtgiGridParams{
 			.aabbMin = glm::dvec3{runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1],
 				runtime.rtgiGridAabbMin[2]},

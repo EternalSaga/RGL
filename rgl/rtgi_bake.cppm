@@ -203,6 +203,15 @@ export struct RtgiBakeInput {
 	 * 与闭式侧读的 `rgl/data/procedural_presets.lua` 同一来源（引擎吃 build 副本）。
 	 */
 	std::vector<glm::vec3> instanceColors;
+	/**
+	 * 🔴 **验证通道**（刀 5b，owner 定向）：开 = 上面那份 `instanceColors` **整个作废**，
+	 * 发射色按 `instanceIndex % 3` 循环成纯红/绿/蓝。
+	 *
+	 * 为什么需要它：出厂 bistro 实测系数三通道**逐位相同**（0/256 枚非灰），而"资产没颜色"
+	 * 与"发射色通路坏了"在正常跑法下**长得一模一样**——只有注入已知颜色才能分开。
+	 * 用途全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。默认关 = 交付路径不碰。
+	 */
+	bool debugEmitRgbCycle = false;
 	/** 网格参数（configs/runtime.lua `rtgi.grid`）。 */
 	RtgiGridParams params;
 	/** 射线远界（= `Camera::farPlane`，米；与刀 4 探针同源）。 */

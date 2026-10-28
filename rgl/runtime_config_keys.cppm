@@ -93,6 +93,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.coplanar",
 	"coordinate.rebase",
 	"rtgi.enabled",
+	// 🔴 验证通道（刀 5b）：开 = 烘焙发射色无视资产、按 instanceIndex%3 循环红/绿/蓝。
+	// 用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开；默认关。
+	// 全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。
+	"rtgi.debug_emit_rgb_cycle",
 	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（llm_debug 先例：表形态块的键 =
 	// 表名一条 + `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。
