@@ -248,6 +248,12 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路而不是内建几何路 → 模块头（cube.mesh.slang 写死 12 三角形，第 13 个起静默截断）。判据 = tests/test_procedural_model.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_model_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧零顶点算术，实现侧要 GMF 进 glm）
     "${CMAKE_CURRENT_SOURCE_DIR}/procedural_presets.cppm"  # RTGI 批 2：程序化场景的**预设清单**（类型名 / 去重键 / 几何 / 外观四样一处）。零设备（取常量参数 → makeProceduralModel → 上外观）⟹ rlbase。**为什么不并进 procedural_model**：那份文件头自述"本模块不管外观""键归调用方"，它的判据是"搬运无损"，加外观就变成"转换 + 创作"两份判据；**为什么不进 main:assets**：接线住可执行文件分区，tests/ 打不到（不能 import main），而"预设是不是 12/2976 三角形""外观是不是钝金属"必须闭式可判。先例 = 下一行的 aa_target.cppm（同样内存合成 + kModelKey + 外观放 rlbase）。判据 = tests/test_procedural_presets.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_types.cppm"  # RTGI 批 2 刀 4b-0：预设的**内存形态 + 判据本体**（类型 / 阈值 / 值域判据 / 可用性判据）。拆的判据 = 输入形态：本模块吃**内存里的表**（失效形态"判据是空壳"），procedural_preset_data 吃**磁盘上的文件**（失效形态"该炸没炸"），procedural_presets 吃**加载值**（失效形态"网格少一个三角形"）。三种失效各要一套判据，混在一处会互相掩护。零解析依赖（不 import sol2 / fmt / 文件系统）⟹ 谓词恒真/恒假这类"判据自身失效"能在毫秒级、不碰磁盘的情况下被抓到。判据 = tests/test_procedural_preset_data.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_types_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧零第三方头，实现侧要 fmt 拼可归因消息）
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_data.cppm"  # RTGI 批 2 刀 4b-0：预设**数据档**（rgl/data/procedural_presets.lua）的**装载生命周期**（按哪条路径装载 / 惰性 / 进程内一份 / 失败即抛）。🔴 失败口径 = 炸，不回落（先例 = main_assets 的 sidecar 对账 throw）；未知键 = 错误而不是 warn（内置档没有前向兼容活口，静默忽略只会把笔误藏起来）。**为什么不并进 procedural_presets**：参数一旦从 constexpr 变成装载值，"访问路径必须消费那个来源"就只剩两种实现——判据跟着搬到加载值上，或判据留在原地变成一份**看起来还在**的空壳。判据 = tests/test_procedural_preset_data.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_data_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧只吃 Error，实现侧要 fmt 拼可归因消息）
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_parse.cppm"  # RTGI 批 2 刀 4b-0（终态二次拆）：**路径 → 校验过的表**这一整条解析链（沙箱执行 / 段读取 / 逐条解析 / 几何继承 / 结构判据 / 值域判据）。拆的判据 = **输入形态与失效形态**：本模块吃"磁盘上的一个路径"（失效形态"该炸没炸"），procedural_preset_data 吃"一次查表请求"（失效形态"该装载没装载 / 该出声没出声"），procedural_preset_types 吃"内存里的表"（失效形态"判据是空壳"）。触发点 = data_impl 实测 475 代码行 / 上限 500，而 4b-1 要加的校验**只属于解析那一侧** ⟹ 贴着上限主动拆到有余量（护栏纪律）。判据 = tests/test_procedural_preset_data.cppm（装载与解析两侧各一套，同文件）
+    "${CMAKE_CURRENT_SOURCE_DIR}/procedural_preset_parse_impl.cppm"  # 同上（实现分区单元；拆的判据 = GMF 归属——解析侧要 sol2 + glm，装载侧两样都不吃）
     "${CMAKE_CURRENT_SOURCE_DIR}/aa_target.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gbuffer_contract.cppm"
@@ -559,6 +565,15 @@ target_compile_features(rlbase PUBLIC cxx_std_23)
 # glm 不报错、只让某些 TU 静默不受管。
 # PUBLIC = 沿 rlbase→rlgfx→rlscene→rlframe 逐层传递。
 target_compile_definitions(rlbase PUBLIC ${RGL_GLM_DEFINES})
+# 🔴 刀 4b-0：预设数据档的路径**不在这里定义**。本仓对运行期资源的惯例是"CWD 相对路径 +
+# 构建期 copy_if_different"（`cmake/RglRuntimeAssets.cmake` 头部两行），configs / models /
+# skybox / env 全走那条，本档也走（→ 该文件里的 `copy_proc_preset_data`）。
+# 引擎侧读的是相对路径常量 `kProcPresetDataRelativePath`（唯一出处在 rgl/procedural_preset_data.cppm）。
+# 曾经在这里烘一个 `${CMAKE_CURRENT_SOURCE_DIR}/data/...` 的**绝对路径**，后果是"把 build 目录
+# 拷走 / 源码树挪位置 ⟹ 引擎起不来"，而且出厂 bistro 会因为一个它根本不用的调试资产参数
+# 多一条启动失败路径（owner 实测：mv 走数据档 → just smoke RC=1）。
+# 只有 `rgl_tests` 需要绝对路径（它的 CWD 不是 build/rgl/），先例 = RGL_GATE_LINT_GOLDEN_DIR，
+# 定义在 tests/CMakeLists.txt。
 target_include_directories(rlbase SYSTEM PUBLIC ${TINYGLTF_INCLUDE_DIRS})
 target_link_libraries(rlbase
     PUBLIC

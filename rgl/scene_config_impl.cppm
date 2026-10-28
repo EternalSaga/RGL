@@ -270,10 +270,11 @@ void lintUnknownSceneKeys(const SceneKeyTrace& trace) {
  *     `GltfModel`，走 model 那条去重/上传/注册路，差别只在去重键是模块常量而不是路径。
  *
  * ⚠ 加类型的**同步面**（本文件之外，全部有测试钉住，漏一处即红）：`main:assets` 的上传分支、
- * `main:scene` 的注册分支、`procedural_presets.cppm` 的预设表（proc_* 才需要）。
- * 后两者都走 `proceduralPresetOf` 那**一张表**，所以 proc_* 加类型实际只动本表 + 预设表两处；
- * 而本表里那四个 `proc_*` 字面量的**权威拼写**住在预设模块（绊线 = `tests/test_scene_config.cppm`
- * 的白名单用例，它按 `procPreset::k*Type` 常量拼配置，改任一侧都红）。
+ * `main:scene` 的注册分支、`rgl/data/procedural_presets.lua` 的预设数据档（proc_* 才需要）。
+ * 后两者都走 `proceduralPresetOf` 那**一张表**（表本体 = 装载后的数据档），所以 proc_* 加类型
+ * 实际只动本表 + 数据档两处；而本表里那几个 `proc_*` 字面量的**权威拼写**住在数据档
+ * （绊线 = `tests/test_scene_config.cppm` 的白名单用例，它**遍历加载表**按 `ProceduralPreset::type`
+ * 拼配置，改任一侧都红，且新增预设无需人手加断言）。
  */
 constexpr std::array<std::string_view, 7> kEntityTypes{
 	"model", "cube", "aa_target", "proc_box", "proc_sphere", "proc_wall", "proc_ground"};

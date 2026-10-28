@@ -7,6 +7,7 @@ module;
 #include <algorithm>
 #include <array>
 #include <atomic>  // std::atomic（blackbox 生产端零锁环形缓冲；缺名补这里，不在调用点加头）
+#include <bit>     // std::bit_cast（RTGI 批 2 刀 4b-0：颜色/半轴的**逐位**比较判据用；缺名补这里）
 #include <cctype>
 #include <cmath>
 #include <condition_variable>
@@ -70,6 +71,7 @@ using std::asin;
 using std::atan2;
 using std::atomic;
 using std::back_inserter;
+using std::bit_cast;  // 2026-10-28 补（RTGI 批 2 刀 4b-0）：颜色/半轴的**逐位**比较判据用（<bit> 在本模块 GMF）
 using std::cerr;
 using std::clamp;
 using std::condition_variable;
@@ -122,6 +124,7 @@ using std::round;
 using std::abs;    // 整数重载来自 <cstdlib>，浮点重载来自 <cmath>，两者都在本模块 GMF
 using std::fabs;
 using std::isfinite;  // 2026-10-08 补（批 14.3）：render_scale 合法性校验用，同 <cmath> 补齐说明
+using std::hypot;     // 2026-10-28 补（RTGI 批 2 刀 4b-0）：色度距离（两两可辨判据）用，同 <cmath> 补齐说明
 using std::log10;     // 2026-10-25 补（债-85 批 1）：coordinate_rebase 的数量级余量用，同 <cmath> 补齐说明
 using std::lround;    // 2026-10-08 补（批 14.3）：render extent 取整用
 using std::acos;

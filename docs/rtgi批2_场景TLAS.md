@@ -17,6 +17,7 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
 |---|---|---|
 | 3 | **TLAS 装配**：实例数组（世界变换 + 指向 BLAS）+ 三条设备上限首次读数 + 显存/耗时账 | ✅ **交付**（`bef4531`，读数 §1.5）：1591 实例 / backing 360832 B / 实例数组 101824 B；决定 A 由「实例数 = `instancing:` 的 M」这条读数确认；三条设备上限首次落盘。⚠ 决定 B 的前提被实测推翻并改判为「只对残差出声」（§1.1），另立债-164 与刀 4 硬约束（§1.6）|
 | 4 | 引擎侧 ray query compute pass：吃 TLAS、输出**命中事实**（不是颜色）到一张调试图 | ✅ **交付**（`c8b50ae`，范围改判为启动期一次性，理由 §1.7.1）：门开 bistro `90000 rays / hits=30849 miss=59151 / distinct=232 / 6.82 ms`；门关零调用（零显存归因、零 SPV 加载，主 agent 亲验）。🔴 **炸出刀 3 一个已提交的潜在缺陷**（TLAS 设备地址不是天然 256 对齐；那个地址在刀 3 里从未被引用过）。落盘方式改判为"内容变了才换文件"（§1.8，5 条变异全抓）；门关删产物被 owner 否掉（§1.8.1）。⚠ 已知缺口：位域赋值无单测、逐像素闭式对拍归刀 4b |
+| 4b-0 | 预设参数从 C++ constexpr 搬进**数据档**，引擎与工具两侧都消费它（§1.9） | ✅ **交付**（2026-10-28，读数 §1.9.6）：`rgl/data/procedural_presets.lua` + 三个新模块（types / data / presets）；判据从"常量是对的"改成"实际加载进来的值是对的"，并新增一条**启动期**可用性校验（同一判据跑真实加载值，违反即抛）。三枚截图锚逐位不变、brief 点名的四条变异全抓（含"只有启动响、测试不响"那条命门的反例修正，见 §1.9.6）。🔴 **第二轮返工**（owner 审后）：寻址从"烘源码树绝对路径"改成本仓惯例的 **CWD 相对 + `rgl_copy_files`**，装载改**惰性**（`proc_` 前缀）⟹ 出厂场景对这份档**零依赖**；三条新判据 + 四条变异读数在 §1.9.6 末。🔴 **同一天再拆一刀**：`procedural_preset_data_impl.cppm` 实测 475 代码行 / 上限 500，按"贴着上限主动拆到有余量"把**解析与校验**分给新模块 `procedural_preset_parse`（缝 = 输入形态：路径 vs 查表请求），拆后 92 + 404，非注释行多重集差 0 行被删改，全部读数复跑见 §1.9.6 |
 | 5 | 形式 1（载入预烘）：世界空间 irradiance 缓存 + 闭式对拍（双平面场有解析解） | ⬜ |
 
 ⚠ 刀 4 之前，"RT 在引擎里跑通"这句话只到"数据在 GPU 里躺着"为止，**别提前当成已验证**。
@@ -424,6 +425,257 @@ AGENTS 项目哲学第 1 条——「单一来源不承重，**访问路径必�
   `rgl_tests` 上（`tests/CMakeLists.txt:352`），**引擎侧没有**；引擎侧的先例是
   `RGL_ENGINE_SHADER_DIR` / `RGL_SHADER_SRC_DIR` 那一族。
 - **`rtgi_probe` / `rt_assembly` 在 rlgfx（322..365）**，本刀不动它们。
+
+#### 1.9.6 刀 4b-0 交付实测（2026-10-28，本机 strixhalo-gentoo / RADV STRIX_HALO）
+
+**交付物**
+
+| 文件 | 是什么 |
+|---|---|
+| `rgl/data/procedural_presets.lua` | **参数本体**（四枚预设的 type / key / role / 几何 / 外观）。源码树里的数据档，**不进 `configs/`**；构建期由 `rgl_copy_files` 拷到 `build/rgl/data/`（第二轮返工，见下） |
+| `rgl/procedural_preset_types.cppm`(+`_impl`) | 内存形态 + **判据本体**（阈值 / 值域判据 / 可用性判据）。零解析依赖 ⟹ 谓词自身能不碰磁盘被单测 |
+| `rgl/procedural_preset_parse.cppm`(+`_impl`) | **解析与校验**（一个路径 → 一张校验过的表：沙箱执行 / 段读取 / 逐条解析 / 几何继承 / 结构判据 / 值域判据）。终态二次拆，见下 |
+| `rgl/procedural_preset_data.cppm`(+`_impl`) | **装载生命周期**（按哪条路径装载 / `proc_` 惰性 / 进程内一份 `procPresets()` / 失败即抛 / 装载日志） |
+| `rgl/procedural_presets.cppm` | 只剩「加载参数 → 网格 → 模型 → 外观」；**本文件里一个参数都不写死** |
+| `tools/proc_preset_data.py` | 工具侧**独立解析**的读数（stdlib-only，无第三方依赖） |
+| `tests/test_procedural_preset_data.cppm` | 新增：装载器 + 三条谓词的正反两半（非法输入必须炸 / 合法档装得上） |
+| `tests/test_procedural_presets.cppm` | 三条判据改吃加载值；`test_scene_config.cppm` 的白名单绊线改**遍历加载表** |
+| `cmake/RglRuntimeAssets.cmake` | 新增 `copy_proc_preset_data`：数据档按本仓运行期资源惯例进 `build/rgl/data/` |
+
+**寻址（第二轮返工后的最终形态）**：数据档走本仓**运行期资源惯例**——
+`cmake/RglRuntimeAssets.cmake` 里 `rgl_copy_files(... data ...)` 拷进 `build/rgl/data/`，
+引擎按 **CWD 相对路径** `data/procedural_presets.lua` 读（常量 `kProcPresetDataRelativePath`
+是唯一出处；它与 CMake 的 DEST_SUB 是同一条路径的两处拼写，绊线 = 测试里那条
+「相对路径常量与构建期拷贝同一条路径」）。`RGL_PROCEDURAL_PRESET_DATA` 这个宏
+**只定义在 `tests/CMakeLists.txt` 上，引擎侧没有**（形态照 `RGL_GATE_LINT_GOLDEN_DIR`）。
+第一版把源码树**绝对路径**烘进 `rlbase PUBLIC` 是错的，见下面「第二轮返工」。
+
+**判据从"常量是对的"改成"加载值是对的"（逐条）**
+
+| 判据 | 改前读什么 | 改后读什么 |
+|---|---|---|
+| 四枚颜色两两不同（逐位 + 色度距离 ≥ 0.10） | `inline constexpr glm::vec4 k*BaseColor` | `loadProceduralPresetData()` 的 `appearance.baseColor`（用例「预设颜色两两不同」）|
+| 地面明显暗于其余每枚（线性比 ≤ 1/2） | 同上那四个常量 | 同上（用例「地面明显暗于其余每枚」）|
+| 墙是薄板（三轴互不相等 + 半厚 ×10 < 另两轴 + 宽 > 高 > 厚） | `procPreset::kWallHalf*` | 加载值（用例「墙是薄板」）|
+| 产物材质字段 | 只钉"不是钝金属缺省" | **新增**逐位 == 加载值（判"上外观那一步生效"，与"档里的颜色能不能分开"分工不混）|
+| 拓扑（盒/墙恒 12、球 2976） | 手算字面值 | **没改**——生成器的结构性质，与参数值无关（brief 明令别动）|
+| 启动期校验 | 不存在 | **新增** `checkProceduralPresetsUsable`：装载成功后跑同一组判据，违反即抛 → `main_impl.cppm:808` 的 `错误: …` |
+
+🔴 **本刀最贵的一条教训（M-A1 第一版"红了但红得没道理"）**：那三条颜色判据最初吃的是
+`procPresets()`，而它**先抛**（启动校验）⟹ 用例"因异常而红"，本文件那条两两比较**根本没跑到**。
+这是 brief 命门的**镜像形态**——不是"只有启动响、测试不响"，而是"测试被启动带着响"，
+两种都证明不了判据搬到了加载值上。⟹ 判据改吃 `loadProceduralPresetData()`（装载值、**不跑**
+可用性判据），两侧各自独立出声；改完 M-A1 才出现下面那 12 行**断言级**读数。
+
+**变异（brief 点名的四条 + 一条判据自证，全抓；每条还原后基线复绿 rc=0 红行数=0）**
+
+| 变异 | 测试侧（红在**哪条断言**；带行号的原文 = `/tmp/opencode/mut4b0_readings.txt`）| 启动侧（引擎冒烟，proc_scene） |
+|---|---|---|
+| ① 地面外观 = 盒外观 | 12 行红：「预设颜色两两不同」的 `anyComponentDiffers(盒,地面)` + `chromaDistance(盒,地面) ≥ 0.10` + `procColorsAreSeparable(loaded())` ·「地面明显暗于其余每枚」的三条 `ground × 2 ≤ box/wall/sphere` + `procGroundIsDarkened(loaded())` ·「内置档过启动期判据」的 `why.empty()` · preset_data 的内置档逐位对账 4 条 | `smoke rc=1`：`错误: procedural preset data 可用性判据失败…两两不可辨…地面没有明显暗于其余每枚…` |
+| ② 墙 `halfHeight` 写成 = `halfWidth` | 5 行红：「墙是薄板」的 `w != h` + `h < w` + `procWallIsThin(wantRole("wall"))` ·「内置档过启动期判据」· preset_data 的 `halfHeight == 2.5f` | `smoke rc=1`：`错误: … 墙 'proc_wall' 不是薄板…实得 (4, 4, 0.05)` |
+| ③ 删掉档里地面一枚 | 14 行红：preset_data 五条"装载必须成功"的 REQUIRE/CHECK 全失败 + 预设文件「清单自洽」的查表 REQUIRE ×9 | `smoke rc=1`：`错误: [ConfigLoadFailed] … 必须**恰好一枚** role = "ground"…实得 0 枚` |
+| ④ 把档路径改错（改名数据档）| 15 行红：preset_data 的"文件在场"探针 + 同上五条装载红 + 查表 ×9 | `smoke rc=1`：`错误: … 数据档打不开（缺失 / 路径错 / 无读权限）` ⟹ **不是**静默用默认值 |
+| ⑤（自加）可用性判据恒放行 | 7 行红 = preset_data 六条**反半**（同色 / 厚砖 / 地面调亮 / 空表 / 单元素表 ×2）+ 预设文件那条 broken 副本反半；正半"内置档零违例"**不红**（恒假放行下当然通过 ⟹ 正半不红正是"判据不是空壳"的证据）| — |
+
+⚠ **本刀的文档故意不抄行号**：上一批在这里抄了 `test_*.cppm:NNN`，本刀改了文件头注释 ⟹ 那些号
+**当场全漂**（实测漂过一次）。断言文本 + 用例名同样能定位"红在哪一条"，而它不随编辑失效。
+
+⚠ ③ 抓它的那条判据**不是**"必须 4 枚"那种枚数绊线：只数枚数既拦不住"删掉盒留 3 枚"（3 枚照样过两两判据），
+又会误伤"加第五枚"。改成**按角色要求**（恰好一枚 `ground` / 至少一枚 `wall`）⟹ 少地面少墙当场炸，
+多一枚无角色的新预设照常工作（这条正半常驻在 `test_procedural_preset_data` 的"第五枚装得上"里）。
+
+**工具侧独立解析的读数**（`python3 tools/proc_preset_data.py`，与引擎日志逐字节相同）
+
+```
+$ python3 tools/proc_preset_data.py | tail -4 | sed 's/^/proc_preset: /' | diff - <(引擎日志的 4 行)
+（无输出 = 逐字节相同）
+$ python3 tools/proc_preset_data.py --compare-engine < 引擎日志
+对照通过：4 枚预设的每个数值字段，工具侧独立解析 == 引擎加载行
+$ # 反向对照：把引擎侧某行改成 halfThickness=0.06
+[2] proc_wall.halfThickness 数值不符：工具 0.05 vs 引擎 0.06 → 对照失败 1 处（RC=1）
+```
+
+**验收读数**（出处：`/tmp/opencode/gates_4b0_2.log` · `anchor{1,2,3}_4b0.log` · `test_gpu_4b0.log` ·
+`smoke_*_4b0.log` · `mut4b0_readings.txt`）
+
+- `just gates` 四步全绿（build / test / tools-check / checks --strict）；`just test-gpu` 58 用例 / 27319 断言全绿。
+- 三枚截图锚**各连跑两次**逐位复现：门关三脚 `7ab9c6b6a2a9` ×2 / 出厂默认 `6a3f48b008ad` ×2 /
+  湿面消融 `2fee04a3e0cc` ×2，三枚均"最大差异 = 0 像素差异"。
+- 门关冒烟 `errors=0 warnings=0`；门开（`--set rtgi.enabled=true`）`errors=0 warnings=0`，
+  探针 `90000 rays / hits=90000 / distinct=9`、TLAS 对账 9 槽残差 5.96e-08（与刀 4 结案账同形态）。
+- proc_scene 截图 p50 = **136.4** / p95 = **166.4**，与 `qa/configs/proc_scene/scene.lua` 登记的
+  交付读数**逐字相同** ⟹ 装载值与出厂画面一致。
+- `source_checks` 0 警告 / 0 Doxygen 警告（新增 4 个 `.cppm` 全部登记进 `RGL_BASE_MODULE_SOURCES`，
+  configure 期归属闸门通过）。
+
+**与 §1.9.2 brief 的两处偏离（都是"照抄 brief 会更坏"）**
+
+1. **拆成三个模块而不是"预设模块 + 一个装载器"**：装载器 552 代码行超了 500 行的文件上限，
+   但**拆的判据不是行数**——是三种失效形态各要一套判据：「判据是空壳」（types）/
+   「该炸没炸」（data）/「网格少一个三角形」（presets）。混在一处会互相掩护。
+2. **判据吃 `loadProceduralPresetData()` 而不是 `procPresets()`**（见上面那条教训）：
+   brief 说"对实际加载进来的值跑同一条检查"，而 `procPresets()` 会先抛——照字面用它，
+   M-A1 只会得到"测试因异常而红"，判据有没有搬过来**读不出来**。
+
+**本刀没做（如实登记）**：闭式追交器（刀 4b-1）；`--set` 运行期改档（刻意不做，见数据档头
+「这不是运行期配置」）。
+
+🟢 **第一轮登记的那条"数据档没有构建期 SHA1 护栏"已定论，不再挂着**：走 `rgl_copy_files` 之后
+数据档**成了构建输入**（`add_custom_command(... DEPENDS ${src})` ⟹ 改源触发重拷，实测读数见下），
+而**不需要**再加 SHA1 护栏——反射那套护栏防的是"**生成物**与输入失配"，本档**没有生成物**，
+它的唯一消费者就是读它的那段代码。
+
+**第二轮返工（owner 审后，2026-10-28）：寻址违反本仓惯例 + 装载不该无条件**
+
+owner 实测出现象（不是推断）：把 `rgl/data/procedural_presets.lua` mv 走 → `just smoke`
+（**出厂 bistro，零个 proc 实体**）`RC=1`，报 `数据档打不开`。两个独立问题叠在一起：
+
+1. 🔴 **烘进二进制的是源码树绝对路径**（第一版 `target_compile_definitions(rlbase PUBLIC
+   "RGL_PROCEDURAL_PRESET_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data/…")`）。而本仓对**运行期资源**
+   的惯例写在 `cmake/RglRuntimeAssets.cmake` 头部两行：「程序按 **CWD 相对路径**读取，构建期
+   **copy_if_different** 增量拷贝」——configs / models / skybox / env 全走那条，
+   引擎运行期读源码树绝对路径的**只有第一版这一处**。后果：build 目录整个拷走 / 源码树挪位置
+   ⟹ 引擎直接起不来。
+2. 🔴 **装载是无条件的**：`main_assets` 对每个实体都调 `proceduralPresetOf(ent.type)`，
+   bistro 的 `type = "model"` 也走到 ⟹ 出厂路径为一个它根本不用的调试资产参数多一条启动失败路径。
+
+**改法（两条都做了）**：① `rgl_copy_files(... data ...)` + 引擎读 CWD 相对
+`kProcPresetDataRelativePath`，宏只留 `rgl_tests`；② `proceduralPresetOf` 在查表前先做
+`proc_` 前缀判断，不匹配直接返回空、**不碰文件**。惰性**安全的前提**是"每枚预设的 type 都以
+`proc_` 开头"，常驻判据 = 「清单自洽」里的键/type 前缀断言。
+惰性之后启动期可用性校验也跟着变成"用到 proc 才校验"——**这是对的**（不用内置程序化资产的人
+不该被它的参数合法性拦住），但**测试侧无条件装载并校验**（`just test` 继续拦坏档）。
+
+**三条新判据的实测读数**（工装 `/tmp/opencode/mutate_4b1.py` + `/tmp/opencode/mutate_4b1_n1.py`，
+读数落盘 `/tmp/opencode/mut4b1_readings.txt`）
+
+| 判据 | 基线（改动正确时） | 证据 |
+|---|---|---|
+| ① 出厂场景在数据档缺失时**照跑** | `rm build/rgl/data/procedural_presets.lua` → `just smoke` **RC=0**，`errors=0 warnings=0`，且引擎日志里 `proc_preset` 行数 = **0**（一行都没打 = 真没装载） | 惰性生效 |
+| ② proc 场景在数据档缺失时**必须炸** | 同一状态下 `smoke --config-base qa/configs/proc_scene` **RC=1**：`错误: [ConfigLoadFailed] procedural preset data (data/procedural_presets.lua): 数据档打不开（缺失 / 路径错 / 无读权限）` | 惰性不是"把校验删了"；消息里是**相对路径** = 引擎确实按 CWD 找 |
+| ③ 改源档 → `just build` → 引擎加载行跟着变 | 源档盒 `roughness 0.55 → 0.575` → `just build` 打出 `Copying procedural_presets.lua to data/`（1 次）→ `cmp` 源与副本逐字节相同 → 引擎日志 `proc_preset: type=proc_box … roughness=0.575`；还原 0.55 后重建，加载行回到 `roughness=0.55` | `copy_if_different` + `DEPENDS ${src}` 生效 |
+
+🔴 ① 与 ② 是**成对的两半**：只测 ①，"永远不装载"的假实现全绿；只测 ②，"无条件装载"的旧实现也全绿。
+
+**第二轮变异（四条，全抓；每条还原后基线复绿）**
+
+| 变异 | 读数 |
+|---|---|
+| N1 删掉惰性前缀判断（恢复无条件装载） | 判据 ① 红：出厂 bistro + 无数据档 → `RC=1`，`错误: … 数据档打不开`（还原后 `RC=0`） |
+| N2 把惰性做成"永远不装载" | 判据 ② 红：proc 冒烟 `RC=1`；`just test` 也红——`test_procedural_preset_data.cppm` 的 `proceduralPresetOf("proc_box").has_value()` 与 `proceduralPresetLoaded()`、`test_procedural_presets.cppm`「清单自洽」的查表 REQUIRE（该次 `just test` 还连带 SIGSEGV `rc=-11` 中途崩，见下面第 3 条坑） |
+| N3 删掉 `rgl_copy_files` 那条 | 判据 ③ 红：重建后 build 副本**不在场**，proc 冒烟 `RC=1`（数据档打不开） |
+| N4 去掉测试侧的路径覆盖 | `just test` 13 条红（内置档装载全打不开）⟹ "测试无条件装载并校验"不是空话 |
+
+🔴 **工装自己也算错一次（值得记，别把它读成"判据有效"）**：N1 第一版**在变异跑之前没删 build 树
+那份数据档** ⟹ 文件在场，出厂冒烟当然 `RC=0`，被读成"判据 ① 漏网"。真相是**变异没被放到能失败
+的位置上**。⟹ 行为型判据（"缺文件时如何"）的变异，工装必须**先把那个文件拿掉再跑变异**；
+重放（`/tmp/opencode/mutate_4b1_n1.py`）后 N1 抓到。同一条纪律的第三种形态：前两种是"变异等价"与"变异编不过"，
+这第三种是"**变异的前置状态没铺**"。
+
+**本刀踩到的四条（写在这里免得下一刀重踩）**
+
+1. 🔴 **删掉头注释的收尾 `*/`，CMake 报的是"does not provide a module interface unit or partition"，
+   不是"注释未闭合"。** 症状：`just test` 的构建步在 `cmake_ninja_dyndep` 就停，指向那个 `.cppm`，
+   而文件里 `export module X;` 明明在场。根因是那条声明**落在没闭合的 `/** … ` 块里**
+   （本刀替换测试文件里那节"变异…声明"注释时把收尾一起换掉了）。排查用了"改名重建 → 截断到 63 行 → 逐段二分"
+   三步，其实**一条命令就够**：`grep -n "^ \*/" <文件>` 看头注释有没有收尾。
+   `just build` 抓不到它（那个文件只在 `rgl_tests` 里），所以红的是 `just test`——
+   别把它读成"测试判据红"。
+2. 🔴 **"测试红了"有两种红，只有一种算判据搬过来了。** M-A1 第一版：三条颜色判据吃 `procPresets()`，
+   而它先抛 ⟹ 用例"因异常而红"，两两比较**根本没跑到**。brief 防的是"只有启动响、测试不响"，
+   这是它的镜像形态"测试被启动带着响"，同样证明不了判据在加载值上。
+   ⟹ 判据吃 `loadProceduralPresetData()`（装载值、不跑可用性判据），与启动校验各自独立出声。
+   沉淀地址：**TEST:** `tests/test_procedural_presets.cppm`「预设颜色两两不同」「地面明显暗于其余每枚」
+   「内置数据档过启动期可用性判据」三条（M-A1 下红在断言本身，不是异常）。
+3. 🔴 **把 `proceduralPresetOf` 改成"永远返回空"（变异 N2）会让测试二进制 SIGSEGV（`rc=-11`），
+   而不是干净地报完所有红。** 根因**不在变异**，在测试自己：多处写的是
+   `proceduralPresetOf(x)->model` —— `optional` 为空时 `operator->` 是**未定义行为**，
+   不检查就解引用。它同时暴露了一个**产品侧的脆弱点**：`proceduralPresetOf` 返回空有两条路径
+   （惰性早退 / 表里真没有这一枚），调用方若也 `->` 直接解引用，将来加一条早退分支就是崩溃。
+   `main_assets.cppm` 两处调用都是 `if (const auto preset = …)` 形态（**安全**），
+   所以出厂路径没有这个洞；测试里的 `->` 只出现在"表里应当有这一枚"的断言路径上。
+   本轮**没有**逐处改成 `REQUIRE(has_value())`（改动面 20+ 处，且变异 N2 已被判据抓到），
+   登记为待办：`just test` 遇到"查表返回空"这类变异应当**红**、不应当**崩**。
+4. 🔴 **工装自己的"还原"一步能把基线读成假红**（拆文件后重放变异时实测）：还原源档用的是
+   `cp 备份 → 文件`（cp 保留备份的 mtime，那是**早于二进制**的时刻），随后 `touch` 又把 mtime 推到
+   **晚于二进制**，而内容已经与二进制同源 ⟹ `cmake --build` 判"没变化"不重编 ⟹
+   `tools/smoke.py` 的**陈旧产物闸门**（"二进制早于源"）FAIL 且**不出图、不写引擎日志**。
+   症状是"判据③ 还原后引擎加载行 = `<无>`、rc=1"，看起来像**产品坏了**，实际是工装把
+   自己的时间戳抹到了被测二进制前面。⟹ 还原用 `write(原文)`（mtime = 现在）**然后重建**，
+   重建后二进制必然更新 ⟹ 别再 `touch`。这条也是"读数没跑成"而不是"跑出来是红的"——
+   工装报的 rc 要先问"引擎到底跑没跑"，日志文件在不在，再进归因表。
+
+**终态收账（护栏撞红后的拆法，2026-10-28）**：`just gates` 第四步（`checks --strict`）抓到两条，
+**都不是靠登记额度或改阈值压掉的**：
+
+1. 🔴 **`procedural_preset_data_impl.cppm` 被 §9 R-EC4 点名"namespace 作用域可变变量 1 条"。**
+   第一版为了观测"惰性到底有没有装载"，写了 `g_presetTable` / `g_presetDataOverride` 两个 namespace
+   作用域全局。基线里只有 `rgl/profiler.cppm` 一处存量、**只准降不准升**，⟹ 处置是搬走，不是登记。
+   形态取"函数内 `static`"（`presetState()`，C++11 起线程安全初始化）：这两样确实要跨调用活着
+   （一个是进程级路径覆盖、一个是首装旗），但**没有 VkDevice、也不属于场景状态**，
+   既进不了 registry context（装载发生在 ECS 之前）也不该挂到某个类上（本模块无类）。
+   ⟹ 判据仍然可机器验证（`proceduralPresetLoaded()` 读同一面旗），全局变量归零。
+2. **头注释里写 `` `rgl/*.cppm` `` 会触发 `-Wcomment`（`/*` within block comment）并 `-Werror` 炸构建。**
+   Doxygen 块里引用带通配的项目路径时去掉反引号即可（本仓其它模块的同类写法也是这么处理的）。
+
+**终态验收读数（拆文件前）**（出处：`/tmp/opencode/gates_4b1_final2.log` ·
+`test_gpu_4b1_final.log` · `f_c1_bistro.log` / `f_c2_proc.log` / `f_c3_build.log` ·
+`f_a{1,2,3}.log` · `f_smoke_{off,on,proc_on}.log` · `mut4b1_final_readings.txt`）
+
+- `just gates` 四步全绿（`RC=0`，非管道判绿）；`just test-gpu` **58 用例 / 27319 断言全绿**；
+  全量 `just test` 子集 **941 用例 / 231085 断言全绿**。
+- 三条新判据在**终态代码**上重放，读数与返工当轮一致（① 出厂 `errors=0 warnings=0` 且日志里
+  `proc_preset` 行数 = 0；② proc `RC=1` 且消息点名 `data/procedural_presets.lua`；
+  ③ 改源 0.55→0.575 → `Copying procedural_presets.lua to data/` → 加载行跟着变 → 还原后回到 0.55）。
+- 三枚截图锚**各连跑两次**逐位复现：`7ab9c6b6a2a9` / `6a3f48b008ad` / `2fee04a3e0cc`，
+  三枚均"最大差异 = 0 像素差异"（`regress floor --runs 2 --expect …`，不 stash 工作树）。
+- 门关 `errors=0 warnings=0`；门开（`--set rtgi.enabled=true`）bistro 与 proc 两案都 `errors=0 warnings=0`，
+  探针与 TLAS 对账两行都在（proc 案 `90000 rays / hits=90000 / distinct=9`、对账 9 槽残差 5.96e-08；
+  bistro 案 `hits=30849 / distinct=232`、对账 1591 槽残差 1.192e-07）。
+- proc 场景截图（`--config-base qa/configs/proc_scene --size 1600x900`）与返工前那张**逐字节相同**
+  （sha256 `42afbdb3…`）⟹ 装载改造没动到像素。⚠ 默认尺寸是 1280x720，与登记锚的尺寸不同，
+  比对前先 `--size 1600x900`，否则"不同"是尺寸差不是内容差（本刀踩过一次）。
+- **四条变异全抓**（N1 删惰性前缀 / N2 永远不装载 / N3 删 `rgl_copy_files` / N4 去掉测试侧路径覆盖），
+  每条还原后重跑基线复绿。🔴 这一版工装相对第一版修了两处方法学：① **变异跑之前先把 build 树那份
+  数据档删掉**（第一版没删 ⟹ 把 N1 误读成"判据①漏网"）；② 判据② 的"仍响"必须**看错误消息点名数据档**
+  ——N2 下 proc 冒烟也 `RC=1`，但报的是 `VMASuccessFailed`（预设查不到 ⟹ 场景空 ⟹ 分配炸），
+  只看退出码会把它读成"判据②仍成立"。
+
+**再拆一刀：`procedural_preset_parse`（同一天，护栏数字驱动，不是审美）**
+
+`procedural_preset_data_impl.cppm` 实测 **475 代码行 / 上限 500**（95%），而刀 4b-1 要往"校验"
+那一侧加闭式判据 ⟹ 按"贴着上限就主动拆到有余量"拆。缝 = **输入形态与失效形态**：
+
+| 模块 | 输入 | 失效形态 | 拆后代码行 |
+|---|---|---|---|
+| `procedural_preset_types` | 内存里的表 | 判据是空壳 | 50 + 193 |
+| **`procedural_preset_parse`（新）** | **磁盘上的一个路径** | **该炸的时候没炸** | 8 + **404** |
+| `procedural_preset_data` | 一次查表请求 | 该装载的时候没装载 / 该出声的时候没出声 | 15 + **92** |
+
+⚠ 为什么**不是**拆成 `:parse` 分区：§1.1 禁 partition 实现单元内出现 `export` 实体，而跨分区共享的
+20 个 helper 只有"接口里声明 + 分区里定义（不带 export）"一种合法形态 ⟹ 会把内部解析器形态
+（`sol::table` / `sol::state`）写进公开接口 BMI。拆成**独立模块**反而让那条缝有类型：
+`parseProceduralPresetFile(path) → expected<Table, Error>`，装载侧一个 `if` 就够。
+
+**拆完的读数**（出处：`/tmp/opencode/gates_4b1_split.log` · `test_gpu_4b1_split.log` ·
+`s_c{1,2,3}*.log` · `s_a{1,2,3}.log` · `s_sm_{off,on,proc_on}.log` · `mut4b1_split_readings.txt`）
+
+- **无损性核对**：拆前 475 代码行，拆后 92 + 404 = 496；非注释行**多重集差 = 0 行被删改**，
+  新增 21 行全部是新文件的 GMF / `module` 声明 / `namespace` 括号 / 新导出函数 `parseProceduralPresetFile`
+  的包装那几行（原函数体逐字搬过去，没有第二份实现）。
+- `just gates` 四步全绿；`just test-gpu` 58 / 27319 全绿；全量 941 / 231085 全绿。
+- 三条判据重放同前（① `errors=0 warnings=0` + `proc_preset` 行数 0；② `RC=1` 点名相对路径；
+  ③ 0.575 跟着 `Copying` 行走、还原回 0.55）。🟢 顺带一条**归属自证**：装载行现在打在
+  `procedural_preset_data_impl.cppm:72`（日志归生命周期那一侧），解析侧一行日志都不打。
+- 三枚截图锚各两次逐位复现（`7ab9c6b6a2a9` / `6a3f48b008ad` / `2fee04a3e0cc`，最大差异 0 像素）；
+  proc 截图与第一轮**逐字节相同**（`42afbdb3…`）。
+- 门开 / 门关冒烟、工具侧独立解析对照（`对照通过：4 枚预设的每个数值字段…` + 与引擎加载行逐字节相同）
+  全部复跑通过。
+- **四条变异在拆文件后重放，仍全抓**（`/tmp/opencode/mut4b1_split_readings.txt`，工装
+  `/tmp/opencode/mutate_4b1_split.py`）：N1 判据① 红（出厂 + 无档 → `RC=1` 点名数据档）；
+  N2 判据② 红（proc 不再报数据档错，改报 `VMASuccessFailed`）+ `just test` 崩（`rc=-11`，见坑 3）；
+  N3 判据③ 红（重建后副本不在场）；N4 `just test` 13 条红。每条还原后基线复绿。
+  ⚠ 这一轮**第一次跑时基线自己假红过一次**，根因在工装不在产品，见上面坑 4。
 
 ## 2. 验收口径（每刀都跑，不许省）
 

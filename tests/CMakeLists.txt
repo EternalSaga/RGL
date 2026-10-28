@@ -87,12 +87,20 @@ set(RGL_TEST_SOURCES
                                      # —— 转换器若排序/去重/合并顶点，不报错、不改像素，只把光追要的性质抹掉。
                                      # 另含手性 ±1 锚点（手写镜像 UV）、公式对拍（Lcg 写死种子）、
                                      # 包围球两条半边（装得下 / 不比闭式 sqrt(hx²+hy²+hz²) 大）、畸形输入出口
-    test_procedural_presets.cppm  # RTGI 批 2：程序化场景**预设清单**（proc_box / proc_sphere）。判的是"创作"那一半：
-                                     # 类型名→键→模型 成对 + 🔴 两键互不相同（撞键 = 三枚球其实是三种东西，§8.2 差分判据
-                                     # 的前提）/ 拓扑闭式 12 与 2976（期望值手算，不取被测常量）/ 单位尺度逐位 ±0.5
+    test_procedural_presets.cppm  # RTGI 批 2：程序化场景**预设清单**。判的是"创作"那一半：
+                                     # 类型名→键→模型 成对 + 🔴 键互不相同（撞键 = 三枚球其实是三种东西，§8.2 差分判据
+                                     # 的前提）/ 拓扑闭式 12 与 2976（期望值手算，不取加载值）/ 单位尺度逐位 ±0.5
                                      # （"靠实体 scale 变形状"的前提）/ 外观 metallic **恰为 0**（glTF 缺省 1.0 = 钝金属
-                                     # = 一片黑）+ 两预设不同色（AssetTable find-or-add 会归并同值材质）/
+                                     # = 一片黑）+ 产物逐位 == 加载值（"上外观那一步生效"）/
+                                     # 🔴 刀 4b-0：颜色两两不同（色度距离）与"地面明显暗"与"墙是薄板"三条
+                                     # **改吃实际加载值**（值搬进数据档后仍读 C++ 常量 = 把判据删了）/
                                      # 上传前对账两半边（预设非空 = 阳性；畸形几何的空模型必须出消息）
+    test_procedural_preset_data.cppm  # RTGI 批 2 刀 4b-0：预设**数据档**装载器。核心不是"装得上"，是
+                                     # **该炸的时候必须炸**：文件缺失 / 语法错 / 少一枚（按 role 计数）/
+                                     # 键名拼错（未知键 = 错误不是 warn）/ 数值非法（半轴 ≤ 0、metallic 越界、
+                                     # 分段数非整数…）逐条反向 + 合法临时档与内置档逐位同值的正半
+                                     # （🔴 一正一反成对：只写正半则"逢档必抛"也全绿，只写反半则"永远返回硬编码表"也全绿）
+                                     # + 三条可用性谓词（色度可辨 / 地面压暗 / 薄板）各自的正反两半与弱化形态
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
@@ -350,6 +358,15 @@ target_compile_definitions(rgl_tests PRIVATE
 # d5cb02b 改门名 izb→izb.on 没重生成，committed golden 静默陈旧无人验。env
 # RGL_GATE_LINT_GOLDEN=<dir> 保留为重生成模式。定位机制先例 = 上面两条源树路径宏）。
 target_compile_definitions(rgl_tests PRIVATE RGL_GATE_LINT_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
+# RTGI 批 2 刀 4b-0：程序化预设**数据档**的**源树绝对路径**（tests/test_procedural_preset_data.cppm
+# 用它装载内置档）。形态照上面 RGL_GATE_LINT_GOLDEN_DIR：**只定义在 rgl_tests 上，引擎侧没有**
+# ——引擎按 CWD 相对路径读（`rgl/CMakeLists.txt` 里那条被删掉的绝对路径定义就是没走这条惯例，
+# 后果与判据 → `cmake/RglRuntimeAssets.cmake` 的 `copy_proc_preset_data` 段注）。
+# ⚠ 这里给的是**源树**那份（工具侧 `tools/proc_preset_data.py` 读的也是它）；引擎读的是
+# `build/rgl/data/` 那份拷贝。两份由 `copy_if_different` 保持一致，而"改源 → just build →
+# 引擎加载行跟着变"是**实测**判据（→ docs/rtgi批2_场景TLAS.md §1.9.6），不靠单元测试假装钉住。
+target_compile_definitions(rgl_tests PRIVATE
+    RGL_PROCEDURAL_PRESET_DATA="${CMAKE_SOURCE_DIR}/rgl/data/procedural_presets.lua")
 # 债-140 mesh 自证的 **latch-once 结构护栏**要读 .slang 源本体（shader 里的"验的就是用的那一份"
 # 是源码级性质，编译产物判不了）。定位机制与上面源树路径宏同源。
 # 🔴 测试**运行时**读源文件 ⟹ 变异 .slang 不需要重编就能生效（也正因为如此，变异 harness 对这条

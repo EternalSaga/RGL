@@ -54,6 +54,24 @@ set(ASSET_RGL_LUA_SOURCES
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 
+# ─── rgl/data/*.lua → build data/（RTGI 批 2 刀 4b-0：程序化预设的**参数本体**）──────
+# 🔴 **不是配置**：它进不了 configs/，否则会被 `--config-base` 按目录复制走 ⟹ "每份验证配置
+# 各带一份内置资产几何" = 按目录复制的第二个真相源（裁决全文 → docs/rtgi批2_场景TLAS.md §1.9.2）。
+# 但它与 configs/ 那族**同一条运行期资源惯例**：引擎按 **CWD 相对路径** `data/procedural_presets.lua`
+# 读（引擎 CWD = build/rgl/），相对路径常量的唯一出处 = `rgl/procedural_preset_data.cppm` 的
+# `kProcPresetDataRelativePath`——**本条的 DEST_SUB 必须与它一致**，常驻判据 =
+# `tests/test_procedural_preset_data.cppm` 的「相对路径常量与构建期拷贝同一条路径」那条
+# （它断言源树绝对路径以该相对路径结尾，漂了即红）。
+# `DEPENDS ${src}` ⟹ 改源档后下次 just build **重拷**（引擎加载行跟着变；实测读数 → §1.9.6）。
+# 与 sidecar 那条的**关键差别**：装载是**惰性的**（`proceduralPresetOf` 先做 `proc_` 前缀判断），
+# 所以只有场景里真有 proc_* 实体时才需要这份文件——出厂 bistro 少这份文件**照跑**，
+# 而 proc 场景少了它**必须炸**（两半判据的实测读数都在 §1.9.6）。
+# 新增数据档需在此加一行 + just config（照 MODEL_GLB 形态）。
+set(PROC_PRESET_DATA_SOURCES
+    "${PROJECT_SOURCE_DIR}/rgl/data/procedural_presets.lua")
+rgl_copy_files(PROC_PRESET_DATA_OUTPUTS data ${PROC_PRESET_DATA_SOURCES})
+add_custom_target(copy_proc_preset_data ALL DEPENDS ${PROC_PRESET_DATA_OUTPUTS})
+
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
 # 新增素材目录需在此加 dir 名 + just config（GLOB 于 configure 时求值）。

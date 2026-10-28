@@ -39,7 +39,7 @@ import shadow_config;
 import gbuffer_contract;
 import vkerror;
 import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
-import procedural_presets;  // procPreset::kBoxType / kSphereType（白名单拼写绊线的另一侧，见那条用例）
+import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
 
 namespace RGL {
 namespace {
@@ -451,29 +451,38 @@ TEST_CASE("scene_config：entities 错误路径三连（未知 type 报错 / mod
 	CHECK(loadSceneConfig(ok.pathStr()).has_value());
 }
 
-TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（四枚 proc_* 的拼写绊线，RTGI 批 2）") {
+TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
 	// `scene_config_impl.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
-	// `procedural_presets.cppm`（`procPreset::kBoxType` / `kSphereType` / `kWallType` /
-	// `kGroundType`）。两处各写一份是有意的
+	// **数据档** `rgl/data/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
+	// `procedural_preset_data`）。两处各写一份是有意的
 	// （配置模块不该为了一个字符串去 import 资产模块，那会把 gltf_loader 拖进解析器的编译前置），
 	// 于是"改一处没改另一处"必须有人红。它的失效形态本来完全静默：scene.lua 里写了 proc_box、
 	// 解析器不认、报 unknown type 拒启动——运气好还能归因，运气不好是被读成"预设没实现"。
-	// 期望值取**预设模块的常量**而不是再抄一份字符串 ⟹ 改任何一侧都红。
-	// ⚠ 新增 proc_* 预设时**这四条要跟着加**（漏加 = 新类型的拼写漂移无人管，而画面照样满）。
-	const std::string allFour = "return { entities = { { type = \""
-		+ std::string(procPreset::kBoxType) + "\" }, { type = \""
-		+ std::string(procPreset::kSphereType) + "\" }, { type = \""
-		+ std::string(procPreset::kWallType) + "\", rotation = { 0, 90, 0 } }, { type = \""
-		+ std::string(procPreset::kGroundType) + "\" } } }";
-	TempLua f("sc_proc_types", allFour);
+	// 🔴 刀 4b-0 把这条改成**遍历加载表**：期望值取**实际加载进来的 type**（不是 C++ 常量、
+	// 也不是手抄字符串）⟹ 数据档新增一枚 proc_* 而白名单忘了登记，这里**自动**红，
+	// 不再依赖"人记得给第五枚加一条断言"（原形态的缺口就写在旧注释那句"这四条要跟着加"里）。
+	const auto& presets = procPresets().presets;
+	REQUIRE(presets.size() >= 4u);  // 前提守卫：对空表的循环恒真 = 假绿
+	std::string allTypes = "return { entities = { ";
+	for (size_t i = 0; i < presets.size(); ++i) {
+		if (i != 0u)
+			allTypes += ", ";
+		// 墙那枚带 rotation（下面要钉"墙靠 rotation 变正交"，且它是表里第一枚 role = wall）
+		allTypes += "{ type = \"" + presets[i].type + "\"";
+		if (presets[i].role == "wall")
+			allTypes += ", rotation = { 0, 90, 0 }";
+		allTypes += " }";
+	}
+	allTypes += " } }";
+	TempLua f("sc_proc_types", allTypes);
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
-	REQUIRE(r->entities.size() == 4);
-	CHECK(r->entities[0].type == procPreset::kBoxType);
-	CHECK(r->entities[1].type == procPreset::kSphereType);
-	CHECK(r->entities[2].type == procPreset::kWallType);
-	CHECK(r->entities[3].type == procPreset::kGroundType);
+	REQUIRE(r->entities.size() == presets.size());
+	for (size_t i = 0; i < presets.size(); ++i) {
+		INFO("下标 " << i);
+		CHECK(r->entities[i].type == presets[i].type);
+	}
 	// 合成类型**不要求** file（parseEntityItem 只对 type == "model" 查 file）——内存合成模型没有路径
 	for (const auto& ent : r->entities)
 		CHECK(ent.file.empty());
@@ -482,11 +491,13 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（四枚 proc_* �
 	// 🔴 墙**靠 rotation 变正交**（两面墙只差一个绕 Y 的 90°），而 `scale` 是单个 float（均匀）
 	// ⟹ 墙的薄板形状住在预设的三个半轴里，配置侧唯一能做的就是把板转到另一个轴。这条钉住
 	// rotation 真的读到了 float 契约里（读不到 = 两面墙重叠成一面，而画面"看着也像有墙"）。
-	expectNear(r->entities[2].rotation[1], 90.0, 0.0, 0.0);
-	expectNear(r->entities[2].rotation[0], 0.0, 0.0, 0.0);
-	expectNear(r->entities[2].rotation[2], 0.0, 0.0, 0.0);
+	const auto wall = std::ranges::find(r->entities, std::string{"proc_wall"}, &SceneEntityDesc::type);
+	REQUIRE(wall != r->entities.end());
+	expectNear(wall->rotation[1], 90.0, 0.0, 0.0);
+	expectNear(wall->rotation[0], 0.0, 0.0, 0.0);
+	expectNear(wall->rotation[2], 0.0, 0.0, 0.0);
 
-	// 反向半边：白名单**仍然**拒绝不在表里的拼写（否则上面那三条只是"解析器什么都收"）
+	// 反向半边：白名单**仍然**拒绝不在表里的拼写（否则上面那几条只是"解析器什么都收"）
 	{
 		TempLua bad("sc_proc_bad", R"lua(return { entities = { { type = "proc_boxx" } } })lua");
 		auto e = loadSceneConfig(bad.pathStr());
@@ -495,26 +506,30 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（四枚 proc_* �
 		// 错误消息里的 want 名单 = `fmt::join(kEntityTypes)`（判据与消息**同源**，不再是手抄的
 		// "(want model|cube|aa_target)"）⟹ 新类型必须出现在消息里，否则拒启动时人看不到自己
 		// 其实写对了拼写。这条同时是"手抄名单"回潮的绊线。
-		CHECK(e.error().message.find(procPreset::kBoxType) != std::string::npos);
-		CHECK(e.error().message.find(procPreset::kSphereType) != std::string::npos);
-		CHECK(e.error().message.find(procPreset::kWallType) != std::string::npos);
-		CHECK(e.error().message.find(procPreset::kGroundType) != std::string::npos);
+		for (const auto& p : presets) {
+			INFO("want 名单缺 " << p.type);
+			CHECK(e.error().message.find(p.type) != std::string::npos);
+		}
 	}
-	// 反向半边 ②：新加的两型也**有**拼错就被拒的用例（只测 proc_boxx = 新类型走的是"没被反向覆盖"
-	// 的那条路，而白名单漏登记 proc_wall 恰好只有在这里才会露馅）
-	// ⚠ 用 C 数组而不是 `for (x : {a, b})`：后者要 `std::initializer_list`，而 modules 下它**不随
-	//   import 带进来**（skill rgl-test-discipline §modules 环境坑；本 TU 的 GMF 里那些 STL 头
-	//   能编过是巧合受益者，不是范例）。
-	const std::string_view wrongTypes[4]
-		= {"proc_wallx", "proc_wal", "proc_groundx", "proc_groun"};
-	for (const auto& wrong : wrongTypes) {
-		INFO("错拼 " << wrong);
-		const std::string src = "return { entities = { { type = \"" + std::string(wrong)
-			+ "\" } } }";
-		TempLua bad("sc_proc_wrong_" + std::string(wrong), src);
-		auto e = loadSceneConfig(bad.pathStr());
-		REQUIRE_FALSE(e.has_value());
-		CHECK(e.error().message.find("unknown type") != std::string::npos);
+	// 反向半边 ②：**每一枚**预设都有"拼错就被拒"的用例（旧形态是手写四串错拼，新增预设会漏；
+	// 这里按加载表逐枚生成"少一笔"与"多一笔"两种错拼 ⟹ 覆盖自动跟着数据档走）。
+	for (const auto& p : presets) {
+		const std::string shorter = p.type.substr(0, p.type.size() - 1);
+		const std::string longer = p.type + "x";
+		const std::string upper = [src = p.type] {
+			std::string s{src};
+			for (char& ch : s)
+				ch = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 'a' + 'A') : ch;
+			return s;
+		}();
+		for (const std::string& wrong : {shorter, longer, upper}) {
+			INFO("错拼 " << wrong << "（源自 " << p.type << "）");
+			const std::string src = "return { entities = { { type = \"" + wrong + "\" } } }";
+			TempLua bad("sc_proc_wrong_" + wrong, src);
+			auto e = loadSceneConfig(bad.pathStr());
+			REQUIRE_FALSE(e.has_value());
+			CHECK(e.error().message.find("unknown type") != std::string::npos);
+		}
 	}
 }
 
