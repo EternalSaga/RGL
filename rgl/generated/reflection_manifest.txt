@@ -73,7 +73,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
 998d2afd49fafa909606a8bb8900573153fd2af1  rgl/shaders/ssr_apply.frag.slang
-1a0db7811d5deaa0dea6a2b6ccbe2dffd910d80b  rgl/shaders/ssr_trace.frag.slang
+d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 9bdd9f515a726cc45b3378d2ec5fd53c2c8f4619  rgl/shaders/taa.frag.slang
 8c7c8b643a1a4d0728415277bd715e25cbe441d4  rgl/shaders/tonemap.frag.slang
 fd860d75855ce27f4e8be53017b91cae8d3a7c4d  rgl/shaders/transparent.frag.slang
@@ -129,7 +129,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
 998d2afd49fafa909606a8bb8900573153fd2af1  rgl/shaders/ssr_apply.frag.slang
-1a0db7811d5deaa0dea6a2b6ccbe2dffd910d80b  rgl/shaders/ssr_trace.frag.slang
+d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 9bdd9f515a726cc45b3378d2ec5fd53c2c8f4619  rgl/shaders/taa.frag.slang
 8c7c8b643a1a4d0728415277bd715e25cbe441d4  rgl/shaders/tonemap.frag.slang
 fd860d75855ce27f4e8be53017b91cae8d3a7c4d  rgl/shaders/transparent.frag.slang
@@ -185,7 +185,7 @@ a8ba64181c6d1b8e324090cc37ddb147fa177497  rgl/shaders/shadow_meshlet.mesh.slang
 ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 6c87c17409622362185b8e526d6f3180556c3422  rgl/shaders/sky.slang
 998d2afd49fafa909606a8bb8900573153fd2af1  rgl/shaders/ssr_apply.frag.slang
-1a0db7811d5deaa0dea6a2b6ccbe2dffd910d80b  rgl/shaders/ssr_trace.frag.slang
+d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 9bdd9f515a726cc45b3378d2ec5fd53c2c8f4619  rgl/shaders/taa.frag.slang
 8c7c8b643a1a4d0728415277bd715e25cbe441d4  rgl/shaders/tonemap.frag.slang
 fd860d75855ce27f4e8be53017b91cae8d3a7c4d  rgl/shaders/transparent.frag.slang

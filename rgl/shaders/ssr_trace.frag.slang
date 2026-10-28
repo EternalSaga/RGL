@@ -71,8 +71,10 @@
 // 平均），减法放 apply 反而要 apply 重读 env cubemap + 重算 envBrdf（绑定面翻倍、且相消
 // 条件跨 pass 对齐比同 pass 脆弱得多）。
 //
-// ⚠ **已知边界（跨场景，植被/光源过减）**：light.frag 对植被类（emissive.a∈(0.5,1.5)）把
-// envSpec 置 0（light.frag:226 isVeg 分支）、对光源类强制 metallic=0（light.frag:172-173），
+// ⚠ **已知边界（跨场景，植被/光源过减）**：主光照对植被类（emissive.a∈(0.5,1.5)）把 envSpec
+// 置 0（`pbr.slang::shadeAmbient` 的 `isVeg` 三元），且对植被与光源两类都强制电介质
+//（`light.frag::main` 里 `if (isVeg || isLamp) metallic = 0.0`——原注只提了光源类，口径窄了）。
+// 原注的 `light.frag:226` / `172-173` 行号已随 2026-10-18 刀0 抽函数悬空，2026-10-29 改指符号。
 // 本 pass 不认识 materialClass ⟹ 若这两类过粗糙度门控会**过减**（减掉 light 根本没加的
 // 能量）。本场景安全：植被 roughness 1.0 ≫ gate.y=0.40 ⟹ weight=0，到不了减法行。跨场景
 // 若引入光滑植被，减法要随 materialClass 走（届时再还，别提前加绑定、别在此早退）。
@@ -478,18 +480,27 @@ float4 main(SsrInput input) : SV_Target
     const float3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
 
     // ── 命中处减 IBL specular（15.2 子步 C；15.3B 裁决：减法留在 trace，见文件头）──
-    // iblSpec = light.frag 加进 scene_hdr 的那一项（light.frag:218-226 的 env.mipRange>0 分支）
-    // 的**逐式镜像重算**，相消条件逐条对齐（行号 = light.frag）：
-    //   · R = reflect(-V, N)           —— light.frag:220 同式，且与本文件射线用的 R 同一个
-    //   · LOD = roughness·mipRange     —— light.frag:222；mipRange=0 时 light 走常 ambient 回落、
-    //     根本没加 envSpec ⟹ 外层 if 让整项置 0（env 未上传的占位绑定因此恒不采样）
-    //   · roughness = clamp(mr.g, 0.04, 1.0) —— light.frag:164 同款钳制（本文件**门控**用的是
-    //     未钳制那份，两口径别混；出厂资产双峰 0.122/≥0.74 均 > 0.04，本场景两口径逐位等价，
-    //     跨场景 mr.g < 0.04 时才分家——届时不钳 = 减法与 light 不相消）
-    //   · envBrdfFactor(NdotV, roughness, F0)，NdotV = max(dot(N,V), 1e-4) —— light.frag:216。
-    //     ⚠ **不是**上面给 Schlick F 用的 saturate(abs(...))：abs 只留给加法那项的 fresnel，
-    //     减法必须镜像 light 的口径，否则背面像素不相消
-    //   · × env.intensity              —— light.frag:226
+    // iblSpec = 主光照加进 scene_hdr 的那一项的**逐式镜像重算**。
+    // 🔴 原清单写的是 `light.frag:216/220/222/226` 一组行号——**2026-10-29 复核时全部悬空**：
+    //    算式本体早在「2026-10-18 刀0 抽进 pbr.shadeAmbient」（见 light.frag 调用处自述）之后就
+    //    搬走了，本清单没跟着改；连"light.frag:164 同款钳制"也指错位置（钳制在 `light.frag::main`
+    //    开头，不在 164）。**实质结论当时是对的**（两边确实同口径，已逐条重核），错的是指针
+    //    ——所以这里一律改成**符号名，不写行号**：行号必漂，符号不漂。
+    //    相消条件逐条对齐（对岸 = `pbr.slang::shadeAmbient` 的 `env.mipRange > 0` 分支）：
+    //   · R = reflect(-V, N)           —— 对岸同名局部量 `R`，且与本文件射线用的 R 同一个
+    //   · LOD = roughness·mipRange     —— 对岸 `envSpec` 的 SampleLevel 第三参；mipRange=0 时
+    //     light 走常 ambient 回落、根本没加 envSpec ⟹ 外层 if 让整项置 0（env 未上传的占位
+    //     绑定因此恒不采样）
+    //   · roughness = clamp(mr.g, 0.04, 1.0) —— 对岸收到的是 `light.frag::main` 开头钳制后的那个
+    //     `roughness`（main 内无二次赋值，已核），故两边同口径。本文件**门控**用的是未钳制那份，
+    //     两口径别混；出厂资产双峰 0.122/≥0.74 均 > 0.04，本场景两口径逐位等价，
+    //     跨场景 mr.g < 0.04 时才分家——届时不钳 = 减法与 light 不相消
+    //   · envBrdfFactor(NdotV, roughness, F0)，NdotV = max(dot(N,V), 1e-4) —— 对岸同名调用
+    //     （函数本体在 `scene.slang`）。⚠ **不是**上面给 Schlick F 用的 saturate(abs(...))：
+    //     abs 只留给加法那项的 fresnel，减法必须镜像 light 的口径，否则背面像素不相消
+    //   · × env.intensity              —— 对岸 return 表达式的最外层乘子
+    //   · 对岸的 `(isVeg ? 0.0 : 1.0)` 归零**不在本清单**，因为它是**已知边界**而非相消条件：
+    //     详见文件头「已知边界（跨场景，植被/光源过减）」，那里连"本场景为何安全"都给了读数。
     // 已知边界（植被/光源过减）→ 文件头。
     const EnvParamsS env = readEnvParamsS();
     const float roughClamped = clamp(roughness, 0.04, 1.0);
