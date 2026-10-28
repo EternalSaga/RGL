@@ -172,6 +172,94 @@ error。单元测试与门关冒烟都抓不到它（不碰设备 / 不碰 AS �
 平移对它无影响。这条风险已登记为独立债 → `docs/还债总账.md`。刀 4 之后若把 RT 推到远工作点场景，
 先读那条债，别在这里临时发明方案。
 
+### 1.7 刀 4 的开工 brief（2026-10-28 调研后写定；**范围经主 agent 改判，理由在 §1.7.1**）
+
+#### 1.7.1 改判：刀 4 第一版做**启动期一次性探针**，不做每帧 pass
+
+调研把"每帧图外 compute"的接入成本量清了：在册图外工作已有 **4** 条（`kOffGraphWorkCount = 4`
+是硬编码 constexpr，构造期核对不符即 throw），刀 4 若做每帧就是**第 5 条**，且必须同时改四处、
+漏一处形态各不相同——`offGraphWorkDecls` 挂号（漏 → 运行期报"未申报"）、`offGraphGateActive`
+门位规则（漏 → `nullopt` 出声）、`RgSyncEdgeId` + `syncEdgeDesc`（漏 → 编译不过）、
+`RgComputeHazardEdge` hazard 表（漏 → 构造期 throw，**该表没有豁免位**）。
+另有一条结构性事实：`RgPassKind` **至今没有 compute 档** ⟹ compute 进不了图的 pass 声明面，
+barrier 仍必须由模块自己发（图只拿计划和校验，不拿发射权——AGENTS 项目哲学第 3 条）。
+
+⟹ **把这些机制放在"验证 RT 到底打不打得中"之前，是拿最贵的集成风险去换最小的收益。**
+启动期一次性形态有现成先例（`env_prefilter`：启动期 compute、调用方传入 CB、随上传 CB 提交），
+且与批 1 的 5b 同交付形态。**每帧化留给刀 4b**，届时上面四处一次做齐。
+
+#### 1.7.2 要交付什么
+
+一枚**启动期跑一次**的 ray query 探针：从配置的相机生成逐像素主射线，追本刀之前建好的 TLAS，
+把**命中事实**写进 buffer，然后落两张可看的东西：
+
+1. 一张 **PPM**（`instanceIndex` 编码成颜色 + 距离编码成灰度，两个通道分开出图）—— 目检用；
+2. 一份**原始命中事实 + 对应的射线**（ray origin/dir 也 dump 出来）—— 刀 4b 的闭式判据要用，
+   本刀只负责把它写对、写全。
+
+读回与落盘**照抄 `IzbShadow` 那条**（`recordDumpCopy` → 下一帧 `drainReadback` → `dumpMaskPpm`）：
+它是全项目唯一一份"图外 compute 写 → staging → host 读 → 自己 `fopen` 落盘"的完整先例，
+**零图改动、零 G-buffer 契约改动、零出厂锚风险**。
+⚠ 不要走 `dump_gbuf` 通道（那张表就是 G-buffer 契约，改它要走 shader 契约流程），
+也不要走 `/shot?attachment=`（它走 RT 缓存的 image 路，compute 写的 buffer 不是 RT 附件）。
+
+#### 1.7.3 已定死的前提（调研实测，逐条带出处，别再查第二遍）
+
+| 事实 | 结论 | 出处 |
+|---|---|---|
+| heap 通路能不能绑 AS | ✅ **已实测**，不是"还没验证"。TC4 把 TLAS 以 `eAccelerationStructureKHR` 写进引擎 `VmaDescriptorHeap` 用户槽，并与经典 descriptor set 通路**逐字段对拍**；TC5 是阳性锚点（换槽里的 TLAS ⟹ 读数必须跟着变）；TC6 钉住两条前提 | `tests/test_rt_assembly.cppm` 的 `runTraceViaHeap` / TC4 / TC5 / TC6 |
+| AS 描述符走哪个 union 成员 | `ResourceDescriptorInfoEXT.data.pAddressRange`——**union 里没有 AS 专属分支** | 同上，`runTraceViaHeap` 注释 |
+| shader 侧要不要为 heap 改语法 | ❌ 不要。同一份 SPV 被经典 set 与 heap 两条通路吃 | `tests/shaders/rt_hit.comp.slang` + 两条 run 路径 |
+| slang 编 ray query 要不要加 `-capability` | ❌ 不要。测试侧用的就是引擎那套 `compile_slang` 与同一组参数（`-target spirv -capability spvDescriptorHeapEXT -profile sm_6_6+spirv_1_6 -fvk-use-scalar-layout`）；slang 自己发 `OpCapability RayQueryKHR` | `cmake/RglSlang.cmake`、`tests/CMakeLists.txt` 编 `rt_hit.comp` 那行 |
+| 🔴 **R7 闸门** | 新增 `ByteAddressBuffer` / `RWByteAddressBuffer` **声明即 ERROR**，而"命中事实输出 buffer"正是它点名的头号温床。唯一出路 = 契约 struct 住**可 import 的 `.slang`** + schema 登记 + 两侧吃反射生成物（样板 `rgl/shaders/cull_tables.slang`）。⚠ `tests/shaders/` 不在扫描面内，夹具当年用 `StructuredBuffer` 没撞上 ≠ 引擎侧能撞 | `tools/check_shader_deps.py` 的 R7 段 + `tools/checks/byte_address_baseline.json` |
+| 🔴 `RtAssembly` 现在**拿不出 TLAS** | 公开面只有 `blasDeviceAddresses()` / `tlasWorldMatrices()`；TLAS 是 `Impl::tlas`（私有 `std::optional<TlasEntry>`）。且 **TLAS 的设备地址全仓从未查过**（`getAccelerationStructureAddressKHR` 只在 `buildBlas` 里给 BLAS 用过一次）⟹ 本刀要自己加出口 | `rgl/rt_assembly.cppm`、`rgl/rt_assembly_impl.cppm` |
+| 🔴 barrier 的 dst 阶段 | **必须 `COMPUTE_SHADER`，不能写 `RAY_TRACING_SHADER`**（`VUID-VkMemoryBarrier2-dstStageMask-07946` 要 `rayTracingPipeline` 特性，本路线只开 ray query）。注释原话："这条会咬每一个照抄 pipeline 版示例的人" | `docs/rtgi批1_加速结构装配.md` §2b、`rgl/rt_assembly.cppm` 头 |
+| 🔴 ray flags 的权威值 | `VkRayFlagsKHR` **在本环境的 Vulkan 头里根本不声明**（vcpkg 357 / 系统 363 都零命中）。权威值只能从 slang 侧实测：`NONE=0 / FORCE_OPAQUE=1 / CULL_FRONT=0x20 / CULL_BACK=0x10`。**写错成 `0x1` 的症状是剔除完全没发生、不报错不出声** | `docs/rtgi批1_加速结构装配.md` §2b |
+| hazard 判据对 AS 是否盲 | 🟢 不盲。`reflection_tool compute-access` 认 `RaytracingAccelerationStructure`，实测产物 `{"param":"g_tlas","access":"read"}` | `docs/rtgi批1_加速结构装配.md` §4 |
+| 射线生成的现成件 | **不是 SSR**（SSR 是"世界→屏幕"做 DDA，方向相反）。可抄的是 `readSkyInvViewProj()`（scene data @64，抖动后、与深度缓冲同口径）+ `skyClipToWorld()`，以及 `shadow.slang` 里那三行提 forward 的式子（`camRight=invVP.c0.xyz`、`camUp=invVP.c1.xyz`、`forward=cross(camUp,camRight)`）——**它有独立判据**（`tests/test_shadow_forward.cppm`，500 随机姿态 + 两种错误形态各验红）。⚠ 同处注释记着实测坑：曾用 `invVP.c2.xyz` 取反当 forward，`w=7.76≠0`，与真 forward 点积 −0.43，症状是"远处整片没影子且影边随相机前移" | `rgl/shaders/scene.slang`、`sky.slang`、`shadow.slang` |
+| 🔴 渲染原点**没有任何 GPU 侧副本** | `RenderOrigin` 是纯 CPU 的 entt context；`rgl/shaders/` 全目录 grep `origin` 只命中**一行注释**，而那行注释说的恰恰是"为什么不能把原点加回去"。scene data 头区 @112..127 那 16B 是对齐填充（写侧不写、读侧不读），要塞要同时改 `scene.slang` + schema + `static_assert` 并 `just reflect` | `rgl/scene_context.cppm` 的 `RenderOrigin`、`rgl/shaders/scene.slang`、`rgl/scene_data.cppm` 头区 |
+| 但**本刀绕开了这个加法** | 探针是启动期一次性、且**射线由我们自己生成**——直接按**绝对空间**造射线（相机位置本来就在绝对空间），不做"相对→绝对"那次加法。⟹ §1.6 那条硬约束在刀 4b（吃光栅那套 `eyePos`）才真正咬人，本刀只需在注释里点名它 | 本文 §1.6 |
+| ⚠ 引擎 heap 统一步长公式**不含 AS** | 公式是 `max(bufferDescriptorSize, imageDescriptorSize)`。本机 32B ≥ AS 16B 装得下；换一台"AS 比 image 还宽"的机器 TC6 会红，那时 `createDescriptorHeap` 要把 AS 宽度也算进 max | `rgl/vkresources_impl.cppm` 的步长计算 + TC6 |
+
+#### 1.7.4 判据（本刀的成败在这）
+
+**必须有（本刀交付）**：
+
+1. 🔴 **非平凡性**：命中既不能全中也不能全空（批 1 TC4 自证激励的同一条口径）。
+   全空 = 射线根本没打出去或 TLAS 是空的，而画面可以"看着像一片背景"。
+2. 🔴 **四枚预设都被认出来**：dump 出的 `instanceIndex` 集合必须**恰好等于**场景里那 9 个
+   `objectSlot`（决定 A 让 `instanceIndex == objectSlot`，这条因此是**免费的强判据**），
+   且**地面占的像素数必须远多于其它**（它是 24m 见方的地坪）。
+   反过来若 `instanceIndex` 集合里出现越界值、或只有 1~2 个值，就是排布/地址接错了。
+3. 🔴 **距离与"该像素画的是哪个面"自洽**：对**中心像素**（画面正中，落在地面上）
+   断言命中距离与"相机到 y=0 平面的距离"一致——**期望值从相机配置与地面平面闭式手算**，
+   不取引擎输出。地面顶面 y=0 是 `qa/configs/proc_scene/scene.lua` 里 scale=24 / 中心 y=−12 的
+   闭式结果（不是抄来的数）。
+4. **目检**：PPM 读图——四个预设的颜色块边界对不对、球是不是圆的、墙是不是两条直带、
+   距离灰度是不是"近深远浅"（或反之，但要单调）。
+5. 纯 CPU 判据：编码/解码（instanceIndex→颜色、distance→灰度）与射线生成里**任何抽成纯函数的部分**，
+   期望值闭式手算 + 变异实跑。
+
+**明确不在本刀（→ 刀 4b）**：逐像素闭式对拍（独立 CPU 追交器）。
+卡点是一条**结构性**问题，不是工作量：`qa/configs/proc_scene` 的**实体 position/scale/rotation
+只存在于 lua 里，没有任何常量或测试钉它**（半轴/半径在 `procedural_presets.cppm` 有 constexpr，
+位置没有）。而 imgqa 的闭式解有一条硬约束：**不得 import 引擎**（`tools/imgqa/CMakeLists.txt` 里明写
+"别把链 rlbase 这件事推广到闭式解"）⟹ 不能靠 import 预设常量来"不抄位置"。
+刀 4b 要先裁"场景版面数据的单一来源"：走 `tools/qa_scenes.py` 那条（Python 拥有几何 → 生成
+GLB + JSON manifest，闭式解吃 manifest，本仓唯一已跑通的"工具与引擎不抄常数"通道），
+还是把判据降级成纯差分。**这个裁决由主 agent 做，不要工人自己定。**
+
+⚠ 顺带纠正一个**我自己在调研任务书里写错的数**：我写"两面墙在 x=0 / z=0 平面"，实际是
+**墙 A 在 z=−5、墙 B 在 x=−4**（`scene.lua` 的 entity position），且半厚 0.05 ⟹ **内表面在
+z=−4.95 / x=−3.95**。照我那句写闭式判据会当场红。
+
+#### 1.7.5 明确不做
+
+- 不接 GI、不去噪、不做缓存、不写 `shadeHit` 的材质分支（`shadeHit` 的**签名规矩**要遵守：
+  探针输出的就是"命中事实"，不许把派发上下文写进共享函数——但本刀没有共享函数，只有探针）。
+- 不做每帧、不进渲染图、不加 `RgPassKind` compute 档、不动 `kOffGraphWorkCount`。
+- 不动 `kSceneMatrixCapacity`、不碰仓库 `configs/`（出厂锚会动）。
+
 ## 2. 验收口径（每刀都跑，不许省）
 
 - `just gates` 四步全绿（读法：`>日志 2>&1; echo RC=$?`，**别用管道判绿**）。
