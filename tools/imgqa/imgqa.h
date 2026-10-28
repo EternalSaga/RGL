@@ -934,7 +934,12 @@ int cmdRtgiHits(const std::string& configDir);
 /// 精度分四层（决定 D）：紧层重放 / l=0·l=1 真闭式 / l=2 参考求积（自身由 l=0 钉住）/ 误差
 /// 单调性。判据成对：反半在 cells 字节上注入 + 输入敏感性（改预设色 ⟹ 按精确预测变）+ 门关
 /// 零命令。全部论证 → `rtgi_grid.cpp` 头注释；容差理由 → `imgqa check`。
-int cmdRtgiGrid(const std::string& configDir);
+/// `weak = true`（刀 5b，决定 G）= **浅臂**：跳过闭式对拍/敏感性/反半/门关臂，只跑 §1.12.2
+/// 四条结构性判据（产物互推 / 九系数非全零 / 命中率>0 / 方向性）。🔴 浅臂只判
+/// 「烘焙跑了 + 产物不是垃圾」，**不判数值正确性、不判 AABB 合理性**（债-167/168），
+/// 也**不判颜色**——原判据 5「通道区分度」已撤下（glb 无 factor 色 ⟹ 永不为真），
+/// 「颜色没吃命中实例」这一失效形态在浅臂的场景类型上**无人覆盖** → 债-169。
+int cmdRtgiGrid(const std::string& configDir, bool weak);
 
 /// 时域阳性锚点（批 12.6 T4，docs/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的

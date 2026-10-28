@@ -235,12 +235,19 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiOn)
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out << text;
     };
-    // ① RPC 打开（Engine 驱动要它）② llm_debug 关（第 8 帧自截自退会抢跑）③ rtgi 门按臂开/关。
+    // ① RPC 打开（Engine 驱动要它）② llm_debug 关（第 8 帧自截自退会抢跑）③ **headless 开**
+    // （本目录是离屏判据用的）④ rtgi 门按臂开/关。
     // 渲染门（shadow/env/ao/wet…）一个不碰——本仪器判的是网格事实，不是像素。
     edit(dst / "diagnostics.lua",
         [](std::string& t, const std::string& f) { subLuaLine(t, "rpc", "true", f); });
+    // 🔴 `headless = true` 必须在**这里**改，别指望源配置或 Engine 类：源 `qa/configs/proc_scene`
+    // 的 `headless = false` 是**给 `just run-procedural` 开窗口亲眼看**用的（那是它存在的理由，
+    // 见该文件头注释），而那条配方**直接读源目录、不读本 staging 副本**⟹ 本目录只有 imgqa 用，
+    // 没有任何理由留窗口。`Engine` 类也不兜底（全仓只有 `engine_profile.cpp` 那条 makeProfile
+    // 路改 headless），漏改 = 每次跑判据都弹一个没用的窗抢焦点（2026-10-28 用户叫停实测踩到）。
     edit(dst / "runtime.lua", [](std::string& t, const std::string&) {
         subLuaLine(t, "llm_debug", "false", "runtime.lua");
+        subLuaLine(t, "headless", "true", "runtime.lua");
     });
     edit(dst / "runtime.lua", [rtgiOn](std::string& t, const std::string& f) {
         replaceValueInBlock(t, f, "rtgi", "enabled", rtgiOn ? "true" : "false");
@@ -255,6 +262,21 @@ void deleteGridArtifacts(const std::string& runDir, uint32_t raysLow, uint32_t r
         fs::remove(fs::path(runDir) / name, ec);
     fs::remove(fs::path(runDir) / gridCellsName(raysLow), ec);
     fs::remove(fs::path(runDir) / gridCellsName(raysHigh), ec);
+}
+
+void deleteAllGridArtifacts(const std::string& runDir)
+{
+    // 浅臂（刀 5b）的删除面：前缀 glob，理由见 rtgi_grid.h 声明处（起跑前不知道 R）。
+    // 目录不存在/不可达 = 静默返回（runDir = buildRglDir() 的产物，Engine 会建它；本函数
+    // 的两个调用点一个在起跑前一个在读盘后，都不依赖"这里必须炸"）。
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(runDir, fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code tec;
+        if (ec || !e.is_regular_file(tec))
+            continue;
+        if (e.path().filename().string().starts_with("rtgi_grid_"))
+            fs::remove(e.path(), ec);
+    }
 }
 
 std::string runGridEngine(const std::string& profile, const std::string& runDir)

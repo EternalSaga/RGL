@@ -381,5 +381,4 @@ std::vector<Verdict> runInjections(const GridCtx& c)
     }
     return out;
 }
-
 }  // namespace RGL::imgqa

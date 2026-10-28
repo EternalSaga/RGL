@@ -13,17 +13,28 @@
 //     抓矩公式与基的符号错）② 球在正上方 ⟹ M1 只有 y 分量、且 Ω/M1 对**独立闭式**球冠公式
 //     ③ 前后两盒遮挡 ⟹ 与参考求积（另一套独立实现）一致 ④ 探针在几何内必抛。
 //
+//   · testRtgiGridWeak（刀 5b 浅臂）= `rtgi_grid_weak.cpp` 的**合成字节靶面**：
+//     互推（正常组合 → 空串 + 五处尺寸各扰动一处）/ 非全零（全零 → 0、单点 −2.5 → 2.5）/
+//     命中三计数（合成 hits 精确值 + 全零反向）/ 方向性（只填 l=0 → 恰 0 = 「高阶被丢」的
+//     阳性锚点；c0=c1=1 → 恰 1 = 闭式）/ 通道（全灰 → 0、单点 r≠g → 1 且 firstProbe 点名）/
+//     读盘安全谓词 + 两条判决包装（非全零的红绿界、文件计数≠回显的红）。全部不启引擎。
+//
 // 🔴 变异红线（本文件每条 chk 都能红）：基换序 / 归一化常数 / 矩公式符号 / 裁剪半平面方向 /
-// 深度序判据 / 容斥符号。实机侧的五条变异（①l=1 换序 ②π 漏乘 ③颜色恒取第一枚 ④参考采样数
-// 改坏 ⑤注入器停用）的读数 → docs/rtgi批2_场景TLAS.md §1.11（在途读数住批文档；台账行由主 agent 收账时写）。
+// 深度序判据 / 容斥符号 / 浅臂五道的计数与阈值（浅臂函数若恒返回 0/空串，「正常组合 → 空串」
+// 与「合成 hits 计数恰 4」两条阳性锚点各红各的——恒空/恒零过不了阳性锚点）。实机侧的五条变异
+// （①l=1 换序 ②π 漏乘 ③颜色恒取第一枚 ④参考采样数改坏 ⑤注入器停用）的读数 →
+// docs/rtgi批2_场景TLAS.md §1.11；浅臂的三条实机变异（产物全写零 / SH 截到只剩 l=0 /
+// rgb 强制灰）→ §1.12（在途读数住批文档；台账行由主 agent 收账时写）。
 #include "selftest.h"
 
 #include "rtgi_grid.h"
+#include "rtgi_grid_judge.h"
 #include "selftest_rtgi_grid_common.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -96,6 +107,88 @@ void checkSh9MaxAbsBound(Checker& c)
             boundOk = false;
     }
     c.chk("rtgi-grid: rtgiSh9MaxAbs 是紧上界（≥ 实测最大 且 < 1.11×）", boundOk);
+}
+
+// ── 浅臂（刀 5b）合成字节夹具（只造输入、不含判据；小端与 gridF32at/gridU32at 同口径）──
+
+std::vector<uint8_t> packFloats(const std::vector<float>& fs)
+{
+    std::vector<uint8_t> out(fs.size() * 4);
+    for (size_t i = 0; i < fs.size(); ++i)
+        std::memcpy(out.data() + i * 4, &fs[i], 4);
+    return out;
+}
+
+std::vector<uint8_t> packU32s(const std::vector<uint32_t>& vs)
+{
+    std::vector<uint8_t> out(vs.size() * 4);
+    for (size_t i = 0; i < vs.size(); ++i)
+        std::memcpy(out.data() + i * 4, &vs[i], 4);
+    return out;
+}
+
+/// cells 字节里 (探针, 系数, 通道) 的 float 字节偏移（与 rtgi_grid_judge.cpp 的 weakCellByte
+/// 同一布局：探针×9 系数×rgb 系数主序——测试**独立重算**偏移而不是复用被测方 helper，
+/// 布局写反了两边各红各的）。
+size_t cellByte(size_t probe, int coef, int ch)
+{
+    return ((probe * 9 + static_cast<size_t>(coef)) * 3 + static_cast<size_t>(ch)) * 4;
+}
+
+/// 浅臂互推夹具的公共尺寸：2 枚探针 × 4R=8 条射线（低档 R=2）。
+constexpr uint64_t kWeakProbes = 2;
+constexpr uint64_t kWeakRaysHigh = 8;
+
+/// 尺寸全对的**正常**五件（内容全零；判据 1 只判尺寸，内容由各计数判据自己造）。
+struct WeakFixture {
+    std::vector<uint8_t> probes, rays, hits, cells;
+};
+WeakFixture weakFixture()
+{
+    return { std::vector<uint8_t>(kWeakProbes * kGridProbeBytes, 0),
+        std::vector<uint8_t>(kWeakProbes * kWeakRaysHigh * kGridRayBytes, 0),
+        std::vector<uint8_t>(kWeakProbes * kWeakRaysHigh * 4, 0),
+        std::vector<uint8_t>(kWeakProbes * kGridCellBytes, 0) };
+}
+
+/// 判据 1 本体（互推）：正常组合 → 空串 + 五处尺寸各扰动一处、点名该处。
+/// 从 testRtgiGridWeak 抽出 = 样式护栏点名的触发点（浅臂五条加进本 TU 后 121 代码行 > 120）；
+/// 缝 = 「尺寸互推」与「字节计数」是两条判据、红了查不同的东西（先例 = 本文件
+/// checkSh9MaxAbsBound 的「自带嵌套循环/独立主题就抽出去」）。
+void checkWeakArtifactMismatch(Checker& c)
+{
+    const WeakFixture g = weakFixture();
+    const auto mismatch = [&](const std::vector<uint8_t>& p, const std::vector<uint8_t>& r,
+                               const std::vector<uint8_t>& h, const std::vector<uint8_t>& cl,
+                               const std::vector<uint8_t>& ch, uint64_t lp, uint64_t lr) {
+        return weakArtifactMismatch(p, r, h, cl, ch, lp, lr);
+    };
+    c.chk("rtgi-grid-weak: 正常组合互推为空串（阳性锚点：恒报 mismatch 的函数红在这）",
+        mismatch(g.probes, g.rays, g.hits, g.cells, g.cells, kWeakProbes, kWeakRaysHigh).empty());
+    c.chk("rtgi-grid-weak: probes 尺寸非 12 倍数 → 点名 probes",
+        mismatch(std::vector<uint8_t>(25, 0), g.rays, g.hits, g.cells, g.cells, kWeakProbes,
+            kWeakRaysHigh)
+            .find("probes") != std::string::npos);
+    c.chk("rtgi-grid-weak: 探针数 ≠ 日志回显 → 点名回显",
+        mismatch(g.probes, g.rays, g.hits, g.cells, g.cells, kWeakProbes + 1, kWeakRaysHigh)
+            .find("回显") != std::string::npos);
+    c.chk("rtgi-grid-weak: rays 尺寸差一字节 → 点名 rays",
+        mismatch(g.probes, std::vector<uint8_t>(g.rays.size() - 1, 0), g.hits, g.cells, g.cells,
+            kWeakProbes, kWeakRaysHigh)
+            .find("rays") != std::string::npos);
+    c.chk("rtgi-grid-weak: hits 尺寸少一条 → 点名 hits",
+        mismatch(g.probes, g.rays, std::vector<uint8_t>(g.hits.size() - 4, 0), g.cells, g.cells,
+            kWeakProbes, kWeakRaysHigh)
+            .find("hits") != std::string::npos);
+    c.chk("rtgi-grid-weak: cells 低档只有一档的量 → 点名低档",
+        mismatch(g.probes, g.rays, g.hits, std::vector<uint8_t>(kGridCellBytes, 0), g.cells,
+            kWeakProbes, kWeakRaysHigh)
+            .find("低档") != std::string::npos);
+    c.chk("rtgi-grid-weak: cells 高档缺失 → 点名高档",
+        mismatch(g.probes, g.rays, g.hits, g.cells, {}, kWeakProbes, kWeakRaysHigh)
+            .find("高档") != std::string::npos);
+    c.chk("rtgi-grid-weak: 回显 raysHigh = 0（分母坏）→ 非空",
+        !mismatch(g.probes, g.rays, g.hits, g.cells, g.cells, kWeakProbes, 0).empty());
 }
 
 }  // namespace
@@ -304,6 +397,99 @@ void testRtgiGridExact(Checker& c)
         c.chk("rtgi-grid: 间隙 = 到盒面的距离（2.5 − 1.0）",
             std::abs(rtgiGridProbeClearance(outside, inst[0]) - 1.5) < 1e-12,
             std::to_string(rtgiGridProbeClearance(outside, inst[0])));
+    }
+}
+
+// ── 浅臂四条判据（刀 5b，§1.12.2）：合成字节逐条可红，不启引擎 ──────────────────
+//
+// 阳性锚点口径（每条红都问一遍「函数从未生效会绿吗」）：互推 = 「正常组合必须返回空串」
+// （恒报 mismatch 的函数红在这条）+ 五处尺寸各扰动一处必须**非空且点名该处**（恒返回空的
+// 函数红在扰动条）；计数 = 合成 hits 的三条计数取**互不相同**的值（total 4 / maxPerProbe 2 /
+// probesWithHits 2 里改任何一条聚合口径都会撞）；方向性 = 只填 l=0 时比值**恰 0**（「高阶
+// 被丢」的案发形态）+ c0=c1=1 时**恰 1**（闭式，不抄被测码的算式）；通道 = 全灰 → 0 与
+// 单点 r≠g → 1 成对（恒 0 与恒 1 各红一条）。
+
+void testRtgiGridWeak(Checker& c)
+{
+    // 判据 1（互推）在 checkWeakArtifactMismatch（抽出理由见其注释）。
+    checkWeakArtifactMismatch(c);
+    const WeakFixture fx = weakFixture();
+    const std::vector<uint8_t>& goodCells = fx.cells;
+
+    // 判据 2：全零 → 恰 0；单点 −2.5 → 恰 2.5（绝对值 + 严格性；NaN 不参与取 max）。
+    c.chk("rtgi-grid-weak: max|系数| 全零 → 恰 0", weakMaxAbsCoef(goodCells) == 0.0);
+    {
+        auto cells = goodCells;
+        const std::vector<float> one = {-2.5f};
+        const auto packed = packFloats(one);
+        std::memcpy(cells.data() + cellByte(1, 4, 2), packed.data(), 4);
+        c.chk("rtgi-grid-weak: max|系数| 单点 −2.5 → 恰 2.5", weakMaxAbsCoef(cells) == 2.5,
+            std::to_string(weakMaxAbsCoef(cells)));
+    }
+
+    // 判据 3：合成 hits（p0 两条、p1 两条且单条计数不同源）——三计数取**互不相同**的值。
+    {
+        const auto hits = packU32s({0, 1, 0, 3, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 5});
+        const auto s = weakHitStats(hits, 2, 8);
+        c.chk("rtgi-grid-weak: hits 三计数（total 4 / maxPerProbe 2 / 有命中探针 2）",
+            s.total == 4 && s.maxPerProbe == 2 && s.probesWithHits == 2,
+            std::to_string(s.total) + "/" + std::to_string(s.maxPerProbe) + "/"
+                + std::to_string(s.probesWithHits));
+        const auto zeroHits = packU32s(std::vector<uint32_t>(16, 0));
+        const auto z = weakHitStats(zeroHits, 2, 8);
+        c.chk("rtgi-grid-weak: 全 miss 的 hits → 三计数全 0（反向用例）",
+            z.total == 0 && z.maxPerProbe == 0 && z.probesWithHits == 0);
+    }
+
+    // 判据 4：只填 l=0 → 比值**恰 0**（「高阶被丢」形态的阳性锚点）；c0=c1=1 → **恰 1**（闭式）。
+    {
+        auto cells = goodCells;
+        const auto one = packFloats({1.0f});
+        std::memcpy(cells.data() + cellByte(0, 0, 0), one.data(), 4);
+        const auto onlyDc = weakDirectionRatio(cells);
+        c.chk("rtgi-grid-weak: 只填 l=0 → ratio 恰 0（高阶被丢必红）",
+            onlyDc.ratio == 0.0 && onlyDc.dcEnergy == 1.0, std::to_string(onlyDc.ratio));
+        std::memcpy(cells.data() + cellByte(1, 2, 1), one.data(), 4);  // p1 的 l=2（属 l=1 组）g 通道
+        const auto withL1 = weakDirectionRatio(cells);
+        c.chk("rtgi-grid-weak: c0=c1=1 → 比值恰 1（闭式，平方和跨探针跨通道）",
+            withL1.ratio == 1.0 && withL1.dcEnergy == 1.0, std::to_string(withL1.ratio));
+        const auto none = weakDirectionRatio(goodCells);
+        c.chk("rtgi-grid-weak: 全零 cells → dc 0 且比值按 0（无定义 = 红，不许跳过）",
+            none.dcEnergy == 0.0 && none.ratio == 0.0);
+    }
+
+    // 原判据 5「通道区分度」的锚点已随判据一起撤下（glb 场景结构性无 factor 色 ⟹ 永不为真）；
+    // 撤下的理由与"撤后无人覆盖颜色失效形态"的账 → judgments_table_rtgi_grid.cpp + 债-169。
+
+    // 读盘安全谓词 + 两条判决包装（红绿界本身承重：包装层是 stdout 上真正被读的那条判据）。
+    {
+        Baseline b;
+        b.probesBytes = fx.probes;
+        b.raysBytes = fx.rays;
+        b.hitsBytes = fx.hits;
+        b.cellsLow = goodCells;
+        b.cellsHigh = goodCells;
+        b.summary.probes = kWeakProbes;
+        b.summary.raysLow = 2;
+        b.summary.raysHigh = kWeakRaysHigh;
+        c.chk("rtgi-grid-weak: 尺寸相符 → 字节可读（weakBytesUsable 真）", weakBytesUsable(b));
+        auto bad = b;
+        bad.hitsBytes.resize(b.hitsBytes.size() - 4);
+        c.chk("rtgi-grid-weak: hits 截短 → 字节不可读（判据 2–4 走「未评」而非越界读）",
+            !weakBytesUsable(bad));
+        c.chk("rtgi-grid-weak: 全零 cells → 判据 2 包装红（债-167 案发态在 stdout 上必须可见）",
+            !judgeWeakNonzero(b).ok);
+        auto live = b;
+        const auto one = packFloats({1.0f});
+        // 两档都要非零（判据 2 是**两档各判**，上面全零那条红正是这么来的）。
+        std::memcpy(live.cellsLow.data() + cellByte(0, 0, 0), one.data(), 4);
+        std::memcpy(live.cellsHigh.data() + cellByte(0, 0, 0), one.data(), 4);
+        c.chk("rtgi-grid-weak: 两档各一枚非零 → 判据 2 包装绿（正向配对）",
+            judgeWeakNonzero(live).ok);
+        b.summary.hitsHigh = 0;
+        b.hitsBytes = packU32s({0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        c.chk("rtgi-grid-weak: 文件有命中而回显 0 → 判据 3 包装红（两份声明不符 = 落盘坏）",
+            !judgeWeakHits(b, 2).ok);
     }
 }
 

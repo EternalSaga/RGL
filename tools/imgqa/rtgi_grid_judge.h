@@ -11,7 +11,8 @@
 //   先例 = 同一仪器已有的 `rtgi_grid_sh.cpp` / `rtgi_grid_replay.cpp` / `rtgi_grid_engine.cpp`
 //   / `rtgi_grid_arms.cpp` 那条「按被测层与生命周期阶段切」的缝。
 //
-//   ⚠ 本头是**仪器内部**的跨 TU 面：只有 rtgi_grid.cpp 包含它。`CellRun` / `GridCtx` 不放
+//   ⚠ 本头是**仪器内部**的跨 TU 面：`rtgi_grid.cpp`（编排）与 `selftest_rtgi_grid.cpp`
+//   （浅臂四条纯函数的靶面，刀 5b）包含它。`CellRun` / `GridCtx` 不放
 //   `rtgi_grid.h`，是为了不让它们出现在别的仪器的可见面上。
 //
 #include "rtgi_grid.h"
@@ -109,5 +110,61 @@ Verdict judgeNontrivial(const GridCtx& c, const CellRun& accum, uint64_t hitTota
 /// 反半：四条注入 + 注入器常驻自检 + 归因。留在判据层是因为它做的仍是"把数比成 Verdict"
 /// （吃 GridCtx 的 cells 字节，不起引擎、不读盘、不落台账）。
 std::vector<Verdict> runInjections(const GridCtx& c);
+
+// ── 浅臂四条判据（刀 5b，§1.12.2；纯函数 + Verdict 包装，实现在 rtgi_grid_weak.cpp）─────
+//
+// 🔴 这条缝按**失效形态**切（与文件头"判据口径 vs 流程"那条缝同源）：浅臂四条全是"字节 →
+// 结构事实"的纯函数（不起引擎、不读盘），失效形态 = 口径算错；编排（跑引擎 + 读盘 + 分流）
+// 住 `rtgi_grid.cpp`。纯函数面同时是 selftest 的靶面（合成字节逐条可红，不启引擎）。
+// 与上面深臂判据层的分别：深臂比的是**带容差的数**（统计/浮点模型），浅臂**没有任何容差**
+// （结构线：严格 > 0 / 计数 ≥ 1 / 相对比值线）——两种坏法排查路径不同，故各住一个 TU。
+// 四条判据**与 AABB 无关**（§1.12.1 推论 1）：不许出现任何"落在某区间"的形态。
+
+/// 判据 1 的互推本体：五件尺寸与**日志回显**互推（probes×{12, 4R×24, 4R×4, 108, 108}）。
+/// 返回**空串 = 全过**；非空 = 第一处不符的点名串（含期望/实测两个数，红了不用重跑）。
+/// 为什么基准是日志回显不是配置：出厂 `grid = {}` = "用引擎默认"，默认值唯一真相源在引擎侧，
+/// 闭式侧抄一份 = 第二个来源（`rtgi_scene_facts.cpp::loadGridParams` 的裁决原文）。
+[[nodiscard]] std::string weakArtifactMismatch(const std::vector<uint8_t>& probes,
+    const std::vector<uint8_t>& rays, const std::vector<uint8_t>& hits,
+    const std::vector<uint8_t>& cellsLow, const std::vector<uint8_t>& cellsHigh,
+    uint64_t logProbes, uint64_t logRaysHigh);
+
+/// 判据 1 过后的**读盘安全**谓词：判据 2–5 的字节遍历需要 probes%12==0 且 hits/cells 尺寸
+/// 与 probeCount×4R 相符（不符 = 判据 1 已红，2–5 报"未评"而不是越界读）。
+[[nodiscard]] bool weakBytesUsable(const Baseline& b);
+
+/// 判据 2 的本体：一份 cells 字节里全部 float 的 max|·|（两档各调一次）。
+/// 全零 = 0.0；NaN 不参与取 max（NaN 比较为假 ⟹ "只有 NaN"读成 0 = 无有效非零系数）。
+[[nodiscard]] double weakMaxAbsCoef(const std::vector<uint8_t>& cells);
+
+/// 判据 3 的本体：hits.bin（u32/射线，0 = miss，k+1 = 命中实例）的三条计数。
+struct WeakHitStats {
+    uint64_t total = 0;         ///< 全部命中条数（非零 u32 数）
+    uint64_t maxPerProbe = 0;   ///< 单探针最大命中数（"存在命中探针"的构造性读数）
+    uint64_t probesWithHits = 0;
+};
+[[nodiscard]] WeakHitStats weakHitStats(const std::vector<uint8_t>& hits, uint32_t probeCount,
+    uint32_t raysHigh);
+
+/// 判据 4 的本体：‖l=1‖/‖l=0‖（高档 cells，能量 = 全探针 × rgb 平方和；l=1 = 系数 1..3）。
+/// dcEnergy = 0 ⟹ 比值**无定义**，返回 0（= 红；"跳过"就是空集上的绿，本批点名的假绿形态）。
+struct WeakDirection {
+    double ratio = 0.0;
+    double dcEnergy = 0.0;
+};
+[[nodiscard]] WeakDirection weakDirectionRatio(const std::vector<uint8_t>& cells);
+
+// 原判据 5「通道区分度」（`weakColorStats` / `judgeWeakColor`）已撤下：浅臂唯一要跑的 glb
+// 场景结构性没有 factor 色（bistro 132 枚材质无一写 `baseColorFactor`，全走 glTF 隐式默认白），
+// 「rgb 三通道不全同」永不为真。撤下理由 + 撤后「颜色没吃命中实例」这一失效形态**无人覆盖**
+// 的账 → `judgments_table_rtgi_grid.cpp` 同位置注释 + 债-169 + 批文档 §1.12.2。
+
+// Verdict 包装（名字 = 契约表条目；`imgqa check` 可查容差理由与 guard 出处）。
+// `cfg = nullptr` = 配置 `grid = {}`（浅臂主场景 bistro：互推基准只剩日志回显，格点阵无从对账）；
+// 非空 = proc 场景的浅臂跑法，额外做 res 乘积/rays 对账 + guardLattice（与强臂同一公式）。
+[[nodiscard]] Verdict judgeWeakArtifact(const Baseline& b, const RtgiGridParams* cfg);
+[[nodiscard]] Verdict judgeWeakNonzero(const Baseline& b);
+[[nodiscard]] Verdict judgeWeakHits(const Baseline& b, uint32_t probeCount);
+[[nodiscard]] Verdict judgeWeakDirection(const Baseline& b);
 
 }  // namespace RGL::imgqa

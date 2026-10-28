@@ -218,6 +218,8 @@ add_executable(imgqa
     # 累加对拍手工实现 / 方差累加器接错源 / 紧容差与逐格判定与单调性线 / 注入器端到端含恒等注入
     # 识破与无靶必抛）。切开的触发点：前者 511 代码行顶到工具侧 500 上限；两层的共同前提只有
     # 几何夹具（已收敛到 `selftest_rtgi_grid_common.h`，**只造输入不含判据**），判据彼此不共享。
+    # 刀 5b 起 `selftest_rtgi_grid.cpp` 还打 `rtgi_grid_weak.cpp`（浅臂四条：合成字节直判互推/
+    # 计数/比值，不启引擎）——同一条「按被测层」的缝，不是给文件找空位。
     selftest_rtgi_grid.cpp
     selftest_rtgi_grid_replay.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
@@ -485,11 +487,20 @@ add_executable(imgqa
     #   · rtgi_grid.cpp        = **基线臂编排**：前提守卫 + 装配 GridCtx + 调判据 + 反半 + 台账。
     #   · rtgi_grid_arms.cpp   = **两条额外臂**（再跑两次引擎）：输入敏感性、门关零命令。
     #     缝 = 生命周期阶段——基线判据一行不依赖它们，它们抛了正半读数也已经在 stdout 上。
+    #   · rtgi_grid_weak.cpp   = **浅臂判据层**（刀 5b，债-167 的修法）：五件字节 → 四个结构
+    #     事实（互推 / 非全零 / 命中 / 方向性），**零容差**（全是结构线，无统计模型）。
+    #     🔴 拆出的触发点 = 样式护栏点名（浅臂五条判据加进 judge 层后 502 代码行 > 500）。
+    #     ⚠ 判据 5 撤下后本层只剩四条、220 行，但**不回收进 judge 层**：实测 judge.cpp 现 384
+    #     行，384 + 220 = 604 > 500 上限，合回去必红（阈值出处 = `tools/checks/config.py` 的
+    #     `TOOL_FILE_THRESHOLD`）。留独立文件也让「计数口径错」这类失效有独立的排查落点。
+    #     **判据的失效形态**：judge 层坏在「容差口径错」，本层坏在「计数口径错」，红了排查路径
+    #     不同；且本层由 selftest 用纯合成字节打（不启引擎）。理由全文见该文件头注释。
     rtgi_grid_sh.cpp
     rtgi_grid_replay.cpp
     rtgi_grid_inject.cpp
     rtgi_grid_engine.cpp
     rtgi_grid_judge.cpp
+    rtgi_grid_weak.cpp
     rtgi_grid.cpp
     rtgi_grid_arms.cpp)
 

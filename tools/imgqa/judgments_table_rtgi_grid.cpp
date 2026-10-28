@@ -1,4 +1,4 @@
-// 判据契约表 · **RTGI SH9 探针网格闭式对拍段**（`rtgi-grid`，14 条，RTGI 批 2 刀 5）。
+// 判据契约表 · **RTGI SH9 探针网格闭式对拍段**（`rtgi-grid`，19 条，RTGI 批 2 刀 5 + 刀 5b 浅臂）。
 //
 // 缝按**仪器**切（先例 = judgments_table_rtgi.cpp 等各段）：本台的判据族是「世界空间 SH 系数
 // 的闭式第二实现 vs GPU 烘焙产物」。族全部是 **Foundation**：启动期一次性事实、不涉时域比值
@@ -181,16 +181,98 @@ const std::vector<JudgmentInfo>& rtgiGridArmJudgments()
     return kPart;
 }
 
+/// **浅臂四条**（刀 5b，债-167 的修法本体；判据原文 = docs §1.12.2）。族内两条「不许」是
+/// brief 钦定要**出现在本表正文**的（不是只给实现者看）：① 不许判命中率上界或区间；
+/// ② 不许把浅臂读数读成「bistro 的 GI 验过了」。逐条正文末尾还挂排查顺序句（与
+/// `rtgi_grid_weak.cpp::kWeakAabbHint` 的运行时红文本**逐字相同**——改一边必须改另一边，
+/// 两处各一份是刻意的：红了的人第一眼读 stdout，不该指望他先跑 check）。
+const std::vector<JudgmentInfo>& rtgiGridWeakJudgments()
+{
+    static const std::vector<JudgmentInfo> kPart = {
+        {"rtgi-grid-weak-artifact", JudgmentFamily::Foundation,
+            "浅臂判据 1（产物互推）：probes.bin 尺寸必须是 12 的非零整数倍，且 探针数×{4R×24, "
+            "4R×4, 108, 108} 与 rays/hits/两档 cells 的文件尺寸逐件相符，探针数 == 日志回显。\n"
+            "· 🔴 互推基准 = **日志回显**而不是配置：出厂 `configs/runtime.lua` 的 `grid = {}` "
+            "语义是「用引擎默认」，默认值唯一真相源在引擎侧（rgl/rtgi_bake.cppm::RtgiGridParams），"
+            "闭式侧抄一份 = 第二个来源（rtgi_scene_facts.cpp::loadGridParams 的裁决原文）。"
+            "配置 grid 在场（proc 场景跑浅臂）时**额外**对账 res 乘积/rays == 回显并跑格点阵"
+            "（guardLattice，与强臂同一公式）。\n"
+            "· 🔴 浅臂只判「烘焙跑了 + 产物不是垃圾」，**不判数值正确性**（闭式对拍在 glb 上"
+            "设计性不可用），**也不判 AABB 合理性**——本臂读数不许被读成「bistro 的 GI 验过了」。\n"
+            "· 抓：落盘布局漂 / 写一半 / 格式与声明处不一致（债-167 静默失败链的第一环）。",
+            {"docs/rtgi批2_场景TLAS.md §1.12.2 判据 1 + §1.12.3 决定 H（浅臂在默认 AABB 下跑）",
+             "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：正常组合 → 空串（阳性锚点）+ "
+             "五处尺寸各扰动一处、点名该处（互推不是「只数 probes」的摆设）",
+             "rgl/rtgi_bake_dump.cppm::dumpGridOutputs（五件的写侧；文件名含 R/4R，倍率漂了第一"
+             "现场 = 本工具读不到文件大声抛）"}},
+        {"rtgi-grid-weak-nonzero", JudgmentFamily::Foundation,
+            "浅臂判据 2（九系数非全零）：两档 cells 各自的全部 float 的 max|·| 必须**严格** > 0"
+            "（两档**各判**——一档全零就是烘焙坏，不许「另一档救」。本条 = 债-167 案发态"
+            "「烘焙恒零而没机器红」的直接判据）。\n"
+            "· 🔴 不判数值上界或区间：全零是垃圾，「非零」不对正确性做任何承诺（浅臂只判"
+            "「烘焙跑了 + 产物不是垃圾」，不判 AABB 合理性，读数不是「bistro 的 GI 验过了」）。\n"
+            "· 🔴 本条红有两种可能：烘焙/装配坏了，或 AABB 落到了几何之外（债-168）；"
+            "后者不是烘焙 bug，排查顺序 = 先核 AABB 再怀疑烘焙。",
+            {"docs/rtgi批2_场景TLAS.md §1.12.2 判据 2（严格 > 0 的原文）+ 债-167",
+             "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：全零字节 → 0 / 单点 −2.5 → "
+             "2.5（绝对值与严格性的逐条回读）",
+             "rgl/rtgi_bake_dump.cppm::logGridHealth（引擎侧同族 WARN「整网格全零」——WARN 只出声"
+             "不判红，本条才是机器红点；变异 ① 的红点之一）"}},
+        {"rtgi-grid-weak-hits", JudgmentFamily::Foundation,
+            "浅臂判据 3（命中率 > 0 且存在命中探针）：hits.bin（u32/射线，0 = miss，k+1 = 命中"
+            "实例）非零计数 ≥ 1、至少一枚探针自身命中数 > 0，且**文件计数 == 日志回显 hitsHigh**"
+            "（GPU 计数器与落盘字节是同一事实的两份声明，不符 = 写一半 / 命中了颜色表越界的实例"
+            "——计数器只在 idx < instanceCount 时加，shader 里可查）。\n"
+            "· 🔴 **不判命中率的上界或区间**：出厂默认盒只占 bistro 包围球 0.35%（§1.12.1 实测），"
+            "该 AABB 下命中率**没有**合理区间可写，硬写 = 把当前状态当标准发合格证。\n"
+            "· 🔴 本条红有两种可能：烘焙/装配坏了，或 AABB 落到了几何之外（债-168）；"
+            "后者不是烘焙 bug，排查顺序 = 先核 AABB 再怀疑烘焙。\n"
+            "· 抓：TLAS 没装 / 射线一条没中而系数仍非零（= 系数来源不是命中）。",
+            {"docs/rtgi批2_场景TLAS.md §1.12.2 判据 3 + §1.12.1（0.19% 命中率不是 bug——本条的"
+             "设计前提，判据必须与 AABB 无关）",
+             "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：合成 hits 三计数精确值 / "
+             "全零 → total 0（反向用例）",
+             "rgl/shaders/rtgi_probe_grid.comp.slang（k+1 编码与 InterlockedAdd 的相加条件 = "
+             "「文件计数 ≠ 回显 ⟹ 红」的推导出处）"}},
+        {"rtgi-grid-weak-direction", JudgmentFamily::Foundation,
+            "浅臂判据 4（方向性）：高档 cells 的 ‖l=1‖/‖l=0‖ > 1e-3（l=1 = 系数 1..3；能量 = "
+            "全探针 × rgb 的平方和）。🔴 **相对判据，不许定绝对阈值**——信号强度随场景/AABB 变，"
+            "绝对阈值要么形同虚设要么假红。l=0 能量为 0 时比值**无定义**按红处理（「跳过」就是"
+            "空集上的绿，本批点名的假绿形态）。\n"
+            "· 抓：高阶被丢 / 全向同性化（例如误把 l=0 广播到九格——那形态 ‖l=1..8‖ 里 l=1 为 0）。"
+            "浅臂不判数值正确性、不判 AABB 合理性；本条红先按判据 3 的排查顺序句走（先核 AABB "
+            "再怀疑烘焙，债-168），读数不是「bistro 的 GI 验过了」。",
+            {"docs/rtgi批2_场景TLAS.md §1.12.2 判据 4（「相对判据，不许定绝对阈值」原文）",
+             "tools/imgqa/selftest_rtgi_grid.cpp::testRtgiGridWeak：只填 l=0 → ratio 0（「高阶被丢」"
+             "形态的阳性锚点）/ 构造 c0=c1=1 → 闭式比值 1",
+             "变异实跑（刀 5b 验收 ⑤-②：SH 截到只剩 l=0）：本条红——读数见本刀报告（主 agent 收账）"}},
+        // 🔴 **原判据 5「通道区分度」已撤下（2026-10-28 刀 5b 交付时实测，设计错误）**。
+        // 它要求「至少一枚探针 l=0 的 rgb 三通道不全同」，但浅臂唯一要跑的场景类型（glb）
+        // **结构性没有 factor 色**：bistro 的 132 枚材质没有一枚写 `baseColorFactor`
+        // （解析 glb 的 JSON chunk：出现 0 次，全走 glTF 隐式默认 [1,1,1,1]），而 132 枚全带
+        // `baseColorTexture` ⟹ 决定 C 的发射色恒白 ⟹ 三通道逐位相同 ⟹ **永不为真**。
+        // 判据本体有牙（proc 上 256/256 绿、变异「rgb 强制灰」恰红），错的是**适用范围**。
+        //
+        // 🔴 **撤下后必须记的账**：「颜色没吃命中实例」这个失效形态，在浅臂的场景类型上
+        // **没有任何判据覆盖**——强臂的 `rtgi-grid-sensitivity` 只吃 proc 预设，glb 上设计性
+        // 不可用。这件事已开 **债-169**（glb 的 GI 发射色恒白 = 出厂场景间接光无色，
+        // 且既没声明也没判据）。**别把浅臂四条读成「浅臂管颜色」，它管不了。**
+        // 全文 → docs/rtgi批2_场景TLAS.md §1.12.2。
+    };
+    return kPart;
+}
+
 const std::vector<JudgmentInfo>& rtgiGridJudgments()
 {
     // 拆成三族的触发点：一张 13 条的表在单个函数里到 127 代码行（工具侧单函数上限 120）。
-    // 🔴 缝 = **判据回答的问题**（正半「对不对」/ 反半「有没有牙」/ 对照臂「测没测到东西」），
-    // 不是「哪里有空位」——三族的失效形态与排查路径本来就不同，读判据时也是分着读的。
-    // 拼接顺序 = cmdRtgiGrid 里的求值顺序（正半 → 反半 → 对照臂），台账与 stdout 都按它排。
+    // 🔴 缝 = **判据回答的问题**（正半「对不对」/ 反半「有没有牙」/ 对照臂「测没测到东西」/
+    // 浅臂「出厂场景上烘焙到底跑没跑」），不是「哪里有空位」——各族的失效形态与排查路径本来
+    // 就不同，读判据时也是分着读的。拼接顺序 = cmdRtgiGrid 里的求值顺序（正半 → 反半 →
+    // 对照臂；浅臂四条只在 --weak 会话求值，注册顺序跟在对照臂后 = 台账阅读顺序）。
     static const std::vector<JudgmentInfo> kAll = [] {
         std::vector<JudgmentInfo> v;
         for (const auto* part : {&rtgiGridClosedFormJudgments(), &rtgiGridInjectJudgments(),
-                &rtgiGridArmJudgments()})
+                &rtgiGridArmJudgments(), &rtgiGridWeakJudgments()})
             v.insert(v.end(), part->begin(), part->end());
         return v;
     }();

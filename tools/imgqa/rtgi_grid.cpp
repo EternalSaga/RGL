@@ -14,6 +14,9 @@
 //  ② 敏感性臂与门关臂（arms 文件）：为了"判据不是空转"而**再跑**的两次引擎会话。
 //     基线判据一行都不依赖额外臂，且**先打**——额外臂抛时正半读数必须已经在 stdout 上
 //     （债-166 同族教训）。
+//  ③ 浅臂 `--weak`（刀 5b，债-167 的修法本体；判据与三条红线 → rtgi_grid.h 头注释末段）：
+//     出厂场景（bistro）含 glb ⟹ 闭式对拍设计性不可用，本文件在**原 fullyModeled 守卫处**
+//     分流（决定 G：显式开关，不做自动降级），只跑 §1.12.2 四条结构性判据。
 //
 // ## 前提守卫（跑不成 ≠ 跑出来红；抛 = rc 3，绝不静默）
 //
@@ -131,27 +134,11 @@ void runExactLayer(GridCtx& c, uint64_t& ambiguous)
             + (unorderableReport(c).empty() ? "无（ambiguous 来自别处）" : unorderableReport(c)));
 }
 
-}  // namespace
-
-// ── 子命令本体 ───────────────────────────────────────────────────────────────
-
-int cmdRtgiGrid(const std::string& configDir)
+/// 闭式侧几何视图的装配（每实例一条 geom；球的 gap = 缝隙带偏置的输入，盒 = 0）。
+/// 从 cmdRtgiGrid 抽出 = 样式护栏点名的触发点（加进浅臂分流后认知复杂度 16 > 15）；
+/// 缝 = 「数据准备」与「三臂流程编排」坏法不同（前者红了查装配公式，后者红了查漏跑臂）。
+std::vector<RtgiInstanceGeom> buildGeomView(const RtgiSceneFacts& facts)
 {
-    // ① 场景事实（数据消费层；坏数据 = 抛，rc 3）。网格判据读**引擎实际吃的** build 副本
-    //    （引擎按 CWD 相对 data/procedural_presets.lua 装载；源树那份由 copy_if_different
-    //    同步——读引擎吃的那份才是"同一来源"的字面兑现，敏感性臂改的也是它）。
-    const std::string run = buildRglDir();
-    GridCtx c;
-    Baseline base;
-    std::vector<RtgiExactProbe> exact;
-    RtgiSceneFacts facts = loadRtgiSceneFacts(configDir, run + "/data/procedural_presets.lua");
-    if (!facts.grid.present)
-        throw std::runtime_error("rtgi-grid: 配置里没有 rtgi.grid 子表（AABB/分辨率/射线数 = "
-                                 "决定 F 要求显式写在场景配置里，闭式侧不许自动算）");
-    if (!facts.fullyModeled)
-        throw std::runtime_error("rtgi-grid: 本仪器只做全量对拍（弱模式 = rtgi-hits 的地盘）："
-            + facts.weakReason);
-    const RtgiGridParams& gp = facts.grid;
     std::vector<RtgiInstanceGeom> geom;
     for (const auto& inst : facts.instances) {
         RtgiInstanceGeom g;
@@ -161,6 +148,107 @@ int cmdRtgiGrid(const std::string& configDir)
                 * inst.scale;
         geom.push_back(g);
     }
+    return geom;
+}
+
+}  // namespace
+
+// ── 浅臂（刀 5b）：分流 + 四条结构性判据的编排 ─────────────────────────────────
+
+namespace {
+
+/// 浅臂编排（决定 G/H/I 的兑现；四条判据的本体在 rtgi_grid_weak.cpp）。
+/// 与基线臂的三处口径差都是**设计性**的，不是简化：
+///  ① 互推基准 = 日志回显（配置 `grid = {}` = 引擎默认 AABB，闭式侧不许抄默认值）；
+///  ② 产物按前缀删、跑完即删（决定 I：不落基线、不进 regress）；
+///  ③ 不跑闭式对拍 / 敏感性双臂 / 反半注入 / 门关臂（决定 G：浅臂只判「烘焙跑了 +
+///     产物不是垃圾」，🔴 读数不许被读成「bistro 的 GI 验过了」——全文 → `imgqa check`）。
+int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const std::string& run)
+{
+    const std::string profile = stageGridProfile(configDir, true);
+    deleteAllGridArtifacts(run);  // 起跑前删 = "在场即本次跑的"（强臂守卫 ① 同法）
+    const std::string logPath = runGridEngine(profile, run);
+    Baseline b;
+    b.summary = parseGridSummary(logPath, true);  // 无汇总行 = 抛 rc 3（跑不成 ≠ 红，同强臂）
+    b.probesBytes = readGridBin(run + "/" + kGridProbesName);
+    b.raysBytes = readGridBin(run + "/" + kGridRaysName);
+    b.hitsBytes = readGridBin(run + "/" + kGridHitsName);
+    b.cellsLow = readGridBin(run + "/" + gridCellsName(b.summary.raysLow));
+    b.cellsHigh = readGridBin(run + "/" + gridCellsName(b.summary.raysHigh));
+    deleteAllGridArtifacts(run);  // 决定 I：字节已进内存，盘上不留（抛路径除外——残档是 rc 3 的现场）
+
+    const RtgiGridParams* cfg = facts.grid.present ? &facts.grid : nullptr;
+    std::vector<Verdict> vs;
+    vs.push_back(judgeWeakArtifact(b, cfg));
+    const bool usable = weakBytesUsable(b);
+    const uint32_t probeCount = static_cast<uint32_t>(b.probesBytes.size() / kGridProbeBytes);
+    if (usable) {
+        vs.push_back(judgeWeakNonzero(b));
+        vs.push_back(judgeWeakHits(b, probeCount));
+        vs.push_back(judgeWeakDirection(b));
+        // 原判据 5「通道区分度」已撤下：浅臂唯一要跑的 glb 场景**结构性没有 factor 色**
+        // （bistro 132 枚材质无一写 baseColorFactor），永不为真。撤下理由与"撤后无人覆盖颜色
+        // 这一失效形态"的账 → judgments_table_rtgi_grid.cpp 同位置注释 + 债-169。
+    }
+    else {
+        // 🔴 判据 1 红到"字节读不得"时，2–4 各打一条**红**的"未评"——跳过 = 空集上的绿，
+        // 而"未评"与"通过"必须在 stdout 上分家（本批反复点名的假绿形态）。
+        for (const char* name : {"rtgi-grid-weak-nonzero", "rtgi-grid-weak-hits",
+                 "rtgi-grid-weak-direction"})
+            vs.push_back(verdictFor(name, false,
+                "未评：五件字节尺寸不足以支撑本条的遍历（红因见 rtgi-grid-weak-artifact）"
+                "——这条是「评不了」，不是「通过」"));
+    }
+    std::printf("rtgi-grid[浅臂] 配置=%s 探针=%llu 射线=%llu→%llu grid=%s\n", configDir.c_str(),
+        static_cast<unsigned long long>(b.summary.probes),
+        static_cast<unsigned long long>(b.summary.raysLow),
+        static_cast<unsigned long long>(b.summary.raysHigh),
+        facts.grid.present ? "配置显式（额外做配置对账 + 格点阵）"
+                           : "`grid = {}`（引擎默认 AABB，债-168：判据与 AABB 无关）");
+    std::printf("  浅臂原因：%s\n", facts.fullyModeled
+            ? "--weak 显式要求（强臂可跑而本刀只跑 §1.12.2 五条——判据成对自查的跑法）"
+            : facts.weakReason.c_str());
+    std::fflush(stdout);
+    printVerdicts(vs);
+
+    bool ok = true;
+    for (const auto& v : vs)
+        ok = ok && v.ok;
+    logCall("rtgi-grid", {{"mode", "weak"}, {"config", configDir},
+        {"probes", std::to_string(b.summary.probes)},
+        {"rays", std::to_string(b.summary.raysHigh)},
+        {"hits", std::to_string(b.summary.hitsHigh)}},
+        vs);
+    return ok ? 0 : 1;
+}
+
+}  // namespace
+
+// ── 子命令本体 ───────────────────────────────────────────────────────────────
+
+int cmdRtgiGrid(const std::string& configDir, bool weak)
+{
+    // ① 场景事实（数据消费层；坏数据 = 抛，rc 3）。网格判据读**引擎实际吃的** build 副本
+    //    （引擎按 CWD 相对 data/procedural_presets.lua 装载；源树那份由 copy_if_different
+    //    同步——读引擎吃的那份才是"同一来源"的字面兑现，敏感性臂改的也是它）。
+    const std::string run = buildRglDir();
+    GridCtx c;
+    Baseline base;
+    std::vector<RtgiExactProbe> exact;
+    RtgiSceneFacts facts = loadRtgiSceneFacts(configDir, run + "/data/procedural_presets.lua");
+    // 🔴 决定 G 的分流点 = 原 fullyModeled 守卫：weak = 显式要浅臂（出厂场景的债-167 修法），
+    // 非 weak 保持原行为（不可全量 = 抛，点名原因）。**不做自动降级**——配置一漂就从强判据
+    // 静默变弱判据，正是本项目最怕的假绿形态。
+    if (weak)
+        return runWeakArm(configDir, facts, run);
+    if (!facts.grid.present)
+        throw std::runtime_error("rtgi-grid: 配置里没有 rtgi.grid 子表（AABB/分辨率/射线数 = "
+                                 "决定 F 要求显式写在场景配置里，闭式侧不许自动算）");
+    if (!facts.fullyModeled)
+        throw std::runtime_error("rtgi-grid: 本仪器只做全量对拍（弱模式 = rtgi-hits 的地盘）："
+            + facts.weakReason);
+    const RtgiGridParams& gp = facts.grid;
+    std::vector<RtgiInstanceGeom> geom = buildGeomView(facts);
     c.facts = &facts;
     c.geom = &geom;
     c.b = &base;

@@ -290,7 +290,11 @@ void testJudgmentFamilies(Checker& c)
     // 118 → 132：`rtgi-grid`（RTGI 批 2 刀 5 SH9 探针网格闭式对拍）十四条 = 正半六条（逐射线
     // 追交 / 紧累加 / 精确 l=0·1 / 单调性 / 参考 l=2）+ 参考自检 + 非平凡性 + 反半四条 + 输入
     // 敏感性 + 门关零命令，正文在 `judgments_table_rtgi_grid.cpp`。
-    c.chk("判据总数 == 132（族拆分最容易掉条目）", all.size() == 132, std::to_string(all.size()));
+    // 132 → 136：`rtgi-grid` 浅臂（刀 5b，债-167 的修法）四条 = 产物互推 / 九系数非全零 /
+    // 命中率>0 / 方向性（全部**与 AABB 无关**的结构性判据），正文同文件浅臂段。
+    // 🔴 原第五条「通道区分度」已撤下：浅臂唯一要跑的 glb 场景结构性没有 factor 色
+    // （bistro 132 枚材质无一写 `baseColorFactor`）⟹ 永不为真。账 → 债-169 + §1.12.2。
+    c.chk("判据总数 == 136（族拆分最容易掉条目）", all.size() == 136, std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
         switch (j.family) {
@@ -645,6 +649,7 @@ int cmdSelftest()
     testRtgiGridOperatorTeeth(c);
     testRtgiGridTolerance(c);
     testRtgiGridInject(c);
+    testRtgiGridWeak(c);
     std::printf("%s：%d 条失败\n", c.bad ? "自检失败" : "自检通过", c.bad);
     return c.bad ? 1 : 0;
 }

@@ -254,8 +254,10 @@ int dispatch(const std::string& cmd, const Args& P)
          } },
         // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开）。网格参数从该目录
         // runtime.lua 的 rtgi.grid 读，容差全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        // --weak（刀 5b，决定 G）= 浅臂：**显式开关**，不做自动降级（自动降级 = 配置一漂就从
+        // 强判据静默变弱判据）。分流与判据 → rtgi_grid.cpp::runWeakArm。
         { "rtgi-grid", +[](const Args& a) {
-             return cmdRtgiGrid(configDirOrRoot(a.get("--config")));
+             return cmdRtgiGrid(configDirOrRoot(a.get("--config")), a.has("--weak"));
          } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())

@@ -41,7 +41,7 @@
 //   · 门关零命令：门关态起跑，五件产物**不得出现**、日志**不得有**烘焙行（产物起跑前删除，
 //     与 rtgi-hits 守卫 ① 同法）。
 //
-// ## 缝按职责切在六个 TU（每层失效形态不同）
+// ## 缝按职责切在各层 TU（每层失效形态不同；清单以 `tools/imgqa/CMakeLists.txt` 为准）
 //
 //   · `rtgi_scene_facts.cpp`（既有，扩展）= 数据消费层：+baseColor +rtgi.grid 参数。
 //   · `rtgi_grid_sh.cpp`      = **SH 与闭式几何层**（纯函数，selftest 直接打）：基函数（double、
@@ -52,15 +52,33 @@
 //   · `rtgi_grid_inject.cpp`  = **反半注入器**（纯函数）：cells 字节上造错值 + 「改没改」自检。
 //   · `rtgi_grid_engine.cpp`  = **引擎会话与前置守卫**：配置副本 staging + 起引擎 + 读盘 +
 //     汇总行解析 + 三条"这次跑的东西配得上被对拍"的守卫。失效形态 = 「跑错东西」。
+//   · `rtgi_grid_judge.cpp`   = **深臂判据比较层**：把已算好的四套数比成 Verdict（容差怎么来、
+//     归因点到哪一格）。失效形态 = 「容差口径错」。缝与理由全文 → `rtgi_grid_judge.h` 头注释。
+//   · `rtgi_grid_weak.cpp`    = **浅臂判据层**（刀 5b）：五件字节 → 五个结构事实，**零容差**。
+//     失效形态 = 「计数口径错」（与深臂的「容差口径错」排查路径不同，故各住一个 TU）。
 //   · `rtgi_grid_arms.cpp`    = **两条对照臂**：改预设色重烘（RAII 逐字节还原）+ 门关零命令。
 //     失效形态 = 「臂自己没生效却报绿」。
 //   · `rtgi_grid.cpp`         = **仪器编排**：读盘互推守卫 + 正半五条/反半四条/敏感性/门关的
-//     编排 + Verdict + logCall 台账。
+//     编排 + 浅臂分流（`--weak` → runWeakArm）+ Verdict + logCall 台账。
 //
 // 🔴 闭式侧**不 import 引擎**（`tools/imgqa/CMakeLists.txt` 明写）。场景事实全部来自数据档 +
 // 配置（一个数值不手抄）；SH 基的"引擎侧唯一声明点"（sh9.slang）与工具侧 double 版**刻意**
 // 是两份独立实现——对账它们的源树字面量判据住在 tests/test_rtgi_bake.cppm（引擎侧），本工具
 // 的基函数由 π 闭式推导（`0.5·√(1/π)` 等），漂了会表现为"重放/精确全红"，不会一起错。
+//
+// ## 浅臂 `--weak`（刀 5b，债-167 的修法本体；brief = §1.12，四条判据 = §1.12.2）
+//
+// 出厂场景（bistro）含 glb ⟹ 闭式对拍**设计性不可用**（闭式侧没有模型），而"烘焙在出厂场景上
+// 变成恒零"原本没有机器会红。浅臂 = 跑一次引擎 + 读五件 + **四条结构性判据**（产物互推 /
+// 九系数非全零 / 命中率>0 / 方向性 / 通道区分度）。三条红线（决定 G/H/I 的兑现）：
+//  ① 🔴 判据与 AABB **无关**——出厂 `grid = {}` 吃引擎默认 AABB（只占 bistro 包围球 0.35%，
+//     §1.12.1），命中率**没有**合理区间可写；互推基准 = 日志回显（配置缺位时抄引擎默认值 =
+//     第二个来源，`loadGridParams` 的裁决）。
+//  ② 🔴 浅臂只判「烘焙跑了 + 产物不是垃圾」，**不判数值正确性、不判 AABB 合理性**——读数不许
+//     被读成「bistro 的 GI 验过了」（债-168 未定）。两条「不许」的全文在契约表（`imgqa check`）。
+//  ③ 产物跑完即删（浅臂不产生可对比的历史读数，留基线 = 留一条会漂的副本）。
+// 分流点 = `rtgi_grid.cpp` 原 `fullyModeled` 守卫处；浅臂跳过闭式对拍、敏感性双臂、反半注入、
+// 门关臂（决定 G：显式开关，不做自动降级——自动降级 = 配置一漂就从强判据**静默**变弱判据）。
 
 #include "imgqa.h"      // Verdict / Engine 会话辅助 / projectRoot（本头是这台仪器的跨 TU 面）
 #include "rtgi_hits.h"
@@ -308,6 +326,14 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required);
 
 /// 删除五件产物（起跑前删 = "门关零产物"的唯一可靠证据；同 rtgi-hits 守卫 ①）。
 void deleteGridArtifacts(const std::string& runDir, uint32_t raysLow, uint32_t raysHigh);
+
+/// 删除 runDir 里**全部** `rtgi_grid_*` 产物（浅臂专用，刀 5b）：浅臂起跑前不知道 R（配置
+/// `grid = {}` = 引擎默认，闭式侧不许抄），按名删不掉旧档的 R 档；前缀 glob 顺带把**历史 R**
+/// 留下的 cells 旧档也清掉（它们混在 = "写一半"的同一家族形态）。决定 I：浅臂**跑完也走这条**
+/// 删——产物不落盘、不进 regress 对拍。同目录的探针仪器产物前缀是 `rtgi_probe_`（实测
+/// build/rgl/ 现场 + rgl/rtgi_probe_impl.cppm 的落盘名），不会被本前缀误删（五件文件名唯一
+/// 出处 = rgl/rtgi_bake_dump.cppm::dumpGridOutputs）。
+void deleteAllGridArtifacts(const std::string& runDir);
 
 /// 跑一次引擎（profile 已按臂改好）并返回日志路径。烘焙在启动期已完成并落盘。
 [[nodiscard]] std::string runGridEngine(const std::string& profile, const std::string& runDir);
