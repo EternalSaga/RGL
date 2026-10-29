@@ -385,11 +385,177 @@ def main() -> int:
           f"{cv_is_1024 * 100:.0f}% 噪声；均匀采样则彻底不可用。")
     print("  ⚠ 这是**无遮挡全球**的 CV，逐探针还要乘该探针的天空可见度倒数开根——"
           "被几何挡得越多的探针越噪。定判据阈值前须按探针重测。")
+
+    # ── ①e 粗面（二十面体）天空表示：80 个面到底够不够 ────────────────────────
+    # 【本轮新机制唯一的承重假设，而它此前只是我从 SH9 带宽**推**的，没测过】
+    # 两条前提都要实测：
+    #   (a) **能量守恒**：太阳整个落进某个面、能量不许从采样缝里漏
+    #       ⟹ 逐面均值**不许**靠"在面上打几个点"求（太阳 0.5°，必然漏），
+    #          必须把等距柱状图**按面积分箱归面**，能量由构造守恒。
+    #   (b) **角尺度够细**：粗面的角尺度必须显著小于 SH9 能表达的 30–40°，否则粗化自己丢信息。
+    # 对照基准 = ① 已收敛的细网格求积（8× 与 16× 差 1.2e-3）。
+    PHI = (1.0 + 5.0 ** 0.5) / 2.0
+    IC0 = [(-1, PHI, 0), (1, PHI, 0), (-1, -PHI, 0), (1, -PHI, 0),
+           (0, -1, PHI), (0, 1, PHI), (0, -1, -PHI), (0, 1, -PHI),
+           (PHI, 0, -1), (PHI, 0, 1), (-PHI, 0, -1), (-PHI, 0, 1)]
+    IF0 = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11),
+           (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+           (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9),
+           (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+
+    def unit(v):
+        nrm = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+        return (v[0] / nrm, v[1] / nrm, v[2] / nrm)
+
+    def cross(a, b):
+        return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0])
+
+    def dot(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def icosa(level: int):
+        """二十面体细分 level 次 → 单位球面三角形（20·4^level 枚），中点缓存保证无缝。"""
+        verts = [unit(v) for v in IC0]
+        faces = list(IF0)
+        for _ in range(level):
+            cache, nf = {}, []
+
+            def mid(i, j):
+                key = (i, j) if i < j else (j, i)
+                if key not in cache:
+                    a, b = verts[i], verts[j]
+                    cache[key] = len(verts)
+                    verts.append(unit((a[0] + b[0], a[1] + b[1], a[2] + b[2])))
+                return cache[key]
+
+            for a, b, c in faces:
+                ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+                nf += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+            faces = nf
+        return [(verts[a], verts[b], verts[c]) for a, b, c in faces]
+
+    def solid_angle(tri):
+        """单位球面三角形的立体角（Van Oosterom–Strackee）。"""
+        a, b, c = tri
+        num = dot(a, cross(b, c))
+        den = 1.0 + dot(a, b) + dot(b, c) + dot(c, a)
+        return abs(2.0 * math.atan2(num, den))
+
+    def face_sky(level: int):
+        """按面积分箱把 env 归入粗面，求能量守恒的逐面均值辐亮度，再投影 SH9。"""
+        tris = icosa(level)
+        ntri = len(tris)
+        planes = [[cross(t[k], t[(k + 1) % 3]) for k in range(3)] for t in tris]
+        e_sum = [[0.0, 0.0, 0.0] for _ in range(ntri)]
+        w_sum = [0.0] * ntri
+        d_sum = [[0.0, 0.0, 0.0] for _ in range(ntri)]
+        nb = 16                                     # 分箱粒度：能量守恒由 ① 的收敛性背书
+        nbn, mbn = W // nb, H // nb
+        imgbn = box_downsample(nb)[2]
+        dbin = 2.0 * PI * PI / (nbn * mbn)
+        miss = 0
+        bins = []                                     # (方向, dΩ, 钳后 RGB, 所属面)
+        for by in range(mbn):
+            th = PI * (by + 0.5) / mbn
+            st, ct = math.sin(th), math.cos(th)
+            if st <= 0.0:
+                continue
+            for bx in range(nbn):
+                lon = 2.0 * PI * (bx + 0.5) / nbn - PI
+                p = (math.sin(lon) * st, ct, -math.cos(lon) * st)
+                fi = -1
+                for k in range(ntri):
+                    pl = planes[k]
+                    if dot(pl[0], p) >= 0.0 and dot(pl[1], p) >= 0.0 and dot(pl[2], p) >= 0.0:
+                        fi = k
+                        break
+                if fi < 0:
+                    miss += 1
+                c = imgbn[by * nbn + bx]
+                dw = dbin * st
+                if fi >= 0:
+                    for ch in range(3):
+                        e_sum[fi][ch] += c[ch] * dw
+                        d_sum[fi][ch] += p[ch] * dw
+                    w_sum[fi] += dw
+                bins.append((p, dw, c, fi))
+        out = [[0.0, 0.0, 0.0] for _ in range(9)]
+        for k in range(ntri):
+            if w_sum[k] <= 0.0:
+                continue
+            d = unit(tuple(v / w_sum[k] for v in d_sum[k]))     # 能量加权面心
+            # 🔴 面内把 Y_l 当常数 ⟹ ∫_面 L·Y_l dω = Y_l(d_f)·∫_面 L dω = Y_l(d_f)·E_f。
+            #    **不乘立体角**：乘了就等于引入 (几何Ω / 分箱W) 这个野因子——第一版正是
+            #    这么错的，表现为"面越多 c0 越差"（0.21%→1.49%→3.20%），而 c0 按构造必须恒等。
+            #    立体角只在 `ΣΩ/4π ≈ 1` 那一列当**独立守恒检查**用，不参与投影。
+            for l in range(9):
+                y = sh9(l, d[0], d[1], d[2])
+                for ch in range(3):
+                    out[l][ch] += e_sum[k][ch] * y
+        # 几何立体角之和：这才是**验二十面体铺装**的独立检查（分箱和验的是等距柱状网格，
+        # 两者不是一回事——第一版把分箱和当成前者，等于这条检查一直在验错东西）。
+        om_sum = sum(solid_angle(t) for t in tris)
+
+        # ── 第二种用法的误差：粗面**只替换辐亮度函数**，不替换积分 ──────────────
+        # 烘焙真正付得起的形态是这个：每条 miss 射线的 L 改成查"该方向所在面的均值辐亮度"，
+        # SH 累加仍逐射线做（`acc[l] += L·Y_l(d)`，与现有代码同形）。
+        # 于是误差 = ∫ L̄_face(ω)·Y_l dω − ∫ L(ω)·Y_l dω，是**分段常数辐亮度**的误差，
+        # 而不是上面那个"整面能量堆到面心"的误差。两者差很多，必须分开量。
+        out_pc = [[0.0, 0.0, 0.0] for _ in range(9)]
+        for (p, dw, c, fi) in bins:
+            if fi < 0 or w_sum[fi] <= 0.0:
+                continue
+            for ch in range(3):
+                lr = e_sum[fi][ch] / w_sum[fi]
+                for l in range(9):
+                    out_pc[l][ch] += lr * sh9(l, p[0], p[1], p[2]) * dw
+        return out, out_pc, ntri, miss, om_sum
+
+    print(f"\n════ ①e 粗面（二十面体）天空表示 vs 细网格求积 ════")
+    print(f"  {'细分':<6} {'面数':>6} {'面角尺度':>10} {'c0 恒等':>10} "
+          f"{'A 堆面心':>10} {'B 换辐亮度':>12} {'ΣΩ/4π':>10}")
+    print("        A = 整面能量堆到面心一个点（烘焙付不起这种形态，列它只为对照）")
+    print("        B = 粗面**只替换辐亮度函数**、SH 仍逐射线累加（烘焙真正能用的形态）")
+    face_rows = []
+    face_c0_err = 0.0
+    for lvl, label in ((0, "0 级"), (1, "1 级"), (2, "2 级")):
+        fsh, fpc, ntri, miss, wtot = face_sky(lvl)
+        deg = math.degrees(math.sqrt(4.0 * PI / ntri))
+        # 🔴 c0 恒等这条**不变量**必须对**同分箱**的参照比（ana8 = 16× 盒式，与 face_sky 内部
+        #    的 nb=16 一致）。拿更细的 ana（8×）比，差里混着 1.2e-3 的分箱差，会把「代码对不对」
+        #    误判成「精度不够」——第一版就是这么红的（实得 1.22e-3，恰等于分箱差）。
+        c0rel = abs(fsh[0][0] - ana8[0][0]) / abs(ana8[0][0])
+        n0 = math.sqrt(sum(v * v for v in ana[0]))
+
+        def worst_over(t, _n0=n0):
+            return max(math.sqrt(sum((t[l][ch] - ana[l][ch]) ** 2 for ch in range(3)))
+                       for l in range(9)) / _n0
+
+        wA, wB = worst_over(fsh), worst_over(fpc)
+        face_rows.append((label, ntri, deg, c0rel, wA, wtot / (4.0 * PI), miss, fsh, wB, fpc))
+        face_c0_err = max(face_c0_err, c0rel)
+        print(f"  {label:<6} {ntri:>6} {deg:>9.1f}° {c0rel:>10.2e} {wA * 100:>9.2f}% "
+              f"{wB * 100:>11.2f}% {wtot / (4.0 * PI):>10.6f}"
+              + ("   🔴 有 bin 未落进任何面" if miss else ""))
+    print("  ⚠ `ΣΩ/4π ≈ 1` 验**二十面体铺装**（几何立体角和）、`c0 恒等` 验**代码对不对**；"
+          "\n     两者都是构造性不变量——破了就是算错，没有「再细分一点就好」的余地。")
+    print("  ⚠ 粗化误差是**系统性**的（加样本不收敛），必须显著小于 ①c 锚点的下限 4.6%，"
+          "\n     否则会被误读成「锚点说没问题」。")
+
+    _, ntri1, deg1, _, wA1, _, miss1, fsh1, wB1, fpc1 = face_rows[1]
+    print(f"\n  1 级（80 面）逐系数 vs 细网格求积（r 通道；误差对 DC={ana[0][0]:.4f} 归一）：")
+    print(f"  {'阶':<5} {'细网格':>11} {'A 堆面心':>11} {'B 换辐亮度':>12} "
+          f"{'A 占 DC':>9} {'B 占 DC':>9}")
+    for l in range(9):
+        dA = abs(fsh1[l][0] - ana[l][0]) / n0 * 100.0
+        dB = abs(fpc1[l][0] - ana[l][0]) / n0 * 100.0
+        print(f"  l={l:<3} {ana[l][0]:>11.5f} {fsh1[l][0]:>11.5f} {fpc1[l][0]:>12.5f} "
+              f"{dA:>8.2f}% {dB:>8.2f}%")
     dropped = [[0.0, 0.0, 0.0] for _ in range(9)]     # 全体探针平均的「被丢掉」项
     bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
     zero_hit = 0
     hit_total = 0
-    per_probe_ratio = []
     for p in range(probe_count):
         cb = cells[p * 108:(p + 1) * 108]
         cf = struct.unpack("<27f", cb)
@@ -453,6 +619,12 @@ def main() -> int:
         (f"IS 阳性锚点（l=0 解析对照 z = {z_anchor:.2f} < 5）", z_anchor >= 5.0,
          f"z={z_anchor:.2f}"),
         ("IS 与求积两条路一致（最大 z < 5）", zmax >= 5.0, f"z={zmax:.2f}"),
+        # 粗面表示的两条**构造性不变量**：c0 与面数无关必须恒等；二十面体几何立体角和必须 = 4π。
+        # 它们不是"精度够不够"，是"代码对不对"——破了就是算错，没有"再细分一点就好"的余地。
+        ("粗面 c0 恒等（三级最大偏离 < 1e-3）", face_c0_err >= 1e-3, f"{face_c0_err:.2e}"),
+        ("二十面体几何立体角和 ΣΩ = 4π（偏离 < 1e-4）",
+         max(abs(r[5] - 1.0) for r in face_rows) >= 1e-4,
+         f"{max(abs(r[5] - 1.0) for r in face_rows):.2e}"),
     ]
     bad = [f"{name}（实得 {val}）" for name, is_bad, val in checks if is_bad]
     print(f"\n════ 判定 ════")
