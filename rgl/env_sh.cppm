@@ -11,6 +11,8 @@ import image_codec;  // DecodedImageF（decodeHdr 产物，等距柱状投影的
  * env_sh —— env 环境光 SH 投影的纯数学（rlbase）：从 texture_pool.cppm 匿名 namespace
  * **逐字搬移**来的 5 个函数（cubeFaceDir / shBasis / projectRadianceSH9 /
  * srgbByteToLinearTable / projectFacesSH9），单测 = tests/test_env_sh.cppm。
+ * 文件末尾另有**非搬移**的新增面：债-173 经纬粗网格天空表（口径与 projectRadianceSH9
+ * 同源，故同模块；单测 = tests/test_sky_coarse_grid.cppm）。
  *
  * ## 为什么在 rlbase（分层判据 = AGENTS「这段逻辑需不需要一个 VkDevice 才能跑」）
  * 输入是像素缓冲 / 字节数组，输出是 9 × vec4 SH 系数，全程零设备调用 ⟹ rlbase，
@@ -28,6 +30,10 @@ import image_codec;  // DecodedImageF（decodeHdr 产物，等距柱状投影的
  *    loadEnvCubeMapFiles → projectFacesSH9。sampleEquirect **留在** texture_pool（它只服务
  *    HDR 重投影，与 SH 投影判据无关，搬它 = 无判据收益的 churn）。
  *  · tests/test_env_sh.cppm（①② 判据本体）。
+ *  · 债-173 经纬粗网格天空表（skyCoarseGrid / skyCoarseGridIndex /
+ *    skyCoarseGridSolidAngles，见文件末尾分节注释）：RTGI 探针烘焙 miss 分支的天空回落；
+ *    单测 = tests/test_sky_coarse_grid.cppm。它与 projectRadianceSH9 **共用**等距柱状约定，
+ *    这是两函数写在同一模块的理由（口径必须同源，分文件 = 两份 π 字面量各漂各的）。
  *
  * ## 🔴 逐字搬移红线（截图逐位不变的前提）
  * 浮点运算顺序就是行为：出厂 HDR 路（projectRadianceSH9 + cubeFaceDir）的产物进
@@ -171,6 +177,148 @@ export inline std::array<glm::vec4, 9> projectFacesSH9(const std::array<const ui
 	std::array<glm::vec4, 9> sh;
 	for (int i = 0; i < 9; ++i) sh[i] = glm::vec4{acc[i], 0.0f};
 	return sh;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 经纬粗网格天空表（债-173）—— RTGI 探针烘焙 miss 分支的回落辐亮度。
+//
+// 为什么存在：rtgi_probe_grid.comp.slang 的射线打空时把 L 记成 0，而「miss 必须回落到
+// 天空」是已裁决项（回落成 0 = 远处天空那一次弹射整个消失；实测丢掉的天空项是它交出的
+// 全部 GI 的 3.29 倍）。选型否掉了「展开 env 自己的 SH9」（半球错 45%）与「二十面体均匀
+// 细分」（均匀性只值 1.6× 格子数、定位要扫 320×3 次点乘），定案 = **经纬粗网格**：着色器
+// 侧定位只要两次浮点取整。本刀只做 CPU 侧烘焙与定位，不碰 shader / 契约 / imgqa。
+//
+// 🔴 等距柱状约定与 projectRadianceSH9 **逐字同源**（v/lat/cl/dy/u/lon/dΩ 全部同式同序）：
+// 两张表吃同一份解码图、同一套面积权重，任何一侧「顺手改一下」都会变成两份事实漂移。
+//
+// 🔴 上界**不钳制**（只做 max(0,·) 下界）。这一点极易搞错，理由钉死：
+// texture_pool 里那个 glm::clamp(…, 0, 60000) 位于 loadEnvCubeMapHdr 的 packHalf2x16 之前，
+// 注释自述理由是「超亮 texel packHalf2x16 溢出成 inf」——half 上限 65504，**是存储格式
+// 约束，不是辐射度量约定**。sampleEquirect 本体没有任何上界钳制，而 projectRadianceSH9
+// 吃的是未钳的解码图。本表面向 float32 StructuredBuffer，不存在 half 溢出；若误加钳制会
+// 静默削掉本图 5.157% 的天空能量（超 60000 的纹素只占 0.00026% 面积，但那是太阳）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 与 projectRadianceSH9 同一个 π 字面量（两侧必须逐字符相同，否则 dΩ 逐位不等）。 */
+inline constexpr float kSkyPi = 3.14159265358979323846f;
+
+/**
+ * 轴向定位：单位方坐标 f ∈ [0,1] → 第几格。**这就是契约**（着色器侧逐字复刻）。
+ * 右端点 f = 1 归最后一格；f 略越界先钳回（NaN 走 `f > 0` 为假 ⟹ 落第 0 格，而两个
+ * 调用点都已在门口把非有限输入判成哨兵/早退，此臂不可达、无对应单测）。
+ * @param f 单位方坐标（调用方保证有限）
+ * @param n 该轴格数（≥ 1）
+ */
+inline uint32_t skyAxisIndex(float f, uint32_t n) {
+	const float c = f > 0.0f ? (f < 1.0f ? f : 1.0f) : 0.0f;
+	const uint32_t i = static_cast<uint32_t>(c * static_cast<float>(n));
+	return i < n ? i : n - 1;
+}
+
+/**
+ * 把 env 逐 texel 的 L·dΩ 与 dΩ 各自累进它所属的那一格（**唯一**的分箱实现；
+ * skyCoarseGrid 与 skyCoarseGridSolidAngles 共用，避免两份映射漂移）。
+ * 分子分母同一个掩模 ⟹ 逐格均值 L̄ = lum/solid 的能量由构造守恒。
+ * 🔴 均值**不许**靠「在格里打几个点」求——太阳 0.5° 必然漏，故按面积累加。
+ * @param src decodeHdr 产物（linear float RGB）
+ * @param nx 经度格数（≥ 1） @param ny 纬度格数（≥ 1）
+ * @param solid 输出：逐格 Σ dΩ（sr），长度 nx·ny，主序 iy·nx + ix；空格为 0
+ * @param lum 输出：逐格 Σ(L·dΩ)，L 已做 max(0,·) 下界
+ */
+inline void skyGridAccumulate(const DecodedImageF& src, uint32_t nx, uint32_t ny,
+	std::vector<float>& solid, std::vector<glm::vec3>& lum) {
+	const size_t cells = static_cast<size_t>(nx) * ny;
+	solid.assign(cells, 0.0f);
+	lum.assign(cells, glm::vec3{0.0f});
+	const float W = static_cast<float>(src.width);
+	const float H = static_cast<float>(src.height);
+	const float dOmega = (2.0f * kSkyPi / W) * (kSkyPi / H);  // 每 texel 立体角标称（同 projectRadianceSH9）
+	for (uint32_t y = 0; y < src.height; ++y) {
+		const float v = (static_cast<float>(y) + 0.5f) / H;
+		const float lat = (0.5f - v) * kSkyPi;  // [π/2, −π/2]，y=0 是**上方**
+		const float weight = std::cos(lat) * dOmega;
+		const uint32_t rowBase = skyAxisIndex(v, ny) * nx;  // iy·nx（iy 与 v 同向：0 = 上方）
+		for (uint32_t x = 0; x < src.width; ++x) {
+			const float u = (static_cast<float>(x) + 0.5f) / W;
+			const size_t texel = static_cast<size_t>(y) * src.width + x;
+			const glm::vec3 rgb = glm::make_vec3(&src.rgb[texel * 3]);
+			// 只做下界：负值（坏解码）不可表示为辐亮度；上界见分节头红线。
+			const glm::vec3 L{rgb.x > 0.0f ? rgb.x : 0.0f, rgb.y > 0.0f ? rgb.y : 0.0f,
+				rgb.z > 0.0f ? rgb.z : 0.0f};
+			const uint32_t cell = rowBase + skyAxisIndex(u, nx);
+			lum[cell] += L * weight;
+			solid[cell] += weight;
+		}
+	}
+}
+
+/**
+ * 经纬粗网格表：把等距柱状 env 按**面积**分箱成 nx×ny 格，逐格求能量守恒的均值辐亮度。
+ * 输出 = nx·ny 个 glm::vec3，主序 = iy·nx + ix（ix 经度、iy 纬度，iy=0 对应**上方**，
+ * 与源图 v 同向）。逐格均值 = Σ(L·dΩ) / Σ(dΩ)（分子分母同一掩模 ⟹ 能量由构造守恒）。
+ * @param src decodeHdr 产物（linear float RGB，与 projectRadianceSH9 同一入参形态）
+ * @param nx 经度格数（≥ 1；0 = 非法，返回空表）
+ * @param ny 纬度格数（≥ 1；0 = 非法，返回空表）
+ * @return nx·ny 格均值辐亮度；nx 或 ny 为 0 → 空表；格子比 texel 细而落空的格 → 0（不是 NaN）
+ */
+export inline std::vector<glm::vec3> skyCoarseGrid(const DecodedImageF& src, uint32_t nx,
+	uint32_t ny) {
+	if (nx == 0 || ny == 0)
+		return {};  // 哨兵早退：形状无定义，不返回「长度 0 但看起来像 nx=0 的表」
+	std::vector<float> solid;
+	std::vector<glm::vec3> lum;
+	skyGridAccumulate(src, nx, ny, solid, lum);
+	std::vector<glm::vec3> table(lum.size());
+	for (size_t i = 0; i < lum.size(); ++i) {
+		const float w = solid[i];
+		table[i] = w > 0.0f ? lum[i] / w : glm::vec3{0.0f};  // 空格 → 0，不许 0/0 = NaN
+	}
+	return table;
+}
+
+/**
+ * 逐格立体角（sr），主序同 skyCoarseGrid。与 skyCoarseGrid 共用同一次分箱累加，
+ * 因此「Σ solid = 4π」是**这张表自己的**面积守恒判据（极区退化在这里出声），
+ * 而不是测试另算一份权重。下游闭式探针用它把表还原成总能量。
+ * @param src 与 skyCoarseGrid 同一张图（只用它的宽高）
+ * @return nx·ny 个立体角；nx 或 ny 为 0 → 空表
+ */
+export inline std::vector<float> skyCoarseGridSolidAngles(const DecodedImageF& src, uint32_t nx,
+	uint32_t ny) {
+	if (nx == 0 || ny == 0)
+		return {};
+	std::vector<float> solid;
+	std::vector<glm::vec3> lum;
+	skyGridAccumulate(src, nx, ny, solid, lum);
+	return solid;
+}
+
+/**
+ * 方向 → 格子下标。**它就是契约**：着色器侧将逐字复刻下面两个表达式与线性化，
+ * 烘焙与查询只要有一份漂移，总能量一位不变而画面全错（本项目登记过的反模式：
+ * 「对账伙伴模块：判据必须钉序/映射，不能只钉聚合量」）。
+ *
+ * 约定（与 projectRadianceSH9 / skyGridAccumulate 同源）：
+ *   t = 0.5 − asin(clamp(dir.y, −1, 1)) / π      // 纬度参数，0 = 正上方
+ *   s = (atan2(dir.x, −dir.z) + π) / (2π)        // 经度参数，与源图 u 同向
+ *   iy = int(t · ny)（t=1 归 ny−1）、ix = int(s · nx)（s=1 归 nx−1）
+ *   index = iy · nx + ix                          // 🔴 ix 是快变轴
+ *
+ * @param nx 经度格数 @param ny 纬度格数
+ * @param dir **单位**方向（世界空间，与 irradiance(N) 同一空间）
+ * @return 格子下标；dir 非单位向量 / 非有限（NaN、inf、零向量）/ nx 或 ny 为 0 → 返回
+ *         nx·ny 哨兵（越出表尾，调用方须处理，不许直接当下标索引）
+ */
+export inline uint32_t skyCoarseGridIndex(uint32_t nx, uint32_t ny, glm::vec3 dir) {
+	if (nx == 0 || ny == 0)
+		return nx * ny;  // == 0，仍是「越出表尾」的哨兵（表尾在 nx·ny−1）
+	const float len2 = glm::dot(dir, dir);
+	// 先验有限性与单位性：NaN 参与比较恒 false，不先挡就会把坏方向算成某个合法格子（假绿）。
+	if (!std::isfinite(len2) || std::abs(len2 - 1.0f) > 1e-4f)
+		return nx * ny;
+	const float t = 0.5f - std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kSkyPi;
+	const float s = (std::atan2(dir.x, -dir.z) + kSkyPi) / (2.0f * kSkyPi);
+	return skyAxisIndex(t, ny) * nx + skyAxisIndex(s, nx);
 }
 
 }  // namespace RGL

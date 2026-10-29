@@ -13,14 +13,27 @@
 **三条口径必须与引擎一致，否则比的是两套实现不是两套求积**：
   · SH 基 = `rgl/shaders/sh9.slang::sh9Basis` 逐字（l1 是 y,z,x 序）；
   · 等距柱状映射 = `rgl/texture_pool.cppm::sampleEquirect`（lon=atan2(x,−z)、u wrap / v clamp、
-    双线性、**钳到 60000**）；
+    双线性；**上界不钳**，理由见下面第 ③ 条）；
   · 归一化 = 烘焙同款 `(4π/R)·Σ`。
 
-🔴 **两条实测出来的硬约束，别当脚注**：
+🔴 **三条实测出来的硬约束，别当脚注**：
   ① **不许抽稀（stride）求积分**：env 图里有太阳，最亮 100 像素占全图能量 36.3%，抽稀直接漏掉
      （实测 s=4 与 s=8 差 47%）。要降采样只准**面积盒式平均**（保能量），实测 8×/16× 差 1.2e-3。
   ② **MC 容差不许拿 1/√N 推**：同一张图 6 万点均匀球 MC 的变异系数实测 **49.7%**（8 个种子极差
      3.18×）。σ̂ 必须实测——正确口径的现成先例 = `tools/imgqa/rtgi_grid_replay.cpp` 第 ② 层。
+  ③ 🔴 **上界不钳 60000**（第一版钳了，且注释**错指 `sampleEquirect`**）。实测依据：
+     `rgl/texture_pool.cppm` 里那个 `glm::clamp(..., 0, 60000)` 位于 **`loadEnvCubeMapHdr`
+     的 `packHalf2x16` 之前**，注释自述理由是「超亮 texel packHalf2x16 溢出成 inf」
+     —— half 上限 65504，**是存储格式约束，不是辐射度量约定**。而 `sampleEquirect` 本体
+     **没有任何上界钳制**（只有 asin 的 `clamp(dir.y,−1,1)` 与 v 索引钳），
+     `projectRadianceSH9(*src)` 吃的是**未钳的解码图** ⟹ 环境的**漫反射 SH 路不钳**，
+     只有**镜面立方图路钳**。本表将来存 float32 `StructuredBuffer`，不存在 half 溢出。
+     ⚠ 且**必须**与 `projectRadianceSH9` 同口径：债-172 的减法契约要 GI 的天空项与
+     `IBL_diffuse` 相消，一边钳一边不钳会留下**约 5% 的假「遮挡改正」残差**。
+     实测本图：单通道最大 98,560，超 60000 的纹素只有 **22 个（0.00026% 面积）**，
+     但钳掉的是**面积加权总能量的 5.157%**（三通道和）；**r 通道是 9.5%**
+     （c0 实测 2.803 → 3.098，太阳偏红，逐通道差很多）。尖峰特征就是这种东西：
+     **面积占比与能量占比差四个数量级，而逐通道的比例还各不相同**。
 
 用法：`python3 tools/rtgi_sky_ref.py`（先跑一次 `rtgi.enabled=true` 的烘焙产出 `.bin`）
 """
@@ -148,7 +161,7 @@ def sample(px, W, H, x, y, z):
         top = a0 + (a1 - a0) * fx
         bot = b0 + (b1 - b0) * fx
         out.append(top + (bot - top) * fy)
-    return tuple(min(60000.0, max(0.0, c)) for c in out)      # 引擎侧 clamp(x, 0, 60000)
+    return tuple(max(0.0, c) for c in out)   # 只钳下界；不钳 60000，理由见文件头第 ③ 条
 
 
 def main() -> int:
@@ -172,7 +185,11 @@ def main() -> int:
     #    实测 s=4 与 s=8 的 c0 差 47%。正确做法是**先面积盒式平均**再积分：
     #    SH9 是极低频表示（9 个系数），盒式平均只丢它本来就表示不了的高频，
     #    却把太阳的能量按面积守恒地摊下来。降采样后 512×256 = 13 万点，精确可算。
+    _bd_cache = {}                                # ①e/①f/①g 三处都要同一批降采样，别重算
+
     def box_downsample(factor: int):
+        if factor in _bd_cache:
+            return _bd_cache[factor]
         n, m = W // factor, H // factor
         out = []
         for by in range(m):
@@ -182,11 +199,12 @@ def main() -> int:
                     base = yy * W + bx * factor
                     row = px[base:base + factor]
                     for c in row:
-                        sr += min(60000.0, max(0.0, c[0]))      # 与引擎 sampleEquirect 同 clamp
-                        sg += min(60000.0, max(0.0, c[1]))
-                        sb += min(60000.0, max(0.0, c[2]))
+                        sr += max(0.0, c[0])   # 上界不钳：那个 60000 属于 packHalf2x16
+                        sg += max(0.0, c[1])   #   的 half 溢出保护，不在本条路径上
+                        sb += max(0.0, c[2])   #   （文件头第 ③ 条）
                 k = factor * factor
                 out.append((sr / k, sg / k, sb / k))
+        _bd_cache[factor] = (n, m, out)
         return n, m, out
 
     def sphere_integrate(n, m, img):
@@ -241,10 +259,11 @@ def main() -> int:
     print(f"  全分辨率直和（基准）      = {ref:.6f}")
     print(f"  盒式降采样 8× + 同权重    = {ana[0][0]:.6f}   相对差 {abs(ana[0][0] - ref) / abs(ref):.2e}")
     print(f"  盒式降采样 16×            = {ana8[0][0]:.6f}   相对差 {abs(ana8[0][0] - ref) / abs(ref):.2e}")
-    print(f"  ⚠ 盒式档**低于**基准是预期的：盒式路径按引擎 sampleEquirect 的口径对每像素钳到")
-    print(f"    60000，而全分辨率基准未钳 ⟹ 差值 = 太阳超出 60000 那部分被削掉的量，"
-          f"本图实测 {(ref - ana[0][0]) / ref * 100:.1f}%。")
-    print(f"    钳不钳是**契约**不是误差；GT 侧必须与引擎同口径（钳），故取盒式档。")
+    print(f"  🔴 盒式档与全分辨率基准现在应当**吻合到收敛精度**（第一版差 ~5%，因为盒式路径")
+    print(f"    钳到 60000 而基准不钳）。那个钳制属于 `packHalf2x16` 的 half 溢出保护，")
+    print(f"    **不在本条路径上**（文件头第 ③ 条）；实测差值 = {abs(ana[0][0] - ref) / abs(ref) * 100:.3f}%。")
+    print(f"    ⚠ 若这一差值重新变成百分之几 = 有人把上界钳制加回来了，而它会**静默**把")
+    print(f"      天空能量削掉约 5%，并与 `projectRadianceSH9`（不钳）口径分叉。")
     ana, lbar = sphere_integrate(n4, m4, img4)
     n8, m8, img8 = box_downsample(16)
     ana8, lbar8 = sphere_integrate(n8, m8, img8)
@@ -283,12 +302,13 @@ def main() -> int:
             base = iy * W
             for ix in range(W):
                 c = px[base + ix]
-                # 🔴 必须**逐通道**钳再取均值，与采样器 / box_downsample 同口径。
-                #    先均值后钳会把"单通道爆亮"的像素算成 60000 而非 ~20066 ⟹ 密度与
-                #    权重用了两个不同亮度，pdf 不再 ∝ 被积函数，l=0 的零方差性质被破坏
-                #    （实测偏 2.6%，被 ①c 的解析阳性锚点抓到；主对照 z<2 完全看不出来）。
-                lum = (min(60000.0, max(0.0, c[0])) + min(60000.0, max(0.0, c[1]))
-                       + min(60000.0, max(0.0, c[2]))) / 3.0
+                # 历史：这里曾**逐通道**钳到 60000 再取均值——pdf 与权重必须同口径，
+                #    先均值后钳会把单通道爆亮的像素算成 60000 而非 ~20066 ⟹ pdf 不再 ∝
+                #    被积函数，l=0 的零方差性质被破坏（实测偏 2.6%，被 ①c 解析锚点抓到，
+                #    主对照 z<2 完全看不出来）。上界钳制现已整个去掉（文件头第 ③ 条），
+                #    该风险随之消失，但**教训照旧成立**：pdf 与积分必须吃同一个函数，
+                #    两边口径差一点 = 不随样本数收敛的偏差。
+                lum = (max(0.0, c[0]) + max(0.0, c[1]) + max(0.0, c[2])) / 3.0
                 if lum > 0.0:
                     w[rowbase + colcell[ix]] += lum * st
         tot = sum(w)
@@ -327,8 +347,7 @@ def main() -> int:
             lon = 2.0 * PI * (ix + 0.5) / W - PI
             dx, dz = math.sin(lon) * st, -math.cos(lon) * st
             c = px[iy * W + ix]
-            clamped = (min(60000.0, max(0.0, c[0])), min(60000.0, max(0.0, c[1])),
-                       min(60000.0, max(0.0, c[2])))
+            clamped = (max(0.0, c[0]), max(0.0, c[1]), max(0.0, c[2]))  # 仅下界
             common = st * tot * c2 / (acell * denom)
             lum = (clamped[0] + clamped[1] + clamped[2]) / 3.0
             smp_lum0[k] = lum * common * 0.282095      # Y0 是常数
@@ -604,11 +623,11 @@ def main() -> int:
     print("        B = 粗面**只替换辐亮度函数**、SH 仍逐射线累加（烘焙真正能用的形态）")
     face_rows = []
     face_c0_err = 0.0
-    sky_tab = None                                    # 1 级（80 面）与 2 级（320 面）留给 ②
+    face_tab = {}                                     # 级数 → (逐面均值, 定位器)，给 ①g 复用
     for lvl, label in ((0, "0 级"), (1, "1 级"), (2, "2 级"), (3, "3 级")):
         fsh, fpc, ntri, miss, wtot, mean, locate = face_sky(lvl)
-        if lvl == 2:
-            sky_tab = (mean, locate)                  # 320 面 = 实测达标的那一级
+        face_tab[lvl] = (mean, locate)                # 🔴 必须在此留存：①e 之后循环变量会漂到
+        #    最后一级（1280 面），事后取 = 拿错一级（本轮已犯过一次同类错）
         deg = math.degrees(math.sqrt(4.0 * PI / ntri))
         # 🔴 c0 恒等这条**不变量**必须对**同分箱**的参照比（ana8 = 16× 盒式，与 face_sky 内部
         #    的 nb=16 一致）。拿更细的 ana（8×）比，差里混着 1.2e-3 的分箱差，会把「代码对不对」
@@ -660,94 +679,9 @@ def main() -> int:
         dB = abs(fpc1[l][0] - ana[l][0]) / n0 * 100.0
         print(f"  l={l:<3} {ana[l][0]:>11.5f} {fsh1[l][0]:>11.5f} {fpc1[l][0]:>12.5f} "
               f"{dA:>8.2f}% {dB:>8.2f}%")
-    # 🔴 必须显式取 **2 级（320 面）** 的表。循环变量 `mean`/`locate` 在循环结束后绑的是
-    #    **最后一次迭代（3 级 = 1280 面）**，直接拿来用会让标签（"320 面表"）与数据不符。
-    mean2, locate2 = sky_tab
-    dropped = [[0.0, 0.0, 0.0] for _ in range(9)]     # 全体探针平均的「被丢掉」项
-    # 🔴 两份「被丢掉」要分开：
-    #   dropped     = 拿黄金螺旋方向去**采真图**求的（第一版，怀疑是下限——螺旋可能整个漏掉太阳）
-    #   dropped_tab = 烘焙若改用**粗面表**会算出的（能量守恒，不依赖采样命中）
-    # 两者的差就是「螺旋漏了多少」，也是债-172 那个 0.986 到底能不能信的答案。
-    dropped_tab = [[0.0, 0.0, 0.0] for _ in range(9)]
-    #   dropped_sh9 = 烘焙若改用**方案 C**（把 env 的 SH9 展开成方向函数）会算出的。
-    #   C 比粗面表便宜一个量级（27 个 float + 9 次 FMA，且那份 SH 已在显存里），
-    #   疑似代价是太阳被带限抹平——在**部分遮挡**的探针上会少算太阳那一份。差多少要测。
-    dropped_sh9 = [[0.0, 0.0, 0.0] for _ in range(9)]
-    per_probe = []          # 逐探针 (天空可见度, C 相对表的 27 系数最大偏离/表 DC)
-    bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
-    tab_miss = 0
-    zero_hit = 0
-    hit_total = 0
-    for p in range(probe_count):
-        cb = cells[p * 108:(p + 1) * 108]
-        cf = struct.unpack("<27f", cb)
-        for l in range(9):
-            for k in range(3):
-                bake[l][k] += cf[l * 3 + k]
-        tab_p = [[0.0, 0.0, 0.0] for _ in range(9)]
-        sh9_p = [[0.0, 0.0, 0.0] for _ in range(9)]
-        for i in range(R):
-            idx = p * R + i
-            ox, oy, oz, dx, dy, dz = struct.unpack_from("<6f", rays, idx * 24)
-            inst = struct.unpack_from("<I", hits, idx * 4)[0]
-            if inst != 0:
-                hit_total += 1
-                continue
-            c = sample(px, W, H, dx, dy, dz)
-            # 🔴 Y 基只算一次给三条路共用（原先每条路各调一遍 sh9，纯浪费）
-            yy = [sh9(l, dx, dy, dz) for l in range(9)]
-            lc = eval_sh9(ana, dx, dy, dz)
-            fi = locate2((dx, dy, dz))
-            if fi >= 0:
-                m = mean2[fi]
-            else:
-                m = None
-                tab_miss += 1
-            for l in range(9):
-                y = yy[l]
-                for k in range(3):
-                    dropped[l][k] += c[k] * y
-                    dropped_sh9[l][k] += lc[k] * y
-                    sh9_p[l][k] += lc[k] * y
-                    if m is not None:
-                        dropped_tab[l][k] += m[k] * y
-                        tab_p[l][k] += m[k] * y
-        # 逐探针比较 C 与表：聚合 c0 会互相抵消，**GT 的 loss 是逐探针的**，必须看分布。
-        n0t = math.sqrt(sum(v * v for v in tab_p[0]))
-        if n0t > 1e-12:
-            dmax = max(abs(sh9_p[l][k] - tab_p[l][k]) for l in range(9) for k in range(3))
-            # 🔴 必须乘 4π/R 换成与 ana 同口径再存。不乘则 t/n0a ≈ 39，四只桶全空，
-            #    逐探针表**一行都不打**而退出码照绿——"没输出"被读成"没问题"的又一个实例。
-            per_probe.append((n0t * 4.0 * PI / R, dmax / n0t))
-        if struct.unpack_from("<I", hits, p * R * 4)[0] == 0:
-            # 该探针第一条射线就 miss；再确认整枚全 miss 才算「无遮挡」
-            if all(struct.unpack_from("<I", hits, (p * R + i) * 4)[0] == 0 for i in range(R)):
-                zero_hit += 1
-    # ── 方案 C 的**免费强锚点**（一次验两件事）────────────────────────────────
-    #   把 ana 展开成方向函数、再用烘焙那 R 条方向重新投影，应当**逐系数拿回 ana**：
-    #   (a) 代码对不对——展开与投影若用了两套基或两种归一，这里立刻红；
-    #   (b) **R 条方向对带限函数积分够不够**——L_sh9 带限，乘 Y_l 后最高 4 阶，
-    #       1024 条黄金螺旋应当绰绰有余。**这条成立就是 C 能消掉太阳偏差的全部理由**：
-    #       螺旋之所以漏太阳，是因为真 L 有 δ 状结构；换成带限 L 之后不再挑方向。
-    rec = [[0.0, 0.0, 0.0] for _ in range(9)]
-    for i in range(R):
-        _, _, _, dx, dy, dz = struct.unpack_from("<6f", rays, i * 24)
-        lc = eval_sh9(ana, dx, dy, dz)
-        for l in range(9):
-            y = sh9(l, dx, dy, dz)
-            for k in range(3):
-                rec[l][k] += lc[k] * y
-    sc = 4.0 * PI / R
-    n0a = math.sqrt(sum(v * v for v in ana[0]))
-    idem = max(abs(rec[l][k] * sc - ana[l][k]) for l in range(9) for k in range(3)) / n0a
-
-    scale = 4.0 * PI / R / probe_count
-    for l in range(9):
-        for k in range(3):
-            dropped[l][k] *= scale
-            dropped_sh9[l][k] *= scale
-            dropped_tab[l][k] *= scale
-            bake[l][k] /= probe_count
+    # 🔴 天空项用 **①g 现场选出的表示**（`lrep_best`），不再手抄级别——见 ①g 末尾的理由。
+    #    接线时这一行的选择要落进引擎：`rgl/env_sh.cppm::skyCoarseGrid` 是经纬形态的实现，
+    #    若本工具选中的是二十面体，则引擎侧需要另一份形态（**尚未实现**，见债-173）。
     # ── ①f 🔴 有真值的对比：解析遮挡函数下的掩模积分 ──────────────────────────
     # 前面所有对比都缺同一件东西：**逐探针没有真值**，于是"C 与表差 29%"只说明
     # 它们**不一样**，不说明谁**更准**。但遮挡函数可以解析给定（半球、窄锥），
@@ -820,6 +754,7 @@ def main() -> int:
                         g3[l][k] += le3[k] * yw
                         h3[l][k] += le4[k] * yw
 
+    tru = {name: acc[name]["真值"] for name, _ in MASKS}   # ①g 的真值来源
     print(f"\n════ ①f 🔴 有真值的对比：解析遮挡函数下的掩模积分（误差对各自真值 DC 归一）════")
     print(f"  太阳方向 = 细网格最亮格 ({sun[0]:+.3f} {sun[1]:+.3f} {sun[2]:+.3f})；"
           f"三种表示共用同一套细网格与掩模")
@@ -855,14 +790,234 @@ def main() -> int:
                 mask_add_err = max(mask_add_err, abs(d) / d0g)
     print(f"  划分可加性残差（锥 + 余集 − 全球，逐系数最大）= {mask_add_err:.2e}")
 
+    # ── ①g 🔴 用**烘焙自己的 1024 条方向**当估计器重做选型 ──────────────────────
+    # ①f 在 512×256 细网格上积 `∫_V L̄ Y_l dω`——那里**每格都有权重**，粗表永远不会漏太阳。
+    # 但烘焙不是细网格积分，它是**固定的一组方向**：
+    #     est = (4π/N) · Σ_{i ∈ V} L̄_cell(d_i) · Y_l(d_i)
+    # E 128×64 = 8192 格 ÷ 1024 条 = **每格 0.125 条** ⟹ 太阳那格大概率一条都没有
+    # ⟹ 它的能量整个不进和。实测印证：E128×64 交出 1.0007，与直接采样的 0.9858 几乎相同，
+    # 而 320 面（每面 3.2 条）交出 2.223。**格子越细越退化成采样。**
+    # ⟹ ①f 答的是「粗表示逼近真函数逼近得多好」，本刀要的是「固定 1024 条方向下，
+    #    哪个表示把太阳的能量送进和里」。**前者对后者没有授权。**
+    # 这里把两者合起来：真值仍用细网格（解析掩模 ⟹ 可积），**估计器换成烘焙那组方向**。
+    dirs = []
+    for i in range(R):
+        _, _, _, dx, dy, dz = struct.unpack_from("<6f", rays, i * 24)
+        nrm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        dirs.append((dx / nrm, dy / nrm, dz / nrm))
+    YD = [[sh9(l, d[0], d[1], d[2]) for l in range(9)] for d in dirs]
+
+    def mk_latlon(f):
+        n, m, img = box_downsample(f)
+
+        def rep(d):
+            t = 0.5 - math.asin(max(-1.0, min(1.0, d[1]))) / PI
+            u = (math.atan2(d[0], -d[2]) + PI) / (2.0 * PI)
+            iy = min(int(t * m), m - 1)
+            ix = min(int(u * n), n - 1)
+            return img[iy * n + ix]
+        return rep
+
+    def mk_face(lvl):
+        mean, locate = face_tab[lvl]
+
+        def rep(d):
+            fi = locate(d)
+            return None if fi < 0 else mean[fi]
+        return rep
+
+    REPS = [("直接采样", lambda d: sample(px, W, H, d[0], d[1], d[2])),
+            ("C 带限", lambda d: eval_sh9(ana, d[0], d[1], d[2]))]
+    for fct, lab in ((512, "E 8x4"), (256, "E 16x8"), (128, "E 32x16"), (64, "E 64x32"),
+                     (32, "E 128x64"), (16, "E 256x128")):
+        REPS.append((lab, mk_latlon(fct)))
+    for lv, lab in ((0, "二十面体 20"), (1, "二十面体 80"), (2, "二十面体 320"),
+                    (3, "二十面体 1280")):
+        REPS.append((lab, mk_face(lv)))
+
+    print(f"\n════ ①g 🔴 估计器换成烘焙那 {len(dirs)} 条方向（真值仍 = ①f 细网格）════")
+    print(f"  {'表示':<14} " + " ".join(f"{n[:9]:>10}" for n, _ in MASKS))
+    est_err = {}
+    for lab, lrep in REPS:
+        row = []
+        for name, mf in MASKS:
+            t = tru[name]
+            d0m = math.sqrt(sum(v * v for v in t[0]))
+            acc_e = [[0.0, 0.0, 0.0] for _ in range(9)]
+            for k, d in enumerate(dirs):
+                if not mf(d):
+                    continue
+                c = lrep(d)
+                if c is None:
+                    continue
+                for l in range(9):
+                    yw = YD[k][l]
+                    for ch in range(3):
+                        acc_e[l][ch] += c[ch] * yw
+            sc_e = 4.0 * PI / len(dirs)
+            row.append(max(math.sqrt(sum((acc_e[l][ch] * sc_e - t[l][ch]) ** 2 for ch in range(3)))
+                           for l in range(9)) / d0m)
+        est_err[lab] = row
+        print(f"  {lab:<14} " + " ".join(f"{e * 100:>9.2f}%" for e in row))
+    print("  🔴 与 ①f 的关键差别：格子细到装不下采样方向时，太阳的能量**根本不进和**，")
+    print("     误差重新变大 ⟹ 存在一个「最粗表示赢」的最优粒度，**不是越细越好**。")
+    print("     ①f 那张表看不出这一点（它在细网格上积分，每格都有权重，永不漏太阳）。")
+
+    # 🔴 选型**在此推导**，不在别处抄。第一版把「E 128×64」写死进 ②/③，于是表示一选错，
+    #    债-172 的量级读数跟着错（1.483 vs 真实约 3.7）——单一来源不承重、访问路径必须
+    #    消费那个来源（AGENTS 哲学第 1 条）。判据取**三个现实掩模**的最大：
+    #    上半球 / 侧半球 / 非太阳锥。5° 太阳锥是人为的极端构型（真实探针不会只看见
+    #    一个 5° 锥），拿它参与最小化会让选型去讨好一个不存在的场景。
+    REALISTIC = (1, 2, 4)
+    order = sorted(range(len(REPS)), key=lambda k: max(est_err[REPS[k][0]][j] for j in REALISTIC))
+    best_k = order[0]
+    best_lab, lrep_best = REPS[best_k]
+    print(f"\n  🏆 按三个现实掩模的最大误差排序（前 5）：")
+    for k in order[:5]:
+        e = est_err[REPS[k][0]]
+        print(f"     {REPS[k][0]:<14} 取三掩模最大 {max(e[j] for j in REALISTIC) * 100:>6.2f}%"
+              f"   （半球 {e[1] * 100:.2f}% / 侧 {e[2] * 100:.2f}% / 非太阳锥 {e[4] * 100:.2f}%）")
+    print(f"  ⟹ ②/③ 的天空项一律用 **{best_lab}**（本 env 实测最优，不是先验挑的）")
+    print(f"  ⚠ 但**最好的也有 {max(est_err[best_lab][j] for j in REALISTIC) * 100:.1f}%**，"
+          f"而「直接采样」是 {est_err['直接采样'][1] * 100:.0f}%（半球）。")
+    print("     ⟹ 真正的瓶颈不是表示，是**烘焙只有 1024 条方向**：换任何表示都下不到 ~8% 以下。")
+    print("     表示只能把「整个丢掉」救回「差十几个百分点」；再往下要动的是射线集。")
+
+    dropped = [[0.0, 0.0, 0.0] for _ in range(9)]     # 全体探针平均的「被丢掉」项
+    # 🔴 两份「被丢掉」要分开：
+    #   dropped     = 拿黄金螺旋方向去**采真图**求的（第一版，怀疑是下限——螺旋可能整个漏掉太阳）
+    #   dropped_tab = 烘焙若改用**粗面表**会算出的（能量守恒，不依赖采样命中）
+    # 两者的差就是「螺旋漏了多少」，也是债-172 那个 0.986 到底能不能信的答案。
+    dropped_tab = [[0.0, 0.0, 0.0] for _ in range(9)]
+    #   dropped_sh9 = 烘焙若改用**方案 C**（把 env 的 SH9 展开成方向函数）会算出的。
+    #   C 比粗面表便宜一个量级（27 个 float + 9 次 FMA，且那份 SH 已在显存里），
+    #   疑似代价是太阳被带限抹平——在**部分遮挡**的探针上会少算太阳那一份。差多少要测。
+    dropped_sh9 = [[0.0, 0.0, 0.0] for _ in range(9)]
+    per_probe = []          # 逐探针 (天空可见度, C 相对表的 27 系数最大偏离/表 DC)
+    bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
+    tab_miss = 0
+    zero_hit = 0
+    hit_total = 0
+    for p in range(probe_count):
+        cb = cells[p * 108:(p + 1) * 108]
+        cf = struct.unpack("<27f", cb)
+        for l in range(9):
+            for k in range(3):
+                bake[l][k] += cf[l * 3 + k]
+        tab_p = [[0.0, 0.0, 0.0] for _ in range(9)]
+        sh9_p = [[0.0, 0.0, 0.0] for _ in range(9)]
+        for i in range(R):
+            idx = p * R + i
+            ox, oy, oz, dx, dy, dz = struct.unpack_from("<6f", rays, idx * 24)
+            inst = struct.unpack_from("<I", hits, idx * 4)[0]
+            if inst != 0:
+                hit_total += 1
+                continue
+            c = sample(px, W, H, dx, dy, dz)
+            # 🔴 Y 基只算一次给三条路共用（原先每条路各调一遍 sh9，纯浪费）
+            yy = [sh9(l, dx, dy, dz) for l in range(9)]
+            lc = eval_sh9(ana, dx, dy, dz)
+            m = lrep_best((dx, dy, dz))
+            if m is None:
+                tab_miss += 1
+            for l in range(9):
+                y = yy[l]
+                for k in range(3):
+                    dropped[l][k] += c[k] * y
+                    dropped_sh9[l][k] += lc[k] * y
+                    sh9_p[l][k] += lc[k] * y
+                    if m is not None:
+                        dropped_tab[l][k] += m[k] * y
+                        tab_p[l][k] += m[k] * y
+        # 逐探针比较 C 与表：聚合 c0 会互相抵消，**GT 的 loss 是逐探针的**，必须看分布。
+        n0t = math.sqrt(sum(v * v for v in tab_p[0]))
+        if n0t > 1e-12:
+            dmax = max(abs(sh9_p[l][k] - tab_p[l][k]) for l in range(9) for k in range(3))
+            # 🔴 必须乘 4π/R 换成与 ana 同口径再存。不乘则 t/n0a ≈ 39，四只桶全空，
+            #    逐探针表**一行都不打**而退出码照绿——"没输出"被读成"没问题"的又一个实例。
+            per_probe.append((n0t * 4.0 * PI / R, dmax / n0t))
+        if struct.unpack_from("<I", hits, p * R * 4)[0] == 0:
+            # 该探针第一条射线就 miss；再确认整枚全 miss 才算「无遮挡」
+            if all(struct.unpack_from("<I", hits, (p * R + i) * 4)[0] == 0 for i in range(R)):
+                zero_hit += 1
+    # ── 方案 C 的**免费强锚点**（一次验两件事）────────────────────────────────
+    #   把 ana 展开成方向函数、再用烘焙那 R 条方向重新投影，应当**逐系数拿回 ana**：
+    #   (a) 代码对不对——展开与投影若用了两套基或两种归一，这里立刻红；
+    #   (b) **R 条方向对带限函数积分够不够**——L_sh9 带限，乘 Y_l 后最高 4 阶，
+    #       1024 条黄金螺旋应当绰绰有余。**这条成立就是 C 能消掉太阳偏差的全部理由**：
+    #       螺旋之所以漏太阳，是因为真 L 有 δ 状结构；换成带限 L 之后不再挑方向。
+    rec = [[0.0, 0.0, 0.0] for _ in range(9)]
+    for i in range(R):
+        _, _, _, dx, dy, dz = struct.unpack_from("<6f", rays, i * 24)
+        lc = eval_sh9(ana, dx, dy, dz)
+        for l in range(9):
+            y = sh9(l, dx, dy, dz)
+            for k in range(3):
+                rec[l][k] += lc[k] * y
+    sc = 4.0 * PI / R
+    n0a = math.sqrt(sum(v * v for v in ana[0]))
+    idem = max(abs(rec[l][k] * sc - ana[l][k]) for l in range(9) for k in range(3)) / n0a
+
+    scale = 4.0 * PI / R / probe_count
+    for l in range(9):
+        for k in range(3):
+            dropped[l][k] *= scale
+            dropped_sh9[l][k] *= scale
+            dropped_tab[l][k] *= scale
+            bake[l][k] /= probe_count
+    # ── ①h 误差随射线数怎么衰减？决定「加射线」这一档要花多少 ──────────────────
+    # 烘焙**已经有 4× 收敛阶梯**（`rtgi_bake.cppm` 落盘契约：rays.bin = 探针数 × 4R，
+    # 且 golden 序列有**前缀性质**：低档 R 条 = 高档 4R 条的前 R 条；闭式侧已在用
+    # `dev(R)/dev(4R) ≥ 1.5` 验 1/√N）。⟹ 同一份 .bin 里就装着两档，不用重烘就能量出
+    # 「表示误差」与「采样误差」各自随 N 怎么走——而这正是「该换表示还是该加射线」的判据。
+    print(f"\n════ ①h 误差随射线数 N 的衰减（前缀性质 ⟹ 同一份 .bin 内的两档）════")
+    print(f"  {'表示':<14} {'N=256':>10} {'N=1024':>10} {'比值':>8}   判读")
+    for lab in ("直接采样", "C 带限", best_lab):
+        lrep = dict(REPS)[lab]
+        row = []
+        for nn in (256, min(1024, len(dirs))):
+            e = 0.0
+            for name, mf in (MASKS[1], MASKS[2], MASKS[4]):     # 三个现实掩模取最大
+                t = tru[name]
+                d0m = math.sqrt(sum(v * v for v in t[0]))
+                acc_e = [[0.0, 0.0, 0.0] for _ in range(9)]
+                for k, d in enumerate(dirs[:nn]):
+                    if not mf(d):
+                        continue
+                    c = lrep(d)
+                    if c is None:
+                        continue
+                    for l in range(9):
+                        yw = YD[k][l]
+                        for ch in range(3):
+                            acc_e[l][ch] += c[ch] * yw
+                sc_e = 4.0 * PI / nn
+                e = max(e, max(math.sqrt(sum((acc_e[l][ch] * sc_e - t[l][ch]) ** 2
+                                             for ch in range(3))) for l in range(9)) / d0m)
+            row.append(e)
+        ratio = row[0] / row[1] if row[1] > 1e-12 else float("inf")
+        # 三种形态要分开读，**别把悬崖当成"介于两者之间"**（第一版就是这么误标的）：
+        #   ≈2   = 纯 1/√N 噪声 ⟹ 加射线有效
+        #   ≈1   = 系统性偏差不收敛 ⟹ 加射线白花钱（直接采样正是这一类）
+        #   ≫2   = **悬崖**：N 低于单元数时大量单元摊不到方向，能量整个不进和
+        read = ("≈2 ⟹ 纯 1/√N 噪声，**加射线有效**" if 1.6 <= ratio <= 2.5 else
+                ("≈1 ⟹ **不随 N 收敛 = 系统性偏差**，加射线白花钱，得换表示" if ratio < 1.25 else
+                 f"≫2 ⟹ **悬崖**：N=256 时单元数 ≫ 射线数，大量单元摊不到方向、"
+                 f"能量整个不进和（不是噪声变大，是估计器换了机制）"))
+        print(f"  {lab:<14} {row[0] * 100:>9.2f}% {row[1] * 100:>9.2f}% {ratio:>7.2f}×   {read}")
+    print("  🔴 本表最要紧的一行是**直接采样比值 ≈1**：太阳 0.5°、1024 条方向间距 11°，")
+    print("     要可靠命中太阳得 ~10⁵ 条 ⟹ **加射线救不了直接采样**，粗表不是优化，")
+    print("     是唯一付得起的解。而 ico 1280 在 N=256 崩到 278% 说明反过来也成立：")
+    print("     **单元数不得明显超过射线数**。两个约束夹出可行域，选型必须在里面选。")
+
     print(f"\n════ ② 烘焙丢掉了什么（全体探针平均，未乘 intensity）════")
     print(f"  命中率 = {hit_total / nray * 100:.1f}%   全 miss 探针（无遮挡）= {zero_hit} 枚"
           + (f"   🔴 {tab_miss} 条射线定位失败" if tab_miss else ""))
     print(f"  烘焙交出的 c0        = {bake[0][0]:.6f} {bake[0][1]:.6f} {bake[0][2]:.6f}")
     print(f"  被记成 0 的天空 c0   = {dropped[0][0]:.6f} {dropped[0][1]:.6f} {dropped[0][2]:.6f}"
           f"   ← 黄金螺旋**采真图**求得")
-    print(f"  同上，改用 320 面表  = {dropped_tab[0][0]:.6f} {dropped_tab[0][1]:.6f} "
-          f"{dropped_tab[0][2]:.6f}   ← 能量守恒求得")
+    print(f"  同上，改用 {best_lab:<10}= {dropped_tab[0][0]:.6f} {dropped_tab[0][1]:.6f} "
+          f"{dropped_tab[0][2]:.6f}   ← ①g 现场选中的表示，能量守恒求得")
     if dropped[0][0] != 0.0:
         ratio = dropped_tab[0][0] / dropped[0][0]
         print(f"  🔴 表 / 螺旋 = {ratio:.4f}"
@@ -903,7 +1058,7 @@ def main() -> int:
               f"{p95 * 100:>7.2f}% {b[-1] * 100:>7.2f}%")
 
     # ── ③ 自证：两条不相干的路必须同意 ───────────────────────────────────────
-    print(f"\n════ ③ 债-172 的量级（未乘 intensity，天空项一律用 320 面守恒表）════")
+    print(f"\n════ ③ 债-172 的量级（未乘 intensity，天空项用 ①g 选中的 {best_lab}）════")
     vis = dropped_tab[0][0] / ana[0][0] if ana[0][0] else float("nan")
     print(f"  无遮挡天空 c0（求积）  = {ana[0][0]:.6f}")
     print(f"  被记成 0 的那部分 c0   = {dropped_tab[0][0]:.6f}   ⟹ **天空可见度 = {vis * 100:.1f}%**"
@@ -927,6 +1082,12 @@ def main() -> int:
     # 攒够信心后把它接进 `just tools-check`，接之前先确保它自己不会静默通过。
     checks = [
         ("积分网格收敛（8× 与 16× 的 c0 差 < 5e-3）", drift >= 5e-3, f"{drift:.2e}"),
+        # 🔴 盒式路径必须与**全分辨率**基准也吻合。第一版这里差 ~5%，被解释成"盒式档钳到
+        #    60000 而基准不钳"——那个解释是**错的**（钳制根本不属于这条路径）。钳去掉之后
+        #    两者应当直接对上；再变成百分之几就说明上界钳制被人加回来了。
+        ("盒式路径与全分辨率基准一致（< 5e-3；钳制回归护栏）",
+         abs(ana[0][0] - ref) / abs(ref) >= 5e-3,
+         f"{abs(ana[0][0] - ref) / abs(ref):.2e}"),
         (f"IS 阳性锚点（l=0 解析对照 z = {z_anchor:.2f} < 5）", z_anchor >= 5.0,
          f"z={z_anchor:.2f}"),
         ("IS 与求积两条路一致（最大 z < 5）", zmax >= 5.0, f"z={zmax:.2f}"),
@@ -937,7 +1098,13 @@ def main() -> int:
          max(abs(r[5] - 1.0) for r in face_rows) >= 1e-4,
          f"{max(abs(r[5] - 1.0) for r in face_rows):.2e}"),
         # 射线定位必须全部命中面：有定位失败就说明 `locate` 与分箱判据不一致（两份实现漂移）。
-        ("烘焙射线全部能在粗面表里定位到面（失败数 = 0）", tab_miss != 0, f"{tab_miss} 条"),
+        ("烘焙射线全部能在选中的天空表里定位到单元（失败数 = 0）", tab_miss != 0, f"{tab_miss} 条"),
+        # 🔴 这条红 = 本 env 在 1024 条方向下**根本不可积**（任何表示都救不回来）。
+        #    它不是「精度差一点」，是「该动射线集了」的信号——阈值取 20%：①g 实测本 env
+        #    最优表示 9.97%，直接采样 62%；20% 在两者之间，留出换 env 的余量。
+        ("①g 最优表示的三个现实掩模最大误差 < 20%（否则该动射线集）",
+         max(est_err[best_lab][j] for j in REALISTIC) >= 0.20,
+         f"{max(est_err[best_lab][j] for j in REALISTIC) * 100:.2f}%"),
         # 🔴 阈值不是拍的，是**已经写在 ①c 的那个数的应用**：粗化误差是系统性的（加样本不收敛），
         #    一旦高于锚点探测下限 4.6%，它就落在所有判据的盲区里——不是"精度差一点"，是"没人守着"。
         # 🔴 判据理由修正（第一版写的是"粗化误差必须 < 锚点探测下限 4.6%"，**依据错了**）：
