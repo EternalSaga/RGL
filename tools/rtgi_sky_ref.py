@@ -61,6 +61,21 @@ def sh9(l: int, x: float, y: float, z: float) -> float:
     return 0.54627422 * (x * x - y * y)
 
 
+def eval_sh9(c, x: float, y: float, z: float):
+    """SH9 综合：L(d) = Σ_l c[l]·Y_l(d)。基与 `sh9` 同一个，不另写一份。
+
+    这是**方案 C** 的核心：烘焙的 miss 分支不查表，而是把环境光自己的 SH9 展开成
+    方向函数再取值。§4.2 原文说的「必须回落到 SH」字面就是这个，且引擎侧
+    `env_sh::projectRadianceSH9` 的产物已经在显存里（`env.setIrradianceSH`）。
+    """
+    out = [0.0, 0.0, 0.0]
+    for l in range(9):
+        b = sh9(l, x, y, z)
+        for k in range(3):
+            out[k] += c[l][k] * b
+    return out
+
+
 PI = 3.14159265358979323846
 
 
@@ -394,6 +409,7 @@ def main() -> int:
     #          必须把等距柱状图**按面积分箱归面**，能量由构造守恒。
     #   (b) **角尺度够细**：粗面的角尺度必须显著小于 SH9 能表达的 30–40°，否则粗化自己丢信息。
     # 对照基准 = ① 已收敛的细网格求积（8× 与 16× 差 1.2e-3）。
+    n0e = math.sqrt(sum(v * v for v in ana[0]))      # DC 模，误差列的统一分母
     PHI = (1.0 + 5.0 ** 0.5) / 2.0
     IC0 = [(-1, PHI, 0), (1, PHI, 0), (-1, -PHI, 0), (1, -PHI, 0),
            (0, -1, PHI), (0, 1, PHI), (0, -1, -PHI), (0, 1, -PHI),
@@ -536,6 +552,47 @@ def main() -> int:
 
         return out, out_pc, ntri, miss, om_sum, mean, locate
 
+    # ── 方案 E：经纬粗网格。测它的理由很具体：二十面体在着色器里定位要扫 320×3 次
+    #    点乘，经纬网格定位 = 两次浮点取整（O(1)）。能量守恒对两者同样成立（都是面积
+    #    分箱），我却**没测经纬的粗化误差就否掉了它**——只因为它格子不均匀。
+    #    格子不均会不会真的更差，是要测的问题，不是可以推的前提。
+    def latlon_sh(f: int):
+        """面积盒式降到 (W/f)×(H/f) 的经纬网格，再按分段常数积分出 SH9（B 形态）。"""
+        n, m, img = box_downsample(f)
+        out = [[0.0, 0.0, 0.0] for _ in range(9)]
+        dbin = 2.0 * PI * PI / (n * m)
+        e_tot, e_mx = 0.0, 0.0
+        for by in range(m):
+            th = PI * (by + 0.5) / m
+            st, ct = math.sin(th), math.cos(th)
+            for bx in range(n):
+                lon = 2.0 * PI * (bx + 0.5) / n - PI
+                p = (math.sin(lon) * st, ct, -math.cos(lon) * st)
+                dw = dbin * st
+                c = img[by * n + bx]
+                e = (c[0] + c[1] + c[2]) * dw          # 🔴 占能必须按面积加权：
+                e_tot += e                              #    极区格子小但 dΩ 小得多，
+                e_mx = max(e_mx, e)                     #    不加权会把极区暗格当成"最亮"
+                for l in range(9):
+                    y = sh9(l, p[0], p[1], p[2])
+                    for k in range(3):
+                        out[l][k] += c[k] * y * dw
+        return out, n, m, (e_mx / e_tot if e_tot else 0.0)
+
+    print(f"\n════ 方案 E：经纬粗网格（着色器定位 = 两次取整，vs 二十面体扫 320 面）════")
+    print(f"  {'网格':<10} {'格子数':>7} {'赤道角尺度':>11} {'B 粗化':>9} {'B 总误差':>10} "
+          f"{'最亮格占能':>11}")
+    for f in (512, 256, 128, 64, 32):
+        esh, n, m, share = latlon_sh(f)
+        wA = max(math.sqrt(sum((esh[l][k] - ana[l][k]) ** 2 for k in range(3)))
+                 for l in range(9)) / n0e
+        w8 = max(math.sqrt(sum((esh[l][k] - ana8[l][k]) ** 2 for k in range(3)))
+                 for l in range(9)) / n0e
+        print(f"  {str(n) + 'x' + str(m):<10} {n * m:>7} {360.0 / n:>10.1f}° "
+              f"{w8 * 100:>8.2f}% {wA * 100:>9.2f}% {share * 100:>10.2f}%")
+    print("  粗化 = 对同为分箱表示的 ana8 比（答「多少格才够」）；"
+          "总误差 = 对 8× 细参照比（答「这张表准不准」）。")
+
     print(f"\n════ ①e 粗面（二十面体）天空表示 vs 细网格求积 ════")
     print(f"  {'细分':<6} {'面数':>6} {'面角尺度':>10} {'c0 恒等':>10} "
           f"{'A 总误差':>10} {'B 总误差':>10} {'B 粗化':>10} {'ΣΩ/4π':>10}")
@@ -612,6 +669,11 @@ def main() -> int:
     #   dropped_tab = 烘焙若改用**粗面表**会算出的（能量守恒，不依赖采样命中）
     # 两者的差就是「螺旋漏了多少」，也是债-172 那个 0.986 到底能不能信的答案。
     dropped_tab = [[0.0, 0.0, 0.0] for _ in range(9)]
+    #   dropped_sh9 = 烘焙若改用**方案 C**（把 env 的 SH9 展开成方向函数）会算出的。
+    #   C 比粗面表便宜一个量级（27 个 float + 9 次 FMA，且那份 SH 已在显存里），
+    #   疑似代价是太阳被带限抹平——在**部分遮挡**的探针上会少算太阳那一份。差多少要测。
+    dropped_sh9 = [[0.0, 0.0, 0.0] for _ in range(9)]
+    per_probe = []          # 逐探针 (天空可见度, C 相对表的 27 系数最大偏离/表 DC)
     bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
     tab_miss = 0
     zero_hit = 0
@@ -622,6 +684,8 @@ def main() -> int:
         for l in range(9):
             for k in range(3):
                 bake[l][k] += cf[l * 3 + k]
+        tab_p = [[0.0, 0.0, 0.0] for _ in range(9)]
+        sh9_p = [[0.0, 0.0, 0.0] for _ in range(9)]
         for i in range(R):
             idx = p * R + i
             ox, oy, oz, dx, dy, dz = struct.unpack_from("<6f", rays, idx * 24)
@@ -630,29 +694,167 @@ def main() -> int:
                 hit_total += 1
                 continue
             c = sample(px, W, H, dx, dy, dz)
-            for l in range(9):
-                y = sh9(l, dx, dy, dz)
-                for k in range(3):
-                    dropped[l][k] += c[k] * y
+            # 🔴 Y 基只算一次给三条路共用（原先每条路各调一遍 sh9，纯浪费）
+            yy = [sh9(l, dx, dy, dz) for l in range(9)]
+            lc = eval_sh9(ana, dx, dy, dz)
             fi = locate2((dx, dy, dz))
             if fi >= 0:
                 m = mean2[fi]
-                for l in range(9):
-                    y = sh9(l, dx, dy, dz)
-                    for k in range(3):
-                        dropped_tab[l][k] += m[k] * y
             else:
+                m = None
                 tab_miss += 1
+            for l in range(9):
+                y = yy[l]
+                for k in range(3):
+                    dropped[l][k] += c[k] * y
+                    dropped_sh9[l][k] += lc[k] * y
+                    sh9_p[l][k] += lc[k] * y
+                    if m is not None:
+                        dropped_tab[l][k] += m[k] * y
+                        tab_p[l][k] += m[k] * y
+        # 逐探针比较 C 与表：聚合 c0 会互相抵消，**GT 的 loss 是逐探针的**，必须看分布。
+        n0t = math.sqrt(sum(v * v for v in tab_p[0]))
+        if n0t > 1e-12:
+            dmax = max(abs(sh9_p[l][k] - tab_p[l][k]) for l in range(9) for k in range(3))
+            # 🔴 必须乘 4π/R 换成与 ana 同口径再存。不乘则 t/n0a ≈ 39，四只桶全空，
+            #    逐探针表**一行都不打**而退出码照绿——"没输出"被读成"没问题"的又一个实例。
+            per_probe.append((n0t * 4.0 * PI / R, dmax / n0t))
         if struct.unpack_from("<I", hits, p * R * 4)[0] == 0:
             # 该探针第一条射线就 miss；再确认整枚全 miss 才算「无遮挡」
             if all(struct.unpack_from("<I", hits, (p * R + i) * 4)[0] == 0 for i in range(R)):
                 zero_hit += 1
+    # ── 方案 C 的**免费强锚点**（一次验两件事）────────────────────────────────
+    #   把 ana 展开成方向函数、再用烘焙那 R 条方向重新投影，应当**逐系数拿回 ana**：
+    #   (a) 代码对不对——展开与投影若用了两套基或两种归一，这里立刻红；
+    #   (b) **R 条方向对带限函数积分够不够**——L_sh9 带限，乘 Y_l 后最高 4 阶，
+    #       1024 条黄金螺旋应当绰绰有余。**这条成立就是 C 能消掉太阳偏差的全部理由**：
+    #       螺旋之所以漏太阳，是因为真 L 有 δ 状结构；换成带限 L 之后不再挑方向。
+    rec = [[0.0, 0.0, 0.0] for _ in range(9)]
+    for i in range(R):
+        _, _, _, dx, dy, dz = struct.unpack_from("<6f", rays, i * 24)
+        lc = eval_sh9(ana, dx, dy, dz)
+        for l in range(9):
+            y = sh9(l, dx, dy, dz)
+            for k in range(3):
+                rec[l][k] += lc[k] * y
+    sc = 4.0 * PI / R
+    n0a = math.sqrt(sum(v * v for v in ana[0]))
+    idem = max(abs(rec[l][k] * sc - ana[l][k]) for l in range(9) for k in range(3)) / n0a
+
     scale = 4.0 * PI / R / probe_count
     for l in range(9):
         for k in range(3):
             dropped[l][k] *= scale
+            dropped_sh9[l][k] *= scale
             dropped_tab[l][k] *= scale
             bake[l][k] /= probe_count
+    # ── ①f 🔴 有真值的对比：解析遮挡函数下的掩模积分 ──────────────────────────
+    # 前面所有对比都缺同一件东西：**逐探针没有真值**，于是"C 与表差 29%"只说明
+    # 它们**不一样**，不说明谁**更准**。但遮挡函数可以解析给定（半球、窄锥），
+    # 那样 ∫_V L·Y_l dω 就能在细网格上直接积出来当**真值**。
+    # 三种 L 表示在**同一套细网格、同一个掩模**上积，掩模自身的求积误差三者共担、
+    # 在比较中抵消 ⟹ 剩下的差异纯粹是"辐亮度表示"的差别。这是本轮第一次能判准。
+    nT, mT, imgT = box_downsample(8)                    # 真值网格 512×256
+    # 四档粗格一次测完：V=1 那一行已被证明**区分度最差**，只报它会把选型带偏，
+    # 所以档位要铺开、且判据看掩模行而不是全球行。
+    nE1, mE1, imgE1 = box_downsample(128)               # 32×16
+    nE2, mE2, imgE2 = box_downsample(64)                # 64×32
+    nE3, mE3, imgE3 = box_downsample(32)                # 128×64
+    nE4, mE4, imgE4 = box_downsample(16)                # 256×128（= ana8 的源）
+    # 太阳方向 = 细网格上最亮的那一格（本图动态范围 291519×，最亮格就是它）
+    bi = max(range(len(imgT)), key=lambda j: sum(imgT[j]))
+    bx0, by0 = bi % nT, bi // nT
+    th0 = PI * (by0 + 0.5) / mT
+    lon0 = 2.0 * PI * (bx0 + 0.5) / nT - PI
+    sun = (math.sin(lon0) * math.sin(th0), math.cos(th0), -math.cos(lon0) * math.sin(th0))
+
+    def _cone(axis, cos_h):
+        return lambda p: (p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2]) >= cos_h
+
+    MASKS = (
+        ("全球 V=1", lambda p: True),
+        ("上半球", lambda p: p[1] > 0.0),
+        ("侧半球 x>0", lambda p: p[0] > 0.0),
+        ("太阳锥 5°", _cone(sun, math.cos(math.radians(5.0)))),
+        ("非太阳锥", lambda p: not (p[0] * sun[0] + p[1] * sun[1] + p[2] * sun[2])
+                               >= math.cos(math.radians(5.0))),
+    )
+    wgtT = 2.0 * PI * PI / (nT * mT)
+    REPS = ("真值", "C 带限", "E 32x16", "E 64x32", "E 128x64", "E 256x128")
+    acc = {name: {r: [[0.0] * 3 for _ in range(9)] for r in REPS} for name, _ in MASKS}
+    for by in range(mT):
+        th = PI * (by + 0.5) / mT
+        st, ct = math.sin(th), math.cos(th)
+        if st <= 0.0:
+            continue
+        ey1, ey2 = by * mE1 // mT, by * mE2 // mT
+        ey3, ey4 = by * mE3 // mT, by * mE4 // mT
+        for bx in range(nT):
+            lon = 2.0 * PI * (bx + 0.5) / nT - PI
+            sx, cz = math.sin(lon) * st, -math.cos(lon) * st
+            p = (sx, ct, cz)
+            dw = wgtT * st
+            ex1, ex2 = bx * nE1 // nT, bx * nE2 // nT
+            ex3, ex4 = bx * nE3 // nT, bx * nE4 // nT
+            lt = imgT[by * nT + bx]
+            lc = eval_sh9(ana, sx, ct, cz)
+            le1 = imgE1[ey1 * nE1 + ex1]
+            le2 = imgE2[ey2 * nE2 + ex2]
+            le3 = imgE3[ey3 * nE3 + ex3]
+            le4 = imgE4[ey4 * nE4 + ex4]
+            yy = [sh9(l, sx, ct, cz) for l in range(9)]
+            for name, mf in MASKS:
+                if not mf(p):
+                    continue
+                a = acc[name]
+                t3, c3 = a["真值"], a["C 带限"]
+                e3, f3 = a["E 32x16"], a["E 64x32"]
+                g3, h3 = a["E 128x64"], a["E 256x128"]
+                for l in range(9):
+                    yw = yy[l] * dw
+                    for k in range(3):
+                        t3[l][k] += lt[k] * yw
+                        c3[l][k] += lc[k] * yw
+                        e3[l][k] += le1[k] * yw
+                        f3[l][k] += le2[k] * yw
+                        g3[l][k] += le3[k] * yw
+                        h3[l][k] += le4[k] * yw
+
+    print(f"\n════ ①f 🔴 有真值的对比：解析遮挡函数下的掩模积分（误差对各自真值 DC 归一）════")
+    print(f"  太阳方向 = 细网格最亮格 ({sun[0]:+.3f} {sun[1]:+.3f} {sun[2]:+.3f})；"
+          f"三种表示共用同一套细网格与掩模")
+    print(f"  {'遮挡形态':<12} {'真值 c0':>9} {'C 带限':>9} {'E32x16':>9} {'E64x32':>9} "
+          f"{'E128x64':>9} {'E256x128':>10}")
+    mask_err = {}
+    for name, _ in MASKS:
+        a = acc[name]
+        d0 = math.sqrt(sum(v * v for v in a["真值"][0]))
+
+        def err(rep):
+            if d0 <= 1e-12:
+                return 0.0
+            return max(math.sqrt(sum((a[rep][l][k] - a["真值"][l][k]) ** 2 for k in range(3)))
+                       for l in range(9)) / d0
+
+        mask_err[name] = tuple(err(r) for r in REPS[1:])
+        print(f"  {name:<12} {a['真值'][0][0]:>9.5f} " +
+              "".join(f"{err(r) * 100:>8.2f}%" for r in REPS[1:]))
+    print("  ⚠ 这一张表回答的是**谁更准**（有真值），前面 ② 那张回答的只是**谁和谁不一样**。")
+    print("  ⚠ 掩模会**破坏抵消**：L_sh9 − L 是零均值的尖峰差，V=1 时积分为 0，"
+          "\n     一旦 V 只盖住它的一部分，低阶系数就会吃到 |Δ| 的量级而非 0。")
+
+    # 划分可加性：5° 锥与其余集构成球的一个划分 ⟹ 两者积分相加必须逐系数等于全球。
+    # 这是 ①f **自己的**构造性不变量（抓掩模写错 / 索引错位），不是"精度够不够"。
+    d0g = math.sqrt(sum(v * v for v in acc["全球 V=1"]["真值"][0]))
+    mask_add_err = 0.0
+    for rep in REPS:
+        for l in range(9):
+            for k in range(3):
+                d = (acc["太阳锥 5°"][rep][l][k] + acc["非太阳锥"][rep][l][k]
+                     - acc["全球 V=1"][rep][l][k])
+                mask_add_err = max(mask_add_err, abs(d) / d0g)
+    print(f"  划分可加性残差（锥 + 余集 − 全球，逐系数最大）= {mask_add_err:.2e}")
+
     print(f"\n════ ② 烘焙丢掉了什么（全体探针平均，未乘 intensity）════")
     print(f"  命中率 = {hit_total / nray * 100:.1f}%   全 miss 探针（无遮挡）= {zero_hit} 枚"
           + (f"   🔴 {tab_miss} 条射线定位失败" if tab_miss else ""))
@@ -670,8 +872,35 @@ def main() -> int:
     if bake[0][0] != 0.0:
         print(f"  🔴 比值 丢掉的天空 / 烘焙已有 = {dropped_tab[0][0] / bake[0][0]:.3f}"
               f"   （>1 ⟹ 丢的比留的多；这一行起用**守恒表**的数）")
+    print(f"  同上，改用**方案 C** = {dropped_sh9[0][0]:.6f} {dropped_sh9[0][1]:.6f} "
+          f"{dropped_sh9[0][2]:.6f}   ← 展开 env 的 SH9 求得（27 float + 9 FMA）")
+    if dropped_tab[0][0] != 0.0:
+        rcs = dropped_sh9[0][0] / dropped_tab[0][0]
+        print(f"  🔴 C / 表 = {rcs:.4f}"
+              + ("  ⟹ C 比表**少**能量：带限把太阳摊平，部分遮挡的探针吃不到那一份"
+                 if rcs < 0.98 else
+                 "  ⟹ C 与表在聚合口径上一致（差 < 2%）"))
+    print(f"  🔴 方案 C 幂等锚点：展开 ana → 用烘焙 {R} 条方向重投影，"
+          f"应逐系数拿回 ana（最大偏离 {idem * 100:.3f}% of DC）")
+    print("     这一条同时验两件事：C 的代码对不对 + **这批方向对带限函数够不够**；"
+          "\n     后者成立正是 C 能消掉太阳偏差的全部理由（带限函数不挑方向）。")
     print(f"  烘焙 c1（方向项）    = {bake[1][0]:.6f} {bake[2][0]:.6f} {bake[3][0]:.6f}")
     print(f"  丢掉的天空 c1        = {dropped[1][0]:.6f} {dropped[2][0]:.6f} {dropped[3][0]:.6f}")
+
+    # ── 逐探针分布：聚合 c0 会互相抵消，而 GT 的 loss 是**逐探针**的 ──────────────
+    # 按天空可见度分桶：C 的疑似缺陷（太阳被摊平）只在"太阳可见、但只占一小部分方向"
+    # 的探针上出现，也就是**中等可见度**那一桶；全遮挡与全可见两桶它都对。
+    # 可见度 = 该探针表 DC 的模 / 无遮挡 DC 的模（n0a 来自上面的幂等锚点段）。
+    print(f"\n  逐探针：方案 C 相对 320 面表的 27 系数最大偏离（对表自身 DC 归一）")
+    print(f"  {'天空可见度':<12} {'探针数':>7} {'中位':>8} {'p95':>8} {'最大':>8}")
+    for lo, hi in ((0.0, 0.2), (0.2, 0.5), (0.5, 0.8), (0.8, 1.05)):
+        b = sorted(v for (t, v) in per_probe if lo <= t / n0a < hi)
+        if not b:
+            continue
+        med = b[len(b) // 2]
+        p95 = b[min(len(b) - 1, int(0.95 * len(b)))]
+        print(f"  [{lo:.1f},{hi:.1f})     {len(b):>7} {med * 100:>7.2f}% "
+              f"{p95 * 100:>7.2f}% {b[-1] * 100:>7.2f}%")
 
     # ── ③ 自证：两条不相干的路必须同意 ───────────────────────────────────────
     print(f"\n════ ③ 债-172 的量级（未乘 intensity，天空项一律用 320 面守恒表）════")
@@ -723,6 +952,19 @@ def main() -> int:
          f"{cB2 * 100:.2f}%"),
         ("粗面表总能量与细参照一致（< 2%；防分箱/定位错配丢能量）",
          c0fine2 >= 0.02, f"{c0fine2 * 100:.3f}%"),
+        # 方案 C 的构造性不变量：带限函数展开再重投影必须拿回自己。破了 = 两套基/两种归一漂移，
+        # 或这批方向对带限函数都不够（后者会直接推翻"C 不挑方向"的整个论证）。
+        ("方案 C 幂等锚点（展开→重投影拿回 ana，偏离 < 0.5% of DC）",
+         idem >= 0.005, f"{idem * 100:.3f}%"),
+        # 🔴 有真值的判据：全球 V=1 时带限表示**必须**几乎精确（幂等性已证），
+        #    所以这一条红 = ①f 的实现错，而不是"C 不够好"——它是 ①f 自己的阳性锚点。
+        ("①f 阳性锚点：V=1 时 C 对真值误差 < 1%", mask_err["全球 V=1"][0] >= 0.01,
+         f"{mask_err['全球 V=1'][0] * 100:.3f}%"),
+        # ①f 自己的**构造性不变量**：5° 锥与它的余集是球的一个划分，
+        # 所以两者积分相加必须逐系数等于全球。破了 = 掩模写错或索引错位。
+        # （不做"我选的方案更准"那种判据——合法反例出现时它只会变红，不替选择背书。）
+        ("①f 划分可加性：锥 + 余集 = 全球（偏离 < 1e-9）",
+         mask_add_err >= 1e-9, f"{mask_add_err:.2e}"),
     ]
     bad = [f"{name}（实得 {val}）" for name, is_bad, val in checks if is_bad]
     print(f"\n════ 判定 ════")
