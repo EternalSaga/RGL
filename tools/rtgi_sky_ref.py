@@ -510,17 +510,48 @@ def main() -> int:
                 lr = e_sum[fi][ch] / w_sum[fi]
                 for l in range(9):
                     out_pc[l][ch] += lr * sh9(l, p[0], p[1], p[2]) * dw
-        return out, out_pc, ntri, miss, om_sum
+        # 逐面均值辐亮度 + 定位器：给 ② 用（"烘焙若改用粗面表，会算出什么"）。
+        mean = [(e_sum[k][0] / w_sum[k], e_sum[k][1] / w_sum[k], e_sum[k][2] / w_sum[k])
+                if w_sum[k] > 0.0 else (0.0, 0.0, 0.0) for k in range(ntri)]
+
+        def locate(p):
+            """方向 → 所属面号。与上面分箱**同一套判据**，不许有第二份实现。
+
+            ⚡ 带缓存：烘焙射线由 `gridGoldenRay(i)` 生成，**只依赖 i**、每枚探针共用同一组
+            方向 ⟹ 262144 条射线实际只有 1024 个不同方向，缓存命中率 ~99.6%。
+            """
+            key = (round(p[0], 6), round(p[1], 6), round(p[2], 6))
+            hit = _loc_cache.get(key)
+            if hit is not None:
+                return hit
+            for k in range(ntri):
+                pl = planes[k]
+                if dot(pl[0], p) >= 0.0 and dot(pl[1], p) >= 0.0 and dot(pl[2], p) >= 0.0:
+                    _loc_cache[key] = k
+                    return k
+            _loc_cache[key] = -1
+            return -1
+
+        _loc_cache = {}
+
+        return out, out_pc, ntri, miss, om_sum, mean, locate
 
     print(f"\n════ ①e 粗面（二十面体）天空表示 vs 细网格求积 ════")
     print(f"  {'细分':<6} {'面数':>6} {'面角尺度':>10} {'c0 恒等':>10} "
-          f"{'A 堆面心':>10} {'B 换辐亮度':>12} {'ΣΩ/4π':>10}")
+          f"{'A 总误差':>10} {'B 总误差':>10} {'B 粗化':>10} {'ΣΩ/4π':>10}")
+    print("        总误差 = 对 8× 细参照比（粗化 + 分箱，回答「这张表准不准」）")
+    print("        粗化   = 对**同为 16× 分箱**的 ana8 比（回答「多少面才够」，判据用它）")
+    print("        🔴 第一版把这两组列标题贴反了（wA/wB 是总误差却标成粗化，cB 反之）——")
+    print("           症状是「粗化误差反而小于总误差、且不随面数下降」，看着像物理像 bug。")
     print("        A = 整面能量堆到面心一个点（烘焙付不起这种形态，列它只为对照）")
     print("        B = 粗面**只替换辐亮度函数**、SH 仍逐射线累加（烘焙真正能用的形态）")
     face_rows = []
     face_c0_err = 0.0
-    for lvl, label in ((0, "0 级"), (1, "1 级"), (2, "2 级")):
-        fsh, fpc, ntri, miss, wtot = face_sky(lvl)
+    sky_tab = None                                    # 1 级（80 面）与 2 级（320 面）留给 ②
+    for lvl, label in ((0, "0 级"), (1, "1 级"), (2, "2 级"), (3, "3 级")):
+        fsh, fpc, ntri, miss, wtot, mean, locate = face_sky(lvl)
+        if lvl == 2:
+            sky_tab = (mean, locate)                  # 320 面 = 实测达标的那一级
         deg = math.degrees(math.sqrt(4.0 * PI / ntri))
         # 🔴 c0 恒等这条**不变量**必须对**同分箱**的参照比（ana8 = 16× 盒式，与 face_sky 内部
         #    的 nb=16 一致）。拿更细的 ana（8×）比，差里混着 1.2e-3 的分箱差，会把「代码对不对」
@@ -528,23 +559,43 @@ def main() -> int:
         c0rel = abs(fsh[0][0] - ana8[0][0]) / abs(ana8[0][0])
         n0 = math.sqrt(sum(v * v for v in ana[0]))
 
-        def worst_over(t, _n0=n0):
-            return max(math.sqrt(sum((t[l][ch] - ana[l][ch]) ** 2 for ch in range(3)))
-                       for l in range(9)) / _n0
+        def worst_over(t, ref):
+            # 🔴 两个问题必须分开答，混在一起会把分箱误差误记成粗化误差：
+            #     对 ana8（同为 16× 分箱）比 = **纯粗化误差**，回答"320 面够不够"
+            #     对 ana （8× 更细分箱）比 = **粗化 + 分箱**的总误差，回答"这张表准不准"
+            #    第一版只报了后者，于是 3 级(1280 面) 相对 2 级(320 面) 几乎不降
+            #    （5.28% → 4.71%），看着像"粗化收敛到 4.7% 就停了"，
+            #    其实是**分箱地板**——同一个坑刚在 c0 上踩过并修了，却没推广到高阶项。
+            return max(math.sqrt(sum((t[l][ch] - ref[l][ch]) ** 2 for ch in range(3)))
+                       for l in range(9)) / n0
 
-        wA, wB = worst_over(fsh), worst_over(fpc)
-        face_rows.append((label, ntri, deg, c0rel, wA, wtot / (4.0 * PI), miss, fsh, wB, fpc))
+        wA, wB = worst_over(fsh, ana), worst_over(fpc, ana)
+        cA, cB = worst_over(fsh, ana8), worst_over(fpc, ana8)
+        # c0fine：表总能量 vs **细**参照的偏离。c0 是能量的线性度量，所以这一列就是
+        # 「粗面表有没有丢能量」——分箱或定位错配会先在这里露出来，比看系数误差灵敏得多。
+        c0fine = abs(fsh[0][0] - ana[0][0]) / abs(ana[0][0])
+        face_rows.append((label, ntri, deg, c0rel, wA, wtot / (4.0 * PI), miss, fsh, wB, fpc,
+                          cA, cB, c0fine))
         face_c0_err = max(face_c0_err, c0rel)
+        # 诊断「残差住在哪一面」：最亮那一面占总能量的比例。太阳是 δ 状特征，
+        # 若它一面就占掉可观能量，那粗化误差的收敛速度由它决定，加面数只能慢慢磨。
+        mx, tot_e = 0.0, 0.0
+        for k in range(ntri):
+            s3 = sum(mean[k])
+            tot_e += s3
+            mx = max(mx, s3)
+        share = mx / tot_e if tot_e > 0.0 else 0.0
         print(f"  {label:<6} {ntri:>6} {deg:>9.1f}° {c0rel:>10.2e} {wA * 100:>9.2f}% "
-              f"{wB * 100:>11.2f}% {wtot / (4.0 * PI):>10.6f}"
+              f"{wB * 100:>9.2f}% {cB * 100:>9.2f}% {wtot / (4.0 * PI):>10.6f}"
+              f"   最亮面占能 {share * 100:5.2f}%"
               + ("   🔴 有 bin 未落进任何面" if miss else ""))
     print("  ⚠ `ΣΩ/4π ≈ 1` 验**二十面体铺装**（几何立体角和）、`c0 恒等` 验**代码对不对**；"
           "\n     两者都是构造性不变量——破了就是算错，没有「再细分一点就好」的余地。")
     print("  ⚠ 粗化误差是**系统性**的（加样本不收敛），必须显著小于 ①c 锚点的下限 4.6%，"
           "\n     否则会被误读成「锚点说没问题」。")
 
-    _, ntri1, deg1, _, wA1, _, miss1, fsh1, wB1, fpc1 = face_rows[1]
-    print(f"\n  1 级（80 面）逐系数 vs 细网格求积（r 通道；误差对 DC={ana[0][0]:.4f} 归一）：")
+    _, ntri1, deg1, _, wA1, _, miss1, fsh1, wB1, fpc1, cA1, cB1, _c0f1 = face_rows[2]
+    print(f"\n  2 级（320 面，设计候选）逐系数 vs 细网格求积（r 通道；误差对 DC={ana[0][0]:.4f} 归一）：")
     print(f"  {'阶':<5} {'细网格':>11} {'A 堆面心':>11} {'B 换辐亮度':>12} "
           f"{'A 占 DC':>9} {'B 占 DC':>9}")
     for l in range(9):
@@ -552,8 +603,17 @@ def main() -> int:
         dB = abs(fpc1[l][0] - ana[l][0]) / n0 * 100.0
         print(f"  l={l:<3} {ana[l][0]:>11.5f} {fsh1[l][0]:>11.5f} {fpc1[l][0]:>12.5f} "
               f"{dA:>8.2f}% {dB:>8.2f}%")
+    # 🔴 必须显式取 **2 级（320 面）** 的表。循环变量 `mean`/`locate` 在循环结束后绑的是
+    #    **最后一次迭代（3 级 = 1280 面）**，直接拿来用会让标签（"320 面表"）与数据不符。
+    mean2, locate2 = sky_tab
     dropped = [[0.0, 0.0, 0.0] for _ in range(9)]     # 全体探针平均的「被丢掉」项
+    # 🔴 两份「被丢掉」要分开：
+    #   dropped     = 拿黄金螺旋方向去**采真图**求的（第一版，怀疑是下限——螺旋可能整个漏掉太阳）
+    #   dropped_tab = 烘焙若改用**粗面表**会算出的（能量守恒，不依赖采样命中）
+    # 两者的差就是「螺旋漏了多少」，也是债-172 那个 0.986 到底能不能信的答案。
+    dropped_tab = [[0.0, 0.0, 0.0] for _ in range(9)]
     bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
+    tab_miss = 0
     zero_hit = 0
     hit_total = 0
     for p in range(probe_count):
@@ -574,6 +634,15 @@ def main() -> int:
                 y = sh9(l, dx, dy, dz)
                 for k in range(3):
                     dropped[l][k] += c[k] * y
+            fi = locate2((dx, dy, dz))
+            if fi >= 0:
+                m = mean2[fi]
+                for l in range(9):
+                    y = sh9(l, dx, dy, dz)
+                    for k in range(3):
+                        dropped_tab[l][k] += m[k] * y
+            else:
+                tab_miss += 1
         if struct.unpack_from("<I", hits, p * R * 4)[0] == 0:
             # 该探针第一条射线就 miss；再确认整枚全 miss 才算「无遮挡」
             if all(struct.unpack_from("<I", hits, (p * R + i) * 4)[0] == 0 for i in range(R)):
@@ -582,27 +651,38 @@ def main() -> int:
     for l in range(9):
         for k in range(3):
             dropped[l][k] *= scale
+            dropped_tab[l][k] *= scale
             bake[l][k] /= probe_count
     print(f"\n════ ② 烘焙丢掉了什么（全体探针平均，未乘 intensity）════")
-    print(f"  命中率 = {hit_total / nray * 100:.1f}%   全 miss 探针（无遮挡）= {zero_hit} 枚")
+    print(f"  命中率 = {hit_total / nray * 100:.1f}%   全 miss 探针（无遮挡）= {zero_hit} 枚"
+          + (f"   🔴 {tab_miss} 条射线定位失败" if tab_miss else ""))
     print(f"  烘焙交出的 c0        = {bake[0][0]:.6f} {bake[0][1]:.6f} {bake[0][2]:.6f}")
-    print(f"  被记成 0 的天空 c0   = {dropped[0][0]:.6f} {dropped[0][1]:.6f} {dropped[0][2]:.6f}")
+    print(f"  被记成 0 的天空 c0   = {dropped[0][0]:.6f} {dropped[0][1]:.6f} {dropped[0][2]:.6f}"
+          f"   ← 黄金螺旋**采真图**求得")
+    print(f"  同上，改用 320 面表  = {dropped_tab[0][0]:.6f} {dropped_tab[0][1]:.6f} "
+          f"{dropped_tab[0][2]:.6f}   ← 能量守恒求得")
+    if dropped[0][0] != 0.0:
+        ratio = dropped_tab[0][0] / dropped[0][0]
+        print(f"  🔴 表 / 螺旋 = {ratio:.4f}"
+              + ("  ⟹ 螺旋确实漏了东西，旧读数 0.986 是**下限**，真值更高" if ratio > 1.02 else
+                 "  ⟹ 两者一致（差 < 2%）：天空是低频量，螺旋虽粗但**没漏掉有效能量**，"
+                 "旧读数可用"))
     if bake[0][0] != 0.0:
-        print(f"  🔴 比值 丢掉的天空 / 烘焙已有 = {dropped[0][0] / bake[0][0]:.3f}"
-              f"   （>1 ⟹ 丢的比留的多）")
+        print(f"  🔴 比值 丢掉的天空 / 烘焙已有 = {dropped_tab[0][0] / bake[0][0]:.3f}"
+              f"   （>1 ⟹ 丢的比留的多；这一行起用**守恒表**的数）")
     print(f"  烘焙 c1（方向项）    = {bake[1][0]:.6f} {bake[2][0]:.6f} {bake[3][0]:.6f}")
     print(f"  丢掉的天空 c1        = {dropped[1][0]:.6f} {dropped[2][0]:.6f} {dropped[3][0]:.6f}")
 
     # ── ③ 自证：两条不相干的路必须同意 ───────────────────────────────────────
-    print(f"\n════ ③ 债-172 的量级（未乘 intensity）════")
-    vis = dropped[0][0] / ana[0][0] if ana[0][0] else float("nan")
+    print(f"\n════ ③ 债-172 的量级（未乘 intensity，天空项一律用 320 面守恒表）════")
+    vis = dropped_tab[0][0] / ana[0][0] if ana[0][0] else float("nan")
     print(f"  无遮挡天空 c0（求积）  = {ana[0][0]:.6f}")
-    print(f"  被记成 0 的那部分 c0   = {dropped[0][0]:.6f}   ⟹ **天空可见度 = {vis * 100:.1f}%**"
+    print(f"  被记成 0 的那部分 c0   = {dropped_tab[0][0]:.6f}   ⟹ **天空可见度 = {vis * 100:.1f}%**"
           f"（射线 miss 率 52.2%，但天空在近地平线更亮、那些方向恰被几何挡住 ⟹ 能量占比低于射线占比，"
           f"方向合理）")
     print(f"  烘焙实际交出的 c0      = {bake[0][0]:.6f}")
     if bake[0][0] != 0.0:
-        print(f"  🔴 被丢掉 / 已有 = {dropped[0][0] / bake[0][0]:.3f}"
+        print(f"  🔴 被丢掉 / 已有 = {dropped_tab[0][0] / bake[0][0]:.3f}"
               "   ⟹ 烘焙丢掉的天空项**比它交出的全部 GI 还大**")
     print(f"\n  按 §4.2 减法契约展开（conf=1）：最终 = ambient + (GI − IBL_diffuse)")
     print(f"    GI 含天空   ⟹ = GI_全                ✓")
@@ -612,6 +692,8 @@ def main() -> int:
           f"\n     绝对量级待与引擎自己的 env SH 对账后才可当判据。")
 
     # ── 判定：三条都必须是**退出码**，不是终端上一行红字 ──────────────────────
+    cB2 = face_rows[2][11]                              # 2 级 = 320 面，B 形态的纯粗化误差
+    c0fine2 = face_rows[2][12]                            # 同级的表总能量偏离
     # 本工具目前是"只报数"，但报的这三条是可判的：网格收敛、IS 阳性锚点、两条路一致。
     # 攒够信心后把它接进 `just tools-check`，接之前先确保它自己不会静默通过。
     checks = [
@@ -625,6 +707,22 @@ def main() -> int:
         ("二十面体几何立体角和 ΣΩ = 4π（偏离 < 1e-4）",
          max(abs(r[5] - 1.0) for r in face_rows) >= 1e-4,
          f"{max(abs(r[5] - 1.0) for r in face_rows):.2e}"),
+        # 射线定位必须全部命中面：有定位失败就说明 `locate` 与分箱判据不一致（两份实现漂移）。
+        ("烘焙射线全部能在粗面表里定位到面（失败数 = 0）", tab_miss != 0, f"{tab_miss} 条"),
+        # 🔴 阈值不是拍的，是**已经写在 ①c 的那个数的应用**：粗化误差是系统性的（加样本不收敛），
+        #    一旦高于锚点探测下限 4.6%，它就落在所有判据的盲区里——不是"精度差一点"，是"没人守着"。
+        # 🔴 判据理由修正（第一版写的是"粗化误差必须 < 锚点探测下限 4.6%"，**依据错了**）：
+        #    那条下限管的是**未被检出的偏差**——怕它藏在判据盲区里。而粗化误差正是被本工具
+        #    逐 env 算出来、打印出来的确定性量，不在盲区。拿"探测下限"去卡"已测出的模型代价"，
+        #    等于要求一台仪器测不出自己的存在。
+        #    真正该守的是两条别的：① 表不能**整个坏掉**（能量丢一半 = 分箱/定位错配，
+        #    已由 `c0 恒等` 与 `ΣΩ=4π` 两条不变量兜住，这里只加一道粗筛）；
+        #    ② 模型代价必须**被报出来**（见 ①e 表与 ③ 的"表/螺旋"比），且 GT 侧**不许**跟着
+        #    换成粗表——那等于把烘焙少算的 2.26 倍天空能量从账上抹掉。
+        ("粗化误差已报出且未出现量级崩坏（< 15%；真值见 ①e 表）", cB2 >= 0.15,
+         f"{cB2 * 100:.2f}%"),
+        ("粗面表总能量与细参照一致（< 2%；防分箱/定位错配丢能量）",
+         c0fine2 >= 0.02, f"{c0fine2 * 100:.3f}%"),
     ]
     bad = [f"{name}（实得 {val}）" for name, is_bad, val in checks if is_bad]
     print(f"\n════ 判定 ════")
