@@ -560,7 +560,12 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
         # 批 15.1 前半：屏幕空间反射。同为创建期量（决定图里有没有 ssr pass；15.3B 起 =
         # trace + apply 两个）。键 = ssr 块里的 enabled（行首键名全文件唯一，唯一性由
         # patch_lua 自守）。
-        patch_lua(runtime, "enabled", "true")
+        # 🔴 键必须是**嵌套形态** `ssr.enabled`：裸 `enabled` 曾在 runtime.lua 里全文件唯一，
+        # 但 `93bf945`（RTGI 批 1 刀 3a）加了 `rtgi.enabled` 之后命中 2 次 ⟹ `--ssr` 当场失效
+        # （patch_lua 自守唯一性、FAIL 出声，没静默改错，这点它对；错的是把不变量寄托在
+        # "文件里恰好没人用这个键名"上）。同一条教训 2026-10-12 就写进 patch_lua 文档了
+        # （「那是运气不是护栏」），只是这个调用点当时没跟着改。
+        patch_lua(runtime, "ssr.enabled", "true")
     # ── 抗锯齿三态（批 14.6）：一个槽位取代旧的 taa.enabled × fsr_upscaler 两个布尔 ──
     if aa:
         patch_lua(runtime, "aa", f'"{aa}"')
