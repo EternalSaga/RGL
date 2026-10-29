@@ -106,6 +106,8 @@ p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-bui
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import platform
@@ -1592,9 +1594,26 @@ def selftest(quiet: bool = False) -> list[str]:
     def line(text: str, needle: str) -> str:
         return next((l.strip() for l in text.splitlines() if needle in l), "")
 
+    @contextlib.contextmanager
+    def hush():
+        """吞掉**负控用例的预期输出**。
+
+        🔴 为什么必须有它：`patch_lua` / `patch_or_append_lua` 的护栏是「命中次数不对就
+        `fail()` 出声」——它先往真实 stdout 打一行 `[smoke] FAIL: …` 再抛 SystemExit。
+        自检里的负控用例（拼错键、重复键）靠 `except SystemExit` 接住了异常，**但接不住那行
+        输出** ⟹ 每次 `regress`（它任何判定前都自动跑一遍 smoke 自检）都会往终端撒两条
+        与真失败一模一样的 `[smoke] FAIL:`。
+        实测后果：主 agent 用 `grep 命中|不一致` 读锚的判定行，被这两条挤掉，**一次三锚验证
+        直接读不出结果**。本仓 AGENTS 反复警告"别拿 grep 判绿"，而这次造陷阱的是工具自己。
+        """
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            yield
+
     def exits(src: Path, key: str, value: str) -> bool:
         try:
-            patched(src, (key, value))
+            with hush():
+                patched(src, (key, value))
             return False
         except SystemExit:
             return True
@@ -1626,6 +1645,17 @@ def selftest(quiet: bool = False) -> list[str]:
     ok(exits(shadow, "mode", "pcss"), "漏引号（原值是字符串而给的是裸值）必须红")
     ok(exits(shadow, "izb.nope", "1"), "拼错键必须红")
 
+    # ④″ 上面两条负控用例**自身**的护栏（本仓 AGENTS「让错的东西编不过 > 让错的东西被看见」）：
+    #     护栏必须出声（否则负控是假通过），但那行出声**必须被 hush 收走**（否则 regress 每次
+    #     判定前都往终端撒两条与真失败一模一样的 `[smoke] FAIL:`，grep 判绿者读不到判定行——
+    #     2026-10-29 实测咬到过）。删掉 hush ⟹ 本条当场红。
+    cap = io.StringIO()
+    with contextlib.redirect_stdout(cap):
+        fired = exits(shadow, "izb.nope", "1")
+    ok(fired, "④″ 前置：拼错键这条护栏本身得还在响（不响的负控是假通过）")
+    ok(cap.getvalue() == "",
+       f"负控用例的 FAIL 行必须被 hush 收走（实得泄漏 {cap.getvalue()[:70]!r}）")
+
     # ④′ patch_or_append_lua（批 2 靶配置兼容）：在场 = 替换原行；缺席 = 追加在 return 表尾
     #    （Lua 后写赢 ⟹ 表尾才生效）；「在场但命中多次」仍须红——宽容只给整个缺键。
     with tempfile.TemporaryDirectory() as d:
@@ -1640,7 +1670,8 @@ def selftest(quiet: bool = False) -> list[str]:
         broken = Path(d) / "broken.lua"
         broken.write_text("return {\n    rpc = false,\n    rpc = true,\n}\n", encoding="utf-8")
         try:
-            patch_or_append_lua(broken, "rpc", "false")
+            with hush():
+                patch_or_append_lua(broken, "rpc", "false")
             dup_red = False
         except SystemExit:
             dup_red = True
