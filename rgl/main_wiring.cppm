@@ -87,9 +87,19 @@ void wireHotReload(entt::registry& registry) {
 		env.exposure = cfg->exposure;
 		env.aoStrength = cfg->aoStrength;  // Phase 11 批 11.4：SSAO 强度（热重载同路）
 		env.intensity = cfg->environment.intensity;  // env 未上传时 mipRange=0 = shader 端无贡献，安全
+		// 债-175 量具：三带增益同路热载（默认恒等 = 逐位不变）。🔴 这一行是"扫一档只要
+		// 0.29s 而不是 12.8s"的全部来源——增益住在 SceneEnv ctx、作用在 renderListSystem 的
+		// 每帧拷贝处，所以改配置下一帧生效，不必重开进程（见 scene_context.cppm 字段头注释）。
+		env.shBandGain = cfg->environment.shBandGain;
 		if (logger)
-			logger->info("hot_reload: scene.lua 已套用 spin={} exposure={} env_intensity={}（entities/灯不热载）",
-				cfg->spin, cfg->exposure, cfg->environment.intensity);
+			logger->info("hot_reload: scene.lua 已套用 spin={} exposure={} env_intensity={}"
+			             " sh_band_gain={{{}, {}, {}}}（entities/灯不热载）",
+				cfg->spin, cfg->exposure, cfg->environment.intensity,
+				env.shBandGain.l0, env.shBandGain.l1, env.shBandGain.l2);
+		if (logger && !env.shBandGain.isIdentity())
+			// 注入档单独喊一行：量具靠它区分"这一档看不出画面变化"与"旋钮根本没接上"
+			logger->warn("hot_reload: env SH 带增益已注入（受控偏差 = 本图**不是**出厂图，"
+			             "读数不得当交付基线）");
 	});
 	reloader->watch(sourceDir / "camera.lua", [&registry](const std::string& path) {
 		auto cfg = loadCameraConfig(path);

@@ -27,6 +27,10 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
                     FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOB,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
+                    HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
+                    HOT_RELOAD_CTX_FILE, HOT_RELOAD_CTX_STRUCT,
+                    HOT_RELOAD_FRAME_FILE, HOT_RELOAD_UPDATE_CMD,
+                    HOT_RELOAD_WATCH_KEY, HOT_RELOAD_WIRING_FILE,
                     GENERATED_INIT_SCAN_DIRS, GENERATED_INIT_UPDATE_CMD,
                     GENERATED_STRUCT_RE, GENERATED_TRUTH_DIR,
                     GRAPH_FACT_PREDICATE_RE, GRAPH_FACT_PREDICATE_SOURCE_FILE,
@@ -2102,3 +2106,149 @@ def jargon_ratchet_checks() -> list[Warning]:
                     "（纯隐喻、无代码锚点，删掉不丢信息）——**改写成本句的白话**，不是来基线里"
                     f"登记额度；白话写法 → skill rgl-glossary（真清掉一批后 `{JARGON_UPDATE_CMD}` 收账）"))
     return warnings
+
+
+# ─── 每帧渲染输入的热重载覆盖性（债-175，§17）────────────────────────────────────
+
+# 🔴 SCAN_HOT_RELOAD **只由 R-HR1 写**：main.py 的读数行读它——没跑过规则就必须是空，
+# 否则「每帧字段 0」会被读成「覆盖性 100%」。
+SCAN_HOT_RELOAD: dict[str, int] = {}
+
+def _scene_env_fields() -> set[str]:
+    """SceneEnv 的字段名（从声明处抽，不抄名单——抄一次漂一次）。"""
+    src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_CTX_FILE) or "")
+    at = src.find(HOT_RELOAD_CTX_STRUCT)
+    if at < 0:
+        return set()
+    end = src.find("\n};", at)
+    body = src[at:end if end > 0 else None]
+    out: set[str] = set()
+    for line in body.splitlines():
+        m = re.match(r"\s*(?:bool|float|double|int|uint\d+_t|glm::[A-Za-z0-9_]+"
+                     r"|ShBandGain|std::[A-Za-z_]+)\s+([A-Za-z_][A-Za-z0-9_]*)", line)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def _slice_watch_callback(src: str, anchor: str) -> str:
+    """截出 scene.lua 那条 watch 回调的**函数体**（从锚点到下一条 watch）。
+
+    为什么必须截而不是全文数：白名单的语义是"**这条**回调套了哪些字段"。全文数会把别的
+    watch（camera.lua / log_level.json）与文件里其他 env 读写混进来，把"漏接"读成"接了"。
+    """
+    at = src.find(anchor)
+    if at < 0:
+        return ""
+    nxt = src.find("watch(sourceDir /", at + len(anchor))
+    return src[at:nxt if nxt > 0 else None]
+
+
+def hot_reload_coverage_checks() -> list[Warning]:
+    """R-HR1：每帧渲染路径读到的 SceneEnv 字段，必须**要么**可热重载**要么**写明理由。
+
+    真实失效形态（本条的存在理由）：新加一枚影响画面的旋钮，把它放在"改一次要重开一次进程"
+    的位置上。代价不是错，是**慢**——实测引擎启动 12.1s、同进程内每多一拍 0.29s，于是"扫一张
+    38 档的表"从 35 秒变成 8.1 分钟；慢到没人扫 = 旋钮白加（债-175 的这一次就是这么撞上的）。
+
+    射程（**只此一路**，别把它读成"所有配置键都查了"）：scene.lua → `SceneEnv` ctx →
+    `renderListSystem` 每帧拷进 scene data 那条路。装载期才用的键（资产路径、图形态开关）
+    不在这里，它们由基线那侧的 reason 说明。
+    """
+    warnings: list[Warning] = []
+    fields = _scene_env_fields()
+    frame_src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_FRAME_FILE) or "")
+    wiring_src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_WIRING_FILE) or "")
+    if not fields or not frame_src or not wiring_src:
+        return [Warning(HOT_RELOAD_WIRING_FILE, 0,
+                "热重载覆盖性护栏（R-HR1）**本次未做任何对账**："
+                f"SceneEnv 字段 {len(fields)} 条 / 每帧文件 {len(frame_src)} 字符 / "
+                f"接线文件 {len(wiring_src)} 字符 ——「零警告」不代表覆盖性没问题", "error")]
+    callback = _slice_watch_callback(wiring_src, HOT_RELOAD_WATCH_KEY)
+    if len(callback) < 200:
+        return [Warning(HOT_RELOAD_WIRING_FILE, 0,
+                f"热重载覆盖性护栏（R-HR1）**本次未做任何对账**：截不到 scene.lua 的重载回调"
+                f"（锚点 `{HOT_RELOAD_WATCH_KEY}` 还在吗）——「零警告」不代表覆盖性没问题",
+                "error")]
+
+    per_frame = set(re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)", frame_src))
+    wired = set(re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", callback))
+    # 抽取自检：每帧侧若读到**不是** SceneEnv 字段的名字，说明那个 `env` 是别的局部量，
+    # 本条规则的射程当场失效（出声，别让它安静地按半套字段判"覆盖性没问题"）。
+    strays = per_frame - fields
+    if strays:
+        warnings.append(Warning(HOT_RELOAD_FRAME_FILE, 0,
+            f"热重载覆盖性护栏（R-HR1）在 {HOT_RELOAD_FRAME_FILE} 里读到非 SceneEnv 字段 "
+            f"{sorted(strays)}——那里的 `env` 可能不是 SceneEnv，本条判据的抽取已失真", "error"))
+        per_frame &= fields
+    # 白名单完整性：回调写的字段必须是真字段（拼错的赋值 = 静默不生效，正是"改了没反应"）
+    for name in sorted(wired - fields):
+        warnings.append(Warning(HOT_RELOAD_WIRING_FILE, 0,
+            f"scene.lua 热重载回调写了 `env.{name}`，但 SceneEnv 里没有这个字段——"
+            "赋值静默不生效（拼错 / 字段已删），这个键其实**不可热重载**", "error"))
+
+    baseline, err = _load_hot_reload_baseline()
+    if err:
+        return warnings + [Warning(HOT_RELOAD_BASELINE_FILE, 0,
+            f"热重载覆盖性基线不可用（{err}）——此时「零警告」不代表没漏接；"
+            f"用 `{HOT_RELOAD_UPDATE_CMD}` 重建", "error")]
+    SCAN_HOT_RELOAD.update({"每帧字段": len(per_frame), "可热重载": len(per_frame & wired),
+                            "基线": len(baseline)})
+    for name in sorted(per_frame - wired):
+        reason = baseline.get(name, "")
+        if name not in baseline:
+            warnings.append(Warning(HOT_RELOAD_FRAME_FILE, 0,
+                f"每帧渲染输入 `SceneEnv::{name}` 不可热重载，也没在基线里登记理由——"
+                "要么接进 scene.lua 的重载回调（扫描成本 0.29s/档），要么登记"
+                f"`{HOT_RELOAD_BASELINE_FILE}` 说明为什么只准装载期生效。"
+                "漏了它不会报错，只会让下一张扫描表慢 20 倍（实测 35s → 8.1min）", "error"))
+        elif len(reason.strip()) < 8:
+            warnings.append(Warning(HOT_RELOAD_BASELINE_FILE, 0,
+                f"基线条目 `{name}` 的理由为空或太短（{reason!r}）——登记的理由就是这条规则"
+                "唯一的文档产出，空着等于没登记", "error"))
+    for name in sorted(set(baseline) - per_frame):
+        warnings.append(Warning(HOT_RELOAD_BASELINE_FILE, 0,
+            f"热重载基线仍登记 `{name}` 但它已不在每帧渲染输入里（字段改名/删除？）——"
+            f"用 `{HOT_RELOAD_UPDATE_CMD}` 收账"))
+    return warnings
+
+
+def _load_hot_reload_baseline() -> tuple[dict[str, str], str]:
+    """读基线（字段名 → 理由）。返回 (表, 失效原因)；原文件里的 `_comment` 一类下划线键忽略。"""
+    path = Path(ROOT) / HOT_RELOAD_BASELINE_FILE
+    if not path.is_file():
+        return {}, f"基线文件不存在：{HOT_RELOAD_BASELINE_FILE}"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        return {}, f"基线文件读不出来：{type(exc).__name__}: {exc}"
+    if not isinstance(raw, dict):
+        return {}, "基线顶层不是对象（应为 {字段名: 理由}）"
+    out = {k: v for k, v in raw.items() if not k.startswith("_")}
+    bad = sorted(k for k, v in out.items() if not isinstance(v, str))
+    if bad:
+        return {}, f"这些条目的理由不是字符串：{bad}"
+    return out, ""
+
+
+def write_hot_reload_baseline() -> tuple[int, str]:
+    """重写基线：**保留既有条目的理由**，只增删字段键。新出现的字段拒绝静默登记。"""
+    old, err = _load_hot_reload_baseline()
+    fields = _scene_env_fields()
+    frame_src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_FRAME_FILE) or "")
+    wiring_src = strip_comments(read_text(Path(ROOT) / HOT_RELOAD_WIRING_FILE) or "")
+    callback = _slice_watch_callback(wiring_src, HOT_RELOAD_WATCH_KEY)
+    if not fields or not callback:
+        return 0, f"抽取失败（SceneEnv 字段 {len(fields)} 条 / 回调 {len(callback)} 字符），未改写"
+    per_frame = set(re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)", frame_src)) & fields
+    wired = set(re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", callback))
+    need = sorted(per_frame - wired)
+    missing = [n for n in need if n not in old]
+    data = {k: v for k, v in old.items() if not k.startswith("_") and k in need}
+    data = {"_comment": HOT_RELOAD_BASELINE_COMMENT, **data}
+    Path(ROOT).joinpath(HOT_RELOAD_BASELINE_FILE).write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if missing:
+        return len(data), ("这些字段每帧被读却没接进热重载回调，已**拒绝**替你登记（理由得你写）："
+                           f"{missing}")
+    return len(data), "ok"

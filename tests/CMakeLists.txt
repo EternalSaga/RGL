@@ -61,6 +61,7 @@ set(RGL_TEST_SOURCES
     test_velocity_field.cppm    # 批 14.4 逐像素速度场：显式相机基参考 / 旋转光流闭式 / 天空与无效判据
     test_coordinate_rebase.cppm # 债-85 批 1 护栏：触发常数钉值 / 距离余量标定（625→≥3、1e6→<0）/ 粒度取最粗级（最大值居中反向）+ 相机 ULP 错法对照 / 非法输入不出 0 / snap 格点闭式 + 嵌套；批 3 toRelative：门关恒等 / 顺序承重阳性锚点（先减后收窄≠先收窄后减）/ 只动平移列四列断言 / 提升无损 / 组合恒等
     test_env_sh.cppm            # 债-141 工作包 1（被测 = rgl/env_sh.cppm）：LUT 逐项对闭式 EOTF / 常数 faces 闭式尺度 + 高阶纯噪声 / faces 与等距柱状同尺度（②）/ srgb 旗标语义（①）+ 反向半边 / 面序契约（Vulkan 层序）
+    test_env_sh_band_gain.cppm  # 债-175 量具的引擎侧旋钮（被测 = rgl/env_sh.cppm 的三带增益）：恒等档逐位 + applied 早退自证（阳性锚点先铺哨兵再回读）/ 三条单带映射各配反向半边 / 九格全钉（三带三个倍率，认每一格属于哪一带）/ isIdentity 是 == 不是容差 / 🔴 接线唯一（源树对账：镜面文件与 .slang 零命中）
     test_sky_coarse_grid.cppm   # 债-173（被测 = rgl/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridIndex）：🔴 逐格定位钉序钉轴（转置/对调/纬度翻转/经度反号四类漂移，聚合量一位不变也能红）/ 常数场闭式 / 能量守恒 / ΣΩ=4π / 全零与暗格反向 / 1×1 与细于 texel 的退化（空格不许 NaN）/ 钳制口径（上界**不许**钳、下界必须钳）/ 早退哨兵正反两半
     test_render_origin.cppm     # 相对坐标批 3 立、批 5 第 1 刀改写（originSystem 已删，原点生产者 = projectionSystem）：RenderOrigin 默认 = 门关画像 / 门关铺垃圾→恰为逐位零 + view 逐位不变 / 🔴 门开原点闭式 + 每分量落在 G 格上 / 🔴 精度收益（ULP 比值，非「非零」）/ 🔴 两条粒度路径一致 + G·2、G/2 区分力守卫 / 🔴 粒度 NaN 必须抛且消息点名 coordinate.rebase（反向半边：粒度正常不许抛）/ 幂等（= 第 2 刀跨进程复现的进程内对应物）
     test_taa_cross_frame.cppm   # 相对坐标批 4 第一刀 taaSystem **接线**判据：门关 motion 逐位 = 改前纯旋转比 / 🔴 ΔO 方向（两原点传反=变号）/ prevOrigin 帧尾推进 / 原点差不被 historyValid·motion_compensation 门掉（velocity 链不吃门）/ 自旋+移动原点对上按定义算的两帧世界坐标
@@ -374,6 +375,10 @@ target_compile_definitions(rgl_tests PRIVATE
 # 🔴 测试**运行时**读源文件 ⟹ 变异 .slang 不需要重编就能生效（也正因为如此，变异 harness 对这条
 #    必须跳过构建，否则改的是 SPV 生效前的源、量的却是重编后的产物，读数会自相矛盾）。
 target_compile_definitions(rgl_tests PRIVATE RGL_SHADER_SRC_DIR="${CMAKE_SOURCE_DIR}/rgl/shaders")
+# 债-175 量具旋钮的**射程**判据要扫引擎 .cppm 源树（"增益只作用在漫反射 SH 那一个写点，
+# 镜面立方图那条设备路零命中"——镜面路是设备路径，`just test` 里跑不到，只能钉源码结构。
+# 定位机制与上面几条源树路径宏同源：只定义在 rgl_tests 上，引擎侧没有）。
+target_compile_definitions(rgl_tests PRIVATE RGL_MODULE_SRC_DIR="${CMAKE_SOURCE_DIR}/rgl")
 # 引擎 SPV 由 rgl 目标的 slang 规则产出：rgl_tests 直接依赖它，否则 `just test-gpu`
 # 单测目标时拿到陈旧 SPV（"改完 shader 没重建就报全通过"的 modules 环境坑同款）。
 add_dependencies(rgl_tests rgl)

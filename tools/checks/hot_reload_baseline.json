@@ -1,0 +1,11 @@
+{
+  "_comment": "每帧渲染输入里**不可热重载**的那部分（§17：render_list_impl 每帧读的 SceneEnv 字段，减去 main_wiring 的 scene.lua 热重载回调写的字段）。每条的值 = 为什么它只准装载期生效（派生量 / 决定图形态 / 已有别的实时调节面）。**新增字段先想接不接进回调**，接不进去才来这里登记理由；登记了却不写理由 = error。收账用 `python3 tools/checks/main.py --update-hot-reload-baseline`（它会拒绝空理由）。",
+  "aoAppliedPreTemporal": "派生量，不是配置键：main_scene 按图装饰结果（taaDecorated || ao 门）写入。要改它 = 改图形态，热重载套不上（回调只碰 ctx 值字段，不重建渲染图）。",
+  "mipRange": "派生量，不是配置键：= 上传后的 env cubemap 的 mipLevels − 1（main_assets 两处）。改它 = 换 env 资产 = 必须重上传，超出热重载回调「只碰 ctx 值字段」的契约。",
+  "taaBaseSpace": "scene.lua `taa.base_space`：每帧进 scene data，但出厂**没有任何实时调节面**（imgui 面板 param_pages 里没有它）。要单进程扫它 = 把它接进 scene.lua 重载回调（本条存在的理由：让「漏接」出声，而不是让人以为规则已覆盖全部 taa 旋钮）。",
+  "taaClipMode": "scene.lua `taa.clip_mode` = 红线 B 的档位。同 taaBaseSpace：无实时调节面，现在扫它走 `just regress --clip`（进程-per-样本，实测 12.8s/档）。接进回调是可行的下一步，但红线 B 的立基线流程绑的是配置文件 + 重开，改法要连 `regress` 一起动，故先登记不静默。",
+  "taaClipSoft": "scene.lua `taa.clip_soft`：同 taaClipMode 一族（TAA 裁剪调参），无实时调节面，现走进程-per-样本扫描。",
+  "taaDiagReject": "scene.lua `taa.diag_reject`：诊断用拒绝率回显开关，读它的是每帧 scene data；无实时调节面。诊断量，不参与交付图。",
+  "taaFeedback": "scene.lua `taa.feedback`：**已有实时调节面**——imgui 面板 param_pages 直接写 env.taaFeedback，脚本侧经 RPC `/param`（按 label 寻址面板条目）即可逐档驱动，不必再走 scene.lua 热重载。",
+  "taaInputKernel": "scene.lua `taa.input_kernel`：重投影核选择，每帧进 scene data；无实时调节面（同 taaBaseSpace 一族）。"
+}

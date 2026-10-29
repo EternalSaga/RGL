@@ -366,13 +366,28 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& device,
 					   const SceneConfig& scene, entt::registry& registry) {
 	auto& envCfg = scene.environment;
+	// 债-175 量具的接线点：三带增益写进 **SceneEnv ctx**（与 intensity/exposure/aoStrength
+	// 同一个归属地），**不写进 Environment 服务**。理由 = 可热重载：住服务只能装载期生效，
+	// 扫一档要重开一次进程（实测 12.8s）；住 ctx 则 main_wiring 的 scene.lua 重载回调改一下、
+	// 下一帧由 renderListSystem 的拷贝处生效（实测 0.29s/档）。
+	// 🔴 因此这里**没有**时序约束（不必早于 loadEnvCubeMap*）——增益根本不在装载路径上。
+	// 默认恒等 ⟹ 下面两条上传路径与每帧拷贝逐位不变（三枚出厂截图锚的前提）。
+	auto& envCtx = registry.ctx().get<SceneEnv>();
+	envCtx.shBandGain = envCfg.shBandGain;
+	if (!envCfg.shBandGain.isIdentity()) {
+		// 注入档必须**出声**：量具要能区分"这一档看不出画面变化"与"旋钮根本没接上"，
+		// 而这两者在像素上完全同形（tools/rtgi_band_threshold.py 读的就是这一行）。
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("env SH 带增益已注入 l0={} l1={} l2={}（受控偏差 = 本图**不是**出厂图，"
+			             "读数不得当交付基线）",
+				envCfg.shBandGain.l0, envCfg.shBandGain.l1, envCfg.shBandGain.l2);
+	}
 	if (!envCfg.hdr.empty()) {
 		std::error_code ec;
 		if (std::filesystem::exists(envCfg.hdr, ec) && !ec) {
 			orThrow(loadEnvCubeMapHdr(resources, env, device, envCfg.hdr,
 				envCfg.hdrSize, "scene.environment"), "environment");
 			const auto& envAsset = *env.get();
-			auto& envCtx = registry.ctx().get<SceneEnv>();
 			envCtx.intensity = envCfg.intensity;
 			envCtx.mipRange = static_cast<float>(envAsset.mipLevels - 1);
 			return;
@@ -388,7 +403,6 @@ void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& de
 	if (!envResult)
 		throw std::runtime_error(fmt::format("environment: {}", envResult.error().describe()));
 	const auto& envAsset = *env.get();
-	auto& envCtx = registry.ctx().get<SceneEnv>();
 	envCtx.intensity = envCfg.intensity;
 	envCtx.mipRange = static_cast<float>(envAsset.mipLevels - 1);
 }

@@ -1,6 +1,7 @@
 module;
 #include <doctest/doctest.h>
 #include <algorithm>   // std::ranges::count（回显全量条目计数；先例 test_evssm_math.cppm）
+#include <cstring>     // std::memcmp（sh_band_gain 的逐位判据：float 的 == 会把 ±0 读成相等）
 #include <glm/glm.hpp>
 #include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 下不靠传递 include——rgl-test-discipline §modules 环境坑同款）
@@ -633,6 +634,55 @@ return { environment = { dir = "sky", faces = { "px", "nx", "py", "ny", "pz", "n
 		auto r = loadSceneConfig(f.pathStr());
 		REQUIRE_FALSE(r.has_value());
 		CHECK(r.error().message.find("2") != std::string::npos);  // "须为 2 的幂"
+	}
+}
+
+TEST_CASE("scene_config：environment.sh_band_gain（债-175 量具；缺键 = 恒等 {1,1,1}，逐位判据）") {
+	// 🔴 逐位而不是 Approx：这一档的契约是「出厂画面一个 bit 都不动」，而解析链上有
+	// Lua double → float 的收窄（1.0 → 1.0f 无损，但"无损"就是要被钉的那个事实）。
+	auto exact = [](float v, float want) {
+		return std::memcmp(&v, &want, sizeof(float)) == 0;
+	};
+	{  // 缺键（含整个 environment 段在场）= 回落 ShBandGain 的成员初值
+		TempLua f("sc_band_none", R"lua(return { environment = { dir = "sky" } })lua");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(exact(r->environment.shBandGain.l0, 1.0f));
+		CHECK(exact(r->environment.shBandGain.l1, 1.0f));
+		CHECK(exact(r->environment.shBandGain.l2, 1.0f));
+		CHECK(r->environment.shBandGain.isIdentity());
+	}
+	{  // 显式三枚：逐分量命中，且**不串位**（x→l0 / y→l1 / z→l2）
+		TempLua f("sc_band_on",
+			R"lua(return { environment = { sh_band_gain = { 2.0, 4.0, 8.0 } } })lua");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(exact(r->environment.shBandGain.l0, 2.0f));
+		CHECK(exact(r->environment.shBandGain.l1, 4.0f));
+		CHECK(exact(r->environment.shBandGain.l2, 8.0f));
+		CHECK_FALSE(r->environment.shBandGain.isIdentity());
+	}
+	{  // 反向半边①：分量不齐（只写两枚）= 整枚回落，**不许**读两枚留一枚旧值
+		TempLua f("sc_band_short",
+			R"lua(return { environment = { sh_band_gain = { 2.0, 4.0 } } })lua");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->environment.shBandGain.isIdentity());
+	}
+	{  // 反向半边②：键名拼错 ⟹ 不改值（真出声由未知键 lint 负责，见本文件「嵌套键拼错」那组）
+		TempLua f("sc_band_typo",
+			R"lua(return { environment = { sh_band_gains = { 2.0, 2.0, 2.0 } } })lua");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->environment.shBandGain.isIdentity());
+	}
+	{  // 🔴 顺序红线：解析点必须在 hdr_size 那个早退 return **之前**（写在它后面就静默不解析，
+	   // 而 hdr_size 缺席是出厂配置之外的常见形态 —— 这条用例就是那个形态的守门人）
+		TempLua f("sc_band_order",
+			R"lua(return { environment = { sh_band_gain = { 1.0, 3.0, 1.0 } } })lua");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(exact(r->environment.shBandGain.l1, 3.0f));
 	}
 }
 

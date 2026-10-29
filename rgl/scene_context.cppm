@@ -9,6 +9,9 @@ module;
 export module scene_context;
 
 import rlstd;
+import env_sh;  // ShBandGain（债-175 验收线量具）：SceneEnv 要带它，因为三带增益是**可热重载**
+                // 的 env 值，与 intensity/exposure/aoStrength 同路同归属地。同层（都在 rlbase）
+                // ⟹ 不是新层边；env_sh 不 import 本模块，无反向依赖。
 
 namespace RGL {
 
@@ -650,6 +653,12 @@ export struct SceneEnv {
 	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao.strength；搭本 ctx 同路上传
 	// scene data @60，tonemap.frag 的 lerp(1, ao, strength) 消费；0 = 逐位旁路）
 	float aoStrength = 0.0f;
+	// 债-175 量具：环境 radiance SH9 的三带增益（scene.lua `environment.sh_band_gain`）。
+	// 🔴 **住 ctx 而不是住 Environment 服务**，是为了让它**可热重载**：装载期作用 = 扫一档
+	// 要重开一次进程（12.8s），住 ctx + 在每帧拷贝处作用 = 改配置下一帧生效（0.29s/档）。
+	// 唯一作用点 = render_list_impl 拷 `sceneData.irradianceSH` 那一句（射程判据 =
+	// tests/test_env_sh_band_gain.cppm 的「接线唯一」源树对账）。默认恒等 = 出厂逐位不变。
+	ShBandGain shBandGain;
 	// ── 批 12.6 TAA 运行参数（configs/scene.lua `taa` 段，同 aoStrength 的搭车路）──
 	// enabled 决定**图形态**（decorateTaaPass 是否调用，启动期读一次）+ 每帧是否抖动；
 	// feedback/jitterScale/motionCompensation 每帧进 scene data @723584，imgui 可调。

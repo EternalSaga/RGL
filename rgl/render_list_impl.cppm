@@ -15,6 +15,9 @@ import frame_draw_list;
 import scene_data;  // kShadowMapSize（阴影图边长；单向依赖）
 import vk_resources;
 import environment;  // Environment（irradianceSH，架构债务续账步骤 3）
+import env_sh;      // applyShBandGain（债-175 量具：三带增益的**唯一作用点**在下面 fillSceneData
+                    // 拷 irradianceSH 那一句。放这儿而不是 Environment 服务里，是为了可热重载
+                    // ——见 scene_context.cppm `SceneEnv::shBandGain` 头注释）
 import asset_table;
 import scene_context;
 import camera;
@@ -918,7 +921,12 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fresh.sceneData.exposure = env.exposure;  // Phase 8 收尾：tonemap 曝光 @56
 	fresh.sceneData.aoStrength = env.aoStrength;  // Phase 11 批 11.4：SSAO 强度 @60
 	// Phase 8 批次 ④a：漫反射辐照度 SH9（env 加载期算好存 Resources，此处每帧拷入）
-	fresh.sceneData.irradianceSH = envService.getIrradianceSH();
+	// 🔴 债-175 量具三带增益的**唯一作用点**就在这句里（恒等档 `applyShBandGain` 逐位返回
+	// 入参、一次乘法都不做 ⟹ 出厂逐位不变）。刻意放在**每帧拷贝处**而不是装载期，是为了
+	// 让它可热重载：`SceneEnv::shBandGain` 改一下、下一帧就生效（实测 0.29s/档 vs 重开进程
+	// 12.8s/档）。射程只含漫反射 IBL——天空盒与镜面立方图吃 env cubemap 资产，不经过这里
+	// （判据 = tests/test_env_sh_band_gain.cppm 的「接线唯一」源树对账）。
+	fresh.sceneData.irradianceSH = applyShBandGain(envService.getIrradianceSH(), env.shBandGain).sh;
 	fresh.sceneData.skyInvViewProj = glm::inverse(viewProj.proj * viewProj.view);
 	// Phase 15 批 15.1：SSR 正向矩阵 = 上一行**同一表达式不取逆**（接缝可测；口径同源，
 	// 抖动后、与 @64 严格互逆；填值表达式只此一处，避免两份口径漂移）

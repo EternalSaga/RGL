@@ -4,6 +4,7 @@ export module environment;
 
 import rlstd;
 import rlvk;
+  // 三带增益注入档的 warn 出声（恒等档不打日志，见 setIrradianceSH）
 import vkerror;
 import vk_device;
 import vk_resources;  // 架构债务续账步骤 3：env/IBL 场景级内容资产从内核拆出——服务向内核引 heap，单向
@@ -50,9 +51,17 @@ export class Environment {
 	}
 	/** Phase 8 批次 ④a：环境漫反射辐照度 radiance SH9（9 × vec4，.xyz=系数、.w 留白；CPU
 	 * env 加载期投影，renderListSystem 每帧拷进 SceneFrameData.irradianceSH → scene data 尾区
-	 * → scene.slang irradiance(N) 做辐照度卷积消费）。 */
+	 * → scene.slang irradiance(N) 做辐照度卷积消费）。
+	 *
+	 * 🔴 存的是**未缩放的原值**。债-175 的三带增益不住本类、也不在这里作用——它住
+	 * `SceneEnv` ctx、作用在 renderListSystem 的每帧拷贝处。**理由是可热重载**：本函数是
+	 * 装载期调用，增益若在这里生效就扫不动（每档要重开一次进程 ≈12.8s；住 ctx 则改配置
+	 * 下一帧生效 ≈0.29s/档）。见 scene_context.cppm `SceneEnv::shBandGain` 头注释。 */
 	void setIrradianceSH(const std::array<glm::vec4, 9>& sh) { envIrradianceSH = sh; }
-	/** @return 环境漫反射辐照度 radiance SH9（未设 = 全 0 = 无环境漫反射）。 */
+	/** @return 环境漫反射辐照度 radiance SH9 **原值**（未设 = 全 0 = 无环境漫反射）。
+	 * 🔴 返回原值、不返回增益后的值——增益由消费者在每帧拷贝处施加（唯一消费者 =
+	 * renderListSystem；射程由 tests/test_env_sh_band_gain.cppm 的「接线唯一」源树对账钉）。
+	 * 当"出厂辐照度"用是对的；当"本帧实际生效的辐照度"用是错的。 */
 	[[nodiscard]] const std::array<glm::vec4, 9>& getIrradianceSH() const { return envIrradianceSH; }
 
 	/**

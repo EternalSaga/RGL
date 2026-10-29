@@ -435,6 +435,20 @@ shot *ARGS="":
 regress *ARGS="":
     @python tools/regress.py {{ ARGS }}
 
+# 债-175 验收线量具（辐照度域）：三带增益 → (k, 像素变化, 最大 LSB, 均值亮度) 对照表。
+# 口径与"为什么只报数不判可见性"写死在 tools/rtgi_band_threshold.py 的 docstring，要点：
+#   just band-threshold --selftest          量具自检（无引擎、无设备，毫秒级）
+#   just band-threshold                     全表（3 带 × 9 档 × 正负两侧 + 参考 + 回恒等复核）
+#   just band-threshold --bands l1 --gains 0.05   只跑一条带的一档
+# 实测（本机 2026-10-29）：全表 ≈2.5 分钟、四档 ≈30 秒。**单进程**跑法（一次启动 + 改配置
+# 热重载 + RPC /shot，驱动 = tools/cfgscan.py）；早期版本每档重开一次进程，同一张表要 8.1 分钟
+# ——引擎启动占 12.1s 而每拍只占 0.29s。旋钮因此**必须**可热重载（护栏 = checks §17）。
+# 🔴 退出码只钉结构性事实（逐位可复现 / k 非递减 / 恒等档为 0 且不出声 / 每档接线出声 /
+# 回显 == 请求值 / 切回恒等逐位复原），**不钉可见性阈值**——带阈值的相似度会被谈到通过为止
+# （imgqa refuse），那条线由 owner 拍（读数表 → docs/rtgi_gt_参考路径追踪.md §5j）。
+band-threshold *ARGS="":
+    @python tools/rtgi_band_threshold.py {{ ARGS }}
+
 # CPU 分布账重测（债-02 / 债-20 / 债-30 的读数来源）。口径写死在 tools/cpu_baseline.py：
 #   just cpu                                       全部臂（default/no-vvl/shadow-off/izb-off/scale-half）
 #   just cpu --arms default,no-vvl                 只跑两臂（改渲染后的最小验收）

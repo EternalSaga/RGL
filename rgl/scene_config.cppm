@@ -7,6 +7,12 @@ import vkerror;
 import rllogger;
 import scene_context;
 import coordinate_rebase;  // wetSceneAnchor（债-152 湿面图案的世界锚，坐标层纯函数）
+export import env_sh;  // ShBandGain（债-175 验收线量具：environment.sh_band_gain 的落点类型）
+                       // 🔴 **export** import：EnvironmentConfig 的公开成员就是这个类型，
+                       // 消费者（main:assets 的接线点 / render_list 的每帧作用点）一句 import
+                       // scene_config 就该拿到它（先例 = gpu_cull 的 export import cull_tables）
+                       // 🔴 用**同一个类型**而不是 std::array<float,3>：默认值 1.0f 只准有一个
+                       // 真相源（ShBandGain 的成员初值），配置侧再抄一份 = 迟早漂出第二个"出厂默认"
 
 namespace RGL {
 
@@ -42,6 +48,14 @@ export struct PipelineSpec {
  * CPU 等距柱状→cubemap 重投影 → RGBA16F 上传），**优先于** dir/faces 六面 PNG 路径；
  * .hdr 文件缺失时回落 PNG 路径（素材 gitignore，干净 checkout 仍可运行）。
  * hdrSize = 重投影面边长（2 的幂，默认 2048）。
+ *
+ * 债-175 量具：`shBandGain` = 环境 radiance SH9 的三带增益（scene.lua
+ * `environment.sh_band_gain = { l0, l1, l2 }`），**默认全 1 = 恒等 = 出厂画面逐位不变**。
+ * 射程只有漫反射 IBL 那一路（唯一作用点 = renderListSystem 每帧拷 irradianceSH 那一句；
+ * 天空盒背景与镜面立方图吃的是 env cubemap 资产，不经过它），语义与"为什么缩辐亮度带
+ * 等于缩辐照度带" → env_sh.cppm 的三带增益分节头。
+ * 🔴 增益值落进 **SceneEnv ctx** 而不是 Environment 服务，是为了可热重载（改配置下一帧
+ * 生效，扫一档 ≈0.3s 而不是重开进程 ≈13s）→ scene_context.cppm `SceneEnv::shBandGain`。
  */
 export struct EnvironmentConfig {
 	bool enabled = false;
@@ -50,6 +64,7 @@ export struct EnvironmentConfig {
 	float intensity = 1.0f;
 	std::string hdr;      // Phase 8 ②b：.hdr 环境路径（非空优先于 faces）
 	uint32_t hdrSize = 2048;  // 重投影面边长（2 的幂）
+	ShBandGain shBandGain;  // 债-175：受控偏差注入旋钮（默认恒等；缺键 = 回落 ShBandGain 的初值）
 };
 
 /**

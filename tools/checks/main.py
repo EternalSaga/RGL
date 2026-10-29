@@ -61,7 +61,8 @@ from config import (DEFAULT_COGNITIVE_ERROR_THRESHOLD, DEFAULT_COGNITIVE_THRESHO
                     DEFAULT_IMPL_THRESHOLD, EXCLUDE_FILES, EXCLUDE_SUBDIRS, ROOT,
                     TOOL_COGNITIVE_ERROR_THRESHOLD, TOOL_COGNITIVE_THRESHOLD,
                     TOOL_DISABLED_RULES, TOOL_FILE_THRESHOLD, TOOL_FUNC_THRESHOLD,
-                    TOOL_UNIT_PREFIXES, TOOL_UNIT_SUFFIXES)
+                    TOOL_UNIT_PREFIXES, TOOL_UNIT_SUFFIXES,
+                    HOT_RELOAD_BASELINE_FILE)
 from coverage_layers import coverage_checks, coverage_readout
 from fs import read_text
 from rules_doxygen import interface_declared_names, rule_doxygen
@@ -88,7 +89,9 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         slang_load_bitcast_checks, meshlet_spec_checks,
                         modern_cpp_checks, text_checks, load_doc_pointer_baseline,
                         load_jargon_baseline, write_jargon_baseline,
-                        write_doc_pointer_baseline, write_generated_init_baseline)
+                        write_doc_pointer_baseline, write_generated_init_baseline,
+                        hot_reload_coverage_checks, SCAN_HOT_RELOAD,
+                        write_hot_reload_baseline)
 from models import Thresholds, Warning
 from tool_baseline import compare as compare_baseline
 from tool_baseline import load_baseline, write_baseline
@@ -194,6 +197,8 @@ def parse_args() -> argparse.Namespace:
                     help="用当前「对反射生成物的位置聚合初始化」条数重写 "
                          "generated_init_baseline.json（§12 债-118 的存量棘轮收账；上升时"
                          "**不要**用它，处置是把调用点改成 `.字段 =` 指定初始化器）")
+    ap.add_argument("--update-hot-reload-baseline", action="store_true",
+                    help="重写每帧渲染输入的热重载基线（§17；只收已登记理由的条目）")
     ap.add_argument("--update-jargon-baseline", action="store_true",
                     help="用当前「对话黑话」条数重写 jargon_baseline.json（§16 存量棘轮收账；"
                          "上升时**不要**用它，处置是把那句隐喻改写成白话 → skill rgl-glossary）")
@@ -332,6 +337,14 @@ def main() -> None:
             print(f"[style-check] 黑话棘轮基线已重写: {sum(old_jargon.values())} → "
                   f"{sum(merged.values())} 条 / {len(old_jargon)} → {len(merged)} 个键 → {path}")
         warnings.extend(jargon_ratchet_checks())
+        # 每帧渲染输入的热重载覆盖性（§17，债-175）：漏接 = 扫描要重开进程（实测慢 20 倍）。
+        if args.update_hot_reload_baseline:
+            n, note = write_hot_reload_baseline()
+            if note != "ok":
+                print(f"[style-check-ERROR] 热重载基线**未重写**：{note}", file=sys.stderr)
+                sys.exit(2)
+            print(f"[style-check] 热重载基线已重写: {n} 条 → {HOT_RELOAD_BASELINE_FILE}")
+        warnings.extend(hot_reload_coverage_checks())
         # 反引号指针棘轮收账（先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对，
         # 形态同 --update-tool-baseline：重写必然持平，不会自己喊自己上升）
         if args.update_doc_pointer_baseline:
@@ -529,6 +542,9 @@ def main() -> None:
               + (selftest_readout if selftest_readout else "**本次未执行**（规则没跑到）"))
         # 对话黑话棘轮的读数（§16）：覆盖面 + 棘轮词数 + 基线存量。「0 警告」既可能是"没人再
         # 新增黑话"也可能是"表解析出 0 条所以没词可数"——两个数一起印，一眼可分（同 §10–§13）。
+        print("[style-check] 每帧热重载覆盖: "
+              + (" / ".join(f"{k} {v}" for k, v in SCAN_HOT_RELOAD.items())
+                 if SCAN_HOT_RELOAD else "**本次未执行**（规则没跑到）"))
         jargon_note = jargon_readout()
         print("[style-check] 对话黑话棘轮: "
               + (f"{jargon_note} / 基线存量 {sum(load_jargon_baseline()[0].values())} 条"

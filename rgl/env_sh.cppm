@@ -11,8 +11,9 @@ import image_codec;  // DecodedImageF（decodeHdr 产物，等距柱状投影的
  * env_sh —— env 环境光 SH 投影的纯数学（rlbase）：从 texture_pool.cppm 匿名 namespace
  * **逐字搬移**来的 5 个函数（cubeFaceDir / shBasis / projectRadianceSH9 /
  * srgbByteToLinearTable / projectFacesSH9），单测 = tests/test_env_sh.cppm。
- * 文件末尾另有**非搬移**的新增面：债-173 经纬粗网格天空表（口径与 projectRadianceSH9
- * 同源，故同模块；单测 = tests/test_sky_coarse_grid.cppm）。
+ * 文件末尾另有两块**非搬移**的新增面：债-173 经纬粗网格天空表（口径与 projectRadianceSH9
+ * 同源，故同模块；单测 = tests/test_sky_coarse_grid.cppm）、债-175 三带增益（受控偏差注入
+ * 旋钮，吃的就是本模块产出的那 9 个系数；单测 = tests/test_env_sh_band_gain.cppm）。
  *
  * ## 为什么在 rlbase（分层判据 = AGENTS「这段逻辑需不需要一个 VkDevice 才能跑」）
  * 输入是像素缓冲 / 字节数组，输出是 9 × vec4 SH 系数，全程零设备调用 ⟹ rlbase，
@@ -319,6 +320,94 @@ export inline uint32_t skyCoarseGridIndex(uint32_t nx, uint32_t ny, glm::vec3 di
 	const float t = 0.5f - std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kSkyPi;
 	const float s = (std::atan2(dir.x, -dir.z) + kSkyPi) / (2.0f * kSkyPi);
 	return skyAxisIndex(t, ny) * nx + skyAxisIndex(s, nx);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 受控偏差注入：环境 radiance SH9 的**三带增益**（债-175 的验收线量具，引擎侧那一半）
+//
+// 为什么存在：GT 主判据 L1 已换到**辐照度域**（docs/rtgi_gt_参考路径追踪.md §0/§3），
+// 但那条验收线本身还没有数——「出射漫反射辐照度差百分之几，画面开始可辨」只能实测
+// （债-175）。实测要一个能**单独缩放某一带**的旋钮：全局强度只覆盖 DC（l=0）一种误差
+// 形状，而实测的表示误差住在**高阶**（①i：同一个型系数域 46.87% → 辐照度域 13.31%，
+// 差额正是余弦卷积把 l=2 阻尼到 0.25 抹掉的）⟹ 线必须取三带里**最敏感**那一带的阈值，
+// 定高了会放过可见误差。
+//
+// 🔴 缩辐亮度带 = 缩辐照度带（本旋钮的合法性前提，不写清后来人会以为缩错了量）：
+// `rgl/shaders/scene.slang::irradianceSH(n)` 的余弦卷积是**逐带对角**的——
+// A = [π, 2π/3×3, π/4×5]（l0 / l1 三项 / l2 五项），即 E 的第 l 项只含 c 的第 l 项。
+// ⟹ 把 g 乘在辐亮度系数 c_l 上，与乘在辐照度 E 的第 l 带贡献上，是同一个数。
+// 本旋钮缩的就是「出射辐照度的第 l 带」，不是某个中间量。
+//
+// 🔴 射程（只此一路）：作用在送进 scene data 的那 9 个系数上，唯一作用点 =
+// `render_list_impl` 每帧拷 `sceneData.irradianceSH` 那一句（`Environment` 存的是**未缩放的
+// 原值**）。刻意放在**每帧拷贝处**而不是装载期的 setIrradianceSH：这样增益住 `SceneEnv` ctx、
+// 可热重载，扫一档 ≈0.3s 而不是重开进程 ≈13s（理由全文 → scene_context.cppm 字段头注释）。
+// 天空盒背景与镜面立方图（loadEnvCubeMapHdr 的 packHalf2x16 那条路）吃的是**另一份数据**
+// （env cubemap 资产），一个 bit 都不经过这里；shader 侧 `irradianceSH` 的求值端也不动
+// （它是共用求值端，动它 = 动交付图其他消费者）。
+// 接线唯一性由 tests/test_env_sh_band_gain.cppm 的源树对账用例钉。
+//
+// 🔴 恒等必须**零成本**（三枚出厂截图锚逐位不变的前提）：默认 {1,1,1} 走早退，一次乘法
+// 都不做。乘 1.0f 本身在 IEEE754 下确实逐位不变，但"确实不变"依赖「这一句没被和别的
+// 算术融合/重排」——本模块头那条「浮点运算顺序就是行为」红线不许拿这种依赖去赌出厂锚，
+// 故用分支把恒等档与注入档**结构性分开**（先例 = asset_profile::applyUnitScale 的恒等早退）。
+// 分支的另一半是**可观测**：返回的 applied 说"这一档真的动过系数"（单测钉它——光看 9 个
+// 系数分不出"早退"与"乘了 1.0"）。**出声**不在作用点：那是每帧路径，打日志会刷屏，warn 由
+// 配置侧按 isIdentity() 各打一次（main_assets 装载 / main_wiring 热重载）。
+// 量具必须能区分"这一档看不出画面变化"与"旋钮根本没接上"——两者在像素上完全同形。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 环境 radiance SH9 的三带增益（配置 `environment.sh_band_gain = { l0, l1, l2 }`）。
+ * 🔴 本结构的成员初值 = 这三枚默认值的**全项目唯一真相源**（配置层缺键回落到它，
+ * 不另抄一份 1.0f）。默认全 1 = 恒等 = 出厂画面逐位不变。
+ */
+export struct ShBandGain {
+	float l0 = 1.0f;  ///< l=0 带（SH 系数下标 0）
+	float l1 = 1.0f;  ///< l=1 带（下标 1..3；基里是 **y,z,x** 序，三量共用本增益）
+	float l2 = 1.0f;  ///< l=2 带（下标 4..8）
+
+	/**
+	 * 三枚增益是否恰为 1.0f。🔴 用 `==` 而不是容差：恒等档的语义是「一个 bit 都不动」，
+	 * 与 1.0 差 1e-7 的增益是**注入档**（它要乘），把它读成恒等 = 静默丢掉一档实验。
+	 * @return 全为 1.0f → true
+	 */
+	[[nodiscard]] bool isIdentity() const { return l0 == 1.0f && l1 == 1.0f && l2 == 1.0f; }
+};
+
+/**
+ * 第 l 项（l ∈ [0,9)）该乘哪一带 —— **带→索引映射的唯一声明点**。
+ * 边界写 1/4 两个常数（不是 0/3/5 三段式）：l1 占 1..3、l2 占 4..8 与
+ * `scene.slang::irradianceSH` 的 sh[0..8] 同序（l1 三分量 = y,z,x）。
+ * 🔴 export 的理由不是"外面要用它算"，是**这条映射本身就是契约**，单测逐下标钉它
+ * （结果侧的"哪几格变了"由 applyShBandGain 的用例钉，两处一起改才过 = 交叉核对）。
+ * @param g 三带增益
+ * @param l SH 系数下标（调用方保证 0..8；越界落到 l2 带，无调用点这么用）
+ */
+export inline float bandGainOf(const ShBandGain& g, int l) {
+	return l < 1 ? g.l0 : (l < 4 ? g.l1 : g.l2);
+}
+
+/** applyShBandGain 的产物：缩放后的系数 + 「这一档真的动过没有」。 */
+export struct ShBandGainResult {
+	std::array<glm::vec4, 9> sh;  ///< 缩放后的 radiance SH9（恒等档 = 入参逐位拷贝）
+	bool applied = false;  ///< false = 恒等档（早退，一次乘法都没做）；true = 已注入偏差
+};
+
+/**
+ * 逐带缩放 radiance SH9（受控偏差注入的本体；纯函数，零设备）。
+ * @param sh projectRadianceSH9 / projectFacesSH9 的产物（.xyz = 系数、.w 留白）
+ * @param g 三带增益
+ * @return 缩放结果；恒等档逐位返回入参且 applied = false
+ */
+export inline ShBandGainResult applyShBandGain(const std::array<glm::vec4, 9>& sh,
+	const ShBandGain& g) {
+	if (g.isIdentity())
+		return {sh, false};  // 恒等早退：出厂路径上本旋钮不存在（见分节头红线）
+	std::array<glm::vec4, 9> out;
+	for (int l = 0; l < 9; ++l)
+		out[l] = sh[l] * bandGainOf(g, l);  // .w 恒 0，乘任何有限增益仍是 0
+	return {out, true};
 }
 
 }  // namespace RGL

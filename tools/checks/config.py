@@ -572,3 +572,23 @@ JARGON_BASELINE_COMMENT = (
     "按 文件×词 记）。这些是**存量**，只准降不准升：新增一条 = 有人用隐喻省掉了一句白话，"
     "而这句话的成本改由下一个读它的人付。处置是改写，不是来这里登记额度；确实清掉一批后用 "
     "`python3 tools/checks/main.py --update-jargon-baseline` 收账。白话写法 → skill rgl-glossary。")
+
+# ─── 每帧渲染输入的热重载覆盖性（债-175；判定 = rules_text.hot_reload_coverage_checks）─────
+# 真实失效形态：新加一枚影响画面的旋钮，却把它放在**改一次要重开一次进程**的位置上。
+# 代价不是错，是慢——实测引擎启动 12.1s、同进程内每多一拍 0.29s，于是"扫一张 38 档的表"
+# 从 35 秒变成 8.1 分钟（tools/cfgscan.py 的 docstring 记着这次测量）。慢到没人扫 = 旋钮白加。
+# 口径只取**机器可判**的那一半：每帧渲染路径读到的 SceneEnv 字段，必须要么出现在 scene.lua
+# 的热重载回调里，要么在基线里写明"为什么只准装载期生效"。
+HOT_RELOAD_WIRING_FILE = "rgl/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
+HOT_RELOAD_WATCH_KEY = 'watch(sourceDir / "scene.lua"'  # 回调体的定位锚（截到下一个 watch）
+HOT_RELOAD_FRAME_FILE = "rgl/render_list_impl.cppm"  # 每帧填 scene data 的地方 = 射程来源
+HOT_RELOAD_CTX_FILE = "rgl/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
+HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
+HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"
+HOT_RELOAD_UPDATE_CMD = "python3 tools/checks/main.py --update-hot-reload-baseline"
+HOT_RELOAD_BASELINE_COMMENT = (
+    "每帧渲染输入里**不可热重载**的那部分（§17：render_list_impl 每帧读的 SceneEnv 字段，"
+    "减去 main_wiring 的 scene.lua 热重载回调写的字段）。每条的值 = 为什么它只准装载期生效"
+    "（派生量 / 决定图形态 / 已有别的实时调节面）。**新增字段先想接不接进回调**，接不进去才"
+    "来这里登记理由；登记了却不写理由 = error。收账用 "
+    f"`{HOT_RELOAD_UPDATE_CMD}`（它会拒绝空理由）。")
