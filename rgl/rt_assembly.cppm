@@ -1,11 +1,15 @@
 module;
-// GMF 只放第三方头（STL 走 import rlstd，Vulkan 类型一个都不出现在本接口里）。
+// GMF 只放第三方头（STL 走 import rlstd）。
+// 🔴 **本接口此前零 Vulkan 类型，GT 刀 6-A 起有一枚**（`tlasHandle()` 的返回类型）——理由与
+// 代价核算写在该声明处，别照着本行"零 vk 类型"的旧说法再往下推；`Impl` 的 pImpl 缝照旧成立
+// （buffer / 命令缓冲 / scratch 仍然只在实现分区，接口里只剩这一枚句柄）。
 // glm 先例 = render_list.cppm（成员就是 std::vector<glm::mat4>）；fmt 先例 = utils.cppm。
 #include <glm/glm.hpp>  // glm::mat4 / glm::dmat4（TLAS 实例的世界变换）
 #include <fmt/format.h>  // 纯函数失败消息拼装（placeTlasInstances 的可归因错误串）
 export module rt_assembly;
 
 import rlstd;
+import rlvk;  // GT 刀 6-A：`tlasHandle()` 的返回类型（见其声明处——本接口此前零 vk 类型）
 import vk_device;
 import vk_resources;
 import vkerror;
@@ -369,12 +373,33 @@ export class RtAssembly {
 	 */
 	[[nodiscard]] uint64_t tlasSize() const;
 
+	/**
+	 * TLAS 的**句柄本体**（GT 刀 6-A；未建 = 空句柄）。
+	 *
+	 * 🔴 **为什么设备地址不够、必须给句柄**：本出口存在的唯一理由是 GT 那条**经典描述符**通路——
+	 * `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR` 的写入载荷是
+	 * `VkWriteDescriptorSetAccelerationStructureKHR::pAccelerationStructures`（**句柄数组**），
+	 * 规范里没有"按设备地址填经典 AS 描述符"这一支。刀 4 探针走的是 descriptor heap
+	 * （`VkResourceDescriptorInfoEXT::data.pAddressRange.pAddress` 吃地址），两条通路对同一枚 TLAS
+	 * 要的**不是同一个东西**。先例对照：`tlasDeviceAddress()` 是"第一个消费者要地址"加的，本访问器
+	 * 是"第二个消费者要句柄"加的——两条都是被真判据要求加的，不是预留接口。
+	 *
+	 * ⚠ 本声明让**本接口 unit 第一次出现 Vulkan 类型**（`import rlvk` 随之进来）。代价核算过：
+	 * 唯一 importer 是 main 装配层，而 `main.cppm` 自己就 `import rlvk`（`vk::raii::PhysicalDevice`
+	 * 是 `checkMeshletDeviceFit` 的入参）⟹ 没有给任何 importer 新增一条它本来没有的编译前置。
+	 * 反过来，若为了"接口零 vk 类型"把句柄降级成 `uint64_t`/`void*` 送出，得到的是**类型系统放弃
+	 * 管这一格**：地址与句柄在 GT 里会被同时使用，换序不报错、不响（AGENTS 哲学第 4 条反例）。
+	 * @return TLAS 句柄（`vk::AccelerationStructureKHR`；未建 TLAS / 门关 = 默认构造的空句柄）
+	 */
+	[[nodiscard]] vk::AccelerationStructureKHR tlasHandle() const;
+
    private:
 	/**
 	 * 全部成员（AS 句柄、backing/scratch buffer、命令缓冲、字节账）住实现分区。
 	 *
-	 * 🔴 这是**接口瘦身的缝**，不是风格偏好：接口 unit 因此不 import `rlvk` / `VmaRaii`，importer
-	 * （只有 main 装配层）的 BMI 里不出现任何 Vulkan 类型与 VmaBuffer。
+	 * 🔴 这是**接口瘦身的缝**，不是风格偏好：接口 unit 因此不 import `VmaRaii`，importer（只有
+	 * main 装配层）的 BMI 里不出现 VmaBuffer 与任何 raii 对象。⚠ 「不出现任何 Vulkan 类型」这句
+	 * 自 GT 刀 6-A 起**不再成立**——`tlasHandle()` 送出一枚裸句柄，理由与代价核算见其声明处。
 	 */
 	struct Impl;
 	/** 实现分区的成员容器（不完整类型 + 出线的构造/析构 = 标准 pImpl）。 */

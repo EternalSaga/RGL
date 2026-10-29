@@ -27,6 +27,7 @@ import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2�
 import asset_table;        // AssetTable（装配 helper 参数，F 拆出）
 import rt_assembly;        // RtAssembly（RTGI 刀 5b：buildSceneBlas 入参，启动期 BLAS 装配表）
 import rtgi_probe;          // RtgiProbe（RTGI 刀 4：runRtgiProbe 入参，启动期一次性 ray query 命中探针）
+import rt_gt;               // RtGt（RTGI GT 刀 6-A：runRtGt 入参，启动期一次性 RT pipeline 追射线）
 import rtgi_bake;           // RtgiBake / RtgiBakeInput / RtgiGridParams（RTGI 刀 5：runRtgiGridBake 入参）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
@@ -370,6 +371,34 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  */
 export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
 	const AssetTable& assets, const RuntimeConfig& runtime, float tMax);
+
+/**
+ * RTGI GT 刀 6-A：门开（`rtgi.reference`）时跑一次启动期 **RT pipeline** 追射线。从 registry ctx
+ * 取相机（`Camera` 的绝对层 position/target/fov + farPlane），从 `RtAssembly` 取 TLAS 句柄与实例数，
+ * 喂给 `RtGt::run`。门关 = **`gt` 保持空 optional、本函数直接返回**（零分配零 pipeline 零命令）。
+ *
+ * 🔴 **门关态连 `RtGt` 对象都不构造，且判门在本函数内**（不在 main 的调用点上）：
+ *  ① GT 是引擎里第一处经典 descriptor set / 第一枚 `VkPipeline`，"门关 = 这条路上一个字节都没
+ *     执行过"应当由**这条路的入口自己**保证，而不是靠调用点记得加 `if`——漏一次就静默破线，
+ *     而破线的症状是三枚出厂截图锚漂移，得从图像反推；
+ *  ② main() 的认知复杂度已贴上限（实测再加两个分支就 16 > 15 被 style-check 点名）。
+ * 两个理由指向同一个落点，故本函数吃 `std::optional<RtGt>&` 并自己 emplace。
+ *
+ * 🔴 射线入参照**字面抄** `runRtgiProbe`：两条派发路径必须吃同一批射线，否则对拍的不是派发路径
+ * （网格默认值也同源于 `kProbeWidth`/`kProbeHeight`，见 `RtGtInput` 的字段注释）。
+ * 🔴 调用时序契约：`buildSceneTlas` **之后**（GT 吃 TLAS 句柄）；与 `runRtgiProbe` 互不依赖，
+ * 但**排在它之后**是刻意的——两份 hits 的落盘与两行汇总在日志里同序出现，对拍时好并排读。
+ * 失败 → **抛** std::runtime_error（与探针同一条启动期 fail-fast：门是显式打开的，追不出命中
+ * 就是坏了，不许静默降级成"没追"）。
+ * @param gt GT 持有者（**声明在 main 的外层作用域**、本函数只负责填它——AGENTS 生命周期红线：
+ *   GT 的 6 块 GPU buffer 不得在比渲染结束更早的作用域尾析构；门关态恒空）
+ * @param device 设备层（门位 `rtPipelineEnabled()` + GT 构造入参）
+ * @param resources 资源层（GT 构造入参）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 句柄与实例数）
+ * @param rg 场景 registry（只读 Camera context）
+ */
+export void runRtGt(std::optional<RtGt>& gt, RGL::DeviceContext& device,
+	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg);
 
 /**
  * Phase 5.5 环境 cubemap 上传（scene.lua environment 段，faces 按 Vulkan 层序 0-5）+

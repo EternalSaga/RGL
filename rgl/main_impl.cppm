@@ -34,6 +34,7 @@ import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2�
 import asset_table;
 import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS 装配表，门控构造）
 import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一次性 ray query 命中探针）
+import rt_gt;        // RTGI GT 刀 6-A：RtGt / RtGtInput（启动期一次性 RT pipeline 追射线，第二条派发路径）
 import rtgi_bake;    // RTGI 刀 5：RtgiBake / RtgiBakeInput / RtgiGridParams（启动期 SH9 网格烘焙）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
@@ -254,6 +255,38 @@ void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry
 	};
 	if (auto ran = probe.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 探针运行失败：{}", ran.error().describe()));
+}
+
+/**
+ * RTGI GT 刀 6-A：门开时跑一次启动期 RT pipeline 追射线（契约见 main.cppm 声明处，
+ * 包括"判门在本函数内、门关连对象都不构造"那条理由）。
+ *
+ * 🔴 **相机四件逐字抄 `runRtgiProbe`**（eye / target / fov / farPlane 同源，网格默认值同源）：
+ * GT 的全部判据价值来自"同一批射线、两条派发路径（ray_query vs RT pipeline）打的命中逐位一致"，
+ * 而这句成立的前提是两侧**调同一份纯函数、吃同一份相机事实**。这里若有任何一处取法不同，对拍
+ * 当场失效，而失效方式是"两边都算完了、数字不一样"——没人会怀疑到入参照。
+ * TLAS 句柄与实例数从 `RtAssembly` 现取，不进 `RtGtInput`（抄一份就可能与本体静默不一致）。
+ */
+void runRtGt(std::optional<RtGt>& gt, RGL::DeviceContext& device, RGL::Resources& resources,
+	const RtAssembly& rtAssembly, entt::registry& rg) {
+	// 门关：直接返回，`gt` 保持空 optional ⟹ 本条路上零构造零分配零命令（三枚出厂截图锚逐位
+	// 不变的构造性保证，不是"执行了但没效果"）。
+	if (!device.rtPipelineEnabled())
+		return;
+	// 惰性构造（只存引用 + 读一个缓存 bool，零 Vulkan 调用）。已构造过就直接复用同一枚——GT 的
+	// `run` 自己有"第二次即拒"的一次性契约，本函数不重复实现那条守卫。
+	if (!gt)
+		gt.emplace(device, resources);
+	const auto& camera = rg.ctx().get<Camera>();
+	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由：位置式聚合初始化让"同类型换序"静默不红）
+	const RtGtInput input{
+		.eye = camera.position,   // 绝对层 dvec3，直接取（与探针同：射线原点不做任何原点加法）
+		.target = camera.target,  // 绝对层 dvec3
+		.fovRadians = camera.fov,
+		.tMax = camera.farPlane,
+	};
+	if (auto ran = gt->run(input, rtAssembly); !ran)
+		throw std::runtime_error(fmt::format("rtgt: GT 运行失败：{}", ran.error().describe()));
 }
 
 /**
@@ -701,6 +734,13 @@ int main() {
 		// 三枚截图锚逐位不变的前提）。🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS
 		// 设备地址，逆序析构才是"先毁烘焙器、再毁它追的那枚 TLAS"，AGENTS 生命周期红线）。
 		RtgiBake rtgiBake(vkDevice, vkResources);
+		// RTGI GT 刀 6-A：启动期一次性 **RT pipeline** 追射线（第二条派发路径，对拍 ray_query 那一侧）。
+		// 这里**只声明、不构造**：判门与 emplace 都在 `runRtGt` 里（门关 = 恒空 optional，见那里的
+		// 两条理由）。但声明位必须在**这里**——GT 持有 6 块 VmaBuffer，AGENTS 生命周期红线要求它的
+		// 作用域覆盖到渲染结束（放进更内层的局部块 = 块尾析构 = GPU 侧引用已释放的 VA）。
+		// 🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS 句柄，逆序析构才是"先毁 GT、
+		// 再毁它追的那枚 TLAS"）。
+		std::optional<RtGt> rtGt;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -798,6 +838,11 @@ int main() {
 		if (vkDevice.rtgiEnabled())
 			runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
 				registry.ctx().get<Camera>().farPlane);
+		// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
+		// 零命令，判门在 runRtGt 内，本行因此**不带 if**——main() 的认知复杂度已贴上限，而这条线本来
+		// 就该由这条路的入口自己守）。🔴 时序 = buildSceneTlas 之后（GT 吃 TLAS 句柄）；排在刀 4
+		// 探针之后是刻意的（两份 hits 落盘与两行汇总同序进日志，对拍时并排读；两者互不依赖）。
+		runRtGt(rtGt, vkDevice, vkResources, rtAssembly, registry);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

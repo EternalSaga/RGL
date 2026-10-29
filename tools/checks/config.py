@@ -207,6 +207,48 @@ FORBIDDEN_VULKAN_APIS = [
 FORBIDDEN_VULKAN_MSG = ("旧式 Vulkan API，已被现代替代（descriptor heap / shader "
                         "object / dynamic rendering / mesh shader；见 AGENTS.md）")
 
+# ─── 本名单的**技术边界**：ray tracing pipeline 没有现代替代（GT 刀 6-A 立）──────────
+# 上面那段立论的前提是"现代替代存在"。这句话对 **RT pipeline 的绑定面**不成立，且不是
+# "我们还没迁"，而是**规范里没有那条路**：
+#  · `VK_EXT_shader_object` 没有 raygen / closesthit / miss 这三档 stage——shader object 路线
+#    根本表达不了一条 RT 管线；
+#  · `vkCmdTraceRaysKHR` 要求一条绑在 `VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR` 上的 `VkPipeline`，
+#    而 `VkRayTracingPipelineCreateInfoKHR::layout` 是**必填**的 `VkPipelineLayout`；
+#  · TLAS 进 RT 管线只有经典 `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR`（载荷是**句柄数组**）
+#    这一条已验证通路；descriptor heap + RT pipeline 的组合无文档、无先例（→ rgl/rt_gt.cppm
+#    头注释"决策 1"记着为什么不押它）。
+# ⟹ 名单照原样生效 = 宣布"本项目不做 RT"。所以这里**收窄名单的射程**，而不是给某个文件开豁免：
+#
+# 🔴 判据是**该文件自己创建 RT 管线**（剥注释后出现 `RayTracingPipelineCreateInfoKHR`），
+#    不是文件名白名单。三条理由：
+#    ① 文件名名单扩一格不需要任何技术事实变化，而这条判据扩一格必须真的有人建了 RT 管线；
+#    ② 判据**自动收窄**：哪天 RT 管线从该文件移走（或整个模块删掉），豁免当场消失——不依赖
+#       "后来人记得去名单里删一行"（那种名单一定会漂成一片无人认领的豁免）；
+#    ③ 想拿它换经典 graphics/compute 管线的豁免，得往一个 graphics 管线文件里塞一行
+#       `RayTracingPipelineCreateInfoKHR`——那是一件在 diff 里自己会站起来的事。
+# 而且豁免**只覆盖 RT 结构上必需的那些 token**（下面 `RT_BOUND_TOKENS`）：render pass、
+# 经典输入装配（vertex/index 绑定、VkVertexInput*）、以及 `vkCreateGraphicsPipelines` /
+# `vkCreateComputePipelines` 本身**照旧全量禁止**——RT 与它们没有任何关系，建 RT 管线的文件
+# 里出现它们一样红。
+RT_PIPELINE_MARKER = "RayTracingPipelineCreateInfoKHR"
+RT_BOUND_TOKENS = frozenset({
+    # 描述符模型（RT 管线只能吃经典 set）
+    "VkDescriptorPool", "vk::DescriptorPool",
+    "vkCreateDescriptorPool", "vkDestroyDescriptorPool", "vkResetDescriptorPool",
+    "vkAllocateDescriptorSets", "vkFreeDescriptorSets", "allocateDescriptorSet",
+    "vkUpdateDescriptorSets", "updateDescriptorSet",
+    "vkCmdBindDescriptorSets", "bindDescriptorSets",
+    "VkDescriptorSetLayout", "vk::DescriptorSetLayout", "vkCreateDescriptorSetLayout",
+    "VkWriteDescriptorSet", "VkCopyDescriptorSet",
+    # 管线对象与绑定（RT 没有 shader object 形态）
+    "vkCmdBindPipeline", "bindPipeline",
+    "vkCreatePipelineLayout", "vkDestroyPipelineLayout",
+    "VkPipelineLayout", "vk::PipelineLayout",
+    # push constants（RT 管线的 push 只能经 pipeline layout + vkCmdPushConstants；
+    # vkCmdPushDataEXT 是 shader object / descriptor heap 那条路的入口，与管线互斥）
+    "vkCmdPushConstants", "pushConstants(",
+})
+
 # ─── 风格检查两轮扩展（docs/风格检查规则.md，2026-09-24）──────────────────────
 
 # C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）

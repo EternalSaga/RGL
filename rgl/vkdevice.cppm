@@ -665,8 +665,45 @@ export class DeviceContext {
 		deviceCreateInfo.setQueueCreateInfos(queueManager.getQueueCreateInfos());
 
 		// required 恒启用 + optional 按探测支持位追加（与上方条件链接同源一致）；
-		// rtgiWanted 透传给 getDeviceExtensions，让它内部按 rtgiSupported 决定启不启三条 RT 扩展
-		std::vector<const char*> extensions = RGL::getDeviceExtensions(optionalFeatures, rtgiWanted);
+		// rtgiWanted 透传给 getDeviceExtensions，让它内部按 rtgiSupported 决定启不启三条 RT 扩展。
+		// 🔴 **rtReferenceWanted 也必须透传**（本行此前漏了第三个实参 → 它取默认值 false ⟹
+		// `VK_KHR_ray_tracing_pipeline` **永不被启用**，而 `rtPipelineOn` 仍按配置门算成 true）。
+		// 漏它的症状不是"GT 没跑"，而是**跑起来再炸**：门位为真 ⟹ GT 真的去建 SBT buffer，
+		// 于是 VVL 报 `usage has VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR that require the
+		// extensions ... VK_KHR_ray_tracing_pipeline`（GT 刀 6-A 首跑实录，2026-10-29）。
+		// 为什么此前没人发现：a13c5fa 只验到"门位算对了 + 特性结构挂进链了"，而那条判据
+		// **不需要真的调用任何 RT 入口点**——扩展没启也能把 feature 结构挂上链。GT 是第一个
+		// 真的拿这条扩展去建资源的人，也就是第一个能看见这条分叉的人（AGENTS 哲学第 4 条：
+		// "像已就位"与"被调用过"的差，只有真调用能填平）。
+		std::vector<const char*> extensions =
+			RGL::getDeviceExtensions(optionalFeatures, rtgiWanted, rtReferenceWanted);
+		// 🔴 一致性自检：**门判定为开 ⟹ 它对应的扩展必须在启用清单里**。
+		// 这两件事由不同的入参决定（extensions 由 rtgiWanted / rtReferenceWanted 经
+		// getDeviceExtensions 算出，pNext 链由 rtgiOn / rtPipelineOn 决定），历史上**真的分叉过**：
+		// GT 刀 6-A 的调用点漏传 rtReferenceWanted ⟹ rtPipelineOn=true 而第四条扩展没启用
+		// = 「链了未启用扩展的 feature 结构」= 未定义行为，而门日志两种情况**长得一模一样**
+		// （都打 enabled=true），只有第一个真去用这条扩展的人才撞得见。
+		// 判据写在这里 = 两个事实唯一相遇的地方，而不是指望调用点记得传对参数
+		//（AGENTS 哲学第 4 条：能拦的只有机器，注释与 review 是最后手段）。
+		// 写成 lambda 逐条调而不是 initializer_list 循环：后者要 <initializer_list>，
+		// 而本模块的 STL 面一律走 `import rlstd`（不为一条自检语句开 GMF 例外）。
+		auto requireEnabled = [&](bool gateOn, const char* ext) {
+			if (!gateOn)
+				return;
+			bool enabled = false;
+			for (const char* e : extensions)
+				if (std::string_view(e) == std::string_view(ext))
+					enabled = true;
+			if (enabled)
+				return;
+			throw std::runtime_error(std::string("vkdevice: RT 门判定为开，但扩展 ") + ext +
+				" 不在启用清单里 —— 链了未启用扩展的 feature 结构是未定义行为。"
+				"根因通常是 getDeviceExtensions 的入参与这里的门决策不同源。");
+		};
+		requireEnabled(rtgiOn, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+		requireEnabled(rtgiOn, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+		requireEnabled(rtgiOn, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		requireEnabled(rtPipelineOn, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
 #ifdef RGL_AFTERMATH  // 编译期开关（rgl/CMakeLists.txt option）：Aftermath 富 dump 前置
 		// NVIDIA Aftermath 富 dump——探测 diagnostics_config 扩展（NV-only，RADV/Intel
 		// 无 = 整体 no-op），命中则加两扩展 + 链 config(flags=15：错误报告/资源跟踪/

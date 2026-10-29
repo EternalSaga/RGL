@@ -1100,6 +1100,108 @@ GT 与引擎之差会**恰好落在 owner 指的那个地方**（接触遮蔽、
 ② 原以为 MC 与求积可以互相自证——**带太阳的 env 上 MC 变异系数 49.7%**，那条自检红的是噪声。
 ⟹ 自证改走「求积 vs 求积」（两条不同的确定性实现），MC 只在拆掉太阳之后进判据。
 
+## 6a. 刀 6-A 交付：RT pipeline 派发路径建起来了，且与 ray query 路径**逐字节同意**
+
+### 交付物
+
+| 件 | 位置 | 说明 |
+|---|---|---|
+| 设备门 | `features.cppm::rtPipelineSupported` + `runtime.lua rtgi.reference` | 独立一枚门，嵌在 `rtgi.enabled` 之内（RT pipeline 规范上依赖 acceleration_structure） |
+| 着色器 | `rgl/shaders/rt_gt.trace.slang` | 一个模块三入口（`main` / `gtClosestHit` / `gtMiss`），现有 `SLANG_FLAGS` **一个 flag 都不加**即可编 |
+| 模块 | `rgl/rt_gt.cppm` + `:impl` + `:pipeline` + `:dump` 四分区 | 启动期一次性、图外、独立命令缓冲；门关态零 Vulkan 调用 |
+| 落盘 | `rt_gt_rays.bin` / `rt_gt_hits.bin` | **与 `rtgi_probe_*.bin` 同布局** ⟹ 现成的 `imgqa rtgi-hits` 闭式判据原样吃，不新写消费者 |
+
+### 验收读数：同一批射线、两条派发路径，命中事实逐字节相同
+
+```
+rtgi: probe 90000 rays / hits=30849 miss=59151     ← ray_query 派发（实时侧原语）
+rtgt: GT    90000 rays / hits=30849 miss=59151     ← RT pipeline 派发（本刀新建）
+sha256(rt_gt_hits.bin) == sha256(rtgi_probe_hits.bin) == 69cab2fe…
+```
+
+**"同源"是结构性的，不是靠两边各写一遍再祈祷一致**：射线吃 `rtgi_probe.cppm` 导出的同一份纯函数
+（`probeRayBasis` / `probeRayAt`），命中事实吃同一份反射契约 `RtgiProbeHit`，几何吃同一枚 TLAS。
+派发机制是这套共享里**唯一不同**的一环——正是 §5 前置 2 要的交叉验证。
+
+### 🔴 「逐字节相同」这件事本身被变异测试验过（否则它等于没验）
+
+两条独立路径输出相同，同样兼容一个无聊得多的解释：**GT 的 dump 其实是抄来的 / 根本没跑**。
+分辨它 = 只动 GT 的一侧，看两侧是否分叉。把 GT 的 `rd.TMax` 从 `push.tMax` 改成 `0.002f`
+（远界压到贴着 tMin，物理上不可能还有命中）：
+
+| | GT 命中 | GT dump | 探针命中 | 探针 dump |
+|---|---|---|---|---|
+| 基线 | 30849 | `69cab2fe` | 30849 | `69cab2fe` |
+| 只改 GT 远界 | **0** | `e839be5b`（变了） | 30849 | `69cab2fe`（没变） |
+
+⟹ GT 的输出确实由它自己的 `vkCmdTraceRaysKHR` 决定，上面那个"相同"是真实的同意。
+⚠ 第一版变异用的是 `tMax * 0.5`——**无效变异**：`far = 8000` 而命中都在 1.25m 量级，
+砍半本来就打不动，跑出来"两侧都没变"会被误读成"GT 没生效"。**设计变异要先问"这个改动
+在物理上必然改变输出吗"**，这条比变异本身更容易出错。
+
+### 🔴 本刀抓到的最值钱的一条：门"看起来开了"与"扩展真的启用了"是两件事
+
+脊柱提交 `a13c5fa` 里我给 `getDeviceExtensions` 加了第三参数 `rtReferenceWanted`，
+**但调用点只传了两个** ⟹ 参数取默认 false ⟹ `VK_KHR_ray_tracing_pipeline` 从未启用，
+而 `rtPipelineOn` 是 true ⟹ **特性结构挂进了 pNext 链而扩展没启用 = 未定义行为**
+（正是 `vkdevice.cppm` 自己注释警告的那条）。
+
+我那次"三臂验证"为什么没抓到：它验的是**日志里的门决策**（`enabled=true`），而把 feature
+结构挂上链**不需要扩展真的启用**。三种形态的日志长得一模一样。GT 是第一个真拿这条扩展去
+建资源的消费者，也就是第一个能看见这条分叉的人——它撞见的症状是 VVL 一句
+`usage has VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR that require … VK_KHR_ray_tracing_pipeline`，
+离根因隔了两个模块。
+
+⟹ 补机器护栏（`vkdevice.cppm::createDevice`）：**门判定为开 ⟹ 对应扩展必须在启用清单里**，
+不在即启动抛错并点名扩展与根因。判据写在两个事实唯一相遇的地方，而不是指望调用点记得传对参数。
+护栏自身有阳性锚点：把 bug 塞回去 ⟹ 启动即红
+（`RT 门判定为开，但扩展 VK_KHR_ray_tracing_pipeline 不在启用清单里`），不再是静默的假绿。
+
+**教训（写不出断言的那一半）**：验一条门，验到"日志说门开了"是不够的——
+**要验到那个门后面真的有事发生**。本项目第 4 条哲学说的"像已就位与被调用过的差，只有真调用能填平"，
+这次是以"第一个消费者替全仓补验收"的形式兑现的。
+
+### 两处 brief 被实测推翻（记下来免得照旧版重做）
+
+1. **SBT region 的 offset 恒 0 ≠ 零对齐算术**。`VUID-vkCmdTraceRaysKHR-rayGenShaderBindingTable-03682`
+   （miss/hit 同族 03685/03689）查的是 **`deviceAddress` 本身**必须是 `shaderGroupBaseAlignment`
+   的倍数，而驱动**不保证** SBT buffer 基址满足它（本机实测 `baseAlignment=32`、基址 16 对齐）。
+   ⟹ 每段仍要各自 `alignUp` 一次；三段各一枚 buffer 真正省掉的是**段与段之间的耦合**。
+2. **stride 的倍数判据是 `shaderGroupHandleAlignment`，不是 `shaderGroupHandleSize`**。
+   后者只出现在旧 `_NV` 那批 VUID（`chapters/raytracing.adoc` 里），现行 KHR 条目
+   （03686/03690/03694，`chapters/commonvalidity/trace_rays_binding_table.adoc`）写的是 alignment。
+   ⟹ 取 `alignUp(handleSize, handleAlignment)` 同时满足"装得下一条 handle"与"是 alignment 的倍数"。
+   ⚠ 教训：**查 VUID 要认 `_KHR` 还是 `_NV`**，同一个数在两代扩展里判据不同名。
+   本机读数：`handleSize=32 handleAlignment=16 baseAlignment=32 → stride=32`。
+
+### 一处护栏改动（本仓一条旧禁令的适用范围在这里到头了）
+
+`FORBIDDEN_VULKAN_APIS`（禁旧式 Vulkan API，立论是"已被 descriptor heap / shader object 替代"）
+对 RT pipeline **不成立**：`VK_EXT_shader_object` 没有 raygen/closesthit/miss 三档 stage，
+而 `VkRayTracingPipelineCreateInfoKHR::layout` 是必填的 `VkPipelineLayout`。名单照原样生效
+= 宣布本项目不做 RT。
+
+处置**不是**给文件开白名单，而是把判据换成技术事实：豁免钥匙 = 该**模块**剥注释后的代码里
+真的出现 `RayTracingPipelineCreateInfoKHR`，且只豁免 RT 结构性必需的那些 token
+（graphics/compute 管线创建、render pass、经典输入装配**照旧全量禁止**）。
+按模块而非按文件判定，是为了让"把管线创建拆进独立分区"这件事不变成一次护栏回归。
+
+⟹ 并给这条规则补了**豁免边界锚点**（`rules_text::rt_exemption_scope_checks`，随 `just checks` 自动跑）：
+六条合成用例，第一条是阳性对照（非 RT 模块必须报红——少了它，其余几条"没报"无法与
+"规则根本没跑"区分）。锚点吃的是规则本体（`_scan_forbidden`），所以它红 = 规则真坏了。
+自验：把 marker 判定从"剥注释后"退化成"整份文件"（最可能被改坏的那一格）⟹ 锚点以 ERROR 出声、
+严格模式退出码 1。
+
+### 门关态与交付路径
+
+三枚截图锚各连跑两次全绿：出厂默认 `6a3f48b008ad` / 门关三脚 `7ab9c6b6a2a9`
+（三枚 `--set meshlet.*` 关掉 meshlet 三件套）/ 湿面消融 `2fee04a3e0cc`。`rtgi.reference` 默认 false 时：日志零 `rtgt` 行、`rt_gt_hits.bin`
+不被改写（**零文件写入**）、门开态出图仍等于出厂锚。`just gates` 四步全绿。
+
+⚠ 一条留给 6-B 的账：GT 现在用自己的命令缓冲，所以"classic 模式作废 shader object 状态"
+那条交互不存在（先例见 FSR vendor 后端，`vkrenderer.cppm:430`）。**若 6-B 把 GT 挪进渲染图的
+CB，必须在 GT 之后重绑 heap**。
+
 ## 7. 明确不做（每条带失效条件）
 
 - **不做实时 PT、不把 GT 接进渲染图或交付路径**。

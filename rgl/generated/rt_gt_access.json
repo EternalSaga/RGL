@@ -1,0 +1,15 @@
+{
+  "note": "compute entry point 的 binding 读写方向；真相源 = Slang 反射，勿手改",
+  "shaders": [
+    {
+      "shader": "rt_gt.trace.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_rays", "access": "read"},
+        {"binding": 2, "param": "g_hits", "access": "readWrite"}
+      ]
+    }
+  ]
+}

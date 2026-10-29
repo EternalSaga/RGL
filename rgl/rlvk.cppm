@@ -32,6 +32,9 @@ using vk::AccelerationStructureDeviceAddressInfoKHR;  // RTGI 批 2 刀 3：BLAS
 using vk::AccelerationStructureGeometryInstancesDataKHR;  // RTGI 批 2 刀 3：TLAS 的几何载荷（instances.data）
 using vk::AccelerationStructureGeometryKHR;           // RTGI 刀 5b：三角形几何描述
 using vk::AccelerationStructureInstanceKHR;           // RTGI 批 2 刀 3：一枚 TLAS 实例（64B，含位域）
+using vk::AccelerationStructureKHR;               // GT 刀 6-A：TLAS **句柄本体**——经典 `eAccelerationStructureKHR`
+                                                  //   描述符只吃句柄（VkWriteDescriptorSetAccelerationStructureKHR），
+                                                  //   descriptor heap 那条吃的设备地址在这里进不去（rt_gt 决策 1）
 using vk::AccelerationStructureTypeKHR;               // RTGI 刀 5b：eBottomLevel
 using vk::ApplicationInfo;
 using vk::ArrayProxy;
@@ -88,6 +91,8 @@ using vk::DescriptorSet;
 using vk::DescriptorSetAllocateInfo;
 using vk::DescriptorSetLayoutBinding;
 using vk::DescriptorSetLayoutCreateInfo;
+using vk::DescriptorSetLayout;                // GT 刀 6-A：裸句柄——经典 VkPipelineLayout / VkDescriptorSetAllocateInfo
+                                              //   的成员吃它（此前只导了 CreateInfo 与 raii 版，raii→vk:: 需经裸句柄中转）
 using vk::DescriptorType;
 using vk::Device;
 using vk::DeviceAddress;
@@ -196,10 +201,12 @@ using vk::PhysicalDeviceVulkan12Features;
 using vk::PhysicalDeviceVulkan13Features;
 using vk::PhysicalDeviceVulkan14Features;
 using vk::PipelineBindPoint;
+using vk::Pipeline;                           // GT 刀 6-A：裸句柄（VkRayTracingPipelineCreateInfoKHR::basePipelineHandle 的成员类型）
 using vk::PipelineColorBlendAttachmentState;  // 批 11.3-1b：测试侧传统管线（下同）
 using vk::PipelineColorBlendStateCreateInfo;
 using vk::PipelineDynamicStateCreateInfo;
 using vk::PipelineLayoutCreateInfo;
+using vk::PipelineLayout;                     // GT 刀 6-A：裸句柄（VkRayTracingPipelineCreateInfoKHR::layout 是**必填**成员——决策 1 的起点）
 using vk::PipelineMultisampleStateCreateInfo;
 using vk::PipelineRasterizationConservativeStateCreateInfoEXT;
 using vk::PipelineRasterizationStateCreateInfo;
@@ -246,7 +253,10 @@ using vk::SemaphoreCreateInfo;
 using vk::ShaderCreateInfoEXT;
 using vk::ShaderEXT;
 using vk::ShaderModuleCreateInfo;
+using vk::ShaderModule;                       // GT 刀 6-A：裸句柄（VkPipelineShaderStageCreateInfo::module 的成员类型）
 using vk::ShaderStageFlagBits;
+using vk::ShaderStageFlags;  // GT 刀 6-A：push constant range 的 stageFlags 是**位集**（RT 入口按位取 eRaygenKHR）
+using vk::ShaderUnusedKHR;   // GT 刀 6-A：RT shader group 的"本组无此级"哨兵（VK_SHADER_UNUSED_KHR = ~0U）
 using vk::SharingMode;
 using vk::StridedDeviceAddressRegionKHR;  // GT 刀 6-A：vkCmdTraceRaysKHR 的四段 SBT 区域描述
 using vk::StructureChain;
@@ -270,6 +280,7 @@ using vk::to_string;
 using vk::TransformMatrixKHR;  // RTGI 批 2 刀 3：3×4 行主序（48B，尺寸断言在 rt_assembly_impl）
 using vk::Viewport;
 using vk::WriteDescriptorSet;
+using vk::WriteDescriptorSetAccelerationStructureKHR;  // GT 刀 6-A：经典 AS 描述符的 pNext 载荷（句柄数组）
 }
 
 export namespace vk::raii {

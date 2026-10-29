@@ -1,0 +1,166 @@
+module;
+// GMF 只放第三方头（STL 走 import rlstd，Vulkan 类型一个都不出现在本接口里——先例 rtgi_probe.cppm:2）。
+// 唯一例外是 `run` 的入参 `RtAssembly&`：它不是 Vulkan 类型，而是"追哪枚 TLAS"这件事的唯一出处
+// （句柄/尺寸/实例数都从它现取，见下面 `RtGtInput` 为什么刻意不含这三样）。
+#include <glm/glm.hpp>  // glm::dvec3（相机眼点/注视点，与探针同源）
+export module rt_gt;
+
+import rlstd;
+import vk_device;
+import vk_resources;
+import vkerror;
+import rt_assembly;  // RtAssembly（TLAS 句柄/实例数的单一出处）
+// 🔴 **射线与命中事实的契约一律复用 rtgi_probe，不另造第二份**：本模块的全部判据价值来自
+// "同一批射线、同一份命中契约、两条派发路径"，而"同一批"必须是**调同一份函数**造出来的
+// （`probeRayBasis` + `probeRayAt`），不是"两份实现看起来一样"。`export import` 的理由同
+// rtgi_probe.cppm:12——接口直接以这些类型作参数，消费者不必再单独 import 一遍。
+export import rtgi_probe;
+
+/**
+ * rt_gt —— GT 离线参考路径追踪的**刀 6-A**：Vulkan **ray tracing pipeline** 的骨架 + 启动期
+ * 一次性追一批主射线 + 把命中事实落盘（rlgfx）。
+ *
+ * ## 它证明什么（探针证明不了的那一半）
+ *
+ * 刀 4 的 `RtgiProbe` 已经证明"引擎能追中 TLAS"，但它走的是 compute 里的 `ray_query`
+ * （`TraceRayInline`）。GT 若也用 ray_query，**「原语本身有 bug」这一整类错误对拍是看不见的**：
+ * 两侧同错、差值恒零、判据永远绿。`docs/rtgi_gt_参考路径追踪.md` §4 把"必须独立实现"的清单里
+ * 就有派发机制这一项，而 pipeline（raygen / closest-hit / miss）与 query 在驱动里是**两条不同的
+ * 代码路径**。本模块把那条路径接通，并让它吃**同一批射线**、写**同一份命中契约**——于是
+ * `rt_gt_hits.bin` 与 `rtgi_probe_hits.bin` 可以逐字节对拍（现成判据 `imgqa rtgi-hits` 原样吃）。
+ *
+ * ## 本刀的射程边界（严格一刀，不加戏）
+ *
+ * **单次弹射都不做**：raygen 发一条主射线、把命中事实原样落盘。不做 SH 求积、不做弹射、不做
+ * 材质/纹理、不进渲染图、不加任何 G-buffer 契约。先让"同一批射线、两条派发路径打的命中逐位一致"
+ * 这件事红或绿，再往上叠传输模型——否则红了分不清是派发错还是传输模型错。
+ *
+ * ## 🔴 决策 1：绑定模型用**经典** `VkDescriptorSetLayout` + `VkPipelineLayout` + `VkDescriptorSet`
+ *
+ * 本仓资源**全**走 `writeResourceDescriptorsEXT` + heap slot（shader object 路线），本模块是
+ * **引擎自己代码里第一处**经典描述符集。为什么只有 GT 这一条路用经典绑定：
+ *
+ * 1. `vkCreateRayTracingPipelinesKHR` 的 `layout` 是**必填成员**（不像 shader object 那样可以
+ *    没有管线布局）。而"descriptor heap + RT pipeline"这个组合在本 SDK/驱动上是**未验证的推测**
+ *    ——`VK_EXT_descriptor_heap` 的映射通路是给 shader object 设计的，把它接到 pipeline 的
+ *    `VkPipelineLayout` 上没有任何先例、也没有任何文档说它成立。押上去的失败模式不是崩，是
+ *    "描述符读出来是 0，射线全 miss，画面外一切正常"——本项目最贵的那类静默错。
+ * 2. 经典描述符集与本仓 heap 模型**共存已有在库先例**：FSR vendor 的 VK 后端就走
+ *    `vkCmdBindDescriptorSets`（`vkrenderer.cppm` 的 `bindDescriptorHeaps` 注释 +
+ *    `vkrenderer_passrec.cppm` 同处："会把 CB 切进 classic 模式并**作废** shader object 状态"）。
+ * 3. 🔴 那条"作废"交互在本刀**不存在**，前提是 GT 用**自己独立的命令缓冲**（照探针/BLAS 装配
+ *    那条启动期一次性通路，`submitCmdBufferAndWait` + waitIdle）。它不与渲染图共享 CB，所以
+ *    "classic 模式作废 heap 绑定"这件事没有作用对象。**刀 6-B 若把 GT 挪进渲染图的 CB 里，
+ *    这条前提就没了**，那时必须照 FSR 的做法在 GT 之后重绑 heap——这是本决策留给下一刀的唯一
+ *    债务，写在这里而不是等它踩。
+ *
+ * 代价（写清楚，别当成免费的）：新建 4 样东西——`VkDescriptorSetLayout`（set 0：binding 0 =
+ * `eAccelerationStructureKHR`、1 = `eStorageBuffer` 只读、2 = `eStorageBuffer` 读写）、
+ * `VkPipelineLayout`（1 枚 set layout + 一段覆盖 `RtGtTracePush` 的 push constant range）、
+ * `VkDescriptorPool`、1 枚 `VkDescriptorSet`。binding **号**不手抄：由 `rt_gt_bindings_generated`
+ * （构建期 Slang 反射，`STAGE=raygeneration` 那条管线）填进 layout（AGENTS 哲学第 1/2 条：
+ * 单一来源不承重，**访问路径消费那个来源**才承重）。
+ *
+ * ## 🔴 决策 2：SBT 用三段各自一枚独立 buffer，每段 region offset 恒 0、每段只 1 条记录
+ *
+ * `vkCmdTraceRaysKHR` 要求每个 region 的 offset 是 `shaderGroupBaseAlignment` 的倍数、每个 stride
+ * 是 `shaderGroupHandleSize` 的倍数且 ≤ `maxShaderGroupStride`。三段合一枚 buffer 要算 region
+ * 偏移的对齐（三个数互相牵连，错一位是静默的）；三段各一枚 ⟹ **offset 恒 0，零对齐算术**。
+ * GT 是启动期一次性的离线通路，多两枚小 buffer（各一枚 group handle，百字节量级）换"写不出对齐
+ * 错误"，是划算的。callable 段 `size = 0`（本刀无 callable）。
+ * 对齐数**每次现查**（`DeviceContext::queryRtPipelineProperties()`），一个都不写死——RADV / NV /
+ * ANV 三驱动是既定支持面，抄数字换驱动即崩。
+ *
+ * ## 门关态零 Vulkan 调用（红线，照 rtgi_probe.cppm:60 那条纪律）
+ *
+ * 构造只存引用与门位；buffer、描述符、pipeline、SBT、命令缓冲**全部惰性**到 `run()` 才创建。
+ * 🔴 门必须在**创建期**：门关时装配层根本不构造本类、也不调 `run()`（不建 pipeline、不分配、
+ * 不 trace），不是运行时旁路——运行时分支挡不住 shader 的浮点重排（`ssrEnabled` 同族理由）。
+ * 判据 = 门关态冒烟日志里**没有** `rtgt:` 那行，且三枚出厂截图锚逐位不变。
+ *
+ * ## 生命周期红线（AGENTS §生命周期红线）
+ *
+ * 本类持有 6 块 VmaBuffer（rays / hits / staging / 三枚 SBT）+ 6 枚 raii 对象（set layout /
+ * descriptor pool / shader module / pipeline layout / pipeline / descriptor set）。装配层必须把
+ * 它声明在 `DeviceContext` / `Resources` **之后**、与 `rtAssembly` 同作用域——放进更内层的局部块
+ * = 块尾析构 = GPU 侧引用已释放的 VA。析构次序（描述符集先于它的 pool 与 layout、全部先于
+ * allocator/device）由实现分区 `Impl` 的**成员声明顺序**承载，不是随手排的。
+ */
+
+namespace RGL {
+
+/**
+ * 一次 GT 运行的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
+ *
+ * 🔴 **刻意不含 TLAS 句柄 / 尺寸 / 实例数**：这三样从 `run` 的第二个入参（那枚真的建好了的
+ * `RtAssembly`）现取。把它们放进输入结构 = 允许调用方**抄一份**，而抄来的那份可以与 TLAS
+ * 本体静默不一致（探针那边 `RtgiProbeInput` 收地址是因为 heap 描述符吃的就是地址，本模块吃的是
+ * 句柄，形态不同、结论也不同）。
+ *
+ * 相机三件（eye / target / fovRadians）与 `tMax` 的取法与 `runRtgiProbe` **逐字同源**——两条
+ * 派发路径的射线必须一模一样，否则对拍比的不是派发路径。
+ */
+export struct RtGtInput {
+	/** 相机眼点（**绝对层**，= `Camera::position`；射线原点不做任何原点加法，同探针 §1.6）。 */
+	glm::dvec3 eye{0.0, 0.0, 0.0};
+	/** 相机注视点（**绝对层**，= `Camera::target`；forward = normalize(target − eye)）。 */
+	glm::dvec3 target{0.0, 0.0, 0.0};
+	/** 竖向视场角（弧度，= `Camera::fov`）。 */
+	float fovRadians = 0.0f;
+	/** 射线远界（= `Camera::farPlane`，米）。与探针的 `RtgiProbeInput::tMax` 同一个值。 */
+	float tMax = 0.0f;
+	/**
+	 * 网格宽高（默认 = 探针那对固定常数 `kProbeWidth` × `kProbeHeight`）。
+	 * 🔴 默认值**必须**是探针那对常数：闭式判据要两侧吃同一个网格，改这里 = 换一批射线 =
+	 * 两份 hits.bin 逐字节比不了（对拍当场失效，而且失效方式是"两边都算完了、数字不一样"）。
+	 */
+	uint32_t width = kProbeWidth;
+	uint32_t height = kProbeHeight;
+};
+
+/**
+ * 启动期一次性 RT pipeline 追射线（GT 参考路径追踪刀 6-A）。门关 = 装配层根本不构造/不调用
+ * （零分配零 pipeline 零命令）。
+ *
+ * 用法（装配层）：门开、`buildTlas` 之后，构造本类（只存引用）→ `run(input, rtAssembly)`
+ * （自带一次 submit + waitIdle + 落盘 + 汇总日志）。析构只做销毁。
+ */
+export class RtGt {
+   public:
+	/**
+	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点）。
+	 * @param device 设备层（raii device、图形队列与命令池经它取；门位 `rtPipelineEnabled()`）
+	 * @param resources 资源层（VMA 分配器经它取；本模块**不领** heap 槽——决策 1 走经典描述符）
+	 */
+	RtGt(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 pipeline / 描述符 / buffer（顺序由 `Impl` 成员声明序承载，见类注释的生命周期红线）。 */
+	~RtGt();
+
+	/** 禁拷贝：持有独占 GPU buffer 与一整套 raii 管线对象，两份副本 = 双重释放。 */
+	RtGt(const RtGt&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtGt& operator=(const RtGt&) = delete;
+
+	/**
+	 * 跑一次：CPU 生成射线（**与探针同一份纯函数**）→ 上传 → 建 SBT/描述符/pipeline →
+	 * `vkCmdTraceRaysKHR` → 读回 → 统计 + 闭式核对 → 落两份 bin → 打汇总行。
+	 * @param input 相机 + 网格（见 `RtGtInput`）
+	 * @param tlas 已 `buildTlas` 的装配表（读 TLAS 句柄与实例数；句柄为空直接拒）
+	 * @return 成功 = 已落盘并打完汇总；Error = 门关 / TLAS 未建 / 分配或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> run(const RtGtInput& input, const RtAssembly& tlas);
+
+	/**
+	 * 上一次 `run` 的命中数（判据/诊断读；未跑 = 0）。
+	 * @return 命中像素数
+	 */
+	[[nodiscard]] uint32_t hitCount() const;
+
+   private:
+	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+}  // namespace RGL

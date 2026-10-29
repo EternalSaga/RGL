@@ -270,4 +270,13 @@ uint64_t RtAssembly::tlasSize() const {
 	return static_cast<uint64_t>(impl->tlasBackingBytes);
 }
 
+vk::AccelerationStructureKHR RtAssembly::tlasHandle() const {
+	// 未建 = 默认构造的空句柄（调用方据此拒跑，与 `tlasDeviceAddress()` 返回 0 同一条拒绝口径）。
+	// raii 句柄 → 裸句柄的隐式转换在 `rt_assembly_tlas` 里已有先例（`addrInfo.accelerationStructure
+	// = self.tlas->acceleration`），本行同形；本类**不交出所有权**，句柄仍由 `Impl::tlas` 析构销毁。
+	if (!impl->tlas)
+		return {};
+	return impl->tlas->acceleration;
+}
+
 }  // namespace RGL

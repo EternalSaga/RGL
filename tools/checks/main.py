@@ -84,7 +84,7 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         imgqa_selftest_checks, imgqa_selftest_readout,
                         jargon_counts, jargon_ratchet_checks, jargon_readout,
                         judgments_pointer_checks,
-                        docs_status_checks, forbidden_vulkan_checks,
+                        docs_status_checks, forbidden_vulkan_checks, rt_exemption_scope_checks,
                         rg_enum_vocab_checks, rg_enum_vocab_readout,
                         slang_load_bitcast_checks, meshlet_spec_checks,
                         modern_cpp_checks, text_checks, load_doc_pointer_baseline,
@@ -316,6 +316,9 @@ def main() -> None:
     if run_style:
         warnings.extend(text_checks())
         warnings.extend(forbidden_vulkan_checks())
+        # 护栏的护栏：RT 豁免的射程锚（合成输入喂规则本体，秒级）。它红 = 上面那条规则真的坏了，
+        # 而"0 警告"当时会被读成"没人偷偷用旧式 API"——理由 → rules_text.rt_exemption_scope_checks。
+        warnings.extend(rt_exemption_scope_checks())
         warnings.extend(slang_load_bitcast_checks())
         warnings.extend(meshlet_spec_checks())
         warnings.extend(modern_cpp_checks())

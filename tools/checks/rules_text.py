@@ -26,6 +26,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOCS_STATUS_MAX_LINES, EXCLUDE_FILES,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
                     FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOB,
+                    RT_BOUND_TOKENS, RT_PIPELINE_MARKER,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
                     HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
                     HOT_RELOAD_CTX_FILE, HOT_RELOAD_CTX_STRUCT,
@@ -823,21 +824,133 @@ def _build_forbidden_regexes() -> list[tuple[str, re.Pattern[str]]]:
 FORBIDDEN_REGEXES = _build_forbidden_regexes()
 
 
+# 模块名解析：`export module X;` / `export module X:part;` / `module X:part;`（分区实现单元）。
+# `module;`（全局模块片段）不匹配——它没有模块名。
+_MODULE_DECL_RE = re.compile(r"^\s*(?:export\s+)?module\s+([A-Za-z_][\w:]*?)\s*;", re.MULTILINE)
+
+
+def _module_base(code: str) -> str:
+    """本单元所属模块的**基名**（分区 `X:part` → `X`）；解析不出（裸实现文件）→ 空串。"""
+    m = _MODULE_DECL_RE.search(code)
+    if not m:
+        return ""
+    return m.group(1).split(":")[0]
+
+
 def forbidden_vulkan_checks() -> list[Warning]:
     """禁用旧式 Vulkan API 扫描：全部 rgl/*.cppm（排除 rlvk 包装层与 generated/），
-    剥注释后按行匹配名单。"""
-    warnings: list[Warning] = []
+    剥注释后按行匹配名单。
+
+    🔴 **唯一的射程收窄 = 建 RT 管线的那个模块里的 RT 结构性必需 token**（判据与三条理由住在
+    `config.RT_PIPELINE_MARKER` / `RT_BOUND_TOKENS` 的注释里，别在这里重新发明）。两点口径：
+    ① 钥匙是**代码里真的出现 `RayTracingPipelineCreateInfoKHR`**（剥注释后），不是文件名白名单
+       ——在注释里提一句 RT 换不来豁免，那正是"抑制注释"这条路；
+    ② 判定的**单位是模块，不是文件**：一个模块只要有任何一个单元建了 RT 管线，它的**全部**单元
+       都获得那份窄豁免。理由实测过：`rt_gt` 的管线创建在 `:pipeline` 分区、而经典描述符集与
+       `bindDescriptorSets` 在 `:impl` 分区——按文件判定会让**拆文件本身**变成一次护栏回归
+       （拆完 impl 里没有 marker 了，豁免当场失效、五条警告复活）。按模块判定既仍然不可伪造
+       （要换豁免必须真的在某个模块里建一条 RT 管线），又不惩罚正确的拆分。
+    名单里其余 token（render pass / 经典输入装配 / graphics+compute 管线创建）对这类模块
+    **照旧全量生效**。
+    """
+    # 生产入口：读真实文件清单，规则本体交给 _scan_forbidden（锚点喂合成输入走同一个函数）。
+    files: dict[str, str] = {}
     for rel in rgl_cppm_files():
         if rel in EXCLUDE_FILES:
             continue
         src = read_text(Path(ROOT) / rel)
         if src is None:
             continue
-        for lineno, line in enumerate(strip_comments(src).splitlines(), 1):
+        files[rel] = src
+    return _scan_forbidden(files)
+
+
+def _scan_forbidden(files: dict[str, str]) -> list[Warning]:
+    """规则本体：吃 {仓库相对路径: 源码}，吐警告。
+
+    🔴 **不碰磁盘**，所以射程锚点（`rt_exemption_scope_checks`）能直接喂合成输入进来——
+    锚与规则因此**共用同一份实现**，锚不可能验的是一条已经没人走的路径。
+    @param files 相对路径 → 源码（含注释，本函数自己剥）
+    @return 命中的警告列表（空 = 无违规）
+    """
+    # 第一遍：读全部单元，记下"哪些模块建了 RT 管线"。
+    codes: dict[str, str] = {}
+    bases: dict[str, str] = {}
+    for rel, src in files.items():
+        code = strip_comments(src)
+        codes[rel] = code
+        bases[rel] = _module_base(code)
+    rt_modules = {b for rel, b in bases.items() if b and RT_PIPELINE_MARKER in codes[rel]}
+    # 第二遍：按行匹配。
+    warnings: list[Warning] = []
+    for rel, code in codes.items():
+        exempt = bases[rel] in rt_modules
+        for lineno, line in enumerate(code.splitlines(), 1):
             for tok, rx in FORBIDDEN_REGEXES:
+                if exempt and tok in RT_BOUND_TOKENS:
+                    continue
                 if rx.search(line):
                     warnings.append(Warning(rel, lineno, f"{tok}——{FORBIDDEN_VULKAN_MSG}"))
     return warnings
+
+
+# ─── RT 豁免的射程锚点（护栏的护栏）─────────────────────────────────────────
+
+# 一行"这个单元在建 RT 管线"的标记代码（豁免的唯一钥匙，见 config.RT_PIPELINE_MARKER 的理由）
+_RT_MARKER_LINE = "vk::RayTracingPipelineCreateInfoKHR info{};"
+
+# 用例形如 (名字, {路径: 源码}, 必须报出的 token, 必须放行的 token)；None = 该侧不判。
+# 🔴 **第一条是探针自身的阳性对照**（非 RT 模块用 bindDescriptorSets 必须报红）：少了它，
+# 后面几条"没报"全都无法与"规则根本没跑 / 正则坏了"区分——那正是本项目反复踩的假绿形态。
+_RT_EXEMPTION_CASES: tuple[tuple[str, dict[str, str], str | None, str | None], ...] = (
+    ("非 RT 模块用 bindDescriptorSets 必须报（阳性对照）",
+     {"rgl/probe_a.cppm": "module;\nexport module probe_a;\n"
+                          "void f() { cmd.bindDescriptorSets(a); }\n"},
+     "bindDescriptorSets", None),
+    ("建 RT 管线的模块用 bindDescriptorSets 才放行",
+     {"rgl/probe_b.cppm": "module;\nexport module probe_b;\nvoid f() { " + _RT_MARKER_LINE +
+                          " cmd.bindDescriptorSets(a); }\n"},
+     None, "bindDescriptorSets"),
+    ("豁免不含 graphics 管线创建",
+     {"rgl/probe_c.cppm": "module;\nexport module probe_c;\nvoid f() { " + _RT_MARKER_LINE +
+                          " vkCreateGraphicsPipelines(d, l, 1, &ci, a, &p); }\n"},
+     "vkCreateGraphicsPipelines", None),
+    ("豁免不含 render pass",
+     {"rgl/probe_d.cppm": "module;\nexport module probe_d;\nvoid f() { " + _RT_MARKER_LINE +
+                          " VkRenderPass rp; }\n"},
+     "VkRenderPass", None),
+    ("marker 只出现在注释里换不来豁免（否则等于开'抑制注释'这条路）",
+     {"rgl/probe_e.cppm": "module;\nexport module probe_e;\n// " + _RT_MARKER_LINE +
+                          "\nvoid f() { cmd.bindDescriptorSets(a); }\n"},
+     "bindDescriptorSets", None),
+    ("按模块判定：marker 在 :pipeline、经典描述符在 :impl，impl 仍放行（拆文件不该变成护栏回归）",
+     {"rgl/probe_f1.cppm": "module;\nexport module probe_f:pipeline;\nvoid f() { " + _RT_MARKER_LINE + " }\n",
+      "rgl/probe_f2.cppm": "module;\nmodule probe_f:impl;\nvoid g() { cmd.bindDescriptorSets(a); }\n"},
+     None, "bindDescriptorSets"),
+)
+
+
+def rt_exemption_scope_checks() -> list[Warning]:
+    """钉住 `FORBIDDEN_VULKAN_APIS` 那条 RT 豁免的**射程**：既没被放宽、也没窄到误伤。
+
+    为什么必须有这条锚：`FORBIDDEN_VULKAN_APIS` 是一条**会静默失效**的规则——豁免判据一旦被
+    改坏（最典型：有人把 marker 的判定从"剥注释后"改成"整份文件"，于是任何在注释里提一句
+    RT 的文件都能换豁免），全仓 0 警告照样绿，而"0 警告"会被后来者读成"没人偷偷用旧式 API"。
+    本锚吃的就是规则本体（`_scan_forbidden`），所以它红 = 规则真的坏了，不是锚与规则漂移。
+    @return 锚点失效时逐条 error；全对时空表
+    """
+    out: list[Warning] = []
+    for name, case_files, want, want_absent in _RT_EXEMPTION_CASES:
+        hits = {w.msg.split("——")[0] for w in _scan_forbidden(case_files)}
+        if want is not None and not any(want in h for h in hits):
+            out.append(Warning("tools/checks/config.py", 0,
+                f"RT 豁免射程锚点失效：「{name}」没报出 {want} —— 豁免被放宽了，或规则静默失效"
+                "（名单不再命中任何东西也是这个症状）", "error"))
+        if want_absent is not None and any(want_absent in h for h in hits):
+            out.append(Warning("tools/checks/config.py", 0,
+                f"RT 豁免射程锚点失效：「{name}」误报 {want_absent} —— 豁免窄了，"
+                "会把正确的模块拆分判成违规（后果是有人拿抑制注释绕过去）", "error"))
+    return out
 
 
 # ─── 纯文本：.slang ByteAddressBuffer 位转纪律（回归护栏）────────────────────

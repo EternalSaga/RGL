@@ -158,21 +158,34 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiProbePush, pixelHeight) == 4);
 	CHECK(offsetof(RtgiProbePush, tMax) == 8);
 	CHECK(offsetof(RtgiProbePush, rayFlags) == 12);
+
+	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
+	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
+	// 期望值同样 = 声明序 + scalar layout 手算（三字段紧排 0/4/8，总 12），不抄生成物。
+	// 🔴 本条不是 RtgiProbePush 的复制粘贴：两枚 struct **字段数不同**（rayCount 单值 vs
+	// pixelWidth×pixelHeight），所以 sizeof 12 vs 16 是两条独立读数；而 `tMax`/`rayFlags` 的
+	// **偏移量差 4**（8/12 vs 4/8）恰好是"字段序被抄错"时唯一会响的地方——两条都留着才有分辨力。
+	// 变异红线：把 rt_gt.trace.slang 从 compute-push 名单里摘掉 → 生成物没有 RtGtTracePush
+	// → 本用例连编译都过不了（同时下方总数锚 11→10 红）。
+	CHECK(sizeof(RtGtTracePush) == 12);
+	CHECK(offsetof(RtGtTracePush, rayCount) == 0);
+	CHECK(offsetof(RtGtTracePush, tMax) == 4);
+	CHECK(offsetof(RtGtTracePush, rayFlags) == 8);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 10 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 11 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 10 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
-	// （第 10 枚 = rtgi_probe_grid.comp.slang 的 RtgiProbeGridPush，RTGI 批 2 刀 5）。
-	// 变异红线 ②：那条名单少一行 → 这里变 9 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 10);
+	// 11 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush，RTGI GT 刀 6-A）。
+	// 变异红线 ②：那条名单少一行 → 这里变 10 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 11);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
-	// 从此没有编译期守卫，而总数仍是 9）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 10);
+	// 从此没有编译期守卫，而总数仍是 10）。
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 11);
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

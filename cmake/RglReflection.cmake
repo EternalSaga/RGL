@@ -49,7 +49,17 @@ function(rgl_reflect_slang slang_rel schema_rel module_name)
     set(REFLECTION_PAIRS "${_pair_list}" PARENT_SCOPE)
 endfunction()
 
-# 调用：rgl_reflect_compute_access(<JSON 产物名 相对 generated/> <cppm 模块名> <相对 rgl/ 的 shader>...)
+# 调用：rgl_reflect_compute_access(<JSON 产物名 相对 generated/> <cppm 模块名>
+#                                 [<STAGE=<slang stage>>] <相对 rgl/ 的 shader>...)
+#
+# `STAGE=` 是**可选**参数（缺省 = `compute`，故全部既有调用点一字不改）。存在的理由只有一条：
+# 本函数硬编码过 `-stage compute`，而 RT pipeline 的入口要 `-stage raygeneration`——把 RT 入口
+# 塞进那条名单会得到一份**按 compute 反射出来的错表**（slang 直接报"unknown stage"还是好的，
+# 真正怕的是它默默按 compute 反射出一份"看起来正常"的表）。用 `STAGE=` 前缀 token 而不是
+# `cmake_parse_arguments`：本仓 cmake 侧的既有纪律是"不声明命名参数、从 ARGN 手动取参"
+# （`cmake/RglSlang.cmake` 的 `compile_slang` 头注释写了原因：CMake 4 对固定参数个数与
+# UNPARSED 的行为在版本间变过）。
+#
 # compute entry point 的 binding 表。与 rgl_reflect_slang 的差别不是"另一条同类管线"，而是
 # **另一个问题**：那条反射 `*.slang` 契约文件的 struct 布局（C++ 要按它发字段），本条反射
 # `*.comp.slang` 入口的 binding 表（号 + 变量名 + 读写方向）。
@@ -74,16 +84,22 @@ function(rgl_reflect_compute_access product cppm_module)
     set(cppm "${GEN_SRC_DIR}/${cppm_module}.cppm")
     set(shader_args "")
     set(pair_ins "")
-    foreach(shard ${ARGN})
-        list(APPEND shader_args --shader "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
-        list(APPEND pair_ins "${CMAKE_CURRENT_SOURCE_DIR}/${shard}")
+    # 手动扫 ARGN：`STAGE=<x>` 取为 stage，其余按 shader 名单处理（缺省 compute）。
+    set(stage compute)
+    foreach(arg ${ARGN})
+        if(arg MATCHES "^STAGE=(.+)$")
+            set(stage "${CMAKE_MATCH_1}")
+        else()
+            list(APPEND shader_args --shader "${CMAKE_CURRENT_SOURCE_DIR}/${arg}")
+            list(APPEND pair_ins "${CMAKE_CURRENT_SOURCE_DIR}/${arg}")
+        endif()
     endforeach()
     add_custom_command(TARGET reflect PRE_BUILD
         COMMAND reflection_tool compute-access
                 ${shader_args}
                 --output ${json}
                 --output-cppm ${cppm} --module-name ${cppm_module}
-                --flags "${SLANG_FLAGS_STR} -no-codegen -entry main -stage compute"
+                --flags "${SLANG_FLAGS_STR} -no-codegen -entry main -stage ${stage}"
                 --include "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         VERBATIM)
     # glob 串不能含 `,`（PAIRS 的输入分隔符）或 `|`（产物/输入分隔符）——本仓路径不含。
@@ -184,15 +200,34 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)
 
+# GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
+#
+# 🔴 **为什么单开一条、而不是把 rt_gt.trace.slang 加进上面那份名单**：上面那条的 stage 是
+# compute，而 raygen 入口按 compute 反射会得到一份**看着正常但错**的表（本仓 slang 2026.16
+# 实测：`-stage compute` 编 `[shader("raygeneration")]` 不报错，只是按 compute 的反射口径出表）。
+# 产物另名（`rt_gt_access.json` / `rt_gt_bindings_generated`）同时解决了另一件事：两份 cppm 的
+# 模块附着名不同（`@compute_bindings_generated` / `@rt_gt_bindings_generated`），互不 ODR
+# ——已实测两个同名 `inline constexpr` 表在不同模块下符号分开、链接后各读各的。
+# ⚠ 产物 JSON 的 `note` 字面量仍写"compute entry point"（那句住在 reflection_tool 里，
+# 本刀不改工具）；本文件的**权威 stage 出处是上面这行 `STAGE=raygeneration`**，不是那句 note。
+rgl_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
+    STAGE=raygeneration
+    shaders/rt_gt.trace.slang)
+
 # 🔴 上面列出的全部 rgl_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
 # 洞（改了被 import 的 `*.slang` 不触发 SHA1 守卫 = 静默使用过期生成码），只是它落在布局
 # 契约上、比方向表更贵。本条管线用 glob 把这个洞堵上了，那些管线**本批不修**：改它们的输入
 # 集要重跑并复核全部已提交的 .cppm，是独立的一刀。账 → docs/compute_调研.md §7.11 末。
 
-# compute push constant 的 C++ struct（无 schema，理由见函数头注释）。八枚按名字典序列出。
+# compute push constant 的 C++ struct（无 schema，理由见函数头注释）。按名字典序列出
+# （条数不在这里抄：名单本身是真相源，抄一次漂一次——这行此前写"八枚"而实际已是十枚）。
 # 🔴 **不含 meshlet_cull.comp.slang**：它的 push（`cullPush` → MeshletCullPush）已由上面
 # meshlet_cull_schema.lua 那条 slang 管线产出，这里再产一份 = 给同一个契约造第二个真相源
 # （反向锚点 = tests/test_compute_push_layout.cppm）。
+# ⚠ `shaders/rt_gt.trace.slang` 是名单里**唯一非 compute** 的一枚（RT pipeline 的 raygen 入口）。
+# 它能进这条管线只因为本函数的 `--flags` 里**没有** `-entry`/`-stage`（push 反射走的是全局变量
+# 的 descriptor 布局，与入口 stage 无关，实测 size=12 / 三字段逐字段偏移正确）；上面
+# rgl_reflect_compute_access 那条**有** `-stage`，所以 rt_gt 在那儿必须单开一条。
 rgl_reflect_compute_push(compute_push_types_generated
     shaders/cull.comp.slang
     shaders/env_prefilter.comp.slang
@@ -201,6 +236,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/izb_create.comp.slang
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang
+    shaders/rt_gt.trace.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)
