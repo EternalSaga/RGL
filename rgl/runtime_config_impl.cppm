@@ -349,6 +349,7 @@ static void readUInt3Key(const sol::table& block, const char* key, std::array<ui
  */
 static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("rtgi.enabled");
+	trace.read.emplace_back("rtgi.reference");  // GT 门（刀 6-A），键表必须有它（否则未知键 lint 反向误报）
 	trace.read.emplace_back("rtgi.grid");  // 表名一条（llm_debug 先例）：present 采集会记它，键表必须有它
 	trace.read.emplace_back("rtgi.grid.aabb_min");
 	trace.read.emplace_back("rtgi.grid.aabb_max");
@@ -359,6 +360,9 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
 	readBoolKey(rtgi, "enabled", cfg.rtgiEnabled);
+	// GT 参考路径追踪的门（刀 6-A）：嵌在 enabled 之内（RT pipeline 依赖 acceleration_structure），
+	// 单独一枚门的理由 → runtime_config.cppm `rtgiReference` 声明处。
+	readBoolKey(rtgi, "reference", cfg.rtgiReference);
 	// 🔴 验证通道（刀 5b）：开 = 发射色无视资产、按 instanceIndex%3 循环成红/绿/蓝。
 	// 用途与"为什么默认关"的全文 → runtime_config.cppm `rtgiGridDebugEmitRgbCycle` 声明处。
 	readBoolKey(rtgi, "debug_emit_rgb_cycle", cfg.rtgiGridDebugEmitRgbCycle);

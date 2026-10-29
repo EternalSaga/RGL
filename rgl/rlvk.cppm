@@ -180,6 +180,9 @@ using vk::PhysicalDevicePresentTimingFeaturesEXT;  // Phase 9.3 feature 结构�
 using vk::PhysicalDeviceProperties;
 using vk::PhysicalDeviceProperties2;
 using vk::PhysicalDeviceRayQueryFeaturesKHR;      // RTGI 整组门：ray query 特性结构（vkdevice 成员）
+using vk::PhysicalDeviceRayTracingPipelineFeaturesKHR;  // GT 刀 6-A：RT pipeline 特性结构（独立门）
+using vk::PhysicalDeviceRayTracingPipelinePropertiesKHR;  // GT 刀 6-A：SBT/group 对齐是设备属性，
+                                                        //   写死即跨驱动崩（vkdevice 查询处注释）
 using vk::PhysicalDeviceRobustness2FeaturesKHR;
 using vk::PhysicalDeviceShaderCorePropertiesAMD;
 using vk::PhysicalDeviceShaderObjectFeaturesEXT;
@@ -227,6 +230,9 @@ using vk::QueryType;
 using vk::Queue;
 using vk::QueueFamilyProperties;
 using vk::QueueFlagBits;
+using vk::RayTracingPipelineCreateInfoKHR;      // GT 刀 6-A：RT pipeline 创建信息（首个 VkPipeline）
+using vk::RayTracingShaderGroupCreateInfoKHR;   // GT 刀 6-A：一个 shader group（raygen/closesthit/miss）
+using vk::RayTracingShaderGroupTypeKHR;         // GT 刀 6-A：eGeneral / eTrianglesHit
 using vk::Rect2D;
 using vk::RenderingAttachmentInfo;
 using vk::RenderingInfo;
@@ -242,6 +248,7 @@ using vk::ShaderEXT;
 using vk::ShaderModuleCreateInfo;
 using vk::ShaderStageFlagBits;
 using vk::SharingMode;
+using vk::StridedDeviceAddressRegionKHR;  // GT 刀 6-A：vkCmdTraceRaysKHR 的四段 SBT 区域描述
 using vk::StructureChain;
 using vk::StructureType;
 using vk::SubmitInfo;

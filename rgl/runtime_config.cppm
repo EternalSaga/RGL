@@ -708,6 +708,25 @@ export struct RuntimeConfig {
 	bool rtgiEnabled = false;
 
 	/**
+	 * RTGI **离线参考路径追踪（GT）**的设备侧门（configs/runtime.lua `rtgi.reference`，
+	 * RTGI GT 刀 6-A，默认 false）。开 = 额外启用 `VK_KHR_ray_tracing_pipeline` 扩展 +
+	 * `rayTracingPipeline` 特性，允许创建 ray tracing pipeline（GT 的独立派发路径）。
+	 *
+	 * 🔴 **为什么独立成一枚门、不并进 `rtgi.enabled`**（两条，第二条是可测的那条）：
+	 * ① 需求方不同：`rtgi.enabled` 服务实时三形式（ray query，plan 拍板 ⑤ 已裁），本门只服务
+	 *    一条永不进交付路径、没有帧时间预算的离线通路。
+	 * ② 多启一个扩展会**改变驱动的内部布局选择**（本文件 `rtgiEnabled` 注释与本仓
+	 *    `features.cppm` 头注释同一条理由）。并进 rtgi 门会打掉一条已实测事实：
+	 *    `rtgi.enabled=true` 出图与门关**逐位相同**（`docs/rtgi_gt_参考路径追踪.md` §5m）。
+	 *    独立成门 ⟹ 那条事实的门关/门开两档继续逐位相同，GT 的设备形态变化只在显式要时发生。
+	 *
+	 * 嵌套关系：本门**蕴含** `rtgiEnabled`——RT pipeline 规范上依赖 acceleration_structure，
+	 * `rtgi.enabled=false` 时本门即使为 true 也不启用任何东西（判据第一入参就是 rtgiOn，
+	 * 见 `features.cppm` 的 `rtPipelineSupported`；三态在启动日志 `Device rt_pipeline gate:` 一行）。
+	 */
+	bool rtgiReference = false;
+
+	/**
 	 * RTGI 探针网格烘焙的**网格参数**（configs/runtime.lua `rtgi.grid = { aabb_min/aabb_max/
 	 * res/rays_per_probe }`，RTGI 批 2 刀 5，决定 F）。**没有自己的门**——烘焙与探针同档
 	 * （`rtgiEnabled` 开才跑），这组键只给参数不给开关（再加一枚门 = "rtgi 开了但网格忘了开"

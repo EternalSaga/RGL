@@ -39,6 +39,7 @@ export struct OptionalFeatureSupport {
     bool deviceFaultExt = false;
     bool accelerationStructure = false;
     bool rayQuery = false;
+    bool rayTracingPipeline = false;
     bool calibratedTimestamps = false;
     bool calibratedTimestampsKhr = false;
     bool deferredHostOperations = false;
@@ -116,6 +117,10 @@ export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevi
     if (extensionAvailable(device, VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
         auto f_rayQuery = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceRayQueryFeaturesKHR>();
         s.rayQuery = f_rayQuery.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery != 0;
+    }
+    if (extensionAvailable(device, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)) {
+        auto f_rayTracingPipeline = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceRayTracingPipelineFeaturesKHR>();
+        s.rayTracingPipeline = f_rayTracingPipeline.get<vk::PhysicalDeviceRayTracingPipelineFeaturesKHR>().rayTracingPipeline != 0;
     }
     s.calibratedTimestamps = extensionAvailable(device, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     s.calibratedTimestampsKhr = extensionAvailable(device, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);

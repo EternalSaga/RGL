@@ -103,6 +103,11 @@ export class DeviceContext {
 	 *        链接**（不是"启了但没用"），这样出厂设备形态与"RT 代码不存在"逐位相同
 	 *        （docs/rtgi_plan.md §8 的硬性要求）。门开而设备能力不齐 = 整体不启用，回落同一形态。
 	 *        判定条件只写在 `features.cppm` 的 `rtgiSupported` 一处，本类不重写。
+	 * @param rtReferenceWanted 调用方**是否要**离线参考路径追踪（= `runtime.lua` 的
+	 *        `rtgi.reference`，默认 false）。🔴 独立的一枚门，不并进 `rtgi.enabled`：多启一个
+	 *        扩展会改变驱动内部布局选择，而 GT 是一条永不进交付路径的离线通路，不该让实时侧
+	 *        付设备形态变化的代价（理由全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
+	 *        它嵌在 rtgi 门之内：`rtgi.enabled=false` 时本门无从成立。
 	 * @note 失败路径：pickPhysicalDevice 失败 / precheckDevice 扩展或 feature 缺失抛
 	 *   std::runtime_error（describe() 带 [Code]）；raii Device / CommandPool 构造
 	 *   失败抛 vk::SystemError（createCommandPool 的 expected Error 分支是预留路径，
@@ -110,7 +115,8 @@ export class DeviceContext {
 	 *   时抛 bad_expected_access（打分制不查图形能力，故此路径理论可达；旧版此处是
 	 *   std::map::at 抛 out_of_range，语义相同、信息更少）
 	 */
-	DeviceContext(RGL::AppContext& vkInstance, bool faultPollWanted = false, bool rtgiWanted = false)
+	DeviceContext(RGL::AppContext& vkInstance, bool faultPollWanted = false, bool rtgiWanted = false,
+		bool rtReferenceWanted = false)
 		: vkInstance(vkInstance),
 		  physicalDevices(vkInstance.getInstance()),
 	  physicalDevice([result = RGL::pickPhysicalDevice(physicalDevices)]() {
@@ -156,11 +162,17 @@ export class DeviceContext {
 	  rtgiOn(RGL::rtgiSupported(rtgiWanted, optionalFeatures)),
 	  rtgiAsFeature(initRtgiAsFeature(rtgiOn)),
 	  rtgiRqFeature(initRtgiRqFeature(rtgiOn)),
+	  /** GT 参考路径追踪的 RT pipeline 整组门（🔴 必须先于下面的 feature 结构，同 rtgiOn
+	   *  与两个 RT 结构的关系）。判据吃上面的 rtgiOn 变量而非重算：RT pipeline 规范上依赖
+	   *  acceleration_structure，两处分叉不可能。条件只住在 features.cppm 一处。 */
+	  rtPipelineOn(RGL::rtPipelineSupported(rtgiOn, rtReferenceWanted, optionalFeatures)),
+	  rtPipelineFeature(initRtPipelineFeature(rtPipelineOn)),
 	  /** 校验前移：必须在 raii::Device 构造（device 成员）之前——feature/extension
 	   * 不支持时 raii 构造器先抛 vk::SystemError（不透明），自定义 Error 路径不可达
 	   *（旧实现在构造体校验 = 失败路径死代码）。本成员只为钉死初始化顺序。 */
 	  checked(precheckDevice(*physicalDevice, featuresChain)),
-	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature)),
+	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature,
+		  rtReferenceWanted, rtPipelineOn, rtPipelineFeature)),
 		  graphicsQueue(queueManager.getQueue(device).value()),
 		  graphicsCommandPool(createCommandPool(device, queueManager.getFamilyIndex(),
 			  vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
@@ -264,6 +276,35 @@ export class DeviceContext {
 	 *  区分它们看启动日志的 `Device rtgi gate:` 一行）
 	 */
 	[[nodiscard]] bool rtgiEnabled() const { return rtgiOn; }
+
+	/**
+	 * GT 参考路径追踪的 RT pipeline 整组门是否生效（判据只住在 features.cppm 的
+	 * rtPipelineSupported 一处，本类不重算，因此与第四条 RT 扩展的启用、其 feature 结构的
+	 * 链接同源，不可能分叉）。
+	 *
+	 * 与 `rtgiEnabled()` 的嵌套关系：本门为真 **蕴含** `rtgiEnabled()` 为真（RT pipeline
+	 * 规范上依赖 acceleration_structure，`rtPipelineSupported` 的第一入参就是 rtgiOn）。
+	 * @return true = 可建 ray tracing pipeline（扩展已启用、特性已链接）
+	 */
+	[[nodiscard]] bool rtPipelineEnabled() const { return rtPipelineOn; }
+
+	/**
+	 * 查询 RT pipeline 的 shader group / SBT 对齐事实（GT 建 shader binding table 用）。
+	 *
+	 * 🔴 **每次现查、不缓存、更不写死**：这块属性全仓此前从未查询过（GT 刀 6-A 是第一个消费
+	 * 者），而 `vkCmdTraceRaysKHR` 要求每个 SBT region offset 是 `shaderGroupBaseAlignment`
+	 * 的倍数、每个 stride 是 `shaderGroupHandleSize` 的倍数且 ≤ `maxShaderGroupStride`。
+	 * 把这几个数抄进代码 = 换驱动即崩（RADV / NV / ANV 三驱动是本项目的既定支持面）。
+	 * 调用频次 = 启动期建一次表，现查的代价可忽略，换来的是"没有第二个真相源"。
+	 * @pre rtPipelineEnabled()（门没开时该扩展未启用，它的属性块不在支持面内）
+	 * @return 属性块（按值返回，调用方持有）
+	 */
+	[[nodiscard]] vk::PhysicalDeviceRayTracingPipelinePropertiesKHR queryRtPipelineProperties() const {
+		const auto props = getPhysicalDevice().getProperties2<
+			vk::PhysicalDeviceProperties2,
+			vk::PhysicalDeviceRayTracingPipelinePropertiesKHR>();
+		return props.get<vk::PhysicalDeviceRayTracingPipelinePropertiesKHR>();
+	}
 
    private:
 	/**
@@ -447,35 +488,49 @@ export class DeviceContext {
 	}
 
 	/**
-	 * 创建 raii Device：先按支持位条件链接 optional feature 结构进 required 链尾（见
-	 * 体内注释），再组装 DeviceCreateInfo（pNext = required 链头、queue create infos
-	 * 来自 QueueFamilyManager、扩展 = required 恒启用 + optional 按探测追加）并打日志，
-	 * 最后构造 raii Device。
-	 * @param physicalDevice 待创建的设备
-	 * @param queueManager 队列 family 管理器（读 queue create infos；priorities 是其
-	 *   成员，须比 vkCreateDevice 长寿——作为 DeviceContext 成员满足）
-	 * @param featuresChain required feature 链（本函数把链尾 pNext 写为 optional 链头）
-	 * @param optionalFeatures 可选 feature 支持位（与扩展启用同源，见 getDeviceExtensions）
-	 * @param eds3Feature edS3 feature 结构（depthClipEnable 置位时链接）
-	 * @param depthClipBaseFeature 旧扩展 base feature 结构（depthClipBase 置位时链接）
-	 * @param robustness2Feature robustness2 feature 结构（两位支持位任一置位时链接）
-	 * @param presentTimingFeature present_timing feature 结构（组门置位时链接）
-	 * @param presentId2Feature present_id2 feature 结构（与 present_timing 同组门链接）
-	 * @param deviceFaultSupport device fault 探测结论（决定链接哪一个后端结构，none = 都不链）
-	 * @param deviceFaultKhrFeature device fault KHR feature 结构（backend==khr 时链接）
-	 * @param deviceFaultExtFeature device fault EXT feature 结构（backend==ext 时链接）
-	 * @param rtgiWanted 配置门（= `runtime.lua` 的 `rtgi.enabled`）；只用于日志区分
-	 *   「门没要」与「门要了但能力不齐」两种关态，不参与链接判据（判据 = 下面的 rtgiOn）
-	 * @param rtgiOn RTGI 整组门决策（rtgiSupported 的结果；与 getDeviceExtensions 的三条
-	 *   扩展启用同一个值）——false = 两个 RT 结构都不链接
-	 * @param rtgiAsFeature acceleration_structure feature 结构（rtgiOn 为真时链接）
-	 * @param rtgiRqFeature ray_query feature 结构（与 rtgiAsFeature 同门链接）
-	 * @return 创建好的 raii Device
-	 * @note 扩展/feature 支持须先经 precheckDevice（校验前移，见构造器）；raii 构造
-	 *   失败抛 vk::SystemError
+	 * GT 参考路径追踪的 ray_tracing_pipeline feature 结构初始化（sType + 门置位）。
+	 *
+	 * 入参是**已算好的决策**（rtPipelineOn 成员），本函数不重算门：条件只住在 features.cppm
+	 * 的 rtPipelineSupported 一处，与 getDeviceExtensions 的第四条扩展启用因此不可能分叉。
+	 * 门关 = 结构照旧构造但**不进 pNext 链**，设备看不到任何 RT pipeline 特性结构。
+	 * @param rtPipelineOn RT pipeline 整组门决策（RTGI 门 × 配置门 × 设备能力）
+	 * @return feature 结构（存入 rtPipelineFeature 成员，门开才链接进链尾）
 	 */
-	static vk::raii::Device createDevice(const vk::raii::PhysicalDevice& physicalDevice,
-		RGL::QueueFamilyManager& queueManager,
+	static vk::PhysicalDeviceRayTracingPipelineFeaturesKHR initRtPipelineFeature(bool rtPipelineOn) {
+		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR f{};
+		f.sType = vk::StructureType::ePhysicalDeviceRayTracingPipelineFeaturesKHR;
+		f.rayTracingPipeline = rtPipelineOn ? VK_TRUE : VK_FALSE;
+		return f;
+	}
+
+	/**
+	 * 把 optional feature 结构**按各自扩展是否启用**条件链接进 required 链尾（createDevice 的一步）。
+	 *
+	 * 🔴 本函数存在的理由是那条 UB 红线：vkCreateDevice 的 pNext 链只能含「已启用扩展」的
+	 * feature 结构——FALSE 结构挂未启用扩展 = 未定义行为（RADV 实测启动后首次分配即崩）。
+	 * 故每个 if 的判据必须与 features.cppm `getDeviceExtensions` 里那条扩展的启用判据**同值**；
+	 * 同源的做法是判据只住在 features.cppm 的少数几个函数里、本函数只吃它们的结果
+	 *（`rtgiOn` / `rtPipelineOn` 由构造器算好后传入，本函数不重算，因此不可能与扩展启用分叉）。
+	 *
+	 * 抽出来（而不是留在 createDevice 体内）的直接动机是函数体行数红线，顺带的收益是
+	 *「谁进链」成为一处可整体阅读的事实，而不是散在设备创建流里的十来个 if。
+	 * @param featuresChain required feature 链（本函数写它的链尾 pNext）
+	 * @param optionalFeatures 可选 feature 支持位（前四组的判据来源）
+	 * @param eds3Feature edS3 结构（depthClipEnable 或保守光栅动态模式任一支持时链接）
+	 * @param depthClipBaseFeature 旧 depth clip 底座结构（VUID-07451，与 edS3 须同开）
+	 * @param robustness2Feature robustness2 结构（两位支持位任一置位时链接）
+	 * @param presentTimingFeature present_timing 结构（整组门置位时链接）
+	 * @param presentId2Feature present_id2 结构（与 present_timing 同组门链接）
+	 * @param deviceFaultSupport device fault 探测结论（决定链哪一条，none = 都不链）
+	 * @param deviceFaultKhrFeature device fault KHR 结构（backend==khr 时链接）
+	 * @param deviceFaultExtFeature device fault EXT 结构（backend==ext 时链接）
+	 * @param rtgiOn RTGI 整组门决策（真 = 链下面两个 RT 结构）
+	 * @param rtgiAsFeature acceleration_structure 结构（rtgiOn 为真时链接）
+	 * @param rtgiRqFeature ray_query 结构（与 rtgiAsFeature 同门链接）
+	 * @param rtPipelineOn GT 的 RT pipeline 整组门决策（真 = 链 rtPipelineFeature）
+	 * @param rtPipelineFeature ray_tracing_pipeline 结构（rtPipelineOn 为真时链接）
+	 */
+	static void linkOptionalFeatures(
 		RGL::FeatureChain& featuresChain,
 		const RGL::OptionalFeatureSupport& optionalFeatures,
 		vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT& eds3Feature,
@@ -486,14 +541,13 @@ export class DeviceContext {
 		const RGL::DeviceFaultSupport& deviceFaultSupport,
 		vk::PhysicalDeviceFaultFeaturesKHR& deviceFaultKhrFeature,
 		vk::PhysicalDeviceFaultFeaturesEXT& deviceFaultExtFeature,
-		bool rtgiWanted,
 		bool rtgiOn,
 		vk::PhysicalDeviceAccelerationStructureFeaturesKHR& rtgiAsFeature,
-		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature) {
-		// 条件链接 optional feature 结构进 required 链尾（spec：vkCreateDevice pNext 链只含
-		// "已启用扩展"的 feature 结构——FALSE 结构挂未启用扩展 = UB，RADV 实测启动后首次分配
-		// 即崩）。仅启用者链接；未启用 = 链尾保持 nullptr。扩展启用（getDeviceExtensions）
-		// 与本链接同源一致（都按 optionalFeatures）。
+		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature,
+		bool rtPipelineOn,
+		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR& rtPipelineFeature) {
+		// 仅启用者链接；未启用 = 链尾保持 nullptr。扩展启用（getDeviceExtensions）与本链接
+		// 同源一致（都按 optionalFeatures / 同名的门决策）。
 		void* optHead = nullptr;
 		if (optionalFeatures.depthClipBase) { depthClipBaseFeature.pNext = optHead; optHead = &depthClipBaseFeature; }
 		if (optionalFeatures.depthClipEnable || optionalFeatures.conservativeRasterizationDynamic) {
@@ -519,14 +573,78 @@ export class DeviceContext {
 			break;  // 整模块 no-op：不链任何结构
 		}
 		// RTGI 整组门（与 getDeviceExtensions 的三条扩展启用同一个 rtgiOn）：门开才把两个 RT
-		// 特性结构挂进链尾。两处判据必须同值：这里链了而那三条扩展没启用 = "链了未启用扩展的
-		// 结构" = 未定义行为（见上方 spec 注释）。门关 = 一个都不链、一个扩展也不启，
-		// 设备形态因此与"RT 代码不存在"相同。
+		// 特性结构挂进链尾。门关 = 一个都不链、一个扩展也不启，设备形态与"RT 代码不存在"相同。
 		if (rtgiOn) {
 			rtgiRqFeature.pNext = optHead; optHead = &rtgiRqFeature;
 			rtgiAsFeature.pNext = optHead; optHead = &rtgiAsFeature;
 		}
+		// GT 的 RT pipeline 特性结构（与第四条扩展启用同一个 rtPipelineOn）。门关 = 不链、
+		// 该扩展也不启，设备形态与"GT 代码不存在"相同。
+		if (rtPipelineOn) {
+			rtPipelineFeature.pNext = optHead; optHead = &rtPipelineFeature;
+		}
 		featuresChain.get<RGL::FeatureChainTail>().pNext = optHead;
+	}
+
+	/**
+	 * 创建 raii Device：先按支持位条件链接 optional feature 结构进 required 链尾（见
+	 * 体内注释），再组装 DeviceCreateInfo（pNext = required 链头、queue create infos
+	 * 来自 QueueFamilyManager、扩展 = required 恒启用 + optional 按探测追加）并打日志，
+	 * 最后构造 raii Device。
+	 * @param physicalDevice 待创建的设备
+	 * @param queueManager 队列 family 管理器（读 queue create infos；priorities 是其
+	 *   成员，须比 vkCreateDevice 长寿——作为 DeviceContext 成员满足）
+	 * @param featuresChain required feature 链（本函数把链尾 pNext 写为 optional 链头）
+	 * @param optionalFeatures 可选 feature 支持位（与扩展启用同源，见 getDeviceExtensions）
+	 * @param eds3Feature edS3 feature 结构（depthClipEnable 置位时链接）
+	 * @param depthClipBaseFeature 旧扩展 base feature 结构（depthClipBase 置位时链接）
+	 * @param robustness2Feature robustness2 feature 结构（两位支持位任一置位时链接）
+	 * @param presentTimingFeature present_timing feature 结构（组门置位时链接）
+	 * @param presentId2Feature present_id2 feature 结构（与 present_timing 同组门链接）
+	 * @param deviceFaultSupport device fault 探测结论（决定链接哪一个后端结构，none = 都不链）
+	 * @param deviceFaultKhrFeature device fault KHR feature 结构（backend==khr 时链接）
+	 * @param deviceFaultExtFeature device fault EXT feature 结构（backend==ext 时链接）
+	 * @param rtgiWanted 配置门（= `runtime.lua` 的 `rtgi.enabled`）；只用于日志区分
+	 *   「门没要」与「门要了但能力不齐」两种关态，不参与链接判据（判据 = 下面的 rtgiOn）
+	 * @param rtgiOn RTGI 整组门决策（rtgiSupported 的结果；与 getDeviceExtensions 的三条
+	 *   扩展启用同一个值）——false = 两个 RT 结构都不链接
+	 * @param rtgiAsFeature acceleration_structure feature 结构（rtgiOn 为真时链接）
+	 * @param rtgiRqFeature ray_query feature 结构（与 rtgiAsFeature 同门链接）
+	 * @param rtReferenceWanted GT 配置门（= `runtime.lua` 的 `rtgi.reference`）；同样只用于日志
+	 *   区分「门没要」与「门要了但能力不齐」，不参与链接判据（判据 = 下面的 rtPipelineOn）
+	 * @param rtPipelineOn RT pipeline 整组门决策（rtPipelineSupported 的结果；与 getDeviceExtensions
+	 *   的第四条扩展启用同一个值）——false = 该特性结构不链接
+	 * @param rtPipelineFeature ray_tracing_pipeline feature 结构（rtPipelineOn 为真时链接）
+	 * @return 创建好的 raii Device
+	 * @note 扩展/feature 支持须先经 precheckDevice（校验前移，见构造器）；raii 构造
+	 *   失败抛 vk::SystemError
+	 */
+	static vk::raii::Device createDevice(const vk::raii::PhysicalDevice& physicalDevice,
+		RGL::QueueFamilyManager& queueManager,
+		RGL::FeatureChain& featuresChain,
+		const RGL::OptionalFeatureSupport& optionalFeatures,
+		vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT& eds3Feature,
+		vk::PhysicalDeviceDepthClipEnableFeaturesEXT& depthClipBaseFeature,
+		vk::PhysicalDeviceRobustness2FeaturesKHR& robustness2Feature,
+		vk::PhysicalDevicePresentTimingFeaturesEXT& presentTimingFeature,
+		vk::PhysicalDevicePresentId2FeaturesKHR& presentId2Feature,
+		const RGL::DeviceFaultSupport& deviceFaultSupport,
+		vk::PhysicalDeviceFaultFeaturesKHR& deviceFaultKhrFeature,
+		vk::PhysicalDeviceFaultFeaturesEXT& deviceFaultExtFeature,
+		bool rtgiWanted,
+		bool rtgiOn,
+		vk::PhysicalDeviceAccelerationStructureFeaturesKHR& rtgiAsFeature,
+		vk::PhysicalDeviceRayQueryFeaturesKHR& rtgiRqFeature,
+		bool rtReferenceWanted,
+		bool rtPipelineOn,
+		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR& rtPipelineFeature) {
+		// optional feature 结构的条件链接（谁进 pNext 链这条不变量整体住 linkOptionalFeatures，
+		// 含「链了未启用扩展的结构 = UB」那条红线）。门决策 rtgiOn / rtPipelineOn 由构造器传入，
+		// 本函数不重算，因此与 getDeviceExtensions 的扩展启用不可能分叉。
+		linkOptionalFeatures(featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature,
+			robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport,
+			deviceFaultKhrFeature, deviceFaultExtFeature, rtgiOn, rtgiAsFeature, rtgiRqFeature,
+			rtPipelineOn, rtPipelineFeature);
 
 		// core 可选特性（与上面 optional 扩展结构的条件链接不同：VkPhysicalDeviceFeatures2
 		// 本身就是 required 链头，无需挂链，按探测结果直接置位）：不支持 = 恒 FALSE，
@@ -598,6 +716,12 @@ export class DeviceContext {
 				"deferredHostOps={} -> enabled={}（关 = 一个 RT 扩展都不启用、一个 RT 特性结构都不链）",
 				rtgiWanted, optionalFeatures.accelerationStructure, optionalFeatures.rayQuery,
 				optionalFeatures.deferredHostOperations, rtgiOn);
+			// GT 的 RT pipeline 门**恒打一行**（同 rtgi 门的纪律：三种形态必须一眼可分）。
+			// 它嵌在 rtgi 门之内，故 wanted=true 而 enabled=false 有两种成因（rtgi 门本身没开 /
+			// 设备不支持 rayTracingPipeline）——把 rtgiOn 一并打出来，排查不必回头翻上一行。
+			logger->info("Device rt_pipeline gate: wanted={} rayTracingPipeline={} rtgiOn={} "
+				"-> enabled={}（关 = 第四条 RT 扩展不启用、其特性结构不链接）",
+				rtReferenceWanted, optionalFeatures.rayTracingPipeline, rtgiOn, rtPipelineOn);
 		}
 
 		return vk::raii::Device(physicalDevice, deviceCreateInfo);
@@ -652,6 +776,11 @@ export class DeviceContext {
 	bool rtgiOn = false;
 	vk::PhysicalDeviceAccelerationStructureFeaturesKHR rtgiAsFeature;
 	vk::PhysicalDeviceRayQueryFeaturesKHR rtgiRqFeature;
+	/// GT 参考路径追踪的 RT pipeline 整组门决策 + 它的 feature 结构（成员 = 与 DeviceContext
+	/// 同生命周期这一条规则同样适用：createDevice 按门条件链接进 pNext 链，门关则不链）。
+	/// 🔴 声明顺序须后于 rtgiOn —— 它的初值吃 rtgiOn（嵌套门，见 features.cppm rtPipelineSupported）。
+	bool rtPipelineOn = false;
+	vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rtPipelineFeature;
 	bool checked;  // 仅用于钉死初始化顺序：precheckDevice 先于 device 构造（见构造器）
 	vk::raii::Device device;  // raii Device（初始化列表由 createDevice 构造；扩展/feature 校验已前移到 checked）
 	vk::Queue graphicsQueue;  // 图形队列（vk::Queue C 句柄，按值）；主渲染队列，也是**唯一**队列

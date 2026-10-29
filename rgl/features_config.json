@@ -61,7 +61,8 @@
         {"vk_type": "vk::PhysicalDeviceFaultFeaturesEXT", "path": "deviceFaultVendorBinary", "field": "deviceFaultVendorBinaryExt", "extension": "VK_EXT_DEVICE_FAULT_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceFaultFeaturesEXT", "path": "deviceFault", "field": "deviceFaultExt", "extension": "VK_EXT_DEVICE_FAULT_EXTENSION_NAME"},
         {"vk_type": "vk::PhysicalDeviceAccelerationStructureFeaturesKHR", "path": "accelerationStructure", "field": "accelerationStructure", "extension": "VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME"},
-        {"vk_type": "vk::PhysicalDeviceRayQueryFeaturesKHR", "path": "rayQuery", "field": "rayQuery", "extension": "VK_KHR_RAY_QUERY_EXTENSION_NAME"}
+        {"vk_type": "vk::PhysicalDeviceRayQueryFeaturesKHR", "path": "rayQuery", "field": "rayQuery", "extension": "VK_KHR_RAY_QUERY_EXTENSION_NAME"},
+        {"vk_type": "vk::PhysicalDeviceRayTracingPipelineFeaturesKHR", "path": "rayTracingPipeline", "field": "rayTracingPipeline", "extension": "VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME"}
     ],
     "optional_extensions": [
         {"field": "calibratedTimestamps", "extension": "VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"},

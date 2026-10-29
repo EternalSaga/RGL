@@ -99,7 +99,9 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
  * deferred_host_operations 没有 feature 位（故它是 optional_extensions 的纯扩展位），
  * 但它是前两条的 depends 前置，规范上必须一起启用，缺一即 vkCreateDevice 失败。
  *
- * ⚠ 本函数**不含** ray tracing pipeline：本路线只用 ray query（docs/rtgi_plan.md §8 拍板⑤），
+ * ⚠ 本函数**不含** ray tracing pipeline：**实时路线**只用 ray query（docs/rtgi_plan.md §8 拍板⑤，
+ * 该裁决对实时侧照旧有效）。RT pipeline 由下面另一枚门 `rtPipelineSupported` 单独启用——
+ * 它的唯一需求方是离线参考路径追踪（GT），理由与实时性能无关 → docs/rtgi_gt_参考路径追踪.md §5 前置 2。
  * 也不含 VK_KHR_buffer_device_address：本仓已启 Vulkan 1.2 核心的 bufferDeviceAddress 特性位。
  *
  * @param wanted 调用方**是否要** RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
@@ -111,6 +113,26 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
  */
 export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
 	return wanted && opt.accelerationStructure && opt.rayQuery && opt.deferredHostOperations;
+}
+
+/**
+ * 离线参考路径追踪（GT）的 RT pipeline 整组门：在 RTGI 门**已开**的前提下，额外启用
+ * `VK_KHR_ray_tracing_pipeline` 扩展 + `rayTracingPipeline` 特性。
+ *
+ * 🔴 **为什么是独立的一枚门、而不是并进 `rtgi.enabled`**：多启一个扩展会改变驱动的内部布局
+ * 选择（本文件头注释同一条理由），并进 rtgi 门会打掉一条今天刚实测的事实——
+ * `rtgi.enabled=true` 出图与门关**逐位相同**（`docs/rtgi_gt_参考路径追踪.md` §5m，根因是尚无
+ * 着色器读探针输出）。GT 是一条永不进交付路径的离线通路，它的需求不该让实时侧付设备形态变化的代价。
+ *
+ * @param rtgiOn 上面 `rtgiSupported` 的结果（RT pipeline 规范上依赖 acceleration_structure
+ *        扩展与特性，门没开时本门**无从成立**——不是"降级启用"，是根本不启用）
+ * @param wanted 调用方**是否要**参考路径追踪（= `runtime.lua` 的 `rtgi.reference`，默认 false）
+ * @param opt queryOptionalFeatures 探测结果
+ * @return true = RTGI 门开、本门要、且设备支持 rayTracingPipeline（可启用第四条扩展 + 链接
+ *         第三个特性结构）；任一不满足 = false = 设备形态与"GT 代码不存在"相同
+ */
+export bool rtPipelineSupported(bool rtgiOn, bool wanted, const OptionalFeatureSupport& opt) {
+	return rtgiOn && wanted && opt.rayTracingPipeline;
 }
 
 /**
@@ -148,9 +170,12 @@ export bool conservativeModeDynamicSupported(const OptionalFeatureSupport& opt) 
  * @param opt queryOptionalFeatures 探测结果
  * @param rtgiWanted 调用方是否要 RT 能力（= `runtime.lua` 的 `rtgi.enabled`，默认 false）。
  *        只作为入参喂给 rtgiSupported，本函数不自己判"驱动支持"——见该函数注释。
+ * @param rtReferenceWanted 调用方是否要离线参考路径追踪（= `runtime.lua` 的 `rtgi.reference`，
+ *        默认 false）。只在 rtgiWanted 已成立时才可能生效，见 `rtPipelineSupported`。
  * @return 待启用扩展列表（必需 + 命中的可选）
  */
-export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport& opt, bool rtgiWanted = false) {
+export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport& opt, bool rtgiWanted = false,
+	bool rtReferenceWanted = false) {
 	auto extensions = kDeviceExtensions();
 	if (opt.depthClipEnable || opt.conservativeRasterizationDynamic)
 		extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);  // 底座：depthClip 动态化与保守光栅动态模式共用（批 11.3 1b）
@@ -185,10 +210,18 @@ export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport
 	// 同一个判定。deferred_host_operations 没有 feature 结构（纯扩展启用），但它是另两条的
 	// depends 前置——实测只删它：vkCreateDevice 报「Missing extension required to enable
 	// device extension VK_KHR_acceleration_structure」（冒烟 errors=1，2026-10-27）。
-	if (rtgiSupported(rtgiWanted, opt)) {
+	// 🔴 决策只算一次并存进 rtgiOn：下面第四条扩展的判据**吃这个变量**，
+	// 两处分叉（这里启 AS、那里没启 AS 就启 pipeline）在类型上不可能。
+	const bool rtgiOn = rtgiSupported(rtgiWanted, opt);
+	if (rtgiOn) {
 		extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 		extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 		extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+	}
+	// GT 参考路径追踪的第四条扩展（独立门，理由见 rtPipelineSupported 头注释）。它规范上
+	// 依赖 acceleration_structure，故判据第一入参直接吃上面的 rtgiOn，不重算。
+	if (rtPipelineSupported(rtgiOn, rtReferenceWanted, opt)) {
+		extensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
 	}
 	return extensions;
 }
