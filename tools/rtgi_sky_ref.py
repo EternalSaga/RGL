@@ -970,6 +970,72 @@ def main() -> int:
     # 且 golden 序列有**前缀性质**：低档 R 条 = 高档 4R 条的前 R 条；闭式侧已在用
     # `dev(R)/dev(4R) ≥ 1.5` 验 1/√N）。⟹ 同一份 .bin 里就装着两档，不用重烘就能量出
     # 「表示误差」与「采样误差」各自随 N 怎么走——而这正是「该换表示还是该加射线」的判据。
+    # ── ①i 🔴 误差搬到**余弦卷积之后**（辐照度域）再量一遍
+    # 验一句我写进 §5e 却**没测**的话：「三种表示吃同一个卷积，比较结论不受影响」。
+    # 卷积对 l=2 阻尼到 0.25（A = [π, 2π/3×3, π/4×5]，逐字照 `scene.slang::irradianceSH`）。
+    # 若误差主要住在高阶，卷积后排名就变 ⟹ ①g 选的型白选。
+    # 更要紧：**辐照度才是要显示的量**，验收线只能定在这个域（债-175 答不出，正因 SH9 不是物理量）。
+    A_L = (math.pi,
+           2.0 * math.pi / 3.0, 2.0 * math.pi / 3.0, 2.0 * math.pi / 3.0,
+           math.pi / 4.0, math.pi / 4.0, math.pi / 4.0, math.pi / 4.0, math.pi / 4.0)
+    S3 = 1.0 / math.sqrt(3.0)
+    NORMALS = ((1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0),
+               (0.0, 0.0, 1.0), (0.0, 0.0, -1.0),
+               (S3, S3, S3), (-S3, S3, -S3), (S3, -S3, -S3), (-S3, -S3, S3))
+    YN = [[sh9(l, n[0], n[1], n[2]) * A_L[l] for l in range(9)] for n in NORMALS]
+
+    def irr(c, j):
+        """余弦卷积后沿第 j 个法向的辐照度：E(n) = Σ_l A_l·c_l·Y_l(n)。"""
+        return [sum(c[l][ch] * YN[j][l] for l in range(9)) for ch in range(3)]
+
+    order_g = sorted((lab for lab, _ in REPS),
+                     key=lambda x: max(est_err[x][j] for j in REALISTIC))
+    rank_g = {lab: k + 1 for k, lab in enumerate(order_g)}
+    print(f"\n════ ①i 🔴 同一个型，误差改在**辐照度域**量（余弦卷积之后）════")
+    print(f"  {'表示':<14} " + " ".join(f"{n[:9]:>10}" for n, _ in MASKS) + "   ①g 系数域名次")
+    irr_err = {}
+    for lab, lrep in REPS:
+        acc_by_mask = {}
+        for name, mf in MASKS:
+            acc_e = [[0.0, 0.0, 0.0] for _ in range(9)]
+            for k, d in enumerate(dirs):
+                if not mf(d):
+                    continue
+                c = lrep(d)
+                if c is None:
+                    continue
+                for l in range(9):
+                    yw = YD[k][l]
+                    for ch in range(3):
+                        acc_e[l][ch] += c[ch] * yw
+            sc_e = 4.0 * PI / len(dirs)
+            t = tru[name]
+            scale = max(math.sqrt(sum(v * v for v in irr(t, j))) for j in range(len(NORMALS)))
+            e = 0.0
+            for j in range(len(NORMALS)):
+                er = irr(acc_e, j)
+                et = irr(t, j)
+                d2 = sum((er[ch] * sc_e - et[ch]) ** 2 for ch in range(3))
+                e = max(e, (math.sqrt(d2) / scale) if scale > 0.0 else 0.0)
+            acc_by_mask[name] = e
+        irr_err[lab] = [acc_by_mask[n] for n, _ in MASKS]
+        print(f"  {lab:<14} " + " ".join(f"{v * 100:>9.2f}%" for v in irr_err[lab])
+              + f"   {'':>12}#{rank_g[lab]}")
+    best_irr = min((lab for lab, _ in REPS),
+                   key=lambda k: max(irr_err[k][j] for j in REALISTIC))
+    print("  🔴 表里是**辐照度域**误差，末列是 ①g（系数域）的名次。")
+    print(f"  🏆 辐照度域最优 **{best_irr}**"
+          f"（{max(irr_err[best_irr][j] for j in REALISTIC) * 100:.2f}%） vs "
+          f"系数域最优 **{best_lab}**")
+    same = best_irr == best_lab
+    print(f"  {'✅ 两者一致 ⟹ §5e 那句「不受影响」侥幸没错（但仍不该不测就写进文档）' if same else '🔴 两者不一致 ⟹ §5e 那句断言是错的，选型须按本表重做'}")
+    # 排名是否整体漂移（不只最优项）
+    order_irr = sorted((lab for lab, _ in REPS), key=lambda k: max(irr_err[k][j] for j in REALISTIC))
+    moved = [(lab, rank_g[lab], order_irr.index(lab) + 1) for lab, _ in REPS
+             if abs(rank_g[lab] - (order_irr.index(lab) + 1)) >= 3]
+    if moved:
+        print("  ⚠ 名次漂移 ≥3 的表示：" + "、".join(f"{l} #{a}→#{b}" for l, a, b in moved))
+
     print(f"\n════ ①h 误差随射线数 N 的衰减（前缀性质 ⟹ 同一份 .bin 内的两档）════")
     print(f"  {'表示':<14} {'N=256':>10} {'N=1024':>10} {'比值':>8}   判读")
     for lab in ("直接采样", "C 带限", best_lab):
