@@ -358,19 +358,35 @@ def echo_of(tail: str) -> tuple[float, ...] | None:
     return tuple(float(x) for x in m.groups()) if m else None
 
 
-def confirm_factory(want: tuple[float, ...]):
+def literal_triple(literal: str) -> tuple[float, ...]:
+    """把写进 lua 的字面量 `{a,b,c}` 读回三元组 = **引擎该回显的那三个数**。
+
+    🔴 期望值必须从**我们真正写出去的那个串**推，而不是从请求的浮点数推：字面量按 `%.6g`
+    落盘（`1.0019788953513633` → `1.00198`），引擎解析的是那个 6 位数。拿原始浮点去比回显
+    会**必然不等**——本工具第一次在非整档增益上跑就死在这（2026-10-29，SSR 机位出图脚本）。
+    """
+    return tuple(float(x) for x in re.findall(r"[-+0-9.eE]+", literal))
+
+
+def confirm_factory(literal: str, want: tuple[float, ...] | None = None):
     """生成 cfgscan 的 confirm：等到回显出现，且三个值**正是**要注入的那三个。
 
     🔴 值不对时**当场 raise**而不是返回 False 继续等：回显行一旦写出来就是终态，等下去只会
     超时，而超时的归因是"这个键没接进热重载白名单"——那是**假归因**，会把"接错了带"读成
     "根本没接"。
     """
+    exp = literal_triple(literal)
+    if want is not None and any(abs(a - b) > 1e-5 * max(1.0, abs(b))
+                                for a, b in zip(exp, want)):
+        raise ToolError(f"注入字面量 {literal} 读回 {exp} 与请求的 {want} 对不上 —— "
+                        "本工具的档位换算 / 字面量生成坏了（不是引擎的错）")
+
     def confirm(tail: str) -> bool:
         got = echo_of(tail)
         if got is None:
             return False
-        if got != want:
-            raise ToolError(f"热重载回显 {got} ≠ 要注入的 {want} —— 引擎读到的不是本档"
+        if got != exp:
+            raise ToolError(f"热重载回显 {got} ≠ 写进配置的 {exp} —— 引擎读到的不是本档"
                             "（键被同名键盖掉 / 解析顺序问题），整张表的分带归因不作数")
         return True
 
@@ -477,6 +493,27 @@ def selftest(quiet: bool = False) -> None:
     if gain_literal(None, 1.0) != "{1,1,1}":
         raise ToolError("selftest: 恒等档字面量不是 {1,1,1}（收尾复核那一档会写错）")
     say("注入字面量 ok")
+
+    # ⑥b 🔴 **非整档**增益的字面量往返（2026-10-29 实测死过：拿原始浮点去比引擎按 6 位有效
+    #     数字打出的回显 ⟹ 必然不等，SSR 机位出图脚本第一次跑就炸在这）。判据 = 期望值必须从
+    #     **真正写进配置的那个串**推；同时"字面量与请求值差太多"仍要能红（那是换算坏了）。
+    want_odd = (1.0 + 0.001 / 0.505332, 1.0, 1.0)
+    lit_odd = gain_literal("l0", want_odd[0])
+    if literal_triple(lit_odd) == want_odd:
+        raise ToolError(f"selftest: 字面量 {lit_odd} 竟精确等于原始浮点 —— %.6g 没生效？")
+    try:
+        confirm_factory(lit_odd, want_odd)
+    except ToolError as exc:
+        raise ToolError(f"selftest: 非整档增益被档位换算自检误杀（容差不该比 6 位有效数字更严）：{exc}")
+    if literal_triple("{1.00198,1,1}") != (1.00198, 1.0, 1.0):
+        raise ToolError("selftest: literal_triple 解析字面量坏了")
+    try:
+        confirm_factory("{1,1.05,1}", (1.0, 1.5, 1.0))   # 带放错 = 必须红
+        raise ToolError("selftest: 字面量与请求值差 50% 竟没被抓住 = 那条换算判据是摆设")
+    except ToolError as exc:
+        if "摆设" in str(exc):
+            raise
+    say("非整档字面量往返 ok（含反向用例：带放错必须红）")
 
     # ⑦ 🔴 日志契约对账：本工具靠**两行日志**做分档归因（warn = 接上了；info 回显 = 接的是
     #    我要的那一档）。文案一改，判据 4/5 会一起变成"永远等不到"，而失效形态是 30s 超时后
@@ -585,8 +622,9 @@ def main(argv: list[str] | None = None) -> int:
         for band in bands:
             for d in deltas:
                 for g in sorted({round(1.0 + d, 9), round(1.0 - d, 9)}, reverse=True):
-                    a = scan.arm(f"bt_{band}_{g:.4f}", KEY, gain_literal(band, g),
-                                 runs=args.runs, confirm=confirm_factory(triple_for(band, g)))
+                    lit = gain_literal(band, g)
+                    a = scan.arm(f"bt_{band}_{g:.4f}", KEY, lit, runs=args.runs,
+                                 confirm=confirm_factory(lit, triple_for(band, g)))
                     img = a.img()
                     dd = regress.diff_pixels(ref, img)
                     arms.append(Arm(
@@ -606,8 +644,9 @@ def main(argv: list[str] | None = None) -> int:
         # 每帧拷贝处改回去也改不干净——回显照样报 {1,1,1}、warn 照样消失，而画面回不去。
         # 只靠「参考档没 warn」+「注入档有变化」两条抓不到它（两者在切走时都成立）。
         print("\n[band] 收尾复核：切回恒等，必须逐位等于参考档")
-        back = scan.arm("bt_back", KEY, gain_literal(None, 1.0), runs=2,
-                        confirm=confirm_factory(triple_for(None, 1.0)))
+        back_lit = gain_literal(None, 1.0)
+        back = scan.arm("bt_back", KEY, back_lit, runs=2,
+                        confirm=confirm_factory(back_lit, triple_for(None, 1.0)))
         back_diff = regress.diff_pixels(ref, back.img())
         back_wired = WIRE_TOKEN in back.tail
         print(f"[band] 回恒等：{back_diff} · 注入 warn={back_wired}（应为 False）")
