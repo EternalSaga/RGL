@@ -26,7 +26,9 @@
 """
 from __future__ import annotations
 
+import bisect
 import math
+import random
 import struct
 import sys
 from pathlib import Path
@@ -242,7 +244,147 @@ def main() -> int:
     print(f"  ‖l=1‖/‖l=0‖ = "
           f"{math.sqrt(sum(v*v for c in ana[1:4] for v in c)) / math.sqrt(sum(v*v for v in ana[0])):.6f}")
 
-    # ── ② 逐探针：miss 集上的 MC 天空项 vs 烘焙实际交出的 cells ────────────────
+    # ── ①c 债-173 的解法：按亮度 × sinθ 建 CDF 做重要性采样 ──────────────────
+    # 为什么不是"先找太阳"：那要在资产上定阈值，换一张 env 就失效，而且阈值本身没人守。
+    # 按亮度分层采样不需要知道亮区在哪、对 bistro 的 env 一样成立，且本来就是 PT 前端的部件。
+    #
+    # 目标离散和（与 ① 的求积**同一个**目标，不是连续近似）：
+    #   Q_l = 2π²/(W·H) · Σ_i L_i·sinθ_i·Y_l(d_i)
+    # 采样 π_i ∝ a_i = L_i·sinθ_i（cell 粒度），无偏估计
+    #   Q̂_l = 2π² · mean_k[ a_{i_k}·Y_l(d_{i_k}) / ((W·H)·π_{i_k}) ]
+    # 逐像素概率 π_i = A_cell/(A_tot·cell²) ⟹ 除数 = A_tot·cell²/(W·H)，**与 cell 无关**，
+    # 于是每个样本的权重就是 (W·H)/A_tot × Y_l —— 这正是 pdf ∝ 被积函数时"零方差"的形态，
+    # 残余方差只来自 cell 内部 L 的不均匀。
+    def build_env_cdf(cell: int):
+        ncx, ncy = W // cell, H // cell
+        assert ncx * cell == W and ncy * cell == H, f"cell={cell} 不整除 {W}×{H}"
+        w = [0.0] * (ncx * ncy)
+        colcell = [ix // cell for ix in range(W)]
+        for iy in range(H):
+            st = math.sin(PI * (iy + 0.5) / H)
+            if st <= 0.0:
+                continue
+            rowbase = (iy // cell) * ncx
+            base = iy * W
+            for ix in range(W):
+                c = px[base + ix]
+                # 🔴 必须**逐通道**钳再取均值，与采样器 / box_downsample 同口径。
+                #    先均值后钳会把"单通道爆亮"的像素算成 60000 而非 ~20066 ⟹ 密度与
+                #    权重用了两个不同亮度，pdf 不再 ∝ 被积函数，l=0 的零方差性质被破坏
+                #    （实测偏 2.6%，被 ①c 的解析阳性锚点抓到；主对照 z<2 完全看不出来）。
+                lum = (min(60000.0, max(0.0, c[0])) + min(60000.0, max(0.0, c[1]))
+                       + min(60000.0, max(0.0, c[2]))) / 3.0
+                if lum > 0.0:
+                    w[rowbase + colcell[ix]] += lum * st
+        tot = sum(w)
+        assert tot > 0.0, "全图亮度为零，CDF 无从建立"
+        cdf, acc = [], 0.0
+        for v in w:
+            acc += v
+            cdf.append(acc / tot)
+        cdf[-1] = 1.0
+        return ncx, ncy, w, cdf, tot
+
+    def is_sample_sh9(cell: int, n: int, seed: int):
+        """→ (9 个系数 × r 通道的估计值, 每个系数的样本 σ)。"""
+        ncx, ncy, w, cdf, tot = build_env_cdf(cell)
+        rnd = random.Random(seed)
+        c2 = cell * cell
+        # π_i = A_cell/(A_tot·c2)，pdf 由**亮度**建，但被积函数按**通道**分开累积
+        # （🔴 第一版拿亮度积分去比 r 通道基准 ⟹ l=0 出现 z=9.5 的"系统性偏差"，
+        #    那是单位错，不是采样问题。亮度积分 = 三通道积分的算术平均，由线性性恒等。）
+        # 样本项_k = L_k·st·A_tot·c2/(A_cell·W·H)·Y_l
+        denom = W * H
+        smp = [[0.0] * n for _ in range(27)]        # 索引 = l*3 + 通道（9 系数 × RGB）
+        smp_lum0 = [0.0] * n                          # 亮度的 l=0 序列（锚点专用，σ̂ 要实测）
+        for k in range(n):
+            j = bisect.bisect_right(cdf, rnd.random())
+            if j >= len(cdf):
+                j = len(cdf) - 1
+            acell = w[j]
+            if acell <= 0.0:
+                continue                             # 该 cell 权重 0 ⟹ 概率 0，采不到；兜底
+            cy, cx = divmod(j, ncx)
+            ix = cx * cell + int(rnd.random() * cell)
+            iy = cy * cell + int(rnd.random() * cell)
+            th = PI * (iy + 0.5) / H
+            st, ct = math.sin(th), math.cos(th)
+            lon = 2.0 * PI * (ix + 0.5) / W - PI
+            dx, dz = math.sin(lon) * st, -math.cos(lon) * st
+            c = px[iy * W + ix]
+            clamped = (min(60000.0, max(0.0, c[0])), min(60000.0, max(0.0, c[1])),
+                       min(60000.0, max(0.0, c[2])))
+            common = st * tot * c2 / (acell * denom)
+            lum = (clamped[0] + clamped[1] + clamped[2]) / 3.0
+            smp_lum0[k] = lum * common * 0.282095      # Y0 是常数
+            for l in range(9):
+                y = sh9(l, dx, ct, dz) * common
+                base = l * 3
+                for ch in range(3):
+                    smp[base + ch][k] = clamped[ch] * y
+        est, sig = [], []
+        for i in range(27):
+            m = sum(smp[i]) / n
+            v = sum((x - m) ** 2 for x in smp[i]) / (n - 1) if n > 1 else 0.0
+            est.append(2.0 * PI * PI * m)
+            sig.append(2.0 * PI * PI * math.sqrt(v / n))           # 均值的标准误
+        # l=0 精确对照：亮度积分 = 三通道积分的算术平均（线性性，恒等），
+        # 而 pdf ∝ 亮度·sinθ 时 l=0 的期望可解析写成 2π²·Y0·A_tot/(W·H)。
+        # 🔴 锚点的容差必须是 **z 分数 + 实测 σ̂**，不是绝对相对差：IS 估计量自身带统计误差
+        #    （本图 N=4 万时 CV ≈ 0.8%），拿 5e-3 的绝对阈值去卡它，会把"正常噪声"判成
+        #    "加权有错"——2026-10-29 实测踩过（差 7.8e-3 而 σ̂ = 2.2e-2，z 只有 0.9）。
+        #    σ̂ 直接由亮度序列实测，不拿三通道 σ̂ 平均近似（三通道强相关，近似会偏）。
+        ml = sum(smp_lum0) / n
+        vl = sum((x - ml) ** 2 for x in smp_lum0) / (n - 1) if n > 1 else 0.0
+        lum0 = 2.0 * PI * PI * ml
+        sig_lum0 = 2.0 * PI * PI * math.sqrt(vl / n)
+        analytic = 2.0 * PI * PI * 0.282095 * tot / denom
+        return est, sig, lum0, analytic, sig_lum0
+
+    N_IS = 40000
+    est, sig, lum0, analytic, sig_lum0 = is_sample_sh9(16, N_IS, seed=20261029)
+    print(f"\n════ ①c 重要性采样（cell 16×16，N={N_IS}，pdf ∝ 亮度·sinθ）════")
+    z_anchor = abs(lum0 - analytic) / sig_lum0 if sig_lum0 > 0 else float("inf")
+    rel0 = abs(lum0 - analytic) / abs(analytic) if analytic else float("inf")
+    print(f"  🔴 **阳性锚点**（pdf ∝ 被积函数时 l=0 的期望可解析求出，不依赖任何采样）：")
+    print(f"     解析值 2π²·Y0·A_tot/(W·H) = {analytic:.6f}")
+    print(f"     IS 实测（亮度序列）        = {lum0:.6f}   相对差 {rel0:.2e}")
+    print(f"     σ̂(实测，亮度序列)          = {sig_lum0:.2e}   ⟹ **z = {z_anchor:.2f}**"
+          f"  {'✅ IS 机器本身是对的' if z_anchor < 5 else '🔴 IS 加权/归一化有错，下面全部读数作废'}")
+    print("     ⚠ 锚点判据是 z 分数，不是绝对相对差——IS 估计量自带统计误差，"
+          "拿绝对阈值卡它会把噪声判成错。")
+    print("     ⚠ **探测下限 ≈ 4.6% 偏差**（N=4 万，变异实测：1%→z 0.28、4%→z 4.08、5%→z 5.31）。"
+          "\n       小于它的系统性偏差这条锚点抓不到——要更灵敏只能加 N（σ̂ ∝ 1/√N）。")
+    print(f"\n  {'阶':<5} {'求积(基准)':>12} {'IS 估计':>12} {'σ̂(实测)':>11} {'z':>7} {'相对差':>9}")
+    zmax = 0.0
+    for l in range(9):
+        q, e, s = ana[l][0], est[l * 3], sig[l * 3]        # 与基准同取 r 通道
+        z = abs(e - q) / s if s > 0 else float("inf")
+        zmax = max(zmax, z)
+        rel = abs(e - q) / abs(q) if q else float("inf")
+        print(f"  l={l:<3} {q:>12.5f} {e:>12.5f} {s:>11.2e} {z:>7.2f} {rel:>9.4f}")
+    print(f"\n  🔴 容差按**实测 σ̂** 定，不按 1/√N 猜（债-173 的教训）。判据形态 = z 分数：")
+    print(f"     最大 z = {zmax:.2f}  ⟹  {'✅ 两条独立求积在噪声内一致' if zmax < 5 else '🔴 仍有结构性分歧'}")
+    print("     ⚠ 基准是**盒式降采样 8×** 的求积，IS 吃的是全分辨率像素 ⟹ 两者差里含一份")
+    print("        离散化差（非噪声，z 压不掉）。它的上界由 ① 的收敛性读数给定：8× 与 16× 差 1.2e-3。")
+    print(f"     （z 阈值取 5，与 `rtgi_grid_replay.cpp` 第②层同口径：9 系数 × 3 通道 = 27 格，"
+          f"单侧 5σ 期望越界 ≈ 8e-6 格）")
+
+    # ── ①d 外推到烘焙规模：债-173 的决策数 ──────────────────────────────────
+    # σ ∝ 1/√N。烘焙出厂 rays_per_probe = 1024，问的是"在那儿天空项的噪声是多少"。
+    R_BAKE = 1024
+    s0, e0 = sig[0], est[0]
+    cv_is = s0 / abs(e0) if e0 else float("inf")
+    cv_is_1024 = cv_is * math.sqrt(N_IS / R_BAKE)
+    cv_uni_60k = 0.497                                    # ① 里实测的均匀球变异系数（N=60000）
+    cv_uni_1024 = cv_uni_60k * math.sqrt(60000.0 / R_BAKE)
+    print(f"\n════ ①d 外推到烘焙规模（rays_per_probe = {R_BAKE}，σ ∝ 1/√N）════")
+    print(f"  按亮度 IS：N={N_IS} 时 CV = {cv_is * 100:.2f}%  ⟹  1024 射线时 **{cv_is_1024 * 100:.1f}%**")
+    print(f"  均匀球  ：N=60000 时 CV = 49.7%（实测） ⟹  1024 射线时 **{cv_uni_1024 * 100:.0f}%**")
+    print(f"  ⟹ 债-172 的修法**存在**：IS 之后 1024 条射线就能把天空项做到 "
+          f"{cv_is_1024 * 100:.0f}% 噪声；均匀采样则彻底不可用。")
+    print("  ⚠ 这是**无遮挡全球**的 CV，逐探针还要乘该探针的天空可见度倒数开根——"
+          "被几何挡得越多的探针越噪。定判据阈值前须按探针重测。")
     dropped = [[0.0, 0.0, 0.0] for _ in range(9)]     # 全体探针平均的「被丢掉」项
     bake = [[0.0, 0.0, 0.0] for _ in range(9)]        # 全体探针平均的烘焙输出
     zero_hit = 0
@@ -302,7 +444,22 @@ def main() -> int:
           f"而 ambient 侧的 c0 量级 = {ana[0][0] * INTENSITY:.4f}（×intensity）")
     print(f"  ⚠ 两者不同源（bake 吃 baseColor、天空吃 HDR 解码），比值受解码口径影响；"
           f"\n     绝对量级待与引擎自己的 env SH 对账后才可当判据。")
-    return 0
+
+    # ── 判定：三条都必须是**退出码**，不是终端上一行红字 ──────────────────────
+    # 本工具目前是"只报数"，但报的这三条是可判的：网格收敛、IS 阳性锚点、两条路一致。
+    # 攒够信心后把它接进 `just tools-check`，接之前先确保它自己不会静默通过。
+    checks = [
+        ("积分网格收敛（8× 与 16× 的 c0 差 < 5e-3）", drift >= 5e-3, f"{drift:.2e}"),
+        (f"IS 阳性锚点（l=0 解析对照 z = {z_anchor:.2f} < 5）", z_anchor >= 5.0,
+         f"z={z_anchor:.2f}"),
+        ("IS 与求积两条路一致（最大 z < 5）", zmax >= 5.0, f"z={zmax:.2f}"),
+    ]
+    bad = [f"{name}（实得 {val}）" for name, is_bad, val in checks if is_bad]
+    print(f"\n════ 判定 ════")
+    for name, is_bad, val in checks:
+        print(f"  {'🔴 红：' + name + '（实得 ' + val + '）' if is_bad else '✅ 绿：' + name}")
+    print(f"\n结论：{'FAIL —— ' + '；'.join(bad) if bad else 'PASS（天空参考求积可用，可进判据）'}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
