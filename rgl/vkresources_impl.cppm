@@ -334,4 +334,135 @@ void Resources::logMemoryStats(std::string_view stage) const {
 		st.total.statistics.allocationBytes, st.total.statistics.allocationCount);
 }
 
+/**
+ * RTGI 网格 9 枚 3D 纹理槽（契约见接口注释）。两段式：本函数只发号 + 写 1×1×1 零占位，
+ * `installRtgiGridImages` 烘焙后覆写同槽。
+ */
+std::expected<std::array<uint32_t, Resources::kRtgiGridImageCount>, Error>
+Resources::ensureRtgiGridSlots() {
+	if (rtgiGridSlots[0] != kNoRtgiGridSlot)
+		return rtgiGridSlots;
+	// 占位图：1×1×1 RGBA32F，内容清 0（shader 在 grid.x=0 时**不采样**，零只是让任何
+	// 意外访问都读到确定的黑，而不是未初始化显存）。
+	vk::ImageCreateInfo info{};
+	info.imageType = vk::ImageType::e3D;
+	info.format = vk::Format::eR32G32B32A32Sfloat;
+	info.extent = vk::Extent3D{1, 1, 1};
+	info.mipLevels = 1;
+	info.arrayLayers = 1;
+	info.samples = vk::SampleCountFlagBits::e1;
+	info.tiling = vk::ImageTiling::eOptimal;
+	info.usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst;
+	info.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo alloc{};
+	alloc.usage = VMA_MEMORY_USAGE_AUTO;
+	auto made = allocator.createImage(info, alloc, nullptr, "rtgi.grid.dummy");
+	if (!made)
+		return std::unexpected(std::move(made).error());
+	rtgiGridDummy = std::move(*made);
+	// 一次性：UNDEFINED → TRANSFER_DST → clear 黑 → SHADER_READ_ONLY_OPTIMAL（描述符声明
+	// 的就是 ShaderReadOnly，跟烘焙产物的收尾布局同一口径）。
+	{
+		auto cmdBufs = vkDevice.getDevice().allocateCommandBuffers(
+			{*vkDevice.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
+		auto& cmd = cmdBufs[0];
+		cmd.begin({});
+		const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+		vk::ImageMemoryBarrier2 toDst{};
+		toDst.srcStageMask = vk::PipelineStageFlagBits2::eTopOfPipe;
+		toDst.dstStageMask = vk::PipelineStageFlagBits2::eTransfer;
+		toDst.dstAccessMask = vk::AccessFlagBits2::eTransferWrite;
+		toDst.oldLayout = vk::ImageLayout::eUndefined;
+		toDst.newLayout = vk::ImageLayout::eTransferDstOptimal;
+		toDst.image = rtgiGridDummy.image;
+		toDst.subresourceRange = range;
+		vk::DependencyInfo dep{};
+		dep.setImageMemoryBarriers(toDst);
+		cmd.pipelineBarrier2(dep);
+		cmd.clearColorImage(rtgiGridDummy.image, vk::ImageLayout::eTransferDstOptimal,
+			vk::ClearColorValue(0.0f, 0.0f, 0.0f, 0.0f), range);
+		vk::ImageMemoryBarrier2 toRead = toDst;
+		toRead.srcStageMask = vk::PipelineStageFlagBits2::eTransfer;
+		toRead.srcAccessMask = vk::AccessFlagBits2::eTransferWrite;
+		toRead.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader;
+		toRead.dstAccessMask = vk::AccessFlagBits2::eShaderRead;
+		toRead.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+		toRead.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+		vk::DependencyInfo dep2{};
+		dep2.setImageMemoryBarriers(toRead);
+		cmd.pipelineBarrier2(dep2);
+		cmd.end();
+		vk::raii::Fence fence(vkDevice.getDevice(), vk::FenceCreateInfo{});
+		const VkCommandBuffer raw = *cmd;
+		VkSubmitInfo si{};
+		si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		si.commandBufferCount = 1;
+		si.pCommandBuffers = &raw;
+		if (::vkQueueSubmit(vkDevice.getGraphicsQueue(), 1, &si, *fence) != VK_SUCCESS)
+			return std::unexpected(Error{ErrorCode::VulkanError, "rtgi grid 占位图提交失败"});
+		if (vkDevice.getDevice().waitForFences(std::array<vk::Fence, 1>{*fence}, true, UINT64_MAX)
+			!= vk::Result::eSuccess)
+			return std::unexpected(Error{ErrorCode::VulkanError, "rtgi grid 占位图 fence 超时"});
+	}
+	for (uint32_t i = 0; i < kRtgiGridImageCount; ++i) {
+		auto slot = allocSlot(RGL::SlotSegment::Runtime, "rtgi.grid");
+		if (!slot)
+			return std::unexpected(std::move(slot).error());
+		rtgiGridSlots[i] = *slot;
+	}
+	if (auto installed = installRtgiGridImages(
+			std::array<vk::Image, kRtgiGridImageCount>{rtgiGridDummy.image, rtgiGridDummy.image,
+				rtgiGridDummy.image, rtgiGridDummy.image, rtgiGridDummy.image,
+				rtgiGridDummy.image, rtgiGridDummy.image, rtgiGridDummy.image,
+				rtgiGridDummy.image},
+			vk::Extent3D{1, 1, 1});
+		!installed)
+		return std::unexpected(std::move(installed).error());
+	return rtgiGridSlots;
+}
+
+std::expected<void, Error> Resources::installRtgiGridImages(
+	std::span<const vk::Image> images, vk::Extent3D extent) {
+	if (rtgiGridSlots[0] == kNoRtgiGridSlot) {
+		// 烘焙方先到（装配序：烘焙在 addLightEntry 之前）⟹ 就地领取占位槽再覆写。
+		if (auto ensured = ensureRtgiGridSlots(); !ensured)
+			return std::unexpected(std::move(ensured).error());
+	}
+	if (images.size() != kRtgiGridImageCount)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			fmt::format("installRtgiGridImages: 期望 {} 枚图，实际 {}", kRtgiGridImageCount,
+				images.size())});
+	const std::array<vk::HostAddressRangeEXT, kRtgiGridImageCount> dsts = [&] {
+		std::array<vk::HostAddressRangeEXT, kRtgiGridImageCount> out{};
+		for (uint32_t i = 0; i < kRtgiGridImageCount; ++i) {
+			auto addr = descriptorHeap.getSlotCpuAddress(rtgiGridSlots[i]);
+			out[i] = addr ? vk::HostAddressRangeEXT{*addr, descriptorHeap.getDescriptorSize()}
+			              : vk::HostAddressRangeEXT{};
+			if (!addr)
+				throw std::runtime_error(addr.error().describe());
+		}
+		return out;
+	}();
+	// 指针链住成员（spec 允许延迟解释 ⟹ 地址要活到运行期；先例 asset_table）
+	for (uint32_t i = 0; i < kRtgiGridImageCount; ++i) {
+		auto& view = rtgiGridViewCreates[i];
+		view = vk::ImageViewCreateInfo{};
+		view.image = images[i];
+		view.viewType = vk::ImageViewType::e3D;
+		view.format = vk::Format::eR32G32B32A32Sfloat;
+		view.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+		rtgiGridImageDescs[i] = vk::ImageDescriptorInfoEXT{};
+		rtgiGridImageDescs[i].pView = &view;
+		rtgiGridImageDescs[i].layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+		rtgiGridResDescs[i] = vk::ResourceDescriptorInfoEXT{};
+		rtgiGridResDescs[i].type = vk::DescriptorType::eSampledImage;
+		rtgiGridResDescs[i].data.pImage = &rtgiGridImageDescs[i];
+	}
+	vkDevice.getDevice().writeResourceDescriptorsEXT(rtgiGridResDescs, dsts);
+	if (auto* logger = RLLogger::getInstance())
+		logger->debug("rtgi grid: 9 枚 3D 纹理装槽 {}x{}x{}（槽 {}..{}）", extent.width,
+			extent.height, extent.depth, rtgiGridSlots.front(), rtgiGridSlots.back());
+	return {};
+}
+
 }  // namespace RGL

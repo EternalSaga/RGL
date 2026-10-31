@@ -40,7 +40,8 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | 6-C | 命中面项 `RtGtBounce`（单次弹射）+ 天空遮挡重放 + 总传输 | 天空自证 1.08e-07；天空遮挡重放 1.36e-07；命中面重放 2.19e-07；命中面 vs 烘焙高档 7.05e-08；总 c0 1.2104/2.5963/2.9642 |
 | 6-D | `rtgi-grid-gt-sky-visibility`（imgqa rtgi-grid 的判据） | 0/6912 格红，最大 偏差/容差 0.002688；变异（把命中当天空）6786/6912 红、1663× |
 | 6-E | L1 辐照度域读数（report-only） | 实时GI(bake) vs GT 总传输 **RMS 74.06%**；阳性对照（vs GT 面项）**0.0000%**；天空份额 **74.06%** |
-| 6-F | IBL 空间残差 + 采样器噪声底 | GT 天空求积误差 **15.51% RMS / 46.70% max**；全局 IBL vs GT 天空原始 **36.93%**；最优三带增益 (0.7901,0.9549,0.8304) 后仍 **30.63%**；逐探针 AO 0.071/0.838/0.962 |
+| 6-F | IBL 空间残差 + 采样器噪声底 | GT 天空求积误差 **15.51% RMS / 46.70% max**；全局 IBL vs GT 天空原始 **36.93%**；最优三带增益 (0.7901,0.9549,0.8304) 后仍 **30.63%**；逐探针 AO 0.072/0.841/0.965 |
+| 6-G | **静态烘焙接进渲染器**（GI 项 + SSAO 施加点开关） | 门关 = 三枚截图锚逐位不变（`6a3f48b0` / `7ab9c6b6` / `2fee04a3`）；`rtgi.enabled` 开 = GI 变亮 90.19% 像素、0 变暗；`ao.in_lighting` 相对整图后乘 = 变亮 3.96% 像素、0 变暗（p50 Δ 0.0094 / p90 0.0956） |
 
 - 6-C 产物（`build/rgl/`）：`rt_gt_sky_probes.bin`(12B/探针)、`rt_gt_sky_samples.bin`(24B/样本)、
   `rt_gt_sky_cells.bin`、`rt_gt_sky_cells_unocc.bin`、`rt_gt_sky_hits.bin`、
@@ -62,8 +63,8 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | 含天空（miss 回落到 sky） | **移掉漫反射 IBL**（或减掉 IBL 的天空项） | 天空已在 GI 里；再留全局 IBL = 双计 |
 
 - 只有全局旋钮时：最优 `sh_band_gain` = **(0.7901, 0.9549, 0.8304)**，残差 **30.63%**。
-- 逐探针 AO（`E_sky_occluded / E_sky_global`）：min/mean/max = **0.071 / 0.838 / 0.962**，
-  p10 0.239、p50 0.942。全局一个数只能取 ~0.84；靠墙的低值必须由 AO/空间项给。
+- 逐探针 AO（`E_sky_occluded / E_sky_global`）：min/mean/max = **0.072 / 0.841 / 0.965**，
+  p10 0.243、p50 0.946（生成脚本 `tools/gt_ibl_maps.py`）。全局一个数只能取 ~0.84；靠墙的低值必须由 AO/空间项给。
 - AO 目标图：`build/rgl/screenshots/gt_ibl_ao.png`（2×2 = 4 个 y 层，8×8 = x×z；
   红≈0.9、蓝≈0.1）。同目录还有 `gt_sky_fraction.png`、`gt_ibl_raw.png`、`gt_ibl_residual.png`。
 
@@ -81,12 +82,21 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 - **GT 验收**：探针处 `IBL_diffuse × AO_ssao + GI_surface_diffuse` 应逐法向接近
   `E_sky_occluded + E_surface`；误差只剩"SSAO 的 AO 与 GT 的 AO 之差"。
 
-### 3.3 现状：静态烘焙有缓存，无消费者
+### 3.3 现状：两个答案已经进渲染器（2026-11-01 接线）
 
-- `rtgi_bake` 的 cells + 9 张 RGBA32F 3D 贴图已经烘好、落盘。
-- 但 `RtgiBake` 的 9 张图是类私有成员；**渲染器没有 shader 读它**。
-  `pbr.slang::shadeAmbient` 只用全局 `irradianceSH`；`ao_apply.frag` 整图后乘。
-- ⟹ 上面两个答案目前只能在 GT 离线数据上给公式与目标值；渲染器里落地是下一刀（§5）。
+- **GI 项**：`RtgiBake` 的 9 张 RGBA32F 3D 贴图烘完即装进 `Resources` 发的 9 枚采样槽，
+  `light.frag` 按世界位置三线性取系数 → `scene.slang::sh9Irradiance` 求 `E_GI(N)` →
+  `E_GI/π · albedo · (1−metallic)` 加到成片。门 = `rtgi.enabled` **且**烘焙成功 **且**
+  RGBA32F 支持线性过滤（否则 `grid.x = 0`，shader 一次采样都不发）。
+- **IBL 降额**：当前烘焙 **只含命中面**（miss 记 0）⟹ IBL **不降额**，按 §3.1 第一行处理。
+  GI 项**不乘 SSAO**（它是另一条间接项）。
+- **SSAO 施加点**：`ao.in_lighting = true` 时，AO pass 提前到 light **之前**，`light.frag`
+  只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），直接光/GI/镜面不受
+  影响；`taa` / `ao_apply` / `tonemap` 按同一枚标志（`readAoInLighting`）跳过各自的整图
+  乘法。默认 `false` = 现行整图后乘 = 逐位不变。
+- ⚠ **还没做的**：把天空烘进 GI（那才需要「移除漫反射 IBL」，债-172）；多次弹射；逐像素
+  把 SSAO 的 AO 与 GT 的逐探针 AO 对拍（通道已存在：`/shot` 的 `attachment:"ao"` 出 PNG，
+  见 §4 产物与命令）。
 
 ## 4. 关键文件、行号与范围
 
@@ -102,6 +112,16 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `rgl/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
 | `rgl/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
 | `rgl/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
+| `rgl/shaders/light.frag.slang` | 47–56 绑定 36–45；111 `rtgiIrradiance`；222–231 AO + GI 相加 | GI 消费 + SSAO 施加点 |
+| `rgl/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
+| `rgl/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
+| `rgl/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
+| `rgl/rtgi_bake.cppm` / `_impl.cppm` | `consumable()`（接口 292）；装槽在 `copyPlanesToImages` 收尾 | 烘焙可用性 + 接线 |
+| `rgl/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
+| `rgl/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
+| `rgl/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
+| `rgl/shader_registry_impl.cppm` | 342–353 binding 36–46 + 共享 sampler | light 条目映射 |
+| `rgl/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
 | `rgl/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
 | `rgl/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |
 | `rgl/shaders/rt_gt_sky.trace.slang` | 32 push；44–49 bindings；57 payload；63/71/95 入口 | 天空项 |
@@ -130,17 +150,21 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 - 仪器：`just imgqa rtgi-grid`（含 `gt-sky-visibility` 与 L1/IBL 读数）；`just tools-check`（selftest）。
 - 图：`build/rgl/screenshots/proc_scene_gt.png`、`gt_sky_fraction.png`、`gt_ibl_raw.png`、
   `gt_ibl_residual.png`、`gt_ibl_ao.png`。
+- **GI + SSAO 组合的单次复现**（proc_scene）：
+  `just shot --config-base qa/configs/proc_scene --name gi_ao --set rtgi.enabled=true
+  --set scene:ao.strength=1.0 --set scene:ao.in_lighting=true`。
+  对照臂 = 同命令改 `in_lighting=false`（整图后乘）或去掉 `rtgi.enabled`（无 GI）。
+- **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
+  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/llm_debug_impl.cppm` 的 r8 分支。
 
 ## 5. 下一步（按依赖序）
 
-1. **接线静态烘焙**：`RtgiBake` 暴露 9 张 3D 贴图句柄/堆槽 → `light.frag` 绑 9 张 `Texture3D`，
-   世界位置三线性取系数，按 `irradianceSH` 同式求 `E_GI(N)`。
-   ⚠ 探针网格是**绝对坐标**、渲染是相对坐标 ⟹ 采样前要加渲染原点。
-2. **改 SSAO 施加点**：从"整图后乘"改成"照明时只乘 IBL 漫反射"（AO 贴图在照明前可用，
-   或照明把 ambient 单独输出）。
-3. **按 §3 的公式组合**：只含面 GI 用 `IBL×AO + GI_surface`；含天空 GI 用 `GI_total`
-   （IBL 漫反射移除）。
-4. **验收**：GT 的 AO（`gt_ibl_ao.png`）与总传输；误差 = SSAO 的 AO 与 GT 的 AO 之差。
+1. **逐像素 AO 对拍**：`/shot attachment:"ao"` 抓 SSAO 的 AO，按像素世界位置三线性取
+   GT 的逐探针 AO（`rt_gt_sky_cells ÷ rt_gt_sky_cells_unocc`，辐照度域逐法向），
+   误差 = 两者之差；先做 report-only（不设阈值，先看分布）。
+2. **把天空烘进 GI（债-172）**：miss 回落到天空后，按 §3.1 第二行**移除漫反射 IBL**；
+   会连带改 `imgqa rtgi-grid` 的「面项闭式」口径。
+3. **多次弹射**：只做在实时 GI 升到多次弹射之后（§6）。
 
 ## 6. 明确不做
 

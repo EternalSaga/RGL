@@ -36,8 +36,8 @@ namespace RGL {
 		bool readable;
 	};
 
-	// cull.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_cull_comp_slang{{
+	// cull.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_cull_comp_slang{{
 		{"cullTable", 0, false, true},
 		{"sequences", 2, true, true},
 		{"countBuf", 4, true, true},
@@ -52,6 +52,7 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"objectClusterRangeTable", 33, false, true},
+		{"rtgiParams", 35, false, false},
 	}};
 
 	// env_prefilter.comp.slang（3 个 descriptor-table-slot 参数）
@@ -87,8 +88,8 @@ namespace RGL {
 		{"primed", 3, true, true},
 	}};
 
-	// meshlet_cull.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_meshlet_cull_comp_slang{{
+	// meshlet_cull.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_meshlet_cull_comp_slang{{
 		{"cullItems", 0, false, true},
 		{"clusters", 1, false, true},
 		{"clusterVisible", 4, true, true},
@@ -103,6 +104,7 @@ namespace RGL {
 		{"sceneSsr", 31, false, false},
 		{"sceneWet", 32, false, false},
 		{"objectClusterRangeTable", 33, false, true},
+		{"rtgiParams", 35, false, false},
 	}};
 
 	// mip_gen.comp.slang（3 个 descriptor-table-slot 参数）

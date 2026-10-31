@@ -70,6 +70,11 @@ export struct IzbSlots {
  */
 export class Resources {
    public:
+	/** RTGI 网格纹理数（= SH9 系数数，每系数一枚 RGBA32F 3D 图；与 RtgiBake 的
+	 *  kGridPlaneCount 同值——两侧都从 SH9 系数数来，注释里点名而非再引一个常量）。 */
+	static constexpr uint32_t kRtgiGridImageCount = 9;
+	/** RTGI 网格槽"未领取"哨兵（同 kNoDepthSampleSlot 惯例）。 */
+	static constexpr uint32_t kNoRtgiGridSlot = 0xFFFFFFFFu;
 	/**
 	 * 构建资源层（全部逻辑在成员初始化列表，按成员声明序）：vkInstance → vkDevice →
 	 * vkSwapchain → allocator（VMA，BDA flag）→ depthImage（createDepthImage，extent =
@@ -310,6 +315,31 @@ export class Resources {
 		fsrSampleSlot = *slot;
 		return fsrSampleSlot;
 	}
+
+	/**
+	 * RTGI 探针网格的 9 枚 3D 纹理采样槽（light.frag binding 36..44）。
+	 *
+	 * 槽号必须**先于管线条目烘焙**存在（light 条目在 assembleBackEnd 建，晚于烘焙），
+	 * 而真图由 `RtgiBake::run` 烘完才产出 ⟹ 两段式：本函数只发号 + 写 1×1×1 零占位图，
+	 * `installRtgiGridImages` 烘完后以真图覆写**同一批槽**（槽号终身稳定，已烘 mapping 不失效）。
+	 * 门关（`rtgi.enabled = false`）= 永远停在占位图；shader 侧 `RtgiParamsBlock::grid.x = 0`
+	 * 直接跳过采样，所以占位图内容不参与任何像素（布局仍须合法 = 本函数给的一次性转换）。
+	 * 幂等：二次调用返回既有槽号。
+	 * @return 9 枚槽号（顺序 = SH 系数序）；Error = 槽段耗尽 / 分配或描述符写入失败
+	 */
+	[[nodiscard]] std::expected<std::array<uint32_t, kRtgiGridImageCount>, Error>
+	ensureRtgiGridSlots();
+
+	/**
+	 * 把烘焙产出的 9 枚 3D 图装进 `ensureRtgiGridSlots` 的槽（启动期一次性）。
+	 * 只改描述符指向的 image/extent，不换槽号；`images` 必须已处于 ShaderReadOnlyOptimal
+	 * （`RtgiBake::copyPlanesToImages` 的收尾布局）。
+	 * @param images 9 枚图（顺序 = SH 系数序）
+	 * @param extent 三维格点数（= resX/resY/resZ）
+	 * @return void；Error = 槽尚未领取（先调 ensure）/ 地址解析失败
+	 */
+	[[nodiscard]] std::expected<void, Error> installRtgiGridImages(
+		std::span<const vk::Image> images, vk::Extent3D extent);
 
 	/** @return resource heap const 引用（VmaDescriptorHeap：BDA buffer 视为连续描述符槽
 	 * 数组，步长 = max(buffer, image) descriptorSize 运行时查询）；Renderer 每帧绑定，
@@ -597,6 +627,20 @@ export class Resources {
 	/** compute 访问日志（B2-2，工厂在 createShadersEXT 之前 add；纯值、零设备，见
 	 * compute_access_log.cppm 的头注释）。与 samplerSlots 同族：都是「heap 的账」。 */
 	RGL::ComputeAccessLog accessLog;
+	/** RTGI 网格 9 枚 3D 纹理的采样槽（kRtgiGridImageCount，binding 36..44）。未领取 = 全
+	 *  kNoRtgiGridSlot；门关态停在 1×1×1 零占位图（shader 按 grid.x=0 早退，不采样）。 */
+	std::array<uint32_t, kRtgiGridImageCount> rtgiGridSlots = [] {
+		std::array<uint32_t, kRtgiGridImageCount> a{};
+		a.fill(kNoRtgiGridSlot);
+		return a;
+	}();
+	/** 占位 3D 图（1×1×1 RGBA32F；门关 / 烘焙前）。 */
+	VmaImage rtgiGridDummy;
+	// 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期；先例 asset_table）
+	std::array<vk::ImageViewCreateInfo, kRtgiGridImageCount> rtgiGridViewCreates{};
+	std::array<vk::ImageDescriptorInfoEXT, kRtgiGridImageCount> rtgiGridImageDescs{};
+	std::array<vk::ResourceDescriptorInfoEXT, kRtgiGridImageCount> rtgiGridResDescs{};
+
 	/** 三段 slot 分配器：每段独立 [begin, next, end) 游标，跨段不抢占。 */
 	static constexpr size_t kSlotSegmentCount = 3;
 	std::array<uint32_t, kSlotSegmentCount> segmentBegins{};

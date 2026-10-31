@@ -254,6 +254,20 @@ export struct SceneFrameData {
 /// 半区号 = `groupID.x & 1`，每槽 ≤ 85 三角，3×85 = 255 ≤ maxMeshOutputVertices）），
 	///   写它不改任何像素（门关逐位不变的构造性保证 = 方案 B 追加尾区，见 scene_data 该区注释）。
 	std::span<const ObjectClusterRange> clusterRanges;
+	// ── RTGI 探针网格参数，scene data 尾区 @790016（48B = 3×vec4）──
+	/// · rtgiGrid —— (enabled, resX, resY, resZ)：x = 1 ⟹ light.frag 采样网格并加 GI；
+	///   0 = 门关 / 设备不支持线性过滤 32F ⟹ shader 早退（9 枚纹理读都不读）。
+	///   生产者 = fillRtgiParams（render_list_impl，可测接缝；值来自 ctx `RtgiGridTuning`）。
+	glm::vec4 rtgiGrid{0.0f};
+	/// · rtgiOrigin —— **相对渲染原点**的 AABB 下角（xyz，w 留白）。G-buffer 的 P 是相对
+	///   渲染原点的 ⟹ 这里也必须是相对的，否则远工作点上 GI 整体平移（同 RtgiTlasSnapshot 那条减法）。
+	glm::vec4 rtgiOrigin{0.0f};
+	/// · rtgiExtent —— AABB 边长（xyz，w 留白）。采样坐标换算见 scene.slang RtgiParamsBlock。
+	glm::vec4 rtgiExtent{0.0f};
+	/// · aoParams —— (x = SSAO 是否在 light pass 施加, yzw 保留)。1 ⟹ light.frag 只乘 IBL
+	///   漫反射，taa / ao_apply / tonemap 跳过整图乘法（`readAoInLighting`）。生产者 =
+	///   fillRtgiParams（值来自 SceneEnv::aoInLighting）。
+	glm::vec4 rtgiAoParams{0.0f};
 };
 
 /**

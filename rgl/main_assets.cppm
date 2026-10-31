@@ -209,10 +209,13 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		// light 条目下标由 Renderer 构造期按名 pipelineIndex("light") 取，此处仅需触发建条目
 		// 批 11.6d-2：EVSSM 矩图槽（binding 15 无条件 bake，同 shadowSlot 纪律）。
 		const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
+		// SSAO 可见度槽（binding 46）：ao RT 自本批起排在 light 之前，light.frag 在
+		// `ao.in_lighting` 时采它。ensureAoSlot 幂等（assembleHdrAoChain 再次 ensure 同号）。
+		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot);
+			evssmSlot, aoSlot);
 	}
 	return gbSlots;
 }

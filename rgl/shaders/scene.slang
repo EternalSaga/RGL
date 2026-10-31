@@ -351,19 +351,16 @@ float readShadowEvssmFootprint()
     return sceneShadowParams.evssmConst.z;
 }
 
-float3 irradianceSH(float3 n)
+/**
+ * 9 个 SH9 radiance 系数 + 法向 → 出射漫反射辐照度（余弦卷积）。
+ * 🔴 **唯一求值式**：`irradianceSH`（全局天空 IBL）与 RTGI 网格缓存（逐探针系数）都走
+ * 本函数——两份表达式各写一遍的话，改卷积因子时必然只改到一半，而"两边都算完了、数字
+ * 不一样"没有任何错误信号（AGENTS 哲学第 1 条的形态）。
+ * 门红线：`irradianceSH` 的调用点只是转发，内联后算术序与抽出前逐位同。
+ */
+float3 sh9Irradiance(float3 sh0, float3 sh1, float3 sh2, float3 sh3, float3 sh4,
+                     float3 sh5, float3 sh6, float3 sh7, float3 sh8, float3 n)
 {
-    // 迁移批 2：9 条手写 Load4 字节字面量清零，读 binding 27 的 IrradianceBlock（.xyz =
-    // 系数、.w 留白，与原排布逐字节同）；卷积算术一个 bit 未动。
-    float3 sh0 = sceneIrradiance.sh[0].xyz;
-    float3 sh1 = sceneIrradiance.sh[1].xyz;
-    float3 sh2 = sceneIrradiance.sh[2].xyz;
-    float3 sh3 = sceneIrradiance.sh[3].xyz;
-    float3 sh4 = sceneIrradiance.sh[4].xyz;
-    float3 sh5 = sceneIrradiance.sh[5].xyz;
-    float3 sh6 = sceneIrradiance.sh[6].xyz;
-    float3 sh7 = sceneIrradiance.sh[7].xyz;
-    float3 sh8 = sceneIrradiance.sh[8].xyz;
     float3 r = 3.14159265 * sh0 * 0.282095;
     r += 2.09439510 * sh1 * (0.48860251 * n.y);
     r += 2.09439510 * sh2 * (0.48860251 * n.z);
@@ -374,6 +371,16 @@ float3 irradianceSH(float3 n)
     r += 0.78539816 * sh7 * (1.09254843 * n.x * n.z);
     r += 0.78539816 * sh8 * (0.54627422 * (n.x * n.x - n.y * n.y));
     return max(r, 0.0);  // SH 截断振铃（高对比 HDR 尤甚）可产生负辐照度 → 负 radiance clamp 成黑点（Filament 同款钳制）
+}
+
+float3 irradianceSH(float3 n)
+{
+    // 迁移批 2：9 条手写 Load4 字节字面量清零，读 binding 27 的 IrradianceBlock（.xyz =
+    // 系数、.w 留白，与原排布逐字节同）；卷积算术一个 bit 未动（本函数只剩转发）。
+    return sh9Irradiance(sceneIrradiance.sh[0].xyz, sceneIrradiance.sh[1].xyz,
+        sceneIrradiance.sh[2].xyz, sceneIrradiance.sh[3].xyz, sceneIrradiance.sh[4].xyz,
+        sceneIrradiance.sh[5].xyz, sceneIrradiance.sh[6].xyz, sceneIrradiance.sh[7].xyz,
+        sceneIrradiance.sh[8].xyz, n);
 }
 
 // 环境镜面 split-sum 第二项 BRDF 积分（免 LUT 纹理）。返回 (F0 * A + B)：
@@ -669,4 +676,48 @@ float readTaaInputKernel()
 float4 readTaaClipControl()
 {
     return sceneTaa.clipControl;
+}
+
+/**
+ * RTGI 探针网格参数（binding 35；scene data 尾区 `kSceneDataRtgiOffset`，`RtgiParamsBlock`
+ * 48B = 3×vec4）。消费端 = light.frag 的 GI 项（`rtgiIrradiance`）。
+ *
+ * 三个字段的口径（**全部由 CPU 从 `RtgiGridParams` 算一次**，shader 不重推）：
+ *  · `grid.x` = 1/0：网格缓存里有没有真数据（= 引擎 `rtgi.enabled` 且烘焙跑过）。
+ *    = 0 时 9 枚 3D 纹理内容是 Resources 的 1×1×1 零占位图，读出来也是 0——本标志
+ *    让"没有 RTGI"与"有 RTGI 但探针全黑"在像素上可分，也让门关路径不付采样代价。
+ *  · `grid.yzw` = (resX, resY, resZ)：三维格点数（**含两端点**，见 `gridProbePosition`）。
+ *  · `origin.xyz` = AABB 下角（**绝对世界空间**；渲染侧在采样前要加渲染原点）。
+ *  · `extent.xyz` = AABB 边长（上角 − 下角）。
+ *
+ * 🔴 采样坐标换算（格点含两端点 ⟹ 纹素中心在 (i+0.5)/n，不是 i/(n−1)）：
+ *    t = saturate((P − origin) / extent)          世界 → 归一化盒坐标
+ *    uvw = (t · (res − 1) + 0.5) / res            盒坐标 → 3D 纹理采样坐标（三线性）
+ *    两行的推导与 GT 侧 `gridProbePosition` 同一份格点定义，改一端必须改另一端。
+ */
+struct RtgiParamsBlock
+{
+    float4 grid;     // (enabled, resX, resY, resZ)
+    float4 origin;   // (minX, minY, minZ, 0)
+    float4 extent;   // (sizeX, sizeY, sizeZ, 0)
+    // (x = aoInLighting, yzw 保留)：SSAO 的施加点（configs/scene.lua `ao.in_lighting`）。
+    // 1 = AO 已在 light.frag **只乘 IBL 漫反射**；taa / ao_apply / tonemap 必须跳过各自的
+    // 整图乘法（否则双施）。0 = 现行形态（AO 在时域/上屏处整图后乘）⟹ 逐位不变。
+    // 🔴 为什么这枚标志住 RTGI 区：它是「SSAO 与 GI 如何组合」的同一个配置面
+    // （docs/rtgi_gt_参考路径追踪.md §3.2），与 GI 的 consume 位同源同帧写入。
+    float4 aoParams;
+};
+
+[[vk::binding(35, 0)]]
+ConstantBuffer<RtgiParamsBlock> rtgiParams;
+
+RtgiParamsBlock readRtgiParams()
+{
+    return rtgiParams;
+}
+
+/// SSAO 是否在 light pass 里施加（= 只乘 IBL 漫反射）。消费端 = light / taa / ao_apply / tonemap。
+float readAoInLighting()
+{
+    return rtgiParams.aoParams.x;
 }

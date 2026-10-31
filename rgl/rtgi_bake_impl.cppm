@@ -66,6 +66,8 @@ struct RtgiBake::Impl {
 	std::vector<VmaImage> gridImages;
 	/** buffer/槽/shader 是否已建（启动期一次性，第二次 `run` 直接拒——同探针的一次性契约）。 */
 	bool initialized = false;
+	/** RGBA32F 是否支持线性过滤（决定渲染器能否三线性采样网格；不支持的设备只落盘不消费）。 */
+	bool linearFilterable = false;
 
 	/**
 	 * @param device 设备层
@@ -509,8 +511,8 @@ std::expected<std::vector<float>, Error> RtgiBake::Impl::bakeOnce(const RtgiBake
 }
 
 /**
- * 平面 → 9 枚 3D 纹理（一条 CB）。planes 已由**高档** dispatch 写过（低档写的平面被高档覆写，
- * 纹理 = 高档形态）；跨 CB 的交接靠"上一段 submit+waitIdle 已完成"的队列全序 + 本 CB 内
+ * 平面 → 9 枚 3D 纹理（一条 CB）+ 把它们装进 light.frag 的采样槽。planes 已由**高档**
+ * dispatch 写过（低档写的平面被高档覆写，纹理 = 高档形态）；跨 CB 的交接靠"上一段 submit+waitIdle 已完成"的队列全序 + 本 CB 内
  * 显式 compute→transfer barrier 表达依赖（不靠隐式排序，VVL 只认提交进队列的显式 barrier）。
  * 纹理内容本刀无人读——这一步的存在理由 = 把"存储 = 3D 纹理"从注释变成真分配 + 真拷贝 +
  * 真布局（下一刀接消费者时不再第一次踩）。
@@ -552,7 +554,14 @@ std::expected<void, Error> RtgiBake::Impl::copyPlanesToImages(const RtgiBakeInpu
 	if (auto submitted = submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(),
 		"rtgi", "grid-images"); !submitted)
 		return std::unexpected(std::move(submitted).error());
-	return {};
+	// 收尾：把 9 枚图装进 light.frag 的采样槽（Resources 发号、烘焙后覆写同槽——light
+	// 管线条目在 assembleBackEnd 才建，故本步一定先于 mapping 烘焙完成）。放在本函数而非
+	// run 的编排里 = 保住 run 的认知复杂度红线（§120 行/复杂度 15）。
+	std::array<vk::Image, kGridPlaneCount> gridImageHandles{};
+	for (uint32_t i = 0; i < kGridPlaneCount; ++i)
+		gridImageHandles[i] = gridImages[i].image;
+	return resources.installRtgiGridImages(gridImageHandles,
+		vk::Extent3D{input.params.resX, input.params.resY, input.params.resZ});
 }
 
 /**
@@ -625,6 +634,13 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		const bool filterLinear = (fmtProps.optimalTilingFeatures
 			& vk::FormatFeatureFlagBits::eSampledImageFilterLinear)
 			!= vk::FormatFeatureFlags{};
+		// 渲染器只能对可线性过滤的 RGBA32F 做三线性采样（格式能力见上）；不可过滤 = 网格
+		// 仍落盘（GT/闭式判据照旧），但 light.frag **不消费**（`RtgiParamsBlock::grid.x = 0`），
+		// 否则用 linear sampler 采 32F 是 invalid usage。
+		self.linearFilterable = filterLinear;
+		if (!filterLinear && RLLogger::getInstance())
+			RLLogger::getInstance()->warn("rtgi: RGBA32F 不支持 SAMPLED_IMAGE_FILTER_LINEAR——"
+				"网格烘焙照常落盘，但渲染器侧 GI 消费被关闭（grid.x=0）");
 		// ⑥ 平面 → 纹理用的是**高档** cells（planes 由 dispatch 直接写，纹理 = 高档形态）。
 		const auto dumped = dumpGridOutputs(p, probes, rays, hitInst, *cellsA, *cellsB);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
@@ -641,6 +657,10 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			fmt::format("rtgi: 网格烘焙装配失败：{}", e.what())});
 	}
+}
+
+bool RtgiBake::consumable() const {
+	return impl->initialized && impl->linearFilterable;
 }
 
 RtgiBake::RtgiBake(RGL::DeviceContext& device, RGL::Resources& resources)

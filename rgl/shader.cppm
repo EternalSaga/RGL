@@ -580,6 +580,8 @@ export struct PipelineBindings {
 	uint32_t slotObjectDraws = 0;      // binding 26：对象绘制属性表（StructuredBuffer<ObjectDraw>）
 	uint32_t slotObjectMVPs = 0;       // binding 25：对象 MVP 表（StructuredBuffer<ObjectMatrix>）
 	uint32_t slotObjectClusterRanges = 0;  // binding 33：对象簇区间表（StructuredBuffer<ObjectClusterRange>）
+	uint32_t slotSceneRtgi = 0;  // binding 35：RTGI 网格参数区（ConstantBuffer<RtgiParamsBlock>；
+	                             // 未声明 binding 35 的条目由批 M 的 SPV 声明过滤自动裁掉）
 	uint32_t slotEnv = 0;          // binding 4（hasEnv）：env cubemap SAMPLED_IMAGE 槽
 	uint32_t envSamplerHeapOffset = 0;  // binding 5（hasEnv）：sky sampler heap 字节偏移
 	bool textured = false;
@@ -813,6 +815,7 @@ namespace shaderDetail {
 				{27, bindings.slotSceneIrradiance}, {24, bindings.slotSceneLights},
 				{28, bindings.slotSceneShadowViewProj}, {29, bindings.slotSceneShadowParams},
 				{31, bindings.slotSceneSsr}, {30, bindings.slotSceneTaa},
+				{35, bindings.slotSceneRtgi},
 				{23, bindings.slotObjectMatrices}, {25, bindings.slotObjectMVPs},
 				{26, bindings.slotObjectDraws}, {33, bindings.slotObjectClusterRanges}};
 			for (const auto& [regionBinding, regionSlot] : sceneRegions)

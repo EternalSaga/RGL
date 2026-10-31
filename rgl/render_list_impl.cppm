@@ -622,6 +622,19 @@ void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3
 		static_cast<float>(offset.x), static_cast<float>(offset.y)};
 }
 
+void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm::dvec3& origin,
+	bool aoInLighting) {
+	const glm::dvec3 lo = tuning.aabbMin - origin;  // 绝对 → 渲染相对（同 toRelative 那一条减法）
+	const glm::dvec3 ext = tuning.aabbMax - tuning.aabbMin;
+	out.sceneData.rtgiGrid = {tuning.consume ? 1.0f : 0.0f, static_cast<float>(tuning.res.x),
+		static_cast<float>(tuning.res.y), static_cast<float>(tuning.res.z)};
+	out.sceneData.rtgiOrigin = {static_cast<float>(lo.x), static_cast<float>(lo.y),
+		static_cast<float>(lo.z), 0.0f};
+	out.sceneData.rtgiExtent = {static_cast<float>(ext.x), static_cast<float>(ext.y),
+		static_cast<float>(ext.z), 0.0f};
+	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+}
+
 /** 每帧填 SSR + 湿面调参的 scene data 尾区（批 15.1 参数面 + 批 15.2 子步 A 湿面参数）：
  *  两个 fill*Params 各自是**可测接缝**（tests/test_ssr_params / tests/test_wet_params），
  *  本函数只是它们在 renderListSystem 里的**唯一调用点**——该函数已在 120 行代码红线
@@ -941,6 +954,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// ——静默按零锚跑 = 远工作点上图案又跟着原点走 = 债-152 复发，且只有图像级判据抓得到。
 	fillTuningTail(fresh, rg.ctx().get<SceneBounds>(), rg.ctx().get<SsrTuning>(),
 		rg.ctx().get<WetTuning>(), origin.position, rg.ctx().get<WetAnchor>().position);
+	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
+	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
+		rg.ctx().get<SceneEnv>().aoInLighting);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

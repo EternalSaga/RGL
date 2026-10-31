@@ -282,6 +282,15 @@ export class RtgiBake {
 	 */
 	[[nodiscard]] std::expected<void, Error> run(const RtgiBakeInput& input);
 
+	/**
+	 * 网格是否可作为**渲染器 GI 输入**（light.frag 的 9 均 3D 纹理）。
+	 * 判据 = `run` 成功 **且** RGBA32F 支持 SAMPLED_IMAGE_FILTER_LINEAR（三线性采样前提）。
+	 * 门关 / 烘焙失败 / 格式不可过滤 ⟹ false ⟹ 装配层把 `RtgiGridTuning::consume` 留 false，
+	 * light.frag 按 `grid.x = 0` 早退（不采样）。
+	 * @return true = 可以消费
+	 */
+	[[nodiscard]] bool consumable() const;
+
    private:
 	/** 全部成员（buffer、纹理、槽号、shader object）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;

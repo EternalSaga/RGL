@@ -19,7 +19,8 @@
         {"binding": 30, "param": "sceneTaa", "access": "none"},
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
-        {"binding": 33, "param": "objectClusterRangeTable", "access": "read"}
+        {"binding": 33, "param": "objectClusterRangeTable", "access": "read"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"}
       ]
     },
     {
@@ -88,7 +89,8 @@
         {"binding": 30, "param": "sceneTaa", "access": "none"},
         {"binding": 31, "param": "sceneSsr", "access": "none"},
         {"binding": 32, "param": "sceneWet", "access": "none"},
-        {"binding": 33, "param": "objectClusterRangeTable", "access": "read"}
+        {"binding": 33, "param": "objectClusterRangeTable", "access": "read"},
+        {"binding": 35, "param": "rtgiParams", "access": "none"}
       ]
     },
     {

@@ -29,6 +29,7 @@ namespace RGL {
 		b.slotSceneShadowParams = sceneData.shadowParamsSlot();  // binding 29（迁移批 S-2 阴影参数）
 		b.slotSceneSsr = sceneData.ssrSlot();  // binding 31（迁移批 S-3 SSR）
 		b.slotSceneTaa = sceneData.taaSlot();  // binding 30（迁移批 S-4 TAA）
+		b.slotSceneRtgi = sceneData.rtgiSlot();  // binding 35（RTGI 网格参数，light.frag 的 GI 项）
 		// 类型化迁移 批 T1：逐对象四张表 SSBO 子范围载体（binding 23/25/26/33）
 		b.slotObjectMatrices = sceneData.objectMatrixSlot();
 		b.slotObjectDraws = sceneData.objectDrawSlot();
@@ -280,7 +281,7 @@ namespace RGL {
 	uint32_t ShaderRegistry::addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot) {
+			uint32_t evssmMapSlot, uint32_t aoSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
@@ -336,6 +337,21 @@ namespace RGL {
 		b.extra.push_back({.binding = 16, .sampler = true,
 			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
 				* res.getSamplerHeap().getDescriptorSize()});
+		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享
+		// LINEAR）。槽号由 Resources 发号（幂等）：烘焙已跑 = 真图；门关 = 1×1×1 零占位。
+		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘焙后不能换槽）；发号与烘焙侧覆写
+		// 走同一批号，见 ensureRtgiGridSlots 的两段式注释。
+		auto gridSlots = res.ensureRtgiGridSlots();
+		if (!gridSlots)
+			throw std::runtime_error("light entry: rtgi grid slots: "
+				+ gridSlots.error().describe());
+		for (uint32_t i = 0; i < gridSlots->size(); ++i)
+			b.extra.push_back({.binding = 36u + i, .sampler = false,
+				.heapSlot = (*gridSlots)[i]});
+		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
+		// SSAO 可见度（binding 46）：`ao.in_lighting` 时 light.frag 只乘 IBL 漫反射用。
+		// 恒绑（图形态启动期定死）；门关路径 shader 不采，像素逐位不变。
+		b.extra.push_back({.binding = 46, .sampler = false, .heapSlot = aoSlot});
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。

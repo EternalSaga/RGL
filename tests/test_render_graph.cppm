@@ -2648,7 +2648,7 @@ TEST_CASE("renderGraphSelfCheck 零失败——且它此前**只在启动期跑*
 	CHECK(renderGraphSelfCheck().empty());
 }
 
-TEST_CASE("内建 deferred 图 = geometry→light→transparent→ao→tonemap；透明段单附件 + Load + 借深度") {
+TEST_CASE("内建 deferred 图 = geometry→ao→light→transparent→tonemap；透明段单附件 + Load + 借深度") {
 	// 与上一条**不互为副本**：selfCheck 断的是"图声明与期望形状一致"，本用例断的是
 	// 「编译产物里透明段确实长这样」——两条判据出处不同（前者在引擎内、本条在测试内），
 	// 只有一条被改坏时另一条仍会红。
@@ -2659,9 +2659,11 @@ TEST_CASE("内建 deferred 图 = geometry→light→transparent→ao→tonemap�
 	std::vector<std::string> names;
 	for (const auto& p : g->passes)
 		names.push_back(p.name);
-	CHECK(names == std::vector<std::string>{"geometry", "light", "transparent", "ao", "tonemap"});
+	// 2026-11-01：ao 提前到 light **之前**（`ao.in_lighting` 要在 light.frag 里只乘 IBL 漫反射；
+	// 原来排在 transparent 之后）。相机/透明段语义不变。
+	CHECK(names == std::vector<std::string>{"geometry", "ao", "light", "transparent", "tonemap"});
 
-	const auto& tp = g->passes[2];
+	const auto& tp = g->passes[3];
 	CHECK(tp.kind == RgPassKind::drawMesh);
 	CHECK(tp.state == "transparent");
 	CHECK(tp.drawSource == "transparent");  // 段名错 = segmentSpan 兜底分支照样返回透明段（静默画两遍）
@@ -2674,19 +2676,19 @@ TEST_CASE("内建 deferred 图 = geometry→light→transparent→ao→tonemap�
 	CHECK(tp.depth->loadOp == vk::AttachmentLoadOp::eLoad);  // 借 geometry 写的深度，只测不写
 	// 反向对照（防"colors.size()==1 对每个 pass 都成立"这种空判据）：opaque 段就是 5 张
 	CHECK(g->passes[0].colors.size() == 5);
-	// 深度布局链：透明段排在 ao 之前 ⟹ 它之前没有任何 pass 把 depth 转成 ShaderReadOnly，
-	// 而 ao 是**第一个**这么做的人（若把透明段挪到 ao 之后，它就得 SRO→DSAO→SRO 走两趟，
-	// 见 render_graph_builtin.cppm 里那段"排在 ao 之前不是审美"的注释）。
-	const auto depthToSro = [](const RgPassPlan& p) {
-		return std::ranges::any_of(p.barriers, [](const RgBarrierPlan& b) {
-			return b.aspect == vk::ImageAspectFlagBits::eDepth
-				&& b.newLayout == vk::ImageLayout::eShaderReadOnlyOptimal;
+	// 深度布局链（2026-11-01 新序）：ao 是**第一个**把 depth 转成 ShaderReadOnly 的 pass
+	//（它要采深度算遮蔽）；light 不碰深度；透明段在 ao 之后借深度只测不写 ⟹ 必须
+	// SRO→DSAO 再转回来（代价换来「直接光不再被 SSAO 压」）。
+	const auto depthLayout = [](const RgPassPlan& p, vk::ImageLayout want) {
+		return std::ranges::any_of(p.barriers, [want](const RgBarrierPlan& b) {
+			return b.aspect == vk::ImageAspectFlagBits::eDepth && b.newLayout == want;
 		});
 	};
-	CHECK_FALSE(depthToSro(g->passes[0]));
-	CHECK_FALSE(depthToSro(g->passes[1]));
-	CHECK_FALSE(depthToSro(g->passes[2]));  // ← 透明段自己
-	CHECK(depthToSro(g->passes[3]));        // ← ao = 第一个采深度的 pass
+	CHECK_FALSE(depthLayout(g->passes[0], vk::ImageLayout::eShaderReadOnlyOptimal));
+	CHECK(depthLayout(g->passes[1], vk::ImageLayout::eShaderReadOnlyOptimal));  // ← ao
+	CHECK_FALSE(depthLayout(g->passes[2], vk::ImageLayout::eShaderReadOnlyOptimal));
+	CHECK(depthLayout(g->passes[3],
+		vk::ImageLayout::eDepthStencilAttachmentOptimal));  // ← 透明段从 SRO 借回深度
 }
 
 }  // namespace RGL

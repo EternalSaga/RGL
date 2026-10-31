@@ -429,7 +429,9 @@ float4 main(TaaInput input) : SV_Target
     //      （批 13.5b 在 ao.frag 里搬 baseUv 之所以**零指标收益**，根因就是它只能点采——
     //       D32Sfloat 深度不可过滤。AO 是 r8_unorm，可过滤，本条才成立。两者别混为一谈。）
     // strength = 0 时 lerp(1, ao, 0) ≡ 1.0（IEEE 精确）⟹ 逐位旁路，与 ao pass 侧同一技巧。
-    const float aoStrength = readAoStrength();
+    // `ao.in_lighting` 时 AO 已在 light.frag 施加（只乘 IBL 漫反射）⟹ 本 pass 的整图乘法
+    // 必须跳过（strength 0 ⟹ `lerp(1, ao, 0) ≡ 1.0` 精确，且与改前逐位同）。
+    const float aoStrength = readAoInLighting() > 0.5 ? 0.0 : readAoStrength();
     const float3 cur = sampleSceneAo(baseUv, aoStrength);
 
     // 逐位旁路早退（首帧 / resize / 跳切；见头注释"逐位旁路"段）

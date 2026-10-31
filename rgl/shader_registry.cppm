@@ -353,12 +353,14 @@ export class ShaderRegistry {
 	 * @param evssmMapSlot EVSSM 矩图 SAMPLED_IMAGE 槽（**binding 15**，批 11.6d-2；
 	 *        无条件传入（批 M 按声明过滤烘焙）+ binding 16 复用本条目 LINEAR sampler，
 	 *        细则见 addModelEntry）
+	 * @param aoSlot SSAO 可见度 SAMPLED_IMAGE 槽（**binding 46**；`ao.in_lighting` 时
+	 *        light.frag 采它，只乘 IBL 漫反射。恒传入 = 图形态启动期定死）
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-		uint32_t evssmMapSlot);
+		uint32_t evssmMapSlot, uint32_t aoSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"

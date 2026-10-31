@@ -200,15 +200,18 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 	CHECK(kSceneDataClusterRangeStride == kStrideCluster);
 }
 
-TEST_CASE("哨兵不踩邻居区：三张非尾表的哨兵尾 ≤ 下一区基址；尾表哨兵尾 = buffer 尾") {
+TEST_CASE("哨兵不踩邻居区：四张表的哨兵尾 ≤ 下一区基址；buffer 尾 = RTGI 参数区尾") {
 	// 这条排掉的是"哨兵写进了邻居区"——那等于往活数据里撒毒，画面必炸但归因会被读成
 	// "迁移改错了偏移"，而不是"护栏位置错"。
 	CHECK(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 		<= kSceneDataLightArrayOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset + kSceneMatrixStride <= kSceneDataDrawTableOffset);
 	CHECK(kSceneDataDrawTableSentinelOffset + kSceneDrawStride <= kSceneDataIrradianceOffset);
+	// 2026-11-01：RTGI 参数区（64B，无哨兵）追加在簇区间表之后 ⟹ 簇区间表的哨兵尾落在
+	// 两区之间的 256 对齐间隙里（不是 buffer 尾）；buffer 尾由 RTGI 区给出。
 	CHECK(kSceneDataClusterRangeSentinelOffset + kSceneDataClusterRangeStride
-		== static_cast<uint64_t>(kSceneDataBytes));
+		<= kSceneDataRtgiOffset);
+	CHECK(kSceneDataRtgiOffset + kSceneDataRtgiBytes == static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
 	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataLightArrayOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset < kSceneDataDrawTableOffset);

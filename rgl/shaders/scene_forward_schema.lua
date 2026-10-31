@@ -59,6 +59,18 @@ return {
                 { name = "spatial", type = "vec4", offset = 16 },
             },
         },
+        -- RTGI 探针网格参数（binding 35，scene data 尾区 48B = 3×vec4）：
+        -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
+        {
+            name = "RtgiParamsBlock",
+            stride = 64,
+            attributes = {
+                { name = "grid",     type = "vec4", offset = 0 },
+                { name = "origin",   type = "vec4", offset = 16 },
+                { name = "extent",   type = "vec4", offset = 32 },
+                { name = "aoParams", type = "vec4", offset = 48 },
+            },
+        },
         -- 批 R（§9.4 推论）：ObjectMatrix 惯用法登记为**契约类型**（scene.slang struct，
         -- 列主序 4×float4，stride 64）。此前它只是 shader-local——契约里的矩阵禁止
         -- float4x4 字段（Slang 对 float4x4 成员发 RowMajor，m[0] ≠ 内存列 0，§9.4 实测），

@@ -290,8 +290,17 @@ static_assert(kSceneDataClusterRangeStride == kSlangClusterRangeStride,
 	"ObjectClusterRange stride 与本文件手抄值分家");
 static_assert(kSceneDataClusterRangeSentinelOffset == kSlangClusterRangeSentinelLiteral,
 	"尾区哨兵基址与本文件手抄值分家（哨兵漂了 = 越界读读到的是邻居区而不是毒值）");
-static_assert(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes == kSceneDataBytes,
-	"尾区必须是最后一个区（否则「越界写」的形态是踩下一个区，本测试的哨兵判据判不住）");
+// 2026-11-01：RTGI 网格参数区（64B）追加在簇区间表**之后**，成为新的 buffer 尾。
+// 簇区间表仍是「带哨兵元素的 per-object 表」这一族；它的哨兵仍在 capacity 那一格
+//（不随 RTGI 区改变），只是「越过哨兵再往前写」会落进 RTGI 区而不是 buffer 外——
+// 这条测试钉的越界形态（index == capacity ⟹ 落在哨兵元素）不变。
+constexpr uint32_t kClusterRangeEndAligned =
+	(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes + kSceneRegionAlign - 1u)
+	/ kSceneRegionAlign * kSceneRegionAlign;
+static_assert(kClusterRangeEndAligned == kSceneDataRtgiOffset,
+	"簇区间表之后必须紧接 RTGI 参数区（256 台阶，无重叠无空洞）");
+static_assert(kSceneDataRtgiOffset + kSceneDataRtgiBytes == kSceneDataBytes,
+	"RTGI 参数区必须贴 buffer 尾（本测试的 staging 尾部哨兵按它定位）");
 
 /** staging 副本：整块填 0x5a + 尾部 64B 哨兵（本区是尾区，越界即写出 buffer 尾）。 */
 std::vector<std::byte> makeStaging() {

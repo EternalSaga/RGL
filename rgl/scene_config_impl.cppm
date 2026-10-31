@@ -144,6 +144,7 @@ constexpr std::string_view kSceneKeys[]{
 	"cube",
 	"exposure",
 	"ao.strength",
+	"ao.in_lighting",
 	"taa.feedback",
 	"taa.jitter_scale",
 	"taa.motion_compensation",
@@ -596,8 +597,13 @@ void parseStyleMap(sol::table root, const char* key,
 		readFloat(root, "exposure", cfg.exposure);  // Phase 8 收尾：tonemap 曝光（可选，1.0 = 直通）
 		// Phase 11 批 11.4：SSAO 强度（可选段 ao.strength，0 = 逐位旁路）
 		trace->read.emplace_back("ao.strength");
-		if (sol::table ao = root["ao"]; ao.valid() && ao.is<sol::table>())
+		// 与 ao.strength 同段、但记录点放**表外**：缺 `ao` 块时本键仍算"读过"（回落默认
+		// false），否则覆盖率护栏（读集合 == 键表集合）会因为"可选段整段缺席"红成假警报。
+		trace->read.emplace_back("ao.in_lighting");
+		if (sol::table ao = root["ao"]; ao.valid() && ao.is<sol::table>()) {
 			readFloat(ao, "strength", cfg.aoStrength);
+			readBool(ao, "in_lighting", cfg.aoInLighting);
+		}
 		// 批 12.6 TAA（可选段 taa）：批 14.6 起本段**只有调参**（feedback / jitterScale /
 		// motionCompensation / baseSpace / 各消融门）；原 `enabled` 图形态开关已删，
 		// 「TAA 在不在图里」由 runtime.lua 的 aa 三态推导（RuntimeConfig::aaWantsTaa）。

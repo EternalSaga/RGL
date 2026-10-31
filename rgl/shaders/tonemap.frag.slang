@@ -109,7 +109,11 @@ float4 main(TonemapInput input) : SV_Target
     // ——自定义 blit 上屏图装饰失败时它仍为 true，拿配置派生会双跳成零施）。
     // 两个分支都位精确：lerp(x, 1, 1) ≡ 1.0、lerp(x, 1, 0) ≡ x ⟹ TAA 关时本行逐位 = 改前
     // （门红线：TAA 关截图 sha256 必须不变）。
-    hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, readAoAppliedPreTemporal());
+    // 2026-11-01：`ao.in_lighting` 时 AO 已在 light.frag 里只乘过 IBL 漫反射 ⟹ 本处必须
+    // 跳过整图乘法（否则双施，且直接光又被压一次）。两个标志取 max 与"或"逐位同；
+    // 两者都 0 ⟹ `lerp(x, 1, 0) ≡ x` ⟹ 逐位不变。
+    const float aoApplied = max(readAoAppliedPreTemporal(), readAoInLighting());
+    hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, aoApplied);
     float3 mapped = acesTonemap(hdr * readExposure());
     return float4(mapped, 1.0);
 }

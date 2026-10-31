@@ -107,9 +107,13 @@ float3 shadeLightVeg(float3 N, float3 V, float3 albedo, float roughness,
 // ambient（旧行为 BIT 兼容）。植被 env 镜面 = 0（掠射天空镜像 = 油亮湿感，探针定案）。
 // Lambert 1/π：irradianceSH 输出真辐照度 E，出射 = E·albedo/π（与直接光 shadeLight 的 albedo/π
 // 一致；Filament 把该 1/π 烘进 CPU SH 系数，我们在求值端）。
+/// @param aoVisibility 环境漫反射的 SSAO 可见度（1 = 不遮蔽）。🔴 **只乘漫反射**——直接光、
+///   镜面、GI 都不该被屏幕空间 AO 压（物理上 SSAO 近似的是「天空/环境光被近场遮挡」，
+///   docs/rtgi_gt_参考路径追踪.md §3.2）。调用方在 `ao.in_lighting = false` 时恒传 1.0
+///   （IEEE 精确 ⟹ 逐位不变）。
 float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
                     float3 N, float3 V, float3 albedo, float metallic, float roughness,
-                    bool isVeg, EnvParams env, float3 ambientConstant)
+                    bool isVeg, EnvParams env, float3 ambientConstant, float aoVisibility)
 {
     float3 F0 = lerp(float3(0.04), albedo, metallic);
     float NdotV = max(dot(N, V), 1e-4);
@@ -118,10 +122,10 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
         float3 R = reflect(-V, N);
         float3 irradiance = irradianceSH(N);
         float3 envSpec    = envMap.SampleLevel(envSampler, R, roughness * env.mipRange).rgb;
-        return (irradiance / 3.14159265 * albedo * (1.0 - metallic)
+        return (irradiance / 3.14159265 * albedo * (1.0 - metallic) * aoVisibility
             + envSpec * envBrdfFactor(NdotV, roughness, F0) * (isVeg ? 0.0 : 1.0)) * env.intensity;
     }
-    return ambientConstant * albedo * (1.0 - metallic);
+    return ambientConstant * albedo * (1.0 - metallic) * aoVisibility;
 }
 
 // 直接光多灯循环（Phase 8 ③）：灯数组 = scene data 尾区 GpuLight[]；point（type=1）线性衰减

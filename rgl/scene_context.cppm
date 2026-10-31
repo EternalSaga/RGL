@@ -653,6 +653,11 @@ export struct SceneEnv {
 	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao.strength；搭本 ctx 同路上传
 	// scene data @60，tonemap.frag 的 lerp(1, ao, strength) 消费；0 = 逐位旁路）
 	float aoStrength = 0.0f;
+	// SSAO 施加点（configs/scene.lua `ao.in_lighting`，默认 false = 现行整图后乘 = 逐位不变）。
+	// true ⟹ light.frag 只乘 IBL 漫反射（直接光/GI/镜面不被 SSAO 压），taa / ao_apply /
+	// tonemap 跳过各自的整图乘法（scene.slang `readAoInLighting` = 同一枚标志的 scene data 侧）。
+	// 物理理由与 GT 验收口径 → docs/rtgi_gt_参考路径追踪.md §3.2。
+	bool aoInLighting = false;
 	// 债-175 量具：环境 radiance SH9 的三带增益（scene.lua `environment.sh_band_gain`）。
 	// 🔴 **住 ctx 而不是住 Environment 服务**，是为了让它**可热重载**：装载期作用 = 扫一档
 	// 要重开一次进程（12.8s），住 ctx + 在每帧拷贝处作用 = 改配置下一帧生效（0.29s/档）。
@@ -909,6 +914,31 @@ export struct WetAnchor {
 export struct RtgiTlasSnapshot {
 	/** 🔴 下标 = objectSlot；值 = 建 TLAS 实例时用的那份世界矩阵（float，已收窄，**绝对空间**）。 */
 	std::vector<glm::mat4> worldBySlot;
+};
+
+/**
+ * RTGI 探针网格的**消费**参数（registry context，light.frag 的 GI 项）。
+ *
+ * ## 为什么是 ctx 而不是每帧量
+ * AABB/分辨率是**启动期配置**（`configs/runtime.lua` `rtgi.grid`，与烘焙侧同一份
+ * `gridParamsFrom`）；`consume` 是**烘焙是否真的成功**（`RtgiBake` 跑过且 RGBA32F 可线性
+ * 过滤）。三者都不随帧变 ⟹ 装进 ctx 变成结构事实：门关 = 根本不 emplace（renderListSystem
+ * 缺 ctx 即抛，而不是静默按零网格跑）。
+ *
+ * ## 与渲染原点的关系（唯一逐帧的部分）
+ * 本结构存的是**绝对层** AABB；`fillRtgiParams` 每帧做 `aabbMin − RenderOrigin::position`
+ * 收窄成相对坐标再进 scene data——G-buffer 的 P 本来就相对渲染原点，这里也必须相对，
+ * 否则远工作点上 GI 整体平移（同 `RtgiTlasSnapshot` 那条已知减法，别在这里自己重写一遍）。
+ *
+ * ## 默认值
+ * 与 `RtgiGridParams` 的默认同值（未注入配置时的兜底）；`consume = false` = 不消费
+ * = 出厂画面逐位不变的构造性保证。
+ */
+export struct RtgiGridTuning {
+	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< AABB 下角（**绝对层**，与烘焙同一份配置）
+	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< AABB 上角（绝对层）
+	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（含两端点，同 gridProbePosition）
+	bool consume = false;                 ///< 网格缓存可用于渲染（= 烘焙成功且格式可线性过滤）
 };
 
 }  // namespace RGL

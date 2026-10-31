@@ -701,15 +701,33 @@ static_assert(kSceneDataClusterRangeStride == 16, "ObjectClusterRange stride dri
 static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 	"cluster range capacity must equal the object matrix capacity (both index by objectIndex)");
 
-/** scene data buffer 总字节数 = **尾区（簇区间表）末端**（= 724224 + 65552 = 789776B，
+/** RTGI 探针网格参数区（簇区间表之后，尾区追加；既有偏移逐字节不动）。
+ *
+ *  64B = 4×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
+ *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加。字段语义与
+ *  采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
+ *
+ *  生产者 = `Renderer::setRtgiGridParams`（启动期一次性，值来自 `RuntimeConfig::rtgiGrid*`
+ *  与 `gridParamsFrom`；门关 = enabled 0 + 全零，9 枚 3D 纹理读出来也是零占位）。
+ *  🔴 为什么走 scene data 尾区而不是给 light.frag 加一个独立 UBO：binding 表已经在
+ *  scene data 子范围这套里（`fillSceneRegionSlots`），加一条与其它区同型；独立 UBO
+ *  要另立槽/另立写入路径，是同一件事的两套载体。 */
+export inline constexpr uint32_t kSceneDataRtgiOffset =
+	alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes, kSceneRegionAlign);
+export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
+static_assert(kSceneDataRtgiBytes == 64, "RtgiParamsBlock 应为 4×vec4 = 64B（含 aoParams）");
+static_assert(kSceneDataRtgiOffset == 790016,
+	"RTGI 区基址漂了（= 簇区间表末端 789776 按 256 取整后的下一格）");
+
+/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 724224 + 65552 = 789776B，
  * 编译期派生）。批 L 起各区基址按 256 取整、区间存在对齐间隙 ⟹ 旧的「各区字节数求和」
  * 公式失真（求和会漏掉间隙），改为直接取尾区末端——它同时就是「最后一个区无重叠无空洞
  * 且贴 buffer 尾」的构造性定义。SceneDataService::ensure 的分配尺寸与 drawFrame 每帧
  * staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
-	kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes;
-static_assert(kSceneDataBytes == 789776,
-	"kSceneDataBytes drifted from the documented 789776 (tail region end)");
+	kSceneDataRtgiOffset + kSceneDataRtgiBytes;
+static_assert(kSceneDataBytes == 790080,
+	"kSceneDataBytes drifted from the documented 790080 (tail region end)");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -723,7 +741,8 @@ static_assert(kSceneDataObjectMatrixOffset % kSceneRegionAlign == 0
 	&& kSceneDataTaaOffset % kSceneRegionAlign == 0
 	&& kSceneDataSsrOffset % kSceneRegionAlign == 0
 	&& kSceneDataWetOffset % kSceneRegionAlign == 0
-	&& kSceneDataClusterRangeOffset % kSceneRegionAlign == 0,
+	&& kSceneDataClusterRangeOffset % kSceneRegionAlign == 0
+	&& kSceneDataRtgiOffset % kSceneRegionAlign == 0,
 	"every scene data region base must be kSceneRegionAlign (256B) aligned (VUID-12350/12351)");
 
 /** 批 T0 哨兵红线（§9.9）：四张 per-object 表的**区大小 = 可用容量 + 1 个元素**，且哨兵恒在
@@ -970,11 +989,18 @@ export class SceneDataService {
 		return sceneObjectClusterRangeSlot;
 	}
 
+	/** RTGI 探针网格参数区 UBO 子范围槽号（shader 端 binding 35；同 wetSlot 形态）。
+	 *  描述符内容 = {buffer 基址 + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)}。 */
+	[[nodiscard]] uint32_t rtgiSlot() {
+		ensure();  // 幂等取号（同 wetSlot）
+		return sceneRtgiSlot;
+	}
+
    private:
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
 	 *  编译失败（初始化列表元素多于 N），而不是留到运行期读脏槽。 */
-	static constexpr size_t kRegionSlotCount = 12;
+	static constexpr size_t kRegionSlotCount = 13;
 
 	/**
 	 * 全部区槽描述符一次写（ensure 领槽后调用；实现见文件下方）。
@@ -1001,6 +1027,7 @@ export class SceneDataService {
 	uint32_t sceneObjectMvpSlot = 0;  // MVP 表 SSBO 子范围槽号（批 T1，binding 25）
 	uint32_t sceneObjectDrawSlot = 0;  // 绘制属性表 SSBO 子范围槽号（批 T1，binding 26）
 	uint32_t sceneObjectClusterRangeSlot = 0;  // 簇区间表 SSBO 子范围槽号（批 T1，binding 33）
+	uint32_t sceneRtgiSlot = 0;  // RTGI 网格参数区 UBO 子范围槽号（binding 35）
 	bool sceneDataReady = false;  // 就绪标记（ensure 幂等守卫）
 };
 
@@ -1116,6 +1143,7 @@ inline void SceneDataService::ensure() {
 	sceneObjectMvpSlot = allocRuntimeSlot("scene.object_mvps");  // binding 25
 	sceneObjectDrawSlot = allocRuntimeSlot("scene.object_draws");  // binding 26
 	sceneObjectClusterRangeSlot = allocRuntimeSlot("scene.object_cluster_ranges");  // binding 33
+	sceneRtgiSlot = allocRuntimeSlot("scene.rtgi");  // binding 35：RTGI 网格参数（light.frag）
 
 	writeRegionDescriptors();
 	sceneDataReady = true;
@@ -1152,7 +1180,8 @@ inline void SceneDataService::writeRegionDescriptors() {
 		{base + kSceneDataObjectMatrixOffset, kSceneDataObjectMatrixBytes},  // — binding 23
 		{base + kSceneDataMvpTableOffset, kSceneDataMvpTableBytes},  // — binding 25
 		{base + kSceneDataDrawTableOffset, kSceneDataDrawTableBytes},  // — binding 26
-		{base + kSceneDataClusterRangeOffset, kSceneDataClusterRangeBytes}}};  // — binding 33
+		{base + kSceneDataClusterRangeOffset, kSceneDataClusterRangeBytes},  // — binding 33
+		{base + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)}}};  // — binding 35
 	std::array<vk::DescriptorType, kRegionSlotCount> types{{
 		vk::DescriptorType::eUniformBuffer,  // 头区
 		vk::DescriptorType::eUniformBuffer,  // 湿面
@@ -1165,11 +1194,13 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eStorageBuffer,  // 对象世界矩阵表
 		vk::DescriptorType::eStorageBuffer,  // 对象 MVP 表
 		vk::DescriptorType::eStorageBuffer,  // 对象绘制属性表
-		vk::DescriptorType::eStorageBuffer}};  // 对象簇区间表
+		vk::DescriptorType::eStorageBuffer,  // 对象簇区间表
+		vk::DescriptorType::eUniformBuffer}};  // RTGI 网格参数
 	std::array<uint32_t, kRegionSlotCount> slots{{sceneHeaderSlot, sceneWetSlot,
 		sceneIrradianceSlot, sceneLightArraySlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
 		sceneSsrSlot, sceneTaaSlot, sceneObjectMatrixSlot,
-		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot}};
+		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot,
+		sceneRtgiSlot}};
 	std::array<vk::ResourceDescriptorInfoEXT, kRegionSlotCount> descs{};
 	std::array<vk::HostAddressRangeEXT, kRegionSlotCount> dsts{};
 	const vk::DeviceSize heapStride = kernel.getDescriptorHeap().getDescriptorSize();

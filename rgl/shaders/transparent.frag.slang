@@ -92,8 +92,10 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Targe
     SceneLight shared = readSceneLight();   // 共享项：eyePos@12、ambient@36
     float3 V = normalize(shared.eyePos - P);
     EnvParams env = readEnvParams();        // @48 intensity / @52 mipRange
+    // 透明像素不消费屏幕空间 AO（SSAO 的深度核只认识不透明几何；透明段也不在 AO pass
+    // 的深度里）⟹ aoVisibility 恒 1.0。AO 仍由 tonemap/taa 按下游的整图路径施加。
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient);
+        isVeg, env, shared.ambient, 1.0);
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

@@ -192,6 +192,10 @@ return {
     -- 半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量（look-dev 值），不走配置。
     ao = {
         strength = 0.5,
+        -- SSAO 施加点（2026-11-01，默认 false = 现行整图后乘 = 逐位不变）。true ⟹ 只乘
+        -- IBL 漫反射（直接光/GI/镜面不被压），AO pass 提前到 light 之前；物理理由与 GT
+        -- 口径 → docs/rtgi_gt_参考路径追踪.md §3.2 / §3.3。
+        in_lighting = false,
     },
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」

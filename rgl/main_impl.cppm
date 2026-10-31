@@ -454,6 +454,7 @@ void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taa
 	auto& env = rg.ctx().emplace<SceneEnv>();
 	env.exposure = scene.exposure;
 	env.aoStrength = scene.aoStrength;
+	env.aoInLighting = scene.aoInLighting;
 	env.taaEnabled = taaEnabled;
 	env.taaFeedback = scene.taaFeedback;
 	env.taaJitterScale = scene.taaJitterScale;
@@ -506,6 +507,15 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
 void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 	rg.ctx().emplace<SsrTuning>(runtime.ssr);
 	rg.ctx().emplace<WetTuning>(runtime.wet);
+	// RTGI 网格消费参数（light.frag 的 GI 项）：AABB/分辨率与烘焙侧同一份配置；
+	// `consume` 先 false，烘焙成功后由 main 置真（`RtgiBake::consumable`）。
+	rg.ctx().emplace<RtgiGridTuning>(RtgiGridTuning{
+		.aabbMin = {runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1],
+			runtime.rtgiGridAabbMin[2]},
+		.aabbMax = {runtime.rtgiGridAabbMax[0], runtime.rtgiGridAabbMax[1],
+			runtime.rtgiGridAabbMax[2]},
+		.res = {runtime.rtgiGridRes[0], runtime.rtgiGridRes[1], runtime.rtgiGridRes[2]},
+		.consume = false});
 	// 渲染原点（相对坐标批 3 装配置门；批 5 第 1 刀起 position 由 projectionSystem 每帧写）：
 	// 这里**只搬配置门**，一个数都不算。门关（需显式 `rebase = false`）= position 恒 (0,0,0)
 	// ⟹ toRelative 减法恒等 ⟹ 逐位不变；门开（**出厂默认**）= projectionSystem 把相机位置
@@ -900,9 +910,12 @@ int main() {
 		// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。🔴 时序 = buildSceneTlas 之后
 		// （烘焙吃 TLAS 设备地址）；与刀 4 探针**互不依赖**（两者都只消费 TLAS，网格不消费探针
 		// 产物），先后无契约。tMax 与探针同源（Camera::farPlane，绝对层相机）。
-		if (vkDevice.rtgiEnabled())
+		if (vkDevice.rtgiEnabled()) {
 			runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
 				registry.ctx().get<Camera>().farPlane);
+			// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
+			registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
+		}
 		// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
 		// 零命令，判门在 runRtGt 内，本行因此**不带 if**——main() 的认知复杂度已贴上限，而这条线本来
 		// 就该由这条路的入口自己守）。🔴 时序 = buildSceneTlas 之后（GT 吃 TLAS 句柄）；排在刀 4

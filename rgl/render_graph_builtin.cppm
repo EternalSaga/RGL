@@ -112,7 +112,16 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 			writeAtt(std::string{kSceneHdrName}, RgUsage::colorWrite, RgLoadOp::load,
 				RgStoreOp::store),
 			writeAtt("depth", RgUsage::depthWrite, RgLoadOp::load, RgStoreOp::store)};
-		d.passes = {std::move(geometry), std::move(light), std::move(transparent), aoPass(),
+		// 🔴 2026-11-01：ao 提前到 light **之前**（原来在 transparent 之后）。理由 = SSAO 的
+		// 物理施加点是「只乘 IBL 漫反射」，那需要在 light.frag 里就能采到 AO（配置
+		// `ao.in_lighting`）；AO 本身只采 depth，与 light/透明段无依赖。代价 = depth 布局多
+		// 两趟（SRO→DSAO→SRO），换来的是「直接光不再被 SSAO 压」。门关（in_lighting=false）
+		// 时 light.frag 不乘 AO、tonemap/taa/ao_apply 照旧整图乘 ⟹ 像素逐位不变（三枚锚钉）。
+		// light 声明 ao 的 sampleRead 输入（不随门分支——图形态启动期定死，少声明 = 采样
+		// 时布局未转换的 VVL 错误）。
+		light.inputs.push_back(writeAtt(std::string{kAoName}, RgUsage::sampleRead,
+			RgLoadOp::load, RgStoreOp::store));
+		d.passes = {std::move(geometry), aoPass(), std::move(light), std::move(transparent),
 			tonemapPass()};
 		return d;
 	}();
@@ -430,9 +439,10 @@ void selfCheckStructure(std::vector<std::string>& failures) {
 		failures.push_back("deferred: expected 5 passes");
 	if (g.passes.size() == 5) {
 		selfCheckDeferredFirstPass(g.passes[0], failures);
-		selfCheckDeferredLightPass(g.attachments, g.passes[1], failures);
-		selfCheckDeferredTransparentPass(g.passes[2], failures);
-		selfCheckDeferredAoPass(g.passes[3], failures);
+		// 2026-11-01：ao 提前到 light 之前（SSAO 要在 light.frag 里只乘 IBL 漫反射）。
+		selfCheckDeferredAoPass(g.passes[1], failures);
+		selfCheckDeferredLightPass(g.attachments, g.passes[2], failures);
+		selfCheckDeferredTransparentPass(g.passes[3], failures);
 		selfCheckDeferredLastPass(g.passes[4], failures);
 	}
 	if (!g.presentTransition ||

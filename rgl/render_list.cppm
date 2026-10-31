@@ -493,4 +493,19 @@ export void fillSsrParams(FrameDrawList& out, const SceneBounds& bounds,
 export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
 	const glm::dvec3& origin, const glm::dvec3& anchor);
 
+/**
+ * RTGI 探针网格参数（scene data 尾区 `kSceneDataRtgiOffset`，3×vec4，light.frag 的 GI 项）。
+ *
+ * 口径：`rtgiGrid = (consume, resX, resY, resZ)`；`rtgiOrigin = aabbMin − origin`（**渲染
+ * 相对空间**，收窄到 float——G-buffer 的 P 是相对的，同一条减法见 `RtgiGridTuning` 注释）；
+ * `rtgiExtent = aabbMax − aabbMin`。门关（`consume = false`）写 0/1 仍全 0 以外的值无害：
+ * shader 按 grid.x 早退，不读 origin/extent 的物理含义。
+ * @param out    出参：本帧 draw list（写 sceneData.rtgiGrid / rtgiOrigin / rtgiExtent）
+ * @param tuning 本帧网格参数（registry ctx，启动期由 RuntimeConfig 拷入）
+ * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层；是参数不是全局，纪律同 fillWetParams）
+ * @param aoInLighting SSAO 是否在 light pass 施加（SceneEnv::aoInLighting；写 aoParams.x）
+ */
+export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
+	const glm::dvec3& origin, bool aoInLighting);
+
 }  // namespace RGL
