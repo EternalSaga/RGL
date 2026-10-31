@@ -100,6 +100,50 @@ Verdict judgeAccum(const GridCtx& c, CellRun& run)
             + (run.firstRed.empty() ? "" : " 首红:" + run.firstRed));
 }
 
+/// 正半：GT 天空项的独立可见性（刀 6-C）。两侧吃**同一张采样表**（方向 + contrib），所以
+/// 求积噪声在差里相消；剩下的只有"解析追交判可见性 vs GPU TLAS"和 float 累加。
+Verdict judgeGtSky(const GridCtx& c)
+{
+    const Baseline& b = *c.b;
+    const double rays = static_cast<double>(b.gtSamples.size());
+    double maxY = 0.0;
+    for (int l = 0; l < 9; ++l)
+        maxY = std::max(maxY, rtgiSh9MaxAbs(l));
+    double sumAbs = 0.0;
+    for (const auto& s : b.gtSamples)
+        sumAbs += std::max({std::abs(s.contrib[0]), std::abs(s.contrib[1]),
+            std::abs(s.contrib[2])});
+    // float32 串行累加的误差模型（与 rtgiGridTightTol 同形，但天空项的估计量没有 4π 因子）：
+    // (R−1)·u·Σ|x_i|，×4 覆盖逐条 Y 求值。x_i = contrib·Y ⟹ Σ|x_i| ≤ sumAbs·maxY。
+    const double tight = rays * kGridU32 * sumAbs * maxY * 4.0;
+    const float* cells = reinterpret_cast<const float*>(b.gtSkyCellsBytes.data());
+    CellRun run;
+    uint64_t gapTotal = 0;
+    for (uint32_t p = 0; p < c.probeCount; ++p) {
+        const size_t o = static_cast<size_t>(p) * 12u;
+        const double pos[3] = {gridF32at(b.gtProbesBytes, o), gridF32at(b.gtProbesBytes, o + 4),
+            gridF32at(b.gtProbesBytes, o + 8)};
+        const RtgiGtSkyRef ref =
+            rtgiGridGtSkyReference(pos, b.gtSamples, *c.geom, c.facts->tMax);
+        gapTotal += ref.gapSamples;
+        for (int l = 0; l < 9; ++l)
+            for (int ch = 0; ch < 3; ++ch) {
+                const double gpu = static_cast<double>(cells[static_cast<size_t>(p) * 27u
+                    + static_cast<size_t>(l) * 3u + static_cast<size_t>(ch)]);
+                const double dev = std::abs(gpu - ref.c[l][ch]);
+                const double tol = tight + ref.gapBound[l][ch];
+                run.add(dev, tol, p, l, " ch" + std::to_string(ch));
+            }
+    }
+    const bool ok = run.perCellOk();
+    return verdictFor("rtgi-grid-gt-sky-visibility", ok,
+        "GT 天空项 vs 独立可见性（同一张采样表）红 " + std::to_string(run.overCount) + "/"
+            + std::to_string(run.cells) + " 格；最大 偏差/容差 " + std::to_string(run.maxRatio)
+            + " @p" + std::to_string(run.maxProbe) + " c" + std::to_string(run.maxCoef)
+            + "（缝隙带样本 " + std::to_string(gapTotal) + "，紧容差 " + std::to_string(tight)
+            + "）" + (run.firstRed.empty() ? "" : " 首红:" + run.firstRed));
+}
+
 /// 正半 3：l=0/l=1 精确闭式（统计容差）。出参 `sumSq*` = 单调性要用的两档偏差平方和。
 /// `cellRun` = 同一批格上的**逐格统计界**网（聚合 RMS 抓系统性偏置、它抓单格灾难，成对）。
 Verdict judgeExact(const GridCtx& c, uint64_t ambiguous,

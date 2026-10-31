@@ -305,6 +305,52 @@ void testRtgiGridMoments(Checker& c)
 }
 
 // ── ③ 精确闭式系数 ───────────────────────────────────────────────────────────
+/// GT 天空项独立可见性参考的闭式锚（刀 6-C）：盒的 blocked/visible 点值 + 球缝隙带只进上界。
+/// 从 `testRtgiGridExact` 抽出 = 给该函数降认知复杂度（抽出后 19→阈值内）。
+void checkGtSkyReference(Checker& c)
+{
+    const std::vector<RtgiInstance> inst = {gridTestBox(0, 0.0, 0.0, -5.0, 0.5, 0.7)};
+    const auto geom = gridTestGeoms(inst);
+    const double probe[3] = {0.0, 0.0, 0.0};
+    const std::vector<RtgiGtSkySample> samples = {
+        {{0.0, 0.0, -1.0}, {1.0, 1.0, 1.0}},  // 正对盒：应被挡
+        {{0.0, 0.0, 1.0}, {2.0, 2.0, 2.0}},   // +z：可见
+        {{1.0, 0.0, 0.0}, {0.5, 0.5, 0.5}},   // +x：可见
+    };
+    const auto ref = rtgiGridGtSkyReference(probe, samples, geom, 200.0);
+    c.chk("rtgi-grid GT sky: 盒挡住的方向不计入（miss 2 / gap 0）",
+        ref.missSamples == 2 && ref.gapSamples == 0,
+        std::to_string(ref.missSamples) + "/" + std::to_string(ref.gapSamples));
+    const double dz[3] = {0.0, 0.0, 1.0};
+    const double dx[3] = {1.0, 0.0, 0.0};
+    double worst = 0.0;
+    for (int l = 0; l < 9; ++l)
+        for (int ch = 0; ch < 3; ++ch) {
+            const double want = 2.0 * rtgiSh9Basis(l, dz) + 0.5 * rtgiSh9Basis(l, dx);
+            worst = std::max(worst, std::abs(ref.c[l][ch] - want));
+        }
+    c.chk("rtgi-grid GT sky: 逐系数 = 两条可见样本的 contrib·Y 之和", worst < 1e-12,
+        std::to_string(worst));
+
+    // 球的缝隙带：射线贴着理想球但落进"内接网格可能打不中"的那条环 ⟹ 只进上界、不进点值。
+    std::vector<RtgiInstance> instS = {gridTestSphere(0, 0.0, 1.0, 0.8)};
+    instS[0].pz = -10.0;
+    const auto geomS = gridTestGeoms(instS);
+    const double gap = rtgiSphereMaxGap(1.0, 48u, 48u);
+    const double b = 1.0 - 0.5 * gap;             // 环内（R−G, R）
+    const double sinT = b / 10.0;
+    const double cosT = std::sqrt(std::max(0.0, 1.0 - sinT * sinT));
+    const double dirGap[3] = {sinT, 0.0, -cosT};
+    const std::vector<RtgiGtSkySample> gapSample = {{{dirGap[0], dirGap[1], dirGap[2]},
+        {1.0, 1.0, 1.0}}};
+    const auto refGap = rtgiGridGtSkyReference(probe, gapSample, geomS, 200.0);
+    c.chk("rtgi-grid GT sky: 球缝隙带只进上界（gap 1 / miss 0 / 点值 0）",
+        refGap.gapSamples == 1 && refGap.missSamples == 0 && refGap.c[0][0] == 0.0,
+        std::to_string(refGap.gapSamples) + "/" + std::to_string(refGap.missSamples));
+    c.chk("rtgi-grid GT sky: 缝隙带的上界 > 0（不是静默当 miss）",
+        refGap.gapBound[0][0] > 0.0, std::to_string(refGap.gapBound[0][0]));
+}
+
 void testRtgiGridExact(Checker& c)
 {
     const double origin[3] = {0.0, 0.0, 0.0};
@@ -387,6 +433,8 @@ void testRtgiGridExact(Checker& c)
             conv <= 0.02 * ref.scale + 1e-4,
             "err=" + std::to_string(conv) + " scale=" + std::to_string(ref.scale));
     }
+
+    checkGtSkyReference(c);
 
     // (d) 前提守卫：探针在几何内 = 抛（剪影公式前提被破坏，不许静默出坏数）。
     {

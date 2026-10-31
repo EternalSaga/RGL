@@ -580,6 +580,7 @@ RtgiExactProbe rtgiGridExactProbe(const double probePos[3],
     return out;
 }
 
+
 bool rtgiGridMonoVerdict(double rmsLow, double rmsHigh, double& ratioOut)
 {
     ratioOut = rmsHigh > 0.0 ? rmsLow / rmsHigh : 0.0;

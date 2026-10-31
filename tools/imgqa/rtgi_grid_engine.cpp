@@ -212,7 +212,7 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required)
     return s;
 }
 
-std::string stageGridProfile(const std::string& configDir, bool rtgiOn)
+std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtgiReference)
 {
     // 绝对性判据与 main.cpp::configDirOrRoot 同一条（标准库谓词，覆盖 Windows 盘符与 UNC）；
     // 原来这里手写 starts_with('/')，与调用方那套拼法不是同一个口径。
@@ -249,8 +249,10 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiOn)
         subLuaLine(t, "llm_debug", "false", "runtime.lua");
         subLuaLine(t, "headless", "true", "runtime.lua");
     });
-    edit(dst / "runtime.lua", [rtgiOn](std::string& t, const std::string& f) {
+    edit(dst / "runtime.lua", [rtgiOn, rtgiReference](std::string& t, const std::string& f) {
         replaceValueInBlock(t, f, "rtgi", "enabled", rtgiOn ? "true" : "false");
+        if (rtgiReference)
+            replaceValueInBlock(t, f, "rtgi", "reference", "true");
     });
     return dst.string();
 }
@@ -262,6 +264,20 @@ void deleteGridArtifacts(const std::string& runDir, uint32_t raysLow, uint32_t r
         fs::remove(fs::path(runDir) / name, ec);
     fs::remove(fs::path(runDir) / gridCellsName(raysLow), ec);
     fs::remove(fs::path(runDir) / gridCellsName(raysHigh), ec);
+}
+
+void deleteGtArtifacts(const std::string& runDir)
+{
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(runDir,
+             fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code tec;
+        if (ec || !e.is_regular_file(tec))
+            continue;
+        const std::string name = e.path().filename().string();
+        if (name.starts_with("rt_gt"))
+            fs::remove(e.path(), ec);
+    }
 }
 
 void deleteAllGridArtifacts(const std::string& runDir)

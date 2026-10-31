@@ -496,6 +496,7 @@ add_executable(imgqa
     #     **判据的失效形态**：judge 层坏在「容差口径错」，本层坏在「计数口径错」，红了排查路径
     #     不同；且本层由 selftest 用纯合成字节打（不启引擎）。理由全文见该文件头注释。
     rtgi_grid_sh.cpp
+    rtgi_grid_gt_sky.cpp
     rtgi_grid_replay.cpp
     rtgi_grid_inject.cpp
     rtgi_grid_engine.cpp

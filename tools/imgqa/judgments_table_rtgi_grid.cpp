@@ -84,6 +84,15 @@ const std::vector<JudgmentInfo>& rtgiGridClosedFormJudgments()
             "· ② 逐探针判，不用全局最大值（那会让别的探针替它背红、也替它背绿）。",
             {"docs/rtgi批2_场景TLAS.md §1.11.2 决定 D（参考实现自身由 l=0 精确值钉住）",
              "变异实跑 M4（参考求积两档分辨率各改成 1×1）：本条红——读数见 docs/rtgi批2_场景TLAS.md §1.11"}},
+        {"rtgi-grid-gt-sky-visibility", JudgmentFamily::Foundation,
+            "GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（方向 + contrib）与探针坐标，用"
+            "`rtgiExpectHit` 的盒/理想球解析追交判可见性，按**同一张表**累加 SH，与 GPU 天空 cell 对拍。"
+            "两侧同一张表 ⟹ 求积噪声在差里相消，判的只有「可见性 + 累加」；容差 = R·u·Σ|contrib|·maxY·4"
+            "（float32 串行累加的最坏情形）+ 缝隙带上界（理想球 vs 内接网格，逐样本 |contrib|·max|Y_l|）。\n"
+            "· 这条补的是「闭式侧只覆盖常数辐亮度的面项」那个缺口——天空的**球面可见集**由独立几何实现判。",
+            {"docs/rtgi_gt_参考路径追踪.md §6d（一期缺的独立可见性）",
+             "tools/imgqa/selftest_rtgi_grid.cpp：合成盒/球场景逐样本对拍（盒 blocked/visible 点值、"
+             "球缝隙带只进上界）"}},
     };
     return kPart;
 }

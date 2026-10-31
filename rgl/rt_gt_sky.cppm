@@ -497,8 +497,8 @@ std::expected<void, Error> RtGtSky::run(const RtGtSkyInput& input, const RtAssem
 		const GtSkyReplayStats replay =
 			replayGtSkyCells(cpu->batches, readback->hitInst, self.probes, readback->cells);
 		self.initialized = true;
-		const auto dumped = dumpGtSkyOutputs(cpu->probeXyz, readback->cells, readback->unocc,
-			readback->hitInst);
+		const auto dumped = dumpGtSkyOutputs(cpu->probeXyz, cpu->sampleRecs, readback->cells,
+			readback->unocc, readback->hitInst);
 		self.lastCells = readback->cells;
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgt sky: 落盘失败（{}）——判据没东西可读，检查 CWD 可写",

@@ -229,6 +229,35 @@ void rtgiGridReferenceProbe(const double probePos[3], const std::vector<RtgiInst
 void rtgiGridReferenceTier(const double probePos[3], const std::vector<RtgiInstanceGeom>& geom,
     double tMax, int nLat, int nLon, double out[9][3]);
 
+/// GT 天空项的一条采样（`rt_gt_sky_samples.bin` 的一条 24B 记录：方向 + 已加权 contrib）。
+struct RtgiGtSkySample {
+    double dir[3] = {};
+    double contrib[3] = {};
+};
+
+/// GT 天空项的**独立可见性参考**（吃 GT 的采样表 + 解析追交，见 `rtgiGridGtSkyReference`）。
+struct RtgiGtSkyRef {
+    double c[9][3] = {};       ///< Σ_{可见样本} contrib·Y_l（与 GPU 天空 cell 同口径）
+    double gapBound[9][3] = {}; ///< 缝隙带样本的 |contrib|·max|Y_l| 上界（逐系数逐通道）
+    uint64_t missSamples = 0;  ///< 解析判为"可见天空"的样本数
+    uint64_t gapSamples = 0;   ///< 解析判为"缝隙带"（球内接网格，命中与否未定）的样本数
+};
+
+/// GT 天空项的独立可见性参考：对每条采样方向用 `rtgiExpectHit`（盒/理想球解析追交，与
+/// Vulkan TLAS 是两套实现）判可见性，再按同一张采样表的 contrib 累加 SH。
+///
+/// 🔴 **求积噪声被消掉**：两侧吃同一张表（方向 + 权重），所以本判据只判"可见性 + 累加"，
+/// 不判 1024 条方向的求积误差（后者由无遮挡臂对 `projectRadianceSH9` 单独量）。
+/// 盒子 = 确定的命中/未命中；理想球与内接网格的**缝隙带**（`cand.uncertain`）不进点值，
+/// 只进 `gapBound`——与烘焙侧 `gapBandBias` 同一条纪律。
+/// @param probePos 探针世界坐标（绝对空间，与 `rt_gt_sky_probes.bin` 同源）
+/// @param samples GT 采样表（全探针共用）
+/// @param geom 解析几何视图（盒/球 + 球的网格缝隙 G）
+/// @param tMax 射线远界（与 GT push 同值）
+RtgiGtSkyRef rtgiGridGtSkyReference(const double probePos[3],
+    const std::vector<RtgiGtSkySample>& samples, const std::vector<RtgiInstanceGeom>& geom,
+    double tMax);
+
 /// 单调性判决（决定 D 的"×4 射线"那半；纯函数，selftest 直接打）。
 /// RMS 偏差必须**严格下降**且降幅 ≥ 1.5：MC 噪声按 1/√N 给理论 2.0，但 GPU 的 float32 噪声不随
 /// N 下降，会把 2.0 吃掉零头——写死 2.0 会把"噪声底到了"读成失败；而"严格下降"仍在，所以 1.5
@@ -299,6 +328,9 @@ struct GridLogSummary {
 /// （rtgi_grid_engine.cpp）的三道守卫要按字段名读它，而它的生命周期归基线臂。
 struct Baseline {
     std::vector<uint8_t> probesBytes, raysBytes, hitsBytes, cellsLow, cellsHigh;
+    /// GT 天空项三件（刀 6-C 的新判据输入；rtgi.reference 门开时才有）
+    std::vector<uint8_t> gtSamplesBytes, gtProbesBytes, gtSkyCellsBytes;
+    std::vector<RtgiGtSkySample> gtSamples;
     std::vector<RtgiRay> rays;
     std::vector<uint32_t> hitInst;
     GridLogSummary summary;
@@ -322,10 +354,14 @@ GridLogSummary parseGridSummary(const std::string& logPath, bool required);
 
 /// 复制冻结配置目录成本仪器专用副本，并按臂改三个键（rpc=true / llm_debug=false /
 /// rtgi.enabled=按臂）。渲染门一个不碰。返回副本目录（Engine 的 profileDir）。
-[[nodiscard]] std::string stageGridProfile(const std::string& configDir, bool rtgiOn);
+[[nodiscard]] std::string stageGridProfile(const std::string& configDir, bool rtgiOn,
+    bool rtgiReference = false);
 
 /// 删除五件产物（起跑前删 = "门关零产物"的唯一可靠证据；同 rtgi-hits 守卫 ①）。
 void deleteGridArtifacts(const std::string& runDir, uint32_t raysLow, uint32_t raysHigh);
+
+/// 删除 GT 侧的 `rt_gt*` 产物（刀 6-C 起基线臂会跑 GT；门关臂必须证明它们也不出现）。
+void deleteGtArtifacts(const std::string& runDir);
 
 /// 删除 runDir 里**全部** `rtgi_grid_*` 产物（浅臂专用，刀 5b）：浅臂起跑前不知道 R（配置
 /// `grid = {}` = 引擎默认，闭式侧不许抄），按名删不掉旧档的 R 档；前缀 glob 顺带把**历史 R**

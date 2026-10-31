@@ -371,6 +371,7 @@ Verdict runGridGateOffArm(const std::string& configDir, const std::string& runDi
 {
     const std::string profileOff = stageGridProfile(configDir, false);
     deleteGridArtifacts(runDir, raysLow, raysHigh);
+    deleteGtArtifacts(runDir);
     const std::string logOff = runGridEngine(profileOff, runDir);
     std::error_code ec;
     const bool anyArtifact = fs::exists(fs::path(runDir) / kGridProbesName, ec)
@@ -378,10 +379,19 @@ Verdict runGridGateOffArm(const std::string& configDir, const std::string& runDi
         || fs::exists(fs::path(runDir) / kGridHitsName, ec)
         || fs::exists(fs::path(runDir) / gridCellsName(raysLow), ec)
         || fs::exists(fs::path(runDir) / gridCellsName(raysHigh), ec);
+    // GT 侧产物（刀 6-C）：门关 ⟹ TLAS 不建 ⟹ GT 两类 pass 都不该跑，产物一个都不许出现。
+    bool anyGt = false;
+    for (const auto& e : fs::directory_iterator(runDir,
+             fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code tec;
+        if (!ec && e.is_regular_file(tec) && e.path().filename().string().starts_with("rt_gt"))
+            anyGt = true;
+    }
     const GridLogSummary off = parseGridSummary(logOff, false);
     const bool anyLog = off.probes != 0;
-    return verdictFor("rtgi-grid-gate-off-zero", !anyArtifact && !anyLog,
-        "门关臂：产物在场=" + std::string(anyArtifact ? "是（🔴 门关还在产出）" : "否（对）")
+    return verdictFor("rtgi-grid-gate-off-zero", !anyArtifact && !anyLog && !anyGt,
+        "门关臂：烘焙产物在场=" + std::string(anyArtifact ? "是（🔴 门关还在产出）" : "否（对）")
+            + "，GT 产物在场=" + std::string(anyGt ? "是（🔴 门关还跑了 GT）" : "否（对）")
             + "，日志烘焙行=" + std::string(anyLog ? "有（🔴）" : "无（对）")
             + "（产物起跑前已删除 ⟹ 在场就是本次跑的，不是上一次的残留）");
 }

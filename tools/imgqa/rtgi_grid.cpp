@@ -58,6 +58,7 @@ void printVerdicts(const std::vector<Verdict>& vs, size_t from = 0)
 void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profile)
 {
     deleteGridArtifacts(run, c.raysLow, c.raysHigh);
+    deleteGtArtifacts(run);
     const std::string logPath = runGridEngine(profile, run);
     Baseline& b = *c.b;
     b.probesBytes = readGridBin(run + "/" + kGridProbesName);
@@ -65,6 +66,10 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.hitsBytes = readGridBin(run + "/" + kGridHitsName);
     b.cellsLow = readGridBin(run + "/" + gridCellsName(c.raysLow));
     b.cellsHigh = readGridBin(run + "/" + gridCellsName(c.raysHigh));
+    // GT 天空项三件（rtgi.reference 门开才落盘；见 stageGridProfile 的第三参数）。
+    b.gtSamplesBytes = readGridBin(run + "/rt_gt_sky_samples.bin");
+    b.gtProbesBytes = readGridBin(run + "/rt_gt_sky_probes.bin");
+    b.gtSkyCellsBytes = readGridBin(run + "/rt_gt_sky_cells.bin");
     b.summary = parseGridSummary(logPath, true);
     guardArtifactSizes(c.probeCount, c.raysLow, c.raysHigh, c.b->summary, *c.b);
     guardLattice(c.b->probesBytes, c.facts->grid);
@@ -73,6 +78,27 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.hitInst.assign(b.hitsBytes.size() / 4, 0u);
     for (size_t i = 0; i < b.hitInst.size(); ++i)
         b.hitInst[i] = gridU32at(b.hitsBytes, i * 4);
+    // GT 天空项的三件互推 + 采样表解析（判据的输入；尺寸不符 = 抛，不静默少读）。
+    if (b.gtProbesBytes.size() != static_cast<size_t>(c.probeCount) * 12u)
+        throw std::runtime_error("rtgi-grid: rt_gt_sky_probes.bin 尺寸 "
+            + std::to_string(b.gtProbesBytes.size()) + " ≠ 探针数×12（"
+            + std::to_string(static_cast<size_t>(c.probeCount) * 12u) + "）——GT 没跑完/换了网格");
+    if (b.gtSkyCellsBytes.size() != static_cast<size_t>(c.probeCount) * 108u)
+        throw std::runtime_error("rtgi-grid: rt_gt_sky_cells.bin 尺寸 "
+            + std::to_string(b.gtSkyCellsBytes.size()) + " ≠ 探针数×108（"
+            + std::to_string(static_cast<size_t>(c.probeCount) * 108u) + "）——GT 没跑完/换了网格");
+    if (b.gtSamplesBytes.empty() || b.gtSamplesBytes.size() % 24u != 0u)
+        throw std::runtime_error("rtgi-grid: rt_gt_sky_samples.bin 尺寸 "
+            + std::to_string(b.gtSamplesBytes.size()) + " 不是 24 的正整数倍");
+    b.gtSamples.resize(b.gtSamplesBytes.size() / 24u);
+    for (size_t i = 0; i < b.gtSamples.size(); ++i) {
+        const size_t o = i * 24u;
+        b.gtSamples[i] = RtgiGtSkySample{
+            {gridF32at(b.gtSamplesBytes, o), gridF32at(b.gtSamplesBytes, o + 4),
+                gridF32at(b.gtSamplesBytes, o + 8)},
+            {gridF32at(b.gtSamplesBytes, o + 12), gridF32at(b.gtSamplesBytes, o + 16),
+                gridF32at(b.gtSamplesBytes, o + 20)}};
+    }
 }
 
 /// 非空性守卫的报错素材：把"判不出序的实例对"按出现次数排成点名串（用**类型名**不用下标
@@ -259,7 +285,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     c.maxRadiance = gridMaxRadiance(facts.instances);
 
     // ② 基线臂（门开）+ 重放 + 精确闭式（含非空性守卫）。
-    const std::string profile = stageGridProfile(configDir, true);
+    const std::string profile = stageGridProfile(configDir, true, true);
     runBaselineArm(c, run, profile);
     RtgiReplayResult replay;
     c.replay = &replay;
@@ -284,6 +310,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     Verdict refSelf;
     vs.push_back(judgeReference(c, base.probesBytes, refProbes, conv, refSelf, cellBound));
     vs.push_back(refSelf);
+    vs.push_back(judgeGtSky(c));  // 刀 6-C：GT 天空项的独立可见性（同一张采样表）
     vs.push_back(verdictForCellBound(cellBound));
     vs.push_back(judgeNontrivial(c, accum, hitTotal, ambiguous));
 
