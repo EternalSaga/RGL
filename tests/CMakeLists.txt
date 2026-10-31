@@ -187,6 +187,7 @@ set(RGL_TEST_SOURCES
                                       # —— 首帧对账读数（相同=0 / 单槽定位 / 未写跳过 / 越表计数 / worstSlot 确定性）
     test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
     test_rtgi_bake.cppm              # RTGI 批 2 刀 5（**纯 CPU**，零设备）：SH9 探针网格的格点阵/golden 前缀性/坏形态扫描 + SH 约定源树对账
+    test_rt_gt_sky.cppm              # GT 刀 6-B（**纯 CPU**，零设备）：采样表打包/探针收窄/cell 字段映射/自证与遮挡统计 + 求积误差读数（每条带阳性锚点）
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
                                       # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
                                       # —— probePlaneDistance 一正一反成对（proc_scene 中心整链 6.5121660 手算）

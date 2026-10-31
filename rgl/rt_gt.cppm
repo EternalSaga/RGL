@@ -10,6 +10,7 @@ import vk_device;
 import vk_resources;
 import vkerror;
 import rt_assembly;  // RtAssembly（TLAS 句柄/实例数的单一出处）
+import rtgi_bake;    // RtgiGridParams（探针网格参数的唯一出处：与烘焙同一份配置/同一份格点函数）
 // 🔴 **射线与命中事实的契约一律复用 rtgi_probe，不另造第二份**：本模块的全部判据价值来自
 // "同一批射线、同一份命中契约、两条派发路径"，而"同一批"必须是**调同一份函数**造出来的
 // （`probeRayBasis` + `probeRayAt`），不是"两份实现看起来一样"。`export import` 的理由同
@@ -155,6 +156,90 @@ export class RtGt {
 	 * @return 命中像素数
 	 */
 	[[nodiscard]] uint32_t hitCount() const;
+
+   private:
+	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+/**
+ * GT 探针天空项（刀 6-B）的一次运行输入。全纯类型，零 Vulkan 句柄。
+ *
+ * 这一刀只算**天空项**：每枚探针输出一份 SH9 radiance 投影 `c_l(p) = ∫_{可见天空} L·Y_l dω`，
+ * 含几何遮挡、不含任何面间弹射。它与烘焙的 cell **同布局**（复用 `RtgiProbeGridCell`），
+ * 于是"烘焙漏掉的天空能量"第一次有了一份独立算法的读数（债-172）。
+ */
+export struct RtGtSkyInput {
+	/**
+	 * 探针网格（= `RuntimeConfig::rtgiGrid*` 装配出来的同一份参数）。
+	 * 🔴 探针坐标由 `rtgi_bake::gridProbePositions` 现算——与烘焙**同一份纯函数**；GT 不另存
+	 * 一份坐标，也不接受外部传入的坐标数组（第二来源）。
+	 */
+	RtgiGridParams params;
+	/**
+	 * 环境 HDR 路径（等距柱状 Radiance .hdr，CWD 相对）。
+	 * 🔴 GT **自己解码**、不读引擎的 cubemap：cubemap 是 `packHalf2x16` 前钳到 60000 的产物，
+	 * 而天空参考求积必须吃未钳的原图（`tools/rtgi_sky_ref.py` 文件头第 ③ 条：钳制会造出
+	 * 5.157% 的假残差）。同一份文件 + 同一个 decodeHdr = 同一份 radiance，不是第二来源。
+	 */
+	std::string hdrPath;
+	/** 每探针样本数 R（= 采样表长度）。GT 一期取烘焙高档同值（`raysPerProbe × kGridRayMultiplier`）。 */
+	uint32_t samplesPerProbe = 0;
+	/** 射线远界（= `Camera::farPlane`，米；与探针/烘焙同源）。 */
+	float tMax = 0.0f;
+};
+
+/**
+ * GT 探针天空项：启动期一次性（门 = `rtgi.reference`，装配层门关根本不构造本类）。
+ *
+ * ## 它交什么
+ * 三份 bin（`writeIfChanged`，内容不变不重写）：
+ *  · `rt_gt_sky_probes.bin` = 探针数 × 3×float32（与 `rtgi_grid_probes.bin` 同布局）；
+ *  · `rt_gt_sky_cells.bin` = 探针数 × `RtgiProbeGridCell`（108B，**含几何遮挡**的天空 SH9）；
+ *  · `rt_gt_sky_cells_unocc.bin` = 同上但**射线全部 miss**（自证臂；GT 自己的无遮挡积分解）。
+ *
+ * ## 两条内置自证（每次运行都跑，不是一次性脚本）
+ * ① GPU 全 miss 臂 vs CPU 对**同一张采样表**的累加（`env_sh::skySamplesToSH9`）——只允许
+ *    浮点舍入级差异；它响了 = 上传/索引/SH 基/写格接错。
+ * ② 遮挡后 c0 / 无遮挡 c0 的逐探针比值必须落在 [0,1]：上界越界 = 权重或"命中当天空"；
+ *    全等于 1 = TLAS 没接上或射线全被当 miss。
+ *
+ * ## 与实时侧的关系
+ * **零消费者**：输出只落盘 + 打一行汇总，不进渲染图、不写着色器可见的资源（与烘焙同一条
+ * "缓存先有、接线后做"的纪律）。因此门开/门关的出图必须逐位相同。
+ */
+export class RtGtSky {
+   public:
+	/**
+	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点，同 RtGt）。
+	 * @param device 设备层（raii device、图形队列与命令池经它取；门位 `rtPipelineEnabled()`）
+	 * @param resources 资源层（VMA 分配器经它取；本类不领 heap 槽——经典描述符集）
+	 */
+	RtGtSky(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 pipeline / 描述符 / buffer（顺序由 `Impl` 成员声明序承载，同 RtGt 的生命周期红线）。 */
+	~RtGtSky();
+
+	/** 禁拷贝：持有独占 GPU buffer 与一整套 raii 管线对象，两份副本 = 双重释放。 */
+	RtGtSky(const RtGtSky&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtGtSky& operator=(const RtGtSky&) = delete;
+
+	/**
+	 * 跑一次：解码 env → 确定性分层逆 CDF 采样 → 探针坐标 → 两次 dispatch（真实遮挡 + 全 miss
+	 * 自证）→ 读回 → 自洽统计 → 落三份 bin → 打汇总行。
+	 * @param input 网格 / HDR / 样本数 / 远界（见 `RtGtSkyInput`）
+	 * @param tlas 已 `buildTlas` 的装配表（读 TLAS 句柄；空句柄直接拒）
+	 * @return 成功 = 已落盘并打完汇总；Error = 门关 / TLAS 未建 / env 解码失败 / 分配或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> run(const RtGtSkyInput& input, const RtAssembly& tlas);
+
+	/**
+	 * 上一次 `run` 的探针数（判据/诊断读；未跑 = 0）。
+	 * @return 探针数
+	 */
+	[[nodiscard]] uint32_t probeCount() const;
 
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */

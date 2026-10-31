@@ -464,6 +464,29 @@ export inline std::vector<SkySample> skyStratifiedSamples(const DecodedImageF& s
 	return out;
 }
 
+/**
+ * 采样表 → SH9 radiance 投影（估计量的**累加步**，与 `skyStratifiedSamples` 配对使用）。
+ *
+ * `c_l = (1/R)·Σ_i L(ω_i)/pdf(ω_i)·Y_l(ω_i)`；`SkySample::contrib` 已经把 `1/(R·pdf)` 折进去
+ * （见采样器的估计量推导），所以这里只做 `c_l += contrib·Y_l(dir)`。
+ *
+ * 🔴 **它是 GT 自证与 GPU 侧的唯一对照口径**：GPU 全 miss 通路的输出必须逐格等于本函数对
+ * 同一张采样表的累加（差异只允许是浮点求和/驱动数学的舍入级）。自证若拿另一份"看起来一样"
+ * 的累加来比，比的就不是"GPU 有没有算对"，而是"两份实现是否碰巧同错"。
+ *
+ * @param samples `skyStratifiedSamples` 的产物（顺序无关，但两侧必须同一张表）
+ * @return 9 × vec3 系数（与 `projectRadianceSH9` 的 9 × vec4 前三分量同义：radiance 投影）
+ */
+export inline std::array<glm::vec3, 9> skySamplesToSH9(const std::vector<SkySample>& samples) {
+	std::array<glm::vec3, 9> acc{};
+	for (const auto& s : samples) {
+		const std::array<float, 9> y = shBasis(s.dir);
+		for (int l = 0; l < 9; ++l)
+			acc[l] += s.contrib * y[l];
+	}
+	return acc;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 受控偏差注入：环境 radiance SH9 的**三带增益**（债-175 的验收线量具，引擎侧那一半）
 //

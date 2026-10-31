@@ -164,6 +164,9 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # 🔴 本行是本仓第一枚走 `vkCreateRayTracingPipelinesKHR` 的 shader（不是 shader object）——
 # 绑定模型因此也是第一处经典 descriptor set，理由 → rgl/rt_gt.cppm 头注释"决策 1"。
 rgl_shader(rt_gt.trace RT_GT_TRACE_SPV rtgi_probe)
+# RTGI GT 刀 6-B：探针天空项（raygen `main` / closesthit `gtSkyClosestHit` / miss `gtSkyMiss`，
+# 同一模块三入口）。DEP：采样表/探针坐标契约 + 复用的 cell 契约 + SH 基。
+rgl_shader(rt_gt_sky.trace RT_GT_SKY_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -332,7 +335,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rtgi_probe_grid_types_generated.cppm"  # RTGI 刀 5：SH9 探针网格两张 buffer 的元素契约 RtgiProbeGridCell / RtgiProbeGridColor（rtgi_bake 的落盘布局声明处；纯值零设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_push_types_generated.cppm"  # compute push 契约（无 schema；替换 evssm/izb 手写镜像 struct）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ rlbase）
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与上面那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与 compute 那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_sky_types_generated.cppm"     # GT 刀 6-B：探针天空项的采样表/探针坐标元素契约（两侧同源布局）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/param_semantics_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rpc_schema_generated.cppm"  # RPC 路由表（rpc_schema.lua 的生成物；纯查表零设备 ⟹ rlbase）
 )
@@ -387,6 +391,9 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_impl.cppm"        # 同上：显存/描述符/traceRays/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pipeline.cppm"    # 同上：RT **管线对象与 SBT 构建**分区 :pipeline（缝 = 失效形态：入口名/stage-group 匹配/SBT 对齐 VUID vs 分配/barrier/读回），仅兄弟分区 :impl import，公开面不变；拆前 impl 516 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_dump.cppm"        # 同上：落盘与可观测性分区 :dump（两份 bin 的 writeIfChanged + 汇总行）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么追"），先例 rtgi_bake:dump
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_shared.cppm"      # GT 6-A/6-B 共用原语分区 :shared（显存分配 / binding 号查表 / barrier）——缝 = 两条通路都会用到的同一份实现
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky.cppm"         # RTGI GT 刀 6-B：探针天空项（确定性分层逆 CDF + 遮挡；要 VkDevice → rlgfx）。三份 bin 与自证臂
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky_math.cppm"    # 同上：不碰设备的打包/收窄/自洽统计（纯算术，判据 = tests/test_rt_gt_sky.cppm）
 )
 
 set(RGL_SCENE_MODULE_SOURCES

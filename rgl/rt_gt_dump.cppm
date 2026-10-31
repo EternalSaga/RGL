@@ -28,6 +28,8 @@ export module rt_gt:dump;
 
 import rt_gt;     // clang 不给 partition 单元隐式 import 主接口——必须显式（RtGtInput 经它可见）
 import rtgi_probe;  // writeIfChanged / RtgiProbeRay / RtgiProbeHit / ProbeStats / probeInstanceColor
+import rt_gt_sky_math;                 // GtSkyStats / gtSkyCellFloats（天空项的自洽读数）
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空项 cell 与烘焙同布局）
 import rlstd;
 import rllogger;
 
@@ -120,6 +122,107 @@ void logGtSummary(const ProbeStats& s, uint32_t instanceCount, double elapsedMs,
 		logger->warn("rtgt: GT 有 {} 条命中的 instanceIndex 越出 TLAS 实例数组（上界 {}）——"
 			"决定 A 的稠密排布被破坏，或 closest-hit 的 InstanceIndex() 语义与探针不一致",
 			s.outOfRange, instanceCount);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 刀 6-B：探针天空项的三份产物
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 天空项落盘的成果（进汇总行；字段口径同 `GtDumpResult`，只是多了第三份 bin）。 */
+struct GtSkyDumpResult {
+	std::string failed;       ///< 失败文件名串（空格分隔），空 = 全部成功
+	uint32_t written = 0;     ///< 内容变化 ⟹ 真的换了文件的件数
+	uint32_t skipped = 0;     ///< 内容逐字节相同 ⟹ 旧文件原样保留（mtime 不动）的件数
+	uint64_t probesBytes = 0; ///< `rt_gt_sky_probes.bin` 的字节数
+	uint64_t cellsBytes = 0;  ///< `rt_gt_sky_cells.bin` 的字节数
+	uint64_t unoccBytes = 0;  ///< `rt_gt_sky_cells_unocc.bin` 的字节数
+};
+
+/**
+ * 落三份天空项产物。🔴 文件名与烘焙那三份**只差前缀**：
+ *  · `rt_gt_sky_probes.bin` ↔ `rtgi_grid_probes.bin`（12B/探针，可直接逐记录对读）；
+ *  · `rt_gt_sky_cells*.bin`  ↔ `rtgi_grid_cells_r*.bin`（108B/探针，同一 `RtgiProbeGridCell`）。
+ * 于是"GT 的天空项"与"烘焙漏掉的天空项"之间的比较不需要任何格式转换——那正是本刀要出的读数。
+ * @param probes 探针坐标展平（3×float32 每枚，调用方保证长度 = 探针数×3）
+ * @param cells 真实遮挡通路的 cell（逐探针）
+ * @param unocc 全 miss 自证通路的 cell（逐探针）
+ * @return 失败清单 + 写入/跳过计数 + 三份 bin 的字节数
+ */
+GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
+	const std::vector<RtgiProbeGridCell>& cells, const std::vector<RtgiProbeGridCell>& unocc) {
+	GtSkyDumpResult out;
+	out.probesBytes = static_cast<uint64_t>(probes.size() * sizeof(float));
+	out.cellsBytes = static_cast<uint64_t>(asBytes(cells).size());
+	out.unoccBytes = static_cast<uint64_t>(asBytes(unocc).size());
+	// 三件共用 changed：每次调用都被 writeIfChanged 重置，读的是"这一次"的结果。
+	bool changed = false;
+	const auto tally = [&](const char* name, bool ok) {
+		if (!ok)
+			out.failed += std::string(name) + " ";
+		else
+			++(changed ? out.written : out.skipped);
+	};
+	tally("rt_gt_sky_probes.bin", writeIfChanged("rt_gt_sky_probes.bin", asBytes(probes), changed));
+	tally("rt_gt_sky_cells.bin", writeIfChanged("rt_gt_sky_cells.bin", asBytes(cells), changed));
+	tally("rt_gt_sky_cells_unocc.bin",
+		writeIfChanged("rt_gt_sky_cells_unocc.bin", asBytes(unocc), changed));
+	return out;
+}
+
+/**
+ * 打天空项汇总行（INFO，恒打）+ 四条坏形态 WARN。
+ *
+ * 🔴 这一行是本刀交付的主要可观测产物：它同时给出**物理读数**（遮挡后天空 c0 的 min/mean/max
+ * 与无遮挡值、逐探针比值区间）与**仪器自检**（GPU 自证臂 vs CPU 同表、CPU 同表 vs 解析积分）。
+ * 前者是债-172 的第一个读数，后者决定这个读数能不能信。
+ *
+ * WARN 只在"不看就知道坏了"的形态上响（门开冒烟要求 warnings=0）：
+ *  ① 自证臂与 CPU 同表的偏差 > 1e-3（归一化到 c0）——上传/索引/SH 基/写格接错；
+ *  ② 遮挡后/无遮挡 c0 的比值 > 1——权重或"命中当天空"这类符号错（物理上不可能）；
+ *  ③ 该比值**全部** ≈ 1——TLAS 没接上或射线全被当 miss（本刀的正向锚点：proc 场景的探针
+ *     下方有几何，天空项必然被遮掉一部分）；
+ *  ④ cell 里出现 NaN/Inf。
+ * @param s 自洽统计（`rt_gt_sky_math` 的纯函数产物）
+ * @param samples 每探针样本数 R（进日志，便于和落盘 cell 文件名/采样器参数对账）
+ * @param quadMaxRel CPU 同表 vs 解析 `projectRadianceSH9` 的最大相对偏差（归一化到 c0）
+ * @param c0Sampled CPU 同表累加的 c0 亮度（**无遮挡**；与解析值并排读 = 求积误差的方向与量级）
+ * @param c0Analytic `projectRadianceSH9` 的 c0 亮度（无遮挡；独立实现的对照值）
+ * @param dumped 落盘成果
+ * @param elapsedMs 本次 run 的耗时（毫秒）
+ */
+void logGtSkySummary(const GtSkyStats& s, uint32_t samples, double quadMaxRel,
+	double c0Sampled, double c0Analytic, const GtSkyDumpResult& dumped, double elapsedMs) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	logger->info("rtgt sky: 探针 {} / 样本 R={} / 落盘 rt_gt_sky_probes.bin {} B + "
+		"rt_gt_sky_cells.bin {} B + rt_gt_sky_cells_unocc.bin {} B / 写入 {} / 内容未变跳过 {} / "
+		"自证(GPU 全miss vs CPU 同表) max rel={:.2e} / 求积误差(CPU 同表 vs 解析) max rel={:.2e} / "
+		"无遮挡 c0 解采样={:.4f} 解析={:.4f} / "
+		"c0 遮挡后 min/mean/max={:.4f}/{:.4f}/{:.4f}（无遮挡 {:.4f}，比值 {:.4f}..{:.4f}）/ "
+		"全零 cell={} / 耗时 {:.2f} ms",
+		s.probes, samples, dumped.probesBytes, dumped.cellsBytes, dumped.unoccBytes,
+		dumped.written, dumped.skipped, s.selfCheckMaxRel, quadMaxRel, c0Sampled, c0Analytic,
+		s.c0Min, s.c0Mean, s.c0Max, s.unoccC0, s.ratioMin, s.ratioMax, s.zeroCells, elapsedMs);
+	if (s.probes == 0u) {
+		logger->warn("rtgt sky: 读回与统计的探针数为 0——dispatch 没跑 / cell 读回长度不对 / "
+			"探针网格配置是空，本行之外的读数都不可用");
+		return;
+	}
+	if (s.selfCheckMaxRel > 1e-3)
+		logger->warn("rtgt sky: **自证臂没对上**——GPU 全 miss 的 cell 与 CPU 对同一张采样表的累加"
+			"最大相对偏差 {:.2e}（阈值 1e-3，归一化到 c0）。查上传/索引/SH 基/写格，"
+			"这一条红了就不是浮点噪声", s.selfCheckMaxRel);
+	if (s.ratioMax > 1.0 + 1e-4)
+		logger->warn("rtgt sky: 遮挡后 c0 / 无遮挡 c0 的最大比值 {:.4f} > 1——遮挡只会减能量，"
+			"越界说明权重或'命中当天空'的判据错了", s.ratioMax);
+	if (s.ratioMin >= 1.0 - 1e-6)
+		logger->warn("rtgt sky: 全部探针的遮挡后 c0 都等于无遮挡 c0（比值 {:.6f}）——TLAS 没接上、"
+			"射线全 miss、或命中被当成了天空；本刀的正向锚点是'探针下方有几何 ⟹ 必然有遮挡'",
+			s.ratioMin);
+	if (s.badCells > 0u)
+		logger->warn("rtgt sky: {} 枚探针的 cell 含 NaN/Inf 分量——求交/归一化坏了，"
+			"别把它当'值很小'读", s.badCells);
 }
 
 }  // namespace RGL

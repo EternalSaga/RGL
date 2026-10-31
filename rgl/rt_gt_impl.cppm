@@ -11,6 +11,7 @@ module rt_gt:impl;
  */
 import rt_gt;     // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :dump;     // 落盘与可观测性分区（dumpGtOutputs / logGtSummary）
+import :shared;   // 两条派发通路共用：makeGtBuffer / gtBindingNumber / emitBarrier
 import :pipeline; // RT 管线对象与 SBT 构建分区（makeGtSetLayout / makeGtPipeline / queryGtSbtGeometry / fillGtSbtSegment）
 import rlstd;
 import rlvk;
@@ -173,108 +174,19 @@ constexpr std::string_view kGtShaderKey = "rt_gt.trace.slang";
  */
 constexpr uint32_t kGtRayFlagsNone = 0u;
 
-/**
- * 分配一块 GT buffer（六块只差 usage 位与内存方向，共用一处；照探针 `makeProbeBuffer` 的口径）。
- * 内存方向必须区分：rays/SBT 是 **host 写→GPU 读**（CPU_TO_GPU + 常驻映射），staging 是
- * **GPU 写→host 读**（GPU_TO_CPU + 常驻映射）——写反了 VMA 挑错内存类型，症状是读回全 0 或全脏，
- * 而分配本身成功。
- * @param device raii 逻辑设备（`createBufferWithAddress` 查 BDA——SBT 与探针同理，普通 createBuffer
- *   不查、地址恒 0）
- * @param resources 资源层（VMA 分配器）
- * @param bytes 字节数（> 0）
- * @param usage 用途位
- * @param mapped 是否需要常驻映射（rays/SBT/staging 要，hits 不要）
- * @param name 逐分配归因名（静态字面量，进债-31 台账）
- */
-std::expected<VmaBuffer, Error> makeGtBuffer(const vk::raii::Device& device, Resources& resources,
-	vk::DeviceSize bytes, vk::BufferUsageFlags usage, bool mapped, const char* name) {
-	vk::BufferCreateInfo info{};
-	info.size = bytes;
-	info.usage = usage;
-	info.sharingMode = vk::SharingMode::eExclusive;
-	VmaAllocationCreateInfo alloc{};
-	if (mapped) {
-		// 常驻映射 + 顺序写（先例 meshlet_geometry / rt_assembly / 探针 rays）。
-		alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-		alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-			| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-	} else {
-		alloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-	}
-	// 🔴 pAllocInfo **必须传**：`createBufferWithAddress` 的映射指针是从这个出参里读的（探针
-	// 首跑在 memcpy 处 SIGSEGV 的实录就栽在传 nullptr）。
-	VmaAllocationInfo allocInfo{};
-	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocInfo, name);
-	if (!made)
-		return std::unexpected(std::move(made).error());
-	if (mapped && made->getMappedData() == nullptr)
-		return std::unexpected(Error{ErrorCode::VMASuccessFailed, fmt::format(
-			"rtgt: buffer {} 分配成功但映射指针为空（VMA 未映射？）", name)});
-	return std::move(*made);
-}
-
-/**
- * 从反射接口表取一枚 binding 的**号**（🔴 本模块的 binding 号只有这一条来路：shader 里改号而 C++
- * 不动，这里就跟着变，layout 与描述符写入一起跟着走——"手抄 0/1/2"那条静默错在本模块**结构上
- * 写不出来**。AGENTS 哲学第 1 条：单一来源不承重，访问路径消费那个来源才承重）。
- * @param name shader 里的 binding 变量名（g_tlas / g_rays / g_hits）
- * @return 号；Error = 表里没有这个名字（改名 / 生成物没重刷 / 整条管线漏登记）
- */
-std::expected<uint32_t, Error> gtBindingNumber(std::string_view name) {
-	const auto table = computeBindings(kGtShaderKey);
-	if (table.empty())
-		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-			"rtgt: '{}' 不在 rt_gt_bindings_generated 表里——compute-access 的 STAGE=raygeneration "
-			"那条管线漏登记，或生成物没重刷（just reflect）", kGtShaderKey)});
-	for (const auto& b : table)
-		if (b.name == name)
-			return b.binding;
-	std::string known;
-	for (const auto& b : table)
-		known += std::string(b.name) + "(" + std::to_string(b.binding) + ") ";
-	return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-		"rtgt: binding '{}' 不在 rt_gt.trace.slang 的反射表里——shader 改了变量名，"
-		"而 C++ 这一侧还按旧名找（表里有：{}）", name, known)});
-}
-
-/**
- * 从反射接口表取三枚 binding 的号（🔴 本模块的 binding 号只有这一条来路：shader 里改号而 C++
- * 不动，这里就跟着变，layout 与描述符写入一起跟着走——"手抄 0/1/2"那条静默错在本模块**结构上
- * 写不出来**。AGENTS 哲学第 1 条：单一来源不承重，访问路径消费那个来源才承重）。
- */
+/** 从反射接口表取三枚 binding 的号（查表本体在 :shared 的 gtBindingNumber，只有一份实现）。 */
 std::expected<GtBindings, Error> queryGtBindings() {
-	auto tlas = gtBindingNumber("g_tlas");
+	auto tlas = gtBindingNumber(kGtShaderKey, "g_tlas", "rtgt");
 	if (!tlas)
 		return std::unexpected(std::move(tlas).error());
-	auto rays = gtBindingNumber("g_rays");
+	auto rays = gtBindingNumber(kGtShaderKey, "g_rays", "rtgt");
 	if (!rays)
 		return std::unexpected(std::move(rays).error());
-	auto hits = gtBindingNumber("g_hits");
+	auto hits = gtBindingNumber(kGtShaderKey, "g_hits", "rtgt");
 	if (!hits)
 		return std::unexpected(std::move(hits).error());
 	return GtBindings{*tlas, *rays, *hits};
 }
-
-
-/** 单条 sync2 memory barrier（GT CB 的三段同步共用；本模块自发 barrier，不碰渲染图）。 */
-void emitBarrier(vk::raii::CommandBuffer& cmd, vk::PipelineStageFlags2 srcStage,
-	vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
-	vk::MemoryBarrier2 barrier{};
-	barrier.srcStageMask = srcStage;
-	barrier.srcAccessMask = srcAccess;
-	barrier.dstStageMask = dstStage;
-	barrier.dstAccessMask = dstAccess;
-	vk::DependencyInfo dep{};
-	dep.setMemoryBarriers(barrier);
-	cmd.pipelineBarrier2(dep);
-}
-
-
-
-
-
-
-
 
 /**
  * 写三枚描述符（AS + rays + hits）进那唯一一枚集。

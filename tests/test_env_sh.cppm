@@ -57,6 +57,7 @@ using RGL::DecodedImageF;
 using RGL::projectFacesSH9;
 using RGL::projectRadianceSH9;
 using RGL::SkySample;
+using RGL::skySamplesToSH9;
 using RGL::skyStratifiedSamples;
 using RGL::srgbByteToLinearTable;
 using RGL::testing::expectNear;
@@ -274,17 +275,6 @@ namespace {
 /// ⚠ 分箱版（cell=8）在同一张尖峰图上实测 15.1%——**那才是这个阈值真正要拦的量级**。
 constexpr double kSkySampleTol = 5e-3;
 
-/** 采样表 → SH9：c_l = Σ contrib·Y_l(dir)（采样器已把 1/R 与 1/pdf 折进 contrib）。 */
-std::array<glm::vec3, 9> shFromSkySamples(const std::vector<RGL::SkySample>& s) {
-	std::array<glm::vec3, 9> acc{};
-	for (const auto& x : s) {
-		const std::array<float, 9> y = RGL::shBasis(x.dir);
-		for (int i = 0; i < 9; ++i)
-			acc[i] += x.contrib * y[i];
-	}
-	return acc;
-}
-
 /** 纯方向线性场 L(dir) = base + k·dir.y（解析 SH 只有 c0 与 c[1]（y 项）非零）。 */
 DecodedImageF makeLinearEquirect(uint32_t w, uint32_t h, float base, float k) {
 	DecodedImageF img;
@@ -347,7 +337,7 @@ TEST_CASE("用例 7：常数 env ⟹ 采样零方差——c0 精确 = 4π·v·Y0
 	const DecodedImageF img = makeConstEquirect(256, 128, 0.7f);
 	const auto s = skyStratifiedSamples(img, 1024);
 	REQUIRE(s.size() == 1024);
-	const auto c = shFromSkySamples(s);
+	const auto c = skySamplesToSH9(s);
 	const double kPi = 3.14159265358979323846;
 	const double expect0 = 4.0 * kPi * 0.7 * 0.282095;
 	expectNear(static_cast<double>(c[0].x), expect0, expect0 * 1e-4);
@@ -368,7 +358,7 @@ TEST_CASE("用例 8：平滑方向场 ⟹ 分层逆 CDF 与解析 SH（projectRa
 	const DecodedImageF img = makeLinearEquirect(256, 128, 1.0f, 0.5f);
 	const auto s = skyStratifiedSamples(img, 1024);
 	REQUIRE(!s.empty());
-	const auto got = shFromSkySamples(s);
+	const auto got = skySamplesToSH9(s);
 	const auto ref = projectRadianceSH9(img);
 	// 线性场只有 c0 与 c[1]（y 项）非零；两者都必须对上（相对象限 = c0）
 	for (int i = 0; i < 9; ++i) {
@@ -388,7 +378,7 @@ TEST_CASE("用例 9：太阳型尖峰 ⟹ 分层逆 CDF 仍拿回解析 SH，而
 	const DecodedImageF img = makeSunSpikeEquirect(256, 128, 0.01f, 50000.0f);
 	const auto s = skyStratifiedSamples(img, 1024);
 	REQUIRE(!s.empty());
-	const auto got = shFromSkySamples(s);
+	const auto got = skySamplesToSH9(s);
 	const auto ref = projectRadianceSH9(img);
 	// 尖峰占能量绝对多数 ⟹ c0 必须跟住（容差 5%，与 §5d 外推的 1024 射线量级一致）
 	{

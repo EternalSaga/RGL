@@ -1,0 +1,41 @@
+// rt_gt_sky.slang —— GT 参考路径追踪刀 6-B：**探针天空项**两张 buffer 的元素契约（可 import）。
+//
+// 【本文件存在 = R3 闸门 + 布局单一来源】
+// `rt_gt_sky.trace.slang` 里三张 `StructuredBuffer<T>` 的元素类型 T 必须住**可 import** 的契约
+// 单元：R3（`tools/check_shader_deps.py`）要求 StructuredBuffer 元素类型在反射生成契约集合内，
+// 而入口单元里的类型被放行面刻意排除（导不进去 ⟹ R4 的 ArrayStride 探针结构性不可达）。
+// 形态逐字照 `rtgi_probe.slang` / `rtgi_probe_grid.slang`：契约 struct 住这里 + schema 登记 +
+// 两侧吃生成物（C++ 侧 = `rt_gt_sky_types_generated`）。
+//
+// 【为什么字段全是标量】
+// 本仓全量 `-fvk-use-scalar-layout`；`float3` 的尺寸/对齐是编译器口径而不是契约声明，flag 一掉
+// 布局静默漂。显式标量把 24B / 12B 写进声明本身，掉 flag 时 schema 交叉校验 [FAIL]。
+//
+// 【RtGtSkySample 的 contrib 含义（🔴 别把它当 radiance 再用一次归一化）】
+// GT 的探针天空项用**确定性分层逆 CDF**采样（裁决 → `docs/rtgi_gt_参考路径追踪.md` §5d），
+// 每枚探针共用同一张方向表。表里每条记录 = 方向 + **已加权**的辐亮度贡献
+//
+//     contrib = L(dir)·A_tot / (R·lum(dir))        // pdf = lum·Ω / A_tot，Ω 在 L/pdf 里抵消
+//
+// 其中 `A_tot = Σ_pixel lum·dΩ`、`R` = 每探针样本数、`lum` = 该像素三通道下界钳后的均值。
+// raygen 在**射线 miss**（天空可见）时累加 `acc[l] += contrib·Y_l(dir)`；命中几何时该项作废
+// （天空被挡）。**不许**再乘 `4π/R`：那个归一化属于均匀方向采样，而 pdf 已经折进 contrib
+// ——两边都是"对的实现"，只有闭式对拍会红一个常数因子（§3 L0 末段那条口径的 IS 版）。
+struct RtGtSkySample
+{
+    float dirX;      // @0  单位方向（与 projectRadianceSH9 / skyStratifiedSamples 同一空间）
+    float dirY;      // @4
+    float dirZ;      // @8
+    float contribR;  // @12 已加权辐亮度（见文件头公式；GT 只累加，不再归一化）
+    float contribG;  // @16
+    float contribB;  // @20
+};
+
+/// 一枚探针的世界坐标（12B，**绝对空间**——TLAS 住绝对空间，同 rtgi_probe.slang 的射线原点）。
+/// 坐标的唯一来源 = `rtgi_bake.cppm::gridProbePositions`（与烘焙同一份纯函数、同一份配置）。
+struct RtGtSkyProbe
+{
+    float x;  // @0
+    float y;  // @4
+    float z;  // @8
+};

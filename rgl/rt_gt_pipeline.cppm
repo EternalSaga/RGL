@@ -56,6 +56,8 @@ struct GtSbtGeometry {
 
 /** GT 的 SPV 路径（CWD 相对 = build/rgl/，与探针那条约定同形）。 */
 constexpr const char* kGtSpvPath = "generated_shaders/rt_gt.trace.spv";
+/** GT 天空项（刀 6-B）的 SPV 路径。 */
+constexpr const char* kGtSkySpvPath = "generated_shaders/rt_gt_sky.trace.spv";
 
 // 三个入口名（🔴 与 `rt_gt.trace.slang` 的函数名逐字一致）。名字写错**不会**编译失败，也大概率
 // 不会在 vkCreateRayTracingPipelinesKHR 处报错——VVL 会报（"entry point not found"），而门关态
@@ -63,6 +65,18 @@ constexpr const char* kGtSpvPath = "generated_shaders/rt_gt.trace.spv";
 constexpr const char* kGtEntryRaygen = "main";
 constexpr const char* kGtEntryMiss = "gtMiss";
 constexpr const char* kGtEntryClosestHit = "gtClosestHit";
+
+// GT 天空项（刀 6-B）的三入口名，同上：与 `rt_gt_sky.trace.slang` 逐字一致。
+constexpr const char* kGtSkyEntryRaygen = "main";
+constexpr const char* kGtSkyEntryMiss = "gtSkyMiss";
+constexpr const char* kGtSkyEntryClosestHit = "gtSkyClosestHit";
+
+/** 一条 RT 管线的三入口名（两条通路共用 `makeGtPipelineImpl` 的参数）。 */
+struct GtRtEntries {
+	const char* raygen;      ///< raygen 入口
+	const char* miss;        ///< miss 入口
+	const char* closestHit;  ///< closest-hit 入口（TRIANGLES_HIT_GROUP）
+};
 
 // pStages 的下标（group 的 generalShader / closestHitShader 填的是**stage 下标**，不是组号）。
 constexpr uint32_t kGtStageRaygen = 0;
@@ -122,26 +136,46 @@ std::expected<GtSbtGeometry, Error> queryGtSbtGeometry(const DeviceContext& devi
  * 全 stage 掩码会把这件事藏起来。
  * @param asBinding,raysBinding,hitsBinding 号（🔴 来自 `gtBindingNumber`，不是字面量）
  */
-vk::raii::DescriptorSetLayout makeGtSetLayout(const vk::raii::Device& dev, uint32_t asBinding,
-	uint32_t raysBinding, uint32_t hitsBinding) {
+vk::raii::DescriptorSetLayout makeGtSetLayoutImpl(const vk::raii::Device& dev,
+	std::span<const std::pair<uint32_t, vk::DescriptorType>> specs) {
 	// 逐字段赋值而不是位置式构造：`DescriptorSetLayoutBinding` 有五个重载构造器，位置式写错
 	// （descriptorCount 与 stageFlags 换序）编译器不响，而 field 名是唯一不会错的说法。
-	std::array<vk::DescriptorSetLayoutBinding, 3> bindings{};
-	bindings[0].binding = asBinding;
-	bindings[0].descriptorType = vk::DescriptorType::eAccelerationStructureKHR;
-	bindings[0].descriptorCount = 1;
-	bindings[0].stageFlags = vk::ShaderStageFlagBits::eRaygenKHR;
-	bindings[1].binding = raysBinding;
-	bindings[1].descriptorType = vk::DescriptorType::eStorageBuffer;
-	bindings[1].descriptorCount = 1;
-	bindings[1].stageFlags = vk::ShaderStageFlagBits::eRaygenKHR;
-	bindings[2].binding = hitsBinding;
-	bindings[2].descriptorType = vk::DescriptorType::eStorageBuffer;
-	bindings[2].descriptorCount = 1;
-	bindings[2].stageFlags = vk::ShaderStageFlagBits::eRaygenKHR;
+	std::vector<vk::DescriptorSetLayoutBinding> bindings;
+	bindings.reserve(specs.size());
+	for (const auto& [number, type] : specs) {
+		vk::DescriptorSetLayoutBinding b{};
+		b.binding = number;
+		b.descriptorType = type;
+		b.descriptorCount = 1;
+		b.stageFlags = vk::ShaderStageFlagBits::eRaygenKHR;
+		bindings.push_back(b);
+	}
 	vk::DescriptorSetLayoutCreateInfo info{};
 	info.setBindings(bindings);
 	return vk::raii::DescriptorSetLayout(dev, info);
+}
+
+/** 刀 6-A 的三枚：AS + 射线 + 命中（号来自反射表，见 `queryGtBindings`）。 */
+vk::raii::DescriptorSetLayout makeGtSetLayout(const vk::raii::Device& dev, uint32_t asBinding,
+	uint32_t raysBinding, uint32_t hitsBinding) {
+	const std::array<std::pair<uint32_t, vk::DescriptorType>, 3> specs{{
+		{asBinding, vk::DescriptorType::eAccelerationStructureKHR},
+		{raysBinding, vk::DescriptorType::eStorageBuffer},
+		{hitsBinding, vk::DescriptorType::eStorageBuffer}}};
+	return makeGtSetLayoutImpl(dev, specs);
+}
+
+/** 刀 6-B 的五枚：AS + 采样表 + 探针坐标 + 遮挡 cell + 自证 cell（全部只被 raygen 使用）。 */
+vk::raii::DescriptorSetLayout makeGtSkySetLayout(const vk::raii::Device& dev, uint32_t asBinding,
+	uint32_t samplesBinding, uint32_t probesBinding, uint32_t cellsBinding,
+	uint32_t unoccBinding) {
+	const std::array<std::pair<uint32_t, vk::DescriptorType>, 5> specs{{
+		{asBinding, vk::DescriptorType::eAccelerationStructureKHR},
+		{samplesBinding, vk::DescriptorType::eStorageBuffer},
+		{probesBinding, vk::DescriptorType::eStorageBuffer},
+		{cellsBinding, vk::DescriptorType::eStorageBuffer},
+		{unoccBinding, vk::DescriptorType::eStorageBuffer}}};
+	return makeGtSetLayoutImpl(dev, specs);
 }
 
 /**
@@ -181,14 +215,25 @@ vk::raii::DescriptorPool makeGtDescriptorPool(const vk::raii::Device& dev, uint3
  * 相关 VUID 只约束 stage 位取值。三入口共享同一个 payload struct 正是靠"同一个模块"免费拿到
  * 布局一致（拆三个文件 = 变成靠人核对），理由全文 → `rt_gt.trace.slang` 头注释。
  */
-vk::raii::ShaderModule makeGtShaderModule(const vk::raii::Device& dev) {
-	auto spv = loadShaderSpv(kGtSpvPath);
+vk::raii::ShaderModule makeGtShaderModuleFrom(const vk::raii::Device& dev, const char* path,
+	const char* tag) {
+	auto spv = loadShaderSpv(path);
 	if (!spv)
-		throw std::runtime_error(fmt::format("rtgt: {}", spv.error().describe()));
+		throw std::runtime_error(fmt::format("{}: {}", tag, spv.error().describe()));
 	vk::ShaderModuleCreateInfo info{};
 	info.codeSize = static_cast<size_t>(spv->size()) * sizeof(uint32_t);
 	info.pCode = spv->data();
 	return vk::raii::ShaderModule(dev, info);
+}
+
+/** 刀 6-A：`rt_gt.trace.spv`。 */
+vk::raii::ShaderModule makeGtShaderModule(const vk::raii::Device& dev) {
+	return makeGtShaderModuleFrom(dev, kGtSpvPath, "rtgt");
+}
+
+/** 刀 6-B：`rt_gt_sky.trace.spv`。 */
+vk::raii::ShaderModule makeGtSkyShaderModule(const vk::raii::Device& dev) {
+	return makeGtShaderModuleFrom(dev, kGtSkySpvPath, "rtgt sky");
 }
 
 /**
@@ -196,18 +241,30 @@ vk::raii::ShaderModule makeGtShaderModule(const vk::raii::Device& dev) {
  * stageFlags 取 `eRaygenKHR`——`push` 只在 raygen 里读（hit 入口不碰它），range 的 stage 位写宽
  * 不会报错，但会让"谁在吃这段常量"这件事在 layout 里失去信息。
  */
-vk::raii::PipelineLayout makeGtPipelineLayout(const vk::raii::Device& dev,
-	const vk::raii::DescriptorSetLayout& setLayout) {
+vk::raii::PipelineLayout makeGtPipelineLayoutImpl(const vk::raii::Device& dev,
+	const vk::raii::DescriptorSetLayout& setLayout, uint32_t pushBytes) {
 	const vk::DescriptorSetLayout rawSet = *setLayout;
 	const std::array<vk::DescriptorSetLayout, 1> sets{rawSet};
 	std::array<vk::PushConstantRange, 1> ranges{};
 	ranges[0].stageFlags = vk::ShaderStageFlagBits::eRaygenKHR;
 	ranges[0].offset = 0;
-	ranges[0].size = static_cast<uint32_t>(sizeof(RtGtTracePush));
+	ranges[0].size = pushBytes;
 	vk::PipelineLayoutCreateInfo info{};
 	info.setSetLayouts(sets);
 	info.setPushConstantRanges(ranges);
 	return vk::raii::PipelineLayout(dev, info);
+}
+
+/** 刀 6-A：push range 覆盖 `RtGtTracePush`。 */
+vk::raii::PipelineLayout makeGtPipelineLayout(const vk::raii::Device& dev,
+	const vk::raii::DescriptorSetLayout& setLayout) {
+	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtTracePush)));
+}
+
+/** 刀 6-B：push range 覆盖 `RtGtSkyPush`（4 个 4B 字段，16B）。 */
+vk::raii::PipelineLayout makeGtSkyPipelineLayout(const vk::raii::Device& dev,
+	const vk::raii::DescriptorSetLayout& setLayout) {
+	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtSkyPush)));
 }
 
 /**
@@ -220,19 +277,20 @@ vk::raii::PipelineLayout makeGtPipelineLayout(const vk::raii::Device& dev,
  * @param layout 上面那枚 pipeline layout（`VkRayTracingPipelineCreateInfoKHR::layout` 是必填成员，
  *   这正是决策 1 的起点）
  */
-vk::raii::Pipeline makeGtPipeline(const vk::raii::Device& dev,
-	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout) {
+vk::raii::Pipeline makeGtPipelineImpl(const vk::raii::Device& dev,
+	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout,
+	const GtRtEntries& entries) {
 	const vk::ShaderModule rawModule = *shaderModule;
 	std::array<vk::PipelineShaderStageCreateInfo, 3> stages{};
 	stages[kGtStageRaygen].stage = vk::ShaderStageFlagBits::eRaygenKHR;
 	stages[kGtStageRaygen].module = rawModule;
-	stages[kGtStageRaygen].pName = kGtEntryRaygen;
+	stages[kGtStageRaygen].pName = entries.raygen;
 	stages[kGtStageMiss].stage = vk::ShaderStageFlagBits::eMissKHR;
 	stages[kGtStageMiss].module = rawModule;
-	stages[kGtStageMiss].pName = kGtEntryMiss;
+	stages[kGtStageMiss].pName = entries.miss;
 	stages[kGtStageClosestHit].stage = vk::ShaderStageFlagBits::eClosestHitKHR;
 	stages[kGtStageClosestHit].module = rawModule;
-	stages[kGtStageClosestHit].pName = kGtEntryClosestHit;
+	stages[kGtStageClosestHit].pName = entries.closestHit;
 
 	std::array<vk::RayTracingShaderGroupCreateInfoKHR, 3> groups{};
 	// group 0 = GENERAL(raygen)：generalShader 吃 stage 下标 kGtStageRaygen
@@ -265,6 +323,20 @@ vk::raii::Pipeline makeGtPipeline(const vk::raii::Device& dev,
 	// nullptr 而不是 {}：`vk::Optional` 没有默认构造器（只有 `nullptr_t` 与指针两个重载），
 	// 写 `{}` 会得到一条指向 Optional 构造器候选列表的报错，读的人得回来翻头文件才知道该写什么。
 	return dev.createRayTracingPipelineKHR(nullptr, nullptr, info);
+}
+
+/** 刀 6-A：`rt_gt.trace.spv` 的三入口。 */
+vk::raii::Pipeline makeGtPipeline(const vk::raii::Device& dev,
+	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout) {
+	return makeGtPipelineImpl(dev, shaderModule, layout,
+		GtRtEntries{kGtEntryRaygen, kGtEntryMiss, kGtEntryClosestHit});
+}
+
+/** 刀 6-B：`rt_gt_sky.trace.spv` 的三入口（同样的 stage/group 结构，只换入口名）。 */
+vk::raii::Pipeline makeGtSkyPipeline(const vk::raii::Device& dev,
+	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout) {
+	return makeGtPipelineImpl(dev, shaderModule, layout,
+		GtRtEntries{kGtSkyEntryRaygen, kGtSkyEntryMiss, kGtSkyEntryClosestHit});
 }
 
 /** 一段 SBT 的三件（组号 + 归因名 + 那块 buffer 的引用）；只为让 prepare 里三次调用写成一个循环。 */

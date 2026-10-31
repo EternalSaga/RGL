@@ -43,6 +43,15 @@ namespace RGL {
 		{"g_hits", 2, true, true},
 	}};
 
+	// rt_gt_sky.trace.slang（5 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 5> kComputeBindings_rt_gt_sky_trace_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_samples", 1, false, true},
+		{"g_probes", 2, false, true},
+		{"g_cells", 3, true, true},
+		{"g_cellsUnocc", 4, true, true},
+	}};
+
 	// 一张表 = shader 文件名（basename，与 SPV 同名只差后缀）+ 它的 binding 表。
 	struct RgComputeShaderBindings {
 		std::string_view shader;
@@ -51,8 +60,9 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 1> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 2> kComputeBindingTables{{
 		{"rt_gt.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_trace_slang)},
+		{"rt_gt_sky.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_sky_trace_slang)},
 	}};
 
 	// shader 名清单由表派生（不给名字单开一份可能漂的副本）。

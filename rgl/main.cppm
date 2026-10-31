@@ -390,15 +390,23 @@ export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::
  * 但**排在它之后**是刻意的——两份 hits 的落盘与两行汇总在日志里同序出现，对拍时好并排读。
  * 失败 → **抛** std::runtime_error（与探针同一条启动期 fail-fast：门是显式打开的，追不出命中
  * 就是坏了，不许静默降级成"没追"）。
+ * 刀 6-B 起本函数还跑**探针天空项**（`RtGtSky`）：同一道门、同一个时序（TLAS 之后），
+ * 多一份输入——`RuntimeConfig` 的网格参数与 `SceneConfig` 的环境 HDR 路径。两者都从 main
+ * 已有的配置对象取，不新开配置键。
+ *
  * @param gt GT 持有者（**声明在 main 的外层作用域**、本函数只负责填它——AGENTS 生命周期红线：
  *   GT 的 6 块 GPU buffer 不得在比渲染结束更早的作用域尾析构；门关态恒空）
+ * @param sky 天空项持有者（同一条生命周期红线：8 块 GPU buffer + 两套 RT 管线对象）
  * @param device 设备层（门位 `rtPipelineEnabled()` + GT 构造入参）
  * @param resources 资源层（GT 构造入参）
  * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 句柄与实例数）
  * @param rg 场景 registry（只读 Camera context）
+ * @param runtime 运行配置（`rtgi.grid` 探针网格参数 + 每探针射线数档位）
+ * @param scene 场景配置（`environment.hdr` = 天空项积分的 env 原图）
  */
-export void runRtGt(std::optional<RtGt>& gt, RGL::DeviceContext& device,
-	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg);
+export void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
+	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
+	entt::registry& rg, const RuntimeConfig& runtime, const SceneConfig& scene);
 
 /**
  * Phase 5.5 环境 cubemap 上传（scene.lua environment 段，faces 按 Vulkan 层序 0-5）+

@@ -183,6 +183,9 @@ rgl_reflect_slang(shaders/rtgi_probe.slang shaders/rtgi_probe_schema.lua rtgi_pr
 # RTGI 批 2 刀 5：SH9 探针网格的两张 buffer 元素契约（RtgiProbeGridCell / RtgiProbeGridColor）。
 # 同上一条的形态：契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
 rgl_reflect_slang(shaders/rtgi_probe_grid.slang shaders/rtgi_probe_grid_schema.lua rtgi_probe_grid_types_generated)
+# RTGI GT 刀 6-B：探针天空项的两张 buffer 元素契约（RtGtSkySample / RtGtSkyProbe）。
+# 同上：采样表与探针坐标的布局必须两侧同源（CPU 打包 / GPU raygen 读取），不许手抄 24B/12B。
+rgl_reflect_slang(shaders/rt_gt_sky.slang shaders/rt_gt_sky_schema.lua rt_gt_sky_types_generated)
 
 # compute binding 表（B2，docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
@@ -212,7 +215,8 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
 # 本刀不改工具）；本文件的**权威 stage 出处是上面这行 `STAGE=raygeneration`**，不是那句 note。
 rgl_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
     STAGE=raygeneration
-    shaders/rt_gt.trace.slang)
+    shaders/rt_gt.trace.slang
+    shaders/rt_gt_sky.trace.slang)
 
 # 🔴 上面列出的全部 rgl_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
 # 洞（改了被 import 的 `*.slang` 不触发 SHA1 守卫 = 静默使用过期生成码），只是它落在布局
@@ -237,6 +241,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/izb_prime.comp.slang
     shaders/mip_gen.comp.slang
     shaders/rt_gt.trace.slang
+    shaders/rt_gt_sky.trace.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)
