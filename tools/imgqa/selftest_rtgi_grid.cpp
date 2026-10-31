@@ -351,6 +351,27 @@ void checkGtSkyReference(Checker& c)
         refGap.gapBound[0][0] > 0.0, std::to_string(refGap.gapBound[0][0]));
 }
 
+/// L1 辐照度域的卷积锚（刀 6-E）：常数辐亮度 L 的 SH 只有 c0 = 4πL·Y0，
+/// 余弦卷积后 E(n) = πL 且**与 n 无关**（这是"卷积因子 π/2π3/π4 有没有抄错"的直接捕手）。
+void checkL1Irradiance(Checker& c)
+{
+    const double c0 = 4.0 * kGridTestPi * 0.282095;
+    float cell[27] = {};
+    cell[0] = cell[1] = cell[2] = static_cast<float>(c0);  // L = 1 的三通道
+    const double normals[5][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-0.6, 0.8, 0.0},
+        {0.577350269, 0.577350269, -0.577350269}};
+    double worst = 0.0;
+    for (const auto& n : normals) {
+        double e[3];
+        rtgiIrradianceAt(cell, n, e);
+        for (int ch = 0; ch < 3; ++ch)
+            worst = std::max(worst, std::abs(e[ch] - kGridTestPi));
+    }
+    // 容差 1e-5：cell 是 float32（c0 先收窄再卷积），锚点要抓的是 π vs 2π/3 vs π/4 的量级错。
+    c.chk("rtgi-grid L1: 常数辐亮度场的 E(n) = πL（与 n 无关）", worst < 1e-5,
+        std::to_string(worst));
+}
+
 void testRtgiGridExact(Checker& c)
 {
     const double origin[3] = {0.0, 0.0, 0.0};
@@ -435,6 +456,7 @@ void testRtgiGridExact(Checker& c)
     }
 
     checkGtSkyReference(c);
+    checkL1Irradiance(c);
 
     // (d) 前提守卫：探针在几何内 = 抛（剪影公式前提被破坏，不许静默出坏数）。
     {

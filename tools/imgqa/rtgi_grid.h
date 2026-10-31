@@ -258,6 +258,12 @@ RtgiGtSkyRef rtgiGridGtSkyReference(const double probePos[3],
     const std::vector<RtgiGtSkySample>& samples, const std::vector<RtgiInstanceGeom>& geom,
     double tMax);
 
+/// 引擎 `scene.slang::irradianceSH` 的 double 版（余弦卷积）：由 radiance SH9 求法向 n 的
+/// 出射漫反射辐照度。`E = π·Y0·c0 + (2π/3)·Σ_l1 + (π/4)·Σ_l2`。工具侧独立实现（从 π 推导，
+/// 不抄 shader 字面量）；selftest 用"常数辐亮度场 ⟹ E = πL（与 n 无关）"钉住卷积因子。
+void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3]);
+
+
 /// 单调性判决（决定 D 的"×4 射线"那半；纯函数，selftest 直接打）。
 /// RMS 偏差必须**严格下降**且降幅 ≥ 1.5：MC 噪声按 1/√N 给理论 2.0，但 GPU 的 float32 噪声不随
 /// N 下降，会把 2.0 吃掉零头——写死 2.0 会把"噪声底到了"读成失败；而"严格下降"仍在，所以 1.5
@@ -330,6 +336,7 @@ struct Baseline {
     std::vector<uint8_t> probesBytes, raysBytes, hitsBytes, cellsLow, cellsHigh;
     /// GT 天空项三件（刀 6-C 的新判据输入；rtgi.reference 门开时才有）
     std::vector<uint8_t> gtSamplesBytes, gtProbesBytes, gtSkyCellsBytes;
+    std::vector<uint8_t> gtTotalBytes, gtBounceBytes;  // 刀 6-E：L1 读数（总传输 / 命中面）
     std::vector<RtgiGtSkySample> gtSamples;
     std::vector<RtgiRay> rays;
     std::vector<uint32_t> hitInst;

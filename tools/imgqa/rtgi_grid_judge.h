@@ -110,6 +110,11 @@ Verdict judgeNontrivial(const GridCtx& c, const CellRun& accum, uint64_t hitTota
 /// GT 天空项的**独立可见性**判据（刀 6-C）：吃 GT 的采样表 + 解析追交，与 GPU 天空 cell 对拍。
 /// 两侧同一张表 ⟹ 求积噪声相消，判的只有"可见性 + 累加"；缝隙带（理想球 vs 内接网格）进上界。
 Verdict judgeGtSky(const GridCtx& c);
+
+/// **L1 辐照度域读数**（report-only，不是 PASS/FAIL）：10 个固定法向上比较
+/// 实时 GI（烘焙高档 cells）vs GT 总传输，并给出"实时 GI vs GT 面项"（阳性对照）与天空份额。
+/// 为什么只报不判：实时侧当前 miss 记 0（债-172），L1 阈值要等天空修复后才定得住（§3 L1）。
+void reportGtL1(const GridCtx& c);
 /// 反半：四条注入 + 注入器常驻自检 + 归因。留在判据层是因为它做的仍是"把数比成 Verdict"
 /// （吃 GridCtx 的 cells 字节，不起引擎、不读盘、不落台账）。
 std::vector<Verdict> runInjections(const GridCtx& c);

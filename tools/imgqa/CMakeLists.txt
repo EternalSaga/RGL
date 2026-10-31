@@ -497,6 +497,7 @@ add_executable(imgqa
     #     不同；且本层由 selftest 用纯合成字节打（不启引擎）。理由全文见该文件头注释。
     rtgi_grid_sh.cpp
     rtgi_grid_gt_sky.cpp
+    rtgi_grid_l1.cpp
     rtgi_grid_replay.cpp
     rtgi_grid_inject.cpp
     rtgi_grid_engine.cpp

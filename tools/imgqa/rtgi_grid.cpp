@@ -70,6 +70,8 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.gtSamplesBytes = readGridBin(run + "/rt_gt_sky_samples.bin");
     b.gtProbesBytes = readGridBin(run + "/rt_gt_sky_probes.bin");
     b.gtSkyCellsBytes = readGridBin(run + "/rt_gt_sky_cells.bin");
+    b.gtTotalBytes = readGridBin(run + "/rt_gt_cells.bin");
+    b.gtBounceBytes = readGridBin(run + "/rt_gt_bounce_cells.bin");
     b.summary = parseGridSummary(logPath, true);
     guardArtifactSizes(c.probeCount, c.raysLow, c.raysHigh, c.b->summary, *c.b);
     guardLattice(c.b->probesBytes, c.facts->grid);
@@ -87,6 +89,10 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
         throw std::runtime_error("rtgi-grid: rt_gt_sky_cells.bin 尺寸 "
             + std::to_string(b.gtSkyCellsBytes.size()) + " ≠ 探针数×108（"
             + std::to_string(static_cast<size_t>(c.probeCount) * 108u) + "）——GT 没跑完/换了网格");
+    if (b.gtTotalBytes.size() != static_cast<size_t>(c.probeCount) * 108u
+        || b.gtBounceBytes.size() != static_cast<size_t>(c.probeCount) * 108u)
+        throw std::runtime_error("rtgi-grid: rt_gt_cells.bin / rt_gt_bounce_cells.bin 尺寸不是 "
+            "探针数×108——GT 没跑完/换了网格");
     if (b.gtSamplesBytes.empty() || b.gtSamplesBytes.size() % 24u != 0u)
         throw std::runtime_error("rtgi-grid: rt_gt_sky_samples.bin 尺寸 "
             + std::to_string(b.gtSamplesBytes.size()) + " 不是 24 的正整数倍");
@@ -325,6 +331,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     std::fflush(stdout);
     // 🔴 正半先打再跑反半/敏感性（额外臂抛时正半读数必须已在 stdout 上，债-166 同族教训）。
     printVerdicts(vs);
+    reportGtL1(c);  // 刀 6-E：L1 辐照度域读数（report-only）
 
     // ④ 反半（四条注入）。
     const size_t beforeInj = vs.size();
