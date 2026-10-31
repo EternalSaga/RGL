@@ -148,6 +148,7 @@ using std::tolower;
 using std::toupper;
 using std::unexpected;
 using std::unordered_map;
+using std::upper_bound;  // env_sh：天空分层逆 CDF 的 CDF⁻¹ 查表（GT 一期采样器）
 using std::vector;
 
 // 自由函数与运算符重载（GMF 已含全部相关头；using 一个运算符名导入整个重载集）：

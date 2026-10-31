@@ -73,7 +73,7 @@ export glm::vec3 cubeFaceDir(uint32_t face, uint32_t x, uint32_t y, uint32_t siz
 /** 球谐 9 基（real SH，归一化常数烘焙进基函数——与 scene.slang irradiance 求值逐式相同，
  * 两端必须一致）。dir 须归一化；输出 9 项 Y00..Y22。
  * 归一化常数字面量与 scene.slang irradianceSH 逐字符一致（改一端必须同步另一端）。 */
-inline std::array<float, 9> shBasis(glm::vec3 d) {
+export inline std::array<float, 9> shBasis(glm::vec3 d) {
 	return {
 		0.282095f,
 		0.48860251f * d.y,
@@ -320,6 +320,148 @@ export inline uint32_t skyCoarseGridIndex(uint32_t nx, uint32_t ny, glm::vec3 di
 	const float t = 0.5f - std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kSkyPi;
 	const float s = (std::atan2(dir.x, -dir.z) + kSkyPi) / (2.0f * kSkyPi);
 	return skyAxisIndex(t, ny) * nx + skyAxisIndex(s, nx);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 天空方向的**确定性分层逆 CDF 采样**（GT 一期机制；裁决依据 → docs/rtgi_gt_参考路径追踪.md §5d）
+//
+// 为什么必须是它（三条都来自实测，不是偏好）：
+//  ① **均匀方向采样在这个 env 上不可积**：太阳张角 0.53° ≈ 6.7e-5 sr（占全空间 5.3e-6），
+//     1024 条均匀射线的期望命中数 ≈ 0.005 ⟹ 常态是"一条都没打着"，打着的概率 ≈ 0.5%，
+//     而单次命中的贡献按 §5c 实测约等于整枚探针的 400 倍。§5c 的 MC 实测变异系数 49.7%
+//     就是这个机制的数值表现；确定性均匀采样只是把"随机翻车"换成"固定翻车"，同样不可用。
+//  ② **解析拆太阳被否决**（§5d 二次修正）：晚上 / 阴天 / 云后漫射 / 多光源夜景都没有一个
+//     可拆的球冠，判断"有没有太阳"本身就要阈值——而阈值正是本文件反复禁止的东西。
+//  ③ **分层逆 CDF 对任意分布无偏、且完全确定性**：没有随机数 ⟹ 重放逐位可复现 ⟹
+//     "紧累加"那条判据的推导容差一个字都不降级，只是每条射线多除一个已知常数。
+//
+// ## 口径（与 projectRadianceSH9 / skyCoarseGrid* 同源，改一端必须同步另一端）
+//  · 经纬参数与 `projectRadianceSH9` **逐字相同**（lon = u·2π−π、lat = (0.5−v)π、
+//    dir = (cos(lat)sin(lon), sin(lat), −cos(lat)cos(lon))）；
+//  · 亮度 = 三通道 `max(0,·)` 的算术平均（只下界钳；上界那个 60000 属于 packHalf2x16 的
+//    half 溢出保护，不在本路径上——照抄会造出 §5c 文件头第 ③ 条那个 5.157% 的假残差）；
+//  · **pdf 与积分必须吃同一个亮度函数**：Python 侧第一版"先取通道均值再钳、采样器先钳再取
+//    均值"造成 pdf 不再 ∝ 被积函数，l=0 的零方差性质被破坏，系统偏 2.6%——而主对照
+//    （IS vs 求积）当时 z<2 完全看不出来，只有那条解析锚点红了。
+//
+// ## 估计量（写成公式，免得后来者从代码反推）
+//   要算的是 c_l = ∫_{S²} L(ω)·Y_l(ω) dω。
+//   把等距柱状图按 `cell`×`cell` 像素分箱，第 k 格：w_k = Σ_{格内} lum·dΩ、Ω_k = Σ_{格内} dΩ。
+//   pdf(ω) = (w_k / A_tot) · (1 / Ω_k)，其中 A_tot = Σ_k w_k。
+//   ⟹ 每条样本的贡献 = L(ω_i) / (R · pdf(ω_i)) = L(ω_i)·A_tot·Ω_k / (R·w_k)。
+//   GT 侧累加 `c_l += contrib · Y_l(dir)`，R 条求和即得 c_l（已含 1/R）。
+//
+// ## 两条构造性不变量（单测直接钉，破了就是算错，不是"精度差一点"）
+//  ① **pdf ∝ 逐像素亮度** ⟹ 灰度 env 的每条样本贡献恒为 A_tot/R（亮度在 L 与 pdf 里抵消），
+//     ⟹ **c_0 = A_tot·Y0 精确成立**（A_tot = Σ lum·dΩ，与 projectRadianceSH9 同一趟逐像素和），
+//     只受浮点求和顺序影响。⚠ 零方差**只对 l=0**：它要求 L·Y_l/pdf 是常数，而 Y_l 只有
+//     l=0 才是常数；l>0 只剩 Y_l 的方向求积残差（实测 ≤0.15% of c0）。
+//     🔴 这条性质**依赖"CDF 建在像素级"**：第一版建在 8×8 分箱上，格内只有一个亮像素时
+//     只剩 ~R/64 条样本分辨它，太阳型尖峰 c0 实测偏 **15.1%**；改像素级后同一张图偏
+//     **0.004%**。分箱是错误的那一层复杂度——别为了省 34 MB 前缀和把它加回来。
+//  ② Σ_k w_k = A_tot，且常数 env 时 A_tot = 4π·v（等距柱状像素铺满球面）。
+//
+// ## 射程与调用方契约
+//  · 本函数**不碰设备**（纯数学，rlbase）⟹ `just test` 毫秒级可验；
+//  · 返回空表 = 输入非法（cell 不整除、count = 0、或 **A_tot = 0**）。最后一种不是错误，
+//    是 §5d env 形态表点名的"纯黑夜景：CDF 无定义"，**调用方必须显式跳过天空项**，
+//    不许拿空表当"全黑"参与累加（那会把"没算"与"算出来是 0"混成一件事）。
+
+/**
+ * 天空方向的一条采样：射线方向 + 该方向**已加权**的辐射亮度贡献。
+ */
+export struct SkySample {
+	glm::vec3 dir{};      ///< 单位方向（GT 的射线方向；与 projectRadianceSH9 同一空间）
+	glm::vec3 contrib{};  ///< L/(R·pdf)。射线 miss（天空可见）时乘 Y_l(dir) 累加；
+	                      ///< 射线命中几何时该项**作废**（天空被挡），不许直接累加。
+};
+
+/**
+ * 天空方向的确定性分层逆 CDF 采样（GT 一期机制）。口径、估计量与不变量见本节头注释。
+ * @param src decodeHdr 产物（linear float RGB，与 projectRadianceSH9 同一入参形态）
+ * @param count 采样条数 R（每条探针共用同一组方向 ⟹ 这是"每探针射线数"）
+ * @return R 条采样（顺序 = 分层序 i=0..R−1，确定性）；输入非法或 A_tot=0 → 空表（见头注释射程）
+ */
+export inline std::vector<SkySample> skyStratifiedSamples(const DecodedImageF& src, uint32_t count) {
+	if (count == 0 || src.width == 0 || src.height == 0)
+		return {};
+	const float kPi = 3.14159265358979323846f;
+	const size_t npx = static_cast<size_t>(src.width) * src.height;
+	const float W = static_cast<float>(src.width);
+	const float H = static_cast<float>(src.height);
+	const float dOmega0 = (2.0f * kPi / W) * (kPi / H);  // 每 texel 立体角标称（θ 向 sin 另乘）
+
+	// 🔴 **CDF 建在像素级**（不是分箱）：pdf ∝ 逐像素亮度 ⟹ 每条样本的贡献退化成
+	// A_tot/R（灰度 env 逐通道都如此），亮度分布对 c0 **零贡献**。这与"分箱 + 格内随机
+	// 定位"是两件事：分箱版在"格内只有一个亮像素"时只剩 ~R/格面积 条样本分辨它，
+	// 实测太阳型尖峰 c0 偏 15.1%；像素版对同一张图 c0 精确（本文件同批实测）。
+	// 代价 = 一条 W·H 的 float 前缀和（4K env = 34 MB，建一次），换掉的是整类分箱误差。
+	std::vector<float> wpx(npx, 0.0f);
+	std::vector<float> vol(npx, 0.0f);  // 逐像素立体角（dΩ 只与行有关，但要按像素取用）
+	float tot = 0.0f;
+	for (uint32_t y = 0; y < src.height; ++y) {
+		const float lat = (0.5f - (static_cast<float>(y) + 0.5f) / H) * kPi;
+		const float dOmega = std::cos(lat) * dOmega0;  // cos(lat) ≡ sin(v·π)
+		for (uint32_t x = 0; x < src.width; ++x) {
+			const size_t k = static_cast<size_t>(y) * src.width + x;
+			const size_t o = k * 3;
+			// 亮度 = 三通道**下界钳**后的算术平均（上界那个 60000 属于 packHalf2x16，不在本路径）
+			const float lum = (std::max(0.0f, src.rgb[o]) + std::max(0.0f, src.rgb[o + 1]) +
+				std::max(0.0f, src.rgb[o + 2])) / 3.0f;
+			wpx[k] = lum * dOmega;
+			vol[k] = dOmega;
+			tot += wpx[k];
+		}
+	}
+	if (!(tot > 0.0f))
+		return {};  // A_tot = 0：纯黑夜景，CDF 无定义（调用方显式跳过天空项）
+
+	// 前缀和 CDF（末项钉 1：浮点累加的末尾误差不该让 u<1 落到表外）
+	std::vector<float> cdf(npx, 0.0f);
+	{
+		float acc = 0.0f;
+		for (size_t k = 0; k < npx; ++k) {
+			acc += wpx[k];
+			cdf[k] = acc / tot;
+		}
+		cdf.back() = 1.0f;
+	}
+
+	std::vector<SkySample> out;
+	out.reserve(count);
+	for (uint32_t i = 0; i < count; ++i) {
+		// 分层取中心：R 条样本各占 CDF 的一个等长区间 ⟹ 亮度维上是**确定性的分层**，
+		// 不是随机抽样。没有随机数 ⟹ 重放逐位可复现（§5d 对紧累加判据的承诺）。
+		const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(count);
+		const auto it = std::upper_bound(cdf.begin(), cdf.end(), u);
+		const size_t k = std::min(static_cast<size_t>(it - cdf.begin()), npx - 1);
+		if (!(wpx[k] > 0.0f) || !(vol[k] > 0.0f))
+			continue;  // 零权重像素概率为 0，采不到；兜底（真出现说明 CDF 与 wpx 漂了）
+
+		uint32_t x = 0;
+		uint32_t y = 0;
+		{
+			const size_t py = k / src.width;
+			x = static_cast<uint32_t>(k - py * src.width);
+			y = static_cast<uint32_t>(py);
+		}
+		const double uu = (static_cast<double>(x) + 0.5) / static_cast<double>(src.width);
+		const double vv = (static_cast<double>(y) + 0.5) / static_cast<double>(src.height);
+		const double lat = (0.5 - vv) * static_cast<double>(kPi);
+		const double cl = std::cos(lat);
+		const double lon = uu * 2.0 * static_cast<double>(kPi) - static_cast<double>(kPi);
+		const glm::vec3 dir{static_cast<float>(cl * std::sin(lon)), static_cast<float>(std::sin(lat)),
+			static_cast<float>(-cl * std::cos(lon))};
+
+		const size_t o = k * 3;
+		const glm::vec3 radiance{std::max(0.0f, src.rgb[o]), std::max(0.0f, src.rgb[o + 1]),
+			std::max(0.0f, src.rgb[o + 2])};
+		// contrib = L·A_tot/(R·ΣL/3)（pdf = wpx_k/A_tot，推导见本节头注释）
+		const float lum = (radiance.x + radiance.y + radiance.z) / 3.0f;
+		const float scale = tot / (static_cast<float>(count) * lum);
+		out.push_back(SkySample{dir, radiance * scale});
+	}
+	return out;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

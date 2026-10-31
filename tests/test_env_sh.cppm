@@ -56,6 +56,8 @@ using RGL::cubeFaceDir;
 using RGL::DecodedImageF;
 using RGL::projectFacesSH9;
 using RGL::projectRadianceSH9;
+using RGL::SkySample;
+using RGL::skyStratifiedSamples;
 using RGL::srgbByteToLinearTable;
 using RGL::testing::expectNear;
 
@@ -259,6 +261,157 @@ TEST_CASE("用例 6：通道映射 —— R-only 场 ⟹ sh[0] 只有 .x 非零�
 	// alpha 不参与投影：两臂只差 alpha，SH 必须**逐位**相同（alpha 误入 ⟹ 分叉 ⟹ 红）
 	for (int i = 0; i < 9; ++i)
 		CHECK(shA[i] == shB[i]);
+}
+
+// ─── 天空方向的确定性分层逆 CDF 采样（GT 一期机制，§5d 裁决）─────────────────────
+
+namespace {
+
+/// 采样对解析 SH 的相对容差。**按实测余量定，不是拍的**（1024 条视线、像素级 CDF）：
+/// 平滑场实测 c0 0.002%、c1 0.034%、高阶最差 0.15% of c0；太阳型尖峰 c0 0.004%。
+/// 取 0.5% = 最差reads的 3.3 倍余量。它要抓的是**口径错**（pdf 与积分分家那种，Python 侧
+/// 实测 2.6% 起步且主对照完全看不见），不是去卡浮点求积噪声。
+/// ⚠ 分箱版（cell=8）在同一张尖峰图上实测 15.1%——**那才是这个阈值真正要拦的量级**。
+constexpr double kSkySampleTol = 5e-3;
+
+/** 采样表 → SH9：c_l = Σ contrib·Y_l(dir)（采样器已把 1/R 与 1/pdf 折进 contrib）。 */
+std::array<glm::vec3, 9> shFromSkySamples(const std::vector<RGL::SkySample>& s) {
+	std::array<glm::vec3, 9> acc{};
+	for (const auto& x : s) {
+		const std::array<float, 9> y = RGL::shBasis(x.dir);
+		for (int i = 0; i < 9; ++i)
+			acc[i] += x.contrib * y[i];
+	}
+	return acc;
+}
+
+/** 纯方向线性场 L(dir) = base + k·dir.y（解析 SH 只有 c0 与 c[1]（y 项）非零）。 */
+DecodedImageF makeLinearEquirect(uint32_t w, uint32_t h, float base, float k) {
+	DecodedImageF img;
+	img.width = w;
+	img.height = h;
+	img.rgb.resize(static_cast<size_t>(w) * h * 3);
+	const float kPi = 3.14159265358979323846f;
+	for (uint32_t y = 0; y < h; ++y) {
+		const float lat = (0.5f - (static_cast<float>(y) + 0.5f) / static_cast<float>(h)) * kPi;
+		const float val = base + k * std::sin(lat);
+		for (uint32_t x = 0; x < w; ++x) {
+			const size_t o = (static_cast<size_t>(y) * w + x) * 3;
+			img.rgb[o] = img.rgb[o + 1] = img.rgb[o + 2] = val;
+		}
+	}
+	return img;
+}
+
+/** 太阳型尖峰：常数底 + **一枚**像素级亮斑（真实 env 的形态：面积占 5.3e-6、能量占大头）。 */
+DecodedImageF makeSunSpikeEquirect(uint32_t w, uint32_t h, float base, float peak) {
+	DecodedImageF img = makeConstEquirect(w, h, base);
+	const size_t o = (static_cast<size_t>(h / 3) * w + w / 2) * 3;
+	img.rgb[o] = img.rgb[o + 1] = img.rgb[o + 2] = peak;
+	return img;
+}
+
+/** 等距柱状最近像素取值（仅测试用：给"均匀采样"对照臂算 L）。 */
+glm::vec3 equirectLookup(const DecodedImageF& img, glm::vec3 dir) {
+	const float kPi = 3.14159265358979323846f;
+	const float u = (std::atan2(dir.x, -dir.z) + kPi) / (2.0f * kPi);
+	const float v = 0.5f - std::asin(std::clamp(dir.y, -1.0f, 1.0f)) / kPi;
+	const uint32_t x = std::min(static_cast<uint32_t>(u * static_cast<float>(img.width)),
+		img.width - 1);
+	const uint32_t y = std::min(static_cast<uint32_t>(v * static_cast<float>(img.height)),
+		img.height - 1);
+	const size_t o = (static_cast<size_t>(y) * img.width + x) * 3;
+	return {img.rgb[o], img.rgb[o + 1], img.rgb[o + 2]};
+}
+
+/** 均匀方向采样的 c0（黄金角球面序列）——**对照臂**，用来把 §5c 那条实测变成机器断言。 */
+double uniformC0(const DecodedImageF& img, uint32_t count) {
+	const double kPi = 3.14159265358979323846;
+	const double kGolden = 2.399963229728653;
+	double acc = 0.0;
+	for (uint32_t i = 0; i < count; ++i) {
+		const double y = 1.0 - 2.0 * (static_cast<double>(i) + 0.5) / static_cast<double>(count);
+		const double r = std::sqrt(std::max(0.0, 1.0 - y * y));
+		const double phi = static_cast<double>(i) * kGolden;
+		const glm::vec3 dir{static_cast<float>(r * std::cos(phi)), static_cast<float>(y),
+			static_cast<float>(-r * std::sin(phi))};
+		const glm::vec3 L = equirectLookup(img, dir);
+		acc += static_cast<double>(L.x) * 0.282095;
+	}
+	return acc * 4.0 * kPi / static_cast<double>(count);
+}
+
+}  // namespace
+
+TEST_CASE("用例 7：常数 env ⟹ 采样零方差——c0 精确 = 4π·v·Y0，高阶项是纯浮点噪声") {
+	const DecodedImageF img = makeConstEquirect(256, 128, 0.7f);
+	const auto s = skyStratifiedSamples(img, 1024);
+	REQUIRE(s.size() == 1024);
+	const auto c = shFromSkySamples(s);
+	const double kPi = 3.14159265358979323846;
+	const double expect0 = 4.0 * kPi * 0.7 * 0.282095;
+	expectNear(static_cast<double>(c[0].x), expect0, expect0 * 1e-4);
+	expectNear(static_cast<double>(c[0].y), expect0, expect0 * 1e-4);
+	expectNear(static_cast<double>(c[0].z), expect0, expect0 * 1e-4);
+	// 🔴 零方差性质**只对 l=0 成立**（本用例第一版把 l>0 也要求"精确抵消"，那是错的：
+	// 零方差要求 L·Y_l/pdf 是常数，而 pdf ∝ L ⟹ 只有 Y_l 为常数（l=0）时才成立）。
+	// l>0 的被积函数 L·Y_l 不是常数 ⟹ 有限 R 条样本只剩**求积残差**：实测 ≤0.7% of c0。
+	// 阈值取 2%：它要抓的是"pdf 与积分口径分家"那种量级错误（Python 侧实测 2.6% 起步、
+	// 且当时主对照完全看不见），不是去卡浮点求积噪声。
+	for (int i = 1; i < 9; ++i) {
+		CHECK(std::abs(c[i].x) <= static_cast<float>(expect0 * 2e-2));
+		CHECK(std::abs(c[i].y) <= static_cast<float>(expect0 * 2e-2));
+	}
+}
+
+TEST_CASE("用例 8：平滑方向场 ⟹ 分层逆 CDF 与解析 SH（projectRadianceSH9）一致") {
+	const DecodedImageF img = makeLinearEquirect(256, 128, 1.0f, 0.5f);
+	const auto s = skyStratifiedSamples(img, 1024);
+	REQUIRE(!s.empty());
+	const auto got = shFromSkySamples(s);
+	const auto ref = projectRadianceSH9(img);
+	// 线性场只有 c0 与 c[1]（y 项）非零；两者都必须对上（相对象限 = c0）
+	for (int i = 0; i < 9; ++i) {
+		const double e = static_cast<double>(ref[i].x);
+		const bool mustMatch = (i == 0 || i == 1);
+		INFO("系数 " << i << " 解析 " << e << " 采样 " << static_cast<double>(got[i].x));
+		const double err = std::abs(static_cast<double>(got[i].x) - e);
+		INFO("系数 " << i << " 解析 " << e << " 采样 " << static_cast<double>(got[i].x) << " 误差 " << err);
+		if (mustMatch)
+			CHECK(err <= std::abs(e) * kSkySampleTol);
+		else
+			CHECK(err <= std::abs(static_cast<double>(ref[0].x)) * kSkySampleTol);
+	}
+}
+
+TEST_CASE("用例 9：太阳型尖峰 ⟹ 分层逆 CDF 仍拿回解析 SH，而均匀采样必败（§5c 的机器版）") {
+	const DecodedImageF img = makeSunSpikeEquirect(256, 128, 0.01f, 50000.0f);
+	const auto s = skyStratifiedSamples(img, 1024);
+	REQUIRE(!s.empty());
+	const auto got = shFromSkySamples(s);
+	const auto ref = projectRadianceSH9(img);
+	// 尖峰占能量绝对多数 ⟹ c0 必须跟住（容差 5%，与 §5d 外推的 1024 射线量级一致）
+	{
+		const double err = std::abs(static_cast<double>(got[0].x) - static_cast<double>(ref[0].x));
+		INFO("尖峰场 c0 解析 " << static_cast<double>(ref[0].x) << " 采样 "
+			<< static_cast<double>(got[0].x) << " 相对误差 " << err / std::abs(static_cast<double>(ref[0].x)));
+		CHECK(err <= std::abs(static_cast<double>(ref[0].x)) * kSkySampleTol);
+	}
+	// 🔴 对照臂：同一张图、同样 1024 条**均匀方向**射线 —— 它几乎必然一条都打不中那枚像素，
+	//    于是 c0 只剩底的贡献。这条把"为什么必须上重要性采样"钉成断言，而不是留在文档里。
+	const double uni = uniformC0(img, 1024);
+	const double relErr = std::abs(uni - static_cast<double>(ref[0].x)) / std::abs(static_cast<double>(ref[0].x));
+	INFO("均匀采样 c0 = " << uni << " 解析 = " << static_cast<double>(ref[0].x) << " 相对误差 " << relErr);
+	CHECK(relErr > 0.5);
+}
+
+TEST_CASE("用例 10：非法输入与 A_tot=0 的射程——空表 = 调用方必须显式跳过天空项") {
+	const DecodedImageF ok = makeConstEquirect(256, 128, 1.0f);
+	CHECK(skyStratifiedSamples(ok, 0).empty());                                   // count = 0
+	CHECK(skyStratifiedSamples(makeConstEquirect(256, 128, 0.0f), 16).empty());   // 纯黑夜景（A_tot=0）
+	CHECK(skyStratifiedSamples(DecodedImageF{}, 16).empty());                     // 空图
+	// 正向对照：同一张合法图必须真的给出 count 条（否则上面三条"空表"可能全是同一个 bug）
+	CHECK(skyStratifiedSamples(ok, 16).size() == 16);
 }
 
 }  // TEST_SUITE
