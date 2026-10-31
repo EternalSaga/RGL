@@ -1,4 +1,4 @@
-// rt_gt_sky.slang —— GT 参考路径追踪刀 6-B：**探针天空项**两张 buffer 的元素契约（可 import）。
+// rt_gt_sky.slang —— GT 参考路径追踪刀 6-B/C：**GT 探针**的 buffer 元素契约（可 import）。
 //
 // 【本文件存在 = R3 闸门 + 布局单一来源】
 // `rt_gt_sky.trace.slang` 里三张 `StructuredBuffer<T>` 的元素类型 T 必须住**可 import** 的契约
@@ -34,6 +34,16 @@ struct RtGtSkySample
 /// 一枚探针的世界坐标（12B，**绝对空间**——TLAS 住绝对空间，同 rtgi_probe.slang 的射线原点）。
 /// 坐标的唯一来源 = `rtgi_bake.cppm::gridProbePositions`（与烘焙同一份纯函数、同一份配置）。
 struct RtGtSkyProbe
+{
+    float x;  // @0
+    float y;  // @4
+    float z;  // @8
+};
+
+/// 一条**均匀方向**（12B，单位向量）。命中面项（刀 6-C）吃 golden 序列生成的均匀方向表；
+/// 它与天空采样表（`RtGtSkySample`，pdf ∝ 天空亮度）是**两个独立的源项估计量**——命中面
+/// 项不能用天空的 pdf，否则"天空纯黑的方向密度为 0"会把那些方向上的面系统性漏掉。
+struct RtGtDirection
 {
     float x;  // @0
     float y;  // @4

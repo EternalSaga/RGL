@@ -167,6 +167,9 @@ rgl_shader(rt_gt.trace RT_GT_TRACE_SPV rtgi_probe)
 # RTGI GT 刀 6-B：探针天空项（raygen `main` / closesthit `gtSkyClosestHit` / miss `gtSkyMiss`，
 # 同一模块三入口）。DEP：采样表/探针坐标契约 + 复用的 cell 契约 + SH 基。
 rgl_shader(rt_gt_sky.trace RT_GT_SKY_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
+# RTGI GT 刀 6-C：命中面项（单次弹射；均匀 golden 方向 + baseColor 常数发射面）。与烘焙同
+# 方向/同颜色/同归一化，差别只有派发路径（TraceRay vs TraceRayInline）。
+rgl_shader(rt_gt_bounce.trace RT_GT_BOUNCE_SPV rt_gt_sky rtgi_probe_grid sh9)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -392,7 +395,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pipeline.cppm"    # 同上：RT **管线对象与 SBT 构建**分区 :pipeline（缝 = 失效形态：入口名/stage-group 匹配/SBT 对齐 VUID vs 分配/barrier/读回），仅兄弟分区 :impl import，公开面不变；拆前 impl 516 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_dump.cppm"        # 同上：落盘与可观测性分区 :dump（两份 bin 的 writeIfChanged + 汇总行）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么追"），先例 rtgi_bake:dump
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_shared.cppm"      # GT 6-A/6-B 共用原语分区 :shared（显存分配 / binding 号查表 / barrier）——缝 = 两条通路都会用到的同一份实现
-    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky.cppm"         # RTGI GT 刀 6-B：探针天空项（确定性分层逆 CDF + 遮挡；要 VkDevice → rlgfx）。三份 bin 与自证臂
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky.cppm"         # RTGI GT 刀 6-B：探针天空项（确定性分层逆 CDF + 遮挡；要 VkDevice → rlgfx）。四份 bin 与两条自证
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_bounce.cppm"      # RTGI GT 刀 6-C：命中面项（单次弹射，均匀 golden 方向；要 VkDevice → rlgfx）。与天空项相加 = 一期总传输
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky_math.cppm"    # 同上：不碰设备的打包/收窄/自洽统计（纯算术，判据 = tests/test_rt_gt_sky.cppm）
 )
 

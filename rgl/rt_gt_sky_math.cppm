@@ -188,6 +188,249 @@ export inline void gtSkyCellHealth(const std::vector<RtgiProbeGridCell>& cells,
 }
 
 /**
+ * 遮挡臂 CPU 重放的读数：`Σ_{命中==0} contrib·Y_l` vs GPU 真实遮挡 cell。
+ *
+ * 🔴 这条是**遮挡逻辑的紧累加判据**：自证臂只验"全 miss"那一路（GPU 强制跳过三角形），
+ * 它看不见"命中判定/实例下标/遮挡后权重"这一段。重放吃 GPU 交出来的逐样本命中事实
+ * （`hitInst`），所以能抓住"把命中当天空""命中下标错、权重却对"这类只影响遮挡的错。
+ */
+export struct GtSkyReplayStats {
+	uint32_t probes = 0;       ///< 参与重放的探针数（长度不符 = 0，表示"没测"）
+	uint32_t missSamples = 0;  ///< 打空样本数（真正参与天空项的样本）
+	uint32_t hitSamples = 0;   ///< 命中样本数（天空项里被作废的样本）
+	double maxRel = 0.0;       ///< 逐探针逐系数逐通道 max |GPU−CPU| / CPU c0 同通道
+};
+
+/**
+ * 遮挡臂 CPU 重放：吃 GPU 交出的逐样本命中事实 + 同一张采样表，逐位复算天空项。
+ * @param samples `env_sh::skyStratifiedSamples` 的产物
+ * @param hitInst 逐样本命中事实（探针主序 × R；0 = miss，k+1 = 实例 k）
+ * @param probeCount 探针数
+ * @param gpu GPU 真实遮挡通路的 cell
+ * @return 读数；长度不符时 `probes = 0`（调用方必须读成"没测"）
+ */
+export inline GtSkyReplayStats replayGtSkyCells(const std::vector<SkySample>& samples,
+	const std::vector<uint32_t>& hitInst, uint32_t probeCount,
+	const std::vector<RtgiProbeGridCell>& gpu) {
+	GtSkyReplayStats st;
+	const size_t rays = samples.size();
+	if (probeCount == 0 || rays == 0 ||
+		hitInst.size() != static_cast<size_t>(probeCount) * rays || gpu.size() != probeCount)
+		return st;
+	st.probes = probeCount;
+	for (uint32_t p = 0; p < probeCount; ++p) {
+		std::array<glm::vec3, 9> acc{};
+		for (size_t i = 0; i < rays; ++i) {
+			if (hitInst[static_cast<size_t>(p) * rays + i] != 0u) {
+				++st.hitSamples;
+				continue;  // 命中几何 ⟹ 天空被挡，该项作废（与 shader 同一条判据）
+			}
+			++st.missSamples;
+			const auto y = shBasis(samples[i].dir);
+			for (int l = 0; l < 9; ++l)
+				acc[l] += samples[i].contrib * y[l];
+		}
+		const auto g = gtSkyCellFloats(gpu[p]);
+		const double c0[3] = {std::max(std::abs(static_cast<double>(acc[0].x)), 1e-9),
+			std::max(std::abs(static_cast<double>(acc[0].y)), 1e-9),
+			std::max(std::abs(static_cast<double>(acc[0].z)), 1e-9)};
+		for (size_t i = 0; i < g.size(); ++i) {
+			const double ref = static_cast<double>(acc[i / 3][static_cast<int>(i % 3)]);
+			st.maxRel = std::max(st.maxRel, std::abs(static_cast<double>(g[i]) - ref) /
+				c0[i % 3]);
+		}
+	}
+	return st;
+}
+
+/**
+ * 均匀方向表打包（`glm::vec3` → `RtGtDirection`，逐字段；与天空采样表同一个"不 memcpy"纪律）。
+ * @param in golden 序列产物（单位向量）
+ * @return GPU 记录（同长同序）
+ */
+export inline std::vector<RtGtDirection> packGtDirections(std::span<const glm::vec3> in) {
+	std::vector<RtGtDirection> out;
+	out.reserve(in.size());
+	for (const auto& d : in)
+		out.push_back(RtGtDirection{.x = d.x, .y = d.y, .z = d.z});
+	return out;
+}
+
+/**
+ * 实例颜色表打包：`glm::vec3`（线性域 baseColor）→ `RtgiProbeGridColor`（r/g/b/pad=0）。
+ * 与烘焙 `rtgi_grid_colors` 的写入逐字同序（下标 = TLAS 实例数组下标 = objectSlot）。
+ * @param in 线性域颜色（装配层从 `AssetTable::getMaterial(...).baseColor` 取）
+ * @return GPU 记录（同长同序；pad 恒 0）
+ */
+export inline std::vector<RtgiProbeGridColor> packGtBounceColors(std::span<const glm::vec3> in) {
+	std::vector<RtgiProbeGridColor> out;
+	out.reserve(in.size());
+	for (const auto& c : in)
+		out.push_back(RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f});
+	return out;
+}
+
+/** 命中面项 CPU 重放的读数（`Σ_{命中} baseColor·Y_l` vs GPU cell）。 */
+export struct GtBounceStats {
+	uint32_t probes = 0;      ///< 参与重放的探针数（长度不符 = 0 = 没测）
+	uint32_t hitSamples = 0;  ///< 命中且实例下标在颜色表内的样本数
+	uint32_t missSamples = 0; ///< 打空样本数
+	uint32_t outOfRange = 0;  ///< 命中但实例下标越出颜色表（排布坏了；按 miss 计但计数出声）
+	double maxRel = 0.0;      ///< 逐探针逐系数逐通道 max |GPU−CPU| / CPU c0 同通道
+	double c0Min = 0.0;       ///< 命中面 c0 亮度最小（逐探针）
+	double c0Mean = 0.0;      ///< 命中面 c0 亮度均值
+	double c0Max = 0.0;       ///< 命中面 c0 亮度最大
+};
+
+namespace detail {
+
+/** 单枚探针的命中面累加（重放的内层；拆出来只为把 `replayGtBounceCells` 的认知复杂度压回阈值）。 */
+struct GtBounceProbeAcc {
+	glm::vec3 acc[9] = {};     ///< Σ baseColor·Y_l（未乘 4π/R）
+	uint32_t hitSamples = 0;   ///< 命中且颜色表内的样本
+	uint32_t missSamples = 0;  ///< 打空样本
+	uint32_t outOfRange = 0;   ///< 命中但颜色表外（按 miss 计）
+};
+
+/**
+ * 单枚探针的命中面累加（`replayGtBounceCells` 的内层）。
+ * @param dirs 均匀方向表
+ * @param hitInst 逐样本命中事实（探针主序 × R）
+ * @param colors 实例颜色表
+ * @param probe 探针下标
+ * @param rays 每探针方向数 R
+ * @return 该探针的累加器与三类计数
+ */
+GtBounceProbeAcc accumulateGtBounceProbe(std::span<const glm::vec3> dirs,
+	const std::vector<uint32_t>& hitInst, std::span<const RtgiProbeGridColor> colors,
+	size_t probe, size_t rays) {
+	GtBounceProbeAcc out;
+	for (size_t i = 0; i < rays; ++i) {
+		const uint32_t rec = hitInst[probe * rays + i];
+		if (rec == 0u) {
+			++out.missSamples;
+			continue;
+		}
+		const uint32_t idx = rec - 1u;
+		if (idx >= colors.size()) {
+			++out.outOfRange;
+			continue;
+		}
+		++out.hitSamples;
+		const glm::vec3 L{colors[idx].r, colors[idx].g, colors[idx].b};
+		const auto y = shBasis(dirs[i]);
+		for (int l = 0; l < 9; ++l)
+			out.acc[l] += L * y[l];
+	}
+	return out;
+}
+
+}  // namespace detail
+
+/**
+ * 命中面项 CPU 重放：吃 GPU 交出的逐样本命中事实 + 同一张方向表 + 同一份颜色表，逐位复算
+ * `(4π/R)·Σ_{命中} baseColor·Y_l`。
+ * @param dirs 均匀方向表（CPU 侧的同一份 golden 序列）
+ * @param hitInst 逐样本命中事实（探针主序 × R；0 = miss，k+1 = 实例 k）
+ * @param colors 实例颜色表（线性域 baseColor，下标 = TLAS 实例数组下标）
+ * @param probeCount 探针数
+ * @param gpu GPU 命中面通路的 cell
+ * @return 读数；长度不符时 `probes = 0`
+ */
+export inline GtBounceStats replayGtBounceCells(std::span<const glm::vec3> dirs,
+	const std::vector<uint32_t>& hitInst, std::span<const RtgiProbeGridColor> colors,
+	uint32_t probeCount, const std::vector<RtgiProbeGridCell>& gpu) {
+	GtBounceStats st;
+	const size_t rays = dirs.size();
+	if (probeCount == 0 || rays == 0 ||
+		hitInst.size() != static_cast<size_t>(probeCount) * rays || gpu.size() != probeCount)
+		return st;
+	st.probes = probeCount;
+	// 与 shader 逐字的归一化（float 的 4π/R；π 用 sh9.slang::kSh9Pi 的同一个字面量）
+	const float scale = 4.0f * 3.14159265f / static_cast<float>(rays);
+	double c0Sum = 0.0;
+	st.c0Min = st.c0Max = gtSkyC0Luminance(gpu[0]);
+	for (uint32_t p = 0; p < probeCount; ++p) {
+		const auto a = detail::accumulateGtBounceProbe(dirs, hitInst, colors, p, rays);
+		st.hitSamples += a.hitSamples;
+		st.missSamples += a.missSamples;
+		st.outOfRange += a.outOfRange;
+		const auto g = gtSkyCellFloats(gpu[p]);
+		const double pc0 = gtSkyC0Luminance(gpu[p]);
+		c0Sum += pc0;
+		st.c0Min = std::min(st.c0Min, pc0);
+		st.c0Max = std::max(st.c0Max, pc0);
+		const double c0[3] = {std::max(std::abs(static_cast<double>(a.acc[0].x * scale)), 1e-9),
+			std::max(std::abs(static_cast<double>(a.acc[0].y * scale)), 1e-9),
+			std::max(std::abs(static_cast<double>(a.acc[0].z * scale)), 1e-9)};
+		for (size_t i = 0; i < g.size(); ++i) {
+			const double ref = static_cast<double>(a.acc[i / 3][static_cast<int>(i % 3)]) *
+				static_cast<double>(scale);
+			st.maxRel = std::max(st.maxRel, std::abs(static_cast<double>(g[i]) - ref) /
+				c0[i % 3]);
+		}
+	}
+	st.c0Mean = c0Sum / static_cast<double>(probeCount);
+	return st;
+}
+
+/**
+ * 两个 cell 数组逐分量相加（GT 一期总传输 = 命中面 + 天空；积分线性 ⟹ 两块各自验过后相加）。
+ * @param a 第一块（命中面）
+ * @param b 第二块（天空）
+ * @return 逐分量和；长度不同 → 空表（调用方必须当成"没算"，不许静默截断）
+ */
+export inline std::vector<RtgiProbeGridCell> sumGtCells(std::span<const RtgiProbeGridCell> a,
+	std::span<const RtgiProbeGridCell> b) {
+	if (a.size() != b.size())
+		return {};
+	std::vector<RtgiProbeGridCell> out(a.size());
+	for (size_t p = 0; p < a.size(); ++p) {
+		const auto va = gtSkyCellFloats(a[p]);
+		const auto vb = gtSkyCellFloats(b[p]);
+		std::array<float, 27> v{};
+		for (size_t i = 0; i < v.size(); ++i)
+			v[i] = va[i] + vb[i];
+		out[p] = [&] {
+			RtgiProbeGridCell c{};
+			c.c0r = v[0];  c.c0g = v[1];  c.c0b = v[2];
+			c.c1r = v[3];  c.c1g = v[4];  c.c1b = v[5];
+			c.c2r = v[6];  c.c2g = v[7];  c.c2b = v[8];
+			c.c3r = v[9];  c.c3g = v[10]; c.c3b = v[11];
+			c.c4r = v[12]; c.c4g = v[13]; c.c4b = v[14];
+			c.c5r = v[15]; c.c5g = v[16]; c.c5b = v[17];
+			c.c6r = v[18]; c.c6g = v[19]; c.c6b = v[20];
+			c.c7r = v[21]; c.c7g = v[22]; c.c7b = v[23];
+			c.c8r = v[24]; c.c8g = v[25]; c.c8b = v[26];
+			return c;
+		}();
+	}
+	return out;
+}
+
+/**
+ * 两个 cell 数组的逐分量最大相对偏差（归一化 = `ref` 的 c0 同通道）。
+ * 用于"GT 命中面 vs 烘焙高档"的跨路径对账（两者应当只差浮点求和级）。
+ * @return maxRel；长度不同 → -1（哨兵，调用方必须当成"没比"而不是"零偏差"）
+ */
+export inline double maxRelBetweenCells(const std::vector<RtgiProbeGridCell>& got,
+	const std::vector<RtgiProbeGridCell>& ref) {
+	if (got.empty() || got.size() != ref.size())
+		return -1.0;
+	double worst = 0.0;
+	for (size_t p = 0; p < got.size(); ++p) {
+		const auto g = gtSkyCellFloats(got[p]);
+		const auto r = gtSkyCellFloats(ref[p]);
+		const double c0[3] = {std::max(std::abs(static_cast<double>(r[0])), 1e-9),
+			std::max(std::abs(static_cast<double>(r[1])), 1e-9),
+			std::max(std::abs(static_cast<double>(r[2])), 1e-9)};
+		for (size_t i = 0; i < g.size(); ++i)
+			worst = std::max(worst, std::abs(static_cast<double>(g[i]) - r[i]) / c0[i % 3]);
+	}
+	return worst;
+}
+
+/**
  * 由读回的 cell 数组算自洽读数（各口径的物理含义见 `GtSkyStats` 字段注释）。
  * @param cells 真实遮挡通路的 cell（逐探针）
  * @param unocc 全 miss 自证通路的 cell（逐探针，应当彼此相同）

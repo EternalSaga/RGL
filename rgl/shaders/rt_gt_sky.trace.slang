@@ -46,25 +46,33 @@ static const float kGtSkyTMin = 0.001;  // 1mm 防自交地板，逐字同 rtgi_
 [[vk::binding(2)]] StructuredBuffer<RtGtSkyProbe> g_probes;
 [[vk::binding(3)]] RWStructuredBuffer<RtgiProbeGridCell> g_cells;       // 真实遮挡
 [[vk::binding(4)]] RWStructuredBuffer<RtgiProbeGridCell> g_cellsUnocc;  // 全 miss 自证
+[[vk::binding(5)]] RWStructuredBuffer<RtgiProbeGridHitRec> g_hits;  // 逐样本命中事实（0 = miss，
+                                                      //   k+1 = 实例 k；只由真实遮挡那一遍写，
+                                                      //   自证那一遍不碰）。元素类型复用烘焙的
+                                                      //   hitRec 契约（4B：instPlusOne）
 
-/// `TraceRay` 的 payload（4B）：只回答"这条射线有没有命中几何"。
-/// 天空项只需要这一个事实——命中即作废；命中体的材质/次级弹射是后续刀的事（那时才往
-/// closest-hit 里长，raygen 的采样结构不动）。
+/// `TraceRay` 的 payload（8B）：这条射线有没有命中几何 + 命中的 TLAS 实例下标。
+/// 天空项只需要"命中与否"；实例下标是**遮挡臂 CPU 重放**的输入（重放要按同一批命中逐条
+/// 复算 `Σ_{miss} contrib·Y_l`，只有命中了哪一枚实例才能与 GPU 侧逐位对账）。
 struct RtGtSkyPayload
 {
-    uint hit;  // 0 = miss（天空可见），1 = 命中几何
+    uint hit;            // 0 = miss（天空可见），1 = 命中几何
+    uint instanceIndex;  // 命中的 TLAS 实例数组下标；miss = 0xFFFFFFFF
 };
 
 [shader("closesthit")]
 void gtSkyClosestHit(inout RtGtSkyPayload payload, BuiltInTriangleIntersectionAttributes attrs)
 {
     payload.hit = 1u;
+    // 🔴 与探针/烘焙同一语义：InstanceIndex() = TLAS **实例数组下标**（不是 instanceCustomIndex）。
+    payload.instanceIndex = InstanceIndex();
 }
 
 [shader("miss")]
 void gtSkyMiss(inout RtGtSkyPayload payload)
 {
     payload.hit = 0u;
+    payload.instanceIndex = 0xFFFFFFFFu;
 }
 
 /// 把 27 个 float 的累加器写进一条 cell。字段名来自 `rtgi_probe_grid.slang` 的契约声明
@@ -111,7 +119,17 @@ void main()
 
         RtGtSkyPayload payload;
         payload.hit = 0u;
+        payload.instanceIndex = 0xFFFFFFFFu;
         TraceRay(g_tlas, rayFlags, 0xFFu, 0u, 0u, 0u, rd, payload);
+
+        // 逐样本命中事实只由**真实遮挡**那一遍写（自证那一遍全是 miss，写了会把真账覆盖掉）。
+        // 编码与烘焙 `rtgi_probe_grid.comp.slang` 的 hitRec 逐字相同（0 = miss，k+1 = 实例 k）。
+        if (push.selfCheck == 0u)
+        {
+            RtgiProbeGridHitRec hitRec;
+            hitRec.instPlusOne = payload.hit != 0u ? payload.instanceIndex + 1u : 0u;
+            g_hits[probe * push.sampleCount + i] = hitRec;
+        }
 
         if (payload.hit == 0u)
         {

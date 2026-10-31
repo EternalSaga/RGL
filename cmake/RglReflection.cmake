@@ -216,7 +216,8 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
 rgl_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
     STAGE=raygeneration
     shaders/rt_gt.trace.slang
-    shaders/rt_gt_sky.trace.slang)
+    shaders/rt_gt_sky.trace.slang
+    shaders/rt_gt_bounce.trace.slang)
 
 # 🔴 上面列出的全部 rgl_reflect_slang 管线的护栏输入**至今只列直接文件、不含 import 闭包**——同一个
 # 洞（改了被 import 的 `*.slang` 不触发 SHA1 守卫 = 静默使用过期生成码），只是它落在布局
@@ -242,6 +243,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/mip_gen.comp.slang
     shaders/rt_gt.trace.slang
     shaders/rt_gt_sky.trace.slang
+    shaders/rt_gt_bounce.trace.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
     shaders/stream_fanout.comp.slang)

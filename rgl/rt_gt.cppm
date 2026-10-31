@@ -11,6 +11,7 @@ import vk_resources;
 import vkerror;
 import rt_assembly;  // RtAssembly（TLAS 句柄/实例数的单一出处）
 import rtgi_bake;    // RtgiGridParams（探针网格参数的唯一出处：与烘焙同一份配置/同一份格点函数）
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空/命中面两项的落盘与相加载体）
 // 🔴 **射线与命中事实的契约一律复用 rtgi_probe，不另造第二份**：本模块的全部判据价值来自
 // "同一批射线、同一份命中契约、两条派发路径"，而"同一批"必须是**调同一份函数**造出来的
 // （`probeRayBasis` + `probeRayAt`），不是"两份实现看起来一样"。`export import` 的理由同
@@ -241,8 +242,89 @@ export class RtGtSky {
 	 */
 	[[nodiscard]] uint32_t probeCount() const;
 
+	/**
+	 * 上一次 `run` 的**含遮挡天空 cell**（逐探针，与落盘 `rt_gt_sky_cells.bin` 同值）。
+	 * 命中面项把两块相加后落 `rt_gt_cells.bin`（积分线性）；未跑 = 空 span。
+	 * @return 逐探针 cell 的只读视图（生命周期 = 本对象）
+	 */
+	[[nodiscard]] std::span<const RtgiProbeGridCell> cells() const;
+
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+/**
+ * GT 命中面项（刀 6-C）的一次运行输入。全纯类型，零 Vulkan 句柄。
+ *
+ * 这一项算的是**单次弹射**：探针 → 命中面（常数辐亮度 = baseColor），与烘焙「常数发射面」
+ * 模型同义、与天空项**分开采样**（天空 pdf ∝ 天空亮度，纯黑方向密度为 0，混用会把那些方向
+ * 上的面系统性漏掉）。总传输 = 本项 + `RtGtSky` 的天空项（积分线性）。
+ */
+export struct RtGtBounceInput {
+	/** 探针网格（与天空项/烘焙同一份参数；坐标由 `rtgi_bake::gridProbePositions` 现算）。 */
+	RtgiGridParams params;
+	/**
+	 * 实例颜色表（**线性域** baseColor，下标 = TLAS 实例数组下标 = objectSlot）。
+	 * 装配层从 `view<MeshRef, MaterialRef>` → `AssetTable::getMaterial` 取，与烘焙/闭式侧同一来源。
+	 */
+	std::vector<glm::vec3> instanceColors;
+	/** 每探针均匀方向数 R（GT 一期取烘焙高档同值 `raysPerProbe × kGridRayMultiplier`）。 */
+	uint32_t samplesPerProbe = 0;
+	/** 射线远界（= `Camera::farPlane`，米）。 */
+	float tMax = 0.0f;
+};
+
+/**
+ * GT 命中面项：启动期一次性（门 = `rtgi.reference`，装配层门关根本不构造本类）。
+ *
+ * ## 它交什么
+ * · `rt_gt_bounce_cells.bin` = 探针数 × `RtgiProbeGridCell`（108B，**命中面**单次弹射）；
+ * · `rt_gt_bounce_hits.bin` = 探针数 × R × uint32（0 = miss，k+1 = 实例 k；CPU 重放输入）；
+ * · `rt_gt_cells.bin` = 上面 + 调用方传入的天空 cell（**GT 一期总传输**）。
+ *
+ * ## 与烘焙的关系
+ * 方向表（golden 序列）、颜色表、`4π/R` 归一化与烘焙高档逐字同义 ⟹ 本项的 cell 应与
+ * `rtgi_grid_cells_r{R}.bin` 一致到浮点求和级。那条对照在 `run` 里直接读烘焙产物做**诊断**
+ * （不参与本项计算）；烘焙那份已由 `imgqa rtgi-grid` 的精确闭式验过 l=0/l=1。
+ */
+export class RtGtBounce {
+   public:
+	/**
+	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点，同 RtGt / RtGtSky）。
+	 * @param device 设备层（raii device、图形队列与命令池、门位）
+	 * @param resources 资源层（VMA 分配器）
+	 */
+	RtGtBounce(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 pipeline / 描述符 / buffer（顺序由 `Impl` 成员声明序承载）。 */
+	~RtGtBounce();
+
+	/** 禁拷贝：持有独占 GPU buffer 与一整套 raii 管线对象。 */
+	RtGtBounce(const RtGtBounce&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtGtBounce& operator=(const RtGtBounce&) = delete;
+
+	/**
+	 * 跑一次：生成 golden 方向表 + 探针坐标 + 颜色表 → 上传 → `vkCmdTraceRaysKHR` → 读回 →
+	 * CPU 重放 → 与烘焙高档对照 →（给了天空 cell 时）相加落 `rt_gt_cells.bin` → 打汇总行。
+	 * @param input 网格 / 颜色表 / R / 远界
+	 * @param tlas 已 `buildTlas` 的装配表
+	 * @param skyCells 天空项的含遮挡 cell（与探针同序）；空 = 只落本项，不落总传输
+	 * @return 成功 = 已落盘并打完汇总；Error = 门关 / TLAS 未建 / 网格或颜色表非法 / 分配或提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> run(const RtGtBounceInput& input,
+		const RtAssembly& tlas, std::span<const RtgiProbeGridCell> skyCells);
+
+	/**
+	 * 上一次 `run` 的探针数（判据/诊断读；未跑 = 0）。
+	 * @return 探针数
+	 */
+	[[nodiscard]] uint32_t probeCount() const;
+
+   private:
+	/** 全部成员（buffer、raii 管线对象、统计）住实现分区。 */
 	struct Impl;
 	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
 	std::unique_ptr<Impl> impl;

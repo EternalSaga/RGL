@@ -258,6 +258,40 @@ void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry
 }
 
 /**
+ * TLAS 实例数组下标的**逐实例 baseColor 表**（线性域）——烘焙与 GT 命中面项共用这一份。
+ *
+ * 两条自洽守卫（坏形态都在装配层这一跳发生，shader 与闭式侧都看不见）：
+ * ① 同一 slot 被两枚实体领 = 排布坏了（`NextObjectSlot` 单调领取的契约被破坏）；
+ * ② 有 slot 没填到颜色 = TLAS 实例数组与 registry 视图不同序。
+ * 🔴 baseColor 不做任何色彩空间换算——线性域是 glTF 契约，闭式侧读的也是线性域。
+ */
+std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, entt::registry& rg,
+	const AssetTable& assets) {
+	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
+	std::vector<glm::vec3> colors(instanceCount);
+	std::vector<bool> filled(instanceCount, false);
+	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
+		const uint32_t slot = meshRef.objectSlot;
+		if (slot >= instanceCount)
+			throw std::runtime_error(fmt::format(
+				"rtgi: 颜色表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
+				slot, instanceCount));
+		if (filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
+		const glm::vec4& bc = assets.getMaterial(matRef.material).baseColor;
+		colors[slot] = glm::vec3{bc.x, bc.y, bc.z};  // 线性域原样透传（决定 C 的同域对拍前提）
+		filled[slot] = true;
+	});
+	for (uint32_t slot = 0; slot < instanceCount; ++slot)
+		if (!filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领色——实例数组与 registry 视图不同序",
+				instanceCount, slot));
+	return colors;
+}
+
+/**
  * 探针网格参数：`RuntimeConfig::rtgiGrid*` → `RtgiGridParams` 的**唯一装配点**（烘焙与 GT 天空项
  * 共用）。两处各抄一遍字段映射 = 给"同一份配置"造两个可能漂的解释；网格参数是闭式侧对账的
  * 入参照，漂了之后两侧会一起错到"看起来一致"。
@@ -288,8 +322,9 @@ RtgiGridParams gridParamsFrom(const RuntimeConfig& runtime) {
  * 🔴 天空项的 R 取**烘焙高档同值**（`raysPerProbe × kGridRayMultiplier`）：两侧的"每探针射线数"
  * 因此可比，而 GT 用的是重要性采样、烘焙用的是均匀 golden 序列——同一个预算下的两条独立求积。
  */
-void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky, RGL::DeviceContext& device,
-	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg,
+void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
+	std::optional<RtGtBounce>& bounce, RGL::DeviceContext& device, RGL::Resources& resources,
+	const RtAssembly& rtAssembly, entt::registry& rg, const AssetTable& assets,
 	const RuntimeConfig& runtime, const SceneConfig& scene) {
 	// 门关：直接返回，两个 optional 都保持空 ⟹ 本条路上零构造零分配零命令（三枚出厂截图锚逐位
 	// 不变的构造性保证，不是"执行了但没效果"）。
@@ -322,6 +357,18 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky, RGL::DeviceCo
 	};
 	if (auto ran = sky->run(skyInput, rtAssembly); !ran)
 		throw std::runtime_error(fmt::format("rtgt sky: 天空项运行失败：{}", ran.error().describe()));
+	// ── 刀 6-C：命中面项（同一个门/TLAS；颜色表与烘焙同一份）→ 与天空相加落 rt_gt_cells.bin ──
+	if (!bounce)
+		bounce.emplace(device, resources);
+	const RtGtBounceInput bounceInput{
+		.params = gridParamsFrom(runtime),
+		.instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets),
+		.samplesPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,
+		.tMax = camera.farPlane,
+	};
+	if (auto ran = bounce->run(bounceInput, rtAssembly, sky->cells()); !ran)
+		throw std::runtime_error(fmt::format("rtgt bounce: 命中面项运行失败：{}",
+			ran.error().describe()));
 }
 
 /**
@@ -336,29 +383,11 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky, RGL::DeviceCo
  * 🔴 baseColor 不许在这里做任何色彩空间换算——线性域是 glTF 契约（loader 原样透传），
  * 闭式侧从数据档读的也是线性域，两侧同域才谈得上对拍（决定 C）。
  */
+
 void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
 	const AssetTable& assets, const RuntimeConfig& runtime, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
-	std::vector<glm::vec3> colors(instanceCount);
-	std::vector<bool> filled(instanceCount, false);
-	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
-		const uint32_t slot = meshRef.objectSlot;
-		if (slot >= instanceCount)
-			throw std::runtime_error(fmt::format(
-				"rtgi: 网格烘焙颜色表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
-				slot, instanceCount));
-		if (filled[slot])
-			throw std::runtime_error(fmt::format(
-				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
-		const glm::vec4& bc = assets.getMaterial(matRef.material).baseColor;
-		colors[slot] = glm::vec3{bc.x, bc.y, bc.z};  // 线性域原样透传（决定 C 的同域对拍前提）
-		filled[slot] = true;
-	});
-	for (uint32_t slot = 0; slot < instanceCount; ++slot)
-		if (!filled[slot])
-			throw std::runtime_error(fmt::format(
-				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领色——实例数组与 registry 视图不同序",
-				instanceCount, slot));
+	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
@@ -771,6 +800,9 @@ int main() {
 		// RTGI GT 刀 6-B：探针天空项（同一道 `rtgi.reference` 门、同一个 TLAS）。生命周期红线同
 		// rtGt：8 块 GPU buffer + 两套 RT 管线对象，声明必须覆盖到渲染结束、且晚于 rtAssembly。
 		std::optional<RtGtSky> rtGtSky;
+		// RTGI GT 刀 6-C：命中面项（单次弹射）。生命周期红线同 rtGtSky：九块 GPU buffer + 一套 RT
+		// 管线对象，声明覆盖到渲染结束、晚于 rtAssembly。
+		std::optional<RtGtBounce> rtGtBounce;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -872,8 +904,8 @@ int main() {
 		// 零命令，判门在 runRtGt 内，本行因此**不带 if**——main() 的认知复杂度已贴上限，而这条线本来
 		// 就该由这条路的入口自己守）。🔴 时序 = buildSceneTlas 之后（GT 吃 TLAS 句柄）；排在刀 4
 		// 探针之后是刻意的（两份 hits 落盘与两行汇总同序进日志，对拍时并排读；两者互不依赖）。
-		runRtGt(rtGt, rtGtSky, vkDevice, vkResources, rtAssembly, registry, configs.runtime,
-			configs.scene);
+		runRtGt(rtGt, rtGtSky, rtGtBounce, vkDevice, vkResources, rtAssembly, registry, assetTable,
+			configs.runtime, configs.scene);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

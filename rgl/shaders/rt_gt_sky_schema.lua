@@ -37,5 +37,15 @@ return {
                 { name = "z", type = "float", offset = 8 },
             },
         },
+        -- 均匀方向：3 个标量 float（单位向量），12B 零 padding（命中面项的采样表）。
+        {
+            name = "RtGtDirection",
+            stride = 12,
+            attributes = {
+                { name = "x", type = "float", offset = 0 },
+                { name = "y", type = "float", offset = 4 },
+                { name = "z", type = "float", offset = 8 },
+            },
+        },
     },
 }

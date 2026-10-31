@@ -46,6 +46,7 @@ struct GtSkyBindings {
 	uint32_t probes;   ///< g_probes
 	uint32_t cells;    ///< g_cells（真实遮挡）
 	uint32_t unocc;    ///< g_cellsUnocc（全 miss 自证）
+	uint32_t hits;     ///< g_hits（逐样本命中事实，遮挡臂 CPU 重放的输入）
 };
 
 /**
@@ -62,12 +63,13 @@ struct RtGtSky::Impl {
 	Resources& resources;   ///< 资源层（VMA 分配器）
 	bool enabled = false;   ///< 构造期门位快照（门关 = 本类全程不碰设备）
 
-	// ── 八块 buffer（最先声明 = 最后析构）──
+	// ── 九块 buffer（最先声明 = 最后析构）──
 	VmaBuffer samplesBuffer;   ///< 采样表（host-mapped：CPU 打包后直写）
 	VmaBuffer probesBuffer;    ///< 探针坐标（host-mapped：CPU 收窄后直写）
 	VmaBuffer cellsBuffer;     ///< 真实遮挡 cell（GPU-only）
 	VmaBuffer unoccBuffer;     ///< 全 miss 自证 cell（GPU-only）
-	VmaBuffer stagingBuffer;   ///< 两路 cell 的读回落点（host-visible 常驻映射）
+	VmaBuffer hitsBuffer;      ///< 逐样本命中事实（GPU-only；遮挡臂 CPU 重放的输入）
+	VmaBuffer stagingBuffer;   ///< 两路 cell + 命中事实的读回落点（host-visible 常驻映射）
 	VmaBuffer sbtRaygen;       ///< SBT 段一：raygen（1 条记录，region offset 恒 0）
 	VmaBuffer sbtMiss;         ///< SBT 段二：miss（1 条记录）
 	VmaBuffer sbtHit;          ///< SBT 段三：closest-hit（1 条记录）
@@ -86,6 +88,7 @@ struct RtGtSky::Impl {
 	vk::DeviceAddress sbtHitAddr = 0;
 	uint32_t probes = 0;   ///< 上一次 run 的探针数（`probeCount()` 读；未跑 = 0）
 	uint32_t samples = 0;  ///< 上一次 run 的每探针样本数（诊断；未跑 = 0）
+	std::vector<RtgiProbeGridCell> lastCells;  ///< 上一次 run 的含遮挡天空 cell（命中面项相加用）
 	bool initialized = false;  ///< buffer/描述符/pipeline 是否已建（第二次 run 直接拒）
 
 	/**
@@ -109,6 +112,7 @@ struct RtGtSky::Impl {
 	struct Readback {
 		std::vector<RtgiProbeGridCell> cells;  ///< 真实遮挡通路
 		std::vector<RtgiProbeGridCell> unocc;  ///< 全 miss 自证通路
+		std::vector<uint32_t> hitInst;         ///< 逐样本命中事实（探针主序 × R；0 = miss，k+1 = 实例 k）
 	};
 
 	/**
@@ -141,7 +145,10 @@ std::expected<GtSkyBindings, Error> queryGtSkyBindings() {
 	auto unocc = gtBindingNumber(kGtSkyShaderKey, "g_cellsUnocc", "rtgt sky");
 	if (!unocc)
 		return std::unexpected(std::move(unocc).error());
-	return GtSkyBindings{*tlas, *samples, *probes, *cells, *unocc};
+	auto hits = gtBindingNumber(kGtSkyShaderKey, "g_hits", "rtgt sky");
+	if (!hits)
+		return std::unexpected(std::move(hits).error());
+	return GtSkyBindings{*tlas, *samples, *probes, *cells, *unocc, *hits};
 }
 
 /**
@@ -153,26 +160,28 @@ std::expected<void, Error> writeGtSkyDescriptors(const vk::raii::Device& dev,
 	const vk::raii::DescriptorSet& set, vk::AccelerationStructureKHR tlas,
 	const VmaBuffer& samples, vk::DeviceSize sampleBytes, const VmaBuffer& probes,
 	vk::DeviceSize probeBytes, const VmaBuffer& cells, const VmaBuffer& unocc,
-	vk::DeviceSize cellBytes, const GtSkyBindings& bindings) {
+	const VmaBuffer& hits, vk::DeviceSize cellBytes, vk::DeviceSize hitBytes,
+	const GtSkyBindings& bindings) {
 	const std::array<vk::AccelerationStructureKHR, 1> asHandles{tlas};
 	vk::WriteDescriptorSetAccelerationStructureKHR asInfo{};
 	asInfo.setAccelerationStructures(asHandles);
-	const std::array<vk::Buffer, 4> rawBuffers{*samples, *probes, *cells, *unocc};
-	const std::array<vk::DeviceSize, 4> ranges{sampleBytes, probeBytes, cellBytes, cellBytes};
-	std::array<vk::DescriptorBufferInfo, 4> infos{};
+	const std::array<vk::Buffer, 5> rawBuffers{*samples, *probes, *cells, *unocc, *hits};
+	const std::array<vk::DeviceSize, 5> ranges{sampleBytes, probeBytes, cellBytes, cellBytes,
+		hitBytes};
+	std::array<vk::DescriptorBufferInfo, 5> infos{};
 	for (size_t i = 0; i < infos.size(); ++i) {
 		infos[i].buffer = rawBuffers[i];
 		infos[i].offset = 0;
 		infos[i].range = ranges[i];
 	}
-	std::array<vk::WriteDescriptorSet, 5> writes{};
+	std::array<vk::WriteDescriptorSet, 6> writes{};
 	writes[0].dstSet = set;
 	writes[0].dstBinding = bindings.tlas;
 	writes[0].descriptorCount = 1;
 	writes[0].descriptorType = vk::DescriptorType::eAccelerationStructureKHR;
 	writes[0].pNext = &asInfo;  // AS 的句柄数组只能挂 pNext
-	const std::array<uint32_t, 4> storageBindings{bindings.samples, bindings.probes, bindings.cells,
-		bindings.unocc};
+	const std::array<uint32_t, 5> storageBindings{bindings.samples, bindings.probes, bindings.cells,
+		bindings.unocc, bindings.hits};
 	for (size_t i = 0; i < storageBindings.size(); ++i) {
 		writes[i + 1].dstSet = set;
 		writes[i + 1].dstBinding = storageBindings[i];
@@ -194,6 +203,8 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 		static_cast<vk::DeviceSize>(probeRecs.size() * sizeof(RtGtSkyProbe));
 	const vk::DeviceSize cellBytes =
 		static_cast<vk::DeviceSize>(probeRecs.size() * sizeof(RtgiProbeGridCell));
+	const vk::DeviceSize hitBytes =
+		static_cast<vk::DeviceSize>(probeRecs.size() * batches.size() * sizeof(uint32_t));
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
@@ -215,7 +226,11 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_sky/cells_unocc");
 	if (!unoccBuf)
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 自证 cell buffer 分配失败"});
-	auto stagingBuf = makeGtBuffer(dev, resources, 2u * cellBytes,
+	auto hitsBuf = makeGtBuffer(dev, resources, hitBytes,
+		storageUsage | vk::BufferUsageFlagBits::eTransferSrc, false, "rt_gt_sky/hits");
+	if (!hitsBuf)
+		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 命中事实 buffer 分配失败"});
+	auto stagingBuf = makeGtBuffer(dev, resources, 2u * cellBytes + hitBytes,
 		vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress,
 		true, "rt_gt_sky/staging");
 	if (!stagingBuf)
@@ -238,6 +253,7 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 	probesBuffer = std::move(*probesBuf);
 	cellsBuffer = std::move(*cellsBuf);
 	unoccBuffer = std::move(*unoccBuf);
+	hitsBuffer = std::move(*hitsBuf);
 	stagingBuffer = std::move(*stagingBuf);
 	sbtRaygen = std::move(*sbtRay);
 	sbtMiss = std::move(*sbtMissBuf);
@@ -248,8 +264,8 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 	if (!bindings)
 		return std::unexpected(std::move(bindings).error());
 	setLayout.emplace(makeGtSkySetLayout(dev, bindings->tlas, bindings->samples, bindings->probes,
-		bindings->cells, bindings->unocc));
-	descriptorPool.emplace(makeGtDescriptorPool(dev, 1u, 4u));
+		bindings->cells, bindings->unocc, bindings->hits));
+	descriptorPool.emplace(makeGtDescriptorPool(dev, 1u, 5u));
 	shaderModule.emplace(makeGtSkyShaderModule(dev));
 	pipelineLayout.emplace(makeGtSkyPipelineLayout(dev, *setLayout));
 	pipeline.emplace(makeGtSkyPipeline(dev, *shaderModule, *pipelineLayout));
@@ -263,7 +279,8 @@ std::expected<void, Error> RtGtSky::Impl::prepare(const std::vector<RtGtSkySampl
 	auto sets = dev.allocateDescriptorSets(allocInfo);
 	descriptorSet.emplace(std::move(sets[0]));
 	if (auto w = writeGtSkyDescriptors(dev, *descriptorSet, tlas, samplesBuffer, sampleBytes,
-			probesBuffer, probeBytes, cellsBuffer, unoccBuffer, cellBytes, *bindings); !w)
+			probesBuffer, probeBytes, cellsBuffer, unoccBuffer, hitsBuffer, cellBytes, hitBytes,
+			*bindings); !w)
 		return w;
 
 	// ── ④ 输入上传（CPU 直写映射 + flush；映射内存不保证 host-coherent）──
@@ -293,6 +310,8 @@ std::expected<RtGtSky::Impl::Readback, Error> RtGtSky::Impl::traceAndReadback(fl
 	auto& dev = device.getDevice();
 	const vk::DeviceSize cellBytes =
 		static_cast<vk::DeviceSize>(probes * sizeof(RtgiProbeGridCell));
+	const vk::DeviceSize hitBytes =
+		static_cast<vk::DeviceSize>(probes * samples * sizeof(uint32_t));
 	auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
 		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
 	vk::raii::CommandBuffer cmd(std::move(allocated[0]));
@@ -330,16 +349,19 @@ std::expected<RtGtSky::Impl::Readback, Error> RtGtSky::Impl::traceAndReadback(fl
 		static_cast<uint32_t>(sizeof(self)), &self);
 	cmd.traceRaysKHR(region(sbtRaygenAddr, sbtStride), region(sbtMissAddr, sbtStride),
 		region(sbtHitAddr, sbtStride), callableRegion, probes, 1u, 1u);
-	// 两路 cell → staging（前半 = 遮挡，后半 = 自证）。
+	// 两路 cell + 命中事实 → staging（遮挡 cell / 自证 cell / hits 三段连续）。
 	emitBarrier(cmd, vk::PipelineStageFlagBits2::eRayTracingShaderKHR,
 		vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eTransferRead);
-	VkBufferCopy copies[2]{};
+	VkBufferCopy copies[3]{};
 	copies[0] = VkBufferCopy{0, 0, static_cast<VkDeviceSize>(cellBytes)};
 	copies[1] = VkBufferCopy{0, static_cast<VkDeviceSize>(cellBytes),
 		static_cast<VkDeviceSize>(cellBytes)};
+	copies[2] = VkBufferCopy{0, static_cast<VkDeviceSize>(2u * cellBytes),
+		static_cast<VkDeviceSize>(hitBytes)};
 	::vkCmdCopyBuffer(*cmd, *cellsBuffer, *stagingBuffer, 1, &copies[0]);
 	::vkCmdCopyBuffer(*cmd, *unoccBuffer, *stagingBuffer, 1, &copies[1]);
+	::vkCmdCopyBuffer(*cmd, *hitsBuffer, *stagingBuffer, 1, &copies[2]);
 	emitBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite,
 		vk::PipelineStageFlagBits2::eHost, vk::AccessFlagBits2::eHostRead);
 	cmd.end();
@@ -349,9 +371,11 @@ std::expected<RtGtSky::Impl::Readback, Error> RtGtSky::Impl::traceAndReadback(fl
 	Readback rb;
 	rb.cells.resize(probes);
 	rb.unocc.resize(probes);
+	rb.hitInst.resize(static_cast<size_t>(probes) * samples);
 	const auto* base = static_cast<const std::byte*>(stagingBuffer.getMappedData());
 	std::memcpy(rb.cells.data(), base, static_cast<size_t>(cellBytes));
 	std::memcpy(rb.unocc.data(), base + cellBytes, static_cast<size_t>(cellBytes));
+	std::memcpy(rb.hitInst.data(), base + 2u * cellBytes, static_cast<size_t>(hitBytes));
 	return rb;
 }
 
@@ -364,6 +388,10 @@ RtGtSky::~RtGtSky() {
 
 uint32_t RtGtSky::probeCount() const {
 	return impl->probes;
+}
+
+std::span<const RtgiProbeGridCell> RtGtSky::cells() const {
+	return impl->lastCells;
 }
 
 /** CPU 侧一次天空项运行的全部输入（纯数据；`run` 的编排只吃它的产物）。 */
@@ -466,8 +494,12 @@ std::expected<void, Error> RtGtSky::run(const RtGtSkyInput& input, const RtAssem
 		if (!readback)
 			return std::unexpected(std::move(readback).error());
 		const GtSkyStats stats = analyzeGtSkyCells(readback->cells, readback->unocc, cpu->cpuRef);
+		const GtSkyReplayStats replay =
+			replayGtSkyCells(cpu->batches, readback->hitInst, self.probes, readback->cells);
 		self.initialized = true;
-		const auto dumped = dumpGtSkyOutputs(cpu->probeXyz, readback->cells, readback->unocc);
+		const auto dumped = dumpGtSkyOutputs(cpu->probeXyz, readback->cells, readback->unocc,
+			readback->hitInst);
+		self.lastCells = readback->cells;
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgt sky: 落盘失败（{}）——判据没东西可读，检查 CWD 可写",
 				dumped.failed);
@@ -476,8 +508,8 @@ std::expected<void, Error> RtGtSky::run(const RtGtSkyInput& input, const RtAssem
 		const double c0Sampled =
 			(static_cast<double>(sampled.x) + sampled.y + sampled.z) / 3.0;
 		const double c0Analytic = (static_cast<double>(analytic.x) + analytic.y + analytic.z) / 3.0;
-		logGtSkySummary(stats, input.samplesPerProbe, cpu->quadMaxRel, c0Sampled, c0Analytic,
-			dumped, toMs(steadyNowNs() - startNs));
+		logGtSkySummary(stats, replay, input.samplesPerProbe, cpu->quadMaxRel, c0Sampled,
+			c0Analytic, dumped, toMs(steadyNowNs() - startNs));
 		return {};
 	} catch (const vk::SystemError& e) {
 		return std::unexpected(Error{ErrorCode::VulkanError,

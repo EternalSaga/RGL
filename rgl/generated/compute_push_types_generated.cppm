@@ -86,6 +86,17 @@ namespace RGL {
     static_assert(offsetof(MipGenPush, dstWidth) == 4, "Field MipGenPush.dstWidth offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(MipGenPush, dstHeight) == 8, "Field MipGenPush.dstHeight offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtGtBouncePush {
+        uint32_t probeCount;
+        uint32_t sampleCount;
+        uint32_t instanceCount;
+        float tMax;
+    };
+    static_assert(sizeof(RtGtBouncePush) == 16, "Size of C++ struct RtGtBouncePush does not match shader reflection!");
+    static_assert(offsetof(RtGtBouncePush, sampleCount) == 4, "Field RtGtBouncePush.sampleCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtBouncePush, instanceCount) == 8, "Field RtGtBouncePush.instanceCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtBouncePush, tMax) == 12, "Field RtGtBouncePush.tMax offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtGtSkyPush {
         uint32_t probeCount;
         uint32_t sampleCount;

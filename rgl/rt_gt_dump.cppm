@@ -136,6 +136,7 @@ struct GtSkyDumpResult {
 	uint64_t probesBytes = 0; ///< `rt_gt_sky_probes.bin` 的字节数
 	uint64_t cellsBytes = 0;  ///< `rt_gt_sky_cells.bin` 的字节数
 	uint64_t unoccBytes = 0;  ///< `rt_gt_sky_cells_unocc.bin` 的字节数
+	uint64_t hitsBytes = 0;   ///< `rt_gt_sky_hits.bin` 的字节数
 };
 
 /**
@@ -149,11 +150,13 @@ struct GtSkyDumpResult {
  * @return 失败清单 + 写入/跳过计数 + 三份 bin 的字节数
  */
 GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
-	const std::vector<RtgiProbeGridCell>& cells, const std::vector<RtgiProbeGridCell>& unocc) {
+	const std::vector<RtgiProbeGridCell>& cells, const std::vector<RtgiProbeGridCell>& unocc,
+	const std::vector<uint32_t>& hitInst) {
 	GtSkyDumpResult out;
 	out.probesBytes = static_cast<uint64_t>(probes.size() * sizeof(float));
 	out.cellsBytes = static_cast<uint64_t>(asBytes(cells).size());
 	out.unoccBytes = static_cast<uint64_t>(asBytes(unocc).size());
+	out.hitsBytes = static_cast<uint64_t>(asBytes(hitInst).size());
 	// 三件共用 changed：每次调用都被 writeIfChanged 重置，读的是"这一次"的结果。
 	bool changed = false;
 	const auto tally = [&](const char* name, bool ok) {
@@ -166,6 +169,7 @@ GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
 	tally("rt_gt_sky_cells.bin", writeIfChanged("rt_gt_sky_cells.bin", asBytes(cells), changed));
 	tally("rt_gt_sky_cells_unocc.bin",
 		writeIfChanged("rt_gt_sky_cells_unocc.bin", asBytes(unocc), changed));
+	tally("rt_gt_sky_hits.bin", writeIfChanged("rt_gt_sky_hits.bin", asBytes(hitInst), changed));
 	return out;
 }
 
@@ -190,20 +194,22 @@ GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
  * @param dumped 落盘成果
  * @param elapsedMs 本次 run 的耗时（毫秒）
  */
-void logGtSkySummary(const GtSkyStats& s, uint32_t samples, double quadMaxRel,
-	double c0Sampled, double c0Analytic, const GtSkyDumpResult& dumped, double elapsedMs) {
+void logGtSkySummary(const GtSkyStats& s, const GtSkyReplayStats& replay, uint32_t samples,
+	double quadMaxRel, double c0Sampled, double c0Analytic, const GtSkyDumpResult& dumped,
+	double elapsedMs) {
 	auto* logger = RLLogger::getInstance();
 	if (!logger)
 		return;
-	logger->info("rtgt sky: 探针 {} / 样本 R={} / 落盘 rt_gt_sky_probes.bin {} B + "
-		"rt_gt_sky_cells.bin {} B + rt_gt_sky_cells_unocc.bin {} B / 写入 {} / 内容未变跳过 {} / "
-		"自证(GPU 全miss vs CPU 同表) max rel={:.2e} / 求积误差(CPU 同表 vs 解析) max rel={:.2e} / "
-		"无遮挡 c0 解采样={:.4f} 解析={:.4f} / "
+	logger->info("rtgt sky: 探针 {} / 样本 R={} / 落盘 probes {} B + cells {} B + unocc {} B + "
+		"hits {} B / 写入 {} / 内容未变跳过 {} / 自证(GPU 全miss vs CPU 同表) max rel={:.2e} / "
+		"遮挡重放(CPU 吃 GPU 命中事实) max rel={:.2e}（miss {} / hit {} 样本）/ "
+		"求积误差(CPU 同表 vs 解析) max rel={:.2e} / 无遮挡 c0 解采样={:.4f} 解析={:.4f} / "
 		"c0 遮挡后 min/mean/max={:.4f}/{:.4f}/{:.4f}（无遮挡 {:.4f}，比值 {:.4f}..{:.4f}）/ "
 		"全零 cell={} / 耗时 {:.2f} ms",
 		s.probes, samples, dumped.probesBytes, dumped.cellsBytes, dumped.unoccBytes,
-		dumped.written, dumped.skipped, s.selfCheckMaxRel, quadMaxRel, c0Sampled, c0Analytic,
-		s.c0Min, s.c0Mean, s.c0Max, s.unoccC0, s.ratioMin, s.ratioMax, s.zeroCells, elapsedMs);
+		dumped.hitsBytes, dumped.written, dumped.skipped, s.selfCheckMaxRel, replay.maxRel,
+		replay.missSamples, replay.hitSamples, quadMaxRel, c0Sampled, c0Analytic, s.c0Min,
+		s.c0Mean, s.c0Max, s.unoccC0, s.ratioMin, s.ratioMax, s.zeroCells, elapsedMs);
 	if (s.probes == 0u) {
 		logger->warn("rtgt sky: 读回与统计的探针数为 0——dispatch 没跑 / cell 读回长度不对 / "
 			"探针网格配置是空，本行之外的读数都不可用");
@@ -213,6 +219,10 @@ void logGtSkySummary(const GtSkyStats& s, uint32_t samples, double quadMaxRel,
 		logger->warn("rtgt sky: **自证臂没对上**——GPU 全 miss 的 cell 与 CPU 对同一张采样表的累加"
 			"最大相对偏差 {:.2e}（阈值 1e-3，归一化到 c0）。查上传/索引/SH 基/写格，"
 			"这一条红了就不是浮点噪声", s.selfCheckMaxRel);
+	if (replay.probes == 0u || replay.maxRel > 1e-3)
+		logger->warn("rtgt sky: **遮挡臂重放没对上**——CPU 吃 GPU 交出的命中事实重算天空项，与 GPU "
+			"cell 的最大相对偏差 {:.2e}（阈值 1e-3；probes={}）——命中判定/实例下标/遮挡后权重"
+			"有一段错了，这一条红了不是浮点噪声", replay.maxRel, replay.probes);
 	if (s.ratioMax > 1.0 + 1e-4)
 		logger->warn("rtgt sky: 遮挡后 c0 / 无遮挡 c0 的最大比值 {:.4f} > 1——遮挡只会减能量，"
 			"越界说明权重或'命中当天空'的判据错了", s.ratioMax);
@@ -223,6 +233,98 @@ void logGtSkySummary(const GtSkyStats& s, uint32_t samples, double quadMaxRel,
 	if (s.badCells > 0u)
 		logger->warn("rtgt sky: {} 枚探针的 cell 含 NaN/Inf 分量——求交/归一化坏了，"
 			"别把它当'值很小'读", s.badCells);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 刀 6-C：命中面项（单次弹射）的三份产物
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 命中面项落盘的成果。 */
+struct GtBounceDumpResult {
+	std::string failed;       ///< 失败文件名串（空格分隔），空 = 全部成功
+	uint32_t written = 0;     ///< 内容变化 ⟹ 真的换了文件的件数
+	uint32_t skipped = 0;     ///< 内容逐字节相同 ⟹ 旧文件保留的件数
+	uint64_t cellsBytes = 0;  ///< `rt_gt_bounce_cells.bin` 的字节数
+	uint64_t hitsBytes = 0;   ///< `rt_gt_bounce_hits.bin` 的字节数
+	uint64_t totalBytes = 0;  ///< `rt_gt_cells.bin`（命中面 + 天空）的字节数；0 = 没天空可加
+};
+
+/**
+ * 落三份（天空 cell 给了才落总传输）：`rt_gt_bounce_cells.bin` / `rt_gt_bounce_hits.bin` /
+ * `rt_gt_cells.bin`。全部 `writeIfChanged`（内容不变不重写）。
+ * @param cells 命中面 cell（逐探针）
+ * @param hits 逐样本命中事实（探针主序 × R）
+ * @param total 命中面 + 天空（逐探针同序）；空 = 不落总传输
+ * @return 失败清单 + 写入/跳过计数 + 三份 bin 的字节数
+ */
+GtBounceDumpResult dumpGtBounceOutputs(const std::vector<RtgiProbeGridCell>& cells,
+	const std::vector<uint32_t>& hits, const std::vector<RtgiProbeGridCell>& total) {
+	GtBounceDumpResult out;
+	out.cellsBytes = static_cast<uint64_t>(asBytes(cells).size());
+	out.hitsBytes = static_cast<uint64_t>(asBytes(hits).size());
+	out.totalBytes = static_cast<uint64_t>(asBytes(total).size());
+	bool changed = false;
+	const auto tally = [&](const char* name, bool ok) {
+		if (!ok)
+			out.failed += std::string(name) + " ";
+		else
+			++(changed ? out.written : out.skipped);
+	};
+	tally("rt_gt_bounce_cells.bin",
+		writeIfChanged("rt_gt_bounce_cells.bin", asBytes(cells), changed));
+	tally("rt_gt_bounce_hits.bin", writeIfChanged("rt_gt_bounce_hits.bin", asBytes(hits), changed));
+	if (!total.empty())
+		tally("rt_gt_cells.bin", writeIfChanged("rt_gt_cells.bin", asBytes(total), changed));
+	return out;
+}
+
+/**
+ * 打命中面项汇总行（INFO，恒打）+ 四条坏形态 WARN。
+ *
+ * 这一行同时给出**物理读数**（命中面 c0 的 min/mean/max）与**两条自检**：
+ *  ① CPU 吃 GPU 命中事实重放 vs GPU cell（紧累加；抓"取错颜色/取错方向/命中当 miss"）；
+ *  ② 与烘焙高档 cells 的跨路径对账（同一批方向/颜色/归一化，差别应只有浮点求和）。
+ * @param s 重放读数
+ * @param samples 每探针方向数 R
+ * @param instanceCount 颜色表长度
+ * @param bakeMaxRel 与烘焙高档 cells 的最大相对偏差；< 0 = 没找到对照文件（跳过）
+ * @param dumped 落盘成果
+ * @param elapsedMs 本次 run 的耗时（毫秒）
+ */
+void logGtBounceSummary(const GtBounceStats& s, uint32_t samples, uint32_t instanceCount,
+	double bakeMaxRel, const GtBounceDumpResult& dumped, double elapsedMs) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	const std::string bakeText = bakeMaxRel < 0.0 ? std::string("未找到对照（跳过）")
+		: fmt::format("{:.2e}", bakeMaxRel);
+	logger->info("rtgt bounce: 探针 {} / 方向 R={} / 实例颜色 {} / 落盘 cells {} B + hits {} B + "
+		"总传输 {} B / 写入 {} / 内容未变跳过 {} / 重放 max rel={:.2e}（miss {} / hit {} / 越界 {}）"
+		" / 与烘焙高档 cells max rel={} / c0 min/mean/max={:.4f}/{:.4f}/{:.4f} / 耗时 {:.2f} ms",
+		s.probes, samples, instanceCount, dumped.cellsBytes, dumped.hitsBytes,
+		dumped.totalBytes, dumped.written, dumped.skipped, s.maxRel, s.missSamples, s.hitSamples,
+		s.outOfRange, bakeText, s.c0Min, s.c0Mean, s.c0Max, elapsedMs);
+	if (!dumped.failed.empty())
+		logger->warn("rtgt bounce: 落盘失败（{}）——判据没东西可读，检查 CWD 可写", dumped.failed);
+	if (s.probes == 0u) {
+		logger->warn("rtgt bounce: 重放探针数为 0——dispatch 没跑 / cell 读回长度不对 / 网格为空，"
+			"本行之外的读数都不可用");
+		return;
+	}
+	if (s.maxRel > 1e-3)
+		logger->warn("rtgt bounce: **重放没对上**——CPU 吃 GPU 命中事实重算命中面项，与 GPU cell 的"
+			"最大相对偏差 {:.2e}（阈值 1e-3）——取错颜色/取错方向/命中当 miss，这一段错了不是"
+			"浮点噪声", s.maxRel);
+	if (bakeMaxRel >= 0.0 && bakeMaxRel > 1e-3)
+		logger->warn("rtgt bounce: **与烘焙高档 cells 不一致**（最大相对偏差 {:.2e}，阈值 1e-3）"
+			"——同一批方向/颜色/归一化下，差异应当只有浮点求和；差这么多说明方向序、颜色表或"
+			"命中事实与烘焙不是同一份", bakeMaxRel);
+	if (s.outOfRange > 0u)
+		logger->warn("rtgt bounce: {} 条命中样本的实例下标越出颜色表（上界 {}）——TLAS 排布或"
+			"颜色表长度坏了", s.outOfRange, instanceCount);
+	if (dumped.totalBytes == 0u)
+		logger->warn("rtgt bounce: 没落 `rt_gt_cells.bin`（天空 cell 为空或长度不符）——GT 一期的"
+			"**总传输**缺了天空项，别把它当完整读数");
 }
 
 }  // namespace RGL

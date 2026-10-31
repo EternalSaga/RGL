@@ -188,12 +188,116 @@ TEST_CASE("用例 6：遮挡比值方向与坏形态——分子必须是有遮�
 	CHECK(sNan.badCells == 1);
 }
 
+TEST_CASE("用例 7b：遮挡臂重放——hit 样本必须被剔除，GPU 偏差按 c0 归一按量级出现") {
+	const SkySample s0{glm::vec3{0.0f, 1.0f, 0.0f}, glm::vec3{2.0f, 2.0f, 2.0f}};
+	const SkySample s1{glm::vec3{1.0f, 0.0f, 0.0f}, glm::vec3{1.0f, 1.0f, 1.0f}};
+	const std::vector<SkySample> samples{s0, s1};
+	// 全 miss：CPU 期望 = env_sh 对同一张表的独立累加
+	const auto all = refCell(skySamplesToSH9(samples));
+	auto r = replayGtSkyCells(samples, {0u, 0u}, 1, {all});
+	REQUIRE(r.probes == 1);
+	CHECK(r.maxRel < 1e-6);
+	CHECK(r.missSamples == 2);
+	CHECK(r.hitSamples == 0);
+	// 第二枚样本命中几何 ⟹ 只累加 s0；若重放没剔除它，maxRel 会是一个大数
+	const auto only0 = refCell(skySamplesToSH9({s0}));
+	r = replayGtSkyCells(samples, {0u, 7u}, 1, {only0});
+	REQUIRE(r.probes == 1);
+	CHECK(r.maxRel < 1e-6);
+	CHECK(r.missSamples == 1);
+	CHECK(r.hitSamples == 1);
+	// 阳性锚点：把 GPU cell 的一个高阶分量抬高 1% of c0 ⟹ 读数 ≈ 0.01
+	// c0 = contrib·Y0 = 2·0.282095 = 0.56419（不是 contrib 本身；归一化基数是重放算出的 c0）
+	auto bad = only0;
+	bad.c4b += static_cast<float>(0.01 * static_cast<double>(only0.c0r));
+	r = replayGtSkyCells(samples, {0u, 7u}, 1, {bad});
+	REQUIRE(r.probes == 1);
+	CHECK(r.maxRel > 0.009);
+	CHECK(r.maxRel < 0.011);
+	// 长度不匹配 = 没测
+	r = replayGtSkyCells(samples, {0u}, 1, {only0});
+	CHECK(r.probes == 0);
+}
+
 TEST_CASE("用例 7：长度不匹配 = 没测（probes = 0），不许返回一个看起来全绿的读数") {
 	const auto ref = flatRef(1.0f);
 	const auto cell = refCell(ref);
 	auto s = analyzeGtSkyCells({cell, cell}, {cell}, ref);
 	CHECK(s.probes == 0);
 	CHECK(s.selfCheckMaxRel == 0.0);
+}
+
+TEST_CASE("用例 7c：命中面项——方向/颜色打包 + 命中掩码重放 + 两块相加 + 跨路径对账") {
+	// 打包：逐字段，颜色 pad 恒 0
+	const std::vector<glm::vec3> dirs{{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+	const auto dirRecs = packGtDirections(dirs);
+	REQUIRE(dirRecs.size() == 2);
+	CHECK(dirRecs[0].x == 0.0f);
+	CHECK(dirRecs[0].y == 1.0f);
+	CHECK(dirRecs[1].x == 1.0f);
+	const std::vector<glm::vec3> cols{{0.5f, 0.25f, 0.125f}};
+	const auto colorRecs = packGtBounceColors(cols);
+	REQUIRE(colorRecs.size() == 1);
+	CHECK(colorRecs[0].r == 0.5f);
+	CHECK(colorRecs[0].g == 0.25f);
+	CHECK(colorRecs[0].b == 0.125f);
+	CHECK(colorRecs[0].pad == 0.0f);
+
+	// 重放：R=2，第 0 条命中实例 0、第 1 条 miss；期望 = (4π/2)·color0·Y_l(d0)
+	const glm::vec3 L{0.5f, 0.25f, 0.125f};
+	const auto raw = skySamplesToSH9({SkySample{dirs[0], L}});  // Σ L·Y（与天空项同一个独立累加）
+	std::array<glm::vec3, 9> scaled{};
+	const float scale = 4.0f * 3.14159265f / 2.0f;
+	for (int l = 0; l < 9; ++l)
+		scaled[l] = raw[l] * scale;
+	const auto expect = refCell(scaled);
+	auto st = replayGtBounceCells(dirs, {1u, 0u}, colorRecs, 1, {expect});
+	REQUIRE(st.probes == 1);
+	// 期望 cell 是 float 乘法、重放是 float 累加 + double 收尾 ⟹ 只允许舍入级（< 1e-6）
+	CHECK(st.maxRel < 1e-6);
+	CHECK(st.hitSamples == 1);
+	CHECK(st.missSamples == 1);
+	CHECK(st.outOfRange == 0);
+	// 阳性锚点：把一个高阶分量抬高 1% of c0 ⟹ 读数 ≈ 0.01
+	auto bad = expect;
+	bad.c5r += static_cast<float>(0.01 * static_cast<double>(expect.c0r));
+	st = replayGtBounceCells(dirs, {1u, 0u}, colorRecs, 1, {bad});
+	CHECK(st.maxRel > 0.009);
+	CHECK(st.maxRel < 0.011);
+	// 越界实例下标：颜色表外按 miss 计，但计数出声
+	st = replayGtBounceCells(dirs, {2u, 0u}, colorRecs, 1, {RtgiProbeGridCell{}});
+	REQUIRE(st.probes == 1);
+	CHECK(st.outOfRange == 1);
+	CHECK(st.hitSamples == 0);
+	// 长度不匹配 = 没测
+	st = replayGtBounceCells(dirs, {1u}, colorRecs, 1, {expect});
+	CHECK(st.probes == 0);
+
+	// 两块相加：逐分量；长度不同 → 空表（没算）
+	auto a = expect;
+	auto b = expect;
+	std::array<float, 27> av{};
+	for (size_t i = 0; i < av.size(); ++i)
+		av[i] = static_cast<float>(i);
+	a = makeCell(av);
+	const std::vector<RtgiProbeGridCell> avec{a};
+	const std::vector<RtgiProbeGridCell> bvec{b};
+	const auto sum = sumGtCells(avec, bvec);
+	REQUIRE(sum.size() == 1);
+	const auto sv = gtSkyCellFloats(sum[0]);
+	const auto bv = gtSkyCellFloats(b);
+	for (size_t i = 0; i < av.size(); ++i)
+		CHECK(sv[i] == static_cast<float>(i) + bv[i]);
+	CHECK(sumGtCells(avec, std::span<const RtgiProbeGridCell>{}).empty());
+
+	// 跨路径对账：同值 0；偏 1% of c0 ≈ 0.01；长度不同 → -1（哨兵，不是零偏差）
+	CHECK(maxRelBetweenCells({expect}, {expect}) == 0.0);
+	auto perturbed = expect;
+	perturbed.c2r += static_cast<float>(0.01 * static_cast<double>(expect.c0r));
+	const double rel = maxRelBetweenCells({perturbed}, {expect});
+	CHECK(rel > 0.009);
+	CHECK(rel < 0.011);
+	CHECK(maxRelBetweenCells({expect}, {}) == -1.0);
 }
 
 TEST_CASE("用例 8：求积误差读数——同表同解析为 0；高阶项偏 1% of c0 必须被扫到") {

@@ -12,6 +12,19 @@
       ]
     },
     {
+      "shader": "rt_gt_bounce.trace.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_probes", "access": "read"},
+        {"binding": 2, "param": "g_dirs", "access": "read"},
+        {"binding": 3, "param": "g_colors", "access": "read"},
+        {"binding": 4, "param": "g_cells", "access": "readWrite"},
+        {"binding": 5, "param": "g_hits", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "rt_gt_sky.trace.slang",
       "entry": "main",
       "params": [
@@ -20,7 +33,8 @@
         {"binding": 1, "param": "g_samples", "access": "read"},
         {"binding": 2, "param": "g_probes", "access": "read"},
         {"binding": 3, "param": "g_cells", "access": "readWrite"},
-        {"binding": 4, "param": "g_cellsUnocc", "access": "readWrite"}
+        {"binding": 4, "param": "g_cellsUnocc", "access": "readWrite"},
+        {"binding": 5, "param": "g_hits", "access": "readWrite"}
       ]
     }
   ]
