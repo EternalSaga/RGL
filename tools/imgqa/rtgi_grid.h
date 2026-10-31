@@ -87,6 +87,7 @@
 #include <array>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -262,6 +263,23 @@ RtgiGtSkyRef rtgiGridGtSkyReference(const double probePos[3],
 /// 出射漫反射辐照度。`E = π·Y0·c0 + (2π/3)·Σ_l1 + (π/4)·Σ_l2`。工具侧独立实现（从 π 推导，
 /// 不抄 shader 字面量）；selftest 用"常数辐亮度场 ⟹ E = πL（与 n 无关）"钉住卷积因子。
 void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3]);
+
+/// 三带增益拟合的结果（`sh_band_gain` 的**最优全局值** + 拟合前后的辐照度域 RMS）。
+/// `rawRms` = 增益取 1 时的误差；`bestRms` = 最优全局三带增益后的残差——残差是**空间残差**，
+/// 任何全局旋钮都消不掉（要空间 GI/AO）。拟合跨探针×法向×通道，单一组增益（与 `ShBandGain`
+/// 的语义一致：l0/l1/l2 各一个数、作用于 RGB 全部通道）。
+struct RtgiBandFit {
+    double gain[3] = {1.0, 1.0, 1.0};  ///< l0 / l1 / l2 的最优增益
+    double rawRms = 0.0;               ///< 增益=1 的相对 RMS
+    double bestRms = 0.0;              ///< 最优增益后的相对 RMS（空间残差）
+    uint64_t samples = 0;              ///< 参与拟合的样本数（探针×法向×通道）
+};
+
+/// 由"每样本的三带贡献 + 目标辐照度"拟合三带增益（最小二乘 3×3；退化时回落到增益 1）。
+/// @param band 每样本的 [E0,E1,E2]（解析天空 SH 的三带辐照度贡献，逐通道）
+/// @param target 每样本的目标辐照度（GT 含遮挡天空，逐通道）
+RtgiBandFit rtgiFitBandGain(std::span<const std::array<double, 3>> band,
+    std::span<const double> target);
 
 
 /// 单调性判决（决定 D 的"×4 射线"那半；纯函数，selftest 直接打）。

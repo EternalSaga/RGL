@@ -372,6 +372,31 @@ void checkL1Irradiance(Checker& c)
         std::to_string(worst));
 }
 
+/// 三带增益拟合的闭式锚（刀 6-F）：已知增益必须被最小二乘拿回；空间不一致必须留下残差。
+void checkBandFit(Checker& c)
+{
+    std::vector<std::array<double, 3>> band;
+    std::vector<double> target;
+    for (int k = 0; k < 3; ++k) {
+        std::array<double, 3> b {};
+        b[static_cast<size_t>(k)] = 1.0;
+        band.push_back(b);
+        target.push_back(k == 0 ? 2.0 : (k == 1 ? 4.0 : 0.5));
+    }
+    auto fit = rtgiFitBandGain(band, target);
+    c.chk("rtgi-grid IBL: 三带增益最小二乘拿回已知 2/4/0.5 且残差 0",
+        std::abs(fit.gain[0] - 2.0) < 1e-9 && std::abs(fit.gain[1] - 4.0) < 1e-9
+            && std::abs(fit.gain[2] - 0.5) < 1e-9 && fit.bestRms < 1e-12,
+        std::to_string(fit.gain[0]) + "," + std::to_string(fit.gain[1]) + ","
+            + std::to_string(fit.gain[2]));
+    // 同一带、目标不一致（空间变化）⟹ 最优全局增益是折中，残差 > 0（这正是"全局旋钮救不了"）。
+    band = {{{1.0, 0.0, 0.0}}, {{1.0, 0.0, 0.0}}};
+    target = {2.0, 0.5};
+    fit = rtgiFitBandGain(band, target);
+    c.chk("rtgi-grid IBL: 空间不一致 ⟹ 最优全局增益后残差仍 > 0", fit.bestRms > 0.1,
+        std::to_string(fit.bestRms));
+}
+
 void testRtgiGridExact(Checker& c)
 {
     const double origin[3] = {0.0, 0.0, 0.0};
@@ -457,6 +482,7 @@ void testRtgiGridExact(Checker& c)
 
     checkGtSkyReference(c);
     checkL1Irradiance(c);
+    checkBandFit(c);
 
     // (d) 前提守卫：探针在几何内 = 抛（剪影公式前提被破坏，不许静默出坏数）。
     {
