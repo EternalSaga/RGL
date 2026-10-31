@@ -352,6 +352,9 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	const RtGtSkyInput skyInput{
 		.params = gridParamsFrom(runtime),
 		.hdrPath = scene.environment.hdr,
+		// 天空项 R = 烘焙高档同值（1024）。实测把它加到 4096 并不能压低 L1 噪声底
+		// （辐照度域 15.51% → 15.11%，见 docs §6f）——残差不是方差，是当前"像素中心 + 固定
+		// 分层相位"的求积偏差。改 R 不是修法，别在这里加钱；面项也必须与烘焙同档（同批方向）。
 		.samplesPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,
 		.tMax = camera.farPlane,
 	};

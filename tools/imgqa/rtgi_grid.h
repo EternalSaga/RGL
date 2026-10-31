@@ -337,6 +337,7 @@ struct Baseline {
     /// GT 天空项三件（刀 6-C 的新判据输入；rtgi.reference 门开时才有）
     std::vector<uint8_t> gtSamplesBytes, gtProbesBytes, gtSkyCellsBytes;
     std::vector<uint8_t> gtTotalBytes, gtBounceBytes;  // 刀 6-E：L1 读数（总传输 / 命中面）
+    std::vector<uint8_t> gtAnalyticBytes, gtUnoccBytes;  // L1 阈值下界（解析天空 / 无遮挡臂）
     std::vector<RtgiGtSkySample> gtSamples;
     std::vector<RtgiRay> rays;
     std::vector<uint32_t> hitInst;

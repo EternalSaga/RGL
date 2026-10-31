@@ -107,6 +107,30 @@ void reportGtL1(const GridCtx& c)
     std::printf("  实时GI vs GT 命中面（阳性对照，应≈0）：RMS=%.4f%%\n",
         100.0 * std::sqrt(sumSurf / n));
     std::printf("  天空份额（|GT总−GT面|/GT总）：RMS=%.4f%%\n", 100.0 * std::sqrt(sumSky / n));
+    // GT 自己的天空求积误差（无遮挡臂 vs 解析积分）——L1 阈值的**下界**。两侧同一套法向/卷积，
+    // 差值只剩 1024 条方向的求积误差（无遮挡自证已证明 GPU/CPU 同表 1e-7）。
+    {
+        const float* unocc = reinterpret_cast<const float*>(c.b->gtUnoccBytes.data());
+        const float* analytic = reinterpret_cast<const float*>(c.b->gtAnalyticBytes.data());
+        double sumQ = 0.0;
+        double maxQ = 0.0;
+        size_t q = 0;
+        for (int j = 0; j < 10; ++j) {
+            double eU[3], eA[3];
+            rtgiIrradianceAt(unocc, normals.n[j], eU);   // 全探针相同，取第 0 枚
+            rtgiIrradianceAt(analytic, normals.n[j], eA);
+            for (int ch = 0; ch < 3; ++ch) {
+                const double denom = std::max(std::abs(eA[ch]), kL1Floor);
+                const double rel = std::abs(eU[ch] - eA[ch]) / denom;
+                sumQ += rel * rel;
+                maxQ = std::max(maxQ, rel);
+                ++q;
+            }
+        }
+        std::printf("  GT 天空求积误差（无遮挡 vs 解析，辐照度域）：RMS=%.4f%% max=%.4f%% "
+                    "（L1 阈值下界）\n", 100.0 * std::sqrt(sumQ / static_cast<double>(q)),
+            100.0 * maxQ);
+    }
     std::printf("  逐法向 RMS（±x ±y ±z / 四面体）：");
     for (int j = 0; j < 10; ++j)
         std::printf("%.2f%%%s", 100.0 * std::sqrt(rmsErr[j] / (n / 10.0)),

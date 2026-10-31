@@ -72,6 +72,8 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.gtSkyCellsBytes = readGridBin(run + "/rt_gt_sky_cells.bin");
     b.gtTotalBytes = readGridBin(run + "/rt_gt_cells.bin");
     b.gtBounceBytes = readGridBin(run + "/rt_gt_bounce_cells.bin");
+    b.gtAnalyticBytes = readGridBin(run + "/rt_gt_sky_analytic.bin");
+    b.gtUnoccBytes = readGridBin(run + "/rt_gt_sky_cells_unocc.bin");
     b.summary = parseGridSummary(logPath, true);
     guardArtifactSizes(c.probeCount, c.raysLow, c.raysHigh, c.b->summary, *c.b);
     guardLattice(c.b->probesBytes, c.facts->grid);
@@ -93,6 +95,10 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
         || b.gtBounceBytes.size() != static_cast<size_t>(c.probeCount) * 108u)
         throw std::runtime_error("rtgi-grid: rt_gt_cells.bin / rt_gt_bounce_cells.bin 尺寸不是 "
             "探针数×108——GT 没跑完/换了网格");
+    if (b.gtAnalyticBytes.size() != 27u * sizeof(float)
+        || b.gtUnoccBytes.size() != static_cast<size_t>(c.probeCount) * 108u)
+        throw std::runtime_error("rtgi-grid: GT 解析天空/无遮挡 cell 尺寸不符（analytic 108B / "
+            "unocc 探针数×108）——GT 没跑完/换了网格");
     if (b.gtSamplesBytes.empty() || b.gtSamplesBytes.size() % 24u != 0u)
         throw std::runtime_error("rtgi-grid: rt_gt_sky_samples.bin 尺寸 "
             + std::to_string(b.gtSamplesBytes.size()) + " 不是 24 的正整数倍");

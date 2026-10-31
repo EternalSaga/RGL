@@ -139,6 +139,7 @@ struct GtSkyDumpResult {
 	uint64_t unoccBytes = 0;  ///< `rt_gt_sky_cells_unocc.bin` 的字节数
 	uint64_t hitsBytes = 0;   ///< `rt_gt_sky_hits.bin` 的字节数
 	uint64_t samplesBytes = 0; ///< `rt_gt_sky_samples.bin` 的字节数
+	uint64_t analyticBytes = 0; ///< `rt_gt_sky_analytic.bin` 的字节数
 };
 
 /**
@@ -152,14 +153,16 @@ struct GtSkyDumpResult {
  * @return 失败清单 + 写入/跳过计数 + 三份 bin 的字节数
  */
 GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
-	const std::vector<RtGtSkySample>& samples, const std::vector<RtgiProbeGridCell>& cells,
-	const std::vector<RtgiProbeGridCell>& unocc, const std::vector<uint32_t>& hitInst) {
+	const std::vector<RtGtSkySample>& samples, const std::vector<float>& analytic,
+	const std::vector<RtgiProbeGridCell>& cells, const std::vector<RtgiProbeGridCell>& unocc,
+	const std::vector<uint32_t>& hitInst) {
 	GtSkyDumpResult out;
 	out.probesBytes = static_cast<uint64_t>(probes.size() * sizeof(float));
 	out.cellsBytes = static_cast<uint64_t>(asBytes(cells).size());
 	out.unoccBytes = static_cast<uint64_t>(asBytes(unocc).size());
 	out.hitsBytes = static_cast<uint64_t>(asBytes(hitInst).size());
 	out.samplesBytes = static_cast<uint64_t>(asBytes(samples).size());
+	out.analyticBytes = static_cast<uint64_t>(analytic.size() * sizeof(float));
 	// 三件共用 changed：每次调用都被 writeIfChanged 重置，读的是"这一次"的结果。
 	bool changed = false;
 	const auto tally = [&](const char* name, bool ok) {
@@ -177,6 +180,10 @@ GtSkyDumpResult dumpGtSkyOutputs(const std::vector<float>& probes,
 	// 只留下可见性这一项可判（判据 → tools/imgqa 的 gt-sky-visibility）。
 	tally("rt_gt_sky_samples.bin",
 		writeIfChanged("rt_gt_sky_samples.bin", asBytes(samples), changed));
+	// 解析天空 SH9（9 系数 × RGB，27 float）：L1 辐照度域读数要用它算 GT 自己的求积误差
+	// （无遮挡臂 vs 精确积分），那是 L1 阈值的下界。调用方已展平（本分区不碰 glm 类型）。
+	tally("rt_gt_sky_analytic.bin",
+		writeIfChanged("rt_gt_sky_analytic.bin", asBytes(analytic), changed));
 	return out;
 }
 
@@ -208,14 +215,15 @@ void logGtSkySummary(const GtSkyStats& s, const GtSkyReplayStats& replay, uint32
 	if (!logger)
 		return;
 	logger->info("rtgt sky: 探针 {} / 样本 R={} / 落盘 probes {} B + samples {} B + cells {} B + "
-		"unocc {} B + hits {} B / 写入 {} / 内容未变跳过 {} / 自证(GPU 全miss vs CPU 同表) max rel={:.2e} / "
+		"unocc {} B + hits {} B + analytic {} B / 写入 {} / 内容未变跳过 {} / "
+		"自证(GPU 全miss vs CPU 同表) max rel={:.2e} / "
 		"遮挡重放(CPU 吃 GPU 命中事实) max rel={:.2e}（miss {} / hit {} 样本）/ "
 		"求积误差(CPU 同表 vs 解析) max rel={:.2e} / 无遮挡 c0 解采样={:.4f} 解析={:.4f} / "
 		"c0 遮挡后 min/mean/max={:.4f}/{:.4f}/{:.4f}（无遮挡 {:.4f}，比值 {:.4f}..{:.4f}）/ "
 		"全零 cell={} / 耗时 {:.2f} ms",
 		s.probes, samples, dumped.probesBytes, dumped.samplesBytes, dumped.cellsBytes,
-		dumped.unoccBytes, dumped.hitsBytes, dumped.written, dumped.skipped, s.selfCheckMaxRel,
-		replay.maxRel,
+		dumped.unoccBytes, dumped.hitsBytes, dumped.analyticBytes, dumped.written, dumped.skipped,
+		s.selfCheckMaxRel, replay.maxRel,
 		replay.missSamples, replay.hitSamples, quadMaxRel, c0Sampled, c0Analytic, s.c0Min,
 		s.c0Mean, s.c0Max, s.unoccC0, s.ratioMin, s.ratioMax, s.zeroCells, elapsedMs);
 	if (s.probes == 0u) {
