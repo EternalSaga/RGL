@@ -1564,6 +1564,55 @@ GT 的可见性含屏幕外遮挡。所以 30.6% 是"全局 IBL 相对含遮挡�
 - GT 侧若要更紧的读数：把天空求积噪声底从 15.5% 降下去（子像素/更细 CDF），或把 30.6%
   的空间残差按法向/探针拆开做归因图。
 
+## 6h. GT 的两个直接用途：IBL 降额与 SSAO/GI 组合（先记一条现状：静态烘焙有缓存、无消费者）
+
+### 现状（纠正一个容易记错的假设）
+
+- **静态烘焙本体已经做完**：`rtgi_bake` 烘出 cells + 9 张 RGBA32F 3D 贴图 + 五件 dump。
+- 🔴 **但它零消费者**：`RtgiBake` 的 9 张 3D 贴图是类私有成员，渲染器没有任何 shader 读它；
+  `pbr.slang::shadeAmbient` 只用全局 `irradianceSH`（= `projectRadianceSH9` 的 9 个系数）；
+  `ao_apply.frag` 是 `hdr.rgb × lerp(1, ao, strength)`——**整张 HDR 后乘**，直接光也被压。
+  `docs/rtgi批2_场景TLAS.md` 的"缓存先有、接线后做"指的就是这一步。
+- ⟹ 所以"IBL 降多少 + SSAO 与 GI 怎么组合"目前只能在 **GT 离线数据**上给出正确公式与目标值，
+  还不能在渲染器里落地。下面这些公式是接线时的验收口径，不是已实现的行为。
+
+### 答案一：IBL 应该降低多少（取决于 GI 缓存里有没有天空）
+
+| GI 缓存内容 | 漫反射 IBL 的处理 | 理由 |
+|---|---|---|
+| **只含命中面**（当前烘焙，miss=0） | **不降额**，乘 AO | 天空不在 GI 里；IBL 乘上天空可见度 AO 才是物理值 |
+| **含天空**（miss 回落到 sky） | **移掉漫反射 IBL**（或减掉 IBL 的天空项） | 天空已在 GI 里；再留全局 IBL = 双计 |
+
+- 只有**全局**旋钮时：最优三带增益 = **(0.7901, 0.9549, 0.8304)**（§6g），残差 **30.63%**。
+- **逐探针 AO**（= `E_sky_occluded / E_sky_global`）：min/mean/max = **0.071 / 0.838 / 0.962**，
+  p10 = 0.239、p50 = 0.942。全局一个数只能取 ~0.84；靠墙那批低值（0.07–0.24）必须由 AO/空间项给。
+- 图像：`build/rgl/screenshots/gt_ibl_ao.png`（2×2 = 4 个 y 层，每格 8×8 = x×z；红≈0.9，蓝≈0.1）。
+
+### 答案二：SSAO 与 GI 怎么组合
+
+- 🔴 当前 `ao_apply.frag` 把 AO 乘在**整张 HDR** 上——直接光、IBL、镜面都被压。物理上 SSAO
+  只该衰减"还没有被 GI 遮挡的天空/环境光"，不该压直接光。
+- **只含命中面的 GI**（当前烘焙）：
+  `final = direct + IBL_diffuse × AO_ssao + GI_surface_diffuse + specular`
+  其中 `AO_ssao` 的目标就是上面的逐探针 AO；`GI_surface` **不再乘 AO**（它是另一条间接项）。
+- **含天空的 GI**：
+  `final = direct + GI_total_diffuse + specular`（漫反射 IBL 已移除；GI 的天空已含遮挡，
+  **不要**再乘 AO）。
+- `docs/rtgi批2_场景TLAS.md` 的减法契约 `ambient + (GI − IBL_diffuse)` 与第二种等价：
+  `IBL + (GI_total − IBL) = GI_total`。中间量可能为负，最终值正确；**不要因为中间为负就加钳制**，
+  钳制会破坏减法。
+- **GT 的验收**：在探针处，渲染器交出的 `IBL_diffuse × AO_ssao + GI_surface_diffuse` 应逐法向
+  接近 GT 的 `E_sky_occluded + E_surface`（总传输）；误差只剩"SSAO 的 AO 与 GT 的 AO 之差"。
+
+### 接线缺口（下一刀，不是本刀）
+
+1. `RtgiBake` 暴露 9 张 3D 贴图的句柄/堆槽；
+2. `light.frag` 绑 9 张 `Texture3D`、按世界位置三线性取 9 系数、用 `irradianceSH` 同式求
+   `E_GI(N)`；🔴 探针网格是**绝对坐标**而渲染是相对坐标 ⟹ 采样前要加渲染原点；
+3. SSAO 的施加点从"整图后乘"改成"照明时只乘 IBL 漫反射"（需要 AO 贴图在照明之前可用，
+   或照明把 ambient 单独输出一个附件）；
+4. 验收用本节的 GT 公式与 AO 目标；GT 侧不需要新功能。
+
 ## 7. 明确不做（每条带失效条件）
 
 - **不做实时 PT、不把 GT 接进渲染图或交付路径**。
