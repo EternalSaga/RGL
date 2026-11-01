@@ -4,6 +4,8 @@ module;
 export module rtgi_bake:gpu;
 
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
+import :sky;  // SkyTableData（天空表上传；同模块分区用 :name 形态）
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance / RtgiProbeGridMask
 import rlstd;
 import rlvk;
 import vkerror;
@@ -133,13 +135,14 @@ export struct BakeBufferSizes {
     vk::DeviceSize planeBytes = 0;
     vk::DeviceSize hitBytes = 0;
     vk::DeviceSize instanceBytes = 0;  ///< M1：实例几何表（16B × 实例数）
+    vk::DeviceSize maskBytes = 0;      ///< M1b：逐实例 MASK 判定输入（16B × 实例数）
     vk::DeviceSize uvBytes = 0;        ///< M1a：逐射线 UV 通路记录（16B × 射线数）
 };
 
 /** 一档烘焙的全部 buffer（顺序 = 声明序；`prepare` 逐个接管进 Impl）。 */
 export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
-    VmaBuffer instances, uv;
+    VmaBuffer instances, masks, uv;
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
 };
 
@@ -171,6 +174,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.skyUnocc, s.skyUnoccBytes, "rtgi.bake/skyunocc"},
         {&out.skyCells, s.skyCellBytes, "rtgi.bake/skycells"},
         {&out.instances, s.instanceBytes, "rtgi.bake/instances"},
+        {&out.masks, s.maskBytes, "rtgi.bake/masks"},
     };
     for (const auto& spec : hostSpecs)
         if (auto r = alloc(*spec.dst, spec.bytes, storage, BakeBufferMemory::HostWriteToGpu,
@@ -204,7 +208,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
     // `eStorageBuffer`（VUID-VkResourceDescriptorInfoEXT-type-11462；实测漏了它门开冒烟报
     // "has no buffer(s) associated that are valid"，而门关/单测全绿——这条路径此前没被
     // gates 覆盖）。内存方向仍是 GPU_TO_CPU + 常驻映射（CPU 直读）。
-    if (auto r = alloc(out.counter, 3u * sizeof(uint32_t),
+    if (auto r = alloc(out.counter, 4u * sizeof(uint32_t),
             storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/counter"); !r)
         return std::unexpected(std::move(r).error());
     return out;
@@ -226,6 +230,55 @@ export bool probeLinearFilter(DeviceContext& device) {
             logger->warn("rtgi: RGBA32F 不支持 SAMPLED_IMAGE_FILTER_LINEAR——网格烘焙照常落盘，"
                 "但渲染器侧 GI 消费被关闭（grid.x=0）");
     return filterLinear;
+}
+
+/**
+ * 天空表三块（基面 / 细面 / 未遮挡 SH）写进 host-mapped buffer 并 flush。
+ * 从 `prepare` 抽出 = 代码行红线（纯数据搬运，与 GPU 资源装配不是同一件事）。
+ */
+export void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
+	vk::DeviceSize baseBytes, vk::DeviceSize cellBytes, vk::DeviceSize unoccBytes,
+	const SkyTableData& data) {
+	const auto write = [](VmaBuffer& dst, const auto& src, vk::DeviceSize bytes) {
+		std::memcpy(dst.getMappedData(), src.data(), static_cast<size_t>(bytes));
+		vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+	};
+	write(base, data.base, baseBytes);
+	write(cells, data.cells, cellBytes);
+	write(unocc, data.unocc, unoccBytes);
+}
+
+/**
+ * 把装配层的实例几何表 + MASK 判定输入写进 host-mapped buffer（M1/M1b；BDA 拆 lo/hi、
+ * 字段序 = 契约标量序）。抽成独立函数的理由：`prepare` 代码行红线，而这是纯数据搬运。
+ * @param instDst 几何表目标 @param maskDst MASK 表目标
+ * @param input 烘焙输入（两张表长度已在 `bakeInputIssue` 校验）
+ * @param instBytes / maskBytes 目标字节数
+ */
+export void writeInstanceTables(VmaBuffer& instDst, VmaBuffer& maskDst, const RtgiBakeInput& input,
+	vk::DeviceSize instBytes, vk::DeviceSize maskBytes) {
+	std::vector<RtgiProbeGridInstance> instances(input.instanceCount);
+	std::vector<RtgiProbeGridMask> masks(input.instanceCount);
+	for (uint32_t i = 0; i < input.instanceCount; ++i) {
+		const RtgiInstanceGeometry& g = input.instanceGeometries[i];
+		instances[i] = RtgiProbeGridInstance{
+			.vertexAddressLo = static_cast<uint32_t>(g.vertexAddress & 0xFFFFFFFFu),
+			.vertexAddressHi = static_cast<uint32_t>(g.vertexAddress >> 32),
+			.vertexStride = g.vertexStride,
+			.objectIndex = g.objectSlot,
+		};
+		const RtgiInstanceMask& m = input.instanceMasks[i];
+		masks[i] = RtgiProbeGridMask{
+			.textureId = m.textureId,
+			.alphaCutoff = m.alphaCutoff,
+			.isMask = m.isMask ? 1u : 0u,
+			.pad = 0u,
+		};
+	}
+	std::memcpy(instDst.getMappedData(), instances.data(), static_cast<size_t>(instBytes));
+	vmaFlushAllocation(instDst.allocatorBlock->handle, instDst.allocation, 0, instBytes);
+	std::memcpy(maskDst.getMappedData(), masks.data(), static_cast<size_t>(maskBytes));
+	vmaFlushAllocation(maskDst.allocatorBlock->handle, maskDst.allocation, 0, maskBytes);
 }
 
 }  // namespace RGL

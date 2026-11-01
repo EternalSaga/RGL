@@ -361,6 +361,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
 	std::vector<RtgiInstanceGeometry> geoms
 		= collectRtgiInstanceGeometries(rtAssembly, rg, assets);
+	std::vector<RtgiInstanceMask> masks = collectRtgiInstanceMasks(rtAssembly, rg, assets);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
@@ -368,6 +369,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.instanceCount = instanceCount,
 		.instanceColors = std::move(colors),
 		.instanceGeometries = std::move(geoms),
+		.instanceMasks = std::move(masks),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = gridParamsFrom(runtime),
 		.tMax = tMax,

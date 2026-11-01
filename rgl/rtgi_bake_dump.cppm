@@ -128,7 +128,8 @@ void logGridHealth(const std::vector<float>& cellsHigh, uint32_t probeCount, uin
  * 测出来记进日志**，真正的采样路径留给接消费者那一刀（形态先例 = 刀 3 首次读出三条设备上限）。
  */
 void logGridSummary(const RtgiGridParams& p, uint32_t probeCount, uint32_t hitsA,
-	uint32_t hitsB, bool filterLinear, double msA, double msB, vk::DeviceSize rayBytes,
+	uint32_t hitsB, uint32_t maskRejects, bool filterLinear, double msA, double msB,
+	vk::DeviceSize rayBytes,
 	vk::DeviceSize cellBytes, vk::DeviceSize planeBytes, const GridDumpResult& dumped,
 	bool emitRgbCycle) {
 	auto* logger = RLLogger::getInstance();
@@ -137,11 +138,11 @@ void logGridSummary(const RtgiGridParams& p, uint32_t probeCount, uint32_t hitsA
 	const uint64_t totalA = static_cast<uint64_t>(probeCount) * p.raysPerProbe;
 	const uint64_t totalB = totalA * kGridRayMultiplier;
 	logger->info("rtgi: grid bake {} 探针 ({}x{}x{}) / 射线 {}→{} 每探针（高档共 {} 条）/ "
-		"hits {} → {} / RGBA32SF filterLinear={} → 采样路径 {} / 显存: rays {:.2f}MB "
+		"hits {} → {}（MASK 拒绝 {}）/ RGBA32SF filterLinear={} → 采样路径 {} / 显存: rays {:.2f}MB "
 		"cells {:.1f}KB planes {:.1f}KB 纹理 9×{:.1f}KB / 耗时 A {:.2f} ms B {:.2f} ms / "
 		"落盘：写入 {} / 内容未变跳过 {}（文件名见 dumpGridOutputs）{}",
 		probeCount, p.resX, p.resY, p.resZ, p.raysPerProbe,
-		p.raysPerProbe * kGridRayMultiplier, totalB, hitsA, hitsB, filterLinear,
+		p.raysPerProbe * kGridRayMultiplier, totalB, hitsA, hitsB, maskRejects, filterLinear,
 		filterLinear ? "硬件三线性（消费者可直接 sampler3D linear）"
 		             : "手工 8 角点插值（RGBA32SF 不可硬件线性过滤）",
 		rayBytes / 1048576.0, cellBytes / 1024.0, planeBytes / 1024.0,

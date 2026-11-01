@@ -105,6 +105,18 @@ struct RtgiProbeGridInstance
     uint objectIndex;      // @12 Scene data ObjectDraw 下标（M1a 不消费；M1b 取 alphaCutoff）
 };                         // 16B
 
+// 【RtgiProbeGridMask】M1b：逐实例的 MASK 判定输入（与颜色/几何表同序）。
+// `textureId` 直接当纹理段数组索引（绑定 = 纹理段首槽，连续分配 ⟹ 元素 i 就在槽 begin+i）；
+// 无纹理 = 0xFFFFFFFF（不进 alpha-test，按不透明算——与光栅的"白纹理回落"不同：白纹理
+// alpha=1 也恒不 discard，所以两种落法等价）。
+struct RtgiProbeGridMask
+{
+    uint  textureId;    // @0
+    float alphaCutoff;  // @4
+    uint  isMask;       // @8  1 = alphaMode == MASK
+    uint  pad;          // @12 恒 0
+};                      // 16B
+
 // 【RtgiProbeGridUV】逐射线的 UV 通路记录（落盘 `rtgi_grid_uv_r{R}.bin`；M1a 的判据载体）。
 // u/v = 命中三角形按硬件重心坐标插值；baryResidual = |P − (b0·P0+b1·P1+b2·P2)|（米）——
 // 抓"读错顶点基址/步长/索引"。instPlusOne = 0 = miss（同 HitRec 的 +1 编码）。

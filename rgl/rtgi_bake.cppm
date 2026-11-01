@@ -200,6 +200,16 @@ export struct RtgiInstanceGeometry {
 };
 
 /**
+ * 每实例的 MASK 判定输入（M1b：命中处的 alpha-test）。与颜色/几何表同序。
+ * `textureId` = 纹理段 id（无纹理 = `kInvalidTextureId`，烘焙侧按"不测"处理）。
+ */
+export struct RtgiInstanceMask {
+	uint32_t textureId = 0;
+	float alphaCutoff = 0.5f;
+	bool isMask = false;
+};
+
+/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */
@@ -218,6 +228,8 @@ export struct RtgiBakeInput {
 	std::vector<glm::vec3> instanceColors;
 	/** M1：每实例的几何访问信息（命中处读 UV 的唯一来源）；长度必须 = instanceCount。 */
 	std::vector<RtgiInstanceGeometry> instanceGeometries;
+	/** M1b：每实例的 MASK 判定输入（纹理 id / cutoff / 是否 MASK）；长度必须 = instanceCount。 */
+	std::vector<RtgiInstanceMask> instanceMasks;
 	/**
 	 * 🔴 **验证通道**（刀 5b，owner 定向）：开 = 上面那份 `instanceColors` **整个作废**，
 	 * 发射色按 `instanceIndex % 3` 循环成纯红/绿/蓝。

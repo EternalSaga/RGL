@@ -331,10 +331,12 @@ rtgi-gate-on:
     @just smoke --set rtgi.enabled=true
     @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
+    @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没跑烘焙"; exit 1; }
+    @grep -q "MASK 拒绝 0）" build/rgl/smoke_run.log || { echo "🔴 M1b 反向锚：proc 无 MASK 材质，拒绝次数必须是 0（判 isMask 写错/纹理索引越界）"; exit 1; }
     @test -s build/rgl/rt_gt_cells.bin || { echo "🔴 GT 总传输产物不在场（rtgi.reference 没真跑）"; exit 1; }
     @echo "[rtgi-gate-on] 门开两场景全绿（实时烘焙 + GT 全链路）"
 

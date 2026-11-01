@@ -39,17 +39,19 @@ namespace {
 }
 
 // 探测设备对各 optional feature 的支持。两类条目：extension 非 null = 扩展特性（扩展可用
-// 且 feature 字段置位）；extension = null = core 可选特性（VkPhysicalDeviceFeatures 里的
-// core 位，无扩展门，直查 VkPhysicalDeviceFeatures2——vk_type 必须是 Features2 本身，
-// 本分支不使用 vk_type，勿与 required 链的 Features2 条目混用语义）。
+// 且 feature 字段置位）；extension = null = core 可选特性（无扩展门，直查 vk_type 指定的
+// 结构：Features2 本身用零参重载，Vulkan11/12/13 的位用 getFeatures2<Features2, vk_type>
+// ——2026-11-01 M1b 加 runtimeDescriptorArray 时补的第二个分支）。
 export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevice& device) {
     OptionalFeatureSupport s;
 {% for f in optional_features %}{% if f.extension %}    if (extensionAvailable(device, {{ f.extension }})) {
         auto f_{{ f.field }} = device.getFeatures2<vk::PhysicalDeviceFeatures2, {{ f.vk_type }}>();
         s.{{ f.field }} = f_{{ f.field }}.get<{{ f.vk_type }}>().{{ f.path }} != 0;
     }
-{% else %}    s.{{ f.field }} = device.getFeatures2().{{ f.path }} != 0;  // 零参重载 = 纯 core 位
-{% endif %}{% endfor %}{% for e in optional_extensions %}    s.{{ e.field }} = extensionAvailable(device, {{ e.extension }});
+{% else %}{% if f.vk_type == "vk::PhysicalDeviceFeatures2" %}    s.{{ f.field }} = device.getFeatures2().{{ f.path }} != 0;  // 零参重载 = 纯 core 位
+{% else %}    s.{{ f.field }} = device.getFeatures2<vk::PhysicalDeviceFeatures2, {{ f.vk_type }}>()
+        .get<{{ f.vk_type }}>().{{ f.path }} != 0;
+{% endif %}{% endif %}{% endfor %}{% for e in optional_extensions %}    s.{{ e.field }} = extensionAvailable(device, {{ e.extension }});
 {% endfor %}    return s;
 }
 

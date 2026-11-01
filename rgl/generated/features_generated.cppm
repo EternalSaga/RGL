@@ -24,6 +24,7 @@ export using FeatureChainTail = vk::PhysicalDeviceDeviceGeneratedCommandsFeature
 // 且 feature 置位（extension = null 的条目为 core 可选特性，无扩展门）；
 // optional_extensions = 无 feature 结构的纯扩展位（仅探测扩展可用性）。
 export struct OptionalFeatureSupport {
+    bool runtimeDescriptorArray = false;
     bool samplerAnisotropy = false;
     bool depthClipEnable = false;
     bool conservativeRasterizationDynamic = false;
@@ -56,11 +57,13 @@ namespace {
 }
 
 // 探测设备对各 optional feature 的支持。两类条目：extension 非 null = 扩展特性（扩展可用
-// 且 feature 字段置位）；extension = null = core 可选特性（VkPhysicalDeviceFeatures 里的
-// core 位，无扩展门，直查 VkPhysicalDeviceFeatures2——vk_type 必须是 Features2 本身，
-// 本分支不使用 vk_type，勿与 required 链的 Features2 条目混用语义）。
+// 且 feature 字段置位）；extension = null = core 可选特性（无扩展门，直查 vk_type 指定的
+// 结构：Features2 本身用零参重载，Vulkan11/12/13 的位用 getFeatures2<Features2, vk_type>
+// ——2026-11-01 M1b 加 runtimeDescriptorArray 时补的第二个分支）。
 export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevice& device) {
     OptionalFeatureSupport s;
+    s.runtimeDescriptorArray = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features>()
+        .get<vk::PhysicalDeviceVulkan12Features>().runtimeDescriptorArray != 0;
     s.samplerAnisotropy = device.getFeatures2().features.samplerAnisotropy != 0;  // 零参重载 = 纯 core 位
     if (extensionAvailable(device, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)) {
         auto f_depthClipEnable = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();

@@ -73,7 +73,8 @@ struct RtgiBake::Impl {
 	VmaBuffer stagingB;
 	/** 只含命中面 cell 的读回落点（两档共用，随 waitIdle 串行）。 */
 	VmaBuffer stagingSurface;
-	/** 命中计数器（GPU 写 host 读；uint[3]：低档命中 [0]、高档命中 [1]、天空定位哨兵 [2]
+	/** 命中计数器（GPU 写 host 读；uint[4]：低档命中 [0]、高档命中 [1]、天空定位哨兵 [2]、
+	 *  MASK alpha-test 拒绝 [3]
 	 *  ——整数原子和与次序无关；创建期 memset 归零——InterlockedAdd 是**加**，脏初值直接进
 	 *  hits 读数。哨兵槽两档共用（和值；判据只问"有没有"）。 */
 	VmaBuffer counterBuffer;
@@ -83,6 +84,8 @@ struct RtgiBake::Impl {
 	VmaBuffer stagingHits;
 	/** M1：实例几何表（host-mapped；顶点池 BDA/步长/ObjectDraw 下标）。 */
 	VmaBuffer instancesBuffer;
+	/** M1b：逐实例 MASK 判定输入（host-mapped；textureId/cutoff/isMask）。 */
+	VmaBuffer maskBuffer;
 	/** M1a：逐射线 UV 通路记录（GPU-only；u/v + 重心重建残差）。 */
 	VmaBuffer uvBuffer;
 	/** M1a：UV 读回落点（host-visible 常驻映射；落盘 = rtgi_grid_uv_r{R}.bin）。 */
@@ -152,42 +155,24 @@ vk::DeviceSize gridPlaneBytes(uint32_t probeCount) {
 }
 
 /**
- * 天空表三块（基面 / 细面 / 未遮挡 SH）写进 host-mapped buffer 并 flush。
- * 从 `prepare` 抽出 = 代码行红线（纯数据搬运，与 GPU 资源装配不是同一件事）。
+ * 实例几何表 / MASK 表的前提校验（M1/M1b）。与颜色表同序同长；几何项必须有可读的顶点池
+ * （0 地址/0 步长会让命中处读同一顶点或空地址，而 UV 只喂 alpha-test，画面"看起来还行"）。
+ * 从 `bakeInputIssue` 抽出 = 认知复杂度红线。
  */
-void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
-	vk::DeviceSize baseBytes, vk::DeviceSize cellBytes, vk::DeviceSize unoccBytes,
-	const SkyTableData& data) {
-	const auto write = [](VmaBuffer& dst, const auto& src, vk::DeviceSize bytes) {
-		std::memcpy(dst.getMappedData(), src.data(), static_cast<size_t>(bytes));
-		vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
-	};
-	write(base, data.base, baseBytes);
-	write(cells, data.cells, cellBytes);
-	write(unocc, data.unocc, unoccBytes);
-}
-
-/**
- * 把装配层的实例几何表写进 host-mapped buffer（M1；BDA 拆 lo/hi、字段序 = 契约标量序）。
- * 抽成独立函数的理由：`prepare` 已到 134 代码行（护栏 120），而这段是纯数据搬运，
- * 与"GPU 资源怎么装配"不是同一件事。
- * @param dst host-mapped 目标 buffer
- * @param input 烘焙输入（`instanceGeometries` 长度已在 `bakeInputIssue` 校验）
- * @param bytes 目标字节数（= sizeof(RtgiProbeGridInstance) × 实例数）
- */
-void writeInstanceGeometries(VmaBuffer& dst, const RtgiBakeInput& input, vk::DeviceSize bytes) {
-	std::vector<RtgiProbeGridInstance> instances(input.instanceCount);
+std::optional<std::string> instanceTableIssue(const RtgiBakeInput& input) {
+	if (input.instanceGeometries.size() != input.instanceCount)
+		return fmt::format("实例 {} / 几何 {}：几何表长度须等于 TLAS 实例数",
+			input.instanceCount, input.instanceGeometries.size());
+	if (input.instanceMasks.size() != input.instanceCount)
+		return fmt::format("实例 {} / MASK {}：MASK 表长度须等于 TLAS 实例数",
+			input.instanceCount, input.instanceMasks.size());
 	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		const RtgiInstanceGeometry& g = input.instanceGeometries[i];
-		instances[i] = RtgiProbeGridInstance{
-			.vertexAddressLo = static_cast<uint32_t>(g.vertexAddress & 0xFFFFFFFFu),
-			.vertexAddressHi = static_cast<uint32_t>(g.vertexAddress >> 32),
-			.vertexStride = g.vertexStride,
-			.objectIndex = g.objectSlot,
-		};
+		const auto& g = input.instanceGeometries[i];
+		if (g.vertexAddress == 0u || g.vertexStride == 0u)
+			return fmt::format("实例 {}：顶点地址 0x{:x} / 步长 {}（命中处无法取 UV）", i,
+				g.vertexAddress, g.vertexStride);
 	}
-	std::memcpy(dst.getMappedData(), instances.data(), static_cast<size_t>(bytes));
-	vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+	return {};
 }
 
 /**
@@ -210,17 +195,9 @@ std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 	if (input.instanceCount == 0u || input.instanceColors.size() != input.instanceCount)
 		return fmt::format("实例 {} / 颜色 {}：颜色表长度须等于 TLAS 实例数",
 			input.instanceCount, input.instanceColors.size());
-	// M1：几何表与颜色表同序同长；每项都要有可读的顶点池（0 地址/0 步长会让命中处读
-	// 同一顶点或空地址，而 UV 只喂 alpha-test，画面"看起来还行"——拒绝下发）。
-	if (input.instanceGeometries.size() != input.instanceCount)
-		return fmt::format("实例 {} / 几何 {}：几何表长度须等于 TLAS 实例数",
-			input.instanceCount, input.instanceGeometries.size());
-	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		const auto& g = input.instanceGeometries[i];
-		if (g.vertexAddress == 0u || g.vertexStride == 0u)
-			return fmt::format("实例 {}：顶点地址 0x{:x} / 步长 {}（命中处无法取 UV）", i,
-				g.vertexAddress, g.vertexStride);
-	}
+	// M1/M1b：几何表与 MASK 表都要与颜色表同序同长（细节见 instanceTableIssue）。
+	if (auto issue = instanceTableIssue(input); issue.has_value())
+		return issue;
 	if (!(p.aabbMax.x > p.aabbMin.x) || !(p.aabbMax.y > p.aabbMin.y)
 		|| !(p.aabbMax.z > p.aabbMin.z))
 		return "AABB 逐分量须 max > min";
@@ -274,12 +251,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const auto skyData = buildSkyTableData(input.skyHdrPath);
 	if (!skyData)
 		return std::unexpected(Error{ErrorCode::TextureDecodeFailed, skyData.error()});
-	const auto& skyBase = skyData->base;
-	const auto& skyCells = skyData->cells;
-	const auto& skyUnocc = skyData->unocc;
-	const vk::DeviceSize skyBaseBytes = sizeof(RtgiSkyBaseFace) * skyBase.size();
-	const vk::DeviceSize skyCellBytes = sizeof(RtgiSkyCell) * skyCells.size();
-	const vk::DeviceSize skyUnoccBytes = sizeof(RtgiProbeGridPlaneTexel) * skyUnocc.size();
+	const vk::DeviceSize skyBaseBytes = sizeof(RtgiSkyBaseFace) * skyData->base.size();
+	const vk::DeviceSize skyCellBytes = sizeof(RtgiSkyCell) * skyData->cells.size();
+	const vk::DeviceSize skyUnoccBytes
+		= sizeof(RtgiProbeGridPlaneTexel) * skyData->unocc.size();
 	// ② buffer 分配（plumbing 住 `:gpu` 分区；这里只做尺寸换算与接管）
 	const BakeBufferSizes sizes{.rayBytes = rayBytes,
 		.colorBytes = sizeof(RtgiProbeGridColor) * static_cast<vk::DeviceSize>(input.instanceCount),
@@ -288,15 +263,16 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.hitBytes = hitBytes,
 		.instanceBytes = sizeof(RtgiProbeGridInstance)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
+		.maskBytes = sizeof(RtgiProbeGridMask)
+			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.uvBytes = uvBytes};
-	const vk::DeviceSize colorBytes = sizes.colorBytes;
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
 		return std::unexpected(std::move(buffers).error());
 	// 计数器**创建期归零**（InterlockedAdd 是加不是写；GPU_TO_CPU 映射内存 CPU 可直接清）。
-	std::memset(buffers->counter.getMappedData(), 0, 3u * sizeof(uint32_t));
+	std::memset(buffers->counter.getMappedData(), 0, 4u * sizeof(uint32_t));
 	vmaFlushAllocation(buffers->counter.allocatorBlock->handle, buffers->counter.allocation, 0,
-		3u * sizeof(uint32_t));
+		4u * sizeof(uint32_t));
 	// ② 七枚 Runtime 段堆槽 + 描述符（AS 走 pAddressRange，理由 → writeBakeDesc 注释）。
 	struct SlotDesc {
 		const char* name;
@@ -304,19 +280,19 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 13> slotSpecs{{
+	const std::array<SlotDesc, 14> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers->rays.getDeviceAddress(),
 			rayBytes},
 		{"rtgi.bake.colors", vk::DescriptorType::eStorageBuffer,
-			buffers->colors.getDeviceAddress(), colorBytes},
+			buffers->colors.getDeviceAddress(), sizes.colorBytes},
 		{"rtgi.bake.grid", vk::DescriptorType::eStorageBuffer, buffers->cells.getDeviceAddress(),
 			cellBytes},
 		{"rtgi.bake.planes", vk::DescriptorType::eStorageBuffer,
 			buffers->planes.getDeviceAddress(), planeBytes},
 		{"rtgi.bake.counter", vk::DescriptorType::eStorageBuffer,
-			buffers->counter.getDeviceAddress(), 3u * sizeof(uint32_t)},
+			buffers->counter.getDeviceAddress(), 4u * sizeof(uint32_t)},
 		{"rtgi.bake.hitinst", vk::DescriptorType::eStorageBuffer,
 			buffers->hit.getDeviceAddress(), hitBytes},
 		{"rtgi.bake.skybase", vk::DescriptorType::eStorageBuffer,
@@ -331,8 +307,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			buffers->instances.getDeviceAddress(), sizes.instanceBytes},
 		{"rtgi.bake.uvdebug", vk::DescriptorType::eStorageBuffer,
 			buffers->uv.getDeviceAddress(), sizes.uvBytes},
+		{"rtgi.bake.masks", vk::DescriptorType::eStorageBuffer,
+			buffers->masks.getDeviceAddress(), sizes.maskBytes},
 	}};
-	std::array<uint32_t, 13> slotIds{};
+	std::array<uint32_t, 14> slotIds{};
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
 		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
 		if (!slot)
@@ -355,6 +333,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"g_skyUnocc", HeapSlot{slotIds[10]}},
 		{"g_instances", HeapSlot{slotIds[11]}},
 		{"g_uvDebug", HeapSlot{slotIds[12]}},
+		{"g_masks", HeapSlot{slotIds[13]}},
+		// M1b：纹理段**连续分配** ⟹ shader 的 `g_textures[textureId]` 就是槽 begin+id，
+		// 不需要第二张映射表（段隔离见 SlotSegment::Texture 的注释）。
+		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
@@ -363,10 +345,13 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	std::memcpy(buffers->rays.getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
 	vmaFlushAllocation(buffers->rays.allocatorBlock->handle, buffers->rays.allocation, 0, rayBytes);
 	const std::vector<RtgiProbeGridColor> colors = resolveEmitColors(input);
-	std::memcpy(buffers->colors.getMappedData(), colors.data(), static_cast<size_t>(colorBytes));
-	vmaFlushAllocation(buffers->colors.allocatorBlock->handle, buffers->colors.allocation, 0, colorBytes);
-	// M1：实例几何表（BDA 拆 lo/hi；写入形态住匿名 namespace，prepare 只给地址与尺寸）。
-	writeInstanceGeometries(buffers->instances, input, sizes.instanceBytes);
+	std::memcpy(buffers->colors.getMappedData(), colors.data(),
+		static_cast<size_t>(sizes.colorBytes));
+	vmaFlushAllocation(buffers->colors.allocatorBlock->handle, buffers->colors.allocation, 0,
+		sizes.colorBytes);
+	// M1/M1b：实例几何表 + MASK 判定输入（写入形态住匿名 namespace）。
+	writeInstanceTables(buffers->instances, buffers->masks, input, sizes.instanceBytes,
+		sizes.maskBytes);
 	uploadSkyTable(buffers->skyBase, buffers->skyCells, buffers->skyUnocc,
 		skyBaseBytes, skyCellBytes, skyUnoccBytes, skyData.value());
 	raysBuffer = std::move(buffers->rays);
@@ -383,6 +368,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	hitBuffer = std::move(buffers->hit);
 	stagingHits = std::move(buffers->stagingHits);
 	instancesBuffer = std::move(buffers->instances);
+	maskBuffer = std::move(buffers->masks);
 	uvBuffer = std::move(buffers->uv);
 	stagingUV = std::move(buffers->stagingUV);
 	return {};
@@ -466,6 +452,7 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 		.skyBaseCount = kSkyTableBaseFaces,
 		.skyCellsPerBase = kSkyTableCellsPerBase,
 		.skyMissIndex = 2u,
+		.maskRejectIndex = 3u,  // M1b：alpha-test 拒绝计数
 	};
 	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
 	cmd.dispatch((probeCount + 63u) / 64u, 1, 1);
@@ -614,6 +601,7 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		const uint32_t hitsA = counters[0].hits;
 		const uint32_t hitsB = counters[1].hits;
 		const uint32_t skyMisses = counters[2].hits;
+		const uint32_t maskRejects = counters[3].hits;
 		// 🔴 债-172 接线级红线：定位哨兵非 0 = 天空表与方向集对不上，miss 会**静默退化成 0**
 		// （正是本债要修的形态）。宁可让装配层炸掉，也不许把"天空不在"当读数交上去。
 		if (skyMisses != 0u)
@@ -639,7 +627,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: grid 落盘失败（{}）——闭式对拍没东西可读，"
 				"检查 CWD 可写", dumped.failed);
-		logGridSummary(p, probeCount, hitsA, hitsB, self.linearFilterable, msA, msB, rayBytes,
+		logGridSummary(p, probeCount, hitsA, hitsB, maskRejects, self.linearFilterable, msA, msB,
+			rayBytes,
 			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);
 		return {};
 	} catch (const vk::SystemError& e) {

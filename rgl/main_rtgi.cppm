@@ -97,4 +97,45 @@ std::vector<RtgiInstanceGeometry> collectRtgiInstanceGeometries(const RtAssembly
 	return geoms;
 }
 
+/**
+ * M1b：每实例的 MASK 判定输入（命中处 alpha-test 的纹理与 cutoff）。
+ *
+ * 与颜色/几何表同序同长。`textureId` 直接当**纹理段数组索引**（烘焙 shader 的
+ * `g_textures[textureId]`，绑定 = 纹理段首槽）：纹理段连续分配，所以不需要第二张映射表。
+ * 无纹理 = `kInvalidTextureId`（按不透明算，白纹理 alpha 恒 1，两种落法等价）。
+ * @param rtAssembly 已建 TLAS（实例数 = 稠密槽上界）
+ * @param rg 场景 registry（`MeshRef` + `MaterialRef`）
+ * @param assets 资产表（材质 → textureId / alphaCutoff / alphaModeMask）
+ * @return 下标 = objectSlot 的 MASK 表；失败 = 抛（槽越界 / 重复 / 未领取）
+ */
+std::vector<RtgiInstanceMask> collectRtgiInstanceMasks(const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets) {
+	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
+	std::vector<RtgiInstanceMask> masks(instanceCount);
+	std::vector<bool> filled(instanceCount, false);
+	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
+		const uint32_t slot = meshRef.objectSlot;
+		if (slot >= instanceCount)
+			throw std::runtime_error(fmt::format(
+				"rtgi: MASK 表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
+				slot, instanceCount));
+		if (filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
+		const MaterialAsset& m = assets.getMaterial(matRef.material);
+		masks[slot] = RtgiInstanceMask{
+			.textureId = m.textureId,
+			.alphaCutoff = m.alphaCutoff,
+			.isMask = m.alphaModeMask,
+		};
+		filled[slot] = true;
+	});
+	for (uint32_t slot = 0; slot < instanceCount; ++slot)
+		if (!filled[slot])
+			throw std::runtime_error(fmt::format(
+				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领 MASK 判定——实例数组与 registry 视图不同序",
+				instanceCount, slot));
+	return masks;
+}
+
 }  // namespace RGL

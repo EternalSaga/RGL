@@ -681,6 +681,11 @@ export class DeviceContext {
 			featuresChain.get<vk::PhysicalDeviceFeatures2>().features.shaderInt16 = VK_TRUE;
 			featuresChain.get<vk::PhysicalDeviceVulkan12Features>().shaderFloat16 = VK_TRUE;
 		}
+		// M1b：RTGI 烘焙的 `Texture2D g_textures[]` 是无界描述符数组，SPIR-V 会声明
+		// RuntimeDescriptorArray capability——设备侧必须置这一位，否则 vkCreateShadersEXT 报。
+		// 只在门开时置位（门关 = 设备形态与 RT 代码不存在逐位相同，同 rtgiOn 的纪律）。
+		if (rtgiOn && optionalFeatures.runtimeDescriptorArray)
+			featuresChain.get<vk::PhysicalDeviceVulkan12Features>().runtimeDescriptorArray = VK_TRUE;
 
 		vk::DeviceCreateInfo deviceCreateInfo{};
 		deviceCreateInfo.setPNext(&featuresChain.get<vk::PhysicalDeviceFeatures2>());

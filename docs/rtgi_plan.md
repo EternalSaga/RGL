@@ -758,8 +758,18 @@ bistro 有 **10 个 MASK 材质**，而 bistro 全是植物/树篱卡片。RT �
 原担心的两侧差异比预估小：Vulkan 的 barycentrics 约定在 ray query 与 pipeline 里是同一个。
 判据 `rtgi-grid-uv`：记录数 = 探针×4R、重心重建残差（局部交点 vs 三顶点重心组合）≤ 1mm、
 miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-06 m** / UV ∈ [0,1]。
-⚠ 还没做 M1b：**纹理 alpha**（`baseColorTexture` 的 alpha 采样）——二值 cutout 真正生效的那一步，
-也是"bindless 动态索引 vs 图集"的机制选择点（本仓无 compute 侧 bindless 纹理数组先例）。
+🔴 **M1b 已落地（2026-11-01，用户拍板直接上 bindless、不先写探针）**：烘焙 shader 声明
+`Texture2D<float4> g_textures[]`（无界描述符数组），绑定 = **纹理段首槽**（段连续分配，元素 i
+就在槽 begin+i）；命中处按 `isMask` 用 `Load` 取 alpha、`< alphaCutoff` 就从 `t+ε` **重打**
+（ray query 的 opaque 命中不能原地 ignore；8 次重打上界）。**不用 sampler**：`Load` 不需要，
+避免给 compute 工厂新开 sampler-heap 映射面；光栅用 wrap sampler，这里手动 `frac` + clamp。
+- 无界数组需要 `runtimeDescriptorArray`（Vulkan 1.2 核心 optional 位）⟹ 加进 `rtgiSupported`
+  整组门；门开才置位（门关设备形态不变），缺位走既有的"启动期硬失败"。
+- 判据 = **双向锚**（进 `rtgi-gate-on`）：bistro 有 10 个 MASK 材质 ⟹ `MASK 拒绝` 必须 >0
+  （实测 **10112**，hits 271345 → **271078**）；proc 无 MASK 材质 ⟹ 拒绝必须是 **0**（抓
+  `isMask` 写错 / 纹理索引越界）。
+- ⚠ 还没做：拒绝次数与纹理 alpha 覆盖率的**统计对拍**（需要 CPU 侧按 cutoff 统计每张纹理的
+  alpha 覆盖率）；阴影侧 alpha-test 仍不同步（§9.4 裁决，等 CSM）。
 
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）
 

@@ -204,21 +204,24 @@ TEST_CASE("getDeviceExtensions(opt)：present_timing 三扩展整组启用/整�
 	}
 }
 
-TEST_CASE("rtgiSupported 真值表：配置门 × 三能力位 all-or-nothing（16 组合全举）") {
+TEST_CASE("rtgiSupported 真值表：配置门 × 四能力位 all-or-nothing（16 组合全举）") {
 	// 为什么值得单独一条：RTGI 的门是**设备创建期**的（docs/rtgi_plan.md §8），跑错方向的代价
 	// 是"出厂设备形态与 RT 代码不存在不同"，而那在冒烟里看不出来（门关态本来就什么都不发生）。
 	// 真值表把两侧都钉住：门不开时能力再齐也不启用 / 缺一能力时门开了也不启用。
 	for (const bool wanted : {false, true})
 		for (const bool as : {false, true})
 			for (const bool rq : {false, true})
-				for (const bool dho : {false, true}) {
-					OptionalFeatureSupport opt;
-					opt.accelerationStructure = as;
-					opt.rayQuery = rq;
-					opt.deferredHostOperations = dho;
-					INFO("wanted=" << wanted << " as=" << as << " rq=" << rq << " dho=" << dho);
-					CHECK(rtgiSupported(wanted, opt) == (wanted && as && rq && dho));
-				}
+				for (const bool dho : {false, true})
+					for (const bool rda : {false, true}) {
+						OptionalFeatureSupport opt;
+						opt.accelerationStructure = as;
+						opt.rayQuery = rq;
+						opt.deferredHostOperations = dho;
+						opt.runtimeDescriptorArray = rda;
+						INFO("wanted=" << wanted << " as=" << as << " rq=" << rq << " dho=" << dho
+							 << " rda=" << rda);
+						CHECK(rtgiSupported(wanted, opt) == (wanted && as && rq && dho && rda));
+					}
 }
 
 TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名缺项") {
@@ -229,19 +232,22 @@ TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名�
 	// 头 M3 那条单向覆盖说明）。
 	for (const bool as : {false, true})
 		for (const bool rq : {false, true})
-			for (const bool dho : {false, true}) {
-				OptionalFeatureSupport opt;
-				opt.accelerationStructure = as;
-				opt.rayQuery = rq;
-				opt.deferredHostOperations = dho;
-				INFO("as=" << as << " rq=" << rq << " dho=" << dho);
-				const auto missing = describeMissingRtgi(opt);
-				// 空 ⟺ 三能力齐（与 rtgiSupported(true, opt) 同源）
-				CHECK(missing.empty() == rtgiSupported(true, opt));
-				CHECK((missing.find(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) != std::string::npos) == !as);
-				CHECK((missing.find(VK_KHR_RAY_QUERY_EXTENSION_NAME) != std::string::npos) == !rq);
-				CHECK((missing.find(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) != std::string::npos) == !dho);
-			}
+			for (const bool dho : {false, true})
+				for (const bool rda : {false, true}) {
+					OptionalFeatureSupport opt;
+					opt.accelerationStructure = as;
+					opt.rayQuery = rq;
+					opt.deferredHostOperations = dho;
+					opt.runtimeDescriptorArray = rda;
+					INFO("as=" << as << " rq=" << rq << " dho=" << dho << " rda=" << rda);
+					const auto missing = describeMissingRtgi(opt);
+					// 空 ⟺ 四能力齐（与 rtgiSupported(true, opt) 同源）
+					CHECK(missing.empty() == rtgiSupported(true, opt));
+					CHECK((missing.find(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) != std::string::npos) == !as);
+					CHECK((missing.find(VK_KHR_RAY_QUERY_EXTENSION_NAME) != std::string::npos) == !rq);
+					CHECK((missing.find(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) != std::string::npos) == !dho);
+					CHECK((missing.find("runtimeDescriptorArray") != std::string::npos) == !rda);
+				}
 	// GT 门：单 bit，齐备返回空串。
 	OptionalFeatureSupport withPipeline;
 	withPipeline.rayTracingPipeline = true;
@@ -260,6 +266,7 @@ TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门
 	all.accelerationStructure = true;
 	all.rayQuery = true;
 	all.deferredHostOperations = true;
+	all.runtimeDescriptorArray = true;
 	{
 		const auto exts = getDeviceExtensions(all, true);
 		CHECK(has(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));
@@ -276,11 +283,12 @@ TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门
 		CHECK(exts.size() == kRequired.size());  // 其余可选位全 false ⟹ 只剩必需清单
 	}
 	// 缺任一能力 = 整组不进（部分启用 = 启了扩展永不使用，验收口径禁止）。
-	for (int missing = 0; missing < 3; ++missing) {
+	for (int missing = 0; missing < 4; ++missing) {
 		OptionalFeatureSupport opt = all;
 		if (missing == 0) opt.accelerationStructure = false;
 		if (missing == 1) opt.rayQuery = false;
 		if (missing == 2) opt.deferredHostOperations = false;
+		if (missing == 3) opt.runtimeDescriptorArray = false;
 		const auto e = getDeviceExtensions(opt, true);
 		INFO("missing bit #" << missing);
 		CHECK_FALSE(has(e, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME));

@@ -39,6 +39,7 @@ struct RtgiProbeGridPush
     uint  skyBaseCount;      // 20（基面扫描上界）
     uint  skyCellsPerBase;   // 4^level（64）
     uint  skyMissIndex;      // 天空定位哨兵计数落在 g_hitCounter 的下标（CPU 传 2）
+    uint  maskRejectIndex;   // M1b：MASK alpha-test 拒绝计数落在 g_hitCounter 的下标（CPU 传 3）
 };
 
 static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（出处在那边）
@@ -76,6 +77,12 @@ static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTM
                                                            //   命中处读 UV 的唯一来源
 [[vk::binding(12)]] RWStructuredBuffer<RtgiProbeGridUV> g_uvDebug;  // M1a：逐射线 UV 通路记录
                                                            //   （落盘判据；u/v + 重心重建残差）
+[[vk::binding(13)]] StructuredBuffer<RtgiProbeGridMask> g_masks;  // M1b：逐实例 MASK 判定输入
+                                                           //   （textureId/cutoff/isMask）
+[[vk::binding(14)]] Texture2D<float4> g_textures[];  // M1b：纹理段**连续**数组（绑定 = 段首槽；
+                                                           //   元素 i 就在槽 begin+i）——`Load`
+                                                           //   不需要 sampler，避免再给 compute
+                                                           //   工厂加 sampler-heap 映射面
 
 [[vk::push_constant]] RtgiProbeGridPush push;
 
@@ -175,17 +182,28 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 在那里 ⟹ 太阳的方差整个从估计量里消失。全开场景 = 精确的未遮挡 SH（零噪声），
         // 全封闭场景 = 两项相消成 0——两个端点是构造性的。
         float3 Lsurface = float3(0.0, 0.0, 0.0);
-        RtgiProbeGridHitRec hitRec;  // 逐射线命中事实（0 = miss；k+1 编码让"打了 0 号实例"可分）
+        RtgiProbeGridHitRec hitRec;
         hitRec.instPlusOne = 0u;
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        float2 uvHit = float2(0.0, 0.0);
+        float baryResidual = 0.0;
+        // M1b：alpha-test 拒绝后从 t+ε **重打**。ray query 的不透明三角形命中不能原地
+        // ignore（Proceed 直接进 Committed），所以用重打循环；8 = 叶簇层数上界，超过按 miss
+        // 处理（`zerot` 不写，hits 读数自然反映；不许把"没找到存活表面"当命中）。
+        float tStart = kGridTMin;
+        for (uint attempt = 0u; attempt < 8u; ++attempt)
         {
+            RayDesc rdTry = rd;
+            rdTry.TMin = tStart;
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(g_tlas, push.rayFlags, 0xFFu, rdTry);
+            q.Proceed();
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+                break;
             const uint idx = q.CommittedInstanceIndex();
-            hitRec.instPlusOne = idx + 1u;
+            float2 uv = float2(0.0, 0.0);
+            float resid = 0.0;
             if (idx < push.instanceCount)
             {
-                const RtgiProbeGridColor c = g_colors[idx];
-                Lsurface = float3(c.r, c.g, c.b);
-                InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
                 // M1a：命中处的几何访问（顶点池 BDA）。硬件重心坐标 `(b1, b2)` 与 GT pipeline
                 // 的 `attrs.barycentrics` 同一 Vulkan 约定 ⟹ 两侧不必各写一套重心公式。
                 // 残差 = |P − (b0·P0+b1·P1+b2·P2)|：读错基址/步长/三角形索引时它会立刻变大。
@@ -200,24 +218,51 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const float2 uv2 = *(float2*)(uint64_t(vb + 2u * uint64_t(stride) + 24u));
                 const float2 bc = q.CommittedTriangleBarycentrics();
                 const float b0 = 1.0 - bc.x - bc.y;
+                uv = float2(b0 * uv0.x + bc.x * uv1.x + bc.y * uv2.x,
+                    b0 * uv0.y + bc.x * uv1.y + bc.y * uv2.y);
+                // 🔴 顶点是**局部空间**（BLAS 几何吃模型顶点，世界变换在 TLAS 实例上）——
+                // 交点必须经 WorldToObject 转回局部再比，否则残差 = 实例变换尺度。
                 const float3 p0 = *(float3*)(uint64_t(vb));
                 const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
                 const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
-                // 🔴 顶点是**局部空间**（BLAS 几何吃模型顶点，世界变换在 TLAS 实例上）——
-                // 交点必须经 WorldToObject 转回局部再比，否则残差 = 实例变换尺度（proc 实测
-                // 5–16m 的"全是错的"读数，全是这条口径差）。
                 const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
                 const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
                 const float3 Pb = b0 * p0 + bc.x * p1 + bc.y * p2;
-                RtgiProbeGridUV uvRec;
-                uvRec.u = b0 * uv0.x + bc.x * uv1.x + bc.y * uv2.x;
-                uvRec.v = b0 * uv0.y + bc.x * uv1.y + bc.y * uv2.y;
-                uvRec.baryResidual = length(Pb - Pl);
-                uvRec.instPlusOne = idx + 1u;
-                g_uvDebug[base + i] = uvRec;
+                resid = length(Pb - Pl);
+            }
+            // M1b：二值 alpha-test（与光栅 `ObjectDraw::alphaDiscard` 同一语义）。
+            // `Load` 不需要 sampler：光栅用 wrap sampler，这里手动 frac + clamp。
+            bool accept = true;
+            if (idx < push.instanceCount)
+            {
+                const RtgiProbeGridMask m = g_masks[idx];
+                if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)
+                {
+                    uint tw = 1u, th = 1u;
+                    g_textures[m.textureId].GetDimensions(tw, th);
+                    const float2 wrapped = uv - floor(uv);
+                    int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
+                    pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
+                    accept = g_textures[m.textureId].Load(int3(pix, 0)).a >= m.alphaCutoff;
+                }
+            }
+            if (!accept)
+            {
+                InterlockedAdd(g_hitCounter[push.maskRejectIndex].hits, 1u);
+                tStart = q.CommittedRayT() + 1e-4;
+                continue;
+            }
+            hitRec.instPlusOne = idx + 1u;
+            uvHit = uv;
+            baryResidual = resid;
+            if (idx < push.instanceCount)
+            {
+                const RtgiProbeGridColor c = g_colors[idx];
+                Lsurface = float3(c.r, c.g, c.b);
+                InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
             }
             // 被遮挡部分：该方向"若没有这块几何时的天空辐亮度"（查表）。定位哨兵**必须记账**
-            // ——静默当 0 = 天空整项消失，正是本债要修的形态。
+            // ——静默当 0 = 天空整项消失，正是债-172 要修的形态。
             const uint cell = skyCellOf(rd.Direction);
             if (cell == kSkyLocateMiss)
                 InterlockedAdd(g_hitCounter[push.skyMissIndex].hits, 1u);
@@ -225,20 +270,20 @@ void main(uint3 tid : SV_DispatchThreadID)
             {
                 const RtgiSkyCell sc = g_skyCells[cell];
                 const float3 Lblocked = float3(sc.meanR, sc.meanG, sc.meanB);
-                const float3 d = rd.Direction;
+                const float3 dd = rd.Direction;
                 for (int l = 0; l < 9; ++l)
-                    accSkyBlocked[l] += Lblocked * sh9Basis(l, d);
+                    accSkyBlocked[l] += Lblocked * sh9Basis(l, dd);
             }
+            break;
         }
         g_hitInst[base + i] = hitRec;
-        if (hitRec.instPlusOne == 0u)
         {
-            RtgiProbeGridUV uvZero;  // miss 显式零（不依赖 buffer 初始化）
-            uvZero.u = 0.0;
-            uvZero.v = 0.0;
-            uvZero.baryResidual = 0.0;
-            uvZero.instPlusOne = 0u;
-            g_uvDebug[base + i] = uvZero;
+            RtgiProbeGridUV uvRec;  // 命中 = 最终存活命中；miss = 全零（显式写，不依赖 buffer 初始化）
+            uvRec.u = uvHit.x;
+            uvRec.v = uvHit.y;
+            uvRec.baryResidual = baryResidual;
+            uvRec.instPlusOne = hitRec.instPlusOne;
+            g_uvDebug[base + i] = uvRec;
         }
 
         const float3 d = rd.Direction;

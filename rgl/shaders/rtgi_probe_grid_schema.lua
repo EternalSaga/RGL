@@ -80,6 +80,17 @@ return {
                 { name = "objectIndex",     type = "uint", offset = 12 },
             },
         },
+        -- M1b：逐实例 MASK 判定输入（纹理段 id / cutoff / 是否 MASK）。
+        {
+            name = "RtgiProbeGridMask",
+            stride = 16,
+            attributes = {
+                { name = "textureId",   type = "uint",  offset = 0 },
+                { name = "alphaCutoff", type = "float", offset = 4 },
+                { name = "isMask",      type = "uint",  offset = 8 },
+                { name = "pad",         type = "uint",  offset = 12 },
+            },
+        },
         -- 逐射线 UV 通路记录（M1a）：u/v + 重心重建残差 + 命中哨兵。
         {
             name = "RtgiProbeGridUV",

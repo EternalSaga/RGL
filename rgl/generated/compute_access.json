@@ -130,7 +130,9 @@
         {"binding": 9, "param": "g_gridSurface", "access": "readWrite"},
         {"binding": 10, "param": "g_skyUnocc", "access": "read"},
         {"binding": 11, "param": "g_instances", "access": "read"},
-        {"binding": 12, "param": "g_uvDebug", "access": "readWrite"}
+        {"binding": 12, "param": "g_uvDebug", "access": "readWrite"},
+        {"binding": 13, "param": "g_masks", "access": "read"},
+        {"binding": 14, "param": "g_textures", "access": "read"}
       ]
     },
     {
