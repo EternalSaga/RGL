@@ -171,7 +171,8 @@ analytic:
 # 🔴 它守的是「schema **少声明**了引擎真会回的字段」这一侧：`just checks` 的面 6 只比 md↔schema，
 # 两边一起漏就看不出来——实测注入该缺陷（删掉 /resize 的 `frame` 声明 + `just reflect`）后
 # `checks --strict` 全绿，只有本脚本红且点名「实际 = [frame,height,ok,width] / 声明全量 = [height,ok,width]」。
-# 要真设备 + 起引擎（~20s）⟹ **不进 just gates**（gates 的无设备性质是刻意的），改处理函数回包后手敲。
+# 要真设备 + 起引擎（~20s）⟹ **不进 just gates**（gates 是收尾门，只收 headless 一次性检查；
+# 这条是逐端点交互式对拍，改处理函数回包后手敲）。
 rpc-live:
     @cmake --build {{ BUILD }} --target rgl
     @python3 tools/rpc_endpoints_live.py
@@ -180,7 +181,8 @@ rpc-live:
 # 跑两遍，逐格记 done / refusedAt / 快照差异；阳性对照（del/add highlight 必须真成）与
 # 可复现（两遍逐格相同）是量具自带判据，红 = 退出码 1 且读数不入账。输出进追加式台账
 # qa/log/decorate_matrix.jsonl（与 imgqa_calls.jsonl 同族）。
-# 🔴 不进 just gates：要真设备 + 起引擎，而 gates 的无设备性质是设计的一部分；入口在此，可发现。
+# 🔴 不进 just gates：要真设备 + 起引擎的**矩阵扫描**（多轮），而 gates 只收一次性 headless 检查；
+# 入口在此，可发现。
 # ⚠ 读 add 列之前先读输出里那句 caveat：「没实现」与「做不到」在矩阵读数里塌成同一个值。
 decorate-matrix:
     @cmake --build {{ BUILD }} --target rgl
@@ -308,7 +310,7 @@ install-hooks *ARGS="":
 pre-push:
     @python "{{ WORKSPACE }}/tools/hooks/pre-push" --no-stdin origin local-dryrun
 
-# 🔴 **四道门禁一条命令，逐条取退出码**（收尾 / 每组验收用）。为什么要有这条：
+# 🔴 **五道门禁一条命令，逐条取退出码**（收尾 / 每组验收用）。为什么要有这条：
 # `just checks 2>&1 | grep 汇总` 把退出码**吞成 grep 的 0**——管道只返回最后一段的状态，
 # 而"0 警告"那行无论有没有 ERROR 都会被 grep 打到（汇总行本身就在），于是红树看起来是绿的。
 # 2026-10-14 通宵单实测踩过：据此把一条 3-ERROR 的树 commit 了出去（后 amend 修）。
@@ -319,9 +321,26 @@ pre-push:
 # 而 imgqa 的 selftest 一旦异常退出会**连带其后所有测试一起不跑**——实测它坏过 4 个提交，
 # 期间三道门禁全绿。放 pre-push 钩子里不合适（钩子文档明写"慢钩子 = 人人心跳
 # `--no-verify`，别往我身上加东西"），所以进 gates：无改动时实测 ≈0s。
+# 第五步 `rtgi-gate-on`（2026-11-01）= 门开冒烟。**为什么它必须在门禁里**：三枚逐位锚
+# 全是"门关逐位不变"，门开路径不在任何门里——债-172 结案后实测抓到 counter buffer 缺
+# `eStorageBuffer`（VVL 11462、`errors=1`），而当时四步全绿。两个场景：bistro 出厂
+# （实时烘焙）+ proc_scene（烘焙 + 天空表 + GT 全链路）。要真设备（缺 = FAIL 不 SKIP，
+# 与 test-gpu 同口径）。
+rtgi-gate-on:
+    @if pgrep -cx rgl >/dev/null; then echo "🔴 有残留 rgl 进程（先 pkill）"; exit 1; fi
+    @just smoke --set rtgi.enabled=true
+    @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI"; exit 1; }
+    @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
+    @rm -f build/rgl/rt_gt_cells.bin
+    @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
+    @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
+    @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没跑烘焙"; exit 1; }
+    @test -s build/rgl/rt_gt_cells.bin || { echo "🔴 GT 总传输产物不在场（rtgi.reference 没真跑）"; exit 1; }
+    @echo "[rtgi-gate-on] 门开两场景全绿（实时烘焙 + GT 全链路）"
+
 gates:
-    @echo "[gates] build → test → tools-check → checks --strict（逐条取退出码，任一红则本条红）"
-    @rc=0; for r in build test tools-check "checks --strict"; do \
+    @echo "[gates] build → test → tools-check → checks --strict → rtgi-gate-on（逐条取退出码，任一红则本条红）"
+    @rc=0; for r in build test tools-check "checks --strict" rtgi-gate-on; do \
       if just $r >/tmp/rgl_gate.log 2>&1; then echo "  ok   just $r"; \
       else echo "  FAIL just $r —— 日志 /tmp/rgl_gate.log 末 25 行："; tail -25 /tmp/rgl_gate.log; rc=1; fi; \
     done; \

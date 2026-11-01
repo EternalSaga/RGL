@@ -393,12 +393,16 @@ std::expected<GtBounceCpuInputs, Error> buildGtBounceCpuInputs(const RtGtBounceI
 }
 
 /**
- * 跨路径诊断：与烘焙高档 `rtgi_grid_cells_r{R}.bin` 对拍（读产物，只用于报告；不参与本项计算）。
+ * 跨路径诊断：与烘焙高档 **surface** `rtgi_grid_cells_surface_r{R}.bin` 对拍（读产物，只用于
+ * 报告；不参与本项计算）。
+ * 🔴 必须用 surface 档：本函数比的是 GT **命中面项**；债-172 之后 `rtgi_grid_cells_r{R}.bin`
+ * 是 total（命中面 + 天空），拿它对拍会让"天空项在不在"被读成"跨路径不一致"（实测 max rel
+ * 9.91e-01，而同口径 surface 档 7.05e-08）。
  * @return 最大相对偏差；-1 = 文件缺失或尺寸不符（"没比"，不是"零偏差"）
  */
 double compareBounceWithBake(uint32_t samples, size_t probeCount,
 	const std::vector<RtgiProbeGridCell>& cells) {
-	const std::string name = fmt::format("rtgi_grid_cells_r{}.bin", samples);
+	const std::string name = fmt::format("rtgi_grid_cells_surface_r{}.bin", samples);
 	auto bytes = readFileBytes(name.c_str());
 	if (!bytes || bytes->size() != probeCount * sizeof(RtgiProbeGridCell))
 		return -1.0;

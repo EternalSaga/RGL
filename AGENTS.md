@@ -63,9 +63,12 @@ just cpu [--arms default,no-vvl --json f.json --compare f.json --list-arms]  # C
 just run-igpu / run-dgpu / run-intel   # 强制核显 / NVIDIA prime 独显 / Intel anv
 just test                # 单元测试（tests/，**无 GPU 无窗口**，毫秒级；排除 gpu 套件）
 just test-all / test-gpu # 含设备级原语用例（要真设备 + VVL；无设备**FAIL 不 SKIP**）
-just gates               # 四道门禁一条命令（build → test → tools-check → checks --strict，**逐条取
-                       # 退出码**）。第四步是债-133 补的：imgqa 是 EXCLUDE_FROM_ALL，而它的
-                       # selftest 一异常退出会**连带其后测试一起不跑**——实测坏过 4 个提交而三道全绿。
+just gates               # 五道门禁一条命令（build → test → tools-check → checks --strict →
+                       # rtgi-gate-on 门开冒烟，**逐条取退出码**）。第四步是债-133 补的：imgqa 是
+                       # EXCLUDE_FROM_ALL，而它的 selftest 一异常退出会**连带其后测试一起不跑**——实测
+                       # 坏过 4 个提交而三道全绿。第五步是 2026-11-01 补的：三枚锚全是"门关逐位不变"，
+                       # 门开路径不在任何门里——6-H 后实测 counter 描述符缺 STORAGE_BUFFER（VVL 11462、
+                       # errors=1）而四步全绿。门开冒烟要真设备（缺 = FAIL 不 SKIP）。
                        # 🔴 别拿 `just checks 2>&1 | grep 汇总` 判绿——管道只返回最后一段的状态
                        # ⟹ 退出码被吞成 grep 的 0，而"0 警告"那行有没有 ERROR 都会被打
 just install-hooks       # 装 pre-push 钩子（push 前跑 just test，实测 2s）；🔴 **每台机器 / 每个

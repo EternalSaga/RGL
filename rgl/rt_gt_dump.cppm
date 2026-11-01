@@ -316,7 +316,7 @@ void logGtBounceSummary(const GtBounceStats& s, uint32_t samples, uint32_t insta
 		: fmt::format("{:.2e}", bakeMaxRel);
 	logger->info("rtgt bounce: 探针 {} / 方向 R={} / 实例颜色 {} / 落盘 cells {} B + hits {} B + "
 		"总传输 {} B / 写入 {} / 内容未变跳过 {} / 重放 max rel={:.2e}（miss {} / hit {} / 越界 {}）"
-		" / 与烘焙高档 cells max rel={} / c0 min/mean/max={:.4f}/{:.4f}/{:.4f} / 耗时 {:.2f} ms",
+		" / 与烘焙高档 surface cells max rel={} / c0 min/mean/max={:.4f}/{:.4f}/{:.4f} / 耗时 {:.2f} ms",
 		s.probes, samples, instanceCount, dumped.cellsBytes, dumped.hitsBytes,
 		dumped.totalBytes, dumped.written, dumped.skipped, s.maxRel, s.missSamples, s.hitSamples,
 		s.outOfRange, bakeText, s.c0Min, s.c0Mean, s.c0Max, elapsedMs);
