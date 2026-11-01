@@ -221,8 +221,13 @@ float4 main(LightInput input) : SV_Target0
     //  mipRange=0 回落常 ambient——写在该函数注释里）
     // SSAO 施加点（configs/scene.lua `ao.in_lighting`）：true ⟹ 只乘 IBL 漫反射；
     // false ⟹ 恒 1.0，AO 照旧由 taa / ao_apply / tonemap 整图后乘（逐位不变）。
+    // ⚠ 必须走 `lerp(1, ao, ao.strength)` 这同一条式（与 taa.frag / ao_apply.frag /
+    //   tonemap.frag 逐字同口径）：ao pass 只在 strength=0 时写死 1.0，**strength 的 lerp
+    //   不在贴图里**——直接用 `ao` 原字节 = 无论配置写 0.1 还是 1.0 都按满强度施加
+    //   （2026-11-01 实测：strength=0.5 时比整图后乘更暗 11.3% 像素，strength=1.0 才一致）。
     const float aoVisibility = readAoInLighting() > 0.5
-        ? aoTexLight.SampleLevel(rtgiGridSampler, uv, 0.0).r : 1.0;
+        ? lerp(1.0, aoTexLight.SampleLevel(rtgiGridSampler, uv, 0.0).r, readAoStrength())
+        : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
         isVeg, env, shared.ambient, aoVisibility);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
