@@ -388,7 +388,7 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
  */
 
 void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	const AssetTable& assets, const RuntimeConfig& runtime, float tMax) {
+	const AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
@@ -400,6 +400,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = gridParamsFrom(runtime),
 		.tMax = tMax,
+		.skyHdrPath = skyHdr,  // 债-172：miss 回落的天空表从这张 env 建（空 = 输入非法）
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
@@ -912,7 +913,7 @@ int main() {
 		// 产物），先后无契约。tMax 与探针同源（Camera::farPlane，绝对层相机）。
 		if (vkDevice.rtgiEnabled()) {
 			runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
-				registry.ctx().get<Camera>().farPlane);
+				configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
 			// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 			registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
 		}

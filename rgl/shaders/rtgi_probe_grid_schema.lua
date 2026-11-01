@@ -77,6 +77,41 @@ return {
                 { name = "hits", type = "uint", offset = 0 },
             },
         },
+        -- 债-172：天空回落表的基面（20 条 × 三条边平面 = 9 个 float，36B 零 padding）。
+        {
+            name = "RtgiSkyBaseFace",
+            stride = 36,
+            attributes = {
+                { name = "p0x", type = "float", offset = 0 },
+                { name = "p0y", type = "float", offset = 4 },
+                { name = "p0z", type = "float", offset = 8 },
+                { name = "p1x", type = "float", offset = 12 },
+                { name = "p1y", type = "float", offset = 16 },
+                { name = "p1z", type = "float", offset = 20 },
+                { name = "p2x", type = "float", offset = 24 },
+                { name = "p2y", type = "float", offset = 28 },
+                { name = "p2z", type = "float", offset = 32 },
+            },
+        },
+        -- 债-172：天空回落表的细面（20·4^level 条 × 三条边平面 + 面均值 = 12 个 float，48B）。
+        {
+            name = "RtgiSkyCell",
+            stride = 48,
+            attributes = {
+                { name = "p0x", type = "float", offset = 0 },
+                { name = "p0y", type = "float", offset = 4 },
+                { name = "p0z", type = "float", offset = 8 },
+                { name = "p1x", type = "float", offset = 12 },
+                { name = "p1y", type = "float", offset = 16 },
+                { name = "p1z", type = "float", offset = 20 },
+                { name = "p2x", type = "float", offset = 24 },
+                { name = "p2y", type = "float", offset = 28 },
+                { name = "p2z", type = "float", offset = 32 },
+                { name = "meanR", type = "float", offset = 36 },
+                { name = "meanG", type = "float", offset = 40 },
+                { name = "meanB", type = "float", offset = 44 },
+            },
+        },
         -- 纹理平面暂存的一 texel（一个系数的 rgb + 恒 0 的 a；平面主序映射见 .slang 文件头）。
         {
             name = "RtgiProbeGridPlaneTexel",

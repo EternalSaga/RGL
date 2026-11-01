@@ -235,7 +235,10 @@ void reportGtL1(const GridCtx& c)
         std::printf("rtgi-grid L1：GT 总传输/命中面产物缺失（rtgi.reference 没开？）——本读数跳过\n");
         return;
     }
-    const float* rt = reinterpret_cast<const float*>(c.b->cellsHigh.data());
+    // 债-172：L1 比的是**交付形态**（命中面 + 天空）vs GT 总传输；surface 档没有天空，
+    // 拿它比会把天空份额读成"实时侧全错"。
+    const float* rt = reinterpret_cast<const float*>(
+        c.b->totalHigh.empty() ? c.b->cellsHigh.data() : c.b->totalHigh.data());
     const float* gt = reinterpret_cast<const float*>(c.b->gtTotalBytes.data());
     const float* sf = reinterpret_cast<const float*>(c.b->gtBounceBytes.data());
     const L1Normals normals;

@@ -34,6 +34,11 @@ struct RtgiProbeGridPush
                          //   两档共用一次 buffer 分配，各自读各自的槽位）
     float tMax;          // 射线远界（= camera.lua 的 far，与刀 4 探针同源）
     uint  rayFlags;      // VkRayFlagsKHR 位图（权威值见文件头；恒 0 = NONE，同刀 4 不赌绕序）
+    // 债-172：天空回落表的形状**由 CPU 用 push 传**（基面数 / 每基面细面数）⟹ 着色器里
+    // 没有第二份几何常数；改细分级数只改 env_sh 的 kSkyTableLevel（单测钉它）。
+    uint  skyBaseCount;      // 20（基面扫描上界）
+    uint  skyCellsPerBase;   // 4^level（64）
+    uint  skyMissIndex;      // 天空定位哨兵计数落在 g_hitCounter 的下标（CPU 传 2）
 };
 
 static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（出处在那边）
@@ -57,7 +62,47 @@ static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTM
                                                            //   发生在两档之后 ⟹ 文件 = 高档全量，
                                                            //   低档判据读它的前缀（同一批射线）。
 
+[[vk::binding(7)]] StructuredBuffer<RtgiSkyBaseFace> g_skyBase;   // 债-172：天空表基面（三边平面）
+[[vk::binding(8)]] StructuredBuffer<RtgiSkyCell> g_skyCells;      // 债-172：天空表细面（三边平面 + 面均值）
+[[vk::binding(9)]] RWStructuredBuffer<RtgiProbeGridCell> g_gridSurface;  // **只含命中面**的同形 cell
+[[vk::binding(10)]] StructuredBuffer<RtgiProbeGridPlaneTexel> g_skyUnocc;  // 未遮挡天空的 SH9（9 条，
+                                                           //   rgb = c_l；CPU 从**同一张 HDR 的精确
+                                                           //   等距柱状投影**算好，逐探针共享）
+                                                           //   （判据的"紧"臂：与闭式侧逐位可比；
+                                                           //    total − 它 = 天空项）
+
 [[vk::push_constant]] RtgiProbeGridPush push;
+
+/// 天空定位哨兵（无面命中）。0xFFFFFFFF 与"合法面号"不可能撞（表长 ~10³）。
+static const uint kSkyLocateMiss = 0xFFFFFFFFu;
+
+/// 方向 → 天空表细面号（与 `env_sh.cppm::icoSkyCellOf` **逐字同序**：基面 0..B 取第一个三平面
+/// 全过，再在该基面的细面里按同序取第一个）。两侧只共享上传上来的两份平面表 ⟹ 分箱与查询
+/// 不可能"各错一半还对得上"。容差 -1e-6 是必需的（顶点被 5 面共享，float 下差 1 ulp）。
+/// @return 细面下标；无面命中 = `kSkyLocateMiss`（调用方必须记账，**不许**当 0 用）
+uint skyCellOf(float3 d)
+{
+    for (uint b = 0u; b < push.skyBaseCount; ++b)
+    {
+        const RtgiSkyBaseFace f = g_skyBase[b];
+        if (dot(float3(f.p0x, f.p0y, f.p0z), d) >= -1e-6
+            && dot(float3(f.p1x, f.p1y, f.p1z), d) >= -1e-6
+            && dot(float3(f.p2x, f.p2y, f.p2z), d) >= -1e-6)
+        {
+            const uint first = b * push.skyCellsPerBase;
+            for (uint k = 0u; k < push.skyCellsPerBase; ++k)
+            {
+                const RtgiSkyCell c = g_skyCells[first + k];
+                if (dot(float3(c.p0x, c.p0y, c.p0z), d) >= -1e-6
+                    && dot(float3(c.p1x, c.p1y, c.p1z), d) >= -1e-6
+                    && dot(float3(c.p2x, c.p2y, c.p2z), d) >= -1e-6)
+                    return first + k;
+            }
+            return kSkyLocateMiss;
+        }
+    }
+    return kSkyLocateMiss;
+}
 
 /// 把 27 个 float 的累加器写进一条 cell（cell 字段是显式标量，见 rtgi_probe_grid.slang——
 /// 这里按 l·3+channel 的闭式下标写，一个字节偏移都不抄生成物之外的数）。
@@ -82,9 +127,19 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (probe >= push.probeCount)
         return;
 
-    float3 acc[9];
+    // (4π/R)：均匀球面 MC 的无偏归一化（∫_Ω ≈ 4π/R·Σ）。π 的字面量出处 = sh9.slang（对账钉住）。
+    const float scale = 4.0 * kSh9Pi / float(push.raysPerProbe);
+    float3 accSurface[9];   // **只含命中面**（判据的紧臂；total − 它 = 天空项）
+    float3 accSkyBlocked[9];  // 被遮挡的天空部分（只在命中射线上估，见下）
+    float3 acc[9];          // 总传输 = 命中面 + (未遮挡天空 − 被遮挡部分)
     for (int l = 0; l < 9; ++l)
-        acc[l] = float3(0.0, 0.0, 0.0);
+    {
+        accSurface[l] = float3(0.0, 0.0, 0.0);
+        accSkyBlocked[l] = float3(0.0, 0.0, 0.0);
+        // 未遮挡天空先按「除以 scale 之前」的形状进累加器（末尾统一乘 scale 写盘）。
+        const RtgiProbeGridPlaneTexel u = g_skyUnocc[l];
+        acc[l] = float3(u.r, u.g, u.b) / scale;  // 写盘时统一乘 scale ⟹ 这里先除回去
+    }
 
     const uint base = probe * push.rayStride;
     for (uint i = 0u; i < push.raysPerProbe; ++i)
@@ -100,9 +155,20 @@ void main(uint3 tid : SV_DispatchThreadID)
         q.TraceRayInline(g_tlas, push.rayFlags, 0xFFu, rd);
         q.Proceed();
 
-        // 决定 C：命中 = 被命中实例的 baseColor（常数发射面）；miss / 越界 index = 全黑
-        // （天空无 radiance——proc 场景"射线会打空"的真实读数第一次有了落点，§1.11.4 第一条）。
-        float3 L = float3(0.0, 0.0, 0.0);
+        // 决定 C：命中 = 被命中实例的 baseColor（常数发射面）；越界 index = 全黑。
+        //
+        // 债-172 的天空项**不在 miss 分支里**（这是一次口径修正，理由写在下面）：把天空写进
+        // miss 射线 = 「(4π/R)Σ_miss L̄_cell(d_i)Y_l(d_i)」，而这张 env 的太阳是 0.5°、能量
+        // 占全图 13%（最亮 10 texel）——1024 条共用方向里"有没有一条落进太阳面"是 ~Poisson 的
+        // （实测 75% 的探针一条都没有、25% 的探针吃到整颗太阳的均值）⟹ 逐探针误差 100%+，
+        // 且方向集所有探针共用 ⟹ 误差在探针间**不独立**，聚合也消不掉。
+        // 改成**天空 = 未遮挡天空 − 被遮挡部分**（减法契约的同一形状）：
+        //   ∫ V·L·Y dω = ∫ L·Y dω − ∫ (1−V)·L·Y dω
+        // 第一项**确定性地**给（CPU 从同一张 HDR 的精确投影算好，逐探针共享，`g_skyUnocc`）；
+        // 第二项只在**命中**射线上估：命中方向 = 被挡方向，而太阳在天上、几乎没有命中射线落
+        // 在那里 ⟹ 太阳的方差整个从估计量里消失。全开场景 = 精确的未遮挡 SH（零噪声），
+        // 全封闭场景 = 两项相消成 0——两个端点是构造性的。
+        float3 Lsurface = float3(0.0, 0.0, 0.0);
         RtgiProbeGridHitRec hitRec;  // 逐射线命中事实（0 = miss；k+1 编码让"打了 0 号实例"可分）
         hitRec.instPlusOne = 0u;
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -112,22 +178,40 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (idx < push.instanceCount)
             {
                 const RtgiProbeGridColor c = g_colors[idx];
-                L = float3(c.r, c.g, c.b);
+                Lsurface = float3(c.r, c.g, c.b);
                 InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
+            }
+            // 被遮挡部分：该方向"若没有这块几何时的天空辐亮度"（查表）。定位哨兵**必须记账**
+            // ——静默当 0 = 天空整项消失，正是本债要修的形态。
+            const uint cell = skyCellOf(rd.Direction);
+            if (cell == kSkyLocateMiss)
+                InterlockedAdd(g_hitCounter[push.skyMissIndex].hits, 1u);
+            else
+            {
+                const RtgiSkyCell sc = g_skyCells[cell];
+                const float3 Lblocked = float3(sc.meanR, sc.meanG, sc.meanB);
+                const float3 d = rd.Direction;
+                for (int l = 0; l < 9; ++l)
+                    accSkyBlocked[l] += Lblocked * sh9Basis(l, d);
             }
         }
         g_hitInst[base + i] = hitRec;
 
         const float3 d = rd.Direction;
         for (int l = 0; l < 9; ++l)
-            acc[l] += L * sh9Basis(l, d);
+            accSurface[l] += Lsurface * sh9Basis(l, d);
     }
 
-    // (4π/R)：均匀球面 MC 的无偏归一化（∫_Ω ≈ 4π/R·Σ）。π 的字面量出处 = sh9.slang（对账钉住）。
-    const float scale = 4.0 * kSh9Pi / float(push.raysPerProbe);
+    // 总传输 = 命中面累加 + 未遮挡天空 − 被遮挡部分（三项同尺度：前两项是 Σ，第三项也是 Σ）
+    for (int l = 0; l < 9; ++l)
+        acc[l] += accSurface[l] - accSkyBlocked[l];
+
     RtgiProbeGridCell cell;
     writeCell(cell, acc, scale);
     g_grid[probe] = cell;
+    RtgiProbeGridCell cellSurface;
+    writeCell(cellSurface, accSurface, scale);
+    g_gridSurface[probe] = cellSurface;
     // 平面主序写第二份（纹理平面暂存；映射 = rtgi_probe_grid.slang 文件头：平面 l 每探针一段
     // = (c_l.rgb, 0)，a 恒 0 = "未接消费者"的构造性证据）。
     for (int l = 0; l < 9; ++l)

@@ -78,7 +78,9 @@ void guardArtifactSizes(uint32_t probeCount, uint32_t raysLow, uint32_t raysHigh
         || n(b.raysBytes) != static_cast<size_t>(probeCount) * raysHigh * kGridRayBytes
         || n(b.hitsBytes) != static_cast<size_t>(probeCount) * raysHigh * 4u
         || n(b.cellsLow) != static_cast<size_t>(probeCount) * kGridCellBytes
-        || n(b.cellsHigh) != static_cast<size_t>(probeCount) * kGridCellBytes)
+        || n(b.cellsHigh) != static_cast<size_t>(probeCount) * kGridCellBytes
+        || n(b.totalLow) != static_cast<size_t>(probeCount) * kGridCellBytes
+        || n(b.totalHigh) != static_cast<size_t>(probeCount) * kGridCellBytes)
         throw std::runtime_error("rtgi-grid: 五件产物互推失败（不是同一次 run 的产物？尺寸 = "
                                  "探针×{12, 4R×24, 4R×4, 108, 108}）");
     if (summary.probes != probeCount || summary.raysLow != raysLow
@@ -133,6 +135,11 @@ void guardClearance(const std::vector<uint8_t>& probesBytes, uint32_t probeCount
 std::string gridCellsName(uint32_t rays)
 {
     return "rtgi_grid_cells_r" + std::to_string(rays) + ".bin";
+}
+
+std::string gridSurfaceCellsName(uint32_t rays)
+{
+    return "rtgi_grid_cells_surface_r" + std::to_string(rays) + ".bin";
 }
 
 std::vector<uint8_t> readGridBin(const std::string& path)

@@ -84,6 +84,19 @@ const std::vector<JudgmentInfo>& rtgiGridClosedFormJudgments()
             "· ② 逐探针判，不用全局最大值（那会让别的探针替它背红、也替它背绿）。",
             {"docs/rtgi批2_场景TLAS.md §1.11.2 决定 D（参考实现自身由 l=0 精确值钉住）",
              "变异实跑 M4（参考求积两档分辨率各改成 1×1）：本条红——读数见 docs/rtgi批2_场景TLAS.md §1.11"}},
+        {"rtgi-grid-sky", JudgmentFamily::Foundation,
+            "债-172：烘焙的**天空项**（total − surface）vs 闭式侧从 env HDR **独立**求的天空投影"
+            "（工具自己的等距柱状双线性取值，不 import env_sh——只改烘焙不改对岸 = 把「抄 0」换成"
+            "「抄表」，一个数都不会红）。比较域 = 10 法向辐照度（债-175：系数域近零分量做分母会"
+            "放大 1e-9），逐探针取 RMS 相对误差，判全局最大。\n"
+            "· 容差 = 表示误差上界 **10.56%**（债-173 ①g：均匀多面体 1280 面在烘焙自己的估计器下、"
+            "5° 太阳锥的半球误差）×2.4（逐探针×10 法向×3 通道的最坏格余量）。它是有偏项不是噪声，"
+            "加射线消不掉——所以必须显式写成容差。\n"
+            "· 另有两条**结构**判据（零容差）：有 miss 的探针里天空项恒 0 = 债-172 复发的直接读数；"
+            "全场无 miss = 判据恒真，点名不通过。",
+            {"docs/还债总账.md 债-172（修法四条）与债-173（10.56% 的出处）",
+             "tools/imgqa/selftest_rtgi_grid_replay.cpp：合成两探针（真天空投影已知）正例绿 + "
+             "把烘焙天空项清零必红（「miss 回落成黑」这个形态的现场）"}},
         {"rtgi-grid-gt-sky-visibility", JudgmentFamily::Foundation,
             "GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（方向 + contrib）与探针坐标，用"
             "`rtgiExpectHit` 的盒/理想球解析追交判可见性，按**同一张表**累加 SH，与 GPU 天空 cell 对拍。"

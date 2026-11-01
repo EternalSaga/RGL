@@ -281,7 +281,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
-    "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_context.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/camera_config_impl.cppm"
@@ -387,7 +388,9 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_assembly_tlas.cppm"   # 同上：TLAS 流分区 :tlas（buildTlas + 实例数组 helper + tlasDeviceAddress 出口）——刀 4 探针经它拿 TLAS 设备地址
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe.cppm"         # RTGI 刀 4：启动期一次性 ray query 命中探针（第一个追 TLAS 的消费者，要 VkDevice → rlgfx；接口 unit 不含 vk 类型）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
-    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱/契约 struct）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt.cppm"             # RTGI GT 刀 6-A：RT pipeline 骨架 + 启动期一次性追射线（要 VkDevice → rlgfx；接口 unit 不含 vk 类型，同 rtgi_probe 那条缝）

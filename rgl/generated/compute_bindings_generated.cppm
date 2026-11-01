@@ -121,8 +121,8 @@ namespace RGL {
 		{"g_hits", 2, true, true},
 	}};
 
-	// rtgi_probe_grid.comp.slang（7 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 7> kComputeBindings_rtgi_probe_grid_comp_slang{{
+	// rtgi_probe_grid.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_rtgi_probe_grid_comp_slang{{
 		{"g_tlas", 0, false, true},
 		{"g_rays", 1, false, true},
 		{"g_colors", 2, false, true},
@@ -130,6 +130,10 @@ namespace RGL {
 		{"g_hitCounter", 4, true, true},
 		{"g_planes", 5, true, true},
 		{"g_hitInst", 6, true, true},
+		{"g_skyBase", 7, false, true},
+		{"g_skyCells", 8, false, true},
+		{"g_gridSurface", 9, true, true},
+		{"g_skyUnocc", 10, false, true},
 	}};
 
 	// stream_fanout.comp.slang（3 个 descriptor-table-slot 参数）

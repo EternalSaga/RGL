@@ -323,6 +323,166 @@ export inline uint32_t skyCoarseGridIndex(uint32_t nx, uint32_t ny, glm::vec3 di
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 均匀多面体天空表（债-172 的修法；表示选型的五次修正 → docs/还债总账.md 债-173）
+//
+// 为什么需要：烘焙的 miss 射线要把「这个方向有多少天空光」带回来。直接按射线方向采真图
+// **不可用**——1024 条方向由 `gridGoldenRay(i)` 生成、只依赖 i（所有探针共用一组），太阳
+// 0.5° / 方向间距 11°，实测 c0 误差 72–77% 且**不随射线数收敛**（比值 0.94×）。
+// 付得起的解法 = 先把天空按**面积**压成若干近等面积的面，每条 miss 射线查它落在哪一面、
+// 取该面的平均辐亮度；SH 累加仍逐射线做（分段常数辐亮度，不是"整面能量堆到面心"）。
+// 均匀性是本质属性：经纬格子面积跨度大 ⟹ 没有任何分辨率能同时满足「格子别抹平太阳」与
+// 「每个格子摊得到方向」，实测半球误差 72%；二十面体细分 1280 面 10.56%（好 7 倍）。
+//
+// 面数 = 20·4^level（level 3 = 1280 ≈ 出厂 1024 条射线）。level 是**契约常数**：
+// 着色器按 `kSkyTableCellsPerBase` 算基面偏移，改它必须同步 `rtgi_probe_grid.comp.slang`。
+//
+// 🔴 定位判据的唯一真相源 = 本文件生成的平面表：CPU 分箱与着色器定位扫**同一组**三平面
+// （`p_k = v_k × v_{k+1}`，`dot(p_k, dir) ≥ 0` 三者全中 = 在该面内），平面原样上传进
+// StructuredBuffer ⟹ 着色器里没有第二份二十面体常数（本项目登记过的「两份事实各漂各的」）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 二十面体细分级数（3 ⟹ 20·4³ = 1280 面；契约常数，见上段）。
+/// 🔴 **为什么是 3 而不是 4**（实测，2026-11-01）：level 4（5120 面）把聚合误差从 26.8% 抬到
+/// 90.9%——细分让"含太阳的那一面"均值更大，而 1024 条共用方向落进它的概率同比缩小 ⟹ 太阳的
+/// Bernoulli 方差变大（同一根因：方向集不随探针变，所有探针一起翻车）。level 2（320 面）与
+/// level 3 持平（26.9%）⟹ 该误差的主项不是表的角分辨率，而是太阳的采样方差本身。
+export inline constexpr uint32_t kSkyTableLevel = 3u;
+/// 二十面体基面数（恒定 20；着色器第一级扫描上界）。
+export inline constexpr uint32_t kSkyTableBaseFaces = 20u;
+/// 每个基面的细面数 = 4^level（着色器按基面号 × 本值定偏移）。
+export inline constexpr uint32_t kSkyTableCellsPerBase = 1u << (2u * kSkyTableLevel);
+/// 总面数 = 20 × 4^level（1280）。
+export inline constexpr uint32_t kSkyTableCells = kSkyTableBaseFaces * kSkyTableCellsPerBase;
+
+/// 一个球面三角形的三条边平面（`p_k = v_k × v_{k+1}`；方向在该面内 ⟺ 三个点乘全 ≥ 0）。
+/** 一个球面三角形的三条边平面（`p_k = v_k × v_{k+1}`；方向在该面内 ⟺ 三个点乘全 ≥ 0）。 */
+export struct SkyTriPlanes {
+	glm::vec3 p0{0.0f};  ///< 边 (v0→v1) 的平面法线
+	glm::vec3 p1{0.0f};  ///< 边 (v1→v2)
+	glm::vec3 p2{0.0f};  ///< 边 (v2→v0)
+};
+
+/**
+ * 均匀多面体天空表（20 基面 + 20·4^level 细面）。
+ *
+ * 字段分开而不是塞一个 packed struct：几何/平面给「定位」用，`cellMean` 给「查辐亮度」用，
+ * 上游（引擎 / 闭式侧）各取所需；GPU 侧的两张 buffer 由调用点按契约逐字段搬。
+ */
+export struct IcoSkyTable {
+	std::vector<glm::vec3> verts;                     ///< 全部顶点（前 12 = 二十面体；其后 = 细分中点）
+	std::vector<std::array<uint32_t, 3>> cellVerts;   ///< 细面顶点下标（1280 × 3；诊断/立体角）
+	std::array<SkyTriPlanes, kSkyTableBaseFaces> base{};  ///< 基面平面（着色器第一级）
+	std::vector<SkyTriPlanes> cells;                  ///< 细面平面（基面主序：b·perBase + k）
+	std::vector<glm::vec3> cellMean;                  ///< 面均值辐亮度（能量加权，ΣL·dΩ/ΣdΩ）
+	std::vector<float> cellSolid;                     ///< 分箱 ΣdΩ（sr；Σ 全部 = 等距柱状求积的 4π）
+	uint32_t missBins = 0;  ///< 定位落哨兵的分箱数（**必须为 0**；非 0 = 覆盖有洞，见 filled）
+};
+
+/**
+ * 单位球面三角形立体角（Van Oosterom–Strackee；测试与诊断的独立第二实现——不读分箱累加，
+ * 只用三个顶点，抓「平面/顶点/分箱错位」）。
+ * @param a 单位方向 @param b 单位方向 @param c 单位方向
+ * @return 立体角（sr，恒正）
+ */
+export inline float skyTriSolidAngle(glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+	const float num = glm::dot(a, glm::cross(b, c));
+	const float den = 1.0f + glm::dot(a, b) + glm::dot(b, c) + glm::dot(c, a);
+	return std::abs(2.0f * std::atan2(num, den));
+}
+
+namespace skyTableDetail {
+
+/** 二十面体 12 顶点（黄金比坐标；与 `tools/rtgi_sky_ref.py` ①e 的 IC0 逐字同表）。 */
+inline constexpr std::array<std::array<float, 3>, 12> kIcoVerts{{
+	{-1.0f, 1.61803398875f, 0.0f}, {1.0f, 1.61803398875f, 0.0f},
+	{-1.0f, -1.61803398875f, 0.0f}, {1.0f, -1.61803398875f, 0.0f},
+	{0.0f, -1.0f, 1.61803398875f}, {0.0f, 1.0f, 1.61803398875f},
+	{0.0f, -1.0f, -1.61803398875f}, {0.0f, 1.0f, -1.61803398875f},
+	{1.61803398875f, 0.0f, -1.0f}, {1.61803398875f, 0.0f, 1.0f},
+	{-1.61803398875f, 0.0f, -1.0f}, {-1.61803398875f, 0.0f, 1.0f},
+}};
+
+/** 二十面体 20 个基面（顶点下标；与 `rtgi_sky_ref.py` ①e 的 IF0 逐字同表）。 */
+inline constexpr std::array<std::array<uint32_t, 3>, 20> kIcoFaces{{
+	{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11},
+	{1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
+	{3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9},
+	{4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1},
+}};
+
+/** 三条边平面（`p_k = v_k × v_{k+1}`；不归一化——判据只看符号）。 */
+inline SkyTriPlanes triPlanes(glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+	return SkyTriPlanes{.p0 = glm::cross(a, b), .p1 = glm::cross(b, c), .p2 = glm::cross(c, a)};
+}
+
+/**
+ * 点在球面三角形内的判据（three half-spaces）。
+ *
+ * ⚠ 容差 `-1e-6` 是**必需**的，不是宽松：二十面体的 12 个顶点方向被 5 个面共享，float 下
+ * 顶点与相邻平面会出现 1 ulp 的负值（实测 3/12 个顶点落哨兵）⟹ 覆盖出现针孔。棱/顶点上的
+ * 方向同时被邻面接受是**合法**的（取扫描序第一个），CPU 分箱与着色器必须用同一个容差。
+ */
+inline bool insideTri(const SkyTriPlanes& pl, glm::vec3 d) {
+	constexpr float kEps = -1e-6f;
+	return glm::dot(pl.p0, d) >= kEps && glm::dot(pl.p1, d) >= kEps
+		&& glm::dot(pl.p2, d) >= kEps;
+}
+
+}  // namespace skyTableDetail
+
+/**
+ * 方向 → 细面下标（`table.cells` 的下标；基面主序 = b·`kSkyTableCellsPerBase` + k）。
+ *
+ * 🔴 **着色器逐字复刻这条扫描**：基面 0..19 取第一个「三平面全 ≥ 0」，再在该基面的
+ * perBase 个细面里按同序取第一个。两侧唯一的共享事实是上传上去的那两份平面表
+ * （本函数与 shader 都只做点乘，不各自造几何）⟹ 分箱与查询不可能"各错一半还对得上"。
+ *
+ * @param table 表（平面已填）
+ * @param dir 方向（**单位**向量；非单位不重归一化——调用方保证）
+ * @return 细面下标；无面命中（数值退化 / 非有限输入）= `kSkyTableCells` 哨兵
+ */
+export inline uint32_t icoSkyCellOf(const IcoSkyTable& table, glm::vec3 dir) {
+	const float len2 = glm::dot(dir, dir);
+	// 零向量对任何平面都"在边界上"（点乘全 0）⟹ 不先挡就会静默落进 0 号面
+	if (!std::isfinite(len2) || len2 <= 0.0f)
+		return kSkyTableCells;
+	for (uint32_t b = 0; b < kSkyTableBaseFaces; ++b)
+		if (skyTableDetail::insideTri(table.base[b], dir)) {
+			const uint32_t first = b * kSkyTableCellsPerBase;
+			for (uint32_t k = 0; k < kSkyTableCellsPerBase; ++k)
+				if (skyTableDetail::insideTri(table.cells[first + k], dir))
+					return first + k;
+			return kSkyTableCells;  // 基面命中而细面全不中 = 几何/平面表坏了（哨兵）
+		}
+	return kSkyTableCells;
+}
+
+/**
+ * 建表（实现住 `env_sh:impl` 分区——接口 BMI 不含函数体；先例 = rtgi_bake 的 :impl）。
+ * @param src 解码图 @param boxFactor 分箱块边长（0/1 = 逐 texel）
+ * @return 表（几何 + 逐面均值；未填图的空表 `icoSkyTableFilled` 为 false）
+ */
+export IcoSkyTable buildIcoSkyTable(const DecodedImageF& src, uint32_t boxFactor = 16u);
+
+/**
+ * 表是否已被真正填过（分箱立体角之和 ≈ 4π）。
+ * 用途：把「locator 全 miss 导致整张表为 0」与「天空本来就是黑的」分开——前者是接线 bug，
+ * 后者是合法配置；两者在逐面均值上长得一模一样。
+ * @param table 表 @param tolerance 相对容差（ΣΩ/4π − 1 的绝对值上界）
+ * @return true = 覆盖完整（可当天空表用）
+ */
+export inline bool icoSkyTableFilled(const IcoSkyTable& table, float tolerance = 1e-3f) {
+	if (table.missBins != 0u)
+		return false;  // 有分箱没落进任何面 = 覆盖有洞（4π 和可能只差一点点，抓不到）
+	double sum = 0.0;
+	for (const float s : table.cellSolid)
+		sum += s;
+	const double fourPi = 4.0 * 3.14159265358979323846;
+	// 第二项是**等距柱状中点求积**的误差，不是覆盖误差：H 行时 ≈ (π/H)²/24（2048 行 ≈ 1e-7）。
+	return std::abs(sum / fourPi - 1.0) <= static_cast<double>(tolerance);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 天空方向的**确定性分层逆 CDF 采样**（GT 一期机制；裁决依据 → docs/rtgi_gt_参考路径追踪.md §5d）
 //
 // 为什么必须是它（三条都来自实测，不是偏好）：

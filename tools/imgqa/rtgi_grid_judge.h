@@ -16,6 +16,7 @@
 //   `rtgi_grid.h`，是为了不让它们出现在别的仪器的可见面上。
 //
 #include "rtgi_grid.h"
+#include "rtgi_sky_field.h"
 
 #include <array>
 #include <cstdint>
@@ -93,6 +94,8 @@ struct GridCtx {
     Baseline* b = nullptr;
     const RtgiReplayResult* replay = nullptr;
     std::vector<RtgiExactProbe>* exact = nullptr;
+    /// 闭式侧天空场（债-172；空 = 没读 HDR，天空判据点名"未评"）
+    const RtgiSkyField* skyField = nullptr;
 };
 
 // ── 正半判据（每条一个函数：红了直接知道是哪一层；实现全在 rtgi_grid_judge.cpp）──
@@ -107,6 +110,10 @@ Verdict judgeReference(const GridCtx& c, const std::vector<uint8_t>& probesBytes
 Verdict verdictForCellBound(const CellRun& cellRun);
 Verdict judgeNontrivial(const GridCtx& c, const CellRun& accum, uint64_t hitTotal,
     uint64_t ambiguous);
+/// 债-172：**天空项判据**——烘焙的 `total − surface` vs 闭式侧从 HDR 独立求的天空投影
+/// （10 法向辐照度域；容差 = 表示误差上界 10.56% × 2.4，推导在该函数实现处）。
+Verdict judgeSky(const GridCtx& c);
+
 /// GT 天空项的**独立可见性**判据（刀 6-C）：吃 GT 的采样表 + 解析追交，与 GPU 天空 cell 对拍。
 /// 两侧同一张表 ⟹ 求积噪声相消，判的只有"可见性 + 累加"；缝隙带（理想球 vs 内接网格）进上界。
 Verdict judgeGtSky(const GridCtx& c);

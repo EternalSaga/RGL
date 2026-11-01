@@ -52,14 +52,15 @@ struct GridDumpResult {
 };
 
 /**
- * 落五件（全走 `writeIfChanged` = 内容变了才换文件；为什么"哈希输入跳过"不行 → rtgi_probe_impl
+ * 落七件（全走 `writeIfChanged` = 内容变了才换文件；为什么"哈希输入跳过"不行 → rtgi_probe_impl
  * 的 writeIfChanged 头注释，§1.8 的因果只写那一份）。文件名里的 R/4R 是**判据可读性**的一部
  * 分：闭式侧按配置 rays_per_probe 与 kGridRayMultiplier 推出两个文件名，对不上 = 大声抛。
  */
 GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 	const std::vector<glm::dvec3>& probes, const std::vector<RtgiProbeRay>& rays,
 	const std::vector<uint32_t>& hitInst, const std::vector<float>& cellsA,
-	const std::vector<float>& cellsB) {
+	const std::vector<float>& cellsSurfaceA, const std::vector<float>& cellsB,
+	const std::vector<float>& cellsSurfaceB) {
 	GridDumpResult out;
 	bool changed = false;
 	const auto tally = [&](const std::string& name, bool ok) {
@@ -70,6 +71,11 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 	};
 	const std::string nameA = fmt::format("rtgi_grid_cells_r{}.bin", p.raysPerProbe);
 	const std::string nameB = fmt::format("rtgi_grid_cells_r{}.bin",
+		p.raysPerProbe * kGridRayMultiplier);
+	// 债-172：只含命中面的同形 cell（判据紧臂）。有它，"命中面项仍然逐位可对拍"这条性质
+	// 在 miss 回落到天空之后依然成立——否则闭式侧拿 total 去对"面项闭式"必然对不上。
+	const std::string nameSA = fmt::format("rtgi_grid_cells_surface_r{}.bin", p.raysPerProbe);
+	const std::string nameSB = fmt::format("rtgi_grid_cells_surface_r{}.bin",
 		p.raysPerProbe * kGridRayMultiplier);
 	// 🔴 探针坐标必须先**具名持有**再取 span：`asBytes(narrowPositions(probes))` 直接把
 	// asBytes 的返回值存进 auto 变量，会让那个 vector 临时量在语句结束就析构，span 悬空到
@@ -84,6 +90,8 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 		writeIfChanged("rtgi_grid_hits.bin", asBytes(hitInst), changed));
 	tally(nameA, writeIfChanged(nameA.c_str(), asBytes(cellsA), changed));
 	tally(nameB, writeIfChanged(nameB.c_str(), asBytes(cellsB), changed));
+	tally(nameSA, writeIfChanged(nameSA.c_str(), asBytes(cellsSurfaceA), changed));
+	tally(nameSB, writeIfChanged(nameSB.c_str(), asBytes(cellsSurfaceB), changed));
 	return out;
 }
 

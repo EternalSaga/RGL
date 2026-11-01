@@ -582,9 +582,14 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         ? projectRoot() + "/rgl/data/procedural_presets.lua"
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
-    loadEntities(parseLuaFile(configDir + "/scene.lua"), presets, facts);
-    const LuaValue camera = parseLuaFile(configDir + "/camera.lua");
-    facts.tMax = needNum(camera, "far", "camera.lua");
+    const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
+    loadEntities(sceneRoot, presets, facts);
+    // 债-172：environment.hdr（缺段 = 无环境 ⟹ 天空判据点名"无天空可判"）
+    if (const auto* envT = sceneRoot.find("environment"); envT != nullptr)
+        if (const auto* hdr = envT->find("hdr");
+            hdr != nullptr && hdr->kind == LuaValue::Kind::String)
+            facts.envHdr = hdr->str;
+    facts.tMax = needNum(parseLuaFile(configDir + "/camera.lua"), "far", "camera.lua");
     if (facts.tMax <= 0.0)
         throw std::runtime_error("camera.lua: far 必须 > 0");
     loadGridParams(configDir, facts);

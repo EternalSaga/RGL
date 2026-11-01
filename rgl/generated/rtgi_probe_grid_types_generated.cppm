@@ -86,6 +86,54 @@ namespace RGL {
     };
     static_assert(sizeof(RtgiProbeGridCounter) == 4, "Size of C++ struct RtgiProbeGridCounter does not match shader reflection!");
 
+    export struct RtgiSkyBaseFace {
+        float p0x;
+        float p0y;
+        float p0z;
+        float p1x;
+        float p1y;
+        float p1z;
+        float p2x;
+        float p2y;
+        float p2z;
+    };
+    static_assert(sizeof(RtgiSkyBaseFace) == 36, "Size of C++ struct RtgiSkyBaseFace does not match shader reflection!");
+    static_assert(offsetof(RtgiSkyBaseFace, p0y) == 4, "Field RtgiSkyBaseFace.p0y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p0z) == 8, "Field RtgiSkyBaseFace.p0z offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p1x) == 12, "Field RtgiSkyBaseFace.p1x offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p1y) == 16, "Field RtgiSkyBaseFace.p1y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p1z) == 20, "Field RtgiSkyBaseFace.p1z offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p2x) == 24, "Field RtgiSkyBaseFace.p2x offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p2y) == 28, "Field RtgiSkyBaseFace.p2y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyBaseFace, p2z) == 32, "Field RtgiSkyBaseFace.p2z offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiSkyCell {
+        float p0x;
+        float p0y;
+        float p0z;
+        float p1x;
+        float p1y;
+        float p1z;
+        float p2x;
+        float p2y;
+        float p2z;
+        float meanR;
+        float meanG;
+        float meanB;
+    };
+    static_assert(sizeof(RtgiSkyCell) == 48, "Size of C++ struct RtgiSkyCell does not match shader reflection!");
+    static_assert(offsetof(RtgiSkyCell, p0y) == 4, "Field RtgiSkyCell.p0y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p0z) == 8, "Field RtgiSkyCell.p0z offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p1x) == 12, "Field RtgiSkyCell.p1x offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p1y) == 16, "Field RtgiSkyCell.p1y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p1z) == 20, "Field RtgiSkyCell.p1z offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p2x) == 24, "Field RtgiSkyCell.p2x offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p2y) == 28, "Field RtgiSkyCell.p2y offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, p2z) == 32, "Field RtgiSkyCell.p2z offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, meanR) == 36, "Field RtgiSkyCell.meanR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, meanG) == 40, "Field RtgiSkyCell.meanG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyCell, meanB) == 44, "Field RtgiSkyCell.meanB offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridPlaneTexel {
         float r;
         float g;

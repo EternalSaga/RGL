@@ -125,14 +125,20 @@ namespace RGL {
         uint32_t counterIndex;
         float tMax;
         uint32_t rayFlags;
+        uint32_t skyBaseCount;
+        uint32_t skyCellsPerBase;
+        uint32_t skyMissIndex;
     };
-    static_assert(sizeof(RtgiProbeGridPush) == 28, "Size of C++ struct RtgiProbeGridPush does not match shader reflection!");
+    static_assert(sizeof(RtgiProbeGridPush) == 40, "Size of C++ struct RtgiProbeGridPush does not match shader reflection!");
     static_assert(offsetof(RtgiProbeGridPush, raysPerProbe) == 4, "Field RtgiProbeGridPush.raysPerProbe offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, rayStride) == 8, "Field RtgiProbeGridPush.rayStride offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, instanceCount) == 12, "Field RtgiProbeGridPush.instanceCount offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, counterIndex) == 16, "Field RtgiProbeGridPush.counterIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, tMax) == 20, "Field RtgiProbeGridPush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridPush, rayFlags) == 24, "Field RtgiProbeGridPush.rayFlags offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, skyBaseCount) == 28, "Field RtgiProbeGridPush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, skyCellsPerBase) == 32, "Field RtgiProbeGridPush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridPush, skyMissIndex) == 36, "Field RtgiProbeGridPush.skyMissIndex offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiProbePush {
         uint32_t pixelWidth;

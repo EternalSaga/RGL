@@ -228,8 +228,14 @@ float4 main(LightInput input) : SV_Target0
     const float aoVisibility = readAoInLighting() > 0.5
         ? lerp(1.0, aoTexLight.SampleLevel(rtgiGridSampler, uv, 0.0).r, readAoStrength())
         : 1.0;
+    // 🔴 债-172 裁决（docs/rtgi_gt_参考路径追踪.md §3.1 第二行）：烘焙自本刀起 **miss 回落
+    // 到天空**（均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL
+    // 漫反射必须**整项移除**（否则双计），剩下的 IBL 只有镜面。GI 门关（grid.x=0）⟹ 权重 1.0
+    // ⟹ 逐位不变（三枚出厂锚）。
+    const bool giConsumed = readRtgiParams().grid.x > 0.5;
+    const float iblDiffuseWeight = giConsumed ? 0.0 : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, aoVisibility);
+        isVeg, env, shared.ambient, aoVisibility, iblDiffuseWeight);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
     // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **不乘 SSAO**：SSAO 只作用在「还没被
     // GI 记账的天空/环境光」上；GI 这一项是另一条间接项（docs/rtgi_gt_参考路径追踪.md §3.2）。

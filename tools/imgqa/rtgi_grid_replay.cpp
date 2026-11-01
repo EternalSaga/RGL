@@ -27,6 +27,8 @@
 
 #include "rtgi_grid.h"
 
+#include "rtgi_sky_field.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -154,12 +156,34 @@ size_t sigmaN(bool withVariance, uint32_t probeCount)
     return withVariance ? static_cast<size_t>(probeCount) * 9 * 3 : 0;
 }
 
+/**
+ * 债-172：真天空项的**被遮挡部分** `∫(1−V)·L·Y`（只累命中射线；未遮挡项由 `projectSH9`
+ * 一次性给出）。抽出来 = 认知复杂度红线（replayProbe 的职责是"逐射线分类 + 两套累加"）。
+ * @param gpuInstPlusOne GPU 报的命中事实（0 = miss；非 0 = 被挡）
+ */
+void accumulateSkyBlocked(RtgiReplayProbe& out, const RtgiRay& ray, uint32_t gpuInstPlusOne,
+    uint32_t p, double scale, const RtgiSkyField* sky)
+{
+    if (sky == nullptr || gpuInstPlusOne == 0u)
+        return;
+    ++out.skyRays[p];
+    const double d[3] = {ray.dx, ray.dy, ray.dz};
+    double L[3] = {0.0, 0.0, 0.0};
+    sky->sample(d, L);
+    for (uint32_t l = 0; l < kGridCoefCount; ++l) {
+        const double y = rtgiSh9Basis(static_cast<int>(l), d);
+        for (int ch = 0; ch < 3; ++ch)
+            out.sky[static_cast<size_t>(p) * kGridCoefCount + l][ch] += L[ch] * y * scale;
+    }
+}
+
 /// 一枚探针：逐条射线解析追交 + 分类计数 + 两套累加。从 replayTier 抽出（外层管"哪一档、
 /// 什么布局"，这层管"一枚探针"）。
 void replayProbe(RtgiReplayProbe& out, std::vector<double>& sum1, std::vector<double>& sum2,
     const std::vector<RtgiRay>& rays, const std::vector<uint32_t>& hitInst,
     const std::vector<RtgiInstanceGeom>& geom, double tMax, uint32_t instanceCount, uint32_t p,
-    uint32_t raysPerProbe, uint32_t diskStride, double scale, bool withVariance)
+    uint32_t raysPerProbe, uint32_t diskStride, double scale, bool withVariance,
+    const RtgiSkyField* sky)
 {
     for (uint32_t i = 0; i < raysPerProbe; ++i) {
         const size_t g = static_cast<size_t>(p) * diskStride + i;
@@ -170,6 +194,7 @@ void replayProbe(RtgiReplayProbe& out, std::vector<double>& sum1, std::vector<do
         out.orderTie[p] += o.tie ? 1u : 0u;
         accumulateRay(out, sum1, sum2, rays[g], o, static_cast<size_t>(p) * kGridCoefCount, scale,
             withVariance);
+        accumulateSkyBlocked(out, rays[g], hitInst[g], p, scale, sky);
     }
 }
 
@@ -180,10 +205,12 @@ void replayProbe(RtgiReplayProbe& out, std::vector<double>& sum1, std::vector<do
 void replayTier(const std::vector<RtgiRay>& rays, const std::vector<uint32_t>& hitInst,
     uint32_t probeCount, uint32_t raysPerProbe, uint32_t diskStride,
     const std::vector<RtgiInstanceGeom>& geom, double tMax, uint32_t instanceCount,
-    RtgiReplayProbe& out, bool withVariance)
+    RtgiReplayProbe& out, bool withVariance, const RtgiSkyField* sky)
 {
     out.fromGpu.assign(static_cast<size_t>(probeCount) * kGridCoefCount, {});
     out.replay.assign(static_cast<size_t>(probeCount) * kGridCoefCount, {});
+    out.skyRays.assign(probeCount, 0u);
+    out.sky.assign(static_cast<size_t>(probeCount) * kGridCoefCount, {});
     out.uncertain.assign(probeCount, 0u);
     out.badHit.assign(probeCount, 0u);
     out.orderTie.assign(probeCount, 0u);
@@ -196,7 +223,7 @@ void replayTier(const std::vector<RtgiRay>& rays, const std::vector<uint32_t>& h
     const double scale = kFourPi / static_cast<double>(raysPerProbe);
     for (uint32_t p = 0; p < probeCount; ++p)
         replayProbe(out, sum1, sum2, rays, hitInst, geom, tMax, instanceCount, p, raysPerProbe,
-            diskStride, scale, withVariance);
+            diskStride, scale, withVariance, sky);
     if (!withVariance)
         return;
     finishSigma(out, sum1, sum2, probeCount, raysPerProbe);
@@ -284,9 +311,21 @@ void rtgiGridReferenceTier(const double probePos[3], const std::vector<RtgiInsta
     }
 }
 
+/// 天空项收口：`sky = 未遮挡 SH − 被遮挡部分`（减法契约；两侧同一个代数）。
+void applySkyUnoccluded(RtgiReplayResult& r,
+    const std::array<std::array<double, 3>, 9>& unocc)
+{
+    for (auto* arm : {&r.low, &r.high})
+        for (size_t p = 0; p < arm->sky.size() / kGridCoefCount; ++p)
+            for (uint32_t l = 0; l < kGridCoefCount; ++l)
+                for (uint32_t ch = 0; ch < 3; ++ch)
+                    arm->sky[p * kGridCoefCount + l][ch]
+                        = unocc[l][ch] - arm->sky[p * kGridCoefCount + l][ch];
+}
+
 RtgiReplayResult rtgiGridReplay(const std::vector<RtgiRay>& rays,
     const std::vector<uint32_t>& hitInst, uint32_t probeCount, uint32_t raysPerProbe,
-    const std::vector<RtgiInstanceGeom>& geom, double tMax)
+    const std::vector<RtgiInstanceGeom>& geom, double tMax, const RtgiSkyField* sky)
 {
     uint32_t instanceCount = 0;
     for (const auto& g : geom)
@@ -294,9 +333,11 @@ RtgiReplayResult rtgiGridReplay(const std::vector<RtgiRay>& rays,
     const uint32_t diskStride = raysPerProbe * kGridRayMultiplier;  // 落盘布局 = 每探针 4R 条
     RtgiReplayResult r;
     replayTier(rays, hitInst, probeCount, raysPerProbe, diskStride, geom, tMax, instanceCount,
-        r.low, false);
+        r.low, false, sky);
     replayTier(rays, hitInst, probeCount, raysPerProbe * kGridRayMultiplier, diskStride, geom, tMax,
-        instanceCount, r.high, true);
+        instanceCount, r.high, true, sky);
+    if (sky != nullptr)
+        applySkyUnoccluded(r, sky->projectSH9());
     return r;
 }
 

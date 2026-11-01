@@ -124,7 +124,11 @@
         {"binding": 3, "param": "g_grid", "access": "readWrite"},
         {"binding": 4, "param": "g_hitCounter", "access": "readWrite"},
         {"binding": 5, "param": "g_planes", "access": "readWrite"},
-        {"binding": 6, "param": "g_hitInst", "access": "readWrite"}
+        {"binding": 6, "param": "g_hitInst", "access": "readWrite"},
+        {"binding": 7, "param": "g_skyBase", "access": "read"},
+        {"binding": 8, "param": "g_skyCells", "access": "read"},
+        {"binding": 9, "param": "g_gridSurface", "access": "readWrite"},
+        {"binding": 10, "param": "g_skyUnocc", "access": "read"}
       ]
     },
     {

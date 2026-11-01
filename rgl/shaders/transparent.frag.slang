@@ -94,8 +94,11 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Targe
     EnvParams env = readEnvParams();        // @48 intensity / @52 mipRange
     // 透明像素不消费屏幕空间 AO（SSAO 的深度核只认识不透明几何；透明段也不在 AO pass
     // 的深度里）⟹ aoVisibility 恒 1.0。AO 仍由 tonemap/taa 按下游的整图路径施加。
+    // 透明段**不消费** RTGI 网格（9 枚 3D 纹理只绑在 light 条目上）⟹ diffuseWeight 恒 1.0：
+    // 「GI 含天空 ⟹ 移除漫反射 IBL」这条只对 deferred 不透明像素成立。边界与理由 →
+    // docs/rtgi_gt_参考路径追踪.md §3.3（透明段的 GI 消费是独立一刀）。
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, 1.0);
+        isVeg, env, shared.ambient, 1.0, 1.0);
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

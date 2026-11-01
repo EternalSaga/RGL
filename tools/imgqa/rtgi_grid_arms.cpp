@@ -186,7 +186,9 @@ RerunResult rerunWithShiftedPreset(const GridSensitivityInput& in)
     deleteGridArtifacts(in.runDir, in.raysHigh / kGridRayMultiplier, in.raysHigh);
     const std::string logSens = runGridEngine(in.profile, in.runDir);
     (void)logSens;  // 本臂不解析汇总行：它判的是两次 cells 的**差**，日志里没有它需要的数
-    const auto cellsNew = readGridBin(in.runDir + "/" + gridCellsName(in.raysHigh));
+    // 债-172：与基线臂同口径 = **只含命中面**的 cells（颜色只影响命中面；total 还含天空，
+    // 拿它去对"颜色改动的精确预测"会把天空项算成偏差——两侧读错一个文件就是 6900/6912 红）。
+    const auto cellsNew = readGridBin(in.runDir + "/" + gridSurfaceCellsName(in.raysHigh));
     const auto hits2Bytes = readGridBin(in.runDir + "/" + kGridHitsName);
     // ② Δρ 从**重读的 facts** 取（引擎吃的就是那份文件；用文本里的 delta 反推 = 第二个来源）。
     //    🔴 必须在还原之前读——还原之后它就不是"引擎刚吃过的那份"了。

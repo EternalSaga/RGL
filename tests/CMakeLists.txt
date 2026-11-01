@@ -63,6 +63,7 @@ set(RGL_TEST_SOURCES
     test_env_sh.cppm            # 债-141 工作包 1（被测 = rgl/env_sh.cppm）：LUT 逐项对闭式 EOTF / 常数 faces 闭式尺度 + 高阶纯噪声 / faces 与等距柱状同尺度（②）/ srgb 旗标语义（①）+ 反向半边 / 面序契约（Vulkan 层序）
     test_env_sh_band_gain.cppm  # 债-175 量具的引擎侧旋钮（被测 = rgl/env_sh.cppm 的三带增益）：恒等档逐位 + applied 早退自证（阳性锚点先铺哨兵再回读）/ 三条单带映射各配反向半边 / 九格全钉（三带三个倍率，认每一格属于哪一带）/ isIdentity 是 == 不是容差 / 🔴 接线唯一（源树对账：镜面文件与 .slang 零命中）
     test_sky_coarse_grid.cppm   # 债-173（被测 = rgl/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridIndex）：🔴 逐格定位钉序钉轴（转置/对调/纬度翻转/经度反号四类漂移，聚合量一位不变也能红）/ 常数场闭式 / 能量守恒 / ΣΩ=4π / 全零与暗格反向 / 1×1 与细于 texel 的退化（空格不许 NaN）/ 钳制口径（上界**不许**钳、下界必须钳）/ 早退哨兵正反两半
+    test_sky_table.cppm          # 债-172 修法（被测 = env_sh 的均匀多面体天空表）：1280 面铺装 ΣΩ=4π / 细面按基面分组 / 定位是划分（含非有限输入落哨兵）/ 常数场逐面均值 / 单 texel 太阳能量守恒 / 空图未填 / golden 方向集估计 vs projectRadianceSH9
     test_render_origin.cppm     # 相对坐标批 3 立、批 5 第 1 刀改写（originSystem 已删，原点生产者 = projectionSystem）：RenderOrigin 默认 = 门关画像 / 门关铺垃圾→恰为逐位零 + view 逐位不变 / 🔴 门开原点闭式 + 每分量落在 G 格上 / 🔴 精度收益（ULP 比值，非「非零」）/ 🔴 两条粒度路径一致 + G·2、G/2 区分力守卫 / 🔴 粒度 NaN 必须抛且消息点名 coordinate.rebase（反向半边：粒度正常不许抛）/ 幂等（= 第 2 刀跨进程复现的进程内对应物）
     test_taa_cross_frame.cppm   # 相对坐标批 4 第一刀 taaSystem **接线**判据：门关 motion 逐位 = 改前纯旋转比 / 🔴 ΔO 方向（两原点传反=变号）/ prevOrigin 帧尾推进 / 原点差不被 historyValid·motion_compensation 门掉（velocity 链不吃门）/ 自旋+移动原点对上按定义算的两帧世界坐标
     test_view_light_rebase.cppm # 相对坐标批 4 第二刀 view/eyePos/灯位置三出口接线判据：门关逐位 = 改前 lookAt/收窄式 / 🔴 精度收益锚（1e6 处平移列塌缩 + sub-ULP 区分力守卫钉「先减后收窄」）/ 三出口同空间（闭式 + view·eyePos 跨出口）/ 不漏改（origin≠0 三处都变）/ projectionSystem 接线正反两半（view 吃原点、near/far 不吃）

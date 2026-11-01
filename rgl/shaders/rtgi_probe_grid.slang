@@ -91,3 +91,44 @@ struct RtgiProbeGridPlaneTexel
     float b;  // @8
     float a;  // @12 恒 0
 };            // 16B
+
+// 【RtgiSkyBaseFace / RtgiSkyCell】债-172 修法：烘焙 miss 射线的**天空回落表**（均匀多面体，
+// 20 个二十面体基面 × 4^level 个细面；level = 3 ⟹ 1280 面）。为什么不是"直接采真图"：
+// 1024 条 golden 方向只依赖 i（所有探针共用一组），太阳 0.5° 根本打不中，直接采样 c0 误差
+// 72–77% 且**不随射线数收敛**；表把天空按面积压成近等面积的面，miss 射线查所在面的均值。
+//
+// 契约只有几何事实（三边平面 + 面均值辐亮度），**面数/分组由 push 传**（`skyBaseCount` /
+// `skyCellsPerBase`）⟹ 着色器里没有第二份几何常数，改 level 只改 CPU 侧
+// `env_sh.cppm::kSkyTableLevel`（单测钉它）。布局 = 纯标量 4B 对齐、零 padding（同本文件
+// 其余契约的红线）。
+//
+// 定位判据（两侧同一条）：方向 d 在面内 ⟺ dot(p_k, d) ≥ -1e-6（p_k = v_k × v_{k+1}）。
+// 容差是必需的：二十面体顶点被 5 个面共享，float 下会差 1 ulp（否则覆盖出现针孔）。
+struct RtgiSkyBaseFace
+{
+    float p0x;  // @0   边 (v0→v1) 的平面法线 = v0 × v1
+    float p0y;  // @4
+    float p0z;  // @8
+    float p1x;  // @12  边 (v1→v2)
+    float p1y;  // @16
+    float p1z;  // @20
+    float p2x;  // @24  边 (v2→v0)
+    float p2y;  // @28
+    float p2z;  // @32
+};              // 36B = 9×float
+
+struct RtgiSkyCell
+{
+    float p0x;    // @0   细面的三条边平面（同上的构造，顶点是归一化后的细分点）
+    float p0y;    // @4
+    float p0z;    // @8
+    float p1x;    // @12
+    float p1y;    // @16
+    float p1z;    // @20
+    float p2x;    // @24
+    float p2y;    // @28
+    float p2z;    // @32
+    float meanR;  // @36  面均值辐亮度（能量加权：Σ(L·dΩ)/ΣdΩ，线性域、未乘 intensity）
+    float meanG;  // @40
+    float meanB;  // @44
+};                // 48B = 12×float

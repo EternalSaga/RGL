@@ -216,6 +216,13 @@ export struct RtgiBakeInput {
 	RtgiGridParams params;
 	/** 射线远界（= `Camera::farPlane`，米；与刀 4 探针同源）。 */
 	float tMax = 0.0f;
+	/**
+	 * 🔴 债-172：环境 HDR 路径（= `scene.lua` 的 `environment.hdr`，CWD 相对）。
+	 * 烘焙用它建**均匀多面体天空表**——miss 射线回落成 0 等于"远处天空那一次弹射整个消失"
+	 * （bistro 87.1% 的射线打空）。烘焙链路**自己解码**（同 `rt_gt_sky`：每条离线/启动期
+	 * 链路各自解码，不共享产物）；空 = 输入非法（宁可拒跑，不许静默退回全黑天空）。
+	 */
+	std::string skyHdrPath;
 };
 
 /**

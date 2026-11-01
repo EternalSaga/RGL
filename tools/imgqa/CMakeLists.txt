@@ -503,6 +503,9 @@ add_executable(imgqa
     rtgi_grid_engine.cpp
     rtgi_grid_judge.cpp
     rtgi_grid_weak.cpp
+    # 债-172：闭式侧天空场（工具第二实现；不 import env_sh）+ 天空项判据。
+    rtgi_sky_field.cpp
+    rtgi_sky_judge.cpp
     rtgi_grid.cpp
     rtgi_grid_arms.cpp)
 

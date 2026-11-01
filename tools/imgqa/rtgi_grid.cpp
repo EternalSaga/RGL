@@ -33,6 +33,8 @@
 // 理由 + guard 出处）住 `judgments_table_rtgi_grid.cpp`，`imgqa check` 可查。
 
 #include "rtgi_grid.h"
+
+#include "rtgi_sky_field.h"
 #include "rtgi_grid_judge.h"
 
 #include <algorithm>
@@ -64,8 +66,12 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.probesBytes = readGridBin(run + "/" + kGridProbesName);
     b.raysBytes = readGridBin(run + "/" + kGridRaysName);
     b.hitsBytes = readGridBin(run + "/" + kGridHitsName);
-    b.cellsLow = readGridBin(run + "/" + gridCellsName(c.raysLow));
-    b.cellsHigh = readGridBin(run + "/" + gridCellsName(c.raysHigh));
+    // 债-172：`cells*` = **只含命中面**（旧口径，紧臂/精确臂/单调性/参考臂照旧吃它）；
+    // `total*` = 命中面 + 天空（真实交付形态，只给天空判据与 L1 读数用）。
+    b.cellsLow = readGridBin(run + "/" + gridSurfaceCellsName(c.raysLow));
+    b.cellsHigh = readGridBin(run + "/" + gridSurfaceCellsName(c.raysHigh));
+    b.totalLow = readGridBin(run + "/" + gridCellsName(c.raysLow));
+    b.totalHigh = readGridBin(run + "/" + gridCellsName(c.raysHigh));
     // GT 天空项三件（rtgi.reference 门开才落盘；见 stageGridProfile 的第三参数）。
     b.gtSamplesBytes = readGridBin(run + "/rt_gt_sky_samples.bin");
     b.gtProbesBytes = readGridBin(run + "/rt_gt_sky_probes.bin");
@@ -211,8 +217,8 @@ int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const 
     b.probesBytes = readGridBin(run + "/" + kGridProbesName);
     b.raysBytes = readGridBin(run + "/" + kGridRaysName);
     b.hitsBytes = readGridBin(run + "/" + kGridHitsName);
-    b.cellsLow = readGridBin(run + "/" + gridCellsName(b.summary.raysLow));
-    b.cellsHigh = readGridBin(run + "/" + gridCellsName(b.summary.raysHigh));
+    b.cellsLow = readGridBin(run + "/" + gridSurfaceCellsName(b.summary.raysLow));
+    b.cellsHigh = readGridBin(run + "/" + gridSurfaceCellsName(b.summary.raysHigh));
     deleteAllGridArtifacts(run);  // 决定 I：字节已进内存，盘上不留（抛路径除外——残档是 rc 3 的现场）
 
     const RtgiGridParams* cfg = facts.grid.present ? &facts.grid : nullptr;
@@ -301,7 +307,18 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     runBaselineArm(c, run, profile);
     RtgiReplayResult replay;
     c.replay = &replay;
-    replay = rtgiGridReplay(base.rays, base.hitInst, c.probeCount, c.raysLow, geom, facts.tMax);
+    // 债-172：闭式侧的真天空（工具自己的等距柱状取值；不 import env_sh）。
+    RtgiSkyField skyField;
+    bool haveSky = false;
+    if (!facts.envHdr.empty()) {
+        skyField = RtgiSkyField::load(run + "/" + facts.envHdr);
+        haveSky = true;
+        std::printf("rtgi-grid 天空场：%s（%d×%d）\n", facts.envHdr.c_str(), skyField.width,
+            skyField.height);
+    }
+    c.skyField = haveSky ? &skyField : nullptr;
+    replay = rtgiGridReplay(base.rays, base.hitInst, c.probeCount, c.raysLow, geom, facts.tMax,
+        c.skyField);
     uint64_t hitTotal = 0;
     for (uint32_t p = 0; p < c.probeCount; ++p)
         hitTotal += replay.high.hits[p];
@@ -322,6 +339,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
     Verdict refSelf;
     vs.push_back(judgeReference(c, base.probesBytes, refProbes, conv, refSelf, cellBound));
     vs.push_back(refSelf);
+    vs.push_back(judgeSky(c));    // 债-172：烘焙天空项 vs 闭式侧独立真天空
     vs.push_back(judgeGtSky(c));  // 刀 6-C：GT 天空项的独立可见性（同一张采样表）
     vs.push_back(verdictForCellBound(cellBound));
     vs.push_back(judgeNontrivial(c, accum, hitTotal, ambiguous));

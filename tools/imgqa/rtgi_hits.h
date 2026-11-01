@@ -82,6 +82,9 @@ struct RtgiSceneFacts {
     bool fullyModeled = false;            ///< 全部 entity 都是 proc 预设且无 cube ⟹ 全量对拍
     std::string weakReason;               ///< 非全量时的原因（点名第一条不可建模的 entity）
     RtgiGridParams grid;                  ///< 刀 5 的网格参数（缺子表 = present false）
+    /// 债-172：`scene.lua environment.hdr`（空 = 场景没有环境贴图 ⟹ 天空项判据拒跑，
+    /// 不许把"没天空"读成"天空项对"）。
+    std::string envHdr;
 };
 
 /// 读一份配置目录的场景事实（scene.lua + camera.lua + runtime.lua 的 rtgi.grid）+ 预设数据档。

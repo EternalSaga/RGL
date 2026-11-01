@@ -184,6 +184,10 @@ struct RtgiReplayProbe {
     /// 反半的"逐格比较"必须与正半吃**同一个内存形态**，否则反半红的位置说明不了正半）。
     std::vector<std::array<double, 3>> fromGpu;  ///< 探针×9（GPU 报的命中 → MC 累加）
     std::vector<std::array<double, 3>> replay;   ///< 探针×9（解析追交的命中 → MC 累加）
+    /// 探针×9：**真天空**（miss 射线按 HDR 逐方向取值）的 MC 累加（债-172）。与上面两套
+    /// 并列而不是相加：烘焙的 total − surface 要跟它比；surface 臂仍与 miss=0 的旧口径逐位可比。
+    std::vector<std::array<double, 3>> sky;
+    std::vector<uint32_t> skyRays;               ///< 每探针 miss 射线数（天空项非平凡性的分母）
     std::vector<double> sigma;                   ///< 探针×9×3 的样本 σ（高档才有）
     std::vector<uint32_t> uncertain;             ///< 每探针缝隙带射线数（容差推导输入）
     std::vector<uint64_t> badHit;                ///< 每探针"GPU 命中不在候选集"的射线数（红）
@@ -194,9 +198,11 @@ struct RtgiReplayResult {
     RtgiReplayProbe low;   ///< 每探针前 R 条
     RtgiReplayProbe high;  ///< 每探针全量 4R 条
 };
+/// @param sky 真天空场（债-172；`nullptr` = 不做天空累加，`sky` 数组保持空）
 RtgiReplayResult rtgiGridReplay(const std::vector<RtgiRay>& rays,
     const std::vector<uint32_t>& hitInst, uint32_t probeCount, uint32_t raysPerProbe,
-    const std::vector<RtgiInstanceGeom>& geom, double tMax);
+    const std::vector<RtgiInstanceGeom>& geom, double tMax,
+    const struct RtgiSkyField* sky = nullptr);
 
 /// 逐格判定（正半主判据 + 反半共用同一个算子）：GPU cell vs `fromGpu` 累加，容差 =
 /// `rtgiGridTightTol`（唯一公式，注入器共用）。
@@ -340,6 +346,8 @@ inline constexpr const char* kGridRaysName = "rtgi_grid_rays.bin";
 inline constexpr const char* kGridHitsName = "rtgi_grid_hits.bin";
 /// cells 文件名（R/4R 两档；`rays` 传错 = 读不到文件 = 大声抛，不静默读到旧档）。
 [[nodiscard]] std::string gridCellsName(uint32_t rays);
+/// 只含命中面的 cells 文件名（债-172；`rtgi_grid_cells_surface_r{R}.bin`）。
+[[nodiscard]] std::string gridSurfaceCellsName(uint32_t rays);
 
 /// 引擎汇总行的读数（格式唯一出处 = rtgi_bake_dump.cppm::logGridSummary）。
 struct GridLogSummary {
@@ -351,7 +359,10 @@ struct GridLogSummary {
 /// 一次基线会话的读盘面（五件产物 + 解码后的射线/命中 + 汇总行读数）。住头 = 引擎会话层
 /// （rtgi_grid_engine.cpp）的三道守卫要按字段名读它，而它的生命周期归基线臂。
 struct Baseline {
+    /// `cellsLow/High` = **只含命中面**（判据的紧臂口径，与 miss=0 时代的读数逐位可比）；
+    /// `totalLow/High` = 命中面 + 天空（债-172 起的真实交付形态；消费者是 renderer 与 L1 读数）。
     std::vector<uint8_t> probesBytes, raysBytes, hitsBytes, cellsLow, cellsHigh;
+    std::vector<uint8_t> totalLow, totalHigh;
     /// GT 天空项三件（刀 6-C 的新判据输入；rtgi.reference 门开时才有）
     std::vector<uint8_t> gtSamplesBytes, gtProbesBytes, gtSkyCellsBytes;
     std::vector<uint8_t> gtTotalBytes, gtBounceBytes;  // 刀 6-E：L1 读数（总传输 / 命中面）
