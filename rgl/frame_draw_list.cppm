@@ -101,7 +101,7 @@ static_assert(sizeof(ShadowMeshletDrawArgs) == 12,
  * 也正是「把行表语义漏进盲执行器」（ECS 规范 4）的入口。
  */
 export struct MdiShadowSegment {
-	uint32_t cascadeIndex = 0;      // 阴影图分块号（c1..c3——c0 恒旧路径，§18.6）
+	uint32_t cascadeIndex = 0;      // 阴影图分块号（0..k-1；2026-11-01 起含 c0，见 §18.6 修订）
 	uint32_t firstRow = 0;          // 本段在**一个帧槽 slice 内**的起始行号（行序 = 候选序）
 	uint32_t rowCount = 0;          // 本段行数（= 本帧可切候选数，各级联同值；含 gcX=0 空行）
 	uint32_t taskCount = 0;         // 本段 task 数 = Σ gcX（唯一产地 = 构建侧锚，见上）
@@ -325,7 +325,8 @@ export struct FrameDrawList {
 	// 序号连续才是自然的；拼一个向量 + 边界数组与 calls/transparentStart 的现有风格一致。
 	// 长度固定为 kSceneShadowCascadeCount + 1，未启用的级区间为空（段边界相等 → 该 pass 零 draw）。
 	std::array<uint32_t, kSceneShadowCascadeCount + 1> shadowBoundaries{};
-	// ★M-1b 真 MDI：阴影段每级联的**行表段**（一生效级联一条，c0 恒旧路径不进表）。与
+	// ★M-1b 真 MDI：阴影段每级联的**行表段**（一生效级联一条，**从 c1 起**——c0 的 draw 由
+	// 逐条支路发，不进 MDI 行表：多 draw 合并的收益在近级不抵一条 draw 的编排成本）。与
 	// shadowCalls 的关系：本向量非空时，shadowCalls 的 c1..c3 段里**每一条**管线=MDI 条目的
 	// DrawCall（drawCount>1）都对应本表同 cascadeIndex 的段；执行器录制期先逐段 upload 落
 	// GPU，再盲执行 shadowCalls（MDI 分支读 DrawCall 自带的同源 pair 字段，不自算偏移）。

@@ -344,6 +344,47 @@ float shadowDepthBiasNdc(std::span<const ShadowVolume> volumes) {
 }
 
 /**
+ * 级联几何的只读回显（INFO；**值变了才打**，所以静止机位只有一行、运动时按需刷）。
+ *
+ * 为什么要有它：诊断「阴影随相机变」的每一次调查都先要这三个数——**每级的光空间半径 r**、
+ * **该级正交深度跨度**、以及由跨度换算出的**世界域深度偏置**。它们在别处都没有回显，
+ * 只能靠读代码重算一遍，而重算一次就是一次口径分叉（本项目最贵的形态）。
+ * 🔴 `biasWorld_c = biasNdc × 该级跨度`：biasNdc 是**按级 0 标定**的单个值，所以除级 0 之外
+ * 每一级的物理偏置都与名义值（`kShadowDepthBiasWorld`）不等——这一行就是让那个偏差可见。
+ * @param volumes 本帧各级光空间体 @param splits 写进 scene data 的选级分界
+ * @param biasNdc 写进 scene data 的 NDC 域偏置 @param near/far 量化后的阴影视锥近远界
+ */
+static void logShadowGeometry(std::span<const ShadowVolume> volumes, const glm::vec4& splits,
+    float biasNdc, float near, float far) {
+    auto* logger = RLLogger::getInstance();
+    if (!logger || volumes.empty())
+        return;
+    static std::array<float, 16> last{};
+    static bool logged = false;
+    std::array<float, 16> cur{};
+    cur[0] = near;
+    cur[1] = far;
+    cur[2] = biasNdc;
+    for (size_t c = 0; c < volumes.size() && c < 4; ++c) {
+        cur[3 + c] = volumes[c].xyRadius;
+        cur[7 + c] = volumes[c].tMax - volumes[c].tMin;
+        cur[11 + c] = splits[static_cast<glm::length_t>(c)];
+    }
+    if (logged && cur == last)
+        return;
+    last = cur;
+    logged = true;
+    logger->info("shadow: 级联几何 near={:.4f} far={:.4f} biasNdc={:.6f}（世界域 {:+.3f} mm @级0）",
+        near, far, biasNdc, static_cast<double>(biasNdc) * static_cast<double>(cur[7]) * 1000.0);
+    for (size_t c = 0; c < volumes.size() && c < 4; ++c) {
+        const double span = static_cast<double>(volumes[c].tMax) - volumes[c].tMin;
+        logger->info("shadow:   c{} r={:.4f} m 跨度={:.4f} m 偏置世界域 {:+.3f} mm split={:.4f}",
+            c, volumes[c].xyRadius, span, static_cast<double>(biasNdc) * span * 1000.0,
+            cur[11 + c]);
+    }
+}
+
+/**
  * 定义（接口声明与 @param 契约见 render_list.cppm；12.3d 接缝 = shadowPassEnabled
  * 显式入参取代内部单例读取，调用点传形态决策表的 `drawAtlas`；forceCascade 同走入参，
  * 判据 = 写进 scene data 的 splits 字节，见下方填写处）。
@@ -422,6 +463,8 @@ void fillShadowData(FrameDrawList& out, float shadowNear, float shadowFar,
     // 净负作用已删，槽位恒 0 不动布局 —— 理由见 shadow.slang STEP 2.5 权衡表。
     out.sceneData.shadowEvssmConst
         = {kEvssmExponent, 0.0f, static_cast<float>(evssm.minFootprintTexels), 0.0f};
+    logShadowGeometry(volumes, out.sceneData.shadowSplits,
+        out.sceneData.shadowParams.x, shadowNear, shadowFar);
 }
 
 /**

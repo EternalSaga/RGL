@@ -145,7 +145,7 @@ export struct MeshletLodScan {
  *
  * ## `count == 0` 是合法的「不切」，不是错误
  * 与 `ClusterRangeTable` 的「无簇产物实例 = 全 0 条目 = 天然零 group」同形：该 objectSlot 的
- * 阴影 draw 走旧路径（c0 恒旧路径与本字段无关）。真把它当错误会在「场景里混有无产物资产」的
+ * 阴影 draw 走旧路径（逐级都一样，与级号无关）。真把它当错误会在「场景里混有无产物资产」的
  * 合法形态上误杀整张表——对账（装配层 auditShadowLod）钉的是**另一件事**：资产**有**
  * `shadowMeshletPipelineIndex`（烘焙期按产物写回）却 `count == 0` = 表与烘焙分家 = 半切，
  * 那才是错误。

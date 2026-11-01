@@ -510,6 +510,52 @@ bool Renderer::izbDumpDue() const {
 	return from != 0 && izbFrameNo >= from && (izbFrameNo - from) % 30 == 0;
 }
 
+/**
+ * 定义见 vkrenderer.cppm 的声明（`replayIzbMaskSegment` 的循环体，拆出 = 认知复杂度红线）。
+ *
+ * 口径（旧形态唯一正确解）：push 前 8B 原样 = `ShadowDrawArgs`(objectIndex, cascadeIndex)，
+ * 追加 4B gridDim；管线按源条目的 `slotVertex` 换成 izb_mask 形态；task 数沿用源 draw 的
+ * `groupCount`（旧 mesh 管线的 groupCount = ceil(tri / kTrianglesPerGroup)，与 mask 管线同契约）。
+ * @return true = 画了一条；false = 不是旧形态（12B 簇 draw）或 mask 条目未建（门关）
+ */
+/**
+ * 定义见 vkrenderer.cppm 的声明。
+ *
+ * 2026-11-01：c0 改用簇路径后，shadow0 段里出现 **12B push 的簇 draw**。本重放只认旧形态
+ * （8B push + 按 vertexSlot 换 mask 条目 + groupCount = ceil(tri/kTrianglesPerGroup) 的口径）
+ * ⟹ 12B 那条喂进去 = 用错的 group 数重放错的几何，而画面可能只表现为"IZB 遮得少了"（静默）。
+ * 故跳过并**出声一次**：IZB 出厂 off，且这条路径本来就不覆盖簇段（两条结构性缺陷 →
+ * docs/shadow_routes_plan.md §7）。
+ */
+void Renderer::warnIzbClusterSegmentOnce(const DrawCall& call) {
+	if (izbClusterSegWarned || call.pushData.empty() || call.pushData.size() == sizeof(ShadowDrawArgs))
+		return;
+	izbClusterSegWarned = true;
+	if (auto* lg = RLLogger::getInstance())
+		lg->warn("izb: shadow0 段含簇 draw（12B push）——IZB mask 重放只覆盖旧形态，"
+			"这些投影体不进 mask（非静默：本条只打一次）");
+}
+
+bool Renderer::replayOneIzbMaskDraw(vk::raii::CommandBuffer& cmd, const DrawCall& call,
+	uint32_t gridDim) {
+	if (call.pushData.size() < sizeof(ShadowDrawArgs))
+		return false;  // 契约破裂防御（同 replayClonedPass 的越界跳策略）
+	if (call.pushData.size() != sizeof(ShadowDrawArgs))
+		return false;  // 12B 簇 draw：调用方出声（见 replayIzbMaskSegment 的注释）
+	const auto maskIdx = registry.izbMaskEntryFor(registry.entry(call.pipeline).bindings.slotVertex);
+	if (!maskIdx)
+		return false;  // 门关（条目未建）
+	const auto& entry = registry.entry(*maskIdx);
+	std::array<std::byte, 12> push{};
+	std::ranges::copy_n(call.pushData.begin(), 8, push.begin());
+	*reinterpret_cast<uint32_t*>(push.data() + 8) = gridDim;
+	cmd.pushDataEXT(vk::PushDataInfoEXT(entry.pushDataSet,
+		vk::HostAddressRangeConstEXT(push.data(), push.size())));
+	entry.pipeline.bindShaders(cmd);
+	cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
+	return true;
+}
+
 void Renderer::replayIzbMaskSegment(vk::raii::CommandBuffer& cmd, const FrameDrawList& list) {
 	const auto seg = segmentSpan(shadowDrawSource(0), list);
 	if (seg.empty()) {
@@ -539,23 +585,11 @@ void Renderer::replayIzbMaskSegment(vk::raii::CommandBuffer& cmd, const FrameDra
 	if (conservative)
 		cmd.setConservativeRasterizationModeEXT(vk::ConservativeRasterizationModeEXT::eOverestimate);
 	uint32_t maskDraws = 0;  // 批 9.5：本段 draw 数（循环外一次性入账，热循环只多一次自增）
-	for (const auto& call : seg) {
-		if (call.pushData.size() < sizeof(ShadowDrawArgs))
-			continue;  // 契约破裂防御（同 replayClonedPass 的越界跳策略）
-		const auto maskIdx =
-			registry.izbMaskEntryFor(registry.entry(call.pipeline).bindings.slotVertex);
-		if (!maskIdx)
-			continue;  // 门关（条目未建）
-		const auto& entry = registry.entry(*maskIdx);
-		std::array<std::byte, 12> push{};
-		std::ranges::copy_n(call.pushData.begin(), 8, push.begin());
-		*reinterpret_cast<uint32_t*>(push.data() + 8) = gridDim;
-		cmd.pushDataEXT(vk::PushDataInfoEXT(entry.pushDataSet,
-			vk::HostAddressRangeConstEXT(push.data(), push.size())));
-		entry.pipeline.bindShaders(cmd);
-		cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
-		++maskDraws;
-	}
+	for (const auto& call : seg)
+		if (replayOneIzbMaskDraw(cmd, call, gridDim))
+			++maskDraws;
+		else
+			warnIzbClusterSegmentOnce(call);
 	profilerAddDraws(maskDraws);  // 批 9.5：IZB mask 重放段（= shadow0 全量重放的 draw 数）
 	// OVERESTIMATE 复原必须在 mask pass 内（动态态命令不可出 renderpass；light/tonemap
 	// 继承 DISABLED = 与默认等值，实测该路径无红线扰动）

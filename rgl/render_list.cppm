@@ -195,14 +195,15 @@ export double rebaseOriginGranularity(const glm::mat4& proj, float nearPlane, fl
  *
  * 为何要两段：光空间盒的 Z 下界依赖**全部投影体**的 AABB，而剔除要用这个盒——顺序上必须
  * 先知道盒才能判"谁在盒内"。候选表只存标量，1591 个 primitive 也只有几十 KB。
- * 簇路径三字段（★18-B2）：`meshletPipeline == kInvalidPipelineIndex` = **本图元不切**
- * （c0 恒旧路径与本字段无关；c1..c3 只在它有效时才走簇管线）。
+ * 簇路径三字段（★18-B2）：`meshletPipeline == kInvalidPipelineIndex` = **本图元不切**（逐级都走
+ * 旧 mesh 管线）。⚠ 2026-11-01 起**级号不再是判据**：可切就四级都切（含 c0）——级号参与判据
+ * 会让同一块表面在两级得到不同答案（有影 / 没影），那就是随相机前后平移的级间硬缝。
  */
 export struct ShadowCandidate {
 	glm::vec3 center;     // 世界球心
 	float radius;         // 世界球半径
 	uint32_t objectSlot;  // = MeshRef.objectSlot（push.objectIndex）
-	uint32_t pipeline;    // = asset.shadowPipelineIndex（旧 mesh 管线，c0 恒用、回落也用）
+	uint32_t pipeline;    // = asset.shadowPipelineIndex（旧 mesh 管线：不可切 / 无簇产物回落用）
 	uint32_t groups;      // = asset.groupCount（旧管线的 task 数）
 	// ── 簇路径（★18-B2 远级联 LOD）：发射条件四条 → collectShadowCasters ──
 	uint32_t meshletPipeline = kInvalidPipelineIndex;  ///< = asset.shadowMeshletPipelineIndex（无效 = 不切）
@@ -351,7 +352,8 @@ export std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(
 /**
  * 候选 × 逐级光空间体 → 阴影 draw 清单（★18-B2 抬为可测接缝，同上先例）。级主序、级内
  * 实体迭代序；**draw 条数与切不切无关**（原位换管线形状：只换 draw 内容，不增减）。
- * c0 恒旧路径（8B push）；c1..c3 且候选可切 → 簇管线 + meshletTaskCount(簇数) + 12B push。
+ * 候选**可切就逐级都切**（含 c0，2026-11-01 起）→ 簇管线 + meshletTaskCount(簇数) + 12B push；
+ * 不可切（无簇产物 / doubleSided / 门关）→ 旧 mesh 管线 + 8B push。级号**不参与**判据。
  * @param shadowMeshletArgs 出参：填 ShadowMeshletDrawArgs（帧局部存储，生命周期同 pushData；
  *        调用方**必须在实体循环之前** resize 到位——循环内 realloc = 先前 span 悬空）
  * @param shadowMeshletPinnedArgs 出参：N10 P3 钉段 draw 的 12B push（🔴 **必须是另一块存储**：

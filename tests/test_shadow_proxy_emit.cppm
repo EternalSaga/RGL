@@ -17,10 +17,15 @@ module;
  * 看不出"多发的这条到底是不是钉段那一段"（它画的簇是常规段的子集，depth-only 图集下甚至
  * 大概率不改变任何纹素）。
  *
- * ## 🔴 draws 上限是 3 段而不是 4 段（c0 恒旧路径）
- * 任务书那条「13 prim × 3 = 39 而不是 52」的机器形态就在正向用例里：c0 那一条 draw 走的是
- * 旧管线（8B push，IZB mask 重放按 8B 读它），钉段与它**无关**。写死成"逐级都多一条"会让
- * c0 也多发 = 白付 1/4 的 draws 且把 IZB 重放的 push 尺寸契约踩坏。
+ * ## 🔴 draws 上限是**逐级相同**的 1+1（2026-11-01 改；原形态是「c0 恒旧路径 ⟹ 上限 ×3」）
+ * 钉段原本只挂在 c1..c3，c0 走旧管线（8B push）⟹ 曾有「13 prim × 3 = 39 而不是 52」那条
+ * 预算式。改因 = 用户报障「前后移动时有一条接缝在前后移动」的根因：**钉段补画的细遮体只在
+ * c1..c3 有影，c0 没有** ⟹ c0/c1 分界（= 等视深面 = 直线）两侧是「没影 | 有影」，缝随相机平移。
+ * 修法 = 四级同一套几何（可切即切、含 c0），于是每级都是「主条 + 钉段条」。
+ * 代价 = c0 多付每条钉段候选 1 条 draw（本仓实测 c0 242 → 247 条），换来级间不再分家。
+ * ⚠ **IZB 的 push 尺寸契约因此多了一条外部约束**：`replayIzbMaskSegment` 只重放旧形态（8B
+ * push）的 draw，12B 的簇 draw 现在会被它**跳过并出声**（IZB 出厂 off，且已因两条结构性缺陷
+ * 被 gate_lint 警示——那条路径本来就不覆盖簇段）。
  *
  * ## 输入形态（不依赖 GPU / 不依赖真产物）
  * 与 `test_shadow_lod_emit` 同法：光空间体手工搭（view = identity、t 范围 ±1e6、只让
@@ -123,7 +128,7 @@ ShadowCandidate makeSwitchable(uint32_t slot, uint32_t pinnedStart, uint32_t pin
 	cd.center = glm::vec3 { 0.0f, 0.0f, 0.0f };
 	cd.radius = 0.5f;
 	cd.objectSlot = slot;
-	cd.pipeline = 7u;      // 旧管线（c0 恒用它）
+	cd.pipeline = 7u;      // 旧管线（不可切候选 / 无簇产物回落用它）
 	cd.groups = 9u;
 	cd.meshletPipeline = 21u;  // 可切
 	cd.meshletGroups = 5u;     // 选级簇数（主条 task = ×2）
@@ -211,17 +216,14 @@ TEST_CASE("shadowTexelSize：闭式 = 2·XY 半宽 / 图集**单块**边长（�
 
 // ─── emit：第二条 draw 的形状 ───────────────────────────────────────────────────
 
-TEST_CASE("emit：过 texel 门的钉段候选 → c0 恒一条、c1..c3 各两条（draws 上限 ×3 不是 ×4）") {
+TEST_CASE("emit：过 texel 门的钉段候选 → 四级各两条（上限逐级相同，c0 不再例外）") {
 	enableShadowAtlas();
 	const std::vector<ShadowCandidate> cands { makeSwitchable(0u, 0u, 2u, 1.0f, 1.0f) };
 	EmitOut e;
 	e.run(std::span<const ShadowCandidate> { cands });
 
-	// c0：恒旧路径，钉段与它无关（🔴 这条就是"39 不是 52"的机器形态）
-	REQUIRE(e.out[0].size() == 1u);
-	CHECK(e.out[0][0].pipeline == 7u);
-	CHECK(e.out[0][0].pushData.size() == sizeof(ShadowDrawArgs));
-	for (uint32_t c = 1u; c < kActiveShadowCascades; ++c) {
+	// 🔴 c0 与 c1..c3 **同形**（变异红线 ⑧：c0 退回旧路径 → 这里立刻红成 1 条 / 8B push）
+	for (uint32_t c = 0u; c < kActiveShadowCascades; ++c) {
 		INFO("c" << c);
 		REQUIRE(e.out[c].size() == 2u);  // 主条 + 钉段条
 		// 顺序：主条在前、钉段在后（顺序本身不进像素判据，但它是"门关 = 后一条不执行"的可读性）
@@ -294,7 +296,7 @@ TEST_CASE("emit：不可切候选（无簇条目）带着钉段也只发一条�
 	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
 		INFO("c" << c);
 		REQUIRE(e.out[c].size() == 1u);
-		CHECK(e.out[c][0].pipeline == 7u);  // 恒旧管线
+		CHECK(e.out[c][0].pipeline == 7u);  // 不可切 ⟹ 逐级都走旧管线
 	}
 	for (const auto& a : e.pinnedArgs)
 		CHECK(a.objectIndex == kSentinel);
@@ -310,9 +312,8 @@ TEST_CASE("emit：多候选混合（有钉段 / 无钉段 / 不可切）逐级�
 	cands.push_back(noPin);
 	EmitOut e;
 	e.run(std::span<const ShadowCandidate> { cands });
-	// c0：三条候选各一条旧 draw = 3；c1..c3：可切两条各 1 + 槽 0 的钉段 1 + 不可切 1 = 4
-	CHECK(e.out[0].size() == 3u);
-	for (uint32_t c = 1u; c < kActiveShadowCascades; ++c)
+	// 逐级闭式相同 = 4：可切两条各 1 + 槽 0 的钉段 1 + 不可切 1
+	for (uint32_t c = 0u; c < kActiveShadowCascades; ++c)
 		CHECK_MESSAGE(e.out[c].size() == 4u, "c", c, " 的条数不是闭式 4");
 }
 

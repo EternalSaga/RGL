@@ -32,7 +32,7 @@ module;
  *  不在期望侧调用 mdiShadowRowLocation = 不把被测映射抄进期望）。
  *
  * ## 变异红线声明（每条断言「哪个变异让我红」——变异实测记录见交付报告）
- *   M1 `absorbMdiCandidate` 里 `c < 1u` 改成 `c < 0u` → 红「c0 恒旧路径：MDI 条目数为 0」
+ *   M1 `absorbMdiCandidate` 里 `c < 1u` 改成 `c < 0u` → 红「c0 不进 MDI 行表：条目数为 0」
  *   M2 `!plans[c].drawn` 判据短路（恒真 = 每候选都插一条）→ 红「每级联 MDI 条目恰 1」
  *   M3 `argsOffset = static_cast<uint32_t>(seg.loc.argsOffset)` 换成 `seg.loc.rowBase`
  *      （两数 12 vs 288 不相等，M4 教训的换位探测）→ 红「argsOffset == 288/360/432」
@@ -213,7 +213,7 @@ TEST_CASE("生效档：每级联恰一条 MDI DrawCall + 同源 pair 闭式字�
 	// 每级联的 MDI 条目**恰一条**（多插 = drawn 判据短路；不插 = 分家）
 	for (uint32_t c = 1u; c < kActiveShadowCascades; ++c)
 		CHECK(countMdi(f.out[c]) == 1u);
-	CHECK(countMdi(f.out[0]) == 0u);  // 🔴 c0 恒旧路径（M1 的正面锚点）
+	CHECK(countMdi(f.out[0]) == 0u);  // 🔴 c0 不进 MDI 行表（M1 的正面锚点）
 
 	// 同源 pair = 写死字面（frameSlot 1 × sliceRows 12 + firstRow 0/3/6 → ×24）
 	const uint32_t expRow[3] = {12u, 15u, 18u};
@@ -597,7 +597,7 @@ TEST_CASE("N10 P3 生效档：无钉段候选的形态与 P2 逐条同（行数/
  *   需求 demand = (S + P) × C，  容量 capacity = sliceRows，  必须 demand ≤ capacity
  *   S = 可切候选数（meshletPipeline 与 meshletMdiPipeline 都有效）
  *   P = 其中带钉段的候选数（pinnedCount > 0；N10 P3 起每带钉段候选多占一行）
- *   C = kActiveShadowCascades − 1（c0 恒旧路径）
+ *   C = kActiveShadowCascades − 1（c0 不进行表）
  * 反方向的后果不是崩溃而是**读未写过的行**：行数组按 sliceRows 分配，段与段在帧槽内首尾相接，
  * 一旦某段越出自己的格子，GPU 读到的是相邻段/上一帧的残留 24B，其中 groupCountX 是任意值
  * ⟹ DispatchMesh 一个天文数字 ⟹ CP 跑到天荒地老 = `ring gfx_0.0.0 timeout`。

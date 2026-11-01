@@ -22,7 +22,7 @@ import rlvk;  // vk::PhysicalDeviceMeshShaderPropertiesEXT（直派模拟的 gri
 import vk_device;  // DeviceContext（受影响平台判据 + 物理设备属性）
 import vk_resources;  // Resources（载体领槽与 VMA 分配）
 import scene_context;  // entt ctx 类型完整化（find<MeshletShadowLodTable>）
-import scene_data;  // kActiveShadowCascades（MDI 级联段数 = 本值 − 1，c0 恒旧路径）
+import scene_data;  // kActiveShadowCascades（MDI 级联段数 = 本值 − 1：c0 不进行表，见下）
 import runtime_config;  // RuntimeConfig + resolveMdiShadowDirectEmu（三态键解析）
 import diagnostics;  // diagnostics().shaderSelfcheck（自证与直派互斥的出声）
 import meshlet_lod;  // MeshletShadowLodTable（载体的生效事实与「每段行数上界」的来源）
@@ -67,7 +67,7 @@ namespace RGL {
  *
  * ## `sliceRows` 的闭式（每帧槽 = 所有级联段的并）
  * `MDI 级联段数 × 每段行数上界`，两个因子各有出处：
- *  · **段数 = `kActiveShadowCascades − 1`**（🔴 c0 恒旧路径，§18.6 第一刀零改动；IZB mask 重放
+ *  · **段数 = `kActiveShadowCascades − 1`**（c0 不进 MDI 行表——它的 draw 由逐条支路发；IZB mask 重放
  *    按 8B push 读 c0 段靠的就是这条）⟹ c1..c3 = 3 段；
  *  · **每段行数上界 = 选级表里 `count > 0` 的 objectSlot 数 + N10 P3 钉段表里 `count > 0` 的
  *    objectSlot 数**：每个可切候选占**自己**一个 objectSlot（下标 = `MeshRef.objectSlot` = shader
@@ -99,7 +99,7 @@ std::unique_ptr<MeshletShadowArgsService> wireMeshletShadowArgs(entt::registry& 
 	if (const auto* proxy = registry.ctx().find<ShadowProxyTable>(); proxy != nullptr)
 		for (const auto& pin : proxy->bySlot)
 			rowsPerCascade += pin.count > 0u ? 1u : 0u;
-	// 级联段数：c1..cN（🔴 c0 恒旧路径，不进表）。写成减法而不是字面 3 = 切级联时不漏校验
+	// 级联段数：c1..cN（c0 不进表，逐条支路发）。写成减法而不是字面 3 = 切级联时不漏校验
 	// （同 frame_draw_list 对 `kActiveShadowCascades` 的那条纪律）。
 	const uint32_t mdiCascades = kActiveShadowCascades - 1u;
 	const uint32_t sliceRows = rowsPerCascade * mdiCascades;

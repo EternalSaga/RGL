@@ -64,7 +64,7 @@ import rlstd;
 
 namespace RGL {
 
-/** 一帧最多记几段（= 阴影级联数上限；c0 恒旧路径，实际到 3）。定死是为了让记录变 POD。 */
+/** 一帧最多记几段（= 阴影级联数上限；MDI 行表段从 c1 起，实际到 3）。定死是为了让记录变 POD。 */
 export constexpr uint32_t kBlackboxMaxSegments = 4u;
 /** 一帧最多记几枚 heap 槽（债-140 实测条目烘 8 条 mapping，留余量）。 */
 export constexpr uint32_t kBlackboxMaxHeapSlots = 16u;

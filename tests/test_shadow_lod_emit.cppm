@@ -13,8 +13,12 @@ module;
  *
  * ## 为什么值得测（画面对了也可能是假的那一类）
  * 三条红线全部是「截图看不出来」的形态：
- *   · **c0 恒旧路径**：IZB mask 重放（replayIzbMaskSegment）只重放 c0 段且按 8B push 读——
- *     c0 一旦切簇，坏的是「VVL 报 argsSize 不符」或「重放读错字节」，而截图可能完全正常；
+ *   · **级间同源**（2026-11-01 改，原红线是「c0 恒旧路径」）：四级**同一套几何**（同选级 +
+ *     同钉段）才不会有「级 A 有影、级 B 没影」的硬缝——用户报障「前后移动时有一条很奇怪的
+ *     接缝在前后移动」的根因就是 c0 走旧路径、钉段只挂在 c1..c3 上。坏法两种：切簇只在
+ *     c1..c3（= 老形态，缝回来）、或 c0 切簇但**没**带钉段（细遮体在近级丢）。两条都在下面钉；
+ *     ⚠ 与之相关的一条**外部约束**（本文件测不到）：IZB mask 重放只重放 c0 段、且按 8B push 读
+ *     ——c0 切簇后那条重放路径的 argsSize 契约由 VVL 兜（现状：出厂 izb.on=false）；
  *   · **×2 唯一真相源**：task 数写成 `2 × 2 × 簇数` 只多发一倍空 task（shader 内早退），
  *     写成 `1 ×` 则**一半几何静默不画**，阴影图里少一半几何要眼力才看得出来；
  *   · **draw 条数不变**（原位换管线）：条数变了 = 候选序对账与 shadowBoundaries 全漂。
@@ -49,7 +53,8 @@ module;
  *      🔴 emit 侧用例**不红**（那里的候选是手搭的、不经 collect），故两侧各自钉一条是必须的
  *   ⑦ task 数少一半（emit 里 `meshletTaskCount(cd.meshletGroups)` 改裸 `cd.meshletGroups`）
  *      → 红 2 条（emit 主用例 + Lcg 属性）
- *   ⑧ c0 也切簇（`c >= 1u` 改 `c >= 0u`）→ 红 3 条 + helper REQUIRE（c0 行哨兵、push 尺寸）
+ *   ⑧ c0 退回旧路径（`cd.meshletPipeline != kInvalidPipelineIndex` 前面加回 `c >= 1u`）→
+ *      红 3 条 + helper REQUIRE（c0 行必须是 12B 簇 push、且 c0 的 12B 槽被写）
  *   ⑨ 簇路径分支不 `continue`（先写 12B 再**也**写 8B 旧 draw）→ 红 3 条 + helper REQUIRE
  *      （逐级条数 1/2/2/3 被打破）
  *   ⑩ 索引丢分块（`c * objectSlotCount + cd.objectSlot` 改成 `cd.objectSlot`）→ 红 3 条
@@ -293,7 +298,7 @@ TEST_CASE("collectShadowCasters：可切四条判据逐条反向 + 正例钉「�
 	setShadowConfig(ShadowConfig{});
 }
 
-TEST_CASE("emitShadowCasters：c0 恒旧路径 + c1..c3 簇路径 + 逐级条数闭式 1/2/2/3") {
+TEST_CASE("emitShadowCasters：四级同源（可切即切，含 c0）+ 逐级条数闭式 1/2/2/3") {
 	// 变异红线 ⑦⑧⑨⑩⑪⑬ 在此。
 	enableShadowAtlas();
 	const auto vols = makeVolumes();
@@ -337,7 +342,9 @@ TEST_CASE("emitShadowCasters：c0 恒旧路径 + c1..c3 簇路径 + 逐级条数
 			const DrawCall& dc = out[c][inCascade++];
 			const Expectation& e = exp[i];
 			const size_t idx = static_cast<size_t>(c) * slots + e.slot;
-			const bool useNew = c >= 1u && e.newPipeline != kInvalidPipelineIndex;
+			// 🔴 切不切**只看候选自身**（四条判据的结果已经烘进 newPipeline），与级号无关：
+			// 级号一旦参与判据，c0 与 c1 就会对同一块表面给出不同答案 = 级间硬缝（变异红线 ⑧）。
+			const bool useNew = e.newPipeline != kInvalidPipelineIndex;
 			if (useNew) {
 				// 12B push + 簇管线 + task 数 = **字面 2** × 簇数（不取 meshletTaskCount；
 				// 变异红线 ⑦：少乘一半在此红）
@@ -360,10 +367,6 @@ TEST_CASE("emitShadowCasters：c0 恒旧路径 + c1..c3 簇路径 + 逐级条数
 				CHECK(a.objectIndex == e.slot);
 				CHECK(a.cascadeIndex == c);
 				CHECK(dc.pushData.data() == reinterpret_cast<const std::byte*>(&oldArgs[idx]));
-				// 🔴 c0 恒旧路径的另一半：c0 那一行**绝不**被写进 12B 数组
-				// （变异红线 ⑧：`c >= 1u` 放宽成 `c >= 0u` → 本断言红）
-				if (c == 0u)
-					CHECK(newArgs[idx].objectIndex == kSentinel);
 			}
 		}
 		CHECK(inCascade == out[c].size());  // 前置守卫：闭式与实到的条数一致（防空集合假绿）
@@ -412,7 +415,7 @@ TEST_CASE("emitShadowCasters：切与不切的 draw 条数逐条相等（原位�
 		REQUIRE(!off[c].empty());  // 前置守卫：空段会让上面那条恒真
 		for (size_t i = 0; i < off[c].size(); ++i) {
 			CHECK(off[c][i].pushData.size() == sizeof(ShadowDrawArgs));
-			const bool newPush = c >= 1u;
+			const bool newPush = on2[c][i].pushData.size() == sizeof(ShadowMeshletDrawArgs);
 			CHECK(on2[c][i].pushData.size()
 				== (newPush ? sizeof(ShadowMeshletDrawArgs) : sizeof(ShadowDrawArgs)));
 			const auto& a = peek<ShadowDrawArgs>(off[c][i].pushData);
@@ -502,7 +505,7 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 				continue;
 			REQUIRE(seen < out[c].size());
 			const DrawCall& dc = out[c][seen++];
-			const bool useNew = c >= 1u && newPipelines[i] != kInvalidPipelineIndex;
+			const bool useNew = newPipelines[i] != kInvalidPipelineIndex;  // 与级号无关，见主用例
 			const size_t idx = static_cast<size_t>(c) * slots + slotOf[i];
 			if (useNew) {
 				++newDraws;
@@ -522,8 +525,6 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 				CHECK(a.objectIndex == slotOf[i]);
 				CHECK(a.cascadeIndex == c);
 				CHECK(dc.pushData.data() == reinterpret_cast<const std::byte*>(&oldArgs[idx]));
-				if (c == 0u)
-					CHECK(newArgs[idx].objectIndex == kSentinel);  // c0 恒旧路径
 			}
 		}
 		CHECK(seen == out[c].size());  // 闭式与实到条数一致（防「少发不红」）

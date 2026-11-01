@@ -65,7 +65,8 @@ struct MdiCascadePlan {
 
 /** 预构建的行数/段数算式（plans + segments 共用，防两处各乘一遍）。 */
 constexpr uint32_t mdiShadowCascades() {
-	// c0 恒旧路径（§18.6），写成减法而不是字面 3 = 切级联时不漏校验（wireMeshletShadowArgs 同法）。
+	// MDI 行表段从 c1 起（c0 的 draw 走逐条支路：近级一条 draw 的编排成本压得过合并收益）。
+	// 写成减法而不是字面 3 = 切级联时不漏校验（wireMeshletShadowArgs 同法）。
 	return kActiveShadowCascades - 1u;
 }
 
@@ -340,12 +341,13 @@ void emitPinnedShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
 }
 
 /**
- * 旧形态的一条阴影 draw（c0 恒此路；★M-1b 生效档里 = 不可切候选的原样逐条支路）。
- * 🔴 **c0 恒旧路径**（§18.6 第一刀形态零改动；IZB mask 重放 replayIzbMaskSegment
- * 只重放 c0 段且按 8B ShadowDrawArgs 读 push，靠的就是这条）。c1..c3 且候选可切
- * → 簇管线 + meshletTaskCount(簇数) + 12B push。
+ * 一条阴影 draw。**级号不参与判据**（2026-11-01 起）：候选可切 → 簇管线 + meshletTaskCount
+ * (簇数) + 12B push；不可切 → 旧 mesh 管线 + 8B push。c0 也照此规则——级号参与判据会让同一块
+ * 表面在两级得到不同答案（有影 / 没影），那就是随相机前后平移的级间硬缝（用户报障的根因）。
+ * 🔴 外部约束：IZB mask 重放（replayIzbMaskSegment）只认 8B 旧形态，12B 的簇 draw 由它**跳过并
+ * 出声**（IZB 出厂 off；细节见那边的注释）。
  * ⚠ N10 P3 起「**条数逐条不变**」这句只对**无钉段**的候选成立：含钉段且过 texel 门的候选
- * 在 c1..c3 各多一条 draw（上限 = 被钉 prim 数 × 3 段，bistro = 13×3 = 39 条）。
+ * 在**每一级**都多一条 draw（上限 = 被钉 prim 数 × 级数，bistro = 13×4 = 52 条）。
  * 钉段那条排在常规条**之后**：depth-only 图集 + eLess 下先后无关（同 P1 重排不换锚的理由），
  * 放在后面是为了让"门关 = 那一行根本不执行 = 逐位不变"在 diff 里一眼可见。
  */
@@ -356,7 +358,18 @@ void emitLegacyShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
 	std::vector<RGL::ShadowMeshletDrawArgs>& shadowMeshletPinnedArgs,
 	std::array<std::vector<RGL::DrawCall>, kActiveShadowCascades>& out) {
 	const size_t idx = static_cast<size_t>(c) * objectSlotCount + cd.objectSlot;
-	if (c >= 1u && cd.meshletPipeline != kInvalidPipelineIndex) {
+	// 🔴 **c0 也走簇路径**（2026-11-01 改；原判据是 `c >= 1u`，「c0 恒旧路径」曾是债-104 的
+	// 硬护栏）。改的理由是用户报障「前后移动时有一条很奇怪的接缝在前后移动」的**根因**：
+	// 钉段（N10 P3，细遮体的 L0 补画）只嵌在簇支路里发，于是 c1..c3 有那些细遮体的影子而
+	// **c0 没有**（旧 mesh 支路实测画不出那批几何：`meshlet.shadow_proxy=false` 时 c1..c3 上
+	// 那条影带整条消失、`meshlet.shadow_lod=-1` 时全级联一起消失）。c0/c1 分界两侧因此是
+	// 「没影 | 有影」——分界面是**等视深面**，落在平面上是直线，于是它成了会随相机前后平移的硬缝。
+	// 判据 = 同一套几何（同选级 + 同钉段）画进每一级，级间分歧只剩纹素尺寸差。
+	// 实测（bistro 用户机位）：c0 vs c1 的分歧像素 16.44% → 10.15%，且**交界带上的分歧归零**
+	// （原「有影/没影」那批像素两级逐值相同）；c1/c2、c2/c3 两对不变（9.50% / 7.80%）。
+	// ⚠ 代价：c0 不再享有「全量几何」（改吃选级 D + 钉段补细遮体），近级影边因此略粗、
+	//   但补回了旧路径**根本没有**的那批细遮体影子（同一机位实测新增影）。
+	if (cd.meshletPipeline != kInvalidPipelineIndex) {
 		auto& margs = shadowMeshletArgs[idx];
 		margs.objectIndex = cd.objectSlot;
 		margs.cascadeIndex = c;
@@ -408,6 +421,33 @@ void emitMdiTailDrawCalls(const std::array<MdiCascadePlan, kActiveShadowCascades
 }  // namespace
 
 /**
+ * 逐级联阴影 draw 条数的只读回显（INFO；**值变了才打**）。
+ *
+ * 存在的理由：级联「有没有被画」这件事在此之前**没有任何回显**——画面上一级缺影时，
+ * 分不清是"没发 draw"、"发了但被剔除/裁掉"、还是"画了但采样没读到"。三个疑点走三条
+ * 完全不同的排查路径，而它们在屏幕上同形。
+ * @param cands 候选总数 @param out 逐级 draw 清单
+ */
+void logShadowDrawCounts(size_t cands, std::span<const std::vector<RGL::DrawCall>> out) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	std::array<size_t, kActiveShadowCascades> cur{};
+	for (uint32_t c = 0; c < kActiveShadowCascades && c < out.size(); ++c)
+		cur[c] = out[c].size();
+	static std::array<size_t, kActiveShadowCascades> last{};
+	static bool logged = false;
+	if (logged && cur == last)
+		return;
+	last = cur;
+	logged = true;
+	std::string line;
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c)
+		line += fmt::format(" c{}={}", c, cur[c]);
+	logger->info("shadow: 逐级 draw 条数（候选 {}）{}", cands, line);
+}
+
+/**
  * 定义（接口声明与契约见 render_list.cppm）。候选 × 逐级光空间体 → 阴影 draw 清单
  * （级主序，级内实体迭代序）。一个图元可以落多级（大物体跨越多个切片）——这正是逐级
  * 剔除能把总量压在单级之上的原因。
@@ -445,9 +485,10 @@ void emitShadowCasters(std::span<const ShadowCandidate> cands,
 				shadowMeshletPinnedArgs, out);
 		}
 	if (!mdiForm)
-		return;
+		{ logShadowDrawCounts(cands.size(), out); return; }
 	// 本级联有行但无一可见（全 gcX=0 的孔洞流合法形态）：MDI 条目照发在**段尾**（helper）。
 	emitMdiTailDrawCalls(plans, *mdi, out);
+	logShadowDrawCounts(cands.size(), out);
 }
 
 }  // namespace RGL

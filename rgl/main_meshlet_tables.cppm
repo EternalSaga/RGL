@@ -373,7 +373,7 @@ void activateShadowLodTable(entt::registry& registry, MeshletShadowLodTable&& ta
 	registry.ctx().emplace<MeshletShadowLodTable>(std::move(table));
 	if (logger)
 		logger->info("meshlet: 阴影远级联 LOD 生效（★18-B2，消费者 = shadow_meshlet.mesh.slang，选级偏移走 "
-					 "push，零 scene data 变更）—— 🔴 **c0 恒旧路径（零改动）**，c1..c3 切簇路径：每 object 画 "
+					 "push，零 scene data 变更）—— 四级同源（可切即切，**含 c0**）：每 object 画 "
 					 "min(D={}, 自身最深级) 连续子区间；可切图元 {} doubleSided 不切 {} 无簇产物 {}"
 					 "（blend 图元不投影，不计入）",
 			cfg.meshletShadowLod, cov.gated, cov.doubleSided, cov.noProduct);

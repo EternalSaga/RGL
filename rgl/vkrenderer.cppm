@@ -754,6 +754,20 @@ export class Renderer {
 	 *  重放，push 尾缀 gridDim；shadow0 段空 = warn-once 跳过）。 */
 	void replayIzbMaskSegment(vk::raii::CommandBuffer& cmd, const FrameDrawList& list);
 	/**
+	 * IZB mask 重放的**单条 draw**（`replayIzbMaskSegment` 的循环体；拆出来 = 那个函数的
+	 * 认知复杂度红线）。只认旧形态（8B `ShadowDrawArgs` push + 按 vertexSlot 换 mask 条目）；
+	 * 12B 的簇 draw 返回 false（调用方负责出声一次）。
+	 * @param cmd 命令缓冲 @param call 源 draw @param gridDim IZB 光空间网格边长
+	 * @return true = 真的画了一条（计数 / 读数用）
+	 */
+	bool replayOneIzbMaskDraw(vk::raii::CommandBuffer& cmd, const DrawCall& call, uint32_t gridDim);
+	/**
+	 * 「shadow0 段里出现了非旧形态（12B 簇 draw）⟹ IZB mask 覆盖不到它」的 warn-once。
+	 * 单独成函数 = 主循环的认知复杂度红线；语义见函数体注释。
+	 * @param call 没被重放的那条 draw
+	 */
+	void warnIzbClusterSegmentOnce(const DrawCall& call);
+	/**
 	 * 本帧是否是 izb 的 dump 帧（`shadow.lua` 的 `izb.dump_frame`：第 N 帧起每 30 帧转一次）。
 	 *
 	 * 抽成一处是因为它有**两个消费者**：`izbLightPassPre`（决定要不要录 dump 拷贝）与帧末
@@ -892,6 +906,8 @@ export class Renderer {
 	                             ///< 那个只在 IZB 门开时由 izbPreFrame 填，FSR 不依赖 IZB）
 	uint32_t izbFrameNo = 0;   ///< 帧计数（shadow.lua 的 izb.dump_frame 比对，1 起）
 	bool izbMaskSegmentWarned = false;  ///< shadow0 段空 warn-once（mask 依赖投影体）
+	/// shadow0 段含簇 draw（12B push）warn-once：IZB mask 重放只覆盖旧形态，簇段被跳过（不静默）
+	bool izbClusterSegWarned = false;
 	bool memStatsLogged = false;        ///< 显存基线只打一次（首帧懒建资源入账用）
 	int32_t depthAttSlot = -1; ///< 图内 depth 附件 slot（IZB sandwich 读布局追踪表用）
 
