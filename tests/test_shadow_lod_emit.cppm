@@ -44,6 +44,8 @@ module;
  *   ② doubleSided 判据短路（整项删掉）→ 红 1 条（四条判据）
  *   ③ 🔴 **弱化**：`!mat.doubleSided` 改 `!mat.alphaModeMask`（本地正确的另一半）→ 红 1 条
  *      （四条判据里「MASK 仍可切」那条反向断言）
+ *      ⚠ **2026-11-01 起这条反向断言反转了**：MASK 成了第五条正确性闸门（簇路径不带纹理 ⟹
+ *      叶子卡片会退回实心），所以现在是把 `!mat.alphaModeMask` 删掉 → 红 1 条（判据 5）。
  *   ④ `lodTable->bySlot[slot].count > 0` 弱化成恒真（`(count > 0) || true`）→ 红 1 条
  *      （四条判据：count==0 是合法「不切」不是错误）
  *   ⑤ `objectSlot < lodTable->bySlot.size()` 弱化成恒真 → 红 1 条（四条判据：表用 resize(3)
@@ -63,6 +65,7 @@ module;
  *      （12B push 内容 + Lcg 属性）
  *   ⑫ 不可切候选在 c>=1 被 `continue` 丢掉（忘回退旧路径）→ 红 3 条（切与不切条数逐条相等）
  *   ⑬ `margs.cascadeIndex = c` 写死 0 → 红 3 条（push 内容里的逐级递增 + 切与不切 + Lcg）
+ *   ⑭ collect 不搬 `maskPipeline`（`cand.maskPipeline = ...` 删掉）→ 红 1 条（MASK 用例）
  *
  * ## 已知覆盖缺口（写出来，别让「全绿」被读成「全验过」）
  *   · `collectShadowCasters` 的 `drawAtlas` 门读 `shadowConfig()` 单例（形态决策表在实现内），
@@ -289,11 +292,15 @@ TEST_CASE("collectShadowCasters：可切四条判据逐条反向 + 正例钉「�
 	const auto ds = collectOne(switchableAsset, twoSided, 0u, &table);
 	CHECK(ds.meshletPipeline == kInvalidPipelineIndex);
 	CHECK(ds.meshletGroups == 0u);
-	// MASK **不在**判据里（背面本就被 alpha 消掉，与 β-1 同源）——反向钉「别把 doubleSided
-	// 判据顺手扩到 MASK」：同一张表下 MASK 仍可切（变异红线 ③ 的输入形态）。
+	// 判据 5：MASK（🔴 2026-11-01 新增的正确性闸门，原注释在这里写的是「MASK 不在判据里」——
+	// 那条结论随「阴影侧补 alpha-test」作废）。理由：簇路径的三个 mesh 变体都**不带纹理**
+	// （没有 binding 1/2），让 MASK 图元走簇路径 = 叶子卡片又变回实心。代价 = 失去阴影段 LOD。
 	MaterialAsset mask;
 	mask.alphaModeMask = true;
-	CHECK(collectOne(switchableAsset, mask, 2u, &table).meshletPipeline == 42u);
+	CHECK(collectOne(switchableAsset, mask, 2u, &table).meshletPipeline == kInvalidPipelineIndex);
+	// 同一候选的 maskPipeline 字段**与可切性无关**（非 MASK 资产 = kInvalid；MASK 资产 = 逐级
+	// 都换管线，见 emit 用例）
+	CHECK(collectOne(switchableAsset, mask, 2u, &table).maskPipeline == kInvalidPipelineIndex);
 
 	setShadowConfig(ShadowConfig{});
 }
@@ -533,6 +540,59 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 	CHECK(total > 0u);      // 前置守卫：一条 draw 都没有 = 全绿也是假绿
 	CHECK(newDraws > 0u);   // 前置守卫：簇路径一条都没走到 = 上面一半断言是空转
 	CHECK(total > newDraws);  // 至少也走到过旧路径（否则「旧路径」那半边没测）
+
+	setShadowConfig(ShadowConfig{});
+}
+
+TEST_CASE("MASK cutout：collect 搬 maskPipeline、emit 换管线（条数不变 / push 仍 8B / 四级同形）") {
+	// 变异红线 ⑭：collect 不搬 `maskPipeline`（MASK 图元退回原版 SPV）→ 第一条 CHECK 红；
+	// ⑮：emit 忽略 `maskPipeline`（照发 `cd.pipeline`）→ 逐级 pipeline 断言红；
+	// ⑯：把 `maskPipeline` 也当可切条件（MASK 进簇路径）→ `test_shadow_lod_emit` 的判据 5 红。
+	// 为什么这条必须存在：整条链的**唯一可测面**就是这里——shader 里那行 discard 的像素效果
+	// 只有截图看得见，而"到底换了哪条管线"截图看不出来（两条管线画同一批几何，差别只在
+	// frag 采不采 alpha）。
+	enableShadowAtlas();
+	const auto vols = makeVolumes();
+	const uint32_t slots = 4u;
+
+	MeshAsset masked = makeAsset(/*shadowPipeline=*/7u, /*groups=*/13u, kInvalidPipelineIndex);
+	masked.shadowMaskPipelineIndex = 91u;  // 装配层回填的 cutout 条目下标（真值不重要，身份重要）
+	MaterialAsset mat;
+	mat.alphaModeMask = true;
+	std::vector<ShadowCandidate> cands;
+	collectShadowCasters(masked, mat, glm::vec3{0.0f}, 0.5f, 0u, nullptr, nullptr, 0.0f, cands);
+	REQUIRE(cands.size() == 1u);
+	CHECK(cands[0].maskPipeline == 91u);
+	CHECK(cands[0].pipeline == 7u);  // 原版条目**仍在**（IZB 重放按 vertexSlot 反查、门关回退用）
+
+	std::vector<ShadowDrawArgs> oldArgs(static_cast<size_t>(kActiveShadowCascades) * slots, sentinelOld());
+	std::vector<ShadowMeshletDrawArgs> newArgs(
+		static_cast<size_t>(kActiveShadowCascades) * slots, sentinelNew());
+	std::vector<ShadowMeshletDrawArgs> pinnedArgs(
+		static_cast<size_t>(kActiveShadowCascades) * slots, sentinelNew());
+	std::array<std::vector<DrawCall>, kActiveShadowCascades> out;
+	emitShadowCasters(cands, std::span<const ShadowVolume>{vols.data(), vols.size()}, slots, oldArgs,
+		newArgs, pinnedArgs, out);
+
+	// 四级**同形**：级号不参与判据（否则 c0/c1 交界处同一张叶子卡片一边镂空一边实心 = 硬缝）
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		INFO("c" << c);
+		REQUIRE(out[c].size() == 1u);            // 换管线不换条数
+		CHECK(out[c][0].pipeline == 91u);        // 走 cutout 条目
+		CHECK(out[c][0].groupCount == 13u);      // task 数 = 旧 mesh 的 groupCount
+		CHECK(out[c][0].pushData.size() == sizeof(ShadowDrawArgs));  // 仍是 8B（IZB 判别口径不变）
+		const auto& a = peek<ShadowDrawArgs>(out[c][0].pushData);
+		CHECK(a.objectIndex == 0u);
+		CHECK(a.cascadeIndex == c);
+	}
+
+	// 反向用例：非 MASK 资产（maskPipeline 保持 kInvalid）必须继续走原版条目
+	auto plain = makeAsset(7u, 13u, kInvalidPipelineIndex);
+	std::vector<ShadowCandidate> plainCands;
+	collectShadowCasters(plain, MaterialAsset{}, glm::vec3{0.0f}, 0.5f, 0u, nullptr, nullptr, 0.0f,
+		plainCands);
+	REQUIRE(plainCands.size() == 1u);
+	CHECK(plainCands[0].maskPipeline == kInvalidPipelineIndex);
 
 	setShadowConfig(ShadowConfig{});
 }

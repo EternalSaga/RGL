@@ -22,6 +22,13 @@
 // 8B）。material.slang 的 drawArgs 是 4B 单字段且被全部既有管线共享，阴影要多带一个
 // cascadeIndex 又不能改那份共享契约（改了 = 1591 条模型条目全部重建）——故本管线自带
 // push 块。它仍然只承载"纯索引"，符合 AGENTS 的 bindless 原则。
+//
+// 🔴 **SHADOW_ALPHA_TEST 变体**（2026-11-01，债-178 之后那条「MASK 阴影」）：MASK 材质
+// （bistro 10 个：树叶/树篱/常春藤/窗帘/招牌字/锻铁）在主 pass 是逐 fragment `discard`，而本
+// pass 原来只写深度 ⟹ 影子是**整张卡片的矩形**而不是叶形（树荫不镂空）。变体只多做一件事：
+// 把 uv 与两枚 cutout 标量送到 frag，由 frag 采 baseColor 的 alpha 后 discard。
+// **原版一个字不改**：`#ifdef` 之外零 token 变化 = 不透明图元仍用原版 SPV、交付图逐位不变
+// （门控变体编译的先例 → cmake/RglSlang.cmake 的 rgl_shader_defined）。
 
 import model;   // modelVertexBuffer（binding 0）+ ModelVertex 布局契约
 import scene;   // 结构体与共享助手 + readObjectDraw / readObjectMatrix / readShadowViewProj
@@ -38,6 +45,14 @@ struct ShadowDrawArgs
 struct ShadowVertexOutput
 {
     float4 position : SV_Position;
+#ifdef SHADOW_ALPHA_TEST
+    // MASK 材质（树叶/树篱/窗帘…）的镂空：depth-only 也要看 alpha，否则**整张卡片**都进深度图
+    // （= 影子是卡片的矩形，不是叶形）。这两枚 varying 只在 ALPHA_TEST 变体里存在 ⟹ 原版
+    // 输出接口逐字节不变（门关/不透明图元仍用原版 SPV，红线 = 交付图逐位）。
+    float2 uv : TEXCOORD0;       ///< baseColor 采样坐标（顶点流 @24，model_schema 单一真相源）
+    float cutoff : TEXCOORD1;    ///< 本 draw 的 alphaCutoff（ObjectDraw.emissive.w；0 = 不测）
+    float alphaScale : TEXCOORD2;///< 材质基色 alpha 因子（主 pass = `baseColor.a * texel.a`）
+#endif
 };
 
 [shader("mesh")]
@@ -51,6 +66,9 @@ void main(
 {
     const uint kTrianglesPerGroup = 10;
     const uint kVertexStride = 48;  // model_schema.lua vertexLayouts 单一真相源
+    // ALPHA_TEST 变体要 uv：与 kVertexStride 同源（model_schema.lua 的 vertexLayouts.uv.offset）。
+    // 写成命名常量而不是内联 `+ 24`（R5 棘轮：偏移实参里不许出现裸十进制字面量）。
+    const uint kUvOffset = 24;
 
     const uint firstTriangle = groupID.x * kTrianglesPerGroup;
     const ObjectDraw od = readObjectDraw(shadowDrawArgs.objectIndex);
@@ -69,6 +87,12 @@ void main(
         const float3 pos = asfloat(modelVertexBuffer.Load3(byteOffset));  // @0（stride 内只取位置）
         const float3 world = worldPos(readObjectMatrix(shadowDrawArgs.objectIndex), pos);
         verts[ti].position = clipPos(readShadowViewProj(shadowDrawArgs.cascadeIndex), world);
+#ifdef SHADOW_ALPHA_TEST
+        // 只为 frag 的 cutout 服务（不着色）：uv @24 + 材质 cutout 的两枚标量。
+        verts[ti].uv = asfloat(modelVertexBuffer.Load2(byteOffset + kUvOffset));
+        verts[ti].cutoff = od.emissive.w;   // 主 pass 判据的同一来源（scene.slang ObjectDraw）
+        verts[ti].alphaScale = od.baseColor.a;
+#endif
     }
 
     if (ti < triangleCount)

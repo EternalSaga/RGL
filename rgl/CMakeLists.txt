@@ -73,6 +73,12 @@ rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT s
 # shadow.slang（采样契约，被 deferred light 路 import；forward 侧同修已随刀②删除）无新结构体 → 不需单独反射管线。
 rgl_shader(shadow.mesh SHADOW_MESH_SPV model scene scene_tables)
 rgl_shader(shadow.frag SHADOW_FRAG_SPV)
+# 🔴 MASK 材质的阴影镂空（2026-11-01）：**门控变体**——原版两行一字不动 = 不透明图元仍走
+# 原版 SPV（交付图逐位），只有 MASK 图元的管线条目选这一对变体（frag 采 baseColor 的 alpha
+# 后 discard）。双开定义理由 = mesh 侧要输出 uv/cutoff 两枚 varying、frag 侧要吃它们，
+# 只改一侧会撞"mesh 输出与 frag 入口签名不匹配"的管线创建失败。
+rgl_shader_defined(shadow.mesh SHADOW_MESH_ALPHA_SPV SHADOW_ALPHA_TEST model scene scene_tables)
+rgl_shader_defined(shadow.frag SHADOW_FRAG_ALPHA_SPV SHADOW_ALPHA_TEST)
 # 簇化轴 ★18-B1：阴影段**簇路径** depth-only mesh（§18.5 前置清单 / §18.6 第一刀）。
 # 🔴 DEP 只有 scene：本文件不 import model（簇路径不读 modelVertexBuffer，读簇顶点池 @17）、
 # 不 import material（自带 12B push 块，理由照 shadow.mesh.slang 头注释）。frag **复用**

@@ -383,7 +383,11 @@ void emitLegacyShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
 	auto& sargs = shadowArgs[idx];
 	sargs.objectIndex = cd.objectSlot;
 	sargs.cascadeIndex = c;
-	out[c].push_back(RGL::DrawCall{cd.pipeline,
+	// 🔴 MASK cutout：`maskPipeline` 非 kInvalid 时**换管线、不换别的**（push 仍是 8B
+	// ShadowDrawArgs，draw 条数不变）。shared 的 `sargs` 存储照旧写 ⟹ 同一槽的两种形态共用
+	// 一份 push 缓冲（同帧只发一条，Izb replayer 按 push 尺寸判别的那条 8B 契约不变）。
+	const uint32_t pipeline = cd.maskPipeline != kInvalidPipelineIndex ? cd.maskPipeline : cd.pipeline;
+	out[c].push_back(RGL::DrawCall{pipeline,
 		std::as_bytes(std::span<const RGL::ShadowDrawArgs>{&sargs, 1}), cd.groups});
 }
 

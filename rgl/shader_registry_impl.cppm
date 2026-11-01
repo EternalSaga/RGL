@@ -411,6 +411,48 @@ namespace RGL {
 		assets.bindShadowPipeline(assetId, entryIdx);
 	}
 
+	/**
+	 * 定义（契约见 shader_registry.cppm 的声明）。形态 = addModelEntry 的瘦身版：
+	 * 只多烘 baseColor 纹理（binding 1）+ 共享 sampler（binding 2），其余与 addShadowEntry 同。
+	 * 🔴 不去碰 `shadowEntryBySlot`：那是原版条目表，两表分开 = 非 MASK 图元永远选原版 SPV。
+	 */
+	uint32_t ShaderRegistry::addShadowMaskEntry(uint32_t vertexSlot, uint32_t textureSlot,
+		uint32_t samplerSlot) {
+		const auto key = std::pair<uint32_t, uint32_t>{vertexSlot, textureSlot};
+		if (const auto it = shadowMaskEntryByKey.find(key); it != shadowMaskEntryByKey.end())
+			return it->second;
+		const RGL::PipelineSpec* spec = findSpec("shadow_mask");
+		if (!spec)
+			throw std::runtime_error("pipeline spec not found: shadow_mask");
+		RGL::PipelineBindings b{};
+		b.descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		b.slotVertex = vertexSlot;   // binding 0 = 顶点 buffer 槽
+		b.slotIndex = vertexSlot;    // binding 1 的非 textured 形态（本条目 textured=true，不烘这条）
+		b.slotTexture = textureSlot; // binding 1 = baseColor SAMPLED_IMAGE（frag 采 alpha）
+		b.samplerHeapOffset = samplerSlot * res.getSamplerHeap().getDescriptorSize();  // binding 2
+		sceneData.ensure();
+		fillSceneRegionSlots(b);  // 与 addShadowEntry 同：VP/对象矩阵/ObjectDraw 表（hasSceneData 恒带上）
+		b.textured = true;
+		b.hasSceneData = true;
+		const std::string entryName = fmt::format("shadow_mask.v{}.t{}", vertexSlot, textureSlot);
+		const RGL::ShaderEffect effect = loadShaderEffect(*spec);
+		auto entry = PipelineEntry{.name = entryName,
+			.pipeline = RGL::RenderPipeline(device.getDevice(), effect, b, entryName),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		shadowMaskEntryByKey[key] = index;
+		entries.push_back(std::move(entry));
+		if (auto* logger = RLLogger::getInstance())
+			logger->debug("pipeline entry: {} (vertex slot {}, baseColor slot {}) → 下标 {}",
+				entryName, vertexSlot, textureSlot, index);
+		return index;
+	}
+
+	void ShaderRegistry::bindShadowMaskToAsset(uint32_t assetId, uint32_t entryIdx) {
+		assets.bindShadowMaskPipeline(assetId, entryIdx);
+	}
+
 // 簇化轴 ★18-B1 / ★M-1b：阴影段簇路径条目与真 MDI 变体条目的定义已拆至
 // partition shader_registry:shadow（文件代码行红线 500，先例 = :fullscreen；契约注释在
 // 接口 shader_registry.cppm 与那份分区里）。

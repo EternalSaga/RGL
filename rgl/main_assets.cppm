@@ -466,6 +466,14 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 			// 无条件分支：门控关时条目与 shadowCalls 都为空，GPU 产生一个未被引用的管线
 			// 条目（零成本；AGENTS「条目全按需建」纪律）。
 			pipelines.bindShadowToAsset(id, pipelines.addShadowEntry(assetTable.get(id).heapSlot));
+			// 🔴 MASK cutout（2026-11-01）：材质是 alphaMode="MASK" 才烘**第二条**阴影条目
+			// （frag 采 baseColor 的 alpha 后 discard）。非 MASK 不调 ⟹ 不建条目 ⟹ 那些图元继续
+			// 吃原版 SPV（交付图逐位）。判据来源 = 装载器写进 GltfPrimitive 的 alphaModeMask
+			// （与 AssetTable::MaterialAsset 同一次解析，见 model_importer 的金丝雀对账）。
+			if (prim.alphaModeMask)
+				pipelines.bindShadowMaskToAsset(id,
+					pipelines.addShadowMaskEntry(assetTable.get(id).heapSlot,
+						assetTable.getTexture(texIds.base[i]).heapSlot, samplerSlot));
 			// 批 11.3-1d 后半：IZB mask 条目（门关零创建；重放点经 vertexSlot 反查，
 			// 不挂资产——同 vertexSlot 去重）。门 = shadow.lua 的 izb.on（N6b）
 			if (shadowFormPlan(shadowConfig()).consumeIzbMask)

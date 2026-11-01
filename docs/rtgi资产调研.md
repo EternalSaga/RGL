@@ -195,19 +195,22 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
   - **SSR**：屏幕空间 march 读**深度图**；被 discard 的 MASK fragment 不写深度 ⟹ 镂空处深度 =
     背景 ⟹ SSR 射线**天然穿过去**。这是「对的行为」但**不是**可复用的「三角形命中 alpha-test」
     （它靠深度，不靠命中采样）。
-  - **阴影**：`rgl/shaders/shadow.frag.slang:13-17` 是**空壳 depth-only**，**不做 alpha-test**；
-    且 MASK **不被排除**出阴影投射体（只排除 `alphaModeBlend`，`rgl/render_list_impl.cppm:261`、
-    `rgl/main_meshlet_tables.cppm:296`）。⟹ **阴影路有和 RT 一样的「MASK 当不透明」限制**
-    （树篱会投实心影）。⚠ 我没量化阴影的视觉影响，但代码路径上确实没有 alpha-test。
-    （`rgl/render_list_impl.cppm:251` 那句「MASK 背面本就被 alpha 消掉」讲的是**背面**，
-    我没读到它覆盖「阴影 pass 的 alpha 镂空」——见 §6 没查清单。）
+  - **阴影**：~~`rgl/shaders/shadow.frag.slang:13-17` 是**空壳 depth-only**，**不做 alpha-test**~~
+    —— **2026-11-01 已补**（`shadow.frag_SHADOW_ALPHA_TEST` 变体：采 baseColor 的 alpha 后
+    discard；MASK 图元因此被挡在阴影段的簇路径外）。补之前它确实有和 RT 一样的限制
+    （树篱投实心影），**现已量化**：bistro 树影落区的有影像素 23.21% → 11.10%（同一机位同帧，
+    影子从"整张卡片"变成带叶缝）。
+    （"MASK 背面本就被 alpha 消掉"那句讲的是**背面**，不覆盖**阴影 pass 的 alpha 镂空**——当时
+    就是这么读的，后来实测确认：补之前影子确实是整张卡片。）
   - **可复用的只有两样**：① 判据函数 `ObjectDraw::alphaDiscard`（一行比较，`scene.slang:166-169`）；
     ② 材质数据（baseColor 贴图 + `emissive.w` 的 alphaCutoff 已在资产表/ObjectDraw 里）。
     **RT 命中处要新写的**：重心插值 UV → 采 baseColor alpha → 与 cutoff 比 → 丢弃后**手动让
     ray query 继续走下一命中**（§9.4 自己说的「query 路线比 pipeline 别扭」，`IgnoreIntersection`
     一类语义 + 手动循环）。这部分**没有现成可搬的**。
-- **顺带一个一致性风险**：若将来只给 RT 加 alpha-test、不给阴影加，则「RT GI 看穿镂空、
-  阴影却是实心」会分家。修法要么两处都加，要么明确接受阴影的实心近似并写清。
+- ~~**顺带一个一致性风险**：若将来只给 RT 加 alpha-test、不给阴影加，则「RT GI 看穿镂空、
+  阴影却是实心」会分家~~ → **2026-11-01 已两边都加**（RT 侧 M1b、阴影侧 `SHADOW_ALPHA_TEST`
+  变体），判据同为 `alpha = baseColor.a * texel.a` 与 `ObjectDraw.emissive.w` 的 cutoff。
+  残留的唯一分家点是 IZB 的 mask pass（拿不到贴图，出厂关）。
 
 ---
 
@@ -255,10 +258,11 @@ GI 与阴影远级联（LOD 7）确实不同细节，但那是**两个不同光�
    3.11M 三角 / 448MB 池」的交叉核对（python + 代码），**没有独立复现 471 这个数本身**。
 2. **路 B 的 AS ≈428 MiB 是一阶推算**（按三角形数线性缩放，`rtgi批1:150` 只证了「跟三角数走」、
    没给大网格上的精确斜率）。**没实测**。若真要走路 B 拍板，这个数必须实机建出来。
-3. **阴影 pass 对 MASK 的视觉影响没量化**：代码上确认阴影 frag 无 alpha-test、MASK 不被排除出
-   投射体（§9.4），但「树篱实心影在 bistro 画面上占多少、碍不碍眼」我没截图/没 imgqa 归因。
-   `render_list_impl.cppm:251` 那句「MASK 背面本就被 alpha 消掉，不影响」我**没读到它覆盖阴影
-   alpha 镂空**，但也**没找到反证**——这条到底是「已知限制」还是「其实有别的处理」，没钉死。
+3. ~~**阴影 pass 对 MASK 的视觉影响没量化**~~ → **2026-11-01 已量化并修好**：修前后同一机位同帧，
+   树影落区的有影像素 23.21% → 11.10%；10 个 MASK 材质的 baseColor 贴图 alpha 覆盖率（`>=0.5`）
+   实测 88.4 / 66.7 / 54.7 / 48.6 / 34.7 / 25.8 / 25.8 / 25.1 / 24.3 / 13.5 %（灯笼 / 窗帘 / 树篱 /
+   常春藤 / 招牌字 / 椴树叶×2 / 花 / 杂叶 / 锻铁）——叶子卡片只有约四分之一不透明，所以"整张卡片
+   都投影"原本把影面积放大了数倍。
 4. **LOD 不一致的 GI 后果是前瞻定性，零实测**：出厂态不一致不存在（§3），「将来主路加 LOD 会
    怎样」需要 ① 主路 LOD 选档 ② GI pass ③ imgqa 区域归因，三条现在都缺。我没给任何数字。
 5. **`clodDefaultConfigRT` 对 bistro 的 AS 尺寸/构建耗时影响没量**（用了它会破对拍，且没实机建）。

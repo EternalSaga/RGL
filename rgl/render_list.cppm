@@ -205,6 +205,10 @@ export struct ShadowCandidate {
 	uint32_t objectSlot;  // = MeshRef.objectSlot（push.objectIndex）
 	uint32_t pipeline;    // = asset.shadowPipelineIndex（旧 mesh 管线：不可切 / 无簇产物回落用）
 	uint32_t groups;      // = asset.groupCount（旧管线的 task 数）
+	/** 🔴 **MASK cutout 的旧 mesh 管线**（= asset.shadowMaskPipelineIndex）。非 kInvalid 时
+	 *  `emitLegacyShadowDraw` 用它**取代** `pipeline`（同一条 draw、唯一差别 = frag 采 baseColor
+	 *  的 alpha 后 discard）。与级号无关：四级同源 ⟹ 同一块材质在每级得到同一个答案。 */
+	uint32_t maskPipeline = kInvalidPipelineIndex;
 	// ── 簇路径（★18-B2 远级联 LOD）：发射条件四条 → collectShadowCasters ──
 	uint32_t meshletPipeline = kInvalidPipelineIndex;  ///< = asset.shadowMeshletPipelineIndex（无效 = 不切）
 	/** ★M-1b：真 MDI 条目下标（= asset.shadowMeshletMdiPipelineIndex）。kInvalid = 本帧没有

@@ -516,6 +516,10 @@ bool Renderer::izbDumpDue() const {
  * 口径（旧形态唯一正确解）：push 前 8B 原样 = `ShadowDrawArgs`(objectIndex, cascadeIndex)，
  * 追加 4B gridDim；管线按源条目的 `slotVertex` 换成 izb_mask 形态；task 数沿用源 draw 的
  * `groupCount`（旧 mesh 管线的 groupCount = ceil(tri / kTrianglesPerGroup)，与 mask 管线同契约）。
+ * ⚠ **MASK cutout 的 draw 在这里会退化成实心**（2026-11-01）：mask 条目只按 vertexSlot 反查，
+ * 拿不到 baseColor 贴图，也就不做 alpha-test ⟹ IZB 的硬影 mask 对树叶卡片仍是整片。不是本刀
+ * 引入（mask pass 从来就没有 alpha-test），出厂 `izb.on=false`；真要用 IZB 时这条与它的另两条
+ * 结构性缺陷一起处置（docs/shadow_routes_plan.md §7）。
  * @return true = 画了一条；false = 不是旧形态（12B 簇 draw）或 mask 条目未建（门关）
  */
 /**

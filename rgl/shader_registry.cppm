@@ -515,6 +515,24 @@ export class ShaderRegistry {
 	[[nodiscard]] uint32_t addShadowEntry(uint32_t vertexSlot);
 
 	/**
+	 * 🔴 MASK cutout 的阴影 depth-only 管线条目（spec = "shadow_mask"：
+	 * `shadow.mesh_SHADOW_ALPHA_TEST.spv` + `shadow.frag_SHADOW_ALPHA_TEST.spv`）。
+	 *
+	 * 与 `addShadowEntry` 的唯一差别 = **多烘两条纹理 binding**（1 = baseColor SAMPLED_IMAGE、
+	 * 2 = 共享 sampler），因为 frag 要靠它们采 alpha 后 discard。去重键因此从 `vertexSlot`
+	 * 扩成 `(vertexSlot, textureSlot)`：同块顶点流 + 同张贴图的图元共享一条。
+	 *
+	 * 谁调用 = 装配层对**材质 alphaModeMask 的 primitive** 调一次（非 MASK 不调 ⟹ 不建条目 ⟹
+	 * 那些图元继续吃原版 SPV，交付图逐位不变）。
+	 * @param vertexSlot 顶点 buffer heap 槽（binding 0）
+	 * @param textureSlot baseColor SAMPLED_IMAGE 槽（binding 1）
+	 * @param samplerSlot 共享 sampler 槽（binding 2，字节偏移由内部换算）
+	 * @return 条目下标（同 (槽, 贴图) 重复调用返回既有下标）
+	 */
+	[[nodiscard]] uint32_t addShadowMaskEntry(uint32_t vertexSlot, uint32_t textureSlot,
+		uint32_t samplerSlot);
+
+	/**
 	 * 批 11.3-1d 后半：IZB mask pass 管线条目（spec = "izb_mask"：光空间 mesh +
 	 * 走链 frag）。形态 = addShadowEntry 镜像（vertexSlot 去重 + scene data），
 	 * 追加 extra bindings：5/6/7 → IZB head/nodes/mask 堆槽（Resources::
@@ -537,6 +555,9 @@ export class ShaderRegistry {
 	 * @param entryIdx addShadowEntry 返回的条目下标
 	 */
 	void bindShadowToAsset(uint32_t assetId, uint32_t entryIdx);
+
+	/** 给 MASK 材质的资产回填 **cutout 阴影**管线条目（与 bindShadowToAsset 同节奏）。 */
+	void bindShadowMaskToAsset(uint32_t assetId, uint32_t entryIdx);
 
 	/**
 	 * 簇化轴 ★18-B1：阴影段**簇路径** depth-only 管线条目（spec = "shadow_meshlet"：
@@ -730,10 +751,14 @@ export class ShaderRegistry {
 		// ★M-1b 追加 shadow_meshlet_mdi：表长 10 → **11**（改表忘改长度 = 编译期直接红，
 		// brace-init 元素数与 std::array<N> 不符，编译器替我们盯着）。
 		// 债-140 §27 追加 shadow_meshlet_mdi_direct：表长 12 → **13**。
-		static const std::array<RGL::PipelineSpec, 13> kTailSpecs{{
+		static const std::array<RGL::PipelineSpec, 14> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
+			// 2026-11-01：MASK cutout 的同一 pass（frag 采 baseColor 的 alpha 后 discard）。
+			// 表尾纯追加：上面那条一字未动 ⟹ 非 MASK 图元仍选原版 SPV（交付图逐位）。
+			{"shadow_mask", "generated_shaders/shadow.mesh_SHADOW_ALPHA_TEST.spv",
+				"generated_shaders/shadow.frag_SHADOW_ALPHA_TEST.spv"},
 			// 簇化轴 ★18-B1：阴影段簇路径（§18.5）。mesh 换 shadow_meshlet.mesh（读簇 buffer
 			// @17-20 + 12B push），frag **复用** shadow.frag.spv（输出接口同为 ShadowVertexOutput
 			// = 只一个 SV_Position，两 mesh 的 frag 侧完全等价）。
@@ -805,6 +830,8 @@ export class ShaderRegistry {
 		meshletEntryByKey;
 	// 阴影条目去重表：唯一变量 = vertexSlot（见 addShadowEntry 注释）
 	std::map<uint32_t, uint32_t> shadowEntryBySlot;
+	// MASK cutout 阴影条目去重表：(vertexSlot, baseColor 纹理 slot) → 下标
+	std::map<std::pair<uint32_t, uint32_t>, uint32_t> shadowMaskEntryByKey;
 	// 批 11.3-1d：IZB mask 条目表（vertexSlot → 条目下标；izbMaskEntryFor 消费）
 	std::map<uint32_t, uint32_t> izbMaskEntryBySlot;
 	std::vector<PipelineEntry> entries;                       // 管线表（下标 = 绘制契约）

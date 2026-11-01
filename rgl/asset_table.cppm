@@ -88,6 +88,14 @@ export struct MeshAsset {
 	// 且两者的去重键不同（模型按六元组、阴影按 vertexSlot）。
 	// kInvalidPipelineIndex = 未回填（门控不开时 renderListSystem 跳过阴影段）。
 	uint32_t shadowPipelineIndex = kInvalidPipelineIndex;
+	// 🔴 MASK cutout 的阴影管线条目（ShaderRegistry::addShadowMaskEntry 返回，装配层经
+	// bindShadowMaskPipeline 写回）。与上面那条**并存不互斥**：同一条几何的第二种旧-mesh 形态
+	// （frag 采 baseColor 的 alpha 后 discard，对应 ALPHA_TEST 变体 SPV）。
+	// 为什么另开字段而不是"把 shadowPipelineIndex 换成 mask 版"：非 MASK 材质必须继续吃原版
+	// SPV（门关=原版逐位，红线），而 mask 版多了"binding 1 = baseColor 纹理 + binding 2 = sampler"
+	// ⟹ 去重键从 vertexSlot 变成 (vertexSlot, baseColor 槽)，两种条目本来就不同。
+	// kInvalidPipelineIndex = 非 MASK 材质（或未回填）。
+	uint32_t shadowMaskPipelineIndex = kInvalidPipelineIndex;
 	// 簇化轴 ★1-a1ii-α：簇路径**影子叠加**管线条目下标（ShaderRegistry::addMeshletEntry 返回，
 	// main 经 bindMeshletToAsset 写回）。不复用 pipelineIndex 的理由同 shadowPipelineIndex：
 	// mesh 阶段读的是簇 buffer 而非本记录的拼接顶点 buffer，去重键也不同（按纹理集，
@@ -271,6 +279,10 @@ export class AssetTable {
 	void setPipelineIndex(uint32_t id, uint32_t pipelineIndex) { meshes[id].pipelineIndex = pipelineIndex; }
 	/** 写回阴影管线条目引用（ShaderRegistry::addShadowEntry 后由 bindShadowToAsset 调用）。 */
 	void bindShadowPipeline(uint32_t id, uint32_t entryIdx) { meshes[id].shadowPipelineIndex = entryIdx; }
+	/** 写回 **MASK cutout** 阴影管线条目引用（addShadowMaskEntry 后调用；非 MASK = 不调用）。 */
+	void bindShadowMaskPipeline(uint32_t id, uint32_t entryIdx) {
+		meshes[id].shadowMaskPipelineIndex = entryIdx;
+	}
 	/** 写回簇路径叠加管线条目引用（★1-a1ii-α，ShaderRegistry::addMeshletEntry 后调用）。 */
 	void bindMeshletPipeline(uint32_t id, uint32_t entryIdx) { meshes[id].meshletPipelineIndex = entryIdx; }
 	/** 写回簇路径**阴影段**管线条目引用（★18-B1，ShaderRegistry::addShadowMeshletEntry 后调用）。 */

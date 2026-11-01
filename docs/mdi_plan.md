@@ -1484,7 +1484,12 @@ D 是单枚配置旋钮。
 53.8 → 139.5）；把 `meshlet.shadow_lod` 关掉（全级联走旧路径）同样没有 ⟹ 旧 mesh 支路画不出
 那段几何。修法 = 级号不再参与判据。读数：c0 vs c1 的分歧像素 **16.44% → 10.15%**（与 c1/c2
 的 9.50%、c2/c3 的 7.80% 同量级 = 只剩纹素尺寸差），交界带上逐值相同。代价 = c0 吃选级 D
-（近级影边略粗）+ 每级多一条钉段 draw（bistro：c0 242 → 247 条）。改动面 = CPU 启动期扫描加一个纯函数（rlbase，`just test` 可钉）+ 每帧
+（近级影边略粗）+ 每级多一条钉段 draw（bistro：c0 242 → 247 条）。
+🔴 **同日追加第五条可切判据 `!mat.alphaModeMask`**（`collectShadowCasters`）：MASK 材质要靠 frag 采
+baseColor 的 alpha 后 discard 才画得对（`shadow_mask` 条目 / `SHADOW_ALPHA_TEST` 变体），而簇路径的
+三个 mesh 变体**都不带纹理** ⟹ 让 MASK 进簇路径 = 叶子卡片又变回实心。代价 = MASK 图元失去阴影段
+LOD（bistro 104 prim；植物那 5 个材质本来就 doubleSided、早被上一条挡住）。
+改动面 = CPU 启动期扫描加一个纯函数（rlbase，`just test` 可钉）+ 每帧
 `emitShadowCasters` 换 task 数与 push + 新 shader 里 `cluster = base + levelDStart + (groupID.x>>1)`
 **一个偏移量**。`meshletTaskCount` 函数体零改（入参语义从"L0 簇数"放宽为"本 draw 要画的簇数"，
 🔴 那条"α 叠加段与 β-1 取代段必须同式"的漂移红线注释要扩到第三个消费者 = 阴影段）。

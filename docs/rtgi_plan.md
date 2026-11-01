@@ -785,7 +785,13 @@ miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-
   视觉效果、拒绝次数、聚合读数全都"看着对"——只有"接受的表面必须不透明"能喊出来。修法 =
   shader 标 `NonUniformResourceIndex(m.textureId)` + 设备位进整组门；修后 **0 违例**
   （接受射线 **7084** 条逐条复采——比修前的 6950 多，因为修前有 134 条被错纹理误拒）。
-- ⚠ 仍不同步：阴影侧 alpha-test（§9.4 裁决，等 CSM 一起搞）。
+- ✅ **已同步（2026-11-01）**：阴影侧 alpha-test 已落地（原计划"等 CSM 一起搞"，CSM 债-139 同日
+  终修）。形态 = 门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`：frag 采 baseColor 的 alpha、
+  `alpha < alphaCutoff` 就 discard（**判据与本节 RT 侧同一条**：`alpha = baseColor.a * texel.a`，
+  cutoff = `ObjectDraw.emissive.w`）。MASK 图元因此被排除出阴影段的簇路径（簇变体不带纹理），
+  不透明图元仍吃原版 SPV。读数：bistro 树影落区的有影像素 **23.21% → 11.10%**（截图中影内出现
+  叶缝）。⚠ 仍有一条**不一致**留在 IZB（mask pass 按 vertexSlot 反查、拿不到贴图 ⟹ 仍是实心，
+  出厂 `izb.on=false`）。
 
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）
 
@@ -800,9 +806,10 @@ miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-
 5. **2026-11-01 转正裁决（用户拍板）**：① **bistro 走 4a**——资产侧打磨，不换出厂场景；
    ② **不承诺无 RT 设备**：`rtgi.enabled=true` 而设备缺任一 RT 能力 = **启动期硬失败并点名**
    （`vkdevice::precheckDevice`），不设计静默降级；③ 树叶先按**二值 cutout**，部分透射立债-177；
-   ④ 阴影侧 alpha-test 等 CSM 未归因问题一起搞。
-   ⟹ 转正剩下的顺序 = 验收线（债-175）→ MASK 数据通路 + 两侧实现 → 透明段口径 → 出厂网格参数与
-   门开锚换代。完整清单见 `docs/rtgi_gt_参考路径追踪.md` §5。
+   ④ ~~阴影侧 alpha-test 等 CSM 未归因问题一起搞~~ → **2026-11-01 已落地**（CSM 债-139 同日终修；
+      见 §9.4 末条，判据与 RT 侧同一个 `alphaDiscard`）。
+   ⟹ 转正剩下的顺序 = 验收线（债-175）→ 透明段口径 → 出厂网格参数与门开锚换代（MASK 两侧都已落地）。
+   完整清单见 `docs/rtgi_gt_参考路径追踪.md` §5。
 
 ### 9.6 实时 GI 的 LOD：用探针密度分级，不用几何 LOD（2026-10-28 用户拍板 ⑦）
 

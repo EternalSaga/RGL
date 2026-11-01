@@ -265,7 +265,11 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
         return;
     ShadowCandidate cand{worldCenter, worldRadius, objectSlot,
         asset.shadowPipelineIndex, asset.groupCount};
-    // ★18-B2 簇路径（c1..c3）可切判据——**四条全满足**（任一不满足 = 候选不可切 = 各级恒
+    // 🔴 MASK cutout（2026-11-01）：非 kInvalid = 这条 draw 的 frag 要采 baseColor 的 alpha
+    // 后 discard。**判据来源 = 材质**（`mat.alphaModeMask`），载体 = 资产表（烘焙期按材质写回
+    // 条目下标），本函数只搬事实。
+    cand.maskPipeline = asset.shadowMaskPipelineIndex;
+    // ★18-B2 簇路径（c1..c3）可切判据——**五条全满足**（任一不满足 = 候选不可切 = 各级恒
     // 旧路径，与改前逐字节同形）：
     //  1. lodTable 非空（registry ctx 有条目 = 门开 + 设备规格 + 装配层对账通过；门关 =
     //     装配层根本不建，「存在即生效」→ MeshletShadowLodTable 注释）；
@@ -278,9 +282,15 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
     //  4. 本 objectSlot 的选级簇数 > 0（无簇产物 / 选级表无条目 = 不切，与 ClusterRangeTable
     //     的「全 0 条目 = 天然零 group」同形，count == 0 是合法「不切」不是错误）。
     // blend 已被上方既有守卫挡在门外（与 β-1 同源：透明体不投影）。
+    //  5. 🔴 `!mat.alphaModeMask`（2026-11-01）= **正确性闸门**：MASK 材质要靠 frag 采 baseColor
+    //     的 alpha 后 discard 才画得对，而簇路径的 mesh 变体**不带纹理**（三个变体都没有
+    //     binding 1/2）⟹ 让它走簇路径 = 叶子卡片又变回实心（比走旧路径更糟：四级全错）。
+    //     代价 = MASK 图元失去阴影段 LOD（bistro：5 个非 doubleSided MASK 材质 = 104 prim；
+    //     植物那 5 个材质本来就是 doubleSided、早已被上一条挡在簇路径外）。
     if (lodTable != nullptr && objectSlot < lodTable->bySlot.size()
         && lodTable->bySlot[objectSlot].count > 0
-        && asset.shadowMeshletPipelineIndex != kInvalidPipelineIndex && !mat.doubleSided) {
+        && asset.shadowMeshletPipelineIndex != kInvalidPipelineIndex && !mat.doubleSided
+        && !mat.alphaModeMask) {
         const auto& lod = lodTable->bySlot[objectSlot];
         cand.meshletPipeline = asset.shadowMeshletPipelineIndex;
         // ★M-1b：真 MDI 条目下标随资产字段搬运——MDI 门未开/载体未建时该字段天然 kInvalid
