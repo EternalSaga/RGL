@@ -297,7 +297,10 @@ return {
     -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
-        enabled = false,  -- 关 = 设备不启用任何 RT 扩展；开 = 需设备能力齐备，缺则整体 no-op 回落关
+        -- 关 = 设备不启用任何 RT 扩展。🔴 开 = 设备能力必须齐备（三条扩展 + 两个特性），
+        -- **缺任一项 = 启动期硬失败并点名缺哪条**（2026-11-01 转正裁决：本仓不承诺无 RT 设备，
+        -- 不设计静默降级——静默回落会让同一份配置在不同机器上出两种画面）。
+        enabled = false,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性（允许建 ray tracing pipeline）。🔴 独立一枚门而不并进
         -- enabled：多启一个扩展会改变驱动内部布局选择，而 GT 是永不进交付路径的离线通路，

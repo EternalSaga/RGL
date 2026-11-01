@@ -186,7 +186,6 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.stagingA, s.cellBytes, "rtgi.bake/stagingA"},
         {&out.stagingB, s.cellBytes, "rtgi.bake/stagingB"},
         {&out.stagingSurface, s.cellBytes, "rtgi.bake/stagingSurface"},
-        {&out.counter, 3u * sizeof(uint32_t), "rtgi.bake/counter"},
         {&out.stagingHits, s.hitBytes, "rtgi.bake/stagingHits"},
     };
     for (const auto& spec : hostReadSpecs)
@@ -195,6 +194,13 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
                     | vk::BufferUsageFlagBits::eShaderDeviceAddress,
                 BakeBufferMemory::GpuWriteToHost, spec.name); !r)
             return std::unexpected(std::move(r).error());
+    // 🔴 计数器**不能**跟 staging 同档：它是 shader 侧 InterlockedAdd 的写入目标，必须带
+    // `eStorageBuffer`（VUID-VkResourceDescriptorInfoEXT-type-11462；实测漏了它门开冒烟报
+    // "has no buffer(s) associated that are valid"，而门关/单测全绿——这条路径此前没被
+    // gates 覆盖）。内存方向仍是 GPU_TO_CPU + 常驻映射（CPU 直读）。
+    if (auto r = alloc(out.counter, 3u * sizeof(uint32_t),
+            storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/counter"); !r)
+        return std::unexpected(std::move(r).error());
     return out;
 }
 

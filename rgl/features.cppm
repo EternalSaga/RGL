@@ -109,7 +109,9 @@ export bool presentTimingSupported(const OptionalFeatureSupport& opt) {
  *        这样出厂设备形态与"RT 代码不存在"逐位相同（docs/rtgi_plan.md §8 的硬性要求）。
  * @param opt queryOptionalFeatures 探测结果
  * @return true = 门开且三项能力齐备（可启用三条扩展 + 链接两个 feature 结构）；
- *         门开而能力不齐 = false = 整体不启用，回落与门关完全相同的设备形态
+ *         门开而能力不齐 = false —— ⚠ 调用点 `precheckDevice` 在 `wanted=true` 时据此
+ *         **启动期硬失败并点名缺哪条**（2026-11-01 转正裁决，本仓不承诺无 RT 设备），
+ *         所以 false 不再对应"静默回落"这种可运行形态；`describeMissingRtgi` 给文案。
  */
 export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
 	return wanted && opt.accelerationStructure && opt.rayQuery && opt.deferredHostOperations;
@@ -133,6 +135,44 @@ export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
  */
 export bool rtPipelineSupported(bool rtgiOn, bool wanted, const OptionalFeatureSupport& opt) {
 	return rtgiOn && wanted && opt.rayTracingPipeline;
+}
+
+/**
+ * @brief RTGI 门要了但设备缺哪几条能力（点名用；空串 = 三条齐备）。
+ *
+ * 与 `rtgiSupported` **同源**：本函数只解释"为什么是 false"，判据仍只住那一个函数。
+ * 为什么要它：`rtgi.enabled=true` 自 2026-11-01 起是**启动期硬失败**（转正裁决：本仓不承诺
+ * 无 RT 设备，不设计静默降级），而失败消息必须点名缺哪条——否则用户只看到"设备不支持 RT"，
+ * 分不清是扩展缺失、特性缺失还是配置忘了关。
+ * @param opt queryOptionalFeatures 探测结果
+ * @return 缺失项，以 " / " 分隔；空 = 三条齐备
+ */
+export std::string describeMissingRtgi(const OptionalFeatureSupport& opt) {
+	std::string missing;
+	const auto add = [&missing](const char* name) {
+		if (!missing.empty())
+			missing += " / ";
+		missing += name;
+	};
+	if (!opt.accelerationStructure)
+		add(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+	if (!opt.rayQuery)
+		add(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+	if (!opt.deferredHostOperations)
+		add(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+	return missing;
+}
+
+/**
+ * @brief GT 的 RT pipeline 门要了但设备缺哪条能力（点名用；空串 = 齐备）。
+ *
+ * 同 `describeMissingRtgi`：只解释 `rtPipelineSupported` 为什么是 false。注意本函数**不含**
+ * "主门没开"那一态——那是调用点（`precheckDevice`）单独报的，两种失败的原因不同。
+ * @param opt queryOptionalFeatures 探测结果
+ * @return 缺的扩展名；空 = 支持
+ */
+export std::string describeMissingRtPipeline(const OptionalFeatureSupport& opt) {
+	return opt.rayTracingPipeline ? std::string{} : VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
 }
 
 /**

@@ -170,7 +170,8 @@ export class DeviceContext {
 	  /** 校验前移：必须在 raii::Device 构造（device 成员）之前——feature/extension
 	   * 不支持时 raii 构造器先抛 vk::SystemError（不透明），自定义 Error 路径不可达
 	   *（旧实现在构造体校验 = 失败路径死代码）。本成员只为钉死初始化顺序。 */
-	  checked(precheckDevice(*physicalDevice, featuresChain)),
+	  checked(precheckDevice(*physicalDevice, featuresChain, rtgiWanted, rtReferenceWanted,
+		  optionalFeatures)),
 	  device(createDevice(*physicalDevice, queueManager, featuresChain, optionalFeatures, eds3Feature, depthClipBaseFeature, robustness2Feature, presentTimingFeature, presentId2Feature, deviceFaultSupport, deviceFaultKhrFeature, deviceFaultExtFeature, rtgiWanted, rtgiOn, rtgiAsFeature, rtgiRqFeature,
 		  rtReferenceWanted, rtPipelineOn, rtPipelineFeature)),
 		  graphicsQueue(queueManager.getQueue(device).value()),
@@ -317,12 +318,33 @@ export class DeviceContext {
 	 * @return true（成功时；值只赋给 checked 成员，用于钉死初始化顺序）
 	 */
 	static bool precheckDevice(const vk::raii::PhysicalDevice& physicalDevice,
-		RGL::FeatureChain& featuresChain) {
+		RGL::FeatureChain& featuresChain, bool rtgiWanted, bool rtReferenceWanted,
+		const RGL::OptionalFeatureSupport& opt) {
 		if (auto result = RGL::checkDeviceExtensions(physicalDevice); !result) {
 			throw std::runtime_error(result.error().describe());
 		}
 		if (auto result = RGL::validateFeatures(physicalDevice, featuresChain); !result) {
 			throw std::runtime_error(result.error().describe());
+		}
+		// 转正裁决（2026-11-01，用户拍板）：**本仓不承诺无 RT 设备**。门要了而能力缺一 =
+		// 启动期硬失败并点名缺哪条，不再静默回落到"与门关相同的设备形态"——静默回落会让
+		// 同一份配置在不同机器上出两种画面，而"GI 开了没效果"在冒烟里看不出来。
+		if (rtgiWanted) {
+			const auto missing = RGL::describeMissingRtgi(opt);
+			if (!missing.empty())
+				throw std::runtime_error("rtgi.enabled=true 但设备缺 RTGI 能力：" + missing
+					+ "（本仓不承诺无 RT 设备，见 configs/runtime.lua 的 rtgi 段）");
+		}
+		if (rtReferenceWanted) {
+			// 嵌套门：reference 单独开而主门关，GT 根本不会跑——这比"缺特性"更像配置错误，
+			// 必须单独报，不能把原因混进能力缺失。
+			if (!rtgiWanted)
+				throw std::runtime_error("rtgi.reference=true 但 rtgi.enabled=false——"
+					"GT 嵌套在主门内，不会启用任何 RT pipeline");
+			const auto missing = RGL::describeMissingRtPipeline(opt);
+			if (!missing.empty())
+				throw std::runtime_error(
+					"rtgi.reference=true 但设备缺 RT pipeline 能力：" + missing);
 		}
 		return true;
 	}

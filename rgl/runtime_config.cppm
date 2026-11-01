@@ -697,9 +697,11 @@ export struct RuntimeConfig {
 	 * 硬性要求，与 `ssrEnabled`「图里根本没有那个 pass」是同一种结构性旁路）。
 	 *
 	 * 门开 ≠ 一定生效：还要设备能力齐备（accelerationStructure + rayQuery +
-	 * deferredHostOperations 三项）。缺任一项 = 整体不启用，回落到与门关完全相同的形态，
-	 * 并在启动日志 `Device rtgi gate:` 那一行出声（wanted=true 而 enabled=false 即第三态）。
-	 * 判定条件唯一住在 `features.cppm` 的 `rtgiSupported`，本字段只是它的第一个入参。
+	 * deferredHostOperations 三项）。🔴 **2026-11-01 转正裁决：缺任一项 = 启动期硬失败**
+	 *（`vkdevice` 的 `precheckDevice` 抛异常并点名缺哪条），**不再静默回落到"与门关相同的
+	 * 设备形态"**——本仓不承诺无 RT 设备（用户拍板）；静默回落会让同一份配置在不同机器上
+	 * 出两种画面，而"GI 开了没效果"在冒烟里看不出来。判定条件唯一住在 `features.cppm` 的
+	 * `rtgiSupported`，本字段只是它的第一个入参。
 	 *
 	 * 消费链：loadRuntimeConfig → main 构造 `DeviceContext` 时传第三参 → rtgiOn 决策 →
 	 * getDeviceExtensions（启用）与 createDevice（链接）两处同源消费。本批**只到设备形态**，

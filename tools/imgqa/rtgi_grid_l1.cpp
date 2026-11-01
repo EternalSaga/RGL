@@ -6,7 +6,9 @@
 //
 // ## 口径（缺一不可）
 //  · `实时GI(bake) vs GT_total` = 真读数（实时侧当前缺天空 ⟹ 这条会大）。
-//  · `实时GI vs GT_面项` = **阳性对照**：同一模型/同一批方向，应当 ≈0。
+//  · `烘焙面项 vs GT_面项` = **阳性对照**：同一模型/同一批方向，应当 ≈0。
+//    🔴 必须用 **surface 档**（`cellsHigh`，只含命中面），不能用 total：债-172 之后 total
+//    含天空，拿它比 GT 面项会把天空整项读成"实时侧全错"（实测 305084%）。
 //  · `天空份额` = 大误差里天空占多少（归因）。
 //  · `GT 天空求积误差` = 无遮挡臂 vs 解析（L1 阈值下界）。
 //  · `IBL 空间残差` = 全局天空 SH（渲染器 `irradianceSH` 吃的同一份 `projectRadianceSH9`）
@@ -240,6 +242,8 @@ void reportGtL1(const GridCtx& c)
     const float* rt = reinterpret_cast<const float*>(
         c.b->totalHigh.empty() ? c.b->cellsHigh.data() : c.b->totalHigh.data());
     const float* gt = reinterpret_cast<const float*>(c.b->gtTotalBytes.data());
+    // 阳性对照的同口径一侧：烘焙 **surface**（只含命中面），不是 total。
+    const float* rtSurf = reinterpret_cast<const float*>(c.b->cellsHigh.data());
     const float* sf = reinterpret_cast<const float*>(c.b->gtBounceBytes.data());
     const L1Normals normals;
     double rmsErr[10] = {};
@@ -248,17 +252,18 @@ void reportGtL1(const GridCtx& c)
     size_t cells = 0;
     for (uint32_t p = 0; p < c.probeCount; ++p) {
         for (int j = 0; j < 10; ++j) {
-            double eR[3], eG[3], eS[3];
+            double eR[3], eG[3], eS[3], eF[3];
             rtgiIrradianceAt(rt + static_cast<size_t>(p) * 27u, normals.n[j], eR);
             rtgiIrradianceAt(gt + static_cast<size_t>(p) * 27u, normals.n[j], eG);
             rtgiIrradianceAt(sf + static_cast<size_t>(p) * 27u, normals.n[j], eS);
+            rtgiIrradianceAt(rtSurf + static_cast<size_t>(p) * 27u, normals.n[j], eF);
             for (int ch = 0; ch < 3; ++ch) {
                 const double denom = std::max(std::abs(eG[ch]), kL1Floor);
                 const double rel = std::abs(eR[ch] - eG[ch]) / denom;
                 rmsErr[j] += rel * rel;
                 maxErr = std::max(maxErr, rel);
                 const double dS = std::max(std::abs(eS[ch]), kL1Floor);
-                sumSurf += std::pow(std::abs(eR[ch] - eS[ch]) / dS, 2);
+                sumSurf += std::pow(std::abs(eF[ch] - eS[ch]) / dS, 2);
                 sumSky += std::pow(std::abs(eG[ch] - eS[ch]) / denom, 2);
                 ++cells;
             }
@@ -269,7 +274,7 @@ void reportGtL1(const GridCtx& c)
     std::printf("  实时GI(bake) vs GT 总传输：RMS=%.4f%% max=%.4f%%\n",
         100.0 * std::sqrt(std::accumulate(std::begin(rmsErr), std::end(rmsErr), 0.0) / n),
         100.0 * maxErr);
-    std::printf("  实时GI vs GT 命中面（阳性对照，应≈0）：RMS=%.4f%%\n",
+    std::printf("  烘焙面项 vs GT 命中面（阳性对照，应≈0）：RMS=%.4f%%\n",
         100.0 * std::sqrt(sumSurf / n));
     std::printf("  天空份额（|GT总−GT面|/GT总）：RMS=%.4f%%\n", 100.0 * std::sqrt(sumSky / n));
     reportQuadrature(*c.b, normals);

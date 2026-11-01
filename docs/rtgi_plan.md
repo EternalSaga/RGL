@@ -737,6 +737,21 @@ bistro 有 **10 个 MASK 材质**，而 bistro 全是植物/树篱卡片。RT �
 语义配手动循环），要么接受偏暗并写明。**本条记在 §9 而不是记进实现批次，是因为它会污染"GI 数值
 对不对"的判据本身**：§8.2 那套程序化场景刻意不做 masked 几何，正是为了让第一批 GI 判据不被这条影响。
 
+🔴 **2026-11-01 转正裁决（用户拍板，bistro 走 4a）**：
+- **修法按二值 cutout**：命中处取 `baseColor.a * texel.a`，`< alphaCutoff` 就丢（`IgnoreIntersection` /
+  `ignoreHit` 继续走），与光栅 `ObjectDraw::alphaDiscard` 同一语义。**不做部分透射**——那是能量分配
+  模型，另立债-177。
+- **阴影侧暂不同步补 alpha-test**：CSM 还有一个未归因的问题（见 `docs/shadow_routes_plan.md`），
+  等那件一起搞。⚠ 这意味着 RT 补完后"GI 会透过叶缝、阴影不会"，同一画面里两个量不一致——按
+  "RT 比阴影更准"写明，不装作两侧相等。
+- **两侧实现路径天然不同**（这一刀最容易静默错的地方）：实时 ray query 没有 hardware barycentrics，
+  要拿 `CommittedTriangleVertexIndex0/1/2` 的三个顶点自己算重心坐标；GT pipeline 的 closest-hit 有
+  `attrs.barycentrics`，但 closest-hit **不能** `IgnoreIntersection` 让射线继续——alpha test 必须放
+  any-hit（或 raygen 循环重打）。⟹ alpha 判据共用一份 `.slang`，UV 插值各自实现，再用 golden 三角形
+  对拍两侧重心坐标（叶缝边缘差一点，二值结果就翻转）。
+- **数据通路现在还不存在**：烘焙 shader 只有 `g_colors[instance]` 一个常数颜色，没有 `ObjectDraw`
+  （alphaCutoff）、没有 `baseColorTexture` + sampler、没有顶点池 UV。这三样是 MASK 刀的前置。
+
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）
 
 1. 批 1 的验证场景从 bistro 换成**程序化场景**（引擎内建几何 + 自建的盒/球），§9.1/9.3/9.4 三条天然规避。
@@ -746,6 +761,13 @@ bistro 有 **10 个 MASK 材质**，而 bistro 全是植物/树篱卡片。RT �
    它的一期在 `qa/configs/proc_scene` 上做（无纹理、无 MASK、**有闭式解可交叉自证**），
    本节那三条前置是它**二期**的准入，不是它一期的。GT 因此**不违反**上面第 2 条的排序，
    反而依赖它：GT 二期要用的正是这三条落地后的资产面。
+
+5. **2026-11-01 转正裁决（用户拍板）**：① **bistro 走 4a**——资产侧打磨，不换出厂场景；
+   ② **不承诺无 RT 设备**：`rtgi.enabled=true` 而设备缺任一 RT 能力 = **启动期硬失败并点名**
+   （`vkdevice::precheckDevice`），不设计静默降级；③ 树叶先按**二值 cutout**，部分透射立债-177；
+   ④ 阴影侧 alpha-test 等 CSM 未归因问题一起搞。
+   ⟹ 转正剩下的顺序 = 验收线（债-175）→ MASK 数据通路 + 两侧实现 → 透明段口径 → 出厂网格参数与
+   门开锚换代。完整清单见 `docs/rtgi_gt_参考路径追踪.md` §5。
 
 ### 9.6 实时 GI 的 LOD：用探针密度分级，不用几何 LOD（2026-10-28 用户拍板 ⑦）
 

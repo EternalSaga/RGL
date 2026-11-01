@@ -221,6 +221,36 @@ TEST_CASE("rtgiSupported 真值表：配置门 × 三能力位 all-or-nothing（
 				}
 }
 
+TEST_CASE("describeMissingRtgi / describeMissingRtPipeline：失败消息点名缺项") {
+	// 为什么值得测：2026-11-01 转正裁决把 rtgi.enabled=true 改成**启动期硬失败**（本仓不承诺
+	// 无 RT 设备），而这个失败路径**没有真机可验**（三台工作机器都支持 RT）。能验的一半就是
+	// 这条：决策函数（rtgiSupported）与文案函数（describeMissing*）必须对同一组能力位给出一致
+	// 结论，且文案真的点名了缺的那条。真机 throw 路径由 precheckDevice 的同族机制保证（见文件
+	// 头 M3 那条单向覆盖说明）。
+	for (const bool as : {false, true})
+		for (const bool rq : {false, true})
+			for (const bool dho : {false, true}) {
+				OptionalFeatureSupport opt;
+				opt.accelerationStructure = as;
+				opt.rayQuery = rq;
+				opt.deferredHostOperations = dho;
+				INFO("as=" << as << " rq=" << rq << " dho=" << dho);
+				const auto missing = describeMissingRtgi(opt);
+				// 空 ⟺ 三能力齐（与 rtgiSupported(true, opt) 同源）
+				CHECK(missing.empty() == rtgiSupported(true, opt));
+				CHECK((missing.find(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) != std::string::npos) == !as);
+				CHECK((missing.find(VK_KHR_RAY_QUERY_EXTENSION_NAME) != std::string::npos) == !rq);
+				CHECK((missing.find(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) != std::string::npos) == !dho);
+			}
+	// GT 门：单 bit，齐备返回空串。
+	OptionalFeatureSupport withPipeline;
+	withPipeline.rayTracingPipeline = true;
+	CHECK(describeMissingRtPipeline(withPipeline).empty());
+	OptionalFeatureSupport withoutPipeline;
+	CHECK(describeMissingRtPipeline(withoutPipeline)
+		== VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+}
+
 TEST_CASE("getDeviceExtensions(opt, rtgiWanted)：RT 三扩展整组启用 / 门关整组不进") {
 	// 正向（若 push 代码从未生效，这一条就红 = 下面反向用例的阳性对照）：门开 + 三能力齐
 	// → 三条扩展全进，且 deferred_host_operations 与另两条**同进**（它是 depends 前置，
