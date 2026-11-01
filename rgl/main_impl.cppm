@@ -17,6 +17,7 @@ module;
 module main:impl;
 
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
 import vulkan_window;
@@ -258,40 +259,6 @@ void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::registry
 }
 
 /**
- * TLAS 实例数组下标的**逐实例 baseColor 表**（线性域）——烘焙与 GT 命中面项共用这一份。
- *
- * 两条自洽守卫（坏形态都在装配层这一跳发生，shader 与闭式侧都看不见）：
- * ① 同一 slot 被两枚实体领 = 排布坏了（`NextObjectSlot` 单调领取的契约被破坏）；
- * ② 有 slot 没填到颜色 = TLAS 实例数组与 registry 视图不同序。
- * 🔴 baseColor 不做任何色彩空间换算——线性域是 glTF 契约，闭式侧读的也是线性域。
- */
-std::vector<glm::vec3> collectRtgiInstanceColors(const RtAssembly& rtAssembly, entt::registry& rg,
-	const AssetTable& assets) {
-	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
-	std::vector<glm::vec3> colors(instanceCount);
-	std::vector<bool> filled(instanceCount, false);
-	rg.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef, const MaterialRef& matRef) {
-		const uint32_t slot = meshRef.objectSlot;
-		if (slot >= instanceCount)
-			throw std::runtime_error(fmt::format(
-				"rtgi: 颜色表越界（objectSlot {} ≥ TLAS 实例 {}）——决定 A 的稠密排布被破坏",
-				slot, instanceCount));
-		if (filled[slot])
-			throw std::runtime_error(fmt::format(
-				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
-		const glm::vec4& bc = assets.getMaterial(matRef.material).baseColor;
-		colors[slot] = glm::vec3{bc.x, bc.y, bc.z};  // 线性域原样透传（决定 C 的同域对拍前提）
-		filled[slot] = true;
-	});
-	for (uint32_t slot = 0; slot < instanceCount; ++slot)
-		if (!filled[slot])
-			throw std::runtime_error(fmt::format(
-				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领色——实例数组与 registry 视图不同序",
-				instanceCount, slot));
-	return colors;
-}
-
-/**
  * 探针网格参数：`RuntimeConfig::rtgiGrid*` → `RtgiGridParams` 的**唯一装配点**（烘焙与 GT 天空项
  * 共用）。两处各抄一遍字段映射 = 给"同一份配置"造两个可能漂的解释；网格参数是闭式侧对账的
  * 入参照，漂了之后两侧会一起错到"看起来一致"。
@@ -391,12 +358,16 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	const AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
+	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
+	std::vector<RtgiInstanceGeometry> geoms
+		= collectRtgiInstanceGeometries(rtAssembly, rg, assets);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
 		.tlasSize = rtAssembly.tlasSize(),
 		.instanceCount = instanceCount,
 		.instanceColors = std::move(colors),
+		.instanceGeometries = std::move(geoms),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = gridParamsFrom(runtime),
 		.tMax = tMax,

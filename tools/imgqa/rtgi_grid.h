@@ -363,6 +363,8 @@ struct Baseline {
     /// `totalLow/High` = 命中面 + 天空（债-172 起的真实交付形态；消费者是 renderer 与 L1 读数）。
     std::vector<uint8_t> probesBytes, raysBytes, hitsBytes, cellsLow, cellsHigh;
     std::vector<uint8_t> totalLow, totalHigh;
+    /// M1a：逐射线 UV 通路记录（16B/射线；命中处读顶点池的验证载体）。
+    std::vector<uint8_t> uvHigh;
     /// GT 天空项三件（刀 6-C 的新判据输入；rtgi.reference 门开时才有）
     std::vector<uint8_t> gtSamplesBytes, gtProbesBytes, gtSkyCellsBytes;
     std::vector<uint8_t> gtTotalBytes, gtBounceBytes;  // 刀 6-E：L1 读数（总传输 / 命中面）

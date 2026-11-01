@@ -752,6 +752,15 @@ bistro 有 **10 个 MASK 材质**，而 bistro 全是植物/树篱卡片。RT �
 - **数据通路现在还不存在**：烘焙 shader 只有 `g_colors[instance]` 一个常数颜色，没有 `ObjectDraw`
   （alphaCutoff）、没有 `baseColorTexture` + sampler、没有顶点池 UV。这三样是 MASK 刀的前置。
 
+🔴 **M1a 已落地（2026-11-01）**：实例几何表（顶点池 BDA 拆 lo/hi + 步长 + ObjectDraw 下标）接进
+烘焙（`RtgiProbeGridInstance` / `g_instances`）；命中处用硬件重心坐标
+`CommittedTriangleBarycentrics()` + `CommittedPrimitiveIndex()` 插值 UV。**不需要手算重心**——
+原担心的两侧差异比预估小：Vulkan 的 barycentrics 约定在 ray query 与 pipeline 里是同一个。
+判据 `rtgi-grid-uv`：记录数 = 探针×4R、重心重建残差（局部交点 vs 三顶点重心组合）≤ 1mm、
+miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-06 m** / UV ∈ [0,1]。
+⚠ 还没做 M1b：**纹理 alpha**（`baseColorTexture` 的 alpha 采样）——二值 cutout 真正生效的那一步，
+也是"bindless 动态索引 vs 图集"的机制选择点（本仓无 compute 侧 bindless 纹理数组先例）。
+
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）
 
 1. 批 1 的验证场景从 bistro 换成**程序化场景**（引擎内建几何 + 自建的盒/球），§9.1/9.3/9.4 三条天然规避。

@@ -72,6 +72,8 @@ void runBaselineArm(GridCtx& c, const std::string& run, const std::string& profi
     b.cellsHigh = readGridBin(run + "/" + gridSurfaceCellsName(c.raysHigh));
     b.totalLow = readGridBin(run + "/" + gridCellsName(c.raysLow));
     b.totalHigh = readGridBin(run + "/" + gridCellsName(c.raysHigh));
+    b.uvHigh = readGridBin(
+        run + "/rtgi_grid_uv_r" + std::to_string(c.raysHigh) + ".bin");
     // GT 天空项三件（rtgi.reference 门开才落盘；见 stageGridProfile 的第三参数）。
     b.gtSamplesBytes = readGridBin(run + "/rt_gt_sky_samples.bin");
     b.gtProbesBytes = readGridBin(run + "/rt_gt_sky_probes.bin");
@@ -327,6 +329,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
 
     // ③ 正半五条 + 非平凡性。
     std::vector<Verdict> vs {judgeHits(c)};
+    vs.push_back(judgeUv(c));
     CellRun accum;
     vs.push_back(judgeAccum(c, accum));
     double sumSqLow[3] = {0, 0, 0}, sumSqHigh[3] = {0, 0, 0};

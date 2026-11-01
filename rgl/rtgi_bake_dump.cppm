@@ -16,6 +16,7 @@ export module rtgi_bake:dump;
  */
 import rtgi_bake;   // clang 不给 partition 单元隐式 import 主接口——必须显式（RtgiGridParams）
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
+import rtgi_probe_grid_types_generated;  // RtgiProbeGridUV（M1a 的 UV 通路记录）
 import rlstd;
 import rlvk;        // vk::DeviceSize（汇总行的显存账口径）
 import rllogger;
@@ -52,15 +53,16 @@ struct GridDumpResult {
 };
 
 /**
- * 落七件（全走 `writeIfChanged` = 内容变了才换文件；为什么"哈希输入跳过"不行 → rtgi_probe_impl
+ * 落八件（全走 `writeIfChanged` = 内容变了才换文件；为什么"哈希输入跳过"不行 → rtgi_probe_impl
  * 的 writeIfChanged 头注释，§1.8 的因果只写那一份）。文件名里的 R/4R 是**判据可读性**的一部
  * 分：闭式侧按配置 rays_per_probe 与 kGridRayMultiplier 推出两个文件名，对不上 = 大声抛。
+ * 第八件 `rtgi_grid_uv_r{4R}.bin` = M1a 的 UV 通路记录（只取高档全量，与 hits 同序）。
  */
 GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 	const std::vector<glm::dvec3>& probes, const std::vector<RtgiProbeRay>& rays,
-	const std::vector<uint32_t>& hitInst, const std::vector<float>& cellsA,
-	const std::vector<float>& cellsSurfaceA, const std::vector<float>& cellsB,
-	const std::vector<float>& cellsSurfaceB) {
+	const std::vector<uint32_t>& hitInst, const std::vector<RtgiProbeGridUV>& uv,
+	const std::vector<float>& cellsA, const std::vector<float>& cellsSurfaceA,
+	const std::vector<float>& cellsB, const std::vector<float>& cellsSurfaceB) {
 	GridDumpResult out;
 	bool changed = false;
 	const auto tally = [&](const std::string& name, bool ok) {
@@ -88,6 +90,9 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 	tally("rtgi_grid_rays.bin", writeIfChanged("rtgi_grid_rays.bin", asBytes(rays), changed));
 	tally("rtgi_grid_hits.bin",
 		writeIfChanged("rtgi_grid_hits.bin", asBytes(hitInst), changed));
+	const std::string nameUV = fmt::format("rtgi_grid_uv_r{}.bin",
+		p.raysPerProbe * kGridRayMultiplier);
+	tally(nameUV, writeIfChanged(nameUV.c_str(), asBytes(uv), changed));
 	tally(nameA, writeIfChanged(nameA.c_str(), asBytes(cellsA), changed));
 	tally(nameB, writeIfChanged(nameB.c_str(), asBytes(cellsB), changed));
 	tally(nameSA, writeIfChanged(nameSA.c_str(), asBytes(cellsSurfaceA), changed));

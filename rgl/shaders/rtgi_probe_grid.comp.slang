@@ -71,6 +71,12 @@ static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTM
                                                            //   （判据的"紧"臂：与闭式侧逐位可比；
                                                            //    total − 它 = 天空项）
 
+[[vk::binding(11)]] StructuredBuffer<RtgiProbeGridInstance> g_instances;  // M1：实例几何表
+                                                           //   （顶点池 BDA/步长/ObjectDraw 下标）；
+                                                           //   命中处读 UV 的唯一来源
+[[vk::binding(12)]] RWStructuredBuffer<RtgiProbeGridUV> g_uvDebug;  // M1a：逐射线 UV 通路记录
+                                                           //   （落盘判据；u/v + 重心重建残差）
+
 [[vk::push_constant]] RtgiProbeGridPush push;
 
 /// 天空定位哨兵（无面命中）。0xFFFFFFFF 与"合法面号"不可能撞（表长 ~10³）。
@@ -180,6 +186,35 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const RtgiProbeGridColor c = g_colors[idx];
                 Lsurface = float3(c.r, c.g, c.b);
                 InterlockedAdd(g_hitCounter[push.counterIndex].hits, 1u);
+                // M1a：命中处的几何访问（顶点池 BDA）。硬件重心坐标 `(b1, b2)` 与 GT pipeline
+                // 的 `attrs.barycentrics` 同一 Vulkan 约定 ⟹ 两侧不必各写一套重心公式。
+                // 残差 = |P − (b0·P0+b1·P1+b2·P2)|：读错基址/步长/三角形索引时它会立刻变大。
+                const RtgiProbeGridInstance gi = g_instances[idx];
+                const uint64_t vaddr
+                    = (uint64_t(gi.vertexAddressHi) << 32) | uint64_t(gi.vertexAddressLo);
+                const uint stride = gi.vertexStride;
+                const uint64_t vb = vaddr + uint64_t(q.CommittedPrimitiveIndex() * 3u)
+                    * uint64_t(stride);
+                const float2 uv0 = *(float2*)(uint64_t(vb + 24u));
+                const float2 uv1 = *(float2*)(uint64_t(vb + uint64_t(stride) + 24u));
+                const float2 uv2 = *(float2*)(uint64_t(vb + 2u * uint64_t(stride) + 24u));
+                const float2 bc = q.CommittedTriangleBarycentrics();
+                const float b0 = 1.0 - bc.x - bc.y;
+                const float3 p0 = *(float3*)(uint64_t(vb));
+                const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
+                const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
+                // 🔴 顶点是**局部空间**（BLAS 几何吃模型顶点，世界变换在 TLAS 实例上）——
+                // 交点必须经 WorldToObject 转回局部再比，否则残差 = 实例变换尺度（proc 实测
+                // 5–16m 的"全是错的"读数，全是这条口径差）。
+                const float3 P = rd.Origin + rd.Direction * q.CommittedRayT();
+                const float3 Pl = mul(q.CommittedWorldToObject3x4(), float4(P, 1.0));
+                const float3 Pb = b0 * p0 + bc.x * p1 + bc.y * p2;
+                RtgiProbeGridUV uvRec;
+                uvRec.u = b0 * uv0.x + bc.x * uv1.x + bc.y * uv2.x;
+                uvRec.v = b0 * uv0.y + bc.x * uv1.y + bc.y * uv2.y;
+                uvRec.baryResidual = length(Pb - Pl);
+                uvRec.instPlusOne = idx + 1u;
+                g_uvDebug[base + i] = uvRec;
             }
             // 被遮挡部分：该方向"若没有这块几何时的天空辐亮度"（查表）。定位哨兵**必须记账**
             // ——静默当 0 = 天空整项消失，正是本债要修的形态。
@@ -196,6 +231,15 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
         }
         g_hitInst[base + i] = hitRec;
+        if (hitRec.instPlusOne == 0u)
+        {
+            RtgiProbeGridUV uvZero;  // miss 显式零（不依赖 buffer 初始化）
+            uvZero.u = 0.0;
+            uvZero.v = 0.0;
+            uvZero.baryResidual = 0.0;
+            uvZero.instPlusOne = 0u;
+            g_uvDebug[base + i] = uvZero;
+        }
 
         const float3 d = rd.Direction;
         for (int l = 0; l < 9; ++l)

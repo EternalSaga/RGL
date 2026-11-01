@@ -81,6 +81,28 @@ namespace RGL {
     };
     static_assert(sizeof(RtgiProbeGridHitRec) == 4, "Size of C++ struct RtgiProbeGridHitRec does not match shader reflection!");
 
+    export struct RtgiProbeGridInstance {
+        uint32_t vertexAddressLo;
+        uint32_t vertexAddressHi;
+        uint32_t vertexStride;
+        uint32_t objectIndex;
+    };
+    static_assert(sizeof(RtgiProbeGridInstance) == 16, "Size of C++ struct RtgiProbeGridInstance does not match shader reflection!");
+    static_assert(offsetof(RtgiProbeGridInstance, vertexAddressHi) == 4, "Field RtgiProbeGridInstance.vertexAddressHi offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridInstance, vertexStride) == 8, "Field RtgiProbeGridInstance.vertexStride offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridInstance, objectIndex) == 12, "Field RtgiProbeGridInstance.objectIndex offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiProbeGridUV {
+        float u;
+        float v;
+        float baryResidual;
+        uint32_t instPlusOne;
+    };
+    static_assert(sizeof(RtgiProbeGridUV) == 16, "Size of C++ struct RtgiProbeGridUV does not match shader reflection!");
+    static_assert(offsetof(RtgiProbeGridUV, v) == 4, "Field RtgiProbeGridUV.v offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridUV, baryResidual) == 8, "Field RtgiProbeGridUV.baryResidual offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiProbeGridUV, instPlusOne) == 12, "Field RtgiProbeGridUV.instPlusOne offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridCounter {
         uint32_t hits;
     };

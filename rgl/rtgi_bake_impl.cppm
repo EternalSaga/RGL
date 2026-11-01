@@ -81,6 +81,12 @@ struct RtgiBake::Impl {
 	VmaBuffer hitBuffer;
 	/** 逐射线命中读回落点（host-visible 常驻映射；落盘 = rtgi_grid_hits.bin）。 */
 	VmaBuffer stagingHits;
+	/** M1：实例几何表（host-mapped；顶点池 BDA/步长/ObjectDraw 下标）。 */
+	VmaBuffer instancesBuffer;
+	/** M1a：逐射线 UV 通路记录（GPU-only；u/v + 重心重建残差）。 */
+	VmaBuffer uvBuffer;
+	/** M1a：UV 读回落点（host-visible 常驻映射；落盘 = rtgi_grid_uv_r{R}.bin）。 */
+	VmaBuffer stagingUV;
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；决定 E 的存储形态，本刀零消费者）。 */
 	std::vector<VmaImage> gridImages;
 	/** buffer/槽/shader 是否已建（启动期一次性，第二次 `run` 直接拒——同探针的一次性契约）。 */
@@ -102,7 +108,7 @@ struct RtgiBake::Impl {
 	 */
 	std::expected<void, Error> prepare(const RtgiBakeInput& input,
 		const std::vector<RtgiProbeRay>& rays, vk::DeviceSize rayBytes, vk::DeviceSize cellBytes,
-		vk::DeviceSize planeBytes, vk::DeviceSize hitBytes);
+		vk::DeviceSize planeBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes);
 	/** 创建 9 枚 RGBA32F 3D 纹理（决定 E 的存储形态；从 prepare 拆出 = 函数体 120 行红线）。 */
 	std::expected<void, Error> createGridImages(const RtgiBakeInput& input);
 	/**
@@ -113,7 +119,8 @@ struct RtgiBake::Impl {
 	 */
 	std::expected<BakeCells, Error> bakeOnce(const RtgiBakeInput& input,
 		uint32_t raysPerProbe, uint32_t counterIndex, VmaBuffer& staging,
-		vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, const char* label);
+		vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes,
+		const char* label);
 	/**
 	 * 平面 → 9 枚 3D 纹理（一条 CB：planes 已由高档 dispatch 写过 ⟹ 只做 compute→transfer
 	 * 排序 + buffer→image + 两段布局转移）。
@@ -145,6 +152,45 @@ vk::DeviceSize gridPlaneBytes(uint32_t probeCount) {
 }
 
 /**
+ * 天空表三块（基面 / 细面 / 未遮挡 SH）写进 host-mapped buffer 并 flush。
+ * 从 `prepare` 抽出 = 代码行红线（纯数据搬运，与 GPU 资源装配不是同一件事）。
+ */
+void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
+	vk::DeviceSize baseBytes, vk::DeviceSize cellBytes, vk::DeviceSize unoccBytes,
+	const SkyTableData& data) {
+	const auto write = [](VmaBuffer& dst, const auto& src, vk::DeviceSize bytes) {
+		std::memcpy(dst.getMappedData(), src.data(), static_cast<size_t>(bytes));
+		vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+	};
+	write(base, data.base, baseBytes);
+	write(cells, data.cells, cellBytes);
+	write(unocc, data.unocc, unoccBytes);
+}
+
+/**
+ * 把装配层的实例几何表写进 host-mapped buffer（M1；BDA 拆 lo/hi、字段序 = 契约标量序）。
+ * 抽成独立函数的理由：`prepare` 已到 134 代码行（护栏 120），而这段是纯数据搬运，
+ * 与"GPU 资源怎么装配"不是同一件事。
+ * @param dst host-mapped 目标 buffer
+ * @param input 烘焙输入（`instanceGeometries` 长度已在 `bakeInputIssue` 校验）
+ * @param bytes 目标字节数（= sizeof(RtgiProbeGridInstance) × 实例数）
+ */
+void writeInstanceGeometries(VmaBuffer& dst, const RtgiBakeInput& input, vk::DeviceSize bytes) {
+	std::vector<RtgiProbeGridInstance> instances(input.instanceCount);
+	for (uint32_t i = 0; i < input.instanceCount; ++i) {
+		const RtgiInstanceGeometry& g = input.instanceGeometries[i];
+		instances[i] = RtgiProbeGridInstance{
+			.vertexAddressLo = static_cast<uint32_t>(g.vertexAddress & 0xFFFFFFFFu),
+			.vertexAddressHi = static_cast<uint32_t>(g.vertexAddress >> 32),
+			.vertexStride = g.vertexStride,
+			.objectIndex = g.objectSlot,
+		};
+	}
+	std::memcpy(dst.getMappedData(), instances.data(), static_cast<size_t>(bytes));
+	vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+}
+
+/**
  * @brief 烘焙输入的**前提**校验，返回 nullptr 表示可烘。
  *
  * 判据不是"参数好不好看"，而是"这次烘焙的产物有没有意义"：格点阵退化（某维 <2 就没有第二个
@@ -164,6 +210,17 @@ std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
 	if (input.instanceCount == 0u || input.instanceColors.size() != input.instanceCount)
 		return fmt::format("实例 {} / 颜色 {}：颜色表长度须等于 TLAS 实例数",
 			input.instanceCount, input.instanceColors.size());
+	// M1：几何表与颜色表同序同长；每项都要有可读的顶点池（0 地址/0 步长会让命中处读
+	// 同一顶点或空地址，而 UV 只喂 alpha-test，画面"看起来还行"——拒绝下发）。
+	if (input.instanceGeometries.size() != input.instanceCount)
+		return fmt::format("实例 {} / 几何 {}：几何表长度须等于 TLAS 实例数",
+			input.instanceCount, input.instanceGeometries.size());
+	for (uint32_t i = 0; i < input.instanceCount; ++i) {
+		const auto& g = input.instanceGeometries[i];
+		if (g.vertexAddress == 0u || g.vertexStride == 0u)
+			return fmt::format("实例 {}：顶点地址 0x{:x} / 步长 {}（命中处无法取 UV）", i,
+				g.vertexAddress, g.vertexStride);
+	}
 	if (!(p.aabbMax.x > p.aabbMin.x) || !(p.aabbMax.y > p.aabbMin.y)
 		|| !(p.aabbMax.z > p.aabbMin.z))
 		return "AABB 逐分量须 max > min";
@@ -211,7 +268,7 @@ std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& input) {
  */
 std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const std::vector<RtgiProbeRay>& rays, vk::DeviceSize rayBytes, vk::DeviceSize cellBytes,
-	vk::DeviceSize planeBytes, vk::DeviceSize hitBytes) {
+	vk::DeviceSize planeBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes) {
 	auto& dev = device.getDevice();
 	// 债-172：天空回落表（建表住 `rtgi_bake:sky` 分区；这里只做上传）
 	const auto skyData = buildSkyTableData(input.skyHdrPath);
@@ -228,7 +285,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		.colorBytes = sizeof(RtgiProbeGridColor) * static_cast<vk::DeviceSize>(input.instanceCount),
 		.skyBaseBytes = skyBaseBytes, .skyUnoccBytes = skyUnoccBytes,
 		.skyCellBytes = skyCellBytes, .cellBytes = cellBytes, .planeBytes = planeBytes,
-		.hitBytes = hitBytes};
+		.hitBytes = hitBytes,
+		.instanceBytes = sizeof(RtgiProbeGridInstance)
+			* static_cast<vk::DeviceSize>(input.instanceCount),
+		.uvBytes = uvBytes};
 	const vk::DeviceSize colorBytes = sizes.colorBytes;
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
@@ -244,7 +304,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 11> slotSpecs{{
+	const std::array<SlotDesc, 13> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers->rays.getDeviceAddress(),
@@ -267,8 +327,12 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			buffers->surface.getDeviceAddress(), cellBytes},
 		{"rtgi.bake.skyunocc", vk::DescriptorType::eStorageBuffer,
 			buffers->skyUnocc.getDeviceAddress(), skyUnoccBytes},
+		{"rtgi.bake.instances", vk::DescriptorType::eStorageBuffer,
+			buffers->instances.getDeviceAddress(), sizes.instanceBytes},
+		{"rtgi.bake.uvdebug", vk::DescriptorType::eStorageBuffer,
+			buffers->uv.getDeviceAddress(), sizes.uvBytes},
 	}};
-	std::array<uint32_t, 11> slotIds{};
+	std::array<uint32_t, 13> slotIds{};
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
 		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
 		if (!slot)
@@ -289,6 +353,8 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"g_skyCells", HeapSlot{slotIds[8]}},
 		{"g_gridSurface", HeapSlot{slotIds[9]}},
 		{"g_skyUnocc", HeapSlot{slotIds[10]}},
+		{"g_instances", HeapSlot{slotIds[11]}},
+		{"g_uvDebug", HeapSlot{slotIds[12]}},
 	};
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
@@ -299,16 +365,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const std::vector<RtgiProbeGridColor> colors = resolveEmitColors(input);
 	std::memcpy(buffers->colors.getMappedData(), colors.data(), static_cast<size_t>(colorBytes));
 	vmaFlushAllocation(buffers->colors.allocatorBlock->handle, buffers->colors.allocation, 0, colorBytes);
-	std::memcpy(buffers->skyUnocc.getMappedData(), skyUnocc.data(),
-		static_cast<size_t>(skyUnoccBytes));
-	vmaFlushAllocation(buffers->skyUnocc.allocatorBlock->handle, buffers->skyUnocc.allocation, 0,
-		skyUnoccBytes);
-	std::memcpy(buffers->skyBase.getMappedData(), skyBase.data(), static_cast<size_t>(skyBaseBytes));
-	vmaFlushAllocation(buffers->skyBase.allocatorBlock->handle, buffers->skyBase.allocation, 0,
-		skyBaseBytes);
-	std::memcpy(buffers->skyCells.getMappedData(), skyCells.data(), static_cast<size_t>(skyCellBytes));
-	vmaFlushAllocation(buffers->skyCells.allocatorBlock->handle, buffers->skyCells.allocation, 0,
-		skyCellBytes);
+	// M1：实例几何表（BDA 拆 lo/hi；写入形态住匿名 namespace，prepare 只给地址与尺寸）。
+	writeInstanceGeometries(buffers->instances, input, sizes.instanceBytes);
+	uploadSkyTable(buffers->skyBase, buffers->skyCells, buffers->skyUnocc,
+		skyBaseBytes, skyCellBytes, skyUnoccBytes, skyData.value());
 	raysBuffer = std::move(buffers->rays);
 	colorsBuffer = std::move(buffers->colors);
 	skyBaseBuffer = std::move(buffers->skyBase);
@@ -322,6 +382,9 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	counterBuffer = std::move(buffers->counter);
 	hitBuffer = std::move(buffers->hit);
 	stagingHits = std::move(buffers->stagingHits);
+	instancesBuffer = std::move(buffers->instances);
+	uvBuffer = std::move(buffers->uv);
+	stagingUV = std::move(buffers->stagingUV);
 	return {};
 }
 
@@ -366,7 +429,8 @@ std::expected<void, Error> RtgiBake::Impl::createGridImages(const RtgiBakeInput&
  */
 std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& input,
 	uint32_t raysPerProbe, uint32_t counterIndex, VmaBuffer& staging,
-	vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, const char* label) {
+	vk::DeviceSize cellBytes, vk::DeviceSize hitBytes, vk::DeviceSize uvBytes,
+	const char* label) {
 	auto& dev = device.getDevice();
 	const uint32_t probeCount = gridProbeCount(input.params);
 	auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
@@ -417,6 +481,9 @@ std::expected<BakeCells, Error> RtgiBake::Impl::bakeOnce(const RtgiBakeInput& in
 	// 低档判据读前缀——同一批射线，见 shader 侧 g_hitInst 注释）。
 	VkBufferCopy hitCopy{0, 0, static_cast<VkDeviceSize>(hitBytes)};
 	::vkCmdCopyBuffer(*cmd, *hitBuffer, *stagingHits, 1, &hitCopy);
+	// M1a：UV 通路记录同段拷走（与 hits 同序、同量；落盘只取高档全量）。
+	VkBufferCopy uvCopy{0, 0, static_cast<vk::DeviceSize>(uvBytes)};
+	::vkCmdCopyBuffer(*cmd, *uvBuffer, *stagingUV, 1, &uvCopy);
 	emitGridBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
 		vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
 		vk::AccessFlagBits2::eHostRead);
@@ -514,11 +581,14 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 	const vk::DeviceSize planeBytes = gridPlaneBytes(probeCount);
 	const vk::DeviceSize hitBytes = sizeof(uint32_t)
 		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
+	const vk::DeviceSize uvBytes = sizeof(RtgiProbeGridUV)
+		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
 	// ① 射线在 CPU 生成（golden 序列，绝对空间；决定 B：这批射线逐字节落盘供闭式侧重放）。
 	const auto rays = gridGenerateRays(p);
 	const auto probes = gridProbePositions(p);
 	try {
-		if (auto prepared = self.prepare(input, rays, rayBytes, cellBytes, planeBytes, hitBytes);
+		if (auto prepared = self.prepare(input, rays, rayBytes, cellBytes, planeBytes, hitBytes,
+				uvBytes);
 			!prepared)
 			return prepared;
 		if (auto images = self.createGridImages(input); !images)
@@ -527,13 +597,13 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		//    同一批方向的前缀，误差单调性判据的比较对象）。
 		const uint64_t startA = steadyNowNs();
 		auto cellsA = self.bakeOnce(input, p.raysPerProbe, 0u, self.stagingA, cellBytes, hitBytes,
-			"rtgi-grid-A");
+			uvBytes, "rtgi-grid-A");
 		if (!cellsA)
 			return std::unexpected(std::move(cellsA).error());
 		const double msA = toMs(steadyNowNs() - startA);
 		const uint64_t startB = steadyNowNs();
 		auto cellsB = self.bakeOnce(input, p.raysPerProbe * kGridRayMultiplier, 1u, self.stagingB,
-			cellBytes, hitBytes, "rtgi-grid-B");
+			cellBytes, hitBytes, uvBytes, "rtgi-grid-B");
 		if (!cellsB)
 			return std::unexpected(std::move(cellsB).error());
 		const double msB = toMs(steadyNowNs() - startB);
@@ -554,6 +624,9 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		std::vector<uint32_t> hitInst(hitBytes / sizeof(uint32_t));
 		std::memcpy(hitInst.data(), self.stagingHits.getMappedData(),
 			static_cast<size_t>(hitBytes));
+		// M1a：UV 通路读回（stagingUV = 高档全量，与 hits 同序）。
+		std::vector<RtgiProbeGridUV> uvRecs(uvBytes / sizeof(RtgiProbeGridUV));
+		std::memcpy(uvRecs.data(), self.stagingUV.getMappedData(), static_cast<size_t>(uvBytes));
 		// ④ 坏形态先出声再落盘（NaN = 求交/归一化坏了；全零 = 追交/加权没跑——落一份
 		//    "看起来新鲜"的坏网格正是 §1.8 点名的最贵错法，WARN 必须比文件先到人眼）。
 		logGridHealth(cellsB->total, probeCount, hitsB);
@@ -561,7 +634,7 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		// ⑤ 决定 E 的能力读数（实现住 `:gpu` 分区）
 		self.linearFilterable = probeLinearFilter(self.device);
 		// ⑥ 平面 → 纹理用的是**高档** cells（planes 由 dispatch 直接写，纹理 = 高档形态）。
-		const auto dumped = dumpGridOutputs(p, probes, rays, hitInst, cellsA->total,
+		const auto dumped = dumpGridOutputs(p, probes, rays, hitInst, uvRecs, cellsA->total,
 			cellsA->surface, cellsB->total, cellsB->surface);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: grid 落盘失败（{}）——闭式对拍没东西可读，"

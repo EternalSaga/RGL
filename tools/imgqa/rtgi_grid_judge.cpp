@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>  // memcpy（UV 记录逐字段解码）
 #include <numbers>
 
 namespace RGL::imgqa {
@@ -350,6 +351,46 @@ Verdict verdictForCellBound(const CellRun& cellRun)
 
 /// 非平凡性（反"空集上的绿"，本批点名的假绿形态）：有命中**也**有落空、方向性分量非零、
 /// 参与判据的格数非零。
+Verdict judgeUv(const GridCtx& c)
+{
+    const uint64_t expected = static_cast<uint64_t>(c.probeCount) * c.raysHigh;
+    if (c.b->uvHigh.empty())
+        return verdictFor("rtgi-grid-uv", false,
+            "UV 产物缺失（rtgi_grid_uv_r" + std::to_string(c.raysHigh) + ".bin）");
+    if (c.b->uvHigh.size() % 16u != 0u)
+        return verdictFor("rtgi-grid-uv", false,
+            "UV 产物字节数 " + std::to_string(c.b->uvHigh.size()) + " 不是 16 的倍数");
+    const size_t n = c.b->uvHigh.size() / 16u;
+    if (n != expected)
+        return verdictFor("rtgi-grid-uv", false,
+            "UV 记录数 " + std::to_string(n) + " ≠ 探针×4R " + std::to_string(expected));
+    float maxResidual = 0.0f;
+    uint64_t hits = 0, badMiss = 0, nonFinite = 0;
+    for (size_t i = 0; i < n; ++i) {
+        float u = 0.0f, v = 0.0f, r = 0.0f;
+        int32_t inst = 0;
+        std::memcpy(&u, c.b->uvHigh.data() + i * 16u, 4);
+        std::memcpy(&v, c.b->uvHigh.data() + i * 16u + 4, 4);
+        std::memcpy(&r, c.b->uvHigh.data() + i * 16u + 8, 4);
+        std::memcpy(&inst, c.b->uvHigh.data() + i * 16u + 12, 4);
+        if (inst == 0) {
+            if (u != 0.0f || v != 0.0f || r != 0.0f)
+                ++badMiss;
+            continue;
+        }
+        ++hits;
+        if (!std::isfinite(u) || !std::isfinite(v) || !std::isfinite(r))
+            ++nonFinite;
+        maxResidual = std::max(maxResidual, r);
+    }
+    const bool ok = hits > 0u && badMiss == 0u && nonFinite == 0u && maxResidual <= 1e-3f;
+    return verdictFor("rtgi-grid-uv", ok,
+        "命中 " + std::to_string(hits) + "/" + std::to_string(n)
+            + "（miss 记录非零 " + std::to_string(badMiss) + "）；重心重建残差 max="
+            + std::to_string(maxResidual) + " m ≤ 1e-3（读错顶点基址/步长会跳到米级）；非有限 "
+            + std::to_string(nonFinite));
+}
+
 Verdict judgeNontrivial(const GridCtx& c, const CellRun& accum, uint64_t hitTotal,
     uint64_t ambiguous)
 {

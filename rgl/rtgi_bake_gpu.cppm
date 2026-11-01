@@ -132,12 +132,15 @@ export struct BakeBufferSizes {
     vk::DeviceSize cellBytes = 0;
     vk::DeviceSize planeBytes = 0;
     vk::DeviceSize hitBytes = 0;
+    vk::DeviceSize instanceBytes = 0;  ///< M1：实例几何表（16B × 实例数）
+    vk::DeviceSize uvBytes = 0;        ///< M1a：逐射线 UV 通路记录（16B × 射线数）
 };
 
 /** 一档烘焙的全部 buffer（顺序 = 声明序；`prepare` 逐个接管进 Impl）。 */
 export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
-    VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits;
+    VmaBuffer instances, uv;
+    VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
 };
 
 /**
@@ -167,6 +170,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.skyBase, s.skyBaseBytes, "rtgi.bake/skybase"},
         {&out.skyUnocc, s.skyUnoccBytes, "rtgi.bake/skyunocc"},
         {&out.skyCells, s.skyCellBytes, "rtgi.bake/skycells"},
+        {&out.instances, s.instanceBytes, "rtgi.bake/instances"},
     };
     for (const auto& spec : hostSpecs)
         if (auto r = alloc(*spec.dst, spec.bytes, storage, BakeBufferMemory::HostWriteToGpu,
@@ -177,6 +181,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.planes, s.planeBytes, "rtgi.bake/planes"},
         {&out.surface, s.cellBytes, "rtgi.bake/cellsurface"},
         {&out.hit, s.hitBytes, "rtgi.bake/hits"},
+        {&out.uv, s.uvBytes, "rtgi.bake/uvdebug"},
     };
     for (const auto& spec : gpuSpecs)
         if (auto r = alloc(*spec.dst, spec.bytes, storage | vk::BufferUsageFlagBits::eTransferSrc,
@@ -187,6 +192,7 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
         {&out.stagingB, s.cellBytes, "rtgi.bake/stagingB"},
         {&out.stagingSurface, s.cellBytes, "rtgi.bake/stagingSurface"},
         {&out.stagingHits, s.hitBytes, "rtgi.bake/stagingHits"},
+        {&out.stagingUV, s.uvBytes, "rtgi.bake/stagingUV"},
     };
     for (const auto& spec : hostReadSpecs)
         if (auto r = alloc(*spec.dst, spec.bytes,

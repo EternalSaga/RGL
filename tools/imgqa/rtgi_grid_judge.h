@@ -108,6 +108,16 @@ Verdict judgeMono(const double sumSqLow[3], const double sumSqHigh[3], size_t ex
 Verdict judgeReference(const GridCtx& c, const std::vector<uint8_t>& probesBytes,
     uint32_t& refProbesOut, double& convOut, Verdict& selfOut, CellRun& cellRun);
 Verdict verdictForCellBound(const CellRun& cellRun);
+/**
+ * M1a：UV 通路判据（命中处读顶点池的验证）。
+ *
+ * 判据 = ①记录数 = 探针×4R；②命中记录的 `baryResidual`（|局部交点 − 三顶点重心组合|，米）
+ * 必须 ≤ 1mm——读错顶点基址/步长/三角形索引时它会从 1e-6 跳到米级；③命中/落空哨兵自洽
+ * （miss 记录必须全零）。⚠ 本判据不判「UV 内容对不对」（那要纹理），只判「顶点池访问与
+ * 重心插值这套机器接对了」。
+ */
+Verdict judgeUv(const GridCtx& c);
+
 Verdict judgeNontrivial(const GridCtx& c, const CellRun& accum, uint64_t hitTotal,
     uint64_t ambiguous);
 /// 债-172：**天空项判据**——烘焙的 `total − surface` vs 闭式侧从 HDR 独立求的天空投影

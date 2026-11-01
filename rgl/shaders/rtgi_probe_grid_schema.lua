@@ -69,6 +69,28 @@ return {
                 { name = "instPlusOne", type = "uint", offset = 0 },
             },
         },
+        -- MASK alpha-test 的实例几何表（顶点池 BDA 拆 lo/hi + 步长 + ObjectDraw 下标）。
+        {
+            name = "RtgiProbeGridInstance",
+            stride = 16,
+            attributes = {
+                { name = "vertexAddressLo", type = "uint", offset = 0 },
+                { name = "vertexAddressHi", type = "uint", offset = 4 },
+                { name = "vertexStride",    type = "uint", offset = 8 },
+                { name = "objectIndex",     type = "uint", offset = 12 },
+            },
+        },
+        -- 逐射线 UV 通路记录（M1a）：u/v + 重心重建残差 + 命中哨兵。
+        {
+            name = "RtgiProbeGridUV",
+            stride = 16,
+            attributes = {
+                { name = "u",            type = "float", offset = 0 },
+                { name = "v",            type = "float", offset = 4 },
+                { name = "baryResidual", type = "float", offset = 8 },
+                { name = "instPlusOne",  type = "uint",  offset = 12 },
+            },
+        },
         -- 命中计数（uint[2]：低档 / 高档各一格；整数原子和与次序无关）。
         {
             name = "RtgiProbeGridCounter",

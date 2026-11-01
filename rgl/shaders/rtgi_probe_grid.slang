@@ -92,6 +92,30 @@ struct RtgiProbeGridPlaneTexel
     float a;  // @12 恒 0
 };            // 16B
 
+// 【MASK alpha-test 的数据通路（2026-11-01）】命中处要读顶点池拿 UV，就必须知道该实例的
+// 顶点基址/步长——这两样只有装配层知道（TLAS 实例只存变换与 BLAS 地址，customIndex 恒 0）。
+// 地址拆两个 uint32：schema/反射只认 32 位标量（同本文件"字段全标量"的纪律），shader 里
+// 拼回 `uint64_t` 再转 BDA 指针（slangc 实测可编，SPIR-V 走 PhysicalStorageBuffer）。
+// `vertexAddress` 已含 per-primitive 字节偏移（= `MeshAsset::vertexOffset`）。
+struct RtgiProbeGridInstance
+{
+    uint vertexAddressLo;  // @0
+    uint vertexAddressHi;  // @4
+    uint vertexStride;     // @8  48 = ModelVertex / 24 = builtin Vertex
+    uint objectIndex;      // @12 Scene data ObjectDraw 下标（M1a 不消费；M1b 取 alphaCutoff）
+};                         // 16B
+
+// 【RtgiProbeGridUV】逐射线的 UV 通路记录（落盘 `rtgi_grid_uv_r{R}.bin`；M1a 的判据载体）。
+// u/v = 命中三角形按硬件重心坐标插值；baryResidual = |P − (b0·P0+b1·P1+b2·P2)|（米）——
+// 抓"读错顶点基址/步长/索引"。instPlusOne = 0 = miss（同 HitRec 的 +1 编码）。
+struct RtgiProbeGridUV
+{
+    float u;             // @0
+    float v;             // @4
+    float baryResidual;  // @8
+    uint instPlusOne;    // @12
+};                       // 16B
+
 // 【RtgiSkyBaseFace / RtgiSkyCell】债-172 修法：烘焙 miss 射线的**天空回落表**（均匀多面体，
 // 20 个二十面体基面 × 4^level 个细面；level = 3 ⟹ 1280 面）。为什么不是"直接采真图"：
 // 1024 条 golden 方向只依赖 i（所有探针共用一组），太阳 0.5° 根本打不中，直接采样 c0 误差

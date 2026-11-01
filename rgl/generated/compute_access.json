@@ -128,7 +128,9 @@
         {"binding": 7, "param": "g_skyBase", "access": "read"},
         {"binding": 8, "param": "g_skyCells", "access": "read"},
         {"binding": 9, "param": "g_gridSurface", "access": "readWrite"},
-        {"binding": 10, "param": "g_skyUnocc", "access": "read"}
+        {"binding": 10, "param": "g_skyUnocc", "access": "read"},
+        {"binding": 11, "param": "g_instances", "access": "read"},
+        {"binding": 12, "param": "g_uvDebug", "access": "readWrite"}
       ]
     },
     {

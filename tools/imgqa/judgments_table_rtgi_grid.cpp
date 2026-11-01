@@ -171,6 +171,13 @@ const std::vector<JudgmentInfo>& rtgiGridInjectJudgments()
 const std::vector<JudgmentInfo>& rtgiGridArmJudgments()
 {
     static const std::vector<JudgmentInfo> kPart = {
+        {"rtgi-grid-uv", JudgmentFamily::Foundation,
+            "M1a：命中处的**顶点池访问**这套机器接对了（MASK alpha-test 的数据通路前提）。"
+            "判据 = 记录数 = 探针×4R、命中记录的重心重建残差 |局部交点 − 三顶点重心组合| ≤ 1mm、"
+            "miss 记录全零。读错顶点基址/步长/三角形索引时残差会从 1e-6 跳到米级（实测 5.7e-6 m）；"
+            "⚠ 不判 UV 内容（那要纹理），只判访问与插值。",
+            {"2026-11-01 M1a 实测：proc_scene 262144 条射线 / 命中 125352 / 残差 max 5.70e-06 m / "
+             "UV ∈ [0,1] 无越界；口径 → rgl/shaders/rtgi_probe_grid.comp.slang 命中分支"}},
         {"rtgi-grid-nontrivial", JudgmentFamily::Foundation,
             "反「空集上的绿」（本批点名的假绿形态）：hits 必须**既有命中又有落空**（proc 场景上空"
             "= §1.11.4 第一条真实读数）、l=1 方向性分量必须非零（全各向同性 = 追交没分辨方向）、"
