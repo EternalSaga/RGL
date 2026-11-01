@@ -459,6 +459,10 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         append(blendLitDrawCountJudgments());
         append(blendLitPixelJudgments());
         append(shadowGrainJudgments());
+        // `shadow-cutout`（commit 62bb181 的像素级判据，3 条）紧跟 shadow-grain：两台仪器
+        // 都是「影场的像素级性质」，相邻能让 `imgqa check` 的读者看见同一种 cov 口径的两种
+        // 用法（影带存活率 vs MASK 镂空比值）。正文住 `judgments_table_cutout.cpp`。
+        append(shadowCutoutJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

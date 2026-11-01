@@ -1297,6 +1297,22 @@ int cmdShadowKernelScale();
  */
 int cmdShadowGrain();
 
+// ═══════════════════════════════════ MASK 阴影镂空（shadow-cutout，2026-11-02）
+//
+// 缺陷类 = **阴影 depth pass 没对 MASK 材质做 alpha-test**：镂空遮挡体（叶片/栅栏/贴图）
+// 投出实心影子。commit 62bb181 补了门控 SPV 变体 `shadow.mesh/frag_SHADOW_ALPHA_TEST`
+// （管线条目 spec 名 = `shadow_mask`，装配点 = `rgl/main_assets.cppm` 的
+// `if (prim.alphaModeMask)`），但之后只有单测与三枚截图锚在管。本命令的主判据 = 两张
+// **共贴图、只差 alphaMode** 的卡片在地面落区上的覆盖度之比 ≈ alphaCoverage。判据本体与
+// 全部口径理由 = `tools/imgqa/shadow_cutout.cpp` 头注释；多边形/alpha 覆盖率算子住
+// `shadow_cutout_metric.{h,cpp}`，被 `just imgqa selftest` 闭式直测（判据 4，不启引擎）。
+//
+// 三条判决线：`shadow-cutout-mask-ratio`（**主判据**：ratio ∈ [f−0.10, f+0.10]）·
+// `shadow-cutout-opaque-anchor`（**阳性锚点**：covOpaque ≥ 0.35，它红时主判据的绿不作数）·
+// `shadow-cutout-clean`（落区外无游离影 + 区域内确有影）。前置自检（缺靶 / 尺寸 / 四边形
+// 重叠 / covOpaque 太小 / 相机不一致 / 贴图覆盖率不一致）全部抛 rc=3，不许出 PASS。
+int cmdShadowCutout();
+
 // ═══════════════════════════════════════ 相邻级联阴影分歧（shadow-cascade-seam，债-110）
 //
 // 缺陷类 = **相邻级联对「这块表面有没有影子」给出不同答案**。已定死的实例 = 债-104 的远级簇

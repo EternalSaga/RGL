@@ -564,6 +564,9 @@ std::vector<SubcommandSpec> allSpecs()
     // `rtgi-grid` 紧跟 rtgi-hits（同一族「吃冻结配置目录的闭式对拍」的下一台，相邻能让 -h 的
     // 读者看见「逐像素命中事实」与「逐探针 SH 系数」是同一套方法的两个粒度）。
     append(rtgiGridSpecs());
+    // `shadow-cutout` 追加在表尾（正文住 `cli_table_cutout.cpp`）：-h 顺序只是打印序，
+    // 不插进既有条目之间——那会让上面各条 append 注释里的位置声明失效。
+    append(shadowCutoutSpecs());
     return table;
 }
 

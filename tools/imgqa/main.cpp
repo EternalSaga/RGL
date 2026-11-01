@@ -2,7 +2,7 @@
 // probe / temporal / temporal-residual / temporal-motion / temporal-feedback /
 // temporal-flicker / temporal-homography / aa-coverage / taa-swim / shadow-softness /
 // shadow-kernel-scale / shadow-grain / shadow-cascade-seam / shadow-caster-survival /
-// blend-sort / diffstruct / diffblock / note。
+// shadow-cutout / blend-sort / diffstruct / diffblock / note。
 // （权威清单 = `cli_table.cpp` 的注册表，本行只是路标。）
 //
 // ## 本文件 = **路由**，不是仪器
@@ -220,6 +220,8 @@ int dispatch(const std::string& cmd, const Args& P)
         { "shadow-swim-wall", cmdShadowSwimWall },
         // 同上：零 flag。债-134 的先决——透明段 lit 变体的常驻像素贡献（双臂同源 + 引擎回显条数）。
         { "blend-lit", cmdBlendLit },
+        // 同上：零 flag。commit 62bb181 的像素级判据——MASK 材质的阴影必须做 alpha 镂空。
+        { "shadow-cutout", cmdShadowCutout },
     };
     if (const auto meta = kMeta.find(cmd); meta != kMeta.end())
         return meta->second();

@@ -790,7 +790,9 @@ miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-
   `alpha < alphaCutoff` 就 discard（**判据与本节 RT 侧同一条**：`alpha = baseColor.a * texel.a`，
   cutoff = `ObjectDraw.emissive.w`）。MASK 图元因此被排除出阴影段的簇路径（簇变体不带纹理），
   不透明图元仍吃原版 SPV。读数：bistro 树影落区的有影像素 **23.21% → 11.10%**（截图中影内出现
-  叶缝）。⚠ 仍有一条**不一致**留在 IZB（mask pass 按 vertexSlot 反查、拿不到贴图 ⟹ 仍是实心，
+  叶缝）。**像素级判据 = `imgqa shadow-cutout`**（程序化场景：两张共贴图卡片只差 alphaMode，
+  地面落区覆盖度之比必须 ≈ 棋盘的 alpha 覆盖率；变异实测把 `if (prim.alphaModeMask)` 短路
+  ⟹ 比值 0.445 → **0.993** 红，另两条判据保持绿）。⚠ 仍有一条**不一致**留在 IZB（mask pass 按 vertexSlot 反查、拿不到贴图 ⟹ 仍是实心，
   出厂 `izb.on=false`）。
 
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）

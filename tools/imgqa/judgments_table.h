@@ -65,6 +65,12 @@ namespace RGL::imgqa {
 /// （单帧开关对拍），缝按**仪器**切。📄 正文在 `judgments_table_grain.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& shadowGrainJudgments();
 
+/// 地基族 · **MASK 材质的阴影 alpha 镂空**（`shadow-cutout`，3 条）：两张共贴图、只差
+/// alphaMode 的卡片在地面落区上的覆盖度之比 ≈ alphaCoverage（主判据）/ OPAQUE 阳性锚点 /
+/// 落区外无游离影 + 区域内确有影。族仍是 Foundation（单帧开关对拍），缝按**仪器**切。
+/// 📄 正文在 `judgments_table_cutout.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& shadowCutoutJudgments();
+
 /// 地基族 · **相邻级联对阴影的分歧**（`shadow-cascade-seam`，3 条）：LOD 归因的缝台阶增量
 /// ≤ 纹素下界的一倍裕量 / 两 force 臂不得逐位相同（阳性锚点，它红时主判据的绿不作数）/
 /// D 扫描单调不减且高段饱和。族仍是 Foundation（同机位同帧的纯空间差分），缝按**仪器**切。

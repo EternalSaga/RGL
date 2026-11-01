@@ -25,6 +25,8 @@ add_executable(imgqa
     # `shadow-grain` 的 spec 段（同 blend 段的拆法：主表撞 500 行、specsSwimAndProbe 撞 120 行，
     # 缝按仪器切）。
     cli_table_grain.cpp
+    # `shadow-cutout` 的 spec 段（同 grain 段的拆法：主表撞 500 行，缝按仪器切）。
+    cli_table_cutout.cpp
     # `shadow-cascade-seam` 的 spec 段（同 grain 段的拆法：主表撞 500 行、specsSwimAndProbe
     # 撞 120 行，缝按仪器切）。
     cli_table_seam.cpp
@@ -111,6 +113,9 @@ add_executable(imgqa
     # `shadow-grain` 判据段（2 条：痤疮上界 + slope_bias 接线阳性锚点），缝按仪器切
     # （`judgments_table_shadow.cpp` 把头注缝声明为「三条全部属于 shadow-kernel-scale」）。
     judgments_table_grain.cpp
+    # `shadow-cutout` 判据段（3 条：MASK/OPAQUE 落区覆盖度之比 / OPAQUE 阳性锚点 /
+    # 干净性），缝按仪器切。
+    judgments_table_cutout.cpp
     # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
     # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
     judgments_table_seam.cpp
@@ -175,6 +180,9 @@ add_executable(imgqa
     # clip / 窗口纪律 + 三条判决线挂号，全部闭式不启引擎（合成 cov 场直打
     # `shadow_grain_metric.cpp`）。
     selftest_grain.cpp
+    # `shadow-cutout` 度量层的自检段（判据 4）：点-多边形 / 三角区域均值的分母 /
+    # 域外统计跳过 keepMask / alpha 覆盖率读 A 通道（RGB 全白锚点）+ 三条判决线挂号。
+    selftest_cutout.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -337,6 +345,18 @@ add_executable(imgqa
     shadow_grain_target.cpp
     shadow_grain_judge.cpp
     shadow_grain.cpp
+    # `shadow-cutout`：MASK 材质的阴影必须做 alpha 镂空（commit 62bb181 的像素级判据）。
+    # 拆 TU 的缝 = **口径 vs 靶 vs 贴图 vs 判决**：`shadow_cutout_metric.cpp` = 纯度量
+    # （多边形栅格化 / 区域均值 / 域外统计 / alpha 覆盖率，selftest 闭式直测）；
+    # `shadow_cutout_target.cpp` = manifest measure 块 + 投影 + 四边形互斥守卫；
+    # `shadow_cutout_texture.cpp` = GLB 内嵌 baseColor PNG 的覆盖率对账（生成器漂移守卫）；
+    # `shadow_cutout_judge.cpp` = 三条判决线；`shadow_cutout.cpp` = 臂表 + 副本配置 + 采集 +
+    # 回显对账 + 前置自检 + 入口。跨 TU 类型与常数唯一出处 = `shadow_cutout.h`。
+    shadow_cutout_metric.cpp
+    shadow_cutout_target.cpp
+    shadow_cutout_texture.cpp
+    shadow_cutout_judge.cpp
+    shadow_cutout.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
     # 的区域是与几何无关的固定带，理由住 `shadow_cascade_seam.cpp` 头注「区域为什么是固定带」）：

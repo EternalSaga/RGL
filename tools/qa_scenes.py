@@ -335,6 +335,61 @@ def png_encode_rgb(w: int, h: int, rows: list[bytes]) -> bytes:
             + _png_chunk(b"IDAT", zlib.compress(raw, 9)) + _png_chunk(b"IEND", b""))
 
 
+def png_encode_rgba(w: int, h: int, rows: list[bytes]) -> bytes:
+    """RGBA8 行（每行 4w 字节）→ PNG（8bit / color type 6 / filter 0 / 非隔行）。
+
+    `shadow_cutout` 的 MASK 靶需要**内嵌 alpha**：引擎的 alpha-test 只读 baseColor 纹理的
+    A 通道，而 `png_encode_rgb` 写出的 RGB 源会被 image_codec 补成 A=255 ⟹ 镂空永远不成立。
+    与 RGB 版同样的理由只写 8bit / filter 0（见上方长注释），只是多一个通道。
+    """
+    if len(rows) != h or any(len(r) != 4 * w for r in rows):
+        raise ValueError(f"png_encode_rgba: 行尺寸不符（期望 {h}×{4 * w}）")
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)  # 8bit / RGBA / 无过滤 / 非隔行
+    raw = b"".join(b"\x00" + r for r in rows)             # 每行前缀 filter type 0
+    return (PNG_SIG + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(raw, 9)) + _png_chunk(b"IEND", b""))
+
+
+def png_decode_rgba(blob: bytes) -> tuple[int, int, list[bytes]]:
+    """**自检专用** RGBA PNG 读回（校验 CRC + inflate + 去过滤 → 4 字节/像素行）。
+
+    与 `png_decode_rgb` 同一条纪律：写出器写错 chunk 的失败必须在**生成期**炸，而不是在
+    引擎侧变成一条 warn + 中性纹理（MASK 靶的 alpha 全被补成 255 时，判据会看到"整块不透明
+    卡片投出实心影子"，而实验照跑）。只支持本文件写出的形态（8bit / color type 6 / filter 0）。
+    """
+    if blob[:8] != PNG_SIG:
+        raise ValueError("png: 缺 signature")
+    pos, idat, ihdr = 8, b"", None
+    while pos < len(blob):
+        (ln,) = struct.unpack(">I", blob[pos:pos + 4])
+        tag = blob[pos + 4:pos + 8]
+        data = blob[pos + 8:pos + 8 + ln]
+        (crc,) = struct.unpack(">I", blob[pos + 8 + ln:pos + 12 + ln])
+        if zlib.crc32(tag + data) & 0xFFFFFFFF != crc:
+            raise ValueError(f"png: chunk {tag!r} CRC 不符（写出器算错）")
+        if tag == b"IHDR":
+            ihdr = data
+        elif tag == b"IDAT":
+            idat += data
+        elif tag == b"IEND":
+            break
+        pos += 12 + ln
+    if ihdr is None:
+        raise ValueError("png: 缺 IHDR")
+    w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", ihdr)
+    if (depth, ctype, interlace) != (8, 6, 0):
+        raise ValueError(f"png: IHDR 非 8bit/RGBA/非隔行：{(depth, ctype, interlace)}")
+    raw = zlib.decompress(idat)
+    stride = 4 * w
+    rows = []
+    for y in range(h):
+        ft = raw[y * (stride + 1)]
+        if ft != 0:
+            raise ValueError(f"png: 行 {y} 过滤类型 {ft} ≠ 0（写出器不该产生）")
+        rows.append(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+    return w, h, rows
+
+
 def png_decode_rgb(blob: bytes) -> tuple[int, int, list[bytes]]:
     """**自检专用**最小 PNG 读回（校验 chunk CRC + inflate + 去过滤 → RGB 行）。
 
@@ -572,9 +627,25 @@ class Piece:
     normal_png: bytes | None = None  # 内嵌 PNG（DirectX 约定）；None = 不写 normalTexture
     normal_info: dict | None = None  # 该 normal map 的设计事实（进 manifest，供闭式预测）
     normal_rows: list | None = None  # 生成期像素行（自检/直方图用，**不进 manifest**）
+    # ── baseColor 纹理面（默认全关 = 既有场景一个字节都不变）────────────────────
+    # `shadow_cutout` 需要一张**内嵌 RGBA** 的 baseColor 纹理：alpha-test 的输入就是它。
+    # 与 normal_png 分开而不是共用：normal map 走切线空间且只读 RGB（A 不进着色），
+    # baseColor 的 **A 通道是载荷**（MASK discard 的唯一判据），两条加载路径的失败形态不同。
+    basecolor_png: bytes | None = None
+    basecolor_info: dict | None = None  # 纹理设计事实（尺寸 / alpha 覆盖率；进 manifest）
+    basecolor_rows: list | None = None  # 生成期像素行（自检用，**不进 manifest**）
+    # glTF alphaMode：None = 不写键（= OPAQUE，既有行为）；"MASK" = 写 alphaMode + alphaCutoff。
+    # BLEND 仍由 alpha < 1 派生（两套开关不混用：MASK 的 baseColorFactor.a 必须 = 1）。
+    alpha_mode: str | None = None
+    alpha_cutoff: float = 0.5
+    # 🔴 调色板校验豁免（显式 opt-in，默认关 = 既有场景零影响）。理由：调色板两两距离 /
+    # 反灰三条断言保护的是 **objectID 颜色反查**；本靶的判据不用颜色反查（区域来自几何），
+    # 而地面要浅灰 0.8、卡片要基色白 × 贴图 —— 灰/白恰好是那三条断言要否定的值。
+    # 只在"作者声明本靶不靠颜色反查"时打开，**不许**拿它给普通场景放行。
+    palette_free: bool = False
 
     def __post_init__(self):
-        if self.color not in PAL.values():
+        if not self.palette_free and self.color not in PAL.values():
             raise ValueError(f"piece {self.name}: color {self.color} not in fixed PAL")
         # 材质名连连看防御（material_styles pattern：材质名含 "Emissive" →
         # light 风格、含 "Foliage" → 植被风格）：非自发光 piece 的名字若意外包含这两个
@@ -610,6 +681,26 @@ class Piece:
         if self.normal_png is not None and self.uv is None:
             raise ValueError(f"piece {self.name}: normal_png 但无 uv —— 引擎会静默回落"
                              f"中性纹理（uploadModelTextures 的 !hasUv 早退），拒绝生成")
+        # baseColor 纹理面自洽（同 normal 的阳性锚点：无 uv = 引擎静默回落白纹理，MASK
+        # 的 alpha 全 255 ⟹ 目标判据测的"镂空"根本不存在）
+        if self.basecolor_png is not None and self.uv is None:
+            raise ValueError(f"piece {self.name}: basecolor_png 但无 uv —— 引擎会静默回落"
+                             f"白纹理（alpha 恒 1），MASK 镂空永远不会发生，拒绝生成")
+        if self.basecolor_info is None and self.basecolor_png is not None:
+            raise ValueError(f"piece {self.name}: basecolor_png 必须同时给 basecolor_info"
+                             f"（设计事实进 manifest，判据据此对账）")
+        if self.alpha_mode not in (None, "MASK"):
+            raise ValueError(f"piece {self.name}: alpha_mode={self.alpha_mode!r} 只接受 None/MASK"
+                             f"（BLEND 由 alpha<1 派生，两套开关不许混用）")
+        if self.alpha_mode == "MASK":
+            if self.alpha < 1.0:
+                raise ValueError(f"piece {self.name}: MASK 与 alpha<1 矛盾"
+                                 f"（MASK 的 baseColorFactor.a 必须 = 1）")
+            if not 0.0 <= self.alpha_cutoff <= 1.0:
+                raise ValueError(f"piece {self.name}: alpha_cutoff {self.alpha_cutoff} 不在 [0,1]")
+            if self.basecolor_png is None:
+                raise ValueError(f"piece {self.name}: MASK 必须有 basecolor_png —— "
+                                 f"没有 alpha 源的 MASK = 恒不丢弃，靶是假的")
 
 
 @dataclass
@@ -3516,6 +3607,243 @@ def scene_shadow_wall_rig() -> Scene:
     return s
 
 
+# ---------------------------------------------------------------------------
+# 场景 11：shadow_cutout —— MASK 材质阴影 alpha 镂空的像素级靶
+# ---------------------------------------------------------------------------
+# ## 缺陷类（这条靶存在的唯一理由）
+# 阴影 depth pass 若把 MASK 材质当 OPAQUE 画，叶片/栅栏/贴图镂空的遮挡体会投出**实心**
+# 影子。主 agent 在 commit 62bb181 给阴影 depth pass 补了 alpha-test（门控 SPV 变体
+# `shadow.mesh/frag_SHADOW_ALPHA_TEST`，管线条目 spec 名 = `shadow_mask`，装配点 =
+# `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)`），但当时只有单测与三枚截图锚在管——
+# shader 里那行 `discard` 写坏了没有任何判据会喊。本靶 = 两台仪器共用的几何：
+#   · 左卡片 alphaMode = MASK + 4×4 棋盘 alpha（不透明占比 0.5）⟹ 影子必须是**镂空**的；
+#   · 右卡片 OPAQUE、**共用同一张**贴图 ⟹ 影子是实心的。
+# 两卡片只差 alphaMode/H 一字段（同一次构造，只差材质键），于是「两张落区的覆盖度之比」
+# 直接把「MASK 到底有没有做 alpha-test」读成一个数：比值 ≈ alphaCoverage = 0.5。
+#
+# ## 几何与闭式
+# 光方向 = `configs/scene.lua` 的 direction = (0.5, -0.75, -0.45)（引擎消费时归一化，
+# 比值 (x,z)/(-y) 与归一化无关）。卡片是水平面（法线 +Y）、高 h = 1.0、半边长 0.3。
+# 世界点 p 沿光落到 y=0 的落点 = p + t·d，t = h/(-d.y) ⟹ 水平偏移
+#   off = (d.x, d.z)·h/(-d.y) = (0.6667, -0.6)·1.0
+# 落区 = 卡片 footprint 平移 off（同尺寸、同朝向），四个世界角点由**生成器**算好写进
+# manifest 的 `measure` 块。C++ 侧一个几何常量都不许重算（imgqa 硬纪律：区域来自几何；
+# 重算 = 第二真相，改靶必漂）。
+#
+# ## 机位的选择依据（不是审美）
+# 相机在 (0, 3, 4.5) 俯视原点、fov_v = 45°：两张卡片与它们的地面落区全部在画内、
+# **屏幕四边形两两不交**（落区与任一卡片也不交 ⟹ 落区不会被卡片本身遮挡）。这些不是
+# 推理出来的，是下面 assert ③/④ 在生成期逐条投影核对的；换机位必须重过它们。
+#
+# ## 构建期断言（改靶先看这几条）
+#   ① 卡片法线 +Y、地面法线 +Y（绕序错 = 背面剔除下整块消失，判据读到"没有影"）；
+#   ② 贴图 alpha 严格二值且覆盖率 = 0.5（3×3 棋盘的两色各半；与 measure.alphaCoverage 同源）；
+#   ③ 全部卡片/落区角点在画内且离边 ≥ 20 px；
+#   ④ 两个落区之间、落区与任一卡片之间，屏幕四边形**不交**（SAT）；
+#   ⑤ 每个落区投影面积 ≥ 2500 px²、bbox 两边 ≥ 40 px（满足 J1 的 0.10 容差推导：
+#      PCF 边缘带 / 纹素对齐差是**边缘**量，区域太小会被它主导）。
+CUTOUT_SUN = SUN                      # 与 configs/scene.lua 的 light.direction 同源
+CUTOUT_GROUND_HALF = 10.0             # 地面半边长（m）；20×20
+CUTOUT_CARD_HALF = 0.3                # 卡片半边长（m）⟹ 0.6×0.6
+CUTOUT_HEIGHT = 1.0                   # 卡片离地高度（m）
+CUTOUT_CARD_XZ = (("mask", -1.0, 0.5), ("opaque", 1.0, 0.5))
+CUTOUT_CAM = {"position": (0.0, 3.0, 4.5), "target": (0.0, 0.0, 0.0),
+              "fovDegrees": 45.0}
+CUTOUT_CAPTURE = (1280, 720)
+CUTOUT_TEXELS = 4
+
+
+def cutout_shadow_offset() -> tuple:
+    """卡片 footprint → 地面落区的水平平移（世界米）。闭式，见场景头注。"""
+    return (CUTOUT_SUN[0] / -CUTOUT_SUN[1], CUTOUT_SUN[2] / -CUTOUT_SUN[1])
+
+
+def _cutout_card(cx: float, cz: float):
+    """水平卡片（法线 +Y）+ 铺满 0..1 的 UV。返回 (Geom, uv)。"""
+    h = CUTOUT_CARD_HALF
+    g = quad((cx - h, CUTOUT_HEIGHT, cz + h), (2 * h, 0.0, 0.0), (0.0, 0.0, -2 * h))
+    return g, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+
+
+def _cutout_checker_rows():
+    """4×4 RGBA 棋盘：亮格 (255,255,255,255)、暗格 (0,0,0,0)。alpha 严格二值、覆盖 0.5。"""
+    rows = []
+    for y in range(CUTOUT_TEXELS):
+        row = bytearray()
+        for x in range(CUTOUT_TEXELS):
+            on = ((x + y) % 2) == 0
+            row += bytes((255, 255, 255, 255) if on else (0, 0, 0, 0))
+        rows.append(bytes(row))
+    return rows
+
+
+def _cutout_project(cam: dict, pt: tuple, size=CUTOUT_CAPTURE):
+    """引擎针孔相机（竖直 fov + aspect 压横轴）的世界点 → 像素；口径与 imgqa 同一条。"""
+    pos, tgt = cam["position"], cam["target"]
+    f = _norm((tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2]))
+    r = _norm((f[1] * 0.0 - f[2] * 1.0, f[2] * 0.0 - f[0] * 0.0, f[0] * 1.0 - f[1] * 0.0))
+    up = (r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0])
+    d = (pt[0] - pos[0], pt[1] - pos[1], pt[2] - pos[2])
+    zc = sum(d[k] * f[k] for k in range(3))
+    if zc <= 1e-9:
+        return None
+    th = math.tan(math.radians(cam["fovDegrees"]) / 2.0)
+    asp = size[0] / size[1]
+    xd = sum(d[k] * r[k] for k in range(3)) / (th * asp) / zc
+    yd = sum(d[k] * up[k] for k in range(3)) / th / zc
+    return ((xd * 0.5 + 0.5) * size[0], (0.5 - yd * 0.5) * size[1])
+
+
+def _cutout_quad_overlap(a, b) -> bool:
+    """两个凸四边形在屏幕空间是否相交（SAT）。贴边不算交（本靶的间距远大于 0）。"""
+    def axes(poly):
+        for i in range(len(poly)):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % len(poly)]
+            yield (y1 - y2, x2 - x1)   # 边的法线
+    for ax in list(axes(a)) + list(axes(b)):
+        pa = [p[0] * ax[0] + p[1] * ax[1] for p in a]
+        pb = [p[0] * ax[0] + p[1] * ax[1] for p in b]
+        if max(pa) < min(pb) or max(pb) < min(pa):
+            return False
+    return True
+
+
+def _cutout_area(poly) -> float:
+    s = 0.0
+    for i in range(len(poly)):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % len(poly)]
+        s += x1 * y2 - x2 * y1
+    return abs(s) * 0.5
+
+
+def scene_shadow_cutout() -> Scene:
+    rows = _cutout_checker_rows()
+    alphas = [r[k + 3] for r in rows for k in range(0, len(r), 4)]
+    coverage = sum(1 for a in alphas if a >= 128) / float(len(alphas))
+    assert all(a in (0, 255) for a in alphas) and abs(coverage - 0.5) < 1e-12, \
+        "shadow_cutout: ② 棋盘 alpha 非二值或覆盖率 ≠ 0.5"
+    png = png_encode_rgba(CUTOUT_TEXELS, CUTOUT_TEXELS, rows)
+    # 写出器自检（同 normal map 的纪律：写了没人读到 = 实验照跑、结论全假）
+    dw, dh, drows = png_decode_rgba(png)
+    assert (dw, dh) == (CUTOUT_TEXELS, CUTOUT_TEXELS) and drows == rows, \
+        "shadow_cutout: baseColor PNG 往返不一致（写出器/自检解码器分叉）"
+
+    off = cutout_shadow_offset()
+    regions = []
+    cards = []
+    for role, cx, cz, mode in (("mask", -1.0, 0.5, "MASK"),
+                               ("opaque", 1.0, 0.5, "OPAQUE")):
+        card_geom, uv = _cutout_card(cx, cz)
+        card_corners = [tuple(_f32(x) for x in p) for p in card_geom.positions]
+        # 落区 = 卡片 footprint 沿光平移到 y=0：x/z 加 off，y 从 1.0 落到 0.0。
+        sh_corners = [tuple(_f32(card_geom.positions[i][k] + (
+            off[0] if k == 0 else (-CUTOUT_HEIGHT if k == 1 else off[1])))
+            for k in range(3)) for i in range(4)]
+        cards.append({"role": role, "center": [_f32(cx), _f32(CUTOUT_HEIGHT), _f32(cz)],
+                      "corners": [list(p) for p in card_corners]})
+        regions.append({"role": role, "alphaMode": mode,
+                        "cardCenter": [_f32(cx), _f32(CUTOUT_HEIGHT), _f32(cz)],
+                        "corners": [list(p) for p in sh_corners]})
+        # 断言①：法线 +Y（卡片绕序核对；地面另核）
+        assert all(n[1] > 0.999 for n in card_geom.normals), \
+            f"shadow_cutout: ① 卡片 {role} 法线不是 +Y（背面剔除下会消失）"
+
+    # 屏幕投影 + 断言③/④/⑤
+    screen = {}
+    for r in regions:
+        screen[("shadow", r["role"])] = [_cutout_project(CUTOUT_CAM, tuple(p))
+                                         for p in r["corners"]]
+    for c in cards:
+        screen[("card", c["role"])] = [_cutout_project(CUTOUT_CAM, tuple(p))
+                                       for p in c["corners"]]
+    for key, poly in screen.items():
+        assert all(p is not None for p in poly), f"shadow_cutout: ③ {key} 有角点在相机背后"
+        for px, py in poly:
+            assert 20.0 < px < CUTOUT_CAPTURE[0] - 20.0 and 20.0 < py < CUTOUT_CAPTURE[1] - 20.0, \
+                f"shadow_cutout: ③ {key} 角点贴边/出画 ({px:.1f},{py:.1f})——换机位重推"
+    for i in range(2):
+        for j in range(i + 1, 2):
+            a = screen[("shadow", regions[i]["role"])]
+            b = screen[("shadow", regions[j]["role"])]
+            assert not _cutout_quad_overlap(a, b), \
+                "shadow_cutout: ④ 两个落区的屏幕四边形相交（覆盖度会互相污染）"
+    for r in regions:
+        for c in cards:
+            assert not _cutout_quad_overlap(screen[("shadow", r["role"])],
+                                            screen[("card", c["role"])]), \
+                f"shadow_cutout: ④ 落区 {r['role']} 与卡片 {c['role']} 的屏幕四边形相交" \
+                "（落区被卡片本身遮挡 ⟹ 量到的不是地面）"
+    for r in regions:
+        poly = screen[("shadow", r["role"])]
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        assert _cutout_area(poly) >= 2500.0 and max(xs) - min(xs) >= 40.0 \
+            and max(ys) - min(ys) >= 40.0, \
+            f"shadow_cutout: ⑤ 落区 {r['role']} 太小（面积 {_cutout_area(poly):.0f} px²）"
+
+    s = Scene(
+        name="shadow_cutout",
+        purpose="MASK 材质阴影的 alpha 镂空靶：左卡片 MASK + 4×4 棋盘 alpha、右卡片 OPAQUE、"
+                "共用同一张贴图；两张地面落区的覆盖度之比应 = alphaCoverage（imgqa shadow-cutout）",
+        honesty=("判据只证「MASK 卡片的影子做了 alpha 镂空」这一条性质，**不证**投影精度、"
+                 "PCF 质量或 MASK 在非阴影通道的行为。棋盘刻意 4×4（每格 0.15 m）：更细的"
+                 "格子会被 PCF 边缘带主导，比值容差就不成立；地面刻意浅灰、卡片刻意白 × "
+                 "贴图 ⟹ 它们**不做**颜色反查（manifest paletteFree = 显式豁免，理由见 "
+                 "Piece 字段注）。机位/帧号/尺寸都是量具的组成部分，换机位 = 换靶。"),
+        cameras={"cutout": dict(CUTOUT_CAM)},
+        extra={
+            "defaultLight": {"direction": list(CUTOUT_SUN), "intensity": 12.0,
+                             "source": "configs/scene.lua light 段（= ProfileOpts::lightDir 同值）"},
+            "measure": {
+                "captureSize": list(CUTOUT_CAPTURE),
+                "lightDir": list(CUTOUT_SUN),
+                "alphaCoverage": coverage,
+                "cardHalfSize": CUTOUT_CARD_HALF,
+                "height": CUTOUT_HEIGHT,
+                "texture": {"size": [CUTOUT_TEXELS, CUTOUT_TEXELS],
+                            "texelWorldM": 2.0 * CUTOUT_CARD_HALF / CUTOUT_TEXELS,
+                            "opaqueTexels": sum(1 for a in alphas if a >= 128),
+                            "texels": len(alphas), "channel": "A", "pattern": "checkerboard"},
+                # 落区与卡片的 4 个**世界**角点：C++ 只投影、不重算（区域来自几何）。
+                "shadowRegions": regions,
+                "cards": cards,
+            },
+        },
+    )
+    P = s.pieces.append
+    P(Piece("ground", quad((-CUTOUT_GROUND_HALF, 0.0, CUTOUT_GROUND_HALF),
+                           (2 * CUTOUT_GROUND_HALF, 0.0, 0.0),
+                           (0.0, 0.0, -2 * CUTOUT_GROUND_HALF)),
+            (0.8, 0.8, 0.8), roughness=0.9, radial=False, closed=False,
+            palette_free=True,
+            intent="接收面：浅灰 albedo 0.8 / roughness 0.9 / metallic 0，y = 0；"
+                   "两张卡片的影子都落在它上面"))
+    for role, cx, cz, mode in (("mask", -1.0, 0.5, "MASK"),
+                               ("opaque", 1.0, 0.5, "OPAQUE")):
+        g, uv = _cutout_card(cx, cz)
+        P(Piece(f"card_{role}", g, (1.0, 1.0, 1.0), roughness=0.9, radial=False,
+                closed=False, uv=uv, palette_free=True,
+                basecolor_png=png, basecolor_rows=rows,
+                basecolor_info={"size": [CUTOUT_TEXELS, CUTOUT_TEXELS],
+                                "texels": len(alphas),
+                                "opaqueTexels": sum(1 for a in alphas if a >= 128),
+                                "alphaCoverage": coverage},
+                alpha_mode=(mode if mode == "MASK" else None),
+                alpha_cutoff=0.5,
+                intent=("MASK 卡片：alphaMode=MASK + cutoff 0.5 ⟹ 阴影 depth pass 必须采 "
+                        "baseColor 的 A 并 discard；影子应是 4×4 镂空"
+                        if mode == "MASK" else
+                        "OPAQUE 对照卡片：**共用同一张**贴图但不写 alphaMode ⟹ A 被忽略，"
+                        "影子是实心的；两卡片唯一差别 = alphaMode")))
+    # 地面法线断言（quad 的 cross(u,v) 必须 +Y）
+    ground = s.pieces[0].geom
+    assert all(n[1] > 0.999 for n in ground.normals), \
+        "shadow_cutout: ① 地面法线不是 +Y（绕序反了）"
+    return s
+
+
 SCENES = {
     "cornell_box": scene_cornell_box,
     "shadow_rig": scene_shadow_rig,
@@ -3529,6 +3857,7 @@ SCENES = {
     "blend_lit": scene_blend_lit,
     "blend_lit_opaque": scene_blend_lit_opaque,
     "shadow_grain": scene_shadow_grain,
+    "shadow_cutout": scene_shadow_cutout,
     "shadow_edge_rig": scene_shadow_edge_rig,
     "shadow_wall_rig": scene_shadow_wall_rig,
     # 远工作点（相对坐标批 5 第 2 刀）：同一台靶整体沿世界 +X 平移 1e6 m，闭式真值跟着平移
@@ -3560,6 +3889,10 @@ class GlbBuilder:
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
         self.images: list[dict] = []      # 内嵌 PNG（normal map）；空 = JSON 不写 images 键
+        # 同一张 PNG 只内嵌一次（shadow_cutout 的两张卡片**共用同一张贴图**：重复内嵌会
+        # 变成两个 images[] 槽，而引擎按 images 下标取纹理 ⟹ 两张卡各拿一份，判据还以为
+        # 是同一张；这里按字节去重，manifest 侧的 image 下标因此只有一个）。
+        self._image_cache: dict[bytes, int] = {}
 
     def _append_bv(self, blob: bytes) -> int:
         # 对齐是**硬要求**：float32 accessor 的 byteOffset 必须是 4 的倍数（glTF 规范
@@ -3591,9 +3924,14 @@ class GlbBuilder:
         当 images[] 下标用（gltf_loader_impl.cppm:269 与 gltf.images.size() 比、
         texture_pool.cppm uploadImageSlot 直接 model.images[imageIndex]），bistro_pack.py:292
         的 remap 也是直接映射到 images。写标准形态 = 下标越界 = **静默**回落中性纹理。
+        同一张 PNG（逐字节相同）复用同一个 images[] 槽——两张卡共用贴图时这是必须的，
+        否则引擎收到两份来源相同但槽位不同的纹理，判据侧无从对账。
         """
+        if png in self._image_cache:
+            return self._image_cache[png]
         self.images.append({"bufferView": self._append_bv(png), "mimeType": "image/png"})
-        return len(self.images) - 1
+        self._image_cache[png] = len(self.images) - 1
+        return self._image_cache[png]
 
     def add_piece(self, piece: Piece) -> None:
         g = piece.geom
@@ -3637,17 +3975,24 @@ class GlbBuilder:
                 "roughnessFactor": piece.roughness,
             },
         }
+        if piece.basecolor_png is not None:
+            # 同 normalTexture：index = images[] 下标（见 _add_image 的 ⚠），texCoord 显式 0。
+            mat["pbrMetallicRoughness"]["baseColorTexture"] = {
+                "index": self._add_image(piece.basecolor_png), "texCoord": 0}
         if piece.normal_png is not None:
             # index = images[] 下标（见 _add_image 的 ⚠）；texCoord 显式写 0，
             # 不吃"缺省即 0"的默认值（与三因子同一纪律）。
             mat["normalTexture"] = {"index": self._add_image(piece.normal_png), "texCoord": 0}
         if piece.emissive is not None:
             mat["emissiveFactor"] = [piece.emissive[0], piece.emissive[1], piece.emissive[2]]
-        # alphaMode 只在**真半透**时写（写 "OPAQUE" 会改既有场景的 JSON 字节）。引擎侧
-        # 判据 = mat.alphaMode == "BLEND" 字符串相等（gltf_loader_impl 的 alphaModeBlend），
-        # 缺键 = 规范默认 "OPAQUE"。
+        # alphaMode 只在**真半透**或显式 MASK 时写（写 "OPAQUE" 会改既有场景的 JSON 字节）。
+        # 引擎侧判据 = mat.alphaMode 字符串相等（gltf_loader_impl 的 alphaModeBlend/Mask），
+        # 缺键 = 规范默认 "OPAQUE"。BLEND 与 MASK 的来源不混用（见 Piece 字段注）。
         if piece.alpha < 1.0:
             mat["alphaMode"] = "BLEND"
+        elif piece.alpha_mode == "MASK":
+            mat["alphaMode"] = "MASK"
+            mat["alphaCutoff"] = piece.alpha_cutoff
         if piece.unlit:
             # 引擎只读**存在性**（extensions.count(...) > 0），空对象即合法（glTF 规范同义）。
             mat["extensions"] = {"KHR_materials_unlit": {}}
@@ -3979,17 +4324,25 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
         want_alpha = entry.get("alpha", 1.0)
         if bcf != [entry["color"][0], entry["color"][1], entry["color"][2], want_alpha]:
             errs.append(f"piece {entry['name']}: baseColorFactor != manifest color/alpha")
-        # ── 透明与 unlit 路由的三方对账（JSON ↔ manifest ↔ 引擎判据口径）──────────
+        # ── 透明 / MASK / unlit 路由的三方对账（JSON ↔ manifest ↔ 引擎判据口径）────
         # 堵的是三条各自静默的路：① 写了 alphaMode 但 manifest 没说（harness 按 OPAQUE
         # 预测 → 靶自己骗自己）② manifest 说了但 JSON 没写（引擎走 opaque，透明段零 draw，
         # 画面"看着对"因为回落路径恰好也像混合）③ unlit 扩展漏写（材质被静默当 PBR 打光，
         # 正是 2026-10-18 aa-coverage 电平自检抓出的那类 D1 破口）。
-        json_blend = mat.get("alphaMode", "OPAQUE") == "BLEND"
-        if json_blend != (want_alpha < 1.0):
-            errs.append(f"piece {entry['name']}: alphaMode={mat.get('alphaMode')!r} 与 "
-                        f"baseColorFactor.a={want_alpha} 不自洽")
-        if json_blend != (entry.get("alphaMode") == "BLEND"):
-            errs.append(f"piece {entry['name']}: JSON alphaMode 与 manifest alphaMode 不符")
+        want_mode = entry.get("alphaMode", "OPAQUE")
+        got_mode = mat.get("alphaMode", "OPAQUE")
+        if got_mode != want_mode:
+            errs.append(f"piece {entry['name']}: JSON alphaMode={got_mode!r} 与 manifest "
+                        f"{want_mode!r} 不符")
+        if (want_mode == "BLEND") != (want_alpha < 1.0):
+            errs.append(f"piece {entry['name']}: alphaMode={want_mode!r} 与 "
+                        f"baseColorFactor.a={want_alpha} 不自洽（BLEND 由 alpha<1 派生）")
+        if want_mode == "MASK":
+            if mat.get("alphaCutoff") != entry.get("alphaCutoff"):
+                errs.append(f"piece {entry['name']}: alphaCutoff={mat.get('alphaCutoff')!r} "
+                            f"与 manifest {entry.get('alphaCutoff')!r} 不符（MASK 的判据载荷）")
+        elif "alphaCutoff" in mat:
+            errs.append(f"piece {entry['name']}: 非 MASK 却写了 alphaCutoff（静默无效键）")
         json_unlit = "KHR_materials_unlit" in mat.get("extensions", {})
         if json_unlit != bool(entry.get("unlit")):
             errs.append(f"piece {entry['name']}: KHR_materials_unlit 存在性与 manifest "
@@ -4000,14 +4353,61 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
                         f"!= manifest {want_tr}（node 原点 = 透明排序代理，错一位 = 判据量错层）")
         if mat.get("name") != entry["name"]:
             errs.append(f"piece {entry['name']}: material name mismatch")
-        # ── 纹理面深校验（manifest 声明了才查；既有五场景声明里没有 → 整段跳过）──────
+        # ── 纹理面深校验（manifest 声明了才查；既有场景声明里没有 → 整段跳过）──────
         # 每条断言都在堵一条**静默回落**路径：引擎侧纹理缺失从不报错，只 warn 一句然后绑
         # 白/中性纹理，实验照跑、指标照出，最后得到一个"normal map 无影响"的假负结果。
+        base_tex = entry.get("baseColorTexture")
+        if base_tex is None:
+            if "baseColorTexture" in mat.get("pbrMetallicRoughness", {}):
+                errs.append(f"piece {entry['name']}: JSON 有 baseColorTexture 但 manifest 未申报")
+        else:
+            if "TEXCOORD_0" not in prim["attributes"]:
+                errs.append(f"piece {entry['name']}: 带 baseColorTexture 却无 TEXCOORD_0 "
+                            f"—— 引擎会静默回落白纹理（MASK 镂空永远不成立）")
+            else:
+                uv = root["accessors"][prim["attributes"]["TEXCOORD_0"]]
+                uoff = (root["bufferViews"][uv["bufferView"]]["byteOffset"]
+                        + uv.get("byteOffset", 0))
+                uvals = struct.unpack(f"<{2 * uv['count']}f",
+                                      bin_data[uoff:uoff + 8 * uv["count"]])
+                lo, hi = base_tex["uvRange"]
+                if ((round(min(uvals[0::2]), 5), round(min(uvals[1::2]), 5))
+                        != (round(lo[0], 5), round(lo[1], 5))
+                        or (round(max(uvals[0::2]), 5), round(max(uvals[1::2]), 5))
+                        != (round(hi[0], 5), round(hi[1], 5))):
+                    errs.append(f"piece {entry['name']}: baseColor uv 范围与 manifest 不符")
+            imgs = root.get("images", [])
+            ti = mat.get("pbrMetallicRoughness", {}).get(
+                "baseColorTexture", {}).get("index", -1)
+            if not (0 <= ti < len(imgs)):
+                errs.append(f"piece {entry['name']}: baseColorTexture.index {ti} 出 images[] "
+                            f"（引擎按 images 下标取，越界 = 静默回落）")
+            else:
+                img = imgs[ti]
+                ibv = root["bufferViews"][img["bufferView"]]
+                png = bin_data[ibv["byteOffset"]:ibv["byteOffset"] + ibv["byteLength"]]
+                try:
+                    pw, ph, prows = png_decode_rgba(png)
+                except Exception as e:  # noqa: BLE001 — 报错转文本进 errs
+                    errs.append(f"piece {entry['name']}: baseColor PNG 自检解码失败：{e}")
+                else:
+                    if [pw, ph] != list(base_tex["size"]):
+                        errs.append(f"piece {entry['name']}: baseColor PNG 尺寸 {pw}×{ph} != "
+                                    f"manifest {base_tex['size']}")
+                    alphas = [row[k + 3] for row in prows for k in range(0, len(row), 4)]
+                    cov = sum(1 for a in alphas if a >= round(255.0 * entry.get(
+                        "alphaCutoff", 0.5))) / float(len(alphas))
+                    if abs(cov - base_tex["alphaCoverage"]) > 1e-12:
+                        errs.append(f"piece {entry['name']}: baseColor alpha 覆盖率 {cov} != "
+                                    f"manifest {base_tex['alphaCoverage']}")
+                    if any(a not in (0, 255) for a in alphas) != (not base_tex["binaryAlpha"]):
+                        errs.append(f"piece {entry['name']}: alpha 二值性与 manifest 不符")
         nrm_tex = entry.get("normalTexture")
         if nrm_tex is None:
             if "normalTexture" in mat:
                 errs.append(f"piece {entry['name']}: JSON 有 normalTexture 但 manifest 未申报")
-            if "TEXCOORD_0" in prim["attributes"] or "TANGENT" in prim["attributes"]:
+            if ("TEXCOORD_0" in prim["attributes"] or "TANGENT" in prim["attributes"]) \
+                    and base_tex is None:
                 errs.append(f"piece {entry['name']}: JSON 有 TEXCOORD_0/TANGENT 但 manifest 未申报")
         else:
             # ① TEXCOORD_0 必须存在（缺 → uploadModelTextures 的 !hasUv 早退，normal 槽回落）
@@ -4080,17 +4480,20 @@ def validate_glb_bytes(glb: bytes, manifest: dict) -> list[str]:
             if got_hist != want:
                 errs.append(f"piece {entry['name']}: PNG 码字直方图 != manifest（差异 "
                             f"{sorted(got_hist.items())[:3]} vs {sorted(want.items())[:3]}）")
-    # 同场景调色板距离下限（反查可靠性的地基，见 PAL 注释）
-    colors = [tuple(p["color"]) for p in pieces]
-    for i, c in enumerate(colors):
+    # 同场景调色板距离下限（反查可靠性的地基，见 PAL 注释）。
+    # paletteFree 的件不参与：它们的判据不用 objectID 颜色反查（对照 Piece 字段注）。
+    pal = [(i, tuple(p["color"])) for i, p in enumerate(pieces) if not p.get("paletteFree")]
+    for i, c in pal:
         # 通道跨度 ≥ 0.5 = 反灰/反近黑/近白断言（变异测试补：注入灰 (0.5,0.48,0.52) 与
         # 各原色距离 ≥ 0.84，仅靠两两距离抓不住——「避免灰」必须单独成断言，
         # 灰的表观值由光照强度决定，AO/曝光直接吃掉区分度，见 PAL 注释判据 2）
         if max(c) - min(c) < 0.5:
             errs.append(f"piece {pieces[i]['name']}: color {c} channel spread < 0.5 (gray-ish)")
-    for i in range(len(colors)):
-        for j in range(i + 1, len(colors)):
-            d = math.dist(colors[i], colors[j])
+    for a in range(len(pal)):
+        for b in range(a + 1, len(pal)):
+            i, ci = pal[a]
+            j, cj = pal[b]
+            d = math.dist(ci, cj)
             if d < MIN_COLOR_DIST - 1e-9:
                 errs.append(f"palette distance {d:.3f} < {MIN_COLOR_DIST} "
                             f"(pieces {i},{j})")
@@ -4261,12 +4664,34 @@ def build_scene(scene: Scene) -> tuple[bytes, str, dict]:
         if p.alpha != 1.0:
             entry["alpha"] = p.alpha
             entry["alphaMode"] = "BLEND"
+        elif p.alpha_mode == "MASK":
+            entry["alphaMode"] = "MASK"
+            entry["alphaCutoff"] = p.alpha_cutoff
+        if p.palette_free:
+            # 颜色反查豁免（见 Piece 字段注）：判据不用 objectID 颜色反查，地面/卡片刻意
+            # 取灰/白，与调色板三条断言冲突。manifest 记下这枚旗 = 豁免是显式事实。
+            entry["paletteFree"] = True
         if p.unlit:
             entry["unlit"] = True
         if p.translation is not None:
             entry["translation"] = [p.translation[0], p.translation[1], p.translation[2]]
             # aabb 是**局部**量（顶点没烘平移）；世界落位 = translation。
             entry["aabbSpace"] = "local (node translation carries placement)"
+        # baseColor 纹理面事实（只在带贴图时写 = 既有场景 manifest 字节不变）。A 通道是
+        # MASK 的载荷 ⟹ manifest 必须记**量化后**的 alpha 覆盖率（判据侧拿它当 f）。
+        if p.basecolor_png is not None:
+            uvs = p.uv
+            w, h = p.basecolor_info["size"]
+            alphas = [row[k + 3] for row in p.basecolor_rows for k in range(0, len(row), 4)]
+            entry["baseColorTexture"] = {
+                "size": [w, h],
+                "uvRange": [[_f32(min(u[0] for u in uvs)), _f32(min(u[1] for u in uvs))],
+                            [_f32(max(u[0] for u in uvs)), _f32(max(u[1] for u in uvs))]],
+                "alphaCoverage": sum(1 for a in alphas if a >= round(255.0 * p.alpha_cutoff))
+                                  / float(len(alphas)),
+                "binaryAlpha": all(a in (0, 255) for a in alphas),
+                **p.basecolor_info,
+            }
         # 纹理面事实（只在带 normal map 时写 = 既有五场景 manifest 字节不变）。
         # 这里记的是**量化后**的事实（码字直方图 + 反算 tilt），harness 做闭式预测时
         # 必须用它、而不是用"请求角度"——见 _normal_rows 的量化三条回答第 3 条。
