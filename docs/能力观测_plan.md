@@ -252,8 +252,8 @@ JSON 的优势具体只有一条：**正则不中 ⟹ None ⟹ 与"该能力不�
   读数没有信息量；放宽后 highlight 的往返与其余的停点才分得开。
 - **矩阵量具 = `just decorate-matrix`**（`tools/decorate_matrix.py`，stdlib-only）：add/del ×
   全部 feature 跑两遍，阳性对照与可复现是量具自带判据（红 = 退出码 1，读数不入账），输出追加
-  进 `qa/log/decorate_matrix.jsonl`。不进 `just gates`（要真设备，gates 的无设备性质是设计的
-  一部分），入口在 Justfile 注释里可发现。
+  进 `qa/log/decorate_matrix.jsonl`。不进 `just gates`（要真设备 + 多轮矩阵扫描；gates 只收一次性
+  headless 检查），入口在 Justfile 注释里可发现。
 - **判据**：常驻 = `tests/test_debug_rpc_decorate.cppm`（分类决策顺序 / 词表覆盖双向 / 快照差异
   四半边 / 回包条件性两半 / 特征表吃生成常量）+ rules_rpc **面 7**（C++ 档常量 ==
   `kRefusedVocabulary` 数组 == schema note 词表 三方对账 + feature oneOf ↔ 特征表）。实机 =

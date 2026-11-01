@@ -359,8 +359,8 @@ error文案} }` 段。B 的代价：`when` 是运行期状态（409 抢槽、锚
   `/resize` 的 `frame` 声明并 `just reflect`（让 md 与 schema 一起变"自洽"）⟹ `checks --strict`
   **全绿**（面 6 结构上看不见），`tools/rpc_endpoints_live.py` **rc=1** 且点名
   `实际 = [frame,height,ok,width] / 声明全量 = [height,ok,width]`。⟹ 该脚本是这一侧唯一的网，而它
-  当时**没有任何入口** = 只在有人记得敲时才存在 ⟹ 已补 `just rpc-live`（要真设备，刻意不进 gates：
-  gates 的无设备性质是设计的一部分）。
+  当时**没有任何入口** = 只在有人记得敲时才存在 ⟹ 已补 `just rpc-live`（要真设备；不进 gates——gates 是收尾门、只收一次性
+  headless 检查，这条是逐端点交互式对拍）。
 - 抽查"字段清单来自读代码"这句：`GET /` 声明的 `ok`/`frame`/`routes` 与 `debug_rpc_payload.cppm`
   的 `rpcRoutesJson` 回包逐字相符；`/shotburst` 的 `ok`/`count`/`startFrame`/`files` 与
   `rpcSettleBurst` 的 resolve 逐字相符。
