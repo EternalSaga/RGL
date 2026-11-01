@@ -355,13 +355,15 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
  */
 
 void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	const AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax) {
+	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax) {
 	const uint32_t instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size());
 	std::vector<glm::vec3> colors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	// M1：命中处的几何访问表（与颜色表同序；长度校验在 RtgiBake::run）
 	std::vector<RtgiInstanceGeometry> geoms
 		= collectRtgiInstanceGeometries(rtAssembly, rg, assets);
 	std::vector<RtgiInstanceMask> masks = collectRtgiInstanceMasks(rtAssembly, rg, assets);
+	// M1b 自检输入（alpha 平面搬出资产表；自检 = 拿第二份数据复采每条被接受的命中）
+	std::vector<RtgiMaskAlphaMap> alphaMaps = collectRtgiMaskAlphaMaps(assets, masks);
 	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
@@ -370,6 +372,7 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.instanceColors = std::move(colors),
 		.instanceGeometries = std::move(geoms),
 		.instanceMasks = std::move(masks),
+		.maskAlphaMaps = std::move(alphaMaps),
 		.debugEmitRgbCycle = runtime.rtgiGridDebugEmitRgbCycle,  // 验证通道，默认 false = 交付路径
 		.params = gridParamsFrom(runtime),
 		.tMax = tMax,

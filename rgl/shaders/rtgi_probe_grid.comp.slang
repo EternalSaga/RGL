@@ -83,6 +83,8 @@ static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTM
                                                            //   元素 i 就在槽 begin+i）——`Load`
                                                            //   不需要 sampler，避免再给 compute
                                                            //   工厂加 sampler-heap 映射面
+[[vk::binding(15)]] RWStructuredBuffer<RtgiProbeGridMaskStat> g_maskStats;  // M1b 对拍：逐实例
+                                                           //   判定/拒绝记账（与 g_masks 同序）
 
 [[vk::push_constant]] RtgiProbeGridPush push;
 
@@ -238,12 +240,24 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const RtgiProbeGridMask m = g_masks[idx];
                 if (m.isMask != 0u && m.textureId != 0xFFFFFFFFu)
                 {
+                    // 🔴 索引**必须**标 NonUniform：同一波内的射线命中不同材质，纹理下标是
+                    // 逐 lane 的值。不标 = 未定义行为（驱动可按"每波一个下标"处理 ⟹ 部分
+                    // 射线读到隔壁材质的纹理；实测正是"91% 对、9% 错了但错得很像"的形态，
+                    // 因为 bistro 的叶卡贴图互为近邻变体）。设备位 =
+                    // shaderSampledImageArrayNonUniformIndexing（进 rtgiSupported 整组门）。
+                    const uint texId = NonUniformResourceIndex(m.textureId);
                     uint tw = 1u, th = 1u;
-                    g_textures[m.textureId].GetDimensions(tw, th);
+                    g_textures[texId].GetDimensions(tw, th);
                     const float2 wrapped = uv - floor(uv);
                     int2 pix = int2(wrapped.x * float(tw), wrapped.y * float(th));
                     pix = clamp(pix, int2(0, 0), int2(int(tw) - 1, int(th) - 1));
-                    accept = g_textures[m.textureId].Load(int3(pix, 0)).a >= m.alphaCutoff;
+                    const float4 texel = g_textures[texId].Load(int3(pix, 0));
+                    accept = texel.a >= m.alphaCutoff;
+                    // 对拍记账：分母 = 真的做过判定的次数（不是"命中过这个实例"——那是另一
+                    // 个数，会把比例稀释）。两条累加都在同一个分支里，避免"记了分子忘分母"。
+                    InterlockedAdd(g_maskStats[idx].evaluated, 1u);
+                    if (!accept)
+                        InterlockedAdd(g_maskStats[idx].rejected, 1u);
                 }
             }
             if (!accept)
@@ -285,7 +299,6 @@ void main(uint3 tid : SV_DispatchThreadID)
             uvRec.instPlusOne = hitRec.instPlusOne;
             g_uvDebug[base + i] = uvRec;
         }
-
         const float3 d = rd.Direction;
         for (int l = 0; l < 9; ++l)
             accSurface[l] += Lsurface * sh9Basis(l, d);

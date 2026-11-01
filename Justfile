@@ -332,6 +332,7 @@ rtgi-gate-on:
     @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
+    @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }

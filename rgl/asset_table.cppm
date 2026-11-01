@@ -139,7 +139,60 @@ export struct TextureAsset {
 	vk::ImageDescriptorInfoEXT imageDesc{};        // pView = &viewCreate，layout = eShaderReadOnlyOptimal
 	vk::ResourceDescriptorInfoEXT resourceDesc{};  // type = eSampledImage，data.pImage = &imageDesc
 	vk::HostAddressRangeEXT dst{};                 // 描述符写入目标 slot 范围
+	// 2026-11-01 M1b 对拍：alpha 直方图（256 桶 = 8 bit alpha 的完整分布，与 cutoff 无关——
+	// 同一张图可能被两个不同 cutoff 的材质共用，存单一比例会互相覆盖）。只有 **MASK 材质引用
+	// 的纹理**会在上传期扫一遍（其余 valid=false = 没算，不是"全不透明"，两者别混）。
+	bool alphaHistValid = false;
+	std::array<uint32_t, 256> alphaHist{};
+	// 2026-11-01 M1b 自检：alpha 平面（1B/texel，行主序，与 GPU 侧同一份解码结果）。
+	// 它是**CPU 侧的独立副本**——判"GPU 接受下来的射线是不是落在了不透明 texel 上"必须
+	// 有第二份数据可读，拿 GPU 自己的采样结果去比 GPU 自己的判定是恒真。只有 MASK 材质
+	// 引用的纹理填它（10 张 1024² = 10MB，烘焙自检跑完即由 clear 释放）。
+	std::vector<uint8_t> alphaPlane{};
 };
+
+/**
+ * 直方图版本（`textureAlphaBelowFraction` 的纯算术内核，抽出来是为了在单测里能构造输入——
+ * `TextureAsset` 带 Vulkan RAII 成员，纯 CPU 测试造不出来）。
+ *
+ * 判定式与 shader **逐位相同**：`alpha = byte / 255.0f`，`alpha < cutoff` 即拒绝。边界因此
+ * 落在 `byte = 127, cutoff = 0.5`（127/255 = 0.498 < 0.5 → 拒绝）与 128（0.502 → 通过）之间；
+ * 改成 `<=` 或拿 256 当分母，差异只在软边像素上——正是"看起来对、比例偏一点"的形态。
+ * @param hist 256 桶 alpha 直方图 @param cutoff 材质的 alphaCutoff
+ * @return 比例 [0,1]；空直方图 = -1（没有像素可比，不是 0）
+ */
+export [[nodiscard]] float alphaHistBelowFraction(const std::array<uint32_t, 256>& hist,
+	float cutoff) {
+	uint64_t below = 0;
+	uint64_t total = 0;
+	for (uint32_t b = 0; b < 256u; ++b) {
+		total += hist[b];
+		if (static_cast<float>(b) / 255.0f < cutoff)
+			below += hist[b];
+	}
+	if (total == 0u)
+		return -1.0f;
+	return static_cast<float>(below) / static_cast<float>(total);
+}
+
+/**
+ * alpha 低于 cutoff 的像素占全图的比例（= 若射线 UV 均匀落在整张图上，该被拒绝的比例）。
+ *
+ * 为什么需要它：烘焙侧只数得出"拒绝了几次"，判不了"这个比例对不对"——纹理索引写错一位、
+ * cutoff 读错字段，拒绝次数照样非零，双向锚（bistro >0 / proc =0）照样绿。把本函数的结果
+ * 和 GPU 侧逐材质的拒绝率对起来，才能发现"跑是跑了，读的不是这张图"。
+ *
+ * 口径与 shader 逐位一致：`alpha = byte / 255.0f`，`alpha < cutoff` = 拒绝（`>=` 通过）。
+ * @param tex 纹理资产 @param cutoff 材质的 alphaCutoff
+ * @return 比例 [0,1]；**-1 = 本纹理没算过直方图**（不是"全不透明"——调用方必须分开处理）
+ */
+export [[nodiscard]] float textureAlphaBelowFraction(const TextureAsset& tex, float cutoff) {
+	if (!tex.alphaHistValid)
+		return -1.0f;
+	return alphaHistBelowFraction(tex.alphaHist, cutoff);
+}
+
+
 
 /**
  * 材质资产（批次 2：MaterialRef 真引用，E5.3 解决）：glTF 材质身份（按 materialIndex 去重，
@@ -304,6 +357,13 @@ export class AssetTable {
 	}
 	/** @return 按 id 引用的纹理资产记录（无界检查，调用方保证 id 有效）。 */
 	[[nodiscard]] const TextureAsset& getTexture(uint32_t id) const { return textures[id]; }
+	/**
+	 * M1b：把纹理的 alpha 平面**搬走**（自检的输入；搬走而不是拷 = 那 10MB 不在内存里存两份，
+	 * 自检跑完由 `RtgiBakeInput` 带着一起析构）。搬过之后 `alphaPlane` 为空，本函数不可重入。
+	 */
+	[[nodiscard]] std::vector<uint8_t> takeAlphaPlane(uint32_t id) {
+		return std::move(textures[id].alphaPlane);
+	}
 	/** @return 纹理资产记录数（首条 id 0 按调用序契约 = 白纹理，见 ensureWhiteTexture）。 */
 	[[nodiscard]] uint32_t textureSize() const { return static_cast<uint32_t>(textures.size()); }
 

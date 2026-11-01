@@ -103,6 +103,13 @@ namespace RGL {
     static_assert(offsetof(RtgiProbeGridMask, isMask) == 8, "Field RtgiProbeGridMask.isMask offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbeGridMask, pad) == 12, "Field RtgiProbeGridMask.pad offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiProbeGridMaskStat {
+        uint32_t evaluated;
+        uint32_t rejected;
+    };
+    static_assert(sizeof(RtgiProbeGridMaskStat) == 8, "Size of C++ struct RtgiProbeGridMaskStat does not match shader reflection!");
+    static_assert(offsetof(RtgiProbeGridMaskStat, rejected) == 4, "Field RtgiProbeGridMaskStat.rejected offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridUV {
         float u;
         float v;

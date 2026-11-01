@@ -123,10 +123,16 @@ std::vector<RtgiInstanceMask> collectRtgiInstanceMasks(const RtAssembly& rtAssem
 			throw std::runtime_error(fmt::format(
 				"rtgi: objectSlot {} 被两枚实体领取——NextObjectSlot 单调契约被破坏", slot));
 		const MaterialAsset& m = assets.getMaterial(matRef.material);
+		// CPU 侧透明像素比例（M1b 对拍的分母期望）。无纹理 / 没算直方图 = -1，判据侧必须
+		// 把它当"不判"而不是"预期 0 拒绝"——两者在读数上同形但结论相反。
+		const float alphaBelow = (m.alphaModeMask && m.textureId != kInvalidTextureId)
+			? textureAlphaBelowFraction(assets.getTexture(m.textureId), m.alphaCutoff)
+			: -1.0f;
 		masks[slot] = RtgiInstanceMask{
 			.textureId = m.textureId,
 			.alphaCutoff = m.alphaCutoff,
 			.isMask = m.alphaModeMask,
+			.alphaBelow = alphaBelow,
 		};
 		filled[slot] = true;
 	});
@@ -136,6 +142,31 @@ std::vector<RtgiInstanceMask> collectRtgiInstanceMasks(const RtAssembly& rtAssem
 				"rtgi: TLAS 实例 {} 的 slot {} 没有实体领 MASK 判定——实例数组与 registry 视图不同序",
 				instanceCount, slot));
 	return masks;
+}
+
+/**
+ * M1b 自检的**第二份数据**：把 MASK 纹理的 alpha 平面从资产表搬到烘焙输入（按 textureId 去重）。
+ *
+ * 搬（不是拷）：10 张 1024² = 10MB，拷一份就同时在内存里存两份；自检只跑这一次。
+ * 没算过 alpha 平面的纹理不提供——自检那边会把它记成 `skipped` 而不是"判过了"。
+ * @param assets 资产表（非 const：搬空平面）
+ * @param masks 逐实例 MASK 输入（同序）
+ * @return textureId 去重后的 alpha 平面表
+ */
+std::vector<RtgiMaskAlphaMap> collectRtgiMaskAlphaMaps(AssetTable& assets,
+	const std::vector<RtgiInstanceMask>& masks) {
+	std::vector<RtgiMaskAlphaMap> maps;
+	std::set<uint32_t> seen;
+	for (const auto& m : masks) {
+		if (!m.isMask || m.textureId == kInvalidTextureId || !seen.insert(m.textureId).second)
+			continue;
+		const TextureAsset& tex = assets.getTexture(m.textureId);
+		if (tex.alphaPlane.empty())
+			continue;
+		maps.push_back(RtgiMaskAlphaMap{.textureId = m.textureId, .width = tex.width,
+			.height = tex.height, .alpha = assets.takeAlphaPlane(m.textureId)});
+	}
+	return maps;
 }
 
 }  // namespace RGL

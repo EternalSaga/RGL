@@ -118,7 +118,7 @@ export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
 	// 核心 optional 位）。它与三条 RT 扩展同属"门开就必须要"的能力——缺它 = SPIR-V 声明
 	// RuntimeDescriptorArray 而设备没启，vkCreateShadersEXT 直接报。
 	return wanted && opt.accelerationStructure && opt.rayQuery && opt.deferredHostOperations
-		&& opt.runtimeDescriptorArray;
+		&& opt.runtimeDescriptorArray && opt.shaderSampledImageArrayNonUniformIndexing;
 }
 
 /**
@@ -166,6 +166,8 @@ export std::string describeMissingRtgi(const OptionalFeatureSupport& opt) {
 		add(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 	if (!opt.runtimeDescriptorArray)
 		add("VK_EXT_descriptor_heap/runtimeDescriptorArray");  // Vulkan 1.2 核心位，无扩展名
+	if (!opt.shaderSampledImageArrayNonUniformIndexing)
+		add("shaderSampledImageArrayNonUniformIndexing");  // 同上，Vulkan 1.2 核心位
 	return missing;
 }
 

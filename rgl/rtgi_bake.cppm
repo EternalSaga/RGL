@@ -11,6 +11,12 @@ import vkerror;
 // 造第二个"射线 struct" = 第二个真相源（AGENTS 哲学第 1 条）。export import 同 rtgi_probe：
 // 消费者不必单独 import 生成物模块。
 export import rtgi_probe_types_generated;
+// M1b 自检吃逐射线 UV 记录（`RtgiProbeGridUV`）：判"GPU 接受的射线落在不透明 texel 上"
+// 需要它，理由见 maskAlphaSelfCheck。
+export import rtgi_probe_grid_types_generated;
+// MASK 判定输入 / alpha 平面 / 自检读数都住 `:mask` 分区（纯 CPU 判据，单测直接打）——
+// 这里 re-export，装配层与主接口消费者照旧只 import rtgi_bake。
+export import :mask;
 
 /**
  * rtgi_bake —— 世界空间 SH9 辐照度探针网格的**启动期一次性烘焙**（RTGI 批 2 刀 5，rlgfx）。
@@ -200,16 +206,6 @@ export struct RtgiInstanceGeometry {
 };
 
 /**
- * 每实例的 MASK 判定输入（M1b：命中处的 alpha-test）。与颜色/几何表同序。
- * `textureId` = 纹理段 id（无纹理 = `kInvalidTextureId`，烘焙侧按"不测"处理）。
- */
-export struct RtgiInstanceMask {
-	uint32_t textureId = 0;
-	float alphaCutoff = 0.5f;
-	bool isMask = false;
-};
-
-/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */
@@ -230,6 +226,11 @@ export struct RtgiBakeInput {
 	std::vector<RtgiInstanceGeometry> instanceGeometries;
 	/** M1b：每实例的 MASK 判定输入（纹理 id / cutoff / 是否 MASK）；长度必须 = instanceCount。 */
 	std::vector<RtgiInstanceMask> instanceMasks;
+	/**
+	 * M1b 自检的**第二份数据**：MASK 纹理的 CPU 侧 alpha 平面（按 textureId 去重）。
+	 * 空 = 没有 MASK 纹理或调用方没提供 ⟹ 自检跳过并如实计数（`MaskAlphaCheck::skipped`）。
+	 */
+	std::vector<RtgiMaskAlphaMap> maskAlphaMaps;
 	/**
 	 * 🔴 **验证通道**（刀 5b，owner 定向）：开 = 上面那份 `instanceColors` **整个作废**，
 	 * 发射色按 `instanceIndex % 3` 循环成纯红/绿/蓝。

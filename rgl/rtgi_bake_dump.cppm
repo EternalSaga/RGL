@@ -15,6 +15,7 @@ export module rtgi_bake:dump;
  * `shaders/rtgi_probe_grid.slang` 与本模块接口头注释，本分区只是它的执行者。
  */
 import rtgi_bake;   // clang 不给 partition 单元隐式 import 主接口——必须显式（RtgiGridParams）
+import :mask;       // MaskAlphaCheck（自检读数的文案与事实行）
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridUV（M1a 的 UV 通路记录）
 import rlstd;
@@ -101,6 +102,79 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 }
 
 /**
+ * MASK alpha 自检的**失败文案**（空串 = 通过）。判据只有一条：违例数必须为 0——
+ * "接受的表面必须是不透明的"没有任何容差可给（容差在这里等于承认"偶尔接受透明面"）。
+ * `skipped > 0` 同样拒：那意味着自检对一部分射线**根本没数据**，绿色是空的。
+ */
+std::string maskAlphaIssue(const MaskAlphaCheck& c) {
+	if (c.violations != 0u)
+		return fmt::format("rtgi: MASK alpha 自检 {} 条违例（接受射线 {} 条）——首条在实例 {} "
+			"UV=({:.4f},{:.4f}) 处 alpha={:.3f} < cutoff；GPU 接受了 CPU 副本判为透明的表面"
+			"（纹理索引错位 / cutoff 读错 / 采样规则不一致 / alpha-test 没生效）",
+			c.violations, c.acceptedRays, c.firstInstance, c.firstU, c.firstV, c.firstAlpha);
+	if (c.skipped != 0u)
+		return fmt::format("rtgi: MASK alpha 自检 {} 条射线没有 alpha 平面可判（接受射线 {} 条）"
+			"——自检对这些射线是空的，不许当通过", c.skipped, c.acceptedRays);
+	return {};
+}
+
+/** MASK alpha 自检的事实行（INFO）：判了几条、违例几条、跳过几条。 */
+void logMaskAlpha(const MaskAlphaCheck& c) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	logger->info("rtgi: MASK alpha 自检 0 违例（接受射线 {} 条逐条按 UV 复采 CPU 副本；跳过 {}）",
+		c.acceptedRays, c.skipped);
+}
+
+/**
+ * M1b 对拍记录（`rtgi_mask_stats.bin`，32B/实例，与 MASK 表同序）。
+ *
+ * 为什么要落盘而不是只打日志：这条判据要**逐材质**比"实测拒绝率 vs 贴图透明像素比例"，
+ * 拿十行文本去正则解析等于把判据绑在日志格式上（格式一改判据静默失效）。记录里带上
+ * `alphaBelow`（CPU 侧期望，装配层算）与 `alphaCutoff`，判据侧不需要再认识资产表。
+ * 🔴 `alphaBelow = -1` = 这张图没算直方图（无纹理 / 非 MASK 路径），判据必须当"不判"，
+ * 不许当"预期 0 拒绝"。
+ */
+struct MaskStatRecord {
+    uint32_t instance;    // @0  实例下标（= objectSlot；只写 MASK 实例，但序号保留原值）
+    uint32_t evaluated;   // @4  GPU：判定次数
+    uint32_t rejected;    // @8  GPU：拒绝次数
+    uint32_t textureId;   // @12 纹理段 id（0xFFFFFFFF = 无纹理）
+    uint32_t isMask;      // @16 1 = alphaMode == MASK
+    uint32_t pad;         // @20 恒 0
+    float alphaBelow;     // @24 CPU 侧透明像素比例（-1 = 未算）
+    float alphaCutoff;    // @28 该材质的 cutoff
+};                        // 32B
+
+/**
+ * 落盘 M1b 对拍记录（只写 MASK 实例；非 MASK 实例不进文件 ⟹ 判据侧不必再过滤一遍）。
+ * @param stats 逐实例记账（GPU 读回，与 `masks` 同序）
+ * @param masks 装配层的 MASK 判定输入（提供 textureId/cutoff/alphaBelow）
+ * @return 成功 = true；写盘失败 = false（调用方打 WARN）
+ */
+bool dumpMaskStats(const std::vector<RtgiProbeGridMaskStat>& stats,
+	const std::vector<RtgiInstanceMask>& masks) {
+	std::vector<MaskStatRecord> recs;
+	for (uint32_t i = 0; i < stats.size() && i < masks.size(); ++i) {
+		if (!masks[i].isMask)
+			continue;
+		recs.push_back(MaskStatRecord{
+			.instance = i,
+			.evaluated = stats[i].evaluated,
+			.rejected = stats[i].rejected,
+			.textureId = masks[i].textureId,
+			.isMask = 1u,
+			.pad = 0u,
+			.alphaBelow = masks[i].alphaBelow,
+			.alphaCutoff = masks[i].alphaCutoff,
+		});
+	}
+	bool changed = false;
+	return writeIfChanged("rtgi_mask_stats.bin", asBytes(recs), changed);
+}
+
+/**
  * 坏形态出声（NaN = 求交/归一化坏了；全零 = 追交/加权没跑——落一份"看起来新鲜"的坏网格
  * 正是 §1.8 点名的最贵错法，WARN 必须比文件先到人眼）。从 run 抽出来 = 认知复杂度红线，
  * 也让"落盘前必过的健康检查"在函数名上显式存在。
@@ -116,6 +190,34 @@ void logGridHealth(const std::vector<float>& cellsHigh, uint32_t probeCount, uin
 	if (bad.allZeroProbes == probeCount)
 		logger->warn("rtgi: grid 烘焙**整网格全零**（hits={}）——即便有命中，SH 投影也全为 0 "
 			"说明加权或归约没跑", hitsHigh);
+}
+
+/**
+ * M1b 对拍的事实行（INFO，恒打）：有多少 MASK 实例、判定/拒绝各多少次。
+ * 🔴 这里**不下判决**——判决（实测拒绝率是否落在 CPU 侧比例附近）住
+ * `imgqa rtgi-grid --weak` 的 `rtgi-grid-mask`，判据与自检同一处；引擎只交事实，
+ * 免得同一件事有两份口径。
+ */
+void logMaskStats(const std::vector<RtgiProbeGridMaskStat>& stats,
+	const std::vector<RtgiInstanceMask>& masks, bool dumped) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	uint64_t evaluated = 0;
+	uint64_t rejected = 0;
+	uint32_t instances = 0;
+	for (size_t i = 0; i < stats.size() && i < masks.size(); ++i) {
+		if (!masks[i].isMask)
+			continue;
+		++instances;
+		evaluated += stats[i].evaluated;
+		rejected += stats[i].rejected;
+	}
+	logger->info("rtgi: MASK 对拍记录 {} MASK 实例 / 判定 {} 次 / 拒绝 {} 次（{:.1f}%）→ {}",
+		instances, evaluated, rejected,
+		evaluated == 0u ? 0.0 : 100.0 * static_cast<double>(rejected) / static_cast<double>(evaluated),
+		dumped ? "rtgi_mask_stats.bin（逐材质对拍 = imgqa rtgi-grid --weak 的 rtgi-grid-mask）"
+		       : "🔴 未落盘");
 }
 
 /**

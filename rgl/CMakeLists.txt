@@ -390,6 +390,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_probe_impl.cppm"    # 同上：探针的 buffer/描述符/dispatch/读回/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_mask.cppm"   # rtgi_bake 的 MASK alpha 自检分区（纯 CPU 判据：接受射线按 UV 复采 CPU 副本；单测直接打，先例 :sky）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱/契约 struct）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）

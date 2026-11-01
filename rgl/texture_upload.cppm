@@ -44,13 +44,17 @@ namespace RGL {
  *   normal/metallicRoughness 等数据纹理必须线性，sRGB 传输函数会污染数值，
  *   Phase 8 批次 ③a G-buffer 实证）；false = sRGB 优先（glTF baseColor 约定）
  * @param name 资产 / slot / 日志名
+ * @param wantAlphaHist true = 顺带算 alpha 直方图（`TextureAsset::alphaHist`，M1b 对拍用）。
+ *   只给 MASK 材质引用的纹理开：一遍 alpha 扫描 1024² 约 1 ms，全量纹理开则 bistro 要
+ *   多花几百毫秒，而判据只吃那十张
  * @return 纹理资产 id（纹理表下标 = textureSize()-1；白纹理 = 首个上传的纹理 = id 0，
  *   texture_pool::ensureWhiteTexture 调用序契约）；失败 Error（VMA 图 / 回读缓冲创建、
  *   submit / fence）
  */
 export [[nodiscard]] std::expected<uint32_t, Error> uploadTexture(RGL::Resources& resources,
 	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
-	const uint8_t* rgba, uint32_t w, uint32_t h, bool linear, const char* name);
+	const uint8_t* rgba, uint32_t w, uint32_t h, bool linear, const char* name,
+	bool wantAlphaHist = false);
 
 /**
  * Phase 5.5：6 份 RGBA8 面像素（已按 Vulkan 层序 0-5 = +X,−X,+Y,−Y,+Z,−Z）→ eCube image

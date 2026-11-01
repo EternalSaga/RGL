@@ -370,7 +370,7 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  * @param tMax 射线远界（= `Camera::farPlane`，与刀 4 探针同源）
  */
 export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	const AssetTable& assets, const RuntimeConfig& runtime, float tMax);
+	AssetTable& assets, const RuntimeConfig& runtime, float tMax);
 
 /**
  * RTGI GT 刀 6-A：门开（`rtgi.reference`）时跑一次启动期 **RT pipeline** 追射线。从 registry ctx

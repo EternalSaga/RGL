@@ -25,6 +25,7 @@ export using FeatureChainTail = vk::PhysicalDeviceDeviceGeneratedCommandsFeature
 // optional_extensions = 无 feature 结构的纯扩展位（仅探测扩展可用性）。
 export struct OptionalFeatureSupport {
     bool runtimeDescriptorArray = false;
+    bool shaderSampledImageArrayNonUniformIndexing = false;
     bool samplerAnisotropy = false;
     bool depthClipEnable = false;
     bool conservativeRasterizationDynamic = false;
@@ -64,6 +65,8 @@ export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevi
     OptionalFeatureSupport s;
     s.runtimeDescriptorArray = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features>()
         .get<vk::PhysicalDeviceVulkan12Features>().runtimeDescriptorArray != 0;
+    s.shaderSampledImageArrayNonUniformIndexing = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features>()
+        .get<vk::PhysicalDeviceVulkan12Features>().shaderSampledImageArrayNonUniformIndexing != 0;
     s.samplerAnisotropy = device.getFeatures2().features.samplerAnisotropy != 0;  // 零参重载 = 纯 core 位
     if (extensionAvailable(device, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME)) {
         auto f_depthClipEnable = device.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT>();

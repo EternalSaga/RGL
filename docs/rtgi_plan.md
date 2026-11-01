@@ -763,13 +763,29 @@ miss 记录全零；proc 实测 262144 条 / 命中 125352 / 残差 max **5.70e-
 就在槽 begin+i）；命中处按 `isMask` 用 `Load` 取 alpha、`< alphaCutoff` 就从 `t+ε` **重打**
 （ray query 的 opaque 命中不能原地 ignore；8 次重打上界）。**不用 sampler**：`Load` 不需要，
 避免给 compute 工厂新开 sampler-heap 映射面；光栅用 wrap sampler，这里手动 `frac` + clamp。
-- 无界数组需要 `runtimeDescriptorArray`（Vulkan 1.2 核心 optional 位）⟹ 加进 `rtgiSupported`
-  整组门；门开才置位（门关设备形态不变），缺位走既有的"启动期硬失败"。
+- 无界数组需要 `runtimeDescriptorArray` + `shaderSampledImageArrayNonUniformIndexing`
+  （Vulkan 1.2 核心 optional 位）⟹ 加进 `rtgiSupported` 整组门；门开才置位（门关设备形态
+  不变），缺位走既有的"启动期硬失败"。
 - 判据 = **双向锚**（进 `rtgi-gate-on`）：bistro 有 10 个 MASK 材质 ⟹ `MASK 拒绝` 必须 >0
-  （实测 **10112**，hits 271345 → **271078**）；proc 无 MASK 材质 ⟹ 拒绝必须是 **0**（抓
-  `isMask` 写错 / 纹理索引越界）。
-- ⚠ 还没做：拒绝次数与纹理 alpha 覆盖率的**统计对拍**（需要 CPU 侧按 cutoff 统计每张纹理的
-  alpha 覆盖率）；阴影侧 alpha-test 仍不同步（§9.4 裁决，等 CSM）。
+  （实测 **10144**）；proc 无 MASK 材质 ⟹ 拒绝必须是 **0**（抓 `isMask` 写错 / 纹理索引越界）。
+- 🔴 **alpha 自检（2026-11-01 第二刀）= 「被接受的表面必须不透明」**：每条被 GPU 接受的
+  命中射线，按它自己记下的 UV 在 **CPU 侧的 alpha 平面**（上传期留下的 1B/texel 副本，10 张
+  1024² ≈ 10MB，烘焙跑完即释放）上复采一次，断言 `alpha >= cutoff`；**违例 > 0 = 硬失败**，
+  `skipped > 0` 同样拒（"没判"不许当通过）。采样规则逐字对齐 shader（`frac` + 钳制 + 无过滤）。
+- **为什么不做"统计对拍"**（原计划）：本刀先按设计跑了一遍「逐材质实测拒绝率 vs 全图透明
+  像素比例」，实测自然离散 **−20.3pp … +10.3pp**（叶卡在簇里被遮挡程度不同 ⟹ 命中密度在 UV
+  上并不均匀，全图比例不是期望值）。宽到能容下它的带也容不下任何真错误，故**放弃**该形态、
+  改为逐射线精确自检；全图比例只作为日志里的粗参考（`alphaBelow` 仍随 `rtgi_mask_stats.bin`
+  落盘，供人工归因）。
+- 🔴 **它当场抓到一个真错（这是这条判据存在的理由）**：首次落地时 6950 条接受射线里 **336 条
+  违例**。逐层排查（GPU 记录的 textureId / texel 坐标 / 一张 1024² 的全图对拍都自洽）后定位到
+  **非一致索引**：纹理下标是逐 lane 的值，而 shader 没有 `NonUniformResourceIndex`、设备也没启
+  `shaderSampledImageArrayNonUniformIndexing` ⟹ 未定义行为，驱动按"每波一个下标"处理，约
+  **9%** 的射线读到隔壁材质的纹理。恰好 bistro 的叶卡贴图互为近邻变体（同形不同色），所以
+  视觉效果、拒绝次数、聚合读数全都"看着对"——只有"接受的表面必须不透明"能喊出来。修法 =
+  shader 标 `NonUniformResourceIndex(m.textureId)` + 设备位进整组门；修后 **0 违例**
+  （接受射线 **7084** 条逐条复采——比修前的 6950 多，因为修前有 134 条被错纹理误拒）。
+- ⚠ 仍不同步：阴影侧 alpha-test（§9.4 裁决，等 CSM 一起搞）。
 
 ### 9.5 排期（用户 2026-10-27 定：先开程序化验证，资产问题接下来慢慢修）
 

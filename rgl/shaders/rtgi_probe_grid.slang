@@ -117,6 +117,19 @@ struct RtgiProbeGridMask
     uint  pad;          // @12 恒 0
 };                      // 16B
 
+// 【RtgiProbeGridMaskStat】M1b 对拍：逐实例的 alpha-test 记账（与 MASK 表同序）。
+//
+// 为什么要有它：`counter[3]` 只记全局拒绝次数——那是**分子**，没有分母就判不了比例。
+// 逐实例记「判定过几次 / 拒了几次」，才能和 CPU 侧算的贴图透明像素比例逐个对起来
+// （纹理索引错位、cutoff 读错字段，全局拒绝次数照样非零，双向锚照样绿）。
+// 🔴 只在**真的做了判定**的实例上累加（isMask 且 textureId 有效）：把没判过的也算进分母
+// 会把比例稀释，得到"看起来还行"的假读数。
+struct RtgiProbeGridMaskStat
+{
+    uint evaluated;  // @0 判定次数（命中该实例且 consumes alpha-test 的射线尝试数）
+    uint rejected;   // @4 其中被判为透明的次数
+};                   // 8B
+
 // 【RtgiProbeGridUV】逐射线的 UV 通路记录（落盘 `rtgi_grid_uv_r{R}.bin`；M1a 的判据载体）。
 // u/v = 命中三角形按硬件重心坐标插值；baryResidual = |P − (b0·P0+b1·P1+b2·P2)|（米）——
 // 抓"读错顶点基址/步长/索引"。instPlusOne = 0 = miss（同 HitRec 的 +1 编码）。

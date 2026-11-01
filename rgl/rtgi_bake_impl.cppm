@@ -9,6 +9,7 @@ import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
 import :sky;   // 债-172：天空表建表分区（buildSkyTableData）
+import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -86,12 +87,19 @@ struct RtgiBake::Impl {
 	VmaBuffer instancesBuffer;
 	/** M1b：逐实例 MASK 判定输入（host-mapped；textureId/cutoff/isMask）。 */
 	VmaBuffer maskBuffer;
+	/** M1b 对拍：逐实例判定/拒绝记账（GPU 写 host 读；8B × 实例数，创建期归零）。 */
+	VmaBuffer maskStatBuffer;
 	/** M1a：逐射线 UV 通路记录（GPU-only；u/v + 重心重建残差）。 */
 	VmaBuffer uvBuffer;
 	/** M1a：UV 读回落点（host-visible 常驻映射；落盘 = rtgi_grid_uv_r{R}.bin）。 */
 	VmaBuffer stagingUV;
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；决定 E 的存储形态，本刀零消费者）。 */
 	std::vector<VmaImage> gridImages;
+	/**
+	 * 把 `prepare` 分配好的一整套 buffer 接管进本对象（移动）。
+	 * 从 `prepare` 抽出 = 函数体 120 行红线；这一段是纯所有权搬运，与"怎么装配"不是一件事。
+	 */
+	void takeOverBuffers(BakeBuffers&& buffers);
 	/** buffer/槽/shader 是否已建（启动期一次性，第二次 `run` 直接拒——同探针的一次性契约）。 */
 	bool initialized = false;
 	/** RGBA32F 是否支持线性过滤（决定渲染器能否三线性采样网格；不支持的设备只落盘不消费）。 */
@@ -143,6 +151,12 @@ constexpr const char* kGridImageNames[kGridPlaneCount] = {
 	"rtgi.bake/grid4", "rtgi.bake/grid5", "rtgi.bake/grid6", "rtgi.bake/grid7",
 	"rtgi.bake/grid8",
 };
+
+/** host-mapped buffer 前 `bytes` 字节清零并 flush（atomic 累加型 buffer 的创建期归零）。 */
+void zeroMapped(VmaBuffer& buf, vk::DeviceSize bytes) {
+	std::memset(buf.getMappedData(), 0, static_cast<size_t>(bytes));
+	vmaFlushAllocation(buf.allocatorBlock->handle, buf.allocation, 0, bytes);
+}
 
 /** 一档的 cells 记录字节数（探针数 × sizeof(RtgiProbeGridCell)——尺寸来自生成物不抄数）。 */
 vk::DeviceSize gridCellBytes(uint32_t probeCount) {
@@ -239,6 +253,8 @@ std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& input) {
 
 }  // namespace
 
+
+
 /**
  * 资源准备（buffer ×9 → 堆槽 ×7 + 描述符 → shader object → 射线/颜色/计数器写映射）。
  * 拆出来的理由同探针：装配期失败即返回，不留半初始化状态给执行期。
@@ -265,14 +281,15 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.maskBytes = sizeof(RtgiProbeGridMask)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
+		.maskStatBytes = sizeof(RtgiProbeGridMaskStat)
+			* static_cast<vk::DeviceSize>(input.instanceCount),
 		.uvBytes = uvBytes};
 	auto buffers = allocateBakeBuffers(dev, resources, sizes);
 	if (!buffers)
 		return std::unexpected(std::move(buffers).error());
-	// 计数器**创建期归零**（InterlockedAdd 是加不是写；GPU_TO_CPU 映射内存 CPU 可直接清）。
-	std::memset(buffers->counter.getMappedData(), 0, 4u * sizeof(uint32_t));
-	vmaFlushAllocation(buffers->counter.allocatorBlock->handle, buffers->counter.allocation, 0,
-		4u * sizeof(uint32_t));
+	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
+	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
+	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
 	// ② 七枚 Runtime 段堆槽 + 描述符（AS 走 pAddressRange，理由 → writeBakeDesc 注释）。
 	struct SlotDesc {
 		const char* name;
@@ -280,7 +297,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 14> slotSpecs{{
+	const std::array<SlotDesc, 15> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers->rays.getDeviceAddress(),
@@ -309,8 +326,10 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 			buffers->uv.getDeviceAddress(), sizes.uvBytes},
 		{"rtgi.bake.masks", vk::DescriptorType::eStorageBuffer,
 			buffers->masks.getDeviceAddress(), sizes.maskBytes},
+		{"rtgi.bake.maskstats", vk::DescriptorType::eStorageBuffer,
+			buffers->maskStat.getDeviceAddress(), sizes.maskStatBytes},
 	}};
-	std::array<uint32_t, 14> slotIds{};
+	std::array<uint32_t, 15> slotIds{};
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {
 		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
 		if (!slot)
@@ -334,6 +353,7 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		{"g_instances", HeapSlot{slotIds[11]}},
 		{"g_uvDebug", HeapSlot{slotIds[12]}},
 		{"g_masks", HeapSlot{slotIds[13]}},
+		{"g_maskStats", HeapSlot{slotIds[14]}},
 		// M1b：纹理段**连续分配** ⟹ shader 的 `g_textures[textureId]` 就是槽 begin+id，
 		// 不需要第二张映射表（段隔离见 SlotSegment::Texture 的注释）。
 		{"g_textures", HeapSlot{resources.segmentBegin(SlotSegment::Texture)}},
@@ -354,24 +374,30 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 		sizes.maskBytes);
 	uploadSkyTable(buffers->skyBase, buffers->skyCells, buffers->skyUnocc,
 		skyBaseBytes, skyCellBytes, skyUnoccBytes, skyData.value());
-	raysBuffer = std::move(buffers->rays);
-	colorsBuffer = std::move(buffers->colors);
-	skyBaseBuffer = std::move(buffers->skyBase);
-	skyCellBuffer = std::move(buffers->skyCells);
-	gridSurfaceBuffer = std::move(buffers->surface);
-	cellsBuffer = std::move(buffers->cells);
-	planesBuffer = std::move(buffers->planes);
-	stagingA = std::move(buffers->stagingA);
-	stagingB = std::move(buffers->stagingB);
-	stagingSurface = std::move(buffers->stagingSurface);
-	counterBuffer = std::move(buffers->counter);
-	hitBuffer = std::move(buffers->hit);
-	stagingHits = std::move(buffers->stagingHits);
-	instancesBuffer = std::move(buffers->instances);
-	maskBuffer = std::move(buffers->masks);
-	uvBuffer = std::move(buffers->uv);
-	stagingUV = std::move(buffers->stagingUV);
+	takeOverBuffers(std::move(*buffers));
 	return {};
+}
+
+/** 契约见 Impl 内的声明（`prepare` 的最后一步：纯移动）。 */
+void RtgiBake::Impl::takeOverBuffers(BakeBuffers&& buffers) {
+	raysBuffer = std::move(buffers.rays);
+	colorsBuffer = std::move(buffers.colors);
+	skyBaseBuffer = std::move(buffers.skyBase);
+	skyCellBuffer = std::move(buffers.skyCells);
+	gridSurfaceBuffer = std::move(buffers.surface);
+	cellsBuffer = std::move(buffers.cells);
+	planesBuffer = std::move(buffers.planes);
+	stagingA = std::move(buffers.stagingA);
+	stagingB = std::move(buffers.stagingB);
+	stagingSurface = std::move(buffers.stagingSurface);
+	counterBuffer = std::move(buffers.counter);
+	hitBuffer = std::move(buffers.hit);
+	stagingHits = std::move(buffers.stagingHits);
+	instancesBuffer = std::move(buffers.instances);
+	maskBuffer = std::move(buffers.masks);
+	maskStatBuffer = std::move(buffers.maskStat);
+	uvBuffer = std::move(buffers.uv);
+	stagingUV = std::move(buffers.stagingUV);
 }
 
 /**
@@ -617,16 +643,30 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		std::memcpy(uvRecs.data(), self.stagingUV.getMappedData(), static_cast<size_t>(uvBytes));
 		// ④ 坏形态先出声再落盘（NaN = 求交/归一化坏了；全零 = 追交/加权没跑——落一份
 		//    "看起来新鲜"的坏网格正是 §1.8 点名的最贵错法，WARN 必须比文件先到人眼）。
+		// M1b 自检：GPU 接受的表面必须不透明（第二份数据 = CPU 侧 alpha 平面；抓不住的形态
+		// 写在契约里）。违例 = 交付坏网格，先炸再落盘——落一份"看起来新鲜"的坏产物正是 §1.8。
+		const MaskAlphaCheck alphaCheck = maskAlphaSelfCheck(uvRecs, input.instanceMasks,
+			input.maskAlphaMaps);
+		if (const auto issue = maskAlphaIssue(alphaCheck); !issue.empty())
+			return std::unexpected(Error{ErrorCode::VulkanError, issue});
+		logMaskAlpha(alphaCheck);
 		logGridHealth(cellsB->total, probeCount, hitsB);
 		self.initialized = true;
 		// ⑤ 决定 E 的能力读数（实现住 `:gpu` 分区）
 		self.linearFilterable = probeLinearFilter(self.device);
 		// ⑥ 平面 → 纹理用的是**高档** cells（planes 由 dispatch 直接写，纹理 = 高档形态）。
+		// M1b 对拍：逐实例判定/拒绝读回（同 counter 的读法，waitIdle 之后直读常驻映射）。
+		const auto* maskStatRaw = static_cast<const RtgiProbeGridMaskStat*>(
+			self.maskStatBuffer.getMappedData());
+		const std::vector<RtgiProbeGridMaskStat> maskStats(maskStatRaw,
+			maskStatRaw + input.instanceCount);
+		const bool maskDumped = dumpMaskStats(maskStats, input.instanceMasks);
 		const auto dumped = dumpGridOutputs(p, probes, rays, hitInst, uvRecs, cellsA->total,
 			cellsA->surface, cellsB->total, cellsB->surface);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: grid 落盘失败（{}）——闭式对拍没东西可读，"
 				"检查 CWD 可写", dumped.failed);
+		logMaskStats(maskStats, input.instanceMasks, maskDumped);
 		logGridSummary(p, probeCount, hitsA, hitsB, maskRejects, self.linearFilterable, msA, msB,
 			rayBytes,
 			cellBytes, planeBytes, dumped, input.debugEmitRgbCycle);

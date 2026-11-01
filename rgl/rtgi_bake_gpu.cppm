@@ -136,6 +136,7 @@ export struct BakeBufferSizes {
     vk::DeviceSize hitBytes = 0;
     vk::DeviceSize instanceBytes = 0;  ///< M1：实例几何表（16B × 实例数）
     vk::DeviceSize maskBytes = 0;      ///< M1b：逐实例 MASK 判定输入（16B × 实例数）
+    vk::DeviceSize maskStatBytes = 0;  ///< M1b 对拍：逐实例判定/拒绝记账（8B × 实例数）
     vk::DeviceSize uvBytes = 0;        ///< M1a：逐射线 UV 通路记录（16B × 射线数）
 };
 
@@ -143,6 +144,7 @@ export struct BakeBufferSizes {
 export struct BakeBuffers {
     VmaBuffer rays, colors, skyBase, skyUnocc, skyCells, cells, planes, surface;
     VmaBuffer instances, masks, uv;
+    VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
 };
 
@@ -210,6 +212,10 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
     // gates 覆盖）。内存方向仍是 GPU_TO_CPU + 常驻映射（CPU 直读）。
     if (auto r = alloc(out.counter, 4u * sizeof(uint32_t),
             storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/counter"); !r)
+        return std::unexpected(std::move(r).error());
+    // M1b 对拍记账：同 counter 的理由（InterlockedAdd 目标必须有 eStorageBuffer）。
+    if (auto r = alloc(out.maskStat, s.maskStatBytes,
+            storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/maskstats"); !r)
         return std::unexpected(std::move(r).error());
     return out;
 }

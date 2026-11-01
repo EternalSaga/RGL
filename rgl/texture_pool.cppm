@@ -71,11 +71,13 @@ static std::vector<uint8_t> forceUpsampleNearest(const uint8_t* rgba, uint32_t w
  * @param size 数据字节数
  * @param linear 线性数据纹理（normal/ORM，UNORM 上传禁 sRGB 解码）
  * @param name 资产 / slot / 日志名
+ * @param wantAlphaHist true = 顺带算 alpha 直方图（M1b 对拍；只给 MASK 材质引用的纹理开）
  * @return 纹理资产 id；image_codec 解码失败 / 上传失败 → Error
  */
 export [[nodiscard]] std::expected<uint32_t, Error> loadEmbedded(RGL::Resources& resources,
 	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
-	const uint8_t* data, size_t size, bool linear, const char* name) {
+	const uint8_t* data, size_t size, bool linear, const char* name,
+	bool wantAlphaHist = false) {
 	auto image = decodeRgba8(data, size);
 	if (!image) {
 		return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
@@ -91,12 +93,14 @@ export [[nodiscard]] std::expected<uint32_t, Error> loadEmbedded(RGL::Resources&
 	const bool forceWhite = diagnostics().textureForceWhite;
 	if (target > 0 && (w < target || h < target)) {
 		auto up = forceUpsampleNearest(rgba, w, h, target, forceWhite);
-		return uploadTexture(resources, samplers, assets, device, up.data(), target, target, linear, name);
+		return uploadTexture(resources, samplers, assets, device, up.data(), target, target, linear,
+			name, wantAlphaHist);
 	}
 	if (forceWhite) {
 		std::fill(rgba, rgba + static_cast<size_t>(w) * h * 4, 255);
 	}
-	return uploadTexture(resources, samplers, assets, device, rgba, w, h, linear, name);
+	return uploadTexture(resources, samplers, assets, device, rgba, w, h, linear, name,
+		wantAlphaHist);
 }
 
 /**
@@ -184,11 +188,14 @@ export uint32_t ensureNeutralNormalTexture(RGL::Resources& resources, RGL::Sampl
  * @param cache image 下标 → 纹理资产 id 去重缓存（base/normal/orm 各自独立）
  * @param fallback 无贴图回落 id（白 / 中性法线）
  * @param primitiveIndex 请求 primitive 下标（仅 warn 日志用）
+ * @param wantAlphaHist true = 顺带算 alpha 直方图（M1b 对拍；调用方按 image 下标预先判定，
+ *   不看 cache 命中与否——同一张图被 MASK 与非 MASK 共用时结果不能取决于谁先上传）
  * @return 纹理资产 id（回落 = fallback）；解码/上传失败 → Error
  */
 static std::expected<uint32_t, Error> uploadImageSlot(RGL::Resources& resources, RGL::SamplerLibrary& samplers,
 	RGL::AssetTable& assets, RGL::DeviceContext& device, const RGL::GltfModel& model, int imageIndex, bool linear,
-	std::map<int, uint32_t>& cache, uint32_t fallback, size_t primitiveIndex) {
+	std::map<int, uint32_t>& cache, uint32_t fallback, size_t primitiveIndex,
+	bool wantAlphaHist = false) {
 	if (imageIndex < 0)
 		return fallback;
 	auto cached = cache.find(imageIndex);
@@ -204,7 +211,7 @@ static std::expected<uint32_t, Error> uploadImageSlot(RGL::Resources& resources,
 	}
 	auto textureResult = loadEmbedded(resources, samplers, assets, device,
 		image.data.data(), image.data.size(), linear,
-		fmt::format("texture.image.{}", imageIndex).c_str());
+		fmt::format("texture.image.{}", imageIndex).c_str(), wantAlphaHist);
 	if (!textureResult)
 		return std::unexpected(std::move(textureResult).error());
 	cache[imageIndex] = *textureResult;
@@ -265,6 +272,15 @@ export [[nodiscard]] std::expected<ModelTextureIds, Error> uploadModelTextures(
 	// image 下标 → 纹理资产 id（去重）；四类贴图各自独立缓存（同 image 下标空间 =
 	// model.images，但 base/normal/orm/emissive 语义独立）
 	std::map<int, uint32_t> baseCache, normalCache, ormCache, emissiveCache;
+	// M1b：先扫一遍"哪些 image 被 MASK 材质引用"，再决定给哪次上传算 alpha 直方图。
+	// 预扫（而不是"上传时看当前 prim 是不是 MASK"）是因为 baseCache 按 image 下标去重：
+	// 同一张图被 MASK 与非 MASK 共用时，先上传的那个决定一切——结果会取决于遍历序。
+	std::set<int> maskImages;
+	for (size_t i = 0; i < n; ++i) {
+		const auto& prim = model.primitives[i];
+		if (prim.alphaModeMask && prim.baseColorTextureIndex >= 0)
+			maskImages.insert(prim.baseColorTextureIndex);
+	}
 	for (size_t i = 0; i < n; ++i) {
 		const auto& prim = model.primitives[i];
 		if (!prim.hasUv)
@@ -272,7 +288,7 @@ export [[nodiscard]] std::expected<ModelTextureIds, Error> uploadModelTextures(
 		// 格式语义（glTF）：baseColor/emissive = sRGB（硬件解码颜色），normal/ORM = 线性数据
 		//（UNORM 上传，sRGB 解码会污染数值——批次 ③a G-buffer 实证）
 		auto r = uploadImageSlot(resources, samplers, assets, device, model, prim.baseColorTextureIndex,
-			false, baseCache, whiteId, i);
+			false, baseCache, whiteId, i, maskImages.contains(prim.baseColorTextureIndex));
 		if (auto e = uploadOneSlot(r, ids.base[i]); !e) return std::unexpected(std::move(e).error());
 		r = uploadImageSlot(resources, samplers, assets, device, model, prim.normalTextureIndex,
 			true, normalCache, neutralNormalId, i);

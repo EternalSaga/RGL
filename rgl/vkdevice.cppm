@@ -15,6 +15,25 @@ import vkerror;
 namespace RGL {
 
 /**
+ * RTGI 的 bindless 两位（M1b，2026-11-01）：`runtimeDescriptorArray` = 无界数组声明的硬前提
+ * （缺它 `vkCreateShadersEXT` 直接报）；`shaderSampledImageArrayNonUniformIndexing` = MASK 的
+ * 纹理下标是**逐 lane** 的值，缺它 = 未定义行为——实测驱动按"每波一个下标"处理，约 9% 的
+ * 射线读到隔壁材质的纹理，而叶卡贴图互为近邻变体，视觉与聚合读数全都"看着对"。
+ * 门关时不置位（设备形态与 RT 代码不存在逐位相同，同 rtgiOn 的纪律）。
+ * 从 `createDevice` 抽出 = 函数体 100 行红线（这条是纯装配，与队列/扩展无关）。
+ */
+static void enableRtgiBindlessFeatures(RGL::FeatureChain& featuresChain,
+	const RGL::OptionalFeatureSupport& optionalFeatures, bool rtgiOn) {
+	if (!rtgiOn)
+		return;
+	auto& v12 = featuresChain.get<vk::PhysicalDeviceVulkan12Features>();
+	if (optionalFeatures.runtimeDescriptorArray)
+		v12.runtimeDescriptorArray = VK_TRUE;
+	if (optionalFeatures.shaderSampledImageArrayNonUniformIndexing)
+		v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+}
+
+/**
  * 设备是否支持 shaderFloat16 **且** shaderInt16（批 14.5，FSR 3.1.4 的 shader 前置）。
  *
  * 两个位**分居两处**，所以必须分别读：`shaderInt16` 在 `VkPhysicalDeviceFeatures`（基结构），
@@ -681,11 +700,7 @@ export class DeviceContext {
 			featuresChain.get<vk::PhysicalDeviceFeatures2>().features.shaderInt16 = VK_TRUE;
 			featuresChain.get<vk::PhysicalDeviceVulkan12Features>().shaderFloat16 = VK_TRUE;
 		}
-		// M1b：RTGI 烘焙的 `Texture2D g_textures[]` 是无界描述符数组，SPIR-V 会声明
-		// RuntimeDescriptorArray capability——设备侧必须置这一位，否则 vkCreateShadersEXT 报。
-		// 只在门开时置位（门关 = 设备形态与 RT 代码不存在逐位相同，同 rtgiOn 的纪律）。
-		if (rtgiOn && optionalFeatures.runtimeDescriptorArray)
-			featuresChain.get<vk::PhysicalDeviceVulkan12Features>().runtimeDescriptorArray = VK_TRUE;
+		enableRtgiBindlessFeatures(featuresChain, optionalFeatures, rtgiOn);
 
 		vk::DeviceCreateInfo deviceCreateInfo{};
 		deviceCreateInfo.setPNext(&featuresChain.get<vk::PhysicalDeviceFeatures2>());

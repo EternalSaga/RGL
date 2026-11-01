@@ -44,7 +44,8 @@ module;
 export module test_rtgi_bake;
 
 import rlstd;
-import rtgi_bake;  // 被测：格点阵 / golden 射线 / 坏形态扫描 / 两侧共同契约常数
+import asset_table;  // alphaHistBelowFraction（M1b 对拍的纯算术内核）
+import rtgi_bake;  // 被测：格点阵 / golden 射线 / 坏形态扫描 / MASK alpha 自检 / 共同契约常数
 
 using namespace RGL;
 namespace fs = std::filesystem;
@@ -279,4 +280,93 @@ TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改
 	CHECK(sh9.find("0.48860251 * d.z", l1) != std::string::npos);
 	CHECK(sh9.find("0.48860251 * d.x", l1) != std::string::npos);
 	CHECK(sh9.find("0.48860251 * d.x * d.y") == std::string::npos);  // 不是 x,y,z 序
+}
+
+
+// ── M1b 对拍（2026-11-01）：alpha 比例与「接受的表面必须不透明」自检 ─────────────────
+//
+// 🔴 这两条钉的是**一个真实抓过的错**：MASK 的纹理下标是逐 lane 的值，没标 NonUniform
+// 且设备没启 shaderSampledImageArrayNonUniformIndexing 时，驱动按"每波一个下标"处理 ⟹ 约
+// 9% 的射线读到隔壁材质的纹理。那批错贴图是近邻变体，肉眼与聚合读数都像对的；只有"接受
+// 的表面必须不透明"这条能在机器上喊出来（实测 336/6950 违例 → 修好后 0）。
+// 这里钉的是判据本身而不是那次实测：把判据改坏（去掉 frac、去掉钳制、把 skipped 当通过）
+// 下面两条必须红。
+
+TEST_CASE("alphaHistBelowFraction：与 shader 同一判定式（byte/255 < cutoff），软边落在 127/128") {
+	// 为什么值得单独钉：这个比例是"实测拒绝率"的期望值来源，判定式差一点（<= 而不是 <、
+	// 拿 256 当分母、用整数比较）只会在软边像素上偏，肉眼看不出来，比例读数是唯一会响的地方。
+	std::array<uint32_t, 256> half{};
+	half[0] = 128;
+	half[255] = 128;
+	CHECK(alphaHistBelowFraction(half, 0.5f) == doctest::Approx(0.5f));
+
+	// 边界：127/255 = 0.498 < 0.5（拒绝），128/255 = 0.502（通过）——各占一半才是对的
+	std::array<uint32_t, 256> edge{};
+	edge[127] = 1;
+	edge[128] = 1;
+	CHECK(alphaHistBelowFraction(edge, 0.5f) == doctest::Approx(0.5f));
+	std::array<uint32_t, 256> only127{};
+	only127[127] = 1;
+	CHECK(alphaHistBelowFraction(only127, 0.5f) == doctest::Approx(1.0f));
+	std::array<uint32_t, 256> only128{};
+	only128[128] = 1;
+	CHECK(alphaHistBelowFraction(only128, 0.5f) == doctest::Approx(0.0f));
+
+	// cutoff = 0 ⟹ 一个都不低于（0/255 不小于 0）；空直方图 = -1（"没算过"不是"全不透明"）
+	CHECK(alphaHistBelowFraction(half, 0.0f) == doctest::Approx(0.0f));
+	const std::array<uint32_t, 256> empty{};
+	CHECK(alphaHistBelowFraction(empty, 0.5f) == -1.0f);
+}
+
+TEST_CASE("maskAlphaSelfCheck：被接受的表面必须不透明（透明 texel 必须记违例）") {
+	// 4×4 平面：只有 texel (0,0) 不透明，其余全透明
+	RtgiMaskAlphaMap map{};
+	map.textureId = 7;
+	map.width = 4;
+	map.height = 4;
+	map.alpha.assign(16, 0);
+	map.alpha[0] = 255;
+
+	std::vector<RtgiInstanceMask> masks(2);
+	masks[0].isMask = true;
+	masks[0].textureId = 7;
+	masks[0].alphaCutoff = 0.5f;
+	masks[1].isMask = false;  // 非 MASK：整条不算（它不进 alpha-test）
+	masks[1].textureId = 7;
+
+	std::vector<RtgiProbeGridUV> uv(4);
+	uv[0].u = 0.1f;  // → pix(0,0)：不透明 ⟹ 合法
+	uv[0].v = 0.1f;
+	uv[0].instPlusOne = 1;
+	uv[1].u = 0.9f;  // → pix(3,3)：透明 ⟹ 必须记违例（阳性锚：这条不红 = 判据没在看）
+	uv[1].v = 0.9f;
+	uv[1].instPlusOne = 1;
+	uv[2].instPlusOne = 0;  // miss：不算
+	uv[3].u = 0.9f;
+	uv[3].v = 0.9f;
+	uv[3].instPlusOne = 2;  // 非 MASK 实例：不算
+
+	const MaskAlphaCheck ok = maskAlphaSelfCheck(uv, masks, {map});
+	CHECK(ok.acceptedRays == 2);
+	CHECK(ok.violations == 1);
+	CHECK(ok.firstInstance == 0);
+	CHECK(ok.skipped == 0);
+
+	// wrap：uv = 1.25 → frac 0.25 → pix(1,0)（透明）；uv = -0.05 → frac 0.95 → pix(3,3)
+	std::vector<RtgiProbeGridUV> wrap(1);
+	wrap[0].u = 1.25f;
+	wrap[0].v = 0.0f;
+	wrap[0].instPlusOne = 1;
+	CHECK(maskAlphaSelfCheck(wrap, masks, {map}).violations == 1);
+
+	// 缺平面的纹理：记 skipped（"没判"），不许当成通过，也不许算成违例
+	const MaskAlphaCheck noData = maskAlphaSelfCheck(uv, masks, {});
+	CHECK(noData.skipped == 2);
+	CHECK(noData.violations == 0);
+
+	// 反面：把平面填成全不透明 ⟹ 违例归零（证明这条判据确实在吃平面内容，不是恒真）
+	RtgiMaskAlphaMap allOpaque = map;
+	std::fill(allOpaque.alpha.begin(), allOpaque.alpha.end(),
+		static_cast<uint8_t>(255));
+	CHECK(maskAlphaSelfCheck(uv, masks, {allOpaque}).violations == 0);
 }

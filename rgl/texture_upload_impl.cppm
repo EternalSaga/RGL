@@ -144,9 +144,24 @@ vk::Format selectUploadFormat(RGL::DeviceContext& device, bool linear, const cha
 /** uploadTexture 定义（契约与行为注释见 texture_upload.cppm 接口声明）。 */
 [[nodiscard]] std::expected<uint32_t, Error> uploadTexture(RGL::Resources& resources,
 	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
-	const uint8_t* rgba, uint32_t w, uint32_t h, bool linear, const char* name) {
+	const uint8_t* rgba, uint32_t w, uint32_t h, bool linear, const char* name,
+	bool wantAlphaHist) {
 	auto& dev = device.getDevice();
 	auto& allocator = resources.getAllocator();
+
+	// M1b 对拍：alpha 直方图（只给 MASK 材质引用的纹理算——见接口声明）。记 256 桶而不是
+	// 单个比例，是因为同一张图可能被两个不同 cutoff 的材质共用。
+	std::array<uint32_t, 256> alphaHist{};
+	std::vector<uint8_t> alphaPlane;
+	if (wantAlphaHist) {
+		const size_t px = static_cast<size_t>(w) * h;
+		alphaPlane.resize(px);
+		for (size_t i = 0; i < px; ++i) {
+			const uint8_t a = rgba[i * 4u + 3u];
+			alphaPlane[i] = a;
+			++alphaHist[a];
+		}
+	}
 
 	// 格式策略见 selectUploadFormat（sRGB 优先 / linear 与 DIAG force_unorm 强制 UNORM）
 	vk::Format format = selectUploadFormat(device, linear, name);
@@ -241,6 +256,9 @@ vk::Format selectUploadFormat(RGL::DeviceContext& device, bool linear, const cha
 	//（docs/archive/heap_texture_research.md §12.2，A/B 实验证伪"采样期解引用"旧归因），
 	// 但 spec 无调用后指针生命周期条款，指针稳定性 = 对其他驱动的正确性前提
 	TextureAsset asset{std::move(image), viewCreate, std::move(view), slot, w, h, mipLevels};
+	asset.alphaHistValid = wantAlphaHist;
+	asset.alphaHist = alphaHist;
+	asset.alphaPlane = std::move(alphaPlane);
 	auto& stored = assets.emplaceTexture(std::move(asset));
 	stored.imageDesc.pView = &stored.viewCreate;  // hpp create info 指针（v341 契约，spike 已验证）
 	stored.imageDesc.layout = vk::ImageLayout::eShaderReadOnlyOptimal;

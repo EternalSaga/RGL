@@ -91,6 +91,15 @@ return {
                 { name = "pad",         type = "uint",  offset = 12 },
             },
         },
+        -- M1b 对拍：逐实例 alpha-test 记账（判定次数 / 拒绝次数）。
+        {
+            name = "RtgiProbeGridMaskStat",
+            stride = 8,
+            attributes = {
+                { name = "evaluated", type = "uint", offset = 0 },
+                { name = "rejected",  type = "uint", offset = 4 },
+            },
+        },
         -- 逐射线 UV 通路记录（M1a）：u/v + 重心重建残差 + 命中哨兵。
         {
             name = "RtgiProbeGridUV",
