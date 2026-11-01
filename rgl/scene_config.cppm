@@ -139,10 +139,11 @@ export struct SceneConfig {
 	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
 	// 0 = 逐位旁路。半径/采样数等形状参数在 ao.frag.slang 内为常量，不走配置）
 	float aoStrength = 0.0f;
-	/// SSAO 施加点（`ao.in_lighting`，默认 false = 现行整图后乘 = 逐位不变）。true ⟹
-	/// light.frag 只乘 IBL 漫反射（直接光/GI/镜面不被压），下游三处整图乘法跳过。
+	/// SSAO 施加点（`ao.in_lighting`，**默认 true** = 只乘 IBL 漫反射；2026-11-01 翻默认）。
+	/// true ⟹ light.frag 只乘 IBL 漫反射（直接光/GI/镜面不被压），下游三处整图乘法跳过；
+	/// false ⟹ 旧形态（整图后乘，含直接光），保留为 A/B 对照臂。
 	/// 物理理由与 GT 验收口径 → docs/rtgi_gt_参考路径追踪.md §3.2。
-	bool aoInLighting = false;
+	bool aoInLighting = true;
 	// ── 批 12.6 TAA（时域抗锯齿，scene.lua `taa` 段）──
 	// 批 14.6：**本结构不再持有 TAA 开关**——「TAA 在不在图里」= **图形态**问题，归
 	// runtime.lua 的 `aa` 三态（`RuntimeConfig::aaWantsTaa()`，原 `taa.enabled` 键已删）。

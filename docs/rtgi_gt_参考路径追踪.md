@@ -41,7 +41,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | 6-D | `rtgi-grid-gt-sky-visibility`（imgqa rtgi-grid 的判据） | 0/6912 格红，最大 偏差/容差 0.002688；变异（把命中当天空）6786/6912 红、1663× |
 | 6-E | L1 辐照度域读数（report-only） | 实时GI(bake) vs GT 总传输 **RMS 74.06%**；阳性对照（vs GT 面项）**0.0000%**；天空份额 **74.06%** |
 | 6-F | IBL 空间残差 + 采样器噪声底 | GT 天空求积误差 **15.51% RMS / 46.70% max**；全局 IBL vs GT 天空原始 **36.93%**；最优三带增益 (0.7901,0.9549,0.8304) 后仍 **30.63%**；逐探针 AO 0.072/0.841/0.965 |
-| 6-G | **静态烘焙接进渲染器**（GI 项 + SSAO 施加点开关） | 门关 = 三枚截图锚逐位不变（`6a3f48b0` / `7ab9c6b6` / `2fee04a3`）；`rtgi.enabled` 开 = GI 变亮 90.19% 像素、0 变暗；`ao.in_lighting` 相对整图后乘 = 变亮 3.96% 像素、0 变暗（p50 Δ 0.0094 / p90 0.0956） |
+| 6-G | **静态烘焙接进渲染器**（GI 项 + SSAO 施加点开关）+ **翻默认** | 接入时门关 = 三枚旧锚逐位不变；`rtgi.enabled` 开 = GI 变亮 90.19% 像素、0 变暗。🔴 **修**：light 侧漏了 `lerp(1, ao, ao.strength)`（`ao` 原字节 = 满强度），strength=0.5 时比旧形态**更暗 11.3% 像素**（−0.25 max），strength=1.0 才碰巧一致——`ao pass` 只在 strength=0 写死 1.0，**lerp 不在贴图里**。修后 + `ao.in_lighting` 翻默认：旧锚（`--set scene:ao.in_lighting=false`）**逐位复现** `6a3f48b0` / `7ab9c6b6` / `2fee04a3`；新锚 `01302bcc` / `015f8fee` / `3a2ce64b`（各两次），差 **14.33%** 像素，只有 59 px 变暗且 ≤ 0.0031（亚 1 LSB 浮点尾差） |
 
 - 6-C 产物（`build/rgl/`）：`rt_gt_sky_probes.bin`(12B/探针)、`rt_gt_sky_samples.bin`(24B/样本)、
   `rt_gt_sky_cells.bin`、`rt_gt_sky_cells_unocc.bin`、`rt_gt_sky_hits.bin`、
@@ -70,8 +70,9 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 
 ### 3.2 SSAO 与 GI 怎么组合
 
-- 🔴 当前 `ao_apply.frag` 是 `hdr.rgb × lerp(1, ao, strength)`——**整张 HDR 后乘**，
-  直接光、IBL、镜面都被压。物理上 SSAO 只该衰减"还没有被 GI 遮挡的天空/环境光"。
+- 🔴 **旧形态**是 `hdr.rgb × lerp(1, ao, strength)`——**整张 HDR 后乘**，直接光、IBL、
+  镜面都被压。物理上 SSAO 只该衰减"还没有被 GI 遮挡的天空/环境光"。
+  **2026-11-01 起默认不走这条**（`ao.in_lighting = true`，见 §3.3）；旧形态留作对照臂。
 - **只含命中面的 GI**：
   `final = direct + IBL_diffuse × AO_ssao + GI_surface_diffuse + specular`；
   `GI_surface` 不再乘 AO（它是另一条间接项）。
@@ -90,10 +91,12 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   RGBA32F 支持线性过滤（否则 `grid.x = 0`，shader 一次采样都不发）。
 - **IBL 降额**：当前烘焙 **只含命中面**（miss 记 0）⟹ IBL **不降额**，按 §3.1 第一行处理。
   GI 项**不乘 SSAO**（它是另一条间接项）。
-- **SSAO 施加点**：`ao.in_lighting = true` 时，AO pass 提前到 light **之前**，`light.frag`
-  只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），直接光/GI/镜面不受
-  影响；`taa` / `ao_apply` / `tonemap` 按同一枚标志（`readAoInLighting`）跳过各自的整图
-  乘法。默认 `false` = 现行整图后乘 = 逐位不变。
+- **SSAO 施加点**（**默认 `true`**，2026-11-01 翻默认）：AO pass 提前到 light **之前**，
+  `light.frag` 只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），
+  直接光/GI/镜面不受影响；`taa` / `ao_apply` / `tonemap` 按同一枚标志（`readAoInLighting`）
+  跳过各自的整图乘法。⚠ 施加式是 `lerp(1, ao, ao.strength)`——**必须自己乘 lerp**，
+  AO 贴图里只有 `ao` 原字节（strength=0 时是写死的 1.0，其余档位没有 lerp）。
+  `in_lighting = false` = 旧形态（整图后乘），留作 A/B 对照臂。
 - ⚠ **还没做的**：把天空烘进 GI（那才需要「移除漫反射 IBL」，债-172）；多次弹射；逐像素
   把 SSAO 的 AO 与 GT 的逐探针 AO 对拍（通道已存在：`/shot` 的 `attachment:"ao"` 出 PNG，
   见 §4 产物与命令）。
@@ -154,6 +157,10 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   `just shot --config-base qa/configs/proc_scene --name gi_ao --set rtgi.enabled=true
   --set scene:ao.strength=1.0 --set scene:ao.in_lighting=true`。
   对照臂 = 同命令改 `in_lighting=false`（整图后乘）或去掉 `rtgi.enabled`（无 GI）。
+- **出厂档 SSAO 施加点 A/B**（bistro，AO strength 0.5）：
+  `just shot --name il_off --set scene:ao.in_lighting=false` —— 该臂逐位落在旧锚
+  （`6a3f48b0` / 门关三脚 `7ab9c6b6` / 湿面消融 `2fee04a3`）上，是「翻默认只改了施加点」
+  的机器证据。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
   r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/llm_debug_impl.cppm` 的 r8 分支。
 
