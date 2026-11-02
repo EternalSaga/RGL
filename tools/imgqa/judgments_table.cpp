@@ -472,6 +472,10 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // `ao-gt`（2 条）紧跟 readback：同一族「引擎写出来的东西工具侧要独立对账」，而且它
         // 直接消费 `/readback` 的三容器。正文住 `judgments_table_ao_gt.cpp`。
         append(aoGtJudgments());
+        // `gi-gt`（2 条）紧跟 ao-gt：同一张探针网格、同一帧 `/readback`，但问的是 GI 开路径的
+        // 交付环境光（不是 GI 关路径的 SSAO）。相邻能让 `imgqa check` 的读者看见这条分工。
+        // 正文住 `judgments_table_gi_gt.cpp`。
+        append(giGtJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

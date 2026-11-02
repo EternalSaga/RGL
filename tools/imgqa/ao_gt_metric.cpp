@@ -1,5 +1,5 @@
-// ao_gt_metric.cpp —— `ao-gt` 的**纯判据层**（oct 解码 / 三线性 / 逐探针 AO / 逐像素比较 /
-// 分布统计 / 覆盖守卫 / J1·J2 的纯函数本体）。
+// ao_gt_metric.cpp —— `ao-gt` 的**纯判据层**（逐探针 AO / 逐像素比较 / 分布统计 / 覆盖守卫 /
+// J1·J2 的纯函数本体）。
 //
 // ## 为什么与仪器层分 TU（照 readback_metric 的拆法）
 // 这一层**不碰引擎、不碰 OpenCV、不碰磁盘**：输入 = 已读入的字节 / 已解析的容器 / 合成
@@ -7,11 +7,12 @@
 // （ao_gt.cpp）负责配置自检 / Engine 会话 / RPC / 读盘 / 打印 / 台账——两边的改动原因不同
 // （判据口径 vs 采集生命周期）。
 //
-// ## 三个最容易写错的量（都值得在 selftest 里有一条闭式）
-//  ① oct 解码的折叠乘子：`n.xy = (1−|n.yx|)·signNotZero(n.xy)`，不是 `−signNotZero`。
-//     旧版 − 乘子在赤道带 z≈0⁻ 把法线翻 180°（scene.slang 的注释记了这次勘误）。
-//  ② 三线性权重用 `frac` 而不是 `1−frac`（反了 = 插值到对角单元）。
-//  ③ **先逐探针算标量 AO，再插值**；先插值 SH 系数再相除会把非线性比值做成错的。
+// ## 网格寻址不再住这里
+// oct 解码的折叠乘子与三线性权重顺序仍是两个最容易写错的量，但它们已抬进中性层
+// `grid_sample.h`（`ao-gt` 与 `gi-gt` 共用）；对应的闭式自检仍在 `selftest_ao_gt.cpp`。
+//
+// ## 本层最容易写错的量（selftest 有一条闭式）
+// **先逐探针算标量 AO，再插值**；先插值 SH 系数再相除会把非线性比值做成错的。
 //
 // 阈值理由与 guard 出处 → `judgments_table_ao_gt.cpp`；仪器层 → `ao_gt.cpp` 头注。
 #include "ao_gt.h"
@@ -21,7 +22,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <numeric>
 #include <stdexcept>
 
@@ -88,129 +88,10 @@ double latticeValue(double lo, double hi, uint32_t index, uint32_t res)
     return lo + (hi - lo) * static_cast<double>(index) / static_cast<double>(res - 1u);
 }
 
-/// 单轴三线性骨架：clamp → f = t·(res−1) → floor + frac。
-void trilinearAxis(double p, double lo, double hi, uint32_t res, int& i0, double& frac)
-{
-    const double t = std::clamp((p - lo) / (hi - lo), 0.0, 1.0);
-    const double f = t * static_cast<double>(res - 1u);
-    i0 = static_cast<int>(std::floor(f));
-    frac = f - static_cast<double>(i0);
-}
-
-uint32_t cornerIndex(int i0, int d, uint32_t res)
-{
-    return static_cast<uint32_t>(std::clamp(i0 + d, 0, static_cast<int>(res) - 1));
-}
-
 }  // namespace
 
 // ═══════════════════════════════════════════ 纯判据层
 
-AoGtGrid aoGtGridFrom(const RtgiGridParams& params)
-{
-    if (!params.present)
-        throw std::runtime_error(
-            "ao-gt: 冻结配置的 runtime.lua 没有 `rtgi.grid` 子表——GT 天空项的探针网格参数"
-            "就是量具的组成部分（缺它无从寻址）");
-    AoGtGrid g;
-    for (int a = 0; a < 3; ++a) {
-        g.aabbMin[a] = params.aabbMin[a];
-        g.aabbMax[a] = params.aabbMax[a];
-        g.res[a] = params.res[a];
-        if (g.res[a] < 2u)
-            throw std::runtime_error("ao-gt: rtgi.grid.res[" + std::to_string(a) + "] = "
-                + std::to_string(g.res[a]) + " < 2（三线性需要至少两个格点）");
-        if (!(g.aabbMax[a] > g.aabbMin[a]))
-            throw std::runtime_error("ao-gt: rtgi.grid 的 AABB 在轴 " + std::to_string(a)
-                + " 退化（max ≤ min），网格没有体积");
-    }
-    return g;
-}
-
-uint32_t aoGtProbeCount(const AoGtGrid& grid)
-{
-    const uint64_t n = static_cast<uint64_t>(grid.res[0]) * grid.res[1] * grid.res[2];
-    if (n == 0 || n > std::numeric_limits<uint32_t>::max())
-        throw std::runtime_error("ao-gt: 探针数溢出 / 为 0（res 配置不对）");
-    return static_cast<uint32_t>(n);
-}
-
-void aoGtOctDecode(int16_t x, int16_t y, double out[3])
-{
-    // rg16_snorm 的值域是 [-1,1]；除 32767（不是 32768）与引擎 readback 投影同式。
-    const double e[2] = {static_cast<double>(x) / 32767.0, static_cast<double>(y) / 32767.0};
-    aoGtOctDecodeD(e, out);
-}
-
-void aoGtOctDecodeD(const double e[2], double out[3])
-{
-    const double ex = e[0];
-    const double ey = e[1];
-    double n[3] = {ex, ey, 1.0 - std::abs(ex) - std::abs(ey)};
-    if (n[2] < 0.0) {
-        // 两侧都吃**折叠前**的 xy（scene.slang 的 `n.xy = (1−|n.yx|)·signNotZero(n.xy)`）。
-        const double sx = n[0] >= 0.0 ? 1.0 : -1.0;
-        const double sy = n[1] >= 0.0 ? 1.0 : -1.0;
-        const double nx = (1.0 - std::abs(n[1])) * sx;
-        const double ny = (1.0 - std::abs(n[0])) * sy;
-        n[0] = nx;
-        n[1] = ny;
-    }
-    const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    if (!(len > 0.0)) {
-        out[0] = 0.0;
-        out[1] = 1.0;
-        out[2] = 0.0;
-        return;
-    }
-    out[0] = n[0] / len;
-    out[1] = n[1] / len;
-    out[2] = n[2] / len;
-}
-
-void aoGtOctEncode(const double n[3], double out[2])
-{
-    const double denom = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
-    if (!(denom > 0.0))
-        throw std::runtime_error("ao-gt: octEncode 收到零向量");
-    double x = n[0] / denom;
-    double y = n[1] / denom;
-    const double z = n[2] / denom;
-    if (z < 0.0) {
-        const double sx = x >= 0.0 ? 1.0 : -1.0;
-        const double sy = y >= 0.0 ? 1.0 : -1.0;
-        const double nx = (1.0 - std::abs(y)) * sx;
-        const double ny = (1.0 - std::abs(x)) * sy;
-        x = nx;
-        y = ny;
-    }
-    out[0] = x;
-    out[1] = y;
-}
-
-AoGtTrilinear aoGtTrilinearAt(const double p[3], const AoGtGrid& grid)
-{
-    AoGtTrilinear out;
-    int i0[3];
-    double frac[3];
-    double axisW[3][2];
-    for (int a = 0; a < 3; ++a) {
-        trilinearAxis(p[a], grid.aabbMin[a], grid.aabbMax[a], grid.res[a], i0[a], frac[a]);
-        axisW[a][0] = 1.0 - frac[a];
-        axisW[a][1] = frac[a];
-    }
-    size_t c = 0;
-    for (int dz = 0; dz < 2; ++dz)
-        for (int dy = 0; dy < 2; ++dy)
-            for (int dx = 0; dx < 2; ++dx) {
-                out.idx[c][0] = cornerIndex(i0[0], dx, grid.res[0]);
-                out.idx[c][1] = cornerIndex(i0[1], dy, grid.res[1]);
-                out.idx[c][2] = cornerIndex(i0[2], dz, grid.res[2]);
-                out.w[c] = axisW[0][dx] * axisW[1][dy] * axisW[2][dz];
-                ++c;
-            }
-    return out;
-}
 
 bool aoGtProbeAo(const float occ[27], const float unocc[27], const double n[3], double& ao,
     double& unoccMean)
@@ -238,7 +119,7 @@ AoGtSkip aoGtSamplePixel(const AoGtFieldView& field, const double p[3], const do
     if (!finite3(p) || !finite3(n))
         return AoGtSkip::NonFinite;
 
-    const AoGtTrilinear tri = aoGtTrilinearAt(p, field.grid);
+    const TrilinearWeights tri = trilinearAt(p, field.grid);
     double acc = 0.0;
     for (size_t c = 0; c < 8; ++c) {
         const uint32_t idx = (tri.idx[c][2] * field.grid.res[1] + tri.idx[c][1])
@@ -381,21 +262,21 @@ namespace {
 
 /// GT 三件的尺寸互推 + 探针数与配置一致。
 bool checkGtSizes(std::span<const uint8_t> probesBytes, std::span<const uint8_t> cellsBytes,
-    std::span<const uint8_t> unoccBytes, const AoGtGrid& grid, std::string& why)
+    std::span<const uint8_t> unoccBytes, const ProbeGrid& grid, std::string& why)
 {
     if (probesBytes.size() % kAoGtProbeBytes != 0u) {
         why = "rt_gt_sky_probes.bin 字节数 " + std::to_string(probesBytes.size())
             + " 不是 12 的正整数倍";
         return false;
     }
-    const uint64_t probeCount = probesBytes.size() / kAoGtProbeBytes;
-    if (probeCount == 0) {
+    const uint64_t probeTotal = probesBytes.size() / kAoGtProbeBytes;
+    if (probeTotal == 0) {
         why = "rt_gt_sky_probes.bin 为空（GT 天空项没跑？）";
         return false;
     }
-    if (cellsBytes.size() != probeCount * kAoGtCellBytes) {
+    if (cellsBytes.size() != probeTotal * kAoGtCellBytes) {
         why = "rt_gt_sky_cells.bin 字节数 " + std::to_string(cellsBytes.size())
-            + " ≠ 探针数×108（" + std::to_string(probeCount * kAoGtCellBytes)
+            + " ≠ 探针数×108（" + std::to_string(probeTotal * kAoGtCellBytes)
             + "）——GT 两件不是同一次 run 的产物";
         return false;
     }
@@ -404,9 +285,9 @@ bool checkGtSizes(std::span<const uint8_t> probesBytes, std::span<const uint8_t>
             + " ≠ cells 的 " + std::to_string(cellsBytes.size()) + "——两臂必须是同一网格";
         return false;
     }
-    const uint32_t expected = aoGtProbeCount(grid);
-    if (probeCount != expected) {
-        why = "GT 探针 " + std::to_string(probeCount) + " ≠ 配置 res 乘积 "
+    const uint32_t expected = probeCount(grid);
+    if (probeTotal != expected) {
+        why = "GT 探针 " + std::to_string(probeTotal) + " ≠ 配置 res 乘积 "
             + std::to_string(expected) + "（换过网格而没重烘？）";
         return false;
     }
@@ -415,7 +296,7 @@ bool checkGtSizes(std::span<const uint8_t> probesBytes, std::span<const uint8_t>
 
 /// 单枚格点的三轴对账。
 bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const uint32_t idx[3],
-    const AoGtGrid& grid, std::string& why)
+    const ProbeGrid& grid, std::string& why)
 {
     for (int a = 0; a < 3; ++a) {
         const double expect = latticeValue(grid.aabbMin[a], grid.aabbMax[a], idx[a], grid.res[a]);
@@ -435,7 +316,7 @@ bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const u
 }
 
 /// 格点阵：公式与 rtgi_bake 落盘同式（含两端点），容差只盖 float32 收窄。
-bool checkLattice(std::span<const uint8_t> probesBytes, const AoGtGrid& grid, std::string& why)
+bool checkLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid, std::string& why)
 {
     for (uint32_t iz = 0; iz < grid.res[2]; ++iz)
         for (uint32_t iy = 0; iy < grid.res[1]; ++iy)
@@ -485,7 +366,7 @@ bool checkManifestAgainstState(const AoGtManifestView& manifest, const AoGtState
 }  // namespace
 
 bool checkAoGtInputs(std::span<const uint8_t> probesBytes, std::span<const uint8_t> cellsBytes,
-    std::span<const uint8_t> unoccBytes, const AoGtGrid& grid,
+    std::span<const uint8_t> unoccBytes, const ProbeGrid& grid,
     const std::vector<ReadbackLayer>& layers, const std::vector<ReadbackManifestEntry>& entries,
     ReadbackFrameSize render, const AoGtManifestView& manifest, const AoGtStateView& state,
     std::string& why)

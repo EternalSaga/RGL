@@ -294,7 +294,7 @@ void testJudgmentFamilies(Checker& c)
     // 命中率>0 / 方向性（全部**与 AABB 无关**的结构性判据），正文同文件浅臂段。
     // 🔴 原第五条「通道区分度」已撤下：浅臂唯一要跑的 glb 场景结构性没有 factor 色
     // （bistro 132 枚材质无一写 `baseColorFactor`）⟹ 永不为真。账 → 债-169 + §1.12.2。
-    c.chk("判据总数 == 151（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条）", all.size() == 151,
+    c.chk("判据总数 == 153（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加两条）", all.size() == 153,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
@@ -592,6 +592,13 @@ int cmdSelftest()
     testAoGtProbeAo(c);
     testAoGtStats(c);
     testAoGtMutationAndRegistration(c);
+    // `gi-gt`（逐像素辐照度域 L1）：共享三线性锚 → L1 闭式 → 阳性对照 → 覆盖守卫 →
+    // 单通道变异与挂号（顺序 = 依赖序）。
+    testGiGtGridSample(c);
+    testGiGtClosedForm(c);
+    testGiGtPositiveControl(c);
+    testGiGtCoverageGuard(c);
+    testGiGtMutationAndRegistration(c);
     testShadowSeam(c);
     testShadowSeamGuards(c);
     testShadowSeamSignalGates(c);

@@ -65,9 +65,9 @@ void testAoGtOct(Checker& c)
     for (size_t i = 0; i < 8; ++i) {
         const auto n = unit(dirs[i][0], dirs[i][1], dirs[i][2]);
         double e[2];
-        aoGtOctEncode(n.data(), e);
+        octEncode(n.data(), e);
         double back[3];
-        aoGtOctDecodeD(e, back);
+        octDecodeD(e, back);
         const double err = std::max({std::abs(back[0] - n[0]), std::abs(back[1] - n[1]),
             std::abs(back[2] - n[2])});
         c.chk("ao-gt oct：编码→解码逐分量 ≤ 1e-6", err <= 1e-6,
@@ -77,7 +77,7 @@ void testAoGtOct(Checker& c)
     // 这次勘误）。取 e=(0.6,-0.6)，解码后 x/y 符号必须保持。
     double back[3];
     const double e[2] = {0.6, -0.6};
-    aoGtOctDecodeD(e, back);
+    octDecodeD(e, back);
     c.chk("ao-gt oct：z<0 半区折叠保持 x/y 符号（−signNotZero 写反会红）",
         back[0] > 0.0 && back[1] < 0.0,
         std::to_string(back[0]) + "," + std::to_string(back[1]));
@@ -85,7 +85,7 @@ void testAoGtOct(Checker& c)
 
 void testAoGtTrilinear(Checker& c)
 {
-    AoGtGrid g;
+    ProbeGrid g;
     for (int a = 0; a < 3; ++a) {
         g.aabbMin[a] = 0.0;
         g.aabbMax[a] = 3.0;
@@ -93,7 +93,7 @@ void testAoGtTrilinear(Checker& c)
     }
     {
         const double p[3] = {1.0, 2.0, 3.0};  // 恰在格点 (1,2,3)
-        const auto t = aoGtTrilinearAt(p, g);
+        const auto t = trilinearAt(p, g);
         double sum = 0.0;
         int node = -1;
         for (int i = 0; i < 8; ++i) {
@@ -107,7 +107,7 @@ void testAoGtTrilinear(Checker& c)
     }
     {
         const double p[3] = {1.5, 1.5, 1.5};  // 单元中心
-        const auto t = aoGtTrilinearAt(p, g);
+        const auto t = trilinearAt(p, g);
         bool allEighth = true;
         for (int i = 0; i < 8; ++i)
             allEighth = allEighth && std::abs(t.w[i] - 0.125) < 1e-12
@@ -116,13 +116,13 @@ void testAoGtTrilinear(Checker& c)
     }
     {
         const double lo[3] = {-5.0, -5.0, -5.0};
-        const auto t = aoGtTrilinearAt(lo, g);
+        const auto t = trilinearAt(lo, g);
         c.chk("ao-gt 三线性：越界低位钳到边界节点", t.w[0] == 1.0 && t.idx[0][0] == 0
                 && t.idx[0][1] == 0 && t.idx[0][2] == 0);
     }
     {
         const double hi[3] = {99.0, 99.0, 99.0};
-        const auto t = aoGtTrilinearAt(hi, g);
+        const auto t = trilinearAt(hi, g);
         c.chk("ao-gt 三线性：越界高位钳到边界节点", t.w[0] == 1.0 && t.idx[0][0] == 3
                 && t.idx[0][1] == 3 && t.idx[0][2] == 3);
     }

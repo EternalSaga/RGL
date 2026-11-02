@@ -18,6 +18,12 @@
 // proc_scene 的 GI 网格（探针在场景上方），于是"差异大"首先是**定义差**，不是 bug。本仪器
 // 先只报分布（分位数 / 相关 / 分桶 / 全局增益残差），**不设画质阈值**——分布本身就是交付。
 //
+// 🔴 **本读数量的是 SSAO 的 AO 场本身，不是它在交付图里的贡献**：冻结配置必须
+// `rtgi.enabled=true`（GT 天空/命中面被主门嵌套），而该路径下 `light.frag` 把 IBL 漫反射
+// 整项移除（`diffuseWeight = 0`）、GI 项按设计不乘 SSAO ⟹ SSAO **不生效**（GT 文档 §3.2/
+// §3.3；A/B 实测 `ao.strength` 0 vs 0.5 出厂图逐位相同）。要量交付路径的环境光，用
+// `imgqa gi-gt`（GI vs GT），不是本仪器。
+//
 // ## 分层的缝（照 readback 的拆法）
 //
 //   · `ao_gt_metric.cpp` = **纯判据层**：oct 解码、三线性权重、逐探针 AO 比值、逐像素
@@ -36,6 +42,7 @@
 //                             **J2 红时下面的分布不许被读成"SSAO 精度"**。
 //
 // **无 flag 是设计**：配置目录、输出目录、阈值都是量具的组成部分，能调 = 能调绿。
+#include "grid_sample.h"  // ProbeGrid / probeGridFrom / octDecode / trilinearAt（中性采样层）
 #include "imgqa.h"
 #include "readback.h"
 #include "rtgi_hits.h"
@@ -84,42 +91,10 @@ inline constexpr double kAoGtComparableFloor = 0.90;
 inline constexpr std::array<double, 4> kAoGtBucketThresholds{0.99, 0.95, 0.90, 0.50};
 
 // ── 纯判据层（ao_gt_metric.cpp；selftest 用合成字段直打，不启引擎）────────────────
-
-/// 探针网格（从 `RtgiGridParams` 收窄；AABB 是**绝对层**，与 `rt_gt_sky_probes.bin` 同源）。
-struct AoGtGrid {
-    double aabbMin[3] = {0, 0, 0};
-    double aabbMax[3] = {0, 0, 0};
-    uint32_t res[3] = {0, 0, 0};
-};
-
-/// 从配置事实收窄网格；`grid.present == false` / 任一维 res < 2 / AABB 退化 = 抛。
-[[nodiscard]] AoGtGrid aoGtGridFrom(const RtgiGridParams& params);
-
-/// 探针总数 = resX·resY·resZ（溢出用 64 位算，再收窄）。
-[[nodiscard]] uint32_t aoGtProbeCount(const AoGtGrid& grid);
-
-/// rg16_snorm 的 int16 → octahedral 解码（`scene.slang::octDecode` 的同式独立实现）。
-/// @param out 单位法线（归一化后写回）
-void aoGtOctDecode(int16_t x, int16_t y, double out[3]);
-
-/// octahedral 解码的**浮点核**（int16 版本先收窄到 [-1,1] 再走它）。单独暴露是给 selftest
-/// 做「编码→解码」的闭式互逆——走 int16 会混入 1/32767 量化，1e-6 的判据就不可证。
-void aoGtOctDecodeD(const double e[2], double out[3]);
-
-/// octahedral 编码（`deferred_geometry.frag.slang::octEncode` 的同式独立实现；selftest 用它
-/// 做「编码→解码」闭式互逆，不启引擎）。
-void aoGtOctEncode(const double n[3], double out[2]);
-
-/// 三线性采样骨架：8 个角点下标 + 权重（顺序 = dx 快、dz 慢的二进制序）。
-struct AoGtTrilinear {
-    uint32_t idx[8][3] = {};
-    double w[8] = {};
-};
-
-/// 像素绝对位置 → 8 角点下标/权重。t = clamp((P−aabbMin)/(aabbMax−aabbMin), 0, 1)；
-/// f = t·(res−1)；i0 = floor(f)；角点 = clamp(i0 + {0,1}, 0, res−1)。
-/// 越界位置按 clamp 落到边界节点（不做环绕、不做外推）。
-[[nodiscard]] AoGtTrilinear aoGtTrilinearAt(const double p[3], const AoGtGrid& grid);
+//
+// 网格寻址（三线性 / oct 编解码 / 网格收窄）**不在这里**：那是 `ao-gt` 与 `gi-gt` 共用的中性
+// 骨架，唯一一份实现在 `grid_sample.h`（迁移前后数值逐字不变）。本文件只声明 SSAO 特有的
+// 「逐探针 AO 比值」与「分布统计」。
 
 /// 一枚探针在法线 n 下的 GT AO = mean_ch clamp(E_occ_ch / E_unocc_ch, 0, 1)。
 /// @param unoccMean 无遮挡辐照度的 RGB 均值（覆盖守卫的读数）
@@ -139,7 +114,7 @@ struct AoGtFieldView {
     const float* occ = nullptr;
     const float* unocc = nullptr;
     uint32_t probes = 0;
-    AoGtGrid grid;
+    ProbeGrid grid;
 };
 
 /// 逐像素 GT AO：三线性取 8 枚探针的 AO（**先算每枚探针的标量 AO，再插值**——不是先插值
@@ -210,7 +185,7 @@ struct AoGtStateView {
 /// 无矛盾。`why` 失败时写可归因说明（成功清空）。
 [[nodiscard]] bool checkAoGtInputs(std::span<const uint8_t> probesBytes,
     std::span<const uint8_t> cellsBytes, std::span<const uint8_t> unoccBytes,
-    const AoGtGrid& grid, const std::vector<ReadbackLayer>& layers,
+    const ProbeGrid& grid, const std::vector<ReadbackLayer>& layers,
     const std::vector<ReadbackManifestEntry>& entries, ReadbackFrameSize render,
     const AoGtManifestView& manifest, const AoGtStateView& state, std::string& why);
 

@@ -180,6 +180,12 @@ namespace RGL::imgqa {
 /// 📄 正文在 `judgments_table_ao_gt.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& aoGtJudgments();
 
+/// 地基族 · **逐像素辐照度域 L1**（`gi-gt`，2 条，report-only）：输入契约 / 阳性锚点。
+/// **没有画质阈值**——relRms / globalRms / 分位数 / 阳性对照 / 天空份额是交付；J2 只钉
+/// "仪器量到了东西"，不构成画质结论（债-175 的验收百分比仍待 owner 拍板）。
+/// 📄 正文在 `judgments_table_gi_gt.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& giGtJudgments();
+
 }  // namespace RGL::imgqa
 
 #endif  // RGL_IMGQA_JUDGMENTS_TABLE_H

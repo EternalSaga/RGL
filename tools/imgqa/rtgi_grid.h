@@ -265,6 +265,10 @@ RtgiGtSkyRef rtgiGridGtSkyReference(const double probePos[3],
     const std::vector<RtgiGtSkySample>& samples, const std::vector<RtgiInstanceGeom>& geom,
     double tMax);
 
+/// 三带辐照度贡献（l0/l1/l2 分开累加；输出按 [带][通道]）。与 `rtgiIrradianceAt` 同一条
+/// 余弦卷积，只是不把三带相加——per-band 误差读数用它（`gi-gt`），避免第二份带因子。
+void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3][3]);
+
 /// 引擎 `scene.slang::irradianceSH` 的 double 版（余弦卷积）：由 radiance SH9 求法向 n 的
 /// 出射漫反射辐照度。`E = π·Y0·c0 + (2π/3)·Σ_l1 + (π/4)·Σ_l2`。工具侧独立实现（从 π 推导，
 /// 不抄 shader 字面量）；selftest 用"常数辐亮度场 ⟹ E = πL（与 n 无关）"钉住卷积因子。

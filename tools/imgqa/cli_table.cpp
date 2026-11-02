@@ -579,6 +579,10 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间。它紧挨 readback：直接消费后者的三容器，而且同样是 RPC 驱动的
     // 「引擎写出来的东西工具侧要独立对账」的仪器。
     append(aoGtSpecs());
+    // `gi-gt` 追加在表尾（正文住 `cli_table_gi_gt.cpp`）：同各段的理由——-h 顺序只是打印序，
+    // 不插进既有条目之间。它紧挨 ao-gt：两台仪器都吃同一张探针网格与同一帧 `/readback`，
+    // 但问的是不同路径（GI 关的 SSAO vs GI 开的交付环境光），相邻能让读 -h 的人看见「别混读」。
+    append(giGtSpecs());
     return table;
 }
 

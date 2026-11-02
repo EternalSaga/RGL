@@ -212,12 +212,12 @@ std::vector<uint8_t> readBin(const fs::path& p)
 
 /// GT 场视图：三份字节的指针 + 网格（生命周期由调用方的 vector 保证）。
 AoGtFieldView makeField(const std::vector<uint8_t>& cells,
-    const std::vector<uint8_t>& unocc, const AoGtGrid& grid)
+    const std::vector<uint8_t>& unocc, const ProbeGrid& grid)
 {
     AoGtFieldView f;
     f.occ = reinterpret_cast<const float*>(cells.data());
     f.unocc = reinterpret_cast<const float*>(unocc.data());
-    f.probes = aoGtProbeCount(grid);
+    f.probes = probeCount(grid);
     f.grid = grid;
     return f;
 }
@@ -230,7 +230,7 @@ struct AoGtRun {
     AoGtManifestView manifest;
     std::vector<ReadbackManifestEntry> entries;
     std::vector<ReadbackLayer> layers;
-    AoGtGrid grid;
+    ProbeGrid grid;
     ReadbackAoStats ssaoBytes;
     AoGtStats stats;
     uint64_t skipped = 0;
@@ -257,7 +257,7 @@ AoGtRun measureAoGt()
 
     const RtgiSceneFacts facts = loadRtgiSceneFacts((fs::path(projectRoot())
         / kAoGtConfigDir).string());
-    run.grid = aoGtGridFrom(facts.grid);
+    run.grid = probeGridFrom(facts.grid);
     requireBundleFiles(run.bundle);
     run.manifest = parseManifestView(readFileText(run.bundle.manifest), run.entries);
     run.render = ReadbackFrameSize{run.state.renderWidth, run.state.renderHeight};
@@ -301,7 +301,7 @@ AoGtRun measureAoGt()
         std::memcpy(&ny, nor.payload.data() + i * nor.bytesPerPixel + sizeof(int16_t),
             sizeof(int16_t));
         double n[3];
-        aoGtOctDecode(nx, ny, n);
+        octDecode(nx, ny, n);
         double gtAo = 0.0;
         if (aoGtSamplePixel(field, p, n, gtAo) != AoGtSkip::None) {
             ++run.skipped;

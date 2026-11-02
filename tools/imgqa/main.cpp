@@ -231,6 +231,10 @@ int dispatch(const std::string& cmd, const Args& P)
         // 同上：零 flag，report-only。逐像素 SSAO AO vs GT 天空可见度（分布本身是交付，
         // 画质阈值刻意不存在；J2 只钉「仪器量到了东西」）。
         { "ao-gt", cmdAoGt },
+        // 同上：零 flag，report-only。逐像素辐照度域 L1——GI 网格 vs GT 总传输。与 ao-gt 的
+        // 分工：那条量 GI 关路径的 SSAO，这条量 GI 开时交付环境光的参考误差；J2 只钉
+        // 「两边都量到了变化」，验收百分比仍待 owner 拍板。
+        { "gi-gt", cmdGiGt },
     };
     if (const auto meta = kMeta.find(cmd); meta != kMeta.end())
         return meta->second();

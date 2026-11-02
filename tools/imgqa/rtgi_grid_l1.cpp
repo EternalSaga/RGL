@@ -64,20 +64,11 @@ double bandFactor(int b)
         : (b == 1 ? 2.0 * std::numbers::pi_v<double> / 3.0 : std::numbers::pi_v<double> / 4.0);
 }
 
-/// 三带辐照度贡献（l0/l1/l2 分开累加；输出按 [带][通道]）。
+/// 三带辐照度贡献（l0/l1/l2 分开累加；输出按 [带][通道]）。唯一实现 = 公开的
+/// `rtgiIrradianceBands`（`gi-gt` 的 per-band 读数共用同一份带因子，不抄第二份）。
 void irradianceBands(const float cell[27], const double n[3], double band[3][3])
 {
-    for (int b = 0; b < 3; ++b)
-        for (int ch = 0; ch < 3; ++ch)
-            band[b][ch] = 0.0;
-    for (int l = 0; l < 9; ++l) {
-        const int b = bandOf(l);
-        const double k = bandFactor(b);
-        const double y = rtgiSh9Basis(l, n);
-        for (int ch = 0; ch < 3; ++ch)
-            band[b][ch] += k * static_cast<double>(cell[static_cast<size_t>(l) * 3u
-                + static_cast<size_t>(ch)]) * y;
-    }
+    rtgiIrradianceBands(cell, n, band);
 }
 
 /// 三带增益最小二乘的累加器（A = Σb⊗b、B = Σb·t、rawSq = Σ(Σb − t)²、targetSq = Σt²）。
@@ -194,6 +185,21 @@ void reportIbl(const Baseline& b, const L1Normals& normals, uint32_t probeCount)
 }
 
 }  // namespace
+
+void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3][3])
+{
+    for (int b = 0; b < 3; ++b)
+        for (int ch = 0; ch < 3; ++ch)
+            band[b][ch] = 0.0;
+    for (int l = 0; l < 9; ++l) {
+        const int b = bandOf(l);
+        const double k = bandFactor(b);
+        const double y = rtgiSh9Basis(l, n);
+        for (int ch = 0; ch < 3; ++ch)
+            band[b][ch] += k * static_cast<double>(cell[static_cast<size_t>(l) * 3u
+                + static_cast<size_t>(ch)]) * y;
+    }
+}
 
 void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3])
 {
