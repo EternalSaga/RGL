@@ -39,6 +39,20 @@
       ]
     },
     {
+      "shader": "rt_gt_probe_direct.trace.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_skySamples", "access": "read"},
+        {"binding": 2, "param": "g_dirs", "access": "read"},
+        {"binding": 3, "param": "g_colors", "access": "read"},
+        {"binding": 4, "param": "g_probes", "access": "read"},
+        {"binding": 5, "param": "g_normals", "access": "read"},
+        {"binding": 6, "param": "g_out", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "rt_gt_sky.trace.slang",
       "entry": "main",
       "params": [

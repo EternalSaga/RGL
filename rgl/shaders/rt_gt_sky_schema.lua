@@ -57,5 +57,19 @@ return {
                 { name = "b", type = "float", offset = 8 },
             },
         },
+        -- 同探针直接辐照度的一对读数：6 个标量 float（E_sky RGB + E_bounce RGB），24B 零 padding
+        -- （同探针 direct pass `rt_gt_probe_direct.trace.slang` 的输出；分量都落 = 天空子场可比）。
+        {
+            name = "RtGtProbeDirect",
+            stride = 24,
+            attributes = {
+                { name = "skyR",    type = "float", offset = 0 },
+                { name = "skyG",    type = "float", offset = 4 },
+                { name = "skyB",    type = "float", offset = 8 },
+                { name = "bounceR", type = "float", offset = 12 },
+                { name = "bounceG", type = "float", offset = 16 },
+                { name = "bounceB", type = "float", offset = 20 },
+            },
+        },
     },
 }

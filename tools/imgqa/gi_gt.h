@@ -227,6 +227,12 @@ struct GiGtStats {
     const std::vector<ReadbackManifestEntry>& entries, ReadbackFrameSize render,
     const double renderOrigin[3], std::string& why);
 
+/// 格点阵对账（公式与 rtgi_bake 落盘同式：含两端点；容差 1e-5 只盖 float32 收窄）。
+/// J1 本体与**同探针 direct 臂**（`gi_gt_probe_direct.cpp`）共用这一份——格点公式抄第二份 =
+/// 两台仪器各自漂（AGENTS 哲学第 1 条）。
+[[nodiscard]] bool giGtCheckLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid,
+    std::string& why);
+
 }  // namespace RGL::imgqa
 
 #endif  // RGL_IMGQA_GI_GT_H

@@ -135,7 +135,8 @@ add_executable(imgqa
     judgments_table_readback.cpp
     # `ao-gt` 判据段（2 条：输入契约 / 阳性锚点；report-only 无画质阈值），缝按仪器切。
     judgments_table_ao_gt.cpp
-    # `gi-gt` 判据段（2 条：输入契约 / 阳性锚点；report-only 无画质阈值），缝按仪器切。
+    # `gi-gt` 判据段（输入契约 / 阳性锚点 × proc / bistro / 同探针臂；report-only 无画质阈值；
+    # 条数以 TU 本体为准），缝按仪器切。
     judgments_table_gi_gt.cpp
     # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
     # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
@@ -229,6 +230,11 @@ add_executable(imgqa
     # 三路统计闭式（1.1× ⟹ 恰 10%）/ 冻结配置语义（缺门位/网格 → 抛；两份真配置通过）+ 挂号。
     # 全部闭式不启引擎（合成字节 + 已解析的配置事实）。
     selftest_gi_gt_bistro.cpp
+    # `gi-gt` bistro **同探针臂**（2a）的自检段：文件头（正确/坏 magic/截断/normalCount 与
+    # 共享法向集不符/floatsPerPair 不符/payloadBytes 不符 → 抛）/ 两路统计闭式（1.1× ⟹ 分母
+    # 方向钉死；同位置 → 0）/ 常数天空 E_SH9 ≈ E_direct ≈ πL ⟹ ≈ 0 / 半球阶跃天空（强部分遮挡）
+    # ⟹ 截断非零（阳性锚）/ 挂号。全部闭式不启引擎（合成 cells + 合成 payload）。
+    selftest_gi_gt_probe.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -466,6 +472,11 @@ add_executable(imgqa
     # bistro 段 = GPU 逐像素直接 GT（`/readback` + `/gt-direct`），三路统计 + J1/J2。
     # 与 proc 段分 TU 的缝 = 直接 GT 的来源（工具闭式积分 vs 引擎 GPU 落盘）。
     gi_gt_bistro.cpp
+    # bistro **同探针臂**（2a：bistro 的纯 SH9 截断）= 引擎 `RtGtProbe` 落盘的
+    # `rt_gt_probe_direct.bin`（RGLGTP1，6 float/对）× GT 两份 SH9 cells，在共享 10 法向上出
+    # `per-probe-total` / `per-probe-sky`。缝 = 失效形态：逐像素臂坏在 G-buffer 解码/覆盖守卫，
+    # 本层坏在文件头/对序/法向行序（两侧同吃 rlbase `rtgi_l1_normals`）。纯函数，selftest 直打。
+    gi_gt_probe_direct.cpp
     gi_gt.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器

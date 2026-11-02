@@ -112,6 +112,21 @@ namespace RGL {
     static_assert(offsetof(RtGtPixelPush, tMax) == 16, "Field RtGtPixelPush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtGtPixelPush, pixelOffset) == 20, "Field RtGtPixelPush.pixelOffset offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtGtProbeDirectPush {
+        uint32_t pairCount;
+        uint32_t normalCount;
+        uint32_t skySampleCount;
+        uint32_t bounceSampleCount;
+        uint32_t instanceCount;
+        float tMax;
+    };
+    static_assert(sizeof(RtGtProbeDirectPush) == 24, "Size of C++ struct RtGtProbeDirectPush does not match shader reflection!");
+    static_assert(offsetof(RtGtProbeDirectPush, normalCount) == 4, "Field RtGtProbeDirectPush.normalCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirectPush, skySampleCount) == 8, "Field RtGtProbeDirectPush.skySampleCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirectPush, bounceSampleCount) == 12, "Field RtGtProbeDirectPush.bounceSampleCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirectPush, instanceCount) == 16, "Field RtGtProbeDirectPush.instanceCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirectPush, tMax) == 20, "Field RtGtProbeDirectPush.tMax offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtGtSkyPush {
         uint32_t probeCount;
         uint32_t sampleCount;

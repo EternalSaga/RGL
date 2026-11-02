@@ -14,6 +14,7 @@ import rtgi_bake;    // RtgiGridParams（探针网格参数的唯一出处：与
 export import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空/命中面两项的落盘与相加载体）/ RtgiProbeGridColor（逐像素 direct 的实例颜色表）
 export import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（逐像素 direct 的表输入，与天空/命中面同一份契约）
 export import rt_gt_pixel_math;  // GtPixelInput / GtPixelStats / 像素 direct 的纯算术（接口以它们作参数）
+export import rt_gt_probe_math;  // GtProbeStats / 同探针 direct 的落盘头与编码（接口以它们作参数）
 // 🔴 **射线与命中事实的契约一律复用 rtgi_probe，不另造第二份**：本模块的全部判据价值来自
 // "同一批射线、同一份命中契约、两条派发路径"，而"同一批"必须是**调同一份函数**造出来的
 // （`probeRayBasis` + `probeRayAt`），不是"两份实现看起来一样"。`export import` 的理由同
@@ -271,6 +272,14 @@ export class RtGtSky {
 	 */
 	[[nodiscard]] std::span<const RtGtSkySample> sampleTable() const;
 
+	/**
+	 * 上一次 `run` 用的**探针坐标 GPU 记录**（RT 原点空间，与上传给 shader 的那份同序同值）。
+	 * 同探针 direct pass 直接吃它——"与 GT SH9 pass 同一批 `gridProbePositions`" 的兑现方式 =
+	 * 消费天空项**真正用过的那份记录**，而不是拿参数再算一遍（第二来源）。未跑 = 空 span。
+	 * @return 探针坐标的只读视图（生命周期 = 本对象）
+	 */
+	[[nodiscard]] std::span<const RtGtSkyProbe> probeRecords() const;
+
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;
@@ -407,6 +416,86 @@ export class RtGtPixel {
 
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+/**
+ * GT **同探针直接辐照度**（启动期一次性；门 = `rtgi.reference`，装配层门关根本不构造）的一次输入。
+ * 全纯类型，零 Vulkan 句柄。
+ *
+ * 四张表全部**复用**上游 pass 已经用过的数据（不重算 ⟹ 不会分家）：探针坐标 = `RtGtSky` 真正
+ * 上传过的那份记录（RT 原点空间）；天空表 = `RtGtSky::sampleTable()`；golden 方向表与颜色表 =
+ * 逐像素 direct `prepare` 吃的同一份打包结果。10 条法向**不在输入里**——实现分区直接 import
+ * `rtgi_l1_normals` 填 `g_normals`（数值与顺序的唯一出处；从输入传 = 允许调用方抄一份）。
+ */
+export struct RtGtProbeInput {
+	std::span<const RtGtSkyProbe> probes;    ///< 探针坐标（RT 原点空间；= RtGtSky::probeRecords()）
+	std::span<const RtGtSkySample> skySamples;  ///< 天空采样表（= RtGtSky::sampleTable()）
+	std::span<const RtGtDirection> dirs;     ///< 均匀 golden 方向表（与命中面项同序）
+	std::span<const RtgiProbeGridColor> colors;  ///< 实例颜色表（下标 = TLAS 实例数组下标）
+	float tMax = 0.0f;                       ///< 射线远界（= `Camera::farPlane`，米）
+};
+
+/**
+ * GT **同探针直接辐照度**（启动期一次性，与三条探针 GT 同一段 `runRtGt`；门关 = 不构造）。
+ *
+ * ## 它算什么
+ * 对每枚探针 × 10 条共享固定法向（`rtgi_l1_normals`），沿同两条采样表直接积（不经 SH9）：
+ * ```
+ * E_sky    = Σ_i sky: miss ? contrib_i·max(0,N·d_i) : 0
+ * E_bounce = Σ_j golden: hit ? (4π/R)·ρ(slot_j)·max(0,N·d_j) : 0
+ * ```
+ * 落 `rt_gt_probe_direct.bin`（magic `RGLGTP1`，payload = probeCount×10×6 float，
+ * (probe, normal) 主序；**normals 不落盘**——工具从共享模块拿同一份，顺序由对序决定）。
+ *
+ * ## 它证明什么（与逐像素 direct 的分工）
+ * 逐像素 representation 在**像素位置**比 SH9 vs direct，bistro 的读数混着探针**垂直放置**
+ * （网格 y≤1.16、立面 clamp）。本 pass 把位置挪回探针自己 ⟹ 工具侧同探针比较剩下的就是
+ * **纯 SH9 截断**（同位置、同采样表、同 TLAS；判据消费者 = `tools/imgqa/gi_gt_probe_direct.cpp`）。
+ *
+ * ## 生命周期
+ * 启动期一次性（`initialized` 第二次 run 直接拒，同 RtGtSky/RtGtBounce）；无 RPC、无渲染循环
+ * 消费者 ⟹ 装配层可以把它放在 `runRtGt` 的**局部** optional（GPU 工作在 `run` 内 submit+wait
+ * 完成、文件已落盘，析构只销毁设备对象）。2048 探针 × 10 法向 × 2048 方向 ≈ 42M 条射线，
+ * 单 dispatch 实测远低于 amdgpu 2 s 看门狗（逐像素版 64k px ≈ 134M 条 ≈ 0.15 s 的 1/3），
+ * 不分块；坏形态守卫 = 汇总行的非有限/负值/全零计数。
+ */
+export class RtGtProbe {
+   public:
+	/**
+	 * 只存引用与门位，不碰设备（门关态零 Vulkan 调用的落点，同 RtGt / RtGtSky / RtGtBounce）。
+	 * @param device 设备层
+	 * @param resources 资源层
+	 */
+	RtGtProbe(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 pipeline / 描述符 / buffer（顺序由 `Impl` 成员声明序承载）。 */
+	~RtGtProbe();
+
+	/** 禁拷贝：持有独占 GPU buffer 与一整套 raii 管线对象。 */
+	RtGtProbe(const RtGtProbe&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtGtProbe& operator=(const RtGtProbe&) = delete;
+
+	/**
+	 * 跑一次：装配（表上传 + pipeline + SBT）→ `vkCmdTraceRaysKHR`（pairCount = probes×10）→
+	 * 读回 → 统计 + 落 `rt_gt_probe_direct.bin` → 打汇总行。
+	 * @param input 四张表 + 远界（见 `RtGtProbeInput`）
+	 * @param tlas 已 `buildTlas` 的装配表（句柄为空直接拒）
+	 * @return 统计（对数 / 有限性 / 亮度区间 / 耗时 / 文件路径）；Error = 门关 / 二次 run / 输入非法 / 提交失败
+	 */
+	[[nodiscard]] std::expected<GtProbeStats, Error> run(const RtGtProbeInput& input,
+		const RtAssembly& tlas);
+
+	/**
+	 * 上一次 `run` 的对数（判据/诊断读；未跑 = 0）。
+	 * @return probeCount×normalCount
+	 */
+	[[nodiscard]] uint32_t pairCount() const;
+
+   private:
+	/** 全部成员（buffer、raii 管线对象）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;
 	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
 	std::unique_ptr<Impl> impl;

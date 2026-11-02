@@ -307,6 +307,10 @@ int cmdGiGt()
                                 {"globalRms", giGtFixed4(bistro.estimator.globalRms)},
                                 {"reprRelRms", giGtFixed4(bistro.representation.relRms)},
                                 {"totalRelRms", giGtFixed4(bistro.total.relRms)},
+                                {"probeTotalRelRms", giGtFixed4(bistro.probe.total.relRms)},
+                                {"probeTotalGlobalRms", giGtFixed4(bistro.probe.total.globalRms)},
+                                {"probeSkyRelRms", giGtFixed4(bistro.probe.sky.relRms)},
+                                {"probeComparable", std::to_string(bistro.probe.comparable)},
                                 {"readbackMs", giGtFixed2(bistro.readbackMs)},
                                 {"gtDirectMs", giGtFixed2(bistro.gtDirectMs)}},
         bistroVs);

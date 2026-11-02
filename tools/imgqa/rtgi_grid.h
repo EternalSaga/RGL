@@ -275,7 +275,9 @@ void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3]
 void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3]);
 
 /// `rtgi-grid` 的 L1 读数与 `gi-gt` 的同位置探针截断臂**共用**的 10 个固定法向：
-/// 前 6 条 = ±x/±y/±z（逐位轴单位向量），后 4 条 = 四面体斜向 (1,±1,±1)/√3（构造时归一化）。
+/// 前 6 条 = ±x/±y/±z（逐位轴单位向量），后 4 条 = 四面体斜向 (1,±1,±1)/√3。
+/// 🔴 本函数是**薄包装**：数值与顺序的唯一出处 = rlbase 的 `rtgi_l1_normals.cppm`
+/// （引擎 `rt_gt:probe` 填 `g_normals` 吃同一份——同探针 payload 的行序契约两侧都消费它）。
 /// 顺序即两条仪器的"同一法向集"契约——各抄一份 = 两台仪器在无人察觉时漂开。
 [[nodiscard]] std::array<std::array<double, 3>, 10> rtgiL1Normals();
 

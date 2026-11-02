@@ -299,7 +299,7 @@ bool checkCellSizes(std::span<const uint8_t> probesBytes,
     return true;
 }
 
-/// 单枚格点的三轴对账。
+/// 单枚格点的三轴对账（`giGtCheckLattice` 的内部步骤，留在匿名 namespace）。
 bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const uint32_t idx[3],
     const ProbeGrid& grid, std::string& why)
 {
@@ -320,8 +320,12 @@ bool checkLatticePoint(std::span<const uint8_t> probesBytes, uint64_t p, const u
     return true;
 }
 
+}  // namespace
+
 /// 格点阵：公式与 rtgi_bake 落盘同式（含两端点），容差只盖 float32 收窄。
-bool checkLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid, std::string& why)
+/// J1 本体与同探针 direct 臂共用（声明 → `gi_gt.h`；抬出匿名 namespace 的理由见那里）。
+bool giGtCheckLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid,
+    std::string& why)
 {
     for (uint32_t iz = 0; iz < grid.res[2]; ++iz)
         for (uint32_t iy = 0; iy < grid.res[1]; ++iy)
@@ -334,8 +338,6 @@ bool checkLattice(std::span<const uint8_t> probesBytes, const ProbeGrid& grid, s
             }
     return true;
 }
-
-}  // namespace
 
 bool checkGiGtInputs(std::span<const uint8_t> probesBytes,
     std::span<const uint8_t> bakeTotalBytes, std::span<const uint8_t> bakeSurfaceBytes,
@@ -351,7 +353,7 @@ bool checkGiGtInputs(std::span<const uint8_t> probesBytes,
         }
     if (!checkCellSizes(probesBytes, bakeTotalBytes, bakeSurfaceBytes, gtTotalBytes,
             gtBounceBytes, grid, why)
-        || !checkLattice(probesBytes, grid, why))
+        || !giGtCheckLattice(probesBytes, grid, why))
         return false;
     // readback 三容器：复用 readback 的纯函数（同一份契约，不在这里长第二份）。
     std::string containerWhy;

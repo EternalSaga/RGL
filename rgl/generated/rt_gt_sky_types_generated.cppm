@@ -50,6 +50,21 @@ namespace RGL {
     static_assert(offsetof(RtGtPixelDirect, g) == 4, "Field RtGtPixelDirect.g offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtGtPixelDirect, b) == 8, "Field RtGtPixelDirect.b offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtGtProbeDirect {
+        float skyR;
+        float skyG;
+        float skyB;
+        float bounceR;
+        float bounceG;
+        float bounceB;
+    };
+    static_assert(sizeof(RtGtProbeDirect) == 24, "Size of C++ struct RtGtProbeDirect does not match shader reflection!");
+    static_assert(offsetof(RtGtProbeDirect, skyG) == 4, "Field RtGtProbeDirect.skyG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirect, skyB) == 8, "Field RtGtProbeDirect.skyB offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirect, bounceR) == 12, "Field RtGtProbeDirect.bounceR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirect, bounceG) == 16, "Field RtGtProbeDirect.bounceG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtGtProbeDirect, bounceB) == 20, "Field RtGtProbeDirect.bounceB offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

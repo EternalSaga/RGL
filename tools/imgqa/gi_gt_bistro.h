@@ -32,6 +32,7 @@
 //  · 本文件 = bistro 段的采集生命周期 + 三路统计 + 打印 + J1/J2。
 #include "gi_gt.h"
 #include "gi_gt_direct.h"  // GiGtPairAccumulator / GiGtPairStats
+#include "gi_gt_probe_direct.h"  // 同探针臂（bistro 的纯 SH9 截断；2a）
 #include "rtgi_hits.h"
 
 #include <array>
@@ -80,6 +81,7 @@ struct GiGtBistroRun {
     GiGtPairStats estimator;       ///< E_rt vs E_gt_SH9
     GiGtPairStats representation;  ///< E_gt_SH9 vs E_direct
     GiGtPairStats total;           ///< E_rt vs E_direct
+    GiGtProbeArm probe;            ///< 同探针臂（bistro 的纯 SH9 截断；2a，同一次引擎会话的产物）
     double bakeLumaP5 = 0.0;
     double bakeLumaP95 = 0.0;
     double gtLumaP5 = 0.0;

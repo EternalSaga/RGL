@@ -64,6 +64,17 @@ namespace RGL {
 		{"g_out", 6, true, true},
 	}};
 
+	// rt_gt_probe_direct.trace.slang（7 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 7> kComputeBindings_rt_gt_probe_direct_trace_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_skySamples", 1, false, true},
+		{"g_dirs", 2, false, true},
+		{"g_colors", 3, false, true},
+		{"g_probes", 4, false, true},
+		{"g_normals", 5, false, true},
+		{"g_out", 6, true, true},
+	}};
+
 	// rt_gt_sky.trace.slang（6 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 6> kComputeBindings_rt_gt_sky_trace_slang{{
 		{"g_tlas", 0, false, true},
@@ -82,10 +93,11 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 4> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 5> kComputeBindingTables{{
 		{"rt_gt.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_trace_slang)},
 		{"rt_gt_bounce.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_bounce_trace_slang)},
 		{"rt_gt_pixel.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_pixel_trace_slang)},
+		{"rt_gt_probe_direct.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_probe_direct_trace_slang)},
 		{"rt_gt_sky.trace.slang", std::span<const RgComputeBinding>(kComputeBindings_rt_gt_sky_trace_slang)},
 	}};
 

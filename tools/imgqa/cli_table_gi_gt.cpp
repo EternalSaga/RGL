@@ -50,7 +50,10 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "`rtgiL1Normals()` 的 10 个共享法向上比 E_gt_SH9 vs 直接积分——把「纯 SH9 截断」"
                 "从像素位置的探针网格空间放置里分出来。`per-probe` 用总传输场（与 representation "
                 "同场可直接对比），`per-probe-sky` 用天空子场（朝下法向 E_sky≈0，相对 RMS 会被"
-                "分母地板放大，看 p50/globalRms）。两条都是 report-only。",
+                "分母地板放大，看 p50/globalRms）。两条都是 report-only。bistro 段同形（2a）："
+                "闭式侧无 glb 模型 ⟹ 直接侧由引擎 `RtGtProbe` 启动期在 GPU 上追好落 "
+                "`rt_gt_probe_direct.bin`（同位置、同采样表、同 TLAS），出 `per-probe-total` / "
+                "`per-probe-sky` 两路——与逐像素 representation 的差即垂直放置份额。",
                 "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
                 "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
                 "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"

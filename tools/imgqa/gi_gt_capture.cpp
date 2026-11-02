@@ -2,6 +2,7 @@
 #include "gi_gt_capture.h"
 
 #include "gi_gt.h"
+#include "gi_gt_probe_direct.h"  // kGiGtProbeDirectName（起跑前一并删除的启动期产物）
 #include "rtgi_grid.h"
 
 #include <cmath>
@@ -127,7 +128,8 @@ void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot)
     std::error_code ec;
     const std::string names[] = {gridCellsName(raysHigh), gridSurfaceCellsName(raysHigh),
         kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName,
-        kGiGtProbesName, kGridRaysName, kGiGtGtSkySamplesName, kGiGtGtSkyProbesName};
+        kGiGtProbesName, kGridRaysName, kGiGtGtSkySamplesName, kGiGtGtSkyProbesName,
+        kGiGtProbeDirectName};
     for (const auto& name : names)
         fs::remove(root / name, ec);
     fs::remove_all(root / outRoot, ec);

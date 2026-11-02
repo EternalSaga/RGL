@@ -310,6 +310,10 @@ void testGiGtDirectRangeGate(Checker& c)
     checkGiGtBistroTriple(c);
     checkGiGtBistroConfigSemantics(c);
     checkGiGtBistroRegistration(c);
+    // 同探针臂（2a：bistro 的纯 SH9 截断，`gi_gt_probe_direct.cpp`）同一条范围门的另一半——
+    // bistro 没有闭式几何，直接侧由引擎 GPU 落盘；文件守卫/两路闭式/常数天空/阳性锚住这里。
+    checkGiGtProbeFile(c);
+    checkGiGtProbeArmStats(c);
 }
 
 // ── 第四路：同位置探针 SH9 截断（`gi_gt_truncation.cpp`）────────────────────────

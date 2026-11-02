@@ -197,6 +197,8 @@ set(RGL_TEST_SOURCES
                                       # —— probePlaneDistance 一正一反成对（proc_scene 中心整链 6.5121660 手算）
                                       # —— 调色板前 9 色互异（免费强判据载体）+ miss 黑 + 取模确定性；距离灰度单调
                                       # —— analyzeProbeHits 合成场景（直方图/dominant 同计数取小/越界/planeMatch/中心越界防御）
+    test_rtgi_l1_normals.cppm      # RTGI L1 共享 10 法向（**纯 CPU**，零设备）：形状/单位长度/前 6 条 ±轴逐位/后 4 条四面体 + 1/√3 字面量与运行时 1.0/std::sqrt(3.0) 的逐位对账（引擎 g_normals 与工具行序契约的数值唯一出处）
+    test_rt_gt_probe.cppm          # GT 同探针 direct（**纯 CPU**，零设备）：RGLGTP1 32B 头逐字节对账（floatsPerPair=6/payloadBytes=对数×24）/ 长度不符=空表不截断 / 非有限·负值·全零计数 / 总 E = E_sky+E_bounce 口径
     test_mdi_drawindex.cppm          # gpu 套件 MDI 门：DrawIndex 语义 × stride16 × 零计数不跳号（docs/mdi_plan.md §6）
     test_mdi_task_probe.cppm         # gpu 套件 ★M-2 task 路机制探针：DrawIndex 只在 task 入口 + payload 通路自证 + 守卫 mesh 毒化检测器（docs/mdi_plan.md §19.12）
     test_meshlet_geometry.cppm       # gpu 套件 ★1-a0：簇产物 4 段 GPU 上传的设备级逐字节回读校验

@@ -283,6 +283,14 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
     run.cellsBytes[2] = gtTotal.size();
     run.cellsBytes[3] = gtBounce.size();
 
+    // ── 同探针臂（bistro 的纯 SH9 截断，2a）：同一次引擎会话的启动期产物，不另起进程 ──
+    // direct 文件缺 = 抛（rtgi.reference 门开时 `runRtGt` 必落盘；缺 = 接线坏了，不是"没配"）。
+    const std::vector<uint8_t> probeDirect = readGiGtBin(root / kGiGtProbeDirectName,
+        "同探针 direct 没落盘（runRtGt 的 rtgt probe 没跑？rtgi.reference 没开？）");
+    const std::vector<uint8_t> gtSky = readGiGtBin(root / kGiGtGtSkyName,
+        "GT 天空 cells 没落盘（rtgi.reference 没开？）");
+    run.probe = giGtRunProbeArm(parseGiGtProbeFile(probeDirect), gtTotal, gtSky, probes, grid);
+
     GiGtFieldView field;
     field.bakeTotal = reinterpret_cast<const float*>(bakeTotal.data());
     field.bakeSurface = reinterpret_cast<const float*>(bakeSurf.data());
@@ -326,6 +334,7 @@ void printGiGtBistro(const GiGtBistroRun& run)
     giGtPrintPairLine("total", "E_rt vs E_direct", run.total);
     std::printf("  ⚠ bistro：探针网格 y≤1.16，高于 1.16 的立面 clamp 到顶层——"
                 "representation/total 含**垂直放置**的贡献，不是纯 SH9 截断。\n");
+    giGtPrintProbeArm(run.probe);
     std::printf("  report-only：无画质阈值（J1/J2 只钉输入自洽与三条场都量到了变化）\n");
 }
 
@@ -344,6 +353,9 @@ std::vector<Verdict> judgeGiGtBistro(const GiGtBistroRun& run)
                     / static_cast<double>(run.totalPixels))
                 + "%"
            : run.j2Why));
+    // 同探针臂两条（J1 输入 / J2 阳性锚点）——判据本体在 gi_gt_probe_direct.cpp。
+    const std::vector<Verdict> probeVs = judgeGiGtProbe(run.probe);
+    vs.insert(vs.end(), probeVs.begin(), probeVs.end());
     return vs;
 }
 

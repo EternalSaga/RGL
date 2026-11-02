@@ -274,6 +274,24 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	// 服务只持非拥有指针：rtGtPixel 住 main 作用域、覆盖渲染循环（见 GtDirectService 注释）。
 	rg.ctx().insert_or_assign<GtDirectService>(
 		GtDirectService{.pixel = &*pixel, .rtOrigin = rtOrigin, .available = true});
+	// ── 同探针 direct（bistro 的纯 SH9 截断判据输入，`rt_gt_probe_direct.bin`）──
+	// 表全部复用上面几项**真正用过**的数据：探针坐标 = 天空项上传过的那份记录（"同一批
+	// gridProbePositions" 的兑现 = 消费同一份记录，不是拿参数再算一遍）；天空/方向/颜色与逐像素
+	// direct 同源。10 条法向不在输入里——实现分区 import `rtgi_l1_normals` 自己填。
+	// 🔴 局部 optional：本 pass 无 RPC、无渲染循环消费者，GPU 工作在 run 内 submit+wait 完成、
+	// 文件已落盘 ⟹ 生命周期 = 本调用本身（不必像 rtGtPixel 那样活到退出）。
+	std::optional<RtGtProbe> probe;
+	probe.emplace(device, resources);
+	const RtGtProbeInput probeInput{
+		.probes = sky->probeRecords(),
+		.skySamples = sky->sampleTable(),
+		.dirs = dirRecs,
+		.colors = colorRecs,
+		.tMax = camera.farPlane,
+	};
+	if (auto ran = probe->run(probeInput, rtAssembly); !ran)
+		throw std::runtime_error(fmt::format("rtgt probe: 同探针 direct 运行失败：{}",
+			ran.error().describe()));
 }
 
 /**

@@ -60,3 +60,19 @@ struct RtGtPixelDirect
     float g;  // @4
     float b;  // @8
 };
+
+/// 同探针**直接辐照度**的一对读数（24B，6×标量 float）。GT 的同探针 direct pass
+/// （`rt_gt_probe_direct.trace.slang`）输出元素：每 (probe, normal) 对同时落**天空分量**与
+/// **命中面分量**（总 E = 两者相加，消费方现算）——分量都留，工具才能把「天空子场的 SH9
+/// 截断」与「总传输的 SH9 截断」分开读（proc 段同探针臂 `gi_gt_truncation.cpp` 同一条口径）。
+/// 与 `RtGtPixelDirect`（3 float 只留总 E）刻意不同：像素域那份要配 readback 逐像素对齐，
+/// 6 float 会把那份的 12B 记录撑大；探针域没有这个约束。
+struct RtGtProbeDirect
+{
+    float skyR;     // @0  天空项 E_sky.r（miss 样本 contrib·max(0,N·d) 累加）
+    float skyG;     // @4
+    float skyB;     // @8
+    float bounceR;  // @12 命中面项 E_bounce.r（hit 样本 (4π/R)·ρ·max(0,N·d) 累加）
+    float bounceG;  // @16
+    float bounceB;  // @20
+};

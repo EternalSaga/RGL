@@ -181,6 +181,10 @@ rgl_shader(rt_gt_bounce.trace RT_GT_BOUNCE_SPV rt_gt_sky rtgi_probe_grid sh9)
 # RTGI GT 逐像素直接辐照度（RPC /gt-direct 触发）：一线程一像素，天空表 + golden 表两组
 # 方向分别累加，输出 3×float（不经 SH9）。契约复用 rt_gt_sky（含新增 RtGtPixelDirect）。
 rgl_shader(rt_gt_pixel.trace RT_GT_PIXEL_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
+# RTGI GT 同探针直接辐照度（启动期一次性，`runRtGt` 触发）：一线程一 (probe, normal) 对，
+# 与逐像素版同公式同表同 TLAS，只差位置在探针、法向来自共享模块 `rtgi_l1_normals` 上传的
+# g_normals；输出 6 float（E_sky/E_bounce 分量都落）。契约复用 rt_gt_sky（含新增 RtGtProbeDirect）。
+rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -294,6 +298,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（RGLGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_l1_normals.cppm"    # RTGI L1 的 10 个固定法向（±轴 + 四面体斜向）——**数值唯一出处**：引擎 `rt_gt:probe` 填 g_normals、工具 `rtgiL1Normals()` 薄包装、同探针 payload 的行序契约三处消费同一份。零设备 constexpr ⟹ rlbase（判据 = tests/test_rtgi_l1_normals.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_context.cppm"
@@ -415,6 +421,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky.cppm"         # RTGI GT 刀 6-B：探针天空项（确定性分层逆 CDF + 遮挡；要 VkDevice → rlgfx）。四份 bin 与两条自证
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_bounce.cppm"      # RTGI GT 刀 6-C：命中面项（单次弹射，均匀 golden 方向；要 VkDevice → rlgfx）。与天空项相加 = 一期总传输
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pixel.cppm"       # RTGI GT 逐像素 direct 实施分区 :pixel（RPC /gt-direct 帧边界触发；要 VkDevice → rlgfx）。像素/输出 buffer 按像素数惰性分配，可重跑
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_probe.cppm"       # RTGI GT 同探针 direct 实施分区 :probe（启动期一次性，`runRtGt` 触发；要 VkDevice → rlgfx）。与 :pixel 的缝 = 失效形态（对序/法向上传/6-float payload vs 像素 buffer/描述符重写），10 条法向 import rlbase 的 rtgi_l1_normals（唯一出处）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky_math.cppm"    # 同上：不碰设备的打包/收窄/自洽统计（纯算术，判据 = tests/test_rt_gt_sky.cppm）
 )
 
