@@ -101,8 +101,9 @@
 // 3 `shadow-seam-sweep-monotone` **J3（债-110 的字面要求：D 扫描入库）**：各 D 相对 D=-1 参照
 //    的翻转率随 D 单调不减且高段饱和（逐段增量不增）。抓的是「漏画 / 区间错位」——那种形态
 //    会让这条曲线失稳（某个 D 突然掉回 0 = 选级区间错位；某个 D 突然爆高 = 整级漏画）。
-//    顺带钉一条**反向对照**：force=0 那一列必须逐位为 0（force=0 时全屏采 c0，而 c0 恒旧路径
-//    ⟹ D 这个自变量**根本不被消费**）。它非 0 = 诊断键或 LOD 接线漏到了级 0。
+//    顺带钉一条**同源对照**：force=0 那一列也随 D 单调不减、且高档非零 —— 级 0 与远级吃同一套
+//    选级（2026-11-01「阴影四级同源」之后的新口径；旧口径「force=0 恒 0」随债-179 作废，
+//    它在新构建上必红：实测 D=3 0.769 % → 11 1.497 %）。
 // 4 算子自检（`selftest_seam.cpp`，无引擎毫秒级，`just tools-check` 在 gates 里）。
 //
 // ── TODO：两道闸门补完之后**仍然剩余**的两条静默绿路径（本批不修，主 agent 已认）─────────
@@ -431,7 +432,8 @@ SeamReadout collectReadout(const std::vector<cv::Mat>& img, const std::vector<cv
     for (const auto& p : r.sweep)
         std::printf("D=%-2d force1 %s / force0 %s   ", p.lod, seamPct3(p.flipForce1).c_str(),
             seamPct3(p.flipForce0).c_str());
-    std::printf("\n    （force0 列必须逐位 0：force=0 时全屏采 c0，而 c0 恒旧路径 ⟹ D 不被消费）\n");
+    std::printf("\n    （force0 列应当与 force1 同形：2026-11-01 起级 0 也吃选级 D——"
+                "「阴影四级同源」，旧口径「force0 恒 0」已随债-179 作废）\n");
     return r;
 }
 

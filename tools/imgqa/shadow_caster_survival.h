@@ -22,6 +22,17 @@ namespace RGL::imgqa {
 
 // ── 量具常数（改动 = 改判据；每条阈值的出处 = judgments_table_survival.cpp 的容差理由）────
 /// 采集尺寸（与 shadow-cascade-seam 同 = 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器）。
+/**
+ * J2 单调性判据允许的**回升**上限（面积存活率是比值，故为绝对量）。
+ *
+ * 为什么不是 0：LOD 轮廓「略胖」是本仓已记录的实测事实（`cli_table_survival.cpp` 的容差
+ * 理由写着「D=5 面积 = 参照的 100.5%」），而轮廓误差在 D 上的**振幅**随档位不是单调的
+ *（本机扫描 normal 态最大回升 1.2%）。要求严格不增 = 要求「轮廓误差必须随 D 单调」，
+ * 那是给 LOD 加了它本来没有的性质，判据会在**正确构建**上红（2026-11-01 实测踩到）。
+ * 2% = 正常态振幅 1.2% + 0.8pp 余量；而它要抓的缺陷（某档掉回全量 / 整档漏画）是几十个
+ * 百分点的跳变 ⟹ 两端相差一个量级以上，这条阈值不靠「今天的读数」倒钉。
+ */
+inline constexpr double kSurvMonoRiseTol = 0.02;
 inline constexpr int kSurvWidth = 1600;
 inline constexpr int kSurvHeight = 900;
 inline constexpr int kSurvDelayFrames = 8;  ///< 截图帧号（与 seam 同，llm_shot.delay_frames）

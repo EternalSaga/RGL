@@ -113,27 +113,37 @@ void pushArmsAliveVerdict(std::vector<Verdict>& vs, const SeamReadout& r)
 
 namespace {
 
-/// J3 的形状分析（从 pushSweepVerdict 拆出，守认知复杂度阈值；语义与打印一字未动）。
+/// J3 的形状分析（从 pushSweepVerdict 拆出，守认知复杂度阈值）。
 struct SeamSweepShape {
-    bool mono = true;        ///< 随 D 单调不减
+    bool mono = true;        ///< force=1 列随 D 单调不减
     bool saturates = true;   ///< 高段饱和（末段增量 ≤ 首段增量）
+    bool force0Mono = true;  ///< force=0 列随 D 单调不减（四级同源之后应当如此）
+    bool force0Alive = true; ///< force=0 列的高档非零（证明 D 真的到达了级 0）
     double first = 0.0;      ///< 首段增量
     double last = 0.0;       ///< 末段增量
-    std::string force0Bad;   ///< force=0 反向对照的坏点（空 = 全部恰 0）
 };
 
+/**
+ * 🔴 **2026-11-02 改判据的前提**（债-179）：c0 已不再「恒旧路径」——「阴影四级同源」
+ * （`render_list_mdi.cppm` 的 `emitLegacyShadowDraw` 去掉了 `c >= 1u`）把选级 D 也带进了
+ * c0 ⟹ force=0 列**本来就该非 0**，而且应当与 force=1 列同形（都随 D 单调不减）。
+ *
+ * 旧口径（「force=0 闭式 0」）是四級同源**之前**的不变量，它在新构建上必红——一条在正确
+ * 构建上必红的判据比没有更糟（会被静音）。新口径反而更强：它要求**两列同形**，即级 0 与
+ * 远级被同一套 LOD 管着（这正是四级同源要保的性质）。
+ */
 SeamSweepShape analyzeSweep(const std::vector<SeamSweepPoint>& s)
 {
     SeamSweepShape h;
-    // 反向对照：force=0 时全屏采 c0，而 c0 **恒旧路径**（`c >= 1u`）⟹ D 这个自变量根本不被
-    // 消费 ⟹ 翻转率闭式 = 0。它非 0 = 诊断键或 LOD 接线漏到了级 0（比 J1 更基本的坏）。
-    for (const auto& p : s)
-        if (p.flipForce0 != 0.0)
-            h.force0Bad += (h.force0Bad.empty() ? std::string() : std::string(", "))
-                + "D=" + std::to_string(p.lod) + " " + seamPct3(p.flipForce0);
-    for (size_t i = 1; i < s.size(); ++i)
+    for (size_t i = 1; i < s.size(); ++i) {
         if (s[i].flipForce1 < s[i - 1].flipForce1)
             h.mono = false;
+        if (s[i].flipForce0 < s[i - 1].flipForce0)
+            h.force0Mono = false;
+    }
+    // 「D 真的到达了级 0」的阳性锚：最高档的 force=0 翻转率必须非零。全零 = 级 0 又回到了
+    // 不吃 D 的旧形态（或 diagnostics 键没接上），那时 force=1 列的绿也不能解释成「同源」。
+    h.force0Alive = s.back().flipForce0 > 0.0;
     // 高段饱和：最后一段增量 ≤ 第一段增量（曲线在顶部**不加速**）。抓的是「单调但发散」——
     // 只钉单调的话，「D 越大越炸」（例如 D 超过自身最深级时回落成画 L0）照样绿。
     h.first = s[1].flipForce1 - s[0].flipForce1;
@@ -170,18 +180,21 @@ void pushSweepVerdict(std::vector<Verdict>& vs, const SeamReadout& r)
                + seamPct3(h.first)
                + " ⟹ 曲线在高段**加速发散**，而成本表在高段是收敛的（D=7 已只占 L0 三角 3.3%）"
                  "⟹ 高 D 档画的东西与「轮廓误差」无关，先查回落策略（shadow_lod_fallback）。";
-    if (!h.force0Bad.empty())
-        bad += "\n  · force=0 反向对照破（D 本该不被消费）：" + h.force0Bad
-               + " ⟹ 级 0 被 LOD 影响 = `render_list_mdi.cppm` 的 `c >= 1u` 不再成立，"
-                 "差分仪器的「唯一差别 = 采哪张图」前提塌了。";
-    const bool ok = h.mono && h.saturates && h.force0Bad.empty();
+    if (!h.force0Mono)
+        bad += "\n  · force=0 列非单调：级 0 也吃选级 D（「四级同源」之后本就该如此），"
+               "两列必须**同形**。它破了 = 级 0 的选级区间与远级不同源（又分家了）。";
+    if (!h.force0Alive)
+        bad += "\n  · force=0 列高档为零：级 0 又一次不吃 D（回到 `c >= 1u` 的旧形态？）"
+               "——那时 force=1 列的绿解释不了「同源」，它只是「远级自己在动」。";
+    const bool ok = h.mono && h.saturates && h.force0Mono && h.force0Alive;
     vs.push_back(verdictFor("shadow-seam-sweep-monotone", ok,
         "D 扫描（相对 D=-1 参照的 c0↔c1 翻转率，force=1，全幅）：\n  " + table
             + "\n  两条形状判据：单调不减 = " + std::string(h.mono ? "✓" : "✗")
             + "；高段饱和（末段增量 " + seamPct3(h.last) + " ≤ 首段增量 " + seamPct3(h.first)
             + "）= " + std::string(h.saturates ? "✓" : "✗")
-            + "\n  反向对照 force=0（c0 恒旧路径 ⟹ D 不被消费 ⟹ 闭式 0）："
-            + (h.force0Bad.empty() ? std::string("全部 D 恰 0 ✓") : h.force0Bad)
+            + "\n  同源对照 force=0（级 0 也吃选级 D ⟹ 与 force=1 列同形）：单调不减 = "
+            + std::string(h.force0Mono ? "✓" : "✗") + "；高档非零 = "
+            + std::string(h.force0Alive ? "✓" : "✗")
             + (ok ? std::string()
                   : "\n  这条红 = D 扫描的形状不对，先查选级/回落而不是先查阴影质量：" + bad)));
 }

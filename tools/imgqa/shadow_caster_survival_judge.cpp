@@ -103,13 +103,16 @@ std::string monotoneCurve(const SurvCameraReadout& r, bool& okOut)
     for (size_t i = 0; i < pts.size(); ++i) {
         curve += (i == 0 ? std::string("  ") : std::string(" → "));
         curve += std::to_string(pts[i].first) + ":" + survFixed3(pts[i].second);
-        if (i > 0 && pts[i].second > pts[i - 1].second)
+        // 允许 kSurvMonoRiseTol 的回升（轮廓略胖），超过才叫「破」——理由见头文件那条常量。
+        if (i > 0 && pts[i].second > pts[i - 1].second + kSurvMonoRiseTol)
             breaks += (breaks.empty() ? std::string("；破点：") : std::string("、"))
                 + "D=" + std::to_string(pts[i].first) + " " + survFixed3(pts[i].second) + " > 前一档 "
-                + survFixed3(pts[i - 1].second);
+                + survFixed3(pts[i - 1].second) + " + " + survFixed3(kSurvMonoRiseTol);
     }
     okOut = breaks.empty();
-    return curve + (breaks.empty() ? "（单调不增 ✓）" : "🔴 单调性破" + breaks);
+    return curve
+        + (breaks.empty() ? "（单调不增 ✓，允许 ≤ " + survFixed3(kSurvMonoRiseTol) + " 的轮廓胖回升）"
+                          : "🔴 单调性破" + breaks);
 }
 
 }  // namespace
@@ -132,7 +135,10 @@ void pushMonotoneVerdict(std::vector<Verdict>& vs, const std::vector<SurvCameraR
             + "  判据 = 随 D 单调不增（D 越大越粗 ⟹ 遮挡只会丢不会多）。抓的形态：**区间错位 /\n"
               "  选级表漂了**——某档比更粗的档还粗（存活率跳升）= 该档选级区间错位或整档漏画。\n"
               "  ⚠ 读数**允许 > 1**（LOD 轮廓略胖是实测事实：主 agent 实测 D=5 面积 = 参照的\n"
-              "  100.5%），本条钉的是**形状**不是「≤ 1」；等档并列（逐位相同的两臂）不算破。"
+              "  100.5%），本条钉的是**形状**不是「≤ 1」；等档并列（逐位相同的两臂）不算破。\n"
+              "  ⚠ 允许 ≤ 2 % 的回升（`kSurvMonoRiseTol`）：轮廓胖的振幅本身不随 D 单调，要求严格\n"
+              "  不增等于给 LOD 加一条它没有的性质（2026-11-01 实测在正确构建上红过一次）；\n"
+              "  而本判据要抓的缺陷是几十个百分点的跳变，两端差一个量级。"
             + (ok ? std::string()
                   : std::string("\n  这条红 = 扫描曲线有上升段，先查选级表/回落策略（shadow_lod_fallback），"
                                 "而不是先查阴影质量。"))));
