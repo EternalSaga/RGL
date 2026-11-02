@@ -71,6 +71,13 @@ namespace RGL::imgqa {
 /// 📄 正文在 `judgments_table_cutout.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& shadowCutoutJudgments();
 
+/// 地基族 · **透明段消费 RTGI 探针网格**（`transparent-gi`，债-181，3 条）：红度比
+/// `redness(pane_blend)/redness(ref_blend) ≥ 0.75`（主判据，0.75 = 吃 GI 的 1.0 与旧形态
+/// 1−alpha = 0.5 的中点）/ 两条 ref 都比 neutral 红 ≥ 0.05（阳性锚点）/ 同材质 OPAQUE
+/// 板的比值也 ≥ 0.75（同画面对照）。族仍是 Foundation（单帧、无时域比值口径），缝按仪器切。
+/// 📄 正文在 `judgments_table_transparent_gi.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& transparentGiJudgments();
+
 /// 地基族 · **相邻级联对阴影的分歧**（`shadow-cascade-seam`，3 条）：LOD 归因的缝台阶增量
 /// ≤ 纹素下界的一倍裕量 / 两 force 臂不得逐位相同（阳性锚点，它红时主判据的绿不作数）/
 /// D 扫描单调不减且高段饱和。族仍是 Foundation（同机位同帧的纯空间差分），缝按**仪器**切。

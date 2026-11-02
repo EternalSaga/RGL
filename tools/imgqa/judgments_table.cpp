@@ -463,6 +463,9 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // 都是「影场的像素级性质」，相邻能让 `imgqa check` 的读者看见同一种 cov 口径的两种
         // 用法（影带存活率 vs MASK 镂空比值）。正文住 `judgments_table_cutout.cpp`。
         append(shadowCutoutJudgments());
+        // `transparent-gi`（债-181，3 条）追加在 shadow-cutout 之后：两台仪器都是「一条新行为
+        // 原先没有常驻像素判据」的补位，相邻能让 `imgqa check` 的读者看见同一类补法。
+        append(transparentGiJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

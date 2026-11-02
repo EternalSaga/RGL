@@ -3844,6 +3844,281 @@ def scene_shadow_cutout() -> Scene:
     return s
 
 
+# ---------------------------------------------------------------------------
+# 场景 12：transparent_gi —— 透明段「吃 GI」的常驻像素靶（债-181）
+# ---------------------------------------------------------------------------
+# ## 判据要区分什么
+#
+# `transparent.frag` 2026-11-02 起与不透明段同吃 `rtgi.slang`：GI 可消费时**整项移除 IBL
+# 漫反射**、改加 `rtgiDiffuse`。旧形态（只吃 IBL）下，半透板自己的漫反射是**中性**的；
+# 新形态下它来自**同一张 GI 网格**，于是与身后的墙同源。本靶把这件事做成颜色可辨的信号：
+#   · 中央一块**大红块**（baseColor = (0.8,0.1,0.1)）立在墙前、相机与板之间（但屏幕 x 区间
+#     与所有测量区互斥）⟹ RTGI 探针命中它时发射色 = baseColorFactor（债-169 的口径，**不是**
+#     emissiveFactor），把板与墙的 GI 染红；天穹 IBL 是中性色 ⟹ GI 与 IBL 的**色相**被拉开。
+#   · 两块**同材质、同尺寸**的板（唯一差别 alphaMode）：一块 BLEND alpha=0.5（被测），一块
+#     OPAQUE（同画面阳性对照）；各自旁边一条同一面墙上的 ref 带。
+#   · 远处墙上一条 neutral 带（远离红块）作中性基线 ⟹ 「红色弹射确实存在」的阳性锚点。
+#
+# ## 闭式预期（判据文案与 imgqa transparent-gi 的 `whyTol` 都引用这里）
+#
+#   redness(p) = R(p) / max(R+G+B, ε)（逐像素，sRGB）
+#   · 板吃 GI（修好后）：板自己的漫反射与身后墙同源 ⟹ 合成 ≈ 墙色 ⟹
+#       redness(pane_blend) / redness(ref_blend) ≈ 1
+#   · 板只吃 IBL（旧形态）：合成 = 0.5·(中性板) + 0.5·(红墙) ⟹ 比值 ≈ 1 − alpha = 0.5
+#     （alpha = 0.5；判据阈值 0.75 = 两个假设的中点，**不由实测倒钉**）
+#   · OPAQUE 对照没有混合稀释 ⟹ redness(pane_opaque) / redness(ref_opaque) ≈ 1
+#   · 阳性锚点：redness(ref) − redness(neutral) ≥ 0.05（红块弹射的下限；否则 J1 的两个
+#     假设趋同、判据无判别力）
+#
+# ## 版面（相机沿 −Z 精确正视，世界 x/y → 屏幕 px 是纯线性）
+#
+#   墙面 z = −2；两块板 z = +1（相机与墙之间，穿过板看墙）；红块 z = +1.5（板与相机之间，
+#   居中，屏幕 x 落在两块板与两条 ref 带之间的空隙里）。红块只遮住画面正中，不碰任何测量区。
+#   相机 y = 1.0：红块 0..2 m 完整落在画内（角点可投影，互斥守卫才能用真实silhouette）。
+#   所有世界角点写进 manifest 的 measure 块，C++ 只投影、不重抄几何。
+TG_CAM = {"position": (0.0, 1.0, 6.0), "target": (0.0, 1.0, 0.0), "fovDegrees": 45.0}
+TG_CAPTURE = (1280, 720)
+TG_WALL_Z = -2.0
+TG_WALL_HALF_X = 7.0
+TG_WALL_Y0 = -1.0
+TG_WALL_Y1 = 4.2
+TG_PANE_Z = 1.0
+TG_PANE_X = 2.5
+TG_PANE_W = 2.0
+TG_PANE_H = 1.4
+TG_PANE_Y_BLEND = 2.3
+TG_PANE_Y_OPAQUE = 0.8
+TG_ALPHA = 0.5
+# 两条 ref 带 = 与板**同深度**（z=1）的独立不透明窄墙条，紧挨在板左侧。为什么不做成
+# 主墙（z=-2）上的区域：板在 z=1 会挡住主墙朝 +Z 的视线 ⟹ 主墙上的 ref 量到的 GI 是
+# 板（中性），红块根本到不了它。ref 必须在与板同深度、且不被板挡住的面上。
+TG_REF_X = (0.5, 1.1)
+TG_REF_Y_BLEND = (1.6, 3.0)
+TG_REF_Y_OPAQUE = (0.1, 1.5)
+# neutral = 同深度、远左端（远离红块）的一条独立窄墙条。
+TG_NEUTRAL_X = (-3.2, -2.6)
+TG_NEUTRAL_Y = (1.0, 2.5)
+# 红块 = 相机背后（z > 相机 6）的一块**巨大红色弹射板**，横向覆盖 x −2..20。
+# 为什么在相机背后：它必须覆盖墙/板正面半球的一大块（RTGI 命中发射色 = baseColorFactor，
+# 0.8/0.1/0.1 的亮度与天穹同量级，覆盖小则红度被天穹/地面冲淡）；而任何在画面内、又在板
+# 正前方的大物体都会遮住测量区。相机背后 = 结构上不可能遮挡，且仍在墙/板的 +Z 前半球里。
+# 横向只盖右侧一大片（不是全包）⟹ 右侧 ref 的红色立体角显著大于左侧 neutral（J2 的对比）。
+TG_RED_CENTER = (11.0, 1.0, 9.0)
+TG_RED_SIZE = (18.0, 40.0, 0.4)
+TG_WALL_COLOR = (0.62, 0.62, 0.62)
+TG_BACK_COLOR = (0.01, 0.01, 0.01)
+TG_GROUND_COLOR = (0.03, 0.03, 0.03)
+TG_PANE_COLOR = (0.80, 0.80, 0.80)
+TG_RED_COLOR = (1.0, 0.0, 0.0)
+# 本靶的环境 HDR 是**程序化发的一张暗中性图**（不是 Bistro 素材）：RTGI 天空表与 IBL
+# 共用这张 env，而两者的强度旋钮不同——`environment.intensity` 只缩放 IBL（着色端），
+# 不缩放 RTGI 天空表（烘焙端直接解码 HDR）。利用这个解耦：env 图很暗 ⟹ RTGI 的**天空项
+# 很小**，红块弹射（baseColorFactor 绝对值）在 GI 里占主导；intensity 抬高 ⟹ 旧形态
+# 透明板的**中性 IBL 漫反射很亮**，混合后才会把红墙的色相稀释到 1−alpha 那一档。
+# （若用亮天穹素材，RTGI 天空项本身就把红弹射冲淡——实测墙/板全灰，J2 = 0.001。）
+TG_ENV_RADIANCE = 0.05
+TG_ENV_SIZE = (256, 128)
+
+
+def hdr_encode_constant(width: int, height: int, linear: float) -> bytes:
+    """Radiance RGBE：常量辐亮度。stdlib-only；引擎 decodeHdr（FreeImage）读标准 flat RGBE。"""
+    if linear < 1e-32:
+        rgbe = (0, 0, 0, 0)
+    else:
+        mant, exp = math.frexp(linear)
+        scale = mant * 256.0 / linear
+        rgbe = (int(linear * scale), int(linear * scale), int(linear * scale), exp + 128)
+    header = (f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n").encode("ascii")
+    return header + bytes(rgbe) * (width * height)
+
+
+def _tg_region_corners(xs, ys, z):
+    """墙面上的轴对齐世界角点（4 个，CCW，法线 +Z）。"""
+    x0, x1 = xs
+    y0, y1 = ys
+    return [(_f32(x0), _f32(y0), _f32(z)), (_f32(x1), _f32(y0), _f32(z)),
+            (_f32(x1), _f32(y1), _f32(z)), (_f32(x0), _f32(y1), _f32(z))]
+
+
+def _tg_pane_corners(cy):
+    hw, hh = TG_PANE_W / 2.0, TG_PANE_H / 2.0
+    return [(_f32(TG_PANE_X - hw), _f32(cy - hh), _f32(TG_PANE_Z)),
+            (_f32(TG_PANE_X + hw), _f32(cy - hh), _f32(TG_PANE_Z)),
+            (_f32(TG_PANE_X + hw), _f32(cy + hh), _f32(TG_PANE_Z)),
+            (_f32(TG_PANE_X - hw), _f32(cy + hh), _f32(TG_PANE_Z))]
+
+
+def scene_transparent_gi() -> Scene:
+    # 正面沿 −Z 精确正视（同 blend_lit 的前提）：屏幕 x/y 线性映射，取景断言可闭式。
+    pos, tgt = TG_CAM["position"], TG_CAM["target"]
+    assert abs(pos[0] - tgt[0]) < 1e-12 and abs(pos[1] - tgt[1]) < 1e-12 \
+        and pos[2] > tgt[2], "transparent_gi: 机位必须沿 −Z 精确正视"
+    assert TG_WALL_Z < TG_PANE_Z < pos[2] < TG_RED_CENTER[2], \
+        "transparent_gi: 纵深序必须是 墙 < 板 < 相机 < 红块（红块在相机背后，不遮挡）"
+
+    red_hx, red_hy, red_hz = (v / 2.0 for v in TG_RED_SIZE)
+    red_front_z = TG_RED_CENTER[2] + red_hz
+    red_corners = [
+        (_f32(TG_RED_CENTER[0] - red_hx), _f32(TG_RED_CENTER[1] - red_hy), _f32(red_front_z)),
+        (_f32(TG_RED_CENTER[0] + red_hx), _f32(TG_RED_CENTER[1] - red_hy), _f32(red_front_z)),
+        (_f32(TG_RED_CENTER[0] + red_hx), _f32(TG_RED_CENTER[1] + red_hy), _f32(red_front_z)),
+        (_f32(TG_RED_CENTER[0] - red_hx), _f32(TG_RED_CENTER[1] + red_hy), _f32(red_front_z)),
+    ]
+    regions = {
+        "pane_blend": _tg_pane_corners(TG_PANE_Y_BLEND),
+        "pane_opaque": _tg_pane_corners(TG_PANE_Y_OPAQUE),
+        "ref_blend": _tg_region_corners(TG_REF_X, TG_REF_Y_BLEND, TG_PANE_Z),
+        "ref_opaque": _tg_region_corners(TG_REF_X, TG_REF_Y_OPAQUE, TG_PANE_Z),
+        "neutral": _tg_region_corners(TG_NEUTRAL_X, TG_NEUTRAL_Y, TG_PANE_Z),
+    }
+
+    # ---- 取景 / 互斥断言（区域来自几何；不满足就改版面，不许让 C++ 猜）----
+    screen = {k: [_cutout_project(TG_CAM, tuple(c)) for c in v] for k, v in regions.items()}
+    red_screen = [_cutout_project(TG_CAM, tuple(c)) for c in red_corners]
+    # 红块在画面右侧外 ⟹ 四个角点要么投不出（相机背后），要么投到画幅矩形之外。
+    # 这是设计，不是错误：它在墙/板的 +Z 前半球里，但不在相机视野里，所以结构上不可能
+    # 遮挡任何测量区。若它开始进画，互斥守卫要改成整片 silhouette。
+    assert all(p is None or p[0] < 0.0 or p[0] >= TG_CAPTURE[0]
+               or p[1] < 0.0 or p[1] >= TG_CAPTURE[1] for p in red_screen), \
+        "transparent_gi: 红块应完全在画外（右侧外）；若它开始进画，互斥守卫要改成整片 silhouette"
+    for key, poly in screen.items():
+        assert all(p is not None for p in poly), f"transparent_gi: {key} 有角点在相机背后/屏外"
+        for px, py in poly:
+            assert 4.0 < px < TG_CAPTURE[0] - 4.0 and 4.0 < py < TG_CAPTURE[1] - 4.0, \
+                f"transparent_gi: {key} 角点贴边/出画 ({px:.1f},{py:.1f})——换机位重推"
+    keys = list(screen)
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            assert not _cutout_quad_overlap(screen[keys[i]], screen[keys[j]]), \
+                f"transparent_gi: {keys[i]} 与 {keys[j]} 的屏幕四边形相交（区域会互相污染）"
+    for k in ("pane_blend", "pane_opaque"):
+        assert _cutout_area(screen[k]) >= 20000.0, f"transparent_gi: {k} 屏幕面积 < 20000 px²"
+    for k in ("ref_blend", "ref_opaque", "neutral"):
+        assert _cutout_area(screen[k]) >= 1500.0, f"transparent_gi: {k} 屏幕面积 < 1500 px²"
+    # 红块必须在墙/板的**前半球**里（法线 +Z）——纵深序已钉 z；这里再钉它不是「在墙后」。
+    assert TG_RED_CENTER[2] > TG_PANE_Z and TG_RED_CENTER[2] > TG_WALL_Z, \
+        "transparent_gi: 红块不在墙/板的前方（GI 弹射到不了正面）"
+
+    s = Scene(
+        name="transparent_gi",
+        purpose="透明段消费 RTGI 探针网格的常驻颜色判据靶（债-181）：相机背后一大块红色发射板"
+                "给板/参照条同一份大立体角红色 GI；BLEND/OPAQUE 两块同材质板各配一条**同深度**"
+                "的 ref 条，远左一条 neutral 条；背景是暗中性 unlit 背板。判据 = "
+                "redness(pane)/redness(ref)（imgqa transparent-gi）",
+        honesty=(
+            "只证「透明段的漫反射改由 GI 供给」这一条性质，**不证** GI 数值正确/降噪质量/"
+            "多次弹射。红度是色相比值，曝光、ACES 的单调压缩、albedo 的整体标量在比值里"
+            "大部分相消；但 alpha 混合与红度算子都是非线性的，所以阈值取两个闭式假设"
+            "（1.0 与 1−alpha=0.5）的中点 0.75，**不由实测倒钉**。"
+            "三条**非显然的版面决定**（每条都是实测逼出来的）："
+            "① 红色发射板在**相机背后**（z=9，画外）：RTGI 命中发射色 = baseColorFactor，"
+            "0.8/1.0 的亮度与天穹同量级，覆盖面积小则红度被冲淡；而任何在画面内、又在板正"
+            "前方的大物体都会遮住测量区。相机背后 = 结构上不遮挡、且仍在板/条的 +Z 前半球。"
+            "② ref/neutral 是与板**同深度**（z=1）的独立不透明窄条，不是 z=−2 的后墙：RTGI "
+            "把 BLEND 当不透明命中面，板会挡住后墙朝 +Z 的视线，后墙上的 ref 量到的 GI 是板"
+            "（中性）而不是红块。"
+            "③ 背景后墙是**暗中性 unlit**：unlit ⟹ 不吃 GI，背景恒中性；若它吃 GI，红块会把"
+            "背景也染红，旧形态的合成仍是红的（实测旧形态比值 0.80，J1 假绿）。"
+            "不覆盖：① MASK discard；② 阴影遮挡（shadow.lua mode=none，理由同 blend_lit）；"
+            "③ TAA/velocity（透明不写深度）；④ 多层叠加与排序（板/条屏幕不重叠）；"
+            "⑤ 法线贴图/ORM/湿面（无纹理面）。机位/帧号/尺寸/红块落位都是量具的组成部分，"
+            "换机位 = 换靶。"),
+        cameras={"transparent_gi": dict(TG_CAM)},
+        extra={
+            "defaultLight": {
+                "direction": (0.35, -0.55, -0.75),
+                "intensity": 0.0,
+                "source": "qa/configs/transparent_gi/scene.lua：直射光归零（它会给墙与板同时"
+                          "加中性光、冲淡颜色比值）；RTGI 的命中发射色与光照无关",
+            },
+            "measure": {
+                "captureSize": list(TG_CAPTURE),
+                "alpha": TG_ALPHA,
+                "redBlock": {
+                    "center": [_f32(v) for v in TG_RED_CENTER],
+                    "size": [_f32(v) for v in TG_RED_SIZE],
+                    "corners": [list(c) for c in red_corners],
+                },
+                **{k: [list(c) for c in v] for k, v in regions.items()},
+                "closedForm": {
+                    "redness": "redness = R / max(R+G+B, eps)，逐像素、sRGB 字节域；"
+                               "两区用同一个算子",
+                    "consumed": "板吃 GI ⟹ 板自己的漫反射来自红色 GI（与 ref 条同一张网格、"
+                                "同一深度）⟹ redness(pane)/redness(ref) ≈ 1",
+                    "iblOnly": "旧形态：板自己的漫反射不来自 GI（本靶 env intensity=0 ⟹ 板自身"
+                               "接近黑），合成 = 0.5·板自身 + 0.5·暗中性背板 ⟹ 中性；"
+                               "比值 → 中性红度 / ref 红度 ≈ 1−alpha 量级",
+                    "ratioFloor": 0.75,
+                    "contrastFloor": 0.05,
+                    "whyContrast": "redness(ref) − redness(neutral) ≥ 0.05 = 红块弹射确实"
+                                   "存在的下限；否则 J1 的两个假设趋同、判据无判别力。"
+                                   "红块 baseColorFactor = (1,0,0)，自身红度 = 1；neutral 条"
+                                   "在远左端，实测两条差 ≥ 0.12",
+                    "opaqueTwin": "同材质 OPAQUE 板没有混合稀释 ⟹ redness(pane_opaque)/"
+                                  "redness(ref_opaque) ≈ 1，是同画面的「信号成立」证据",
+                },
+            },
+        },
+    )
+    P = s.pieces.append
+    # 背景板（法线 +Z，朝相机）：**暗中性 unlit**，只作为透过半透板看到的背景。
+    P(Piece("wall", quad((-TG_WALL_HALF_X, TG_WALL_Y0, TG_WALL_Z),
+                         (2 * TG_WALL_HALF_X, 0.0, 0.0),
+                         (0.0, TG_WALL_Y1 - TG_WALL_Y0, 0.0)),
+            TG_BACK_COLOR, roughness=0.9, unlit=True, radial=False, closed=False,
+            palette_free=True,
+            intent="**暗中性 unlit 后墙**（透过半透板看到的背景）：unlit ⟹ 不吃 GI，"
+                   "背景恒中性；若它吃 GI，红块会把背景也染红，旧形态的合成仍是红的 ⟹ "
+                   "J1 在旧形态下也绿（实测：亮天穹 + lit 背景时旧形态比值 0.80）。"))
+    # 地面（法线 +Y）：暗中性，压低地面自身的 GI 反射（它曾是 +Z 半球里最大的中性来源）。
+    P(Piece("ground", quad((-12.0, 0.0, 8.0), (24.0, 0.0, 0.0), (0.0, 0.0, -14.0)),
+            TG_GROUND_COLOR, roughness=0.9, radial=False, closed=False, palette_free=True,
+            intent="中性灰地面（不参与任何测量区；给场景一个接地平面）"))
+    # 红块：Opaque、baseColor=(0.8,0.1,0.1)。RTGI 命中发射色 = baseColorFactor（债-169）。
+    # 它是一块**巨大的红色弹射板**，立在相机背后（z=9）、画面右侧外：在墙/板的 +Z 前半球
+    # 里覆盖一大块立体角，但结构上不可能遮挡测量区（相机朝 −Z，它朝 +Z 侧）。
+    P(Piece("red_block", box(TG_RED_CENTER[0], TG_RED_CENTER[1], TG_RED_CENTER[2],
+                             TG_RED_SIZE[0], TG_RED_SIZE[1], TG_RED_SIZE[2]),
+            TG_RED_COLOR, roughness=0.9, palette_free=True,
+            intent="红色大块：立在墙前、相机背后的右侧外（画外）——给板与墙同一份大立体角"
+                   "红色 GI 弹射，是整条判据的激励源；画外 = 不遮挡测量区"))
+    # 两块同材质板：唯一差别 alphaMode（BLEND 由 alpha<1 派生；OPAQUE 不写 alphaMode）。
+    # 上下各一块（不左右摆）：两条 ref 带都在板左侧的同一面墙上，距离红块相近。
+    for name, cy, alpha, intent in (
+            ("pane_blend", TG_PANE_Y_BLEND, TG_ALPHA,
+             "BLEND 板 alpha=0.5：被测；GI 可消费时漫反射改吃 rtgiDiffuse"),
+            ("pane_opaque", TG_PANE_Y_OPAQUE, 1.0,
+             "OPAQUE 对照板：与 BLEND 板同色/同 roughness/同尺寸，唯一差别 alphaMode")):
+        g = quad((-TG_PANE_W / 2.0, -TG_PANE_H / 2.0, 0.0),
+                 (TG_PANE_W, 0.0, 0.0), (0.0, TG_PANE_H, 0.0))
+        P(Piece(name, g, TG_PANE_COLOR, alpha=alpha, roughness=0.9,
+                translation=(TG_PANE_X, cy, TG_PANE_Z),
+                radial=False, closed=False, palette_free=True, intent=intent))
+    # ref / neutral = 与板同深度（z=1）的**独立不透明窄墙条**。它们不挡在任何板后面，
+    # 所以红块的 GI 能直接打到；主墙（z=-2）只作为透过板看到的背景。
+    for name, xs, ys, intent in (
+            ("ref_blend", TG_REF_X, TG_REF_Y_BLEND,
+             "BLEND 板的参照带：同深度、紧挨板左侧、与板同材质色；它看到的红块 GI 与板相同"),
+            ("ref_opaque", TG_REF_X, TG_REF_Y_OPAQUE,
+             "OPAQUE 板的参照带：同深度、紧挨板左侧、与板同材质色"),
+            ("neutral", TG_NEUTRAL_X, TG_NEUTRAL_Y,
+             "中性基线：同深度、远左端；离红块更远 ⟹ 红度显著低于两条 ref（J2 阳性锚点）")):
+        g = quad((xs[0], ys[0], TG_PANE_Z), (xs[1] - xs[0], 0.0, 0.0),
+                 (0.0, ys[1] - ys[0], 0.0))
+        P(Piece(name, g, TG_WALL_COLOR, roughness=0.9, radial=False, closed=False,
+                palette_free=True, intent=intent))
+
+    # 材质/几何法线断言（背面剔除下翻向 = 板消失，判据会静默量到墙）。
+    wall = s.pieces[0].geom
+    assert all(n[2] > 0.999 for n in wall.normals), "transparent_gi: 墙面法线不是 +Z"
+    ground = s.pieces[1].geom
+    assert all(n[1] > 0.999 for n in ground.normals), "transparent_gi: 地面法线不是 +Y"
+    for p in s.pieces[3:]:
+        assert any(n[2] > 0.999 for n in p.geom.normals), \
+            f"transparent_gi: {p.name} 没有朝 +Z 的正面（相机在 +Z）"
+    return s
+
+
 SCENES = {
     "cornell_box": scene_cornell_box,
     "shadow_rig": scene_shadow_rig,
@@ -3858,6 +4133,8 @@ SCENES = {
     "blend_lit_opaque": scene_blend_lit_opaque,
     "shadow_grain": scene_shadow_grain,
     "shadow_cutout": scene_shadow_cutout,
+    # 债-181：透明段消费 GI 的常驻颜色判据靶（BLEND + OPAQUE 同材质板 + 红块 + ref/neutral）
+    "transparent_gi": scene_transparent_gi,
     "shadow_edge_rig": scene_shadow_edge_rig,
     "shadow_wall_rig": scene_shadow_wall_rig,
     # 远工作点（相对坐标批 5 第 2 刀）：同一台靶整体沿世界 +X 平移 1e6 m，闭式真值跟着平移
@@ -4762,6 +5039,17 @@ def main(argv=None) -> int:
         stem = scene.out_name or scene.name
         (out / f"{stem}.glb").write_bytes(glb)
         (out / f"{stem}.manifest.json").write_text(manifest_json, encoding="ascii")
+        # transparent_gi 另发一张**暗中性程序化 HDR**：它放在 build/rgl/env/（引擎
+        # `environment.hdr` 的相对根 = CWD=build/rgl），与 glb/manifest 同一次生成。
+        # 为什么必须程序化：RTGI 天空表直接解码这张 HDR，而 IBL 另受 intensity 缩放；
+        # 亮天穹素材会把红弹射冲淡（本文件 TG_ENV_RADIANCE 注释）。stdlib-only。
+        if name == "transparent_gi":
+            env_dir = out.parent / "env"
+            env_dir.mkdir(parents=True, exist_ok=True)
+            (env_dir / "transparent_gi_dim.hdr").write_bytes(
+                hdr_encode_constant(TG_ENV_SIZE[0], TG_ENV_SIZE[1], TG_ENV_RADIANCE))
+            print(f"{'env':<12} -> {env_dir}/transparent_gi_dim.hdr "
+                  f"(constant {TG_ENV_RADIANCE} RGBE {TG_ENV_SIZE[0]}x{TG_ENV_SIZE[1]})")
         grand_bytes += stats["bytes"] + stats["manifestBytes"]
         print(f"{stem:<12} pieces={stats['pieces']:>2}  tris={stats['tris']:>5}  "
               f"glb={stats['bytes']:>7} B  manifest={stats['manifestBytes']:>6} B  "

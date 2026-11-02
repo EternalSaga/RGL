@@ -1445,6 +1445,26 @@ int cmdBlendSort();
  */
 int cmdBlendLit();
 
+// ═══════════════════════════════════ 透明段消费 RTGI（transparent-gi，债-181）
+//
+// 缺陷类 = **透明（BLEND）段没有消费 RTGI 探针网格**：commit 5ce2281 让 transparent.frag
+// 与不透明段共用 `rtgi.slang` 的 `rtgiGridReady` / `rtgiDiffuse`，但交付场景 bistro 的 132
+// 个材质里 BLEND = 0 ⟹ 这条行为在出厂图上结构性不可见。本命令用**颜色**做判据：靶里一块
+// **相机背后**的大红块（baseColor = (1,0,0)；RTGI 命中发射色 = baseColorFactor，债-169）
+// 把板/参照条的 GI 染红；BLEND/OPAQUE 两块同材质板各配一条**同深度** ref 窄条，远左一条
+// neutral 条，背景是暗中性 unlit 背板（不吃 GI）。红度比
+// `redness(pane_blend)/redness(ref_blend)` 在「吃 GI」（≈1）与旧形态（板自身不来自 GI ⟹
+// 中性合成，比值 ≈(1/3)/ref）之间分开，阈值 0.75 = 1.0 与 1−alpha=0.5 的中点。
+// 判据本体与全部口径理由 = `tools/imgqa/transparent_gi.cpp` 头注释；红度算子住
+// `transparent_gi_metric.{h,cpp}`，被 `just imgqa selftest` 闭式直测（不启引擎）。
+//
+// 三条判决线：`transparent-gi-consumed`（**主判据**：比值 ≥ 0.75）·
+// `transparent-gi-scene-contrast`（**阳性锚点**：两条 ref 都比 neutral 红 ≥ 0.05，它红时
+// 主判据的绿不作数）· `transparent-gi-opaque-twin`（同材质 OPAQUE 板的比值也 ≥ 0.75，
+// 证明信号本身在该位置成立）。前置自检（缺靶/尺寸/区域重叠/负对比/相机不一致/红度太低）
+// 全部抛 rc=3，不许出 PASS。
+int cmdTransparentGi();
+
 // ═══════════════════════════════════════════ 结构差分（diffstruct，Phase 15 批 15.2 子步 D1）
 //
 // 判据本体（拍板 → docs/phase15_plan.md §2 批次表 15.2 行）= 湿面/SSR「反射结构的对比度」：

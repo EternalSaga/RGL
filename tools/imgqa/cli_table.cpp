@@ -567,6 +567,10 @@ std::vector<SubcommandSpec> allSpecs()
     // `shadow-cutout` 追加在表尾（正文住 `cli_table_cutout.cpp`）：-h 顺序只是打印序，
     // 不插进既有条目之间——那会让上面各条 append 注释里的位置声明失效。
     append(shadowCutoutSpecs());
+    // `transparent-gi` 追加在表尾（正文住 `cli_table_transparent_gi.cpp`）：-h 顺序只是打印序，
+    // 不插进既有条目之间——那会让上面各条 append 注释里的位置声明失效。它紧挨 shadow-cutout
+    // 是顺带的：两台仪器都是「一条新行为原先没有常驻像素判据」的补位。
+    append(transparentGiSpecs());
     return table;
 }
 

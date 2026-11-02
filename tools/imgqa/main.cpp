@@ -222,6 +222,9 @@ int dispatch(const std::string& cmd, const Args& P)
         { "blend-lit", cmdBlendLit },
         // 同上：零 flag。commit 62bb181 的像素级判据——MASK 材质的阴影必须做 alpha 镂空。
         { "shadow-cutout", cmdShadowCutout },
+        // 同上：零 flag。债-181——透明段消费 RTGI 探针网格的常驻颜色判据（红块 GI 弹射 +
+        // BLEND/OPAQUE 同材质板 + ref/neutral 三条线）。
+        { "transparent-gi", cmdTransparentGi },
     };
     if (const auto meta = kMeta.find(cmd); meta != kMeta.end())
         return meta->second();
