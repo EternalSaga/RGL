@@ -38,13 +38,27 @@
 //
 // 🔴 **report-only：债-175 的验收百分比仍待 owner 拍板，本仪器不设阈值**。分布行是交付本身。
 //
+// ## 三路分解（债-175 第 ① 步 L1；直接积分 GT 臂住 `gi_gt_direct.cpp`）
+//
+// 上面四份场都是 SH9；直接臂**不走 SH**，按同一个物理模型逐像素直接积分：
+//   E_sky = Σ visible(P,d)·contrib·max(0,N·d)；E_bounce = Σ hit(P,d)·(4π/R)·ρ(slot)·max(0,N·d)。
+// 于是同一批可比像素给出三路（口径与上面的 relRms/globalRms 逐字相同）：
+//   · `estimator`      = E_rt      vs E_gt_SH9    （现状，逐位不变）；
+//   · `representation` = E_gt_SH9  vs E_gt_direct （GT 表示误差：SH9 截断 + 探针网格插值）；
+//   · `total`          = E_rt      vs E_gt_direct （真 L1）。
+// 🔴 `representation == 0` 是**接线故障**（直接臂退化成了 SH9 求值），直接臂当场抛；它不是
+// 画质阈值。范围门：直接臂需要闭式几何（`facts.fullyModeled == true`）；bistro 的 glb 闭式侧
+// 无模型 ⟹ 明确打印“本臂跳过，需要 GPU 逐像素路径（第二阶段）”，estimator 臂照常可用。
+//
 // ## 分层的缝（照 ao_gt 的拆法）
 //
 //   · `gi_gt_metric.cpp` = **纯判据层**：逐像素三线性取样、四场辐照度求值、两套归一化、分位数、
 //     阳性对照、天空份额、per-band、覆盖守卫、J1/J2 的纯函数本体。不碰引擎/磁盘，selftest 用
 //     合成字段直打。
+//   · `gi_gt_direct.cpp` = **直接积分臂**：采样表/方向表读盘 + 逐像素闭式可见性 + 三路统计。
+//     失效形态与 SH 层不同（可见性判据 / 缝隙带 / 颜色表下标 vs 插值/卷积），故另立 TU。
 //   · `gi_gt.cpp` = **仪器层**：冻结配置自检 + 起跑前删除陈旧产物 + Engine + `/readback` +
-//     读 4 份 cells + 调 metric + 打印 + 台账。
+//     读 4 份 cells + 调 metric + 调直接臂 + 打印 + 台账。
 //
 // 采样的网格寻址（三线性/oct 解码）**不在这里**：唯一实现在中性层 `grid_sample.h`，与 `ao-gt`
 // 共用。**无 flag 是设计**：配置目录、输出目录、阈值都是量具的组成部分，能调 = 能调绿。
@@ -70,6 +84,10 @@ inline constexpr const char* kGiGtReadbackDir = "gi_gt/readback";
 
 /// 探针坐标产物（格点对账的输入；烘焙与 GT 的天空项同布局，用烘焙那份）。
 inline constexpr const char* kGiGtProbesName = "rtgi_grid_probes.bin";
+/// 直接 GT 臂的输入（起跑前一并删除）：GT 天空采样表 / GT 探针坐标。
+/// 文件名唯一出处 = rgl/rt_gt_dump.cppm::dumpGtSkyOutputs。
+inline constexpr const char* kGiGtGtSkySamplesName = "rt_gt_sky_samples.bin";
+inline constexpr const char* kGiGtGtSkyProbesName = "rt_gt_sky_probes.bin";
 /// GT 总传输 / GT 命中面（文件名唯一出处 = rgl/rt_gt_dump.cppm::dumpGtBounceOutputs）。
 inline constexpr const char* kGiGtGtTotalName = "rt_gt_cells.bin";
 inline constexpr const char* kGiGtGtBounceName = "rt_gt_bounce_cells.bin";
@@ -122,6 +140,12 @@ struct GiGtPixelSample {
 /// 逐像素采样：三线性取 4 份场的 27 系数 → 按该像素法线求辐照度。失败时写 skip 并返回零值。
 [[nodiscard]] GiGtPixelSample giGtSamplePixel(const GiGtFieldView& field, const double p[3],
     const double n[3], GiGtSkip& skip);
+
+/// 从 G-buffer 层读一个像素的世界位置（+renderOrigin）与 oct 法线。越界/尺寸不符 = false。
+/// estimator 与直接积分臂**共用这一份解码**：两份各读一次会让「同一像素」在两条臂里落在
+/// 不同的世界点上，而两边的读数看起来仍然合理。
+[[nodiscard]] bool giGtReadPixel(const ReadbackLayer& pos, const ReadbackLayer& nor,
+    const double renderOrigin[3], uint64_t i, double p[3], double n[3]);
 
 /// 流式累加器（仪器逐像素喂；selftest 用合成样本直打）。分位数需要逐像素标量，故留三个向量。
 struct GiGtAccumulator {

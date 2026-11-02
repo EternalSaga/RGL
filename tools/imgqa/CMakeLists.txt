@@ -176,6 +176,9 @@ add_executable(imgqa
     # 编译失败，只会把 `bad` 变成每 TU 一份、cmdSelftest 只看得见自己那一份 = 其余 TU 的失败
     # 静默吞掉。
     selftest.cpp
+    # 调用台账（JSONL 信封）的端到端自检：从 `selftest.cpp` 搬出 = 该文件加完 gi-gt 直接臂
+    # 路由后 502 代码行 > 500；缝 = 被测对象（台账状态机 vs 图像/注册表地基），断言逐字未改。
+    selftest_ledger.cpp
     selftest_judgments.cpp
     selftest_shadow.cpp
     selftest_ao_residual.cpp
@@ -218,6 +221,10 @@ add_executable(imgqa
     # `gi-gt` 纯判据层的自检段：共享三线性锚 / L1 闭式（1.1× ⟹ 恰 10%）/ 阳性对照 / 覆盖守卫 /
     # 单通道 10% 变异的手算值 / 两条判据与子命令挂号。全部闭式不启引擎。
     selftest_gi_gt.cpp
+    # `gi-gt` 直接辐照度 GT 臂的自检段：均匀天空闭式 / 全遮挡 / 球冠投影立体角 /
+    # 缝隙带不进点值 / 通道缩放变异 / visibility 分流反证 / SH9 截断阳性锚 / bistro 范围门。
+    # 全部闭式不启引擎（合成采样表 + rtgiExpectHit 的解析几何）。
+    selftest_gi_gt_direct.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -430,6 +437,13 @@ add_executable(imgqa
     # 样本直打）；`gi_gt.cpp` = 仪器层（配置自检 + 删 6 份陈旧产物 + Engine + `/readback` + 读
     # 四份 cells + 打印 + 台账）。网格寻址复用 `grid_sample.cpp`，不抄第二份。
     gi_gt_metric.cpp
+    # 直接辐照度 GT 臂（债-175 第 ① 步 L1 的 NEW 半边）：按“失效形态”另立——SH 层坏在
+    # “插值/卷积/覆盖守卫”，直接臂坏在“可见性判据/缝隙带/采样表与方向表布局/颜色表下标”。
+    # 纯积分 + 三路统计 + 逐像素采集都在这里；`gi_gt.cpp` 只编排生命周期。
+    gi_gt_direct.cpp
+    # 直接臂的**输入布局层**（三张落盘表 → 类型化记录 + 尺寸/方向/格点守卫）。与积分层分 TU：
+    # 本层坏在“读错文件/布局漂了”，积分层坏在“可见性/权重”——排查路径不重叠。
+    gi_gt_direct_io.cpp
     gi_gt.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
@@ -590,6 +604,9 @@ add_executable(imgqa
     #     **判据的失效形态**：judge 层坏在「容差口径错」，本层坏在「计数口径错」，红了排查路径
     #     不同；且本层由 selftest 用纯合成字节打（不启引擎）。理由全文见该文件头注释。
     rtgi_grid_sh.cpp
+    # 场景事实 → 解析几何视图的唯一装配点（`rtgi-grid` 闭式对拍与 `gi-gt` 直接积分臂共用）：
+    # 复制一份 = 给“同一条射线两边判出不同可见性”开门。纯函数、不碰引擎。
+    rtgi_geom.cpp
     rtgi_grid_gt_sky.cpp
     rtgi_grid_l1.cpp
     rtgi_grid_replay.cpp

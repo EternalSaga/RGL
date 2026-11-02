@@ -37,11 +37,17 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "抗近零像素放大）；另有 p50/p95/max、逐通道、绝对误差均值、阳性对照（bake surface vs "
                 "GT bounce，应≈0）、天空份额、per-band。🔴 **report-only：债-175 的验收百分比仍待 "
                 "owner 拍板，本行不设阈值**。",
+                "三路分解（债-175 第 ① 步 L1）：除上面的 estimator（E_rt vs E_gt_SH9）外，另有"
+                "**直接积分 GT 臂**（不走 SH：天空项 Σ visible·contrib·max(0,N·d)，命中面项 "
+                "Σ hit·(4π/R)·ρ(slot)·max(0,N·d)）给出 representation（E_gt_SH9 vs E_direct）与 "
+                "total（E_rt vs E_direct）。representation 为 0 = 直接臂接错（接线自检，抛）；"
+                "直接臂需要闭式几何，bistro（facts.fullyModeled=false）明确跳过并点名"
+                "「需要 GPU 逐像素路径（第二阶段）」，estimator 读数不受影响。",
                 "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
                 "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
-                "高档 surface / GT total / GT bounce）与 GT 天空两件、输出根（陈旧文件能长得和新鲜"
-                "产物一模一样）。冻结配置 = `qa/configs/gi_gt/`（ao-gt 副本，差异 = `ao.strength = "
-                "0.0`）。",
+                "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"
+                "采样表/探针坐标、输出根（陈旧文件能长得和新鲜产物一模一样）。冻结配置 = "
+                "`qa/configs/gi_gt/`（ao-gt 副本，差异 = `ao.strength = 0.0`）。",
                 "前置自检一律抛 rc=3（不出 PASS）：缺配置 / 缺四份 cells / 尺寸不符 / 格点不符 / "
                 "`/readback` 非 200。**无 flag 是设计**：配置目录、输出目录、阈值都是量具的组成部分，"
                 "能调 = 能调绿。变异红线：把高档 total cells 的某通道乘 1.1 → relRms 必须按闭式增大，"

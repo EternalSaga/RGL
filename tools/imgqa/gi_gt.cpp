@@ -1,11 +1,12 @@
 // gi_gt.cpp —— `imgqa gi-gt` 的**仪器层**：冻结配置自检 + 起跑前删除陈旧产物 + Engine 会话 +
-// `/readback` + 读 4 份 cells + 调纯判据层 + 打印 + 台账。
+// `/readback` + 读 4 份 cells + 调纯判据层 + 调直接积分 GT 臂 + 打印 + 台账。
 //
 // ## 分层的缝
 // 纯判据层（逐像素三线性取样 / 四份场辐照度 / 两套归一化 / 分位数 / 阳性对照 / 天空份额 /
 // per-band / 覆盖守卫 / J1·J2 本体）住 `gi_gt_metric.cpp`：那一层不碰引擎，`imgqa selftest`
-// 用合成字段直接打。本文件只留**采集生命周期**——启动引擎、发一次 `/readback`、读磁盘、把
-// 读数交给判据层、落台账。
+// 用合成字段直接打。**直接积分 GT 臂**住 `gi_gt_direct.cpp`（采样表/方向表 + 解析可见性 +
+// 三路里的 representation/total）。本文件只留**采集生命周期**——启动引擎、发一次 `/readback`、
+// 读磁盘、把读数交给判据层、落台账。
 //
 // ## 为什么起跑前删除这些产物
 // `writeIfChanged` 让陈旧文件长得和新鲜产物一模一样（同 readback / rtgi-hits / ao-gt 的纪律）。
@@ -21,14 +22,14 @@
 // 判据契约（容差理由 + guard 出处 + 定义边界）→ `judgments_table_gi_gt.cpp`。
 #include "gi_gt.h"
 
-#include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName / kGridRayMultiplier
+#include "gi_gt_direct.h"  // 直接辐照度 GT 臂（三路分解的 representation/total）
+#include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName / kGridRayMultiplier / kGridRaysName
 #include "rtgi_hits.h"  // loadRtgiSceneFacts
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -105,13 +106,15 @@ void requireConfigPinned()
     }
 }
 
-/// 起跑前删掉四份 cells + GT 的四个来源与输出根：陈旧文件能长得和新鲜产物一模一样。
+/// 起跑前删掉四份 cells + GT 的四个来源与输出根 + 直接臂的输入：陈旧文件能长得和新鲜产物
+/// 一模一样（`writeIfChanged` 让内容没变的旧文件 mtime 都不动）。
 void clearStaleArtifacts(uint32_t raysHigh)
 {
     const fs::path root = fs::path(buildRglDir());
     std::error_code ec;
     const std::string names[] = {gridCellsName(raysHigh), gridSurfaceCellsName(raysHigh),
-        kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName};
+        kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName,
+        kGiGtProbesName, kGridRaysName, kGiGtGtSkySamplesName, kGiGtGtSkyProbesName};
     for (const auto& name : names)
         fs::remove(root / name, ec);
     fs::remove_all(root / kGiGtOutRoot, ec);
@@ -211,6 +214,7 @@ struct GiGtRun {
     uint32_t raysHigh = 0;
     GiGtAccumulator acc;
     GiGtStats stats;
+    GiGtDirectArm direct;
     uint64_t skippedFloor = 0;
     uint64_t skippedNonFinite = 0;
     size_t probesBytes = 0;
@@ -224,24 +228,15 @@ GiGtSkip sampleOnePixel(const GiGtFieldView& field, const GiGtRun& run,
     const ReadbackLayer& pos, const ReadbackLayer& nor, uint64_t i, GiGtPixelSample& sample)
 {
     double p[3] = {0.0, 0.0, 0.0};
-    for (int a = 0; a < 3; ++a) {
-        float v = 0.0f;
-        std::memcpy(&v, pos.payload.data() + i * pos.bytesPerPixel
-                + static_cast<size_t>(a) * sizeof(float), sizeof(float));
-        p[a] = static_cast<double>(v) + run.renderOrigin[a];
-    }
-    int16_t nx = 0, ny = 0;
-    std::memcpy(&nx, nor.payload.data() + i * nor.bytesPerPixel, sizeof(int16_t));
-    std::memcpy(&ny, nor.payload.data() + i * nor.bytesPerPixel + sizeof(int16_t),
-        sizeof(int16_t));
-    double n[3];
-    octDecode(nx, ny, n);
+    double n[3] = {0.0, 0.0, 0.0};
+    if (!giGtReadPixel(pos, nor, run.renderOrigin.data(), i, p, n))
+        return GiGtSkip::NonFinite;
     GiGtSkip skip = GiGtSkip::None;
     sample = giGtSamplePixel(field, p, n, skip);
     return skip;
 }
 
-GiGtRun measureGiGt(const ProbeGrid& grid, uint32_t raysHigh)
+GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t raysHigh)
 {
     GiGtRun run;
     run.grid = grid;
@@ -308,8 +303,13 @@ GiGtRun measureGiGt(const ProbeGrid& grid, uint32_t raysHigh)
         }
         giGtAccumulate(run.acc, sample);
     }
-    if (run.acc.comparable > 0)
+    if (run.acc.comparable > 0) {
         run.stats = giGtFinish(run.acc);
+        // 直接臂与 estimator 用同一条覆盖守卫（同一批可比像素）；bistro 在范围门处返回
+        // skipReason，estimator 读数不受影响。
+        run.direct = giGtRunDirectArm(field, facts, run.layers, run.renderOrigin.data(), probes,
+            raysHigh);
+    }
     return run;
 }
 
@@ -371,6 +371,7 @@ void printReport(const GiGtRun& run)
     std::printf("  亮度分布：bake mean %.4f p5 %s p95 %s / GT mean %.4f p5 %s p95 %s\n",
         s.bakeLumaMean, fixed4(s.bakeLumaP5).c_str(), fixed4(s.bakeLumaP95).c_str(),
         s.gtLumaMean, fixed4(s.gtLumaP5).c_str(), fixed4(s.gtLumaP95).c_str());
+    giGtPrintTriple(s, run.direct);
     std::printf("  report-only：债-175 的验收百分比仍待 owner 拍板，本行不设阈值\n");
 }
 
@@ -421,7 +422,7 @@ int cmdGiGt()
         throw std::runtime_error("gi-gt: rtgi.grid.rays_per_probe 为 0（配置不对）");
     clearStaleArtifacts(raysHigh);
 
-    GiGtRun run = measureGiGt(grid, raysHigh);
+    GiGtRun run = measureGiGt(facts, grid, raysHigh);
     printReport(run);
     const std::vector<Verdict> vs = judgeGiGt(run);
     printVerdicts(vs);
@@ -434,6 +435,9 @@ int cmdGiGt()
                          {"skipped", std::to_string(run.acc.skipped)},
                          {"relRms", fixed4(run.stats.relRms)},
                          {"globalRms", fixed4(run.stats.globalRms)},
+                         {"reprRelRms", fixed4(run.direct.representation.relRms)},
+                         {"totalRelRms", fixed4(run.direct.total.relRms)},
+                         {"directArm", run.direct.ran ? "ran" : "skip"},
                          {"surfRelRms", fixed4(run.stats.surfRelRms)},
                          {"skyFraction", fixed4(run.stats.skyFractionRms)}},
         vs);

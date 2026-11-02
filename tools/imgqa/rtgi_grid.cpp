@@ -180,22 +180,8 @@ void runExactLayer(GridCtx& c, uint64_t& ambiguous)
             + (unorderableReport(c).empty() ? "无（ambiguous 来自别处）" : unorderableReport(c)));
 }
 
-/// 闭式侧几何视图的装配（每实例一条 geom；球的 gap = 缝隙带偏置的输入，盒 = 0）。
-/// 从 cmdRtgiGrid 抽出 = 样式护栏点名的触发点（加进浅臂分流后认知复杂度 16 > 15）；
-/// 缝 = 「数据准备」与「三臂流程编排」坏法不同（前者红了查装配公式，后者红了查漏跑臂）。
-std::vector<RtgiInstanceGeom> buildGeomView(const RtgiSceneFacts& facts)
-{
-    std::vector<RtgiInstanceGeom> geom;
-    for (const auto& inst : facts.instances) {
-        RtgiInstanceGeom g;
-        g.inst = &inst;
-        if (inst.shape.sphere)
-            g.gap = rtgiSphereMaxGap(inst.shape.radius, inst.shape.stacks, inst.shape.slices)
-                * inst.scale;
-        geom.push_back(g);
-    }
-    return geom;
-}
+// 几何视图的装配已抬成共享层 `rtgi_geom.cpp::rtgiBuildGeomView`（唯一实现；直接积分臂
+// 与闭式对拍必须吃同一份可见性判据）。
 
 }  // namespace
 
@@ -294,7 +280,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak)
         throw std::runtime_error("rtgi-grid: 本仪器只做全量对拍（弱模式 = rtgi-hits 的地盘）："
             + facts.weakReason);
     const RtgiGridParams& gp = facts.grid;
-    std::vector<RtgiInstanceGeom> geom = buildGeomView(facts);
+    std::vector<RtgiInstanceGeom> geom = rtgiBuildGeomView(facts);
     c.facts = &facts;
     c.geom = &geom;
     c.b = &base;

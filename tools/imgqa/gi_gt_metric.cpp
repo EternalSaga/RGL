@@ -66,6 +66,28 @@ double latticeValue(double lo, double hi, uint32_t index, uint32_t res)
 
 // ═══════════════════════════════════════════ 逐像素采样
 
+bool giGtReadPixel(const ReadbackLayer& pos, const ReadbackLayer& nor,
+    const double renderOrigin[3], uint64_t i, double p[3], double n[3])
+{
+    const uint64_t posEnd = (i + 1u) * pos.bytesPerPixel;
+    const uint64_t norEnd = (i + 1u) * nor.bytesPerPixel;
+    if (pos.bytesPerPixel < 3u * sizeof(float) || nor.bytesPerPixel < 2u * sizeof(int16_t)
+        || posEnd > pos.payload.size() || norEnd > nor.payload.size())
+        return false;
+    for (int a = 0; a < 3; ++a) {
+        float v = 0.0f;
+        std::memcpy(&v, pos.payload.data() + i * pos.bytesPerPixel
+                + static_cast<size_t>(a) * sizeof(float), sizeof(float));
+        p[a] = static_cast<double>(v) + renderOrigin[a];
+    }
+    int16_t nx = 0, ny = 0;
+    std::memcpy(&nx, nor.payload.data() + i * nor.bytesPerPixel, sizeof(int16_t));
+    std::memcpy(&ny, nor.payload.data() + i * nor.bytesPerPixel + sizeof(int16_t),
+        sizeof(int16_t));
+    octDecode(nx, ny, n);
+    return finite3(p) && finite3(n);
+}
+
 GiGtPixelSample giGtSamplePixel(const GiGtFieldView& field, const double p[3], const double n[3],
     GiGtSkip& skip)
 {

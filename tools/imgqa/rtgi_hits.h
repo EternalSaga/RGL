@@ -123,6 +123,13 @@ struct RtgiInstanceGeom {
     double gap = 0.0;  ///< 球：世界最大径向弦高 G；盒：0
 };
 
+/// 场景事实 → 解析几何视图（每实例一条；球的 gap = 世界最大径向弦高，盒 = 0）。
+///
+/// 这是 `rtgi-grid` 与 `gi-gt` 直接积分臂**共用的一份装配**：两份各建一次会让「同一条射线
+/// 在两边判出不同的可见性」变成可能，而两边的读数恰好都叫「辐照度」。生命周期：返回的
+/// `inst` 指针指向 `facts.instances`，调用方必须保证 `facts` 比视图活得久。
+[[nodiscard]] std::vector<RtgiInstanceGeom> rtgiBuildGeomView(const RtgiSceneFacts& facts);
+
 /// 判据分类（逐类统计的桶；= 期望命中的**类别**，不是 GPU 报的）。
 enum RtgiHitClass : uint8_t {
     kClassMiss = 0,
