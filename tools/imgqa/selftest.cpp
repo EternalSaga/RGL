@@ -525,7 +525,7 @@ int cmdSelftest()
     testAoGtStats(c);
     testAoGtMutationAndRegistration(c);
     // `gi-gt`（逐像素辐照度域 L1）：共享三线性锚 → L1 闭式 → 阳性对照 → 覆盖守卫 →
-    // 单通道变异与挂号（顺序 = 依赖序）。
+    // 单通道变异与挂号 → 直接臂 → 同位置截断子检查（挂在直接臂测试体内；顺序 = 依赖序）。
     testGiGtGridSample(c);
     testGiGtClosedForm(c);
     testGiGtPositiveControl(c);

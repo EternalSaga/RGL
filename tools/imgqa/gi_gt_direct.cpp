@@ -162,7 +162,9 @@ std::string pct(double v)
     return buf;
 }
 
-void printPairLine(const char* label, const char* relation, const GiGtPairStats& s)
+}  // namespace
+
+void giGtPrintPairLine(const char* label, const char* relation, const GiGtPairStats& s)
 {
     std::printf("    %-14s %-22s relRms = %s   globalRms = %s   |ΔE| 均值 = %.6f\n", label,
         relation, pct(s.relRms).c_str(), pct(s.globalRms).c_str(), s.absMean);
@@ -170,8 +172,6 @@ void printPairLine(const char* label, const char* relation, const GiGtPairStats&
         pct(s.relP50).c_str(), pct(s.relP95).c_str(), pct(s.relMax).c_str(),
         pct(s.chRelRms[0]).c_str(), pct(s.chRelRms[1]).c_str(), pct(s.chRelRms[2]).c_str());
 }
-
-}  // namespace
 
 // ═══════════════════════════════════════════ 纯积分层
 
@@ -395,17 +395,18 @@ void giGtPrintTriple(const GiGtStats& estimator, const GiGtDirectArm& arm)
         static_cast<unsigned long long>(arm.comparable),
         static_cast<unsigned long long>(arm.skipped), arm.elapsedMs);
     std::printf("  三路分解（同一口径；report-only）：\n");
-    printPairLine("estimator", "E_rt vs E_gt_SH9", GiGtPairStats{estimator.comparable,
+    giGtPrintPairLine("estimator", "E_rt vs E_gt_SH9", GiGtPairStats{estimator.comparable,
         estimator.relRms, estimator.globalRms, estimator.absMean, estimator.relP50,
         estimator.relP95, estimator.relMax,
         {estimator.chRelRms[0], estimator.chRelRms[1], estimator.chRelRms[2]}});
-    printPairLine("representation", "E_gt_SH9 vs E_direct", arm.representation);
-    printPairLine("total", "E_rt vs E_direct", arm.total);
-    // 口径提醒：这不是纯 SH9 截断。proc 的探针在 y=3.5~5.5（场景上方），像素在地面 ⟹
+    giGtPrintPairLine("representation", "E_gt_SH9 vs E_direct", arm.representation);
+    giGtPrintPairLine("total", "E_rt vs E_direct", arm.total);
+    // 口径提醒：这两条不是纯 SH9 截断。proc 的探针在 y=3.5~5.5（场景上方），像素在地面 ⟹
     // representation 同时含 **SH9 截断 + 探针网格的空间插值/可见性差**，长尾来自探针
-    // 看得见天空、像素被遮挡（或反之）。纯截断要在**同一探针位置**比 direct vs SH9（未做）。
+    // 看得见天空、像素被遮挡（或反之）。纯截断在**同一探针位置**比 direct vs SH9——打印在
+    // 紧跟的 per-probe 行（`gi_gt_truncation.cpp`）。
     std::printf("  ⚠ representation/total 在 proc 上同时含 **SH9 截断 + 探针网格空间插值**"
-                "（探针 y=3.5~5.5、像素在地面）——不是纯 SH9 截断；纯截断要同位置对拍。\n");
+                "（探针 y=3.5~5.5、像素在地面）——不是纯 SH9 截断；纯截断见下一行。\n");
 }
 
 }  // namespace RGL::imgqa

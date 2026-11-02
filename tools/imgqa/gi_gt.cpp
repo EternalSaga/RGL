@@ -23,6 +23,7 @@
 #include "gi_gt.h"
 
 #include "gi_gt_direct.h"  // 直接辐照度 GT 臂（三路分解的 representation/total）
+#include "gi_gt_truncation.h"  // 第四路：同位置探针 SH9 截断（纯截断，无网格插值）
 #include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName / kGridRayMultiplier / kGridRaysName
 #include "rtgi_hits.h"  // loadRtgiSceneFacts
 
@@ -215,6 +216,7 @@ struct GiGtRun {
     GiGtAccumulator acc;
     GiGtStats stats;
     GiGtDirectArm direct;
+    GiGtTruncationArm trunc;  ///< 第四路：同位置探针 SH9 截断
     uint64_t skippedFloor = 0;
     uint64_t skippedNonFinite = 0;
     size_t probesBytes = 0;
@@ -309,6 +311,8 @@ GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t
         // skipReason，estimator 读数不受影响。
         run.direct = giGtRunDirectArm(field, facts, run.layers, run.renderOrigin.data(), probes,
             raysHigh);
+        // 第四路与三路同一条范围门（fullyModeled）；bistro 在这里也返回 skipReason，不读盘。
+        run.trunc = giGtRunTruncationArm(facts, field.probes, probes, raysHigh);
     }
     return run;
 }
@@ -372,6 +376,7 @@ void printReport(const GiGtRun& run)
         s.bakeLumaMean, fixed4(s.bakeLumaP5).c_str(), fixed4(s.bakeLumaP95).c_str(),
         s.gtLumaMean, fixed4(s.gtLumaP5).c_str(), fixed4(s.gtLumaP95).c_str());
     giGtPrintTriple(s, run.direct);
+    giGtPrintTruncation(run.trunc);
     std::printf("  report-only：债-175 的验收百分比仍待 owner 拍板，本行不设阈值\n");
 }
 
@@ -438,6 +443,10 @@ int cmdGiGt()
                          {"reprRelRms", fixed4(run.direct.representation.relRms)},
                          {"totalRelRms", fixed4(run.direct.total.relRms)},
                          {"directArm", run.direct.ran ? "ran" : "skip"},
+                         {"truncArm", run.trunc.ran ? "ran" : "skip"},
+                         {"truncRelRms", fixed4(run.trunc.truncationTotal.relRms)},
+                         {"truncGlobalRms", fixed4(run.trunc.truncationTotal.globalRms)},
+                         {"truncSkyRelRms", fixed4(run.trunc.truncation.relRms)},
                          {"surfRelRms", fixed4(run.stats.surfRelRms)},
                          {"skyFraction", fixed4(run.stats.skyFractionRms)}},
         vs);

@@ -444,6 +444,12 @@ add_executable(imgqa
     # 直接臂的**输入布局层**（三张落盘表 → 类型化记录 + 尺寸/方向/格点守卫）。与积分层分 TU：
     # 本层坏在“读错文件/布局漂了”，积分层坏在“可见性/权重”——排查路径不重叠。
     gi_gt_direct_io.cpp
+    # `gi-gt` 第四路 = **同位置探针 SH9 截断**（`gi_gt_truncation.{h,cpp}`）：取每枚探针
+    # 自己的位置与自己的 `rt_gt_sky_cells`，在共享的 10 个 `rtgiL1Normals()` 上比
+    # `E_gt_SKY_SH9` vs 直接天空积分，把"纯 SH9 截断"从上一刀 per-pixel representation 的
+    # "网格空间放置"里分出来。缝 = 失效形态：per-pixel 臂坏在 G-buffer 解码/覆盖守卫/插值，
+    # 本层坏在探针坐标与 cell 配对/直接臂复用像素结果；读盘仍走 `gi_gt_direct_io.cpp`。
+    gi_gt_truncation.cpp
     gi_gt.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器

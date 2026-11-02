@@ -1,8 +1,8 @@
 // gi_gt_direct_io.cpp —— 直接辐照度 GT 臂的**输入布局层**实现（缝与理由 → gi_gt_direct_io.h）。
 //
-// 这一层只做「字节 → 类型化记录 + 布局守卫」，不做任何积分/可见性算术。三张表的文件名与
-// 记录尺寸的唯一出处：`rgl/rt_gt_dump.cppm`（samples / probes）与 `rgl/rtgi_bake_dump.cppm`
-// （rays）；本文件按字段偏移读，尺寸守卫在入口处逐条点名。
+// 这一层只做「字节 → 类型化记录 + 布局守卫」，不做任何积分/可见性算术。五张表的文件名与
+// 记录尺寸的唯一出处：`rgl/rt_gt_dump.cppm`（samples / probes / sky cells / total cells）与
+// `rgl/rtgi_bake_dump.cppm`（rays）；本文件按字段偏移读，尺寸守卫在入口处逐条点名。
 #include "gi_gt_direct_io.h"
 
 #include <algorithm>
@@ -117,6 +117,39 @@ std::vector<std::array<double, 3>> buildSlotColors(const RtgiSceneFacts& facts)
     return colors;
 }
 
+/// `rt_gt_sky_probes.bin` → probes×3 绝对坐标（尺寸守卫已在 verifyGtProbes 里做过一遍，这里
+/// 再按记录数切分；`probes×12` 是落盘契约，漂了就是读错文件）。
+std::vector<std::array<double, 3>> parseProbePos(const std::vector<uint8_t>& bytes, uint32_t probes)
+{
+    if (bytes.size() != static_cast<size_t>(probes) * kGtProbeBytes)
+        throw std::runtime_error("rt_gt_sky_probes.bin 字节数 " + std::to_string(bytes.size())
+            + " ≠ 探针数×12（" + std::to_string(static_cast<size_t>(probes) * kGtProbeBytes)
+            + "）——不是同一次 run 的产物");
+    std::vector<std::array<double, 3>> out(probes);
+    for (uint32_t p = 0; p < probes; ++p) {
+        const size_t o = static_cast<size_t>(p) * kGtProbeBytes;
+        for (int a = 0; a < 3; ++a)
+            out[p][static_cast<size_t>(a)] = static_cast<double>(readF32(bytes, o
+                + static_cast<size_t>(a) * 4u));
+    }
+    return out;
+}
+
+/// `rt_gt_sky_cells.bin` / `rt_gt_cells.bin` → probes×27 float（同一 `RtgiProbeGridCell`
+/// 布局；sky 档只含天空项，total 档 = 天空 + 命中面）。
+std::vector<float> parseGtCells(const std::vector<uint8_t>& bytes, uint32_t probes,
+    const char* what)
+{
+    const size_t want = static_cast<size_t>(probes) * 27u * 4u;
+    if (bytes.size() != want)
+        throw std::runtime_error(std::string(what) + " 字节数 " + std::to_string(bytes.size())
+            + " ≠ 探针数×108（" + std::to_string(want) + "）——不是同一次 run 的产物");
+    std::vector<float> out(static_cast<size_t>(probes) * 27u);
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = readF32(bytes, i * 4u);
+    return out;
+}
+
 }  // namespace
 
 GiGtDirectTables giGtReadDirectTables(const RtgiSceneFacts& facts, uint32_t probes, uint32_t rays,
@@ -129,15 +162,24 @@ GiGtDirectTables giGtReadDirectTables(const RtgiSceneFacts& facts, uint32_t prob
         readBytes(root / kGridRaysName, "烘焙方向表没落盘（网格烘焙没跑？）");
     const std::vector<uint8_t> gtProbes =
         readBytes(root / "rt_gt_sky_probes.bin", "GT 探针坐标没落盘（rtgi.reference 没开？）");
+    const std::vector<uint8_t> gtSkyCells =
+        readBytes(root / "rt_gt_sky_cells.bin", "GT 天空 cells 没落盘（rtgi.reference 没开？）");
+    const std::vector<uint8_t> gtTotalCells =
+        readBytes(root / "rt_gt_cells.bin", "GT 总传输没落盘（rtgi.reference 没开？）");
     GiGtDirectTables out;
     out.sky = parseSkySamples(skyBytes);
     out.rays = parseBounceRays(rayBytes, probes, rays, out.probeDirCheckSkipped);
     verifyGtProbes(gtProbes, probesBytes, probes);
+    out.probePos = parseProbePos(gtProbes, probes);
+    out.gtSkyCells = parseGtCells(gtSkyCells, probes, "rt_gt_sky_cells.bin");
+    out.gtTotalCells = parseGtCells(gtTotalCells, probes, "rt_gt_cells.bin");
     out.geom = rtgiBuildGeomView(facts);
     out.colors = buildSlotColors(facts);
     out.skyBytes = skyBytes.size();
     out.rayBytes = rayBytes.size();
     out.gtProbeBytes = gtProbes.size();
+    out.gtSkyCellsBytes = gtSkyCells.size();
+    out.gtTotalCellsBytes = gtTotalCells.size();
     return out;
 }
 

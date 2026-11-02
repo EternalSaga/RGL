@@ -13,9 +13,12 @@
 //  ⑤ 变异：天空 contrib 的 G 通道 ×1.1 ⟹ 该通道 E_sky 恰 ×1.1。
 //  ⑥ representation 阳性锚：δ 方向 + 常数天空 ⟹ SH9 求值与直接积分必须不相等（截断误差非零）。
 //  ⑦ 范围门：proc（fullyModeled=true）不跳过；bistro（glb 无闭式模型）必须明确打印第二阶段。
+//  ⑧ 第四路（同位置探针截断）：常数天空 ⟹ E_SH9 == E_sky == πL（差为 float cell 舍入级）；
+//     δ 天空 ⟹ 截断非零；探针位置挪 1 m ⟹ 直接天空积分变（证明它吃位置、不复用像素结果）。
 #include "selftest.h"
 
 #include "gi_gt_direct.h"
+#include "gi_gt_truncation.h"
 #include "rtgi_grid.h"
 #include "rtgi_hits.h"
 #include "selftest_rtgi_grid_common.h"
@@ -112,9 +115,18 @@ void checkPairStats(Checker& c)
 
 }  // namespace
 
+// 第四路子检查（非 `testXxx`：不占 `cmdSelftest` 的路由位，挂在本文件对应的直接臂测试里跑，
+// 同 `checkPairStats` 的先例）。前向声明只为让缓存/顺序无关；定义在本文件末尾。
+void checkRtgiL1Normals(Checker& c);
+void checkGiGtTruncationConstantSky(Checker& c);
+void checkGiGtTruncationPositiveAnchor(Checker& c);
+void checkGiGtTruncationPosition(Checker& c);
+
 void testGiGtDirectUniformSky(Checker& c)
 {
     checkPairStats(c);
+    checkRtgiL1Normals(c);
+    checkGiGtTruncationConstantSky(c);
     const std::vector<RtgiInstanceGeom> geom;
     const std::vector<std::array<double, 3>> colors = colorTable(1.0, 1u);
     {
@@ -179,6 +191,7 @@ void testGiGtDirectOcclusion(Checker& c)
     const GiGtDirectSample e = giGtDirectAt(empty, p, n);
     c.chk("gi-gt 直接臂：无几何 ⟹ E_bounce 恰 0、E_sky > 0（visible 取反会红在这一条）",
         e.eBounce[0] == 0.0 && e.eSky[0] > 0.0);
+    checkGiGtTruncationPosition(c);
 }
 
 void testGiGtDirectCap(Checker& c)
@@ -270,6 +283,7 @@ void testGiGtDirectMutationAndAnchor(Checker& c)
     const double rel = std::abs(eSh9[0] - direct.eSky[0]) / std::max(direct.eSky[0], 1e-6);
     c.chk("gi-gt 直接臂阳性锚：δ 天空的 SH9 求值 ≠ 直接积分（representation 非零）",
         rel > 0.5, std::to_string(rel));
+    checkGiGtTruncationPositiveAnchor(c);
 }
 
 void testGiGtDirectRangeGate(Checker& c)
@@ -290,6 +304,134 @@ void testGiGtDirectRangeGate(Checker& c)
     c.chk("gi-gt 直接臂范围门：跳过路径打印「直接 GT 臂：跳过」且不抛（estimator 仍可读）",
         out.find("直接 GT 臂：跳过") != std::string::npos
             && out.find("第二阶段") != std::string::npos);
+}
+
+// ── 第四路：同位置探针 SH9 截断（`gi_gt_truncation.cpp`）────────────────────────
+
+void checkRtgiL1Normals(Checker& c)
+{
+    const auto normals = rtgiL1Normals();
+    c.chk("rtgiL1Normals：恰好 10 条（rtgi-grid L1 与 gi-gt 截断臂共用同一份）",
+        normals.size() == 10u);
+    double worstUnit = 0.0;
+    for (const auto& n : normals) {
+        const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        worstUnit = std::max(worstUnit, std::abs(len - 1.0));
+    }
+    c.chk("rtgiL1Normals：全部单位长度", worstUnit < 1e-15, std::to_string(worstUnit));
+    const double axes[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1},
+        {0, 0, -1}};
+    bool axesExact = true;
+    for (int i = 0; i < 6; ++i)
+        for (int k = 0; k < 3; ++k)
+            axesExact = axesExact && normals[i][static_cast<size_t>(k)] == axes[i][k];
+    c.chk("rtgiL1Normals：前 6 条逐位 = ±x/±y/±z", axesExact);
+    const double tet[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
+    const double s = 1.0 / std::sqrt(3.0);
+    bool tetExact = true;
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k)
+            tetExact = tetExact && normals[6 + i][static_cast<size_t>(k)] == tet[i][k] * s;
+    c.chk("rtgiL1Normals：后 4 条 = (1,±1,±1)/√3（同一归一化常数）", tetExact);
+}
+
+namespace {
+
+/// 常数天空的精确 SH9（只 l0 非零）：radiance L ⟹ c0 = 2L√π，`rtgiIrradianceAt` 给 πL。
+void constantSkyCell(float cell[27], double l)
+{
+    for (int i = 0; i < 27; ++i)
+        cell[i] = 0.0f;
+    const double c0 = 2.0 * l * std::sqrt(kDirectTestPi);
+    for (int ch = 0; ch < 3; ++ch)
+        cell[ch] = static_cast<float>(c0);
+}
+
+}  // namespace
+
+void checkGiGtTruncationConstantSky(Checker& c)
+{
+    // 三路统计的 GiGtPair 口径已在 checkPairStats 里与 estimator 逐位对拍；本层吃的正是
+    // 同一对函数（giGtPairAccumulate/giGtPairFinish），这里再走一遍常数场验证数值为 0。
+    const std::vector<RtgiInstanceGeom> geom;
+    const auto colors = colorTable(1.0, 1u);
+    float cell[27] = {};
+    constantSkyCell(cell, 1.0);
+    GiGtPairAccumulator acc;
+    double worstSh9 = 0.0;
+    double worstDirect = 0.0;
+    for (const auto& n : rtgiL1Normals()) {
+        // 单方向天空表（方向 = 该法向，权重 = πL）：对这条法向它是 πL 的**精确**求积夹具。
+        // 表必须活到 `giGtDirectAt` 调用之后（`GiGtDirectInput` 只持指针，不持有）。
+        const std::vector<RtgiGtSkySample> sky = {{{n[0], n[1], n[2]},
+            {kDirectTestPi, kDirectTestPi, kDirectTestPi}}};
+        const std::vector<RtgiRay> rays = {RtgiRay{0.0f, 0.0f, 0.0f,
+            static_cast<float>(n[0]), static_cast<float>(n[1]), static_cast<float>(n[2])}};
+        const GiGtDirectInput in = directInput(sky, rays, geom, colors);
+        const double p[3] = {0.0, 0.0, 0.0};
+        const GiGtTruncPoint pt = giGtTruncationAt(in, p, cell, n.data());
+        for (int ch = 0; ch < 3; ++ch) {
+            worstSh9 = std::max(worstSh9,
+                std::abs(pt.eSh9[ch] - kDirectTestPi) / kDirectTestPi);
+            worstDirect = std::max(worstDirect,
+                std::abs(pt.eDirectSky[ch] - kDirectTestPi) / kDirectTestPi);
+        }
+        giGtPairAccumulate(acc, pt.eSh9, pt.eDirectSky);
+    }
+    const GiGtPairStats stats = giGtPairFinish(acc);
+    // 容差 = float32 cell 的舍入（~1e-7）；"差为 0"在这里的可实现形态就是这一量级。
+    c.chk("gi-gt 截断臂：常数天空（只 l0）⟹ E_SH9 == πL（float cell 舍入内）", worstSh9 < 1e-5,
+        std::to_string(worstSh9));
+    c.chk("gi-gt 截断臂：常数天空（单方向精确求积）⟹ E_sky_dir == πL", worstDirect < 1e-12,
+        std::to_string(worstDirect));
+    c.chk("gi-gt 截断臂：常数天空 ⟹ 截断统计 relRms == 0（同位置同场，差为 0）",
+        stats.relRms < 1e-5, std::to_string(stats.relRms));
+}
+
+void checkGiGtTruncationPositiveAnchor(Checker& c)
+{
+    const std::vector<RtgiInstanceGeom> geom;
+    const auto colors = colorTable(1.0, 1u);
+    // δ 天空：+y 一条强样本。cell 由这条样本直接投影（非带限）⟹ SH9 截断必然非零。
+    std::vector<RtgiGtSkySample> sky;
+    std::vector<RtgiRay> rays;
+    pushDir(sky, rays, 0.0, 1.0, 0.0, 100.0);
+    float cell[27] = {};
+    for (const auto& s : sky)
+        for (int l = 0; l < 9; ++l) {
+            const double y = rtgiSh9Basis(l, s.dir);
+            for (int ch = 0; ch < 3; ++ch)
+                cell[static_cast<size_t>(l) * 3u + static_cast<size_t>(ch)] +=
+                    static_cast<float>(s.contrib[ch] * y);
+        }
+    const GiGtDirectInput in = directInput(sky, rays, geom, colors);
+    const double p[3] = {0.0, 0.0, 0.0};
+    const double n[3] = {0.0, 1.0, 0.0};  // 与 δ 同轴：直接积分 = 100，SH9 必然偏离
+    const GiGtTruncPoint pt = giGtTruncationAt(in, p, cell, n);
+    const double rel = std::abs(pt.eSh9[0] - pt.eDirectSky[0])
+        / std::max(std::abs(pt.eDirectSky[0]), 1e-6);
+    c.chk("gi-gt 截断臂阳性锚：δ 天空的 SH9 求值 ≠ 直接天空积分（截断非零）",
+        pt.eDirectSky[0] > 0.0 && rel > 0.01, std::to_string(rel));
+}
+
+void checkGiGtTruncationPosition(Checker& c)
+{
+    // 盒在探针上方；探针挪 1 m ⟹ 遮挡锥变 ⟹ 直接天空积分必须变（它真的吃位置）。
+    std::vector<RtgiInstance> inst = {gridTestBox(0u, 0.0, 1.0, 0.0, 0.5, 1.0)};
+    const auto geom = gridTestGeoms(inst);
+    std::vector<RtgiGtSkySample> sky;
+    std::vector<RtgiRay> rays;
+    pushUniformDirs(sky, rays, 1.0);
+    const GiGtDirectInput in = directInput(sky, rays, geom, colorTable(1.0, 1u));
+    float cell[27] = {};
+    const double n[3] = {0.0, 1.0, 0.0};
+    const double p0[3] = {0.0, 0.0, 0.0};
+    const double p1[3] = {1.0, 0.0, 0.0};
+    const GiGtTruncPoint a = giGtTruncationAt(in, p0, cell, n);
+    const GiGtTruncPoint b = giGtTruncationAt(in, p1, cell, n);
+    const double delta = std::abs(a.eDirectSky[0] - b.eDirectSky[0]);
+    c.chk("gi-gt 截断臂：探针挪 1 m ⟹ 直接天空积分改变（吃位置，不复用像素结果）",
+        delta > 1e-3, std::to_string(delta));
 }
 
 }  // namespace RGL::imgqa

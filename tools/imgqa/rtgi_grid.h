@@ -274,6 +274,11 @@ void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3]
 /// 不抄 shader 字面量）；selftest 用"常数辐亮度场 ⟹ E = πL（与 n 无关）"钉住卷积因子。
 void rtgiIrradianceAt(const float cell[27], const double n[3], double out[3]);
 
+/// `rtgi-grid` 的 L1 读数与 `gi-gt` 的同位置探针截断臂**共用**的 10 个固定法向：
+/// 前 6 条 = ±x/±y/±z（逐位轴单位向量），后 4 条 = 四面体斜向 (1,±1,±1)/√3（构造时归一化）。
+/// 顺序即两条仪器的"同一法向集"契约——各抄一份 = 两台仪器在无人察觉时漂开。
+[[nodiscard]] std::array<std::array<double, 3>, 10> rtgiL1Normals();
+
 /// 三带增益拟合的结果（`sh_band_gain` 的**最优全局值** + 拟合前后的辐照度域 RMS）。
 /// `rawRms` = 增益取 1 时的误差；`bestRms` = 最优全局三带增益后的残差——残差是**空间残差**，
 /// 任何全局旋钮都消不掉（要空间 GI/AO）。拟合跨探针×法向×通道，单一组增益（与 `ShBandGain`

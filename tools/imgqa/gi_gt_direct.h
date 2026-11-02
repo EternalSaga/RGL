@@ -116,6 +116,9 @@ void giGtPairAccumulate(GiGtPairAccumulator& acc, const double a[3], const doubl
 /// 结算；样本为 0 = 抛（不许把「没有分布」读成 0）。
 [[nodiscard]] GiGtPairStats giGtPairFinish(GiGtPairAccumulator& acc);
 
+/// 分布行的唯一格式（三路与同位置截断臂共用；两行：relRms/globalRms/|ΔE| 均值 + 分位数/逐通道）。
+void giGtPrintPairLine(const char* label, const char* relation, const GiGtPairStats& s);
+
 /// 范围门：`fullyModeled == true` ⇒ 空串；否则 = 明确跳过原因（调用方必须打印）。
 [[nodiscard]] std::string giGtDirectSkipReason(const RtgiSceneFacts& facts);
 

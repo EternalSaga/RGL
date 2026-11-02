@@ -31,25 +31,10 @@
 
 namespace RGL::imgqa {
 
-namespace {
+/// 10 个固定法向的类型（唯一取值出处 = `rtgiL1Normals()`）。
+using Normals10 = std::array<std::array<double, 3>, 10>;
 
-/// 10 个固定法向（6 轴 + 4 四面体斜向；单位向量，构造时归一化）。
-struct L1Normals {
-    double n[10][3] = {};
-    L1Normals()
-    {
-        const double axes[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1},
-            {0, 0, -1}};
-        for (int i = 0; i < 6; ++i)
-            for (int k = 0; k < 3; ++k)
-                n[i][k] = axes[i][k];
-        const double tet[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
-        const double s = 1.0 / std::sqrt(3.0);
-        for (int i = 0; i < 4; ++i)
-            for (int k = 0; k < 3; ++k)
-                n[6 + i][k] = tet[i][k] * s;
-    }
-};
+namespace {
 
 /// 相对误差的分母地板（辐照度是物理量、恒非负；地板只挡"某通道恰好为 0"的除零）。
 constexpr double kL1Floor = 1e-6;
@@ -134,7 +119,7 @@ double fitResidual(std::span<const std::array<double, 3>> band,
 }
 
 /// GT 自己的天空求积误差（无遮挡 vs 解析）——L1 阈值下界。
-void reportQuadrature(const Baseline& b, const L1Normals& normals)
+void reportQuadrature(const Baseline& b, const Normals10& normals)
 {
     const float* unocc = reinterpret_cast<const float*>(b.gtUnoccBytes.data());
     const float* analytic = reinterpret_cast<const float*>(b.gtAnalyticBytes.data());
@@ -143,8 +128,8 @@ void reportQuadrature(const Baseline& b, const L1Normals& normals)
     size_t q = 0;
     for (int j = 0; j < 10; ++j) {
         double eU[3], eA[3];
-        rtgiIrradianceAt(unocc, normals.n[j], eU);  // 全探针相同，取第 0 枚
-        rtgiIrradianceAt(analytic, normals.n[j], eA);
+        rtgiIrradianceAt(unocc, normals[j].data(), eU);  // 全探针相同，取第 0 枚
+        rtgiIrradianceAt(analytic, normals[j].data(), eA);
         for (int ch = 0; ch < 3; ++ch) {
             const double denom = std::max(std::abs(eA[ch]), kL1Floor);
             const double rel = std::abs(eU[ch] - eA[ch]) / denom;
@@ -159,7 +144,7 @@ void reportQuadrature(const Baseline& b, const L1Normals& normals)
 }
 
 /// IBL 空间残差：全局天空 SH（渲染器的漫反射 IBL）vs GT 含遮挡天空，拟合最优三带增益后的残差。
-void reportIbl(const Baseline& b, const L1Normals& normals, uint32_t probeCount)
+void reportIbl(const Baseline& b, const Normals10& normals, uint32_t probeCount)
 {
     const float* sky = reinterpret_cast<const float*>(b.gtSkyCellsBytes.data());
     const float* analytic = reinterpret_cast<const float*>(b.gtAnalyticBytes.data());
@@ -170,8 +155,8 @@ void reportIbl(const Baseline& b, const L1Normals& normals, uint32_t probeCount)
     for (uint32_t p = 0; p < probeCount; ++p) {
         for (int j = 0; j < 10; ++j) {
             double eS[3], B[3][3];
-            rtgiIrradianceAt(sky + static_cast<size_t>(p) * 27u, normals.n[j], eS);
-            irradianceBands(analytic, normals.n[j], B);
+            rtgiIrradianceAt(sky + static_cast<size_t>(p) * 27u, normals[j].data(), eS);
+            irradianceBands(analytic, normals[j].data(), B);
             for (int ch = 0; ch < 3; ++ch) {
                 band.push_back({B[0][ch], B[1][ch], B[2][ch]});
                 target.push_back(eS[ch]);
@@ -185,6 +170,22 @@ void reportIbl(const Baseline& b, const L1Normals& normals, uint32_t probeCount)
 }
 
 }  // namespace
+
+std::array<std::array<double, 3>, 10> rtgiL1Normals()
+{
+    std::array<std::array<double, 3>, 10> n{};
+    const double axes[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1},
+        {0, 0, -1}};
+    for (int i = 0; i < 6; ++i)
+        for (int k = 0; k < 3; ++k)
+            n[i][k] = axes[i][k];
+    const double tet[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
+    const double s = 1.0 / std::sqrt(3.0);
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k)
+            n[6 + i][k] = tet[i][k] * s;
+    return n;
+}
 
 void rtgiIrradianceBands(const float cell[27], const double n[3], double band[3][3])
 {
@@ -251,7 +252,7 @@ void reportGtL1(const GridCtx& c)
     // 阳性对照的同口径一侧：烘焙 **surface**（只含命中面），不是 total。
     const float* rtSurf = reinterpret_cast<const float*>(c.b->cellsHigh.data());
     const float* sf = reinterpret_cast<const float*>(c.b->gtBounceBytes.data());
-    const L1Normals normals;
+    const Normals10 normals = rtgiL1Normals();
     double rmsErr[10] = {};
     double maxErr = 0.0;
     double sumSurf = 0.0, sumSky = 0.0;
@@ -259,10 +260,10 @@ void reportGtL1(const GridCtx& c)
     for (uint32_t p = 0; p < c.probeCount; ++p) {
         for (int j = 0; j < 10; ++j) {
             double eR[3], eG[3], eS[3], eF[3];
-            rtgiIrradianceAt(rt + static_cast<size_t>(p) * 27u, normals.n[j], eR);
-            rtgiIrradianceAt(gt + static_cast<size_t>(p) * 27u, normals.n[j], eG);
-            rtgiIrradianceAt(sf + static_cast<size_t>(p) * 27u, normals.n[j], eS);
-            rtgiIrradianceAt(rtSurf + static_cast<size_t>(p) * 27u, normals.n[j], eF);
+            rtgiIrradianceAt(rt + static_cast<size_t>(p) * 27u, normals[j].data(), eR);
+            rtgiIrradianceAt(gt + static_cast<size_t>(p) * 27u, normals[j].data(), eG);
+            rtgiIrradianceAt(sf + static_cast<size_t>(p) * 27u, normals[j].data(), eS);
+            rtgiIrradianceAt(rtSurf + static_cast<size_t>(p) * 27u, normals[j].data(), eF);
             for (int ch = 0; ch < 3; ++ch) {
                 const double denom = std::max(std::abs(eG[ch]), kL1Floor);
                 const double rel = std::abs(eR[ch] - eG[ch]) / denom;

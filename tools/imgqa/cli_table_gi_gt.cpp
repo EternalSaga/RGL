@@ -43,6 +43,11 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "total（E_rt vs E_direct）。representation 为 0 = 直接臂接错（接线自检，抛）；"
                 "直接臂需要闭式几何，bistro（facts.fullyModeled=false）明确跳过并点名"
                 "「需要 GPU 逐像素路径（第二阶段）」，estimator 读数不受影响。",
+                "第四路（同位置探针 SH9 截断）：取每枚探针**自己的位置与自己的 cell**，在 "
+                "`rtgiL1Normals()` 的 10 个共享法向上比 E_gt_SH9 vs 直接积分——把「纯 SH9 截断」"
+                "从像素位置的探针网格空间放置里分出来。`per-probe` 用总传输场（与 representation "
+                "同场可直接对比），`per-probe-sky` 用天空子场（朝下法向 E_sky≈0，相对 RMS 会被"
+                "分母地板放大，看 p50/globalRms）。两条都是 report-only。",
                 "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
                 "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
                 "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"
