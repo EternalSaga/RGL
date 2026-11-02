@@ -1,5 +1,6 @@
 module;
 #include <fmt/format.h>  // 文件名与汇总行拼装
+#include <glm/glm.hpp>   // glm::dvec3（落盘边界把 RT 原点加回射线原点）
 export module rt_gt:dump;
 
 /**
@@ -58,13 +59,24 @@ struct GtDumpResult {
 /**
  * 落两份原始事实（rays + hits）。🔴 文件名与探针那两份**只差前缀**，布局逐字节相同——
  * 对拍判据吃的就是"同布局、不同派发路径"这两份东西。
+ *
+ * 债-164：GPU 吃的是 RT 原点空间的射线；本函数在落盘边界把 `rtOrigin` 加回射线原点
+ * （double 相加后收窄），使 `rt_gt_rays.bin` 与 `rtgi_probe_rays.bin` / `rtgi_grid_rays.bin`
+ * 的坐标契约保持一致（都是绝对层）。方向与 distanceT 平移不变。
+ * @param rtOrigin RT 原点（= `RtGtInput::rtOrigin`）
  * @return 失败清单 + 写入/跳过计数 + 两份 bin 的字节数（汇总行要报字节数，不是只报文件名）
  */
 GtDumpResult dumpGtOutputs(const std::vector<RtgiProbeRay>& rays,
-	const std::vector<RtgiProbeHit>& hits) {
+	const std::vector<RtgiProbeHit>& hits, const glm::dvec3& rtOrigin) {
 	GtDumpResult out;
 	out.raysBytes = static_cast<uint64_t>(asBytes(rays).size());
 	out.hitsBytes = static_cast<uint64_t>(asBytes(hits).size());
+	std::vector<RtgiProbeRay> absoluteRays = rays;
+	for (auto& ray : absoluteRays) {
+		ray.originX = static_cast<float>(static_cast<double>(ray.originX) + rtOrigin.x);
+		ray.originY = static_cast<float>(static_cast<double>(ray.originY) + rtOrigin.y);
+		ray.originZ = static_cast<float>(static_cast<double>(ray.originZ) + rtOrigin.z);
+	}
 	// 两件共用一个 changed 出参：每次调用都先被重置，读的是"这一次"的结果，不会串味。
 	bool changed = false;
 	const auto tally = [&](const char* name, bool ok) {
@@ -73,7 +85,7 @@ GtDumpResult dumpGtOutputs(const std::vector<RtgiProbeRay>& rays,
 		else
 			++(changed ? out.written : out.skipped);
 	};
-	tally("rt_gt_rays.bin", writeIfChanged("rt_gt_rays.bin", asBytes(rays), changed));
+	tally("rt_gt_rays.bin", writeIfChanged("rt_gt_rays.bin", asBytes(absoluteRays), changed));
 	tally("rt_gt_hits.bin", writeIfChanged("rt_gt_hits.bin", asBytes(hits), changed));
 	return out;
 }

@@ -19,9 +19,8 @@
 // `tests/test_rtgi_probe.cppm` 独立钉住（不抄 schema 也不抄生成物）。schema 只是提取清单 +
 // 交叉校验：写错不会生成出错位的结构体，只会拒绝生成。
 
-/// 一条主射线（24B，绝对空间）。origin 与 dir 都是**探针 CPU 侧生成**的（刀 4 的射线不来自
-/// 光栅的 eyePos——🔴 TLAS 住绝对空间、光栅住相对空间的硬约束 → `docs/rtgi批2_场景TLAS.md` §1.6，
-/// 刀 4b 吃光栅那份时才咬人）。dir 归一化 ⟹ 命中距离就是米。
+/// 一条主射线（24B，**RT 原点空间**——与 TLAS 同一空间，债-164；落盘那份由 C++ 边界加回
+/// 绝对空间给闭式侧）。origin 与 dir 都是**探针 CPU 侧生成**的。dir 归一化 ⟹ 命中距离就是米。
 struct RtgiProbeRay
 {
     float originX;  // @0

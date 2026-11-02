@@ -342,7 +342,9 @@ export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg);
  * `RtAssembly` 取 TLAS 设备地址/尺寸/实例数，从 registry ctx 取相机（`Camera`）与渲染尺寸，
  * 喂给 `RtgiProbe::run`。门关 = 调用点整条不进（不建 shader object、不领 heap 槽、不 dispatch）。
  *
- * 🔴 调用时序契约：`buildSceneTlas` **之后**（探针吃 TLAS 设备地址，那要 TLAS 建好才有）。
+ * 🔴 债-164：eye/target 先经 `toRelative` 减 `rtAssembly.rtOrigin()`（RT 原点空间）——
+ * 与 TLAS 实例矩阵同一个空间，不再有"绝对空间射线"的特殊路。
+ * 🔴 调用时序契约：`buildSceneTlas` **之后**（探针既吃 TLAS 设备地址、也吃它记下的 RT 原点）。
  * 探针失败（门关误调 / TLAS 未建 / 分配提交失败）→ **抛** std::runtime_error（与 BLAS/TLAS
  * 同一条启动期 fail-fast 契约：门是显式打开的，追不出命中就是坏了，不许静默降级成"没追"）。
  * @param probe 探针（调用方保证其存活期；须与 rtAssembly 同作用域、声明在其后）
@@ -367,10 +369,11 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  * @param rg 场景 registry（只读 view<MeshRef, MaterialRef>）
  * @param assets 资产表（材质 baseColor 的单一数据源）
  * @param runtime 运行配置（`rtgi.grid` 网格参数，决定 F）
+ * @param skyHdr 环境 HDR 路径（= `scene.lua` 的 `environment.hdr`；债-172 miss 回落的天空表）
  * @param tMax 射线远界（= `Camera::farPlane`，与刀 4 探针同源）
  */
 export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
-	AssetTable& assets, const RuntimeConfig& runtime, float tMax);
+	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
 
 /**
  * RTGI GT 刀 6-A：门开（`rtgi.reference`）时跑一次启动期 **RT pipeline** 追射线。从 registry ctx

@@ -146,11 +146,16 @@ std::expected<VmaBuffer, Error> writeInstanceBuffer(const vk::raii::Device& devi
 }  // namespace（TLAS 流私有 helper：只 buildTlas 用，留匿名 namespace = TU 内部链接）
 
 /**
- * 建**一枚** TLAS（批 2 刀 3）。六步：核对设备上限 → 排布（决定 A）→ 实例数组 CPU 直写 →
- * 查尺寸 + 复用 scratch → 录制并提交（自带一次 wait）→ 记账 + 打汇总行。
+ * 建**一枚** TLAS（批 2 刀 3）。六步：核对设备上限 → 排布（决定 A + 减 RT 原点）→ 实例数组
+ * CPU 直写 → 查尺寸 + 复用 scratch → 录制并提交（自带一次 wait）→ 记账 + 打汇总行。
  * 各步的 VUID 与红线写在各自那一行旁边（本函数的每一"步"都是一条独立的失效面）。
+ *
+ * 🔴 债-164：`origin` = 构建时刻的相机位置（装配层给），实例矩阵在 `placeTlasInstances` 里
+ * 经 `toRelative` 减掉它 ⟹ TLAS 与光追消费者的射线/AABB **同一个空间**。此前 TLAS 住绝对
+ * float32 而光栅住相对坐标，世界坐标一大就"光栅画得准、射线打不准"。
  */
-std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDesc> instances) {
+std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDesc> instances,
+	const glm::dvec3& origin) {
 	auto& self = *impl;
 	// 三条调用次序契约（门关 / 早于 submitBuilds / 被调第二次）→ `Impl::checkTlasContract`
 	if (auto contract = self.checkTlasContract(instances.size()); !contract)
@@ -165,7 +170,8 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 				"rtgi: TLAS 实例数 {} 超过设备上限 maxInstanceCount={}（不截断：截断 = 一部分几何"
 				"在射线世界里静默不存在）", instances.size(), props.maxInstanceCount)});
 		// ② 排布（决定 A）：下标 = objectSlot，逐槽填该资产的 BLAS 设备地址。三条拒绝住在纯函数里。
-		auto placed = placeTlasInstances(instances, self.blasAddresses);
+		//    空间换算也在里面（`toRelative(world, origin)`）——TLAS 与光追消费者住同一个 RT 原点空间。
+		auto placed = placeTlasInstances(instances, self.blasAddresses, origin);
 		if (!placed)
 			return std::unexpected(std::move(placed).error());
 		// ③ 实例数组：host-visible buffer + CPU 直写（无 staging，先例 meshlet_geometry）。
@@ -219,6 +225,9 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		self.instanceBuffer = std::move(*buffer);
 		self.instanceBytes = sizeof(vk::AccelerationStructureInstanceKHR) * placed->size();
 		self.tlasBackingBytes = sizes.accelerationStructureSize;
+		// 🔴 RT 原点与实例矩阵同一次成功构建落地：两者必须来自同一个 `origin`，否则消费者
+		// 减的是另一个数（射线与几何差一个平移，画面照样"看着像对的"）。
+		self.rtOrigin = origin;
 		// 🔴 查 TLAS 设备地址（全仓第一次——此前只有 BLAS 查过，见 `recordBlasAddress`）。刀 4 探针
 		// 把它写进 descriptor heap 的 AS 描述符（`pAddressRange.pAddress`）来 traceRayInline。
 		// raii 入口名**去掉了 `Device`**：`getAccelerationStructureAddressKHR(…InfoKHR)`。句柄一存在
@@ -249,9 +258,11 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 			// （maxInstanceCount / maxGeometryCount / maxPrimitiveCount 此前全仓零落盘读数）。
 			// 耗时口径 = 进入 buildTlas → 本次 wait 返回（含排布、CPU 直写、尺寸查询与那次 GPU 往返）。
 			logger->info("rtgi: TLAS 装配 {} 实例 / backing={} B / 实例数组={} B / 耗时 {:.2f} ms"
+				" / RT 原点=({:.3f}, {:.3f}, {:.3f})"
 				" / 设备上限 maxInstanceCount={} maxGeometryCount={} maxPrimitiveCount={}",
 				placed->size(), self.tlasBackingBytes, self.instanceBytes,
-				toMs(steadyNowNs() - self.tlasStartNs), props.maxInstanceCount,
+				toMs(steadyNowNs() - self.tlasStartNs), self.rtOrigin.x, self.rtOrigin.y,
+				self.rtOrigin.z, props.maxInstanceCount,
 				props.maxGeometryCount, props.maxPrimitiveCount);
 		}
 		return {};
@@ -264,6 +275,11 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 
 uint64_t RtAssembly::tlasDeviceAddress() const {
 	return impl->tlasAddress;
+}
+
+const glm::dvec3& RtAssembly::rtOrigin() const {
+	// 未建 = 零向量（绝对空间），与 toRelative(·, {}) 的恒等语义同形；消费者无条件减它也不会错。
+	return impl->rtOrigin;
 }
 
 uint64_t RtAssembly::tlasSize() const {

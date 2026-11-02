@@ -365,8 +365,14 @@ struct RtAssembly::Impl {
 	 * 这是全仓第一次查 TLAS 设备地址（此前只有 BLAS 查过，见 `recordBlasAddress`）。
 	 */
 	uint64_t tlasAddress = 0;
-	/** 真正建进 TLAS 的世界矩阵表（🔴 下标 = objectSlot）；决定 B 的首帧对账读它。 */
+	/** 真正建进 TLAS 的世界矩阵表（🔴 下标 = objectSlot；**RT 原点空间**）；决定 B 的首帧对账读它。 */
 	std::vector<glm::mat4> tlasWorldBySlot;
+	/**
+	 * **RT 原点**（`buildTlas` 收到的那一个；未建 = (0,0,0)）。
+	 * TLAS 实例矩阵与所有光追消费者的射线/AABB 都住这个空间；`rtOrigin()` 出口读它。
+	 * 零值 = 绝对空间（门关态 / 未建 TLAS），与 `toRelative(·, {})` 的恒等语义一致。
+	 */
+	glm::dvec3 rtOrigin{0.0};
 	/** `buildTlas` 的起点时刻（汇总行的耗时基准）。 */
 	uint64_t tlasStartNs = 0;
 

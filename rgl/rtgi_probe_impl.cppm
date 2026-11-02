@@ -192,7 +192,7 @@ void emitBarrier(vk::raii::CommandBuffer& cmd, vk::PipelineStageFlags2 srcStage,
 }
 
 /**
- * 逐像素生成主射线（接口纯函数 `probeRayBasis` + `probeRayAt` 的批量封装；绝对空间）。
+ * 逐像素生成主射线（接口纯函数 `probeRayBasis` + `probeRayAt` 的批量封装；**RT 原点空间**）。
  * @return width·height 条射线（row-major，下标 = y·width + x；与 PPM 行序同构）
  */
 std::vector<RtgiProbeRay> generateRays(const RtgiProbeInput& input) {
@@ -264,7 +264,8 @@ struct ProbeDumpResult {
  * @return 失败清单 + 写入/跳过计数
  */
 ProbeDumpResult dumpProbeOutputs(const std::vector<RtgiProbeRay>& rays,
-	const std::vector<RtgiProbeHit>& hits, uint32_t w, uint32_t h) {
+	const std::vector<RtgiProbeHit>& hits, uint32_t w, uint32_t h,
+	const glm::dvec3& rtOrigin) {
 	ProbeDumpResult out;
 	// 四件共用一个 changed 出参：每次调用都先被重置，读的是"这一次"的结果，不会串味。
 	bool changed = false;
@@ -289,8 +290,16 @@ ProbeDumpResult dumpProbeOutputs(const std::vector<RtgiProbeRay>& rays,
 		}, changed));
 	// 原始事实（刀 4b 消费）：两条 bin 与 GPU 两侧吃的/写的字节逐字相同（结构体直存——布局由反射
 	// 生成物钉死，两侧 sizeof/offsetof 同源，不存在"抄一份文本格式"的第三个真相源）。
+	// 债-164：GPU 吃 RT 原点空间的射线，落盘边界加回绝对空间（`rtgi_probe_rays.bin` 与
+	// `rt_gt_rays.bin` / `rtgi_grid_rays.bin` 的坐标契约一致；方向/距离平移不变）。
+	std::vector<RtgiProbeRay> absoluteRays = rays;
+	for (auto& ray : absoluteRays) {
+		ray.originX = static_cast<float>(static_cast<double>(ray.originX) + rtOrigin.x);
+		ray.originY = static_cast<float>(static_cast<double>(ray.originY) + rtOrigin.y);
+		ray.originZ = static_cast<float>(static_cast<double>(ray.originZ) + rtOrigin.z);
+	}
 	tally("rtgi_probe_rays.bin",
-		writeIfChanged("rtgi_probe_rays.bin", asBytes(rays), changed));
+		writeIfChanged("rtgi_probe_rays.bin", asBytes(absoluteRays), changed));
 	tally("rtgi_probe_hits.bin",
 		writeIfChanged("rtgi_probe_hits.bin", asBytes(hits), changed));
 	return out;
@@ -582,7 +591,7 @@ std::expected<void, Error> RtgiProbe::run(const RtgiProbeInput& input) {
 	const uint32_t pixelCount = input.width * input.height;
 	const vk::DeviceSize rayBytes = sizeof(RtgiProbeRay) * pixelCount;
 	const vk::DeviceSize hitBytes = sizeof(RtgiProbeHit) * pixelCount;
-	// ① 射线在 CPU 生成（绝对空间；🔴 本刀不做"相对→绝对"加法，理由见接口类注释 + §1.6）。
+	// ① 射线在 CPU 生成（**RT 原点空间**：装配层已用 toRelative 减过 rtOrigin，本模块不再做减法）。
 	const auto rays = generateRays(input);
 	try {
 		if (auto prepared = self.prepare(input, rays, rayBytes, hitBytes); !prepared)
@@ -592,11 +601,15 @@ std::expected<void, Error> RtgiProbe::run(const RtgiProbeInput& input) {
 			return std::unexpected(std::move(readback).error());
 		// 中心像素 = (width/2, height/2)（默认网格 = 接口常数）。
 		const uint32_t centerIdx = (input.height / 2u) * input.width + (input.width / 2u);
-		const auto stats = analyzeProbeHits(*readback, rays, centerIdx, input.eye.y,
+		// 🔴 闭式判据的地面在绝对层 y=0：把相对 eyeY 加回 rtOrigin.y（射线方向/距离平移不变，
+		// 所以期望 t 不变）。用相对 eyeY 会让这一支退化成"不适用"，而汇总行照样打完。
+		const double absoluteEyeY = input.eye.y + input.rtOrigin.y;
+		const auto stats = analyzeProbeHits(*readback, rays, centerIdx, absoluteEyeY,
 			input.instanceCount);
 		self.hits = stats.hits;
 		self.initialized = true;
-		const auto dumped = dumpProbeOutputs(rays, *readback, input.width, input.height);
+		const auto dumped = dumpProbeOutputs(rays, *readback, input.width, input.height,
+			input.rtOrigin);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: probe 落盘失败（{}）——判据读图/对拍没东西可读，"
 				"检查 CWD 可写", dumped.failed);

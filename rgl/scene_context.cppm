@@ -895,12 +895,14 @@ export struct WetAnchor {
  * TLAS 实例的世界矩阵快照（registry context，RTGI 批 2 刀 3 决定 B）。
  *
  * ## 它存在的全部理由：把"静默分叉"变成"出声"
- * TLAS 实例取的是 `Transform::absolute`（注册期定型的**静态**真相源，**绝对空间**），而光栅每帧吃的是
+ * TLAS 实例取的是 `Transform::absolute`（注册期定型的**静态**真相源）经
+ * `toRelative(·, rtOrigin)` 搬进 **RT 原点空间**（债-164 起；`rtOrigin` = 构建时刻的相机位置，
+ * 随 `buildTlas` 记进 `RtAssembly`）。光栅每帧吃的是
  * `RenderListState::matrices[slot]` = `toRelativeModel(spin.matrix, tf.absolute, origin.position)`
- * （**减过渲染原点的相对空间**）。所以两份**天然差一个渲染原点平移**（出厂 `coordinate.rebase`
- * 默认门开，本机实测原点 `(1.102, 0.750, 1.047)`），那是**按设计的事实**、不是坏了 —— 刀 4 必须
- * 把原点加回射线原点，否则 GI 整体偏移（硬约束 → `docs/rtgi批2_场景TLAS.md` §1.6）。
- * ⟹ 首帧的逐槽对账**扣掉这一个已知平移**、只对**残差**出声（残差 ≠ 0 才是真分叉：spin 开 /
+ * （**减过渲染原点**的相对空间）。两个空间各由自己的消费者声明原点：`rtOrigin` 是**未 snap**
+ * 的相机位置，`RenderOrigin::position` 是 snap 到级联纹素粒度的相机位置 ⟹ 两份之间仍差**一个
+ * 纯平移**（= `RenderOrigin::position − rtOrigin`，量级 ≤ 半个最粗纹素），这不是坏了。
+ * ⟹ 首帧的逐槽对账**补上这一个已知平移**、只对**残差**出声（残差 ≠ 0 才是真分叉：spin 开 /
  * 动态物体 / 资产变换算错）。判据与算法住 `coordinate_rebase::reconcileTlasTransforms`
  * （那里才有全仓唯一的那条减法），检查点 = `ecs` 帧循环 systems 链之后。
  *
@@ -913,8 +915,13 @@ export struct WetAnchor {
  * **门关 = 本 ctx 根本不 emplace = 检查零执行**（存在即生效）。
  */
 export struct RtgiTlasSnapshot {
-	/** 🔴 下标 = objectSlot；值 = 建 TLAS 实例时用的那份世界矩阵（float，已收窄，**绝对空间**）。 */
+	/** 🔴 下标 = objectSlot；值 = 建 TLAS 实例时用的那份世界矩阵（float，已收窄，**RT 原点空间**）。 */
 	std::vector<glm::mat4> worldBySlot;
+	/**
+	 * 上面那份矩阵所在的**空间原点**（= `RtAssembly::rtOrigin()`，构建时刻的相机位置，绝对层）。
+	 * 对账拿它与 `RenderOrigin::position` 求差（double 域）得到两份空间之间的那一个纯平移。
+	 */
+	glm::dvec3 origin{};
 };
 
 /**

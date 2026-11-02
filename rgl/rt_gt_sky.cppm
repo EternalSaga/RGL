@@ -448,7 +448,9 @@ std::expected<GtSkyCpuInputs, Error> buildGtSkyCpuInputs(const RtGtSkyInput& inp
 		logger->info("rtgt sky: 解析 c0 RGB=({:.6f},{:.6f},{:.6f})（projectRadianceSH9，"
 			"无遮挡/无 intensity；R 通道可直接与 rtgi_sky_ref.py 的 ana[0][0] 对读）",
 			out.analytic[0].x, out.analytic[0].y, out.analytic[0].z);
-	// 探针坐标：与烘焙同一份纯函数 + 同一份配置（不另存一份坐标）
+	// 探针坐标：与烘焙同一份纯函数 + 同一份配置（不另存一份坐标）。GPU 记录吃相对坐标；
+	// 落盘那三份（probeXyz）加回绝对空间（债-164：与 rtgi_grid_probes.bin 同一契约，
+	// 闭式侧按绝对几何对账；平移不改变可见性/命中）。
 	const auto probePositions = gridProbePositions(input.params);
 	if (probePositions.empty())
 		return std::unexpected(Error{ErrorCode::VulkanError, "rtgt sky: 探针网格为空（res 非法？）"});
@@ -456,9 +458,9 @@ std::expected<GtSkyCpuInputs, Error> buildGtSkyCpuInputs(const RtGtSkyInput& inp
 	out.sampleRecs = packGtSkySamples(out.batches);
 	out.probeXyz.reserve(probePositions.size() * 3);
 	for (const auto& p : probePositions) {
-		out.probeXyz.push_back(static_cast<float>(p.x));
-		out.probeXyz.push_back(static_cast<float>(p.y));
-		out.probeXyz.push_back(static_cast<float>(p.z));
+		out.probeXyz.push_back(static_cast<float>(p.x + input.rtOrigin.x));
+		out.probeXyz.push_back(static_cast<float>(p.y + input.rtOrigin.y));
+		out.probeXyz.push_back(static_cast<float>(p.z + input.rtOrigin.z));
 	}
 	return out;
 }

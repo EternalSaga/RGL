@@ -31,7 +31,8 @@ struct RtGtSkySample
     float contribB;  // @20
 };
 
-/// 一枚探针的世界坐标（12B，**绝对空间**——TLAS 住绝对空间，同 rtgi_probe.slang 的射线原点）。
+/// 一枚探针的世界坐标（12B，**RT 原点空间**——与 TLAS/射线同一空间，债-164；落盘的 probeXyz
+/// 由 C++ 边界另加回绝对空间给闭式侧）。
 /// 坐标的唯一来源 = `rtgi_bake.cppm::gridProbePositions`（与烘焙同一份纯函数、同一份配置）。
 struct RtGtSkyProbe
 {

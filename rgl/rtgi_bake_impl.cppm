@@ -596,7 +596,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
 	const vk::DeviceSize uvBytes = sizeof(RtgiProbeGridUV)
 		* static_cast<vk::DeviceSize>(probeCount) * p.raysPerProbe * kGridRayMultiplier;
-	// ① 射线在 CPU 生成（golden 序列，绝对空间；决定 B：这批射线逐字节落盘供闭式侧重放）。
+	// ① 射线在 CPU 生成（golden 序列，**RT 原点空间**；决定 B：这批射线逐字节落盘供闭式侧重放，
+	//    落盘边界再加回绝对空间 → dumpGridOutputs）。
 	const auto rays = gridGenerateRays(p);
 	const auto probes = gridProbePositions(p);
 	try {
@@ -661,8 +662,8 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 		const std::vector<RtgiProbeGridMaskStat> maskStats(maskStatRaw,
 			maskStatRaw + input.instanceCount);
 		const bool maskDumped = dumpMaskStats(maskStats, input.instanceMasks);
-		const auto dumped = dumpGridOutputs(p, probes, rays, hitInst, uvRecs, cellsA->total,
-			cellsA->surface, cellsB->total, cellsB->surface);
+		const auto dumped = dumpGridOutputs(p, input.rtOrigin, probes, rays, hitInst, uvRecs,
+			cellsA->total, cellsA->surface, cellsB->total, cellsB->surface);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: grid 落盘失败（{}）——闭式对拍没东西可读，"
 				"检查 CWD 可写", dumped.failed);

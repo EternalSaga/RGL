@@ -44,8 +44,10 @@ export import :mask;
  *
  * ## 落盘契约（工具 `imgqa rtgi-grid` 的读入面；五件全走 `writeIfChanged`）
  *
- *  · `rtgi_grid_probes.bin` = 探针数 × 3×float32（世界坐标，**绝对空间**，格点序 = `gridProbeIndex`）
- *  · `rtgi_grid_rays.bin`   = 探针数 × 4R × `RtgiProbeRay`（24B，决定 B：闭式侧**重放这批射线**）
+ *  · `rtgi_grid_probes.bin` = 探针数 × 3×float32（世界坐标，**绝对空间**——GPU 侧吃相对空间，
+ *    落盘边界把 RT 原点加回，见 `dumpGridOutputs`；格点序 = `gridProbeIndex`）
+ *  · `rtgi_grid_rays.bin`   = 探针数 × 4R × `RtgiProbeRay`（24B，决定 B：闭式侧**重放这批射线**；
+ *    同样落绝对空间，理由同上）
  *  · `rtgi_grid_hits.bin`   = 探针数 × 4R × uint32（0 = miss，k+1 = instanceIndex k；逐射线
  *    命中事实 = 闭式侧"追交对不对"的逐条对拍面，刀 4b-1 的逐像素形态在网格里的等价物。
  *    两档各写各的，落盘在高档之后 ⟹ 文件 = 高档全量，低档判据读每探针前缀）
@@ -74,8 +76,10 @@ namespace RGL {
  * `RuntimeConfig::rtgiGrid*` 成员初始化，本 struct 的默认只是"未注入配置时的同值兜底"，
  * 装配层永远从 RuntimeConfig 显式构造它）。
  *
- * 🔴 AABB 是**绝对空间**（TLAS 住绝对空间，§1.6）且**显式写在场景配置里**——闭式侧解析
- * 同一份配置对账，不许任何一侧"自动算包围盒"（第二个来源，场景一改就漂）。
+ * 🔴 AABB 在**装配层**从同一份场景配置读出后，经 `toRelative(·, rtOrigin)` 换成 **RT 原点空间**
+ * （与 TLAS 实例矩阵同一个空间，债-164）；闭式侧解析的是**同一份配置的绝对值**，落盘的
+ * probes/rays 也会在边界加回绝对空间 ⟹ 两侧仍是同一个世界映射。不许任何一侧"自动算包围盒"
+ * （第二个来源，场景一改就漂）。
  */
 export struct RtgiGridParams {
 	glm::dvec3 aabbMin{-4.0, 0.5, -4.0};  ///< 下 corner（含）
@@ -172,8 +176,8 @@ export inline glm::vec3 gridGoldenRay(uint32_t i) {
 
 /**
  * 生成全部烘焙射线（**落盘顺序** = 探针主序 × 每探针 4R 条；低档吃每探针的前 R 条——
- * `rayStride` 进 push 就是这条布局的声明）。原点 = 探针世界坐标（绝对空间，🔴 本刀不做
- * 任何"相对→绝对"加法，同 rtgi_probe 接口注释 §1.6 那条硬约束）。
+ * `rayStride` 进 push 就是这条布局的声明）。原点 = 探针坐标（**RT 原点空间**，与 TLAS 同一空间；
+ * 落盘时由 `dumpGridOutputs` 加回绝对空间，追交的 distanceT/命中实例平移不变）。
  */
 export inline std::vector<RtgiProbeRay> gridGenerateRays(const RtgiGridParams& p) {
 	const auto probes = gridProbePositions(p);
@@ -240,8 +244,17 @@ export struct RtgiBakeInput {
 	 * 用途全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。默认关 = 交付路径不碰。
 	 */
 	bool debugEmitRgbCycle = false;
-	/** 网格参数（configs/runtime.lua `rtgi.grid`）。 */
+	/** 网格参数（configs/runtime.lua `rtgi.grid`；**RT 原点空间**——装配层用 `gridParamsFrom(runtime,
+	 *  rtOrigin)` 减过原点，与 TLAS 实例矩阵同一个空间）。 */
 	RtgiGridParams params;
+	/**
+	 * **RT 原点**（= `RtAssembly::rtOrigin()`；params/射线住这个空间，TLAS 也是）。
+	 *
+	 * 唯一用途 = **落盘边界把探针坐标与射线原点加回绝对空间**（probes.bin / rays.bin 的契约
+	 * 仍是绝对层，闭式侧按 `scene.lua` 的绝对几何重放；平移不改变 distanceT 与命中实例）。
+	 * 🔴 它**不进** GPU 计算路径（那侧吃的是 `params` 的相对坐标）。
+	 */
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	/** 射线远界（= `Camera::farPlane`，米；与刀 4 探针同源）。 */
 	float tMax = 0.0f;
 	/**

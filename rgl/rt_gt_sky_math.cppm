@@ -64,7 +64,8 @@ export inline std::vector<RtGtSkySample> packGtSkySamples(std::span<const SkySam
 
 /**
  * 探针坐标 → GPU 记录（dvec3 → 3×float，与烘焙 `narrowPositions` 同规：收窄只在边界做一次）。
- * @param in `rtgi_bake::gridProbePositions` 的产物（绝对空间）
+ * @param in `rtgi_bake::gridProbePositions` 的产物（**调用方给的 params 所在空间**；债-164 起
+ *        RT 链路给的是 RT 原点空间，落盘那份 probeXyz 另加回绝对空间）
  * @return 与输入同长、同序的 GPU 记录
  */
 export inline std::vector<RtGtSkyProbe> packGtSkyProbes(std::span<const glm::dvec3> in) {

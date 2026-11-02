@@ -73,6 +73,21 @@ module;
  * （断言残差 = 0）上**照样全绿** —— 只有反向那条（扣完原点还剩 0.25）拦得住它。反过来 N1
  * （根本没减原点）只有阳性锚点拦得住。**缺任意一条，另一条就是摆设。**
  *
+ * ### 🔴 第三轮变异实测（2026-11-02，债-164 空间统一之后；harness = `/tmp/opencode/mutate_b164b.py`，
+ * 日志 = `/tmp/opencode/b164_mutate2.log`）。每条都**构建成功**（rc=0）后跑
+ * `rgl_tests --test-case="rtgi TLAS*"`（10 例），还原后同过滤集 GREEN（rc=0）。
+ * 上面两表的行号/断言是**旧版测试文件**的，认本文；本轮按现行用例记。
+ *
+ * | # | 变异 | 红（/10 例）| 红在哪条断言 |
+ * |---|---|---|---|
+ * | P1 | 对账不补两份空间的原点差（`tlasRelative = tlasMatrix`）| 1 | 跨空间 `aligned.maxResidual == 0.0` —— 读到 0.25 |
+ * | P2 | 残差算成恒 0（`residual = 0.0`）| 4 | 原点=0 档的定位/确定性两处 + 反向 0.25 两条 + 跨空间「传零」+ spin —— 🔴 **同空间阳性锚点仍绿** |
+ * | P3 | `placeTlasInstances` 不减原点（退回 `glm::mat4(desc.world)`）| 1 | 「减 RT 原点」用例的 2.5/2.25/−0.5 与 1e8 精度锚 |
+ *
+ * 🔴 P2 再次印证同一件事：新加的「同空间正向」用例单独存在时，残差恒 0 的实现全绿；只有
+ * 「额外 0.25」反向与「跨空间传零」两条能拦。P1 则只有跨空间那条能拦（同空间两条本来就
+ * 不需要原点差）—— 这就是为什么跨空间用例必须入库，而不能只靠"我们记得两个原点不同"。
+ *
  * ## 已知覆盖缺口（写出来，别让「全绿」被读成「全验过」）
  *   · **位域"哪个值进哪个字段"没钉**：那五行具名赋值住在 `rt_assembly:impl`（实现分区，测试 import
  *     不到），而接口 unit 刻意不 import `rlvk`（那条"接口里没有 Vulkan 类型"的缝）。本文件能钉到的是
@@ -206,7 +221,7 @@ TEST_CASE("rtgi TLAS：实例数组下标 = objectSlot（乱序输入；世界�
 	};
 	// 两枚资产地址**刻意不同**（同值 = "查错资产"看不出来）
 	const std::array<uint64_t, 2> addresses{0x1000, 0x2000};
-	const auto placed = placeTlasInstances(descs, addresses);
+	const auto placed = placeTlasInstances(descs, addresses, glm::dvec3{});
 	REQUIRE(placed.has_value());
 	REQUIRE(placed->size() == 3u);  // 长度 = max(slot)+1，不是 descs.size() 的巧合（这里两者等）
 	CHECK((*placed)[0].blasAddress == 0x2000);  // slot 0 ← asset **1**
@@ -220,7 +235,7 @@ TEST_CASE("rtgi TLAS：实例数组下标 = objectSlot（乱序输入；世界�
 	const std::array<TlasInstanceDesc, 1> single{
 		TlasInstanceDesc{.objectSlot = 0, .assetId = 1, .world = translated(1.0)},
 	};
-	const auto one = placeTlasInstances(single, addresses);
+	const auto one = placeTlasInstances(single, addresses, glm::dvec3{});
 	REQUIRE(one.has_value());
 	CHECK(one->size() == 1u);
 	CHECK((*one)[0].blasAddress == 0x2000);
@@ -230,11 +245,42 @@ TEST_CASE("rtgi TLAS：实例数组下标 = objectSlot（乱序输入；世界�
 	const std::array<TlasInstanceDesc, 1> narrow{
 		TlasInstanceDesc{.objectSlot = 0, .assetId = 0, .world = translated(0.1)},
 	};
-	const auto p = placeTlasInstances(narrow, addresses);
+	const auto p = placeTlasInstances(narrow, addresses, glm::dvec3{});
 	REQUIRE(p.has_value());
 	CHECK((*p)[0].world[3][0] == static_cast<float>(0.1));
 	// 反向半边：输出**不等于**那个 double（若哪天有人把 double 原值塞回来，这条与上面同时红）
 	CHECK(static_cast<double>((*p)[0].world[3][0]) != 0.1);
+}
+
+TEST_CASE("rtgi TLAS：实例矩阵经 toRelative 减 RT 原点（双域减法，收窄在减完之后）") {
+	const std::array<uint64_t, 1> addresses{0x1000};
+	// 闭式：绝对 (4,0,0) − 原点 (1.5,−2.25,0.5) = (2.5, 2.25, −0.5)；四个数全为二进制精确值。
+	{
+		const std::array<TlasInstanceDesc, 1> descs{
+			TlasInstanceDesc{.objectSlot = 0, .assetId = 0, .world = translated(4.0)},
+		};
+		const auto placed = placeTlasInstances(descs, addresses, glm::dvec3{1.5, -2.25, 0.5});
+		REQUIRE(placed.has_value());
+		CHECK((*placed)[0].world[3][0] == 2.5f);
+		CHECK((*placed)[0].world[3][1] == 2.25f);
+		CHECK((*placed)[0].world[3][2] == -0.5f);
+		// 反向半边：零原点 = 绝对空间，值必须**不是**减过的那个（否则原点被静默忽略）
+		const auto absolute = placeTlasInstances(descs, addresses, glm::dvec3{});
+		REQUIRE(absolute.has_value());
+		CHECK((*absolute)[0].world[3][0] == 4.0f);
+	}
+	// 🔴 两行顺序承重（double 域先减、最后一步收窄）：
+	// 绝对 = 1e8 + 1（double），原点 = 1e8。正确顺序 → 差恰 1.0 → float 1.0f。
+	// 若先各自收窄成 float（ULP(1e8) = 8）再减 → 1e8 − 1e8 = 0 ⟹ 这条当场红。
+	{
+		const std::array<TlasInstanceDesc, 1> descs{
+			TlasInstanceDesc{.objectSlot = 0, .assetId = 0, .world = translated(1.0e8 + 1.0)},
+		};
+		const auto placed = placeTlasInstances(descs, addresses, glm::dvec3{1.0e8});
+		REQUIRE(placed.has_value());
+		CHECK((*placed)[0].world[3][0] == 1.0f);
+		CHECK(static_cast<double>((*placed)[0].world[3][0]) != 0.0);
+	}
 }
 
 TEST_CASE("rtgi TLAS：五条拒绝各出声，且错误消息两两不同（读日志即可归因）") {
@@ -242,7 +288,7 @@ TEST_CASE("rtgi TLAS：五条拒绝各出声，且错误消息两两不同（读
 	std::vector<std::string> messages;
 	auto expectError = [&](std::span<const TlasInstanceDesc> in, std::string_view needle,
 	                        std::string_view tag) {
-		const auto result = placeTlasInstances(in, addresses);
+		const auto result = placeTlasInstances(in, addresses, glm::dvec3{});
 		INFO(tag);
 		REQUIRE_FALSE(result.has_value());
 		CHECK(result.error().code == ErrorCode::VulkanError);
@@ -275,7 +321,7 @@ TEST_CASE("rtgi TLAS：五条拒绝各出声，且错误消息两两不同（读
 		TlasInstanceDesc{.objectSlot = 0, .assetId = 1, .world = translated(1.0)},
 	};
 	{
-		const auto result = placeTlasInstances(zeroAddress, halfBuilt);
+		const auto result = placeTlasInstances(zeroAddress, halfBuilt, glm::dvec3{});
 		REQUIRE_FALSE(result.has_value());
 		CHECK(result.error().message.find("没有 BLAS") != std::string::npos);
 		messages.push_back(result.error().message);
@@ -285,7 +331,7 @@ TEST_CASE("rtgi TLAS：五条拒绝各出声，且错误消息两两不同（读
 		TlasInstanceDesc{.objectSlot = 0, .assetId = 0, .world = translated(1.0)},
 		TlasInstanceDesc{.objectSlot = 1, .assetId = 1, .world = translated(2.0)},
 	};
-	CHECK(placeTlasInstances(legal, addresses).has_value());
+	CHECK(placeTlasInstances(legal, addresses, glm::dvec3{}).has_value());
 	// 五条消息两两不同（同 `meshlet_ranges` / `mdi_rows` 的纪律：归因到"哪一条拒绝"不必读代码）
 	REQUIRE(messages.size() == 5u);
 	for (size_t i = 0; i < messages.size(); ++i)
@@ -390,70 +436,77 @@ TEST_CASE("rtgi TLAS：首帧对账读数（原点=0 档：相同=0 / 单槽定�
 		CHECK(report.maxDeviation == 0.0);
 		CHECK(report.beyondRaster == 0u);
 	}
-	// WARN 阈值钉值：它定的是"**扣掉渲染原点之后**剩下的那条 float32 收窄噪声底"的容差
-	// （出厂门开态引擎冒烟实测残差 1.192e-07，阈值 1e-6 留 8.4 倍余量），调大它 = 把护栏调松。
-	// 判据现在**不判** rebase 平移（那是按设计的事实，刀 4 要显式把原点加回射线原点
-	// → docs/rtgi批2_场景TLAS.md §1.6）。
+	// WARN 阈值钉值：它定的是"**补上两份原点之差之后**剩下的那条 float32 收窄噪声底"的容差
+	// （出厂门开态引擎冒烟当年实测残差 1.192e-07，阈值 1e-6 留 8.4 倍余量），调大它 = 把护栏调松。
+	// 判据**不判**两个原点自身的平移（那是按设计的事实：TLAS 住 rtOrigin、光栅住 RenderOrigin，
+	// 对账用它们的差对齐 → docs/rtgi批2_场景TLAS.md §1.6）。
 	CHECK(kTlasReconcileWarn == 1e-6);
 }
 
 
-// ── 本轮改判的核心：WARN 判在**残差**上（扣掉"渲染原点"这一个已知纯平移）──────────────
-// 因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释与 docs/rtgi批2_场景TLAS.md §1.1。
-// 这两条**必须成对**：只有下面那条阳性锚点时，"残差恒 0"的实现同样全绿（变异 N2 实测就是这条
-// 论证）；只有上面那条反向用例时，"根本没减原点"的实现也能过（变异 N1 由阳性锚点抓）。
+// ── 债-164 之后的判据核心：两侧各住自己的空间，对账补上「两份原点之差」这一个纯平移 ─────────
+// 因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释与 docs/rtgi批2_场景TLAS.md §1.6。
+// 三组必须**成对**：同空间阳性（残差恰 0）+ 同空间反向（额外 0.25 ⟹ 残差 0.25、槽号对）+
+// 跨空间（传原点差 ⟹ 残差 0；传零 ⟹ 残差 = 原点差）。缺任一组都会被一种假实现骗过：
+// 只有阳性时"残差恒 0"全绿；只有反向时"根本没补原点差"也能过；跨空间那一组专门钉
+// 「传零原点」这个错误（它会把两个原点的 snap 偏移当成真分叉）。
 
-TEST_CASE("rtgi TLAS：对账反向半边——扣完原点还剩 0.25 ⟹ 残差 = 0.25 且槽号指对（没有它，"
+TEST_CASE("rtgi TLAS：对账同空间正向（raster == tlas，origin={}）⟹ 残差恰 0") {
+	const std::vector<glm::mat4> tlas{translatedF(0.0f), translatedF(2.5f),
+		translatedF(-4.0f)};
+	const auto report = reconcileTlasTransforms(tlas, tlas, glm::dvec3{});
+	CHECK(report.compared == 3u);
+	// 两份逐位相同 ⟹ 残差与原始偏差都恰为 0；compared 必须 = 槽数（"没 WARN"与"对账没跑到"要分得开）
+	CHECK(report.maxResidual == 0.0);
+	CHECK(report.maxDeviation == 0.0);
+	CHECK(report.worstSlot == 0u);
+}
+
+TEST_CASE("rtgi TLAS：对账反向半边——TLAS 额外平移 0.25 ⟹ 残差 = 0.25 且槽号指对（没有它，"
           "「残差恒 0」的假实现能骗过阳性锚点）") {
-	const glm::dvec3 origin{1.5, -2.25, 0.5};
-	// 光栅那份 = **绝对 − 原点**（手算，不取被测码输出）：slot0 绝对 (0,0,0) → (−1.5, 2.25, −0.5)；
-	// slot1 绝对 (4,0,0) → (2.5, 2.25, −0.5)。四个数全是二进制精确值。
-	const std::vector<glm::mat4> raster{translatedF(-1.5f, 2.25f, -0.5f),
-		translatedF(2.5f, 2.25f, -0.5f)};
-	// 🔴 把 slot1 的 TLAS 那份**额外**平移 +0.25（x）——这就是"扣完之后还剩东西"的形态
+	// 两侧同空间（origin={}，等价于"两份住同一个原点"）。
+	const std::vector<glm::mat4> raster{translatedF(0.0f), translatedF(2.5f)};
+	// 🔴 把 slot1 的 TLAS 那份**额外**平移 +0.25（x）——这就是"对齐之后还剩东西"的形态
 	// （对应现实里的 spin / 动态物体 / 资产变换算错，而不是原点）。
-	const std::vector<glm::mat4> tlas{translatedF(0.0f), translatedF(4.25f)};
-	const auto report = reconcileTlasTransforms(raster, tlas, origin);
+	const std::vector<glm::mat4> tlas{translatedF(0.0f), translatedF(2.75f)};
+	const auto report = reconcileTlasTransforms(raster, tlas, glm::dvec3{});
 	CHECK(report.compared == 2u);
-	// 闭式：toRelative(tlas[1], origin) 的 x = 4.25 − 1.5 = 2.75，与光栅的 2.5 差 **0.25**
 	CHECK(report.maxResidual == 0.25);
 	CHECK(report.worstSlot == 1u);  // 🔴 指到**被改的那一槽**（变异"worstSlot 固定 0"由此出声）
-	// 🔴 本用例**必须存在**的理由：只有下面那条阳性锚点（断言残差 = 0）时，一个"残差恒 0"的假实现
+	// 🔴 本用例**必须存在**的理由：只有上面那条阳性锚点（断言残差 = 0）时，一个"残差恒 0"的假实现
 	// 同样全绿 —— 变异 N2 实测就是这条论证（N2 下阳性锚点仍绿、只有本用例红）。
-	// 同处再钉一条"两个数各自独立"：拿"绝对 vs 绝对"去比 ⟹ 原始偏差恰 0 而残差 = 原点量级；
-	// 哪天有人把两条路径写成同一个数，这两条断言会同时红一条。
-	const auto sameAbsolute = reconcileTlasTransforms(tlas, tlas, origin);
-	CHECK(sameAbsolute.maxDeviation == 0.0);
-	CHECK(sameAbsolute.maxResidual == 2.25);
+	CHECK(report.maxDeviation == 0.25);
 }
 
-TEST_CASE("rtgi TLAS：对账阳性锚点——TLAS 是绝对、光栅是同一份减原点 ⟹ 残差恰 0 而原始偏差 = 原点量级") {
-	const glm::dvec3 origin{1.5, -2.25, 0.5};
-	// TLAS 那份（绝对空间）
-	const std::vector<glm::mat4> tlas{translatedF(0.0f), translatedF(4.0f)};
-	// 光栅那份 = 绝对 − 原点，**手算**：0−1.5 / 0−(−2.25) / 0−0.5 与 4−1.5 / 2.25 / −0.5
-	const std::vector<glm::mat4> raster{translatedF(-1.5f, 2.25f, -0.5f),
-		translatedF(2.5f, 2.25f, -0.5f)};
-	const auto report = reconcileTlasTransforms(raster, tlas, origin);
-	CHECK(report.compared == 2u);
-	// 🔴 这条钉的是"**扣原点那一步真的扣了**"：两份只差一个原点平移 ⟹ 残差必须**恰为 0**
-	CHECK(report.maxResidual == 0.0);
-	// 而**原始偏差**（不扣）必须还是原点量级 = max|原点分量| = 2.25。两个数都进 INFO 行，
-	// 少打原始偏差的话，将来"残差 0 但两份数值不同"会被读成"检查没跑"。
-	CHECK(report.maxDeviation == 2.25);
+TEST_CASE("rtgi TLAS：对账跨空间——TLAS 住 rtOrigin、光栅住 RenderOrigin；传原点差 ⟹ 残差 0，"
+          "传零 ⟹ 残差 = 原点差（「传零原点」这个错误由它拦）") {
+	const glm::dvec3 rtOrigin{1.5, 0.0, 0.0};      // 构建时刻的相机（未 snap）
+	const glm::dvec3 renderOrigin{1.25, 0.0, 0.0};  // 当帧 render origin（snap 过）
+	// 绝对世界：slot0 = 0、slot1 = 4（手算，不取被测码输出）。
+	// TLAS = 绝对 − rtOrigin = −1.5 / 2.5；光栅 = 绝对 − renderOrigin = −1.25 / 2.75。
+	const std::vector<glm::mat4> tlas{translatedF(-1.5f), translatedF(2.5f)};
+	const std::vector<glm::mat4> raster{translatedF(-1.25f), translatedF(2.75f)};
+	// 调用点传的就是这两个原点之差（double 域）：−0.25 ⟹ 把 TLAS 那份 +0.25 搬进光栅空间。
+	const auto aligned = reconcileTlasTransforms(raster, tlas, renderOrigin - rtOrigin);
+	CHECK(aligned.compared == 2u);
+	CHECK(aligned.maxResidual == 0.0);       // 对齐后两份逐位相同
+	CHECK(aligned.maxDeviation == 0.25);     // 但两份数值本身差 0.25（INFO 行要能看到它）
+	// 反向半边：传零 = 假设两个原点重合 ⟹ 把 snap 偏移读成"真分叉"（每次启动必响的形态）。
+	// 两槽残差都是 0.25 ⟹ strict-greater 保留**先出现**的 slot 0（确定性由上面那条用例的 ⑥ 钉）。
+	const auto zero = reconcileTlasTransforms(raster, tlas, glm::dvec3{});
+	CHECK(zero.maxResidual == 0.25);
+	CHECK(zero.worstSlot == 0u);
 }
 
-TEST_CASE("rtgi TLAS：对账判的是 spin / 动态物体，不是 rebase 平移（spin 形态残差 = 1，不被原点减法掩盖）") {
-	const glm::dvec3 origin{1.5, 0.0, 0.0};
-	// TLAS 那份 = 绝对单位阵（注册期定型，没有 spin）
+TEST_CASE("rtgi TLAS：对账判的是 spin / 动态物体（同空间对齐后残差 = 1，不被原点平移掩盖）") {
+	// 两侧同空间（origin={}）：TLAS 那份 = 绝对单位阵，光栅那份 = spin(绕 Z 90°) × 绝对。
+	// **手写** rotZ90，不用 glm::rotate：它的 cos(π/2) 给 6.1e-17 而不是 0，期望值就没法逐格写死。
 	const std::vector<glm::mat4> tlas{glm::mat4(1.0f)};
-	// 光栅那份 = spin(绕 Z 90°) × 绝对 − 原点（**手写** rotZ90，不用 glm::rotate：它的 cos(π/2)
-	// 给 6.1e-17 而不是 0，期望值就没法逐格写死）。平移列 = (0,0,0,1) − (1.5,0,0,0)。
 	const std::vector<glm::mat4> raster{glm::mat4{glm::vec4{0, 1, 0, 0}, glm::vec4{-1, 0, 0, 0},
-		glm::vec4{0, 0, 1, 0}, glm::vec4{-1.5f, 0.0f, 0.0f, 1.0f}}};
-	const auto report = reconcileTlasTransforms(raster, tlas, origin);
+		glm::vec4{0, 0, 1, 0}, glm::vec4{0.0f, 0.0f, 0.0f, 1.0f}}};
+	const auto report = reconcileTlasTransforms(raster, tlas, glm::dvec3{});
 	CHECK(report.compared == 1u);
-	// 平移列两侧都是 (−1.5, 0, 0)（原点被扣掉了）⟹ 残差**只**来自线性部分的 1 / −1
+	// 平移列两侧相同（都是 0）⟹ 残差**只**来自线性部分的 1 / −1
 	CHECK(report.maxResidual == 1.0);
 	CHECK(report.worstSlot == 0u);
 }

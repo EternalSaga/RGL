@@ -38,14 +38,17 @@ export import rtgi_probe_types_generated;  // RtgiProbeRay / RtgiProbeHit（布�
  * 风险放在"验证 RT 到底打不打得中"之前，是拿最贵的风险换最小的收益。启动期一次性有现成先例
  * （env_prefilter / mip_gen：启动期 compute、自带 CB、随提交 waitIdle）。**每帧化留给刀 4b**。
  *
- * ## 🔴 射线在绝对空间，且本刀不做"相对→绝对"那次加法（§1.6 硬约束，注释点名不许省）
+ * ## 🔴 射线与 TLAS 同在 **RT 原点空间**（债-164，2026-11-02 改判）
  *
- * TLAS 住**绝对空间**（实例世界矩阵 = `Transform::absolute`），光栅住**减过渲染原点的相对空间**。
- * 本刀的射线**自己按绝对空间造**——相机 `position` 本来就在绝对层（`Camera::position` 是绝对层
- * double），所以射线原点直接用它、不做任何原点加法，§1.6 那条硬约束在本刀**不出现在路径上**。
- * 🔴 但**刀 4b 吃光栅那套 `eyePos`（相对空间）时才咬人**：那时必须把渲染原点加回射线原点
- * （`rayOrigin_relative + origin`）再去追，否则 GI 整体偏移一个原点量、而画面照样"看着像对的"。
- * 后来者若把本模块的"不做加法"读成"永远不需要加法"，就会在刀 4b 踩中那条静默偏移——故写死在这里。
+ * 此前 TLAS 实例矩阵取 `Transform::absolute`（绝对 float32 空间），射线也就"自己按绝对空间
+ * 造"——那是**两条空间各走各的**：世界坐标一大，同一个三角形光栅画得准、射线打不准，而画面
+ * 主体看着正常。现在 `buildTlas` 把实例矩阵经 `toRelative(absolute, rtOrigin)` 搬进 RT 原点
+ * 空间（原点 = 构建时刻的相机位置），**射线也减同一个原点**：装配层调
+ * `coordinate_rebase::toRelative` 把 eye/target 交给本模块，本模块自己不做任何原点加法/减法。
+ * 探针与 GT 两条派发路径吃**同一份**相对化结果，对拍的前提（同一批射线）才继续成立。
+ *
+ * ⚠ `RtgiProbeInput::rtOrigin` 只用于**闭式判据**（地面 y = 0 在绝对层），不是射线的坐标系；
+ * 把它从射线里减掉第二次 = 射线与几何差一个原点，而画面/命中统计照样"看着像对的"。
  *
  * ## 读回与落盘照抄 IzbShadow（recordDumpCopy → drainReadback → dumpMaskPpm）
  *
@@ -95,9 +98,9 @@ export struct RtgiProbeInput {
 	uint64_t tlasAddress = 0;
 	/** TLAS 背身字节（= `RtAssembly::tlasSize()`，AS 描述符 `pAddressRange.size`）。 */
 	uint64_t tlasSize = 0;
-	/** 相机眼点（**绝对层**，= `Camera::position`；🔴 见类注释"绝对空间"一节）。 */
+	/** 相机眼点（**RT 原点空间**：= `toRelative(Camera::position, rtOrigin)`；见类注释"空间"一节）。 */
 	glm::dvec3 eye{0.0, 0.0, 0.0};
-	/** 相机注视点（**绝对层**，= `Camera::target`；forward = normalize(target − eye)）。 */
+	/** 相机注视点（**RT 原点空间**；forward = normalize(target − eye)）。 */
 	glm::dvec3 target{0.0, 0.0, 0.0};
 	/** 竖向视场角（弧度，= `Camera::fov`；GLM_FORCE_RADIANS 下配置加载期已手动换算过）。 */
 	float fovRadians = 0.0f;
@@ -108,6 +111,15 @@ export struct RtgiProbeInput {
 	 * 越出实例数组"——决定 A 的稠密排布被破坏时（排布/地址接错），命中会报出 ≥ 本上界的下标。
 	 */
 	uint32_t instanceCount = 0;
+	/**
+	 * **RT 原点**（= `RtAssembly::rtOrigin()`；本输入的 eye/target 与 TLAS 都住这个空间）。
+	 *
+	 * 🔴 本字段**不进射线**（射线用的 eye 已经是相对值），只喂**闭式判据**：判据的地面平面
+	 * 是**绝对层** y = 0，而命中的 `distanceT` 沿同一条方向量、平移不变 ⟹ 用
+	 * `eye.y + rtOrigin.y`（绝对 eyeY）套 `probePlaneDistance` 仍然正确。少了它，相对 eyeY
+	 * 会是 ~0（原点就在相机上）⟹ 闭式那一支退化成"不适用"，而汇总行照样能打完。
+	 */
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	/** 探针网格宽高（默认 = 上面的固定常数；测试可注入小网格）。 */
 	uint32_t width = kProbeWidth;
 	uint32_t height = kProbeHeight;
@@ -128,11 +140,13 @@ export struct ProbeRayBasis {
 };
 
 /**
- * 从绝对 eye/target + 竖向 fov + 宽高比算射线基（**纯函数**，零设备，lookAt 口径）。
+ * 从 eye/target + 竖向 fov + 宽高比算射线基（**纯函数**，零设备，lookAt 口径）。
  *
  * forward = normalize(target − eye)（🔴 减法和归一化都在 double 域，只在落 vec3 时收窄——同
- * `cameraAimAt` 债-151 那条域约定：eye/target 都是绝对层的点，先各自收窄再相减 = 用 ULP 0.0625m
- * 的格子量一个几米长的差向量）。right = normalize(cross(forward, worldUp))，up = cross(right, forward)。
+ * `cameraAimAt` 债-151 那条域约定：eye/target 是同一空间的两个点，先各自收窄再相减 = 用
+ * ULP 0.0625m 的格子量一个几米长的差向量）。两个点可以都在绝对层、也可以都在 RT 原点空间
+ * ——本函数只要求**同空间**（平移不改变方向）。right = normalize(cross(forward, worldUp))，
+ * up = cross(right, forward)。
  * worldUp 取 +Y；forward 恰与 +Y 平行（正俯视）时 cross 退化——探针相机不会正俯视，且退化会由
  * normalize(0) 出 NaN，被 `probeRayBasis` 的调用方（run）在生成射线上暴露成全 NaN，不会静默。
  *
@@ -159,15 +173,16 @@ export inline ProbeRayBasis probeRayBasis(const glm::dvec3& eye, const glm::dvec
 }
 
 /**
- * 像素 (x, y) 的主射线（**纯函数**，绝对空间；origin = eye、dir 归一化）。
+ * 像素 (x, y) 的主射线（**纯函数**，射线空间 = 入参 eye 所在空间；origin = eye、dir 归一化）。
  *
  * ndc 口径 = 引擎负 viewport 那条（framebuffer 行 0 = 顶 = ndc.y +1，同 `izb_create.comp.slang`
  * 的 `1 - uv*2`）：ndcX = (x+0.5)/width·2 − 1，ndcY = 1 − (y+0.5)/height·2。
  * dir = normalize(forward + right·(ndcX·tanHalfX) + up·(ndcY·tanHalfY))。
- * 🔴 中心像素（ndc≈0）的 dir ≈ forward，其到 y=0 平面的距离就是闭式判据的期望值（`probePlaneDistance`）。
+ * 🔴 中心像素（ndc≈0）的 dir ≈ forward，其到地面平面的距离就是闭式判据的期望值
+ * （`probePlaneDistance` 吃绝对层 eyeY，理由见 `RtgiProbeInput::rtOrigin`）。
  *
  * @param basis  射线基
- * @param eye    射线原点（绝对层，直接落 float 进 buffer——buffer 是 float，收窄在这里是布局必需）
+ * @param eye    射线原点（**RT 原点空间**，直接落 float 进 buffer——buffer 是 float，收窄在这里是布局必需）
  * @param x,y    像素下标
  * @param width,height 网格尺寸
  * @return 一条射线（origin + 归一化 dir）
@@ -339,7 +354,8 @@ export inline void fillProbeCenterStats(ProbeStats& io, const std::vector<RtgiPr
  * @param hits  读回的命中数组（长度 = total）
  * @param rays  生成时的射线数组（与 hits 同长同序——planeMatch 要逐像素的 dirY）
  * @param centerIdx 中心像素下标（= (height/2)·width + width/2）
- * @param eyeY  射线原点 y（绝对层）
+ * @param eyeY  射线原点的**绝对层** y（= 相对 eye.y + `RtgiProbeInput::rtOrigin.y`；判据的地面
+ *              y = 0 是绝对层事实，见 `RtgiProbeInput::rtOrigin`）
  * @param instanceCount TLAS 实例数（越界判据的上界）
  */
 export inline ProbeStats analyzeProbeHits(const std::vector<RtgiProbeHit>& hits,

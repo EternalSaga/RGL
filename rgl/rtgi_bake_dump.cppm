@@ -58,8 +58,15 @@ struct GridDumpResult {
  * 的 writeIfChanged 头注释，§1.8 的因果只写那一份）。文件名里的 R/4R 是**判据可读性**的一部
  * 分：闭式侧按配置 rays_per_probe 与 kGridRayMultiplier 推出两个文件名，对不上 = 大声抛。
  * 第八件 `rtgi_grid_uv_r{4R}.bin` = M1a 的 UV 通路记录（只取高档全量，与 hits 同序）。
+ *
+ * 🔴 债-164：GPU 吃的是 **RT 原点空间**的探针/射线，而本仪器（`imgqa rtgi-grid`）的闭式侧
+ * 按 `scene.lua` 的**绝对层**几何建世界，且判据 `guardLattice` 要 probes 与"配置 AABB 推出的
+ * 格点阵"逐格相符 ⟹ **落盘边界把 rtOrigin 加回去**（double 相加、再按原有规则收窄成 f32）。
+ * 平移不改变交点的 `distanceT` 与命中实例 ⟹ 工具重放绝对射线 vs 绝对几何，与 GPU 追相对射线
+ * vs 相对几何给同一组结果。⚠ 这不是"把原点减两次"：GPU 侧那次减法在 `buildTlas`/射线生成处
+ * 只发生一次，本处是**诊断产物的坐标约定**（probes.bin / rays.bin 仍是绝对空间）。
  */
-GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
+GridDumpResult dumpGridOutputs(const RtgiGridParams& p, const glm::dvec3& rtOrigin,
 	const std::vector<glm::dvec3>& probes, const std::vector<RtgiProbeRay>& rays,
 	const std::vector<uint32_t>& hitInst, const std::vector<RtgiProbeGridUV>& uv,
 	const std::vector<float>& cellsA, const std::vector<float>& cellsSurfaceA,
@@ -85,10 +92,21 @@ GridDumpResult dumpGridOutputs(const RtgiGridParams& p,
 	// 后面的调用点——实机第一跑就中招（probes.bin 头 36 字节变成两个被复用的指针，格点阵
 	// 对账守卫当场报「probes.bin 格点 [0.0] = -0.000000 ≠ 配置 AABB 现算 -3.5」）。
 	// 其余四件的入参本来就是调用方持有的左值，没有这个问题。
-	const std::vector<float> probePositions = narrowPositions(probes);
+	// 债-164：先加回 RT 原点（落盘约定 = 绝对空间），再走原来的收窄。
+	std::vector<glm::dvec3> absoluteProbes;
+	absoluteProbes.reserve(probes.size());
+	for (const auto& probe : probes)
+		absoluteProbes.push_back(probe + rtOrigin);
+	std::vector<RtgiProbeRay> absoluteRays = rays;
+	for (auto& ray : absoluteRays) {
+		ray.originX = static_cast<float>(static_cast<double>(ray.originX) + rtOrigin.x);
+		ray.originY = static_cast<float>(static_cast<double>(ray.originY) + rtOrigin.y);
+		ray.originZ = static_cast<float>(static_cast<double>(ray.originZ) + rtOrigin.z);
+	}
+	const std::vector<float> probePositions = narrowPositions(absoluteProbes);
 	const auto probesBytes = asBytes(probePositions);
 	tally("rtgi_grid_probes.bin", writeIfChanged("rtgi_grid_probes.bin", probesBytes, changed));
-	tally("rtgi_grid_rays.bin", writeIfChanged("rtgi_grid_rays.bin", asBytes(rays), changed));
+	tally("rtgi_grid_rays.bin", writeIfChanged("rtgi_grid_rays.bin", asBytes(absoluteRays), changed));
 	tally("rtgi_grid_hits.bin",
 		writeIfChanged("rtgi_grid_hits.bin", asBytes(hitInst), changed));
 	const std::string nameUV = fmt::format("rtgi_grid_uv_r{}.bin",

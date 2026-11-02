@@ -370,7 +370,7 @@ export glm::dvec2 wetAnchorOffset(const glm::dvec3& origin, const glm::dvec3& an
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RTGI 批 2 刀 3（决定 B 的第二版）：TLAS ↔ 光栅 首帧对账，**只对残差出声**
+// RTGI 批 2 刀 3（决定 B 的第三版，债-164）：TLAS ↔ 光栅 首帧对账，**只对残差出声**
 // ─────────────────────────────────────────────────────────────────────────────
 //
 // ## 为什么这三样住在本模块，而 ctx `RtgiTlasSnapshot` 住在 scene_context
@@ -379,16 +379,18 @@ export glm::dvec2 wetAnchorOffset(const glm::dvec3& origin, const glm::dvec3& an
 // 而 `coordinate_rebase` 已经 `import scene_context`（复用 `quantizeShadowDistance`），函数若留在
 // 那边就得反向 import 本模块 ⟹ 同层循环 import（分层护栏 error）。
 //
-// ## 为什么判据从"原始偏差"换成"残差"（2026-10-28 改判，owner 拍定）
-// TLAS 住**绝对空间**（`Transform::absolute`），光栅住**减过渲染原点的相对空间**，所以两份**天然差
-// 一个原点平移**。出厂 `coordinate.rebase` 默认门开 ⟹ 按原始偏差判就是**每次启动必响、永远响**
-// （owner 亲跑的单变量实验：rebase=true 偏差 1.102e+00 = 原点 x；rebase=false 偏差 0.000e+00，
-// 1591 槽全比对）。
-// 恒响的警告等于没有警告：它会把人训练成跳过 `warnings=1`，于是真分叉来的时候它混在噪音里没人看见
-// （同 `docs/rtgi_plan.md` 里 `layoutDrift` 那一族"加了东西反而让判据失效"）。
-// ⟹ 现在**扣掉原点这一个已知量**，只对残差出声。这条检查真正判的是
-// **spin / 动态物体 / 资产变换算错**；rebase 平移不再判它——那是按设计的事实，刀 4 要显式把原点
-// 加回射线原点（硬约束 → `docs/rtgi批2_场景TLAS.md` §1.6）。
+// ## 空间历史（三版，读旧记录时别拿旧结论套新代码）
+// ① 第一版：TLAS 绝对空间、光栅相对空间，判**原始偏差** ⟹ 出厂每次启动必响（恒响警告没有价值）。
+// ② 第二版：判「扣掉渲染原点后的残差」，TLAS 仍是**绝对**空间，`origin` = 渲染原点。
+// ③ **第三版（债-164 起，现行）**：TLAS 已被 `buildTlas` 搬进 **RT 原点空间**
+//    （`toRelative(absolute, rtOrigin)`，`rtOrigin` = 构建时刻的**未 snap** 相机位置），光栅在
+//    `RenderOrigin` 空间（**snap 过**的相机位置）。两份的差别只剩
+//    `RenderOrigin::position − rtOrigin` 这一个纯平移（量级 ≤ 半个最粗级联纹素）。
+//    ⟹ 对账把**这一个平移**作为 `origin` 传进来（`renderOrigin − rtSnapshot.origin`，double 域），
+//    函数内部的 `toRelative(tlas, origin)` 就是"把 TLAS 那份搬进光栅空间"的那一次减法。
+//    🔴 **不能传零原点**：两个原点不相等（snap 偏移），传零 = 假设它们重合 ⟹ 残差 = snap 偏移
+//    （实测 ~1e-3，高于 1e-6 阈值），于是又回到①那种"每次启动必响"。
+//    只有当两侧真的同空间（单测的阳性锚点、或将来某刀把 RT 原点换成当帧 RenderOrigin）才传 `{}`。
 
 /**
  * 首帧 TLAS ↔ 光栅 对账的**读数**（每个数各对应一种不同的失效，缺一就没法归因）。
@@ -411,23 +413,33 @@ export struct TlasReconcileReport {
 	 */
 	double maxResidual = 0.0;
 	/**
-	 * **原始**偏差（不扣原点），只进 INFO 行。留它的理由：只剩残差的话，将来有人看到"残差 0 但
-	 * 两份数值不同"会以为检查没跑；这个数就是"扣掉的那一个已知量"本身（≈ |渲染原点|）。
+	 * **两份空间的原始差**（不补 `origin` 那个平移），只进 INFO 行。留它的理由：只剩残差的话，
+	 * 将来有人看到"残差 0 但两份数值不同"会以为检查没跑；这个数就是"补掉的那一个已知量"本身
+	 * （债-164 起 ≈ |`RenderOrigin::position − rtOrigin`| 的 snap 偏移 + 真分叉）。
 	 */
 	double maxDeviation = 0.0;
 };
 
 /**
- * 逐槽比对两份 per-objectSlot 世界矩阵表，**扣掉渲染原点这一个纯平移**（纯函数，零设备）。
+ * 逐槽比对两份 per-objectSlot 世界矩阵表，**把 `origin` 这个纯平移补到 TLAS 那份上**再比
+ * （纯函数，零设备）。
  *
- * 期望值出处 = 闭式手算（`tests/test_rtgi_tlas` 三条新用例：阳性锚点"扣了原点 ⟹ 残差恰 0 而原始
- * 偏差 = 原点量级" / 反向"额外平移 0.25 ⟹ 残差 = 0.25 且槽号对" / spin 形态"残差不为 0"），
+ * ## `origin` 是什么（债-164 起）
+ * = **两份空间的原点之差** `rasterOrigin − tlasOrigin`（double 域算）。TLAS 那份住
+ * `RtAssembly::rtOrigin()` 空间、光栅住 `RenderOrigin::position` 空间；`toRelative(tlas, origin)`
+ * 把它搬到光栅空间（`(A − tlasOrigin) − (rasterOrigin − tlasOrigin) = A − rasterOrigin`）。
+ * 两侧同空间时传 `{}`（函数就是恒等对齐）。🔴 别把 `origin` 读成"渲染原点"——第二版是那个含义，
+ * 第三版不是；这个参数保留的唯一理由 = 每个坐标消费者各带自己的原点，对账必须显式说出两份之差。
+ *
+ * 期望值出处 = 闭式手算（`tests/test_rtgi_tlas` 三组用例：同空间阳性锚点"残差恰 0" / 反向
+ * "额外平移 0.25 ⟹ 残差 = 0.25 且槽号对" / 跨空间"传原点差 ⟹ 残差恰 0，传零 ⟹ 残差 = 原点差"），
  * **不取被测码的输出当期望值**。
  *
- * @param raster 光栅那份（`FrameDrawList::sceneData.objectMatrices`，下标 = objectSlot，相对空间）
- * @param tlas TLAS 那份（`RtgiTlasSnapshot::worldBySlot`，绝对空间）
- * @param origin **本帧**渲染原点（`RenderOrigin::position`，绝对层）——🔴 必须与光栅那份**同一帧
- *        同一个值**，否则扣的就不是同一个量，残差立刻变成假的
+ * @param raster 光栅那份（`FrameDrawList::sceneData.objectMatrices`，下标 = objectSlot，光栅空间）
+ * @param tlas TLAS 那份（`RtgiTlasSnapshot::worldBySlot`，RT 原点空间）
+ * @param origin **两份空间的原点之差** `rasterOrigin − tlasOrigin`（调用点 =
+ *        `RenderOrigin::position − RtgiTlasSnapshot::origin`）——🔴 必须与两侧**同一帧/同一次构建**
+ *        的值，否则补的不是同一个量，残差立刻变成假的
  * @return 读数（调用方据 `maxResidual` 打 WARN、两个数都进 INFO）
  */
 export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::mat4> raster,
@@ -443,7 +455,7 @@ export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::m
 			continue;
 		}
 		++report.compared;
-		// 🔴 残差 = 把 TLAS 那份用**同一个原点、同一条减法**搬到相对空间之后再比。
+		// 🔴 残差 = 把 TLAS 那份用**origin 这一个已知平移、同一条减法**搬到光栅空间之后再比。
 		// float → double 的加宽是无损的，减法在 double 域做完**最后一步才收窄**（与 toRelative
 		// 同一条纪律）；光栅那侧本来就是这么算出来的 ⟹ 只差原点时两侧逐位相同。
 		const glm::mat4 tlasRelative = toRelative(glm::dmat4(tlasMatrix), origin);
@@ -471,10 +483,11 @@ export inline TlasReconcileReport reconcileTlasTransforms(std::span<const glm::m
 /**
  * 对账 WARN 阈值（世界单位），判在**残差**上。
  *
- * 口径 = "扣掉原点这一个已知量之后，两份**本该逐位相同**时剩下的那条**噪声底**"。
+ * 口径 = "补上两份空间原点之差这一个已知量之后，两份**本该逐位相同**时剩下的那条**噪声底**"。
  * 🔴 实测它**不是 0**：出厂门开态本机实测残差 **1.192e-07**（= 2⁻²³ ≈ 1.0 附近一枚 float32 ULP，
- * 槽 60），来源是 `VkTransformMatrixKHR` 的 float32 实例矩阵与"double 域减完原点再收窄"两条路径的
- * 末位差 —— 不是 spin、不是动态物体。1e-6 给它留了 8.4 倍余量。
+ * 槽 60；那是 TLAS 还住绝对空间那一代的读数，债-164 之后 TLAS 也住相机原点空间，噪声底只会
+ * 更小——阈值沿用，不跟着收紧，理由见下），来源是 `VkTransformMatrixKHR` 的 float32 实例矩阵与
+ * "double 域减完原点再收窄"两条路径的末位差 —— 不是 spin、不是动态物体。1e-6 给它留了 8.4 倍余量。
  * ⚠ **这条噪声底随 |绝对值| 放大**（float32 ULP(1e6) = 0.0625）⟹ 推到远工作点时 WARN 会因收窄而响，
  * 那是 §1.6 登记的独立债，不是本检查坏了。真分叉（spin / 动态物体）的量级是 1e-2 ~ 1e6。
  */

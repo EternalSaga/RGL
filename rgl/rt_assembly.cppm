@@ -13,6 +13,7 @@ import rlvk;  // GT 刀 6-A：`tlasHandle()` 的返回类型（见其声明处�
 import vk_device;
 import vk_resources;
 import vkerror;
+import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间」换算（全仓唯一那条减法）
 
 /**
  * rt_assembly —— 启动期为每个网格资产建一枚 BLAS、并把它们接成一枚 TLAS 的装配表
@@ -129,6 +130,10 @@ export struct BlasInput {
  *
  * 刻意不含任何 Vulkan 类型，也**不含 BLAS 地址**——地址由 `assetId` 经本类的地址表查出，
  * 调用方因此拿不到"把地址填错一位"这个口子（同 `BlasInput` 不携带顶点格式的理由）。
+ *
+ * 🔴 `world` 仍是**绝对空间**的 `Transform::absolute`：减 RT 原点那一步由 `buildTlas` 在内部
+ * 做（原点也是它要的入参），调用方**不许**先自己减——否则第二个调用点会发明第二种"相对化"
+ * 次序（先减后收窄 / 先收窄后减只差一次舍入，而 RI 判据看不到那个差）。
  */
 export struct TlasInstanceDesc {
 	/** = `MeshRef.objectSlot`：🔴 **实例数组下标**（决定 A；刀 4 拿它当 objectIndex 查表）。 */
@@ -137,15 +142,20 @@ export struct TlasInstanceDesc {
 	uint32_t assetId = 0;
 	/**
 	 * 世界矩阵 = `Transform::absolute`（绝对层 double = 唯一被写的那份世界矩阵）。
-	 * 取 double 而不是 float：收窄只发生在 `placeTlasInstances` 一处（且被单测钉住），而"谁负责收窄"
-	 * 若散在调用点，第二个消费者出现时就会有两种答案。⚠ 它与光栅每帧那份的对账红线 → 类注释决定 B。
+	 * 取 double 而不是 float：减 RT 原点 + 收窄只发生在 `placeTlasInstances` 一处（且被单测钉住），
+	 * 而"谁负责收窄"若散在调用点，第二个消费者出现时就会有两种答案。⚠ 它与光栅每帧那份的对账
+	 * 红线 → 类注释决定 B。
 	 */
 	glm::dmat4 world{1.0};
 };
 
 /** 按 `objectSlot` 排布好的一枚实例（`placeTlasInstances` 的产物；🔴 数组下标就是 objectSlot）。 */
 export struct TlasPlacedInstance {
-	/** 已收窄成 float 的世界矩阵（TLAS 实例变换只有 float 这一档，double 版不存在）。 */
+	/**
+	 * 已收窄成 float 的世界矩阵，**坐标空间 = `buildTlas` 传入的 RT 原点空间**
+	 * （= `toRelative(absolute, rtOrigin)`，平移列减过 `rtOrigin`）。
+	 * TLAS 实例变换只有 float 这一档，double 版不存在。
+	 */
 	glm::mat4 world{1.0f};
 	/**
 	 * 该资产的 BLAS 设备地址。0 = **本槽还没填**（内部哨兵：合法地址恒非 0，
@@ -224,18 +234,25 @@ export inline TlasRowMajor3x4 instanceTransformRowMajor(const glm::mat4& world) 
  * 本函数是**决定 A 的唯一落点**，也是本刀唯一"错了以后刀 4 会永久背一张反查表"的地方，
  * 所以它不碰设备、不碰 Vulkan 类型，判据全在 `tests/test_rtgi_tlas.cppm`（`just test` 跑）。
  *
+ * 🔴 **决定 A 的另一半（空间）也在这里**：实例世界矩阵走 `coordinate_rebase::toRelative`
+ * （double 域减 `origin`，最后一步才收窄成 float32）。TLAS 因此与光栅的实例矩阵一样住
+ * **减过原点的空间**，只是两者的原点各自由消费者声明（光栅 = `RenderOrigin::position`，
+ * 光追 = `RtAssembly::rtOrigin()`）。`origin = {}` 时逐位退化成"直接收窄"（门关恒等）。
+ *
  * 三条拒绝（每条都是"静默分叉"的物理形态，宁可拒启动也不往下录）：
  *  1. **槽重复**：同一个 objectSlot 两条实例 ⟹ 后者覆盖前者，被覆盖那条几何**从射线世界里消失**；
  *  2. **槽空洞**：稠密是"instanceIndex 直接当 objectIndex"的前提，有洞 = 某个 objectIndex 背后
  *     没有实例，光栅画着而射线打不到，且画面照样是满的；
  *  3. **地址缺失/为 0**：`assetId` 越出地址表、或那枚资产根本没建出 BLAS。
  *
- * @param instances 实例描述（顺序**无关**——输出按 objectSlot 排，不认输入序）
+ * @param instances 实例描述（顺序**无关**——输出按 objectSlot 排，不认输入序；world 是绝对空间）
  * @param blasAddressByAsset 逐资产 BLAS 设备地址（= `blasDeviceAddresses()`）
+ * @param origin RT 原点（射线与实例共同所在空间的原点；`{}` = 绝对空间，门关恒等）
  * @return 成功 = 下标即 objectSlot 的稠密数组；Error = 上述三条之一（消息里带具体槽号/资产号）
  */
 export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasInstances(
-	std::span<const TlasInstanceDesc> instances, std::span<const uint64_t> blasAddressByAsset) {
+	std::span<const TlasInstanceDesc> instances, std::span<const uint64_t> blasAddressByAsset,
+	const glm::dvec3& origin) {
 	if (instances.empty())
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			"rtgi: TLAS 实例数组为空——门开着而场景没有 MeshRef 实体（不建空 TLAS）"});
@@ -258,8 +275,10 @@ export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasIns
 			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 				"rtgi: 槽 {} 的资产 {} 没有 BLAS 设备地址（buildSceneBlas 未覆盖该资产）",
 				desc.objectSlot, desc.assetId)});
-		// 🔴 double → float 的唯一收窄点（TLAS 实例矩阵只有 float 这一档）
-		placed[desc.objectSlot] = TlasPlacedInstance{glm::mat4(desc.world), address};
+		// 🔴 double → float 的唯一收窄点（TLAS 实例矩阵只有 float 这一档）。减原点也在这里，
+		// 且用的是全仓唯一入口（double 域减完才收窄——自己写 `glm::vec3(desc.world[3]) - origin`
+		// 就把大数先塞进 float32，等于把相对坐标的精度收益退掉一半）。
+		placed[desc.objectSlot] = TlasPlacedInstance{toRelative(desc.world, origin), address};
 	}
 	// 空洞检查放在填完之后：哨兵 0 恰好就是"没被任何实例认领的槽"。
 	for (uint32_t slot = 0; slot < slotCount; ++slot)
@@ -325,16 +344,42 @@ export class RtAssembly {
 	 * `end()` → 一次 submit → 一次 wait → 打汇总行（调用点晚于 `submitBuilds()`——
 	 * `MeshRef` 要到实体注册期才成形，见 main 的接线注释）。
 	 *
-	 * 内部依次做：查三条设备上限并核对 `maxInstanceCount` → `placeTlasInstances`（决定 A）→
-	 * 逐实例 `fillInstanceTransform` + 填位域 → 分配 host-visible 实例数组 buffer（CPU 直写）→
-	 * 复用那块倍增 scratch → `cmdBuildAccelerationStructuresKHR`（`geometryType` = eInstances、
-	 * `geometryCount` = 1、`primitiveCount` = 实例数）。
+	 * 内部依次做：查三条设备上限并核对 `maxInstanceCount` → `placeTlasInstances`（决定 A +
+	 * `toRelative(absolute, origin)`）→ 逐实例 `fillInstanceTransform` + 填位域 → 分配
+	 * host-visible 实例数组 buffer（CPU 直写）→ 复用那块倍增 scratch →
+	 * `cmdBuildAccelerationStructuresKHR`（`geometryType` = eInstances、`geometryCount` = 1、
+	 * `primitiveCount` = 实例数）。
 	 *
-	 * @param instances 实例描述（顺序无关；下标契约由 `placeTlasInstances` 保证）
+	 * @param instances 实例描述（顺序无关；下标契约由 `placeTlasInstances` 保证；world = 绝对空间）
+	 * @param origin **RT 原点**（本次构建时刻的相机位置，见 `rtOrigin()` 的注释）。TLAS 的实例
+	 *        变换与后续所有光追消费者的射线/AABB 都住这个空间；它随本次构建一并记进本类。
 	 * @return 成功 = TLAS 已在设备上构建完成；Error = 门关 / 排布三条拒绝 /
 	 *         `maxInstanceCount` 不够（🔴 **不是静默截断**）/ 分配或构建失败
 	 */
-	[[nodiscard]] std::expected<void, Error> buildTlas(std::span<const TlasInstanceDesc> instances);
+	[[nodiscard]] std::expected<void, Error> buildTlas(std::span<const TlasInstanceDesc> instances,
+		const glm::dvec3& origin);
+
+	/**
+	 * **RT 原点**（本类建 TLAS 时收到的那一个 `origin`；未建 TLAS = 默认 (0,0,0)）。
+	 *
+	 * ## 为什么必须是显式的、且由装配层在构建时刻给
+	 * 本项目老规矩：**每个坐标消费者声明自己的原点**（`RenderOrigin` 那段注释先例）。光追侧
+	 * 的射线都从相机出发，锚在**构建时刻的相机位置**（`Camera::position`，绝对层 double）让
+	 * 射线起点与场景都保持小量级；实例矩阵因此是 `toRelative(tf.absolute, rtOrigin)`。
+	 * 消费它的地方：`runRtgiProbe` / `runRtgiGridBake` / GT（sky / bounce）的 eye/target/AABB
+	 * 必须减同一个值——漏一处 = 射线与几何差一个平移，而画面照样"看着像对的"。
+	 *
+	 * ## 为什么现在不做每帧 refit（拍板 ⑥ 的边界）
+	 * 当前 RT 只在**启动期**跑（探针 / 烘焙 / GT 各一次），没有每帧光追消费者；启动之后相机
+	 * 动了、TLAS 也不会被追，所以"原点随相机变"这件事今天没有消费者，做了就是没有消费者的
+	 * 预留。将来若开每帧 RT（刀 4b / 拍板 ⑥），refit 的正确形态是：**新原点 + 重写实例数组
+	 * （`instanceBuffer` 已按那个用途常驻映射）+ 重发一次 `cmdBuildAccelerationStructuresKHR`**，
+	 * 并把 `rtOrigin` 换成**当帧**的渲染原点（或当帧相机位置）与实例矩阵同一份写入——三者
+	 * 必须来自同一次快照，否则就是"减了两次原点"那一族静默错。
+	 *
+	 * @return 常量引用的 RT 原点（本类持有；未建 = 零向量 = 绝对空间）
+	 */
+	[[nodiscard]] const glm::dvec3& rtOrigin() const;
 
 	/**
 	 * 逐资产的 BLAS 设备地址表（🔴 数组下标 = `BlasInput::assetId`；门关 = 空）。
@@ -346,6 +391,11 @@ export class RtAssembly {
 
 	/**
 	 * 真正建进 TLAS 的那份世界矩阵（🔴 数组下标 = objectSlot；门关 / 未建 TLAS = 空）。
+	 *
+	 * **坐标空间 = `rtOrigin()` 空间**（平移列已减过 rtOrigin，见 `buildTlas`）。它与光栅那份
+	 * （`RenderOrigin` 空间）之间只差两个原点之差一个纯平移——对账时由
+	 * `coordinate_rebase::reconcileTlasTransforms` 的 `origin` 参数补上（不是"再减一次"，而是
+	 * 把两份搬进同一空间那一次减法）。
 	 *
 	 * 存在的理由 = **决定 B 的首帧对账**：对账要比的两侧必须是"TLAS 里实际有的那一份"，
 	 * 而不是装配层"打算写进去的那一份"。读它的是 registry ctx `RtgiTlasSnapshot` 的装配点。

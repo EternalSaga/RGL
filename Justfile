@@ -338,7 +338,7 @@ rtgi-gate-on:
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
     @just shot --name rtgi_gate_on --set rtgi.enabled=true >/dev/null
-    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "bdd39f41bdd3725e" || { echo "🔴 门开逐位锚变了（期望 bdd39f41bdd3725e…）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙"; exit 1; }
+    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "224096bdd848b3cf" || { echo "🔴 门开逐位锚变了（期望 224096bdd848b3cf…）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙"; exit 1; }
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }

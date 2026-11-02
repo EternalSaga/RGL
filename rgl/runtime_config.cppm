@@ -744,11 +744,12 @@ export struct RuntimeConfig {
 	 * 取景同量级的立方体：出厂 rtgi 门关 ⟹ 这些默认值到不了 GPU（"门关 = 零命令"由
 	 * `rtgiEnabled` 的创建期门构造性保证，同 rtgiEnabled 注释）。
 	 *
-	 * 🔴 AABB 是**绝对空间**（TLAS 住绝对空间，§1.6），且必须**显式写在场景配置里**——
-	 * 闭式侧（`imgqa rtgi-grid`）解析同一份配置拿同一组数，**不许自动算包围盒**（第二个
-	 * 来源，场景一改就漂）。消费链：loadRuntimeConfig → main 的 runRtgiGridBake →
-	 * `RtgiBake::run(RtgiBakeInput.params)`；判据 = tests/test_rtgi_bake.cppm（格点阵纯函数）
-	 * + `just rtgi-grid`（闭式对拍）。
+	 * 🔴 这组 AABB 是**场景配置里的绝对层事实**（债-164 起装配层用 `gridParamsFrom(runtime,
+	 * rtOrigin)` 把它换成 RT 原点空间再喂烘焙；落盘的 probes/rays 会加回绝对层给闭式侧）。
+	 * 必须**显式写在场景配置里**——闭式侧（`imgqa rtgi-grid`）解析同一份配置拿同一组数，
+	 * **不许自动算包围盒**（第二个来源，场景一改就漂）。消费链：loadRuntimeConfig → main 的
+	 * runRtgiGridBake → `RtgiBake::run(RtgiBakeInput.params)`；判据 =
+	 * tests/test_rtgi_bake.cppm（格点阵纯函数）+ `just rtgi-grid`（闭式对拍）。
 	 */
 	std::array<double, 3> rtgiGridAabbMin = {-4.0, 0.5, -4.0};
 	std::array<double, 3> rtgiGridAabbMax = {4.0, 4.5, 4.0};   ///< 须逐分量 > aabb_min（run 拒非法）

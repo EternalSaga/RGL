@@ -103,9 +103,9 @@ namespace RGL {
  * 派发路径的射线必须一模一样，否则对拍比的不是派发路径。
  */
 export struct RtGtInput {
-	/** 相机眼点（**绝对层**，= `Camera::position`；射线原点不做任何原点加法，同探针 §1.6）。 */
+	/** 相机眼点（**RT 原点空间**：装配层用 `toRelative(Camera::position, rtOrigin)` 算好；见探针类注释）。 */
 	glm::dvec3 eye{0.0, 0.0, 0.0};
-	/** 相机注视点（**绝对层**，= `Camera::target`；forward = normalize(target − eye)）。 */
+	/** 相机注视点（**RT 原点空间**；forward = normalize(target − eye)）。 */
 	glm::dvec3 target{0.0, 0.0, 0.0};
 	/** 竖向视场角（弧度，= `Camera::fov`）。 */
 	float fovRadians = 0.0f;
@@ -118,6 +118,12 @@ export struct RtGtInput {
 	 */
 	uint32_t width = kProbeWidth;
 	uint32_t height = kProbeHeight;
+	/**
+	 * **RT 原点**（= `RtAssembly::rtOrigin()`）：eye/target 与 TLAS 住这个空间，唯一用途是
+	 * 落盘边界把射线原点加回**绝对空间**（`rt_gt_rays.bin` 的坐标契约与探针/烘焙一致）。
+	 * 🔴 不进 GPU 计算路径（那侧吃相对 eye/target）。
+	 */
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 };
 
 /**
@@ -190,6 +196,12 @@ export struct RtGtSkyInput {
 	uint32_t samplesPerProbe = 0;
 	/** 射线远界（= `Camera::farPlane`，米；与探针/烘焙同源）。 */
 	float tMax = 0.0f;
+	/**
+	 * **RT 原点**（= `RtAssembly::rtOrigin()`）：`params`/射线住这个空间，唯一用途是落盘边界
+	 * 把探针坐标加回**绝对空间**（`rt_gt_sky_probes.bin` 与 `rtgi_grid_probes.bin` 同布局、
+	 * 同契约，闭式侧按绝对几何对账）。🔴 不进 GPU 计算路径。
+	 */
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 };
 
 /**

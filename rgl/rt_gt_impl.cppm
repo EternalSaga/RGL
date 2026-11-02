@@ -234,7 +234,7 @@ std::expected<void, Error> writeGtDescriptors(const vk::raii::Device& dev,
 	return {};
 }
 
-/** 逐像素生成主射线（**与探针调同一份纯函数**：`probeRayBasis` + `probeRayAt`，绝对空间）。 */
+/** 逐像素生成主射线（**与探针调同一份纯函数**：`probeRayBasis` + `probeRayAt`，RT 原点空间）。 */
 std::vector<RtgiProbeRay> generateGtRays(const RtGtInput& input) {
 	const float aspect = static_cast<float>(input.width) / static_cast<float>(input.height);
 	const ProbeRayBasis basis = probeRayBasis(input.eye, input.target, input.fovRadians, aspect);
@@ -495,7 +495,7 @@ std::expected<void, Error> RtGt::run(const RtGtInput& input, const RtAssembly& t
 	const uint32_t rayCount = input.width * input.height;
 	const vk::DeviceSize rayBytes = sizeof(RtgiProbeRay) * rayCount;
 	const vk::DeviceSize hitBytes = sizeof(RtgiProbeHit) * rayCount;
-	// ① 射线在 CPU 生成（绝对空间；🔴 与探针调同一份纯函数，本刀不做"相对→绝对"加法）。
+	// ① 射线在 CPU 生成（**RT 原点空间**；🔴 与探针调同一份纯函数，装配层已减过 rtOrigin）。
 	const auto rays = generateGtRays(input);
 	try {
 		if (auto prepared = self.prepare(rays, rayBytes, hitBytes, tlasHandle); !prepared)
@@ -505,10 +505,11 @@ std::expected<void, Error> RtGt::run(const RtGtInput& input, const RtAssembly& t
 			return std::unexpected(std::move(readback).error());
 		const uint32_t instanceCount = static_cast<uint32_t>(tlas.tlasWorldMatrices().size());
 		const uint32_t centerIdx = (input.height / 2u) * input.width + (input.width / 2u);
-		const auto stats = analyzeProbeHits(*readback, rays, centerIdx, input.eye.y, instanceCount);
+		const auto stats = analyzeProbeHits(*readback, rays, centerIdx,
+			input.eye.y + tlas.rtOrigin().y, instanceCount);  // 闭式地面在绝对层 y=0
 		self.hits = stats.hits;
 		self.initialized = true;
-		const auto dumped = dumpGtOutputs(rays, *readback);
+		const auto dumped = dumpGtOutputs(rays, *readback, input.rtOrigin);
 		if (!dumped.failed.empty() && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgt: 落盘失败（{}）——对拍判据没东西可读，检查 CWD 可写",
 				dumped.failed);

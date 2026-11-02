@@ -369,16 +369,18 @@ void faultPollTick(RGL::Renderer& renderer, bool faultPoll) {
 }
 
 /**
- * RTGI 批 2 刀 3（决定 B 第二版）：**首帧一次性**对账 TLAS 与光栅的世界矩阵，🔴 **只对残差出声**。
+ * RTGI 批 2 刀 3（决定 B 第三版，债-164）：**首帧一次性**对账 TLAS 与光栅的世界矩阵，
+ * 🔴 **只对残差出声**。
  *
  * 两侧各是什么：TLAS 侧 = `RtgiTlasSnapshot::worldBySlot`（装配层从 `RtAssembly` 拷来的"真正建进
- * TLAS 的那一份"，取 `Transform::absolute`，**绝对空间**）；光栅侧 = 本帧
- * `FrameDrawList::sceneData.objectMatrices`（= `spin.matrix × toRelativeModel(absolute)`，
- * **减过渲染原点的相对空间**）。两份天然差一个原点平移，而出厂 `coordinate.rebase` 默认门开
- * ⟹ 按原始偏差判就是每次启动必响（单变量实测：rebase=true 偏差 1.102e+00 = 原点 x，rebase=false
- * 偏差 0.000e+00）。恒响的警告等于没有警告 ⟹ 判据换成**扣掉原点后的残差**
- * （算法与因果 → `coordinate_rebase::reconcileTlasTransforms` 头注释）。
- * 于是：rebase 开 + spin 关（= 出厂）残差 ~0 **不响**；spin 开 / 动态物体 / 资产变换算错 **响**。
+ * TLAS 的那一份"，`toRelative(Transform::absolute, rtOrigin)`，**RT 原点空间**）；光栅侧 = 本帧
+ * `FrameDrawList::sceneData.objectMatrices`（= `spin.matrix × toRelativeModel(absolute, origin)`，
+ * **RenderOrigin 空间**）。两个原点都是"某个相机位置"，但 `rtOrigin` 是**未 snap** 的构建时刻
+ * 相机、`RenderOrigin::position` 是**snap 过**的当帧相机 ⟹ 两份差一个纯平移（量级 ≤ 半个最粗
+ * 纹素）。对账把这个平移作为 `origin` 参数交给 `reconcileTlasTransforms`（"把 TLAS 搬进光栅
+ * 空间"的那一次减法），而不是假设它为零。
+ * ⚠ 第二版这里传的是**渲染原点**（TLAS 当时住绝对空间）；第三版的空间变了，传法随之变成
+ * **两个原点之差**。传零 = 假设两个原点重合 ⟹ 残差 = snap 偏移（> 1e-6），每次启动必响。
  *
  * 🔴 时序：必须挂在 systems 链**之后**（本帧的 matrices 是 `renderListSystem` 写的），且只跑
  * 一次（`done` 由调用方持有，同 `texelCanaryOnce` 的 `fired`）。门关 = 装配层根本不 emplace
@@ -400,25 +402,29 @@ void rtgiTlasReconcileOnce(bool& done, entt::registry& rg, RLLogger* logger) {
 	if (!list)
 		return;  // 本帧还没跑过 renderListSystem（理论上到不了这里；到了也不该拿空表去比）
 	// `RenderOrigin` 由 main 装配期无条件 emplace（`wireTuningContexts`），与 render_list_impl 的
-	// `ctx().get<RenderOrigin>()` 同一前提。🔴 必须是**本帧**那一个：残差扣的就是它，取错帧 = 假的。
+	// `ctx().get<RenderOrigin>()` 同一前提。🔴 必须是**本帧**那一个：光栅那份用的就是它。
 	const auto& origin = rg.ctx().get<RenderOrigin>();
+	// 🔴 两份空间的原点之差（double 域相减）：光栅原点 − TLAS 空间原点。这不是"减两次原点"，
+	// 是对账把两份搬进同一空间的那一次已知平移；减法本体在 reconcileTlasTransforms 的 toRelative。
+	const glm::dvec3 originDelta = origin.position - snapshot->origin;
 	const auto report = reconcileTlasTransforms(
-		list->sceneData.objectMatrices, snapshot->worldBySlot, origin.position);
+		list->sceneData.objectMatrices, snapshot->worldBySlot, originDelta);
 	if (!logger)
 		return;
 	// INFO 行**无论是否超阈值都打**，且**残差与原始偏差两个数都在**：只剩残差的话，将来有人看到
-	// "残差 0 但两份数值不同"会以为检查没跑（原始偏差就是"扣掉的那一个已知量"）。
+	// "残差 0 但两份数值不同"会以为检查没跑（原始偏差就是"补掉的那一个已知量"）。
 	logger->info("rtgi: TLAS/光栅首帧对账 比对={} 槽 / 光栅未写={} / TLAS 越表={} / 残差={:.3e}"
-		"（槽 {}）/ 原始偏差={:.3e} / rebase={} 渲染原点=({:.3f}, {:.3f}, {:.3f})",
+		"（槽 {}）/ 原始偏差={:.3e} / rebase={} 渲染原点=({:.3f}, {:.3f}, {:.3f})"
+		" / RT 原点=({:.3f}, {:.3f}, {:.3f})",
 		report.compared, report.rasterUnwritten, report.beyondRaster, report.maxResidual,
 		report.worstSlot, report.maxDeviation, origin.enabled, origin.position.x, origin.position.y,
-		origin.position.z);
+		origin.position.z, snapshot->origin.x, snapshot->origin.y, snapshot->origin.z);
 	if (report.maxResidual > kTlasReconcileWarn || report.beyondRaster > 0u)
-		logger->warn("rtgi: TLAS 与主画面**真分叉**（扣掉渲染原点后的残差 {:.6e} 在槽 {}，阈值 {:.1e}，"
-			"越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。两个来源：① spin 开 / 动态物体 /"
-			" 资产变换算错（TLAS 是注册期定型的静态世界矩阵，每帧 refit 未做 = 拍板 ⑥ 要还的债）；"
-			"② 远工作点上 VkTransformMatrixKHR 的 float32 表示不了绝对坐标（噪声底随 |绝对值| 走，"
-			"→ docs/rtgi批2_场景TLAS.md §1.6 那条已登记债）",
+		logger->warn("rtgi: TLAS 与主画面**真分叉**（补上两份原点之差后的残差 {:.6e} 在槽 {}，阈值 "
+			"{:.1e}，越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。两个来源：① spin 开 /"
+			" 动态物体 / 资产变换算错（TLAS 是注册期定型的静态世界矩阵，每帧 refit 未做 = 拍板 ⑥ "
+			"要还的债）；② 远工作点上 VkTransformMatrixKHR 的 float32 表示不了绝对坐标（债-164 之后"
+			" TLAS 住相机原点空间，这一条已被消掉；若它又响，先查①）",
 			report.maxResidual, report.worstSlot, kTlasReconcileWarn, report.beyondRaster);
 }
 

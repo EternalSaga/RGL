@@ -4,8 +4,8 @@
 // 范围改判与交付形态 → `docs/rtgi批2_场景TLAS.md` §1.7。与夹具 `tests/shaders/rt_hit.comp.slang`
 // 的差别只有三处：绑定走引擎的 descriptor heap + shader object（夹具刀 2 已实测该通路，TC4/TC5）、
 // 元素类型住可 import 的 `rtgi_probe.slang`（R3 闸门，夹具不在扫描面才躲过）、射线由 CPU 生成
-// （探针自己造射线、直接按**绝对空间**造——🔴 TLAS 住绝对空间而光栅住相对空间那条硬约束
-// → §1.6，刀 4b 吃光栅的 eyePos 时才咬人，本文件不做"相对→绝对"那次加法也不许有人加回来）。
+// （射线由 CPU 生成——债-164 起与 TLAS 同在 **RT 原点空间**：装配层减好 rtOrigin 再上传，
+// 本文件不做任何原点加法/减法；空间事实 → §1.6，落盘那份由 C++ 边界加回绝对空间）。
 //
 // 🔴 **VkRayFlagsKHR 的权威值**（本环境的 Vulkan 头**根本不声明**这个枚举，`docs/rtgi批1_加速
 // 结构装配.md` §2b 从 slang 侧实测）：NONE=0 / FORCE_OPAQUE=1 / CULL_FRONT=0x20 / CULL_BACK=0x10。
