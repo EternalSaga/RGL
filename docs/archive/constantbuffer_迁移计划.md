@@ -1,6 +1,6 @@
 # scene data 类型化迁移（ByteAddressBuffer → ConstantBuffer / StructuredBuffer）
 
-> **状态**：现行（2026-10-12 立；同日 **C4 结案** = R3 红线窄化放行 + R4 stride 护栏落地，见 §8；
+> **状态**：历史（已归档，2026-11-02；2026-10-12 立；同日 **C4 结案** = R3 红线窄化放行 + R4 stride 护栏落地，见 §8；
 > 同日**开工定案** = C1/C2/C3 全部落定 + 三条新事实（子范围描述符合法 / mapping 必须按 SPV 过滤 /
 > 契约矩阵禁用 `float4x4`），见 **§9 —— 开工照 §9 做**）。
 > 🔴 **2026-10-13 迁移完成**（分支 `feat/scene-data-typed-migration`）：scene data 十二个区**全部**

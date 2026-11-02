@@ -571,6 +571,10 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间——那会让上面各条 append 注释里的位置声明失效。它紧挨 shadow-cutout
     // 是顺带的：两台仪器都是「一条新行为原先没有常驻像素判据」的补位。
     append(transparentGiSpecs());
+    // `readback` 追加在表尾（正文住 `cli_table_readback.cpp`）：同各段的理由——-h 顺序只是
+    // 打印序，不插进既有条目之间。它紧挨 transparent-gi 是顺带的：两台都是 RPC/引擎驱动、
+    // 「引擎写出来的东西工具侧要独立对账」的仪器。
+    append(readbackSpecs());
     return table;
 }
 

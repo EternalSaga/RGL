@@ -49,7 +49,7 @@
   - `pages`（object[]，见共享结构 `statePage`）每个参数页一条（label 发现面，/param 按 label 寻址）
   - `render`（object，见共享结构 `stateRender`）窗口/渲染尺寸与生效倍率（像素类判据的口径记录）
   - `graph`（object，见共享结构 `stateGraph`）渲染图快照（开关是否真的生效的唯一观测面：无选中时 highlight 零 draw，画面本来就不该变）
-  - `capabilities`（object，见共享结构 `stateCapabilities`）渲染能力快照（docs/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）
+  - `capabilities`（object，见共享结构 `stateCapabilities`）渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）
   - `fsr`（object，见共享结构 `stateFsr`）FSR 生效快照（能力观测批 2）：FSR 是图外 compute、不在编译图里 ⟹ 它的判据吃不到 capabilities 段，单给一段。申报侧（gateOpen/temporalConfig）与生效侧（usable/temporalEffective/尺寸/jitter）分列，「申报了没生效」的差就是本段的读数对象
 
 ### `POST /camera`
@@ -98,6 +98,21 @@
 - 成功回包字段：
   - `ok`（boolean）恒 true
   - `file`（string）已写盘 PNG 的绝对路径（writeCapturePng 的返回值；gbuf 通道的名字由写盘方定为 screenshots/gbuffer_<通道>.png，不采用请求里的 file）
+
+### `POST /readback`
+
+同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）
+
+- 超时：30000 ms
+- 请求字段（未声明的键 → 400）：
+  - `dir`（string），必填，非空 —— 违反文案：`'dir' must be a non-empty path`
+  - `prefix`（string） —— 违反文案：`'prefix' must be a string`
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `frame`（uint32）实际落帧（回显自证）
+  - `files`（string[]）三个 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal
+  - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序
+  - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）
 
 ### `POST /shotburst`
 

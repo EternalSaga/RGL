@@ -14,7 +14,7 @@ import meshlet_cull;   // MeshletCullItem / cullPush 契约（反射单一真相
 // sceneData（对象矩阵表）批 T1 起**已类型化**：改走 scene_tables.slang 的
 // `StructuredBuffer<ObjectMatrix>` @binding 23（区基址旧 @256 由描述符子范围承载、步长由元素
 // 类型承载，本文件零字节字面量）。scene data 其余区仍是巨型异构 buffer 的字节读，那条线在
-// `docs/constantbuffer_迁移计划.md` §9 逐批推进。
+// `docs/archive/constantbuffer_迁移计划.md` §9 逐批推进。
 //
 // 保守性口径（与 CPU 参考实现同式）：球心到某平面距离 < −r 才判不可见，**跨界与内含一律判可见**。
 // 误剔没有任何错误信号（图像上就是"少画一块"），所以宁可少剔。

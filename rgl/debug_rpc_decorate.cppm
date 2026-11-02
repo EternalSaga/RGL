@@ -15,7 +15,7 @@ import vk_renderer;            // Renderer（requestPassToggle 既有事务入�
 namespace RGL {
 
 /**
- * `POST /decorate` 动态能力探针的**纯逻辑**（`docs/能力观测_plan.md` §3.6 / §3.7，批 4）。
+ * `POST /decorate` 动态能力探针的**纯逻辑**（`docs/archive/能力观测_plan.md` §3.6 / §3.7，批 4）。
  *
  * ## 这个端点是什么：一次「尝试 + 报告停在哪」，不是「做成」
  *

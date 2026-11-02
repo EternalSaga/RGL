@@ -206,7 +206,7 @@ const std::vector<JudgmentInfo>& temporalTailBoostJudgments()
             "坏掉时读数必须怎么动」，它挂零 = 整张表作废（rc=2），不用它下画质结论。\n"
             "⚠ 本条**不**判 M1 好坏（那由比值 + 梯度比出数后人工下判决），只判量具有没有坏。",
             {"tools/imgqa/temporal_motion.cpp 头注释「三条守卫」与「M3 按运动源选门」；"
-             "docs/taa_plan.md §7 第 11 条（消融=免费恒等式）"},},
+             "docs/archive/taa_plan.md §7 第 11 条（消融=免费恒等式）"},},
     };
     return kPart;
 }

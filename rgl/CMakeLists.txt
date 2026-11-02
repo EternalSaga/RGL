@@ -135,7 +135,7 @@ rgl_shader(cull.comp CULL_SPV scene scene_tables cull_tables)
 # 改契约不触发本 SPV 重编译（stale SPV 静默残留，check_shader_deps R1 点名）。
 rgl_shader(meshlet_cull.comp MESHLET_CULL_SPV meshlet_cull scene scene_tables)
 # 批 11.3-1d：FTIZB IZB 创建 + priming（独立契约，头注释即布局真相；heap + shader object，
-# 消费侧 = vk_renderer 门控 sandwich，docs/hfts_izb_plan.md）
+# 消费侧 = vk_renderer 门控 sandwich，docs/archive/hfts_izb_plan.md）
 rgl_shader(izb_create.comp IZB_CREATE_SPV)
 rgl_shader(izb_prime.comp IZB_PRIME_SPV)
 # 批 11.3-1d 后半：光空间保守光栅 mask pass（mesh 形态 = shadow.mesh 镜像 + 平摊三 uv）
@@ -281,6 +281,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/aa_target.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkerror.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gbuffer_contract.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/raw_image.cppm"  # 原始回读容器契约（纯 stdlib，引擎写 / tools/imgqa 读的同一份头格式）：头布局 + encode/parse + 唯一附件名单。拆的判据 = 消费方跨进程（工具侧也要 import 同一份），不能住 rlframe 的 frame_capture 里
     "${CMAKE_CURRENT_SOURCE_DIR}/slot_ledger.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/pending_evictions.cppm"  # B2-4③′ 债-124：frames-in-flight 逐出台账（纯逻辑，rlgfx/rlscene 两侧共用）
     "${CMAKE_CURRENT_SOURCE_DIR}/compute_access_log.cppm"  # B2-2：compute 访问日志 + hazard 派生（纯值 + 一次查表，零设备 ⟹ rlbase；裁决在 rlgfx 的 offgraph_sync）
@@ -481,6 +482,9 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui_layer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_exec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_exec_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_claim.cppm"  # 请求认领阶段（查表 + 方法核对 + 形状闸）自 debug_rpc_exec_impl 拆出：它是纯分类前半段（无运行期状态），与分发/跨帧编排不同职责；拆前分发宿主被 /readback 一条路由顶过 500 行红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_camera.cppm"  # 相机协议（姿态 JSON + /camera 套用）：/state 与 /camera 共用一份编码；拆的判据 = 只吃 Camera/请求体，不碰 Renderer 与 pending 会话
+    "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_readback.cppm"  # /readback 会话 + 跨帧两步（拆的判据 = 生命周期只在收单→帧边界，且四种职责挤进分发宿主会顶破 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_capabilities.cppm"  # 能力观测批 1：/state.capabilities 纯函数（编译图 + rtBuilt → JSON，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_decorate.cppm"  # 能力观测批 4：/decorate 探针纯逻辑（refusedAt 词表 + 分类 + 快照差异，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/llm_debug.cppm"

@@ -250,7 +250,7 @@ std::expected<void, Error> precheckDrawPass(const RgPassDesc& pass) {
 	for (const auto& a : pass.outputs)
 		if (a.usage == RgUsage::depthWrite) ++depthWrites;
 	// 原规则是"必须有 colorWrite"，把 **depth-only pass 整个挡在门外**（阴影深度 pass
-	// 只写深度、不写色，批 11.2 硬阻塞 B1，见 docs/phase11_plan.md §10.1）。放宽为
+	// 只写深度、不写色，批 11.2 硬阻塞 B1，见 docs/archive/phase11_plan.md §10.1）。放宽为
 	// "至少一个写附件"，并保留对偶校验：一个写都没有 = 空 pass，没有可渲染对象，
 	// 让它在这里报错而不是到 GPU 上静默跑一趟 begin/endRendering。
 	if (!hasColor && depthWrites == 0)
@@ -364,7 +364,7 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 			pass.name, a.attachment)));
 	// 读前置：本帧尚无写入的 attachment 不可读。**跨帧历史附件豁免**——"本帧未写先读"
 	// 正是 history 的语义（读的是上一帧留下的内容；论证与红线见
-	// RgAttachmentDesc::history 注释与 docs/taa_plan.md §2 gap ①）。非 history 附件
+	// RgAttachmentDesc::history 注释与 docs/archive/taa_plan.md §2 gap ①）。非 history 附件
 	// 的规则逐字不变（既有 "read before write" 负例继续有效）。
 	if (isReadUsage(a.usage) && !ctx.slots[slot].everWritten && !compiled.history)
 		return std::unexpected(rgError(fmt::format(

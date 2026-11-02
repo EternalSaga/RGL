@@ -129,6 +129,7 @@ set(RGL_TEST_SOURCES
                                  # + rtBuilt 两半边（恒 true 判据 ②）+ 门关无 ssr_*（判据 ③）+ kind 矩阵 + 空图退化
     test_debug_rpc_decorate.cppm # 能力观测批 4：/decorate 探针分类（决策顺序 + 词表覆盖双向 = 变异④的常驻判据）+ 快照差异四半边 + 回包条件性
     test_frame_capture_miss.cppm # 帧捕获未命中分类：永久/可重试两半边各钉 + 边界逐格 + 闭式对账 + 默认预算双向（修「拼错附件名打死 /shot」）
+    test_raw_image.cppm          # 原始回读容器（raw_image）：三种 bpp round-trip + 坏头五条反向 + 未知 tag 抛 + staging 偏移对齐/不重叠/边界 + 名单与 kAoName/kGBufferAttachments 绑定
     test_aa_target.cppm          # 细线抗锯齿靶几何：数据自洽 / "确实细"载体判据（批 12.6 T4）
     test_gate_lint.cppm          # 门组合自检：申报表覆盖率对账 + variant 交叉校验 + committed 金标准校验
                                  # （🔴 门数不在这里抄——真相源 = `kGateRules` / `kGateBlocks`，抄一次漂一次）
@@ -272,7 +273,7 @@ compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/mapping_task.task.slang" MAPP
 # 主判据体 + 阳性对照体（同 binding/同 heap，只差读哪个成员/索引）
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_ubo.comp.slang" DHEAP_UBO_COMP_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_ubo_wrong.comp.slang" DHEAP_UBO_WRONG_COMP_SPV)
-# StructuredBuffer 元素 stride 设备端往返（R3 撤销条件第 2 条，docs/constantbuffer_迁移计划.md
+# StructuredBuffer 元素 stride 设备端往返（R3 撤销条件第 2 条，docs/archive/constantbuffer_迁移计划.md
 # §8.4）：stride 8 与 **44**（非 16 倍数的奇数 stride）；主判据读元素 1/2，阳性对照读元素 0
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride.comp.slang" DHEAP_STRIDE_COMP_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride_wrong.comp.slang" DHEAP_STRIDE_WRONG_COMP_SPV)

@@ -99,6 +99,7 @@ using std::future_status;
 using std::floor;
 using std::fmod;
 using std::ifstream;
+using std::invalid_argument;  // 2026-11-02 补（原始回读容器）：encodeRawImage 对未知格式 tag 抛此异常（不猜 bpp）
 using std::lock_guard;
 using std::logic_error;
 using std::map;

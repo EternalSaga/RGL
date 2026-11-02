@@ -357,7 +357,7 @@ export struct ShaderEffect {
 export std::string spvInterfaceSignature(const std::vector<uint32_t>& spv);
 
 /**
- * SPV 实际声明的 descriptor binding 集合（批 M，docs/constantbuffer_迁移计划.md §9.3：
+ * SPV 实际声明的 descriptor binding 集合（批 M，docs/archive/constantbuffer_迁移计划.md §9.3：
  * mapping 按声明过滤，启动面不随 binding 总数线性膨胀）。
  *
  * 判据 = 所有**带 `Binding` 装饰（33）的 OpVariable** 的 binding 号：resource heap 描述符

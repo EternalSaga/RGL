@@ -30,4 +30,41 @@ namespace RGL {
 export [[nodiscard]] std::expected<std::string, Error>
 writeCapturePng(RGL::Renderer& renderer, const LlmDebugConfig& cfg);
 
+/**
+ * 同帧原始回读的落盘元数据（RPC `/readback` 拼装，写盘方只读）。
+ *
+ * `renderOrigin` 是**绝对层** double：gbuffer_position 的像素是渲染相对空间坐标，
+ * 绝对 = 回读 position + renderOrigin；消费方自己加，落盘方不改像素。
+ */
+export struct RawCaptureMeta {
+	std::string dir;                       ///< 输出目录（相对 CWD）
+	std::string prefix = "raw_";           ///< 文件名前缀
+	std::array<double, 3> renderOrigin{};  ///< 绝对层渲染原点（RenderOrigin::position）
+	std::array<double, 3> cameraPosition{};
+	std::array<double, 3> cameraTarget{};
+	double cameraFovDegrees = 0.0;
+	uint64_t frame = 0;                    ///< 实际落帧
+};
+
+/** 一次原始回读落盘的产物路径（绝对路径）。 */
+export struct RawCaptureOutput {
+	std::vector<std::string> files;   ///< .bin 绝对路径，顺序 = kRawReadbackAttachments
+	std::vector<std::string> pngs;    ///< .png 绝对路径，同序
+	std::string manifest;             ///< manifest.json 绝对路径
+};
+
+/**
+ * 把 `renderer.takeRawFrameCapture()` 的同一帧多附件产物落盘：每个附件一份原始 `.bin`
+ * （容器 = raw_image 模块的 encodeRawImage）+ 同帧 8-bit PNG（人眼查看 / 投影片对拍）+
+ * 一份 manifest.json（渲染原点 / 相机 / 帧号 / 每附件元数据）。
+ *
+ * 顺序 = 捕获顺序 = `kRawReadbackAttachments`；`files` / `pngs` / manifest 的 attachments
+ * 必须同序（判据靠它把字节对回附件名）。`formatName` 为空 = Error（不猜格式）。
+ * @param renderer 执行器（takeRawFrameCapture 取本帧产物）
+ * @param meta 输出目录 / 前缀 / 相机 / 渲染原点 / 帧号
+ * @return 绝对路径回包；无产物 / 未知格式 / 写盘失败 → Error
+ */
+export [[nodiscard]] std::expected<RawCaptureOutput, Error>
+writeRawCapture(RGL::Renderer& renderer, const RawCaptureMeta& meta);
+
 }  // namespace RGL

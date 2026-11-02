@@ -169,6 +169,12 @@ namespace RGL::imgqa {
 [[nodiscard]] const std::vector<JudgmentInfo>& blendLitDrawCountJudgments();
 [[nodiscard]] const std::vector<JudgmentInfo>& blendLitPixelJudgments();
 
+/// 地基族 · **同帧原始回读**（`readback`，4 条）：容器契约 / 工具侧独立投影逐像素对拍
+/// （主判据）/ AO 阳性锚点 / 两次请求逐字节相同。族仍是 Foundation（单进程、无时域比值
+/// 口径；J4 比的是两次静态请求），缝按**仪器**切。📄 正文在
+/// `judgments_table_readback.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& readbackJudgments();
+
 }  // namespace RGL::imgqa
 
 #endif  // RGL_IMGQA_JUDGMENTS_TABLE_H

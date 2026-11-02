@@ -1,6 +1,6 @@
 # 渲染能力观测单源化计划
 
-> **状态：批 1、批 2、批 3、批 4 已落地**（2026-10-19 用户拍板四条，结论见 §7；批 4 的三条待定也已在落地时裁决，见 §7 末与「批 4 落地记录」）。批 2 落地时新增一条拍板：**FSR 判据的出口 = `/state` 增 `fsr` 兄弟段**——FSR 是图外 compute，`capabilities` 段按 §3.1 只装编译图事实，塞不进去（「velocity 附件在图」推不出「FSR context 构造了」，设备轴 shader16 降级档就是反例）。§3.5 那句「RT / FSR / TAA / render-scale 判据改成读 `/state.capabilities`」按此执行：RT / TAA / render-scale 读 `capabilities` + `render` 段，FSR 四条读 `fsr` 段（申报侧 gateOpen/temporalConfig × 生效侧 usable/temporalEffective/尺寸/jitter）。
+> **状态：历史（已归档，2026-11-02）**。批 1、批 2、批 3、批 4 已落地（2026-10-19 用户拍板四条，结论见 §7；批 4 的三条待定也已在落地时裁决，见 §7 末与「批 4 落地记录」）。批 2 落地时新增一条拍板：**FSR 判据的出口 = `/state` 增 `fsr` 兄弟段**——FSR 是图外 compute，`capabilities` 段按 §3.1 只装编译图事实，塞不进去（「velocity 附件在图」推不出「FSR context 构造了」，设备轴 shader16 降级档就是反例）。§3.5 那句「RT / FSR / TAA / render-scale 判据改成读 `/state.capabilities`」按此执行：RT / TAA / render-scale 读 `capabilities` + `render` 段，FSR 四条读 `fsr` 段（申报侧 gateOpen/temporalConfig × 生效侧 usable/temporalEffective/尺寸/jitter）。
 > 一句话：把「引擎当前具备哪些渲染能力」从**被正则捞的日志文案**收成**一个运行期可查询的结构化出口**，
 > 并且**消费者同批改过去**——消费者不同批，这条计划就该像债-129 S1b 一样被砍掉。
 >

@@ -1,11 +1,14 @@
-// 引擎会话层：SPV 新鲜度守卫 + rgl 子进程生命周期 + httplib RPC 客户端。
+// 引擎会话层：rgl 子进程生命周期 + httplib RPC 客户端。
 //
-// 三层缝（B5 拆文件）：本文件 = **会话**（profile 目录之外的一切）；`engine_profile.cpp` =
-// **配置语义**（把 ProfileOpts 翻译成 lua）；`engine_lua_edit.cpp` = **lua 文本编辑原语**。
+// 四层缝（B5 拆文件 + 本批）：本文件 = **会话**（profile 目录之外的一切）；`engine_profile.cpp` =
+// **配置语义**（把 ProfileOpts 翻译成 lua）；`engine_lua_edit.cpp` = **lua 文本编辑原语**；
+// `engine_spv.cpp` = **SPV 新鲜度守卫**（只比 spv 与它自己的源闭包，不认识会话）。
 // 本层不认识任何一份 lua 文件的名字，配置层也不 fork 进程——改超时/重试口径动这里，
 // 加一个诊断键动那里。
 
 #include "imgqa.h"
+#include "engine_spv.h"  // checkShadersFresh（拆出：本文件加 /readback 后顶到 500 行）
+#include "readback.h"  // Engine::readback 的回包类型（定义处；imgqa.h 只前置声明）
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -45,108 +48,6 @@ const std::string& projectRoot()
 /// llm_shot.file 的绝对路径，自己再拼一遍 `projectRoot() + "/build/rgl"` 就是第二份真相，
 /// 而运行期可搬运（RGL_ROOT 覆盖 projectRoot）那条性质会跟着丢。
 std::string buildRglDir() { return projectRoot() + "/build/rgl"; }
-
-namespace {
-
-// ── SPV 新鲜度守卫的三枚小件（口径全文见 `checkShadersFresh`）────────────────────────
-
-/// spv 目录里有没有任何一个 `.spv`：一个都没有 = 从未构建 ⟹ 跳过守卫（后续引擎启动失败兜底）。
-bool hasAnySpv(const fs::path& spvDir)
-{
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(spvDir, ec))
-        if (!ec && e.is_regular_file(ec) && e.path().extension() == ".spv")
-            return true;
-    return false;
-}
-
-/// 清单的一行（`<spv 名> <它自己的源闭包…>`）里比该 spv 新的源，逐条给「源 新于 spv」。
-/// 该 spv 未构建（如 target 新加未编译）= 空：引擎启动失败兜底，不在这里喊。
-std::vector<std::string> staleDepsOfLine(const fs::path& spvDir, const std::string& line)
-{
-    std::vector<std::string> out;
-    if (line.empty() || line[0] == '#')
-        return out;
-    std::error_code ec;
-    std::istringstream cols(line);
-    std::string spvName;
-    cols >> spvName;
-    const auto spvT = fs::last_write_time(spvDir / spvName, ec);
-    if (ec)
-        return out;
-    for (std::string depRel; cols >> depRel;) {
-        const auto depT = fs::last_write_time(fs::path(projectRoot()) / depRel, ec);
-        if (!ec && depT > spvT)
-            out.push_back(depRel + " 新于 " + spvName);
-    }
-    return out;
-}
-
-/// 「源新于 spv」的总对数 + 要打进异常里的读数行。两者必须分开数：读数刷屏没有信息量，
-/// 但总数被截成 5 就是把 N 对过期读成 5 对。
-struct StaleScan {
-    int pairs = 0;
-    std::string lines;
-};
-
-/// 一对过期记进总账：`pairs` 照计，读数行只收头 5 条。
-void noteStale(StaleScan& scan, const std::string& dep)
-{
-    ++scan.pairs;
-    if (scan.pairs > 5)
-        return;
-    if (scan.pairs > 1)
-        scan.lines += "\n";
-    scan.lines += "  " + dep;
-}
-
-/// 逐行走完整份清单（口径 = 逐 spv 只比它自己的源闭包，见 `checkShadersFresh` 头注释）。
-StaleScan scanStaleSpvs(const fs::path& spvDir, std::istream& manifest)
-{
-    StaleScan scan;
-    for (std::string line; std::getline(manifest, line);)
-        for (const auto& dep : staleDepsOfLine(spvDir, line))
-            noteStale(scan, dep);
-    return scan;
-}
-
-/// D2（批 12.3d）：SPV 新鲜度守卫（mtime 轻版，不核内容）。**所有引擎驱动路径的
-/// 统一护**（Engine 构造 + runEngineOnce 起点都调）——"改了 .slang 没构建就测量"
-/// 与并行实例污染同级（探针在旧着色器上下判据 = 最贵的假线索）。
-///
-/// 口径：**逐 spv** 只比"它自己的源闭包"（清单 build/rgl/shader_deps.txt，由每次
-/// 构建的 shader_dep_check 目标生成，见 tools/check_shader_deps.py）。刻意不是
-/// "最新 .slang vs 最旧 .spv" 的全局比较——增量构建只重编受影响 spv，无关 spv
-/// （如 light.mesh.spv）必然比刚改的 .slang 旧，全局口径会让每次增量构建后恒红。
-/// 边界：.spv 目录不存在/为空 = 从未构建 → 跳过（后续引擎启动失败兜底）；清单缺失
-/// 但 spv 在场 = 构建状态与守卫不同步 → **报错不出声**（失效静默会被读成"新鲜度已检查"）。
-void checkShadersFresh()
-{
-    const fs::path spvDir = fs::path(buildRglDir()) / "generated_shaders";
-    if (!hasAnySpv(spvDir))
-        return;
-
-    const fs::path manifest = fs::path(buildRglDir()) / "shader_deps.txt";
-    if (!fs::exists(manifest))
-        throw std::runtime_error(
-            "SPV 新鲜度无法判定：build/rgl/shader_deps.txt 缺失（正常构建随 shader_dep_check "
-            "目标生成）。先 just build 重新生成后重跑。");
-
-    std::ifstream in(manifest);
-    if (!in)
-        throw std::runtime_error("读不到 " + manifest.string());
-    const StaleScan stale = scanStaleSpvs(spvDir, in);
-    if (stale.pairs) {
-        std::string tail;
-        if (stale.pairs > 5)
-            tail = "\n  …（共 " + std::to_string(stale.pairs) + " 对）";
-        throw std::runtime_error(
-            "SPV 疑似过期（测量会跑在旧着色器上）：\n" + stale.lines + tail
-            + "\n  修复：just build（重编 SPV；改 shader 契约/schema 再 just reflect）后重跑");
-    }
-}
-
-}  // namespace
 
 // ── Engine ─────────────────────────────────────────────────────────────────
 
@@ -421,6 +322,32 @@ std::string Engine::shot(const std::string& tag, const char* attachment, int gbu
     if (!fs::exists(p))
         throw std::runtime_error("/shot 返回的路径不存在: " + p.string());
     return p.string();
+}
+
+ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefix)
+{
+    json body{{"dir", dir}};
+    if (!prefix.empty())
+        body["prefix"] = prefix;
+    auto res = impl_->http->Post("/readback", body.dump(), "application/json");
+    if (!res)
+        throw std::runtime_error("POST /readback 无响应（引擎没起来，或用的是没有该端点的旧构建）");
+    if (res->status != 200)
+        throw std::runtime_error(
+            "POST /readback 失败 " + std::to_string(res->status) + ": " + res->body);
+    const json out = json::parse(res->body);
+    if (!out.is_object())
+        throw std::runtime_error("/readback 回包不是 JSON 对象");
+    ReadbackBundle b;
+    b.frame = out.at("frame").get<uint32_t>();
+    b.files = out.at("files").get<std::vector<std::string>>();
+    b.pngs = out.at("pngs").get<std::vector<std::string>>();
+    b.manifest = out.at("manifest").get<std::string>();
+    // 协议形状在这里钉死：附件名单固有三条（kRawReadbackAttachments），少一条 = 采集不完整，
+    // 绝不拿缺附件的结果去出判据。名字与顺序由 readback.cpp 的 J1 对账。
+    if (b.files.size() != 3 || b.pngs.size() != 3)
+        throw std::runtime_error("/readback 回包 files/pngs 条数不是 3");
+    return b;
 }
 
 double Engine::cameraYawDegrees()

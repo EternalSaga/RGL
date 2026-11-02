@@ -15,7 +15,7 @@ import rlstd;
 // 状态要改五处**，而这条债不是理论风险——批 11.3-1d 加 `izb_mask` 时只改了
 // stateFor 一处，其余四处全部落后（执行器词表没写理由地不含它、单测状态表用例
 // 少一名、两份 Lua 头注释与 AGENTS 的"九段"口径双双变谎言行），当时还在
-// docs/hfts_izb_plan.md 留了"落地时同步更新口径，勿忘"的实现期待办。
+// docs/archive/hfts_izb_plan.md 留了"落地时同步更新口径，勿忘"的实现期待办。
 //
 // 本模块是纯 constexpr 数据（名字 + 类别，**零 Vulkan 类型**），故可以住在
 // rlbase 并被四层任意方向的消费者拿到（同 gbuffer_contract 的先例）。

@@ -12,7 +12,7 @@ import dynamic_render_graph; // DynamicRenderGraph（脏位读数 + desc 声明�
 namespace RGL {
 
 /**
- * `/state` 的 `capabilities` 段拼装（`docs/能力观测_plan.md` 批 1；出口形状 §3.2）。
+ * `/state` 的 `capabilities` 段拼装（`docs/archive/能力观测_plan.md` 批 1；出口形状 §3.2）。
  *
  * ## 这一段的定位：能力事实的唯一结构化出口
  *
@@ -140,7 +140,7 @@ export struct RgFsrFacts {
 /**
  * 捕获失败类别 → HTTP 状态码（**纯函数**，判据 = `tests/test_rpc_capabilities.cppm`）。
  *
- * 分工（`docs/能力观测_plan.md` §4，用户 2026-10-19 定的原则「渲染能力不得用错误回包表示」）：
+ * 分工（`docs/archive/能力观测_plan.md` §4，用户 2026-10-19 定的原则「渲染能力不得用错误回包表示」）：
  *  - `unresolved` → **404**：请求**点名**的东西不存在（图里没这个附件 / 附件在但 RT 没建）。
  *    与未知路由同族 = 引用解析失败，属协议层；引擎没有「尝试」可言，所以不是能力评论。
  *  - `invalidArgument` → **400**：参数本身不合协议（gbuf 通道号不在词表里）。

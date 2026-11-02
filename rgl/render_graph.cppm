@@ -181,7 +181,7 @@ export struct RgAttachmentDesc {
 	//   ② 帧内必须至少有一个 pass 写它（否则永远读未初始化图，只能编译期抓）；
 	//   ③ 帧首读它的 barrier src 从 TopOfPipe/eNone 提到 **AllCommands/MemoryWrite**
 	//      ——跨 submission 的 RAW 依赖（kFramesInFlight=2 下帧 N 与 N-1 可重叠，
-	//      TopOfPipe 不建立任何依赖；论证见 docs/taa_plan.md §2 gap ①）。
+	//      TopOfPipe 不建立任何依赖；论证见 docs/archive/taa_plan.md §2 gap ①）。
 	bool history = false;
 };
 
@@ -1066,7 +1066,7 @@ export bool graphDecoratedTooLate(const RgGraphDesc& desc);
  * 为何用"两图 + 帧末 copy"而不是单图原地：同 pass 读写同图 = feedback loop（编译期拒 +
  * Vulkan 非法）；静态图（启动期编译一次）也不能逐帧换附件角色。copy 代价 = 一次全屏
  * RGBA16F blit。双图奇偶交替可省掉它，但要执行器支持按帧跳 pass（侵入大）→ 记债
- * `docs/taa_plan.md` §7 第 4 条。
+ * `docs/archive/taa_plan.md` §7 第 4 条。
  *
  * 与 picking / highlight 装饰的次序契约：本装饰**必须最后调**（在 highlight 之后），
  * 否则 highlight 插进 taa 与 tonemap 之间会让高亮吃不到时域滤波。

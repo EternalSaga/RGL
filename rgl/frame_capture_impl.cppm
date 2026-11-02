@@ -13,6 +13,7 @@ import render_target_cache;  // RenderTargetCache（架构债务续账步骤 2�
 import render_graph;
 import VmaRaii;
 import vulkan_utils;
+import raw_image;  // kRawReadbackAttachments（与 kAoName / kGBufferAttachments 的编译期绑定）
 import profiler;  // 批 9.5：drawFrame.capture / drawFrame.collect 子段 zone
 
 namespace RGL {
@@ -42,7 +43,76 @@ uint32_t captureBpp(vk::Format f) {
 	}
 }
 
+/** 字节数向上取到 align 的整数倍（align 已规约为 ≥1）。 */
+uint64_t alignUp(uint64_t value, uint64_t align) {
+	return (value + align - 1) / align * align;
+}
+
+/**
+ * 发一条附件布局 barrier（record 各分支与 raw 多附件通路共用的**唯一** barrier 语义落点）。
+ *
+ * 抽出来的理由不是省行数：原始回读要逐件 barrier + copy，若在 recordRawAttachments 里
+ * 另抄一份 stage/access 选择，两条路的同步声明就会各自漂——而 syncval 只在某一条路上
+ * 报错时，另一条看起来仍然绿。
+ */
+void issueCaptureBarrier(vk::raii::CommandBuffer& cmd, VkImage image,
+	vk::ImageLayout from, vk::ImageLayout to, vk::PipelineStageFlags2 srcStage,
+	vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage,
+	vk::AccessFlags2 dstAccess) {
+	vk::ImageMemoryBarrier2 b = RGL::createImageBarrier(image, from, to,
+		vk::ImageAspectFlagBits::eColor, srcStage, dstStage, srcAccess, dstAccess);
+	vk::DependencyInfo dep{};
+	dep.setImageMemoryBarriers(b);
+	cmd.pipelineBarrier2(dep);
+}
+
+/** 录一条 image→buffer 拷贝（region 行紧凑；bufferOffset 由调用方保证 texel 对齐）。 */
+void issueCopyImageToBuffer(vk::raii::CommandBuffer& cmd, VkImage image, uint32_t w,
+	uint32_t h, VkBuffer buffer, VkDeviceSize offset) {
+	VkBufferImageCopy region{};
+	region.bufferOffset = offset;
+	region.bufferRowLength = w;
+	region.bufferImageHeight = h;
+	region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+	region.imageExtent = {w, h, 1};
+	::vkCmdCopyImageToBuffer(*cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		buffer, 1, &region);
+}
+
+/** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
+consteval bool rawAttachmentNamesBound() {
+	if (kRawReadbackAttachments[0] != kAoName)
+		return false;
+	bool position = false;
+	bool normal = false;
+	for (const auto& gb : kGBufferAttachments) {
+		if (gb.format == "rgba32_sfloat" && gb.name == kRawReadbackAttachments[1])
+			position = true;
+		if (gb.format == "rg16_snorm" && gb.name == kRawReadbackAttachments[2])
+			normal = true;
+	}
+	return position && normal;
+}
+
 }  // namespace
+
+static_assert(rawAttachmentNamesBound(),
+	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定"
+	"（改任一处的名字 = 编译不过，而不是留下会漂的第二份名单）");
+
+std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes, uint64_t align) {
+	if (align == 0)
+		align = 1;
+	std::vector<uint64_t> offsets(sizes.size());
+	uint64_t cursor = 0;
+	for (size_t i = 0; i < sizes.size(); ++i) {
+		cursor = alignUp(cursor, align);
+		offsets[i] = cursor;
+		cursor += sizes[i];
+	}
+	return offsets;
+}
+
 
 FrameCapturer::FrameCapturer(RGL::Resources& vkResources, RGL::RenderTargetCache& vkRts,
 		const RGL::CompiledRenderGraph& renderGraph)
@@ -84,16 +154,18 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 	// 前插回读拷贝（布局推进语义见接口 record 注释）。
 	// acquire 超时跳帧的 return 在本段之前 = 请求保持 pending 至真正录制的帧。
 	auto z = zone("drawFrame.capture");  // 批 9.5 观测：无请求帧 = 首行早退，≈ 0
+	// raw 多附件通路最前：它自带请求生命周期（未命中会保持 rawRequestNames 供下帧重试），
+	// 与下面单附件分支互斥。由 recordRawAttachments 独占处理，不走 captureRequest 复位。
+	if (!rawRequestNames.empty()) {
+		recordRawAttachments(cmd, layouts);
+		return;
+	}
 	if (captureRequest == -2 && captureRequestName.empty())
 		return;
 	auto barrier = [&](VkImage image, vk::ImageLayout from, vk::ImageLayout to,
 		vk::PipelineStageFlags2 srcStage, vk::AccessFlags2 srcAccess,
 		vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
-		vk::ImageMemoryBarrier2 b = RGL::createImageBarrier(image, from, to,
-			vk::ImageAspectFlagBits::eColor, srcStage, dstStage, srcAccess, dstAccess);
-		vk::DependencyInfo dep{};
-		dep.setImageMemoryBarriers(b);
-		cmd.pipelineBarrier2(dep);
+		issueCaptureBarrier(cmd, image, from, to, srcStage, srcAccess, dstStage, dstAccess);
 	};
 	auto copyOut = [&](VkImage image, uint32_t w, uint32_t h, vk::Format format, int channel,
 						  std::string attachmentName) {
@@ -101,13 +173,7 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 		const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * bpp;
 		if (!ensureCaptureStaging(bytes))
 			return false;
-		VkBufferImageCopy region{};
-		region.bufferRowLength = w;
-		region.bufferImageHeight = h;
-		region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-		region.imageExtent = {w, h, 1};
-		::vkCmdCopyImageToBuffer(*cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-			*captureStaging, 1, &region);
+		issueCopyImageToBuffer(cmd, image, w, h, *captureStaging, 0);
 		captureInFlight = FrameCapture{.width = w, .height = h, .format = format,
 			.gbufChannel = channel, .attachmentName = attachmentName, .bytes = bytes, .pixels = {}};
 		captureArmed = true;
@@ -219,21 +285,115 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 	captureRequest = -2;
 }
 
+void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
+		std::vector<vk::ImageLayout>& layouts) {
+	auto failRaw = [&](CaptureFailureKind kind, std::string why) {
+		rawRequestNames.clear();
+		if (auto logger = RLLogger::getInstance())
+			logger->warn("frame capture (raw): {}", why);
+		captureFailure = CaptureFailure{.kind = kind, .message = std::move(why)};
+	};
+	struct Entry {
+		std::string name;
+		RgAttachmentSlot slot;
+		RtAttachment* rt;
+		uint32_t w;
+		uint32_t h;
+		uint32_t bpp;
+		vk::Format format;
+		std::string formatName;
+	};
+	std::vector<Entry> entries;
+	entries.reserve(rawRequestNames.size());
+	for (const auto& name : rawRequestNames) {
+		const auto slot = graphAttachmentSlot(graph.attachments, name);
+		if (!slot.has_value())
+			return failRaw(CaptureFailureKind::unresolved, fmt::format(
+				"raw attachment '{}' is not in the compiled render graph", name));
+		auto* rt = rts.find(name);
+		if (rt == nullptr) {
+			// 图里有、RT 这帧还没建 = 暂时失败，复用单附件通路的限次预算；任一附件没就绪
+			// 就整批不录（交付半批产物比失败更糟：消费方会按名单顺序误读缺项）。
+			++captureRtMisses;
+			if (classifyCaptureMiss(true, captureRtMisses) == CaptureMiss::retryable)
+				return;  // 保持 pending，下个帧边界重试
+			return failRaw(CaptureFailureKind::unresolved, fmt::format(
+				"raw attachment '{}' is in the graph but its RT was never created ({} 帧内)",
+				name, captureRtMisses));
+		}
+		entries.push_back(Entry{name, *slot, rt, rt->extent.width, rt->extent.height,
+			captureBpp(rt->format), rt->format, graph.attachments[*slot].format});
+	}
+	captureRtMisses = 0;
+	std::vector<uint64_t> sizes;
+	sizes.reserve(entries.size());
+	for (const auto& e : entries)
+		sizes.push_back(static_cast<uint64_t>(e.w) * e.h * e.bpp);
+	const auto offsets = rawSliceOffsets(sizes);
+	const uint64_t total = offsets.empty() ? 0 : alignUp(offsets.back() + sizes.back(), 256);
+	if (!ensureCaptureStaging(total))
+		return failRaw(CaptureFailureKind::unresolved,
+			"raw capture staging allocation failed");
+	rawInFlight.clear();
+	rawInFlight.reserve(entries.size());
+	for (size_t i = 0; i < entries.size(); ++i) {
+		const auto& e = entries[i];
+		const auto from = layouts[e.slot];
+		// 源依赖取「颜色附件写 ∪ 着色器读」的并集（同 recordNamedAttachment 的理由：
+		// raw 通路面对任意附件，不能假定它一定被采样过）。
+		issueCaptureBarrier(cmd, e.rt->image.image, from, vk::ImageLayout::eTransferSrcOptimal,
+			vk::PipelineStageFlagBits2::eColorAttachmentOutput
+				| vk::PipelineStageFlagBits2::eFragmentShader,
+			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead,
+			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
+		issueCopyImageToBuffer(cmd, e.rt->image.image, e.w, e.h, *captureStaging, offsets[i]);
+		issueCaptureBarrier(cmd, e.rt->image.image, vk::ImageLayout::eTransferSrcOptimal, from,
+			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead,
+			vk::PipelineStageFlagBits2::eColorAttachmentOutput
+				| vk::PipelineStageFlagBits2::eFragmentShader,
+			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
+		rawInFlight.push_back(FrameCapture{.width = e.w, .height = e.h, .format = e.format,
+			.gbufChannel = -1, .attachmentName = e.name, .formatName = e.formatName,
+			.bytes = sizes[i], .pixels = {}});
+	}
+	rawArmed = true;
+	rawRequestNames.clear();  // 请求已录制（失败路径在上方提前 return，不会走到这里）
+}
+
 void FrameCapturer::collect(vk::raii::Device& device, vk::Fence inFlightFence) {
 	// 帧内捕获收口：同步等本帧命令（含回读拷贝）完成，把 mapped 字节搬进结果。
 	// fence 不在此 reset（下帧 ① waitAll 对已信号 fence 立即通过 + 照常 reset，语义不变）；
 	// 停顿只发生在捕获请求帧（llm 一次性截图），正常帧零影响。
 	auto z = zone("drawFrame.collect");  // 批 9.5 观测：本帧 fence 等待 + mapped 搬运（请求帧才大）
-	if (!captureArmed)
+	if (!captureArmed && !rawArmed)
 		return;
 	(void)device.waitForFences(inFlightFence, VK_TRUE,
 		std::numeric_limits<uint64_t>::max());
-	if (captureMapped) {
-		auto* src = static_cast<const uint8_t*>(captureMapped);
-		captureInFlight.pixels.assign(src, src + captureInFlight.bytes);
-		captureResult = std::move(captureInFlight);
+	if (captureArmed) {
+		if (captureMapped) {
+			auto* src = static_cast<const uint8_t*>(captureMapped);
+			captureInFlight.pixels.assign(src, src + captureInFlight.bytes);
+			captureResult = std::move(captureInFlight);
+		}
+		captureArmed = false;
 	}
-	captureArmed = false;
+	if (rawArmed)
+		moveRawCaptureFromStaging();
+}
+
+void FrameCapturer::moveRawCaptureFromStaging() {
+	if (captureMapped) {
+		std::vector<uint64_t> sizes;
+		sizes.reserve(rawInFlight.size());
+		for (const auto& cap : rawInFlight)
+			sizes.push_back(cap.bytes);
+		const auto offsets = rawSliceOffsets(sizes);
+		auto* src = static_cast<const uint8_t*>(captureMapped);
+		for (size_t i = 0; i < rawInFlight.size(); ++i)
+			rawInFlight[i].pixels.assign(src + offsets[i], src + offsets[i] + sizes[i]);
+		rawResult = std::move(rawInFlight);
+	}
+	rawArmed = false;
 }
 
 }  // namespace RGL

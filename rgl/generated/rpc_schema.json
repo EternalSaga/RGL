@@ -69,7 +69,7 @@
           {
             "kind": "object",
             "name": "capabilities",
-            "note": "渲染能力快照（docs/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）",
+            "note": "渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）",
             "shape": "stateCapabilities"
           },
           {
@@ -256,6 +256,58 @@
       },
       "summary": "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）",
       "timeout_ms": 10000
+    },
+    {
+      "id": "readback",
+      "method": "POST",
+      "path": "/readback",
+      "request": {
+        "fields": [
+          {
+            "error": "'dir' must be a non-empty path",
+            "kind": "string",
+            "name": "dir",
+            "nonEmpty": true,
+            "required": true
+          },
+          {
+            "error": "'prefix' must be a string",
+            "kind": "string",
+            "name": "prefix"
+          }
+        ]
+      },
+      "response": {
+        "fields": [
+          {
+            "kind": "boolean",
+            "name": "ok",
+            "note": "恒 true"
+          },
+          {
+            "kind": "uint32",
+            "name": "frame",
+            "note": "实际落帧（回显自证）"
+          },
+          {
+            "kind": "string[]",
+            "name": "files",
+            "note": "三个 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal"
+          },
+          {
+            "kind": "string[]",
+            "name": "pngs",
+            "note": "同帧 8-bit PNG 的绝对路径，同序"
+          },
+          {
+            "kind": "string",
+            "name": "manifest",
+            "note": "manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）"
+          }
+        ]
+      },
+      "summary": "同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）",
+      "timeout_ms": 30000
     },
     {
       "id": "shotburst",

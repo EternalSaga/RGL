@@ -126,9 +126,10 @@ export bool rtgiSupported(bool wanted, const OptionalFeatureSupport& opt) {
  * `VK_KHR_ray_tracing_pipeline` 扩展 + `rayTracingPipeline` 特性。
  *
  * 🔴 **为什么是独立的一枚门、而不是并进 `rtgi.enabled`**：多启一个扩展会改变驱动的内部布局
- * 选择（本文件头注释同一条理由），并进 rtgi 门会打掉一条今天刚实测的事实——
- * `rtgi.enabled=true` 出图与门关**逐位相同**（`docs/rtgi_gt_参考路径追踪.md` §5m，根因是尚无
- * 着色器读探针输出）。GT 是一条永不进交付路径的离线通路，它的需求不该让实时侧付设备形态变化的代价。
+ * 选择（本文件头注释同一条理由）。⚠ 立项时这里写的是「`rtgi.enabled=true` 出图与门关逐位相同
+ * （尚无着色器读探针输出）」——**那条事实已于 2026-11-02 失效**：`rtgi.slang` 已成为不透明段与
+ * 透明段的 GI 消费面，且 `rtgi.enabled` 出厂默认 on。本门仍独立的理由只剩设备形态代价：GT 是
+ * 永不进交付路径的离线通路，它的需求不该让实时侧多启 `ray_tracing_pipeline`。
  *
  * @param rtgiOn 上面 `rtgiSupported` 的结果（RT pipeline 规范上依赖 acceleration_structure
  *        扩展与特性，门没开时本门**无从成立**——不是"降级启用"，是根本不启用）

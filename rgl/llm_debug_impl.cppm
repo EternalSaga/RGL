@@ -2,6 +2,7 @@ module;
 #include <filesystem>
 #include <chrono>
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>  // manifest.json（第三方头，不受 GMF STL 白名单约束）
 module llm_debug:capture;
 
 import llm_debug;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
@@ -12,6 +13,7 @@ import rllogger;
 import vkerror;
 import vk_renderer;
 import runtime_config;
+import raw_image;  // 原始回读容器 encode + 头字段回读（bpp 进 manifest）
 
 namespace RGL {
 
@@ -246,7 +248,7 @@ std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
  * 「任何裸文件名的截图都失败」立刻发生（2026-10-19 实测，被实机对拍的回归锚抓到）。
  * ② ec 原先被接住又**丢掉**：写盘失败时日志只剩一个路径，读者无从区分目录建不了 / 没权限 /
  * 盘满。RPC 侧 500 的口径是「本通道不诊断，根因看引擎日志」⟹ 日志必须真的能诊断，否则那句
- * 话是空的（docs/能力观测_plan.md §4 批 3）。
+ * 话是空的（docs/archive/能力观测_plan.md §4 批 3）。
  * @param parent 目标文件的父目录（空 = 落在 CWD，不建）
  * @return 错误消息（空 = 成功）
  */
@@ -272,20 +274,51 @@ std::string observeWriteFailure(const std::filesystem::path& path) {
 	          : fmt::format("文件已创建但只有 {} 字节", sz);
 }
 
+/**
+ * FrameCapture → RGBA8 → PNG 的**唯一**转换/写盘路径（`/shot` 与 `/readback` 共用）。
+ *
+ * 为什么必须共用：PNG 那一路是数据格式的有损面（AO 台阶 / 法线编码都被压成 8bit），
+ * 原始 `.bin` 才是判据本体。两条通路若各写一份 toRgba8 调用顺序，任何一处改动都会让
+ * 「人眼图」与「字节图」描述不同的帧内容，而两者本应来自同一个 FrameCapture。
+ * @param cap 捕获产物（原格式行紧凑）
+ * @param relPath 目标 PNG 路径（相对或绝对）
+ * @param gbufRaw true = dump_gbuf 诊断直读（无 gamma）
+ * @return 成功或错误（消息含路径）
+ */
+std::expected<void, Error> writeCaptureImage(const Renderer::FrameCapture& cap,
+	const std::filesystem::path& relPath, bool gbufRaw) {
+	auto logger = RLLogger::getInstance();
+	auto rgba = toRgba8(cap, gbufRaw);
+	if (rgba.empty()) {
+		if (logger)
+			logger->error("llm_debug: 回读格式 {} 无转换规则", static_cast<int>(cap.format));
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: unsupported capture format {}",
+				static_cast<int>(cap.format))});
+	}
+	if (auto why = ensureOutputDir(relPath.parent_path()); !why.empty()) {
+		if (logger)
+			logger->error("llm_debug: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: cannot create output directory {}（根因见引擎日志 error 行）",
+				relPath.parent_path().string())});
+	}
+	if (!writePng(relPath.string(), cap.width, cap.height, rgba.data())) {
+		const auto observed = observeWriteFailure(relPath);
+		if (logger)
+			logger->error("llm_debug: writePng failed: {} —— {}", relPath.string(), observed);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
+				relPath.string(), observed)});
+	}
+	return {};
+}
+
 std::expected<std::string, Error> writeCapturePng(RGL::Renderer& renderer, const LlmDebugConfig& cfg) {
-	auto* logger = RLLogger::getInstance();
 	auto cap = renderer.takeFrameCapture();
 	if (!cap)
 		return std::unexpected(Error{ErrorCode::Unknown, "llm_debug: no frame capture pending"});
 	const bool gbufRaw = cap->gbufChannel >= 0;
-	auto rgba = toRgba8(*cap, gbufRaw);
-	if (rgba.empty()) {
-		if (logger)
-			logger->error("llm_debug: 回读格式 {} 无转换规则", static_cast<int>(cap->format));
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: unsupported capture format {}",
-				static_cast<int>(cap->format))});
-	}
 	std::filesystem::path relPath;
 	if (gbufRaw)
 		relPath = fmt::format("screenshots/gbuffer_{}.png", cap->gbufChannel);
@@ -299,22 +332,120 @@ std::expected<std::string, Error> writeCapturePng(RGL::Renderer& renderer, const
 		relPath = fmt::format("screenshots/llm_{}.png",
 			std::chrono::duration_cast<std::chrono::seconds>(
 				std::chrono::system_clock::now().time_since_epoch()).count());
-	if (auto why = ensureOutputDir(relPath.parent_path()); !why.empty()) {
-		if (logger)
-			logger->error("llm_debug: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
+	if (auto wrote = writeCaptureImage(*cap, relPath, gbufRaw); !wrote)
+		return std::unexpected(wrote.error());
+	return std::filesystem::absolute(relPath).string();
+}
+
+/** 把一个二进制缓冲写到磁盘（流状态检查；失败消息带观察结果与路径）。 */
+std::expected<void, Error> writeBinaryFile(const std::filesystem::path& path,
+	std::span<const uint8_t> bytes, std::string_view what) {
+	std::ofstream out(path, std::ios::binary | std::ios::trunc);
+	out.write(reinterpret_cast<const char*>(bytes.data()),
+		static_cast<std::streamsize>(bytes.size()));
+	if (!out) {
+		const auto observed = observeWriteFailure(path);
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("llm_debug: write {} failed: {} —— {}", what, path.string(), observed);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: failed to write {}: {}（{}；根因见引擎日志 error 行）",
+				what, path.string(), observed)});
+	}
+	return {};
+}
+
+/** 写一份 JSON 文本（同上检查流状态）。 */
+std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
+	const nlohmann::json& json, std::string_view what) {
+	std::ofstream out(path, std::ios::trunc);
+	out << json.dump(2);
+	if (!out) {
+		const auto observed = observeWriteFailure(path);
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("llm_debug: write {} failed: {} —— {}", what, path.string(), observed);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: failed to write {}: {}（{}；根因见引擎日志 error 行）",
+				what, path.string(), observed)});
+	}
+	return {};
+}
+
+/**
+ * 单附件落盘：`.bin`（容器编码）+ 同帧 `.png` + manifest 条目。
+ * 把「格式名必填 → 编码 → 自解析拿元数据 → 两个文件」收在一处，是为让编排函数
+ * （writeRawCapture）只剩顺序与 manifest 拼装——否则嵌套分支会越过认知复杂度红线，
+ * 而红线本身不是目的：嵌套 5 层的错误处理最容易漏掉其中一条出口。
+ */
+std::expected<nlohmann::json, Error> writeOneRawAttachment(const Renderer::FrameCapture& cap,
+	const std::filesystem::path& dir, std::string_view prefix, RawCaptureOutput& out) {
+	if (cap.formatName.empty())
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: raw capture '{}' has no format name（不能猜格式）",
+				cap.attachmentName)});
+	std::vector<uint8_t> encoded;
+	try {
+		encoded = encodeRawImage(cap.width, cap.height, cap.formatName, cap.pixels);
+	} catch (const std::invalid_argument& e) {
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: encodeRawImage('{}'): {}", cap.attachmentName, e.what())});
+	}
+	const auto parsed = parseRawImageHeader(encoded);
+	if (!parsed)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("llm_debug: encoded raw image '{}' failed self-parse", cap.attachmentName)});
+	const std::string stem = std::string(prefix) + cap.attachmentName;
+	const std::filesystem::path binPath = dir / (stem + ".bin");
+	const std::filesystem::path pngPath = dir / (stem + ".png");
+	if (auto wrote = writeBinaryFile(binPath, encoded, "raw image"); !wrote)
+		return std::unexpected(wrote.error());
+	if (auto wrote = writeCaptureImage(cap, pngPath, false); !wrote)
+		return std::unexpected(wrote.error());
+	out.files.push_back(std::filesystem::absolute(binPath).string());
+	out.pngs.push_back(std::filesystem::absolute(pngPath).string());
+	return nlohmann::json{{"name", cap.attachmentName},
+		{"file", binPath.filename().string()},
+		{"png", pngPath.filename().string()},
+		{"format", parsed->formatTag},
+		{"width", parsed->width},
+		{"height", parsed->height},
+		{"bytesPerPixel", parsed->bytesPerPixel}};
+}
+
+std::expected<RawCaptureOutput, Error> writeRawCapture(RGL::Renderer& renderer,
+	const RawCaptureMeta& meta) {
+	auto captures = renderer.takeRawFrameCapture();
+	if (!captures || captures->empty())
+		return std::unexpected(Error{ErrorCode::Unknown, "llm_debug: no raw frame capture pending"});
+	const std::filesystem::path dir = meta.dir;
+	if (auto why = ensureOutputDir(dir); !why.empty()) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("llm_debug: 建原始回读目录失败 {} —— {}", meta.dir, why);
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("llm_debug: cannot create output directory {}（根因见引擎日志 error 行）",
-				relPath.parent_path().string())});
+				meta.dir)});
 	}
-	if (!writePng(relPath.string(), cap->width, cap->height, rgba.data())) {
-		const auto observed = observeWriteFailure(relPath);
-		if (logger)
-			logger->error("llm_debug: writePng failed: {} —— {}", relPath.string(), observed);
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
-				relPath.string(), observed)});
+	RawCaptureOutput out;
+	nlohmann::json attachments = nlohmann::json::array();
+	for (const auto& cap : *captures) {
+		auto entry = writeOneRawAttachment(cap, dir, meta.prefix, out);
+		if (!entry)
+			return std::unexpected(entry.error());
+		attachments.push_back(std::move(*entry));
 	}
-	return std::filesystem::absolute(relPath).string();
+	const std::filesystem::path manifestPath = dir / "manifest.json";
+	const nlohmann::json manifest{
+		{"version", 1},
+		{"frame", meta.frame},
+		{"renderOrigin", {meta.renderOrigin[0], meta.renderOrigin[1], meta.renderOrigin[2]}},
+		{"camera", {{"position", {meta.cameraPosition[0], meta.cameraPosition[1],
+				meta.cameraPosition[2]}},
+			{"target", {meta.cameraTarget[0], meta.cameraTarget[1], meta.cameraTarget[2]}},
+			{"fovDegrees", meta.cameraFovDegrees}}},
+		{"attachments", std::move(attachments)}};
+	if (auto wrote = writeJsonFile(manifestPath, manifest, "manifest.json"); !wrote)
+		return std::unexpected(wrote.error());
+	out.manifest = std::filesystem::absolute(manifestPath).string();
+	return out;
 }
 
 }  // namespace RGL

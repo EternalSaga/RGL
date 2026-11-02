@@ -1,0 +1,149 @@
+module;
+#include <entt/entt.hpp>      // registry.ctx() 取 RenderOrigin / Camera
+#include <glm/glm.hpp>        // glm::degrees（fov 弧度 → 度）
+#include <nlohmann/json.hpp>  // 请求体字段 + 回包拼装（第三方头，不受 GMF STL 白名单约束）
+export module debug_rpc_readback;
+
+import rlstd;
+import debug_rpc;              // RpcResponder
+import debug_rpc_payload;      // rpcOk / rpcReject / rpcFail（应答形状闸）
+import debug_rpc_capabilities; // rpcStatusForCaptureFailure（失败类别 → 状态码）
+import rpc_schema_generated;   // rpc_field::readback
+import vk_renderer;            // Renderer（raw 帧捕获 + 落盘）
+import llm_debug;              // RawCaptureMeta / writeRawCapture
+import raw_image;              // kRawReadbackAttachments（唯一附件名单）
+import scene_context;          // RenderOrigin
+import camera;                 // Camera
+
+// /readback 的会话状态与两个跨帧步骤。
+//
+// ## 为什么从 debug_rpc_exec_impl 拆出来
+//
+// 本端点要同时碰「帧捕获（Renderer）」「相机/渲染原点（registry ctx）」「落盘（llm_debug）」
+// 与「协议（schema 生成物）」，四种职责的代码全塞进分发宿主会把它的代码行数顶过 500 红线。
+// 拆的判据不是行数而是**生命周期**：这里的状态（pendingReadback + dir/prefix）只在
+// 「收单 → 下个帧边界结算」之间活着，与分发宿主里那批常驻状态（frame / passToggle /
+// decorate session）不同寿命，单独立一处才不会让"哪个状态跨几帧"变成要通读 900 行才答得出的问题。
+//
+// ## 与 /shot、/shotburst 三方互斥
+//
+// 三者抢同一个 FrameCapturer 回读槽（单 staging + 单 inFlight fence）。同时挂两种采集
+// 会让其中一方拿到另一方的产物；静默排队则会让客户端拿到错帧的图。任一在途都 409，
+// 文案点名谁在途——客户端据此决定等谁。
+
+namespace RGL {
+
+/** /readback 的跨帧会话状态（登记一次、帧边界结算一次）。 */
+export struct ReadbackSession {
+	std::optional<RpcResponder> pending;  ///< 在途请求（兑现后清）
+	std::string dir;                      ///< 输出目录（相对 CWD）
+	std::string prefix = "raw_";          ///< 文件名前缀
+};
+
+/** @return true = 已有一条 /readback 在途。 */
+export bool rpcReadbackPending(const ReadbackSession& session) {
+	return session.pending.has_value();
+}
+
+/**
+ * 供 /shot、/shotburst 的互斥检查调用：在途则 409 并返回 true。
+ * @param session readback 会话
+ * @param responder 要拒绝的请求句柄
+ * @return true = 已拒绝（调用方直接 return）
+ */
+export bool rpcRejectIfReadbackPending(const ReadbackSession& session,
+	const RpcResponder& responder) {
+	if (!session.pending)
+		return false;
+	rpcReject(responder, 409, "a /readback is still pending");
+	return true;
+}
+
+/**
+ * POST /readback：登记同帧原始多附件回读（应答跨帧兑现）。
+ *
+ * 名单固定 = `kRawReadbackAttachments`，不接受自定义附件名：manifest 的 `attachments`
+ * 顺序契约要能当判据用，允许自定义名单就等于允许顺序失去确定含义。
+ * @param session 会话（写入 pending/dir/prefix）
+ * @param llmActive llm 截图模式在跑（抢帧 → 409）
+ * @param shotPending /shot 在途
+ * @param burstPending /shotburst 在途
+ * @param body 已过形状校验的请求体（dir 必填非空、prefix? 字符串）
+ * @param responder 跨帧响应句柄
+ * @param renderer 执行器（挂 raw 帧捕获请求）
+ */
+export void rpcHandleReadback(ReadbackSession& session, bool llmActive, bool shotPending,
+	bool burstPending, const nlohmann::json& body, RpcResponder responder,
+	Renderer& renderer) {
+	if (llmActive) {
+		rpcReject(responder, 409, "/readback unavailable: llm_debug capture mode is running");
+		return;
+	}
+	if (shotPending) {
+		rpcReject(responder, 409, "a /shot is still pending");
+		return;
+	}
+	if (burstPending) {
+		rpcReject(responder, 409, "a /shotburst is still pending");
+		return;
+	}
+	if (session.pending) {
+		rpcReject(responder, 409, "another /readback is still pending");
+		return;
+	}
+	renderer.requestRawFrameCapture(kRawReadbackAttachments);
+	session.dir = body.at(rpc_field::readback::dir).get<std::string>();
+	session.prefix = "raw_";
+	if (body.contains(rpc_field::readback::prefix))
+		session.prefix = body.at(rpc_field::readback::prefix).get<std::string>();
+	session.pending = std::move(responder);
+}
+
+/**
+ * /readback 帧边界结算：原始产物就绪 → .bin + PNG + manifest → 兑现响应。
+ *
+ * 两种「未就绪」分开处置（与 /shot 同构）：失败通道立即 400/404（回读源注定不存在，
+ * 重试不收敛）；暂时无产物（acquire 跳帧）保持 pending 下帧重试。
+ * `frame = frameCounter - 1`：钩子计数已 +1，产物是上一帧 drawFrame 画的。
+ * @param session 会话（在途才动作）
+ * @param registry 场景 registry（RenderOrigin / Camera 的来源）
+ * @param renderer 执行器（takeRawFrameCapture + 写盘）
+ * @param frameCounter 帧首钩子里的帧计数（已 +1）
+ */
+export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry,
+	Renderer& renderer, uint32_t frameCounter) {
+	if (!session.pending)
+		return;
+	if (renderer.hasFrameCaptureFailure()) {
+		const auto why = renderer.takeFrameCaptureFailure();
+		auto responder = std::move(*session.pending);
+		session.pending.reset();
+		rpcReject(responder, why ? rpcStatusForCaptureFailure(why->kind) : 500,
+		          why ? std::move(why->message) : std::string("frame capture source unavailable"));
+		return;
+	}
+	if (!renderer.hasRawFrameCapture())
+		return;  // acquire 跳帧：请求保持 pending，下个帧边界重试
+	auto responder = std::move(*session.pending);
+	session.pending.reset();
+	const auto& origin = registry.ctx().get<RenderOrigin>();
+	const auto& cam = registry.ctx().get<Camera>();
+	RawCaptureMeta meta;
+	meta.dir = session.dir;
+	meta.prefix = session.prefix;
+	meta.renderOrigin = {origin.position.x, origin.position.y, origin.position.z};
+	meta.cameraPosition = {cam.position.x, cam.position.y, cam.position.z};
+	meta.cameraTarget = {cam.target.x, cam.target.y, cam.target.z};
+	meta.cameraFovDegrees = glm::degrees(static_cast<double>(cam.fov));
+	meta.frame = frameCounter - 1;  // 产物 = 上一帧 drawFrame 画的（同 /shotburst 的落帧口径）
+	auto out = writeRawCapture(renderer, meta);
+	if (!out) {
+		rpcReject(responder, 500, out.error().message);
+		return;
+	}
+	responder.resolve(200, rpcOk({{"ok", true},
+		{"frame", static_cast<uint32_t>(meta.frame)},
+		{"files", out->files}, {"pngs", out->pngs}, {"manifest", out->manifest}}).body.dump());
+}
+
+}  // namespace RGL

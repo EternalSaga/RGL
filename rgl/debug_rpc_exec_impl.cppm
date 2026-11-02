@@ -1,6 +1,5 @@
 module;
 #include <entt/entt.hpp>      // registry.ctx() 查找/写入 Camera/ConfigReloadHook 等
-#include <glm/glm.hpp>        // 相机姿态与三维参数值（vec3）
 #include <fmt/format.h>       // 默认截图名 rpc_<N>.png + 错误串拼装
 #include <nlohmann/json.hpp>  // 协议 JSON（第三方头，不受 GMF STL 白名单约束）
 module debug_rpc_exec:impl;
@@ -16,6 +15,8 @@ import param_registry;   // ParamPage / DebugPanelState（页结构 + 材质选�
 import camera;       // Camera ctx（/camera 写、/state 读）
 import debug_rpc_burst;  // /shotburst 协议判据（形状解析 + 锚点裁决，rlbase 层纯逻辑）
 import debug_rpc_shape;   // 批 2：请求形状校验（消费 rpc_schema.lua 生成表）
+import debug_rpc_claim;   // 认领阶段（查表 + 方法核对 + 形状闸），自分发宿主拆出（行数红线）
+import debug_rpc_camera;  // 相机协议（姿态 JSON + /camera 套用），/state 与 /camera 共用一份编码
 import debug_rpc_payload;  // B2-5：应答形状闸 + 参数页↔JSON 编解码（拆出去顶的是文件行数红线）
 import debug_rpc_capabilities;  // 能力观测批 1：capabilities 段拼装 + 批 3 失败类别→状态码（纯函数，判据在 tests/）
                            //   + 批 2：fsr 段拼装（申报侧 × 生效侧八枚事实，同一纯函数模块）
@@ -29,46 +30,11 @@ import rlvk;         // 能力观测批 1：capabilities 段入参 vk::Extent2D�
 import vk_swapchain;  // B2-4③′：/resize 经 Renderer::getSwapchainRef 调 requestHeadlessExtent
 import llm_debug;    // writeCapturePng（/shot 落盘，同 main 的 llm 截图出口）
 import runtime_config;  // LlmDebugConfig（writeCapturePng 入参，只需 file 字段）
+import debug_rpc_readback;  // /readback 会话 + 跨帧两步（拆出 = 分发宿主的行数红线）
 
 namespace RGL {
 
 namespace {
-
-/**
- * 相机姿态快照（/state 内嵌 + /camera 回显；角度字段一律**度**，与 camera.lua
- * `fovDegrees` 同语义）。生效字段随 mode 而异：trackball 看 position/target/up，
- * fps 看 position/yaw/pitch（见 cameraView），另一组字段照样回显。
- * fps 下的 `target` 经 cameraAimAt 与 yaw/pitch 保持一致（写入即换算朝向）。
- */
-nlohmann::json rpcCameraJson(const Camera& cam) {
-	return nlohmann::json{
-		{"mode", cam.mode == CameraMode::Trackball ? "trackball" : "fps"},
-		{"position", {cam.position.x, cam.position.y, cam.position.z}},
-		{"target", {cam.target.x, cam.target.y, cam.target.z}},
-		{"up", {cam.up.x, cam.up.y, cam.up.z}},
-		{"yawDegrees", glm::degrees(cam.yaw)},
-		{"pitchDegrees", glm::degrees(cam.pitch)},
-		{"fovDegrees", glm::degrees(cam.fov)},
-	};
-}
-
-/**
- * 读 `[x,y,z]` 字段（形状不符抛 json 异常 → `rpcDispatch` 统一转 400）。
- * 调用方先 `contains` 判存在——缺字段 = 不改，存在但畸形 = 400，二者不可混同。
- * 🔴 **返回 double**（批 2 第一刀）：nlohmann 的 number 本来就是 double，此前逐项
- * `get<float>()` 是把协议里现成的 double **先舍成 float** 再存进绝对层；现在原样取到
- * double，收窄（或不收窄）由调用方按字段的层归属决定（position/target 落绝对层，up 落
- * float 方向量）。形状闸 `rpcFieldTypeOk` 只看 `is_number()`，与精度无关，故不跟着改。
- * @param body 请求体对象
- * @param key 字段名（来自生成表的 `rpc_field::camera::*` 常量）
- * @return 三维值（double，未经 float 舍入）
- */
-glm::dvec3 rpcVec3(const nlohmann::json& body, std::string_view key) {
-	const auto& value = body.at(key);
-	return glm::dvec3{value.at(0).get<double>(), value.at(1).get<double>(),
-		value.at(2).get<double>()};
-}
-
 
 /**
  * RPC 装配态（wireDebugRpc 内部；applier 闭包与帧边界闭包经 `shared_ptr` 共享，
@@ -91,6 +57,8 @@ struct RpcWiring {
 	const RuntimeConfig& runtime;  // /decorate 探针的配置门（aa / velocityField / ssr.enabled）
 	const bool llmActive;                    // llm 截图模式在跑（/shot 会抢帧 → 拒）
 	std::optional<RpcResponder> pendingShot;  // 在途 /shot（跨帧响应句柄）
+	// ── /readback：同帧原始多附件回读（与 /shot、/shotburst 三方互斥）──
+	ReadbackSession readback;  // 会话状态本体在 debug_rpc_readback（寿命 = 收单→帧边界结算）
 	// ── /shotburst（批 12.6 T4）：连续 N 帧一次性采集 ──
 	// 为什么必须有它：`/shot` 是「帧首收单、本帧回读」，两次 HTTP 之间引擎自由跑帧，
 	// 跨了几帧**看墙钟时序** ⟹ 时域差分（相邻帧差）测的其实是随机相位窗，不可复现。
@@ -175,7 +143,7 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 			{"recompiles", graph.recompiles},
 			{"lastRecompileUs", static_cast<double>(graph.lastRecompileNs) / 1000.0},
 		}},
-		// 能力段（能力观测批 1，docs/能力观测_plan.md §3.2）：内容**一律从编译产物现算**，
+		// 能力段（能力观测批 1，docs/archive/能力观测_plan.md §3.2）：内容**一律从编译产物现算**，
 		// 与上面的 graph 段是两个口径（graph = 声明侧既有读数；capabilities = 这一帧实际
 		// 在画什么 + 每张图属 RT 建没建）。拼装是纯函数（判据 = tests/test_rpc_capabilities），
 		// 这里只做取数：编译图 + 脏位来源 + 逐附件问缓存（名单来自图，缓存只被问，§3.3）。
@@ -200,104 +168,6 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 			.jitterWired = w.registry.ctx().get<SceneEnv>().fsrJitter,
 			.jitterPhase = w.registry.ctx().get<SceneEnv>().fsrJitterPeriod,
 		})}});
-}
-
-/**
- * `mode` 字段套用（仅 rpcHandleCamera 内部使用）：缺字段不改。
- *
- * 取值白名单与它的文案都在能力表里（`kind = "string"` + `oneOf`），所以走到这里 `mode`
- * 必是 trackball | fps 之一。分支吃**生成表的取值常量**而不是再抄一遍字面量——改 schema
- * 里的取值，这里当场编译不过（抄字面量就是第二份副本）。
- * @param body 请求体对象（已过形状校验）
- * @param cam 写入目标（仅命中已知值时改）
- */
-void rpcApplyCameraMode(const nlohmann::json& body, Camera& cam) {
-	if (!body.contains(rpc_field::camera::mode))
-		return;
-	const auto& mode = body.at(rpc_field::camera::mode).get_ref<const std::string&>();
-	cam.mode = mode == rpc_value::camera::mode::trackball ? CameraMode::Trackball
-	                                                      : CameraMode::Fps;
-}
-
-/**
- * `yaw_at_frame` 套用（债-89 机位锚点；从 `rpcHandleCamera` 拆出 = 认知复杂度红线）。
- *
- * 为什么必须在引擎侧（客户端预补偿必然失败）：`frame_yaw` 下写入落帧由 HTTP 时序决定，
- * 本机 headless ~6000fps 下落帧抖动 ±36 帧量级 = 0.125px/帧 × 36 ≈ 4.5px，与要消的噪声
- * 同源——只有把机位基准解成**绝对帧号的函数**（`frameDrivenYawPin`）才与落帧无关。
- *
- * 批 2 换血：本字段的**形状**（整数、[1, 2^32)）与那条 400 文案已进能力表；留在这里的
- * 两条是**运行期状态**判据（门红线 / 锚已过），它们要读 `Camera` 与帧计数，不是请求形状，
- * 因此本来也进不了 schema。
- * @param body 请求体（已过形状校验）
- * @param frameNow 引擎当前帧计数（`RpcWiring::frame`）
- * @param cam 已套用完本请求其他字段的相机（锚的是**套用后**的朝向）
- * @param pinned 通过时写入锚点帧号（0 = 本请求没带该字段）
- * @return 失败应答（锚点不可用 = 400、锚已过 = 409）；空 = 通过
- */
-std::optional<RpcOutcome> rpcApplyYawAnchor(const nlohmann::json& body, uint32_t frameNow,
-	Camera& cam, uint32_t& pinned) {
-	pinned = 0;
-	if (!body.contains(rpc_field::camera::yaw_at_frame))
-		return {};
-	const uint32_t n =
-		static_cast<uint32_t>(body.at(rpc_field::camera::yaw_at_frame).get<int64_t>());
-	// 门红线：`frame_yaw = 0` 时 yaw 不是帧号函数 ⟹ 无从钉，响亮拒绝，不静默忽略。
-	if (cam.frameYaw == 0.0f)
-		return rpcFail(400, "yaw_at_frame needs camera.lua frame_yaw != 0 —— yaw 不是帧号纯函数时无从钉");
-	if (n < frameNow)
-		return rpcFail(409, "yaw_at_frame " + std::to_string(n) + " already passed (frame "
-			+ std::to_string(frameNow) + ") — 机位锚点是绝对帧号：更早发请求或抬高锚点");
-	const YawPin pin = frameDrivenYawPin(cam.yaw, cam.frameYaw, cam.yawFrameIndex, frameNow, n);
-	cam.yawBase = pin.yawBase;
-	cam.yaw = pin.yaw;  // = 本帧期望值 ⟹ 紧随的 cameraSystem 不重定基（否则本针当场被抹）
-	pinned = n;
-	return {};
-}
-
-/**
- * POST /camera：任意子集套用（缺字段不改；形状错 → 400）。
- * 直接写 `Camera` ctx —— cameraSystem 只在有输入时改姿态，帧首套用本帧即生效。
- * @param w 装配态
- * @param body 请求体对象（已过 `rpcValidateRequest` 的形状校验）
- * @return 套用后姿态回显
- */
-RpcOutcome rpcHandleCamera(RpcWiring& w, const nlohmann::json& body) {
-	auto& cam = w.registry.ctx().get<Camera>();
-	rpcApplyCameraMode(body, cam);
-	// position 必须先于 target：fps 下的朝向反推要用到新 position
-	if (body.contains(rpc_field::camera::position))
-		cam.position = rpcVec3(body, rpc_field::camera::position);  // 绝对层，原样吃 double
-	if (body.contains(rpc_field::camera::target)) {
-		// fps 模式的 view 只看 yaw/pitch（cameraView），照直写 target 是死写入——回显会
-		// 显示"已生效"而画面不动。故 fps 下（未显式给 yaw/pitch 时）走 cameraAimAt 反推，
-		// 与 camera_config 初始机位同一约定。显式给了 yawDegrees/pitchDegrees 则尊重显式值。
-		const bool explicitAngles = body.contains(rpc_field::camera::yawDegrees)
-		    || body.contains(rpc_field::camera::pitchDegrees);
-		if (cam.mode == CameraMode::Fps && !explicitAngles)
-			// 绝对层 target 原样交给 cameraAimAt（债-151：这里此前先收窄成 float32，
-			// 而 cameraAimAt 的减法就在 float 域做——收窄点与消费点各一半，两边都得改）
-			cameraAimAt(cam, rpcVec3(body, rpc_field::camera::target));
-		else
-			cam.target = rpcVec3(body, rpc_field::camera::target);  // 绝对层，原样吃 double
-	}
-	if (body.contains(rpc_field::camera::up))
-		// up 是**方向量**（不是位置）⟹ 不进绝对层，落库仍是 float：这里显式收窄
-		cam.up = glm::vec3(rpcVec3(body, rpc_field::camera::up));
-	if (body.contains(rpc_field::camera::yawDegrees))
-		cam.yaw = glm::radians(body.at(rpc_field::camera::yawDegrees).get<float>());
-	if (body.contains(rpc_field::camera::pitchDegrees))
-		cam.pitch = glm::radians(body.at(rpc_field::camera::pitchDegrees).get<float>());
-	if (body.contains(rpc_field::camera::fovDegrees))
-		cam.fov = glm::radians(body.at(rpc_field::camera::fovDegrees).get<float>());
-	// 债-89：机位锚点（`yaw_at_frame = N` = 第 N 帧渲染出来的朝向 = 本请求套用后的朝向）。
-	uint32_t yawPinned = 0;
-	if (auto fail = rpcApplyYawAnchor(body, w.frame, cam, yawPinned); fail)
-		return *fail;
-	nlohmann::json out{ {"ok", true}, {"camera", rpcCameraJson(cam)} };
-	if (yawPinned != 0)
-		out["yawPinnedFrame"] = yawPinned;  // 回显自证：客户端核对锚点帧号（没回显 = 没钉）
-	return rpcOk(std::move(out));
 }
 
 /**
@@ -354,6 +224,7 @@ void rpcHandleShot(RpcWiring& w, const nlohmann::json& body, RpcResponder respon
 		rpcReject(responder, 409, "/shot unavailable: llm_debug capture mode is running");
 		return;
 	}
+	if (rpcRejectIfReadbackPending(w.readback, responder)) return;
 	if (w.pendingShot) {
 		rpcReject(responder, 409, "another /shot is still pending");
 		return;
@@ -400,7 +271,7 @@ void rpcRequestBurstCapture(RpcWiring& w) {
  * 与 `/shot` 的**本质**区别不是省了几次往返，而是连续性：`/shot` 每张的帧号取决于
  * 请求落在帧首钩子前还是后（= 墙钟），`/shotburst` 的「下一张」由帧首结算钩子自己登记
  * （见 `rpcSettleShot`），该钩子先于 drawFrame ⟹ 第 N、N+1、N+2… 帧逐张采集。
- * 时域差分（相邻帧差）只有后者测得准（`imgqa temporal`，docs/taa_plan.md §7 第 8 条）。
+ * 时域差分（相邻帧差）只有后者测得准（`imgqa temporal`，docs/archive/taa_plan.md §7 第 8 条）。
  *
  * 连续性只保证「相邻」，不保证「第几帧」——债-89：抖动相位 = Halton(绝对帧号)，起始帧
  * 随 HTTP 时序漂移 = 判据读数成彩票。`start_frame` 把起点也钉死：首张 = 第 N 帧，
@@ -418,6 +289,7 @@ void rpcHandleShotBurst(RpcWiring& w, const nlohmann::json& body, RpcResponder r
 		rpcReject(responder, 409, "/shotburst unavailable: llm_debug capture mode is running");
 		return;
 	}
+	if (rpcRejectIfReadbackPending(w.readback, responder)) return;
 	// 与 /shot 抢同一个回读槽：同时挂两种采集 = 客户端 bug，静默排队会拍出错位的图
 	if (w.pendingShot) {
 		rpcReject(responder, 409, "a /shot is still pending");
@@ -659,39 +531,6 @@ void rpcTickPassToggle(RpcWiring& w) {
 }
 
 /**
- * 认领这条请求：查生成表 → 方法核对 → **形状闸门**（批 2）。从 `rpcDispatch` 拆出 =
- * 认知复杂度红线，也为了让"每个 POST 端点都过形状闸"这件事**只有一个落点**。
- *
- * 方法对着表里登记的那一档核一遍（原 §10 自述的「方法不判」盲区由此关闭）：httplib 已在
- * 传输层按注册方法过滤过，这条兜的是「不经 HTTP 直接喂 applier」的调用形态。
- *
- * 🔴 形状校验**只有 POST 查**：GET 端点在调用方那里根本没解析 body（留 null）。判据本体 =
- * 能力表生成的字段清单（`rgl/rpc_schema.lua`），而本处是服务端**唯一**调用点 ⟹ 新增端点
- * 「忘了接这道闸」这件事不可能发生（对比：把校验散进各处理函数，忘接是静默的）。
- * 未知字段在这里被响亮拒绝（批 2 拍板 5 的行为变更：以前静默忽略）。
- *
- * @param request 原始请求（取路径）
- * @param isPost 上线方法是不是 POST（同时决定要不要过形状闸）
- * @param body 已解析的请求体（仅 isPost 时有意义）
- * @param route 认领成功时写入命中的路由身份
- * @return 失败应答（404 / 400）；空 = 认领成功
- */
-std::optional<RpcOutcome> rpcClaimRoute(const RpcRequest& request, bool isPost,
-	const nlohmann::json& body, RpcRouteId& route) {
-	const auto id = rpcRouteByPath(request.path);
-	if (!id)
-		return rpcFail(404, fmt::format("unknown route: {}", request.path));
-	if (rpcRouteById(*id).method != (isPost ? RpcRouteMethod::post : RpcRouteMethod::get))
-		return rpcFail(404, fmt::format("unknown route: {}", request.path));
-	if (isPost) {
-		if (auto err = rpcValidateRequest(*id, body); !err.empty())
-			return rpcFail(400, err);
-	}
-	route = *id;
-	return {};
-}
-
-/**
  * 分发（GET 与 POST 同一条路）：方法门 → body 解析 → **`rpcClaimRoute`（查表 + 形状闸）
  * → 穷尽 switch**。
  *
@@ -745,13 +584,17 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 			reply(rpcHandleState(w));
 			return;
 		case RpcRouteId::camera:
-			reply(rpcHandleCamera(w, body));
+			reply(rpcHandleCamera(w.registry, w.frame, body));
 			return;
 		case RpcRouteId::param:
 			reply(rpcHandleParam(w, body));
 			return;
 		case RpcRouteId::shot:  // 应答跨帧兑现（句柄按值交出，见函数头）
 			rpcHandleShot(w, body, responder);
+			return;
+		case RpcRouteId::readback:  // 同帧原始多附件，跨帧兑现
+			rpcHandleReadback(w.readback, w.llmActive, w.pendingShot.has_value(),
+				w.pendingBurst.has_value(), body, responder, w.renderer);
 			return;
 		case RpcRouteId::shotburst:  // 同上，整批交齐才兑现
 			rpcHandleShotBurst(w, body, responder);
@@ -802,6 +645,7 @@ std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTabl
 	std::function<void()> tick = [wiring, raw] {
 		++wiring->frame;
 		rpcSettleShot(*wiring);
+		rpcSettleReadback(wiring->readback, wiring->registry, wiring->renderer, wiring->frame);
 		rpcSettleDecorate(wiring->renderer, wiring->decorate);  // 批 4：读上一帧安全点的事务结果定案
 		rpcTickPassToggle(*wiring);  // B2-5：逐帧翻转在**帧边界**推进（HTTP 驱动做不到逐帧）
 		raw->poll();

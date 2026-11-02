@@ -1,7 +1,7 @@
 # EVSSM 软阴影（批 11.6）——调研与实施计划
 
 状态：**现行**（2026-10-02 立；批 11.6 spike 载体）。路线裁决见
-`docs/hfts_izb_plan.md` §4.3「路线改道」：远场软影目标 = EVSSM，HFTS 降级
+`docs/archive/hfts_izb_plan.md` §4.3「路线改道」：远场软影目标 = EVSSM，HFTS 降级
 backlog，经典 PCSS（批 11.5，`af5811a` 冻结）= 零内存 fallback。
 
 ## 0. 动机（用户实感 → 调研 → 定案，全链路）

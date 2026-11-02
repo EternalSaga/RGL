@@ -421,6 +421,8 @@ inline constexpr uint32_t kAnchorLead = 256;
 /// 引擎进程：起 headless、RPC 驱动、干净退出。单实例纪律 = 起跑前 pgrep，有残留拒跑
 /// （并行实例互相遮挡合成，会把画面与帧率双双扭曲，AGENTS.md 测量教训同源）。
 /// 起跑前先过 SPV 新鲜度守卫（.slang 比其所属 spv 新 = 疑似 stale 拒跑，批 12.3d-D2）。
+struct ReadbackBundle;  // 定义在 readback.h（Engine::readback 的回包；避免头循环 include）
+
 class Engine {
 public:
     explicit Engine(std::string profileDir, int port = 8788);
@@ -522,6 +524,22 @@ public:
     /// （screenshots/gbuffer_N.png），**响应回的是真实路径**，调用侧别自己拼。
     [[nodiscard]] std::string shot(const std::string& tag, const char* attachment = nullptr,
         int gbuf = -1);
+
+    /**
+     * `POST /readback`：同帧原始多附件回读（ao + gbuffer_position + gbuffer_normal）。
+     *
+     * 与 `shot` 的差别不是"省一次转换"：本端点把**原始字节**落成 raw 容器（`raw_image`
+     * 的 64 字节头 + 行紧凑 payload），并同时写**同帧** 8-bit 投影 PNG + manifest。判据
+     * 要的是「三份文件来自同一帧、PNG 只是原字节的投影」，所以 PNG 与 .bin 必须由引擎
+     * 在同一次结算里一起写——调用侧拿回包的三组绝对路径，不要自己拼文件名。
+     *
+     * @param dir 输出目录（**相对引擎 CWD = build/rgl**；引擎侧 create_directories）
+     * @param prefix 文件名前缀（默认 "raw_"；manifest.json 不带前缀）
+     * @return 帧号 + 三组绝对路径（顺序 = kRawReadbackAttachments）
+     * @throws 非 200 / 回包形状不对 / 条数不是 3
+     */
+    [[nodiscard]] ReadbackBundle readback(const std::string& dir,
+        const std::string& prefix = "raw_");
 
     /// 引擎装配态的帧计数（`GET /` 回显的 `frame`，纯观测；每帧在帧首钩子里 +1）。
     /// 为什么读 `GET /` 而不是 `GET /state`：两者回显同一个计数器，而 `/state` 每次调用都
@@ -766,7 +784,7 @@ struct JudgmentInfo {
 // 为什么相邻帧差是 TAA 的正确观测量：细杆这类亚像素宽度的高对比边缘，光栅化按像素中心
 // 判覆盖 ⇒ 机位亚像素移动时覆盖状态**硬翻转**（不是渐变）= 闪烁。TAA 的作用正是把不同
 // 采样相位的估计在时域上平均掉。所以"关 TAA 逐帧差大、开 TAA 逐帧差小一个量级"就是
-// "时域累积确实在生效"的像素级证据（docs/taa_plan.md §6 硬判据）。
+// "时域累积确实在生效"的像素级证据（docs/archive/taa_plan.md §6 硬判据）。
 //
 // ⚠ 两个会让这条判据变成假绿的设计错误（都写进实现注释，勿删）：
 //  ① **静止机位下 TAA 关 = 逐位相同 = 零信号**。必须有亚像素运动在场，且运动由
@@ -941,7 +959,7 @@ int cmdRtgiHits(const std::string& configDir);
 /// 「颜色没吃命中实例」这一失效形态在浅臂的场景类型上**无人覆盖** → 债-169。
 int cmdRtgiGrid(const std::string& configDir, bool weak);
 
-/// 时域阳性锚点（批 12.6 T4，docs/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
+/// 时域阳性锚点（批 12.6 T4，docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
 /// 比值（另配 TAA 全关的确定性地板组）。三条硬判据，理由见 temporal.cpp 头注释。
 /// 采集走 `/shotburst`（连续 N 帧）——用 `/shot` 逐张拍不出任何结论。
@@ -1143,7 +1161,7 @@ int cmdTemporalTailCamera(const std::string& camera, double angleDeg, double gat
 int cmdTemporalTailStep(const std::string& camera, double stepDist, int burst, int warm,
     double tau, int margin, bool fsr = false);
 
-/// 逐杆覆盖率对拍闭式（批 12.6 T4，docs/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
+/// 逐杆覆盖率对拍闭式（批 12.6 T4，docs/archive/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
 /// 「黑度积分 vs 投影宽度」，TAA 关应当被二值覆盖量化破坏、TAA 开应当贴合闭式。
 /// 与采集时序无关（这是它优于逐帧差的地方）。
 /// @param warm    预热帧数（feedback=0.88 的时间常数 ≈8.3 帧，预热不足会把初始黑历史
@@ -1464,6 +1482,24 @@ int cmdBlendLit();
 // 证明信号本身在该位置成立）。前置自检（缺靶/尺寸/区域重叠/负对比/相机不一致/红度太低）
 // 全部抛 rc=3，不许出 PASS。
 int cmdTransparentGi();
+
+/**
+ * **同帧原始回读**（`readback`）：RPC `/readback` 取 ao / gbuffer_position / gbuffer_normal
+ * 的 raw 容器 + 同帧 8-bit PNG，四条常驻判据：
+ *   J1 `readback-container`（无容差契约：走 `raw_image::parseRawImageHeader`；尺寸三方对账；
+ *      名字/顺序 == `kRawReadbackAttachments`）·
+ *   J2 `readback-projection`（**主判据**：工具侧独立第二实现投影，与同帧 PNG 逐像素逐通道
+ *      零容差——staging 串道 / 异帧 / 转换漂移都会红）·
+ *   J3 `readback-ao-alive`（**阳性锚点**：distinct ≥ 16、min ≤ 64、max ≥ 192；J1/J2 在全 255
+ *      的 AO 上也会全绿，这条钉「仪器真的量到了遮蔽量」）·
+ *   J4 `readback-repeatable`（同进程第二次请求的三份 .bin 与第一次逐字节相同）。
+ *
+ * 🔴 **无 flag 是设计**（同 shadow-edge-ruler / transparent-gi）：配置目录 / 输出目录 / 帧号 /
+ * 阈值都是量具的组成部分，能调 = 能调绿。冻结配置 = `qa/configs/readback/`（proc_scene 的
+ * 副本，三处差异：rpc=true / ao.strength=0.5 / headless=true）。论证 → `readback.cpp` 头注；
+ * 容差理由与 guard 出处 → `imgqa check`。
+ */
+int cmdReadback();
 
 // ═══════════════════════════════════════════ 结构差分（diffstruct，Phase 15 批 15.2 子步 D1）
 //

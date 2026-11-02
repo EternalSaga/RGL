@@ -239,7 +239,7 @@ TEST_CASE("rpc 形状校验：反向八类各归各的字段（只断非空 = �
 		== (dir->emptyError.empty() ? dir->error : dir->emptyError));
 	// ⑥ 白名单外。**主体 = /camera 的 mode**（批 3 换的）：原先挂在 shotburst 的 attachment 上，
 	// 而那个白名单已删——「哪个附件名合法」由运行期的图与门决定，静态白名单是**能力伪装成请求
-	// 校验**（会拒掉引擎本可以服务的请求，见 rpc_schema.lua 里那段注释与 docs/能力观测_plan.md §4）。
+	// 校验**（会拒掉引擎本可以服务的请求，见 rpc_schema.lua 里那段注释与 docs/archive/能力观测_plan.md §4）。
 	// 本条锚保护的是「oneOf 这条校验分支确实在跑」，不是「某个字段必须有白名单」⟹ 换主体不换判据。
 	const auto* mode = findField(RpcRouteId::camera, "mode");
 	REQUIRE(mode != nullptr);

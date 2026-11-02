@@ -77,6 +77,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// 切）。-h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> transparentGiSpecs();
 
+/// `readback` 段的正文在 `cli_table_readback.cpp`（同 transparent-gi 段的拆法，缝按仪器切）。
+/// -h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> readbackSpecs();
+
 /// `shadow-cascade-seam` 段的正文在 `cli_table_seam.cpp`（同 grain 段的拆法：主表撞 500 行、
 /// `specsSwimAndProbe()` 撞 120 行，缝按仪器切）。-h 位置 = shadow-grain 段之后（理由见
 /// `cli_table.cpp` 的 allSpecs() 注）。

@@ -217,7 +217,7 @@ StructuredBuffer，`StructuredBuffer<uint>` stride = 16B」。**三条都不成�
 （补 `float _padding[2]` 凑 32）正是 git:调试历史「灰屏」(2026-06-24) 条目里点名的那个**陷阱**。
 
 **实测**（本机 slangc + 项目原 flags，`struct Vertex { float3 pos; float3 color; }`，
-C++ `sizeof` = 24；完整表 → `docs/constantbuffer_迁移计划.md` §8.5）：
+C++ `sizeof` = 24；完整表 → `docs/archive/constantbuffer_迁移计划.md` §8.5）：
 
 | flags | SPIR-V 结构体名 | `color@Offset` | **ArrayStride** |
 |---|---|---|---|

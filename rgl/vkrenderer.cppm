@@ -168,6 +168,26 @@ export class Renderer {
 	 */
 	std::optional<FrameCapture> takeFrameCapture() { return capturer.take(); }
 	/**
+	 * drawFrame 前调用：请求**同一帧**回读一组具名附件（原始字节，不经 8-bit 转换）。
+	 * 转发 FrameCapturer::requestRawAttachments；与上面两个单附件请求互斥。
+	 * @param names 附件名列表（顺序 = 产物顺序；唯一名单 = raw_image::kRawReadbackAttachments）
+	 */
+	void requestRawFrameCapture(std::span<const std::string_view> names) {
+		capturer.requestRawAttachments(names);
+	}
+	/**
+	 * 本帧是否已产出原始多附件回读。
+	 * @return true = takeRawFrameCapture 可取
+	 */
+	[[nodiscard]] bool hasRawFrameCapture() const { return capturer.hasRawCapture(); }
+	/**
+	 * 取走原始多附件回读（取走即清）。
+	 * @return 各附件产物（顺序 = 请求顺序）；空 = 无产物
+	 */
+	std::optional<std::vector<FrameCapture>> takeRawFrameCapture() {
+		return capturer.takeRawCapture();
+	}
+	/**
 	 * 本帧是否已产出捕获（acquire 超时跳帧时请求保持 pending，据此决定重试而非误读空）。
 	 * @return true = 捕获产物就绪（takeFrameCapture 可取）
 	 */
@@ -293,7 +313,7 @@ export class Renderer {
 	/**
 	 * 图声明面只读访问（能力观测批 1：`/state` 能力段取脏位；同 getRenderGraphRef 惯例）。
 	 * ⚠ 名单类内容**不从这条访问取**——能力段吃的是 getRenderGraphRef() 的编译产物，
-	 * 这里只问「声明侧有没有变更还没落图」（`docs/能力观测_plan.md` §3.1）。
+	 * 这里只问「声明侧有没有变更还没落图」（`docs/archive/能力观测_plan.md` §3.1）。
 	 * @return DynamicRenderGraph const 引用
 	 */
 	[[nodiscard]] const RGL::DynamicRenderGraph& dynamicGraphRef() const { return graph; }
@@ -886,7 +906,7 @@ export class Renderer {
 	vk::DeviceAddress heapAddress = 0;
 	// 批 11.3-1d：FTIZB 硬阴影 IZB 数据层（门 = shadowFormPlan().consumeIzbMask 且图含
 	// drawLight "light" pass；**门关 = 恒 nullptr，零分配零命令逐位不变**，
-	// docs/hfts_izb_plan.md）。extent 变化重建（重建前 waitIdle，同 RT 缓存规则）。
+	// docs/archive/hfts_izb_plan.md）。extent 变化重建（重建前 waitIdle，同 RT 缓存规则）。
 	std::unique_ptr<RGL::IzbShadow> izbShadow;
 	// 批 11.6d-2：EVSSM 矩图数据层（门 = shadowFormPlan().buildEvssmMoments 且 deferred；
 	// **门关 = 恒 nullptr，零分配零命令逐位不变**，同 izbShadow）。

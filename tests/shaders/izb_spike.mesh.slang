@@ -1,4 +1,4 @@
-// izb_spike.mesh.slang —— 1b 成败门：保守光栅 × mesh shader 最小验证专用（docs/hfts_izb_plan.md）
+// izb_spike.mesh.slang —— 1b 成败门：保守光栅 × mesh shader 最小验证专用（docs/archive/hfts_izb_plan.md）
 //
 // 两个 workgroup 各出一根三角形（一次 draw 同时进两区，读回按 x<32 / x≥32 分区计数）：
 //   wg0 = 亚像素三角：严格落在像素 (17,13) 内部、刻意不含像元中心 (17.5,13.5)——

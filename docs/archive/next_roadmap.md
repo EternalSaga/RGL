@@ -88,7 +88,7 @@ present/waitStage 派生）；drawFrame 手写布局转换清零、pass 循环�
 `configs/render_graph.lua`（sol2 沙箱）；offscreen DIAG 转正为图变体（blit pass +
 `ensureRtAttachment`）；scene.lua entities 列表化（A1/A2 两段 heap 布局时序契约）。
 业界定位 = Frostbite 第一代全自动图保留"自动 barrier"核心一条；aliasing/fusion/多线程录制
-明确不做。**实施记录与六条偏离注记 → [archive/phase6_record.md](archive/phase6_record.md)**。
+明确不做。**实施记录与六条偏离注记 → `git:phase6_record.md`**（原文只在 git 历史里）。
 
 ---
 
@@ -259,7 +259,7 @@ Phase 11：阴影（大特性，一口气；风险分层 = CSM 承诺交付 + HF
     湿面（`_Wet` 材质 roughnessFactor → effective 0.12）、"背光面过暗"（env 0.2→1.0 /
     sun 15→12 / exp 1.2→1.0，同材质阴影/受光线性比 0.0022 → 0.037）、SSAO（depth-only，
     默认 0.5，强度 0 逐位旁路）。计划与实际偏差（判据改了、11.0c 未做）见
-    [phase11_plan.md](../phase11_plan.md) §8；排障细节见 调试历史 2026-09-29。
+    [phase11_plan.md](phase11_plan.md) §8；排障细节见 调试历史 2026-09-29。
   ① 保守光栅化基建（VK_EXT_conservative_rasterization，RADV 26.2.1 已实测可用 rev 1）：
      深度写入保守化（重叠三角形不留缝）——CSM/HFTS 共同硬前提。
      **能力边界已实测（2026-09-29，phase11_plan.md §9）**：OVERESTIMATE 基线语义可用，
@@ -287,12 +287,12 @@ Phase 11：阴影（大特性，一口气；风险分层 = CSM 承诺交付 + HF
      - 《Irregular Z-buffer Shadows》assassin-plus.github.io（2025-03）——最新教程式 walkthrough
      - HFTS 原文（Wyman SIGGRAPH 2016，cwyman.org/abstracts/sig2016_hfts.pdf）+ Story 2015 原文
      - github.com/strexicious/izb-on（实验参考，非生产级；2026-10-01 核实：13 commits，作者已弃坑）
-     - **执行计划（2026-10-01 调研定稿）→ `docs/hfts_izb_plan.md`**：论文全文结论 /
+     - **执行计划（2026-10-01 调研定稿）→ `docs/archive/hfts_izb_plan.md`**：论文全文结论 /
        项目 gap / 架构方案 / 分阶段 1a–1e / 收手判据；验收分批 = 阶段 1 只验正确性
        （无 ms 门），预算口径阶段 2 实测后定（见其 §4.4，替代上文 X=3 ms 口径）
     ↓
     ↓
-Phase 12：测试体系（**补立计划** 2026-09-30，[phase12_plan.md](../phase12_plan.md)）——
+Phase 12：测试体系（**补立计划** 2026-09-30，[phase12_plan.md](phase12_plan.md)）——
    12.1–12.3 滚动落地：tests/ 单测层（113 用例无 GPU 毫秒级）+ 设备原语层 +
    闭式解探针 + **imgqa**（C++，区域归因判据：objectID 反解可见 piece / 闭式解逐面
    预测 / 开关影响域域外恰为 0；反模式登记 ssim 等；排查渲染问题默认起手）。
@@ -300,7 +300,7 @@ Phase 12：测试体系（**补立计划** 2026-09-30，[phase12_plan.md](../pha
    12.4 三机跨机（字节锚点每机登记制）/ 12.5 qa_scenes C++ 重写 / 12.6 收尾。
     ↓
 Phase 13：TAA 收口（**2026-10-03 立项**，[phase13_plan.md](phase13_plan.md)；设计与踩坑账的权威
-   载体 = [taa_plan.md](../taa_plan.md)，批 12.6 T0–T4 判据收口，优化项未动）。
+   载体 = [taa_plan.md](taa_plan.md)，批 12.6 T0–T4 判据收口，优化项未动）。
    **立项理由不是"TAA 没做完"，而是三件更糟的事**：① T3 的三条 + T2 的一条验收被"跨帧历史每帧被
    `VK_IMAGE_LAYOUT_UNDEFINED` 销毁"这个 bug **空洞满足 / 作废**（历史是死的 ⟹ 按构造不可能有拖影；
    "无拖影/无残影"这类**负向观测**同时被"实现正确"与"实现根本没跑"满足），修好后一条都没重跑；

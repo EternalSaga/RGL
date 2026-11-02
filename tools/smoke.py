@@ -27,7 +27,7 @@ SPV 旧于源、或二进制旧于 .cppm 源 ⟹ 跑引擎之前就 FAIL，**磁
 （.slang 的产物是 SPV、已按 SPV 依赖清单单独核过；配置是启动时现读的，不重编也生效）。
 判定本体在 `guard_freshness`（纯函数，selftest 用合成清单逐条驱动，同 verdicts 的拆法）。
 
-能力判据的数据源（能力观测批 2，`docs/能力观测_plan.md` §3.5/§5）：velocity / ssr /
+能力判据的数据源（能力观测批 2，`docs/archive/能力观测_plan.md` §3.5/§5）：velocity / ssr /
 ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域/抖动，全部读引擎
 `GET /state` 的 JSON 回包（`render` / `capabilities` / `fsr` 三段），**不再从启动日志正则捞**。
 为此本工具自动在 staging 里打开 `diagnostics.rpc`（替换原行，端口 = 临时空闲口）。

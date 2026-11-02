@@ -122,7 +122,7 @@ const std::vector<JudgmentInfo>& temporalStaticAnchorJudgments()
             "1%。下限 0.5% 只吸收「靶根本没画 / 投出屏 / id 面为空」这类归零失效；均值同时"
             "必须 > 0。⚠ 本条量的是 S1（feedback=1 ⇒ 输出 = 本帧，只抖不滤），不是「TAA "
             "关」——理由见 temporal.cpp 头注释「为什么激励是静止机位 + jitter」。",
-            {"docs/taa_plan.md §6 阳性锚点（缺它 = 「0 差异」的两种解释堵不住）"},},
+            {"docs/archive/taa_plan.md §6 阳性锚点（缺它 = 「0 差异」的两种解释堵不住）"},},
         {"temporal-aa-presence", JudgmentFamily::TemporalStatic,
             "两条互为阴阳，缺一条就是假绿：① **TAA 关时中间调须恰为 0**（不是「接近 0」）——"
             "无 MSAA 的光栅化是二值覆盖，实测全图只有 3 个亮度级（背景 clear / 白板 / 黑件），"
@@ -132,7 +132,7 @@ const std::vector<JudgmentInfo>& temporalStaticAnchorJudgments()
             "写死绝对带会把整块白板算成中间调、83% 恒饱和——真实踩过的假判据，见 selftest）。"
             "⚠ 本条量的是**空间**抗锯齿在场，不是时域抑制比——后者不能用屏幕空间逐帧差量，"
             "见 `screen-space-l1-frame-diff`。",
-            {"docs/taa_plan.md §6（2026-10-03 执行时由逐帧差判据改立）"},},
+            {"docs/archive/taa_plan.md §6（2026-10-03 执行时由逐帧差判据改立）"},},
         {"temporal-suppression-sqrtN", JudgmentFamily::TemporalStatic,
             "16 相位抖动 = 对同一视点的 16 个独立采样相位求平均 ⟹ 逐样本估计噪声按 **√N = 4.00**"
             " 下降（闭式，不依赖实现）。下限取 **3.0×**（= √N 的 75%）只吸收两件事：邻域裁剪会把"
@@ -144,7 +144,7 @@ const std::vector<JudgmentInfo>& temporalStaticAnchorJudgments()
             "后两者互抵（实测 3.99× × 1/2.88 = 1.38×），对模糊守恒 ⟹ 量不出抑制。闭式预测从来"
             "是对的，**是它的适用域（逐样本幅度）被错配到了总量上**。修好历史销毁 bug 后两者同时"
             "对上，反模式条目保持有效。",
-            {"docs/taa_plan.md §6 第 5 条 + §7 第 12 条（2026-10-03 换观测空间后重立）"},},
+            {"docs/archive/taa_plan.md §6 第 5 条 + §7 第 12 条（2026-10-03 换观测空间后重立）"},},
         {"temporal-swim-anchor", JudgmentFamily::TemporalStatic,
             "**免费标定，无阈值**：lag = 一个完整抖动周期（16）时，Halton 预测位移恰为 0 ⟹\n"
             "同相位两帧必须**逐字节相同**。这一条不给「按 Halton 预测做判据」留任何讨价空间：\n"
@@ -183,7 +183,7 @@ const std::vector<JudgmentInfo>& temporalStaticAnchorJudgments()
             "判据立刻红。⚠ 同批被排除的错误归因：邻域盒退化（塌回 centroid）——两种修法"
             "（extent 相对下限 K=0.02…0.4 / 退化时跳过裁剪）在压暗区**逐位不改**（−18.506 全同），"
             "因为 js=0 稳态与裁剪算子无关（收敛点由「历史怎么被夹」决定，不由「历史怎么被裁」决定）。",
-           {"docs/taa_plan.md §7 第 12 条（历史销毁那次的恒等式检查）",
+           {"docs/archive/taa_plan.md §7 第 12 条（历史销毁那次的恒等式检查）",
             "docs/archive/phase13_plan.md §1.8（CR 核奇偶性 bug 全案）",
             "rgl/shaders/taa.frag.slang `clampHdr` 头注释（2026-10-04：saturate 顶平 HDR ⟹ 亮部压暗 18.5 LSB 全案）"},},
         {"temporal-fitter-anchor", JudgmentFamily::TemporalStatic,
@@ -302,7 +302,7 @@ const std::vector<JudgmentInfo>& temporalStaticJitterSpaceJudgments()
             "`temporal-swim-anchor` 的 lag-16 恰为 0 抓出（当时 0.068 ≠ 0）。\n"
             "⚠ 本条与 `temporal-swim-anchor` / `temporal-identity` / `temporal-jitter-calibration` "
             "一样是**量具自检**。",
-           {"docs/taa_plan.md §7 第 12 条末（box9 消融对竖直杆零区分力）；本命令头注释"
+           {"docs/archive/taa_plan.md §7 第 12 条末（box9 消融对竖直杆零区分力）；本命令头注释"
             "「两版废掉的量具」"},},
         {"aa-coverage-fidelity", JudgmentFamily::TemporalStatic,
             "两条同时成立才绿，各堵一种假绿。**判据域 = 投影宽度 ≥2 列的杆**：① **TAA 开：域内"
@@ -319,7 +319,7 @@ const std::vector<JudgmentInfo>& temporalStaticJitterSpaceJudgments()
             "`imgqa probe` 已拿真机 ±2 LSB 对拍验证），不新引入第二条曲线。\n"
             "⚠ 本判据是**单帧**判据，与采集时序无关——这是它取代屏幕空间逐帧差的根本理由"
             "（后者对模糊守恒，见 `screen-space-l1-frame-diff`）。",
-            {"docs/taa_plan.md §7 第 10 条（逐杆覆盖率对拍闭式）"},},
+            {"docs/archive/taa_plan.md §7 第 10 条（逐杆覆盖率对拍闭式）"},},
     };
     return kPart;
 }
@@ -368,8 +368,8 @@ const std::vector<JudgmentInfo>& attachmentJudgments()
             "全是观察量（交付字节Δ 在 AO 生效处均值 8.24 / p99 32 / 最大 51 LSB，颗粒/渐变 0.60 "
             "—— 但 bistro 的 AO 场自己就贴着立面几何，颗粒里混合法高频，该比值只是噪声占比的"
             "**上界**）。",
-            {"docs/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
-                "docs/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
+            {"docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
+                "docs/archive/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
                 "rgl/shaders/ao.frag.slang:118（strength≤0 位级早退）/ :134（hash12 只吃 "
                 "SV_Position ⟹ 噪声屏幕锚定）"},},
         {"ao-noise-temporal", JudgmentFamily::Attachment,
@@ -466,6 +466,9 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // `transparent-gi`（债-181，3 条）追加在 shadow-cutout 之后：两台仪器都是「一条新行为
         // 原先没有常驻像素判据」的补位，相邻能让 `imgqa check` 的读者看见同一类补法。
         append(transparentGiJudgments());
+        // `readback`（4 条）紧跟 transparent-gi：同样追加在尾、不插进既有族段；两台都是
+        // 「引擎写出来的东西工具侧要独立对账」的仪器。正文住 `judgments_table_readback.cpp`。
+        append(readbackJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

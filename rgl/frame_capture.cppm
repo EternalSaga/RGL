@@ -23,6 +23,7 @@ export struct FrameCapture {
 	vk::Format format = vk::Format::eUndefined;
 	int gbufChannel = -1;          // >=0 = G-buffer 直读（dump_gbuf）；-1 = swapchain 后缓冲
 	std::string attachmentName;    // 非空 = 按附件名捕获（object_id）；空 = 后缓冲 / G-buffer
+	std::string formatName;        // 图里的格式字符串（raw 通路必填；其余通路留空）
 	VkDeviceSize bytes = 0;
 	std::vector<uint8_t> pixels;   // 原格式回读（行紧凑），消费方转 RGBA8
 };
@@ -83,6 +84,24 @@ export constexpr CaptureMiss classifyCaptureMiss(bool inGraph, uint32_t missesSo
 }
 
 /**
+ * 一组同帧回读附件的 staging 偏移排布（**纯函数**，无设备可测）。
+ *
+ * 每个附件在同一个 host-visible staging 缓冲里占一段，起点按 `align` 向上对齐。
+ * 为什么必须对齐：`VkBufferImageCopy::bufferOffset` 必须满足 texel block size 对齐
+ * （1/4/16 字节都可能出现，256 覆盖全部），否则校验层报 VUID-...-offset 而拷贝本身
+ * 可能仍是错的。为什么单拉成纯函数：这是整条原始回读路径最容易错的一处算术，
+ * 只有拆出来才能在 `just test` 里逐格钉住（空输入 / 单件 / 三件 / 对齐边界 / 不重叠）。
+ *
+ * 排布规则：`off[i] = alignUp(off[i-1] + size[i-1], align)`，`off[0] = 0`；总大小由调用方
+ * 按 `alignUp(末件末尾, align)` 取（本函数只返回偏移，不返回总量）。
+ * @param sizes 各附件的字节数（顺序 = 请求顺序）
+ * @param align 起始偏移对齐（默认 256；0 会被当作 1）
+ * @return 同长偏移数组（空输入 → 空）
+ */
+export std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes,
+	uint64_t align = 256);
+
+/**
  * 帧内回读捕获器（llm_debug 截图 / dump_gbuf 诊断的唯一载体）。
  *
  * 生命周期跨帧三步：request（drawFrame 前挂请求，一次性）→ record（请求帧 ⑫
@@ -112,6 +131,10 @@ export class FrameCapturer {
 	void request(int gbufChannel = -1) {
 		captureRequest = gbufChannel;
 		captureRequestName.clear();  // 覆盖互斥：与 requestAttachment 二者只留其一
+		rawRequestNames.clear();     // 与 requestRawAttachments 互斥（三选一）
+		rawResult.reset();
+		rawArmed = false;
+		rawInFlight.clear();
 		captureFailure.reset();      // 新请求 = 上一条失败作废（否则一次失败会毒化后续请求）
 		captureRtMisses = 0;
 	}
@@ -140,8 +163,52 @@ export class FrameCapturer {
 	void requestAttachment(std::string_view name) {
 		captureRequestName = name;
 		captureRequest = -2;
+		rawRequestNames.clear();  // 与 requestRawAttachments 互斥（三选一）
+		rawResult.reset();
+		rawArmed = false;
+		rawInFlight.clear();
 		captureFailure.reset();
 		captureRtMisses = 0;
+	}
+
+	/**
+	 * drawFrame 前调用：请求**同一帧**回读一组具名附件（原始字节，不经 8-bit 转换）。
+	 *
+	 * 与 `request` / `requestAttachment` **互斥**（三者互相清掉对方的请求与结果）：
+	 * 同一个 staging 缓冲与同一个 inFlight 槽，两个请求并存只会有一边的元数据被覆盖，
+	 * 而消费方拿到的产物看起来仍然"成功"——这正是要避免的静默错配。
+	 *
+	 * 名单的唯一来源 = `kRawReadbackAttachments`（raw_image 模块）。本方法不校验名单
+	 * 内容，只按名字查图/查 RT；名字不在图里 = unresolved（见 recordRawAttachments）。
+	 * @param names 附件名列表（顺序 = 产物顺序）
+	 */
+	void requestRawAttachments(std::span<const std::string_view> names) {
+		rawRequestNames.assign(names.begin(), names.end());
+		captureRequest = -2;
+		captureRequestName.clear();
+		captureResult.reset();  // 单附件通路的结果作废（互斥）
+		captureArmed = false;
+		rawResult.reset();
+		captureFailure.reset();
+		captureRtMisses = 0;
+	}
+
+	/**
+	 * 本帧是否已产出原始多附件回读（raw 通路）。
+	 * @return true = takeRawCapture 可取
+	 */
+	[[nodiscard]] bool hasRawCapture() const { return rawResult.has_value(); }
+
+	/**
+	 * 取走原始多附件回读（取走即清，与 take() 同语义）。
+	 * @return 各附件产物（顺序 = 请求顺序）；空 = 无产物
+	 */
+	std::optional<std::vector<FrameCapture>> takeRawCapture() {
+		auto out = std::move(rawResult);
+		rawResult.reset();
+		rawRequestNames.clear();
+		rawArmed = false;
+		return out;
 	}
 
 	/**
@@ -236,6 +303,21 @@ export class FrameCapturer {
 	 */
 	[[nodiscard]] bool ensureCaptureStaging(VkDeviceSize bytes);
 
+	/**
+	 * 同帧多附件原始回读的录制段（从 record 拆出：record 已贴着函数行数红线）。
+	 *
+	 * 逐个名字查图 → 查 RT（未命中复用 captureRtMisses + classifyCaptureMiss 的限次
+	 * 重试）→ 取格式串/bpp/字节数 → 算 staging 偏移 → 逐件 barrier + copy。任一名字
+	 * 解析失败 = 整批不录（置 captureFailure，绝不交付半批产物）。
+	 * @param cmd 主命令缓冲（录制期）
+	 * @param layouts 附件布局追踪表（读 from，拷贝后恢复原值）
+	 */
+	void recordRawAttachments(vk::raii::CommandBuffer& cmd,
+		std::vector<vk::ImageLayout>& layouts);
+
+	/** raw 收口：等 fence 后把 mapped 各偏移切片搬进 rawInFlight → rawResult（拆出 = collect 复杂度余量）。 */
+	void moveRawCaptureFromStaging();
+
 	RGL::Resources& resources;
 	RGL::RenderTargetCache& rts;  // offscreen RT 缓存（find，架构债务续账步骤 2）
 	const RGL::CompiledRenderGraph& graph;
@@ -250,6 +332,11 @@ export class FrameCapturer {
 	void* captureMapped = nullptr;              // 常驻映射指针（createBuffer 不回传 mapped，随分配自存）
 	std::optional<CaptureFailure> captureFailure;  // 永久失败（hasFailure/takeFailure 消费，见其注释）
 	uint32_t captureRtMisses = 0;               // 「图里有、RT 这帧没建」的连续未命中帧数（限次用）
+	// ── 同帧多附件原始回读（raw 通路）──
+	std::vector<std::string> rawRequestNames;   // 待回读的附件名（顺序 = 产物顺序；空 = 无请求）
+	bool rawArmed = false;                      // raw 请求帧已录拷贝（submit 后等待搬移）
+	std::vector<FrameCapture> rawInFlight;      // 录制期元数据（每件一条）
+	std::optional<std::vector<FrameCapture>> rawResult;  // takeRawCapture() 消费
 };
 
 }  // namespace RGL

@@ -1,12 +1,12 @@
 # VK_EXT_device_fault / VK_KHR_device_fault 调研（device lost 诊断 + masked fault 盲区）
 
-> **状态**：调研（**未实施**；集成路径与实验顺序见 §9）。本机能力实测 + spec 语义双源核实 + 归档三 device lost 案例推演；实施后本文转"现行"并补落地记录
+> **状态**：**现行（已落地）**。调研 + spec 语义双源核实 + 归档三 device lost 案例推演；集成模块 `rgl/device_fault.cppm` / `device_fault_impl.cppm` 已于 2026-10-20 债-140 取证批接入（`VK_KHR_device_fault` 优先、回落 `VK_EXT_device_fault`）。集成路径与实验顺序见 §9，落地读数见 `docs/债140_跨驱动与上游取证.md`。
 
 **日期**：2026-09-28
 **环境**：本机 AMD Radeon 8060S（RADV **STRIX_HALO**，RDNA 3.5），Mesa 26.2.3，device apiVersion 1.4.354；vulkaninfo/loader 1.4.357
 **权威来源**：本地 spec clone `Vulkan-Docs` **v1.4.360**（`xml/vk.xml` + `chapters/features.adoc` + `chapters/debugging.adoc` + `proposals/VK_*_device_fault.adoc`）与系统头 `vulkan_core.h` **v357** 交叉核实；**结构体字段以系统头为准**（AGENTS.md 惯例，spec clone 仅语义依据）
 
-⚠️ **换机欠账**：本机已换为 Strix Halo 8060S，`AGENTS.md` 与 `docs/nvidia_compatibility_report.md` 中"当前机 = 9950X Raphael RDNA2 核显"表述过期，待勘误。三驱动（RADV / NVIDIA / Intel）复测等换机（2026-08-27 老机器曾三卡：9950X iGPU + Arc A310 + RTX 5090，见 `docs/archive/heap_texture_research.md` 环境段）。
+**机器口径**：本机 = Strix Halo 8060S / RADV；跨驱动读数（NVIDIA / Intel）以 `docs/nvidia_compatibility_report.md` 与 `docs/债140_跨驱动与上游取证.md` 为准，本文不再维护「当前机」副本。
 
 ---
 

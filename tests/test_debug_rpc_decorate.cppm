@@ -1,7 +1,7 @@
 module;
 /**
  * test_debug_rpc_decorate —— `/decorate` 动态能力探针的纯逻辑（rgl/debug_rpc_decorate.cppm，
- * `docs/能力观测_plan.md` 批 4）
+ * `docs/archive/能力观测_plan.md` 批 4）
  *
  * ## 被测契约（三句话）
  *

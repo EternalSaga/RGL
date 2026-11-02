@@ -29,6 +29,8 @@ add_executable(imgqa
     cli_table_cutout.cpp
     # `transparent-gi` 的 spec 段（债-181，同 cutout 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_transparent_gi.cpp
+    # `readback` 的 spec 段（同 transparent-gi 段的拆法：主表撞 500 行，缝按仪器切）。
+    cli_table_readback.cpp
     # `shadow-cascade-seam` 的 spec 段（同 grain 段的拆法：主表撞 500 行、specsSwimAndProbe
     # 撞 120 行，缝按仪器切）。
     cli_table_seam.cpp
@@ -92,6 +94,9 @@ add_executable(imgqa
     engine_lua_edit.cpp
     engine_profile.cpp
     engine_profile_gates.cpp
+    # SPV 新鲜度守卫（从 engine.cpp 拆出的第四层缝：engine.cpp 加 /readback 回包后 514 代码行
+    # 顶到 500 上限）。它只比 spv 与它自己的源闭包 mtime，不 fork、不碰 RPC、不认识 profile。
+    engine_spv.cpp
     engine.cpp
     image.cpp
     judge.cpp
@@ -121,6 +126,9 @@ add_executable(imgqa
     # `transparent-gi` 判据段（3 条：红度比值 / 场景对比阳性锚点 / OPAQUE 同画面对照），
     # 缝按仪器切（债-181）。
     judgments_table_transparent_gi.cpp
+    # `readback` 判据段（4 条：容器契约 / 工具侧独立投影逐像素对拍 / AO 阳性锚点 /
+    # 两次请求逐字节相同），缝按仪器切。
+    judgments_table_readback.cpp
     # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
     # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
     judgments_table_seam.cpp
@@ -191,6 +199,10 @@ add_executable(imgqa
     # `transparent-gi` 度量层 + 前置守卫的自检段（债-181）：红度 50/50 闭式锚点 / BGR 通道序 /
     # 多边形包含与区域均值 / 三条判决线阈值两侧 / 缺靶·尺寸·摆反·相交·相机各一条抛。
     selftest_transparent_gi.cpp
+    # `readback` 纯判据层（同帧原始回读）的自检段：三个投影算子闭式锚 / J2 合成 PNG 单字节
+    # 变异 / J1 容器 width·名字·format 三变异 / J3 全 255 与四个锚点值的边界 / J4 逐字节相同 /
+    # 四条判据与子命令挂号，全部闭式不启引擎（合成字节直打 `readback.cpp` 的非匿名纯函数）。
+    selftest_readback.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -376,6 +388,15 @@ add_executable(imgqa
     transparent_gi_target.cpp
     transparent_gi_judge.cpp
     transparent_gi.cpp
+    # `readback`：同帧原始回读（ao + gbuffer_position + gbuffer_normal）。拆 TU 的缝 =
+    # **纯判据 vs 仪器**（同 transparent_gi 的拆法）：
+    #   · `readback_metric.cpp` = 纯判据层（容器契约 / 三个投影算子 / AO 分布 / 逐字节相同），
+    #     不碰引擎、不碰 OpenCV，`imgqa selftest` 用合成字节直接打；
+    #   · `readback.cpp` = 仪器层（冻结配置自检 + Engine 会话 + RPC + 读盘 + 四条 Verdict + 台账）。
+    # 🔴 只 import `raw_image`（容器格式契约），不 import `llm_debug`——投影转换正是 J2 要
+    # 拍的独立第二实现。
+    readback_metric.cpp
+    readback.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
     # 的区域是与几何无关的固定带，理由住 `shadow_cascade_seam.cpp` 头注「区域为什么是固定带」）：

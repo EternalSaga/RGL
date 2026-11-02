@@ -1,11 +1,11 @@
 # Phase 11 计划：阴影 + 前置修复批（光照质感与资产管线）
 
-> **状态**：现行（实施计划，2026-09-29 立）。本文件立两件事：
+> **状态**：历史（已归档，2026-11-02；2026-09-29 立）。**剩余项已转出**：11.0c 的 `model_light` ×1/4 取值 → `docs/还债总账.md` 债-131；depth-only 管线未做、不在当前路线。本文件立两件事：
 > ① **批 11.0 前置修复**——开工前先解决"光源是绿的 / 湿地不像水 / 背光面死黑"三问题
 > （用户 2026-09-29 提出，调查结论见 §2）；② **阴影主体**——原编号 Phase 10，
 > 2026-09-27 因调试交互插队顺延为 Phase 11，其大纲沿用 `next_roadmap.md` §Phase 11 原条目，
 > 本文件不重复展开。
-> 结论回写 [next_roadmap.md](archive/next_roadmap.md) 与 git:调试历史。
+> 结论回写 [next_roadmap.md](next_roadmap.md) 与 `git:调试历史`。
 
 ---
 
@@ -209,7 +209,7 @@ CSM/HFTS 共同硬前提。
 见 `next_roadmap.md` §Phase 11 ③（FTIZB 优先，达不到即收手）。**2026-10-01 调研定稿**：
 四篇论文全文结论（FTIZB 六 pass / HFTS 混合 / Tokuyoshi 预剔除 ~6×）+ 开源现状
 （**无可抄**）+ 项目 gap + 架构方案（图内 2 光栅 pass + 图外 IZB 创建 dispatch）+
-分阶段 1a–1e + 收手判据 → **执行计划 `docs/hfts_izb_plan.md`（本批权威载体）**。
+分阶段 1a–1e + 收手判据 → **执行计划 `docs/archive/hfts_izb_plan.md`（本批权威载体）**。
 口径变化：阶段 1 只验正确性不设 ms 门，预算口径阶段 2 实测后定（替代原 X=3 ms）。
 
 ---
@@ -260,7 +260,7 @@ CSM/HFTS 共同硬前提。
       剔除体解耦 ShadowVolume / 反投影正向矩阵+ZO 角点）。**阴影真实出现**：复现机位开关对拍
       21.5% 像素全变暗；四组基线重测（§6）；性能重测 1/2/4 级 = **2.21 / 4.02 / 7.10 ms** →
       定案 1 级依据更强。排查全程 → `git:阴影失效排查.md` + `git:调试历史`
-- [ ] 批 11.3：HFTS spike 出结论（做 / 收手二选一；执行计划 → `docs/hfts_izb_plan.md`）
+- [ ] 批 11.3：HFTS spike 出结论（做 / 收手二选一；执行计划 → `docs/archive/hfts_izb_plan.md`）
 - [x] BIT-IDENTICAL **基线已建立（2026-09-29 阴影修复后重测，同日 5a-6 切 4 级、5a-7 稳定化再迁移；5a-4 旧 on 态基线作废）**：默认机位 + llm_debug（级联数 = `kActiveShadowCascades`，现 4）。**5a-9 起 `shadow_pass` 默认开**，故下表 on 组 = 缺省配置、off 组 = 显式关门（回归对照，画面应逐位等于旧基线）：
       | 配置 | md5 |
       |---|---|
@@ -949,7 +949,7 @@ gltf_loader_impl.cppm:583  bounds center=(14.367052, 8.558889, 2.984644) radius=
 ## 13. 批 11.3 · 调研定稿（2026-10-01）：HFTS/FTIZB 全文通读 + 开源面查清 + 实施方案
 
 四篇论文原文通读（FTIZB 2015 I3D / 2016 TVCG / HFTS 2016 / Tokuyoshi 2018）+ 开源面
-查清 + 项目 gap 复核。**权威载体 = `docs/hfts_izb_plan.md`**，本节只记决策结论：
+查清 + 项目 gap 复核。**权威载体 = `docs/archive/hfts_izb_plan.md`**，本节只记决策结论：
 
 1. **开源无可抄**：NVIDIA ShadowWorks 闭源；`strexicious/izb-on` 13 commits 作者弃坑
    （仅结构示意）；论文附 GLSL 示例无公开下载。→ 自研，参考 = 论文伪代码 +

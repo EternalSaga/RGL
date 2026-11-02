@@ -126,7 +126,7 @@ return {
     --   那时"零输出"分不清"没违例"与"没缓冲"。
     shader_selfcheck = false,
 
-    -- 批 11.3 HFTS/FTIZB 硬阴影（docs/hfts_izb_plan.md）：izb_shadow / izb_grid / izb_dump_frame
+    -- 批 11.3 HFTS/FTIZB 硬阴影（docs/archive/hfts_izb_plan.md）：izb_shadow / izb_grid / izb_dump_frame
     -- 已迁出 → configs/shadow.lua 的 izb = { on, grid, dump_frame }（N6a，见上方迁出注释）。
 
     -- 脚本化输入探针（窗口模式输入链回归护栏，2026-09-28 "面板吞 WASD" 事故配套；

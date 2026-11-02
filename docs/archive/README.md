@@ -2,7 +2,7 @@
 
 > **状态**：现行（归档索引；**归档规则**：Phase 实施计划（完成即归档）、设计规划（已实现并演进）、专题调研（结论已吸收
 > 进现行文档/代码）移入本目录。归档 = 时点快照：正文中的行号/代码引用已漂移，**只取设计思路
-> 与处置结论**，现状权威记录以 [AGENTS.md](../AGENTS.md) 为准（原挂的 next_roadmap 本身
+> 与处置结论**，现状权威记录以 [AGENTS.md](../../AGENTS.md) 为准（原挂的 next_roadmap 本身
 > 已于 2026-10-18 归档，是 Phase 0–7 历史路线图，不承担现状）。每篇文档头部带状态行（`历史`/`调研`）+ 必要的勘误注。
 
 ## 索引
@@ -27,6 +27,12 @@
 | [slang_api_reflection_research.md](slang_api_reflection_research.md) | 调研 | Slang C API 直接反射调研 + 实施记录（2026-09-10 落地，`reflection_tool slang` 替代 slangc CLI→JSON 中间层，slang 管线已全切，真消除 C++↔shader 双源） | 2026-10-14 清账：原标「现行」与归档规则（archive 头部只带 `历史`/`调研`）自相矛盾，已改标调研；原文"5 条管线"数字已漂，改指 `cmake/RglReflection.cmake` |
 | [架构债务-依赖方向审计.md](架构债务-依赖方向审计.md) | 已完成 | 依赖方向审计（2026-09-08：债务 1 方案 B + 债务 2 已修，债务 3 缓行——`vk_resources` 不添第四种角色） | 无 |
 | [静态审查升级路线.md](静态审查升级路线.md) | 调研 | LLVM 23 + `-Wlifetime-safety` 两阶段落地计划（2026-09-24 定稿，尚未实施，等系统 LLVM 23；改 `tools/checks` clangbind 前先读） | 2026-10-14 清账：原标「现行」与归档规则自相矛盾，已改标调研；原文"预计 ~20 天内"失效（本机 clang 仍 22.1.8），头部已删去该排期 |
+| [能力观测_plan.md](能力观测_plan.md) | 历史 | 渲染能力观测单源化（批 1–4 全落地 2026-10-19；`/state.capabilities` + `fsr` 段） | 2026-11-02 归档；现状口径以 `rgl/rpc_schema.lua` 与 `docs/技术概念.md` 为准 |
+| [constantbuffer_迁移计划.md](constantbuffer_迁移计划.md) | 历史 | scene data 类型化迁移（ByteAddressBuffer → ConstantBuffer/StructuredBuffer；12/12 区迁完，R5/R6 护栏落地） | 2026-11-02 归档；剩余 R5 49 条非 scene data 偏移在 §9.10 |
+| [taa_plan.md](taa_plan.md) | 历史 | TAA 批 12.6 设计与踩坑账（T0–T4 判据收口 2026-10-03） | 时域线已换轨 FSR → `docs/phase14_plan.md`；本文不再是下一步 |
+| [hfts_izb_plan.md](hfts_izb_plan.md) | 历史 | HFTS/IZB 调研与实施（Phase 11 批 11.3 spike；IZB 交付 2026-10-10 关闭） | 2026-11-02 归档；关闭理由与读数 = `docs/shadow_routes_plan.md` §7 |
+| [phase11_plan.md](phase11_plan.md) | 历史 | Phase 11 阴影 + 前置修复批（2026-09-29 立） | 2026-11-02 归档；剩余 11.0c → 总账债-131，depth-only 未做 |
+| [phase12_plan.md](phase12_plan.md) | 历史 | Phase 12 测试体系计划（补立账本，2026-09-30） | 2026-11-02 归档；剩余 D5 变异测试 → 总账 §4 N5 |
 
 ## 已解决问题总账
 

@@ -27,7 +27,7 @@
 那个手工对拍场景。AO 当年选 depth-only 是**主动兼容**（开阔地面 AO 本来也不需要法线），不是被
 什么约束逼的。
 
-**这条豁免现在意味着什么**：不再意味着什么——被豁免的那条约束本身已经没了。`docs/phase11_plan.md`
+**这条豁免现在意味着什么**：不再意味着什么——被豁免的那条约束本身已经没了。`docs/archive/phase11_plan.md`
 里三处「破 D1 对等」的措辞已就地改成历史陈述。**以后有人要加"只走某条渲染路线"的特性，不需要
 再走一次豁免裁决**（这条负知识带失效条件：若 forward 或第二条渲染路线重新成为交付路径，本节的
 前提就回来了，届时按新形态重新裁决，不要引用本节当先例）。
@@ -43,7 +43,7 @@
 
 ### 0.3 对 phase11「SSR 非必要」裁决的处置：**收窄，不推翻**
 
-`docs/phase11_plan.md` §2.4 判「反射源（planar reflection / SSR）**降级为非必要**」，依据 =
+`docs/archive/phase11_plan.md` §2.4 判「反射源（planar reflection / SSR）**降级为非必要**」，依据 =
 官方 `Bistro_Exterior_1` 湿地 RGB 饱和度仅 14（近灰白）→ 主要反射明亮天空，IBL 原理上已覆盖。
 
 它**在自己的目标下成立**（复刻官方那一张机位图），但和同文件另外两条实测放在一起，边界就出来了：
@@ -187,7 +187,7 @@ B 的 +45µs 低于本会话噪声下沿，**不可复现**；两数口径同为
 
 ### 1.2 湿面平台期（已有实测，本 phase 的立项依据）
 
-`docs/phase11_plan.md` §8.5：`_Wet` 材质 effective roughness 0.221 / 0.120 / 0.059 三档，
+`docs/archive/phase11_plan.md` §8.5：`_Wet` 材质 effective roughness 0.221 / 0.120 / 0.059 三档，
 路面带 p90 = 197.0 / 197.3 / 197.0 —— **0.12 就到顶**。根因原文：「因为没有 SSR，能反射的只有
 IBL 高 mip（近似均匀天空辉光），再锐化也反射不出新信息」。
 
@@ -320,7 +320,7 @@ shader 构建登记在 `rgl/CMakeLists.txt` 的 `rgl_shader(...)`。
 
 ### 2.4 湿面 wetness **不进** scene data（修正 phase11 的旧前提）
 
-`docs/phase11_plan.md` §8.5 写「补它需要 per-material 的 wetness 分量进 scene data
+`docs/archive/phase11_plan.md` §8.5 写「补它需要 per-material 的 wetness 分量进 scene data
 （draw data schema 扩列 = 反射管线改动），列 Phase 12 候选」。**这条前提可以绕开**，
 是本 phase 调研的实质产出之一。
 
@@ -1367,7 +1367,7 @@ nearest-rank p90 = 最大值；floor 排除近黑处 1 LSB 噪声放大）。**k
   而它唯一的优势是对 forward/deferred 两路友好——§0.1 豁免之后这个优势不存在了。
 - **时域 SSR 去噪**：Phase 13 刚因「可行域为空」冻结自研 TAA（`phase14_plan.md` §0.2），SSR 的
   时域是同一个坑，要做单独立项，不许在 15.x 里顺手加。
-- **bloom**：排本 phase 之后。它跟刚接完的 FSR 抢 tonemap 前的位置，`docs/taa_plan.md` §7 那条
+- **bloom**：排本 phase 之后。它跟刚接完的 FSR 抢 tonemap 前的位置，`docs/archive/taa_plan.md` §7 那条
   「bloom 须排在 TAA 之后」在新 `aa` 三态键下需要重新裁决；本 phase 会先把"tonemap 之前插 pass +
   换色输入烘焙槽"这条基建趟平，bloom 排后面省一半事。
 - **anisotropic SSR**：Filament 的 `getAnisotropyPixelParams` 那条路，我们没有各向异性材质。

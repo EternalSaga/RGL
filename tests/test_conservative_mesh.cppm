@@ -1,7 +1,7 @@
 module;
 /**
  * test_conservative_mesh —— [gpu] 批 11.3 子批 1b 成败门：保守光栅 × mesh shader × RADV
- * （docs/hfts_izb_plan.md §4.1；FTIZB 路线最大单项风险，不过门即走 fallback/收手）
+ * （docs/archive/hfts_izb_plan.md §4.1；FTIZB 路线最大单项风险，不过门即走 fallback/收手）
  *
  * ## 为什么这是"门"而不是普通用例
  *

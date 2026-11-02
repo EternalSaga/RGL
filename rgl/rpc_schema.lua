@@ -111,7 +111,7 @@ return {
                 { name = "graph", kind = "object", shape = "stateGraph",
                   note = "渲染图快照（开关是否真的生效的唯一观测面：无选中时 highlight 零 draw，画面本来就不该变）" },
                 { name = "capabilities", kind = "object", shape = "stateCapabilities",
-                  note = "渲染能力快照（docs/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）" },
+                  note = "渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）" },
                 { name = "fsr", kind = "object", shape = "stateFsr",
                   note = "FSR 生效快照（能力观测批 2）：FSR 是图外 compute、不在编译图里 ⟹ 它的判据吃不到 capabilities 段，单给一段。申报侧（gateOpen/temporalConfig）与生效侧（usable/temporalEffective/尺寸/jitter）分列，「申报了没生效」的差就是本段的读数对象" },
             } },
@@ -187,6 +187,22 @@ return {
                 { name = "ok", kind = "boolean", note = "恒 true" },
                 { name = "file", kind = "string",
                   note = "已写盘 PNG 的绝对路径（writeCapturePng 的返回值；gbuf 通道的名字由写盘方定为 screenshots/gbuffer_<通道>.png，不采用请求里的 file）" },
+            } },
+        },
+        {
+            id = "readback", method = "POST", path = "/readback", timeout_ms = 30000,
+            summary = "同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）",
+            request = { fields = {
+                { name = "dir", kind = "string", required = true, nonEmpty = true,
+                  error = "'dir' must be a non-empty path" },
+                { name = "prefix", kind = "string", error = "'prefix' must be a string" },
+            } },
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "frame", kind = "uint32", note = "实际落帧（回显自证）" },
+                { name = "files", kind = "string[]", note = "三个 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal" },
+                { name = "pngs", kind = "string[]", note = "同帧 8-bit PNG 的绝对路径，同序" },
+                { name = "manifest", kind = "string", note = "manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）" },
             } },
         },
         {

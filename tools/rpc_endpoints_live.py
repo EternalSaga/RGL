@@ -28,7 +28,7 @@
 rules_rpc 面 5/6 只能对"声明自洽 + 文档产物一致"，"schema ↔ 处理函数实际回包"这条缝只有
 真发一次请求量得到（面 1 的盲区口径 → §10.7）。改回包字段没同步 schema ⟹ 本脚本红。
 
-能力段对拍（docs/能力观测_plan.md 批 1，§6「实机对拍」条）——「能力段报的附件名集合 ==
+能力段对拍（docs/archive/能力观测_plan.md 批 1，§6「实机对拍」条）——「能力段报的附件名集合 ==
 同一帧编译图的附件名集合」在进程外没有整份第二读数（编译图只活在进程里；这正是批 1 要
 补的洞），所以拆成三条**独立发射器**的交叉对账，逐条都是别的代码路径打的字：
 
@@ -355,6 +355,35 @@ def main() -> int:
                   rpc_status("POST", "/shot",
                              {"attachment": "zzz_not_in_graph",
                               "file": "screenshots/rpcverify/cap_zzz.png"}), 404)
+
+            print("== 5c. POST /readback（同帧原始回读）==")
+            # 输出目录在 `screenshots/rpcverify` 下：脚本末尾会整棵删掉，18MB 的 raw 产物
+            # **不留在仓库里**。三组路径都要求真实存在——「200 但没写盘」是端点最坏的
+            # 静默失败形态（回包说成功，文件没有）。
+            (BUILD_RGL / "screenshots" / "rpcverify" / "readback").mkdir(
+                parents=True, exist_ok=True)
+            rb = rpc("POST", "/readback", {"dir": "screenshots/rpcverify/readback"})
+            check_keys("/readback 顶层键", rb, "readback")
+            rb_files = [Path(p) for p in rb["files"]]
+            rb_pngs = [Path(p) for p in rb["pngs"]]
+            rb_manifest = Path(rb["manifest"])
+            check("/readback files 三条路径都存在",
+                  [p.is_file() for p in rb_files], [True, True, True])
+            check("/readback pngs 三条路径都存在",
+                  [p.is_file() for p in rb_pngs], [True, True, True])
+            rb_man = json.loads(rb_manifest.read_text(encoding="utf-8")) \
+                if rb_manifest.is_file() else {}
+            check("/readback manifest 可 JSON 解析且 attachments 名字顺序正确",
+                  [a.get("name") for a in rb_man.get("attachments", [])],
+                  ["ao", "gbuffer_position", "gbuffer_normal"])
+            # 反向：缺 dir / 空串都必须是 400（不是 500，也不是挂死）。
+            check("反向：/readback 缺 dir → 400",
+                  rpc_status("POST", "/readback", {}), 400)
+            check("反向：/readback dir 空串 → 400",
+                  rpc_status("POST", "/readback", {"dir": ""}), 400)
+            check("反向后 /readback 仍可用（端点没被一次参数错误打死）",
+                  rpc_status("POST", "/readback",
+                             {"dir": "screenshots/rpcverify/readback"}), 200)
 
             print("== 6. POST /shotburst ==")
             (BUILD_RGL / "screenshots" / "rpcverify").mkdir(parents=True, exist_ok=True)
