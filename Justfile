@@ -326,6 +326,10 @@ pre-push:
 # `eStorageBuffer`（VVL 11462、`errors=1`），而当时四步全绿。两个场景：bistro 出厂
 # （实时烘焙）+ proc_scene（烘焙 + 天空表 + GT 全链路）。要真设备（缺 = FAIL 不 SKIP，
 # 与 test-gpu 同口径）。
+# 2026-11-02 追加：门开态**逐位锚**（`shot --set rtgi.enabled=true`，交付机位）。冒烟的
+# 三条 grep 只证明「烘焙跑了 / 拒绝次数对」，证明不了「画出来的像素是那一版」——门开路径
+# 此前没有任何逐位落点。锚的换代口径与三枚门关锚相同：有意改画质就连它一起重立并同步
+# 还债总账的红线块。
 rtgi-gate-on:
     @if pgrep -cx rgl >/dev/null; then echo "🔴 有残留 rgl 进程（先 pkill）"; exit 1; fi
     @just smoke --set rtgi.enabled=true
@@ -333,6 +337,8 @@ rtgi-gate-on:
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
+    @just shot --name rtgi_gate_on --set rtgi.enabled=true >/dev/null
+    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "bdd39f41bdd3725e" || { echo "🔴 门开逐位锚变了（期望 bdd39f41bdd3725e…）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙"; exit 1; }
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
