@@ -40,6 +40,8 @@ import env;        // 环境 cubemap 采样源（binding 4/5；本 pass 不占 G
 import lights;     // 多灯载体（binding 24）；调用点在 pbr
 import shadow;     // 级联阴影采样（binding 12/13）
 import pbr;        // 🔴 共享着色核：EnvParams/readEnvParams + shadeAmbient + shadeLights
+import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 light.frag 同一份
+                   // rtgiIrradiance/rtgiGridReady/rtgiDiffuse，2026-11-02 起透明段也消费）
 
 #ifndef MATERIAL_CLASS
 #define MATERIAL_CLASS 0.0
@@ -94,11 +96,16 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Targe
     EnvParams env = readEnvParams();        // @48 intensity / @52 mipRange
     // 透明像素不消费屏幕空间 AO（SSAO 的深度核只认识不透明几何；透明段也不在 AO pass
     // 的深度里）⟹ aoVisibility 恒 1.0。AO 仍由 tonemap/taa 按下游的整图路径施加。
-    // 透明段**不消费** RTGI 网格（9 枚 3D 纹理只绑在 light 条目上）⟹ diffuseWeight 恒 1.0：
-    // 「GI 含天空 ⟹ 移除漫反射 IBL」这条只对 deferred 不透明像素成立。边界与理由 →
-    // docs/rtgi_gt_参考路径追踪.md §3.3（透明段的 GI 消费是独立一刀）。
+    // RTGI 网格与不透明段**同一口径**（docs/rtgi_gt_参考路径追踪.md §3.3）：GI 可消费时
+    //（`rtgiGridReady()` = 烘焙成功且设备支持 RGBA32F 线性过滤），烘焙含天空 ⟹ 全局 IBL
+    // 漫反射**整项移除**（`diffuseWeight = 0`），改由 `rtgiDiffuse` 这一条间接项记账，否则
+    // 天空被双计。算式本体在 rtgi.slang，与 light.frag 同一份（本文件不抄第二份）；
+    // GI 门关 ⟹ 权重 1.0 且 GI 项恰为 +0（IEEE 精确）⟹ 透明段逐位不变。
+    const bool giConsumed = rtgiGridReady();
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, 1.0, 1.0);
+        isVeg, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
+    // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
+    color += rtgiDiffuse(P, N, albedo, metallic);
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

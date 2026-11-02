@@ -93,8 +93,12 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 - **IBL 降额（2026-11-01 起按 §3.1 第二行）**：烘焙自债-172 起 **含天空**（miss 回落到均匀
   多面体表，估计量 = 未遮挡 SH − 被遮挡部分）⟹ `light.frag` 在 GI 可消费时把 **漫反射 IBL
   整项移除**（`shadeAmbient` 的 `diffuseWeight = 0`），只留镜面 + GI。GI 门关 ⟹ 权重恒 1 ⟹
-  出厂锚逐位不变。⚠ 透明段不消费 GI 网格（9 枚 3D 纹理只绑在 light 条目），它仍走 IBL 漫反射
-  ——边界与后续（给透明段也接 GI）见 §5。
+  出厂锚逐位不变。
+- **透明段消费 GI（2026-11-02 已落地）**：`transparent.frag` 与不透明段**同一口径**——同一个
+  `rtgi.slang::rtgiDiffuse`（算式只有一份，不抄第二份）、同一个 `rtgiGridReady` 门
+  （`grid.x > 0.5`）、同一条「GI 可消费 ⟹ 漫反射 IBL 整项移除」规则（GI 含天空，留着 IBL
+  漫反射 = 双计）。GI 门关 ⟹ 权重 1.0 且 GI 项恰为 +0 ⟹ 透明段逐位不变。描述符侧
+  `addModelEntry` 对不透明/透明条目无条件追加 binding 36..45（批 M 按 SPV 声明过滤）。
 - GI 项**不乘 SSAO**（它是另一条间接项）；天空的遮挡在 GI 里由探针射线算，不是屏幕空间 AO。
 - **SSAO 施加点**（**默认 `true`**，2026-11-01 翻默认）：AO pass 提前到 light **之前**，
   `light.frag` 只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），
@@ -102,9 +106,10 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   跳过各自的整图乘法。⚠ 施加式是 `lerp(1, ao, ao.strength)`——**必须自己乘 lerp**，
   AO 贴图里只有 `ao` 原字节（strength=0 时是写死的 1.0，其余档位没有 lerp）。
   `in_lighting = false` = 旧形态（整图后乘），留作 A/B 对照臂。
-- ⚠ **还没做的**：透明段消费 GI 网格（它现在仍用 IBL 漫反射，见上）；多次弹射；逐像素
-  把 SSAO 的 AO 与 GT 的逐探针 AO 对拍（通道已存在：`/shot` 的 `attachment:"ao"` 出 PNG，
-  见 §4 产物与命令）。
+- ~~⚠ **还没做的**：透明段消费 GI 网格~~ **已落地（2026-11-02）**：透明段与不透明段同吃
+  `rtgi.slang`（同一 `rtgiDiffuse` / 同一 `rtgiGridReady` 门 / 同一「GI 可消费 ⟹ IBL 漫反射
+  整项移除」），见上。仍未做：多次弹射；逐像素把 SSAO 的 AO 与 GT 的逐探针 AO 对拍（通道
+  已存在：`/shot` 的 `attachment:"ao"` 出 PNG，见 §4 产物与命令）。
 
 ## 4. 关键文件、行号与范围
 
@@ -120,7 +125,9 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `rgl/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
 | `rgl/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
 | `rgl/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
-| `rgl/shaders/light.frag.slang` | 47–56 绑定 36–45；111 `rtgiIrradiance`；222–231 AO + GI 相加 | GI 消费 + SSAO 施加点 |
+| `rgl/shaders/rtgi.slang` | 绑定 36–45；`rtgiIrradiance` / `rtgiGridReady` / `rtgiDiffuse` | GI 取样面（不透明 + 透明共用同一份） |
+| `rgl/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + SSAO 施加点 |
+| `rgl/shaders/transparent.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点（shadeAmbient 之后、shadeLights 之前） | 透明段 GI 消费（2026-11-02） |
 | `rgl/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
 | `rgl/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
 | `rgl/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
@@ -128,7 +135,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `rgl/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
 | `rgl/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
 | `rgl/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
-| `rgl/shader_registry_impl.cppm` | 342–353 binding 36–46 + 共享 sampler | light 条目映射 |
+| `rgl/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
 | `rgl/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
 | `rgl/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
 | `rgl/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |

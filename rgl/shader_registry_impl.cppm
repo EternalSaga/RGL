@@ -99,6 +99,22 @@ namespace RGL {
 		b.extra.push_back({.binding = 16, .sampler = true,
 			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
 				* res.getSamplerHeap().getDescriptorSize()});
+		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用本条目
+		// 已有的共享 LINEAR sampler）。**无条件追加**，与 addLightEntry 同一条纪律：
+		// 不看 `rtgi.enabled`（门关 = 1×1×1 零占位图 + shader 早退，一次采样不发），也不看
+		// 本条目 SPV 是否声明——批 M 按 SPV 声明过滤（理由同上方 binding 12/13/15/16：
+		// 「声明了未传」才是 VVL 错误；不声明 = 不烘）。本函数同时服务不透明与透明条目
+		//（`transparent.frag` 2026-11-02 起 import rtgi），两条路共用同一组映射。
+		// ⚠ 启动成本：每次新建条目多登记 10 条 extra mapping（9 图 + 1 sampler）；不 import
+		// rtgi / 常量折叠掉 GI 的变体（透明 unlit）在烘焙期被批 M 滤掉，不进描述符集。
+		auto gridSlots = res.ensureRtgiGridSlots();
+		if (!gridSlots)
+			throw std::runtime_error("model entry: rtgi grid slots: "
+				+ gridSlots.error().describe());
+		for (uint32_t i = 0; i < gridSlots->size(); ++i)
+			b.extra.push_back({.binding = 36u + i, .sampler = false,
+				.heapSlot = (*gridSlots)[i]});
+		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
 			textureSlot, normalSlot, ormSlot, emissiveSlot);

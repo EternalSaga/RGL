@@ -3,6 +3,8 @@ import lights;   // 多灯载体（binding 24）；readLightCount/readGpuLight �
 import sky;      // 天穹射线重建：skyClipToWorld（读 @64 invViewProj）——sky 背景合成（@64 字段名 skyboxInvViewProj 的来历 = 已删的 forward skybox pass，契约字段保留）
 import shadow;   // Phase 11 批 11.2：级联阴影采样（binding 12/13；forward 三个光照风格曾与本路共用，已随刀②.2 删除）
 import pbr;      // 共享着色核（GGX / 植被 / IBL 环境光 / 多灯循环），2026-10-18 刀0 自本文件抽出
+import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradiance/rtgiGridReady/rtgiDiffuse）
+                 //——2026-11-02 自本文件搬出，透明段同吃这一份（docs/rtgi_gt_参考路径追踪.md §3.3/§5）
 
 // Phase 7 D1：deferred light pass —— 全屏逐灯光照，读 G-buffer 4+1 RT 重建 albedo/法线/
 // 世界位置/metal-rough，套用与已删除的 model_pbr.frag **逐式相同**（历史对偶，git history）的简化 PBR（GGX Cook-Torrance）。
@@ -38,22 +40,6 @@ import pbr;      // 共享着色核（GGX / 植被 / IBL 环境光 / 多灯循�
 [[vk::binding(9, 0)]] TextureCube<float4> envMapL;
 [[vk::binding(10, 0)]] SamplerState envSamplerL;
 [[vk::binding(11, 0)]] Texture2D<float4> emissiveTex;
-// ── RTGI 静态烘焙的 9 枚 SH9 系数 3D 纹理（每系数一枚 RGBA32F，texel.rgb = c_l.rgb）──
-// 绑定号 36..44：light 条目自己的 binding 表里 4..16 已被 G-buffer/阴影/IZB 占用，22..35
-// 是 scene data 子范围载体，故排在其后。门关（`RtgiParamsBlock::grid.x = 0`）= shader 早退，
-// **一次采样都不发**——占位图只是让描述符合法，不参与像素。
-// 采样器 = 共享 LINEAR sampler（binding 45），wrap 的 REPEAT 到不了这里：采样坐标在
-// `rtgiIrradiance` 里已 saturate 到 [0,1]。
-[[vk::binding(36, 0)]] Texture3D<float4> rtgiGrid0;
-[[vk::binding(37, 0)]] Texture3D<float4> rtgiGrid1;
-[[vk::binding(38, 0)]] Texture3D<float4> rtgiGrid2;
-[[vk::binding(39, 0)]] Texture3D<float4> rtgiGrid3;
-[[vk::binding(40, 0)]] Texture3D<float4> rtgiGrid4;
-[[vk::binding(41, 0)]] Texture3D<float4> rtgiGrid5;
-[[vk::binding(42, 0)]] Texture3D<float4> rtgiGrid6;
-[[vk::binding(43, 0)]] Texture3D<float4> rtgiGrid7;
-[[vk::binding(44, 0)]] Texture3D<float4> rtgiGrid8;
-[[vk::binding(45, 0)]] SamplerState rtgiGridSampler;
 // SSAO 可见度（binding 46，ao pass 产出，r8_unorm，1 = 通透）。只在配置
 // `ao.in_lighting` 为真时被采（`readAoInLighting`）；AO pass 自本批起排在 light **之前**
 // （render_graph_builtin），所以这里读到的就是本帧的 AO。
@@ -98,39 +84,6 @@ float izbShadowFactor(float3 P, float3 N, float2 uv)
 
 // env 参数与 GGX / 植被 / 多灯循环 = 共享着色核 pbr.slang（刀0 抽出，见其文件头）；
 // 本文件只留 light pass 专属形态：G-buffer 读取、材质类别分支、天穹合成、IZB 消费。
-
-/**
- * 探针网格 → 该点的 SH9 辐照度 E_GI(N)（单次弹射的间接漫反射，**只含命中面**）。
- *
- * 口径（与 GT/烘焙同一份）：
- *  · P = G-buffer 世界位置（**相对渲染原点**）⟹ 与 scene data 里同步收窄过的 origin 配套，
- *    两侧都不含绝对原点；
- *  · 网格格点**含两端点** ⟹ 纹素中心在 (i+0.5)/n，见 scene.slang RtgiParamsBlock 的换算；
- *  · 卷积走 `scene.slang::sh9Irradiance`（与全局天空 IBL 同一个求值式，不另写一份）。
- * 门：`grid.x < 0.5`（未烘焙 / 设备不支持 32F 线性过滤）⟹ 直接返回 0，**不采样**。
- * @param P 世界位置（渲染相对空间）
- * @param N 世界法向（单位）
- * @return E_GI（辐照度，非出射 radiance——调用点再乘 albedo/π）
- */
-float3 rtgiIrradiance(float3 P, float3 N)
-{
-    const RtgiParamsBlock g = readRtgiParams();
-    if (g.grid.x < 0.5)
-        return float3(0.0, 0.0, 0.0);
-    const float3 res = g.grid.yzw;
-    const float3 t = saturate((P - g.origin.xyz) / max(g.extent.xyz, float3(1e-6, 1e-6, 1e-6)));
-    const float3 uvw = (t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res;
-    const float3 c0 = rtgiGrid0.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c1 = rtgiGrid1.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c2 = rtgiGrid2.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c3 = rtgiGrid3.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c4 = rtgiGrid4.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c5 = rtgiGrid5.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c6 = rtgiGrid6.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c7 = rtgiGrid7.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c8 = rtgiGrid8.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
-}
 
 struct LightInput
 {
@@ -232,7 +185,7 @@ float4 main(LightInput input) : SV_Target0
     // 到天空**（均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL
     // 漫反射必须**整项移除**（否则双计），剩下的 IBL 只有镜面。GI 门关（grid.x=0）⟹ 权重 1.0
     // ⟹ 逐位不变（三枚出厂锚）。
-    const bool giConsumed = readRtgiParams().grid.x > 0.5;
+    const bool giConsumed = rtgiGridReady();
     const float iblDiffuseWeight = giConsumed ? 0.0 : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
         isVeg, env, shared.ambient, aoVisibility, iblDiffuseWeight);
@@ -240,8 +193,8 @@ float4 main(LightInput input) : SV_Target0
     // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **不乘 SSAO**：SSAO 只作用在「还没被
     // GI 记账的天空/环境光」上；GI 这一项是另一条间接项（docs/rtgi_gt_参考路径追踪.md §3.2）。
     // 门关（grid.x=0）⟹ 本项恰为 +0（IEEE 精确），交付图逐位不变的红线靠它。
-    const float3 giIrradiance = rtgiIrradiance(P, N);
-    color += giIrradiance / 3.14159265 * albedo * (1.0 - metallic);
+    // 算式本体在 rtgi.slang（transparent.frag 同吃那一份，无第二份实现）。
+    color += rtgiDiffuse(P, N, albedo, metallic);
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。

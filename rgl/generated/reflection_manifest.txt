@@ -53,7 +53,7 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
 110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 176b60e69f1df83c98afe68128742bfe957e5060  rgl/shaders/izb_mask.mesh.slang
-3cad37db93274bf8c4ca55027723cffcdebb1349  rgl/shaders/light.frag.slang
+28f64a6024c82d214affd95367bcc00be8477e01  rgl/shaders/light.frag.slang
 84f290013a4639f98be41702dee75f649d971951  rgl/shaders/light.mesh.slang
 2c438777a9045fc848d039f44e218be50dc76cc3  rgl/shaders/lights.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
@@ -68,6 +68,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
 20872675cad3f8dab8c52d05469448b38ff4694c  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
+8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
 bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 a32f3d4254fa2745a2017e2b3a8615f905434bc8  rgl/shaders/rtgi_probe_grid.slang
 1c28223ddd910bdabff0da508fb508c9c26e5f9e  rgl/shaders/scene.slang
@@ -83,7 +84,7 @@ ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 36eedc4136b506cc193e7fd17d870720b1cad2a7  rgl/shaders/taa.frag.slang
 b35cb3ed79ea921a746b35437a6cc779eca161cf  rgl/shaders/tonemap.frag.slang
-4b6e3a0550c2dca82ecd944d0de620bad47eef6b  rgl/shaders/transparent.frag.slang
+0a27922923ec593eb474d411606ddf5749de8c38  rgl/shaders/transparent.frag.slang
 2aa6108ff547465b145a709578f107461158fa7a  rgl/shaders/transparent_light.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
@@ -113,7 +114,7 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
 110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 176b60e69f1df83c98afe68128742bfe957e5060  rgl/shaders/izb_mask.mesh.slang
-3cad37db93274bf8c4ca55027723cffcdebb1349  rgl/shaders/light.frag.slang
+28f64a6024c82d214affd95367bcc00be8477e01  rgl/shaders/light.frag.slang
 84f290013a4639f98be41702dee75f649d971951  rgl/shaders/light.mesh.slang
 2c438777a9045fc848d039f44e218be50dc76cc3  rgl/shaders/lights.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
@@ -128,6 +129,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
 20872675cad3f8dab8c52d05469448b38ff4694c  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
+8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
 bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 a32f3d4254fa2745a2017e2b3a8615f905434bc8  rgl/shaders/rtgi_probe_grid.slang
 1c28223ddd910bdabff0da508fb508c9c26e5f9e  rgl/shaders/scene.slang
@@ -143,7 +145,7 @@ ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 36eedc4136b506cc193e7fd17d870720b1cad2a7  rgl/shaders/taa.frag.slang
 b35cb3ed79ea921a746b35437a6cc779eca161cf  rgl/shaders/tonemap.frag.slang
-4b6e3a0550c2dca82ecd944d0de620bad47eef6b  rgl/shaders/transparent.frag.slang
+0a27922923ec593eb474d411606ddf5749de8c38  rgl/shaders/transparent.frag.slang
 2aa6108ff547465b145a709578f107461158fa7a  rgl/shaders/transparent_light.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
@@ -171,7 +173,7 @@ f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 176b60e69f1df83c98afe68128742bfe957e5060  rgl/shaders/izb_mask.mesh.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
-3cad37db93274bf8c4ca55027723cffcdebb1349  rgl/shaders/light.frag.slang
+28f64a6024c82d214affd95367bcc00be8477e01  rgl/shaders/light.frag.slang
 84f290013a4639f98be41702dee75f649d971951  rgl/shaders/light.mesh.slang
 2c438777a9045fc848d039f44e218be50dc76cc3  rgl/shaders/lights.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
@@ -185,6 +187,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 20872675cad3f8dab8c52d05469448b38ff4694c  rgl/shaders/rt_gt_sky.slang
+8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
 d3d5c49af521606bd2f7f58516c2c4c8c947023f  rgl/shaders/rtgi_probe.comp.slang
 bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 9664c654357e898c1f27dc0ef7aa1a16ef025b21  rgl/shaders/rtgi_probe_grid.comp.slang
@@ -203,7 +206,7 @@ d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
 36eedc4136b506cc193e7fd17d870720b1cad2a7  rgl/shaders/taa.frag.slang
 b35cb3ed79ea921a746b35437a6cc779eca161cf  rgl/shaders/tonemap.frag.slang
-4b6e3a0550c2dca82ecd944d0de620bad47eef6b  rgl/shaders/transparent.frag.slang
+0a27922923ec593eb474d411606ddf5749de8c38  rgl/shaders/transparent.frag.slang
 2aa6108ff547465b145a709578f107461158fa7a  rgl/shaders/transparent_light.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
@@ -231,7 +234,7 @@ f39f58eeeae71d90b69b1568d9535c1028508803  rgl/shaders/izb_create.comp.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 176b60e69f1df83c98afe68128742bfe957e5060  rgl/shaders/izb_mask.mesh.slang
 effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
-3cad37db93274bf8c4ca55027723cffcdebb1349  rgl/shaders/light.frag.slang
+28f64a6024c82d214affd95367bcc00be8477e01  rgl/shaders/light.frag.slang
 84f290013a4639f98be41702dee75f649d971951  rgl/shaders/light.mesh.slang
 2c438777a9045fc848d039f44e218be50dc76cc3  rgl/shaders/lights.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
@@ -245,6 +248,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 20872675cad3f8dab8c52d05469448b38ff4694c  rgl/shaders/rt_gt_sky.slang
+8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
 d3d5c49af521606bd2f7f58516c2c4c8c947023f  rgl/shaders/rtgi_probe.comp.slang
 bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 9664c654357e898c1f27dc0ef7aa1a16ef025b21  rgl/shaders/rtgi_probe_grid.comp.slang
@@ -263,7 +267,7 @@ d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
 36eedc4136b506cc193e7fd17d870720b1cad2a7  rgl/shaders/taa.frag.slang
 b35cb3ed79ea921a746b35437a6cc779eca161cf  rgl/shaders/tonemap.frag.slang
-4b6e3a0550c2dca82ecd944d0de620bad47eef6b  rgl/shaders/transparent.frag.slang
+0a27922923ec593eb474d411606ddf5749de8c38  rgl/shaders/transparent.frag.slang
 2aa6108ff547465b145a709578f107461158fa7a  rgl/shaders/transparent_light.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
@@ -295,7 +299,7 @@ c34f5197d24fe71feeca5da85eab2ddc11ce54e1  rgl/shaders/env.slang
 110ade1692463f7e16bc2c40c4123d54d5dabf2a  rgl/shaders/highlight.frag.slang
 ed9566632545b937e5c2906593fcc25fca9e84bf  rgl/shaders/izb_mask.frag.slang
 176b60e69f1df83c98afe68128742bfe957e5060  rgl/shaders/izb_mask.mesh.slang
-3cad37db93274bf8c4ca55027723cffcdebb1349  rgl/shaders/light.frag.slang
+28f64a6024c82d214affd95367bcc00be8477e01  rgl/shaders/light.frag.slang
 84f290013a4639f98be41702dee75f649d971951  rgl/shaders/light.mesh.slang
 2c438777a9045fc848d039f44e218be50dc76cc3  rgl/shaders/lights.slang
 a0faeb1569713ba8a904fde50faef48c8c388242  rgl/shaders/material.slang
@@ -308,6 +312,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 20872675cad3f8dab8c52d05469448b38ff4694c  rgl/shaders/rt_gt_sky.slang
+8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
 bc7b6ed0a8e0bd830a0c9c36f97754d9a2b9a485  rgl/shaders/rtgi_probe.slang
 a32f3d4254fa2745a2017e2b3a8615f905434bc8  rgl/shaders/rtgi_probe_grid.slang
 1c28223ddd910bdabff0da508fb508c9c26e5f9e  rgl/shaders/scene.slang
@@ -323,7 +328,7 @@ ca2b409ad4e54968752e2fa704a97d8ab0186656  rgl/shaders/shadow_meshlet.task.slang
 d7bc0685ecb403cf418e0e866ac7631bc923497b  rgl/shaders/ssr_trace.frag.slang
 36eedc4136b506cc193e7fd17d870720b1cad2a7  rgl/shaders/taa.frag.slang
 b35cb3ed79ea921a746b35437a6cc779eca161cf  rgl/shaders/tonemap.frag.slang
-4b6e3a0550c2dca82ecd944d0de620bad47eef6b  rgl/shaders/transparent.frag.slang
+0a27922923ec593eb474d411606ddf5749de8c38  rgl/shaders/transparent.frag.slang
 2aa6108ff547465b145a709578f107461158fa7a  rgl/shaders/transparent_light.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
