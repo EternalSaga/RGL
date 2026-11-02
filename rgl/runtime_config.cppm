@@ -704,8 +704,12 @@ export struct RuntimeConfig {
 	 * `rtgiSupported`，本字段只是它的第一个入参。
 	 *
 	 * 消费链：loadRuntimeConfig → main 构造 `DeviceContext` 时传第三参 → rtgiOn 决策 →
-	 * getDeviceExtensions（启用）与 createDevice（链接）两处同源消费。本批**只到设备形态**，
-	 * 渲染图里还没有任何 RT pass（RTGI 批 2 起才建加速结构）。
+	 * getDeviceExtensions（启用）与 createDevice（链接）两处同源消费；运行期再由
+	 * `RtgiBake` 烘焙 + `rtgi.slang` 消费（不透明段与透明段同一份）。
+	 * 🔴 **成员默认仍是 false，出厂交付场景在 `configs/runtime.lua` 显式写 true**：
+	 * 本字段是「配置里没有这个键」时的回落值，而 QA 靶目录（`qa/configs/` 下的各 profile）大多不写这个键
+	 * ——把它们一并翻开会改掉那些判据的画面（它们的阈值与锚是按 GI 关标定的），那是另一件事。
+	 * 要「整机默认开」请显式在对应配置里写，不要改这个成员。
 	 */
 	bool rtgiEnabled = false;
 
@@ -718,9 +722,11 @@ export struct RuntimeConfig {
 	 * ① 需求方不同：`rtgi.enabled` 服务实时三形式（ray query，plan 拍板 ⑤ 已裁），本门只服务
 	 *    一条永不进交付路径、没有帧时间预算的离线通路。
 	 * ② 多启一个扩展会**改变驱动的内部布局选择**（本文件 `rtgiEnabled` 注释与本仓
-	 *    `features.cppm` 头注释同一条理由）。并进 rtgi 门会打掉一条已实测事实：
-	 *    `rtgi.enabled=true` 出图与门关**逐位相同**（`docs/rtgi_gt_参考路径追踪.md` §5m）。
-	 *    独立成门 ⟹ 那条事实的门关/门开两档继续逐位相同，GT 的设备形态变化只在显式要时发生。
+	 *    `features.cppm` 头注释同一条理由）。独立成门 ⟹ GT 的设备形态变化只在显式要时发生。
+	 *    ⚠ **2026-11-02 更正**：这里曾引用「`rtgi.enabled=true` 出图与门关逐位相同」当论据
+	 *    （`docs/rtgi_gt_参考路径追踪.md` §5m）——那条事实**只在 GI 消费者接线之前成立**。
+	 *    探针网格接进 `light.frag` / `transparent.frag` 之后，门开会改画面（交付机位实测
+	 *    21.5 % 像素），论据只剩 ① 与设备形态本身，不再靠像素事实。
 	 *
 	 * 嵌套关系：本门**蕴含** `rtgiEnabled`——RT pipeline 规范上依赖 acceleration_structure，
 	 * `rtgi.enabled=false` 时本门即使为 true 也不启用任何东西（判据第一入参就是 rtgiOn，
