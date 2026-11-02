@@ -1500,6 +1500,9 @@ int cmdTransparentGi();
  * 容差理由与 guard 出处 → `imgqa check`。
  */
 int cmdReadback();
+/// `ao-gt`（逐像素 SSAO AO vs GT 天空可见度，report-only）：零 flag，配置/输出/阈值都是
+/// 量具的组成部分。实现 = `ao_gt.cpp`（仪器层）+ `ao_gt_metric.cpp`（纯判据层）。
+int cmdAoGt();
 
 // ═══════════════════════════════════════════ 结构差分（diffstruct，Phase 15 批 15.2 子步 D1）
 //

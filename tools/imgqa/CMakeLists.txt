@@ -31,6 +31,8 @@ add_executable(imgqa
     cli_table_transparent_gi.cpp
     # `readback` 的 spec 段（同 transparent-gi 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_readback.cpp
+    # `ao-gt` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切）。
+    cli_table_ao_gt.cpp
     # `shadow-cascade-seam` 的 spec 段（同 grain 段的拆法：主表撞 500 行、specsSwimAndProbe
     # 撞 120 行，缝按仪器切）。
     cli_table_seam.cpp
@@ -129,6 +131,8 @@ add_executable(imgqa
     # `readback` 判据段（4 条：容器契约 / 工具侧独立投影逐像素对拍 / AO 阳性锚点 /
     # 两次请求逐字节相同），缝按仪器切。
     judgments_table_readback.cpp
+    # `ao-gt` 判据段（2 条：输入契约 / 阳性锚点；report-only 无画质阈值），缝按仪器切。
+    judgments_table_ao_gt.cpp
     # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
     # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
     judgments_table_seam.cpp
@@ -203,6 +207,10 @@ add_executable(imgqa
     # 变异 / J1 容器 width·名字·format 三变异 / J3 全 255 与四个锚点值的边界 / J4 逐字节相同 /
     # 四条判据与子命令挂号，全部闭式不启引擎（合成字节直打 `readback.cpp` 的非匿名纯函数）。
     selftest_readback.cpp
+    # `ao-gt` 纯判据层的自检段：oct 编解码闭式互逆 / 三线性权重与钳制 / 逐探针 AO 比值与
+    # 覆盖守卫 / 分布统计手算值 / cells↔unocc 对调的 J2 变异红线 / 两条判据与子命令挂号。
+    # 全部闭式不启引擎。
+    selftest_ao_gt.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -397,6 +405,14 @@ add_executable(imgqa
     # 拍的独立第二实现。
     readback_metric.cpp
     readback.cpp
+    # `ao-gt`：逐像素 SSAO AO vs GT 天空可见度（report-only）。拆 TU 的缝 = **纯判据 vs 仪器**
+    # （同 readback 的拆法）：
+    #   · `ao_gt_metric.cpp` = 纯判据层（oct 解码 / 三线性 / 逐探针 AO / 分布统计 / 覆盖守卫 /
+    #     J1·J2 本体），不碰引擎、不碰 OpenCV，`imgqa selftest` 用合成字段直接打；
+    #   · `ao_gt.cpp` = 仪器层（冻结配置自检 + 删除陈旧产物 + Engine 会话 + `/readback` +
+    #     读 GT bins + 调 metric + 打印 + 台账）。
+    ao_gt_metric.cpp
+    ao_gt.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
     # 的区域是与几何无关的固定带，理由住 `shadow_cascade_seam.cpp` 头注「区域为什么是固定带」）：

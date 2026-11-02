@@ -469,6 +469,9 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // `readback`（4 条）紧跟 transparent-gi：同样追加在尾、不插进既有族段；两台都是
         // 「引擎写出来的东西工具侧要独立对账」的仪器。正文住 `judgments_table_readback.cpp`。
         append(readbackJudgments());
+        // `ao-gt`（2 条）紧跟 readback：同一族「引擎写出来的东西工具侧要独立对账」，而且它
+        // 直接消费 `/readback` 的三容器。正文住 `judgments_table_ao_gt.cpp`。
+        append(aoGtJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

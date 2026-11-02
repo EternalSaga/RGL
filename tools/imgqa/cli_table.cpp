@@ -575,6 +575,10 @@ std::vector<SubcommandSpec> allSpecs()
     // 打印序，不插进既有条目之间。它紧挨 transparent-gi 是顺带的：两台都是 RPC/引擎驱动、
     // 「引擎写出来的东西工具侧要独立对账」的仪器。
     append(readbackSpecs());
+    // `ao-gt` 追加在表尾（正文住 `cli_table_ao_gt.cpp`）：同各段的理由——-h 顺序只是打印序，
+    // 不插进既有条目之间。它紧挨 readback：直接消费后者的三容器，而且同样是 RPC 驱动的
+    // 「引擎写出来的东西工具侧要独立对账」的仪器。
+    append(aoGtSpecs());
     return table;
 }
 

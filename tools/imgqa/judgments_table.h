@@ -175,6 +175,11 @@ namespace RGL::imgqa {
 /// `judgments_table_readback.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& readbackJudgments();
 
+/// 地基族 · **逐像素 SSAO AO vs GT 天空可见度**（`ao-gt`，2 条，report-only）：输入契约 /
+/// 阳性锚点。**没有画质阈值**——分布本身是交付；J2 只钉"仪器量到了东西"，不构成画质结论。
+/// 📄 正文在 `judgments_table_ao_gt.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& aoGtJudgments();
+
 }  // namespace RGL::imgqa
 
 #endif  // RGL_IMGQA_JUDGMENTS_TABLE_H

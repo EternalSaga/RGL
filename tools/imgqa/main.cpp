@@ -2,7 +2,7 @@
 // probe / temporal / temporal-residual / temporal-motion / temporal-feedback /
 // temporal-flicker / temporal-homography / aa-coverage / taa-swim / shadow-softness /
 // shadow-kernel-scale / shadow-grain / shadow-cascade-seam / shadow-caster-survival /
-// shadow-cutout / blend-sort / diffstruct / diffblock / note / readback。
+// shadow-cutout / blend-sort / diffstruct / diffblock / note / readback / ao-gt。
 // （权威清单 = `cli_table.cpp` 的注册表，本行只是路标。）
 //
 // ## 本文件 = **路由**，不是仪器
@@ -228,6 +228,9 @@ int dispatch(const std::string& cmd, const Args& P)
         // 同上：零 flag。同帧原始回读的四条判据（容器契约 / 工具侧独立投影逐像素对拍 /
         // AO 阳性锚点 / 两次请求逐字节相同）——RPC 驱动，配置与阈值都是量具的组成部分。
         { "readback", cmdReadback },
+        // 同上：零 flag，report-only。逐像素 SSAO AO vs GT 天空可见度（分布本身是交付，
+        // 画质阈值刻意不存在；J2 只钉「仪器量到了东西」）。
+        { "ao-gt", cmdAoGt },
     };
     if (const auto meta = kMeta.find(cmd); meta != kMeta.end())
         return meta->second();
