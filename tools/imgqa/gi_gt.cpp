@@ -22,6 +22,9 @@
 // 判据契约（容差理由 + guard 出处 + 定义边界）→ `judgments_table_gi_gt.cpp`。
 #include "gi_gt.h"
 
+#include "gi_gt_bistro.h"  // bistro 段：GPU 逐像素直接 GT（`/readback` + `/gt-direct`）
+#include "gi_gt_capture.h"  // 两段共用的读盘 / manifest 解析 / 陈旧产物删除
+#include "gi_gt_config.h"  // 冻结配置语义自检（proc / bistro 两段共用）
 #include "gi_gt_direct.h"  // 直接辐照度 GT 臂（三路分解的 representation/total）
 #include "gi_gt_truncation.h"  // 第四路：同位置探针 SH9 截断（纯截断，无网格插值）
 #include "rtgi_grid.h"  // gridCellsName / gridSurfaceCellsName / kGridRayMultiplier / kGridRaysName
@@ -29,180 +32,19 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 import raw_image;  // kRawReadbackAttachments（附件顺序契约；与 readback 同一份）
 
 namespace RGL::imgqa {
 namespace fs = std::filesystem;
-using nlohmann::json;
 
 namespace {
-
-std::string readFileText(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-gt: 读不到文件 " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-std::vector<uint8_t> readFileBytes(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("gi-gt: 读不到文件 " + p.string());
-    return std::vector<uint8_t>{std::istreambuf_iterator<char>{in},
-        std::istreambuf_iterator<char>{}};
-}
-
-size_t countNeedle(const std::string& haystack, const std::string& needle)
-{
-    size_t n = 0;
-    for (size_t at = haystack.find(needle); at != std::string::npos;
-        at = haystack.find(needle, at + needle.size()))
-        ++n;
-    return n;
-}
-
-/// 冻结配置自检：六枚键**各恰出现 1 次**。少一次 = 键被删/换了写法；多一次 = 注释里也有
-/// （本工具只认带前导换行 + 缩进的**键行**，不认文件头注里的提及）。
-void requireConfigPinned()
-{
-    const fs::path dir = fs::path(projectRoot()) / kGiGtConfigDir;
-    if (!fs::is_directory(dir))
-        throw std::runtime_error("gi-gt: 找不到冻结配置目录 " + dir.string()
-            + "——本命令的输入就是这份冻结配置（qa/configs/gi_gt）");
-    struct Need {
-        const char* file;
-        const char* needle;
-        const char* what;
-    };
-    const Need needs[] = {
-        {"runtime.lua", "\n        enabled = true,", "rtgi.enabled = true（GT 嵌在主门内）"},
-        {"runtime.lua", "\n        reference = true,", "rtgi.reference = true（GT 总传输要开）"},
-        {"runtime.lua", "\n    headless = true,", "runtime.headless = true（RPC 驱动）"},
-        {"runtime.lua", "\n            rays_per_probe = 256,",
-            "rtgi.grid.rays_per_probe = 256（高档 = 4R = 1024）"},
-        {"scene.lua", "\n    ao = { strength = 0.0", "scene.ao.strength = 0.0（本仪器不消费 AO）"},
-        {"diagnostics.lua", "\n    rpc = true,", "diagnostics.rpc = true（/readback 端点）"},
-    };
-    for (const auto& need : needs) {
-        const fs::path p = dir / need.file;
-        const size_t hits = countNeedle(readFileText(p), need.needle);
-        if (hits != 1)
-            throw std::runtime_error("gi-gt: 冻结配置 " + p.string() + " 的 `"
-                + std::string(need.needle) + "` 命中 " + std::to_string(hits)
-                + " 次（应为 1）——" + need.what + " 是量具前提，改它必须重推判据");
-    }
-}
-
-/// 起跑前删掉四份 cells + GT 的四个来源与输出根 + 直接臂的输入：陈旧文件能长得和新鲜产物
-/// 一模一样（`writeIfChanged` 让内容没变的旧文件 mtime 都不动）。
-void clearStaleArtifacts(uint32_t raysHigh)
-{
-    const fs::path root = fs::path(buildRglDir());
-    std::error_code ec;
-    const std::string names[] = {gridCellsName(raysHigh), gridSurfaceCellsName(raysHigh),
-        kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName,
-        kGiGtProbesName, kGridRaysName, kGiGtGtSkySamplesName, kGiGtGtSkyProbesName};
-    for (const auto& name : names)
-        fs::remove(root / name, ec);
-    fs::remove_all(root / kGiGtOutRoot, ec);
-}
-
-std::array<double, 3> readVec3(const json& j, const char* what)
-{
-    if (!j.is_array() || j.size() != 3)
-        throw std::runtime_error(std::string("gi-gt: ") + what + " 不是三元数组");
-    std::array<double, 3> out{};
-    for (int a = 0; a < 3; ++a) {
-        out[a] = j.at(static_cast<size_t>(a)).get<double>();
-        if (!std::isfinite(out[a]))
-            throw std::runtime_error(std::string("gi-gt: ") + what + " 含非有限值");
-    }
-    return out;
-}
-
-/// `/state` → 渲染尺寸（readback 容器三方对账的分母）。
-ReadbackFrameSize parseStateSize(const std::string& body)
-{
-    json s;
-    try {
-        s = json::parse(body);
-    } catch (const std::exception& e) {
-        throw std::runtime_error(std::string("gi-gt: GET /state 不是合法 JSON（") + e.what()
-            + "）");
-    }
-    if (!s.is_object() || !s.contains("render"))
-        throw std::runtime_error("gi-gt: GET /state 缺 render 段");
-    ReadbackFrameSize v;
-    v.width = s["render"].at("renderWidth").get<uint32_t>();
-    v.height = s["render"].at("renderHeight").get<uint32_t>();
-    return v;
-}
-
-/// manifest → renderOrigin + 三附件元数据（字段名 = 引擎侧写死的键）。
-std::array<double, 3> parseManifestOrigin(const std::string& body,
-    std::vector<ReadbackManifestEntry>& entries)
-{
-    json m;
-    try {
-        m = json::parse(body);
-    } catch (const std::exception& e) {
-        throw std::runtime_error(std::string("gi-gt: manifest 不是合法 JSON（") + e.what() + "）");
-    }
-    if (!m.is_object())
-        throw std::runtime_error("gi-gt: manifest 顶层不是对象");
-    for (const char* key : {"version", "frame", "renderOrigin", "camera", "attachments"})
-        if (!m.contains(key))
-            throw std::runtime_error(std::string("gi-gt: manifest 缺字段 `") + key + "`");
-    const auto origin = readVec3(m["renderOrigin"], "manifest.renderOrigin");
-    const auto& atts = m["attachments"];
-    if (!atts.is_array() || atts.size() != 3)
-        throw std::runtime_error("gi-gt: manifest.attachments 不是 3 条");
-    for (const auto& a : atts) {
-        for (const char* key :
-            {"name", "file", "png", "format", "width", "height", "bytesPerPixel"})
-            if (!a.contains(key))
-                throw std::runtime_error(std::string("gi-gt: manifest.attachments 某条缺 `")
-                    + key + "`");
-        entries.push_back(ReadbackManifestEntry{a["name"].get<std::string>(),
-            a["format"].get<std::string>(), a["width"].get<uint32_t>(),
-            a["height"].get<uint32_t>(), a["bytesPerPixel"].get<uint32_t>()});
-    }
-    return origin;
-}
-
-void requireBundleFiles(const ReadbackBundle& bundle)
-{
-    const size_t n = RGL::kRawReadbackAttachments.size();
-    if (bundle.files.size() != n || bundle.pngs.size() != n || bundle.manifest.empty())
-        throw std::runtime_error("gi-gt: /readback 回包条数不对（files/pngs/manifest）");
-    for (const auto& f : bundle.files)
-        if (!fs::exists(f))
-            throw std::runtime_error("gi-gt: /readback 返回的 .bin 不存在: " + f);
-    if (!fs::exists(bundle.manifest))
-        throw std::runtime_error("gi-gt: /readback 返回的 manifest 不存在: " + bundle.manifest);
-}
-
-std::vector<uint8_t> readBin(const fs::path& p, const char* what)
-{
-    if (!fs::exists(p))
-        throw std::runtime_error("gi-gt: 读不到 " + p.string() + "——" + what
-            + "（rtgi 门没开 / RT 能力不齐 / 烘焙崩在落盘之前？）");
-    return readFileBytes(p);
-}
 
 /// 一次采集 + 读盘 + 逐像素配对（生命周期阶段 1：需要引擎/磁盘）。
 struct GiGtRun {
@@ -245,27 +87,29 @@ GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t
     run.raysHigh = raysHigh;
     {
         Engine eng((fs::path(projectRoot()) / kGiGtConfigDir).string());
-        run.render = parseStateSize(eng.stateRaw());
+        run.render = parseGiGtStateSize(eng.stateRaw());
         std::printf("  引擎 /state 渲染尺寸 = %ux%u\n", run.render.width, run.render.height);
         run.bundle = eng.readback(kGiGtReadbackDir);
         std::printf("  /readback → 帧 %u\n", run.bundle.frame);
     }
 
-    requireBundleFiles(run.bundle);
-    run.renderOrigin = parseManifestOrigin(readFileText(run.bundle.manifest), run.entries);
+    requireGiGtBundleFiles(run.bundle);
+    run.renderOrigin = parseGiGtManifestOrigin(readGiGtFileText(run.bundle.manifest),
+        run.entries);
     for (size_t i = 0; i < run.bundle.files.size(); ++i)
-        run.layers.push_back(parseReadbackLayer(readFileBytes(run.bundle.files[i]),
+        run.layers.push_back(parseReadbackLayer(readGiGtFileBytes(run.bundle.files[i]),
             std::string(RGL::kRawReadbackAttachments[i])));
 
     const fs::path root = fs::path(buildRglDir());
-    const std::vector<uint8_t> probes = readBin(root / kGiGtProbesName, "网格探针没落盘");
-    const std::vector<uint8_t> bakeTotal = readBin(root / gridCellsName(raysHigh),
+    const std::vector<uint8_t> probes =
+        readGiGtBin(root / kGiGtProbesName, "网格探针没落盘");
+    const std::vector<uint8_t> bakeTotal = readGiGtBin(root / gridCellsName(raysHigh),
         "渲染器消费的高档 cells 没落盘");
-    const std::vector<uint8_t> bakeSurf = readBin(root / gridSurfaceCellsName(raysHigh),
+    const std::vector<uint8_t> bakeSurf = readGiGtBin(root / gridSurfaceCellsName(raysHigh),
         "高档 surface cells 没落盘");
-    const std::vector<uint8_t> gtTotal = readBin(root / kGiGtGtTotalName,
+    const std::vector<uint8_t> gtTotal = readGiGtBin(root / kGiGtGtTotalName,
         "GT 总传输没落盘（rtgi.reference 没开？）");
-    const std::vector<uint8_t> gtBounce = readBin(root / kGiGtGtBounceName,
+    const std::vector<uint8_t> gtBounce = readGiGtBin(root / kGiGtGtBounceName,
         "GT 命中面没落盘（rtgi.reference 没开？）");
     std::string why;
     run.j1Ok = checkGiGtInputs(probes, bakeTotal, bakeSurf, gtTotal, gtBounce, grid, run.layers,
@@ -317,27 +161,6 @@ GiGtRun measureGiGt(const RtgiSceneFacts& facts, const ProbeGrid& grid, uint32_t
     return run;
 }
 
-std::string fixed2(double v)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.2f", v);
-    return buf;
-}
-
-std::string fixed4(double v)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%+.4f", v);
-    return buf;
-}
-
-std::string pct(double v)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.4f%%", 100.0 * v);
-    return buf;
-}
-
 /// 分布打印（生命周期阶段 2：只读 run，不碰引擎）。**这一整段都是报告，不是判据**。
 void printReport(const GiGtRun& run)
 {
@@ -358,23 +181,24 @@ void printReport(const GiGtRun& run)
         return;
     }
     std::printf("  L1 主读数（bake total vs GT total，辐照度域，逐像素）：\n");
-    std::printf("    relRms = %s   globalRms = %s   |ΔE| 均值 = %.6f\n", pct(s.relRms).c_str(),
-        pct(s.globalRms).c_str(), s.absMean);
-    std::printf("    逐像素 rel：p50 = %s   p95 = %s   max = %s\n", pct(s.relP50).c_str(),
-        pct(s.relP95).c_str(), pct(s.relMax).c_str());
-    std::printf("    逐通道 relRms：R %s   G %s   B %s\n",
-        pct(s.chRelRms[0]).c_str(), pct(s.chRelRms[1]).c_str(), pct(s.chRelRms[2]).c_str());
+    std::printf("    relRms = %s   globalRms = %s   |ΔE| 均值 = %.6f\n",
+        giGtPct(s.relRms).c_str(), giGtPct(s.globalRms).c_str(), s.absMean);
+    std::printf("    逐像素 rel：p50 = %s   p95 = %s   max = %s\n", giGtPct(s.relP50).c_str(),
+        giGtPct(s.relP95).c_str(), giGtPct(s.relMax).c_str());
+    std::printf("    逐通道 relRms：R %s   G %s   B %s\n", giGtPct(s.chRelRms[0]).c_str(),
+        giGtPct(s.chRelRms[1]).c_str(), giGtPct(s.chRelRms[2]).c_str());
     std::printf("  阳性对照（bake surface vs GT bounce，应≈0）：relRms = %s   globalRms = %s   "
                 "p95 = %s   max = %s\n",
-        pct(s.surfRelRms).c_str(), pct(s.surfGlobalRms).c_str(), pct(s.surfRelP95).c_str(),
-        pct(s.surfRelMax).c_str());
+        giGtPct(s.surfRelRms).c_str(), giGtPct(s.surfGlobalRms).c_str(),
+        giGtPct(s.surfRelP95).c_str(), giGtPct(s.surfRelMax).c_str());
     std::printf("  天空份额（|GT total − GT bounce| / GT total）：RMS = %s\n",
-        pct(s.skyFractionRms).c_str());
+        giGtPct(s.skyFractionRms).c_str());
     std::printf("  per-band 辐照度域误差（l0/l1/l2，全局尺度）：%s / %s / %s\n",
-        pct(s.bandRelRms[0]).c_str(), pct(s.bandRelRms[1]).c_str(), pct(s.bandRelRms[2]).c_str());
+        giGtPct(s.bandRelRms[0]).c_str(), giGtPct(s.bandRelRms[1]).c_str(),
+        giGtPct(s.bandRelRms[2]).c_str());
     std::printf("  亮度分布：bake mean %.4f p5 %s p95 %s / GT mean %.4f p5 %s p95 %s\n",
-        s.bakeLumaMean, fixed4(s.bakeLumaP5).c_str(), fixed4(s.bakeLumaP95).c_str(),
-        s.gtLumaMean, fixed4(s.gtLumaP5).c_str(), fixed4(s.gtLumaP95).c_str());
+        s.bakeLumaMean, giGtFixed4(s.bakeLumaP5).c_str(), giGtFixed4(s.bakeLumaP95).c_str(),
+        s.gtLumaMean, giGtFixed4(s.gtLumaP5).c_str(), giGtFixed4(s.gtLumaP95).c_str());
     giGtPrintTriple(s, run.direct);
     giGtPrintTruncation(run.trunc);
     std::printf("  report-only：债-175 的验收百分比仍待 owner 拍板，本行不设阈值\n");
@@ -391,9 +215,9 @@ std::vector<Verdict> judgeGiGt(const GiGtRun& run)
                    "readback 三容器自洽"
                  : run.j1Why));
     vs.push_back(verdictFor("gi-gt-both-alive", j2,
-        j2 ? "bake p95−p5=" + fixed4(run.stats.bakeLumaP95 - run.stats.bakeLumaP5)
-                + " · GT p95−p5=" + fixed4(run.stats.gtLumaP95 - run.stats.gtLumaP5)
-                + " · 可比 " + fixed2(100.0 * run.stats.comparable
+        j2 ? "bake p95−p5=" + giGtFixed4(run.stats.bakeLumaP95 - run.stats.bakeLumaP5)
+                + " · GT p95−p5=" + giGtFixed4(run.stats.gtLumaP95 - run.stats.gtLumaP5)
+                + " · 可比 " + giGtFixed2(100.0 * run.stats.comparable
                     / static_cast<double>(run.acc.totalPixels))
                 + "%"
            : j2Why));
@@ -413,19 +237,22 @@ void printVerdicts(const std::vector<Verdict>& vs)
 
 int cmdGiGt()
 {
-    std::printf("gi-gt —— 逐像素辐照度域 L1：渲染器消费的 GI 网格 vs GT 总传输"
-                "（report-only，不设画质阈值）\n");
-    requireConfigPinned();
-    std::printf("  ✓ 冻结配置自检通过（rtgi.enabled/reference=true / 4R=1024 / "
-                "ao.strength=0.0 / rpc=true / headless=true）\n");
+    std::printf("gi-gt —— 逐像素辐照度域 L1：渲染器消费的 GI 网格 vs GT 总传输；"
+                "bistro 段另用 `/gt-direct` 的 GPU 逐像素直接 GT（report-only，不设画质阈值）\n");
 
+    // ── 段 1：proc（闭式直接臂）────────────────────────────────────────────────
+    std::printf("\n══ proc：探针网格 vs GT 总传输（闭式直接臂）══\n");
     const RtgiSceneFacts facts = loadRtgiSceneFacts(
         (fs::path(projectRoot()) / kGiGtConfigDir).string());
+    requireGiGtConfigSemantics(facts, kGiGtProcConfigExpect);
+    std::printf("  ✓ 冻结配置语义自检通过（rtgi.enabled/reference=true / headless=true / "
+                "4R=1024 / ao.strength=0.0 / rpc=true）\n");
+
     const ProbeGrid grid = probeGridFrom(facts.grid);
     const uint32_t raysHigh = facts.grid.raysPerProbe * kGridRayMultiplier;
     if (raysHigh == 0)
         throw std::runtime_error("gi-gt: rtgi.grid.rays_per_probe 为 0（配置不对）");
-    clearStaleArtifacts(raysHigh);
+    clearGiGtStaleArtifacts(raysHigh, kGiGtOutRoot);
 
     GiGtRun run = measureGiGt(facts, grid, raysHigh);
     printReport(run);
@@ -438,19 +265,55 @@ int cmdGiGt()
                          {"raysHigh", std::to_string(raysHigh)},
                          {"comparable", std::to_string(run.stats.comparable)},
                          {"skipped", std::to_string(run.acc.skipped)},
-                         {"relRms", fixed4(run.stats.relRms)},
-                         {"globalRms", fixed4(run.stats.globalRms)},
-                         {"reprRelRms", fixed4(run.direct.representation.relRms)},
-                         {"totalRelRms", fixed4(run.direct.total.relRms)},
+                         {"relRms", giGtFixed4(run.stats.relRms)},
+                         {"globalRms", giGtFixed4(run.stats.globalRms)},
+                         {"reprRelRms", giGtFixed4(run.direct.representation.relRms)},
+                         {"totalRelRms", giGtFixed4(run.direct.total.relRms)},
                          {"directArm", run.direct.ran ? "ran" : "skip"},
                          {"truncArm", run.trunc.ran ? "ran" : "skip"},
-                         {"truncRelRms", fixed4(run.trunc.truncationTotal.relRms)},
-                         {"truncGlobalRms", fixed4(run.trunc.truncationTotal.globalRms)},
-                         {"truncSkyRelRms", fixed4(run.trunc.truncation.relRms)},
-                         {"surfRelRms", fixed4(run.stats.surfRelRms)},
-                         {"skyFraction", fixed4(run.stats.skyFractionRms)}},
+                         {"truncRelRms", giGtFixed4(run.trunc.truncationTotal.relRms)},
+                         {"truncGlobalRms", giGtFixed4(run.trunc.truncationTotal.globalRms)},
+                         {"truncSkyRelRms", giGtFixed4(run.trunc.truncation.relRms)},
+                         {"surfRelRms", giGtFixed4(run.stats.surfRelRms)},
+                         {"skyFraction", giGtFixed4(run.stats.skyFractionRms)}},
         vs);
-    const bool ok = std::ranges::all_of(vs, [](const Verdict& v) { return v.ok; });
+
+    // ── 段 2：bistro（GPU 逐像素直接 GT）──────────────────────────────────────
+    // proc 的 Engine 已在 measureGiGt 作用域结束时 /quit 销毁（单实例纪律）。
+    std::printf("\n══ bistro：GPU 逐像素直接 GT（/readback + /gt-direct）══\n");
+    const RtgiSceneFacts bistroFacts = loadRtgiSceneFacts(
+        (fs::path(projectRoot()) / kGiGtBistroConfigDir).string());
+    requireGiGtConfigSemantics(bistroFacts, kGiGtBistroConfigExpect);
+    std::printf("  ✓ 冻结配置语义自检通过（rtgi.enabled/reference=true / headless=true / "
+                "4R=1024 / ao.strength=0.0 / rpc=true）\n");
+    const ProbeGrid bistroGrid = probeGridFrom(bistroFacts.grid);
+    const uint32_t bistroRaysHigh = bistroFacts.grid.raysPerProbe * kGridRayMultiplier;
+    if (bistroRaysHigh == 0)
+        throw std::runtime_error("gi-gt[bistro]: rtgi.grid.rays_per_probe 为 0（配置不对）");
+
+    GiGtBistroRun bistro = measureGiGtBistro(bistroGrid, bistroRaysHigh);
+    printGiGtBistro(bistro);
+    const std::vector<Verdict> bistroVs = judgeGiGtBistro(bistro);
+    printVerdicts(bistroVs);
+
+    logCall("gi-gt-bistro", {{"frame", std::to_string(bistro.frame)},
+                                {"render", std::to_string(bistro.render.width) + "x"
+                                    + std::to_string(bistro.render.height)},
+                                {"raysHigh", std::to_string(bistroRaysHigh)},
+                                {"directPixels", std::to_string(bistro.directPixels)},
+                                {"comparable", std::to_string(bistro.comparable)},
+                                {"skipped", std::to_string(bistro.skipped)},
+                                {"relRms", giGtFixed4(bistro.estimator.relRms)},
+                                {"globalRms", giGtFixed4(bistro.estimator.globalRms)},
+                                {"reprRelRms", giGtFixed4(bistro.representation.relRms)},
+                                {"totalRelRms", giGtFixed4(bistro.total.relRms)},
+                                {"readbackMs", giGtFixed2(bistro.readbackMs)},
+                                {"gtDirectMs", giGtFixed2(bistro.gtDirectMs)}},
+        bistroVs);
+
+    std::vector<Verdict> allVs = vs;
+    allVs.insert(allVs.end(), bistroVs.begin(), bistroVs.end());
+    const bool ok = std::ranges::all_of(allVs, [](const Verdict& v) { return v.ok; });
     std::printf("\n%s\n", ok ? "全部判据绿" : "有判据红（正文点名先查哪一层）");
     return ok ? 0 : 1;
 }

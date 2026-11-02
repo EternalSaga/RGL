@@ -110,6 +110,9 @@ struct RtGtPixel::Impl {
 	/** 按像素数准备/重建像素与输出版 buffer（尺寸不变则复用）。 */
 	std::expected<void, Error> ensurePixelBuffers(uint32_t pixelCount);
 
+	/** 分块 dispatch + 逐块 copy 到 staging（看门狗按 submission 重置；失败原样返回）。 */
+	std::expected<void, Error> dispatchChunks(const GtPixelInput& input, uint32_t pixelCount);
+
 	/** 写七枚描述符（AS + 六张 storage buffer；range 取精确字节数）。 */
 	std::expected<void, Error> writeDescriptors(const GtPixelBindings& bindings);
 
@@ -132,6 +135,17 @@ namespace {
 constexpr std::string_view kGtPixelShaderKey = "rt_gt_pixel.trace.slang";
 constexpr const char* kGtPixelOutputDir = "gt_pixel_direct";
 constexpr const char* kGtPixelOutputFile = "gt_pixel_direct/rt_gt_pixel_direct.bin";
+
+/**
+ * 分块 dispatch 的像素块大小。
+ *
+ * 🔴 为什么是 64k：amdgpu 的 `lockup_timeout` 默认 **2000 ms**（`modinfo amdgpu`；`/sys` 值 0
+ * = keep default）。单次 `traceRaysKHR` 跑 921600 px × (1024 sky + 1024 golden) ≈ 19 亿条射线，
+ * 实测 1.83–2.14 s，**贴着看门狗**：超过 2 s 的 run 被驱动硬恢复（dmesg `ring gfx_0.0.0
+ * timeout` / `Process rgl` / `device wedged`），落盘是未写完的缓冲。64k 块 ≈ 0.15 s，给
+ * 2000 ms 留 >10× 余量；每块单独 submit ⟹ 看门狗按 submission 重置。
+ */
+constexpr uint32_t kGtPixelChunkPixels = 65536u;
 
 /** 查七枚 binding 号（号不手抄，见 :shared 的 gtBindingNumber）。 */
 std::expected<GtPixelBindings, Error> queryGtPixelBindings() {
@@ -421,6 +435,69 @@ std::expected<void, Error> RtGtPixel::prepare(std::span<const RtGtSkySample> sky
 	}
 }
 
+/**
+ * 分块 dispatch：每块一个独立 command buffer + submit（看门狗按 submission 重置）。
+ * 块之间写的是 outBuffer/stagingBuffer 的**不相交区间**；起始 barrier 用
+ * AllCommands/MemoryWrite 覆盖前一块的 shader/transfer 写，Host/HostWrite 覆盖第一块前的
+ * pos/normal 直写。最终 copy 在每块内完成，全部块结束后才由 host 读 staging。
+ */
+std::expected<void, Error> RtGtPixel::Impl::dispatchChunks(const GtPixelInput& input,
+	uint32_t pixelCount) {
+	auto& self = *this;
+	auto& dev = self.device.getDevice();
+	const auto region = [](vk::DeviceAddress addr, vk::DeviceSize stride) {
+		vk::StridedDeviceAddressRegionKHR r{};
+		r.deviceAddress = addr;
+		r.stride = stride;
+		r.size = stride;
+		return r;
+	};
+	const vk::StridedDeviceAddressRegionKHR callableRegion{};
+	const vk::DescriptorSet rawSet = **self.descriptorSet;
+	const std::array<vk::DescriptorSet, 1> sets{rawSet};
+	for (uint32_t chunkStart = 0u; chunkStart < pixelCount;
+		chunkStart += kGtPixelChunkPixels) {
+		const uint32_t chunkSize = std::min(kGtPixelChunkPixels, pixelCount - chunkStart);
+		auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
+			*self.device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
+		vk::raii::CommandBuffer cmd(std::move(allocated[0]));
+		cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+		emitBarrier(cmd,
+			vk::PipelineStageFlagBits2::eAllCommands | vk::PipelineStageFlagBits2::eHost,
+			vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eHostWrite,
+			vk::PipelineStageFlagBits2::eRayTracingShaderKHR,
+			vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite
+				| vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+		cmd.bindPipeline(vk::PipelineBindPoint::eRayTracingKHR, *self.pipeline);
+		cmd.bindDescriptorSets(vk::PipelineBindPoint::eRayTracingKHR, *self.pipelineLayout, 0u,
+			sets, {});
+		const RtGtPixelPush push{.pixelCount = chunkSize, .skySampleCount = self.skyCount,
+			.bounceSampleCount = self.dirCount, .instanceCount = self.colorCount,
+			.tMax = input.tMax, .pixelOffset = chunkStart};
+		cmd.pushConstants(*self.pipelineLayout, vk::ShaderStageFlagBits::eRaygenKHR, 0,
+			static_cast<uint32_t>(sizeof(push)), &push);
+		cmd.traceRaysKHR(region(self.sbtRaygenAddr, self.sbtStride),
+			region(self.sbtMissAddr, self.sbtStride), region(self.sbtHitAddr, self.sbtStride),
+			callableRegion, chunkSize, 1u, 1u);
+		emitBarrier(cmd, vk::PipelineStageFlagBits2::eRayTracingShaderKHR,
+			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferRead);
+		VkBufferCopy copy{};
+		copy.srcOffset = static_cast<VkDeviceSize>(chunkStart) * sizeof(RtGtPixelDirect);
+		copy.dstOffset = copy.srcOffset;
+		copy.size = static_cast<VkDeviceSize>(chunkSize) * sizeof(RtGtPixelDirect);
+		::vkCmdCopyBuffer(*cmd, *self.outBuffer, *self.stagingBuffer, 1, &copy);
+		emitBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
+			vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
+			vk::AccessFlagBits2::eHostRead);
+		cmd.end();
+		if (auto submitted = submitCmdBufferAndWait(dev, cmd, self.device.getGraphicsQueue(),
+				"rtgt pixel", "gt-pixel"); !submitted)
+			return std::unexpected(std::move(submitted).error());
+	}
+	return {};
+}
+
 std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 	auto& self = *impl;
 	if (!self.prepared)
@@ -433,7 +510,6 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 			"rtgt pixel: 像素输入与 width*height 不符（位置/法线长度或尺寸坏了）"});
 	const uint32_t pixelCount = static_cast<uint32_t>(input.positions.size());
 	const uint64_t startNs = steadyNowNs();
-	auto& dev = self.device.getDevice();
 
 	try {
 		if (auto ensured = self.ensurePixelBuffers(pixelCount); !ensured)
@@ -459,48 +535,8 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 		vmaFlushAllocation(self.normalBuffer.allocatorBlock->handle,
 			self.normalBuffer.allocation, 0, normalBytes);
 
-		auto allocated = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
-			*self.device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
-		vk::raii::CommandBuffer cmd(std::move(allocated[0]));
-		cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-		emitBarrier(cmd, vk::PipelineStageFlagBits2::eHost, vk::AccessFlagBits2::eHostWrite,
-			vk::PipelineStageFlagBits2::eRayTracingShaderKHR,
-			vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite
-				| vk::AccessFlagBits2::eAccelerationStructureReadKHR);
-		cmd.bindPipeline(vk::PipelineBindPoint::eRayTracingKHR, *self.pipeline);
-		const vk::DescriptorSet rawSet = **self.descriptorSet;
-		const std::array<vk::DescriptorSet, 1> sets{rawSet};
-		cmd.bindDescriptorSets(vk::PipelineBindPoint::eRayTracingKHR, *self.pipelineLayout, 0u,
-			sets, {});
-		const RtGtPixelPush push{.pixelCount = pixelCount, .skySampleCount = self.skyCount,
-			.bounceSampleCount = self.dirCount, .instanceCount = self.colorCount,
-			.tMax = input.tMax};
-		cmd.pushConstants(*self.pipelineLayout, vk::ShaderStageFlagBits::eRaygenKHR, 0,
-			static_cast<uint32_t>(sizeof(push)), &push);
-		const auto region = [](vk::DeviceAddress addr, vk::DeviceSize stride) {
-			vk::StridedDeviceAddressRegionKHR r{};
-			r.deviceAddress = addr;
-			r.stride = stride;
-			r.size = stride;
-			return r;
-		};
-		const vk::StridedDeviceAddressRegionKHR callableRegion{};
-		cmd.traceRaysKHR(region(self.sbtRaygenAddr, self.sbtStride),
-			region(self.sbtMissAddr, self.sbtStride), region(self.sbtHitAddr, self.sbtStride),
-			callableRegion, pixelCount, 1u, 1u);
-		emitBarrier(cmd, vk::PipelineStageFlagBits2::eRayTracingShaderKHR,
-			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
-			vk::AccessFlagBits2::eTransferRead);
-		VkBufferCopy copy{};
-		copy.size = static_cast<VkDeviceSize>(outBytes);
-		::vkCmdCopyBuffer(*cmd, *self.outBuffer, *self.stagingBuffer, 1, &copy);
-		emitBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
-			vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
-			vk::AccessFlagBits2::eHostRead);
-		cmd.end();
-		if (auto submitted = submitCmdBufferAndWait(dev, cmd, self.device.getGraphicsQueue(),
-				"rtgt pixel", "gt-pixel"); !submitted)
-			return std::unexpected(std::move(submitted).error());
+		if (auto dispatched = self.dispatchChunks(input, pixelCount); !dispatched)
+			return std::unexpected(std::move(dispatched).error());
 
 		std::vector<RtGtPixelDirect> pixels(pixelCount);
 		std::memcpy(pixels.data(), self.stagingBuffer.getMappedData(),

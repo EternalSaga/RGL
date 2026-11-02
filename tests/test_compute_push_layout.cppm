@@ -193,16 +193,18 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtBouncePush, tMax) == 12);
 
 	// ── rt_gt_pixel.trace.slang `struct RtGtPixelPush { uint pixelCount; uint skySampleCount;
-	//      uint bounceSampleCount; uint instanceCount; float tMax; }`（GT 逐像素 direct）──
-	// 期望值 = 声明序 + scalar layout 手算：五个 4B 字段紧排 0/4/8/12/16，总 20。
-	// 与 RtGtBouncePush（四个字段、tMax 在 12）差一个中间字段 ⟹ 谁把两枚 push 互抄，sizeof
-	// 或 tMax 偏移当场红。
-	CHECK(sizeof(RtGtPixelPush) == 20);
+	//      uint bounceSampleCount; uint instanceCount; float tMax; uint pixelOffset; }`
+	//      （GT 逐像素 direct；pixelOffset = 分块 dispatch 的块首）──
+	// 期望值 = 声明序 + scalar layout 手算：六个 4B 字段紧排 0/4/8/12/16/20，总 24。
+	// 与 RtGtBouncePush（四个字段、tMax 在 12）差两个中间字段 ⟹ 谁把两枚 push 互抄，sizeof
+	// 或 tMax/pixelOffset 偏移当场红。
+	CHECK(sizeof(RtGtPixelPush) == 24);
 	CHECK(offsetof(RtGtPixelPush, pixelCount) == 0);
 	CHECK(offsetof(RtGtPixelPush, skySampleCount) == 4);
 	CHECK(offsetof(RtGtPixelPush, bounceSampleCount) == 8);
 	CHECK(offsetof(RtGtPixelPush, instanceCount) == 12);
 	CHECK(offsetof(RtGtPixelPush, tMax) == 16);
+	CHECK(offsetof(RtGtPixelPush, pixelOffset) == 20);
 }
 
 TEST_CASE("数量锚点：生成物里恰好 14 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {

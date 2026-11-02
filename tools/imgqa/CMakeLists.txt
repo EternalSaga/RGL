@@ -225,6 +225,10 @@ add_executable(imgqa
     # 缝隙带不进点值 / 通道缩放变异 / visibility 分流反证 / SH9 截断阳性锚 / bistro 范围门。
     # 全部闭式不启引擎（合成采样表 + rtgiExpectHit 的解析几何）。
     selftest_gi_gt_direct.cpp
+    # `gi-gt` bistro 段的自检段：落盘文件头（正确/坏 magic/截断/pixelCount 不符/负值）/
+    # 三路统计闭式（1.1× ⟹ 恰 10%）/ 冻结配置语义（缺门位/网格 → 抛；两份真配置通过）+ 挂号。
+    # 全部闭式不启引擎（合成字节 + 已解析的配置事实）。
+    selftest_gi_gt_bistro.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -450,6 +454,18 @@ add_executable(imgqa
     # "网格空间放置"里分出来。缝 = 失效形态：per-pixel 臂坏在 G-buffer 解码/覆盖守卫/插值，
     # 本层坏在探针坐标与 cell 配对/直接臂复用像素结果；读盘仍走 `gi_gt_direct_io.cpp`。
     gi_gt_truncation.cpp
+    # 两段（proc / bistro）共用的采集生命周期件：读盘 / manifest 解析 / 陈旧产物删除 /
+    # 统一格式。复制第二份 = 同一次 /readback 的容器契约会在两条臂上各自漂。
+    gi_gt_capture.cpp
+    # 冻结配置的**语义自检**（`loadRtgiSceneFacts` 的类型化事实 → 门位 + 网格逐项比较）。
+    # 替换按字符格式钉 lua 文本：后者对单行 grid / 多行 ao 这类同义排版会误红。
+    gi_gt_config.cpp
+    # bistro 段的落盘文件头解析 + payload 守卫（纯函数，selftest 直打）：坏 magic / 截断
+    # payload / pixelCount 与 width×height 不符 / 负值——在本层大声抛，不进入逐像素统计。
+    gi_gt_pixel_direct_io.cpp
+    # bistro 段 = GPU 逐像素直接 GT（`/readback` + `/gt-direct`），三路统计 + J1/J2。
+    # 与 proc 段分 TU 的缝 = 直接 GT 的来源（工具闭式积分 vs 引擎 GPU 落盘）。
+    gi_gt_bistro.cpp
     gi_gt.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
@@ -570,7 +586,10 @@ add_executable(imgqa
     registry_read.cpp
     # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = docs/rtgi批2_场景TLAS.md §1.10）。
     # 缝按**职责**切四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）：
-    #   · rtgi_scene_facts.cpp  = **数据消费层**——lua 子集解析器 + 两份数据档
+    #   · rtgi_lua_subset.cpp   = **lua 表字面量子集解析器**（输入字节 → LuaValue）。拆出来
+    #     是因为它被「场景事实装配」与「配置门位语义」两条访问路径共用，且失效形态不同：
+    #     这里坏在读不懂却静默读成缺省值，装配层坏在把读对的表装错。
+    #   · rtgi_scene_facts.cpp  = **数据消费层**——两份数据档
     #     （rgl/data/procedural_presets.lua + <config>/scene.lua/camera.lua）→ 带类型场景事实。
     #     🔴 闭式侧不 import 引擎、不手抄数值（刀 4b-0 把参数搬进数据档就是为了这条路）。
     #   · rtgi_closed_form.cpp  = **闭式追交层**（纯函数，selftest 直接打）：射线→期望命中 +
@@ -579,6 +598,7 @@ add_executable(imgqa
     #   · rtgi_hits.cpp         = **仪器编排**：配置副本 + Engine 会话 + bin 读盘 + 前提守卫 +
     #     正半/反半编排 + Verdict + logCall（样板 = probe.cpp 的「一台仪器一个 TU」；本台在撞
     #     500 行护栏前按上面的缝先拆，不是先塞）。
+    rtgi_lua_subset.cpp
     rtgi_scene_facts.cpp
     rtgi_closed_form.cpp
     rtgi_hits_inject.cpp

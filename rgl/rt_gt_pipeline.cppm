@@ -331,7 +331,7 @@ vk::raii::PipelineLayout makeGtBouncePipelineLayout(const vk::raii::Device& dev,
 	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtBouncePush)));
 }
 
-/** 逐像素 direct：push range 覆盖 `RtGtPixelPush`（4 个 uint + 1 个 float，20B）。 */
+/** 逐像素 direct：push range 覆盖 `RtGtPixelPush`（5 个 uint + 1 个 float，24B）。 */
 vk::raii::PipelineLayout makeGtPixelPipelineLayout(const vk::raii::Device& dev,
 	const vk::raii::DescriptorSetLayout& setLayout) {
 	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtPixelPush)));

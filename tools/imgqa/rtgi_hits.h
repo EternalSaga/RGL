@@ -85,6 +85,14 @@ struct RtgiSceneFacts {
     /// 债-172：`scene.lua environment.hdr`（空 = 场景没有环境贴图 ⟹ 天空项判据拒跑，
     /// 不许把"没天空"读成"天空项对"）。
     std::string envHdr;
+    /// 配置里几枚**门位**的语义读数（`imgqa gi-gt` 的冻结配置自检消费；别的仪器不看）。
+    /// 默认 false = 键缺省/拼错——与「显式关」同值但语义不同，故另设 `aoStrengthPresent`。
+    bool rtgiEnabled = false;    ///< runtime.lua `rtgi.enabled`
+    bool rtgiReference = false;  ///< runtime.lua `rtgi.reference`
+    bool headless = false;       ///< runtime.lua `headless`
+    bool rpc = false;            ///< diagnostics.lua `rpc`
+    bool aoStrengthPresent = false;  ///< scene.lua `ao.strength` 键**在场**（拼错键靠它抓）
+    double aoStrength = 0.0;         ///< scene.lua `ao.strength`
 };
 
 /// 读一份配置目录的场景事实（scene.lua + camera.lua + runtime.lua 的 rtgi.grid）+ 预设数据档。

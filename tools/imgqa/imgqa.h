@@ -423,6 +423,16 @@ inline constexpr uint32_t kAnchorLead = 256;
 /// 起跑前先过 SPV 新鲜度守卫（.slang 比其所属 spv 新 = 疑似 stale 拒跑，批 12.3d-D2）。
 struct ReadbackBundle;  // 定义在 readback.h（Engine::readback 的回包；避免头循环 include）
 
+/// `POST /gt-direct` 的回包（引擎在帧边界跑完 GPU 逐像素直接辐照度 GT）。
+/// 字段名 = `debug_rpc_gt_direct.cppm::rpcSettleGtDirect` 的 `rpcOk` 键。
+struct GtDirectBundle {
+    uint32_t frame = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t pixels = 0;
+    std::string file;  ///< `rt_gt_pixel_direct.bin` 的绝对路径（引擎侧给出，不自己拼）
+};
+
 class Engine {
 public:
     explicit Engine(std::string profileDir, int port = 8788);
@@ -540,6 +550,18 @@ public:
      */
     [[nodiscard]] ReadbackBundle readback(const std::string& dir,
         const std::string& prefix = "raw_");
+
+    /**
+     * `POST /gt-direct`：用最近一次 `/readback` 的缓存，在帧边界跑 GPU 逐像素直接辐照度 GT，
+     * 落 `gt_pixel_direct/rt_gt_pixel_direct.bin`。
+     *
+     * 前置（引擎侧 400）：没有 `/readback` 缓存 / `rtgi.reference` 没开。本方法把非 200
+     * 一律变成带 body 的抛（归因靠引擎原文，不靠解析）。读超时临时抬到 120s（schema 口径：
+     * 这是一次全屏 RT trace + 落盘，20s 默认值不够）。
+     *
+     * @return 帧号 / 尺寸 / 像素数 / 落盘文件的绝对路径（调用侧只读该路径，不自己拼文件名）
+     */
+    [[nodiscard]] GtDirectBundle gtDirect();
 
     /// 引擎装配态的帧计数（`GET /` 回显的 `frame`，纯观测；每帧在帧首钩子里 +1）。
     /// 为什么读 `GET /` 而不是 `GET /state`：两者回显同一个计数器，而 `/state` 每次调用都

@@ -1,4 +1,5 @@
-// 判据契约表 · **逐像素辐照度域 L1**（`gi-gt-*`，2 条；债-175 的 L1 常驻化）。
+// 判据契约表 · **逐像素辐照度域 L1**（`gi-gt-*`，4 条：proc 两条 + bistro 两条；债-175 的
+// L1 常驻化）。
 //
 // 另立 TU 的理由与 readback / ao_gt 逐字相同：本段两条全部属于 `gi-gt` 这一台仪器（切法 = 缝
 // 按**仪器**选）。族全是 **Foundation**：单进程单帧，不涉时域比值口径。
@@ -51,6 +52,42 @@ const std::vector<JudgmentInfo>& giGtJudgments()
              "tools/imgqa/rtgi_grid_l1.cpp::reportGtL1（逐探针版同口径；本仪器是它的逐像素版）",
              "实机变异：把高档 total cells 的某通道乘 1.1 → relRms 按闭式增大约 10%；恢复回基线",
              "自检变异：合成 E_rt = 1.1×E_gt ⟹ relRms/globalRms 恰 10%（纯函数层，不启引擎）"}},
+        {"gi-gt-bistro-inputs", JudgmentFamily::Foundation,
+            "**无容差：bistro 段的输入契约断言，不是相似度。** 四条同时成立：\n"
+            "· `/readback` 三容器自洽（**复用** `checkReadbackContainer`）；\n"
+            "· 四份 cells（高档 total / 高档 surface / GT total / GT bounce）尺寸互推且 =\n"
+            "  探针数×108，探针数与 `rtgi.grid` 的 res 乘积一致；\n"
+            "· 探针格点 = AABB 公式（容差 1e-5 m，只盖 float32 收窄）；\n"
+            "· `/gt-direct` 落盘文件的头（magic `RGLGTD1` / version 1 / pixelCount = width×height\n"
+            "  / payloadBytes = pixelCount×12）与 readback 的尺寸一致，payload 全部有限且非负；\n"
+            "· **direct 完成度**：direct 亮度均值 / bake 亮度均值、direct / GT 都必须落在\n"
+            "  [0.2, 5]。正常读数 direct/bake 中位约 1.0–1.2；dispatch 未完成/坏文件的实测形态\n"
+            "  是 direct mean 0.0078 vs bake/GT 1.6（≈1/200）。[0.2,5] 是**量级门**，不是\n"
+            "  画质判据——它只识别「这次 dispatch 没写完」，不判断 GI 精度。\n"
+            "· **为什么零容差**：这些量要么是同一份文件里的长度算术，要么是同一份配置的格点\n"
+            "  公式。任何一条不成立，下游的逐像素寻址就会静默错位（direct 文件与 readback 不是\n"
+            "  同一次采集时，配对会落在别处的像素上）。前置守卫在出分布读数之前抛 rc=3。",
+            {"rgl/rt_gt_pixel_math.cppm::GtPixelFileHeader（32B 头与 payload 契约的唯一出处）",
+             "rgl/debug_rpc_gt_direct.cppm::rpcSettleGtDirect（/gt-direct 的前置与回包字段）",
+             "tools/imgqa/gi_gt_pixel_direct_io.cpp（头解析 / 截断 / 负值守卫）",
+             "tools/imgqa/readback_metric.cpp::checkReadbackContainer（容器契约的复用点）",
+             "实机变异：截断 `rt_gt_pixel_direct.bin` 的 payload → 前置抛 rc=3；恢复回基线"}},
+        {"gi-gt-bistro-both-alive", JudgmentFamily::Foundation,
+            "**阳性锚点：仪器必须真的量到了三件会变化的东西。** 四条同时成立：\n"
+            "· bake total 的逐像素辐照度亮度 `p95 − p5 ≥ 0.1`——渲染器消费的网格必须有空间变化；\n"
+            "· GT total 的同一读数 `p95 − p5 ≥ 0.1`——GT 总传输必须有变化；\n"
+            "· `direct` 文件的同一读数 `p95 − p5 ≥ 0.1`——GPU 直接 GT 不能是常数场；\n"
+            "· 可比像素 ≥ 全图的 90%——覆盖守卫（`GT total` 的 RGB 均值 ≤ 1e-6 跳过）不能把大半\n"
+            "  画面剔掉。\n"
+            "· **为什么必须有它**：J1 在「四件场全是同一份常数」上也会绿——尺寸合法、格点合法、\n"
+            "  容器自洽，什么都抓不到。而「GT/direct 没接上或读错文件」恰好就是那个形态。\n"
+            "· 🔴 **J2 绿也只说明仪器量到了东西，不构成画质结论**：bistro 探针网格 y≤1.16，\n"
+            "  高于 1.16 的立面 clamp 到顶层；representation/total 因此含垂直放置，不是纯 SH9\n"
+            "  截断。验收百分比仍待 owner 拍板。",
+            {"docs/rtgi_gt_参考路径追踪.md §3 L1（辐照度域、阳性对照口径）",
+             "tools/imgqa/gi_gt_metric.cpp::giGtBothAlive（proc 段同一组阈值的既有先例）",
+             "tools/imgqa/gi_gt_bistro.cpp::bothAlive（bake/GT/direct 三侧 + 可比像素）",
+             "实机变异：把 direct 文件某通道乘 1.1 ⟹ total/representation 按闭式变化；恢复回基线"}},
     };
     return kPart;
 }

@@ -15,6 +15,7 @@
 #include "rtgi_hits.h"
 
 #include "imgqa.h"
+#include "rtgi_lua_subset.h"
 
 #include <cctype>
 #include <cmath>
@@ -27,238 +28,6 @@
 namespace RGL::imgqa {
 namespace {
 
-// ── lua 表字面量子集解析器 ────────────────────────────────────────────────────
-
-struct LuaValue {
-    enum class Kind { Bool, Number, String, Table } kind = Kind::Table;
-    bool boolean = false;
-    double number = 0.0;
-    std::string str;
-    // 命名字段（**保序**：entities 的声明序 = objectSlot 的领取序，乱序 = 排错实例）。
-    // ⚠ 两条平行向量而不是 vector<pair<string, LuaValue>>：std::pair **不支持**不完整类型
-    // （LuaValue 此刻正在定义），libstdc++ 的 type_traits 当场炸（实测）；std::vector 自
-    // C++17 起条件支持，items 同构可用。
-    std::vector<std::string> names;
-    std::vector<LuaValue> vals;
-    /// 位置项（`{ 1, 2, 3 }` 数组部分；与命名字段分开存，`{ a=1, {2} }` 两种都可能有）。
-    std::vector<LuaValue> items;
-
-    const LuaValue* find(const std::string& name) const
-    {
-        for (size_t i = 0; i < names.size(); ++i)
-            if (names[i] == name)
-                return &vals[i];
-        return nullptr;
-    }
-};
-
-[[noreturn]] void luaFail(const std::string& file, const std::string& msg)
-{
-    throw std::runtime_error(file + ": lua 解析失败 —— " + msg);
-}
-
-struct LuaParser {
-    const std::string& file;
-    const std::string& src;
-    size_t pos = 0;
-
-    void skipWs()
-    {
-        for (;;) {
-            while (pos < src.size() && std::isspace(static_cast<unsigned char>(src[pos])))
-                ++pos;
-            if (pos + 1 < src.size() && src[pos] == '-' && src[pos + 1] == '-') {
-                if (pos + 3 < src.size() && src[pos + 2] == '[' && src[pos + 3] == '[')
-                    luaFail(file, "不支持长注释 --[==[（被消费的三份文件都没有它，出现 = 先读再扩）");
-                while (pos < src.size() && src[pos] != '\n')
-                    ++pos;
-                continue;
-            }
-            return;
-        }
-    }
-
-    bool eat(char c)
-    {
-        skipWs();
-        if (pos < src.size() && src[pos] == c) {
-            ++pos;
-            return true;
-        }
-        return false;
-    }
-
-    void expect(char c)
-    {
-        if (!eat(c))
-            luaFail(file, "期望 '" + std::string(1, c) + "'，位置 " + std::to_string(pos));
-    }
-
-    std::string ident()
-    {
-        skipWs();
-        const size_t start = pos;
-        while (pos < src.size() && (std::isalnum(static_cast<unsigned char>(src[pos]))
-                                       || src[pos] == '_'))
-            ++pos;
-        if (pos == start)
-            luaFail(file, "期望标识符，位置 " + std::to_string(start));
-        return src.substr(start, pos - start);
-    }
-
-    LuaValue number()
-    {
-        skipWs();
-        const size_t start = pos;
-        if (pos < src.size() && (src[pos] == '-' || src[pos] == '+'))
-            ++pos;
-        while (pos < src.size() && (std::isdigit(static_cast<unsigned char>(src[pos]))
-                                       || src[pos] == '.' || src[pos] == 'e' || src[pos] == 'E'
-                                       || ((src[pos] == '-' || src[pos] == '+')
-                                              && (src[pos - 1] == 'e' || src[pos - 1] == 'E'))))
-            ++pos;
-        LuaValue v;
-        v.kind = LuaValue::Kind::Number;
-        try {
-            v.number = std::stod(src.substr(start, pos - start));
-        } catch (const std::exception&) {
-            luaFail(file, "数字解析失败：'" + src.substr(start, pos - start) + "'");
-        }
-        return v;
-    }
-
-    LuaValue stringLit()
-    {
-        const char quote = src[pos];
-        LuaValue v;
-        v.kind = LuaValue::Kind::String;
-        ++pos;
-        while (pos < src.size() && src[pos] != quote) {
-            if (src[pos] == '\\') {
-                ++pos;
-                if (pos >= src.size())
-                    break;
-            }
-            v.str.push_back(src[pos]);
-            ++pos;
-        }
-        expect(quote);
-        return v;
-    }
-
-    /// 表的一项：命名字段（`name = value`）或位置项（value，含裸布尔）。
-    void item(LuaValue& v)
-    {
-        std::string key;
-        LuaValue val = LuaValue {};
-        bool ready = false;
-        if (pos < src.size() && (std::isalpha(static_cast<unsigned char>(src[pos]))
-                                   || src[pos] == '_')) {
-            key = ident();
-            skipWs();
-            if (pos < src.size() && src[pos] == '=') {
-                ++pos;
-            } else if (key == "true" || key == "false") {
-                // 裸布尔 = 位置项（`{ true, false }`；被消费的三份文件没有它，但它是
-                // 子集内的合法 lua，读对它零成本，读错它才是坑）
-                val.kind = LuaValue::Kind::Bool;
-                val.boolean = key == "true";
-                ready = true;
-                key.clear();
-            } else {
-                luaFail(file, "标识符 '" + key + "' 后既不是 '=' 也不是布尔字面量"
-                                 "（方法调用/索引语法不在子集里）");
-            }
-        }
-        if (!ready)
-            val = value();
-        if (key.empty())
-            v.items.push_back(std::move(val));
-        else {
-            v.names.push_back(std::move(key));
-            v.vals.push_back(std::move(val));
-        }
-    }
-
-    LuaValue table()
-    {
-        LuaValue v;
-        v.kind = LuaValue::Kind::Table;
-        expect('{');
-        for (;;) {
-            skipWs();
-            if (eat('}'))
-                return v;
-            // 位置项 or 命名字段？（`name =` 之外的都是位置项；`[数字] =` 索引形态与函数
-            // 调用被消费的三份文件都没有，出现即抛——见文件头）
-            item(v);
-            if (eat(','))
-                continue;
-            skipWs();
-            if (eat('}'))
-                return v;
-            luaFail(file, "表项后期望 ',' 或 '}'，位置 " + std::to_string(pos));
-        }
-    }
-
-    LuaValue value()
-    {
-        skipWs();
-        if (pos >= src.size())
-            luaFail(file, "值缺失（文件截断？）");
-        if (src[pos] == '{')
-            return table();
-        if (src[pos] == '"' || src[pos] == '\'')
-            return stringLit();
-        if (src.compare(pos, 4, "true") == 0) {
-            pos += 4;
-            LuaValue v;
-            v.kind = LuaValue::Kind::Bool;
-            v.boolean = true;
-            return v;
-        }
-        if (src.compare(pos, 5, "false") == 0) {
-            pos += 5;
-            LuaValue v;
-            v.kind = LuaValue::Kind::Bool;
-            v.boolean = false;
-            return v;
-        }
-        if (std::isdigit(static_cast<unsigned char>(src[pos])) || src[pos] == '-'
-            || src[pos] == '.')
-            return number();
-        luaFail(file, "不认识的 token，位置 " + std::to_string(pos) + "（子集 = 数字/字符串/布尔/表）");
-    }
-
-    LuaValue topLevel()
-    {
-        skipWs();
-        if (src.compare(pos, 6, "return") == 0)
-            pos += 6;
-        LuaValue v = value();
-        skipWs();
-        eat(';');
-        skipWs();
-        if (pos != src.size())
-            luaFail(file, "return 值之后还有内容（多返回值不在子集里）");
-        return v;
-    }
-};
-
-std::string readFileOrThrow(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到数据档: " + path);
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-LuaValue parseLuaFile(const std::string& path)
-{
-    const std::string text = readFileOrThrow(path);
-    LuaParser p {path, text};
-    return p.topLevel();
-}
 
 // ── 取值器（缺键/错型 = 抛，不回落缺省；「静默回落」正是数据档严格面点名的藏笔误形态）──
 
@@ -533,6 +302,52 @@ void readVec3Required(const LuaValue& table, const std::string& key, double out[
     }
 }
 
+/// 布尔键：键在场必须真是布尔（错型 = 抛）；缺键 = 保持默认（false）。
+/// 「拼错键」因此表现为「本该 true 的门读成 false」——`gi-gt` 的语义自检把它抓成红。
+void readOptionalBool(const LuaValue& table, const std::string& key, const char* file,
+    bool& out)
+{
+    const LuaValue* v = table.find(key);
+    if (v == nullptr)
+        return;
+    if (v->kind != LuaValue::Kind::Bool)
+        throw std::runtime_error(std::string(file) + ": 键 " + key + " 不是布尔");
+    out = v->boolean;
+}
+
+bool fileExists(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return static_cast<bool>(in);
+}
+
+/// 配置的**门位语义**：runtime.lua 的 rtgi.enabled/reference + headless、scene.lua 的
+/// ao.strength、diagnostics.lua 的 rpc。`gi-gt` 用它替代「按字符格式钉 lua 文本」——
+/// 后者对同一语义的不同排版（单行 grid / 多行 ao）会误红，而拼错键仍表现为缺省值。
+void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
+    const LuaValue& sceneRoot, RtgiSceneFacts& facts)
+{
+    const char* file = "runtime.lua";
+    readOptionalBool(runtimeRoot, "headless", file, facts.headless);
+    if (const LuaValue* rtgi = runtimeRoot.find("rtgi");
+        rtgi != nullptr && rtgi->kind == LuaValue::Kind::Table) {
+        readOptionalBool(*rtgi, "enabled", file, facts.rtgiEnabled);
+        readOptionalBool(*rtgi, "reference", file, facts.rtgiReference);
+    }
+    if (const LuaValue* ao = sceneRoot.find("ao");
+        ao != nullptr && ao->kind == LuaValue::Kind::Table) {
+        if (const LuaValue* strength = ao->find("strength")) {
+            if (strength->kind != LuaValue::Kind::Number)
+                throw std::runtime_error("scene.lua: ao.strength 不是数字");
+            facts.aoStrengthPresent = true;
+            facts.aoStrength = strength->number;
+        }
+    }
+    const std::string diagPath = configDir + "/diagnostics.lua";
+    if (fileExists(diagPath))
+        readOptionalBool(parseLuaFile(diagPath), "rpc", "diagnostics.lua", facts.rpc);
+}
+
 /// `rtgi.grid` 子表 → RtgiGridParams。三种形态三种行为（决定 F 的字面兑现）：
 ///  · 缺 `rtgi` / 缺 `grid` / **`grid = {}` 空表** = present false，**不炸**。空表是交付配置
 ///    （configs/runtime.lua）的写法，意思是"全部用 RuntimeConfig 成员默认值"——默认值的唯一
@@ -593,6 +408,7 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
     if (facts.tMax <= 0.0)
         throw std::runtime_error("camera.lua: far 必须 > 0");
     loadGridParams(configDir, facts);
+    loadConfigGates(configDir, parseLuaFile(configDir + "/runtime.lua"), sceneRoot, facts);
     return facts;
 }
 

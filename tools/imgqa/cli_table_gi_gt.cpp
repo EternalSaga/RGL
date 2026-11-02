@@ -40,9 +40,12 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "三路分解（债-175 第 ① 步 L1）：除上面的 estimator（E_rt vs E_gt_SH9）外，另有"
                 "**直接积分 GT 臂**（不走 SH：天空项 Σ visible·contrib·max(0,N·d)，命中面项 "
                 "Σ hit·(4π/R)·ρ(slot)·max(0,N·d)）给出 representation（E_gt_SH9 vs E_direct）与 "
-                "total（E_rt vs E_direct）。representation 为 0 = 直接臂接错（接线自检，抛）；"
-                "直接臂需要闭式几何，bistro（facts.fullyModeled=false）明确跳过并点名"
-                "「需要 GPU 逐像素路径（第二阶段）」，estimator 读数不受影响。",
+                "total（E_rt vs E_direct）。representation 为 0 = 直接臂接错（接线自检，抛）。"
+                "proc 段的直接臂是工具侧闭式积分（需要 fullyModeled）；**bistro 段**另起一次引擎，"
+                "用 `POST /readback` + `POST /gt-direct` 让 GPU 逐像素算直接 GT，再读 "
+                "`rt_gt_pixel_direct.bin` 出同样的三路（无 flag：一次跑 proc + bistro 两段）。"
+                "bistro 探针网格 y≤1.16，高于它的立面 clamp 到顶层——representation/total 含"
+                "垂直放置，不是纯 SH9 截断。",
                 "第四路（同位置探针 SH9 截断）：取每枚探针**自己的位置与自己的 cell**，在 "
                 "`rtgiL1Normals()` 的 10 个共享法向上比 E_gt_SH9 vs 直接积分——把「纯 SH9 截断」"
                 "从像素位置的探针网格空间放置里分出来。`per-probe` 用总传输场（与 representation "
@@ -51,8 +54,10 @@ std::vector<SubcommandSpec> giGtSpecs()
                 "运行形态：RPC 驱动（`diagnostics.rpc = true` + `rtgi.enabled/reference = true`），"
                 "输出固定 `build/rgl/gi_gt/readback`，**每次起跑前删除**四份 cells（高档 total / "
                 "高档 surface / GT total / GT bounce）、GT 天空两件、探针与 golden 方向表、GT 天空"
-                "采样表/探针坐标、输出根（陈旧文件能长得和新鲜产物一模一样）。冻结配置 = "
-                "`qa/configs/gi_gt/`（ao-gt 副本，差异 = `ao.strength = 0.0`）。",
+                "采样表/探针坐标、输出根（陈旧文件能长得和新鲜产物一模一样）。proc 冻结配置 = "
+                "`qa/configs/gi_gt/`（ao-gt 副本，差异 = `ao.strength = 0.0`）；bistro 冻结配置 = "
+                "`qa/configs/gi_gt_bistro/`（仓库 `configs/` 的副本，差异 = headless / "
+                "rtgi.reference / diagnostics.rpc 三枚门开 + `ao.strength = 0.0`）。",
                 "前置自检一律抛 rc=3（不出 PASS）：缺配置 / 缺四份 cells / 尺寸不符 / 格点不符 / "
                 "`/readback` 非 200。**无 flag 是设计**：配置目录、输出目录、阈值都是量具的组成部分，"
                 "能调 = 能调绿。变异红线：把高档 total cells 的某通道乘 1.1 → relRms 必须按闭式增大，"

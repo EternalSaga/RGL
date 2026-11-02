@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 975
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 996
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -228,6 +228,16 @@ void testGiGtDirectCap(Checker& c);
 void testGiGtDirectGap(Checker& c);
 void testGiGtDirectMutationAndAnchor(Checker& c);
 void testGiGtDirectRangeGate(Checker& c);
+// `gi-gt` bistro 段（GPU 逐像素直接 GT）：落盘文件头解析（正确头 / 坏 magic / 截断 payload /
+// pixelCount 不符 / 负值）/ 三路统计闭式（pair 累加器的分母 = B，故 1/11 与 10% 两个方向都钉）/
+// 冻结配置语义（缺门位/网格 → 抛；proc 与 bistro 都通过）+ 挂号。
+// 🔴 名字是 `check...` 不是 `test...`：它们挂在既有 `testGiGtDirectRangeGate` 体内跑（同
+// `checkPairStats` / `checkRtgiL1Normals` 的先例），不占 `cmdSelftest` 的路由位——否则
+// `cmdSelftest` 会越过 120 代码行护栏。全部闭式不启引擎。
+void checkGiGtBistroDirectFile(Checker& c);
+void checkGiGtBistroTriple(Checker& c);
+void checkGiGtBistroConfigSemantics(Checker& c);
+void checkGiGtBistroRegistration(Checker& c);
 void testShadowSeam(Checker& c);
 void testShadowSeamGuards(Checker& c);
 void testShadowSeamSignalGates(Checker& c);

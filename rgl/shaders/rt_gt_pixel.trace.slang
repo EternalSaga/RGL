@@ -33,11 +33,12 @@ import sh9;              // kSh9Pi（4π 的唯一声明点，不写裸字面量
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated::RtGtPixelPush）。
 struct RtGtPixelPush
 {
-    uint  pixelCount;        // 像素数（dispatch 上界；一线程一像素）
+    uint  pixelCount;        // 本块像素数（dispatch 上界；一线程一像素）
     uint  skySampleCount;    // 天空采样表长度 R_sky
     uint  bounceSampleCount; // 均匀 golden 方向数 R_bounce
     uint  instanceCount;     // 颜色表长度（命中 idx ≥ 本值 = 排布坏了：按 miss 计）
     float tMax;              // 射线远界（= camera.lua 的 far）
+    uint  pixelOffset;       // 本块起始像素（分块 dispatch；全局下标 = pixelOffset + local）
 };
 
 [[vk::push_constant]] RtGtPixelPush push;
@@ -88,9 +89,13 @@ int tracePixel(RayDesc rd)
 [shader("raygeneration")]
 void main()
 {
-    const uint pixel = DispatchRaysIndex().x;
-    if (pixel >= push.pixelCount)
+    // 分块 dispatch：本块线程只覆盖 [pixelOffset, pixelOffset+pixelCount)，全局下标用于
+    // g_pixelPos / g_pixelNormal / g_out。块大小由 C++ 侧按 amdgpu 看门狗留余量（见
+    // rt_gt_pixel.cppm 的 kChunkPixels）；判据/累加逻辑与单块版逐字相同。
+    const uint local = DispatchRaysIndex().x;
+    if (local >= push.pixelCount)
         return;
+    const uint pixel = push.pixelOffset + local;
 
     const RtGtSkyProbe p = g_pixelPos[pixel];
     const RtGtDirection n = g_pixelNormal[pixel];

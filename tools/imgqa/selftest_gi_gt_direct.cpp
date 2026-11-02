@@ -304,6 +304,12 @@ void testGiGtDirectRangeGate(Checker& c)
     c.chk("gi-gt 直接臂范围门：跳过路径打印「直接 GT 臂：跳过」且不抛（estimator 仍可读）",
         out.find("直接 GT 臂：跳过") != std::string::npos
             && out.find("第二阶段") != std::string::npos);
+    // bistro 段的闭式自检挂在本测试体内（不占 cmdSelftest 的路由位）：范围门说的就是
+    // 「bistro 需要 GPU 路径」，落盘文件/三路统计/配置语义正是那第二条路的输入与口径。
+    checkGiGtBistroDirectFile(c);
+    checkGiGtBistroTriple(c);
+    checkGiGtBistroConfigSemantics(c);
+    checkGiGtBistroRegistration(c);
 }
 
 // ── 第四路：同位置探针 SH9 截断（`gi_gt_truncation.cpp`）────────────────────────

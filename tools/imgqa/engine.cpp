@@ -350,6 +350,33 @@ ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefi
     return b;
 }
 
+GtDirectBundle Engine::gtDirect()
+{
+    // 全屏 RT trace + 读回 + 落盘：schema 给 120s；默认 20s 会在慢设备上把「还在跑」
+    // 误报成「没响应」。请求返回后立刻恢复，别的端点仍用短超时。
+    impl_->http->set_read_timeout(120, 0);
+    auto res = impl_->http->Post("/gt-direct", "{}", "application/json");
+    impl_->http->set_read_timeout(20, 0);
+    if (!res)
+        throw std::runtime_error("POST /gt-direct 无响应（引擎没起来 / 旧构建没有该端点 / "
+                                 "120s 超时）");
+    if (res->status != 200)
+        throw std::runtime_error(
+            "POST /gt-direct 失败 " + std::to_string(res->status) + ": " + res->body);
+    const json out = json::parse(res->body);
+    if (!out.is_object())
+        throw std::runtime_error("/gt-direct 回包不是 JSON 对象");
+    GtDirectBundle b;
+    b.frame = out.at("frame").get<uint32_t>();
+    b.width = out.at("width").get<uint32_t>();
+    b.height = out.at("height").get<uint32_t>();
+    b.pixels = out.at("pixels").get<uint32_t>();
+    b.file = out.at("file").get<std::string>();
+    if (!fs::exists(b.file))
+        throw std::runtime_error("/gt-direct 返回的文件不存在: " + b.file);
+    return b;
+}
+
 double Engine::cameraYawDegrees()
 {
     auto res = impl_->http->Post("/camera", "{}", "application/json");

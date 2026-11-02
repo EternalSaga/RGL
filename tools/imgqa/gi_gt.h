@@ -36,6 +36,16 @@
 //   J2 `gi-gt-both-alive`  —— bake total 与 GT total 的辐照度**都有变化**（各自亮度 p95−p5 >
 //                             0.1），可比像素 ≥ 90%。**J2 红时下面的 L1 不许被读成「GI 精度」**。
 //
+// ## bistro 段（`gi_gt_bistro.cpp`；GPU 逐像素直接 GT）
+//
+// proc 的闭式直接臂只对 `fullyModeled` 场景可用。bistro 是 glb 场景，**无 flag 的同一次
+// `gi-gt` 在 proc 段之后**（Engine 已 /quit）另起 bistro 冻结配置的引擎：`POST /readback`
+// 取同帧像素几何 → `POST /gt-direct` 让引擎 `RtGtPixel` 在 GPU 上逐像素算直接辐照度 →
+// 读 `gt_pixel_direct/rt_gt_pixel_direct.bin` → 用**同一套**三线性取样 + `rtgiIrradianceAt`
+// 出 estimator / representation / total。判据 `gi-gt-bistro-inputs` / `-both-alive` 与 proc
+// 同形。🔴 读数边界：探针网格 y≤1.16，高于它的立面 clamp 到顶层——这是读数的一部分，
+// representation/total 含垂直放置，不是纯 SH9 截断。
+//
 // 🔴 **report-only：债-175 的验收百分比仍待 owner 拍板，本仪器不设阈值**。分布行是交付本身。
 //
 // ## 三路分解（债-175 第 ① 步 L1；直接积分 GT 臂住 `gi_gt_direct.cpp`）

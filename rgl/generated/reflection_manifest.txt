@@ -66,7 +66,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
-7587b86d0c538be261c2674396a17514ffb46976  rgl/shaders/rt_gt_pixel.trace.slang
+5232249ae1bb9582f3ee75ea9fc87936d1b34b7f  rgl/shaders/rt_gt_pixel.trace.slang
 c2ce625bfebe42f9f7ff4c46715c9a7297bc173e  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
@@ -128,7 +128,7 @@ dda356e1bccf65d26b2a65fd54f244fa9cba482b  rgl/shaders/model.mesh.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
-7587b86d0c538be261c2674396a17514ffb46976  rgl/shaders/rt_gt_pixel.trace.slang
+5232249ae1bb9582f3ee75ea9fc87936d1b34b7f  rgl/shaders/rt_gt_pixel.trace.slang
 c2ce625bfebe42f9f7ff4c46715c9a7297bc173e  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 8008efd81f33a5f10472361887cdf42c5c98678f  rgl/shaders/rtgi.slang
@@ -156,7 +156,7 @@ cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
-7587b86d0c538be261c2674396a17514ffb46976  rgl/shaders/rt_gt_pixel.trace.slang
+5232249ae1bb9582f3ee75ea9fc87936d1b34b7f  rgl/shaders/rt_gt_pixel.trace.slang
 775744342c665d38c0558b1e642932a894fde132  rgl/shaders/ao.frag.slang
 28e6444c42495cabd13a4cb1f19b1d892bfdcd5f  rgl/shaders/ao_apply.frag.slang
 dc706da86391289ef922df6d0cb910fe9f8d2843  rgl/shaders/cube.frag.slang
@@ -218,7 +218,7 @@ cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
-7587b86d0c538be261c2674396a17514ffb46976  rgl/shaders/rt_gt_pixel.trace.slang
+5232249ae1bb9582f3ee75ea9fc87936d1b34b7f  rgl/shaders/rt_gt_pixel.trace.slang
 775744342c665d38c0558b1e642932a894fde132  rgl/shaders/ao.frag.slang
 28e6444c42495cabd13a4cb1f19b1d892bfdcd5f  rgl/shaders/ao_apply.frag.slang
 dc706da86391289ef922df6d0cb910fe9f8d2843  rgl/shaders/cube.frag.slang
@@ -287,7 +287,7 @@ effbf005ee0fddf5ea1f3ef0be3e952ed6fc4413  rgl/shaders/izb_prime.comp.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
-7587b86d0c538be261c2674396a17514ffb46976  rgl/shaders/rt_gt_pixel.trace.slang
+5232249ae1bb9582f3ee75ea9fc87936d1b34b7f  rgl/shaders/rt_gt_pixel.trace.slang
 3b14cadd4f4931cd8712c4b07f49b24b91914f35  rgl/shaders/rtgi_probe.comp.slang
 9664c654357e898c1f27dc0ef7aa1a16ef025b21  rgl/shaders/rtgi_probe_grid.comp.slang
 74fb34e9dd1c2f86a128fed7f9ee909ae450f9f8  rgl/shaders/stream_fanout.comp.slang
