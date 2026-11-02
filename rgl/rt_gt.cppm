@@ -11,7 +11,9 @@ import vk_resources;
 import vkerror;
 import rt_assembly;  // RtAssembly（TLAS 句柄/实例数的单一出处）
 import rtgi_bake;    // RtgiGridParams（探针网格参数的唯一出处：与烘焙同一份配置/同一份格点函数）
-import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空/命中面两项的落盘与相加载体）
+export import rtgi_probe_grid_types_generated;  // RtgiProbeGridCell（天空/命中面两项的落盘与相加载体）/ RtgiProbeGridColor（逐像素 direct 的实例颜色表）
+export import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（逐像素 direct 的表输入，与天空/命中面同一份契约）
+export import rt_gt_pixel_math;  // GtPixelInput / GtPixelStats / 像素 direct 的纯算术（接口以它们作参数）
 // 🔴 **射线与命中事实的契约一律复用 rtgi_probe，不另造第二份**：本模块的全部判据价值来自
 // "同一批射线、同一份命中契约、两条派发路径"，而"同一批"必须是**调同一份函数**造出来的
 // （`probeRayBasis` + `probeRayAt`），不是"两份实现看起来一样"。`export import` 的理由同
@@ -261,6 +263,14 @@ export class RtGtSky {
 	 */
 	[[nodiscard]] std::span<const RtgiProbeGridCell> cells() const;
 
+	/**
+	 * 上一次 `run` 用的**天空采样表**（GPU 记录，与上传给 shader 的那份同序同值）。
+	 * 逐像素 direct pass 直接吃它——重算一遍会让两条通路用的采样表有分家的可能，而它正是
+	 * "两组方向不混"这条判据的载体。未跑 = 空 span。
+	 * @return 采样表的只读视图（生命周期 = 本对象）
+	 */
+	[[nodiscard]] std::span<const RtGtSkySample> sampleTable() const;
+
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;
@@ -340,6 +350,82 @@ export class RtGtBounce {
 	struct Impl;
 	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
 	std::unique_ptr<Impl> impl;
+};
+
+/**
+ * GT **逐像素直接辐照度**（RPC `/gt-direct` 触发；门 = `rtgi.reference`，装配层门关根本不构造）。
+ *
+ * ## 它算什么
+ * 对每个像素 `(P_rt, N)` 直接积（不经 SH9）：
+ * ```
+ * E = Σ_i sky: miss ? contrib_i·max(0,N·d_i) : 0
+ *   + Σ_j golden: hit ? (4π/R)·ρ(slot_j)·max(0,N·d_j) : 0
+ * ```
+ * `P_rt` = 像素绝对位置 − `RtAssembly::rtOrigin()`（RT 原点空间）；`N` = 世界单位法线。
+ * 天空表与 golden 表**复用** `RtGtSky` / `RtGtBounce` 的同一份数据（不重算，避免分家）。
+ *
+ * ## 生命周期
+ * 由 `runRtGt` 在启动期构造并 `prepare` 一次（上传表 + 建 pipeline/SBT），覆盖整个渲染循环。
+ * 像素/输出 buffer 按**首次 run 的像素数**惰性分配；像素数变化时重建并重写描述符（可重跑）。
+ * 退出时由 `main` 作用域析构；`GtDirectService` 只持非拥有指针，见其注释。
+ */
+export class RtGtPixel {
+   public:
+	/**
+	 * 只存引用与门位，不碰设备（门关态零 Vulkan 调用的落点，同 RtGt / RtGtSky / RtGtBounce）。
+	 * @param device 设备层
+	 * @param resources 资源层
+	 */
+	RtGtPixel(RGL::DeviceContext& device, RGL::Resources& resources);
+	/** 销毁 pipeline / 描述符 / buffer（顺序由 `Impl` 成员声明序承载）。 */
+	~RtGtPixel();
+
+	/** 禁拷贝：持有独占 GPU buffer 与一整套 raii 管线对象。 */
+	RtGtPixel(const RtGtPixel&) = delete;
+	/** 拷贝赋值删除：同上。 */
+	RtGtPixel& operator=(const RtGtPixel&) = delete;
+
+	/**
+	 * 装配一次：上传天空表/方向表/颜色表 → 建 RT pipeline / 描述符 / SBT。只能调一次。
+	 * @param skySamples 天空采样表（= `RtGtSky::sampleTable()`，同一份数据）
+	 * @param dirs 均匀 golden 方向表（与命中面项同序）
+	 * @param colors 实例颜色表（下标 = TLAS 实例数组下标）
+	 * @param tlas 已 `buildTlas` 的装配表（句柄存下，供后续每次 run 写描述符）
+	 * @return 成功 = 可接受 `run`；Error = 门关 / 表为空 / 管线或分配失败
+	 */
+	[[nodiscard]] std::expected<void, Error> prepare(std::span<const RtGtSkySample> skySamples,
+		std::span<const RtGtDirection> dirs, std::span<const RtgiProbeGridColor> colors,
+		const RtAssembly& tlas);
+
+	/**
+	 * 跑一次：上传像素位置/法线 → `vkCmdTraceRaysKHR`（width=pixelCount,height=1,depth=1）→
+	 * 读回 → 落 `gt_pixel_direct/rt_gt_pixel_direct.bin` → 返回统计。
+	 * @param input 像素输入（RT 原点空间位置 + 世界法线；见 `GtPixelInput`）
+	 * @return 统计（像素数 / 有限性 / 亮度区间 / 耗时 / 文件路径）；Error = 未 prepare / 输入非法 / 提交失败
+	 */
+	[[nodiscard]] std::expected<GtPixelStats, Error> run(const GtPixelInput& input);
+
+   private:
+	/** 全部成员（buffer、raii 管线对象、统计）住实现分区。 */
+	struct Impl;
+	/** 实现分区容器（不完整类型 + 出线构造/析构 = 标准 pImpl）。 */
+	std::unique_ptr<Impl> impl;
+};
+
+/**
+ * `/gt-direct` 的 registry 服务（只读、**非拥有**指针）。
+ *
+ * ## 生命周期（🔴 别留悬空）
+ * 由 `runRtGt` 在 `rtGtPixel` emplace 之后写入 registry ctx（`available = true`）。指针指向
+ * `main` 作用域的 `std::optional<RtGtPixel>`；RPC 只在渲染循环内（帧边界 tick）解引用它。
+ * 声明序：`registry` 先于 `rtGtPixel` 声明 ⟹ 退出时 registry 后销毁，服务里的指针在
+ * **渲染循环结束后**才变成悬空；那时 `DebugRpcServer` 已先于 `rtGtPixel` 析构，不再有 tick，
+ * 且本服务析构是平凡的（不 dereference）⟹ 不构成 UAF。门关态服务根本不被 emplace。
+ */
+export struct GtDirectService {
+	RtGtPixel* pixel = nullptr;      ///< 非拥有指针（生命周期 = main 的 optional）
+	glm::dvec3 rtOrigin{0.0};        ///< GT 的 RT 原点（绝对层；像素位置换算用）
+	bool available = false;          ///< false = 门关 / 未装配（RPC 据此回 400）
 };
 
 }  // namespace RGL

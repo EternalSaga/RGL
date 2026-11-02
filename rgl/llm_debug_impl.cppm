@@ -393,6 +393,17 @@ std::expected<nlohmann::json, Error> writeOneRawAttachment(const Renderer::Frame
 	if (!parsed)
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("llm_debug: encoded raw image '{}' failed self-parse", cap.attachmentName)});
+	// /gt-direct 的输入缓存：在**已经拿到 payload** 的这一跳拷一份，避免消费方再回读磁盘
+	// （理由见 RawCaptureOutput 字段注释）。位置/法线按 kRawReadbackAttachments 的固定顺序取。
+	if (cap.attachmentName == kRawReadbackAttachments[1] ||
+		cap.attachmentName == kRawReadbackAttachments[2]) {
+		const auto* base = encoded.data() + kRawImageHeaderBytes;
+		auto& dst = cap.attachmentName == kRawReadbackAttachments[1] ? out.positionPayload
+		                                                           : out.normalPayload;
+		dst.assign(base, base + parsed->payloadBytes);
+		out.width = parsed->width;
+		out.height = parsed->height;
+	}
 	const std::string stem = std::string(prefix) + cap.attachmentName;
 	const std::filesystem::path binPath = dir / (stem + ".bin");
 	const std::filesystem::path pngPath = dir / (stem + ".png");

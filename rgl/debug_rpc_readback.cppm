@@ -38,6 +38,14 @@ export struct ReadbackSession {
 	std::optional<RpcResponder> pending;  ///< 在途请求（兑现后清）
 	std::string dir;                      ///< 输出目录（相对 CWD）
 	std::string prefix = "raw_";          ///< 文件名前缀
+
+	// ── `/gt-direct` 的输入缓存（最近一次成功 /readback 的产物）──
+	std::vector<uint8_t> positionPayload;  ///< gbuffer_position payload（去 64B 容器头）
+	std::vector<uint8_t> normalPayload;    ///< gbuffer_normal payload（去 64B 容器头）
+	uint32_t width = 0;                    ///< 捕获宽
+	uint32_t height = 0;                   ///< 捕获高
+	std::array<double, 3> renderOrigin{};  ///< 那一帧的渲染原点（绝对层）
+	bool cached = false;                   ///< true = 上述缓存可用（`/gt-direct` 的前置）
 };
 
 /** @return true = 已有一条 /readback 在途。 */
@@ -141,6 +149,15 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 		rpcReject(responder, 500, out.error().message);
 		return;
 	}
+	// 缓存像素几何给 `/gt-direct`（同一帧的渲染原点 + position/normal payload）。失败不成缓存：
+	// 没有几何就不是"可用的前置"，`/gt-direct` 据此回 400 而不是拿半份数据去追。
+	session.positionPayload = std::move(out->positionPayload);
+	session.normalPayload = std::move(out->normalPayload);
+	session.width = out->width;
+	session.height = out->height;
+	session.renderOrigin = meta.renderOrigin;
+	session.cached = !session.positionPayload.empty() && !session.normalPayload.empty() &&
+		session.width > 0u && session.height > 0u;
 	responder.resolve(200, rpcOk({{"ok", true},
 		{"frame", static_cast<uint32_t>(meta.frame)},
 		{"files", out->files}, {"pngs", out->pngs}, {"manifest", out->manifest}}).body.dump());

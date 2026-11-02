@@ -89,6 +89,7 @@ struct RtGtSky::Impl {
 	uint32_t probes = 0;   ///< 上一次 run 的探针数（`probeCount()` 读；未跑 = 0）
 	uint32_t samples = 0;  ///< 上一次 run 的每探针样本数（诊断；未跑 = 0）
 	std::vector<RtgiProbeGridCell> lastCells;  ///< 上一次 run 的含遮挡天空 cell（命中面项相加用）
+	std::vector<RtGtSkySample> lastSamples;    ///< 上一次 run 的采样表（逐像素 direct 复用同一份）
 	bool initialized = false;  ///< buffer/描述符/pipeline 是否已建（第二次 run 直接拒）
 
 	/**
@@ -394,6 +395,10 @@ std::span<const RtgiProbeGridCell> RtGtSky::cells() const {
 	return impl->lastCells;
 }
 
+std::span<const RtGtSkySample> RtGtSky::sampleTable() const {
+	return impl->lastSamples;
+}
+
 /** CPU 侧一次天空项运行的全部输入（纯数据；`run` 的编排只吃它的产物）。 */
 struct GtSkyCpuInputs {
 	std::vector<SkySample> batches;         ///< 采样表（GPU 记录与 CPU 对照共用同一张）
@@ -498,6 +503,7 @@ std::expected<void, Error> RtGtSky::run(const RtGtSkyInput& input, const RtAssem
 		const GtSkyStats stats = analyzeGtSkyCells(readback->cells, readback->unocc, cpu->cpuRef);
 		const GtSkyReplayStats replay =
 			replayGtSkyCells(cpu->batches, readback->hitInst, self.probes, readback->cells);
+		self.lastSamples = cpu->sampleRecs;  // 逐像素 direct 复用同一份表（不重算 ⟹ 不会分家）
 		self.initialized = true;
 		std::vector<float> analyticFlat;
 		analyticFlat.reserve(27);

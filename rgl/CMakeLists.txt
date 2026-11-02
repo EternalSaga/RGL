@@ -178,6 +178,9 @@ rgl_shader(rt_gt_sky.trace RT_GT_SKY_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
 # RTGI GT 刀 6-C：命中面项（单次弹射；均匀 golden 方向 + baseColor 常数发射面）。与烘焙同
 # 方向/同颜色/同归一化，差别只有派发路径（TraceRay vs TraceRayInline）。
 rgl_shader(rt_gt_bounce.trace RT_GT_BOUNCE_SPV rt_gt_sky rtgi_probe_grid sh9)
+# RTGI GT 逐像素直接辐照度（RPC /gt-direct 触发）：一线程一像素，天空表 + golden 表两组
+# 方向分别累加，输出 3×float（不经 SH9）。契约复用 rt_gt_sky（含新增 RtGtPixelDirect）。
+rgl_shader(rt_gt_pixel.trace RT_GT_PIXEL_TRACE_SPV rt_gt_sky rtgi_probe_grid sh9)
 
 # tinygltf_impl.cpp：tinygltf C++ API 实现 TU（v3 非 header-only，见该文件头注释）。
 # 曾用 -O0（-O2 下编译吃内存，24 并发时打爆 swap）；2026-09-02 用户调整内存/显存
@@ -290,6 +293,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_context.cppm"
@@ -410,6 +414,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_shared.cppm"      # GT 6-A/6-B 共用原语分区 :shared（显存分配 / binding 号查表 / barrier）——缝 = 两条通路都会用到的同一份实现
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky.cppm"         # RTGI GT 刀 6-B：探针天空项（确定性分层逆 CDF + 遮挡；要 VkDevice → rlgfx）。四份 bin 与两条自证
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_bounce.cppm"      # RTGI GT 刀 6-C：命中面项（单次弹射，均匀 golden 方向；要 VkDevice → rlgfx）。与天空项相加 = 一期总传输
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pixel.cppm"       # RTGI GT 逐像素 direct 实施分区 :pixel（RPC /gt-direct 帧边界触发；要 VkDevice → rlgfx）。像素/输出 buffer 按像素数惰性分配，可重跑
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_sky_math.cppm"    # 同上：不碰设备的打包/收窄/自洽统计（纯算术，判据 = tests/test_rt_gt_sky.cppm）
 )
 
@@ -485,6 +490,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_claim.cppm"  # 请求认领阶段（查表 + 方法核对 + 形状闸）自 debug_rpc_exec_impl 拆出：它是纯分类前半段（无运行期状态），与分发/跨帧编排不同职责；拆前分发宿主被 /readback 一条路由顶过 500 行红线
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_camera.cppm"  # 相机协议（姿态 JSON + /camera 套用）：/state 与 /camera 共用一份编码；拆的判据 = 只吃 Camera/请求体，不碰 Renderer 与 pending 会话
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_readback.cppm"  # /readback 会话 + 跨帧两步（拆的判据 = 生命周期只在收单→帧边界，且四种职责挤进分发宿主会顶破 500 行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_gt_direct.cppm"  # /gt-direct 会话 + 帧边界执行（读上一次 /readback 缓存 → 渲染线程跑 RtGtPixel；HTTP 线程不碰 Vulkan）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_capabilities.cppm"  # 能力观测批 1：/state.capabilities 纯函数（编译图 + rtBuilt → JSON，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_decorate.cppm"  # 能力观测批 4：/decorate 探针纯逻辑（refusedAt 词表 + 分类 + 快照差异，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/llm_debug.cppm"

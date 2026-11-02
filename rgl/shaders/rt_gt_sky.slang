@@ -50,3 +50,13 @@ struct RtGtDirection
     float y;  // @4
     float z;  // @8
 };
+
+/// 逐像素**直接辐照度**（12B，3×float RGB）。GT 的逐像素 direct pass（`rt_gt_pixel.trace.slang`）
+/// 输出元素：每像素 `E = 天空有效样本 + 命中面有效样本`（见该文件头）。与 27×float 的
+/// `RtgiProbeGridCell` 刻意不同：这是**像素域**的一次性 GT，不经 SH9。
+struct RtGtPixelDirect
+{
+    float r;  // @0
+    float g;  // @4
+    float b;  // @8
+};

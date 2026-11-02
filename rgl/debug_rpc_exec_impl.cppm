@@ -31,6 +31,8 @@ import vk_swapchain;  // B2-4③′：/resize 经 Renderer::getSwapchainRef 调 
 import llm_debug;    // writeCapturePng（/shot 落盘，同 main 的 llm 截图出口）
 import runtime_config;  // LlmDebugConfig（writeCapturePng 入参，只需 file 字段）
 import debug_rpc_readback;  // /readback 会话 + 跨帧两步（拆出 = 分发宿主的行数红线）
+import debug_rpc_gt_direct;  // /gt-direct 会话 + 帧边界执行（读 /readback 缓存，渲染线程跑 RT）
+import rt_gt;                // GtDirectService（registry ctx 的非拥有服务指针）
 
 namespace RGL {
 
@@ -59,6 +61,8 @@ struct RpcWiring {
 	std::optional<RpcResponder> pendingShot;  // 在途 /shot（跨帧响应句柄）
 	// ── /readback：同帧原始多附件回读（与 /shot、/shotburst 三方互斥）──
 	ReadbackSession readback;  // 会话状态本体在 debug_rpc_readback（寿命 = 收单→帧边界结算）
+	// ── /gt-direct：读上一次 /readback 缓存，在帧边界跑逐像素 GT（HTTP 线程不碰 Vulkan）──
+	GtDirectSession gtDirect;  // 会话状态本体在 debug_rpc_gt_direct
 	// ── /shotburst（批 12.6 T4）：连续 N 帧一次性采集 ──
 	// 为什么必须有它：`/shot` 是「帧首收单、本帧回读」，两次 HTTP 之间引擎自由跑帧，
 	// 跨了几帧**看墙钟时序** ⟹ 时域差分（相邻帧差）测的其实是随机相位窗，不可复现。
@@ -596,6 +600,10 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 			rpcHandleReadback(w.readback, w.llmActive, w.pendingShot.has_value(),
 				w.pendingBurst.has_value(), body, responder, w.renderer);
 			return;
+		case RpcRouteId::gtDirect:  // 读 /readback 缓存，帧边界执行（句柄按值交出）
+			rpcHandleGtDirect(w.gtDirect, w.readback,
+				w.registry.ctx().find<GtDirectService>(), responder);
+			return;
 		case RpcRouteId::shotburst:  // 同上，整批交齐才兑现
 			rpcHandleShotBurst(w, body, responder);
 			return;
@@ -646,6 +654,11 @@ std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTabl
 		++wiring->frame;
 		rpcSettleShot(*wiring);
 		rpcSettleReadback(wiring->readback, wiring->registry, wiring->renderer, wiring->frame);
+		// /gt-direct：在**渲染线程**帧边界执行（同步跑一次 RT）。排在本 tick 的 poll 之前 ⟹
+		// 本 tick 收的单下个 tick 执行，且执行时 readback 缓存已由上面的结算更新。
+		rpcSettleGtDirect(wiring->gtDirect, wiring->readback,
+			wiring->registry.ctx().find<GtDirectService>(),
+			wiring->registry.ctx().get<Camera>().farPlane, wiring->frame);
 		rpcSettleDecorate(wiring->renderer, wiring->decorate);  // 批 4：读上一帧安全点的事务结果定案
 		rpcTickPassToggle(*wiring);  // B2-5：逐帧翻转在**帧边界**推进（HTTP 驱动做不到逐帧）
 		raw->poll();

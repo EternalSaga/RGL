@@ -191,23 +191,36 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtBouncePush, sampleCount) == 4);
 	CHECK(offsetof(RtGtBouncePush, instanceCount) == 8);
 	CHECK(offsetof(RtGtBouncePush, tMax) == 12);
+
+	// ── rt_gt_pixel.trace.slang `struct RtGtPixelPush { uint pixelCount; uint skySampleCount;
+	//      uint bounceSampleCount; uint instanceCount; float tMax; }`（GT 逐像素 direct）──
+	// 期望值 = 声明序 + scalar layout 手算：五个 4B 字段紧排 0/4/8/12/16，总 20。
+	// 与 RtGtBouncePush（四个字段、tMax 在 12）差一个中间字段 ⟹ 谁把两枚 push 互抄，sizeof
+	// 或 tMax 偏移当场红。
+	CHECK(sizeof(RtGtPixelPush) == 20);
+	CHECK(offsetof(RtGtPixelPush, pixelCount) == 0);
+	CHECK(offsetof(RtGtPixelPush, skySampleCount) == 4);
+	CHECK(offsetof(RtGtPixelPush, bounceSampleCount) == 8);
+	CHECK(offsetof(RtGtPixelPush, instanceCount) == 12);
+	CHECK(offsetof(RtGtPixelPush, tMax) == 16);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 13 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 14 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 13 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// 14 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
 	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush（刀 6-A），第 12 枚 =
 	//  rt_gt_sky.trace.slang 的 RtGtSkyPush（刀 6-B），第 13 枚 =
-	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C））。
-	// 变异红线 ②：那条名单少一行 → 这里变 12 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 13);
+	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C），第 14 枚 =
+	//  rt_gt_pixel.trace.slang 的 RtGtPixelPush（逐像素 direct））。
+	// 变异红线 ②：那条名单少一行 → 这里变 13 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 14);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 13);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 14);
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

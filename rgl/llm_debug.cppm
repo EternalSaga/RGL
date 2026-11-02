@@ -46,11 +46,22 @@ export struct RawCaptureMeta {
 	uint64_t frame = 0;                    ///< 实际落帧
 };
 
-/** 一次原始回读落盘的产物路径（绝对路径）。 */
+/** 一次原始回读落盘的产物路径（绝对路径）+ 供 `/gt-direct` 直接消费的 payload。 */
 export struct RawCaptureOutput {
 	std::vector<std::string> files;   ///< .bin 绝对路径，顺序 = kRawReadbackAttachments
 	std::vector<std::string> pngs;    ///< .png 绝对路径，同序
 	std::string manifest;             ///< manifest.json 绝对路径
+	/**
+	 * `gbuffer_position` / `gbuffer_normal` 的 **payload**（去 64B 容器头）。
+	 *
+	 * 为什么在落盘时顺手拷一份而不是让消费方回读磁盘：`/gt-direct` 在**帧边界**同步执行，
+	 * 多一次磁盘往返既无意义又让"缓存"依赖文件系统时序；捕获产物本来就在手里。
+	 * 两者顺序与 `files` / `kRawReadbackAttachments` 同源（position 第 2、normal 第 3）。
+	 */
+	std::vector<uint8_t> positionPayload;
+	std::vector<uint8_t> normalPayload;
+	uint32_t width = 0;   ///< 捕获宽（位置/法线同尺寸）
+	uint32_t height = 0;  ///< 捕获高
 };
 
 /**

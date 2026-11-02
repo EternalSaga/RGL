@@ -572,6 +572,9 @@ int main() {
 		// RTGI GT 刀 6-C：命中面项（单次弹射）。生命周期红线同 rtGtSky：九块 GPU buffer + 一套 RT
 		// 管线对象，声明覆盖到渲染结束、晚于 rtAssembly。
 		std::optional<RtGtBounce> rtGtBounce;
+		// GT 逐像素直接辐照度（RPC /gt-direct 的 GPU 端）：表 + 一套 RT 管线对象，声明覆盖到渲染
+		// 结束、晚于 rtAssembly。门关 = 恒空 optional（runRtGt 内判门）；服务只持非拥有指针。
+		std::optional<RtGtPixel> rtGtPixel;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -676,8 +679,8 @@ int main() {
 		// 零命令，判门在 runRtGt 内，本行因此**不带 if**——main() 的认知复杂度已贴上限，而这条线本来
 		// 就该由这条路的入口自己守）。🔴 时序 = buildSceneTlas 之后（GT 吃 TLAS 句柄）；排在刀 4
 		// 探针之后是刻意的（两份 hits 落盘与两行汇总同序进日志，对拍时并排读；两者互不依赖）。
-		runRtGt(rtGt, rtGtSky, rtGtBounce, vkDevice, vkResources, rtAssembly, registry, assetTable,
-			configs.runtime, configs.scene);
+		runRtGt(rtGt, rtGtSky, rtGtBounce, rtGtPixel, vkDevice, vkResources, rtAssembly, registry,
+			assetTable, configs.runtime, configs.scene);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

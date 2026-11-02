@@ -206,6 +206,21 @@ return {
             } },
         },
         {
+            id = "gtDirect", method = "POST", path = "/gt-direct", timeout_ms = 120000,
+            summary = "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）",
+            -- 无 request 段 = 一个字段都不收（POST 带任何键 = 未知字段 400）。输出路径固定
+            -- `gt_pixel_direct/rt_gt_pixel_direct.bin`（不 flag 化：判据要读固定文件）。
+            -- 前置：没有 /readback 缓存 / rtgi.reference 关（RtGtPixel 未构造）→ 400。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "frame", kind = "uint32", note = "执行时刻的帧计数（帧边界 tick）" },
+                { name = "width", kind = "uint32", note = "像素宽（来自 /readback 容器头）" },
+                { name = "height", kind = "uint32", note = "像素高" },
+                { name = "pixels", kind = "uint32", note = "计算的像素数 = width*height" },
+                { name = "file", kind = "string", note = "rt_gt_pixel_direct.bin 的绝对路径（头 32B：magic RGLGTD1 / version / width / height / pixelCount / payloadBytes；payload = pixelCount×3 float）" },
+            } },
+        },
+        {
             id = "shotburst", method = "POST", path = "/shotburst", timeout_ms = 120000,
             summary = "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）",
             -- 这六条文案是**行为契约**：tests/test_burst_protocol.cppm 逐条钉住"九条反向输入

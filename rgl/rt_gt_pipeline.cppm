@@ -60,6 +60,8 @@ constexpr const char* kGtSpvPath = "generated_shaders/rt_gt.trace.spv";
 constexpr const char* kGtSkySpvPath = "generated_shaders/rt_gt_sky.trace.spv";
 /** GT 命中面项（刀 6-C，单次弹射）的 SPV 路径。 */
 constexpr const char* kGtBounceSpvPath = "generated_shaders/rt_gt_bounce.trace.spv";
+/** GT 逐像素直接辐照度（RPC /gt-direct）的 SPV 路径。 */
+constexpr const char* kGtPixelSpvPath = "generated_shaders/rt_gt_pixel.trace.spv";
 
 // 三个入口名（🔴 与 `rt_gt.trace.slang` 的函数名逐字一致）。名字写错**不会**编译失败，也大概率
 // 不会在 vkCreateRayTracingPipelinesKHR 处报错——VVL 会报（"entry point not found"），而门关态
@@ -77,6 +79,11 @@ constexpr const char* kGtSkyEntryClosestHit = "gtSkyClosestHit";
 constexpr const char* kGtBounceEntryRaygen = "main";
 constexpr const char* kGtBounceEntryMiss = "gtBounceMiss";
 constexpr const char* kGtBounceEntryClosestHit = "gtBounceClosestHit";
+
+// GT 逐像素 direct 的三入口名，同上：与 `rt_gt_pixel.trace.slang` 逐字一致。
+constexpr const char* kGtPixelEntryRaygen = "main";
+constexpr const char* kGtPixelEntryMiss = "gtPixelMiss";
+constexpr const char* kGtPixelEntryClosestHit = "gtPixelClosestHit";
 
 /** 一条 RT 管线的三入口名（两条通路共用 `makeGtPipelineImpl` 的参数）。 */
 struct GtRtEntries {
@@ -186,6 +193,25 @@ vk::raii::DescriptorSetLayout makeGtBounceSetLayout(const vk::raii::Device& dev,
 	return makeGtSetLayoutImpl(dev, specs);
 }
 
+/**
+ * 逐像素 direct 的七枚：AS + 天空表 + golden 方向表 + 颜色表 + 像素位置 + 像素法线 + 输出。
+ * 顺序刻意与 shader 的 binding 声明同序（号仍由 `gtBindingNumber` 现查，顺序只影响本函数
+ * 的实参可读性）。
+ */
+vk::raii::DescriptorSetLayout makeGtPixelSetLayout(const vk::raii::Device& dev, uint32_t asBinding,
+	uint32_t skyBinding, uint32_t dirsBinding, uint32_t colorsBinding, uint32_t posBinding,
+	uint32_t normalBinding, uint32_t outBinding) {
+	const std::array<std::pair<uint32_t, vk::DescriptorType>, 7> specs{{
+		{asBinding, vk::DescriptorType::eAccelerationStructureKHR},
+		{skyBinding, vk::DescriptorType::eStorageBuffer},
+		{dirsBinding, vk::DescriptorType::eStorageBuffer},
+		{colorsBinding, vk::DescriptorType::eStorageBuffer},
+		{posBinding, vk::DescriptorType::eStorageBuffer},
+		{normalBinding, vk::DescriptorType::eStorageBuffer},
+		{outBinding, vk::DescriptorType::eStorageBuffer}}};
+	return makeGtSetLayoutImpl(dev, specs);
+}
+
 /** 刀 6-B/C 的六枚：AS + 采样表 + 探针坐标 + 遮挡 cell + 自证 cell + 逐样本命中事实。 */
 vk::raii::DescriptorSetLayout makeGtSkySetLayout(const vk::raii::Device& dev, uint32_t asBinding,
 	uint32_t samplesBinding, uint32_t probesBinding, uint32_t cellsBinding,
@@ -263,6 +289,11 @@ vk::raii::ShaderModule makeGtBounceShaderModule(const vk::raii::Device& dev) {
 	return makeGtShaderModuleFrom(dev, kGtBounceSpvPath, "rtgt bounce");
 }
 
+/** 逐像素 direct：`rt_gt_pixel.trace.spv`。 */
+vk::raii::ShaderModule makeGtPixelShaderModule(const vk::raii::Device& dev) {
+	return makeGtShaderModuleFrom(dev, kGtPixelSpvPath, "rtgt pixel");
+}
+
 /**
  * pipeline layout：1 枚 set layout + 一段 push constant range（覆盖 `RtGtTracePush` 全部 12 字节）。
  * stageFlags 取 `eRaygenKHR`——`push` 只在 raygen 里读（hit 入口不碰它），range 的 stage 位写宽
@@ -298,6 +329,12 @@ vk::raii::PipelineLayout makeGtSkyPipelineLayout(const vk::raii::Device& dev,
 vk::raii::PipelineLayout makeGtBouncePipelineLayout(const vk::raii::Device& dev,
 	const vk::raii::DescriptorSetLayout& setLayout) {
 	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtBouncePush)));
+}
+
+/** 逐像素 direct：push range 覆盖 `RtGtPixelPush`（4 个 uint + 1 个 float，20B）。 */
+vk::raii::PipelineLayout makeGtPixelPipelineLayout(const vk::raii::Device& dev,
+	const vk::raii::DescriptorSetLayout& setLayout) {
+	return makeGtPipelineLayoutImpl(dev, setLayout, static_cast<uint32_t>(sizeof(RtGtPixelPush)));
 }
 
 /**
@@ -377,6 +414,13 @@ vk::raii::Pipeline makeGtBouncePipeline(const vk::raii::Device& dev,
 	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout) {
 	return makeGtPipelineImpl(dev, shaderModule, layout,
 		GtRtEntries{kGtBounceEntryRaygen, kGtBounceEntryMiss, kGtBounceEntryClosestHit});
+}
+
+/** 逐像素 direct：`rt_gt_pixel.trace.spv` 的三入口（同上）。 */
+vk::raii::Pipeline makeGtPixelPipeline(const vk::raii::Device& dev,
+	const vk::raii::ShaderModule& shaderModule, const vk::raii::PipelineLayout& layout) {
+	return makeGtPipelineImpl(dev, shaderModule, layout,
+		GtRtEntries{kGtPixelEntryRaygen, kGtPixelEntryMiss, kGtPixelEntryClosestHit});
 }
 
 /** 一段 SBT 的三件（组号 + 归因名 + 那块 buffer 的引用）；只为让 prepare 里三次调用写成一个循环。 */

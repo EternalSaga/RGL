@@ -35,6 +35,7 @@ export enum class RpcRouteId {
     param,
     shot,
     readback,
+    gtDirect,
     shotburst,
     resize,
     pass,
@@ -239,6 +240,10 @@ inline constexpr std::array<RpcFieldDef, 2> kRequestFields_readback{
     RpcFieldDef{.name = rpc_field::readback::prefix, .kind = RpcFieldKind::string, .error = "'prefix' must be a string", },
 };
 
+/** `/gt-direct` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_gtDirect{
+};
+
 /** `/shotburst` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
 inline constexpr std::array<RpcFieldDef, 6> kRequestFields_shotburst{
     RpcFieldDef{.name = rpc_field::shotburst::n, .kind = RpcFieldKind::integer, .required = true, .minValue = 1, .maxValue = 1024, .error = "'n' must be an integer in [1, 1024]", },
@@ -285,13 +290,14 @@ export struct RpcRouteDef {
 };
 
 /** 全部端点（注册顺序与 `GET /` 回包顺序 = 本表顺序 = schema 记录顺序）。 */
-export inline constexpr std::array<RpcRouteDef, 11> kRpcRoutes{
+export inline constexpr std::array<RpcRouteDef, 12> kRpcRoutes{
     RpcRouteDef{RpcRouteId::routes, RpcRouteMethod::get, "GET", "/", "路由与能力发现（frame = 装配态帧计数，纯观测）", 2000u, false, kRequestFields_routes},
     RpcRouteDef{RpcRouteId::state, RpcRouteMethod::get, "GET", "/state", "相机姿态 + 全部参数页 + 渲染/图/能力段快照（label 发现面）", 2000u, false, kRequestFields_state},
     RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::post, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
     RpcRouteDef{RpcRouteId::param, RpcRouteMethod::post, "POST", "/param", "按 label 写一个面板参数（page/material 可选寻址）", 2000u, false, kRequestFields_param},
     RpcRouteDef{RpcRouteId::shot, RpcRouteMethod::post, "POST", "/shot", "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）", 10000u, false, kRequestFields_shot},
     RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::post, "POST", "/readback", "同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）", 30000u, false, kRequestFields_readback},
+    RpcRouteDef{RpcRouteId::gtDirect, RpcRouteMethod::post, "POST", "/gt-direct", "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）", 120000u, false, kRequestFields_gtDirect},
     RpcRouteDef{RpcRouteId::shotburst, RpcRouteMethod::post, "POST", "/shotburst", "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）", 120000u, false, kRequestFields_shotburst},
     RpcRouteDef{RpcRouteId::resize, RpcRouteMethod::post, "POST", "/resize", "headless 改交换链尺寸（冒烟用；窗口模式出声拒）", 2000u, false, kRequestFields_resize},
     RpcRouteDef{RpcRouteId::pass, RpcRouteMethod::post, "POST", "/pass", "pass 级动态开关（复合事务的安全点入口；toggle_frames = 逐帧翻转）", 2000u, true, kRequestFields_pass},
@@ -300,7 +306,7 @@ export inline constexpr std::array<RpcRouteDef, 11> kRpcRoutes{
 };
 
 /** 端点条数（消费 = 注册循环的日志读数与单测的覆盖锚）。 */
-export inline constexpr size_t kRpcRouteCount = 11;
+export inline constexpr size_t kRpcRouteCount = 12;
 
 /**
  * 按路径查路由身份。

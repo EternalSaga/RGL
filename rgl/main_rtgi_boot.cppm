@@ -26,8 +26,10 @@ import scene_context;  // MeshRef / MaterialRef / Transform / Camera / NextObjec
 import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
 import rt_assembly;    // RtAssembly / BlasInput / TlasInstanceDesc
 import rtgi_probe;     // RtgiProbe / RtgiProbeInput
-import rt_gt;          // RtGt / RtGtInput / RtGtSkyInput / RtGtBounceInput
-import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams
+import rt_gt;          // RtGt / RtGtInput / RtGtSkyInput / RtGtBounceInput / RtGtPixel / GtDirectService
+import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 direct 的表打包）
+import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素契约）
+import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
 import camera;
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
 import runtime_config;
@@ -198,9 +200,10 @@ RtgiGridParams gridParamsFrom(const RuntimeConfig& runtime, const glm::dvec3& or
  * 因此可比，而 GT 用的是重要性采样、烘焙用的是均匀 golden 序列——同一个预算下的两条独立求积。
  */
 void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
-	std::optional<RtGtBounce>& bounce, RGL::DeviceContext& device, RGL::Resources& resources,
-	const RtAssembly& rtAssembly, entt::registry& rg, const AssetTable& assets,
-	const RuntimeConfig& runtime, const SceneConfig& scene) {
+	std::optional<RtGtBounce>& bounce, std::optional<RtGtPixel>& pixel,
+	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime,
+	const SceneConfig& scene) {
 	// 门关：直接返回，两个 optional 都保持空 ⟹ 本条路上零构造零分配零命令（三枚出厂截图锚逐位
 	// 不变的构造性保证，不是"执行了但没效果"）。
 	if (!device.rtPipelineEnabled())
@@ -245,15 +248,32 @@ void runRtGt(std::optional<RtGt>& gt, std::optional<RtGtSky>& sky,
 	// ── 刀 6-C：命中面项（同一个门/TLAS；颜色表与烘焙同一份）→ 与天空相加落 rt_gt_cells.bin ──
 	if (!bounce)
 		bounce.emplace(device, resources);
+	const std::vector<glm::vec3> instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets);
 	const RtGtBounceInput bounceInput{
 		.params = gridParamsFrom(runtime, rtOrigin),
-		.instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets),
+		.instanceColors = instanceColors,  // 拷贝一份：下面逐像素 direct 的颜色表与它同源
 		.samplesPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,
 		.tMax = camera.farPlane,
 	};
 	if (auto ran = bounce->run(bounceInput, rtAssembly, sky->cells()); !ran)
 		throw std::runtime_error(fmt::format("rtgt bounce: 命中面项运行失败：{}",
 			ran.error().describe()));
+	// ── 逐像素 direct（RPC /gt-direct 的 GPU 端）：表与上面两项同源，只上传一次 ──
+	if (!pixel)
+		pixel.emplace(device, resources);
+	const uint32_t sampleCount = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier;
+	std::vector<glm::vec3> goldenDirs(sampleCount);
+	for (uint32_t i = 0; i < sampleCount; ++i)
+		goldenDirs[i] = gridGoldenRay(i);
+	const auto dirRecs = packGtDirections(goldenDirs);
+	const auto colorRecs = packGtBounceColors(instanceColors);
+	if (auto prepared = pixel->prepare(sky->sampleTable(), dirRecs, colorRecs, rtAssembly);
+		!prepared)
+		throw std::runtime_error(fmt::format("rtgt pixel: 逐像素 direct 装配失败：{}",
+			prepared.error().describe()));
+	// 服务只持非拥有指针：rtGtPixel 住 main 作用域、覆盖渲染循环（见 GtDirectService 注释）。
+	rg.ctx().insert_or_assign<GtDirectService>(
+		GtDirectService{.pixel = &*pixel, .rtOrigin = rtOrigin, .available = true});
 }
 
 /**

@@ -114,6 +114,20 @@
   - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序
   - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）
 
+### `POST /gt-direct`
+
+从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）
+
+- 超时：120000 ms
+- 请求字段：**一个都不收**（任何请求键 → 400；空对象 `{}` 或无 body 可以）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `frame`（uint32）执行时刻的帧计数（帧边界 tick）
+  - `width`（uint32）像素宽（来自 /readback 容器头）
+  - `height`（uint32）像素高
+  - `pixels`（uint32）计算的像素数 = width*height
+  - `file`（string）rt_gt_pixel_direct.bin 的绝对路径（头 32B：magic RGLGTD1 / version / width / height / pixelCount / payloadBytes；payload = pixelCount×3 float）
+
 ### `POST /shotburst`
 
 连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）

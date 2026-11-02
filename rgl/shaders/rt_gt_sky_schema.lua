@@ -47,5 +47,15 @@ return {
                 { name = "z", type = "float", offset = 8 },
             },
         },
+        -- 逐像素直接辐照度：3 个标量 float（RGB），12B 零 padding（像素 direct pass 的输出）。
+        {
+            name = "RtGtPixelDirect",
+            stride = 12,
+            attributes = {
+                { name = "r", type = "float", offset = 0 },
+                { name = "g", type = "float", offset = 4 },
+                { name = "b", type = "float", offset = 8 },
+            },
+        },
     },
 }
