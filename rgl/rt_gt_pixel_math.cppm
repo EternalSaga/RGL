@@ -23,7 +23,7 @@ export module rt_gt_pixel_math;
 import rlstd;
 import vkerror;
 import coordinate_rebase;                 // toRelative：全仓唯一「绝对 → 相对」减法
-import rt_gt_sky_types_generated;         // RtGtSkyProbe / RtGtDirection / RtGtPixelDirect
+import rt_gt_sky_types_generated;         // RtGtSkyProbe / RtGtDirection / RtGtPixelDirect / RtGtPixelDirectRgba
 
 namespace RGL {
 
@@ -149,6 +149,25 @@ export std::expected<GtPixelInput, Error> decodeGtPixelInput(
 /** 一枚像素的三通道均值亮度（只作统计口径，不参与任何物理定义）。 */
 export inline double gtPixelLuminance(const RtGtPixelDirect& p) {
 	return (static_cast<double>(p.r) + static_cast<double>(p.g) + static_cast<double>(p.b)) / 3.0;
+}
+
+/**
+ * GPU out（16B `RtGtPixelDirectRgba`）→ 落盘 payload（12B `RtGtPixelDirect`）的**读回边界收窄**。
+ *
+ * 存在的理由 = 两份布局各自服务两个消费者（契约 → rt_gt_sky.slang）：GPU buffer 必须 16B/像素
+ * 才拷得进 RGBA32F 屏幕纹理（`vkCmdCopyBufferToImage` 按块大小紧排），而
+ * `rt_gt_pixel_direct.bin` 是 3 float/像素（工具/A-B 已消费的落盘契约，不许动）。逐分量**原值
+ * 拷贝**（无舍入、无色彩变换），第 4 分量（恒 0）丢弃——失效形态只有"拷错分量/拷漏像素"，
+ * 判据 = tests/test_rt_gt_pixel.cppm（逐像素 r/g/b 保真 + 长度 + 空输入反向）。
+ * @param rgba 读回的输出（像素主序）
+ * @return 落盘记录（同序同长；空输入 → 空输出）
+ */
+export inline std::vector<RtGtPixelDirect> narrowGtPixelDirect(
+	std::span<const RtGtPixelDirectRgba> rgba) {
+	std::vector<RtGtPixelDirect> out(rgba.size());
+	for (size_t i = 0; i < rgba.size(); ++i)
+		out[i] = RtGtPixelDirect{.r = rgba[i].r, .g = rgba[i].g, .b = rgba[i].b};
+	return out;
 }
 
 /**

@@ -96,6 +96,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// GT 离线参考路径追踪的门（GT 刀 6-A）：嵌在 rtgi.enabled 之内，开 = 额外启用
 	// VK_KHR_ray_tracing_pipeline。独立成门的理由 → `RuntimeConfig::rtgiReference` 声明处。
 	"rtgi.reference",
+	// 🔴 debug-only 门：开 = light.frag 的 GI 项采 `/gt-direct` 的屏幕空间逐像素直接辐照度
+	// （2AFC「真 GT 渲染」前置）。默认关 = 出厂 bake 逐位不变。全文 → `RuntimeConfig::rtgiDirectGt`。
+	"rtgi.direct_gt",
 	// 🔴 验证通道（刀 5b）：开 = 烘焙发射色无视资产、按 instanceIndex%3 循环红/绿/蓝。
 	// 用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开；默认关。
 	// 全文 → `RuntimeConfig::rtgiGridDebugEmitRgbCycle` 声明处。

@@ -341,6 +341,43 @@ export class Resources {
 	[[nodiscard]] std::expected<void, Error> installRtgiGridImages(
 		std::span<const vk::Image> images, vk::Extent3D extent);
 
+	/**
+	 * 🔴 **debug-only**（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理（RGBA32F，**渲染** extent）
+	 * + 采样堆槽（light.frag binding 47）。形态照 ensureAoSlot / ensureSceneHdrSlot
+	 * （ensure + heapSlot + 回显行），两段式照 ensureRtgiGridSlots（本函数建的图**立即**
+	 * 转 ShaderReadOnlyOptimal + 清黑——描述符声明的就是这个布局，而 light pass 每帧都绑
+	 * 这个槽，门关时也必须处于合法布局）。
+	 *
+	 * 🔴 **门关也必须在 addLightEntry 之前调用**：binding 47 在 light.frag SPV 里恒声明
+	 * （VVL 静态活性 = 恒绑定），槽号一经烘进管线条目终身稳定。内容只由
+	 * `copyToDirectGtImage`（`/gt-direct` 帧边界）更新；没更新过 = 全黑（门开时 GI 项 = 0，
+	 * 阳性锚点靠它）。extent 漂移（resize）= waitIdle 后重建同槽重清黑——已烘 mapping 不失效。
+	 * 幂等：同 extent 二次调用返回既有槽号。
+	 * @param extent 当前**渲染** extent（= `Swapchain::getRenderExtent()`，与 G-buffer 同网格）
+	 * @return 槽号；Error = 槽段耗尽 / 分配 / 布局转换提交 / 描述符写入失败
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensureDirectGtSlot(vk::Extent2D extent);
+
+	/**
+	 * direct-GT 屏幕纹理句柄（`ensureDirectGtSlot` 未跑 = 空句柄）。
+	 * @return 只读查询（`RtGtPixel::installDirectGt` 据此判「有没有消费者」）
+	 */
+	[[nodiscard]] vk::Image directGtImage() const {
+		return directGtTexture ? static_cast<vk::Image>(directGtTexture->image) : vk::Image{};
+	}
+
+	/**
+	 * 把逐像素 direct 的 out buffer（**4 float/像素** RGBA32F 块布局、像素主序 top-down）拷进
+	 * direct-GT 纹理（`/gt-direct` 成功后的帧边界，渲染线程；自录命令缓冲 + submit+wait，
+	 * 布局 SRO→TD→copy→SRO barrier 齐全）。
+	 * @param src 源 buffer（usage 须含 eTransferSrc）
+	 * @param pixelCount 源像素数（必须 == 纹理 width*height——尺寸不符 = 两份不是同一次采集，
+	 *                   出声拒拷，不许静默拷子集）
+	 * @return void；Error = 纹理未创建 / 尺寸不符 / 提交失败
+	 */
+	[[nodiscard]] std::expected<void, Error> copyToDirectGtImage(const RGL::VmaBuffer& src,
+		uint32_t pixelCount);
+
 	/** @return resource heap const 引用（VmaDescriptorHeap：BDA buffer 视为连续描述符槽
 	 * 数组，步长 = max(buffer, image) descriptorSize 运行时查询）；Renderer 每帧绑定，
 	 * 内容层经 allocSlot + getSlotCpuAddress 写描述符。 */
@@ -563,6 +600,15 @@ export class Resources {
 	static std::expected<RGL::VmaImage, Error> createDepthImage(RGL::VmaAllocatorRAII& allocator, vk::Extent2D extent);
 
 	/**
+	 * 建 direct-GT 屏幕纹理（RGBA32F 2D，SAMPLED|TRANSFER_DST，收尾布局 = ShaderReadOnlyOptimal
+	 * + 清黑，一次性提交 + fence）。`ensureDirectGtSlot` 的私有步骤（首建与 resize 重建共用），
+	 * 布局与清黑的理由 → 定义处注释。
+	 * @param extent 纹理 extent（= 渲染 extent）
+	 * @return 已清黑、处于 SRO 的图；Error = 分配 / 提交 / fence 失败
+	 */
+	std::expected<RGL::VmaImage, Error> makeDirectGtImage(vk::Extent2D extent);
+
+	/**
 	 * 组装深度图 view create info（e2D / eD32Sfloat / eDepth aspect / levelCount =
 	 * layerCount = 1）。
 	 * @param image 深度图句柄
@@ -636,6 +682,19 @@ export class Resources {
 	}();
 	/** 占位 3D 图（1×1×1 RGBA32F；门关 / 烘焙前）。 */
 	VmaImage rtgiGridDummy;
+	/** direct-GT 采样槽"未领取"哨兵（debug-only 门 rtgi.direct_gt，同 kNoRtgiGridSlot 惯例）。 */
+	static constexpr uint32_t kNoDirectGtSlot = 0xFFFFFFFFu;
+	/** direct-GT 屏幕纹理的采样槽（light.frag binding 47；ensureDirectGtSlot 发号，终身稳定）。 */
+	uint32_t directGtSlot = kNoDirectGtSlot;
+	/** direct-GT 屏幕纹理（RGBA32F，渲染 extent；未创建 = 空）。🔴 随 Resources 生命周期——
+	 *  light 描述符引用它，不得放进会先析构的局部块（AGENTS 生命周期红线）。 */
+	std::optional<RGL::VmaImage> directGtTexture;
+	/** direct-GT 纹理当前 extent（0×0 = 未创建；漂移 = 重建同槽）。 */
+	vk::Extent2D directGtExtentValue{};
+	// direct-GT 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期，同 rtgiGrid*）
+	vk::ImageViewCreateInfo directGtViewCreate{};
+	vk::ImageDescriptorInfoEXT directGtImageDesc{};
+	vk::ResourceDescriptorInfoEXT directGtResDesc{};
 	// 描述符指针链的稳定存储（spec 允许延迟解释 ⟹ 地址必须活到运行期；先例 asset_table）
 	std::array<vk::ImageViewCreateInfo, kRtgiGridImageCount> rtgiGridViewCreates{};
 	std::array<vk::ImageDescriptorInfoEXT, kRtgiGridImageCount> rtgiGridImageDescs{};

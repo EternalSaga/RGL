@@ -104,12 +104,23 @@ export void rpcSettleGtDirect(GtDirectSession& session, ReadbackSession& readbac
 		rpcReject(responder, 500, stats.error().message);
 		return;
 	}
+	// 🔴 debug-only（门 rtgi.direct_gt）：run 成功后**同帧边界**把 out buffer 拷进 direct-GT
+	// 屏幕纹理（light.frag binding 47 的采样源）。两个失效分开：纹理没建（非 deferred 装配）
+	// = 回包 `directGtInstalled=false`（不是错误，门本来没有消费者）；拷贝失败 = 500 且消息
+	// 明写文件已落盘（否则客户端拿着 200 以为下一帧就是真 GT 臂 = 2AFC 混源）。
+	auto installed = service->pixel->installDirectGt();
+	if (!installed) {
+		rpcReject(responder, 500,
+			"gt file written; direct-GT texture copy failed: " + installed.error().message);
+		return;
+	}
 	responder.resolve(200, rpcOk({{"ok", true},
 		{"frame", frameCounter},
 		{"width", readback.width},
 		{"height", readback.height},
 		{"pixels", stats->pixels},
-		{"file", stats->file}}).body.dump());
+		{"file", stats->file},
+		{"directGtInstalled", *installed}}).body.dump());
 }
 
 }  // namespace RGL

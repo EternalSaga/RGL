@@ -355,12 +355,16 @@ export class ShaderRegistry {
 	 *        细则见 addModelEntry）
 	 * @param aoSlot SSAO 可见度 SAMPLED_IMAGE 槽（**binding 46**；`ao.in_lighting` 时
 	 *        light.frag 采它，只乘 IBL 漫反射。恒传入 = 图形态启动期定死）
+	 * @param directGtSlot 🔴 debug-only（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理
+	 *        （RGBA32F，`/gt-direct` 帧边界拷入）的 SAMPLED_IMAGE 槽（**binding 47**）。
+	 *        恒传入 = light.frag SPV 恒声明（VVL 静态活性）；门关路径 shader 不读，
+	 *        内容全 0 不坏像素。槽号来源 = Resources::ensureDirectGtSlot（须先于本条目）
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-		uint32_t evssmMapSlot, uint32_t aoSlot);
+		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"

@@ -510,8 +510,11 @@ export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
  * @param tuning 本帧网格参数（registry ctx，启动期由 RuntimeConfig 拷入）
  * @param origin 本帧渲染原点（`RenderOrigin::position`，绝对层；是参数不是全局，纪律同 fillWetParams）
  * @param aoInLighting SSAO 是否在 light pass 施加（SceneEnv::aoInLighting；写 aoParams.x）
+ * @param directGt 🔴 debug-only 门 `rtgi.direct_gt`（SceneEnv::directGt；写 aoParams.y）——
+ *                 true ⟹ light.frag 的 GI 项改采屏幕空间逐像素直接辐照度（binding 47）。
+ *                 默认 false = 出厂 bake 逐位不变；语义 → runtime_config.cppm `rtgiDirectGt`
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
-	const glm::dvec3& origin, bool aoInLighting);
+	const glm::dvec3& origin, bool aoInLighting, bool directGt);
 
 }  // namespace RGL

@@ -414,6 +414,17 @@ export class RtGtPixel {
 	 */
 	[[nodiscard]] std::expected<GtPixelStats, Error> run(const GtPixelInput& input);
 
+	/**
+	 * 🔴 debug-only（门 `rtgi.direct_gt`）：把**上一次 `run` 的 out buffer**（16B/像素）拷进
+	 * direct-GT 屏幕纹理（`Resources` 持有，light.frag binding 47 的采样源）。`/gt-direct`
+	 * 成功后由 RPC 在**帧边界**调用（渲染线程，自录 CB + submit+wait）。
+	 *
+	 * 纹理**未创建**（非 deferred 装配 = binding 47 根本没有消费者）⟹ 返回 `false` 而不是
+	 * Error——「没接线」与「拷坏了」是两种失效，后者必须出声（Error），前者回包如实回显。
+	 * @return true = 已拷进纹理；false = 纹理不存在（无消费者）；Error = 未 run / 尺寸不符 / 拷贝失败
+	 */
+	[[nodiscard]] std::expected<bool, Error> installDirectGt();
+
    private:
 	/** 全部成员（buffer、raii 管线对象、统计）住实现分区。 */
 	struct Impl;

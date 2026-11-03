@@ -676,7 +676,7 @@ void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3
 }
 
 void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm::dvec3& origin,
-	bool aoInLighting) {
+	bool aoInLighting, bool directGt) {
 	const glm::dvec3 lo = tuning.aabbMin - origin;  // 绝对 → 渲染相对（同 toRelative 那一条减法）
 	const glm::dvec3 ext = tuning.aabbMax - tuning.aabbMin;
 	out.sceneData.rtgiGrid = {tuning.consume ? 1.0f : 0.0f, static_cast<float>(tuning.res.x),
@@ -685,7 +685,10 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 		static_cast<float>(lo.z), 0.0f};
 	out.sceneData.rtgiExtent = {static_cast<float>(ext.x), static_cast<float>(ext.y),
 		static_cast<float>(ext.z), 0.0f};
-	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+	// aoParams：x = aoInLighting；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt，原「保留」位：
+	// true ⟹ light.frag 的 GI 项改采 binding 47 的屏幕空间逐像素直接辐照度，`readRtgiDirectGt`
+	// 消费）。默认 false = 出厂 bake 逐位不变；zw 仍保留。
+	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, directGt ? 1.0f : 0.0f, 0.0f, 0.0f};
 }
 
 /** 每帧填 SSR + 湿面调参的 scene data 尾区（批 15.1 参数面 + 批 15.2 子步 A 湿面参数）：
@@ -1008,8 +1011,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillTuningTail(fresh, rg.ctx().get<SceneBounds>(), rg.ctx().get<SsrTuning>(),
 		rg.ctx().get<WetTuning>(), origin.position, rg.ctx().get<WetAnchor>().position);
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
+	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
 	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
-		rg.ctx().get<SceneEnv>().aoInLighting);
+		rg.ctx().get<SceneEnv>().aoInLighting, rg.ctx().get<SceneEnv>().directGt);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

@@ -218,6 +218,7 @@ return {
                 { name = "height", kind = "uint32", note = "像素高" },
                 { name = "pixels", kind = "uint32", note = "计算的像素数 = width*height" },
                 { name = "file", kind = "string", note = "rt_gt_pixel_direct.bin 的绝对路径（头 32B：magic RGLGTD1 / version / width / height / pixelCount / payloadBytes；payload = pixelCount×3 float）" },
+                { name = "directGtInstalled", kind = "boolean", note = "🔴 debug-only（门 rtgi.direct_gt）：out buffer 是否已拷进 direct-GT 屏幕纹理（light.frag binding 47）。false = 纹理未创建（非 deferred 装配，门无消费者）；拷贝失败不走回包 = 500（消息明写文件已落盘）" },
             } },
         },
         {

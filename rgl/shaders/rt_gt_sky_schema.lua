@@ -47,7 +47,8 @@ return {
                 { name = "z", type = "float", offset = 8 },
             },
         },
-        -- 逐像素直接辐照度：3 个标量 float（RGB），12B 零 padding（像素 direct pass 的输出）。
+        -- 逐像素直接辐照度：3 个标量 float（RGB），12B 零 padding（像素 direct pass 的**落盘**
+        -- payload；rt_gt_pixel_direct.bin 3 float/像素，工具/A-B 已消费，不许改）。
         {
             name = "RtGtPixelDirect",
             stride = 12,
@@ -55,6 +56,19 @@ return {
                 { name = "r", type = "float", offset = 0 },
                 { name = "g", type = "float", offset = 4 },
                 { name = "b", type = "float", offset = 8 },
+            },
+        },
+        -- 逐像素直接辐照度的 **GPU out buffer 元素**：4 个标量 float（RGBA，a 恒 0），16B 零
+        -- padding。与上面 12B 落盘格式分开 = RGBA32F 屏幕纹理（rtgi.direct_gt 门，binding 47）
+        -- 要求 16B/纹素块布局，vkCmdCopyBufferToImage 直拷；落盘前 CPU 侧收窄回 3 float。
+        {
+            name = "RtGtPixelDirectRgba",
+            stride = 16,
+            attributes = {
+                { name = "r", type = "float", offset = 0 },
+                { name = "g", type = "float", offset = 4 },
+                { name = "b", type = "float", offset = 8 },
+                { name = "a", type = "float", offset = 12 },
             },
         },
         -- 同探针直接辐照度的一对读数：6 个标量 float（E_sky RGB + E_bounce RGB），24B 零 padding

@@ -264,9 +264,11 @@ export struct SceneFrameData {
 	glm::vec4 rtgiOrigin{0.0f};
 	/// · rtgiExtent —— AABB 边长（xyz，w 留白）。采样坐标换算见 scene.slang RtgiParamsBlock。
 	glm::vec4 rtgiExtent{0.0f};
-	/// · aoParams —— (x = SSAO 是否在 light pass 施加, yzw 保留)。1 ⟹ light.frag 只乘 IBL
-	///   漫反射，taa / ao_apply / tonemap 跳过整图乘法（`readAoInLighting`）。生产者 =
-	///   fillRtgiParams（值来自 SceneEnv::aoInLighting）。
+	/// · aoParams —— (x = SSAO 是否在 light pass 施加, **y = rtgi.direct_gt 门**, zw 保留)。
+	///   x=1 ⟹ light.frag 只乘 IBL 漫反射，taa / ao_apply / tonemap 跳过整图乘法（`readAoInLighting`）。
+	///   y=1 ⟹ 🔴 debug-only：light.frag 的 GI 项改采 binding 47 的屏幕空间逐像素直接辐照度
+	///   （`readRtgiDirectGt`；默认 0 = 出厂 bake 逐位不变）。生产者 = fillRtgiParams（值来自
+	///   SceneEnv::aoInLighting / SceneEnv::directGt）。
 	glm::vec4 rtgiAoParams{0.0f};
 };
 

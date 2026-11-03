@@ -44,6 +44,12 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 // `ao.in_lighting` 为真时被采（`readAoInLighting`）；AO pass 自本批起排在 light **之前**
 // （render_graph_builtin），所以这里读到的就是本帧的 AO。
 [[vk::binding(46, 0)]] Texture2D<float> aoTexLight;
+// 🔴 **debug-only**（门 `rtgi.direct_gt`，`readRtgiDirectGt`）：`/gt-direct` 产出的**屏幕空间
+// 逐像素直接辐照度**（RGBA32F，render extent，帧边界由 `RtGtPixel` 的 out buffer 拷入）。
+// 只在 `giConsumed && readRtgiDirectGt() > 0.5` 时被 `Load`（无 sampler，纹素直读）；门关
+// 路径一次都不读——纹理内容可以是全 0，像素逐位不变。恒声明 = 恒绑定（VVL 静态活性，
+// 槽由 addLightEntry 烘进 descriptor set）。
+[[vk::binding(47, 0)]] Texture2D<float4> directGtTex;
 // 批 11.3-1e：IZB 消费 = **变体编译**——以下整块只存在于 -DIZB_CONSUME 变体 SPV
 // （rgl_shader_defined，registry 按 izb_shadow 门选 spec）。无 -D 原版 = 1e 之前
 // token 流 = 门关逐位红线构造性保证（运行时 flag 分支挡不住 slang 对源码差异的
@@ -194,7 +200,19 @@ float4 main(LightInput input) : SV_Target0
     // GI 记账的天空/环境光」上；GI 这一项是另一条间接项（docs/rtgi_gt_参考路径追踪.md §3.2）。
     // 门关（grid.x=0）⟹ 本项恰为 +0（IEEE 精确），交付图逐位不变的红线靠它。
     // 算式本体在 rtgi.slang（transparent.frag 同吃那一份，无第二份实现）。
-    color += rtgiDiffuse(P, N, albedo, metallic);
+    // 🔴 debug-only 门 `rtgi.direct_gt`（readRtgiDirectGt）：开 = GI 项改采 binding 47 的
+    // 屏幕空间逐像素**直接**辐照度（`/gt-direct` 产出，同一 1/π · albedo · (1−metallic) 口径），
+    // 供 2AFC「真 GT 渲染」。**门开但纹理还没被 /gt-direct 更新 ⟹ 本项 = 0/旧值（图像明显
+    // 异常）——这是工具时序的责任**（先 /readback + /gt-direct 再截图）；🔴 刻意不回落 SH9：
+    // 回落 = 2AFC 两臂混源。像素坐标 = SV_Position.xy（framebuffer 像素，与 G-buffer/readback
+    // 的行主序 top-down 一致；`/gt-direct` 的输入正是同序 readback，两侧逐像素对齐靠它）。
+    if (giConsumed && readRtgiDirectGt() > 0.5) {
+        const int2 px = int2(input.position.xy);
+        const float3 E = directGtTex.Load(int3(px, 0)).rgb;
+        color += E / 3.14159265 * albedo * (1.0 - metallic);
+    } else {
+        color += rtgiDiffuse(P, N, albedo, metallic);
+    }
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。

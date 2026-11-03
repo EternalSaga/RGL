@@ -212,10 +212,15 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		// SSAO 可见度槽（binding 46）：ao RT 自本批起排在 light 之前，light.frag 在
 		// `ao.in_lighting` 时采它。ensureAoSlot 幂等（assembleHdrAoChain 再次 ensure 同号）。
 		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
+		// 🔴 debug-only direct-GT 屏幕纹理槽（binding 47，门 rtgi.direct_gt）：**门关也建**
+		// ——light.frag SPV 恒声明 binding 47（VVL 静态活性 = 恒绑定），槽号必须先于条目烘焙
+		// 存在（mapping 烘后不能换槽）。内容 = 全 0（门关 shader 分支不读，像素逐位不变）。
+		const uint32_t directGtSlot = orThrow(resources.ensureDirectGtSlot(swapchain.getRenderExtent()),
+			"direct_gt 纹理创建失败");
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot);
+			evssmSlot, aoSlot, directGtSlot);
 	}
 	return gbSlots;
 }

@@ -297,7 +297,7 @@ namespace RGL {
 	uint32_t ShaderRegistry::addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot, uint32_t aoSlot) {
+			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
@@ -368,6 +368,11 @@ namespace RGL {
 		// SSAO 可见度（binding 46）：`ao.in_lighting` 时 light.frag 只乘 IBL 漫反射用。
 		// 恒绑（图形态启动期定死）；门关路径 shader 不采，像素逐位不变。
 		b.extra.push_back({.binding = 46, .sampler = false, .heapSlot = aoSlot});
+		// 🔴 debug-only（binding 47，direct-GT 屏幕纹理）：light.frag SPV **恒声明**
+		// （VVL 静态活性 = 恒绑定，同 46 的纪律），门 `rtgi.direct_gt` 关时 shader 分支不读，
+		// 内容全 0 不坏像素。槽号 = Resources::ensureDirectGtSlot 发号（调用点保证先于本条目
+		// ——mapping 烘焙后不能换槽）。
+		b.extra.push_back({.binding = 47, .sampler = false, .heapSlot = directGtSlot});
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。

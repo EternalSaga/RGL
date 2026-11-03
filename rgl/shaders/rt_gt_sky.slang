@@ -54,11 +54,27 @@ struct RtGtDirection
 /// 逐像素**直接辐照度**（12B，3×float RGB）。GT 的逐像素 direct pass（`rt_gt_pixel.trace.slang`）
 /// 输出元素：每像素 `E = 天空有效样本 + 命中面有效样本`（见该文件头）。与 27×float 的
 /// `RtgiProbeGridCell` 刻意不同：这是**像素域**的一次性 GT，不经 SH9。
+/// 🔴 本类型 = **落盘文件**的 payload 布局（`rt_gt_pixel_direct.bin` 3 float/像素，工具/A-B
+/// 已消费，不许改）；GPU 侧 out buffer 用的是下面 16B 的 `RtGtPixelDirectRgba`，读回边界收窄。
 struct RtGtPixelDirect
 {
     float r;  // @0
     float g;  // @4
     float b;  // @8
+};
+
+/// 逐像素直接辐照度的 **GPU out buffer 元素**（16B，4×标量 float；第 4 分量恒 0）。
+/// 与 12B 的 `RtGtPixelDirect`（落盘格式）刻意分开：屏幕空间纹理是 RGBA32F（16B/纹素块），
+/// `vkCmdCopyBufferToImage` 要求 buffer 行按块大小紧排——12B 记录**结构上拷不进** RGBA32F，
+/// 所以 GPU 侧按 16B 写、`Resources::copyToDirectGtImage` 直拷，落盘前才在 CPU 侧收窄回
+/// 3 float（`rt_gt_pixel_math::narrowGtPixelDirect`）。两份布局都由本契约单元 + schema 反射
+/// 生成物两侧同源钉死（掉 scalar layout 时 schema 交叉校验 [FAIL]）。
+struct RtGtPixelDirectRgba
+{
+    float r;  // @0
+    float g;  // @4
+    float b;  // @8
+    float a;  // @12 恒 0（RGBA32F 块大小填充，不参与任何光照）
 };
 
 /// 同探针**直接辐照度**的一对读数（24B，6×标量 float）。GT 的同探针 direct pass

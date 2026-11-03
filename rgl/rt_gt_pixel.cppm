@@ -36,9 +36,9 @@ import vulkan_utils;                     // submitCmdBufferAndWait
 import vk_device;
 import vk_resources;
 import rt_assembly;                      // RtAssembly（TLAS 句柄）
-import rt_gt_sky_types_generated;        // RtGtSkySample / RtGtDirection / RtGtPixelDirect
+import rt_gt_sky_types_generated;        // RtGtSkySample / RtGtDirection / RtGtPixelDirect / RtGtPixelDirectRgba
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor
-import rt_gt_pixel_math;                 // GtPixelInput / GtPixelStats / encodeGtPixelFile / analyze
+import rt_gt_pixel_math;                 // GtPixelInput / GtPixelStats / encodeGtPixelFile / analyze / narrowGtPixelDirect
 import compute_push_types_generated;     // RtGtPixelPush
 import rtgi_probe;                       // writeIfChanged（与探针同一份 IO 约定）
 import timing_util;                      // steadyNowNs / toMs
@@ -227,7 +227,7 @@ std::expected<void, Error> RtGtPixel::Impl::ensurePixelBuffers(uint32_t pixelCou
 	const vk::DeviceSize normalBytes =
 		static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtDirection);
 	const vk::DeviceSize outBytes =
-		static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtPixelDirect);
+		static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtPixelDirectRgba);  // 16B/像素（RGBA32F 块布局，见契约注释）
 	const auto storageUsage = vk::BufferUsageFlagBits::eStorageBuffer
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	auto pos = makeGtBuffer(dev, resources, posBytes, storageUsage, true, "rt_gt_pixel/pos");
@@ -262,7 +262,7 @@ std::expected<void, Error> RtGtPixel::Impl::writeDescriptors(const GtPixelBindin
 	const vk::DeviceSize normalBytes =
 		static_cast<vk::DeviceSize>(pixelCapacity) * sizeof(RtGtDirection);
 	const vk::DeviceSize outBytes =
-		static_cast<vk::DeviceSize>(pixelCapacity) * sizeof(RtGtPixelDirect);
+		static_cast<vk::DeviceSize>(pixelCapacity) * sizeof(RtGtPixelDirectRgba);
 	const std::array<vk::AccelerationStructureKHR, 1> asHandles{tlasHandle};
 	vk::WriteDescriptorSetAccelerationStructureKHR asInfo{};
 	asInfo.setAccelerationStructures(asHandles);
@@ -483,9 +483,9 @@ std::expected<void, Error> RtGtPixel::Impl::dispatchChunks(const GtPixelInput& i
 			vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eTransfer,
 			vk::AccessFlagBits2::eTransferRead);
 		VkBufferCopy copy{};
-		copy.srcOffset = static_cast<VkDeviceSize>(chunkStart) * sizeof(RtGtPixelDirect);
+		copy.srcOffset = static_cast<VkDeviceSize>(chunkStart) * sizeof(RtGtPixelDirectRgba);
 		copy.dstOffset = copy.srcOffset;
-		copy.size = static_cast<VkDeviceSize>(chunkSize) * sizeof(RtGtPixelDirect);
+		copy.size = static_cast<VkDeviceSize>(chunkSize) * sizeof(RtGtPixelDirectRgba);
 		::vkCmdCopyBuffer(*cmd, *self.outBuffer, *self.stagingBuffer, 1, &copy);
 		emitBarrier(cmd, vk::PipelineStageFlagBits2::eTransfer,
 			vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
@@ -525,7 +525,7 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 		const vk::DeviceSize normalBytes =
 			static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtDirection);
 		const vk::DeviceSize outBytes =
-			static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtPixelDirect);
+			static_cast<vk::DeviceSize>(pixelCount) * sizeof(RtGtPixelDirectRgba);
 		std::memcpy(self.posBuffer.getMappedData(), input.positions.data(),
 			static_cast<size_t>(posBytes));
 		vmaFlushAllocation(self.posBuffer.allocatorBlock->handle, self.posBuffer.allocation, 0,
@@ -538,9 +538,12 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 		if (auto dispatched = self.dispatchChunks(input, pixelCount); !dispatched)
 			return std::unexpected(std::move(dispatched).error());
 
-		std::vector<RtGtPixelDirect> pixels(pixelCount);
-		std::memcpy(pixels.data(), self.stagingBuffer.getMappedData(),
+		// 读回 = 16B/像素的 GPU 记录；落盘文件仍是 3 float/像素（工具/A-B 已消费的契约）——
+		// 收窄在 `narrowGtPixelDirect`（纯函数，判据 = tests/test_rt_gt_pixel.cppm）。
+		std::vector<RtGtPixelDirectRgba> raw(pixelCount);
+		std::memcpy(raw.data(), self.stagingBuffer.getMappedData(),
 			static_cast<size_t>(outBytes));
+		const std::vector<RtGtPixelDirect> pixels = narrowGtPixelDirect(raw);
 		GtPixelStats stats = analyzeGtPixelDirect(pixels);
 		stats.elapsedMs = toMs(steadyNowNs() - startNs);
 		bool changed = false;
@@ -558,6 +561,24 @@ std::expected<GtPixelStats, Error> RtGtPixel::run(const GtPixelInput& input) {
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			fmt::format("rtgt pixel: 运行失败：{}", e.what())});
 	}
+}
+
+/**
+ * 🔴 debug-only（门 rtgi.direct_gt）：out buffer → direct-GT 屏幕纹理（契约见接口注释）。
+ * 「纹理没建」与「拷贝失败」分开出声：前者 = false（非 deferred 装配，binding 47 无消费者，
+ * 不是错误），后者 = Error（门开着而图拿不到新值 = 必须响）。
+ */
+std::expected<bool, Error> RtGtPixel::installDirectGt() {
+	auto& self = *impl;
+	if (!self.prepared || self.pixelCapacity == 0u)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			"rtgt pixel: installDirectGt 在首次 run 之前被调用——out buffer 还没有内容"});
+	if (!static_cast<bool>(self.resources.directGtImage()))
+		return false;  // 纹理没建 = 非 deferred 装配，binding 47 无消费者（不是错误）
+	if (auto copied = self.resources.copyToDirectGtImage(self.outBuffer, self.pixelCapacity);
+		!copied)
+		return std::unexpected(std::move(copied).error());
+	return true;
 }
 
 RtGtPixel::RtGtPixel(RGL::DeviceContext& device, RGL::Resources& resources)

@@ -316,6 +316,14 @@ return {
         -- 不该让实时侧付设备形态变化的代价（全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
         -- 嵌在 enabled 之内：enabled=false 时本键为 true 也不启用任何东西。
         reference = false,
+        -- 🔴 **debug-only**（默认 false = 出厂 bake 逐位不变，`just shot` 锚 224096bd… 钉住）：
+        -- 开 = light.frag 的 GI 项不再采上面的 SH9 探针网格，改采 `/gt-direct` 产出的**屏幕空间
+        -- 逐像素直接辐照度**（RGBA32F 纹理，light 条目 binding 47；帧边界由 RtGtPixel 的 out
+        -- buffer 拷入）。用途 = 2AFC「真 GT 渲染」出图；**出厂/判据 profile 不写本键 = false**。
+        -- ⚠ 门开但没先调 /readback + /gt-direct ⟹ GI 项 = 0/旧值（图像明显异常）——这是工具
+        -- 时序的责任，shader 刻意不静默回落 SH9（回落 = 2AFC 两臂混源）。语义全文 →
+        -- runtime_config.cppm `rtgiDirectGt` 声明处。
+        direct_gt = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

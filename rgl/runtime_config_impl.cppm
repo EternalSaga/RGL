@@ -341,7 +341,7 @@ static void readUInt3Key(const sol::table& block, const char* key, std::array<ui
  * `DeviceContext` 构造期判（配置层也判不了——那时物理设备还没选）。写了 true 而设备不齐
  * = 整体不启用 + 启动日志 `Device rtgi gate:` 那行出声，配置层刻意不拦也不 warn
  * （拦了 = 「写了 true 什么都不知道」的静默形态；出声的活由唯一能看见能力的那一处干）。
- * 键轨迹在块入口**无条件**记全部六枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径；
+ * 键轨迹在块入口**无条件**记全部七枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径；
  * `rtgi.grid` 表名一条 = present 采集会记它，llm_debug 先例）。
  * @param root runtime.lua 顶层表
  * @param cfg 写入目标（缺块/缺键时原样保留默认）
@@ -350,6 +350,7 @@ static void readUInt3Key(const sol::table& block, const char* key, std::array<ui
 static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("rtgi.enabled");
 	trace.read.emplace_back("rtgi.reference");  // GT 门（刀 6-A），键表必须有它（否则未知键 lint 反向误报）
+	trace.read.emplace_back("rtgi.direct_gt");  // debug-only 门（2AFC 真 GT 渲染），键表必须有它
 	trace.read.emplace_back("rtgi.grid");  // 表名一条（llm_debug 先例）：present 采集会记它，键表必须有它
 	trace.read.emplace_back("rtgi.grid.aabb_min");
 	trace.read.emplace_back("rtgi.grid.aabb_max");
@@ -363,6 +364,9 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	// GT 参考路径追踪的门（刀 6-A）：嵌在 enabled 之内（RT pipeline 依赖 acceleration_structure），
 	// 单独一枚门的理由 → runtime_config.cppm `rtgiReference` 声明处。
 	readBoolKey(rtgi, "reference", cfg.rtgiReference);
+	// 🔴 debug-only 门（2AFC 真 GT 渲染）：开 = light.frag 的 GI 项采屏幕空间逐像素直接辐照度
+	// （`/gt-direct` 产出）。语义与"为什么不做静默回落"→ runtime_config.cppm `rtgiDirectGt` 声明处。
+	readBoolKey(rtgi, "direct_gt", cfg.rtgiDirectGt);
 	// 🔴 验证通道（刀 5b）：开 = 发射色无视资产、按 instanceIndex%3 循环成红/绿/蓝。
 	// 用途与"为什么默认关"的全文 → runtime_config.cppm `rtgiGridDebugEmitRgbCycle` 声明处。
 	readBoolKey(rtgi, "debug_emit_rgb_cycle", cfg.rtgiGridDebugEmitRgbCycle);

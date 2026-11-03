@@ -13,6 +13,7 @@ module;
  *  · `decodeGtOctNormal`：G-buffer 法线的 oct 解码必须与 `scene.slang::octDecode` 同式自反；
  *  · `decodeGtPixelInput`：readback payload → RT 原点空间像素输入（double 域减法 + 收窄）；
  *  · `analyzeGtPixelDirect`：非有限/负值计数与亮度区间；
+ *  · `narrowGtPixelDirect`：16B GPU out（RGBA32F 块布局）→ 12B 落盘记录的读回边界收窄；
  *  · `encodeGtPixelFile`：32B 头 + payload 的落盘契约（工具侧按它读）。
  *
  * ## 变异红线声明（每条 = 一个改坏形态 → 哪条用例红）
@@ -58,13 +59,43 @@ struct PixelPos {
 
 }  // namespace
 
-TEST_CASE("布局：RtGtPixelDirect 是 3×float / 12B") {
+TEST_CASE("布局：RtGtPixelDirect 是 3×float / 12B；RtGtPixelDirectRgba 是 4×float / 16B") {
 	static_assert(sizeof(RtGtPixelDirect) == 12);
 	static_assert(offsetof(RtGtPixelDirect, r) == 0);
 	static_assert(offsetof(RtGtPixelDirect, g) == 4);
 	static_assert(offsetof(RtGtPixelDirect, b) == 8);
+	// GPU out（RGBA32F 块布局，16B）与落盘 payload（12B）**两份布局都是契约**：前者错了
+	// vkCmdCopyBufferToImage 拷不进 direct-GT 纹理（rtgi.direct_gt 门），后者错了工具读到
+	// 错位 payload。两条 static_assert 的期望值出处 = 闭式算术（全标量、4B 对齐、零 padding），
+	// 不抄 schema 也不抄生成物（rgl-test-discipline「断言独立于实现」）。
+	static_assert(sizeof(RtGtPixelDirectRgba) == 16);
+	static_assert(offsetof(RtGtPixelDirectRgba, r) == 0);
+	static_assert(offsetof(RtGtPixelDirectRgba, g) == 4);
+	static_assert(offsetof(RtGtPixelDirectRgba, b) == 8);
+	static_assert(offsetof(RtGtPixelDirectRgba, a) == 12);
 	static_assert(sizeof(GtPixelFileHeader) == 32);
 	CHECK(sizeof(RtGtPixelDirect) == 12);
+	CHECK(sizeof(RtGtPixelDirectRgba) == 16);
+}
+
+TEST_CASE("narrowGtPixelDirect：16B GPU out → 12B 落盘记录（逐分量保真、丢 a、同序同长）") {
+	// 变异红线：循环里 r/g/b 任一分量串位（如 .g 写成 .b）→ 逐分量断言红；
+	// 「拷漏最后一个像素」→ size 断言红；「把 a 也带上」→ 类型层面就编不过（12B 无 a 字段），
+	// 而「a 误当 r 写」会被非平凡值（各分量互不相等）抓住。
+	const RtGtPixelDirectRgba raw[3] = {
+		{.r = 1.5f, .g = 2.5f, .b = 3.5f, .a = 0.0f},
+		{.r = -0.25f, .g = 4.0f, .b = 0.0f, .a = 0.0f},
+		{.r = 7.0f, .g = 8.0f, .b = 9.0f, .a = 0.0f},
+	};
+	const auto out = narrowGtPixelDirect(raw);
+	REQUIRE(out.size() == 3);
+	for (size_t i = 0; i < 3; ++i) {
+		CHECK(out[i].r == raw[i].r);
+		CHECK(out[i].g == raw[i].g);
+		CHECK(out[i].b == raw[i].b);
+	}
+	// 反向：空输入 = 空输出（不是「恒一个默认像素」的形态）。
+	CHECK(narrowGtPixelDirect(std::span<const RtGtPixelDirectRgba>{}).empty());
 }
 
 TEST_CASE("oct 法线解码：六个轴向对拍 + 混合象限（符号乘子与原值顺序）") {

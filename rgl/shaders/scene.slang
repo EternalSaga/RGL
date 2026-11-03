@@ -700,10 +700,13 @@ struct RtgiParamsBlock
     float4 grid;     // (enabled, resX, resY, resZ)
     float4 origin;   // (minX, minY, minZ, 0)
     float4 extent;   // (sizeX, sizeY, sizeZ, 0)
-    // (x = aoInLighting, yzw 保留)：SSAO 的施加点（configs/scene.lua `ao.in_lighting`）。
+    // (x = aoInLighting, **y = directGt**, zw 保留)：SSAO 的施加点（configs/scene.lua `ao.in_lighting`）。
     // 1 = AO 已在 light.frag **只乘 IBL 漫反射**；taa / ao_apply / tonemap 必须跳过各自的
     // 整图乘法（否则双施）。0 = 现行形态（AO 在时域/上屏处整图后乘）⟹ 逐位不变。
-    // 🔴 为什么这枚标志住 RTGI 区：它是「SSAO 与 GI 如何组合」的同一个配置面
+    // y = 🔴 **debug-only** 门 `rtgi.direct_gt`（configs/runtime.lua）：1 = light.frag 的 GI 项
+    // **不采 SH9 探针网格**，改采 binding 47 的屏幕空间逐像素直接辐照度（`/gt-direct` 产出，
+    // `readRtgiDirectGt` 消费）；0 = 出厂 bake（逐位不变）。2AFC「真 GT 渲染」的前置。
+    // 🔴 为什么这两枚标志住 RTGI 区：它们是「SSAO/GI 如何组合」的同一个配置面
     // （docs/rtgi_gt_参考路径追踪.md §3.2），与 GI 的 consume 位同源同帧写入。
     float4 aoParams;
 };

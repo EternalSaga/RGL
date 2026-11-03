@@ -659,6 +659,12 @@ export struct SceneEnv {
 	// false = 旧形态（整图后乘，含直接光），保留为 A/B 对照臂。
 	// 物理理由与 GT 验收口径 → docs/rtgi_gt_参考路径追踪.md §3.2。
 	bool aoInLighting = true;
+	// 🔴 **debug-only**（configs/runtime.lua `rtgi.direct_gt`，**默认 false** = 出厂 bake 逐位不变）：
+	// true ⟹ light.frag 的 GI 项改采 `/gt-direct` 的屏幕空间逐像素直接辐照度（binding 47），
+	// 不再采 SH9 探针网格。scene data 侧 = `rtgiAoParams.y`（`readRtgiDirectGt`），与
+	// aoInLighting 同区同帧写入（同一张「GI 怎么组合」的配置面）。语义与"为什么不静默回落"
+	// → runtime_config.cppm `rtgiDirectGt` 声明处。
+	bool directGt = false;
 	// 债-175 量具：环境 radiance SH9 的三带增益（scene.lua `environment.sh_band_gain`）。
 	// 🔴 **住 ctx 而不是住 Environment 服务**，是为了让它**可热重载**：装载期作用 = 扫一档
 	// 要重开一次进程（12.8s），住 ctx + 在每帧拷贝处作用 = 改配置下一帧生效（0.29s/档）。

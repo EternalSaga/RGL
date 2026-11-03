@@ -735,6 +735,20 @@ export struct RuntimeConfig {
 	bool rtgiReference = false;
 
 	/**
+	 * 🔴 **debug-only**：`rtgi.direct_gt`（默认 **false**）——开 = `light.frag` 的 GI 项不再采
+	 * SH9 探针网格，改采 `/gt-direct` 产出的**屏幕空间逐像素直接辐照度**（binding 47 的 RGBA32F
+	 * 纹理，帧边界由 `RtGtPixel` 的 out buffer 拷入）。2AFC「真 GT 渲染」的前置；出厂/判据
+	 * profile 不写本键 = false。
+	 *
+	 * 与 `rtgi.enabled` 不同，本门是**每帧量**（搭 `SceneEnv` ctx → scene data `aoParams.y`，
+	 * shader 运行时分支）——它不改设备形态也不改图形态，只切 light.frag 里 GI 项的采样源。
+	 * 门开但纹理还没被 `/gt-direct` 更新 ⟹ GI 项 = 0/旧值（**刻意不做静默回落 SH9**：两臂
+	 * 会混，2AFC 当场失效；时序责任在工具侧 = 先 /readback + /gt-direct 再截图）。
+	 * 门关 = 出厂 bake 逐位不变（`just shot` 锚 `224096bd…` 钉住）。
+	 */
+	bool rtgiDirectGt = false;
+
+	/**
 	 * RTGI 探针网格烘焙的**网格参数**（configs/runtime.lua `rtgi.grid = { aabb_min/aabb_max/
 	 * res/rays_per_probe }`，RTGI 批 2 刀 5，决定 F）。**没有自己的门**——烘焙与探针同档
 	 * （`rtgiEnabled` 开才跑），这组键只给参数不给开关（再加一枚门 = "rtgi 开了但网格忘了开"

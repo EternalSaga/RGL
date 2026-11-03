@@ -76,6 +76,20 @@ bool rtgiGridReady()
 }
 
 /**
+ * 🔴 **debug-only** 门 `rtgi.direct_gt`（scene data `aoParams.y`，读取面只此一份）：
+ * > 0.5 ⟹ light.frag 的 GI 项**不采 SH9 探针网格**，改采 binding 47 的屏幕空间逐像素
+ * 直接辐照度（`/gt-direct` 在帧边界拷入的 RGBA32F 纹理）。2AFC「真 GT 渲染」的前置。
+ *
+ * 默认 0 = 出厂 bake（`just shot` 锚逐位不变）。门开但纹理还没被 `/gt-direct` 更新 ⟹
+ * GI 项 = 0/旧值——**刻意不在 shader 里回落 SH9**：回落 = 2AFC 两臂混源，时序责任在工具侧
+ * （先 /readback + /gt-direct 再截图）。语义 → runtime_config.cppm `rtgiDirectGt` 声明处。
+ */
+float readRtgiDirectGt()
+{
+    return readRtgiParams().aoParams.y;
+}
+
+/**
  * GI 的 Lambert 漫反射出射 = E_GI / π · albedo · (1 − metallic)。
  * 与 `pbr.shadeAmbient` 的漫反射项同一 1/π 口径（E 是真辐照度，出射 = E·albedo/π）；
  * 本函数就是 light.frag 2026-11-02 之前那一行 `giIrradiance / 3.14159265 * albedo *

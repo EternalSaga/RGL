@@ -205,12 +205,16 @@ void exitDiagnostics() {
  * @param rg 场景 registry（ViewProjection 等基础 ctx 已 emplace）
  * @param scene configs/scene.lua 产物
  * @param taaEnabled 调用点传 `configs.runtime.aaWantsTaa()`（批 14.6 三态推导）
+ * @param directGt 调用点传 `configs.runtime.rtgiDirectGt`（🔴 debug-only 门 `rtgi.direct_gt`，
+ *                 默认 false = 出厂 bake 逐位不变；语义 → RuntimeConfig/SceneEnv 字段注释）
  */
-void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled) {
+void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled,
+	bool directGt) {
 	auto& env = rg.ctx().emplace<SceneEnv>();
 	env.exposure = scene.exposure;
 	env.aoStrength = scene.aoStrength;
 	env.aoInLighting = scene.aoInLighting;
+	env.directGt = directGt;  // debug-only（rtgi.direct_gt）：GI 项改采屏幕空间逐像素直接辐照度
 	env.taaEnabled = taaEnabled;
 	env.taaFeedback = scene.taaFeedback;
 	env.taaJitterScale = scene.taaJitterScale;
@@ -388,8 +392,10 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<ViewProjection>();
 	registry.ctx().emplace<FrameDrawList>();
 	registry.ctx().emplace<NextObjectSlot>();  // Phase 6 instancing：实例矩阵槽分配器
-	// SceneEnv（曝光/AO/TAA）+ TaaState；TAA 开关 = aa 三态推导（批 14.6）
-	wireSceneEnvContexts(registry, configs.scene, configs.runtime.aaWantsTaa());
+	// SceneEnv（曝光/AO/TAA）+ TaaState；TAA 开关 = aa 三态推导（批 14.6）；
+	// directGt = debug-only 门 rtgi.direct_gt（默认 false = 出厂逐位不变，语义 → SceneEnv 字段注释）
+	wireSceneEnvContexts(registry, configs.scene, configs.runtime.aaWantsTaa(),
+		configs.runtime.rtgiDirectGt);
 	// SSR 系数 + 湿面参数（批 15.1 参数面 + 批 15.2 子步 A）：configs/runtime.lua 的 ssr/wet 块 → ctx →
 	// 每帧 fill*Params 写 scene data 尾区（湿面本步**零消费者**，写它不改像素，红线 A = regress ab）。
 	// 创建期/每帧量的分工与"缺块 = 结构体默认值" → wireTuningContexts 注释。

@@ -51,7 +51,10 @@ static const float kGtPixelTMin = 0.001;  // 同探针/烘焙/两条 GT 的 1mm 
 [[vk::binding(3)]] StructuredBuffer<RtgiProbeGridColor> g_colors;  // 实例常数辐亮度
 [[vk::binding(4)]] StructuredBuffer<RtGtSkyProbe> g_pixelPos;      // 像素位置（RT 原点空间）
 [[vk::binding(5)]] StructuredBuffer<RtGtDirection> g_pixelNormal;  // 像素世界单位法线
-[[vk::binding(6)]] RWStructuredBuffer<RtGtPixelDirect> g_out;      // 逐像素辐照度（float3）
+// GPU out = 16B 的 `RtGtPixelDirectRgba`（a 恒 0）：屏幕空间纹理是 RGBA32F（16B/纹素块），
+// vkCmdCopyBufferToImage 要求 buffer 按块大小紧排，12B 的落盘格式**结构上拷不进去**。
+// 落盘文件仍是 3 float/像素——读回边界经 `narrowGtPixelDirect` 收窄（两份布局都在契约里）。
+[[vk::binding(6)]] RWStructuredBuffer<RtGtPixelDirectRgba> g_out;  // 逐像素辐照度（float4，a=0）
 
 /// 两条目 payload（8B）：与 `rt_gt_sky` / `rt_gt_bounce` 同语义。
 ///   hit = 0 = miss；instanceIndex = 命中的 TLAS 实例数组下标，miss = 0xFFFFFFFF。
@@ -133,9 +136,10 @@ void main()
         E += float3(c.r, c.g, c.b) * (scale * cosTheta);
     }
 
-    RtGtPixelDirect outValue;
+    RtGtPixelDirectRgba outValue;
     outValue.r = E.x;
     outValue.g = E.y;
     outValue.b = E.z;
+    outValue.a = 0.0;  // RGBA32F 块大小填充（light.frag 只读 .rgb）
     g_out[pixel] = outValue;
 }

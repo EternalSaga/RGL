@@ -9,7 +9,8 @@ module;
  *     区宽 == sizeof（子范围描述符 range 必须等于契约宽）+ 区基址与前一区（簇区间表）的
  *     256 台阶关系。抓的是「字段序换 / 区宽改 / 区搬家没同步」。
  * (b) **填值**：`grid = (consume, resX, resY, resZ)`、`origin = aabbMin − 渲染原点`（double
- *     域做差后收窄）、`extent = aabbMax − aabbMin`、`aoParams.x = aoInLighting`；逐位。
+ *     域做差后收窄）、`extent = aabbMax − aabbMin`、`aoParams.x = aoInLighting`、
+ *     `aoParams.y = directGt`（🔴 debug-only 门 rtgi.direct_gt）；逐位。
  * (c) **相对坐标**：origin = 0（出厂 + 门关）⟹ origin 逐位 == aabbMin；远工作点
  *     （1e6）下 origin 是**小量**且逐位精确（不许先在 float 里做差）。
  * (d) **门关形态**：consume = false ⟹ grid.x 恰为 +0，其余分量仍写真实 res（shader 按
@@ -22,6 +23,8 @@ module;
  *   ③ fillRtgiParams 改成「绝对坐标直接写」（不减 origin）→ (b)/(c) 红。
  *   ④ 减法先在 float 里做（`float(aabbMin) − float(origin)`）→ (c) 的远工作点阳性对照红。
  *   ⑤ consume / aoInLighting 写反或漏写 → (b)/(d) 红。
+ *   ⑤b directGt 漏写 / 与 aoInLighting 串位（都写 x 或 x↔y 互换）→ 「aoParams 两枚独立位」
+ *      用例红（两条臂各给一枚 true ⟹ 串位必错其中一条，一条臂分不出）。
  *   ⑥ writeSceneStaging 用错基址 → 本测试**不红**（与 test_wet_params 同款已知覆盖缺口：
  *      单测复刻结构、不调用真实 memcpy）；端到端护栏 = `just shot` 门关锚（出厂逐位）
  *      + RTGI 档截图（GI 亮度差）。
@@ -98,7 +101,7 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {
 	FrameDrawList list;
 	const auto t = probeTuning(true);
-	fillRtgiParams(list, t, glm::dvec3{1.25, 0.75, -0.5}, false);
+	fillRtgiParams(list, t, glm::dvec3{1.25, 0.75, -0.5}, false, false);
 	const auto& sd = list.sceneData;
 	CHECK(sd.rtgiGrid.x == 1.0f);
 	CHECK(sd.rtgiGrid.y == 8.0f);
@@ -120,7 +123,7 @@ TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（dou
 TEST_CASE("fillRtgiParams：origin = 0（出厂 + 门关）⟹ origin 逐位 == aabbMin") {
 	FrameDrawList list;
 	const auto t = probeTuning(true);
-	fillRtgiParams(list, t, glm::dvec3{0.0}, false);
+	fillRtgiParams(list, t, glm::dvec3{0.0}, false, false);
 	CHECK(list.sceneData.rtgiOrigin.x == static_cast<float>(t.aabbMin.x));
 	CHECK(list.sceneData.rtgiOrigin.y == static_cast<float>(t.aabbMin.y));
 	CHECK(list.sceneData.rtgiOrigin.z == static_cast<float>(t.aabbMin.z));
@@ -133,7 +136,7 @@ TEST_CASE("fillRtgiParams：远工作点（1e6）下 origin 是小量且逐位�
 	// 做差会丢低位数 ⟹ 下面的「恰为大数」对照要能分辨两种实现）。
 	t.aabbMin = glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0};
 	t.aabbMax = glm::dvec3{1'000'006.0, 1'000'002.0, 1'000'006.0};
-	fillRtgiParams(list, t, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, false);
+	fillRtgiParams(list, t, glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0}, false, false);
 	CHECK(list.sceneData.rtgiOrigin.x == 0.0f);
 	CHECK(list.sceneData.rtgiOrigin.y == 0.0f);
 	CHECK(list.sceneData.rtgiOrigin.z == 0.0f);
@@ -146,7 +149,7 @@ TEST_CASE("fillRtgiParams：远工作点（1e6）下 origin 是小量且逐位�
 
 TEST_CASE("fillRtgiParams：consume=false 落 grid.x == +0，res 仍为真实值（门关形态，变异⑤）") {
 	FrameDrawList list;
-	fillRtgiParams(list, probeTuning(false), glm::dvec3{1.0, 2.0, 3.0}, true);
+	fillRtgiParams(list, probeTuning(false), glm::dvec3{1.0, 2.0, 3.0}, true, false);
 	CHECK(list.sceneData.rtgiGrid.x == 0.0f);
 	CHECK(std::signbit(list.sceneData.rtgiGrid.x) == false);  // 恰为 +0（不是 -0）
 	CHECK(list.sceneData.rtgiGrid.y == 8.0f);
@@ -156,6 +159,22 @@ TEST_CASE("fillRtgiParams：consume=false 落 grid.x == +0，res 仍为真实值
 	CHECK(list.sceneData.rtgiAoParams.y == 0.0f);
 	CHECK(list.sceneData.rtgiAoParams.z == 0.0f);
 	CHECK(list.sceneData.rtgiAoParams.w == 0.0f);
+}
+
+TEST_CASE("fillRtgiParams：aoParams 两枚独立位 x=aoInLighting / y=directGt（变异⑤b）") {
+	// 两条臂各给一枚 true ⟹ 「都写 x」「x↔y 互换」「directGt 漏写」三种串位必错其中一条；
+	// 单条 (1,0) 用例分不出「写对」与「把 directGt 也写进 x」，所以必须两条都在。
+	// y = 🔴 debug-only 门 rtgi.direct_gt（light.frag 的 GI 项改采屏幕空间逐像素直接辐照度）。
+	FrameDrawList a;
+	fillRtgiParams(a, probeTuning(true), glm::dvec3{0.0}, /*aoInLighting=*/true, /*directGt=*/false);
+	CHECK(a.sceneData.rtgiAoParams.x == 1.0f);
+	CHECK(a.sceneData.rtgiAoParams.y == 0.0f);
+	FrameDrawList b;
+	fillRtgiParams(b, probeTuning(true), glm::dvec3{0.0}, /*aoInLighting=*/false, /*directGt=*/true);
+	CHECK(b.sceneData.rtgiAoParams.x == 0.0f);
+	CHECK(b.sceneData.rtgiAoParams.y == 1.0f);
+	CHECK(b.sceneData.rtgiAoParams.z == 0.0f);  // zw 仍保留
+	CHECK(b.sceneData.rtgiAoParams.w == 0.0f);
 }
 
 TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {
