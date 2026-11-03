@@ -29,6 +29,7 @@ import rt_assembly;        // RtAssembly（RTGI 刀 5b：buildSceneBlas 入参�
 import rtgi_probe;          // RtgiProbe（RTGI 刀 4：runRtgiProbe 入参，启动期一次性 ray query 命中探针）
 import rt_gt;               // RtGt（RTGI GT 刀 6-A：runRtGt 入参，启动期一次性 RT pipeline 追射线）
 import rtgi_bake;           // RtgiBake / RtgiBakeInput / RtgiGridParams（RTGI 刀 5：runRtgiGridBake 入参）
+import rtgi_surface_probe;   // RtgiSurfaceProbe（RTGI 表面探针阶段 1：runRtgiSurfaceProbe 入参，启动期一次性播种）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
@@ -374,6 +375,36 @@ export void runRtgiProbe(RtgiProbe& probe, const RtAssembly& rtAssembly, entt::r
  */
 export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registry& rg,
 	AssetTable& assets, const RuntimeConfig& runtime, const std::string& skyHdr, float tMax);
+
+/**
+ * RTGI 表面探针（阶段 1）：门开（`rtgi.surface_probes`，嵌在 `rtgi.enabled` 之内）时跑一次
+ * 启动期播种 pass——网格 AABB 内密格点射线追 TLAS，命中表面点解顶点几何法向，去重后落
+ * `rtgi_surface_probes.bin`（**只播种不消费**：不接光照、不改任何 frag、不动渲染图）。
+ *
+ * 🔴 **门关态连 `RtgiSurfaceProbe` 对象都不构造，且判门在本函数内**（`runRtGt` 先例的两条理由
+ * 原样成立）：① "门关 = 这条路上一个字节都没执行过"由这条路的入口自己保证，不靠调用点记得
+ * 加 `if`；② main() 的认知复杂度已贴上限。故本函数吃 `std::optional<RtgiSurfaceProbe>&` 并
+ * 自己 emplace；门关 = 恒空 optional（零分配零 shader object 零 dispatch，出厂锚逐位不变的
+ * 构造性保证）。
+ *
+ * 播种盒 = 场景实体（`view<MeshRef, Transform, CullSphere>`）的**绝对层**并集 AABB，经
+ * `toRelative(·, rtAssembly.rtOrigin())` 换成 RT 原点空间（债-164，与 `gridParamsFrom` 同一条
+ * 路）；实例几何表与烘焙 M1 **同一份**（`collectRtgiInstanceGeometries`）。
+ * 🔴 调用时序契约：`buildSceneTlas` **之后**（吃 TLAS 设备地址与 RT 原点）。
+ * 失败 → **抛** std::runtime_error（与探针同一条启动期 fail-fast：门是显式打开的，播不出
+ * 探针就是坏了，不许静默降级成"没播"）。
+ * @param probe 播种器持有者（**声明在 main 的外层作用域**、本函数只负责填它——生命周期红线：
+ *   它的 4 块 GPU buffer 不得在比渲染结束更早的作用域尾析构；门关态恒空）
+ * @param device 设备层（门位 `rtgiEnabled()` + 构造入参）
+ * @param resources 资源层（构造入参）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 设备地址/尺寸/实例数/RT 原点）
+ * @param rg 场景 registry（只读 view<MeshRef, Transform, CullSphere> + Camera）
+ * @param assets 资产表（实例几何表 = 顶点池 BDA 的单一数据源，与烘焙同一份）
+ * @param runtime 运行配置（门位 `rtgiSurfaceProbes`）
+ */
+export void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe,
+	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime);
 
 /**
  * RTGI GT 刀 6-A：门开（`rtgi.reference`）时跑一次启动期 **RT pipeline** 追射线。从 registry ctx

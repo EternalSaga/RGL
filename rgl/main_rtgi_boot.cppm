@@ -26,6 +26,7 @@ import scene_context;  // MeshRef / MaterialRef / Transform / Camera / NextObjec
 import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
 import rt_assembly;    // RtAssembly / BlasInput / TlasInstanceDesc
 import rtgi_probe;     // RtgiProbe / RtgiProbeInput
+import rtgi_surface_probe;  // RtgiSurfaceProbe / RtgiSurfaceProbeInput（表面探针阶段 1 播种）
 import rt_gt;          // RtGt / RtGtInput / RtGtSkyInput / RtGtBounceInput / RtGtPixel / GtDirectService
 import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 direct 的表打包）
 import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素契约）
@@ -346,6 +347,60 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
+}
+
+/**
+ * RTGI 表面探针（阶段 1）：门开时跑一次启动期播种 pass（契约见 main.cppm 声明处）。
+ *
+ * 判门在本函数内（`runRtGt` 先例的两条理由：入口自证 + main() 认知复杂度），门关 = 两个
+ * 条件任一不满足都**直接返回、optional 保持空**——连 `RtgiSurfaceProbe` 都不构造 ⟹ 零分配
+ * 零 shader object 零 dispatch（出厂锚逐位不变的构造性保证）。
+ *
+ * 🔴 债-164：播种盒先取**绝对层**并集 AABB（`view<MeshRef, Transform, CullSphere>`：球心经
+ * `Transform::world` 平移、半径乘 `worldScaleOf`——与运行期候选球同一条换算，启动期 spin 恒
+ * 单位阵），再逐 corner 经 `toRelative` 减 `rtAssembly.rtOrigin()` 换成 **RT 原点空间**——
+ * 与 TLAS 实例矩阵、与射线同一个空间（`gridParamsFrom` 同一条路，减法只在 double 域发生一次）。
+ * 实例几何表与烘焙 M1 **同一份**（`collectRtgiInstanceGeometries`——地址口径的教训在那边）。
+ */
+void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceContext& device,
+	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg,
+	const AssetTable& assets, const RuntimeConfig& runtime) {
+	if (!device.rtgiEnabled() || !runtime.rtgiSurfaceProbes)
+		return;
+	// ── 播种盒（绝对层 AABB = 逐实体包围球并集的外接盒；球 ⊇ 几何 ⟹ 只会偏保守）──
+	glm::dvec3 lo{std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
+		std::numeric_limits<double>::max()};
+	glm::dvec3 hi = -lo;
+	uint32_t entityCount = 0;
+	rg.view<MeshRef, Transform, CullSphere>().each(
+		[&](const MeshRef&, const Transform& tf, const CullSphere& cs) {
+			const glm::vec4 wc = tf.world * glm::vec4(cs.center, 1.0f);
+			const double r = static_cast<double>(cs.radius) * worldScaleOf(tf.world);
+			const glm::dvec3 c{static_cast<double>(wc.x), static_cast<double>(wc.y),
+				static_cast<double>(wc.z)};
+			lo = glm::min(lo, c - glm::dvec3(r));
+			hi = glm::max(hi, c + glm::dvec3(r));
+			++entityCount;
+		});
+	if (entityCount == 0u)
+		throw std::runtime_error("rtgi: surface probe 门开但场景没有任何带包围球的实体——"
+			"播种盒无从谈起（显式开的门不许静默降级成「没播」）");
+	const glm::dvec3 rtOrigin = rtAssembly.rtOrigin();
+	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
+	const RtgiSurfaceProbeInput input{
+		.tlasAddress = rtAssembly.tlasDeviceAddress(),
+		.tlasSize = rtAssembly.tlasSize(),
+		.instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size()),
+		.aabbMin = glm::dvec3(toRelative(lo, rtOrigin)),  // RT 原点空间（减法只在 double 域一次）
+		.aabbMax = glm::dvec3(toRelative(hi, rtOrigin)),
+		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
+		.rtOrigin = rtOrigin,  // 只喂落盘边界（加回绝对空间）
+		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets),
+	};
+	if (!probe)
+		probe.emplace(device, resources);
+	if (auto ran = probe->run(input); !ran)
+		throw std::runtime_error(fmt::format("rtgi: 表面探针播种失败：{}", ran.error().describe()));
 }
 
 }  // namespace RGL

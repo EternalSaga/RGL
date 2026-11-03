@@ -183,6 +183,9 @@ rgl_reflect_slang(shaders/rtgi_probe.slang shaders/rtgi_probe_schema.lua rtgi_pr
 # RTGI 批 2 刀 5：SH9 探针网格的两张 buffer 元素契约（RtgiProbeGridCell / RtgiProbeGridColor）。
 # 同上一条的形态：契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
 rgl_reflect_slang(shaders/rtgi_probe_grid.slang shaders/rtgi_probe_grid_schema.lua rtgi_probe_grid_types_generated)
+# RTGI 表面探针（阶段 1）：播种 pass 命中记录契约（RtgiSurfaceProbeHit）。同上两条的形态：
+# 契约类型住可 import 的 .slang（R3 对入口单元类型的排除是刻意的）。
+rgl_reflect_slang(shaders/rtgi_surface_probe.slang shaders/rtgi_surface_probe_schema.lua rtgi_surface_probe_types_generated)
 # RTGI GT 刀 6-B：探针天空项的两张 buffer 元素契约（RtGtSkySample / RtGtSkyProbe）。
 # 同上：采样表与探针坐标的布局必须两侧同源（CPU 打包 / GPU raygen 读取），不许手抄 24B/12B。
 rgl_reflect_slang(shaders/rt_gt_sky.slang shaders/rt_gt_sky_schema.lua rt_gt_sky_types_generated)
@@ -201,6 +204,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/mip_gen.comp.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
+    shaders/rtgi_surface_probe.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
@@ -250,6 +254,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rt_gt_probe_direct.trace.slang
     shaders/rtgi_probe.comp.slang
     shaders/rtgi_probe_grid.comp.slang
+    shaders/rtgi_surface_probe.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）

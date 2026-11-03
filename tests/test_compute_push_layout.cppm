@@ -159,6 +159,18 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiProbePush, tMax) == 8);
 	CHECK(offsetof(RtgiProbePush, rayFlags) == 12);
 
+	// ── rtgi_surface_probe.comp.slang `struct RtgiSurfaceProbePush { uint probeCount;
+	//      uint instanceCount; float tMax; uint rayFlags; }`（RTGI 表面探针阶段 1 播种 pass）──
+	// 期望值 = 声明序 + scalar layout（四字段紧排 0/4/8/12，总 16）手算，不抄生成物。
+	// 🔴 与 RtgiProbePush **同尺寸不同语义**（pixelWidth×pixelHeight → probeCount×instanceCount）：
+	// 两枚 struct 的字段名互抄，本用例的 offsetof 名字当场红；tMax 同格 @8 是巧合，
+	// rayFlags @12 两边同——分辨力在**字段名**与"两枚 uint 在前、float 居三"的序上。
+	CHECK(sizeof(RtgiSurfaceProbePush) == 16);
+	CHECK(offsetof(RtgiSurfaceProbePush, probeCount) == 0);
+	CHECK(offsetof(RtgiSurfaceProbePush, instanceCount) == 4);
+	CHECK(offsetof(RtgiSurfaceProbePush, tMax) == 8);
+	CHECK(offsetof(RtgiSurfaceProbePush, rayFlags) == 12);
+
 	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
 	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
 	// 期望值同样 = 声明序 + scalar layout 手算（三字段紧排 0/4/8，总 12），不抄生成物。
@@ -222,23 +234,24 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 15 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 16 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 15 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// 16 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
 	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush（刀 6-A），第 12 枚 =
 	//  rt_gt_sky.trace.slang 的 RtGtSkyPush（刀 6-B），第 13 枚 =
 	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C），第 14 枚 =
 	//  rt_gt_pixel.trace.slang 的 RtGtPixelPush（逐像素 direct），第 15 枚 =
-	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a））。
-	// 变异红线 ②：那条名单少一行 → 这里变 14 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 15);
+	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a），第 16 枚 =
+	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种））。
+	// 变异红线 ②：那条名单少一行 → 这里变 15 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 16);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 15);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 16);
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

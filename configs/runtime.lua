@@ -324,6 +324,14 @@ return {
         -- 时序的责任，shader 刻意不静默回落 SH9（回落 = 2AFC 两臂混源）。语义全文 →
         -- runtime_config.cppm `rtgiDirectGt` 声明处。
         direct_gt = false,
+        -- RTGI **表面探针播种**门（表面探针阶段 1，默认 false = 门关）：开 = 启动期在 TLAS 建好后
+        -- 多跑一条一次性 compute 播种 pass——网格 AABB 内密格点（固定种子 LCG 抖动）各发一条
+        -- ray query，命中表面点从顶点解几何法向、CPU 哈希格去重后落 `rtgi_surface_probes.bin`。
+        -- 🔴 阶段 1 **只播种、零消费者**：不做半球烘焙、不接 rtgi.slang 消费路径、不改交付图。
+        -- 门关 = 连播种对象都不构造（零分配零 shader object 零 dispatch）⟹ 出厂锚 224096bd… 逐位
+        -- 不变。嵌在 enabled 之内（要 TLAS + ray query 能力）。全文 → runtime_config.cppm
+        -- `rtgiSurfaceProbes` 声明处。
+        surface_probes = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

@@ -172,6 +172,13 @@ TEST_CASE("阳性锚点：八个调用点用到的每个名字都解析到 shade
 		{"rtgi_probe.comp.slang", "g_tlas", 0, false, true},  // RaytracingAccelerationStructure
 		{"rtgi_probe.comp.slang", "g_rays", 1, false, true},  // StructuredBuffer<RtgiProbeRay>
 		{"rtgi_probe.comp.slang", "g_hits", 2, true, true},   // RWStructuredBuffer<RtgiProbeHit>
+		// rtgi_surface_probe.comp.slang（RTGI 表面探针阶段 1：播种 pass，rtgi_surface_probe_impl.cppm）
+		// g_rays **复用**刀 4 的射线契约、g_instances **复用**刀 5 M1 的实例几何表（都只读）；
+		// g_hits 是本 pass 私有的 RWStructuredBuffer<RtgiSurfaceProbeHit>。
+		{"rtgi_surface_probe.comp.slang", "g_tlas", 0, false, true},
+		{"rtgi_surface_probe.comp.slang", "g_rays", 1, false, true},
+		{"rtgi_surface_probe.comp.slang", "g_instances", 2, false, true},
+		{"rtgi_surface_probe.comp.slang", "g_hits", 3, true, true},
 	};
 	for (const auto& e : kExpects) {
 		INFO("shader=" << e.shader << " name=" << e.name);
@@ -242,16 +249,17 @@ TEST_CASE("反向用例：不存在的名字 / 不存在的 shader → nullopt�
 	CHECK(*resolveComputeBinding("stream_fanout.comp.slang", "sequences") == 1);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 11 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 12 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：11 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：12 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数：cull / env_prefilter / evssm_downsample / evssm_moments /
 	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / rtgi_probe_grid /
-	// stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）。
+	// rtgi_surface_probe / stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）；
+	// rtgi_surface_probe = RTGI 表面探针阶段 1 的播种 pass（第 12 枚）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 11);
+	CHECK(shaders.size() == 12);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {
@@ -280,10 +288,11 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 11 枚 shader，逐枚�
 		joined += shaders[i];
 		joined += ' ';
 	}
-	// 表里必须认得这八枚（= 八个调用点涉及的 shader）。少一枚 = 调用点启动即抛。
+	// 表里必须认得这些（= 各调用点涉及的 shader）。少一枚 = 调用点启动即抛。
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang", "cull.comp.slang",
-	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang"})
+	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
+	         "rtgi_surface_probe.comp.slang"})
 		CHECK(contains(joined, need));
 }
 

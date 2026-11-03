@@ -785,6 +785,24 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiGridDebugEmitRgbCycle = false;
 
+	/**
+	 * RTGI **表面探针播种**门（configs/runtime.lua `rtgi.surface_probes`，RTGI 表面探针阶段 1，
+	 * 默认 false = 门关）。开 = 启动期在 `buildSceneTlas` 之后多跑一条一次性 compute pass：
+	 * 网格 AABB 内密格点（固定种子 LCG 抖动）各发一条 ray query，命中的表面点从**顶点**解几何
+	 * 法向，CPU 侧哈希格去重后落 `rtgi_surface_probes.bin`（位置绝对空间 + 法向 + 实例下标）。
+	 *
+	 * 🔴 **阶段 1 只播种、零消费者**：不做半球烘焙、不接 `rtgi.slang` 消费路径、不改交付图。
+	 * 与 `rtgi.reference`（GT 的 RT pipeline 设备门）**同族独立成门**——本门不改设备形态
+	 * （只吃 ray query，`rtgi.enabled` 的三条扩展已够），但它是"多一条启动期 pass"的显式授权：
+	 * 门关 = **连 `RtgiSurfaceProbe` 对象都不构造**（装配层持 `std::optional`，判门在
+	 * `runRtgiSurfaceProbe` 内，`runRtGt` 先例）——零分配零 shader object 零 dispatch，
+	 * 出厂锚 `224096bd…` 逐位不变由这条构造性保证。
+	 *
+	 * 嵌套关系：本门**蕴含** `rtgiEnabled`（要 TLAS + ray query 设备能力）；`rtgi.enabled=false`
+	 * 时本键为 true 也不跑任何东西（判门第一入参就是 `rtgiEnabled()`）。
+	 */
+	bool rtgiSurfaceProbes = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

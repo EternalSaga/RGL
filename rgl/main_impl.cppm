@@ -37,6 +37,7 @@ import rt_assembly;  // RTGI 刀 5b：RtAssembly / BlasInput（启动期 BLAS �
 import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一次性 ray query 命中探针）
 import rt_gt;        // RTGI GT 刀 6-A：RtGt / RtGtInput（启动期一次性 RT pipeline 追射线，第二条派发路径）
 import rtgi_bake;    // RTGI 刀 5：RtgiBake / RtgiBakeInput / RtgiGridParams（启动期 SH9 网格烘焙）
+import rtgi_surface_probe;  // RTGI 表面探针阶段 1：RtgiSurfaceProbe（启动期播种，门关恒空 optional）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
 import vk_renderer;
@@ -581,6 +582,12 @@ int main() {
 		// GT 逐像素直接辐照度（RPC /gt-direct 的 GPU 端）：表 + 一套 RT 管线对象，声明覆盖到渲染
 		// 结束、晚于 rtAssembly。门关 = 恒空 optional（runRtGt 内判门）；服务只持非拥有指针。
 		std::optional<RtGtPixel> rtGtPixel;
+		// RTGI 表面探针（阶段 1）：启动期一次性播种 pass（只播种不消费）。这里**只声明、不构造**：
+		// 判门与 emplace 都在 `runRtgiSurfaceProbe` 里（门关 = 恒空 optional，连对象都不构造——
+		// 「门关零分配」比 rtgiProbe 的"构造但零调用"更强一档，理由同 runRtGt 的两条）。声明位
+		// 必须在**这里**——本类持有 4 块 VmaBuffer，AGENTS 生命周期红线要求其作用域覆盖到渲染
+		// 结束；🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS 设备地址）。
+		std::optional<RtgiSurfaceProbe> rtgiSurfaceProbe;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -687,6 +694,11 @@ int main() {
 		// 探针之后是刻意的（两份 hits 落盘与两行汇总同序进日志，对拍时并排读；两者互不依赖）。
 		runRtGt(rtGt, rtGtSky, rtGtBounce, rtGtPixel, vkDevice, vkResources, rtAssembly, registry,
 			assetTable, configs.runtime, configs.scene);
+		// RTGI 表面探针（阶段 1）：门（`rtgi.surface_probes`，默认关）开才跑启动期播种 pass
+		// （门关整条不进 = 零构造零分配零 dispatch，判门在 runRtgiSurfaceProbe 内，runRtGt 先例）。
+		// 🔴 时序 = buildSceneTlas 之后（吃 TLAS 设备地址与 RT 原点）；与探针/烘焙/GT 互不依赖。
+		runRtgiSurfaceProbe(rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly, registry,
+			assetTable, configs.runtime);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）
