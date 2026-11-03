@@ -27,6 +27,62 @@ namespace RGL {
     static_assert(offsetof(RtgiSurfaceProbeHit, instance) == 24, "Field RtgiSurfaceProbeHit.instance offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSurfaceProbeHit, hitKind) == 28, "Field RtgiSurfaceProbeHit.hitKind offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiSurfaceProbeRecord {
+        float posX;
+        float posY;
+        float posZ;
+        float normalX;
+        float normalY;
+        float normalZ;
+        std::array<float, 27> sh;
+        std::array<float, 3> pad;
+    };
+    static_assert(sizeof(RtgiSurfaceProbeRecord) == 144, "Size of C++ struct RtgiSurfaceProbeRecord does not match shader reflection!");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, posY) == 4, "Field RtgiSurfaceProbeRecord.posY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, posZ) == 8, "Field RtgiSurfaceProbeRecord.posZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, normalX) == 12, "Field RtgiSurfaceProbeRecord.normalX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, normalY) == 16, "Field RtgiSurfaceProbeRecord.normalY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, normalZ) == 20, "Field RtgiSurfaceProbeRecord.normalZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, sh) == 24, "Field RtgiSurfaceProbeRecord.sh offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceProbeRecord, pad) == 132, "Field RtgiSurfaceProbeRecord.pad offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiSurfaceCellEntry {
+        uint32_t probeIndex;
+    };
+    static_assert(sizeof(RtgiSurfaceCellEntry) == 4, "Size of C++ struct RtgiSurfaceCellEntry does not match shader reflection!");
+
+    export struct RtgiSurfaceGridMeta {
+        float originX;
+        float originY;
+        float originZ;
+        float cellSize;
+        uint32_t dimsX;
+        uint32_t dimsY;
+        uint32_t dimsZ;
+        uint32_t cellStride;
+        float maxDistSq;
+        float weightEps;
+        uint32_t maxCandidates;
+        uint32_t pad0;
+    };
+    static_assert(sizeof(RtgiSurfaceGridMeta) == 48, "Size of C++ struct RtgiSurfaceGridMeta does not match shader reflection!");
+    static_assert(offsetof(RtgiSurfaceGridMeta, originY) == 4, "Field RtgiSurfaceGridMeta.originY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, originZ) == 8, "Field RtgiSurfaceGridMeta.originZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, cellSize) == 12, "Field RtgiSurfaceGridMeta.cellSize offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, dimsX) == 16, "Field RtgiSurfaceGridMeta.dimsX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, dimsY) == 20, "Field RtgiSurfaceGridMeta.dimsY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, dimsZ) == 24, "Field RtgiSurfaceGridMeta.dimsZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, cellStride) == 28, "Field RtgiSurfaceGridMeta.cellStride offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, maxDistSq) == 32, "Field RtgiSurfaceGridMeta.maxDistSq offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, weightEps) == 36, "Field RtgiSurfaceGridMeta.weightEps offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, maxCandidates) == 40, "Field RtgiSurfaceGridMeta.maxCandidates offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSurfaceGridMeta, pad0) == 44, "Field RtgiSurfaceGridMeta.pad0 offset does not match shader reflection (scalar layout drift!)");
+
+    export struct RtgiSurfaceFallbackStat {
+        uint32_t count;
+    };
+    static_assert(sizeof(RtgiSurfaceFallbackStat) == 4, "Size of C++ struct RtgiSurfaceFallbackStat does not match shader reflection!");
+
 
 
 

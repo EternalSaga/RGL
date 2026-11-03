@@ -582,7 +582,8 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		return std::unexpected(Error {
 			ErrorCode::Unknown,
 			"scene clusterRanges exceeds capacity (same contract as objectDraws)" });
-	// RTGI 探针网格参数区（尾区 @790016，48B）：light.frag 的 GI 项（9 均 3D 纹理 + 本块）。
+	// RTGI 探针网格参数区（尾区 @790016，80B = 5×vec4）：light.frag 的 GI 项（9 均 3D 纹理 +
+	// 本块；surfaceParams = 阶段 3 表面探针消费门 + RT 原点平移）。
 	// 无条件写（同尾区纪律：门关 = consume 0，shader 早退，不读采样坐标的物理含义）。
 	static_assert(sizeof(RtgiParamsBlock) == kSceneDataRtgiBytes,
 		"RtgiParamsBlock 尺寸与 RTGI 区容量失同步（scene_data.cppm）");
@@ -591,6 +592,7 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		.origin = list.sceneData.rtgiOrigin,
 		.extent = list.sceneData.rtgiExtent,
 		.aoParams = list.sceneData.rtgiAoParams,
+		.surfaceParams = list.sceneData.rtgiSurfaceParams,
 	};
 	std::memcpy(stage + kSceneDataRtgiOffset, &rtgiBlock, sizeof(rtgiBlock));
 	// 批 11.3-1e 的 IZB 消费段（原独立 16B 区）已并入上面 ShadowParamsBlock（迁移批 S-2）。

@@ -358,6 +358,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.grid.rays_per_probe");
 	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes");  // 表面探针播种门（阶段 1，只播种不消费），键表必须有它
+	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
@@ -374,6 +375,9 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	// 表面探针播种门（阶段 1）：开 = 启动期多跑一条播种 pass 落 rtgi_surface_probes.bin。
 	// 语义与"为什么独立成门 / 门关连对象都不构造"→ runtime_config.cppm `rtgiSurfaceProbes` 声明处。
 	readBoolKey(rtgi, "surface_probes", cfg.rtgiSurfaceProbes);
+	// 表面探针消费门（阶段 3）：开 = GI 项改从表面探针查找求值。语义与"为什么 consume 无
+	// surface_probes = 启动期硬失败（不静默回落）"→ runtime_config.cppm `rtgiSurfaceProbesConsume` 声明处。
+	readBoolKey(rtgi, "surface_probes_consume", cfg.rtgiSurfaceProbesConsume);
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	sol::table grid = rtgi["grid"];

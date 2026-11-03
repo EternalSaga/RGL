@@ -680,7 +680,7 @@ float4 readTaaClipControl()
 
 /**
  * RTGI 探针网格参数（binding 35；scene data 尾区 `kSceneDataRtgiOffset`，`RtgiParamsBlock`
- * 48B = 3×vec4）。消费端 = light.frag 的 GI 项（`rtgiIrradiance`）。
+ * 80B = 5×vec4）。消费端 = light.frag 的 GI 项（`rtgiIrradiance`，经 `rtgi.slang`）。
  *
  * 三个字段的口径（**全部由 CPU 从 `RtgiGridParams` 算一次**，shader 不重推）：
  *  · `grid.x` = 1/0：网格缓存里有没有真数据（= 引擎 `rtgi.enabled` 且烘焙跑过）。
@@ -709,6 +709,18 @@ struct RtgiParamsBlock
     // 🔴 为什么这两枚标志住 RTGI 区：它们是「SSAO/GI 如何组合」的同一个配置面
     // （docs/rtgi_gt_参考路径追踪.md §3.2），与 GI 的 consume 位同源同帧写入。
     float4 aoParams;
+    // RTGI **表面探针消费**（阶段 3；x = 门，yzw = 每帧平移）：
+    //  · x = `rtgi.surface_probes_consume` 且查找表已装进 binding 48..51 ⟹ 1（读取面唯一 =
+    //    `rtgi.slang::readRtgiSurfaceEnabled`）：`rtgiIrradiance` 先走「表面探针 + 最近 K 查找」，
+    //    无候选回退本块上面的体网格三线性。门关 = 0 ⟹ 分支不进，逐位不变（红线）。
+    //  · yzw = **渲染原点 − RT 原点**（小偏移，double 域做差后收窄）：探针表住 **RT 原点空间**
+    //    （阶段 1 内存表逐位拷贝，消费端零原点算术），而 P 是渲染原点相对的 ⟹ 查询点
+    //    P_rt = P + yzw。门关写 0（不读）。为什么每帧写：渲染原点跟相机走、RT 原点是启动期
+    //    建 TLAS 的冻结事实，两者差随相机移动增长——烘进静态表 = 相机一动 GI 整体平移。
+    // 🔴 为什么是本块的第五个 vec4（80B = 5×vec4）而不是新区域：它与 grid/aoParams 同为
+    //    「GI 来源怎么选 + 在哪个空间查」的每帧量，同帧同生产者（fillRtgiParams）写入；
+    //    新开区域 = 给同一族配置造第二个载体（先例裁决 → scene_data.cppm RTGI 区注释）。
+    float4 surfaceParams;
 };
 
 [[vk::binding(35, 0)]]

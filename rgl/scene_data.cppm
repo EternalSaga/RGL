@@ -703,8 +703,10 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 
 /** RTGI 探针网格参数区（簇区间表之后，尾区追加；既有偏移逐字节不动）。
  *
- *  64B = 4×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
- *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加。字段语义与
+ *  80B = 5×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
+ *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加、
+ *  `surfaceParams` = 表面探针消费（x = 门，yzw = 渲染原点 − RT 原点；阶段 3 追加的第五个
+ *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）。字段语义与
  *  采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
  *
  *  生产者 = `Renderer::setRtgiGridParams`（启动期一次性，值来自 `RuntimeConfig::rtgiGrid*`
@@ -715,7 +717,8 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 export inline constexpr uint32_t kSceneDataRtgiOffset =
 	alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes, kSceneRegionAlign);
 export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
-static_assert(kSceneDataRtgiBytes == 64, "RtgiParamsBlock 应为 4×vec4 = 64B（含 aoParams）");
+static_assert(kSceneDataRtgiBytes == 80,
+	"RtgiParamsBlock 应为 5×vec4 = 80B（含 aoParams 与 surfaceParams）");
 static_assert(kSceneDataRtgiOffset == 790016,
 	"RTGI 区基址漂了（= 簇区间表末端 789776 按 256 取整后的下一格）");
 
@@ -726,8 +729,8 @@ static_assert(kSceneDataRtgiOffset == 790016,
  * staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
 	kSceneDataRtgiOffset + kSceneDataRtgiBytes;
-static_assert(kSceneDataBytes == 790080,
-	"kSceneDataBytes drifted from the documented 790080 (tail region end)");
+static_assert(kSceneDataBytes == 790096,
+	"kSceneDataBytes drifted from the documented 790096 (tail region end)");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */

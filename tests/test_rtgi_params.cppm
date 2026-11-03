@@ -1,7 +1,8 @@
 module;
 /**
- * test_rtgi_params —— RTGI 探针网格参数区（scene data 尾区 @790016，4×vec4）
- * + fillRtgiParams 填值契约（纯 CPU、无设备）。
+ * test_rtgi_params —— RTGI 探针网格参数区（scene data 尾区 @790016，5×vec4）
+ * + fillRtgiParams 填值契约（纯 CPU、无设备）。阶段 3 起本区多第五个 vec4 = surfaceParams
+ * （x = 表面探针消费门，yzw = 渲染原点 − RT 原点），(b)/(d) 与新增用例一起钉它。
  *
  * ## 钉什么
  *
@@ -25,6 +26,10 @@ module;
  *   ⑤ consume / aoInLighting 写反或漏写 → (b)/(d) 红。
  *   ⑤b directGt 漏写 / 与 aoInLighting 串位（都写 x 或 x↔y 互换）→ 「aoParams 两枚独立位」
  *      用例红（两条臂各给一枚 true ⟹ 串位必错其中一条，一条臂分不出）。
+ *   ⑤c surfaceParams：门位漏写 / yzw 先在 float 里做差 / 门关写了脏值 → 「surfaceParams」
+ *      用例红（consume 两臂 + 远工作点 double 域做差的逐位期望）。
+ *   ⑦ surfaceParams 字段挪位/删掉（RtgiParamsBlock 第五个 vec4）→ 编译期 static_assert 红
+ *      （手抄镜像 64 与 offsetof 对不上）+ 区宽 5×vec4 assert 红。
  *   ⑥ writeSceneStaging 用错基址 → 本测试**不红**（与 test_wet_params 同款已知覆盖缺口：
  *      单测复刻结构、不调用真实 memcpy）；端到端护栏 = `just shot` 门关锚（出厂逐位）
  *      + RTGI 档截图（GI 亮度差）。
@@ -53,6 +58,7 @@ constexpr uint32_t kSlangGridFieldOffset = 0u;
 constexpr uint32_t kSlangOriginFieldOffset = 16u;
 constexpr uint32_t kSlangExtentFieldOffset = 32u;
 constexpr uint32_t kSlangAoParamsFieldOffset = 48u;
+constexpr uint32_t kSlangSurfaceParamsFieldOffset = 64u;
 
 static_assert(kSlangGridFieldOffset == offsetof(RtgiParamsBlock, grid),
 	"scene.slang RtgiParamsBlock.grid offset drifted from hand-copied mirror");
@@ -62,10 +68,12 @@ static_assert(kSlangExtentFieldOffset == offsetof(RtgiParamsBlock, extent),
 	"scene.slang RtgiParamsBlock.extent offset drifted from hand-copied mirror");
 static_assert(kSlangAoParamsFieldOffset == offsetof(RtgiParamsBlock, aoParams),
 	"scene.slang RtgiParamsBlock.aoParams offset drifted from hand-copied mirror");
+static_assert(kSlangSurfaceParamsFieldOffset == offsetof(RtgiParamsBlock, surfaceParams),
+	"scene.slang RtgiParamsBlock.surfaceParams offset drifted from hand-copied mirror");
 static_assert(sizeof(RtgiParamsBlock) == kSceneDataRtgiBytes,
 	"RtgiParamsBlock width drifted from kSceneDataRtgiBytes (sub-range descriptor range)");
-static_assert(kSceneDataRtgiBytes == 4u * sizeof(glm::vec4),
-	"RTGI region must be exactly 4×vec4");
+static_assert(kSceneDataRtgiBytes == 5u * sizeof(glm::vec4),
+	"RTGI region must be exactly 5×vec4（阶段 3 起含 surfaceParams）");
 // 尾区相邻不变式：RTGI 区 = 簇区间表尾按 256 取整后的下一格，且它就是 buffer 尾。
 static_assert(kSceneDataRtgiOffset % kSceneRegionAlign == 0,
 	"RTGI region base must be 256B aligned (VUID-12350/12351)");
@@ -93,9 +101,10 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	CHECK(offsetof(RtgiParamsBlock, origin) == 16u);
 	CHECK(offsetof(RtgiParamsBlock, extent) == 32u);
 	CHECK(offsetof(RtgiParamsBlock, aoParams) == 48u);
-	CHECK(sizeof(RtgiParamsBlock) == 64u);
+	CHECK(offsetof(RtgiParamsBlock, surfaceParams) == 64u);
+	CHECK(sizeof(RtgiParamsBlock) == 80u);
 	CHECK(kSceneDataRtgiOffset == 790016u);
-	CHECK(kSceneDataBytes == 790080u);
+	CHECK(kSceneDataBytes == 790096u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {
@@ -175,6 +184,45 @@ TEST_CASE("fillRtgiParams：aoParams 两枚独立位 x=aoInLighting / y=directGt
 	CHECK(b.sceneData.rtgiAoParams.y == 1.0f);
 	CHECK(b.sceneData.rtgiAoParams.z == 0.0f);  // zw 仍保留
 	CHECK(b.sceneData.rtgiAoParams.w == 0.0f);
+}
+
+TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原点 − RT 原点（double 域，变异⑤c）") {
+	// 门关臂：surfaceConsume = false ⟹ **整枚 vec4 恰为 0**（哪怕 rtOrigin 是非零脏值——
+	// 「门关不写脏值」钉的是「门关路径的 scene data 字节可预测」；只钉 x 会放过 yzw 漏写 0）。
+	FrameDrawList off;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = false;
+		t.rtOrigin = glm::dvec3{7.5, -3.25, 11.0};
+		fillRtgiParams(off, t, glm::dvec3{1.0, 2.0, 3.0}, false, false);
+	}
+	CHECK(off.sceneData.rtgiSurfaceParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	// 门开臂：x = 1，yzw = origin − rtOrigin 逐位（小工作点，期望值闭式手算）。
+	FrameDrawList on;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = true;
+		t.rtOrigin = glm::dvec3{0.5, -0.25, 2.0};
+		fillRtgiParams(on, t, glm::dvec3{1.25, 0.75, -0.5}, false, false);
+	}
+	CHECK(on.sceneData.rtgiSurfaceParams.x == 1.0f);
+	CHECK(on.sceneData.rtgiSurfaceParams.y == 0.75f);   // 1.25 − 0.5
+	CHECK(on.sceneData.rtgiSurfaceParams.z == 1.0f);    // 0.75 − (−0.25)
+	CHECK(on.sceneData.rtgiSurfaceParams.w == -2.5f);   // −0.5 − 2.0
+	// 远工作点阳性对照（变异④同族）：1e6 附近的差是小量，先在 float 里做差会被吃光。
+	FrameDrawList far;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = true;
+		t.rtOrigin = glm::dvec3{1'000'000.0, 1'000'000.0, 1'000'000.0};
+		fillRtgiParams(far, t, glm::dvec3{1'000'000.5, 1'000'000.25, 999'999.5}, false, false);
+	}
+	CHECK(far.sceneData.rtgiSurfaceParams.y == 0.5f);
+	CHECK(far.sceneData.rtgiSurfaceParams.z == 0.25f);
+	CHECK(far.sceneData.rtgiSurfaceParams.w == -0.5f);
+	// 串位对照：surfaceParams 与 aoParams/grid 互不侵犯（consume 两枚位各写各的）。
+	CHECK(far.sceneData.rtgiGrid.x == 1.0f);
+	CHECK(far.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
 }
 
 TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {

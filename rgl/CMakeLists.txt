@@ -46,10 +46,10 @@ rgl_shader(deferred_geometry_unlit.frag DEFERRED_GEOM_UNLIT_FRAG_SPV deferred_ge
 #（scene_config::resolvePipelineSpecName，顺序即护栏：5-MRT 条目画进单附件 pass 是 VVL 才炸的形态）。
 # 算式在 pbr.slang（与 light.frag 同一份），GI 取样面在 rtgi.slang（同 light.frag 共用，
 # 透明段 2026-11-02 起消费 binding 36..45），本族只加"材质从 heap 读 + alpha 出像素 + 类别走编译期宏"。
-rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi)
-rgl_shader(transparent_vegetation.frag TRANSPARENT_VEG_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi)
-rgl_shader(transparent_light.frag TRANSPARENT_LIGHT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi)
-rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi)
+rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_surface_probe)
+rgl_shader(transparent_vegetation.frag TRANSPARENT_VEG_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_surface_probe)
+rgl_shader(transparent_light.frag TRANSPARENT_LIGHT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_surface_probe)
+rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_surface_probe)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -57,18 +57,18 @@ rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag mo
 # 要求（light.frag → pbr → lights），不是本文件直接 import。rtgi = GI 取样面（2026-11-02 自
 # 本文件抽出，透明段同吃）：改它必须触发 light.frag 六个变体 + 四个 transparent 变体重编译。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_surface_probe)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
-rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene lights sky shadow pbr rtgi)
+rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene lights sky shadow pbr rtgi rtgi_surface_probe)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
 # forward 三个 import shadow 的 frag 已随刀②删除）。
 # 门关选原版 = 逐位红线构造性保证；IZB×PCSS 组合 = 双 define（registry 拼接顺序 = 此处顺序））
-rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene lights sky shadow pbr rtgi)
-rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene lights sky shadow pbr rtgi)
+rgl_shader_defined(light.frag LIGHT_PCSS_FRAG_SPV PCSS_SOFT scene lights sky shadow pbr rtgi rtgi_surface_probe)
+rgl_shader_defined2(light.frag LIGHT_IZB_PCSS_FRAG_SPV IZB_CONSUME PCSS_SOFT scene lights sky shadow pbr rtgi rtgi_surface_probe)
 # 批 11.6d-2：EVSSM 远场软阴影变体（-DEVSSM_SOFT；同 light.frag 一族 + IZB 组合，
 # 门控模式同 11.5。两门同开 = shadow.slang 内 EVSSM 优先分支）
-rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene lights sky shadow pbr rtgi)
-rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene lights sky shadow pbr rtgi)
+rgl_shader_defined(light.frag LIGHT_EVSSM_FRAG_SPV EVSSM_SOFT scene lights sky shadow pbr rtgi rtgi_surface_probe)
+rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT scene lights sky shadow pbr rtgi rtgi_surface_probe)
 # Phase 11 批 11.2：级联阴影 depth-only 管线。mesh 自带 8B push（objectIndex +
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
@@ -393,6 +393,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/vkresources.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkresources_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/izb_shadow.cppm"        # 批 11.3-1d：FTIZB IZB 数据层（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/izb_shadow_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/evssm_shadow.cppm"      # 批 11.6d-1：EVSSM 矩图数据层（图外 compute，门控构造）
@@ -424,6 +425,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_consume.cppm"    # RTGI 表面探针（阶段 3，消费端）：「探针表 + 均匀哈希格」确定性建表 + shader 查找的 CPU 镜像 + 启动期覆盖自检（全纯函数，零设备调用）。层位跟输入走：SurfaceProbe 住 rtgi_surface_probe（rlgfx）⟹ 本模块同层（rlbase 逆向 import 不了它）。GPU 上传/描述符安装不住这里（失效形态不同：建表算术/序 vs 分配/VUID/两段式时序）→ vk_resources:rtgi_surface。判据 = tests/test_rtgi_surface_consume.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt.cppm"             # RTGI GT 刀 6-A：RT pipeline 骨架 + 启动期一次性追射线（要 VkDevice → rlgfx；接口 unit 不含 vk 类型，同 rtgi_probe 那条缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_impl.cppm"        # 同上：显存/描述符/traceRays/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pipeline.cppm"    # 同上：RT **管线对象与 SBT 构建**分区 :pipeline（缝 = 失效形态：入口名/stage-group 匹配/SBT 对齐 VUID vs 分配/barrier/读回），仅兄弟分区 :impl import，公开面不变；拆前 impl 516 代码行撞 500 红线是症状不是病因

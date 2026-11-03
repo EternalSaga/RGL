@@ -63,12 +63,15 @@ return {
         -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
         {
             name = "RtgiParamsBlock",
-            stride = 64,
+            stride = 80,
             attributes = {
                 { name = "grid",     type = "vec4", offset = 0 },
                 { name = "origin",   type = "vec4", offset = 16 },
                 { name = "extent",   type = "vec4", offset = 32 },
                 { name = "aoParams", type = "vec4", offset = 48 },
+                -- 阶段 3（表面探针消费）：x = 消费门、yzw = 渲染原点 − RT 原点（每帧收窄）。
+                -- 字段语义 → scene.slang RtgiParamsBlock::surfaceParams 注释。
+                { name = "surfaceParams", type = "vec4", offset = 64 },
             },
         },
         -- 批 R（§9.4 推论）：ObjectMatrix 惯用法登记为**契约类型**（scene.slang struct，

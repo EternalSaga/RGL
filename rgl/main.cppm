@@ -439,6 +439,32 @@ export void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake,
 	const AssetTable& assets, const RuntimeConfig& runtime, const SceneConfig& scene);
 
 /**
+ * RTGI 表面探针（阶段 3，**消费端**）：门（`rtgi.surface_probes_consume`，默认 false）开时把
+ * 阶段 1 的**内存**探针表 + 阶段 2 的**内存** SH9 cells 建成消费端查找结构（哈希格 + 记录表 +
+ * 格参数，`rtgi_surface_consume::buildSurfaceConsumeLookup`），装进 binding 48..51
+ * （`Resources::installRtgiSurfaceBuffers`），并点亮 scene data `surfaceParams`
+ * （`RtgiGridTuning::surfaceConsume/rtOrigin`）⟹ light/transparent 的 GI 项改走表面查找。
+ *
+ * 🔴 **判门在本函数内**（门关 = 直接返回、零分配零描述符写——四枚截图锚逐位不变的构造性保证）。
+ * 🔴 **响亮失败，不静默回落**（consume 门的语义 = 显式授权）：`rtgi.surface_probes` 或
+ * `rtgi.enabled` 关（点名两枚门）/ 上游 optional 或内存表为空 / 体网格不可消费（回退目标不在场）
+ * / 建表或装表失败 —— 任一都**抛**。回落 = 图看起来正常但 GI 来源不明，本仓反复踩的假绿形态。
+ *
+ * 🔴 调用时序契约：`runRtgiSurfaceBake`（读它的内存 cells）与 `runRtgiGridBake`（对账
+ * `RtgiGridTuning::consume`）**之后**。启动期一次性（表随进程，换表 = 重启）。
+ * @param device 设备层（门位 `rtgiEnabled()`）
+ * @param resources 资源层（装表落点；buffer 随其生命周期——生命周期红线）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 RT 原点，供每帧 `渲染原点 − RT 原点` 做差）
+ * @param rg 场景 registry（读写 ctx `RtgiGridTuning`）
+ * @param runtime 运行配置（门位 `rtgiSurfaceProbesConsume` / `rtgiSurfaceProbes`）
+ * @param probe 阶段 1 播种器（读其内存探针表；门开时调用方保证已 run）
+ * @param bake 阶段 2 烘焙器（读其内存 cells；同上）
+ */
+export void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
+	const RtAssembly& rtAssembly, entt::registry& rg, const RuntimeConfig& runtime,
+	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake);
+
+/**
  * GT 同探针 direct 的**表面探针档**（阶段 3 判据输入）：双门（`rtgi.reference && rtgi.surface_probes`）
  * 都开时，把 `RtGtProbe` 的探针坐标换成阶段 1 的**内存**表面探针集（🔴 RT 原点空间，零原点算术——
  * 内存表本来就在那，减原点只发生在「从 .bin 读回」那条被明令禁止的路上：文件是绝对空间，

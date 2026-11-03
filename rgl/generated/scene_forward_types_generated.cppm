@@ -55,11 +55,13 @@ namespace RGL {
         glm::vec4 origin;
         glm::vec4 extent;
         glm::vec4 aoParams;
+        glm::vec4 surfaceParams;
     };
-    static_assert(sizeof(RtgiParamsBlock) == 64, "Size of C++ struct RtgiParamsBlock does not match shader reflection!");
+    static_assert(sizeof(RtgiParamsBlock) == 80, "Size of C++ struct RtgiParamsBlock does not match shader reflection!");
     static_assert(offsetof(RtgiParamsBlock, origin) == 16, "Field RtgiParamsBlock.origin offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, extent) == 32, "Field RtgiParamsBlock.extent offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, aoParams) == 48, "Field RtgiParamsBlock.aoParams offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiParamsBlock, surfaceParams) == 64, "Field RtgiParamsBlock.surfaceParams offset does not match shader reflection (scalar layout drift!)");
 
     export struct ObjectMatrix {
         glm::vec4 c0;

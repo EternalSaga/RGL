@@ -58,6 +58,13 @@ struct RtgiSurfaceBake::Impl {
 	VmaBuffer stagingCells;
 	/** buffer/槽/shader 是否已建（启动期一次性，第二次 `run` 直接拒——同探针的一次性契约）。 */
 	bool initialized = false;
+	/**
+	 * 上一次 `run` 读回的全表 cells（探针主序 × 27 float）。🔴 这是阶段 3 消费端建查找表的
+	 * **唯一内存去向**（`cells()` 访问器）——落盘文件是判据载体不是数据源（AGENTS 哲学第 1 条，
+	 * `RtgiSurfaceProbe::probes()` 同一条红线）。生命周期 = 本 Impl（随 RtgiSurfaceBake 析构，
+	 * 装配层声明序保证消费端先读后毁）。
+	 */
+	std::vector<float> bakedCells;
 
 	/**
 	 * @param device 设备层
@@ -194,6 +201,11 @@ RtgiSurfaceBake::RtgiSurfaceBake(RGL::DeviceContext& device, RGL::Resources& res
 
 RtgiSurfaceBake::~RtgiSurfaceBake() {
 	// 销毁交给成员析构（顺序见 Impl 头注释）。run 从未成功过 = 什么都没建，析构全空转。
+}
+
+/** 内存 SH9 cells（阶段 3 消费端的唯一输入；未跑 = 空 span）。 */
+std::span<const float> RtgiSurfaceBake::cells() const {
+	return impl->bakedCells;
 }
 
 /** 资源准备（三段编排；各自的拆分理由写在成员函数处）。 */
@@ -510,14 +522,18 @@ std::expected<void, Error> RtgiSurfaceBake::run(const RtgiSurfaceBakeInput& inpu
 				"rtgi: surface bake 天空定位哨兵 {} 次（全部批合计）——表/方向集不匹配，miss 已"
 				"退化成全黑，拒绝交付坏 cells", skyMisses)});
 		self.initialized = true;
+		// 内存表去向（阶段 3 消费端的唯一输入）：move 进成员后**从成员落盘/打汇总**——
+		// 落盘失败（writeIfChanged 只 warn）不影响内存表在场，消费端读的是这份不是那份文件
+		// （AGENTS 哲学第 1 条：访问路径必须消费内存这个来源）。
+		self.bakedCells = std::move(*cells);
 		// 落盘（writeIfChanged = 内容变了才换文件；确定性验收 = 同配置连跑两次 sha256 相同）。
-		const auto bytes = encodeSurfaceProbeCellsFile(cells.value(), input.raysPerProbe);
+		const auto bytes = encodeSurfaceProbeCellsFile(self.bakedCells, input.raysPerProbe);
 		bool changed = false;
 		if (!writeIfChanged("rtgi_surface_probe_cells.bin", bytes, changed)
 			&& RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: surface bake 落盘失败——DC 分位判据没东西可读，"
 				"检查 CWD 可写");
-		logSurfaceBakeSummary(input, cells.value(), batchCap, hits, maskRejects,
+		logSurfaceBakeSummary(input, self.bakedCells, batchCap, hits, maskRejects,
 			toMs(steadyNowNs() - startNs), bytes.size(), changed);
 		return {};
 	} catch (const vk::SystemError& e) {

@@ -678,6 +678,18 @@ export class ShaderRegistry {
 	void fillSceneRegionSlots(RGL::PipelineBindings& b);
 
 	/**
+	 * 把 RTGI **表面探针消费端**（阶段 3）的四枚 storage-buffer 堆槽（binding 48..51：
+	 * 探针记录 / 哈希格扁平表 / 格参数 / 回退计数）一次追加进 PipelineBindings。
+	 * 🔴 **addLightEntry 与 addModelEntry 必须成对调用**（transparent 条目 = addModelEntry 路）：
+	 * `rtgi.slang` 无条件声明这四条，两个条目吃同一组堆槽（binding 36..45 同先例）——只在
+	 * 一处加 = 另一处「SPV 声明了未绑」当场 VVL。门关 = fallback 零 buffer + shader 运行时
+	 * 分支不读（不看门、不看 SPV 声明，批 M 过滤不声明的变体，理由同 binding 12/13）。
+	 * @param b   待填的 mapping 烘焙参数（extra 追加 4 条）
+	 * @param who 条目名（抛错消息定位用："light entry" / "model entry"）
+	 */
+	void appendRtgiSurfaceSlots(RGL::PipelineBindings& b, const char* who);
+
+	/**
 	 * 把一条 pipeline 规格对应的 mesh/fragment SPV 载入 ShaderEffect（SPV 路径来自 SceneConfig）。
 	 * @param spec 管线规格（meshSpv / fragSpv 相对路径）
 	 * @return 填好两阶段 SPV 的 ShaderEffect；任一路径加载失败抛 runtime_error（Error::describe）

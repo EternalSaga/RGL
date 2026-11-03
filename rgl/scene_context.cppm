@@ -953,6 +953,16 @@ export struct RtgiGridTuning {
 	glm::dvec3 aabbMax{4.0, 4.5, 4.0};    ///< AABB 上角（绝对层）
 	glm::uvec3 res{8u, 4u, 8u};           ///< 三维格点数（含两端点，同 gridProbePosition）
 	bool consume = false;                 ///< 网格缓存可用于渲染（= 烘焙成功且格式可线性过滤）
+	// ── 表面探针消费（阶段 3，门 rtgi.surface_probes_consume，默认全关 = 逐位不变）──
+	/// 🔴 表面探针查找可用（= 门开 **且** 查找表已装进 binding 48..51 **且** consume 为真——
+	/// 回退目标是体网格，两者必须同开，装配守卫见 runRtgiSurfaceConsume）。生产者 =
+	/// main:rtgi_boot；每帧经 fillRtgiParams 写 scene data `surfaceParams.x`。
+	bool surfaceConsume = false;
+	/// **RT 原点**（= `RtAssembly::rtOrigin()`，启动期冻结的 double）。surfaceConsume 为真时
+	/// fillRtgiParams 每帧算 `渲染原点 − rtOrigin` 写进 `surfaceParams.yzw`（探针表住 RT 原点
+	/// 空间，P 住渲染原点相对空间，差随相机移动增长 ⟹ 必须每帧做差，不能烘进静态表）。
+	/// 门关 = 零值（不读）。
+	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 };
 
 }  // namespace RGL

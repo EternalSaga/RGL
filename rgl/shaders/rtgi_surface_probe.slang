@@ -34,3 +34,75 @@ struct RtgiSurfaceProbeHit
     uint  instance;   // @24 TLAS **实例数组下标**（决定 A：= objectSlot；miss = 0xFFFFFFFF）
     uint  hitKind;    // @28 0 = miss，1 = 三角形命中
 };                    // 32B = 6×float + 2×uint，4B 对齐零 padding
+
+// ── 消费端契约（阶段 3，2026-11-03 追加）─────────────────────────────────────────────
+//
+// 「表面探针 + 最近 K 查找」的 GI 求值面（`rtgi.slang::rtgiIrradiance` 的表面分支）吃三张
+// buffer + 一枚回退计数。字段序 = 内存序（全标量、零 padding 的纪律同 `RtgiSurfaceProbeHit`
+// 上方【为什么字段全是标量】段）；布局两侧同源 = 本文件 + schema 登记 + 反射生成物，
+// C++ 侧一个字节偏移都不手写（AGENTS 哲学第 2 条）。
+//
+// 【数据空间】pos 与哈希格 origin 都在 **RT 原点空间**（阶段 1 内存表的逐位拷贝，消费端
+// 不存在任何原点加减法——债-164 红线同两侧文件头）。着色器手里的 P 是**渲染原点相对**的，
+// 换算 P_rt = P + (渲染原点 − RT 原点) 由 scene data `RtgiParamsBlock::surfaceParams.yzw`
+// 每帧供给（减法在 CPU 的 double 域做完才收窄，同 `fillRtgiParams` 的 origin 那条）。
+
+/// 一枚「自包含」的表面探针记录：位置 + 几何法向 + SH9 辐照度投影系数。
+/// 132B 不是 16 的倍数 ⟹ 补 3 个 float 到 **144B = 16×9**：StructuredBuffer 元素 stride
+/// 144 ⟹ 每条记录起点 16B 对齐（相邻记录的 SH 读合并），且 scalar layout 下 stride 恰为
+/// sizeof（R4 探针逐次构建对账有锚）。pad 由 CPU 显式写 0（未初始化字节进 GPU = 读数
+/// 噪声底不可复现，先例 `SurfaceProbeRecord.pad`）。
+/// SH 系数序 = `RtgiProbeGridCell` 同一份（c0.rgb c1.rgb … c8.rgb，radiance 投影，
+/// 消费端余弦卷积走 `scene.slang::sh9Irradiance`，与体网格同一个求值式）。
+struct RtgiSurfaceProbeRecord
+{
+    float posX;       // @0    命中点（**RT 原点空间**）
+    float posY;       // @4
+    float posZ;       // @8
+    float normalX;    // @12   几何法向（单位长；权重 w = max(0, dot(n_probe, N))² / (d² + eps)）
+    float normalY;    // @16
+    float normalZ;    // @20
+    float sh[27];     // @24   SH9 radiance 投影系数（9 系数 × rgb，系数主序）
+    float pad[3];     // @132  恒 0（补齐 16B 对齐，见上方 144B 的理由）
+};                    // 144B = 36×float = 16×9
+
+/// 哈希格扁平表的一个槽：`cells[cell * cellStride + j]`（cell = (z·dimsY + y)·dimsX + x）。
+/// CPU 按**探针下标序**先到先得填格（确定性：同一输入逐位同表），每格至多 cellStride 条，
+/// 超出的探针**丢弃并计数**（汇总行出声）。空槽 = 0xFFFFFFFF 哨兵（shader 逐槽跳过）。
+struct RtgiSurfaceCellEntry
+{
+    uint probeIndex;  // @0 `RtgiSurfaceProbeRecord` 下标；0xFFFFFFFF = 空槽
+};                    // 4B
+
+/// 哈希格全局参数（**单元素** StructuredBuffer，shader 只读 [0]；CPU 启动期一次构建）。
+/// 为什么住独立 buffer 而不是 scene data：本块是**静态数据**（随探针表生灭，启动期一次
+/// 写死），scene data 是每帧量的载体；且 RTGI 区既有 80B 里 grid/origin/extent 是体网格的
+/// 事实、aoParams 另有三枚门——两种生命周期塞同一块 = 给"谁每帧写、谁启动写"分家留门。
+/// 数值常量（格宽/容量/距离上限/候选上限）由 CPU 侧 `rtgi_surface_consume.cppm` 的
+/// constexpr 经本块流进 shader——**shader 不写死这些数**（单一来源 = CPU 那份常量，
+/// 访问路径消费它；AGENTS 哲学第 1 条）。
+struct RtgiSurfaceGridMeta
+{
+    float originX;    // @0    格原点 = 探针集 AABB 下角（**RT 原点空间**）
+    float originY;    // @4
+    float originZ;    // @8
+    float cellSize;   // @12   格宽（米）
+    uint  dimsX;      // @16   每轴格数（≥ 1）
+    uint  dimsY;      // @20
+    uint  dimsZ;      // @24
+    uint  cellStride; // @28   每格容量（= 扁平表行宽，kSurfaceConsumeMaxPerCell）
+    float maxDistSq;  // @32   候选距离平方上限（(kSurfaceConsumeMaxDist)²，比较用 d² 免开方）
+    float weightEps;  // @36   权重分母软化项（= 探针最小间距的平方：d→0 处自探针权重**有限**，
+                      //       且不碾压 1 格内的邻探针——eps 取太小会把加权平均退化成最近邻采样）
+    uint  maxCandidates; // @40 每像素候选硬上界（3×3×3 邻域按固定序扫描，超出**跳过**）
+    uint  pad0;       // @44   恒 0
+};                    // 48B = 8×float 宽度，4B 对齐零 padding
+
+/// 回退计数（🔴 debug 读数，不是渲染特性）：表面查找**无候选**（3×3×3 邻域内没有权重非零的
+/// 探针）⟹ 该像素回退体网格，本计数 +1。fragment 原子和 = 上界口径（多重采样/重绘可重复
+/// 计数，debug 读数只问"有没有洞、洞多大"，不当逐像素精确账用）。启动期 CPU 镜像自检
+/// （`countSurfaceConsumeHoles`）给的是**结构下界**，两者一起进日志才算"回退不静默"。
+struct RtgiSurfaceFallbackStat
+{
+    uint count;       // @0 累计回退像素数（跨帧累加，退出收口打印后随进程归零）
+};                    // 4B

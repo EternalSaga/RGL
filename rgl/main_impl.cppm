@@ -712,6 +712,12 @@ int main() {
 		// 从 .bin 读回是第二个真相源，明令禁止）。
 		runRtgiSurfaceBake(rtgiSurfaceBake, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
 			registry, assetTable, configs.runtime, configs.scene);
+		// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
+		// scene data surfaceParams（门关整条不进 = 零分配零描述符写，判门在 runRtgiSurfaceConsume
+		// 内；consume 无 surface_probes = 启动期硬失败点名两枚门，不静默回落）。🔴 时序 =
+		// runRtgiSurfaceBake（读它的内存 cells）与 runRtgiGridBake（对账体网格可消费）**之后**。
+		runRtgiSurfaceConsume(vkDevice, vkResources, rtAssembly, registry, configs.runtime,
+			rtgiSurfaceProbe, rtgiSurfaceBake);
 		// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，**不覆盖**
 		// 体探针那份）：双门（`rtgi.reference && rtgi.surface_probes`）都开才跑，判门在函数内
 		// （门关零构造零日志，runRtGt 先例）。🔴 时序 = runRtGt（吃它的天空表记录）与

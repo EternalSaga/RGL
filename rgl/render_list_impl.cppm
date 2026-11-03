@@ -689,6 +689,18 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	// true ⟹ light.frag 的 GI 项改采 binding 47 的屏幕空间逐像素直接辐照度，`readRtgiDirectGt`
 	// 消费）。默认 false = 出厂 bake 逐位不变；zw 仍保留。
 	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, directGt ? 1.0f : 0.0f, 0.0f, 0.0f};
+	// surfaceParams（阶段 3，表面探针消费）：x = tuning.surfaceConsume（门 + 装表 + 体网格
+	// 可消费三件事在装配层收敛成这一枚位，见 RtgiGridTuning::surfaceConsume 注释）；
+	// yzw = **渲染原点 − RT 原点**（探针表住 RT 原点空间 ⟹ shader 查询点 P_rt = P + yzw）。
+	// 🔴 减法在 double 域做、最后一步才收窄（同上面 lo 那条；两个大数先在 float 里做差 =
+	// 远工作点下小偏移被吃光，GI 整体平移而读数"看着像对的"）。门关写 0（不读）——
+	// 不是"值无所谓"：门关 = 表根本不存在，rtOrigin 是零值哨兵，算出来的差没有物理含义，
+	// 写 0 让「门关路径的 scene data 字节」本身可预测（尾区纪律，同 extent 那条）。
+	const glm::dvec3 surfaceShift
+		= tuning.surfaceConsume ? origin - tuning.rtOrigin : glm::dvec3{0.0, 0.0, 0.0};
+	out.sceneData.rtgiSurfaceParams = {tuning.surfaceConsume ? 1.0f : 0.0f,
+		static_cast<float>(surfaceShift.x), static_cast<float>(surfaceShift.y),
+		static_cast<float>(surfaceShift.z)};
 }
 
 /** 每帧填 SSR + 湿面调参的 scene data 尾区（批 15.1 参数面 + 批 15.2 子步 A 湿面参数）：

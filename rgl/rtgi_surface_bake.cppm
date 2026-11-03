@@ -276,6 +276,15 @@ export class RtgiSurfaceBake {
 	 */
 	[[nodiscard]] std::expected<void, Error> run(const RtgiSurfaceBakeInput& input);
 
+	/**
+	 * 上一次 `run` 读回的**内存 SH9 cells**（阶段 3 消费端建查找表的唯一输入——🔴 不许从
+	 * `rtgi_surface_probe_cells.bin` 读回：文件是判据载体，内存表才是真相源，读回 = 给同一个
+	 * 事实开第二条访问路径，AGENTS 哲学第 1 条；`RtgiSurfaceProbe::probes()` 同一条红线）。
+	 * @return 探针主序 × 27 float 展平表（长度 = 探针数 × kGridCellFloats；未跑 = 空）。
+	 *   span 不拥有元素，本对象析构后失效（装配层保证同作用域且本对象后析构）
+	 */
+	[[nodiscard]] std::span<const float> cells() const;
+
   private:
 	/** 全部成员（buffer、槽号、shader object）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;

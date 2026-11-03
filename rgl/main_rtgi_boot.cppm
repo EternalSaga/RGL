@@ -28,6 +28,8 @@ import rt_assembly;    // RtAssembly / BlasInput / TlasInstanceDesc
 import rtgi_probe;     // RtgiProbe / RtgiProbeInput
 import rtgi_surface_probe;  // RtgiSurfaceProbe / RtgiSurfaceProbeInput（表面探针阶段 1 播种）
 import rtgi_surface_bake;   // RtgiSurfaceBake / RtgiSurfaceBakeInput（表面探针阶段 2 SH9 烘焙）
+import rtgi_surface_consume;  // 表面探针阶段 3：buildSurfaceConsumeLookup / countSurfaceConsumeHoles
+                              // / 生成物类型（installRtgiSurfaceBuffers 的入参元素类型）
 import rt_gt;          // RtGt / RtGtInput / RtGtSkyInput / RtGtBounceInput / RtGtPixel / GtDirectService
 import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 direct 的表打包）/
                        // packGtSkyProbes（表面档把内存探针表装成 GPU 探针记录）
@@ -40,6 +42,7 @@ import scene_config;
 import vkerror;  // Error::describe（装配失败的 fail-fast 消息）
 import VmaRaii;  // VmaBuffer::getDeviceAddress（BLAS 的顶点/索引地址）
 import rllogger;
+import timing_util;  // steadyNowNs / toMs（阶段 3 汇总行的耗时口径，先例 rtgi_surface_bake:impl）
 
 namespace RGL {
 
@@ -452,6 +455,93 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
 		bake.emplace(device, resources);
 	if (auto ran = bake->run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 表面探针烘焙失败：{}", ran.error().describe()));
+}
+
+/**
+ * RTGI 表面探针（阶段 3）：门开时把「阶段 1 内存探针表 + 阶段 2 内存 SH9 cells」建成
+ * **消费端查找结构**（哈希格 + 记录表 + 格参数）装进 binding 48..51，并点亮 scene data
+ * `surfaceParams`（契约见 main.cppm 声明处）。
+ *
+ * ## 这条缝按什么切
+ * 「查找结构怎么建」住 rtgi_surface_consume（纯函数，判据 = tests 的建表/镜像对账）；
+ * 「buffer 与描述符怎么装」住 vk_resources:rtgi_surface（失效形态 = 分配/VUID/两段式时序）；
+ * 本函数只做**装配编排**：判门 → fail-fast 对账 → 调建表 → 调装表 → 点亮 ctx → 汇总行。
+ * 三者失效形态不同（算术错 / 装配错 / 接线错），塞进任何一家都是给别人的判据面掺水。
+ *
+ * 🔴 **响亮失败三连**（consume 门的语义 = 显式授权，任一前提不满足都抛，不静默回落体探针——
+ * 回落 = 图看起来正常但 GI 来源不明，本仓反复踩的假绿形态）：
+ *  ① `rtgi.surface_probes` 或 `rtgi.enabled` 关（点名两枚门）；② 上游 optional 为空 /
+ *     内存表为空（装配接线坏 / 播种一个表面没采到）；③ 体网格不可消费（回退目标不在场：
+ *     表面 cells 含天空项，体网格关而表面开 = IBL 漫反射与 GI 双计天空）。
+ * 建表本身失败（格数超上限等）也抛——显式开的门不许静默降级成"没消费"。
+ *
+ * 🔴 时序 = `runRtgiSurfaceBake` **之后**（读它的内存 cells——唯一时序依赖，同阶段 2 读
+ * 阶段 1）且在 `runRtgiGridBake` 之后（对账 `RtgiGridTuning::consume`）。输入全走内存表，
+ * 从 .bin 读回 = 第二个真相源（两侧文件头红线）。
+ */
+void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
+	const RtAssembly& rtAssembly, entt::registry& rg, const RuntimeConfig& runtime,
+	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake) {
+	if (!runtime.rtgiSurfaceProbesConsume)
+		return;
+	// 🔴 ①：consume 蕴含 surface_probes（播种 + 烘焙）与 rtgi.enabled（TLAS 能力）。报错文本
+	// 点名两枚门（任务红线：不静默回落）。
+	if (!device.rtgiEnabled() || !runtime.rtgiSurfaceProbes)
+		throw std::runtime_error(
+			"rtgi: rtgi.surface_probes_consume = true 但 rtgi.surface_probes = false"
+			"（或 rtgi.enabled = false）——消费门蕴含播种/烘焙门：表面探针表只能由 "
+			"rtgi.surface_probes 的启动期播种 + SH9 烘焙产出，静默回落体探针 = GI 来源不明"
+			"的假绿。两枚门必须同开（或关掉 rtgi.surface_probes_consume）");
+	// 🔴 ②：双门开但上游为空 = 接线坏（runRtgiSurfaceBake 的 optional 空同一条红线）。
+	if (!probe)
+		throw std::runtime_error("rtgi: surface consume 门开但阶段 1 播种器为空——装配接线坏了"
+			"（runRtgiSurfaceConsume 必须排在 runRtgiSurfaceProbe 之后）");
+	if (!bake)
+		throw std::runtime_error("rtgi: surface consume 门开但阶段 2 烘焙器为空——装配接线坏了"
+			"（runRtgiSurfaceConsume 必须排在 runRtgiSurfaceBake 之后）");
+	const std::span<const SurfaceProbe> seeds = probe->probes();
+	const std::span<const float> cells = bake->cells();
+	if (seeds.empty() || cells.empty())
+		throw std::runtime_error(fmt::format(
+			"rtgi: surface consume 门开但内存表为空（探针 {} / cells {} float）——播种或烘焙"
+			"没产出（读数见 'rtgi: surface probe' / 'rtgi: surface bake' 汇总行）",
+			seeds.size(), cells.size()));
+	// 🔴 ③：回退目标必须在场（体网格可消费）。
+	if (!rg.ctx().get<RtgiGridTuning>().consume)
+		throw std::runtime_error("rtgi: surface consume 门开但体探针网格不可消费"
+			"（rtgi.enabled 开且烘焙成功且 RGBA32F 可线性过滤才谈得上回退目标）——"
+			"表面 cells 含天空项，体网格关而表面开 = 天空被 IBL 与 GI 双计");
+	const uint64_t startNs = steadyNowNs();
+	auto lookup = buildSurfaceConsumeLookup(seeds, cells);
+	if (!lookup)
+		throw std::runtime_error(fmt::format("rtgi: 表面探针查找表建表失败：{}", lookup.error()));
+	if (auto installed = resources.installRtgiSurfaceBuffers(lookup->records, lookup->cells,
+	        lookup->meta);
+	    !installed)
+		throw std::runtime_error(fmt::format("rtgi: 表面探针查找表装表失败：{}",
+			installed.error().describe()));
+	// 点亮每帧消费位（surfaceConsume + rtOrigin 供 fillRtgiParams 每帧做差）。
+	auto& tuning = rg.ctx().get<RtgiGridTuning>();
+	tuning.surfaceConsume = true;
+	tuning.rtOrigin = rtAssembly.rtOrigin();
+	// 汇总行 + 两条坏形态出声（覆盖自检 = 结构下界；运行期上界 = 退出收口的回退计数）。
+	auto* logger = RLLogger::getInstance();
+	const uint32_t holes = countSurfaceConsumeHoles(*lookup);
+	if (logger)
+		logger->info("rtgi: surface consume {} 探针 / 格 {}×{}×{}（格宽 {} m，每格容量 {}）/ "
+			"溢出丢弃 {} 探针 / 无候选自检 {} 探针 / records {} B / cells {} B / 耗时 {:.2f} ms",
+			lookup->records.size(), lookup->meta.dimsX, lookup->meta.dimsY, lookup->meta.dimsZ,
+			lookup->meta.cellSize, lookup->meta.cellStride, lookup->overflow, holes,
+			lookup->records.size() * sizeof(RtgiSurfaceProbeRecord),
+			lookup->cells.size() * sizeof(RtgiSurfaceCellEntry),
+			toMs(steadyNowNs() - startNs));
+	if (lookup->overflow > 0u && logger)
+		logger->warn("rtgi: surface consume 哈希格溢出 {} 探针（每格容量 {} 用尽——这些探针 GPU 侧"
+			"不可达，覆盖变稀；回退计数会反映洞的大小）", lookup->overflow,
+			lookup->meta.cellStride);
+	if (holes > 0u && logger)
+		logger->warn("rtgi: surface consume **结构自检 {} 枚探针无候选**（应为 0——探针查得到自己；"
+			"非 0 = 查找结构有洞，哈希格被清空是本读数的阳性锚点形态）", holes);
 }
 
 /**

@@ -332,6 +332,14 @@ return {
         -- 不变。嵌在 enabled 之内（要 TLAS + ray query 能力）。全文 → runtime_config.cppm
         -- `rtgiSurfaceProbes` 声明处。
         surface_probes = false,
+        -- RTGI **表面探针消费**门（表面探针阶段 3，默认 false = 门关）：开 = light.frag /
+        -- transparent.frag 的 GI 项改从「表面探针 + 最近 K 查找」求值（哈希格 3×3×3 邻域，
+        -- binding 48..51），体探针三线性路径原样保留为回退项与消融对照。
+        -- 🔴 本门为 true 而 `surface_probes` 为 false（或 enabled 为 false）= **启动期硬失败
+        -- 并点名两枚门**——静默回落会让图看起来正常而 GI 来源不明（本仓反复踩的假绿形态）。
+        -- 两枚都关 = 出厂锚 224096bd… 逐位不变。全文 → runtime_config.cppm
+        -- `rtgiSurfaceProbesConsume` 声明处。
+        surface_probes_consume = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

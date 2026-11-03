@@ -803,6 +803,25 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiSurfaceProbes = false;
 
+	/**
+	 * RTGI **表面探针消费**门（configs/runtime.lua `rtgi.surface_probes_consume`，表面探针
+	 * 阶段 3，默认 false = 门关）。开 = `light.frag` / `transparent.frag` 的 GI 项改从
+	 * 「表面探针 + 最近 K 查找」求值（`rtgi.slang` 表面分支，binding 48..51 + scene data
+	 * `surfaceParams.x`），**体探针三线性路径原样保留**为回退项与消融对照。
+	 *
+	 * 🔴 **蕴含关系是启动期硬失败，不是静默回落**：本门为 true 而 `rtgi.surface_probes`
+	 * 为 false（或 `rtgi.enabled` 为 false）⟹ 启动失败并点名两枚门（判定点 =
+	 * `main:rtgi_boot::runRtgiSurfaceConsume`）。理由：回落 = 图看起来正常但 GI 来源不明，
+	 * 正是本仓反复踩的假绿形态（对照 `rtgi.direct_gt` 的"刻意不回落"同一条裁决）。
+	 * 同理本门还要求**体网格可消费**（回退目标在场；`RtgiGridTuning::consume` 为假 = 抛）——
+	 * 表面 cells 含天空项，体网格关而表面开会让 IBL 漫反射与 GI 双计天空。
+	 *
+	 * 两枚门都关 ⟹ 与历史交付逐位相同（四枚截图锚 + 门开逐位锚判据）。每帧量（搭
+	 * `RtgiGridTuning` ctx → scene data `surfaceParams`，shader 运行时分支）——不改设备形态
+	 * 也不改图形态，只切 GI 项的采样源；改它走重启（表是启动期一次性装配）。
+	 */
+	bool rtgiSurfaceProbesConsume = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

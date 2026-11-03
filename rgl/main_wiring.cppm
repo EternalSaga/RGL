@@ -190,6 +190,8 @@ std::unique_ptr<PickingService> wirePicking(entt::registry& registry, Resources&
 void registerDiagnosticReporters(ShutdownLedger& ledger) {
 	ledger.add(reportDeviceFaultPollSummary);
 	ledger.add(reportHeapSlotAuditSummary);
+	// RTGI 表面探针消费（阶段 3）回退计数汇总（门关/未装表 = 一行都不打；口径 → 声明处注释）。
+	ledger.add(reportRtgiSurfaceFallback);
 }
 
 }  // namespace RGL

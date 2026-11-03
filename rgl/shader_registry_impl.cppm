@@ -37,6 +37,23 @@ namespace RGL {
 		b.slotObjectClusterRanges = sceneData.objectClusterRangeSlot();
 	}
 
+	// RTGI 表面探针消费端（阶段 3）：binding 48..51 四枚 storage buffer（记录/哈希格/参数/
+	// 回退计数）。🔴 **两个条目同一组追加**（任务红线）：`rtgi.slang` 无条件声明这四条，
+	// light 条目与 model/transparent 条目吃**同一组堆槽**（同 36..45 的先例）——只在一处加
+	// = 另一处「SPV 声明了未绑」当场 VVL。不看任何门（门关 = fallback 零 buffer + shader
+	// 按 surfaceParams.x=0 一次读都不发；批 M 过滤掉不声明的变体，理由同 binding 12/13）。
+	// 槽号必须在条目生成之前存在（mapping 烘焙后不能换槽）——发号与装表的两段式
+	// → Resources::ensureRtgiSurfaceSlots 注释。
+	void ShaderRegistry::appendRtgiSurfaceSlots(RGL::PipelineBindings& b, const char* who) {
+		auto surfaceSlots = res.ensureRtgiSurfaceSlots();
+		if (!surfaceSlots)
+			throw std::runtime_error(std::string(who) + ": rtgi surface slots: "
+				+ surfaceSlots.error().describe());
+		for (size_t i = 0; i < surfaceSlots->size(); ++i)
+			b.extra.push_back({.binding = 48u + static_cast<uint32_t>(i), .sampler = false,
+				.heapSlot = (*surfaceSlots)[i]});
+	}
+
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
@@ -115,6 +132,9 @@ namespace RGL {
 			b.extra.push_back({.binding = 36u + i, .sampler = false,
 				.heapSlot = (*gridSlots)[i]});
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
+		// RTGI 表面探针消费端（阶段 3）：binding 48..51 同一组追加（transparent 条目 = 本函数路，
+		// 与 addLightEntry 成对——只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
+		appendRtgiSurfaceSlots(b, "model entry");
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
 			textureSlot, normalSlot, ormSlot, emissiveSlot);
@@ -373,6 +393,9 @@ namespace RGL {
 		// 内容全 0 不坏像素。槽号 = Resources::ensureDirectGtSlot 发号（调用点保证先于本条目
 		// ——mapping 烘焙后不能换槽）。
 		b.extra.push_back({.binding = 47, .sampler = false, .heapSlot = directGtSlot});
+		// RTGI 表面探针消费端（阶段 3）：binding 48..51，与 addModelEntry **成对追加**
+		// （同一组堆槽；只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
+		appendRtgiSurfaceSlots(b, "light entry");
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。
@@ -396,127 +419,11 @@ namespace RGL {
 		return index;
 	}
 
-	/** addShadowEntry 实现（契约见接口注释）。去重键 = vertexSlot。 */
-	uint32_t ShaderRegistry::addShadowEntry(uint32_t vertexSlot) {
-		if (const auto it = shadowEntryBySlot.find(vertexSlot); it != shadowEntryBySlot.end())
-			return it->second;
-		const RGL::PipelineSpec* spec = findSpec("shadow");
-		if (!spec)
-			throw std::runtime_error("pipeline spec not found: shadow");
-		RGL::PipelineBindings b{};
-		b.descriptorSize = res.getDescriptorHeap().getDescriptorSize();
-		b.slotVertex = vertexSlot;  // binding 0 = 顶点 buffer 槽（modelVertexBuffer 真正消费）
-		b.slotIndex = vertexSlot;   // binding 1 = 占位槽号（shadow mesh 不声明 = 批 M 过滤不烘，同 light/ao 条目做法）
-		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
-		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
-		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
-		b.hasSceneData = true;
-		// textured=false → 不烘焙 binding 1 的 baseColor 形态（上面 slotIndex 占位即此）；
-		// 不烘焙 env（612）、不纹理纹理槽（6-8）——两个 shader 文件均未声明它们。
-		const std::string entryName = fmt::format("shadow.v{}", vertexSlot);
-		auto entry = PipelineEntry{.name = entryName,
-			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				entryName),
-			.spec = *spec, .bindings = b};
-		const uint32_t index = static_cast<uint32_t>(entries.size());
-		indexByName[entry.name] = index;
-		shadowEntryBySlot[vertexSlot] = index;
-		entries.push_back(std::move(entry));
-		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: shadow.v{} (vertex slot {}) → 下标 {}", vertexSlot,
-				vertexSlot, index);
-		return index;
-	}
-
-	void ShaderRegistry::bindShadowToAsset(uint32_t assetId, uint32_t entryIdx) {
-		assets.bindShadowPipeline(assetId, entryIdx);
-	}
-
-	/**
-	 * 定义（契约见 shader_registry.cppm 的声明）。形态 = addModelEntry 的瘦身版：
-	 * 只多烘 baseColor 纹理（binding 1）+ 共享 sampler（binding 2），其余与 addShadowEntry 同。
-	 * 🔴 不去碰 `shadowEntryBySlot`：那是原版条目表，两表分开 = 非 MASK 图元永远选原版 SPV。
-	 */
-	uint32_t ShaderRegistry::addShadowMaskEntry(uint32_t vertexSlot, uint32_t textureSlot,
-		uint32_t samplerSlot) {
-		const auto key = std::pair<uint32_t, uint32_t>{vertexSlot, textureSlot};
-		if (const auto it = shadowMaskEntryByKey.find(key); it != shadowMaskEntryByKey.end())
-			return it->second;
-		const RGL::PipelineSpec* spec = findSpec("shadow_mask");
-		if (!spec)
-			throw std::runtime_error("pipeline spec not found: shadow_mask");
-		RGL::PipelineBindings b{};
-		b.descriptorSize = res.getDescriptorHeap().getDescriptorSize();
-		b.slotVertex = vertexSlot;   // binding 0 = 顶点 buffer 槽
-		b.slotIndex = vertexSlot;    // binding 1 的非 textured 形态（本条目 textured=true，不烘这条）
-		b.slotTexture = textureSlot; // binding 1 = baseColor SAMPLED_IMAGE（frag 采 alpha）
-		b.samplerHeapOffset = samplerSlot * res.getSamplerHeap().getDescriptorSize();  // binding 2
-		sceneData.ensure();
-		fillSceneRegionSlots(b);  // 与 addShadowEntry 同：VP/对象矩阵/ObjectDraw 表（hasSceneData 恒带上）
-		b.textured = true;
-		b.hasSceneData = true;
-		const std::string entryName = fmt::format("shadow_mask.v{}.t{}", vertexSlot, textureSlot);
-		const RGL::ShaderEffect effect = loadShaderEffect(*spec);
-		auto entry = PipelineEntry{.name = entryName,
-			.pipeline = RGL::RenderPipeline(device.getDevice(), effect, b, entryName),
-			.spec = *spec, .bindings = b};
-		const uint32_t index = static_cast<uint32_t>(entries.size());
-		indexByName[entry.name] = index;
-		shadowMaskEntryByKey[key] = index;
-		entries.push_back(std::move(entry));
-		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: {} (vertex slot {}, baseColor slot {}) → 下标 {}",
-				entryName, vertexSlot, textureSlot, index);
-		return index;
-	}
-
-	void ShaderRegistry::bindShadowMaskToAsset(uint32_t assetId, uint32_t entryIdx) {
-		assets.bindShadowMaskPipeline(assetId, entryIdx);
-	}
-
-// 簇化轴 ★18-B1 / ★M-1b：阴影段簇路径条目与真 MDI 变体条目的定义已拆至
-// partition shader_registry:shadow（文件代码行红线 500，先例 = :fullscreen；契约注释在
-// 接口 shader_registry.cppm 与那份分区里）。
-
-	// 批 11.3-1d 后半：IZB mask 条目（契约见接口注释；vertexSlot 去重同 shadow）。
-	uint32_t ShaderRegistry::addIzbMaskEntry(uint32_t vertexSlot) {
-		if (const auto it = izbMaskEntryBySlot.find(vertexSlot); it != izbMaskEntryBySlot.end())
-			return it->second;
-		const RGL::PipelineSpec* spec = findSpec("izb_mask");
-		if (!spec)
-			throw std::runtime_error("pipeline spec not found: izb_mask");
-		auto slots = res.ensureIzbSlots();
-		if (!slots)
-			throw std::runtime_error("izb_mask entry: " + slots.error().describe());
-		RGL::PipelineBindings b{};
-		b.descriptorSize = res.getDescriptorHeap().getDescriptorSize();
-		b.slotVertex = vertexSlot;   // binding 0（mesh 消费 modelVertexBuffer）
-		b.slotIndex = vertexSlot;    // binding 1 = 占位（两 stage 不声明，同 shadow 做法）
-		sceneData.ensure();  // binding 3（readObjectDraw/Matrix/ShadowViewProj）
-		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
-		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
-		b.hasSceneData = true;
-		// 5/6/7 = IZB head/nodes/mask（frag 声明 = 必须传；mesh 不声明也无妨，过滤取并集）
-		b.extra.push_back({.binding = 5, .heapSlot = slots->head});
-		b.extra.push_back({.binding = 6, .heapSlot = slots->nodes});
-		b.extra.push_back({.binding = 7, .heapSlot = slots->mask});
-		const std::string entryName = fmt::format("izb_mask.v{}", vertexSlot);
-		auto entry = PipelineEntry{.name = entryName,
-			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
-				entryName),
-			.argsSize = 12,  // ShadowDrawArgs 8B + gridDim 4B（重放点拼接）
-			.spec = *spec, .bindings = b};
-		const uint32_t index = static_cast<uint32_t>(entries.size());
-		indexByName[entry.name] = index;
-		izbMaskEntryBySlot[vertexSlot] = index;
-		entries.push_back(std::move(entry));
-		return index;
-	}
-
-	std::optional<uint32_t> ShaderRegistry::izbMaskEntryFor(uint32_t vertexSlot) const {
-		const auto it = izbMaskEntryBySlot.find(vertexSlot);
-		return it != izbMaskEntryBySlot.end() ? std::optional{it->second} : std::nullopt;
-	}
+	// 阴影段与遮挡 pass 的**全部条目装配**（addShadowEntry / addShadowMaskEntry / addIzbMaskEntry
+	// 及 bind/查询 + ★18-B1 / ★M-1b 簇路径与真 MDI 变体）定义在 partition shader_registry:shadow
+	// （缝 = pass 族：主渲染 forward/deferred/light 条目住本单元，阴影段条目住那份；拆的直接
+	// 触发条件 = 阶段 3 追加 binding 48..51 后本单元 485 代码行贴 500 红线，先例 = :fullscreen
+	// 与那份分区头注；契约注释在接口 shader_registry.cppm）。纯搬移零行为变化。
 
 	uint32_t ShaderRegistry::addCubeEntry(uint32_t meshAssetId) {
 		if (auto idx = pipelineIndex("cube"))

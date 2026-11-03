@@ -14,6 +14,10 @@ import vk_swapchain;
 import vkerror;
 import slot_ledger;  // sampler heap 用户槽申报制台账（2026-10-04 槽相撞事故护栏，纯逻辑在 rlbase）
 import compute_access_log;  // B2-2：compute 访问日志宿主（纯值、零设备，rlbase；账本挂这里的理由见 computeAccessLog()）
+// 表面探针消费端（阶段 3）三张 buffer 的**元素契约**（rlbase 生成物；installRtgiSurfaceBuffers
+// 的入参类型。只 import 生成物、不 import rtgi_surface_consume——后者 import 链上有本模块，
+// 反向 import = 模块环，签名理由 → installRtgiSurfaceBuffers 注释）。
+import rtgi_surface_probe_types_generated;
 
 namespace RGL {
 
@@ -340,6 +344,35 @@ export class Resources {
 	 */
 	[[nodiscard]] std::expected<void, Error> installRtgiGridImages(
 		std::span<const vk::Image> images, vk::Extent3D extent);
+
+	/**
+	 * RTGI **表面探针消费端**（阶段 3）的四枚 storage-buffer 槽（binding 48..51：探针记录 /
+	 * 哈希格扁平表 / 格参数 / 回退计数）。两段式照 `ensureRtgiGridSlots`（槽号必须先于管线
+	 * 条目烘焙存在，真 buffer 启动期后段才有）：本函数只发号 + 写 fallback 描述符（16B 零
+	 * buffer，四槽同底 —— binding 在 SPV 里恒声明 = VVL 静态活性恒绑定，门关 = shader 按
+	 * `surfaceParams.x = 0` 一次读都不发，零 buffer 内容不参与任何像素）。
+	 * 幂等：二次调用返回既有槽号。定义在分区 `vk_resources:rtgi_surface`（缝 → 该文件头）。
+	 * @return 4 枚槽号（顺序 = 记录/格/参数/计数）；Error = 槽段耗尽 / 分配或描述符写入失败
+	 */
+	[[nodiscard]] std::expected<std::array<uint32_t, 4>, Error> ensureRtgiSurfaceSlots();
+
+	/**
+	 * 把建好的表面探针查找结构装进 `ensureRtgiSurfaceSlots` 的槽（启动期一次性，门开路径）。
+	 * 分配 3 块 host-mapped 输入 buffer（records/cells/meta，CPU 写 shader 读）+ 1 块
+	 * GPU→host 计数 buffer（创建期归零；fragment 原子加，退出收口 `reportRtgiSurfaceFallback`
+	 * 读常驻映射打印），以真 buffer 覆写**同一批槽**。二次调用 = 拒（启动期一次性契约，
+	 * 换表请重启——描述符指向旧 buffer 而旧 buffer 已毁 = 悬空 VA 的形态直接堵死）。
+	 * 🔴 入参取**三段字节**而不是 `SurfaceConsumeLookup`：那个类型住 rtgi_surface_consume
+	 * （rlgfx，import 链上有 vk_resources），本类反向 import 它 = 模块环；三段签名吃的是
+	 * rlbase 的生成物类型（布局唯一真相源），字节数全走 sizeof（不抄数）。
+	 * @param records 探针记录（下标 = 阶段 1 内存表下标）
+	 * @param cells   哈希格扁平表（cellCount × cellStride 槽）
+	 * @param meta    格参数（单条）
+	 * @return void；Error = 槽未领取 / 已装过 / 分配或描述符写入失败
+	 */
+	[[nodiscard]] std::expected<void, Error> installRtgiSurfaceBuffers(
+		std::span<const RtgiSurfaceProbeRecord> records,
+		std::span<const RtgiSurfaceCellEntry> cells, const RtgiSurfaceGridMeta& meta);
 
 	/**
 	 * 🔴 **debug-only**（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理（RGBA32F，**渲染** extent）
@@ -682,6 +715,26 @@ export class Resources {
 	}();
 	/** 占位 3D 图（1×1×1 RGBA32F；门关 / 烘焙前）。 */
 	VmaImage rtgiGridDummy;
+	// ── RTGI 表面探针消费端（阶段 3，binding 48..51；成员生命周期契约 = 随 Resources，
+	//    light/transparent 描述符引用这些 buffer，AGENTS 生命周期红线；定义全在分区
+	//    vk_resources:rtgi_surface）──
+	/** 表面探针消费"槽未领取"哨兵（同 kNoRtgiGridSlot 惯例）。 */
+	static constexpr uint32_t kNoRtgiSurfaceSlot = 0xFFFFFFFFu;
+	/** 四枚槽号（记录/格/参数/计数；未领取 = 全哨兵）。 */
+	std::array<uint32_t, 4> rtgiSurfaceSlots = [] {
+		std::array<uint32_t, 4> a{};
+		a.fill(kNoRtgiSurfaceSlot);
+		return a;
+	}();
+	/** fallback 描述符的 16B 零 buffer（门关 = 四槽指它，shader 一次读都不发；
+	 *  std::optional 形态同 izbMaskFallback——VmaBuffer 无 bool 转换，"建没建"要问 optional）。 */
+	std::optional<VmaBuffer> rtgiSurfaceFallbackDummy;
+	/** 真表三块（installRtgiSurfaceBuffers 分配；门关 = 空）。 */
+	VmaBuffer rtgiSurfaceRecords, rtgiSurfaceCells, rtgiSurfaceMeta;
+	/** 回退计数（GPU_TO_CPU 常驻映射，创建期归零；退出收口读它打汇总）。 */
+	VmaBuffer rtgiSurfaceCounter;
+	/** 是否已装表（一次性契约 + 退出汇总行「装过才打」判据）。 */
+	bool rtgiSurfaceInstalled = false;
 	/** direct-GT 采样槽"未领取"哨兵（debug-only 门 rtgi.direct_gt，同 kNoRtgiGridSlot 惯例）。 */
 	static constexpr uint32_t kNoDirectGtSlot = 0xFFFFFFFFu;
 	/** direct-GT 屏幕纹理的采样槽（light.frag binding 47；ensureDirectGtSlot 发号，终身稳定）。 */
@@ -714,5 +767,18 @@ export class Resources {
 	static constexpr uint32_t kTextureSlotCapacity = 4096;
 	static constexpr uint32_t kRuntimeSlotCapacity = 1024;
 };
+
+/**
+ * 退出收口的**表面探针回退汇总行**（ShutdownLedger reporter，登记点
+ * `registerDiagnosticReporters`；签名 = 账本要求的无参形态，状态经分区文件内 static 的
+ * 常驻映射指针到达——先例 bindGpuProfiler 的进程级挂点）。
+ *
+ * 🔴 门关 / 未装表 = **一行都不打**（门关零行的纪律，同 runRtgiSurfaceProbe 的汇总行判据）。
+ * 读数口径 = fragment 原子**累计上界**（跨帧累加；多重采样/重绘可重复计数）——debug 读数
+ * 只问「有没有洞、洞多大」，不当逐像素精确账用；启动期 CPU 镜像自检（`rtgi: surface consume`
+ * 汇总行的「无候选自检」）给的是结构下界，两条一起读才闭合。
+ * 定义在分区 `vk_resources:rtgi_surface`。
+ */
+export void reportRtgiSurfaceFallback();
 
 }  // namespace RGL

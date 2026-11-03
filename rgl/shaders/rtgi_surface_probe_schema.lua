@@ -32,5 +32,59 @@ return {
                 { name = "hitKind",  type = "uint", offset = 28 },
             },
         },
+        -- ── 消费端契约（阶段 3）：期望值全部 = "全标量、4B 对齐、零 padding" 的闭式算术 ──
+        -- 144 = 6×float + 27×float + 3×float（偏移 0/4/8/12/16/20/24/132）；144 = 16×9 是
+        -- 刻意补齐（stride 非 16 倍数会让每条记录起点失去 16B 对齐）。独立判据 =
+        -- tests/test_rtgi_surface_consume.cppm（sizeof 与逐字段 offsetof 的期望值手算，不抄本表）。
+        {
+            name = "RtgiSurfaceProbeRecord",
+            stride = 144,
+            attributes = {
+                { name = "posX",    type = "float", offset = 0 },
+                { name = "posY",    type = "float", offset = 4 },
+                { name = "posZ",    type = "float", offset = 8 },
+                { name = "normalX", type = "float", offset = 12 },
+                { name = "normalY", type = "float", offset = 16 },
+                { name = "normalZ", type = "float", offset = 20 },
+                { name = "sh",      type = "float[27]", offset = 24 },
+                { name = "pad",     type = "float[3]",  offset = 132 },
+            },
+        },
+        -- 哈希格扁平表槽（4B）：0xFFFFFFFF = 空槽哨兵住在 CPU 建表侧与 shader 跳过侧。
+        {
+            name = "RtgiSurfaceCellEntry",
+            stride = 4,
+            attributes = {
+                { name = "probeIndex", type = "uint", offset = 0 },
+            },
+        },
+        -- 哈希格全局参数（48B = 12×uint32 宽度）：数值常量由 rtgi_surface_consume.cppm 的
+        -- constexpr 经本块流进 shader（shader 侧一个数都不写死）。
+        {
+            name = "RtgiSurfaceGridMeta",
+            stride = 48,
+            attributes = {
+                { name = "originX",     type = "float", offset = 0 },
+                { name = "originY",     type = "float", offset = 4 },
+                { name = "originZ",     type = "float", offset = 8 },
+                { name = "cellSize",    type = "float", offset = 12 },
+                { name = "dimsX",       type = "uint",  offset = 16 },
+                { name = "dimsY",       type = "uint",  offset = 20 },
+                { name = "dimsZ",       type = "uint",  offset = 24 },
+                { name = "cellStride",  type = "uint",  offset = 28 },
+                { name = "maxDistSq",   type = "float", offset = 32 },
+                { name = "weightEps",   type = "float", offset = 36 },
+                { name = "maxCandidates", type = "uint", offset = 40 },
+                { name = "pad0",        type = "uint",  offset = 44 },
+            },
+        },
+        -- 回退计数（debug 读数，fragment 原子和；口径 → rtgi_surface_probe.slang 声明处注释）。
+        {
+            name = "RtgiSurfaceFallbackStat",
+            stride = 4,
+            attributes = {
+                { name = "count", type = "uint", offset = 0 },
+            },
+        },
     },
 }

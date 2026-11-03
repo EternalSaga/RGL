@@ -254,7 +254,7 @@ export struct SceneFrameData {
 /// 半区号 = `groupID.x & 1`，每槽 ≤ 85 三角，3×85 = 255 ≤ maxMeshOutputVertices）），
 	///   写它不改任何像素（门关逐位不变的构造性保证 = 方案 B 追加尾区，见 scene_data 该区注释）。
 	std::span<const ObjectClusterRange> clusterRanges;
-	// ── RTGI 探针网格参数，scene data 尾区 @790016（48B = 3×vec4）──
+	// ── RTGI 探针网格参数，scene data 尾区 @790016（80B = 5×vec4）──
 	/// · rtgiGrid —— (enabled, resX, resY, resZ)：x = 1 ⟹ light.frag 采样网格并加 GI；
 	///   0 = 门关 / 设备不支持线性过滤 32F ⟹ shader 早退（9 枚纹理读都不读）。
 	///   生产者 = fillRtgiParams（render_list_impl，可测接缝；值来自 ctx `RtgiGridTuning`）。
@@ -270,6 +270,12 @@ export struct SceneFrameData {
 	///   （`readRtgiDirectGt`；默认 0 = 出厂 bake 逐位不变）。生产者 = fillRtgiParams（值来自
 	///   SceneEnv::aoInLighting / SceneEnv::directGt）。
 	glm::vec4 rtgiAoParams{0.0f};
+	/// · surfaceParams —— (x = 表面探针消费门, yzw = 渲染原点 − RT 原点)（阶段 3；生产者 =
+	///   fillRtgiParams，值来自 ctx `RtgiGridTuning::surfaceConsume/rtOrigin`）。x=1 ⟹
+	///   `rtgiIrradiance` 先走「表面探针 + 最近 K 查找」（binding 48..51，`readRtgiSurfaceEnabled`）；
+	///   yzw 把 P（渲染原点相对）平移进探针表所在的 **RT 原点空间**（double 域做差后收窄）。
+	///   默认 0 = 出厂逐位不变（门关写 0 的口径 → fillRtgiParams 注释）。
+	glm::vec4 rtgiSurfaceParams{0.0f};
 };
 
 /**
