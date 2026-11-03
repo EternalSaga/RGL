@@ -163,7 +163,7 @@ TEST_CASE("去重：命中全 miss → 0 探针；hits 计数只数 hitKind==1")
 }
 
 TEST_CASE("去重：同点重复 → 合成 1 枚；间距 > minSpacing 的两点 → 都留（正反两半）") {
-	const float sp = kSurfaceProbeMinSpacing;  // 0.025
+	const float sp = kSurfaceProbeMinSpacing;  // 见 rtgi_surface_probe.cppm 的定值理由
 	std::vector<RtgiSurfaceProbeHit> hits;
 	// 正向半：三个几乎重合的点（间距 ≪ sp）应合成 1 枚。
 	hits.push_back(makeHit(1.0f, 1.0f, 1.0f, 0, 1, 0));

@@ -67,21 +67,25 @@ namespace RGL {
 /**
  * 播种网格的**固定常数**（阶段 1 写死并说明；动它们不动任何出厂锚——本 pass 门关态零命令）。
  *
- *  · `kSurfaceProbeGridRes = 64`：每轴格点数 ⟹ 64³ = 262144 条射线（bistro 广场 AABB ≈ 2.3³，
- *    格 ≈ 0.036m，与去重间距 0.025 同量级——射线密度决定"表面被采到的最小间距"，加密到格 ≪
- *    间距只是多付 miss 的钱：实测 90% 的均匀体射线不碰几何，播种射线同样以 miss 为主）。
+ *  · `kSurfaceProbeGridRes = 128`：每轴格点数 ⟹ 128³ = 2097152 条射线（bistro 广场 AABB ≈ 2.3³，
+ *    格 ≈ 0.018m，与去重间距 0.010 同量级——射线密度决定"表面被采到的最小间距"，加密到格 ≪
+ *    间距只是多付 miss 的钱：实测 88% 的播种射线不碰几何）。
+ *    🔴 **2026-11-03 由 64/0.025 提到 128/0.010**：实测端到端（bistro 5 个街面机位 vs 逐像素 GT）
+ *    探针 4827 枚（2.5cm）→ 16.5% relRMS / corr 0.42，35902 枚（1.0cm）→ **14.6% / 0.58**；
+ *    代价 = 播种 2.1M 射线 + 烘焙 36.8M 射线，启动 2s → 10s（离线预烘焙 bin 是后续选项）。
  *  · `kSurfaceProbeSeed`：LCG 固定种子（写死 = 跨运行逐位可复现的**前提**，取时间/地址 = 判据
  *    "重跑 sha256 相同"当场失效）。
  *  · `kSurfaceProbeJitter = 0.9`：亚格抖动幅度（× 格宽，居中）。0.9 < 1 ⟹ 抖动后仍在格胞内
  *    （分层性质不破）；留 0.1 的边距 ⟹ 种子不会两两重合到同一位置。
- *  · `kSurfaceProbeMinSpacing = 0.025f`：CPU 去重的最小间距（米）。按场景尺度过：bistro 世界
- *    半径 1.16、覆盖判据半径 0.05（5cm）——间距取判据半径的一半，去重后"每 5cm 至少留一个"
- *    在命中密度够的位置构造性成立；换大场景要重标（阶段 2 的事）。
+ *  · `kSurfaceProbeMinSpacing = 0.010f`：CPU 去重的最小间距（米）。按场景尺度过：bistro 世界
+ *    半径 1.16。间距 = 探针间插值尺度的下界——实测把它从 0.025 压到 0.010 让端到端误差从
+ *    16.5% 降到 14.6%、空间相关从 0.42 升到 0.58（读数与代价见上面 GridRes 那条）；换大场景
+ *    必须按场景尺度重标（否则探针数随体积爆炸）。
  */
-export inline constexpr uint32_t kSurfaceProbeGridRes = 64u;
+export inline constexpr uint32_t kSurfaceProbeGridRes = 128u;
 export inline constexpr uint32_t kSurfaceProbeSeed = 0x5EED1234u;
 export inline constexpr double kSurfaceProbeJitter = 0.9;
-export inline constexpr float kSurfaceProbeMinSpacing = 0.025f;
+export inline constexpr float kSurfaceProbeMinSpacing = 0.010f;
 
 /**
  * 播种 LCG 推一步（Numerical Recipes 参数 a=1664525 / c=1013904223 / m=2³²）。
