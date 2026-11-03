@@ -35,6 +35,10 @@ add_executable(imgqa
     cli_table_ao_gt.cpp
     # `gi-gt` 的 spec 段（同 ao-gt 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_gi_gt.cpp
+    # 2AFC 盲选仪的 spec 段（`gi-ab` 出题 + `gi-ab-score` 算分，债-175 的验收步；同各段拆法：
+    # 主表撞 500 行，缝按仪器切）。两条同段 = 一台仪器的两端，相邻能让 -h 的读者看见
+    # 「出题的人不写答案、算分的人不出题」。
+    cli_table_gi_ab.cpp
     # `shadow-cascade-seam` 的 spec 段（同 grain 段的拆法：主表撞 500 行、specsSwimAndProbe
     # 撞 120 行，缝按仪器切）。
     cli_table_seam.cpp
@@ -138,6 +142,9 @@ add_executable(imgqa
     # `gi-gt` 判据段（输入契约 / 阳性锚点 × proc / bistro / 同探针臂；report-only 无画质阈值；
     # 条数以 TU 本体为准），缝按仪器切。
     judgments_table_gi_gt.cpp
+    # 2AFC 盲选仪判据段（债-175 的验收步，2 条：交付物自洽 / 两臂阳性锚点；🔴 两条都不是画质
+    # 判据——画质由人投），缝按仪器切（同各段）。
+    judgments_table_gi_ab.cpp
     # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
     # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
     judgments_table_seam.cpp
@@ -235,6 +242,17 @@ add_executable(imgqa
     # 方向钉死；同位置 → 0）/ 常数天空 E_SH9 ≈ E_direct ≈ πL ⟹ ≈ 0 / 半球阶跃天空（强部分遮挡）
     # ⟹ 截断非零（阳性锚）/ 挂号。全部闭式不启引擎（合成 cells + 合成 payload）。
     selftest_gi_gt_probe.cpp
+    # **2AFC 盲选仪**纯算子层的自检段（债-175 的验收步）：随机化可复现 / 计分闭式（Wilson 两条
+    # 独立路径对拍 + 精确分数 1/4096·13/4096·2510/4096 + 对偶下界 0.05^(1/n)）/ 作答解析接受与
+    # 拒绝两侧 / 交付物（差异度量·并排几何·答案键写读往返·三种坏键）/ 机位表两套编码互对账 +
+    # long double 独立重算 / 冻结配置语义（真目录通过 + 改 reference/rpc/headless/fov/删行/注入
+    # 成两枚各一条拒）/ 挂号。全部闭式或读盘，**不启引擎**；入口 `checkGiAbAll` 挂在
+    # `testGiGtDirectRangeGate` 体内（`cmdSelftest` 已到 120 代码行上限，见 selftest.h 声明处）。
+    selftest_gi_ab.cpp
+    # 2AFC 自检里**要碰文件系统**的那两半（交付物写读往返 / 冻结配置读盘变异）。刀切在
+    # 「算错数」vs「读错盘」：触发点是加完 82 条断言后 526 代码行撞 500 上限，但真正的边界
+    # 本来就在那儿（本文件没有 GPU 也跑得完，与 `shadow_swim_wall_target.cpp` 那条缝同判据）。
+    selftest_gi_ab_disk.cpp
     # `shadow-cascade-seam` 口径层（相邻级联阴影分歧）的自检段 = **判据 4**：任务钦定的闭式
     # （常数场台阶 = 恰 0、单条 0.25 台阶 = 恰 0.25、高度 1 = 恰 1.0、宽 33 斜坡 halfWidth=1 =
     # 恰 1/33、翻转率精确分数）+ 线性域锚点 / eps 守卫 / clip / 严格阈值 / band 是分母 +
@@ -478,6 +496,34 @@ add_executable(imgqa
     # 本层坏在文件头/对序/法向行序（两侧同吃 rlbase `rtgi_l1_normals`）。纯函数，selftest 直打。
     gi_gt_probe_direct.cpp
     gi_gt.cpp
+    # ── 2AFC 盲选仪（债-175 的验收步：出厂 bake vs 真 GT 的同机位配对图 + 算分）──────────────
+    # 缝按**失效形态**切六个 TU（混在一起红了分不清是谁坏；同 rtgi-grid / gi-gt 的切法）：
+    #   · gi_ab_poses.cpp    = **机位表**（量具的固定输入）。存字面量 + 闭式描述两套编码，
+    #     自检断言两者一致（±1e-9）——只存一套时「取景被改」与「公式被改」在数据上不可区分。
+    #     四方（出题/判据/算分/自检）共用同一份机位号，复制第二份 = pair 7 是哪台相机各说各话。
+    #   · gi_ab_math.cpp     = **纯算子层**（LCG / 平衡随机化 / Wilson / 精确二项 / 并排几何 /
+    #     answers 解析）。不碰引擎、不读盘、不碰 OpenCV ⟹ selftest 直接打。出题端与算分端共用，
+    #     它红了两个命令一起红——这是**想要**的耦合。
+    #   · gi_ab_config.cpp   = **冻结配置语义自检**（照 gi_gt_config 的形态：吃类型化事实逐项
+    #     比较，不按 lua 字符格式钉键）。与 gi-gt 那两份的差别 = 同一枚 `direct_gt` 在两臂上是
+    #     两个相反的期望（bake 要缺省/false、GT 要恰一枚 true），外加「同名键计数」抓
+    #     「插入变成两枚 direct_gt ⟹ 后写覆盖前写、哪一臂没有唯一答案」。
+    #   · gi_ab_capture.cpp  = **采集层**（配置副本 staging + 一臂一遍的引擎会话）。坏在
+    #     「跑不成 / 注入没生效 / 图没落盘」；不读图、不算差异、不出 Verdict。
+    #   · gi_ab_artifact.cpp = **交付物层**（差异度量 / 并排图 / 答案键读写 / README）。坏在
+    #     「图拼错 / 键写错 / 差异算错」，无引擎 ⟹ selftest 直接打。
+    #   · gi_ab.cpp          = **出题端编排**（四趟采集 → 确定性断言 → 配对 → 落盘 → J1/J2 →
+    #     台账）；gi_ab_score.cpp = **算分端**（answers.txt + key.json → 命中率 + Wilson CI +
+    #     精确 p；不起引擎、不写 answers.txt）。
+    # 🔴 两个命令都**没有画质阈值**：判据由人答，工具只出题和算数（阈值 = 把人的判断偷换成
+    #    工具的判断，而那条线没人推过）。
+    gi_ab_poses.cpp
+    gi_ab_math.cpp
+    gi_ab_config.cpp
+    gi_ab_capture.cpp
+    gi_ab_artifact.cpp
+    gi_ab.cpp
+    gi_ab_score.cpp
     # `shadow-cascade-seam`：相邻级联对阴影的分歧（远级簇 LOD 不许造出级联交界缝，债-110）。
     # 拆 TU 的缝 = **口径 vs 仪器内部**（四切法照 shadow_grain，但**没有 target TU**：本仪器
     # 的区域是与几何无关的固定带，理由住 `shadow_cascade_seam.cpp` 头注「区域为什么是固定带」）：

@@ -583,6 +583,12 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间。它紧挨 ao-gt：两台仪器都吃同一张探针网格与同一帧 `/readback`，
     // 但问的是不同路径（GI 关的 SSAO vs GI 开的交付环境光），相邻能让读 -h 的人看见「别混读」。
     append(giGtSpecs());
+    // 2AFC 盲选仪（`gi-ab` 出题 + `gi-ab-score` 算分）追加在表尾（正文住 `cli_table_gi_ab.cpp`）：
+    // 同各段的理由——-h 顺序只是打印序，不插进既有条目之间。它紧挨 gi-gt 是刻意的：两台仪器问的是
+    // 债-175 的同一件事（「GI 到底差多少」），但一边是**数值口径**（逐像素辐照度 L1，report-only
+    // 的 relRms），另一边是**感知口径**（人眼二选一的命中率），相邻能让读 -h 的人看见「数值差 7%
+    // 与「看不看得出」是两个问题，谁也不能替谁回答」。
+    append(giAbSpecs());
     return table;
 }
 

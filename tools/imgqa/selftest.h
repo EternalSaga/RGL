@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1021
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1107
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -245,6 +245,16 @@ void checkGiGtBistroRegistration(Checker& c);
 // `testGiGtDirectRangeGate` 体内，不占路由位）。
 void checkGiGtProbeFile(Checker& c);
 void checkGiGtProbeArmStats(Checker& c);
+// **2AFC 盲选仪**（债-175 的下一步：数值口径 → 感知口径）的纯算子层自检：随机化可复现 /
+// 计分闭式（Wilson 两条独立路径 + 精确分数）/ 作答解析两侧 / 交付物（差异·并排·答案键往返）/
+// 机位表两套编码互对账 / 冻结配置语义（含读盘变异四例）/ 挂号。全部闭式或读盘，**不启引擎**。
+// 名字同样是 `check...`，挂在 `testGiGtDirectRangeGate` 体内（`cmdSelftest` 已正好 120 代码行，
+// 再加一条 `testXxx(c);` 就出界；理由全文 → `selftest_gi_ab.cpp` 头注）。
+void checkGiAbAll(Checker& c);
+/// 2AFC 自检里**要碰文件系统**的那两半（交付物写读往返 + 把冻结配置复制到临时目录改坏）。
+/// 缝 = 「算错数」vs「读错盘/拼错图/变异没生效」，两半的排查路径不重叠；由 `checkGiAbAll`
+/// 调用（拆两个 TU 的触发点 = 加完 82 条断言后 526 代码行撞工具侧 500 上限）。
+void checkGiAbDiskAll(Checker& c);
 void testShadowSeam(Checker& c);
 void testShadowSeamGuards(Checker& c);
 void testShadowSeamSignalGates(Checker& c);

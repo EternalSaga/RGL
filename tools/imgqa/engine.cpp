@@ -372,6 +372,10 @@ GtDirectBundle Engine::gtDirect()
     b.height = out.at("height").get<uint32_t>();
     b.pixels = out.at("pixels").get<uint32_t>();
     b.file = out.at("file").get<std::string>();
+    // 缺键 = false（旧构建不认识这枚键 = 静默没装，与「装了但失败」是同一种后果）。
+    // 刻意不用 `at()`：那会让旧构建在这里抛「key not found」，把「引擎没这枚回显」
+    // 报成「调用侧用错了字段」——消费方（`gi-ab`）要的是能判的 false。
+    b.directGtInstalled = out.value("directGtInstalled", false);
     if (!fs::exists(b.file))
         throw std::runtime_error("/gt-direct 返回的文件不存在: " + b.file);
     return b;

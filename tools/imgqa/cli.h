@@ -89,6 +89,11 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// （理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> giGtSpecs();
 
+/// 2AFC 盲选仪段（`gi-ab` 出题 + `gi-ab-score` 算分）的正文在 `cli_table_gi_ab.cpp`（同各段的
+/// 拆法：主表撞「单文件 < 500 代码行」，缝按**仪器**切；两条同段是因为它们是一台仪器的两端，
+/// 相邻能让读 -h 的人看见「出题的人不写答案、算分的人不出题」）。-h 位置 = 表尾。
+[[nodiscard]] std::vector<SubcommandSpec> giAbSpecs();
+
 /// `shadow-cascade-seam` 段的正文在 `cli_table_seam.cpp`（同 grain 段的拆法：主表撞 500 行、
 /// `specsSwimAndProbe()` 撞 120 行，缝按仪器切）。-h 位置 = shadow-grain 段之后（理由见
 /// `cli_table.cpp` 的 allSpecs() 注）。

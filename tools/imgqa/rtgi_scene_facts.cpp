@@ -17,6 +17,7 @@
 #include "imgqa.h"
 #include "rtgi_lua_subset.h"
 
+#include <algorithm>  // std::count（rtgi.direct_gt 的同名键计数）
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -333,6 +334,12 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
         rtgi != nullptr && rtgi->kind == LuaValue::Kind::Table) {
         readOptionalBool(*rtgi, "enabled", file, facts.rtgiEnabled);
         readOptionalBool(*rtgi, "reference", file, facts.rtgiReference);
+        readOptionalBool(*rtgi, "direct_gt", file, facts.rtgiDirectGt);
+        // 同名键**计数**（`find` 只回第一条；重复时 lua 的「后写覆盖前写」不报错）。
+        // 2AFC 的 GT 臂靠工具往这张表里插一行 `direct_gt = true,`，冻结配置若已写了这枚键，
+        // 插完就是两枚同名键 ⟹「哪一臂」没有唯一答案（理由 → rtgi_hits.h 字段注释）。
+        facts.rtgiDirectGtKeys = static_cast<uint32_t>(
+            std::count(rtgi->names.begin(), rtgi->names.end(), "direct_gt"));
     }
     if (const LuaValue* ao = sceneRoot.find("ao");
         ao != nullptr && ao->kind == LuaValue::Kind::Table) {
@@ -407,6 +414,16 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
     facts.tMax = needNum(parseLuaFile(configDir + "/camera.lua"), "far", "camera.lua");
     if (facts.tMax <= 0.0)
         throw std::runtime_error("camera.lua: far 必须 > 0");
+    // `fovDegrees` 可选（缺省 = 走引擎默认），但**在场就必须是数字**：`gi-ab` 拿它与写死的
+    // `kGiAbFovDegrees` 对账，而「键写成字符串」被读成 0 之后对账必然红——报错点却像
+    // 「机位 fov 变了」。错型当场抛，指对人。
+    if (const LuaValue* fov = parseLuaFile(configDir + "/camera.lua").find("fovDegrees");
+        fov != nullptr) {
+        if (fov->kind != LuaValue::Kind::Number)
+            throw std::runtime_error("camera.lua: fovDegrees 不是数字");
+        facts.cameraFovPresent = true;
+        facts.cameraFovDegrees = fov->number;
+    }
     loadGridParams(configDir, facts);
     loadConfigGates(configDir, parseLuaFile(configDir + "/runtime.lua"), sceneRoot, facts);
     return facts;

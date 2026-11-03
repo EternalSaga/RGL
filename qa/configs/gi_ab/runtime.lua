@@ -1,0 +1,408 @@
+-- imgqa `gi-ab` / `gi-ab-score` 的 **2AFC 盲选仪**冻结配置 = 仓库 `configs/` 的副本。
+--
+-- ## 本目录是什么
+-- 2AFC（two-alternative forced choice）出题端的**唯一配置载体**：`imgqa gi-ab` 把它整份复制到
+-- `build/rgl/gi_ab/cfg_off`（原样 = bake 臂）与 `build/rgl/gi_ab/cfg_on`（GT 臂），两臂吃**同
+-- 一份**冻结事实，只差工具在 staging 时注入的那一枚 `rtgi.direct_gt`。
+--
+-- 与仓库 `configs/` 的差异只有三枚门（`imgqa gi-ab` 的语义自检逐条钉住，见 `gi_ab_config.cpp`）：
+--   · `runtime.headless = true`（RPC 驱动，无窗口）
+--   · `runtime.rtgi.reference = true`（`/gt-direct` 端点的前置）
+--   · `diagnostics.rpc = true`（`/camera` / `/readback` / `/gt-direct` / `/shot`）
+-- 外加**删掉** `rtgi.direct_gt` 那一行（见下）。其余键与 `configs/` 逐字相同。
+--
+-- ## 为什么其余全部保持出厂默认
+-- 2AFC 量的是**交付画面**能不能被分辨，不是消融实验。所以 AO 默认开（0.5）、`aa = "off"`、
+-- FSR 关、曝光默认、湿面/SSR 默认——任何一项被调过，人答的就不是「交付 GI 与真 GT 谁可辨」
+-- 这个问题，而那个百分比也不能再往交付上读。（TAA/FSR 关不是画质选择而是**配对前提**：
+-- 两臂必须是同一帧的无时域状态，否则「差异」里混着时域历史的相位差。）
+--
+-- ## 🔴 `direct_gt` 为什么**不写**在本目录
+-- 缺省 = false = **bake 臂**，本目录因此就是出厂交付态；GT 臂由工具在 staging 时往副本的
+-- `reference = true,` 后插一行 `direct_gt = true,`。若这里预先写了 `direct_gt = false,`，
+-- 那次插入就变成**同名两枚键**（后写覆盖前写 = 语义不再唯一，而 lua 不报错）。所以：
+-- 本目录删掉该键，工具插入后用 lua 解析器复查「`rtgi` 表里 `direct_gt` 恰一枚且为 true」。
+-- 语义自检接受「缺省」与「显式 false」两种写法（都是 bake 臂），写成 true 即抛。
+return {
+    -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）
+    -- 差异 ①：true（仓库 configs/ 是 false）——imgqa 由 RPC 驱动，没有窗口也没有 compositor。
+    headless = true,
+    headless_size = { 1280, 720 },
+
+    -- 交互窗尺寸（llm 模式用 llm_shot.size、headless 用 headless_size，此值被覆盖）
+    win_size = { 800, 600 },
+    -- render_scale（Phase 14 批 14.3）：内部渲染分辨率倍率 = 渲染网格 / 窗口像素。
+    --   1.0  = 默认，渲染网格与后缓冲逐像素相同（**交付路径逐位不变**）
+    --   0.75 / 0.5 = 内部按 3/4、1/2 分辨率渲染，由 tonemap pass 采样 scene_hdr 时
+    --                线性放大到窗口（该 pass 是全屏大三角 + linear sampler，归一化 uv
+    --                采样 ⟹ 放大免费，没有额外的 pass 或 RT）
+    -- 合法区间 [0.25, 1.0]（越界 = 钳制 + warn，非有限值 = 回落 1.0；上限不给 >1 是
+    -- 因为超采样没有任何批次需要，留着只会多一条永不被测的路径）。
+    -- **创建期量**：RT / 深度图按它分配，改它要走重启，热重载不生效。
+    -- 与 imgui / 点选 / 鼠标**无关**（那些恒在窗口像素空间）。
+    -- 与债-37 的 Wayland 分数缩放正交：那条管「逻辑点 → 窗口像素」，本键管「窗口像素 → 渲染像素」。
+    -- 生效现场看启动日志 "render scale = ... → render WxH (swapchain WxH)"。
+    render_scale = 1.0,
+
+    -- ── 批 14.6：抗锯齿三态开关——「谁做抗锯齿」是**一个槽位**，不是两个布尔 ──
+    --   "off" = 出厂默认：无 TAA 无 FSR（**红线 A 那张图** `fdece9d0…`，逐位不变回归基准）
+    --   "fsr" = FSR3-upscaler 做抗锯齿（vendor context + 图外 compute + 四张私有图；
+    --           隐含打开逐像素速度场——velocity 由本键派生，**不再是独立配置键**
+    --           （债-129 S2.5-C 撤并，旧 velocity_field 键已删）；调参在下面 `fsr` 块里）
+    --   "taa" = 自研 TAA 做抗锯齿（图形态开关；原 scene.lua 的 taa.enabled 键已删，
+    --           调参留在 scene.lua 的 `taa` 块：clip_mode / feedback / jitter_scale / …）
+    -- 缺键 = "off"。未知值 = **启动 fail-fast**（present_mode 的既有纪律，不静默回落：
+    -- 回落的失效形态 = 你以为开着抗锯齿在量图、其实跑在关档，而画面只是"糊了一点"）。
+    -- 为什么是三态互斥而不是两个布尔（拍板记录）：两个布尔的失效形态 = 「两个都开然后
+    -- 引擎静默关掉一个」（旧 resolveFsrTemporal 强制 FSR 时域关，配置里却还写着 true）
+    -- ——申报值与生效值分家，看配置会以为开着；三态让这种写法**结构上不存在**。
+    -- 生效现场看启动日志 "fsr temporal: …" / "taa (RGBA16F): …" / "FsrUpscaler: context 就绪"；
+    -- 速度场生效现场 = "velocity (RGBA16F, 像素单位 prev−cur): WxH slot N"（仅 aa="fsr" 时出现）。
+    aa = "off",
+
+    -- FSR 自己的调参（批 14.6 收块：原扁平的 fsr_upscaler / fsr_temporal / fsr_jitter 三键
+    -- **已删且无双读兼容**——两个真相源是本项目反复登记的反模式；upscaler 总开关的语义
+    -- 由上面 aa 的槽位承担）。仅 aa 为 fsr 时被消费；默认 true/true = FSR 的**设计点**：
+    --   temporal  true = 让 vendor 累积历史；false = 每帧 reset = 纯空间 EASU+RCAS，
+    --            输出是帧号纯函数（⟹ 可做逐位回归）。纯空间是**消融臂**，要显式写 false。
+    --   jitter    true = 把亚像素 Halton 抖动接进投影并申报给 FSR。FSR3-upscaler 是
+    --            **抖动相机**时域升频器，没有亚像素抖动的输入不在它的设计点上；周期取
+    --            vendor 内部相位数 = 8·(上屏宽/渲染宽)²（0.75 档实测 14），幅度满幅 ±0.5px
+    --            ——不走 taa.jitter_scale，那是 TAA 的调参旋钮（两个独立旋钮）。
+    -- ⚠ 申报给 FSR 的不是抖动注入量，而是经 `contentShiftPx` 换算的**内容位移**
+    --   （两者 **Y 轴反号**：本引擎投影注入符号与官方伪码相反，再叠加负高视口）；
+    --   地面真值实测的裁决与完整推导链 → `docs/FSR输入契约.md` §3。
+    -- 历史教训（防反复）：temporal 曾长期默认关，理由「实测在我们的输入口径下退化」——
+    --   **该结论已作废**（根因 = Lanczos LUT 缺陷 §1.18 + 申报 Y 反号 §1.19，都已修）。
+    --   修好后 0.75 档两轴判据（对原生 1.0 参照取 L1 / 边缘，小=好/大=好）：
+    --     时域+抖动 L1 **3.763** / 边缘 9.48 ← 最好；纯空间 4.234 / 8.49；双线性 4.335 / 8.68。
+    --   ⚠ 别拿 mean|∇| 单指标判好坏：`render_scale < 1` 时它与质量**反相关**（块状伪影
+    --   本身就是大梯度），全文 → phase14_plan §1.19。
+    fsr = {
+        temporal = true,
+        jitter = true,
+    },
+
+    -- ── 批 15.1：SSR（屏幕空间反射）总开关——与上面 aa 三态键**正交** ──
+    -- aa 管「谁做抗锯齿」（TAA/FSR），本块管 SSR 这个独立特性；两键可任意组合
+    --（SSR 开 × aa 三档都要分别冒烟，默认档不覆盖非默认组合）。
+    --   enabled = false（默认）= 渲染图里**根本没有** ssr pass（装饰器不被调用），不领
+    --     ssr_trace / ssr_applied RT、不建管线条目 ⟹ 交付路径逐位不变（**结构性**旁路，
+    --     不是"有但旁路"——运行时分支挡不住 slang 对源码差异的浮点重排，教训 = light.frag
+    --     的 IZB_CONSUME 注释）。
+    --   enabled = true = 每帧多**两个**全屏 pass（批 15.3 子步 B 拆 trace + apply）：
+    --     trace 半分辨率 march 写 premultiplied ssr_trace，apply 全分辨率做粗糙度感知
+    --     模糊后加进成片写 ssr_applied，下游 tonemap/taa/ao_apply 自动改读它。
+    --     **deferred-only**：forward 图无 G-buffer，装饰器跳过并 warn（D1 对等豁免 →
+    --     docs/phase15_plan.md §0.1）。
+    -- **创建期量**：改它要走重启。生效现场看启动日志 "ssr_trace (RGBA16F, …): WxH slot N"
+    -- 与 "ssr (RGBA16F, …): WxH slot N" 两行。
+    ssr = {
+        enabled = false,
+
+        -- ⚠ 本块并存**两类量**（Phase 15 批 15.1 参数面起）：上面 `enabled` 是**创建期量**（决定渲染
+        -- 图里有没有 ssr pass、要不要领 ssr_applied RT，改它要重启）。下面六项是**每帧量**——
+        -- 每帧经 FrameDrawList 写进 scene data 尾区的**类型化 UBO `SsrParamsBlock`**（binding 31，
+        -- 批 S-3；键 → 字段的映射唯一真相源 = `vkrenderer_impl.cppm` 的 `writeSceneStaging`），
+        -- shader 读内存：不重编译着色器、不重建管线、不改图形态。
+        -- 但 runtime.lua **没有热重载**（RuntimeConfig 只在启动期 load() 一次，热重载只套
+        -- scene.lua / camera.lua / log_level.json）⟹ 改这六项同样要重启进程才读得到，
+        -- 只是"生效"这一步不需要重建任何东西。
+        -- 默认值唯一真相源 = C++ 的 SsrTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+        -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
+        --
+        -- 下面前五项 = 批 15.1 那五枚 shader 常量的原值（行尾常量名 = 它当初住在哪）。口径与
+        -- 两条不变式（bias_px < thickness_px、rough_full < rough_cutoff）→ ssr_trace.frag.slang
+        -- 头注释；越界**不钳制**——退化档是反向消融的诊断手段，clamp 掉 = 消融静默失效。
+        max_distance_radii = 0.52,  -- kMaxDistanceRadii：射线长度上限 = sceneRadius × 本值（0.52 = bistro 饱和判据定，非靶反推）
+        thickness_px = 12.0,        -- kThicknessPx：命中判据的屏幕空间厚度容差，单位 = 像素
+                                    -- （15.3C 重定 6.0→12.0：窗口须跟住 march 网格，15.3B 半分辨率
+                                    -- 后一步穿深翻倍；读数与反向消融 → runtime_config.cppm 字段注释）
+        bias_px = 0.6,              -- kBiasPx：命中点外推防自粘，单位 = 像素（须 < thickness_px）
+        rough_full = 0.15,          -- kRoughFull：粗糙度低于此 = 满强度反射
+        rough_cutoff = 0.40,        -- kRoughCutoff：粗糙度高于此 = 不反射（中间 smoothstep 过渡）
+        blur_scale = 8.0,           -- 批 15.3B：粗糙度感知模糊半径 = roughness × 本值（**全分辨率 px**，
+                                    -- ssr_apply 螺旋 taps；0.05→0.4px ≈ 无模糊、0.35→2.8px）。
+                                    -- 0 = 合法消融档（纯双线性上采样）。写进 `gate.z`
+    },
+
+    -- ── 批 15.2 湿面参数（6 枚全部是**每帧量**；子步 B 起消费者已接线）──
+    -- 本块**没有创建期开关**：湿面调制不是独立 pass，是 deferred_geometry 内的 G-buffer 调制
+    -- （压暗 albedo / 粗糙度端点 / 法线扰动写进 G-buffer，light 与 ssr 读 G-buffer 自动同源），不改图形态；
+    -- `strength = 0` 就是它的门关档（合法消融档，配置层不校验不 clamp，理由 → readWetBlock）。
+    -- 消费者 = deferred_geometry.frag.slang「湿面调制」段（15.2B 接线，**默认开**）：出厂画面
+    -- 含湿面调制（红线 A = `54e40665…`）；`strength = 0` 实测逐位 = 换锚前的旧图（`5ff793bf…`）。
+    -- 消融/扫描注入 = `just shot --set strength=0`（tools/smoke.py，不碰配置副本）。
+    -- 湿面**身份**（哪些面湿）不占本块键 = 1 − smoothstep(ssr.rough_full, ssr.rough_cutoff,
+    -- roughness)，与 SSR 粗糙度门控同区间同源（资产已标定 → docs/phase15_plan.md §2.4 修正块）。
+    -- 默认值唯一真相源 = C++ 的 WetTuning 成员初始化器（rgl/runtime_config.cppm）；本文件
+    -- 不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
+    wet = {
+        strength = 1.0,            -- 总开关兼强度：0 = 关（消融档写得出来是判据前提）；**默认开**（用户拍板）
+        dark = 0.6,                -- 湿区 albedo 压暗系数（×0.5–0.7 区间取中；结案「只加高光不压暗」的旋钮）
+        rough_lo = 0.05,           -- 水洼粗糙度（水膜表面；须 < rough_hi，shader 侧不变式，配置层不校验）
+        rough_hi = 0.35,           -- 湿石粗糙度（资产湿面均匀 0.122 给不了空间结构，由程序化调制）
+        ripple_amp = 0.3,          -- 水膜法线扰动幅度（0 = 无扰动）
+        puddle_freq_radii = 12.0,  -- 水洼噪声频率 = 本值 / sceneRadius（尺度无关；bistro r≈1.16 → 特征尺寸 ≈0.1 世界单位）
+    },
+
+    -- ── ★0-b1 簇化渲染路径（meshlet 产物）资源门，🔴 **★18-C 起默认开** ──
+    -- 🔴 **资源门 ≠ 块内 8 键的总门**（拍板 A(a) 的语义本体）：本键决定簇条目烘不烘、4 段簇 buffer
+    --    与描述符槽在不在；生效前置**不含**它的只有 `mode = "overlay"` 档一枚（它的宿主是叠加段自己，
+    --    只经「条目烘不烘」间接受本键影响），其余 6 枚键与 mode 的 `"switch"` 档各自还带额外宿主条件
+    --    （逐键 → rgl/gate_lint_impl.cppm 的 kMeshletKeys）；
+    --    路径选择的语义归 `meshlet.mode`（债-129 S2 已把两布尔合并成它），不归本键。
+    -- 🔴 门关 = 逐位不变**仍是硬护栏**（docs/mdi_plan.md P5），但**出厂不再是门关态**（2026-10-12
+    -- 拍板默认开，当时 D=5；N10 起 D=7 + shadow_proxy = true，2026-10-20 拍板）⟹ 要门关必须
+    -- **三枚显式给** `assets = false` + `shadow_lod = -1` + `shadow_proxy = false`（少第三脚不坏
+    -- 画面——proxy 无宿主是 no-op——但 gate_lint 按「键在而宿主不在」出声，smoke 的 warnings=0
+    -- 判据会红；「门关 grep meshlet = 0」护栏靠三脚齐全维持）。
+    -- 出厂默认截图锚随之从 54e40665…（门关）换成 95edc8cc…（本态）；两锚与三条已明写代价
+    -- （+175.5MiB 显存 / +1.2s 启动 / 连带 α 叠加段白付 1.59ms）→ docs/mdi_plan.md §18.11。
+    -- 逐资产门**不在本键** = 「该资产有没有簇产物」（§7.8 拍板 3：产物构建期生成、缺失 → 回落现行路径）。
+    -- ★1-a1ii-α 起 assets 开 = 恒 L0 簇**影子叠加**（同 objectIndex 重画一遍，正常档与底
+    -- 共面 + eLess ⟹ 零像素写入）；默认值唯一真相源 = RuntimeConfig 成员初始化。
+    -- 🔴 ★1-a1ii-β-1 起本块**全部布尔键**走严格类型读：写成字符串/数字 = 启动失败并点名键，
+    --   不再静默当键缺失（实测旧行为：`cull = "yes"` 跑完整程 errors=0 warnings=0，而实际
+    --   跑的是关档 = 截图哈希判据整批假绿）。coplanar 的未知值 fail-fast 同纪律。
+    meshlet = {
+        assets = true,
+        -- 🔴 债-105 + 债-129 S2：簇路径**选路**档（原 `overlay` + `switch` 两布尔 → 一枚三值键，
+        -- `aa` 三态先例复刻；原「同真 ⟹ 运行期裁决、switch 赢」的互斥态**写不出来**，
+        -- 互斥告警两条随合并结构性消失——合并前实测：同开截图与 switch 单开逐位同而
+        -- warnings 1→2，消灭的是真实可达态，不只像素同值）：
+        --   "off"     = 出厂态（原两布尔全 false）：旧路径照画、叠加段零采（债-105「不白付」：
+        --               ★18-C 翻默认后 assets = true 出厂，而叠加段没有独立档时白付
+        --               +1571 draws / +4713 vkCmd / +1.59ms 每帧买一个一像素不写的验证脚手架）
+        --   "overlay" = ★1-a1ii-α α 影子叠加段采 draw。🔴 生效条件**不含** `assets`（它的宿主是
+        --               叠加段自己，同 `mdi_shadow` 定性），但 `overlay` + `assets = false`
+        --               = 没有条目可采 ⟹ 装配层按事实出声，不静默空开关（该组合**合法**，
+        --               gate_lint 不判它死值——按档分立 → rgl/gate_lint_impl.cppm kMeshletKeys）
+        --   "switch"  = ★1-a1ii-β-1 原位取代档：门开资产在主 opaque 段里由簇路径 draw **1:1 原位**
+        --               顶掉旧 mesh draw（同 objectIndex / 同 pushData / 同段内位置，只换管线
+        --               条目与 task 数 = 2×L0 簇数），而不是 α 那种「旧路径照画 + 共面影子叠加」。
+        --               原位而非另开一段的理由 = opaque 段序被 GPU culling 候选序对账强依赖。
+        --               🔴 **需 assets**（簇条目没烘 ⟹ 无 draw 可原位取代）；只在
+        --               diagnostics.cull_replay = "cpu"（默认档）生效，非默认档不切 + 启动 warn
+        --               （gpu_sync 档 opaque 段由候选表重放，段内换管线不在那条路上）。
+        --               边界（β-1 不做）：阴影/CSM、picking、IZB mask 重放、透明排序仍走旧路径。
+        -- 未知值 = 启动 fail-fast（aa/present_mode 纪律：静默回落 = 选错路而截图判据全绿）。
+        mode = "off",
+        -- ★1-a1ii-α + ★0.5-b2 阳性对照仪器位（债-129 S2：原 debug/tint 两布尔 → 一枚三值键，
+        -- `aa` 三态先例复刻；原「同真 ⟹ tint 优先」的让位形态**写不出来**，让位规则已删）：
+        --   "none"   = 正常叠加（base SPV：共面 + eLess ⟹ 零写入）
+        --   "offset" = DEBUG_OFFSET SPV 变体（clip.z 拉向相机 + 翻法线）⟹ 叠加真正赢得深度
+        --              测试并写像素、图像必变 = 判据 3 的区分器（原 debug = true）
+        --   "tint"   = TINT SPV 变体（着色输入 = 常数：normal/uv/tangent 全写死，clip 一 bit
+        --              不动 ⟹ 深度与覆盖集与底逐位同，只有"写回的颜色"不同 ⟹ 逐 primitive
+        --              平色块）= 共面双臂的阳性对照：coplanar=equal + tint 图必须变 = equal
+        --              臂的非空洞证明；coplanar=off + tint 必须 = 基线（eLess 共面全拒）
+        -- 未知值 = 启动 fail-fast（aa/present_mode 纪律：静默回落 = 仪器臂根本没跑而判据全绿）。
+        -- 🔴 本键**条目级**变体位（三档全部）在 `mode != "overlay"` 时一律取 base（它会改取代档
+        --   共用的条目 = 叠加仪器渗进产品取代路），且偏离默认时 warn 出声。
+        -- ⚠ 想跑 α 的四臂判据（coplanar / instrument=offset/tint）必须显式 `mode = "overlay"`，
+        --   否则仪器没有消费者。assets 关时无意义（条目根本不建）。
+        instrument = "none",
+        -- ★0.5-b2 共面双臂：叠加那批 draw 自带的深度比较档（动态状态，只作用叠加 draw，
+        -- pass 与旧路径状态序列不动；off = 不碰 = 与门关逐 bit 同 = A1 构造性保证）。
+        --   "off"   = 现行 eLess（共面 ⟹ 全拒零写入）
+        --   "equal" = eEqual：共面像素放行写回 ⟹ 截图与门关逐位相同 = 簇路径属性/材质/
+        --             切线手性与旧路径逐位同（盲区 = 不共面像素，EQUAL 不通过不写）
+        -- 🔴 "ne" = eNotEqual：**不是判据，只能人工看**。它原本想验"位置逐位同 + 覆盖集同"，
+        --   但叠加画的是该资产的**全套 primitive（含被遮挡面）**，而被遮挡面的深度永远 ≠ buffer
+        --   里那个正面的深度 ⟹ NOT_EQUAL 在被遮挡区**恒放行**（实测放行 29.6% 屏 = 被遮挡面积，
+        --   且链式写到最后画的 primitive 赢）。要救它得先把叠加限制到前向可见像素（stencil/prepass）。
+        --   位置逐位同这条改由 equal 臂的**放行集**承担：实测 32.74% ≈ offset 覆盖足迹 34.27%。
+        -- 未知值 = 启动 fail-fast（aa/present_mode 纪律：静默回落 = 四臂假绿的地基事故）。
+        -- 与 instrument 正交；assets 关时无意义（叠加零 draw）。
+        -- 🔴 债-105 起**还要 mode = "overlay" 才有消费者**：叠加段不开 = 一条叠加 draw 都不采 ⟹ 本档
+        --   没有作用对象（生效档 INFO 会当场点出来，别把"双臂在跑"读进日志）。
+        coplanar = "off",
+        -- ★1-a2-i 逐簇视锥剔除：= true（且 assets = true 且 mode = "switch"）时每帧一次 compute
+        -- 逐 L0 簇
+        -- 做保守视锥测试（与 CPU 参考剔除器 cullClustersLinear 同式），mesh shader 对不可见簇
+        -- 早退。判据（🔴 主判据是零阈值的「cull=on 逐位 = cull=off」——保守剔除按构造不可能
+        -- 改变交付图像）与定价 → docs/mdi_plan.md §17。单独开 = 无消费者，装配层 warn 出声。
+        cull = false,
+        -- ★18-B1 阴影段**簇路径**的 uniform 选级 D（docs/mdi_plan.md §18.5/§18.6/§18.7）：
+        --   -1        = 本档关 ⟹ 一条阴影条目都不建、一行日志都不打，阴影全走既有旧 mesh 管线
+        --               （逐位不变护栏，P5 拍板；🔴 出厂**不再是** -1，要它必须显式给）
+        --    0        = 🔴 阳性对照 L0 臂（§18.6 判据 2）：同一新管线画每 prim 的 L0 前缀，
+        --               先证明「管线画的是对的几何」，再谈 level D
+        --    N >= 1    = uniform 选级 D=N：每 prim 画 min(D, 本 prim 最深级) 那一段连续子区间
+        -- 🔴 **N10 起默认 7**（2026-10-20 用户拍板转默认；★18-C 曾定 5，2026-10-12）。换档依据 =
+        -- `shadow_proxy_plan.md` 数 8 四臂实测：D=7 + 钉段比出厂 D=5 的阴影 c1..3 合计快
+        -- 0.121ms（VVL 开）/ 0.140ms（关），画质判据全套不劣化（存活率两态 1.000、毫米尺逐字节
+        -- 同、跨级缝 J1 不涨、D 扫描单调 FAIL→PASS）。D=7 会丢的最细部件投影由 shadow_proxy 兜
+        -- （二者是一对默认，拆开转会把 D=7 的画质风险裸露出来）。生效需要 assets = true（簇四段
+        -- buffer 的描述符槽由 assets 的接线提供）；只给本键不给 assets 时装配层**出声**，不静默
+        -- 空开关。画质/成本对照表 → §18.9 末。
+        -- 🔴 必须是整数（写成字符串/浮点 = 启动失败点名键）。
+        shadow_lod = 7,
+        -- ★18-B1 回落策略（D 超过某 prim 自身最深级时怎么办）："deepest" | "l0"。
+        -- 🔴 它比 D 更主导成本（§18.2：D=7 下 deepest = 3.32% 而 l0 = 34.97% 的 L0 三角），
+        -- 故未知值 = 启动 fail-fast（coplanar/aa/present_mode 纪律：静默回落 = 成本判据整批读错臂）。
+        shadow_lod_fallback = "deepest",
+        -- ★M-0（docs/mdi_plan.md §19.2 D2）阴影段**真 MDI** 档：= true 时 c1..c3 的簇路径 draw 由
+        -- 「逐候选一条 draw」换成「每级联一次 drawMeshTasksIndirectEXT」（行表 = rgl/mdi_rows.cppm
+        -- 的 24B 行数组，不可见候选写 gcX=0 而不是删行 ⟹ 行序 = 候选序，逐位不变的前提）。
+        -- 🔴 **★M-0 本批零消费者**：行表构建器已落地但没人调用它，本键被读到也不改变任何一帧的
+        -- 行为（出厂默认态截图锚 95edc8cc… 必须逐位不变 = 本批判据之一）。消费者 = ★M-1
+        -- （GPU 载体 MeshletShadowArgsService + MDI_SHADOW SPV 变体 + 执行器 drawOne 分支）。
+        -- 门 = 选 SPV 变体 / 选管线条目，不是运行时 flag（§12/§13 的 2026-10-02 教训）⟹ 门关用的
+        -- 还是今天那份 SPV 与那条条目，一字节不动。🔴 必须是布尔（写成字符串/数字 = 启动失败点名键）。
+        mdi_shadow = false,
+        -- 债-140 §26/§27 **直派模拟**三态键（gfx1151 workaround，上游 issue 已投 Mesa#16670，
+        -- 2026-10-23）。gfx1151 上「MDI 间接命令 × mesh 真取数链」概率性 CP 卡死
+        -- （引擎外复现 12/14，判据 → docs/债140_跨驱动与上游取证.md §26/§27）；本键把阴影段
+        -- 每级联的派发换成语义等价的 vkCmdDrawMeshTasksEXT(rowCount,1,1)（行表/push/task 取数
+        -- 全保留，400 帧截图与 MDI 版 sha256 逐位相同 = §26.2 + §28 复跑）。
+        --   "auto"（默认）= 仅 PCI 1002:1586（本机 Radeon 8060S，gfx1151 家族）命中时启用；
+        --                   其它设备 = 关，出厂行为逐位不变。
+        --   "true"  = 无视设备强制启用（排查/对照）；"false" = 强制关（回到 MDI 形态）。
+        -- 宿主 = mdi_shadow 的宿主（行表载体在位）；mdi_shadow=false 时本键无消费者（gate_lint
+        -- 申报）。未知值 = 启动 fail-fast（笔误把 workaround 读丢比崩更糟；shadow_lod_fallback
+        -- 三态键同族纪律）。
+        mdi_shadow_direct = "auto",
+        -- N10 P3 阴影代理**钉段表**档：= true 时启动期把簇产物 v2 的 MustL0 段读成
+        -- per-objectSlot 的 ShadowProxyTable（rgl/shadow_proxy_types.cppm）+ 打 INFO 读数，
+        -- 且**画面会变**：c1..c3 对过 texel 门的候选多发一条选级恒 0 的 draw，保住"只有级 0
+        -- 还留着"的细附属结构（花箱/牛腿/窗棂类）的投影——没有它，本键默认配不上 D=7。
+        -- 默认 true = 2026-10-20 用户拍板（依据 → 上面 shadow_lod 那条 + 数 8；bistro 上画质
+        -- 收益为 0 是"这台机器没有该救之物"，机制价值在通用性：任何带 MustL0 段的产物自动获
+        -- 同一保护，零逐资产调参）。
+        -- 门关 = **连表都不建**（一行日志都不打，与 meshlet.assets 的早退同构）。
+        -- 生效前置两脚 = assets = true（MustL0 段住在簇产物里）+ shadow_lod ≥ 0（钉段 draw 是
+        -- 簇 draw，旧管线没有能画它的条目）；孤立组合由 gate_lint 启动期申报。
+        -- 🔴 必须是布尔（写成字符串/数字 = 启动失败点名键，meshlet 块专用严格读法）。
+        shadow_proxy = true,
+    },
+
+    -- ── 相对坐标原点 rebase（docs/相对坐标地基_plan.md 批 3 / 批 5；债-85 已拍板要做）──
+    -- 渲染管线把「绝对 → 相对」的减法收敛在唯一入口 toRelative，原点作为它的显式参数
+    --（每个坐标消费者各自携带一份原点，不是全局单例 → rgl/scene_context.cppm 的 RenderOrigin）。
+    --   rebase = true（**默认，门开**）= 每帧把相机位置 snap 到「本帧级联纹素粒度」
+    --     （rebaseOriginGranularity；债-85 ②：粒度取最粗消费者纹素尺度而不是相机精度）。
+    --     粒度算不出来（NaN）时 projectionSystem 抛错点名本键、进程退出——刻意不做
+    --     「true 静默按 false 跑」：配置开了却没生效是本项目最忌的假绿形态
+    --     （单测 tests/test_render_origin.cppm 钉住这两条）。
+    --   rebase = false（门关）= projectionSystem 把渲染原点钉为 (0,0,0) ⟹ 减法恒等。
+    --     🔴 **门关态没有消失，只是不再是默认**：`--set coordinate.rebase=false` 就到得到，
+    --     做**阴影图像归因**（门开 vs 门关到底差多少像素）时用它当对照臂；批 5 那三台仪器
+    --     （`just imgqa shadow-edge-rebase` / `shadow-swim-flat` / `material-swim`）的每一臂
+    --     都**自己显式写这枚键**、不读默认值，所以翻默认不会改变它们的读数——但别把这件事
+    --     当成「门关态没人守」，守它的是那三台仪器的显式双臂，不是这里的默认值。
+    -- 🔴 翻默认的依据（2026-10-26）= 批 5 的两条图像判据都已转绿：出厂点「不坏」+ 远点
+    --   「变好」（`shadow-edge-rebase` 的 benefit 在界未动的前提下自己转绿），另有
+    --   `shadow-swim-flat` 的时间稳定性四格（远点·门关比门开差 31.8 倍）。
+    coordinate = {
+        rebase = true,
+    },
+
+    -- ── RTGI（光线查询路线的全局光）总门 ——🔴 **设备创建期**门，不是运行期开关 ──
+    -- 关（出厂默认）= 逻辑 device **一个 RT 扩展都不启用、一个 RT 特性结构都不链接**，
+    --   不是"启了但没用"。为什么必须做到这一层：运行期分支挡不住着色器/驱动对源码差异的
+    --   重排，而"启用了扩展但没用"本身就改变了设备形态 ⟹ 门关态必须与"RT 代码不存在"
+    --   逐位相同（docs/rtgi_plan.md §8 的硬性要求；与上面 ssr.enabled「图里根本没有那个
+    --   pass」是同一种结构性旁路）。
+    -- 开 = 请求启用三条扩展（VK_KHR_acceleration_structure + VK_KHR_ray_query +
+    --   VK_KHR_deferred_host_operations，第三条是前两条的 depends 前置，必须一起启用）与
+    --   两个特性结构（accelerationStructure / rayQuery）。
+    --   🔴 **整组**启用：三项能力缺一即整体不启用（部分启用 = 启了扩展永不使用），回落到与
+    --   门关完全相同的形态，不坏启动。判定条件唯一住在 rgl/features.cppm 的 rtgiSupported，
+    --   本文件不重述它，只看配置这一枚布尔。
+    --   生效现场看启动日志 `Device rtgi gate: wanted=… -> enabled=…` 那一行，三种形态一眼可分：
+    --   wanted=false（门没要）/ wanted=true enabled=false（门要了但这台设备能力不齐）/
+    --   enabled=true（三条扩展已出现在上面的扩展清单里）。
+    -- 本键**只到设备形态**：渲染图里还没有任何 RT pass，开了它画面逐位不变（RTGI 批 2 起
+    -- 才建加速结构）。改它要走重启（创建期量，RuntimeConfig 只在启动期读一次）。
+    -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
+    -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
+    rtgi = {
+        -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
+        -- 三件都已接线并有判据（`imgqa rtgi-grid` / `shadow-cutout` / `rtgi-gate-on` 的门开锚），
+        -- 出厂交付图从此含 GI。上一版（滚回关闭）= `enabled = false`，两枚旧锚随之改叫
+        -- 「RT 关锚」（配方见 `docs/还债总账.md` 红线块）。
+        -- 开 = 设备能力必须齐备（三条扩展 + 两个特性），**缺任一项 = 启动期硬失败并点名缺哪条**
+        --（2026-11-01 转正裁决：本仓不承诺无 RT 设备，不设计静默降级——静默回落会让同一份配置
+        -- 在不同机器上出两种画面）。
+        -- ⚠ **已知折衷（债-169 的声明）**：间接光的发射色取材质 `baseColorFactor`，而 bistro 的
+        -- 132 枚材质**全部只带 baseColorTexture、没写 factor** ⟹ 隐式纯白 ⟹ **出厂场景的间接光
+        -- 无色**（红遮阳篷不会把地面染红）。直接光仍然有色（纹理正常采样）。选择「接受 + 显式
+        -- 声明」而不是「命中处采纹理」：后者要 BLAS 加 UV/tangent + 命中采样 + 新的闭式判据。
+        -- 启动日志 `rtgi: 发射色来源 …` 会打印本场景有多少实例是纯白。
+        enabled = true,
+        -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
+        -- + rayTracingPipeline 特性（允许建 ray tracing pipeline）。🔴 独立一枚门而不并进
+        -- enabled：多启一个扩展会改变驱动内部布局选择，而 GT 是永不进交付路径的离线通路，
+        -- 不该让实时侧付设备形态变化的代价（全文 → docs/rtgi_gt_参考路径追踪.md §5 前置 2）。
+        -- 嵌在 enabled 之内：enabled=false 时本键为 true 也不启用任何东西。
+        -- 差异 ②：true（仓库 configs/ 是 false）——`/gt-direct` 端点要它（前置 = GT 管线 +
+        -- 逐像素直接辐照度的落盘与安装）。两臂**都开**这枚门：bake 臂不读那张纹理，
+        -- 门开只改设备形态与启动期产物，不改交付画面（GT 臂的差异只许来自 `direct_gt`）。
+        reference = true,
+        -- 🔴 `rtgi.direct_gt` **本目录刻意不写**（缺省 = false = bake 臂）。理由见文件头
+        -- 「direct_gt 为什么不在这里写」；GT 臂 = 工具 staging 时在本行之后插
+        -- `direct_gt = true,`，插完用 lua 解析器复查该键恰一枚。
+        -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
+        -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
+        -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。
+        -- 🔴 网格 AABB 属**场景配置**（哪个场景烘哪块空间），要显式写在场景那份 runtime.lua 里
+        -- ——闭式侧（imgqa rtgi-grid）解析同一份，任何一侧"自动算包围盒"都是第二个来源。
+        -- 键形如：grid = { aabb_min = {-3.5,3.5,-4.5}, aabb_max = {2.5,5.5,1.5},
+        --               res = {8,4,8}, rays_per_probe = 256 }（现值示例 = qa/configs/proc_scene）
+        -- 🔴 本块的值全部由实测定（债-168，2026-10-28；推导链与踩过的错见批文档 §1.12.7）。
+        -- **尺度事实**（先前两次都栽在尺度上）：
+        --   · 世界半径 = 116.26 × unitScale 0.01 = **1.1626**。sidecar
+        --     `assets/bistro_exterior.rgl.lua` 的 `bounds.radius = 116.26` 明写「不含 entity
+        --     scale」⟹ 直接拿它当世界尺寸会大 100 倍。
+        --   · `rebase = true` ⟹ 几何被平移到**以原点为中心**（日志
+        --     「TLAS/光栅首帧对账 … 渲染原点=(1.102, 0.750, 1.047)」= 交付机位本身）。
+        --     所以 AABB 绕**原点**，不是绕 sidecar 那个 (14.37, 8.56, 2.98)。
+        --   · 街道地面在 y ≈ 0.06（SSR 参考机位的相机高度，见 camera.lua 注释）。
+        -- 原值 `grid = {}` 回落的默认盒 [-4,0.5,-4]..[4,4.5,4] 因此**双重错位**：
+        -- **y 下界 0.5 把整个地面层切掉**（地面反弹是室外 GI 最大的一笔），而 x/z ±4 对
+        -- 半径 1.16 的场景是 3.4 倍浪费（格子 1.143 ≈ 整个场景半径 ⟹ 全场景不到一枚探针）。
+        -- 现值 = 实测场景包围盒（y 下界留 0.1 余量防切地面），res 抬到 16×8×16 使格子 = 0.155。
+        -- 🔴 **射线数已实测收敛，别再抬**：低档 256 射线 max|系数| 3.544923 vs 高档 1024 射线
+        -- 3.544900（差 2.3e-5）⟹ 本场景 256 条/探针就够，抬 rays_per_probe 是纯付钱。
+        -- 成本账（本机 8060S 实测）：2048 枚探针 / 启动期 A 16.22 + B 62.07 = **78 ms** /
+        -- rays 48.00MB cells 216.0KB planes 288.0KB。命中率 271345/2097152 = 12.9%、
+        -- **2048 枚探针全部有命中**（默认盒下是 254/256）。
+        -- ⚠ 命中率**不是优化目标**：盒子缩到 ±0.1 时命中率能涨到 73%，但网格只覆盖 0.2 见方
+        -- 的空间，什么都照不到（本轮实测扫过六档，全文 → 批文档 §1.12.7）。
+        grid = { aabb_min = { -1.1626, -0.1, -1.1626 }, aabb_max = { 1.1626, 1.1626, 1.1626 },
+                 res = { 16, 8, 16 }, rays_per_probe = 256 },
+    },
+
+    -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）
+    show_after = -1,
+
+    -- present_mode：窗口交换链 present 模式（批 9.3 用户追加，headless 恒 eFifo 忽略此键）：
+    -- "immediate" = 现状（硬要求 eImmediate，Wayland compositor 管帧同步）
+    -- "fifo"      = eFifo（vsync 阻塞、帧率 = 刷新率；present_timing 双模式对比测量用）
+    present_mode = "immediate",
+
+    -- imgui 面板字体（Phase 10b 批 11b.1，仅 diagnostics.imgui=true 时生效）：
+    -- ui_font = 字体文件绝对路径，空 = 自动探测链（MiSans Light → MiSans → Noto CJK
+    -- → 文泉驿 → Windows 微软雅黑/黑体，链表见 imgui_layer_impl kUiFontCandidates）；
+    -- 中文渲染需系统字体有对应字形 + imgui[freetype]（CFF 轮廓，如 Noto CJK）。
+    ui_font = "",
+    ui_font_size = 18.0,   -- 字号 px（imgui 内建 13 太挤；Light 字重发虚就调大或改用 MiSans-Regular）
+
+    -- llm_debug 一次性截图（agent 自主工作：渲染 → 截图 → 退出）：
+    -- 截图只改 llm_debug 开关（true/false）；file/size/delay_frames 常驻 llm_shot。
+    -- 相机位置不在本文件——编辑 camera.lua 顶层 position/target/fovDegrees。
+    -- ⚠ 改本文件 build 副本**不会**自动复原：copy_if_different 只源更新才覆盖，副本比源新
+    -- 就永远不覆盖（2026-10-03 实测踩坑：某次冒烟删了 scene.lua 的 environment 块，之后
+    -- 每次运行都没天穹，排查时先被当成代码回归）。冒烟完请立刻复原：
+    --   cp configs/*.lua build/rgl/configs/     （或 touch configs/<改过的那个源文件>）
+    -- 首选别走这条路：`just smoke` / `just shot` 用 RGL_CONFIG_DIR 跑一次性配置
+    -- （tools/smoke.py），不碰本文件也不碰副本，因此没有需要复原的状态。
+    llm_debug = false,
+    llm_shot = {
+        file = "screenshots/llm_debug.png",
+        size = { 1280, 720 },
+        delay_frames = 8,  -- 第 N 帧渲染完成后截图（0 = 首帧）
+    },
+}

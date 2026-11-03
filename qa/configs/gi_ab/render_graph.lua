@@ -1,0 +1,37 @@
+-- 渲染意图图（Phase 6，configs/render_graph.lua）
+-- 声明 attachment/pass 拓扑，C++ 编译为可执行序列（barrier/布局转换自动推导）。
+--
+-- ★ **选路（2026-10-18 图变体收敛刀②）——本文件只有两种合法形态**：
+--   ① 空表（= 本文件出厂形态 `return {}`）→ **内建 deferred 图**（geometry→G-buffer +
+--      light 逐灯 GGX→scene_hdr + tonemap 上屏）。`variant` 键与 RgGraphVariant 枚举
+--      **已删除**——它是「没有消费者的真相源」：装配与判据吃的都是图事实
+--      `graphHasDeferredLight`，两个真相源的对账 lint 只是维护税
+--      （docs/archive/图变体收敛_plan.md §4）。本文件写 variant 键 = 启动报错（不静默忽略）。
+--   ② 出现 `attachments` / `passes` 任一键 → **自定义图**（"图是数据"路）。
+--      只写一键的半截配置 = compile 报结构错误，不静默回落内建图。
+--   文件整体缺失 → warn + 内建 deferred（不再静默换渲染路线——旧「缺文件 = forward
+--   而出厂 = deferred」的活雷随刀②拆除）。
+--
+-- 自定义图字段速查（权威记录 = rgl/render_graph.cppm 类型契约 +
+-- render_graph_config.cppm 选路与 Lua 格式；加载 = sol2 沙箱，禁 dofile/require，
+-- 枚举字符串写错 = 启动报错并列出合法值）：
+--
+-- attachments: kind = "swapchain" | "depth" | "offscreen"（帧首丢弃规则：
+--   swapchain/depth 每帧内容按 load 重建；offscreen 持久图跨帧追踪布局）
+--   format 仅 offscreen 可取词表具名格式（"inherit" = swapchain 格式）
+-- passes:      线性序 = 执行序；kind = "draw"（默认，画 FrameDrawList 段）| "blit"
+--   | "drawLight"（固定全屏单 group draw，state 名 = 该 kind 那档词表的条目名）
+--   state = 动态状态名、draws = 绘制段名 —— **全部合法值见 rgl/pass_vocabulary.cppm**
+--   （kAllPassStates 按 kind 分两档：draw 认 meshPass 档、drawLight 认 fullscreenPass 档；
+--    draws 段名 = kAllDrawSources）。本注释刻意不抄名单，
+--    抄一份就漂移一份（izb_mask 落地时这里就漏改成谎言行）；写错的启动报错列出合法值
+--   outputs/inputs 条目: usage = colorWrite | depthWrite | sampleRead |
+--   transferRead | transferWrite；load = "clear"|"load"，store = "store"|"dontCare"；
+--   clear = {r,g,b,a}（颜色）/ clearDepth = f（深度），缺省 = 0.1 灰背景 / 1.0 远平面
+--
+-- 编译器校验（读先于写、同 pass 读写冲突、后续使用的写必须 store、swapchain 必须
+-- 被写……）失败即启动报错，见 compileRenderGraph。
+--
+-- 想抄一份完整自定义图当模板？git 历史里本文件的每一版都是（forward 图本体见
+-- `git show HEAD~:configs/render_graph.lua`，2026-10-18 刀② 前最后一版）。
+return {}

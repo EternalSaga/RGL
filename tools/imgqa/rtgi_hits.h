@@ -93,6 +93,17 @@ struct RtgiSceneFacts {
     bool rpc = false;            ///< diagnostics.lua `rpc`
     bool aoStrengthPresent = false;  ///< scene.lua `ao.strength` 键**在场**（拼错键靠它抓）
     double aoStrength = 0.0;         ///< scene.lua `ao.strength`
+    /// 债-175 的 2AFC 出题端（`imgqa gi-ab`）专用两枚：`rtgi.direct_gt` 的**值**与**同名键
+    /// 计数**。计数不是洁癖——配置里预先写了 `direct_gt = false,` 而工具又在同表插一行
+    /// `direct_gt = true,` 时，lua 不报错、后写覆盖前写，而「哪一臂」这件事从此没有唯一答案。
+    /// 读它必须住在本层（与上面几枚门同一个解析器），别在仪器侧再开一份 lua 读法。
+    bool rtgiDirectGt = false;      ///< runtime.lua `rtgi.direct_gt`（缺省 = false）
+    uint32_t rtgiDirectGtKeys = 0;  ///< `rtgi` 表里 `direct_gt` 出现的次数（0 = 缺省）
+    /// camera.lua 的 `fovDegrees`（在场才置 `present`）。`gi-ab` 拿它与工具写死的
+    /// `kGiAbFovDegrees` 对账：`/camera` 的 RPC **必带** fov，「配置默认 45」与「RPC 传 45」
+    /// 必须是同一个常量的两次引用，不是两个各写一遍的 45。
+    bool cameraFovPresent = false;
+    double cameraFovDegrees = 0.0;
 };
 
 /// 读一份配置目录的场景事实（scene.lua + camera.lua + runtime.lua 的 rtgi.grid）+ 预设数据档。

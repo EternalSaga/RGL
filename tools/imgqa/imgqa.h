@@ -431,6 +431,13 @@ struct GtDirectBundle {
     uint32_t height = 0;
     uint32_t pixels = 0;
     std::string file;  ///< `rt_gt_pixel_direct.bin` 的绝对路径（引擎侧给出，不自己拼）
+    /// 引擎回包的 `directGtInstalled`：true = 逐像素直接辐照度**已拷进 light.frag binding 47
+    /// 的那张屏幕纹理**（下一帧起 GI 项真的吃它）。false = 纹理没建（非 deferred 装配），
+    /// 文件照样落盘、HTTP 照样 200。
+    /// 🔴 2AFC 的 GT 臂必须验它：只看 200 会把「GT 算了但没接上」的那一帧当成 GT 臂出图
+    ///   ⟹ 两臂同源，而配对图看着完全正常（差异像素 = 0 是唯一暴露途径，太晚了）。
+    /// 缺字段按 false 处理（旧构建不认识这枚键 = 静默没装，与 false 同一种后果）。
+    bool directGtInstalled = false;
 };
 
 class Engine {
@@ -1528,6 +1535,25 @@ int cmdAoGt();
 /// `gi-gt`（逐像素辐照度域 L1：渲染器消费的高档 GI 网格 vs GT 总传输，report-only）：零 flag，
 /// 配置/输出/阈值都是量具的组成部分。实现 = `gi_gt.cpp`（仪器层）+ `gi_gt_metric.cpp`（纯判据层）。
 int cmdGiGt();
+
+/**
+ * **2AFC 盲选仪 · 出题端**（`gi-ab`，债-175 的验收步）：同一 12 机位下跑「出厂 bake」与
+ * 「真 GT 渲染」两臂（各两遍，跨进程确定性断言），出 12 张左右随机的并排配对图 + 答案键。
+ * 🔴 **判据由人来答**，本命令只保证题可信：J1 `gi-ab-pairs`（交付物自洽：12 对齐全 / 画布
+ * = 2W+缝 / 左右半与单张逐像素相同 / 每对差异像素 > 0 / GT 在左恰好一半）·
+ * J2 `gi-ab-arms`（每臂 12 张互不相同 + 各遍逐位相同）。前置（配置语义 / directGtInstalled /
+ * 两遍逐位不同 / 某对差异为 0）一律抛 rc=3。零 flag：配置目录、机位表、种子、缝宽、帧数
+ * 都是量具的组成部分。实现 = `gi_ab.cpp`（编排 + 判据）+ `gi_ab_{poses,config,capture,artifact,math}.*`。
+ */
+int cmdGiAb();
+
+/**
+ * **2AFC 盲选仪 · 算分端**（`gi-ab-score`）：读人写的 `build/rgl/gi_ab/answers.txt` 与出题端
+ * 写的 `key.json`，出逐对命中 + 命中率 + **Wilson 95% CI** + 精确单侧二项 p 值（H0: p=0.5）。
+ * 🔴 **不给通过/不通过阈值**（n=12 只能给区间；参照线由同一函数现算后打印）。不起引擎。
+ * 作答缺对/重复/非法字母 = rc=3 并点名；工具**永不写** answers.txt（写了就是自己造答案）。
+ */
+int cmdGiAbScore();
 
 // ═══════════════════════════════════════════ 结构差分（diffstruct，Phase 15 批 15.2 子步 D1）
 //

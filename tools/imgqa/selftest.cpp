@@ -294,7 +294,10 @@ void testJudgmentFamilies(Checker& c)
     // 命中率>0 / 方向性（全部**与 AABB 无关**的结构性判据），正文同文件浅臂段。
     // 🔴 原第五条「通道区分度」已撤下：浅臂唯一要跑的 glb 场景结构性没有 factor 色
     // （bistro 132 枚材质无一写 `baseColorFactor`）⟹ 永不为真。账 → 债-169 + §1.12.2。
-    c.chk("判据总数 == 157（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加六条 = proc 2 + bistro 2 + 同探针臂 2）", all.size() == 157,
+    // 157 → 159：2AFC 盲选仪出题端（债-175 的验收步）两条 = `gi-ab-pairs`（交付物自洽：键与图
+    // 同源 / 画布几何 / 平衡随机化）+ `gi-ab-arms`（每臂 12 张互不相同 + 各遍逐位相同），
+    // 正文在 `judgments_table_gi_ab.cpp`。🔴 两条都不是画质判据——画质由人投，`gi-ab-score` 只算数。
+    c.chk("判据总数 == 159（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加六条 = proc 2 + bistro 2 + 同探针臂 2；gi-ab 加两条）", all.size() == 159,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {

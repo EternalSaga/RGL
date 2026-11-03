@@ -314,6 +314,10 @@ void testGiGtDirectRangeGate(Checker& c)
     // bistro 没有闭式几何，直接侧由引擎 GPU 落盘；文件守卫/两路闭式/常数天空/阳性锚住这里。
     checkGiGtProbeFile(c);
     checkGiGtProbeArmStats(c);
+    // 2AFC 盲选仪（债-175 的**下一步**：数值口径 gi-gt → 感知口径 gi-ab，同一台范围门的两端）
+    // 的纯算子自检也挂在这里，理由与上面两条逐字相同：`cmdSelftest` 已正好 120 代码行，
+    // 新起一条 `testGiAb(c);` 就出界。断言与缝说明全文 → `selftest_gi_ab.cpp` 头注。
+    checkGiAbAll(c);
 }
 
 // ── 第四路：同位置探针 SH9 截断（`gi_gt_truncation.cpp`）────────────────────────

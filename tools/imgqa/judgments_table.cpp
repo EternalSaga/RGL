@@ -476,6 +476,11 @@ const std::vector<JudgmentInfo>& registeredJudgments()
         // 交付环境光（不是 GI 关路径的 SSAO）。相邻能让 `imgqa check` 的读者看见这条分工。
         // 正文住 `judgments_table_gi_gt.cpp`。
         append(giGtJudgments());
+        // 2AFC 盲选仪（`gi-ab`，2 条）紧跟 gi-gt：两台仪器问的是债-175 的同一件事（「GI 到底差
+        // 多少」），但一边是**数值口径**（逐像素辐照度 L1），另一边是**感知口径**（人眼二选一的
+        // 命中率），相邻能让 `imgqa check` 的读者看见「数值差 7% 与看不看得出是两个问题，谁也不能
+        // 替谁回答」。正文住 `judgments_table_gi_ab.cpp`。
+        append(giAbJudgments());
         append(shadowCascadeSeamJudgments());
         append(shadowCasterSurvivalJudgments());
         append(shadowEdgeRulerJudgments());

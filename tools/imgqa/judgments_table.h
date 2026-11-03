@@ -186,6 +186,12 @@ namespace RGL::imgqa {
 /// 📄 正文在 `judgments_table_gi_gt.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& giGtJudgments();
 
+/// 地基族 · **2AFC 盲选仪出题端**（`gi-ab`，2 条，债-175 的验收步）：交付物自洽（键与图同源 +
+/// 画布几何 + 平衡随机化）/ 两臂阳性锚点（机位真的动了 + 跨进程逐位可复现）。
+/// 🔴 两条判的都是「题出得可信吗」，**画质那一票由人投**；`gi-ab-score` 只把票算成命中率
+/// + 置信区间，不给通过/不通过。📄 正文在 `judgments_table_gi_ab.cpp`。
+[[nodiscard]] const std::vector<JudgmentInfo>& giAbJudgments();
+
 }  // namespace RGL::imgqa
 
 #endif  // RGL_IMGQA_JUDGMENTS_TABLE_H

@@ -235,6 +235,12 @@ int dispatch(const std::string& cmd, const Args& P)
         // 分工：那条量 GI 关路径的 SSAO，这条量 GI 开时交付环境光的参考误差；J2 只钉
         // 「两边都量到了变化」，验收百分比仍待 owner 拍板。
         { "gi-gt", cmdGiGt },
+        // 同上：零 flag。2AFC 盲选仪**出题端**（债-175 的验收步）：配置目录 / 机位表 / 种子 /
+        // 缝宽 / 帧数 / 遍数全是量具的组成部分（可调 = 可被调绿）。画质阈值刻意不存在。
+        { "gi-ab", cmdGiAb },
+        // 同上：零 flag，且**不起引擎**（只吃 answers.txt + key.json）。报告口径 = 命中率 +
+        // 95% CI，没有通过/不通过阈值；作答不合法一律 rc=3 并点名第几行第几对。
+        { "gi-ab-score", cmdGiAbScore },
     };
     if (const auto meta = kMeta.find(cmd); meta != kMeta.end())
         return meta->second();
