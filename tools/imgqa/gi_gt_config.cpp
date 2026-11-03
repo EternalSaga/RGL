@@ -43,6 +43,9 @@ bool checkGates(const RtgiSceneFacts& f, const GiGtConfigExpect& want, std::stri
                "GT 嵌在主门内；拼错键也表现为这里读到 false", why)
         && checkBoolGate("runtime.lua 的 `rtgi.reference`", f.rtgiReference, want.rtgiReference,
             "GT 总传输 / /gt-direct 的门", why)
+        && checkBoolGate("runtime.lua 的 `rtgi.surface_probes`", f.rtgiSurfaceProbes,
+            want.rtgiSurfaceProbes,
+            "表面档 direct 与表面 cells 的门（`per-surface-probe-total` 的输入）", why)
         && checkBoolGate("runtime.lua 的 `headless`", f.headless, want.headless,
             "RPC 驱动的前提", why)
         && checkBoolGate("diagnostics.lua 的 `rpc`", f.rpc, want.rpc,

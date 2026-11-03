@@ -50,8 +50,9 @@ struct RtgiSurfaceProbe::Impl {
 	VmaBuffer hitsBuffer;
 	/** 读回落点（host-visible 常驻映射；IzbShadow staging ring 的一次性版）。 */
 	VmaBuffer stagingBuffer;
-	/** 上一次 run 去重后的探针数（`probeCount()` 读；未跑 = 0）。 */
-	uint32_t probes = 0;
+	/** 上一次 run 去重后的**内存探针表**（RT 原点空间；`probes()`/`probeCount()` 的读侧，
+	 *  阶段 2 烘焙的唯一输入——文件是判据载体，这张表才是真相源）。 */
+	std::vector<SurfaceProbe> probeTable;
 	/** buffer/槽/shader 是否已建（启动期一次性，第二次 `run` 直接拒——同 rtgi_probe 的一次性契约）。 */
 	bool initialized = false;
 
@@ -250,7 +251,11 @@ RtgiSurfaceProbe::~RtgiSurfaceProbe() {
 }
 
 uint32_t RtgiSurfaceProbe::probeCount() const {
-	return impl->probes;
+	return static_cast<uint32_t>(impl->probeTable.size());
+}
+
+std::span<const SurfaceProbe> RtgiSurfaceProbe::probes() const {
+	return impl->probeTable;
 }
 
 /**
@@ -424,16 +429,18 @@ std::expected<void, Error> RtgiSurfaceProbe::run(const RtgiSurfaceProbeInput& in
 			return std::unexpected(std::move(readback).error());
 		const auto [probes, stats] = buildSurfaceProbes(*readback, input.instanceCount,
 			kSurfaceProbeMinSpacing);
-		self.probes = static_cast<uint32_t>(probes.size());
+		// 内存表整份接管（阶段 2 经 probes() 读它——第二次 dispatch 的输入不再碰磁盘文件）。
+		self.probeTable = std::move(probes);
 		self.initialized = true;
 		// ② 落盘（**绝对空间**记录 + 32B 头；writeIfChanged = 内容变了才换文件，先例刀 4/刀 5）。
-		const auto records = surfaceProbeAbsoluteRecords(probes, input.rtOrigin);
+		const auto records = surfaceProbeAbsoluteRecords(self.probeTable, input.rtOrigin);
 		const auto bytes = encodeSurfaceProbeFile(records);
 		bool changed = false;
 		if (!writeIfChanged("rtgi_surface_probes.bin", bytes, changed) && RLLogger::getInstance())
 			RLLogger::getInstance()->warn("rtgi: surface probe 落盘失败——覆盖度判据没东西可读，"
 				"检查 CWD 可写");
-		logSurfaceSummary(stats, probes, surfaceProbeAabb(probes, input.rtOrigin),
+		logSurfaceSummary(stats, self.probeTable,
+			surfaceProbeAabb(self.probeTable, input.rtOrigin),
 			input.instanceCount, toMs(steadyNowNs() - startNs), bytes.size(), changed);
 		return {};
 	} catch (const vk::SystemError& e) {

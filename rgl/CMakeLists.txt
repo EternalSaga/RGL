@@ -416,11 +416,14 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_mask.cppm"   # rtgi_bake 的 MASK alpha 自检分区（纯 CPU 判据：接受射线按 UV 复采 CPU 副本；单测直接打，先例 :sky）
-    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱/契约 struct）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱；**定义**——`SkyTableData`/`buildSkyTableData` 的声明现在主接口供跨模块复用，先例 readFileBytes）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_probe.cppm"    # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点 LCG 射线 → 命中点 + 顶点几何法向 → CPU 去重落盘）。与 rtgi_probe 同一条缝（接口纯函数 + 实现分区设备侧），要 VkDevice/TLAS → rlgfx（同 rtgi_probe/rtgi_bake 归层）。判据 = tests/test_rtgi_surface_probe.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt.cppm"             # RTGI GT 刀 6-A：RT pipeline 骨架 + 启动期一次性追射线（要 VkDevice → rlgfx；接口 unit 不含 vk 类型，同 rtgi_probe 那条缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_impl.cppm"        # 同上：显存/描述符/traceRays/读回在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pipeline.cppm"    # 同上：RT **管线对象与 SBT 构建**分区 :pipeline（缝 = 失效形态：入口名/stage-group 匹配/SBT 对齐 VUID vs 分配/barrier/读回），仅兄弟分区 :impl import，公开面不变；拆前 impl 516 代码行撞 500 红线是症状不是病因

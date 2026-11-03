@@ -17,6 +17,10 @@ export module rt_gt_probe_math;
  * normals **不落盘**：两侧都吃共享模块 `rtgi_l1_normals`（数值与顺序的唯一出处），落一份
  * 副本反而给"文件里那份与引擎用的那份是不是同一份"留问题。
  *
+ * ## 两份落盘、一个格式（`GtProbeSource`）
+ * 体探针（`rt_gt_probe_direct.bin`）与表面探针（`rt_gt_probe_direct_surface.bin`）共用本模块的
+ * 头/payload 契约与统计——同一把尺子量两个位置集，格式若分叉，工具侧就得写第二套统计。
+ *
  * ## 射程
  * 只做纯数据 → 字节 + 字节 → 读数；不碰 GPU、不写文件（写盘仍在 `rt_gt:probe`）。
  */
@@ -37,7 +41,36 @@ export inline constexpr uint32_t kGtProbeFileVersion = 1u;
 export inline constexpr uint32_t kGtProbeFloatsPerPair = 6u;
 
 /**
- * `rt_gt_probe_direct.bin` 的头（32B，小端、宿主 ABI）。
+ * 同探针 direct 的**探针集来源**（输入来源开关；配置门 = `rtgi.reference && rtgi.surface_probes`
+ * 在装配层判，本枚举只决定落盘名）。
+ *
+ * 两枚来源 = **同一把尺子的两次测量**（同 pipeline / 同 SBT / 同采样表 / 同 10 法向，只差探针坐标
+ * 与落盘文件）：`Volume` 是既有判据 `gi-gt` 同探针臂的输入，`Surface` 是「表面位置上的纯 SH9
+ * 截断」的输入。🔴 两条各写各的文件——覆盖体探针那份会让既有读数静默变味（AGENTS 哲学第 1 条
+ * 的失效形态：判据消费者按固定路径读，读到的却是另一批探针的产物）。
+ */
+export enum class GtProbeSource : uint8_t { Volume, Surface };
+
+/**
+ * 来源 → 落盘文件名（引擎侧**唯一**出处；工具侧按同名常数独立读，互不 import）。返回
+ * `const char*` 是因为落盘入口 `writeIfChanged` 吃的就是 C 字符串（两处字面量都静态存活）。
+ * 穷尽 switch 不写 default（`-Wcovered-switch-default`）；switch 后返回 nullptr = 不可达哨兵——
+ * 哪天加一档忘了映射，空文件名会在 `writeGtProbeFile` 处当场报错，而不是静默写进体探针那份。
+ * @param source 探针集来源
+ * @return 相对引擎 CWD（= build/rgl）的文件名；未映射档 = nullptr（哨兵，调用方必炸）
+ */
+export inline constexpr const char* gtProbeOutputFile(GtProbeSource source) {
+	switch (source) {
+	case GtProbeSource::Volume:
+		return "rt_gt_probe_direct.bin";
+	case GtProbeSource::Surface:
+		return "rt_gt_probe_direct_surface.bin";
+	}
+	return nullptr;
+}
+
+/**
+ * 同探针 direct 落盘的头（32B，小端、宿主 ABI；两份文件 `gtProbeOutputFile` 共用此布局）。
  *
  * 布局：
  * ```

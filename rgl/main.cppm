@@ -30,6 +30,7 @@ import rtgi_probe;          // RtgiProbe（RTGI 刀 4：runRtgiProbe 入参，�
 import rt_gt;               // RtGt（RTGI GT 刀 6-A：runRtGt 入参，启动期一次性 RT pipeline 追射线）
 import rtgi_bake;           // RtgiBake / RtgiBakeInput / RtgiGridParams（RTGI 刀 5：runRtgiGridBake 入参）
 import rtgi_surface_probe;   // RtgiSurfaceProbe（RTGI 表面探针阶段 1：runRtgiSurfaceProbe 入参，启动期一次性播种）
+import rtgi_surface_bake;    // RtgiSurfaceBake（RTGI 表面探针阶段 2：runRtgiSurfaceBake 入参，启动期一次性 SH9 烘焙）
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
@@ -405,6 +406,68 @@ export void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::
 export void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe,
 	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
 	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime);
+
+/**
+ * RTGI 表面探针（阶段 2）：门开（与阶段 1 **同一道门** `rtgi.surface_probes`）时跑一次启动期
+ * SH9 烘焙——吃阶段 1 的**内存**探针表（🔴 不从 `rtgi_surface_probes.bin` 读回：文件是判据载体、
+ * 内存表才是真相源，读回 = 第二个真相源），每探针沿网格烘焙同一份 golden 方向序列（高档 4R）追
+ * TLAS 累加 SH9，落 `rtgi_surface_probe_cells.bin`（**只烘焙不消费**：不接光照、不改任何 frag、
+ * 不动渲染图；判据 = 工具侧 DC 分位对照体探针 + 朝上/朝侧分离）。
+ *
+ * 🔴 **门关态连 `RtgiSurfaceBake` 对象都不构造，且判门在本函数内**（`runRtgiSurfaceProbe` 同型：
+ * 门关 = 恒空 optional，零分配零 shader object 零 dispatch——出厂锚与三枚门关锚逐位不变的构造性
+ * 保证）。门开但阶段 1 没跑 / 探针表为空 = **抛**（显式开的门不许静默降级成"没烘"）。
+ *
+ * 🔴 调用时序契约：`runRtgiSurfaceProbe` **之后**（读它的内存表——这是本函数唯一的时序依赖）。
+ * 三张逐实例表与体烘焙**同一份装配层数据**（collect* 三件套）；🔴 不再调
+ * `collectRtgiMaskAlphaMaps`——它**搬空**资产表 alpha 平面且体烘焙已先跑（本 pass 不做 alpha
+ * 自检：同 shader 同表，已由体烘焙每次启动自检覆盖；MASK 拒绝计数仍进汇总行当阳性锚）。
+ * @param bake 烘焙器持有者（**声明在 main 的外层作用域**、本函数只负责填它——生命周期红线：
+ *   它的 15 块 GPU buffer 不得在比渲染结束更早的作用域尾析构；门关态恒空）
+ * @param probe 阶段 1 播种器（读其内存探针表；门开时调用方保证已 run）
+ * @param device 设备层（门位 `rtgiEnabled()` + 构造入参）
+ * @param resources 资源层（构造入参）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 设备地址/尺寸/实例数）
+ * @param rg 场景 registry（只读 view<MeshRef, MaterialRef/Transform> + Camera）
+ * @param assets 资产表（三张逐实例表的数据源，与烘焙同一份）
+ * @param runtime 运行配置（门位 `rtgiSurfaceProbes`；射线预算 = `rtgiGridRaysPerProbe` × 4 同体烘焙高档）
+ * @param scene 场景配置（`environment.hdr` = 天空回落表输入，与体烘焙同张 env）
+ */
+export void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake,
+	std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceContext& device,
+	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg,
+	const AssetTable& assets, const RuntimeConfig& runtime, const SceneConfig& scene);
+
+/**
+ * GT 同探针 direct 的**表面探针档**（阶段 3 判据输入）：双门（`rtgi.reference && rtgi.surface_probes`）
+ * 都开时，把 `RtGtProbe` 的探针坐标换成阶段 1 的**内存**表面探针集（🔴 RT 原点空间，零原点算术——
+ * 内存表本来就在那，减原点只发生在「从 .bin 读回」那条被明令禁止的路上：文件是绝对空间，
+ * 内存表是 RT 原点空间，消费内存表连一次减法都不需要），追同两条采样表，落
+ * `rt_gt_probe_direct_surface.bin`（`GtProbeSource::Surface`；**不覆盖**体探针那份既有判据输入）。
+ *
+ * 🔴 **门关态连 `RtGtProbe` 对象都不构造，且判门在本函数内**（`runRtGt` / `runRtgiSurfaceProbe`
+ * 同型）：任一门关 = 直接返回、零构造零分配零 dispatch、日志零行（门关阳性锚 =
+ * `rt_gt_probe_direct_surface.bin` 不生成 + 日志无 `rtgt probe[surface]` 行）。
+ * 双门开但天空项为空 / 播种器为空 / 探针表为空 = **抛**（显式开的门不许静默降级成"没追"）。
+ *
+ * 三张表与体探针那次 run **同一把尺子**：天空表 = `RtGtSky` 真正上传过的那份（消费同一记录）；
+ * golden 方向表与颜色表 = 与 `runRtGt` 逐字同式的纯函数重算（`gridGoldenRay` /
+ * `collectRtgiInstanceColors`，两次调用点之间 registry 不变 ⟹ 逐位相等，不是"两份实现看起来一样"）。
+ * 🔴 调用时序契约：`runRtGt`（天空项）与 `runRtgiSurfaceProbe`（内存表）**之后**。
+ * 失败 → **抛** std::runtime_error（启动期 fail-fast，同其余 GT 段）。
+ * @param sky 天空项持有者（读其采样表；`rtgi.reference` 门开时调用方保证已 run）
+ * @param probe 阶段 1 播种器（读其内存探针表；`rtgi.surface_probes` 门开时调用方保证已 run）
+ * @param device 设备层（门位 `rtPipelineEnabled()` + 构造入参）
+ * @param resources 资源层（构造入参）
+ * @param rtAssembly 已 `buildTlas` 的装配表（读 TLAS 句柄）
+ * @param rg 场景 registry（只读 Camera + 颜色表视图）
+ * @param assets 资产表（颜色表数据源，与烘焙/体探针档同一份）
+ * @param runtime 运行配置（门位 `rtgiSurfaceProbes` + 方向表档位 `rtgiGridRaysPerProbe`）
+ */
+export void runRtGtProbeSurface(std::optional<RtGtSky>& sky,
+	std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceContext& device,
+	RGL::Resources& resources, const RtAssembly& rtAssembly, entt::registry& rg,
+	const AssetTable& assets, const RuntimeConfig& runtime);
 
 /**
  * RTGI GT 刀 6-A：门开（`rtgi.reference`）时跑一次启动期 **RT pipeline** 追射线。从 registry ctx

@@ -210,6 +210,30 @@ export struct RtgiInstanceGeometry {
 };
 
 /**
+ * 债-172 的天空表数据（一次性备好、由 `prepare` 上传）。
+ *
+ * 🔴 **声明住主接口、定义住 `:sky` 分区**（先例 = `rtgi_probe` 的 `readFileBytes`）：表面探针
+ * 烘焙（`rtgi_surface_bake`）要复用建表——分区对模块外不可见（`import rtgi_bake:sky;` 非法），
+ * 而主接口 `export import :sky` 会成环（`:sky` import 主接口；环的实录 → rtgi_bake_mask.cppm
+ * "住本分区（而非主接口）是为了断环"那条——同一条规则的用法在这里取反向：要跨模块复用的
+ * 声明只能上主接口）。拆成独立分区的理由不变 = **失效形态不同**：`:sky` 坏在"表/解码/覆盖"
+ * （纯 CPU，单测够得着），`prepare` 坏在"GPU 资源装配"。
+ */
+export struct SkyTableData {
+	std::vector<RtgiSkyBaseFace> base;   ///< 20 × 三边平面
+	std::vector<RtgiSkyCell> cells;      ///< 20·4^level × 三边平面 + 面均值
+	std::vector<RtgiProbeGridPlaneTexel> unocc;  ///< 9 × 未遮挡天空 SH（减法契约第一项）
+};
+
+/**
+ * 建表：解码 env HDR → 均匀多面体天空表 → 契约 struct；同时给出未遮挡天空的精确 SH9。
+ * 定义住 `rtgi_bake:sky` 分区（纯 CPU：解码/分箱/契约 struct，与 GPU 装配的失效形态分离）。
+ * @param hdrPath 环境 HDR（CWD 相对；空 = 调用方已在上游拦住）
+ * @return 数据；失败 = 人类可读原因（解码失败 / 覆盖有洞）
+ */
+export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
+
+/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */

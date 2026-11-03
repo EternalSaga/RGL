@@ -555,6 +555,15 @@ export class RtgiSurfaceProbe {
 	 */
 	[[nodiscard]] uint32_t probeCount() const;
 
+	/**
+	 * 上一次 `run` 去重后的**内存探针表**（阶段 2 烘焙的唯一输入——🔴 不许从
+	 * `rtgi_surface_probes.bin` 读回：文件是判据载体，内存表才是真相源，读回 = 给同一个
+	 * 事实开第二条访问路径，AGENTS 哲学第 1 条）。
+	 * @return 探针数组（**RT 原点空间**，格键序；未跑 = 空）。span 不拥有元素，
+	 *   本对象析构后失效（装配层保证两者同作用域且本对象后析构）
+	 */
+	[[nodiscard]] std::span<const SurfaceProbe> probes() const;
+
   private:
 	/** 全部成员（buffer、槽号、shader object、统计）住实现分区（接口 unit 不含 Vulkan 类型）。 */
 	struct Impl;

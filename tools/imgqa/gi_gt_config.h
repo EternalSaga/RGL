@@ -25,6 +25,9 @@ struct GiGtConfigExpect {
     const char* label = "";
     bool rtgiEnabled = true;
     bool rtgiReference = true;
+    /// runtime.lua `rtgi.surface_probes` 的期望值。bistro 段 = true（表面档 direct 与表面
+    /// cells 的落盘门，`per-surface-probe-total` 的输入）；proc 段 = false（键缺省即 false）。
+    bool rtgiSurfaceProbes = false;
     bool headless = true;
     bool rpc = true;
     bool aoZero = true;       ///< true = `ao.strength` 必须在场且 == 0
@@ -34,14 +37,23 @@ struct GiGtConfigExpect {
     double aabbMax[3] = {0, 0, 0};
 };
 
-/// proc 段（`qa/configs/gi_gt`）的期望。
-inline constexpr GiGtConfigExpect kGiGtProcConfigExpect{"qa/configs/gi_gt", true, true, true,
-    true, true, {8, 4, 8}, 256, {-3.5, 3.5, -4.5}, {2.5, 5.5, 1.5}};
+/// proc 段（`qa/configs/gi_gt`）的期望。🔴 指定初始化（债-118：本结构新插了
+/// `rtgiSurfaceProbes`，位置式聚合初始化会让它静默吃掉后面那枚 `true` = 换主）。
+/// proc 段门关表面探针（表面档 direct 只在 bistro 段读）。
+inline constexpr GiGtConfigExpect kGiGtProcConfigExpect{.label = "qa/configs/gi_gt",
+    .rtgiEnabled = true, .rtgiReference = true, .rtgiSurfaceProbes = false, .headless = true,
+    .rpc = true, .aoZero = true, .res = {8, 4, 8}, .raysPerProbe = 256,
+    .aabbMin = {-3.5, 3.5, -4.5}, .aabbMax = {2.5, 5.5, 1.5}};
 
 /// bistro 段（`qa/configs/gi_gt_bistro`）的期望。网格 = 仓库 `configs/runtime.lua` 的
 /// 交付网格（16×8×16 / rays 256）；y 上界 1.1626，高于它的立面在采样时 clamp 到顶层。
-inline constexpr GiGtConfigExpect kGiGtBistroConfigExpect{"qa/configs/gi_gt_bistro", true, true,
-    true, true, true, {16, 8, 16}, 256, {-1.1626, -0.1, -1.1626}, {1.1626, 1.1626, 1.1626}};
+/// 🔴 `rtgiSurfaceProbes = true`：表面档 direct（`rt_gt_probe_direct_surface.bin`）与表面 cells
+/// 是「表面位置上的纯 SH9 截断」那条读数的输入，门必须显式开（键缺省 = false = 语义自检红，
+/// 而不是读数静默少一条）。
+inline constexpr GiGtConfigExpect kGiGtBistroConfigExpect{.label = "qa/configs/gi_gt_bistro",
+    .rtgiEnabled = true, .rtgiReference = true, .rtgiSurfaceProbes = true, .headless = true,
+    .rpc = true, .aoZero = true, .res = {16, 8, 16}, .raysPerProbe = 256,
+    .aabbMin = {-1.1626, -0.1, -1.1626}, .aabbMax = {1.1626, 1.1626, 1.1626}};
 
 /// 逐项比较。失败时写 `why`（点名哪一枚键/哪个值）并返回 false。
 [[nodiscard]] bool checkGiGtConfigSemantics(const RtgiSceneFacts& facts,

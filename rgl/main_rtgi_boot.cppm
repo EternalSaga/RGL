@@ -27,8 +27,10 @@ import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
 import rt_assembly;    // RtAssembly / BlasInput / TlasInstanceDesc
 import rtgi_probe;     // RtgiProbe / RtgiProbeInput
 import rtgi_surface_probe;  // RtgiSurfaceProbe / RtgiSurfaceProbeInput（表面探针阶段 1 播种）
+import rtgi_surface_bake;   // RtgiSurfaceBake / RtgiSurfaceBakeInput（表面探针阶段 2 SH9 烘焙）
 import rt_gt;          // RtGt / RtGtInput / RtGtSkyInput / RtGtBounceInput / RtGtPixel / GtDirectService
-import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 direct 的表打包）
+import rt_gt_sky_math; // packGtDirections / packGtBounceColors（逐像素 direct 的表打包）/
+                       // packGtSkyProbes（表面档把内存探针表装成 GPU 探针记录）
 import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素契约）
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
 import camera;
@@ -401,6 +403,129 @@ void runRtgiSurfaceProbe(std::optional<RtgiSurfaceProbe>& probe, RGL::DeviceCont
 		probe.emplace(device, resources);
 	if (auto ran = probe->run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 表面探针播种失败：{}", ran.error().describe()));
+}
+
+/**
+ * RTGI 表面探针（阶段 2）：门开时给阶段 1 的内存探针表烘一次 SH9（契约见 main.cppm 声明处）。
+ *
+ * 判门在本函数内（同 `runRtgiSurfaceProbe`：门关 = 两个条件任一不满足都**直接返回、optional
+ * 保持空**——连 `RtgiSurfaceBake` 都不构造 ⟹ 零分配零 shader object 零 dispatch，出厂锚逐位不变
+ * 的构造性保证）。
+ *
+ * 🔴 输入 = 阶段 1 的**内存**探针表（`probe->probes()`，RT 原点空间），**不从 .bin 读回**——文件
+ * 是判据载体、内存表才是真相源（AGENTS 哲学第 1 条：访问路径必须消费那个来源）。射线原点因此
+ * 逐位照抄，本装配不做任何原点加减法（`RtgiSurfaceBakeInput` 根本没有 rtOrigin 字段）。
+ * 三张逐实例表与体烘焙**同一份**（collect* 三件套）；🔴 不调 `collectRtgiMaskAlphaMaps`——它搬空
+ * 资产表 alpha 平面且体烘焙已先跑，本 pass 复用同一 shader 同一表、alpha 自检已由体烘焙覆盖。
+ * 射线预算 = 体烘焙**高档同值**（rtgiGridRaysPerProbe × kGridRayMultiplier = 1024）：DC 分位对照
+ * 读的是"同一批方向、两种探针位置"，档位不同对照就废。
+ */
+void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<RtgiSurfaceProbe>& probe,
+	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime,
+	const SceneConfig& scene) {
+	if (!device.rtgiEnabled() || !runtime.rtgiSurfaceProbes)
+		return;
+	// 门开但阶段 1 没跑（optional 空）= 接线坏了；探针表为空 = 播种一个表面没采到。两者都抛——
+	// 显式开的门不许静默降级成"没烘"（runRtgiSurfaceProbe 的 entityCount==0 同一条红线）。
+	if (!probe)
+		throw std::runtime_error("rtgi: surface bake 门开但阶段 1 播种器为空——装配接线坏了"
+			"（runRtgiSurfaceBake 必须排在 runRtgiSurfaceProbe 之后）");
+	const std::span<const SurfaceProbe> seeds = probe->probes();
+	if (seeds.empty())
+		throw std::runtime_error("rtgi: surface bake 门开但内存探针表为空——播种一个表面没采到"
+			"（覆盖度读数见 'rtgi: surface probe' 汇总行）");
+	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）；**没有 rtOrigin**——cells 文件不含坐标。
+	const RtgiSurfaceBakeInput input{
+		.tlasAddress = rtAssembly.tlasDeviceAddress(),
+		.tlasSize = rtAssembly.tlasSize(),
+		.instanceCount = static_cast<uint32_t>(rtAssembly.tlasWorldMatrices().size()),
+		.instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets),
+		.instanceGeometries = collectRtgiInstanceGeometries(rtAssembly, rg, assets),
+		.instanceMasks = collectRtgiInstanceMasks(rtAssembly, rg, assets),
+		.probes = std::vector<SurfaceProbe>(seeds.begin(), seeds.end()),  // 内存表拷贝（RT 原点空间）
+		.raysPerProbe = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier,  // 体烘焙高档同值
+		.tMax = rg.ctx().get<Camera>().farPlane,  // 与刀 4 探针同源
+		.skyHdrPath = scene.environment.hdr,      // 债-172：天空回落表与体烘焙同张 env
+	};
+	if (!bake)
+		bake.emplace(device, resources);
+	if (auto ran = bake->run(input); !ran)
+		throw std::runtime_error(fmt::format("rtgi: 表面探针烘焙失败：{}", ran.error().describe()));
+}
+
+/**
+ * GT 同探针 direct 的**表面探针档**（契约见 main.cppm 声明处；两档 = 同一把尺子的两次测量）。
+ *
+ * ## 这条缝按什么切
+ * 「探针坐标从哪来」是 `RtGtProbe` 唯一的可变输入，其余四张表与落盘格式都是尺子的一部分。
+ * 本函数不新建 pass、不新建 shader——它只是把阶段 1 的内存探针表喂进同一条 `RtGtProbe` 路，
+ * 换 `GtProbeSource::Surface` 的落盘名。失效形态因此与 `runRtGt` 不同：这里坏 = 接线（喂错
+ * 空间/喂错表/门判错），`RtGtProbe` 内部坏 = 对序/上传/payload 布局。
+ *
+ * ## 🔴 探针坐标 = 内存表（RT 原点空间），零原点算术
+ * `RtgiSurfaceProbe::probes()` 已在 RT 原点空间（绝对化只发生在阶段 1 的落盘边界）；从
+ * `rtgi_surface_probes.bin` 读回再减原点 = 第二个真相源 + float 往返（加完再减不保证逐位回到
+ * 原值），而烘焙 cells 的射线原点是内存表的**逐位**拷贝——两侧必须吃同一份坐标，"同位置"才成立
+ * （AGENTS 哲学第 1 条；`surfaceBakeRays` 的"零算术"红线同一条）。dvec3 只是把 float 精确加宽
+ * 喂给 `packGtSkyProbes`（收窄在函数内做一次，与体探针档同一条边界）。
+ *
+ * ## 三张表为什么可以"重算"而探针坐标不行
+ * 天空表直接消费 `RtGtSky::sampleTable()`（同一份记录）。方向表/颜色表是 `gridGoldenRay` /
+ * `collectRtgiInstanceColors` 这两个纯函数在相同输入下的第二次调用——registry 在 `runRtGt` 与
+ * 本函数之间不被表面 pass 改动（两者只读视图），逐位相等是**构造性**的；这与"collect* 三件套
+ * 多处调用"是同一条既有纪律（runRtgiGridBake / runRtgiSurfaceBake 先例）。探针坐标则没有可
+ * 重算的纯函数（播种是 GPU 命中事实），所以它的唯一来路只能是那份内存表。
+ */
+void runRtGtProbeSurface(std::optional<RtGtSky>& sky, std::optional<RtgiSurfaceProbe>& probe,
+	RGL::DeviceContext& device, RGL::Resources& resources, const RtAssembly& rtAssembly,
+	entt::registry& rg, const AssetTable& assets, const RuntimeConfig& runtime) {
+	// 任一门关 = 整条不进（连 RtGtProbe 都不构造 ⟹ 零分配零 pipeline 零命令、日志零行）。
+	if (!device.rtPipelineEnabled() || !runtime.rtgiSurfaceProbes)
+		return;
+	// 双门开但上游为空 = 接线坏了（runRtGt / runRtgiSurfaceProbe 必须先跑且跑成）——显式开的门
+	// 不许静默降级成"没追"（runRtgiSurfaceBake 的 optional 空同一条红线）。
+	if (!sky)
+		throw std::runtime_error("rtgt probe: 表面档门开但天空项为空——装配接线坏了"
+			"（runRtGtProbeSurface 必须排在 runRtGt 之后）");
+	if (!probe)
+		throw std::runtime_error("rtgt probe: 表面档门开但阶段 1 播种器为空——装配接线坏了"
+			"（runRtGtProbeSurface 必须排在 runRtgiSurfaceProbe 之后）");
+	const std::span<const SurfaceProbe> seeds = probe->probes();
+	if (seeds.empty())
+		throw std::runtime_error("rtgt probe: 表面档门开但内存探针表为空——播种一个表面没采到"
+			"（覆盖度读数见 'rtgi: surface probe' 汇总行）");
+	// 探针坐标：float 精确加宽 → packGtSkyProbes 内收窄一次（边界唯一，与体探针档同式）。
+	std::vector<glm::dvec3> positions;
+	positions.reserve(seeds.size());
+	for (const auto& p : seeds)
+		positions.push_back(glm::dvec3{static_cast<double>(p.pos.x), static_cast<double>(p.pos.y),
+			static_cast<double>(p.pos.z)});
+	const auto probeRecs = packGtSkyProbes(positions);
+	// 方向表/颜色表 = 与 runRtGt 逐字同式（见函数头"三张表"一节）；天空表直接消费同一份记录。
+	const uint32_t sampleCount = runtime.rtgiGridRaysPerProbe * kGridRayMultiplier;
+	std::vector<glm::vec3> goldenDirs(sampleCount);
+	for (uint32_t i = 0; i < sampleCount; ++i)
+		goldenDirs[i] = gridGoldenRay(i);
+	const auto dirRecs = packGtDirections(goldenDirs);
+	const std::vector<glm::vec3> instanceColors = collectRtgiInstanceColors(rtAssembly, rg, assets);
+	const auto colorRecs = packGtBounceColors(instanceColors);
+	// 🔴 局部 optional：与体探针档同理（无 RPC、无渲染循环消费者，GPU 工作在 run 内 submit+wait
+	// 完成、文件已落盘 ⟹ 生命周期 = 本调用本身）。RtGtProbe 一次构造一次 run，两档各一枚。
+	std::optional<RtGtProbe> gtProbe;
+	gtProbe.emplace(device, resources);
+	// 🔴 指定初始化（债-118，同 runRtgiProbe 那条理由）
+	const RtGtProbeInput input{
+		.probes = probeRecs,
+		.skySamples = sky->sampleTable(),
+		.dirs = dirRecs,
+		.colors = colorRecs,
+		.tMax = rg.ctx().get<Camera>().farPlane,
+		.source = GtProbeSource::Surface,
+	};
+	if (auto ran = gtProbe->run(input, rtAssembly); !ran)
+		throw std::runtime_error(fmt::format("rtgt probe: 表面档同探针 direct 运行失败：{}",
+			ran.error().describe()));
 }
 
 }  // namespace RGL

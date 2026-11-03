@@ -139,9 +139,13 @@ add_executable(imgqa
     judgments_table_readback.cpp
     # `ao-gt` 判据段（2 条：输入契约 / 阳性锚点；report-only 无画质阈值），缝按仪器切。
     judgments_table_ao_gt.cpp
-    # `gi-gt` 判据段（输入契约 / 阳性锚点 × proc / bistro / 同探针臂；report-only 无画质阈值；
+    # `gi-gt` 判据段（输入契约 / 阳性锚点 × proc / bistro；report-only 无画质阈值；
     # 条数以 TU 本体为准），缝按仪器切。
     judgments_table_gi_gt.cpp
+    # `gi-gt` **同探针两档臂**判据段（体探针档 2 条 + 表面探针档 2 条；report-only 无画质阈值），
+    # 缝 = 量的对象（逐像素/逐场的 cells 配对 vs 同探针×共享 10 法向的 SH9-direct 配对）；
+    # 从上一行 TU 拆出 = 那边函数撞 120 代码行红线的正解（按职责拆，不是压行数）。
+    judgments_table_gi_gt_probe.cpp
     # 2AFC 盲选仪判据段（债-175 的验收步，2 条：交付物自洽 / 两臂阳性锚点；🔴 两条都不是画质
     # 判据——画质由人投），缝按仪器切（同各段）。
     judgments_table_gi_ab.cpp
@@ -242,6 +246,13 @@ add_executable(imgqa
     # 方向钉死；同位置 → 0）/ 常数天空 E_SH9 ≈ E_direct ≈ πL ⟹ ≈ 0 / 半球阶跃天空（强部分遮挡）
     # ⟹ 截断非零（阳性锚）/ 挂号。全部闭式不启引擎（合成 cells + 合成 payload）。
     selftest_gi_gt_probe.cpp
+    # **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断）的自检段：表面 cells / probes 两文件头
+    # 守卫各配正反用例 / 闭式两方向（1/11 与 10%，分母 = direct）/ 🔴「同一把尺子」锚（同一份
+    # 夹具分别喂体探针臂与表面臂，total 全部读数逐位相等 + step-sky 截断非零的阳性守卫）/
+    # 三方 count 互推反例 / J2 塌地板反例 / 挂号。夹具与体探针档共用 `selftest_gi_gt_probe_fixture.h`
+    # （只准一份：锚的成立前提就是两档吃同一份夹具）。拆 TU 的判据 = 哪一档臂（输入文件、J1
+    # 条目、失效排查路径都不同；`selftest_gi_gt_probe.cpp` 合并两档时 505 代码行撞 500 红线）。
+    selftest_gi_gt_surface.cpp
     # **2AFC 盲选仪**纯算子层的自检段（债-175 的验收步）：随机化可复现 / 计分闭式（Wilson 两条
     # 独立路径对拍 + 精确分数 1/4096·13/4096·2510/4096 + 对偶下界 0.05^(1/n)）/ 作答解析接受与
     # 拒绝两侧 / 交付物（差异度量·并排几何·答案键写读往返·三种坏键）/ 机位表两套编码互对账 +
@@ -495,6 +506,12 @@ add_executable(imgqa
     # `per-probe-total` / `per-probe-sky`。缝 = 失效形态：逐像素臂坏在 G-buffer 解码/覆盖守卫，
     # 本层坏在文件头/对序/法向行序（两侧同吃 rlbase `rtgi_l1_normals`）。纯函数，selftest 直打。
     gi_gt_probe_direct.cpp
+    # **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断）= 表面两文件的读入守卫（RGLSPC1 /
+    # RGLSPV1）+ 三方 count 互推 + 逐对统计 + 打印 + J1/J2。声明面与体探针档共用
+    # `gi_gt_probe_direct.h`（两档共用一把尺子的机器形态）；拆 TU 的缝 = 哪一档臂——体探针档坏在
+    # GT cells 配对/格点/配置 res，表面档坏在互推/烘焙 cells 读法/天空子场缺失被读成 0，
+    # 而统计核（`GiGtPair*`）与 `probeBothAlive` 是共享的（共享尺子，分开测量）。
+    gi_gt_surface_probe.cpp
     gi_gt.cpp
     # ── 2AFC 盲选仪（债-175 的验收步：出厂 bake vs 真 GT 的同机位配对图 + 算分）──────────────
     # 缝按**失效形态**切六个 TU（混在一起红了分不清是谁坏；同 rtgi-grid / gi-gt 的切法）：

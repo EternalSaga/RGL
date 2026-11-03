@@ -191,6 +191,7 @@ set(RGL_TEST_SOURCES
     test_rtgi_probe.cppm             # RTGI 批 2 刀 4（**纯 CPU**，零设备）：ray query 命中探针的射线生成/闭式/编码/统计
     test_rtgi_bake.cppm              # RTGI 批 2 刀 5（**纯 CPU**，零设备）：SH9 探针网格的格点阵/golden 前缀性/坏形态扫描 + SH 约定源树对账
     test_rtgi_surface_probe.cppm     # RTGI 表面探针阶段 1（**纯 CPU**，零设备）：LCG 首步闭式 / 均匀球面单位长与 z 覆盖 / 种子射线数量+确定性+抖动落格 / 去重正反两半（同点合、远点留、对角邻格、越界、坏法向、消融档、输出序确定）/ 法向分档 / 绝对记录（normal 不加原点）/ 落盘头 encode↔decode 往返 + 六类坏头全拒
+    test_rtgi_surface_bake.cppm      # RTGI 表面探针阶段 2（**纯 CPU**，零设备）：surfaceBakeRays 原点**位型**逐位 = pos（±0.0 钉住"零算术"）+ dir = golden(i) 同序 + 探针主序/数量 + 确定性（两次调用 & 分批切片拼接逐字节同）/ cells 落盘头 encode↔decode 往返（count/cellFloats/raysPerProbe 自描述 + payload 逐字节）+ 七类坏头全拒（magic/version/cellFloats/reserved/截断/多尾/头不足）
     test_rt_gt_sky.cppm              # GT 刀 6-B（**纯 CPU**，零设备）：采样表打包/探针收窄/cell 字段映射/自证与遮挡统计 + 求积误差读数（每条带阳性锚点）
     test_rt_gt_pixel.cppm            # GT 逐像素 direct（**纯 CPU**，零设备）：oct 法线解码对拍 / readback 字节 → RT 原点空间输入（double 域减法）/ 非有限与负值统计 / 32B 落盘头
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退

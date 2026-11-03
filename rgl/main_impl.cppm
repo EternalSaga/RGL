@@ -38,6 +38,7 @@ import rtgi_probe;   // RTGI 刀 4：RtgiProbe / RtgiProbeInput（启动期一�
 import rt_gt;        // RTGI GT 刀 6-A：RtGt / RtGtInput（启动期一次性 RT pipeline 追射线，第二条派发路径）
 import rtgi_bake;    // RTGI 刀 5：RtgiBake / RtgiBakeInput / RtgiGridParams（启动期 SH9 网格烘焙）
 import rtgi_surface_probe;  // RTGI 表面探针阶段 1：RtgiSurfaceProbe（启动期播种，门关恒空 optional）
+import rtgi_surface_bake;   // RTGI 表面探针阶段 2：RtgiSurfaceBake（启动期 SH9 烘焙，门关恒空 optional）
 import shader_registry;
 import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启动基线）
 import vk_renderer;
@@ -588,6 +589,12 @@ int main() {
 		// 必须在**这里**——本类持有 4 块 VmaBuffer，AGENTS 生命周期红线要求其作用域覆盖到渲染
 		// 结束；🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用 TLAS 设备地址）。
 		std::optional<RtgiSurfaceProbe> rtgiSurfaceProbe;
+		// RTGI 表面探针（阶段 2）：启动期一次性 SH9 烘焙（吃阶段 1 的内存探针表，只烘焙不消费）。这里
+		// **只声明、不构造**：判门与 emplace 都在 `runRtgiSurfaceBake` 里（门关 = 恒空 optional，连对象
+		// 都不构造——同 rtgiSurfaceProbe）。声明位必须在**这里**——本类持有 15 块 VmaBuffer，AGENTS 生命
+		// 周期红线要求其作用域覆盖到渲染结束；🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用
+		// TLAS 设备地址），且在 rtgiSurfaceProbe **之后**（读它的内存表——析构逆序 = 先毁烘焙器再毁播种器）。
+		std::optional<RtgiSurfaceBake> rtgiSurfaceBake;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
 		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
@@ -699,6 +706,18 @@ int main() {
 		// 🔴 时序 = buildSceneTlas 之后（吃 TLAS 设备地址与 RT 原点）；与探针/烘焙/GT 互不依赖。
 		runRtgiSurfaceProbe(rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly, registry,
 			assetTable, configs.runtime);
+		// RTGI 表面探针（阶段 2）：同一道门（`rtgi.surface_probes`）开才给阶段 1 的内存探针表烘 SH9
+		// 落 rtgi_surface_probe_cells.bin（门关整条不进 = 零构造零分配零 dispatch，判门在
+		// runRtgiSurfaceBake 内）。🔴 时序 = runRtgiSurfaceProbe **之后**（读它的内存表——唯一时序依赖；
+		// 从 .bin 读回是第二个真相源，明令禁止）。
+		runRtgiSurfaceBake(rtgiSurfaceBake, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
+			registry, assetTable, configs.runtime, configs.scene);
+		// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，**不覆盖**
+		// 体探针那份）：双门（`rtgi.reference && rtgi.surface_probes`）都开才跑，判门在函数内
+		// （门关零构造零日志，runRtGt 先例）。🔴 时序 = runRtGt（吃它的天空表记录）与
+		// runRtgiSurfaceProbe（吃它的内存探针表）**之后**——两条都是硬依赖（门开而上游为空 = 抛）。
+		runRtGtProbeSurface(rtGtSky, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
+			registry, assetTable, configs.runtime);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）

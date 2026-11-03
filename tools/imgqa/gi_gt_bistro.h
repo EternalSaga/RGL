@@ -82,6 +82,9 @@ struct GiGtBistroRun {
     GiGtPairStats representation;  ///< E_gt_SH9 vs E_direct
     GiGtPairStats total;           ///< E_rt vs E_direct
     GiGtProbeArm probe;            ///< 同探针臂（bistro 的纯 SH9 截断；2a，同一次引擎会话的产物）
+    /// 表面探针臂（表面位置上的纯 SH9 截断；阶段 3 判据，同一次引擎会话的产物；
+    /// 输入 = 表面 direct × 表面 cells × 表面 probes 三方互推，统计与体探针臂同一把尺子）。
+    GiGtSurfaceProbeArm surfaceProbe;
     double bakeLumaP5 = 0.0;
     double bakeLumaP95 = 0.0;
     double gtLumaP5 = 0.0;

@@ -1,7 +1,10 @@
-// 判据契约表 · **逐像素辐照度域 L1**（`gi-gt-*`；proc 两条 + bistro 两条 + 同探针臂两条；
-// 债-175 的 L1 常驻化 + 2a 的 bistro 纯 SH9 截断。条数以本文件本体为准，不在此抄）。
+// 判据契约表 · **逐像素辐照度域 L1**（`gi-gt-*`；proc 两条 + bistro 两条；债-175 的 L1
+// 常驻化。条数以本文件本体为准，不在此抄）。**同探针两档臂**（`gi-gt-probe-*` /
+// `gi-gt-surface-probe-*`）在 `judgments_table_gi_gt_probe.cpp`——拆的缝 = 量的对象：
+// 本文件钉「逐像素 / 逐场的四份 cells 配对」，那边钉「同探针 × 共享 10 法向的 SH9 vs direct
+// 配对」（加完表面臂后本函数撞 120 代码行红线，按职责拆而不是压行数）。
 //
-// 另立 TU 的理由与 readback / ao_gt 逐字相同：本段两条全部属于 `gi-gt` 这一台仪器（切法 = 缝
+// 另立 TU 的理由与 readback / ao_gt 逐字相同：本段条目全部属于 `gi-gt` 这一台仪器（切法 = 缝
 // 按**仪器**选）。族全是 **Foundation**：单进程单帧，不涉时域比值口径。
 // ⚠ 拼接顺序只在 `judgments_table.cpp` 的 registeredJudgments()，本文件不抄条数。
 //
@@ -88,37 +91,6 @@ const std::vector<JudgmentInfo>& giGtJudgments()
              "tools/imgqa/gi_gt_metric.cpp::giGtBothAlive（proc 段同一组阈值的既有先例）",
              "tools/imgqa/gi_gt_bistro.cpp::bothAlive（bake/GT/direct 三侧 + 可比像素）",
              "实机变异：把 direct 文件某通道乘 1.1 ⟹ total/representation 按闭式变化；恢复回基线"}},
-        {"gi-gt-probe-inputs", JudgmentFamily::Foundation,
-            "**无容差：bistro 同探针臂（纯 SH9 截断）的输入契约断言。** 五条同时成立：\n"
-            "· `rt_gt_probe_direct.bin` 头：magic `RGLGTP1` / version 1 / probeCount、normalCount\n"
-            "  非零 / **normalCount = 共享法向集条数（10）** / floatsPerPair = 6 /\n"
-            "  payloadBytes = probeCount×normalCount×24 / 文件总长 = 32 + payloadBytes；\n"
-            "· 三份字节互推：`rtgi_grid_probes.bin` = probeCount×12、`rt_gt_cells.bin` 与\n"
-            "  `rt_gt_sky_cells.bin` = probeCount×108（direct 与两份 SH9 不是同一次 run = 抛）；\n"
-            "· probeCount = 配置 `rtgi.grid` 的 res 乘积；\n"
-            "· 探针格点 = AABB 公式（**复用** `giGtCheckLattice`，容差 1e-5 m 只盖 float32 收窄）；\n"
-            "· payload 全部有限且非负（辐照度物理上非负）。\n"
-            "· **为什么零容差**：payload 的行序契约（第 j 行配 `rtgiL1Normals()[j]`）两侧都吃\n"
-            "  rlbase `rtgi_l1_normals`——normalCount 对账钉住「同一法向集」，格点/互推钉住\n"
-            "  「同一批探针」。任何一条不成立，配对就落在别的法向/别的探针上，而 RMS 看着仍合理。\n"
-            "  前置在出分布读数之前抛 rc=3。",
-            {"rgl/rt_gt_probe_math.cppm::GtProbeFileHeader（32B 头与 payload 契约的唯一出处）",
-             "rgl/rtgi_l1_normals.cppm（10 条法向的数值与顺序唯一出处；引擎/工具两侧 import）",
-             "tools/imgqa/gi_gt_probe_direct.cpp::parseGiGtProbeFile（头守卫）与 giGtCheckLattice（格点复用）",
-             "实机变异：把 rt_gt_probe_direct.bin 的某通道乘 1.1 → per-probe-total 按闭式变化；截断文件 → 前置抛"}},
-        {"gi-gt-probe-both-alive", JudgmentFamily::Foundation,
-            "**阳性锚点：同探针臂必须真的量到了两件会变化的东西。** 三条同时成立：\n"
-            "· direct 总 E（E_sky + E_bounce）在 探针×10 法向 上的亮度 `p95 − p5 ≥ 0.1`——GPU\n"
-            "  同探针直接 GT 不能是常数场（全常数 = dispatch 没跑 / 读错文件 / 采样表全黑）；\n"
-            "· GT SH9 总 E 的同一读数 `p95 − p5 ≥ 0.1`——`rt_gt_cells` 必须有空间变化；\n"
-            "· 可比对数 ≥ probeCount×10 的 90%（非有限跳过剔掉大半 = payload 或 SH9 求值坏了）。\n"
-            "· **为什么必须有它**：J1 全绿 + 两侧都是常数场时，`per-probe-total` 会退化成\n"
-            "  「0% 截断」的假读数——常数场上 SH9 确实无截断，但那不是被测系统。\n"
-            "· 🔴 **J2 绿也只说明仪器量到了东西，不构成画质结论**；本臂 report-only，\n"
-            "  与逐像素 representation 的差（垂直放置份额）是读数，不是阈值。",
-            {"tools/imgqa/gi_gt_probe_direct.cpp::probeBothAlive（阈值复用 kGiGtSpreadFloor/kGiGtComparableFloor）",
-             "tools/imgqa/gi_gt_truncation.cpp（proc 段同形臂的阳性锚点先例）",
-             "自检变异：常数天空 ⟹ 两路 ≈ 0；半球阶跃天空（强部分遮挡）⟹ per-probe-total 非零（阳性锚）"}},
     };
     return kPart;
 }

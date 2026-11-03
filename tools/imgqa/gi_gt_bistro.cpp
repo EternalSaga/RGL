@@ -291,6 +291,20 @@ GiGtBistroRun measureGiGtBistro(const ProbeGrid& grid, uint32_t raysHigh)
         "GT 天空 cells 没落盘（rtgi.reference 没开？）");
     run.probe = giGtRunProbeArm(parseGiGtProbeFile(probeDirect), gtTotal, gtSky, probes, grid);
 
+    // ── 表面探针臂（表面位置上的纯 SH9 截断，阶段 3 判据）：同一次引擎会话的启动期产物 ──
+    // 三件都缺不了：冻结配置语义自检已钉 `rtgi.surface_probes = true`（门没开 = 语义自检先红），
+    // 门开而文件缺 = 接线坏了（runRtgiSurfaceProbe / runRtgiSurfaceBake / runRtGtProbeSurface
+    // 任一没跑），与体探针档同一条「缺 = 抛，不许静默少一条读数」的纪律。
+    const std::vector<uint8_t> surfaceDirect = readGiGtBin(root / kGiGtProbeDirectSurfaceName,
+        "表面档同探针 direct 没落盘（runRtGtProbeSurface 没跑？rtgi.reference 或 surface_probes "
+        "没开？）");
+    const std::vector<uint8_t> surfaceCells = readGiGtBin(root / kGiGtSurfaceCellsName,
+        "表面探针 SH9 cells 没落盘（阶段 2 runRtgiSurfaceBake 没跑？rtgi.surface_probes 没开？）");
+    const std::vector<uint8_t> surfaceProbes = readGiGtBin(root / kGiGtSurfaceProbesName,
+        "表面探针坐标没落盘（阶段 1 runRtgiSurfaceProbe 没跑？rtgi.surface_probes 没开？）");
+    run.surfaceProbe = giGtRunSurfaceProbeArm(parseGiGtProbeFile(surfaceDirect),
+        parseGiGtSurfaceCells(surfaceCells), parseGiGtSurfaceProbesCount(surfaceProbes));
+
     GiGtFieldView field;
     field.bakeTotal = reinterpret_cast<const float*>(bakeTotal.data());
     field.bakeSurface = reinterpret_cast<const float*>(bakeSurf.data());
@@ -335,6 +349,7 @@ void printGiGtBistro(const GiGtBistroRun& run)
     std::printf("  ⚠ bistro：探针网格 y≤1.16，高于 1.16 的立面 clamp 到顶层——"
                 "representation/total 含**垂直放置**的贡献，不是纯 SH9 截断。\n");
     giGtPrintProbeArm(run.probe);
+    giGtPrintSurfaceProbeArm(run.surfaceProbe);
     std::printf("  report-only：无画质阈值（J1/J2 只钉输入自洽与三条场都量到了变化）\n");
 }
 
@@ -356,6 +371,9 @@ std::vector<Verdict> judgeGiGtBistro(const GiGtBistroRun& run)
     // 同探针臂两条（J1 输入 / J2 阳性锚点）——判据本体在 gi_gt_probe_direct.cpp。
     const std::vector<Verdict> probeVs = judgeGiGtProbe(run.probe);
     vs.insert(vs.end(), probeVs.begin(), probeVs.end());
+    // 表面探针臂两条（阶段 3 判据；同一把尺子，只换位置与 SH9 产物）。
+    const std::vector<Verdict> surfaceVs = judgeGiGtSurfaceProbe(run.surfaceProbe);
+    vs.insert(vs.end(), surfaceVs.begin(), surfaceVs.end());
     return vs;
 }
 

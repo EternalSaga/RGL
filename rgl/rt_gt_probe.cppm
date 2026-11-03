@@ -23,6 +23,12 @@ export module rt_gt:probe;
  * 配第 j 条法向）两侧都吃这一份——shader 里写死、或从输入结构传进来，都是给"同一法向集"造
  * 第二份（AGENTS 哲学第 1 条）。
  *
+ * ## 探针集来源开关（`RtGtProbeInput::source`）= 只换坐标与落盘名，不换尺子
+ * `Volume`（体探针，既有判据输入）与 `Surface`（表面探针集，「表面位置上的纯 SH9 截断」输入）
+ * 是**同一把尺子的两次测量**：pipeline / SBT / 采样表 / 10 法向 / 落盘格式全部同一条路，差别
+ * 只有 `probes` 内容与 `gtProbeOutputFile(source)` 的文件名。两次测量由装配层各起一个实例
+ * （本类一次构造一次 run），互相**不覆盖**对方的文件——体探针那份是既有判据的输入。
+ *
  * ## 成员声明顺序 = 析构逆序（同 RtGt / RtGtSky / RtGtBounce / RtGtPixel）
  * buffer 最先、descriptorSet 最后；pipeline → pipelineLayout → shaderModule → descriptorPool
  * → setLayout 按"引用者先毁"排。
@@ -42,7 +48,8 @@ import vk_resources;
 import rt_assembly;                      // RtAssembly（TLAS 句柄）
 import rt_gt_sky_types_generated;        // RtGtSkySample / RtGtDirection / RtGtSkyProbe / RtGtProbeDirect
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridColor
-import rt_gt_probe_math;                 // GtProbeStats / encodeGtProbeFile / analyzeGtProbePairs
+import rt_gt_probe_math;                 // GtProbeStats / GtProbeSource / encodeGtProbeFile /
+                                         // analyzeGtProbePairs / gtProbeOutputFile
 import rtgi_l1_normals;                  // kRtgiL1Normals / kRtgiL1NormalCount（g_normals 唯一出处）
 import compute_push_types_generated;     // RtGtProbeDirectPush
 import rtgi_probe;                       // writeIfChanged（与探针同一份 IO 约定）
@@ -136,7 +143,11 @@ struct RtGtProbe::Impl {
 namespace {
 
 constexpr std::string_view kGtProbeShaderKey = "rt_gt_probe_direct.trace.slang";
-constexpr const char* kGtProbeOutputFile = "rt_gt_probe_direct.bin";
+
+/** 汇总行的来源标签（门关判据「日志零行」grep 的就是 `rtgt probe[surface]`；体探针行逐字不变）。 */
+constexpr std::string_view gtProbeTag(GtProbeSource source) {
+	return source == GtProbeSource::Surface ? "rtgt probe[surface]" : "rtgt probe";
+}
 
 /** 查七枚 binding 号（号不手抄，见 :shared 的 gtBindingNumber）。 */
 std::expected<GtProbeBindings, Error> queryGtProbeBindings() {
@@ -184,27 +195,27 @@ void uploadGtProbeBuffer(VmaBuffer& buffer, const void* src, vk::DeviceSize byte
 	vmaFlushAllocation(buffer.allocatorBlock->handle, buffer.allocation, 0, bytes);
 }
 
-/** 一次 run 的汇总行 + 三条坏形态 WARN（非有限 / 负值 / 全零）。 */
-void logGtProbeSummary(const GtProbeStats& stats, uint32_t probeCount, uint32_t normalCount,
-	uint32_t skyCount, uint32_t dirCount, uint32_t colorCount, bool changed) {
+/** 一次 run 的汇总行 + 三条坏形态 WARN（非有限 / 负值 / 全零）。tag = 来源标签（体探针行逐字不变）。 */
+void logGtProbeSummary(std::string_view tag, const GtProbeStats& stats, uint32_t probeCount,
+	uint32_t normalCount, uint32_t skyCount, uint32_t dirCount, uint32_t colorCount, bool changed) {
 	auto* logger = RLLogger::getInstance();
 	if (!logger)
 		return;
-	logger->info("rtgt probe: 探针 {} × 法向 {} = 对 {} / 天空 R={} / golden R={} / 实例颜色 {} / "
+	logger->info("{}: 探针 {} × 法向 {} = 对 {} / 天空 R={} / golden R={} / 实例颜色 {} / "
 		"落盘 {}（{}）/ 非有限 {} / 负值 {} / 全零 {} / 亮度 min/mean/max={:.4f}/{:.4f}/{:.4f} / "
 		"耗时 {:.2f} ms",
-		probeCount, normalCount, stats.pairs, skyCount, dirCount, colorCount, stats.file,
+		tag, probeCount, normalCount, stats.pairs, skyCount, dirCount, colorCount, stats.file,
 		changed ? "内容已更新" : "内容未变跳过", stats.nonFinite, stats.negative, stats.zeroPairs,
 		stats.minLuminance, stats.meanLuminance, stats.maxLuminance, stats.elapsedMs);
 	if (stats.nonFinite > 0u)
-		logger->warn("rtgt probe: {} 对含 NaN/Inf 分量——求交/归一化坏了，别把'很大'当读数",
+		logger->warn("{}: {} 对含 NaN/Inf 分量——求交/归一化坏了，别把'很大'当读数", tag,
 			stats.nonFinite);
 	if (stats.negative > 0u)
-		logger->warn("rtgt probe: {} 对含负分量——辐照度物理上非负（余弦/归一化/颜色表符号错）",
+		logger->warn("{}: {} 对含负分量——辐照度物理上非负（余弦/归一化/颜色表符号错）", tag,
 			stats.negative);
 	if (stats.pairs > 0u && stats.zeroPairs == stats.pairs)
-		logger->warn("rtgt probe: **全部 {} 对六个分量全零**——TLAS 没接上 / 采样表全黑 / dispatch "
-			"没写输出，这条判据没有读数", stats.pairs);
+		logger->warn("{}: **全部 {} 对六个分量全零**——TLAS 没接上 / 采样表全黑 / dispatch "
+			"没写输出，这条判据没有读数", tag, stats.pairs);
 }
 
 }  // namespace
@@ -431,18 +442,21 @@ std::expected<void, Error> checkGtProbeRunInputs(bool enabled, bool initialized,
 	return {};
 }
 
-/** 落盘（writeIfChanged；文件名固定，工具侧按固定路径读）。 */
+/** 落盘（writeIfChanged；文件名 = `gtProbeOutputFile(source)` 的唯一出处，工具侧按固定路径读）。 */
 std::expected<std::string, Error> writeGtProbeFile(std::span<const RtGtProbeDirect> pairs,
-	uint32_t probeCount, uint32_t normalCount, bool& changed) {
+	uint32_t probeCount, uint32_t normalCount, GtProbeSource source, bool& changed) {
+	const char* file = gtProbeOutputFile(source);
+	if (file == nullptr)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"rtgt probe: 未知的探针集来源档——gtProbeOutputFile 漏了映射，不许静默写进体探针那份"});
 	auto bytes = encodeGtProbeFile(pairs, probeCount, normalCount);
 	if (bytes.empty())
 		return std::unexpected(Error{ErrorCode::Unknown,
 			"rtgt probe: 落盘字节为空（对数与 probes×normals 不符）——不许静默截断"});
-	if (!writeIfChanged(kGtProbeOutputFile,
-			std::span<const std::byte>(bytes.data(), bytes.size()), changed))
+	if (!writeIfChanged(file, std::span<const std::byte>(bytes.data(), bytes.size()), changed))
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("rtgt probe: 写盘失败 {}", kGtProbeOutputFile)});
-	return std::filesystem::absolute(kGtProbeOutputFile).string();
+			fmt::format("rtgt probe: 写盘失败 {}", file)});
+	return std::filesystem::absolute(file).string();
 }
 
 }  // namespace
@@ -484,12 +498,13 @@ std::expected<GtProbeStats, Error> RtGtProbe::run(const RtGtProbeInput& input,
 		stats.elapsedMs = toMs(steadyNowNs() - startNs);
 		bool changed = false;
 		auto file = writeGtProbeFile(*readback, self.probes,
-			static_cast<uint32_t>(normalRecs.size()), changed);
+			static_cast<uint32_t>(normalRecs.size()), input.source, changed);
 		if (!file)
 			return std::unexpected(std::move(file).error());
 		self.initialized = true;
 		stats.file = *file;
-		logGtProbeSummary(stats, self.probes, static_cast<uint32_t>(normalRecs.size()),
+		logGtProbeSummary(gtProbeTag(input.source), stats, self.probes,
+			static_cast<uint32_t>(normalRecs.size()),
 			self.skyCount, self.dirCount, self.colorCount, changed);
 		return stats;
 	} catch (const vk::SystemError& e) {

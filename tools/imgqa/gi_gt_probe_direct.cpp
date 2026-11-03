@@ -1,4 +1,6 @@
-// gi_gt_probe_direct.cpp —— bistro **同探针 direct 臂**：文件解析 + 逐对统计 + 打印 + J1/J2。
+// gi_gt_probe_direct.cpp —— bistro **同探针 direct 两档**：文件解析 + 逐对统计 + 打印 + J1/J2。
+// 体探针档（per-probe-*）与**表面探针档**（per-surface-probe-total）共用同一套
+// `GiGtPair*` 统计与 `probeBothAlive` 阳性锚点——「同一把尺子」不是注释，是这两个符号本身。
 // 缝与读数边界 → gi_gt_probe_direct.h；落盘格式的唯一出处 = rgl/rt_gt_probe_math.cppm（引擎写侧）。
 //
 // 这里只做四件事：
@@ -136,7 +138,7 @@ GiGtProbeFile parseGiGtProbeFile(std::span<const uint8_t> bytes)
     return file;
 }
 
-bool giGtProbePayloadSane(const GiGtProbeFile& file, std::string& why)
+bool giGtProbePayloadSane(const GiGtProbeFile& file, std::string& why, const char* fileName)
 {
     for (size_t i = 0; i < file.values.size(); ++i) {
         const float v = file.values[i];
@@ -146,7 +148,7 @@ bool giGtProbePayloadSane(const GiGtProbeFile& file, std::string& why)
         const uint32_t probe = static_cast<uint32_t>(pair / file.normalCount);
         const uint32_t normal = static_cast<uint32_t>(pair % file.normalCount);
         const uint32_t slot = static_cast<uint32_t>(i % kGiGtProbeFloatsPerPair);
-        why = std::string(kGiGtProbeDirectName) + " 第 " + std::to_string(probe) + "."
+        why = std::string(fileName) + " 第 " + std::to_string(probe) + "."
             + std::to_string(normal) + " 对（probe.normal）的 "
             + (slot < 3u ? "E_sky." : "E_bounce.") + std::to_string(slot % 3u)
             + (std::isfinite(v) ? " 为负" : " 非有限") + "——辐照度物理上非负且必须有限";
@@ -258,7 +260,8 @@ void giGtPrintProbeArm(const GiGtProbeArm& arm)
         static_cast<unsigned long long>(arm.comparable), 100.0 * frac,
         static_cast<unsigned long long>(arm.skipped), arm.elapsedMs);
     giGtPrintPairLine("per-probe-total", "E_gt_SH9 vs E_direct（同探针）", arm.total);
-    giGtPrintPairLine("per-probe-sky", "E_gt_SKY_SH9 vs E_sky_dir", arm.sky);
+    if (arm.hasSky)
+        giGtPrintPairLine("per-probe-sky", "E_gt_SKY_SH9 vs E_sky_dir", arm.sky);
     std::printf("  🔴 这两路是 **bistro 的纯 SH9 截断**（同位置、同采样表、同 TLAS；法向 = 共享"
                 " `rtgiL1Normals()`，行序两侧同源）；上面的逐像素 representation 额外含探针"
                 "垂直放置（y≤1.16 clamp）。`per-probe-sky` 朝下法向 E_sky≈0，逐通道相对差被"

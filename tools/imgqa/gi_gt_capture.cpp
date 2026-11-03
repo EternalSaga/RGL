@@ -129,7 +129,11 @@ void clearGiGtStaleArtifacts(uint32_t raysHigh, const char* outRoot)
     const std::string names[] = {gridCellsName(raysHigh), gridSurfaceCellsName(raysHigh),
         kGiGtGtTotalName, kGiGtGtBounceName, kGiGtGtSkyName, kGiGtGtUnoccName,
         kGiGtProbesName, kGridRaysName, kGiGtGtSkySamplesName, kGiGtGtSkyProbesName,
-        kGiGtProbeDirectName};
+        kGiGtProbeDirectName,
+        // 表面档三件（阶段 1 坐标 / 阶段 2 cells / 表面档 direct）：`writeIfChanged` 让陈旧
+        // 文件长得和新鲜产物一模一样，而表面臂的三方互推只在「同一次 run」上成立——上一轮
+        // 留下的任何一件都会让 J1 在跨轮拼配上照样绿。一并删除（bistro 段门开必重生）。
+        kGiGtSurfaceProbesName, kGiGtSurfaceCellsName, kGiGtProbeDirectSurfaceName};
     for (const auto& name : names)
         fs::remove(root / name, ec);
     fs::remove_all(root / outRoot, ec);

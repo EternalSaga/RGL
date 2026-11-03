@@ -14,23 +14,13 @@ import rtgi_probe_grid_types_generated;  // RtgiSkyBaseFace / RtgiSkyCell / Rtgi
 namespace RGL {
 
 /**
- * 债-172 的天空表数据（一次性备好、由 `prepare` 上传）。
+ * 债-172 的天空表建表（**定义**；`SkyTableData` 与 `buildSkyTableData` 的声明在主接口——
+ * 跨模块复用 + 断环的理由写在声明处，先例 readFileBytes）。
  *
  * 拆成独立分区的理由 = 失效形态不同：这里坏在"表/解码/覆盖"（纯 CPU，单测够得着），
  * `prepare` 坏在"GPU 资源装配"。混在一起时 `prepare` 已到 205 行 / 复杂度 25（护栏点名）。
  */
-export struct SkyTableData {
-    std::vector<RtgiSkyBaseFace> base;   ///< 20 × 三边平面
-    std::vector<RtgiSkyCell> cells;      ///< 20·4^level × 三边平面 + 面均值
-    std::vector<RtgiProbeGridPlaneTexel> unocc;  ///< 9 × 未遮挡天空 SH（减法契约第一项）
-};
-
-/**
- * 建表：解码 env HDR → 均匀多面体天空表 → 契约 struct；同时给出未遮挡天空的精确 SH9。
- * @param hdrPath 环境 HDR（CWD 相对；空 = 调用方已在上游拦住）
- * @return 数据；失败 = 人类可读原因（解码失败 / 覆盖有洞）
- */
-export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath) {
+std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath) {
     // 自己解码（同 rt_gt_sky）：烘焙与 env cubemap
     // 两条路互不依赖产物，改一条不会静默改另一条的输入。盒子边长 16 ⟹ 4K env 上
     // 256×128 个分箱归 1280 个面（每面 ~25 个分箱），逐块面积加权 ⟹ 能量由构造守恒。

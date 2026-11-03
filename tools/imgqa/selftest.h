@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1107
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1129
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -245,6 +245,12 @@ void checkGiGtBistroRegistration(Checker& c);
 // `testGiGtDirectRangeGate` 体内，不占路由位）。
 void checkGiGtProbeFile(Checker& c);
 void checkGiGtProbeArmStats(Checker& c);
+// **表面探针臂**（阶段 3：表面位置上的纯 SH9 截断，`gi_gt_probe_direct.cpp` 表面档）：
+// 表面 cells 头（RGLSPC1）/ probes 头（RGLSPV1）读入守卫各配正反用例 / 闭式两方向（1/11 与
+// 10%）/ **同一把尺子**锚（同数据喂体探针臂与表面臂，total 全部读数逐位相等）/ 三方 count
+// 互推反例 / J2 塌地板反例 / 挂号。名字同样是 `check...`（挂在同一测试体内，不占路由位）。
+void checkGiGtSurfaceProbeFiles(Checker& c);
+void checkGiGtSurfaceProbeArm(Checker& c);
 // **2AFC 盲选仪**（债-175 的下一步：数值口径 → 感知口径）的纯算子层自检：随机化可复现 /
 // 计分闭式（Wilson 两条独立路径 + 精确分数）/ 作答解析两侧 / 交付物（差异·并排·答案键往返）/
 // 机位表两套编码互对账 / 冻结配置语义（含读盘变异四例）/ 挂号。全部闭式或读盘，**不启引擎**。

@@ -442,11 +442,18 @@ export class RtGtPixel {
  * `rtgi_l1_normals` 填 `g_normals`（数值与顺序的唯一出处；从输入传 = 允许调用方抄一份）。
  */
 export struct RtGtProbeInput {
-	std::span<const RtGtSkyProbe> probes;    ///< 探针坐标（RT 原点空间；= RtGtSky::probeRecords()）
+	std::span<const RtGtSkyProbe> probes;    ///< 探针坐标（RT 原点空间；= RtGtSky::probeRecords() 或表面探针内存表）
 	std::span<const RtGtSkySample> skySamples;  ///< 天空采样表（= RtGtSky::sampleTable()）
 	std::span<const RtGtDirection> dirs;     ///< 均匀 golden 方向表（与命中面项同序）
 	std::span<const RtgiProbeGridColor> colors;  ///< 实例颜色表（下标 = TLAS 实例数组下标）
 	float tMax = 0.0f;                       ///< 射线远界（= `Camera::farPlane`，米）
+	/**
+	 * 探针集来源（输入来源开关，= `GtProbeSource`）：只决定**落盘文件名**（`probes` 才是坐标的
+	 * 出处）。默认 `Volume` = 既有判据的输入逐字节不变；表面集由装配层在
+	 * `rtgi.reference && rtgi.surface_probes` 都开时传 `Surface`（落 `rt_gt_probe_direct_surface.bin`，
+	 * 不覆盖体探针那份）。
+	 */
+	GtProbeSource source = GtProbeSource::Volume;
 };
 
 /**
@@ -458,8 +465,10 @@ export struct RtGtProbeInput {
  * E_sky    = Σ_i sky: miss ? contrib_i·max(0,N·d_i) : 0
  * E_bounce = Σ_j golden: hit ? (4π/R)·ρ(slot_j)·max(0,N·d_j) : 0
  * ```
- * 落 `rt_gt_probe_direct.bin`（magic `RGLGTP1`，payload = probeCount×10×6 float，
+ * 落盘 `gtProbeOutputFile(source)`（magic `RGLGTP1`，payload = probeCount×10×6 float，
  * (probe, normal) 主序；**normals 不落盘**——工具从共享模块拿同一份，顺序由对序决定）。
+ * 两份落盘 = 同一把尺子的两次测量：`Volume`（体探针，既有判据输入）与 `Surface`（表面探针集，
+ * 「表面位置上的纯 SH9 截断」的输入；装配层 `runRtGtProbeSurface` 在双门开时另起一次 run）。
  *
  * ## 它证明什么（与逐像素 direct 的分工）
  * 逐像素 representation 在**像素位置**比 SH9 vs direct，bistro 的读数混着探针**垂直放置**

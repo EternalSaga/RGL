@@ -186,6 +186,12 @@ namespace RGL::imgqa {
 /// 📄 正文在 `judgments_table_gi_gt.cpp`。
 [[nodiscard]] const std::vector<JudgmentInfo>& giGtJudgments();
 
+/// 地基族 · **同探针两档臂**（`gi-gt` 的 probe 段，4 条，report-only）：体探针档两条
+/// （`gi-gt-probe-*`：bistro 体网格点上的纯 SH9 截断）+ 表面探针档两条（`gi-gt-surface-probe-*`：
+/// 几何表面点上的纯 SH9 截断，阶段 3 判据）。📄 正文在 `judgments_table_gi_gt_probe.cpp`
+/// （从 `giGtJudgments()` 拆出的缝 = 量的对象：逐像素/逐场配对 vs 同探针×同法向配对）。
+[[nodiscard]] const std::vector<JudgmentInfo>& giGtProbeJudgments();
+
 /// 地基族 · **2AFC 盲选仪出题端**（`gi-ab`，2 条，债-175 的验收步）：交付物自洽（键与图同源 +
 /// 画布几何 + 平衡随机化）/ 两臂阳性锚点（机位真的动了 + 跨进程逐位可复现）。
 /// 🔴 两条判的都是「题出得可信吗」，**画质那一票由人投**；`gi-ab-score` 只把票算成命中率

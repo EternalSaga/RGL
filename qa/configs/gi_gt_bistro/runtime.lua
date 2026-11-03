@@ -1,8 +1,10 @@
 -- imgqa `gi-gt` 的 **bistro 逐像素直接 GT** 冻结配置 = 仓库 `configs/` 的副本。
 --
--- 与仓库 `configs/` 的差异只有四个键（`imgqa gi-gt` 的语义自检会逐条钉住）：
+-- 与仓库 `configs/` 的差异只有五个键（`imgqa gi-gt` 的语义自检会逐条钉住）：
 --   · `runtime.headless = true`（RPC 驱动，无窗口）
 --   · `runtime.rtgi.reference = true`（GT 总传输 + `/gt-direct` 端点）
+--   · `runtime.rtgi.surface_probes = true`（表面探针两档 pass：表面 cells + 表面档同探针 direct
+--     = `per-surface-probe-total`「表面位置上的纯 SH9 截断」的输入；门关 = 文件不落 = 读数缺）
 --   · `diagnostics.rpc = true`（`/readback` 与 `/gt-direct`）
 --   · `scene.lua` 的 `ao.strength = 0.0`（本仪器不消费 SSAO）
 --
@@ -328,6 +330,13 @@ return {
         -- 嵌在 enabled 之内：enabled=false 时本键为 true 也不启用任何东西。
         -- 差异 ②：reference = true（仓库 configs/ 是 false）——`/gt-direct` 需要它。
         reference = true,
+        -- 差异 ②b：surface_probes = true（仓库 configs/ 是 false）——`gi-gt` bistro 段的
+        -- `per-surface-probe-total`（**表面位置上的纯 SH9 截断**）吃两件启动期产物：
+        -- `rtgi_surface_probe_cells.bin`（表面 SH9，阶段 2）与 `rt_gt_probe_direct_surface.bin`
+        -- （同位置直接积分，`RtGtProbe` 表面档）。门关 = 两件都不落 = 那条读数没有输入。
+        -- 成本账（本机实测）：播种 262144 ray query + 烘焙 4827×1024 射线分批 + 表面档 direct
+        -- 48270 对——全在启动期，渲染循环零变化（两档 pass 零消费者，出厂锚逐位不变的构造性保证）。
+        surface_probes = true,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

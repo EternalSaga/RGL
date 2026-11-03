@@ -311,6 +311,15 @@ int cmdGiGt()
                                 {"probeTotalGlobalRms", giGtFixed4(bistro.probe.total.globalRms)},
                                 {"probeSkyRelRms", giGtFixed4(bistro.probe.sky.relRms)},
                                 {"probeComparable", std::to_string(bistro.probe.comparable)},
+                                // 表面臂（表面位置上的纯 SH9 截断）：与 probeTotal* 同尺子，
+                                // 只换位置（体网格点→几何表面）与 SH9 产物（GT→烘焙表面 cells）。
+                                {"surfaceProbeTotalRelRms",
+                                    giGtFixed4(bistro.surfaceProbe.arm.total.relRms)},
+                                {"surfaceProbeTotalGlobalRms",
+                                    giGtFixed4(bistro.surfaceProbe.arm.total.globalRms)},
+                                {"surfaceProbeProbes", std::to_string(bistro.surfaceProbe.probes)},
+                                {"surfaceProbeComparable",
+                                    std::to_string(bistro.surfaceProbe.arm.comparable)},
                                 {"readbackMs", giGtFixed2(bistro.readbackMs)},
                                 {"gtDirectMs", giGtFixed2(bistro.gtDirectMs)}},
         bistroVs);

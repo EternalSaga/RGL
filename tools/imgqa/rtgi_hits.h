@@ -89,6 +89,10 @@ struct RtgiSceneFacts {
     /// 默认 false = 键缺省/拼错——与「显式关」同值但语义不同，故另设 `aoStrengthPresent`。
     bool rtgiEnabled = false;    ///< runtime.lua `rtgi.enabled`
     bool rtgiReference = false;  ///< runtime.lua `rtgi.reference`
+    /// runtime.lua `rtgi.surface_probes`（表面探针两档 pass 的门，嵌在 enabled 之内）。
+    /// `gi-gt` bistro 段拿它做冻结配置语义自检：表面档 direct 与表面 cells 只在它开时落盘，
+    /// 「门在配置里显式开」与「文件缺 = 接线坏了」因此可对账（缺键 = false，与显式关同值）。
+    bool rtgiSurfaceProbes = false;
     bool headless = false;       ///< runtime.lua `headless`
     bool rpc = false;            ///< diagnostics.lua `rpc`
     bool aoStrengthPresent = false;  ///< scene.lua `ao.strength` 键**在场**（拼错键靠它抓）

@@ -297,7 +297,10 @@ void testJudgmentFamilies(Checker& c)
     // 157 → 159：2AFC 盲选仪出题端（债-175 的验收步）两条 = `gi-ab-pairs`（交付物自洽：键与图
     // 同源 / 画布几何 / 平衡随机化）+ `gi-ab-arms`（每臂 12 张互不相同 + 各遍逐位相同），
     // 正文在 `judgments_table_gi_ab.cpp`。🔴 两条都不是画质判据——画质由人投，`gi-ab-score` 只算数。
-    c.chk("判据总数 == 159（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加六条 = proc 2 + bistro 2 + 同探针臂 2；gi-ab 加两条）", all.size() == 159,
+    // 159 → 161：表面探针臂（阶段 3：表面位置上的纯 SH9 截断）两条 = `gi-gt-surface-probe-inputs`
+    // （三方 count 互推 + 两份头守卫）+ `gi-gt-surface-probe-both-alive`（阳性锚，阈值与体探针臂
+    // 同源），正文在 `judgments_table_gi_gt.cpp`。两条都不是画质判据。
+    c.chk("判据总数 == 161（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条）", all.size() == 161,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {

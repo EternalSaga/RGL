@@ -195,6 +195,12 @@ void checkGiGtBistroConfigSemantics(Checker& c)
     }
     {
         RtgiSceneFacts bad = bistro;
+        bad.rtgiSurfaceProbes = false;
+        expectFail("gi-gt 配置语义：缺 surface_probes=true → 抛（表面臂的落盘门，"
+                   "键缺省 = 读数静默少一条）", bad);
+    }
+    {
+        RtgiSceneFacts bad = bistro;
         bad.rpc = false;
         expectFail("gi-gt 配置语义：缺 rpc=true → 抛", bad);
     }

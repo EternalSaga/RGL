@@ -334,6 +334,7 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
         rtgi != nullptr && rtgi->kind == LuaValue::Kind::Table) {
         readOptionalBool(*rtgi, "enabled", file, facts.rtgiEnabled);
         readOptionalBool(*rtgi, "reference", file, facts.rtgiReference);
+        readOptionalBool(*rtgi, "surface_probes", file, facts.rtgiSurfaceProbes);
         readOptionalBool(*rtgi, "direct_gt", file, facts.rtgiDirectGt);
         // 同名键**计数**（`find` 只回第一条；重复时 lua 的「后写覆盖前写」不报错）。
         // 2AFC 的 GT 臂靠工具往这张表里插一行 `direct_gt = true,`，冻结配置若已写了这枚键，

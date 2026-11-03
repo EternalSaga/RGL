@@ -12,14 +12,19 @@ module;
  *  · `encodeGtProbeFile`：32B 头（magic `RGLGTP1` / version / probeCount / normalCount /
  *    floatsPerPair / payloadBytes）+ payload 的落盘契约（工具侧 `gi_gt_probe_direct.cpp` 按它读）；
  *  · `analyzeGtProbePairs`：非有限/负值/全零计数与总 E 亮度区间；
- *  · `gtProbeTotalLuminance`：总 E = E_sky + E_bounce 的口径。
+ *  · `gtProbeTotalLuminance`：总 E = E_sky + E_bounce 的口径；
+ *  · `gtProbeOutputFile`：探针集来源 → 落盘名（体探针名 = 既有判据输入，表面档名 = 新判据输入，
+ *    两者互不相等 = "不覆盖"这件事在纯函数层的钉子）。
  *
  * ## 变异红线声明（每条 = 一个改坏形态 → 哪条用例红）
  *  · 头的 `payloadBytes` 用 12（逐像素口径）而不是 24 → 长度互推断言红；
  *  · `floatsPerPair` 写 3 → 头字段断言红（工具侧按它抛，两侧一起漏 = 这条钉的方向）；
  *  · 长度与 probeCount×normalCount 不符时**返回空**而不是截断 → 空表断言红；
  *  · `analyzeGtProbePairs` 把 `negative` 判成 `<= 0` → 零值用例红；
- *  · 全零判定只看 E_sky 不看 E_bounce → 「sky 零 + bounce 非零」用例红。
+ *  · 全零判定只看 E_sky 不看 E_bounce → 「sky 零 + bounce 非零」用例红；
+ *  · `gtProbeOutputFile(Volume)` 的名字被改动（覆盖既有判据输入的文件名）→ 阳性锚用例红
+ *    （期望值**不抄被测码**：字面量来自工具侧常数 `kGiGtProbeDirectName` 与磁盘上的既有文件）；
+ *  · 两档映射到**同一个**文件名（表面档覆盖体探针那份）→ 「两名互不相等」断言红。
  */
 export module test_rt_gt_probe;
 
@@ -110,6 +115,21 @@ TEST_CASE("analyzeGtProbePairs：空输入 = 全零读数（「没测」不是�
 	CHECK(s.pairs == 0u);
 	CHECK(s.nonFinite == 0u);
 	CHECK(s.zeroPairs == 0u);
+}
+
+TEST_CASE("gtProbeOutputFile：体探针名逐字节不变（阳性锚 = 既有判据的输入文件名）") {
+	// 🔴 期望值是**与引擎无关的第二出处**：工具侧 `gi_gt_probe_direct.h::kGiGtProbeDirectName`
+	// 与磁盘上的既有产物就叫这个名字（`imgqa gi-gt` 按它读）。改这个字面量 = 改判据输入，
+	// 这条先红；把两档映射到同一个名字 = 表面档覆盖体探针那份，「互不相等」断言红。
+	CHECK(std::strcmp(gtProbeOutputFile(GtProbeSource::Volume), "rt_gt_probe_direct.bin") == 0);
+	CHECK(std::strcmp(gtProbeOutputFile(GtProbeSource::Surface),
+		"rt_gt_probe_direct_surface.bin") == 0);
+	CHECK(std::strcmp(gtProbeOutputFile(GtProbeSource::Volume),
+		gtProbeOutputFile(GtProbeSource::Surface)) != 0);
+	// 反向守卫：两档都必须给出名字（哨兵 nullptr 只许出现在「加了枚举档忘了映射」的坏构建上，
+	// 而 writeGtProbeFile 对 nullptr 当场报错——这里钉住两档都**不是**哨兵）。
+	CHECK(gtProbeOutputFile(GtProbeSource::Volume) != nullptr);
+	CHECK(gtProbeOutputFile(GtProbeSource::Surface) != nullptr);
 }
 
 }  // TEST_SUITE

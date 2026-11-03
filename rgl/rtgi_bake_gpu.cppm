@@ -4,7 +4,7 @@ module;
 export module rtgi_bake:gpu;
 
 import rtgi_bake;  // 分区 impl——clang 不给隐式 import 主接口
-import :sky;  // SkyTableData（天空表上传；同模块分区用 :name 形态）
+// SkyTableData 的声明现在主接口（跨模块复用 + 断环 → 声明处注释），本分区经上一行拿到它。
 import rtgi_probe_grid_types_generated;  // RtgiProbeGridInstance / RtgiProbeGridMask
 import rlstd;
 import rlvk;

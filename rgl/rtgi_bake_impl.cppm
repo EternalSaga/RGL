@@ -8,7 +8,8 @@ import rtgi_bake;   // clang 不给 partition impl unit 隐式 import 主接口�
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
-import :sky;   // 债-172：天空表建表分区（buildSkyTableData）
+// 债-172 天空表：buildSkyTableData 的声明在主接口（跨模块复用 + 断环 → 声明处注释），
+// 定义在 `:sky` 分区——本文件经 `import rtgi_bake;` 拿到声明，不再 `import :sky;`。
 import :mask;  // M1b：alpha 自检分区（maskAlphaSelfCheck）
 import rlstd;
 import rlvk;
