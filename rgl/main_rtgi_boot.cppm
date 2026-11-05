@@ -37,6 +37,9 @@ import rt_gt_sky_types_generated;  // RtGtSkySample / RtGtDirection（表元素�
 import rtgi_bake;      // RtgiBake / RtgiBakeInput / RtgiGridParams / gridGoldenRay / kGridRayMultiplier
 import camera;
 import coordinate_rebase;  // toRelative：全仓唯一那条「绝对 → 相对」减法
+import rtgi_tlas_instances;  // collectTlasInstances（启动与逐帧 refit 共用的那份遍历）
+import vk_device;            // DeviceContext（读 rtgiEnabled 的**生效**值，不是配置请求值）
+import vk_renderer;          // Renderer（setTlasRefitService 的挂载目标）
 import runtime_config;
 import scene_config;
 import vkerror;  // Error::describe（装配失败的 fail-fast 消息）
@@ -112,16 +115,10 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 	// RT 原点在**本函数入口**取一次：之后建的实例矩阵与记进 RtAssembly 的原点必须同源。
 	// 相机位置是绝对层 double（`Camera::position`），不是渲染原点（那是 snap 过的另一个消费者）。
 	const glm::dvec3 rtOrigin = rg.ctx().get<Camera>().position;
-	std::vector<TlasInstanceDesc> instances;
-	instances.reserve(rg.ctx().get<NextObjectSlot>().next);  // 稠密 0..M-1（NextObjectSlot 单调领取）
-	rg.view<MeshRef, Transform>().each([&](const MeshRef& meshRef, const Transform& tf) {
-		// 🔴 指定初始化（债-118，同 buildSceneBlas 那条理由）
-		instances.push_back(TlasInstanceDesc{
-			.objectSlot = meshRef.objectSlot,
-			.assetId = meshRef.asset,
-			.world = tf.absolute,  // 绝对空间；减原点在 buildTlas 内部（toRelative）
-		});
-	});
+	// 🔴 遍历本体在 `rtgi_tlas_instances`（启动与逐帧 refit 共用同一份，理由见那个模块的头注释）。
+	// `nullptr` = 不复合 spin：启动时刻 spin 恒单位阵，而 `dmat4(单位阵) × absolute` 在 IEEE 下
+	// **不保证**逐位返回自身（−0.0 会被洗成 +0.0）⟹ 显式走"逐字取 tf.absolute"那一档。
+	const auto instances = collectTlasInstances(rg, nullptr);
 	if (auto built = rtAssembly.buildTlas(instances, rtOrigin); !built)
 		throw std::runtime_error(fmt::format("rtgi: TLAS 构建失败：{}", built.error().describe()));
 	// 决定 B 的快照：读的是 `RtAssembly` 里**真正建进 TLAS 的那一份**（不是上面拼的 desc——
@@ -132,6 +129,49 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 		.worldBySlot = rtAssembly.tlasWorldMatrices(),
 		.origin = rtAssembly.rtOrigin(),
 	});
+}
+
+/**
+ * RTGI **逐帧 refit TLAS** 的生效接线（门 `rtgi.dynamic_tlas`；契约见 main.cppm 声明处）。
+ *
+ * 五步，顺序不可换：门关早退（零调用零日志）→ 蕴含核对（不满足 = 抛并点名）→ TLAS 在场核对 →
+ * setter + ctx 落生效事实 → INFO 打生效档。口径逐字照 `wireMeshletCull`（同族"装配后挂"）。
+ */
+void wireRtgiDynamicTlas(entt::registry& rg, RGL::Renderer& renderer,
+	const RuntimeConfig& runtime, const RGL::DeviceContext& device, RtAssembly& rtAssembly) {
+	if (!runtime.rtgiDynamicTlas)
+		return;  // 门关 = 零调用零日志（Renderer 成员恒 nullptr ⟹ 帧首一条命令都不多、一块显存都不建）
+	// 🔴 蕴含关系**硬失败**，不静默回落（理由 → `RuntimeConfig::rtgiDynamicTlas` 声明处）。
+	// 两枚门分别点名，因为"缺哪一枚"对应完全不同的修法；而 `rtgi.enabled` 读的是**设备实际生效值**
+	// （`rtgiEnabled()`）而不是配置请求值——设备不支持时配置写了 true 也是关，那种"门开着而
+	// 后面全是空指针"的形态必须在这里就响，而不是留到帧循环。
+	if (!device.rtgiEnabled() || !runtime.rtgiRealtime)
+		throw std::runtime_error(fmt::format(
+			"rtgi: rtgi.dynamic_tlas=true 蕴含 rtgi.enabled && rtgi.realtime，实测 "
+			"rtgi.enabled={}（设备**实际生效**值）rtgi.realtime={} —— 前者关 = 根本没有那枚 TLAS "
+			"可 refit；后者关 = 没有任何逐帧射线消费者，refit 纯属白做。要么两枚都开，要么把 "
+			"dynamic_tlas 关掉：静默回落会让「动态到底生效没有」无从判断",
+			device.rtgiEnabled(), runtime.rtgiRealtime));
+	auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
+	if (snapshot == nullptr)
+		throw std::runtime_error(
+			"rtgi: rtgi.dynamic_tlas=true 而 registry ctx 里没有 RtgiTlasSnapshot —— "
+			"buildSceneTlas 没跑（实体注册期没 MeshRef？），TLAS 根本没建，谈不上 refit");
+	// 🔴 **全仓唯一判据点**：下面三行都从这一个决定写。执行器侧（`tlasRefit`）与采集侧
+	// （ctx.refitActive）是同一个决定的两个投影，别处再写第三份就是"门开着而没人扫"或"扫了而
+	// 没人消费"这两种静默形态的入口。
+	// `liveWorld` 指向装配表本体的矩阵表：refit 之后 TLAS 里是当帧那一份，对账不许再读装配期拷贝
+	// （生命周期契约两条 → `RtgiTlasSnapshot::liveWorld` 声明处）。
+	renderer.setTlasRefitService(&rtAssembly);
+	snapshot->refitActive = true;
+	snapshot->liveWorld = &rtAssembly.tlasWorldMatrices();
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: 逐帧 refit TLAS 生效档 = on —— 帧首段（逐簇剔除之后、pass 循环之前）对"
+					 "**同一句柄**重发实例数组 + AS 构建（mode=eBuild）；实例 {} 枚 / 帧槽 {} 块"
+					 "（实例数组 + scratch，惰性分配）/ RT 原点固定为 ({:.3f}, {:.3f}, {:.3f})"
+					 "（本刀不随相机走）",
+			rtAssembly.tlasWorldMatrices().size(), RGL::kTlasFrameSlots, rtAssembly.rtOrigin().x,
+			rtAssembly.rtOrigin().y, rtAssembly.rtOrigin().z);
 }
 
 /**

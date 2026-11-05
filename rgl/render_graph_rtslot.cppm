@@ -270,8 +270,9 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCach
 	auto storage = rtCache.storageSlot(name);
 	if (!storage)
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("{} RT has no STORAGE_IMAGE slot（rtgiStorageSpec 的 storageImage 没生效？）",
-				name)});
+			fmt::format("{} RT 没有**恰好一个** STORAGE_IMAGE 槽（0 个 = rtgiStorageSpec 的 "
+				"storageImage 没生效；>1 个 = 按类型查槽二义，本链的规格不该走到这里——"
+				"多 storage 请按 descriptors 下标取）", name)});
 	return RtgiStorageTarget{*sampled, *storage, (*rt)->generation};
 }
 

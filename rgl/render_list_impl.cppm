@@ -31,6 +31,7 @@ import meshlet_lod;     // MeshletShadowLodTable（★18-B2 阴影远级联 LOD 
 import shadow_proxy_types;  // ShadowProxyTable / pinActive（N10 P3 钉段：ctx 读表 + texel 门判据）
 import coordinate_rebase;  // toRelative（全仓唯一「绝对 → 相对」换算入口，批 3 契约：减法只此一处）
 import meshlet_cull_types_generated;  // kSlotsPerCluster（★1-a2-i 规格常量，反射生成）
+import rtgi_tlas_instances;  // collectTlasInstances（RTGI 逐帧 refit 的实例描述；视图与光栅那条刻意不同）
 
 namespace RGL {
 
@@ -733,6 +734,13 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	out.sceneData.objectDraws = std::span<const ObjectDraw>{state.draws};
 	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
 		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
+	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
+	// 判据读 ctx 的 `refitActive`（装配层与 `Renderer::tlasRefitActive()` 同源同值，见那条注释）；
+	// 门关 = 一个字节都不填，`rtgiTlasInstances` 恒空 ⟹ 执行器首行早退（逐位不变的构造性保证）。
+	// 🔴 视图与上面光栅那条**刻意不同**（射线打得到 ≠ 画得出来），共用一条就是静默分叉。
+	if (const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
+		snapshot != nullptr && snapshot->refitActive)
+		out.rtgiTlasInstances = collectTlasInstances(rg, &rg.ctx().get<SceneSpin>().matrix);
 }
 
 /**

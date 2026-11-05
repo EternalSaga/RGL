@@ -10,6 +10,7 @@ import scene_forward_types_generated;  // 前向头 SceneLight（C API 反射生
 import scene_data;  // kSceneShadowCascadeCount（阴影 VP 区容量；单向依赖：scene_data 不认识本模块）
 import mdi_rows;    // MdiShadowRow（★M-1b：真 MDI 行表的行类型；FrameDrawList::mdiSegments 的行）
 import compute_push_types_generated;  // CullPush（cull.comp.slang push constant 的反射生成物 = CullFrameInput 的布局单源）
+import rtgi_tlas_desc;  // TlasInstanceDesc（RTGI 逐帧 refit 的实例描述；rlbase 纯值模块，**不是** rt_assembly——见那个模块的头注释）
 
 namespace RGL {
 
@@ -395,6 +396,21 @@ export struct FrameDrawList {
 	// 同守卫，render_list 与 main C3 双处契约）。mvp 在剔除测试**前**算（被剔候选也要有
 	// 值——序列 CPU 侧全量装配）；重放/DGC 消费 = 与 CPU drawOne 位级同源的 DrawArgs。
 	std::vector<RGL::DrawArgs> cullArgs;
+	/**
+	 * RTGI **逐帧 refit TLAS** 的实例描述（门 `rtgi.dynamic_tlas`；执行器直接读，纯 CPU 侧每帧量）。
+	 *
+	 * 走 FrameDrawList 而不是让执行器扫 registry = ECS 规范 4（执行器零 entt；同 `cullInput.planes`
+	 * 那条先例：场景侧每帧现算、执行器盲消费）。下标契约住在 `TlasInstanceDesc` 自己那里
+	 * （🔴 `objectSlot` = TLAS 实例数组下标 = 颜色表下标），本字段只是把它从场景搬到执行器。
+	 *
+	 * 🔴 **门关 = 本字段恒空且无人读**（`Renderer::tlasRefit` 恒 nullptr ⟹ `recordTlasUpdate`
+	 * 首行早退），生产侧也恒不填（采集侧按 ctx 的 `RtgiTlasSnapshot::refitActive` 判）。空 vector
+	 * 的代价 = 一个 24B 成员 + 一次析构判空，出厂路径逐位不变。
+	 *
+	 * ⚠ `world` 是**绝对空间**（已把本帧 spin 复合进去，但**没减** RT 原点）——减原点是
+	 * `placeTlasInstances` 那唯一一处的事，生产侧不许先减（否则第二个调用点会发明第二种次序）。
+	 */
+	std::vector<TlasInstanceDesc> rtgiTlasInstances;
 };
 
 // 执行器可识别的 drawSource 段名 = pass_vocabulary::isKnownDrawSource（**单一真相源**

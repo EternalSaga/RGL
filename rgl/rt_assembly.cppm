@@ -10,9 +10,12 @@ export module rt_assembly;
 
 import rlstd;
 import rlvk;  // GT 刀 6-A：`tlasHandle()` 的返回类型（见其声明处——本接口此前零 vk 类型）
+export import rtgi_tlas_desc;  // TlasInstanceDesc（纯值输入描述，住 rlbase；见下面那段"为什么搬走"）
 import vk_device;
 import vk_resources;
 import vkerror;
+import offgraph_sync;  // 逐帧 refit 的 barrier 发射账（`recordTlasBuild` 的入参；同层 rlgfx，
+                        // 先例 = rlscene 的 MeshletCullService::recordDispatch 收同一个引用）
 import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间」换算（全仓唯一那条减法）
 
 /**
@@ -31,12 +34,33 @@ import coordinate_rebase;  // 实例世界矩阵的「绝对 → RT 原点空间
  * ⟹ 本模块就是那次"真实调用"：**门开态必须真的建出加速结构来，建不出来就红**。这是 AGENTS 哲学
  * 第 1 条的正面对偶——单一来源不承重，"访问路径必须消费那个来源"才承重。
  *
- * ## 目前没有任何 shader 消费这些加速结构（刻意，不是漏）
+ * ## 射线消费者已经有了；每帧 refit 是门控的**新**能力
  *
  * 批 1 交付的是"数据在 GPU 里躺着"的孤立 BLAS；批 2 刀 3 把它们接成一枚**可追的 TLAS**（`traceRayEXT`
- * 的入参是 TLAS 句柄，BLAS 只能作为实例数组里的 `accelerationStructureReference` 被引用）。但**射线
- * 本身还没有**：第一个消费者是刀 4 的 ray query compute pass。所以本模块**不**建 descriptor heap 槽、
- * **不**写 shader、**不** dispatch、**不**做每帧 refit（拍板 ⑥）——加了就是没有消费者的预留。
+ * 的入参是 TLAS 句柄，BLAS 只能作为实例数组里的 `accelerationStructureReference` 被引用）。射线侧
+ * 第一个消费者 = 刀 4 的 ray query 探针（启动期）与实时链的 `rtgi_trace`（逐帧）。
+ *
+ * 🔴 **本模块不建 descriptor heap 槽、不写 shader、不 dispatch** —— 那些归各消费者模块。
+ *
+ * ## 逐帧 refit（门 `rtgi.dynamic_tlas`，默认关）：为什么换矩阵**不许**换句柄
+ *
+ * `updateTlasInstances` + `recordTlasBuild` 这一对把拍板 ⑥ 里最小的一格（**同一枚 TLAS** 的实例矩阵
+ * 逐帧重写）落地。拆成两个函数而不是一个，是因为两半的**失效形态**与**所处阶段**都不同：CPU 半边
+ * 只碰映射内存（host 写，发不出命令也伤不到 GPU 状态），GPU 半边只碰命令流（录进主 CB，不 submit）。
+ *
+ * 🔴 **句柄、设备地址、背身尺寸在 refit 全程不变**，这条不是"尽量"而是硬前提：`RtgiBake` 已把
+ * `tlasDeviceAddress()` 烘进描述符、GT 已把 `tlasHandle()` 写进经典描述符，换句柄 = 那些描述符
+ * 全部悬空，而**它不报错、只在被追时读垃圾**（AGENTS 生命周期红线里"悬空指针不报错"的显存版）。
+ * 所以 refit 走 `mode = eBuild` 打进**同一个** `dstAccelerationStructure`，而不是"毁掉重建一枚"。
+ *
+ * ## 为什么实例数组与 refit scratch 必须**按帧槽**分块
+ *
+ * `kFramesInFlight = 2` 下，本帧往实例数组里写矩阵时，**上一帧**那次 build 可能还在读同一块
+ * buffer。设备侧 barrier 修不了这件事——竞争的一端是 **host 写**，不在任何 pipeline stage 里
+ * （`meshlet_cull_service.cppm` 头注释处理的是同一类跨帧复用，但它的实例数组是 device-local
+ * 且只有 compute 一个写者，所以那边选"单份 + 写前依赖 barrier"；这边 host 写 ⟹ 只剩 ring 一条路）。
+ * ⟹ `instanceBuffers[frameSlot]` 与 `refitScratch[frameSlot]` 各 `kTlasFrameSlots` 份，
+ * **惰性分配**（门关 = 一份都不建）。
  *
  * ## TLAS 为什么与 BLAS 同生共死在同一个类里（批 2 刀 3 的结构决定）
  *
@@ -126,28 +150,13 @@ export struct BlasInput {
 };
 
 /**
- * 一枚 TLAS 实例的**输入**描述（装配层喂给 `buildTlas`；批 2 刀 3）。
+ * 一枚 TLAS 实例的**输入**描述 → 已搬到 `rtgi_tlas_desc`（rlbase 纯值模块）。
  *
- * 刻意不含任何 Vulkan 类型，也**不含 BLAS 地址**——地址由 `assetId` 经本类的地址表查出，
- * 调用方因此拿不到"把地址填错一位"这个口子（同 `BlasInput` 不携带顶点格式的理由）。
- *
- * 🔴 `world` 仍是**绝对空间**的 `Transform::absolute`：减 RT 原点那一步由 `buildTlas` 在内部
- * 做（原点也是它要的入参），调用方**不许**先自己减——否则第二个调用点会发明第二种"相对化"
- * 次序（先减后收窄 / 先收窄后减只差一次舍入，而 RI 判据看不到那个差）。
+ * 为什么搬走：`frame_draw_list` 要把它装进逐帧绘制契约，而那个模块的立身之本是"import 它
+ * 不必拖进 Vulkan 执行层"——为了三个字段去 import 本装配表（rlvk / VmaRaii / offgraph_sync
+ * 全套）不划算；而本类型一个 VkDevice 都不碰，按分层判据本就属 rlbase。
+ * 下面那行 `export import` 让所有 `import rt_assembly;` 的既有调用点零改动。
  */
-export struct TlasInstanceDesc {
-	/** = `MeshRef.objectSlot`：🔴 **实例数组下标**（决定 A；刀 4 拿它当 objectIndex 查表）。 */
-	uint32_t objectSlot = 0;
-	/** = `MeshRef.asset`：选哪枚 BLAS（= `blasDeviceAddresses()` 的数组下标）。 */
-	uint32_t assetId = 0;
-	/**
-	 * 世界矩阵 = `Transform::absolute`（绝对层 double = 唯一被写的那份世界矩阵）。
-	 * 取 double 而不是 float：减 RT 原点 + 收窄只发生在 `placeTlasInstances` 一处（且被单测钉住），
-	 * 而"谁负责收窄"若散在调用点，第二个消费者出现时就会有两种答案。⚠ 它与光栅每帧那份的对账
-	 * 红线 → 类注释决定 B。
-	 */
-	glm::dmat4 world{1.0};
-};
 
 /** 按 `objectSlot` 排布好的一枚实例（`placeTlasInstances` 的产物；🔴 数组下标就是 objectSlot）。 */
 export struct TlasPlacedInstance {
@@ -290,10 +299,70 @@ export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasIns
 }
 
 /**
+ * TLAS 实例数组 / refit scratch 的**帧槽数**。
+ *
+ * 🔴 值必须等于 `FrameSession::kFramesInFlight`（rgl/frame_session.cppm），但本模块**不 import 它**
+ * ——那是 rlframe，逆向 import 立刻被 `tools/checks/rules_layers.py` 点名。先例 =
+ * `gpu_profiler.cppm` 的 `kGpuSlots`（同一条"槽复用节奏 = frames-in-flight，分层故不 import，
+ * 改值须同步"）。改 `kFramesInFlight` 而忘改这里 ⟹ 后果不是崩而是** WAR 保护变薄 **
+ * （两个在飞的帧共用一块实例 buffer，host 写与上一帧的 build 读互相打架，而 barrier 管不到 host）。
+ */
+export constexpr uint32_t kTlasFrameSlots = 2;
+
+/**
+ * 「实例**集合**与启动时相同」的硬校验（纯函数，零设备；逐帧 refit 的准入闸门）。
+ *
+ * ## 为什么必须有这条（而不是"信装配层每帧扫出来的当然一样"）
+ * 本刀只换矩阵，不增删实体。若集合真的变了，最坏的一条不在 TLAS 里而在**消费者**那边：
+ * `rtgi_trace.comp.slang` 拿 `CommittedInstanceIndex()` 直接查 `g_colors[idx]`，而它"不越界"是
+ * **构造性**论证的——颜色表长度 = 建 TLAS 用的实例数（`rtgi_trace.comp.slang` 那段注释自己写着
+ * "这条不变量在『动态实例进 TLAS』时会失效——届时颜色表要随 TLAS 重建，或这里补回上界"）。
+ * 🔴 那条越界读**没有机器判据**（VVL 不报堆槽内偏移、画面照样是满的），所以只能在这里当场拒。
+ *
+ * ## 判据为什么"数量相等 + 槽号不越界 + 无重复"就够
+ * 启动那次 `placeTlasInstances` 已拒绝过重复与空洞 ⟹ 启动集合恰是稠密的 `{0..N-1}`。
+ * 于是 `size == N` ∧ `∀slot. slot < N` ∧ 无重复 ⟹ 新集合 = `{0..N-1}` = 启动集合（鸽笼，无需排序）。
+ * 第四条（逐槽 `assetId` 相同）不在那个闭包里，但它守的是同一类静默错：slot→资产 换了，
+ * 颜色表（按 slot 排）就与几何错位——读起来仍是"合法的实例"。
+ *
+ * @param instances 本帧的实例描述（refit 入参）
+ * @param assetBySlot 启动时逐槽资产号（🔴 下标 = objectSlot；`RtAssembly` 在 `buildTlas` 里记下）
+ * @return Error = 四种不符之一（消息点名是哪一种、给两侧的数字，供帧末直接归因）
+ */
+export inline std::expected<void, Error> checkTlasInstanceSetStable(
+	std::span<const TlasInstanceDesc> instances, std::span<const uint32_t> assetBySlot) {
+	if (instances.size() != assetBySlot.size())
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: TLAS refit 的实例数 {} ≠ 启动时的 {}——本刀只换矩阵不增删实体；数量一变，"
+			"rtgi_trace 的 g_colors[instanceIndex] 就失去『构造性不越界』那条论证",
+			instances.size(), assetBySlot.size())});
+	std::vector<uint8_t> seen(assetBySlot.size(), 0u);
+	for (const auto& desc : instances) {
+		if (desc.objectSlot >= assetBySlot.size())
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS refit 出现启动时没有的实例槽 {}（启动 N={}）——NextObjectSlot 不再单调？",
+				desc.objectSlot, assetBySlot.size())});
+		if (seen[desc.objectSlot] != 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS refit 的实例槽 {} 出现两次（资产 {}）——一个槽两枚实体",
+				desc.objectSlot, desc.assetId)});
+		seen[desc.objectSlot] = 1u;
+		if (assetBySlot[desc.objectSlot] != desc.assetId)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS refit 的槽 {} 换了资产（启动 {} → 本帧 {}）——颜色表按 slot 排，"
+				"这一换就让 baseColor 与几何错位", desc.objectSlot, assetBySlot[desc.objectSlot],
+				desc.assetId)});
+	}
+	return {};
+}
+
+/**
  * 启动期加速结构装配表。门开才有条目；门关 = 空容器、零 Vulkan 调用。
  *
  * 用法（装配层，顺序固定）：构造 → 逐资产 `buildBlas`（只录制）→ `submitBuilds()`（提交 + 等待 +
- * 汇总日志）→ 实体注册期 `buildTlas(实例数组)`（自带一次提交 + 汇总日志）。析构只做销毁。
+ * 汇总日志）→ 实体注册期 `buildTlas(实例数组)`（自带一次提交 + 汇总日志）→（门
+ * `rtgi.dynamic_tlas` 开）逐帧 `updateTlasInstances(实例数组, 帧槽)` + `recordTlasBuild(cmd, 帧槽)`。
+ * 析构只做销毁。
  */
 export class RtAssembly {
    public:
@@ -360,6 +429,64 @@ export class RtAssembly {
 		const glm::dvec3& origin);
 
 	/**
+	 * 逐帧 refit 的 **CPU 半边**：把本帧的实例矩阵写进第 `frameSlot` 块实例数组（门
+	 * `rtgi.dynamic_tlas`；**不发任何命令、不改 `rtOrigin` / 设备地址 / 背身尺寸**）。
+	 *
+	 * 依次做：门位与"TLAS 已建"核对 → `checkTlasInstanceSetStable`（🔴 集合变了就拒，理由见那条）
+	 * → `placeTlasInstances(instances, blasAddresses, **rtOrigin()**)`（复用启动那条排布 +
+	 * 同一条减法，本刀**不换原点**）→ 该帧槽的实例 buffer 不在就惰性分配 → 逐格 `fillInstance`
+	 * + `vmaFlushAllocation` → 该帧槽的 scratch 不在就按启动记下的字节数惰性分配 → 把排布结果
+	 * **暂存**（🔴 不直接刷 `tlasWorldBySlot`，见下面那条）。
+	 *
+	 * 🔴 **对账表延迟到 `recordTlasBuild` 才提交**。本函数只写了一块 host 映射内存，那一刻设备上
+	 * 的 TLAS 还是旧的；若这里就把 `tlasWorldBySlot`（= 决定 B 对账读的"真正建进 TLAS 的那一份"）
+	 * 刷成本帧那份，则"构建命令根本没录"这种坏法在对账上**看不出来**——实测变异 M-A 正是如此
+	 * （WARN 不响，只有发射账响），对账就静默退化成"比装配层打算写的那一份"，正是决定 B 要防的。
+	 *
+	 * 🔴 **scratch 在本函数里备齐、而不是留到 `recordTlasBuild`**：VMA 分配 + 映射是帧循环里
+	 * 绝对不该出现的东西，而本函数返回 `expected` 而 `recordTlasBuild` 返回 `void`——把"可能失败"
+	 * 集中到有失败通道的那一半，`recordTlasBuild` 才是真的不可能失败（它只剩一条防御性早退 +
+	 * 一条 error 出声）。两半之间的唯一状态就是这两块 buffer，都由本函数保证存在。
+	 *
+	 * @param instances 本帧实例描述（顺序无关；world = **绝对空间**，与 `buildTlas` 同一条契约——
+	 *        减 RT 原点只在 `placeTlasInstances` 那一处）
+	 * @param frameSlot 帧槽（`< kTlasFrameSlots`；由调用方从 `FrameSession::currentFrameSlot()` 给）
+	 * @return Error = 门关 / TLAS 未建 / 帧槽越界 / 集合与启动不符 / 排布三条拒绝 / 分配失败
+	 */
+	[[nodiscard]] std::expected<void, Error> updateTlasInstances(
+		std::span<const TlasInstanceDesc> instances, uint32_t frameSlot);
+
+	/**
+	 * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
+	 * （门 `rtgi.dynamic_tlas`；**不 submit、不 wait**——它录进的是本帧主命令缓冲）。
+	 *
+	 * 三条 barrier 全部经 `OffGraphSync` 发射（申报即发射，帧末按 `expectedPerFrame` 对账）：
+	 *  1. `tlasInstancesHostToBuild`（Host/HostWrite → AS_BUILD/ShaderRead）——实例数组是 host
+	 *     直写的，而 build 读它属于"other input buffers"那一档（`accelstructures.adoc`：
+     *     `GeometryInstancesDataKHR::data` 的访问要用 AS_BUILD 阶段 + `SHADER_READ`）；
+	 *  2. `tlasScratchPriorToBuild`（AS_BUILD/R|W → AS_BUILD/R|W）——scratch 与 dst AS 的跨帧复用；
+	 *  3. `tlasBuildToCompute`（AS_BUILD/AS_WRITE → CS/AS_READ）——建完对 ray query 可见，
+	 *     掩码与启动期那条 `emitBuildBarrier(→CS/AS_READ)` 逐位同形。
+	 *
+	 * 🔴 **`mode = eBuild` 而不是 `eUpdate`**，三条理由缺一不可：
+	 *  - `eUpdate` 要求**上一次构建**带 `eAllowUpdate` 位，而 `buildTlas` 只给了 `ePreferFastTrace`
+	 *    （`VUID-vkCmdBuildAccelerationStructuresKHR-mode-00161`）——照 `eUpdate` 写就是非法调用；
+	 *  - `eUpdate` 要 `updateScratchSize`（通常比 build 版更大），而本模块只记了 `buildScratchSize`；
+	 *  - `eUpdate` 还要求实例数与上次相同（那条恰好由 `checkTlasInstanceSetStable` 保证，但它不是
+	 *    选 `eBuild` 的理由）。
+	 * `eBuild` 打进同一块背身 ⟹ 句柄 / 设备地址 / 尺寸三者全程不变（这是本刀唯一的硬前提）。
+	 *
+	 * 🔴 本函数还负责**提交对账表**（`tlasWorldBySlot`，决定 B 读的那份）：只有真的录完构建命令，
+	 * 那张表才允许说"TLAS 里是这份矩阵"。延迟到这里的完整理由 → `updateTlasInstances` 声明处。
+	 *
+	 * @param cmd 本帧主命令缓冲（录制期）
+	 * @param frameSlot 帧槽（须先经同值的 `updateTlasInstances` 备好）
+	 * @param sync 图外同步发射账（barrier 由 usage 词表物化 + 记账，口径同
+	 *        `MeshletCullService::recordDispatch`）
+	 */
+	void recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlot, OffGraphSync& sync);
+
+	/**
 	 * **RT 原点**（本类建 TLAS 时收到的那一个 `origin`；未建 TLAS = 默认 (0,0,0)）。
 	 *
 	 * ## 为什么必须是显式的、且由装配层在构建时刻给
@@ -369,13 +496,14 @@ export class RtAssembly {
 	 * 消费它的地方：`runRtgiProbe` / `runRtgiGridBake` / GT（sky / bounce）的 eye/target/AABB
 	 * 必须减同一个值——漏一处 = 射线与几何差一个平移，而画面照样"看着像对的"。
 	 *
-	 * ## 为什么现在不做每帧 refit（拍板 ⑥ 的边界）
-	 * 当前 RT 只在**启动期**跑（探针 / 烘焙 / GT 各一次），没有每帧光追消费者；启动之后相机
-	 * 动了、TLAS 也不会被追，所以"原点随相机变"这件事今天没有消费者，做了就是没有消费者的
-	 * 预留。将来若开每帧 RT（刀 4b / 拍板 ⑥），refit 的正确形态是：**新原点 + 重写实例数组
-	 * （`instanceBuffer` 已按那个用途常驻映射）+ 重发一次 `cmdBuildAccelerationStructuresKHR`**，
-	 * 并把 `rtOrigin` 换成**当帧**的渲染原点（或当帧相机位置）与实例矩阵同一份写入——三者
-	 * 必须来自同一次快照，否则就是"减了两次原点"那一族静默错。
+	 * ## 逐帧 refit 里它**不随帧变**（本刀的边界）
+	 * 门 `rtgi.dynamic_tlas` 开时，`updateTlasInstances` 每帧用的还是**建 TLAS 那一刻**记下的这个
+	 * `rtOrigin`（烘焙 / 网格 / 天空表全在那个空间里，换原点 = 把它们全部搬一遍）。所以本刀还掉的是
+	 * 拍板 ⑥ 的**「实例矩阵逐帧跟住 spin」**那一格，**没还**「RT 原点随相机走」那一格——后者要连
+	 * 烘焙与天空表一起 rebase，是完整的那笔账，不在本刀范围。
+	 *
+	 * 将来做完整 rebase 时的正确形态没变：**新原点 + 重写实例数组 + 重发一次 build**，三者必须来自
+	 * 同一次快照，否则就是"减了两次原点"那一族静默错。
 	 *
 	 * @return 常量引用的 RT 原点（本类持有；未建 = 零向量 = 绝对空间）
 	 */

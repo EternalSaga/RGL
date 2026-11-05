@@ -882,6 +882,30 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiHistoryFix = true;
 
+	/**
+	 * RTGI **逐帧 refit TLAS** 门（configs/runtime.lua `rtgi.dynamic_tlas`，默认 **false** = 门关）。
+	 * 开 = 每帧在帧首段（与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次
+	 * 实例数组 + `vkCmdBuildAccelerationStructuresKHR`（`mode = eBuild`），于是场景里的
+	 * `SceneSpin` / 任何写进 `Transform` 的动画都能被射线看到，而不只是被光栅看到。
+	 *
+	 * ## 这是拍板 ⑥ 的**一小步**，不是那笔账的结清
+	 * 只还「实例矩阵逐帧跟住场景」那一格。**没还**「RT 原点随相机走」那一格——`rtOrigin` 本刀
+	 * 全程不变（烘焙 / 网格 / 天空表都在那个空间，换原点要连它们一起 rebase）。
+	 * 完整形态与剩余边界 → `RtAssembly::rtOrigin()` 注释与 `docs/rtgi批2_场景TLAS.md` §1.6。
+	 *
+	 * ## 为什么默认关
+	 * 出厂 spin 关、运行期无实体增删 ⟹ 每帧 refit 的结果与启动那次**逐位相同**，纯属白付一次
+	 * AS 重建。它是给"有动态源的场景"准备的，不是给出厂档的。门关 = `Renderer::tlasRefit`
+	 * 恒 nullptr ⟹ 零命令零分配（四枚截图锚逐位不变的前提）。
+	 *
+	 * ## 蕴含关系 = 启动期硬失败，不静默回落
+	 * 本门**蕴含** `rtgi.enabled`（要那枚 TLAS 存在）**且** `rtgi.realtime`（否则没有任何逐帧
+	 * 射线消费者，refit 白做）。不满足 ⟹ `wireRtgiDynamicTlas` 抛并点名缺哪一枚门。
+	 * 理由与本文件其余 rtgi 门同族：静默回落 = 图看起来正常而"动态到底生效没有"无从判断，
+	 * 而本门的判据（TLAS/光栅对账的 WARN 从有到无）恰恰要求知道它跑没跑。
+	 */
+	bool rtgiDynamicTlas = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

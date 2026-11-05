@@ -10,6 +10,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import vkerror;
+import offgraph_sync;  // RgSyncUsage / syncUsageMasks：AS barrier 的掩码唯一出处（见 emitBuildBarrier）
 import VmaRaii;
 import vk_device;
 import vk_resources;
@@ -92,23 +93,40 @@ constexpr uint64_t kGeometryAddressAlignment = 4;
 constexpr vk::DeviceSize kAsBackingAlignment = 256;
 
 /**
+ * TLAS 实例数组基址的对齐要求（`VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-03715`：
+ * `arrayOfPointers == FALSE` 时 `instances.data.deviceAddress` 须 16B 对齐）。
+ * VMA 的 buffer 基址实测只落 64/128 ⟹ 天然满足，本常数用于**核对**（不 alignUp——实例数组是
+ * CPU 直写的，挪地址会让写进去的那份与 GPU 读的那份对不上，理由见两个调用点）。
+ *
+ * 住 `:core` 而**不是** `:tlas` 的匿名 namespace：启动那次构建（:tlas）与逐帧 refit 的惰性分配
+ * （也在 :tlas，但经 `Impl::ensureRefitSlot` 走本分区）要核对的是**同一条** VUID——两处各写一份
+ * `16` 就是给"哪天其中一处改了"留口子。
+ */
+constexpr vk::DeviceSize kInstancesAddressAlignment = 16;
+
+/**
  * AS 构建后的依赖 barrier（`accelstructures.adoc` 的隐式依赖要应用自己发）。
  *
  * 🔴 **dst 阶段不能写 `RAY_TRACING_SHADER_BIT_KHR`**：`VUID-VkMemoryBarrier2-dstStageMask-07946`
  * 要求 `rayTracingPipeline` 特性，而本路线只开 ray **query**（拍板⑤）。ray query 是在**调用它的那个
  * shader** 里执行的 ⟹ 正确写法是 compute 阶段。夹具 `emitBuildBarrier` 同一结论。
  *
+ * 🔴 **dst 现在是 `RgSyncUsage` 原子而不是两个裸掩码**（TLAS 逐帧 refit 这一刀改的）：同一对掩码
+ * 此前会有两份字面量——本函数一份、`offgraph_sync` 词表一份（每帧那条走发射账）。两份事实必然漂，
+ * 而漂了的那一份只是让 barrier 少挡一位，VVL 与画面都不响。现在 src/dst 的**唯一出处**是词表
+ * （`syncUsageMasks`），本函数只负责"启动期那两次构建不需要记账"这一件事。
+ *
  * @param cmd 录制中的命令缓冲
- * @param dstStage 下游阶段（scratch 复用 = AS_BUILD；对 shader 可见 = COMPUTE_SHADER）
- * @param dstAccess 下游访问位（scratch 那条须含 WRITE，见调用点注释）
+ * @param dst 下游原子（scratch 复用 = `asBuildReadWrite`；对 shader 可见 = `computeReadAs`）
  */
-void emitBuildBarrier(vk::raii::CommandBuffer& cmd, vk::PipelineStageFlags2 dstStage,
-	vk::AccessFlags2 dstAccess) {
+void emitBuildBarrier(vk::raii::CommandBuffer& cmd, RgSyncUsage dst) {
+	const auto src = syncUsageMasks(RgSyncUsage::asBuildWrite);
+	const auto downstream = syncUsageMasks(dst);
 	vk::MemoryBarrier2 barrier{};
-	barrier.srcStageMask = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR;
-	barrier.srcAccessMask = vk::AccessFlagBits2::eAccelerationStructureWriteKHR;
-	barrier.dstStageMask = dstStage;
-	barrier.dstAccessMask = dstAccess;
+	barrier.srcStageMask = src.stage;
+	barrier.srcAccessMask = src.access;
+	barrier.dstStageMask = downstream.stage;
+	barrier.dstAccessMask = downstream.access;
 	vk::DependencyInfo dep{};
 	dep.memoryBarrierCount = 1;
 	dep.pMemoryBarriers = &barrier;
@@ -342,21 +360,63 @@ struct RtAssembly::Impl {
 	/** 那枚（全程唯一）TLAS 的两件 GPU 资源；未建 = 空。 */
 	std::optional<TlasEntry> tlas;
 	/**
-	 * 实例数组 buffer（host-visible，CPU 直写）。
+	 * 实例数组 buffer（host-visible，CPU 直写），🔴 **按帧槽一份**（`kTlasFrameSlots` 块）。
 	 *
-	 * 构建完成后 TLAS 已把实例拷进自己的 backing，这块**当下**没有消费者，本类仍持有到析构，
-	 * 理由只有一条、写死在这里：**拍板 ⑥（每帧 refit）的落点就是"往同一块 host-visible 分配里
-	 * 重写实例数组 + 重发 `cmdBuildAccelerationStructuresKHR`"** —— 换掉它就得每次重新分配一块
-	 * 常驻映射的 buffer（VMA 分配 + 映射在帧循环里是绝对不该出现的东西）。代价 = 64B × 实例数
-	 * （出厂实测 101 824 B，读数进汇总行）。
+	 * ## 为什么不能是单份
+	 * 构建完成后 TLAS 已把实例拷进自己的 backing，这块 buffer 本帧**唯一**的读者是"下一次 build"。
+	 * 但 `kFramesInFlight = 2` 下，本帧 host 写它的时候，**上一帧**那次 build 可能还在读它——
+	 * 而这条竞争**设备侧 barrier 修不了**：barrier 的两个同步作用域都在 pipeline stage 里，
+	 * host 写不在任何一个里面。（`meshlet_cull_service.cppm` 头注释处理的是同一类跨帧复用，
+	 * 那边能选"单份 + 写前依赖 barrier"是因为它的表是 device-local、写者是 compute；
+	 * 判据是**谁是写者**，不是"哪个文件有空位"。）
 	 *
-	 * ⚠ 另一条常被拿来说事的理由**不成立**，别照着它改这段注释：「刀 4 命中调试可用它把
-	 * `instanceIndex` 反查回资产标签」——这块 buffer 里只有**世界矩阵 + BLAS 设备地址**，
-	 * slot → 资产 的映射住在 ECS（`MeshRef`）里，不在这里。
+	 * ## 为什么槽数 = frames-in-flight 就够（不需要额外 barrier 也安全）
+	 * `FrameSession::beginFrame` 先等 `inFlightFences[currentFrame]`，而该 fence 由**同槽**那一帧的
+	 * submit 信号 ⟹ 复用槽 s 时，上一次用槽 s 的帧在 GPU 上已经跑完。于是"槽内 WAR"由 fence 兜住，
+	 * 而 `tlasScratchPriorToBuild` 那条 barrier 兜的是**跨槽**（上一帧的 build 与本帧的 build 共用
+	 * 队列执行序）——两件事各有一条机制，缺任一条都是真竞争。
+	 *
+	 * 🔴 **惰性分配**：槽 0 由 `buildTlas` 建，其余槽由首次 `updateTlasInstances(·, slot)` 建。
+	 * 门关（不 refit）时永远只有启动那一份 ⟹ 出厂显存账逐位不变。代价（门开时）= 64B × 实例数 ×
+	 * (帧槽数 − 1)，出厂实测 101 824 B/份，进汇总行。
 	 */
-	std::optional<VmaBuffer> instanceBuffer;
-	/** 实例数组字节（汇总行读数之一）。 */
+	std::array<std::optional<VmaBuffer>, kTlasFrameSlots> instanceBuffers;
+	/**
+	 * refit 专用 scratch，🔴 **按帧槽一份**；惰性分配，尺寸 = `tlasScratchBytes`（启动那次记下的
+	 * `buildScratchSize`，所以本模块**不查第二次尺寸**——同一 info 的同一 primitiveCount，
+	 * `getAccelerationStructureBuildSizesKHR` 给同一个数，重查只是多一个可漂点）。
+	 *
+	 * 为什么不复用上面那块倍增 scratch：那块归启动期（BLAS 批量 + 首次 TLAS，`submitBuilds` /
+	 * `buildTlas` 各自 waitIdle 之后无人引用），而这块每帧都在被两帧的 build 同时挂着。共用一块
+	 * 也能靠 barrier 做对，但会把两帧的 build 串成一条（barrier 挡在中间），而多要一块 scratch 的
+	 * 代价是几百 KB——**用显存换掉一次跨帧串行**，这笔账写在这里。
+	 */
+	std::array<std::optional<VmaBuffer>, kTlasFrameSlots> refitScratch;
+	/** 逐帧槽 scratch 的设备地址（🔴 **已按设备要求对齐**，与 `scratchAddress` 同口径）。 */
+	std::array<vk::DeviceAddress, kTlasFrameSlots> refitScratchAddress{};
+	/** 实例数组字节（汇总行读数之一；所有帧槽同一尺寸）。 */
 	vk::DeviceSize instanceBytes = 0;
+	/** 启动那次 TLAS 构建的 scratch 需求（refit 照它分配，见 `refitScratch`）。 */
+	vk::DeviceSize tlasScratchBytes = 0;
+	/**
+	 * 启动时**逐槽的资产号**（🔴 下标 = objectSlot；`checkTlasInstanceSetStable` 的基准）。
+	 * 记的是"真正建进 TLAS 的那一份"的资产身份，与 `tlasWorldBySlot` 同生共死、同下标。
+	 */
+	std::vector<uint32_t> tlasAssetBySlot;
+	/**
+	 * `updateTlasInstances`（CPU 半边）排好的那份矩阵，**等 GPU 半边提交**。
+	 *
+	 * 🔴 为什么要有这个"中转 + 延迟提交"，而不是 CPU 半边直接刷 `tlasWorldBySlot`：
+	 * `tlasWorldBySlot` 的语义是「**真正建进 TLAS 的那一份**」（决定 B 的红线）。CPU 半边只写了
+	 * 一块 host 映射内存 —— 那一刻设备上的 TLAS 还是旧的。若 CPU 半边直接刷它，"把
+	 * `recordTlasBuild` 整个删掉"这种坏法在对账上**完全看不出来**（实测变异 M-A：WARN 不响，
+	 * 只有发射账响），对账就退化成"比装配层打算写的那一份"——正是决定 B 当初点名要防的形态。
+	 * 现在只有 `recordTlasBuild` 真的录完构建命令才提交 ⟹ 那种坏法会让对账回到"上一帧那份"，
+	 * WARN 回来（M-A 重跑实测）。
+	 */
+	std::vector<glm::mat4> stagedWorldBySlot;
+	/** `stagedWorldBySlot` 是否有效（CPU 半边置真、GPU 半边提交后置假；跨帧残留 = 本帧没录成）。 */
+	bool stagedValid = false;
 	/** TLAS 背身字节（汇总行读数之一）。 */
 	vk::DeviceSize tlasBackingBytes = 0;
 	/**
@@ -488,6 +548,74 @@ struct RtAssembly::Impl {
 		if (tlas)
 			return std::unexpected(Error{ErrorCode::VulkanError,
 				"rtgi: buildTlas 被调用第二次——本刀只有一枚 TLAS，重复建会毁掉刀 4 可能已引用的句柄"});
+		return {};
+	}
+
+	/**
+	 * 逐帧 refit 的**准入**契约（门关 / TLAS 未建 / 帧槽越界）。
+	 *
+	 * 与 `checkTlasContract` 分开而不是共用，因为两件事的**修复位置**不同：那条查"装配次序"
+	 * （去 main 找），这条查"每帧调用点传了什么"（去 `Renderer::recordTlasUpdate` 找）。
+	 * 两条消息各自指路，合并就得让读日志的人自己判断是哪一类。
+	 */
+	std::expected<void, Error> checkTlasRefitContract(uint32_t frameSlot) const {
+		if (!enabled)
+			return std::unexpected(Error{ErrorCode::FeatureUnavailable, fmt::format(
+				"rtgi: 门关态调用 TLAS refit（帧槽 {}）——设备未启用 accelerationStructure", frameSlot)});
+		if (!tlas)
+			return std::unexpected(Error{ErrorCode::VulkanError,
+				"rtgi: TLAS refit 早于 buildTlas——refit 打的必须是启动那次建出的同一枚句柄"});
+		if (frameSlot >= kTlasFrameSlots)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: TLAS refit 的帧槽 {} 越出 kTlasFrameSlots={}——调用点的帧槽不是来自 "
+				"FrameSession::currentFrameSlot()？", frameSlot, kTlasFrameSlots)});
+		return {};
+	}
+
+	/**
+	 * 惰性备好第 `frameSlot` 块 refit 用的两块 buffer（实例数组 + scratch）。
+	 *
+	 * 两件事合在一个函数里，是因为它们**共享同一个失败出口类**（"帧循环里第一次要显存"），
+	 * 而 `updateTlasInstances` 必须一次把两样都备好，`recordTlasBuild` 才可能返回 `void`。
+	 * 已存在的槽一次布尔判断就返回 ⟹ 分配成本只在头 `kTlasFrameSlots` 帧出现。
+	 */
+	std::expected<void, Error> ensureRefitSlot(uint32_t frameSlot) {
+		if (!instanceBuffers[frameSlot]) {
+			auto buffer = allocateHostMappedBuffer(device.getDevice(), resources, instanceBytes,
+				"rt_assembly/tlas_instances");
+			if (!buffer)
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: TLAS refit 的实例数组分配失败（帧槽 {}，{} 字节）", frameSlot,
+					instanceBytes)});
+			const auto base = buffer->getDeviceAddress();
+			// 与启动那份同一条核对（VUID-…-pInfos-03715）：这里同样只**核对**不 alignUp——实例数组
+			// 是 CPU 直写的，把地址挪走会让写进去的那份与 GPU 读的那份对不上（不像 scratch）。
+			if (base == 0u || (base % kInstancesAddressAlignment) != 0u)
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: TLAS refit 实例数组基址 {:#x} 不可用（0 或非 {} 的倍数）",
+					base, kInstancesAddressAlignment)});
+			instanceBuffers[frameSlot] = std::move(*buffer);
+		}
+		if (!refitScratch[frameSlot]) {
+			const vk::DeviceSize alignment = scratchAlignmentOf(ensureProps());
+			// 多分配 (align − 1)：与 ensureScratch 同一论证（对齐后的起点最多比 buffer 起点晚
+			// align−1 字节，从对齐地址起仍恰好有 tlasScratchBytes 可用）。
+			auto made = allocateGpuBuffer(device.getDevice(), resources,
+				tlasScratchBytes + alignment - 1,
+				vk::BufferUsageFlagBits::eStorageBuffer
+					| vk::BufferUsageFlagBits::eShaderDeviceAddress,
+				0, "rt_assembly/scratch_refit");
+			if (!made)
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: TLAS refit 的 scratch 分配失败（帧槽 {}，{} 字节）", frameSlot,
+					tlasScratchBytes)});
+			const auto base = made->getDeviceAddress();
+			if (base == 0u)  // BDA 为 0 = 没带 eShaderDeviceAddress，构建会静默读地址 0
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: TLAS refit 的 scratch 设备地址为 0（帧槽 {}）", frameSlot)});
+			refitScratchAddress[frameSlot] = alignUp(base, alignment);
+			refitScratch[frameSlot] = std::move(*made);
+		}
 		return {};
 	}
 };

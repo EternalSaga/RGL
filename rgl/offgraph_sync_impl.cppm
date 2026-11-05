@@ -106,6 +106,31 @@ RgSyncMasks syncUsageMasks(RgSyncUsage usage) {
 		// pipeline barrier 的 first 作用域含同队列更早提交的命令（跨 submission），故一条补齐两帧。
 		return {Stage::eAllGraphics | Stage::eComputeShader,
 			Acc::eShaderRead | Acc::eShaderWrite};
+	// —— 以下 4 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）。掩码与 stage 的合法搭配见接口注释。
+	case RgSyncUsage::asBuildWrite:
+		// AS 构建**写** dst 加速结构 / 写 scratch。access 只给 WRITE：它是"生产者写完"那一侧，
+		// 给上 READ 就等于承认同一句里既是源又是汇，那条信息在源侧没有对应访问。
+		return {Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR};
+	case RgSyncUsage::asBuildReadWrite:
+		// scratch 复用：构建器**读**自己上一次留下的中间数据、也**写**它（`accelstructures.adoc`
+		// 的 [[acceleration-structure-scratch]] 明确要求 READ|WRITE 两个一起给）。少 WRITE 就是
+		// 放过一次 scratch 竞争，而它只在"下一次构建读到上一次的中间数据"时表现为随机坏 AS。
+		return {Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR};
+	case RgSyncUsage::asBuildInputRead:
+		// AS 构建**读输入 buffer**。🔴 这里**不是** AS_READ：规范把输入侧（vertexData / indexData /
+		// transformData / aabbs / **instances.data**）单独归一档，用 `SHADER_READ`；AS_READ 那两位
+		// 只管"被追的加速结构 + scratch"（`accelstructures.adoc` 三段连排的那三条 must）。
+		// 写成 AS_READ 不报错也不响——它挡住的是一类根本不发生的访问，于是 host 写实例数组那条序
+		// **静默不存在**。
+		return {Stage::eAccelerationStructureBuildKHR, Acc::eShaderRead};
+	case RgSyncUsage::computeReadAs:
+		// 宽档（dst 侧）：建好的 TLAS 对**调用 ray query 的那个 compute shader**可见。
+		// 阶段给 CS 而不是 RAY_TRACING_SHADER 的理由 = `-07946` 要 rayTracingPipeline 特性，
+		// 本路线只开 ray query（拍板 ⑤）；CS 这一档合法靠 `-03927` 里"rayQuery 启用时任意
+		// *_SHADER_BIT 皆可"那一句。与 `rt_assembly` 的 `emitBuildBarrier` 同一对掩码（那边
+		// 启动期一次性构建用它，本原子是同一件事进发射账的那一份）。
+		return {Stage::eComputeShader, Acc::eAccelerationStructureReadKHR};
 	default:
 		// 只可能是 `count`（遍历哨兵）。写出来而不是留空：新增原子忘了配掩码时，
 		// 这里会静默给出 eTopOfPipe/eNone = 一条**什么都不挡**的 barrier，那种错必须靠
@@ -366,6 +391,39 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.src = RgSyncUsage::computeWrite,
 		.dst = RgSyncUsage::graphicsRead,
 		.gate = RgSyncGate::meshlet,
+	},
+	// ===== 以下 3 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）=====
+	// ① host 直写的实例数组 → AS 构建读它。🔴 **为什么是无句柄执行序而不是 buffer 档**：buffer 档
+	// 的 `emit` 走 `VK_WHOLE_SIZE`，而这里要挡的**汇**不只有那块 buffer——构建同时读实例数组、
+	// scratch、并写 dst AS，三种资源一条 barrier 挡不住三个句柄；给一条全局序（src 只有 Host/HostWrite
+	// 一位）反而**不比真实访问宽**（同 `cull_heap_host_to_reads` 的口径：拿不出唯一句柄就走执行序）。
+	RgSyncEdgeDesc{
+		.name = "tlas_instances_host_to_build",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::hostWrite,
+		.dst = RgSyncUsage::asBuildInputRead,
+		.gate = RgSyncGate::tlasRefit,
+	},
+	// ② 跨帧的 scratch / dst AS 复用（上一帧那次构建 → 本帧这次）。src 给 READ|WRITE 而不是只给
+	// WRITE：scratch 是构建器**既读又写**的资源，本帧的构建对上一帧的构建同时是 WAR 与 WAW
+	// （口径同 `priorAccessGfxCsReadWrite`：只给读会漏 WAW、只给写会漏 WAR）。
+	// ⚠ 这条与"帧槽 ring"是**两条独立机制**，不是冗余：ring 管的是 host 写 vs 同槽上一帧的读
+	// （barrier 管不到 host），这条管的是**跨槽**两次构建共用队列执行序。
+	RgSyncEdgeDesc{
+		.name = "tlas_scratch_prior_to_build",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::asBuildReadWrite,
+		.dst = RgSyncUsage::asBuildReadWrite,
+		.gate = RgSyncGate::tlasRefit,
+	},
+	// ③ 本帧构建写 TLAS → 同一条命令缓冲里后面的 `rtgi_trace` 读它。掩码对与启动期那条
+	// `emitBuildBarrier(→CS/AS_READ)` 逐位同形（那边不进账：启动期一次性，帧末对账没有它的位置）。
+	RgSyncEdgeDesc{
+		.name = "tlas_build_to_compute",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::asBuildWrite,
+		.dst = RgSyncUsage::computeReadAs,
+		.gate = RgSyncGate::tlasRefit,
 	},
 };  // kEdgeTable
 

@@ -352,6 +352,26 @@ export void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets);
 export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg);
 
 /**
+ * RTGI **逐帧 refit TLAS** 的生效接线（门 `rtgi.dynamic_tlas`，默认关）。把装配表挂给执行器
+ * （`Renderer::setTlasRefitService`），并把同一个决定落进 registry ctx `RtgiTlasSnapshot::refitActive`
+ * ——采集侧（`mirrorObjectTables` 要不要每帧现扫实例描述）读后者，因为它读不到执行器。
+ *
+ * 🔴 调用点必须在 `assembleBackEnd` **之后**（setter 要已构造好的 Renderer），照
+ * `wireMeshletRendererServices` 的「装配后挂」惯例。门关 = 首行早退，零调用零日志。
+ *
+ * @param rg 场景 registry（读 / 写 `RtgiTlasSnapshot`）
+ * @param renderer 已装配的后端
+ * @param runtime 运行配置（读 `rtgiDynamicTlas` / `rtgiRealtime`）
+ * @param device 设备层（读 `rtgiEnabled()` 的**实际生效**值，不是配置请求值）
+ * @param rtAssembly 装配表（须已 `buildTlas`）
+ * @note 蕴含关系不满足（缺 `rtgi.enabled` 或缺 `rtgi.realtime`）、或 TLAS 根本没建 → **抛**
+ *       并点名缺哪一枚（启动期 fail-fast，与 `buildSceneTlas` 同一条契约；静默回落 = 本门的判据
+ *       「对账 WARN 从有到无」失去意义）
+ */
+export void wireRtgiDynamicTlas(entt::registry& rg, RGL::Renderer& renderer,
+	const RuntimeConfig& runtime, const RGL::DeviceContext& device, RtAssembly& rtAssembly);
+
+/**
  * RTGI 批 2 刀 4：门开时跑一次启动期 ray query 命中探针（引擎第一个追射线的 pass）。从
  * `RtAssembly` 取 TLAS 设备地址/尺寸/实例数，从 registry ctx 取相机（`Camera`）与渲染尺寸，
  * 喂给 `RtgiProbe::run`。门关 = 调用点整条不进（不建 shader object、不领 heap 槽、不 dispatch）。

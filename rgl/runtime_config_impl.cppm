@@ -361,6 +361,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
 	trace.read.emplace_back("rtgi.realtime");  // 实时链 trace 门（compute pass 档第三刀），键表必须有它
 	trace.read.emplace_back("rtgi.history_fix");  // 探针先验门（history-fix 后半），键表必须有它
+	trace.read.emplace_back("rtgi.dynamic_tlas");  // 逐帧 refit TLAS 门（拍板 ⑥ 的一小步），键表必须有它
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
@@ -387,6 +388,9 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	// 探针先验门（§6 刀 6 后半）：默认 true；A/B 对照臂写 false。语义 → runtime_config.cppm
 	// `rtgiHistoryFix` 声明处。
 	readBoolKey(rtgi, "history_fix", cfg.rtgiHistoryFix);
+	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步）：默认 false。语义与"为什么蕴含 enabled && realtime
+	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiDynamicTlas` 声明处。
+	readBoolKey(rtgi, "dynamic_tlas", cfg.rtgiDynamicTlas);
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	sol::table grid = rtgi["grid"];

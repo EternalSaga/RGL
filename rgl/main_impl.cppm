@@ -752,6 +752,11 @@ int main() {
 		// 契约互补）。门关 = 零调用零日志；门开 = INFO 打印生效档（四臂假绿的第二道机器护栏）。
 		wireMeshletRendererServices(registry, backEnd.renderer, configs.runtime, meshletAssembly);
 
+		// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，默认关）：同「装配后挂」惯例，必须在
+		// `assembleBackEnd` 之后。门关 = 首行早退零日志（`Renderer::tlasRefit` 恒 nullptr ⟹ 帧首
+		// 零命令零分配，四枚截图锚的前提）；门开而蕴含不满足 = 抛并点名（不静默回落）。
+		wireRtgiDynamicTlas(registry, backEnd.renderer, configs.runtime, vkDevice, rtAssembly);
+
 		// Phase 9.2：GPU 时间戳会话（声明序在 backEnd/vkDevice 后 = 析构序其先，
 		// query pool 不越过 device 生命周期——GPU 资源所有权规则；profiler=0 /
 		// 校准扩展缺位 = 内部不建 pool，钩子全早退）

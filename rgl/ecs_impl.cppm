@@ -369,35 +369,64 @@ void faultPollTick(RGL::Renderer& renderer, bool faultPoll) {
 }
 
 /**
- * RTGI 批 2 刀 3（决定 B 第三版，债-164）：**首帧一次性**对账 TLAS 与光栅的世界矩阵，
- * 🔴 **只对残差出声**。
+ * TLAS/光栅对账在 **refit 开**时要连查几帧（refit 关 = 一辈子一次，与本常数无关）。
  *
- * 两侧各是什么：TLAS 侧 = `RtgiTlasSnapshot::worldBySlot`（装配层从 `RtAssembly` 拷来的"真正建进
- * TLAS 的那一份"，`toRelative(Transform::absolute, rtOrigin)`，**RT 原点空间**）；光栅侧 = 本帧
- * `FrameDrawList::sceneData.objectMatrices`（= `spin.matrix × toRelativeModel(absolute, origin)`，
- * **RenderOrigin 空间**）。两个原点都是"某个相机位置"，但 `rtOrigin` 是**未 snap** 的构建时刻
- * 相机、`RenderOrigin::position` 是**snap 过**的当帧相机 ⟹ 两份差一个纯平移（量级 ≤ 半个最粗
- * 纹素）。对账把这个平移作为 `origin` 参数交给 `reconcileTlasTransforms`（"把 TLAS 搬进光栅
- * 空间"的那一次减法），而不是假设它为零。
+ * 取 4 的理由不是"多比几次总没错"：`kTlasFrameSlots = 2` ⟹ 帧号 0/1/2/3 的帧槽序列是 0,1,0,1，
+ * 于是**两块实例数组各被 refit 过两次**。"第二块 buffer 写错格子 / flush 漏了 / scratch 地址串了"
+ * 这类只在槽 1 上现形的错，只查首帧是查不到的（首帧恒走槽 0 那条最顺的路）。
+ */
+constexpr uint32_t kTlasReconcileFrames = 4;
+
+/**
+ * RTGI 批 2 刀 3（决定 B 第三版，债-164）：对账 TLAS 与光栅的世界矩阵，🔴 **只对残差出声**。
+ *
+ * 两侧各是什么：TLAS 侧 = `RtgiTlasSnapshot::worldBySlot`（门关 / refit 关 = 装配期从 `RtAssembly`
+ * 拷来的那一份；refit 开 = **本帧 refit 之后刷新的那一份**，见下面那段），`toRelative(absolute,
+ * rtOrigin)`，**RT 原点空间**；光栅侧 = 本帧 `FrameDrawList::sceneData.objectMatrices`
+ * （= `toRelativeModel(spin.matrix, tf.absolute, origin.position)`，**RenderOrigin 空间**）。
+ * 两个原点都是"某个相机位置"，但 `rtOrigin` 是**未 snap** 的构建时刻相机、`RenderOrigin::position`
+ * 是**snap 过**的当帧相机 ⟹ 两份差一个纯平移（量级 ≤ 半个最粗纹素）。对账把这个平移作为 `origin`
+ * 参数交给 `reconcileTlasTransforms`（"把 TLAS 搬进光栅空间"的那一次减法），而不是假设它为零。
  * ⚠ 第二版这里传的是**渲染原点**（TLAS 当时住绝对空间）；第三版的空间变了，传法随之变成
  * **两个原点之差**。传零 = 假设两个原点重合 ⟹ 残差 = snap 偏移（> 1e-6），每次启动必响。
  *
- * 🔴 时序：必须挂在 systems 链**之后**（本帧的 matrices 是 `renderListSystem` 写的），且只跑
- * 一次（`done` 由调用方持有，同 `texelCanaryOnce` 的 `fired`）。门关 = 装配层根本不 emplace
- * `RtgiTlasSnapshot` = 本函数一次 `find` 之后返回，零输出零分配（出厂态逐位不变的构造性保证）。
+ * ## 🔴 时序：必须在 `drawFrame` **之后**（本刀改的，改前有硬冲突）
+ * 原挂点 = systems 链之后、drawFrame 之前，那句"必须在 systems 链之后"的理由（比的是本帧
+ * `renderListSystem` 刚写的那份 matrices）**仍然成立且被加强**——逐帧 refit 发生在 drawFrame 里
+ * （`recordTlasUpdate`），留在 drawFrame 之前就会拿"上一帧的 TLAS"比"本帧的光栅"：spin 开时
+ * 残差恒非零，本刀的主判据（WARN 从有到无）**永远消不掉**，而且看起来像"refit 没生效"。
+ * 挪到之后没有副作用：`FrameDrawList` 是 const 消费、`RenderOrigin` 由 systems 写，drawFrame
+ * 都不改它们；本函数只读不写、只打日志。
  *
- * @param done 一次性标记（调用方持有；**任何出口都置位**——第 2 帧起连 `ctx().find` 都不做，
- *             门关态的每帧成本严格为一次布尔判断）
+ * ## 为什么门开时要跑前 N 帧而不是一辈子一次
+ * refit 开 ⟹ 每帧的 TLAS 都可能不同，"首帧对上了"就**不再说明**后面还对得上（spin 是逐帧累积的，
+ * 首帧角最小、最容易蒙对）。取 N = 4：够覆盖 `kTlasFrameSlots` 的两块实例数组各被 refit 一次
+ * （帧槽 0/1/2/3 → 槽 0,1,0,1），于是"第二块 buffer 写错格子"这类只在槽 1 上现形的错跑不掉。
+ * refit 关 ⟹ 保持原语义（一辈子一次），出厂与门关门开的 INFO 行数都不变。
+ *
+ * @param framesLeft 还剩几帧要对账（调用方持有，初值 `kTlasReconcileFrames`；**任何出口都递减或清零**
+ *                   ——门关态的每帧成本严格为一次整数判空）
+ * @param frame 本帧号（只进 INFO 行做归因：refit 开时这条会连打 N 次，不带帧号就是 N 行同文指纹）
  * @param rg registry（读 RtgiTlasSnapshot / FrameDrawList / RenderOrigin）
  * @param logger 日志（可空 = 静默，与帧循环其余诊断通路同口径）
  */
-void rtgiTlasReconcileOnce(bool& done, entt::registry& rg, RLLogger* logger) {
-	if (done)
+void rtgiTlasReconcile(uint32_t& framesLeft, uint32_t frame, entt::registry& rg, RLLogger* logger) {
+	if (framesLeft == 0u)
 		return;
-	done = true;
 	const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
-	if (!snapshot)
-		return;  // 门关 / TLAS 未建：存在即生效，不做第二次判断
+	if (!snapshot) {
+		framesLeft = 0u;
+		return;  // 门关 / TLAS 未建：存在即生效，一次 find 之后彻底停（每帧成本 = 一次布尔判断）
+	}
+	// 🔴 refit 生效时读**实时**那份（装配表本体），不是装配期拷贝。不读实时就是拿"上一帧的 TLAS"
+	// 比"本帧的光栅"，而 TLAS 里早就换成了带本帧 spin 的矩阵 ⟹ 残差 = 一帧的旋转量，WARN 永远响
+	// （且会被归因成"refit 坏了"，而真凶是读错了表）。仍然一行都不自己算：决定 B 比的是
+	// TLAS 里**实际有的**那一份。
+	const auto& worldBySlot =
+		snapshot->liveWorld != nullptr ? *snapshot->liveWorld : snapshot->worldBySlot;
+	const bool refitting = snapshot->refitActive;
+	// refit 关：这一帧跑完就清零（原语义）。refit 开：递减，跑满前 N 帧。
+	framesLeft = refitting ? framesLeft - 1u : 0u;
 	const auto* list = rg.ctx().find<FrameDrawList>();
 	if (!list)
 		return;  // 本帧还没跑过 renderListSystem（理论上到不了这里；到了也不该拿空表去比）
@@ -408,23 +437,25 @@ void rtgiTlasReconcileOnce(bool& done, entt::registry& rg, RLLogger* logger) {
 	// 是对账把两份搬进同一空间的那一次已知平移；减法本体在 reconcileTlasTransforms 的 toRelative。
 	const glm::dvec3 originDelta = origin.position - snapshot->origin;
 	const auto report = reconcileTlasTransforms(
-		list->sceneData.objectMatrices, snapshot->worldBySlot, originDelta);
+		list->sceneData.objectMatrices, worldBySlot, originDelta);
 	if (!logger)
 		return;
 	// INFO 行**无论是否超阈值都打**，且**残差与原始偏差两个数都在**：只剩残差的话，将来有人看到
 	// "残差 0 但两份数值不同"会以为检查没跑（原始偏差就是"补掉的那一个已知量"）。
-	logger->info("rtgi: TLAS/光栅首帧对账 比对={} 槽 / 光栅未写={} / TLAS 越表={} / 残差={:.3e}"
+	logger->info("rtgi: TLAS/光栅对账 第 {} 帧 / 比对={} 槽 / 光栅未写={} / TLAS 越表={} / 残差={:.3e}"
 		"（槽 {}）/ 原始偏差={:.3e} / rebase={} 渲染原点=({:.3f}, {:.3f}, {:.3f})"
-		" / RT 原点=({:.3f}, {:.3f}, {:.3f})",
-		report.compared, report.rasterUnwritten, report.beyondRaster, report.maxResidual,
+		" / RT 原点=({:.3f}, {:.3f}, {:.3f}) / refit={}",
+		frame, report.compared, report.rasterUnwritten, report.beyondRaster, report.maxResidual,
 		report.worstSlot, report.maxDeviation, origin.enabled, origin.position.x, origin.position.y,
-		origin.position.z, snapshot->origin.x, snapshot->origin.y, snapshot->origin.z);
+		origin.position.z, snapshot->origin.x, snapshot->origin.y, snapshot->origin.z, refitting);
 	if (report.maxResidual > kTlasReconcileWarn || report.beyondRaster > 0u)
 		logger->warn("rtgi: TLAS 与主画面**真分叉**（补上两份原点之差后的残差 {:.6e} 在槽 {}，阈值 "
-			"{:.1e}，越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。两个来源：① spin 开 /"
-			" 动态物体 / 资产变换算错（TLAS 是注册期定型的静态世界矩阵，每帧 refit 未做 = 拍板 ⑥ "
-			"要还的债）；② 远工作点上 VkTransformMatrixKHR 的 float32 表示不了绝对坐标（债-164 之后"
-			" TLAS 住相机原点空间，这一条已被消掉；若它又响，先查①）",
+			"{:.1e}，越表 {} 槽）——残差不该有超过 float32 收窄噪声底的值。三个来源按顺序排：① "
+			"**门 `rtgi.dynamic_tlas` 关着而场景在动**（spin / 动态物体 / 资产变换算错）——TLAS 是"
+			"注册期定型的静态世界矩阵，逐帧 refit 才是解药（打开该门即消，本刀的主判据就是这条 WARN"
+			" 从有到无）；② 门**开着**却仍响 ⟹ refit 通路坏了（先查同帧的发射账对账与 "
+			"recordTlasUpdate 的 error）；③ 远工作点上 VkTransformMatrixKHR 的 float32 表示不了绝对"
+			"坐标（债-164 之后 TLAS 住相机原点空间，这一条已被消掉；若它又响，先查①②）",
 			report.maxResidual, report.worstSlot, kTlasReconcileWarn, report.beyondRaster);
 }
 
@@ -511,8 +542,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
-	// RTGI 刀 3 决定 B 的首帧对账：一次性标记（逻辑见 rtgiTlasReconcileOnce）
-	bool tlasReconciled = false;
+	// RTGI 刀 3 决定 B 的对账：还剩几帧要对（refit 关 → 首帧跑完即清零 = 原「一辈子一次」语义；
+	// refit 开 → 连查前 kTlasReconcileFrames 帧。逻辑与 N 的取法见 rtgiTlasReconcile）
+	uint32_t tlasReconcileFrames = kTlasReconcileFrames;
 	// GPU fault masked 轮询门（device_fault；默认关 = 每帧零 Vulkan 调用，见下面调用点）
 	const bool faultPoll = diagnostics().faultPoll;
 
@@ -613,11 +645,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 			system.fn(rg, dt);
 		}
 
-		// RTGI 批 2 刀 3（决定 B）：TLAS 与主画面的世界矩阵首帧对账（🔴 必须在 systems 链**之后**——
-		// 比的是本帧 renderListSystem 刚写的那份 matrices）。门关 = ctx 不存在 = 零输出零分配；
-		// 一次性由函数内部的 done 标记保证（同 texelCanaryOnce 的 fired 形态）。
-		rtgiTlasReconcileOnce(tlasReconciled, rg, logger);
-
 		// texel 金丝雀（本帧 drawFrame 前，waitForIdle 已在函数内排空 in-flight）
 		texelCanaryOnce(canaryFired, canaryFrame, frame, renderer, assets);
 
@@ -633,6 +660,12 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 				break;
 			}
 		}
+		// RTGI 批 2 刀 3（决定 B）：TLAS 与主画面对账。🔴 挂点在 drawFrame **之后**（本刀从
+		// systems 链之后挪到这里）：逐帧 refit 就发生在 drawFrame 里，留在之前比的是"上一帧的
+		// TLAS vs 本帧光栅"，spin 开时残差恒非零 ⟹ 那条 WARN 永远消不掉（而它正是本刀的主判据）。
+		// systems 链之后这个前提仍成立：matrices 是 renderListSystem 写的、drawFrame 不改它。
+		// 门关 = ctx 不存在 = 零输出零分配；refit 关 = 一辈子一次（函数内部收）。
+		rtgiTlasReconcile(tlasReconcileFrames, frame, rg, logger);
 		{
 			auto z = zone("capture");  // llm 帧回读（真截图帧才有 GPU 同步等待）
 			if (auto captureError = capture.afterDraw(rg, renderer, logger)) {

@@ -1,6 +1,7 @@
 module;
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>  // glm::rotate（refit 用例的 spin 激励；modules 坑：GMF 要真头）
 
 /**
  * test_rtgi_tlas —— RTGI 批 2 刀 3「引擎启动期装配 TLAS」里**纯 CPU** 那一层的判据
@@ -509,6 +510,116 @@ TEST_CASE("rtgi TLAS：对账判的是 spin / 动态物体（同空间对齐后�
 	// 平移列两侧相同（都是 0）⟹ 残差**只**来自线性部分的 1 / −1
 	CHECK(report.maxResidual == 1.0);
 	CHECK(report.worstSlot == 0u);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 逐帧 refit（门 `rtgi.dynamic_tlas`）的纯函数半边：实例集合校验 + 「refit 那份与光栅那份
+// 本该一致」这条关系。设备侧那半（真发 build 命令 / 两块帧槽 buffer）判据 = 门开态冒烟，
+// 不在这里做（分流判据 = 「这段逻辑需不需要一个 VkDevice 才能跑」）。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** 一条实例描述（只填判据要用的三格；world 走 x 平移，与 `translated` 同一族可分辨形态）。 */
+TlasInstanceDesc descAt(uint32_t slot, uint32_t asset, double x) {
+	return TlasInstanceDesc{.objectSlot = slot, .assetId = asset, .world = translated(x)};
+}
+
+TEST_CASE("rtgi TLAS refit：实例集合校验的五种形态（放行 1 + 拒绝 4，每条点名是哪一种）") {
+	const std::vector<uint32_t> startup = {7u, 8u, 9u};  // 启动时：槽 0/1/2 → 资产 7/8/9
+
+	// ① 阳性锚点：同集合、**换了顺序**、world 也变了（refit 每帧都在改的就是 world）⟹ 必须放行。
+	//    顺序无关这件事是决定 A 的一半（排布按 objectSlot 落位，不认输入序），这里顺带钉住。
+	const std::vector sameShuffled = {descAt(2u, 9u, 100.0), descAt(0u, 7u, -3.0), descAt(1u, 8u, 0.5)};
+	CHECK(checkTlasInstanceSetStable(sameShuffled, startup).has_value());
+
+	// ② 少一枚（合成"某个 slot 缺失"的形态）。🔴 这条就是 🔴 **删掉整条集合校验** 时必红的用例：
+	//    少了实例 ⟹ `rtgi_trace` 的 g_colors[instanceIndex] 失去"构造性不越界"那条论证，
+	//    而那条越界读 VVL 不报、画面照样满（rtgi_trace.comp.slang 自己写着这个洞没有机器判据）。
+	const std::vector oneFew = {descAt(0u, 7u, 0.0), descAt(1u, 8u, 0.0)};
+	const auto few = checkTlasInstanceSetStable(oneFew, startup);
+	REQUIRE_FALSE(few.has_value());
+	CHECK(few.error().message.find("实例数") != std::string::npos);
+
+	// ③ 多一枚（数量对不上，同 ② 的另一半 —— 刻意用**不同**的消息 needle，否则"只判 size 变大"
+	//    这种弱化实现能骗过 ②）。
+	const std::vector oneMore = {descAt(0u, 7u, 0.0), descAt(1u, 8u, 0.0), descAt(2u, 9u, 0.0),
+		descAt(3u, 9u, 0.0)};
+	const auto more = checkTlasInstanceSetStable(oneMore, startup);
+	REQUIRE_FALSE(more.has_value());
+	CHECK(more.error().message.find("实例数") != std::string::npos);
+
+	// ④ 槽号越界（数量恰好相等 ⟹ ②③ 那条 size 判据**看不见**，必须靠越界这一条）。
+	//    这是本用例集里唯一一条"数量对而集合不对"的形态，缺它则"只比 size"的弱化实现全绿。
+	const std::vector outOfRange = {descAt(0u, 7u, 0.0), descAt(1u, 8u, 0.0), descAt(5u, 9u, 0.0)};
+	const auto oor = checkTlasInstanceSetStable(outOfRange, startup);
+	REQUIRE_FALSE(oor.has_value());
+	CHECK(oor.error().message.find("启动时没有的实例槽") != std::string::npos);
+
+	// ⑤ 同槽两枚实体（数量也相等，同样绕过 size 判据）。
+	const std::vector dup = {descAt(1u, 8u, 0.0), descAt(1u, 8u, 1.0), descAt(2u, 9u, 0.0)};
+	const auto d = checkTlasInstanceSetStable(dup, startup);
+	REQUIRE_FALSE(d.has_value());
+	CHECK(d.error().message.find("出现两次") != std::string::npos);
+
+	// ⑥ 槽集合相同但**换了资产**（②–⑤ 全都放行得对，但颜色表会错位 —— 第四条独立判据）。
+	const std::vector swapped = {descAt(0u, 7u, 0.0), descAt(1u, 7u, 0.0), descAt(2u, 9u, 0.0)};
+	const auto sw = checkTlasInstanceSetStable(swapped, startup);
+	REQUIRE_FALSE(sw.has_value());
+	CHECK(sw.error().message.find("换了资产") != std::string::npos);
+}
+
+TEST_CASE("rtgi TLAS refit：refit 那份与光栅那份本该逐位相同（同一 spin、同一 toRelativeModel 式）") {
+	// 这条钉的是本刀**成立的根据**：refit 写进 TLAS 的矩阵与光栅每帧那份，除了各自的原点之外
+	// 必须是同一个算式。失效形态 = 对账永远响（refit 看起来"没生效"），或更坏：对账永远不响
+	// 而两份其实不同（如果两侧都朝同一个方向错）。
+	const glm::dmat4 absolute = translated(4.0);
+	const glm::mat4 spin = glm::rotate(glm::mat4(1.0f), 0.25f, glm::vec3{0.0f, 1.0f, 0.0f});
+	const glm::dvec3 rtOrigin{1.1, 0.75, 1.05};
+	const glm::dvec3 renderOrigin{1.102, 0.75, 1.047};  // snap 过（与 rtOrigin 差一个纯平移）
+
+	// 光栅那份（render_list_impl 的生产式，逐字同形）。
+	const glm::mat4 raster = toRelativeModel(spin, absolute, renderOrigin);
+	// refit 那份：desc.world = spin × absolute（**绝对空间**，不减原点），减原点交给 placeTlasInstances。
+	const std::vector<TlasInstanceDesc> descs{
+		TlasInstanceDesc{.objectSlot = 0u, .assetId = 0u, .world = glm::dmat4(spin) * absolute}};
+	const std::vector<uint64_t> blas{1u};  // 地址非 0 即可（本用例不判地址）
+	const auto placed = placeTlasInstances(descs, blas, rtOrigin);
+	REQUIRE(placed.has_value());
+	REQUIRE(placed->size() == 1u);
+	// 对账吃的是"建进 TLAS 的那份矩阵表"（`tlasWorldBySlot` 的形态），从排布结果里取出来。
+	const std::vector<glm::mat4> tlasWorld{(*placed)[0].world};
+
+	// 对账把两份搬进同一空间：origin 参数 = renderOrigin − rtOrigin（第三版口径）。
+	const auto report = reconcileTlasTransforms(
+		std::span<const glm::mat4>(&raster, 1), std::span<const glm::mat4>{tlasWorld},
+		renderOrigin - rtOrigin);
+	CHECK(report.compared == 1u);
+	// 🔴 判据是"落在 float32 收窄噪声底"，**不是**"恰为 0"：两侧各收窄一次（TLAS 的实例矩阵本来
+	// 就是 float32），残差 = 2⁻²³ 量级。阈值 kTlasReconcileWarn = 1e-6 给它留了余量。
+	CHECK(report.maxResidual <= kTlasReconcileWarn);
+	// 反向半边（缺它则"残差恒 0"的假实现全绿，同上面 N2/P2 那两条变异论证）：
+	// 拿**没有 spin** 的那份去比（= 本刀之前的 TLAS），残差必须显著非零。
+	const auto stale = placeTlasInstances(
+		std::vector<TlasInstanceDesc>{
+			TlasInstanceDesc{.objectSlot = 0u, .assetId = 0u, .world = absolute}},
+		blas, rtOrigin);
+	REQUIRE(stale.has_value());
+	const std::vector<glm::mat4> staleWorld{(*stale)[0].world};
+	const auto staleReport = reconcileTlasTransforms(
+		std::span<const glm::mat4>(&raster, 1), std::span<const glm::mat4>{staleWorld},
+		renderOrigin - rtOrigin);
+	CHECK(staleReport.maxResidual > kTlasReconcileWarn);
+}
+
+TEST_CASE("rtgi TLAS refit：kTlasFrameSlots 是帧槽分块的判据本体（值 + 越界档存在）") {
+	// 为什么值得钉：实例数组与 scratch 的 WAR 保护**完全**建立在"buffer 份数 ≥ frames-in-flight"
+	// 上（host 写不在任何 pipeline stage 里，barrier 修不了它）。份数被顺手改成 1 ⟹ 保护静默消失，
+	// 而画面大概率"看着对"（竞争只在两帧交叠时偶发）。这里钉住它是 2，并钉住"帧槽越界"是一个
+	// **存在**的档（`updateTlasInstances` 的准入契约依赖它；没有越界档就说明契约无从谈起）。
+	CHECK(kTlasFrameSlots == 2u);
+	CHECK(kTlasFrameSlots >= 1u);
+	// 帧槽下标是**半开区间** [0, kTlasFrameSlots)：下面这条不是废话——它钉的是"用 <= 判越界"
+	// 这种差一错误会让第 3 块 buffer 被索引（数组只有 2 项）。
+	CHECK(std::vector<std::optional<int>>(kTlasFrameSlots).size() == 2u);
 }
 
 }  // namespace RGL

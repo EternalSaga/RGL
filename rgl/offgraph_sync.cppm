@@ -65,6 +65,7 @@ namespace RGL {
  * | `hostAndCopyWrite` | 一条序有**两个生产者**（heap 描述符的 host 写 + scene data 的 Transfer 写），而它们要挡的**消费者是同一个** dispatch ⟹ 拆成两条边会多付一条命令，合并的代价 = 两个源 mask 取并 |
  * | `computeReadWithHeap` | 上一条的 dst 半边：同一个 dispatch 既经 heap 读描述符、又直接读 buffer ⟹ 少 `ResourceHeapReadEXT` 那位就放过了描述符写，少 `ShaderRead` 那位就放过了拷贝写 |
  * | `priorAccessGfxCsReadWrite` | **跨帧**依赖的源侧，但方向是"读 + 写都要挡"：单份标志表上一帧被 mesh shader 读、被 compute 写，本帧 compute 写对两者分别是 WAR 与 WAW ⟹ 只给读会漏 WAW、只给写会漏 WAR |
+ * | `computeReadAs` | 消费者是 **ray query**，而它跑在 compute shader 里 ⟹ 阶段只能给 CS：`RAY_TRACING_SHADER_BIT` 那一位要 `rayTracingPipeline` 特性（`VUID-VkMemoryBarrier2-dstStageMask-07946`），本路线只开 ray **query**（拍板 ⑤）。access 给 AS_READ 而不是 ShaderRead：射线读的是**加速结构本体**，不是普通 buffer |
  *
  * 两条 `priorAccessWide*` 只差 compute 一档，**是刻意分开的**：head 被 compute 写过、mask 没有。
  * 合成一个"最宽的"确实更省事，但省掉的那一位正是"这个资源到底被谁碰过"这条信息本身。
@@ -94,6 +95,17 @@ export enum class RgSyncUsage : uint8_t {
 	hostAndCopyWrite,  ///< 宽档：host 写 **与** 拷贝写两个生产者共用一条序（Host|TR / HostWrite|TransferWrite）
 	computeReadWithHeap, ///< 宽档：compute 读它 **且** 经描述符堆读（CS / ShaderRead|ResourceHeapReadEXT）
 	priorAccessGfxCsReadWrite, ///< 宽档兜底：上一帧「图形读 + compute 写」的全部前序访问（AG|CS / ShaderRead|ShaderWrite）
+	// —— 以下 4 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）新增 ——
+	// 🔴 AS 那两个 access 与 stage 的**合法搭配**不是自由的，别照着别的原子"顺手加一位"：
+	//    `ACCELERATION_STRUCTURE_WRITE` 只许配 AS_BUILD / AS_COPY / AllCommands
+	//    （`VUID-VkMemoryBarrier2-srcAccessMask-03928`），而 `ACCELERATION_STRUCTURE_READ`
+	//    在 rayQuery 启用时**额外**允许任意 `*_SHADER_BIT`（`-03927`）——`computeReadAs` 的
+	//    CS 那一档就是靠这条才合法的（本路线只开 ray query，不开 rayTracingPipeline，
+	//    所以 RAY_TRACING_SHADER 那位**给不了**：`-07946` 要特性）。
+	asBuildWrite,      ///< AS 构建写它（dst AS / scratch）（AS_BUILD / AS_READ|AS_WRITE 的写半边）
+	asBuildReadWrite,  ///< AS 构建**既读又写**它（scratch 复用：构建器读自己上一次的中间数据）（AS_BUILD / AS_READ|AS_WRITE）
+	asBuildInputRead,  ///< AS 构建**读输入 buffer**（AS_BUILD / ShaderRead）——实例数组属这一档，见 `accelstructures.adoc`
+	computeReadAs,     ///< 宽档：compute 里 ray query **读 AS**（CS / AS_READ）；与 `rt_assembly` 的 `emitBuildBarrier` 同一对掩码
 	count,             ///< 原子数（单测遍历词表用，不是原子）
 };
 
@@ -128,6 +140,7 @@ export enum class RgSyncGate : uint8_t {
 	cull,           ///< GPU cull 数据通路本档要录 + 提交 cull CB（`CullDriver::gpuPassRuns()`）
 	cullFanout,     ///< 且静态 DGC 流已建（`GpuCull::entryStreamsEnabled()`）——条件边挂自己的门
 	meshlet,        ///< 逐簇剔除本档要录（服务在场 **且** 有剔除项；两个半边都是门/输入，见下方注释）
+	tlasRefit,      ///< TLAS 逐帧 refit 在场（`Renderer::tlasRefit` 非空 = 门 `rtgi.dynamic_tlas` 开且已装配）
 };
 
 /**
@@ -145,7 +158,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 7;
+export constexpr uint32_t kSyncGateCount = 8;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -185,6 +198,13 @@ export enum class RgSyncEdgeId : uint8_t {
 	meshletSceneCopyToCompute, ///< (b) scene data 拷入 → compute 读（条件发射，门位口径见 `RgSyncGate::meshlet`）
 	meshletVisiblePriorToWrite,///< (c) 标志表写前依赖：上一帧图形读 + compute 写 → 本帧 compute 写（WAR/WAW）
 	meshletVisibleWriteToMesh, ///< 标志表 compute 写 → mesh shader 读（缺它 = 边界簇闪烁 + BUFFER_SYNC hazard）
+	// —— 以下 3 条 = TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）。序号沿用 `RtAssembly::recordTlasBuild`
+	// 里的 ①②③ 注释，红了能直接对着那段读。🔴 hazard 派生**结构性看不见**这三条（反射的收录面只有
+	// `*.comp.slang` 的入口参数，而 AS 构建是 API 命令、实例数组不是任何 shader 的 binding）⟹
+	// 它们只由 `expectedPerFrame` 的应发次数守。先例同族 = cull/izb 的无句柄执行序那几条。
+	tlasInstancesHostToBuild,  ///< ① host 直写实例数组 → AS 构建读它（无句柄：见边表行注释）
+	tlasScratchPriorToBuild,   ///< ② 跨帧 scratch / dst AS 复用：上一帧构建的读写 → 本帧构建
+	tlasBuildToCompute,        ///< ③ 本帧构建写 TLAS → compute 里 ray query 读它
 	count,
 };
 

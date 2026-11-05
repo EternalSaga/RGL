@@ -100,6 +100,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 实时链的探针先验门（history-fix 后半，默认 true；A/B 对照臂写 false）。
 	// 全文 → `RuntimeConfig::rtgiHistoryFix` 声明处。
 	"rtgi.history_fix",
+	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步，默认 false）。蕴含 enabled && realtime，不满足 =
+	// 启动期硬失败。全文 → `RuntimeConfig::rtgiDynamicTlas` 声明处。
+	"rtgi.dynamic_tlas",
 	// GT 离线参考路径追踪的门（GT 刀 6-A）：嵌在 rtgi.enabled 之内，开 = 额外启用
 	// VK_KHR_ray_tracing_pipeline。独立成门的理由 → `RuntimeConfig::rtgiReference` 声明处。
 	"rtgi.reference",

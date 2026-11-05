@@ -330,6 +330,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（RGLGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_l1_normals.cppm"    # RTGI L1 的 10 个固定法向（±轴 + 四面体斜向）——**数值唯一出处**：引擎 `rt_gt:probe` 填 g_normals、工具 `rtgiL1Normals()` 薄包装、同探针 payload 的行序契约三处消费同一份。零设备 constexpr ⟹ rlbase（判据 = tests/test_rtgi_l1_normals.cppm）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_tlas_desc.cppm"  # 一枚 TLAS 实例的**输入描述**（objectSlot / assetId / 绝对空间 dmat4，三个字段，零设备零 Vulkan 零 entt ⟹ rlbase）。为什么从 rt_assembly 搬出来：`frame_draw_list` 要把它装进逐帧绘制契约（RTGI 逐帧 refit，门 rtgi.dynamic_tlas），而那个模块的立身之本写在它自己文件头——「import 它即可表达契约，不必拖入整个 Renderer」；为一个纯值 struct 去 import 装配表 = 把 rlvk + VmaRaii + vk_device + offgraph_sync + coordinate_rebase 塞进每个 import 绘制契约的 TU（含全部 tests/）。分层判据本身也站这边：它不需要 VkDevice 就能跑。rt_assembly 用 `export import` 重新导出，既有调用点零改动
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene_context.cppm"
@@ -503,6 +504,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/render_list_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_list_mdi.cppm"    # ★M-1b（§19.2 D4）：真 MDI 阴影段采集机械室（partition render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame_draw_list.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_tlas_instances.cppm"  # RTGI 逐帧 refit：「场景里有哪些 TLAS 实例」的唯一那份遍历（启动期 buildSceneTlas 与逐帧填 draw list 共用）。单独成模块的判据 = 职责而不是余量：render_list 生产**光栅**那份（view<Transform,MeshRef,MaterialRef,CullSphere> + 两条守卫，画得出来才进表），本模块生产**射线**那份（view<MeshRef,Transform>，射线打得到 ≠ 画得出来）——两条视图刻意不同，放进同一个模块下一个人就会顺手共用其中一条，而那正是"光栅画着而射线打不到"这类静默分叉的入口（两份实现互验一致性 = 对账判据退化成同义反复）。零设备调用 ⟹ rlscene（层位跟输入走：MeshRef/Transform 住 scene_context）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_cull_service.cppm"   # ★1-a2-i：逐簇剔除的 GPU 侧载体（要 VkDevice + scene data → rlscene）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_cull_service_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_shadow_args.cppm"    # ★M-1a（§19.5）：真 MDI 阴影段行表的 GPU 载体（ring×2 + 一 heap 槽，要 VkDevice → rlscene；零消费者）
@@ -534,6 +536,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/shadow_blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/EVSSM；14.5 FSR 的家）
+    "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_offgraph_declare.cppm"  # 同上模块的**接口分区** :offgraph_declare（TLAS 逐帧 refit 那一刀拆出）。拆的判据 = 职责边界而不是文件余量：:offgraph = 各**图外客户**的录制编舞（失效 = 画面错），本分区 = 申报面 + 门位规则 + 帧末两条对账这套**护栏机制**在 Renderer 侧的胶水（失效 = 判据静默不响而画面全对）——两类东西对账方式与修复位置都不同，"加一个图外客户"要同时改两件事时最容易漏掉后者。机制侧本仓早已是独立模块（offgraph_contract / offgraph_sync），本分区是同一条缝在 Renderer 内的延伸；先例 = rt_assembly:core（接口分区供兄弟分区 import 自由函数，匿名 namespace 改挂 module 链接那一步同理）。触发点 = :offgraph 493/500 贴线 + 本刀要往两处表各加一项
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui_layer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui_layer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_exec.cppm"

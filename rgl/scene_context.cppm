@@ -928,6 +928,32 @@ export struct RtgiTlasSnapshot {
 	 * 对账拿它与 `RenderOrigin::position` 求差（double 域）得到两份空间之间的那一个纯平移。
 	 */
 	glm::dvec3 origin{};
+	/**
+	 * 本帧起 TLAS **逐帧 refit** 生效（门 `rtgi.dynamic_tlas`；默认 false = 出厂态 = 本刀之前的事实）。
+	 *
+	 * 存在的理由 = 采集侧（`render_list:impl::mirrorObjectTables`）要知道"要不要每帧现扫实例描述"，
+	 * 而它读不到 `Renderer::tlasRefitActive()`（ECS 规范 4：渲染 system 不认识执行器）。
+	 * 🔴 两格由装配层 `wireRtgiDynamicTlas` **相邻两行**从同一个 bool 写，全仓只有那一个判据点；
+	 * 别处再写第三份（读配置 / 再挂个 ctx）就是给"门开着而没人扫"或"扫了而没人消费"留口子。
+	 */
+	bool refitActive = false;
+	/**
+	 * 「**实时**建进 TLAS 的那一份世界矩阵」的只读视图（refit 生效时由装配层指向
+	 * `RtAssembly::tlasWorldMatrices()`；关 = nullptr ⟹ 对账退回读上面那份装配期拷贝）。
+	 *
+	 * 存在的理由：`worldBySlot` 是装配期拷的一份副本，而 refit 之后 TLAS 里已经是**当帧**那一份
+	 * ⟹ 对账必须读实时值，否则比的是"上一帧的 TLAS vs 本帧的光栅"，spin 开时残差恒非零、
+	 * 那条 WARN 永远消不掉（而它正是逐帧 refit 这一刀的主判据）。
+	 * 🔴 仍然只读装配表本体、不在本模块重算一遍：决定 B 的红线是"比 TLAS 里**实际有的**那一份"，
+	 * 不是"装配层打算写的那一份"。
+	 *
+	 * 🔴 **生命周期契约两条**（缺一条就是悬空指针，而它不报错、只在被读时给出错的矩阵）：
+	 *  ① 指向的 `RtAssembly` 必须比本 registry 活得久（装配层声明序保证，AGENTS 生命周期红线）；
+	 *  ② 所指 vector 在 refit 期间**只许原地覆盖、不许换存储**——这条由
+	 *     `RtAssembly::updateTlasInstances` 第 ④ 步的"逐格赋值、不 clear 不 reserve"结构性保证，
+	 *     而实例集合校验保证尺寸恒等。改那一处的人必须同时回来看这条。
+	 */
+	const std::vector<glm::mat4>* liveWorld = nullptr;
 };
 
 /**

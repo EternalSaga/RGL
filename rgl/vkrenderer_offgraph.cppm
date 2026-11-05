@@ -23,6 +23,7 @@ module vk_renderer:offgraph;
  */
 
 import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :offgraph_declare;  // 五个申报名常量 + reportOffGraphViolation（申报面机制分区，B1）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -40,6 +41,7 @@ import izb_shadow;
 import evssm_shadow;
 import fsr_upscaler;
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（帧首图外 compute）
+import rt_assembly;            // RTGI 逐帧 refit：updateTlasInstances / recordTlasBuild
 import pass_vocabulary;  // kTonemapState（批 14.5 FSR 认 tonemap pass）
 import taa_jitter;        // contentShiftPx（批 14.5 第七批：申报给 FSR 的是内容位移，非投影注入量）
 
@@ -47,23 +49,6 @@ namespace RGL {
 
 namespace {
 
-/**
- * 四个图外工作的**申报名**（批次 B1）。
- *
- * 申报表（`Renderer::offGraphWorkDecls`）与四个 `offGraphEnter` 调用点共用这批常量：
- * 名字一旦两处各写一份字面量，拼错的那一份会退化成「未申报」运行期报错，
- * 而不是编译期或启动期发现。
- */
-constexpr std::string_view kWorkMeshletCull = "meshlet_cull";
-constexpr std::string_view kWorkIzbMask = "izb_mask";
-constexpr std::string_view kWorkEvssmMoments = "evssm_moments";
-constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";
-
-/** 违规出声（A 档口径：只点名不改行为，交付路径命令流逐位不变）。 */
-void reportOffGraphViolation(const Error& err) {
-	if (auto* lg = RLLogger::getInstance())
-		lg->error("{}", err.describe());  // describe() 自带 [Code] 前缀，消息本体已含归因
-}
 
 /**
  * extent 漂移 → **退役**（B2-4③′ 债-124；ensureOffscreenAttachments 的判据本体）。
@@ -493,6 +478,29 @@ void Renderer::recordMeshletCullDispatch(vk::raii::CommandBuffer& cmd, const Fra
 	profilerAddCommands(7);
 }
 
+// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`；位置契约三条 → vkrenderer.cppm 声明注释）。
+// 门关 = 恒 nullptr ⟹ 一次指针判空、**零命令零分配**（逐位不变的构造性保证，口径逐字照上面那条）。
+void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+	uint32_t frameSlot) {
+	if (tlasRefit == nullptr)
+		return;
+	// zone = 本通路自身成本的量具（CPU 半边 = 排布 + 直写 + flush + 一次 VMA 判断；GPU 半边只是
+	// 录制，不含构建执行）。口径同 faultPollTick：帧墙钟分辨不出的 µs 级成本，只有逐 zone 列量得动。
+	auto z = zone("drawFrame.tlasRefit");
+	offGraphEnter(kWorkTlasRefit);
+	// 🔴 CPU 半边**先**跑，且失败时必须一条 barrier 都不发：发射账的门位是「refit 在场」，
+	// 若先发了 barrier 再发现这一帧根本不能 refit，帧末读数就是"同步做够了而构建没做"——
+	// 那正好把根因（集合变了 / 分配失败，消息在下一条 error 里）盖成一个假的漏同步。
+	if (auto updated = tlasRefit->updateTlasInstances(list.rtgiTlasInstances, frameSlot); !updated) {
+		reportOffGraphViolation(updated.error());  // 根因（可归因消息）
+		return;                                    // 症状由帧末发射账一起出声
+	}
+	tlasRefit->recordTlasBuild(cmd, frameSlot, offGraphSync);
+	// vkcmd.count 口径：3 条 pipelineBarrier2（①②③，一条边一条命令）+ 1 条
+	// buildAccelerationStructuresKHR = 4。改 RtAssembly::recordTlasBuild 的命令流必须同步改这里。
+	profilerAddCommands(4);
+}
+
 // 批 11.6d-2：EVSSM sandwich（与 izbLightPassPre 同位；门空早退 = 零命令）。
 void Renderer::evssmLightPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass) {
 	if (!evssmShadow || pass.kind != RgPassKind::drawLight || pass.state != "light")
@@ -681,144 +689,6 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		}
 	}
 	return {};
-}
-// ── 批次 B1：图外工作申报面接线（定案 → docs/compute_调研.md §6 D1；批次与判据 → §7）──
-
-std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls() {
-	// 顺序 = 帧末门位数组的顺序（offGraphEndFrame），项数 = kOffGraphWorkCount（构造期核对）。
-	// 锚点用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
-	// 而原先写在 C++ 里的字符串比较会静默失配（判据 = 启动期 throw，不是画面悄悄不对）。
-	// 🔴 三条 beforePass 全部标了 mayBeAbsent（债-128：申报集不随图形态缩小——无光照的自定义图
-	// 没有 drawLight "light"（内建 forward 图曾是其生产者，刀②.2 已删），blit 上屏的自定义图没有
-	// tonemap），meshlet_cull 挂帧首段恒可解析（且
-	// framePrologue + mayBeAbsent 被 build 拒）。容忍仍是**逐条显式**：每条自带理由与兜底
-	// （见各条注释），新申报默认必须命中 ⟹「state 改名 = 装配错」的启动期护栏对所有未标
-	// 项活着（单元红点 = tests 债-128 段 ④；扩到第四条的读数 → §7.21 M-d/M-e）。
-	return {
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkMeshletCull},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkIzbMask},
-			// 债-128：自定义图可以没有 drawLight "light" ⟹ 锚点**可缺席**（= 本图不可调度）。
-			// 「izb 在无 light pass 的图上被静默打开」不会发生：gate_lint 门名 `izb` 的启动期 error
-			// 拦配置（配了却必然无效），izbPreFrame 的非 deferred 早退保证 izbShadow 恒空
-			// = 门恒关 = 帧末对账不响。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState},
-				.mayBeAbsent = true,
-			},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkEvssmMoments},
-			// 债-128：同 izb_mask（gate_lint 门名 `mode` 的 evssm 规则 + evssmPreFrame 的
-			// deferred 判据保证无 light pass 的图上 evssmShadow 恒空）。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState},
-				.mayBeAbsent = true,
-			},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkFsrUpscale},
-			// 债-128 第二刀：无 tonemap pass 的图（原 offscreen 内建图，2026-10-18 刀①已删，
-			// 该形态现仅自定义 blit 上屏图可写）⟹ FSR 在该图本无落点。**拿什么换了什么**：
-			// 换掉的 = 本条申报「锚点命中 0 = 启动期 throw」；换回的 = 该形态能起跑（带 tonemap
-			// pass 的图——如原 forward 图形态，其本体已随刀②.2 删除——该形态下本条**仍可调度**，
-			// 单测钉住）。残余风险（输入齐备却没有
-			// tonemap pass）不静默，三条兜底：
-			// ① kTonemapState 是编译期常量——状态名改名走编译，不是运行期静默改名；
-			// ② computeFsrUsable（main_scene）启动期 warn 点名原因位（velocityDecorated /
-			//    shader16 / 输入齐备），输入不齐 = 不构造 fsr = 门恒关（Renderer::initFsr
-			//    是同一判据的另一半，不一致即抛）；
-			// ③ 输入齐备**且**无 tonemap pass = 门开而无锚点 ⟹ 帧末对账每帧点名
-			//    「门开着却整帧没录 = 静默旁路」——响亮的位置从启动期挪到帧末，归因不变。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kTonemapState},
-				.mayBeAbsent = true,
-			},
-		},
-	};
-}
-
-void Renderer::offGraphEnter(std::string_view name) {
-	if (auto r = offGraph.enter(name); !r)
-		reportOffGraphViolation(r.error());
-}
-
-// 门位规则（B2-5 起按名字问；每条都必须关于**门与输入**，不许写成「刚才 enter 过没有」
-// ——后者让覆盖对账自证。名字常量与 offGraphWorkDecls 同源，不写字面量）。
-std::optional<bool> Renderer::offGraphGateActive(
-	std::string_view name, const FrameDrawList& /*list*/) {
-	if (name == kWorkMeshletCull)
-		return meshletCull != nullptr;
-	if (name == kWorkIzbMask)
-		return izbShadow != nullptr;
-	if (name == kWorkEvssmMoments)
-		return evssmShadow != nullptr;
-	if (name == kWorkFsrUpscale)
-		return fsr != nullptr && fsrInputs().has_value();
-	// 在册却没有规则 = 申报表加了项而门位没跟上。返回 nullopt 让调用方出声：
-	// 原先的 `std::array<bool, N>` 形态下这种漏法是**编译不过**（长度不符），改成
-	// 按名求值后必须留一条运行期的等价护栏，否则「新增图外工作静默不参与对账」复活。
-	return std::nullopt;
-}
-
-void Renderer::offGraphEndFrame(const FrameDrawList& list) {
-	offGraph.advanceTo(offGraph.frameEndPhase());
-	// 门位在**帧末**求值：IZB / EVSSM 是首帧 drawFrame 内懒构造（izbPreFrame / evssmPreFrame
-	// 在 pass 循环之前），帧首求值会把它们误判成「不该发生」。
-	// 位序 = 在册表的**在场投影**（与 OffGraphSchedule::build 的输入同一个表达式，
-	// 两处各写一份就会漂 ⟹ checkCoverage 的「同序同长」要求靠同源而不是靠自觉）。
-	std::array<bool, kOffGraphWorkCount> gate{};
-	size_t gateCount = 0;
-	bool missingGateRule = false;
-	for (const auto& decl : offGraphWorks.activeDecls()) {
-		if (const auto g = offGraphGateActive(decl.name, list); g)
-			gate[gateCount++] = *g;
-		else {
-			missingGateRule = true;
-			reportOffGraphViolation(Error{ErrorCode::RenderGraphInvalid, fmt::format(
-				"off-graph contract: 在册申报 '{}' 没有门位规则（offGraphGateActive 少一条）"
-				"——只挂号不加门位 = 这一项静默不参与覆盖对账，比不挂号更糟", decl.name)});
-		}
-	}
-	if (!missingGateRule)
-		if (auto r = offGraph.checkCoverage(
-			    std::span<const bool>{gate.data(), gateCount}); !r)
-			reportOffGraphViolation(r.error());
-	// 批次 B1b：图外**同步边**的帧末对账（实发次数 vs 应发次数）。与上面那条独立出声——
-	// 一个查「工作项有没有在挂点录」，一个查「barrier 有没有发够」，两件事的修复位置不同。
-	const bool izbOn = izbShadow != nullptr;
-	const bool cullOn = cullDriver.gpuPassRuns();
-	const std::array<bool, kSyncGateCount> syncActive{
-		evssmShadow != nullptr,
-		izbOn,
-		// 门之间不独立（dump ⊂ izb、mask 段 ⊂ izb）：不带上 `izbOn`，运行中途关掉 IZB 会让
-		// 这两道门按**配置/场景**算成开、而 barrier 一条没发 ⟹ 假阳性（§7.5 第 1 条）。
-		izbOn && izbDumpDue(),
-		// mask pass 的门 = shadow0 段非空。**重算段跨度**而不是记「刚才调过 beginMaskPass 没有」：
-		// 后者让这条断言自证（段真被跳过时它也"没调过"，两边一起消失 = 什么都测不到）。
-		izbOn && !segmentSpan(shadowDrawSource(0), list).empty(),
-		// cull 数据通路的门 = 本档真的录 + 提交 cull CB（`cpu` 档 = false ⟹ 一条边都不该发）。
-		// 判据是**档**而不是「刚才录过没有」，理由同上一条。
-		cullOn,
-		// 扇出边挂**子门**（cullFanout ⊂ cull）：带父门的理由与 izbOn 那两条完全相同。
-		cullOn && cullDriver.fanoutRuns(),
-		// 逐簇剔除的门 = 服务在场 **且** 有剔除项。两个半边都是"门与输入"而不是"刚才录过没有"：
-		// 前者是装配期事实（门关 = 恒 nullptr），后者是 uploadItems 的产物（空表 = recordDispatch
-		// 第一行早退 = 零命令）。少掉后半边会让"注册了服务但一个剔除项都没有"的档帧末假阳性。
-		// 🔴 四条边全挂这一道门，scene data 那条**不另挂子门**，理由见 RgSyncGate::meshlet 注释。
-		meshletCull != nullptr && meshletCull->itemCount() > 0,
-	};
-	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
-		reportOffGraphViolation(r.error());
 }
 
 std::optional<Renderer::FsrInputs> Renderer::fsrInputs() {

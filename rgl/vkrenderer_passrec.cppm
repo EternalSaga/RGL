@@ -602,6 +602,12 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// ③ 门关 = meshletCull 恒 nullptr ⟹ 一次指针判空、**零新命令**（逐位不变的构造性保证）。
 	recordMeshletCullDispatch(cmd, list);
 
+	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，定义在 :offgraph）。与上一条**同相位**，多两条
+	// 自己的硬约束：① 必须在 `rtgi_trace`（pass 循环内的 compute pass）之前——它追的就是本帧这次
+	// 构建的结果；② 必须在 `recordFixedDataPath` 之后（barrier 的 eHost stage 不能在 pass 内）。
+	// 门关 = tlasRefit 恒 nullptr ⟹ 一次指针判空、零新命令（逐位不变的构造性保证）。
+	recordTlasUpdate(cmd, list, frameSlot);
+
 	// 11.3-1d IZB 帧首段（dump 收割 + 门控构造/重建；门关 = 一次布尔判断）
 	// 批 9.5：两个图外帧首段各自成 zone（drawFrame.izbPre / drawFrame.evssmPre）
 	izbPreFrame();

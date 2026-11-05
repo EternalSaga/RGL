@@ -11,6 +11,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import vkerror;
+import offgraph_sync;  // RgSyncUsage（emitBuildBarrier 的 dst 原子；import 不传递，本分区要自己写）
 import VmaRaii;
 import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现成路）
 import vk_device;
@@ -186,9 +187,7 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 		// scratch 复用的写-写保护（`accelstructures.adoc` [[acceleration-structure-scratch]]：scratch
 		// 访问须用 AS_BUILD 阶段 + READ|WRITE 同步）。dst 缺 WRITE 就是放过一次 scratch 竞争，而它
 		// 只在"下一次构建读到上一次的中间数据"时表现为随机坏 AS——VVL 报不出来。
-		emitBuildBarrier(cmd, vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
-			vk::AccessFlagBits2::eAccelerationStructureReadKHR
-				| vk::AccessFlagBits2::eAccelerationStructureWriteKHR);
+		emitBuildBarrier(cmd, RgSyncUsage::asBuildReadWrite);
 
 		self.backingBytes += sizes.accelerationStructureSize;
 		self.entries.push_back(std::move(*entry));
@@ -213,8 +212,7 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 			// 最后一条 barrier：AS 内容对后续 shader 可见。放在**全部构建之后**补一条，而不是逐条
 			// 构建各带一个 COMPUTE_SHADER dst——录制时并不知道哪一条是最后一条，而一条全局 barrier
 			// 覆盖此前所有构建，语义严格更强。
-			emitBuildBarrier(*self.cmd, vk::PipelineStageFlagBits2::eComputeShader,
-				vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+			emitBuildBarrier(*self.cmd, RgSyncUsage::computeReadAs);
 			self.cmd->end();
 		} catch (const vk::SystemError& e) {
 			return std::unexpected(Error{ErrorCode::VulkanError,

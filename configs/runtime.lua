@@ -360,6 +360,18 @@ return {
         -- 有意义；静态收敛态两者逐位相同（len ≫ trustLen）。A/B 量具 `imgqa rtgi-motion` 用
         -- 它做对照臂（`--config-b` 的副本写 false）。
         history_fix = true,
+        -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
+        -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，
+        -- 于是 `spin` / 任何写进 `Transform` 的动画都能被**射线**看到，而不只是被光栅看到。
+        -- ⚠ 只还「实例矩阵逐帧跟住场景」那一格：**没还**「RT 原点随相机走」——`rtOrigin` 全程不变
+        --   （烘焙 / 网格 / 天空表都在那个空间）。剩余边界 → `RtAssembly::rtOrigin()` 注释。
+        -- 为什么默认关：出厂 spin 关 ⟹ 每帧 refit 结果与启动那次逐位相同，纯属白付一次 AS 重建。
+        -- 门关 = `Renderer::tlasRefit` 恒 nullptr ⟹ 零命令零分配（四枚截图锚逐位不变的前提）。
+        -- 🔴 本门**蕴含** `enabled`（要那枚 TLAS 在）**且** `realtime`（否则没有任何逐帧射线消费者，
+        -- refit 白做）；不满足 = **启动期硬失败并点名缺哪一枚**，不静默回落（回落 = "动态到底生效
+        -- 没有"无从判断，而本门的判据正是 TLAS/光栅对账的 WARN 从有到无）。
+        -- 判据与读数 → `docs/rtgi批2_场景TLAS.md`；全文 → runtime_config.cppm `rtgiDynamicTlas`。
+        dynamic_tlas = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

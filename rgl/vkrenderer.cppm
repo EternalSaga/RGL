@@ -36,6 +36,7 @@ import offgraph_sync;      // 批次 B1b：图外同步发射账（barrier 由 u
 import dynamic_render_graph;  // B2-4③′（D5 第一刀）：脏驱动的图派生件（安全点重编译 + 按名结转）
 import pending_evictions;     // B2-4③′ 债-124：RT 退役台账（frames-in-flight 到期销毁）
 import meshlet_shadow_args;   // ★M-1b：真 MDI 行表载体（upload + 间接 buffer，装配后挂裸指针）
+import rt_assembly;            // RTGI 动态 TLAS：RtAssembly（逐帧 refit 的服务，装配后挂裸指针）
 import mdi_rows;              // ★M-1b：kMdiShadowRowStride（drawMeshTasksIndirectEXT 的 stride 唯一真相源）
 import compute_registry;      // compute pass 档第一刀：图内 compute 节点的**节点体**注册表（main 先于 Renderer 构造）
 
@@ -292,6 +293,22 @@ export class Renderer {
 	void setMeshletShadowArgsService(MeshletShadowArgsService* service) {
 		mdiShadowArgs = service;
 	}
+
+	/**
+	 * RTGI **逐帧 refit TLAS** 服务（门 `rtgi.dynamic_tlas`；main 在 `assembleBackEnd` 之后挂，
+	 * 同 setMeshletCullService 的「装配后挂」惯例；所有权在装配层的 `RtAssembly`，本类只持裸指针）。
+	 *
+	 * 🔴 nullptr（默认 = 门关 / 未装配）⟹ 帧首**一条命令都不发、一块显存都不分配**（连实例数组的
+	 * 第二帧槽 buffer 都不建）。"门关逐位不变"的构造性保证在这里：判据是**有没有这个指针**，
+	 * 逐字照 `setMeshletCullService` 的口径。
+	 *
+	 * 🔴 本指针是**执行器侧**的门位。采集侧（`mirrorObjectTables` 要不要每帧现扫实例描述）读不到它
+	 * （ECS 规范 4：渲染 system 不认识执行器），读的是 registry ctx 里 `RtgiTlasSnapshot::refitActive`
+	 * ——两格由装配层 `wireRtgiDynamicTlas` **相邻两行**从同一个 bool 写，全仓只有那一个判据点。
+	 * 别处再写第三份（直接读配置 / 再挂个 ctx）就是给"门开着而没人扫"或"扫了而没人消费"留口子。
+	 * @param assembly 装配表（nullptr = 门关）
+	 */
+	void setTlasRefitService(RtAssembly* assembly) { tlasRefit = assembly; }
 
 	/**
 	 * device-lost 时 dump 阴影 MDI 条目**全部** heap 槽的内容（债-140 夜间批）。
@@ -687,6 +704,23 @@ export class Renderer {
 	 * @param list 每帧绘制列表（cullInput.planes = 与 CPU 剔除同源同值的视锥 6 面）
 	 */
 	void recordMeshletCullDispatch(vk::raii::CommandBuffer& cmd, const FrameDrawList& list);
+	/**
+	 * RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`；定义在 :offgraph）。
+	 *
+	 * 位置契约 = 与 `recordMeshletCullDispatch` **同相位**（帧首段、heap 已绑定、pass 循环之前、
+	 * 任何 render pass 之外）——🔴 必须在 `rtgi_trace` 之前：那条 compute pass 追的就是本帧这次
+	 * 构建的结果，排在它后面就是"这一帧追的是上一帧的世界"，而画面照样是满的（慢一帧的 GI 在
+	 * 时域累积里会被当成合法历史，比黑屏难发现一个量级）。
+	 *
+	 * 门关 = `tlasRefit` 恒 nullptr ⟹ 本函数一次指针判空、**零命令零分配**（逐字照
+	 * `recordMeshletCullDispatch` 的口径；四枚截图锚的前提）。
+	 *
+	 * @param cmd 本帧主命令缓冲（录制期）
+	 * @param list 每帧绘制列表（`rtgiTlasInstances` = 本帧实例描述，由帧循环侧现扫填好）
+	 * @param frameSlot 帧槽（`session.currentFrameSlot()`——实例数组与 scratch 都按它分块）
+	 */
+	void recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+		uint32_t frameSlot);
 	// ── 批次 B1：图外工作申报面（定案与批次 → `docs/compute_调研.md` §6/§7）──────────
 	/**
 	 * 图外工作申报表（**唯一真相源**，实现在 `:offgraph`）。
@@ -783,7 +817,7 @@ export class Renderer {
 	 *
 	 * 三处之一改动而另两处没跟上 ⟹ 构造期 throw（不是每帧一条 error，也不是静默漏对账）。
 	 */
-	static constexpr uint32_t kOffGraphWorkCount = 4;
+	static constexpr uint32_t kOffGraphWorkCount = 5;
 	/**
 	 * 相位表（构造期对着**编译图**建，锚点解析不到即 throw）。
 	 *
@@ -950,6 +984,11 @@ export class Renderer {
 	// 装配层 meshletAssembly，声明序先于本类 = 长寿契约同族）。⚠ 非生效档判据（出厂态也
 	// 挂得上）；生效判据唯一 = FrameDrawList::mdiSegments 非空（prepareMdiShadowRows 首行）。
 	MeshletShadowArgsService* mdiShadowArgs = nullptr;
+	// RTGI 逐帧 refit 的装配表（setTlasRefitService 装配；**门关 = 恒 nullptr，帧首零命令零分配**，
+	// 同 meshletCull 的「装配后挂裸指针」惯例）。所有权在装配层（main 的 `RtAssembly rtAssembly`，
+	// 声明序在 backEnd 之前 = 析构序在其后，AGENTS 生命周期红线：它持有 TLAS 句柄，而描述符里
+	// 烘着它的设备地址，比 Renderer 先毁 = 帧循环读到已销毁的 AS）。
+	RtAssembly* tlasRefit = nullptr;
 	// edS3：depth clip enable 动态状态能力门 + 四段 RenderState 值集合 + 状态名解析
 	//（Phase 10 批次 0 手术 1：状态表迁出至 StateKit——pass.state 词表与状态值的唯一
 	// 持有者；Phase 10 阴影新增状态集中改该模块一处）

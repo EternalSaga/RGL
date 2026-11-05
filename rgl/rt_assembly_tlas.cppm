@@ -11,6 +11,7 @@ import rlstd;
 import rlvk;
 import rllogger;
 import vkerror;
+import offgraph_sync;  // OffGraphSync / RgSyncEdgeId：逐帧 refit 的三条 barrier 走发射账
 import VmaRaii;
 import vulkan_utils;  // submitCmdBufferAndWait（启动期一次性提交的现成路）
 import vk_device;
@@ -25,13 +26,6 @@ import timing_util;  // steadyNowNs / toMs（汇总行的耗时口径）
 namespace RGL {
 
 namespace {
-
-/**
- * TLAS 实例数组基址的对齐要求（`VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-03715`：
- * `arrayOfPointers == FALSE` 时 `instances.data.deviceAddress` 须 16B 对齐）。
- * VMA 的 buffer 基址实测只落 64/128 ⟹ 天然满足，本常数只用于**核对**（不 alignUp，理由见调用点）。
- */
-constexpr vk::DeviceSize kInstancesAddressAlignment = 16;
 
 /**
  * TLAS 的几何描述：唯一一枚"几何"就是**实例数组本身**（`geometryType` 必须是 `eInstances`：
@@ -107,40 +101,56 @@ void fillInstance(const TlasPlacedInstance& placed, vk::AccelerationStructureIns
 }
 
 /**
- * 分配实例数组 buffer 并把排布好的实例 **CPU 直写**进去（`buildTlas` 的第 ③ 步）。
+ * 分配 TLAS 实例数组 buffer（host-visible + 常驻映射），并**核对**它的设备地址。
  *
- * 单独成函数的判据 = 它有完整的输入输出（排布结果 → 一块写好内容、地址已核对的 buffer），
- * 失败出口也自成一类（分配失败 / 地址为 0 / 对齐不符 / 映射为空），与"构建失败"不是同一格。
+ * 单独成函数的判据 = 它有完整的输入输出（字节数 → 一块地址可用、已映射的 buffer），失败出口也
+ * 自成一类（分配失败 / 地址为 0 / 对齐不符 / 映射为空），与"构建失败"不是同一格。
+ * 🔴 启动那次与逐帧 refit 的惰性分配**共用这一处**——两条路核对的是同一条 VUID，两份字面量迟早漂。
  *
  * @param device 逻辑设备
  * @param resources 资源层（分配器）
- * @param placed 排布好的实例（下标 = objectSlot）
- * @return 写好内容的 buffer（设备地址 = `instances.data.deviceAddress`；调用方持有到析构）
+ * @param bytes 字节数（= 64B × 实例数）
+ * @param what 出错消息里的身份（"TLAS 实例数组" / "TLAS refit 实例数组"；静态存活）
+ * @return 已映射的 buffer；Error = 上述四类之一
  */
-std::expected<VmaBuffer, Error> writeInstanceBuffer(const vk::raii::Device& device,
-	RGL::Resources& resources, std::span<const TlasPlacedInstance> placed) {
-	const vk::DeviceSize bytes = sizeof(vk::AccelerationStructureInstanceKHR) * placed.size();
+std::expected<VmaBuffer, Error> allocateInstanceBuffer(const vk::raii::Device& device,
+	RGL::Resources& resources, vk::DeviceSize bytes, std::string_view what) {
 	auto buffer = allocateHostMappedBuffer(device, resources, bytes, "rt_assembly/tlas_instances");
 	if (!buffer)
-		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-			"rtgi: TLAS 实例数组分配失败（{} 字节 / {} 实例）", bytes, placed.size())});
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			fmt::format("rtgi: {} 分配失败（{} 字节）", what, bytes)});
 	const auto base = buffer->getDeviceAddress();
 	if (base == 0u)
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			"rtgi: TLAS 实例数组设备地址为 0（buffer 没带 eShaderDeviceAddress）"});
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: {} 设备地址为 0（buffer 没带 eShaderDeviceAddress）", what)});
 	// 16B 对齐（VUID-…-pInfos-03715）：这里只**核对**、不 alignUp——把地址挪走会让 CPU 侧写进去的那份
 	// 与 GPU 读的那份对不上（实例数组是"直写"，不像 scratch 只是构建器的临时工）。
 	if ((base % kInstancesAddressAlignment) != 0u)
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-			"rtgi: TLAS 实例数组基址 {:#x} 不是 {} 的倍数（VUID-…-pInfos-03715）",
-			base, kInstancesAddressAlignment)});
-	auto* dst = static_cast<vk::AccelerationStructureInstanceKHR*>(buffer->getMappedData());
+			"rtgi: {} 基址 {:#x} 不是 {} 的倍数（VUID-…-pInfos-03715）", what, base,
+			kInstancesAddressAlignment)});
+	return std::move(*buffer);
+}
+
+/**
+ * 把排布好的实例 **CPU 直写**进一块实例数组并 flush（启动那次与逐帧 refit 共用）。
+ *
+ * 🔴 写的是**整块**（下标 = objectSlot = 数组下标），所以调用方必须保证 `placed.size()` 与 buffer
+ * 尺寸同源——本模块里这条由"所有帧槽都用 `instanceBytes` 分配"保证，而 `updateTlasInstances` 的
+ * 集合校验保证逐帧的 `placed.size()` 与启动相同。
+ *
+ * @param buffer 目标（`allocateInstanceBuffer` 的产物）
+ * @param placed 排布好的实例（下标 = objectSlot）
+ */
+void writeInstances(VmaBuffer& buffer, std::span<const TlasPlacedInstance> placed) {
+	auto* dst = static_cast<vk::AccelerationStructureInstanceKHR*>(buffer.getMappedData());
 	for (size_t slot = 0; slot < placed.size(); ++slot)
 		fillInstance(placed[slot], dst[slot]);
 	// 映射内存**不保证** host-coherent（独显无 large-BAR 时 CPU_TO_GPU 落在非 coherent 系统内存）；
 	// coherent 上这次调用是 VMA 内部的提前返回，代价为零。完整理由 → meshlet_geometry_impl 第 3 条。
-	vmaFlushAllocation(buffer->allocatorBlock->handle, buffer->allocation, 0, bytes);
-	return std::move(*buffer);
+	// 🔴 逐帧 refit 每帧都要这一次：它不是"分配时才需要的收尾"，而是 host 写进入队列执行序的那一步。
+	vmaFlushAllocation(buffer.allocatorBlock->handle, buffer.allocation, 0,
+		sizeof(vk::AccelerationStructureInstanceKHR) * placed.size());
 }
 
 }  // namespace（TLAS 流私有 helper：只 buildTlas 用，留匿名 namespace = TU 内部链接）
@@ -175,10 +185,12 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		if (!placed)
 			return std::unexpected(std::move(placed).error());
 		// ③ 实例数组：host-visible buffer + CPU 直写（无 staging，先例 meshlet_geometry）。
-		// 分配 / 地址核对 / 逐格填 / flush 收在 `writeInstanceBuffer`——它有自己的失败出口类。
-		auto buffer = writeInstanceBuffer(self.device.getDevice(), self.resources, *placed);
+		// 分配（含地址核对）与写入拆成两步，是为了让逐帧 refit 的惰性分配复用**同一处**核对。
+		auto buffer = allocateInstanceBuffer(self.device.getDevice(), self.resources,
+			sizeof(vk::AccelerationStructureInstanceKHR) * placed->size(), "TLAS 实例数组");
 		if (!buffer)
 			return std::unexpected(std::move(buffer).error());
+		writeInstances(*buffer, *placed);
 		const auto base = buffer->getDeviceAddress();
 		// ④ 尺寸先查（与 BLAS 同一条路），scratch 复用那块倍增的（不新建：批 1 撞出的 256 对齐
 		//    缺陷就是"每次新建 + 恰好对齐"掩盖出来的，见 queryAsProperties）。
@@ -210,9 +222,9 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		cmd.buildAccelerationStructuresKHR(info, ranges);
 		// 🔴 dst 阶段**不能**写 RAY_TRACING_SHADER_BIT_KHR：`VUID-VkMemoryBarrier2-dstStageMask-07946`
 		// 要 `rayTracingPipeline` 特性，而本路线只开 ray **query**（拍板⑤）——ray query 在调用它的
-		// 那个 compute shader 里执行，所以正确写法就是 compute 阶段（与 `emitBuildBarrier` 同结论）。
-		emitBuildBarrier(cmd, vk::PipelineStageFlagBits2::eComputeShader,
-			vk::AccessFlagBits2::eAccelerationStructureReadKHR);
+		// 那个 compute shader 里执行，所以正确写法就是 compute 阶段（原子 `computeReadAs` 的注释里
+		// 记了它合法靠 `-03927` 里"rayQuery 启用时任意 *_SHADER_BIT 皆可"那一句）。
+		emitBuildBarrier(cmd, RgSyncUsage::computeReadAs);
 		cmd.end();
 		if (auto submitted = submitCmdBufferAndWait(self.device.getDevice(), cmd,
 			self.device.getGraphicsQueue(), "rtgi", "tlas"); !submitted)
@@ -222,9 +234,17 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		// ⑥ 记账 + 对账表。🔴 对账读的是**真正建进 TLAS 的那一份**（从 placed 取，不从入参取）——
 		// 否则决定 B 比的是"装配层打算写的"与"光栅实际用的"，而 TLAS 里到底有什么没人看过。
 		self.tlas = std::move(*entry);
-		self.instanceBuffer = std::move(*buffer);
+		// 🔴 启动那次建的就是**帧槽 0** 那块实例数组：refit 从帧槽 1 起才惰性分配其余块，所以门关
+		// （从不 refit）时显存账与改动前逐字节相同（多出来的那份只在门开的第 2 帧才出现）。
+		self.instanceBuffers[0] = std::move(*buffer);
 		self.instanceBytes = sizeof(vk::AccelerationStructureInstanceKHR) * placed->size();
 		self.tlasBackingBytes = sizes.accelerationStructureSize;
+		// refit 的两份基准：scratch 尺寸（照它分配，不再查第二次尺寸）+ 逐槽资产号
+		// （`checkTlasInstanceSetStable` 的比对基准）。
+		self.tlasScratchBytes = sizes.buildScratchSize;
+		self.tlasAssetBySlot.assign(placed->size(), 0u);
+		for (const auto& desc : instances)
+			self.tlasAssetBySlot[desc.objectSlot] = desc.assetId;
 		// 🔴 RT 原点与实例矩阵同一次成功构建落地：两者必须来自同一个 `origin`，否则消费者
 		// 减的是另一个数（射线与几何差一个平移，画面照样"看着像对的"）。
 		self.rtOrigin = origin;
@@ -273,10 +293,106 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 	}
 }
 
+/**
+ * 逐帧 refit 的 **CPU 半边**（门 `rtgi.dynamic_tlas`）。四步：准入契约 → 集合校验 → 排布 +
+ * 惰性备槽 → CPU 直写 + flush → 刷新对账表。**一个命令都不发。**
+ *
+ * 🔴 排布复用启动那**同一个** `placeTlasInstances` 与同一条 `toRelative(·, rtOrigin)`：本刀不换
+ * RT 原点（烘焙 / 网格 / 天空表全在那个空间），而"每帧那份减的是哪个原点"若散在调用点，
+ * 就又是"减了两次原点"那一族静默错的入口。
+ */
+std::expected<void, Error> RtAssembly::updateTlasInstances(
+	std::span<const TlasInstanceDesc> instances, uint32_t frameSlot) {
+	auto& self = *impl;
+	if (auto contract = self.checkTlasRefitContract(frameSlot); !contract)
+		return std::unexpected(std::move(contract).error());
+	// ① 集合校验放在排布**之前**：排布也会拒重复/空洞，但它给的消息说的是"启动时"的事实，
+	//    而这里要归因的是"本帧与启动不同"——两句话指向完全不同的修复位置（前者查装配次序，
+	//    后者查场景里到底多了什么实体）。
+	if (auto stable = checkTlasInstanceSetStable(instances, self.tlasAssetBySlot); !stable)
+		return std::unexpected(std::move(stable).error());
+	// ② 排布（决定 A + 减 RT 原点）。集合已确认与启动相同，故三条拒绝这里理论上都不会响，
+	//    但**不许**因此跳过——它是"同一处排布"这个前提本身，绕过它才是真风险。
+	auto placed = placeTlasInstances(instances, self.blasAddresses, self.rtOrigin);
+	if (!placed)
+		return std::unexpected(std::move(placed).error());
+	if (auto ready = self.ensureRefitSlot(frameSlot); !ready)
+		return std::unexpected(std::move(ready).error());
+	// ③ CPU 直写 + flush：本函数唯一的设备侧动作，而它仍然**不是命令**（映射内存写 + 一次 cache
+	//    下刷）。可见性由调用方随后发的 `tlasInstancesHostToBuild` 那条 barrier 负责。
+	writeInstances(*self.instanceBuffers[frameSlot], *placed);
+	// ④ 把排布结果**暂存**，等 GPU 半边录完构建命令再提交进 `tlasWorldBySlot`。
+	//    🔴 不在这里直接刷那张表：那一刻设备上的 TLAS 还没重建，刷了就等于把对账的判据从
+	//    "TLAS 里实际有什么"降级成"我打算写什么"（决定 B 防的正是这个；实测变异 M-A 的教训）。
+	self.stagedWorldBySlot.resize(placed->size());
+	for (size_t slot = 0; slot < placed->size(); ++slot)
+		self.stagedWorldBySlot[slot] = (*placed)[slot].world;
+	self.stagedValid = true;
+	return {};
+}
+
+/**
+ * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
+ * （`mode = eBuild`，理由见接口声明处）。不 submit、不 wait——它录进的是本帧主命令缓冲。
+ *
+ * 命令流 = barrier / barrier / build / barrier（4 条），三条 barrier 全经 `OffGraphSync`
+ * 发射并记账（申报即发射：忘发一条 ⟹ 帧末对账当场红，而不是等一次偶发的坏 TLAS）。
+ */
+void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlot,
+	OffGraphSync& sync) {
+	auto& self = *impl;
+	// 防御性早退：这四样里任何一样缺位，都说明调用点没先跑**同帧槽**的 updateTlasInstances。
+	// 本函数是 void（把可失败性全留在有失败通道的那一半），所以这里出声 + 一条命令都不录；
+	// 帧末发射账会跟着报"门开着却发了 0 次"——那条日志是根因，这条对账是症状，两个都要响。
+	if (!self.tlas || frameSlot >= kTlasFrameSlots || !self.instanceBuffers[frameSlot]
+		|| !self.refitScratch[frameSlot]) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("rtgi: recordTlasBuild 的帧槽 {} 没备好（TLAS={} 实例数组={} scratch={}）"
+				"——本帧**不录** refit；先查同帧槽的 updateTlasInstances 有没有先跑",
+				frameSlot, self.tlas.has_value(), self.instanceBuffers[frameSlot].has_value(),
+				self.refitScratch[frameSlot].has_value());
+		return;
+	}
+	try {
+		// ① host 直写的实例数组 → 构建读它。🔴 必须在 build **之前**，且顺序不能反：反了就是
+		//    "构建读到的可能是上一帧那份矩阵"，而它完全合法、VVL 一声不响，症状是 GI 慢一帧。
+		sync.emit(cmd, RgSyncEdgeId::tlasInstancesHostToBuild);
+		// ② 跨帧的 scratch / dst AS 复用（上一帧那次构建 → 本帧这次）。
+		sync.emit(cmd, RgSyncEdgeId::tlasScratchPriorToBuild);
+		// ③ 构建本体。骨架复用启动那份 `makeTlasBuildInfo`（type / mode / flags / geometryCount
+		//    四个字段一次抄齐）——🔴 不复用而各写一份的后果不是"多几行"，而是**flags 与上次不一致**
+		//    这类静默错：同一枚 dst 反复重建，构建参数就是它的"历史"，两份历史会漂。
+		const auto geom = makeInstancesGeometry(self.instanceBuffers[frameSlot]->getDeviceAddress());
+		auto info = makeTlasBuildInfo(geom);  // mode = eBuild（出处 → 接口声明处那三条理由）
+		info.dstAccelerationStructure = self.tlas->acceleration;  // 🔴 同一句柄，绝不新建
+		info.scratchData.deviceAddress = self.refitScratchAddress[frameSlot];
+		vk::AccelerationStructureBuildRangeInfoKHR range{};
+		range.primitiveCount = static_cast<uint32_t>(self.tlasWorldBySlot.size());  // = 实例个数
+		std::array<vk::AccelerationStructureBuildRangeInfoKHR const*, 1> ranges{&range};
+		cmd.buildAccelerationStructuresKHR(info, ranges);
+		// ④ 建完对 ray query 可见（同一命令缓冲里后面的 `rtgi_trace` 就是消费者）。
+		sync.emit(cmd, RgSyncEdgeId::tlasBuildToCompute);
+		// ⑤ 提交对账表：走到这里才说明"本帧这份矩阵真的被录进了一次构建命令"。
+		//    🔴 **逐格覆盖、不换存储**：`RtgiTlasSnapshot::liveWorld` 指向这张表（对账读它），
+		//    换掉底层 buffer 就是悬空指针。尺寸相同由 `checkTlasInstanceSetStable` 保证
+		//    （集合相同 ⟹ 与启动那次同样稠密同长），这里再兜一道防止哪天上游被改松。
+		if (self.stagedValid && self.stagedWorldBySlot.size() == self.tlasWorldBySlot.size()) {
+			for (size_t slot = 0; slot < self.tlasWorldBySlot.size(); ++slot)
+				self.tlasWorldBySlot[slot] = self.stagedWorldBySlot[slot];
+		}
+		self.stagedValid = false;
+	} catch (const vk::SystemError& e) {
+		// 与 buildBlas / buildTlas 同一条边界契约：raii 入口抛异常就转成可归因的**日志**。
+		// 本函数没有 Error 通道（见声明处），所以这里必须自己出声——静默的"这一帧没 refit"
+		// 与"refit 一切正常"在画面上分不出来。
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("rtgi: 逐帧 refit TLAS 抛异常（帧槽 {}）：{}", frameSlot, e.what());
+	}
+}
+
 uint64_t RtAssembly::tlasDeviceAddress() const {
 	return impl->tlasAddress;
 }
-
 const glm::dvec3& RtAssembly::rtOrigin() const {
 	// 未建 = 零向量（绝对空间），与 toRelative(·, {}) 的恒等语义同形；消费者无条件减它也不会错。
 	return impl->rtOrigin;

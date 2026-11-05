@@ -81,11 +81,12 @@ struct Gates {
 	bool cull = false;
 	bool cullFanout = false;
 	bool meshlet = false;
+	bool tlasRefit = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
-	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet};
+	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -128,6 +129,12 @@ constexpr RgSyncEdgeId kCullEdges[] = {
 constexpr RgSyncEdgeId kMeshletEdges[] = {
 	RgSyncEdgeId::meshletHeapSceneToCompute, RgSyncEdgeId::meshletSceneCopyToCompute,
 	RgSyncEdgeId::meshletVisiblePriorToWrite, RgSyncEdgeId::meshletVisibleWriteToMesh,
+};
+
+/** TLAS 逐帧 refit 的三条边（门 `rtgi.dynamic_tlas`；一次 refit 各发一条）。 */
+constexpr RgSyncEdgeId kTlasRefitEdges[] = {
+	RgSyncEdgeId::tlasInstancesHostToBuild, RgSyncEdgeId::tlasScratchPriorToBuild,
+	RgSyncEdgeId::tlasBuildToCompute,
 };
 
 }  // namespace
@@ -231,9 +238,41 @@ TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模
 		!= syncUsageMasks(RgSyncUsage::priorAccessWideCs).stage);
 	CHECK(syncUsageMasks(RgSyncUsage::priorAccessGfxCsReadWrite).access
 		!= syncUsageMasks(RgSyncUsage::priorAccessWideCs).access);
+	// —— TLAS 逐帧 refit（门 `rtgi.dynamic_tlas`）新增 4 枚 ——
+	// 期望值出处 = `accelstructures.adoc` 的三段 must（scratch / src|dst AS / 其它输入 buffer）
+	// + `VUID-VkMemoryBarrier2-{src,dst}AccessMask-03927/-03928` 的合法搭配，**不是**抄被测码。
+	// 🔴 三条"少一位就错"的对照各自钉住一个静默失效，缺任一条另一条就是摆设：
+	//  · asBuildWrite 与 asBuildReadWrite 差 READ 一位 → 放过 scratch 的 WAR（构建器读自己上次的中间数据）；
+	//  · asBuildInputRead 用 ShaderRead 而**不是** AS_READ → 挡的是一类根本不发生的访问，
+	//    host 写实例数组那条序静默不存在（这是四条里最容易写错、也最不会响的一条）。
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildWrite).stage
+		== Stage::eAccelerationStructureBuildKHR);
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildWrite).access
+		== Acc::eAccelerationStructureWriteKHR);
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildReadWrite).stage
+		== Stage::eAccelerationStructureBuildKHR);
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildReadWrite).access
+		== (Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR));
+	// scratch 那两条的**差别就是 READ 一位**（写成一样就等于没有写前依赖）。
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildWrite).access
+		!= syncUsageMasks(RgSyncUsage::asBuildReadWrite).access);
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildInputRead).stage
+		== Stage::eAccelerationStructureBuildKHR);
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildInputRead).access == Acc::eShaderRead);
+	// 阳性对照：输入档**不许**是 AS_READ（那是"被追的 AS + scratch"那一档，规范分得很清）。
+	CHECK(syncUsageMasks(RgSyncUsage::asBuildInputRead).access
+		!= Acc::eAccelerationStructureReadKHR);
+	// 宽档：ray query 读 AS ⟹ 阶段只能 CS（RAY_TRACING_SHADER 那一位要 rayTracingPipeline 特性，
+	// 本路线只开 ray query）。合法性的正面依据 = `-03927` 里"rayQuery 启用时任意 *_SHADER_BIT 皆可"。
+	CHECK(syncUsageMasks(RgSyncUsage::computeReadAs).stage == Stage::eComputeShader);
+	CHECK(syncUsageMasks(RgSyncUsage::computeReadAs).access
+		== Acc::eAccelerationStructureReadKHR);
+	// 与窄档 computeRead 的**唯一**差别就是 AS_READ/ShaderRead 这一位（同 heap 那两条的口径）。
+	CHECK(syncUsageMasks(RgSyncUsage::computeReadAs).access
+		!= syncUsageMasks(RgSyncUsage::computeRead).access);
 	// 词表规模（守的变异 = 「加/删原子却没动本文件」：数字对不上立刻红，逼后来者为新原子补
 	// 上面那组逐位断言，而不是只往枚举里塞一行就完事）
-	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 20);
+	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 24);
 
 	// 变异 9：词表不养闲原子——每个原子至少被某条边的某一侧用到。加原子而没人用 = 白占一个
 	// "看起来已覆盖"的名额，后面铺客户时会被当成现成的档乱用。
@@ -348,6 +387,24 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::meshletVisibleWriteToMesh, "meshlet_visible_write_to_mesh", buffer,
 			meshlet, Stage::eComputeShader, Acc::eShaderWrite, Stage::eAllGraphics,
 			Acc::eShaderRead},
+		// —— TLAS 逐帧 refit 三条（门 `rtgi.dynamic_tlas`；出处 = `accelstructures.adoc` 的三段
+		// must + `-03927/-03928` 的合法搭配，**不是**抄被测码。三条全是 executionOrder：
+		// 一次 AS 构建同时碰实例数组 / scratch / dst AS 三种资源，buffer 档给不出唯一句柄，
+		// 而 src 掩码本身就窄（只有 Host 写 / 只有 AS_BUILD），全局序**不比真实访问宽**。——
+		// ① host 直写实例数组 → AS 构建读输入（dst 是 ShaderRead 而不是 AS_READ，见 usage 用例）
+		{RgSyncEdgeId::tlasInstancesHostToBuild, "tlas_instances_host_to_build",
+			executionOrder, tlasRefit, Stage::eHost, Acc::eHostWrite,
+			Stage::eAccelerationStructureBuildKHR, Acc::eShaderRead},
+		// ② 跨帧 scratch / dst AS 复用（src 与 dst 同宽是刻意的：构建器对 scratch 既读又写）
+		{RgSyncEdgeId::tlasScratchPriorToBuild, "tlas_scratch_prior_to_build", executionOrder,
+			tlasRefit, Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR,
+			Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR},
+		// ③ 本帧构建写 TLAS → compute 里 ray query 读它（与启动期 emitBuildBarrier 同一对掩码）
+		{RgSyncEdgeId::tlasBuildToCompute, "tlas_build_to_compute", executionOrder, tlasRefit,
+			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
+			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);
@@ -484,6 +541,54 @@ TEST_CASE("offgraph_sync: meshlet 门关着却发了边 = 红（门关零命令 
 
 	// 门关却发 ⟹ 逐条点名（= 门关路径多了一条 barrier = 破逐位不变）
 	for (const auto edge : kMeshletEdges) {
+		sync.beginFrame();
+		emitTimes(sync, edge);
+		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{allOff}));
+		REQUIRE_FALSE(msg.empty());
+		INFO("门关却发的边：" << syncEdgeDesc(edge).name);
+		CHECK(msg.find(syncEdgeDesc(edge).name) != std::string::npos);
+	}
+}
+
+TEST_CASE("offgraph_sync: TLAS refit 三条边全发够才绿；逐条漏发各点名一条") {
+	// 现场门位 = 只开 tlasRefit 一道门（= `Renderer::tlasRefit` 非空）。三条边**全挂这一道门**，
+	// 刻意没有子门：CPU 半边失败时 `recordTlasUpdate` 三条一条都不发（根因另有 error 出声），
+	// 帧末读数就是"门开着却发了 0 次"——那是**症状**，与那条 error 配对，不是给它挂子门的理由
+	// （裁决同 `RgSyncGate::meshlet`：门位口径一旦变成"这个状态合法吗"，护栏就在状态坏掉时闭嘴）。
+	const auto on = gates({.tlasRefit = true});
+	OffGraphSync sync;
+
+	// 阳性锚点：门开着、3 条各发一次 ⟹ 绿
+	sync.beginFrame();
+	for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+	CHECK(std::size(kTlasRefitEdges) == 3);
+
+	// 逐条漏一遍：三条各是一次独立的失效面（① host 写不可见 = 构建读上一帧的矩阵；
+	// ② scratch/dst AS 跨帧竞争 = 随机坏 TLAS；③ 构建结果对 ray query 不可见 = GI 慢一帧），
+	// 红了必须能点名是哪一条。
+	for (const auto skip : kTlasRefitEdges) {
+		sync.beginFrame();
+		for (const auto edge : kTlasRefitEdges) {
+			if (edge != skip) emitTimes(sync, edge);
+		}
+		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{on}));
+		REQUIRE_FALSE(msg.empty());
+		INFO("漏掉的边：" << syncEdgeDesc(skip).name);
+		CHECK(msg.find(syncEdgeDesc(skip).name) != std::string::npos);
+	}
+}
+
+TEST_CASE("offgraph_sync: TLAS refit 门关着却发了边 = 红（门关零命令 = 逐位不变红线）") {
+	const auto allOff = gates({});
+	OffGraphSync sync;
+
+	// 阳性锚点：门关且零发射 ⟹ 绿
+	sync.beginFrame();
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{allOff})).empty());
+
+	// 门 `rtgi.dynamic_tlas` 关着却出现任何一条 ⟹ 出厂命令流多了一条 barrier = 四枚截图锚的前提破了
+	for (const auto edge : kTlasRefitEdges) {
 		sync.beginFrame();
 		emitTimes(sync, edge);
 		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{allOff}));
