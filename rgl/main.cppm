@@ -609,15 +609,15 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
  * （primitive.style，装载期已并进）；否则 scene.lua material_styles pattern 兜底（有序首个
  * 命中，默认集已空）；否则 "pbr" → deferred_styles 表（缺失回落 deferred_geometry）。
  * forward 的 styles 表半边已随刀②.2 删除。DIAG style_dist/tex_dist：per-模型风格/纹理 slot 分布日志。
- * @param rtgiAccumSlot 实时 RTGI 的 `rtgi_accum` **SAMPLED_IMAGE** 槽（透给 addModelEntry 的
+ * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` **SAMPLED_IMAGE** 槽（透给 addModelEntry 的
  *        binding 52；transparent 条目 = addModelEntry 路，故本刀必须拿到它）。来源 =
- *        `ensureRtgiAccumSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
+ *        `ensureRtgiDiffuseSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
  *        fallback 的槽号（**不是** 0——0 号槽是白纹理那类合法资源，随便指会撞 VVL 描述符类型不符）
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 								ShaderRegistry& pipelines, Resources& resources,
 								SamplerLibrary& samplers, AssetTable& assets,
-								RenderTargetCache& rtCache, uint32_t rtgiAccumSlot);
+								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot);
 
 /**
  * 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight，门 = `diagnostics.picking`
@@ -636,8 +636,8 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * 也保证 ssrDecorated ⟹ 图里 kGBufferAttachments 契约表全部通道都在 ⟹ 槽可领）。
  * 定义在 main:assets（与 bakePipelineEntries 同属"烘画东西/打光的条目"，且共用
  * evssmMomentsSlotOf 这个幂等发号 helper）；调用点在 main:scene 的 assembleBackEnd。
- * @param rtgiAccumSlot 实时 RTGI 的 `rtgi_accum` SAMPLED_IMAGE 槽（light 条目 binding 52；
- *        来源 = `ensureRtgiAccumSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
+ * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（light 条目 binding 52；
+ *        来源 = `ensureRtgiDiffuseSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
  *        条目吃同一组堆槽，36..45 / 48..51 同先例）
  * @return G-buffer 5 个堆槽号；既非 deferred 也非 ssr 时为空 optional（此时不建 light 条目）
  * @note G-buffer RT 创建失败 → 抛 std::runtime_error
@@ -645,7 +645,7 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
 export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiAccumSlot);
+	uint32_t rtgiDiffuseSlot);
 
 /**
  * C2/C2b：场景实体注册——per **entity**：模型 entity（rootTransform = T·Rx·Ry·Rz·S，
@@ -1000,9 +1000,9 @@ export struct RenderBackEnd {
  *                 而注册表空 = Renderer 构造期 throw，消息还不点名 rtgi.enabled）。
  *                 生命周期：本指针指向的对象必须比返回的 RenderBackEnd **活得久**（装配层把
  *                 `RtgiBake` 声明在 backEnd 之前，逆序析构正好先毁后端再毁烘焙）。
- * @param rtgiAccumSlot 实时 RTGI 的 `rtgi_accum` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
+ * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
  *                 → light 条目 binding 52）。与 `bakePipelineEntries` 的实参是**同一枚**槽号，
- *                 由装配层在 C1 之前经 `ensureRtgiAccumSlot` 取一次（两个条目吃同一组堆槽）。
+ *                 由装配层在 C1 之前经 `ensureRtgiDiffuseSlot` 取一次（两个条目吃同一组堆槽）。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -1012,7 +1012,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 bool fsrEnabled = false, bool fsrTemporal = false,
 									 bool fsrJitter = false,
 									 RGL::RtgiBake* rtgiBake = nullptr,
-									 uint32_t rtgiAccumSlot = 0);
+									 uint32_t rtgiDiffuseSlot = 0);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

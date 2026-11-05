@@ -1,7 +1,7 @@
 module render_graph:decorate;
 
 import render_graph;
-import pass_vocabulary;  // kDeferredLightState（rtgi_trace 的锚点判据，与 :facts/:impl 同源）
+import :decorate_helpers;  // priorDepthWriter / borrowDepthFromPriorWriter（与 :decorate_rtgi 共用，2026-11-05 拆区）
 import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
@@ -112,45 +112,8 @@ const RgPassAttachment* findUsage(const RgGraphDesc& desc, const RgStoreOpPatch&
 	return nullptr;
 }
 
-/**
- * 插入点之前**最后一个写 depth 的 pass**（纯查询版，B2-5）。
- *
- * 为什么从 `borrowDepthFromPriorWriter`（边查边改）拆成纯查询：B2-5 起「改前驱 storeOp」这件事
- * 要能被**记录 + 还原**（撤 pass 时必须还原成原值），于是补丁得先算成数据（`RgStoreOpPatch`）
- * 再由 apply 落盘 —— 边查边改的函数产不出「原值是什么」这条信息。
- *
- * @return {pass 下标, 那条 depthWrite 输出}；插入点之前无人写 depth 时 nullopt
- *         （高亮会糊成一片，判不支持）
- */
-std::optional<std::pair<size_t, RgPassAttachment>> priorDepthWriter(const RgGraphDesc& desc,
-	size_t insertIdx) {
-	for (size_t i = insertIdx; i-- > 0;) {
-		for (const auto& out : desc.passes[i].outputs) {
-			if (out.usage != RgUsage::depthWrite)
-				continue;
-			return std::pair { i, out };
-		}
-	}
-	return std::nullopt;
-}
-
-/**
- * 上面那条的「边查边改」版：查到就顺手把它的 storeOp 改成 store 并返回附件名。
- *
- * B2-5 起 highlight 不再走它（要走纯查询 + 可还原的补丁），但 taa / ssr / velocity 三个装饰器
- * 仍在用——它们没有「撤回」这一档（一次性启动期装饰），保留原形态即可。
- */
-std::optional<std::string> borrowDepthFromPriorWriter(RgGraphDesc& desc, size_t insertIdx) {
-	const auto prior = priorDepthWriter(desc, insertIdx);
-	if (!prior)
-		return std::nullopt;
-	for (auto& out : desc.passes[prior->first].outputs)
-		if (out.usage == RgUsage::depthWrite && out.attachment == prior->second.attachment) {
-			out.storeOp = RgStoreOp::store;  // 装饰的一部分；门关 = 不调用 = 图逐位同
-			break;
-		}
-	return prior->second.attachment;
-}
+// priorDepthWriter / borrowDepthFromPriorWriter 已搬进共享接口分区 `:decorate_helpers`
+// （2026-11-05 去噪链开工：rtgi 装饰器搬进 :decorate_rtgi 后两边都要吃这对原语，纯搬移）。
 
 }  // namespace
 
@@ -690,160 +653,7 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 	return true;
 }
 
-/**
- * decorateRtgiTracePass 定义（契约见 render_graph.cppm 接口注释：锚点为什么是 light、
- * 两条跳过条件）。
- *
- * 形状 = `decorateSsrPass` 的**一半**（附件 + pass，不换任何消费者的**色**输入），差别全在
- * pass 的档：`kind = compute` + 输出用 `storageImageWrite` + 声明块带 workgroup 与 sizeFrom。
- * 四条继承的纪律：
- *  ① 附件名/格式/缩放/`storageImage` 全吃 `kRtgi*` 常量（单一真相源，模块侧 ensure 用
- *     同一份 ⟹ 每帧 `ensureOffscreenAttachments` 与启动期规格逐项一致，`checkSpec` 的项数对账
- *     不会报漂移——那条红线的原文在 `RgAttachmentDesc::storageImage` 声明处）；
- *  ② depth 名按 usage 反查 + 顺手把前驱 storeOp 修成 store（`borrowDepthFromPriorWriter`，
- *     本文件头部「认角色不认名字」纪律），与 ssr/velocity/taa 同款；
- *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的**色**输入（只给消费者**追加**
- *     一条 GI 输入，见下面那段）；
- *  ④ 时域那两附件 + 两 pass（本刀新增）照 `decorateTaaPass` 的**提交形态**（`taa_out` +
- *     `taa_hist` + `taa_commit`）而不是乒乓——"乒乓编不过"的确切机制 → `kRtgiAccumName`
- *     那族常量的声明处注释。
- *
- * 🔴 输入序 = barrier 发射序：trace 侧 depth 在前、gbuffer_normal 在后；temporal 侧 depth、
- * signal、hist（历史**排最后**，逐字照 taa pass 那条）。两者读的都是 geometry 写的 depth /
- * G-buffer，声明是**幂等**的（不改变最终布局，只保证「本 pass 采样时布局已转换」这条保证来自
- * 图声明而不是「没人中途写它」的巧合——ssr_trace 那条延迟引信同因）。
- */
-bool decorateRtgiTracePass(RgGraphDesc& desc) {
-	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
-	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
-	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
-		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
-	});
-	if (lightIt == desc.passes.end())
-		return false;
-	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
-	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateSsrPass 逐字同）。
-	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
-		[&](const RgGBufferDesc& gb) {
-			return std::ranges::any_of(desc.attachments,
-				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
-		});
-	if (!gBufferContractHeld)
-		return false;
-	// depth 按角色反查（同 decorateSsrPass 那段：借不到时引用规范名照插，判定交回 compile）。
-	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
-	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
-
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiSignalName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		// 半分辨率跟随渲染网格（口径 = scaleRtExtent，与模块启动期 ensure 共用同一函数）。
-		.extentScale = kRtgiSignalScale,
-		// 🔴 compute 的 storage image 输出：不给这枚位，执行器装配出的图 usage 不含 STORAGE
-		// ⟹ storage view 非法（VVL 报 image usage 不含请求的位），而 `storageSlot()` 恒 nullopt
-		// = 模块烘不出 shader object。附件级校验（validateAttachmentStorageImage）同时要求
-		// kind=offscreen + 具名格式，两条本处都满足。
-		.storageImage = true});
-	// ── 时域那一档的两张附件（本刀新增，与 signal 同缩放、同格式）──
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiAccumName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		.extentScale = kRtgiSignalScale,
-		// 与 signal 同档：temporal 以 storageImageWrite 写它（eGeneral），消费者与帧末 commit
-		// blit 分别以 SRO / Tsrc 读它。
-		.storageImage = true});
-	desc.attachments.push_back(RgAttachmentDesc{
-		.name = std::string{kRtgiHistName}, .kind = RgAttachmentKind::offscreen,
-		.format = std::string{kRtgiSignalFormat},
-		.extentScale = kRtgiSignalScale,
-		// 🔴 **history=true 而 storageImage=false**：本帧第一手读它的是 rtgi_temporal，读的是
-		// 上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到 AllCommands/MemoryWrite，
-		// 语义见 `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass 写它」那条编译期
-		// 校验由帧末 `rtgi_commit` 满足。它**不被任何 compute 写**（写者是 blit），所以不给
-		// storage 档——给了就是多要一个 STORAGE usage + 多一枚描述符，而启动期与逐帧两侧
-		// `checkSpec` 还要逐字对齐那份多出来的规格。
-		.history = true});
-
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
-		.name = std::string{kRtgiTracePassName}, .kind = RgPassKind::compute,
-		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
-		.state = std::string{kRtgiTracePassName},
-		// dispatch 尺寸来源 = 本 pass 自己写的那张半分辨率图（执行器按它的 extent 现算组数，
-		// 口径 = computeDispatchGroups；图不猜、模块不重复算）。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_trace.comp.slang 的 [numthreads(8,8,1)] 逐字一致
-			.sizeFrom = std::string{kRtgiSignalName},
-		},
-		// 输出：storageImageWrite（compute 不调 beginRendering，colorWrite 会被
-		// precheckComputeOutputs 拒）。loadOp/storeOp 对 image barrier 无意义（该 usage 的
-		// layout 是 eGeneral，写角色判定走 isWriteUsage ⟹ 游标照常推进）。
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiSignalName},
-			.usage = RgUsage::storageImageWrite}},
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-				.usage = RgUsage::sampleRead}}});
-
-	// ── pass 二：temporal（本帧 + 上一帧累积 → accum）──
-	// 插在 trace **之后**（`lightIdx + 1`）：它读 trace 本帧刚写的 signal，布局链
-	// trace(eGeneral) → temporal(SRO) 由这两条声明的先后决定；反过来插 = 「读前置」被 compile 拒。
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + 1, RgPassDesc{
-		.name = std::string{kRtgiTemporalPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiTemporalPassName},
-		// dispatch 尺寸来源 = 本 pass 自己写的 accum（不是 signal：signal 由上一条 pass 写，
-		// precheckComputeOutputs 的"sizeFrom 必须命中本 pass 的 storageImageWrite 输出"拒它）。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_temporal.comp.slang 的 [numthreads(8,8,1)] 一致
-			.sizeFrom = std::string{kRtgiAccumName},
-		},
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiAccumName},
-			.usage = RgUsage::storageImageWrite}},
-		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（trace 刚写）、hist（跨帧历史
-		// 排最后，逐字照 decorateTaaPass 那条）。
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kRtgiSignalName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiHistName},
-				.usage = RgUsage::sampleRead}}});
-
-	// ── 消费者声明 ────────────────────────────────────────────────────────────────
-	// light / transparent 各**追加**一条 sampleRead：`rtgi.slang` 的实时分支真的在采它（门
-	// `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与 decorateShadowPass
-	// 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
-	// 🔴 **本刀换成 `rtgi_accum`**（上一刀是 `rtgi_signal`）：消费者要的是**时域后**的 L，而
-	// `rtgi_signal` 从此只有 temporal 一个读者。布局链随之变成
-	// temporal 写(eGeneral) → light / transparent 读(SRO) → commit blit 读(Tsrc)。
-	// 🔴 **追加在末尾，不插首位**：`sampledColorName` 取的是**首个** sampleRead 色附件，虽然它
-	//    查的是 tonemap（本 pass 不在那条链上），保持这条纪律比"今天恰好查不到"更便宜。
-	// 🔴 按 **state** 而不是 pass 名找（与 decorateShadowPass 的 `kShadowLitStates` 同一手法）：
-	//    自定义图可以改 pass 名，而 state = "light" / "transparent" 是语义角色（词表在
-	//    pass_vocabulary；"light" 有具名常量，"transparent" 与 kShadowLitStates 一样用字面量——
-	//    那边没有为 meshPass 档的 state 名升具名常量，本处不自造第二个）。
-	//    transparent 缺席（自定义图没画透明段）= 只接 light，**不算失败**：那条 pass 不在场
-	//    就没有第二个消费者，也就没有布局问题。
-	static constexpr std::array<std::string_view, 2> kRtgiSignalConsumerStates{
-		kDeferredLightState, "transparent"};
-	for (auto& pass : desc.passes)
-		if (std::ranges::any_of(kRtgiSignalConsumerStates,
-				[&](std::string_view s) { return pass.state == s; }))
-			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiAccumName},
-				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
-				.storeOp = RgStoreOp::store});
-
-	// ── 帧末：历史提交（accum → hist 整幅拷贝）──
-	// 放图末使本帧所有对 accum 的读（light / transparent）先于提交完成；下一帧的跨帧读由
-	// history 的帧首 barrier 建立依赖。逐字照 decorateTaaPass 的 taa_commit。两端同格式、
-	// 同半分辨率 ⟹ `recordBlitPass` 那条 1:1 拷贝（不是缩放，缩放就不是"提交历史"了）。
-	desc.passes.push_back(RgPassDesc{
-		.name = std::string{kRtgiCommitPassName}, .kind = RgPassKind::blit,
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiHistName},
-			.usage = RgUsage::transferWrite}},
-		.inputs = {RgPassAttachment{.attachment = std::string{kRtgiAccumName},
-			.usage = RgUsage::transferRead}}});
-	return true;
-}
+// decorateRtgiTracePass 已搬进接口分区 `:decorate_rtgi`（2026-11-05 去噪链开工，纯搬移；
+// 拆的判据 = 它锚 deferred light 而非成片消费者链，与住本分区的六个链装饰器职责不同轴）。
 
 }  // namespace RGL

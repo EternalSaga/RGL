@@ -177,6 +177,11 @@ rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid scene)
 # 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
 # SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
 rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene)
+# 实时链去噪第一刀（§6 刀 5 后半）：方差引导的 à-trous 空间滤波（一份 SPV、图里三条 pass，
+# step 1/2/4 走 push）。DEP 只列 scene（octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**
+# （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
+# 画面"能动"但边缘全糊）。
+rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。
@@ -464,6 +469,8 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_buffers.cppm"  # B2-3 本体：buffer 附件的按名注册表（拒绝面 + 写上界对账的数据面）
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_builtin.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_decorate.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_decorate_helpers.cppm"  # 2026-11-05 去噪链开工：priorDepthWriter / borrowDepthFromPriorWriter 这对「按角色借 depth」原语抽成**接口分区** :decorate_helpers（先例 :usage/:compute——只被兄弟分区消费、主接口不 re-export ⟹ 公开面零增长）。缝 = 职责边界：这对函数答「插入点前最后的 depth 写者是谁、storeOp 能不能借」，被 :decorate（taa/ssr/velocity/highlight）与 :decorate_rtgi **两类**装饰器共用，留在 :decorate 里 :decorate_rtgi 就得 import 六个无关装饰器。纯搬移（函数体逐字不动，非注释行多重集差 0）
+    "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_decorate_rtgi.cppm"  # 2026-11-05 去噪链开工：decorateRtgiTracePass 抽成**接口分区** :decorate_rtgi（声明仍住主接口 = 对外入口不变，本分区只带定义）。缝 = 职责边界：本函数锚 **deferred light** 而非成片消费者链（不调 swapchainColorConsumerIndex、与 taa/ao_apply 无次序关系），与住 :decorate 的六个链装饰器失效形态不同轴。触发点 = 去噪刀要往它加 3 附件 + 3 compute pass + 1 commit blit，而 :decorate 实测 425/500 代码行贴线——按职责拆，不压行数不找空位。纯搬移（函数体逐字不动，非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_rtslot.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_config_impl.cppm"

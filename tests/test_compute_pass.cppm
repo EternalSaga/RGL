@@ -522,10 +522,14 @@ TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒�
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("kComputePassStates 独立于 kAllPassStates：两条 rtgi state 在 compute 档、不在 StateKit 档") {
-	// 正向：compute 档认两条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
-	// 表从 1 枚长到 2 枚**不改变**分表判据，只证明这张表真的会长）。
+	// 正向：compute 档认五条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
+	// rtgi_atrous0/1/2 = 去噪第一刀的三轮 à-trous（一份 SPV 三条 pass，三条各自登记的理由
+	// 写在词表注释）；表从 1→2→5 枚**不改变**分表判据，只证明这张表真的会长）。
 	CHECK(isComputePassState("rtgi_trace"));
 	CHECK(isComputePassState("rtgi_temporal"));
+	CHECK(isComputePassState("rtgi_atrous0"));
+	CHECK(isComputePassState("rtgi_atrous1"));
+	CHECK(isComputePassState("rtgi_atrous2"));
 	// 反向半边：图形档的名字不是 compute 档的（并表 = 让 draw pass 拿 compute state 蒙混）。
 	CHECK_FALSE(isComputePassState("light"));
 	CHECK_FALSE(isComputePassState("opaque"));
@@ -539,6 +543,15 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：两条 rtgi state 在 c
 	CHECK_FALSE(isKnownStateName("rtgi_temporal"));
 	CHECK_FALSE(isMeshPassState("rtgi_temporal"));
 	CHECK_FALSE(isFullscreenPassState("rtgi_temporal"));
+	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2"}) {
+		CHECK_FALSE_MESSAGE(isKnownStateName(s), s.c_str());
+		CHECK_FALSE_MESSAGE(isMeshPassState(s), s.c_str());
+		CHECK_FALSE_MESSAGE(isFullscreenPassState(s), s.c_str());
+	}
+	// 反向半边（防"拼接式登记"）：`rtgi_atrous`（无轮次号）与 `rtgi_atrous01` 都**不是** state
+	// ——三条 pass 的名字是三个具名常量拼不出来的形态，注册表按名核对才拦得住接错线。
+	CHECK_FALSE(isComputePassState("rtgi_atrous"));
+	CHECK_FALSE(isComputePassState("rtgi_atrous01"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

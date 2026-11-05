@@ -71,19 +71,23 @@
 | `rtgi_commit` | compute | 1/2 | acc、mom、depth | `hist_acc`、`hist_mom`、`hist_depth` | **写**历史 |
 
 上表是**完整设计**（含 history-fix / variance / atrous / upsample）。**2026-11-05 实际落地**
-（前两刀，门默认关）是它的一个更简起点：
+（前三刀，门默认关）是它的一个更简起点：
 
 | pass | 种类 | 分辨率 | 读 | 写 | 跨帧历史 |
 |---|---|---|---|---|---|
 | `rtgi_trace` | compute | 1/2 | depth、gbuffer_normal、TLAS、scene data | `rtgi_signal`（rgb=L，a=表面/天空） | 否 |
-| `rtgi_temporal` | compute | 1/2 | signal、hist、全分辨率 depth、scene TAA `prevViewProj` | `rtgi_accum`（rgb=L，a=历史长度） | 读历史 |
-| `rtgi_commit` | **blit** | 1/2 | `rtgi_accum`（transfer） | `rtgi_hist`（transfer） | **写**历史 |
+| `rtgi_temporal` | compute | 1/2 | signal、hist、hist2、全分辨率 depth、scene TAA `prevViewProj` | `rtgi_accum`（rgb=L，a=历史长度）、`rtgi_accum2`（rgb=L²，rgba32f） | 读历史 |
+| `rtgi_atrous0/1/2` | compute | 1/2 | accum、accum2、上一轮、depth、normal | `rtgi_atrous_a` / `rtgi_atrous_b` / **`rtgi_diffuse`** | 否 |
+| `rtgi_commit` / `rtgi_commit2` | **blit** | 1/2 | accum / accum2（transfer） | hist / hist2（transfer） | **写**历史 |
 
-顺序：`geometry → ao → rtgi_trace → rtgi_temporal → light → transparent → … → tonemap → rtgi_commit`
-（commit 在图尾，所有对 `rtgi_accum` 的读都先于它）。`light` / `transparent` 的 binding 52 采
-`rtgi_accum`；`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
-**未落地**：history-fix（新露出像素用探针场补初值）、variance、à-trous、全分辨率引导上采样；
-`rtgi_accum` 只有一阶矩（rgb + 历史长度），方差要等下一个输出。
+顺序：`geometry → ao → rtgi_trace → rtgi_temporal → rtgi_atrous0/1/2 → light → transparent →
+… → tonemap → rtgi_commit/commit2`（两条 commit 在图尾，所有对 accum/accum2 的读都先于它们）。
+`light` / `transparent` 的 binding 52 采 **`rtgi_diffuse`**（第 3 轮 à-trous 的稳定输出名）；
+`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
+**未落地**：history-fix（新露出像素用探针场补初值）、全分辨率联合双边上采样；
+à-trous 是半分辨率，消费者仍用双线性放大。`rtgi_atrous0/1/2` 的接线表在装饰器
+`kRtgiAtrousStages` 与节点体 `RtgiAtrousSlots` 各有一份映射（名字常量同源，但映射本身是两份）
+——下一刀合并成 `render_graph` 的导出常量并加单测，否则加轮次时可能只改一边。
 
 ## 3. 和渲染图结合
 
@@ -252,6 +256,13 @@ p50 **0.010 ms**、`rtgi_commit` **0.009 ms**（合计 0.019 ms）；`rtgi_trace
 预热后相邻帧残差 **0.3335 LSB**（修复前 4.09 = 基本没累积）；空间噪声比 rt/probe **0.996**
 （1 spp 臂 1.267）；亮度比 rt/probe **0.9659**。时域这一档对 ≤1.0 ms 的预算没有压力。
 
+**2026-11-05 去噪第一刀实测**（同一台机器、bistro、预热 64 帧、VVL 开）：方差 + 3 轮半分辨率
+à-trous 后，vs GT **2.600 LSB / RMS 7.094 / corr +0.9944**（时域臂 2.730 / 7.563 / +0.9935）；
+预热后相邻帧残差 **0.1245 LSB**（时域臂 0.3335，↓63%）；空间噪声比 rt/probe **0.981**
+（时域臂 0.996）；亮度比 0.9660。逐 pass p50：trace 0.618 / temporal 0.022 / commit 0.010 /
+commit2 0.018 / atrous0 0.067 / atrous1 0.055 / atrous2 0.045 ms——**整链 0.835 ms**，
+去噪段 0.217 ms。
+
 ## 6. 分刀
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
@@ -280,11 +291,21 @@ p50 **0.010 ms**、`rtgi_commit` **0.009 ms**（合计 0.019 ms）；`rtgi_trace
    `lerp(cur, hist, alpha)` 会让"历史越长越不信历史"，时域累积静默不存在（实测相邻帧残差
    4.09 LSB，与完全不累积同量级）。**history-fix 未做**：新露出像素直接取当前帧（无偏但有
    噪），下一刀用探针场补初值。
-5. **variance + atrous + 联合上采样（未做）**：先给 temporal 加第二阶矩输出（`rtgi_accum2` +
-   `rtgi_hist2`，形态与 hist 同）；à-trous 三轮串成 A→B→C（纯逐帧，不需要 history/commit）；
-   同一个 `rtgi_diffuse` 稳定名接消费者，之后加轮次只改装饰器内部。⚠ 加 pass 前先拆
-   `render_graph_decorate.cppm`（现 425/500）：按职责抽 `render_graph:decorate_rtgi` 接口
-   分区，先例 `:usage` / `:compute`。
+5. ✅ **方差 + 3 轮 à-trous（2026-11-05 已落地，门默认关）**：temporal 加二阶矩
+   `rtgi_accum2`（rgba32f，L² 超 fp16）+ `rtgi_hist2` + `rtgi_commit2`；3 轮 5×5 à-trous
+   （step 1/2/4，纯逐帧无 history），方差 `max(0, m2−m1²)` 做亮度边缘停止，第 3 轮写稳定名
+   `rtgi_diffuse` 接消费者。实测 vs GT **2.600 / 7.094 / +0.9944**，残差 0.1245，噪声 0.981。
+   同时把 `render_graph_decorate.cppm` 拆出 `:decorate_rtgi` / `:decorate_helpers`
+   （425→326 代码行，纯搬移零行为变化）并删掉 signal/accum 两条死 fallback 分支。
+   **未做**：全分辨率联合双边上采样（消费者仍双线性采半分辨率 `rtgi_diffuse`）；
+   à-trous 的 stage 映射在装饰器与节点体各一份（下一刀合并）。
+6. **history-fix（未做）**：新露出像素（`len` 低 / 遮挡拒）用探针场补初值；同刀把 temporal 的
+   3×3 硬夹换成 `m1 ± k·sqrt(var)` 置信区间，并把相对深度遮挡判据换成世界空间距离 + 法向
+   夹角（还 `kDepthTol` 与 à-trous `σ_d` 两条同源的债）。
+7. **全分辨率联合双边上采样（未做）**：`rtgi_upsample` 读半分辨率 `rtgi_diffuse` + 全分辨率
+   depth/normal，写新的全分辨率稳定名；顺手修掉 trace 取块左像素造成的 0.5 全像素偏移。
+8. **翻默认**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
+   更新 `just gates` 第五步的判据。
 6. **翻默认**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
    更新 `just gates` 第五步的判据。
 

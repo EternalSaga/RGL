@@ -1,0 +1,185 @@
+// rtgi_atrous.comp.slang —— 实时 RTGI 链的**空间去噪（à-trous 小波滤波）**（docs/rtgi_realtime_plan.md §6 刀 5 后半）。
+//
+// ## 这一刀回答的问题
+//
+// **时域累积之后还剩多少空间噪声、能不能在边缘处不糊。** 时域那一刀的交付形态是「累积后的
+// 1 spp 半分辨率 L」直接双线性进交付图：噪声比已压到 0.996（对探针臂），但那是**均值**——
+// 逐像素方差仍在（EMA 窗长 ~20 帧 ⟹ 残余方差 ≈ 单样本的 1/20 量级），半分辨率双线性把它
+// 带进交付图。本 pass 用**方差引导的 à-trous 滤波**在空间维再压一次：3 轮、step 1→2→4，
+// 每轮 5×5 孔洞核（3 轮等效支撑 9×9），深度/法向/亮度三系数边缘停止。
+//
+// ## 一份 shader、三条 pass（step 走 push，不走三份文件）
+//
+// 图里有 `rtgi_atrous0/1/2` 三条 compute pass，全部录本 SPV，差别只有 push.step（1/2/4）与
+// 输入输出接的是链上哪一格（A→B→`rtgi_diffuse`，装饰器接线）。**纯逐帧**：不读任何跨帧历史
+// ⟹ 不需要 history 附件、不需要 commit（时域稳定由上游 temporal 负责，本 pass 是它的消费者）。
+// 轮次语义住在装饰器与节点体（谁接谁），shader 只认「step + 我读什么写什么」。
+//
+// ## 数据产品：与 `rtgi_accum` 同轴（rgb = 辐亮度 L）
+//
+// 🔴 输入是**累积后的 L**（一阶矩 `rtgi_accum` 与二阶矩 `rtgi_accum2`），输出仍是 L——本文件
+// 永远不许出现 π（唯一乘处在消费者 `rtgi.slang::rtgiIrradiance`，与 trace/temporal 同一条契约）。
+// 第 3 轮的输出住**稳定名 `rtgi_diffuse`**：消费者 binding 52 从本刀起指它，将来加轮次/换
+// 上采样形态只改装饰器内部接线，消费者与烘槽零改动。
+//
+// ## 方差 = max(0, m2 − m1²)，逐通道
+//
+// 二阶矩由 temporal 用**同一个 α** 递推（两条矩同帧同权重，`m2 − m1²` 才不会系统性偏负）。
+// 本 pass 逐通道算 var.rgb，边缘停止的亮度项吃**亮度加权**的 var（`dot(var, lumaCoef)`）：
+// 权重是标量（每 tap 一个），三通道各开一条指数会贵三倍而收益只是"彩色噪声被按通道拆"——
+// GI 的彩色噪声本来就来自光照颜色而非噪声颜色，亮度域判据够用。clamp 到 0 是必须的：
+// EMA 的 m2 与 m1² 是两条独立递推，fp16/fp32 舍入能让 m2 < m1²（差 ~1e-4 相对量），
+// 不 clamp 则 sqrt 出 NaN，NaN 权重**静默污染整轮**（症状 = 一块黑斑随相机漂）。
+//
+// ## 边缘停止的三项（乘性组合）
+//
+//  · **深度**：`exp(-Δd² / 2σ_d²)`，σ_d = kSigmaDepth（**相对深度域**的绝对阈值，与
+//    `rtgi_temporal.comp.slang` 的 kDepthTol 同量级同口径）。🔴 同那条 🔴：相对深度在远景被
+//    投影压缩，同一个 σ 近处严远处松（远处该断的边缘断不掉 = 远景漏光），正确形态是世界空间
+//    距离——与 history-fix 一起还，本刀不修。
+//  · **法向**：`octDecode`（`scene.slang` 单一来源，与 light/ssr/trace 同一份解码）→
+//    `exp(-(1-n·n)² / 2σ_n²)`。
+//  · **亮度 × 方差**：`σ_l = kSigmaLumaK·sqrt(var) + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。
+//    这是"方差引导"的落点：噪声大的像素 σ_l 大 ⟹ 邻域敢混（该糊的地方糊掉噪声）；已收敛的
+//    像素 σ_l → eps ⟹ 只混几乎等亮的（细节保留）。eps 不是零：var 恰好为 0（全黑像素/常数
+//    面）时 σ_l = 0 会让任何 ΔL > 0 的 tap 权重下溢成 0，除出来的均值反而不稳。
+//
+// ## 半分辨率对齐口径（逐字照 trace/temporal）
+//
+// 线程 = 半分辨率 texel；读**全分辨率**资源（depth / gbuffer_normal）一律 `px * 2` 取左上纹素，
+// `Load` 直取不引入 sampler。本 pass 不重建世界点（不做重投影），所以只吃纹素对齐、不吃
+// uv 中心口径——但**两边必须同一个 `px*2`**，否则边缘停止采到的深度与 temporal 遮挡校验
+// 判的深度差半个全像素，症状 = 几何边缘一圈滤波半径被深度项悄悄改掉。
+//
+// ## 确定性
+//
+// 输入只有 push（尺寸 + step）与纹理内容，不读时钟、不用随机设备（同链上纪律：本 pass 的
+// 输出直接进交付图，任何非确定输入都会破坏门关逐位锚之外的可比性）。
+//
+// ## 绑定面（避让 `scene.slang` 的 22 起整段号）
+//
+//   0 = `rtgi_accum`（一阶矩，SAMPLED_IMAGE；round 0 时**同时**是 g_prev 的来源，见下）
+//   1 = `rtgi_accum2`（二阶矩 RGBA32F，SAMPLED_IMAGE）
+//   2 = depth（全分辨率 eD32Sfloat，eDepth aspect，`Load` 直取）
+//   3 = gbuffer_normal（全分辨率 RG16_SNORM oct，`Load` 直取）
+//   4 = `g_prev`（上一轮输出：round 0 = `rtgi_accum` / round 1 = `rtgi_atrous_a` /
+//       round 2 = `rtgi_atrous_b`，全 SAMPLED_IMAGE）
+//   5 = `RWTexture2D<float4>` 输出（round 0/1 = 中间图 A/B，round 2 = `rtgi_diffuse`）
+//
+// 🔴 **round 0 的 0 与 4 是同一枚堆槽**（都指 `rtgi_accum` 的采样描述符）：round 0 没有
+// "上一轮"，输入就是时域均值本身。两枚描述符指向同一张图**只读**，合法且免费——比给 shader
+// 加一个"round 0 走不同分支"的运行时判据便宜，而那个分支会让三条 pass 的 SPV 活性不同、
+// compute-access 反射对不上（接口表按 shader 文件建，不按 pass）。
+
+import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace 同一份）
+
+/// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
+/// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+struct RtgiAtrousPush
+{
+    uint  halfW;           // 输出图宽 = dispatch 覆盖的像素宽（越界守卫）
+    uint  halfH;           // 输出图高
+    uint  fullW;           // 渲染网格宽（半→全纹素换算）
+    uint  fullH;           // 渲染网格高
+    uint  step;            // 本轮 à-trous 步长（1/2/4，逐轮加倍；节点体按 pass.state 给）
+    uint  pad0;            // 保留（32B 布局占位；将来核形状/轮数进 push 时这里是第一格）
+    uint  pad1;            // 保留
+    uint  pad2;            // 保留
+};
+
+[[vk::binding(0, 0)]] Texture2D<float4> g_m1;
+[[vk::binding(1, 0)]] Texture2D<float4> g_m2;
+[[vk::binding(2, 0)]] Texture2D<float> g_depth;
+[[vk::binding(3, 0)]] Texture2D<float2> g_normal;
+[[vk::binding(4, 0)]] Texture2D<float4> g_prev;
+[[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
+
+[[vk::push_constant]] RtgiAtrousPush push;
+
+// 天空判据：逐字同 trace/temporal 的 kFarDepth（三方必须同一个数，理由在 temporal 那边）。
+static const float kFarDepth = 0.9999;
+
+// ── 边缘停止的三枚 σ / 系数（本刀的调定值；调参判据 = 去噪臂 vs GT + 边缘目视）──
+// σ_d：深度项（[0,1] 相对深度域）。0.001 = 与 temporal 遮挡校验 kDepthTol 同量级——两条判据
+// 若差一个量级，会出现"历史被拒的像素边缘却不设防"（或反之）的中间带，归因极难。
+static const float kSigmaDepth = 0.001;
+// σ_n：法向项，吃 (1 − n·n)。0.05 ≈ 18°（cos 0.95）——GI 是低频量，比 SSR 的法向容差宽一档
+// 是应该的；真正的硬边由深度项兜住。
+static const float kSigmaNormal = 0.05;
+// σ_l = K·sqrt(var) + eps：亮度项。K = 1.0（SVGF 一脉的"按标准差开范围"的整数倍起步，
+// 先不偷减——本刀宁可边缘欠平滑，不要过平滑把读数读成"糊得对"）；eps = 1e-3（L 域，
+// 相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，只挡 NaN 与
+// 全零退化）。
+static const float kSigmaLumaK = 1.0;
+static const float kSigmaLumaEps = 0.001;
+
+// Rec.709 亮度系数（与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的
+// luma_bytes 同一组数——方差、
+// 边缘停止、验收读数三者必须在同一个"亮度"定义上，否则"亮度比 ≈ 1"判据与 shader 的 σ_l
+// 各说各话）。
+static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
+
+[shader("compute")]
+[numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
+void main(uint3 tid : SV_DispatchThreadID)
+{
+    // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。**必须**早退（越界写 storage
+    // image 是内存破坏）。同 trace/temporal 那条。
+    if (tid.x >= push.halfW || tid.y >= push.halfH)
+        return;
+
+    const int2 px = int2(tid.xy);
+    const int2 gpix = px * 2;  // 半分辨率 → 全分辨率左上纹素（口径与 trace/temporal 逐字同）
+    const float dC = g_depth.Load(int3(gpix, 0));
+
+    // 天空：与 temporal 的天空分支同值写全零（消费者采到 0 = 无 GI，与上游逐位同判据；
+    // 不做"把邻域陆地 GI 滤进天空"——天空没有接收面，那个量没有定义）。
+    if (dC >= kFarDepth)
+    {
+        g_out[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // 中心帧：深度 / 法向 / 一阶矩 / 二阶矩 → 方差（逐通道，clamp 见文件头）。
+    const float3 nC = octDecode(g_normal.Load(int3(gpix, 0)));
+    const float4 m1C = g_m1.Load(int3(px, 0));
+    const float4 m2C = g_m2.Load(int3(px, 0));
+    const float3 varC = max(float3(0.0, 0.0, 0.0), m2C.rgb - m1C.rgb * m1C.rgb);
+    // 亮度项的 σ 吃**中心**方差（"这块像素自己有多噪"决定它敢不敢混邻居；tap 自己的方差
+    // 不参与——那是邻居的噪声水平，不是"能不能混进来"的判据）。
+    const float sigmaL = kSigmaLumaK * sqrt(dot(varC, kLumaCoef)) + kSigmaLumaEps;
+    const float lumaC = dot(m1C.rgb, kLumaCoef);
+
+    const int stepS = int(push.step);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float sumW = 0.0;
+    // 5×5 孔洞核（à-trous：offset ∈ [-2,2]² × step，逐轮撑大支撑 ⟹ 3 轮等效 9×9）。
+    // 中心 tap 的三项全为 0 指数 = 权重恰 1（exp(0) 逐位 = 1，不额外写分支）。
+    for (int oy = -2; oy <= 2; ++oy)
+        for (int ox = -2; ox <= 2; ++ox)
+        {
+            // 越界 tap **钳边**（等价 CLAMP_TO_EDGE）：半分辨率图在屏幕边缘没有邻居，
+            // 跳过会让边缘一圈只剩中心 = 不滤波（症状 = 交付图贴屏幕边一条 1-2 texel 的噪带）。
+            const int2 q = clamp(px + int2(ox, oy) * stepS, int2(0, 0),
+                int2(int(push.halfW) - 1, int(push.halfH) - 1));
+            const int2 gq = q * 2;
+            const float dQ = g_depth.Load(int3(gq, 0));
+            // 深度边缘停止（相对深度域，已知不足见文件头 🔴）。
+            const float dd = dQ - dC;
+            float w = exp(-(dd * dd) / (2.0 * kSigmaDepth * kSigmaDepth));
+            // 法向边缘停止（octDecode 单一来源）。
+            const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)));
+            const float nd = 1.0 - max(dot(nQ, nC), 0.0);
+            w *= exp(-(nd * nd) / (2.0 * kSigmaNormal * kSigmaNormal));
+            // 亮度 × 方差边缘停止（比较的是**上一轮输出**的亮度，round 0 = 时域均值）。
+            const float4 cQ = g_prev.Load(int3(q, 0));
+            const float dl = dot(cQ.rgb, kLumaCoef) - lumaC;
+            w *= exp(-(dl * dl) / (2.0 * sigmaL * sigmaL));
+            sum += w * cQ.rgb;
+            sumW += w;
+        }
+    // sumW 恒 > 0（中心 tap 权重 1），除法不会炸；写 a = 1 表示"有表面样本"（消费者只读 .rgb，
+    // 与 accum 的 a = 历史长度**不同语义**——diffuse 是逐帧滤波产物，没有长度概念）。
+    g_out[tid.xy] = float4(sum / sumW, 1.0);
+}

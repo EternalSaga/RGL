@@ -155,16 +155,19 @@ private:
  * `historyValid` 进 push 的三个判据，任一不满足本帧就**完全取当前帧**（α = 1，与"不累积"逐位
  * 相同 ⟹ 首帧/resize/遮挡三态都不需要 shader 侧的额外分支）：
  *  ① `frameIndex > 0`：第一帧没有上一帧；
- *  ② `rtgi_hist` 的 **generation 没变**：`RenderTargetCache` 在 extent 漂移时原地换图并
- *     `generation+1`（新图内容未定义），跨 resize 复用槽号但**不复用内容**——槽号稳定骗过了
- *     描述符，只有 generation 说真话。先例 = `Renderer::rtGenerations` 那条"布局表必须跟着
- *     generation 失配才重置"的教训（批 12.6 T4 的 TAA 历史恒黑就是没跟）；
+ *  ② `rtgi_hist` **与 `rtgi_hist2`** 的 generation 都没变：`RenderTargetCache` 在 extent 漂移时
+ *     原地换图并 `generation+1`（新图内容未定义），跨 resize 复用槽号但**不复用内容**——槽号稳定
+ *     骗过了描述符，只有 generation 说真话。先例 = `Renderer::rtGenerations` 那条"布局表必须跟着
+ *     generation 失配才重置"的教训（批 12.6 T4 的 TAA 历史恒黑就是没跟）。去噪第一刀起本判据
+ *     **同时覆盖两条历史**（两图同缩放同换代路径 ⟹ 同一个 `historyValid`，两条递推不会一新一旧；
+ *     任一枚换代都算换代）；
  *  ③ shader 侧的逐像素遮挡校验（深度比对，见 `rtgi_temporal.comp.slang` 的 kDepthTol）。
  * 🔴 ②**不覆盖跳切**：传送相机不改 generation、也不改历史图内容 ⟹ 跳切后仍会拿旧 GI 累积若干
  *    帧，靠 ③ 的深度判据逐像素拒绝（拒绝率取决于新旧视锥的重叠）。本刀不修，读数见任务报告。
  *
  * 与 `RtgiRealtime` 同红的红线：本对象也持 `RtgiBake&`？——**不持**，temporal 不碰 TLAS/颜色表/
- * 天空表（那是 trace 的活），它只要 RT 缓存的三枚槽 + scene data 的两枚子范围槽。
+ * 天空表（那是 trace 的活），它只要 RT 缓存的五张图（signal / hist / accum / accum2 / hist2）
+ * + scene data 的两枚子范围槽。
  */
 export class RtgiTemporal final : public ComputePassBody {
 public:
@@ -197,7 +200,7 @@ public:
 		vk::Extent2D renderExtent) override;
 
 private:
-	/** RT 缓存（`record` 每帧读 `rtgi_hist` 的 generation 判历史是否换代）。 */
+	/** RT 缓存（`record` 每帧读 `rtgi_hist` / `rtgi_hist2` 的 generation 判历史是否换代）。 */
 	RenderTargetCache& rtCache;
 	/** rtgi_accum 的 storage image 堆槽（`record` 不需要它，只给启动日志的读数）。 */
 	uint32_t accumSlot = 0;
@@ -212,11 +215,78 @@ private:
 	 */
 	uint32_t frameIndex = 0;
 	/**
-	 * 上一次看到的 `rtgi_hist` generation（首帧 = 构造期 ensure 拿到的那一份）。
-	 * 与 `record` 里现读的不相等 ⟹ 历史图刚被重建（resize），本帧历史不可用。
+	 * 上一次看到的 `rtgi_hist` / `rtgi_hist2` generation（首帧 = 构造期 ensure 拿到的那一份）。
+	 * 任一与 `record` 里现读的不相等 ⟹ 历史图刚被重建（resize），本帧**两条**历史都不可用
+	 * （同一个 `historyValid` 判据同时覆盖两图，见类头 ②；两图同生同死是这条合并的前提，
+	 * 若将来只有一张走换代路径，这里必须拆回两个成员）。
 	 */
 	uint64_t histGeneration = 0;
+	uint64_t hist2Generation = 0;
 	/** rtgi_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+/**
+ * `rtgi_atrous0/1/2` 的节点体（去噪第一刀）：把上一轮的颜色按时域矩的方差做边缘停止、
+ * 空间 à-trous 滤波一轮，写下一轮中间图（第 3 轮写稳定名 `rtgi_diffuse`）。
+ *
+ * ## 为什么一个类、三个实例（而不是三个类或一个带三条 pass 的对象）
+ *
+ * 三轮是**同一个算法**（同一份 SPV）在链上三个位置的三次调用，差别只有 push.step（1/2/4）与
+ * 输入输出接哪一格——后者是**数据**（构造期的 round 参数），不是三种形态。三条 pass 三个
+ * state 名 = `ComputeRegistry` 三个条目（「图里有 pass 而表里无条目 = 执行器构造期 throw」
+ * 这条核对按名查，并成一条 state 就绕过它）；一个对象实现不了三条注册（`add` 按名一条一体）。
+ * 失效形态三轮同轴（接错线 / step 错 / 边缘停止读错矩），所以住同一个类。
+ *
+ * ## 纯逐帧 ⟹ 本类没有帧号、没有 generation、没有历史判据
+ *
+ * 输入全是**本帧**刚写的图（accum / accum2 / 上一轮输出）——时域递归的确定性负担（`RtgiTemporal`
+ * 类头那三条历史判据）在这里一条都不存在；跨帧一致性全部由上游 temporal 负责，本类是它的
+ * 消费者。这也是 à-trous 不需要 history/commit 附件的原因（装饰器侧同一条理由）。
+ *
+ * 资源全部是**借来的槽号**（与 `RtgiRealtime`/`RtgiTemporal` 同一条纪律）：五张 RTGI 图经
+ * `ensureRtgi*Slot` 取号（规格唯一落点在 render_graph:rtslot），depth / gbuffer_normal 采样槽
+ * 由装配层给（与 trace 同一份）。零自有 GPU 资源 ⟹ 析构只毁 shader object；不引用 `RtgiBake`
+ * （不碰 TLAS），无「先于烘焙析构」红线。门关 = 构造首行早退（零分配、零日志）。
+ */
+export class RtgiAtrous final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（accum / accum2 / A / B / diffuse 的 ensure 与槽查询）
+	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace / temporal 同一份）
+	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 trace 同一份）
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param round        轮次 0/1/2（step = 1 << round；接线表见实现）
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
+		bool enabled);
+
+	/**
+	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它——round 在构造期已定，step 不再问图）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = 本轮输出）
+	 * @param renderExtent 本帧渲染网格（全分辨率）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 轮次 0/1/2（构造期参数；record 现算 step = 1 << round 进 push）。 */
+	uint32_t round = 0;
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */
+	vk::Extent2D fullExtent{};
+	/** rtgi_atrous.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };
 

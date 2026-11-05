@@ -57,7 +57,7 @@ namespace RGL {
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot, uint32_t rtgiAccumSlot) {
+			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot) {
 		const auto key = std::make_tuple(specName, vertexSlot, textureSlot, normalSlot, ormSlot, emissiveSlot);
 		// 按 (规格, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) 六元组组合
 		// 去重：同组合返回既有条目（不重复建 shader object）
@@ -135,11 +135,11 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51 同一组追加（transparent 条目 = 本函数路，
 		// 与 addLightEntry 成对——只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "model entry");
-		// 实时 RTGI 的 `rtgi_accum`（binding 52，**SAMPLED_IMAGE** 槽）：与 36..45 / 48..51
+		// 实时 RTGI 的 `rtgi_diffuse`（binding 52，**SAMPLED_IMAGE** 槽）：与 36..45 / 48..51
 		// 同一条「恒绑定」纪律（`rtgi.slang` 无条件声明，VVL 看 SPV 声明不看门位），故**不看**
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
-		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiAccumSlot（早于本条目）。
-		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiAccumSlot});
+		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseSlot（早于本条目）。
+		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
 			textureSlot, normalSlot, ormSlot, emissiveSlot);
@@ -323,7 +323,7 @@ namespace RGL {
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
-			uint32_t rtgiAccumSlot) {
+			uint32_t rtgiDiffuseSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
@@ -402,10 +402,10 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51，与 addModelEntry **成对追加**
 		// （同一组堆槽；只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "light entry");
-		// 实时 RTGI 的 `rtgi_accum`（binding 52，**SAMPLED_IMAGE** 槽）：与 addModelEntry 成对
+		// 实时 RTGI 的 `rtgi_diffuse`（binding 52，**SAMPLED_IMAGE** 槽）：与 addModelEntry 成对
 		// （`rtgi.slang` 无条件声明 ⟹ 两个条目都必须绑）。恒绑定、不看门，门关 = 1×1 fallback，
 		// 细则 → addModelEntry 同名注释与声明处。
-		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiAccumSlot});
+		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。

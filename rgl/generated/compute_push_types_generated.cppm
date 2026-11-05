@@ -147,6 +147,25 @@ namespace RGL {
     static_assert(offsetof(RtGtTracePush, tMax) == 4, "Field RtGtTracePush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtGtTracePush, rayFlags) == 8, "Field RtGtTracePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiAtrousPush {
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t fullW;
+        uint32_t fullH;
+        uint32_t step;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2;
+    };
+    static_assert(sizeof(RtgiAtrousPush) == 32, "Size of C++ struct RtgiAtrousPush does not match shader reflection!");
+    static_assert(offsetof(RtgiAtrousPush, halfH) == 4, "Field RtgiAtrousPush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, fullW) == 8, "Field RtgiAtrousPush.fullW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, fullH) == 12, "Field RtgiAtrousPush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, step) == 16, "Field RtgiAtrousPush.step offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, pad0) == 20, "Field RtgiAtrousPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, pad1) == 24, "Field RtgiAtrousPush.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, pad2) == 28, "Field RtgiAtrousPush.pad2 offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridPush {
         uint32_t probeCount;
         uint32_t raysPerProbe;

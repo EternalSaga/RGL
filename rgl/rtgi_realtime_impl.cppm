@@ -73,7 +73,7 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 	// `checkSpec` 的项数对账就当场报漂移（首建 2 项、后续 1 项）——那是**要的**响亮失败，别去
 	// 绕它；而把它收成一处是**结构上**不给它漂的机会（AGENTS 哲学第 1 条：访问路径消费同一来源）。
 	const std::string outName{std::string{kRtgiSignalName}.c_str()};
-	if (auto sampleSlot = ensureRtgiSignalSlot(rtCache, renderExtent, /*enabled=*/true); !sampleSlot)
+	if (auto sampleSlot = ensureRtgiSignalSlot(rtCache, renderExtent); !sampleSlot)
 		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
 			sampleSlot.error().describe()));
 	// 输出槽 = **STORAGE_IMAGE** 那枚（不是采样槽！eGeneral 布局）。nullopt = 规格里没 storage 项
@@ -114,7 +114,8 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime trace half-res {}x{} / workgroup 8x8 / output slot {}"
-			"（1 ray/pixel，**已接消费者**：light / transparent 的 GI 项采它并乘 π；门关 = 本行不出现）",
+			"（1 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse；"
+			"门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, outSlot);
 }
 
@@ -173,7 +174,7 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 	// 规格不在这里：走 `ensureRtgiSignalSlot`（与装配层/trace 节点体同一个函数，理由在那边）。
 	// 一次调用拿号，**不**调两次：函数本身幂等，但"调两次拿同一个号"读起来像在问两件不同的事，
 	// 而它的错误分支已经在下面那次判空里覆盖了失败形态。
-	auto signalOpt = ensureRtgiSignalSlot(this->rtCache, renderExtent, /*enabled=*/true);
+	auto signalOpt = ensureRtgiSignalSlot(this->rtCache, renderExtent);
 	if (!signalOpt)
 		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
 			signalOpt.error().describe()));
@@ -201,8 +202,8 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 			"{} RT 没有 SAMPLED_IMAGE 槽（默认规格怎么没有采样描述符？）", kRtgiHistName));
 	const uint32_t histSlot = *histSlotOpt;
 
-	// ── ③ 输出 `rtgi_accum`：storage 槽给 g_accum，采样槽本类不用（消费者与 blit 用）──
-	auto accumSample = ensureRtgiAccumSlot(this->rtCache, renderExtent, /*enabled=*/true);
+	// ── ③ 输出 `rtgi_accum`：storage 槽给 g_accum，采样槽本类不用（à-trous 与 blit 用）──
+	auto accumSample = ensureRtgiAccumSlot(this->rtCache, renderExtent);
 	if (!accumSample)
 		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccumName,
 			accumSample.error().describe()));
@@ -213,8 +214,37 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 			kRtgiAccumName));
 	accumSlot = *accumOpt;
 
-	// ── ④ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真声明的 6 条。`import scene` 还声明了 24/27/28/29/31/32/35 等 ConstantBuffer，
+	// ── ④ 输出 `rtgi_accum2`（去噪第一刀的二阶矩，rgba32_sfloat）：同 accum 的取法 ──
+	// 规格唯一落点 = ensureRtgiAccum2Slot（与执行器逐帧装配对账的那份同源，理由在那边）。
+	auto accum2Sample = ensureRtgiAccum2Slot(this->rtCache, renderExtent);
+	if (!accum2Sample)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccum2Name,
+			accum2Sample.error().describe()));
+	auto accum2Opt = this->rtCache.storageSlot(std::string{kRtgiAccum2Name}.c_str());
+	if (!accum2Opt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 STORAGE_IMAGE 槽（ensureRtgiAccum2Slot 的规格 storageImage 没生效？）",
+			kRtgiAccum2Name));
+	const uint32_t accum2Slot = *accum2Opt;
+
+	// ── ⑤ 输入 `rtgi_hist2`（上一帧的 accum2）：**默认 sampled 规格**，不给 storage ──
+	// 逐字照上面 ② 的 hist（同一条 checkSpec 纪律：写者是帧末 commit2 blit，不是 compute）。
+	const std::string hist2Name{std::string{kRtgiHist2Name}.c_str()};
+	const vk::Format hist2Format = resolveRgFormat(
+		std::string{kRtgiMomentFormat}, vk::Format::eUndefined);
+	auto hist2Rt = this->rtCache.ensure(hist2Name, halfExtent, hist2Format);
+	if (!hist2Rt)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiHist2Name,
+			hist2Rt.error().describe()));
+	hist2Generation = (*hist2Rt)->generation;
+	auto hist2SlotOpt = this->rtCache.heapSlot(hist2Name);
+	if (!hist2SlotOpt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 SAMPLED_IMAGE 槽（默认规格怎么没有采样描述符？）", kRtgiHist2Name));
+	const uint32_t hist2Slot = *hist2SlotOpt;
+
+	// ── ⑥ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
+	// 只映射 SPV 真声明的 8 条。`import scene` 还声明了 24/27/28/29/31/32/35 等 ConstantBuffer，
 	// 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同 `RtgiRealtime` 那段，差别只在
 	// 本 shader 真引用了 30 = TAA 区，因为重投影要上一帧的 proj·view）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -222,6 +252,8 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 		{"g_hist", HeapSlot{histSlot}},
 		{"g_depth", HeapSlot{depthSlot}},
 		{"g_accum", HeapSlot{accumSlot}},
+		{"g_accum2", HeapSlot{accum2Slot}},
+		{"g_hist2", HeapSlot{hist2Slot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
 	};
@@ -231,8 +263,10 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime temporal half-res {}x{} / workgroup 8x8 / accum storage slot {}"
-			"（signal slot {} / hist slot {}；指数累积，历史 = 帧末 rtgi_commit 提交）",
-			halfExtent.width, halfExtent.height, accumSlot, signalSlot, histSlot);
+			"（signal slot {} / hist slot {} / accum2 storage slot {} / hist2 slot {}；一阶+二阶矩"
+			"同 α 递推，历史 = 帧末 rtgi_commit / rtgi_commit2 提交）",
+			halfExtent.width, halfExtent.height, accumSlot, signalSlot, histSlot,
+			accum2Slot, hist2Slot);
 }
 
 void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -243,16 +277,22 @@ void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 	halfExtent = sizeExtent;
 	fullExtent = renderExtent;
 
-	// ── 历史换代判据（类头那条 ②）──
-	// `rtgi_hist` 的 generation 变了 = 图被重建（resize 的 extent 漂移路径），新图内容未定义
+	// ── 历史换代判据（类头那条 ②，去噪第一刀起同时覆盖 hist 与 hist2）──
+	// generation 变了 = 图被重建（resize 的 extent 漂移路径），新图内容未定义
 	// ⟹ 本帧历史不可用。**只看这一帧相对上一帧的变化**，所以读完就把读数更新掉。
 	// 🔴 为什么不用"帧号 > 0 且没 resize 过"这种累计判据：`requestRetireOnDrift` 的退役→重建
 	//    路径不止 resize 一条（能力观测、动态图重装饰都可能触发），而 generation 是那条路径
 	//    **唯一**的公共后果（`Renderer::rtGenerations` 的布局重置吃的就是它，同一条事实）。
+	// ⚠ 两枚 generation **任一代变都算换代**（一阶/二阶矩必须同新旧，否则 m2 − m1² 混帧偏负）。
+	//    两图同缩放同格式、同一条退役路径 ⟹ 今天不可分叉；判据写成两条独立读数是为了
+	//    "分叉了会响"，而不是信任"它们不会分叉"。
 	const auto* hist = rtCache.find(std::string{std::string{kRtgiHistName}.c_str()});
 	const uint64_t generation = hist == nullptr ? 0u : hist->generation;
-	const bool histSameImage = generation == histGeneration;
+	const auto* hist2 = rtCache.find(std::string{std::string{kRtgiHist2Name}.c_str()});
+	const uint64_t generation2 = hist2 == nullptr ? 0u : hist2->generation;
+	const bool histSameImage = generation == histGeneration && generation2 == hist2Generation;
 	histGeneration = generation;
+	hist2Generation = generation2;
 
 	const RtgiTemporalPush push{
 		.frameIndex = frameIndex,
@@ -272,6 +312,130 @@ void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
 	cmd.dispatch(groups[0], groups[1], groups[2]);
 	++frameIndex;
+}
+
+// ── rtgi_atrous0/1/2 的节点体（去噪第一刀）──────────────────────────────────────────
+
+namespace {
+
+/** 一轮 à-trous 的槽位接线（与装饰器 `kRtgiAtrousStages` 同一张表的 C++ 侧镜像——两边各写一份
+ *  名字常量的消费是**同一批** `kRtgi*` 单一真相源常量，图与节点体不可能各接一条链）。 */
+struct RtgiAtrousSlots {
+	std::string_view prevName;  ///< g_prev 输入（round 0 = accum）
+	std::string_view outName;   ///< g_out 输出（round 2 = diffuse）
+};
+
+/** round → 接线（构造函数已先拒 round > 2，本函数只走 0/1/2；写成运行时分支而非常量表达式
+ *  是因为调用点是运行期参数，consteval 会在编译期拒——那条红实测踩过一次）。 */
+RtgiAtrousSlots atrousStage(uint32_t round) {
+	if (round == 0u)
+		return {.prevName = kRtgiAccumName, .outName = kRtgiAtrousAName};
+	if (round == 1u)
+		return {.prevName = kRtgiAtrousAName, .outName = kRtgiAtrousBName};
+	return {.prevName = kRtgiAtrousBName, .outName = kRtgiDiffuseName};
+}
+
+/** 取一张 à-trous 图（A/B/diffuse）的**采样**槽（round 0 的 prev = accum 走自己的 ensure）。 */
+std::expected<uint32_t, Error> atrousSampleSlot(RenderTargetCache& rtCache,
+	vk::Extent2D renderExtent, std::string_view name) {
+	if (name == kRtgiAccumName)
+		return ensureRtgiAccumSlot(rtCache, renderExtent);
+	if (name == kRtgiDiffuseName)
+		return ensureRtgiDiffuseSlot(rtCache, renderExtent, /*enabled=*/true);
+	return ensureRtgiAtrousSlot(rtCache, renderExtent, name);
+}
+
+}  // namespace
+
+RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
+	vk::Extent2D renderExtent, uint32_t round, bool enabled) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块另两个类逐字同一条
+	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
+	if (!enabled)
+		return;
+	if (round > 2u)
+		refuseRtgiRealtime(fmt::format(
+			"à-trous round={} 越界（本轮只有 0/1/2 三档，加轮次要同步改装饰器接线表与本判据）",
+			round));
+	this->round = round;
+	fullExtent = renderExtent;
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	const auto stage = atrousStage(round);
+
+	// ── 输入：一阶矩 / 二阶矩 / 上一轮（round 0 = accum 本身，g_m1 与 g_prev 同槽，见 shader
+	// 文件头那条 🔴）──
+	auto m1Slot = ensureRtgiAccumSlot(rtCache, renderExtent);
+	if (!m1Slot)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccumName,
+			m1Slot.error().describe()));
+	auto m2Slot = ensureRtgiAccum2Slot(rtCache, renderExtent);
+	if (!m2Slot)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccum2Name,
+			m2Slot.error().describe()));
+	auto prevSlot = atrousSampleSlot(rtCache, renderExtent, stage.prevName);
+	if (!prevSlot)
+		refuseRtgiRealtime(fmt::format("{} RT 采样槽失败（round {} 的 g_prev）：{}",
+			stage.prevName, round, prevSlot.error().describe()));
+
+	// ── 输出：本轮中间图 / diffuse（storage 槽给 g_out，采样槽留给下一轮/消费者）──
+	// ensure 走与执行器逐帧装配同规格的共享函数（rtgiStorageSpec 那一条纪律），storage 槽
+	// 取不到 = 规格里没 storage 项 = 规格漂了（同 temporal 那条对照，不重述）。
+	auto outSample = atrousSampleSlot(rtCache, renderExtent, stage.outName);
+	if (!outSample)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", stage.outName,
+			outSample.error().describe()));
+	auto outOpt = rtCache.storageSlot(std::string{stage.outName});
+	if (!outOpt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 STORAGE_IMAGE 槽（rtgiStorageSpec 的 storageImage 没生效？）",
+			stage.outName));
+	const uint32_t outSlot = *outOpt;
+
+	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
+	// 只映射 SPV 真声明的 6 条。`import scene` 只用了 octDecode（纯函数），sceneHeader 等
+	// ConstantBuffer 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同另两个类的理由）。
+	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+		{"g_m1", HeapSlot{*m1Slot}},
+		{"g_m2", HeapSlot{*m2Slot}},
+		{"g_depth", HeapSlot{depthSlot}},
+		{"g_normal", HeapSlot{normalSlot}},
+		{"g_prev", HeapSlot{*prevSlot}},
+		{"g_out", HeapSlot{outSlot}},
+	};
+	shader.emplace(makeMappedCompute(device.getDevice(),
+		"generated_shaders/rtgi_atrous.comp.spv", bindings,
+		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime atrous{} half-res {}x{} / workgroup 8x8 / step {}"
+			"（prev {} → out {} storage slot {}；方差引导边缘停止，纯逐帧无历史）",
+			round, halfExtent.width, halfExtent.height, 1u << round,
+			stage.prevName, stage.outName, outSlot);
+}
+
+void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D renderExtent) {
+	// 尺寸逐帧取执行器给的，理由逐字同另两个类（构造期缓存在 resize 后就是两个真相源）。
+	halfExtent = sizeExtent;
+	fullExtent = renderExtent;
+	const RtgiAtrousPush push{
+		.halfW = halfExtent.width,
+		.halfH = halfExtent.height,
+		.fullW = fullExtent.width,
+		.fullH = fullExtent.height,
+		// step 逐轮加倍（1/2/4）：à-trous 的定义就在这个数上，三轮共用一份 SPV 的全部差别。
+		.step = 1u << round,
+		.pad0 = 0u,
+		.pad1 = 0u,
+		.pad2 = 0u,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	cmd.dispatch(groups[0], groups[1], groups[2]);
 }
 
 }  // namespace RGL

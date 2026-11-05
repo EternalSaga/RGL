@@ -242,7 +242,17 @@ void recordBlitPass(vk::raii::CommandBuffer& cmd, VkImage srcImage, VkImage dstI
 	::vkCmdBlitImage(*cmd, srcImage,
 		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstImage,
 		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-		reinterpret_cast<const VkImageBlit*>(&blitRegion), VK_FILTER_LINEAR);
+		reinterpret_cast<const VkImageBlit*>(&blitRegion),
+		// 🔴 **filter 按两端是否等尺寸选**（去噪第一刀加 rtgi_commit2 时改）：LINEAR 要求源格式
+		// 可过滤（VUID-VkCmdBlitImage-filter-00239），而 rgba32_sfloat **不可过滤**（32-bit 浮点
+		// 没有 SAMPLED_IMAGE_FILTER_LINEAR 位，VVL 必查）——历史提交这类 blit 全是同尺寸 1:1，
+		// NEAREST 在 1:1 下与 LINEAR 逐位同（texel 中心权重 1，无插值），既放过 rgba32f 的
+		// commit2，也让 rgba16f 的 taa/rtgi commit 少一个"驱动对 1:1 LINEAR 做别的事"的面。
+		// 缩放档（现存唯一消费者 = renderScale≠1 的 scene_rt→swapchain 上屏，两端格式都可过滤）
+		// 保持 LINEAR，逐位不变。
+		(srcExtent.width == dstExtent.width && srcExtent.height == dstExtent.height)
+			? VK_FILTER_NEAREST
+			: VK_FILTER_LINEAR);
 	profilerAddCommands(1);  // 批 9.5：blit pass 恰 1 条 vkCmdBlitImage
 }
 

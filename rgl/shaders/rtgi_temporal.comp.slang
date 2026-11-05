@@ -16,13 +16,19 @@
 // `scene.slang` 的 TAA 同一套闭式（depth → world → prevViewProj → prevUv），**不**依赖
 // `velocity` 附件（§7 第 5 条定案：velocity 只在 aa="fsr" 时存在、且装饰在 light 之后，拿不到）。
 //
-// 🔴 **本刀刻意不做的三件事**（各有下一刀的出处，别在这里"顺手补上"）：
+// 🔴 **本刀刻意不做的两件事**（各有下一刀的出处，别在这里"顺手补上"）：
 //  · **history-fix**：历史长度低（新露出、遮挡变化）的像素直接退回当前帧样本，不拿世界空间
 //    探针场补初值（§5 第 3 条定案：探针场只当"历史修复的先验"，而那条先验要单独一刀接，
 //    因为它引入第四个数据源，混进本刀就没法把"时域本身对不对"的读数归因出来）。
-//  · **variance / à-trous**：方差不算、空间滤波不做（§6 刀 5）。
 //  · **全分辨率上采样**：输出仍是半分辨率，消费者按 `pixel * kRtgiSignalScale` 双线性采
 //    （与上一刀同一条路径，本刀只换它读的**那张图**）。
+//
+// ✅ **去噪第一刀（§6 刀 5 前半）在本 pass 只加一件事**：第二条输出 `rtgi_accum2` = 与一阶矩
+// **同一个 α** 递推的**二阶矩**（`m2 = lerp(m2_hist, cur², α)`），供 à-trous 算方差
+// （`var = max(0, m2 − m1²)`，住 `rtgi_atrous.comp.slang`，不在本文件算——本 pass 的产物形态
+// 是"矩"，不是"方差"：方差是去噪域的派生量，写在这里就有第二个消费者各算一份的机会）。
+// 二阶矩与一阶矩**共用同一个 `valid` / `alpha`**：两条递推若不同判据，历史一新一旧，
+// `m2 − m1²` 会系统性偏负（clamp 到 0 后 = 边缘停止失效），所以两端必须同帧同权重。
 //
 // ## 数据产品：与 `rtgi_signal` 同轴，但 `a` 换了语义
 //
@@ -52,12 +58,21 @@
 //   1 = `rtgi_hist`（上一帧的 accum，半分辨率，SAMPLED_IMAGE）
 //   2 = depth（全分辨率 eD32Sfloat，eDepth aspect，`Load` 直取不占 sampler）
 //   3 = `RWTexture2D<float4>` 输出 `rtgi_accum`（半分辨率 RGBA16F，STORAGE usage）
+//   4 = `RWTexture2D<float4>` 输出 `rtgi_accum2`（半分辨率 **RGBA32F**，STORAGE usage；
+//       去噪第一刀加的第二条 storageImageWrite 输出，rgb = 递推二阶矩、a = 0）
+//   5 = `rtgi_hist2`（上一帧的 accum2，半分辨率 RGBA32F，SAMPLED_IMAGE；与 `rtgi_hist` 同生
+//       同死、同一个 `historyValid` 判据——两图同缩放同换代路径，首帧/resize 都按当前帧）
 //  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
 //  30 = `scene.slang` 的 `sceneTaa`（`readTaaPrevViewProj` 吃它的 prevViewProj）
 //
 // 🔴 **2 / 30 两枚的口径与 trace 那两枚不同**：depth 与 trace 读**同一枚**采样槽（装配层复用
 // `Resources::ensureDepthSampleSlot()`，不是第二份 view），而 TAA 区是**本 pass 独有**的消费者
 // ——`rtgi_trace` 不需要 prevViewProj，它只重建当前帧世界点。
+//
+// 🔴 **4 号为什么是 RGBA32F 而 3 号仍是 RGBA16F**：二阶矩存的是 **L²**，bistro 天空均值 L ~400
+// ⟹ L² ~1.6e5 **超出 fp16 上限 65504**——存进 rgba16f 会被静默夹到 65504，方差在高亮区被系统性
+// 低估（症状 = 天空边缘过度平滑且没有任何读数会响）。一阶矩（L 本身）fp16 够用，accum/hist 不动。
+// 格式常量的唯一真相源 = `render_graph.cppm::kRtgiMomentFormat`（CPU 侧规格与 blit 两端吃它）。
 
 import scene;  // worldFromDepth（22）+ readTaaPrevViewProj / mulM（30）
 
@@ -81,6 +96,8 @@ struct RtgiTemporalPush
 [[vk::binding(1, 0)]] Texture2D<float4> g_hist;
 [[vk::binding(2, 0)]] Texture2D<float> g_depth;
 [[vk::binding(3, 0)]] RWTexture2D<float4> g_accum;
+[[vk::binding(4, 0)]] RWTexture2D<float4> g_accum2;
+[[vk::binding(5, 0)]] Texture2D<float4> g_hist2;
 
 [[vk::push_constant]] RtgiTemporalPush push;
 
@@ -110,26 +127,28 @@ static const float kAlphaFloor = 0.05;
 // 二阶矩样本数上界。
 static const float kMaxHistoryLen = 64.0;
 
-/// 手工双线性（4 次 `Load` + 下标钳边）。
+/// 手工双线性（4 次 `Load` + 下标钳边）。纹理作参数（先例 = `taa.frag.slang` 的
+/// sampleCatmullRom/sampleLanczos3）：`rtgi_hist` 与 `rtgi_hist2` 走**同一条**插值，
+/// 抄第二份 = 两条历史的颜色对齐承诺漂移的机会（两图必须采同一个 uv）。
 ///
 /// 🔴 **为什么不用 `SampleLevel`**：那要一枚 `SamplerState` 绑定，而本 pass 的采样坐标是
 /// **重投影后的连续 uv**、图是**半分辨率**，双线性只是"半个像素的错开"最便宜的补法；为它多
 /// 开一枚 sampler = 多一条描述符映射与一份共享采样器的 wrap 模式依赖（`rtgi.slang` 那边
 /// 就踩过 REPEAT 绕回采到对侧的坑，见它的注释 ③）。`Load` + 显式钳边把边界行为写死在式子里。
 /// 钳到 `[0, dims-1]` 等价 CLAMP_TO_EDGE；越界只发生在屏幕边缘半个 texel 内，摊平后不可见。
-float3 bilerpHist(float2 uv)
+float3 bilerpHist(Texture2D<float4> tex, float2 uv)
 {
     float2 dims;
-    g_hist.GetDimensions(dims.x, dims.y);
+    tex.GetDimensions(dims.x, dims.y);
     const float2 s = uv * dims - 0.5;
     const int2 i0 = int2(floor(s));
     const float2 f = s - float2(i0);
     const int2 c0 = clamp(i0, int2(0, 0), max(int2(0, 0), int2(dims) - 1));
     const int2 c1 = clamp(i0 + 1, int2(0, 0), max(int2(0, 0), int2(dims) - 1));
-    const float4 t00 = g_hist.Load(int3(c0, 0));
-    const float4 t10 = g_hist.Load(int3(c1.x, c0.y, 0));
-    const float4 t01 = g_hist.Load(int3(c0.x, c1.y, 0));
-    const float4 t11 = g_hist.Load(int3(c1, 0));
+    const float4 t00 = tex.Load(int3(c0, 0));
+    const float4 t10 = tex.Load(int3(c1.x, c0.y, 0));
+    const float4 t01 = tex.Load(int3(c0.x, c1.y, 0));
+    const float4 t11 = tex.Load(int3(c1, 0));
     const float4 a = lerp(t00, t10, f.x);
     const float4 b = lerp(t01, t11, f.x);
     return lerp(a, b, f.y).rgb;
@@ -162,10 +181,12 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     // 天空：没有表面就没有"入射辐照度"这个量，也没有可累积的历史。写**全零**（含 a = 0 =
     // "无历史"），与 trace 的天空分支同值 ⟹ 消费者采到 0、下一帧的历史也是 0，不产生
-    // "天空处累积出个非零值"的第三种状态。
+    // "天空处累积出个非零值"的第三种状态。二阶矩同理（0² = 0，两图同零 = commit2 提交的也是零，
+    // 与一阶矩的"天空无历史"逐位同判据）。
     if (d >= kFarDepth)
     {
         g_accum[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        g_accum2[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -229,16 +250,18 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float alpha = valid ? max(1.0 / (len + 1.0), kAlphaFloor) : 1.0;
 
     float3 outRgb = cur.rgb;
+    float3 outM2 = cur.rgb * cur.rgb;  // 无历史 = 单样本二阶矩 cur²（与"不累积"逐位同，同 α = 1 那条论证）
     if (valid)
     {
-        float3 h = bilerpHist(prevUv);
+        float3 h = bilerpHist(g_hist, prevUv);
         // ── 临时夹取（history-fix 之前的替代品）───────────────────────────────
         // 用**当前帧** signal 的 3×3 邻域 min/max 把历史夹住：历史值若落在当前帧邻域之外，
         // 说明它要么来自被遮挡的几何、要么来自重投影错位，两种都不该继续累积。
         // 🔴 这是**临时**的：它只防"大范围鬼影"（整块旧 GI 留在屏幕上），不防小范围的能量偏差，
         // 而且夹取半径 = 邻域半径，半分辨率下就是 3 个半 texel ≈ 1.5 个全像素，对低频 GI 够用。
-        // 正确形态是下一刀的 variance（按逐像素二阶矩给置信区间）+ history-fix（新露出像素
-        // 拿探针场补初值而不是硬夹），届时本段整体删除。
+        // ⚠ **下一刀（history-fix）用 variance 置信区间替换本段**：二阶矩已在本 pass 递推
+        // （`rtgi_accum2`），届时按逐像素 `m1 ± k·sqrt(var)` 夹历史、新露出像素拿探针场补初值，
+        // 本段整体删除。
         // 只统计**有效**邻域（a > 0.5）：天空 texel 的 rgb 是 0，混进 min 会把整块夹到 0，
         // 症状 = 天空边界一圈 GI 消失。一个都不有效时（curValid 已假，valid 必假）不进这里。
         float3 lo = float3(1e30, 1e30, 1e30);
@@ -260,10 +283,20 @@ void main(uint3 tid : SV_DispatchThreadID)
             h = clamp(h, lo, hi);
         // 🔴 参数序 = lerp(**历史**, 当前帧, α)，α 是当前帧权重（见上面那条偏离）。
         outRgb = lerp(h, cur.rgb, alpha);
+        // ── 二阶矩：与一阶矩**同一个 α、同一个夹取后的历史有效性** ──────────────
+        // 🔴 二阶矩**不做** 3×3 夹取：夹一阶矩是为了拒"整块错的均值"；对 L² 做同边界夹取会把
+        // 真实的方差（cur² 与 m2_hist 本来就该差很多的高对比像素）也夹掉，方差被系统性压小 ⟹
+        // à-trous 的边缘停止变钝。m2 与 m1 的一致性只靠"同一条 valid/α 递推"保证。
+        // 数值口径：lerp 两端都是"平方的期望"，线性组合不引入交叉项（**不是** (lerp)²，
+        // 写成 `lerp(h2, cur, alpha)²` 就把 E[L²] 递推成了 (E[L])² 递推，方差恒 0）。
+        const float3 h2 = bilerpHist(g_hist2, prevUv);
+        outM2 = lerp(h2, cur.rgb * cur.rgb, alpha);
     }
 
     // 长度：有效时 = 上一帧长度 + 1（截到 kMaxHistoryLen），无效时 = 1（"只有本帧样本"）。
     // 天空分支在上面已写全零，不会走到这里。
     const float outLen = valid ? min(len + 1.0, kMaxHistoryLen) : 1.0;
     g_accum[tid.xy] = float4(outRgb, outLen);
+    // 二阶矩输出：a 无消费者（长度只有一阶矩那份），写 0 明确"这里没有第二个真相"。
+    g_accum2[tid.xy] = float4(outM2, 0.0);
 }

@@ -297,12 +297,13 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
  *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
  *     `rtgi.slang::readRtgiRealtime`）；
- *  ② 领 `rtgi_accum` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
+ *  ② 领 `rtgi_diffuse` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
  *
- * 🔴 **本刀起 binding 52 指向 `rtgi_accum`（时域累积后的 L），不再是 `rtgi_signal`（trace 的
- * 本帧裸信号）**。两件事的**时序契约与门位来源一个 bit 都没动**：仍是「图事实 → 门 + 槽」这一对
- * 必须同生同死的动作，只是那枚槽换了一张图。消费者侧的算式（半分辨率、`pixel*scale`、π）也不变
- * ——accum 与 signal 同格式同缩放，`readRtgiRealtimeScale()` 吃的还是同一个 `kRtgiSignalScale`。
+ * 🔴 **去噪第一刀起 binding 52 指向 `rtgi_diffuse`（时域 + à-trous 空间滤波后的 L），上一刀是
+ * `rtgi_accum`，再上一刀是 `rtgi_signal`**。两件事的**时序契约与门位来源一个 bit 都没动**：仍是
+ * 「图事实 → 门 + 槽」这一对必须同生同死的动作，只是那枚槽换了一张图（"稳定名"就稳在这条链的
+ * 末端，将来加轮次这里不再动）。消费者侧的算式（半分辨率、`pixel*scale`、π）也不变
+ * ——diffuse 与 signal 同格式同缩放，`readRtgiRealtimeScale()` 吃的还是同一个 `kRtgiSignalScale`。
  *
  * 🔴 **时序契约 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，而
  * mapping 一经烘进 descriptor set 就不能换槽）。与 `ensureDirectGtSlot`（binding 47）
@@ -313,8 +314,8 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  * 没有生产者的图（GI 无声变黑）。同 `taaDecorated` / `fsrUsable` 那条既有纪律。
  *
  * 门关（出厂默认）：`realtimeConsume = false`（ctx 里本来就是默认值，写一次是**显式**写）+
- * 领一枚 1×1 fallback 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关路径**唯一**的新
- * 分配，shader 门位 0 一次都不读它。
+ * 领一枚 1×1 `rtgi_diffuse_fallback` 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关
+ * 路径**唯一**的新分配，shader 门位 0 一次都不读它。
  *
  * 抽 helper 的直接原因 = `main()` 的 120 行红线（`wireTuningContexts` 同款），顺手把
  * 「图事实 → ctx」与「领槽」这对必须同生同死的动作收在一处（分开写 = 允许"门开了但没领槽"
@@ -324,8 +325,8 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
 	entt::registry& registry, bool rtgiTraceDecorated) {
 	registry.ctx().get<RtgiGridTuning>().realtimeConsume = rtgiTraceDecorated;
-	return orThrow(ensureRtgiAccumSlot(rtCache, swapchain.getRenderExtent(),
-		rtgiTraceDecorated), "rtgi_accum 采样槽（binding 52）领取失败");
+	return orThrow(ensureRtgiDiffuseSlot(rtCache, swapchain.getRenderExtent(),
+		rtgiTraceDecorated), "rtgi_diffuse 采样槽（binding 52）领取失败");
 }
 
 /**
@@ -691,12 +692,12 @@ int main() {
 		// 它的成员 = 吃"实参求值序未指定"，读到的可能是已 move 的对象。本局部同时供消费门、
 		// 领槽与「要不要构造 RtgiRealtime」三处使用（构造判据也吃图事实，不吃配置意图）。
 		const bool rtgiTraceDecorated = graphResult.rtgiTraceDecorated;
-		const uint32_t rtgiAccumSlot = wireRtgiRealtimeConsume(rtCache, vkSwapchain, registry,
+		const uint32_t rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, vkSwapchain, registry,
 			rtgiTraceDecorated);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
-			assetTable, rtCache, rtgiAccumSlot);
+			assetTable, rtCache, rtgiDiffuseSlot);
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
@@ -741,7 +742,7 @@ int main() {
 			rtgiTraceDecorated ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
-			rtgiAccumSlot);
+			rtgiDiffuseSlot);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

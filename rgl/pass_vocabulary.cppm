@@ -187,8 +187,13 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `rtgi_temporal` = 同一条链的**时域累积** pass（§6 刀 4 前半，与 trace 同批登记进注册表）。
 // 它的 state 名同样走这张表而**不是** StateKit 那张：它没有图形动态状态，条目名 =
 // `ComputeRegistry` 的键（分表理由逐字同上，两条 state 不改变这条判据）。
-export inline constexpr std::array<std::string_view, 2> kComputePassStates{{
-	"rtgi_trace", "rtgi_temporal"}};
+//
+// `rtgi_atrous0/1/2` = 去噪第一刀（§6 刀 5 后半）的**三轮 à-trous 空间滤波**：一份 SPV、三条
+// pass、三个注册表条目（step 1/2/4 与输入输出接线住在节点体的 round 参数里，不占 state 名）。
+// 三条各自登记的理由 = 「图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state」这条核对
+// 按名查——并成一条 state 三条 pass 就绕过了它（重名 add 也会被拒，两条判据都靠"名 = pass"）。
+export inline constexpr std::array<std::string_view, 5> kComputePassStates{{
+	"rtgi_trace", "rtgi_temporal", "rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

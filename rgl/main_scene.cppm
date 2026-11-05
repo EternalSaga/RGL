@@ -441,11 +441,22 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		*rtgiBake, depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTracePassName});
 	// temporal 不碰烘焙的 TLAS / 颜色表 / 天空表（那是 trace 的活），只要 depth + scene data
-	// 的两枚子范围槽 + RT 缓存的三张图 ⟹ 构造参数比 trace 少两枚，也少一条"必须先于 RtgiBake
+	// 的两枚子范围槽 + RT 缓存的图 ⟹ 构造参数比 trace 少两枚，也少一条"必须先于 RtgiBake
 	// 析构"的红线（它不引用烘焙）。
 	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
 		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTemporalPassName});
+	// ── 去噪第一刀：à-trous 三轮（同一个类三个实例，round = step 与接线的全部差别）──
+	// 注册序不敏感（注册表按 state 名查），按图里的先后写。三条都在门内：少注册任何一条 =
+	// `Renderer` 构造期 throw 点名缺的那条 state（同上面两条的核对，不存在"接了一半"）。
+	// 名字**不拼接**（"rtgi_atrous0" + "1" 会得到 "rtgi_atrous01"）——吃 render_graph 的
+	// 三个具名常量，与装饰器接线表同一批真相源。
+	static constexpr std::array<std::string_view, 3> kAtrousStateNames{
+		kRtgiAtrous0PassName, kRtgiAtrous1PassName, kRtgiAtrous2PassName};
+	for (uint32_t round = 0u; round < 3u; ++round)
+		computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
+			depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), round, /*enabled=*/true),
+			std::string{kAtrousStateNames[round]});
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */

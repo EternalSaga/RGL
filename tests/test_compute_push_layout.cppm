@@ -234,7 +234,7 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 18 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 19 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -248,12 +248,39 @@ TEST_CASE("数量锚点：生成物里恰好 18 个 struct（漏登记一枚 sha
 	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a），第 16 枚 =
 	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种），第 17 枚 =
 	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace），
-	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀））。
-	// 变异红线 ②：那条名单少一行 → 这里变 17 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 18);
+	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀），
+	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用））。
+	// 变异红线 ②：那条名单少一行 → 这里变 18 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 19);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 18);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 19);
+}
+
+TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
+	// 落点与理由逐字同 `RtgiTemporalPush` 那条（生成物才量得到 shader）。本枚的**独有**风险 =
+	// 前三枚 push（trace/temporal/atrous）**共享前四格的名字与偏移**（atrous 没有 frameIndex，
+	// 从 halfW 起）——谁把 atrous 的构造体照 temporal 抄（把 frameIndex 放第 0 格），前五格里
+	// 只有第 5 格分家（trace=tMax / temporal=historyValid / atrous=step），互不抄的钉法与
+	// 上面那条同构：**各按自己的字段名 offsetof**。
+	CHECK(sizeof(RtgiAtrousPush) == 32);
+	CHECK(offsetof(RtgiAtrousPush, halfW) == 0);
+	CHECK(offsetof(RtgiAtrousPush, halfH) == 4);
+	CHECK(offsetof(RtgiAtrousPush, fullW) == 8);
+	CHECK(offsetof(RtgiAtrousPush, fullH) == 12);
+	// 🔴 step @16：三条 à-trous pass 的全部差别就这一个数（1/2/4）。它与 temporal 的
+	// historyValid 同偏移不同名——照抄构造体不会崩，只会让三轮全跑 step=0（钳边后 = 每轮
+	// 只采中心 = 恒等滤波，画面"能动"但去噪静默不存在）。本 assert 按名字量 ⟹ 抄了编不过。
+	CHECK(offsetof(RtgiAtrousPush, step) == 16);
+	CHECK(offsetof(RtgiAtrousPush, pad0) == 20);
+	CHECK(offsetof(RtgiAtrousPush, pad1) == 24);
+	CHECK(offsetof(RtgiAtrousPush, pad2) == 28);
+	// 🔴 **同名不同偏移**：本枚没有 frameIndex（纯逐帧、无时间输入），`halfW` 在 @0，而
+	// trace/temporal 的 `halfW` 在 @4——把它们的构造体互抄，字段名全在、偏移全错，dispatch
+	// 守卫按错误的宽高跑（症状 = resize 后新像素早退或越界写）。两条 CHECK 同时钉住"两枚
+	// 不是同一份布局"，抄了必红。
+	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTemporalPush, halfW));
+	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTracePush, halfW));
 }
 
 TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {
