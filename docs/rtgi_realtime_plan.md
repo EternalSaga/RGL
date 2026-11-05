@@ -465,4 +465,6 @@ build 读的 WAR 修不了，只能 ring）、惰性分配；三条 barrier 走 
 等异步链，但两边的命中着色与 confidence 语义必须从第一天起共用，否则会变成两个实现。
 
 > **相关但独立的另一条线**：RTAO（复用同一枚 TLAS/ray query，作为 `ao` pass 的 shader 变体）
-> → `docs/rtao_plan.md`；接触阴影（债-178）另开，不与本链混。
+> → `docs/rtao_plan.md`；**已落地（2026-11-06，门 `rtao.enabled` 默认关）**，成本样本
+> 0.097 → 2.336 ms（4 ray/pixel），且它在出厂 GI 路径上需要 `ao.in_lighting=false` 才生效
+> （债-184）。接触阴影（债-178）另开，不与本链混。
