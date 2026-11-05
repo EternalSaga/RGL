@@ -293,6 +293,37 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 }
 
 /**
+ * 实时 RTGI 单帧消费的**装配期两件事**（一次调用，返回 binding 52 的采样槽号）：
+ *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
+ *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
+ *     `rtgi.slang::readRtgiRealtime`）；
+ *  ② 领 `rtgi_signal` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
+ *
+ * 🔴 **时序契约 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，而
+ * mapping 一经烘进 descriptor set 就不能换槽）。与 `ensureDirectGtSlot`（binding 47）
+ * 「门关也必须在 addLightEntry 之前调用」同一条纪律，先例逐字在那边。
+ *
+ * 🔴 门位取**图事实** `rtgiTraceDecorated` 而不是配置意图 `runtime.rtgiRealtime`：装饰器判据
+ * 还多两条（图里有没有 deferred 光照 pass、G-buffer 契约表齐不齐），取错源 = shader 去采一张
+ * 没有生产者的图（GI 无声变黑）。同 `taaDecorated` / `fsrUsable` 那条既有纪律。
+ *
+ * 门关（出厂默认）：`realtimeConsume = false`（ctx 里本来就是默认值，写一次是**显式**写）+
+ * 领一枚 1×1 fallback 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关路径**唯一**的新
+ * 分配，shader 门位 0 一次都不读它。
+ *
+ * 抽 helper 的直接原因 = `main()` 的 120 行红线（`wireTuningContexts` 同款），顺手把
+ * 「图事实 → ctx」与「领槽」这对必须同生同死的动作收在一处（分开写 = 允许"门开了但没领槽"
+ * 或"领了槽但门没开"的半装配状态）。
+ * @throw std::runtime_error 槽领取失败（RT 创建 / 无采样描述符）
+ */
+uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
+	entt::registry& registry, bool rtgiTraceDecorated) {
+	registry.ctx().get<RtgiGridTuning>().realtimeConsume = rtgiTraceDecorated;
+	return orThrow(ensureRtgiSignalSlot(rtCache, swapchain.getRenderExtent(),
+		rtgiTraceDecorated), "rtgi_signal 采样槽（binding 52）领取失败");
+}
+
+/**
  * 门组合自检（gate_lint 批 §3-C，docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
  * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
  * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
@@ -649,10 +680,18 @@ int main() {
 		// 透明混合管线刀2：BLEND 图元的装配期对账（两条不过即拒启动）。🔴 **必须在 C1 之前**：
 		// env 缺失时的真实崩溃点就是 C1 的 vkCreateShadersEXT（实测放在 C3 的对账根本没跑到）。
 		validateBlendSupport(assets, env, graphResult.graph);
+		// 实时 RTGI 单帧消费：图事实 → ctx 的实时门 + binding 52 的采样槽。🔴 **必须在 C1 之前**
+		// （transparent 条目要烘 binding 52，mapping 烘后不能换槽）；门关 = 只多一枚 1×1 fallback。
+		// 🔴 图事实先落局部：`assembleBackEnd` 的实参里有 `std::move(graphResult)`，同一调用里再读
+		// 它的成员 = 吃"实参求值序未指定"，读到的可能是已 move 的对象。本局部同时供消费门、
+		// 领槽与「要不要构造 RtgiRealtime」三处使用（构造判据也吃图事实，不吃配置意图）。
+		const bool rtgiTraceDecorated = graphResult.rtgiTraceDecorated;
+		const uint32_t rtgiSignalSlot = wireRtgiRealtimeConsume(rtCache, vkSwapchain, registry,
+			rtgiTraceDecorated);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
-			assetTable, rtCache);
+			assetTable, rtCache, rtgiSignalSlot);
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
@@ -673,57 +712,13 @@ int main() {
 		wireMeshletPostRegistration(registry, assets, meshletAssets, assetTable, shaderRegistry,
 			vkResources, configs.runtime, vkDevice, meshletAssembly);
 
-		// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
-		// 🔴 时序契约 = **实体注册之后**（`MeshRef` 要到 registerSceneEntities 才成形，晚于
-		//    uploadModelAssets；实例数组要读它的 objectSlot/asset）且在 buildSceneBlas 之后
-		//    （`RtAssembly` 得先有逐资产的 BLAS 设备地址）。与 assembleBackEnd **无依赖**：
-		//    本刀没有任何 shader 消费这枚 TLAS（第一个消费者是刀 4 的 ray query pass）。
-		if (vkDevice.rtgiEnabled())
-			buildSceneTlas(rtAssembly, registry);
-		// RTGI 批 2 刀 4：门开才跑启动期 ray query 命中探针（门关一行不执行 = 零分配零 shader
-		// object）。🔴 时序 = buildSceneTlas 之后（探针吃 TLAS 设备地址）。这是引擎第一次真的追
-		// 射线——"RT 在引擎里跑通"这句话到这一行才有读数（此前只到"数据在 GPU 里躺着"）。
-		if (vkDevice.rtgiEnabled())
-			runRtgiProbe(rtgiProbe, rtAssembly, registry);
-		// RTGI 批 2 刀 5：门开才跑启动期 SH9 探针网格烘焙（门关一行不执行 = 零分配零 shader
-		// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。🔴 时序 = buildSceneTlas 之后
-		// （烘焙吃 TLAS 设备地址）；与刀 4 探针**互不依赖**（两者都只消费 TLAS，网格不消费探针
-		// 产物），先后无契约。tMax 与探针同源（Camera::farPlane，绝对层相机）。
-		if (vkDevice.rtgiEnabled()) {
-			runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
-				configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
-			// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
-			registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
-		}
-		// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
-		// 零命令，判门在 runRtGt 内，本行因此**不带 if**——main() 的认知复杂度已贴上限，而这条线本来
-		// 就该由这条路的入口自己守）。🔴 时序 = buildSceneTlas 之后（GT 吃 TLAS 句柄）；排在刀 4
-		// 探针之后是刻意的（两份 hits 落盘与两行汇总同序进日志，对拍时并排读；两者互不依赖）。
-		runRtGt(rtGt, rtGtSky, rtGtBounce, rtGtPixel, vkDevice, vkResources, rtAssembly, registry,
-			assetTable, configs.runtime, configs.scene);
-		// RTGI 表面探针（阶段 1）：门（`rtgi.surface_probes`，默认关）开才跑启动期播种 pass
-		// （门关整条不进 = 零构造零分配零 dispatch，判门在 runRtgiSurfaceProbe 内，runRtGt 先例）。
-		// 🔴 时序 = buildSceneTlas 之后（吃 TLAS 设备地址与 RT 原点）；与探针/烘焙/GT 互不依赖。
-		runRtgiSurfaceProbe(rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly, registry,
-			assetTable, configs.runtime);
-		// RTGI 表面探针（阶段 2）：同一道门（`rtgi.surface_probes`）开才给阶段 1 的内存探针表烘 SH9
-		// 落 rtgi_surface_probe_cells.bin（门关整条不进 = 零构造零分配零 dispatch，判门在
-		// runRtgiSurfaceBake 内）。🔴 时序 = runRtgiSurfaceProbe **之后**（读它的内存表——唯一时序依赖；
-		// 从 .bin 读回是第二个真相源，明令禁止）。
-		runRtgiSurfaceBake(rtgiSurfaceBake, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
-			registry, assetTable, configs.runtime, configs.scene);
-		// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
-		// scene data surfaceParams（门关整条不进 = 零分配零描述符写，判门在 runRtgiSurfaceConsume
-		// 内；consume 无 surface_probes = 启动期硬失败点名两枚门，不静默回落）。🔴 时序 =
-		// runRtgiSurfaceBake（读它的内存 cells）与 runRtgiGridBake（对账体网格可消费）**之后**。
-		runRtgiSurfaceConsume(vkDevice, vkResources, rtAssembly, registry, configs.runtime,
-			rtgiSurfaceProbe, rtgiSurfaceBake);
-		// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，**不覆盖**
-		// 体探针那份）：双门（`rtgi.reference && rtgi.surface_probes`）都开才跑，判门在函数内
-		// （门关零构造零日志，runRtGt 先例）。🔴 时序 = runRtGt（吃它的天空表记录）与
-		// runRtgiSurfaceProbe（吃它的内存探针表）**之后**——两条都是硬依赖（门开而上游为空 = 抛）。
-		runRtGtProbeSurface(rtGtSky, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
-			registry, assetTable, configs.runtime);
+		// 启动期**光追离线 pass 的依赖序**（TLAS 装配 → 探针 → 网格烘焙 → GT → 表面探针
+		// 阶段 1/2/3 → GT 表面档）。自本函数搬出：`main()` 实测 120/120 代码行贴线，而这一串
+		// 是一个完整的生命周期阶段，五条时序契约现在集中在 `runRtgiStartupPasses` 的文件头
+		// （纯搬移零行为变化；门判据除两条 rtgiEnabled 外各自住在 run* 内）。
+		runRtgiStartupPasses(vkDevice, vkResources, rtAssembly, registry, assetTable, configs,
+			rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
+			rtgiSurfaceBake);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）
@@ -738,7 +733,10 @@ int main() {
 			std::move(graphResult), registry,
 			// 批 14.6：FSR 开关 = aa 三态推导（原 fsr_upscaler 键已删）；两枚调参留在 fsr 块
 			configs.runtime.aaWantsFsr(), configs.runtime.fsrTemporal, configs.runtime.fsrJitter,
-			configs.runtime.rtgiRealtime ? &rtgiBake : nullptr);
+			rtgiTraceDecorated ? &rtgiBake : nullptr,
+			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
+			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
+			rtgiSignalSlot);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

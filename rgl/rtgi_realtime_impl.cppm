@@ -64,27 +64,20 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 	// 那条教训原文在 scaleRtExtent 的头注释里。传 {0,0} = 走跟随档。
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 
-	// ── ① 输出 RT：必须与执行器 `ensureOffscreenAttachments` 的规格**逐项一致** ──
-	// 那份规格 = aspect eColor + storageImage=true + 描述符清单里**一个全图 SAMPLED_IMAGE 项**，
-	// STORAGE_IMAGE 项由 `RenderTargetCache::ensure` 的规格归一化追加在**末尾**（见
-	// withStorageDescriptor）。启动期与逐帧两份规格只要项数或顺序不同，`checkSpec` 的项数对账
-	// 就当场报漂移（首建 2 项、后续 1 项）——那是**要的**响亮失败，别去绕它。
+	// ── ① 输出 RT `rtgi_signal` ──
+	// 🔴 ensure 与规格**不在这里**：走 `ensureRtgiSignalSlot` —— 与装配层取**采样**槽同一个
+	// 函数（单帧消费这一刀起，同一张图有了第二个 ensure 方）。那份规格 = aspect eColor +
+	// storageImage=true + 描述符清单里**一个全图 SAMPLED_IMAGE 项**，STORAGE_IMAGE 项由
+	// `RenderTargetCache::ensure` 的规格归一化追加在**末尾**（见 withStorageDescriptor），与
+	// 执行器 `ensureOffscreenAttachments` 逐帧装配的那份逐项一致。两份规格只要项数或顺序不同，
+	// `checkSpec` 的项数对账就当场报漂移（首建 2 项、后续 1 项）——那是**要的**响亮失败，别去
+	// 绕它；而把它收成一处是**结构上**不给它漂的机会（AGENTS 哲学第 1 条：访问路径消费同一来源）。
 	const std::string outName{std::string{kRtgiSignalName}.c_str()};
-	const vk::Format outFormat
-		= resolveRgFormat(std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-	RtAttachmentSpec spec{};
-	spec.aspect = vk::ImageAspectFlagBits::eColor;
-	spec.storageImage = true;
-	spec.descriptors.push_back(RtDescriptorSpec{
-		.range = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
-		.type = vk::DescriptorType::eSampledImage,
-		.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
-		.heapSlot = std::nullopt,
-	});
-	if (auto rt = rtCache.ensure(outName, halfExtent, outFormat, spec); !rt)
-		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName, rt.error().describe()));
+	if (auto sampleSlot = ensureRtgiSignalSlot(rtCache, renderExtent, /*enabled=*/true); !sampleSlot)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
+			sampleSlot.error().describe()));
 	// 输出槽 = **STORAGE_IMAGE** 那枚（不是采样槽！eGeneral 布局）。nullopt = 规格里没 storage 项
-	// = 上面那份 spec.storageImage 被改了，或缓存里存着一条同名不同规格的老条目。
+	// = 上面那份规格的 storageImage 被改了，或缓存里存着一条同名不同规格的老条目。
 	auto outSlotOpt = rtCache.storageSlot(outName);
 	if (!outSlotOpt)
 		refuseRtgiRealtime(fmt::format(
@@ -121,7 +114,7 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime trace half-res {}x{} / workgroup 8x8 / output slot {}"
-			"（1 ray/pixel，**不接消费者**；门关 = 本行不出现）",
+			"（1 ray/pixel，**已接消费者**：light / transparent 的 GI 项采它并乘 π；门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, outSlot);
 }
 

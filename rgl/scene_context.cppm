@@ -963,6 +963,16 @@ export struct RtgiGridTuning {
 	/// 空间，P 住渲染原点相对空间，差随相机移动增长 ⟹ 必须每帧做差，不能烘进静态表）。
 	/// 门关 = 零值（不读）。
 	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
+	// ── 实时单帧消费（门 rtgi.realtime，默认关 = 逐位不变）──
+	/// 🔴 实时 GI 可消费（= **图事实** `CompiledGraphResult::rtgiTraceDecorated`：`rtgi_trace`
+	/// 那条 compute pass 真的落图了）。每帧经 `fillRtgiParams` 写 scene data `aoParams.z`，
+	/// 读取面唯一 = `rtgi.slang::readRtgiRealtime`。
+	///
+	/// 为什么是**图事实**而不是配置意图 `rtgi.realtime`：门开而装饰没落图 = shader 去采一张
+	/// 没人写的 `rtgi_signal`（门关 fallback 的 1×1 图），GI 无声变黑；取图事实让「shader 采不采」
+	/// 与「图里有没有生产者」结构上同真同假（同 `taaDecorated` / `fsrUsable` 那条既有纪律）。
+	/// 生产者 = main:impl（在 `graphResult` 可用之后、渲染循环之前一次性写）。
+	bool realtimeConsume = false;
 };
 
 }  // namespace RGL

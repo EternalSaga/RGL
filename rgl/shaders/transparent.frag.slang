@@ -48,7 +48,8 @@ import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 ligh
 #endif
 
 [shader("fragment")]
-float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Target
+float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
+    float4 svPosition : SV_Position) : SV_Target
 {
     // ── 材质与外观（① 前向侧：从 heap 的 per-object 表读，不经过 G-buffer）──
     float4 texel = baseColorTexture.Sample(baseColorSampler, input.uv);
@@ -105,7 +106,10 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace) : SV_Targe
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
         isVeg, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
     // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
-    color += rtgiDiffuse(P, N, albedo, metallic);
+    // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
+    // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把
+    // 半分辨率 `rtgi_signal` 折回全分辨率。门关路径不读 ⟹ 逐位不变。
+    color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy);
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

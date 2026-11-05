@@ -224,6 +224,67 @@ std::expected<uint32_t, Error> ensureSsrTraceSlot(
 }
 
 /**
+ * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_signal` 的**采样**槽，门关退 1×1 fallback。
+ *
+ * 规格的唯一落点。两档的差别只在「ensure 哪张图 + 用不用规格入口」：
+ *  - 门开：`RtAttachmentSpec{aspect=eColor, storageImage=true, descriptors=[一个全图
+ *    SAMPLED_IMAGE]}`。storage 项**不在这里显式给**——`ensure` 的规格归一化把它追加在**末尾**
+ *    （见 `RtAttachmentSpec::storageImage` 声明处），这与执行器 `ensureOffscreenAttachments`
+ *    逐帧装配的那份完全同构（两处各写一份 = `checkSpec` 项数对账报漂移，那是**要的**响亮失败）。
+ *  - 门关：老四参入口（= 默认 usage 档 + 一个全图采样项），1×1。
+ *
+ * 两档都返回 `heapSlot`（SAMPLED_IMAGE 那枚）。trace 节点体要的 storage 槽由它自己
+ * `storageSlot(kRtgiSignalName)` 取——**不在本函数返回**：门关档根本没有 storage 项，
+ * 返回一对 (sample, optional<storage>) 会让门关路径多一个"必须为空"的隐式契约。
+ */
+std::expected<uint32_t, Error> ensureRtgiSignalSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled) {
+	const vk::Format format = resolveRgFormat(
+		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
+	if (!enabled) {
+		// 门关 fallback：1×1，只为让 binding 52 有一枚合法描述符（shader 门位 0 不读）。
+		const std::string name{std::string{kRtgiSignalFallbackName}.c_str()};
+		auto rt = rtCache.ensure(name, vk::Extent2D{1u, 1u}, format);
+		if (!rt)
+			return std::unexpected(std::move(rt).error());
+		auto slot = rtCache.heapSlot(name);
+		if (!slot)
+			return std::unexpected(Error{ErrorCode::Unknown,
+				fmt::format("{} RT has no sample descriptor slot",
+					kRtgiSignalFallbackName)});
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("rtgi_signal fallback: 1x1 {} slot {}（rtgi.realtime 关，binding 52 的占位）",
+				kRtgiSignalFormat, *slot);
+		return *slot;
+	}
+	const std::string name{std::string{kRtgiSignalName}.c_str()};
+	// 半分辨率口径 = **与执行器逐帧装配同一个函数**（resolvedRtExtent：独立 extent 优先，
+	// 否则 scaleRtExtent(base, scale)）。传 {0,0} = 走跟随档。
+	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	RtAttachmentSpec spec{};
+	spec.aspect = vk::ImageAspectFlagBits::eColor;
+	spec.storageImage = true;
+	spec.descriptors.push_back(RtDescriptorSpec{
+		.range = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+		.type = vk::DescriptorType::eSampledImage,
+		.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
+		.heapSlot = std::nullopt,
+	});
+	auto rt = rtCache.ensure(name, halfExtent, format, spec);
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rtCache.heapSlot(name);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no sample descriptor slot", kRtgiSignalName)});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
+			rtCache.storageSlot(name).value_or(0u));
+	return *slot;
+}
+
+/**
  * Phase 11 批 11.2（接口注释见 render_graph.cppm ensureShadowMapSlot）：阴影图 RT + 采样堆槽。
  * 尺寸 = 2·mapSize（候逇 4 级 2×2 图集；当前 kActiveShadowCascades=1 时也只用左上那一块，
  * 但分辨率一开始就固定在 2·mapSize，切到 4 级时不需重建描述绑定）。

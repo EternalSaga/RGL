@@ -618,4 +618,84 @@ void runRtGtProbeSurface(std::optional<RtGtSky>& sky, std::optional<RtgiSurfaceP
 			ran.error().describe()));
 }
 
+/**
+ * 启动期**光追离线 pass 的依赖序**（一次调用；自 `main()` 搬出，**纯搬移零行为变化**）。
+ *
+ * ## 这条缝按什么切（不是"main() 满了找一块搬"）
+ * 这八步是一个完整的**生命周期阶段**：`TLAS 装配 → 只消费 TLAS 的离线 pass`。输入是 registry /
+ * 资产表 / 配置里已经成立的事实，输出是四份落盘产物 + 两枚 ctx 门位，失败即抛（启动期 fail-fast）。
+ * 它的失效形态是「顺序错 / 门判错 / 上游为空还往下喂」，与 `main()` 剩下的「进程怎么活起来」
+ * （窗口 / 设备 / 交换链 / 图 / 后端装配）不同轴，也与 `main:rtgi` 的「数据整形」（只吃
+ * registry 吐烘焙输入）不同轴 —— 三者失效形态互不重叠，正是本分区文件头当初立的那条缝。
+ *
+ * ## 直接触发条件（护栏读数，不是审美）
+ * `main()` 实测 **120/120** 代码行 = `DEFAULT_FUNC_THRESHOLD` 正好贴线（实时单帧消费这一刀为
+ * binding 52 领槽加的两行把它顶满的）。按项目硬规矩「贴着上限就按职责拆，不压行数、不找有余量
+ * 的文件塞」，本函数就是那条缝：搬走 10 行代码行 ⟹ `main()` 回到有余量。
+ *
+ * ## 🔴 时序契约（搬移前后逐字不变；这里把原先散在 main() 里的五条集中重述）
+ *  1. `buildSceneTlas` 在**实体注册之后**（`MeshRef` 到 `registerSceneEntities` 才成形，晚于
+ *     `uploadModelAssets`；实例数组要读它的 objectSlot/asset）且在 `buildSceneBlas` 之后
+ *     （`RtAssembly` 得先有逐资产的 BLAS 设备地址）；与 `assembleBackEnd` **无依赖**。
+ *  2. 探针 / 网格烘焙 / GT / 表面播种都只消费 TLAS 设备地址 ⟹ 全部在第 1 步之后，**彼此互不
+ *     依赖**；探针排在 GT 之前只为日志并排读（两份 hits 落盘与两行汇总同序进日志）。
+ *  3. 表面阶段 2 烘焙在阶段 1 播种**之后**（读它的内存表——唯一硬时序依赖；从 `.bin` 读回是
+ *     第二个真相源，明令禁止）。
+ *  4. 表面阶段 3 消费在阶段 2 烘焙（读它的内存 cells）**与**网格烘焙（对账体网格可消费）之后。
+ *  5. GT 表面档在 `runRtGt`（吃它的天空表记录）**与**阶段 1（吃它的内存探针表）之后——
+ *     两条都是硬依赖（门开而上游为空 = 抛）。
+ *
+ * ## 门判据不住这里（除两条原样搬来的 `rtgiEnabled`）
+ * `rtgi.reference` / `rtgi.surface_probes` / `rtgi.surface_probes_consume` 的判门各自住在
+ * 对应的 `run*` 函数内（门关 = 零构造零分配零日志），先例逐条在那些函数的注释里。本函数因此
+ * **不带**外层 if，也就没有"门在两层各判一次、判据分家"的机会。
+ */
+void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResources,
+		RtAssembly& rtAssembly, entt::registry& registry, AssetTable& assetTable,
+		const StartupConfigs& configs, RtgiProbe& rtgiProbe, RtgiBake& rtgiBake,
+		std::optional<RtGt>& rtGt, std::optional<RtGtSky>& rtGtSky,
+		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
+		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
+		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
+	// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
+	// 🔴 时序契约见上面第 1 条。
+	if (vkDevice.rtgiEnabled())
+		buildSceneTlas(rtAssembly, registry);
+	// RTGI 批 2 刀 4：门开才跑启动期 ray query 命中探针（门关一行不执行 = 零分配零 shader
+	// object）。这是引擎第一次真的追射线——"RT 在引擎里跑通"这句话到这一行才有读数
+	// （此前只到"数据在 GPU 里躺着"）。
+	if (vkDevice.rtgiEnabled())
+		runRtgiProbe(rtgiProbe, rtAssembly, registry);
+	// RTGI 批 2 刀 5：门开才跑启动期 SH9 探针网格烘焙（门关一行不执行 = 零分配零 shader
+	// object 零命令——三枚出厂截图锚逐位不变的构造性保证）。tMax 与探针同源
+	// （Camera::farPlane，绝对层相机）。
+	if (vkDevice.rtgiEnabled()) {
+		runRtgiGridBake(rtgiBake, rtAssembly, registry, assetTable, configs.runtime,
+			configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
+		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
+		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
+	}
+	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
+	// 零命令，判门在 runRtGt 内，本行因此**不带 if**——这条线本来就该由这条路的入口自己守）。
+	runRtGt(rtGt, rtGtSky, rtGtBounce, rtGtPixel, vkDevice, vkResources, rtAssembly, registry,
+		assetTable, configs.runtime, configs.scene);
+	// RTGI 表面探针（阶段 1）：门（`rtgi.surface_probes`，默认关）开才跑启动期播种 pass
+	// （门关整条不进 = 零构造零分配零 dispatch，判门在 runRtgiSurfaceProbe 内，runRtGt 先例）。
+	runRtgiSurfaceProbe(rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly, registry,
+		assetTable, configs.runtime);
+	// RTGI 表面探针（阶段 2）：同一道门开才给阶段 1 的内存探针表烘 SH9，落
+	// rtgi_surface_probe_cells.bin（判门在 runRtgiSurfaceBake 内）。时序契约见上面第 3 条。
+	runRtgiSurfaceBake(rtgiSurfaceBake, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
+		registry, assetTable, configs.runtime, configs.scene);
+	// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
+	// scene data surfaceParams（consume 无 surface_probes = 启动期硬失败点名两枚门，不静默
+	// 回落）。时序契约见上面第 4 条。
+	runRtgiSurfaceConsume(vkDevice, vkResources, rtAssembly, registry, configs.runtime,
+		rtgiSurfaceProbe, rtgiSurfaceBake);
+	// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，
+	// **不覆盖**体探针那份）：双门都开才跑，判门在函数内。时序契约见上面第 5 条。
+	runRtGtProbeSurface(rtGtSky, rtgiSurfaceProbe, vkDevice, vkResources, rtAssembly,
+		registry, assetTable, configs.runtime);
+}
+
 }  // namespace RGL

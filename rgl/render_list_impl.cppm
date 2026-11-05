@@ -685,10 +685,13 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 		static_cast<float>(lo.z), 0.0f};
 	out.sceneData.rtgiExtent = {static_cast<float>(ext.x), static_cast<float>(ext.y),
 		static_cast<float>(ext.z), 0.0f};
-	// aoParams：x = aoInLighting；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt，原「保留」位：
-	// true ⟹ light.frag 的 GI 项改采 binding 47 的屏幕空间逐像素直接辐照度，`readRtgiDirectGt`
-	// 消费）。默认 false = 出厂 bake 逐位不变；zw 仍保留。
-	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, directGt ? 1.0f : 0.0f, 0.0f, 0.0f};
+	// aoParams：x = aoInLighting；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt）；
+	// **z = 实时消费门**（tuning.realtimeConsume = 图事实 rtgiTraceDecorate）；
+	// **w = kRtgiSignalScale**（rtgi_signal 的半→全缩放，消费者据此折 uv，不在 shader 里写死）。
+	// 默认 false / 常量 ⟹ 出厂 bake 逐位不变；z/w 的语义与「为什么复用本 vec4 的保留位」
+	// → scene.slang `RtgiParamsBlock::aoParams` 注释。
+	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, directGt ? 1.0f : 0.0f,
+		tuning.realtimeConsume ? 1.0f : 0.0f, kRtgiSignalScale};
 	// surfaceParams（阶段 3，表面探针消费）：x = tuning.surfaceConsume（门 + 装表 + 体网格
 	// 可消费三件事在装配层收敛成这一枚位，见 RtgiGridTuning::surfaceConsume 注释）；
 	// yzw = **渲染原点 − RT 原点**（探针表住 RT 原点空间 ⟹ shader 查询点 P_rt = P + yzw）。

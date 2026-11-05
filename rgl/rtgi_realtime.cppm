@@ -12,10 +12,15 @@ export module rtgi_realtime;
  * 烘焙的 4–8 M ray/s 是「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一个线程 × 1–2 条」，
  * 并行度差几个量级，**不能外推**）+ §5（预算门槛：`rtgi_trace` ≤ 1.5 ms，超了先降分辨率）。
  *
- * 🔴 **不接消费者**：`rtgi_signal` 没有任何 pass 读它。门开的画面与门关相同/极近是**预期**，
- * 既不是失败也不是成功。本模块的全部交付物 = 启动日志那一行 + profiler 里 `rtgi_trace` 的
- * 逐 pass GPU 时间（pass 循环已对每个 pass 打 `gpuProfilerBegin/End(pass.name)`，§3.7 ——
- * 这正是"图内 compute"相对"图外 sandwich"买到的东西：不用另建仪器）。
+ * 🔴 **消费者 = light / transparent 的 GI 项**（实时单帧消费这一刀起）：门 `rtgi.realtime` 开
+ * ⟹ `rtgi.slang::rtgiIrradiance` 采 `rtgi_signal` 并乘 π。门关（出厂默认）= 图里没有这条 pass
+ * ⟹ 交付画面与本模块在场与否**无关**（四枚截图锚逐位不变）。本模块的交付物 = 启动日志那一行 +
+ * profiler 里 `rtgi_trace` 的逐 pass GPU 时间（pass 循环已对每个 pass 打
+ * `gpuProfilerBegin/End(pass.name)`，§3.7 —— 这正是"图内 compute"相对"图外 sandwich"买到的东西：
+ * 不用另建仪器）。
+ *
+ * 🔴 **输出的归一化契约**：本 pass 写的是**辐亮度 L**，π 的唯一乘处在消费者（`rtgi.slang`）。
+ * 本模块永远不许出现 π。理由与判据 → `rtgi_trace.comp.slang` 文件头那条 ⚠。
  *
  * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
  *

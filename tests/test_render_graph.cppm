@@ -2108,7 +2108,102 @@ void expectCompileOk(const RgGraphDesc& d) {
 	CHECK(g.has_value());
 }
 
+/** 一个 pass 里 `name` 这条输入的**下标**（没有 = npos）与出现次数。 */
+size_t inputIndexOf(const RgPassDesc& p, std::string_view name) {
+	for (size_t i = 0; i < p.inputs.size(); ++i)
+		if (p.inputs[i].attachment == name)
+			return i;
+	return static_cast<size_t>(-1);
+}
+
 }  // namespace
+
+TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_signal，"
+	"transparent 缺席时只接 light，整图可编译") {
+	// 本用例钉的是「实时单帧消费」这一刀在**图侧**的全部承诺。为什么值得单独钉：这三条
+	// 失效形态在真机上都不炸——
+	//  ① 忘了给 transparent 接边 → bistro 出厂 0 个 BLEND 图元 ⟹ 那条 pass 一帧都不画 ⟹
+	//     VVL 与画面双双无异常，只有换成带玻璃的场景才暴露（「门关假绿」的同族：门开但没人）；
+	//  ② 把 rtgi_signal 插到 inputs **首位** → `sampledColorName` 取「首个 sampleRead 色附件」，
+	//     下游 taa / velocity / highlight 三个装饰器会把它认成场景色 ⟹ 整条消费者链挪位；
+	//  ③ 忘了声明这条边 → 采样时布局未转换，真机 VVL 报（这条最响，也最容易被"门关逐位不变"
+	//     的四枚锚掩护过去——锚全在门关上跑，门开路径结构性失明，正是 rtgi-gate-on 补的洞）。
+	auto d = deferredRenderGraphDesc();
+	const size_t lightBefore = passIndexOf(d, "light");
+	const size_t transBefore = passIndexOf(d, "transparent");
+	REQUIRE(lightBefore != d.passes.size());
+	REQUIRE(transBefore != d.passes.size());
+	// 装饰**前**的两个消费者的输入清单（按值抄一份，装饰后逐条对回）——"末尾追加"的真正含义
+	// 不是"下标 > 0"，而是**既有输入的附件名/角色一个不少、次序一个不动**。
+	// ⚠ 别把它写成 `inputs[0] != rtgi_signal`：内建图的 transparent 装饰前**没有输入**
+	//   （阴影边是 decorateShadowPass 加的，本用例不跑它），追加后 rtgi_signal 恰好就是
+	//   inputs[0]——那条断言会在正确的实现上红（本用例的第一版就是这么错的）。
+	const auto lightInputsBefore = d.passes[lightBefore].inputs;
+	const auto transInputsBefore = d.passes[transBefore].inputs;
+
+	REQUIRE(decorateRtgiTracePass(d));
+
+	// ── 附件形状（单一真相源 = kRtgiSignal* 三枚常量，装饰器不写第二份字面量）──
+	const auto att = std::ranges::find(d.attachments, std::string{kRtgiSignalName},
+		&RgAttachmentDesc::name);
+	REQUIRE(att != d.attachments.end());
+	CHECK(att->kind == RgAttachmentKind::offscreen);
+	CHECK(att->format == std::string{kRtgiSignalFormat});
+	CHECK(att->extentScale == kRtgiSignalScale);
+	CHECK(att->storageImage == true);  // 不给这枚位 → storage view 非法、storageSlot 恒 nullopt
+
+	// ── pass 序：trace 在 light 之前、light 在 transparent 之前（消费者必须在生产者之后）──
+	const size_t traceIdx = passIndexOf(d, kRtgiTracePassName);
+	const size_t lightIdx = passIndexOf(d, "light");
+	const size_t transIdx = passIndexOf(d, "transparent");
+	REQUIRE(traceIdx != d.passes.size());
+	CHECK(traceIdx < lightIdx);
+	CHECK(lightIdx < transIdx);
+	CHECK(d.passes[traceIdx].kind == RgPassKind::compute);
+
+	// ── 两个消费者各**恰好多一条** rtgi_signal 输入，且**追加在末尾**（既有输入原样在前）──
+	// 变异红线：把 push_back 改成 insert(begin()) → 下面"前 before 条逐条相同"当场红
+	// （症状 = 下游 taa / velocity / highlight 装饰把 rtgi_signal 认成场景色，整条链挪位）。
+	for (const auto& [idx, old] : {std::pair{lightIdx, lightInputsBefore},
+		                            std::pair{transIdx, transInputsBefore}}) {
+		const auto& p = d.passes[idx];
+		REQUIRE(p.inputs.size() == old.size() + 1);
+		for (size_t i = 0; i < old.size(); ++i) {
+			CHECK(p.inputs[i].attachment == old[i].attachment);
+			CHECK(p.inputs[i].usage == old[i].usage);
+		}
+		const size_t at = inputIndexOf(p, std::string{kRtgiSignalName});
+		CHECK(at == old.size());  // 末尾（= 既有输入全部在前）
+		CHECK(p.inputs[at].usage == RgUsage::sampleRead);
+	}
+	// 整图可编译 = 「读先于写」与布局链自洽（trace 的 eGeneral 写 → 两个消费者的 SRO 读）。
+	expectCompileOk(d);
+
+	// ── transparent 缺席（自定义图没画透明段）：light 仍接，装饰**不算失败** ──
+	// 变异红线：把那条 state 名单写成"两个都必须命中否则 return false" → 本段红
+	// （症状 = 自定义图 + rtgi.realtime=true 直接拒启动，而图里其实只有一个消费者）。
+	auto d2 = deferredRenderGraphDesc();
+	const size_t drop = passIndexOf(d2, "transparent");
+	REQUIRE(drop != d2.passes.size());
+	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
+	REQUIRE(decorateRtgiTracePass(d2));
+	const size_t light2 = passIndexOf(d2, "light");
+	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiSignalName})
+		== d2.passes[light2].inputs.size() - 1);
+	expectCompileOk(d2);
+
+	// ── 反向对照（阳性锚点的另一半）：**不装饰**时两个消费者都不许有这条边 ──
+	// 门关 = 装饰器根本不调（main_graph 的 decorateRtgiTraceOrThrow 判门），本段钉的就是
+	// 「门关的图与今天的出厂图逐字相同」在单测这一层的对应物——四枚截图锚量的是像素，
+	// 这一条量的是图声明，两者独立。
+	auto d3 = deferredRenderGraphDesc();
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "light")], std::string{kRtgiSignalName})
+		== static_cast<size_t>(-1));
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "transparent")], std::string{kRtgiSignalName})
+		== static_cast<size_t>(-1));
+	CHECK(std::ranges::find(d3.attachments, std::string{kRtgiSignalName},
+		&RgAttachmentDesc::name) == d3.attachments.end());
+}
 
 TEST_CASE("债-129 S3-A 新契约（taa）：缺 depth 照插，compile 硬失败且消息点名 'depth'；补齐则成功") {
 	// ① 附件名不在表里 → 装饰器照插（旧行为 = return false + main_impl warn + TAA 静默不生效）

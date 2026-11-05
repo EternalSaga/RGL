@@ -245,8 +245,9 @@ export inline constexpr uint32_t kPushIndexByte = 5 * 4;
  * **push-index 源**，heapOffset = 各自槽 × resourceDescriptorSize）；
  * binding 2 = sampler（sampler heap，**constant-offset 源**，全 level 共用一份、从不重写）。
  *
- * push-index 配方（非 constant-offset）= RADV heap storage image 唯一验证可用路径
- * （docs/DESCRIPTOR_HEAP_SPEC.md 坑 17）：push index 恒 0 → offset = heapOffset + 0×stride =
+ * push-index 配方（非 constant-offset）= 本机在 heap storage image 上跑通过的形态（先例
+ * = mip_gen / env_prefilter 两站；四种 mapping source 的取值公式与选型对比
+ * → docs/shader_object_组合成本与优化预留.md §4）：push index 恒 0 → offset = heapOffset + 0×stride =
  * heapOffset（slot 固定，靠不同 level 的 shader object 绑不同槽换视图，非重写同槽）。
  *
  * 只取 descriptor **尺寸**而非 heap 对象 —— 故本模块不依赖 VmaBuffer（**不加依赖边**）。

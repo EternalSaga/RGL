@@ -823,22 +823,31 @@ export struct RuntimeConfig {
 	bool rtgiSurfaceProbesConsume = false;
 
 	/**
-	 * RTGI **实时链 trace** 门（configs/runtime.lua `rtgi.realtime`，实时链 compute pass 档第三刀，
-	 * 默认 false = 门关）。开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、1 ray/pixel），
-	 * 写 `rtgi_signal`；🔴 **不接任何消费者**——light / transparent 的输入一个字都不动。
+	 * RTGI **实时链 trace** 门（configs/runtime.lua `rtgi.realtime`，默认 false = 门关）。
+	 * 开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、1 ray/pixel）写 `rtgi_signal`，
+	 * 且 light / transparent 的 GI 项**改采它**（`rtgi.slang::rtgiIrradiance` 的实时分支，
+	 * 门位 = scene data `aoParams.z`，π 的唯一乘处也在那一行）。
 	 *
-	 * ## 本刀只回答一个问题：一帧多少毫秒
+	 * ## 两刀的分工
 	 *
-	 * `docs/rtgi_realtime_plan.md` §0.5 的定案是「先测吞吐，再写全链」：烘焙的 4–8 M ray/s 是
-	 * 「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一个线程、1–2 条射线」，并行度差几个
-	 * 量级，**不能外推**。§5 给的预算门槛是 `rtgi_trace` ≤ 1.5 ms（720p 半分辨率 1 spp）；压不进
-	 * 去就要先降分辨率/降采样，整条链的预算才成立。所以这一刀的交付物是**一个读数**，不是画质。
+	 *  - 第三刀（吞吐 spike）回答的是「一帧多少毫秒」：实测 **p50 0.594 ms**（640×360、59 帧、
+	 *    硬件 ray query、bistro），§5 的预算门槛 ≤ 1.5 ms 压住了，才允许接消费者。
+	 *  - 本刀（单帧消费）把那条输出接进 GI：门开 = 交付画面的间接漫反射来自实时 trace。
+	 *    ⚠ 画质**本刀不判优**——1 spp + 半分辨率双线性比探针臂更噪是预期，判据是「通路对、
+	 *    亮度量级对、与 GT 的空间相关为正」（`docs/rtgi_realtime_plan.md` §6 刀 3 原本写的
+	 *    「偏差随帧数收敛曲线」要等时域那一刀才有意义）。
 	 *
 	 * ## 为什么门关必须"图里根本没有这个 pass"
 	 *
 	 * 与 SSR / TAA / 表面探针同一条纪律（结构性旁路，不是运行时分支）：门关 = 装饰器根本不调
 	 * ⟹ 出厂图逐位不变（四枚截图锚的前提）。运行时 flag 挡不住 slang 的浮点重排，那条教训原文
 	 * 在 `shaders/light.frag.slang` 的 IZB_CONSUME 注释。
+	 * ⚠ 门关**不是零新分配**：binding 52 恒声明 ⟹ shader object 创建期恒要一枚 mapping（实测
+	 * 删掉 = 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292`），故门关领一枚 1×1
+	 * `rtgi_signal_fallback`（`ensureRtgiSignalSlot` 的关档分支）。这是刻意接受的代价，
+	 * 换取「shader 里只有一条 GI 读取路径、门位 0 一次都不读」而不是两份声明。
+	 * ⚠ 也别把它读成"VVL 会校验 fallback 指向哪"——实测门关下换成 0 号槽、越界槽号都逐位不变、
+	 * 零 VVL。被强制的是 **mapping 存在**，不是**槽的内容**。
 	 *
 	 * ## 蕴含关系 = 启动期硬失败，不静默回落
 	 *
@@ -851,10 +860,10 @@ export struct RuntimeConfig {
 	 * `rtgiSurfaceProbesConsume` 那条同族裁决）。
 	 *
 	 * ⚠ **门开态不做逐位锚**：带时域历史的路径项目已有口径（`just regress` 的「带时域历史的档
-	 * 不做位比」），本刀虽无历史，但样本随 `frameIndex` 变 ⟹ 逐帧不同图。门开的验收 = 零 VVL
-	 * error + 图可分辨（能力段看得见 rtgi_signal）+ **逐 pass GPU 毫秒读数**。§3.6 那句
-	 * 「`just gates` 第五步若要纳入实时门是一次判据体系改动，需要单独拍板」在本刀**未**做——
-	 * 本刀没翻任何默认，`rtgi-gate-on` 吃的仍是 `rtgi.realtime = false` 的出厂态。
+	 * 不做位比」），本门虽无历史，但样本随 `frameIndex` 变 ⟹ 逐帧不同图。门开的验收 = 零 VVL
+	 * error + 图非黑/非常量 + 与 GT 的相关为正 + **逐 pass GPU 毫秒读数**。§3.6 那句
+	 * 「`just gates` 第五步若要纳入实时门是一次判据体系改动，需要单独拍板」本刀**仍未**做——
+	 * 没翻任何默认，`rtgi-gate-on` 吃的仍是 `rtgi.realtime = false` 的出厂态。
 	 */
 	bool rtgiRealtime = false;
 

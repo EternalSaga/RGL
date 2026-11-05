@@ -513,6 +513,11 @@ export void fillWetParams(FrameDrawList& out, const WetTuning& tuning,
  * @param directGt 🔴 debug-only 门 `rtgi.direct_gt`（SceneEnv::directGt；写 aoParams.y）——
  *                 true ⟹ light.frag 的 GI 项改采屏幕空间逐像素直接辐照度（binding 47）。
  *                 默认 false = 出厂 bake 逐位不变；语义 → runtime_config.cppm `rtgiDirectGt`
+ *
+ * `aoParams.zw` 自实时单帧消费这一刀起占用（此前恒 0 的「保留」位）：z =
+ * `tuning.realtimeConsume`（图事实 `rtgiTraceDecorated`，1 ⟹ `rtgiIrradiance` 改采
+ * `rtgi_signal` 并乘 π），w = `kRtgiSignalScale`（半→全 uv 换算常数，消费者不写死）。
+ * 门关 z 恰为 0、w 恒为那个常量 ⟹ **门关路径的尾区字节仍可预测**（w 不是脏值，是从常量导出的）。
  */
 export void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning,
 	const glm::dvec3& origin, bool aoInLighting, bool directGt);

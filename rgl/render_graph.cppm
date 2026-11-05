@@ -542,10 +542,9 @@ export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
 /**
  * 实时 RTGI 链第一刀（吞吐 spike）的 `rtgi_trace` 附件契约（单一真相源）。
  *
- * 数据产品 = **半分辨率、逐像素的入射辐照度**（`docs/rtgi_realtime_plan.md` §0.2）：rgb = E、
- * a = 有效样本标志（1 = 有表面样本，0 = 天空）。本刀**不接消费者**——它的唯一交付物是
- * 「半分辨率 1 spp 的 trace 一帧多少毫秒」这个读数（§0.5：先测吞吐再写全链，压不进预算则
- * 整条链的预算都不成立）。
+ * 数据产品 = **半分辨率、逐像素的入射辐亮度 L**（`docs/rtgi_realtime_plan.md` §0.2/§2）：
+ * rgb = L、a = 有效样本标志（1 = 有表面样本，0 = 天空）。消费者 = light / transparent 的 GI 项
+ * （`rtgi.slang::rtgiIrradiance` 的实时分支，**π 的唯一乘处**就在那一行）。
  *
  * 🔴 四个常量的消费方**必须都从这里取**，不许装饰器 / 装配 / 模块各写一份字面量：
  *  - 装饰器 `decorateRtgiTracePass`（图声明：附件名 / 格式 / extentScale / storageImage）；
@@ -566,6 +565,24 @@ export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
 export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
 export inline constexpr std::string_view kRtgiSignalFormat = "rgba16_sfloat";
 export inline constexpr float kRtgiSignalScale = 0.5f;
+/**
+ * `rtgi_signal` 的**门关 fallback** 图名（1×1 `rgba16_sfloat`，默认 sampled 规格）。
+ *
+ * 存在的理由 = `rtgi.slang` 的 binding 52 **恒声明**，而 shader object 创建期要求「SPV 资源
+ * 接口里每一枚带 DescriptorSet/Binding 装饰的变量都有 mapping」——本刀实测：删掉 mapping ⟹
+ * 启动期 `vkCreateShadersEXT` 报 `VUID-VkShaderCreateInfoEXT-flags-11292`。所以门关也必须
+ * 交出一枚槽号。
+ *
+ * ⚠ **但它的"内容"在门关时不被观测**（同一批变异实测：换成 0 号槽、换成越界槽号，出厂锚逐位
+ * 不变、零 VVL，因为门位 0 一次采样都不发）。⟹ 本 fallback 的价值不是"防 VVL 红"，而是给这枚
+ * 必须存在的 mapping 一个**语义明确、尺寸已知、永不悬空**的归属，而不是让它悄悄指到某个
+ * 不相关的资源上（那会在门开关切换、或将来有人无条件读它时静默出错）。
+ *
+ * 🔴 它**不是**图属附件（图里没有这个名字，`ensureOffscreenAttachments` 逐帧不会碰它），
+ * 名字与 `kRtgiSignalName` 分开也是这个意思：两者规格不同（storageImage 有无），同名会撞
+ * `RenderTargetCache::checkSpec` 的项数对账。生产/取号唯一入口 = `ensureRtgiSignalSlot`。
+ */
+export inline constexpr std::string_view kRtgiSignalFallbackName = "rtgi_signal_fallback";
 /** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
  *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
 export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
@@ -1299,13 +1316,19 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  * 复用 `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本 pass 就读不到
  * 本帧 G-buffer 了（G-buffer 在 light 之后已被 transparent 段之后复用/覆盖）。
  *
- * ## 为什么本 pass 现在**不接消费者**
+ * ## 消费者 = light 与 transparent（实时单帧消费这一刀起）
  *
- * 本刀的交付物只有一个数：`rtgi_trace` 的逐 pass GPU 毫秒（pass 循环已对每个 pass 打
- * `gpuProfilerBegin/End(pass.name)`，§3.7）。接消费者 = 同时改画质 = 那个数不再可归因，而且会
- * 把「1 spp 的噪声」直接画进交付图。图编译器对「附件从未被读」**不产 warning**（那条 warning 的
- * 判据是 `useCount == 0`，而 `rtgi_signal` 被本 pass 写了一次 ⟹ useCount = 1），所以这里没有
- * 需要消的东西，也**不许**为了"看起来接上了"去加一条假的输入边。
+ * 本装饰除了插 trace pass，还给 `state ∈ {light, transparent}` 的 pass **追加**一条
+ * `rtgi_signal` 的 sampleRead 输入（追加在末尾，🔴 不插首位——`sampledColorName` 取的是首个
+ * sampleRead 色附件，虽然它查的是 tonemap，保持纪律比"今天恰好查不到"便宜）。两条理由：
+ *  ① `rtgi.slang` 的实时分支真的在采它（门 = scene data `aoParams.z`），不声明这条边 = 采样时
+ *     布局未转换的 VVL 错误（与 decorateShadowPass 那条「不接编译器就不会为它生成布局转换」同理）；
+ *  ② 布局链由这条声明生成：trace 写它（eGeneral）→ light 读它（ShaderReadOnly）。
+ *
+ * 图编译器的「附件从未被读」warning 现在**真的**有了消费者，不需要为它加任何东西。
+ * ⚠ 画质层面本刀是「1 spp + 半分辨率双线性」的裸信号，门开画面比探针臂**更噪**是预期；
+ *   判据 = 通路对 + 亮度量级对（π 的乘处唯一在 `rtgi.slang`）+ 与 GT 的空间相关为正，
+ *   不是「画质更好」（`docs/rtgi_realtime_plan.md` §6 刀 3 的原始判据要等时域那刀）。
  *
  * ## 跳过条件（两条，任一命中即不插、返回 false，图不变）
  *  1. 图里没有 deferred 光照 pass（锚点未命中）——自定义图没写 `state="light"` 的 drawLight。
@@ -1459,6 +1482,38 @@ export std::expected<uint32_t, Error> ensureSsrAppliedSlot(
  */
 export std::expected<uint32_t, Error> ensureSsrTraceSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
+
+/**
+ * 实时 RTGI：取 `rtgi_signal` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
+ *
+ * ## 为什么这是一条共享函数（而不是 trace 模块自己 ensure、装配层再写一份规格）
+ *
+ * 同一张 `rtgi_signal` 有两个 ensure 方：启动期的节点体（要 storage 槽烘 shader object）与
+ * 装配层（要**采样**槽烘管线条目），而 `RenderTargetCache::checkSpec` 对「同名不同规格」是
+ * **项数对账当场报错**（首建 2 项、后续 1 项 = 响亮失败）。两份规格 = 一定漂，所以规格只写
+ * 一次在本函数里，两侧都调它（先例 = `ensureSsrTraceSlot` 与执行器共用 `scaleRtExtent` 那条
+ * 「两处各写一份 floor = 每帧重建」的教训）。
+ *
+ * ## 两档
+ *
+ *  - `enabled = true`：按 `kRtgiSignalName` / `kRtgiSignalFormat` / `kRtgiSignalScale` ensure
+ *    半分辨率 RT，规格 = `storageImage = true` + 一个全图 SAMPLED_IMAGE 项（与执行器
+ *    `ensureOffscreenAttachments` 给 storageImage 附件装配的那份**逐项一致**），返回**采样**槽
+ *    （不是 storage 槽——trace 的 `g_out` 要的是 `storageSlot()`，由调用方自己再取一次）。
+ *  - `enabled = false`：ensure 一枚 1×1 `rtgi_signal_fallback`（默认 sampled 规格）并返回它的
+ *    槽。门关路径唯一的新分配，shader 门位 0 一次都不读（为什么必须有它 → 常量声明处）。
+ *
+ * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，mapping
+ * 烘后不能换槽），且**必须早于** `addLightEntry`。resize 不换槽（缓存跨重建复用槽号），故启动期
+ * 取一次终身有效。
+ * @param rtCache     RT 缓存（ensure / heapSlot）
+ * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
+ *                    传两个尺寸 = 两个真相源，缩放公式就有两份）
+ * @param enabled     实时 trace 是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
+ * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ */
+export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
 
 /**
  * Phase 14 批 14.4：确保逐像素速度场 RT（名字/格式 = kVelocityName/kVelocityFormat

@@ -444,7 +444,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
 							  entt::registry& registry,
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
-							  RGL::RtgiBake* rtgiBake) {
+							  RGL::RtgiBake* rtgiBake, uint32_t rtgiSignalSlot) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -506,7 +506,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Renderer（其构造期校验 drawLight pass 有 light 条目）。图无 deferred 光照 pass 时全跳过
 	// （批 15.1 前半：领槽条件放宽到 ssr 也要槽，本体见 gBufferSlotsAndLightEntry）。
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated);
+		pipelines, deferredMode, ssrDecorated, rtgiSignalSlot);
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
 		velocityDecorated, taaDecorated);

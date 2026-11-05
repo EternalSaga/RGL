@@ -211,7 +211,10 @@ float4 main(LightInput input) : SV_Target0
         const float3 E = directGtTex.Load(int3(px, 0)).rgb;
         color += E / 3.14159265 * albedo * (1.0 - metallic);
     } else {
-        color += rtgiDiffuse(P, N, albedo, metallic);
+        // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
+        // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的
+        // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
+        color += rtgiDiffuse(P, N, albedo, metallic, input.position.xy);
     }
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，

@@ -1,6 +1,11 @@
-// Phase 8 批次 ③b：2D 纹理 compute mip 链生成（启动期一次性工具，与 bindless 渲染路径
-// 隔离——传统 descriptor set + 经典 compute pipeline，不 bindResourceHeapEXT；C++ 侧
-// mip_gen.cppm / MipGen::recordChain，契约单一真相源 = MipGenPush（12B，static_assert 同源））
+// Phase 8 批次 ③b：2D 纹理 compute mip 链生成（启动期一次性工具，与渲染 pass 的 bindless
+// 路径隔离——**同样走 descriptor heap + shader object**，但吃自己的一对槽：src/dst 经
+// Resources::allocSlot(Runtime, "mipgen.src"/"mipgen.dst") 领槽，逐 mip level 一枚 shader
+// object（shader.cppm makePerLevelComputeShader：binding 0/1 = resource heap push-index 源
+//〔本机 push-index 的先例只落在 mip_gen / env_prefilter 这两条 storage image 链上，配方理由
+// → docs/shader_object_组合成本与优化预留.md §4〕，binding 2 = sampler heap constant-offset
+// 源，复用共享 LINEAR sampler；MipGen::recordChain 自绑两枚 heap 后逐 level dispatch）。
+// C++ 侧 mip_gen.cppm / MipGen::recordChain，契约单一真相源 = MipGenPush（12B，static_assert 同源））
 //
 // **仅 UNORM 纹理走本 compute 链**（normal/ORM 等 linear 数据）：R8G8B8A8_SRGB 在 RADV
 // 无 STORAGE_IMAGE 能力（vkGetPhysicalDeviceImageFormatProperties2 = FORMAT_NOT_SUPPORTED，

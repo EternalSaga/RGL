@@ -19,7 +19,8 @@ namespace RGL {
 //     非每 dispatch 重写同槽——同 submission 内重写同槽必被后续 host 写覆盖 = 错数据），
 //     binding 2 → sampler heap（复用 SamplerLibrary::ensureShared 的 LINEAR sampler）。
 //     shader object 的 image binding 用 VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT
-//     （RADV heap storage image 唯一验证可用配方，见 docs/DESCRIPTOR_HEAP_SPEC.md 坑 17），
+//     （本机 push-index 的先例只在这条 storage image 链上，理由与四种 source 的取值公式
+//     → docs/shader_object_组合成本与优化预留.md §4），
 //     push index 恒 0（pushOffset=5×4 处 push data）。per-level 视图：每目标级一对
 //     （sampled 只覆盖 level−1、storage 只覆盖 level）——视图范围 = 精确访问子资源，VVL
 //     逐 subresource 布局检查天然干净（全链视图会在链生成中期看到 UNDEFINED/GENERAL 级误报）。

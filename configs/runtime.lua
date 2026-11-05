@@ -340,14 +340,15 @@ return {
         -- 两枚都关 = 出厂锚 224096bd… 逐位不变。全文 → runtime_config.cppm
         -- `rtgiSurfaceProbesConsume` 声明处。
         surface_probes_consume = false,
-        -- RTGI **实时链 trace** 门（实时链 compute pass 档第三刀，默认 false = 门关）：开 = 渲染图
-        -- 里多一条 `rtgi_trace` **计算 pass**（半分辨率、每像素 1 条余弦加权射线），写 `rtgi_signal`
-        -- （rgba16_sfloat，rgb = 入射辐照度、a = 有效样本标志）。
-        -- 🔴 **不接消费者**：light / transparent 的输入一个字都不动，所以门开的画面与门关**相同或
-        -- 极近**——这是本刀的预期，既不是失败也不是成功。本刀唯一的交付物是启动日志 + profiler 里的
-        -- **`rtgi_trace` 逐 pass GPU 毫秒**（docs/rtgi_realtime_plan.md §0.5「先测吞吐再写全链」：
-        -- 烘焙的 4–8 M ray/s 是「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一线程 ×
-        -- 1–2 条」，并行度差几个量级，不能外推；§5 的预算门槛是 ≤ 1.5 ms）。
+        -- RTGI **实时链 trace** 门（默认 false = 门关）：开 = 渲染图里多一条 `rtgi_trace`
+        -- **计算 pass**（半分辨率、每像素 1 条余弦加权射线），写 `rtgi_signal`
+        -- （rgba16_sfloat，rgb = 入射**辐亮度 L**、a = 有效样本标志），且 light / transparent 的
+        -- GI 项**改采它**（`rtgi.slang::rtgiIrradiance` 的实时分支，π 的唯一乘处在那一行）。
+        -- ⚠ 门开画质**本刀不判优**：1 spp + 半分辨率双线性，比探针臂**更噪**是预期（实测相邻
+        --   亮度差 5.80 vs 4.58 LSB）。判据 = 通路对 + 亮度量级对（实时臂/探针臂 luma 均值比
+        --   0.9613；删掉 π 掉到 0.8641、乘两次升到 1.1138——出图过 ACES+sRGB，所以这条判的是
+        --   「明显离开 1」，不是「比值等于 π」）+ 与 GT 的空间相关为正（实测 corr +0.9836）。
+        --   时域累积与去噪是下一刀（§6 刀 4）。
         -- 门关 = 装饰器根本不调 = 图里没有这个 pass（**结构性**逐位不变，与 ssr/taa/表面探针同一
         -- 套门纪律；运行时分支挡不住 slang 的浮点重排）。
         -- 🔴 本门**蕴含** `enabled`：trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表

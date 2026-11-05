@@ -11,7 +11,8 @@ module;
  *     256 台阶关系。抓的是「字段序换 / 区宽改 / 区搬家没同步」。
  * (b) **填值**：`grid = (consume, resX, resY, resZ)`、`origin = aabbMin − 渲染原点`（double
  *     域做差后收窄）、`extent = aabbMax − aabbMin`、`aoParams.x = aoInLighting`、
- *     `aoParams.y = directGt`（🔴 debug-only 门 rtgi.direct_gt）；逐位。
+ *     `aoParams.y = directGt`（🔴 debug-only 门 rtgi.direct_gt）、
+ *     `aoParams.z = realtimeConsume`（实时单帧消费门）、`aoParams.w = kRtgiSignalScale`；逐位。
  * (c) **相对坐标**：origin = 0（出厂 + 门关）⟹ origin 逐位 == aabbMin；远工作点
  *     （1e6）下 origin 是**小量**且逐位精确（不许先在 float 里做差）。
  * (d) **门关形态**：consume = false ⟹ grid.x 恰为 +0，其余分量仍写真实 res（shader 按
@@ -24,8 +25,15 @@ module;
  *   ③ fillRtgiParams 改成「绝对坐标直接写」（不减 origin）→ (b)/(c) 红。
  *   ④ 减法先在 float 里做（`float(aabbMin) − float(origin)`）→ (c) 的远工作点阳性对照红。
  *   ⑤ consume / aoInLighting 写反或漏写 → (b)/(d) 红。
- *   ⑤b directGt 漏写 / 与 aoInLighting 串位（都写 x 或 x↔y 互换）→ 「aoParams 两枚独立位」
- *      用例红（两条臂各给一枚 true ⟹ 串位必错其中一条，一条臂分不出）。
+ *   ⑤b aoParams 的三枚独立位（x=aoInLighting / y=directGt / z=realtimeConsume）串位或漏写
+ *      → 「aoParams 三枚独立位」用例红（三条臂各只置一枚 ⟹ 任意互换/合并必错其中一条；
+ *      两条臂分不出「把 z 也写进 x」这种三合一，所以三条都要在）。
+ *   ⑤d aoParams.w 漏写 / 写死 0 → 「aoParams 三枚独立位」的 w 断言红（三臂都要求它 == 常量，
+ *      门关臂也不例外）。⚠ **已知覆盖缺口**：把 `fillRtgiParams` 里的 `kRtgiSignalScale` 换成
+ *      字面量 0.5f 本测试**不红**（两者今天同值，断言分不出"消费来源"与"抄一份"）——抓到它的
+ *      是变异自检（改 `kRtgiSignalScale` = 0.25 ⟹ 本测试当场红，而 shader 侧跟着常量走、画面
+ *      仍"看着对"）。留这条缺口是刻意的：在测试里再抄一份 0.5f 当镜像 = 给同一个数开第三个
+ *      真相源，比它要防的错更贵。
  *   ⑤c surfaceParams：门位漏写 / yzw 先在 float 里做差 / 门关写了脏值 → 「surfaceParams」
  *      用例红（consume 两臂 + 远工作点 double 域做差的逐位期望）。
  *   ⑦ surfaceParams 字段挪位/删掉（RtgiParamsBlock 第五个 vec4）→ 编译期 static_assert 红
@@ -47,6 +55,7 @@ import render_list;      // fillRtgiParams（可测接缝）
 import frame_draw_list;  // FrameDrawList / SceneFrameData.rtgi*
 import scene_context;    // RtgiGridTuning
 import scene_data;       // kSceneDataRtgiOffset / kSceneDataRtgiBytes
+import render_graph;     // kRtgiSignalScale（aoParams.w 的**唯一来源**，断言吃它而不是抄 0.5f）
 import scene_forward_types_generated;  // RtgiParamsBlock（契约生成物）
 import rtgi_bake;  // RtgiGridParams / gridProbePosition（格点定义真相源）
 
@@ -167,23 +176,42 @@ TEST_CASE("fillRtgiParams：consume=false 落 grid.x == +0，res 仍为真实值
 	CHECK(list.sceneData.rtgiAoParams.x == 1.0f);
 	CHECK(list.sceneData.rtgiAoParams.y == 0.0f);
 	CHECK(list.sceneData.rtgiAoParams.z == 0.0f);
-	CHECK(list.sceneData.rtgiAoParams.w == 0.0f);
+	// w **不是** 0：它是常量缩放，与门无关（门关也写，尾区字节因此仍可预测）。
+	CHECK(list.sceneData.rtgiAoParams.w == kRtgiSignalScale);
 }
 
-TEST_CASE("fillRtgiParams：aoParams 两枚独立位 x=aoInLighting / y=directGt（变异⑤b）") {
-	// 两条臂各给一枚 true ⟹ 「都写 x」「x↔y 互换」「directGt 漏写」三种串位必错其中一条；
-	// 单条 (1,0) 用例分不出「写对」与「把 directGt 也写进 x」，所以必须两条都在。
-	// y = 🔴 debug-only 门 rtgi.direct_gt（light.frag 的 GI 项改采屏幕空间逐像素直接辐照度）。
+TEST_CASE("fillRtgiParams：aoParams 三枚独立位 x/y/z + w 恒为缩放常量（变异⑤b/⑤d）") {
+	// 三条臂各只置一枚 true ⟹ 「都写 x」「x↔y」「y↔z」「把 z 也写进 x」四种串位必错其中一条；
+	// 两条臂分不出三合一，所以三条都在。语义：
+	//   x = ao.in_lighting（SSAO 施加点）  y = 🔴 debug-only rtgi.direct_gt（GI 改采 binding 47）
+	//   z = 实时消费门（GI 改采 binding 52 的 rtgi_signal 并乘 π）
+	//   w = kRtgiSignalScale（半→全 uv 换算，消费者不在 shader 里写死）
 	FrameDrawList a;
 	fillRtgiParams(a, probeTuning(true), glm::dvec3{0.0}, /*aoInLighting=*/true, /*directGt=*/false);
-	CHECK(a.sceneData.rtgiAoParams.x == 1.0f);
-	CHECK(a.sceneData.rtgiAoParams.y == 0.0f);
+	CHECK(a.sceneData.rtgiAoParams == glm::vec4{1.0f, 0.0f, 0.0f, kRtgiSignalScale});
 	FrameDrawList b;
 	fillRtgiParams(b, probeTuning(true), glm::dvec3{0.0}, /*aoInLighting=*/false, /*directGt=*/true);
-	CHECK(b.sceneData.rtgiAoParams.x == 0.0f);
-	CHECK(b.sceneData.rtgiAoParams.y == 1.0f);
-	CHECK(b.sceneData.rtgiAoParams.z == 0.0f);  // zw 仍保留
-	CHECK(b.sceneData.rtgiAoParams.w == 0.0f);
+	CHECK(b.sceneData.rtgiAoParams == glm::vec4{0.0f, 1.0f, 0.0f, kRtgiSignalScale});
+	// 实时臂：只有 z = 1（x/y 必须仍是 0 —— 门开消费**不**顺带打开 AO 施加点或 direct-GT）。
+	FrameDrawList c;
+	{
+		auto t = probeTuning(true);
+		t.realtimeConsume = true;
+		fillRtgiParams(c, t, glm::dvec3{0.0}, false, false);
+	}
+	CHECK(c.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 1.0f, kRtgiSignalScale});
+	// 反向对照：realtimeConsume = false 时 z 恰为 +0（不是 -0 / 不是脏值）——门关逐位不变的
+	// 机器形态就是这一枚位。
+	FrameDrawList off;
+	{
+		auto t = probeTuning(true);
+		t.realtimeConsume = false;
+		fillRtgiParams(off, t, glm::dvec3{0.0}, false, false);
+	}
+	CHECK(off.sceneData.rtgiAoParams.z == 0.0f);
+	CHECK(std::signbit(off.sceneData.rtgiAoParams.z) == false);
+	// 缩放常量本身（改了它 = 半分辨率口径变了，消费者与装饰器同时跟着走；这里钉住当前值）
+	CHECK(kRtgiSignalScale == 0.5f);
 }
 
 TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原点 − RT 原点（double 域，变异⑤c）") {
@@ -221,8 +249,9 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 	CHECK(far.sceneData.rtgiSurfaceParams.z == 0.25f);
 	CHECK(far.sceneData.rtgiSurfaceParams.w == -0.5f);
 	// 串位对照：surfaceParams 与 aoParams/grid 互不侵犯（consume 两枚位各写各的）。
+	// aoParams 的 w = 常量（与门无关），z 在 realtimeConsume = false 时恰为 0。
 	CHECK(far.sceneData.rtgiGrid.x == 1.0f);
-	CHECK(far.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	CHECK(far.sceneData.rtgiAoParams == glm::vec4{0.0f, 0.0f, 0.0f, kRtgiSignalScale});
 }
 
 TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {

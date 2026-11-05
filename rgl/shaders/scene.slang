@@ -700,13 +700,23 @@ struct RtgiParamsBlock
     float4 grid;     // (enabled, resX, resY, resZ)
     float4 origin;   // (minX, minY, minZ, 0)
     float4 extent;   // (sizeX, sizeY, sizeZ, 0)
-    // (x = aoInLighting, **y = directGt**, zw 保留)：SSAO 的施加点（configs/scene.lua `ao.in_lighting`）。
+    // (x = aoInLighting, **y = directGt**, **z = 实时消费门**, **w = 半→全 uv 换算常数**)：
+    // SSAO 的施加点（configs/scene.lua `ao.in_lighting`）。
     // 1 = AO 已在 light.frag **只乘 IBL 漫反射**；taa / ao_apply / tonemap 必须跳过各自的
     // 整图乘法（否则双施）。0 = 现行形态（AO 在时域/上屏处整图后乘）⟹ 逐位不变。
     // y = 🔴 **debug-only** 门 `rtgi.direct_gt`（configs/runtime.lua）：1 = light.frag 的 GI 项
     // **不采 SH9 探针网格**，改采 binding 47 的屏幕空间逐像素直接辐照度（`/gt-direct` 产出，
     // `readRtgiDirectGt` 消费）；0 = 出厂 bake（逐位不变）。2AFC「真 GT 渲染」的前置。
-    // 🔴 为什么这两枚标志住 RTGI 区：它们是「SSAO/GI 如何组合」的同一个配置面
+    // z = 实时单帧消费门（图事实 `rtgiTraceDecorated`，**不是**配置意图 `rtgi.realtime`）：
+    // 1 = `rtgiIrradiance` 改采 binding 52 的 `rtgi_signal` 并乘 π（读取面唯一 =
+    // `rtgi.slang::readRtgiRealtime`）；0 = 一次比较都不进（逐位不变）。
+    // w = `kRtgiSignalScale`（rtgi_signal 相对渲染网格的缩放，当前 0.5）：消费者据此把全分辨率
+    // 像素折回半分辨率网格，**不在 shader 里写死**（实时 GI 将来单独降档只改 CPU 一处）。
+    // 🔴 为什么 z/w 复用本 vec4 的保留位、而不是加第 6 个 vec4：加字段 = 改 `RtgiParamsBlock`
+    //    的 sizeof（80B → 96B）⟹ 牵动 scene data 尾区宽度、区基址的 256 对齐、反射生成物与
+    //    `tests/test_rtgi_params.cppm` 的偏移镜像；而这两枚与 x/y 是**同一个配置面**（GI 来源
+    //    怎么选），同帧同生产者（fillRtgiParams）写入，语义上也该同槽。
+    // 🔴 为什么这四枚标志住 RTGI 区：它们是「SSAO/GI 如何组合」的同一个配置面
     // （docs/rtgi_gt_参考路径追踪.md §3.2），与 GI 的 consume 位同源同帧写入。
     float4 aoParams;
     // RTGI **表面探针消费**（阶段 3；x = 门，yzw = 每帧平移）：

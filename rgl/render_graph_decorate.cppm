@@ -760,6 +760,28 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}});
+
+	// ── 消费者声明（实时单帧消费这一刀起，本装饰**不再"只插一条 pass"**）──────────────
+	// light / transparent 各**追加**一条 `rtgi_signal` 的 sampleRead：`rtgi.slang` 的实时分支
+	// 真的在采它（门 `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与
+	// decorateShadowPass 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
+	// 布局链自动接上：trace 写它（eGeneral）→ light 读它（ShaderReadOnly）。
+	// 🔴 **追加在末尾，不插首位**：`sampledColorName` 取的是**首个** sampleRead 色附件，虽然它
+	//    查的是 tonemap（本 pass 不在那条链上），保持这条纪律比"今天恰好查不到"更便宜。
+	// 🔴 按 **state** 而不是 pass 名找（与 decorateShadowPass 的 `kShadowLitStates` 同一手法）：
+	//    自定义图可以改 pass 名，而 state = "light" / "transparent" 是语义角色（词表在
+	//    pass_vocabulary；"light" 有具名常量，"transparent" 与 kShadowLitStates 一样用字面量——
+	//    那边没有为 meshPass 档的 state 名升具名常量，本处不自造第二个）。
+	//    transparent 缺席（自定义图没画透明段）= 只接 light，**不算失败**：那条 pass 不在场
+	//    就没有第二个消费者，也就没有布局问题。
+	static constexpr std::array<std::string_view, 2> kRtgiSignalConsumerStates{
+		kDeferredLightState, "transparent"};
+	for (auto& pass : desc.passes)
+		if (std::ranges::any_of(kRtgiSignalConsumerStates,
+				[&](std::string_view s) { return pass.state == s; }))
+			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+				.storeOp = RgStoreOp::store});
 	return true;
 }
 
