@@ -182,6 +182,11 @@ rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene)
 # （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
 # 画面"能动"但边缘全糊）。
 rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene)
+# 实时链全分辨率联合双边上采样（§6 刀 7）：半分辨率 `rtgi_diffuse` + 全分辨率 depth/normal →
+# 全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。DEP 只列 scene（octDecode 法线解码单一来源）。
+# 🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，法向引导项就在
+# 读另一种编码，画面"能动"但几何边缘又开始糊）。
+rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。

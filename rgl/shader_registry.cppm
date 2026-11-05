@@ -281,13 +281,13 @@ export class ShaderRegistry {
 	 *        传入（同 binding 12 纪律），门关 = -DEVSSM_SOFT 变体不存在、binding 不声明 =
 	 *        批 M 过滤不烘；binding 16 = 矩 sampler **复用本条目共享 LINEAR sampler**（矩图集
 	 *        linear 过滤 = mip 高斯核；uv 恒 clamp 在块内 → wrap 模式无关））
-	 * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` **SAMPLED_IMAGE** 槽（**binding 52**，
+	 * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse_full` **SAMPLED_IMAGE** 槽（**binding 52**，
 	 *        实时单帧消费这一刀）。与 36..45 / 48..51 同一条「恒绑定」纪律：`rtgi.slang` 恒声明
 	 *        该 binding，而 shader object 创建期要求 SPV 资源接口里每枚 binding 都有 mapping
 	 *        （实测删掉 = 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292`），故**不看**
 	 *        `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读（被强制的只是
 	 *        **mapping 存在**，不是**槽的内容**——细则 → `kRtgiAccumFallbackName` 声明处）。
-	 *        槽号来源 = `ensureRtgiDiffuseSlot`（须先于本条目——mapping 烘后不能换槽）。
+	 *        槽号来源 = `ensureRtgiDiffuseFullSlot`（须先于本条目——mapping 烘后不能换槽）。
 	 *        transparent 条目 = 本函数路，与 addLightEntry **成对**（只在一处加 = 另一处启动期红）
 	 * @return 条目下标（新组合 = entries 追加）
 	 */
@@ -367,11 +367,11 @@ export class ShaderRegistry {
 	 *        （RGBA32F，`/gt-direct` 帧边界拷入）的 SAMPLED_IMAGE 槽（**binding 47**）。
 	 *        恒传入 = light.frag SPV 恒声明（VVL 静态活性）；门关路径 shader 不读，
 	 *        内容全 0 不坏像素。槽号来源 = Resources::ensureDirectGtSlot（须先于本条目）
-	 * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（**binding 52**）：
+	 * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse_full` SAMPLED_IMAGE 槽（**binding 52**）：
 	 *        门 `rtgi.realtime` 开时 `rtgiIrradiance` 采它（半分辨率**时域累积后**的辐亮度 L，消费者
 	 *        乘 π）。与 36..45 / 48..51 同一条「恒绑定」纪律——恒传入、不看门（被强制的是
 	 *        mapping 存在，实测删掉 = 启动期 VUID-11292），门关 = 1×1 fallback。
-	 *        槽号来源 = `ensureRtgiDiffuseSlot`（须先于本条目）。
+	 *        槽号来源 = `ensureRtgiDiffuseFullSlot`（须先于本条目）。
 	 *        与 addModelEntry（transparent 条目）**成对追加**，细则 → appendRtgiSurfaceSlots
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */

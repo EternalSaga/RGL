@@ -94,16 +94,16 @@ import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / F
 [[vk::binding(50, 0)]] StructuredBuffer<RtgiSurfaceGridMeta> rtgiSurfaceMeta;
 [[vk::binding(51, 0)]] RWStructuredBuffer<RtgiSurfaceFallbackStat> rtgiSurfaceFallback;
 
-// ── 实时 RTGI 的 `rtgi_diffuse`（binding 52，**SAMPLED_IMAGE** 槽）──
-// 生产者 = `rtgi_atrous.comp`（第 3 轮 à-trous 输出，storage image 写 eGeneral），消费者 =
+// ── 实时 RTGI 的 `rtgi_diffuse_full`（binding 52，**SAMPLED_IMAGE** 槽）──
+// 生产者 = `rtgi_upsample.comp`（全分辨率联合双边上采样，storage image 写 eGeneral），消费者 =
 // 本文件的实时分支（ShaderReadOnly）。同一张图的两个 view 由 `RenderTargetCache` 的一条规格
 // 同时给出（storageImage=true 自动追加 storage 项 + 显式给一个全图 sampled 项），两枚描述符
-// 指向同一张图 ⟹ 采样侧拿到的就是 à-trous 刚写的那份内容。
-// 🔴 **去噪第一刀起它指向 `rtgi_diffuse`（时域 + 空间滤波后的 L），不再是 `rtgi_accum`
-//（只有时域的版本）**。数据产品的三个属性一个都没变：半分辨率、rgba16f、rgb = 辐亮度 L，
-// 所以下面那条 π 的契约与 `pixel*scale` 的换算逐字不动（`a` 从"历史长度"换成"恒 1 = 有表面
-// 样本"，而本分支只读 .rgb）。**稳定名**的意义 = 将来加轮次/换滤波形态/接 history-fix 只改
-// 装饰器内部接线，本文件与烘槽零改动。
+// 指向同一张图 ⟹ 采样侧拿到的就是 upsample 刚写的那份内容。
+// 🔴 **全分辨率上采样那一刀起它指向 `rtgi_diffuse_full`（半分辨率链 → 全分辨率 L），不再是
+// 半分辨率 `rtgi_diffuse` / `rtgi_accum` / `rtgi_signal`**。数据产品的属性：**全分辨率**、
+// rgba16f、rgb = 辐亮度 L（`a` 恒 1 = 有表面样本，本分支只读 .rgb）。于是 uv 换算从
+// `pixel*scale` 换成像素中心除 dims，π 的契约逐字不动。**稳定名**的意义 = 将来加轮次/换滤波/
+// 换引导权重只改装饰器内部接线与 upsample pass，本文件与烘槽零改动。
 // 🔴 **恒绑定 —— 但"必须"与"不必须"各在哪一半，两条变异分别钉死（上一刀做的，结论跟着
 // 这张图挪过来）**：
 //  · **mapping 必须存在**：删掉条目的 binding 52 mapping ⟹ 启动期 `vkCreateShadersEXT` 直接失败
@@ -115,9 +115,9 @@ import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / F
 //  ⟹ 1×1 fallback 买的**不是**"防 VVL 红"（防红的是 mapping 本身），而是"这枚必须存在的
 //     mapping 有个语义明确、尺寸已知、永不悬空的归属"，而不是悄悄指向某个不相关的资源——
 //     后者在门开/门关切换、或将来有人无条件读它时会静默出错（画面错而不响）。
-// 门关时它指向一枚 **1×1** 的 `rtgi_diffuse_fallback`（`ensureRtgiDiffuseSlot` 的关档分支）。
+// 门关时它指向一枚 **1×1** 的 `rtgi_diffuse_fallback`（`ensureRtgiDiffuseFullSlot` 的关档分支）。
 // 槽号由装配层经 `addModelEntry` / `addLightEntry` 烘进条目（mapping 烘后不能换槽）。
-// 采样器复用 binding 45 的共享 LINEAR sampler（半→全的上采样就是双线性，本刀不做引导滤波）。
+// 采样器复用 binding 45 的共享 LINEAR sampler（全分辨率 1:1 采样，滤波器对内部像素不引入偏移）。
 [[vk::binding(52, 0)]] Texture2D<float4> rtgiDiffuseTexture;
 
 /// 表面探针消费门（scene data `surfaceParams.x`，读取面只此一份，`readRtgiDirectGt` 同风格）：
@@ -142,11 +142,13 @@ float readRtgiRealtime()
     return readRtgiParams().aoParams.z;
 }
 
-/// 半 → 全分辨率的 uv 换算常数（scene data `aoParams.w` = CPU 的 `kRtgiSignalScale`）。
-/// 🔴 **不在这里写死 0.5**：那个数是实时链那**三张**半分辨率图共同的附件缩放（
-/// `render_graph.cppm` 的 `kRtgiSignalScale`，signal / accum / hist 共用，装饰器建图与装配层
-/// 领槽都吃它），shader 抄一份 = 第二个真相源，将来实时 GI 单独降档到四分之一
-/// （`docs/rtgi_realtime_plan.md` §5）时只改 CPU 一处会静默错位。
+/// 实时链的附件**缩放**（scene data `aoParams.w` = CPU 的 `kRtgiSignalScale`）——链内四张半分辨率
+/// 图（signal / accum / atrous / 半分辨率 diffuse）共用。🔴 **消费者从全分辨率上采样那一刀起
+/// 不再读它**（binding 52 指全分辨率 `rtgi_diffuse_full`，uv = 像素中心 / dims，没有半→全换算）；
+/// 字段仍由 CPU 每帧填（`fillRtgiParams`），留给诊断面/下一条读半分辨率图的 pass，不在 shader 里
+/// 写死第二份缩放。
+///
+/// @note 本函数保留为「缩放常量的 shader 侧读取面」；当前没有调用点（死代码消除，不进 SPV）。
 float readRtgiRealtimeScale()
 {
     return readRtgiParams().aoParams.w;
@@ -233,43 +235,39 @@ bool rtgiSurfaceIrradiance(float3 P, float3 N, out float3 E)
  *  · 网格格点**含两端点** ⟹ 纹素中心在 (i+0.5)/n，见 scene.slang RtgiParamsBlock 的换算；
  *  · 卷积走 `scene.slang::sh9Irradiance`（与全局天空 IBL 同一个求值式，不另写一份）。
  * 门：`grid.x < 0.5`（未烘焙 / 设备不支持 32F 线性过滤）⟹ 直接返回 0，**不采样**。
- * 🔴 例外：**实时分支在早退之前**（`readRtgiRealtime` > 0.5 ⟹ 采 `rtgi_signal` 后返回
- * `π·L`）。它不依赖体网格，被 grid.x 挡住 = 烘焙失败时实时 GI 也一起消失（无声）。
+ * 🔴 例外：**实时分支在早退之前**（`readRtgiRealtime` > 0.5 ⟹ 采全分辨率 `rtgi_diffuse_full`
+ * 后返回 `π·L`）。它不依赖体网格，被 grid.x 挡住 = 烘焙失败时实时 GI 也一起消失（无声）。
  * @param P 世界位置（渲染相对空间）
  * @param N 世界法向（单位）
- * @param pixel 屏幕像素坐标（SV_Position.xy）——只有实时分支用它换算半分辨率 uv；
+ * @param pixel 屏幕像素坐标（SV_Position.xy）——只有实时分支用它换算**全分辨率** uv；
  *              门关路径一次都不读（体网格/表面两条分支的算式与浮点序逐位不变）
  * @return E_GI（辐照度，非出射 radiance——调用点再乘 albedo/π）
  */
 float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
 {
-    // 实时消费（门 `readRtgiRealtime`，默认关；采的是 `rtgi_diffuse` = 时域累积 + à-trous
-    // 空间滤波后的 L）。四条口径：
-    //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。链上两个生产者（`rtgi_trace` 写本帧 L、
-    //     `rtgi_temporal` 写累积后的 L）存的都是辐亮度 L，余弦加权 1 spp 的无偏辐照度估计
-    //     E = π·mean(L)；`rtgiDiffuse` 随后除回 π，净效果 = L·albedo·(1−metallic)。
-    //     线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍 ⟹ 判据 = 三臂的「实时臂/探针臂
-    //     亮度比」离开 1；⚠ 别按 π 倍读，出图过 ACES+sRGB，实测删 π = 0.8641、乘两次 = 1.1138。
-    //  ② uv 公式 = **半分辨率网格的名义对齐**：`pixel` 是 SV_Position（像素中心 = 整数下标 + 0.5），
-    //     `pixel·scale` 把全分辨率坐标折进半网格坐标，`+0.5` 换成「texel 0 的中心在 uv=0.5/dims」
-    //     的采样坐标，除 dims 归一。展开即 uv = (p + 1.5)/full ⟹ 半 texel 坐标 h = p/2 + 0.25，
-    //     也就是把半 texel tid 当作全像素块 [2·tid, 2·tid+2) 的代表。
-    //     ⚠ **已知残余偏移**：trace 存进 tid 的其实是块**左**像素 2·tid 的中心（它的文件头「半分辨率
-    //     对齐口径」= 逐字照 `ssr_trace.frag` 的取左上纹素，确定、无过滤），比块中心偏半个全分辨率
-    //     纹素 ⟹ 本式与 trace 的存储点之间差 0.5 全像素，GI 相对真实表面点有个恒定的小平移。
-    //     低频项 + 双线性把它摊平了，肉眼在 bistro 上不可见，但**几何边缘处会偏**；正确修法是下一刀
-    //     做引导上采样时一并处理（那时采样坐标本来要换成深度/法向引导的联合双边的偏移量）。
+    // 实时消费（门 `readRtgiRealtime`，默认关；采的是 `rtgi_diffuse_full` = 时域累积 +
+    // à-trous 空间滤波 + **全分辨率联合双边上采样**后的 L）。四条口径：
+    //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。链上所有生产者（`rtgi_trace` 写本帧 L、
+    //     `rtgi_temporal` 写累积后的 L、`rtgi_atrous` 写滤波后的 L、`rtgi_upsample` 写全分辨率 L）
+    //     存的都是辐亮度 L，余弦加权 1 spp 的无偏辐照度估计 E = π·mean(L)；`rtgiDiffuse` 随后
+    //     除回 π，净效果 = L·albedo·(1−metallic)。线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍
+    //     ⟹ 判据 = 三臂的「实时臂/探针臂亮度比」离开 1；⚠ 别按 π 倍读，出图过 ACES+sRGB，
+    //     实测删 π = 0.8641、乘两次 = 1.1138。
+    //  ② uv 公式 = **全分辨率像素中心**：`pixel` 是 SV_Position（像素中心 = 整数下标 + 0.5），
+    //     直接除全分辨率 dims 就是该像素中心在 `rtgi_diffuse_full` 上的采样坐标。半→全换算与
+    //     联合双边**已在上采样 pass 里做完**（它按 trace 的存储点坐标系插值，消掉了上一代
+    //     `pixel*scale + 0.5` 与 trace 存储点之间那 0.5 个全像素的偏移）；消费者不再碰缩放。
     //  ③ **必须 saturate**：共享 sampler（binding 45）的 wrap 是 REPEAT（平铺 UV 定案），
     //     屏幕边缘的半像素越界会绕回采到**对侧** = 一条假边。钳到 [0,1] 等价 CLAMP_TO_EDGE，
     //     不改内部像素一个 bit（同 taa.frag / ao_apply.frag 那条纪律）。
-    //  ④ 尺寸从纹理自己问（`GetDimensions`），不读 scene data 里的渲染 extent：半分辨率图的实际
-    //     尺寸由 `resolvedRtExtent` 的 floor 决定，奇数窗口下 ≠ full·scale 的浮点积（同
+    //  ④ 尺寸从纹理自己问（`GetDimensions`），不读 scene data 里的渲染 extent：全分辨率图的实际
+    //     尺寸跟渲染网格一致，但"纹理自己报的"永远比"配置推的"少一条可能漂的换算（同
     //     `ao_apply.frag` 用 GetDimensions 求 texel 的同一条理由）。
     if (readRtgiRealtime() > 0.5)
     {
         float2 dims;
         rtgiDiffuseTexture.GetDimensions(dims.x, dims.y);
-        const float2 uv = saturate((pixel * readRtgiRealtimeScale() + 0.5) / dims);
+        const float2 uv = saturate(pixel / dims);
         const float3 L = rtgiDiffuseTexture.SampleLevel(rtgiGridSampler, uv, 0.0).rgb;
         return 3.14159265 * L;   // E = π·mean(L)（余弦加权 1 spp 的无偏估计）
     }

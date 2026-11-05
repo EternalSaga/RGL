@@ -135,10 +135,10 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51 同一组追加（transparent 条目 = 本函数路，
 		// 与 addLightEntry 成对——只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "model entry");
-		// 实时 RTGI 的 `rtgi_diffuse`（binding 52，**SAMPLED_IMAGE** 槽）：与 36..45 / 48..51
+		// 实时 RTGI 的 `rtgi_diffuse_full`（binding 52，**SAMPLED_IMAGE** 槽）：与 36..45 / 48..51
 		// 同一条「恒绑定」纪律（`rtgi.slang` 无条件声明，VVL 看 SPV 声明不看门位），故**不看**
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
-		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseSlot（早于本条目）。
+		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseFullSlot（早于本条目）。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
@@ -402,7 +402,7 @@ namespace RGL {
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51，与 addModelEntry **成对追加**
 		// （同一组堆槽；只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "light entry");
-		// 实时 RTGI 的 `rtgi_diffuse`（binding 52，**SAMPLED_IMAGE** 槽）：与 addModelEntry 成对
+		// 实时 RTGI 的 `rtgi_diffuse_full`（binding 52，**SAMPLED_IMAGE** 槽）：与 addModelEntry 成对
 		// （`rtgi.slang` 无条件声明 ⟹ 两个条目都必须绑）。恒绑定、不看门，门关 = 1×1 fallback，
 		// 细则 → addModelEntry 同名注释与声明处。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});

@@ -2118,7 +2118,7 @@ size_t inputIndexOf(const RgPassDesc& p, std::string_view name) {
 
 }  // namespace
 
-TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_accum，"
+TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_diffuse_full，"
 	"transparent 缺席时只接 light，整图可编译") {
 	// 本用例钉的是「实时 GI 消费」这条链在**图侧**的全部承诺。为什么值得单独钉：这三条
 	// 失效形态在真机上都不炸——
@@ -2234,7 +2234,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	CHECK(temporalIdx < a0);   // 第 1 轮读 temporal 刚写的 accum / accum2
 	CHECK(a0 < a1);            // 第 2 轮读第 1 轮刚写的 A
 	CHECK(a1 < a2);            // 第 3 轮读第 2 轮刚写的 B
-	CHECK(a2 < lightIdx);      // 消费者读第 3 轮刚写的 diffuse
+	CHECK(a2 < lightIdx);      // 消费者读 upsampled 的 diffuse_full
 	CHECK(d.passes[a0].kind == RgPassKind::compute);
 	CHECK(d.passes[a2].kind == RgPassKind::compute);
 	// 接线表逐格钉（round k 的 sizeFrom = 自己的输出；prev = 上一轮输出，round 0 = accum）：
@@ -2252,6 +2252,22 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	CHECK(inputIndexOf(d.passes[a1], std::string{kRtgiAtrousAName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(d.passes[a2], std::string{kRtgiAtrousBName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(d.passes[a2], std::string{kRtgiAccum2Name}) != static_cast<size_t>(-1));
+	// ── 全分辨率上采样 pass 的接线（最后一轮 à-trous 之后、light 之前）──
+	// 读半分辨率 `rtgi_diffuse`（读错了 = 采到没写完的图，compile 的"读前置"或内容的双重错）
+	// + depth/normal（引导）；写全分辨率 `rtgi_diffuse_full`；sizeFrom = 自己的全分辨率输出
+	// （指半分辨率 = dispatch 只覆盖左上四分之一，画面整体缩小、边缘留黑）。
+	const size_t up = passIndexOf(d, kRtgiUpsamplePassName);
+	REQUIRE(up != d.passes.size());
+	CHECK(a2 < up);
+	CHECK(up < lightIdx);
+	CHECK(d.passes[up].kind == RgPassKind::compute);
+	CHECK(d.passes[up].compute.sizeFrom == std::string{kRtgiDiffuseFullName});
+	CHECK(inputIndexOf(d.passes[up], std::string{kRtgiDiffuseName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(d.passes[up], std::string{kRtgiDiffuseFullName}) == static_cast<size_t>(-1));
+	CHECK(std::ranges::any_of(d.passes[up].outputs, [](const RgPassAttachment& o) {
+		return o.attachment == std::string{kRtgiDiffuseFullName}
+			&& o.usage == RgUsage::storageImageWrite;
+	}));
 	// 三张 à-trous 附件：storageImage=true（compute 写）且**不** history（纯逐帧，无 commit）。
 	for (const auto name : {kRtgiAtrousAName, kRtgiAtrousBName, kRtgiDiffuseName}) {
 		const auto it = std::ranges::find(d.attachments, std::string{name},
@@ -2262,6 +2278,17 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 		CHECK(it->storageImage == true);
 		CHECK_FALSE(it->history);
 	}
+	// ── 全分辨率上采样那一刀：`rtgi_diffuse_full`（**不带 extentScale** = 跟随渲染网格）──
+	// 变异红线：把它写成 extentScale = kRtgiSignalScale（或复用半分辨率名）→ 本条红（症状 =
+	// 消费者采全分辨率像素中心坐标落到一张半分辨率图上，GI 整体错位/只覆盖左上四分之一）。
+	const auto full = std::ranges::find(d.attachments, std::string{kRtgiDiffuseFullName},
+		&RgAttachmentDesc::name);
+	REQUIRE(full != d.attachments.end());
+	CHECK(full->kind == RgAttachmentKind::offscreen);
+	CHECK(full->format == std::string{kRtgiSignalFormat});
+	CHECK(full->extentScale == 0.0f);   // 0 = 跟随渲染网格 = 全分辨率
+	CHECK(full->storageImage == true);  // upsample 写（eGeneral）+ 消费者采（SRO）
+	CHECK_FALSE(full->history);
 
 	// ── 两个消费者各**恰好多一条** rtgi_accum 输入，且**追加在末尾**（既有输入原样在前）──
 	// 变异红线：把 push_back 改成 insert(begin()) → 下面"前 before 条逐条相同"当场红
@@ -2274,13 +2301,14 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 			CHECK(p.inputs[i].attachment == old[i].attachment);
 			CHECK(p.inputs[i].usage == old[i].usage);
 		}
-		const size_t at = inputIndexOf(p, std::string{kRtgiDiffuseName});
+		const size_t at = inputIndexOf(p, std::string{kRtgiDiffuseFullName});
 		CHECK(at == old.size());  // 末尾（= 既有输入全部在前）
 		CHECK(p.inputs[at].usage == RgUsage::sampleRead);
-		// 🔴 消费者**不再**读 signal / accum（去噪第一刀把那条边从 accum 换到 diffuse，
-		// 上一刀从 signal 换到 accum——链末端换名、只换一条边，不是新增一条）。
+		// 🔴 消费者**不再**读 signal / accum / 半分辨率 diffuse（全分辨率上采样那一刀把那条边
+		// 从 `rtgi_diffuse` 换到 `rtgi_diffuse_full`——链末端换名、只换一条边，不是新增一条）。
 		CHECK(inputIndexOf(p, std::string{kRtgiSignalName}) == static_cast<size_t>(-1));
 		CHECK(inputIndexOf(p, std::string{kRtgiAccumName}) == static_cast<size_t>(-1));
+		CHECK(inputIndexOf(p, std::string{kRtgiDiffuseName}) == static_cast<size_t>(-1));
 	}
 	// 整图可编译 = 「读先于写」与布局链自洽（temporal 的 eGeneral 写 → 两个消费者的 SRO 读
 	// → commit 的 Tsrc 读），而 `rtgi_hist` 的 history 豁免与"必须被写"两条也同时被验到
@@ -2296,7 +2324,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
 	REQUIRE(decorateRtgiTracePass(d2));
 	const size_t light2 = passIndexOf(d2, "light");
-	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiDiffuseName})
+	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiDiffuseFullName})
 		== d2.passes[light2].inputs.size() - 1);
 	expectCompileOk(d2);
 
@@ -2305,17 +2333,18 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	// 「门关的图与今天的出厂图逐字相同」在单测这一层的对应物——四枚截图锚量的是像素，
 	// 这一条量的是图声明，两者独立。
 	auto d3 = deferredRenderGraphDesc();
-	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "light")], std::string{kRtgiDiffuseName})
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "light")], std::string{kRtgiDiffuseFullName})
 		== static_cast<size_t>(-1));
-	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "transparent")], std::string{kRtgiDiffuseName})
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "transparent")], std::string{kRtgiDiffuseFullName})
 		== static_cast<size_t>(-1));
 	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiHistName, kRtgiAccum2Name,
-		                    kRtgiHist2Name, kRtgiAtrousAName, kRtgiAtrousBName, kRtgiDiffuseName})
+		                    kRtgiHist2Name, kRtgiAtrousAName, kRtgiAtrousBName, kRtgiDiffuseName,
+		                    kRtgiDiffuseFullName})
 		CHECK(std::ranges::find(d3.attachments, std::string{name},
 			&RgAttachmentDesc::name) == d3.attachments.end());
 	for (const auto name : {kRtgiTracePassName, kRtgiTemporalPassName, kRtgiCommitPassName,
 		                    kRtgiCommit2PassName, kRtgiAtrous0PassName, kRtgiAtrous1PassName,
-		                    kRtgiAtrous2PassName})
+		                    kRtgiAtrous2PassName, kRtgiUpsamplePassName})
 		CHECK(passIndexOf(d3, name) == d3.passes.size());
 }
 

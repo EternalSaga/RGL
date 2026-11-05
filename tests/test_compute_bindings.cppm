@@ -336,7 +336,27 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	CHECK(resolveComputeBinding("rtgi_atrous.comp.slang", "g_accum").has_value() == false);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 15 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就是这 4 个键") {
+	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiUpsample` 的那张 bindings 列表。
+	// 🔴 独有风险 = 输入输出的**方向**：`g_out` = 3 且是写，前三枚是读；把 `g_diffuse` 标成写
+	// （或把 g_out 标成读）⟹ ComputeAccessLog 派生错 hazard，执行器照录、画面静默不对。
+	// 另一条 = `g_diffuse`（半分辨率输入）与 `rtgi.slang` 的 binding 52（全分辨率输出）是
+	// **两张图**：本 pass 读前者写后者，消费者读后者；弄反 = 半分辨率图像直接被放大两次
+	// （柔化叠加）或全分辨率图没人写（GI 恒黑）。本表钉住"本 pass 的输入叫 g_diffuse"。
+	for (const std::string name : {"g_diffuse", "g_depth", "g_normal", "g_out"})
+		CHECK_MESSAGE(resolveComputeBinding("rtgi_upsample.comp.slang", name).has_value(),
+			"rtgi_upsample 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_diffuse") == 0);
+	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_depth") == 1);
+	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_normal") == 2);
+	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_out") == 3);
+	// 反向半边：链上别的图不在这条 pass 的声明面里（错接成 accum/accum2 会在启动期抛
+	// "shader 不在接口表里"，但那条消息不点名"接错了哪张图"——这条钉的是本 pass 只要 diffuse）。
+	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_accum").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_prev").has_value() == false);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 16 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -351,9 +371,11 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 15 枚 shader，逐枚�
 	// rtgi_temporal = 实时链时域累积那一刀的图内混合（第 14 枚，**第二枚住渲染图里的**，
 	// 键同时是 `RtgiTemporal` 烘映射时查的）；
 	// rtgi_atrous = 实时链去噪第一刀的 à-trous 空间滤波（第 15 枚，**第三枚住渲染图里的**——
-	// 一份 SPV 被图里三条 pass 共用，键同时是 `RtgiAtrous` 三个实例烘映射时查的）。
+	// 一份 SPV 被图里三条 pass 共用，键同时是 `RtgiAtrous` 三个实例烘映射时查的）；
+	// rtgi_upsample = 实时链全分辨率联合双边上采样（第 16 枚，**第四枚住渲染图里的**，键同时是
+	// `RtgiUpsample` 烘映射时查的）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 15);
+	CHECK(shaders.size() == 16);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

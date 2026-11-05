@@ -378,13 +378,15 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
 }
 
 /**
- * 实时链 compute pass 档第三刀 + 时域那一刀：构造 `rtgi_trace` 与 `rtgi_temporal` 两个节点体
- * 并登记进 compute 注册表。
+ * 实时链的**全部节点体**（trace / temporal / à-trous×3 / upsample）：构造并登记进 compute 注册表。
+ * 五类节点体共用同一扇门（调用方给的 `rtgiBake != nullptr` = 图事实 `rtgiTraceDecorated`），
+ * 少注册任何一条 = `Renderer` 构造期 throw 点名缺的 state。
  *
  * ## 为什么抽成函数
  *
  * `assembleBackEnd` 的认知复杂度已压线（`resolveFsrTemporal` 头注释记的"内联加两行即超 15
- * 被 source_checks 点名"就是这条线的实录），而本段有**三条各自独立**的失败判据 + 两条槽号来源。
+ * 被 source_checks 点名"就是这条线的实录），而本段有**三条各自独立**的失败判据 + 两条槽号来源
+ * ——每多一个节点体只多一行注册（名单 = 图里的 pass 名，注册表按名查）。
  *
  * ## 三条失败判据（全部硬失败，无静默回落）
  *
@@ -433,7 +435,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			"对不上 = 装配接线被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(),
 		"rtgi.realtime: 深度采样槽分配失败");
-	// 🔴 两条 pass、两个节点体、**同一个门**（调用方给的 `rtgiBake != nullptr` = 图事实
+	// 🔴 六条 compute pass、五类节点体、**同一个门**（调用方给的 `rtgiBake != nullptr` = 图事实
 	// rtgiTraceDecorated）。少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state（那条核对
 	// 是 compute pass 档第一刀立的），所以这里不存在"接了一半"的静默形态。
 	// 顺序不敏感（注册表按 state 名查），但按图里的先后写，读起来不用回头查图。
@@ -457,6 +459,11 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
 			depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), round, /*enabled=*/true),
 			std::string{kAtrousStateNames[round]});
+	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
+	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。
+	computeRegistry.add(std::make_unique<RtgiUpsample>(device, resources, rtCache,
+		depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
+		std::string{kRtgiUpsamplePassName});
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */

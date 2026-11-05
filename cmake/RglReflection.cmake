@@ -208,6 +208,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_temporal.comp.slang
     shaders/rtgi_trace.comp.slang
+    shaders/rtgi_upsample.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
@@ -261,6 +262,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_temporal.comp.slang
     shaders/rtgi_trace.comp.slang
+    shaders/rtgi_upsample.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）

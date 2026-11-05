@@ -297,13 +297,14 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  *  ① 把「`rtgi_trace` 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::realtimeConsume`
  *     （每帧由 `fillRtgiParams` 搬进 scene data `aoParams.z`，shader 侧唯一读取面 =
  *     `rtgi.slang::readRtgiRealtime`）；
- *  ② 领 `rtgi_diffuse` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
+ *  ② 领 `rtgi_diffuse_full` 的 **SAMPLED_IMAGE** 堆槽（light / model 条目的 binding 52）。
  *
- * 🔴 **去噪第一刀起 binding 52 指向 `rtgi_diffuse`（时域 + à-trous 空间滤波后的 L），上一刀是
- * `rtgi_accum`，再上一刀是 `rtgi_signal`**。两件事的**时序契约与门位来源一个 bit 都没动**：仍是
- * 「图事实 → 门 + 槽」这一对必须同生同死的动作，只是那枚槽换了一张图（"稳定名"就稳在这条链的
- * 末端，将来加轮次这里不再动）。消费者侧的算式（半分辨率、`pixel*scale`、π）也不变
- * ——diffuse 与 signal 同格式同缩放，`readRtgiRealtimeScale()` 吃的还是同一个 `kRtgiSignalScale`。
+ * 🔴 **全分辨率上采样那一刀起 binding 52 指向 `rtgi_diffuse_full`（联合双边上采样后的全分辨率
+ * L）；上一刀是半分辨率 `rtgi_diffuse`，再上一刀是 `rtgi_accum` / `rtgi_signal`**。两件事的
+ * **时序契约与门位来源一个 bit 都没动**：仍是「图事实 → 门 + 槽」这一对必须同生同死的动作，
+ * 只是那枚槽又换了一张图（"稳定名"就稳在这条链的末端，将来加轮次/换滤波这里不再动）。
+ * 消费者侧的算术也跟着换了轴：从「半分辨率 + `pixel*scale`」变成「全分辨率 + 像素中心 uv」，
+ * 那条 0.5 全像素偏移随之消失（理由 → `rtgi_upsample.comp.slang` 文件头）。
  *
  * 🔴 **时序契约 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，而
  * mapping 一经烘进 descriptor set 就不能换槽）。与 `ensureDirectGtSlot`（binding 47）
@@ -315,7 +316,7 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  *
  * 门关（出厂默认）：`realtimeConsume = false`（ctx 里本来就是默认值，写一次是**显式**写）+
  * 领一枚 1×1 `rtgi_diffuse_fallback` 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关
- * 路径**唯一**的新分配，shader 门位 0 一次都不读它。
+ * 路径**唯一**的新分配，shader 门位 0 一次都不读它（占位图跟着 binding 52 走到第三张）。
  *
  * 抽 helper 的直接原因 = `main()` 的 120 行红线（`wireTuningContexts` 同款），顺手把
  * 「图事实 → ctx」与「领槽」这对必须同生同死的动作收在一处（分开写 = 允许"门开了但没领槽"
@@ -325,8 +326,8 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
 	entt::registry& registry, bool rtgiTraceDecorated) {
 	registry.ctx().get<RtgiGridTuning>().realtimeConsume = rtgiTraceDecorated;
-	return orThrow(ensureRtgiDiffuseSlot(rtCache, swapchain.getRenderExtent(),
-		rtgiTraceDecorated), "rtgi_diffuse 采样槽（binding 52）领取失败");
+	return orThrow(ensureRtgiDiffuseFullSlot(rtCache, swapchain.getRenderExtent(),
+		rtgiTraceDecorated), "rtgi_diffuse_full 采样槽（binding 52）领取失败");
 }
 
 /**

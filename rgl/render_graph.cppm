@@ -565,6 +565,15 @@ export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
 export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
 export inline constexpr std::string_view kRtgiSignalFormat = "rgba16_sfloat";
 export inline constexpr float kRtgiSignalScale = 0.5f;
+/**
+ * 半分辨率 → 全分辨率的整数倍（`rtgi_upsample` 的 push 吃它，对接 trace 的 `gpix = tid * 2`）。
+ * 与 `kRtgiSignalScale` 是同一个事实的两种写法，故用下面的 static_assert 钉死——
+ * 改缩放时两处一起错会在编译期响，不会留一个静默半像素偏移。
+ */
+export inline constexpr uint32_t kRtgiSignalDownscale =
+	static_cast<uint32_t>(1.0f / kRtgiSignalScale + 0.5f);
+static_assert(kRtgiSignalDownscale == 2u,
+	"kRtgiSignalDownscale 必须与 kRtgiSignalScale 同步（trace 的半→全换算也依赖它）");
 /** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
  *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
 export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
@@ -576,7 +585,7 @@ export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
  *
  *  - `rtgi_signal`（已有）= trace 的**本帧** L，只有 temporal 读它，消费者不再读；
  *  - `rtgi_accum` = 时域累积后的 L，`a` = **历史长度**（0 = 无历史）。去噪第一刀起它是
- *    **à-trous 的一阶矩输入**（binding 52 已换指稳定名 `rtgi_diffuse`，见下面那族常量）；
+ *    **à-trous 的一阶矩输入**（binding 52 已两次换代、现指 `rtgi_diffuse_full`，见下面两族常量）；
  *    规格 = `storageImage=true` + 一个全图 SAMPLED_IMAGE 项（与 `rtgi_signal` 同型：temporal
  *    以 eGeneral 写它、à-trous 与 commit blit 以 SRO / Tsrc 读它）；
  *  - `rtgi_hist` = 上一帧 `rtgi_accum` 的拷贝，`history=true`、**不** `storageImage`（它只被
@@ -640,9 +649,9 @@ export inline constexpr std::string_view kRtgiCommit2PassName = "rtgi_commit2";
  *
  *  - `rtgi_atrous_a` = 第 1 轮输出 / 第 2 轮输入；
  *  - `rtgi_atrous_b` = 第 2 轮输出 / 第 3 轮输入；
- *  - `rtgi_diffuse` = 第 3 轮输出，🔴 **消费者 binding 52 的稳定名**（本刀起 binding 52 从
- *    `rtgi_accum` 换到它；将来加轮次/换滤波形态只改装饰器内部接线，消费者与烘槽零改动——
- *    这就是"稳定名"买的东西，`rtgi_accum` 从此退回链内部数据）。
+ *  - `rtgi_diffuse` = 第 3 轮输出，**半分辨率链的末端**（全分辨率上采样那一刀起它退回链内部：
+ *    只有 `rtgi_upsample` 读它；消费者 binding 52 指上采样后的 `rtgi_diffuse_full`——"稳定名"的
+ *    位置随消费者需要向上挪了一格，而加轮次/换滤波形态仍只改装饰器内部接线）。
  *
  * 格式与缩放**不新开常量**：rgba16_sfloat + `kRtgiSignalScale` 与 signal/accum 逐字同值同理由
  * （同一数据产品的空间滤波版，仍是 L、仍半分辨率）。à-trous 是**纯逐帧**（不读跨帧历史）
@@ -650,7 +659,8 @@ export inline constexpr std::string_view kRtgiCommit2PassName = "rtgi_commit2";
  * 不需要第二对 accum/hist 那种提交拷贝（那条纪律的唯一主人是图的 history 规则，这里没进它）。
  *
  * `rtgi_diffuse_fallback` = binding 52 的**门关 fallback**（1×1，存在理由与两条变异结论逐字同
- * 上一代 `rtgi_accum_fallback`：mapping 必须存在、内容门关不被观测）。
+ * 上一代 `rtgi_accum_fallback`：mapping 必须存在、内容门关不被观测；上采样刀起归属
+ * `ensureRtgiDiffuseFullSlot` 的关档分支）。
  *
  * 三条 pass/state 名：state 名 = `ComputeRegistry` 条目名（词表 = pass_vocabulary::
  * kComputePassStates，三条各自登记的理由写在那张表的注释里）。
@@ -662,6 +672,25 @@ export inline constexpr std::string_view kRtgiDiffuseFallbackName = "rtgi_diffus
 export inline constexpr std::string_view kRtgiAtrous0PassName = "rtgi_atrous0";
 export inline constexpr std::string_view kRtgiAtrous1PassName = "rtgi_atrous1";
 export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
+/**
+ * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_realtime_plan.md §6 刀 7）的附件 + pass 契约
+ * （单一真相源，消费方与上面三族完全同列）。
+ *
+ *  - `rtgi_diffuse_full` = 全分辨率 L（`rgba16_sfloat`、`storageImage=true`，**不带 extentScale**
+ *    ⟹ 跟随渲染网格 = 全分辨率）。写者 = `rtgi_upsample`（读半分辨率 `rtgi_diffuse` + depth +
+ *    normal），读者 = light / transparent（binding 52 从本刀起指它）。
+ *  - `rtgi_upsample` 的 state 名 = `ComputeRegistry` 条目名（词表 = pass_vocabulary::
+ *    kComputePassStates）。`rtgi_diffuse` 从此退为**链内部**数据（只有 upsample 读它）——
+ *    "稳定名"的位置向上挪了一格：加轮次/换滤波只改 à-trous 接线，换上采样形态只改本 pass
+ *    与这条常量，消费者与烘槽零改动。
+ *
+ * 🔴 **为什么消费者不能继续采半分辨率 `rtgi_diffuse`**：半 texel 覆盖 2×2 全像素，双线性不过问
+ * 深度/法向 ⟹ 几何边缘把前景/背景 GI 混在一起；而且 trace 把值存在块**左上**像素上，消费者的
+ * 纹理中心公式与它差 0.5 个全像素（`rtgi.slang` 里那条已知残余）。本 pass 同时消掉这两条。
+ * 格式与半分辨率版同值：数据仍是 L，fp16 的相对精度对它正合适（理由 → `kRtgiSignalFormat`）。
+ */
+export inline constexpr std::string_view kRtgiDiffuseFullName = "rtgi_diffuse_full";
+export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample";
 /** apply pass 名（**沿用 15.1 的 "ssr"**——消费者链 / 日志 / smoke 判据吃的名字零改动；
  *  批 2 起判据锚的是能力段附件名 ssr_applied 与 pass 名，不再是启动日志文案）与 state 名同源。 */
 export inline constexpr std::string_view kSsrPassName = "ssr";
@@ -1589,7 +1618,7 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
  *    的关档分支与那个占位名常量**已删**。它的存在理由（binding 52 恒声明要一枚合法描述符）在
  *    时域那一刀 binding 52 改指 `rtgi_accum` 后就没了调用方，而两个节点体都在门关时首行早退
  *    （传进来的 enabled 恒 true）——躺在公开面上的死分支与"必须同步"的注释是同一类东西
- *    （AGENTS 项目哲学）。binding 52 的门关占位现在由 `ensureRtgiAccumSlot` 的关档分支交付。
+ *    （AGENTS 项目哲学）。binding 52 的门关占位现在由 `ensureRtgiDiffuseFullSlot` 的关档分支交付。
  *
  * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，mapping
  * 烘后不能换槽），且**必须早于** `addLightEntry`。resize 不换槽（缓存跨重建复用槽号），故启动期
@@ -1604,7 +1633,8 @@ export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
 
 /**
  * 实时 RTGI 时域累积：取 `rtgi_accum`（一阶矩）的 **SAMPLED_IMAGE** 堆槽（à-trous 三 pass 的
- * `g_m1`；binding 52 去噪第一刀起改指 `rtgi_diffuse`，见 `ensureRtgiDiffuseSlot`）。
+ * `g_m1`；binding 52 全分辨率上采样那一刀起改指 `rtgi_diffuse_full`，见
+ * `ensureRtgiDiffuseFullSlot`）。
  *
  * ## 为什么与 `ensureRtgiSignalSlot` 同型（而不是复用它）
  *
@@ -1617,7 +1647,7 @@ export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
  *
  * 🔴 **只有门开路径**（2026-11-05 去噪刀收账）：原 `enabled=false` 的 1×1 fallback 分支与
  *    `kRtgiAccumFallbackName` 已删——binding 52 换指 `rtgi_diffuse` 后该分支没了调用方
- *    （两个节点体门关时首行早退），门关占位改由 `ensureRtgiDiffuseSlot` 的关档分支交付。
+ *    （两个节点体门关时首行早退），门关占位改由后续的 `ensureRtgiDiffuseFullSlot` 关档分支交付。
  *
  * 规格漂移的防线与另一条完全相同：本函数是 `rtgi_accum` 规格的**唯一落点**，启动期节点体
  * 烘 shader object 与执行器逐帧 `ensureOffscreenAttachments` 都吃它，两份规格只要项数不同，
@@ -1645,24 +1675,41 @@ export std::expected<uint32_t, Error> ensureRtgiAtrousSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view name);
 
 /**
- * 实时 RTGI 去噪第一刀：取 `rtgi_diffuse`（第 3 轮 à-trous 输出 = 消费者 binding 52 的
+ * 实时 RTGI：取 `rtgi_diffuse`（第 3 轮 à-trous 输出，**半分辨率链内部数据**）的
+ * **SAMPLED_IMAGE** 堆槽——`rtgi_upsample` 的 `g_diffuse` 输入。
+ *
+ * 与 `ensureRtgiAtrousSlot` 同规格（同一契约的第三个实例）。全分辨率联合双边上采样那一刀
+ * （§6 刀 7）之后消费者 binding 52 改指 `rtgi_diffuse_full`，本图退为链内部：只有 upsample
+ * 读它，所以**没有 enabled 形参**（门关 = 所有调用方首行早退；占位描述符的需求跟着 binding 52
+ * 挪到 `ensureRtgiDiffuseFullSlot`）。
+ * @param rtCache     RT 缓存（ensure / heapSlot）
+ * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+ * @return `rtgi_diffuse` 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ */
+export std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
+ * 实时 RTGI 全分辨率联合双边上采样（§6 刀 7）：取 `rtgi_diffuse_full`（= 消费者 binding 52 的
  * **稳定名**）的 **SAMPLED_IMAGE** 堆槽。
  *
  * ## 两档
  *
- *  - `enabled = true`：与 `ensureRtgiAtrousSlot` 同规格（同一契约的第三个实例）；
+ *  - `enabled = true`：全分辨率（跟随渲染网格）、`storageImage=true` + 一个全图 SAMPLED_IMAGE
+ *    项（与 `rtgiStorageSpec` 同规格，extent 不同）；
  *  - `enabled = false`：ensure 一枚 1×1 `rtgi_diffuse_fallback`（默认 sampled 规格）并返回
- *    它的槽——binding 52 恒声明 ⟹ 恒要合法描述符（mapping 必须存在、内容门关不被观测的两条
- *    变异结论逐字继承自 `rtgi.slang` 那段；本刀只是把归属从 `rtgi_accum_fallback` 挪过来）。
+ *    它的槽——binding 52 恒声明 ⟹ 恒要合法描述符（mapping 必须存在、内容门关不被观测；
+ *    这条占位从前两代 `rtgi_accum_fallback` / 半分辨率 `rtgi_diffuse` 关档分支一路继承过来，
+ *    消费者换指哪张图，占位就跟到哪儿）。
  *
  * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 条目要烘 binding 52，mapping 烘后
  * 不能换槽），且**必须早于** `addLightEntry`。resize 不换槽，启动期取一次终身有效。
  * @param rtCache     RT 缓存（ensure / heapSlot）
- * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+ * @param renderExtent 当前**渲染**网格（本图是全分辨率 ⟹ 直接用它，不再 scale）
  * @param enabled     实时链是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
  * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
+export std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
 
 /**

@@ -24,7 +24,8 @@ import rtgi_bake;
 import env_sh;   // kSkyTableBaseFaces / kSkyTableCellsPerBase
 import shader;
 import compute_registry;
-import compute_push_types_generated;  // RtgiTracePush
+import compute_push_types_generated;  // RtgiTracePush / RtgiTemporalPush / RtgiAtrousPush /
+                                      // RtgiUpsamplePush（反射生成物，布局有出处）
 
 namespace RGL {
 
@@ -114,7 +115,7 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime trace half-res {}x{} / workgroup 8x8 / output slot {}"
-			"（1 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse；"
+			"（1 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse_full；"
 			"门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, outSlot);
 }
@@ -341,7 +342,7 @@ std::expected<uint32_t, Error> atrousSampleSlot(RenderTargetCache& rtCache,
 	if (name == kRtgiAccumName)
 		return ensureRtgiAccumSlot(rtCache, renderExtent);
 	if (name == kRtgiDiffuseName)
-		return ensureRtgiDiffuseSlot(rtCache, renderExtent, /*enabled=*/true);
+		return ensureRtgiDiffuseSlot(rtCache, renderExtent);
 	return ensureRtgiAtrousSlot(rtCache, renderExtent, name);
 }
 
@@ -427,6 +428,83 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.fullH = fullExtent.height,
 		// step 逐轮加倍（1/2/4）：à-trous 的定义就在这个数上，三轮共用一份 SPV 的全部差别。
 		.step = 1u << round,
+		.pad0 = 0u,
+		.pad1 = 0u,
+		.pad2 = 0u,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	cmd.dispatch(groups[0], groups[1], groups[2]);
+}
+
+// ── rtgi_upsample 的节点体（全分辨率联合双边上采样，§6 刀 7）────────────────────────
+
+RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
+	vk::Extent2D renderExtent, bool enabled) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块另三个类逐字同一条
+	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
+	if (!enabled)
+		return;
+	fullExtent = renderExtent;
+	// 输入图的实际尺寸 = 与执行器逐帧装配同一个函数（resolvedRtExtent），不在这里写第二遍 floor。
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+
+	// ── 输入：半分辨率 `rtgi_diffuse`（第 3 轮 à-trous 输出）──
+	auto diffuseSlot = ensureRtgiDiffuseSlot(rtCache, renderExtent);
+	if (!diffuseSlot)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiDiffuseName,
+			diffuseSlot.error().describe()));
+
+	// ── 输出：全分辨率 `rtgi_diffuse_full`（采样槽留给消费者，storage 槽给 g_out）──
+	auto outSample = ensureRtgiDiffuseFullSlot(rtCache, renderExtent, /*enabled=*/true);
+	if (!outSample)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiDiffuseFullName,
+			outSample.error().describe()));
+	auto outOpt = rtCache.storageSlot(std::string{kRtgiDiffuseFullName}.c_str());
+	if (!outOpt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 STORAGE_IMAGE 槽（rtgiStorageSpec 的 storageImage 没生效？）",
+			kRtgiDiffuseFullName));
+	const uint32_t outSlot = *outOpt;
+
+	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
+	// 只映射 SPV 真声明的 4 条。`import scene` 只用了 octDecode（纯函数），sceneHeader / sceneTaa
+	// 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同另三个类的理由）。
+	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+		{"g_diffuse", HeapSlot{*diffuseSlot}},
+		{"g_depth", HeapSlot{depthSlot}},
+		{"g_normal", HeapSlot{normalSlot}},
+		{"g_out", HeapSlot{outSlot}},
+	};
+	shader.emplace(makeMappedCompute(device.getDevice(),
+		"generated_shaders/rtgi_upsample.comp.spv", bindings,
+		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime upsample full-res {}x{} (half {}x{}) / workgroup 8x8"
+			"（depth/normal 引导的联合双边，输出 rtgi_diffuse_full storage slot {}；"
+			"消费者 binding 52 从本刀起指它）",
+			fullExtent.width, fullExtent.height, halfExtent.width, halfExtent.height, outSlot);
+}
+
+void RtgiUpsample::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D renderExtent) {
+	// 尺寸逐帧取执行器给的（理由逐字同另三个类）。输出 = 全分辨率 ⟹ sizeExtent 就是 fullExtent；
+	// 半分辨率输入的尺寸按同一个 resolvedRtExtent 口径从本帧渲染网格现算。
+	fullExtent = sizeExtent;
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	const RtgiUpsamplePush push{
+		.fullW = fullExtent.width,
+		.fullH = fullExtent.height,
+		.halfW = halfExtent.width,
+		.halfH = halfExtent.height,
+		// 半 texel i 的样本位于全像素 i*downscale（trace 的 gpix = tid*2）。从单一常量现算，
+		// 不在这里写第二个 2。
+		.downscale = kRtgiSignalDownscale,
 		.pad0 = 0u,
 		.pad1 = 0u,
 		.pad2 = 0u,

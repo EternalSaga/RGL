@@ -247,6 +247,25 @@ RtAttachmentSpec rtgiStorageSpec() {
 	return spec;
 }
 
+/**
+ * RTGI storage-image 附件的 ensure 骨架（规格 + 槽查询 + 统一错误消息）。
+ *
+ * @param extent 该附件的**实际** extent（半分辨率档由调用方用 `resolvedRtExtent` 算好；
+ *               全分辨率的 `rtgi_diffuse_full` 直接给渲染网格）
+ * @return 该图的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ */
+std::expected<uint32_t, Error> ensureRtgiStorageSlot(RenderTargetCache& rtCache,
+		const std::string& name, vk::Extent2D extent, vk::Format format) {
+	auto rt = rtCache.ensure(name, extent, format, rtgiStorageSpec());
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rtCache.heapSlot(name);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no sample descriptor slot", name)});
+	return *slot;
+}
+
 }  // namespace
 
 /**
@@ -336,13 +355,26 @@ std::expected<uint32_t, Error> ensureRtgiAtrousSlot(
 }
 
 /**
- * 实时 RTGI 去噪第一刀（接口注释见 render_graph.cppm）：`rtgi_diffuse`（binding 52 的稳定名）
- * 的**采样**槽，门关退 1×1 `rtgi_diffuse_fallback`。
+ * 实时 RTGI 去噪第一刀（接口注释见 render_graph.cppm）：`rtgi_diffuse`（**半分辨率链内部数据**，
+ * 第 3 轮 à-trous 的输出）的**采样**槽，供 `rtgi_upsample` 的 `g_diffuse` 读。
  *
- * 门开档 = `ensureRtgiAtrousSlot` 的同一规格（第三个实例，直接复用它——diffuse 与 A/B 连
- * "契约"都是同一条：同格式同缩放同 storage+sampled，只有名字与门关需求不同）。
+ * 与 `ensureRtgiAtrousSlot` 同一规格（第三个实例，直接复用它——diffuse 与 A/B 连"契约"都是
+ * 同一条：同格式同缩放同 storage+sampled）。**没有 enabled 形参**：全分辨率上采样那一刀之后
+ * binding 52 改指 `rtgi_diffuse_full`，本图不再需要门关占位（`ensureRtgiDiffuseFullSlot` 接管）。
  */
 std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	return ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiDiffuseName);
+}
+
+/**
+ * 实时 RTGI 全分辨率联合双边上采样（接口注释见 render_graph.cppm）：`rtgi_diffuse_full`
+ * （binding 52 的**稳定名**）的**采样**槽，门关退 1×1 `rtgi_diffuse_fallback`。
+ *
+ * 门开档 = `rtgiStorageSpec` 的同一个规格，extent 直接取渲染网格（**不** scale）——本图是
+ * 半分辨率链的**上采样结果**，消费者按全分辨率像素中心采它。
+ */
+std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled) {
 	if (!enabled) {
 		// 门关 fallback：1×1，只为让 binding 52 有一枚合法描述符（shader 门位 0 不读）。
@@ -362,7 +394,17 @@ std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
 				kRtgiSignalFormat, *slot);
 		return *slot;
 	}
-	return ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiDiffuseName);
+	const vk::Format format = resolveRgFormat(
+		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
+	const std::string name{std::string{kRtgiDiffuseFullName}.c_str()};
+	auto slot = ensureRtgiStorageSlot(rtCache, name, renderExtent, format);
+	if (!slot)
+		return slot;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi_diffuse_full (RGBA16F, 全分辨率, 联合双边上采样): {}x{} sample slot {} / storage slot {}",
+			renderExtent.width, renderExtent.height, *slot,
+			rtCache.storageSlot(name).value_or(0u));
+	return *slot;
 }
 
 /**

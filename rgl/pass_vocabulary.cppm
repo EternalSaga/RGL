@@ -192,8 +192,12 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // pass、三个注册表条目（step 1/2/4 与输入输出接线住在节点体的 round 参数里，不占 state 名）。
 // 三条各自登记的理由 = 「图里有 pass 而表里无条目 = 执行器构造期 throw 点名 state」这条核对
 // 按名查——并成一条 state 三条 pass 就绕过了它（重名 add 也会被拒，两条判据都靠"名 = pass"）。
-export inline constexpr std::array<std::string_view, 5> kComputePassStates{{
-	"rtgi_trace", "rtgi_temporal", "rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2"}};
+//
+// `rtgi_upsample` = 全分辨率联合双边上采样（§6 刀 7）：一条 pass 一个条目，消费者 binding 52
+// 从本刀起指它写的 `rtgi_diffuse_full`。登记理由同上（按名查、缺条目 = 构造期 throw）。
+export inline constexpr std::array<std::string_view, 6> kComputePassStates{{
+	"rtgi_trace", "rtgi_temporal", "rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2",
+	"rtgi_upsample"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

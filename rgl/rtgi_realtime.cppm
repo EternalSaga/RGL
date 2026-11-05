@@ -290,4 +290,68 @@ private:
 	std::optional<vk::raii::ShaderEXT> shader;
 };
 
+/**
+ * `rtgi_upsample` 的节点体（全分辨率联合双边上采样，§6 刀 7）：把半分辨率 `rtgi_diffuse`
+ * 按深度/法向引导铺到全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。
+ *
+ * ## 为什么单独一个类而不是并进 `RtgiAtrous`
+ *
+ * 两者的失效形态不同轴：à-trous 错 = 滤波核/方差/边缘停止错（图糊或噪），upsample 错 =
+ * **坐标映射**错（GI 相对表面平移半像素、或边缘把前景/背景的 GI 混在一起）。后者是唯一直接
+ * 决定"半分辨率链的样本落在哪个全像素上"的节点，而它的输入输出也完全换了一套（diffuse →
+ * diffuse_full，且 sizeFrom 是全分辨率）。合成一个类就得把两套 push、两套 shader object 与
+ * 两种 extent 塞进一份状态里。
+ *
+ * ## 对齐契约 = 与 trace 同一个存储坐标系（0.5 像素偏移的修法）
+ *
+ * 半 texel `i` 的样本实际位于全像素 `i * downscale`（trace 的 `gpix = tid * 2`）。本节点把
+ * `downscale` 从 `kRtgiSignalScale` 现算进 push，shader 在**样本自己的坐标系**里做 tent +
+ * 深度/法向联合双边——不是把半分辨率图当"块中心"再套纹理中心公式（那条正是上一代消费者
+ * 偏半像素的原因）。
+ *
+ * ## 纯逐帧 ⟹ 无帧号 / 无 generation / 无历史附件
+ *
+ * 与 `RtgiAtrous` 同一条：输入全是本帧刚写的图，跨帧一致性由上游 temporal 负责。资源全是
+ * **借来的槽号**（`rtgi_diffuse` 采样槽 + depth/normal 采样槽 + `rtgi_diffuse_full` 的
+ * storage 槽），零自有 GPU 资源；不引用 `RtgiBake`，无「先于烘焙析构」红线。
+ * 门关 = 构造首行早退（零分配、零日志）。
+ */
+export class RtgiUpsample final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_diffuse_full` 的 ensure/槽查询）
+	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace/temporal/à-trous 同一份）
+	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 trace/à-trous 同一份）
+	 * @param renderExtent **渲染**网格（= 全分辨率输出尺寸，本 pass 不再 scale）
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiUpsample(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch（同链上另三个类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧输出的 extent（`rtgi_diffuse_full` = 全分辨率）
+	 * @param renderExtent 本帧渲染网格（全分辨率；与 sizeExtent 同值，两条读数分开是为了与
+	 *                     链上其余节点同样的"守卫尺寸 vs 渲染尺寸"区分）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 全分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D fullExtent{};
+	/** 半分辨率输入尺寸（push 里 halfW/halfH：邻居钳边；构造期与逐帧都从同一口径算）。 */
+	vk::Extent2D halfExtent{};
+	/** rtgi_upsample.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
 }  // namespace RGL

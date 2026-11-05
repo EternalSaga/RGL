@@ -251,6 +251,25 @@ namespace RGL {
     static_assert(offsetof(RtgiTracePush, skyBaseCount) == 24, "Field RtgiTracePush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiTracePush, skyCellsPerBase) == 28, "Field RtgiTracePush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiUpsamplePush {
+        uint32_t fullW;
+        uint32_t fullH;
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t downscale;
+        uint32_t pad0;
+        uint32_t pad1;
+        uint32_t pad2;
+    };
+    static_assert(sizeof(RtgiUpsamplePush) == 32, "Size of C++ struct RtgiUpsamplePush does not match shader reflection!");
+    static_assert(offsetof(RtgiUpsamplePush, fullH) == 4, "Field RtgiUpsamplePush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, halfW) == 8, "Field RtgiUpsamplePush.halfW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, halfH) == 12, "Field RtgiUpsamplePush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, downscale) == 16, "Field RtgiUpsamplePush.downscale offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, pad0) == 20, "Field RtgiUpsamplePush.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, pad1) == 24, "Field RtgiUpsamplePush.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiUpsamplePush, pad2) == 28, "Field RtgiUpsamplePush.pad2 offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

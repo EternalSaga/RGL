@@ -234,7 +234,7 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 19 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 20 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -249,12 +249,13 @@ TEST_CASE("数量锚点：生成物里恰好 19 个 struct（漏登记一枚 sha
 	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种），第 17 枚 =
 	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace），
 	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀），
-	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用））。
-	// 变异红线 ②：那条名单少一行 → 这里变 18 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 19);
+	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用），
+	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样））。
+	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 20);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 19);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 20);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
@@ -281,6 +282,31 @@ TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 tra
 	// 不是同一份布局"，抄了必红。
 	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTemporalPush, halfW));
 	CHECK(offsetof(RtgiAtrousPush, halfW) != offsetof(RtgiTracePush, halfW));
+}
+
+TEST_CASE("RtgiUpsamplePush 布局：32B 零 padding，downscale 在第 5 格（与 atrous 的 step 同格不同名）") {
+	// 落点与理由逐字同 `RtgiAtrousPush` 那条（生成物才量得到 shader）。本枚独有风险 =
+	// `downscale` 与 atrous 的 `step` **同偏移（16）不同名**，而两者语义差一个量级的关系
+	// （step = 1/2/4 逐轮；downscale = 2 恒定）：照抄构造体不会崩，只会让半→全的坐标映射用
+	// 错的倍数（症状 = GI 相对表面整体缩放/错位）。本 assert 按名字量 ⟹ 抄了编不过。
+	CHECK(sizeof(RtgiUpsamplePush) == 32);
+	CHECK(offsetof(RtgiUpsamplePush, fullW) == 0);
+	CHECK(offsetof(RtgiUpsamplePush, fullH) == 4);
+	CHECK(offsetof(RtgiUpsamplePush, halfW) == 8);
+	CHECK(offsetof(RtgiUpsamplePush, halfH) == 12);
+	CHECK(offsetof(RtgiUpsamplePush, downscale) == 16);
+	CHECK(offsetof(RtgiUpsamplePush, pad0) == 20);
+	CHECK(offsetof(RtgiUpsamplePush, pad1) == 24);
+	CHECK(offsetof(RtgiUpsamplePush, pad2) == 28);
+	// 前四格与 atrous **同名**（halfW/halfH/fullW/fullH）但**顺序不同**：本枚按
+	// fullW/fullH/halfW/halfH 排，atrous 按 halfW/halfH/fullW/halfH。互抄 ⟹ 半/全尺寸互换，
+	// dispatch 守卫按全分辨率当半分辨率跑（组数翻倍，尾部线程早退恰好掩盖一半，症状是"边缘一圈
+	// 没上采样"或越界写）。两条同名字段的偏移**必须不同**，这两条断言就是那把锁。
+	CHECK(offsetof(RtgiUpsamplePush, fullW) != offsetof(RtgiAtrousPush, fullW));
+	CHECK(offsetof(RtgiUpsamplePush, halfW) != offsetof(RtgiAtrousPush, halfW));
+	// 🔴 `downscale`（本枚 @16）与 `step`（atrous @16）**同偏移不同名**：各按自己的名字
+	// offsetof 才编得过，抄构造体时字段名对不上 = 编译失败（而不是运行时把 2 当 step 用）。
+	CHECK(offsetof(RtgiAtrousPush, step) == 16);
 }
 
 TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {

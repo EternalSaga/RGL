@@ -23,10 +23,11 @@ import rlstd;
 // `render_graph.cppm`（外部消费者 = main:graph 的 decorateRtgiTraceOrThrow），本分区只带它的
 // **定义**；分区本身不被主接口 `export import` ⟹ 公开面一个名字都没多。
 //
-// ## 图现在的形状（去噪第一刀起，全链 6 pass + 2 blit）
+// ## 图现在的形状（全分辨率上采样那一刀起，全链 7 pass + 2 blit）
 //
-// `rtgi_trace` → `rtgi_temporal` → `rtgi_atrous0/1/2` → …既有 pass（light/transparent 采
-// `rtgi_diffuse`）… → 帧末 `rtgi_commit`（accum→hist）+ `rtgi_commit2`（accum2→hist2）。
+// `rtgi_trace` → `rtgi_temporal` → `rtgi_atrous0/1/2` → `rtgi_upsample` → …既有 pass
+// （light/transparent 采 `rtgi_diffuse_full`）… → 帧末 `rtgi_commit`（accum→hist）+
+// `rtgi_commit2`（accum2→hist2）。
 // à-trous 三轮是**表驱动**的（`kRtgiAtrousStages`：接线 = 数据，加轮次 = 改表 + 词表 + 节点体
 // 注册，装饰主循环零改动——"稳定名 `rtgi_diffuse`"买的东西在这里兑现）。
 
@@ -92,7 +93,7 @@ RgPassDesc rtgiAtrousPassDesc(const RtgiAtrousStage& stage, const std::string& d
 }
 
 /**
- * 实时链全部 8 张附件的申报（纯数据落表，无判据——判据全在常量族与 `RgAttachmentDesc` 的
+ * 实时链全部 9 张附件的申报（纯数据落表，无判据——判据全在常量族与 `RgAttachmentDesc` 的
  * 字段注释里）。从装饰主函数拆出的判据 = 失效形态分家：附件规格错 = `checkSpec` 项数对账 /
  * VVL usage 红；pass 接线错 = 读前置拒 / 消费者采错图。前者今天全部逐字同构于常量族（规格
  * 三件套 extentScale/storageImage/history 各一条纪律），后者有表驱动的顺序判据。
@@ -149,8 +150,17 @@ void appendRtgiAttachments(RgGraphDesc& desc) {
 			.format = std::string{kRtgiSignalFormat},
 			.extentScale = kRtgiSignalScale,
 			// 写者 = 本轮 compute（eGeneral），读者 = 下一轮 compute / 消费者 light/transparent
-			//（SRO）。diffuse 的采样档同时是 binding 52 烘进条目的那一枚（ensureRtgiDiffuseSlot）。
+			//（SRO）。diffuse 从本刀起是链内部数据，只有 upsample 读它。
 			.storageImage = true});
+	// ── 全分辨率上采样（§6 刀 7）：`rtgi_diffuse_full` ──
+	// 🔴 **不给 extentScale**（= 跟随渲染网格 = 全分辨率）：本图就是半分辨率链的上采样结果，
+	// 消费者按全分辨率像素中心采它。规格与半分辨率档的差别只有 extent。
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kRtgiDiffuseFullName}, .kind = RgAttachmentKind::offscreen,
+		.format = std::string{kRtgiSignalFormat},
+		// 写者 = rtgi_upsample（eGeneral），读者 = light / transparent（SRO）。它的采样档 =
+		// binding 52 烘进条目的那一枚（ensureRtgiDiffuseFullSlot）。
+		.storageImage = true});
 }
 
 }  // namespace
@@ -200,7 +210,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 
-	// 全部 8 张附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里）。
+	// 全部 9 张附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里）。
 	appendRtgiAttachments(desc);
 
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
@@ -265,13 +275,36 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(atrousIdx++),
 			rtgiAtrousPassDesc(stage, depthName));
 
+	// ── pass 六：全分辨率联合双边上采样（§6 刀 7）──
+	// 读半分辨率 `rtgi_diffuse` + 全分辨率 depth/normal，写全分辨率 `rtgi_diffuse_full`——
+	// 消费者读的就是它。插在最后一轮 à-trous 之后、light 之前（`atrousIdx` 此刻 = lightIdx+5）。
+	// 🔴 尺寸来源 = 输出（全分辨率），workgroup 与 rtgi_upsample.comp.slang 的 [numthreads(8,8,1)]
+	// 逐字一致；深度/法向的 sampleRead 与 à-trous 同一条幂等声明（geometry 刚写）。
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(atrousIdx), RgPassDesc{
+		.name = std::string{kRtgiUpsamplePassName}, .kind = RgPassKind::compute,
+		.state = std::string{kRtgiUpsamplePassName},
+		.compute = RgComputeDesc{
+			.workgroup = {8u, 8u, 1u},
+			.sizeFrom = std::string{kRtgiDiffuseFullName},
+		},
+		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiDiffuseFullName},
+			.usage = RgUsage::storageImageWrite}},
+		.inputs = {
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
+				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kRtgiDiffuseName},
+				.usage = RgUsage::sampleRead}}});
+
 	// ── 消费者声明 ────────────────────────────────────────────────────────────────
 	// light / transparent 各**追加**一条 sampleRead：`rtgi.slang` 的实时分支真的在采它（门
 	// `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与 decorateShadowPass
 	// 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
-	// 🔴 **去噪第一刀起换成 `rtgi_diffuse`**（上一刀是 `rtgi_accum`）：消费者要的是**空间滤波
-	// 后**的 L，`rtgi_accum` 从此退为链内部数据（只有 à-trous 读）。布局链随之变成
-	// atrous2 写(eGeneral) → light / transparent 读(SRO)；diffuse 不跨帧 ⟹ 没有 commit。
+	// 🔴 **全分辨率上采样那一刀起换成 `rtgi_diffuse_full`**（上一刀是半分辨率 `rtgi_diffuse`，
+	// 再上一刀是 `rtgi_accum` / `rtgi_signal`）：消费者要的是**空间滤波 + 上采样后**的全分辨率
+	// L，`rtgi_diffuse` 从此也退为链内部数据（只有 upsample 读）。布局链随之变成
+	// upsample 写(eGeneral) → light / transparent 读(SRO)。
 	// 🔴 **追加在末尾，不插首位**：`sampledColorName` 取的是**首个** sampleRead 色附件，虽然它
 	//    查的是 tonemap（本 pass 不在那条链上），保持这条纪律比"今天恰好查不到"更便宜。
 	// 🔴 按 **state** 而不是 pass 名找（与 decorateShadowPass 的 `kShadowLitStates` 同一手法）：
@@ -285,7 +318,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	for (auto& pass : desc.passes)
 		if (std::ranges::any_of(kRtgiSignalConsumerStates,
 				[&](std::string_view s) { return pass.state == s; }))
-			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiDiffuseName},
+			pass.inputs.push_back(RgPassAttachment{
+				.attachment = std::string{kRtgiDiffuseFullName},
 				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 				.storeOp = RgStoreOp::store});
 

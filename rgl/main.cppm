@@ -611,7 +611,7 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
  * forward 的 styles 表半边已随刀②.2 删除。DIAG style_dist/tex_dist：per-模型风格/纹理 slot 分布日志。
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` **SAMPLED_IMAGE** 槽（透给 addModelEntry 的
  *        binding 52；transparent 条目 = addModelEntry 路，故本刀必须拿到它）。来源 =
- *        `ensureRtgiDiffuseSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
+ *        `ensureRtgiDiffuseFullSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
  *        fallback 的槽号（**不是** 0——0 号槽是白纹理那类合法资源，随便指会撞 VVL 描述符类型不符）
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
@@ -636,8 +636,8 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * 也保证 ssrDecorated ⟹ 图里 kGBufferAttachments 契约表全部通道都在 ⟹ 槽可领）。
  * 定义在 main:assets（与 bakePipelineEntries 同属"烘画东西/打光的条目"，且共用
  * evssmMomentsSlotOf 这个幂等发号 helper）；调用点在 main:scene 的 assembleBackEnd。
- * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（light 条目 binding 52；
- *        来源 = `ensureRtgiDiffuseSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
+ * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse_full` SAMPLED_IMAGE 槽（light 条目 binding 52；
+ *        来源 = `ensureRtgiDiffuseFullSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
  *        条目吃同一组堆槽，36..45 / 48..51 同先例）
  * @return G-buffer 5 个堆槽号；既非 deferred 也非 ssr 时为空 optional（此时不建 light 条目）
  * @note G-buffer RT 创建失败 → 抛 std::runtime_error
@@ -1002,7 +1002,7 @@ export struct RenderBackEnd {
  *                 `RtgiBake` 声明在 backEnd 之前，逆序析构正好先毁后端再毁烘焙）。
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
  *                 → light 条目 binding 52）。与 `bakePipelineEntries` 的实参是**同一枚**槽号，
- *                 由装配层在 C1 之前经 `ensureRtgiDiffuseSlot` 取一次（两个条目吃同一组堆槽）。
+ *                 由装配层在 C1 之前经 `ensureRtgiDiffuseFullSlot` 取一次（两个条目吃同一组堆槽）。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,

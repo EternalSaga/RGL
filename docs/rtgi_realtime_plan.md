@@ -14,7 +14,7 @@
    （作为时域历史修复的先验）、以及 GT 参考通路；不能复用的是「每枚探针 1024 条射线、一次算完、
    结果存成 SH9」这套调度与数据形态。
 2. 实时路径的数据产品是**半分辨率、逐像素的累积信号**：每帧每像素 1–2 条射线，先时域累积，
-   再空间去噪；**全分辨率上采样尚未做**（当前消费者双线性采半分辨率 `rtgi_diffuse`）。
+   再空间去噪，最后**全分辨率联合双边上采样**（2026-11-05 落地；消费者采 `rtgi_diffuse_full`）。
    它和现在的 SH9 探针场是两种东西，不能互相替代。
 3. 它作为渲染图的节点存在。第一刀已落地：`RgPassKind::compute` + 图像 storage 读写 +
    `ComputeRegistry` + 执行器 dispatch 分支（2026-11-05）。`docs/compute_调研.md` §6 D1 里
@@ -75,23 +75,24 @@
 | `rtgi_commit` | compute | 1/2 | acc、mom、depth | `hist_acc`、`hist_mom`、`hist_depth` | **写**历史 |
 
 上表是**完整设计**（含 history-fix / variance / atrous / upsample）。**2026-11-05 实际落地**
-（前三刀，门默认关）是它的一个更简起点：
+（前四刀，门默认关）是它的一个更简起点：
 
 | pass | 种类 | 分辨率 | 读 | 写 | 跨帧历史 |
 |---|---|---|---|---|---|
 | `rtgi_trace` | compute | 1/2 | depth、gbuffer_normal、TLAS、scene data | `rtgi_signal`（rgb=L，a=表面/天空） | 否 |
 | `rtgi_temporal` | compute | 1/2 | signal、hist、hist2、全分辨率 depth、scene TAA `prevViewProj` | `rtgi_accum`（rgb=L，a=历史长度）、`rtgi_accum2`（rgb=L²，rgba32f） | 读历史 |
-| `rtgi_atrous0/1/2` | compute | 1/2 | accum、accum2、上一轮、depth、normal | `rtgi_atrous_a` / `rtgi_atrous_b` / **`rtgi_diffuse`** | 否 |
+| `rtgi_atrous0/1/2` | compute | 1/2 | accum、accum2、上一轮、depth、normal | `rtgi_atrous_a` / `rtgi_atrous_b` / `rtgi_diffuse` | 否 |
+| `rtgi_upsample` | compute | **全** | `rtgi_diffuse`、全分辨率 depth / normal | **`rtgi_diffuse_full`**（消费者 binding 52） | 否 |
 | `rtgi_commit` / `rtgi_commit2` | **blit** | 1/2 | accum / accum2（transfer） | hist / hist2（transfer） | **写**历史 |
 
-顺序：`geometry → ao → rtgi_trace → rtgi_temporal → rtgi_atrous0/1/2 → light → transparent →
-… → tonemap → rtgi_commit/commit2`（两条 commit 在图尾，所有对 accum/accum2 的读都先于它们）。
-`light` / `transparent` 的 binding 52 采 **`rtgi_diffuse`**（第 3 轮 à-trous 的稳定输出名）；
-`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
-**未落地**：history-fix（新露出像素用探针场补初值）、全分辨率联合双边上采样；
-à-trous 是半分辨率，消费者仍用双线性放大。`rtgi_atrous0/1/2` 的接线表在装饰器
-`kRtgiAtrousStages` 与节点体 `RtgiAtrousSlots` 各有一份映射（名字常量同源，但映射本身是两份）
-——下一刀合并成 `render_graph` 的导出常量并加单测，否则加轮次时可能只改一边。
+顺序：`geometry → ao → rtgi_trace → rtgi_temporal → rtgi_atrous0/1/2 → rtgi_upsample → light →
+transparent → … → tonemap → rtgi_commit/commit2`（两条 commit 在图尾，所有对 accum/accum2 的读
+都先于它们）。`light` / `transparent` 的 binding 52 采 **`rtgi_diffuse_full`**（全分辨率联合双边
+上采样的稳定输出名）；`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
+**未落地**：history-fix（新露出像素用探针场补初值）；temporal / à-trous 的深度判据仍是相对深度域。
+`rtgi_atrous0/1/2` 的接线表在装饰器 `kRtgiAtrousStages` 与节点体 `RtgiAtrousSlots` 各有一份映射
+（名字常量同源，但映射本身是两份）——下一刀合并成 `render_graph` 的导出常量并加单测，否则加轮次
+时可能只改一边。
 
 ## 3. 和渲染图结合
 
@@ -225,7 +226,7 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 | history-fix | 新露出像素有没有黑洞 | 阳性对照：强制 `historyValid=0`，图像应回到「只有当前帧样本」的噪声形态，且没有整块黑 |
 | variance | 方差能不能区分噪声与边缘 | 合成阶跃场景，方差在平坦区高、边缘两侧不应跨界 |
 | atrous | 滤波有没有保边、有没有掉能量 | 滤波前后均值比（能量守恒）、边缘梯度比、对 GT 的误差随轮数下降 |
-| upsample | 半分辨率到全分辨率有没有光晕 | 深度/法向不连续处的色差；与全分辨率参考（同一帧 4×spp 直接渲）比 |
+| upsample | 半分辨率到全分辨率有没有光晕 | 深度/法向不连续处的色差；与全分辨率参考（同一帧 4×spp 直接渲）比。**2026-11-05 实测**：对齐修正使 2.600 → 2.570 LSB；引导项本身在全局 LSB 上不可分辨（见 §5 判据拆分） |
 | 端到端 | 收敛后是否比现在好 | 与 `rtgi.direct_gt` 的逐像素差（8-bit 字节域）。**2026-11-05 实测**：1 spp 4.223 → 时域 2.730 → 去噪 **2.600 LSB**（静态探针 2.577；预热 64 帧） |
 
 **不要发明感知指标**。现有仪器够用：`imgqa` 的 `temporal-residual` 家族、`gi-ab` 2AFC、
@@ -274,6 +275,18 @@ p50 **0.010 ms**、`rtgi_commit` **0.009 ms**（合计 0.019 ms）；`rtgi_trace
 commit2 0.018 / atrous0 0.067 / atrous1 0.055 / atrous2 0.045 ms——**整链 0.835 ms**，
 去噪段 0.217 ms。
 
+**2026-11-05 全分辨率上采样实测**（同一台机器、bistro、预热 64 帧、VVL 开）：vs GT
+**2.570 LSB / RMS 6.957 / corr +0.9946**（去噪臂 2.600 / 7.094 / +0.9944）；预热后相邻帧残差
+0.1323 LSB（去噪臂 0.1245）；空间噪声比 rt/probe 0.980；亮度比 0.9664。`rtgi_upsample` 逐 pass
+p50 **0.038 ms**，整链 **0.860 ms**（trace 0.607 / temporal 0.022 / commit 0.010 / commit2 0.018 /
+à-trous 0.165 / upsample 0.038）。
+判据拆分：把联合双边权重换成纯双线性（去掉深度/法向项）读数 **2.574 / 6.945 / +0.9946**
+——**全局 LSB 分辨不出引导项的收益**（差 0.004 LSB 量级）；可测的收益来自**坐标对齐**
+（上一代消费者 `pixel*scale+0.5` 与 trace 存储点差 0.5 全像素，2.600 → 2.570）。
+逐像素比较（两版差 >4 LSB 的 2569 个像素）：双边版 **17291 个像素更接近 GT、14869 个更远**，
+净 L1 改善 ≈ 9853/2764800 = 0.0036 LSB/通道。结论：引导项按设计保留（几何边缘正确性 +
+未来动态场景），但它在本场景的全局指标上**不到一个读数分辨单位**，别拿它当画质论据。
+
 ## 6. 分刀
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
@@ -312,9 +325,15 @@ commit2 0.018 / atrous0 0.067 / atrous1 0.055 / atrous2 0.045 ms——**整链 0
    à-trous 的 stage 映射在装饰器与节点体各一份（下一刀合并）。
 6. **history-fix（未做）**：新露出像素（`len` 低 / 遮挡拒）用探针场补初值；同刀把 temporal 的
    3×3 硬夹换成 `m1 ± k·sqrt(var)` 置信区间，并把相对深度遮挡判据换成世界空间距离 + 法向
-   夹角（还 `kDepthTol` 与 à-trous `σ_d` 两条同源的债）。
-7. **全分辨率联合双边上采样（未做）**：`rtgi_upsample` 读半分辨率 `rtgi_diffuse` + 全分辨率
-   depth/normal，写新的全分辨率稳定名；顺手修掉 trace 取块左像素造成的 0.5 全像素偏移。
+   夹角（还 `kDepthTol` 与 à-trous `σ_d` 两条同源的债）。🔑 上采样那一刀已经把「只拿深度缓冲
+   也能算世界距离相对差」的闭式写出来了（`w = 1/(1−depth)`，`|Δw|/w` 与场景尺度/相机远近无关，
+   见 `rtgi_upsample.comp.slang` 文件头），temporal / à-trous 直接复用这个判据即可，不必另找公式。
+7. ✅ **全分辨率联合双边上采样（2026-11-05 已落地，门默认关）**：`rtgi_upsample` 读半分辨率
+   `rtgi_diffuse` + 全分辨率 depth/normal，写 **`rtgi_diffuse_full`**（消费者 binding 52），
+   同时修掉 trace 取块左像素造成的 0.5 全像素偏移（在 trace 的存储坐标系里插值）。实测
+   **2.570 / 6.957 / +0.9946**，pass p50 0.038 ms。引导项权重用**世界距离代理**
+   `1/(1−depth)` 的相对差（与场景尺度/相机远近无关）＋法向夹角；**未做**：temporal / à-trous
+   两处同源的相对深度判据（见刀 6）。
 8. **翻默认（待拍板）**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
    更新 `just gates` 第五步的判据。
 
