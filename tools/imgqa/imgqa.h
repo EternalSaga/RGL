@@ -263,6 +263,23 @@ struct ProfileOpts {
     /// 🔴 只在交付配置路径有实现（同第 6..9 枚）；门开而 `wet` 块/任一枚键不在 = 抛。
     bool overrideWetContrast = false;
     double wetContrastBias = 0.0;  ///< δ（粗糙度线性域，非字节域）；两臂共用同一个 δ
+    /// **第 11 个例外门**（`rtgi-motion`）：true = 覆写交付配置 `runtime.lua` 的 `rtgi.enabled`
+    /// 成 `rtgiEnabledValue`（本命令强制 true = 这次跑的就是实时 GI）。
+    ///
+    /// 为什么这**不算**「工具再抄一份真相」（同第 6..10 枚的判据 = 覆写的是不是 A/B 实验本身）：
+    /// 实时 RTGI 链出厂默认关（`configs/runtime.lua` 的 `rtgi.realtime = false`），本量具测的
+    /// 正是**门开路径**（运动态去遮挡噪声 / 时域滞后）——不覆写它就没有被测对象。语义
+    /// （设备创建期门 / 蕴含关系 / 硬失败纪律）以 `configs/runtime.lua` 与
+    /// `rgl/runtime_config.cppm` 为唯一真相源，本字段不重述。
+    /// 🔴 只在交付配置路径有实现（同第 6..10 枚：合成 profile 的 runtime.lua 里没有 rtgi 块，
+    /// 写了 = 静默不生效）；门开而无 `deliveryConfigDir` 一律抛。覆写失败（键不存在）抛。
+    bool overrideRtgiEnabled = false;
+    bool rtgiEnabledValue = true;
+    /// **第 12 个例外门**（同上）：true = 覆写交付配置 `runtime.lua` 的 `rtgi.realtime`
+    /// 成 `rtgiRealtimeValue`（本命令强制 true = 渲染图里有 `rtgi_trace` 那条实时链，
+    /// 采到的 GI 不是探针 bake）。默认两枚都**不写键** = 其他命令逐位不变。
+    bool overrideRtgiRealtime = false;
+    bool rtgiRealtimeValue = true;
     /// 可选机位（**写进 profile 的 camera.lua**，从第 1 帧生效）。false = 不动 camera.lua。
     ///
     /// 为什么不能只靠 `Engine::setCamera`（RPC）：RPC 落在引擎已经跑了几帧之后，而那些帧是用
@@ -987,6 +1004,26 @@ int cmdRtgiHits(const std::string& configDir);
 /// 也**不判颜色**——原判据 5「通道区分度」已撤下（glb 无 factor 色 ⟹ 永不为真），
 /// 「颜色没吃命中实例」这一失效形态在浅臂的场景类型上**无人覆盖** → 债-169。
 int cmdRtgiGrid(const std::string& configDir, bool weak);
+
+/**
+ * **运动态 RTGI 量具**（`rtgi-motion`，只出数 + 仪器守卫，🔴 无画质阈值、无 GT）：
+ * 相机以 `camera.lua frame_yaw` 匀速 yaw（默认 0.2°/帧），两臂各在**同一绝对帧号锚点**上
+ * `shotBurstAt` 连拍 burst 帧，在 **8-bit PNG 字节域**（Rec.709 权重直接吃字节，与
+ * `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 同口径，不做 sRGB 解码）逐帧报
+ * meanLuma / spatialNoise（水平+垂直相邻像素 |Δluma|）/ temporalResidual（相邻帧 |Δluma|），
+ * 整帧与**边缘带**（当前帧梯度幅值 ≥ `--edge-pct` 分位）各一份；A/B 对同一帧号报
+ * d = |A−B| 的均值 / p99 / `d>1 LSB` 占比，并在 changed 像素上比两臂的噪声与稳定性。
+ * `--config-b` 缺省 = **A/A 仪器自检**（同配置两臂必须逐位相同；不为 0 = 仪器坏，点名归因）。
+ *
+ * 与 `temporal-motion` 的分工：那条读 TAA 的 `taa_out`（交付图离理想 720p 多远），本条读
+ * **实时 GI 在场时的交付图运动态**（去遮挡噪声 / 时域滞后），未来用它 A/B history-fix 变体。
+ * 采集范式（绝对帧锚 + yaw 前后读回）照抄 `temporal_flicker.cpp`；六道仪器守卫 G1–G6（激励在场 /
+ * 实时链在场 / 两臂姿态对齐 / VVL+error 零行 / A-A 逐位相同 / 画面非退化）任何一条红 = 非零退出。
+ * 纯度量算子住 `rtgi_motion_metric.{h,cpp}`（selftest 闭式直测，不启引擎）；全部口径理由 →
+ * `rtgi_motion.cpp` 头注释。
+ */
+int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
+    int burst, double yawRadPerFrame, double edgePct, const std::string& outDir);
 
 /// 时域阳性锚点（批 12.6 T4，docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的

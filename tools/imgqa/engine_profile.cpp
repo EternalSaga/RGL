@@ -299,11 +299,23 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
         subLuaLine(cam, "fovDegrees", fov.str(), "camera.lua");
     }
     if (o.cameraFrameYaw != 0.0) {
-        // 插到 `mode` 行旁（两份 camera.lua 里 frame_yaw 都只有注释行，subLuaLine 找不到实体行）。
-        // 键名拼错在 lua 侧是**静默**的，消费方的「运动激励在场性」守卫兜底。
+        // ⚠ **有真键就原地替换，没有才插行**——两条分支都必需，缺一条就静默坏一次。
+        // 【插行坏在哪】债-140 动机位批把交付 `configs/camera.lua` 的 `frame_yaw` 从"注释掉的
+        // 示例"改成**真键 + 默认 0.0**（那文件自己的注释写着「键只存在于注释里 ⟹ 注入直接
+        // FAIL」），而这里当时留的正是 `insertAfterKey`：插出的行在真键**之前**，Lua 表构造器
+        // 同名键**后者覆盖前者** ⟹ 注入静默失效、相机从第 0 帧就不动。抓它的 = `imgqa rtgi-motion`
+        // 的 G1（「实测 0.000000°/帧 vs 配置 0.200000°/帧」），当时 profile 的 camera.lua 里
+        // `frame_yaw` 出现两次（0.00349066 与 0.0）。旧注释那句"两份 camera.lua 里 frame_yaw
+        // 都只有注释行"在债-140 那天就过期了。
+        // 【只替换又会坏在哪】`qa/configs/` 里 11 份 camera.lua 至今没有真键（含合成路径的模板
+        // `qa/configs/analytic/camera.lua`）⟹ 一律 `subLuaLine` 会让 `temporal-flicker --target
+        // edge` 那条合成靶路径当场抛「没有未注释的 frame_yaw 行」（它的 --sweep 恒 >0）。
         std::ostringstream yaw;
-        yaw << std::setprecision(9) << "    frame_yaw = " << o.cameraFrameYaw << ",\n";
-        insertAfterKey(cam, "camera.lua", "mode", yaw.str());
+        yaw << std::setprecision(9) << o.cameraFrameYaw;
+        if (hasLuaKeyLine(cam, "frame_yaw"))
+            subLuaLine(cam, "frame_yaw", yaw.str(), "camera.lua");
+        else
+            insertAfterKey(cam, "camera.lua", "mode", "    frame_yaw = " + yaw.str() + ",\n");
     }
     writeFile(path, cam);
 }
@@ -406,6 +418,20 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     // 键表与守卫都在 `fsrKeyValues` / `checkFsrOpts`，合成路径共用同一份（理由见彼处）。
     for (const auto& fk : fsrKeyValues(o))
         replaceValue(rt, "runtime.lua", fk.first, fk.second);
+    // ── 第 11/12 例外门（`rtgi-motion`）：rtgi.enabled / rtgi.realtime ──
+    // 默认两枚门都关 = **不写键** = 交付配置原样 = 其他命令逐位不变。
+    // 🔴 用 `overrideValueInTable` 而不是任务速记的 `replaceValueInBlock`，是实测挡下来的：
+    // 交付 runtime.lua 的 rtgi 块里，真键 `enabled = true` **之前**的注释行（「上一版（滚回
+    // 关闭）= `enabled = false`」）就含 `enabled = ` 字样，而 `replaceValueInBlock` 是**裸 find**
+    // 不跳注释 ⟹ 它会改写注释、真键静默不动（同 `findClipModeKey` 记过的注释陷阱，方向从
+    // 「读出注释里的数」变成「写进注释里」同样致命）。`overrideValueInTable` 走 `findKeyHits`
+    // （行注释排除 + 表跨度限定 + 命中不唯一即抛），三种失效形态全部出声。
+    if (o.overrideRtgiEnabled)
+        overrideValueInTable(rt, "runtime.lua", "rtgi", "enabled",
+            o.rtgiEnabledValue ? "true" : "false");
+    if (o.overrideRtgiRealtime)
+        overrideValueInTable(rt, "runtime.lua", "rtgi", "realtime",
+            o.rtgiRealtimeValue ? "true" : "false");
     writeFile(outDir + "/runtime.lua", rt);
 }
 
@@ -643,6 +669,14 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
             "overrideCoordinateRebase 是交付配置模式的例外门（覆写**交付** runtime.lua 的 "
             "coordinate.rebase），而本 opts 没给 deliveryConfigDir ⟹ 没有实现路径。开着门却静默"
             "不生效 = 四格对拍里两格跑在同一个开关态上，拒绝生成");
+    // 第 11/12 例外门（rtgi.enabled / rtgi.realtime，`rtgi-motion`）同罪同判据：合成 profile
+    // 的 runtime.lua 是从零写的、没有 rtgi 块（写了 = 静默不生效 = 采的是探针 GI 或门关图）。
+    if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime))
+        throw std::runtime_error(
+            "overrideRtgiEnabled / overrideRtgiRealtime 是交付配置模式的例外门（覆写**交付** "
+            "runtime.lua 的 rtgi.enabled / rtgi.realtime），而本 opts 没给 deliveryConfigDir ⟹ "
+            "没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。开着门却静默不生效"
+            " = 在门关态上量「实时链运动态」，拒绝生成");
     fs::create_directories(outDir);
     // ── 交付配置模式（批 13.1e）：基底 = 仓库 configs/，只覆写 headless / rpc / taa ──
     // 判据必须在**用户实际跑的那份配置**上求值（ProfileOpts::deliveryConfigDir 的注释里

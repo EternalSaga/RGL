@@ -587,6 +587,11 @@ void testRtgiGridWeak(Checker& c)
         c.chk("rtgi-grid-weak: 文件有命中而回显 0 → 判据 3 包装红（两份声明不符 = 落盘坏）",
             !judgeWeakHits(b, 2).ok);
     }
+
+    // `rtgi-motion`（运动态 RTGI 量具，`rtgi_motion_metric.cpp`）的纯度量层自检挂在本测试体内
+    // （不占 cmdSelftest 的路由位——它已正好 120 代码行，先例 = `checkGiAbAll`）：rtgi 族路由到
+    // 此为止，新仪器的断言跟着排在族尾，打印顺序 = 路由顺序这条不变。缝说明 → 其 TU 头注。
+    checkRtgiMotionAll(c);
 }
 
 }  // namespace RGL::imgqa

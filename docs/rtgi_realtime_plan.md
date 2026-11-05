@@ -299,6 +299,16 @@ GT 83.67）——重尾非负量的对称裁剪会系统性偏暗，故整段删
 ⟹ 历史全拒，实时臂回到 **4.717 / 13.334 / 0.9789**、残差 **5.0056 LSB** = 1 spp 形态）。
 移动镜头下的鬼影要等一个读 `rtgi_diffuse_full` 的运动量具（或动态 TLAS 落地后一起做）。
 
+**2026-11-05 运动量具落地**（`imgqa rtgi-motion`，只出数、无 GT、无画质阈值）：激励 =
+`camera.lua frame_yaw`（0.2°/帧，帧号纯函数），采集 = `rtgi_diffuse_full` 的 16 帧绝对帧锚连拍。
+A/A 自检（同配置两跑）实测 **0–1 个像素**差（一次逐位相同、一次 1 个饱和 firefly 15 LSB）
+⟹ 引擎有极稀有的单像素非确定性；守卫按**噪声地板**（8 px / 全帧 meanD 0.01 LSB）判，不按
+「必须逐位相同」判（否则守卫随机红）。A/B 正控（B = `rtgi.debug_emit_rgb_cycle=true`）：
+changed 3,796,844 px、亮度比 0.822，证明确实能测到两臂差异。当前链的运动态基线（A/A，默认
+`--warm 1288` = 一整圈回原位）：meanLuma≈78.5、spatialNoise≈1.95 LSB、temporalResidual≈3.99 LSB、
+边缘带（p90）spatial≈21.4 / temporal≈27.3 LSB。⚠ temporalResidual 含「画面本身在动」的成分，
+不是纯噪声；**只有 A/B 同帧对比才作数**。
+
 ## 6. 分刀
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
@@ -351,8 +361,18 @@ GT 83.67）——重尾非负量的对称裁剪会系统性偏暗，故整段删
      不碰 π**。
    - **探针场先验（未做）**：新露出像素（`len` 低 / 遮挡拒）用探针场补初值。按 SRP 放进
      **独立 `rtgi_history_fix` pass**（temporal 与 à-trous 之间），单位转换（E→L）住在那个 pass
-     的边界 + 一个具名 units 适配器里，不往 temporal 塞第二个 `π` 字面量。
+     的边界 + 一个具名 units 适配器里，不往 temporal 塞第二个 `π` 字面量。验收工具已就位 =
+     `imgqa rtgi-motion` 的 A/B（同帧同锚点；看 changed 集上的 spatialNoise/temporalResidual）。
    - 仍欠：à-trous 的 `σ_d` 还是相对深度域（同一闭式可直接换，与本刀分开验收）。
+6.5 ✅ **运动态量具（2026-11-05 落地）**：`imgqa rtgi-motion`——相机 `frame_yaw` 激励 +
+`rtgi_diffuse_full` 绝对帧锚连拍，逐帧报 spatialNoise / temporalResidual（整帧 + p90 边缘带），
+A/B 同帧报 d 的均值/p99/changed 占比与 changed 集上两臂的噪声/稳定性/亮度比。六道仪器守卫
+（激励在场 / 实时链在场 / 两臂姿态对齐 / VVL 与 error 零行 / A/A 噪声地板 / 画面非退化）。
+**只出数**：它不判「哪个变体更好」，探针先验那一刀的验收靠它做 A/B（同帧、同锚点）。
+同时修掉一条共享代码回归：`imgqa` 的 `frame_yaw` 注入在债-140 把交付 `camera.lua` 改成真键
+之后一直**插在真键之前**（Lua 同名键后者覆盖前者 ⟹ 相机从第 0 帧就不动），影响
+`temporal-motion` / `temporal-flicker` / `temporal-homography` 三条 `--yaw` 量具；改为
+「有真键就替换、没有才插行」，两条分支各有 selftest 锚点。
 7. ✅ **全分辨率联合双边上采样（2026-11-05 已落地，门默认关）**：`rtgi_upsample` 读半分辨率
    `rtgi_diffuse` + 全分辨率 depth/normal，写 **`rtgi_diffuse_full`**（消费者 binding 52），
    同时修掉 trace 取块左像素造成的 0.5 全像素偏移（在 trace 的存储坐标系里插值）。实测

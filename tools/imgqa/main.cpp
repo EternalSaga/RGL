@@ -280,6 +280,16 @@ int dispatch(const std::string& cmd, const Args& P)
         { "rtgi-grid", +[](const Args& a) {
              return cmdRtgiGrid(configDirOrRoot(a.get("--config")), a.has("--weak"));
          } },
+        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开，同 `rtgi-hits`/`rtgi-grid` 惯例）。
+        // `--config-b` 空串 = A/A 自检（cmdRtgiMotion 内判），非空才按工程根展开成第二臂基底。
+        // 判据阈值（yaw/edge-pct/warm/burst）是量具的组成部分，但**本命令是运动态对比仪器**，
+        // 与闭式对拍族「容差是推导量不做成 flag」不同：这里没有容差，只有激励与采集参数。
+        { "rtgi-motion", +[](const Args& a) {
+             const std::string b = a.get("--config-b");
+             return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
+                 b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
+                 a.integer("--burst"), a.number("--yaw"), a.number("--edge-pct"), a.get("--out"));
+         } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())
         return fn->second(P);

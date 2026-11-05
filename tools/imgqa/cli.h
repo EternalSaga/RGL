@@ -137,6 +137,11 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> rtgiGridSpecs();
 
+/// `rtgi-motion` 段的正文在 `cli_table_rtgi.cpp`（运动态 RTGI 量具：只出数 + 五道仪器守卫，
+/// 无画质阈值；与 rtgi-hits 同 TU = 同族「吃交付配置副本的 RTGI 仪器」，该文件很小直接加）。
+/// -h 位置 = rtgi-grid 之后（理由见 `cli_table.cpp` 的 allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> rtgiMotionSpecs();
+
 /// 绑定到某个 spec 的解析结果。**默认值只能来自 spec**——旧的三参数
 /// `get(args, key, def)` 已删除：留着它，字面量默认值就还有地方活。
 /// 读未声明的 flag 直接抛（不抛 = 校验是摆设）。

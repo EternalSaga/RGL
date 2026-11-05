@@ -23,6 +23,12 @@
 
 namespace RGL::imgqa {
 
+/// 文本里**有没有**一条未注释的 `key =` 行（判据与 `subLuaLine` 同一个）。调用侧据此在
+/// 「原地替换真键」与「插一行」之间选路——见 `applyCameraLua`：`frame_yaw` 在交付配置里是
+/// 真键（插行 = Lua 同名键后者覆盖前者 = 静默失效），在合成模板里至今只有注释示例
+/// （不插 = 抛）。两种形态都存在，所以两条分支都必需。
+bool hasLuaKeyLine(const std::string& text, const std::string& key);
+
 /// 替换 lua 里第一条以 `key` 开头的未注释行的整行值（行尾注释一并丢掉）。找不到 = 抛。
 void subLuaLine(std::string& text, const std::string& key, const std::string& value,
     const std::string& where);

@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1129
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1169
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -167,7 +167,8 @@ std::string captureStdout(F fn)
     return out;
 }
 
-// ── 115 条测试的声明（定义按仪器族分散在二十九个 TU；调用顺序只写在 `cmdSelftest`）──
+// ── 115 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+//    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testSrgb(Checker& c);
 void testObjectId(Checker& c);
 void testRegion(Checker& c);
@@ -345,5 +346,12 @@ void testRtgiGridOperatorTeeth(Checker& c);
 void testRtgiGridTolerance(Checker& c);
 void testRtgiGridInject(Checker& c);
 void testRtgiGridWeak(Checker& c);
+
+// —— `rtgi_motion_metric.*`（`rtgi-motion` 运动态 RTGI 量具的纯度量层）——
+// 名字是 `check...` 不是 `test...`：挂在 `testRtgiGridWeak` 体内跑（`cmdSelftest` 已正好 120
+// 代码行，再加一条 `testXxx(c);` 就出界；先例 = `checkGiAbAll`）。缝 = 被测层（字节域 luma /
+// 帧序列统计 / 边缘带 / A-B 对比 / 第 11/12 枚配置门 / 挂号），全部闭式不启引擎，
+// 逐条说明见 `selftest_rtgi_motion.cpp` 头注。
+void checkRtgiMotionAll(Checker& c);
 
 }  // namespace RGL::imgqa

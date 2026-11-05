@@ -110,7 +110,31 @@ std::vector<size_t> findKeyHits(const std::string& text, const std::string& key,
     return hits;
 }
 
+/// 一行的**首个非空白 token** 是否就是 `key`（且不是 `--` 注释行）。`subLuaLine` 的替换目标与
+/// `hasLuaKeyLine` 的「有没有」判据共用它——两处各写一遍，「能不能找到」与「改的是哪一行」就会漂。
+bool isUncommentedKeyLine(const std::string& line, const std::string& key)
+{
+    const auto first = line.find_first_not_of(" \t");
+    return first != std::string::npos && line.compare(first, key.size(), key) == 0
+        && line.substr(first, 2) != "--";
+}
+
 }  // namespace
+
+/**
+ * 「文本里有没有一条未注释的 `key =` 行」。调用侧据此在**原地替换**与**插一行**之间选路
+ * （唯一消费者 = `applyCameraLua` 的 frame_yaw 分支，那里两条都必需，理由写在那儿）。
+ */
+bool hasLuaKeyLine(const std::string& text, const std::string& key)
+{
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (isUncommentedKeyLine(line, key))
+            return true;
+    }
+    return false;
+}
 
 /**
  * 替换 lua 里**第一条以 `key` 开头的未注释行**的整行值（行尾注释一并丢掉——这是生成出来的
@@ -128,10 +152,9 @@ void subLuaLine(std::string& text, const std::string& key, const std::string& va
     std::string line;
     bool hit = false;
     while (std::getline(in, line)) {
-        const auto first = line.find_first_not_of(" \t");
-        if (!hit && first != std::string::npos && line.compare(first, key.size(), key) == 0
-            && line.substr(first, 2) != "--") {
+        if (!hit && isUncommentedKeyLine(line, key)) {
             const bool comma = line.find(',') != std::string::npos;
+            const auto first = line.find_first_not_of(" \t");
             out << std::string(first, ' ') << key << " = " << value << (comma ? "," : "") << "\n";
             hit = true;
             continue;

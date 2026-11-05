@@ -311,6 +311,12 @@ add_executable(imgqa
     # 计数/比值，不启引擎）——同一条「按被测层」的缝，不是给文件找空位。
     selftest_rtgi_grid.cpp
     selftest_rtgi_grid_replay.cpp
+    # `rtgi-motion` 纯度量层（运动态 RTGI 量具）的自检段：两帧相同 / 整体 +3 LSB / 平移 3px /
+    # 常数图 / Rec.709 权重和 / 边缘带分位边界与空带出声 / 尺寸守卫 / 第 11/12 枚配置门 /
+    # 挂号，全部闭式不启引擎（合成 luma 小图直打 `rtgi_motion_metric.cpp`）。入口
+    # `checkRtgiMotionAll` 挂在 `testRtgiGridWeak` 体内（`cmdSelftest` 已 120 代码行上限，
+    # 先例 = `checkGiAbAll`）。
+    selftest_rtgi_motion.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -718,7 +724,17 @@ add_executable(imgqa
     rtgi_sky_field.cpp
     rtgi_sky_judge.cpp
     rtgi_grid.cpp
-    rtgi_grid_arms.cpp)
+    rtgi_grid_arms.cpp
+    # `rtgi-motion`（运动态 RTGI 量具：相机匀速 yaw 下连拍 GI 链尾附件，只出数 + 五道仪器守卫，
+    # 无画质阈值）。缝按**口径 vs 仪器**切两刀（同 `temporal_flicker_metric.*` / `shadow_kernel_metric.*`
+    # 那条缝，判据 = 口径层要能被合成小图闭式自检）：
+    #   · rtgi_motion_metric.cpp = **纯度量层**（字节域 luma 上的帧序列统计 / 边缘带 / A-B 对比 /
+    #     亮度比），不读文件、不启引擎，被 `selftest_rtgi_motion.cpp` 闭式直测；
+    #   · rtgi_motion.cpp        = **采集 + 守卫 + 打印**（交付副本强制 rtgi 双门 + frame_yaw →
+    #     绝对帧锚连拍 → 逐帧读图 → G1–G5 → result.txt 与 stdout 同一份文本）。
+    # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion_metric.h`。
+    rtgi_motion_metric.cpp
+    rtgi_motion.cpp)
 
 target_compile_features(imgqa PRIVATE cxx_std_23)
 target_include_directories(imgqa PRIVATE ${OpenCV_INCLUDE_DIRS})
