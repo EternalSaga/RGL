@@ -67,6 +67,10 @@ description: 写/评审单元测试的硬纪律——阳性锚点、反向用例
   旧产物与新 BMI 不兼容。**解法 = 删该 TU 的产物再建**：
   `find build -name "test_render_list_light*" \( -name "*.o" -o -name "*.pcm" \) -delete`。
   ⚠ 别把它读成「我的改动有错」——先删产物重试，再判红。
+  **补充（2026-11-05）**：改 `render_target_cache.cppm` 后实测触发同形 = `test_taa_cross_frame` /
+  `test_view_light_rebase` 两个 TU 确定性 SIGSEGV；删这两个 TU 的 `.o/.pcm`
+  （`find build -name "test_taa_cross_frame*" -o -name "test_view_light_rebase*" ... -delete`）再建即过。
+  变异工装应把这条并与上面的重试循环一起内置。
   🔴 **`build/checks_cache/` 里同一个源文件有【多代】缓存**（键是内容哈希，不清理）。**跨代取最大值当"当前值"读会读到旧构建的数**
   （2026-10-26 实测：主 agent 这样读出「某文件 488 行、函数 114/102/100/81」并据此派工，真实值是 375 / 63，
   前提整个不成立）。**要当前数字就现算**：`python3 tools/checks/main.py --build-dir build --only style --file-threshold 1 --func-threshold 1`
