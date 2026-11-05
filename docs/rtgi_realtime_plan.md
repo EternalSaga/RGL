@@ -90,9 +90,10 @@ transparent → … → tonemap → rtgi_commit/commit2`（两条 commit 在图�
 都先于它们）。`light` / `transparent` 的 binding 52 采 **`rtgi_diffuse_full`**（全分辨率联合双边
 上采样的稳定输出名）；`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
 **未落地**：history-fix（新露出像素用探针场补初值）；temporal / à-trous 的深度判据仍是相对深度域。
-`rtgi_atrous0/1/2` 的接线表在装饰器 `kRtgiAtrousStages` 与节点体 `RtgiAtrousSlots` 各有一份映射
-（名字常量同源，但映射本身是两份）——下一刀合并成 `render_graph` 的导出常量并加单测，否则加轮次
-时可能只改一边。
+`rtgi_atrous0/1/2` 的接线表 = `render_graph.cppm` 导出的 `kRtgiAtrousStages`（2026-11-05 结构收口：
+装饰器 / 节点体 / 装配层三处消费同一份，`static_assert` 挂词表；加一轮只改表 + 词表）。
+RTGI 的 storage 附件句柄化成 `RtgiStorageTarget`（采样槽 + storage 槽 + generation 一次返回），
+节点体不再二次查 `storageSlot()`；历史附件同理走 `RtgiHistoryTarget`。
 
 ## 3. 和渲染图结合
 
@@ -321,8 +322,8 @@ p50 **0.038 ms**，整链 **0.860 ms**（trace 0.607 / temporal 0.022 / commit 0
    `rtgi_diffuse` 接消费者。实测 vs GT **2.600 / 7.094 / +0.9944**，残差 0.1245，噪声 0.981。
    同时把 `render_graph_decorate.cppm` 拆出 `:decorate_rtgi` / `:decorate_helpers`
    （425→326 代码行，纯搬移零行为变化）并删掉 signal/accum 两条死 fallback 分支。
-   **未做**：全分辨率联合双边上采样（消费者仍双线性采半分辨率 `rtgi_diffuse`）；
-   à-trous 的 stage 映射在装饰器与节点体各一份（下一刀合并）。
+   ✅ 随后的全分辨率联合双边上采样把消费者换成 `rtgi_diffuse_full`；à-trous 的 stage 映射已合并成
+   `render_graph::kRtgiAtrousStages` 单一真相源（装饰器 / 节点体 / 装配层同表，词表由 static_assert 挂住）。
 6. **history-fix（未做）**：新露出像素（`len` 低 / 遮挡拒）用探针场补初值；同刀把 temporal 的
    3×3 硬夹换成 `m1 ± k·sqrt(var)` 置信区间，并把相对深度遮挡判据换成世界空间距离 + 法向
    夹角（还 `kDepthTol` 与 à-trous `σ_d` 两条同源的债）。🔑 上采样那一刀已经把「只拿深度缓冲

@@ -248,35 +248,41 @@ RtAttachmentSpec rtgiStorageSpec() {
 }
 
 /**
- * RTGI storage-image 附件的 ensure 骨架（规格 + 槽查询 + 统一错误消息）。
+ * RTGI storage-image 附件的 ensure 骨架（规格 + **两个**槽 + generation，一次返回）。
+ *
+ * 旧形态只返回采样槽，节点体再调 `rtCache.storageSlot(name)` 取第二枚——两次独立查询 = 两个
+ * 独立的失败分支，而它们其实是同一条规格的两种后果。本函数把「可写 + 可读 + 代号」收成一个
+ * `RtgiStorageTarget`（理由 → render_graph.cppm 的结构体注释）。
  *
  * @param extent 该附件的**实际** extent（半分辨率档由调用方用 `resolvedRtExtent` 算好；
  *               全分辨率的 `rtgi_diffuse_full` 直接给渲染网格）
- * @return 该图的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 采样或 storage 描述符缺失
  */
-std::expected<uint32_t, Error> ensureRtgiStorageSlot(RenderTargetCache& rtCache,
+std::expected<RtgiStorageTarget, Error> ensureRtgiStorageTarget(RenderTargetCache& rtCache,
 		const std::string& name, vk::Extent2D extent, vk::Format format) {
 	auto rt = rtCache.ensure(name, extent, format, rtgiStorageSpec());
 	if (!rt)
 		return std::unexpected(std::move(rt).error());
-	auto slot = rtCache.heapSlot(name);
-	if (!slot)
+	auto sampled = rtCache.heapSlot(name);
+	if (!sampled)
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("{} RT has no sample descriptor slot", name)});
-	return *slot;
+	auto storage = rtCache.storageSlot(name);
+	if (!storage)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no STORAGE_IMAGE slot（rtgiStorageSpec 的 storageImage 没生效？）",
+				name)});
+	return RtgiStorageTarget{*sampled, *storage, (*rt)->generation};
 }
 
 }  // namespace
 
 /**
- * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_signal` 的**采样**槽（只有门开路径——
- * 原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiSignalFallbackName` 已于 2026-11-05 收账删除，
- * 理由逐字见接口注释那条 🔴）。
- *
- * 返回 `heapSlot`（SAMPLED_IMAGE 那枚）。trace 节点体要的 storage 槽由它自己
- * `storageSlot(kRtgiSignalName)` 取——**不在本函数返回**。
+ * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_signal` 的采样 + storage 槽（只有门开路径
+ * ——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiSignalFallbackName` 已于 2026-11-05 收账
+ * 删除，理由逐字见接口注释那条 🔴）。
  */
-std::expected<uint32_t, Error> ensureRtgiSignalSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
@@ -284,29 +290,22 @@ std::expected<uint32_t, Error> ensureRtgiSignalSlot(
 	// 半分辨率口径 = **与执行器逐帧装配同一个函数**（resolvedRtExtent：独立 extent 优先，
 	// 否则 scaleRtExtent(base, scale)）。传 {0,0} = 走跟随档。
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto rt = rtCache.ensure(name, halfExtent, format, rtgiStorageSpec());
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rtCache.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("{} RT has no sample descriptor slot", kRtgiSignalName)});
+	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
+	if (!target)
+		return target;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
-			rtCache.storageSlot(name).value_or(0u));
-	return *slot;
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+			target->storage);
+	return target;
 }
 
 /**
- * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum`（一阶矩）的**采样**槽
+ * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum`（一阶矩）的采样 + storage 槽
  * （只有门开路径——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiAccumFallbackName` 随
- * 去噪第一刀收账删除，binding 52 的门关占位改由 `ensureRtgiDiffuseSlot` 交付）。
- *
- * 与上面 `ensureRtgiSignalSlot` 逐字同型（共用 `rtgiStorageSpec`、同返回采样槽），差别只有
- * 名字常量。为什么不合并成一个带参数的函数 → 接口注释那条「同值的两条契约不是同一条契约」。
+ * 去噪第一刀收账删除，binding 52 的门关占位改由 `ensureRtgiDiffuseFullSlot` 交付）。
  */
-std::expected<uint32_t, Error> ensureRtgiAccumSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
@@ -315,72 +314,65 @@ std::expected<uint32_t, Error> ensureRtgiAccumSlot(
 	// `kRtgiSignalScale`（accum 就是同一数据产品的时域版，两条契约的**取值**必须一致，
 	// 否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"了）。
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto rt = rtCache.ensure(name, halfExtent, format, rtgiStorageSpec());
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rtCache.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("{} RT has no sample descriptor slot", kRtgiAccumName)});
+	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
+	if (!target)
+		return target;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi_accum (RGBA16F, 半分辨率 ×{}, 时域累积): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
-			rtCache.storageSlot(name).value_or(0u));
-	return *slot;
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+			target->storage);
+	return target;
 }
 
 /**
- * 实时 RTGI 去噪第一刀（接口注释见 render_graph.cppm）：à-trous 中间图（A/B）的**采样**槽。
- * 与 accum 同规格（共用 `rtgiStorageSpec` 与 resolvedRtExtent 口径），按名参数化——A/B 是同一条
- * 契约的两个实例（理由逐字见接口注释，不在这里重述）。
+ * 实时 RTGI 去噪（接口注释见 render_graph.cppm）：à-trous 链上任意一张图（accum / A / B /
+ * diffuse）的采样 + storage 槽。与 accum 同规格（共用 `rtgiStorageSpec` 与 resolvedRtExtent
+ * 口径），按名参数化——它们是同一条契约的多个实例。
  */
-std::expected<uint32_t, Error> ensureRtgiAtrousSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiAtrousSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName) {
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
 	const std::string name{attName};
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto rt = rtCache.ensure(name, halfExtent, format, rtgiStorageSpec());
-	if (!rt)
-		return std::unexpected(std::move(rt).error());
-	auto slot = rtCache.heapSlot(name);
-	if (!slot)
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("{} RT has no sample descriptor slot", attName)});
+	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
+	if (!target)
+		return target;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi_atrous {} (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
-			attName, kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
-			rtCache.storageSlot(name).value_or(0u));
-	return *slot;
+			attName, kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+			target->storage);
+	return target;
 }
 
 /**
- * 实时 RTGI 去噪第一刀（接口注释见 render_graph.cppm）：`rtgi_diffuse`（**半分辨率链内部数据**，
- * 第 3 轮 à-trous 的输出）的**采样**槽，供 `rtgi_upsample` 的 `g_diffuse` 读。
+ * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_diffuse`（**半分辨率链内部数据**，第 3 轮
+ * à-trous 的输出）的采样 + storage 槽，供 `rtgi_upsample` 的 `g_diffuse` 读。
  *
- * 与 `ensureRtgiAtrousSlot` 同一规格（第三个实例，直接复用它——diffuse 与 A/B 连"契约"都是
- * 同一条：同格式同缩放同 storage+sampled）。**没有 enabled 形参**：全分辨率上采样那一刀之后
- * binding 52 改指 `rtgi_diffuse_full`，本图不再需要门关占位（`ensureRtgiDiffuseFullSlot` 接管）。
+ * 与 `ensureRtgiAtrousSlot` 同一规格（直接复用它——diffuse 与 A/B 连"契约"都是同一条）。
+ * **没有 enabled 形参**：全分辨率上采样那一刀之后 binding 52 改指 `rtgi_diffuse_full`，本图不再
+ * 需要门关占位（`ensureRtgiDiffuseFullSlot` 接管）。
  */
-std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
 	return ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiDiffuseName);
 }
 
 /**
  * 实时 RTGI 全分辨率联合双边上采样（接口注释见 render_graph.cppm）：`rtgi_diffuse_full`
- * （binding 52 的**稳定名**）的**采样**槽，门关退 1×1 `rtgi_diffuse_fallback`。
+ * （binding 52 的**稳定名**）的采样 + storage 槽，门关退 1×1 `rtgi_diffuse_full_fallback`。
  *
  * 门开档 = `rtgiStorageSpec` 的同一个规格，extent 直接取渲染网格（**不** scale）——本图是
  * 半分辨率链的**上采样结果**，消费者按全分辨率像素中心采它。
+ * 门关档的 storage 槽填 0：占位图没有任何 compute 写者，消费者门位 0 也不读它。
  */
-std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled) {
 	if (!enabled) {
 		// 门关 fallback：1×1，只为让 binding 52 有一枚合法描述符（shader 门位 0 不读）。
 		const vk::Format format = resolveRgFormat(
 			std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
-		const std::string name{std::string{kRtgiDiffuseFallbackName}.c_str()};
+		const std::string name{std::string{kRtgiDiffuseFullFallbackName}.c_str()};
 		auto rt = rtCache.ensure(name, vk::Extent2D{1u, 1u}, format);
 		if (!rt)
 			return std::unexpected(std::move(rt).error());
@@ -388,49 +380,62 @@ std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
 		if (!slot)
 			return std::unexpected(Error{ErrorCode::Unknown,
 				fmt::format("{} RT has no sample descriptor slot",
-					kRtgiDiffuseFallbackName)});
+					kRtgiDiffuseFullFallbackName)});
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("rtgi_diffuse fallback: 1x1 {} slot {}（rtgi.realtime 关，binding 52 的占位）",
+			logger->info("rtgi_diffuse_full fallback: 1x1 {} slot {}（rtgi.realtime 关，binding 52 的占位）",
 				kRtgiSignalFormat, *slot);
-		return *slot;
+		return RtgiStorageTarget{*slot, 0u, (*rt)->generation};
 	}
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
 	const std::string name{std::string{kRtgiDiffuseFullName}.c_str()};
-	auto slot = ensureRtgiStorageSlot(rtCache, name, renderExtent, format);
-	if (!slot)
-		return slot;
+	auto target = ensureRtgiStorageTarget(rtCache, name, renderExtent, format);
+	if (!target)
+		return target;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi_diffuse_full (RGBA16F, 全分辨率, 联合双边上采样): {}x{} sample slot {} / storage slot {}",
-			renderExtent.width, renderExtent.height, *slot,
-			rtCache.storageSlot(name).value_or(0u));
-	return *slot;
+			renderExtent.width, renderExtent.height, target->sampled, target->storage);
+	return target;
 }
 
 /**
- * 实时 RTGI 去噪第一刀（接口注释见 render_graph.cppm）：`rtgi_accum2`（二阶矩，rgba32_sfloat）
- * 的**采样**槽。与 signal/accum 同型（共用 `rtgiStorageSpec` 与 resolvedRtExtent 口径），
- * 差别只有名字与格式常量；**没有 enabled 形参**——binding 52 不指它，门关 = 两个调用方
+ * 实时 RTGI 去噪（接口注释见 render_graph.cppm）：`rtgi_accum2`（二阶矩，rgba32_sfloat）的
+ * 采样 + storage 槽。与 signal/accum 同型（共用 `rtgiStorageSpec` 与 resolvedRtExtent 口径），
+ * 差别只有名字与格式常量；**没有 enabled 形参**——binding 52 不指它，门关时两个调用方
  * （temporal / à-trous 节点体）首行早退，没有占位描述符的需求。
  */
-std::expected<uint32_t, Error> ensureRtgiAccum2Slot(
+std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
 		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiMomentFormat}, vk::Format::eUndefined);
 	const std::string name{std::string{kRtgiAccum2Name}.c_str()};
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	auto rt = rtCache.ensure(name, halfExtent, format, rtgiStorageSpec());
+	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
+	if (!target)
+		return target;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi_accum2 (RGBA32F, 半分辨率 ×{}, 二阶矩): {}x{} sample slot {} / storage slot {}",
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+			target->storage);
+	return target;
+}
+
+/**
+ * 实时 RTGI 的跨帧历史附件（接口注释见 render_graph.cppm）：`rtgi_hist` / `rtgi_hist2` 的
+ * 采样槽 + 当前 generation。规格 = 默认 sampled 档（无 storage——写者是帧末 blit）。
+ */
+std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
+		RenderTargetCache& rtCache, std::string_view attName, vk::Extent2D extent,
+		vk::Format format) {
+	const std::string name{attName};
+	auto rt = rtCache.ensure(name, extent, format);
 	if (!rt)
 		return std::unexpected(std::move(rt).error());
 	auto slot = rtCache.heapSlot(name);
 	if (!slot)
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("{} RT has no sample descriptor slot", kRtgiAccum2Name)});
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_accum2 (RGBA32F, 半分辨率 ×{}, 二阶矩): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
-			rtCache.storageSlot(name).value_or(0u));
-	return *slot;
+			fmt::format("{} RT has no sample descriptor slot", attName)});
+	return RtgiHistoryTarget{*slot, (*rt)->generation};
 }
 
 /**

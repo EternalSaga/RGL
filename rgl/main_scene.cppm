@@ -448,17 +448,15 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
 		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTemporalPassName});
-	// ── 去噪第一刀：à-trous 三轮（同一个类三个实例，round = step 与接线的全部差别）──
-	// 注册序不敏感（注册表按 state 名查），按图里的先后写。三条都在门内：少注册任何一条 =
-	// `Renderer` 构造期 throw 点名缺的那条 state（同上面两条的核对，不存在"接了一半"）。
-	// 名字**不拼接**（"rtgi_atrous0" + "1" 会得到 "rtgi_atrous01"）——吃 render_graph 的
-	// 三个具名常量，与装饰器接线表同一批真相源。
-	static constexpr std::array<std::string_view, 3> kAtrousStateNames{
-		kRtgiAtrous0PassName, kRtgiAtrous1PassName, kRtgiAtrous2PassName};
-	for (uint32_t round = 0u; round < 3u; ++round)
+	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
+	// 🔴 轮数与每轮的 state 名/接线全部来自 `render_graph.cppm` 的 `kRtgiAtrousStages`——本处
+	// **不再抄第二份名字数组或 3 这个数**（加一轮只改表 + 词表；漏词表 = 编译期 static_assert 红）。
+	// 注册序不敏感（注册表按 state 名查），按表序写。少注册任何一条 = `Renderer` 构造期 throw
+	// 点名缺的那条 state（同上面两条的核对，不存在"接了一半"）。
+	for (uint32_t round = 0u; round < kRtgiAtrousStages.size(); ++round)
 		computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
 			depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), round, /*enabled=*/true),
-			std::string{kAtrousStateNames[round]});
+			std::string{kRtgiAtrousStages[round].passName});
 	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
 	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。
 	computeRegistry.add(std::make_unique<RtgiUpsample>(device, resources, rtCache,

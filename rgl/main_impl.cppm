@@ -315,7 +315,7 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
  * 没有生产者的图（GI 无声变黑）。同 `taaDecorated` / `fsrUsable` 那条既有纪律。
  *
  * 门关（出厂默认）：`realtimeConsume = false`（ctx 里本来就是默认值，写一次是**显式**写）+
- * 领一枚 1×1 `rtgi_diffuse_fallback` 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关
+ * 领一枚 1×1 `rtgi_diffuse_full_fallback` 的槽（binding 52 恒声明 ⟹ 恒要合法描述符）。这是门关
  * 路径**唯一**的新分配，shader 门位 0 一次都不读它（占位图跟着 binding 52 走到第三张）。
  *
  * 抽 helper 的直接原因 = `main()` 的 120 行红线（`wireTuningContexts` 同款），顺手把
@@ -326,8 +326,10 @@ void wireTuningContexts(entt::registry& rg, const RuntimeConfig& runtime) {
 uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& swapchain,
 	entt::registry& registry, bool rtgiTraceDecorated) {
 	registry.ctx().get<RtgiGridTuning>().realtimeConsume = rtgiTraceDecorated;
-	return orThrow(ensureRtgiDiffuseFullSlot(rtCache, swapchain.getRenderExtent(),
-		rtgiTraceDecorated), "rtgi_diffuse_full 采样槽（binding 52）领取失败");
+	const RtgiStorageTarget target = orThrow(ensureRtgiDiffuseFullSlot(rtCache,
+		swapchain.getRenderExtent(), rtgiTraceDecorated),
+		"rtgi_diffuse_full 采样槽（binding 52）领取失败");
+	return target.sampled;
 }
 
 /**

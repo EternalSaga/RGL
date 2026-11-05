@@ -2,6 +2,7 @@ export module render_graph;
 
 import rlstd;
 import rlvk;
+import pass_vocabulary;  // 下面 à-trous 接线表的 static_assert（state 名必须已登记）
 import vkerror;
 import vk_swapchain;  // Swapchain&（rtslot 装配分区取 extent，架构债务续账步骤 2）
 import render_target_cache;  // RenderTargetCache&（G-buffer/scene_hdr 装配，架构债务续账步骤 2）
@@ -658,7 +659,7 @@ export inline constexpr std::string_view kRtgiCommit2PassName = "rtgi_commit2";
  * ⟹ 三张图都不 `history`、帧末无 commit；A/B 的"乒乓"由图序（写者先于读者）天然成立，
  * 不需要第二对 accum/hist 那种提交拷贝（那条纪律的唯一主人是图的 history 规则，这里没进它）。
  *
- * `rtgi_diffuse_fallback` = binding 52 的**门关 fallback**（1×1，存在理由与两条变异结论逐字同
+ * `rtgi_diffuse_full_fallback` = binding 52 的**门关 fallback**（1×1，存在理由与两条变异结论逐字同
  * 上一代 `rtgi_accum_fallback`：mapping 必须存在、内容门关不被观测；上采样刀起归属
  * `ensureRtgiDiffuseFullSlot` 的关档分支）。
  *
@@ -668,7 +669,7 @@ export inline constexpr std::string_view kRtgiCommit2PassName = "rtgi_commit2";
 export inline constexpr std::string_view kRtgiAtrousAName = "rtgi_atrous_a";
 export inline constexpr std::string_view kRtgiAtrousBName = "rtgi_atrous_b";
 export inline constexpr std::string_view kRtgiDiffuseName = "rtgi_diffuse";
-export inline constexpr std::string_view kRtgiDiffuseFallbackName = "rtgi_diffuse_fallback";
+export inline constexpr std::string_view kRtgiDiffuseFullFallbackName = "rtgi_diffuse_full_fallback";
 export inline constexpr std::string_view kRtgiAtrous0PassName = "rtgi_atrous0";
 export inline constexpr std::string_view kRtgiAtrous1PassName = "rtgi_atrous1";
 export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
@@ -691,6 +692,50 @@ export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
  */
 export inline constexpr std::string_view kRtgiDiffuseFullName = "rtgi_diffuse_full";
 export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample";
+
+/**
+ * 一轮 à-trous 的**接线**（单一真相源）：pass/state 名、本轮输出、上一轮输入、步长。
+ *
+ * ## 为什么这张表住 render_graph（而不是装饰器或节点体）
+ *
+ * 接线是**图拓扑**（谁读谁、谁写谁），它的两个消费者都在图的边界上：装饰器（把 pass 与附件
+ * 插进 desc）和节点体（把 `g_prev`/`g_out` 映射到堆槽）。装配层也要它来登记 `ComputeRegistry`
+ * 条目。三处各写一份 = 加一轮要改三处，漏一处分别是「读前置编译期拒」「节点体接错图但能跑」
+ * 「启动期 throw 点名 state」——三种都不在同一层，最难查的正是中间那种。
+ * 表住 render_graph ⟹ 装饰器、节点体、装配层都 import 它（后两者本来就已经 import），
+ * **加一轮只改这一张表 + 词表**（词表漏登记的护栏见下面 static_assert）。
+ *
+ * ## 为什么带 step 而不是让节点体算 `1 << round`
+ *
+ * step 是**接线的语义**（第几轮用多大支撑），不是节点体的实现细节；而且它必须与图序同源——
+ * 表序 = 执行序（第 k 轮读第 k−1 轮），step 跟着表走，节点体只把它抄进 push。
+ * `step` 的取值 = 1/2/4（à-trous 的逐轮加倍），改核/加轮次只改这张表。
+ */
+export struct RtgiAtrousStage {
+	std::string_view passName;  ///< = state 名 = `ComputeRegistry` 条目名
+	std::string_view outName;   ///< 本轮输出（storageImageWrite + sizeFrom 来源）
+	std::string_view prevName;  ///< 本轮 `g_prev`（round 0 = `rtgi_accum`，与 `g_m1` 同槽）
+	uint32_t step;              ///< 本轮步长（1/2/4）
+};
+
+/**
+ * 三轮 à-trous 的接线表（A→B→`rtgi_diffuse`，**表序 = 依赖序 = 执行序**）。
+ * 🔴 反了就是「读前置」的编译期拒（阳性 = tests/test_render_graph.cppm 的 rtgi 用例）。
+ * 🔴 下面的 static_assert 把「表里的 state 名」绑到 `pass_vocabulary::kComputePassStates`：
+ *    加一轮而忘登记词表 → 编译期红，而不是启动期才 throw（后者要真设备才看得见）。
+ */
+export inline constexpr std::array<RtgiAtrousStage, 3> kRtgiAtrousStages{{
+	{.passName = kRtgiAtrous0PassName, .outName = kRtgiAtrousAName,
+		.prevName = kRtgiAccumName, .step = 1u},
+	{.passName = kRtgiAtrous1PassName, .outName = kRtgiAtrousBName,
+		.prevName = kRtgiAtrousAName, .step = 2u},
+	{.passName = kRtgiAtrous2PassName, .outName = kRtgiDiffuseName,
+		.prevName = kRtgiAtrousBName, .step = 4u},
+}};
+static_assert(std::ranges::all_of(kRtgiAtrousStages,
+	[](const RtgiAtrousStage& s) { return isComputePassState(s.passName); }),
+	"kRtgiAtrousStages 里的每个 passName 都必须在 pass_vocabulary::kComputePassStates 里"
+	"（加轮次先登记词表，否则执行器构造期才会 throw）");
 /** apply pass 名（**沿用 15.1 的 "ssr"**——消费者链 / 日志 / smoke 判据吃的名字零改动；
  *  批 2 起判据锚的是能力段附件名 ssr_applied 与 pass 名，不再是启动日志文案）与 state 名同源。 */
 export inline constexpr std::string_view kSsrPassName = "ssr";
@@ -1599,6 +1644,40 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**
+ * 一张 RTGI **storage-image 附件**的两个堆槽 + 当前 generation（一次 ensure 的完整结果）。
+ *
+ * ## 为什么是一个句柄而不是「返回采样槽、调用方自己再查 storage」
+ *
+ * 链上每张 compute 输出都有两个 view（写用 `eGeneral` 的 STORAGE_IMAGE、读用 SRO 的
+ * SAMPLED_IMAGE），它们由同一条 `RtAttachmentSpec` 一起分配、跨 resize 一起复用。旧形态是
+ * `ensure*Slot()` 返回采样槽、节点体再调 `rtCache.storageSlot(name)` 取第二枚——**两次独立
+ * 查询**意味着两个独立的失败分支（"没有采样描述符" / "没有 STORAGE_IMAGE 槽"），而它们其实
+ * 是同一条规格的两种后果。句柄把「一次 ensure、两个槽、一个 generation」收成一次返回：
+ * 调用方拿到的要么是完整的可写+可读目标，要么是一条点名失败（Demeter：不再穿过缓存自己拼）。
+ *
+ * `generation` = ensure 那一刻的图代号（`RenderTargetCache` 在 extent/format 漂移时就地换图并
+ * +1）。跨帧消费者（temporal）拿它判"历史图有没有被重建"；链内纯逐帧节点不读它。
+ */
+export struct RtgiStorageTarget {
+	uint32_t sampled = 0;     ///< SAMPLED_IMAGE heap 槽（SRO 读）
+	uint32_t storage = 0;     ///< STORAGE_IMAGE heap 槽（eGeneral 写）
+	uint64_t generation = 0;  ///< ensure 时刻的图代号（跨帧历史判据；纯逐帧节点不读）
+};
+
+/**
+ * 一张 RTGI **跨帧历史附件**（`rtgi_hist` / `rtgi_hist2`）的采样槽 + generation。
+ *
+ * 历史图**没有 storage view**：写者是帧末 blit（transfer），不是 compute。所以它不是
+ * `RtgiStorageTarget` 的退化实例，而是另一条契约（少一个槽、多一个"当前代号"的用途）。
+ * 与 `RtgiStorageTarget` 同一条 Demeter 理由：调用方不再 `ensure` → `heapSlot` → `find`
+ * 三次穿缓存。
+ */
+export struct RtgiHistoryTarget {
+	uint32_t sampled = 0;     ///< SAMPLED_IMAGE heap 槽（SRO 读）
+	uint64_t generation = 0;  ///< ensure 时刻的图代号（跨帧历史判据）
+};
+
+/**
  * 实时 RTGI：取 `rtgi_signal` 的 **SAMPLED_IMAGE** 堆槽（trace 节点体与 temporal 节点体共用）。
  *
  * ## 为什么这是一条共享函数（而不是 trace 模块自己 ensure、装配层再写一份规格）
@@ -1628,7 +1707,7 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
  *                    传两个尺寸 = 两个真相源，缩放公式就有两份）
  * @return signal 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**
@@ -1656,7 +1735,7 @@ export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
  * @return accum 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiAccumSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiAccumSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**
@@ -1671,7 +1750,7 @@ export std::expected<uint32_t, Error> ensureRtgiAccumSlot(
  *             门关 = 构造首行早退，无占位需求）
  * @return 该图的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiAtrousSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiAtrousSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view name);
 
 /**
@@ -1686,7 +1765,7 @@ export std::expected<uint32_t, Error> ensureRtgiAtrousSlot(
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
  * @return `rtgi_diffuse` 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**
@@ -1697,7 +1776,7 @@ export std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
  *
  *  - `enabled = true`：全分辨率（跟随渲染网格）、`storageImage=true` + 一个全图 SAMPLED_IMAGE
  *    项（与 `rtgiStorageSpec` 同规格，extent 不同）；
- *  - `enabled = false`：ensure 一枚 1×1 `rtgi_diffuse_fallback`（默认 sampled 规格）并返回
+ *  - `enabled = false`：ensure 一枚 1×1 `rtgi_diffuse_full_fallback`（默认 sampled 规格）并返回
  *    它的槽——binding 52 恒声明 ⟹ 恒要合法描述符（mapping 必须存在、内容门关不被观测；
  *    这条占位从前两代 `rtgi_accum_fallback` / 半分辨率 `rtgi_diffuse` 关档分支一路继承过来，
  *    消费者换指哪张图，占位就跟到哪儿）。
@@ -1709,7 +1788,7 @@ export std::expected<uint32_t, Error> ensureRtgiDiffuseSlot(
  * @param enabled     实时链是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
  * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
 
 /**
@@ -1724,8 +1803,23 @@ export std::expected<uint32_t, Error> ensureRtgiDiffuseFullSlot(
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
  * @return accum2 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
-export std::expected<uint32_t, Error> ensureRtgiAccum2Slot(
+export std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
+ * 实时 RTGI 的**跨帧历史**附件（`rtgi_hist` / `rtgi_hist2`）：取采样槽 + 当前 generation。
+ * 规格 = 默认 sampled 档（aspect eColor + 一个全图 SAMPLED_IMAGE 项，**无 storage**）——
+ * 写者是帧末 commit/commit2 blit，不是 compute。调用方按名传 `kRtgiHistName` /
+ * `kRtgiHist2Name`（两张图的规格只差名字与格式，格式由调用方给）。
+ * @param rtCache RT 缓存
+ * @param name    附件名（`kRtgiHistName` / `kRtgiHist2Name`）
+ * @param extent  该附件 extent（半分辨率，由 `resolvedRtExtent` 算）
+ * @param format  该附件格式（hist = `kRtgiSignalFormat`；hist2 = `kRtgiMomentFormat`）
+ * @return 采样槽 + generation；Error = RT 创建 / 无采样描述符
+ */
+export std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
+	RenderTargetCache& rtCache, std::string_view name, vk::Extent2D extent,
+	vk::Format format);
 
 /**
  * Phase 14 批 14.4：确保逐像素速度场 RT（名字/格式 = kVelocityName/kVelocityFormat

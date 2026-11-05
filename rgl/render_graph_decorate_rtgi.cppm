@@ -28,38 +28,17 @@ import rlstd;
 // `rtgi_trace` → `rtgi_temporal` → `rtgi_atrous0/1/2` → `rtgi_upsample` → …既有 pass
 // （light/transparent 采 `rtgi_diffuse_full`）… → 帧末 `rtgi_commit`（accum→hist）+
 // `rtgi_commit2`（accum2→hist2）。
-// à-trous 三轮是**表驱动**的（`kRtgiAtrousStages`：接线 = 数据，加轮次 = 改表 + 词表 + 节点体
-// 注册，装饰主循环零改动——"稳定名 `rtgi_diffuse`"买的东西在这里兑现）。
+// à-trous 三轮是**表驱动**的（`render_graph.cppm` 的 `kRtgiAtrousStages`：接线 = 数据，
+// 加轮次 = 改表 + 词表；装饰主循环、节点体接线、装配层注册全部跟着表走，零改动）。
 
 namespace RGL {
 
 namespace {
 
 /**
- * 一轮 à-trous 的接线（pass/state 名 + 输出 + 上一轮输入）。三轮形状逐字同（5×5 孔洞核、
- * 8×8 workgroup、sizeFrom = 自己的输出），差别只有这三个名字与 step（step 不住图——它是
- * 节点体进 push 的参数，图不知道也不该知道）。
- * ⚠ 指定初始化（AGENTS 红线二）。
- */
-struct RtgiAtrousStage {
-	std::string_view passName;  ///< = state 名 = ComputeRegistry 条目名（词表 kComputePassStates）
-	std::string_view outName;   ///< 本轮输出（storageImageWrite + sizeFrom 来源）
-	std::string_view prevName;  ///< 本轮 g_prev（round 0 = `rtgi_accum`，见装饰器里的去重注释）
-};
-
-/**
- * 三轮 à-trous 的接线表（A→B→`rtgi_diffuse`，图序 = 执行序 = 数据流序）。
- * 🔴 表序即依赖序：第 k 轮读第 k−1 轮的输出，插进 desc.passes 时必须保持本表顺序，
- * 反了就是「读前置」的编译期拒（阳性 = tests/test_render_graph.cppm 的 rtgi 用例）。
- */
-constexpr std::array<RtgiAtrousStage, 3> kRtgiAtrousStages{{
-	{.passName = kRtgiAtrous0PassName, .outName = kRtgiAtrousAName, .prevName = kRtgiAccumName},
-	{.passName = kRtgiAtrous1PassName, .outName = kRtgiAtrousBName, .prevName = kRtgiAtrousAName},
-	{.passName = kRtgiAtrous2PassName, .outName = kRtgiDiffuseName, .prevName = kRtgiAtrousBName},
-}};
-
-/**
  * 一条 à-trous pass 的声明（纯函数，表里一格进、一条 RgPassDesc 出）。
+ * 接线表本体 = `render_graph.cppm` 的 `kRtgiAtrousStages`（单一真相源：装饰器 / 节点体 /
+ * 装配层三处消费同一份；本文件只负责「把它翻译成一条 RgPassDesc」）。
  * 输入序 = barrier 发射序：depth、normal（geometry 刚写，幂等声明）、accum / accum2（temporal
  * 刚写）、prev（上一轮刚写；round 0 的 prev = accum，**不重复声明**——compile 拒"同 pass 引用
  * 同一附件两次"，而 shader 侧 g_m1/g_prev 指同一枚堆槽由节点体的映射表兑现）。

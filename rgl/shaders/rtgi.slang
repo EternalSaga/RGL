@@ -115,7 +115,7 @@ import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / F
 //  ⟹ 1×1 fallback 买的**不是**"防 VVL 红"（防红的是 mapping 本身），而是"这枚必须存在的
 //     mapping 有个语义明确、尺寸已知、永不悬空的归属"，而不是悄悄指向某个不相关的资源——
 //     后者在门开/门关切换、或将来有人无条件读它时会静默出错（画面错而不响）。
-// 门关时它指向一枚 **1×1** 的 `rtgi_diffuse_fallback`（`ensureRtgiDiffuseFullSlot` 的关档分支）。
+// 门关时它指向一枚 **1×1** 的 `rtgi_diffuse_full_fallback`（`ensureRtgiDiffuseFullSlot` 的关档分支）。
 // 槽号由装配层经 `addModelEntry` / `addLightEntry` 烘进条目（mapping 烘后不能换槽）。
 // 采样器复用 binding 45 的共享 LINEAR sampler（全分辨率 1:1 采样，滤波器对内部像素不引入偏移）。
 [[vk::binding(52, 0)]] Texture2D<float4> rtgiDiffuseTexture;
