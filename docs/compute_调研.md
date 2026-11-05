@@ -141,8 +141,9 @@ IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发�
 **2026-11-05：触发条件成立，第一刀已落地（机制）**：`RgPassKind::compute`、图像 storage 读写
 （`storageImageRead/Write` → `eGeneral`）、compute 预检、`computeDispatchGroups`、执行器 compute
 分支（pass 循环内、`emitBarriers` 之后、`beginRendering` 之前，录完 continue）与
-`ComputeRegistry` 都已进仓；首个真实消费者 `rtgi_trace` 已接（门 `rtgi.realtime` 默认关；720p 半分辨率 1 spp 实测
-p50 0.594 ms，见 `docs/rtgi_realtime_plan.md` §5）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
+`ComputeRegistry` 都已进仓；实时链三刀已接（`rtgi_trace` / `rtgi_temporal` / `rtgi_atrous0-2`，门 `rtgi.realtime` 默认关；
+720p 半分辨率 1 spp，去噪后对 GT **2.600 LSB / corr +0.9944**，整链 0.835 ms，见
+`docs/rtgi_realtime_plan.md` §5）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
 ——`ALL_GRAPHICS` 位不含 compute，不改宽就是 compute 采样 image 的静默漏同步。形状、残余与下一刀
 → `docs/rtgi_realtime_plan.md` §3/§6。
 
@@ -313,7 +314,9 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
 
 - **D1 推翻否决 1 吗？→ ✅ 定案：推翻。形态 = 扩「资源词表」，且第一版 plan-only。**
   用户 2026-10-14 拍板。原三形态的处置：**(a) 保留**为这套形态的对账半边、**(b) 是它的产物**、
-  **(c) 的"执行器分发"明确不做**。定案形态四条：
+  **(c) 的"执行器分发"当时明确不做；2026-10-28 二次重裁把它挂到形式 2/3 触发，2026-11-05 已按
+  该触发条件落地 `RgPassKind::compute` 档（§2），但 barrier 发射权仍不交给图（plan-only 不变）**。
+  定案形态四条：
 
   1. `RgAttachmentKind` 加 **buffer 档**、`RgUsage` 加 **storage 读/写**——**打的是 §2 当时那条范围限制**
      （图只跟 image attachment 的布局链），不是打"没有 compute pass kind"那个症状。依据 = §2.1。
@@ -439,7 +442,7 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
 | **B1a**（**已落地 2026-10-14 → §7.1**） | **图外工作的申报面 · 挂点那一半**：四个图外 compute 向执行器申报挂点，执行器 ① **校验位置契约**（帧内相位）② **覆盖对账**（门开⟺录过，两半边）。sandwich 钩子的挂点判据从 C++ 里的字符串比较搬进申报表 | meshlet_cull 三条约束 + 三个 sandwich 的「录在 pass 外」从注释变断言；图与模块的锚点错配提前到**启动期** | 低——**不改 pass kind、不改执行器分发**，实测逐位不变 |
 | **B1b**（B1 的第二刀，**三刀全部落地 2026-10-14 → §7.4 / §7.7 / §7.8**） | 原写「申报面补**读写面** + 现场核对」——**形态已在 §7.2 换轨**成**申报即发射**（二合一：barrier 参数由边表物化、发射与记账同一次调用，手抄第二份命令流这件事写不出来）。已迁客户 = `EvssmShadow`（3 条执行序边）+ `IzbShadow`（13 条 buffer 边）+ `GpuCull`（8 条，6 buffer + 2 无句柄）⟹ 边表 24 条 / 门 6 道 | **债-75 结案**（残留缺口拆成债-117 = L2）；「挡错 mask」与「门关多一条命令」两类错变成当场红 | 低——每加一个客户 = 一张边表 + 一次 A/B 逐位对拍（实测三家各半天） |
 | **B2**（= 原 Increment 2 + D1 第 1 条） | **扩资源词表**（buffer 档 + storage 读写）+ 申报面升成**依赖图**（资源 → 生产者 → 消费者）+ 尺寸/句柄按名注册 | 校验"有没有未申报的写后读"（这才是替代"录制顺序恰好正确"的东西）；EVSSM 矩图与 IZB 那几块 buffer 有家；**重建粒度从"整个模块对象"降到"一个资源"**（§2.1） | 中 |
-| **B3**（**明确不做**） | 把 barrier **发射权**交给图 / `RgPassKind::compute` 执行器分发 | 统一"谁执行" | 高，且这是 §5.2 否决的形态——**只有在判据 6 有牙之后才允许重新讨论** |
+| **B3**（**部分落地 2026-11-05**） | 把 barrier **发射权**交给图（**仍不做**，§5.2 否决保留）/ `RgPassKind::compute` 执行器分发（**已按形式 2 的触发条件落地**，见 §2 的 2026-11-05 状态段） | 统一"谁执行" | compute 档已落地；barrier 发射权仍未下放——两件事不是同一件 |
 
 **判据要求**（按本仓纪律，写不出反向断言的护栏不配进门）：
 

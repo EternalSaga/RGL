@@ -151,7 +151,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `tools/imgqa/rtgi_grid.cpp` | 325 `judgeGtSky` 调用；340 `reportGtL1`；60–100 读 GT 三件 | 仪器编排 |
 | `tools/imgqa/judgments_table_rtgi_grid.cpp` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
 | `rgl/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
-| `rgl/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（零消费者） |
+| `rgl/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
 | `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 实时 IBL |
 | `rgl/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 当前 SSAO 组合 |
 | `qa/configs/proc_scene/runtime.lua` | 32–56 rtgi 块；38 `reference`；50–55 `grid` | 一期场景 |
@@ -215,6 +215,10 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 
 ## 5.5 表面探针（2026-11-03）：债-175 的根因与修法
 
+> ⚠ 实时链（形式 2）的当前设计与读数 → `docs/rtgi_realtime_plan.md`。本节只讲**静态表面
+> 探针**，它现在是离线/对照臂，不再是默认候选；下面「表面探针这条离线臂的剩余工作」指的是
+> 这条离线臂，与实时链的翻默认（`docs/rtgi_realtime_plan.md` §6）不是同一件事。
+
 ### 根因（实测，不是推断）
 
 均匀体探针铺在场景 AABB 的**空间体积**里，而画面像素在**表面**上。逐像素三段分解（同一批机位、
@@ -264,7 +268,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 （k=2…8、α=1…2、格 0.06…0.14）全落在 16.4–17.2% ⟹ 剩下的 ~8 个百分点是**跨面插值**、不是调参
 能解决的。⚠ 常驻臂**没有复现这条扫描**——要确认或推翻它，得在常驻口径上重跑一遍。
 
-### 翻默认前必须处理（按依赖序）
+### 表面探针这条离线臂的剩余工作（按依赖序）
 
 1. **启动 10 s**（32 探针×射线）⟹ 预烘焙 bin 把烘焙挪到离线；
 2. **帧开销未复测**：+0.59 ms@720p 是格宽 0.05 时的读数，改 0.025 后格表 0.9→25 MB，

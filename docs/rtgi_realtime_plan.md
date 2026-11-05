@@ -1,37 +1,41 @@
-# RTGI 实时路径（形式 2）：和渲染图结合的设计
+# RTGI 实时路径（形式 2）：设计与落地状态
 
-> **状态**：`调研`（2026-11-05 立）。上游：`docs/rtgi_plan.md` §8（三种写法），
-> `docs/compute_调研.md` §2 / §6 D1（compute 进入渲染图的挂账与触发条件），
-> `docs/rtgi_gt_参考路径追踪.md` §5.5（表面探针读数、已有仪器、离线 bin 的五条前置约束）。
+> **状态**：`现行（实现中）`（2026-11-05 立；同日 trace / 时域 / 去噪三刀落地，门默认关）。
+> 上游：`docs/rtgi_plan.md` §8（三种写法），`docs/compute_调研.md` §2 / §6 D1（compute
+> 进入渲染图的挂账与触发条件），`docs/rtgi_gt_参考路径追踪.md` §5.5（表面探针读数、已有
+> 仪器、离线 bin 的五条前置约束）。
 >
-> 本文只回答一个问题：**逐帧实时的 RTGI 怎么住进现有渲染图**。不写实现，写形状、代价、
-> 必须新增的机制、必须先测的读数、需要拍板的点。
+> 前半（§0–§4）是设计与图扩展，后半（§5–§7）是**已落地状态 + 读数 + 下一刀**。
+> 读当前实现先看 §5/§6；读设计理由看 §0–§4。
 
 ## 0. 结论
 
 1. **当前烘焙逻辑不能逐帧跑**，但它不是全部作废。可复用的是加速结构、命中着色、世界空间探针场
    （作为时域历史修复的先验）、以及 GT 参考通路；不能复用的是「每枚探针 1024 条射线、一次算完、
    结果存成 SH9」这套调度与数据形态。
-2. 实时路径的数据产品是**半分辨率、逐像素的辐照度**：每帧每像素 1–2 条射线，先时域累积，
-   再空间去噪，最后上采样到全分辨率。它和现在的 SH9 探针场是两种东西，不能互相替代。
-3. 它必须作为渲染图的节点存在。所以第一步不是写 RTGI，而是**给 `RgPassKind` 加 compute 档**。
-   这件事在 `docs/compute_调研.md` §6 D1 里被明确推迟，推迟条件写的是「形式 2 或形式 3 开工」
-   ——现在条件成立。旧文档里「执行器分发明确不做」那句话是**推迟**，不是永久否决。
+2. 实时路径的数据产品是**半分辨率、逐像素的累积信号**：每帧每像素 1–2 条射线，先时域累积，
+   再空间去噪；**全分辨率上采样尚未做**（当前消费者双线性采半分辨率 `rtgi_diffuse`）。
+   它和现在的 SH9 探针场是两种东西，不能互相替代。
+3. 它作为渲染图的节点存在。第一刀已落地：`RgPassKind::compute` + 图像 storage 读写 +
+   `ComputeRegistry` + 执行器 dispatch 分支（2026-11-05）。`docs/compute_调研.md` §6 D1 里
+   「执行器分发明确不做」那句是当时的**推迟**，推迟条件（形式 2/3 开工）已成立；**barrier
+   发射权仍未交给图**（plan-only 不变，buffer 侧仍走模块）。
 4. 图的扩展量是有限的，而且大部分机器已经在了：半分辨率附件（SSR 已有）、跨帧历史附件（TAA 已有）、
    渲染目标缓存跨 resize 的稳定槽号（已有）、`makeMappedCompute` 与描述符堆（已有）、
-   逐 pass GPU 计时（已有）。真正缺的只有三样：compute 档、图像 storage 用法、compute 条的录制入口。
-5. **先测吞吐，再写全链**。现在烘焙的射线吞吐（约 4–8 M ray/s）不能外推到实时形状：
+   逐 pass GPU 计时（已有）。当时真正缺的三样——compute 档、图像 storage 用法、compute 条的
+   录制入口——**2026-11-05 都已落地**（见 §3.2 / §6）。
+5. **先测吞吐，再写全链（已测）**。现在烘焙的射线吞吐（约 4–8 M ray/s）不能外推到实时形状：
    烘焙是「少量线程、每线程 1024 条串行射线」，实时是「每像素一个线程、1–2 条射线」。
-   两者并行度差几个量级。第一刀必须是半分辨率 1 spp 的单 pass 吞吐测量；如果它压不进预算，
-   后面整条链的预算都不成立，要先降分辨率或降采样数。
+   两者并行度差几个量级。第一刀 = 半分辨率 1 spp 的单 pass 吞吐测量，实测 **0.594 ms**
+   （后来 trace pass 的 p50 0.609–0.618 ms），低于 1.5 ms 预算；后续链已按此预算展开。
 
 ## 1. 当前烘焙能复用什么
 
 | 能力 | 现状 | 实时路径怎么办 |
 |---|---|---|
-| TLAS / BLAS 生命周期 | 启动建一次，实例表可由 CPU 直写 | **原样复用**。动态实例进 TLAS 是形式 2 的另一笔账（`docs/rtgi_plan.md` §8.1 的钩子 1），不阻塞第一刀 |
-| 命中着色（实例色、天空表、alpha-test） | `rgl/shaders/rtgi_probe_grid.comp.slang` 里按射线累加 | **抽成可 import 的公共函数**，实时追与 GT 追共用。现在探针烘焙和 GT 各有一份，是待还的重复实现 |
-| 世界空间探针场（体 / 表面） | 已烘焙，SH9，门默认关 | **当时域历史修复的先验**：新露出的像素先填这个值，再被实时样本替换。不作为逐帧计算的主体 |
+| TLAS / BLAS 生命周期 | 启动建一次，实例表可由 CPU 直写 | **原样复用**。⚠ **当前 trace 仍用启动期 TLAS**：动态实例进 TLAS 尚未落地（`docs/rtgi_plan.md` §8.1 钩子 1 的下一步），所以"动态参与"目前只是目标语义 |
+| 命中着色（实例色、天空表、alpha-test） | `rgl/shaders/rtgi_probe_grid.comp.slang` 里按射线累加 | 实时 trace 目前只**复用颜色表/天空表**；命中着色尚未抽成可 import 的公共函数（探针烘焙与 GT 各一份，待还） |
+| 世界空间探针场（体 / 表面） | 体网格 = **当前出厂 GI 的消费源**（`rtgi.enabled` 默认 on）；表面探针 = 门默认关的离线臂 | 体网格是历史修复的先验候选（**尚未接**）；不作为逐帧计算的主体 |
 | GT 参考（`rtgi.direct_gt`） | 逐像素真值渲染，已有 2AFC 与辐照度域对照 | **原样当验收对岸**。实时结果的收敛值要和它比，而不是和探针场比 |
 | 每探针 1024 条射线的调度 | 一次性、SH9、CPU 读回 | **不复用**。实时是每帧少量样本、结果留在显存、不读回 |
 | SH9 表示 | 每探针 9 系数 | **不复用**。逐像素存 RGB 辐照度即可；去噪域里不需要 SH |
@@ -102,6 +106,10 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 这与 `decorateSsrPass` / `decorateTaaPass` 的 `decorationRefused` 纪律一致。G-buffer 契约表
 （`kGBufferAttachments`）必须完整，否则也拒启动——实时 GI 是 deferred-only，和 SSR 同一条边界。
 
+⚠ **当前 trace 的 TLAS 是启动期那一枚**（`RtgiBake::traceSlots` 借来的）；动态实例进 TLAS
+还没有做。因此"实时"目前响应的是相机、太阳/环境变化和屏幕内容，**不是**"刚走进门洞的人"。
+这是形式 2 的下一步，不是本链的 bug。
+
 ### 3.2 图缺什么
 
 按 `docs/compute_调研.md` §2 的施工图，逐条：
@@ -120,10 +128,11 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
    sampled 一项、image usage 不含 STORAGE，storage view 直接非法。通路 =
    `RgAttachmentDesc::storageImage` → `RtAttachmentSpec::storageImage`（ensure 自动追加
    `eGeneral` 的 storage 项）→ `RenderTargetCache::storageSlot()` 取槽。
-3. **`precheckPass` 加 compute 分支**：至少一个图像写；不许 colorWrite / depthWrite；
-   读只准 `sampleRead` / `storageImageRead`；`state` 必须在新的 compute 词表里。
-4. **`pass_vocabulary` 加 `computePass` 类别**与各 compute state 名。`RgStateScope` 现在有
-   meshPass / fullscreenPass / internal 三档，加第四档同样会逼着改动所有按 category 分派的地方。
+3. **`precheckPass` 加 compute 分支（2026-11-05 已落地）**：至少一个图像写；不许 colorWrite /
+   depthWrite；读只准 `sampleRead` / `storageImageRead`；`state` 必须在新的 compute 词表里。
+4. **`pass_vocabulary` 加 compute state 词表（2026-11-05 已落地）**：落成**独立于 StateKit** 的
+   `kComputePassStates`（`rtgi_trace` / `rtgi_temporal` / `rtgi_atrous0-2`），没有并进
+   `kAllPassStates`——compute 没有图形动态状态，并表会逼着给 StateKit 造无用条目。
 5. **`RgPassPlan` 加 dispatch 信息（2026-11-05 已落地）**。落地形态 =
    `RgComputeDesc{workgroup, size_from}` + `RgPassPlan{computeWorkgroup, computeSizeSource}`
    + 纯函数 `computeDispatchGroups`；图只记「从哪个附件取尺寸」，组数由执行器现算。
@@ -193,7 +202,9 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
   固定帧数 + 固定相机 + 固定太阳 + 固定采样序列下的**收敛值对 GT**，加上 `just regress burst`
   量周期、`imgqa temporal-residual-*` 量游动/拖尾。`just gates` 第五步（`rtgi-gate-on`）
   如果以后要纳入实时门，判据要从「哈希相同」改成「零 VVL + 图可分辨 + 收敛读数在容差内」，
-  这是一次判据体系的改动，需要单独拍板。
+  这是一次判据体系的改动，需要单独拍板。**2026-11-05 现状**：三臂量具（probe / rt / gt）
+  仍是 build 目录里的一次性脚本（`build/rgl/rtgi_tools/`），尚未沉淀成 `imgqa` 常驻子命令；
+  `rtgi.realtime` 也还没纳入 `just gates` 第五步。读数已经稳定，但"常驻判据"仍是欠账。
 
 ### 3.7 每个 pass 的计时和读数
 
@@ -209,13 +220,13 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 | 阶段 | 要回答的问题 | 怎么量 |
 |---|---|---|
 | 吞吐 spike | 半分辨率 1 spp 的 trace 一帧多少毫秒 | 单 pass，空场景 + bistro 各一次；固定帧数，看逐 pass GPU 时间 |
-| 单帧正确性 | 1 spp 的 E 是否无偏 | 同机位、同太阳，1 spp 平均 N 帧 vs 探针场 E；固定相机下均值应收敛，偏差随 N 下降 |
+| 单帧正确性 | 1 spp 的 L 是否无偏（消费者乘 π） | 同机位、同太阳，1 spp 平均 N 帧 vs 探针场 E；固定相机下均值应收敛，偏差随 N 下降 |
 | 时域 | 重投影对不对、有没有拖影 | `just regress burst` 量周期；`imgqa temporal-residual-*` 量游动/拖尾；相机静止时历史应逐帧收敛 |
 | history-fix | 新露出像素有没有黑洞 | 阳性对照：强制 `historyValid=0`，图像应回到「只有当前帧样本」的噪声形态，且没有整块黑 |
 | variance | 方差能不能区分噪声与边缘 | 合成阶跃场景，方差在平坦区高、边缘两侧不应跨界 |
 | atrous | 滤波有没有保边、有没有掉能量 | 滤波前后均值比（能量守恒）、边缘梯度比、对 GT 的误差随轮数下降 |
 | upsample | 半分辨率到全分辨率有没有光晕 | 深度/法向不连续处的色差；与全分辨率参考（同一帧 4×spp 直接渲）比 |
-| 端到端 | 收敛后是否比现在好 | 与 `rtgi.direct_gt` 的逐像素差（8-bit 字节域），和表面探针的 5.42 LSB 比；同时报收敛帧数 |
+| 端到端 | 收敛后是否比现在好 | 与 `rtgi.direct_gt` 的逐像素差（8-bit 字节域）。**2026-11-05 实测**：1 spp 4.223 → 时域 2.730 → 去噪 **2.600 LSB**（静态探针 2.577；预热 64 帧） |
 
 **不要发明感知指标**。现有仪器够用：`imgqa` 的 `temporal-residual` 家族、`gi-ab` 2AFC、
 `just analytic` 的闭式解探针、`just regress` 的逐位/地板读数。加新指标要先证明它抓到了
@@ -225,7 +236,7 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 
 已知读数：
 
-- 当前交付帧在 720p 下 GPU 约 **5.04 ms**（表面探针消费端 +0.59 ms 是旧格宽下的读数）。
+- 当前交付帧在 720p 下 GPU 约 **5.578 ms**（2026-11-05 交付机位 p50；表面探针消费端 +0.59 ms 是旧格宽下的读数）。
 - 体探针烘焙的吞吐约 **8 M ray/s**（2048 探针 × 256 射线 / 78 ms）；
   表面探针约 **3.7 M ray/s**（36.8M 射线 / 10 s）。两者都是「少量线程 × 长串行循环」，
   **不能**直接换算成实时吞吐。
@@ -237,7 +248,7 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 |---|---|
 | `rtgi_trace` | ≤ 1.5 ms |
 | 时域 + history-fix + variance + 3 轮 atrous + 上采样 | 合计 ≤ 1.0 ms |
-| 整条链 | ≤ 2.5 ms（当前帧 5.04 ms 的一半以内） |
+| 整条链 | ≤ 2.5 ms（当前帧 5.578 ms 的一半以内；实测实时链 0.835 ms） |
 
 **2026-11-05 第一刀实测（bistro 出厂场景，AMD Radeon 8060S / RADV STRIX_HALO）**：
 640×360、1 ray/pixel、workgroup 8×8、硬件 ray query，`rtgi_trace` **p50 0.594 ms / mean
@@ -271,16 +282,16 @@ commit2 0.018 / atrous0 0.067 / atrous1 0.055 / atrous2 0.045 ms——**整链 0
    读写、compute 预检、`computeDispatchGroups`、执行器 dispatch 分支、`ComputeRegistry`
    与 `rtgi_trace` 的 state 占位都在。验证方式从原计划的「搬运件」换成了：纯 CPU 单测钉
    编译期形状（eGeneral barrier、不产 beginRendering 条目、三方匹配、dispatch 闭式、历史
-   附件规则、Lua 词表）+ 四枚截图锚逐位不变。**残余**：执行器 `recordComputePass` 到真实
-   shader 的端到端录制还没有消费者，随下一刀（`rtgi_trace`）验证；在那之前任何图带
-   compute pass 都会在执行器构造期被拒（缺 `ComputeRegistry` 条目，点名 state）。
+   附件规则、Lua 词表）+ 四枚截图锚逐位不变。执行器 `recordComputePass` 到真实 shader 的
+   端到端录制已由后续三刀（trace / temporal / atrous）验证；门开路径有真消费者。
 2. ✅ **吞吐 spike（2026-11-05 已落地，门默认关）**：`rtgi_trace` 半分辨率 1 spp，只写
-   `rtgi_signal`，不接消费者。实测 **p50 0.594 ms**（640×360、59 帧、硬件 ray query、bistro）。
-   残余两条：`tMax=1000` 是占位值（偏保守）；输出当前存**辐亮度 L**、不是乘过 π 的辐照度 E
-   ——归一化常数留到接消费者那一刀与合成公式一起定（见 §2）。
+   `rtgi_signal`，当时不接交付消费者（现在 signal 由 temporal 读）。实测 **p50 0.594 ms**
+   （640×360、59 帧、硬件 ray query、bistro）。
+   残余：`tMax=1000` 是占位值（偏保守）；输出存**辐亮度 L**，π 已在消费者 `rtgi.slang`
+   落地（见 §2），trace/temporal/atrous 都不乘 π。
 3. ✅ **单帧消费（2026-11-05 已落地，门默认关）**：`light` / `transparent` 直接双线性采
-   半分辨率 `rtgi_signal`（**没有单独 upsample pass**，省掉一趟；上采样留到去噪那一刀），
-   在 `rtgi.slang` 乘 π。实测实时臂 vs GT **4.223 / 11.749 / +0.9836**，亮度比 rt/probe
+   半分辨率 `rtgi_signal`（**没有单独 upsample pass**，省掉一趟；上采样留到后续刀）。
+   后续去噪刀把消费者改采 `rtgi_diffuse`（见刀 5），π 仍在 `rtgi.slang` 乘。实测实时臂 vs GT **4.223 / 11.749 / +0.9836**，亮度比 rt/probe
    0.9613，噪声比 1.267（1 spp 预期）。已知残余：半分辨率双线性把噪声带进交付图、trace 存
    块左像素导致 0.5 全像素的恒定偏移、天空 `a=0` 未消费。
 4. ✅ **时域累积第一半（2026-11-05 已落地，门默认关）**：`rtgi_hist`（history）+ 当前
@@ -304,29 +315,29 @@ commit2 0.018 / atrous0 0.067 / atrous1 0.055 / atrous2 0.045 ms——**整链 0
    夹角（还 `kDepthTol` 与 à-trous `σ_d` 两条同源的债）。
 7. **全分辨率联合双边上采样（未做）**：`rtgi_upsample` 读半分辨率 `rtgi_diffuse` + 全分辨率
    depth/normal，写新的全分辨率稳定名；顺手修掉 trace 取块左像素造成的 0.5 全像素偏移。
-8. **翻默认**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
-   更新 `just gates` 第五步的判据。
-6. **翻默认**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
+8. **翻默认（待拍板）**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
    更新 `just gates` 第五步的判据。
 
-## 7. 需要拍板的点
+## 7. 拍板与现状
 
-1. **compute 档现在就加，还是先用全屏 fragment pass 做原型？**
-   建议现在就加。触发条件已经成立，异步形式 3 也需要它；全屏 fragment 版本能更快出图，
-   但 trace 的射线并行度、多个输出、逐 pass 计时都会别扭，最后大概率要重写一遍。
-2. **trace 的分辨率与 spp 起步值。** 建议半分辨率 1 spp；四分之一分辨率作为预算不够时的降级档。
-3. **探针场在实时路径里的角色。** 建议第一版只做「历史修复的先验」：新露出像素用探针场填初值，
-   然后被实时样本替换。**不要**把探针场和实时结果相加——那会双计，而且两块误差源混在一起，
-   读数无法归因。将来若要补屏幕外能量，再单独设计「按方向取探针场辐亮度」的回落项。
-4. **历史用「当前 + 历史 + 提交拷贝」还是「A/B 轮换」。** 建议第一版照 TAA 的提交拷贝，
-   不改图的 `history` 规则；省带宽的轮换留到有读数证明拷贝是瓶颈时再做。
-5. **运动矢量。** 第一版在 GI 的时域 pass 里自己从 depth + 矩阵算重投影（和 TAA 同一套闭式），
-   不依赖 `velocity` 附件——因为 `velocity` 现在只在 `aa="fsr"` 时存在，而且装饰在 light 之后，
-   拿不到。等 per-object 动画（债-35）真正开工时，再把速度场提前成 geometry 之后的全员 pass。
-6. **门开的验收口径。** 时域路径不能承诺逐位相同；`just gates` 第五步要不要纳入实时门、
-   纳入后用什么判据，需要你定。这是判据体系的一次改动，不是实现细节。
+前五条已经按建议落地，不再是开放问题；只剩第 6 条要拍。
+
+1. ✅ **compute 档现在就加**（已落地）。触发条件成立，异步形式 3 也用它；全屏 fragment
+   原型没有采用——trace 的射线并行度、多输出、逐 pass 计时都更适合 compute 节点。
+2. ✅ **trace 起步 = 半分辨率 1 spp**（已落地）。四分之一分辨率仍作为预算不够时的降级档。
+3. ✅ **探针场 = 历史修复的先验**（已拍板，**未落地**）。不做"探针场 + 实时结果"的相加
+   （双计且误差源混在一起）；history-fix 仍在 §6 刀 6。
+4. ✅ **历史用「当前 + 历史 + 提交 blit」**（已落地）。没有采用 A/B 轮换——图的 `history`
+   规则要求历史附件本帧被写，轮换会让"本帧只读的那块"没有写者而编不过。
+5. ✅ **运动矢量 = 时域 pass 自己从 depth + 矩阵算重投影**（已落地）。不依赖 `velocity`
+   附件（它只在 `aa="fsr"` 时存在且装饰在 light 之后）；per-object 动画仍等债-35。
+6. ❗ **门开的验收口径（唯一未决）**：时域路径不能承诺逐位相同；`just gates` 第五步要不要
+   纳入实时门、纳入后用什么判据（零 VVL + 收敛对 GT + 残差/噪声阈值？），需要你定。
+   这是判据体系的一次改动，不是实现细节。
 
 ## 8. 和异步形式 3 的关系
+
+> 2026-11-05 现状：渲染图的 compute 档已落地；形式 3 尚未开工。下面的调度形状仍成立。
 
 异步重烘（太阳变化、大范围动态）本质上是**把现在的烘焙逻辑按预算切块**：同一份命中着色、
 同一份 TLAS、同一份 chunk 键（世界坐标区间），每帧只处理一部分脏块。它不是实时屏幕空间链的
