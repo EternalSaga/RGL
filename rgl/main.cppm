@@ -1012,7 +1012,8 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 bool fsrEnabled = false, bool fsrTemporal = false,
 									 bool fsrJitter = false,
 									 RGL::RtgiBake* rtgiBake = nullptr,
-									 uint32_t rtgiDiffuseSlot = 0);
+									 uint32_t rtgiDiffuseSlot = 0,
+									 bool rtgiHistoryFix = true);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

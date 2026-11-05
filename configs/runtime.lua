@@ -355,6 +355,11 @@ return {
         -- 堆槽。门开而烘焙没跑（`enabled = false`、或烘焙失败）= **启动期硬失败并点名缺什么**，
         -- 不静默回落（回落 = 图看起来正常而 GI 来源不明）。全文 → runtime_config.cppm `rtgiRealtime`。
         realtime = false,
+        -- 实时链的**探针先验**（history-fix 后半，默认 true）：开 = `rtgi_history_fix` 对历史
+        -- 长度低的像素用世界空间探针场补初值；关 = 该 pass 逐字节拷贝。只在 realtime=true 时
+        -- 有意义；静态收敛态两者逐位相同（len ≫ trustLen）。A/B 量具 `imgqa rtgi-motion` 用
+        -- 它做对照臂（`--config-b` 的副本写 false）。
+        history_fix = true,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

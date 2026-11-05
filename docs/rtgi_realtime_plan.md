@@ -75,21 +75,25 @@
 | `rtgi_commit` | compute | 1/2 | acc、mom、depth | `hist_acc`、`hist_mom`、`hist_depth` | **写**历史 |
 
 上表是**完整设计**（含 history-fix / variance / atrous / upsample）。**2026-11-05 实际落地**
-（前四刀，门默认关）是它的一个更简起点：
+（五刀，门默认关）是它的一个更简起点：
 
 | pass | 种类 | 分辨率 | 读 | 写 | 跨帧历史 |
 |---|---|---|---|---|---|
 | `rtgi_trace` | compute | 1/2 | depth、gbuffer_normal、TLAS、scene data | `rtgi_signal`（rgb=L，a=表面/天空） | 否 |
 | `rtgi_temporal` | compute | 1/2 | signal、hist、hist2、全分辨率 depth、scene TAA `prevViewProj` | `rtgi_accum`（rgb=L，a=历史长度）、`rtgi_accum2`（rgb=L²，rgba32f） | 读历史 |
-| `rtgi_atrous0/1/2` | compute | 1/2 | accum、accum2、上一轮、depth、normal | `rtgi_atrous_a` / `rtgi_atrous_b` / `rtgi_diffuse` | 否 |
+| `rtgi_history_fix` | compute | 1/2 | accum、accum2、depth、normal、**世界空间探针场**（9 张 SH9 3D 图） | `rtgi_fixed` / `rtgi_fixed2`（低 `len` 像素填探针先验；其余逐字节拷贝） | 否 |
+| `rtgi_atrous0/1/2` | compute | 1/2 | fixed、fixed2、上一轮、depth、normal | `rtgi_atrous_a` / `rtgi_atrous_b` / `rtgi_diffuse` | 否 |
 | `rtgi_upsample` | compute | **全** | `rtgi_diffuse`、全分辨率 depth / normal | **`rtgi_diffuse_full`**（消费者 binding 52） | 否 |
-| `rtgi_commit` / `rtgi_commit2` | **blit** | 1/2 | accum / accum2（transfer） | hist / hist2（transfer） | **写**历史 |
+| `rtgi_commit` / `rtgi_commit2` | **blit** | 1/2 | fixed / fixed2（transfer） | hist / hist2（transfer） | **写**历史 |
 
-顺序：`geometry → ao → rtgi_trace → rtgi_temporal → rtgi_atrous0/1/2 → rtgi_upsample → light →
-transparent → … → tonemap → rtgi_commit/commit2`（两条 commit 在图尾，所有对 accum/accum2 的读
-都先于它们）。`light` / `transparent` 的 binding 52 采 **`rtgi_diffuse_full`**（全分辨率联合双边
-上采样的稳定输出名）；`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
-**未落地**：history-fix（新露出像素用探针场补初值）；temporal / à-trous 的深度判据仍是相对深度域。
+顺序：`geometry → ao → rtgi_trace → rtgi_temporal → rtgi_history_fix → rtgi_atrous0/1/2 →
+rtgi_upsample → light → transparent → … → tonemap → rtgi_commit/commit2`（两条 commit 在图尾，
+所有对 fixed/fixed2 的读都先于它们）。`light` / `transparent` 的 binding 52 采
+**`rtgi_diffuse_full`**（全分辨率联合双边上采样的稳定输出名）；`rtgi.slang::rtgiIrradiance`
+的实时分支是唯一读取点，π 的唯一出处 = `rtgi_units.slang`（`toIrradiance` / `toRadiance` /
+`lambertOutgoing`）。
+**未落地**：temporal / à-trous 的深度判据仍是相对深度域（世界距离闭式已在上采样/先验两处落地）；
+动态实例进 TLAS。
 `rtgi_atrous0/1/2` 的接线表 = `render_graph.cppm` 导出的 `kRtgiAtrousStages`（2026-11-05 结构收口：
 装饰器 / 节点体 / 装配层三处消费同一份，`static_assert` 挂词表；加一轮只改表 + 词表）。
 RTGI 的 storage 附件句柄化成 `RtgiStorageTarget`（采样槽 + storage 槽 + generation 一次返回），
@@ -309,6 +313,16 @@ changed 3,796,844 px、亮度比 0.822，证明确实能测到两臂差异。当
 边缘带（p90）spatial≈21.4 / temporal≈27.3 LSB。⚠ temporalResidual 含「画面本身在动」的成分，
 不是纯噪声；**只有 A/B 同帧对比才作数**。
 
+**2026-11-05 探针先验 A/B 实测**（`imgqa rtgi-motion`，A = `history_fix=true`，B = false，同帧
+同锚点）：changed **2,476,171 px / 16.9%**，changed 集上 spatialNoise **2.6 vs 8.0 LSB**、
+temporalResidual **7.0 vs 16.0 LSB**，平均亮度比 **0.976**（先验在 changed 集上 +5%）。
+与同机位静态收敛参考（`rtgi_diffuse_full`）比：motion-vs-static **RMS 12.56 vs 13.34 LSB**，
+先验版更近但带 **+1.86 LSB** 系统偏亮（探针场的已知偏差）。静态臂上先验开/关对 GT
+**1.9844 vs 1.9838 LSB**（6.6% 像素不同、平均 0.03 LSB）——静态无可测影响，门关四锚不变。
+先验的价值是**去遮挡第一帧**，代价是探针场的偏亮；`trustLen=4` 让它约 3 帧内被实时样本替换。
+逐 pass GPU p50（同机、预热 96 帧）：trace 0.599 / temporal 0.021 / **history_fix 0.016** /
+à-trous 0.165 / upsample 0.037 / commit 0.011 / commit2 0.020 ms，**整链 0.869 ms**。
+
 ## 6. 分刀
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
@@ -359,10 +373,18 @@ changed 3,796,844 px、亮度比 0.822，证明确实能测到两臂差异。当
      原因：GI 的 L 是重尾非负量，对称裁剪截掉右尾 ⟹ 系统性偏暗；σ 盒跨边缘时还把亮侧拉向
      暗侧。鬼影职责改由上面那条精确的深度遮挡承担（两个机制叠着会让归因失效）。**不碰探针场、
      不碰 π**。
-   - **探针场先验（未做）**：新露出像素（`len` 低 / 遮挡拒）用探针场补初值。按 SRP 放进
-     **独立 `rtgi_history_fix` pass**（temporal 与 à-trous 之间），单位转换（E→L）住在那个 pass
-     的边界 + 一个具名 units 适配器里，不往 temporal 塞第二个 `π` 字面量。验收工具已就位 =
-     `imgqa rtgi-motion` 的 A/B（同帧同锚点；看 changed 集上的 spatialNoise/temporalResidual）。
+   - ✅ **探针场先验（2026-11-05 已落地，门 `rtgi.history_fix` 默认 true）**：独立
+     `rtgi_history_fix` pass（temporal 与 à-trous 之间）读 `accum`/`accum2` + depth/normal +
+     世界空间探针场（9 张 SH9 3D 图），对 `len` 低的像素用 `E→L` 补初值、其余逐字节拷贝，写
+     `fixed`/`fixed2`；帧末 commit 改从它们拷进 `hist`/`hist2`。单位换算收进
+     `rtgi_units.slang`（π 的唯一出处：`toIrradiance` / `toRadiance` / `lambertOutgoing`），
+     temporal 仍然只写 L。**验收（`imgqa rtgi-motion` A/B，同帧同锚点、0.2°/帧）**：
+     changed 约 16.9% 像素（去遮挡/边缘），changed 集上 **spatialNoise 2.6 vs 8.0 LSB、
+     temporalResidual 7.0 vs 16.0 LSB**（先验 ≈3× / 2.3× 更稳）；代价 = changed 集平均亮度
+     **+5%**（整体 rt 亮度比 0.976，探针场自身偏亮）。与**同机位静态收敛参考**比：
+     motion-vs-static RMS **12.56 vs 13.34 LSB**（先验更近），但带 **+1.86 LSB 系统偏亮**。
+     ⚠ 原设计写"静态逐位不变"——实测**不成立**：静态臂仍有约 6.6% 的 jitter 边缘像素
+     `len` 低，先验生效；对 GT 1.9844 vs 1.9838 LSB（无可测影响），门关四锚仍逐位不变。
    - 仍欠：à-trous 的 `σ_d` 还是相对深度域（同一闭式可直接换，与本刀分开验收）。
 6.5 ✅ **运动态量具（2026-11-05 落地）**：`imgqa rtgi-motion`——相机 `frame_yaw` 激励 +
 `rtgi_diffuse_full` 绝对帧锚连拍，逐帧报 spatialNoise / temporalResidual（整帧 + p90 边缘带），

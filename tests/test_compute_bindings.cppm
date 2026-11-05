@@ -356,7 +356,38 @@ TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就
 	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 16 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃的就是这 24 个键") {
+	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiHistoryFix` 的那张 bindings 列表（+ 模块
+	// `rtgi_volume_field.slang` 声明的 9 图 + sampler）。
+	// 🔴 两处独有：
+	//  · **两个写**（g_out=14 / g_out2=15）与六个读，方向错了 = ComputeAccessLog 派生假 hazard；
+	//  · `rtgiGrid0..8` = 36..44、`rtgiGridSampler` = 45：与成片 GI 的 binding **逐字同**——
+	//    这是"探针场只有一份采样面"的机器判据（节点体按同名映射同一批烘焙槽）。谁在本 shader
+	//    里另起一套号，这里先红。
+	for (const std::string name : {"g_m1", "g_m2", "g_depth", "g_normal", "g_out", "g_out2",
+		     "sceneHeader", "rtgiParams", "rtgiGrid0", "rtgiGrid1", "rtgiGrid2", "rtgiGrid3",
+		     "rtgiGrid4", "rtgiGrid5", "rtgiGrid6", "rtgiGrid7", "rtgiGrid8",
+		     "rtgiGridSampler"})
+		CHECK_MESSAGE(resolveComputeBinding("rtgi_history_fix.comp.slang", name).has_value(),
+			"rtgi_history_fix 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_m1") == 10);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_m2") == 11);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_depth") == 12);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_normal") == 13);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_out") == 14);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "g_out2") == 15);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "sceneHeader") == 22);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "rtgiParams") == 35);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "rtgiGrid0") == 36);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "rtgiGrid8") == 44);
+	CHECK(*resolveComputeBinding("rtgi_history_fix.comp.slang", "rtgiGridSampler") == 45);
+	// 反向：链上别的附件名不在这条 pass 的声明面里（错接成 accum/accum2 会启动期抛，但消息
+	// 不点名"接错了哪张图"；这条钉的是本 pass 只要 m1/m2）。
+	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_accum").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -373,9 +404,11 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 16 枚 shader，逐枚�
 	// rtgi_atrous = 实时链去噪第一刀的 à-trous 空间滤波（第 15 枚，**第三枚住渲染图里的**——
 	// 一份 SPV 被图里三条 pass 共用，键同时是 `RtgiAtrous` 三个实例烘映射时查的）；
 	// rtgi_upsample = 实时链全分辨率联合双边上采样（第 16 枚，**第四枚住渲染图里的**，键同时是
-	// `RtgiUpsample` 烘映射时查的）。
+	// `RtgiUpsample` 烘映射时查的）；
+	// rtgi_history_fix = 实时链探针先验（第 17 枚，**第五枚住渲染图里的**，键同时是
+	// `RtgiHistoryFix` 烘映射时查的）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 16);
+	CHECK(shaders.size() == 17);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

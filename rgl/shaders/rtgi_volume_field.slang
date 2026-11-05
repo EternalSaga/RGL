@@ -1,0 +1,75 @@
+// rtgi_volume_field.slang —— 世界空间 SH9 **体探针场**的取值面（单一真相源）。
+//
+// ## 为什么抽成模块
+//
+// 这个查表原本内联在 `rtgi.slang::rtgiIrradiance` 的体网格兜底分支里。history-fix
+// （`rtgi_history_fix.comp.slang`）要把同一份场当"新露出像素的初值"，如果复制那 9 行采样 +
+// `sh9Irradiance` 调用，实时链上就有**两份**"探针场在哪里、怎么线性过滤"的实现：
+// 改一处忘一处 = 先验与实时 GI 在同一个像素上读到两个不同的场，而两边都"看起来正确"。
+//
+// 因此绑定声明（36..44 九张系数 3D 图 + 45 共享 LINEAR sampler）也住在这里：
+//  - 消费方（`rtgi.slang` 的成片 GI、`rtgi_history_fix` 的先验）import 本模块，拿到的
+//    是**同一批 binding 号与同一份采样公式**；
+//  - 装配层（`shader_registry_impl` / `RtgiHistoryFix` 节点体）按**变量名**映射同一批堆槽，
+//    名字不变 ⟹ 槽号来源不必各写一份。
+//
+// ## 门与占位
+//
+// `RtgiParamsBlock::grid.x < 0.5` = 没烘焙 / 设备不支持 RGBA32F 线性过滤。调用方**必须**先
+// 用 `rtgiVolumeFieldReady()` 判，未就绪时一次采样都不发（占位图只是让描述符合法，不参与像素）。
+//
+// ## 坐标口径（与旧内联分支逐字相同）
+//
+// `P` = **渲染相对空间**的世界位置（与 scene data 收窄过的 origin 配套）；
+// 格点**含两端点** ⟹ 纹素中心在 `(i+0.5)/n`，故 `uvw = (t·(res−1)+0.5)/res`。
+// 采样坐标 saturate 到 [0,1]：共享 sampler 的 wrap 是 REPEAT，屏幕外的 P 会绕回对侧。
+
+import scene;  // RtgiParamsBlock / readRtgiParams / sh9Irradiance（SH 基函数唯一声明点）
+
+// ── SH9 系数场：每系数一枚 RGBA32F，texel.rgb = c_l.rgb（binding 号与旧 rtgi.slang 逐字同）──
+[[vk::binding(36, 0)]] Texture3D<float4> rtgiGrid0;
+[[vk::binding(37, 0)]] Texture3D<float4> rtgiGrid1;
+[[vk::binding(38, 0)]] Texture3D<float4> rtgiGrid2;
+[[vk::binding(39, 0)]] Texture3D<float4> rtgiGrid3;
+[[vk::binding(40, 0)]] Texture3D<float4> rtgiGrid4;
+[[vk::binding(41, 0)]] Texture3D<float4> rtgiGrid5;
+[[vk::binding(42, 0)]] Texture3D<float4> rtgiGrid6;
+[[vk::binding(43, 0)]] Texture3D<float4> rtgiGrid7;
+[[vk::binding(44, 0)]] Texture3D<float4> rtgiGrid8;
+[[vk::binding(45, 0)]] SamplerState rtgiGridSampler;
+
+/// 场就绪（= 门 `grid.x`）。调用方在每次采样前判一次；未就绪 = 返回 0 的上游语义由调用方给。
+export bool rtgiVolumeFieldReady()
+{
+    return readRtgiParams().grid.x > 0.5;
+}
+
+/// 世界位置 `P`（渲染相对空间）→ 探针场的归一化采样坐标 `uvw`。
+/// **坐标口径的唯一出处**：硬件采样（`rtgiVolumeFieldIrradiance`）与手动三线性
+/// （`rtgi_history_fix.comp.slang`，compute shader object 无法映射 sampler heap 的已知限制）
+/// 都调它，改 AABB/格点数换算只改这一处。
+export float3 rtgiVolumeFieldUvw(float3 P)
+{
+    const RtgiParamsBlock g = readRtgiParams();
+    const float3 res = g.grid.yzw;
+    const float3 t = saturate((P - g.origin.xyz) / max(g.extent.xyz, float3(1e-6, 1e-6, 1e-6)));
+    return (t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res;
+}
+
+/// 世界位置 `P`（渲染相对空间）+ 单位法向 `N` → 该点的 SH9 **辐照度 E**（不是辐亮度 L）。
+/// 🔴 返回 E：链上要 L 的调用方必须显式走 `rtgi_units::toRadiance(E)`（history-fix 的唯一
+/// 消费者），成片 GI 消费者直接返回 E（它本来就要 E）。
+export float3 rtgiVolumeFieldIrradiance(float3 P, float3 N)
+{
+    const float3 uvw = rtgiVolumeFieldUvw(P);
+    const float3 c0 = rtgiGrid0.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c1 = rtgiGrid1.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c2 = rtgiGrid2.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c3 = rtgiGrid3.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c4 = rtgiGrid4.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c5 = rtgiGrid5.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c6 = rtgiGrid6.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c7 = rtgiGrid7.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    const float3 c8 = rtgiGrid8.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
+    return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
+}

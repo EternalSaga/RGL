@@ -870,6 +870,18 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiRealtime = false;
 
+	/**
+	 * 实时 RTGI 的**探针先验**（configs/runtime.lua `rtgi.history_fix`，默认 **true**）：
+	 * 开 = `rtgi_history_fix` pass 对历史长度低的像素用世界空间探针场补初值；关 = 该 pass
+	 * 逐字节拷贝（等价于没有先验，用于 A/B 量具 `imgqa rtgi-motion`）。
+	 *
+	 * 只在 `rtgi.realtime = true` 时有意义（链不在图里 = 本键无效，不额外报错）。默认开而不是
+	 * 关：静态臂上约 6.6% 的 jitter 边缘像素 `len` 低、先验会在它们上面生效，但对 GT 的差
+	 * 0.0006 LSB（1.9844 vs 1.9838，无可测影响）；真正起作用的是相机运动下的去遮挡像素
+	 * （`imgqa rtgi-motion` A/B）。A/B 时用 `history_fix = false` 做对照臂。
+	 */
+	bool rtgiHistoryFix = true;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

@@ -195,9 +195,12 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 //
 // `rtgi_upsample` = 全分辨率联合双边上采样（§6 刀 7）：一条 pass 一个条目，消费者 binding 52
 // 从本刀起指它写的 `rtgi_diffuse_full`。登记理由同上（按名查、缺条目 = 构造期 throw）。
-export inline constexpr std::array<std::string_view, 6> kComputePassStates{{
-	"rtgi_trace", "rtgi_temporal", "rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2",
-	"rtgi_upsample"}};
+//
+// `rtgi_history_fix` = 探针先验（§6 刀 6 后半）：一条 pass 一个条目，读 accum/accum2 + 探针场
+// 写 fixed/fixed2。登记理由同上。
+export inline constexpr std::array<std::string_view, 7> kComputePassStates{{
+	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
+	"rtgi_atrous2", "rtgi_upsample"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

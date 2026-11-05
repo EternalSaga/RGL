@@ -745,7 +745,7 @@ int main() {
 			rtgiTraceDecorated ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
-			rtgiDiffuseSlot);
+			rtgiDiffuseSlot, configs.runtime.rtgiHistoryFix);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

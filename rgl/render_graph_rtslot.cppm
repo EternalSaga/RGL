@@ -398,26 +398,46 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
 	return target;
 }
 
+namespace {
+
 /**
- * 实时 RTGI 去噪（接口注释见 render_graph.cppm）：`rtgi_accum2`（二阶矩，rgba32_sfloat）的
- * 采样 + storage 槽。与 signal/accum 同型（共用 `rtgiStorageSpec` 与 resolvedRtExtent 口径），
- * 差别只有名字与格式常量；**没有 enabled 形参**——binding 52 不指它，门关时两个调用方
- * （temporal / à-trous 节点体）首行早退，没有占位描述符的需求。
+ * 二阶矩图（`rtgi_accum2` / `rtgi_fixed2`）的 ensure 骨架：`kRtgiMomentFormat` + 半分辨率 +
+ * `rtgiStorageSpec`（storage + sampled 双 view）。两条契约只差名字，共用这一份。
  */
-std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
-		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+std::expected<RtgiStorageTarget, Error> ensureRtgiMomentSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName) {
 	const vk::Format format = resolveRgFormat(
 		std::string{kRtgiMomentFormat}, vk::Format::eUndefined);
-	const std::string name{std::string{kRtgiAccum2Name}.c_str()};
+	const std::string name{attName};
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
 	if (!target)
 		return target;
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi_accum2 (RGBA32F, 半分辨率 ×{}, 二阶矩): {}x{} sample slot {} / storage slot {}",
-			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+		logger->info("rtgi_moment {} (RGBA32F, 半分辨率 ×{}, 二阶矩): {}x{} sample slot {} / storage slot {}",
+			attName, kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
 			target->storage);
 	return target;
+}
+
+}  // namespace
+
+/** 二阶矩 `rtgi_accum2` 的采样 + storage 槽（接口注释见 render_graph.cppm）。 */
+std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	return ensureRtgiMomentSlot(rtCache, renderExtent, kRtgiAccum2Name);
+}
+
+/** 探针先验的一阶矩 `rtgi_fixed` 的采样 + storage 槽（接口注释见 render_graph.cppm）。 */
+std::expected<RtgiStorageTarget, Error> ensureRtgiFixedSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	return ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiFixedName);
+}
+
+/** 探针先验的二阶矩 `rtgi_fixed2` 的采样 + storage 槽（接口注释见 render_graph.cppm）。 */
+std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	return ensureRtgiMomentSlot(rtCache, renderExtent, kRtgiFixed2Name);
 }
 
 /**

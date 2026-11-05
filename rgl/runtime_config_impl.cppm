@@ -360,6 +360,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.surface_probes");  // 表面探针播种门（阶段 1，只播种不消费），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
 	trace.read.emplace_back("rtgi.realtime");  // 实时链 trace 门（compute pass 档第三刀），键表必须有它
+	trace.read.emplace_back("rtgi.history_fix");  // 探针先验门（history-fix 后半），键表必须有它
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
@@ -383,6 +384,9 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	// rtgi_signal（**不接消费者**，本刀只量逐 pass GPU 毫秒）。语义与"为什么蕴含 rtgi.enabled
 	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiRealtime` 声明处。
 	readBoolKey(rtgi, "realtime", cfg.rtgiRealtime);
+	// 探针先验门（§6 刀 6 后半）：默认 true；A/B 对照臂写 false。语义 → runtime_config.cppm
+	// `rtgiHistoryFix` 声明处。
+	readBoolKey(rtgi, "history_fix", cfg.rtgiHistoryFix);
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	sol::table grid = rtgi["grid"];

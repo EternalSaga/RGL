@@ -166,6 +166,25 @@ namespace RGL {
     static_assert(offsetof(RtgiAtrousPush, pad1) == 24, "Field RtgiAtrousPush.pad1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, pad2) == 28, "Field RtgiAtrousPush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiHistoryFixPush {
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t fullW;
+        uint32_t fullH;
+        float trustLen;
+        uint32_t enablePrior;
+        uint32_t pad1;
+        uint32_t pad2;
+    };
+    static_assert(sizeof(RtgiHistoryFixPush) == 32, "Size of C++ struct RtgiHistoryFixPush does not match shader reflection!");
+    static_assert(offsetof(RtgiHistoryFixPush, halfH) == 4, "Field RtgiHistoryFixPush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, fullW) == 8, "Field RtgiHistoryFixPush.fullW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, fullH) == 12, "Field RtgiHistoryFixPush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, trustLen) == 16, "Field RtgiHistoryFixPush.trustLen offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, enablePrior) == 20, "Field RtgiHistoryFixPush.enablePrior offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, pad1) == 24, "Field RtgiHistoryFixPush.pad1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiHistoryFixPush, pad2) == 28, "Field RtgiHistoryFixPush.pad2 offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiProbeGridPush {
         uint32_t probeCount;
         uint32_t raysPerProbe;

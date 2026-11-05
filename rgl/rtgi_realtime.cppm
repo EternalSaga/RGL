@@ -182,6 +182,7 @@ public:
 	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace / ao / taa 复用同一份）
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @param enablePrior  探针先验门（`rtgi.history_fix`）：false = 本 pass 逐字节拷贝
 	 * @throw std::runtime_error 门开时：RT ensure 失败、accum 无 storage 槽、hist 无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
@@ -228,6 +229,71 @@ private:
 };
 
 /**
+ * `rtgi_history_fix` 的节点体（探针先验，§6 刀 6 后半）：把 temporal 的低置信度像素用
+ * **世界空间探针场**（9 张 SH9 3D 图，E）换算成 L 补一个初值，其余像素逐字节拷贝。
+ *
+ * ## 为什么是独立类 / 独立 pass（SRP）
+ *
+ * 时域滤波器只管屏幕空间、L；探针场是世界空间、E。塞进 `RtgiTemporal` 会让它同时依赖探针场
+ * 的绑定面与 E→L 换算，拖影无法归因。本类只做一件事：读 `rtgi_accum`/`rtgi_accum2` +
+ * depth/normal + 探针场，写 `rtgi_fixed`/`rtgi_fixed2`。E→L 的唯一换算点在这里
+ * （`rtgi_units::toRadiance`），temporal 仍然只写 L。
+ *
+ * ## 静态**几乎**不变（实测）
+ *
+ * 置信度 = `rtgi_accum.a`（历史长度）：len ≥ trustLen（默认 4）⟹ 本 pass 逐字节拷贝。
+ * 原以为静态收敛态所有表面像素 len ≫ 4，实测仍有约 6.6% 的 jitter 边缘像素 len 低（深度遮挡
+ * 校验拒绝），先验在这些像素上生效，但对 GT 的差只有 0.0006 LSB（无可测影响）；门关四锚不变。
+ *
+ * ## 资源
+ *
+ * 探针场 9 张 3D 图 = `Resources::ensureRtgiGridSlots()`（与成片 GI 共用同一批槽）；
+ * 共享 sampler **不映射**（compute shader object 只能映射 resource heap；本 pass 用手动三线性）。
+ * 其余全是借来的槽号（accum/accum2 采样槽、depth/normal 采样槽、fixed/fixed2 的 storage 槽）。
+ */
+export class RtgiHistoryFix final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（探针场 9 枚槽 + descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（accum/accum2 采样槽、fixed/fixed2 的 ensure/槽）
+	 * @param sceneData    scene data 服务（binding 22 头区 + binding 35 网格参数）
+	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace/temporal 同一份）
+	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 trace 同一份）
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @param enablePrior  探针先验门（`rtgi.history_fix`）：false = 本 pass 逐字节拷贝
+	 * @throw std::runtime_error 门开时：RT ensure 失败、探针场槽领取失败、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiHistoryFix(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
+		vk::Extent2D renderExtent, bool enabled, bool enablePrior);
+
+	/**
+	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = fixed）
+	 * @param renderExtent 本帧渲染网格（全分辨率）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算与 uv 归一化）。 */
+	vk::Extent2D fullExtent{};
+	/** 探针先验门（`rtgi.history_fix`；false = 本 pass 逐字节拷贝，A/B 对照臂）。 */
+	bool enablePrior = true;
+	/** rtgi_history_fix.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+/**
  * `rtgi_atrous0/1/2` 的节点体（去噪第一刀）：把上一轮的颜色按时域矩的方差做边缘停止、
  * 空间 à-trous 滤波一轮，写下一轮中间图（第 3 轮写稳定名 `rtgi_diffuse`）。
  *
@@ -261,6 +327,7 @@ public:
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
 	 * @param round        轮次 0/1/2（step = 1 << round；接线表见实现）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @param enablePrior  探针先验门（`rtgi.history_fix`）：false = 本 pass 逐字节拷贝
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
@@ -327,6 +394,7 @@ public:
 	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 trace/à-trous 同一份）
 	 * @param renderExtent **渲染**网格（= 全分辨率输出尺寸，本 pass 不再 scale）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
+	 * @param enablePrior  探针先验门（`rtgi.history_fix`）：false = 本 pass 逐字节拷贝
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */

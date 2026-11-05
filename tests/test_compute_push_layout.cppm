@@ -234,7 +234,7 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 20 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 21 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -250,12 +250,13 @@ TEST_CASE("数量锚点：生成物里恰好 20 个 struct（漏登记一枚 sha
 	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace），
 	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀），
 	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用），
-	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样））。
+	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样），
+	//  第 21 枚 = rtgi_history_fix.comp.slang 的 RtgiHistoryFixPush（实时链探针先验））。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 20);
+	CHECK(countOccurrences(text, "export struct ") == 21);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 20);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 21);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
@@ -307,6 +308,27 @@ TEST_CASE("RtgiUpsamplePush 布局：32B 零 padding，downscale 在第 5 格（
 	// 🔴 `downscale`（本枚 @16）与 `step`（atrous @16）**同偏移不同名**：各按自己的名字
 	// offsetof 才编得过，抄构造体时字段名对不上 = 编译失败（而不是运行时把 2 当 step 用）。
 	CHECK(offsetof(RtgiAtrousPush, step) == 16);
+}
+
+TEST_CASE("RtgiHistoryFixPush 布局：32B 零 padding，enablePrior 在第 6 格（A/B 门）") {
+	// 落点与理由逐字同 `RtgiUpsamplePush` 那条（生成物才量得到 shader）。本枚独有风险 =
+	// `enablePrior` 是**门**（0 = 逐字节拷贝），与 trustLen 同属"先验行为"但语义不同：
+	// 把两者互抄/换序，静态收敛态仍逐位相同（conf=1），只在去遮挡时静默变成"没先验"或
+	// "永远先验"——画质判据不响，只能量具 A/B 抓。本 assert 按名字量。
+	CHECK(sizeof(RtgiHistoryFixPush) == 32);
+	CHECK(offsetof(RtgiHistoryFixPush, halfW) == 0);
+	CHECK(offsetof(RtgiHistoryFixPush, halfH) == 4);
+	CHECK(offsetof(RtgiHistoryFixPush, fullW) == 8);
+	CHECK(offsetof(RtgiHistoryFixPush, fullH) == 12);
+	CHECK(offsetof(RtgiHistoryFixPush, trustLen) == 16);
+	CHECK(offsetof(RtgiHistoryFixPush, enablePrior) == 20);
+	CHECK(offsetof(RtgiHistoryFixPush, pad1) == 24);
+	CHECK(offsetof(RtgiHistoryFixPush, pad2) == 28);
+	// 与 RtgiUpsamplePush 的同名尺寸字段顺序不同（upsample = fullW/fullH/halfW/halfH；
+	// 本枚 = halfW/halfH/fullW/fullH）：互抄 ⟹ 半/全尺寸互换，dispatch 守卫按全分辨率当
+	// 半分辨率跑。按名字 offsetof 各量各的。
+	CHECK(offsetof(RtgiHistoryFixPush, halfW) != offsetof(RtgiUpsamplePush, halfW));
+	CHECK(offsetof(RtgiHistoryFixPush, fullW) != offsetof(RtgiUpsamplePush, fullW));
 }
 
 TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {

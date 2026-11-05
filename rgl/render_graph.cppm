@@ -636,6 +636,35 @@ export inline constexpr std::string_view kRtgiAccum2Name = "rtgi_accum2";
 export inline constexpr std::string_view kRtgiHist2Name = "rtgi_hist2";
 export inline constexpr std::string_view kRtgiMomentFormat = "rgba32_sfloat";
 /**
+ * 实时 RTGI 链**探针先验**（history-fix，docs/rtgi_realtime_plan.md §6 刀 6 的后半）的两张附件 +
+ * 一条 pass 契约（单一真相源）。
+ *
+ *  - `rtgi_fixed` / `rtgi_fixed2` = `rtgi_history_fix` 的输出（半分辨率；一阶矩 rgba16f、
+ *    二阶矩 rgba32f，与 accum/accum2 同格式同缩放，`storageImage=true`、**不** history）；
+ *  - `rtgi_history_fix` = 一条 compute pass：读 `rtgi_accum`/`rtgi_accum2` + depth/normal +
+ *    世界空间探针场（9 张 SH9 3D 图），对**历史置信度低**的像素用探针场 E 换算出 L 做初值，
+ *    其余像素原样拷贝；写 fixed/fixed2。
+ *
+ * ## 为什么是独立 pass，而不是塞进 temporal（SRP）
+ *
+ * 时域滤波器只管"屏幕空间、L"；探针场是"世界空间、E"。塞进 temporal 会让它同时依赖
+ * 探针场的绑定面与 E→L 单位换算，失效形态无法归因（"拖影"到底来自时域公式还是先验？）。
+ * 独立 pass 的边界就是**唯一**做 E→L 的地方（`rtgi_units::toRadiance`），temporal 仍然只写 L。
+ *
+ * ## 历史提交改从 fixed 拷（先验才会被后续帧替换）
+ *
+ * 帧末 `rtgi_commit`/`rtgi_commit2` 的源从 accum/accum2 换成 fixed/fixed2：先验值进入历史，
+ * 下一帧 temporal 按 `a`（历史长度）与当前样本混合，几帧内被实时样本替换掉。
+ * `rtgi_accum`/`rtgi_accum2` 从此退为**链内部**数据（只有 history_fix 读）。
+ *
+ * ⚠ **不是"静态逐位不变"**（实测修正）：静态臂预热后仍有约 6.6% 像素 `len` 低（jitter 下深度
+ * 遮挡校验拒掉边缘像素），先验在这些像素上生效，对 GT 1.9844 vs 1.9838 LSB（无可测影响）。
+ * 门**关**的四枚锚仍逐位不变（整条链不在图里）。
+ */
+export inline constexpr std::string_view kRtgiFixedName = "rtgi_fixed";
+export inline constexpr std::string_view kRtgiFixed2Name = "rtgi_fixed2";
+export inline constexpr std::string_view kRtgiHistoryFixPassName = "rtgi_history_fix";
+/**
  * `rtgi_commit2` 的 pass 名（帧末 `rtgi_accum2` → `rtgi_hist2` 的整幅拷贝，`RgPassKind::blit`，
  * 与 `rtgi_commit` 并列放图尾）。blit 档无 state 名（同 `kRtgiCommitPassName` 那条）。
  * 🔴 它同时是 `rtgi_hist2` 的 history 规则**唯一写者**——删掉它 = compile 期「history 从未被写」
@@ -714,19 +743,19 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 export struct RtgiAtrousStage {
 	std::string_view passName;  ///< = state 名 = `ComputeRegistry` 条目名
 	std::string_view outName;   ///< 本轮输出（storageImageWrite + sizeFrom 来源）
-	std::string_view prevName;  ///< 本轮 `g_prev`（round 0 = `rtgi_accum`，与 `g_m1` 同槽）
+	std::string_view prevName;  ///< 本轮 `g_prev`（round 0 = `rtgi_fixed`，与 `g_m1` 同槽）
 	uint32_t step;              ///< 本轮步长（1/2/4）
 };
 
 /**
- * 三轮 à-trous 的接线表（A→B→`rtgi_diffuse`，**表序 = 依赖序 = 执行序**）。
+ * 三轮 à-trous 的接线表（fixed→A→B→`rtgi_diffuse`，**表序 = 依赖序 = 执行序**）。
  * 🔴 反了就是「读前置」的编译期拒（阳性 = tests/test_render_graph.cppm 的 rtgi 用例）。
  * 🔴 下面的 static_assert 把「表里的 state 名」绑到 `pass_vocabulary::kComputePassStates`：
  *    加一轮而忘登记词表 → 编译期红，而不是启动期才 throw（后者要真设备才看得见）。
  */
 export inline constexpr std::array<RtgiAtrousStage, 3> kRtgiAtrousStages{{
 	{.passName = kRtgiAtrous0PassName, .outName = kRtgiAtrousAName,
-		.prevName = kRtgiAccumName, .step = 1u},
+		.prevName = kRtgiFixedName, .step = 1u},
 	{.passName = kRtgiAtrous1PassName, .outName = kRtgiAtrousBName,
 		.prevName = kRtgiAtrousAName, .step = 2u},
 	{.passName = kRtgiAtrous2PassName, .outName = kRtgiDiffuseName,
@@ -1804,6 +1833,26 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiDiffuseFullSlot(
  * @return accum2 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
 export std::expected<RtgiStorageTarget, Error> ensureRtgiAccum2Slot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
+ * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed`（一阶矩，rgba16f）的采样 + storage 槽。
+ * 与 `ensureRtgiAtrousSlot` 同一规格（同格式同缩放同 storage+sampled），第三个实例直接复用。
+ * @param rtCache RT 缓存
+ * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+ * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureRtgiFixedSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
+ * 实时 RTGI 的探针先验（history-fix）：`rtgi_fixed2`（二阶矩，rgba32f）的采样 + storage 槽。
+ * 与 `ensureRtgiAccum2Slot` 同规格（同 `kRtgiMomentFormat`、同半分辨率），只有名字不同。
+ * @param rtCache RT 缓存
+ * @param renderExtent 当前**渲染**网格
+ * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**

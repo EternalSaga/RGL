@@ -414,7 +414,7 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
-	RGL::RtgiBake* rtgiBake) {
+	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -448,6 +448,11 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
 		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTemporalPassName});
+	// ── 探针先验（§6 刀 6 后半）：读 temporal 的 accum/accum2 + 探针场，写 fixed/fixed2。
+	// 不引用 RtgiBake（探针场槽走 `Resources::ensureRtgiGridSlots`，与成片 GI 同一批）。
+	computeRegistry.add(std::make_unique<RtgiHistoryFix>(device, resources, rtCache, sceneData,
+		depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true, rtgiHistoryFix),
+		std::string{kRtgiHistoryFixPassName});
 	// ── 去噪：à-trous 多轮（同一个类多个实例，round = 表的行号）──
 	// 🔴 轮数与每轮的 state 名/接线全部来自 `render_graph.cppm` 的 `kRtgiAtrousStages`——本处
 	// **不再抄第二份名字数组或 3 这个数**（加一轮只改表 + 词表；漏词表 = 编译期 static_assert 红）。
@@ -471,7 +476,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
 							  entt::registry& registry,
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
-							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot) {
+							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot,
+							  bool rtgiHistoryFix) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -620,7 +626,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对循环空转，
 	// 四枚截图锚逐位不变。
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
-		gbSlots, rtgiBake);
+		gbSlots, rtgiBake, rtgiHistoryFix);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),

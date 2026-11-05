@@ -289,6 +289,107 @@ void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 	++frameIndex;
 }
 
+// ── rtgi_history_fix 的节点体（探针先验，§6 刀 6 后半）─────────────────────────────
+
+namespace {
+
+/// 先验完全退出的历史长度（写进 push 的 trustLen）。4 = 新露出后约 3 帧内被实时样本替换；
+/// 与 shader 的 `conf = saturate((len−1)/(trustLen−1))` 配套（len=1 → 全先验）。
+constexpr float kRtgiHistoryTrustLen = 4.0f;
+
+}  // namespace
+
+RtgiHistoryFix::RtgiHistoryFix(DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
+	uint32_t normalSlot, vk::Extent2D renderExtent, bool enabled, bool enablePrior) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块其余类逐字同一条
+	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
+	if (!enabled)
+		return;
+	this->enablePrior = enablePrior;
+	fullExtent = renderExtent;
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+
+	// ── 输入：temporal 本帧刚写的 accum / accum2（采样槽）──
+	auto m1Target = ensureRtgiAccumSlot(rtCache, renderExtent);
+	if (!m1Target)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccumName,
+			m1Target.error().describe()));
+	auto m2Target = ensureRtgiAccum2Slot(rtCache, renderExtent);
+	if (!m2Target)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccum2Name,
+			m2Target.error().describe()));
+
+	// ── 输出：fixed / fixed2（storage 槽给 g_out/g_out2；采样槽留给 à-trous 与 commit）──
+	auto fixedTarget = ensureRtgiFixedSlot(rtCache, renderExtent);
+	if (!fixedTarget)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiFixedName,
+			fixedTarget.error().describe()));
+	auto fixed2Target = ensureRtgiFixed2Slot(rtCache, renderExtent);
+	if (!fixed2Target)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiFixed2Name,
+			fixed2Target.error().describe()));
+
+	// ── 探针场：9 张 SH9 3D 图的采样槽（与成片 GI 共用同一批；门关时是 1×1×1 占位，
+	//    shader 的 `rtgiVolumeFieldReady()` 会按 grid.x 早退）──
+	auto gridSlots = resources.ensureRtgiGridSlots();
+	if (!gridSlots)
+		refuseRtgiRealtime(fmt::format("探针场 9 枚槽领取失败：{}",
+			gridSlots.error().describe()));
+
+	// ── shader object：binding **变量名** → 堆槽 ──
+	// 🔴 `rtgiGridSampler`（binding 45）**不映射**：本 shader 用手动三线性，不调
+	// `rtgiVolumeFieldIrradiance`，sampler 被死代码消除（compute shader object 的
+	// `makeMappedCompute` 只映射 resource heap）。见 shader 文件头的绑定面。
+	std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+		{"g_m1", HeapSlot{m1Target->sampled}},
+		{"g_m2", HeapSlot{m2Target->sampled}},
+		{"g_depth", HeapSlot{depthSlot}},
+		{"g_normal", HeapSlot{normalSlot}},
+		{"g_out", HeapSlot{fixedTarget->storage}},
+		{"g_out2", HeapSlot{fixed2Target->storage}},
+		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
+	};
+	static constexpr std::array<std::string_view, 9> kGridNames{
+		"rtgiGrid0", "rtgiGrid1", "rtgiGrid2", "rtgiGrid3", "rtgiGrid4",
+		"rtgiGrid5", "rtgiGrid6", "rtgiGrid7", "rtgiGrid8"};
+	for (uint32_t i = 0; i < kGridNames.size(); ++i)
+		bindings.emplace_back(kGridNames[i], HeapSlot{(*gridSlots)[i]});
+	shader.emplace(makeMappedCompute(device.getDevice(),
+		"generated_shaders/rtgi_history_fix.comp.spv", bindings,
+		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime history_fix half-res {}x{} / workgroup 8x8 / trustLen {} / prior {}"
+			"（fixed storage slot {} / fixed2 storage slot {}；探针场 E→L 先验，"
+			"静态收敛态 conf=1 ⟹ 逐字节拷贝）",
+			halfExtent.width, halfExtent.height, kRtgiHistoryTrustLen,
+			enablePrior ? "on" : "off", fixedTarget->storage, fixed2Target->storage);
+}
+
+void RtgiHistoryFix::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D renderExtent) {
+	halfExtent = sizeExtent;
+	fullExtent = renderExtent;
+	const RtgiHistoryFixPush push{
+		.halfW = halfExtent.width,
+		.halfH = halfExtent.height,
+		.fullW = fullExtent.width,
+		.fullH = fullExtent.height,
+		.trustLen = kRtgiHistoryTrustLen,
+		.enablePrior = enablePrior ? 1u : 0u,
+		.pad1 = 0u,
+		.pad2 = 0u,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	cmd.dispatch(groups[0], groups[1], groups[2]);
+}
+
 // ── rtgi_atrous0/1/2 的节点体（去噪第一刀）──────────────────────────────────────────
 
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
@@ -309,15 +410,16 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
 
-	// ── 输入：一阶矩 / 二阶矩 / 上一轮（round 0 = accum 本身，g_m1 与 g_prev 同槽，见 shader
-	// 文件头那条 🔴）──
-	auto m1Slot = ensureRtgiAccumSlot(rtCache, renderExtent);
+	// ── 输入：一阶矩 / 二阶矩 / 上一轮（round 0 的 prev = fixed 本身，g_m1 与 g_prev 同槽，
+	// 见 shader 文件头那条 🔴）。探针先验那一刀起，矩的源从 accum/accum2 换成 fixed/fixed2
+	// （先验只在低置信度像素上改值，静态收敛态逐字节相同）。──
+	auto m1Slot = ensureRtgiFixedSlot(rtCache, renderExtent);
 	if (!m1Slot)
-		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccumName,
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiFixedName,
 			m1Slot.error().describe()));
-	auto m2Slot = ensureRtgiAccum2Slot(rtCache, renderExtent);
+	auto m2Slot = ensureRtgiFixed2Slot(rtCache, renderExtent);
 	if (!m2Slot)
-		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccum2Name,
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiFixed2Name,
 			m2Slot.error().describe()));
 	// 三张 à-trous 图（accum / A / B / diffuse）都是同一条 storage+sampled 规格，`ensureRtgiAtrousSlot`
 	// 按名参数化即可——不再对 accum / diffuse 各开一个特判（它们本来就只差日志文案）。

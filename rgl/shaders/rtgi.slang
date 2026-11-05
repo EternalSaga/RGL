@@ -34,13 +34,15 @@
 //
 // ## 实时消费分支（门 `rtgi.realtime` → scene data `aoParams.z`）
 //
-// 门位 1 ⟹ `rtgiIrradiance` **最前面**改采 `rtgi_diffuse`（binding 52，半分辨率**时域累积 +
-// à-trous 空间滤波后**的**辐亮度 L**），返回 `π · L`。四条必须记住的口径：
+// 门位 1 ⟹ `rtgiIrradiance` **最前面**改采 `rtgi_diffuse_full`（binding 52，**全分辨率**、
+// 时域累积 + à-trous 空间滤波 + 联合双边上采样后的**辐亮度 L**），返回 `π · L`。四条必须
+// 记住的口径：
 //
-//  ① 🔴 **π 的唯一乘处就在本文件这一行**（`return 3.14159265 * L`）。生产者
-//     `rtgi_trace.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给消费那一刀的），因为
-//     余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于**合成公式**
-//     （`color += E/π·albedo·(1−metallic)`）。线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍；
+//  ① 🔴 **π 的唯一出处 = `rtgi_units.slang`**，本文件通过 `toIrradiance(L)` 调用它（本地不再有
+//     字面量）。生产者 `rtgi_trace.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给
+//     消费那一刀的），因为余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于
+//     **合成公式**（`lambertOutgoing` 的 `E/π·albedo·(1−metallic)`）。线性域里两边各乘一次
+//     = 亮 π 倍、都不乘 = 暗 π 倍；
 //     🔴 但**别把这条推成「截图亮度比会等于 π」**——出图要过 ACES + sRGB 的压缩曲线，实测
 //     （bistro、同机位同帧、8-bit 字节域 Rec.709 luma 均值比）：正确 = **0.9613**，删掉 π =
 //     **0.8641**，π 乘两次 = **1.1138**。所以判据是**方向 + 幅度**（比值明显离开 1），不是
@@ -69,23 +71,8 @@
 
 import scene;
 import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / FallbackStat
-
-// ── RTGI 静态烘焙的 9 枚 SH9 系数 3D 纹理（每系数一枚 RGBA32F，texel.rgb = c_l.rgb）──
-// 绑定号 36..44：light 条目自己的 binding 表里 4..16 已被 G-buffer/阴影/IZB 占用，22..35
-// 是 scene data 子范围载体，故排在其后。门关（`RtgiParamsBlock::grid.x = 0`）= shader 早退，
-// **一次采样都不发**——占位图只是让描述符合法，不参与像素。
-// 采样器 = 共享 LINEAR sampler（binding 45），wrap 的 REPEAT 到不了这里：采样坐标在
-// `rtgiIrradiance` 里已 saturate 到 [0,1]。
-[[vk::binding(36, 0)]] Texture3D<float4> rtgiGrid0;
-[[vk::binding(37, 0)]] Texture3D<float4> rtgiGrid1;
-[[vk::binding(38, 0)]] Texture3D<float4> rtgiGrid2;
-[[vk::binding(39, 0)]] Texture3D<float4> rtgiGrid3;
-[[vk::binding(40, 0)]] Texture3D<float4> rtgiGrid4;
-[[vk::binding(41, 0)]] Texture3D<float4> rtgiGrid5;
-[[vk::binding(42, 0)]] Texture3D<float4> rtgiGrid6;
-[[vk::binding(43, 0)]] Texture3D<float4> rtgiGrid7;
-[[vk::binding(44, 0)]] Texture3D<float4> rtgiGrid8;
-[[vk::binding(45, 0)]] SamplerState rtgiGridSampler;
+import rtgi_units;          // toIrradiance(L) / lambertOutgoing(E)：π 的唯一出处
+import rtgi_volume_field;   // 体探针场取值（与 history-fix 共用同一份 9 图采样 + binding 36..45）
 
 // ── 表面探针消费端（阶段 3；binding 48..51，声明与门无关——门关 = fallback 零 buffer，
 //    surfaceParams.x = 0 一次读都不发；VVL 静态活性 = 恒绑定，同 36..45 纪律）──
@@ -269,7 +256,7 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
         rtgiDiffuseTexture.GetDimensions(dims.x, dims.y);
         const float2 uv = saturate(pixel / dims);
         const float3 L = rtgiDiffuseTexture.SampleLevel(rtgiGridSampler, uv, 0.0).rgb;
-        return 3.14159265 * L;   // E = π·mean(L)（余弦加权 1 spp 的无偏估计）
+        return toIrradiance(L);   // E = π·mean(L)（余弦加权 1 spp 的无偏估计）
     }
     const RtgiParamsBlock g = readRtgiParams();
     if (g.grid.x < 0.5)
@@ -285,19 +272,9 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
         if (rtgiSurfaceIrradiance(P + g.surfaceParams.yzw, N, Es))
             return Es;
     }
-    const float3 res = g.grid.yzw;
-    const float3 t = saturate((P - g.origin.xyz) / max(g.extent.xyz, float3(1e-6, 1e-6, 1e-6)));
-    const float3 uvw = (t * (res - float3(1.0, 1.0, 1.0)) + float3(0.5, 0.5, 0.5)) / res;
-    const float3 c0 = rtgiGrid0.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c1 = rtgiGrid1.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c2 = rtgiGrid2.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c3 = rtgiGrid3.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c4 = rtgiGrid4.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c5 = rtgiGrid5.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c6 = rtgiGrid6.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c7 = rtgiGrid7.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    const float3 c8 = rtgiGrid8.SampleLevel(rtgiGridSampler, uvw, 0.0).rgb;
-    return sh9Irradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, N);
+    // 体探针场取值 = `rtgi_volume_field.slang`（9 图采样 + binding 36..45 的单一真相源；
+    // history-fix 的先验走同一个函数，别在这里再内联一份）。
+    return rtgiVolumeFieldIrradiance(P, N);
 }
 
 /// GI 网格是否可消费：`grid.x > 0.5`（= `rtgi.enabled` 且烘焙成功且设备支持 RGBA32F 线性过滤）。
@@ -305,7 +282,7 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
 /// ② 加 `rtgiDiffuse` 项。transparent.frag 与 light.frag 同一判据、同一行序。
 bool rtgiGridReady()
 {
-    return readRtgiParams().grid.x > 0.5;
+    return rtgiVolumeFieldReady();
 }
 
 /**
@@ -326,9 +303,10 @@ float readRtgiDirectGt()
  * GI 的 Lambert 漫反射出射 = E_GI / π · albedo · (1 − metallic)。
  * 与 `pbr.shadeAmbient` 的漫反射项同一 1/π 口径（E 是真辐照度，出射 = E·albedo/π）；
  * 本函数就是 light.frag 2026-11-02 之前那一行 `giIrradiance / 3.14159265 * albedo *
- * (1.0 - metallic)` 的原式搬移。门关时 `rtgiIrradiance` 返回精确 0 ⟹ 本项恰为 +0。
+ * (1.0 - metallic)` 的原式搬移——`/π` 已收进 `rtgi_units.slang::lambertOutgoing`。门关时
+ * `rtgiIrradiance` 返回精确 0 ⟹ 本项恰为 +0。
  * 🔴 **这里的除 π 与 `rtgiIrradiance` 实时分支的乘 π 是一对**（E 存的是辐照度、出射要除回
- * π），两条都不许单独动——乘处在 `rtgiIrradiance` 里只有一行，理由见文件头那条契约。
+ * π），两条都不许单独动——现在两者共用 `rtgi_units` 的同一个 `kPi`，改一处就是改两处。
  * @param P 世界位置（渲染相对空间）
  * @param N 世界法向（单位）
  * @param albedo 材质基色
@@ -338,5 +316,5 @@ float readRtgiDirectGt()
  */
 float3 rtgiDiffuse(float3 P, float3 N, float3 albedo, float metallic, float2 pixel)
 {
-    return rtgiIrradiance(P, N, pixel) / 3.14159265 * albedo * (1.0 - metallic);
+    return lambertOutgoing(rtgiIrradiance(P, N, pixel), albedo, metallic);
 }

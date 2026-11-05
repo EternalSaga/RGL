@@ -521,8 +521,8 @@ TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒�
 // 组 5：compute state 词表与 StateKit 词表**分表**（红线：不并表）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kComputePassStates 独立于 kAllPassStates：六条 rtgi state 在 compute 档、不在 StateKit 档") {
-	// 正向：compute 档认六条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
+TEST_CASE("kComputePassStates 独立于 kAllPassStates：七条 rtgi state 在 compute 档、不在 StateKit 档") {
+	// 正向：compute 档认七条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
 	// rtgi_atrous0/1/2 = 去噪第一刀的三轮 à-trous（一份 SPV 三条 pass，三条各自登记的理由
 	// 写在词表注释）；rtgi_upsample = 全分辨率联合双边上采样那一刀；表从 1→2→5→6 枚**不改变**
 	// 分表判据，只证明这张表真的会长）。
@@ -532,6 +532,7 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：六条 rtgi state 在 c
 	CHECK(isComputePassState("rtgi_atrous1"));
 	CHECK(isComputePassState("rtgi_atrous2"));
 	CHECK(isComputePassState("rtgi_upsample"));
+	CHECK(isComputePassState("rtgi_history_fix"));
 	// 反向半边：图形档的名字不是 compute 档的（并表 = 让 draw pass 拿 compute state 蒙混）。
 	CHECK_FALSE(isComputePassState("light"));
 	CHECK_FALSE(isComputePassState("opaque"));
@@ -545,7 +546,8 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：六条 rtgi state 在 c
 	CHECK_FALSE(isKnownStateName("rtgi_temporal"));
 	CHECK_FALSE(isMeshPassState("rtgi_temporal"));
 	CHECK_FALSE(isFullscreenPassState("rtgi_temporal"));
-	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample"}) {
+	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
+		 "rtgi_history_fix"}) {
 		CHECK_FALSE_MESSAGE(isKnownStateName(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isMeshPassState(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isFullscreenPassState(s), s.c_str());

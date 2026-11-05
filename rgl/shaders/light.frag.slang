@@ -185,7 +185,11 @@ float4 main(LightInput input) : SV_Target0
     //   不在贴图里**——直接用 `ao` 原字节 = 无论配置写 0.1 还是 1.0 都按满强度施加
     //   （2026-11-01 实测：strength=0.5 时比整图后乘更暗 11.3% 像素，strength=1.0 才一致）。
     const float aoVisibility = readAoInLighting() > 0.5
-        ? lerp(1.0, aoTexLight.SampleLevel(rtgiGridSampler, uv, 0.0).r, readAoStrength())
+        // 采样器 = `gbufferSampler`（binding 8 与旧 `rtgiGridSampler` binding 45 在装配层映射到
+        // **同一个**共享 LINEAR sampler，见 addLightEntry 的 samplerHeapOffset；AO 图是 1:1
+        // 像素中心采样，逐位不变）。这样 `rtgiGridSampler` 只住 `rtgi_volume_field.slang`，
+        // 不靠 `rtgi.slang` 的传递 import 暴露给兄弟单元。
+        ? lerp(1.0, aoTexLight.SampleLevel(gbufferSampler, uv, 0.0).r, readAoStrength())
         : 1.0;
     // 🔴 债-172 裁决（docs/rtgi_gt_参考路径追踪.md §3.1 第二行）：烘焙自本刀起 **miss 回落
     // 到天空**（均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL
