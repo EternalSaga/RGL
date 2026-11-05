@@ -226,6 +226,10 @@ std::expected<uint32_t, Error> ensureSsrTraceSlot(
 /**
  * 实时 RTGI（接口注释见 render_graph.cppm）：`rtgi_signal` 的**采样**槽，门关退 1×1 fallback。
  *
+ * 🔴 门关那档从**时域那一刀起已无调用方**（binding 52 改指 `rtgi_accum`，占位改由
+ * `ensureRtgiAccumSlot` 交付；两个节点体在门关时首行早退 ⟹ 传进来的 enabled 恒 true）。
+ * 保留理由与"下一刀该怎么收"写在接口注释里，不在这里重述。
+ *
  * 规格的唯一落点。两档的差别只在「ensure 哪张图 + 用不用规格入口」：
  *  - 门开：`RtAttachmentSpec{aspect=eColor, storageImage=true, descriptors=[一个全图
  *    SAMPLED_IMAGE]}`。storage 项**不在这里显式给**——`ensure` 的规格归一化把它追加在**末尾**
@@ -253,7 +257,8 @@ std::expected<uint32_t, Error> ensureRtgiSignalSlot(
 				fmt::format("{} RT has no sample descriptor slot",
 					kRtgiSignalFallbackName)});
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("rtgi_signal fallback: 1x1 {} slot {}（rtgi.realtime 关，binding 52 的占位）",
+			logger->info("rtgi_signal fallback: 1x1 {} slot {}（rtgi.realtime 关；本占位现已无调用方，"
+				"binding 52 的占位改由 rtgi_accum_fallback 交付）",
 				kRtgiSignalFormat, *slot);
 		return *slot;
 	}
@@ -279,6 +284,60 @@ std::expected<uint32_t, Error> ensureRtgiSignalSlot(
 			fmt::format("{} RT has no sample descriptor slot", kRtgiSignalName)});
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi_signal (RGBA16F, 半分辨率 ×{}): {}x{} sample slot {} / storage slot {}",
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
+			rtCache.storageSlot(name).value_or(0u));
+	return *slot;
+}
+
+/**
+ * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum` 的**采样**槽，门关退 1×1 fallback。
+ *
+ * 与上面 `ensureRtgiSignalSlot` 逐字同型（同规格、同两档、同返回采样槽），差别只有名字常量。
+ * 为什么不合并成一个带参数的函数 → 接口注释那条「同值的两条契约不是同一条契约」。
+ */
+std::expected<uint32_t, Error> ensureRtgiAccumSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled) {
+	const vk::Format format = resolveRgFormat(
+		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
+	if (!enabled) {
+		// 门关 fallback：1×1，只为让 binding 52 有一枚合法描述符（shader 门位 0 不读）。
+		const std::string name{std::string{kRtgiAccumFallbackName}.c_str()};
+		auto rt = rtCache.ensure(name, vk::Extent2D{1u, 1u}, format);
+		if (!rt)
+			return std::unexpected(std::move(rt).error());
+		auto slot = rtCache.heapSlot(name);
+		if (!slot)
+			return std::unexpected(Error{ErrorCode::Unknown,
+				fmt::format("{} RT has no sample descriptor slot",
+					kRtgiAccumFallbackName)});
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("rtgi_accum fallback: 1x1 {} slot {}（rtgi.realtime 关，binding 52 的占位）",
+				kRtgiSignalFormat, *slot);
+		return *slot;
+	}
+	const std::string name{std::string{kRtgiAccumName}.c_str()};
+	// 半分辨率口径 = 与执行器逐帧装配同一个函数（resolvedRtExtent），缩放常量与 signal 共用
+	// `kRtgiSignalScale`（accum 就是同一数据产品的时域版，两条契约的**取值**必须一致，
+	// 否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"了）。
+	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	RtAttachmentSpec spec{};
+	spec.aspect = vk::ImageAspectFlagBits::eColor;
+	spec.storageImage = true;
+	spec.descriptors.push_back(RtDescriptorSpec{
+		.range = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+		.type = vk::DescriptorType::eSampledImage,
+		.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
+		.heapSlot = std::nullopt,
+	});
+	auto rt = rtCache.ensure(name, halfExtent, format, spec);
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rtCache.heapSlot(name);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("{} RT has no sample descriptor slot", kRtgiAccumName)});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi_accum (RGBA16F, 半分辨率 ×{}, 时域累积): {}x{} sample slot {} / storage slot {}",
 			kRtgiSignalScale, halfExtent.width, halfExtent.height, *slot,
 			rtCache.storageSlot(name).value_or(0u));
 	return *slot;

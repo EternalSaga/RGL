@@ -692,21 +692,26 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 
 /**
  * decorateRtgiTracePass 定义（契约见 render_graph.cppm 接口注释：锚点为什么是 light、
- * 为什么不接消费者、两条跳过条件）。
+ * 两条跳过条件）。
  *
- * 形状 = `decorateSsrPass` 的**一半**（一附件 + 一 pass，不换任何消费者的输入），差别全在
+ * 形状 = `decorateSsrPass` 的**一半**（附件 + pass，不换任何消费者的**色**输入），差别全在
  * pass 的档：`kind = compute` + 输出用 `storageImageWrite` + 声明块带 workgroup 与 sizeFrom。
- * 三条继承的纪律：
- *  ① 附件名/格式/缩放/`storageImage` 全吃 `kRtgiSignal*` 常量（单一真相源，模块侧 ensure 用
+ * 四条继承的纪律：
+ *  ① 附件名/格式/缩放/`storageImage` 全吃 `kRtgi*` 常量（单一真相源，模块侧 ensure 用
  *     同一份 ⟹ 每帧 `ensureOffscreenAttachments` 与启动期规格逐项一致，`checkSpec` 的项数对账
  *     不会报漂移——那条红线的原文在 `RgAttachmentDesc::storageImage` 声明处）；
  *  ② depth 名按 usage 反查 + 顺手把前驱 storeOp 修成 store（`borrowDepthFromPriorWriter`，
  *     本文件头部「认角色不认名字」纪律），与 ssr/velocity/taa 同款；
- *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的输入（本刀不接消费者）。
+ *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的**色**输入（只给消费者**追加**
+ *     一条 GI 输入，见下面那段）；
+ *  ④ 时域那两附件 + 两 pass（本刀新增）照 `decorateTaaPass` 的**提交形态**（`taa_out` +
+ *     `taa_hist` + `taa_commit`）而不是乒乓——"乒乓编不过"的确切机制 → `kRtgiAccumName`
+ *     那族常量的声明处注释。
  *
- * 🔴 输入序 = barrier 发射序：depth 在前、gbuffer_normal 在后。两者都是 geometry 写、
- * 本 pass 与 light 都读 ⟹ 本 pass 的声明是**幂等**的（不改变最终布局，只保证「本 pass 采样时
- * 布局已转换」这条保证来自图声明而不是「没人中途写它」的巧合——ssr_trace 那条延迟引信同因）。
+ * 🔴 输入序 = barrier 发射序：trace 侧 depth 在前、gbuffer_normal 在后；temporal 侧 depth、
+ * signal、hist（历史**排最后**，逐字照 taa pass 那条）。两者读的都是 geometry 写的 depth /
+ * G-buffer，声明是**幂等**的（不改变最终布局，只保证「本 pass 采样时布局已转换」这条保证来自
+ * 图声明而不是「没人中途写它」的巧合——ssr_trace 那条延迟引信同因）。
  */
 bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
@@ -739,6 +744,25 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 		// = 模块烘不出 shader object。附件级校验（validateAttachmentStorageImage）同时要求
 		// kind=offscreen + 具名格式，两条本处都满足。
 		.storageImage = true});
+	// ── 时域那一档的两张附件（本刀新增，与 signal 同缩放、同格式）──
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kRtgiAccumName}, .kind = RgAttachmentKind::offscreen,
+		.format = std::string{kRtgiSignalFormat},
+		.extentScale = kRtgiSignalScale,
+		// 与 signal 同档：temporal 以 storageImageWrite 写它（eGeneral），消费者与帧末 commit
+		// blit 分别以 SRO / Tsrc 读它。
+		.storageImage = true});
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kRtgiHistName}, .kind = RgAttachmentKind::offscreen,
+		.format = std::string{kRtgiSignalFormat},
+		.extentScale = kRtgiSignalScale,
+		// 🔴 **history=true 而 storageImage=false**：本帧第一手读它的是 rtgi_temporal，读的是
+		// 上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到 AllCommands/MemoryWrite，
+		// 语义见 `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass 写它」那条编译期
+		// 校验由帧末 `rtgi_commit` 满足。它**不被任何 compute 写**（写者是 blit），所以不给
+		// storage 档——给了就是多要一个 STORAGE usage + 多一枚描述符，而启动期与逐帧两侧
+		// `checkSpec` 还要逐字对齐那份多出来的规格。
+		.history = true});
 
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRtgiTracePassName}, .kind = RgPassKind::compute,
@@ -761,11 +785,37 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}});
 
-	// ── 消费者声明（实时单帧消费这一刀起，本装饰**不再"只插一条 pass"**）──────────────
-	// light / transparent 各**追加**一条 `rtgi_signal` 的 sampleRead：`rtgi.slang` 的实时分支
-	// 真的在采它（门 `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与
-	// decorateShadowPass 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
-	// 布局链自动接上：trace 写它（eGeneral）→ light 读它（ShaderReadOnly）。
+	// ── pass 二：temporal（本帧 + 上一帧累积 → accum）──
+	// 插在 trace **之后**（`lightIdx + 1`）：它读 trace 本帧刚写的 signal，布局链
+	// trace(eGeneral) → temporal(SRO) 由这两条声明的先后决定；反过来插 = 「读前置」被 compile 拒。
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + 1, RgPassDesc{
+		.name = std::string{kRtgiTemporalPassName}, .kind = RgPassKind::compute,
+		.state = std::string{kRtgiTemporalPassName},
+		// dispatch 尺寸来源 = 本 pass 自己写的 accum（不是 signal：signal 由上一条 pass 写，
+		// precheckComputeOutputs 的"sizeFrom 必须命中本 pass 的 storageImageWrite 输出"拒它）。
+		.compute = RgComputeDesc{
+			.workgroup = {8u, 8u, 1u},  // 与 rtgi_temporal.comp.slang 的 [numthreads(8,8,1)] 一致
+			.sizeFrom = std::string{kRtgiAccumName},
+		},
+		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiAccumName},
+			.usage = RgUsage::storageImageWrite}},
+		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（trace 刚写）、hist（跨帧历史
+		// 排最后，逐字照 decorateTaaPass 那条）。
+		.inputs = {
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
+				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+			RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kRtgiHistName},
+				.usage = RgUsage::sampleRead}}});
+
+	// ── 消费者声明 ────────────────────────────────────────────────────────────────
+	// light / transparent 各**追加**一条 sampleRead：`rtgi.slang` 的实时分支真的在采它（门
+	// `aoParams.z`），不声明这条输入边 = 采样时布局未转换的 VVL 错误（与 decorateShadowPass
+	// 那条「不接的话编译器不会为它生成 DSAO→ShaderReadOnly 转换」同理）。
+	// 🔴 **本刀换成 `rtgi_accum`**（上一刀是 `rtgi_signal`）：消费者要的是**时域后**的 L，而
+	// `rtgi_signal` 从此只有 temporal 一个读者。布局链随之变成
+	// temporal 写(eGeneral) → light / transparent 读(SRO) → commit blit 读(Tsrc)。
 	// 🔴 **追加在末尾，不插首位**：`sampledColorName` 取的是**首个** sampleRead 色附件，虽然它
 	//    查的是 tonemap（本 pass 不在那条链上），保持这条纪律比"今天恰好查不到"更便宜。
 	// 🔴 按 **state** 而不是 pass 名找（与 decorateShadowPass 的 `kShadowLitStates` 同一手法）：
@@ -779,9 +829,20 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	for (auto& pass : desc.passes)
 		if (std::ranges::any_of(kRtgiSignalConsumerStates,
 				[&](std::string_view s) { return pass.state == s; }))
-			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+			pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiAccumName},
 				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
 				.storeOp = RgStoreOp::store});
+
+	// ── 帧末：历史提交（accum → hist 整幅拷贝）──
+	// 放图末使本帧所有对 accum 的读（light / transparent）先于提交完成；下一帧的跨帧读由
+	// history 的帧首 barrier 建立依赖。逐字照 decorateTaaPass 的 taa_commit。两端同格式、
+	// 同半分辨率 ⟹ `recordBlitPass` 那条 1:1 拷贝（不是缩放，缩放就不是"提交历史"了）。
+	desc.passes.push_back(RgPassDesc{
+		.name = std::string{kRtgiCommitPassName}, .kind = RgPassKind::blit,
+		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiHistName},
+			.usage = RgUsage::transferWrite}},
+		.inputs = {RgPassAttachment{.attachment = std::string{kRtgiAccumName},
+			.usage = RgUsage::transferRead}}});
 	return true;
 }
 

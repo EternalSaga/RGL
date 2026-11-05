@@ -41,10 +41,11 @@
 逐像素实时 GI 的量是**接收点的入射辐照度 E**（不是出射颜色）。这正好是现在 `rtgiIrradiance`
 返回的量，所以合成公式不用改：`color += E / π · albedo · (1 − metallic)`。
 
-⚠ **第一刀 trace 的输出口径**：余弦加权 1 spp 的无偏估计量是 `E = π · mean(L)`，而 trace
-当前直接把沿射线的辐亮度 `L` 写进 `rtgi_signal`（`a=1` 表面、`a=0` 天空）。接消费者时必须
-在那一处乘 π，或者把 trace 改成写 E——**两处只能选一处**，不许两边各乘一次。这个决定留到
-「单帧消费」那一刀，与闭式判据和 GT 对岸一起定。
+⚠ **trace 的输出口径（已落地）**：余弦加权 1 spp 的无偏估计量是 `E = π · mean(L)`，trace
+直接把沿射线的辐亮度 `L` 写进 `rtgi_signal`（`a=1` 表面、`a=0` 天空）；temporal 累积的也是
+`L`；**π 的唯一乘处在消费者 `rtgi.slang::rtgiIrradiance` 的实时分支**。两处只能选一处，不许
+两边各乘一次。实测（bistro、同机位、8-bit 字节域）：删 π 时实时/探针亮度比从 0.9613 掉到
+0.8641、π 乘两次升到 1.1138——判据是**方向 + 幅度**，不是等于某个闭式因子（出图过 ACES+sRGB）。
 
 用户列的六步在「只有漫反射 GI」这个范围里这样对应：
 
@@ -69,12 +70,20 @@
 | `rtgi_upsample` | compute | 全 | 末轮颜色、depth、normal | `rtgi_diffuse`（rgba16f） | 否 |
 | `rtgi_commit` | compute | 1/2 | acc、mom、depth | `hist_acc`、`hist_mom`、`hist_depth` | **写**历史 |
 
-顺序：`geometry → ao → rtgi_trace → … → rtgi_upsample → light → transparent → … → taa → tonemap`，
-`rtgi_commit` 紧跟在 `rtgi_upsample` 之后（此时半分辨率缓冲已经没有人再读了）。
+上表是**完整设计**（含 history-fix / variance / atrous / upsample）。**2026-11-05 实际落地**
+（前两刀，门默认关）是它的一个更简起点：
 
-`light` 与 `transparent` 各加一条 `rtgi_diffuse` 的 `sampleRead` 输入；`rtgi.slang` 的
-`rtgiIrradiance` 里加一条分支（门开就返回 `rtgi_diffuse` 的采样值），**不另开第二个读取点**——
-现在 light 与 transparent 共用这一个函数，这条纪律不能破。
+| pass | 种类 | 分辨率 | 读 | 写 | 跨帧历史 |
+|---|---|---|---|---|---|
+| `rtgi_trace` | compute | 1/2 | depth、gbuffer_normal、TLAS、scene data | `rtgi_signal`（rgb=L，a=表面/天空） | 否 |
+| `rtgi_temporal` | compute | 1/2 | signal、hist、全分辨率 depth、scene TAA `prevViewProj` | `rtgi_accum`（rgb=L，a=历史长度） | 读历史 |
+| `rtgi_commit` | **blit** | 1/2 | `rtgi_accum`（transfer） | `rtgi_hist`（transfer） | **写**历史 |
+
+顺序：`geometry → ao → rtgi_trace → rtgi_temporal → light → transparent → … → tonemap → rtgi_commit`
+（commit 在图尾，所有对 `rtgi_accum` 的读都先于它）。`light` / `transparent` 的 binding 52 采
+`rtgi_accum`；`rtgi.slang::rtgiIrradiance` 的实时分支是唯一读取点，π 只在那里乘一次。
+**未落地**：history-fix（新露出像素用探针场补初值）、variance、à-trous、全分辨率引导上采样；
+`rtgi_accum` 只有一阶矩（rgb + 历史长度），方差要等下一个输出。
 
 ## 3. 和渲染图结合
 
@@ -237,6 +246,12 @@ miss 射线会跑满整条遍历；换成场景包围半径后应下降。**trac
 如果 trace 一项就超过 2 ms，先降级：四分之一分辨率、隔像素、或 0.5 spp 棋盘格；
 降级后仍要能对 GT 收敛，否则这套实时路径在当前机器上没有意义。
 
+**2026-11-05 时域第一刀实测**（同一台机器、bistro、预热 64 帧、VVL 开）：`rtgi_temporal`
+p50 **0.010 ms**、`rtgi_commit` **0.009 ms**（合计 0.019 ms）；`rtgi_trace` 0.609 ms。
+时域臂 vs GT **2.730 LSB / RMS 7.563 / corr +0.9935**（1 spp 臂是 4.223 / 11.749 / +0.9836）；
+预热后相邻帧残差 **0.3335 LSB**（修复前 4.09 = 基本没累积）；空间噪声比 rt/probe **0.996**
+（1 spp 臂 1.267）；亮度比 rt/probe **0.9659**。时域这一档对 ≤1.0 ms 的预算没有压力。
+
 ## 6. 分刀
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
@@ -252,10 +267,24 @@ miss 射线会跑满整条遍历；换成场景包围半径后应下降。**trac
    `rtgi_signal`，不接消费者。实测 **p50 0.594 ms**（640×360、59 帧、硬件 ray query、bistro）。
    残余两条：`tMax=1000` 是占位值（偏保守）；输出当前存**辐亮度 L**、不是乘过 π 的辐照度 E
    ——归一化常数留到接消费者那一刀与合成公式一起定（见 §2）。
-3. **单帧消费**：`rtgi_upsample` 写 `rtgi_diffuse`，`light` / `transparent` 采样它；门开，
-   关掉时域与去噪。量「1 spp 收敛到探针场」的偏差随帧数的曲线。
-4. **时域 + history-fix**：历史缓冲、重投影、`historyValid`、探针场先验。量拖影与游动。
-5. **variance + atrous + 联合上采样**：逐项量能量、边缘、光晕。
+3. ✅ **单帧消费（2026-11-05 已落地，门默认关）**：`light` / `transparent` 直接双线性采
+   半分辨率 `rtgi_signal`（**没有单独 upsample pass**，省掉一趟；上采样留到去噪那一刀），
+   在 `rtgi.slang` 乘 π。实测实时臂 vs GT **4.223 / 11.749 / +0.9836**，亮度比 rt/probe
+   0.9613，噪声比 1.267（1 spp 预期）。已知残余：半分辨率双线性把噪声带进交付图、trace 存
+   块左像素导致 0.5 全像素的恒定偏移、天空 `a=0` 未消费。
+4. ✅ **时域累积第一半（2026-11-05 已落地，门默认关）**：`rtgi_hist`（history）+ 当前
+   `rtgi_accum` + 帧末 blit 提交；`prevViewProj` 重投影 + 当前深度在重投影点的遮挡校验 +
+   3×3 临时夹取；`historyValid` = 帧号 + hist generation 换代。实测 vs GT **2.730 / 7.563 /
+   +0.9935**，相邻帧残差 **0.3335 LSB**，噪声比 0.996。🔴 **公式方向已纠正**：
+   `alpha = max(1/(len+1), 0.05)` 是**当前帧**权重，必须 `lerp(hist, cur, alpha)`；写成
+   `lerp(cur, hist, alpha)` 会让"历史越长越不信历史"，时域累积静默不存在（实测相邻帧残差
+   4.09 LSB，与完全不累积同量级）。**history-fix 未做**：新露出像素直接取当前帧（无偏但有
+   噪），下一刀用探针场补初值。
+5. **variance + atrous + 联合上采样（未做）**：先给 temporal 加第二阶矩输出（`rtgi_accum2` +
+   `rtgi_hist2`，形态与 hist 同）；à-trous 三轮串成 A→B→C（纯逐帧，不需要 history/commit）；
+   同一个 `rtgi_diffuse` 稳定名接消费者，之后加轮次只改装饰器内部。⚠ 加 pass 前先拆
+   `render_graph_decorate.cppm`（现 425/500）：按职责抽 `render_graph:decorate_rtgi` 接口
+   分区，先例 `:usage` / `:compute`。
 6. **翻默认**：门开成为出厂路径，重立截图锚（时域路径不承诺逐位相同，见 §3.6），
    更新 `just gates` 第五步的判据。
 

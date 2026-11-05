@@ -154,4 +154,124 @@ void RtgiRealtime::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 	++frameIndex;
 }
 
+// ── rtgi_temporal 的节点体（时域累积那一刀）─────────────────────────────────────────
+
+RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
+	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
+	vk::Extent2D renderExtent, bool enabled) : rtCache(rtCache) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与 `RtgiRealtime` 同一条构造性
+	// 保证。注意**成员初始化列表里的 `rtCache(rtCache)` 已经发生**——那是绑一个引用，
+	// 不发任何 Vulkan 调用，"零设备调用"这条判据不受影响。
+	if (!enabled)
+		return;
+	fullExtent = renderExtent;
+	// 半分辨率口径 = 与执行器逐帧装配同一个函数（三张图共用同一个缩放常量 kRtgiSignalScale，
+	// 否则 commit blit 的两端尺寸不同 = 缩放拷贝，语义就不是"提交历史"）。
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+
+	// ── ① 输入 `rtgi_signal`（trace 本帧写的）：取**采样**槽 ──
+	// 规格不在这里：走 `ensureRtgiSignalSlot`（与装配层/trace 节点体同一个函数，理由在那边）。
+	// 一次调用拿号，**不**调两次：函数本身幂等，但"调两次拿同一个号"读起来像在问两件不同的事，
+	// 而它的错误分支已经在下面那次判空里覆盖了失败形态。
+	auto signalOpt = ensureRtgiSignalSlot(this->rtCache, renderExtent, /*enabled=*/true);
+	if (!signalOpt)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
+			signalOpt.error().describe()));
+	const uint32_t signalSlot = *signalOpt;
+
+	// ── ② 输入 `rtgi_hist`（上一帧的 accum）：**默认 sampled 规格**，不给 storage ──
+	// 🔴 规格必须与执行器 `ensureOffscreenAttachments` 给「history=true 而 storageImage=false」
+	// 的附件装配的那份**逐项一致** = 老四参入口（aspect eColor + 一个全图 SAMPLED_IMAGE 项）。
+	// 这里多给一个 storageImage=true 就是多一枚描述符，`checkSpec` 的项数对账当场报漂移
+	// （那是**要的**响亮失败，但本附件根本不需要它：写者是帧末 blit，不是 compute）。
+	const std::string histName{std::string{kRtgiHistName}.c_str()};
+	const vk::Format histFormat = resolveRgFormat(
+		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
+	auto histRt = this->rtCache.ensure(histName, halfExtent, histFormat);
+	if (!histRt)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiHistName,
+			histRt.error().describe()));
+	// 构造期就把 generation 记下来：首帧的 historyValid 由 `frameIndex > 0` 挡，不靠这里，
+	// 但"记一个初值"比"记一个可选值"少一个状态（nullopt 的第一次比较要额外定义）。
+	// 指针来自上面刚成功的那次 ensure（同名同规格 ⟹ 必非空，`RtAttachment` 是 map 节点稳定指针）。
+	histGeneration = (*histRt)->generation;
+	auto histSlotOpt = this->rtCache.heapSlot(histName);
+	if (!histSlotOpt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 SAMPLED_IMAGE 槽（默认规格怎么没有采样描述符？）", kRtgiHistName));
+	const uint32_t histSlot = *histSlotOpt;
+
+	// ── ③ 输出 `rtgi_accum`：storage 槽给 g_accum，采样槽本类不用（消费者与 blit 用）──
+	auto accumSample = ensureRtgiAccumSlot(this->rtCache, renderExtent, /*enabled=*/true);
+	if (!accumSample)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiAccumName,
+			accumSample.error().describe()));
+	auto accumOpt = this->rtCache.storageSlot(std::string{kRtgiAccumName}.c_str());
+	if (!accumOpt)
+		refuseRtgiRealtime(fmt::format(
+			"{} RT 没有 STORAGE_IMAGE 槽（ensureRtgiAccumSlot 的规格 storageImage 没生效？）",
+			kRtgiAccumName));
+	accumSlot = *accumOpt;
+
+	// ── ④ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
+	// 只映射 SPV 真声明的 6 条。`import scene` 还声明了 24/27/28/29/31/32/35 等 ConstantBuffer，
+	// 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同 `RtgiRealtime` 那段，差别只在
+	// 本 shader 真引用了 30 = TAA 区，因为重投影要上一帧的 proj·view）。
+	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+		{"g_signal", HeapSlot{signalSlot}},
+		{"g_hist", HeapSlot{histSlot}},
+		{"g_depth", HeapSlot{depthSlot}},
+		{"g_accum", HeapSlot{accumSlot}},
+		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
+	};
+	shader.emplace(makeMappedCompute(device.getDevice(),
+		"generated_shaders/rtgi_temporal.comp.spv", bindings,
+		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime temporal half-res {}x{} / workgroup 8x8 / accum storage slot {}"
+			"（signal slot {} / hist slot {}；指数累积，历史 = 帧末 rtgi_commit 提交）",
+			halfExtent.width, halfExtent.height, accumSlot, signalSlot, histSlot);
+}
+
+void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D renderExtent) {
+	// 尺寸逐帧取执行器给的，理由逐字同 `RtgiRealtime::record`（构造期缓存在 resize 后就是
+	// 两个真相源）。
+	halfExtent = sizeExtent;
+	fullExtent = renderExtent;
+
+	// ── 历史换代判据（类头那条 ②）──
+	// `rtgi_hist` 的 generation 变了 = 图被重建（resize 的 extent 漂移路径），新图内容未定义
+	// ⟹ 本帧历史不可用。**只看这一帧相对上一帧的变化**，所以读完就把读数更新掉。
+	// 🔴 为什么不用"帧号 > 0 且没 resize 过"这种累计判据：`requestRetireOnDrift` 的退役→重建
+	//    路径不止 resize 一条（能力观测、动态图重装饰都可能触发），而 generation 是那条路径
+	//    **唯一**的公共后果（`Renderer::rtGenerations` 的布局重置吃的就是它，同一条事实）。
+	const auto* hist = rtCache.find(std::string{std::string{kRtgiHistName}.c_str()});
+	const uint64_t generation = hist == nullptr ? 0u : hist->generation;
+	const bool histSameImage = generation == histGeneration;
+	histGeneration = generation;
+
+	const RtgiTemporalPush push{
+		.frameIndex = frameIndex,
+		.halfW = halfExtent.width,
+		.halfH = halfExtent.height,
+		.fullW = fullExtent.width,
+		.fullH = fullExtent.height,
+		// 首帧（frameIndex 0）没有上一帧；换代帧的新图没内容。两者都让 shader 走 α = 1 的
+		// "完全取当前帧"分支 = 与不累积逐位相同（这就是为什么 shader 侧不需要第三态）。
+		.historyValid = (frameIndex > 0u && histSameImage) ? 1u : 0u,
+		.pad0 = 0u,
+		.pad1 = 0u,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	cmd.dispatch(groups[0], groups[1], groups[2]);
+	++frameIndex;
+}
+
 }  // namespace RGL

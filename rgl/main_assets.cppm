@@ -201,7 +201,7 @@ uint32_t evssmMomentsSlotOf(Resources& resources) {
 std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiSignalSlot) {
+	uint32_t rtgiAccumSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
@@ -221,7 +221,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot, directGtSlot, rtgiSignalSlot);
+			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot);
 	}
 	return gbSlots;
 }
@@ -428,7 +428,7 @@ std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimiti
 void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						 ShaderRegistry& pipelines, Resources& resources, SamplerLibrary& samplers,
 						 AssetTable& assetTable, RenderTargetCache& rtCache,
-						 uint32_t rtgiSignalSlot) {
+						 uint32_t rtgiAccumSlot) {
 	const uint32_t samplerSlot = samplers.ensureShared();
 	// Phase 11 批 11.2：阴影图槽必须在**模型条目烘焙之前**领掉（堆槽号由 ensure 时分配，
 	// 烘焙后再拿到就太晚）。与 env 槽同轴（AGENTS：环境上传 = A2 后、addModelEntry 前）。
@@ -467,7 +467,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 				assetTable.getTexture(texIds.orm[i]).heapSlot,
 				assetTable.getTexture(texIds.emissive[i]).heapSlot,
 				samplerSlot, shadowSlot, samplers.ensurePointSampler(), evssmSlot,
-				rtgiSignalSlot);
+				rtgiAccumSlot);
 			pipelines.bindToAsset(id, entryIdx);
 			// Phase 11 批 11.2：阴影 depth-only 管线条目。按 vertexSlot 去重（addShadowEntry
 			// 内部有表）——bistro 1591 个 primitive 共用约 8 个拼接块槽 → 仅 8 条目。

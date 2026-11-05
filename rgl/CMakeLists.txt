@@ -172,6 +172,11 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译）。
 # 与烘焙的差别只有：位置在图内逐帧、每像素一条射线、结果留在显存不读回。
 rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid scene)
+# 实时链时域累积（§6 刀 4 前半）：把 trace 的本帧 L 与上一帧累积结果按历史长度做指数混合。
+# DEP 只列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
+# 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
+# SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
+rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。

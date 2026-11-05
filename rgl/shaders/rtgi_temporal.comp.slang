@@ -1,0 +1,269 @@
+// rtgi_temporal.comp.slang —— 实时 RTGI 链的**时域累积**（docs/rtgi_realtime_plan.md §6 刀 4 的前半）。
+//
+// ## 这一刀只回答一个问题
+//
+// **上一帧的累积结果接进来之后，噪声降多少、有没有拖影。** 上一刀（单帧消费）的交付形态是
+// 「1 spp + 半分辨率双线性」直接进交付图，实测对 GT 均值 4.22 LSB / 相邻像素噪声 5.80 LSB，
+// 比探针臂**更噪**（1.267×）。本 pass 把它换成指数移动平均：
+//
+//   accum = lerp(hist, cur, α)，α = max(1/(历史长度+1), 0.05)   ← α 是**当前帧**的权重
+//
+// （🔴 α 的语义与 lerp 的参数序是一对红线：写成 `lerp(cur, hist, α)` 就变成"历史越长越不信
+// 历史"，时域累积静默消失。这条不是理论洁癖——本刀第一版就是照任务单那个方向写的，
+// 由相邻帧残差读数抓到，完整过程与读数 → 任务报告与 `rtgi_temporal.comp.slang` 里 α 的注释）。
+//
+// 历史 = 上一帧的 `rtgi_accum`（由帧末 `rtgi_commit` blit 提交成 `rtgi_hist`），重投影走
+// `scene.slang` 的 TAA 同一套闭式（depth → world → prevViewProj → prevUv），**不**依赖
+// `velocity` 附件（§7 第 5 条定案：velocity 只在 aa="fsr" 时存在、且装饰在 light 之后，拿不到）。
+//
+// 🔴 **本刀刻意不做的三件事**（各有下一刀的出处，别在这里"顺手补上"）：
+//  · **history-fix**：历史长度低（新露出、遮挡变化）的像素直接退回当前帧样本，不拿世界空间
+//    探针场补初值（§5 第 3 条定案：探针场只当"历史修复的先验"，而那条先验要单独一刀接，
+//    因为它引入第四个数据源，混进本刀就没法把"时域本身对不对"的读数归因出来）。
+//  · **variance / à-trous**：方差不算、空间滤波不做（§6 刀 5）。
+//  · **全分辨率上采样**：输出仍是半分辨率，消费者按 `pixel * kRtgiSignalScale` 双线性采
+//    （与上一刀同一条路径，本刀只换它读的**那张图**）。
+//
+// ## 数据产品：与 `rtgi_signal` 同轴，但 `a` 换了语义
+//
+// rgb = 时域累积后的入射**辐亮度 L**（🔴 仍然**不是**辐照度：π 的唯一乘处在消费者
+// `rtgi.slang::rtgiIrradiance`，本文件永远不许出现 π。契约原文在 `rtgi_trace.comp.slang`
+// 文件头那条 ⚠，本 pass 只是把"当前帧的 L"换成"累积后的 L"，量纲一个 bit 不动）。
+// a = **历史长度**（1 = 只有本帧样本，2 = 本帧 + 一帧历史，…，上限 64），
+// 🔴 **不是**上一刀的"表面/天空"标志——天空像素整个 texel 写 0，`a = 0` 因此同时表示
+// "无历史"（消费者不读 a，只有下一刀的 history-fix / variance 读）。
+//
+// ## 只在当前帧的半分辨率网格上算
+//
+// dispatch 尺寸来源 = 本 pass 写的 `rtgi_accum`（图侧 `compute.sizeFrom`），线程与
+// `rtgi_trace` 的输出一一对应：`px = tid.xy`、`gpix = px * 2`（取左上全像素，与 trace 的
+// 对齐口径**逐字相同**——两边若一个取左上、一个取块中心，重投影就会整体偏半个全分辨率纹素，
+// 那条口径的完整理由在 `rtgi_trace.comp.slang` 文件头「半分辨率对齐口径」）。
+//
+// ## 确定性
+//
+// 输入只有 push（frameIndex / historyValid / 尺寸）、三张纹理的内容、scene data 的矩阵。
+// 🔴 **不读时钟、不用随机设备**：时域累积是递归的，任何逐帧变化的非确定输入都会被累积放大，
+// 而"同输入逐位同"是 `just regress burst` 的能量周期读数的前提。
+//
+// ## 绑定面（避让 `scene.slang` 的 22 起整段号）
+//
+//   0 = `rtgi_signal`（trace 本帧写的半分辨率 L，SAMPLED_IMAGE）
+//   1 = `rtgi_hist`（上一帧的 accum，半分辨率，SAMPLED_IMAGE）
+//   2 = depth（全分辨率 eD32Sfloat，eDepth aspect，`Load` 直取不占 sampler）
+//   3 = `RWTexture2D<float4>` 输出 `rtgi_accum`（半分辨率 RGBA16F，STORAGE usage）
+//  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
+//  30 = `scene.slang` 的 `sceneTaa`（`readTaaPrevViewProj` 吃它的 prevViewProj）
+//
+// 🔴 **2 / 30 两枚的口径与 trace 那两枚不同**：depth 与 trace 读**同一枚**采样槽（装配层复用
+// `Resources::ensureDepthSampleSlot()`，不是第二份 view），而 TAA 区是**本 pass 独有**的消费者
+// ——`rtgi_trace` 不需要 prevViewProj，它只重建当前帧世界点。
+
+import scene;  // worldFromDepth（22）+ readTaaPrevViewProj / mulM（30）
+
+/// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
+/// 布局 = 8 个 4B 槽、零 padding。尺寸契约不在这里（slang 没有 `static_assert`），单一落点 =
+/// `rgl_reflect_compute_push` 的生成物；登记方式与理由逐字同 `rtgi_trace.comp.slang` 那段。
+struct RtgiTemporalPush
+{
+    uint  frameIndex;      // 帧号（**只进日志与调试读数**，不参与任何算式——本 pass 的样本权重
+                           //   来自历史长度而不是帧号，与 trace 的"帧号选方向"不同轴）
+    uint  halfW;           // 输出图宽 = dispatch 覆盖的像素宽（越界守卫）
+    uint  halfH;           // 输出图高
+    uint  fullW;           // 渲染网格宽（半→全纹素换算与 uv 归一化）
+    uint  fullH;           // 渲染网格高
+    uint  historyValid;    // 1 = 可以用上一帧的历史（0 = 首帧 / resize / 历史图换代）
+    uint  pad0;            // 保留（32B 布局的占位；将来接 history-fix 时这里放探针场门位）
+    uint  pad1;            // 保留
+};
+
+[[vk::binding(0, 0)]] Texture2D<float4> g_signal;
+[[vk::binding(1, 0)]] Texture2D<float4> g_hist;
+[[vk::binding(2, 0)]] Texture2D<float> g_depth;
+[[vk::binding(3, 0)]] RWTexture2D<float4> g_accum;
+
+[[vk::push_constant]] RtgiTemporalPush push;
+
+// 天空判据：逐字同 `rtgi_trace.comp.slang` 的 kFarDepth（那边 0.9999 = 没写上任何几何）。
+// 🔴 **两边必须同一个数**：trace 按它决定"这个 texel 写不写 L"，本 pass 按它决定"这个 texel
+// 有没有历史"。两个阈值不同 = 中间那条深度带里 trace 写了值而本 pass 当天空清零（或反之），
+// 症状是"某些距离的平面噪得比别处厉害"，极难归因。
+static const float kFarDepth = 0.9999;
+
+// 重投影遮挡校验的**深度容差**（相对深度，Vulkan [0,1] 非线性域）。
+// 🔴 **这不是一个调定值，是临时判据**：正确形态是**世界空间**距离 + 法向夹角（下一刀与
+// history-fix 一起做——那时本来就要把世界点与法向一起搬进来）。相对深度在远处被投影压缩，
+// 同一个 0.001 在近处约等于几厘米、在远处等于几十米，所以本条在远景会**放过**该拒的历史
+// （拖影），在近景会**误拒**该留的历史（退化成 1 spp）。读数里若看到"远景拖影"就是它。
+// 取 0.001 的理由只有两条：与 TAA 的历史裁剪盒（`taa.clip_mode`）不在一个轴上、不互相掩盖；
+// 以及 bistro 上肉眼没有整块旧 GI 残留（见任务报告的跳切读数）。
+static const float kDepthTol = 0.001;
+
+// 指数累积的**权重地板**：α = max(1/(len+1), kAlphaFloor)。没有地板时 len 会一路涨到上限、
+// 等效窗长无限 ⟹ 静态区域的方差确实趋零，但任何"历史其实已经不对"的像素（缓慢移动的遮挡、
+// 深度容差放过的那条带）会**永久**带着旧值。0.05 = 最长约 20 帧等效窗，是"够把 1 spp 的方差
+// 压下去"与"鬼影不会活过四分之一秒"之间的折中；本刀不调它（调它要配 variance 一起看）。
+static const float kAlphaFloor = 0.05;
+
+// 历史长度上限（写进 `a`）。64 而不是"无限"：a 存进 rgba16f，FP16 在 64 以上整数间隔变 1，
+// 再加就**静默不变**（比截断更坏：截断至少是有意的）。同时它给下一刀的 variance 一个明确的
+// 二阶矩样本数上界。
+static const float kMaxHistoryLen = 64.0;
+
+/// 手工双线性（4 次 `Load` + 下标钳边）。
+///
+/// 🔴 **为什么不用 `SampleLevel`**：那要一枚 `SamplerState` 绑定，而本 pass 的采样坐标是
+/// **重投影后的连续 uv**、图是**半分辨率**，双线性只是"半个像素的错开"最便宜的补法；为它多
+/// 开一枚 sampler = 多一条描述符映射与一份共享采样器的 wrap 模式依赖（`rtgi.slang` 那边
+/// 就踩过 REPEAT 绕回采到对侧的坑，见它的注释 ③）。`Load` + 显式钳边把边界行为写死在式子里。
+/// 钳到 `[0, dims-1]` 等价 CLAMP_TO_EDGE；越界只发生在屏幕边缘半个 texel 内，摊平后不可见。
+float3 bilerpHist(float2 uv)
+{
+    float2 dims;
+    g_hist.GetDimensions(dims.x, dims.y);
+    const float2 s = uv * dims - 0.5;
+    const int2 i0 = int2(floor(s));
+    const float2 f = s - float2(i0);
+    const int2 c0 = clamp(i0, int2(0, 0), max(int2(0, 0), int2(dims) - 1));
+    const int2 c1 = clamp(i0 + 1, int2(0, 0), max(int2(0, 0), int2(dims) - 1));
+    const float4 t00 = g_hist.Load(int3(c0, 0));
+    const float4 t10 = g_hist.Load(int3(c1.x, c0.y, 0));
+    const float4 t01 = g_hist.Load(int3(c0.x, c1.y, 0));
+    const float4 t11 = g_hist.Load(int3(c1, 0));
+    const float4 a = lerp(t00, t10, f.x);
+    const float4 b = lerp(t01, t11, f.x);
+    return lerp(a, b, f.y).rgb;
+}
+
+/// 历史样本的**长度**（与颜色同一次双线性会混进邻域的短历史，但颜色与长度必须来自同一组
+/// 权重，否则"长度说可信、颜色说不可信"）。这里单独再取一次中心 texel 的长度：
+/// 颜色用双线性（连续性需要），长度用**最近**（保守性需要——取邻域最大长度会把一个
+/// 刚露出的像素当成 30 帧历史用）。
+float histLen(float2 uv)
+{
+    float2 dims;
+    g_hist.GetDimensions(dims.x, dims.y);
+    const int2 p = clamp(int2(uv * dims), int2(0, 0), max(int2(0, 0), int2(dims) - 1));
+    return g_hist.Load(int3(p, 0)).a;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
+void main(uint3 tid : SV_DispatchThreadID)
+{
+    // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。**必须**早退（越界写 storage
+    // image 是内存破坏，VVL 未必抓到）。同 rtgi_trace 那条。
+    if (tid.x >= push.halfW || tid.y >= push.halfH)
+        return;
+
+    const int2 px = int2(tid.xy);
+    const int2 gpix = px * 2;  // 半分辨率 → 全分辨率左上纹素（口径与 trace 逐字同）
+    const float d = g_depth.Load(int3(gpix, 0));
+
+    // 天空：没有表面就没有"入射辐照度"这个量，也没有可累积的历史。写**全零**（含 a = 0 =
+    // "无历史"），与 trace 的天空分支同值 ⟹ 消费者采到 0、下一帧的历史也是 0，不产生
+    // "天空处累积出个非零值"的第三种状态。
+    if (d >= kFarDepth)
+    {
+        g_accum[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // 当前帧样本（trace 本帧刚写，布局链 trace(eGeneral) → 本 pass 采样已由图保证）。
+    const float4 cur = g_signal.Load(int3(px, 0));
+    // trace 的天空分支写 a = 0，而本 pass 的深度判据与它**同阈值同深度纹素**，理论上
+    // `curValid` 恒真；留着这条判据是因为两者之间还隔着"trace 是否真的跑过这个 texel"
+    // （resize 当帧 dispatch 尺寸与守卫逐帧取执行器给的那一份，见节点体的 record）。
+    const bool curValid = cur.a > 0.5;
+
+    // ── 重投影：当前帧世界点 → 上一帧的 framebuffer uv ──
+    // uv 取**所读 depth 纹素自己的中心**（`(gpix + 0.5) / full`），与 trace 重建 P 时同一个点
+    // （理由 → trace 文件头「半分辨率对齐口径」）。两侧不同点 = 历史与当前样本差半个全像素，
+    // 静止机位也会累积出方向性偏移。
+    const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
+    const float3 P = worldFromDepth(uv, d);
+    // prevViewProj = **上一帧抖动后**的 proj·view（scene data TAA 区，与 taa.frag 吃同一份）。
+    const float4 prevClip = mulM(readTaaPrevViewProj(), float4(P, 1.0));
+    const float2 prevNdc = prevClip.xy / prevClip.w;
+    // y 翻转：`worldFromDepth` 的正向是 ndc.y = 1 − uv.y·2，逆向即 uv.y = 0.5 − ndc.y·0.5。
+    // 🔴 写成 `0.5 + ndc.y*0.5` 不会报错、不会崩，只会让历史**上下颠倒**——静止机位下画面
+    //   看着仍然"收敛"（每个像素都在跟自己对齐），只有相机移动时才暴露。
+    //   变异自检 M2 的读数（`/tmp/opencode/rtgi_mutate_t.out`，WARM=32 / BURST=4）：
+    //   空间噪声 4.559 → **5.787** LSB、相邻帧残差 0.334 → **4.259** LSB，即"时域滤波整个失效、
+    //   退回 1 spp"的形态（与 M3「α 恒 1 = 完全不累积」的 5.776 / 4.322 同量级）。
+    const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+
+    // ── 遮挡校验（临时判据，见 kDepthTol 那条 🔴）──
+    bool occluded = false;
+    if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0
+        && prevClip.w > 0.0)
+    {
+        // 上一帧该点的深度，与当前深度比。取**最近纹素**（`int2()` 截断）而不是双线性：
+        // 遮挡判据要的是"那个纹素自己写的是什么"，插值会把边缘两侧的深度混成一个两边都不是的数。
+        const int2 q = clamp(int2(prevUv * float2(float(push.fullW), float(push.fullH))),
+            int2(0, 0), int2(int(push.fullW) - 1, int(push.fullH) - 1));
+        const float dPrev = g_depth.Load(int3(q, 0));
+        occluded = abs(dPrev - d) < kDepthTol;
+    }
+
+    const bool valid = curValid && push.historyValid != 0u && occluded;
+
+    // 历史长度：中心 texel 的 a（保守，见 `histLen` 的注释）。无历史时按 0 算，
+    // 于是下面 alpha = 1/(0+1) = 1 = 完全取当前帧——**与"不累积"逐位相同**，
+    // 这就是首帧/门关/遮挡三态都不需要额外分支的原因。
+    const float len = valid ? max(histLen(prevUv), 0.0) : 0.0;
+    // 🔴 **alpha = 当前帧这一票的权重**（running-average 的标准写法），不是历史的权重。
+    // 于是 len 越大 ⟹ 新样本权重越小 ⟹ 历史主导（收敛）；len = 0 ⟹ α = 1 ⟹ 只要本帧。
+    // ⚠ **这一行是本刀对任务单公式的刻意偏离**：任务单写 `lerp(cur, hist, alpha)`，而
+    //   `lerp(a,b,t) = a(1−t) + b·t`，把 α = 1/(len+1) 代进去得到的是「历史权重 1/(len+1)、
+    //   当前帧权重 len/(len+1)」——**历史越长越不信历史**，α 触到 0.05 地板后输出几乎恒等于
+    //   当前帧，时域累积不存在。
+    //   实测抓到它的方式（读数 → `/tmp/opencode/rtgi_temporal_final.out` 与
+    //   `/tmp/opencode/rtgi_mutate_t.out`）：门开臂的**相邻帧残差 4.09 LSB**，与"完全不累积"
+    //   的形态同量级（M3 把 α 恒置 1 量到 4.32 LSB）；而把 α 恒置 1 换成"只取历史"那一端时残差
+    //   掉到 0.10 LSB（画面冻住）⟹ 真值被两头夹住，方向是反的，不是历史没接上。
+    //   🔴 **反证 `historyValid` 在场**：若它是 0，α 就恒为 1、输出恒等于当前帧，残差必然是
+    //   M3 那个量级；实测 0.333 LSB ⟹ 它从第 1 帧起就是 1（这条判据因此不需要单独的运行期日志，
+    //   残差读数就是它的机器证据）。
+    //   修正 = **交换 lerp 两端**，α 的定义与地板都不动。
+    const float alpha = valid ? max(1.0 / (len + 1.0), kAlphaFloor) : 1.0;
+
+    float3 outRgb = cur.rgb;
+    if (valid)
+    {
+        float3 h = bilerpHist(prevUv);
+        // ── 临时夹取（history-fix 之前的替代品）───────────────────────────────
+        // 用**当前帧** signal 的 3×3 邻域 min/max 把历史夹住：历史值若落在当前帧邻域之外，
+        // 说明它要么来自被遮挡的几何、要么来自重投影错位，两种都不该继续累积。
+        // 🔴 这是**临时**的：它只防"大范围鬼影"（整块旧 GI 留在屏幕上），不防小范围的能量偏差，
+        // 而且夹取半径 = 邻域半径，半分辨率下就是 3 个半 texel ≈ 1.5 个全像素，对低频 GI 够用。
+        // 正确形态是下一刀的 variance（按逐像素二阶矩给置信区间）+ history-fix（新露出像素
+        // 拿探针场补初值而不是硬夹），届时本段整体删除。
+        // 只统计**有效**邻域（a > 0.5）：天空 texel 的 rgb 是 0，混进 min 会把整块夹到 0，
+        // 症状 = 天空边界一圈 GI 消失。一个都不有效时（curValid 已假，valid 必假）不进这里。
+        float3 lo = float3(1e30, 1e30, 1e30);
+        float3 hi = float3(-1e30, -1e30, -1e30);
+        bool anyValid = false;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                const int2 n = clamp(px + int2(dx, dy), int2(0, 0),
+                    int2(int(push.halfW) - 1, int(push.halfH) - 1));
+                const float4 s = g_signal.Load(int3(n, 0));
+                if (s.a <= 0.5)
+                    continue;
+                lo = min(lo, s.rgb);
+                hi = max(hi, s.rgb);
+                anyValid = true;
+            }
+        if (anyValid)
+            h = clamp(h, lo, hi);
+        // 🔴 参数序 = lerp(**历史**, 当前帧, α)，α 是当前帧权重（见上面那条偏离）。
+        outRgb = lerp(h, cur.rgb, alpha);
+    }
+
+    // 长度：有效时 = 上一帧长度 + 1（截到 kMaxHistoryLen），无效时 = 1（"只有本帧样本"）。
+    // 天空分支在上面已写全零，不会走到这里。
+    const float outLen = valid ? min(len + 1.0, kMaxHistoryLen) : 1.0;
+    g_accum[tid.xy] = float4(outRgb, outLen);
+}

@@ -2118,16 +2118,18 @@ size_t inputIndexOf(const RgPassDesc& p, std::string_view name) {
 
 }  // namespace
 
-TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_signal，"
+TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_accum，"
 	"transparent 缺席时只接 light，整图可编译") {
-	// 本用例钉的是「实时单帧消费」这一刀在**图侧**的全部承诺。为什么值得单独钉：这三条
+	// 本用例钉的是「实时 GI 消费」这条链在**图侧**的全部承诺。为什么值得单独钉：这三条
 	// 失效形态在真机上都不炸——
 	//  ① 忘了给 transparent 接边 → bistro 出厂 0 个 BLEND 图元 ⟹ 那条 pass 一帧都不画 ⟹
 	//     VVL 与画面双双无异常，只有换成带玻璃的场景才暴露（「门关假绿」的同族：门开但没人）；
-	//  ② 把 rtgi_signal 插到 inputs **首位** → `sampledColorName` 取「首个 sampleRead 色附件」，
+	//  ② 把 GI 附件插到 inputs **首位** → `sampledColorName` 取「首个 sampleRead 色附件」，
 	//     下游 taa / velocity / highlight 三个装饰器会把它认成场景色 ⟹ 整条消费者链挪位；
 	//  ③ 忘了声明这条边 → 采样时布局未转换，真机 VVL 报（这条最响，也最容易被"门关逐位不变"
 	//     的四枚锚掩护过去——锚全在门关上跑，门开路径结构性失明，正是 rtgi-gate-on 补的洞）。
+	// 🔴 时域那一刀起，消费者读的是 **`rtgi_accum`**（时域累积后），`rtgi_signal` 只被 temporal
+	//    读。本用例同时钉住"消费者不再读 signal"——只查"读 accum"的话，两条边都在也过。
 	auto d = deferredRenderGraphDesc();
 	const size_t lightBefore = passIndexOf(d, "light");
 	const size_t transBefore = passIndexOf(d, "transparent");
@@ -2135,15 +2137,15 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	REQUIRE(transBefore != d.passes.size());
 	// 装饰**前**的两个消费者的输入清单（按值抄一份，装饰后逐条对回）——"末尾追加"的真正含义
 	// 不是"下标 > 0"，而是**既有输入的附件名/角色一个不少、次序一个不动**。
-	// ⚠ 别把它写成 `inputs[0] != rtgi_signal`：内建图的 transparent 装饰前**没有输入**
-	//   （阴影边是 decorateShadowPass 加的，本用例不跑它），追加后 rtgi_signal 恰好就是
+	// ⚠ 别把它写成 `inputs[0] != rtgi_accum`：内建图的 transparent 装饰前**没有输入**
+	//   （阴影边是 decorateShadowPass 加的，本用例不跑它），追加后 rtgi_accum 恰好就是
 	//   inputs[0]——那条断言会在正确的实现上红（本用例的第一版就是这么错的）。
 	const auto lightInputsBefore = d.passes[lightBefore].inputs;
 	const auto transInputsBefore = d.passes[transBefore].inputs;
 
 	REQUIRE(decorateRtgiTracePass(d));
 
-	// ── 附件形状（单一真相源 = kRtgiSignal* 三枚常量，装饰器不写第二份字面量）──
+	// ── 附件形状（单一真相源 = kRtgi* 常量，装饰器不写第二份字面量）──
 	const auto att = std::ranges::find(d.attachments, std::string{kRtgiSignalName},
 		&RgAttachmentDesc::name);
 	REQUIRE(att != d.attachments.end());
@@ -2151,19 +2153,50 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	CHECK(att->format == std::string{kRtgiSignalFormat});
 	CHECK(att->extentScale == kRtgiSignalScale);
 	CHECK(att->storageImage == true);  // 不给这枚位 → storage view 非法、storageSlot 恒 nullopt
+	CHECK_FALSE(att->history);         // signal 是本帧信号，不是跨帧历史
+	// accum：与 signal 同格式同缩放同 storage 档（它就是"同一数据产品的时域版"）。
+	const auto accum = std::ranges::find(d.attachments, std::string{kRtgiAccumName},
+		&RgAttachmentDesc::name);
+	REQUIRE(accum != d.attachments.end());
+	CHECK(accum->format == att->format);
+	CHECK(accum->extentScale == kRtgiSignalScale);
+	CHECK(accum->storageImage == true);
+	CHECK_FALSE(accum->history);
+	// hist：同格式同缩放，但 **history=true 而 storageImage=false**——写者是帧末 blit 不是
+	// compute。变异红线：把 storageImage 也设成 true → 本条红（症状 = 启动期与逐帧两份规格
+	// 的 `checkSpec` 项数对账报漂移，而这里先红，毫秒级）。
+	const auto hist = std::ranges::find(d.attachments, std::string{kRtgiHistName},
+		&RgAttachmentDesc::name);
+	REQUIRE(hist != d.attachments.end());
+	CHECK(hist->format == att->format);
+	CHECK(hist->extentScale == kRtgiSignalScale);
+	CHECK(hist->history == true);
+	CHECK_FALSE(hist->storageImage);
 
-	// ── pass 序：trace 在 light 之前、light 在 transparent 之前（消费者必须在生产者之后）──
+	// ── pass 序：trace → temporal → light → transparent → … → commit ──
+	// 三条先后各有判据，缺一条就是"读未写"的编译期拒或历史提交读到本帧刚改的 accum。
 	const size_t traceIdx = passIndexOf(d, kRtgiTracePassName);
+	const size_t temporalIdx = passIndexOf(d, kRtgiTemporalPassName);
+	const size_t commitIdx = passIndexOf(d, kRtgiCommitPassName);
 	const size_t lightIdx = passIndexOf(d, "light");
 	const size_t transIdx = passIndexOf(d, "transparent");
 	REQUIRE(traceIdx != d.passes.size());
-	CHECK(traceIdx < lightIdx);
-	CHECK(lightIdx < transIdx);
+	REQUIRE(temporalIdx != d.passes.size());
+	REQUIRE(commitIdx != d.passes.size());
+	CHECK(traceIdx < temporalIdx);      // temporal 读 trace 本帧写的 signal
+	CHECK(temporalIdx < lightIdx);      // light 读 temporal 本帧写的 accum
+	CHECK(lightIdx < transIdx);         // 消费者必须在生产者之后
+	CHECK(transIdx < commitIdx);        // 提交在图末：本帧所有 accum 读先于拷贝
 	CHECK(d.passes[traceIdx].kind == RgPassKind::compute);
+	CHECK(d.passes[temporalIdx].kind == RgPassKind::compute);
+	CHECK(d.passes[commitIdx].kind == RgPassKind::blit);
+	// temporal 的 sizeFrom 必须命中**它自己**的 storageImageWrite 输出（写的是 accum 不是
+	// signal）——precheckComputeOutputs 的第二条规则，指错附件这里就红。
+	CHECK(d.passes[temporalIdx].compute.sizeFrom == std::string{kRtgiAccumName});
 
-	// ── 两个消费者各**恰好多一条** rtgi_signal 输入，且**追加在末尾**（既有输入原样在前）──
+	// ── 两个消费者各**恰好多一条** rtgi_accum 输入，且**追加在末尾**（既有输入原样在前）──
 	// 变异红线：把 push_back 改成 insert(begin()) → 下面"前 before 条逐条相同"当场红
-	// （症状 = 下游 taa / velocity / highlight 装饰把 rtgi_signal 认成场景色，整条链挪位）。
+	// （症状 = 下游 taa / velocity / highlight 装饰把 rtgi_accum 认成场景色，整条链挪位）。
 	for (const auto& [idx, old] : {std::pair{lightIdx, lightInputsBefore},
 		                            std::pair{transIdx, transInputsBefore}}) {
 		const auto& p = d.passes[idx];
@@ -2172,11 +2205,15 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 			CHECK(p.inputs[i].attachment == old[i].attachment);
 			CHECK(p.inputs[i].usage == old[i].usage);
 		}
-		const size_t at = inputIndexOf(p, std::string{kRtgiSignalName});
+		const size_t at = inputIndexOf(p, std::string{kRtgiAccumName});
 		CHECK(at == old.size());  // 末尾（= 既有输入全部在前）
 		CHECK(p.inputs[at].usage == RgUsage::sampleRead);
+		// 🔴 消费者**不再**读 signal（上一刀的那条边被本刀换掉，不是新增一条）。
+		CHECK(inputIndexOf(p, std::string{kRtgiSignalName}) == static_cast<size_t>(-1));
 	}
-	// 整图可编译 = 「读先于写」与布局链自洽（trace 的 eGeneral 写 → 两个消费者的 SRO 读）。
+	// 整图可编译 = 「读先于写」与布局链自洽（temporal 的 eGeneral 写 → 两个消费者的 SRO 读
+	// → commit 的 Tsrc 读），而 `rtgi_hist` 的 history 豁免与"必须被写"两条也同时被验到
+	// （删掉 commit blit → expectCompileFail 那条历史规则红，见下面的反向段）。
 	expectCompileOk(d);
 
 	// ── transparent 缺席（自定义图没画透明段）：light 仍接，装饰**不算失败** ──
@@ -2188,7 +2225,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
 	REQUIRE(decorateRtgiTracePass(d2));
 	const size_t light2 = passIndexOf(d2, "light");
-	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiSignalName})
+	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiAccumName})
 		== d2.passes[light2].inputs.size() - 1);
 	expectCompileOk(d2);
 
@@ -2197,12 +2234,39 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	// 「门关的图与今天的出厂图逐字相同」在单测这一层的对应物——四枚截图锚量的是像素，
 	// 这一条量的是图声明，两者独立。
 	auto d3 = deferredRenderGraphDesc();
-	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "light")], std::string{kRtgiSignalName})
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "light")], std::string{kRtgiAccumName})
 		== static_cast<size_t>(-1));
-	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "transparent")], std::string{kRtgiSignalName})
+	CHECK(inputIndexOf(d3.passes[passIndexOf(d3, "transparent")], std::string{kRtgiAccumName})
 		== static_cast<size_t>(-1));
-	CHECK(std::ranges::find(d3.attachments, std::string{kRtgiSignalName},
-		&RgAttachmentDesc::name) == d3.attachments.end());
+	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiHistName})
+		CHECK(std::ranges::find(d3.attachments, std::string{name},
+			&RgAttachmentDesc::name) == d3.attachments.end());
+	for (const auto name : {kRtgiTracePassName, kRtgiTemporalPassName, kRtgiCommitPassName})
+		CHECK(passIndexOf(d3, name) == d3.passes.size());
+}
+
+TEST_CASE("rtgi 历史附件的**阳性**判据：删掉帧末 rtgi_commit → compile 硬失败且点名历史规则") {
+	// 这条是变异自检「把 commit blit 删掉」的常驻化。为什么必须常驻而不是"做一次就扔"：
+	// `rtgi_hist` 声明了 history=true，而图对它的唯一约束就是「帧内必须至少有一个 pass 写它」
+	// （`render_graph_impl` 的第⑤步）。删掉 blit 后**其余一切照编得过**——temporal 照采、
+	// 消费者照吃、画面照动，只是历史永远是未初始化内容。那正是本项目反复登记的
+	// 「看起来已完工的半吊子」，而四枚截图锚在门关态对它结构性失明。
+	auto d = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(d));
+	const size_t commitIdx = passIndexOf(d, kRtgiCommitPassName);
+	REQUIRE(commitIdx != d.passes.size());
+	d.passes.erase(d.passes.begin() + static_cast<long>(commitIdx));
+	// 断言**两条**子串：一条点名附件名（带单引号，本文件 `expectCompileFailNaming` 那条纪律）、
+	// 一条点名"never written"。只断失败会把「references unknown attachment」之类的别的错误
+	// 读成过（断言要能区分正确的拒绝与碰巧的拒绝）。
+	const auto r = compileRenderGraph(d);
+	INFO(errOf(r));
+	CHECK_FALSE(r.has_value());
+	if (r.has_value())
+		return;
+	const std::string& msg = r.error().message;
+	CHECK(msg.find("'" + std::string{kRtgiHistName} + "'") != std::string::npos);
+	CHECK(msg.find("never written") != std::string::npos);
 }
 
 TEST_CASE("债-129 S3-A 新契约（taa）：缺 depth 照插，compile 硬失败且消息点名 'depth'；补齐则成功") {

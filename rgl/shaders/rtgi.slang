@@ -32,29 +32,36 @@
 // 的算式与抽样次序一个 bit 不动（四枚截图锚 + 门开逐位锚钉住）。分支形态照 `readRtgiDirectGt`
 // 先例（运行时 flag，源码差异不触碰既有算式的浮点序）。
 //
-// ## 实时单帧消费分支（本刀，门 `rtgi.realtime` → scene data `aoParams.z`）
+// ## 实时消费分支（门 `rtgi.realtime` → scene data `aoParams.z`）
 //
-// 门位 1 ⟹ `rtgiIrradiance` **最前面**改采 `rtgi_signal`（binding 52，半分辨率 1 spp 的
-// **辐亮度 L**），返回 `π · L`。三条必须记住的口径：
+// 门位 1 ⟹ `rtgiIrradiance` **最前面**改采 `rtgi_accum`（binding 52，半分辨率**时域累积后**的
+// **辐亮度 L**），返回 `π · L`。四条必须记住的口径：
 //
 //  ① 🔴 **π 的唯一乘处就在本文件这一行**（`return 3.14159265 * L`）。生产者
-//     `rtgi_trace.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给本刀的），因为
+//     `rtgi_trace.comp.slang` 刻意写 L 而不是 E（它的文件头那条 ⚠ 就是留给消费那一刀的），因为
 //     余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于**合成公式**
 //     （`color += E/π·albedo·(1−metallic)`）。线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍；
 //     🔴 但**别把这条推成「截图亮度比会等于 π」**——出图要过 ACES + sRGB 的压缩曲线，实测
 //     （bistro、同机位同帧、8-bit 字节域 Rec.709 luma 均值比）：正确 = **0.9613**，删掉 π =
 //     **0.8641**，π 乘两次 = **1.1138**。所以判据是**方向 + 幅度**（比值明显离开 1），不是
-//     "比值等于某个闭式因子"。出处 = 本刀的三臂变异自检（一次性脚本，未沉淀成常驻量具）。
+//     "比值等于某个闭式因子"。出处 = 单帧消费那一刀的三臂变异自检（一次性脚本，未沉淀成常驻量具）。
+//     ⚠ **时域那一刀不改这条**：`rtgi_temporal` 做的是 `lerp(cur, hist, α)`，两端都是 L，
+//     输出仍是 L（线性组合不引入常数因子），π 照旧只在本行乘。判据 = temporal 臂 / 探针臂的
+//     亮度比仍 ≈ 1（读数 → 任务报告）。
 //  ② 实时分支在 `g.grid.x < 0.5` 早退**之前**——实时路径不依赖体网格（烘焙没成功也能跑）。
 //     它与体网格/表面探针两条是**三选一**的 GI 来源，不是叠加。
-//  ③ 采样要 `pixel`（SV_Position）：`rtgi_signal` 是**屏幕空间**半分辨率图，与探针那种
+//  ③ 采样要 `pixel`（SV_Position）：`rtgi_accum` 是**屏幕空间**半分辨率图，与探针那种
 //     「世界位置查表」不同轴，所以 `rtgiIrradiance` / `rtgiDiffuse` 的签名多一枚屏幕坐标。
 //     门关路径不读它 ⟹ 算式与浮点序一个 bit 不动（同上面那条红线）。
+//  ④ 🔴 **本分支只读 `.rgb`**，而 `rtgi_accum.a` 装的是**历史长度**（不是上一刀 `rtgi_signal`
+//     的"表面/天空"标志）。读它的是下一刀的 history-fix 与 variance，不是这里。天空像素整个
+//     texel 写 0（含 a = 0），所以本分支在天空处采到 0，与上一刀同值。
 //
-// 已知代价（本刀不修，见 §6 刀 4/5）：半分辨率双线性 = GI 糊半个像素块、1 spp = 逐像素噪；
-// 天空 texel 的 a=0 有效性标志**没被消费**（本刀直接采 rgb，天空处采到的是 trace 写的 0）；
-// 半 texel 的存储点与名义网格差 0.5 个全分辨率纹素（trace 取左上纹素，理由见
-// `rtgi_trace.comp.slang` 文件头，偏移的量化在 `rtgiIrradiance` 实时分支的注释 ②）。
+// 已知代价（本刀不修，见 §6 刀 4 后半/刀 5）：半分辨率双线性 = GI 糊半个像素块；重投影的遮挡
+// 判据是**相对深度阈值**（远景放过、近景误读，见 `rtgi_temporal.comp.slang` 的 kDepthTol）；
+// 跳切（传送相机）不改 generation ⟹ 靠逐像素深度判据拒，头几帧仍有旧 GI；全分辨率引导上采样
+// 与 à-trous 去噪未做。半 texel 的存储点与名义网格差 0.5 个全分辨率纹素（trace 取左上纹素，
+// 理由见 `rtgi_trace.comp.slang` 文件头，偏移的量化在 `rtgiIrradiance` 实时分支的注释 ②）。
 //
 // 后续阅读依赖：`scene.slang` 的 `RtgiParamsBlock`（binding 35，含 surfaceParams）+
 // `sh9Irradiance`（与全局天空 IBL 同一个求值式）+ `rtgi_surface_probe.slang`（消费端四张
@@ -87,25 +94,29 @@ import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / F
 [[vk::binding(50, 0)]] StructuredBuffer<RtgiSurfaceGridMeta> rtgiSurfaceMeta;
 [[vk::binding(51, 0)]] RWStructuredBuffer<RtgiSurfaceFallbackStat> rtgiSurfaceFallback;
 
-// ── 实时 RTGI 的 `rtgi_signal`（本刀；binding 52，**SAMPLED_IMAGE** 槽）──
-// 生产者 = `rtgi_trace.comp`（storage image 写，eGeneral），消费者 = 本文件的实时分支
+// ── 实时 RTGI 的 `rtgi_accum`（binding 52，**SAMPLED_IMAGE** 槽）──
+// 生产者 = `rtgi_temporal.comp`（storage image 写，eGeneral），消费者 = 本文件的实时分支
 // （ShaderReadOnly）。同一张图的两个 view 由 `RenderTargetCache` 的一条规格同时给出
 // （storageImage=true 自动追加 storage 项 + 显式给一个全图 sampled 项），两枚描述符指向
-// 同一张图 ⟹ 采样侧拿到的就是 trace 刚写的那份内容。
-// 🔴 **恒绑定 —— 但"必须"与"不必须"各在哪一半，本刀两条变异分别钉死**：
+// 同一张图 ⟹ 采样侧拿到的就是 temporal 刚写的那份内容。
+// 🔴 **本刀起它指向 `rtgi_accum`（时域累积后的 L），不再是 `rtgi_signal`（trace 的本帧裸
+// 信号）**。数据产品的三个属性一个都没变：半分辨率、rgba16f、rgb = 辐亮度 L，所以下面
+// 那条 π 的契约与 `pixel*scale` 的换算逐字不动（`a` 换了语义 = 历史长度，而本分支只读 .rgb）。
+// 🔴 **恒绑定 —— 但"必须"与"不必须"各在哪一半，两条变异分别钉死（上一刀做的，结论跟着
+// 这张图挪过来）**：
 //  · **mapping 必须存在**：删掉条目的 binding 52 mapping ⟹ 启动期 `vkCreateShadersEXT` 直接失败
 //    `VUID-VkShaderCreateInfoEXT-flags-11292`（"no mapping for [Set 0, Binding 52, variable
-//    rtgiSignalTexture]"）。这是**创建期**硬约束、与门位无关——它看的是 SPV 的资源接口，
+//    rtgiAccumTexture]"）。这是**创建期**硬约束、与门位无关——它看的是 SPV 的资源接口，
 //    不看运行时走没走那条分支（与 36..45 / 48..51 同一条纪律的真正依据）。
 //  · **内容不被观测**（门关时）：把门关 fallback 换成 0 号槽、甚至换成**越界**槽号，出厂锚
 //    逐位不变、零 VVL。门位 0 ⟹ 一次采样都不发 ⟹ 那枚描述符根本没被读。
 //  ⟹ 1×1 fallback 买的**不是**"防 VVL 红"（防红的是 mapping 本身），而是"这枚必须存在的
 //     mapping 有个语义明确、尺寸已知、永不悬空的归属"，而不是悄悄指向某个不相关的资源——
 //     后者在门开/门关切换、或将来有人无条件读它时会静默出错（画面错而不响）。
-// 门关时它指向一枚 **1×1** 的 `rtgi_signal_fallback`（`ensureRtgiSignalSlot` 的关档分支）。
+// 门关时它指向一枚 **1×1** 的 `rtgi_accum_fallback`（`ensureRtgiAccumSlot` 的关档分支）。
 // 槽号由装配层经 `addModelEntry` / `addLightEntry` 烘进条目（mapping 烘后不能换槽）。
 // 采样器复用 binding 45 的共享 LINEAR sampler（半→全的上采样就是双线性，本刀不做引导滤波）。
-[[vk::binding(52, 0)]] Texture2D<float4> rtgiSignalTexture;
+[[vk::binding(52, 0)]] Texture2D<float4> rtgiAccumTexture;
 
 /// 表面探针消费门（scene data `surfaceParams.x`，读取面只此一份，`readRtgiDirectGt` 同风格）：
 /// > 0.5 ⟹ `rtgiIrradiance` 先走「表面探针 + 最近 K 查找」。CPU 侧真值 =
@@ -116,20 +127,24 @@ float readRtgiSurfaceEnabled()
     return readRtgiParams().surfaceParams.x;
 }
 
-/// 实时单帧消费门（scene data `aoParams.z`，读取面只此一份，`readRtgiDirectGt` 同风格）：
-/// > 0.5 ⟹ `rtgiIrradiance` 改采 `rtgi_signal`（binding 52）。CPU 侧真值 = **图事实**
+/// 实时消费门（scene data `aoParams.z`，读取面只此一份，`readRtgiDirectGt` 同风格）：
+/// > 0.5 ⟹ `rtgiIrradiance` 改采 `rtgi_accum`（binding 52）。CPU 侧真值 = **图事实**
 /// `CompiledGraphResult::rtgiTraceDecorated`（不是配置意图 `rtgi.realtime`——装饰没落图而
 /// shader 去采一张没人写的图 = 黑 GI 无声），装配层把它灌进 `RtgiGridTuning::realtimeConsume`
 /// → `fillRtgiParams` → 本位。
+/// ⚠ 名字里的 "Realtime" 指的是**整条实时链**（trace + temporal），不是"只采单帧信号"——
+/// 本刀把那条链的产物从 `rtgi_signal` 换成 `rtgi_accum`，门位与读取面一个都没动（改名要动
+/// scene data 的契约字段与反射生成物，收益只是措辞，代价是一条布局面）。
 float readRtgiRealtime()
 {
     return readRtgiParams().aoParams.z;
 }
 
 /// 半 → 全分辨率的 uv 换算常数（scene data `aoParams.w` = CPU 的 `kRtgiSignalScale`）。
-/// 🔴 **不在这里写死 0.5**：那个数是 `rtgi_signal` 的附件缩放（`render_graph.cppm` 的
-/// `kRtgiSignalScale`，装饰器建图与装配层领槽都吃它），shader 抄一份 = 第二个真相源，将来
-/// 实时 GI 单独降档到四分之一（`docs/rtgi_realtime_plan.md` §5）时只改 CPU 一处会静默错位。
+/// 🔴 **不在这里写死 0.5**：那个数是实时链那**三张**半分辨率图共同的附件缩放（
+/// `render_graph.cppm` 的 `kRtgiSignalScale`，signal / accum / hist 共用，装饰器建图与装配层
+/// 领槽都吃它），shader 抄一份 = 第二个真相源，将来实时 GI 单独降档到四分之一
+/// （`docs/rtgi_realtime_plan.md` §5）时只改 CPU 一处会静默错位。
 float readRtgiRealtimeScale()
 {
     return readRtgiParams().aoParams.w;
@@ -226,9 +241,10 @@ bool rtgiSurfaceIrradiance(float3 P, float3 N, out float3 E)
  */
 float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
 {
-    // 实时单帧消费（门 `readRtgiRealtime`，默认关）。四条口径：
-    //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。trace 存的是辐亮度 L，余弦加权 1 spp 的无偏
-    //     辐照度估计 E = π·mean(L)；`rtgiDiffuse` 随后除回 π，净效果 = L·albedo·(1−metallic)。
+    // 实时消费（门 `readRtgiRealtime`，默认关；采的是 `rtgi_accum` = 时域累积后的 L）。四条口径：
+    //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。链上两个生产者（`rtgi_trace` 写本帧 L、
+    //     `rtgi_temporal` 写累积后的 L）存的都是辐亮度 L，余弦加权 1 spp 的无偏辐照度估计
+    //     E = π·mean(L)；`rtgiDiffuse` 随后除回 π，净效果 = L·albedo·(1−metallic)。
     //     线性域里两边各乘一次 = 亮 π 倍、都不乘 = 暗 π 倍 ⟹ 判据 = 三臂的「实时臂/探针臂
     //     亮度比」离开 1；⚠ 别按 π 倍读，出图过 ACES+sRGB，实测删 π = 0.8641、乘两次 = 1.1138。
     //  ② uv 公式 = **半分辨率网格的名义对齐**：`pixel` 是 SV_Position（像素中心 = 整数下标 + 0.5），
@@ -249,9 +265,9 @@ float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
     if (readRtgiRealtime() > 0.5)
     {
         float2 dims;
-        rtgiSignalTexture.GetDimensions(dims.x, dims.y);
+        rtgiAccumTexture.GetDimensions(dims.x, dims.y);
         const float2 uv = saturate((pixel * readRtgiRealtimeScale() + 0.5) / dims);
-        const float3 L = rtgiSignalTexture.SampleLevel(rtgiGridSampler, uv, 0.0).rgb;
+        const float3 L = rtgiAccumTexture.SampleLevel(rtgiGridSampler, uv, 0.0).rgb;
         return 3.14159265 * L;   // E = π·mean(L)（余弦加权 1 spp 的无偏估计）
     }
     const RtgiParamsBlock g = readRtgiParams();

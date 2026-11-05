@@ -521,19 +521,24 @@ TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒�
 // 组 5：compute state 词表与 StateKit 词表**分表**（红线：不并表）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kComputePassStates 独立于 kAllPassStates：rtgi_trace 在 compute 档、不在 StateKit 档") {
-	// 正向：compute 档认 rtgi_trace。
+TEST_CASE("kComputePassStates 独立于 kAllPassStates：两条 rtgi state 在 compute 档、不在 StateKit 档") {
+	// 正向：compute 档认两条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
+	// 表从 1 枚长到 2 枚**不改变**分表判据，只证明这张表真的会长）。
 	CHECK(isComputePassState("rtgi_trace"));
+	CHECK(isComputePassState("rtgi_temporal"));
 	// 反向半边：图形档的名字不是 compute 档的（并表 = 让 draw pass 拿 compute state 蒙混）。
 	CHECK_FALSE(isComputePassState("light"));
 	CHECK_FALSE(isComputePassState("opaque"));
 	CHECK_FALSE(isComputePassState(""));
-	// 🔴 分表判据（变异 M11 的靶子）：rtgi_trace **不在** StateKit 绑定的 kAllPassStates 里
+	// 🔴 分表判据（变异 M11 的靶子）：两条 rtgi state **都不在** StateKit 绑定的 kAllPassStates 里
 	// ——并进那张表会绑架 StateKit::stateNamesCoverAll 的 static_assert，逼着给 compute 造
 	// 一堆无用的图形动态状态（pass_vocabulary 注释块的原话）。
 	CHECK_FALSE(isKnownStateName("rtgi_trace"));
 	CHECK_FALSE(isMeshPassState("rtgi_trace"));
 	CHECK_FALSE(isFullscreenPassState("rtgi_trace"));
+	CHECK_FALSE(isKnownStateName("rtgi_temporal"));
+	CHECK_FALSE(isMeshPassState("rtgi_temporal"));
+	CHECK_FALSE(isFullscreenPassState("rtgi_temporal"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

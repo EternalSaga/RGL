@@ -844,8 +844,10 @@ export struct RuntimeConfig {
 	 * 在 `shaders/light.frag.slang` 的 IZB_CONSUME 注释。
 	 * ⚠ 门关**不是零新分配**：binding 52 恒声明 ⟹ shader object 创建期恒要一枚 mapping（实测
 	 * 删掉 = 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292`），故门关领一枚 1×1
-	 * `rtgi_signal_fallback`（`ensureRtgiSignalSlot` 的关档分支）。这是刻意接受的代价，
+	 * `rtgi_accum_fallback`（`ensureRtgiAccumSlot` 的关档分支）。这是刻意接受的代价，
 	 * 换取「shader 里只有一条 GI 读取路径、门位 0 一次都不读」而不是两份声明。
+	 * ⚠ 时域那一刀起 binding 52 的归属从 `rtgi_signal` 换成 `rtgi_accum`（消费者读的是
+	 *   时域累积后的 L），本条代价**没有变大也没有换性质**，只是那张 1×1 占位图换了名字。
 	 * ⚠ 也别把它读成"VVL 会校验 fallback 指向哪"——实测门关下换成 0 号槽、越界槽号都逐位不变、
 	 * 零 VVL。被强制的是 **mapping 存在**，不是**槽的内容**。
 	 *

@@ -569,9 +569,14 @@ export inline constexpr float kRtgiSignalScale = 0.5f;
  * `rtgi_signal` 的**门关 fallback** 图名（1×1 `rgba16_sfloat`，默认 sampled 规格）。
  *
  * 存在的理由 = `rtgi.slang` 的 binding 52 **恒声明**，而 shader object 创建期要求「SPV 资源
- * 接口里每一枚带 DescriptorSet/Binding 装饰的变量都有 mapping」——本刀实测：删掉 mapping ⟹
- * 启动期 `vkCreateShadersEXT` 报 `VUID-VkShaderCreateInfoEXT-flags-11292`。所以门关也必须
- * 交出一枚槽号。
+ * 接口里每一枚带 DescriptorSet/Binding 装饰的变量都有 mapping」——单帧消费那一刀实测：删掉
+ * mapping ⟹ 启动期 `vkCreateShadersEXT` 报 `VUID-VkShaderCreateInfoEXT-flags-11292`。所以门关
+ * 也必须交出一枚槽号。
+ *
+ * 🔴 **时域那一刀起本占位图已无调用方**：binding 52 改指 `rtgi_accum`，那份"必须存在的
+ * mapping"的归属换由 `kRtgiAccumFallbackName` 交付，而 `ensureRtgiSignalSlot` 的两个现存调用方
+ * （两个节点体）在门关时首行早退 ⟹ 本名字只剩那条关档分支在用，而分支进不去。收它的动作与
+ * 判据写在 `ensureRtgiSignalSlot` 的接口注释里（**别把它当"以防万一"的防线留着**）。
  *
  * ⚠ **但它的"内容"在门关时不被观测**（同一批变异实测：换成 0 号槽、换成越界槽号，出厂锚逐位
  * 不变、零 VVL，因为门位 0 一次采样都不发）。⟹ 本 fallback 的价值不是"防 VVL 红"，而是给这枚
@@ -586,6 +591,50 @@ export inline constexpr std::string_view kRtgiSignalFallbackName = "rtgi_signal_
 /** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
  *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
 export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
+/**
+ * 实时 RTGI 链**时域累积**（docs/rtgi_realtime_plan.md §6 刀 4 前半）的三附件 + 两 pass 契约
+ * （单一真相源，消费方与 `kRtgiSignal*` 那族完全同列：装饰器 / 节点体 / 执行器逐帧装配）。
+ *
+ * ## 三个附件各自是什么（全部半分辨率，缩放复用 `kRtgiSignalScale`）
+ *
+ *  - `rtgi_signal`（已有）= trace 的**本帧** L，只有 temporal 读它，消费者不再读；
+ *  - `rtgi_accum` = 时域累积后的 L，`a` = **历史长度**（0 = 无历史）。🔴 **这才是消费者的信号**：
+ *    binding 52 从本刀起指向它（上一刀指向 `rtgi_signal`）。规格 = `storageImage=true` +
+ *    一个全图 SAMPLED_IMAGE 项（与 `rtgi_signal` 同型：temporal 以 eGeneral 写它、消费者与
+ *    commit blit 以 SRO / Tsrc 读它）；
+ *  - `rtgi_hist` = 上一帧 `rtgi_accum` 的拷贝，`history=true`、**不** `storageImage`（它只被
+ *    采样、只被 blit 写）。
+ *
+ * ## 为什么是「提交 blit」而不是乒乓两张 accum（§7 第 4 条定案，逐字照 TAA 的形态）
+ *
+ * 图的 `history` 规则要求历史附件**本帧至少被一个 pass 写**（`render_graph_impl` 的⑤：否则
+ * 永远读未初始化图）。乒乓（A 读 B、B 读 A）会让"本帧只读的那一块"没有写者 ⟹ **编不过**，
+ * 除非把两张都声明成 history 并各写一次——那是拿图的校验规则去凑实现，不是省一次拷贝。
+ * 提交形态（`taa_out` + `taa_hist` + `taa_commit` 的先例在 `decorateTaaPass`）多一条 1:1
+ * 半分辨率 blit，代价明确、可归因，将来量出它贵再按 §7 第 4 条换乒乓。
+ *
+ * 格式与缩放**不新开常量**：`rgba16_sfloat` + `kRtgiSignalScale` 与 `rtgi_signal` 逐字同值，
+ * 因为 accum 就是"同一数据产品的时域版"，而 hist 是 accum 的拷贝——blit 两端格式必须同类，
+ * 分辨率必须 1:1（`recordBlitPass` 支持不同尺寸，但那是缩放拷贝，语义就不是提交了）。
+ */
+export inline constexpr std::string_view kRtgiAccumName = "rtgi_accum";
+export inline constexpr std::string_view kRtgiHistName = "rtgi_hist";
+/**
+ * `rtgi_accum` 的**门关 fallback** 图名（1×1 `rgba16_sfloat`，默认 sampled 规格）。
+ * 存在理由与"mapping 必须存在、内容门关不被观测"的两条变异结论逐字同 `kRtgiSignalFallbackName`
+ * ——本刀只是把 binding 52 的归属从 `rtgi_signal` 挪到 `rtgi_accum`，那条创建期硬约束跟着挪。
+ * 🔴 与 `kRtgiAccumName` 分开命名同因：两者规格不同（storageImage 有无），同名撞 `checkSpec`。
+ */
+export inline constexpr std::string_view kRtgiAccumFallbackName = "rtgi_accum_fallback";
+/** `rtgi_temporal` 的 pass / state 名（state 名 = `ComputeRegistry` 条目名，词表 =
+ *  `pass_vocabulary::kComputePassStates`）。 */
+export inline constexpr std::string_view kRtgiTemporalPassName = "rtgi_temporal";
+/**
+ * `rtgi_commit` 的 pass 名（帧末 `rtgi_accum` → `rtgi_hist` 的整幅拷贝，`RgPassKind::blit`）。
+ * 🔴 **没有 state 名**：blit 档不查任何词表（`validatePass` 的 blit 分支只核对
+ * blitSource/blitTarget 已解析），而 `decorateTaaPass` 的 `kTaaCommitPassName` 同样只当 pass 名用。
+ */
+export inline constexpr std::string_view kRtgiCommitPassName = "rtgi_commit";
 /** apply pass 名（**沿用 15.1 的 "ssr"**——消费者链 / 日志 / smoke 判据吃的名字零改动；
  *  批 2 起判据锚的是能力段附件名 ssr_applied 与 pass 名，不再是启动日志文案）与 state 名同源。 */
 export inline constexpr std::string_view kSsrPassName = "ssr";
@@ -1310,25 +1359,35 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *
  * `decorateSsrPass` / `decorateTaaPass` / velocity / ao_apply 四个装饰器锚的是「写 swapchain 且
  * sampleRead 色附件」的 pass（= tonemap），因为它们要接进**成片消费者链**。本 pass 不在那条链上：
- * 它的消费者是 **light**（light 要采 `rtgi_signal`，那是刀 3 的事），而它读的 depth /
+ * 它的消费者是 **light**（light 要采 GI 的那张图），而它读的 depth /
  * gbuffer_normal 由 **geometry** 写。所以锚点 = `kind == drawLight && state == kDeferredLightState`
  * 的那条 pass，插在它之前 = 天然满足「geometry 之后（有 G-buffer 可读）、light 之前（light 才用得上）」。
  * 复用 `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本 pass 就读不到
  * 本帧 G-buffer 了（G-buffer 在 light 之后已被 transparent 段之后复用/覆盖）。
  *
- * ## 消费者 = light 与 transparent（实时单帧消费这一刀起）
+ * ## 图里现在有四条 pass（时域这一刀起）
  *
- * 本装饰除了插 trace pass，还给 `state ∈ {light, transparent}` 的 pass **追加**一条
- * `rtgi_signal` 的 sampleRead 输入（追加在末尾，🔴 不插首位——`sampledColorName` 取的是首个
+ * `rtgi_trace`（写 `rtgi_signal`）→ `rtgi_temporal`（读 signal + hist，写 `rtgi_accum`）→
+ * …既有 pass… → 帧末 `rtgi_commit`（blit：accum → hist）。前两条插在 light **之前**且相邻
+ * （temporal 读 trace 本帧刚写的 signal，插反了就是「读前置」的编译期拒），第三条 append 在
+ * 图末（present 之前）。历史提交用 blit 而**不是**乒乓两张 accum 的原因 →
+ * `kRtgiAccumName` 那族常量的声明处。
+ *
+ * ## 消费者 = light 与 transparent，读的是 `rtgi_accum`（不是 signal）
+ *
+ * 本装饰除了插上面那三条 pass，还给 `state ∈ {light, transparent}` 的 pass **追加**一条
+ * `rtgi_accum` 的 sampleRead 输入（追加在末尾，🔴 不插首位——`sampledColorName` 取的是首个
  * sampleRead 色附件，虽然它查的是 tonemap，保持纪律比"今天恰好查不到"便宜）。两条理由：
  *  ① `rtgi.slang` 的实时分支真的在采它（门 = scene data `aoParams.z`），不声明这条边 = 采样时
  *     布局未转换的 VVL 错误（与 decorateShadowPass 那条「不接编译器就不会为它生成布局转换」同理）；
- *  ② 布局链由这条声明生成：trace 写它（eGeneral）→ light 读它（ShaderReadOnly）。
+ *  ② 布局链由这条声明生成：temporal 写 accum（eGeneral）→ light 读 accum（ShaderReadOnly）→
+ *     commit blit 读 accum（TransferSrcOptimal）。`rtgi_signal` 从此**只被 temporal 读**，
+ *     不再出现在任何消费者身上（上一刀的那条边在本刀被换掉，不是新增一条）。
  *
  * 图编译器的「附件从未被读」warning 现在**真的**有了消费者，不需要为它加任何东西。
- * ⚠ 画质层面本刀是「1 spp + 半分辨率双线性」的裸信号，门开画面比探针臂**更噪**是预期；
- *   判据 = 通路对 + 亮度量级对（π 的乘处唯一在 `rtgi.slang`）+ 与 GT 的空间相关为正，
- *   不是「画质更好」（`docs/rtgi_realtime_plan.md` §6 刀 3 的原始判据要等时域那刀）。
+ * ⚠ 画质层面：本刀之后交付图吃的是**时域累积**的 L，不再是裸 1 spp。判据 = 与 GT 的均值/RMS
+ *   LSB 改善 + 相邻帧残差下降（`docs/rtgi_realtime_plan.md` §6 刀 4 的原始判据；history-fix
+ *   与 variance 仍未做，拖影与远景鬼影是已知残余）。
  *
  * ## 跳过条件（两条，任一命中即不插、返回 false，图不变）
  *  1. 图里没有 deferred 光照 pass（锚点未命中）——自定义图没写 `state="light"` 的 drawLight。
@@ -1489,7 +1548,7 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
  * ## 为什么这是一条共享函数（而不是 trace 模块自己 ensure、装配层再写一份规格）
  *
  * 同一张 `rtgi_signal` 有两个 ensure 方：启动期的节点体（要 storage 槽烘 shader object）与
- * 装配层（要**采样**槽烘管线条目），而 `RenderTargetCache::checkSpec` 对「同名不同规格」是
+ * temporal 节点体（要**采样**槽读它），而 `RenderTargetCache::checkSpec` 对「同名不同规格」是
  * **项数对账当场报错**（首建 2 项、后续 1 项 = 响亮失败）。两份规格 = 一定漂，所以规格只写
  * 一次在本函数里，两侧都调它（先例 = `ensureSsrTraceSlot` 与执行器共用 `scaleRtExtent` 那条
  * 「两处各写一份 floor = 每帧重建」的教训）。
@@ -1501,7 +1560,15 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
  *    `ensureOffscreenAttachments` 给 storageImage 附件装配的那份**逐项一致**），返回**采样**槽
  *    （不是 storage 槽——trace 的 `g_out` 要的是 `storageSlot()`，由调用方自己再取一次）。
  *  - `enabled = false`：ensure 一枚 1×1 `rtgi_signal_fallback`（默认 sampled 规格）并返回它的
- *    槽。门关路径唯一的新分配，shader 门位 0 一次都不读（为什么必须有它 → 常量声明处）。
+ *    槽。
+ *
+ * 🔴 **但关档分支从时域那一刀起已无调用方**（已知残余，不是"留着以防万一"）：它存在的唯一
+ *    理由是「binding 52 恒声明 ⟹ 恒要一枚合法描述符」，而 binding 52 现在指向 `rtgi_accum`，
+ *    那份占位由 `ensureRtgiAccumSlot` 的关档分支交付。两个节点体都在 `enabled = false` 时
+ *    **首行早退**，所以它们传给本函数的 `enabled` 恒为 true。下一刀要么把本函数的 `enabled`
+ *    形参与关档分支一起删掉（连带 `kRtgiSignalFallbackName`），要么给出一个真的关档调用方
+ *    ——**别让它以"看着还有用"的形态长期留在公开面上**（AGENTS 项目哲学：躺在仓库里像防线的
+ *    死码，和"必须同步"的注释是同一类东西）。
  *
  * 🔴 **调用时序 = `bakePipelineEntries` 之前**（transparent 模型条目要烘 binding 52，mapping
  * 烘后不能换槽），且**必须早于** `addLightEntry`。resize 不换槽（缓存跨重建复用槽号），故启动期
@@ -1509,10 +1576,35 @@ export std::expected<uint32_t, Error> ensureSsrTraceSlot(
  * @param rtCache     RT 缓存（ensure / heapSlot）
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
  *                    传两个尺寸 = 两个真相源，缩放公式就有两份）
- * @param enabled     实时 trace 是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
- * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ * @param enabled     实时 trace 是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）。
+ *                    🔴 现存的两个调用方都传 true，理由见上面那条「关档分支已无调用方」
+ * @return signal 的 SAMPLED_IMAGE 堆槽（**不再**是 binding 52 的那枚）；Error = RT 创建 / 无采样描述符
  */
 export std::expected<uint32_t, Error> ensureRtgiSignalSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
+
+/**
+ * 实时 RTGI 时域累积：取 `rtgi_accum` 的 **SAMPLED_IMAGE** 堆槽（消费者 binding 52 从本刀起
+ * 指向它，不再指向 `rtgi_signal`）。
+ *
+ * ## 为什么与 `ensureRtgiSignalSlot` 同型（而不是复用它）
+ *
+ * 两档的**形状**相同（半分辨率、`storageImage=true` + 一个全图 sampled 项、门关退 1×1
+ * fallback），但它们是**两张不同的图**：`rtgi_signal` 是 trace 的本帧内部信号（只有 temporal
+ * 读），`rtgi_accum` 是时域后的交付信号（light / transparent 读 + commit blit 读）。复用一个
+ * 函数就得给它加一个"哪张图"的参数，而那个参数的两个取值各自还要一份名字/格式常量 ——
+ * 收成两个函数、共用同一段规格构造，比参数化更便宜（判据同 `kRtgiSignalScale` 与
+ * `kSsrTraceScale` 刻意不合并那条：同值的两条契约不是同一条契约）。
+ *
+ * 规格漂移的防线与另一条完全相同：本函数是 `rtgi_accum` 规格的**唯一落点**，启动期节点体
+ * 烘 shader object 与执行器逐帧 `ensureOffscreenAttachments` 都吃它，两份规格只要项数不同，
+ * `RenderTargetCache::checkSpec` 的项数对账就当场报漂移（那是**要的**响亮失败）。
+ * @param rtCache     RT 缓存（ensure / heapSlot）
+ * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+ * @param enabled     实时链是否真的落图（= 图事实 `rtgiTraceDecorated`，不是配置意图）
+ * @return binding 52 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
+ */
+export std::expected<uint32_t, Error> ensureRtgiAccumSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled);
 
 /**

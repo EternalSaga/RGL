@@ -183,7 +183,12 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 与 ComputeEntry 随**下一刀**落地，在那之前任何图用它都会在执行器构造期被拒（缺条目 =
 // throw，消息点名 state）。表先于实现存在是有意的：词表回答「这一档将来认什么名」，
 // 条目在场与否由注册表在构造期回答。
-export inline constexpr std::array<std::string_view, 1> kComputePassStates{{"rtgi_trace"}};
+//
+// `rtgi_temporal` = 同一条链的**时域累积** pass（§6 刀 4 前半，与 trace 同批登记进注册表）。
+// 它的 state 名同样走这张表而**不是** StateKit 那张：它没有图形动态状态，条目名 =
+// `ComputeRegistry` 的键（分表理由逐字同上，两条 state 不改变这条判据）。
+export inline constexpr std::array<std::string_view, 2> kComputePassStates{{
+	"rtgi_trace", "rtgi_temporal"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

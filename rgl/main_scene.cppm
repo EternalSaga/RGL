@@ -378,7 +378,8 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
 }
 
 /**
- * 实时链 compute pass 档第三刀：构造 `rtgi_trace` 的节点体并登记进 compute 注册表。
+ * 实时链 compute pass 档第三刀 + 时域那一刀：构造 `rtgi_trace` 与 `rtgi_temporal` 两个节点体
+ * 并登记进 compute 注册表。
  *
  * ## 为什么抽成函数
  *
@@ -400,13 +401,13 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
  *
  * ## 两条槽号来源（都不在本函数申请）
  *
- *  - depth 采样槽 = `Resources::ensureDepthSampleSlot()`，**与 ao / velocity / taa / ssr 复用同一
- *    枚**（自己算偏移是 `vkresources.cppm` 记过的事故先例；本函数再调一次是幂等取号，
- *    `assembleHdrAoChain` 已经调过）。
+ *  - depth 采样槽 = `Resources::ensureDepthSampleSlot()`，**与 ao / velocity / taa / ssr /
+ *    temporal 复用同一枚**（自己算偏移是 `vkresources.cppm` 记过的事故先例；本函数再调一次是
+ *    幂等取号，`assembleHdrAoChain` 已经调过）。
  *  - gbuffer_normal 采样槽 = `gbSlots[1]`（下标 = `kGBufferAttachments` 的 normal 条目，
  *    与 `addSsrTraceEntry` 那边同一个来源）。
  *
- * @throw std::runtime_error 上面三条之一，或 `RtgiRealtime` 构造自身抛（RT ensure / makeMappedCompute）
+ * @throw std::runtime_error 上面三条之一，或两个节点体构造自身抛（RT ensure / makeMappedCompute）
  */
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
@@ -432,9 +433,19 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			"对不上 = 装配接线被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(),
 		"rtgi.realtime: 深度采样槽分配失败");
+	// 🔴 两条 pass、两个节点体、**同一个门**（调用方给的 `rtgiBake != nullptr` = 图事实
+	// rtgiTraceDecorated）。少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state（那条核对
+	// 是 compute pass 档第一刀立的），所以这里不存在"接了一半"的静默形态。
+	// 顺序不敏感（注册表按 state 名查），但按图里的先后写，读起来不用回头查图。
 	computeRegistry.add(std::make_unique<RtgiRealtime>(device, resources, rtCache, sceneData,
 		*rtgiBake, depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTracePassName});
+	// temporal 不碰烘焙的 TLAS / 颜色表 / 天空表（那是 trace 的活），只要 depth + scene data
+	// 的两枚子范围槽 + RT 缓存的三张图 ⟹ 构造参数比 trace 少两枚，也少一条"必须先于 RtgiBake
+	// 析构"的红线（它不引用烘焙）。
+	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
+		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true),
+		std::string{kRtgiTemporalPassName});
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
@@ -444,7 +455,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
 							  entt::registry& registry,
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
-							  RGL::RtgiBake* rtgiBake, uint32_t rtgiSignalSlot) {
+							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -506,7 +517,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Renderer（其构造期校验 drawLight pass 有 light 条目）。图无 deferred 光照 pass 时全跳过
 	// （批 15.1 前半：领槽条件放宽到 ssr 也要槽，本体见 gBufferSlotsAndLightEntry）。
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated, rtgiSignalSlot);
+		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot);
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
 		velocityDecorated, taaDecorated);

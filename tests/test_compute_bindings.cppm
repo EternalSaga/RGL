@@ -249,6 +249,36 @@ TEST_CASE("反向用例：不存在的名字 / 不存在的 shader → nullopt�
 	CHECK(*resolveComputeBinding("stream_fanout.comp.slang", "sequences") == 1);
 }
 
+TEST_CASE("rtgi_temporal 的 binding 名→号：RtgiTemporal 烘映射吃的就是这 6 个键") {
+	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiTemporal` 的那张 bindings 列表，口径逐字同
+	// 下面 `rtgi_trace` 那条（名字键的收益 = 挪号不用改 C++；钉住具体值的理由 = 号错了不抛，
+	// 只会往别的堆槽读 = 静默读垃圾）。
+	// 🔴 与 trace 的**两处不同**值得单独钉：
+	//  · `g_accum` 必须是 3 且方向 = **写**（它是本 pass 唯一的 storage image 输出，
+	//    `RgComputeDesc::sizeFrom` 与 `precheckComputeOutputs` 都指着它；方向错则
+	//    `ComputeAccessLog` 的 hazard 派生会漏掉"两个写者同槽"这一类）；
+	//  · `sceneTaa` = 30 是本 shader **真引用**的（trace 那边它被死代码消除）。重投影读的就是
+	//    这一枚，号错 = 拿别的 scene data 子范围当矩阵用，画面"能动"但方向全错。
+	for (const std::string name : {"g_signal", "g_hist", "g_depth", "g_accum",
+		                           "sceneHeader", "sceneTaa"})
+		CHECK_MESSAGE(resolveComputeBinding("rtgi_temporal.comp.slang", name).has_value(),
+			"rtgi_temporal 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "g_signal") == 0);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "g_hist") == 1);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "g_depth") == 2);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "g_accum") == 3);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "sceneHeader") == 22);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "sceneTaa") == 30);
+	// 🔴 **反向**：`import scene` 随头区一起声明了 27/28/29/31/32/35 六枚 ConstantBuffer，
+	// 未被引用即被死代码消除 ⟹ 产品侧不给它们烘 mapping（表里有名字 ≠ 必须映射）。
+	CHECK(resolveComputeBinding("rtgi_temporal.comp.slang", "g_out").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_temporal.comp.slang", "g_tlas").has_value() == false);
+	// 🔴 名字**跨 shader 不同轴**：`g_depth` 在 trace 里是 3、在本 pass 里是 2（两枚不同的
+	// 声明面）。查错 shader 的实现会过掉上面所有用例，所以这条必须显式钉住"两边不同值"。
+	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_depth") == 3);
+	CHECK(*resolveComputeBinding("rtgi_temporal.comp.slang", "g_depth") == 2);
+}
+
 TEST_CASE("rtgi_trace 的 binding 名→号：RtgiRealtime 烘映射吃的就是这 8 个键") {
 	// 阳性锚点 + 反向用例各一半，判据本体 = `rtgi_realtime_impl.cppm` 那张 bindings 列表。
 	// 🔴 为什么单独钉一枚 shader：`makeMappedCompute` 的键是**变量名**，号查这张表。shader 里
@@ -276,20 +306,22 @@ TEST_CASE("rtgi_trace 的 binding 名→号：RtgiRealtime 烘映射吃的就是
 	CHECK(resolveComputeBinding("rtgi_trace.comp.slang", "head").has_value() == false);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 13 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 14 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：13 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：14 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数：cull / env_prefilter / evssm_downsample / evssm_moments /
 	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / rtgi_probe_grid /
-	// rtgi_surface_probe / rtgi_trace / stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）；
+	// rtgi_surface_probe / rtgi_temporal / rtgi_trace / stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）；
 	// rtgi_surface_probe = RTGI 表面探针阶段 1 的播种 pass（第 12 枚）；
 	// rtgi_trace = 实时链 compute pass 档第三刀的图内 trace（第 13 枚，**第一枚住渲染图里的**
 	// compute —— 它的 binding 名同时是 `RtgiRealtime` 烘映射时查的键，摘掉登记 = 启动期抛
-	// "shader 不在接口表里"，而那张表的名单本身没有护栏，靠这条钉）。
+	// "shader 不在接口表里"，而那张表的名单本身没有护栏，靠这条钉）；
+	// rtgi_temporal = 实时链时域累积那一刀的图内混合（第 14 枚，**第二枚住渲染图里的**，
+	// 键同时是 `RtgiTemporal` 烘映射时查的）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 13);
+	CHECK(shaders.size() == 14);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

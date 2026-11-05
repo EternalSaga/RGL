@@ -194,6 +194,25 @@ namespace RGL {
     static_assert(offsetof(RtgiSurfaceProbePush, tMax) == 8, "Field RtgiSurfaceProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSurfaceProbePush, rayFlags) == 12, "Field RtgiSurfaceProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiTemporalPush {
+        uint32_t frameIndex;
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t fullW;
+        uint32_t fullH;
+        uint32_t historyValid;
+        uint32_t pad0;
+        uint32_t pad1;
+    };
+    static_assert(sizeof(RtgiTemporalPush) == 32, "Size of C++ struct RtgiTemporalPush does not match shader reflection!");
+    static_assert(offsetof(RtgiTemporalPush, halfW) == 4, "Field RtgiTemporalPush.halfW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, halfH) == 8, "Field RtgiTemporalPush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, fullW) == 12, "Field RtgiTemporalPush.fullW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, fullH) == 16, "Field RtgiTemporalPush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, historyValid) == 20, "Field RtgiTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, pad0) == 24, "Field RtgiTemporalPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTemporalPush, pad1) == 28, "Field RtgiTemporalPush.pad1 offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiTracePush {
         uint32_t frameIndex;
         uint32_t halfW;

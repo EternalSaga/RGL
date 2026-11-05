@@ -234,25 +234,50 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 17 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 18 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 17 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// 18 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
 	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush（刀 6-A），第 12 枚 =
 	//  rt_gt_sky.trace.slang 的 RtGtSkyPush（刀 6-B），第 13 枚 =
 	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C），第 14 枚 =
 	//  rt_gt_pixel.trace.slang 的 RtGtPixelPush（逐像素 direct），第 15 枚 =
 	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a），第 16 枚 =
 	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种），第 17 枚 =
-	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace））。
-	// 变异红线 ②：那条名单少一行 → 这里变 16 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 17);
+	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace），
+	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀））。
+	// 变异红线 ②：那条名单少一行 → 这里变 17 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 18);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 17);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 18);
+}
+
+TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {
+	// 落点与"为什么不在 .slang 里 assert"逐字同下面 `RtgiTracePush` 那条（生成物才量得到 shader）。
+	// 🔴 本用例的**独有**价值 = 这两枚 push 的前五格**同名同偏移**（frameIndex/halfW/halfH/
+	// fullW/fullH），只有第 6 格分家：trace 是 `tMax`（float @20），temporal 是 `historyValid`
+	// （uint @20）。谁把两枚的构造体互抄，`sizeof` 仍是 32、前五格仍全过 ⟹ 必须由
+	// 「第 6 格的名字在两边各自可 offsetof」+「两边第 6 格语义不同」这两条钉住。
+	// 手写的 C++ assert 在 shader 换序时照样全过（那条同义反复的教训原文在
+	// cmake/RglReflection.cmake），所以这里吃的是生成物。
+	CHECK(sizeof(RtgiTemporalPush) == 32);
+	CHECK(offsetof(RtgiTemporalPush, frameIndex) == 0);
+	CHECK(offsetof(RtgiTemporalPush, halfW) == 4);
+	CHECK(offsetof(RtgiTemporalPush, halfH) == 8);
+	CHECK(offsetof(RtgiTemporalPush, fullW) == 12);
+	CHECK(offsetof(RtgiTemporalPush, fullH) == 16);
+	CHECK(offsetof(RtgiTemporalPush, historyValid) == 20);
+	CHECK(offsetof(RtgiTemporalPush, pad0) == 24);
+	CHECK(offsetof(RtgiTemporalPush, pad1) == 28);
+	// 🔴 第 6 格两边**同名不同**：trace 那格叫 tMax（float），本枚叫 historyValid（uint）。
+	// 上面两行各按自己的名字 offsetof ⟹ 把 temporal 的字段改名成 tMax 会让本用例编译失败，
+	// 而"编译失败"正是我们要的形态（把 C++ 侧的构造体改成按 trace 那枚填 = 当场编不过，
+	// 不是运行时把 1000.0f 的位模式当 historyValid 使 = 恒真）。
+	CHECK(offsetof(RtgiTracePush, tMax) == offsetof(RtgiTemporalPush, historyValid));
 }
 
 TEST_CASE("RtgiTracePush 布局：32B 零 padding，且与同尺寸的其它 push 互不抄") {
