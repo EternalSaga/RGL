@@ -223,6 +223,7 @@ namespace ranges {
 using std::ranges::all_of;
 using std::ranges::any_of;
 using std::ranges::copy_n;
+using std::ranges::count_if;
 using std::ranges::find;
 using std::ranges::find_if;
 using std::ranges::for_each;

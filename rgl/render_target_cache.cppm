@@ -196,17 +196,30 @@ export class RenderTargetCache {
 		return sampled == nullptr ? std::nullopt : std::optional<uint32_t>{sampled->heapSlot};
 	}
 
-	/** @return RT 的 **STORAGE_IMAGE** heap 槽号（`RtAttachmentSpec::storageImage=true` 首建
+	/**
+	 * @return RT 的 **STORAGE_IMAGE** heap 槽号（`RtAttachmentSpec::storageImage=true` 首建
 	 * 时分配、跨 resize 复用）；尚未 ensure / 规格里没有 storage 项 → nullopt。
-	 * 消费方 = compute pass 的节点体（`makeMappedCompute` 烘 `g_out` 映射）。 */
+	 * 消费方 = compute pass 的节点体（`makeMappedCompute` 烘 `g_out` 映射）。
+	 *
+	 * 🔴 **恰好一个 storage 项才返回，多于一个一律 nullopt**（原形态是 `find_if` 取第一个）。
+	 *    per-mip storage 数组（EVSSM 矩图 = 每 mip 一枚）是合法规格，而"第一个"在那个形态下
+	 *    **是个错答案**：它会静默给出 mip 0 的槽，调用方以为拿到了"那张图的 storage"。
+	 *    nullopt 让多 storage 的调用方**必须**改走 `find(name)->descriptors[i].heapSlot`
+	 *    按 index 指名——把"二义"从静默错值换成拿不到值。规格侧不设上限的理由
+	 *    → `checkSpec` 头注释那段 🔴。
+	 */
 	[[nodiscard]] std::optional<uint32_t> storageSlot(const std::string& name) const {
 		auto it = rtAttachments.find(name);
 		if (it == rtAttachments.end())
 			return std::nullopt;
-		const auto d = std::ranges::find_if(it->second.descriptors,
+		const auto& descs = it->second.descriptors;
+		const auto d = std::ranges::find_if(descs,
 			[](const RtDescriptor& x) { return x.type == vk::DescriptorType::eStorageImage; });
-		return d == it->second.descriptors.end() ? std::nullopt
-		                                         : std::optional<uint32_t>{d->heapSlot};
+		if (d == descs.end())
+			return std::nullopt;
+		const auto more = std::ranges::count_if(d + 1, descs.end(),
+			[](const RtDescriptor& x) { return x.type == vk::DescriptorType::eStorageImage; });
+		return more == 0 ? std::optional<uint32_t>{d->heapSlot} : std::nullopt;
 	}
 
 	/** @return 已存在 RT 的稳定指针（帧内捕获直读 GB image/extent/format；未建 =

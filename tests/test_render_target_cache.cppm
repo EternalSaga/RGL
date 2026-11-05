@@ -41,9 +41,18 @@ module;
  *    「同名退役条目在场 → move 其 descriptors」的继承块删掉）→ 用例 7 的槽号相等
  *    与链地址相等断言**必须红**（真程序症状：light pass 的描述符集仍指退役节点的链，
  *    退役窗口内持续采旧尺寸 G-buffer、due 后悬空 = resize 后整幅横向压缩 720/800）。
+ *  - **M9（多 storage 误拒那一刀的修复）`storageSlot` 退化成"取第一个 storage"**（把
+ *    "多于一个 → nullopt"的计数守卫删掉，恢复成修复前的 `find_if` 形态）→ 用例 8
+ *    「storageSlot：恰好一个才指名」的**多 storage 段必须红**（拿到的是 mip 0 的槽 = 静默错值）。
+ *    同一条用例的**单 storage 段**同时钉住反向坏法：守卫写成"恒 nullopt"（把计数条件改成
+ *    永假）→ 该段 `REQUIRE(got.has_value())` 红。两段各守一种坏法，缺一半都留洞。
+ *  - **M10（同刀的规格侧）把"至多一个 STORAGE_IMAGE"的拒绝加回 `checkSpec`** → 用例 1
+ *    「多描述符」的 `REQUIRE(made.has_value())` 红 + 用例 8 的多 storage 段红
+ *    （EVSSM 矩图那条真实规格在运行期也会被误拒，不只是测试红）。
  *
  * 反向用例（"不该触发的不触发"）：同 extent 二次 ensure 不 bump generation（用例 2 末段）、
- * 未 ensure 的名字 → nullopt（用例 1 末段）、合法单采样项规格不报错（用例 4 前半）。
+ * 未 ensure 的名字 → nullopt（用例 1 末段）、合法单采样项规格不报错（用例 4 前半）、
+ * 零 storage 与恰好一个 storage 各自对称（用例 8 后两段）。
  */
 #include <doctest/doctest.h>
 #include <cstdint>
@@ -394,6 +403,45 @@ TEST_CASE("RT 退役重建继承描述符链：due 前同名 ensure 复用槽号
 	REQUIRE(probe.has_value());
 	for (const auto s : slotsBefore)
 		CHECK(*probe != s);  // 领到的新号不等于任何继承槽 = 它们没被错误归还
+}
+
+TEST_CASE("RT 缓存 storageSlot：恰好一个 STORAGE_IMAGE 才指名；0 个 / 多个一律 nullopt") {
+	/*
+	 * 这条用例是「多 storage 被 checkSpec 误拒」那刀的回归网：规格侧的数量上限删掉之后，
+	 * 二义性只准在**访问路径**上收口。三段各钉一种输入，缺任一段则另两种坏法能过：
+	 *   多个 → nullopt（少了它 = 静默返回 mip 0 的槽，调用方以为拿到"那张图的 storage"）
+	 *   恰好一个 → 该槽（少了它 = 实现退化成"恒 nullopt"也全绿，正向半边是阳性锚点）
+	 *   零个 → nullopt（少了它 = "有描述符就返回第一个"也能过）
+	 */
+	EngineStack engine;
+
+	// ── 多个 storage（EVSSM 矩图形状：4 枚 per-mip + 1 枚全 mip sampled）──
+	// 🔴 阳性锚点：这条规格**必须建得出来**。checkSpec 若把"至多一个 storage"加回来，
+	//    红的是这一行（而不是下面那条 nullopt——那条会因"没建"而假绿）。
+	const auto multi = engine.cache.ensure("test.storage.multi", kExtentA, kFmt, multiSpec());
+	REQUIRE(multi.has_value());
+	CHECK(slotsOf(**multi).size() == 5);
+	// 同一条附件上 heapSlot 仍指得准 ⟹ 上面那个 nullopt 来自"storage 二义"，不是"没建"
+	REQUIRE(engine.cache.heapSlot("test.storage.multi").has_value());
+	CHECK_FALSE(engine.cache.storageSlot("test.storage.multi").has_value());
+
+	// ── 恰好一个 storage（RTGI 链的真实形态：storageImage=true 自动追加一项）──
+	RGL::RtAttachmentSpec one{};
+	one.storageImage = true;
+	const auto single = engine.cache.ensure("test.storage.one", kExtentA, kFmt, one);
+	REQUIRE(single.has_value());
+	REQUIRE((*single)->descriptors.size() == 1);  // 自动追加恰好一项（追加两次也红这里）
+	const auto got = engine.cache.storageSlot("test.storage.one");
+	REQUIRE(got.has_value());
+	CHECK(*got == (*single)->descriptors[0].heapSlot);
+	CHECK(*got >= engine.resources.segmentBegin(RGL::SlotSegment::Runtime));
+	CHECK_FALSE(engine.cache.heapSlot("test.storage.one").has_value());  // 无采样项 → 对称拿不到
+
+	// ── 零个 storage（老入口 = 一个全图采样项，没有 storage）──
+	const auto zero = engine.cache.ensure("test.storage.none", kExtentA, kFmt);
+	REQUIRE(zero.has_value());
+	CHECK_FALSE(engine.cache.storageSlot("test.storage.none").has_value());
+	CHECK(engine.cache.heapSlot("test.storage.none").has_value());
 }
 
 }  // TEST_SUITE("gpu")

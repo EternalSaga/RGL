@@ -40,6 +40,13 @@ vk::ImageUsageFlags defaultUsage(bool isDepth) {
  *    烘进管线条目的槽号只对"规格不变、只有图在换"这一种漂移有意义；而项数变了还会
  *    走到 `descriptors.resize()` = 已交给驱动的指针链悬空。这条对账就是那条指针链
  *    不变式的机器守卫，不靠注释自觉。
+ *
+ * 🔴 **STORAGE_IMAGE 刻意不设数量上限**（本函数一度有与 ① 同型的"至多一个"拒绝，已删）。
+ *    理由：per-mip 一枚 storage 是**合法规格**——EVSSM 矩图就是 4 个 per-mip storage + 1 个
+ *    全 mip sampled（`tests/test_render_target_cache.cppm::multiSpec` 即其形状），按"能不能被
+ *    `storageSlot(name)` 按类型指名"来判规格合法性，等于让一个**便捷访问器的取名便利**否决一条
+ *    合法的产品规格（判据放错了层）。二义性该在**访问路径**上收口：`storageSlot` 改成"恰好
+ *    一个才返回"，多 storage 的调用方按 index 直取 `descriptors`（见其声明处）。
  * @param name 附件名（错误串归属）
  * @param spec 本次申报的规格
  * @param existing 已存在的附件；nullptr = 首建（无账可对）
@@ -48,21 +55,14 @@ vk::ImageUsageFlags defaultUsage(bool isDepth) {
 std::expected<void, Error> checkSpec(const std::string& name, const RtAttachmentSpec& spec,
 	const RtAttachment* existing) {
 	size_t sampledCount = 0;
-	size_t storageImageCount = 0;
-	for (const auto& d : spec.descriptors) {
+	for (const auto& d : spec.descriptors)
 		sampledCount += d.type == vk::DescriptorType::eSampledImage ? 1u : 0u;
-		storageImageCount += d.type == vk::DescriptorType::eStorageImage ? 1u : 0u;
-	}
 	if (sampledCount > 1)
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			name + ": 至多一个 SAMPLED_IMAGE 描述符（实到 " + std::to_string(sampledCount)
 				+ " 个）——heapSlot(name) 无法指名采样槽"});
-	// compute pass 档第二刀：storageSlot(name) 与 heapSlot 同型判据——至多一项，
-	// 否则"按类型查槽"再多一个二义面。
-	if (storageImageCount > 1)
-		return std::unexpected(Error{ErrorCode::VulkanError,
-			name + ": 至多一个 STORAGE_IMAGE 描述符（实到 "
-				+ std::to_string(storageImageCount) + " 个）——storageSlot(name) 无法指名槽"});
+	// STORAGE_IMAGE **不设**数量上限（合法规格，理由逐字见函数头那段 🔴）——别再在这里加
+	// "至多一个"，那条二义性是在 storageSlot() 的返回值上收口的，不在规格上。
 	if (existing == nullptr)
 		return {};
 	if (existing->descriptors.size() != spec.descriptors.size())
