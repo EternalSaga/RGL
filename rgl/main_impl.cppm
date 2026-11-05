@@ -727,10 +727,18 @@ int main() {
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）
+		// 🔴 末位实参 = 实时链 trace 的资源来源：门关传 nullptr（computeRegistry 恒空 = 出厂图
+		// 无 compute pass = 四枚截图锚逐位不变）。门开传 &rtgiBake —— 它的**声明序在本行之前**
+		// （见上面 `RtgiBake rtgiBake` 那行的生命周期红线注释），逆序析构因此是"先毁 backEnd
+		// （含 computeRegistry 含节点体）、后毁烘焙"，正是 `RtgiRealtime` 要求的方向。
+		// 这里传的是**配置门**（rtgiRealtime），而"图里到底有没有这条 pass"由 graphResult 带出
+		// （`rtgiTraceDecorated`）——两者不一致时装饰器早就拒启动了（decorateRtgiTraceOrThrow），
+		// 所以到得了本行的只有"门关"与"门开且已落图"两种。
 		auto backEnd = assembleBackEnd(vkDevice, vkSwapchain, vkResources, sceneData, samplers, env, rtCache, assetTable, shaderRegistry,
 			std::move(graphResult), registry,
 			// 批 14.6：FSR 开关 = aa 三态推导（原 fsr_upscaler 键已删）；两枚调参留在 fsr 块
-			configs.runtime.aaWantsFsr(), configs.runtime.fsrTemporal, configs.runtime.fsrJitter);
+			configs.runtime.aaWantsFsr(), configs.runtime.fsrTemporal, configs.runtime.fsrJitter,
+			configs.runtime.rtgiRealtime ? &rtgiBake : nullptr);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

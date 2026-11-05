@@ -194,6 +194,25 @@ namespace RGL {
     static_assert(offsetof(RtgiSurfaceProbePush, tMax) == 8, "Field RtgiSurfaceProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiSurfaceProbePush, rayFlags) == 12, "Field RtgiSurfaceProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiTracePush {
+        uint32_t frameIndex;
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t fullW;
+        uint32_t fullH;
+        float tMax;
+        uint32_t skyBaseCount;
+        uint32_t skyCellsPerBase;
+    };
+    static_assert(sizeof(RtgiTracePush) == 32, "Size of C++ struct RtgiTracePush does not match shader reflection!");
+    static_assert(offsetof(RtgiTracePush, halfW) == 4, "Field RtgiTracePush.halfW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, halfH) == 8, "Field RtgiTracePush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, fullW) == 12, "Field RtgiTracePush.fullW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, fullH) == 16, "Field RtgiTracePush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, tMax) == 20, "Field RtgiTracePush.tMax offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, skyBaseCount) == 24, "Field RtgiTracePush.skyBaseCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiTracePush, skyCellsPerBase) == 28, "Field RtgiTracePush.skyCellsPerBase offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

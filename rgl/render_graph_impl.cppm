@@ -144,6 +144,31 @@ std::expected<void, Error> validateAttachmentHistory(const RgAttachmentDesc& att
 }
 
 /**
+ * ① storage image 输出按 kind 与格式校验（compute pass 档第二刀）：只对图属颜色 RT
+ * （offscreen）开放——swapchain/depth 的资源由执行器/Resources 持有，加 STORAGE usage 是
+ * 声明一个不会兑现的意图；depthOffscreen 走阴影图路径，同样不开放。
+ *
+ * 另要求**具名格式**（不许 "inherit"）：storage image 的格式必须支持 STORAGE usage，而
+ * "inherit" = 后缓冲格式（常见 B8G8R8A8_SRGB，是否支持 STORAGE 随驱动/格式而异）——让
+ * 调用点显式写出格式，比在运行期让 `vkCreateImageView` 报错可归因。
+ * @return 失败带定位 Error
+ */
+std::expected<void, Error> validateAttachmentStorageImage(const RgAttachmentDesc& att) {
+	if (!att.storageImage)
+		return {};
+	if (att.kind != RgAttachmentKind::offscreen)
+		return std::unexpected(rgError(fmt::format(
+			"render graph: storageImage=true requires kind=offscreen, but attachment '{}' is {}",
+			att.name, kindName(att.kind))));
+	if (att.format == "inherit")
+		return std::unexpected(rgError(fmt::format(
+			"render graph: storageImage attachment '{}' must declare an explicit format (storage "
+			"image usage depends on the format; 'inherit' is the swapchain format and may not "
+			"support STORAGE)", att.name)));
+	return {};
+}
+
+/**
  * ① **buffer 档的按名注册对账**（批次 B2-3 本体的拒绝面，落点就在附件级校验链上）。
  *
  * 🔴 为什么落 `registerAttachment` 而不是 `precheckPass`：本判据问的是"这个**资源**能不能被
@@ -196,6 +221,8 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentHistory(att); !r)
 		return std::unexpected(std::move(r).error());
+	if (auto r = validateAttachmentStorageImage(att); !r)
+		return std::unexpected(std::move(r).error());
 	if (auto r = validateAttachmentBufferName(att); !r)
 		return std::unexpected(std::move(r).error());
 	ctx.graph.attachments.push_back(RgCompiledAttachment{
@@ -208,6 +235,7 @@ std::expected<void, Error> registerAttachment(const RgAttachmentDesc& att, Compi
 		// 帧首丢弃规则见 frameStartDiscards（穷尽 switch 谓词，理由写在那儿）
 		.frameStartDiscard = frameStartDiscards(att.kind),
 		.history = att.history,  // 跨帧历史（planBarrier 帧首 src 提档的依据）
+		.storageImage = att.storageImage,  // compute 输出（执行器 RT 装配走 STORAGE 规格）
 	});
 	ctx.slots.emplace_back();
 	return {};

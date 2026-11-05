@@ -563,9 +563,10 @@ export class Renderer {
 	 * @param cmd 本帧命令缓冲（录制期，任何 render pass 之外）
 	 * @param pass 编译 pass 计划（computeWorkgroup/computeSizeSource 已由编译器透传）
 	 * @param sizeExtent sizeFrom 附件自己的 extent（半分辨率 RT 的 dispatch 天然跟随）
+	 * @param renderExtent 本帧渲染网格（节点体做半→全纹素换算/uv 归一化的基准；resize 后每帧变）
 	 */
 	void recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		vk::Extent2D sizeExtent) const;
+		vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const;
 	/**
 	 * 簇化轴 ★1-a1ii-α：影子叠加段盲执行（executePassDraws 通用分支在 opaque 段之后
 	 * 调用；口径全在调用点注释）。空向量 = 零 draw 零开销。

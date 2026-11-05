@@ -1,0 +1,136 @@
+module;
+// 本模块无 GMF 头：Vulkan 类型全部经 `import rlvk;` 来（rlvk 是项目纪律里唯一的 Vulkan 入口，
+// 见 AGENTS §代码规范「rlstd / rlvk 优先」），一个 #include 都不需要。
+export module rtgi_realtime;
+
+/**
+ * rtgi_realtime —— 实时 RTGI 链的 **trace pass 节点体**（渲染图 compute pass 档第三刀，rlframe）。
+ *
+ * ## 本刀只回答一个问题：半分辨率 1 spp 的 trace 一帧多少毫秒
+ *
+ * 设计出处 = `docs/rtgi_realtime_plan.md` §6 刀 2（吞吐 spike）+ §0.5（为什么必须先测吞吐：
+ * 烘焙的 4–8 M ray/s 是「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一个线程 × 1–2 条」，
+ * 并行度差几个量级，**不能外推**）+ §5（预算门槛：`rtgi_trace` ≤ 1.5 ms，超了先降分辨率）。
+ *
+ * 🔴 **不接消费者**：`rtgi_signal` 没有任何 pass 读它。门开的画面与门关相同/极近是**预期**，
+ * 既不是失败也不是成功。本模块的全部交付物 = 启动日志那一行 + profiler 里 `rtgi_trace` 的
+ * 逐 pass GPU 时间（pass 循环已对每个 pass 打 `gpuProfilerBegin/End(pass.name)`，§3.7 ——
+ * 这正是"图内 compute"相对"图外 sandwich"买到的东西：不用另建仪器）。
+ *
+ * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
+ *
+ * 渲染图 compute pass 档把一件事切成两半：**图**管节点的位置/附件/布局转换/校验
+ * （`render_graph:compute` 的预检 + `planBarrier` + 执行器的 compute 分支），**模块**管节点体
+ * （绑 shader object、填 push、发 dispatch）。本模块是后者。它的失效形态是"dispatch 参数/描述符
+ * 绑定/push 布局错"（现场 = VVL 报描述符类型不符、或画面内容不对），与图的失效形态
+ * （barrier 链错、布局漏转）不同轴，也不与 `ComputeRegistry` 的失效形态（名字查不到条目）同轴。
+ * 先例 = 每个图外 compute 消费者各一个模块（`izb_shadow` / `evssm_shadow` / `gpu_cull` /
+ * `meshlet_cull_service`），本模块是**第一个图内**的，形态同构、注册表不同。
+ *
+ * ## 资源全部是**借来的槽号**，本模块零自有 GPU 资源
+ *
+ * 七枚输入/输出槽里没有一枚是本模块申请的：
+ *  - `rtgi_signal` 的 storage 槽 = `RenderTargetCache` 按名持有（跨 resize 复用同号）；
+ *  - TLAS / 颜色表 / 天空两张表 = `RtgiBake` 启动期烘焙持有的那三枚槽，经 `traceSlots()`
+ *    **引用**（另建一份描述符 = 第二个真相源，AGENTS 哲学第 1 条；理由全文在那边）；
+ *  - depth / gbuffer_normal 的采样槽 = 装配层给的（与 ao / velocity / ssr 复用同一份深度采样槽，
+ *    自己算偏移是 `vkresources.cppm` 记过的事故先例）；
+ *  - scene header = `SceneDataService::headerSlot()`。
+ * ⟹ 本模块的析构只做一件事：毁掉那枚 shader object。这也是它的生命周期契约只有一条的原因
+ * （见下）。
+ *
+ * ## 生命周期红线（AGENTS §生命周期红线）
+ *
+ * 本类持 `RtgiBake&` 与 `RenderTargetCache&`，并把烘焙的槽号烘进了 shader object（创建后不可改，
+ * `vkCreateShadersEXT` 的语义）。⟹ **本对象必须先于 `RtgiBake` 析构**。装配层的保证 =
+ * 节点体由 `ComputeRegistry` 持有，而注册表是 `RenderBackEnd` 的成员、`backEnd` 声明在
+ * `rtgiBake` **之后** ⟹ 逆序析构正好是"先毁后端（含注册表与节点体）、再毁烘焙"。
+ *
+ * ## 门关 = 构造首行早退
+ *
+ * `enabled = false`（出厂默认）时本构造函数**一个 Vulkan 调用都不发**：不 ensure RT、不领槽、
+ * 不建 shader object、不打日志。出厂四枚截图锚逐位不变由这条构造性保证（不是"建了但旁路"）。
+ */
+
+import rlstd;
+import rlvk;
+import rllogger;
+import vkerror;
+import vk_device;            // DeviceContext（raii device + descriptor heap 尺寸经它取）
+import vk_resources;         // Resources（descriptor heap 尺寸 + compute 访问日志）
+import render_target_cache;  // RenderTargetCache + RtAttachmentSpec（rtgi_signal 的规格入口）
+import render_graph;         // kRtgiSignal* / kRtgiTracePassName 契约常量 + resolvedRtExtent
+import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
+import rtgi_bake;            // RtgiBake::traceSlots（TLAS / 颜色表 / 天空表三枚借来的槽）
+import env_sh;               // kSkyTableBaseFaces / kSkyTableCellsPerBase（天空表形状唯一来源）
+import shader;               // makeMappedCompute + HeapSlot
+import compute_registry;     // ComputePassBody（本类实现的接口）
+import compute_push_types_generated;  // RtgiTracePush（反射生成物，布局有出处）
+
+namespace RGL {
+
+/**
+ * `rtgi_trace` 的节点体：启动期烘一枚 heap 映射的 compute shader object，逐帧录一次 dispatch。
+ *
+ * 实现 `ComputePassBody` ⟹ 由 `ComputeRegistry` 按 state 名持有与查找，执行器在 pass 循环的
+ * compute 分支调 `record`。
+ */
+export class RtgiRealtime final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（`rtgi_signal` 的 ensure 与 storage 槽查询）
+	 * @param sceneData    scene data 服务（binding 22 的头区子范围槽）
+	 * @param bake         烘焙（🔴 只读它的 `traceSlots()`；本对象必须先于它析构，见文件头红线）
+	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 ao/velocity/taa/ssr 同一份）
+	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
+	 *                     传两个尺寸 = 两个真相源，缩放公式就有两份）
+	 * @param enabled      门位（= `RuntimeConfig::rtgiRealtime`）。false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：`traceSlots()` 无值（烘焙没跑/失败）、RT ensure 失败、
+	 *                           storage 槽不存在、`makeMappedCompute` 的三类构造期抛
+	 *                           （SPV 缺失 / binding 名解析失败 / 未申报的 compute hazard）
+	 */
+	RtgiRealtime(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		SceneDataService& sceneData, RtgiBake& bake, uint32_t depthSlot, uint32_t normalSlot,
+		vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch（执行器在 pass 循环的 compute 分支调，图属附件的 barrier 已在此之前发射）。
+	 *
+	 * 🔴 **不重绑 descriptor heap**：`recordFixedDataPath` 已在 pass 循环之前 `bindDescriptorHeaps`，
+	 * 而 compute 分支与 blit 分支同形（录完即 continue，不进 `beginRendering`），中间没有任何会
+	 * 把 CB 切回 classic descriptor 模式的命令（FSR 那条 `vkCmdBindDescriptorSets` 才会，它的
+	 * 重绑挂在 tonemap 之前）。实测若需要重绑，改这里要写明理由（坑 9 的原文在
+	 * `Renderer::bindDescriptorHeaps` 注释里）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它——dispatch 尺寸已由执行器按 sizeFrom 算进
+	 *                `groups`，push 里没有第二处需要图信息的东西）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`，节点体**不**再算一遍）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** rtgi_signal 的 storage image 堆槽（`record` 不需要它，只给启动日志的读数）。 */
+	uint32_t outSlot = 0;
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** 渲染网格（push 里 fullW/fullH：shader 侧算 uv 与半→全纹素换算）。 */
+	vk::Extent2D fullExtent{};
+	/**
+	 * 样本序号（进 push 的 frameIndex）。
+	 *
+	 * 🔴 **本模块自持计数，不读 `Renderer` 的帧号**：RtgiRealtime 只被 `record` 摸到，而
+	 * `record` 每帧恰调一次（一条图 pass 一帧一次）。用外部帧号会引入一条对 Renderer 的依赖边
+	 * （本模块在 rlframe 但目标是"只认图与烘焙"），而代价只是"重启后序列从 0 重来"——那正是
+	 * 逐位确定性想要的（同输入同输出，两次启动逐位同，`just regress` 的口径）。
+	 */
+	uint32_t frameIndex = 0;
+	/** rtgi_trace.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+}  // namespace RGL

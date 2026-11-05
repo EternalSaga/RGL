@@ -93,6 +93,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.coplanar",
 	"coordinate.rebase",
 	"rtgi.enabled",
+	// 实时烘焙（RTGI 刀 1）的门：嵌在 rtgi.enabled 之内。不登记进这张表 = 每次设这个键都被
+	// lintUnknownRuntimeKeys 报「未知键…拼错？已忽略」（键表就是解析器的真相源）。
+	// 全文 → `RuntimeConfig::rtgiRealtime` 声明处。
+	"rtgi.realtime",
 	// GT 离线参考路径追踪的门（GT 刀 6-A）：嵌在 rtgi.enabled 之内，开 = 额外启用
 	// VK_KHR_ray_tracing_pipeline。独立成门的理由 → `RuntimeConfig::rtgiReference` 声明处。
 	"rtgi.reference",

@@ -654,7 +654,24 @@ std::expected<void, Error> Renderer::ensureOffscreenAttachments(vk::Extent2D ext
 		const vk::Extent2D rtExtent = resolvedRtExtent(att.extent, att.extentScale, extent);
 		// B2-4③′ 债-124：extent 漂移 → 退役（判据与本体见 requestRetireOnDrift）。
 		requestRetireOnDrift(*rtCache, att.name, rtExtent, frame);
-		auto rtResult = rtCache->ensure(att.name, rtExtent, fmt, rtAspect);
+		// compute pass 档第二刀：storageImage 输出必须走**规格入口**（老四参入口只给
+		// SAMPLED_IMAGE、image usage 不含 STORAGE ⟹ storage view 非法）。规格必须与启动期
+		// 模块烘 shader object 时的那份**逐项一致**（采样项在前、storage 项由 ensure 的
+		// storageImage 归一化追加），否则 checkSpec 的项数对账会当场报漂移。
+		auto rtResult = [&]() -> std::expected<RtAttachment*, Error> {
+			if (!att.storageImage)
+				return rtCache->ensure(att.name, rtExtent, fmt, rtAspect);
+			RtAttachmentSpec spec{};
+			spec.aspect = rtAspect;
+			spec.storageImage = true;
+			spec.descriptors.push_back(RtDescriptorSpec{
+				.range = vk::ImageSubresourceRange{rtAspect, 0, 1, 0, 1},
+				.type = vk::DescriptorType::eSampledImage,
+				.layout = vk::ImageLayout::eShaderReadOnlyOptimal,
+				.heapSlot = std::nullopt,
+			});
+			return rtCache->ensure(att.name, rtExtent, fmt, spec);
+		}();
 		if (!rtResult)
 			return std::unexpected(std::move(rtResult).error());
 		offscreenRt[s] = *rtResult;

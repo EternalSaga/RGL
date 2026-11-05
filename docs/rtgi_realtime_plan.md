@@ -41,6 +41,11 @@
 逐像素实时 GI 的量是**接收点的入射辐照度 E**（不是出射颜色）。这正好是现在 `rtgiIrradiance`
 返回的量，所以合成公式不用改：`color += E / π · albedo · (1 − metallic)`。
 
+⚠ **第一刀 trace 的输出口径**：余弦加权 1 spp 的无偏估计量是 `E = π · mean(L)`，而 trace
+当前直接把沿射线的辐亮度 `L` 写进 `rtgi_signal`（`a=1` 表面、`a=0` 天空）。接消费者时必须
+在那一处乘 π，或者把 trace 改成写 E——**两处只能选一处**，不许两边各乘一次。这个决定留到
+「单帧消费」那一刀，与闭式判据和 GT 对岸一起定。
+
 用户列的六步在「只有漫反射 GI」这个范围里这样对应：
 
 | 用户说的步骤 | 在本设计里的形态 |
@@ -97,15 +102,20 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
    `eGeneral` + `ComputeShader` + `ShaderRead/Write`；`isWriteUsage` / `isReadUsage` 同步。
    `validatePassRef` 的双向规则改成「buffer 档只认 buffer 附件，图像 storage 档只认非 buffer
    附件」，两条各配一条单测。
+   **2026-11-05 已落地**（`storageImageRead/Write`）。同一刀补了原计划没写的一环：compute
+   写图不仅需要 usage 词表，还需要**图属 RT 的描述符能是 `STORAGE_IMAGE`**——默认规格只有
+   sampled 一项、image usage 不含 STORAGE，storage view 直接非法。通路 =
+   `RgAttachmentDesc::storageImage` → `RtAttachmentSpec::storageImage`（ensure 自动追加
+   `eGeneral` 的 storage 项）→ `RenderTargetCache::storageSlot()` 取槽。
 3. **`precheckPass` 加 compute 分支**：至少一个图像写；不许 colorWrite / depthWrite；
    读只准 `sampleRead` / `storageImageRead`；`state` 必须在新的 compute 词表里。
 4. **`pass_vocabulary` 加 `computePass` 类别**与各 compute state 名。`RgStateScope` 现在有
    meshPass / fullscreenPass / internal 三档，加第四档同样会逼着改动所有按 category 分派的地方。
-5. **`RgPassPlan` 加 dispatch 信息**。图不知道工作组大小，也不该知道；建议只记录
-   「dispatch 从哪个附件取尺寸」或由模块在录制时自己算，执行器不猜。
-6. **执行器 pass 循环加 compute 分支**。位置很清楚：`slots.emitBarriers(pass.barriers)` 之后、
-   `beginPassRendering` 之前，录完 `continue`——和现在 `blit` 分支同形。这样 compute 仍然在
-   pass 循环内、任何 render pass 之外，barrier 的 `eHost` 限制不会撞上。
+5. **`RgPassPlan` 加 dispatch 信息（2026-11-05 已落地）**。落地形态 =
+   `RgComputeDesc{workgroup, size_from}` + `RgPassPlan{computeWorkgroup, computeSizeSource}`
+   + 纯函数 `computeDispatchGroups`；图只记「从哪个附件取尺寸」，组数由执行器现算。
+6. **执行器 pass 循环加 compute 分支（2026-11-05 已落地）**。位置 = `slots.emitBarriers` 之后、
+   `beginPassRendering` 之前，录完 `continue`——和 `blit` 分支同形。
 7. **compute 条的录制入口（2026-11-05 已落地）**。`shader_registry` 的条目类型是图形
    `RenderPipeline`，硬塞第三种条目会把 861 行的接口再撑大；实际落地为**独立的**
    `compute_registry` 模块：`ComputePassBody`（`record(cmd, pass, groups)`）+ `ComputeEntry`
@@ -216,6 +226,14 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 | 时域 + history-fix + variance + 3 轮 atrous + 上采样 | 合计 ≤ 1.0 ms |
 | 整条链 | ≤ 2.5 ms（当前帧 5.04 ms 的一半以内） |
 
+**2026-11-05 第一刀实测（bistro 出厂场景，AMD Radeon 8060S / RADV STRIX_HALO）**：
+640×360、1 ray/pixel、workgroup 8×8、硬件 ray query，`rtgi_trace` **p50 0.594 ms / mean
+0.595 / p95 0.629**（59 帧，独立复现三次），约 **388 Mray/s**；同帧其余 pass 里 geometry
+2.32 ms、single shadow cascade 0.36–0.99 ms，trace 约占整帧 GPU 的 10%。CPU 侧同名 zone
+0.006 ms（提交开销可忽略）。⚠ 这个数**偏保守**：`tMax` 当前是 1000 米的占位值，小场景里
+miss 射线会跑满整条遍历；换成场景包围半径后应下降。**trace 已低于建议上限（0.594 < 1.5），
+剩下的预算留给时域 / 去噪 / 上采样。**
+
 如果 trace 一项就超过 2 ms，先降级：四分之一分辨率、隔像素、或 0.5 spp 棋盘格；
 降级后仍要能对 GT 收敛，否则这套实时路径在当前机器上没有意义。
 
@@ -230,7 +248,10 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
    附件规则、Lua 词表）+ 四枚截图锚逐位不变。**残余**：执行器 `recordComputePass` 到真实
    shader 的端到端录制还没有消费者，随下一刀（`rtgi_trace`）验证；在那之前任何图带
    compute pass 都会在执行器构造期被拒（缺 `ComputeRegistry` 条目，点名 state）。
-2. **吞吐 spike**：半分辨率 1 spp 的 trace，只写 `rtgi_signal`，不接消费者；量毫秒数。
+2. ✅ **吞吐 spike（2026-11-05 已落地，门默认关）**：`rtgi_trace` 半分辨率 1 spp，只写
+   `rtgi_signal`，不接消费者。实测 **p50 0.594 ms**（640×360、59 帧、硬件 ray query、bistro）。
+   残余两条：`tMax=1000` 是占位值（偏保守）；输出当前存**辐亮度 L**、不是乘过 π 的辐照度 E
+   ——归一化常数留到接消费者那一刀与合成公式一起定（见 §2）。
 3. **单帧消费**：`rtgi_upsample` 写 `rtgi_diffuse`，`light` / `transparent` 采样它；门开，
    关掉时域与去噪。量「1 spp 收敛到探针场」的偏差随帧数的曲线。
 4. **时域 + history-fix**：历史缓冲、重投影、`historyValid`、探针场先验。量拖影与游动。

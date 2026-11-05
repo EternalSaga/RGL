@@ -234,24 +234,50 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 16 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 17 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
 	INFO("path = " << RGL_COMPUTE_PUSH_CPPM);
 	REQUIRE(!text.empty());
-	// 16 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
+	// 17 = cmake/RglReflection.cmake 里 rgl_reflect_compute_push 的 shader 名单长度
 	// （第 11 枚 = rt_gt.trace.slang 的 RtGtTracePush（刀 6-A），第 12 枚 =
 	//  rt_gt_sky.trace.slang 的 RtGtSkyPush（刀 6-B），第 13 枚 =
 	//  rt_gt_bounce.trace.slang 的 RtGtBouncePush（刀 6-C），第 14 枚 =
 	//  rt_gt_pixel.trace.slang 的 RtGtPixelPush（逐像素 direct），第 15 枚 =
 	//  rt_gt_probe_direct.trace.slang 的 RtGtProbeDirectPush（同探针 direct，2a），第 16 枚 =
-	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种））。
-	// 变异红线 ②：那条名单少一行 → 这里变 15 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 16);
+	//  rtgi_surface_probe.comp.slang 的 RtgiSurfaceProbePush（表面探针阶段 1 播种），第 17 枚 =
+	//  rtgi_trace.comp.slang 的 RtgiTracePush（实时链 compute pass 档第三刀，图内 trace））。
+	// 变异红线 ②：那条名单少一行 → 这里变 16 → 红。
+	CHECK(countOccurrences(text, "export struct ") == 17);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 16);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 17);
+}
+
+TEST_CASE("RtgiTracePush 布局：32B 零 padding，且与同尺寸的其它 push 互不抄") {
+	// 任务单要求的 `static_assert(sizeof == 32)` 的**落点在这里**，不在 .slang 里——slang 没有
+	// static_assert（实测 `sizeof(A)` 直接语法错），而手抄一份 C++ struct 去 assert 是本项目
+	// 明确定案否掉的形态（cmake/RglReflection.cmake 的 rgl_reflect_compute_push 头注释：那份
+	// assert 量的是"手抄的 C++ struct 而不是 shader"，shader 换序而 C++ 没动时全过 = 同义反复）。
+	// 本用例吃的是**生成物**，所以它量得到 shader。
+	CHECK(sizeof(RtgiTracePush) == 32);
+	CHECK(offsetof(RtgiTracePush, frameIndex) == 0);
+	CHECK(offsetof(RtgiTracePush, halfW) == 4);
+	CHECK(offsetof(RtgiTracePush, halfH) == 8);
+	CHECK(offsetof(RtgiTracePush, fullW) == 12);
+	CHECK(offsetof(RtgiTracePush, fullH) == 16);
+	CHECK(offsetof(RtgiTracePush, tMax) == 20);
+	CHECK(offsetof(RtgiTracePush, skyBaseCount) == 24);
+	CHECK(offsetof(RtgiTracePush, skyCellsPerBase) == 28);
+	// 🔴 反向：任务单原写末两格是 `pad0`/`pad1`，本刀改成天空表的两个形状参数（字节布局与
+	// 32B 尺寸逐字不变）。改名的理由 = 着色器里不许有第二份天空表几何常数（同烘焙那条纪律），
+	// 而**形状参数不能靠 pad 传**——那会让"这两个数是什么"只存在于装配层的调用点。
+	// 本用例钉住"它们不是 pad"：真名必须可 offsetof（pad 版本会编译失败）。
+	// ⚠ 与 RtgiProbeGridPush 的 skyBaseCount/skyCellsPerBase **同名同值不同源**：那边住在 44B
+	// push 的第 7/8 格，这边在第 6/7 格。两侧的值都由 CPU 从 env_sh::kSkyTable* 传，
+	// 唯一真相源在 CPU，所以同名不同偏移无害。
+	CHECK(offsetof(RtgiTracePush, skyBaseCount) != offsetof(RtgiProbeGridPush, skyBaseCount));
 }
 
 TEST_CASE("反向用例：生成物里没有 MeshletCullPush（同一个 push 契约只准有一个真相源）") {

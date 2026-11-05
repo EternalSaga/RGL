@@ -5,6 +5,8 @@ module;
 module rtgi_bake:impl;
 
 import rtgi_bake;   // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :input;  // 烘焙输入分区（bakeInputIssue / instanceTableIssue / resolveEmitColors）——
+                // 纯 CPU 判据与发色解析，与"GPU 上怎么烘"不同轴，拆的裁决见该文件头
 import rtgi_probe;  // writeIfChanged（刀 4 落地的"内容变了才换文件"，不另造第二份）
 import :dump;  // 落盘与可观测性分区（dumpGridOutputs / logGridHealth / logGridSummary）
 import :gpu;   // GPU 装配 plumbing 分区（BakeBufferMemory / 描述符 / 屏障）
@@ -97,6 +99,19 @@ struct RtgiBake::Impl {
 	/** 9 枚 RGBA32F 3D 纹理（每系数一枚，texel.rgb = c_l.rgb；决定 E 的存储形态，本刀零消费者）。 */
 	std::vector<VmaImage> gridImages;
 	/**
+	 * 实时 trace 需要的三枚**烘焙已有**的堆槽（TLAS / 颜色表 / 天空细面表）。
+	 *
+	 * 🔴 **只存槽号、不持有任何资源**：这三枚槽的**归属仍是 `prepare` 里那 15 条 slotSpecs**
+	 * （allocSlot 挂号名 `rtgi.bake.tlas` / `.colors` / `.skycells`，描述符写在那边，buffer 本体
+	 * 在下面的 `colorsBuffer` / `skyCellBuffer` 里）。本字段是**同一批槽的第二份引用**，不是
+	 * 第二份资源——实时侧若另建一份 TLAS 描述符或颜色表就是第二个真相源（AGENTS 哲学第 1 条），
+	 * 而那份表改了烘焙在烘、实时在读旧值，两边都不报错。
+	 *
+	 * 存 `std::optional`：`prepare` 之前（门关 / 从未 run）无值，`RtgiBake::traceSlots()` 据此
+	 * 返回 nullopt，装配层硬失败而不是拿 0 号槽去烘 shader object。
+	 */
+	std::optional<RtgiTraceSlots> trace;
+	/**
 	 * 把 `prepare` 分配好的一整套 buffer 接管进本对象（移动）。
 	 * 从 `prepare` 抽出 = 函数体 120 行红线；这一段是纯所有权搬运，与"怎么装配"不是一件事。
 	 */
@@ -169,88 +184,6 @@ vk::DeviceSize gridPlaneBytes(uint32_t probeCount) {
 	return static_cast<vk::DeviceSize>(kGridPlaneCount) * probeCount * 4u * sizeof(float);
 }
 
-/**
- * 实例几何表 / MASK 表的前提校验（M1/M1b）。与颜色表同序同长；几何项必须有可读的顶点池
- * （0 地址/0 步长会让命中处读同一顶点或空地址，而 UV 只喂 alpha-test，画面"看起来还行"）。
- * 从 `bakeInputIssue` 抽出 = 认知复杂度红线。
- */
-std::optional<std::string> instanceTableIssue(const RtgiBakeInput& input) {
-	if (input.instanceGeometries.size() != input.instanceCount)
-		return fmt::format("实例 {} / 几何 {}：几何表长度须等于 TLAS 实例数",
-			input.instanceCount, input.instanceGeometries.size());
-	if (input.instanceMasks.size() != input.instanceCount)
-		return fmt::format("实例 {} / MASK {}：MASK 表长度须等于 TLAS 实例数",
-			input.instanceCount, input.instanceMasks.size());
-	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		const auto& g = input.instanceGeometries[i];
-		if (g.vertexAddress == 0u || g.vertexStride == 0u)
-			return fmt::format("实例 {}：顶点地址 0x{:x} / 步长 {}（命中处无法取 UV）", i,
-				g.vertexAddress, g.vertexStride);
-	}
-	return {};
-}
-
-/**
- * @brief 烘焙输入的**前提**校验，返回 nullptr 表示可烘。
- *
- * 判据不是"参数好不好看"，而是"这次烘焙的产物有没有意义"：格点阵退化（某维 <2 就没有第二个
- * 格点，采样与三线性插值都无定义）、射线数越界（0 条 = 全零 SH 却仍写盘出"看起来有数"的产物）、
- * 颜色表与 TLAS 实例数不等（命中槽位查到的颜色会串到别的实例）——三类都在 GPU 上跑不出错，
- * 只会静默产出坏数据，所以在下发前拦掉。
- *
- * @param input 待烘输入（参数、实例数、颜色表、缓冲与布局句柄）
- * @return 人类可读的问题描述；无问题返回空
- */
-std::optional<std::string> bakeInputIssue(const RtgiBakeInput& input) {
-	const auto& p = input.params;
-	if (p.resX < 2u || p.resY < 2u || p.resZ < 2u)
-		return fmt::format("res {}x{}x{}：每维须 ≥2（含两端点格点阵）", p.resX, p.resY, p.resZ);
-	if (p.raysPerProbe == 0u || p.raysPerProbe > (1u << 20))
-		return fmt::format("rays_per_probe {}：须 ∈ [1, 2^20]", p.raysPerProbe);
-	if (input.instanceCount == 0u || input.instanceColors.size() != input.instanceCount)
-		return fmt::format("实例 {} / 颜色 {}：颜色表长度须等于 TLAS 实例数",
-			input.instanceCount, input.instanceColors.size());
-	// M1/M1b：几何表与 MASK 表都要与颜色表同序同长（细节见 instanceTableIssue）。
-	if (auto issue = instanceTableIssue(input); issue.has_value())
-		return issue;
-	if (!(p.aabbMax.x > p.aabbMin.x) || !(p.aabbMax.y > p.aabbMin.y)
-		|| !(p.aabbMax.z > p.aabbMin.z))
-		return "AABB 逐分量须 max > min";
-	if (!(input.tMax > 0.0f))
-		return fmt::format("tMax {:.1f}：须 > 0", input.tMax);
-	if (input.skyHdrPath.empty())
-		return "skyHdrPath 为空：miss 射线必须有天空回落（回落成 0 = 天空那一次弹射消失）";
-	return {};
-}
-
-/**
- * 实例号 → 命中发射色（决定 C：`baseColor`，线性域）+ 🔴 验证通道的覆盖
- * （`rtgi.debug_emit_rgb_cycle`，刀 5b）。
- *
- * 单独成函数有两个理由，第二个是硬的：一是"发射色怎么来的"本来就是一件事，混在 `prepare`
- * 的 buffer 装配里会让两件事一起变长；二是注入分支（`if` + 三个三元）把 `prepare` 的认知
- * 复杂度推到 26 > 15、代码行 122 > 120——**护栏点名了，按职责拆，不是找空位**。
- *
- * 注入的用途 = 把"资产没颜色"与"发射色通路坏了"这两个**读数同形**的假设分开：出厂 bistro
- * 实测系数三通道逐位相同（0/256 枚非灰），光看它分不出是哪一种。默认关 = 交付路径逐字节不变。
- * 全文 → `RtgiBakeInput::debugEmitRgbCycle` 声明处。
- */
-std::vector<RtgiProbeGridColor> resolveEmitColors(const RtgiBakeInput& input) {
-	std::vector<RtgiProbeGridColor> colors(input.instanceCount);
-	for (uint32_t i = 0; i < input.instanceCount; ++i) {
-		if (input.debugEmitRgbCycle) {
-			colors[i] = RtgiProbeGridColor{
-				.r = (i % 3u == 0u) ? 1.0f : 0.0f,
-				.g = (i % 3u == 1u) ? 1.0f : 0.0f,
-				.b = (i % 3u == 2u) ? 1.0f : 0.0f,
-				.pad = 0.0f};
-			continue;
-		}
-		const glm::vec3& c = input.instanceColors[i];
-		colors[i] = RtgiProbeGridColor{.r = c.x, .g = c.y, .b = c.z, .pad = 0.0f};
-	}
-	return colors;
-}
 
 }  // namespace
 
@@ -362,6 +295,13 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	shader.emplace(makeMappedCompute(dev,
 		"generated_shaders/rtgi_probe_grid.comp.spv", bindings,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+	// 实时 trace 的槽位**引用**（实时链 compute pass 档第三刀）：0 = TLAS、2 = 颜色表、
+	// 7 = 天空基面表、8 = 天空细面表，下标即上面 slotSpecs 的条目序（那张表是本模块堆槽的
+	// 唯一真相源）。两张天空表都要带：miss 查表是两级扫描，只给细面表就得扫满 1280 面
+	// （= 第二份实现），语义见 `RtgiTraceSlots::skyBase` 声明处。
+	// 🔴 这里只抄**下标**，不重新 allocSlot、不重写描述符（语义见 Impl::trace 的声明注释）。
+	trace = RtgiTraceSlots{.tlas = slotIds[0], .colors = slotIds[2], .skyBase = slotIds[7],
+		.skyCells = slotIds[8]};
 	// ④ 输入写映射 + flush（映射内存**不保证** host-coherent；先例 rt_assembly::writeInstanceBuffer）。
 	std::memcpy(buffers->rays.getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
 	vmaFlushAllocation(buffers->rays.allocatorBlock->handle, buffers->rays.allocation, 0, rayBytes);
@@ -685,6 +625,14 @@ std::expected<void, Error> RtgiBake::run(const RtgiBakeInput& input) {
 
 bool RtgiBake::consumable() const {
 	return impl->initialized && impl->linearFilterable;
+}
+
+std::optional<RtgiTraceSlots> RtgiBake::traceSlots() const {
+	// 判据 = initialized 而非 trace.has_value()，理由逐字见接口注释（"半程失败的烘焙不许被
+	// 实时侧接成一次正常运行"）。
+	if (!impl->initialized)
+		return std::nullopt;
+	return impl->trace;
 }
 
 RtgiBake::RtgiBake(RGL::DeviceContext& device, RGL::Resources& resources)

@@ -73,6 +73,14 @@ export struct RtAttachmentSpec {
 	vk::ImageUsageFlags usage{};
 	bool dedicatedMemory = false;  // VMA 独占内存（采样图先例；老入口恒 false）
 	const char* allocationName = "render_target_cache/rt";  // VMA 调试名（vma 日志归属用）
+	/**
+	 * **compute 的 storage image 输出**（compute pass 档第二刀）：true ⟹ ①image usage 额外
+	 * 或上 `eStorage`；②描述符清单末尾自动追加一项 `STORAGE_IMAGE / eGeneral`（调用方已
+	 * 显式给过同类型项则不重复）。槽号经 `storageSlot(name)` 取。
+	 * 🔴 这是**规格的一部分**：同名附件的每次 ensure 都必须带同值，否则
+	 * `checkSpec` 的描述符项数对账会当场报错（首建 2 项、后续 1 项 = 漂移）。
+	 */
+	bool storageImage = false;
 	/** 描述符清单（逐项 = 领号 + 建 view create info + 写描述符）；**空 = 本附件不写任何
 	 * 描述符**（老入口不靠这个默认值，它显式给出那一个全图 SAMPLED_IMAGE 项） */
 	std::vector<RtDescriptorSpec> descriptors{};
@@ -186,6 +194,19 @@ export class RenderTargetCache {
 			return std::nullopt;
 		const auto* sampled = it->second.sampleDescriptor();
 		return sampled == nullptr ? std::nullopt : std::optional<uint32_t>{sampled->heapSlot};
+	}
+
+	/** @return RT 的 **STORAGE_IMAGE** heap 槽号（`RtAttachmentSpec::storageImage=true` 首建
+	 * 时分配、跨 resize 复用）；尚未 ensure / 规格里没有 storage 项 → nullopt。
+	 * 消费方 = compute pass 的节点体（`makeMappedCompute` 烘 `g_out` 映射）。 */
+	[[nodiscard]] std::optional<uint32_t> storageSlot(const std::string& name) const {
+		auto it = rtAttachments.find(name);
+		if (it == rtAttachments.end())
+			return std::nullopt;
+		const auto d = std::ranges::find_if(it->second.descriptors,
+			[](const RtDescriptor& x) { return x.type == vk::DescriptorType::eStorageImage; });
+		return d == it->second.descriptors.end() ? std::nullopt
+		                                         : std::optional<uint32_t>{d->heapSlot};
 	}
 
 	/** @return 已存在 RT 的稳定指针（帧内捕获直读 GB image/extent/format；未建 =

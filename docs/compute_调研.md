@@ -141,8 +141,8 @@ IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发�
 **2026-11-05：触发条件成立，第一刀已落地（机制）**：`RgPassKind::compute`、图像 storage 读写
 （`storageImageRead/Write` → `eGeneral`）、compute 预检、`computeDispatchGroups`、执行器 compute
 分支（pass 循环内、`emitBarriers` 之后、`beginRendering` 之前，录完 continue）与
-`ComputeRegistry` 都已进仓；首个真实消费者 `rtgi_trace` 待接（在那之前带 compute pass 的图会在
-执行器构造期缺条目被拒）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
+`ComputeRegistry` 都已进仓；首个真实消费者 `rtgi_trace` 已接（门 `rtgi.realtime` 默认关；720p 半分辨率 1 spp 实测
+p50 0.594 ms，见 `docs/rtgi_realtime_plan.md` §5）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
 ——`ALL_GRAPHICS` 位不含 compute，不改宽就是 compute 采样 image 的静默漏同步。形状、残余与下一刀
 → `docs/rtgi_realtime_plan.md` §3/§6。
 

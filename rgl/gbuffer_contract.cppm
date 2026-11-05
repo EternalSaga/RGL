@@ -73,6 +73,14 @@ export inline constexpr std::string_view kGBufferEmissiveName = "gbuffer_emissiv
  */
 export inline constexpr std::string_view kGBufferMetalRoughName = "gbuffer_metalrough";
 
+/**
+ * G-buffer **normal** 通道名（实时链 compute pass 档第三刀）。判据 = `decorateRtgiTracePass` 的
+ * 输入引用它（trace 的法向半球就来自这一通道）。与 `kGBufferEmissiveName` / `kGBufferMetalRoughName`
+ * 同一条先例：比较侧用本常量、名字与契约表由下面的 static_assert 绑定——改名 = 编译不过，
+ * 而不是留下恒 false 的死判据。
+ */
+export inline constexpr std::string_view kGBufferNormalName = "gbuffer_normal";
+
 namespace detail {
 /** 名字是否在 kGBufferAttachments 表内（constexpr 版 any_of，本模块零算法头依赖）。 */
 consteval bool inGBufferTable(std::string_view name) {
@@ -87,5 +95,7 @@ static_assert(detail::inGBufferTable(kGBufferEmissiveName),
 	"kGBufferEmissiveName 必须是 kGBufferAttachments 里的通道名（改表名/改常量都要两处同步）");
 static_assert(detail::inGBufferTable(kGBufferMetalRoughName),
 	"kGBufferMetalRoughName 必须是 kGBufferAttachments 里的通道名（同上）");
+static_assert(detail::inGBufferTable(kGBufferNormalName),
+	"kGBufferNormalName 必须是 kGBufferAttachments 里的通道名（同上）");
 
 }  // namespace RGL

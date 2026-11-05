@@ -149,6 +149,25 @@ namespace RGL {
 		{"g_hits", 3, true, true},
 	}};
 
+	// rtgi_trace.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_trace_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_colors", 1, false, true},
+		{"g_skyCells", 2, false, true},
+		{"g_depth", 3, false, true},
+		{"g_normal", 4, false, true},
+		{"g_out", 5, true, true},
+		{"g_skyBase", 6, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
 	// stream_fanout.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_stream_fanout_comp_slang{{
 		{"cullTable", 0, false, true},
@@ -164,7 +183,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 12> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 13> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
@@ -176,6 +195,7 @@ namespace RGL {
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
 		{"rtgi_surface_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_surface_probe_comp_slang)},
+		{"rtgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_trace_comp_slang)},
 		{"stream_fanout.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_stream_fanout_comp_slang)},
 	}};
 

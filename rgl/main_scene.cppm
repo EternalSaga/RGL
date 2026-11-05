@@ -34,6 +34,9 @@ import scene_config;
 import scene_context;
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
+import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
+import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
+import rtgi_bake;         // 同上：RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import gpu_cull;
 import vk_indirect_commands;
 import vk_renderer;
@@ -374,13 +377,74 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
 	return false;
 }
 
+/**
+ * 实时链 compute pass 档第三刀：构造 `rtgi_trace` 的节点体并登记进 compute 注册表。
+ *
+ * ## 为什么抽成函数
+ *
+ * `assembleBackEnd` 的认知复杂度已压线（`resolveFsrTemporal` 头注释记的"内联加两行即超 15
+ * 被 source_checks 点名"就是这条线的实录），而本段有**三条各自独立**的失败判据 + 两条槽号来源。
+ *
+ * ## 三条失败判据（全部硬失败，无静默回落）
+ *
+ *  1. `rtgiBake == nullptr` 而图里有 `rtgi_trace` pass —— 装配错（调用方漏传），不是配置错。
+ *     判它没意义？不：这条把「图与装配的判据分家」从"Renderer 构造期 throw 一条不点 rtgi 的名"
+ *     变成"这里 throw 并点名"。判据 = 图事实（编译产物里有没有这条 pass），不是配置意图。
+ *  2. `bake->traceSlots()` 无值 —— `rtgi.realtime=true` 而 `rtgi.enabled=false`，或烘焙跑了但
+ *     失败。这是**蕴含关系**的判点（`rtgiRealtime` 声明处写了"门开但 enabled=false = 启动期硬
+ *     失败"），回落 = 图看起来正常而 GI 来源不明。
+ *  3. G-buffer normal 槽不在场（`gbSlots` 无值）—— 装饰器的 G-buffer 契约表判据已经保证图里有
+ *     那些附件，而 `gbSlots` 是 `deferredMode || ssrDecorated` 才领的；rtgi_trace 的锚点是
+ *     deferred 光照 pass ⟹ deferredMode 必真 ⟹ 本判据今天不可达。留着它是**防御性断言**
+ *     （同 `resolveFsrTemporal` 那条），因为"今天不可达"依赖的是另一个函数的分支条件。
+ *
+ * ## 两条槽号来源（都不在本函数申请）
+ *
+ *  - depth 采样槽 = `Resources::ensureDepthSampleSlot()`，**与 ao / velocity / taa / ssr 复用同一
+ *    枚**（自己算偏移是 `vkresources.cppm` 记过的事故先例；本函数再调一次是幂等取号，
+ *    `assembleHdrAoChain` 已经调过）。
+ *  - gbuffer_normal 采样槽 = `gbSlots[1]`（下标 = `kGBufferAttachments` 的 normal 条目，
+ *    与 `addSsrTraceEntry` 那边同一个来源）。
+ *
+ * @throw std::runtime_error 上面三条之一，或 `RtgiRealtime` 构造自身抛（RT ensure / makeMappedCompute）
+ */
+void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
+	RGL::RtgiBake* rtgiBake) {
+	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
+	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
+	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
+	// 装饰器与 `graphHasPassState`（在本处再写一份 = 第三个判定点）。
+	if (rtgiBake == nullptr)
+		return;
+	const auto slots = rtgiBake->traceSlots();
+	if (!slots)
+		throw std::runtime_error(
+			"rtgi.realtime=true 但 RtgiBake 没给出 trace 槽（TLAS / 颜色表 / 天空表）——"
+			"三种来源之一：rtgi.enabled=false（实时 trace 蕴含它，烘焙没跑）；RtgiBake::run 返回 "
+			"Error（烘焙失败，看启动日志 rtgi 那几行）；buildSceneTlas 没跑（TLAS 地址为 0）。"
+			"实时 trace 不另建第二份 TLAS/颜色表（那是第二个真相源），所以烘焙不在场就没法接");
+	if (!gbSlots)
+		throw std::runtime_error(
+			"rtgi.realtime=true 但 G-buffer 槽表不在场（gbSlots 无值）——rtgi_trace 采 "
+			"gbuffer_normal，而它只在 deferred 装配里领槽。装饰器的 G-buffer 契约表判据与这条"
+			"对不上 = 装配接线被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
+	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(),
+		"rtgi.realtime: 深度采样槽分配失败");
+	computeRegistry.add(std::make_unique<RtgiRealtime>(device, resources, rtCache, sceneData,
+		*rtgiBake, depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
+		std::string{kRtgiTracePassName});
+}
+
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
 RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
 	RenderTargetCache& rtCache, AssetTable& assets,
 							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
 							  entt::registry& registry,
-							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter) {
+							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
+							  RGL::RtgiBake* rtgiBake) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -522,6 +586,14 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 指针捕获，聚合元素按声明序求值：computeRegistry 先 move、Renderer 后构造）。
 	auto computeRegistry = std::make_unique<ComputeRegistry>();
 	auto* computeRegistryRaw = computeRegistry.get();
+	// 实时链 compute pass 档第三刀：门开（= 调用方给了非空 rtgiBake）就构造 `rtgi_trace` 的节点体
+	// 并登记。抽成 helper 而不是内联：本函数的认知复杂度已压线（`resolveFsrTemporal` 的头注释
+	// 记的就是"内联版加两行即超 15 被点名"），而这段有三条独立失败判据。
+	// 🔴 门关 = rtgiBake 恒 nullptr = 整段不进 = computeRegistry **恒空表** = 出厂图无 compute pass
+	// ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对循环空转，
+	// 四枚截图锚逐位不变。
+	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
+		gbSlots, rtgiBake);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),

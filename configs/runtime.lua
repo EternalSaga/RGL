@@ -340,6 +340,20 @@ return {
         -- 两枚都关 = 出厂锚 224096bd… 逐位不变。全文 → runtime_config.cppm
         -- `rtgiSurfaceProbesConsume` 声明处。
         surface_probes_consume = false,
+        -- RTGI **实时链 trace** 门（实时链 compute pass 档第三刀，默认 false = 门关）：开 = 渲染图
+        -- 里多一条 `rtgi_trace` **计算 pass**（半分辨率、每像素 1 条余弦加权射线），写 `rtgi_signal`
+        -- （rgba16_sfloat，rgb = 入射辐照度、a = 有效样本标志）。
+        -- 🔴 **不接消费者**：light / transparent 的输入一个字都不动，所以门开的画面与门关**相同或
+        -- 极近**——这是本刀的预期，既不是失败也不是成功。本刀唯一的交付物是启动日志 + profiler 里的
+        -- **`rtgi_trace` 逐 pass GPU 毫秒**（docs/rtgi_realtime_plan.md §0.5「先测吞吐再写全链」：
+        -- 烘焙的 4–8 M ray/s 是「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一线程 ×
+        -- 1–2 条」，并行度差几个量级，不能外推；§5 的预算门槛是 ≤ 1.5 ms）。
+        -- 门关 = 装饰器根本不调 = 图里没有这个 pass（**结构性**逐位不变，与 ssr/taa/表面探针同一
+        -- 套门纪律；运行时分支挡不住 slang 的浮点重排）。
+        -- 🔴 本门**蕴含** `enabled`：trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表
+        -- 堆槽。门开而烘焙没跑（`enabled = false`、或烘焙失败）= **启动期硬失败并点名缺什么**，
+        -- 不静默回落（回落 = 图看起来正常而 GI 来源不明）。全文 → runtime_config.cppm `rtgiRealtime`。
+        realtime = false,
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

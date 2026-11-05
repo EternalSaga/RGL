@@ -249,17 +249,47 @@ TEST_CASE("反向用例：不存在的名字 / 不存在的 shader → nullopt�
 	CHECK(*resolveComputeBinding("stream_fanout.comp.slang", "sequences") == 1);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 12 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("rtgi_trace 的 binding 名→号：RtgiRealtime 烘映射吃的就是这 8 个键") {
+	// 阳性锚点 + 反向用例各一半，判据本体 = `rtgi_realtime_impl.cppm` 那张 bindings 列表。
+	// 🔴 为什么单独钉一枚 shader：`makeMappedCompute` 的键是**变量名**，号查这张表。shader 里
+	// 把 `[[vk::binding(5)]]` 挪号 → C++ 一行不改、行为跟着 shader 走（这正是名字键的收益）；
+	// 但**改名**会让产品侧启动即抛。本用例把"改名"从"启动期才发现"提前到 `just test` 毫秒级，
+	// 并且钉住**号的具体值**——因为 g_tlas 必须是 0（AS 描述符）、g_out 必须是 5（storage image），
+	// 号错了不会抛，只会往别的堆槽读 = 静默读垃圾（docs/DESCRIPTOR_HEAP_SPEC.md 坑 5 同族）。
+	// 🔴 循环变量取 `std::string` 而不是 `const auto&`（= `const char*`）：doctest 把裸指针
+	// 打成十六进制地址，红的时候读不出是哪个名字（实测 M2 变异现场 = "缺 binding 名：0x562d…"）。
+	for (const std::string name : {"g_tlas", "g_colors", "g_skyCells", "g_depth", "g_normal",
+		                           "g_out", "g_skyBase", "sceneHeader"})
+		CHECK_MESSAGE(resolveComputeBinding("rtgi_trace.comp.slang", name).has_value(),
+			"rtgi_trace 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_tlas") == 0);
+	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_out") == 5);
+	// 22 = scene.slang 头区 UBO 的号（trace 避让 0..6 就是为了它）。
+	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "sceneHeader") == 22);
+	// 🔴 **反向**：`import scene` 还声明了 27/28/29/30/31/32/35 七枚 ConstantBuffer，但未被引用
+	// 即被死代码消除，**不进 SPV**（实测 spirv-dis 只有 0..6 + 22）⟹ 产品侧不给它们烘 mapping。
+	// 这张接口表面向的是"反射看到的声明"，比"SPV 真带的"宽——本用例钉的就是这个差集**存在**，
+	// 提醒后来者：表里有名字 ≠ 必须映射（gpu_cull_impl 那条注释的同一条事实）。
+	// 反过来，若哪天 trace 真去读 sceneSsr 之类的区，这里不会红——红的是产品侧漏了映射，
+	// 现场 = VVL 报 binding 无 mapping。
+	CHECK(resolveComputeBinding("rtgi_trace.comp.slang", "g_rays").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_trace.comp.slang", "head").has_value() == false);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 13 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
-	// 覆盖锚点：12 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
+	// 覆盖锚点：13 = 实测的 compute-access 管线名单长度（cmake/RglReflection.cmake 的
 	// rgl_reflect_compute_access 参数：cull / env_prefilter / evssm_downsample / evssm_moments /
 	// izb_create / izb_prime / meshlet_cull / mip_gen / rtgi_probe / rtgi_probe_grid /
-	// rtgi_surface_probe / stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）；
-	// rtgi_surface_probe = RTGI 表面探针阶段 1 的播种 pass（第 12 枚）。
+	// rtgi_surface_probe / rtgi_trace / stream_fanout）。rtgi_probe_grid = RTGI 批 2 刀 5 的网格烘焙（第 11 枚）；
+	// rtgi_surface_probe = RTGI 表面探针阶段 1 的播种 pass（第 12 枚）；
+	// rtgi_trace = 实时链 compute pass 档第三刀的图内 trace（第 13 枚，**第一枚住渲染图里的**
+	// compute —— 它的 binding 名同时是 `RtgiRealtime` 烘映射时查的键，摘掉登记 = 启动期抛
+	// "shader 不在接口表里"，而那张表的名单本身没有护栏，靠这条钉）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 12);
+	CHECK(shaders.size() == 13);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

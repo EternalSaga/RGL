@@ -1,6 +1,7 @@
 module render_graph:decorate;
 
 import render_graph;
+import pass_vocabulary;  // kDeferredLightState（rtgi_trace 的锚点判据，与 :facts/:impl 同源）
 import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
@@ -686,6 +687,79 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 			in.attachment = std::string{kSsrAppliedName};
 			break;
 		}
+	return true;
+}
+
+/**
+ * decorateRtgiTracePass 定义（契约见 render_graph.cppm 接口注释：锚点为什么是 light、
+ * 为什么不接消费者、两条跳过条件）。
+ *
+ * 形状 = `decorateSsrPass` 的**一半**（一附件 + 一 pass，不换任何消费者的输入），差别全在
+ * pass 的档：`kind = compute` + 输出用 `storageImageWrite` + 声明块带 workgroup 与 sizeFrom。
+ * 三条继承的纪律：
+ *  ① 附件名/格式/缩放/`storageImage` 全吃 `kRtgiSignal*` 常量（单一真相源，模块侧 ensure 用
+ *     同一份 ⟹ 每帧 `ensureOffscreenAttachments` 与启动期规格逐项一致，`checkSpec` 的项数对账
+ *     不会报漂移——那条红线的原文在 `RgAttachmentDesc::storageImage` 声明处）；
+ *  ② depth 名按 usage 反查 + 顺手把前驱 storeOp 修成 store（`borrowDepthFromPriorWriter`，
+ *     本文件头部「认角色不认名字」纪律），与 ssr/velocity/taa 同款；
+ *  ③ 插入用 `begin() + lightIdx`，**不**改任何既有 pass 的输入（本刀不接消费者）。
+ *
+ * 🔴 输入序 = barrier 发射序：depth 在前、gbuffer_normal 在后。两者都是 geometry 写、
+ * 本 pass 与 light 都读 ⟹ 本 pass 的声明是**幂等**的（不改变最终布局，只保证「本 pass 采样时
+ * 布局已转换」这条保证来自图声明而不是「没人中途写它」的巧合——ssr_trace 那条延迟引信同因）。
+ */
+bool decorateRtgiTracePass(RgGraphDesc& desc) {
+	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
+	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
+	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
+		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
+	});
+	if (lightIt == desc.passes.end())
+		return false;
+	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
+	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateSsrPass 逐字同）。
+	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
+		[&](const RgGBufferDesc& gb) {
+			return std::ranges::any_of(desc.attachments,
+				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
+		});
+	if (!gBufferContractHeld)
+		return false;
+	// depth 按角色反查（同 decorateSsrPass 那段：借不到时引用规范名照插，判定交回 compile）。
+	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
+	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
+
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kRtgiSignalName}, .kind = RgAttachmentKind::offscreen,
+		.format = std::string{kRtgiSignalFormat},
+		// 半分辨率跟随渲染网格（口径 = scaleRtExtent，与模块启动期 ensure 共用同一函数）。
+		.extentScale = kRtgiSignalScale,
+		// 🔴 compute 的 storage image 输出：不给这枚位，执行器装配出的图 usage 不含 STORAGE
+		// ⟹ storage view 非法（VVL 报 image usage 不含请求的位），而 `storageSlot()` 恒 nullopt
+		// = 模块烘不出 shader object。附件级校验（validateAttachmentStorageImage）同时要求
+		// kind=offscreen + 具名格式，两条本处都满足。
+		.storageImage = true});
+
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
+		.name = std::string{kRtgiTracePassName}, .kind = RgPassKind::compute,
+		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
+		.state = std::string{kRtgiTracePassName},
+		// dispatch 尺寸来源 = 本 pass 自己写的那张半分辨率图（执行器按它的 extent 现算组数，
+		// 口径 = computeDispatchGroups；图不猜、模块不重复算）。
+		.compute = RgComputeDesc{
+			.workgroup = {8u, 8u, 1u},  // 与 rtgi_trace.comp.slang 的 [numthreads(8,8,1)] 逐字一致
+			.sizeFrom = std::string{kRtgiSignalName},
+		},
+		// 输出：storageImageWrite（compute 不调 beginRendering，colorWrite 会被
+		// precheckComputeOutputs 拒）。loadOp/storeOp 对 image barrier 无意义（该 usage 的
+		// layout 是 eGeneral，写角色判定走 isWriteUsage ⟹ 游标照常推进）。
+		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+			.usage = RgUsage::storageImageWrite}},
+		.inputs = {
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
+				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead}}});
 	return true;
 }
 

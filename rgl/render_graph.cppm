@@ -197,6 +197,13 @@ export struct RgAttachmentDesc {
 	//      ——跨 submission 的 RAW 依赖（kFramesInFlight=2 下帧 N 与 N-1 可重叠，
 	//      TopOfPipe 不建立任何依赖；论证见 docs/archive/taa_plan.md §2 gap ①）。
 	bool history = false;
+	// **compute 的 storage image 输出**（compute pass 档第二刀；仅 kind=offscreen 合法）：
+	// true ⟹ 执行器装配这张 RT 时额外加 STORAGE usage + 一个 `eGeneral` 的 STORAGE_IMAGE
+	// 描述符槽（`RenderTargetCache::storageSlot` 取）。compute pass 的 `storageImageWrite`
+	// 输出必须由它承载——默认 sampled 档的 image usage 不含 STORAGE，storage view 直接非法。
+	// 🔴 必须与**启动期** `ensure`（模块烘 shader object 时）用同一份规格：两边都从这里
+	// 透传到 `RtAttachmentSpec::storageImage`，否则描述符项数漂移 = 每帧 ensure 报错。
+	bool storageImage = false;
 };
 
 /**
@@ -532,6 +539,36 @@ export inline constexpr std::string_view kAoApplyPassName = "ao_apply";
  */
 export inline constexpr std::string_view kSsrAppliedName = "ssr_applied";
 export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
+/**
+ * 实时 RTGI 链第一刀（吞吐 spike）的 `rtgi_trace` 附件契约（单一真相源）。
+ *
+ * 数据产品 = **半分辨率、逐像素的入射辐照度**（`docs/rtgi_realtime_plan.md` §0.2）：rgb = E、
+ * a = 有效样本标志（1 = 有表面样本，0 = 天空）。本刀**不接消费者**——它的唯一交付物是
+ * 「半分辨率 1 spp 的 trace 一帧多少毫秒」这个读数（§0.5：先测吞吐再写全链，压不进预算则
+ * 整条链的预算都不成立）。
+ *
+ * 🔴 四个常量的消费方**必须都从这里取**，不许装饰器 / 装配 / 模块各写一份字面量：
+ *  - 装饰器 `decorateRtgiTracePass`（图声明：附件名 / 格式 / extentScale / storageImage）；
+ *  - 模块 `RtgiRealtime`（启动期 `rtCache.ensure(kRtgiSignalName, halfExtent, ...)` +
+ *    `storageSlot(kRtgiSignalName)` + 注册 `ComputeRegistry` 的 state 名）；
+ *  - 执行器逐帧 `ensureOffscreenAttachments`（吃的是编译产物透传的位，不是这里）。
+ *  名字/格式漂一处 = 「图说写 A、描述符指 B」那类静默错（先例逐字见 `kSsrTraceName` 那条）。
+ *
+ * **缩放刻意与 `kSsrTraceScale` 同值但独立成常量**：两者今天都是 0.5，但它们是两条契约——
+ * 实时 GI 的分辨率将来会单独降档（§5「降级：四分之一分辨率」），共用一个常量会让那次调参
+ * 顺手改掉 SSR 的画质。同 `kVelocityFormat` 复用 `kTaaFormat` 那条的判据方向（那里是**省**
+ * 三处挂号，这里是**不共享**一条会分叉的决策）。
+ *
+ * 格式 rgba16_sfloat：新开格式要在 `render_graph_formats` 词表 + frame_capture 的 captureBpp
+ * + llm_debug 通道转换器三处同时挂号（理由逐字 → `kVelocityFormat`），而 E 是线性 HDR 量、
+ * FP16 的**相对**精度对它正合适。
+ */
+export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
+export inline constexpr std::string_view kRtgiSignalFormat = "rgba16_sfloat";
+export inline constexpr float kRtgiSignalScale = 0.5f;
+/** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
+ *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
+export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
 /** apply pass 名（**沿用 15.1 的 "ssr"**——消费者链 / 日志 / smoke 判据吃的名字零改动；
  *  批 2 起判据锚的是能力段附件名 ssr_applied 与 pass 名，不再是启动日志文案）与 state 名同源。 */
 export inline constexpr std::string_view kSsrPassName = "ssr";
@@ -690,6 +727,9 @@ export struct RgCompiledAttachment {
 	// 跨帧历史附件（透传 RgAttachmentDesc::history；true ⟺ kind==offscreen）。
 	// 消费方 = planBarrier（帧首 barrier src 提档）+ 执行器 RT 装配（历史图不得 discard）。
 	bool history = false;
+	// compute 的 storage image 输出（透传 RgAttachmentDesc::storageImage；仅 offscreen）。
+	// 消费方 = 执行器 RT 装配（`ensureOffscreenAttachments` 走带 STORAGE 的规格）。
+	bool storageImage = false;
 };
 
 /**
@@ -1243,6 +1283,51 @@ export bool decorateAoApplyPass(RgGraphDesc& desc);
  *         见上面的换契约说明，照插后由 compile 硬拒。
  */
 export bool decorateSsrPass(RgGraphDesc& desc);
+
+/**
+ * 实时 RTGI 链第一刀（吞吐 spike）：插「`rtgi_trace` 计算 pass + `rtgi_signal` 半分辨率
+ * storage-image 输出」，锚点 = 图里的 **deferred 光照 pass**，插在它**之前**。
+ * 设计出处 = `docs/rtgi_realtime_plan.md` §3.1（插在哪）+ §6 刀 2（本刀只测毫秒数）。
+ *
+ * ## 为什么锚 light 而不是链上那个共享锚点
+ *
+ * `decorateSsrPass` / `decorateTaaPass` / velocity / ao_apply 四个装饰器锚的是「写 swapchain 且
+ * sampleRead 色附件」的 pass（= tonemap），因为它们要接进**成片消费者链**。本 pass 不在那条链上：
+ * 它的消费者是 **light**（light 要采 `rtgi_signal`，那是刀 3 的事），而它读的 depth /
+ * gbuffer_normal 由 **geometry** 写。所以锚点 = `kind == drawLight && state == kDeferredLightState`
+ * 的那条 pass，插在它之前 = 天然满足「geometry 之后（有 G-buffer 可读）、light 之前（light 才用得上）」。
+ * 复用 `swapchainColorConsumerIndex` 会**错**：那个判据找的是 tonemap，插在那里本 pass 就读不到
+ * 本帧 G-buffer 了（G-buffer 在 light 之后已被 transparent 段之后复用/覆盖）。
+ *
+ * ## 为什么本 pass 现在**不接消费者**
+ *
+ * 本刀的交付物只有一个数：`rtgi_trace` 的逐 pass GPU 毫秒（pass 循环已对每个 pass 打
+ * `gpuProfilerBegin/End(pass.name)`，§3.7）。接消费者 = 同时改画质 = 那个数不再可归因，而且会
+ * 把「1 spp 的噪声」直接画进交付图。图编译器对「附件从未被读」**不产 warning**（那条 warning 的
+ * 判据是 `useCount == 0`，而 `rtgi_signal` 被本 pass 写了一次 ⟹ useCount = 1），所以这里没有
+ * 需要消的东西，也**不许**为了"看起来接上了"去加一条假的输入边。
+ *
+ * ## 跳过条件（两条，任一命中即不插、返回 false，图不变）
+ *  1. 图里没有 deferred 光照 pass（锚点未命中）——自定义图没写 `state="light"` 的 drawLight。
+ *  2. 图里**不**逐一有 `kGBufferAttachments` 契约表的全部通道 —— 与 `decorateSsrPass` 跳过条件 3
+ *     **同一条边界**（实时 GI 是 deferred-only）与**同一条理由**：查全表（含本 pass 不读的
+ *     albedo/position/emissive）判的是「这张图是不是 `deferredRenderGraphDesc` 产出的那张」，
+ *     而 `emissive` 那种不被引用的通道缺了 `compileRenderGraph` **照样放行**，所以这条不是
+ *     在防编译错误。判据本体与 ssr 逐字同（一份 `all_of` + 一份 `any_of`）。
+ *
+ * 🔴 与 ssr 那条的**不同**：本装饰**不**调 `graphDecoratedTooLate`。那条判据管的是「插在
+ * taa / ao_apply 之后会吃不到时域滤波」，而本 pass 的输出不进成片链（刀 3 接消费者时接的是
+ * light / transparent，仍在 tonemap 之前）⟹ 与 taa / ao_apply 无先后关系。source_checks 的
+ * `decoration_order_predicate_checks` 只约束**调用了共享锚点判据**的装饰器，本装饰不调它，
+ * 因此不在该规则的受约束面内（不是漏网：那条规则的盲区清单里写的正是"新装饰器若自己手写一份
+ * 找消费者的逻辑就扫不到"，而本装饰找的是**另一个**消费者，不是手写了一份找 tonemap 的逻辑）。
+ *
+ * @param desc 图声明（原地修改）
+ * @return true = 已装饰；false = 上面两条之一未过（图不变）。🔴 两条都是「这张图不是我们要贴的
+ *         那张」，不是「资源不够」——缺 depth 附件那种形态由 `compileRenderGraph` 硬拒（同
+ *         `decorateSsrPass` 的债-129 S3-A 换契约，不重述）。
+ */
+export bool decorateRtgiTracePass(RgGraphDesc& desc);
 
 /**
  * Phase 14 批 14.4 速度场装饰（契约见本函数实现段头）：加 `velocity` 附件 + 一个

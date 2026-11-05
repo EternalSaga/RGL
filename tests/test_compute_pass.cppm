@@ -52,6 +52,9 @@ module;
  *       是构造性护栏，不占运行时判据）。
  *  M14. `readComputeBlock` 去掉 workgroup `< 1` 检查 → 组 6 的负数用例红（-8 回绕成
  *       4294967288，dispatch 只发 1 组，输出图大半未写；precheck 只拒 0 拦不住）。
+ *  M15. `validateAttachmentStorageImage` 删 kind 检查 / 删 inherit 检查 → 组 1b 两条
+ *       反向用例各自红（depth 用 storageImage 被放行 / storage view 指向不保证 STORAGE
+ *       的后缓冲格式，错误推迟到 vkCreateImageView）。
  *
  * 🔴 **本文件测不到的**：执行器 dispatch 分支的端到端（recordComputePass → ComputeEntry
  * 真录命令）——本刀不接生产 pass、无真 shader，判据 = `just gates` 门开冒烟逐位不变 +
@@ -116,13 +119,14 @@ std::string errOfConfig(const std::expected<RgGraphDesc, Error>& c) {
  * @param sizeFrom dispatch 尺寸来源附件名（默认 "rt"）
  */
 RgGraphDesc computeGraph(std::array<uint32_t, 3> workgroup = {8u, 8u, 1u},
-	std::string sizeFrom = "rt") {
+	std::string sizeFrom = "rt", bool storageImage = false) {
 	return RgGraphDesc{
 		.attachments = {
 			RgAttachmentDesc{.name = "swapchain", .kind = RgAttachmentKind::swapchain},
 			RgAttachmentDesc{.name = "depth", .kind = RgAttachmentKind::depth},
 			RgAttachmentDesc{.name = "rt", .kind = RgAttachmentKind::offscreen,
-				.format = "rgba16_sfloat", .extentScale = 0.5f},
+				.format = "rgba16_sfloat", .extentScale = 0.5f,
+				.storageImage = storageImage},
 		},
 		.passes = {
 			RgPassDesc{.name = "geometry", .kind = RgPassKind::drawMesh, .state = "opaque",
@@ -160,7 +164,7 @@ const RgBarrierPlan* barrierAt(const RgPassPlan& p, RgAttachmentSlot slot) {
 class FakeBody final : public ComputePassBody {
 public:
 	void record(vk::raii::CommandBuffer&, const RgPassPlan&,
-		const std::array<uint32_t, 3>&) override {
+		const std::array<uint32_t, 3>&, vk::Extent2D, vk::Extent2D) override {
 		++calls;
 	}
 	uint32_t calls = 0;
@@ -225,6 +229,32 @@ TEST_CASE("compute pass：输出转 eGeneral/Compute、不产 colors/depth/blitT
 	REQUIRE(geo != nullptr);
 	CHECK(geo->computeWorkgroup == (std::array<uint32_t, 3>{0u, 0u, 0u}));
 	CHECK(geo->computeSizeSource == kRgNoAttachment);
+}
+
+TEST_CASE("storageImage 附件：仅 offscreen + 具名格式；编译产物透传（compute 输出 RT 的规格位）") {
+	// 正向：rt 声明 storageImage=true，编译产物必须原样带位（执行器据此走带 STORAGE 的
+	// RT 规格；漏透传 = 每帧 ensure 仍建 sampled-only 图，storage view 非法）。
+	const auto okDesc = computeGraph({8u, 8u, 1u}, "rt", true);
+	const auto g = compileRenderGraph(okDesc);
+	REQUIRE_MESSAGE(g.has_value(), errOfBuild(okDesc).c_str());
+	REQUIRE(g->attachments.size() == 3);
+	CHECK(g->attachments[2].name == "rt");
+	CHECK(g->attachments[2].storageImage);
+
+	// 反向 1：depth 附件声明 storageImage = 声明一个执行器不会兑现的意图（资源归 Resources）。
+	auto badDepth = computeGraph();
+	badDepth.attachments[1].storageImage = true;
+	const auto e1 = errOfBuild(badDepth);
+	CHECK_MESSAGE(e1.find("storageImage=true requires kind=offscreen") != std::string::npos,
+		"depth 附件用 storageImage 未被拒：", e1);
+
+	// 反向 2：offscreen + "inherit" —— storage image 的格式必须支持 STORAGE，后缓冲格式
+	// 是否支持随驱动/格式而异；要求显式格式，把错误留在编译期而不是 vkCreateImageView。
+	auto badFmt = computeGraph({8u, 8u, 1u}, "rt", true);
+	badFmt.attachments[2].format = "inherit";
+	const auto e2 = errOfBuild(badFmt);
+	CHECK_MESSAGE(e2.find("must declare an explicit format") != std::string::npos,
+		"storageImage + inherit 未被拒：", e2);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -166,6 +166,12 @@ rgl_shader(rtgi_probe.comp RTGI_PROBE_SPV rtgi_probe)
 # rtgi_probe_grid.slang（cell/color 两张 buffer 的元素类型）；DEP 另列 rtgi_probe（射线元素契约
 # **复用**刀 4 那份，不造第二个 RtgiProbeRay）与 sh9（SH 基函数唯一声明点，决定 A）。
 rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid sh9)
+# 实时链 compute pass 档第三刀（吞吐 spike）：半分辨率 1 ray/pixel 的实时 trace，**不接消费者**。
+# 契约 = rtgi_probe_grid.slang（颜色表元素类型 + **天空表两级查表的唯一实现**，本文件与烘焙共用，
+# 搬移是纯的、判据 = rtgi-gate-on 逐位锚）；另 import scene（binding 22 头区的 worldFromDepth +
+# octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译）。
+# 与烘焙的差别只有：位置在图内逐帧、每像素一条射线、结果留在显存不读回。
+rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid scene)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。
@@ -417,6 +423,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_gpu.cppm"  # rtgi_bake 的 GPU 装配分区（buffer/描述符/屏障 plumbing）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_mask.cppm"   # rtgi_bake 的 MASK alpha 自检分区（纯 CPU 判据：接受射线按 UV 复采 CPU 副本；单测直接打，先例 :sky）
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_input.cppm"    # rtgi_bake 的**烘焙输入分区** :input（接口分区，仅 :impl import；主接口不 re-export ⟹ 公开面零增长，先例 render_graph:usage / rtgi_bake:dump）。缝 = 职责边界：本分区答「这次烘焙**能不能跑**、跑的话**发射色是什么**」（纯函数，失效形态 = 放过坏输入 / 发错颜色，无设备可测），:impl 答「GPU 上怎么装配怎么烘」（失效形态 = 分配/barrier/提交）。直接触发条件 = 实时链第三刀要往 :impl 加 trace 槽存储（≈+8 行）而它实测 **498/500** 代码行贴线——按职责拆，不压行数不找空位。搬移**纯无损**（三个函数体逐字不动，非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_sky.cppm"  # 债-172：天空表建表分区（解码/分箱；**定义**——`SkyTableData`/`buildSkyTableData` 的声明现在主接口供跨模块复用，先例 readFileBytes）          # RTGI 刀 5：启动期一次性 SH9 探针网格烘焙（形式 1 缓存本体，零消费者；要 VkDevice → rlgfx）。格点阵/golden 射线/落盘布局全是纯函数（判据在 tests/test_rtgi_bake.cppm），设备侧全在实现分区——与 rtgi_probe 同一条缝，理由见模块头
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_dump.cppm"     # 同上：落盘与可观测性分区 :dump（五件 bin 的 writeIfChanged + 汇总行/坏形态 WARN + 决定 E 的能力读数落日志）——缝 = 职责边界（"产物怎么变成判据载体" vs "GPU 上怎么烘"，失效形态与排查路径不同），先例 rt_assembly:core；拆前 impl 542 代码行撞 500 红线是症状不是病因
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_bake_impl.cppm"     # 同上：buffer/纹理/描述符/双档 dispatch/读回在实现分区（pImpl 的缝）
@@ -522,6 +529,8 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_fullscreen.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_shadow.cppm"  # ★18-B1 / ★M-1b：阴影簇条目 + 真 MDI 变体条目（partition :shadow）
     "${CMAKE_CURRENT_SOURCE_DIR}/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_realtime.cppm"        # 实时链 compute pass 档第三刀：`rtgi_trace` 的**节点体**（本刀唯一交付物 = 半分辨率 1 spp 的逐 pass GPU 毫秒；🔴 不接消费者）。缝 = compute_registry 头注释那条分工的 image 侧实例：图管位置/附件/布局/校验，本模块管绑 shader object + 填 push + 发 dispatch。资源全是**借来的槽号**（rtgi_signal 归 RT 缓存、TLAS/颜色表/两张天空表归烘焙、depth/normal 采样槽归装配层）⟹ 零自有 GPU 资源，生命周期契约只剩一条「必须先于 RtgiBake 析构」。要 rtgi_bake（rlgfx）+ scene_data（rlscene）+ compute_registry（rlframe）→ 只能住 rlframe
+    "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_realtime_impl.cppm"    # 同上：装配体（RT ensure + 规格逐项对齐 ensureOffscreenAttachments + makeMappedCompute 的 8 条 binding 映射 + record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/ecs.cppm"

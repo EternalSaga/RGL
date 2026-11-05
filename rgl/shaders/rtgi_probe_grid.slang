@@ -181,3 +181,58 @@ struct RtgiSkyCell
     float meanG;  // @40
     float meanB;  // @44
 };                // 48B = 12×float
+
+// ── 天空表查询（**两侧共用的唯一实现**，实时链 compute pass 档第三刀从
+// `rtgi_probe_grid.comp.slang` 逐字搬入）──────────────────────────────────────────
+//
+// 【为什么搬进这份可 import 的文件】同本文件头的契约理由，但这次承重的是**函数**而不是布局：
+// 实时 trace（`rtgi_trace.comp.slang`）的 miss 射线要查同一张天空表，而查表是**几何判据**
+// （两级扫描 + 容差 -1e-6 + "取第一个全过的面"的次序约定）。在 trace 里抄一份 = 第二个真相源，
+// 且它错起来不报错——两份扫描在绝大多数方向上给出同一个面，只在**面的边界**上分叉，
+// 症状是"少数像素的天空偏亮/偏暗"，正是本项目反复登记的"看起来对"的形态。
+// 搬入 = 烘焙与实时**结构上不可能各错一半**（与 `scene.slang::octDecode` 从 light.frag
+// 抬升为单一来源同因同法，那条的实录在 scene.slang 的段头）。
+//
+// 🔴 搬移是**纯的**：函数体一个算术 bit 未动，只是把 `push.skyBaseCount` /
+// `push.skyCellsPerBase` / `g_skyBase` / `g_skyCells` 四个全局改成形参（烘焙侧传的就是这四个）。
+// 判据 = `just gates` 的 rtgi-gate-on 逐位锚（224096bdd848b3cf）——烘焙产物漂了它当场红。
+//
+// 【为什么表长由参数传而不是写常量】改细分级数只改 CPU 侧 `env_sh.cppm::kSkyTableLevel`
+// 一处（着色器里不许有第二份几何常数），这条纪律自债-172 起就在，搬移不改它。
+
+/// 天空定位哨兵（无面命中）。0xFFFFFFFF 与"合法面号"不可能撞（表长 ~10³）。
+static const uint kSkyLocateMiss = 0xFFFFFFFFu;
+
+/// 方向 → 天空表细面号（与 `env_sh.cppm::icoSkyCellOf` **逐字同序**：基面 0..B 取第一个三平面
+/// 全过，再在该基面的细面里按同序取第一个）。两侧只共享上传上来的两份平面表 ⟹ 分箱与查询
+/// 不可能"各错一半还对得上"。容差 -1e-6 是必需的（顶点被 5 面共享，float 下差 1 ulp）。
+/// @param d 待查方向（不必归一化——判据是三个 dot 的**符号**，缩放不改符号）
+/// @param skyBaseCount 基面数（烘焙侧 = push.skyBaseCount，CPU 传 20）
+/// @param skyCellsPerBase 每基面的细面数（烘焙侧 = push.skyCellsPerBase，CPU 传 4^level）
+/// @param skyBase 基面表（烘焙侧 = g_skyBase，binding 7）
+/// @param skyCells 细面表（烘焙侧 = g_skyCells，binding 8）
+/// @return 细面下标；无面命中 = `kSkyLocateMiss`（调用方必须记账，**不许**当 0 用）
+uint skyCellOf(float3 d, uint skyBaseCount, uint skyCellsPerBase,
+    StructuredBuffer<RtgiSkyBaseFace> skyBase, StructuredBuffer<RtgiSkyCell> skyCells)
+{
+    for (uint b = 0u; b < skyBaseCount; ++b)
+    {
+        const RtgiSkyBaseFace f = skyBase[b];
+        if (dot(float3(f.p0x, f.p0y, f.p0z), d) >= -1e-6
+            && dot(float3(f.p1x, f.p1y, f.p1z), d) >= -1e-6
+            && dot(float3(f.p2x, f.p2y, f.p2z), d) >= -1e-6)
+        {
+            const uint first = b * skyCellsPerBase;
+            for (uint k = 0u; k < skyCellsPerBase; ++k)
+            {
+                const RtgiSkyCell c = skyCells[first + k];
+                if (dot(float3(c.p0x, c.p0y, c.p0z), d) >= -1e-6
+                    && dot(float3(c.p1x, c.p1y, c.p1z), d) >= -1e-6
+                    && dot(float3(c.p2x, c.p2y, c.p2z), d) >= -1e-6)
+                    return first + k;
+            }
+            return kSkyLocateMiss;
+        }
+    }
+    return kSkyLocateMiss;
+}

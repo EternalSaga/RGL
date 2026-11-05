@@ -234,6 +234,35 @@ export struct SkyTableData {
 export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
 
 /**
+ * 实时 trace（`rtgi_trace` 计算 pass）需要的**烘焙已持有**的四枚描述符堆槽。
+ *
+ * 🔴 这四枚槽的**归属是烘焙**：TLAS 是 `RtAssembly` 建的、烘焙领了它的 AS 描述符槽
+ * （`eAccelerationStructureKHR`，挂号名 `rtgi.bake.tlas`）；颜色表与两张天空表是烘焙自己的
+ * host-mapped VmaBuffer。实时 trace 只是**第二个读者**，经本 struct 拿同一批槽号，
+ * 由 `makeMappedCompute` 烘进它自己的 shader object。
+ *
+ * **为什么不另建第二份表**（AGENTS 哲学第 1 条「单一来源不承重，访问路径必须消费那个来源」）：
+ * 实时侧自领一枚槽去指同一个 TLAS / 自己从 registry 再抄一份 baseColor，两边都能"看起来对"——
+ * 烘焙改了发射色（含 `debug_emit_rgb_cycle` 那条验证通道）而实时读旧值，**零报错**。复用槽号
+ * ⟹ 两条路径读的是同一块内存，结构上不可能分家。
+ *
+ * **为什么带两张天空表**（任务单只点了 TLAS / 颜色表 / 细面表三枚）：miss 射线的天空查表是
+ * **两级**扫描（先 20 枚基面定位、再在该基面的 64 枚细面里定位），只给细面表就得扫满 1280 面
+ * ——那是另一个算法，也就是在 trace 里抄了第二份查表。任务单自己推荐的是「抽成共享纯函数给
+ * 两家家用」，而那份函数**必须**有基面表才能与烘焙逐字同序。多带一枚槽是那条推荐的必然代价。
+ *
+ * 类型 = 裸 `uint32_t` 槽号（不是 `HeapSlot`）：本 struct 住 `rtgi_bake` 接口，而 `HeapSlot`
+ * 住 `shader`（rlgfx 的 shader object 工厂）——把工厂类型拉进烘焙接口是给一条不存在的依赖边
+ * 让路。消费点（`RtgiRealtime`）自己包 `HeapSlot{...}`。
+ */
+export struct RtgiTraceSlots {
+	uint32_t tlas = 0;      ///< TLAS（`eAccelerationStructureKHR`，烘焙 slotSpecs[0]）
+	uint32_t colors = 0;    ///< 颜色表（storage buffer，烘焙 slotSpecs[2]）
+	uint32_t skyBase = 0;   ///< 天空**基**面表（storage buffer，烘焙 slotSpecs[7]）
+	uint32_t skyCells = 0;  ///< 天空细面表（storage buffer，烘焙 slotSpecs[8]）
+};
+
+/**
  * 一次网格烘焙的全部输入（全纯类型，零 Vulkan 句柄——接口 unit 因此不 import rlvk）。
  * 形态逐字照 `RtgiProbeInput`（TLAS 只给地址+背身字节；颜色表由装配层从 registry 取）。
  */
@@ -362,6 +391,24 @@ export class RtgiBake {
 	 * @return true = 可以消费
 	 */
 	[[nodiscard]] bool consumable() const;
+
+	/**
+	 * 实时 trace 需要的三枚烘焙堆槽（TLAS / 颜色表 / 天空细面表，语义见 `RtgiTraceSlots`）。
+	 *
+	 * @return 有值 = 烘焙已 `run` 且 `prepare` 成功（槽号有效、描述符已写）；
+	 *         **nullopt** = 门关 / 从未 `run` / `prepare` 之前就失败。
+	 *
+	 * 🔴 判据是 `initialized`（= `run` 全链成功）而**不是** `trace.has_value()`（= `prepare`
+	 * 成功）。两者差着 `createGridImages` → 两档 `bakeOnce` → `copyPlanesToImages` → 天空哨兵
+	 * 与 M1b 自检那一段：那一段失败时槽号确实还有效，但**烘焙产物是坏的**（或半程 GPU 状态
+	 * 未知），此时让实时侧接上去 = 把一次失败的烘焙洗成一次看起来正常的运行。装配层拿到
+	 * nullopt 是**硬失败抛**（点名"烘焙没跑或失败"），不是静默不接。
+	 *
+	 * ⚠ 返回 nullopt 不区分"门关"与"烘焙失败"——装配层的错误消息把两种来源一起点名（区分它们
+	 * 要把 `run` 的 Error 存下来，那是给一条只用于启动期一次的路由加状态；`Device rtgi gate:`
+	 * 那行日志已经能一眼看出是哪一种）。
+	 */
+	[[nodiscard]] std::optional<RtgiTraceSlots> traceSlots() const;
 
    private:
 	/** 全部成员（buffer、纹理、槽号、shader object）住实现分区（接口 unit 不含 Vulkan 类型）。 */

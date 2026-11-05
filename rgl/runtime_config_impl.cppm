@@ -359,6 +359,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.debug_emit_rgb_cycle");  // 验证通道（刀 5b），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes");  // 表面探针播种门（阶段 1，只播种不消费），键表必须有它
 	trace.read.emplace_back("rtgi.surface_probes_consume");  // 表面探针消费门（阶段 3），键表必须有它
+	trace.read.emplace_back("rtgi.realtime");  // 实时链 trace 门（compute pass 档第三刀），键表必须有它
 	sol::table rtgi = root["rtgi"];
 	if (!rtgi.valid() || !rtgi.is<sol::table>())
 		return;
@@ -378,6 +379,10 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	// 表面探针消费门（阶段 3）：开 = GI 项改从表面探针查找求值。语义与"为什么 consume 无
 	// surface_probes = 启动期硬失败（不静默回落）"→ runtime_config.cppm `rtgiSurfaceProbesConsume` 声明处。
 	readBoolKey(rtgi, "surface_probes_consume", cfg.rtgiSurfaceProbesConsume);
+	// 实时链 trace 门（实时链 compute pass 档第三刀）：开 = 图里多一条 rtgi_trace 计算 pass 写
+	// rtgi_signal（**不接消费者**，本刀只量逐 pass GPU 毫秒）。语义与"为什么蕴含 rtgi.enabled
+	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiRealtime` 声明处。
+	readBoolKey(rtgi, "realtime", cfg.rtgiRealtime);
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。
 	// 🔴 默认值唯一真相源 = RuntimeConfig 成员初始化（本函数不写 fallback 常量）。
 	sol::table grid = rtgi["grid"];

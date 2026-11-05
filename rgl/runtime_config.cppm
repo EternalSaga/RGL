@@ -822,6 +822,42 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiSurfaceProbesConsume = false;
 
+	/**
+	 * RTGI **实时链 trace** 门（configs/runtime.lua `rtgi.realtime`，实时链 compute pass 档第三刀，
+	 * 默认 false = 门关）。开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、1 ray/pixel），
+	 * 写 `rtgi_signal`；🔴 **不接任何消费者**——light / transparent 的输入一个字都不动。
+	 *
+	 * ## 本刀只回答一个问题：一帧多少毫秒
+	 *
+	 * `docs/rtgi_realtime_plan.md` §0.5 的定案是「先测吞吐，再写全链」：烘焙的 4–8 M ray/s 是
+	 * 「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一个线程、1–2 条射线」，并行度差几个
+	 * 量级，**不能外推**。§5 给的预算门槛是 `rtgi_trace` ≤ 1.5 ms（720p 半分辨率 1 spp）；压不进
+	 * 去就要先降分辨率/降采样，整条链的预算才成立。所以这一刀的交付物是**一个读数**，不是画质。
+	 *
+	 * ## 为什么门关必须"图里根本没有这个 pass"
+	 *
+	 * 与 SSR / TAA / 表面探针同一条纪律（结构性旁路，不是运行时分支）：门关 = 装饰器根本不调
+	 * ⟹ 出厂图逐位不变（四枚截图锚的前提）。运行时 flag 挡不住 slang 的浮点重排，那条教训原文
+	 * 在 `shaders/light.frag.slang` 的 IZB_CONSUME 注释。
+	 *
+	 * ## 蕴含关系 = 启动期硬失败，不静默回落
+	 *
+	 * 本门**蕴含** `rtgi.enabled`（trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表
+	 * 堆槽）。两枚判定点各自抛并点名缺什么：
+	 *  - 图侧：`decorateRtgiTraceOrThrow`（门开但锚点/G-buffer 契约未过 = 拒启动）；
+	 *  - 装配侧：`assembleBackEnd`（门开但 `RtgiBake::traceSlots()` 无值 = 抛，消息点名
+	 *    「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」三种来源）。
+	 * 回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态（对照
+	 * `rtgiSurfaceProbesConsume` 那条同族裁决）。
+	 *
+	 * ⚠ **门开态不做逐位锚**：带时域历史的路径项目已有口径（`just regress` 的「带时域历史的档
+	 * 不做位比」），本刀虽无历史，但样本随 `frameIndex` 变 ⟹ 逐帧不同图。门开的验收 = 零 VVL
+	 * error + 图可分辨（能力段看得见 rtgi_signal）+ **逐 pass GPU 毫秒读数**。§3.6 那句
+	 * 「`just gates` 第五步若要纳入实时门是一次判据体系改动，需要单独拍板」在本刀**未**做——
+	 * 本刀没翻任何默认，`rtgi-gate-on` 吃的仍是 `rtgi.realtime = false` 的出厂态。
+	 */
+	bool rtgiRealtime = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

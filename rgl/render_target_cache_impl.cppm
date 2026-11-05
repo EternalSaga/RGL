@@ -48,12 +48,21 @@ vk::ImageUsageFlags defaultUsage(bool isDepth) {
 std::expected<void, Error> checkSpec(const std::string& name, const RtAttachmentSpec& spec,
 	const RtAttachment* existing) {
 	size_t sampledCount = 0;
-	for (const auto& d : spec.descriptors)
+	size_t storageImageCount = 0;
+	for (const auto& d : spec.descriptors) {
 		sampledCount += d.type == vk::DescriptorType::eSampledImage ? 1u : 0u;
+		storageImageCount += d.type == vk::DescriptorType::eStorageImage ? 1u : 0u;
+	}
 	if (sampledCount > 1)
 		return std::unexpected(Error{ErrorCode::VulkanError,
 			name + ": 至多一个 SAMPLED_IMAGE 描述符（实到 " + std::to_string(sampledCount)
 				+ " 个）——heapSlot(name) 无法指名采样槽"});
+	// compute pass 档第二刀：storageSlot(name) 与 heapSlot 同型判据——至多一项，
+	// 否则"按类型查槽"再多一个二义面。
+	if (storageImageCount > 1)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			name + ": 至多一个 STORAGE_IMAGE 描述符（实到 "
+				+ std::to_string(storageImageCount) + " 个）——storageSlot(name) 无法指名槽"});
 	if (existing == nullptr)
 		return {};
 	if (existing->descriptors.size() != spec.descriptors.size())
@@ -157,12 +166,44 @@ std::expected<RtAttachment*, Error> RenderTargetCache::ensure(
  * 命中 = 已存在且 extent/format 均匹配（不重建）；重建先 waitIdle（双帧在飞安全）再换
  * image/view、generation+1，最后逐项同步描述符（首建定号、跨重建复用）。
  */
+namespace {
+
+/**
+ * storage image 规格归一化（compute pass 档第二刀）：`storageImage=true` ⟹ 描述符清单末尾
+ * 追加一项 `STORAGE_IMAGE / eGeneral`（调用方已显式给过同类型项则不重复）。
+ *
+ * 🔴 归一化必须在 `checkSpec` **之前**——同名附件每次 ensure 的项数对账吃的是归一化后的
+ * 规格（首建 2 项、后续若漏归一化 = 1 项，checkSpec 会当场报漂移；这正是要的响亮失败）。
+ * 抽成独立函数 = 让 `ensure` 的认知复杂度留在 15 以内（加这一支后实测 19）。
+ * @param spec 调用方申报的规格
+ * @return 可能追加了 storage 描述符项的副本
+ */
+RtAttachmentSpec withStorageDescriptor(RtAttachmentSpec spec) {
+	if (!spec.storageImage)
+		return spec;
+	for (const auto& d : spec.descriptors)
+		if (d.type == vk::DescriptorType::eStorageImage)
+			return spec;
+	spec.descriptors.push_back(RtDescriptorSpec{
+		.range = vk::ImageSubresourceRange{spec.aspect, 0, spec.mipLevels, 0, 1},
+		.type = vk::DescriptorType::eStorageImage,
+		.layout = vk::ImageLayout::eGeneral,
+		.heapSlot = std::nullopt,
+	});
+	return spec;
+}
+
+}  // namespace
+
 std::expected<RtAttachment*, Error> RenderTargetCache::ensure(
 	const std::string& name, vk::Extent2D extent, vk::Format format,
 	const RtAttachmentSpec& spec) {
+	// compute 的 storage image 输出（compute pass 档第二刀）：规格归一化本体见上面
+	// `withStorageDescriptor`（含「为什么必须在 checkSpec 之前」）。
+	const RtAttachmentSpec effective = withStorageDescriptor(spec);
 	const auto it = rtAttachments.find(name);
 	const RtAttachment* existing = it == rtAttachments.end() ? nullptr : &it->second;
-	if (auto checked = checkSpec(name, spec, existing); !checked)
+	if (auto checked = checkSpec(name, effective, existing); !checked)
 		return std::unexpected(std::move(checked).error());
 	if (existing != nullptr && existing->extent == extent && existing->format == format)
 		return &rtAttachments[name];  // 命中：不重建（drawFrame 图循环每帧调用走这条）
@@ -189,20 +230,24 @@ std::expected<RtAttachment*, Error> RenderTargetCache::ensure(
 	info.imageType = vk::ImageType::e2D;
 	info.format = format;
 	info.extent = vk::Extent3D(extent.width, extent.height, 1);
-	info.mipLevels = spec.mipLevels;  // 老入口恒 1（= 老行为）
+	info.mipLevels = effective.mipLevels;  // 老入口恒 1（= 老行为）
 	info.arrayLayers = 1;
 	info.samples = vk::SampleCountFlagBits::e1;
 	info.tiling = vk::ImageTiling::eOptimal;
 	info.initialLayout = vk::ImageLayout::eUndefined;
-	// 空 usage = 老行为档（颜色/深度两档见 defaultUsage）；规格入口自报 usage
-	info.usage = spec.usage != vk::ImageUsageFlags{}
-		? spec.usage
-		: defaultUsage(spec.aspect == vk::ImageAspectFlagBits::eDepth);
+	// 空 usage = 老行为档（颜色/深度两档见 defaultUsage）；规格入口自报 usage。
+	// storageImage 必须**或**上 STORAGE（不能把空 usage 直接赋成只有 STORAGE——那会丢掉
+	// 颜色/深度档的既有用法，图就既不能采样也不能当附件了）。
+	info.usage = effective.usage != vk::ImageUsageFlags{}
+		? effective.usage
+		: defaultUsage(effective.aspect == vk::ImageAspectFlagBits::eDepth);
+	if (effective.storageImage)
+		info.usage |= vk::ImageUsageFlagBits::eStorage;
 	VmaAllocationCreateInfo alloc{};
 	alloc.usage = VMA_MEMORY_USAGE_AUTO;
-	if (spec.dedicatedMemory)
+	if (effective.dedicatedMemory)
 		alloc.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-	auto imageResult = kernel.getAllocator().createImage(info, alloc, nullptr, spec.allocationName);
+	auto imageResult = kernel.getAllocator().createImage(info, alloc, nullptr, effective.allocationName);
 	if (!imageResult)
 		return std::unexpected(std::move(imageResult).error());
 
@@ -224,10 +269,10 @@ std::expected<RtAttachment*, Error> RenderTargetCache::ensure(
 	viewInfo.image = slot.image.image;
 	viewInfo.viewType = vk::ImageViewType::e2D;
 	viewInfo.format = format;
-	viewInfo.subresourceRange = {spec.aspect, 0, spec.mipLevels, 0, 1};
+	viewInfo.subresourceRange = {effective.aspect, 0, effective.mipLevels, 0, 1};
 	slot.view.emplace(device.getDevice(), viewInfo);
 
-	if (auto synced = syncDescriptors(slot, name, spec, firstBuild, kernel, device); !synced)
+	if (auto synced = syncDescriptors(slot, name, effective, firstBuild, kernel, device); !synced)
 		return std::unexpected(std::move(synced).error());
 	return &slot;
 }

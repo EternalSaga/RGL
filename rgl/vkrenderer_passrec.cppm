@@ -439,7 +439,7 @@ void Renderer::pickingRecord(vk::raii::CommandBuffer& cmd) {
 // 全在模块的 ComputePassBody::record 里（plan-only 边界的 image 侧形态：barrier 是图本来就
 // 发的，dispatch 的发射权从未离开模块）。
 void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	vk::Extent2D sizeExtent) const {
+	vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const {
 	const auto groups = computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
 	auto* body = computeRegistry.find(pass.state);
 	if (body == nullptr)
@@ -447,7 +447,7 @@ void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan&
 			"Renderer: compute pass '{}' (state '{}') has no ComputePassBody at record time "
 			"(ctor / recompile entry checks should have rejected this graph — if you see this, "
 			"an entry was withdrawn behind the graph's back)", pass.name, pass.state));
-	body->record(cmd, pass, groups);
+	body->record(cmd, pass, groups, sizeExtent, renderExtent);
 }
 
 // ⑤ pass 循环（手术 7：块体自 drawFrame 摘出为私有方法，命令录制顺序、每条 vk 调用参数、
@@ -490,7 +490,8 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// 录完即 continue；**不调** renderRectFor / beginRendering / applyDynamicState
 		//（compute 无图形动态状态，dispatch 尺寸来自 sizeFrom 附件自己的 extent）。
 		if (pass.kind == RgPassKind::compute) {
-			recordComputePass(cmd, pass, slots.extentForSlot(pass.computeSizeSource));
+			recordComputePass(cmd, pass, slots.extentForSlot(pass.computeSizeSource),
+				slots.renderExtent);
 			gpuProfilerEnd(cmd);  // compute 无渲染段，pass 时间戳就地收口
 			continue;
 		}

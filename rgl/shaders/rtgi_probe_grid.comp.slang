@@ -88,35 +88,14 @@ static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTM
 
 [[vk::push_constant]] RtgiProbeGridPush push;
 
-/// 天空定位哨兵（无面命中）。0xFFFFFFFF 与"合法面号"不可能撞（表长 ~10³）。
-static const uint kSkyLocateMiss = 0xFFFFFFFFu;
-
-/// 方向 → 天空表细面号（与 `env_sh.cppm::icoSkyCellOf` **逐字同序**：基面 0..B 取第一个三平面
-/// 全过，再在该基面的细面里按同序取第一个）。两侧只共享上传上来的两份平面表 ⟹ 分箱与查询
-/// 不可能"各错一半还对得上"。容差 -1e-6 是必需的（顶点被 5 面共享，float 下差 1 ulp）。
-/// @return 细面下标；无面命中 = `kSkyLocateMiss`（调用方必须记账，**不许**当 0 用）
+/// 天空定位哨兵（无面命中）与查表本体自实时链 compute pass 档第三刀起住
+/// `rtgi_probe_grid.slang`（**烘焙与实时 trace 共用同一份实现**——查表是几何判据，
+/// 抄第二份只在面边界上分叉、不报错，正是本项目反复登记的"看起来对"形态；搬移是纯的，
+/// 判据 = rtgi-gate-on 逐位锚）。本文件只留一个把 push/全局表接上的薄包装。
+/// @return 细面下标；无面命中 = `kSkyLocateMiss`
 uint skyCellOf(float3 d)
 {
-    for (uint b = 0u; b < push.skyBaseCount; ++b)
-    {
-        const RtgiSkyBaseFace f = g_skyBase[b];
-        if (dot(float3(f.p0x, f.p0y, f.p0z), d) >= -1e-6
-            && dot(float3(f.p1x, f.p1y, f.p1z), d) >= -1e-6
-            && dot(float3(f.p2x, f.p2y, f.p2z), d) >= -1e-6)
-        {
-            const uint first = b * push.skyCellsPerBase;
-            for (uint k = 0u; k < push.skyCellsPerBase; ++k)
-            {
-                const RtgiSkyCell c = g_skyCells[first + k];
-                if (dot(float3(c.p0x, c.p0y, c.p0z), d) >= -1e-6
-                    && dot(float3(c.p1x, c.p1y, c.p1z), d) >= -1e-6
-                    && dot(float3(c.p2x, c.p2y, c.p2z), d) >= -1e-6)
-                    return first + k;
-            }
-            return kSkyLocateMiss;
-        }
-    }
-    return kSkyLocateMiss;
+    return skyCellOf(d, push.skyBaseCount, push.skyCellsPerBase, g_skyBase, g_skyCells);
 }
 
 /// 把 27 个 float 的累加器写进一条 cell（cell 字段是显式标量，见 rtgi_probe_grid.slang——

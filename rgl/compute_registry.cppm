@@ -55,9 +55,13 @@ public:
 	 * @param cmd     本帧命令缓冲（录制期）
 	 * @param pass    编译 pass 计划（name/state/barriers 只读；实现方按 name/state 归因日志）
 	 * @param groups  逐轴 dispatch 组数 {x, y, z}（执行器现算，见类头契约）
+	 * @param sizeExtent   dispatch 尺寸来源附件**本帧**的 extent（= 执行器算 groups 的那一份；
+	 *                     窗口 resize 后每帧都会变，节点体**不许**缓存启动期的尺寸）
+	 * @param renderExtent 本帧渲染网格（全分辨率；半→全纹素换算/uv 归一化的基准，同样逐帧变）
 	 */
 	virtual void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		const std::array<uint32_t, 3>& groups) = 0;
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) = 0;
 };
 
 /**

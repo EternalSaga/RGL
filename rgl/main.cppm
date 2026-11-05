@@ -140,6 +140,17 @@ export struct CompiledGraphResult {
 	/// 「ssr_applied 档」接上（taa / ao_apply / tonemap 的色输入槽跟着换）。与 taaDecorated
 	/// 是**串联**关系（SSR 先合成、TAA 后滤波），不互斥。判据全文 → `shaders/ssr_trace.frag.slang`。
 	bool ssrDecorated = false;
+	/// 实时链 compute pass 档第三刀：`rtgi_trace` 计算 pass 是否落图（门 `rtgi.realtime` 开
+	/// **且**图里有 deferred 光照 pass + 完整 G-buffer 契约）。装配层据此决定
+	/// `RtgiRealtime` 节点体是否构造并登记进 `ComputeRegistry`。
+	///
+	/// 🔴 **为什么必须带出这一个布尔**（而不是让装配层自己读 `runtime.rtgiRealtime`）：
+	/// 图里有 compute pass 而注册表里没有条目 = `Renderer` 构造期 throw（那条核对是
+	/// compute pass 档第一刀立的）。两个判据若一个吃配置、一个吃实际图形态，"装饰器返回了
+	/// false"这一格就会分家——而今天它返回 false 会先拒启动，所以两者**暂时**等价。
+	/// 带出实际图形态 = 把"暂时等价"变成"结构上不可能不等价"（同 `taaDecorated` /
+	/// `fsrUsable` 那条"取实际图形态而非配置推导值"的既有纪律）。
+	bool rtgiTraceDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
 	 * 不支持，与图里没有 highlight 一一对应）。
@@ -915,8 +926,18 @@ export struct RenderBackEnd {
 	std::unique_ptr<DgcCommands> dgc;
 	std::unique_ptr<DgcStaticCommands> dgcStatic;
 	// compute pass 档第一刀：compute 条注册表（Renderer 持引用；堆分配同 cull 的理由——
-	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。本刀**恒空表**（不接任何出厂
-	// pass），下一刀 rtgi_trace 的 ComputeEntry 由归属模块在这里登记。
+	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。实时链 compute pass 档第三刀起它
+	// **不再恒空**：门开时装着 `rtgi_trace` 的节点体（`RtgiRealtime`）。
+	//
+	// 🔴 生命周期契约「节点体必须先于 `RtgiBake` 析构」（判据本体见 `RtgiRealtime` 文件头：
+	// 它的 shader object 把烘焙的 TLAS/颜色表/天空表槽号烘死了，`vkCreateShadersEXT` 后不可改）
+	// 由**两条既有事实**合起来保证，不需要在 RenderBackEnd 里另开一个成员持所有权：
+	//  ① 所有权在注册表（`ComputeEntry::body` 是 unique_ptr，那张表的既定模型，不为本刀改）；
+	//     注册表是本 struct 的成员，随本 struct 析构。
+	//  ② 装配层（main）把 `RtgiBake` 声明在 `backEnd` **之前** ⟹ 逆序析构 = 先毁 backEnd
+	//     （含注册表含节点体）、后毁烘焙。同 `assetTable` / `meshletGeometry` 那条红线同一手法。
+	// 成员逆序毁：renderer → computeRegistry → dgcStatic → dgc → cull（renderer 先于它引用的
+	// 注册表毁，这条本来就有）。
 	std::unique_ptr<ComputeRegistry> computeRegistry;
 	Renderer renderer;
 };
@@ -931,6 +952,13 @@ export struct RenderBackEnd {
  * 校验 drawLight pass 有 light 条目）。
  * （skybox 条目一步已随 forward 绘制机制删除，2026-10-18 刀②.2。）
  * @note G-buffer / scene_hdr RT 创建失败 → 抛 std::runtime_error
+ *
+ * @param rtgiBake 实时链 trace 的**资源来源**（nullptr = 门关）。非空 = `rtgi.realtime` 开且
+ *                 `rtgiTraceDecorated` 为真 ⟹ 本函数构造 `RtgiRealtime` 并登记进 computeRegistry。
+ *                 🔴 拿不到 trace 槽（烘焙没跑/失败）= **抛**，不静默不接（静默 = 图里有 pass
+ *                 而注册表空 = Renderer 构造期 throw，消息还不点名 rtgi.enabled）。
+ *                 生命周期：本指针指向的对象必须比返回的 RenderBackEnd **活得久**（装配层把
+ *                 `RtgiBake` 声明在 backEnd 之前，逆序析构正好先毁后端再毁烘焙）。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -938,7 +966,8 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
 									 entt::registry& registry,
 									 bool fsrEnabled = false, bool fsrTemporal = false,
-									 bool fsrJitter = false);
+									 bool fsrJitter = false,
+									 RGL::RtgiBake* rtgiBake = nullptr);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

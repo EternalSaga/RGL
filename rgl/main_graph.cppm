@@ -162,6 +162,37 @@ bool decorateSsrOrThrow(RgGraphDesc& desc, bool ssrEnabled) {
 }
 
 /**
+ * 实时链 compute pass 档第三刀：`rtgi_trace` 图装饰（与 `decorateSsrOrThrow` 同构；抽函数控复杂度）。
+ *
+ * 关（默认）= 不调 `decorateRtgiTracePass` = 图里根本没有这条 pass（**结构性**逐位不变，四枚
+ * 截图锚的前提，不是"有但旁路"）。
+ *
+ * 🔴 开而装饰器返回 false = **拒启动**（`decorationRefused`），与 ssr / taa / velocity / ao_apply
+ * 四条同纪律（债-129 S3-C）：装饰器返回 false 的图 `compileRenderGraph` **照样编得过**（能力没
+ * 落图不是布局错误），warn + 继续跑 = 配了能力却静默拿到出厂图。两条未过判据都在装饰器接口
+ * 注释里（① 无 deferred 光照 pass ② G-buffer 契约表不齐），两条都是「这张图不是我们要贴的那张」。
+ *
+ * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，判点在装配层
+ * （`assembleBackEnd` 拿 `RtgiBake::traceSlots()` 无值即抛）。为什么分两处：装饰器只管图形态
+ * （它跑在 compile 之前，此刻连设备资源都还没领），而"烘焙在不在场"是装配事实。两处各自硬失败，
+ * 消息各点名自己那一半，合起来覆盖 `rtgi.realtime=true` 的全部失败形态。
+ *
+ * @return 是否真正装饰落图（false 只可能是「没请求」）
+ */
+bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, bool rtgiRealtime) {
+	if (!rtgiRealtime)
+		return false;
+	if (decorateRtgiTracePass(desc))
+		return true;
+	throw decorationRefused("rtgi.realtime = true", "decorateRtgiTracePass 两条判据之一未过：① 图里没有 kind=drawLight 且 "
+		"state=\"light\" 的 pass（rtgi_trace 锚在它之前——它读的 depth/gbuffer_normal 由 geometry 写，"
+		"而它的消费者是 light；自定义图没写 deferred 光照 pass 就无处可插）② G-buffer 契约表 "
+		"kGBufferAttachments 通道不齐 = 这张图不是 deferred 图（实时 GI 与 SSR 同一条 deferred-only "
+		"边界，含不被引用的通道 ⟹ compile 不替你拒这条）",
+		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 rtgi.realtime = false");
+}
+
+/**
  * 加载 configs/render_graph.lua + `compileRenderGraph`（校验 + barrier 布局链推导）+
  * 按**图事实**求值 `deferredMode`（2026-10-18 刀②：原按配置层 variant，那枚枚举已删——
  * 装配路径消费图事实 `graphHasDeferredLight`，自定义图手写 light pass 也照样拿到装配）。
@@ -226,6 +257,20 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 		logger->info("shadow: 已装饰 depth-only 阴影 pass（{}² {}，{} 级；投影体清单由 "
 			"shadow.lua 的 mode 门控（形态表 drawAtlas），mode = \"none\" 时段内零 draw = 画面逐位不变）",
 			kShadowMapSize, kShadowMapFormat, kActiveShadowCascades);
+	// 实时链 compute pass 档第三刀：`rtgi_trace` 插在 shadow **之后**、ssr **之前**。
+	// 为什么是这个位置（不是"随便找个空位"）：
+	//  ① 必须在 shadow 之后 —— `decorateShadowPass` 会往 `state ∈ {opaque, transparent, light}` 的
+	//     pass 上追加阴影图输入。本 pass 排在它之后 ⟹ 自动**不**被追加（trace 不采阴影图），
+	//     不必为"哪些 pass 该有阴影输入"再写一份判据（那份名单的唯一主人是 shadow 装饰器）。
+	//  ② 必须在 ssr 之前 —— 与 ssr 无依赖关系（两者读同一批 G-buffer/depth、写不同的图），但
+	//     ssr / velocity / taa / ao_apply 四个装饰器都锚「写 swapchain 且采色」的 tonemap 并按
+	//     当时的下标插入。本 pass 插在 **light** 之前，位置在 tonemap 之前两格以上，先插后插
+	//     都不改变那四个的下标搜索结果（它们现搜、不缓存下标）；而反过来若让本 pass 后插，
+	//     它就得多背一条"别踩链上装饰器的下标"的隐性契约。先插 = 少一条要维护的不变量。
+	//  ③ 与 ssr/taa 的 tonemap 前插点**无冲突**：那四个插在 tonemap 之前，本 pass 插在 light
+	//     之前，两个插入点之间隔着 light + transparent 两条 pass。
+	// 默认关 = 不调用 = 图里没有这条 pass = 四枚截图锚逐位不变（门 = rtgi.realtime）。
+	const bool rtgiTraceDecorated = decorateRtgiTraceOrThrow(desc, runtime.rtgiRealtime);
 	// 批 15.1 前半：SSR 装饰插在 shadow **之后**、velocity / taa / ao_apply **之前**。理由：
 	//  ① SSR 读 scene_hdr（light pass 的产物），必须在其后——light 在图本体里，任何装饰都
 	//     在它之后跑，shadow 之后自然满足；
@@ -239,8 +284,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	//   变成可观测失败。挪错顺序的端到端兜底（aa=taa 档 SSR 开/关差分必须不同）→
 	//   phase15_plan §3.2 缺口 1/2。
 	// 默认关 = 不调用 = 图逐位不变（D10 纪律；门 = runtime.lua ssr.enabled，与 aa 正交）。
-	const bool ssrDecorated = decorateSsrOrThrow(desc, ssrEnabled);
-	// 批 12.6 TAA 装饰**必须最后**（在 picking / highlight / shadow 之后）：它把
+	const bool ssrDecorated = decorateSsrOrThrow(desc, ssrEnabled);	// 批 12.6 TAA 装饰**必须最后**（在 picking / highlight / shadow 之后）：它把
 	// 「写 swapchain 且采色」的 pass（tonemap）的输入换成时域结果，若 highlight 后插
 	// 就会落在 taa 与 tonemap 之间而吃不到滤波。默认关 = 不装饰 = 图逐位不变（D10 纪律）。
 	// 批 14.4 速度场装饰**先于** TAA（TAA 保持「必须最后」的既有纪律）。落点顺序
@@ -261,6 +305,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const bool deferredMode = graphHasDeferredLight(compiledGraph->passes);
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,
+		rtgiTraceDecorated,
 		std::move(result.highlightPlan)};
 }
 }  // namespace RGL
