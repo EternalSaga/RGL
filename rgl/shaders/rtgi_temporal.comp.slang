@@ -16,12 +16,26 @@
 // `scene.slang` 的 TAA 同一套闭式（depth → world → prevViewProj → prevUv），**不**依赖
 // `velocity` 附件（§7 第 5 条定案：velocity 只在 aa="fsr" 时存在、且装饰在 light 之后，拿不到）。
 //
-// 🔴 **本刀刻意不做的两件事**（各有下一刀的出处，别在这里"顺手补上"）：
-//  · **history-fix**：历史长度低（新露出、遮挡变化）的像素直接退回当前帧样本，不拿世界空间
-//    探针场补初值（§5 第 3 条定案：探针场只当"历史修复的先验"，而那条先验要单独一刀接，
-//    因为它引入第四个数据源，混进本刀就没法把"时域本身对不对"的读数归因出来）。
-//  · **全分辨率上采样**：输出仍是半分辨率，消费者按 `pixel * kRtgiSignalScale` 双线性采
-//    （与上一刀同一条路径，本刀只换它读的**那张图**）。
+// 🔴 **本刀刻意不做的一件事**：**探针场先验**。新露出像素的初值来自当前帧样本（α = 1 的
+// 退化分支），不拿世界空间探针场补（§5 第 3 条定案：探针场只当"历史修复的先验"，而那条先验
+// 要**单独一个 pass** 接——它引入第四个数据源与 E/L 单位转换，混进时域滤波器就没法把
+// "时域本身对不对"的读数归因出来；见 docs/rtgi_realtime_plan.md §6 刀 6/刀 8）。
+// ✅ 本文件现在的**历史有效性**判据（属于时域自己的职责，不引入新数据源）：
+// **世界距离遮挡**——把当前世界点用 prevViewProj 投到上一帧的 NDC z，得到"这个点在上一帧
+// 应该有多远"，再与上一帧该像素实际写的深度比**相对世界距离**（`1/(1−depth)` 代理，与上采样
+// 的闭式同一个，见 `rtgi_upsample.comp.slang`）；相机自身的运动被 prevClip 吃掉，所以它测的是
+// **纯遮挡**，不是"相机动了多少"。
+//
+// 🔴 **3×3 邻域颜色夹取已删除（2026-11-05 实测）**，别再把它加回来。两代都量过：
+//   · 旧 min/max 盒：静态臂 vs GT 2.570 LSB；
+//   · 新 `mean ± 1.5σ` 置信区间：2.622 LSB，且平均亮度比无夹取低 **2%**（81.59 vs 83.31）——
+//     GI 的 L 是**重尾非负**量，对称裁剪把右尾截掉 ⟹ 系统性偏暗；σ 盒子跨边缘时还会把
+//     亮侧拉向暗侧（双峰分布时 `mean±1.5σ` 比 min/max 窄）；
+//   · 完全不夹：**2.033 LSB / corr 0.9953**（同一构建，静态臂）。
+// 结论：颜色夹取在静态画面上是净损失，而它的鬼影职责已由上面那条**精确的深度遮挡**接走
+// （去遮挡 = 期望深度与实际深度不符）——两个机制叠着只会让"到底谁在防鬼影"无法归因。
+// ⚠ 已知残余：**同一深度上的不同表面**（薄遮挡物）与**光照变化**（太阳移动）不会被深度判据
+// 拒掉，会留下历史滞后；那两类的正解是对象 id / 速度场，不是把颜色盒子加回来。
 //
 // ✅ **去噪第一刀（§6 刀 5 前半）在本 pass 只加一件事**：第二条输出 `rtgi_accum2` = 与一阶矩
 // **同一个 α** 递推的**二阶矩**（`m2 = lerp(m2_hist, cur², α)`），供 à-trous 算方差
@@ -107,14 +121,23 @@ struct RtgiTemporalPush
 // 症状是"某些距离的平面噪得比别处厉害"，极难归因。
 static const float kFarDepth = 0.9999;
 
-// 重投影遮挡校验的**深度容差**（相对深度，Vulkan [0,1] 非线性域）。
-// 🔴 **这不是一个调定值，是临时判据**：正确形态是**世界空间**距离 + 法向夹角（下一刀与
-// history-fix 一起做——那时本来就要把世界点与法向一起搬进来）。相对深度在远处被投影压缩，
-// 同一个 0.001 在近处约等于几厘米、在远处等于几十米，所以本条在远景会**放过**该拒的历史
-// （拖影），在近景会**误拒**该留的历史（退化成 1 spp）。读数里若看到"远景拖影"就是它。
-// 取 0.001 的理由只有两条：与 TAA 的历史裁剪盒（`taa.clip_mode`）不在一个轴上、不互相掩盖；
-// 以及 bistro 上肉眼没有整块旧 GI 残留（见任务报告的跳切读数）。
-static const float kDepthTol = 0.001;
+// 遮挡校验的**相对世界距离**容差（不是深度缓冲域的绝对差）。
+//
+// 判据 = 当前世界点经 `prevViewProj` 投到上一帧的 NDC z（= 上一帧深度缓冲里的"应有值"）
+// 与该像素实际写的深度，各自换成正比的**世界距离代理** `w(d) = 1/max(1−d, 1e-4)`
+// （透视下 `1−d ≈ near/distance`，near 同帧常量 ⟹ 相对差即世界距离的相对差，与场景尺度、
+// 相机远近无关）。因为期望值本身来自上一帧的投影，**相机运动被消掉**，剩下的差异就是遮挡。
+//
+// σ = 2%：同一表面点重投影后的距离差通常是浮点噪声量级（<0.1%）；换了一个表面通常 >10%。
+// 2% 在两者之间留足余量，同时把旧判据在远景"放过几十米"的漏洞堵掉。
+static const float kRelDepthTol = 0.02;
+
+/// 深度缓冲值 → 正比于世界距离的量（与 `rtgi_upsample.comp.slang::viewDistanceProxy` 同一闭式；
+/// `1−d` 的地板由"非天空"分支保证）。
+float relDepthProxy(float d)
+{
+    return 1.0 / max(1.0 - d, 1e-4);
+}
 
 // 指数累积的**权重地板**：α = max(1/(len+1), kAlphaFloor)。没有地板时 len 会一路涨到上限、
 // 等效窗长无限 ⟹ 静态区域的方差确实趋零，但任何"历史其实已经不对"的像素（缓慢移动的遮挡、
@@ -214,20 +237,30 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   退回 1 spp"的形态（与 M3「α 恒 1 = 完全不累积」的 5.776 / 4.322 同量级）。
     const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
 
-    // ── 遮挡校验（临时判据，见 kDepthTol 那条 🔴）──
-    bool occluded = false;
+    // ── 遮挡校验（世界距离，见 kRelDepthTol 那条）──
+    // 期望深度 = 当前世界点在**上一帧**的 NDC z（Vulkan 深度 = ndc.z ∈ [0,1]，与深度缓冲同域）。
+    // 🔴 用它而不是当前的 `d`：相机自身运动造成的"同一点距离变化"必须被消掉，否则移动镜头时
+    //    所有像素都会被判成遮挡、历史全程失效（表现为"一走动就退回 1 spp 噪"）。
+    const float dExpect = clamp(prevClip.z / prevClip.w, 0.0, kFarDepth);
+    bool historyMatches = false;
     if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0
         && prevClip.w > 0.0)
     {
-        // 上一帧该点的深度，与当前深度比。取**最近纹素**（`int2()` 截断）而不是双线性：
+        // 上一帧该点的深度，与"应有值"比。取**最近纹素**（`int2()` 截断）而不是双线性：
         // 遮挡判据要的是"那个纹素自己写的是什么"，插值会把边缘两侧的深度混成一个两边都不是的数。
         const int2 q = clamp(int2(prevUv * float2(float(push.fullW), float(push.fullH))),
             int2(0, 0), int2(int(push.fullW) - 1, int(push.fullH) - 1));
         const float dPrev = g_depth.Load(int3(q, 0));
-        occluded = abs(dPrev - d) < kDepthTol;
+        // 天空 texel 没有"距离"可言：上一帧那里是天空 = 不是同一个表面。
+        if (dPrev < kFarDepth)
+        {
+            const float wExpect = relDepthProxy(dExpect);
+            const float wPrev = relDepthProxy(dPrev);
+            historyMatches = abs(wPrev - wExpect) / max(wExpect, 1e-6) < kRelDepthTol;
+        }
     }
 
-    const bool valid = curValid && push.historyValid != 0u && occluded;
+    const bool valid = curValid && push.historyValid != 0u && historyMatches;
 
     // 历史长度：中心 texel 的 a（保守，见 `histLen` 的注释）。无历史时按 0 算，
     // 于是下面 alpha = 1/(0+1) = 1 = 完全取当前帧——**与"不累积"逐位相同**，
@@ -254,39 +287,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (valid)
     {
         float3 h = bilerpHist(g_hist, prevUv);
-        // ── 临时夹取（history-fix 之前的替代品）───────────────────────────────
-        // 用**当前帧** signal 的 3×3 邻域 min/max 把历史夹住：历史值若落在当前帧邻域之外，
-        // 说明它要么来自被遮挡的几何、要么来自重投影错位，两种都不该继续累积。
-        // 🔴 这是**临时**的：它只防"大范围鬼影"（整块旧 GI 留在屏幕上），不防小范围的能量偏差，
-        // 而且夹取半径 = 邻域半径，半分辨率下就是 3 个半 texel ≈ 1.5 个全像素，对低频 GI 够用。
-        // ⚠ **下一刀（history-fix）用 variance 置信区间替换本段**：二阶矩已在本 pass 递推
-        // （`rtgi_accum2`），届时按逐像素 `m1 ± k·sqrt(var)` 夹历史、新露出像素拿探针场补初值，
-        // 本段整体删除。
-        // 只统计**有效**邻域（a > 0.5）：天空 texel 的 rgb 是 0，混进 min 会把整块夹到 0，
-        // 症状 = 天空边界一圈 GI 消失。一个都不有效时（curValid 已假，valid 必假）不进这里。
-        float3 lo = float3(1e30, 1e30, 1e30);
-        float3 hi = float3(-1e30, -1e30, -1e30);
-        bool anyValid = false;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx)
-            {
-                const int2 n = clamp(px + int2(dx, dy), int2(0, 0),
-                    int2(int(push.halfW) - 1, int(push.halfH) - 1));
-                const float4 s = g_signal.Load(int3(n, 0));
-                if (s.a <= 0.5)
-                    continue;
-                lo = min(lo, s.rgb);
-                hi = max(hi, s.rgb);
-                anyValid = true;
-            }
-        if (anyValid)
-            h = clamp(h, lo, hi);
+        // 颜色夹取已删除（理由与三组读数 → 文件头那条 🔴）：历史只经深度遮挡校验，
+        // 不再被当前帧邻域的颜色范围二次裁剪。
         // 🔴 参数序 = lerp(**历史**, 当前帧, α)，α 是当前帧权重（见上面那条偏离）。
         outRgb = lerp(h, cur.rgb, alpha);
-        // ── 二阶矩：与一阶矩**同一个 α、同一个夹取后的历史有效性** ──────────────
-        // 🔴 二阶矩**不做** 3×3 夹取：夹一阶矩是为了拒"整块错的均值"；对 L² 做同边界夹取会把
-        // 真实的方差（cur² 与 m2_hist 本来就该差很多的高对比像素）也夹掉，方差被系统性压小 ⟹
-        // à-trous 的边缘停止变钝。m2 与 m1 的一致性只靠"同一条 valid/α 递推"保证。
+        // ── 二阶矩：与一阶矩**同一个 α、同一个历史有效性** ──────────────────────
+        // 两条矩的一致性只靠"同一条 valid/α 递推"保证（valid 现在 = 深度遮挡，不含颜色裁剪；
+        // 颜色裁剪删除的读数与理由 → 文件头 🔴）。
         // 数值口径：lerp 两端都是"平方的期望"，线性组合不引入交叉项（**不是** (lerp)²，
         // 写成 `lerp(h2, cur, alpha)²` 就把 E[L²] 递推成了 (E[L])² 递推，方差恒 0）。
         const float3 h2 = bilerpHist(g_hist2, prevUv);

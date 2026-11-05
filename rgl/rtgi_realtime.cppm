@@ -161,7 +161,8 @@ private:
  *     generation 失配才重置"的教训（批 12.6 T4 的 TAA 历史恒黑就是没跟）。去噪第一刀起本判据
  *     **同时覆盖两条历史**（两图同缩放同换代路径 ⟹ 同一个 `historyValid`，两条递推不会一新一旧；
  *     任一枚换代都算换代）；
- *  ③ shader 侧的逐像素遮挡校验（深度比对，见 `rtgi_temporal.comp.slang` 的 kDepthTol）。
+ *  ③ shader 侧的逐像素遮挡校验（当前世界点投到上一帧的期望深度 vs 实际上一帧深度，
+ *     按世界距离相对差比；见 `rtgi_temporal.comp.slang` 的 kRelDepthTol）。
  * 🔴 ②**不覆盖跳切**：传送相机不改 generation、也不改历史图内容 ⟹ 跳切后仍会拿旧 GI 累积若干
  *    帧，靠 ③ 的深度判据逐像素拒绝（拒绝率取决于新旧视锥的重叠）。本刀不修，读数见任务报告。
  *
