@@ -79,6 +79,7 @@ e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 1506cb80b535bd75f81edadcc5c00a9be1ff300d  rgl/shaders/rt_gt_probe_direct.trace.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
+6de56dd4a336a5160fde845578297d944573673a  rgl/shaders/rtao.frag.slang
 53c537dec63951911ab8aa3de6c35c42a3da64ea  rgl/shaders/rtgi.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
 399cac1384f340c4b680bf6721927f2e16af67bf  rgl/shaders/rtgi_probe_grid.slang
@@ -151,6 +152,7 @@ e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 1506cb80b535bd75f81edadcc5c00a9be1ff300d  rgl/shaders/rt_gt_probe_direct.trace.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
+6de56dd4a336a5160fde845578297d944573673a  rgl/shaders/rtao.frag.slang
 53c537dec63951911ab8aa3de6c35c42a3da64ea  rgl/shaders/rtgi.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
 399cac1384f340c4b680bf6721927f2e16af67bf  rgl/shaders/rtgi_probe_grid.slang
@@ -214,6 +216,7 @@ e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
+6de56dd4a336a5160fde845578297d944573673a  rgl/shaders/rtao.frag.slang
 53c537dec63951911ab8aa3de6c35c42a3da64ea  rgl/shaders/rtgi.slang
 47dfba81e052700c0a342cbffe726ced3e36ae75  rgl/shaders/rtgi_atrous.comp.slang
 88f654e239667aa8cdf3299c7225a227ab98d41e  rgl/shaders/rtgi_history_fix.comp.slang
@@ -286,6 +289,7 @@ e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
+6de56dd4a336a5160fde845578297d944573673a  rgl/shaders/rtao.frag.slang
 53c537dec63951911ab8aa3de6c35c42a3da64ea  rgl/shaders/rtgi.slang
 47dfba81e052700c0a342cbffe726ced3e36ae75  rgl/shaders/rtgi_atrous.comp.slang
 88f654e239667aa8cdf3299c7225a227ab98d41e  rgl/shaders/rtgi_history_fix.comp.slang
@@ -367,6 +371,7 @@ e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 5e4c366a841ec78278eadb04cbab249898bf59eb  rgl/shaders/pbr.slang
 734339cccb45ddeed4ea966061f26b8523094cdf  rgl/shaders/picking.frag.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
+6de56dd4a336a5160fde845578297d944573673a  rgl/shaders/rtao.frag.slang
 53c537dec63951911ab8aa3de6c35c42a3da64ea  rgl/shaders/rtgi.slang
 1e5d6c704fa98ee6d7480489c099429cd3c5dbce  rgl/shaders/rtgi_probe.slang
 399cac1384f340c4b680bf6721927f2e16af67bf  rgl/shaders/rtgi_probe_grid.slang

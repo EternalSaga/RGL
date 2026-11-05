@@ -111,6 +111,31 @@ export struct PipelineEntry {
 };
 
 /**
+ * `ao` 条目的 **RTAO 变体**追加堆槽（门 `rtao.enabled` 开时才有值；消费者 =
+ * `ShaderRegistry::addAoEntry`）。
+ *
+ * ## 为什么这是一个 struct 而不是给 addAoEntry 加两枚 uint32_t
+ *
+ * 两枚槽**必须同进同出**：只给 TLAS 不给法向 ⟹ shader 采到未转布局的 gbuffer_normal（VVL
+ * 布局不符）；只给法向不给 TLAS ⟹ 射线追一枚空 AS（画面"有 AO"而全通透，零报错）。
+ * 打包成一个可选参数让"半个变体"在类型上写不出来（同 `AoEntry` 的 `PipelineBindings`
+ * 聚合初始化那条纪律）。
+ *
+ * ## 两枚槽的来源（都不由本结构的生产者申请）
+ *
+ *  - `tlasSlot` = `RtgiBake::traceSlots()->tlas`（烘焙持有的那枚 `rtgi.bake.tlas`，与
+ *    `rtgi_trace` 同一枚）。🔴 不许另 allocSlot + 另写描述符：逐帧 refit（门
+ *    `rtgi.dynamic_tlas`）只打中烘焙那一份描述符背后的同一句柄，第二枚 = 第二个真相源，
+ *    而且它不报错、只在被追时读旧几何（AGENTS 生命周期红线里"悬空指针不报错"的显存版）。
+ *  - `normalSlot` = `ensureDeferredGBufferSlots()` 产物的 [1]（= `kGBufferAttachments` 的
+ *    normal 条目，与 `addSsrTraceEntry` / `RtgiRealtime` 同一个来源）。
+ */
+export struct AoRayBindings {
+	uint32_t normalSlot = 0;  ///< binding 6：gbuffer_normal 的 SAMPLED_IMAGE 堆槽
+	uint32_t tlasSlot = 0;    ///< binding 7：TLAS 的 ACCELERATION_STRUCTURE 堆槽
+};
+
+/**
  * light 管线 spec（普通 / IZB 消费变体；findSpec 默认表 helper，批 11.3-1e 拆出控复杂度）。
  * IZB 变体 = 同一 light.frag.slang 的 -DIZB_CONSUME 编译产物（rgl_shader_defined）；
  * 门关选原版 = 原版 SPV 逐位不变（红线构造性保证）。
@@ -403,11 +428,27 @@ export class ShaderRegistry {
 	 * 采样，由 AO 条目自行声明，与模型条目的 linear 共享槽不冲突——同一 sampler 描述符
 	 * 对全屏 1:1 采样等价）。前提 = 深度图 usage 含 eSampled 且已领采样槽
 	 * （Resources::ensureDepthSampleSlot）。幂等。
+	 *
+	 * ## 门 `rtao.enabled` 开 = 同一个条目换烘 RTAO 的 SPV（`AoRayBindings` 给值）
+	 *
+	 * 传入 `rtao` = spec 换成 `ao_rtao`（frag = `rtao.frag.spv`），条目名**仍是 "ao"**
+	 *（执行器按 `state="ao"` 查条目 ⟹ 图、附件规格、消费者、`ao.strength` 语义零改动）。
+	 * 多出的两条 extra（号 = `rtao.frag.slang` 的声明，见该文件「绑定面」段）：
+	 *  6 → `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（oct 法线，`Load` 直取不占 sampler）
+	 *  7 → TLAS 的 ACCELERATION_STRUCTURE 堆槽（🔴 **来源 = `RtgiBake::traceSlots()->tlas`**，
+	 *      与 `rtgi_trace` 同一枚；本函数不 allocSlot、不写描述符——那是烘焙持有的那一份，
+	 *      另建一枚 = 第二个真相源，且 refit 只打中其中一枚）
+	 * 🔴 6 号槽的**图侧前提**：`ao` pass 原先只声明 depth 输入，门开时必须由
+	 * `decorateRtaoAoInput` 追加 `gbuffer_normal` 的 sampleRead，否则采一张从未被转到
+	 * SHADER_READ_ONLY 的图 = VVL 报布局不符（`decorateShadowPass` 那条「不接编译器就不会
+	 * 为它生成布局转换」同理）。装配层负责两件事同门，缺一即抛（见 main:scene 的调用点）。
 	 * @param depthSlot 深度图 SAMPLED_IMAGE heap 槽（binding 4）
 	 * @param samplerSlot 共享 sampler 的 sampler heap 槽（binding 5）
+	 * @param rtao 门 `rtao.enabled` 开时的两枚追加堆槽；nullopt = 现有 SSAO 条目（逐位不变）
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
-	[[nodiscard]] uint32_t addAoEntry(uint32_t depthSlot, uint32_t samplerSlot);
+	[[nodiscard]] uint32_t addAoEntry(uint32_t depthSlot, uint32_t samplerSlot,
+		const std::optional<AoRayBindings>& rtao = {});
 
 	/**
 	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry；门默认关
@@ -781,7 +822,8 @@ export class ShaderRegistry {
 		// ★M-1b 追加 shadow_meshlet_mdi：表长 10 → **11**（改表忘改长度 = 编译期直接红，
 		// brace-init 元素数与 std::array<N> 不符，编译器替我们盯着）。
 		// 债-140 §27 追加 shadow_meshlet_mdi_direct：表长 12 → **13**。
-		static const std::array<RGL::PipelineSpec, 14> kTailSpecs{{
+		// ao_rtao（门 rtao.enabled 的同 pass frag 变体）：表长 14 → **15**（同一条编译期护栏）。
+		static const std::array<RGL::PipelineSpec, 15> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -827,6 +869,15 @@ export class ShaderRegistry {
 				"generated_shaders/izb_mask.frag.spv"},
 			{"ao", "generated_shaders/light.mesh.spv",
 				"generated_shaders/ao.frag.spv"},  // mesh 复用全屏大三角（同 tonemap/light）
+			// 门 `rtao.enabled`（ray-traced AO）的**同 pass 变体**：mesh 与上面那条逐字相同
+			// （全屏大三角），只换 frag。🔴 **另开一条 spec 而不是改上面那条**：门关必须选
+			// `ao.frag.spv`（四枚截图锚的构造性保证——改表就等于把出厂形态换掉了），选哪条由
+			// `addAoEntry` 按门决定（先例 = 本表 `shadow_meshlet_mdi_selfcheck` / `light.frag`
+			// 的 IZB / PCSS / EVSSM 变体，那条教训原文在 RglSlang.cmake 的门控变体注释）。
+			// 条目名**仍叫 "ao"**（`addAoEntry` 里 PipelineEntry::name 不变）——执行器按
+			// `state="ao"` 查条目，换的是条目里烘的那份 SPV，不是条目名（图与消费者零改动）。
+			{"ao_rtao", "generated_shaders/light.mesh.spv",
+				"generated_shaders/rtao.frag.spv"},
 			{"taa", "generated_shaders/light.mesh.spv",
 				"generated_shaders/taa.frag.spv"},  // mesh 复用全屏大三角（同 tonemap/ao）
 			{"velocity", "generated_shaders/light.mesh.spv",

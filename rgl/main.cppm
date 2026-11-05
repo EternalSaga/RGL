@@ -151,6 +151,15 @@ export struct CompiledGraphResult {
 	/// 带出实际图形态 = 把"暂时等价"变成"结构上不可能不等价"（同 `taaDecorated` /
 	/// `fsrUsable` 那条"取实际图形态而非配置推导值"的既有纪律）。
 	bool rtgiTraceDecorated = false;
+	/// 门 `rtao.enabled`（ray-traced AO）的输入边是否落图（门开**且**图里有 `ao` pass
+	/// **且**有 `gbuffer_normal` 附件）。装配层据此决定 `addAoEntry` 烘哪份 SPV：true =
+	/// `ao_rtao`（rtao.frag.spv，多绑 gbuffer_normal + TLAS），false = `ao`（SSAO，逐位不变）。
+	///
+	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：门开而装饰
+	/// 没落图时，装配若照样烘 RTAO 变体 = shader 采一张从未被任何 pass 转到 SHADER_READ_ONLY
+	/// 的 gbuffer_normal（VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者**暂时**
+	/// 等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+	bool rtaoDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
 	 * 不支持，与图里没有 highlight 一一对应）。
@@ -1033,7 +1042,8 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 bool fsrJitter = false,
 									 RGL::RtgiBake* rtgiBake = nullptr,
 									 uint32_t rtgiDiffuseSlot = 0,
-									 bool rtgiHistoryFix = true);
+									 bool rtgiHistoryFix = true,
+									 std::optional<uint32_t> rtaoTlasSlot = {});
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

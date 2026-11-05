@@ -2,6 +2,7 @@ module render_graph:decorate;
 
 import render_graph;
 import :decorate_helpers;  // priorDepthWriter / borrowDepthFromPriorWriter（与 :decorate_rtgi 共用，2026-11-05 拆区）
+import pass_vocabulary;  // kAoState（decorateRtaoAoInput 的锚点判据；与 :decorate_rtgi 同一来源）
 import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
@@ -655,5 +656,40 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 
 // decorateRtgiTracePass 已搬进接口分区 `:decorate_rtgi`（2026-11-05 去噪链开工，纯搬移；
 // 拆的判据 = 它锚 deferred light 而非成片消费者链，与住本分区的六个链装饰器职责不同轴）。
+
+/**
+ * decorateRtaoAoInput 定义（契约见 render_graph.cppm 接口注释）。
+ *
+ * 住本分区而不是 `:decorate_rtgi` 的判据 = **它不改图形态**：那一份装饰器新增 pass/附件并锚
+ * deferred light，本函数只给一条**既有** pass 追加一条输入，锚点是 `state == kAoState`，
+ * 与本片六个装饰器同属「在既有图上接边」。门开才调用（调用点 `main:graph::decorateRtaoOrThrow`），
+ * 门关 = 本函数根本不跑 = 图逐位不变。
+ */
+bool decorateRtaoAoInput(RgGraphDesc& desc) {
+	// 判据 ①：锚点 = 那条 state=="ao" 的 pass（不是按名字搜——名字与 state 今天同值，
+	// 但本文件的全部锚点纪律都按 state/kind 认角色，认名字是装饰器最先漂的那条路）。
+	const auto ao = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
+		return p.state == std::string{kAoState};
+	});
+	if (ao == desc.passes.end())
+		return false;
+	// 判据 ②：这张图得有 gbuffer_normal（RTAO 的法向来源）。缺它 = 不是 deferred 图。
+	const bool hasNormal = std::ranges::any_of(desc.attachments,
+		[](const RgAttachmentDesc& a) { return a.name == std::string{kGBufferNormalName}; });
+	if (!hasNormal)
+		return false;
+	// 幂等：已经声明过就不再追加一条（compile 拒「同 pass 引用同一附件两次」）。
+	if (std::ranges::any_of(ao->inputs, [](const RgPassAttachment& in) {
+			return in.attachment == std::string{kGBufferNormalName};
+		}))
+		return true;
+	// 追加在**末尾**：本附件是色附件，而 `sampledColorName` 取「首个 sampleRead 色附件」——
+	// 排首位会让下游 taa / ao_apply 装饰把 gbuffer_normal 当成场景色（ssr 那条「色恒排首位」
+	// 纪律的反面，理由逐字见 decorateSsrPass 的输入序注释）。
+	// loadOp/storeOp 留默认：与 light 对同一附件的声明同形（geometry 写、多方读 = 幂等声明）。
+	ao->inputs.push_back(RgPassAttachment{
+		.attachment = std::string{kGBufferNormalName}, .usage = RgUsage::sampleRead});
+	return true;
+}
 
 }  // namespace RGL

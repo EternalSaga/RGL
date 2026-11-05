@@ -121,6 +121,15 @@ export inline constexpr std::string_view kDeferredLightState = "light";
 export inline constexpr std::string_view kTonemapState = "tonemap";
 
 /**
+ * AO pass 的 state 名。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
+ * 门 `rtao.enabled` 的图装饰（`decorateRtaoAoInput`）要按 state 认「哪条 pass 是 AO」，
+ * 而它此前只以字面量存在于内建图描述与 selfCheck。比较侧用本常量，构造侧仍写字面量以便阅读。
+ * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名），RTAO 变体
+ * 换的是条目里烘的 SPV，不换这个名字（见 `ShaderRegistry::addAoEntry`）。
+ */
+export inline constexpr std::string_view kAoState = "ao";
+
+/**
  * drawMesh pass 的合法 state 子集（派生自 kAllPassStates，scope = meshPass）——
  * 执行器 validateRenderGraphForExecutor 校验 drawMesh pass 的 state 用本表。
  */

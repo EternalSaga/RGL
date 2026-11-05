@@ -149,6 +149,30 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 }
 
 /**
+ * 门 `rtao.enabled` 的 `ao` 条目追加堆槽表（`assembleHdrAoChain` 的 RTAO 分支，抽函数降
+ * 认知复杂度；抽的判据 = 这段是**一条蕴含关系的对账**，与「领 HDR/AO/阴影槽」那条主干不同轴）。
+ *
+ * nullopt（门关）= 现有 SSAO 条目，逐位不变。有值 = 同一个条目换烘 RTAO 的 SPV + 两条追加绑定。
+ *
+ * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
+ * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——RTAO 的
+ * 图装饰判据已经保证图里有 gbuffer_normal（`decorateRtaoAoInput` 判据 ②），而那张附件只在
+ * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底：
+ * 「今天不可达」依赖的是另一个函数的分支条件（同 `assembleRtgiTrace` 的判据 3 那条）。
+ */
+std::optional<AoRayBindings> makeAoRayBindings(std::optional<uint32_t> rtaoTlasSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
+	if (!rtaoTlasSlot)
+		return {};
+	if (!gbSlots)
+		throw std::runtime_error(
+			"rtao.enabled=true 但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
+			"而它只在 deferred 装配里领槽。装饰器的 gbuffer_normal 判据与这条对不上 = 装配接线"
+			"被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
+	return AoRayBindings{.normalSlot = (*gbSlots)[1], .tlasSlot = *rtaoTlasSlot};
+}
+
+/**
  * HDR 累加链 + SSAO 装配（Phase 8 批次 ① / Phase 11 批 11.4；assembleBackEnd 私有调用）。
  *
  * 装四样东西，顺序即依赖：
@@ -190,12 +214,21 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
  * @param gbSlots         ssr 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
  *                        ssrDecorated 为真时调用方必须给值——装饰器跳过条件保证彼时图里
  *                        必有 G-buffer 附件）
+ * @param rtaoTlasSlot    门 `rtao.enabled` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
+ *                        TLAS 堆槽（`RtgiBake::traceSlots()->tlas`，来源唯一化见
+ *                        `assembleBackEnd` 里的 `rtaoTlasSlotOrThrow`）。有值 ⟹ `ao` 条目换烘
+ *                        RTAO 的 SPV（多绑 gbuffer_normal = `gbSlots[1]` + TLAS = 本参数）；
+ *                        nullopt ⟹ 现有 SSAO 条目，**逐位不变**。
+ *                        🔴 判据取**图事实**而不是配置意图（同 `taaDecorated` 那条纪律）：图里
+ *                        没接上 gbuffer_normal 那条输入边时，本处若照样烘变体 = shader 采一张
+ *                        从未被转到 SHADER_READ_ONLY 的图（VVL 布局不符）。
  */
 void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
 	bool taaDecorated, bool velocityDecorated, bool fsrUsable = false,
 	bool aoApplyDecorated = false, bool ssrDecorated = false,
-	const std::optional<std::array<uint32_t, 5>>& gbSlots = {}) {
+	const std::optional<std::array<uint32_t, 5>>& gbSlots = {},
+	std::optional<uint32_t> rtaoTlasSlot = {}) {
 	const auto hdrSlot = orThrow(ensureSceneHdrSlot(rtCache, swapchain), "scene_hdr RT 创建失败");
 	const auto aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 	const auto depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
@@ -204,7 +237,10 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 门控在渲染侧：关时阴影段零 draw，图内全 1.0 = 无遮挡 → 成片逐位不变。
 	orThrow(ensureShadowMapSlot(rtCache, kShadowMapSize), "阴影图 RT 创建失败");
 	// ao / tonemap 条目下标由 Renderer 构造期按名 pipelineIndex("ao"/"tonemap") 取
-	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplers.ensurePointSampler());
+	// 门 `rtao.enabled`（rtaoTlasSlot 有值）= 同一个条目换烘 RTAO 的 SPV + 两条追加绑定；
+	// 两枚槽的来源与「缺 G-buffer 槽表就硬失败」的理由 → makeAoRayBindings。
+	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplers.ensurePointSampler(),
+		makeAoRayBindings(rtaoTlasSlot, gbSlots));
 	// 批 12.6 TAA（门默认关 = taaDecorated false = 本段整体跳过 = 槽/条目零变化）：
 	// ① 两幅 TAA RT 在 addTaaEntry 之前领槽（同 scene_hdr 契约：槽号烘进 binding，
 	//    resize 只重写描述符）；② **tonemap 的色输入槽换成 taa_out**——描述符绑定
@@ -477,7 +513,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  entt::registry& registry,
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
 							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot,
-							  bool rtgiHistoryFix) {
+							  bool rtgiHistoryFix, std::optional<uint32_t> rtaoTlasSlot) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -550,7 +586,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 14.5 第四批：抖动解耦（判据与"为什么在装配层算相位数"见 wireFsrJitter）
 	wireFsrJitter(registry, swapchain, fsrUsable, fsrJitter);
 	assembleHdrAoChain(swapchain, resources, samplers, rtCache, pipelines, taaDecorated,
-		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, gbSlots);
+		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, gbSlots, rtaoTlasSlot);
 
 	// Phase 7b：DGC 命令生成（NVIDIA 路）：仅 graphicsIndirect 能力时构造（RADV =
 	// compute only → null → Renderer 读回重放路）。管线表定后建（execution set

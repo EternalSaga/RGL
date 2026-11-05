@@ -906,6 +906,40 @@ export struct RuntimeConfig {
 	 */
 	bool rtgiDynamicTlas = false;
 
+	/**
+	 * **RTAO（ray-traced AO）**门（configs/runtime.lua `rtao.enabled`，默认 **false** = 门关）。
+	 * 开 = `ao` 那条全屏 pass（`drawLight` / `state="ao"`）烘 **RTAO 变体**的 SPV
+	 * （`shaders/rtao.frag.slang`，从 G-buffer 重建 P/N 后沿法向正半球发 4 条短射线），
+	 * 写同一张 R8 可见度附件；关 = 烘现有 SSAO 的 `ao.frag.spv`，**逐位不变**。
+	 *
+	 * ## 为什么是「换 SPV 变体」而不是新 pass / 运行期分支
+	 *
+	 * `ao` 的**消费者面**（`light.frag::aoTexLight` / `tonemap` / `taa` / `ao_apply`）吃的只是
+	 * 一张「1 = 通透」的可见度图 + 同一个 `ao.strength` 乘子，它们不知道也不需要知道这张图是
+	 * 屏幕空间采样还是射线算出来的。所以换算法 = 换管线条目里烘的那份 SPV，图形态、附件规格、
+	 * 施加点、强度语义**全部原样**（四者任一动了都要重标三枚门关锚，而本门不需要）。
+	 * 门关走原版 SPV 而不是运行期 if：运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训
+	 * 原文在 `shaders/light.frag.slang` 的 IZB_CONSUME 注释（2026-10-02 实测 105401 像素漂移）。
+	 *
+	 * ## 蕴含关系 = 启动期硬失败，不静默回落
+	 *
+	 * 本门**蕴含** `rtgi.enabled`：射线追的是启动期烘焙持有的那枚 TLAS（`RtgiBake::traceSlots()`，
+	 * 与 `rtgi_trace` 同一枚，不另建第二份）。判点在装配层（`main:impl::rtaoTlasSlotOrThrow`），
+	 * 抛错点名「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」三种来源。回落 = 图看起来正常而
+	 * 「这块暗的到底是 SSAO 还是 RTAO」无从判断，正是本仓反复登记的假绿形态（同 `rtgiRealtime`
+	 * / `rtgiSurfaceProbesConsume` 两条同族裁决）。
+	 *
+	 * ⚠ 门开**不**要求 `rtgi.realtime`：TLAS 由 `rtgi.enabled` 的烘焙产出，实时 GI 链在不在图里
+	 * 与本门无关（两条独立消费路径共用同一枚加速结构）。
+	 *
+	 * ## 门开态不做逐位锚
+	 *
+	 * 与 `rtgiRealtime` 同口径：RTAO 的样本按像素哈希取低差异序列，**逐帧同图**（不吃帧号），
+	 * 但它是「另一套 AO」，与四枚门关锚本就不同语义。门开的验收 = 零 VVL error + 接触区更暗 +
+	 * 平坦区可见度 ≈ 1 + 现有 AO 量具读数，不新立感知指标。全文 → `shaders/rtao.frag.slang` 头注释。
+	 */
+	bool rtaoEnabled = false;
+
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {
 		return aa == AaMode::taa;

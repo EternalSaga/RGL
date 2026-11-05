@@ -121,6 +121,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 最近 K 查找」求值（体探针路径保留为回退）。🔴 无 rtgi.surface_probes = 启动期硬失败
 	// （不静默回落）。默认关 = 出厂逐位不变。全文 → `RuntimeConfig::rtgiSurfaceProbesConsume`。
 	"rtgi.surface_probes_consume",
+	// RTAO（ray-traced AO）门：`ao` 那条全屏 pass 换烘 rtao.frag 的 SPV 变体（同一 pass、同一张
+	// R8 附件、同一批消费者）。🔴 无 rtgi.enabled = 启动期硬失败（要那枚 TLAS，不静默回落）。
+	// 默认关 = 四枚截图锚逐位不变。全文 → `RuntimeConfig::rtaoEnabled`。
+	"rtao.enabled",
 	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（llm_debug 先例：表形态块的键 =
 	// 表名一条 + `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。

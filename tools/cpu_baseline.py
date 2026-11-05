@@ -124,15 +124,24 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         "gpu= 列（ssr_trace / ssr 两 pass 各自的 GPU 时间戳；债-87 已还，2026-10-11 起可用）。"
         "与 no-vvl 臂的 frame p50 之差只作**代理读数**保留：GPU-bound 时它被帧预算吃掉、"
         "CPU-bound 时是下界，都不等于 pass 自身成本（15.3B/C 当年因量具失效只能用这条）。"
-        "键 `enabled` 行首唯一 = smoke --ssr 同款 patch",
-        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "enabled", "true")],
+        "🔴 键必须是**嵌套形态** `ssr.enabled`：裸 `enabled` 在 `rtgi.enabled`（93bf945）落地后 "
+        "就不再唯一，patch_lua 当场红（smoke.py 的 `--ssr` 当年就是为此改的，本臂漏改）。",
+        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ssr.enabled", "true")],
     ),
     "ssr-on-t6": (
         "ssr.enabled=true × thickness_px=6（15.3C 改默认 12 之前的出厂值）× no-vvl：与 "
         "ssr-on 臂之差 = **thickness 6→12 这一改动本身**的成本（同会话对照，跨会话 frame "
         "漂移不可比）。预期 ≈0：M3 拒绝与命中都在同一步 break，多出来的只有细化 + 取色",
-        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "enabled", "true"),
+        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ssr.enabled", "true"),
          ("runtime.lua", "thickness_px", "6.0")],
+    ),
+    "rtao-on": (
+        "rtao.enabled=true（`ao` 那条全屏 pass 换烘 ray-traced AO 的 SPV）× no-vvl：与 no-vvl "
+        "臂的**差集只有一行 pass `ao`**——同一条 pass、同一张 R8 附件、同一批消费者，换的是条目 "
+        "里烘的那份 SPV，所以 `ao` 行的 gpu= 列就是 SSAO→RTAO 的**直接读数**（不必像 ssr-on 那样"
+        "只能拿 frame p50 之差做代理）。CPU 录制侧一条 draw 都不增减（drawLight 恒 1 draw）。"
+        "⚠ 本臂蕴含 rtgi.enabled（出厂已开）：射线追的是烘焙那枚 TLAS，缺它 = 启动期硬失败。",
+        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "rtao.enabled", "true")],
     ),
 }
 DEFAULT_ARMS = "default,no-vvl,shadow-off,izb-off,scale-half"

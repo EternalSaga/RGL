@@ -1,4 +1,5 @@
 module;
+#include <fmt/format.h>  // addAoEntry 的变体日志与抛错消息（GMF 先例 = shader_registry:impl 同头）
 /**
  * shader_registry:fullscreen —— 全屏后处理 pass 条目组（tonemap / ao / velocity /
  * ao_apply / taa / ssr_trace / ssr）实现单元（批 15.1 前半自 :impl 拆出，先例 = vk_renderer:offgraph；
@@ -62,12 +63,17 @@ namespace RGL {
 		return index;
 	}
 
-	uint32_t ShaderRegistry::addAoEntry(uint32_t depthSlot, uint32_t samplerSlot) {
+	uint32_t ShaderRegistry::addAoEntry(uint32_t depthSlot, uint32_t samplerSlot,
+		const std::optional<AoRayBindings>& rtao) {
 		if (auto idx = pipelineIndex("ao"))
 			return *idx;
-		const RGL::PipelineSpec* spec = findSpec("ao");
+		// 门开 = 换 spec（`ao_rtao` → rtao.frag.spv），**条目名恒 "ao"**：执行器按
+		// `state="ao"` 查条目（vkrenderer_draws 的 fullscreenPipelineIdx），换的是条目里烘的
+		// 那份 SPV，不是条目名 ⟹ 图、附件规格、四枚消费者、`ao.strength` 语义零改动。
+		const char* const specName = rtao ? "ao_rtao" : "ao";
+		const RGL::PipelineSpec* spec = findSpec(specName);
 		if (!spec)
-			throw std::runtime_error("pipeline spec not found: ao");
+			throw std::runtime_error(fmt::format("pipeline spec not found: {}", specName));
 		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
 		RGL::PipelineBindings b{};
 		b.descriptorSize = descriptorSize;
@@ -84,6 +90,17 @@ namespace RGL {
 			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
 			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
 		};
+		if (rtao) {
+			// 🔴 号 = `shaders/rtao.frag.slang` 的「绑定面」段（6 = gbuffer_normal / 7 = TLAS）。
+			// 两侧号不一致的后果**不是静默读错堆槽**（那是 compute 侧才有的形态，所以那边上了
+			// 构建期接口表）：本路径的 mapping 由 `bakeBindingMappings` 按 **SPV 真声明的集合**
+			// 过滤（批 M），C++ 写 6 而 shader 声明 7 ⟹ 6 被裁掉、7 声明了却没有 mapping
+			// ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
+			// 描述符类型也不在 C++ 侧表态：堆槽里躺着什么就是什么（TLAS 那枚由烘焙用
+			// `eAccelerationStructureKHR` + pAddressRange 写入，见 rtgi_bake_gpu::writeBakeDesc）。
+			b.extra.push_back({.binding = 6, .sampler = false, .heapSlot = rtao->normalSlot});
+			b.extra.push_back({.binding = 7, .sampler = false, .heapSlot = rtao->tlasSlot});
+		}
 		auto entry = PipelineEntry{.name = "ao",
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ao"),
@@ -92,7 +109,10 @@ namespace RGL {
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
 		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: ao (depth slot {}) → 下标 {}", depthSlot, index);
+			logger->info("pipeline entry: ao（变体 {}；depth slot {}{}）→ 下标 {}",
+				rtao ? "rtao.frag（ray-traced）" : "ao.frag（SSAO）", depthSlot,
+				rtao ? fmt::format(" / normal slot {} / TLAS slot {}", rtao->normalSlot,
+						 rtao->tlasSlot) : std::string{}, index);
 		return index;
 	}
 

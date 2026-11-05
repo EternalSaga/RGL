@@ -1425,6 +1425,38 @@ export bool decorateTaaPass(RgGraphDesc& desc);
 export bool decorateAoApplyPass(RgGraphDesc& desc);
 
 /**
+ * 门 `rtao.enabled`（ray-traced AO）的图装饰：给**既有的** `ao` pass 追加一条
+ * `gbuffer_normal` 的 sampleRead 输入。**不新增 pass、不动 `ao` 附件规格、不动消费者**。
+ *
+ * ## 为什么必须有这条边（而不是"shader 采得到就行"）
+ *
+ * `ao` pass 原先只声明 `depth` 一个输入，`rtao.frag` 要多读一张 `gbuffer_normal`（oct 法线，
+ * 走 `scene.slang::octDecode` 单一来源）。而 pass 序是 `geometry → ao → light`：geometry 把
+ * gbuffer_normal 写在 COLOR_ATTACHMENT_OPTIMAL 里，转到 SHADER_READ_ONLY 的那条 barrier 今天
+ * 由 **light** 的 sampleRead 声明生成。`ao` 排在 light **之前** ⟹ 不追加这条边，RTAO 采到的
+ * 就是一张从未转布局的图（VVL 报布局不符）。同 `decorateShadowPass` 那条纪律：
+ * 「不接编译器就不会为它生成布局转换」。
+ *
+ * ## 门关 = 不调用 = 图逐位不变
+ *
+ * 与 ssr / taa / velocity / ao_apply / rtgi_trace 同一条结构性旁路纪律：门不开就连这条输入
+ * 都不存在（四枚截图锚的前提）。追加的输入排在 `inputs` **末尾**——`sampledColorName` 取的是
+ * 「首个 sampleRead **色**附件」，而本装饰追加的正是色附件，插首位会让下游 taa / ao_apply
+ * 装饰认错场景色（ssr 那条「色恒排首位」纪律的反面）。
+ *
+ * ## 两条判据（任一不过返回 false，图不动；调用方 `decorateRtaoOrThrow` 抛并拒启动）
+ *  1. 图里没有 `state == "ao"` 的 pass —— 自定义图没写 AO pass，RTAO 无从替换算法；
+ *  2. 图里没有 `kGBufferNormalName` 附件 —— 这张图不是 deferred 图（RTAO 与 SSR / 实时 GI
+ *     同一条 deferred-only 边界）。**这条 compile 不替你拒**：gbuffer_normal 在自定义图里
+ *     可以合法缺席，而缺席时本装饰若照加，报的是「引用不存在的附件」而不是「这张图没 G-buffer」。
+ * 幂等：已经声明过就返回 true（重复装饰不产生第二条输入——compile 拒"同 pass 引用同一附件两次"）。
+ *
+ * @param desc 图声明（原地修改）
+ * @return true = 输入已在位（本次追加或先前已有）；false = 两条判据之一未过，图未修改
+ */
+export bool decorateRtaoAoInput(RgGraphDesc& desc);
+
+/**
  * Phase 15 批 15.1 前半：插「SSR（屏幕空间反射）」专用全屏 pass。**批 15.3 子步 B 起 =
  * 双 pass**（附件契约见 `kSsrTraceName` / `kSsrAppliedName`，拆分论证 → ssr_trace.frag 文件头）。
  *

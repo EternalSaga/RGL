@@ -3001,4 +3001,85 @@ TEST_CASE("内建 deferred 图 = geometry→ao→light→transparent→tonemap�
 		vk::ImageLayout::eDepthStencilAttachmentOptimal));  // ← 透明段从 SRO 借回深度
 }
 
+TEST_CASE("decorateRtaoAoInput：门开给既有 ao pass 末尾追加 gbuffer_normal 采样输入；缺件返回 false 且不动图") {
+	// 【为什么值得单测】RTAO 换的是 `ao` pass 里烘的 SPV，而它的法向来自 gbuffer_normal。
+	// 图里少这条输入边 = 编译器不生成 ColorAttachmentOptimal → ShaderReadOnly 的布局转换
+	// ⟹ 症状只在真机 VVL 上出现（无设备单测抓不到）。另一半风险：gbuffer_normal 也是**色**
+	// 附件，而 taa / ao_apply / picking 三处装饰按「首个 sampleRead 色附件」反查场景色 ⟹
+	// 排到 inputs 首位会让下游把法线图当场景色（同 decorateTaaPass 那条 2026-11-01 的教训）。
+
+	// 锚点常量与附件名同源：`kAoState` 是装饰器认角色的唯一依据（按 state 不按名字）。
+	CHECK(kAoState == kAoName);
+
+	auto build = [](bool withAoPass, bool withNormal) {
+		RgGraphDesc d;
+		d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_hdr", "rgba16_sfloat")};
+		if (withNormal)
+			d.attachments.push_back(
+				offscreenAtt(std::string{kGBufferNormalName}, "rg16_snorm"));
+		d.attachments.push_back(offscreenAtt("ao"));  // r8_unorm = kAoFormat
+		std::vector<RgPassAttachment> geomOut{colorOut("scene_hdr"), depthOut("depth")};
+		if (withNormal)
+			geomOut.push_back(colorOut(std::string{kGBufferNormalName}));
+		d.passes = {RgPassDesc{.name = "geometry", .kind = RgPassKind::drawMesh,
+			.state = "opaque", .drawSource = "opaque", .outputs = std::move(geomOut)}};
+		if (withAoPass)
+			d.passes.push_back(RgPassDesc{.name = "ao", .kind = RgPassKind::drawLight,
+				.state = "ao", .outputs = {colorOut("ao")}, .inputs = {sampleIn("depth")}});
+		d.passes.push_back(RgPassDesc{.name = "tonemap", .kind = RgPassKind::drawLight,
+			.state = "tonemap", .outputs = {colorOut("swapchain")},
+			.inputs = {sampleIn("scene_hdr")}});
+		return d;
+	};
+	auto totalInputs = [](const RgGraphDesc& d) {
+		size_t n = 0;
+		for (const auto& p : d.passes)
+			n += p.inputs.size();
+		return n;
+	};
+
+	// ── 阳性锚点：追加且追加在末尾 ──
+	// 变异红线：删掉 `ao->inputs.push_back(...)` → ① 红；把它插到 inputs 首位 → ② 红
+	//（真机表现 = 下游装饰锚错场景色，画面花）。
+	RgGraphDesc d = build(/*withAoPass=*/true, /*withNormal=*/true);
+	const size_t inputsBefore = totalInputs(d);
+	REQUIRE(decorateRtaoAoInput(d));
+	CHECK(totalInputs(d) == inputsBefore + 1);
+	const auto ao = std::ranges::find(d.passes, std::string{kAoState}, &RgPassDesc::state);
+	REQUIRE(ao != d.passes.end());
+	REQUIRE_FALSE(ao->inputs.empty());
+	// ① 那条输入真的在，且是 sampleRead
+	CHECK(ao->inputs.back().attachment == std::string{kGBufferNormalName});
+	CHECK(ao->inputs.back().usage == RgUsage::sampleRead);
+	// ② 顺序：末尾（= 不抢「首个 sampleRead 色附件」）
+	CHECK(std::ranges::count_if(ao->inputs, [](const RgPassAttachment& a) {
+		return a.attachment == std::string{kGBufferNormalName};
+	}) == 1);
+	// ③ 整图编译通过（阳性锚点：装饰产物自洽，gbuffer_normal 的布局链推得出来）
+	const auto g = compileRenderGraph(d);
+	INFO(errOf(g));
+	REQUIRE(g.has_value());
+	// ④ 幂等：重复装饰返回 true 且不产生第二条同附件输入
+	//（compile 拒「同 pass 引用同一附件两次」⟹ 少了这条判据，重复调用会编不过）
+	REQUIRE(decorateRtaoAoInput(d));
+	CHECK(std::ranges::count_if(ao->inputs, [](const RgPassAttachment& a) {
+		return a.attachment == std::string{kGBufferNormalName};
+	}) == 1);
+
+	// ── 反向用例 1：图里没有 ao pass（自定义图）→ false 且不动图 ──
+	// 变异红线：删掉判据 ① 的早退 → 本段红（会对不存在的 pass 追加输入，或越界）。
+	RgGraphDesc noAo = build(/*withAoPass=*/false, /*withNormal=*/true);
+	const size_t noAoInputs = totalInputs(noAo);
+	CHECK_FALSE(decorateRtaoAoInput(noAo));
+	CHECK(totalInputs(noAo) == noAoInputs);
+
+	// ── 反向用例 2：图里没有 gbuffer_normal（非 deferred 图）→ false 且不动图 ──
+	// 变异红线：删掉判据 ② → 本段红（追加一条指向不存在附件的输入 = 报「引用不存在的附件」，
+	// 那是一条离真因（这张图不是 deferred）很远的错误）。
+	RgGraphDesc noNormal = build(/*withAoPass=*/true, /*withNormal=*/false);
+	const size_t noNormalInputs = totalInputs(noNormal);
+	CHECK_FALSE(decorateRtaoAoInput(noNormal));
+	CHECK(totalInputs(noNormal) == noNormalInputs);
+}
+
 }  // namespace RGL
