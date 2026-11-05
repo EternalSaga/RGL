@@ -37,6 +37,7 @@ import dynamic_render_graph;  // B2-4③′（D5 第一刀）：脏驱动的图�
 import pending_evictions;     // B2-4③′ 债-124：RT 退役台账（frames-in-flight 到期销毁）
 import meshlet_shadow_args;   // ★M-1b：真 MDI 行表载体（upload + 间接 buffer，装配后挂裸指针）
 import mdi_rows;              // ★M-1b：kMdiShadowRowStride（drawMeshTasksIndirectEXT 的 stride 唯一真相源）
+import compute_registry;      // compute pass 档第一刀：图内 compute 节点的**节点体**注册表（main 先于 Renderer 构造）
 
 // 绘制契约（DrawCall/SceneFrameData/FrameDrawList）拆出为独立模块——本模块 export import
 // 保持 Renderer::drawFrame 接口类型对外可见（2026-09-02 拆分）
@@ -47,6 +48,14 @@ export import frame_draw_list;
 export import render_graph;
 
 namespace RGL {
+
+/**
+ * attachment slot → 句柄/视图解析 + barrier 物化（**定义在 `:passrec` 分区**，模块内链接，
+ * 不 export）。此处前置声明只服务 `Renderer::recordPassLoop` 的引用参数（手术 7：pass 循环
+ * 摘出为私有方法，声明在主接口、参数吃这个解析器）；外部模块 import vk_renderer 也拿不到
+ * 它的定义——私有方法的参数不需要完整类型。
+ */
+struct SlotResolver;
 
 /**
  * Renderer：每帧"录制 → 提交 → 显示"的驱动器 + 每帧同步状态的持有者。
@@ -101,6 +110,9 @@ export class Renderer {
 	 * @param env 环境服务（ecs renderListSystem 经 getEnvironmentRef 读，架构债务续账步骤 3）
 	 * @param rtCache offscreen RT 缓存（drawFrame 每帧 ensure，架构债务续账步骤 2）
 	 * @param shaderRegistry 管线表（条目查找 + bindShaders；main 先于 Renderer 构造）
+	 * @param computeRegistry compute 条注册表（compute pass 档第一刀；main 先于 Renderer 构造，
+	 *   构造期核对「图里有 compute pass 而表内无条目 = 装配错，抛」，同 drawLight 缺管线条目
+	 *   的口径）
 	 * @param renderGraph 编译渲染图（首编译产物；重编译经 graph 派生后按名结转替换）
 	 * @param graphDesc 图描述（move 进 DynamicRenderGraph；重编译的真相源）
 	 * @param gpuCull GPU culling 子系统（Phase 7b；main 先于 Renderer 构造。inactive
@@ -115,7 +127,8 @@ export class Renderer {
 	 */
 	Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
-		RGL::ShaderRegistry& shaderRegistry, RGL::CompiledRenderGraph renderGraph,
+		RGL::ShaderRegistry& shaderRegistry, RGL::ComputeRegistry& computeRegistry,
+		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* gpuCull, RGL::DgcCommands* dgc, RGL::DgcStaticCommands* dgcStatic = nullptr,
 		bool fsrEnabled = false, bool fsrTemporal = false,
@@ -444,6 +457,20 @@ export class Renderer {
 	void recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
 		uint32_t frameSlot);
 	/**
+	 * ⑤ pass 循环（compute pass 档第一刀把 blit/compute 两分支加进循环后，drawFrame 本体
+	 * 顶破 100 代码行 / 认知复杂度 15 两条红线；手术 7：块体提为私有方法，**命令流逐条
+	 * 不变**，口径同本文件手术 5/6 的「块体提为方法」）。执行序 = 图线性序：attachment
+	 * barrier → 非渲染分支（blit 整幅拷贝 / compute 节点体，录完 continue）→ beginRendering
+	 * → applyDynamicState → 段内逐 draw → endRendering。
+	 * @param cmd 本帧命令缓冲（录制期）
+	 * @param list 每帧绘制列表（pass 体内 draw 分发与图外 sandwich 钩子的数据源）
+	 * @param frameSlot 本帧 slot（executePassDraws 的 cull 重放 args 索引）
+	 * @param slots 附件 slot 解析器（drawFrame 构造：pass 循环与 ⑫ 帧末 present barrier
+	 *        共用同一个解析器 = 同一份布局追踪消费，手术 7 定形时留在 drawFrame）
+	 */
+	void recordPassLoop(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+		uint32_t frameSlot, SlotResolver& slots);
+	/**
 	 * 绑定 resource heap + sampler heap 到命令缓冲（坑 9：与 classic descriptor set 互斥）。
 	 *
 	 * 两个调用者：① `recordFixedDataPath`（每帧一次，pass 循环之前）；② FSR dispatch
@@ -478,6 +505,23 @@ export class Renderer {
 	 */
 	void recompileGraphIfNeeded();
 	/**
+	 * 「图里有 pass 但条目缺席」的核对结果（drawLight → ShaderRegistry 固定全屏表、
+	 * compute → ComputeRegistry；compute pass 档第一刀与 drawLight 收成**同一条**判据函数，
+	 * 两处调用点（ctor / 安全点重编译）不再各抄两遍——抄四遍的历史就在本文件）。
+	 */
+	struct GraphEntryGap {
+		bool compute = false;  ///< true = compute pass 缺 ComputeEntry；false = drawLight 缺管线条目
+		std::string state;     ///< 缺席条目的 state 名（消息点名用）
+	};
+	/**
+	 * 逐 pass 找第一枚「有 pass 无条目」的缺口（词表合法性归 validateRenderGraphForExecutor，
+	 * 本函数只问**条目是否在场**——两问不同轴，见 ctor 内注释）。
+	 * @param passes 编译图 pass 序列（首编译产物或重编译新图）
+	 * @return nullopt = 全在场；否则首条缺口
+	 */
+	[[nodiscard]] std::optional<GraphEntryGap> findMissingGraphEntry(
+		const std::vector<RgPassPlan>& passes) const;
+	/**
 	 * IZB buffer 附件的图侧同步（B2-4③′ 迁入；izbPreFrame 构造/重建后调）：
 	 * 注册 head/nodes 字节（同名替换 = extent 漂移的正常路径）→ 写上界对账
 	 *（失败 = throw，变异现场 fail-fast）→ declareBufferProductions("light", …)
@@ -508,6 +552,20 @@ export class Renderer {
 	 */
 	void executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 		const FrameDrawList& list, uint32_t frameSlot);
+	/**
+	 * 图内 compute 节点的录制（compute pass 档第一刀；drawFrame pass 循环在
+	 * `emitBarriers` 之后、`beginPassRendering` 之前调，录完 continue——与 blit 分支同形）。
+	 * 做三件事：按 sizeFrom slot 的 extent 算逐轴组数（口径 = `computeDispatchGroups`，
+	 * 唯一落点不在这里抄）→ 按 state 名取节点体 → `record`。
+	 * 🔴 条目缺失 = **到这里为止都不可达**（构造期与安全点重编译各核对一次，缺条目当场
+	 * throw/重编译失败出声）；这里仍留一条 throw 兜底：nullptr 解引用是 UB，而 throw 点名
+	 * state——「不可达」是论证不是护栏，护栏写出来比论证便宜。
+	 * @param cmd 本帧命令缓冲（录制期，任何 render pass 之外）
+	 * @param pass 编译 pass 计划（computeWorkgroup/computeSizeSource 已由编译器透传）
+	 * @param sizeExtent sizeFrom 附件自己的 extent（半分辨率 RT 的 dispatch 天然跟随）
+	 */
+	void recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		vk::Extent2D sizeExtent) const;
 	/**
 	 * 簇化轴 ★1-a1ii-α：影子叠加段盲执行（executePassDraws 通用分支在 opaque 段之后
 	 * 调用；口径全在调用点注释）。空向量 = 零 draw 零开销。
@@ -805,6 +863,10 @@ export class Renderer {
 	// 管线表（Phase 4 批次 2：迁出至 ShaderRegistry，零 entt；main 先于 Renderer 构造并持引用，
 	// 析构序 Renderer 先于 registry 安全）
 	RGL::ShaderRegistry& registry;
+	// compute 条注册表（compute pass 档第一刀）：图定节点位置、节点体在这里按 state 名取
+	// （ComputePassBody::record）。同 registry 的生命周期契约：main 先于 Renderer 构造、
+	// 持引用；构造期 + 安全点重编译核对「图里有 compute pass 而表内无条目」= 装配错出声。
+	RGL::ComputeRegistry& computeRegistry;
 	// Phase 6：编译渲染图（构造传入，main 启动期 compileRenderGraph 产出）
 	// B2-4③′（D5 第一刀）起它不再是「之后不变」：安全点重编译成功后被整体替换，
 	// 逐 slot 跨帧表按名结转（FrameCapturer/PickingService 持本成员引用——替换是

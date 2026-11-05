@@ -110,6 +110,10 @@ set(RGL_TEST_SOURCES
     test_attachment_buffer.cppm  # 批次 B2-3 本体：buffer 档按名注册拒绝面 + storage×kind 双向规则
                                  # + plan-only 做成类型（buffer 不进 barrier 计划/渲染条目）+ Lua 词表
                                  # + 组 8（B2-4③′）：注册字节 >0 拒绝面 + 同名替换正常路径
+    test_compute_pass.cppm    # 渲染图 compute pass 档第一刀（纯 CPU）：compute 图编译（eGeneral/Compute barrier、
+                                 # 不产 colors/depth/blitTarget、workgroup/sizeSource 透传）+ computeDispatchGroups 闭式
+                                 # + 预检/三方匹配拒绝面逐条点名 + history×compute commit 形态 + ComputeRegistry fake body
+                                 # + kComputePassStates 分表判据 + Lua compute 词表（变异红线 M1–M13 写在文件头）
     test_dynamic_render_graph.cppm  # B2-4③′（D5 第一刀）：按名结转（结转≠重置）+ 逐出台账正反
                                  # + declareBufferProductions 幂等/末尾追加/试编译 fail-fast + 计数
     test_attachment_sync.cppm      # B2-4④′：declareBufferConsumptions 语义 + 图声明面↔附件↔边表

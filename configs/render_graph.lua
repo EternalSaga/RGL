@@ -16,17 +16,25 @@
 -- render_graph_config.cppm 选路与 Lua 格式；加载 = sol2 沙箱，禁 dofile/require，
 -- 枚举字符串写错 = 启动报错并列出合法值）：
 --
--- attachments: kind = "swapchain" | "depth" | "offscreen"（帧首丢弃规则：
---   swapchain/depth 每帧内容按 load 重建；offscreen 持久图跨帧追踪布局）
---   format 仅 offscreen 可取词表具名格式（"inherit" = swapchain 格式）
+-- attachments: kind = "swapchain" | "depth" | "offscreen" | "depthOffscreen" | "buffer"
+--   （帧首丢弃规则：swapchain/depth 每帧内容按 load 重建；offscreen 持久图跨帧追踪布局；
+--    buffer 档不持资源、名字必须在 C++ 注册表登记，见 render_graph.cppm 契约注释）
+--   format 仅 offscreen/depthOffscreen 可取词表具名格式（"inherit" = swapchain 格式）
 -- passes:      线性序 = 执行序；kind = "draw"（默认，画 FrameDrawList 段）| "blit"
 --   | "drawLight"（固定全屏单 group draw，state 名 = 该 kind 那档词表的条目名）
+--   | "compute"（图内 compute 节点：不 beginRendering、不消费绘制段，节点体 = 模块注册的
+--     ComputeEntry 按 state 名录；compute 专属字段 workgroup = {x,y,z}（可选，默认 8,8,1）、
+--     size_from = "附件名"（必填，必须是本 pass 的一个 storageImageWrite 输出，dispatch
+--     组数 = 该附件 extent 逐轴 ceil ÷ workgroup））
 --   state = 动态状态名、draws = 绘制段名 —— **全部合法值见 rgl/pass_vocabulary.cppm**
 --   （kAllPassStates 按 kind 分两档：draw 认 meshPass 档、drawLight 认 fullscreenPass 档；
---    draws 段名 = kAllDrawSources）。本注释刻意不抄名单，
+--    compute 认**独立的** kComputePassStates 档（不进 StateKit 绑定，compute 无图形动态
+--    状态）；draws 段名 = kAllDrawSources）。本注释刻意不抄名单，
 --    抄一份就漂移一份（izb_mask 落地时这里就漏改成谎言行）；写错的启动报错列出合法值
 --   outputs/inputs 条目: usage = colorWrite | depthWrite | sampleRead |
---   transferRead | transferWrite；load = "clear"|"load"，store = "store"|"dontCare"；
+--   transferRead | transferWrite | storageRead | storageWrite（仅 buffer 附件）|
+--   storageImageRead | storageImageWrite（仅非 buffer 附件 + 仅 compute pass）；
+--   load = "clear"|"load"，store = "store"|"dontCare"；
 --   clear = {r,g,b,a}（颜色）/ clearDepth = f（深度），缺省 = 0.1 灰背景 / 1.0 远平面
 --
 -- 编译器校验（读先于写、同 pass 读写冲突、后续使用的写必须 store、swapchain 必须

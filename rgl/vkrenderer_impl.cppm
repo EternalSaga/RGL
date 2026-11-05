@@ -45,7 +45,8 @@ namespace RGL {
  * 执行器可解析性校验（Phase 6，构造期 fail-fast——录制期零图错误）：
  * 图必须恰好引用 swapchain/depth 各一次；draw pass 的 state/drawSource 名字可解析；
  * blit pass 必须两端齐（compileRenderGraph 已保证拓扑，此处防绕过）；
- * drawLight pass 的 state 必为 "light"。
+ * drawLight pass 的 state 必在 fullscreenPass 档；compute pass 的 state 必在
+ * kComputePassStates 档（compute pass 档第一刀；条目是否在场由 ctor 另核，不同轴）。
  * @param graph 编译渲染图（Renderer 构造入参）
  * @note 任一违例抛 runtime_error（"Renderer: …" 前缀，带 pass 名/实际值定位）
  */
@@ -111,6 +112,17 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 					pass.name, pass.state, listNames(kFullscreenPassStates)));
 			return;
 		}
+		// compute pass 档第一刀：state 词表 = kComputePassStates（**独立于 StateKit 那张表**，
+		// 分表理由见 pass_vocabulary 注释块）。条目在场与否由 ctor / recompileGraphIfNeeded
+		// 对着 ComputeRegistry 核对（本函数只认词表——两问不同轴：词表答「这一档将来认什么
+		// 名」，注册表答「现在有没有人把节点体装上」）。
+		if (pass.kind == RgPassKind::compute) {
+			if (!isComputePassState(pass.state))
+				fail(fmt::format(
+					"render graph compute pass '{}' has state '{}' (expected one of: {})",
+					pass.name, pass.state, listNames(kComputePassStates)));
+			return;
+		}
 		// Phase 10 批 10.5/10.7：picking（id pass）/ highlight（高亮 pass）——两者都是
 		// 克隆条目重放，StateKit 各有对应动态状态段；成员清单见 kMeshPassStates
 		if (!isMeshPassState(pass.state))
@@ -125,6 +137,22 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 		validatePass(pass);
 }
 
+/**
+ * findMissingGraphEntry 定义（接口注释见 vkrenderer.cppm）：drawLight 查
+ * fullscreenPipelineIdx（构造期从 ShaderRegistry 按词表名取齐），compute 查
+ * ComputeRegistry。返回**首条**缺口即停（报错现场点名一条就够归因）。
+ */
+std::optional<Renderer::GraphEntryGap> Renderer::findMissingGraphEntry(
+	const std::vector<RgPassPlan>& passes) const {
+	for (const auto& p : passes) {
+		if (p.kind == RgPassKind::drawLight && !fullscreenPipelineIdx.contains(p.state))
+			return GraphEntryGap{.compute = false, .state = p.state};
+		if (p.kind == RgPassKind::compute && !computeRegistry.contains(p.state))
+			return GraphEntryGap{.compute = true, .state = p.state};
+	}
+	return std::nullopt;
+}
+
 
 // Renderer 重成员函数定义（2026-09-02 编译提速 A 方案）：ctor/drawFrame/重建路径/
 // 同步对象/staging 全部移入本 partition implementation unit——接口 TU
@@ -134,7 +162,8 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 
 Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
-		RGL::ShaderRegistry& shaderRegistry, RGL::CompiledRenderGraph renderGraph,
+		RGL::ShaderRegistry& shaderRegistry, RGL::ComputeRegistry& computeRegistry,
+		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* vkGpuCull, RGL::DgcCommands* vkDgc, RGL::DgcStaticCommands* vkDgcStatic,
 		bool fsrEnabled, bool fsrTemporal, RGL::RgHighlightPlan highlightPlan)
@@ -150,6 +179,7 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 	  env(&env),
 	  rtCache(&rtCache),
 	  registry(shaderRegistry),
+	  computeRegistry(computeRegistry),
 	  renderGraph(std::move(renderGraph)),
 	  // B2-4③′：desc move 进派生件（首编译已在 main 完成并校验，这里不重复编译）
 	  graph(std::move(graphDesc)),
@@ -214,13 +244,23 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		for (const auto name : kFullscreenPassStates)
 			if (auto idx = shaderRegistry.pipelineIndex(name))
 				fullscreenPipelineIdx.emplace(std::string{name}, *idx);
-		for (const auto& p : this->renderGraph.passes)
-			if (p.kind == RgPassKind::drawLight && !fullscreenPipelineIdx.contains(p.state))
-				throw std::runtime_error(fmt::format(
+		// 图里有 pass 而条目缺席 = 装配错（drawLight 缺管线条目 / compute 缺 ComputeEntry，
+		// 判据函数同款口径：「图与模块的错配没有『运行期才知道』的理由」）。出厂图无 compute
+		// pass ⟹ compute 半边恒空转 = 逐位不变；rtgi_trace 的 ComputeEntry 随下一刀落地，
+		// 在那之前用它 = 这里 throw 点名 state（pass_vocabulary 词表注释同口径）。
+		if (auto gap = findMissingGraphEntry(this->renderGraph.passes); gap)
+			throw std::runtime_error(gap->compute
+				? fmt::format(
+					"Renderer: render graph has compute pass (state '{}') but no matching entry "
+					"in the compute registry (the owning module must register a ComputePassBody "
+					"under that state name before Renderer construction — see rgl/"
+					"compute_registry.cppm)",
+					gap->state)
+				: fmt::format(
 					"Renderer: render graph has drawLight pass (state '{}') but no matching "
 					"pipeline entry (main must build it: addLightEntry / addAoEntry / "
 					"addTonemapEntry, per state)",
-					p.state));  // 原三元式只认 light/tonemap 两名，ao 缺条目会误报 Tonemap
+					gap->state));  // 原三元式只认 light/tonemap 两名，ao 缺条目会误报 Tonemap
 		createSceneStaging(vkResources);  // 同步对象/命令缓冲已随手术 4 迁 FrameSession ctor
 	}
 // （captureBpp / Renderer::ensureCaptureStaging 已随手术 2 迁 frame_capture_impl.cppm）
@@ -285,14 +325,17 @@ void Renderer::recompileGraphIfNeeded() {
 		reportRecompileFailure(schedule.error());
 		return;
 	}
-	// ④ drawLight 管线条目核对（与 ctor 同判据：新图若引入缺条目的 state，装配错）
-	for (const auto& p : fresh->passes)
-		if (p.kind == RgPassKind::drawLight && !fullscreenPipelineIdx.contains(p.state)) {
-			reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid,
-				fmt::format("dynamic graph: 新图含 drawLight pass (state '{}') 但管线表无对应条目",
-					p.state)});
-			return;
-		}
+	// ④ 条目在场核对（与 ctor 同判据函数：drawLight 缺管线条目 / compute 缺 ComputeEntry，
+	// 新图引入任一缺口都是装配错——**不许**换出一张「有节点没节点体」的新图，旧图原样、
+	// 脏位保留下帧重试）。
+	if (auto gap = findMissingGraphEntry(fresh->passes); gap) {
+		reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid, gap->compute
+			? fmt::format("dynamic graph: 新图含 compute pass (state '{}') 但 compute 注册表无对应条目",
+				gap->state)
+			: fmt::format("dynamic graph: 新图含 drawLight pass (state '{}') 但管线表无对应条目",
+				gap->state)});
+		return;
+	}
 	// —— 从这里起不再有任何可失败步骤：换图 + 按名结转 + 换相位表 ——
 	renderGraph = std::move(*fresh);
 	// 🔴 结转不是重置：同名保旧值（重置 = 下帧首条 barrier 拿 Undefined 当 oldLayout

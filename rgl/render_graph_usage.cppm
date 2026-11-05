@@ -43,8 +43,18 @@ struct UsageInfo {
 /**
  * usage → {layout, stage, access} 推导表（接口注释速览的权威实现，单一真相源）：
  * colorWrite→CAO/写/ColorAttachmentOutput；depthWrite→DSAO/读+写/Early+LateFragmentTests；
- * sampleRead→SRO/ShaderRead/AllGraphics；transferRead→TsrcO/TransferRead/Transfer；
- * transferWrite→TdstO/TransferWrite/Transfer。
+ * sampleRead→SRO/ShaderRead/AllGraphics|ComputeShader；transferRead→TsrcO/TransferRead/Transfer；
+ * transferWrite→TdstO/TransferWrite/Transfer；storageImageRead→General/ShaderRead/Compute；
+ * storageImageWrite→General/ShaderWrite/Compute。
+ *
+ * 🔴 **sampleRead 的 stage 必须是 AllGraphics | ComputeShader**（渲染图 compute pass 档
+ * 第一刀改宽，此前只有 AllGraphics）：`VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT` **不包含**
+ * compute 阶段（spec synchronization-pipeline-stages 的位定义），而 compute pass 以
+ * sampleRead 采样深度/法线/G-buffer 是内建形态（rtgi_trace 读 G-buffer 就是这一档）。
+ * dst 侧漏 compute ⟹ barrier 不覆盖 compute shader 的读 = **静默漏同步**（VVL syncval 对
+ * "布局对、缺顺序"本就是实测盲区，§4/N3）；src 侧漏 compute ⟹ 上一档 usage 作 src 时
+ * 同样漏。改宽的代价 = 图形-only 消费者的 barrier 宽一档（多一次跨阶段等待，无正确性
+ * 影响、无像素变化）；本表同时喂 barrier 的 src 与 dst，两侧一起被修。
  *
  * 🔴 depthWrite 的 stage 必须是 **Early | Late 两段并集**（syncval 实测：只给 Early 时
  * VVL 报 `WRITE_AFTER_WRITE hazard ... layout transition ... previously written at the end
@@ -70,7 +80,10 @@ export UsageInfo usageInfo(RgUsage u) {
 				Stage::eEarlyFragmentTests | Stage::eLateFragmentTests,
 				Acc::eDepthStencilAttachmentRead | Acc::eDepthStencilAttachmentWrite};
 		case RgUsage::sampleRead:
-			return {vk::ImageLayout::eShaderReadOnlyOptimal, Stage::eAllGraphics, Acc::eShaderRead};
+			// stage 为什么是两阶段并集 → 本函数头注释的 🔴 段（compute 采样 image 是内建形态，
+			// AllGraphics 不含 compute = 静默漏同步）。
+			return {vk::ImageLayout::eShaderReadOnlyOptimal,
+				Stage::eAllGraphics | Stage::eComputeShader, Acc::eShaderRead};
 		case RgUsage::transferRead:
 			return {vk::ImageLayout::eTransferSrcOptimal, Stage::eTransfer, Acc::eTransferRead};
 		case RgUsage::transferWrite:
@@ -88,39 +101,55 @@ export UsageInfo usageInfo(RgUsage u) {
 			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderRead};
 		case RgUsage::storageWrite:
 			return {std::nullopt, Stage::eAllGraphics, Acc::eShaderWrite};
+		// storageImage 两档（compute pass 档第一刀）：**有布局**（eGeneral = storage 读写 image
+		// 的唯一合法布局），与上面两档相反——它们作用在 image 上，而 image 侧的布局转换
+		// **本来就是图发的**（plan-only 红线只管 buffer/图外侧，docs/rtgi_realtime_plan.md
+		// §3.5）。stage 只给 ComputeShader 不给 AllGraphics|Compute：这两档被 validatePassRef
+		// 限死只准 compute pass 声明，图形阶段到不了这里，给精确档而不是"看起来保险"的宽档
+		// （同 depthWrite 那条"最小覆盖"纪律）。
+		case RgUsage::storageImageRead:
+			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderRead};
+		case RgUsage::storageImageWrite:
+			return {vk::ImageLayout::eGeneral, Stage::eComputeShader, Acc::eShaderWrite};
 	}
 	return {std::nullopt, Stage::eTopOfPipe, Acc::eNone};  // 不可达（枚举穷尽）
 }
 
-// 写/读角色判定：两档 storage 各自归写/读，**穷尽 switch、不写 default**。
+// 写/读角色判定：storage 与 storageImage 四档各自归写/读，**穷尽 switch、不写 default**。
 // 🔴 为什么这里不许留 `||` 链：`||` 链对"新增一个 usage"是**静默**的——加一档而不改这里，
 // 它既不算写也不算读，于是 `advanceCursors` 不推进 `everWritten`（读前置校验从此看不见这个
 // 附件）、`finishPresent` 把"写过 swapchain"判成没写。与四个 kind 谓词同一条理由（见下方
 // 注释块）：把失效方向从"静默走错"换成"编译不过"。
 
-/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite）。 */
+/** 写角色判定（colorWrite/depthWrite/transferWrite/storageWrite/storageImageWrite）。 */
 export bool isWriteUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::colorWrite: return true;
 		case RgUsage::depthWrite: return true;
 		case RgUsage::transferWrite: return true;
 		case RgUsage::storageWrite: return true;
+		// storageImageWrite **计为写**：游标推进（读前置/store 完整性）对 compute 写的 image
+		// 同样生效——compute 写 → 图形 pass sampleRead 读是 rtgi 链的第一条消费边。
+		case RgUsage::storageImageWrite: return true;
 		case RgUsage::sampleRead: return false;
 		case RgUsage::transferRead: return false;
 		case RgUsage::storageRead: return false;
+		case RgUsage::storageImageRead: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }
-/** 读角色判定（sampleRead/transferRead/storageRead）。 */
+/** 读角色判定（sampleRead/transferRead/storageRead/storageImageRead）。 */
 export bool isReadUsage(RgUsage u) {
 	switch (u) {
 		case RgUsage::sampleRead: return true;
 		case RgUsage::transferRead: return true;
 		case RgUsage::storageRead: return true;
+		case RgUsage::storageImageRead: return true;
 		case RgUsage::colorWrite: return false;
 		case RgUsage::depthWrite: return false;
 		case RgUsage::transferWrite: return false;
 		case RgUsage::storageWrite: return false;
+		case RgUsage::storageImageWrite: return false;
 	}
 	return false;  // 不可达（穷尽），消 -Wreturn-type
 }

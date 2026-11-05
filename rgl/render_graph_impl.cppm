@@ -9,6 +9,7 @@ import vkerror;
 import vulkan_utils;  // createImageBarrier（物化用）
 import pass_vocabulary;  // kDeferredLightState
 import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词（兄弟分区，B2-3 拆出）
+import :compute;  // precheckComputePass / validateStorageUsageMatch（兄弟分区，compute pass 档第一刀拆出）
 
 namespace RGL {
 
@@ -305,23 +306,31 @@ std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
 	return precheckReadUsages(pass, "light");
 }
 
-/** ② 逐 pass 预检分派（kind 三形态；blit = 恰一 transferWrite + 一 transferRead）。 */
+/**
+ * ② 逐 pass 预检分派。🔴 **穷尽 switch、不写 default**（AGENTS 红线四「让错的东西编不过」）：
+ * 加一个 RgPassKind 而这里没回答「它怎么预检」= 编译不过。此前 blit 是隐式兜底档（if 链的
+ * else），compute pass 档一加进去，兜底就会把 compute 当 blit 拒——正是"新档静默走错链"
+ * 的形态，随本次改造一并拆掉。
+ */
 std::expected<void, Error> precheckPass(const RgPassDesc& pass, uint32_t passIdx) {
 	if (pass.name.empty())
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass #{} has empty name", passIdx)));
-	if (pass.kind == RgPassKind::drawMesh)
-		return precheckDrawPass(pass);
-	if (pass.kind == RgPassKind::drawLight)
-		return precheckFullscreenPass(pass);
-	if (pass.outputs.size() != 1 || pass.inputs.size() != 1 ||
-		pass.outputs[0].usage != RgUsage::transferWrite ||
-		pass.inputs[0].usage != RgUsage::transferRead)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: blit pass '{}' must have exactly one transferWrite output and one "
-			"transferRead input",
-			pass.name)));
-	return {};
+	switch (pass.kind) {
+		case RgPassKind::drawMesh: return precheckDrawPass(pass);
+		case RgPassKind::drawLight: return precheckFullscreenPass(pass);
+		// compute 预检本体住兄弟分区 :compute（拆分区理由与三条规则逐条见该文件头）
+		case RgPassKind::compute: return precheckComputePass(pass);
+		case RgPassKind::blit:
+			if (pass.outputs.size() != 1 || pass.inputs.size() != 1
+			    || pass.outputs[0].usage != RgUsage::transferWrite
+			    || pass.inputs[0].usage != RgUsage::transferRead)
+				return std::unexpected(rgError(fmt::format(
+					"render_graph: blit pass '{}' must have exactly one transferWrite output and "
+					"one transferRead input", pass.name)));
+			return {};
+	}
+	return {};  // 不可达（穷尽），消 -Wreturn-type
 }
 
 /** ③ 单引用解析与合法性校验：未注册 / 同 pass 多角色（feedback 一并拒）/ usage-kind 匹配（depth↔depthWrite 双向）/ 读前置（本帧未写不可读）/ blit 两端不得 depth。检查顺序即原循环体相对顺序（保首个报错定位）。@return 解析出的 slot，失败带 Error */
@@ -346,22 +355,12 @@ std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
 		return std::unexpected(rgError(fmt::format(
 			"render_graph: pass '{}' depthWrites non-depth attachment '{}'", pass.name,
 			a.attachment)));
-	// usage 与 kind 匹配（**双向**，批次 B2-3 本体；两条各配一条单测，少一条就是半边判据）：
-	//  · 非 buffer 附件用 storage 档 → 拒。image 的同步语义是**布局**，把它写成 storage 等于声明
-	//    "这块 image 我不转布局"——那是静默的漏同步，而"布局对、缺顺序"正是 syncval 的实测盲区
-	//    （`docs/compute_调研.md` §4 / N3），所以必须在编译期拦。
-	//  · buffer 附件用非 storage 档 → 拒。colorWrite/depthWrite/sampleRead/transfer* 对 buffer
-	//    都没有意义（dynamic rendering 附件与 blit 两端都只吃 image），能写成这样的一定是笔误。
-	const bool storageUsage = a.usage == RgUsage::storageRead || a.usage == RgUsage::storageWrite;
-	const bool bufferAttachment = compiled.kind == RgAttachmentKind::buffer;
-	if (storageUsage && !bufferAttachment)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: pass '{}' uses storage usage on non-buffer attachment '{}'", pass.name,
-			a.attachment)));
-	if (bufferAttachment && !storageUsage)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: pass '{}' references buffer attachment '{}' with non-storage usage",
-			pass.name, a.attachment)));
+	// usage 与 kind 匹配（**双向**规则 + compute pass 档第一刀的三方扩展）已收进兄弟分区
+	// `validateStorageUsageMatch`（:compute）——四条规则的逐条理由、判错优先级与「为什么搬」
+	// 写在那一侧；此处只留调用点。搬走的直接触发 = 加 storageImage 两档后本函数三层判据
+	// 混排，认知复杂度顶线；根因 = 「storage 家族怎么配附件 kind」本来就是一件独立的事。
+	if (auto r = validateStorageUsageMatch(pass, a, compiled); !r)
+		return std::unexpected(std::move(r).error());
 	// 读前置：本帧尚无写入的 attachment 不可读。**跨帧历史附件豁免**——"本帧未写先读"
 	// 正是 history 的语义（读的是上一帧留下的内容；论证与红线见
 	// RgAttachmentDesc::history 注释与 docs/archive/taa_plan.md §2 gap ①）。非 history 附件
@@ -452,8 +451,14 @@ void planBeginRenderingEntry(const RgPassDesc& pass, const RgPassAttachment& a,
 			plan.depth = ap;
 		else if (a.usage == RgUsage::colorWrite)
 			plan.colors.push_back(ap);
-		else
+		else if (a.usage == RgUsage::transferWrite)
 			plan.blitTarget = slot;  // transferWrite（blit pass）
+		// storageImageWrite（compute pass 的输出）：**不进任何 beginRendering 条目**——compute
+		// 不调 beginRendering，图对它的产物只有上面 push 进 plan.barriers 的那条 →eGeneral 转换。
+		// 🔴 这里曾经是一条 `else plan.blitTarget = slot;` 兜底：加图像 storageWrite 之前它恰好
+		// 只对 transferWrite 成立，加进来之后 compute 的输出会被**误记成 blit 目标**（执行器
+		// blit 分支解引用 blitSource 时对着一个不是 transfer 端的附件发 vkCmdBlitImage）。
+		// 判据 = tests/test_compute_pass.cppm「compute plan 不产渲染条目」那条（变异 M-blit）。
 	} else if (a.usage == RgUsage::transferRead && pass.kind == RgPassKind::blit) {
 		plan.blitSource = slot;
 	}
@@ -598,6 +603,14 @@ std::expected<CompiledRenderGraph, Error> compileRenderGraph(const RgGraphDesc& 
 		plan.state = pass.state;
 		plan.drawSource = pass.drawSource;
 		plan.viewport = pass.viewport;  // Phase 11 批 11.2：图集分块子矩形（默认全零 = 跟随）
+		if (pass.kind == RgPassKind::compute) {
+			// compute 声明块透传（第一刀）：workgroup 原样带进编译产物；sizeFrom 解析成 slot。
+			// 解析**不会**在这里失败：precheckComputePass 已要求 sizeFrom 命中本 pass 的一个
+			// storageImageWrite 输出，而该输出若不在附件表里，planPassUses 的
+			// "references unknown attachment" 先一步拒（本行在其后跑）。
+			plan.computeWorkgroup = pass.compute.workgroup;
+			plan.computeSizeSource = ctx.resolve(pass.compute.sizeFrom);
+		}
 
 		std::vector<std::pair<RgAttachmentSlot, RgUsage>> thisPassUses;
 		if (auto r = planPassUses(pass, ctx, plan, thisPassUses); !r)

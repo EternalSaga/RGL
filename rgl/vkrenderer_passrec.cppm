@@ -30,14 +30,10 @@ import diagnostics;
 import vulkan_utils;  // createImageBarrier（物化用）
 import VmaRaii;
 import frame_draw_list;  // segmentSpan（段名 → draw 序列）
-import meshlet_shadow_args;  // ★M-1b：MeshletShadowArgsService::upload + 间接 buffer 句柄
-import shadow_blackbox;       // 债-140 A1 黑匣子接线（帧记录填充住在该模块，宿主守 500 行红线）
-import mdi_rows;             // ★M-1b：kMdiShadowRowStride（MDI 步长唯一真相源，不写字面 24）
 import scene_context;  // shadowDrawSource（IZB mask 重放段名单一来源，批 11.3-1d）
-import material_types_generated;  // DrawArgs
-import lights_types_generated;
 import features;
 import render_graph;
+import compute_registry;  // compute pass 档第一刀：pass 循环的 compute 分支按 state 名取节点体
 import evssm_shadow;  // 批 11.6d-2：EvssmShadow（门控构造，make_unique 需完整类型）
 
 namespace RGL {
@@ -48,10 +44,17 @@ namespace {
  *  聚合初始化列表里不能隐式缩宽，且 rlvk 的 Offset2D 类型在 GMF 头里不可见）。 */
 int32_t asI32(uint32_t v) { return static_cast<int32_t>(v); }
 
+}  // namespace
+
 /**
  * attachment slot → VkImage/View 解析 + barrier 物化发射（手术 6：drawFrame 内 imageForSlot/viewForSlot/emitBarriers
  * 三个 lambda 改造为文件内 struct——搬移非重写、逐条命令等价；持 swapchain/depth 句柄 + offscreenRt
  * + 追踪布局表引用 + 本帧 cmd，生命周期 = drawFrame 一次调用）。
+ *
+ * ⚠ 手术 7 起它从匿名 namespace 挪到 **namespace RGL 作用域**（模块内链接）：`recordPassLoop`
+ * 的成员函数声明住在主接口 vkrenderer.cppm，参数要按 `SlotResolver&` 前置声明它——匿名
+ * namespace 是内部链接，前置声明会成两个不同实体。它**不进 export**：外部模块拿不到定义，
+ * 主接口只多一个不完整类型名（私有方法的引用参数不需要完整类型）。
  */
 struct SlotResolver {
 	const std::vector<RgCompiledAttachment>& attachments;
@@ -172,6 +175,8 @@ struct SlotResolver {
 		emitBarriers(std::span<const RgBarrierPlan>{&widened, 1});
 	}
 };
+
+namespace {
 
 /** 构造并发起一个 pass 的 dynamic rendering（手术 6：自 drawFrame 摘出——color/depth RenderingAttachmentInfo 逐字段构造 + beginRendering，命令参数逐字不变；动态状态/draw 分发留 drawFrame 因需 stateKit/registry 成员）。 */
 void beginPassRendering(vk::raii::CommandBuffer& cmd, const SlotResolver& slots,
@@ -371,145 +376,10 @@ void Renderer::bindDescriptorHeaps(vk::raii::CommandBuffer& cmd) const {
 
 // 图外 compute 编舞（IZB / EVSSM 帧首与光照 pass 前段）已拆至 vkrenderer_offgraph.cppm（批 14.3 文件长度红线；职责边界 = 图内 pass 录制 vs 图外编舞）
 
-namespace {
-
-/**
- * ★M-1b（§19.2 D3 参数序红线）：`vkCmdDrawMeshTasksIndirectEXT` 的**唯一具名入口**。
- *
- * 真实签名 = `(commandBuffer, buffer, offset, drawCount, stride)`（vulkan_core.h:27021）。
- * spike §6.3 的 M4 教训：`offset == drawCount == 2` 这类"两个数相等 ⟹ 互换测不出东西"
- * 曾让参数序变异静默存活 ⟹ 本入口的形参名逐一对应 vkCmd 语义，且**全项目只此一处**调用
- * （行步长取 kMdiShadowRowStride = 24，而实测行数 1530/偏移 KB 级/12 的命令尾——四个数
- * 两两不等，互换必现形；`just test-all` 的自证回路 + A4 阳性对照是它的牙）。
- * @param cmd          本帧命令缓冲（录制期）
- * @param buffer       行表 VkBuffer（MeshletShadowArgsService 的 ring 整张）
- * @param offsetBytes  行表字节偏移（= DrawCall::argsOffset，同源 pair 的一半）
- * @param drawCount    行数（> 1，调用方守；VUID-07090 的边界核对在 upload 采集两侧都拦）
- * @param strideBytes  行步长（= kMdiShadowRowStride，调用点不许写数值）
- */
-void recordMeshTasksIndirectEXT(vk::raii::CommandBuffer& cmd, vk::Buffer buffer,
-	uint64_t offsetBytes, uint32_t drawCount, uint64_t strideBytes) {
-	cmd.drawMeshTasksIndirectEXT(buffer, offsetBytes, drawCount, strideBytes);
-}
-
-}  // namespace
-
-// 单个 mesh draw：push DrawArgs（pushDataEXT）→ bindShaders → drawMeshTasksEXT
-//（★M-1b：drawCount > 1 = 唯一判据，第三条换成一次 MDI 展开，见接口注释）。
-void Renderer::drawOne(vk::raii::CommandBuffer& cmd, const DrawCall& call) {
-	const auto& entry = registry.entry(call.pipeline);
-	cmd.pushDataEXT(vk::PushDataInfoEXT(
-		entry.pushDataSet, vk::HostAddressRangeConstEXT(call.pushData.data(), call.pushData.size())));
-	entry.pipeline.bindShaders(cmd);
-	if (call.drawCount > 1u) {
-		// 行表载体必然在位：prepareMdiShadowRows 已在 pass 循环前把段写好并核对过服务指针
-		// （段非空而指针空 = 那里已 throw，走到这里 mdiShadowArgs 非空是构造性事实）。
-		// 债-140 §27 直派模拟（gfx1151 workaround，上游 Mesa#16670，判据 → §26/§27）：条目位与
-		// task SPV 变体同源（addShadowMeshletMdiEntry 唯一产地）⟹ grid X = 段行数直派，行表/
-		// push/上传/消费全同；行消费契约的 CPU 算式 = mdi_rows::mdiDirectEmu*（测试钉）。
-		if (entry.directTaskDispatch)
-			cmd.drawMeshTasksEXT(call.drawCount, 1, 1);
-		else
-			recordMeshTasksIndirectEXT(cmd, vk::Buffer{mdiShadowArgs->buffer()}, call.argsOffset,
-				call.drawCount, kMdiShadowRowStride);
-		profilerAddMdi(call.drawCount);  // mdi.count/mdi.rows + draw.count 的逻辑口径修正
-		return;
-	}
-	cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
-}
-
-// ★M-1b：录制期行表落 GPU（契约与四道 fail-fast 见 vkrenderer.cppm::prepareMdiShadowRows 声明）。
-void Renderer::prepareMdiShadowRows(const FrameDrawList& list, uint32_t frameSlot) {
-	// 债-140 **A1 黑匣子**（门 diagnostics.blackbox，门关首行即退 = 逐位不变）。
-	// 为什么在**判空之前**、而不是贴着 upload：① 对照臂（mdi_shadow=false → 零段）必须也能
-	// 留下"开录"证据，否则"黑匣子坏了"与"没东西可记"同形；② 记录内容全部取自 CPU 侧的段
-	// 数据（不读 ring，本机统一内存读回是恒真判据 ★1-a0），upload 前后逐字相同；③ upload
-	// 被拒是 throw = 本帧直接死，记在之前反而留下"它想写什么"的现场。
-	// 接线为什么不在这里展开：见 rgl/shadow_blackbox.cppm 文件头（宿主守 500 行红线）。
-	recordShadowMdiBlackbox(list, session.frameNumber(), mdiShadowArgs);
-	if (list.mdiSegments.empty())
-		return;  // 门关 / 回落 = 零 upload 零新命令（逐位不变的构造性保证；首行判空即全退）
-	// 债-143 CPU 断言（常开，不经门；只读不拦，口径与限流 → shadow_blackbox 接口注释）。
-	auditShadowMdiRows(list, session.frameNumber());
-	// 🔴 雷 3 定案：以下每一条按构造都不可达（采集期预检全数拦下 + 装配层同点接线），
-	// 到达 = 接线 bug，一律 throw —— upload 被拒后照常提交 = GPU 拿陈旧行表画影子，
-	// 「画面错但没有任何信号」正是 §19.8 第 3 条与债-105 反复堵的形态。
-	if (mdiShadowArgs == nullptr)
-		throw std::runtime_error(fmt::format(
-			"mdi shadow: draw list 带 {} 段但行表载体未挂（装配层 setMeshletShadowArgsService "
-			"漏接或 MeshletAssembly 生命周期错位）", list.mdiSegments.size()));
-	// MDI DrawCall 条数 = 段数（每段恰一条 draw；分家 = A5 读数骗人 + 某级联读陈旧行）。
-	uint32_t mdiCalls = 0;
-	for (const auto& call : list.shadowCalls)
-		if (call.drawCount > 1u)
-			++mdiCalls;
-	if (mdiCalls != static_cast<uint32_t>(list.mdiSegments.size()))
-		throw std::runtime_error(fmt::format(
-			"mdi shadow: shadowCalls 内 drawCount>1 条目 {} ≠ mdiSegments {}（行表与 draw 分家）",
-			mdiCalls, list.mdiSegments.size()));
-	// 🔴 债-140 第三击 ①：描述符堆**槽内容**对账（门 = diagnostics.heap_slot_audit，默认关）。
-	// 为什么在 upload 之前：要判的是"本帧录制时这个槽里还是不是构造期写进去的那份字节"。放在
-	// upload 之后读，会把"槽被改写"与"行内容写错"两类现场混在一起（虽然它们是不同的内存）。
-	// zone = 开销量具（沿用上批教训：帧墙钟的 run-to-run 带比被测量大几个数量级，量不动它）。
-	if (diagnostics().heapSlotAudit) {
-		auto z = zone("heapSlotAudit");
-		mdiShadowArgs->auditAndLog(frameSlot, list.mdiSegments.size());
-		mdiShadowArgs->auditEntrySlotsOnce();  // 全部 8 枚槽，不只 34
-	}
-	uint32_t tasks = 0;  // 债-113：本帧 MDI task 数（= Σ 段锚）。上界 = 总行数（不变量 4 逐行守
-	                     // gcX ≤ 1 ⟹ tasks ≤ rows ≤ ring 容量），uint32_t 内不会回卷
-	for (const auto& seg : list.mdiSegments) {
-		if (seg.frameSlot != frameSlot)
-			throw std::runtime_error(fmt::format(
-				"mdi shadow: 段 c{} 自带 frameSlot {} ≠ 本帧录制槽 {}（写错槽 = 踩在途帧读，"
-				"ring×2 前提破）", seg.cascadeIndex, seg.frameSlot, frameSlot));
-		if (auto err = mdiShadowArgs->upload(seg.frameSlot, seg.firstRow, seg.rows); err)
-			throw std::runtime_error(fmt::format("mdi shadow: c{} upload 被拒 —— {}",
-				seg.cascadeIndex, *err));
-		tasks += seg.taskCount;
-	}
-	// 债-113：`mdi.tasks` 入账 = 全部段真的落进 ring 之后（与 mdi.count/mdi.rows 同为录制期口径；
-	// 为什么不在 drawOne、也不在采集侧 → profiler.cppm::profilerAddMdiTasks 声明注释）。
-	profilerAddMdiTasks(tasks);
-
-}
-
-/**
- * 克隆管线重放（Phase 10 批 10.5 picking / 10.7 highlight 共用）：逐 opaque 段 draw，
- * 把原 draw 的管线换成指定用途的克隆条目后重录一遍。
- *
- * 不走 cull/DGC：可见性由 depth 测试保证（借 scene depth），点选/高亮正确性与剔除无关。
- * 非 model 族 draw（cube/天空盒/光）无克隆条目 = 跳过。
- *
- * @param materialFilter kNoMaterialFilter = 不过滤（picking：整段重放）；否则只重放
- *   materialBySlot[objectIndex] == 该材质 id 的 draw（highlight：选中材质全部实体）
- */
-void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-	ClonePurpose purpose, uint32_t materialFilter) {
-	const auto seg = segmentSpan("opaque", list);
-	uint32_t clonedDraws = 0;  // 批 9.5：实际发出的 draw 数（跳过项不计）
-	for (const auto& call : seg) {
-		if (materialFilter != kNoMaterialFilter) {
-			// objectIndex 在 pushData 里（DrawArgs 4B，同 cull_driver 的 reinterpret 手法）；
-			// 越界 = 表与 draw list 不同步（契约破裂）→ 跳该 draw 而非读越界内存
-			const auto* args = reinterpret_cast<const RGL::DrawArgs*>(call.pushData.data());
-			if (args->objectIndex >= list.materialBySlot.size())
-				continue;
-			if (list.materialBySlot[args->objectIndex] != materialFilter)
-				continue;
-		}
-		auto clone = registry.cloneEntryFor(purpose, call.pipeline);
-		if (!clone)
-			continue;
-		const auto& entry = registry.entry(*clone);
-		cmd.pushDataEXT(vk::PushDataInfoEXT(entry.pushDataSet,
-			vk::HostAddressRangeConstEXT(call.pushData.data(), call.pushData.size())));
-		entry.pipeline.bindShaders(cmd);
-		cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
-		++clonedDraws;
-	}
-	profilerAddDraws(clonedDraws);  // 批 9.5：picking/highlight 克隆重放段（门默认关 = 0）
-}
+// 图内 draw 执行原语（executePassDraws / drawOne / prepareMdiShadowRows / replayClonedPass /
+// executeMeshletOverlay / recordMeshTasksIndirectEXT）已拆至 vk_renderer:draws 分区
+//（compute pass 档第一刀：:passrec 实测 497/500 代码行贴线，按「编舞 vs draw 原语」的
+// 职责缝拆出；**纯搬移零行为改动**，函数体逐字未动，判据 = 四枚截图锚逐位不变）。
 
 // ⑪.6 帧末扩展段（Phase 10 批 10.1，接口注释见 vkrenderer.cppm emitFrameEndOverlay）：
 // 布局推进（含追踪表更新）→ hook。src 侧按当前布局精确给（blit 写 = Transfer/TransferWrite、
@@ -560,83 +430,91 @@ void Renderer::pickingRecord(vk::raii::CommandBuffer& cmd) {
 		pickingService->record(cmd, attachmentLayouts);
 }
 
-// pass draw 三路分发：drawLight 固定全屏单 group（无 push constant）/ opaque 段 GPU culling（DGC execute 或读回重放，能力位自动切换）/ 普通段逐 draw。
-// Phase 10 批 10.5/10.7：picking 与 highlight pass 走第〇分支 = 克隆管线重放（见函数体注）。
-void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	const FrameDrawList& list, uint32_t frameSlot) {
-	if (pass.state == "picking") {
-		// GPU id 点选（批 10.5，D3）：逐 opaque 段 draw 用**克隆条目**重放——heap slot
-		// 绑定/scene data 全 bindless 已就位（recordFixedDataPath 在 pass 循环前），
-		// per-draw 只差 push 的 DrawArgs(objectIndex)。不走 cull/DGC（遮挡由 depth
-		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（cube 等）无克隆 = 跳过。
-		replayClonedPass(cmd, list, ClonePurpose::picking, kNoMaterialFilter);
-	} else if (pass.state == "highlight") {
-		// 点选高亮（批 10.7）：与 picking 同机制，但**按材质过滤**——只重放选中材质的
-		// draw，故同材质全部实体一起发光（材质是共享资产，见 scene_context SelectedObject）。
-		// 过滤键 = materialBySlot[objectSlot]（renderListSystem 每帧填，纯 CPU 侧不进
-		// scene data）。无选中 = 整段跳过（本 pass 零 draw，Esc 取消即走这条）。
-		if (list.hasSelection)
-			replayClonedPass(cmd, list, ClonePurpose::highlight, list.selectedMaterial);
-	} else if (pass.kind == RgPassKind::drawLight) {
-		// Phase 7 D1 / Phase 8 ①：固定全屏单 group draw（无 push constant；采样描述符
-		// baked 在 shader object 的 extra mapping，输入 RT 的 CAO→SRO 布局转换已由
-		// pass.barriers 完成）；条目按 pass.state 名解析（"light"/"tonemap"，
-		// 构造期校验过必命中）
-		registry.entry(fullscreenPipelineIdx.at(pass.state)).pipeline.bindShaders(cmd);
-		cmd.drawMeshTasksEXT(1, 1, 1);
-		profilerAddDraws(1);  // 批 9.5：drawLight 档（light/tonemap/ao/taa）恒 1 draw
-	} else if (pass.drawSource == "opaque" && cullDriver.drivesDraws()) {
-		// GPU culling 路（手术 3：双路提交迁 CullDriver::executeOpaqueSegment——
-		// DGC execute（NVIDIA）/ 读回重放（RADV，args = CPU 位级真相源 → BIT-IDENTICAL）
-		// 能力位自动切换，重放顺序契约见其类注释）。
-		// 债-30 方案 C：判据是 drivesDraws() 而非 active()——`cull_replay` 为 cpu/gpu_lagged
-		// 时 draw 由 CPU 剔除结果驱动，落下面那条通用 segmentSpan + drawOne 路（两者参数同源
-		// CPU args ⟹ 逐位同，实测截图 SHA256 相同，docs/cpu_perf_plan.md §4）。
-		cullDriver.executeOpaqueSegment(cmd, list, registry, frameSlot);
-	} else {
-		const auto seg = segmentSpan(pass.drawSource, list);
-		// 批 9.5：整段一次性入账（每 pass 一次调用，不是每 draw 一次——观察者效应约束）
-		profilerAddDraws(static_cast<uint32_t>(seg.size()));
-		for (const auto& call : seg)
-			drawOne(cmd, call);
-		// 簇化轴 ★1-a1ii-α：影子叠加段 = opaque 段之后盲执行（同 pass 同动态状态；正常档
-		// 与底共面 + eLess ⟹ 零像素写入，A1/A2 逐位不变的构造性保证）。独立向量不进
-		// 候选序对账（FrameDrawList::meshletCalls 注释）；`cull_replay=gpu_sync` 走上面
-		// cullDriver 分支 = 本分支不执行 = 叠加静默跳过（本批不接 DGC，★1-b 再议）。
-		// 门 meshlet.assets 关 = 空向量 = 零 draw 零开销。
-		// ★0.5-b2：叠加 draw 自带深度比较（coplanar = equal/ne 时 loop 前 set loop 后复原，
-		// 复原目标 = 本 pass 段首 applyDynamicState 用的值）；off/门关 = 零 set，本 pass 的
-		// 命令流与旧逐 bit 同（→ executeMeshletOverlay 注释）。
-		if (pass.drawSource == "opaque")
-			executeMeshletOverlay(cmd, list,
-				stateKit.stateFor(pass.state).depthCompareOp);
-	}
+// executePassDraws / executeMeshletOverlay / drawOne / replayClonedPass /
+// prepareMdiShadowRows 已拆至 vk_renderer:draws 分区（拆分区理由与"纯搬移零改动"的
+// 判据声明 → 该文件头注释块）。
+
+// compute pass 档第一刀：图内 compute 节点的录制（接口契约见 vkrenderer.cppm::recordComputePass）。
+// 图只把「位置 + 附件 + 布局转换 + 校验」管到这里；绑 shader object / 填 push / 发 dispatch
+// 全在模块的 ComputePassBody::record 里（plan-only 边界的 image 侧形态：barrier 是图本来就
+// 发的，dispatch 的发射权从未离开模块）。
+void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+	vk::Extent2D sizeExtent) const {
+	const auto groups = computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
+	auto* body = computeRegistry.find(pass.state);
+	if (body == nullptr)
+		throw std::runtime_error(fmt::format(
+			"Renderer: compute pass '{}' (state '{}') has no ComputePassBody at record time "
+			"(ctor / recompile entry checks should have rejected this graph — if you see this, "
+			"an entry was withdrawn behind the graph's back)", pass.name, pass.state));
+	body->record(cmd, pass, groups);
 }
 
-void Renderer::executeMeshletOverlay(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
-	vk::CompareOp passDepthCompareOp) {
-	if (list.meshletCalls.empty())
-		return;  // 门关 / 无叠加条目 = 零 draw 零命令（连深度 set 都不发）
-	// ★0.5-b2 共面双臂：叠加 draw 携带自己的深度比较（`meshlet.coplanar` = equal/ne，
-	// 装配 = wireMeshletOverlayDepthCompare → setter）。
-	// 🔴 nullopt（off / 门关）⟹ 本函数**一条 setDepthCompareOp 都不发** ⟹ 门关与 off 档
-	// 的动态状态序列逐 bit 不变 = A1 判据的构造性保证（改这条 = 撞 A1 红线）。
-	// equal/ne = loop 前 set、loop 后复原 pass 原值：状态窗口恰好盖住叠加那几条 draw，
-	// pass 与旧路径的状态序列不动（旧路径 draw 已在本 loop 之前提交；后续 pass 各有段首
-	// applyDynamicState，复原本身也不被它们观察到——复原只是把「叠加自己改的」还原，
-	// 让本函数对 pass 外零影响，RADV「显式 set ≠ 从不 set」教训的防御性写法）。
-	const bool overrideCompare =
-		meshletOverlayDepthCompareOp && *meshletOverlayDepthCompareOp != passDepthCompareOp;
-	if (overrideCompare) {
-		cmd.setDepthCompareOp(*meshletOverlayDepthCompareOp);
-		profilerAddCommands(1);  // 批 9.5 vkcmd.count 口径：与 applyDynamicState 同法入账
-	}
-	profilerAddDraws(static_cast<uint32_t>(list.meshletCalls.size()));
-	for (const auto& call : list.meshletCalls)
-		drawOne(cmd, call);
-	if (overrideCompare) {
-		cmd.setDepthCompareOp(passDepthCompareOp);
-		profilerAddCommands(1);
+// ⑤ pass 循环（手术 7：块体自 drawFrame 摘出为私有方法，命令录制顺序、每条 vk 调用参数、
+// 错误路径**逐字不变**；拆的判据与红线读数 → vkrenderer.cppm::recordPassLoop 声明注释）。
+// attachment barrier（布局链推导物化）→ 非渲染分支（blit 整幅拷贝 / compute 节点体，
+// 录完 continue）→ beginRendering（逐 pass 附件）→ applyDynamicState(pass.state) → 段内逐
+// draw（pass.drawSource）→ endRendering。执行器盲消费——barrier/load/store/布局全部来自
+// 编译图，手写布局转换清零。
+void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
+	const FrameDrawList& list, uint32_t frameSlot, SlotResolver& slots) {
+	// 批 9.5：CPU 侧逐 pass zone（GPU 侧 9.2 早有同名时间戳，CPU 侧此前整块无计时）。
+	// label 直接复用 pass.name（RgPassPlan.name 是 std::string，活在编译图里 ≥ dump，满足
+	// ZoneRecord.name 生命周期要求）→ 热循环零分配零字符串构造，profiler 关时只多一次分支。
+	// stats JSON 里按 kind=cpu / kind=gpu 区分同名两侧（Perfetto 也天然分轨）。
+	for (uint32_t passIndex = 0; passIndex < static_cast<uint32_t>(renderGraph.passes.size());
+			++passIndex) {
+		const auto& pass = renderGraph.passes[passIndex];
+		auto z = zone(pass.name);
+		// 批次 B1：推进到「第 passIndex 个 pass 之前」相位（图外工作按相位对账，
+		// 单调递增 ⟹ 挂点被挪到循环内/循环后都会与申报相位对不上）。
+		offGraph.advanceTo(offGraph.beforePassPhase(passIndex));
+		gpuProfilerBegin(cmd, pass.name);  // Phase 9.2：pass 时间戳（barrier 段计入）
+		slots.emitBarriers(pass.barriers);
+		// 11.3-1d IZB 创建 sandwich（图外 compute，录在 deferred light pass 头部；
+		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
+		izbLightPassPre(cmd, pass, list);
+		evssmLightPassPre(cmd, pass);
+		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
+		                                     // 之前；门关 = fsr 恒空，本调用零命令）
+		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite
+		// 目标整幅拷贝；两端布局转换已由 pass.barriers 完成，无绘制、无动态状态。
+		if (pass.kind == RgPassKind::blit) {
+			recordBlitPass(cmd, slots.imageForSlot(*pass.blitSource),
+				slots.imageForSlot(*pass.blitTarget), slots.extentForSlot(*pass.blitSource),
+				slots.extentForSlot(*pass.blitTarget));
+			gpuProfilerEnd(cmd);  // blit 无渲染段，pass 时间戳就地收口
+			continue;
+		}
+		// compute pass（渲染图 compute pass 档第一刀）：与 blit 同形——barrier 已发射、节点体
+		// 录完即 continue；**不调** renderRectFor / beginRendering / applyDynamicState
+		//（compute 无图形动态状态，dispatch 尺寸来自 sizeFrom 附件自己的 extent）。
+		if (pass.kind == RgPassKind::compute) {
+			recordComputePass(cmd, pass, slots.extentForSlot(pass.computeSizeSource));
+			gpuProfilerEnd(cmd);  // compute 无渲染段，pass 时间戳就地收口
+			continue;
+		}
+		// 本 pass 的渲染区域：普通 pass = 窗口尺寸（逐位不变），写 depthOffscreen（阴影图）
+		// 的 pass = 该 RT 自己的 extent，并受 pass.viewport 子矩形约束（图集分块；见 SlotResolver::renderRectFor）
+		const auto renderRect = slots.renderRectFor(pass);
+		beginPassRendering(cmd, slots, pass, renderRect);
+		// 批次 B1：进入「本 pass 体内」相位。分这一档是为了让「sandwich 挂点从 pass 外
+		// 漂进 pass 内」可归因——IZB 自己 beginMaskPass、FSR 发 barrier + compute，这些命令
+		// 都不能出现在 dynamic rendering 实例里，而只按 pass 分档的话那种漂移完全 invisible。
+		offGraph.advanceTo(offGraph.inPassPhase(passIndex));
+		// 动态状态在 draw 时采样（spec chapters/shaders.adoc "Setting State"），与
+		// bindShadersEXT 先后无约束；段首各 applyDynamicState 一次（Phase 5 语义，
+		// 状态对象经 pass.state 名解析（成员表 = StateKit kStateSlots，名字 = pass_vocabulary）；
+		// viewport/scissor 尺寸随 passExtent，与上面 beginRendering.renderArea 同源）
+		RGL::applyDynamicState(cmd, renderRect,
+			stateKit.stateFor(pass.state), stateKit.depthClipDynamicEnabled(),
+			static_cast<uint32_t>(pass.colors.size()));
+		// draw 三路分发（手术 6：提为 executePassDraws 私有方法——drawLight 全屏 /
+		// opaque GPU-culling / 普通段逐 draw）
+		executePassDraws(cmd, pass, list, frameSlot);
+		cmd.endRendering();
+		profilerAddCommands(1);  // 批 9.5：每 pass 恰 1 条 vkCmdEndRendering
+		gpuProfilerEnd(cmd);  // Phase 9.2：pass 时间戳收口（render 段完整窗口）
 	}
 }
 
@@ -720,19 +598,15 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	fsrPreFrame();  // 批 14.5 FSR（同在此之后、统计之前：懒构造的要进 first_frame 账）
 	logFirstFrameMemory();
 
-	// ⑤ pass 循环（执行序 = 图线性序，Phase 6）：attachment barrier（布局链推导物化）
-	// → beginRendering（逐 pass 附件）→ applyDynamicState(pass.state) → 段内逐 draw
-	// （pass.drawSource）→ endRendering。执行器盲消费——barrier/load/store/布局全部来自
-	// 编译图，手写布局转换清零。
-	auto& swapchainImages = swapchain->getImages();
-	auto& swapchainImageViews = swapchain->getImageViews();
 	// 批 14.3：两个 extent 分叉。renderExtent = 内部渲染网格（几何 / G-buffer / ao / taa /
 	// 深度图 / IzbShadow）；swapchainExtent = 后缓冲（写 swapchain 的 pass、imgui 叠加层、
 	// 捕获到后缓冲的口径）。renderScale = 1.0 时两者逐像素相等 ⟹ 交付路径逐位不变。
+	// 本帧后缓冲句柄与两个 extent 在这里取好（捕获/帧末叠加层/present 都还要用），
+	// pass 循环经参数消费（手术 7 随块体一起定形）。
 	const auto renderExtent = swapchain->getRenderExtent();
 	const auto swapchainExtent = swapchain->getExtent();
-	VkImage swapchainImage = swapchainImages[imageIndex];
-	VkImageView swapchainView = *swapchainImageViews[imageIndex];
+	VkImage swapchainImage = swapchain->getImages()[imageIndex];
+	VkImageView swapchainView = *swapchain->getImageViews()[imageIndex];
 	VkImage depthImage = *resources->getDepthImage();
 	VkImageView depthView = *resources->getDepthImageView();
 
@@ -743,60 +617,16 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	if (auto r = ensureOffscreenAttachments(renderExtent, frame, offscreenRt); !r)
 		return std::unexpected(std::move(r).error());
 
-	// slot → VkImage/View 解析 + barrier 物化（手术 6：三个 lambda 改造为文件内 struct）
+	// slot → VkImage/View 解析 + barrier 物化（手术 6：三个 lambda 改造为文件内 struct；
+	// 手术 7 后它**留在 drawFrame**——⑫ 帧末 present barrier 与 pass 循环共用同一个解析器，
+	// 布局追踪表是它的成员引用，两处消费同一份追踪状态）
 	SlotResolver slots{renderGraph.attachments, swapchainImage, swapchainView, depthImage,
 		depthView, swapchainExtent, renderExtent, offscreenRt, attachmentLayouts, cmd};
 
-	// 批 9.5：CPU 侧逐 pass zone（GPU 侧 9.2 早有同名时间戳，CPU 侧此前整块无计时）。
-	// label 直接复用 pass.name（RgPassPlan.name 是 std::string，活在编译图里 ≥ dump，满足
-	// ZoneRecord.name 生命周期要求）→ 热循环零分配零字符串构造，profiler 关时只多一次分支。
-	// stats JSON 里按 kind=cpu / kind=gpu 区分同名两侧（Perfetto 也天然分轨）。
-	for (uint32_t passIndex = 0; passIndex < static_cast<uint32_t>(renderGraph.passes.size());
-			++passIndex) {
-		const auto& pass = renderGraph.passes[passIndex];
-		auto z = zone(pass.name);
-		// 批次 B1：推进到「第 passIndex 个 pass 之前」相位（图外工作按相位对账，
-		// 单调递增 ⟹ 挂点被挪到循环内/循环后都会与申报相位对不上）。
-		offGraph.advanceTo(offGraph.beforePassPhase(passIndex));
-		gpuProfilerBegin(cmd, pass.name);  // Phase 9.2：pass 时间戳（barrier 段计入）
-		slots.emitBarriers(pass.barriers);
-		// 11.3-1d IZB 创建 sandwich（图外 compute，录在 deferred light pass 头部；
-		// 门关 = izbShadow 恒空，本调用零命令，判据全在方法体内）
-		izbLightPassPre(cmd, pass, list);
-		evssmLightPassPre(cmd, pass);
-		fsrTonemapPassPre(cmd, pass, list);  // 批 14.5 FSR（图外 compute，录在 tonemap
-		                                     // 之前；门关 = fsr 恒空，本调用零命令）
-		// blit pass（批次 4，offscreen 图变体的 composite）：transferRead 源 → transferWrite
-		// 目标整幅拷贝；两端布局转换已由 pass.barriers 完成，无绘制、无动态状态。
-		if (pass.kind == RgPassKind::blit) {
-			recordBlitPass(cmd, slots.imageForSlot(*pass.blitSource),
-				slots.imageForSlot(*pass.blitTarget), slots.extentForSlot(*pass.blitSource),
-				slots.extentForSlot(*pass.blitTarget));
-			gpuProfilerEnd(cmd);  // blit 无渲染段，pass 时间戳就地收口
-			continue;
-		}
-		// 本 pass 的渲染区域：普通 pass = 窗口尺寸（逐位不变），写 depthOffscreen（阴影图）
-		// 的 pass = 该 RT 自己的 extent，并受 pass.viewport 子矩形约束（图集分块；见 SlotResolver::renderRectFor）
-		const auto renderRect = slots.renderRectFor(pass);
-		beginPassRendering(cmd, slots, pass, renderRect);
-		// 批次 B1：进入「本 pass 体内」相位。分这一档是为了让「sandwich 挂点从 pass 外
-		// 漂进 pass 内」可归因——IZB 自己 beginMaskPass、FSR 发 barrier + compute，这些命令
-		// 都不能出现在 dynamic rendering 实例里，而只按 pass 分档的话那种漂移完全 invisible。
-		offGraph.advanceTo(offGraph.inPassPhase(passIndex));
-		// 动态状态在 draw 时采样（spec chapters/shaders.adoc "Setting State"），与
-		// bindShadersEXT 先后无约束；段首各 applyDynamicState 一次（Phase 5 语义，
-		// 状态对象经 pass.state 名解析（成员表 = StateKit kStateSlots，名字 = pass_vocabulary）；
-		// viewport/scissor 尺寸随 passExtent，与上面 beginRendering.renderArea 同源）
-		RGL::applyDynamicState(cmd, renderRect,
-			stateKit.stateFor(pass.state), stateKit.depthClipDynamicEnabled(),
-			static_cast<uint32_t>(pass.colors.size()));
-		// draw 三路分发（手术 6：提为 executePassDraws 私有方法——drawLight 全屏 /
-		// opaque GPU-culling / 普通段逐 draw）
-		executePassDraws(cmd, pass, list, frameSlot);
-		cmd.endRendering();
-		profilerAddCommands(1);  // 批 9.5：每 pass 恰 1 条 vkCmdEndRendering
-		gpuProfilerEnd(cmd);  // Phase 9.2：pass 时间戳收口（render 段完整窗口）
-	}
+	// ⑤ pass 循环（执行序 = 图线性序，Phase 6）：块体提为 recordPassLoop 私有方法
+	//（手术 7：compute pass 档把 blit/compute 两分支加进循环后，drawFrame 本体顶破
+	// 100 代码行 / 认知复杂度 15 两条红线；命令流逐条不变，口径同手术 5/6）。
+	recordPassLoop(cmd, list, frameSlot, slots);
 	// 批次 B1：帧末覆盖对账（申报了却没录 = 静默旁路；门关了却录了 = 破逐位不变红线）。
 	// 放在这里而不是 CB end 之后：四个图外工作的挂点全在 pass 循环之内/之前，此刻门位已定。
 	offGraphEndFrame(list);

@@ -81,6 +81,8 @@ std::string_view usageLabel(RgUsage usage) {
 	case RgUsage::transferWrite: return "transferWrite";
 	case RgUsage::storageRead: return "storageRead";
 	case RgUsage::storageWrite: return "storageWrite";
+	case RgUsage::storageImageRead: return "storageImageRead";
+	case RgUsage::storageImageWrite: return "storageImageWrite";
 	}
 	return "unknown";  // 不可达（穷尽），消 -Wreturn-type
 }

@@ -30,11 +30,14 @@ export import gbuffer_contract;
 //   - swapchain acquire/present 信号量、双 fence 帧槽复用属执行器时序，不进图。
 //
 // usage → {layout, stage, access} 推导规则（单一真相源 = impl 的 usageInfo 查表）：
-//   colorWrite    → ColorAttachmentOptimal / 写 / ColorAttachmentOutput
-//   depthWrite    → DepthStencilAttachmentOptimal / 读+写 / Early+LateFragmentTests
-//   sampleRead    → ShaderReadOnlyOptimal / ShaderRead / AllGraphics
-//   transferRead  → TransferSrcOptimal / TransferRead / Transfer
-//   transferWrite → TransferDstOptimal / TransferWrite / Transfer
+//   colorWrite        → ColorAttachmentOptimal / 写 / ColorAttachmentOutput
+//   depthWrite        → DepthStencilAttachmentOptimal / 读+写 / Early+LateFragmentTests
+//   sampleRead        → ShaderReadOnlyOptimal / ShaderRead / AllGraphics|ComputeShader
+//   transferRead      → TransferSrcOptimal / TransferRead / Transfer
+//   transferWrite     → TransferDstOptimal / TransferWrite / Transfer
+//   storageImageRead  → General / ShaderRead / ComputeShader
+//   storageImageWrite → General / ShaderWrite / ComputeShader
+//   （storageRead / storageWrite 两档无布局 = buffer 档专属，见 RgAttachmentKind::buffer）
 //
 // 帧首规则（与既有实践逐位对齐，见 docs/技术概念.md "colorToDrawBarrier 的
 // oldLayout"）：swapchain/depth 类 attachment 每帧首写 = oldLayout eUndefined +
@@ -130,15 +133,26 @@ export inline constexpr std::string_view kindName(RgAttachmentKind kind) {
  * 返回 `layout = nullopt`，而 `planBarrier` / `planBeginRenderingEntry` 见到 nullopt 直接早退
  * ⟹ **buffer 附件出现在 barrier 计划里这件事，在代码路径上写不出来**。这就是 §7.10 要的
  * "plan-only 的结构性护栏"，而不是一句注释。
+ *
+ * 🔴 **storageImage 两档与 storage 两档是相反的一条轴**（渲染图 compute pass 档第一刀）：它们
+ * 作用在 **image** 附件上、**有**布局（`eGeneral`），是 compute 读写图属 RT 的唯一合法方式；
+ * 且只准 `kind == compute` 的 pass 声明（`validatePassRef` 的第三条规则）。**不许拿它们替代
+ * storage 两档**，也不许改造 storage 两档去支持 image——那会把上面那条"plan-only 做成类型"的
+ * 结构性护栏拆掉（buffer 会重新出现在 image barrier 计划里）。
  */
 export enum class RgUsage : uint8_t {
 	colorWrite,    // 渲染颜色附件（dynamic rendering color attachment）
 	depthWrite,    // 渲染深度附件（每 pass 至多一个）
-	sampleRead,    // 图形阶段 shader 采样读
+	sampleRead,    // shader 采样读（图形 **与 compute** 两阶段；stage 见 usageInfo）
 	transferRead,  // blit/copy 源读
 	transferWrite, // blit/copy 目标写
 	storageRead,   // compute/graphics shader 读 storage buffer（**仅 buffer 档**，无布局）
 	storageWrite,  // compute/graphics shader 写 storage buffer（**仅 buffer 档**，无布局）
+	// 图像 storage 两档（compute pass 档第一刀）：**仅非 buffer 附件 + 仅 compute pass**，
+	// 布局 = eGeneral（storage 读写 image 的唯一合法布局），barrier 由图正常发（image 侧
+	// 图一直在发 barrier，plan-only 红线只管 buffer/图外侧 → docs/rtgi_realtime_plan.md §3.5）。
+	storageImageRead,   // compute shader 读 storage image（eGeneral）
+	storageImageWrite,  // compute shader 写 storage image（eGeneral）
 };
 
 /** 加载操作（仅写角色有意义）：clear = 清值重建，load = 保留上帧内容。 */
@@ -219,6 +233,32 @@ export inline constexpr vk::Extent2D resolvedRtExtent(std::array<uint32_t, 2> de
 	const auto follow = scaleRtExtent(base, extentScale);
 	return {declaredExtent[0] != 0u ? declaredExtent[0] : follow.width,
 		declaredExtent[1] != 0u ? declaredExtent[1] : follow.height};
+}
+
+/**
+ * compute dispatch 组数的**口径唯一落点**（渲染图 compute pass 档第一刀）：逐轴
+ * `ceil(extent / workgroup)`，z 轴按 extent.z = 1 算（图属 RT 恒单层），任何轴至少 1
+ * （extent 为 0 的退化档也发 1 组——0 组 dispatch 是"看起来跑了其实没跑"的形态，
+ * 而 1 组 + shader 侧越界守卫才是本项目一贯的写法）。
+ *
+ * 🔴 workgroup 任一轴为 0 = **调用方违约**（precheckComputePass 已在编译期拒掉带 0 的
+ * workgroup，走到这里还拿到 0 = 有人绕过了预检）。返回**全 0** 而不是抛：本函数是
+ * constexpr 纯函数（单测闭式可钉），而全 0 在录制期是"dispatch 参数为 0"的响亮错误形态，
+ * 比静默按 1 处理诚实。判据 = tests/test_compute_pass.cppm。
+ * @param extent    dispatch 覆盖的像素尺寸（执行器按 sizeFrom slot 现取）
+ * @param workgroup 工作组三维尺寸（编译产物透传）
+ * @return 逐轴组数 {x, y, z}；workgroup 含 0 = {0, 0, 0}
+ */
+export inline constexpr std::array<uint32_t, 3> computeDispatchGroups(vk::Extent2D extent,
+	std::array<uint32_t, 3> workgroup) {
+	if (workgroup[0] == 0u || workgroup[1] == 0u || workgroup[2] == 0u)
+		return {0u, 0u, 0u};  // 调用方违约（见接口注释：不抛、不兜 1）
+	const auto ceilDiv = [](uint32_t n, uint32_t d) {
+		return std::max(1u, (n + d - 1u) / d);
+	};
+	// z 轴：图属 RT 恒 1 层深度，ceil(1/wgZ) 恒 1（wgZ ≥ 1 已由上方守卫保证）。
+	return {ceilDiv(extent.width, workgroup[0]), ceilDiv(extent.height, workgroup[1]),
+		ceilDiv(1u, workgroup[2])};
 }
 
 /**
@@ -346,12 +386,21 @@ export struct RgPassAttachment {
  *   **state 名**绑定预建管线条目（该 kind 的 state 词表 = pass_vocabulary 的
  *   fullscreenPass 档），不走 FrameDrawList 段；outputs 恰一 colorWrite、
  *   inputs = sampleRead（barrier 自动）。
+ * - compute（渲染图 compute pass 档第一刀 → docs/rtgi_realtime_plan.md §3.2）：**不
+ *   beginRendering、不消费 FrameDrawList**——节点位置（在 pass 循环内、任何 render pass
+ *   之外，barrier 之后）由图定，节点体由模块注册的 ComputeEntry::record 录（compute_registry
+ *   模块）。图对它的产物 = 图像布局转换（storageImage* → eGeneral）+ 校验（谁产谁消、
+ *   usage×kind×pass.kind 三方匹配）+ dispatch 尺寸来源（`RgComputeDesc::sizeFrom`）。
+ *   state 词表 = pass_vocabulary 的 kComputePassStates（**独立于 StateKit 那张表**，
+ *   compute 没有图形动态状态）。
  */
 export enum class RgPassKind : uint8_t {
 	drawMesh,  // 执行 FrameDrawList 段（drawSource → 段边界映射由执行器完成）
 	blit,      // transferRead input → transferWrite output 整幅拷贝
 	// 固定全屏单 group draw（Phase 8 ①起 state 名泛化，不再限 "light"）
 	drawLight,
+	// 图内 compute 节点：位置归图、节点体归模块 ComputeEntry（第一刀只做机制，不接生产 pass）
+	compute,
 };
 
 /**
@@ -362,7 +411,7 @@ export enum class RgPassKind : uint8_t {
  * 合并会让配置别名渗进观测面（理由逐条同附件 kindName 的头注释）。
  * 消费方 = `/state` 能力段的 pass kind 字段（`debug_rpc_capabilities`）。
  *
- * 🔴 穷尽 switch、**不许写 `default:`**（同附件档：加了第六个 kind 这里必须编译不过，
+ * 🔴 穷尽 switch、**不许写 `default:`**（同附件档：加了新 kind 这里必须编译不过，
  * 逼着改的人逐处回答每个按 kind 分派的位置）。
  * @param kind pass 种类
  * @return 与枚举值一一对应的可读名
@@ -372,6 +421,7 @@ export inline constexpr std::string_view kindName(RgPassKind kind) {
 		case RgPassKind::drawMesh: return "drawMesh";
 		case RgPassKind::blit: return "blit";
 		case RgPassKind::drawLight: return "drawLight";
+		case RgPassKind::compute: return "compute";
 	}
 	return "?";  // 不可达（穷尽），消 -Wreturn-type
 }
@@ -492,6 +542,27 @@ export inline constexpr std::string_view kSsrTraceFormat = "rgba16_sfloat";
 export inline constexpr float kSsrTraceScale = 0.5f;
 
 /**
+ * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
+ *
+ * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道
+ * shader 本体、描述符、push 布局——那些全在模块的 ComputeEntry 里（compute_registry 模块，
+ * `docs/rtgi_realtime_plan.md` §3.2 第 7 条：图负责节点的位置/附件/布局转换/校验，回调只
+ * 负责绑 shader object、填 push、发 dispatch）。
+ *
+ * ⚠ 指定初始化（AGENTS 红线二）。
+ */
+export struct RgComputeDesc {
+	// 工作组三维尺寸（x/y/z 均 ≥1，precheckComputePass 拒 0）。默认 8×8×1 = 本项目
+	// 图像类 compute 的常用档（IZB/EVSSM/mip 链同族）。
+	std::array<uint32_t, 3> workgroup{8u, 8u, 1u};
+	// dispatch 尺寸来源：**必须是本 pass 的一个 storageImageWrite 输出附件名**
+	// （precheckComputePass 拒其余形态）。取该附件自己的 extent（SlotResolver::
+	// extentForSlot）——半分辨率 RT（extentScale=0.5）的 dispatch 天然跟着走，
+	// 图不猜、模块不重复算（同 scaleRtExtent 的「两处各写一份 = 两个真相源」教训）。
+	std::string sizeFrom;
+};
+
+/**
  * pass 声明（RgGraphDesc.passes 元素）：name 必填；kind 定执行语义；
  * state = RenderState 名（名字字符串，零 handle，执行器解析；drawMesh 必填，blit 忽略；
  * 合法值 = pass_vocabulary 按 kind 分档的 state 子集）；drawSource = FrameDrawList 段名
@@ -511,6 +582,8 @@ export struct RgPassDesc {
 	// 两路还要 ×2 = 8 个端；forward 已随刀②.2 删除，图集决策不受影响）。子矩形同时是
 	// **renderArea**（限定 clear 与渲染区）。
 	std::array<uint32_t, 4> viewport{0u, 0u, 0u, 0u};  // {x, y, w, h}；w == 0 = 跟随渲染区域
+	// compute 声明块（仅 kind == compute 消费；其余档恒默认值 = 无人读它）。
+	RgComputeDesc compute;
 	std::vector<RgPassAttachment> outputs;
 	std::vector<RgPassAttachment> inputs;
 };
@@ -653,7 +726,10 @@ export struct RgAttachmentPlan {
  * 编译后的 pass 计划：barriers = 本 pass 前发射的布局转换（单 DependencyInfo 批量）；
  * colors 顺序 = 声明 outputs 中 colorWrite 序 = color index；depth = 至多一个
  * depthWrite 条目；blitSource/blitTarget = blit pass 的 transferRead/transferWrite
- * 两端（仅 kind=blit 有值）。
+ * 两端（仅 kind=blit 有值；**storageImageWrite 不进 blitTarget**——compute 不调
+ * beginRendering，它的输出只产 barrier，见 planBeginRenderingEntry）；
+ * computeWorkgroup/computeSizeSource = compute pass 的 dispatch 参数（仅 kind=compute
+ * 非零，其余档 = 默认值）。
  */
 export struct RgPassPlan {
 	std::string name;
@@ -666,6 +742,11 @@ export struct RgPassPlan {
 	std::optional<RgAttachmentPlan> depth;
 	std::optional<RgAttachmentSlot> blitSource;
 	std::optional<RgAttachmentSlot> blitTarget;
+	// compute 档透传（渲染图 compute pass 档第一刀）：workgroup = RgComputeDesc::workgroup
+	// 原样；sizeSource = sizeFrom 解析出的 slot（执行器按它现取 extent，图不猜尺寸）。
+	// 非 compute pass 恒 {0,0,0} / kRgNoAttachment（判据 = 出厂图逐位不变 + 单测）。
+	std::array<uint32_t, 3> computeWorkgroup{0u, 0u, 0u};
+	RgAttachmentSlot computeSizeSource = kRgNoAttachment;
 };
 
 /**

@@ -512,15 +512,22 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 引用，隐式 move 的成员拷贝保留旧绑定（= 本函数栈上旧对象），assembleBackEnd
 	// 返回即悬空，dump_gbuf 路径 record()→slotOfName 解引用悬垂 vector → SIGSEGV
 	// （2026-09-15 勘误）。raw 指针在 unique_ptr 移走前捕获（聚合元素按声明序求值：
-	// cull/dgc/dgcStatic 先 move、Renderer 后构造，对象本体不换地址）。
-	// struct 内析构逆序 renderer→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。
+	// cull/dgc/dgcStatic/computeRegistry 先 move、Renderer 后构造，对象本体不换地址）。
+	// struct 内析构逆序 renderer→computeRegistry→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。
 	auto* cullRaw = cull.get();
 	auto* dgcRaw = dgc.get();
 	auto* dgcStaticRaw = dgcStatic.get();
+	// compute pass 档第一刀：compute 条注册表（本刀恒空 = 出厂图无 compute pass，核对循环
+	// 恒空转 ⟹ 逐位不变；构造序按成员声明纪律 = Renderer 之前、与 cull 同款堆分配 + 裸
+	// 指针捕获，聚合元素按声明序求值：computeRegistry 先 move、Renderer 后构造）。
+	auto computeRegistry = std::make_unique<ComputeRegistry>();
+	auto* computeRegistryRaw = computeRegistry.get();
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
+		std::move(computeRegistry),
 		Renderer(device, swapchain, resources, sceneData, env, rtCache, pipelines,
+			*computeRegistryRaw,
 			std::move(graphResult.graph), std::move(graphResult.desc), cullRaw, dgcRaw, dgcStaticRaw,
 			// 批 14.5：FSR 生效判据 = 配置键 **且** velocity 真的进了图（FSR 的 motionVectors
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。

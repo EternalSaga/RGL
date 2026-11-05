@@ -18,7 +18,9 @@ namespace {
 
 /**
  * 枚举字符串 → 枚举值查表（配置字符串解析；无匹配 = ConfigLoadFailed，
- * 错误信息带配置路径与字段名）。
+ * 错误信息带配置路径与字段名 + **词表合法值清单**——只把"写错"变成"报错"还不够，
+ * 报错要能指路（判据 = tests/test_attachment_buffer.cppm 组 7 与 test_compute_pass 的
+ * Lua 拒绝面：消息里非法串与合法清单都要在）。
  * @tparam E 目标枚举类型
  * @param name 配置中的字符串值
  * @param table (字符串, 枚举值) 候选表
@@ -33,8 +35,15 @@ std::expected<E, Error> parseEnum(std::string_view name,
 	for (const auto& [text, value] : table)
 		if (text == name)
 			return value;
+	std::string known;
+	for (const auto& [text, value] : table) {
+		if (!known.empty())
+			known += " / ";
+		known += text;
+	}
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-		fmt::format("render graph config ({}): unknown {} '{}'", path, what, name)});
+		fmt::format("render graph config ({}): unknown {} '{}' (expected one of: {})", path, what,
+			name, known)});
 }
 
 /**
@@ -96,7 +105,11 @@ std::expected<RgPassAttachment, Error> readPassAttachment(sol::table item,
 			// validateAttachmentBufferName）。词表漏一条的后果不是"配不出来"而是
 			// "配置期报词表错、根因却要读到 compile 层才发现"，故与枚举同步加。
 			{"storageRead", RgUsage::storageRead},
-			{"storageWrite", RgUsage::storageWrite}},
+			{"storageWrite", RgUsage::storageWrite},
+			// storageImage 两档 = 图像 storage（compute pass 档第一刀）：只准非 buffer 附件 +
+			// 只准 kind="compute" 的 pass（三方匹配 = validateStorageUsageMatch）。
+			{"storageImageRead", RgUsage::storageImageRead},
+			{"storageImageWrite", RgUsage::storageImageWrite}},
 		"usage", path);
 	if (!usageResult)
 		return std::unexpected(std::move(usageResult).error());
@@ -228,8 +241,40 @@ std::expected<std::vector<RgAttachmentDesc>, Error> readAttachments(sol::table r
 }
 
 /**
- * 解析单条 pass 条目（name 必填；kind 词表 draw/blit/drawLight；state/draws 直取
- * 字符串；outputs/inputs 经 readRoleList；错误消息逐字保持拆分前内联文案）。
+ * 解析 compute 声明块（渲染图 compute pass 档第一刀）：`workgroup = {x, y, z}`（可选，
+ * 缺省 = RgComputeDesc 的 8,8,1）与 `size_from = "附件名"`（compute pass 必填——但"必填"
+ * 这条判据**不在配置层**，在 precheckComputePass：配置层只负责"写了就解析对"，结构规则
+ * 归 compileRenderGraph，同 format/extent 的既有分工）。
+ * @param item 条目表
+ * @param pass 待填的 pass 声明（就地写 compute 字段）
+ * @param path 配置路径（错误信息用）
+ * @return 空值 = 解析成功；workgroup 某轴 < 1 = Error
+ */
+std::expected<void, Error> readComputeBlock(sol::table item, RgPassDesc& pass,
+	std::string_view path) {
+	if (sol::optional<sol::table> workgroup = item["workgroup"]) {
+		// Lua 数组 1 起；缺哪一轴留哪一轴的默认值（不猜、不补 0——0 会被预检响亮拒掉）。
+		// 🔴 负数必须在这里拒：RgComputeDesc::workgroup 是 uint32，-8 直接 static_cast 会变成
+		// 4294967288，而 precheckComputePass 只拒 0 ⟹ dispatch 组数算成 1（ceil(extent/巨大)），
+		// 输出图大部分 texel 从未被写 = 「看起来跑了、其实只写了角上一块」。配置期拒 + 点名轴。
+		for (int axis = 0; axis < 3; ++axis)
+			if (sol::optional<int> v = (*workgroup)[axis + 1]) {
+				if (*v < 1)
+					return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+						fmt::format("render graph config ({}): pass '{}' workgroup axis {} must be "
+							">= 1 (got {})", path, pass.name, axis, *v)});
+				pass.compute.workgroup[axis] = static_cast<uint32_t>(*v);
+			}
+	}
+	if (sol::optional<std::string> sizeFrom = item["size_from"])
+		pass.compute.sizeFrom = *sizeFrom;
+	return {};
+}
+
+/**
+ * 解析单条 pass 条目（name 必填；kind 词表 draw/blit/drawLight/compute；state/draws 直取
+ * 字符串；compute 档另有 workgroup/size_from（readComputeBlock）；outputs/inputs 经
+ * readRoleList；错误消息逐字保持拆分前内联文案）。
  * @param item 条目表
  * @param path 配置路径（错误信息用）
  * @param index 条目序号（1 起，错误信息用）
@@ -248,7 +293,9 @@ std::expected<RgPassDesc, Error> readPass(sol::table item, std::string_view path
 		auto kindResult = parseEnum(*kind,
 			std::initializer_list<std::pair<std::string_view, RgPassKind>>{
 				{"draw", RgPassKind::drawMesh}, {"blit", RgPassKind::blit},
-				{"drawLight", RgPassKind::drawLight}},
+				{"drawLight", RgPassKind::drawLight},
+				// compute 档（第一刀）：图定节点位置、节点体 = ComputeRegistry 按 state 名取
+				{"compute", RgPassKind::compute}},
 			"pass kind", path);
 		if (!kindResult)
 			return std::unexpected(std::move(kindResult).error());
@@ -260,6 +307,8 @@ std::expected<RgPassDesc, Error> readPass(sol::table item, std::string_view path
 	sol::optional<std::string> draws = item["draws"];
 	if (draws)
 		pass.drawSource = *draws;
+	if (auto r = readComputeBlock(item, pass, path); !r)
+		return std::unexpected(std::move(r).error());
 	auto outputs = readRoleList(item["outputs"], path, pass.name, "outputs");
 	if (!outputs)
 		return std::unexpected(std::move(outputs).error());
@@ -272,7 +321,7 @@ std::expected<RgPassDesc, Error> readPass(sol::table item, std::string_view path
 }
 
 /**
- * 解析顶层 passes 数组（name 必填；kind 词表 draw/blit/drawLight；state/draws 直取
+ * 解析顶层 passes 数组（name 必填；kind 词表 draw/blit/drawLight/compute；state/draws 直取
  * 字符串；outputs/inputs 经 readRoleList；逐条目调 readPass）。
  * @param root 配置根表（passes 缺失/非表 = 空列表，透传给 compile 报"no passes"）
  * @param path 配置路径（错误信息用）

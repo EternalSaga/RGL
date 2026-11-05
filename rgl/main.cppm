@@ -42,6 +42,7 @@ import gpu_cull;            // GpuCull
 import meshlet_cull_service;  // MeshletCullService（★1-a2-i 逐簇剔除的 GPU 侧载体，装配层持有）
 import meshlet_shadow_args;   // MeshletShadowArgsService（★M-1a 真 MDI 行表的 GPU 载体，装配层持有）
 import vk_indirect_commands;  // DgcCommands / DgcStaticCommands
+import compute_registry;       // ComputeRegistry（compute pass 档第一刀：RenderBackEnd 持有，先于 Renderer 构造）
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
 import vk_renderer;         // Renderer
@@ -913,6 +914,10 @@ export struct RenderBackEnd {
 	std::unique_ptr<GpuCull> cull;
 	std::unique_ptr<DgcCommands> dgc;
 	std::unique_ptr<DgcStaticCommands> dgcStatic;
+	// compute pass 档第一刀：compute 条注册表（Renderer 持引用；堆分配同 cull 的理由——
+	// 聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。本刀**恒空表**（不接任何出厂
+	// pass），下一刀 rtgi_trace 的 ComputeEntry 由归属模块在这里登记。
+	std::unique_ptr<ComputeRegistry> computeRegistry;
 	Renderer renderer;
 };
 

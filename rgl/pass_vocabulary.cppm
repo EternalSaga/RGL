@@ -5,7 +5,8 @@ import rlstd;
 
 // 渲染图字符串词表（**叶子模块**）——2026-10-02 从 state_kit / render_graph /
 // frame_draw_list 各处的字面量里抽出（`RgPassDesc::state` 与 `RgPassDesc::draws`
-// 两个字符串字段的全部合法值）。
+// 两个字符串字段的全部合法值）。⚠ compute pass 档第一刀起，`state` 字段多了一档
+// **不进 StateKit 绑定**的独立词表 `kComputePassStates`（文件下半，分表理由写在那里）。
 //
 // ## 为什么抽成叶子模块
 //
@@ -165,6 +166,33 @@ export constexpr bool isMeshPassState(std::string_view name) {
  */
 export constexpr bool isFullscreenPassState(std::string_view name) {
 	for (const auto n : kFullscreenPassStates)
+		if (n == name)
+			return true;
+	return false;
+}
+
+// ── compute pass 的 state 词表（渲染图 compute pass 档第一刀）─────────────────────────
+//
+// 🔴 **刻意不并进 kAllPassStates**：那张表被 StateKit 的 `stateNamesCoverAll` static_assert
+// 绑成「词表 ↔ 实现侧同名同数」（文件头红线 3）——compute state 进去就逼着给 compute 造
+// 一堆**无用的图形动态状态**（blend/深度开关对一条 dispatch 毫无意义）。compute 没有图形
+// 动态状态，它的 state 名**不是** RenderState 名，而是 **ComputeRegistry 的条目名**
+// （compute_registry.cppm）——两张表语义不同轴，合并才是错。
+//
+// 本表先登记 `rtgi_trace`（docs/rtgi_realtime_plan.md §3 的实时链 trace pass）：它的 shader
+// 与 ComputeEntry 随**下一刀**落地，在那之前任何图用它都会在执行器构造期被拒（缺条目 =
+// throw，消息点名 state）。表先于实现存在是有意的：词表回答「这一档将来认什么名」，
+// 条目在场与否由注册表在构造期回答。
+export inline constexpr std::array<std::string_view, 1> kComputePassStates{{"rtgi_trace"}};
+
+/**
+ * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
+ * 理由见上方注释块）。
+ * @param name pass.state 字符串
+ * @return true = 可作为 compute pass 的状态名（同时是 ComputeRegistry 条目名）
+ */
+export constexpr bool isComputePassState(std::string_view name) {
+	for (const auto n : kComputePassStates)
 		if (n == name)
 			return true;
 	return false;

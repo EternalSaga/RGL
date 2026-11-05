@@ -106,10 +106,13 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 6. **执行器 pass 循环加 compute 分支**。位置很清楚：`slots.emitBarriers(pass.barriers)` 之后、
    `beginPassRendering` 之前，录完 `continue`——和现在 `blit` 分支同形。这样 compute 仍然在
    pass 循环内、任何 render pass 之外，barrier 的 `eHost` 限制不会撞上。
-7. **compute 条的录制入口**。`shader_registry` 现在只有图形条（`RenderPipeline`），
-   compute 是各模块自己用 `makeMappedCompute` 建 shader object。建议给注册表加一种
-   `ComputeEntry`：名字 + 一个 `record(cmd, passPlan, frameSlot)` 回调。图负责节点的位置、
-   附件、布局转换与校验；回调只负责绑 shader object、填 push、发 dispatch。
+7. **compute 条的录制入口（2026-11-05 已落地）**。`shader_registry` 的条目类型是图形
+   `RenderPipeline`，硬塞第三种条目会把 861 行的接口再撑大；实际落地为**独立的**
+   `compute_registry` 模块：`ComputePassBody`（`record(cmd, pass, groups)`）+ `ComputeEntry`
+   + `ComputeRegistry`（按 state 名查，重名与 null body 当场抛）。图负责节点的位置、
+   附件、布局转换与校验；节点体只负责绑 shader object、填 push、发 dispatch，dispatch
+   组数由执行器按 `sizeFrom` 附件的 extent 与 `computeWorkgroup` 算好传进来（口径 =
+   `computeDispatchGroups`，节点体不再算一遍）。
    这样「模块仍然知道自己真实发了什么」，`layoutDrift` 那类对账不会变成恒真——barrier 的
    发射权仍然没有被图拿走，图只发它本来就负责的图像布局转换。
 
@@ -220,9 +223,13 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
 
 每一刀都独立可发布，门默认关；前一刀的读数不成立就不进下一刀。
 
-1. **图的 compute 档 + 一个搬运件**：加 `RgPassKind::compute`、图像 storage 用法、执行器
-   dispatch 分支、`ComputeEntry`。先用一个「把某张已有图从 A 拷到 B」的 compute pass 做
-   逐位对照（拷贝前后全图逐位相同），证明图的调度、布局转换、计时都不改变交付图。
+1. ✅ **图的 compute 档（机制，2026-11-05 已落地）**：`RgPassKind::compute`、图像 storage
+   读写、compute 预检、`computeDispatchGroups`、执行器 dispatch 分支、`ComputeRegistry`
+   与 `rtgi_trace` 的 state 占位都在。验证方式从原计划的「搬运件」换成了：纯 CPU 单测钉
+   编译期形状（eGeneral barrier、不产 beginRendering 条目、三方匹配、dispatch 闭式、历史
+   附件规则、Lua 词表）+ 四枚截图锚逐位不变。**残余**：执行器 `recordComputePass` 到真实
+   shader 的端到端录制还没有消费者，随下一刀（`rtgi_trace`）验证；在那之前任何图带
+   compute pass 都会在执行器构造期被拒（缺 `ComputeRegistry` 条目，点名 state）。
 2. **吞吐 spike**：半分辨率 1 spp 的 trace，只写 `rtgi_signal`，不接消费者；量毫秒数。
 3. **单帧消费**：`rtgi_upsample` 写 `rtgi_diffuse`，`light` / `transparent` 采样它；门开，
    关掉时域与去噪。量「1 spp 收敛到探针场」的偏差随帧数的曲线。

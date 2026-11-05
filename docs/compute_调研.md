@@ -138,6 +138,14 @@ IZB / EVSSM 的 barrier 位置在 **renderpass 寿命之内**（"barrier 已发�
 或**后台异步**（形式 3）开工时再裁。在此之前，图外那层照旧扩，但**每次扩面要记得这是在加深
 债-16 ②「两套执行世界观」**，不是中性接线。
 
+**2026-11-05：触发条件成立，第一刀已落地（机制）**：`RgPassKind::compute`、图像 storage 读写
+（`storageImageRead/Write` → `eGeneral`）、compute 预检、`computeDispatchGroups`、执行器 compute
+分支（pass 循环内、`emitBarriers` 之后、`beginRendering` 之前，录完 continue）与
+`ComputeRegistry` 都已进仓；首个真实消费者 `rtgi_trace` 待接（在那之前带 compute pass 的图会在
+执行器构造期缺条目被拒）。同批把 `sampleRead` 的 stage 改宽为 `AllGraphics | ComputeShader`
+——`ALL_GRAPHICS` 位不含 compute，不改宽就是 compute 采样 image 的静默漏同步。形状、残余与下一刀
+→ `docs/rtgi_realtime_plan.md` §3/§6。
+
 **图的边界之外、本来就不该进图的部分**（这些不是债，是设计）：descriptor/sampler heap 的
 host-write barrier、scene data staging 拷贝、swapchain 信号量、帧槽 fence。
 任何"扩图"方案都不该碰它们。⚠ `RgAttachmentKind` 一旦有 buffer 档，**最大的诱惑就是把 scene

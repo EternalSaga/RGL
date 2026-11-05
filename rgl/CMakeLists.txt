@@ -448,6 +448,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_facts.cppm"  # 债-129 S1a：图事实查询面（:facts 分区，解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_buffers.cppm"  # B2-3 本体：buffer 附件的按名注册表（拒绝面 + 写上界对账的数据面）
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_builtin.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/render_graph_decorate.cppm"
@@ -500,6 +501,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_passrec.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_draws.cppm"  # compute pass 档第一刀：图内 draw 执行原语分区（:draws，纯搬移自 :passrec；拆的判据 = 「帧/pass 循环编舞」vs「一条 pass 的 draw 怎么变成 vk 命令」的失效形态分家，触发点 = :passrec 497/500 贴线；先例 = render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/shadow_blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/vkrenderer_offgraph.cppm"  # 批 14.3：图外 compute 编舞（IZB/EVSSM；14.5 FSR 的家）
@@ -519,6 +521,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_fullscreen.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_shadow.cppm"  # ★18-B1 / ★M-1b：阴影簇条目 + 真 MDI 变体条目（partition :shadow）
+    "${CMAKE_CURRENT_SOURCE_DIR}/compute_registry.cppm"  # compute pass 档第一刀：compute 条注册表（名字→节点体）。**不并进 shader_registry** 的判据 = 条目类型不同轴（那边是图形 RenderPipeline 全套 dynamic-rendering 语义），文件头有完整裁决记录；本模块零设备调用，判据 = tests/test_compute_pass.cppm 的 fake body
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/ecs.cppm"

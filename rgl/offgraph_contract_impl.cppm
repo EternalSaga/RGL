@@ -30,6 +30,8 @@ const char* passKindName(RgPassKind kind) {
 		return "blit";
 	case RgPassKind::drawLight:
 		return "drawLight";
+	case RgPassKind::compute:
+		return "compute";
 	}
 	return "?";
 }

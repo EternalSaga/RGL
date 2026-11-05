@@ -301,7 +301,13 @@ TEST_CASE("跨布局读→读必须发 barrier（TAA taa_out 首例）；同布�
     const auto* bb = barrierFor(g->passes[3], slotOf(*g, "tmp"));
     REQUIRE(bb != nullptr);  // 变异红线：planBarrier 退回「读→读整体跳过」→ 本条红
     CHECK(bb->newLayout == vk::ImageLayout::eTransferSrcOptimal);
-    CHECK(bb->srcStage == vk::PipelineStageFlagBits2::eAllGraphics);
+    // 期望值 = AllGraphics | ComputeShader（compute pass 档第一刀起 sampleRead 的 stage
+    // 改宽：VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT **不含** compute 阶段，而 compute pass 以
+    // sampleRead 采样 image 是内建形态（rtgi_trace 读 G-buffer/depth），dst 侧漏 compute =
+    // 静默漏同步（论证全文 → render_graph_usage.cppm::usageInfo 头注释的 🔴 段）。本断言的
+    // src 侧继承上次 usage 的 stage，随查表同步变宽；改窄回 AllGraphics 单档必红。
+    CHECK(bb->srcStage
+        == (vk::PipelineStageFlagBits2::eAllGraphics | vk::PipelineStageFlagBits2::eComputeShader));
     CHECK(bb->oldLayoutDiscard == false);
 }
 
