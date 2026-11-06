@@ -115,7 +115,7 @@ CPU-bound（record 7.03 ms）——实施批必量录制增量，必要时合批
       VVL 零报。**v1 边界三条**（遗留见 §6）：仅 deferred（forward sandwich 未接，
       门开=warn-once 走 fallback）；IZB 同开硬影乘法主导（近/远混接送给 11.6e）；
       quincunx 5 抽头边缘毛刺（噪声质量 = v2 调优项，Filament 用 IG noise 同款形态）。
-- [ ] 11.6d 观感三版对比（同机位 llm_debug 截图）：经典 PCSS（解冻 11.5 门）/
+- [ ] 11.6d 观感三版对比（同机位 `/shot` 截图）：经典 PCSS（解冻 11.5 门）/
       EVSSM 最小可用版 / 现行 PCF——多模态读图 + 半影宽度闭式测量
       （Δz×0.0093 锚，测量基建 = 11.5 计划中的 imgqa 判据，届时补建）。
 - [ ] 11.6 转正裁决：EVSSM 进默认路径 or 保持门后 or 回退经典 PCSS。
@@ -181,7 +181,7 @@ AGENTS 已定「机器不著书」纪律）；Raphael/NVIDIA 跨机复测仍列�
 
 ## 6.1 收尾验证记录（2026-10-02，本机 = 8060S STRIX_HALO，跨机先复测）
 
-- **多帧长跑**：headless（无 llm_debug）EVSSM×IZB 双开 45s 连续跑帧（CPU 采样实证
+- **多帧长跑**：headless（无截图）EVSSM×IZB 双开 45s 连续跑帧（CPU 采样实证
   ~56% 占核），0 error 0 warning，SIGTERM 干净退出（残留进程按 pgrep 纪律清理）。
 - **swim×EVSSM**（imgqa `swim --evssm`，izb_rig ladder dx=0.06）：EVSSM 单开失配
   5/63714、双开 0/63595，均 PASS——mip 搜索跳 lod 无世界游动。

@@ -182,7 +182,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   （`6a3f48b0` / 门关三脚 `7ab9c6b6` / 湿面消融 `2fee04a3`）上，是「翻默认只改了施加点」
   的机器证据。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
-  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/llm_debug_impl.cppm` 的 r8 分支。
+  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/capture_sink_impl.cppm` 的 r8 分支。
 
 ## 5. 下一步（按依赖序）
 

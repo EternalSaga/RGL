@@ -43,7 +43,7 @@ Phase 9 只回答问题，不做优化：**CPU-bound 还是 GPU-bound（还是 s
 ### 缺的（= Phase 9 交付物）
 
 - 无 per-phase CPU 计时、无 GPU 时间戳、无任何报告产物（grep `timestamp|profil|Timer` 全空，
-  唯一 chrono 在 `texture_pool.cppm:458` env HDR 上传与 `llm_debug_impl.cppm:211` 帧名）。
+  唯一 chrono 在 `texture_pool.cppm:458` env HDR 上传与 llm_debug_impl.cppm:211 帧名）。
 - CPU/GPU/present 三方中**一方都没有**。
 
 ### 驱动/扩展实测（vulkaninfo，2026-09-27，本机单 GPU）

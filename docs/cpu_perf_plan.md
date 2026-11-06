@@ -24,7 +24,7 @@ just cpu --selftest                       # 量具自检（合成读数，不跑
 五条口径（写死在工具里，这里只记为什么）：
 
 1. **单实例串行**：帧率就是被测对象，争用直接扭曲它（→ skill `rgl-verify` §测量纪律）。
-2. **退出走 RPC `/quit`，不走 `llm_debug` 截图**：`FrameCapturer::collect`（fence 等待 + 全幅
+2. **退出走 RPC `/quit`，不用「截一张图就退」当退出条件**：`FrameCapturer::collect`（fence 等待 + 全幅
    回读）在 `drawFrame` 区间**之内** ⟹ 用截图退出 = 窗口里必然混进一帧被回读污染的样本
    （实测把 `frame_ms` 的 p95 抬到 290ms）。
 3. **headless 是测点不是臂内容器**：带窗跑会把合成器 present 节奏与 acquire 背压混进来

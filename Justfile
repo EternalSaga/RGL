@@ -424,7 +424,7 @@ run-procedural:
 # agent 冒烟 / 截图（一次性配置，**不碰 build/rgl/configs 副本**）：配置铺到
 # build/rgl/.smoke/ 经 RGL_CONFIG_DIR 注入，跑完没有"需要复原"的状态；开头回显
 # 主机 / GPU / DGC 选路 / 二进制与 SPV 新鲜度 / 副本是否脏（三机轮换先认设备）。
-# 判据 = 真出一帧（llm_debug 截图），errors 抓 [error] 级日志行（含 VVL VUID）。
+# 判据 = 真出一帧（RPC POST /shot 出图），errors 抓 [error] 级日志行（含 VVL VUID）。
 # 🔴 陈旧产物**默认拦下不出图**（SPV 旧于源 / 二进制旧于 .cppm 源 ⟹ rc=1，先 just build）：
 #   旧行为只打一行"注意"就照常报 PASS，"改动没编进去"会被读成"改动没效果"（2026-10-19 实测
 #   的假阴性）。故意跑现有产物复现问题 → 加 --allow-stale（降级回提示，图仍出但日志留痕）。

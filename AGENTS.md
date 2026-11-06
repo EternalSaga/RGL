@@ -35,7 +35,7 @@ Mesh shader 渲染管线，使用 ShaderObject + DescriptorHeap + DynamicState�
 
 ## 项目 Skills（按需加载，命中触发词先 skill 工具读取）
 
-- **`rgl-verify`** — 运行环境、headless 冒烟、llm_debug 截图、BIT-IDENTICAL 回归、**什么能并行**、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
+- **`rgl-verify`** — 运行环境、headless 冒烟、RPC 截图（`/shot`）、BIT-IDENTICAL 回归、**什么能并行**、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
 - **`rgl-shader-contract`** — 反射管线 / `just reflect` / scalar layout / bindless / 关键契约文件位置表（改 `rgl/shaders/`、`*_schema.lua`、`generated/` 前必读）
 - **`rgl-new-module`** — 新建/拆分 `.cppm`、rlstd/GMF 细则、impl partition 分层原则
 - **`rgl-test-discipline`** — 写测试硬纪律（阳性锚点/变异红线/沉淀地址/modules 坑；写单测、加用例、收账教训前必读）
@@ -188,7 +188,7 @@ SDLWindow → AppContext → DeviceContext → Swapchain → Resources → Shade
 
 - **关键时序契约**（heap 用户槽分段 / env 上传时机 / 候选表迭代序 / DGC 先于 Renderer）→
   `docs/技术概念.md §main 启动流`（完整版，本文件不维护副本）
-- **依赖图原则**：只允许下层 import 上层，**配置模块不依赖执行模块**（camera_config 不 import llm_debug）、**ecs 不依赖 llm_debug**（截图经回调）——假边会让慢模块进入本不该等它的编译前置。
+- **依赖图原则**：只允许下层 import 上层，**配置模块不依赖执行模块**（camera_config 那类只读配置）、**ecs 不依赖截图落盘出口**（出图由 RPC 请求触发，不经 import）——假边会让慢模块进入本不该等它的编译前置。
 
 ### 生命周期红线（编译器**不管**的那两类）
 

@@ -108,10 +108,11 @@ ZERO_ENTT_MODULES = {
     "gpu_canary", "runtime_config", "camera_config", "scene_config",
     "image_codec", "profiler", "gpu_profiler", "present_timing",
 }
-# AGENTS.md 点名的假边（配置不依赖执行模块；截图经回调）
+# AGENTS.md 点名的假边：配置模块不依赖执行模块；ecs 不依赖截图落盘出口（出图由 RPC 请求触发，
+# 不需要 import 它——这两条边一旦长出就是假边：调用方向是 RPC 层 import 它们，不是反过来）
 FORBIDDEN_EDGES = {
-    "camera_config": {"llm_debug"},
-    "ecs": {"llm_debug"},
+    "camera_config": {"capture_sink"},
+    "ecs": {"capture_sink"},
 }
 
 # ─── 库分层闭合（批 12.2d；规则 = rules_layers.lib_layering_checks）──────────────
@@ -336,6 +337,33 @@ RETIRED_DOC_NAMES = {
                    "（可改写：被实测推翻的旧教训直接删，只留正确做法），能落成测试/护栏的必须落成；"
                    "引用历史条目写 `git:调试历史 <日期>`",
 }
+
+# ─── 已退役配置键的「可执行配方」对账（rules_text.retired_config_key_checks，§1.10）─────
+# 被禁 token **只在这里列一处**（规则本体与 docs 都不抄名单）。动机：截图通路收敛删掉了
+# `llm_debug` / `llm_shot.*` / `diagnostics.dump_gbuf`（统一到 RPC `/shot`），而 §1.7 只查
+# **路径存在性**、不认识符号名 ⟹ 文档里抄了就能跑的旧配方（`docs/mdi_plan.md` 的 bash 配方、
+# `docs/phase15_plan.md` 的表格）在全仓零警告下留着。它今天会被 `patch_lua` 的「键命中 0 次」
+# 拦下（响声会响），但抄它的人已经拿到一条错配方。
+RETIRED_CONFIG_KEYS = ("llm_debug", "llm_shot", "dump_gbuf")
+# 判定 ② 的「行首就是命令」前缀（围栏外）。刻意不含 `rgl` / `cat` / `grep` 这类首词——它们
+# 大量出现在散文与实测记录里（「cat configs/runtime.lua 里还有 llm_shot×3」），加进来就是误报面。
+RETIRED_KEY_CMD_PREFIXES = ("just", "python", "python3", "./", "build/", "cmake")
+# 判定 ③ 的「正在解释这次删除」豁免词：同一行含任一即放过。收账文字**必须能原样写出被删的键**
+# （「`--set diagnostics:dump_gbuf=N` 那枚兼容别名一并删成 `--gbuf N`」），否则这条规则会惩罚
+# 唯一正确的行为：把旧键写进删除记录。
+RETIRED_KEY_EXPLAIN_WORDS = ("删", "已删", "别名", "退役", "收敛", "历史")
+# 判定 ④ 的两个条件（代码文件注释行）：行首注释符 + 行内出现「可执行」线索之一
+RETIRED_KEY_COMMENT_PREFIXES = ("//", "#", "--")
+RETIRED_KEY_EXEC_HINTS = ("--set", "just ")
+# 扫描面 = `fs.doc_pointer_files()`（含 docs 与代码注释，已排除 tools/checks/ 自身）再减下列：
+# - `docs/archive/` = **冻结的历史记录**（头部状态行写「历史（归档 …）」，§1.5 判据）。那里的配方是
+#   「当时为真」的实测凭据，回改等于篡改记录（同 §1.7 排除 `qa/log/` 的理由：追加式台账不回改）；
+#   本规则只作用于**会被复制粘贴的现行配方**——两条动机（`mdi_plan` / `phase15_plan`）都是现行文档。
+#   实测（本机，落地当天）：不排除时命中 3 条，全部在 archive 的两个 ``` 块内（两条 cpp 设计草图
+#   注释 + 一条 bash 里的 `cat … # … llm_shot×3` 尾注），无一是今天能跑的配方。
+RETIRED_KEY_EXCLUDE_DIRS = ("docs/archive/",)
+# 规则全景文档必须原样写出被禁形态才讲得清判据（同 `DOC_POINTER_EXAMPLE_FILES` 的理由）
+RETIRED_KEY_EXAMPLE_FILES = ("docs/风格检查规则.md",)
 
 # 现代 C++ 零违规回归护栏：(正则, 提示)——剥注释后按行匹配（rules_text.modern_cpp_checks）
 MODERN_BANNED = [

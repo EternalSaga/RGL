@@ -246,7 +246,7 @@ Phase 3 接入（`texture_pool.cppm` + `shader.cppm` 3 条目映射 + sampler he
 | 1280×720 | 1024 | ✓ 83.3% |
 | 1280×720 | 256×512（真实） | ✓ 正常 |
 
-**KWin 干扰（已解耦）**：隐藏窗 swapchain extent 协商**不稳定**（同配置运行间漂移：有时 clamp 到 1920×1080，1:1 尺寸有时照给）——`llm_debug.cppm` 目标尺寸改用**配置的窗口尺寸**（`cfg.width/height`）而非 swapchain extent，截图尺寸确定；分离实验（LLM_TARGET env，已回退）证明**离屏渲染目标尺寸是判别变量、swapchain extent 不是**（窗口 4096 + 目标 1280 黑；窗口 1280 + 目标 4096 正常）。
+**KWin 干扰（已解耦）**：隐藏窗 swapchain extent 协商**不稳定**（同配置运行间漂移：有时 clamp 到 1920×1080，1:1 尺寸有时照给）——llm_debug.cppm 目标尺寸改用**配置的窗口尺寸**（`cfg.width/height`）而非 swapchain extent，截图尺寸确定；分离实验（LLM_TARGET env，已回退）证明**离屏渲染目标尺寸是判别变量、swapchain extent 不是**（窗口 4096 + 目标 1280 黑；窗口 1280 + 目标 4096 正常）。
 
 ### 10.5 lldb 方法（可复用）
 

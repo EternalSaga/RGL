@@ -125,8 +125,8 @@
 
 - **是什么**：统一设备故障上报（取代 `VK_EXT_device_fault`）。`vkGetDeviceFaultReportsKHR`（**可任意时刻调用**、**支持 timeout 阻塞**、**可报未致 device-lost 的 masked fault**（`deviceFaultReportMasked` feature））。提供 fault 地址（GPU VA）解读 + vendor binary dump 分离。
 - **解决什么**：现有 `VK_EXT_device_fault` 要求 device 已 lost 才能查；**可恢复（masked）故障**（驱动隐藏、未上报 device-lost）无法诊断——这正是本项目 GPUVM fault 调试的盲区（fault 未 sticky 时应用无感）。
-- **与本项目关联**：本项目故障诊断史厚重（Aftermath 集成见 nvidia_compatibility_report.md；GPUVM TCP fault 排查见 archive/heap_texture_research.md §11）。本扩展把"masked fault"纳入可观测范围，对**三驱动（尤其 RADV 核显 + NVIDIA offload）的偶发故障**提供统一、可阻塞、带 GPU VA 的诊断通道，是 `llm_debug`/调试基建的自然延伸。
-- **集成点定位**：新 `device_fault.cppm`（探测 + 轮询/阻塞 + ring 缓存 + rllogger 周期上报）；`vkdevice.cppm` feature 链尾追加（**类成员**，pNext 不悬空）；可选挂到 `llm_debug` 或独立诊断开关。
+- **与本项目关联**：本项目故障诊断史厚重（Aftermath 集成见 nvidia_compatibility_report.md；GPUVM TCP fault 排查见 archive/heap_texture_research.md §11）。本扩展把"masked fault"纳入可观测范围，对**三驱动（尤其 RADV 核显 + NVIDIA offload）的偶发故障**提供统一、可阻塞、带 GPU VA 的诊断通道，是 `capture_sink`（RPC 截图落盘）/调试基建的自然延伸。
+- **集成点定位**：新 `device_fault.cppm`（探测 + 轮询/阻塞 + ring 缓存 + rllogger 周期上报）；`vkdevice.cppm` feature 链尾追加（**类成员**，pNext 不悬空）；可选挂到 RPC 调试通道或独立诊断开关。
 - **工作量/风险**：中（新模块 + 探测链 + 阻塞线程或轮询点）。风险低——纯诊断旁路，不进渲染关键路径；不支持 = no-op。
 - **驱动支持**：ratified（2026-03 新，较年轻）；三家驱动实际 masked-fault 上报能力需实测，VVL 覆盖可能薄。
 - **建议**：**近期评估**（诊断基建）。与 present_timing 同为"测量/诊断"类，可合并为一个"可观测性"批次推进。
@@ -252,10 +252,10 @@
 - **工作量/风险**：中。**关键风险**：CPU 侧 swizzle 可能比 GPU 双拷贝慢（optimal tiling 非线性），proposal 明确"建议实测，非普遍推荐全走本扩展"。sRGB/线性格式 + 驱动支持需验证。
 - **建议**：**近期评估（纹理上传优化）**。对 4K/大纹理上传路径 A/B 实测（host_image_copy vs staging+blit），`optimalDeviceAccess=TRUE` 的格式优先切换；保留 staging 路径作回退。
 
-### 7.2 `VK_EXT_headless_surface`（R）— **中相关（llm_debug）**
+### 7.2 `VK_EXT_headless_surface`（R）— **中相关（离屏截图/调试基建）**
 
 - **是什么**：无窗口的 headless device/surface（`vkCreateHeadlessSurfaceEXT` 等），纯离屏渲染不需真实 surface。
-- **与本项目关联**：`llm_debug` 曾用 **`SDL_WINDOW_HIDDEN` 隐藏窗**做离屏重渲（2026-09-08 退役，截图改 drawFrame 帧内回读）。`VK_EXT_headless_surface` 已于 2026-09-02 落地（§12.1 Phase E，2026-09-08 转 `runtime.lua` headless 配置）——本节候选已实现，剩余价值 = **CI / agent 自主工作 / 无头环境**下 headless 路径的稳定性。
+- **与本项目关联**：早期的一次性截图模式曾用 **`SDL_WINDOW_HIDDEN` 隐藏窗**做离屏重渲（2026-09-08 退役，截图改 drawFrame 帧内回读；2026-11-06 该配置模式整体删除，统一走 RPC `/shot`）。`VK_EXT_headless_surface` 已于 2026-09-02 落地（§12.1 Phase E，2026-09-08 转 `runtime.lua` headless 配置）——本节候选已实现，剩余价值 = **CI / agent 自主工作 / 无头环境**下 headless 路径的稳定性。
 - **集成点定位**：（已实现）`vkinstance.cppm`（instance 扩展分支）+ `vkswapchain.cppm`（`vkCreateHeadlessSurfaceEXT` 分支）+ `main.cpp`（headless 不建窗）。
 - **工作量/风险**：低-中。风险：headless 格式/能力可能受限（经标准 `vkGetSurfaceFormatsKHR` 查询 headless surface 的可用格式，可能少于真实 surface）；驱动支持（RADV/anv/NVIDIA）。
 - **建议**：**已实现**（§12.1 Phase E）。
@@ -368,7 +368,7 @@
 | A | 可选 feature codegen：`features_config.json` `optional_features` 段 → `features_cppm.inja` 生成 `OptionalFeatureSupport`（`queryOptionalFeatures` 探测：扩展可用 **且** feature 字段置位）+ required-only `FeatureChain` | `features_config.json` / `tools/templates/features_cppm.inja` / `generated/features_generated.cppm` |
 | B | device 接线：optional feature 结构**不进** required `StructureChain`（FALSE 结构挂未启用扩展 = UB），改由 `createDevice` 按支持位**条件链接**到 `FeatureChainTail`（required 链尾） | `vkdevice.cppm` |
 | C | ~~zero_init~~（**已回退 2026-09-02**）：原实现 = VMA `vmaCreateDedicatedBuffer` 的 `pMemoryAllocateNext` 链 `VkMemoryAllocateFlagsInfo{ZERO_INITIALIZE_BIT}`，仅对 descriptor heap 启用。深挖发现 VMA 3.4 对 BDA 必撞（内部已加 `DEVICE_ADDRESS` flagsInfo）→ spec 违例 UB + VVL 噪声，且本 app 无收益 → **回退**（见 §12.3） | ~~`VmaBuffer.cppm` / `vkresources.cppm`~~ |
-| D | edS3：`extendedDynamicState3DepthClipEnable` 粒度 flag → `RenderState.depthClipEnable` + `applyDynamicState` 内 `setDepthClipEnableEXT`（能力门 `depthClipDynamic`） | `shader.cppm` / `vkrenderer.cppm`（原 `llm_debug.cppm` 同门路径随 2026-09-08 离屏重渲器退役删除） |
+| D | edS3：`extendedDynamicState3DepthClipEnable` 粒度 flag → `RenderState.depthClipEnable` + `applyDynamicState` 内 `setDepthClipEnableEXT`（能力门 `depthClipDynamic`） | `shader.cppm` / `vkrenderer.cppm`（同门的离屏重渲器路径随 2026-09-08 退役删除；今天的截图落盘出口 = `rgl/capture_sink.cppm`） |
 | E | headless：`configs/runtime.lua` `headless=true` 触发（2026-09-08 原 `RGL_HEADLESS`/`RGL_HEADLESS_SIZE` env 转配置），`headless_size={W,H}`（默认 1280×720）；instance 扩展用 `VK_KHR_surface`+`VK_EXT_headless_surface` 替代 SDL surface 扩展；`vkCreateHeadlessSurfaceEXT` 建虚拟 surface；脱离 SDL/compositor | `vkinstance.cppm` / `vkswapchain.cppm` / `main.cpp` |
 
 跨驱动降级：`queryOptionalFeatures` 探测（扩展可用 **且** feature 置位，缺一即 false）→ 不支持时整体 no-op，启动不破。headless 是独立启用路径（`runtime.lua` `headless` 配置），非降级。

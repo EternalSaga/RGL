@@ -53,7 +53,7 @@ BrokenProcessPool 兜底（worker 猝死不再 traceback 阻断 ninja）。
 
 - 新模块 `rgl/image_codec.cppm`（+`_impl`）：`DecodedImage` 值类型（width/height/通道/字节）隔离第三方；
   `decodePng`/`decodeJpeg`（gil）、`decodeHdr`（FreeImage，保留 float；注意 FreeImage 行序 bottom-up 需翻转）。
-- 替换点：`texture_pool.cppm`（stb 解码→gil）、`llm_debug_impl.cppm`（`stbi_write_png`→gil png save）；
+- 替换点：`texture_pool.cppm`（stb 解码→gil）、llm_debug_impl.cppm（`stbi_write_png`→gil png save）；
   核查 `tinygltf_impl.cpp` 的 TINYGLTF_STB 关系后处置（tinygltf 内嵌 stb 则自包含，与本项无关）。
 - `vcpkg.json`：+libpng +libjpeg-turbo +zlib +freeimage，−stb；根 CMake link 对应调整。
 - 验收（关键）：glb 内嵌 395 张 PNG **stb vs gil 解码像素级逐字节对比**（同会话双构建；PNG 解码确定性 → 应精确相等）；

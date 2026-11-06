@@ -833,8 +833,8 @@ rlbase) = **★1-a1ii 那两件"错了不报错、只是图像静默错"的事�
 
 ### 11.1 先立一条被忽略的事实：G-buffer 各通道的**精确性不同**
 
-`dump_gbuf=N`（N = `kGBufferAttachments` 下标）与 `attachment=object_id` 的落盘路径
-（`llm_debug_impl.cppm::toRgba8` 逐 case 实测）：
+`gbuf=N`（N = `kGBufferAttachments` 下标）与 `attachment=object_id` 的落盘路径
+（`capture_sink_impl.cppm::toRgba8` 逐 case 实测）：
 
 | 源 | RT 格式 | 落盘处理 | 精确性 | 能当什么判据 |
 |---|---|---|---|---|
@@ -904,12 +904,12 @@ U = area( erode( M, 圆盘半径 r ) )              默认 r = 2
 | A6 | `just test` / `test-all` / `checks` 全绿 | — | 常规 |
 
 **A2 的采集流程（2026-10-12 已在 ★1-a1i 构建上演练通过，直接照抄）**：
-逐通道各跑一次（`dump_gbuf` 档下引擎忽略 `llm_shot.file`，出图名写死 `screenshots/gbuffer_N.png`）：
+逐通道各跑一次（gbuf 直读档下引擎忽略请求里的 `file`，出图名写死 `screenshots/gbuffer_N.png`）：
 
 ```bash
 for ch in 0 3; do
-  python3 tools/smoke.py shot --name g${ch}_off --aa off --set diagnostics:dump_gbuf=$ch
-  python3 tools/smoke.py shot --name g${ch}_on  --aa off --set meshlet.assets=true --set diagnostics:dump_gbuf=$ch
+  python3 tools/smoke.py shot --name g${ch}_off --aa off --gbuf $ch
+  python3 tools/smoke.py shot --name g${ch}_on  --aa off --set meshlet.assets=true --gbuf $ch
   # 各自把 build/rgl/screenshots/gbuffer_$ch.png 存到不同目录再比（同名的两次跑会互相覆盖）
 done
 ```
@@ -1273,8 +1273,10 @@ primitive 不接管，与我从 glb 独立算出的 **61** 逐位吻合；gated 
    （右端是**全局 nil**）⟹ 静默回落默认档。字符串值必须 `--set 'diagnostics:cull_replay="gpu_sync"'`。
    我自己先踩了，导致三条"非默认档"跑其实全是默认档。**`meshlet.coplanar` 有 fail-fast，
    `diagnostics.cull_replay` 没有**——判据关键的键都该 fail-fast（挂号）。
-2. **`smoke.py:gbuf_channel()` 对 `dump_gbuf=0` 返回 None**（`n if n > 0 else None`），
+2. **`smoke.py` 的 gbuf 通道解析曾对 `dump_gbuf=0` 返回 None**（`n if n > 0 else None`），
    而引擎 0..4 都是合法通道 ⟹ ch0 采集每次报"没拿到截图"。子 agent 发现并绕过，已修。
+   ⚠ 截图通路收敛（2026-11-06）后该键与旧辅助函数已整体删除，今天的入口是具名旗标
+   `--gbuf N`（0 合法）→ `POST /shot {"gbuf": N}`；本条留作"0 是合法值"这条判据的历史出处。
 
 ## 17. ★1-a2 逐簇剔除：定价实测与设计定案（2026-12 拍板）
 
@@ -2175,13 +2177,13 @@ decorations with Task and Mesh shader stages"）；`maxDrawIndirectCount = 42949
    （ANV=1024、RADV 宽松，故此前两机从未现形）⟹ `vkCreateShadersEXT` 被 VVL 点名
    VUID-RuntimeSpirv-MeshEXT-07295/07298 **真超规**，调用照进 ICD 后在 `libnvidia-gpucomp.so` 内
    SIGSEGV（驱动对非法入参未干净失败，行为未定义归它，超规归我们）。窗口模式（KWin wayland 隐藏窗
-   llm_debug，实测建窗与设备创建全通过）与 headless 一样死在建 shader 那一步——**崩点在任何 draw 之前**。
+   + 当时的一次性截图配置，实测建窗与设备创建全通过）与 headless 一样死在建 shader 那一步——**崩点在任何 draw 之前**。
 
 **连带定案两笔**：
 
 - **`VK_EXT_headless_surface` NVIDIA ICD 不提供**（NV-only `VK_DRIVER_FILES` 下 createInstance 直接
   ExtensionNotPresent；3-ICD 清单里那条来自 Mesa）⟹ **5090 上离屏冒烟不可用，验证只能上屏**
-  （WAYLAND_DISPLAY=wayland-0 的隐藏窗 llm_debug 路实测可起跑）；test-gpu 则靠多 ICD 并集过 instance、
+  （WAYLAND_DISPLAY=wayland-0 的隐藏窗 + 当时的一次性截图路实测可起跑）；test-gpu 则靠多 ICD 并集过 instance、
   评分器仍选 5090（score=1024810）。
 - **NV 的 DGC `graphicsIndirect=true`**（三机唯一，RADV/ANV 均 false）⟹ ★M-2 execute 路的前提成立，
   但被本节的 256 线程墙压在后面。

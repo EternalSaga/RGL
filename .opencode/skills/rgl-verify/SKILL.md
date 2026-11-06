@@ -1,6 +1,6 @@
 ---
 name: rgl-verify
-description: 运行 RGL 程序做 headless 冒烟、llm_debug 截图多模态读图、BIT-IDENTICAL 截图回归比对、imgqa 区域归因判据。触发词：运行、冒烟、just smoke、just shot、截图、验证渲染、回归、headless、llm_debug、RGL_CONFIG_DIR、配置副本、认设备/哪台机器、dump_gbuf、图像判据、归属/可见性/影响域、闭式解预测、黑面/没画还是没着色。也适用于排查 "Log config file not found" 等启动问题。
+description: 运行 RGL 程序做 headless 冒烟、RPC `/shot` 截图多模态读图、BIT-IDENTICAL 截图回归比对、imgqa 区域归因判据。触发词：运行、冒烟、just smoke、just shot、截图、验证渲染、回归、headless、RPC、/shot、--gbuf、RGL_CONFIG_DIR、配置副本、认设备/哪台机器、G-buffer 直读、图像判据、归属/可见性/影响域、闭式解预测、黑面/没画还是没着色。也适用于排查 "Log config file not found" 等启动问题。
 ---
 
 # RGL 运行验证（冒烟 / 截图 / 回归）
@@ -10,7 +10,8 @@ description: 运行 RGL 程序做 headless 冒烟、llm_debug 截图多模态读
 - **CWD 必须是 `build/rgl/`**：按相对路径读 `configs/` 与 `generated_shaders/*.spv`，
   其他目录启动报 "Log config file not found"
 - **运行模式全配置化，字段清单去读 `configs/*.lua` 本体**（逐字段带注释，是唯一真相源）：
-  `runtime.lua`（headless/尺寸/llm_shot）、`diagnostics.lua`（各类诊断门，全可选默认关）、
+  `runtime.lua`（headless / 尺寸 `headless_size` / `render_scale` / `aa` 三态）、`diagnostics.lua`（各类
+  诊断门，全可选默认关；出图用的 `rpc` + `rpc_port` 也在这——**截图没有配置键**）、
   `render_graph.lua`（**空表 = 内建 deferred 图；出现 `attachments`/`passes` 任一键 = 自定义图**；
   顶层 `variant` 键与 `RgGraphVariant` 枚举已删，写它 = 启动报错）、
   `camera.lua`（机位，含帧驱动 `frame_yaw`）、
@@ -25,6 +26,7 @@ description: 运行 RGL 程序做 headless 冒烟、llm_debug 截图多模态读
 just smoke                                # headless 出一帧，报 errors/warnings + 设备现场
 just smoke --aa taa                       # 换抗锯齿档（off|taa|fsr）；--ssr / --sync 同族
 just shot --name foo --size 1600x900      # 截图 → build/rgl/screenshots/foo.png（读它）
+just shot --name gbuf3 --gbuf 3           # G-buffer 通道直读 → screenshots/gbuffer_3.png
 just smoke --from-build                   # 配置基准 = build 副本现场（默认 = 仓库 configs/）
 just smoke --set 'diagnostics:picking=true'      # 任意配置键注入（可重复）
 just smoke --set 'shadow:mode="pcss"'            # 字符串值**必须带引号**
@@ -40,11 +42,17 @@ runtime.lua；② 原值是字符串的键给裸值会被拒（写进 lua 成了
 只覆盖配置目录，资产仍按 CWD 相对）——**不改任何配置副本，因此没有"跑完要复原"的状态**。
 旧做法（手改 build 副本再 `cp` 回来）已废弃：忘复原是静默的。
 
+🔴 **出图没有配置键**：配置驱动的「一次性自截自退」模式已整条删除（结案记录 =
+`docs/截图通路收敛_plan.md`），出图只有 RPC `POST /shot` 一条路——`just smoke` / `just shot` /
+`tools/regress.py` 都是它的客户端。旧文档里凡是提那个模式的名字，一律读成「RPC `/shot` 截图」。
+
 需要工具表达不了的配置（相机机位、场景构成）：改**仓库** `configs/` 后 `just build` 再跑。
 
-- **凡"截 UI"验收必须外部截图**：`llm_debug` 截图发生在 `frameEndHook`（imgui 绘制）**之前**
-  → 天生不含 UI（既有事实，非回归）；imgui 面板视觉验收走窗口模式 + 外部截图工具
-- 诊断直读 G-buffer 通道 = `diagnostics.lua` 的 `dump_gbuf`
+- **凡"截 UI"验收必须外部截图**：`/shot` 的帧内回读录在 `frameEndHook`（imgui 绘制）**之前**
+  → 天生不含 UI（既有事实，非回归；机制 = drawFrame 内 present 前录回读拷贝，见 `rgl/capture_sink.cppm`）；
+  imgui 面板视觉验收走窗口模式 + 外部截图工具
+- 诊断直读 G-buffer 通道 = `just shot --gbuf N`（N = 通道号，0 = albedo）⟶ 引擎侧就是
+  `POST /shot {"gbuf": N}`；该档出图名写死 `screenshots/gbuffer_N.png`、尺寸基准换成**渲染网格**
 
 ## 截图回归方法学
 

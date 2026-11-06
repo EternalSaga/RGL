@@ -46,7 +46,11 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     JARGON_SCAN_FILES, JARGON_SCAN_SUFFIXES, JARGON_TABLE_HEAD,
                     JARGON_UPDATE_CMD,
                     MODERN_BANNED,
-                    NEW_DELETE_EXEMPT, RETIRED_DOC_NAMES, ROOT,
+                    NEW_DELETE_EXEMPT,
+                    RETIRED_CONFIG_KEYS, RETIRED_DOC_NAMES,
+                    RETIRED_KEY_CMD_PREFIXES, RETIRED_KEY_COMMENT_PREFIXES,
+                    RETIRED_KEY_EXAMPLE_FILES, RETIRED_KEY_EXCLUDE_DIRS,
+                    RETIRED_KEY_EXPLAIN_WORDS, RETIRED_KEY_EXEC_HINTS, ROOT,
                     RG_ENUM_VOCAB_ENUMS, RG_ENUM_VOCAB_SOURCE_FILE,
                     RG_ENUM_VOCAB_TABLE_FILE,
                     STL_GMF_EXCEPTIONS,
@@ -1213,6 +1217,175 @@ def agents_index_status_checks() -> list[Warning]:
                 "「其他文档」条目写状态摘要（" + "、".join(hits) + "）——状态只住文档头部，"
                 "本节只写「什么时候该读它」与「读哪一节省钱」；文档一推进这条就静默变错"
                 "（写法 → skill rgl-doc-placement）"))
+    return warnings
+
+
+# ─── 已退役配置键的「可执行配方」对账（§1.10）─────────────────────────────────
+
+# 围栏定界行（``` 或 ~~~，允许缩进）。定界行本身**不算**块内。
+_FENCE_RX = re.compile(r"^\s*(?:```|~~~)")
+# 反引号片段（单行、上限 200 字符——判定 ③ 的片段是一条完整命令，比 §1.7 的 120 要宽）
+_RETIRED_BACKTICK_RX = re.compile(r"`([^`\n]{1,200})`")
+
+# 最近一次对账的覆盖面读数（取向同 §7 / §10：「没数」与「数出 0 条」必须一眼可分）
+SCAN_RETIRED_KEY: dict[str, int] = {}
+
+# 现代入口（消息里给的是**今天真能跑**的形态：`--gbuf` 见 tools/smoke.py，`/shot` 族见
+# rgl/capture_sink.cppm；旧键的运行时响声 = tools/smoke.py::patch_lua 的「键命中 ≠ 1 即 FAIL」）
+_RETIRED_KEY_MODERN = ("G-buffer 直读 = `--gbuf N`（→ `POST /shot {\"gbuf\": N}`），"
+                       "截图 = RPC `/shot` / `/shotburst`（模块 `capture_sink`）")
+
+
+def retired_config_key_readout() -> str:
+    """最近一次退役键配方对账的覆盖面读数；没跑过 = 空串（调用方据此判规则有没有跑）。"""
+    if not SCAN_RETIRED_KEY:
+        return ""
+    return " / ".join(f"{k} {v}" for k, v in SCAN_RETIRED_KEY.items())
+
+
+def _retired_key_hits(text: str, *, markdown: bool) -> list[tuple[int, str]]:
+    """一段文本 → [(行号, 命中形态)]。**纯函数**（不碰磁盘，合成夹具直接喂它）。
+
+    只判四种「抄下来就能执行」的形态（① 围栏代码块 ② 围栏外行首命令 ③ 反引号里的 `--set `
+    参数 ④ 代码注释里的命令），**散文与表格历史一律不判**：那些句子是「当年跑过什么」的记录，
+    把它们判红只会逼人删掉实测凭据、或放宽判据——两者都比漏报贵。判据全文 → §1.10。
+    """
+    out: list[tuple[int, str]] = []
+    in_fence = False
+    for n, raw in enumerate(text.splitlines(), 1):
+        stripped = raw.strip()
+        if markdown and _FENCE_RX.match(raw):
+            in_fence = not in_fence
+            continue
+        toks = [t for t in RETIRED_CONFIG_KEYS if t in raw]
+        if not toks:
+            continue
+        if markdown:
+            if in_fence:
+                out.append((n, "围栏代码块内"))
+                continue
+            if stripped.startswith(RETIRED_KEY_CMD_PREFIXES):
+                out.append((n, "行首命令"))
+                continue
+            # ③ 只在「这行不是在解释删除」时才判——见 config.RETIRED_KEY_EXPLAIN_WORDS
+            if any(w in raw for w in RETIRED_KEY_EXPLAIN_WORDS):
+                continue
+            for m in _RETIRED_BACKTICK_RX.finditer(raw):
+                frag = m.group(1).strip()
+                if frag.startswith("--set ") and any(t in frag for t in toks):
+                    out.append((n, "反引号里的 `--set ` 参数"))
+                    break
+        elif (stripped.startswith(RETIRED_KEY_COMMENT_PREFIXES)
+              and any(h in raw for h in RETIRED_KEY_EXEC_HINTS)):
+            out.append((n, "代码注释里的命令"))
+    return out
+
+
+# 合成夹具（判据的判据）：四条各钉一种形态，**连命中形态一起断言**——只断条数的话，围栏状态机
+# 坏掉时夹具 ① 会改由「行首命令」命中而照样通过，规则本体已死而自检全绿。
+_RETIRED_KEY_FIXTURES: tuple[tuple[str, bool, list[tuple[int, str]]], ...] = (
+    ("```bash\npython3 tools/smoke.py shot --set diagnostics:dump_gbuf=3\n```\n", True,
+     [(2, "围栏代码块内")]),
+    ("工具侧 `--set diagnostics:dump_gbuf=N` 那枚兼容别名一并删成 `--gbuf N`\n", True, []),
+    ("just shot --set llm_debug=true\n", True, [(1, "行首命令")]),
+    ("```bash\njust smoke --name base --aa off\n```\n", True, []),
+)
+
+
+def _retired_key_selftest() -> str | None:
+    """跑合成夹具 → 不符时返回一句人话（None = 全对）。"""
+    for i, (text, markdown, want) in enumerate(_RETIRED_KEY_FIXTURES, 1):
+        got = _retired_key_hits(text, markdown=markdown)
+        if got != want:
+            return (f"夹具 {i}（`{text.splitlines()[0][:56]}`）期望命中 {want}，"
+                    f"实得 {got}")
+    return None
+
+
+def _retired_key_files() -> tuple[list[str], str | None]:
+    """扫描面 = `doc_pointer_files()` 再减冻结/反例面 → (文件, 失效原因)。"""
+    files = doc_pointer_files()
+    if not files:
+        return [], "`fs.doc_pointer_files()` 返回 0 个文件（扫描面配置坏了？）"
+    kept = [r for r in files
+            if not r.startswith(RETIRED_KEY_EXCLUDE_DIRS)
+            and r not in RETIRED_KEY_EXAMPLE_FILES]
+    if not kept:
+        return [], (f"减掉排除面 {RETIRED_KEY_EXCLUDE_DIRS} 之后为空"
+                    "（排除面写宽了？）")
+    return kept, None
+
+
+def retired_config_key_checks() -> list[Warning]:
+    """文档/注释里的**可执行配方**不得还在用已删除的配置键（`config.RETIRED_CONFIG_KEYS`）。
+
+    **立论**：截图通路收敛删了 `llm_debug` / `llm_shot.*` / `diagnostics.dump_gbuf`，键没了，
+    抄键的配方还在。§1.7 只查「路径存不存在」，**不认识符号名** ⟹ 一条今天跑不通的 bash 配方
+    在全仓零警告下活着（实测抓到 `docs/mdi_plan.md` 的逐通道出图配方、`docs/phase15_plan.md`
+    的表格）。运行时确实有响声（`patch_lua` 的「键命中 ≠ 1 即 FAIL」护栏），但那响声发生在**跑的人**
+    机器上，而错配方在文档里等着下一个人抄——护栏的取向是「让错的东西编不过 > 让错的东西被看见」，
+    这条就是把「被看见」提前到写下的那一刻。
+
+    **只判四种可执行形态**（判定与豁免词 → `_retired_key_hits`；散文与表格历史**不判**的理由写在
+    那里，不重复一遍）：均 error 级，消息给出**现代入口**。
+
+    **判据的判据**：规则本体先跑四条合成夹具（围栏命中 / 收账散文放过 / 行首命令命中 / 干净块
+    放过），任一不符 ⟹ 直接返回一条 error 声明「本次未做任何对账」。理由：这条规则的失效形态是
+    **静默零命中**（状态机坏了就什么都判不出），而"零警告"正是它要保护的东西。
+
+    **失效必须出声**（同 §1.7 / §10 的纪律）：扫描面为空 / 一个围栏代码块都没有 / 某 md 的围栏
+    定界行是奇数（后半篇会被读成"全在代码块里"）⟹ error，绝不把"没数"读成"配方都新"。
+    """
+    SCAN_RETIRED_KEY.clear()  # 🔴 先清：早退路径若留着上一轮的数，读数会被读成「本轮扫过了」
+    bad = _retired_key_selftest()
+    if bad:
+        SCAN_RETIRED_KEY["文件"] = 0
+        return [Warning("tools/checks/rules_text.py", 1,
+            f"retired_config_key 规则自检失败：{bad}——规则本体已不可信，本次**未做任何对账**"
+            "（先修 `_retired_key_hits`，别把「零警告」读成「配方都还跑得通」）", "error")]
+
+    files, why_empty = _retired_key_files()
+    if why_empty:
+        SCAN_RETIRED_KEY["文件"] = 0
+        return [Warning("tools/checks/config.py", 1,
+            f"退役配置键配方对账（§1.10）**本次未做任何对账**：{why_empty}"
+            "——「零警告」不是「配方都还跑得通」", "error")]
+
+    warnings: list[Warning] = []
+    fences = 0
+    hits = 0
+    unreadable = 0
+    for rel in files:
+        src = read_text(Path(ROOT) / rel)
+        if src is None:
+            # 少扫一个文件不是「少一条警告」而是「覆盖面小了一格」——记进读数，别静默跳过
+            unreadable += 1
+            continue
+        markdown = rel.endswith(".md")
+        lines = src.splitlines()
+        if markdown:
+            marks = sum(1 for ln in lines if _FENCE_RX.match(ln))
+            fences += marks // 2
+            if marks % 2:  # 奇数 ⟹ 状态机从那条定界行起把后半篇全读成"块内"
+                warnings.append(Warning(rel, 1,
+                    f"围栏定界行（``` / ~~~）共 {marks} 行 = 奇数，有一处没闭合——本规则会把"
+                    "它之后的整篇读成「在代码块里」，判定 ①②③ 在这个文件上不可信", "error"))
+        for line, kind in _retired_key_hits(src, markdown=markdown):
+            hits += 1
+            toks = "、".join(f"`{t}`" for t in RETIRED_CONFIG_KEYS
+                             if t in lines[line - 1])
+            warnings.append(Warning(rel, line,
+                f"{kind}还在用已删除的配置键 {toks}——这条配方今天跑不通。{_RETIRED_KEY_MODERN}。"
+                "旧键今天会被 `patch_lua` 的「键命中 0 次」拦下（响声会响），**但配方本身已经是错的**",
+                "error"))
+    SCAN_RETIRED_KEY.update({"文件": len(files),
+                             "反例豁免": len(RETIRED_KEY_EXAMPLE_FILES),
+                             "排除目录": len(RETIRED_KEY_EXCLUDE_DIRS),
+                             "围栏代码块": fences, "读不到": unreadable, "命中": hits})
+    if not fences:
+        warnings.append(Warning("tools/checks/rules_text.py", 1,
+            f"退役配置键配方对账（§1.10）**本次未做任何对账**：扫了 {len(files)} 个文件"
+            "却一个围栏代码块都没找到（_FENCE_RX 坏了？判定 ① 当时是瞎的）", "error"))
     return warnings
 
 

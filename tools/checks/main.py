@@ -86,6 +86,7 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         judgments_pointer_checks,
                         docs_status_checks, forbidden_vulkan_checks, rt_exemption_scope_checks,
                         rg_enum_vocab_checks, rg_enum_vocab_readout,
+                        retired_config_key_checks, retired_config_key_readout,
                         slang_load_bitcast_checks, meshlet_spec_checks,
                         modern_cpp_checks, text_checks, load_doc_pointer_baseline,
                         load_jargon_baseline, write_jargon_baseline,
@@ -369,6 +370,9 @@ def main() -> None:
                   f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件 → {path}")
         warnings.extend(doc_pointer_checks())
         warnings.extend(judgments_pointer_checks())
+        # 已退役配置键的「可执行配方」对账（§1.10）：§1.7 只认路径、不认符号名，删掉的配置键
+        # 会以「抄了就能跑的旧配方」形态留在文档里。判定与不判散文的理由 → rules_text 同名函数。
+        warnings.extend(retired_config_key_checks())
         warnings.extend(lib_layering_checks())
         warnings.extend(reflection_contract_checks())
         # ECS 规范护栏（债-14）：规范 2 调度器禁令 + 规范 5 组件纯度/定义位 + 规范 3 全局可变状态
@@ -500,6 +504,10 @@ def main() -> None:
         bp_readout = doc_pointer_readout()
         print("[style-check] 反引号指针对账: "
               + (bp_readout if bp_readout else "**本次未执行**（规则没跑到）"))
+        # 退役配置键配方的读数（§1.10）：「命中 0」与「扫了 0 个文件 / 0 个围栏」必须一眼可分
+        rk_readout = retired_config_key_readout()
+        print("[style-check] 退役键配方对账: "
+              + (rk_readout if rk_readout else "**本次未执行**（规则没跑到）"))
         # 覆盖量具的读数（债-15）：一行，不是全表。留这一行的理由 = 这工具若静默烂掉，
         # 下一次需要它的人拿到的是一张假表；有读数才有「它今天跑了、覆盖面多大」的凭据。
         cov_readout = coverage_readout()
