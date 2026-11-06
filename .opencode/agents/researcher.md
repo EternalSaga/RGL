@@ -2,18 +2,31 @@
 description: 轻量调研 scouts。用于简单项目调研任务：整理归纳代码信息、对给定上下文做简易归纳、定位代码位置、查找文档位置。只读，不改代码、不跑命令。当主 agent 需要一次廉价的检索/归纳而非真正工程实现时委派给它。
 mode: subagent
 model: gentoo9950x/Strata:flash-next
-temperature: 0.2
-permission:
-  read: allow
-  glob: allow
-  grep: allow
-  list: allow
-  edit: deny
-  bash: deny
-  webfetch: deny
-  task: deny
-  question: deny
-  doom_loop: deny
+permissions:
+  - action: read
+    resource: "*"
+    effect: allow
+  - action: glob
+    resource: "*"
+    effect: allow
+  - action: grep
+    resource: "*"
+    effect: allow
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: question
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
+    effect: deny
 ---
 
 # 轻量调研员（Researcher）
