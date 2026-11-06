@@ -81,6 +81,43 @@ namespace RGL {
 }
 
 /**
+ * `ao.mode` 两态字符串键解析（2026-11-06 AO 双通道重构；形态先例 = `applyAaKey`）。
+ *
+ * 缺键 / 缺块 = 保持默认 `ssao`（= 出厂态 = 四枚截图锚的构造性前提）。**未知值 = 返回错误消息
+ * 由调用方 fail-fast 并点名全部合法值**，不静默回落（`aa` / `meshlet.coplanar` 的既有纪律：
+ * 选路位被静默回落 = rtao 臂根本没跑而截图判据全绿 = 整批假绿）。
+ * 🔴 **没有** `"off"` 档，写了就是未知值：`ao.strength = 0` 是唯一的关法（逐位旁路，理由
+ * → `AoMode` 声明处「为什么没有 off 档」）。这里**不**判「rtao 而 rtgi.enabled=false」——
+ * 那是**蕴含关系**，判点在装配层（`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙在场）；
+ * 配置层看不见设备，两处各判一份 = 两个真相源（分工逐字同 `readRtaoBlock` 当年的那条）。
+ * @param root runtime.lua 顶层表
+ * @param cfg  写入目标（仅在键存在且合法时被写）
+ * @param path 仅用于错误消息（与 aa 同口径带配置文件路径）
+ * @param trace 键轨迹（缺键也记 = 解析器读过它，覆盖率护栏的输入）
+ * @return nullopt = 合法（含缺键）；有值 = 错误消息
+ */
+[[nodiscard]] static std::optional<std::string> applyAoModeKey(const sol::table& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("ao.mode");
+	sol::table ao = root["ao"];
+	if (!ao.valid() || !ao.is<sol::table>())
+		return std::nullopt;  // 缺块 = 默认档（ssao），四枚锚逐位不变
+	sol::optional<std::string> raw = ao["mode"];
+	if (!raw)
+		return std::nullopt;
+	if (*raw == "ssao")
+		cfg.aoMode = AoMode::ssao;
+	else if (*raw == "rtao")
+		cfg.aoMode = AoMode::rtao;
+	else
+		return fmt::format(
+			"runtime config ({}): ao.mode must be \"ssao\" or \"rtao\"（关 AO 用 ao.strength = 0，"
+			"本键没有 \"off\" 档）, got \"{}\"",
+			path, *raw);
+	return std::nullopt;
+}
+
+/**
  * `meshlet.coplanar` 三态字符串键解析（★0.5-b2 共面双臂；形态先例 = `applyAaKey`）。
  *
  * 缺键 = 保持默认 `off`（= 不碰动态状态 = 门关/off 动态状态序列逐 bit 不变，A1 构造性
@@ -391,6 +428,9 @@ namespace RGL {
 export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const sol::table& root,
 	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
 	if (auto err = applyAaKey(root, cfg, path, trace))
+		return err;
+	// AO 通道选路（ao.mode 两态，2026-11-06 双通道重构；与 aa 同为「选路位」，同一条 fail-fast 契约）
+	if (auto err = applyAoModeKey(root, cfg, path, trace))
 		return err;
 	return readMeshletBlock(root, cfg, path, trace);  // ★0-b1 簇路径资源门（非总门，语义 → readMeshletBlock 头注）+ ★0.5-b2 coplanar 三态键
 }

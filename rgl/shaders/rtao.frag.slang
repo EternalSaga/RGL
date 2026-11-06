@@ -1,14 +1,20 @@
-// rtao.frag.slang —— **光线追踪 AO**（门 `rtao.enabled`，默认关）：`ao` 全屏 pass 的第二个
-// fragment 变体，与 `ao.frag`（SSAO）写同一张 R8 可见度附件、被同一批消费者乘 `ao.strength`。
+// rtao.frag.slang —— **光线追踪 AO**（configs/runtime.lua `ao.mode = "rtao"`，默认选 "ssao"）：
+// 与 `ao.frag`（SSAO）**互斥的另一条完整通道**，写同一张 R8 可见度附件（附件名仍是 `ao`），
+// 但施加点不同：本通道乘 **GI 间接漫反射**，SSAO 那条乘 IBL 漫反射。
 //
-// ## 为什么是「变体」而不是新 pass
+// ## 为什么是「另一条通道」而不是「`ao` pass 的第二个 frag 变体」
 //
-// `ao` 是 `drawLight` / `state="ao"` 的全屏 pass（`render_graph_builtin.cppm`），输出 `kAoName`
-// （r8_unorm）。消费者面（`light.frag::aoTexLight` / `tonemap` / `taa` / `ao_apply`）吃的只是
-// 一张「1 = 通透」的可见度图，**不知道也不该知道**它是屏幕空间采样还是射线算出来的。所以换算法
-// = 换 SPV，图、附件规格、施加点、`ao.strength` 语义全部原样。选路在装配期（`addAoEntry` 按门
-// 选 spec），不是运行期分支——运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训原文在
-// `light.frag.slang` 的 IZB_CONSUME 注释；门关必须连本文件的 SPV 都不进管线（四枚截图锚的前提）。
+// 上一刀（`b7249fa`）做的是后者，实测出**债-184**：出厂 `rtgi.enabled=true` 时 `light.frag`
+// 把 IBL 漫反射**整项置 0**（天空已进 GI，不置 0 就双计），而"同 pass 变体"的施加点就是那一项
+// ⟹ AO 在出厂路径上对成片**完全无效**（`ao.strength` 0↔1 两张截图逐位相同 = 实测）。
+// 根因不是施加点选错，是**两条通道的施加点本来就不同**却共用一枚 pass 身份：装配层看不出
+// 「现在跑的是哪条」，配置面（`ao.in_lighting` × `rtao.enabled`）能写出四种组合、其中两种
+// 静默无效。改成一枚枚举 + 一枚 state 之后：pass 身份、管线条目、SPV、施加点四者同生同死。
+//
+// 选路在**装配期**（`assembleHdrAoChain` 按图事实选 `addAoEntry` 还是 `addRtaoEntry`），不是
+// 运行期分支——运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训原文在
+// `light.frag.slang` 的 IZB_CONSUME 注释；ssao 档必须连本文件的 SPV 都不进管线（四枚截图锚
+// 的构造性保证）。
 //
 // ## 与 SSAO 的语义差别（读 A/B 图之前先看这段）
 //
@@ -22,7 +28,7 @@
 //   ⚠ 为什么不能写「0.5 米」：交付场景**不在真实米制下**（世界半径实测 1.176，1 单位 ≈ 30 m），
 //   写死 0.5「米」= 场景半径的 43% ⟹ 整幅压黑。实测数字与锚点选择的全部理由在下面常量处。
 // · **无时域、无去噪**：4 条射线逐像素二值命中 ⟹ 可见度只有 5 个台阶（0/.25/.5/.75/1）。这是
-//   本刀的**已知代价**，不是 bug；加射线数或改距离加权累加是下一步。
+//   本通道的**已知代价**，不是 bug；加射线数或改距离加权累加是下一步。
 //
 // ## 确定性（判据前提，逐字同 rtgi_trace）
 //
@@ -30,7 +36,7 @@
 // 帧号** ⟹ 同输入逐位同，且逐帧同图（比 rtgi_trace 更强一档：那边按 frameIndex 取序列第 f 个点，
 // 因为它的噪声要交给时域累积收；本 pass 没有时域，静态噪声图反而更好判）。
 //
-// ## 绑定面（避让 `scene.slang` 的 22 起整段号）
+// ## 绑定面（避让 `scene.slang` 的 22 起整号段）
 //
 //   4 = depth（eD32Sfloat 的 eDepth aspect，`Sample` + point sampler）
 //   5 = point sampler（深度图不可过滤，与 SSAO 共用 `SamplerLibrary::ensurePointSampler` 那枚）
@@ -43,9 +49,10 @@
 //       binding 31 的堆槽，SPV 不声明时由批 M 过滤自动裁掉（本文件声明了它，故真占一条）。
 //       ⚠ 借的是 SSR 那**颗球**，不是 SSR 的任何调参系数（`ssr` 块的旋钮一个都不读）。
 //
-// 🔴 6 号是本刀对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，门开时要多一条
+// 🔴 6 号是本通道对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，rtao 通道要多一条
 // `gbuffer_normal` 的 sampleRead（否则采样一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报错）。
-// 那条输入由 `decorateRtaoAoInput` 在**门开时**追加，门关 = 图逐位不变。
+// 那条输入连同 pass 的 name/state 改成 "rtao" 由 `applyRtaoChannel` 在**选了本通道时**做，
+// ssao 档 = 根本不跑 = 图逐位不变。
 
 import scene;  // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
                 // + readAoStrength（施加强度，0 = 逐位旁路）+ readSsrParams().x（尺度锚点，binding 31）

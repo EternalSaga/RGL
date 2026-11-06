@@ -194,10 +194,8 @@ return {
     -- bistro 的逐像素直接辐照度 GT（头注 → runtime.lua）。
     ao = {
         strength = 0.0,
-        -- SSAO 施加点（2026-11-01 **翻默认为 true**）：只乘 IBL 漫反射（直接光/GI/镜面
-        -- 不被压），AO pass 排在 light 之前。false = 旧形态（整图后乘，含直接光），留作
-        -- A/B 对照臂。物理理由与 GT 口径 → docs/rtgi_gt_参考路径追踪.md §3.2 / §3.3。
-        in_lighting = true,
+        -- 🔴 2026-11-06：施加点键 `ao.in_lighting` 已删（AO 双通道重构）。施加点随通道走，
+        -- 键在 runtime.lua `ao.mode`（出厂 "ssao" = 只乘 IBL 漫反射，AO pass 排在 light 之前）。
     },
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」

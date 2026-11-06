@@ -47,6 +47,14 @@ import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 ligh
 #define MATERIAL_CLASS 0.0
 #endif
 
+// AO 可见度（binding 46，与 light.frag **同名同槽**；两条 AO 通道共用的那张 R8 附件，1 = 通透）。
+// 本文件只在 `ao.mode = "rtao"` 档读它（乘在 GI 项上），ssao 档恒乘 1.0 —— 但**声明恒在**：
+// VVL 看的是 SPV 静态声明（声明了未绑 = 启动期 VUID-11292），不看运行期分支，故装配层无条件
+// 给 binding 46 的 mapping（`addModelEntry`），与 36..45 / 48..52 同一条纪律。
+// 🔴 图侧前提：透明段必须声明对 `ao` 附件的 sampleRead 输入（`render_graph_builtin` 的
+// deferredRenderGraphDesc），否则编译器不为它生成 → SHADER_READ_ONLY 的布局转换。
+[[vk::binding(46, 0)]] Texture2D<float> aoTexLight;
+
 [shader("fragment")]
 float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     float4 svPosition : SV_Position) : SV_Target
@@ -95,21 +103,34 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     SceneLight shared = readSceneLight();   // 共享项：eyePos@12、ambient@36
     float3 V = normalize(shared.eyePos - P);
     EnvParams env = readEnvParams();        // @48 intensity / @52 mipRange
-    // 透明像素不消费屏幕空间 AO（SSAO 的深度核只认识不透明几何；透明段也不在 AO pass
-    // 的深度里）⟹ aoVisibility 恒 1.0。AO 仍由 tonemap/taa 按下游的整图路径施加。
     // RTGI 网格与不透明段**同一口径**（docs/rtgi_gt_参考路径追踪.md §3.3）：GI 可消费时
     //（`rtgiGridReady()` = 烘焙成功且设备支持 RGBA32F 线性过滤），烘焙含天空 ⟹ 全局 IBL
     // 漫反射**整项移除**（`diffuseWeight = 0`），改由 `rtgiDiffuse` 这一条间接项记账，否则
     // 天空被双计。算式本体在 rtgi.slang，与 light.frag 同一份（本文件不抄第二份）；
     // GI 门关 ⟹ 权重 1.0 且 GI 项恰为 +0（IEEE 精确）⟹ 透明段逐位不变。
     const bool giConsumed = rtgiGridReady();
+    // 🔴 2026-11-06：AO 施加点与 light.frag **同一条选路**（`readAoMode`），但透明段只消费
+    // GI 那一项 —— 理由：透明像素不消费屏幕空间 AO（SSAO 的深度核只认识不透明几何，透明段也
+    // 不在 AO pass 的深度里），而 rtao 那一条通道打的是**世界几何**（TLAS），透明表面背后的
+    // 遮挡它一样看得见 ⟹ 两档里「AO 乘 GI」这一支对透明段同样成立；「AO 乘 IBL 漫反射」那一支
+    // 不成立，所以 `shadeAmbient` 的 ao 参数**恒 1.0**（与改前逐字相同）。
+    // ssao 档 `aoOnGi` 恰为 1.0（IEEE 精确）⟹ 透明段逐位不变（四枚截图锚的前提）。
+    // 强度口径与 light.frag 逐字同：`lerp(1, ao, ao.strength)`（strength 不在贴图里）。
+    // 🔴 取纹素用 `Load(像素)` 而不是 `Sample(uv)`，两个理由：① 本 pass 画的是**真实几何**，
+    // 手上只有 SV_Position 而没有屏幕 uv（要 uv 就得把渲染分辨率喂进来 —— 本项目的
+    // 「免 resolution」纪律，见 ao.frag 的 fwidth(uv) 那段）；② AO 附件与渲染网格 1:1，
+    // light.frag 那次 `SampleLevel(…, 0.0)` 采的就是像素中心 ⟹ `Load` 与它**逐位同值**，
+    // 还省掉一条 sampler 绑定。先例 = 本文件同族的 `directGtTex.Load(int3(px, 0))`（light.frag）。
+    const float aoOnGi = (readAoMode() > 1.5)
+        ? lerp(1.0, aoTexLight.Load(int3(int2(svPosition.xy), 0)).r, readAoStrength())
+        : 1.0;
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
         isVeg, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
     // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
     // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
     // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把
     // 半分辨率 `rtgi_signal` 折回全分辨率。门关路径不读 ⟹ 逐位不变。
-    color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy);
+    color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

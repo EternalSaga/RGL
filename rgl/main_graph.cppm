@@ -193,32 +193,33 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, bool rtgiRealtime) {
 }
 
 /**
- * 门 `rtao.enabled`（ray-traced AO）的图装饰包装：给**既有的** `ao` pass 追加一条
+ * `ao.mode = "rtao"`（ray-traced AO 通道）的图装饰包装：把**既有的** `ao` pass 换成 rtao 通道
+ * ——重命名 pass/state 成 `"rtao"`（= 执行器据此查到 `rtao` 管线条目）+ 追加一条
  * `gbuffer_normal` 的 sampleRead 输入。
  *
- * 关（默认）= 不调 `decorateRtaoAoInput` = 图逐位不变（四枚截图锚的前提，**结构性**旁路）。
- * 🔴 开而装饰器返回 false = **拒启动**（`decorationRefused`），与 picking / highlight / ssr /
+ * ssao 档（默认）= 不调 `applyRtaoChannel` = 图逐位不变（四枚截图锚的前提，**结构性**旁路）。
+ * 🔴 rtao 档而装饰器返回 false = **拒启动**（`decorationRefused`），与 picking / highlight / ssr /
  * velocity / taa / ao_apply / rtgi_trace 同纪律（债-129 S3-C）：装饰器返回 false 的图
- * `compileRenderGraph` **照样编得过**（少一条输入边不是布局错误），warn + 继续跑 = 配了 RTAO
+ * `compileRenderGraph` **照样编得过**（少一条输入边不是布局错误），warn + 继续跑 = 配了 rtao
  * 而 shader 采一张从未转布局的图（VVL 报布局不符）或压根没接上。
  *
  * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，判点在装配层
- * （`main:scene::rtaoTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
+ * （`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
  * `decorateRtgiTraceOrThrow`：装饰器只管图形态（它跑在 compile 之前，此刻连设备资源都还没领），
  * 而"烘焙在不在场"是装配事实。两处各自硬失败、各点名自己那一半。
  *
- * @return 是否真正装饰落图（false 只可能是「没请求」）
+ * @return 是否真正装饰落图（false 只可能是「没选 rtao 档」）
  */
-bool decorateRtaoOrThrow(RgGraphDesc& desc, bool rtaoEnabled) {
-	if (!rtaoEnabled)
+bool decorateRtaoOrThrow(RgGraphDesc& desc, AoMode aoMode) {
+	if (aoMode != AoMode::rtao)
 		return false;
-	if (decorateRtaoAoInput(desc))
+	if (applyRtaoChannel(desc))
 		return true;
-	throw decorationRefused("rtao.enabled = true", "decorateRtaoAoInput 两条判据之一未过：① 图里没有 state=\"ao\" 的 "
-		"pass（RTAO 换的是那条 pass 里烘的 SPV，没有它就没有可追加输入的对象；自定义图没写 AO pass 即如此）"
+	throw decorationRefused("ao.mode = \"rtao\"", "applyRtaoChannel 两条判据之一未过：① 图里没有 state=\"ao\" 的 "
+		"pass（rtao 通道改的就是那条 pass 的身份，没有它就没有可改的对象；自定义图没写 AO pass 即如此）"
 		"② 图里没有 gbuffer_normal 附件 = 这张图不是 deferred 图（RTAO 的法向来自它，与 SSR / 实时 GI "
 		"同一条 deferred-only 边界）",
-		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 rtao.enabled = false");
+		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 ao.mode = \"ssao\"");
 }
 
 /**
@@ -300,12 +301,13 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	//     之前，两个插入点之间隔着 light + transparent 两条 pass。
 	// 默认关 = 不调用 = 图里没有这条 pass = 四枚截图锚逐位不变（门 = rtgi.realtime）。
 	const bool rtgiTraceDecorated = decorateRtgiTraceOrThrow(desc, runtime.rtgiRealtime);
-	// 门 `rtao.enabled`（ray-traced AO）：给**既有的** `ao` pass 追加一条 gbuffer_normal 的
-	// sampleRead 输入。与上面那条不同，它**不插 pass**、只加一条输入边 ⟹ 与 ssr / velocity /
-	// taa / ao_apply 的下标搜索零交互（那四个锚的是 tonemap，本条改的是 ao 的 inputs 列表）。
+	// `ao.mode = "rtao"`（ray-traced AO 通道）：把**既有的** `ao` pass 换成 rtao 通道（重命名
+	// pass/state + 追加一条 gbuffer_normal 的 sampleRead 输入）。与上面那条 rtgi_trace 不同，
+	// 它**不新增 pass**、只改一条既有 pass 的身份与输入列表 ⟹ 与 ssr / velocity / taa /
+	// ao_apply 的下标搜索零交互（那四个锚的是 tonemap，本条改的是 ao 的 name/state/inputs）。
 	// 放在 rtgi_trace 之后纯属"按门从上往下读"的位置，不是次序契约。
-	// 默认关 = 不调用 = 图逐位不变（四枚截图锚的前提；门 = rtao.enabled）。
-	const bool rtaoDecorated = decorateRtaoOrThrow(desc, runtime.rtaoEnabled);
+	// 默认 "ssao" = 不调用 = 图逐位不变（四枚截图锚的前提；选路键 = ao.mode）。
+	const bool rtaoDecorated = decorateRtaoOrThrow(desc, runtime.aoMode);
 	// 批 15.1 前半：SSR 装饰插在 shadow **之后**、velocity / taa / ao_apply **之前**。理由：
 	//  ① SSR 读 scene_hdr（light pass 的产物），必须在其后——light 在图本体里，任何装饰都
 	//     在它之后跑，shadow 之后自然满足；

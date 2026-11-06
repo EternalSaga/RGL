@@ -2,7 +2,7 @@ module render_graph:decorate;
 
 import render_graph;
 import :decorate_helpers;  // priorDepthWriter / borrowDepthFromPriorWriter（与 :decorate_rtgi 共用，2026-11-05 拆区）
-import pass_vocabulary;  // kAoState（decorateRtaoAoInput 的锚点判据；与 :decorate_rtgi 同一来源）
+import pass_vocabulary;  // kAoState / kRtaoState（applyRtaoChannel 的锚点与目标名；与 :decorate_rtgi 同一来源）
 import scene_context;  // shadowPassName / shadowDrawSource（阴影 pass 名与段名的单一来源）
 import scene_data;     // kActiveShadowCascades / kShadowMapSize  // clang 不给 partition 实现单元隐式 import 主接口——必须显式
 import rlstd;
@@ -658,17 +658,24 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 // 拆的判据 = 它锚 deferred light 而非成片消费者链，与住本分区的六个链装饰器职责不同轴）。
 
 /**
- * decorateRtaoAoInput 定义（契约见 render_graph.cppm 接口注释）。
+ * applyRtaoChannel 定义（契约见 render_graph.cppm 接口注释）。
  *
- * 住本分区而不是 `:decorate_rtgi` 的判据 = **它不改图形态**：那一份装饰器新增 pass/附件并锚
- * deferred light，本函数只给一条**既有** pass 追加一条输入，锚点是 `state == kAoState`，
- * 与本片六个装饰器同属「在既有图上接边」。门开才调用（调用点 `main:graph::decorateRtaoOrThrow`），
- * 门关 = 本函数根本不跑 = 图逐位不变。
+ * 住本分区而不是 `:decorate_rtgi` 的判据 = **它不新增 pass/附件**：那一份装饰器新增 pass/附件并锚
+ * deferred light，本函数只改一条**既有** pass 的身份并给它追加一条输入，锚点是
+ * `state == kAoState`，与本片六个装饰器同属「在既有图上接边」。
+ * 选对档才调用（调用点 `main:graph::decorateRtaoOrThrow`），ssao 档 = 本函数根本不跑 = 图逐位不变。
  */
-bool decorateRtaoAoInput(RgGraphDesc& desc) {
+bool applyRtaoChannel(RgGraphDesc& desc) {
+	// 幂等 / 已装饰：state 已经是 "rtao" = 本通道已经接过（重复调用不再改任何东西）。
+	// 🔴 这条判据必须排在锚点搜索**之前**：装饰成功后图上就**没有** state=="ao" 的 pass 了，
+	// 若先搜锚点，第二次调用会返回 false = 调用方拒启动，把「已经装饰好」读成「图不支持」。
+	if (std::ranges::any_of(desc.passes, [](const RgPassDesc& p) {
+			return p.state == std::string{kRtaoState};
+		}))
+		return true;
 	// 判据 ①：锚点 = 那条 state=="ao" 的 pass（不是按名字搜——名字与 state 今天同值，
 	// 但本文件的全部锚点纪律都按 state/kind 认角色，认名字是装饰器最先漂的那条路）。
-	const auto ao = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
+	auto ao = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
 		return p.state == std::string{kAoState};
 	});
 	if (ao == desc.passes.end())
@@ -678,7 +685,17 @@ bool decorateRtaoAoInput(RgGraphDesc& desc) {
 		[](const RgAttachmentDesc& a) { return a.name == std::string{kGBufferNormalName}; });
 	if (!hasNormal)
 		return false;
-	// 幂等：已经声明过就不再追加一条（compile 拒「同 pass 引用同一附件两次」）。
+	// ── 改身份：pass 名与 state 一起换成 "rtao"。执行器按 **state** 去 registry 查固定全屏
+	// 条目（vkrenderer_draws 的 fullscreenPipelineIdx），所以 state 改名 = 装配层必须建出
+	// `rtao` 条目（`addRtaoEntry`），缺它 = Renderer 构造期 throw 点名 state（那条核对是既有
+	// 机制，本刀不给它加新分支）。name 一起改的理由：`findUsage` / selfCheck / 动态插拔都按
+	// **name** 认 pass，留一个"名字叫 ao 而 state 是 rtao"的分裂体 = 下一个改动读错的那一格。
+	// 🔴 **出口附件名不动**（仍是 kAoName = "ao"）：`/readback` 名单、taa / ao_apply 装饰、
+	// tonemap 与 light 的输入都按那个名字静态绑定，而同一时刻只有一条 AO 通道在跑 ⟹ 换附件名
+	// 只增加间接层，换不来任何性质（理由全文 → pass_vocabulary::kRtaoState）。
+	ao->name = std::string{kRtaoState};
+	ao->state = std::string{kRtaoState};
+	// ── 追加输入（幂等：已经声明过就不再追加一条，compile 拒「同 pass 引用同一附件两次」）──
 	if (std::ranges::any_of(ao->inputs, [](const RgPassAttachment& in) {
 			return in.attachment == std::string{kGBufferNormalName};
 		}))

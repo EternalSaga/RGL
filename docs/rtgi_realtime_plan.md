@@ -464,7 +464,8 @@ build 读的 WAR 修不了，只能 ring）、惰性分配；三条 barrier 走 
 混合），这些在 `docs/rtgi_plan.md` §8 与 §8.1 已有裁决，不在这里重复。第一版实时链不需要
 等异步链，但两边的命中着色与 confidence 语义必须从第一天起共用，否则会变成两个实现。
 
-> **相关但独立的另一条线**：RTAO（复用同一枚 TLAS/ray query，作为 `ao` pass 的 shader 变体）
-> → `docs/rtao_plan.md`；**已落地（2026-11-06，门 `rtao.enabled` 默认关）**，成本样本
-> 0.097 → 2.336 ms（4 ray/pixel），且它在出厂 GI 路径上需要 `ao.in_lighting=false` 才生效
-> （债-184）。接触阴影（债-178）另开，不与本链混。
+> **相关但独立的另一条线**：AO 双通道（SSAO / RTAO，`ao.mode = "ssao" | "rtao"`，默认
+> `ssao`）→ `docs/rtao_plan.md`。RTAO 复用同一枚 TLAS/ray query，乘在 **GI 间接漫反射**上
+> （成本样本 0.10 → 2.46 ms，4 ray/pixel）；SSAO 仍乘 IBL 漫反射（出厂 GI 下无贡献，属设计）。
+> 旧键 `rtao.enabled` / `ao.in_lighting` 已删（债-184 结案）。接触阴影（债-178）另开，不与
+> 本链混。

@@ -57,7 +57,7 @@ namespace RGL {
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot) {
+			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot) {
 		const auto key = std::make_tuple(specName, vertexSlot, textureSlot, normalSlot, ormSlot, emissiveSlot);
 		// 按 (规格, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) 六元组组合
 		// 去重：同组合返回既有条目（不重复建 shader object）
@@ -132,6 +132,13 @@ namespace RGL {
 			b.extra.push_back({.binding = 36u + i, .sampler = false,
 				.heapSlot = (*gridSlots)[i]});
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
+		// AO 可见度（binding 46）：`transparent.frag` 按 `ao.mode` 选定的施加点采它（rtao 档乘在
+		// GI 项上；ssao 档乘 1.0 = 逐位不变）。**无条件追加**，与 36..45 / 48..52 同一条纪律：
+		// 不看通道、不看门（被强制的是 mapping 存在，实测删掉 = 启动期 VUID-11292），SPV 未声明
+		// 的变体（deferred_geometry 四族、透明 unlit）由批 M 过滤自动裁掉。
+		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘后不能换槽）——来源 = 装配层在 C1 之前
+		// 领的那一枚 `ensureAoSlot`（与 light 条目 binding 46 同一枚号，ensureAoSlot 幂等）。
+		b.extra.push_back({.binding = 46, .sampler = false, .heapSlot = aoSlot});
 		// RTGI 表面探针消费端（阶段 3）：binding 48..51 同一组追加（transparent 条目 = 本函数路，
 		// 与 addLightEntry 成对——只在一处加 = 另一处 SPV 声明了未绑，细则 → 声明处注释）。
 		appendRtgiSurfaceSlots(b, "model entry");
@@ -391,8 +398,9 @@ namespace RGL {
 			b.extra.push_back({.binding = 36u + i, .sampler = false,
 				.heapSlot = (*gridSlots)[i]});
 		b.extra.push_back({.binding = 45, .sampler = true, .samplerHeapOffset = samplerHeapOffset});
-		// SSAO 可见度（binding 46）：`ao.in_lighting` 时 light.frag 只乘 IBL 漫反射用。
-		// 恒绑（图形态启动期定死）；门关路径 shader 不采，像素逐位不变。
+		// AO 可见度（binding 46）：light.frag 按 `ao.mode` 选定的施加点采它（ssao 档乘 IBL
+		// 漫反射；rtao 档那一项乘 1.0，AO 改乘 GI）。恒绑（图形态启动期定死，与 addModelEntry
+		// 的 transparent 条目同一枚槽号）；不采的那条路径像素逐位不变。
 		b.extra.push_back({.binding = 46, .sampler = false, .heapSlot = aoSlot});
 		// 🔴 debug-only（binding 47，direct-GT 屏幕纹理）：light.frag SPV **恒声明**
 		// （VVL 静态活性 = 恒绑定，同 46 的纪律），门 `rtgi.direct_gt` 关时 shader 分支不读，

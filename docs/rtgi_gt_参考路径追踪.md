@@ -75,13 +75,17 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 ### 3.2 SSAO 与 GI 怎么组合
 
 - 🔴 **旧形态**是 `hdr.rgb × lerp(1, ao, strength)`——**整张 HDR 后乘**，直接光、IBL、
-  镜面都被压。物理上 SSAO 只该衰减"还没有被 GI 遮挡的天空/环境光"。
-  **2026-11-01 起默认不走这条**（`ao.in_lighting = true`，见 §3.3）；旧形态留作对照臂。
-- **只含命中面的 GI**：
-  `final = direct + IBL_diffuse × AO_ssao + GI_surface_diffuse + specular`；
-  `GI_surface` 不再乘 AO（它是另一条间接项）。
-- **含天空的 GI**：
-  `final = direct + GI_total_diffuse + specular`；漫反射 IBL 已移除，GI 不再乘 AO。
+  镜面都被压。物理上 AO 只该衰减"还没有被 GI 遮挡的天空/环境光"。
+  **2026-11-01 起不走这条**；`ao.in_lighting` 布尔已于 **2026-11-06 删除**（见下）。
+- **两条互斥的 AO 通道**（2026-11-06，配置键 `ao.mode`；逐条理由 → `docs/rtao_plan.md`）：
+  * `ao.mode = "ssao"`（默认）：AO 只乘 **IBL 漫反射**，
+    `final = direct + IBL_diffuse × AO_ssao + GI_total_diffuse + specular`。
+    出厂 `rtgi.enabled=true` 时 `IBL_diffuse` 整项为 0 ⟹ SSAO 对成片**零贡献**（实测：strength
+    0↔1 两张截图差 1 像素的 run-to-run 噪声）。
+  * `ao.mode = "rtao"`：AO 乘 **GI 间接漫反射**（不透明与透明段同口径），
+    `final = direct + IBL_diffuse + GI_total_diffuse × AO_rtao + specular`。
+    补的是探针网格分辨不出的高频接触尺度；与烘焙里已含的低频天空遮挡**部分双计**，靠
+    `ao.strength` 收敛（没有对 GT 的 A/B 读数）。
 - 减法契约 `ambient + (GI − IBL_diffuse)` 与第二种等价：
   `IBL + (GI_total − IBL) = GI_total`。中间量可能为负，**不要加钳制**。
 - **GT 验收**：探针处 `IBL_diffuse × AO_ssao + GI_surface_diffuse` 应逐法向接近
@@ -102,7 +106,8 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   （`grid.x > 0.5`）、同一条「GI 可消费 ⟹ 漫反射 IBL 整项移除」规则（GI 含天空，留着 IBL
   漫反射 = 双计）。GI 门关 ⟹ 权重 1.0 且 GI 项恰为 +0 ⟹ 透明段逐位不变。描述符侧
   `addModelEntry` 对不透明/透明条目无条件追加 binding 36..45（批 M 按 SPV 声明过滤）。
-- GI 项**不乘 SSAO**（它是另一条间接项）；天空的遮挡在 GI 里由探针射线算，不是屏幕空间 AO。
+- GI 项的 AO 只来自 **rtao 档**（`ao.mode="rtao"` 时乘接触 AO）；`ssao` 档的 GI 项乘 1.0。
+  天空的遮挡在 GI 里由探针射线算，不是屏幕空间 AO（rtao 补的是它分辨不出的高频接触尺度）。
 - **SSAO 施加点**（**默认 `true`**，2026-11-01 翻默认）：AO pass 提前到 light **之前**，
   `light.frag` 只把 AO 乘在 IBL 漫反射上（`shadeAmbient` 的 `aoVisibility` 参数），
   直接光/GI/镜面不受影响；`taa` / `ao_apply` / `tonemap` 按同一枚标志（`readAoInLighting`）

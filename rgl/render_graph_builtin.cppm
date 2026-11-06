@@ -112,15 +112,26 @@ const RgGraphDesc& deferredRenderGraphDesc() {
 			writeAtt(std::string{kSceneHdrName}, RgUsage::colorWrite, RgLoadOp::load,
 				RgStoreOp::store),
 			writeAtt("depth", RgUsage::depthWrite, RgLoadOp::load, RgStoreOp::store)};
-		// 🔴 2026-11-01：ao 提前到 light **之前**（原来在 transparent 之后）。理由 = SSAO 的
-		// 物理施加点是「只乘 IBL 漫反射」，那需要在 light.frag 里就能采到 AO（配置
-		// `ao.in_lighting`）；AO 本身只采 depth，与 light/透明段无依赖。代价 = depth 布局多
-		// 两趟（SRO→DSAO→SRO），换来的是「直接光不再被 SSAO 压」。门关（in_lighting=false）
-		// 时 light.frag 不乘 AO、tonemap/taa/ao_apply 照旧整图乘 ⟹ 像素逐位不变（三枚锚钉）。
-		// light 声明 ao 的 sampleRead 输入（不随门分支——图形态启动期定死，少声明 = 采样
+		// 🔴 2026-11-01：ao 提前到 light **之前**（原来在 transparent 之后）。理由 = AO 的
+		// 物理施加点在光照里（ssao 档乘 IBL 漫反射、rtao 档乘 GI 间接漫反射，选路键
+		// `ao.mode`），那需要在 light.frag / transparent.frag 里就能采到 AO。AO 本身只采 depth
+		// （rtao 多一张 gbuffer_normal），与 light/透明段无依赖。代价 = depth 布局多
+		// 两趟（SRO→DSAO→SRO），换来的是「直接光不被 AO 压」。
+		// light 声明 ao 的 sampleRead 输入（不随通道分支——图形态启动期定死，少声明 = 采样
 		// 时布局未转换的 VVL 错误）。
 		light.inputs.push_back(writeAtt(std::string{kAoName}, RgUsage::sampleRead,
 			RgLoadOp::load, RgStoreOp::store));
+		// 🔴 2026-11-06（AO 双通道重构）：透明段也声明 ao 的 sampleRead —— `transparent.frag`
+		// 从这一刀起采 binding 46（rtao 档乘在 GI 项上）。SPV 声明了而图不声明这条读边 =
+		// 编译器不为它生成 → SHADER_READ_ONLY 的布局转换，采到未转布局的图就是 VVL 报错；
+		// 而今天 ssao 档下透明段**也**会执行那次 `Load`（只是乘 1.0）⟹ 这条边两档都需要，
+		// 不随通道分支（同上面 light 那条纪律）。
+		// ⚠ 排在 inputs **末尾**：`sampledColorName` 取「首个 sampleRead 色附件」，ao 也是色
+		//   附件——排首位会让下游装饰把 AO 误认成场景色（decorateTaaPass 同条纪律）。本 pass
+		//   今天没有别的 sampleRead 输入，这条既是首也是末；写在这里是为了将来加色输入时不踩。
+		transparent.inputs = {
+			writeAtt(std::string{kAoName}, RgUsage::sampleRead, RgLoadOp::load,
+				RgStoreOp::store)};
 		d.passes = {std::move(geometry), aoPass(), std::move(light), std::move(transparent),
 			tonemapPass()};
 		return d;

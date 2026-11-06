@@ -151,14 +151,15 @@ export struct CompiledGraphResult {
 	/// 带出实际图形态 = 把"暂时等价"变成"结构上不可能不等价"（同 `taaDecorated` /
 	/// `fsrUsable` 那条"取实际图形态而非配置推导值"的既有纪律）。
 	bool rtgiTraceDecorated = false;
-	/// 门 `rtao.enabled`（ray-traced AO）的输入边是否落图（门开**且**图里有 `ao` pass
-	/// **且**有 `gbuffer_normal` 附件）。装配层据此决定 `addAoEntry` 烘哪份 SPV：true =
-	/// `ao_rtao`（rtao.frag.spv，多绑 gbuffer_normal + TLAS），false = `ao`（SSAO，逐位不变）。
+	/// `ao.mode = "rtao"`（ray-traced AO 通道）是否落图（选了 rtao 档 **且**图里有 `ao` pass
+	/// **且**有 `gbuffer_normal` 附件）。落图 = `applyRtaoChannel` 已把那条 pass 的 name/state 改成
+	/// `"rtao"`。装配层据此决定建哪条 AO 通道：true = `addRtaoEntry`（条目 "rtao"，rtao.frag.spv，
+	/// 多绑 gbuffer_normal + TLAS），false = `addAoEntry`（条目 "ao"，SSAO，逐位不变）。
 	///
-	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：门开而装饰
-	/// 没落图时，装配若照样烘 RTAO 变体 = shader 采一张从未被任何 pass 转到 SHADER_READ_ONLY
-	/// 的 gbuffer_normal（VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者**暂时**
-	/// 等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：选了 rtao 档而
+	/// 装饰没落图时，装配若照样建 rtao 条目 = 图上没有 state="rtao" 的 pass（该条目白建），
+	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天装饰器返回 false
+	/// 会先拒启动，所以两者**暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
 	bool rtaoDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
@@ -642,11 +643,16 @@ export void validateBlendSupport(const UploadedAssets& uploaded, const Environme
  *        binding 52；transparent 条目 = addModelEntry 路，故本刀必须拿到它）。来源 =
  *        `ensureRtgiDiffuseFullSlot`，🔴 **必须早于本函数**（mapping 烘后不能换槽）；门关 = 1×1
  *        fallback 的槽号（**不是** 0——0 号槽是白纹理那类合法资源，随便指会撞 VVL 描述符类型不符）
+ * @param aoSlot AO 可见度（r8_unorm）的 **SAMPLED_IMAGE** 槽（透给 addModelEntry 的 **binding 46**；
+ *        `transparent.frag` 自 2026-11-06 起采它，rtao 档乘在 GI 项上）。来源 = `ensureAoSlot`，
+ *        🔴 **必须早于本函数**（同 binding 52 那条：mapping 烘后不能换槽）。`ensureAoSlot` 幂等 ⟹
+ *        后面 light 条目与 ao/tonemap/taa/ao_apply 条目再 ensure 拿到的是**同一枚**号。
  */
 export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 								ShaderRegistry& pipelines, Resources& resources,
 								SamplerLibrary& samplers, AssetTable& assets,
-								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot);
+								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot,
+								uint32_t aoSlot);
 
 /**
  * 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight，门 = `diagnostics.picking`
@@ -1032,6 +1038,11 @@ export struct RenderBackEnd {
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
  *                 → light 条目 binding 52）。与 `bakePipelineEntries` 的实参是**同一枚**槽号，
  *                 由装配层在 C1 之前经 `ensureRtgiDiffuseFullSlot` 取一次（两个条目吃同一组堆槽）。
+ * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
+ *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
+ *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
+ *                 即抛，不静默回落）。🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量：
+ *                 同一个调用里再读 `graphResult.rtaoDecorated` = 吃「实参求值序未指定」。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,

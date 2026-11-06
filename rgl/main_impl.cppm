@@ -209,13 +209,17 @@ void exitDiagnostics() {
  * @param taaEnabled 调用点传 `configs.runtime.aaWantsTaa()`（批 14.6 三态推导）
  * @param directGt 调用点传 `configs.runtime.rtgiDirectGt`（🔴 debug-only 门 `rtgi.direct_gt`，
  *                 默认 false = 出厂 bake 逐位不变；语义 → RuntimeConfig/SceneEnv 字段注释）
+ * @param aoMode 调用点传 `configs.runtime.aoMode`（AO 双通道选路，默认 ssao = 出厂逐位不变；
+ *               它决定**施加点**，语义 → `AoMode` / `SceneEnv::aoMode` 字段注释）
  */
 void wireSceneEnvContexts(entt::registry& rg, const SceneConfig& scene, bool taaEnabled,
-	bool directGt) {
+	bool directGt, AoMode aoMode) {
 	auto& env = rg.ctx().emplace<SceneEnv>();
 	env.exposure = scene.exposure;
 	env.aoStrength = scene.aoStrength;
-	env.aoInLighting = scene.aoInLighting;
+	// AO 通道（施加点的唯一来源）：编码只在 `aoModeSceneValue` 一处（SceneEnv 侧是 float，
+	// scene_context 不 import 配置层的枚举类型）。
+	env.aoMode = aoModeSceneValue(aoMode);
 	env.directGt = directGt;  // debug-only（rtgi.direct_gt）：GI 项改采屏幕空间逐像素直接辐照度
 	env.taaEnabled = taaEnabled;
 	env.taaFeedback = scene.taaFeedback;
@@ -333,7 +337,7 @@ uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& sw
 }
 
 /**
- * 门 `rtao.enabled` 的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateRtaoOrThrow`）：
+ * `ao.mode = "rtao"` 的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateRtaoOrThrow`）：
  * 图事实 `rtaoDecorated` 为真时，RTAO 的射线要有 TLAS 可追，而那枚 TLAS **只有一条来路** =
  * `RtgiBake::traceSlots()->tlas`（烘焙持有的 `rtgi.bake.tlas` 槽，与 `rtgi_trace` 同一枚）。
  *
@@ -341,16 +345,17 @@ uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& sw
  * 烘焙那枚描述符背后的同一句柄，第二枚 = 第二个真相源，而它**不报错、只在被追时读旧几何**
  * （AGENTS 生命周期红线里"悬空指针不报错"的显存版，逐字同 `RtAssembly` 头注释那条）。
  *
- * 无值 = nullopt（门关，零设备调用）。有值 = 门开且烘焙在场，装配层据此把 `ao` 条目换烘
- * RTAO 的 SPV。
+ * 无值 = nullopt（ssao 档，零设备调用）。有值 = rtao 档且烘焙在场，装配层据此建 `rtao` 条目
+ * （rtao.frag 那份 SPV + gbuffer_normal/TLAS 两条追加绑定）。
  *
- * 🔴 判据取**图事实** `rtaoDecorated` 而不是配置意图 `runtime.rtaoEnabled`（同
- * `wireRtgiRealtimeConsume` / `taaDecorated` 那条既有纪律）：图里没接上 gbuffer_normal 那条
- * 输入边时换烘变体 = shader 采一张从未转布局的图（VVL 布局不符）。今天装饰器返回 false 会先
- * 拒启动，所以两者**暂时**等价；吃图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+ * 🔴 判据取**图事实** `rtaoDecorated` 而不是配置意图 `runtime.aoMode == AoMode::rtao`（同
+ * `wireRtgiRealtimeConsume` / `taaDecorated` 那条既有纪律）：图里没把那条 pass 换成 rtao 通道
+ * （缺 `ao` pass / 缺 gbuffer_normal）时照样建 rtao 条目 = shader 采一张从未转布局的图
+ * （VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者**暂时**等价；吃图形态 =
+ * 把"暂时等价"变成"结构上不可能不等价"。
  *
- * @throw std::runtime_error 门开而 TLAS 不在场。消息点名三种来源（与 `assembleRtgiTrace`
- *         那条同形，因为坏法同形）：`rtgi.enabled=false`（本门蕴含它）/ `RtgiBake::run`
+ * @throw std::runtime_error rtao 档而 TLAS 不在场。消息点名三种来源（与 `assembleRtgiTrace`
+ *         那条同形，因为坏法同形）：`rtgi.enabled=false`（本档蕴含它）/ `RtgiBake::run`
  *         返回 Error（烘焙失败）/ `buildSceneTlas` 没跑（TLAS 地址为 0）。
  *         **不静默回落 SSAO**——回落 = 画面照样出而"这块暗的到底是 SSAO 还是 RTAO"无从判断。
  */
@@ -360,7 +365,7 @@ std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated, const RtgiBake& 
 	const auto slots = rtgiBake.traceSlots();
 	if (!slots)
 		throw std::runtime_error(
-			"rtao.enabled=true 但拿不到 TLAS 堆槽——本门**蕴含** rtgi.enabled（射线追的是启动期"
+			"ao.mode = \"rtao\" 但拿不到 TLAS 堆槽——本档**蕴含** rtgi.enabled（射线追的是启动期"
 			"烘焙持有的那枚 TLAS，与 rtgi_trace 同一枚，不另建第二份）。三种来源之一："
 			"rtgi.enabled=false（烘焙根本没跑）；RtgiBake::run 返回 Error（看启动日志 rtgi 那几行）；"
 			"buildSceneTlas 没跑（TLAS 地址为 0）。静默回落 SSAO 会让同一份配置在不同机器上出两种"
@@ -471,9 +476,10 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<FrameDrawList>();
 	registry.ctx().emplace<NextObjectSlot>();  // Phase 6 instancing：实例矩阵槽分配器
 	// SceneEnv（曝光/AO/TAA）+ TaaState；TAA 开关 = aa 三态推导（批 14.6）；
-	// directGt = debug-only 门 rtgi.direct_gt（默认 false = 出厂逐位不变，语义 → SceneEnv 字段注释）
+	// directGt = debug-only 门 rtgi.direct_gt（默认 false = 出厂逐位不变，语义 → SceneEnv 字段注释）；
+	// aoMode = AO 双通道选路（默认 "ssao" = 出厂逐位不变，施加点随通道走，语义 → AoMode）
 	wireSceneEnvContexts(registry, configs.scene, configs.runtime.aaWantsTaa(),
-		configs.runtime.rtgiDirectGt);
+		configs.runtime.rtgiDirectGt, configs.runtime.aoMode);
 	// SSR 系数 + 湿面参数（批 15.1 参数面 + 批 15.2 子步 A）：configs/runtime.lua 的 ssr/wet 块 → ctx →
 	// 每帧 fill*Params 写 scene data 尾区（湿面本步**零消费者**，写它不改像素，红线 A = regress ab）。
 	// 创建期/每帧量的分工与"缺块 = 结构体默认值" → wireTuningContexts 注释。
@@ -733,10 +739,20 @@ int main() {
 		const bool rtgiTraceDecorated = graphResult.rtgiTraceDecorated;
 		const uint32_t rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, vkSwapchain, registry,
 			rtgiTraceDecorated);
+		// AO 可见度槽（binding 46）：🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约
+		//（`transparent.frag` 自 2026-11-06 起采 AO，而透明条目就是在 C1 由 `addModelEntry` 烘的
+		// ——mapping 烘后不能换槽）。`ensureAoSlot` 幂等（按名缓存，同尺寸/格式 → 同槽），
+		// 后面 `gBufferSlotsAndLightEntry`（light 条目 binding 46）与 `assembleHdrAoChain`
+		//（ao/tonemap/taa/ao_apply 条目）再 ensure 拿到的就是**同一枚**号。
+		// ⚠ 为什么不是「把 assembleHdrAoChain 整段前移」：那会把 scene_hdr / ssr / taa 那一串
+		//   依赖图事实的装配也搬到 C1 之前，而它们吃的 `graphResult` 在下面才被 move 进
+		//   Renderer——前移整段 = 把一条已验证的装配序拆成两处维护。领一枚幂等的 RT 槽是
+		//   本文件既有的最小切法（binding 47 direct-GT、binding 52 都是这么解同一类问题的）。
+		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, vkSwapchain), "ao RT 创建失败");
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
-			assetTable, rtCache, rtgiDiffuseSlot);
+			assetTable, rtCache, rtgiDiffuseSlot, aoSlot);
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
@@ -765,9 +781,9 @@ int main() {
 			rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
 			rtgiSurfaceBake);
 
-		// 门 `rtao.enabled` 的 TLAS 堆槽（门关 = nullopt = `ao` 条目烘现有 SSAO 那份 SPV，
-		// 四枚截图锚逐位不变）。🔴 判点必须排在 `runRtgiStartupPasses` **之后**：`rtgiBake` 的
-		// `traceSlots()` 是那次烘焙的产物，排到它之前会拿到 nullopt 而把"门开着且配置正确"
+		// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 走 `addAoEntry`，四枚截图锚逐位
+		// 不变）。🔴 判点必须排在 `runRtgiStartupPasses` **之后**：`rtgiBake` 的
+		// `traceSlots()` 是那次烘焙的产物，排到它之前会拿到 nullopt 而把"通道选对了且配置正确"
 		// 误抛成"烘焙没跑"。蕴含关系不满足 = 抛并点名，不静默回落（→ rtaoTlasSlotOrThrow）。
 		const std::optional<uint32_t> rtaoTlasSlot = rtaoTlasSlotOrThrow(
 			graphResult.rtaoDecorated, rtgiBake);
@@ -789,7 +805,7 @@ int main() {
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
 			rtgiDiffuseSlot, configs.runtime.rtgiHistoryFix,
-			// 门 `rtao.enabled` 的 TLAS 堆槽（门关 = nullopt = `ao` 条目烘现有 SSAO 那份 SPV）。
+			// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 `ao` 条目，SSAO 那份 SPV）。
 			// 🔴 上面那个 `std::move(graphResult)` 之后**不许**再读 graphResult 的成员（实参求值
 			// 序未指定），所以本参数用上面落好的局部量算出的 `rtaoTlasSlot`，不在这里现取图事实。
 			rtaoTlasSlot);

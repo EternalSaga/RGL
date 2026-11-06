@@ -726,9 +726,10 @@ TEST_CASE("blit 变体：swapchainWaitStage = Transfer，blit 两端被解析成
 // 由下方「kAllDrawSources」用例里的 CHECK_FALSE 钉住，不许静默回流。
 constexpr std::array<std::string_view, 5> kExpectMesh{"opaque", "transparent",
     "picking", "highlight", "shadow"};
-constexpr std::array<std::string_view, 8> kExpectFullscreen{"light", "ao", "taa", "tonemap",
-    "velocity", "ao_apply", "ssr_trace", "ssr"};  // 批 14.4 加 velocity（逐像素速度场）；批 14.5 加 ao_apply（AO 施加专用）；
-    // 批 15.1 加 ssr（屏幕空间反射，deferred-only）；批 15.3B 加 ssr_trace（SSR march 半分辨率）
+constexpr std::array<std::string_view, 9> kExpectFullscreen{"light", "ao", "rtao", "taa",
+    "tonemap", "velocity", "ao_apply", "ssr_trace", "ssr"};  // 批 14.4 加 velocity（逐像素速度场）；批 14.5 加 ao_apply（AO 施加专用）；
+    // 批 15.1 加 ssr（屏幕空间反射，deferred-only）；批 15.3B 加 ssr_trace（SSR march 半分辨率）；
+    // 2026-11-06 加 rtao（AO 双通道重构：与 "ao" **互斥**的另一条完整通道，同一时刻只有一条在图上）
 constexpr std::array<std::string_view, 1> kExpectInternal{"izb_mask"};
 
 /** name 数组 → 集合（比较用；kAllPassStates 走 scope 过滤后也汇成它）。 */
@@ -745,11 +746,12 @@ std::set<std::string_view> namesInInternal() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 十四名、无重复、每名恰属一档") {
+TEST_CASE("kAllPassStates = 十五名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
-    // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14。
-    REQUIRE(kAllPassStates.size() == 14);
+    // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
+    // 2026-11-06 AO 双通道重构加 "rtao"（与 "ao" 互斥的另一条完整通道），14 → 15。
+    REQUIRE(kAllPassStates.size() == 15);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -764,11 +766,11 @@ TEST_CASE("kAllPassStates = 十四名、无重复、每名恰属一档") {
     }
 }
 
-TEST_CASE("kFullscreenPassStates 恰含 light / ao / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 八个（派生自 fullscreenPass 档）") {
+TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 九个（派生自 fullscreenPass 档）") {
     // 这张表决定「哪些 state 是全屏终图」：少一个 = 该 pass 在图校验里不被承认为
     // 全屏，多一个 = kind 与 state 串味的图被放行。现由 kAllPassStates 派生，
     // 故这条同时在验派生机制本身（namesInScope 填错/漏填都会红）。
-    REQUIRE(kFullscreenPassStates.size() == 8);
+    REQUIRE(kFullscreenPassStates.size() == 9);
     CHECK(toSet(kFullscreenPassStates) == toSet(kExpectFullscreen));
 }
 
@@ -3001,15 +3003,20 @@ TEST_CASE("内建 deferred 图 = geometry→ao→light→transparent→tonemap�
 		vk::ImageLayout::eDepthStencilAttachmentOptimal));  // ← 透明段从 SRO 借回深度
 }
 
-TEST_CASE("decorateRtaoAoInput：门开给既有 ao pass 末尾追加 gbuffer_normal 采样输入；缺件返回 false 且不动图") {
-	// 【为什么值得单测】RTAO 换的是 `ao` pass 里烘的 SPV，而它的法向来自 gbuffer_normal。
-	// 图里少这条输入边 = 编译器不生成 ColorAttachmentOptimal → ShaderReadOnly 的布局转换
-	// ⟹ 症状只在真机 VVL 上出现（无设备单测抓不到）。另一半风险：gbuffer_normal 也是**色**
-	// 附件，而 taa / ao_apply / picking 三处装饰按「首个 sampleRead 色附件」反查场景色 ⟹
-	// 排到 inputs 首位会让下游把法线图当场景色（同 decorateTaaPass 那条 2026-11-01 的教训）。
+TEST_CASE("applyRtaoChannel：rtao 通道改 pass 身份 + 末尾追加 gbuffer_normal；出口附件名不变；缺件返回 false 且不动图") {
+	// 【为什么值得单测】两条 AO 通道**互斥**，靠的就是这条装饰改掉的 pass 身份：执行器按
+	// `pass.state` 去 registry 查固定全屏条目，state 不改 = 装配建了 `rtao` 条目而图上那条 pass
+	// 还查 `ao` = Renderer 构造期 throw（或更坏：装配按 ssao 建条目、装饰却改了 state）。
+	// 另一半风险：少一条 gbuffer_normal 的输入边 = 编译器不生成 ColorAttachmentOptimal →
+	// ShaderReadOnly 的布局转换 ⟹ 症状只在真机 VVL 上出现（无设备单测抓不到）。第三半：
+	// gbuffer_normal 也是**色**附件，而 taa / ao_apply / picking 三处装饰按「首个 sampleRead
+	// 色附件」反查场景色 ⟹ 排到 inputs 首位会让下游把法线图当场景色（同 decorateTaaPass 教训）。
 
-	// 锚点常量与附件名同源：`kAoState` 是装饰器认角色的唯一依据（按 state 不按名字）。
+	// 锚点常量与出口附件名同源：`kAoState` 是装饰器认角色的唯一依据（按 state 不按名字），
+	// 而**出口附件名不随通道变**（`/readback` 名单、taa/ao_apply 装饰、tonemap/light 输入都按它
+	// 静态绑定；同一时刻只有一条 AO 通道在跑，换名只增加间接层）。这条 CHECK 就是那个决定。
 	CHECK(kAoState == kAoName);
+	CHECK(kRtaoState != kAoName);
 
 	auto build = [](bool withAoPass, bool withNormal) {
 		RgGraphDesc d;
@@ -3038,48 +3045,68 @@ TEST_CASE("decorateRtaoAoInput：门开给既有 ao pass 末尾追加 gbuffer_no
 		return n;
 	};
 
-	// ── 阳性锚点：追加且追加在末尾 ──
-	// 变异红线：删掉 `ao->inputs.push_back(...)` → ① 红；把它插到 inputs 首位 → ② 红
-	//（真机表现 = 下游装饰锚错场景色，画面花）。
+	// ── 阳性锚点：改身份 + 追加且追加在末尾 ──
+	// 变异红线：
+	//   M-A 删掉 `ao->state = kRtaoState`（只改 name）→ ① 的 state 断言红（执行器按 state 查
+	//       条目，少这条 = rtao 条目永远查不到 = 本刀「它真的靠 state 选路」的机器证据）；
+	//   M-B 删掉 `ao->name = kRtaoState` → ① 的 name 断言红（pass 名与 state 分裂，按 name 认
+	//       pass 的 findUsage / selfCheck / 动态插拔读错对象）；
+	//   M-C 删掉 `ao->inputs.push_back(...)` → ③ 红；把它插到 inputs 首位 → ③ 的 back() 红
+	//       （真机表现 = 下游装饰锚错场景色，画面花）。
 	RgGraphDesc d = build(/*withAoPass=*/true, /*withNormal=*/true);
 	const size_t inputsBefore = totalInputs(d);
-	REQUIRE(decorateRtaoAoInput(d));
+	REQUIRE(applyRtaoChannel(d));
 	CHECK(totalInputs(d) == inputsBefore + 1);
-	const auto ao = std::ranges::find(d.passes, std::string{kAoState}, &RgPassDesc::state);
-	REQUIRE(ao != d.passes.end());
-	REQUIRE_FALSE(ao->inputs.empty());
-	// ① 那条输入真的在，且是 sampleRead
-	CHECK(ao->inputs.back().attachment == std::string{kGBufferNormalName});
-	CHECK(ao->inputs.back().usage == RgUsage::sampleRead);
-	// ② 顺序：末尾（= 不抢「首个 sampleRead 色附件」）
-	CHECK(std::ranges::count_if(ao->inputs, [](const RgPassAttachment& a) {
+	// ① 身份：state 与 name **都**变成 "rtao"，且图上不再有 state=="ao" 的 pass
+	const auto rtao = std::ranges::find(d.passes, std::string{kRtaoState}, &RgPassDesc::state);
+	REQUIRE(rtao != d.passes.end());
+	CHECK(rtao->name == std::string{kRtaoState});          // M-B 红点
+	CHECK(std::ranges::find(d.passes, std::string{kAoState}, &RgPassDesc::state)
+		== d.passes.end());                                // M-A 红点
+	// ② 出口附件名**仍**是 kAoName（不改名 = 本刀的设计决定，改了就断 /readback 与消费者链）
+	REQUIRE(rtao->outputs.size() == 1);
+	CHECK(rtao->outputs[0].attachment == std::string{kAoName});
+	// ③ 那条输入真的在，且是 sampleRead，且在**末尾**
+	REQUIRE_FALSE(rtao->inputs.empty());
+	CHECK(rtao->inputs.back().attachment == std::string{kGBufferNormalName});
+	CHECK(rtao->inputs.back().usage == RgUsage::sampleRead);
+	CHECK(std::ranges::count_if(rtao->inputs, [](const RgPassAttachment& a) {
 		return a.attachment == std::string{kGBufferNormalName};
 	}) == 1);
-	// ③ 整图编译通过（阳性锚点：装饰产物自洽，gbuffer_normal 的布局链推得出来）
+	// ④ 整图编译通过（阳性锚点：装饰产物自洽，gbuffer_normal 的布局链推得出来）
 	const auto g = compileRenderGraph(d);
 	INFO(errOf(g));
 	REQUIRE(g.has_value());
-	// ④ 幂等：重复装饰返回 true 且不产生第二条同附件输入
-	//（compile 拒「同 pass 引用同一附件两次」⟹ 少了这条判据，重复调用会编不过）
-	REQUIRE(decorateRtaoAoInput(d));
-	CHECK(std::ranges::count_if(ao->inputs, [](const RgPassAttachment& a) {
+	// ⑤ 幂等：重复装饰返回 true、不产生第二条同附件输入、也不再改身份
+	//（compile 拒「同 pass 引用同一附件两次」；而**第二次必须返回 true**——装饰成功后图上
+	// 已经没有 state=="ao" 的 pass，若幂等判据排在锚点搜索之后就会返回 false = 调用方拒启动）
+	const size_t inputsAfter = totalInputs(d);
+	REQUIRE(applyRtaoChannel(d));
+	CHECK(totalInputs(d) == inputsAfter);
+	CHECK(std::ranges::count_if(rtao->inputs, [](const RgPassAttachment& a) {
 		return a.attachment == std::string{kGBufferNormalName};
 	}) == 1);
 
 	// ── 反向用例 1：图里没有 ao pass（自定义图）→ false 且不动图 ──
-	// 变异红线：删掉判据 ① 的早退 → 本段红（会对不存在的 pass 追加输入，或越界）。
+	// 变异红线：删掉判据 ① 的早退 → 本段红（会对不存在的 pass 改身份/追加输入，或越界）。
 	RgGraphDesc noAo = build(/*withAoPass=*/false, /*withNormal=*/true);
 	const size_t noAoInputs = totalInputs(noAo);
-	CHECK_FALSE(decorateRtaoAoInput(noAo));
+	CHECK_FALSE(applyRtaoChannel(noAo));
 	CHECK(totalInputs(noAo) == noAoInputs);
 
-	// ── 反向用例 2：图里没有 gbuffer_normal（非 deferred 图）→ false 且不动图 ──
+	// ── 反向用例 2：图里没有 gbuffer_normal（非 deferred 图）→ false 且不动图、不改身份 ──
 	// 变异红线：删掉判据 ② → 本段红（追加一条指向不存在附件的输入 = 报「引用不存在的附件」，
 	// 那是一条离真因（这张图不是 deferred）很远的错误）。
 	RgGraphDesc noNormal = build(/*withAoPass=*/true, /*withNormal=*/false);
 	const size_t noNormalInputs = totalInputs(noNormal);
-	CHECK_FALSE(decorateRtaoAoInput(noNormal));
+	CHECK_FALSE(applyRtaoChannel(noNormal));
 	CHECK(totalInputs(noNormal) == noNormalInputs);
+	// 🔴 身份也不许改（判据不过 = 整条装饰**原子地**不生效；只改一半 = 图上出现一条
+	//    state="rtao" 而没有任何条目、也没有 normal 输入边的 pass）
+	CHECK(std::ranges::find(noNormal.passes, std::string{kAoState}, &RgPassDesc::state)
+		!= noNormal.passes.end());
+	CHECK(std::ranges::find(noNormal.passes, std::string{kRtaoState}, &RgPassDesc::state)
+		== noNormal.passes.end());
 }
 
 }  // namespace RGL

@@ -1425,10 +1425,21 @@ export bool decorateTaaPass(RgGraphDesc& desc);
 export bool decorateAoApplyPass(RgGraphDesc& desc);
 
 /**
- * 门 `rtao.enabled`（ray-traced AO）的图装饰：给**既有的** `ao` pass 追加一条
- * `gbuffer_normal` 的 sampleRead 输入。**不新增 pass、不动 `ao` 附件规格、不动消费者**。
+ * `ao.mode = "rtao"`（ray-traced AO 通道）的图装饰：把**既有的** `ao` pass 换成 rtao 通道。
+ * 做三件事：① pass 的 `name` 与 `state` 一起改成 `"rtao"`；② 给它追加一条 `gbuffer_normal`
+ * 的 sampleRead 输入；③ 幂等（已经是 rtao 通道就返回 true）。
+ * **不新增 pass、不动出口附件规格与附件名（仍 `kAoName`）、不动消费者。**
  *
- * ## 为什么必须有这条边（而不是"shader 采得到就行"）
+ * ## 为什么改的是 pass **身份**，而不是「同一条 pass 换烘一份 SPV」（2026-11-06 换轨）
+ *
+ * 上一刀的做法是后者（`ao` pass 的 frag 变体，门 `rtao.enabled`），实测出债-184：两条通道的
+ * **施加点本来就不同**（SSAO 乘 IBL 漫反射、RTAO 乘 GI 间接漫反射），共用一枚 pass 身份 ⟹
+ * 装配层看不出「现在跑的是哪条」，配置面（`ao.in_lighting` × `rtao.enabled`）能写出四种组合、
+ * 其中两种静默无效。改成一枚枚举 + 一枚 state 之后：pass 身份、管线条目、SPV、施加点四者
+ * **同生同死**，「哪条通道在跑」在执行器按 state 查条目那一步写死（查不到 = Renderer 构造期
+ * throw 点名 state，那条核对是既有机制）。完整理由 → `pass_vocabulary::kRtaoState`。
+ *
+ * ## 为什么必须有 gbuffer_normal 那条边（而不是"shader 采得到就行"）
  *
  * `ao` pass 原先只声明 `depth` 一个输入，`rtao.frag` 要多读一张 `gbuffer_normal`（oct 法线，
  * 走 `scene.slang::octDecode` 单一来源）。而 pass 序是 `geometry → ao → light`：geometry 把
@@ -1437,24 +1448,23 @@ export bool decorateAoApplyPass(RgGraphDesc& desc);
  * 就是一张从未转布局的图（VVL 报布局不符）。同 `decorateShadowPass` 那条纪律：
  * 「不接编译器就不会为它生成布局转换」。
  *
- * ## 门关 = 不调用 = 图逐位不变
+ * ## ssao 档 = 不调用 = 图逐位不变
  *
- * 与 ssr / taa / velocity / ao_apply / rtgi_trace 同一条结构性旁路纪律：门不开就连这条输入
- * 都不存在（四枚截图锚的前提）。追加的输入排在 `inputs` **末尾**——`sampledColorName` 取的是
- * 「首个 sampleRead **色**附件」，而本装饰追加的正是色附件，插首位会让下游 taa / ao_apply
+ * 与 ssr / taa / velocity / ao_apply / rtgi_trace 同一条结构性旁路纪律：不选 rtao 档就连这条
+ * 输入都不存在（四枚截图锚的前提）。追加的输入排在 `inputs` **末尾**——`sampledColorName` 取的
+ * 是「首个 sampleRead **色**附件」，而本装饰追加的正是色附件，插首位会让下游 taa / ao_apply
  * 装饰认错场景色（ssr 那条「色恒排首位」纪律的反面）。
  *
  * ## 两条判据（任一不过返回 false，图不动；调用方 `decorateRtaoOrThrow` 抛并拒启动）
- *  1. 图里没有 `state == "ao"` 的 pass —— 自定义图没写 AO pass，RTAO 无从替换算法；
+ *  1. 图里没有 `state == "ao"` 的 pass —— 自定义图没写 AO pass，rtao 通道没有可改的对象；
  *  2. 图里没有 `kGBufferNormalName` 附件 —— 这张图不是 deferred 图（RTAO 与 SSR / 实时 GI
  *     同一条 deferred-only 边界）。**这条 compile 不替你拒**：gbuffer_normal 在自定义图里
  *     可以合法缺席，而缺席时本装饰若照加，报的是「引用不存在的附件」而不是「这张图没 G-buffer」。
- * 幂等：已经声明过就返回 true（重复装饰不产生第二条输入——compile 拒"同 pass 引用同一附件两次"）。
  *
  * @param desc 图声明（原地修改）
- * @return true = 输入已在位（本次追加或先前已有）；false = 两条判据之一未过，图未修改
+ * @return true = rtao 通道已在位（本次装饰或先前已装饰）；false = 两条判据之一未过，图未修改
  */
-export bool decorateRtaoAoInput(RgGraphDesc& desc);
+export bool applyRtaoChannel(RgGraphDesc& desc);
 
 /**
  * Phase 15 批 15.1 前半：插「SSR（屏幕空间反射）」专用全屏 pass。**批 15.3 子步 B 起 =

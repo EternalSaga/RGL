@@ -40,9 +40,10 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 [[vk::binding(9, 0)]] TextureCube<float4> envMapL;
 [[vk::binding(10, 0)]] SamplerState envSamplerL;
 [[vk::binding(11, 0)]] Texture2D<float4> emissiveTex;
-// SSAO 可见度（binding 46，ao pass 产出，r8_unorm，1 = 通透）。只在配置
-// `ao.in_lighting` 为真时被采（`readAoInLighting`）；AO pass 自本批起排在 light **之前**
-// （render_graph_builtin），所以这里读到的就是本帧的 AO。
+// AO 可见度（binding 46，两条 AO 通道共用的那张 R8 附件，1 = 通透）。**两条通道都在这条 pass
+// 里乘它**，只是乘在不同项上：`ao.mode = "ssao"` 乘 IBL 漫反射、`"rtao"` 乘 GI 间接漫反射
+//（`readAoMode` 选路，见下面 AO 施加点段）。AO pass 自 2026-11-01 起排在 light **之前**，
+// 所以这里读到的就是本帧的 AO。
 [[vk::binding(46, 0)]] Texture2D<float> aoTexLight;
 // 🔴 **debug-only**（门 `rtgi.direct_gt`，`readRtgiDirectGt`）：`/gt-direct` 产出的**屏幕空间
 // 逐像素直接辐照度**（RGBA32F，render extent，帧边界由 `RtGtPixel` 的 out buffer 拷入）。
@@ -178,19 +179,25 @@ float4 main(LightInput input) : SV_Target0
     // 几何像素 ambient 项（Phase 8 批次 ④a 完整版 IBL）：算式本体在 pbr.shadeAmbient
     //（2026-10-18 刀0 抽出，与透明 frag 同源；逐式理由——Lambert 1/π、植被 env 镜面归零、
     //  mipRange=0 回落常 ambient——写在该函数注释里）
-    // SSAO 施加点（configs/scene.lua `ao.in_lighting`）：true ⟹ 只乘 IBL 漫反射；
-    // false ⟹ 恒 1.0，AO 照旧由 taa / ao_apply / tonemap 整图后乘（逐位不变）。
-    // ⚠ 必须走 `lerp(1, ao, ao.strength)` 这同一条式（与 taa.frag / ao_apply.frag /
-    //   tonemap.frag 逐字同口径）：ao pass 只在 strength=0 时写死 1.0，**strength 的 lerp
+    // AO 施加点（选路键 = configs/runtime.lua `ao.mode`，两条通道**互斥**）：
+    //   ssao → 只乘 **IBL 漫反射**（下面 shadeAmbient 那一支），GI 项乘 1.0；
+    //   rtao → 只乘 **GI 间接漫反射**（再下面那一支），IBL 漫反射乘 1.0。
+    // 乘 1.0 那一支是 **IEEE 精确**的旁路（x·1.0 == x 逐位），所以 ssao 档与「AO 只乘 IBL」的
+    // 今天逐位相同 = 四枚截图锚的前提。为什么不再有「整图后乘」这一档：`ao.in_lighting=false`
+    // 那条臂已随双通道重构退役（AO 恒在 light/transparent 施加，下游三处只跳过自己那一乘）。
+    // ⚠ 两条通道都必须走 `lerp(1, ao, ao.strength)` 这同一条式（与 taa.frag / ao_apply.frag /
+    //   tonemap.frag 逐字同口径）：AO pass 只在 strength=0 时写死 1.0，**strength 的 lerp
     //   不在贴图里**——直接用 `ao` 原字节 = 无论配置写 0.1 还是 1.0 都按满强度施加
     //   （2026-11-01 实测：strength=0.5 时比整图后乘更暗 11.3% 像素，strength=1.0 才一致）。
-    const float aoVisibility = readAoInLighting() > 0.5
-        // 采样器 = `gbufferSampler`（binding 8 与旧 `rtgiGridSampler` binding 45 在装配层映射到
-        // **同一个**共享 LINEAR sampler，见 addLightEntry 的 samplerHeapOffset；AO 图是 1:1
-        // 像素中心采样，逐位不变）。这样 `rtgiGridSampler` 只住 `rtgi_volume_field.slang`，
-        // 不靠 `rtgi.slang` 的传递 import 暴露给兄弟单元。
-        ? lerp(1.0, aoTexLight.SampleLevel(gbufferSampler, uv, 0.0).r, readAoStrength())
-        : 1.0;
+    const float aoMode = readAoMode();   // 1 = ssao, 2 = rtao
+    // 采样器 = `gbufferSampler`（binding 8 与旧 `rtgiGridSampler` binding 45 在装配层映射到
+    // **同一个**共享 LINEAR sampler，见 addLightEntry 的 samplerHeapOffset；AO 图是 1:1
+    // 像素中心采样，逐位不变）。这样 `rtgiGridSampler` 只住 `rtgi_volume_field.slang`，
+    // 不靠 `rtgi.slang` 的传递 import 暴露给兄弟单元。
+    const float aoVisibility = lerp(1.0,
+        aoTexLight.SampleLevel(gbufferSampler, uv, 0.0).r, readAoStrength());
+    const float aoOnIbl = (aoMode < 1.5) ? aoVisibility : 1.0;
+    const float aoOnGi = (aoMode > 1.5) ? aoVisibility : 1.0;
     // 🔴 债-172 裁决（docs/rtgi_gt_参考路径追踪.md §3.1 第二行）：烘焙自本刀起 **miss 回落
     // 到天空**（均匀多面体表），GI 项 = 面项 + **带遮挡的天空**。天空已经在 GI 里 ⟹ 全局 IBL
     // 漫反射必须**整项移除**（否则双计），剩下的 IBL 只有镜面。GI 门关（grid.x=0）⟹ 权重 1.0
@@ -198,11 +205,12 @@ float4 main(LightInput input) : SV_Target0
     const bool giConsumed = rtgiGridReady();
     const float iblDiffuseWeight = giConsumed ? 0.0 : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, aoVisibility, iblDiffuseWeight);
+        isVeg, env, shared.ambient, aoOnIbl, iblDiffuseWeight);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
-    // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **不乘 SSAO**：SSAO 只作用在「还没被
-    // GI 记账的天空/环境光」上；GI 这一项是另一条间接项（docs/rtgi_gt_参考路径追踪.md §3.2）。
-    // 门关（grid.x=0）⟹ 本项恰为 +0（IEEE 精确），交付图逐位不变的红线靠它。
+    // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **rtao 档才乘 AO**（`aoOnGi`）：SSAO 那一条
+    // 通道乘的是「还没被 GI 记账的天空/环境光」，两条通道各乘一项、不双施（债-184 的修法本体，
+    // 口径 → docs/rtgi_gt_参考路径追踪.md §3.2）。ssao 档本乘子恰为 1.0（IEEE 精确）⟹ 逐位不变。
+    // 门关（grid.x=0）⟹ rtgiDiffuse 恰为 +0（IEEE 精确），交付图逐位不变的红线靠它。
     // 算式本体在 rtgi.slang（transparent.frag 同吃那一份，无第二份实现）。
     // 🔴 debug-only 门 `rtgi.direct_gt`（readRtgiDirectGt）：开 = GI 项改采 binding 47 的
     // 屏幕空间逐像素**直接**辐照度（`/gt-direct` 产出，同一 1/π · albedo · (1−metallic) 口径），
@@ -218,7 +226,7 @@ float4 main(LightInput input) : SV_Target0
         // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
         // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的
         // 实时分支）。门关路径不读这个参数 ⟹ 算式逐位不变。
-        color += rtgiDiffuse(P, N, albedo, metallic, input.position.xy);
+        color += rtgiDiffuse(P, N, albedo, metallic, input.position.xy) * aoOnGi;
     }
 
     // Phase 11 批 11.2：阴影因子。当年**与 forward 三个光照风格同体**（同一份 shadow.slang，

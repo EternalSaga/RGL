@@ -107,10 +107,11 @@ float3 shadeLightVeg(float3 N, float3 V, float3 albedo, float roughness,
 // ambient（旧行为 BIT 兼容）。植被 env 镜面 = 0（掠射天空镜像 = 油亮湿感，探针定案）。
 // Lambert 1/π：irradianceSH 输出真辐照度 E，出射 = E·albedo/π（与直接光 shadeLight 的 albedo/π
 // 一致；Filament 把该 1/π 烘进 CPU SH 系数，我们在求值端）。
-/// @param aoVisibility 环境漫反射的 SSAO 可见度（1 = 不遮蔽）。🔴 **只乘漫反射**——直接光、
-///   镜面、GI 都不该被屏幕空间 AO 压（物理上 SSAO 近似的是「天空/环境光被近场遮挡」，
-///   docs/rtgi_gt_参考路径追踪.md §3.2）。调用方在 `ao.in_lighting = false` 时恒传 1.0
-///   （IEEE 精确 ⟹ 逐位不变）。
+/// @param aoVisibility 环境漫反射的 AO 可见度（1 = 不遮蔽）。🔴 **只乘漫反射**——直接光、
+///   镜面、GI 都不该在这里被压（物理上 SSAO 近似的是「天空/环境光被近场遮挡」，
+///   docs/rtgi_gt_参考路径追踪.md §3.2）。调用方按 `readAoMode()` 传值（2026-11-06 AO 双通道
+///   重构）：**ssao 档**传 `lerp(1, ao, strength)`，**rtao 档**恒传 1.0（那一档的 AO 乘在 GI 项上，
+///   两处只乘一处，否则双施）；`× 1.0` 是 IEEE 精确 ⟹ 逐位不变。
 /// @param diffuseWeight 漫反射 IBL 的**外部**权重（1 = 保留，0 = 整项移除）。
 ///   🔴 0 只有一种来源：RTGI 网格**已含天空**（miss 回落到天空表）时，天空已在 GI 里，
 ///   再留全局 IBL 漫反射 = 双计；docs/rtgi_gt_参考路径追踪.md §3.1 第二行。

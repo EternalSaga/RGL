@@ -61,7 +61,7 @@ export struct RgStateName {
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 14> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 15> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -69,6 +69,7 @@ export inline constexpr std::array<RgStateName, 14> kAllPassStates{{
 	{"shadow", RgStateScope::meshPass},        // 批 11.2：depth-only 阴影 pass
 	{"light", RgStateScope::fullscreenPass},
 	{"ao", RgStateScope::fullscreenPass},      // 批 11.4：SSAO 全屏终图
+	{"rtao", RgStateScope::fullscreenPass},    // 2026-11-06：RTAO 通道（`ao` 的互斥替身，见 kRtaoState）
 	{"velocity", RgStateScope::fullscreenPass},  // 批 14.4：逐像素速度场（FSR 输入，与 ao 同形）
 	{"taa", RgStateScope::fullscreenPass},      // 批 12.6：时域滤波全屏 pass（与 ao 同形）
 	{"ao_apply", RgStateScope::fullscreenPass},  // 批 14.5：AO 施加点独立 pass（与 ao/taa 同形）
@@ -121,13 +122,34 @@ export inline constexpr std::string_view kDeferredLightState = "light";
 export inline constexpr std::string_view kTonemapState = "tonemap";
 
 /**
- * AO pass 的 state 名。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
- * 门 `rtao.enabled` 的图装饰（`decorateRtaoAoInput`）要按 state 认「哪条 pass 是 AO」，
- * 而它此前只以字面量存在于内建图描述与 selfCheck。比较侧用本常量，构造侧仍写字面量以便阅读。
- * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名），RTAO 变体
- * 换的是条目里烘的 SPV，不换这个名字（见 `ShaderRegistry::addAoEntry`）。
+ * AO pass 的 state 名（SSAO 通道）。与 `kDeferredLightState` / `kTonemapState` 同因升为具名常量：
+ * 比较侧（`applyRtaoChannel` 认「哪条 pass 是 AO」的锚点、selfCheck）要用它，而构造侧
+ * （`render_graph_builtin` 的 aoPass）仍写字面量以便阅读。
+ * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
+ * 🔴 2026-11-06 双通道重构后它**只**指 SSAO 那一条通道：rtao 档下 `applyRtaoChannel` 会把
+ * pass 的 name 与 state 一起改成 `kRtaoState`，本名字就不再出现在图上（附件名仍是 `kAoName`，
+ * 那个不随通道变）。
  */
 export inline constexpr std::string_view kAoState = "ao";
+
+/**
+ * RTAO 通道的 state 名（2026-11-06 AO 双通道重构，配置键 runtime.lua `ao.mode = "rtao"`）。
+ *
+ * ## 为什么是一枚**独立的 state**，而不是「`ao` pass 换烘一份 SPV」
+ * 上一刀（`b7249fa`）就是后者，实测出债-184：两条通道的**施加点本来就不同**（SSAO 乘 IBL
+ * 漫反射、RTAO 乘 GI 间接漫反射），共用一枚 pass 身份 ⟹ 装配层看不出"现在跑的是哪条"，
+ * 而配置面（`ao.in_lighting` × `rtao.enabled`）能写出四种组合、其中两种是静默无效的。
+ * 一枚枚举 + 一枚 state 之后：pass 身份、管线条目、SPV、施加点四者**同生同死**，
+ * 「哪条通道在跑」在执行器查条目的那一步就写死了（查不到 = 构造期 throw 点名 state）。
+ *
+ * ## 为什么出口附件名**不变**（仍是 `kAoName` = "ao"）
+ * `/readback` 名单、taa / ao_apply 装饰、tonemap 与 light 的输入都按附件名静态绑定，而同一
+ * 时刻只有一条 AO 通道在跑 ⟹ 换附件名只增加一层间接（还要四处同步改装饰器），换不来任何性质。
+ *
+ * 与 `kAoState` 同因升为具名常量：比较侧 = `applyRtaoChannel` 与单测，构造侧 = 它自己写入的
+ * 那两行（name/state）。
+ */
+export inline constexpr std::string_view kRtaoState = "rtao";
 
 /**
  * drawMesh pass 的合法 state 子集（派生自 kAllPassStates，scope = meshPass）——
@@ -230,6 +252,12 @@ static_assert(isKnownStateName(kDeferredLightState)
 	"kDeferredLightState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 static_assert(isKnownStateName(kTonemapState) && isFullscreenPassState(kTonemapState),
 	"kTonemapState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
+// 两条 AO 通道的 state 名同样绑进词表（改名 = 编译不过；`kAoState` 此前只被比较侧吃，
+// 没有这条绑定就允许「常量还在、词表里已经没这个名字」的静默死判据）。
+static_assert(isKnownStateName(kAoState) && isFullscreenPassState(kAoState),
+	"kAoState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
+static_assert(isKnownStateName(kRtaoState) && isFullscreenPassState(kRtaoState),
+	"kRtaoState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；
 // 用 `export { }` 包一块是因为 doc 检查的"可跳过 template 引入行"只认行首

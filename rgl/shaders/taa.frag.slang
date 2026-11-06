@@ -429,9 +429,14 @@ float4 main(TaaInput input) : SV_Target
     //      （批 13.5b 在 ao.frag 里搬 baseUv 之所以**零指标收益**，根因就是它只能点采——
     //       D32Sfloat 深度不可过滤。AO 是 r8_unorm，可过滤，本条才成立。两者别混为一谈。）
     // strength = 0 时 lerp(1, ao, 0) ≡ 1.0（IEEE 精确）⟹ 逐位旁路，与 ao pass 侧同一技巧。
-    // `ao.in_lighting` 时 AO 已在 light.frag 施加（只乘 IBL 漫反射）⟹ 本 pass 的整图乘法
-    // 必须跳过（strength 0 ⟹ `lerp(1, ao, 0) ≡ 1.0` 精确，且与改前逐位同）。
-    const float aoStrength = readAoInLighting() > 0.5 ? 0.0 : readAoStrength();
+    // AO 已在 light/transparent 施加（两条 AO 通道都是，只是乘在不同项上）⟹ 本 pass 的整图乘法
+    // **恒跳过**（strength 0 ⟹ `lerp(1, ao, 0) ≡ 1.0` 精确，与改前逐位同）。
+    // 🔴 「整图后乘」这一臂已随 `ao.in_lighting` 退役（2026-11-06 双通道重构）：`readAoMode()`
+    // 恒 ≥ 1（1 = ssao / 2 = rtao，没有第三档），所以这条三目今天恒取 0.0。留着那个分支而不是
+    // 删掉整段，是因为 `aoTex` 的绑定与这条乘法是**同一批消费者共用的形态**——删了它就得同时删
+    // taa/ao_apply/tonemap 三处的 AO 采样与绑定，那是另一刀的事（且会让「AO 只在一处施加」这条
+    // 不变量失去它的机器对照）。
+    const float aoStrength = readAoMode() >= 1.0 ? 0.0 : readAoStrength();
     const float3 cur = sampleSceneAo(baseUv, aoStrength);
 
     // 逐位旁路早退（首帧 / resize / 跳切；见头注释"逐位旁路"段）

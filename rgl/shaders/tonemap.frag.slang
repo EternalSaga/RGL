@@ -110,9 +110,13 @@ float4 main(TonemapInput input) : SV_Target
     // 两个分支都位精确：lerp(x, 1, 1) ≡ 1.0、lerp(x, 1, 0) ≡ x ⟹ TAA 关时本行逐位 = 改前
     // （门红线：TAA 关截图 sha256 必须不变）。
     // 2026-11-01：`ao.in_lighting` 时 AO 已在 light.frag 里只乘过 IBL 漫反射 ⟹ 本处必须
-    // 跳过整图乘法（否则双施，且直接光又被压一次）。两个标志取 max 与"或"逐位同；
-    // 两者都 0 ⟹ `lerp(x, 1, 0) ≡ x` ⟹ 逐位不变。
-    const float aoApplied = max(readAoAppliedPreTemporal(), readAoInLighting());
+    // 跳过整图乘法（否则双施，且直接光又被压一次）。两个标志取 max 与"或"逐位同。
+    // 🔴 2026-11-06 双通道重构后**第二条恒真**：AO 现在恒在 light/transparent 施加（ssao 乘
+    // IBL 漫反射、rtao 乘 GI），`readAoMode() >= 1.0` 就是「本帧有人乘过了」的判据，
+    // ⟹ 本 pass 的整图后乘臂已退役（`lerp(x, 1, 1) ≡ 1.0` 位精确，与改前逐位同）。
+    // 第一项 `readAoAppliedPreTemporal()` 留着 = taa / ao_apply 那两处施加点的既有标志，
+    // 删它要连 scene data 那一位一起删（另一刀的事，理由同 taa.frag 那条注释）。
+    const float aoApplied = max(readAoAppliedPreTemporal(), readAoMode() >= 1.0 ? 1.0 : 0.0);
     hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, aoApplied);
     float3 mapped = acesTonemap(hdr * readExposure());
     return float4(mapped, 1.0);

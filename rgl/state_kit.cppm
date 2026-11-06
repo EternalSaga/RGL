@@ -62,6 +62,11 @@ export class StateKit {
 		aoState.depthTest = false;
 		aoState.depthWrite = false;
 		aoState.cullMode = vk::CullModeFlagBits::eNone;
+		// 2026-11-06：rtao pass —— 与 ao **同形**（RTAO 是另一条 AO 通道，不是另一种光栅形态：
+		// 同样全屏大三角、深度只作 sampleRead 输入、不挂深度附件、不混合）。
+		rtaoState.depthTest = false;
+		rtaoState.depthWrite = false;
+		rtaoState.cullMode = vk::CullModeFlagBits::eNone;
 		// 批 12.6：taa pass —— 与 ao 同形（全屏、无深度附件参与（深度只作 sampleRead
 		// 输入做重投影）、绕序不剔、不混合；写 taa_out 由 tonemap 消费）
 		taaState.depthTest = false;
@@ -173,6 +178,7 @@ export class StateKit {
 	RenderState lightState{};       // deferred light 全屏终图（见 ctor 注）
 	RenderState tonemapState{};     // Phase 8 ①：HDR→LDR tonemap 全屏终图（与 light 同形，见 ctor 注）
 	RenderState aoState{};          // Phase 11 批 11.4：SSAO 全屏终图（与 tonemap 同形，见 ctor 注）
+	RenderState rtaoState{};        // 2026-11-06：RTAO 通道全屏终图（与 ao 同形，见 ctor 注）
 	RenderState velocityState{};    // 批 14.4：逐像素速度场 pass（与 ao 同形，见 ctor 注）
 	RenderState taaState{};         // 批 12.6：TAA 全屏 pass（与 ao 同形，见 ctor 注）
 	RenderState aoApplyState{};     // 批 14.5：AO 施加专用全屏 pass（与 ao 同形，见 ctor 注）
@@ -204,6 +210,7 @@ export class StateKit {
 		{"shadow", &StateKit::shadowState},
 		{"light", &StateKit::lightState},
 		{"ao", &StateKit::aoState},
+		{"rtao", &StateKit::rtaoState},
 		{"velocity", &StateKit::velocityState},
 		{"taa", &StateKit::taaState},
 		{"ao_apply", &StateKit::aoApplyState},

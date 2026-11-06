@@ -3,8 +3,8 @@
 --
 -- 差异 ② 的理由：J3（`readback-ao-alive`）要钉「仪器真的量到了遮蔽量」。`ao.strength = 0`
 -- 时 `ao.frag.slang` 的早退会写全 1（全 255）——而 J1/J2 在那种图上**照样全绿**（容器合法、
--- 投影也逐像素相等），所以必须让 AO 真跑起来。取 0.5 是交付档的默认强度，in_lighting 保持
--- false 与 proc_scene 一致（只乘 IBL 漫反射，不改直射链）。其余键一个不动：TAA / FSR / RTGI
+-- 投影也逐像素相等），所以必须让 AO 真跑起来。取 0.5 是交付档的默认强度；施加点随出厂通道
+-- （ssao = 只乘 IBL 漫反射，不改直射链），键在 runtime.lua `ao.mode`。其余键一个不动：TAA / FSR / RTGI
 -- 全关是 J4 的前提（无时域状态 ⟹ 同进程两次请求的 raw 字节必须相同）。
 --
 -- 程序化场景（RTGI 批 2）：**两面正交的墙** + 地面 + 三个盒子 + **同一枚球摆三个位置**。
@@ -154,7 +154,7 @@ return {
     exposure = 1.0,
     -- 差异 ②（相对 proc_scene）：strength = 0.5，让 J3 有遮蔽量可量。proc_scene 用 0.0
     -- 是为了「球投在地面的暗斑」不被 SSAO 接触环污染（差分判据 ②）；本仪器的被测对象恰好是
-    -- AO 附件本身，两个用途相反。in_lighting 保持 false（与 proc_scene 一致：SSAO 只乘
-    -- IBL 漫反射，不改直射链——docs/rtgi_gt_参考路径追踪.md §3.2）。
-    ao = { strength = 0.5, in_lighting = false },
+    -- AO 附件本身，两个用途相反。施加点随通道定（出厂 ssao 档 = 只乘 IBL 漫反射，不改直射链
+    -- ——docs/rtgi_gt_参考路径追踪.md §3.2），键在 runtime.lua `ao.mode`，本文件 2026-11-06 起没有它。
+    ao = { strength = 0.5 },
 }

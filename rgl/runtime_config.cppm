@@ -170,6 +170,48 @@ export enum class AaMode {
 };
 
 /**
+ * **AO 通道选路**（configs/runtime.lua `ao.mode`，2026-11-06 双通道重构）：**两态互斥**，
+ * 不是「SSAO 布尔 × RTAO 布尔」，也**没有第三态 off**。
+ *
+ * ## 为什么必须是 enum（`AaMode` 同一条理由，此处逐字成立）
+ * 两布尔的失效形态 = 「两个都开然后引擎静默关掉一个」，申报值与生效值分家，看配置会以为开着
+ * SSAO 而实际跑的是 RTAO。一个槽位只有一个值 ⟹ 那种写法**根本不存在**。
+ *
+ * ## 为什么**没有** `off` 档（用户拍板）
+ * `ao.strength = 0` 就是既有的 off，而且是**逐位**的 off：两枚 AO shader 都在 strength ≤ 0 时
+ * 早退写 1.0，消费者按同一条 `lerp(1, ao, strength)` 乘 1 ⟹ 与「不施加」逐位相同。再加一枚
+ * `off` 档 = 给同一个语义开第二个真相源，而它**不可能**与 strength=0 逐位对账（少一次 pass 就
+ * 少一条布局转换，图形态就不同）。
+ *
+ * ## 两档各自是什么（一条通道 = 一枚 pass 身份 + 一条管线条目 + 一份 SPV + 一个施加点）
+ *  · `ssao`（默认）= pass state `"ao"`、条目 `ao`、`ao.frag`（屏幕空间深度采样），
+ *    施加点 = **IBL 漫反射**（`light.frag::shadeAmbient` 的 ao 参数）。
+ *  · `rtao`        = pass state `"rtao"`、条目 `rtao`、`rtao.frag`（追启动期那枚 TLAS），
+ *    施加点 = **GI 间接漫反射**（light 与透明段同口径）。
+ * 🔴 本键**蕴含** `rtgi.enabled`（rtao 档要启动期那枚 TLAS）：判点在装配层
+ * （`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙在不在场），配置层看不见设备。
+ * 🔴 未知值 = **启动期硬失败并点名**（`AaMode` / `MeshletCoplanarMode` 同纪律：静默回落 =
+ * 对照臂根本没跑而截图判据全绿 = 整批假绿）。
+ */
+export enum class AoMode : uint8_t {
+	ssao = 0,  ///< 默认 = 出厂态：屏幕空间 SSAO，乘 IBL 漫反射（四枚截图锚的构造性前提）
+	rtao = 1,  ///< 光线追踪 AO，乘 GI 间接漫反射（蕴含 rtgi.enabled）
+};
+
+/**
+ * `AoMode` → scene data `RtgiParamsBlock::aoParams.x` 的**线上编码**（唯一产地）。
+ *
+ * 1 = SSAO、2 = RTAO。为什么不是 0/1：这个槽位今天住在 RTGI 区，而 shader 侧的读法
+ * （`scene.slang::readAoMode`）要能区分「本字段没写」（0 = 历史遗留/未初始化）与「ssao 档」，
+ * 一个从 1 起的枚举让「零值 = 没人写过」这件事在像素上可见。为什么住这里而不是各写一份：
+ * C++ 侧写端（`fillRtgiParams`）与测试期望值都吃这一处，两侧各抄一个 `1.0f`/`2.0f` 就是
+ * 两个真相源（AGENTS §项目哲学 1）。
+ */
+export constexpr float aoModeSceneValue(AoMode mode) {
+	return mode == AoMode::ssao ? 1.0f : 2.0f;
+}
+
+/**
  * 簇路径叠加的**共面双臂**深度比较档（configs/runtime.lua `meshlet.coplanar` 键，★0.5-b2）。
  *
  * 为什么必须是 enum + fail-fast（同 `AaMode` / `present_mode` 纪律，本批尤其致命）：
@@ -907,38 +949,32 @@ export struct RuntimeConfig {
 	bool rtgiDynamicTlas = false;
 
 	/**
-	 * **RTAO（ray-traced AO）**门（configs/runtime.lua `rtao.enabled`，默认 **false** = 门关）。
-	 * 开 = `ao` 那条全屏 pass（`drawLight` / `state="ao"`）烘 **RTAO 变体**的 SPV
-	 * （`shaders/rtao.frag.slang`，从 G-buffer 重建 P/N 后沿法向正半球发 4 条短射线），
-	 * 写同一张 R8 可见度附件；关 = 烘现有 SSAO 的 `ao.frag.spv`，**逐位不变**。
+	 * **AO 通道选路**（configs/runtime.lua `ao.mode`，默认 `"ssao"` = 出厂态）。语义展开、
+	 * 「为什么没有 off 档」、以及两档各自的 pass/条目/shader/施加点 → `AoMode` 声明处。
 	 *
-	 * ## 为什么是「换 SPV 变体」而不是新 pass / 运行期分支
-	 *
-	 * `ao` 的**消费者面**（`light.frag::aoTexLight` / `tonemap` / `taa` / `ao_apply`）吃的只是
-	 * 一张「1 = 通透」的可见度图 + 同一个 `ao.strength` 乘子，它们不知道也不需要知道这张图是
-	 * 屏幕空间采样还是射线算出来的。所以换算法 = 换管线条目里烘的那份 SPV，图形态、附件规格、
-	 * 施加点、强度语义**全部原样**（四者任一动了都要重标三枚门关锚，而本门不需要）。
-	 * 门关走原版 SPV 而不是运行期 if：运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训
-	 * 原文在 `shaders/light.frag.slang` 的 IZB_CONSUME 注释（2026-10-02 实测 105401 像素漂移）。
+	 * ## 为什么 ssao 档是「逐位不变」而不是「等价」
+	 * 选路发生在**装配期**（`assembleHdrAoChain` 按图事实挑 `addAoEntry` 还是 `addRtaoEntry`），
+	 * 不在 shader 里写运行期 if：运行时 flag 挡不住 slang 对源码差异的浮点重排，那条教训原文在
+	 * `shaders/light.frag.slang` 的 IZB_CONSUME 注释（2026-10-02 实测 105401 像素漂移）。
+	 * ⟹ 默认档下 rtao 那份 SPV 连管线都不进 = 四枚截图锚的构造性保证。
 	 *
 	 * ## 蕴含关系 = 启动期硬失败，不静默回落
 	 *
-	 * 本门**蕴含** `rtgi.enabled`：射线追的是启动期烘焙持有的那枚 TLAS（`RtgiBake::traceSlots()`，
-	 * 与 `rtgi_trace` 同一枚，不另建第二份）。判点在装配层（`main:impl::rtaoTlasSlotOrThrow`），
-	 * 抛错点名「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」三种来源。回落 = 图看起来正常而
-	 * 「这块暗的到底是 SSAO 还是 RTAO」无从判断，正是本仓反复登记的假绿形态（同 `rtgiRealtime`
-	 * / `rtgiSurfaceProbesConsume` 两条同族裁决）。
+	 * `rtao` **蕴含** `rtgi.enabled`：射线追的是启动期烘焙持有的那枚 TLAS
+	 * （`RtgiBake::traceSlots()`，与 `rtgi_trace` 同一枚，不另建第二份）。判点在装配层
+	 * （`main:impl::rtaoTlasSlotOrThrow`），抛错点名「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」
+	 * 三种来源。回落 = 图看起来正常而「这块暗的到底是 SSAO 还是 RTAO」无从判断，正是本仓反复
+	 * 登记的假绿形态（同 `rtgiRealtime` / `rtgiSurfaceProbesConsume` 两条同族裁决）。
+	 * ⚠ 蕴含的是 `rtgi.enabled` 而**不是** `rtgi.realtime`：TLAS 由烘焙产出，实时 GI 链在不在
+	 * 图里与本档无关（两条独立消费路径共用同一枚加速结构）。
 	 *
-	 * ⚠ 门开**不**要求 `rtgi.realtime`：TLAS 由 `rtgi.enabled` 的烘焙产出，实时 GI 链在不在图里
-	 * 与本门无关（两条独立消费路径共用同一枚加速结构）。
-	 *
-	 * ## 门开态不做逐位锚
-	 *
+	 * ## rtao 档不做逐位锚
 	 * 与 `rtgiRealtime` 同口径：RTAO 的样本按像素哈希取低差异序列，**逐帧同图**（不吃帧号），
-	 * 但它是「另一套 AO」，与四枚门关锚本就不同语义。门开的验收 = 零 VVL error + 接触区更暗 +
-	 * 平坦区可见度 ≈ 1 + 现有 AO 量具读数，不新立感知指标。全文 → `shaders/rtao.frag.slang` 头注释。
+	 * 但它是「另一套 AO」，与四枚 ssao 档锚本就不同语义。rtao 档的验收 = 零 VVL error +
+	 * 接触区更暗 + 平坦区可见度 ≈ 1 + **成片必须与 ssao 档不同**（AO 真的上屏的机器证据），
+	 * 不新立感知指标。全文 → `shaders/rtao.frag.slang` 头注释。
 	 */
-	bool rtaoEnabled = false;
+	AoMode aoMode = AoMode::ssao;
 
 	/** 「TAA 在不在图里」的唯一推导点（原 `scene.lua taa.enabled` 的消费者全部改走这里）。 */
 	[[nodiscard]] constexpr bool aaWantsTaa() const {

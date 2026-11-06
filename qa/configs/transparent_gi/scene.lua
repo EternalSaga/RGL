@@ -41,7 +41,7 @@ return {
     exposure = 1.0,     -- 中性曝光；本靶不预测像素绝对值
     -- AO 钉死关（恒等旁路）：AO 乘在 IBL 漫反射上，会改变「旧形态的中性底有多亮」，
     -- 从而改变 1−alpha 那条闭式的稀释量。关掉它 = 少一个与判据无关的乘子。
-    ao = { strength = 0.0, in_lighting = true },
+    ao = { strength = 0.0 },
 
     -- 湿面调制钉死关（同 blend_lit）：它按粗糙度改写 albedo/粗糙度端点，会污染区域颜色。
     wet = {

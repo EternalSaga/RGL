@@ -63,17 +63,12 @@ namespace RGL {
 		return index;
 	}
 
-	uint32_t ShaderRegistry::addAoEntry(uint32_t depthSlot, uint32_t samplerSlot,
-		const std::optional<AoRayBindings>& rtao) {
+	uint32_t ShaderRegistry::addAoEntry(uint32_t depthSlot, uint32_t samplerSlot) {
 		if (auto idx = pipelineIndex("ao"))
 			return *idx;
-		// 门开 = 换 spec（`ao_rtao` → rtao.frag.spv），**条目名恒 "ao"**：执行器按
-		// `state="ao"` 查条目（vkrenderer_draws 的 fullscreenPipelineIdx），换的是条目里烘的
-		// 那份 SPV，不是条目名 ⟹ 图、附件规格、四枚消费者、`ao.strength` 语义零改动。
-		const char* const specName = rtao ? "ao_rtao" : "ao";
-		const RGL::PipelineSpec* spec = findSpec(specName);
+		const RGL::PipelineSpec* spec = findSpec("ao");
 		if (!spec)
-			throw std::runtime_error(fmt::format("pipeline spec not found: {}", specName));
+			throw std::runtime_error("pipeline spec not found: ao");
 		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
 		RGL::PipelineBindings b{};
 		b.descriptorSize = descriptorSize;
@@ -90,17 +85,6 @@ namespace RGL {
 			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
 			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
 		};
-		if (rtao) {
-			// 🔴 号 = `shaders/rtao.frag.slang` 的「绑定面」段（6 = gbuffer_normal / 7 = TLAS）。
-			// 两侧号不一致的后果**不是静默读错堆槽**（那是 compute 侧才有的形态，所以那边上了
-			// 构建期接口表）：本路径的 mapping 由 `bakeBindingMappings` 按 **SPV 真声明的集合**
-			// 过滤（批 M），C++ 写 6 而 shader 声明 7 ⟹ 6 被裁掉、7 声明了却没有 mapping
-			// ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
-			// 描述符类型也不在 C++ 侧表态：堆槽里躺着什么就是什么（TLAS 那枚由烘焙用
-			// `eAccelerationStructureKHR` + pAddressRange 写入，见 rtgi_bake_gpu::writeBakeDesc）。
-			b.extra.push_back({.binding = 6, .sampler = false, .heapSlot = rtao->normalSlot});
-			b.extra.push_back({.binding = 7, .sampler = false, .heapSlot = rtao->tlasSlot});
-		}
 		auto entry = PipelineEntry{.name = "ao",
 			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
 				"ao"),
@@ -109,10 +93,59 @@ namespace RGL {
 		indexByName[entry.name] = index;
 		entries.push_back(std::move(entry));
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("pipeline entry: ao（变体 {}；depth slot {}{}）→ 下标 {}",
-				rtao ? "rtao.frag（ray-traced）" : "ao.frag（SSAO）", depthSlot,
-				rtao ? fmt::format(" / normal slot {} / TLAS slot {}", rtao->normalSlot,
-						 rtao->tlasSlot) : std::string{}, index);
+			logger->info("pipeline entry: ao（SSAO，ao.frag；depth slot {}）→ 下标 {}",
+				depthSlot, index);
+		return index;
+	}
+
+	/**
+	 * addRtaoEntry 实现（契约见接口注释；2026-11-06 AO 双通道重构）。条目名 = spec 名 =
+	 * pass state = `"rtao"` 三处同名，执行器按 state 查条目 ⟹ 少建这一条 = Renderer 构造期
+	 * throw 点名 state（不是静默不画）。
+	 */
+	uint32_t ShaderRegistry::addRtaoEntry(uint32_t depthSlot, uint32_t normalSlot,
+		uint32_t tlasSlot, uint32_t samplerSlot) {
+		if (auto idx = pipelineIndex("rtao"))
+			return *idx;
+		const RGL::PipelineSpec* spec = findSpec("rtao");
+		if (!spec)
+			throw std::runtime_error("pipeline spec not found: rtao");
+		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		RGL::PipelineBindings b{};
+		b.descriptorSize = descriptorSize;
+		b.slotVertex = 0;   // binding 0/1 占位（mesh = light.mesh 全屏大三角，不声明顶点）
+		b.slotIndex = 1;
+		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
+		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
+		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
+		b.hasSceneData = true;
+		const uint32_t samplerHeapOffset =
+			samplerSlot * res.getSamplerHeap().getDescriptorSize();
+		b.extra = {
+			// 深度图（eDepth aspect，与 SSAO 同一枚采样槽）
+			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
+			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
+		};
+		// 🔴 号 = `shaders/rtao.frag.slang` 的「绑定面」段（6 = gbuffer_normal / 7 = TLAS）。
+		// 两侧号不一致的后果**不是静默读错堆槽**（那是 compute 侧才有的形态，所以那边上了
+		// 构建期接口表）：本路径的 mapping 由 `bakeBindingMappings` 按 **SPV 真声明的集合**
+		// 过滤（批 M），C++ 写 6 而 shader 声明 7 ⟹ 6 被裁掉、7 声明了却没有 mapping
+		// ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
+		// 描述符类型也不在 C++ 侧表态：堆槽里躺着什么就是什么（TLAS 那枚由烘焙用
+		// `eAccelerationStructureKHR` + pAddressRange 写入，见 rtgi_bake_gpu::writeBakeDesc）。
+		b.extra.push_back({.binding = 6, .sampler = false, .heapSlot = normalSlot});
+		b.extra.push_back({.binding = 7, .sampler = false, .heapSlot = tlasSlot});
+		auto entry = PipelineEntry{.name = "rtao",
+			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
+				"rtao"),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		entries.push_back(std::move(entry));
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("pipeline entry: rtao（RTAO，rtao.frag；depth slot {} / normal slot {} / "
+				"TLAS slot {}）→ 下标 {}",
+				depthSlot, normalSlot, tlasSlot, index);
 		return index;
 	}
 

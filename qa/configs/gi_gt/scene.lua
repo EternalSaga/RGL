@@ -153,7 +153,7 @@ return {
     exposure = 1.0,
     -- 差异 ②（相对 proc_scene）：strength = 0.0，本仪器**不消费 SSAO**。proc_scene 用 0.0
     -- 是为了「球投在地面的暗斑」不被 SSAO 接触环污染；本仪器同样钉 0.0，但理由是「被测量是
-    -- GI 网格 vs GT 总传输」。in_lighting 保持 false（与 proc_scene 一致：SSAO 只乘
-    -- IBL 漫反射，不改直射链——docs/rtgi_gt_参考路径追踪.md §3.2）。
-    ao = { strength = 0.0, in_lighting = false },
+    -- GI 网格 vs GT 总传输」。施加点随通道定（出厂 ssao 档 = SSAO 只乘 IBL 漫反射，不改直射链
+    -- ——docs/rtgi_gt_参考路径追踪.md §3.2），键在 runtime.lua `ao.mode`，本文件 2026-11-06 起没有它。
+    ao = { strength = 0.0 },
 }

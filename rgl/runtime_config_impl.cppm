@@ -292,29 +292,6 @@ static void readCoordinateBlock(const sol::table& root, RuntimeConfig& cfg, Runt
 }
 
 /**
- * `rtao` 嵌套块解析：一枚**创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
- * `rtaoEnabled = false` = 门关 = `ao` pass 烘现有 SSAO 那份 SPV）。形态先例 =
- * readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——两个真相源是本项目反复登记的
- * 反模式）。
- *
- * 🔴 配置层**不拦**「`rtao.enabled=true` 而 `rtgi.enabled=false`」：蕴含关系的判点在装配层
- * （`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。配置层看不见设备，而在
- * 唯一能判的那一处判一次就够——两处各判一份 = 两个真相源（分工同 `rtgiRealtime`：图侧判图形态、
- * 装配侧判烘焙在场）。语义全文 → `RuntimeConfig::rtaoEnabled` 声明处。
- * 键轨迹在块入口**无条件**记该键（覆盖率护栏输入，同 readRtgiBlock 口径）。
- * @param root runtime.lua 顶层表
- * @param cfg 写入目标（缺块/缺键时原样保留默认）
- * @param trace 键轨迹
- */
-static void readRtaoBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("rtao.enabled");
-	sol::table rtao = root["rtao"];
-	if (!rtao.valid() || !rtao.is<sol::table>())
-		return;
-	readBoolKey(rtao, "enabled", cfg.rtaoEnabled);
-}
-
-/**
  * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
  * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
  * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
@@ -502,10 +479,6 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
 		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);
-		// RTAO 门（rtao.enabled，缺块/缺键 = false = `ao` pass 烘现有 SSAO 那份 SPV，四枚截图锚
-		// 逐位不变）。它**蕴含** rtgi.enabled（射线追的是烘焙那枚 TLAS），判点在装配层
-		// `rtaoTlasSlotOrThrow`（配置层看不见烘焙在不在场）；理由 → readRtaoBlock 注释。
-		readRtaoBlock(root, cfg, *trace);
 		trace->read.emplace_back("show_after");
 		sol::optional<int> showAfter = root["show_after"];
 		if (showAfter)

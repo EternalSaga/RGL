@@ -115,11 +115,14 @@ rgl_shader(tonemap.frag TONEMAP_FRAG_SPV scene)
 # Phase 11 批 11.4：SSAO frag（mesh 复用 light.mesh.spv 全屏大三角；import scene 读
 # @12 eyePos + @64 invViewProj 做深度↔世界坐标重建；binding 4 深度图 / 5 point sampler）
 rgl_shader(ao.frag AO_FRAG_SPV scene)
-# 门 `rtao.enabled`（默认关）：`ao` 全屏 pass 的**第二个 frag 变体**（ray-traced AO），写同一张
-# R8 可见度附件、被同一批消费者乘 `ao.strength`。门关 = 选上面那份 ao.frag.spv，本文件连 SPV
-# 都不进管线（`addAoEntry` 按门选 spec；门 = 选 SPV 变体不是运行时 flag，理由 → RglSlang.cmake
-# 的门控变体注释与 light.frag 的 IZB_CONSUME 教训）。DEP 只列 scene（worldFromDepth / octDecode
-# / readAoStrength 三处都住 scene.slang，binding 22 头区随 import 带出）。
+# 2026-11-06 AO 双通道重构：RTAO 是**另一条完整通道**（pass state / 管线条目 / SPV / 施加点
+# 四者同生同死），不是上面 `ao.frag` 的"同 pass 变体"（上一刀那个形态实测出债-184，理由全文 →
+# rgl/pass_vocabulary.cppm::kRtaoState）。它写**同一张** R8 可见度附件（附件名恒 `ao`），但施加点
+# 不同：ssao 乘 IBL 漫反射、rtao 乘 GI 间接漫反射。选路键 = runtime.lua `ao.mode`（默认 "ssao"）
+# ⟹ 出厂连本文件的 SPV 都不进管线（`assembleHdrAoChain` 按图事实选 `addAoEntry` 还是
+# `addRtaoEntry`；选 SPV 在装配期而不是运行期 flag，理由 → RglSlang.cmake 的门控变体注释与
+# light.frag 的 IZB_CONSUME 教训）。DEP 只列 scene（worldFromDepth / octDecode / readAoStrength
+# 三处都住 scene.slang，binding 22 头区随 import 带出）。
 rgl_shader(rtao.frag RTAO_FRAG_SPV scene)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # 批 12.6 TAA：时域滤波 frag（mesh 复用 light.mesh.spv；import scene 读 @64 invViewProj

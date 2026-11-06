@@ -136,12 +136,15 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
          ("runtime.lua", "thickness_px", "6.0")],
     ),
     "rtao-on": (
-        "rtao.enabled=true（`ao` 那条全屏 pass 换烘 ray-traced AO 的 SPV）× no-vvl：与 no-vvl "
-        "臂的**差集只有一行 pass `ao`**——同一条 pass、同一张 R8 附件、同一批消费者，换的是条目 "
-        "里烘的那份 SPV，所以 `ao` 行的 gpu= 列就是 SSAO→RTAO 的**直接读数**（不必像 ssr-on 那样"
-        "只能拿 frame p50 之差做代理）。CPU 录制侧一条 draw 都不增减（drawLight 恒 1 draw）。"
-        "⚠ 本臂蕴含 rtgi.enabled（出厂已开）：射线追的是烘焙那枚 TLAS，缺它 = 启动期硬失败。",
-        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "rtao.enabled", "true")],
+        "ao.mode=\"rtao\"（**另一条 AO 通道**：pass state 与条目都叫 rtao，写同一张 R8 `ao` 附件，"
+        "施加点 = GI 间接漫反射）× no-vvl：与 no-vvl 臂的差集 = pass 行 `ao` 换成 pass 行 `rtao`"
+        "（2026-11-06 双通道重构后它不再叫 `ao` 了），所以**两臂各读自己那一行的 gpu= 列**才是 "
+        "SSAO→RTAO 的直接读数（不必像 ssr-on 那样只能拿 frame p50 之差做代理）。CPU 录制侧一条 "
+        "draw 都不增减（drawLight 恒 1 draw）。⚠ 本臂蕴含 rtgi.enabled（出厂已开）：射线追的是"
+        "烘焙那枚 TLAS，缺它 = 启动期硬失败。🔴 键是**嵌套形态** `ao.mode` 且值**必须带引号**"
+        "（写进 lua 是字符串；裸 `rtao` = 未定义全局 = nil = 静默回落 ssao 档，smoke.patch_lua "
+        "的漏引号护栏会当场拒）",
+        [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ao.mode", '"rtao"')],
     ),
 }
 DEFAULT_ARMS = "default,no-vvl,shadow-off,izb-off,scale-half"

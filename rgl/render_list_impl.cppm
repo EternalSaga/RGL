@@ -677,7 +677,7 @@ void fillWetParams(FrameDrawList& out, const WetTuning& tuning, const glm::dvec3
 }
 
 void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm::dvec3& origin,
-	bool aoInLighting, bool directGt) {
+	float aoMode, bool directGt) {
 	const glm::dvec3 lo = tuning.aabbMin - origin;  // 绝对 → 渲染相对（同 toRelative 那一条减法）
 	const glm::dvec3 ext = tuning.aabbMax - tuning.aabbMin;
 	out.sceneData.rtgiGrid = {tuning.consume ? 1.0f : 0.0f, static_cast<float>(tuning.res.x),
@@ -686,12 +686,13 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 		static_cast<float>(lo.z), 0.0f};
 	out.sceneData.rtgiExtent = {static_cast<float>(ext.x), static_cast<float>(ext.y),
 		static_cast<float>(ext.z), 0.0f};
-	// aoParams：x = aoInLighting；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt）；
+	// aoParams：**x = AO 通道**（`SceneEnv::aoMode` = `aoModeSceneValue(AoMode)`，1 = SSAO /
+	// 2 = RTAO，决定 shader 侧的**施加点**）；**y = directGt**（🔴 debug-only 门 rtgi.direct_gt）；
 	// **z = 实时消费门**（tuning.realtimeConsume = 图事实 rtgiTraceDecorate）；
 	// **w = kRtgiSignalScale**（rtgi_signal 的半→全缩放，消费者据此折 uv，不在 shader 里写死）。
-	// 默认 false / 常量 ⟹ 出厂 bake 逐位不变；z/w 的语义与「为什么复用本 vec4 的保留位」
+	// 默认 1（ssao）/ false / 常量 ⟹ 出厂 bake 逐位不变；z/w 的语义与「为什么复用本 vec4 的保留位」
 	// → scene.slang `RtgiParamsBlock::aoParams` 注释。
-	out.sceneData.rtgiAoParams = {aoInLighting ? 1.0f : 0.0f, directGt ? 1.0f : 0.0f,
+	out.sceneData.rtgiAoParams = {aoMode, directGt ? 1.0f : 0.0f,
 		tuning.realtimeConsume ? 1.0f : 0.0f, kRtgiSignalScale};
 	// surfaceParams（阶段 3，表面探针消费）：x = tuning.surfaceConsume（门 + 装表 + 体网格
 	// 可消费三件事在装配层收敛成这一枚位，见 RtgiGridTuning::surfaceConsume 注释）；
@@ -1034,9 +1035,10 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillTuningTail(fresh, rg.ctx().get<SceneBounds>(), rg.ctx().get<SsrTuning>(),
 		rg.ctx().get<WetTuning>(), origin.position, rg.ctx().get<WetAnchor>().position);
 	// RTGI 网格参数（light.frag 的 GI 项）：绝对 AABB 收窄成**相对渲染原点**再进 scene data。
+	// aoMode = AO 通道（施加点的唯一来源，默认 1 = ssao = 出厂逐位不变）；
 	// directGt = debug-only 门 rtgi.direct_gt（SceneEnv，默认 false = 出厂逐位不变）。
 	fillRtgiParams(fresh, rg.ctx().get<RtgiGridTuning>(), origin.position,
-		rg.ctx().get<SceneEnv>().aoInLighting, rg.ctx().get<SceneEnv>().directGt);
+		rg.ctx().get<SceneEnv>().aoMode, rg.ctx().get<SceneEnv>().directGt);
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);

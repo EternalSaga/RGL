@@ -149,27 +149,50 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 }
 
 /**
- * 门 `rtao.enabled` 的 `ao` 条目追加堆槽表（`assembleHdrAoChain` 的 RTAO 分支，抽函数降
- * 认知复杂度；抽的判据 = 这段是**一条蕴含关系的对账**，与「领 HDR/AO/阴影槽」那条主干不同轴）。
+ * rtao 通道的 gbuffer_normal 堆槽（`assembleHdrAoChain` 的 rtao 分支，抽函数降认知复杂度；
+ * 抽的判据 = 这段是**一条蕴含关系的对账**，与「领 HDR/AO/阴影槽」那条主干不同轴）。
  *
- * nullopt（门关）= 现有 SSAO 条目，逐位不变。有值 = 同一个条目换烘 RTAO 的 SPV + 两条追加绑定。
+ * nullopt（ssao 档）= 不建 rtao 条目，逐位不变。有值 = 建 `rtao` 条目要烘的那枚法向槽。
  *
  * 🔴 法向槽取 `gbSlots[1]`（= `kGBufferAttachments` 的 normal 条目，与 addSsrTraceEntry /
- * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——RTAO 的
- * 图装饰判据已经保证图里有 gbuffer_normal（`decorateRtaoAoInput` 判据 ②），而那张附件只在
+ * RtgiRealtime 同一个来源），而 gbSlots 只在 `deferredMode || ssrDecorated` 才领——rtao 通道的
+ * 图装饰判据已经保证图里有 gbuffer_normal（`applyRtaoChannel` 判据 ②），而那张附件只在
  * deferred 图里存在 ⟹ deferredMode 必真 ⟹ 本处必有值。写成硬失败而不是三目兜底：
  * 「今天不可达」依赖的是另一个函数的分支条件（同 `assembleRtgiTrace` 的判据 3 那条）。
  */
-std::optional<AoRayBindings> makeAoRayBindings(std::optional<uint32_t> rtaoTlasSlot,
+std::optional<uint32_t> rtaoNormalSlotOrThrow(std::optional<uint32_t> rtaoTlasSlot,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
 	if (!rtaoTlasSlot)
 		return {};
 	if (!gbSlots)
 		throw std::runtime_error(
-			"rtao.enabled=true 但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
+			"ao.mode = \"rtao\" 但 G-buffer 槽表不在场（gbSlots 无值）——RTAO 采 gbuffer_normal，"
 			"而它只在 deferred 装配里领槽。装饰器的 gbuffer_normal 判据与这条对不上 = 装配接线"
 			"被改过，查 gBufferSlotsAndLightEntry 的 deferredMode 分支");
-	return AoRayBindings{.normalSlot = (*gbSlots)[1], .tlasSlot = *rtaoTlasSlot};
+	return (*gbSlots)[1];
+}
+
+/**
+ * AO 通道条目装配（2026-11-06 双通道重构）：**两条互斥通道选一条建**。
+ *
+ * 抽函数的判据 = 「建哪条管线条目」与「图上那条 AO pass 的 state 叫什么」必须**同门**，
+ * 而这件事与 `assembleHdrAoChain` 的主干（领 HDR / AO / 深度 / 阴影槽 + 色输入优先级链）不同轴。
+ * 顺手把 `assembleHdrAoChain` 的认知复杂度压回红线内（分支只有一处，早返回）。
+ *
+ * 判据取**图事实**（`rtaoTlasSlot` 有值 ⟺ `applyRtaoChannel` 落图）而不是配置意图：选了 rtao 档
+ * 而装饰没落图时若照样建 rtao 条目 = 建了一条没有 pass 执行的条目，而真正的 AO pass 查不到
+ * 条目 = Renderer 构造期 throw 点名 state（今天装饰器返回 false 会先拒启动，两者**暂时**等价；
+ * 吃图形态 = 把"暂时等价"变成"结构上不可能不等价"）。
+ */
+void addAoChannelEntry(ShaderRegistry& pipelines, uint32_t depthSlot, uint32_t samplerSlot,
+	std::optional<uint32_t> rtaoTlasSlot,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots) {
+	if (const auto normalSlot = rtaoNormalSlotOrThrow(rtaoTlasSlot, gbSlots); normalSlot) {
+		[[maybe_unused]] auto rtaoIdx = pipelines.addRtaoEntry(depthSlot, *normalSlot,
+			*rtaoTlasSlot, samplerSlot);
+		return;
+	}
+	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplerSlot);
 }
 
 /**
@@ -214,14 +237,14 @@ std::optional<AoRayBindings> makeAoRayBindings(std::optional<uint32_t> rtaoTlasS
  * @param gbSlots         ssr 条目要烘的 G-buffer 5 槽（ensureDeferredGBufferSlots 产物；
  *                        ssrDecorated 为真时调用方必须给值——装饰器跳过条件保证彼时图里
  *                        必有 G-buffer 附件）
- * @param rtaoTlasSlot    门 `rtao.enabled` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
+ * @param rtaoTlasSlot    `ao.mode = "rtao"` **且图事实 rtaoDecorated** 时有值 = 烘焙持有的那枚
  *                        TLAS 堆槽（`RtgiBake::traceSlots()->tlas`，来源唯一化见
- *                        `assembleBackEnd` 里的 `rtaoTlasSlotOrThrow`）。有值 ⟹ `ao` 条目换烘
- *                        RTAO 的 SPV（多绑 gbuffer_normal = `gbSlots[1]` + TLAS = 本参数）；
- *                        nullopt ⟹ 现有 SSAO 条目，**逐位不变**。
- *                        🔴 判据取**图事实**而不是配置意图（同 `taaDecorated` 那条纪律）：图里
- *                        没接上 gbuffer_normal 那条输入边时，本处若照样烘变体 = shader 采一张
- *                        从未被转到 SHADER_READ_ONLY 的图（VVL 布局不符）。
+ *                        `assembleBackEnd` 里的 `rtaoTlasSlotOrThrow`）。有值 ⟹ 建 **rtao 通道**
+ *                        的条目（`addRtaoEntry`，条目名 = state = "rtao"，多绑 gbuffer_normal =
+ *                        `gbSlots[1]` + TLAS = 本参数）；nullopt ⟹ 建 SSAO 条目，**逐位不变**。
+ *                        🔴 判据取**图事实**而不是配置意图（同 `taaDecorated` 那条纪律）：图上那条
+ *                        AO pass 的 state 没被改成 "rtao" 时本处若照样建 rtao 条目 = 建了一条
+ *                        没有 pass 执行的条目，而真正的 pass 查不到条目 = 构造期 throw。
  */
 void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	SamplerLibrary& samplers, RenderTargetCache& rtCache, ShaderRegistry& pipelines,
@@ -236,11 +259,10 @@ void assembleHdrAoChain(Swapchain& swapchain, Resources& resources,
 	// 无条件烘焙它（否则开关时描述绑定的图从未被任何 pass 转布局 = 采样就报 VVL）。
 	// 门控在渲染侧：关时阴影段零 draw，图内全 1.0 = 无遮挡 → 成片逐位不变。
 	orThrow(ensureShadowMapSlot(rtCache, kShadowMapSize), "阴影图 RT 创建失败");
-	// ao / tonemap 条目下标由 Renderer 构造期按名 pipelineIndex("ao"/"tonemap") 取
-	// 门 `rtao.enabled`（rtaoTlasSlot 有值）= 同一个条目换烘 RTAO 的 SPV + 两条追加绑定；
-	// 两枚槽的来源与「缺 G-buffer 槽表就硬失败」的理由 → makeAoRayBindings。
-	[[maybe_unused]] auto aoIdx = pipelines.addAoEntry(depthSlot, samplers.ensurePointSampler(),
-		makeAoRayBindings(rtaoTlasSlot, gbSlots));
+	// ── AO 通道选路（两条互斥，同一时刻只有一条在图上）──
+	// 条目下标由 Renderer 构造期按 state 名（"ao" / "rtao"）取；选哪条、以及"缺 G-buffer 槽表
+	// 就硬失败"的理由 → addAoChannelEntry / rtaoNormalSlotOrThrow。
+	addAoChannelEntry(pipelines, depthSlot, samplers.ensurePointSampler(), rtaoTlasSlot, gbSlots);
 	// 批 12.6 TAA（门默认关 = taaDecorated false = 本段整体跳过 = 槽/条目零变化）：
 	// ① 两幅 TAA RT 在 addTaaEntry 之前领槽（同 scene_hdr 契约：槽号烘进 binding，
 	//    resize 只重写描述符）；② **tonemap 的色输入槽换成 taa_out**——描述符绑定
@@ -526,8 +548,10 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 批 14.5 第三批：来源从「只有 taa」变成**两个**——`taaDecorated`（AO 乘在 taa.frag 里，
 	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
 	// 两者**互斥**：decorateAoApplyPass 的第一条跳过条件就是「taa 在图里」。
-	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated
-		|| registry.ctx().get<SceneEnv>().aoInLighting;
+	// 🔴 2026-11-06：原来还有第三个来源 `|| SceneEnv::aoInLighting`，随那枚键一起删。今天 AO
+	// **恒**在 light/transparent 施加（两条通道都是，只是施加点不同），tonemap 那一侧的判据
+	// 直接吃 `readAoMode()`（scene.slang），不再需要本标志替它记「light 有没有乘过」。
+	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
 	// C3：GPU culling 候选表（Phase 7b 批次 5）：candidate = 不透明 primitive。
 	// 守卫与迭代序和 render_list CPU 路径**完全一致**（同 view、同守卫）——GPU 输出
 	// 固定槽非紧凑，重放序与 CPU opaque 段序逐位一致（截图 BIT-IDENTICAL 前提）。

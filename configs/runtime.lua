@@ -403,33 +403,29 @@ return {
                  res = { 16, 8, 16 }, rays_per_probe = 256 },
     },
 
-    -- ── RTAO（ray-traced AO）——`ao` 那条全屏 pass 的**第二个 fragment 变体** ──
-    -- 门关（默认）= 烘现有 SSAO 的 `ao.frag.spv`，四枚截图锚逐位不变（**结构性**旁路：门关连
-    --   那份 SPV 都不进管线，不是"有但旁路"——运行时 flag 挡不住 slang 的浮点重排，教训原文在
-    --   light.frag 的 IZB_CONSUME 注释）。
-    -- 门开 = 烘 `rtao.frag.spv`：从 G-buffer 重建 P/N（`worldFromDepth` + `octDecode` 单一来源），
-    --   沿法向正半球发 4 条余弦加权短射线（`tMax = 0.0015 × SceneBounds.radius` = **接触 AO**
-    --   尺度；不是 0.5 m 世界数——交付场景不在真实米制下，理由与实测 → rtao.frag.slang 常量处），
-    --   追启动期那枚 TLAS，命中率翻成可见度写进同一张 R8 `ao` 附件。消费者（light 的 IBL 漫反射
-    --   / tonemap / taa / ao_apply）与 `ao.strength` 语义**零改动** —— 它们只吃一张"1 = 通透"的
-    --   乘数图。
-    -- ⚠ 出厂 `rtgi.enabled=true` 时 `ao.in_lighting=true` 的 AO 只乘被 GI 清零的 IBL 漫反射 ⟹
-    --   本门要**同时** `scene.ao.in_lighting=false` 才在成片上可见（债-184，实测 strength 0↔1
-    --   逐位相同）。
-    -- 🔴 本门**蕴含** `rtgi.enabled`：射线追的是烘焙持有的那枚 TLAS（`RtgiBake::traceSlots()`，
-    --   与 rtgi_trace 同一枚，不另建）。不满足 = **启动期硬失败并点名**缺哪一枚，不静默回落
-    --   （回落 = 画面照样出而"这块暗的到底是 SSAO 还是 RTAO"无从判断）。判点在装配层
-    --   `rtaoTlasSlotOrThrow`，配置层看不见烘焙在不在场。
-    -- ⚠ 门开**不**要求 `rtgi.realtime`：TLAS 由 `rtgi.enabled` 的烘焙产出，实时 GI 链在不在图里
-    --   与本门无关（两条独立消费路径共用同一枚加速结构）。
-    -- ⚠ 门开态**不做逐位锚**（同 rtgi.realtime 的口径）：4 射线二值命中 ⟹ 可见度只有 5 个台阶，
-    --   本刀的已知代价（无时域、无去噪）；验收 = 零 VVL error + 接触区更暗 + 平坦区 ≈ 1 +
-    --   现有 AO 量具读数（`imgqa ao-noise` / `ao-gt`），不新立感知指标。
-    -- 生效现场看启动日志 `pipeline entry: ao（变体 rtao.frag（ray-traced）…）`；改它要走重启
-    --   （创建期量：选哪份 SPV 在装配时定）。
-    -- 默认值唯一真相源 = RuntimeConfig::rtaoEnabled 成员初始化（rgl/runtime_config.cppm）。
-    rtao = {
-        enabled = false,
+    -- ── AO 通道选路（2026-11-06 双通道重构）——两档**互斥**，各是一条完整通道 ──
+    -- 为什么是一枚枚举而不是两个布尔（`aa` 三态同一条理由）：两布尔的失效形态 = 「两个都开、
+    --   引擎静默关掉一个」，申报值与生效值分家；一个槽位只有一个值，那种写法根本不存在。
+    -- "ssao"（默认）= pass state "ao" / 条目 ao / shaders/ao.frag（深度图屏幕空间采样）
+    --   ⟹ 施加点 = **IBL 漫反射**（light.frag 的 shadeAmbient）。出厂态，四枚截图锚逐位不变
+    --   （选路在装配期，rtao 那份 SPV 连管线都不进 = 结构性旁路，不是"有但旁路"）。
+    -- "rtao"         = pass state "rtao" / 条目 rtao / shaders/rtao.frag（从 G-buffer 重建 P/N，
+    --   沿法向正半球发 4 条余弦加权短射线，追启动期那枚 TLAS）
+    --   ⟹ 施加点 = **GI 间接漫反射**（light 与透明段同口径）。两档写**同一张** R8 可见度附件
+    --   （附件名恒 `ao`，`/readback` 名单不变），但施加点不同 ⟹ 成片必须不同。
+    -- 🔴 本键**蕴含** `rtgi.enabled`（rtao 档要烘焙那枚 TLAS，与 rtgi_trace 同一枚，不另建）：
+    --   不满足 = **启动期硬失败并点名**，不静默回落（回落 = 画面照样出而"这块暗的到底是 SSAO
+    --   还是 RTAO"无从判断）。判点在装配层 `rtaoTlasSlotOrThrow`，配置层看不见烘焙在不在场。
+    -- 🔴 **没有 "off" 档**（写了 = 未知值 = 启动报错）：`scene.lua` 的 `ao.strength = 0` 就是
+    --   唯一的关法，而且是**逐位**的关法（两枚 AO shader 都早退写 1.0、消费者乘 1）。
+    -- ⚠ rtao 档不做逐位锚（同 rtgi.realtime 的口径）：4 射线二值命中 ⟹ 可见度只有 5 个台阶，
+    --   本档的已知代价（无时域、无去噪）；验收 = 零 VVL error + 接触区更暗 + 平坦区 ≈ 1 +
+    --   成片与 ssao 档不同。全文 → rgl/shaders/rtao.frag.slang 头注释。
+    -- 生效现场看启动日志 `pipeline entry: rtao（…）` 或 `pipeline entry: ao（SSAO…）`；
+    --   改它要走重启（选哪条通道在装配时定）。
+    -- 默认值唯一真相源 = RuntimeConfig::aoMode 成员初始化（rgl/runtime_config.cppm）。
+    ao = {
+        mode = "ssao",
     },
 
     -- DIAG：隐藏窗启动、第 N 帧后显示（可见窗 fault 排查；-1 = 立即显示）

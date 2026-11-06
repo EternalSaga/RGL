@@ -210,8 +210,9 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		// light 条目下标由 Renderer 构造期按名 pipelineIndex("light") 取，此处仅需触发建条目
 		// 批 11.6d-2：EVSSM 矩图槽（binding 15 无条件 bake，同 shadowSlot 纪律）。
 		const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
-		// SSAO 可见度槽（binding 46）：ao RT 自本批起排在 light 之前，light.frag 在
-		// `ao.in_lighting` 时采它。ensureAoSlot 幂等（assembleHdrAoChain 再次 ensure 同号）。
+		// AO 可见度槽（binding 46）：ao pass 排在 light 之前，light.frag 按 `ao.mode` 选定的
+		// 施加点采它（ssao → IBL 漫反射 / rtao → GI）。ensureAoSlot 幂等 ⟹ 本行拿到的就是
+		// main 在 **C1 之前**领的那一枚（transparent 条目先于此处烘，槽号必须先存在）。
 		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 		// 🔴 debug-only direct-GT 屏幕纹理槽（binding 47，门 rtgi.direct_gt）：**门关也建**
 		// ——light.frag SPV 恒声明 binding 47（VVL 静态活性 = 恒绑定），槽号必须先于条目烘焙
@@ -428,7 +429,7 @@ std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimiti
 void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						 ShaderRegistry& pipelines, Resources& resources, SamplerLibrary& samplers,
 						 AssetTable& assetTable, RenderTargetCache& rtCache,
-						 uint32_t rtgiAccumSlot) {
+						 uint32_t rtgiAccumSlot, uint32_t aoSlot) {
 	const uint32_t samplerSlot = samplers.ensureShared();
 	// Phase 11 批 11.2：阴影图槽必须在**模型条目烘焙之前**领掉（堆槽号由 ensure 时分配，
 	// 烘焙后再拿到就太晚）。与 env 槽同轴（AGENTS：环境上传 = A2 后、addModelEntry 前）。
@@ -467,7 +468,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 				assetTable.getTexture(texIds.orm[i]).heapSlot,
 				assetTable.getTexture(texIds.emissive[i]).heapSlot,
 				samplerSlot, shadowSlot, samplers.ensurePointSampler(), evssmSlot,
-				rtgiAccumSlot);
+				rtgiAccumSlot, aoSlot);
 			pipelines.bindToAsset(id, entryIdx);
 			// Phase 11 批 11.2：阴影 depth-only 管线条目。按 vertexSlot 去重（addShadowEntry
 			// 内部有表）——bistro 1591 个 primitive 共用约 8 个拼接块槽 → 仅 8 条目。
