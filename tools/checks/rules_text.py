@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
-                    AGENTS_INDEX_STATUS_WORDS,
+                    AGENTS_INDEX_STATUS_WORDS, C_ABI_BRIDGE_HEADERS,
                     DECORATION_ORDER_ANCHOR, DECORATION_ORDER_DECORATOR_RE,
                     DECORATION_ORDER_LATE_NAME_RE, DECORATION_ORDER_PREDICATE,
                     DECORATION_ORDER_SOURCE_FILE,
@@ -127,6 +127,11 @@ def is_internal_header(rel: str, inc: str) -> bool:
     for cand in (base / inc, Path(ROOT) / inc):
         p = cand.resolve()
         if p.is_file() and p.is_relative_to(root):
+            # C ABI 边界头（rgl_basisu_bridge 那份）不是"模块间的内部头"：它跨的是**编译标准**
+            # 的边界（C++17 库 ↔ C++23 模块），import 表达不了这件事。逐文件名精确匹配，
+            # 理由 → config.C_ABI_BRIDGE_HEADERS。
+            if p.name in C_ABI_BRIDGE_HEADERS:
+                return False
             return True
     return False
 
@@ -179,6 +184,8 @@ def text_checks() -> list[Warning]:
     # B1：rgl/ 下 .h/.hpp/.hh/.cpp 文件
     for rel in rgl_tree_files(".h", ".hpp", ".hh", ".cpp"):
         fn = Path(rel).name
+        if fn in C_ABI_BRIDGE_HEADERS:
+            continue  # C ABI 边界头（跨 C++ 标准边界的第三方 glue），理由 → config 该常量处
         if fn.endswith((".h", ".hpp", ".hh")):
             warnings.append(Warning(rel, 0,
                 "头文件——模块优先：所有新代码必须 C++20 modules (.cppm)"))

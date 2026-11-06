@@ -4,6 +4,7 @@ module;
 #include <filesystem>         // 判据要真的截断/改头/删文件（GMF 例外清单成员）
 #include <glm/glm.hpp>        // EnvCacheData::sh（std::array<glm::vec4, 9>，主接口 GMF 不随 import 传播）
 #include <initializer_list>   // modules 环境坑：花括号初始化需要真 STL 头，只 include doctest 不够
+#include <cstring>              // memcpy（判据侧自己拼 BC 头部字节）
 
 /**
  * test_asset_cache —— 资产衍生产物磁盘缓存（rgl/asset_cache.cppm，rlbase：纹理解码 RGBA8 +
@@ -883,6 +884,444 @@ TEST_CASE("env 重复 store 是覆盖不是追加，且不留下临时文件") {
 	const bool tmpLeft = anyTmpLeftover(guard.path, readable);
 	REQUIRE(readable);
 	CHECK_FALSE(tmpLeft);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BC 压缩缓存（P2c，asset_cache:bc）—— 第三种载荷，判据重心同样是**拒绝面**
+//
+// 【期望值出处】头部偏移 8=载荷版本 / 12=宽 / 16=高 / 20=级数 / 24=format / 28=role /
+//   32=编码版本 / 36=bytesPerBlock / 40=源长度 / 48=源哈希 / 56=载荷长度 / 64=载荷校验和 /
+//   72=alphaHist 桶数和 / 96=levelOffset[16] / 224=levelBlocks[16] / 296=alphaHist[256]，
+//   头长 1328 = `asset_cache.cppm` 文件头「块压缩缓存格式」声明的**磁盘契约**（不是读实现抄的）。
+// 【本节的三条独有判据】前两类载荷没有、也只有 BC 这一层会遇到的：
+//   ① **format 与 role 都参与键与文件名**。同一张图被 baseColor 与 orm 共用时
+//      (hash, srcSize, format) 三者全同（都是 BC7）——首跑实测就是这两个条目抢同一个文件、
+//      每轮启动互相顶替（6 对纹理各报一次「头部角色 0 ≠ 键角色 2」再删再建，缓存对它们永久
+//      不命中）。所以"同 format 不同 role = 不同文件"不是洁癖，是实测回来的判据。
+//   ② **级偏移的头部内部自洽**。上传侧把 `levelOffset` 直接当 `vkBufferImageCopy::bufferOffset`
+//      用，一个写歪的偏移 = 把拷贝指到 payload 外（越界读，VVL 才炸）。
+//   ③ **alphaHist 桶数和 == 像素数**。它是头里唯一一段"与 payload 无关的派生数据"，
+//      payload 校验和盖不到它，只能靠头部内部这条求和对账。
+// 【变异红线（哪个变异让我红；答不出 = 摆设）】
+//   - parseHeader 不查 role → 「role 与键不符」红；不查 format → 「format 与键不符」红
+//   - 文件名不含 role → 「同图不同 role 是两个条目」红（实测：改回只含 format 的拼法，
+//     第二条 store 覆盖第一条，随后第一条 load 直接被判 corrupt）
+//   - 不查级偏移连续性 → 「级偏移写歪」红；不查 payloadBytes == 各级之和 → 「payloadBytes
+//     与级和不符」红
+//   - 不查 alphaHistSum → 「alphaHist 桶数和与头部字段不符」红
+//   - 其余（magic / 两个版本 / 身份 / 截断 / payload 翻字节 / 校验和被改 / 未命中不建文件 /
+//     重复 store 覆盖）与两类既有载荷同构，逐条各一条用例
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+
+constexpr size_t kBcHeaderBytes = 1328;
+constexpr uint32_t kBcFormatVersion = 1;
+constexpr uint32_t kBcBytesPerBlock = 16;
+constexpr uint64_t kBcLevelOffsetBase = 96, kBcLevelBlocksBase = 224, kBcAlphaHistBase = 296;
+
+/** 闭式 BC 块载荷（无随机源）：`levels` 级、每级 1 个 block 的极简自洽链。 */
+struct BcFixture {
+	RGL::BcCacheInfo info;
+	std::vector<uint8_t> blocks;
+};
+
+BcFixture makeBc(uint8_t salt, uint32_t levels = 2) {
+	BcFixture f;
+	// 4×4 源图：level0 = 1 block（16B），level1 = 1 block（16B）…每级都 1 block，
+	// 偏移就是 0 / 16 / 32…（闭式，不依赖被测实现算）
+	f.info.width = 4;
+	f.info.height = 4;
+	f.info.levels = levels;
+	f.info.format = 0;  // BC7
+	f.info.role = 0;    // baseColor
+	uint64_t off = 0;
+	for (uint32_t l = 0; l < levels; ++l) {
+		f.info.levelOffset[l] = off;
+		f.info.levelBlocks[l] = 1;
+		off += kBcBytesPerBlock;
+	}
+	f.blocks.resize(static_cast<size_t>(off));
+	for (size_t i = 0; i < f.blocks.size(); ++i)
+		f.blocks[i] = static_cast<uint8_t>((i * 29u + salt) & 0xFFu);
+	// alphaHist：桶数总和必须 == width*height == 16（头部内部自洽判据）
+	f.info.alphaHist.fill(0);
+	f.info.alphaHist[200] = 12;
+	f.info.alphaHist[3] = 4;
+	return f;
+}
+
+RGL::BcCacheKey makeBcKey(const std::vector<uint8_t>& src, uint32_t format, uint32_t role) {
+	return RGL::bcCacheKey(src.data(), src.size(), format, role);
+}
+
+/** 作用域守卫：析构时删掉 BC 缓存文件（用例中途红也要清场）。 */
+struct ScopedBcCacheFile {
+	explicit ScopedBcCacheFile(const RGL::BcCacheKey& key) : path(RGL::bcCachePath(key)) {}
+	~ScopedBcCacheFile() {
+		std::error_code ec;
+		std::filesystem::remove(path, ec);
+	}
+	ScopedBcCacheFile(const ScopedBcCacheFile&) = delete;
+	ScopedBcCacheFile& operator=(const ScopedBcCacheFile&) = delete;
+	[[nodiscard]] bool exists() const { return std::filesystem::exists(path); }
+	std::string path;
+};
+
+/** BC 计数增量（进程内全局，只能断言差值）。 */
+struct BcDelta {
+	uint64_t hits = 0, misses = 0, corrupt = 0, writes = 0;
+};
+bool operator==(const BcDelta& a, const BcDelta& b) {
+	return a.hits == b.hits && a.misses == b.misses && a.corrupt == b.corrupt
+		&& a.writes == b.writes;
+}
+BcDelta bcSnap() {
+	const auto& c = RGL::bcCacheCounters();
+	return {c.hits, c.misses, c.corrupt, c.writes};
+}
+BcDelta operator-(const RGL::BcCacheCounters& now, const BcDelta& before) {
+	return {now.hits - before.hits, now.misses - before.misses, now.corrupt - before.corrupt,
+		now.writes - before.writes};
+}
+
+/** 造一个"在磁盘上完全自洽"的 BC 文件（头 + payload），用于逐条打坏某一个判据。 */
+std::vector<uint8_t> buildBcFile(const RGL::BcCacheKey& key, const BcFixture& f) {
+	std::vector<uint8_t> out(kBcHeaderBytes + f.blocks.size(), 0);
+	auto put32 = [&](size_t off, uint32_t v) { pokeU32(out, off, v); };
+	auto put64 = [&](size_t off, uint64_t v) { pokeU64(out, off, v); };
+	std::memcpy(out.data(), "RGLBCX01", 8);
+	put32(8, kBcFormatVersion);
+	put32(12, f.info.width);
+	put32(16, f.info.height);
+	put32(20, f.info.levels);
+	put32(24, f.info.format);
+	put32(28, f.info.role);
+	put32(32, RGL::kBcEncoderVersion);
+	put32(36, kBcBytesPerBlock);
+	put64(40, key.src.srcSize);
+	put64(48, key.src.hash);
+	put64(56, f.blocks.size());
+	put64(64, fnvWords(f.blocks, kPayloadSeed));  // 判据侧独立实现的校验和口径
+	uint64_t histSum = 0;
+	for (uint32_t i = 0; i < 256; ++i) {
+		histSum += f.info.alphaHist[i];
+		put32(kBcAlphaHistBase + 4 * i, f.info.alphaHist[i]);
+	}
+	put64(72, histSum);
+	for (uint32_t l = 0; l < f.info.levels; ++l) {
+		put64(kBcLevelOffsetBase + 8 * l, f.info.levelOffset[l]);
+		put32(kBcLevelBlocksBase + 4 * l, f.info.levelBlocks[l]);
+	}
+	std::memcpy(out.data() + kBcHeaderBytes, f.blocks.data(), f.blocks.size());
+	return out;
+}
+
+}  // namespace
+
+TEST_CASE("bc 键是（源字节 + format + role）的纯函数，三者都参与") {
+	const auto src = makeBytes(2048, 5);
+	const auto a = makeBcKey(src, 0, 0);
+	CHECK(a.src.hash == RGL::assetCacheKey(src.data(), src.size()).hash);  // 同一族哈希不另造
+	CHECK(a.src.srcSize == src.size());
+	// 只换 format / 只换 role 都必须得到不同的**文件**（键相同就分不开，判据在路径上）
+	const auto b = makeBcKey(src, 1, 0);
+	const auto c = makeBcKey(src, 0, 2);
+	CHECK(RGL::bcCachePath(a) != RGL::bcCachePath(b));
+	CHECK(RGL::bcCachePath(a) != RGL::bcCachePath(c));
+	// 源字节不同 ⟹ 键不同（纯函数那一半）
+	const auto other = makeBytes(2048, 6);
+	CHECK(RGL::bcCachePath(makeBcKey(other, 0, 0)) != RGL::bcCachePath(a));
+	// 同输入同输出（确定性，否则缓存每次启动都重建）
+	CHECK(RGL::bcCachePath(makeBcKey(src, 0, 0)) == RGL::bcCachePath(a));
+}
+
+TEST_CASE("bc 同图不同 role 是两个条目——baseColor 与 orm 不许互相顶替（实测回来的判据）") {
+	const auto src = makeBytes(1500, 11);
+	const auto base = makeBcKey(src, 0, 0);   // baseColor → BC7
+	const auto orm = makeBcKey(src, 0, 2);    // orm      → BC7（format 相同！）
+	ScopedBcCacheFile g1{base}, g2{orm};
+	auto f1 = makeBc(1), f2 = makeBc(2);
+	f1.info.role = 0;  // 载荷描述里的 role 必须与键一致（不一致就是上面那条顶替判据该拒的）
+	f2.info.role = 2;
+	RGL::bcCacheStore(base, f1.info, f1.blocks, "t.base");
+	RGL::bcCacheStore(orm, f2.info, f2.blocks, "t.orm");
+	// 两份都在（若文件名不含 role，第二条 store 会**覆盖**第一条）
+	CHECK(std::filesystem::exists(RGL::bcCachePath(base)));
+	CHECK(std::filesystem::exists(RGL::bcCachePath(orm)));
+	const auto l1 = RGL::bcCacheLoad(base, "t.base");
+	const auto l2 = RGL::bcCacheLoad(orm, "t.orm");
+	REQUIRE(l1.has_value());
+	REQUIRE(l2.has_value());
+	CHECK(l1->info.role == 0u);
+	CHECK(l2->info.role == 2u);
+	CHECK(l1->blocks == f1.blocks);
+	CHECK(l2->blocks == f2.blocks);
+}
+
+TEST_CASE("bc store → load：头部就是磁盘契约，payload 逐字节往返") {
+	const auto src = makeBytes(1000, 3);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	const auto f = makeBc(9);
+	const auto before = bcSnap();
+	RGL::bcCacheStore(key, f.info, f.blocks, "t");
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 0, 0, 1});
+	const auto bytes = readAll(RGL::bcCachePath(key));
+	REQUIRE(bytes.size() == kBcHeaderBytes + f.blocks.size());
+	CHECK(std::string_view(reinterpret_cast<const char*>(bytes.data()), 8) == "RGLBCX01");
+	CHECK(headU32(bytes, 8) == kBcFormatVersion);
+	CHECK(headU32(bytes, 12) == f.info.width);
+	CHECK(headU32(bytes, 16) == f.info.height);
+	CHECK(headU32(bytes, 20) == f.info.levels);
+	CHECK(headU32(bytes, 24) == f.info.format);
+	CHECK(headU32(bytes, 28) == f.info.role);
+	CHECK(headU32(bytes, 32) == RGL::kBcEncoderVersion);
+	CHECK(headU32(bytes, 36) == kBcBytesPerBlock);
+	CHECK(headU64(bytes, 40) == key.src.srcSize);
+	CHECK(headU64(bytes, 48) == key.src.hash);
+	CHECK(headU64(bytes, 56) == f.blocks.size());
+	CHECK(headU64(bytes, 64) == fnvWords(f.blocks, kPayloadSeed));
+	CHECK(headU64(bytes, 72) == 16);  // == width*height（闭式，不读被测实现）
+	CHECK(headU64(bytes, 80) == 0);   // reserved 必须是 0（下一版才有位置加字段）
+	CHECK(headU64(bytes, 88) == 0);
+	CHECK(headU32(bytes, 288) == 0);  // reserved
+	CHECK(headU32(bytes, 292) == 0);  // reserved
+	CHECK(headU64(bytes, 1320) == 0);
+	for (uint32_t l = 0; l < f.info.levels; ++l) {
+		CHECK(headU64(bytes, kBcLevelOffsetBase + 8 * l) == f.info.levelOffset[l]);
+		CHECK(headU32(bytes, kBcLevelBlocksBase + 4 * l) == f.info.levelBlocks[l]);
+	}
+	// 未用的级槽写 0（不是"没写"）：让同一份产物两次写盘的字节逐位相同
+	CHECK(headU64(bytes, kBcLevelOffsetBase + 8 * f.info.levels) == 0);
+	CHECK(std::equal(f.blocks.begin(), f.blocks.end(),
+		bytes.begin() + static_cast<ptrdiff_t>(kBcHeaderBytes)));
+
+	const auto hit = RGL::bcCacheLoad(key, "t");
+	REQUIRE(hit.has_value());
+	CHECK(hit->blocks == f.blocks);
+	CHECK(hit->info.levelOffset == f.info.levelOffset);
+	CHECK(hit->info.alphaHist == f.info.alphaHist);
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{1, 0, 0, 1});
+}
+
+TEST_CASE("bc 截断的文件被拒、并删除") {
+	const auto src = makeBytes(900, 13);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	const auto f = makeBc(4);
+	auto bytes = buildBcFile(key, f);
+	bytes.resize(bytes.size() - 8);  // 砍掉最后 8 个 payload 字节（头部逐位不动）
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 不足头部长度的文件被拒并删除（1328 字节头是硬判据）") {
+	const auto src = makeBytes(900, 14);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	writeAll(RGL::bcCachePath(key), std::vector<uint8_t>(kBcHeaderBytes - 1, 0xAB));
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 载荷版本不符的文件被拒并删除") {
+	const auto src = makeBytes(900, 15);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(6));
+	pokeU32(bytes, 8, kBcFormatVersion + 1);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc magic 不符的文件被拒并删除") {
+	const auto src = makeBytes(900, 16);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(7));
+	std::memcpy(bytes.data(), "RGLBCX99", 8);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc format 与键不符（同图不同格式互相顶替）被拒并删除") {
+	const auto src = makeBytes(900, 17);
+	const auto key = makeBcKey(src, /*format=*/1, 1);  // 键要 BC5/normal
+	ScopedBcCacheFile guard{key};
+	auto f = makeBc(8);
+	f.info.format = 0;  // 文件里写的是 BC7 —— 其余全部自洽
+	auto bytes = buildBcFile(key, f);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc role 与键不符（同图同格式、不同语义槽互相顶替）被拒并删除") {
+	const auto src = makeBytes(900, 18);
+	const auto key = makeBcKey(src, 0, /*role=*/2);  // 键要 orm
+	ScopedBcCacheFile guard{key};
+	auto f = makeBc(8);
+	f.info.role = 0;  // 文件里写的是 baseColor，format 与键相同 ⟹ 只有 role 这条拦得住
+	auto bytes = buildBcFile(key, f);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 文件身份与键不符（改名 / 拷错 / 64 位哈希碰撞）被拒并删除") {
+	const auto src = makeBytes(900, 19);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(10));
+	pokeU64(bytes, 48, headU64(bytes, 48) ^ 0x1ull);  // 只动 srcHash，srcSize 保持正确
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 头部源长度与键不符（哈希完好）被拒并删除") {
+	const auto src = makeBytes(900, 20);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(11));
+	pokeU64(bytes, 40, key.src.srcSize + 1);  // 只动 srcSize，srcHash 逐位保持正确
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc payload 翻一个字节（头部逐位不动）必须被拒并删除") {
+	const auto src = makeBytes(900, 21);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	const auto f = makeBc(12);
+	auto bytes = buildBcFile(key, f);
+	bytes[kBcHeaderBytes + 3] ^= 0xFF;  // 只翻 BC 块里一个字节
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc payload 校验和被改坏（产物完好）也被拒并删除") {
+	const auto src = makeBytes(900, 22);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(12));
+	pokeU64(bytes, 64, headU64(bytes, 64) ^ 0x2ull);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 级偏移写歪（头部内部不自洽）必须被拒——上传侧拿它当 bufferOffset") {
+	const auto src = makeBytes(900, 23);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(13));
+	// 把 level1 的偏移从 16 改成 24：payloadBytes 与 alphaHistSum 都逐位不动，
+	// 只有"级偏移必须从前级末尾续上"这一条内部判据能拦住它。
+	pokeU64(bytes, kBcLevelOffsetBase + 8, 24);
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc payloadBytes 与各级 block 数之和不符被拒并删除") {
+	const auto src = makeBytes(900, 24);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(14));
+	pokeU64(bytes, 56, kBcBytesPerBlock * 2 + 16);  // 声明得比级和多
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc alphaHist 桶数和与头部字段不符被拒并删除（payload 校验和盖不到这一段）") {
+	const auto src = makeBytes(900, 25);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	auto bytes = buildBcFile(key, makeBc(15));
+	pokeU32(bytes, kBcAlphaHistBase + 4 * 77, 5);  // 往一个空桶里加 5，sum 字段不动
+	writeAll(RGL::bcCachePath(key), bytes);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 1, 0});
+	CHECK_FALSE(guard.exists());
+}
+
+TEST_CASE("bc 未命中不创建文件（反向半边：早退分支真的在，且不误记 corrupt）") {
+	const auto src = makeBytes(64, 26);
+	const auto key = makeBcKey(src, 0, 0);
+	const auto before = bcSnap();
+	CHECK_FALSE(RGL::bcCacheLoad(key, "t").has_value());
+	CHECK(RGL::bcCacheCounters() - before == BcDelta{0, 1, 0, 0});
+	CHECK_FALSE(std::filesystem::exists(RGL::bcCachePath(key)));
+}
+
+TEST_CASE("bc 不自洽的载荷拒写——不产出下次必被自己拒掉的文件") {
+	const auto src = makeBytes(64, 27);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	const uint64_t beforeWrites = RGL::bcCacheCounters().writes;
+	// ① levels = 0（级链为空，payloadBytes 恒 0，与真实 blocks 长度矛盾）
+	auto empty = makeBc(16);
+	empty.info.levels = 0;
+	RGL::bcCacheStore(key, empty.info, empty.blocks, "t");
+	CHECK_FALSE(guard.exists());
+	// ② 偏移不连续（level1 指到 999）
+	auto crooked = makeBc(17);
+	crooked.info.levelOffset[1] = 999;
+	RGL::bcCacheStore(key, crooked.info, crooked.blocks, "t");
+	CHECK_FALSE(guard.exists());
+	// ③ blocks 长度与级和不符
+	auto shorty = makeBc(18);
+	shorty.blocks.resize(kBcBytesPerBlock);  // 两级要 32B，只给 16B
+	RGL::bcCacheStore(key, shorty.info, shorty.blocks, "t");
+	CHECK_FALSE(guard.exists());
+	// 三条都没计 writes：写盘失败不计数（与「写成功才 +1」是同一条判据的两半）
+	CHECK(RGL::bcCacheCounters().writes - beforeWrites == 0u);
+}
+
+TEST_CASE("bc 重复 store 是覆盖不是追加，且不留下临时文件") {
+	const auto src = makeBytes(64, 28);
+	const auto key = makeBcKey(src, 0, 0);
+	ScopedBcCacheFile guard{key};
+	RGL::bcCacheStore(key, makeBc(19).info, makeBc(19).blocks, "t");
+	const auto second = makeBc(20);
+	RGL::bcCacheStore(key, second.info, second.blocks, "t");
+	const auto bytes = readAll(RGL::bcCachePath(key));
+	CHECK(bytes.size() == kBcHeaderBytes + second.blocks.size());  // 覆盖，不是两份拼起来
+	bool readable = false;
+	CHECK_FALSE(anyTmpLeftover(RGL::bcCachePath(key), readable));
+	CHECK(readable);
 }
 
 TEST_SUITE_END();

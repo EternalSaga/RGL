@@ -142,7 +142,18 @@ COVERAGE_GPU_SUITE = "gpu"        # 设备级 doctest 套件名（`just test` �
 # （tinygltf/VMA 是单头 C 库，实现宏只能放普通 .cpp——既有例外，勿删；
 #  入口 = main.cppm 模块实现单元（module main;，main() 合法于实现单元），
 #  2026-09-14 由 .cpp 转 .cppm 起纳入 stylecheck/doccheck 全规则管理）
-ALLOWED_CPP = {"tinygltf_impl.cpp", "vam_impl.cpp"}
+ALLOWED_CPP = {"tinygltf_impl.cpp", "vam_impl.cpp", "basisu_bridge.cpp"}
+
+# ─── C ABI 边界头（rgl/ 下唯一的 .h 例外）──────────────────────────────────────
+# 为什么这是一条例外而不是一条违规：**basisu 是 C++17 库**（README 明说不支持新标准），
+# 而引擎侧全是 C++23 + modules。把它的 include 塞进任何 .cppm 的 GMF，就会把整套 C++17 头
+# 序列化进 BMI 并污染整条 import 链（含全部 tests/）。唯一不污染的做法是**跨标准边界用 C ABI**：
+# 一个 C++17 静态库目标（rgl_basisu_bridge）+ 一份只含 <stdint.h>/<stddef.h> 的 C 头。
+# 这与 GFSDK_Aftermath 那两个头是同一族（第三方 SDK 的 C ABI 边界，见 main_impl.cppm 的 include），
+# 区别只是 Aftermath 在仓库外、本头必须在仓库内（它是我们自己写的）。
+# 🔴 逐文件名精确匹配，**不是后缀通配**：往 rgl/ 再丢一个 .h 照样点名。加条目的唯一正当理由是
+# "又出现一个必须跨 C++ 标准边界的第三方库"，且必须同时说明为什么不能做成 .cppm。
+C_ABI_BRIDGE_HEADERS = {"basisu_bridge.h"}
 
 # ─── GMF 的 STL 白名单（AGENTS.md"优先使用 rlstd"）─────────────────────────────
 # STL 头只许三个例外，其余一律走 import rlstd（缺名补入 rlstd.cppm）；第三方头不受此限

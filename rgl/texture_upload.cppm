@@ -1,9 +1,11 @@
 export module texture_upload;
 
 import rlstd;
+import rlvk;        // vk::Format（BC 路径的格式映射，P2c）
 import vkerror;
 import vk_device;
 import vk_resources;
+import texture_compress;  // BcImage / BcFormatSpec（P2c：BC 上传路径吃的就是它的产物）
 import sampler_library;  // mip-gen 供给（uploadTexture UNORM 链，架构债务续账步骤 4a/4b）
 import environment;  // env 单例入库 + sky sampler + GGX 预滤波供给（架构债务续账步骤 3）
 import asset_table;  // AssetTable（纹理资产入库，F 拆出）
@@ -55,6 +57,55 @@ export [[nodiscard]] std::expected<uint32_t, Error> uploadTexture(RGL::Resources
 	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
 	const uint8_t* rgba, uint32_t w, uint32_t h, bool linear, const char* name,
 	bool wantAlphaHist = false);
+
+/**
+ * BC 块压缩纹理 → GPU 纹理 + 资产记录（P2c，与 `uploadTexture` 并列的**第二条**上传路径）。
+ *
+ * 与未压缩路径的四处差别（其余——独占 VkDeviceMemory、v341 指针链描述符、资产表 emplace、
+ * 描述符写入——逐条相同，刻意不另立一份实现）：
+ *  1. **无 staging 图**：BC 数据本来就是一块连续字节，直接进一个 host-visible buffer，
+ *     逐 level `vkCmdCopyBufferToImage`（`bufferRowLength/bufferImageHeight = 0` = 紧排，
+ *     `bufferOffset = levelOffset[level]`、`imageSubresource.mipLevel = level`）。未压缩那条
+ *     linear staging 图有"行距可能 > w*4 / 只能单 mip"两条硬限，对块压缩是纯负担。
+ *  2. **无 mip 生成链**：mip 链是**编码器**生成的（basisu `cFlagGenMipsClamp`，与 UASTC 的
+ *     感知色差同一套权重），不在 GPU 上重算——重算一遍既慢又会与缓存里的字节分家。
+ *  3. 🔴 **usage 不带 `eStorage`**：BC 无 compute 写路径，而 `mip_gen` 的 storage view 要求
+ *     格式支持 `STORAGE_IMAGE`（BC 一律不支持）；带上就是图创建期 `FORMAT_NOT_SUPPORTED`。
+ *     未压缩路径那条「sRGB 不能带 eStorage（RADV SRGB 无 STORAGE_IMAGE）」是同一族约束。
+ *  4. 布局链只有三段：图 UNDEFINED→TRANSFER_DST →（逐 level 拷贝）→ SHADER_READ_ONLY。
+ *
+ * @param resources 资源层（VMA 分配器 + 资产表 + 分用途 slot 分配器 + descriptor heap）
+ * @param assets 资产表
+ * @param device 设备层（命令池 / 队列 / fence）
+ * @param bc 全 mip 链（`texture_compress` 的产物，或 BC 磁盘缓存的产物——两者同形）
+ * @param format 目标 Vulkan 格式（`bcFormatForVk` 的产物；**必须**与 `bc.format` 一致，
+ *   不一致直接拒：把 BC5 的字节按 BC7 建图 = 整张图读成噪声，而 VVL 不报）
+ * @param name 资产 / slot / 日志名
+ * @param alphaHist/alphaHistValid/alphaPlane MASK 对拍三件套（语义同 `uploadTexture`；BC 路径
+ *   下它们来自**源像素**而非 BC 解码结果——判据要的是"资产原本长什么样"，见 texture_pool 头注释）
+ * @return 纹理资产 id；失败 Error（格式不符 / VMA / submit / fence）
+ */
+export [[nodiscard]] std::expected<uint32_t, Error> uploadTextureBc(RGL::Resources& resources,
+	RGL::AssetTable& assets, RGL::DeviceContext& device, const RGL::BcImage& bc,
+	vk::Format format, const char* name, std::array<uint32_t, 256> alphaHist, bool alphaHistValid,
+	std::vector<uint8_t> alphaPlane);
+
+/**
+ * `BcFormat` + sRGB → Vulkan 格式（**唯一映射点**，与 `bcFormatForRole` 串成一条链）。
+ * 设备支持性不在这里判（那是 `bcFormatSupported`），这里只回答"该建哪种格式"。
+ * @param spec 格式 + sRGB
+ * @return eBc7SrgbBlock / eBc7UnormBlock / eBc5UnormBlock
+ */
+export vk::Format bcFormatForVk(RGL::BcFormatSpec spec);
+
+/**
+ * 设备能否把该格式当**采样纹理**用（`optimalTilingFeatures` 同时要 `SAMPLED_IMAGE` 与
+ * `TRANSFER_DST`——后者是"能拷进去"，缺了它上传就是一条 VVL 而不是启动期一句可归因的话）。
+ * @param device 设备层（格式属性查询）
+ * @param spec 格式 + sRGB
+ * @return true = 可以走 BC 路径
+ */
+export bool bcFormatSupported(RGL::DeviceContext& device, RGL::BcFormatSpec spec);
 
 /**
  * Phase 5.5：6 份 RGBA8 面像素（已按 Vulkan 层序 0-5 = +X,−X,+Y,−Y,+Z,−Z）→ eCube image

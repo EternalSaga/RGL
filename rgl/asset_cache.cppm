@@ -124,7 +124,71 @@
  * env 侧（201 MB 扫一次 ≈ 21 ms）同一结论成立；分块链式扫与整段扫**逐位同值**的成立条件
  * （每块长度是 8 的倍数）写在 `asset_cache_env.cppm` 头注释，改动前必读。
  *
- * ## 落盘位置与清理
+ * ## 块压缩缓存格式（P2c；固定 128 字节头 + 全 mip 链 BC 块）
+
+同一只箱子（`:disk`）装的**第三种**载荷。它跳过的不是解码，而是**编码**：UASTC→BC7 一张 1024²
+≈ 45 ms、199 张 ≈ 9 s（`docs/测试时间成本.md` §4 P2c 的立项读数），而编码的输入是解码后的
+RGBA8、输出是纯字节 ⟹ 与解码一样是源字节的纯函数，天然可缓存。**两层缓存在同一条路径上串联**：
+本层未命中时先取 `:impl` 的解码产物再编码（顺序不可反——先解码缓存能省一次解码，先编码就得
+无条件解码，任务书那条「不要把 BC 编码放在 P2a 解码缓存之前」就是这个意思）。
+
+```
+   0  char[8]  magic        = "RGLBCX01"
+   8  uint32   formatVersion = 1
+  12  uint32   width
+  16  uint32   height
+  20  uint32   levels
+  24  uint32   format       // BcFormat（0=BC7 / 1=BC5）——键的另一半
+  28  uint32   role         // TextureRole——键的另一半（进头部核对，不进文件名）
+  32  uint32   encoderVersion // == kBcEncoderVersion：编码口径的版本
+  36  uint32   bytesPerBlock = 16
+  40  uint64   srcSize      // 键的另一半：源图片字节数
+  48  uint64   srcHash      // 键的另一半：内容哈希
+  56  uint64   payloadBytes // == 各级 blockBytes 之和（头部自洽核对，见下"挡得住什么"）
+  64  uint64   payloadHash  // payload 的 FNV（口径同两类既有载荷的 payloadHash）
+  72  uint64   alphaHistSum // alphaHist[256] 的求和 == width*height（**头部内部自洽**，见下）
+  80  uint64   reserved = 0
+  88  uint64   reserved = 0
+  96  uint64   levelOffset[16]   // 每级在 payload 里的字节偏移（128 B，104…224）
+ 224  uint32   levelBlocks[16]   // 每级 block 数（64 B，224…288）
+ 288  uint32   reserved
+ 292  uint32   reserved
+ 296  uint32   alphaHist[256]    // 1024 B，296…1320
+1320  uint64   reserved = 0
+1328  payload（全 mip 链 BC 块，级间紧排；`levelOffset` 即 vkBufferImageCopy::bufferOffset）
+```
+
+**头是 1328 字节而不是 64**：`levelOffset[16] + levelBlocks[16] + alphaHist[256]` 共 1216 B 是
+定长数组，塞不进 64 B 的旧头。这与「加字段只能往 reserved 里长」不冲突——那条约束管的是**同一
+个 magic 版本内**不能挪偏移；本容器是**新 magic（`RGLBCX01`）+ 新目录（`.cache/bc/`）**，与两类
+旧载荷互不相干，各按自己的布局从头开始。
+
+`alphaHistSum` 是**头部内部**的自洽判据（不读 payload）：直方图是"源像素 alpha 的分布"，桶数
+总和必须等于像素数。它挡的是"头被改过一半"（比如 alphaHist 全零但 sum 还在），而 `payloadHash`
+挡的是 payload 被改。两者不重叠。
+
+文件名 `.cache/bc/<hash16>-<srcSize>-<fmt>-<role>-v<编码版本>.bc`。🔴 **format 与 role 两维都
+在名字里**：任务书原口径只放 format，实测不成立——同一张图被 baseColor 与 orm 共用时
+(hash, srcSize, format) 三者全同（都是 BC7），只放 format ⟹ 两个条目抢同一个文件、每轮启动互相
+顶替（首跑实测 6 对纹理各报一次「头部角色 0 ≠ 键角色 2」然后删+重建，缓存对它们**永久不命中**）。
+头部的 role 逐值核对仍然保留（它把"静默读成另一种解释"变成出声，与名字里的区分度是两件事：
+一个防顶替、一个防顶替**之后**还被读进来）。⚠ 末尾的 `v1` 是
+`kBcEncoderVersion`（编码口径），与头部 `formatVersion`（载荷字节布局）语义不同、**刻意不同步**，
+理由逐字同 env 那一节。
+
+**失效表**（与两类既有载荷同一张表，多三行）：
+
+| 失效 | 挡得住？ | 靠哪个字段 |
+|---|---|---|
+| 文件截断 / 写一半 | ✅ | 文件长度 vs `payloadBytes` |
+| 载荷布局变了没清目录 | ✅ | `formatVersion` |
+| 文件被改名 / 拷错 / 64 位哈希碰撞 | ✅ | `srcHash` + `srcSize` |
+| payload 里翻一个字节 | ✅ | `payloadHash` |
+| **同一张图按不同角色/格式编的产物互相顶替** | ✅ | `format` + `role` 与键逐位核对 |
+| 编码口径变了（映射表 / 通道重排 / basisu 版本） | ✅ | `encoderVersion`（在文件名里 = 静默未命中重建） |
+| 头部数组自相矛盾（alphaHist 被改一半） | ✅ | `alphaHistSum` vs `width*height` |
+
+## 落盘位置与清理
  *
  * 相对 CWD（引擎契约 = `build/rgl/`）的 `.cache/textures/` 与 `.cache/env/`（两类载荷目录平级）。
  * 不放 `configs/`——那是受版本控制的配置目录，塞 GB 级二进制进去是另一类事故。本层**不做淘汰**：
@@ -241,6 +305,114 @@ export [[nodiscard]] std::optional<DecodedImage> assetCacheLoad(const AssetCache
  */
 export void assetCacheStore(const AssetCacheKey& key, const DecodedImage& image,
 	std::string_view name);
+
+// ————————————————————————————————————————————————————————————————
+// 块压缩缓存（P2c）：格式、键口径、与纹理解码缓存的语义差异 → 本文件头 BC 一节 + asset_cache_bc.cppm
+// ————————————————————————————————————————————————————————————————
+
+/**
+ * BC 编码产物的版本。**改 `texture_compress` 的编码口径（角色→格式映射、UASTC 质量档、
+ * BC5 通道重排、basisu 版本）就抬它**，载荷字节布局本身变了则抬 `kFormatVersion`。
+ *
+ * 抬它 = 旧文件**找不到**（版本号在文件名里）⟹ 静默未命中重建。与 env 的 `kEnvReprojectVersion`
+ * 同一条语义：产物只是**过期**，不是**坏**（口径 → 本文件 env 一节）。
+ */
+export inline constexpr uint32_t kBcEncoderVersion = 1;
+
+/**
+ * BC 缓存条目键 = **源图片字节的身份** + 目标格式 + 语义角色。
+ *
+ * 为什么键里要带 format 与 role：同一份源字节按不同角色编出来是**不同的产物**（baseColor 走
+ * BC7 sRGB、normal 走 BC5、orm 走 BC7 UNORM），而文件名里的 `<hash16>-<srcSize>` 两半完全相同。
+ * 少了这两维，同一张图被两个语义槽共用时后写的那份会**覆盖**前一份，下次启动读到的就是错格式
+ * ——画面表现为法线变颜色或反之，且没有任何一条日志会说这件事。
+ */
+export struct BcCacheKey {
+	AssetCacheKey src;      ///< 源图片字节的内容键（与解码缓存**同一个** assetCacheKey 口径）
+	uint32_t format = 0;    ///< BcFormat（0=BC7 / 1=BC5）
+	uint32_t role = 0;      ///< TextureRole（进头部核对，不进文件名——文件名有 format 已够区分）
+};
+
+/**
+ * 一个 BC 缓存条目的**载荷描述**（不含 BC 字节本体，字节在 `BcImage::blocks` 里）。
+ * `alphaHist` 只对 baseColor 有意义，但**统一存**（1 KB）省一条"这个条目有没有直方图"的分支
+ * ——与 `TextureAsset::alphaHistValid` 的区别是：这里存的是"编码那一刻源像素的分布"，
+ * 而 valid 位判的是"这次上传要不要它"。
+ */
+export struct BcCacheInfo {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t levels = 0;
+	uint32_t format = 0;
+	uint32_t role = 0;
+	std::array<uint64_t, 16> levelOffset{};
+	std::array<uint32_t, 16> levelBlocks{};
+	std::array<uint32_t, 256> alphaHist{};  ///< 源像素 alpha 的 256 桶分布（M1b 对拍）
+};
+
+/** 读一个 BC 缓存条目的产物（描述 + 全 mip 链字节）。 */
+export struct BcCacheEntry {
+	BcCacheInfo info;
+	std::vector<uint8_t> blocks;  ///< 全 mip 链（连续，`info.levelOffset` 指向其内部）
+};
+
+/**
+ * 算 BC 缓存键（源字节 + 格式 + 角色）。哈希口径 = `assetCacheKey`，第三份复用同一实现。
+ * @param data 源图片字节（PNG/JPEG 压缩流，**不是**解码后的像素）
+ * @param size 字节数
+ * @param format BcFormat
+ * @param role TextureRole
+ * @return BC 缓存键
+ */
+export [[nodiscard]] BcCacheKey bcCacheKey(const uint8_t* data, size_t size, uint32_t format,
+	uint32_t role);
+
+/**
+ * 键 → BC 缓存文件的**相对路径**（纯字符串运算；判据与运维要能定位到文件本身）。
+ * @param key BC 缓存键
+ * @return 形如 `.cache/bc/0e36729e812f0d90-253220-0-2-v1.bc`
+ */
+export std::string bcCachePath(const BcCacheKey& key);
+
+/**
+ * 读一个 BC 缓存条目。三种出口与 `assetCacheLoad` 逐条同构（无文件 = 静默未命中；被拒 =
+ * warn + 删除 + `corrupt`；全过 = 命中），判据多三条：`format`/`role` ≠ 键、`encoderVersion`
+ * ≠ 常量。计数走**独立**的 `bcCacheCounters`（口径 → 本文件头 BC 一节）。
+ * @param key BC 缓存键（同时是头部自校验的期望值）
+ * @param name 纹理名（仅 warn 日志用）
+ * @return 命中 → 描述 + 全 mip 链；未命中 / 已拒并删除 → `nullopt`
+ */
+export [[nodiscard]] std::optional<BcCacheEntry> bcCacheLoad(const BcCacheKey& key,
+	std::string_view name);
+
+/**
+ * 写一个 BC 缓存条目（**原子** tmp+rename，同两类既有载荷；失败只 warn 不阻断）。
+ * 🔴 只在**编码成功之后**调：编码失败的东西不落盘（否则一次坏编码会被缓存成永久错误产物，
+ * 而它的症状是"画面糊"而不是"报错"，是最难归因的一类）。
+ * @param key BC 缓存键
+ * @param info 载荷描述（w/h/levels/format/role/levelOffset/levelBlocks/alphaHist）
+ * @param blocks 全 mip 链字节
+ * @param name 纹理名（仅 warn 日志用）
+ */
+export void bcCacheStore(const BcCacheKey& key, const BcCacheInfo& info,
+	const std::vector<uint8_t>& blocks, std::string_view name);
+
+/**
+ * 一次启动的 **BC 缓存**读数。
+ *
+ * 🔴 与 `AssetCacheCounters` 分开是刻意的：那条 `纹理缓存:` 汇总行判的是"省了几次解码"，
+ * 本条判的是"省了几次 BC 编码"。合成一个数，冷/热跑的两笔账就都读不出来了。
+ */
+export struct BcCacheCounters {
+	uint64_t hits = 0;
+	uint64_t misses = 0;
+	uint64_t corrupt = 0;
+	uint64_t writes = 0;
+	double readSeconds = 0;
+};
+
+/** 本次启动的 BC 缓存计数（可写引用，只由本模块的 bc load/store 递增）。 */
+export BcCacheCounters& bcCacheCounters();
 
 // ————————————————————————————————————————————————————————————————
 // 环境重投影缓存（P2b）：格式、键口径、与纹理侧的语义差异 → 本文件头 + asset_cache_env.cppm

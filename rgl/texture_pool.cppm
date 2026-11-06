@@ -11,7 +11,9 @@ import rlvk;  // vk::Format（env faces 回落 SH 的 sRGB 口径判据，2026-1
 import rllogger;
 import env_sh;  // env SH 投影纯数学（债-141 工作包 1，rlbase）：cubeFaceDir / projectRadianceSH9 / projectFacesSH9 / srgb 查表已搬出，此处只留调用点
 import image_codec;  // 图片解码（PNG/JPEG → RGBA8，替代旧 stb_image）
-import asset_cache;  // 资产衍生产物的磁盘缓存（P2a 纹理解码 + P2b 环境重投影，rlbase）：键 = 源字节内容哈希
+import asset_cache;  // 资产衍生产物的磁盘缓存（P2a 纹理解码 + P2b 环境重投影 + P2c BC 压缩，rlbase）：键 = 源字节内容哈希
+import texture_compress;  // P2c：TextureRole / bcFormatForRole / encodeBc（RGBA8 → BC7/BC5 全 mip 链）
+import texture_upload;     // bcFormatForVk / bcFormatSupported / uploadTextureBc（BC 上传路径）
 import diagnostics;  // texture_force_* 诊断单例（configs/diagnostics.lua）
 import vkerror;
 import vk_device;
@@ -19,7 +21,6 @@ import vk_resources;
 import sampler_library;  // mip-gen 供给透传（架构债务续账步骤 4a/4b）
 import environment;  // env 服务透传（架构债务续账步骤 3）
 import asset_table;
-import texture_upload;
 import gltf_loader;
 import model_types_generated;
 
@@ -61,57 +62,337 @@ static std::vector<uint8_t> forceUpsampleNearest(const uint8_t* rgba, uint32_t w
 }
 
 /**
- * glb 内嵌图（buffer view byte span）→ 纹理资产 id；解码强制 RGBA8 4 通道（image_codec，
- * 替代旧 stb_image）。**解码结果先过一层磁盘缓存**（asset_cache，P2a 第一层）：键 = 源字节
- * 内容哈希，命中即跳过解码；写盘发生在诊断门**之前**，存的是原始解码 ⟹ 三枚 texture_force_*
- * 既污染不了缓存，也不需要绕开它（逐条理由 → asset_cache.cppm 文件头）。
- * DIAG（configs/diagnostics.lua texture_force_*）：texture_force_size=N 近邻缩放强制
- * N×N（仅原图任一边小于 N 时上采，测尺寸阈值）、texture_force_white 全白填充
- *（测"均匀内容不 fault"假设）。
- * @param resources 资源层（VMA 分配器 + 资产表 + slot 分配器 + descriptor heap）
- * @param device 设备层（格式查询 / 命令池 / 队列 / fence）
- * @param data 图片字节数据（glb buffer view span）
- * @param size 数据字节数
- * @param linear 线性数据纹理（normal/ORM，UNORM 上传禁 sRGB 解码）
- * @param name 资产 / slot / 日志名
- * @param wantAlphaHist true = 顺带算 alpha 直方图（M1b 对拍；只给 MASK 材质引用的纹理开）
- * @return 纹理资产 id；image_codec 解码失败 / 上传失败 → Error
+ * 诊断门是否要求**整条绕开 BC**（三枚 `texture_force_*` 任一开着）。
+ *
+ * 🔴 为什么 BC 这一层必须绕、而 P2a 解码缓存那一层不用绕：解码缓存的写盘发生在诊断门**之前**、
+ * 存的是纯解码产物 ⟹ 诊断图污染不了它（`asset_cache.cppm` 文件头那条）。而 BC 这层的输入是
+ * **诊断门之后的图**（force_size 上采过 / force_white 填过），键却仍是**源字节**哈希 ⟹ 不绕
+ * 就会把"白图编出来的 BC"存进源字节那个条目里，关掉诊断门后照样命中，且没有任何一条日志会说
+ * 这件事。绕开的代价 = 诊断跑要付一遍全量编码（冷档 ≈9 s），而诊断档本来就不是快档。
  */
-export [[nodiscard]] std::expected<uint32_t, Error> loadEmbedded(RGL::Resources& resources,
-	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
-	const uint8_t* data, size_t size, bool linear, const char* name,
-	bool wantAlphaHist = false) {
-	// 键 = **源字节内容**（不是路径 / mtime）。同一张图被多个 primitive、或被不同语义槽
-	//（base 与 emissive 共用一图）引用时键相同 ⟹ 第二次直接命中刚落盘的文件，既不重复解码
-	// 也不重复写盘。读盘失败（无文件 / 坏文件）与解码失败是两条出口，不合并（后者才返回 Error）。
-	const auto key = assetCacheKey(data, size);
-	auto image = assetCacheLoad(key, name);
-	if (!image) {
-		image = decodeRgba8(data, size);
-		if (!image) {
-			return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
-				fmt::format("image_codec decode failed: {}", name)});
+static bool textureDiagActive() {
+	const uint32_t target = diagnostics().textureForceSize;
+	return target > 0 || diagnostics().textureForceWhite || diagnostics().textureForceUnorm;
+}
+
+/**
+ * 源像素 = P2a 解码缓存命中，或解码 + 写盘（两条出口不合并：读不到缓存 ≠ 解不开图）。
+ * @param data 源图片字节（glb buffer view span）
+ * @param size 字节数
+ * @param key 源字节内容键
+ * @param name 纹理名（仅日志用）
+ * @return 解码结果；**解码**失败 → nullopt（调用方返回 TextureDecodeFailed）
+ */
+static std::optional<DecodedImage> sourcePixels(const uint8_t* data, size_t size,
+	const AssetCacheKey& key, const char* name) {
+	if (auto cached = assetCacheLoad(key, name))
+		return cached;
+	auto image = decodeRgba8(data, size);
+	if (!image)
+		return {};
+	assetCacheStore(key, *image, name);  // 失败只 warn 不阻断：缓存是加速器，不是依赖
+	return image;
+}
+
+/**
+ * BC 磁盘缓存条目 → 上传输入（纯形态转换）。
+ *
+ * 为什么缓存侧不直接存 `BcImage`：那是**编码器的产物类型**，让磁盘容器分区 include 它就把两件
+ * 不相干的事焊在一起（缓存只管字节与身份，不管字节是谁编的）。
+ * @param entry 已逐字段校验过的缓存条目
+ * @param format 目标格式（取自键；entry 里的 format 已在头部核对过等于键）
+ * @return 上传侧输入
+ */
+static BcImage bcImageOf(const BcCacheEntry& entry, BcFormat format) {
+	BcImage out;
+	out.blocks = entry.blocks;
+	out.width = entry.info.width;
+	out.height = entry.info.height;
+	out.levels = entry.info.levels;
+	out.format = format;
+	out.levelOffset = entry.info.levelOffset;
+	out.levelBlocks = entry.info.levelBlocks;
+	return out;
+}
+
+/**
+ * 源像素 alpha 的 256 桶直方图 + 1B/texel 平面（M1b 对拍与烘焙自检要的第二份数据）。
+ *
+ * 🔴 **永远从源像素算，绝不从 BC 解码结果算**：判据要回答的是"资产原本长什么样"，拿压缩后的
+ * 副本去判"压缩有没有改变 alpha-test 的判定"是恒真（同 asset_cache 文件头那条纪律）。
+ * 只给 MASK 材质引用的纹理开：一遍扫描 1024² 约 1 ms，全量开 bistro 要多花几百毫秒。
+ */
+static void fillAlphaProbe(const uint8_t* rgba, uint32_t w, uint32_t h,
+	std::array<uint32_t, 256>& hist, std::vector<uint8_t>& plane) {
+	const size_t px = static_cast<size_t>(w) * h;
+	plane.resize(px);
+	for (size_t i = 0; i < px; ++i) {
+		const uint8_t a = rgba[i * 4u + 3u];
+		plane[i] = a;
+		++hist[a];
+	}
+}
+
+/** 记一笔"这张最终以 BCx 入库"（`纹理编码:` 汇总行的 BC7/BC5 张数，命中与现编都算）。 */
+static void countBcUpload(BcFormat format) {
+	auto& counters = bcEncodeCounters();
+	if (format == BcFormat::bc5)
+		counters.bc5Textures++;
+	else
+		counters.bc7Textures++;
+}
+
+/** BC 上传的公共收尾：计数 + 调 uploadTextureBc + 失败 warn（两条路共用同一段，不各写一遍）。 */
+static std::optional<uint32_t> finishBcUpload(RGL::Resources& resources, RGL::AssetTable& assets,
+	RGL::DeviceContext& device, const BcImage& bc, vk::Format vkFormat, BcFormatSpec spec,
+	const char* name, const std::array<uint32_t, 256>& alphaHist, bool wantAlphaHist,
+	std::vector<uint8_t> alphaPlane) {
+	countBcUpload(spec.format);
+	auto uploaded = uploadTextureBc(resources, assets, device, bc, vkFormat, name, alphaHist,
+		wantAlphaHist, std::move(alphaPlane));
+	if (uploaded)
+		return *uploaded;
+	if (auto* logger = RLLogger::getInstance())
+		logger->warn("纹理: {} BC 上传失败（{}），回退未压缩路径", name, uploaded.error().describe());
+	return {};
+}
+
+/**
+ * BC 缓存**命中**这一条（loadEmbedded 的两条 BC 出口之一）。
+ *
+ * 命中路径上 alphaHist 是**空**的（没解码就算不出直方图）——这正是 loadEmbedded 对 MASK 纹理
+ * 强制解码的原因：判据在这里断掉比多读 4 MB 贵得多（逐条 → loadEmbedded 头注释）。
+ * @param cached 缓存条目（调用方只 load 一次，见 loadEmbedded）
+ * @return 纹理资产 id；nullopt = 回退未压缩
+ */
+static std::optional<uint32_t> bcUploadFromCache(RGL::Resources& resources,
+	RGL::AssetTable& assets, RGL::DeviceContext& device, const BcCacheEntry& cached,
+	BcFormatSpec spec, vk::Format vkFormat, const char* name, bool wantAlphaHist) {
+	return finishBcUpload(resources, assets, device, bcImageOf(cached, spec.format), vkFormat,
+		spec, name, {}, wantAlphaHist, {});
+}
+
+/**
+ * BC 缓存**未命中**这一条：编码 → 写缓存 → 上传。
+ *
+ * 两种不走 BC：① 设备不支持目标格式（查 `getFormatProperties` 的 sampled + transferDst，缺一条
+ * 都不试——编码是这条路径上最贵的一步，不支持就别白编 199 张）；② **编码失败**（🔴 不写缓存：
+ * 把坏编码写进缓存 = 一次失败永久化成错误产物，而它的症状是"画面糊"不是"报错"）。两者都只
+ * warn **一次**（405 张各报一条会把启动日志淹掉，而它们自始至终是同一条原因），计数照常进
+ * `纹理编码:` 行。
+ * @return 纹理资产 id；nullopt = 回退未压缩
+ */
+static std::optional<uint32_t> bcEncodeAndUpload(RGL::Resources& resources,
+	RGL::AssetTable& assets, RGL::DeviceContext& device, const BcCacheKey& key, BcFormatSpec spec,
+	vk::Format vkFormat, const DecodedImage& pixels, const char* name, bool wantAlphaHist) {
+	auto* log = RLLogger::getInstance();
+	if (!bcFormatSupported(device, spec)) {
+		static bool warnedUnsupported = false;
+		if (!warnedUnsupported && log) {
+			warnedUnsupported = true;
+			log->warn("纹理: 设备不支持 BC 格式（optimalTiling 缺 sampled/transferDst，"
+				"format={}），本次启动全部走未压缩路径", static_cast<uint32_t>(vkFormat));
 		}
-		assetCacheStore(key, *image, name);  // 失败只 warn 不阻断：缓存是加速器，不是依赖
+		bcEncodeCounters().fallbacks++;
+		return {};
+	}
+	std::array<uint32_t, 256> alphaHist{};
+	std::vector<uint8_t> alphaPlane;
+	if (wantAlphaHist)
+		fillAlphaProbe(pixels.rgba.data(), pixels.width, pixels.height, alphaHist, alphaPlane);
+	std::string err;
+	auto bc = encodeBc(pixels.rgba.data(), pixels.width, pixels.height, spec, err);
+	if (!bc) {
+		static bool warnedEncode = false;
+		if (!warnedEncode && log) {
+			warnedEncode = true;
+			log->warn("纹理: {} BC 编码失败（{}），本次启动其余失败只计数不再逐张点名", name, err);
+		}
+		bcEncodeCounters().fallbacks++;
+		return {};  // 🔴 不写缓存（见函数头）
+	}
+	BcCacheInfo info;
+	info.width = bc->width;
+	info.height = bc->height;
+	info.levels = bc->levels;
+	info.format = static_cast<uint32_t>(bc->format);
+	info.role = key.role;
+	info.levelOffset = bc->levelOffset;
+	info.levelBlocks = bc->levelBlocks;
+	info.alphaHist = alphaHist;
+	bcCacheStore(key, info, bc->blocks, name);
+	return finishBcUpload(resources, assets, device, *bc, vkFormat, spec, name, alphaHist,
+		wantAlphaHist, std::move(alphaPlane));
+}
+
+/**
+ * 走 BC 路径上传（loadEmbedded 的唯一 BC 出口；返回 nullopt = **回退未压缩路径**）。
+ *
+ * 只做选路：命中 → `bcUploadFromCache`，未命中 → `bcEncodeAndUpload`。两条路的失效形态、
+ * 计数口径与日志文案都不同轴（逐条 → 各自的函数头），混在一起时认知复杂度只是症状。
+ *
+ * @param cached BC 缓存探测结果（**调用方只 load 一次**——两次 load 会把同一次未命中计成两次，
+ *   汇总行的"未命中"就不是个数了）
+ * @param pixels 源像素；`nullopt` = 这次没解码（只有命中时才可能成功）
+ */
+static std::optional<uint32_t> bcUpload(RGL::Resources& resources, RGL::AssetTable& assets,
+	RGL::DeviceContext& device, const BcCacheKey& key, BcFormatSpec spec, vk::Format vkFormat,
+	const std::optional<BcCacheEntry>& cached, const std::optional<DecodedImage>& pixels,
+	const char* name, bool wantAlphaHist) {
+	if (cached)
+		return bcUploadFromCache(resources, assets, device, *cached, spec, vkFormat, name,
+			wantAlphaHist);
+	if (!pixels)
+		return {};  // 未命中又没像素 ⟹ 交给调用方解码后重来（本函数不自己解码，保持单一职责）
+	return bcEncodeAndUpload(resources, assets, device, key, spec, vkFormat, *pixels, name,
+		wantAlphaHist);
+}
+
+/**
+ * 源像素（P2a 缓存 → 解码），**解不开就返回 Error**（loadEmbedded 里这条出口出现三次，
+ * 抽出来免得第四次把错误码或文案写歪）。
+ * @param data 源图片字节
+ * @param size 字节数
+ * @param key 源字节内容键
+ * @param name 纹理名（错误文案用）
+ * @return 解码结果；解码失败 → TextureDecodeFailed
+ */
+static std::expected<DecodedImage, Error> requirePixels(const uint8_t* data, size_t size,
+	const AssetCacheKey& key, const char* name) {
+	if (auto image = sourcePixels(data, size, key, name))
+		return *image;
+	return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
+		fmt::format("image_codec decode failed: {}", name)});
+}
+
+/**
+ * **诊断档**的 loadEmbedded（三枚 `texture_force_*` 任一开着时走这条；BC 整条不碰）。
+ *
+ * 【为什么单独成一个函数，而不是 loadEmbedded 里的一个 if】这两条路的**缓存语义是相反的**：
+ * 现行档「BC 不读不写、P2a 照用」，诊断档「P2a 照用、BC 整个不存在」。把它们写在同一个函数体
+ * 里，下一个人加缓存层时只会看到一条主干，很容易把新缓存接到诊断分支上——那正是
+ * `texture_force_white` 编出一张白 BC 存进源字节键的那类事故。分开写，两条路各自一眼看完。
+ *
+ * DIAG（configs/diagnostics.lua texture_force_*，原 TEXTURE_FORCE_* env 2026-09-08 转配置）：
+ *   texture_force_size=N   近邻缩放强制 N×N（测尺寸阈值）
+ *   texture_force_white    全白填充（测"均匀内容不 fault"假设）
+ *   texture_force_unorm    强制 UNORM 上传（格式侧，在 uploadTexture 里生效）
+ */
+static std::expected<uint32_t, Error> loadEmbeddedDiag(RGL::Resources& resources,
+	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
+	const uint8_t* data, size_t size, const AssetCacheKey& key, TextureRole role,
+	const char* name, bool wantAlphaHist) {
+	auto image = sourcePixels(data, size, key, name);
+	if (!image) {
+		return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
+			fmt::format("image_codec decode failed: {}", name)});
 	}
 	const uint32_t w = image->width;
 	const uint32_t h = image->height;
 	uint8_t* rgba = image->rgba.data();
-	// DIAG（configs/diagnostics.lua texture_force_*，原 TEXTURE_FORCE_* env 2026-09-08 转配置）：
-	//   texture_force_size=N   近邻缩放强制 N×N（测尺寸阈值）
-	//   texture_force_white    全白填充（测"均匀内容不 fault"假设）
+	const bool linear = roleIsLinear(role);
 	const uint32_t target = diagnostics().textureForceSize;
 	const bool forceWhite = diagnostics().textureForceWhite;
 	if (target > 0 && (w < target || h < target)) {
 		auto up = forceUpsampleNearest(rgba, w, h, target, forceWhite);
-		return uploadTexture(resources, samplers, assets, device, up.data(), target, target, linear,
-			name, wantAlphaHist);
+		return uploadTexture(resources, samplers, assets, device, up.data(), target, target,
+			linear, name, wantAlphaHist);
 	}
 	if (forceWhite) {
 		std::fill(rgba, rgba + static_cast<size_t>(w) * h * 4, 255);
 	}
 	return uploadTexture(resources, samplers, assets, device, rgba, w, h, linear, name,
 		wantAlphaHist);
+}
+
+/**
+ * glb 内嵌图（buffer view byte span）→ 纹理资产 id；解码强制 RGBA8 4 通道（image_codec，
+ * 替代旧 stb_image）。
+ *
+ * ## 两层磁盘缓存在这条路径上**串联**（顺序是承重的）
+ *
+ * - **P2a 解码缓存**（`asset_cache:impl`）：键 = 源字节内容哈希，命中即跳过 PNG/JPEG 解码。
+ *   写盘发生在诊断门**之前**、存的是原始解码 ⟹ 三枚 `texture_force_*` 污染不了它，也不需要绕。
+ * - **P2c BC 缓存**（`asset_cache:bc`）：键 = 源字节 + 格式 + 角色，命中即**连解码都不做**
+ *   （这才是省时间的来源）。未命中才回头取 P2a，再编码。
+ *
+ * 🔴 **BC 编码不能排在 P2a 解码缓存之前**：那样每次启动都得先拿到像素才能判断 BC 是否命中，
+ * P2a 的"省解码"就被 BC 这一层吃掉了（两层都在，读数却只有一层的效果）。
+ *
+ * ## 诊断门开着时整条绕开 BC
+ *
+ * `texture_force_size` / `texture_force_white` / `texture_force_unorm` 任一非默认 ⟹ BC **不读
+ * 也不写**，走原未压缩路径。逐条理由 → `textureDiagActive` 注释。绕开的是 BC，不是 P2a：
+ * 诊断图照样污染不了 P2a（写盘在门之前）。
+ *
+ * ## 角色 → 格式
+ *
+ * baseColor/emissive → BC7 sRGB、orm → BC7 UNORM、normal → BC5（唯一映射点
+ * `bcFormatForRole`；alpha 由 BC7 RGBA 保住，MASK 材质靠它 discard）。
+ *
+ * @param resources 资源层（VMA 分配器 + 资产表 + slot 分配器 + descriptor heap）
+ * @param device 设备层（格式查询 / 命令池 / 队列 / fence）
+ * @param data 图片字节数据（glb buffer view span）
+ * @param size 数据字节数
+ * @param role 语义角色（决定 sRGB/UNORM 与 BC7/BC5）
+ * @param name 资产 / slot / 日志名
+ * @param wantAlphaHist true = 顺带算 alpha 直方图与平面（M1b 对拍；只给 MASK 材质引用的纹理开）
+ * @return 纹理资产 id；image_codec 解码失败 / 上传失败 → Error
+ */
+export [[nodiscard]] std::expected<uint32_t, Error> loadEmbedded(RGL::Resources& resources,
+	RGL::SamplerLibrary& samplers, RGL::AssetTable& assets, RGL::DeviceContext& device,
+	const uint8_t* data, size_t size, TextureRole role, const char* name,
+	bool wantAlphaHist = false) {
+	const bool linear = roleIsLinear(role);
+	// 键 = **源字节内容**（不是路径 / mtime）。同一张图被多个 primitive、或被不同语义槽
+	//（base 与 emissive 共用一图）引用时键相同 ⟹ 第二次直接命中刚落盘的文件，既不重复解码
+	// 也不重复写盘。读盘失败（无文件 / 坏文件）与解码失败是两条出口，不合并（后者才返回 Error）。
+	const auto key = assetCacheKey(data, size);
+	if (textureDiagActive())
+		return loadEmbeddedDiag(resources, samplers, assets, device, data, size, key, role, name,
+			wantAlphaHist);
+	const auto spec = bcFormatForRole(role);
+	const auto bcKey = bcCacheKey(data, size, static_cast<uint32_t>(spec.format),
+		static_cast<uint32_t>(role));
+	// 🔴 **MASK 材质引用的 baseColor 不走 BC**（实测归因，不是预防性让步）：BC7 的 alpha 精度是
+	// mode-dependent（cTFBC7_RGBA 对 UASTC 源可用 mode 1/2/3/5/6/7，其中 mode 5 只有 **3 bit**
+	// alpha），而 bistro 的 10 张 MASK 纹理有 2.4–21.5% 的**软边** alpha（0<a<255，实测扫描
+	// P2a 解码缓存的 199 张）。首跑实测：BC 化后 `MASK alpha 自检` 报 **8 条违例 / 7083 条接受
+	// 射线**，首条 alpha=0.439 而 cutoff≈0.5 ⟹ 压缩误差把软边像素推过了阈值。
+	//
+	// 为什么不放宽那条判据：它判的是「GPU 接受了这条射线 ⟹ 纹理里这个 texel 必须不透明」，
+	// 是 M1b 唯一能抓「9% 射线读错纹理」（NonUniform 索引缺失）的机器判据，也是 `just gates`
+	// 第五步的 grep 目标。改成"允许 N 条"就是把它从判据降级成噪声地板，而那正是本项目最贵的
+	// 「看起来已完工」形态。
+	//
+	// 为什么 carve-out 是对的形状：自检要的是 **CPU 副本 == GPU 里的那份**，而 BC7 之后这个
+	// 等式按构造就不成立（除非在 CPU 侧再写一个 BC7 解码器——那是另一刀的工作量与风险）。
+	// 代价实测很小：10 张留在 RGBA8 = 56 MB / 1061 MB（**5.3%**），显存收益仍拿到 94.7%。
+	// 同一条理由也顺带保住了 `just imgqa shadow-cutout`（阴影镂空采的正是这张 alpha）。
+	const bool maskAlpha = role == TextureRole::baseColor && wantAlphaHist;
+	// BC 缓存**只 load 一次**（两次 load 会把一次未命中计成两次，汇总行的"未命中"就不是个数了）。
+	const auto cached = maskAlpha ? std::optional<BcCacheEntry>{} : bcCacheLoad(bcKey, name);
+	// 命中这条快路**一个像素都不解**——这才是 P2c 省启动时间的来源（未命中才回头吃 P2a 缓存）。
+	std::optional<DecodedImage> pixels;
+	if (!cached) {
+		auto decoded = requirePixels(data, size, key, name);
+		if (!decoded)
+			return std::unexpected(std::move(decoded).error());
+		pixels = std::move(*decoded);
+	}
+	if (!maskAlpha) {
+		if (auto id = bcUpload(resources, assets, device, bcKey, spec, bcFormatForVk(spec),
+				cached, pixels, name, wantAlphaHist))
+			return *id;
+		if (!pixels) {  // 命中但 BC 上传失败 ⟹ 回退未压缩需要像素，现在补
+			auto decoded = requirePixels(data, size, key, name);
+			if (!decoded)
+				return std::unexpected(std::move(decoded).error());
+			pixels = std::move(*decoded);
+		}
+	}
+	return uploadTexture(resources, samplers, assets, device, pixels->rgba.data(),
+		pixels->width, pixels->height, linear, name, wantAlphaHist);
 }
 
 /**
@@ -195,7 +476,7 @@ export uint32_t ensureNeutralNormalTexture(RGL::Resources& resources, RGL::Sampl
  * @param device 设备层
  * @param model 已解析 glTF 模型（images 内嵌数据）
  * @param imageIndex image 下标（-1 = 无此类贴图）
- * @param linear 线性数据纹理（normal/orm 传 true）
+ * @param role 语义角色（normal/orm = 线性数据纹理；同时决定 BC 目标格式 → `bcFormatForRole`）
  * @param cache image 下标 → 纹理资产 id 去重缓存（base/normal/orm 各自独立）
  * @param fallback 无贴图回落 id（白 / 中性法线）
  * @param primitiveIndex 请求 primitive 下标（仅 warn 日志用）
@@ -204,7 +485,8 @@ export uint32_t ensureNeutralNormalTexture(RGL::Resources& resources, RGL::Sampl
  * @return 纹理资产 id（回落 = fallback）；解码/上传失败 → Error
  */
 static std::expected<uint32_t, Error> uploadImageSlot(RGL::Resources& resources, RGL::SamplerLibrary& samplers,
-	RGL::AssetTable& assets, RGL::DeviceContext& device, const RGL::GltfModel& model, int imageIndex, bool linear,
+	RGL::AssetTable& assets, RGL::DeviceContext& device, const RGL::GltfModel& model, int imageIndex,
+	TextureRole role,
 	std::map<int, uint32_t>& cache, uint32_t fallback, size_t primitiveIndex,
 	bool wantAlphaHist = false) {
 	if (imageIndex < 0)
@@ -221,7 +503,7 @@ static std::expected<uint32_t, Error> uploadImageSlot(RGL::Resources& resources,
 		return fallback;
 	}
 	auto textureResult = loadEmbedded(resources, samplers, assets, device,
-		image.data.data(), image.data.size(), linear,
+		image.data.data(), image.data.size(), role,
 		fmt::format("texture.image.{}", imageIndex).c_str(), wantAlphaHist);
 	if (!textureResult)
 		return std::unexpected(std::move(textureResult).error());
@@ -235,6 +517,36 @@ std::expected<void, Error> uploadOneSlot(std::expected<uint32_t, Error>& r, uint
 		return std::unexpected(std::move(r).error());
 	out = *r;
 	return {};
+}
+
+/**
+ * 打**一条** BC 汇总（照 `纹理缓存:` 那行的风格）：
+ * `纹理编码: BC7 x 张 / BC5 x 张 / 编码 X s / 读盘 Y s`，随后把两份计数清零。
+ *
+ * 🔴 两份计数（`bcEncodeCounters` / `bcCacheCounters`）**各读各的、绝不合并**：`编码` 是编码器
+ * 墙钟（冷跑的主读数，热跑恒为 0），`读盘` 是 BC 缓存命中读盘墙钟（热跑的主读数）。合成一个数
+ * 就等于把"这次启动到底在忙什么"这个问题问不出答案。
+ * `本次编码` / `回退` / `损坏` 三段只在非零时出现：正常热跑的读数形状与任务书口径逐字一致。
+ */
+static void logBcEncodeSummary() {
+	auto& enc = bcEncodeCounters();
+	auto& cache = bcCacheCounters();
+	if (enc.bc7Textures + enc.bc5Textures + enc.encodes + enc.fallbacks == 0)
+		return;  // 一张 BC 都没走（诊断门开着 / 极小场景）——不出声
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	std::string line = fmt::format("纹理编码: BC7 {} 张 / BC5 {} 张 / 编码 {:.2f} s / 读盘 {:.2f} s",
+		enc.bc7Textures, enc.bc5Textures, enc.encodeSeconds, cache.readSeconds);
+	if (enc.encodes > 0)
+		line += fmt::format(" / 本次编码 {} 张", enc.encodes);
+	if (enc.fallbacks > 0)
+		line += fmt::format(" / 回退未压缩 {} 张", enc.fallbacks);
+	if (cache.corrupt > 0)
+		line += fmt::format(" / BC 缓存损坏 {}", cache.corrupt);
+	logger->info("{}", line);
+	enc = {};
+	cache = {};
 }
 
 /** 上传完成后打统计日志（带纹理的 primitive 计数）。 */
@@ -256,6 +568,7 @@ void logModelTextureStats(const RGL::AssetTable& assets, const ModelTextureIds& 
 		textureCount, textureCount - 2, basePrims, n, normalPrims, ormPrims, emissivePrims);
 	// 解码缓存的汇总读数（照上面那行的风格，一条；每张图一行的话启动日志要被刷掉 405 行）
 	logAssetCacheSummary();
+	logBcEncodeSummary();
 }
 
 /**
@@ -299,20 +612,21 @@ export [[nodiscard]] std::expected<ModelTextureIds, Error> uploadModelTextures(
 		if (!prim.hasUv)
 			continue;  // 无 uv = 无纹理（base 白 / normal 中性 / orm 白 / emissive 白，初值即回落）
 		// 格式语义（glTF）：baseColor/emissive = sRGB（硬件解码颜色），normal/ORM = 线性数据
-		//（UNORM 上传，sRGB 解码会污染数值——批次 ③a G-buffer 实证）
+		//（UNORM 上传，sRGB 解码会污染数值——批次 ③a G-buffer 实证）。P2c 起这一句同时决定
+		// BC 目标格式（normal → BC5、其余 → BC7），唯一映射点 = texture_compress::bcFormatForRole。
 		auto r = uploadImageSlot(resources, samplers, assets, device, model, prim.baseColorTextureIndex,
-			false, baseCache, whiteId, i, maskImages.contains(prim.baseColorTextureIndex));
+			TextureRole::baseColor, baseCache, whiteId, i, maskImages.contains(prim.baseColorTextureIndex));
 		if (auto e = uploadOneSlot(r, ids.base[i]); !e) return std::unexpected(std::move(e).error());
 		r = uploadImageSlot(resources, samplers, assets, device, model, prim.normalTextureIndex,
-			true, normalCache, neutralNormalId, i);
+			TextureRole::normal, normalCache, neutralNormalId, i);
 		if (auto e = uploadOneSlot(r, ids.normal[i]); !e) return std::unexpected(std::move(e).error());
 		r = uploadImageSlot(resources, samplers, assets, device, model, prim.metallicRoughnessTextureIndex,
-			true, ormCache, whiteId, i);
+			TextureRole::orm, ormCache, whiteId, i);
 		if (auto e = uploadOneSlot(r, ids.orm[i]); !e) return std::unexpected(std::move(e).error());
-		// Phase 8 ③：emissive 是颜色 → sRGB 路（linear=false，同 baseColor），回落白纹理
+		// Phase 8 ③：emissive 是颜色 → sRGB 路（同 baseColor），回落白纹理
 		//（白×emissiveFactor，factor=0 时该项恒黑 = 不发光正确）
 		r = uploadImageSlot(resources, samplers, assets, device, model, prim.emissiveTextureIndex,
-			false, emissiveCache, whiteId, i);
+			TextureRole::emissive, emissiveCache, whiteId, i);
 		if (auto e = uploadOneSlot(r, ids.emissive[i]); !e) return std::unexpected(std::move(e).error());
 	}
 	logModelTextureStats(assets, ids, whiteId, neutralNormalId, n);

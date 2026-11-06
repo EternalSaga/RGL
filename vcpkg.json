@@ -32,6 +32,7 @@
     "freeimage",
     "libpng",
     "libjpeg-turbo",
+    "basisu",
     "zlib",
     {
       "name": "spdlog",

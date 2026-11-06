@@ -16,6 +16,7 @@ import vk_resources;
 import sampler_library;  // mip-gen 供给（架构债务续账步骤 4a/4b）
 import mip_gen;        // Phase 8 ③b：compute mip 链（录进本纹理上传 CB）
 import asset_table;
+import texture_compress;  // P2c：BcImage / BcFormat / kBcMaxLevels（BC 上传路径的输入类型）
 import diagnostics;  // texture_force_unorm 诊断单例（configs/diagnostics.lua）
 
 namespace RGL {
@@ -138,6 +139,85 @@ vk::Format selectUploadFormat(RGL::DeviceContext& device, bool linear, const cha
 	}
 	return format;
 }
+
+/**
+ * 录「一条 buffer → BC 图全 mip 链」进 cmd（uploadTextureBc 抽出，先例 = 本文件的
+ * recordMipZeroAndChain：三段命令流自成一条缝——失效形态是 barrier 方向 / 拷贝 region 算错，
+ * 与「资源怎么分配、资产怎么入库」不同轴）。
+ *
+ * 三段：① host 写→transfer 读 + 图 UNDEFINED→TRANSFER_DST；② 逐 level `vkCmdCopyBufferToImage`
+ * （`bufferOffset = levelOffset[level]`、`imageSubresource.mipLevel = level`）；③ 图
+ * TRANSFER_DST→SHADER_READ_ONLY。本路径**不录 mip 生成链**：mip 链是编码器生成的
+ * （basisu `cFlagGenMipsClamp`，与 UASTC 的感知色差同一套权重），在 GPU 上重算一遍就会与
+ * 磁盘缓存里的字节分家——那等于缓存判据失效。
+ *
+ * 🔴 裸 C barrier/copy：本 spec 的 `vk::DependencyInfo` 与 `vk::BufferMemoryBarrier2` 两个 hpp
+ * wrapper 都缺 stage/access 字段（recordMipZeroAndChain 的注释早记过这条坑，勿改回 hpp 包装类）。
+ * @param cmd 目标命令缓冲（录制中）
+ * @param buffer 装了全 mip 链的 host-visible buffer（调用方已 memcpy）
+ * @param image 目标 BC 图（UNDEFINED 布局）
+ * @param bc 载荷（尺寸 / 级数 / 级偏移的唯一来源，本函数不重算）
+ * @param bufferBytes buffer 字节数（屏障的 size）
+ */
+void recordBcChainUpload(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& buffer,
+	RGL::VmaImage& image, const RGL::BcImage& bc, vk::DeviceSize bufferBytes) {
+	// host 写 → transfer 读（本机 CPU_TO_GPU 是 HOST_COHERENT，这条屏障不承载正确性、
+	// 承载的是"意图可被 VVL 读懂"）+ 图 UNDEFINED→TRANSFER_DST。
+	VkBufferMemoryBarrier2 hostToTransfer{};
+	hostToTransfer.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+	hostToTransfer.srcStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+	hostToTransfer.srcAccessMask = VK_ACCESS_2_HOST_WRITE_BIT;
+	hostToTransfer.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+	hostToTransfer.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+	hostToTransfer.buffer = buffer.buffer;
+	hostToTransfer.size = bufferBytes;
+	// 🔴 两条屏障都必须覆盖**全 mip 链**（末两参 = baseMipLevel / levelCount，默认 1）。
+	// 首跑实测：只写默认值时 VVL 报 `expects VkImage ... mipLevel = 4..9 to be in
+	// TRANSFER_DST_OPTIMAL — instead, current layout is UNDEFINED`——未压缩路径的图只过渡
+	// mip0（mip 链由 mip_gen/blit 自己带屏障），BC 这条路径的**全部** level 都由这一条屏障
+	// 负责，漏掉就是拿 UNDEFINED 布局当拷贝目标。
+	auto toDstBarrier = RGL::createImageBarrier(
+		image.image, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
+		vk::ImageAspectFlagBits::eColor,
+		vk::PipelineStageFlagBits2::eBottomOfPipe, vk::PipelineStageFlagBits2::eTransfer,
+		vk::AccessFlagBits2::eMemoryWrite, vk::AccessFlagBits2::eTransferWrite, 0, bc.levels);
+	std::array<vk::ImageMemoryBarrier2, 1> imageBarriers{toDstBarrier};
+	VkDependencyInfo toDstDep{};
+	toDstDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+	toDstDep.bufferMemoryBarrierCount = 1;
+	toDstDep.pBufferMemoryBarriers = &hostToTransfer;
+	toDstDep.imageMemoryBarrierCount = 1;
+	toDstDep.pImageMemoryBarriers =
+		reinterpret_cast<const VkImageMemoryBarrier2*>(imageBarriers.data());
+	::vkCmdPipelineBarrier2(*cmd, &toDstDep);
+
+	// 逐 level 拷贝（bufferRowLength/Height = 0 = 紧排，与编码器"级间紧排无 padding"同口径）
+	for (uint32_t level = 0; level < bc.levels; ++level) {
+		VkBufferImageCopy region{};
+		region.bufferOffset = bc.levelOffset[level];
+		region.bufferRowLength = 0;
+		region.bufferImageHeight = 0;
+		region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+		region.imageOffset = {0, 0, 0};
+		// 该级尺寸 = 逐级右移、下限 1（与未压缩路径算 mipLevels 的口径同源）。BC 的 extent 不要求
+		// 是 4 的倍数：末级 1×1 占一个 block，编码器算 total_blocks 时也是这么处理的。
+		region.imageExtent = {std::max(1u, bc.width >> level), std::max(1u, bc.height >> level), 1};
+		::vkCmdCopyBufferToImage(*cmd, buffer.buffer, image.image,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+	}
+
+	auto toReadBarrier = RGL::createImageBarrier(
+		image.image, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
+		vk::ImageAspectFlagBits::eColor,
+		vk::PipelineStageFlagBits2::eTransfer, vk::PipelineStageFlagBits2::eBottomOfPipe,
+		vk::AccessFlagBits2::eTransferWrite, vk::AccessFlagBits2::eNone, 0, bc.levels);
+	VkDependencyInfo toReadDep{};
+	toReadDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+	toReadDep.imageMemoryBarrierCount = 1;
+	toReadDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(&toReadBarrier);
+	::vkCmdPipelineBarrier2(*cmd, &toReadDep);
+}
+
 
 }  // namespace
 
@@ -270,6 +350,123 @@ vk::Format selectUploadFormat(RGL::DeviceContext& device, bool linear, const cha
 	// 2 参 ArrayProxy 重载：proxy 引用 stored.resourceDesc/dst（deque 元素，地址稳定），内部
 	// reinterpret_cast 传地址给 driver——loader 不导出该设备级扩展符号，只能走
 	// hpp dispatcher（vkGetDeviceProcAddr），同 spike 的运行时解析结论
+	dev.writeResourceDescriptorsEXT(stored.resourceDesc, stored.dst);
+
+	return static_cast<uint32_t>(assets.textureSize() - 1);
+}
+
+
+vk::Format bcFormatForVk(RGL::BcFormatSpec spec) {
+	switch (spec.format) {
+		case RGL::BcFormat::bc7:
+			return spec.srgb ? vk::Format::eBc7SrgbBlock : vk::Format::eBc7UnormBlock;
+		case RGL::BcFormat::bc5:
+			return vk::Format::eBc5UnormBlock;  // 法线是线性数据，无 sRGB 变体
+	}
+	__builtin_unreachable();  // 穷尽 switch 不写 default（AGENTS 哲学 §4）
+}
+
+bool bcFormatSupported(RGL::DeviceContext& device, RGL::BcFormatSpec spec) {
+	const auto props = device.getPhysicalDevice().getFormatProperties(bcFormatForVk(spec));
+	constexpr auto need = vk::FormatFeatureFlagBits::eSampledImage
+		| vk::FormatFeatureFlagBits::eTransferDst;
+	return (props.optimalTilingFeatures & need) == need;
+}
+
+/** uploadTextureBc 定义（契约与「四条差别」见 texture_upload.cppm 接口声明）。 */
+[[nodiscard]] std::expected<uint32_t, Error> uploadTextureBc(RGL::Resources& resources,
+	RGL::AssetTable& assets, RGL::DeviceContext& device, const RGL::BcImage& bc,
+	vk::Format format, const char* name, std::array<uint32_t, 256> alphaHist, bool alphaHistValid,
+	std::vector<uint8_t> alphaPlane) {
+	// 🔴 字节与格式必须对得上：把 BC5 的块按 BC7 建图，VVL **不报**（两者块都是 16B，图创建
+	// 合法），症状是整张图变成噪声、且只有这一张纹理不对。这条判据是这条路径上唯一拦得住它的。
+	const RGL::BcFormat want =
+		format == vk::Format::eBc5UnormBlock ? RGL::BcFormat::bc5 : RGL::BcFormat::bc7;
+	if (want != bc.format || bc.blocks.empty() || bc.levels == 0 || bc.levels > RGL::kBcMaxLevels) {
+		return std::unexpected(Error{ErrorCode::TextureDecodeFailed,
+			fmt::format("{}: BC 载荷与目标格式不符（载荷 format={}，图 format={}）或级数非法（{}）",
+				name, static_cast<uint32_t>(bc.format), static_cast<uint32_t>(format), bc.levels)});
+	}
+	auto& dev = device.getDevice();
+	auto& allocator = resources.getAllocator();
+
+	vk::ImageCreateInfo imageInfo{};
+	imageInfo.imageType = vk::ImageType::e2D;
+	imageInfo.format = format;
+	imageInfo.extent = vk::Extent3D(bc.width, bc.height, 1);
+	imageInfo.mipLevels = bc.levels;
+	imageInfo.arrayLayers = 1;
+	imageInfo.samples = vk::SampleCountFlagBits::e1;
+	imageInfo.tiling = vk::ImageTiling::eOptimal;
+	// 🔴 **不带 eStorage**（差别 3）：BC 格式无 STORAGE_IMAGE 能力，带上 = 图创建期
+	// FORMAT_NOT_SUPPORTED。mip 链已由编码器生成，本路径不录 mip_gen。
+	imageInfo.usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst
+		| vk::ImageUsageFlagBits::eTransferSrc;
+	imageInfo.initialLayout = vk::ImageLayout::eUndefined;
+	VmaAllocationCreateInfo imageAlloc{};
+	imageAlloc.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+	imageAlloc.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+	VmaAllocationInfo imageAllocData{};
+	auto imageResult = allocator.createImage(imageInfo, imageAlloc, &imageAllocData,
+		"texture_upload_bc/image");
+	if (!imageResult) return std::unexpected(std::move(imageResult).error());
+	auto image = std::move(*imageResult);
+
+	// 全 mip 链 view（v341 pView 契约同未压缩路径：create info 值留在资产记录里）
+	vk::ImageViewCreateInfo viewCreate{};
+	viewCreate.image = *image;
+	viewCreate.viewType = vk::ImageViewType::e2D;
+	viewCreate.format = format;
+	viewCreate.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, bc.levels, 0, 1};
+	auto view = vk::raii::ImageView(dev, viewCreate);
+
+	// 一条 buffer 装**全 mip 链**（差别 1：不走 staging 图——linear tiling 的"行距可能 > w*4 /
+	// 只能单 mip"两条硬限对块压缩是纯负担）。级间偏移直接就是编码器给的 levelOffset。
+	vk::BufferCreateInfo bufferInfo{};
+	bufferInfo.size = bc.blocks.size();
+	bufferInfo.usage = vk::BufferUsageFlagBits::eTransferSrc;
+	bufferInfo.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo bufferAlloc{};
+	bufferAlloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+	bufferAlloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+		| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	VmaAllocationInfo bufferAllocData{};
+	auto bufferResult = allocator.createBuffer(bufferInfo, bufferAlloc, &bufferAllocData,
+		"texture_upload_bc/staging");
+	if (!bufferResult) return std::unexpected(std::move(bufferResult).error());
+	auto buffer = std::move(*bufferResult);
+	std::memcpy(bufferAllocData.pMappedData, bc.blocks.data(), bc.blocks.size());
+
+	auto cmdAlloc = dev.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
+		*device.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
+	auto cmd = std::move(cmdAlloc[0]);
+	cmd.begin(vk::CommandBufferBeginInfo{});
+	recordBcChainUpload(cmd, buffer, image, bc, bufferInfo.size);
+	cmd.end();
+
+	// 提交 + 等待（同未压缩路径：一条 fence 等全部完成，无额外 submit 往返）
+	if (auto submitResult = submitCmdBufferAndWait(dev, cmd, device.getGraphicsQueue(),
+		"texture_bc", name); !submitResult)
+		return std::unexpected(std::move(submitResult).error());
+
+	auto slotResult = resources.allocSlot(RGL::SlotSegment::Texture, name);
+	if (!slotResult) return std::unexpected(std::move(slotResult).error());
+	const uint32_t slot = *slotResult;
+	const auto& heap = resources.getDescriptorHeap();
+
+	TextureAsset asset{std::move(image), viewCreate, std::move(view), slot, bc.width, bc.height,
+		bc.levels};
+	asset.alphaHistValid = alphaHistValid;
+	asset.alphaHist = alphaHist;
+	asset.alphaPlane = std::move(alphaPlane);
+	auto& stored = assets.emplaceTexture(std::move(asset));
+	stored.imageDesc.pView = &stored.viewCreate;  // hpp create info 指针（v341 契约）
+	stored.imageDesc.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+	stored.resourceDesc.type = vk::DescriptorType::eSampledImage;
+	stored.resourceDesc.data.pImage = &stored.imageDesc;
+	auto slotAddr = heap.getSlotCpuAddress(slot);
+	if (!slotAddr) return std::unexpected(std::move(slotAddr).error());
+	stored.dst = vk::HostAddressRangeEXT{*slotAddr, heap.getDescriptorSize()};
 	dev.writeResourceDescriptorsEXT(stored.resourceDesc, stored.dst);
 
 	return static_cast<uint32_t>(assets.textureSize() - 1);

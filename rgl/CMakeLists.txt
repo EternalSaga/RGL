@@ -365,6 +365,9 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_disk.cppm"  # 同上（**磁盘容器原语**接口分区 `:disk`：小端字段 / fnvWords+payloadChecksum / say / 原子 tmp+rename / 写失败抑制 / 整读 / 汇总计数。拆的判据 = 「一只箱子装两种东西」——两类载荷共用箱子（任务书红线：校验和口径别新造第二套），`:impl` 与 `:env` 各 import :disk；箱子导出的名字主接口不 re-export，消费者一个都看不见）
     "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_impl.cppm"  # 同上（**纹理解码缓存**实现分区 `:impl`，与接口同登记 FILE_SET；只管 RGBA8 容器的头部布局与校验判据）
     "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_env.cppm"   # 同上（**环境重投影缓存**实现分区 `:env`：SH9+6 面 RGBA16F 容器，头部多 faceSize/reprojectVersion 两条核对；分块链式校验和与整段扫逐位同值的成立条件写在文件头判断 2）
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_bc.cppm"    # 同上（**块压缩缓存**实现分区 `:bc`，P2c：BC7/BC5 全 mip 链容器。第三种载荷，与 :impl/:env 共用 :disk 那只箱子；头是 1328 字节而非 64——levelOffset[16]+levelBlocks[16]+alphaHist[256] 是定长数组，理由与失效表 → asset_cache.cppm 文件头 BC 一节。计数**另开一份** bcCacheCounters：两层缓存在同一条路径上串联，合成一个数就同时读不出"省了几次解码"和"省了几次编码"）
+    "${CMAKE_CURRENT_SOURCE_DIR}/texture_compress.cppm"  # P2c：RGBA8 → **BC7/BC5 全 mip 链**（TextureRole 语义角色 + bcFormatForRole 唯一映射表 + encodeBc）。缝 = 「一份 RGBA8 该编成哪种 BC、编出来的字节长什么样」，失效形态「编错格式/编错通道/同图两次编出不同字节」既不在 texture_pool（解码调用序）也不在 texture_upload（分配/barrier），且**零设备**可测 ⟹ rlbase。同时是 basisu 的**唯一模块入口**：接口侧纯 C++（BcImage 里只有 std::vector），basisu 的 C ABI 头只出现在实现分区
+    "${CMAKE_CURRENT_SOURCE_DIR}/texture_compress_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = BMI 暴露面——本分区才 #include "basisu_bridge.h"，且两侧常量等式在这里 static_assert 钉死）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_asset.cppm"      # ★0-b1：meshlet_pack 产物读取侧（只读视图+校验，纯 CPU 无设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_asset_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_cull.cppm"       # ★0.5-a：CPU 参考簇剔除器（线性扫描，GPU 版的对账伙伴；纯 CPU 无设备）
@@ -676,6 +679,28 @@ include(${PROJECT_SOURCE_DIR}/cmake/RglVulkanLoaderGuard.cmake)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
+# basisu（UASTC 编码 + BC7/BC5 转码，P2c 纹理压缩）。vcpkg port 导出 `basisu::basisu_encoder`
+# 静态库，**已含** transcoder 源（v2.1 CMake 的 ENCODER_LIB_SRC_LIST 里有 basisu_transcoder.cpp），
+# 不需要另 vendor 一份。头文件在 include/basisu/{encoder,transcoder}/。
+find_package(basisu CONFIG REQUIRED)
+
+# ── rgl_basisu_bridge：**C++17 的第三方 glue**（P2c）──────────────────────────
+# 🔴 这个目标**不是** C++23、**不是** modules TU，且**必须**如此：
+#   · basisu 的 README 明说只支持 C++17，新标准不受支持；
+#   · 它的头一旦被任何 `.cppm` 的 GMF include，就会把整套 C++17 头序列化进 BMI，
+#     污染整条 import 链（含全部 tests/）。
+# 所以它单独一个静态库、单独 `CXX_STANDARD 17`，对外只暴露 `rgl/basisu_bridge.h` 那份
+# **C ABI**（`extern "C"` + POD），由 `texture_compress`（rlbase）作为唯一消费者。
+# 与 tinygltf_impl.cpp / vam_impl.cpp 同一族：第三方库的实现单元，写不成模块。
+add_library(rgl_basisu_bridge STATIC "${CMAKE_CURRENT_SOURCE_DIR}/basisu_bridge.cpp")
+target_include_directories(rgl_basisu_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(rgl_basisu_bridge PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+target_link_libraries(rgl_basisu_bridge PUBLIC basisu::basisu_encoder)
+# 第三方头（basisu 自身）与它带进来的 zstd 依赖不该吃本项目的 -Werror 面。
+target_compile_options(rgl_basisu_bridge PRIVATE -w)
 
 # ── rlbase：整层无设备依赖（闭包不含 rlvk / VmaRaii / QueueFamilyManager）────
 add_library(rlbase STATIC tinygltf_impl.cpp)
@@ -714,7 +739,13 @@ target_link_libraries(rlbase
         libjpeg-turbo::jpeg-static
         freeimage::FreeImage
         ZLIB::ZLIB
+        # P2c 纹理压缩的 C ABI 桥（texture_compress 是唯一消费者）。PRIVATE：C 头不出 rlbase
+        # 的链接面，但 include 目录要 PUBLIC 传下去——texture_compress:impl 的 GMF 要 include 它。
+        rgl_basisu_bridge
 )
+# 桥接的**头**目录必须 PUBLIC（`#include "basisu_bridge.h"` 在 texture_compress:impl 里），
+# 而库本体 PRIVATE（C ABI 符号在 rlbase 里就闭合，消费者不需要再链一次 basisu）。
+target_include_directories(rlbase PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # 反射生成物在 rlbase 的 FILE_SET 里 → 反射产物必须先于它就绪
 add_dependencies(rlbase reflection_check)
 
