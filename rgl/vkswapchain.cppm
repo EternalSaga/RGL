@@ -57,7 +57,7 @@ export class Swapchain {
 	 * @param window SDL 窗口（非 headless 必非空；headless 传 nullptr）
 	 * @param headless true = headless 模式（脱离 SDL/compositor）
 	 * @param headlessWidth headless 交换链宽（runtime.lua headless_size，默认 1280；
-	 *   headless+llm 时 main 对齐 llm_shot.size；非 headless 忽略）
+	 *   非 headless 忽略）
 	 * @param headlessHeight headless 交换链高（同上，默认 720）
 	 * @param presentModePref 窗口 present 模式偏好（runtime.lua present_mode；headless
 	 *   忽略——恒走 eFifo 回落路径）
@@ -532,7 +532,7 @@ export class Swapchain {
 		swapchainCreateInfo.imageArrayLayers = 1;
 		// Phase 6 批次 4：offscreen 图变体的 composite blit pass 以后缓冲为
 		// transferWrite 目标（VVL：blit dst 需 TRANSFER_DST usage；旧 DIAG 手工通路
-		// 时代即缺此位，属漏网）。帧内捕获（llm_debug 回读，2026-09-08）：present 前
+		// 时代即缺此位，属漏网）。帧内捕获（RPC 截图回读，2026-09-08）：present 前
 		// CopyImageToBuffer 源 → 还需 TRANSFER_SRC
 		swapchainCreateInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment |
 			vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc;

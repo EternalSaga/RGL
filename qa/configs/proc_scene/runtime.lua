@@ -4,10 +4,11 @@
 -- （`just run-procedural`），而 qa/configs/analytic 那份是 headless 的——直接复制过来会开不出窗口
 -- （headless 走 VK_EXT_headless_surface，脱开 SDL/compositor，根本没有窗）。
 -- 一次性截图不受影响：`just shot --config-base qa/configs/proc_scene` 走 tools/smoke.py，
--- 它在 staging 副本里把 headless / llm_debug 两个键**改成 true**（键命中数 ≠ 1 会直接报错），
+-- 它在 staging 副本里把 `headless` **改成 true**、并打开 `diagnostics.rpc`/`rpc_port`
+-- （键命中数异常会直接报错；采集通路 = RPC `POST /shot`，配置里没有自截开关），
 -- 所以仓库里这份保持窗口模式，而截图那条命令照旧出图，两边都不需要"跑完复原"。
 --
--- `llm_debug = false` 同理：为 true 时引擎拍完 delay_frames 帧就退出，人来不及看。
+-- 本目录不做一次性截图：它是给人开窗看的那份（`headless = false` 就是它的存在理由）。
 return {
     headless = false,
     headless_size = { 1280, 720 },
@@ -55,10 +56,4 @@ return {
         },
     },
 
-    llm_debug = false,
-    llm_shot = {
-        file = "screenshots/proc_scene.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

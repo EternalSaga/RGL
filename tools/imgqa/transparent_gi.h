@@ -33,7 +33,7 @@ inline constexpr double kTransparentGiRednessFloor = 0.02;
 inline constexpr const char* kTransparentGiGlbStem = "transparent_gi";
 inline constexpr int kTransparentGiWidth = 1280;   ///< 采集宽（== manifest measure.captureSize[0]）
 inline constexpr int kTransparentGiHeight = 720;   ///< 采集高
-inline constexpr int kTransparentGiDelayFrames = 8;  ///< 截图帧号（llm_shot.delay_frames）
+inline constexpr int kTransparentGiDelayFrames = 8;  ///< 截图帧号（RPC `/shot` 的帧号字段）
 
 /// 一个测量区：世界 4 角点由 manifest 给，屏幕多边形由投影算子给。
 struct TransparentGiRegion {

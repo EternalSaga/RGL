@@ -189,9 +189,6 @@ const GateRule kGateRules[]{
 	{"shader_reload", GateSeverity::inertNote, "", nullptr},  // 同上
 
 	// ———— error：开了但必然完全无效，且无其他信号 ————
-	{"dump_gbuf", GateSeverity::error,
-		"dump_gbuf 需 runtime.lua llm_debug 开且图为 deferred（G-buffer 通道只在 deferred 截图路径存在）",
-		[](const Ctx& c) { return c.cfg.dumpGbuf >= 0 && (!c.env.llmCapture || !c.deferredLight); }},
 	{"izb.on", GateSeverity::error,
 		"IZB 只接 deferred 光照 pass：非 deferred 图下 izbPreFrame 零命令（此前静默，EVSSM 同条件却喊——不对称收口）",
 		[](const Ctx& c) { return c.shadow.izb && !c.deferredLight; }},

@@ -43,7 +43,7 @@
 //   · 🔴 钉级臂的**出块旁路是结构性质**：级 c 的阴影图只覆盖其视锥切片区，板在片区外 ⟹
 //     shadow.slang ④ 返回全亮 ⟹ 该 (级, 板) 格无影可量。可量性由级片区区间**闭式预判**
 //     （闸门 3 用它区分「预期出块」与「意外失踪」，见下）。
-// 配置覆写只吃第 4/5/6/7/8 枚例外门（mode / llm_shot / shadow_lod / force_cascade /
+// 配置覆写只吃第 4/5/6/7/8 枚例外门（mode / 截图形态 / shadow_lod / force_cascade /
 // entities）。**零引擎改动、零 shader 改动**：被测的全部是配置键 + 靶几何。
 // 🔴 走 `deliveryConfigDir`（仓库 configs/）：合成 profile 的绿不算绿 + 级联/LOD 两枚
 // 自变量键只存在于交付配置（第 6/7 枚门的既有红线）。
@@ -205,7 +205,7 @@ void requireArmEcho(const EdgeArm& a, const std::string& logText)
 }
 
 /// 采一臂：交付配置 + 换 entities 装靶 + 单键覆写（mode / shadow_lod / force_cascade）+
-/// 机位从第 1 帧生效 + llm_shot 钉帧。每臂重建目录（上一臂的残留键会静默活到下一臂）。
+/// 机位从第 1 帧生效 + RPC `/shot` 钉帧。每臂重建目录（上一臂的残留键会静默活到下一臂）。
 cv::Mat captureArm(const EdgeArm& a, const EdgeTarget& target, const std::string& profileDir)
 {
     std::error_code ec;
@@ -226,15 +226,15 @@ cv::Mat captureArm(const EdgeArm& a, const EdgeTarget& target, const std::string
     o.cameraPosition = target.camera.position;
     o.cameraTarget = target.camera.target;
     o.cameraFov = target.camera.fovDegrees;
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分
-    o.llmShotFile = "screenshots/imgqa_shadow_edge_ruler_" + a.name + ".png";
-    o.llmShotDelayFrames = kEdgeDelayFrames;
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分
+    o.shotFile = "screenshots/imgqa_shadow_edge_ruler_" + a.name + ".png";
+    o.shotFrame = kEdgeDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-edge-ruler", a.name, logText);  // 🔴 闸门 1
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -614,7 +614,7 @@ int cmdShadowEdgeRuler()
     if (img[0].cols != kEdgeWidth || img[0].rows != kEdgeHeight)
         throw std::runtime_error("采集尺寸是 " + std::to_string(img[0].cols) + "x"
             + std::to_string(img[0].rows) + "，不是量具钉死的 " + std::to_string(kEdgeWidth)
-            + "x" + std::to_string(kEdgeHeight) + "（llm_shot.size 没生效 = 全部闭式取景错位）");
+            + "x" + std::to_string(kEdgeHeight) + "（headless_size 没生效 = 全部闭式取景错位）");
 
     const cv::Rect full(0, 0, img[0].cols, img[0].rows);
     std::vector<cv::Mat> cov(img.size());

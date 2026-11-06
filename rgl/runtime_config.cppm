@@ -6,19 +6,6 @@ import vkerror;
 namespace RGL {
 
 /**
- * 一次性截图配置（2026-09-08 自 camera_config 迁入——llm_debug 与相机语义无关，
- * 属运行模式）。llm_debug = true/false 纯开关（缺省 false，交互模式零变化）；
- * llm_shot = {file, size, delay_frames} 常驻截图配置（全可选回落默认）。
- */
-export struct LlmDebugConfig {
-	bool enabled = false;
-	uint32_t delayFrames = 0;  // 第 N 帧渲染完成后截图（0 = 首帧）
-	std::string file;          // PNG 路径（相对 CWD）；空 = screenshots/llm_<时间戳>.png
-	uint32_t width = 1280;     // llm_debug 模式的离屏隐藏窗尺寸
-	uint32_t height = 720;
-};
-
-/**
  * SSR 的 6 枚**每帧**画质参数（configs/runtime.lua `ssr` 块，Phase 15 批 15.1 参数面；
  * 第 6 枚 blurScale 是批 15.3 子步 B 的模糊旋钮）。
  *
@@ -236,7 +223,7 @@ export enum class MeshletCoplanarMode : uint8_t {
  *
  * 🔴 **为什么在配置层另立一枚枚举**而不是 `import meshlet_lod;` 复用 `MeshletLodFallback`：
  * 依赖图原则「配置模块不依赖执行模块」（AGENTS 依赖图原则，同 camera_config 不 import
- * llm_debug 那条）。`meshlet_lod` 是选级模块（虽然今天恰好无设备依赖），配置层 import 它
+ * 渲染执行模块那条）。`meshlet_lod` 是选级模块（虽然今天恰好无设备依赖），配置层 import 它
  * 就是给「runtime_config → 执行模块」开一条边——将来那条模块一旦要 VkDevice，配置层就跟着
  * 拖进设备依赖。枚举值到 `MeshletLodFallback` 的映射住在**装配层**（批 B2），一处赋值。
  * 两侧枚举值序一致（deepest=0 / l0=1），但**不靠 static_assert 跨模块钉**——映射点是显式
@@ -410,8 +397,8 @@ export inline RenderSize computeRenderSize(uint32_t baseWidth, uint32_t baseHeig
 
 /**
  * 运行/窗口模式（configs/runtime.lua）：替代 RGL_HEADLESS / RGL_HEADLESS_SIZE /
- * RGL_WIN_SIZE / RGL_SHOW_AFTER 环境变量 + camera.lua 的 llm_debug/llm_shot 段。
- * 全字段可选，缺文件 = 全默认（交互窗 800x600、不截图）。
+ * RGL_WIN_SIZE / RGL_SHOW_AFTER 环境变量。
+ * 全字段可选，缺文件 = 全默认（交互窗 800x600）。
  * 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——
  * 由 Justfile run-* 配方注入，非应用配置。Mesa ≥26.2.3 起 RADV 无需 RADV_EXPERIMENTAL。
  */
@@ -419,7 +406,7 @@ export struct RuntimeConfig {
 	bool headless = false;            // VK_EXT_headless_surface 脱 SDL/compositor（CI/agent 冒烟）
 	uint32_t headlessWidth = 1280;
 	uint32_t headlessHeight = 720;
-	uint32_t winWidth = 800;          // 交互窗尺寸（headless / llm 模式下被各自尺寸覆盖）
+	uint32_t winWidth = 800;          // 交互窗尺寸（headless 下由 headless_size 取代）
 	uint32_t winHeight = 600;
 	/**
 	 * 内部渲染分辨率倍率（Phase 14 批 14.3）：render extent = swapchain extent × 本值。
@@ -548,7 +535,10 @@ export struct RuntimeConfig {
 	 * 注释的债-105 本体）：叠加条目的**烘焙**条件是 `wireMeshletBindings` 的 `slots`（=
 	 * `assets`），而这些条目同时是 `inplaceSwitch` 原位取代的宿主（`makeOpaqueCall` 读
 	 * `asset.meshletPipelineIndex`）⟹ 把烘焙挂到 overlay 档门下会让取代**静默失去宿主**
-	 * （见 `bakeMeshletEntries` 的钉死注释）。本档只决定**采不采叠加 draw**，一条条目不增减。
+	 * （见 `bakeMeshletEntries` 的钉死注释）。本档只决定**采不采叠加 draw**。
+	 * ⚠ 唯一例外是 `off` 档：P4 起 off = 两个消费者（overlay 采集 / switch 取代）都**不**在，
+	 * 叠加/取代条目整段不烘（启动期实测省 1.12 s）；`overlay` / `switch` 两档照烘，不许
+	 * 只按 overlay 裁。
 	 * ⚠ `mode = "overlay"` 而 `assets = false` 时确实没有条目可采（零 draw）——装配层
 	 * `wireMeshletOverlayActivation` 按「有没有条目可采」的**事实**出声，不静默空开关；
 	 * 该组合**合法**（overlay 的生效前置不含 assets），gate_lint 不判它死值。
@@ -1002,7 +992,6 @@ export struct RuntimeConfig {
 	}
 	int showAfter = -1;               // DIAG：隐藏窗启动、第 N 帧后显示（-1 = 立即显示）
 	PresentModePref presentMode = PresentModePref::immediate;  // 窗口 present 模式（headless 忽略）
-	LlmDebugConfig llm;
 	// imgui 面板字体（Phase 10b 批 11b.1）：路径空 = 自动探测链（imgui_layer_impl
 	// kUiFontCandidates，MiSans Light 首选）；字号 <=0 = 回落 18px。仅 imgui 门开时用。
 	std::string uiFont;

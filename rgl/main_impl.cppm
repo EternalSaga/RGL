@@ -57,12 +57,11 @@ import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管�
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
 import camera;
 import camera_config;
-import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口/llm 截图）
+import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
 import profiler;         // Phase 9：帧循环 zone 收口 dump（docs/archive/phase9_plan.md 批 9.1）
 import gpu_profiler;     // Phase 9.2：GPU 时间戳会话（main 栈持有 = device 生命周期内）
-import llm_debug;
 import imgui_layer;  // Phase 10 批 10.1：IMGUI 调试面板层（main 装配 = 唯一认识 imgui 的地方之一）
 import picking;  // PickingService（Phase 10 批 10.5 装配）
 import debug_rpc;       // DebugRpcServer（Phase 10b 批 11b.2 传输层：帧循环后显式 stop）
@@ -378,7 +377,7 @@ std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated, const RtgiBake& 
  * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
  * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
  * 早于一切渲染日志，先于问题现场）。lint **不阻止启动**（诊断门不该让程序起不来）。
- * @param runtime runtime.lua 产物（headless / llm_debug 两个消费前提 + meshlet 块生效值，债-106）
+ * @param runtime runtime.lua 产物（headless 消费前提 + meshlet 块生效值，债-106）
  * @param device 设备上下文（staticGraphicsIndirect 能力事实）
  * @param graphResult 编译图产物（passes = 图事实；2026-10-18 刀② 起 lint 只吃图事实——
  *   原 variant 参数 = 配置意图 + 两者交叉校验，随 `RgGraphVariant` 枚举一起删除）
@@ -387,7 +386,6 @@ void runGateLint(const RuntimeConfig& runtime, const DeviceContext& device,
 	const CompiledGraphResult& graphResult) {
 	GateEnv gateEnv;
 	gateEnv.headless = runtime.headless;
-	gateEnv.llmCapture = runtime.llm.enabled;
 	gateEnv.staticGraphicsIndirect = device.getDgcSupport().staticGraphicsIndirect;
 	// device fault 的 masked 上报是否**真的启用了**（探测事实，fault_poll 的生效前置）
 	gateEnv.deviceFaultMasked = device.getDeviceFaultSupport().reportMasked;
@@ -559,19 +557,17 @@ void enableAftermath() {
  * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
  * docs/技术概念.md §main 启动流）：
  * 加载四配置（camera/scene/runtime/diagnostics；setDiagnostics 必须先于一切 GPU
- * 对象构造）→ renderGraphSelfCheck（纯 CPU 图算法回归守卫）→ 解析 headless/llm
- * 尺寸（headless+llm 时 headless_size 对齐 llm_shot.size）→ 建窗（headless 不建
- * SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
+ * 对象构造）→ renderGraphSelfCheck（纯 CPU 图算法回归守卫）→ 读 headless 与窗口尺寸 →
+ * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
  * 每帧 context）→ 初始化层 AppContext→DeviceContext（push data 容量契约检查）→
  * Swapchain→Resources→ShaderRegistry → 渲染图配置加载 + compileRenderGraph →
  * IBL 风格契约检查 → 资产四段（A0 内建 cube → A1 解析+顶点 → A2 纹理 → env
  * 上传（全部纹理槽后、管线烘焙前）→ C1 管线条目烘焙 → C2 实体注册 + 矩阵容量
- * 契约 → C3+deferred+DGC+Renderer 装配）→ renderSystem（llm 截图回调 + onFrame
- * DIAG 回调）。
+ * 契约 → C3+deferred+DGC+Renderer 装配）→ renderSystem（onFrame DIAG 回调）。
  *
  * 长生命周期对象全部 RAII（按声明逆序析构；RenderBackEnd 内部序见其注释）；
  * 任何启动期错误 = 日志 + return -1。
- * @return 0 = 正常结束（含 llm 截图完成后退出）；-1 = 配置/自检/建窗/图编译/
+ * @return 0 = 正常结束（含 RPC `/quit` 触发的干净退出）；-1 = 配置/自检/建窗/图编译/
  *   资产上传/渲染错误
  */
 int main() {
@@ -580,7 +576,7 @@ int main() {
 #endif
 	// 诊断账登记（🔴 第一件事：任何一条退出/崩溃路都要已经能结算，包括配置加载失败）
 	RGL::registerDiagnosticReporters(RGL::shutdownLedger());
-	// 配置先于窗口：llm_debug 模式影响建窗（离屏隐藏窗 + 配置尺寸）
+	// 配置先于窗口：建窗本身要吃配置（headless 决定建不建窗、win_size / show_after 决定尺寸与隐藏）
 	auto configsOpt = loadAllConfigs();
 	if (!configsOpt)
 		return -1;
@@ -853,8 +849,7 @@ int main() {
 		// 都降级 nullptr。声明序在 registry/assets/backEnd 之后 = 析构序其先 →
 		// try 块退出（帧循环已结束，configReloadTick 不会再跑）时 ~DebugRpcServer =
 		// stop() 收口：关监听线程、在途请求全 503，闭包里的裸服务指针绝不越权。
-		auto debugRpc = wireDebugRpc(registry, assetTable, backEnd.renderer, configs.runtime,
-			pre.llmEnabled);
+		auto debugRpc = wireDebugRpc(registry, assetTable, backEnd.renderer, configs.runtime);
 
 		/**
 		 * DIAG（可见窗 fault 排查）每帧回调：隐藏窗启动、frame == showAfter 时
@@ -867,15 +862,7 @@ int main() {
 		// 动机与口径见 logStartupBaseline 注释（纯读统计，不改任何状态）。
 		logStartupBaseline(vkResources, shaderRegistry, assetTable);
 
-		// llm 截图消费回调（ecs 不 import llm_debug——依赖图叶子解耦，2026-09-02）：
-		// main 是唯一知道 writeCapturePng 的地方，config 指针绑进 lambda。截图内容 =
-		// drawFrame 帧内回读的本帧真实输出（vkrenderer FrameCapture，2026-09-08 离屏重渲退役）
-		auto renderResult = RGL::renderSystem(registry, backEnd.renderer, assetTable,
-			pre.llm,
-			[&](RGL::Renderer& r) {
-				return RGL::writeCapturePng(r, *pre.llm);
-			},
-			onFrame);
+		auto renderResult = RGL::renderSystem(registry, backEnd.renderer, assetTable, onFrame);
 		exitDiagnostics();
 		if (!renderResult) {
 			auto* logger = RLLogger::getInstance();

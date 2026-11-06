@@ -35,7 +35,7 @@ namespace RGL::imgqa {
 inline constexpr double kSurvMonoRiseTol = 0.02;
 inline constexpr int kSurvWidth = 1600;
 inline constexpr int kSurvHeight = 900;
-inline constexpr int kSurvDelayFrames = 8;  ///< 截图帧号（与 seam 同，llm_shot.delay_frames）
+inline constexpr int kSurvDelayFrames = 8;  ///< 截图帧号（与 seam 同，RPC `/shot` 的帧号字段）
 
 /// 机位 A `near` = 债-139 第三机位（与 shadow-cascade-seam 同机位——主 agent 的丢失块实测
 /// 读数全部出在这一机位，E5 的对账锚要求同取景）。坐标原文抄自 `docs/还债总账.md` 债-139 行。

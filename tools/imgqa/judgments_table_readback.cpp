@@ -30,7 +30,7 @@ const std::vector<JudgmentInfo>& readbackJudgments()
             "· **它红的形态**：写盘截断、staging 行距/偏移串道、manifest 与文件不同帧、附件顺序\n"
             "  被改（例如把 normal 与 position 对调）。",
             {"rgl/raw_image.cppm 头布局注释（64 字节头 + 行紧凑 payload；parseRawImageHeader 逐字段校验）",
-             "rgl/llm_debug_impl.cppm writeOneRawAttachment（encodeRawImage → 自解析 → manifest 条目）",
+             "rgl/capture_sink_impl.cppm writeOneRawAttachment（encodeRawImage → 自解析 → manifest 条目）",
              "自检变异：把合成容器的 width 改大 1 → payloadBytes/文件长度对不上，解析即抛/契约红"}},
         {"readback-projection", JudgmentFamily::Foundation,
             "**主判据：逐像素逐通道零容差**（`maxDiff == 0`）。工具侧用**独立第二实现**把每个\n"
@@ -43,14 +43,14 @@ const std::vector<JudgmentInfo>& readbackJudgments()
             "  8-bit 取整后的字节必须**逐位相同**；任何非零都指向四件事之一：staging 偏移串道、\n"
             "  PNG 与 .bin 来自不同帧、转换公式漂了（例如把 raw8 换成 sRGB）、像素打包顺序错。\n"
             "· **为什么是独立第二实现而不是 import 引擎**：与闭式解判据同一条纪律——被拍的对象\n"
-            "  不能同时当尺子。工具侧照 `llm_debug_impl.cppm` 的口径重写公式，只共享磁盘容器格式\n"
+            "  不能同时当尺子。工具侧照 `capture_sink_impl.cppm` 的口径重写公式，只共享磁盘容器格式\n"
             "  （raw_image），两侧同式不同源才有对拍意义。\n"
             "· **它红的形态（实测变异）**：把某个附件写 PNG 时的捕获换成另一件（`cap` →\n"
             "  `captures->front()`）⟹ 该附件的 PNG 是 ao 的投影，J2 的 maxDiff 变正；J1/J3/J4\n"
             "  不受影响（容器与两次请求都没动）。",
-            {"rgl/llm_debug_impl.cppm convR8Unorm（RGB 都写 raw 字节、A 保持预填 255）",
-             "rgl/llm_debug_impl.cppm convRgba32Sfloat（raw8(v) = clamp(v,0,1)*255+0.5 取整）",
-             "rgl/llm_debug_impl.cppm convRg16Snorm（int16/32767*0.5+0.5 再 raw8）",
+            {"rgl/capture_sink_impl.cppm convR8Unorm（RGB 都写 raw 字节、A 保持预填 255）",
+             "rgl/capture_sink_impl.cppm convRgba32Sfloat（raw8(v) = clamp(v,0,1)*255+0.5 取整）",
+             "rgl/capture_sink_impl.cppm convRg16Snorm（int16/32767*0.5+0.5 再 raw8）",
              "自检变异：合成 PNG 改一个字节 → 纯函数判据红；实机变异 cap→front → J2 红而 J1/J3/J4 绿"}},
         {"readback-ao-alive", JudgmentFamily::Foundation,
             "**阳性锚点：AO 原始字节必须 `distinct ≥ 16` 且 `min ≤ 64` 且 `max ≥ 192`。**\n"

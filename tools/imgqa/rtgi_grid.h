@@ -402,7 +402,7 @@ void guardClearance(const std::vector<uint8_t>& probesBytes, uint32_t probeCount
 /// 基线臂读不到 = 抛（rtgi 门没开 / RT 能力不齐 / 烘焙崩在落盘之前，三种都要点名）。
 GridLogSummary parseGridSummary(const std::string& logPath, bool required);
 
-/// 复制冻结配置目录成本仪器专用副本，并按臂改三个键（rpc=true / llm_debug=false /
+/// 复制冻结配置目录成本仪器专用副本，并按臂改三枚键（rpc=true / rpc_port=8788 /
 /// rtgi.enabled=按臂）。渲染门一个不碰。返回副本目录（Engine 的 profileDir）。
 [[nodiscard]] std::string stageGridProfile(const std::string& configDir, bool rtgiOn,
     bool rtgiReference = false);

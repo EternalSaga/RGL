@@ -33,6 +33,7 @@
 #include "rtgi_hits.h"
 
 #include "engine_lua_edit.h"
+#include "engine_profile_gates.h"  // ensureRpcProfileForm
 #include "imgqa.h"
 
 #include <algorithm>
@@ -180,15 +181,12 @@ std::string stageRtgiProfile(const std::string& configDir)
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out << text;
     };
-    // ① RPC 打开（Engine 驱动要它）② llm_debug 关（第 8 帧自截自退会抢跑）③ rtgi 门开。
+    // ① RPC 打开（Engine 驱动要它；`ensureRpcProfileForm` 顺带补齐缺席的 rpc_port，
+    //    冻结目录是最小快照，没写这枚键就靠引擎默认值）② rtgi 门开。
     // 渲染门（shadow/env/ao/wet…）一个不碰——本仪器判的是命中事实，不是像素。
     // 定位失败一律抛（engine_lua_edit 的契约）：「配置看起来写了、实际跑在出厂值上」
     // 在这台仪器上的形态 = rtgi 门没开 → 守卫② 红，但归因会绕远路，不如在写侧就炸。
-    edit(dst / "diagnostics.lua",
-        [](std::string& t, const std::string& f) { subLuaLine(t, "rpc", "true", f); });
-    edit(dst / "runtime.lua", [](std::string& t, const std::string&) {
-        subLuaLine(t, "llm_debug", "false", "runtime.lua");
-    });
+    ensureRpcProfileForm(dst.string());
     edit(dst / "runtime.lua", [](std::string& t, const std::string& f) {
         replaceValueInBlock(t, f, "rtgi", "enabled", "true");
     });

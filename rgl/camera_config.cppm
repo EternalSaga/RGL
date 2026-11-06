@@ -9,8 +9,8 @@ namespace RGL {
 
 /**
  * 相机配置（configs/camera.lua）：仅相机姿态（一个 Camera 值）。
- * 2026-09-08：llm_debug/llm_shot 段与 LlmDebugConfig 类型迁至 runtime_config
- *（截图属运行模式，与相机语义无关）；本模块回归纯相机。
+ * 本模块是**纯相机**：运行模式（headless / 窗口尺寸 / 截图）不住这里
+ *（截图属运行模式，与相机语义无关）。
  * 相机位置不走额外字段——agent 直接编辑 camera.lua 顶层的
  * position/target/fovDegrees（loadCameraConfig 现有解析），无 presets 层。
  */
@@ -44,7 +44,7 @@ export std::vector<std::string> cameraConfigKnownKeys();
 /**
  * 从 Lua 配置（configs/camera.lua）初始化相机：字段可选，缺省回落默认值；
  * fovDegrees 为角度，加载时转弧度；keys 字段可选，缺省 WASD，
- * 未知键名 → 报错退出。llm_debug/llm_shot 不在本模块（2026-09-08 迁至 runtime_config）。
+ * 未知键名 → 报错退出。
  * 文件缺失 → 返回默认 CameraConfig + warn；脚本/类型错误 → std::unexpected。
  * 配置加载口径（其余 4 份 configs 下的 lua 同此，只在这里写全）：禁 dofile/loadfile/package/require，
  * 与 tools/schema_loader 一致。🔴 它买的是**被加载文件自足 + 是纯数据**——工具的单文件文本补丁与

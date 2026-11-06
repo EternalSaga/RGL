@@ -270,7 +270,7 @@ void requireArmEcho(const SeamArm& a, const std::string& logText)
     }
 }
 
-/// 采一臂：交付配置 + 两枚键覆写 + 机位从第 1 帧生效 + llm_shot 钉帧 → 引擎跑到自然退出。
+/// 采一臂：交付配置 + 两枚键覆写 + 机位从第 1 帧生效 + RPC `/shot` 钉帧 → 引擎跑到自然退出。
 /// 每臂重建目录：臂与臂之间不共享可变配置（上一臂的残留键会静默活到下一臂）。
 cv::Mat captureArm(const SeamArm& a, const std::string& profileDir)
 {
@@ -289,15 +289,15 @@ cv::Mat captureArm(const SeamArm& a, const std::string& profileDir)
     o.cameraPosition = { kSeamCamPosition[0], kSeamCamPosition[1], kSeamCamPosition[2] };
     o.cameraTarget = { kSeamCamTarget[0], kSeamCamTarget[1], kSeamCamTarget[2] };
     o.cameraFov = kSeamCamFov;
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分（/shot 落在哪帧 = 墙钟）
-    o.llmShotFile = "screenshots/imgqa_shadow_cascade_seam_" + a.name + ".png";
-    o.llmShotDelayFrames = kSeamDelayFrames;
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分（/shot 落在哪帧 = 墙钟）
+    o.shotFile = "screenshots/imgqa_shadow_cascade_seam_" + a.name + ".png";
+    o.shotFrame = kSeamDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-cascade-seam", a.name, logText);  // 🔴 先过闸门：它一失效，后面全部读数无意义
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -461,7 +461,7 @@ int cmdShadowCascadeSeam()
     if (img[0].cols != kSeamWidth || img[0].rows != kSeamHeight)
         throw std::runtime_error("采集尺寸是 " + std::to_string(img[0].cols) + "x"
             + std::to_string(img[0].rows) + "，不是量具钉死的 " + std::to_string(kSeamWidth)
-            + "x" + std::to_string(kSeamHeight) + "（llm_shot.size 没生效 = 带子与台阶全错位）");
+            + "x" + std::to_string(kSeamHeight) + "（headless_size 没生效 = 带子与台阶全错位）");
 
     const cv::Rect band(kSeamBandX, kSeamBandRow0, kSeamBandCols, kSeamBandRows);
     const cv::Rect full(0, 0, img[0].cols, img[0].rows);

@@ -192,7 +192,15 @@ add_executable(imgqa
     # 路由后 502 代码行 > 500；缝 = 被测对象（台账状态机 vs 图像/注册表地基），断言逐字未改。
     selftest_ledger.cpp
     selftest_judgments.cpp
+    # 阴影族两台量具（shadow-softness / shadow-kernel-scale）的自检，2026-11-06（截图通路收敛
+    # 刀 2）按**要不要磁盘**切成两份：`selftest_shadow.cpp` = 度量算子面（闭式期望，喂合成
+    # cv::Mat，一个文件都不碰），`selftest_shadow_profile.cpp` = profile 生成面（每个用例都
+    # `makeProfile` 写一份 /tmp profile 再读回验文本）。触发点 = 本轮把一次性截图门的自检从
+    # 「配置里写了哪几枚键」换成「创建期量 headless_size + RPC 形态 + 不新增采集期键」之后
+    # 前者涨到 539 代码行 > 500；这条缝本来就是该文件头注写明的两条面，不是给行数找空位。
+    # 断言本体逐字搬移（判定方向与阈值一字未动），断言总数搬前搬后同为 1176。
     selftest_shadow.cpp
+    selftest_shadow_profile.cpp
     selftest_ao_residual.cpp
     selftest_bands.cpp
     selftest_motion.cpp
@@ -460,7 +468,7 @@ add_executable(imgqa
     #   · `readback_metric.cpp` = 纯判据层（容器契约 / 三个投影算子 / AO 分布 / 逐字节相同），
     #     不碰引擎、不碰 OpenCV，`imgqa selftest` 用合成字节直接打；
     #   · `readback.cpp` = 仪器层（冻结配置自检 + Engine 会话 + RPC + 读盘 + 四条 Verdict + 台账）。
-    # 🔴 只 import `raw_image`（容器格式契约），不 import `llm_debug`——投影转换正是 J2 要
+    # 🔴 只 import `raw_image`（容器格式契约），不 import `capture_sink`——投影转换正是 J2 要
     # 拍的独立第二实现。
     readback_metric.cpp
     readback.cpp

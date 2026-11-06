@@ -54,8 +54,8 @@ std::vector<SubcommandSpec> transparentGiSpecs()
                 "（场景摆反了）· camera.lua 与 manifest 机位不一致 · 区域红度低于测量地板。",
                 "冻结配置 = `qa/configs/transparent_gi/`（**显式 `rtgi.enabled = true`**；"
                 "grid AABB 覆盖被测表面 z=1 及其 +Z 前半球，z 下界 = 板深度——z<1 的探针在板"
-                "背后，会先打到板本身）；工具只改**副本**的 llm_shot.file，仓库里的冻结目录"
-                "一个键不碰。单帧自截（第 8 帧、1280x720），无 RPC。",
+                "背后，会先打到板本身）；工具只在**副本**上打开 RPC 采集门，仓库里的冻结目录"
+                "一个键不碰。单帧采集（第 ≥8 帧、1280x720，走 RPC `/shot`）。",
                 "**无 flag 是设计**（同 blend-lit / shadow-cutout）：靶 / 帧号 / 阈值都是量具的"
                 "组成部分，能调 = 能调绿。变异红线：把 `transparent.frag.slang` 改回旧形态"
                 "（diffuseWeight 恒 1.0、去掉 `color += rtgiDiffuse(...)`）→ J1 红、J2/J3 绿。",

@@ -29,7 +29,7 @@ std::vector<SubcommandSpec> diffStructSpecs()
                 FlagSpec{"--b", "", "基线档 PNG（须与 --a 同 extent，否则像素对不上，直接抛）",
                     FlagKind::String},
                 FlagSpec{"--gbuf", "",
-                    "dump_gbuf=3 的 metalrough 出图（.g = UNORM8 roughness）⟹ 追加**影响域交叉**："
+                    "gbuf 直读出图（`just shot --gbuf 3`，.g = UNORM8 roughness）⟹ 追加**影响域交叉**："
                     "变暗 ∧ roughness ≥ gate 计数必须恰 0（减法漏到干面 = 影响域破了）",
                     FlagKind::String},
                 FlagSpec{"--gate", "0.40",

@@ -12,7 +12,7 @@
 -- 网格上插值，误差里不含"网格画在哪"这个自变量。
 --
 -- 其余键不动：TAA / FSR 保持关（逐像素配对要求同一帧、无时域状态）；headless = true 是
--- RPC 驱动的前提；llm_debug = false（走 /readback，不用 llm 一次性截图）。
+-- RPC 驱动的前提；出图与回读都走 RPC 端点（/readback、/shot），配置里没有采集开关。
 return {
     -- 差异 ③：仪器由 RPC 驱动、无窗口（proc_scene 是 false）。headless_size 与 J1 的
     -- 尺寸三方对账（manifest / `/state` 的 renderWidth/Height / 容器头）同源。
@@ -61,10 +61,4 @@ return {
         },
     },
 
-    llm_debug = false,
-    llm_shot = {
-        file = "screenshots/proc_scene.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

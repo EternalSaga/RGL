@@ -80,8 +80,8 @@ std::vector<RgPassPlan> passesOf(const RgGraphDesc& d) {
 	return g->passes;
 }
 
-/** 全合法世界：非 headless、llm 开、设备 static 能力齐、deferred 图 + deferred 意图。 */
-constexpr GateEnv kHappyEnv{.headless = false, .llmCapture = true, .staticGraphicsIndirect = true};
+/** 全合法世界：非 headless、设备 static 能力齐、deferred 图 + deferred 意图。 */
+constexpr GateEnv kHappyEnv{.headless = false, .staticGraphicsIndirect = true};
 
 /**
  * 「非 deferred 图」臂的样本（原出厂 forward 图已随 2026-10-18 图变体收敛刀②.2 删除，
@@ -172,7 +172,8 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 53u);       // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
+	CHECK(rules.size() == 52u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
 	                                  // meshlet.debug/tint 三条 → meshlet.instrument 一条，
 	                                  // meshlet.switch 两条 → meshlet.mode 一条（互斥行整删）；
@@ -181,7 +182,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	CHECK(blocks.size() == 7u);       // csm / pcss / evssm / 三探针 / meshlet
 	CHECK(blockKeys.size() == 23u);   // 2 + 3 + 4 + 2 + 2 + 2 + 8（csm 两块键：slope_bias + force_cascade；
 	                                  // meshlet 块 8 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct）
-	CHECK(echo.size() == 38u);
+	CHECK(echo.size() == 37u);
 	CHECK(shadowEcho.size() == 14u);
 	CHECK(meshletKeys.size() == 10u); // 整块 10 枚（债-106 红线：接管整块 = 一枚都不能少；
 	                                  // 债-129 S2 起 debug+tint 合并为 instrument、
@@ -200,7 +201,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 62u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）
+	CHECK(distinctGateCount(unionGates) == 61u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
 		return hasGate(echo, k) || hasGate(shadowEcho, k) || hasGate(meshletKeys, k);
@@ -254,8 +255,8 @@ TEST_CASE("gate_lint 基线：全默认配置（任何图/任何世界）零 fin
 	const ShadowConfig onIzb{.izb = true};
 	CHECK(std::ranges::count(lint(d, noLight, {}, onIzb), "izb.on",
 		&GateFinding::gate) == 2);
-	// 全默认 + headless/llm关/static关 也零（门全关时环境事实不参与判定）
-	const GateEnv dark{.headless = true, .llmCapture = false, .staticGraphicsIndirect = false};
+	// 全默认 + headless/static关 也零（门全关时环境事实不参与判定）
+	const GateEnv dark{.headless = true, .staticGraphicsIndirect = false};
 	CHECK(lint(d, noLight, dark, kShadowNoLight).empty());
 }
 
@@ -309,20 +310,8 @@ TEST_CASE("gate_lint error 组：izb × {非 deferred 图, mode=none} / mode=evs
 	}
 }
 
-TEST_CASE("gate_lint error 组：dump_gbuf / picking_probe / 输入探针×headless") {
+TEST_CASE("gate_lint error 组：picking_probe / 输入探针×headless") {
 	const auto def = passesOf(deferredRenderGraphDesc());
-	{  // dump_gbuf：llm 关 = error；反向 = llm 开 + deferred 不喊
-		DiagnosticsConfig c;
-		c.dumpGbuf = 2;
-		const GateEnv noLlm{.headless = true, .llmCapture = false, .staticGraphicsIndirect = true};
-		CHECK(find(lint(c, def, noLlm), "dump_gbuf") != nullptr);
-		CHECK(find(lint(c, def, kHappyEnv), "dump_gbuf") == nullptr);
-	}
-	{  // dump_gbuf 保持默认 -1（关）→ 即使世界全黑也不喊（未偏离默认不参与）
-		const GateEnv dark{.headless = true, .llmCapture = false, .staticGraphicsIndirect = false};
-		CHECK(lint(DiagnosticsConfig{}, passesOfNoLightGraph(),
-			dark, kShadowNoLight).empty());
-	}
 	{  // picking_probe × picking=false = error；反向：picking 开 + frame 非零不喊
 		DiagnosticsConfig c;
 		c.pickingProbeFrame = 30;
@@ -338,7 +327,7 @@ TEST_CASE("gate_lint error 组：dump_gbuf / picking_probe / 输入探针×headl
 		DiagnosticsConfig c;
 		c.uiClickProbeFrame = 10;
 		c.cameraProbeFrame = 10;
-		const GateEnv headless{.headless = true, .llmCapture = true, .staticGraphicsIndirect = true};
+		const GateEnv headless{.headless = true, .staticGraphicsIndirect = true};
 		const auto fs = lint(c, passesOfNoLightGraph(),
 			headless, kShadowNoLight);
 		REQUIRE(find(fs, "ui_click_probe.frame") != nullptr);
@@ -383,7 +372,7 @@ TEST_CASE("gate_lint warn 组：dgc_static 能力不符 / imgui×headless / rpc_
 		c.dgcStatic = true;
 		CHECK(find(lint(c, noLight, kHappyEnv, kShadowNoLight), "dgc_static")
 			== nullptr);  // kHappyEnv static=true → 合法
-		const GateEnv noStatic{.headless = false, .llmCapture = true, .staticGraphicsIndirect = false};
+		const GateEnv noStatic{.headless = false, .staticGraphicsIndirect = false};
 		const auto fs = lint(c, noLight, noStatic, kShadowNoLight);
 		REQUIRE(find(fs, "dgc_static") != nullptr);
 		CHECK(find(fs, "dgc_static")->severity == GateSeverity::warn);
@@ -391,7 +380,7 @@ TEST_CASE("gate_lint warn 组：dgc_static 能力不符 / imgui×headless / rpc_
 	{  // imgui × headless = warn；窗口模式不喊
 		DiagnosticsConfig c;
 		c.imgui = true;
-		const GateEnv headless{.headless = true, .llmCapture = true, .staticGraphicsIndirect = true};
+		const GateEnv headless{.headless = true, .staticGraphicsIndirect = true};
 		CHECK(find(lint(c, noLight, headless, kShadowNoLight), "imgui") != nullptr);
 		CHECK(find(lint(c, noLight, kHappyEnv, kShadowNoLight), "imgui") == nullptr);
 	}
@@ -858,7 +847,7 @@ TEST_CASE("gate_lint meshlet.mdi_shadow：宿主 = assets + shadow_lod ≥ 0（�
 //
 // 用途：gate_lint 的任何重构（塌表 / 换装配 / 改措辞 / 换发射顺序）都要能在**不重跑 GPU、
 // 不截图**的前提下判定「触发面与归因面有没有变」。上面的行为用例逐条钉逐门语义；本 harness
-// 钉的是 94 档全组合扫描下的**输出面**，两张基线随仓库走（/tmp 下的历史副本不是基线）：
+// 钉的是 91 档全组合扫描下的**输出面**，两张基线随仓库走（/tmp 下的历史副本不是基线）：
 //   · `tests/golden/gate_lint_findings.txt`     = 每档 `(门名, 级别枚举值)` 行 —— 触发面
 //   · `tests/golden/gate_lint_findings_msg.txt` = 每档 `(门名, 消息)` 行 —— 归因面
 // 行序 = 档内字典序（**集合语义**：块装配的 finding 发射顺序与独立行时代不同是允许的，
@@ -895,17 +884,16 @@ struct GoldenCase {
 	GateEnv world = kHappyEnv;
 };
 
-/** 世界三档（kHappyEnv 之外：全黑 / 仅 headless / 缺 static 能力 / 缺 llm 消费方）。 */
-constexpr GateEnv kGoldenDark{.headless = true, .llmCapture = false, .staticGraphicsIndirect = false};
-constexpr GateEnv kGoldenHeadless{.headless = true, .llmCapture = true, .staticGraphicsIndirect = true};
-constexpr GateEnv kGoldenNoStatic{.llmCapture = true, .staticGraphicsIndirect = false};
-constexpr GateEnv kGoldenNoLlm{.staticGraphicsIndirect = true};
+/** 世界三档（kHappyEnv 之外：全黑 / 仅 headless / 缺 static 能力）。 */
+constexpr GateEnv kGoldenDark{.headless = true, .staticGraphicsIndirect = false};
+constexpr GateEnv kGoldenHeadless{.headless = true, .staticGraphicsIndirect = true};
+constexpr GateEnv kGoldenNoStatic{.staticGraphicsIndirect = false};
 
 /** pcss / evssm 调参块的「全偏离」形态（四字段都 ≠ 出厂值；8.0 = 偏离默认 16.0）。 */
 constexpr ShadowTuning kTuningAll{2.0, 40.0, 48.0, 8.0};
 
-/** 扫描表 94 档（88 + 6：csm 块四档（slope_bias 批）+ csm.force_cascade 两档（诊断键批：
-//    owner-on-force 零 findings / off-none-force 恰一条 inertNote）；原 90 − 2：variant 交叉校验两档随 RgGraphVariant 枚举删除，2026-10-18 刀②；档序 = 基线文件档序；每档的期望输出以基线文件为准，行为语义见上方用例）。 */
+/** 扫描表 91 档（85 + 6：csm 块四档（slope_bias 批）+ csm.force_cascade 两档（诊断键批：
+//    owner-on-force 零 findings / off-none-force 恰一条 inertNote）；原 90 − 2：variant 交叉校验两档随 RgGraphVariant 枚举删除，2026-10-18 刀②；再 − 3：gbuf 三档随 G-buffer 直读门规则与配置面一起删（截图通路收敛 §3，2026-11-06）；档序 = 基线文件档序；每档的期望输出以基线文件为准，行为语义见上方用例）。 */
 const std::vector<GoldenCase>& goldenCases() {
 	static const std::vector<GoldenCase> kCases{
 		// ———— factory：出厂配置 × 图/env 四世界 ————
@@ -975,7 +963,7 @@ const std::vector<GoldenCase>& goldenCases() {
 		{.name = "cam/keyhold-frame-on-window",
 			.cfg = {.cameraProbeFrame = 30, .cameraProbeKey = 'W', .cameraProbeHold = 20}},
 		{.name = "cam/frame-headless", .cfg = {.cameraProbeFrame = 30}, .world = kGoldenHeadless},
-		// ———— rpc / dgc / imgui / dump_gbuf ————
+		// ———— rpc / dgc / imgui ————
 		{.name = "rpc/port-off", .cfg = {.rpcPort = 9000}},
 		{.name = "rpc/port-on", .cfg = {.rpc = true, .rpcPort = 9000}},
 		{.name = "dgc/nocap", .cfg = {.dgcStatic = true}, .world = kGoldenNoStatic},
@@ -984,9 +972,6 @@ const std::vector<GoldenCase>& goldenCases() {
 		{.name = "dgc/replay-sync", .cfg = {.dgcStatic = true, .cullReplay = CullReplayMode::gpuSync}},
 		{.name = "imgui/headless", .cfg = {.imgui = true}, .world = kGoldenHeadless},
 		{.name = "imgui/window", .cfg = {.imgui = true}},
-		{.name = "gbuf/nollm", .cfg = {.dumpGbuf = 2}, .world = kGoldenNoLlm},
-		{.name = "gbuf/llm-no-light", .cfg = {.dumpGbuf = 2}, .noLight = true},
-		{.name = "gbuf/ok", .cfg = {.dumpGbuf = 2}},
 		// ———— rt：runtime.lua 的 meshlet 块（红线 A 打底 = redlineA；其余指定初始化）————
 		{.name = "rt/factory"},
 		{.name = "rt/off-redline", .runtime = redlineA()},
@@ -1101,7 +1086,7 @@ const std::vector<GoldenCase>& goldenCases() {
 	return kCases;
 }
 
-/** 94 档全组合扫描 → 两份基线文本（触发面 keep / 归因面 msg）。校验与重生成**共用这一份**
+/** 91 档全组合扫描 → 两份基线文本（触发面 keep / 归因面 msg）。校验与重生成**共用这一份**
  *  装配代码：两条路各写一遍 = 两个真相源，改口径时必漂（本 harness 要拦的正是这个形态）。 */
 void buildGoldenBlobs(std::string& keep, std::string& msg) {
 	static const std::vector<RgPassPlan> kNoLightGraph = passesOfNoLightGraph();
@@ -1189,8 +1174,8 @@ std::string diffGoldenFile(const std::string& file, const std::string& current) 
 
 }  // namespace
 
-TEST_CASE("gate_lint 金标准 harness：94 档全组合扫描（默认 = 校验 committed golden；RGL_GATE_LINT_GOLDEN=<dir> = 重生成）") {
-	CHECK(goldenCases().size() == 94u);  // 扫描面哨兵：删档 = 回归网静默缩小（变异红线 ②）；加档 = 同步重生成两份基线
+TEST_CASE("gate_lint 金标准 harness：91 档全组合扫描（默认 = 校验 committed golden；RGL_GATE_LINT_GOLDEN=<dir> = 重生成）") {
+	CHECK(goldenCases().size() == 91u);  // 扫描面哨兵：删档 = 回归网静默缩小（变异红线 ②）；加档 = 同步重生成两份基线
 	std::string keep, msg;
 	buildGoldenBlobs(keep, msg);
 	const char* const outDir = std::getenv("RGL_GATE_LINT_GOLDEN");
@@ -1236,8 +1221,7 @@ TEST_CASE("gate_lint warn 组：fault_poll 开了但 masked 上报没启用（�
 	{  // ② 门开 + masked 已启用（本机 RADV 实测形态）→ 不喊
 		DiagnosticsConfig c;
 		c.faultPoll = true;
-		const GateEnv capable{.headless = false, .llmCapture = true,
-			.staticGraphicsIndirect = true, .deviceFaultMasked = true};
+		const GateEnv capable{.headless = false, .staticGraphicsIndirect = true, .deviceFaultMasked = true};
 		CHECK(find(lint(c, noLight, capable, kShadowNoLight), "fault_poll") == nullptr);
 	}
 	{  // ③ 门关（出厂默认）+ 能力缺失 → 不喊（没人在等这份数据）

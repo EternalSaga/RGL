@@ -112,7 +112,7 @@ public:
 	void drainReadback();
 
 	/** mask 位图导出 PPM（批 11.3-1e 判据工具，dump 帧写 izb_mask.ppm；白=未遮
-	 *  黑=遮——与 llm_debug 截图目检对位）。 */
+	 *  黑=遮——与 RPC 截图目检对位）。 */
 	static void dumpMaskPpm(const uint32_t* words, uint32_t w, uint32_t h);
 
 	/**

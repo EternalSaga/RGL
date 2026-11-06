@@ -39,7 +39,7 @@
 ## 前置
 
 `just build` 已跑过；单实例（`smoke.single_instance_or_die`）；**不开可见窗**（headless +
-llm_debug 关，截图走 RPC `/shot`）。
+截图走 RPC `/shot`）。
 
 用法（最小）：
 
@@ -144,8 +144,7 @@ class Scanner:
         smoke.single_instance_or_die()
         self.out.mkdir(parents=True, exist_ok=True)
         self.port = regress._free_port()
-        regress.stage(self.cfg, f"{self.out.name}/scan_unused.png")
-        smoke.patch_lua(smoke.STAGING / "runtime.lua", "llm_debug", "false")
+        regress.stage(self.cfg)  # 出图名不在 staging 里（/shot 的请求字段），RPC 门下面自己开
         for key, val in (("rpc", "true"), ("rpc_port", str(self.port)),
                          ("config_reload", "true")):
             smoke.patch_lua(smoke.STAGING / "diagnostics.lua", key, val)

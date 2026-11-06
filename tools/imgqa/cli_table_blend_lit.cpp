@@ -25,8 +25,9 @@ std::vector<SubcommandSpec> blendLitSpecs()
                 "输入来自仓库里三份东西：`build/rgl/models/blend_lit.glb` 与 `blend_lit_opaque.glb`"
                 "（+ 两份同名 `.manifest.json`，由 `tools/qa_scenes.py` 的**同一个函数** "
                 "scene_blend_lit(blend=) 生成 ⟹ 两臂只差 alphaMode，同源是构造性的而不是注释里的），"
-                "以及冻结配置目录 `qa/configs/blend_lit`（自截形态 + rpc=true）。本命令只改**副本**的 "
-                "scene.lua entities[].file 与 llm_shot.file，冻结目录一个键不碰。缺 .glb 或缺 manifest "
+                "以及冻结配置目录 `qa/configs/blend_lit`（rpc=true）。本命令只改**副本**的 "
+                "scene.lua entities[].file（出图名与帧号走 `POST /shot` 的请求字段），"
+                "冻结目录一个键不碰。缺 .glb 或缺 manifest "
                 "直接 FAIL，**不 SKIP**，生成命令打在错误消息里。",
                 "六条判据按「引擎侧的账 → 像素侧的账 → 同臂的账 → 过程干净」排：`blend-lit-draws` 引擎回显"
                 "（`GET /state` → render.transparentDraws）等于 manifest 声明值 —— 条数是引擎侧的"

@@ -197,16 +197,16 @@ cv::Mat captureRebaseArm(const Cell& c, const RebaseArm& a, const std::string& p
     o.cameraPosition = c.target.camera.position;
     o.cameraTarget = c.target.camera.target;
     o.cameraFov = c.target.camera.fovDegrees;
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分
-    o.llmShotFile = std::string("screenshots/imgqa_shadow_edge_rebase_")
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分
+    o.shotFile = std::string("screenshots/imgqa_shadow_edge_rebase_")
         + (c.rebase ? "on" : "off") + "_" + c.stem + "_" + a.name + ".png";
-    o.llmShotDelayFrames = kEdgeDelayFrames;
+    o.shotFrame = kEdgeDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-edge-rebase", c.stem + "/" + a.name, logText);  // G2
     requireRebaseEcho(c, a, logText);  // G3
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.title + " 臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -349,7 +349,7 @@ void captureAllCells(std::vector<Cell>& cells, const std::string& profileDir)
             throw std::runtime_error(c.title + " 采集尺寸是 "
                 + std::to_string(c.img[0].cols) + "x" + std::to_string(c.img[0].rows)
                 + "，不是量具钉死的 " + std::to_string(kEdgeWidth) + "x"
-                + std::to_string(kEdgeHeight) + "（llm_shot.size 没生效 = 闭式取景全错位）");
+                + std::to_string(kEdgeHeight) + "（headless_size 没生效 = 闭式取景全错位）");
     }
 }
 

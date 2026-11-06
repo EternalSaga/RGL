@@ -13,7 +13,7 @@ import rlstd;
  *  - `rt_assembly`（rlgfx）是它的消费者 —— 那里本来就要 rlvk / VmaRaii / offgraph_sync；
  *  - `frame_draw_list`（rlscene）要把它**装进逐帧绘制契约** `FrameDrawList::rtgiTlasInstances`
  *    （RTGI 逐帧 refit，门 `rtgi.dynamic_tlas`）。而那个模块的存在理由写在它自己的文件头：
- *    「ecs / llm_debug / main 只 import 本模块即可表达契约，**不必拖入整个 Renderer**」——
+ *    「ecs / 截图落盘模块 / main 只 import 本模块即可表达契约，**不必拖入整个 Renderer**」——
  *    为了一个三个字段的结构体去 import 装配表，等于把 rlvk + VmaRaii + vk_device +
  *    offgraph_sync + coordinate_rebase 一起塞进每个 import 绘制契约的 TU（含全部 tests/）。
  *

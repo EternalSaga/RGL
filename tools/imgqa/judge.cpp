@@ -275,7 +275,7 @@ constexpr std::array<AntiPatternInfo, 8> kAntiAll = {{
             "被否的是「隔日基线」这个参考，**不是「不许有参考」**：同会话双构建逐位比对仍是红线回归的正解，闭式解参考（`probe`、`aa-coverage`）根本不存图，因此天然不受跨日 ±1 LSB 噪声影响。"},
         {"eyeball-only", AntiScope::Operator,
             "纯目视不可复现、不可回归。目视用来**发现**问题，发现后必须落成判据。",
-            "被否的是「只目视就当结论」，**目视用来发现问题仍然有效且是常规入口**（本条原文即如此）：`llm_debug` 截图读图负责发现，落点必须是 `attribution` / `faces` / `switch` / `probe` 这类判据。"},
+            "被否的是「只目视就当结论」，**目视用来发现问题仍然有效且是常规入口**（本条原文即如此）：截图读图负责发现，落点必须是 `attribution` / `faces` / `switch` / `probe` 这类判据。"},
         {"moving-camera-l1-ratio", AntiScope::Operator,
             "「匀速微动机位下，开/关 TAA 的逐帧差之比降一个量级」不能当判据（plan §6 初稿"
             "就这么写的，实测对正确实现也只有 1.2×）。两条独立理由：① 时域滤波压的是「同"

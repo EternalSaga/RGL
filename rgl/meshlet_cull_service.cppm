@@ -76,10 +76,15 @@ export class MeshletCullService {
 	 * @param sceneData scene data 服务（幂等取槽号与 buffer 句柄：barrier 要它）
 	 * @param clusterHeaderSlot 簇头表已在的 heap 槽号（= mesh binding 18 那槽，直接复用）
 	 * @param clusterCapacity 簇头表条数（= 标志 buffer 容量上界，见类注释）
+	 * @param withCullShader 是否建剔除 compute shader object。🔴 `meshlet.cull = false` 时传
+	 *        false：可见标志 buffer 与槽**仍然要建**（mesh binding 21 无条件声明，门关时整张表
+	 *        填 1 就是「全可见」的全部含义），但 compute shader object 没有消费者——它的一次性
+	 *        `vkCreateShadersEXT` 编译是启动期实测 1.9 s 里的大头（P4 启动瘦身）。
+	 *        `recordDispatch` 在 shader 缺位时出声并早退（构造契约保证它不会被调用）。
 	 * @throw std::runtime_error buffer / shader object 创建失败（启动期一次性路径，同 GpuCull）
 	 */
 	MeshletCullService(DeviceContext& device, Resources& resources, SceneDataService& sceneData,
-		uint32_t clusterHeaderSlot, uint32_t clusterCapacity);
+		uint32_t clusterHeaderSlot, uint32_t clusterCapacity, bool withCullShader);
 	/** 拷贝删除：GPU 资源所有权唯一（两张 buffer + 一个 shader object），同 VmaBuffer。 */
 	MeshletCullService(const MeshletCullService&) = delete;
 	/** 拷贝赋值删除：同上。 */

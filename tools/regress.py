@@ -41,7 +41,7 @@
    退出码 FAIL，**即使两侧逐位相同**。⚠ 比对算子本身一个字没改（逐位红线不动，
    → skill `rgl-verify`）：加的是「被比的图够不够格被比」这一层。
    本工具的三条子命令**两侧都判**（它没有靶配置入口，`--set` 只开门不改构图）；
-   smoke 侧黑/白的不对称射程（合成靶与 `dump_gbuf` 的大片纯黑是设计态）见 `clamp_state`。
+   smoke 侧黑/白的不对称射程（合成靶与 gbuf 直读图的大片纯黑是设计态）见 `clamp_state`。
 
 **归因三态**（`ab` 的结论；注意第三态**仍然 FAIL**）
 
@@ -51,9 +51,11 @@
 | 差异 ⊆ 既有地板 | 跨构建差异不超过同构建 run-to-run 地板 ⟹ 不是本批引入，**但红线零容差仍判 FAIL**，只是别去 git bisect 本批 |
 | 差异 ⊄ 地板 | 本批引入。报告形态：几像素 / 最大 LSB / 位置 |
 
-**采集层不另起炉灶**：staging 配置、跑引擎、error 行计数、旗标守卫全部 `import smoke`
-复用（债-64 登记的就是"采集实现五份副本"，本工具是第六份的风险由这个 import 消掉）。
-只有 RPC 连拍是新增能力——`smoke` 走 `llm_debug`（一进程一张图、自退），量不了连续帧。
+**采集层不另起炉灶**：staging 配置、跑引擎（RPC `/shot` 出图 + `/quit` 退出）、error 行计数、
+旗标守卫全部 `import smoke` 复用（债-64 登记的就是"采集实现五份副本"，本工具是第六份的风险由
+这个 import 消掉）。RPC 端点的 HTTP 本体也只有本文件的 `_rpc` 一份——smoke 反向**延迟** import
+它（`regress` 模块级 import `smoke`，反写在模块级就是循环 import）。
+只有 `/shotburst` 连拍是本工具独有：`smoke` 一次一张，量不了连续帧。
 
 用法:
     just regress selftest                     量具自检（任何判定前也会自动先跑一遍）
@@ -431,12 +433,12 @@ def clamp_state(white: float, black: float, *,
     🔴 **为什么不对称**（2026-10-27 本机 8060S / RADV STRIX_HALO 逐条实测 **15 条档** =
     13 条既有档 + 2 条故意造钳位的对照臂；读数逐条抄在下面，本批日志未入库）：
       · **白侧无一误报**：13 条既有档的纯白占比**全是 0.000%**（交付帧、`exposure=2.0` 臂、
-        1600×900 档、`dump_gbuf` 0-4 五通道、`qa/configs` 五个靶配置 = ssr_rig/analytic/
+        1600×900 档、gbuf 直读 0-4 五通道、`qa/configs` 五个靶配置 = ssr_rig/analytic/
         blend_lit/blend_sort/nm_rig）。两条对照臂
         `scene:exposure=1000` ⟹ **91.592%**、`scene:environment.intensity=1000` ⟹
         **32.364%**——债-141 的案发形态就是**钳白**，所以白侧必须一切档 FAIL。
       · **黑侧大片纯黑在非交付帧上是设计态**，一律判红会**误杀 6 条既有档**：
-        `dump_gbuf` 2/4 通道 99.94% / 99.995%（那两个 G-buffer 通道本来就几乎空）、
+        gbuf 直读 2/4 通道 99.94% / 99.995%（那两个 G-buffer 通道本来就几乎空）、
         0/3 通道 65.7%（天空背景 = 没有几何）、`qa/configs/ssr_rig` **93.6%**
         （Justfile `ssr-target` 的靶，其负对照**要求全黑**——「SSR 关时凸包内必须全黑」）、
         `qa/configs/analytic` 62.0%。护栏反过来咬自己人时，唯一的绕行办法就是手改配置
@@ -778,11 +780,18 @@ class Shot:
         return self._img
 
 
-def stage(cfg: Cfg, shot_file: str) -> None:
-    smoke.stage_configs(False, shot_file, cfg.frames, cfg.size,
-                        cfg.render_scale, cfg.aa,
+def stage(cfg: Cfg, rpc_port: int | None = None) -> None:
+    """把 cfg 铺成一次性配置（基准 = 仓库出厂 configs/，每次重建）。
+
+    @param rpc_port 要 RPC 采集通路（`/shot` / `/shotburst`）时给端口：staging 里
+           `diagnostics.rpc = true` + `rpc_port = N` 由 `smoke.stage_configs` 一次写好
+           （键缺席就追加在表尾 = 后写赢，见 patch_or_append_lua）。不给 = 本调用不用 RPC。
+    🔴 出图名**不在这里**：截图通路收敛后它是 `POST /shot` 的请求字段，写进 lua 就是
+    一条"配置里写了、没人读"的空开关（退役前那枚自截 file 键就是这么删掉的）。
+    """
+    smoke.stage_configs(False, cfg.size, cfg.render_scale, cfg.aa,
                         cfg.clip, cfg.fsr_temporal, cfg.fsr_jitter,
-                        overrides=list(cfg.overrides))
+                        overrides=list(cfg.overrides), rpc_port=rpc_port)
 
 
 def capture(tag: str, cfg: Cfg, runs: int, quiet: bool = False) -> list[Shot]:
@@ -790,15 +799,28 @@ def capture(tag: str, cfg: Cfg, runs: int, quiet: bool = False) -> list[Shot]:
 
     为什么 runs > 1 而不是"跑一次比一次"：单次的哈希相同与否**不能**说明确定性
     （2026-10-09 那次 1 像素漂移要连拍 14 次才撞到 2 次）。地板必须同构建多次才量得出。
+
+    为什么每次**一个进程**（而不是一个进程连拍 runs 张）：floor/ab 问的是「重放整条启动链
+    会不会漂」，而单进程连拍问的是「同一进程内帧间是否确定」——两个不同的问题，后者归
+    burst / cfgscan。把 capture 改成连拍 = 把地板悄悄换成一个更弱的判据，而读数长得一模一样。
+
+    进程模型（P0 截图通路收敛，`docs/截图通路收敛_plan.md` §3）：`smoke.run_engine` =
+    spawn → 等 RPC → 轮 `/state` 到 `frame >= cfg.frames` → `POST /shot` → `GET /state` →
+    `POST /quit` → wait。端口整批共用一个（staging 只铺一次，runs 次跑的是**同一份配置**；
+    上一进程已 `/quit` 收口，端口必然已释放——真没释放，引擎 warn 着关 RPC，失败响在
+    「RPC 端口没起来」那条上，不会静默换臂）。error 行计数仍吃**完整日志**（迁移前后同口径）。
     """
     OUT.mkdir(parents=True, exist_ok=True)
     shot_file = f"{OUT.name}/{tag}.png"
-    stage(cfg, shot_file)
+    port = _free_port()
+    stage(cfg, port)
     exe = smoke.check_prereq()
     shots: list[Shot] = []
     for i in range(runs):
         smoke.single_instance_or_die()
-        code, log, secs = smoke.run_engine(exe, cfg.timeout)
+        code, log, secs, _state, _reply = smoke.run_engine(
+            exe, cfg.timeout, syncval=False, port=port, frames=cfg.frames,
+            shot_file=shot_file)
         (OUT / f"{tag}_{i}.log").write_text(log, encoding="utf-8")
         err_lines, warn_lines = smoke.count_severities(log)
         errors, warnings = len(err_lines), len(warn_lines)
@@ -1125,12 +1147,10 @@ def cmd_burst(args: argparse.Namespace) -> int:
     warmup = args.warmup if args.warmup is not None else _default_warmup(args.aa)
     OUT.mkdir(parents=True, exist_ok=True)
     port = _free_port()
-    stage(cfg, f"{OUT.name}/burst_unused.png")
-    # llm_debug 与 /shotburst 抢同一个回读槽（引擎直接 409 拒收），RPC 门默认关
-    smoke.patch_lua(smoke.STAGING / "runtime.lua", "llm_debug", "false")
-    smoke.patch_lua(smoke.STAGING / "diagnostics.lua", "rpc", "true")
-    smoke.patch_lua(smoke.STAGING / "diagnostics.lua", "rpc_port", str(port))
-    print(f"[regress] RPC 127.0.0.1:{port}（llm_debug 已关，连拍走 /shotburst）")
+    # RPC 门与端口由 staging 一次写好。这里**没有**任何"截图开关"要关：配置驱动的一次性自截
+    # 模式已整条删除（它当年与 /shotburst 抢同一个回读槽，所以要强制关；现在抢槽的一方不存在了）。
+    stage(cfg, port)
+    print(f"[regress] RPC 127.0.0.1:{port}（连拍走 /shotburst）")
 
     log_path = OUT / "burst.log"
     with open(log_path, "wb") as logf:
@@ -1263,31 +1283,52 @@ def _free_port() -> int:
     return port
 
 
-def _wait_rpc(port: int, proc: subprocess.Popen, timeout: int) -> None:
+def _wait_rpc(port: int, proc: subprocess.Popen, timeout: int,
+              log_hint: str = "") -> None:
+    """等 RPC 端口能连上。`log_hint` = 报错里指的日志路径（默认 burst 自己那份）。
+
+    200ms 档只用在**启动等待**（引擎起来要 ~10s，轮得再细也不省时间）；
+    等帧的轮询档见 `_wait_frame` 的 `poll`。
+    """
+    where = log_hint or rel(OUT / "burst.log")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RegressError(f"引擎在 RPC 起来之前就退了（退出码 {proc.returncode}）"
-                               f"——日志 {rel(OUT / 'burst.log')}")
+                               f"——日志 {where}")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=1):
                 return
         except OSError:
             time.sleep(0.2)
     raise RegressError(f"{timeout}s 内 RPC 端口 {port} 没起来（diagnostics.rpc 没生效？"
-                       f"no_vvl/门被别处盖掉？）——日志 {rel(OUT / 'burst.log')}")
+                       f"no_vvl/门被别处盖掉？）——日志 {where}")
 
 
-def _wait_frame(port: int, want: int, proc: subprocess.Popen, timeout: int) -> int:
+def _wait_frame(port: int, want: int, proc: subprocess.Popen, timeout: int,
+                poll: float = 0.1, tolerant: bool = False) -> int:
+    """等引擎跑到 `frame >= want`，返回实际帧号。
+
+    @param poll 轮询间隔（秒）。smoke 的出图帧判据传 0.002：轮得越粗，**实际收单帧号离 want
+           越远**（靶配置帧循环极快），帧号口径就靠运气；localhost 往返是亚毫秒级，2ms 档
+           的开销可忽略。burst 的预热（等到 1200 帧那种）用默认 0.1s 就够。
+    @param tolerant True = `/state` 暂时失败也继续轮：它在**帧边界**兑现，没到边界就 504，
+           那是「还没到时候」而不是故障。False（burst 旧口径）= 连不上就当场报，早死早好。
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        st = _rpc(port, "/state", timeout=5)
+        try:
+            st = _rpc(port, "/state", timeout=5)
+        except RegressError:
+            if not tolerant:
+                raise
+            st = {}
         frame = int(st.get("frame", 0))
         if frame >= want:
             return frame
         if proc.poll() is not None:
             raise RegressError("引擎在预热期间退出")
-        time.sleep(0.1)
+        time.sleep(poll)
     raise RegressError(f"{timeout}s 内没跑到 frame={want}")
 
 

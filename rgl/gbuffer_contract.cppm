@@ -25,8 +25,9 @@ import rlstd;
 // ## 契约不变
 //
 // 表内容与顺序**逐字不动**：顺序即 light.frag binding 4-7 + 尾部 11 = emissive
-// （见 light.frag.slang），且是 diagnostics.lua `dump_gbuf` 通道号的定义处。改动
-// 本表 = 改 G-buffer 通道语义，必须走 shader 契约流程（skill rgl-shader-contract）。
+// （见 light.frag.slang），且是 RPC `/shot {"gbuf":N}` 通道号的定义处（越界判定点 =
+// frame_capture_impl 按表长）。改动本表 = 改 G-buffer 通道语义，必须走 shader 契约
+// 流程（skill rgl-shader-contract）。
 
 namespace RGL {
 
@@ -39,8 +40,8 @@ export struct RgGBufferDesc {
 /**
  * Phase 7 D1：G-buffer 附件契约表（**单一真相源**）——消费方 =
  * deferredRenderGraphDesc（geometry outputs / light inputs 按本表顺序生成）、
- * render_graph_rtslot ensureDeferredGBufferSlots、drawFrame 帧内捕获（dump_gbuf）、
- * diagnostics（dump_gbuf 通道号越界闸门）。
+ * render_graph_rtslot ensureDeferredGBufferSlots、drawFrame 帧内捕获（RPC `/shot`
+ * 的 `gbuf` 通道 → 本表第 N 项）、frame_capture_impl 的通道越界判定点。
  * 格式串 = isKnownRgFormat 词表可解析名（render_graph::resolveRgFormat 物化）。
  * 顺序即 light.frag binding 4-7 + 尾部 11 = emissive（albedo/normal/position/
  * metalrough/emissive——Phase 8 剩余批次 B 加的第 5 通道 emissive，RGBA16F 保 HDR 域）。
@@ -53,7 +54,7 @@ export inline constexpr std::array<RgGBufferDesc, 5> kGBufferAttachments{{
 	{"gbuffer_emissive", "rgba16_sfloat"},
 }};
 
-/** G-buffer 可 dump 通道数（= 表长；diagnostics 的 dump_gbuf 合法上界 + 1）。 */
+/** G-buffer 可 dump 通道数（= 表长；RPC `/shot` 的 `gbuf` 合法上界 + 1）。 */
 export inline constexpr int kGBufferChannelCount =
 	static_cast<int>(kGBufferAttachments.size());
 

@@ -494,7 +494,7 @@ export inline constexpr std::string_view kTaaCommitPassName = "taa_commit";
  * 消费方 = 批 14.5 的 FSR upscaler（`motionVectors` 硬要求）+ 诊断回读。
  *
  * **格式刻意复用 `kTaaFormat`（rgba16_sfloat）而不是新开 rg16_sfloat**：新格式要在
- * `render_graph_formats` 词表 + `frame_capture` 的 `captureBpp` + `llm_debug` 的通道转换器
+ * `render_graph_formats` 词表 + `frame_capture` 的 `captureBpp` + 截图落盘模块的通道转换器
  * **三处**同时挂号，而漏掉后两处**不崩不报错**（staging 按错字节数算 → 捕获尾部是上一次
  * 残留，见 `frame_capture_impl.cppm` 头注释的 ⚠）。多花的 3.7 MB@720p 买掉这一整类风险。
  * 精度足够：FP16 是**相对**精度，速度量级 1–300 px 时 ulp ≈ 0.001–0.15 px。
@@ -532,7 +532,7 @@ export inline constexpr std::string_view kAoApplyPassName = "ao_apply";
  * 格式**必须**与 `kSceneHdrFormat` 同为 rgba16_sfloat：apply 的直通早退路径要把 scene_hdr 的
  * Load 原值逐位写进 ssr_applied（「SSR 未作用 = 逐位相同」影响域判据的前提），格式不同连
  * 「拷贝都逐位」都不成立（新开格式还要在 render_graph_formats 词表 + frame_capture 的
- * captureBpp + llm_debug 通道转换器三处挂号，理由同 `kVelocityFormat`）。
+ * captureBpp + 截图落盘模块的通道转换器三处挂号，理由同 `kVelocityFormat`）。
  *
  * 消费方 = decorateSsrPass（图声明）+ ensureSsrTraceSlot / ensureSsrAppliedSlot（启动期建
  * RT + 采样堆槽）+ addSsrTraceEntry / addSsrApplyEntry / assembleHdrAoChain 色输入优先级链
@@ -560,7 +560,7 @@ export inline constexpr std::string_view kSsrAppliedFormat = "rgba16_sfloat";
  * 三处挂号，这里是**不共享**一条会分叉的决策）。
  *
  * 格式 rgba16_sfloat：新开格式要在 `render_graph_formats` 词表 + frame_capture 的 captureBpp
- * + llm_debug 通道转换器三处同时挂号（理由逐字 → `kVelocityFormat`），而 E 是线性 HDR 量、
+ * + 截图落盘模块的通道转换器三处同时挂号（理由逐字 → `kVelocityFormat`），而 E 是线性 HDR 量、
  * FP16 的**相对**精度对它正合适。
  */
 export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
@@ -628,7 +628,7 @@ export inline constexpr std::string_view kRtgiCommitPassName = "rtgi_commit";
  * **L²**——bistro 天空均值 L ~400 ⟹ L² ~1.6e5 **超出 fp16 上限 65504**，存进 rgba16f 会被静默
  * 夹到 65504，方差 `m2 − m1²` 在高亮区被系统性低估（症状 = 天空/亮面边缘过度平滑，且**没有任何
  * 读数会响**——正是 AGENTS 项目哲学点名的"看起来已完工"形态）。一阶矩（L 本身）fp16 够用，
- * accum/hist 不动。rgba32_sfloat 的三处挂号（格式词表 / frame_capture captureBpp / llm_debug
+ * accum/hist 不动。rgba32_sfloat 的三处挂号（格式词表 / frame_capture captureBpp / 截图落盘模块
  * 通道转换）**已在**（gbuffer_position 就是它），零新增。
  * ⚠ hist2 与 accum2 同格式是 blit 的硬约束（两端格式必须同类，同 `rtgi_hist` 那条理由）。
  */

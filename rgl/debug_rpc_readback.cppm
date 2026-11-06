@@ -10,7 +10,7 @@ import debug_rpc_payload;      // rpcOk / rpcReject / rpcFail（应答形状闸�
 import debug_rpc_capabilities; // rpcStatusForCaptureFailure（失败类别 → 状态码）
 import rpc_schema_generated;   // rpc_field::readback
 import vk_renderer;            // Renderer（raw 帧捕获 + 落盘）
-import llm_debug;              // RawCaptureMeta / writeRawCapture
+import capture_sink;              // RawCaptureMeta / writeRawCapture
 import raw_image;              // kRawReadbackAttachments（唯一附件名单）
 import scene_context;          // RenderOrigin
 import camera;                 // Camera
@@ -19,7 +19,7 @@ import camera;                 // Camera
 //
 // ## 为什么从 debug_rpc_exec_impl 拆出来
 //
-// 本端点要同时碰「帧捕获（Renderer）」「相机/渲染原点（registry ctx）」「落盘（llm_debug）」
+// 本端点要同时碰「帧捕获（Renderer）」「相机/渲染原点（registry ctx）」「落盘（截图落盘模块）」
 // 与「协议（schema 生成物）」，四种职责的代码全塞进分发宿主会把它的代码行数顶过 500 红线。
 // 拆的判据不是行数而是**生命周期**：这里的状态（pendingReadback + dir/prefix）只在
 // 「收单 → 下个帧边界结算」之间活着，与分发宿主里那批常驻状态（frame / passToggle /
@@ -73,20 +73,15 @@ export bool rpcRejectIfReadbackPending(const ReadbackSession& session,
  * 名单固定 = `kRawReadbackAttachments`，不接受自定义附件名：manifest 的 `attachments`
  * 顺序契约要能当判据用，允许自定义名单就等于允许顺序失去确定含义。
  * @param session 会话（写入 pending/dir/prefix）
- * @param llmActive llm 截图模式在跑（抢帧 → 409）
  * @param shotPending /shot 在途
  * @param burstPending /shotburst 在途
  * @param body 已过形状校验的请求体（dir 必填非空、prefix? 字符串）
  * @param responder 跨帧响应句柄
  * @param renderer 执行器（挂 raw 帧捕获请求）
  */
-export void rpcHandleReadback(ReadbackSession& session, bool llmActive, bool shotPending,
+export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	bool burstPending, const nlohmann::json& body, RpcResponder responder,
 	Renderer& renderer) {
-	if (llmActive) {
-		rpcReject(responder, 409, "/readback unavailable: llm_debug capture mode is running");
-		return;
-	}
 	if (shotPending) {
 		rpcReject(responder, 409, "a /shot is still pending");
 		return;

@@ -125,11 +125,6 @@ cull_replay	1
 ### imgui/headless
 imgui	1
 ### imgui/window
-### gbuf/nollm
-dump_gbuf	2
-### gbuf/llm-no-light
-dump_gbuf	2
-### gbuf/ok
 ### rt/factory
 ### rt/off-redline
 ### rt/off-lod5

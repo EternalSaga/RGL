@@ -201,7 +201,7 @@ void writeImage(const Fixture& fx, const Image2D& img, const std::vector<uint8_t
         cmd.pipelineBarrier2(dep);
 
         // **bufferRowLength / bufferImageHeight 必须显式给**。这正是本用例要钉的东西
-        // 之一：行序假设错了（llm_debug 的读回同理）会让行与行错位，而错位后的图
+        // 之一：行序假设错了（RPC 回读的读回同理）会让行与行错位，而错位后的图
         // 「大体对、细节偏」，肉眼几乎发现不了。
         vk::BufferImageCopy region{};
         region.bufferRowLength = img.width;

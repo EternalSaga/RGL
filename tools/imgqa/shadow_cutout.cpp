@@ -41,9 +41,9 @@
 // 这些都不是「判据红了」而是「量具不在它以为的位置上」，出 PASS/FAIL 都会骗人。
 //
 // ── 为什么没有 flag ────────────────────────────────────────────────────────────
-// 靶、臂、帧号、阈值都是量具的组成部分：能调 = 能调绿。帧号走 llm_shot.delay_frames
-// 钉死（RPC /shot 落在哪帧 = 墙钟）。冻结配置 = `qa/configs/shadow_cutout/`，工具只改
-// **副本**（两臂的 shadow.lua 与 llm_shot.file），仓库里的冻结目录一个键不碰。
+// 靶、臂、帧号、阈值都是量具的组成部分：能调 = 能调绿。帧号写死并经 RPC `/shot` 采集
+// （落点 = 第 ≥N 的下一帧，本靶静态 ⟹ 逐位可重放）。冻结配置 = `qa/configs/shadow_cutout/`，
+// 工具只改**副本**（本臂 shadow.lua + RPC 采集门），仓库里的冻结目录一个键不碰。
 //
 // ── 变异红线（哪个变异让我红；实跑读数见交付说明）──────────────────────────────
 //   · 灵魂变异：把 `rgl/main_assets.cppm` 的 `if (prim.alphaModeMask)` 短路成
@@ -104,20 +104,24 @@ const std::vector<CutoutArm>& cutoutArms()
     return kArms;
 }
 
-/// 冻结 runtime.lua 的采集形态必须被钉死（帧号/尺寸是量具的组成部分，改 = 换靶）。
+/// 冻结配置的采集形态必须被钉死（画幅 / 无窗口 / 采集通路是量具的组成部分，改 = 换靶）。
+/// 🔴 两枚键在**两份文件**里：`headless*` 住 runtime.lua，`rpc` 住 diagnostics.lua——
+/// 按一份文件去搜另一份的键，闸门会永远红（本轮实测踩过一次），所以 need 明确吃「文件 + 键」。
 void requireRuntimePinned()
 {
-    const fs::path p = fs::path(projectRoot()) / kConfigDir / "runtime.lua";
-    const std::string text = readFileText(p);
-    const auto need = [&](const char* s) {
-        if (text.find(s) == std::string::npos)
-            throw std::runtime_error("冻结 runtime.lua 缺 `" + std::string(s) + "`——采集形态"
-                "（headless 自截 / 帧号 / 尺寸）是量具的组成部分，改它必须重推判据："
+    const fs::path dir = fs::path(projectRoot()) / kConfigDir;
+    const auto need = [&](const char* file, const char* s) {
+        const fs::path p = dir / file;
+        if (readFileText(p).find(s) == std::string::npos)
+            throw std::runtime_error(std::string(file) + " 缺 `" + s
+                + "`——采集形态（headless / 画幅 / RPC 采集门）是量具的组成部分，"
+                  "改它必须重推判据："
                 + p.string());
     };
-    need("llm_debug = true");
-    need("delay_frames = 8");
-    need("size = { 1280, 720 }");
+    // 帧号不在配置里——它是 `POST /shot` 的请求字段，出处 = `kCutoutDelayFrames`（本文件常量）。
+    need("runtime.lua", "headless = true");
+    need("runtime.lua", "headless_size = { 1280, 720 }");
+    need("diagnostics.lua", "rpc = true");
 }
 
 /// camera.lua ↔ manifest 的机位对账（同 blend_lit / blend_sort 的先例）：采样区域是按
@@ -144,9 +148,9 @@ void requireCameraAgreement(const CutoutTarget& t)
             "camera.lua 与 tools/qa_scenes.py 的 CUTOUT_CAM");
 }
 
-/// 把冻结目录整份复制到 build/rgl 下，只改副本的两处（**不碰仓库里的冻结目录**）：
-/// 本臂的 shadow.lua 全文 + llm_shot.file。改不到键必须抛（没改到也照跑 = 两臂跑同一份
-/// 场景/配置，然后对着一张图报数）。
+/// 把冻结目录整份复制到 build/rgl 下，只改副本的一处（**不碰仓库里的冻结目录**）：
+/// 本臂的 shadow.lua 全文。出图名不再进配置——它是 `POST /shot` 的请求字段（见 captureArm）。
+/// RPC 采集门由 `runEngineOnce` 铺在这份副本上。
 std::string stageProfile(const CutoutArm& arm)
 {
     const fs::path src = fs::path(projectRoot()) / kConfigDir;
@@ -161,14 +165,6 @@ std::string stageProfile(const CutoutArm& arm)
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
     writeFileText(dst / "shadow.lua", arm.shadowLua);
-    const fs::path runtime = dst / "runtime.lua";
-    std::string rt = readFileText(runtime);
-    const std::string shot = "screenshots/imgqa_shadow_cutout_" + arm.name + ".png";
-    replaceValueInBlock(rt, "runtime.lua", "llm_shot", "file", "\"" + shot + "\"");
-    writeFileText(runtime, rt);
-    if (readFileText(runtime).find("file = \"" + shot + "\"") == std::string::npos)
-        throw std::runtime_error("改写后的 runtime.lua 里没有 llm_shot.file = " + shot
-            + "——写后读回自检失败（写了不等于生效）");
     return dst.string();
 }
 
@@ -184,20 +180,20 @@ void requireShadowEcho(const CutoutArm& a)
             + "` ⟹ shadow.lua 覆写没生效（静默换臂），全部读数作废，见 " + log.string());
 }
 
-/// 采一臂：副本配置 → 引擎跑到自然退出（llm_debug 自截）→ 读图。
+/// 采一臂：副本配置 → RPC 出一张图后 `/quit` → 读图。
 cv::Mat captureArm(const CutoutArm& a)
 {
     const std::string profile = stageProfile(a);
-    const std::string png = buildRglDir() + "/screenshots/imgqa_shadow_cutout_" + a.name
-        + ".png";
+    const std::string shot = "screenshots/imgqa_shadow_cutout_" + a.name + ".png";
+    const std::string png = buildRglDir() + "/" + shot;
     std::error_code ec;
     fs::remove(png, ec);  // 旧图留在原地 = 本臂没出图也照样「读图成功」= 假绿
-    runEngineOnce(profile);
+    runEngineOnce(profile, ShotOnce{.file = shot, .frame = kCutoutDelayFrames});
     requireShadowEcho(a);
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png
-            + "（冻结 runtime.lua 的 llm_debug/llm_shot 被改了吗？本命令跑之前已把该文件删掉，"
-              "所以这里不可能是上一轮的残留）");
+            + "（`POST /shot` 的 file 字段是 " + shot
+              + "；本命令跑之前已把该文件删掉，所以这里不可能是上一轮的残留）");
     return readPngBgr(png);
 }
 
@@ -215,7 +211,7 @@ void requireCaptureSizes(const std::array<cv::Mat, kCutoutArmCount>& img,
                 + " != manifest captureSize " + std::to_string(t.captureWidth) + "x"
                 + std::to_string(t.captureHeight)
                 + "——区域坐标是按 manifest 尺寸解析算的，换画幅要同时改 runtime.lua / "
-                  "llm_shot.size 与 qa_scenes.py 的 CUTOUT_CAPTURE");
+                  "runtime.lua 的 headless_size 与 qa_scenes.py 的 CUTOUT_CAPTURE");
         if (img[i].cols != kCutoutWidth || img[i].rows != kCutoutHeight)
             throw std::runtime_error("采集尺寸与钉死的 " + std::to_string(kCutoutWidth) + "x"
                 + std::to_string(kCutoutHeight) + " 不符");
@@ -239,7 +235,7 @@ int cmdShadowCutout()
 {
     std::printf("shadow-cutout —— MASK 材质的阴影必须做 alpha 镂空（靶 = shadow_cutout）\n");
     std::printf("  两臂 = 同靶同机位同帧、只差 shadow.lua 的 mode：csm（被遮）vs none（分母）\n");
-    std::printf("  帧号 = 第 %d 帧（llm_shot.delay_frames 写死）；采集 %dx%d\n",
+    std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集）；采集 %dx%d\n",
         kCutoutDelayFrames, kCutoutWidth, kCutoutHeight);
 
     CutoutTarget t = loadCutoutTarget();  // 缺靶 = 抛（不 SKIP）

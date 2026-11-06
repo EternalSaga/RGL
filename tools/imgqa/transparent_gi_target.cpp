@@ -76,7 +76,7 @@ void requireCapturePinned(int w, int h)
             + std::to_string(h) + " 与采集尺寸 " + std::to_string(kTransparentGiWidth) + "x"
             + std::to_string(kTransparentGiHeight)
             + " 不符——区域坐标是按画幅解析算的，换尺寸 = 换靶；要同时改 runtime.lua 的 "
-              "headless_size / llm_shot.size、qa_scenes.py 的 TG_CAPTURE 与本常量");
+              "runtime.lua 的 headless_size、qa_scenes.py 的 TG_CAPTURE 与本常量");
 }
 
 }  // namespace
@@ -225,7 +225,7 @@ void requireTransparentGiCaptureSize(int cols, int rows, int manifestWidth,
             + " != manifest captureSize " + std::to_string(manifestWidth) + "x"
             + std::to_string(manifestHeight)
             + "——区域坐标是按 manifest 尺寸解析算的，换画幅要同时改 runtime.lua 的 "
-              "headless_size / llm_shot.size 与 qa_scenes.py 的 TG_CAPTURE");
+              "headless_size 与 qa_scenes.py 的 TG_CAPTURE");
     requireCapturePinned(cols, rows);
 }
 

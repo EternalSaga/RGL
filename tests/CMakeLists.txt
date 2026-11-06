@@ -134,6 +134,7 @@ set(RGL_TEST_SOURCES
     test_debug_rpc_decorate.cppm # 能力观测批 4：/decorate 探针分类（决策顺序 + 词表覆盖双向 = 变异④的常驻判据）+ 快照差异四半边 + 回包条件性
     test_frame_capture_miss.cppm # 帧捕获未命中分类：永久/可重试两半边各钉 + 边界逐格 + 闭式对账 + 默认预算双向（修「拼错附件名打死 /shot」）
     test_raw_image.cppm          # 原始回读容器（raw_image）：三种 bpp round-trip + 坏头五条反向 + 未知 tag 抛 + staging 偏移对齐/不重叠/边界 + 名单与 kAoName/kGBufferAttachments 绑定
+    test_asset_cache.cppm        # P2a 纹理解码 + P2b 环境重投影磁盘缓存（asset_cache）的**拒绝面**：纹理——键确定性 + size 参与 + 往返逐字节与头部逐字段（含 v2 的 payload 校验和）+ 截断/版本/头部自相矛盾/身份不符（= 碰撞面唯一机器判据）/magic/**payload 翻一字节与校验和被改坏（正反两半边）** 各配"被拒且**消失**" + 拒写自相矛盾解码 + 未命中不建文件（反向半边）+ 覆盖非追加且不留 .tmp；env——键含 faceSize + SH9+6 面往返逐字节（含校验和分块链式 = 整段扫的互验）+ 截断/版本/faceSize/重投影版本/身份/payload 翻转各配"被拒且消失" + 未命中不建文件
     test_aa_target.cppm          # 细线抗锯齿靶几何：数据自洽 / "确实细"载体判据（批 12.6 T4）
     test_gate_lint.cppm          # 门组合自检：申报表覆盖率对账 + variant 交叉校验 + committed 金标准校验
                                  # （🔴 门数不在这里抄——真相源 = `kGateRules` / `kGateBlocks`，抄一次漂一次）

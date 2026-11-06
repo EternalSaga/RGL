@@ -29,6 +29,23 @@ namespace RGL::imgqa {
 /// （不插 = 抛）。两种形态都存在，所以两条分支都必需。
 bool hasLuaKeyLine(const std::string& text, const std::string& key);
 
+/**
+ * 文本里**有没有**一个**顶层**的 `key =` 键（与 `overrideTopLevelValue` / `topLevelValueOf`
+ * **同一套**定位判据 = `findKeyHits` 的顶层口径）。
+ *
+ * 为什么要有它而不是复用 `hasLuaKeyLine`：那枚是「行首第一个 token 就是 key」的行口径，
+ * 与覆写器的「顶层 + 键名不得是更长标识符的前缀」不是同一个判据。调用侧拿它决定
+ * 「原地替换」还是「追加到表尾」时，两条路必须问同一个问题——否则会出现
+ * 「在场性判据说有、覆写器说命中 0 处 ⟹ 抛」或反过来「判据说没有 ⟹ 追加出重复键」。
+ * 先例 = `applyCameraLua` 的 frame_yaw 两条分支都必需。
+ */
+bool hasTopLevelKey(const std::string& text, const std::string& key);
+
+/// 把 `key = value` **追加到 return 表末尾**（最后一个 `}` 之前）。键已存在 = 抛（位置是语义：
+/// Lua 同名键后者赢，表尾追加才生效；两份同名键 = 让文档顺序决定生效哪份）。
+void appendTopLevelKey(std::string& text, const std::string& file, const std::string& key,
+    const std::string& value);
+
 /// 替换 lua 里第一条以 `key` 开头的未注释行的整行值（行尾注释一并丢掉）。找不到 = 抛。
 void subLuaLine(std::string& text, const std::string& key, const std::string& value,
     const std::string& where);

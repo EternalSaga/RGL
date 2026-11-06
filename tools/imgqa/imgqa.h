@@ -62,8 +62,8 @@ const std::string& projectRoot();
 
 /// 引擎的运行目录 = `build/rgl`（rgl 二进制、generated_shaders/、screenshots/、imgqa_run.log
 /// 都以它为基准；引擎子进程 chdir 到这里，见 engine.cpp 的 execEngineChild）。
-/// 实现一直在 `engine.cpp`，声明补在这里是因为 `blend_lit.cpp` 要按同一条基准拼
-/// llm_shot.file 的绝对路径——自己再拼一遍 `projectRoot() + "/build/rgl"` 就是第二份真相，
+/// 实现一直在 `engine.cpp`，声明补在这里是因为 `blend_lit.cpp` 要按同一条基准拼**出图路径**的
+/// 绝对路径——自己再拼一遍 `projectRoot() + "/build/rgl"` 就是第二份真相，
 /// 而运行期可搬运（RGL_ROOT 覆盖）那条性质会跟着丢。
 std::string buildRglDir();
 
@@ -101,7 +101,7 @@ struct Vec3 {
 // deferred 的着色输入过两张 8bit 通道（gbuffer_contract.cppm：albedo = rgba8_srgb、
 // metalrough = rgba8_unorm .r=metal .g=rough），最终像素闭式必须吃**往返后**的值；
 // 法线 rg16_snorm 在探针场景（轴对齐 N）往返精确无损，不建模。
-// 期望**存储字节**（gbuffer 附件锚用，dump_gbuf 直出 = 原字节无 gamma）：
+// 期望**存储字节**（gbuffer 附件锚用，gbuf 直读出图 = 原字节无 gamma）：
 //   albedo 字节 = encode8Srgb(a)；metal/rough 字节 = round(v·255)。
 
 /// 硬件 sRGB store 的落盘字节：round(srgbEncode(v)·255)。
@@ -159,9 +159,9 @@ struct ProfileOpts {
     ///   原 `skybox` 字段已随刀②.2 删除，deferred 的天穹总闸 = envIntensity）。
     ///
     /// **例外**（`overridePicking` / `overrideEnvIntensity` / `overrideAoStrength` /
-    /// `overrideShadowRoute` / `overrideLlmShot`）：这几件事不是"工具再抄一份真相"，而是
+    /// `overrideShadowRoute` / `overrideShot`）：这几件事不是"工具再抄一份真相"，而是
     /// **A/B 实验本身**（关 IBL / 关 AO / 换软影档）与**测量所需的观测通道或采集形态**
-    /// （object_id 附件要 picking / 钉死帧号要 llm 截图）。默认所有门全关 = 一个键都不多写
+    /// （object_id 附件要 picking / 一次性截图要 RPC 形态与出图尺寸）。默认所有门全关 = 一个键都不多写
     /// = 现有判据逐位不变；开了门才覆写，且覆写失败（键不存在）一律抛，**拒绝在旧值上下判据**。
     bool overridePicking = false;       ///< true = 把 `diagnostics.picking` 写成 `picking`
     bool overrideEnvIntensity = false;  ///< true = 把 `scene.lua` 的 `env.intensity` 写成 `envIntensity`
@@ -184,21 +184,24 @@ struct ProfileOpts {
     /// 门开而 mode 是 none/csm 时给 ≥0 的值 = 抛（太阳角在两档下根本不进 shader，
     /// 写进去是"配置里写了、什么都没发生"）。
     double shadowRouteSunDegrees = -1.0;
-    /// **第 5 个例外**（批 N6d `shadow-softness`）：true = 一次性截图形态——`runtime.lua` 的
-    /// `llm_debug` ← true、`llm_shot.{file,size,delay_frames}` ← 给定值，并把 `diagnostics.rpc`
-    /// ← false（引擎既有约定：llm 截图在跑时 `/shot` 返 409，两种采集形态互斥）。
+    /// **第 5 个例外**（批 N6d `shadow-softness`）：true = 一次性截图形态。本门只做两件
+    /// **创建期**的事：`runtime.lua` 的
+    /// `headless_size` ← `size`（截图尺寸 = 交换链 extent，只能靠重启换档），以及把 profile
+    /// 铺成 RPC 形态（`diagnostics.rpc` / `rpc_port`，见 `ensureRpcProfileForm`）。
     ///
-    /// 为什么必须有这根线而不是走 RPC `Engine`：**帧号**。交付场景 `spin` 在转，同配置第 8 帧
-    /// 与第 12 帧的影覆盖差 0.12pp（§4.1）⟹ 帧号是量具的一部分。RPC 的 `/shot` 落在哪一帧
-    /// 取决于 HTTP 往返与帧首钩子的先后（= 墙钟）——单张没有锚，先等帧号再发也只有
-    /// "大约第 N 帧"；而 `llm_shot.delay_frames` 是引擎在**第 N 帧渲染完成后**截图 = 精确
-    /// 钉死，同配置两跑逐位相同（evssm_plan §6.1 的确定性实测就是这条形态）。
-    /// ⚠ 债-89 后的口径：「帧号钉不死」只对**单张 `/shot`** 成立——连拍形态已有 RPC 侧锚
-    /// （`/shotburst` 的 `start_frame`，见 `Engine::shotBurstAt`，同配置两跑逐帧相同）。
-    /// 本形态仍然必要：它不依赖 RPC 门、拍完引擎自退，单张精确钉帧仍只有它。
-    bool overrideLlmShot = false;
-    std::string llmShotFile;       ///< `llm_shot.file`（相对引擎 CWD build/rgl；门开时必填）
-    int llmShotDelayFrames = 8;    ///< `llm_shot.delay_frames`（消费方写死，别用默认值——理由见上）
+    /// 🔴 **出图名与帧号不在本门里**（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）：它们曾是
+    /// 配置键（出图名与 `delay_frames`），现在是 `POST /shot` 的**请求字段**——写进 lua 就是
+    /// 「配置里写了、没人读」的空开关。调用侧把它们交给 `runEngineOnce` 的 `ShotOnce`。
+    ///
+    /// 帧号口径（本轮换轨，与旧读数对照时记住这一条）：旧配置路 = 引擎在第 N 帧渲染完成后自截
+    /// = 精确第 N 帧；新路 = `advanceFrames(N)` + `/shot` = **第 ≥N 的下一帧**。本门全部消费方的
+    /// 靶都是静态的（`spin = false` + `aa = off`，逐条写在各仪器头注里）⟹ 两口径逐位相同，
+    /// 已由三条逐位锚证明（blend-sort / shadow-cutout / blend-lit 的 PNG SHA256 迁移前后一致）。
+    /// ⚠ 哪天某台仪器的靶变成动态的，单张 `/shot` 就钉不死帧号——那时走 `shotBurstAt`
+    /// （绝对帧锚，债-89），**不要**把本门改回配置驱动。
+    bool overrideShot = false;
+    std::string shotFile;   ///< 出图名（相对引擎 CWD build/rgl；门开时必填，交给 `ShotOnce` 用）
+    int shotFrame = 8;      ///< 采集帧号（消费方写死，别用默认值——帧号是量具的一部分，理由见上）
     std::string deliveryConfigDir;
     /// **第 6 个例外**（`shadow-cascade-seam`，债-110）：true = 覆写交付配置 `runtime.lua`
     /// 的 `meshlet.shadow_lod`（★18 远级簇 LOD 的 uniform 选级 D）成 `shadowLodValue`。
@@ -457,9 +460,19 @@ struct GtDirectBundle {
     bool directGtInstalled = false;
 };
 
+/**
+ * 本工具驱动引擎用的 RPC 端口（唯一出处）。
+ *
+ * 为什么是固定口而不是每次挑空闲口：imgqa 有**单实例纪律**（`Engine` 构造先 `pgrep -x rgl`
+ * 拒跑残留），固定口的失效方向是响——撞口时引擎只 warn 着降级关 RPC，客户端当场报
+ * 「RPC 端口 8788 未就绪」并附日志尾部，而不是静默换个口继续跑。
+ * （`tools/smoke.py` 相反，它每次挑临时空闲口：它没有单实例纪律，且要能与常驻实例并存。）
+ */
+inline constexpr int kImgqaRpcPort = 8788;
+
 class Engine {
 public:
-    explicit Engine(std::string profileDir, int port = 8788);
+    explicit Engine(std::string profileDir, int port = kImgqaRpcPort);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
@@ -552,10 +565,17 @@ public:
      */
     [[nodiscard]] std::string stateRaw();
 
-    /// 拍一张。attachment=nullptr = 后缓冲；否则具名附件（"object_id"）。返回 PNG 绝对路径。
-    /// gbuf ≥ 0 = 诊断直读 G-buffer 契约通道（kGBufferAttachments 下标，dump_gbuf 同路，
-    /// 线性原字节无 gamma）；与 attachment 互斥（服务端 400）。写盘名由引擎定
-    /// （screenshots/gbuffer_N.png），**响应回的是真实路径**，调用侧别自己拼。
+    /// 拍一张到**指定路径**（`POST /shot {"file": …}`）。`file` 相对引擎 CWD = `build/rgl`
+    /// （子进程 chdir 到那里，见 engine.cpp 的 execEngineChild）——传绝对路径引擎也吃，但调用侧
+    /// 一律传相对，出图名才与 `screenshots/` 的既有口径同一条基准。
+    /// attachment=nullptr = 后缓冲；否则具名附件（"object_id"）。返回 PNG 绝对路径。
+    /// gbuf ≥ 0 = 诊断直读 G-buffer 契约通道（kGBufferAttachments 下标，线性原字节无 gamma）；
+    /// 与 attachment 互斥（服务端 400）。⚠ gbuf 通道的写盘名由引擎定，`file` 会被忽略——
+    /// **响应回的是真实路径**，调用侧别自己拼。
+    [[nodiscard]] std::string shotTo(const std::string& file, const char* attachment = nullptr,
+        int gbuf = -1);
+
+    /// 拍一张，出图名 = `screenshots/imgqa_<tag>.png`（`shotTo` 的命名糖，HTTP 逻辑只有一份）。
     [[nodiscard]] std::string shot(const std::string& tag, const char* attachment = nullptr,
         int gbuf = -1);
 
@@ -680,7 +700,7 @@ struct Frame {
 
 /// object_id PNG → id 图。**编码 = R=id[7:0] G=[15:8] B=[23:16]（小端 24bit）**，
 /// OpenCV 通道是 BGR 序：id = ch[2] | ch[1]<<8 | ch[0]<<16。id 是**编码不是颜色**——
-/// 既不过 gamma 也不 clamp，绝不与颜色图共用解码（llm_debug_impl.cppm convR32Uint）。
+/// 既不过 gamma 也不 clamp，绝不与颜色图共用解码（capture_sink_impl.cppm convR32Uint）。
 [[nodiscard]] cv::Mat decodeObjectId(const cv::Mat& bgr);
 
 /// 填 lin/luma（sRGB LUT + 709 权重）。
@@ -691,12 +711,34 @@ void prepareLinear(Frame& f);
 [[nodiscard]] Frame captureFrame(Engine& eng, const Engine::Camera& cam,
     const std::string& tag);
 
-/// 一次性跑引擎到自然退出（llm_debug 截图模式专用：qa/configs/analytic 那套配置
-/// llm_debug=true + rpc=false，与 Engine 的 RPC 形态互斥——llm 截图在跑时 /shot 会
-/// 409，是引擎既有约定，工具迁就配置而不是反过来）。单实例纪律同 Engine；
-/// 起跑前先过 SPV 新鲜度守卫（同 Engine，批 12.3d-D2）。
-/// 非零退出抛异常并附日志路径（对着超时猜死因是排查时间的黑洞）。
-void runEngineOnce(const std::string& configDir, int timeoutSec = 180);
+/**
+ * 一次性采集的**请求字段**（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）。
+ *
+ * 这三样从前住在 runtime.lua 的截图段里（出图名 / 尺寸 / 帧号），现在出图名与帧号是
+ * `POST /shot` 的请求字段、尺寸是创建期量（`headless_size`，由 `applyShotGate` 写）。
+ * 留在配置里的只有尺寸——那是唯一改不了的东西，其余都是采集参数，写进 lua 就变成
+ * 「配置里写了、没人读」的空开关。
+ */
+struct ShotOnce {
+    std::string file;    ///< 出图路径，**相对引擎 CWD = build/rgl**（与既有工具的口径一致）
+    int32_t frame = 8;   ///< 采集帧号：先推进到第 ≥N 帧再出图（口径见 `ProfileOpts::shotFrame`）
+    int gbuf = -1;       ///< ≥ 0 = 直读 G-buffer 契约通道（`/shot {"gbuf"}`），此时 file 由引擎定
+};
+
+/**
+ * 起一次引擎、推进到第 `shot.frame` 帧、`POST /shot` 出图、`/quit` 干净退出。
+ *
+ * 本函数**先把 profile 目录铺成 RPC 形态**再驱动（profile 是工具复制或生成的副本，可以改）：
+ * `ensureRpcProfileForm` 把 `diagnostics.rpc`/`rpc_port` 写成 true/8788（**键不在就追加到
+ * return 表末尾**——Lua 后写的键赢，追加在表前面会被先写的同名键盖掉 = 静默不生效）。
+ * 单实例纪律与 SPV 新鲜度守卫都在 `Engine` 构造里（本函数就是它的薄封装），出图失败由
+ * `Engine::shotTo` 抛（非 200 / 回包路径不存在）。
+ *
+ * ⚠ 调用侧「跑之前先删目标 PNG」的纪律**不在这条线里**，也不该在：那是"引擎写、工具读"的
+ * 文件交接共有的失效（旧图留在原地 = 本轮一帧没截出来也照样读图成功 = 拿上一轮的图发绿）。
+ * @param timeoutSec 推进到目标帧的预算（帧计数不推进 = 引擎卡死，抛而不是静默少热身）
+ */
+void runEngineOnce(const std::string& configDir, const ShotOnce& shot, int timeoutSec = 180);
 
 struct ManifestPiece {
     std::string name;
@@ -978,7 +1020,8 @@ int cmdShadowSwimFlat();
 int cmdShadowSwimWall();
 /// 闭式解探针（12.3b 接替 analytic_ref.py --probe；2026-10-18 重立到 deferred 双锚）：
 /// 消费 qa/configs/analytic 冻结配置（六门逐项关掉写在注释里），**RPC 模式单启动三拍**
-/// （后缓冲 + gbuf 通道 0/3；副本只改回读管线键 rpc/llm_debug，渲染门一个不碰），
+/// （后缓冲 + gbuf 通道 0/3；副本只由 `ensureRpcProfileForm` 打开回读管线键 rpc/rpc_port，
+/// 渲染门一个不碰），
 /// 出三条判据：gbuffer_albedo 编码锚、gbuffer_metalrough 编码锚、最终像素闭式锚。
 /// @param l 指向光源方向（不是 scene.lua 的 direction）。
 int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double roughness,
@@ -1607,7 +1650,7 @@ int cmdGiAbScore();
  *  · `diffstruct-dark-anchor` —— 仅 expectDark 时求值：Δ<0 计数 > 0（SSR 开/关档对用；
  *    参数臂对不给该旗标 = 纯报告，因为参数扰动本来可以只变亮）
  *
- * @param gbufPath dump_gbuf=3 的 metalrough 出图（.g = UNORM8 roughness）；空 = 不做域交叉
+ * @param gbufPath gbuf 直读出图（`just shot --gbuf 3`，.g = UNORM8 roughness）；空 = 不做域交叉
  * @param gate     干/湿 roughness 门控（g/255 口径），过门控 = `0 < rough < gate`（g=0 天空除外）
  * @param minDelta 差分集合门槛 |Δ| > 此值（默认 1e-6 与「字节有任何不同」逐位等量，理由 → 头注释）
  */

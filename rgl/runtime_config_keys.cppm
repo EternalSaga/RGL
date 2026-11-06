@@ -17,7 +17,7 @@ export module runtime_config:keys;
  *
  * 类型面因此自成一族：进出全是 `std::string_view` / `RuntimeKeyTrace` / `sol::table`，
  * **没有一处**写 `RuntimeConfig` 的字段。而留在 `:impl` 的装配函数（applyRenderScale /
- * readFsrBlock / readSsrBlock / readWetBlock / readCoordinateBlock / parseLlm / readUiFont）
+ * readFsrBlock / readSsrBlock / readWetBlock / readCoordinateBlock / readUiFont）
  * 恰好相反：它们的存在理由就是"键 → 字段"，一条键名判据都不写。
  *
  * 消费方也不同：键表同时被**测试**当真相源读（`runtimeConfigKnownKeys()` 与解析器读过的
@@ -55,9 +55,9 @@ namespace {
  * 键表 = 「解析器认识哪些键」的单一真相源（diagnostics 的 kGateEcho 同角色，债-11）：
  * ① 未知键 lint 的判据表；② tests 里「读过的键集合 == 键表键集合」双向覆盖率断言的输入。
  * 嵌套块字段用 `表名.字段`；数组形字段（headless_size/win_size 的 [1][2]）无键名只记
- * 表名；llm_debug 有布尔/表两形态（表内字段与 llm_shot 同名）只记一个键——债-129 第三刀
- * 起未知键 lint 对**本表声明了 `块.` 点分前缀**的块下钻一层（fsr/ssr/wet/meshlet/llm_shot），
- * llm_debug 的表形态因键表没有 `llm_debug.` 声明 ⟹ 仍在射程外（diagnostics 同边界）。
+ * 表名；债-129 第三刀起未知键 lint 对**本表声明了 `块.` 点分前缀**的块下钻一层
+ * （fsr/ssr/wet/meshlet/rtgi）。⟹ 表形态块必须同时记「表名一条 + `表.子键` 各一条」——
+ * 只记表名 ⟹ 该块子键全在射程外（diagnostics 的回显表同边界）。
  * ⚠ **原生数组**（尺寸自动推导）不是 `std::array<T, N>`——shadow_config_impl 同款教训。
  */
 constexpr std::string_view kRuntimeKeys[]{
@@ -126,8 +126,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	// = 四枚截图锚逐位不变；未知值 = 解析期硬失败；"rtao" **蕴含** rtgi.enabled（判点在装配层）。
 	// 全文 → `AoMode` / `RuntimeConfig::aoMode`。
 	"ao.mode",
-	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（llm_debug 先例：表形态块的键 =
-	// 表名一条 + `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
+	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（表形态块的键 = 表名一条 +
+	// `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。
 	"rtgi.grid",
 	"rtgi.grid.aabb_min",
@@ -138,10 +138,6 @@ constexpr std::string_view kRuntimeKeys[]{
 	"present_mode",
 	"ui_font",
 	"ui_font_size",
-	"llm_debug",
-	"llm_shot.delay_frames",
-	"llm_shot.file",
-	"llm_shot.size",
 };
 
 /**
@@ -185,7 +181,7 @@ bool isKnownRuntimeKey(std::string_view key) {
  * 一层子键采集（collectPresentKeys 的循环体，拆出守认知复杂度红线）：字符串子键记
  * `块.子键`；若该子键**自身是表**且键表声明了 `块.子键.` 前缀（= 它也是固定字段块，
  * 刀 5 的 `rtgi.grid` 是第一个孙子级块）→ 再钻一层记 `块.子键.孙键`。深度上限 2；
- * 数字子键（headless_size/llm_shot.size 的 [1][2]）不是字符串 ⟹ 天然不贡献。
+ * 数字子键（headless_size/win_size 的 [1][2]）不是字符串 ⟹ 天然不贡献。
  * @param block 已带点分前缀的块名（顶层 = 裸名，二层 = `父.子`）
  * @param sub 本层表
  * @param depth 剩余可钻深度（顶层调用 = 2）

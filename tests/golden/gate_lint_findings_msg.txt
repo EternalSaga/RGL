@@ -125,11 +125,6 @@ cull_replay	cull_replay 非 gpu_sync：opaque 段由 CPU 剔除驱动，dgc_stat
 ### imgui/headless
 imgui	imgui 在 headless 下天然 no-op（无窗无输入，UI 段零调用）
 ### imgui/window
-### gbuf/nollm
-dump_gbuf	dump_gbuf 需 runtime.lua llm_debug 开且图为 deferred（G-buffer 通道只在 deferred 截图路径存在）
-### gbuf/llm-no-light
-dump_gbuf	dump_gbuf 需 runtime.lua llm_debug 开且图为 deferred（G-buffer 通道只在 deferred 截图路径存在）
-### gbuf/ok
 ### rt/factory
 ### rt/off-redline
 ### rt/off-lod5

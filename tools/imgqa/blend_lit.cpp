@@ -68,6 +68,7 @@
 #include "imgqa.h"
 #include "blend_lit_metric.h"
 #include "engine_lua_edit.h"
+#include "engine_profile_gates.h"  // ensureRpcProfileForm
 
 #include <nlohmann/json.hpp>
 
@@ -96,10 +97,18 @@ constexpr const char* kConfigDir = "qa/configs/blend_lit";
 constexpr const char* kProfileDir = "build/rgl/imgqa_blend_lit_profile";
 /// 冻结目录里 rpc=true 用的端口（diagnostics.lua 的 rpc_port；缺省也是这个值，
 /// 写出来是为了「读出口在哪个端口」是冻结的事实而不是回落的默认）。
-constexpr int kRpcPort = 8788;
-/// 轮询预算。引擎 exit 前 RPC 一直可连，读到进程消失为止；60s 与 `Engine` 的 RPC 就绪
-/// 预算同值，超了就是引擎卡死（那时 PNG 也不会有，下面的读图会替它出声）。
-constexpr auto kPollBudget = std::chrono::seconds(60);
+constexpr int kRpcPort = kImgqaRpcPort;
+/// 采集帧号（原冻结配置里截图段的 `delay_frames = 2000`，量具的一部分，不是采集细节）。
+/// **为什么这里是 2000 而 blend_sort 是 8**：本靶除出图外还要读一路 `GET /state`
+/// （transparentDraws），而读数必须落在「装配完成、第 1 帧的空表已过」之后。旧配置路的可用窗口
+/// 宽度 ≈ delay_frames / 帧率（本机 headless 稳态约 2500 fps ⟹ 8 帧只给约 20 ms，够但没余量）；
+/// RPC 路不再受这个窗口约束（进程由 `/quit` 收，不自己退），但**帧号沿用 2000** 是为了逐位锚
+/// 不必重立：靶静态（spin=false + aa=off）⟹ 第 8 帧与第 2000 帧同一张图。
+constexpr uint32_t kBlendLitShotFrame = 2000;
+/// 每次采集前读多少回 `/state`。`GET /state` 只在**帧边界**被 drain ⟹ 相邻两次回包必然来自
+/// 不同帧，`summarizeReads` 那条「同一次运行内条数必须唯一」的守卫因此仍然有效（它防的是
+/// 「条数不是事实而是采样」，不是靠墙钟采样密度撑着的）。
+constexpr int kStateReads = 16;
 
 std::string readFileText(const fs::path& p)
 {
@@ -115,7 +124,7 @@ void writeFileText(const fs::path& p, const std::string& text)
     out << text;
 }
 
-/// llm_shot.file → 绝对路径。基准 = **build/rgl**（引擎子进程 chdir 到那里，见 engine.cpp 的
+/// `/shot` 的相对出图名 → 绝对路径。基准 = **build/rgl**（引擎子进程 chdir 到那里，见 engine.cpp 的
 /// execEngineChild），不是 profile 目录——拼错就"引擎出了图而工具说没出图"。
 std::string pngAbsPath(const std::string& shotFile)
 {
@@ -127,7 +136,7 @@ std::string pngAbsPath(const std::string& shotFile)
 struct BlendLitArm {
     std::string stem;      ///< "blend_lit" / "blend_lit_opaque"
     std::string modelFile; ///< scene.lua 里要写成的 entities[].file
-    std::string shotFile;  ///< 副本里 llm_shot.file
+    std::string shotFile;  ///< `POST /shot` 的 file 字段（相对引擎 CWD build/rgl）
     BlendLitGeometry geom;
     int expectDraws = 0;   ///< manifest 声明的透明段条数（BLEND 臂 3 / OPAQUE 臂 0）
     std::string armTag;    ///< manifest 的 blendLit.arm（"blend" / "opaque"）
@@ -278,7 +287,7 @@ void requireCameraAgreement(const BlendLitGeometry& g)
               "BLEND_LIT_CAM");
 }
 
-// ── 采集形态：整目录复制 + 改写 entities[].file 与 llm_shot.file ──────────────────
+// ── 采集形态：整目录复制 + 改写 entities[].file（出图名走 `/shot` 请求字段）────────
 
 /// 把冻结目录整份复制到 build/rgl 下，只改副本的两枚键（**不碰仓库里的冻结目录**）。
 /// 改不到键**必须抛**：没改到也照跑 = 两臂跑的是同一份场景，然后对着两张一样的图报
@@ -321,14 +330,14 @@ std::string stageProfile(const BlendLitArm& arm)
         throw std::runtime_error("改写后的 scene.lua 花括号不配对——entities 那一行是表字面量，"
             "值后面还跟着 ` }`，任何按整行重写值的做法都会把它吃掉");
 
-    const fs::path runtime = dst / "runtime.lua";
-    std::string rt = readFileText(runtime);
-    replaceValueInBlock(rt, "runtime.lua", "llm_shot", "file", "\"" + arm.shotFile + "\"");
-    writeFileText(runtime, rt);
+    // 出图名**不进配置**（截图通路收敛 刀 2）：它是 `POST /shot` 的请求字段，见 runArm。
+    // 冻结目录本来就有 rpc=true，这里仍走 ensureRpcProfileForm：它同时补齐 `rpc_port`
+    // （冻结目录没写这枚键，靠引擎默认值），让「读出口在哪个端口」成为副本里写出来的事实。
+    ensureRpcProfileForm(dst.string(), kRpcPort);
     return dst.string();
 }
 
-// ── 跑一臂：轮询 /state → 等退出 → 读图 ──────────────────────────────────────────
+// ── 跑一臂：热身 → 读若干回 /state → `/shot` 出图 → `/quit` ──────────────────────
 
 struct ArmRun {
     cv::Mat bgr;
@@ -362,12 +371,12 @@ int countErrorLines(const fs::path& logPath)
  * 两条规则，都不是可有可无的：
  *  · 帧号 ≥ `kBlendLitMinFrame` 的读数里若出现两个不同的条数 ⟹ 场景不是静态的（spin / aa
  *    被人改了），此时"条数"不是一个事实而是一个采样，任何判定都没意义 ⟹ **抛**，不挑一个数用。
- *  · 取**最大帧号**那次读数的条数 = 离 llm_shot 那一帧最近的读数，与像素是同一帧的账。
+ *  · 取**最大帧号**那次读数的条数 = 离出图那一帧最近的读数，与像素是同一帧的账。
  */
 void summarizeReads(ArmRun& run)
 {
     if (run.reads.empty()) {
-        std::printf("  ⚠ 一次 /state 都没读到（RPC 绑端口晚于进程退出？见 runtime.lua 的 delay_frames 注）\n");
+        std::printf("  ⚠ 一次 /state 都没读到（RPC 没起来？diagnostics.rpc 被改掉了？端口被占 bind 失败？）\n");
         return;
     }
     run.maxFrame = std::ranges::max_element(run.reads, {},
@@ -390,43 +399,44 @@ void summarizeReads(ArmRun& run)
 }
 
 /**
- * 跑一臂并采读数。
+ * 跑一臂并采读数：**同一次进程**里既出图又出条数。
  *
- * 🔴 **跑之前先删掉目标 PNG**：`llm_debug` 截图是「引擎写、工具读」的文件交接，而
- * `Engine` 的析构只看退出码。上一轮的旧图留在原地时，本轮引擎即使一帧都没截出来，读图
- * 这一步也照样成功——判据会拿着**上一轮的图**给这一轮发绿。删掉它，「没出图」才是真话。
+ * 🔴 **跑之前先删掉目标 PNG**：出图是「引擎写、工具读」的文件交接，而 `Engine::shotTo` 只保证
+ * 本次请求的那张落盘。上一轮的旧图留在原地时，本轮即使一张都没截出来，读图这一步也照样成功
+ * ——判据会拿着**上一轮的图**给这一轮发绿。删掉它，「没出图」才是真话。
  *
- * 轮询的退出条件是 `stateRaw()` 抛（连接失败 = 进程已退，RPC 在 llm_shot 那帧之后立刻关）。
+ * 采集时序（截图通路收敛 刀 2 之后只有一条通路）：`Engine` 构造 = 起进程 + 等 RPC 就绪 →
+ * `advanceFrames(kBlendLitShotFrame)` 热身到量具钉死的帧号附近 → 读 `kStateReads` 回 `/state`
+ * 拿 transparentDraws → `POST /shot {"file": …}` 出图 → 析构发 `/quit` 干净退出。
+ * 旧形态是「引擎在第 2000 帧自截后自己退，工具轮询到连接断为止」——那条路把「进程什么时候没」
+ * 当成采集完成的信号；RPC 路里出图与读数都是**显式请求**，不再依赖墙钟与退出竞态。
  * 解析失败**不**吞掉：那是响应形状坏了，必须当场出声（同 engine.cpp 的 requireJsonObject
  * 那条理由——指错人的异常比异常本身贵）。
  */
-ArmRun runArm(const std::string& profile, const std::string& pngPath)
+ArmRun runArm(const std::string& profile, const std::string& pngPath,
+    const std::string& shotFile)
 {
     std::error_code ec;
     fs::remove(pngPath, ec);
     ArmRun run;
     {
-        Engine eng(profile, kRpcPort);  // 不是 const：stateRaw() 要走连接（有内部状态）
-        const auto deadline = std::chrono::steady_clock::now() + kPollBudget;
-        while (std::chrono::steady_clock::now() < deadline) {
-            std::string body;
-            try {
-                body = eng.stateRaw();
-            } catch (const std::exception&) {
-                break;  // 连接层失败 = 引擎已经走了
-            }
-            const json j = json::parse(body);
+        Engine eng(profile, kRpcPort);  // 不是 const：stateRaw()/shotTo() 要走连接（有内部状态）
+        eng.advanceFrames(kBlendLitShotFrame);
+        for (int i = 0; i < kStateReads; ++i) {
+            const json j = json::parse(eng.stateRaw());
             const uint32_t frame = j.at("frame").get<uint32_t>();
             const int draws = j.at("render").at("transparentDraws").get<int>();
             run.reads.emplace_back(frame, draws);
-            std::this_thread::sleep_for(2ms);
         }
-    }  // 析构里 waitpid 收尸；此后读 PNG 才不可能读到写一半的文件
+        // 返回值（落盘绝对路径）刻意不接：`shotTo` 已验它存在，而下面读图读的就是自己传进去的
+        // `pngPath`（同一条 CWD 基准，见 pngAbsPath）。
+        static_cast<void>(eng.shotTo(shotFile));
+    }  // 析构里发 /quit 并 waitpid 收尸；此后读 PNG 才不可能读到写一半的文件
     summarizeReads(run);
     if (!fs::exists(pngPath))
         throw std::runtime_error("引擎跑完了但没有出图: " + pngPath
-            + "（runtime.lua 的 llm_debug / llm_shot 被改了吗？本命令跑之前已把该文件删掉，"
-              "所以这里不可能是上一轮的残留）");
+            + "（`POST /shot` 的 file 字段是 " + shotFile
+              + "；本命令跑之前已把该文件删掉，所以这里不可能是上一轮的残留）");
     run.bgr = readPngBgr(pngPath);
     run.errorLines = countErrorLines(fs::path(buildRglDir()) / "imgqa_run.log");
     return run;
@@ -556,14 +566,14 @@ int cmdBlendLit()
     std::printf("  四条拒跑自检通过（两臂同源 / 相机对账 / 背景板铺满 / footprint 互不重叠）\n");
 
     // ② 两臂各跑一次（同一次进程里既出图又出条数；副本目录，不动仓库里的冻结配置）。
-    //     PNG 的落点 = **CWD（build/rgl）相对 llm_shot.file**，不是 profile 目录相对——引擎
+    //     PNG 的落点 = **CWD（build/rgl）相对 `/shot` 的 file 字段**，不是 profile 目录相对——引擎
     //     子进程的 chdir 目标是 build/rgl（见 engine.cpp 的 execEngineChild），拼错就找不到图。
     const std::string profBlend = stageProfile(blend);
     std::printf("\n  跑 BLEND 臂（%s）\n", blend.modelFile.c_str());
-    const ArmRun rb = runArm(profBlend, pngAbsPath(blend.shotFile));
+    const ArmRun rb = runArm(profBlend, pngAbsPath(blend.shotFile), blend.shotFile);
     const std::string profOpaque = stageProfile(opaque);
     std::printf("  跑 OPAQUE 臂（%s）\n", opaque.modelFile.c_str());
-    const ArmRun ro = runArm(profOpaque, pngAbsPath(opaque.shotFile));
+    const ArmRun ro = runArm(profOpaque, pngAbsPath(opaque.shotFile), opaque.shotFile);
 
     // ③ 六条判据。画幅先对账：区域坐标是按 manifest 设计尺寸解析算的，尺寸不对时两条像素
     //    判据量到的是别的像素上 —— 那是「测量没有意义」，抛，不判红。
@@ -571,8 +581,8 @@ int cmdBlendLit()
         throw std::runtime_error("截图 " + std::to_string(rb.bgr.cols) + "x"
             + std::to_string(rb.bgr.rows) + " != manifest 设计尺寸 " + std::to_string(blend.geom.width)
             + "x" + std::to_string(blend.geom.height)
-            + "——区域坐标是按设计尺寸解析算的，换画幅要同时改 runtime.lua 的 headless_size / "
-              "llm_shot.size 与 qa_scenes.py 的 aspect");
+            + "——区域坐标是按设计尺寸解析算的，换画幅要同时改 runtime.lua 的 headless_size 与 "
+              "qa_scenes.py 的 aspect");
     const BlendLitArmDiff d = blendLitCompareArms(rb.bgr, ro.bgr, boxes);
 
     std::vector<Verdict> vs;

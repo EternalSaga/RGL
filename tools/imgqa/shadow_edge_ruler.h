@@ -25,7 +25,7 @@ namespace RGL::imgqa {
 /// 采集尺寸（= 靶 manifest 的 captureSize；不一致 = 抛，生成器的取景 assert 按它算）。
 inline constexpr int kEdgeWidth = 1600;
 inline constexpr int kEdgeHeight = 900;
-inline constexpr int kEdgeDelayFrames = 8;  ///< 截图帧号（与 seam/survival 同，llm_shot 钉帧）
+inline constexpr int kEdgeDelayFrames = 8;  ///< 截图帧号（与 seam/survival 同，RPC `/shot` 钉帧）
 
 /// 靶文件（tools/qa_scenes.py 生成；簇产物 = 同目录 <glb>.meshlets.bin，缺 = 抛）。
 inline constexpr const char* kEdgeGlbStem = "shadow_edge_rig";

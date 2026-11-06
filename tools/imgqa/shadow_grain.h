@@ -44,7 +44,7 @@ inline constexpr int kProbeHalf = 2; ///< litProbe 邻域半边长（px，必须
 inline constexpr const char* kGlbStem = "shadow_grain";
 inline constexpr int kWidth = 1280;    ///< 采集宽（必须 == manifest measure.captureSize[0]）
 inline constexpr int kHeight = 720;    ///< 采集高
-inline constexpr int kDelayFrames = 8; ///< 截图帧号（llm_shot.delay_frames）
+inline constexpr int kDelayFrames = 8; ///< 截图帧号（RPC `/shot` 的帧号字段）
 
 /// 臂序（= grainArms() 表序 = 采集数组下标；多处按索引读图的唯一真相源）。
 enum GrainArmIdx : std::size_t {

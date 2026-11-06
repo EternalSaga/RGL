@@ -19,7 +19,7 @@
 
 2. **深度间隙断裂带**（反射在遮挡轮廓处断裂/被啃的镜像签名 = 「差分消失带」）：
    `|Δ(p)| ≤ 1e-6（该像素 SSR 完全没作用）∧ 3×3 半径 3 的切比雪夫邻域内存在活跃像素
-   （|Δ| > gap-act，默认 0.02）`；给 `--gbuf`（dump_gbuf=3）时再限定 **0<rough<gate**
+   （|Δ| > gap-act，默认 0.02）`；给 `--gbuf`（gbuf 直读图）时再限定 **0<rough<gate**
    （门控域 = 本该反射的光滑面；不加会把湿→干材质过渡的正确零 Δ 也算成缝）。
    宽度 = 每个 gap 像素到**最近活跃像素**的欧氏距离（多源 BFS 精确距离变换）：
    dist>1.0 = 缝宽 ≥2px（单像素量化缝到 1.0 为止），dist>1.5 = ≥3px。
@@ -128,7 +128,7 @@ def gap_band(d: list[list[float]], w: int, h: int, act: float,
     """差分消失带（口径 → 模块 docstring 2）。距离 = 多源 BFS（4-连通步长 1 的精确网格距离
     与欧氏差 ≤0.41；判据线 1.0/1.5 在两种度量下语义一致：单像素缝两者都 ≤1.0）。
 
-    `rough`（dump_gbuf=3 的 g/255 网格）在场时 gap 像素额外要求 **0 < rough < gate**
+    `rough`（gbuf 直读图的 g/255 网格）在场时 gap 像素额外要求 **0 < rough < gate**
     （= 过门控的光滑面）：深度间隙伪影的受害面是「本该反射却没反射」的光滑像素，
     不加这个区域条件会把**门控域边界**（湿→干材质过渡，零 Δ 是正确行为）也算成缝。"""
     active = [[v > act for v in row] for row in d]
@@ -275,7 +275,7 @@ def edge_ring(d: list[list[float]], w: int, h: int, ring: int) -> dict:
 
 
 def rough_grid(path: Path) -> list[list[float]]:
-    """dump_gbuf=3 的 roughness 网格（.g 通道 / 255，与 diffstruct --gbuf 同口径）。"""
+    """gbuf 直读图（`just shot --gbuf 3`）的 roughness 网格（.g 通道 / 255，与 diffstruct --gbuf 同口径）。"""
     w, h, rows, ch = png_decode_rgb(path.read_bytes())
     return [[r[ch * x + 1] / 255.0 for x in range(w)] for r in rows]
 
@@ -383,7 +383,7 @@ def main() -> int:
     ap.add_argument("--gap-act", type=float, default=0.02,
                     help="断裂带的『邻域活跃』门槛（默认 0.02）")
     ap.add_argument("--ring", type=int, default=24, help="边缘环带宽度 px（默认 24 = kEdgeFadePx）")
-    ap.add_argument("--gbuf", help="dump_gbuf=3 的 metalrough PNG ⟹ gap 像素限定过门控域（0<rough<gate）")
+    ap.add_argument("--gbuf", help="gbuf 直读的 metalrough PNG（`just shot --gbuf 3`）⟹ gap 像素限定过门控域（0<rough<gate）")
     ap.add_argument("--gate", type=float, default=0.40, help="门控上界（g/255 口径，默认 0.40 同 diffstruct）")
     ap.add_argument("--json", action="store_true", help="输出 JSON（喂表格/台账）")
     ap.add_argument("--selftest", action="store_true", help="合成图阳性锚点（不需要输入图）")

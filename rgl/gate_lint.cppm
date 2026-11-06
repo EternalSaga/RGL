@@ -35,7 +35,6 @@ export enum class GateSeverity : uint8_t {
  */
 export struct GateEnv {
 	bool headless = false;                  ///< runtime.lua headless（输入探针/ imgui 的消费前提）
-	bool llmCapture = false;                ///< runtime.lua llm_debug（dump_gbuf 的消费方）
 	bool staticGraphicsIndirect = false;    ///< 设备能力（dgc_static 的门槛）
 	/** 设备能力：device fault 的 **masked 上报已启用**（= `VK_KHR_device_fault` +
 	 *  `deviceFaultReportMasked` + 本进程按 fault_poll 门请求过）。fault_poll 的生效前置，

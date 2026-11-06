@@ -9,7 +9,7 @@ module ecs:impl;
 
 import ecs;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :frame_input;  // 帧首外部状态入册分区（事件翻译 / resize / 配置热重载 / picking）
-import :frame_diag;  // 批 14.3：LlmCaptureFlow / FrameStatsTracker（帧循环诊断旁路，兄弟分区）
+import :frame_diag;  // 批 14.3：FrameStatsTracker（帧时间统计旁路，兄弟分区）
 import rlstd;
 import vkerror;
 import vk_swapchain;
@@ -18,7 +18,6 @@ import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
-import runtime_config;  // LlmDebugConfig（renderSystem 参数类型）
 import diagnostics;     // texel_canary 诊断单例（configs/diagnostics.lua）
 import input_probe;     // 脚本化输入探针（2026-09-28 输入链回归护栏，帧循环 tick）
 import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，docs/archive/phase9_plan.md）
@@ -515,22 +514,17 @@ std::optional<Error> drawFrameChecked(RGL::Renderer& renderer, entt::registry& r
 	return result.error();
 }
 
-// LlmCaptureFlow / FrameStatsTracker（帧循环诊断旁路）已拆至 ecs_frame_diag.cppm（批 14.3 文件长度红线；职责边界 = system 语义 vs 观测旁路）
+// FrameStatsTracker（帧时间统计旁路）已拆至 ecs_frame_diag.cppm（批 14.3 文件长度红线；职责边界 = system 语义 vs 观测旁路）
 
 }  // namespace
 
 /** 实现流水（语义/契约见接口声明）：构建显式 system 列表（camera→origin→animation→bounds→
  * projection→renderlist）→ 主循环：eventSystem → AppExit 判定 → dt clamp [0, 0.1s]
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
- * texel 金丝雀（帧 N 一次性，drawFrame 前）→ llm 捕获请求（drawFrame 前，
- * dump_gbuf 通道一并传入）→ drawFrame（失败 = 记录 lastError 退出循环）→
- * llm 捕获消费（真有产物时调 llmCapture 写 PNG + 置 AppExit，跳帧时请求保持
- * pending 重试）/ onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
+ * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）
+ * → onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
 std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
 	const RGL::AssetTable& assets,
-	const RGL::LlmDebugConfig* llm,
-	std::function<std::expected<std::string, Error>(RGL::Renderer&)>
-		llmCapture,
 	std::function<void(uint32_t)> onFrame) {
 	auto& swapchain = renderer.getSwapchainRef();
 	auto& resources = renderer.getResourcesRef();
@@ -538,7 +532,7 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	std::optional<Error> lastError;
 
 	RenderListState renderListState;
-	uint32_t frame = 0;  // 每帧无条件计数（onFrame DIAG 回调用；llmFrame 在捕获流内、仅 llm 启用时递增）
+	uint32_t frame = 0;  // 每帧无条件计数（onFrame DIAG 回调用；帧号从 0 起）
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -550,8 +544,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 
 	// 帧时间统计（状态与打印见 FrameStatsTracker；tick 挂在帧尾）
 	FrameStatsTracker stats{diagnostics().frameStats};
-	// llm 帧捕获节奏（请求/消费时序与状态见 LlmCaptureFlow）
-	LlmCaptureFlow capture{llm, llmCapture};
 
 	// system 顺序（数据流契约）：
 	//   camera（InputEvents→Camera，消费即清空）
@@ -651,8 +643,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// GPU fault masked 轮询（默认关；判据与"为什么在 drawFrame 前"→ faultPollTick 注释）
 		faultPollTick(renderer, faultPoll);
 
-		// llm 帧捕获：drawFrame 前请求 → drawFrame → 真产物才消费（时序契约见 LlmCaptureFlow）
-		capture.requestBeforeDraw(renderer);
 		{
 			auto z = zone("drawFrame");  // CPU 命令录制主段（vs 9.2 GPU 跨度对比）
 			if (auto drawError = drawFrameChecked(renderer, rg, logger, frame)) {
@@ -666,12 +656,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// systems 链之后这个前提仍成立：matrices 是 renderListSystem 写的、drawFrame 不改它。
 		// 门关 = ctx 不存在 = 零输出零分配；refit 关 = 一辈子一次（函数内部收）。
 		rtgiTlasReconcile(tlasReconcileFrames, frame, rg, logger);
-		{
-			auto z = zone("capture");  // llm 帧回读（真截图帧才有 GPU 同步等待）
-			if (auto captureError = capture.afterDraw(rg, renderer, logger)) {
-				lastError = std::move(captureError);
-			}
-		}
 		if (onFrame)
 			onFrame(frame);
 		++frame;

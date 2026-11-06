@@ -3,7 +3,7 @@
 --
 -- 差异 ③ 的理由：`imgqa readback` 由 RPC 驱动、无窗口可看，headless 是它的运行形态；
 -- proc_scene 那份是给人开窗看的（headless = false 是它存在的理由之一）。除这一处外
--- **一个键都不动**——尤其 `llm_debug = false`（本仪器不用 llm 截图模式，走 /readback），
+-- **一个键都不动**——采集走 `/readback`（RPC 端点，不是配置开关），
 -- 以及 TAA / FSR / RTGI 保持关（J4 的可重复性判据依赖无时域状态）。
 --
 -- 程序化场景的运行模式（RTGI 批 2）——本副本与 proc_scene 的差别只有 `headless`：
@@ -13,7 +13,7 @@
 -- 由 RPC 驱动、无窗口），而 proc_scene 那份是 false + 交互窗。不要照 proc_scene 的
 -- 注释把这里改回窗口模式——那会让 `Engine` 的 headless 前提当场不成立。
 --
--- `llm_debug = false` 与 proc_scene 同口径：本仪器走 `/readback`，不用 llm 一次性截图模式。
+-- 与 proc_scene 同口径：本仪器走 RPC `/readback`，配置里不留任何采集开关。
 return {
     -- 差异 ③：仪器由 RPC 驱动、无窗口（proc_scene 是 false）。headless_size 与 J1 的
     -- 尺寸三方对账（manifest / `/state` 的 renderWidth/Height / 容器头）同源。
@@ -61,10 +61,4 @@ return {
         },
     },
 
-    llm_debug = false,
-    llm_shot = {
-        file = "screenshots/proc_scene.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

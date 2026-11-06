@@ -109,7 +109,7 @@ consteval auto namesInScope() {
 /**
  * deferred 光照 pass 的 state 名（fullscreenPass 档里唯一带"图事实语义"的一个：
  * 「图里有没有 deferred 光照 pass」= 有没有 `drawLight` + 本名，见
- * render_graph::graphHasDeferredLight）。IZB / EVSSM / dump_gbuf 三类消费方判据
+ * render_graph::graphHasDeferredLight）。IZB / EVSSM / G-buffer 直读三类消费方判据
  * 都读它，故从字面量升为具名常量（比较侧用它，构造侧仍写字面量以便阅读）。
  */
 export inline constexpr std::string_view kDeferredLightState = "light";

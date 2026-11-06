@@ -55,8 +55,9 @@
 //
 // ── 为什么没有 flag ───────────────────────────────────────────────────────────
 // 场景、臂、帧号、阈值**都是量具的组成部分**：能调 = 能调绿（同 `shadow-softness`）。
-// 帧号走 `llm_shot.delay_frames` 而不是 RPC `/shot`：RPC 落在哪帧取决于 HTTP 往返与帧首
-// 钩子的先后 = 墙钟，而 delay_frames 是引擎在第 N 帧渲染完成后截图 = 钉死。
+// 帧号写死并经 RPC `/shot` 采集（截图通路收敛 刀 2）：落点 = 第 ≥N 的下一帧，而本靶静态
+// （合成 profile：spin 不写 = 关、aa 不写 = off）⟹ 逐位可重放。动态靶要钉死帧号走
+// `shotBurstAt`（绝对帧锚，债-89），别改回配置驱动。
 //
 // ── 跑起来该看到什么 ─────────────────────────────────────────────────────────
 // 三臂各一次引擎进程（串行，单实例纪律）；打印逐板 W（米）+ 下游缘 50% 位置（阳性锚点，
@@ -94,7 +95,7 @@ using nlohmann::json;
 // `shadow_kernel_metric.h`（口径层与仪器层共用，唯一出处）。
 constexpr int kWidth = 1280;              ///< 采集宽（与 manifest 机位的 aspect 配对）
 constexpr int kHeight = 720;              ///< 采集高
-constexpr int kDelayFrames = 8;           ///< 截图帧号（llm_shot.delay_frames）
+constexpr int kDelayFrames = 8;           ///< 截图帧号（RPC `/shot` 的帧号字段）
 constexpr double kUmbraFloorPct = 0.50;   ///< 判据 1 下限（占**全幅**百分比）
 constexpr double kFlatLo = 0.55;          ///< 判据 2 下界
 constexpr double kFlatHi = 1.80;          ///< 判据 2 上界
@@ -311,13 +312,13 @@ cv::Mat captureArm(const Arm& a, const LadderTarget& t, const std::string& profi
     o.cameraPosition = t.camera.position;
     o.cameraTarget = t.camera.target;
     o.cameraFov = t.camera.fovDegrees;
-    o.overrideLlmShot = true;
-    o.llmShotFile = "screenshots/imgqa_shadow_kernel_scale_" + std::string(a.name) + ".png";
-    o.llmShotDelayFrames = kDelayFrames;
+    o.overrideShot = true;
+    o.shotFile = "screenshots/imgqa_shadow_kernel_scale_" + std::string(a.name) + ".png";
+    o.shotFrame = kDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     requireShadowEcho(a);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + std::string(a.name) + " 没出图: " + png);
     return readPngBgr(png);
@@ -493,7 +494,7 @@ int cmdShadowKernelScale()
     const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_kernel_scale_profile";
     std::printf("shadow-kernel-scale —— CSM PCF 核宽**单位**护栏（靶 = penumbra_ladder）\n");
     std::printf("  缺陷本体 = shadow.slang ⑥ 把世界米/纹素的 texel 当图集 uv 偏移用，误差 = 4r\n");
-    std::printf("  帧号 = 第 %d 帧（llm_shot.delay_frames 写死）；采集 %dx%d\n", kDelayFrames,
+    std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集）；采集 %dx%d\n", kDelayFrames,
         kWidth, kHeight);
 
     const LadderTarget t = loadLadderTarget();  // 缺靶 = 抛（不 SKIP）

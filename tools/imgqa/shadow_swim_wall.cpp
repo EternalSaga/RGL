@@ -183,17 +183,17 @@ void captureWallArm(WallCamera& c, bool noneArm, int forceCascade, bool rebase,
     o.cameraPosition = c.cam.position;
     o.cameraTarget = c.cam.target;
     o.cameraFov = c.cam.fovDegrees;
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分
-    o.llmShotFile = std::string("screenshots/imgqa_shadow_swim_wall_") + c.name + "_" + what
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分
+    o.shotFile = std::string("screenshots/imgqa_shadow_swim_wall_") + c.name + "_" + what
         + (rebase ? "_on" : "_off")
         + (forceCascade >= 0 ? "_f" + std::to_string(forceCascade) : "")
         + (entityShift != 0.0 ? "_inj" : "") + ".png";
-    o.llmShotDelayFrames = kWallDelayFrames;
+    o.shotFrame = kWallDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireWallEcho(c.name + "/" + what, logText, noneArm, forceCascade, rebase);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.name + " 臂 " + what + " 没出图: " + png);
     cv::Mat img = readPngBgr(png);

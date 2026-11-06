@@ -43,7 +43,7 @@ std::vector<SubcommandSpec> readbackSpecs()
                 "缺 manifest / 任一 .bin 或 .png / manifest 缺字段 / attachments 名字或顺序不对 /"
                 " 尺寸不一致 / 引擎日志里没有 RPC 监听痕迹或出现 [error] / `/readback` 返回非 200。",
                 "**无 flag 是设计**（同 blend-lit / transparent-gi）：配置目录 / 输出目录 / 帧号 /"
-                " 阈值都是量具的组成部分，能调 = 能调绿。变异红线：把 `llm_debug_impl.cppm` 里某个"
+                " 阈值都是量具的组成部分，能调 = 能调绿。变异红线：把 `capture_sink_impl.cppm` 里某个"
                 "附件写 PNG 的捕获换成另一件（`cap` → `captures->front()`）→ J2 红、J1/J3/J4 绿。",
             },
             false,

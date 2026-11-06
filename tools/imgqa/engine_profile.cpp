@@ -400,13 +400,14 @@ void copyDeliveryConfig(const std::string& outDir, const ProfileOpts& o)
         throw std::runtime_error("交付配置目录里没有 .lua/.json: " + o.deliveryConfigDir);
 }
 
-/// 交付配置模式 · runtime.lua 域：headless / llm_debug / 可选尺寸覆写 / 升频与 aa 键。
+/// 交付配置模式 · runtime.lua 域：headless / 可选尺寸覆写 / 升频与 aa 键。
 /// 从 `makeProfile` 原样搬出，覆写顺序一字未动。
+/// ⚠ 这里**不**再改写一次性截图那两枚键（截图通路收敛，docs/截图通路收敛_plan.md 刀 2）：
+/// 出图名与帧号是 `POST /shot` 的请求字段，尺寸走 `applyShotGate` 的 `headless_size`。
 void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 {
     std::string rt = readFile(outDir + "/runtime.lua");
     replaceValue(rt, "runtime.lua", "headless", "true");
-    replaceValue(rt, "runtime.lua", "llm_debug", "false");  // RPC 形态与 llm 截图互斥
     // 尺寸覆写是**可选**的（默认关：现有判据全部钉 1280×720，隐式改尺寸 = 换口径）。
     // 表值必须走 replaceTableValue，理由见其注释（replaceValue 会截在花括号里的逗号；
     // 而参数**不含花括号**——含了就写出嵌套表，缺陷 B 的根因，函数内有形状自检）。
@@ -495,8 +496,14 @@ void writeSyntheticRenderGraphLua(const std::string& outDir)
         fs::copy_options::overwrite_existing);
 }
 
-/// 合成 profile 的 runtime.lua（**从零写**，不是覆写）：尺寸 / llm_shot 骨架 + 升频与 aa 键。
+/// 合成 profile 的 runtime.lua（**从零写**，不是覆写）：尺寸 / 窗口与呈现模式 + 升频与 aa 键。
 /// 嵌套形状适配（`temporal`/`jitter` 归进 `fsr = { … }`）只在这一侧需要，理由见函数内注释。
+///
+/// 🔴 这里**不写**一次性截图那几枚键（出图名 / 尺寸 / 帧号）：出图名与帧号是 `POST /shot` 的请求
+/// 字段，尺寸就是上面那行 `headless_size`（创建期量，`applyShotGate` 覆写它）。旧模板为此留过
+/// 一份「截图表必须自成一块、每键以 `,` 收尾」的排版地雷注释——键没了，地雷也一起没了，
+/// 但**别把它加回来**：那份注释记的实测失效（覆写把尾部 ` } }` 吃掉 ⟹ lua 语法错）现在由
+/// `requireLuaSyntax` 在生成期兜。
 void writeSyntheticRuntimeLua(const std::string& outDir, const ProfileOpts& o)
 {
     // 升频 / aa 键（批 14.5 引入，批 14.6 三态化）。合成路径的 runtime.lua 是**从零写的**、
@@ -521,36 +528,32 @@ void writeSyntheticRuntimeLua(const std::string& outDir, const ProfileOpts& o)
           "  win_size = { 800, 600 }, show_after = -1, present_mode = \"immediate\",\n"
           "  ui_font = \"\", ui_font_size = 18.0,\n"
           + fsrLua
-          // ⚠ `llm_shot` 必须**自成一块**、每个键以 `,` 收尾：`overrideValueInTable` 的表头按
-          // **顶层键**口径找（行首），值跨度按「到 `,` 或换行为止」算。旧写法把三个键与
-          // `llm_debug` 挤在同一行、`delay_frames = 8 } }` 收尾 ⟹ 门开时表头找不到（抛）、
-          // 值跨度吞掉尾部 ` } }`（实测把 runtime.lua 写坏成 lua 语法错）。lua 语义一字未变。
-          + "  llm_debug = false,\n"
-            "  llm_shot = {\n"
-            "    file = \"screenshots/unused.png\",\n"
-            "    size = { " + std::to_string(o.size[0]) + ", " + std::to_string(o.size[1])
-            + " },\n"
-              "    delay_frames = 8,\n"
-              "  },\n"
-              "}\n");
+          + "}\n");
 }
 
 /// 合成 profile 的 diagnostics.lua：先拿解析器源码校验键名，再整份写出。
+/// 🔴 诊断 lua 里**没有** G-buffer 直读键（截图通路收敛 §3：它随配置驱动自截一起删，
+/// 通道改走 `/shot {"gbuf": N}`）。`assertKeys` 只查 emitted ⊆ known，先删 emitted 安全。
 void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& o)
 {
     const std::set<std::string> diagKeys = {"no_vvl", "no_hdr", "no_present", "vtx_canary",
-        "texel_canary", "dump_gbuf", "style_dist", "tex_dist", "texture_force_size",
+        "texel_canary", "style_dist", "tex_dist", "texture_force_size",
         "texture_force_white", "texture_force_unorm", "profiler", "imgui", "config_reload",
         "shader_reload", "picking", "rpc", "rpc_port"};
     assertKeys("diagnostics.lua", diagKeys, knownRootKeys("rgl/diagnostics_impl.cppm"));
+    // 🔴 **一枚键一行、且键在行首**：`ensureRpcProfileForm` 的覆写与追加都走「顶层键」口径
+    // （`findKeyHits` 要求键是行首第一个 token）。旧排版把 picking/rpc/rpc_port 挤在同一行，
+    // 于是那枚口径找不到它们 ⟹ 追加出重复键（本轮实测：自检抛「顶层键 rpc 命中 0 处」）。
+    // 同一条教训在 `writeSyntheticRuntimeLua` 的旧注释里记过一次（截图表必须自成一块）。
     writeFile(outDir + "/diagnostics.lua",
         std::string(
-            "return { no_vvl = false, no_hdr = false, no_present = false, vtx_canary = false,\n"
-            "  texel_canary = -1, dump_gbuf = -1, style_dist = false, tex_dist = false,\n"
+            "return {\n"
+            "  no_vvl = false, no_hdr = false, no_present = false, vtx_canary = false,\n"
+            "  texel_canary = -1, style_dist = false, tex_dist = false,\n"
             "  texture_force_size = 0, texture_force_white = false, texture_force_unorm = false,\n"
             "  profiler = 0, imgui = false, config_reload = false, shader_reload = false,\n"
             "  picking = ")
-        + lb(o.picking) + ", rpc = true, rpc_port = 8788 }\n");
+        + lb(o.picking) + ",\n  rpc = true,\n  rpc_port = 8788,\n}\n");
 }
 
 /// 合成 profile 的 scene.lua：entities / material_styles / deferred_styles /
@@ -637,9 +640,9 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     checkFsrOpts(o);
     // 第 4 例外门（覆写**交付** shadow.lua 的软影轴）只在交付配置路径里有实现。放在最前面
     // 的理由：门开了却走合成路径 = **静默不生效** = 在出厂值上下判据，必须在生成期就拒。
-    // 第 5 例外门（llm 截图形态）**两条路径都有实现**——它只改 runtime.lua 的 llm_debug /
-    // llm_shot 与 diagnostics.lua 的 rpc，而合成路径写出的 runtime.lua 里这些键本来就在
-    // （`applyLlmShotGate` 逐键覆写 + 写后自检，键不在就抛），故不再要求 deliveryConfigDir。
+    // 第 5 例外门（一次性截图形态）**两条路径都有实现**——它只写 runtime.lua 的 headless_size
+    // 与 diagnostics.lua 的 rpc 形态（`applyShotGate` 写后读回自检，键不在就抛），故不要求
+    // deliveryConfigDir。
     if (o.deliveryConfigDir.empty() && o.overrideShadowRoute)
         throw std::runtime_error(
             "overrideShadowRoute 是交付配置模式的例外门（它覆写的是**交付** shadow.lua 的 "
@@ -694,10 +697,10 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
         // 是为了让 makeProfile 本体不掺这两个门的 if（护栏：认知复杂度；语义：
         // 「门闭 = 逐位不变」由门函数自己保证，不靠调用侧记得加 if）。
         applyShadowRouteGate(outDir, o);
-        applyLlmShotGate(outDir, o);
+        applyShotGate(outDir, o);
         // 第 6/7 例外门（`shadow-cascade-seam` 的两枚自变量）。放在两条既有门**之后**：
-        // applyShadowRouteGate 会整值重写 shadow.lua 的 mode/izb、applyLlmShotGate 会重写
-        // runtime.lua 的 llm_*，本批两门各自 read-modify-write 同一份文件，顺序 = 后写的
+        // applyShadowRouteGate 会整值重写 shadow.lua 的 mode/izb、applyShotGate 会重写
+        // runtime.lua 的 headless_size，本批两门各自 read-modify-write 同一份文件，顺序 = 后写的
         // 吃前写的结果（换序 = 前面的覆写被丢掉）。门闭 = 各自第一行返回 = 逐位不变。
         applyShadowLodGate(outDir, o);
         applyShadowForceCascadeGate(outDir, o);
@@ -728,8 +731,8 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     writeSyntheticShadowLua(outDir, o);  // 阴影门（整段实现见该函数注释）
     writeSyntheticSceneLua(outDir, o);
     applyCameraLua(outDir, o);  // 合成路径同样支持机位/帧驱动 yaw（见 applyCameraLua 注释）
-    // 第 5 例外门（钉死帧号的一次性截图形态）。门闭 = 函数第一行返回 = 现有合成判据逐位不变。
-    applyLlmShotGate(outDir, o);
+    // 第 5 例外门（一次性截图形态：headless_size + RPC 形态）。门闭 = 函数第一行返回 = 现有合成判据逐位不变。
+    applyShotGate(outDir, o);
     requireLuaSyntax(outDir);  // 同交付路径：合成串写坏也要在生成期出声
     return outDir;
 }

@@ -44,61 +44,6 @@ static void applyRenderScale(sol::table root, float& scale, RLLogger* logger,
 }
 
 /**
- * llm_shot/llm_debug 表公共细字段填充（两段字段布局相同 {delay_frames, file, size}）：
- * 缺字段保留当前值 = 默认或前段已填值。
- * @param shot 源表（调用方保证为表）
- * @param llm 写入目标（delayFrames/file/width/height）
- */
-
-static void applyShotFields(sol::table shot, LlmDebugConfig& llm) {
-	sol::optional<uint32_t> delayFrames = shot["delay_frames"];
-	if (delayFrames)
-		llm.delayFrames = *delayFrames;
-	sol::optional<std::string> file = shot["file"];
-	if (file)
-		llm.file = *file;
-	sol::table sizeTable = shot["size"];
-	if (sizeTable.valid() && sizeTable.is<sol::table>()) {
-		sol::optional<uint32_t> w = sizeTable[1];
-		if (w)
-			llm.width = *w;
-		sol::optional<uint32_t> h = sizeTable[2];
-		if (h)
-			llm.height = *h;
-	}
-}
-
-/**
- * llm_debug/llm_shot 解析（自 camera_config 迁入，语义不变）：
- * llm_shot 常驻 {file,size,delay_frames} 先填，llm_debug 覆盖 enabled；
- * 向后兼容 llm_debug = table（旧格式 = 启用 + 细字段，覆盖 llm_shot）。
- * 键轨迹：llm_debug 记一个键（布尔/表两形态同名，子表内部键不在 lint 射程）；
- * llm_shot 记三个字段键（**无条件**记 = 覆盖率护栏输入，同 shadow applyTuningBlock 口径）。
- * @param root 配置根表
- * @param llm 输出：解析好的截图配置（缺字段保留当前值 = 默认或前段已填值）
- * @param trace 键轨迹
- */
-static void parseLlm(sol::table& root, LlmDebugConfig& llm, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("llm_debug");
-	trace.read.emplace_back("llm_shot.delay_frames");
-	trace.read.emplace_back("llm_shot.file");
-	trace.read.emplace_back("llm_shot.size");
-	sol::table shotTable = root["llm_shot"];
-	if (shotTable.valid() && shotTable.is<sol::table>())
-		applyShotFields(shotTable, llm);
-	sol::object llmObj = root["llm_debug"];
-	if (llmObj.valid()) {
-		if (llmObj.is<bool>()) {
-			llm.enabled = llmObj.as<bool>();
-		} else if (llmObj.is<sol::table>()) {
-			sol::table t = llmObj.as<sol::table>();
-			llm.enabled = true;
-			applyShotFields(t, llm);
-		}
-	}
-}
-
-/**
  * imgui 面板字体字段解析（Phase 10b 批 11b.1）：ui_font 空串 = 系统字体探测链；
  * ui_font_size 非正 = 配置笔误/缺省，回落默认 18（纯显示项，不 fail-fast）。
  * 抽成小函数以守住主解析函数的认知复杂度阈值。
@@ -297,7 +242,7 @@ static void readCoordinateBlock(const sol::table& root, RuntimeConfig& cfg, Runt
  * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
  * 两个真相源是本项目反复登记的反模式）。
  *
- * 读一个可选的三分量数字表键（`{ a, b, c }` 形态，同 applyShotFields 的 size 读法）；
+ * 读一个可选的三分量数字表键（`{ a, b, c }` 形态，同 headless_size/win_size 的表读法）；
  * 缺键/缺分量 = 保持默认（不回落别的数——默认值真相源在成员初始化）。
  * @param block 嵌套块表（调用方保证为表）
  * @param key   键名
@@ -342,7 +287,8 @@ static void readUInt3Key(const sol::table& block, const char* key, std::array<ui
  * = 整体不启用 + 启动日志 `Device rtgi gate:` 那行出声，配置层刻意不拦也不 warn
  * （拦了 = 「写了 true 什么都不知道」的静默形态；出声的活由唯一能看见能力的那一处干）。
  * 键轨迹在块入口**无条件**记全部七枚键（覆盖率护栏输入，同 shadow applyTuningBlock 口径；
- * `rtgi.grid` 表名一条 = present 采集会记它，llm_debug 先例）。
+ * `rtgi.grid` 表名一条 = present 采集会记它，键表必须有它——**表形态块的键口径由本键确立**：
+ * 表名一条 + `表.子键` 各一条）。
  * @param root runtime.lua 顶层表
  * @param cfg 写入目标（缺块/缺键时原样保留默认）
  * @param trace 键轨迹
@@ -351,7 +297,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 	trace.read.emplace_back("rtgi.enabled");
 	trace.read.emplace_back("rtgi.reference");  // GT 门（刀 6-A），键表必须有它（否则未知键 lint 反向误报）
 	trace.read.emplace_back("rtgi.direct_gt");  // debug-only 门（2AFC 真 GT 渲染），键表必须有它
-	trace.read.emplace_back("rtgi.grid");  // 表名一条（llm_debug 先例）：present 采集会记它，键表必须有它
+	trace.read.emplace_back("rtgi.grid");  // 表名一条：present 采集会记它，键表必须有它
 	trace.read.emplace_back("rtgi.grid.aabb_min");
 	trace.read.emplace_back("rtgi.grid.aabb_max");
 	trace.read.emplace_back("rtgi.grid.res");
@@ -403,7 +349,7 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 		cfg.rtgiGridRaysPerProbe = *rays;
 }
 
-/** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析 + parseLlm。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
+/** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
 	std::string_view path, RuntimeKeyTrace* trace) {
 	auto* logger = RLLogger::getInstance();
@@ -488,8 +434,6 @@ static void readRtgiBlock(const sol::table& root, RuntimeConfig& cfg, RuntimeKey
 		// 未知值 = 配置笔误，fail-fast（与类型错误同级，不静默回落；抽函数 = 认知复杂度红线）。
 		if (auto err = applyPresentModeKey(root, cfg, path, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed, *err});
-
-		parseLlm(root, cfg.llm, *trace);
 
 		readUiFont(root, cfg, *trace);  // imgui 面板字体（Phase 10b 批 11b.1）
 

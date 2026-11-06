@@ -6,7 +6,6 @@ return {
     no_present = false,
     vtx_canary = false,
     texel_canary = -1,
-    dump_gbuf = -1,
     style_dist = false,
     tex_dist = false,
     texture_force_size = 0,
@@ -17,8 +16,10 @@ return {
     config_reload = false,
     shader_reload = false,
     picking = false,        -- 不加 picking/highlight pass（图逐位同基线形态）
-    rpc = false,            -- 冻结目录保持关；imgqa probe 复制副本后改写此键走 RPC 单启动
-                            -- 三拍（后缓冲 + gbuf 通道 0/3，2026-10-18 重立，见 probe.cpp 头注）
+    rpc = true,             -- 🔴 承重：本靶唯一的采集通路 = RPC `POST /shot`
+      rpc_port = 8788,      --    （只绑 127.0.0.1；imgqa 的单实例纪律下用固定口）                            -- 单启动三拍（后缓冲 + gbuf 通道 0/3，2026-10-18 重立，见 probe.cpp 头注）；
+                            -- 工具仍会在**副本**上确认这两枚键（ensureRpcProfileForm），写在这里
+                            -- 是为了冻结目录本身就是可驱动形态，而不是靠工具救。
     -- 阴影键已迁出（批 N6b）→ 同目录 shadow.lua 的 mode = "none"（= 关键 1：
     -- sampleShadow1Tap 恒 1.0，无遮挡）。旧键 shadow_pass 在本文件出现即启动失败。
     -- 键名坑的教训原样保留：这里曾写 camelCase 的 shadowPass，解析器不认 → 静默回落

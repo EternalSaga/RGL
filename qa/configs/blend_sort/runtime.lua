@@ -14,10 +14,4 @@ return {
     wet = {
         strength = 0.0,
     },
-    llm_debug = true,
-    llm_shot = {
-        file = "screenshots/blend_sort.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

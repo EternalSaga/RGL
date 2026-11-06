@@ -51,7 +51,8 @@
 //
 // ── 为什么没有 flag ────────────────────────────────────────────────────────────
 // 靶、帧号、阈值都是量具的组成部分：能调 = 能调绿。冻结配置 = `qa/configs/transparent_gi/`，
-// 工具只改**副本**的 llm_shot.file，仓库里的冻结目录一个键不碰。
+// 工具只在**副本**上打开 RPC 采集门（出图名与帧号是 `POST /shot` 的请求字段），
+// 仓库里的冻结目录一个键不碰。
 //
 // ── 变异红线（哪个变异让我红）──────────────────────────────────────────────────
 //   把 `rgl/shaders/transparent.frag.slang` 临时改回旧形态（`diffuseWeight` 恒 1.0、
@@ -93,14 +94,6 @@ std::string readFileText(const fs::path& p)
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
 }
 
-void writeFileText(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    if (!out)
-        throw std::runtime_error("写不进文件: " + p.string());
-    out << text;
-}
-
 /// 冻结 runtime.lua 的采集形态必须被钉死（帧号/尺寸/RTGI 门是量具的组成部分，
 /// 改 = 换靶）。`rtgi.enabled = true` 尤其承重：本靶测的就是 GI 可消费时的行为。
 void requireRuntimePinned()
@@ -110,13 +103,18 @@ void requireRuntimePinned()
     const auto need = [&](const char* s) {
         if (text.find(s) == std::string::npos)
             throw std::runtime_error("冻结 runtime.lua 缺 `" + std::string(s) + "`——采集形态"
-                "（headless 自截 / 帧号 / 尺寸 / RTGI 门）是量具的组成部分，改它必须重推判据："
+                "（headless / 画幅 / RPC 门 / RTGI 门）是量具的组成部分，改它必须重推判据："
                 + p.string());
     };
+    // 帧号不在配置里——它是 `POST /shot` 的请求字段，出处 = `kTransparentGiDelayFrames`。
+    // 🔴 `rpc` 住 diagnostics.lua 而不是 runtime.lua（按一份文件搜另一份的键 = 闸门恒红，
+    // shadow-cutout 本轮实测踩过），所以这里分两份文件读。
+    const fs::path dg = fs::path(projectRoot()) / kConfigDir / "diagnostics.lua";
+    if (readFileText(dg).find("rpc = true") == std::string::npos)
+        throw std::runtime_error("冻结 diagnostics.lua 缺 `rpc = true`——RPC 是本靶唯一的采集"
+            "通路（POST /shot），改它必须重推判据：" + dg.string());
     need("headless = true");
-    need("llm_debug = true");
-    need("delay_frames = 8");
-    need("size = { 1280, 720 }");
+    need("headless_size = { 1280, 720 }");
     need("rtgi = {");
     need("enabled = true");
     need("rays_per_probe = 256");
@@ -151,8 +149,8 @@ void requireCameraAgreement(const TransparentGiTarget& t)
     requireTransparentGiCameraAgreement(t.camera, actual);
 }
 
-/// 把冻结目录整份复制到 build/rgl 下，只改副本的 llm_shot.file（**不碰仓库里的冻结目录**）。
-/// 改不到键必须抛：没改到也照跑 = 读上一轮的旧图（或读到不存在的路径），白跑一次引擎才出声。
+/// 把冻结目录整份复制到 build/rgl 下（**不碰仓库里的冻结目录**）。复制的唯一理由：
+/// `runEngineOnce` 要在副本上打开 RPC 采集门。出图名与帧号是 `POST /shot` 的请求字段。
 std::string stageProfile()
 {
     const fs::path src = fs::path(projectRoot()) / kConfigDir;
@@ -166,14 +164,6 @@ std::string stageProfile()
     for (const auto& e : fs::directory_iterator(src))
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
-    const fs::path runtime = dst / "runtime.lua";
-    std::string rt = readFileText(runtime);
-    replaceValueInBlock(rt, "runtime.lua", "llm_shot", "file", std::string("\"") + kShotFile + "\"");
-    writeFileText(runtime, rt);
-    const std::string want = std::string("file = \"") + kShotFile + "\"";
-    if (readFileText(runtime).find(want) == std::string::npos)
-        throw std::runtime_error("改写后的 runtime.lua 里没有 llm_shot.file = " + std::string(kShotFile)
-            + "——写后读回自检失败（写了不等于生效）");
     return dst.string();
 }
 
@@ -184,11 +174,12 @@ cv::Mat captureImage(const std::string& profile)
     const std::string png = buildRglDir() + "/" + kShotFile;
     std::error_code ec;
     fs::remove(png, ec);
-    runEngineOnce(profile);
+    runEngineOnce(profile,
+        ShotOnce{.file = kShotFile, .frame = kTransparentGiDelayFrames});
     if (!fs::exists(png))
         throw std::runtime_error("引擎跑完了但没有出图: " + png
-            + "（冻结 runtime.lua 的 llm_debug / llm_shot 被改了吗？本命令跑之前已把该文件"
-              "删掉，所以这里不可能是上一轮的残留）");
+            + "（`POST /shot` 的 file 字段是 " + std::string(kShotFile)
+              + "；本命令跑之前已把该文件删掉，所以这里不可能是上一轮的残留）");
     return readPngBgr(png);
 }
 

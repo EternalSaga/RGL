@@ -36,7 +36,8 @@ vk::DeviceSize alignUp16(vk::DeviceSize value) {
 }  // namespace
 
 MeshletCullService::MeshletCullService(DeviceContext& device, Resources& resources,
-	SceneDataService& sceneData, uint32_t clusterHeaderSlot, uint32_t clusterCapacity)
+	SceneDataService& sceneData, uint32_t clusterHeaderSlot, uint32_t clusterCapacity,
+	bool withCullShader)
 	: device(device),
 	  resources(resources),
 	  sceneData(sceneData),
@@ -44,12 +45,17 @@ MeshletCullService::MeshletCullService(DeviceContext& device, Resources& resourc
 	  clusterCapacity(clusterCapacity) {
 	allocRuntimeSlots();
 	createVisibleFlags();
-	createCullShader();
+	// P4：`meshlet.cull = false` 时 compute shader object 没有消费者。标志表仍然建（binding 21
+	// 无条件声明，门关整张填 1），只是跳过一次性 vkCreateShadersEXT 编译（启动期实测大头）。
+	if (withCullShader)
+		createCullShader();
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("meshlet: 逐簇剔除服务已装配（★1-a2-i）—— 标志容量={} 条（槽 {}，compute "
 					 "binding 4 = mesh binding 21 同槽）；簇头复用槽 {}（mesh binding 18）；"
-					 "对象矩阵表子范围槽 {}（compute binding 23）；items 槽 {}（uploadItems 时建 buffer）",
-			clusterCapacity, visibleBufferSlot, clusterHeaderSlot, objectMatrixSlot, itemsSlot);
+					 "对象矩阵表子范围槽 {}（compute binding 23）；items 槽 {}（uploadItems 时建 buffer）"
+					 "；compute shader object={}",
+			clusterCapacity, visibleBufferSlot, clusterHeaderSlot, objectMatrixSlot, itemsSlot,
+			withCullShader ? "已建" : "跳过（meshlet.cull = false）");
 }
 
 void MeshletCullService::allocRuntimeSlots() {
@@ -211,6 +217,15 @@ void MeshletCullService::recordDispatch(vk::raii::CommandBuffer& cmd,
 	std::span<const glm::vec4, 6> planes, OffGraphSync& sync) {
 	if (nItems == 0)
 		return;  // uploadItems 没跑过 = 没有任何剔除项，一条命令都不该发（门关路径零命令）
+	// P4 构造契约：`meshlet.cull = false` 时 shader object 不建，而服务也可能被装配层按
+	// 「门开才交给 Renderer」的纪律挡住。走到这里 = 两道门同时失效；出声并早退，不让
+	// 空 handle 进命令流（静默跳过只会让「剔除开着」的日志与画面互相矛盾）。
+	if (!*cullShader) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("meshlet cull: recordDispatch 被调用但 compute shader object 未建"
+			              "（meshlet.cull=false 却把服务交给了 Renderer）——本帧不 dispatch");
+		return;
+	}
 	const auto& sceneBuffer = sceneData.getBuffer();
 
 	// ── dispatch 前的依赖（B2-4②：四条边各一次 emit，掩码由 offgraph_sync 的 usage 词表物化）──

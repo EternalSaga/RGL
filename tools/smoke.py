@@ -2,7 +2,7 @@
 """agent 冒烟 / 截图一次性运行器（`just smoke` / `just shot` 的实现体，stdlib-only）。
 
 **解决的痛点**（2026-10-03）：既有流程要手改 `build/rgl/configs/` 副本（headless /
-llm_debug / aa 档），跑完再手 `cp` 复原——配置于是有两个真相源，而"忘复原"是静默的。
+一次性截图 / aa 档），跑完再手 `cp` 复原——配置于是有两个真相源，而"忘复原"是静默的。
 引擎早有 `RGL_CONFIG_DIR`（契约见 `rgl/main.cppm` configDir 注释：只覆盖配置目录，
 资产仍按 CWD 相对解析），本工具用它把一次性配置落到 `build/rgl/.smoke/`，
 **全程不碰任何配置副本**，也就没有需要"复原"的状态。
@@ -11,8 +11,9 @@ llm_debug / aa 档），跑完再手 `cp` 复原——配置于是有两个真�
 主机与 GPU、DGC 选路、二进制与 SPV 新鲜度（**旧于源 = 直接拦下**，见下"陈旧产物"段）、git 现场，
 以及 **build 副本是否已被手工改脏**（脏 = 点名并说明本次跑的是哪一份基准，绝不静默替用户选）。
 
-判定口径：**冒烟 = 真出一帧**。两条子命令共用同一条路径（`llm_debug` 截图），区别只在
-PNG 留不留——于是"进程还活着"与"渲染链跑通了"不是两回事，也不靠超时猜"该渲染完了吧"。
+判定口径：**冒烟 = 真出一帧**。两条子命令共用同一条路径（RPC `POST /shot` 出图 + `POST /quit`
+干净退出），区别只在 PNG 留不留——于是"进程还活着"与"渲染链跑通了"不是两回事，也不靠超时
+猜"该渲染完了吧"。
 errors 计数抓 `[error]` 级日志行：引擎自身 error 与 VVL 的 VUID 都落这一级（severity
 映射见 `rgl/utils.cppm` vulkanDebugCallback）。
 
@@ -26,6 +27,21 @@ SPV 旧于源、或二进制旧于 .cppm 源 ⟹ 跑引擎之前就 FAIL，**磁
 基准，与产物新鲜度是两条互不相干的轴。二进制旧于 .slang / configs/*.lua 只提示不拦
 （.slang 的产物是 SPV、已按 SPV 依赖清单单独核过；配置是启动时现读的，不重编也生效）。
 判定本体在 `guard_freshness`（纯函数，selftest 用合成清单逐条驱动，同 verdicts 的拆法）。
+
+采集通路（P0 截图通路收敛，`docs/截图通路收敛_plan.md` §3 工具侧 + `docs/测试时间成本.md` §0）：
+出图从「配置驱动的自截自退」换成 **RPC `POST /shot` 出图 → `POST /quit` 退出**，
+于是同一条 RPC 既出图也拿能力快照，进程模型由本工具掌握（不再"等引擎自己决定什么时候走"）。
+三条口径：① 那个模式连同它的配置键已从引擎与配置里整条删除，staging 里**没有任何"截图开关"**——
+出图名是 `/shot` 的**请求字段**，不在 lua；② `--size` 落点 = `headless_size`（创建期量，决定
+交换链 extent = headless 的后缓冲尺寸；退役前的自截尺寸键对 headless 语义相同 ⟹ 逐位锚不必重立）；
+③ `--frames N` 落点 = 「轮 `GET /state` 到 `frame >= N` 再收单」，`/shot` 成功后再取一次
+`/state` 当能力快照（读到的就是被截那一帧附近的图）。
+🔴 ③ 的落点**不是精确第 N 帧**，而是"看到 frame ≥ N 之后的**下一次收单**"。出厂静态档（`aa=off`、
+无帧驱动运动）逐位等价已实测（第 8 帧与第 60 帧同哈希），但带时域历史（`aa=taa` / `aa=fsr` 时域、
+`rtgi.realtime`）或 `spin` 的档，帧号本身就是画面的一部分——那类锚必须走
+`POST /shotburst {"start_frame": N}`（`tools/regress.py` 的逐位回归用的正是它，不是 `/shot`）。
+⚠ 一条随之而来的口径变化：`--sync` 档的 **hazard 条数随进程存活帧数走**（旧路拍完即退、新路跑到
+`/quit` 才退）——本机同一次构建实测 8 条 → 10 条，PASS/FAIL 不变（有 hazard 就红，零 hazard 才绿）。
 
 能力判据的数据源（能力观测批 2，`docs/archive/能力观测_plan.md` §3.5/§5）：velocity / ssr /
 ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域/抖动，全部读引擎
@@ -55,10 +71,10 @@ ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域
 
 画面自检（债-141 工作包 2，2026-10-27）：出图后**必做**两条像素判据——① **钳位**：纯白
 （R=G=B=255）≥ 10% ⟹ 这张图**零分辨力**，FAIL；纯黑（全 0）≥ 50% 同样零分辨力，但**只在
-出厂交付档** FAIL、其余档出声不判（`dump_gbuf` 通道与合成靶的大片纯黑是设计态，逐条实测
+出厂交付档** FAIL、其余档出声不判（gbuf 直读图与合成靶的大片纯黑是设计态，逐条实测
 → `regress.clamp_state`）；② **曝光带**：Rec.709 亮度（sRGB 字节域）p50 ∈ [40, 75] 且
 p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-build / --config-base / 渲染
-旗标），带覆盖时只报不判，`--band` 强制判。为什么要它们：
+旗标 / `--gbuf`），带覆盖时只报不判，`--band` 强制判。为什么要它们：
 2026-10-21 的 env faces 回落 SH 漏归一（×6.5e4）+ sRGB 当线性让出厂画面**整帧钳到白**，而
 本工具只数 `[error]` 级日志行——**过曝不产生 error**，于是全白 8 天而 smoke/test/regress
 全绿。两条判据互补而不是冗余：×2 曝光（原缺陷"2–4 倍过亮"的下界）纯白占比仍是 0.000% ⟹
@@ -85,9 +101,11 @@ p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-bui
                                # 注入别的配置文件：`--set [FILE:]KEY=VALUE`，FILE ∈
                                # runtime|camera|scene|render_graph|diagnostics（缺省 runtime，
                                # 旧形态逐字不变）。护栏同 patch_lua：键命中 ≠ 1 即 FAIL
-    python tools/smoke.py shot  --name gbuf3 --set diagnostics:dump_gbuf=3
-                               # dump_gbuf 档下引擎**忽略 llm_shot.file**，出图名写死
-                               # screenshots/gbuffer_3.png ⟹ 本工具按那个名字核对（见下）
+    python tools/smoke.py shot  --name gbuf3 --gbuf 3
+                               # G-buffer 通道直读（N = 通道号，0 = albedo）。该档下引擎
+                               # **忽略 --name**，出图名写死 screenshots/gbuffer_3.png
+                               # ⟹ 本工具按那个名字核对（见下）。它**不进配置**：作为
+                               # `POST /shot {"gbuf": 3}` 的字段发出去
                                # ⚠ 走 `just shot` 时值里的引号要**再逃一层**（just 把参数原样
                                # 拼进 shell 行、sh 再剥一次）：`just shot --name refcam --set
                                # 'camera:mode=\"trackball\"'`；带空格的值同理（`--set
@@ -97,7 +115,8 @@ p95 ∈ [180, 250]，只在**出厂交付档**自动判（无 --set / --from-bui
                                # 强制按曝光带判定（默认带覆盖时只报不判）⟹ 出厂曝光 ×2
                                # 实测 p50 94.9 > 75 ⟹ **带红**，退出码 1（灵敏度对照臂）
 退出码: 0 = PASS · 1 = FAIL（前置不满足 / 陈旧产物且未 --allow-stale / 引擎非零退出 /
-        有 error 级日志 / 没出图 / 没拿到 /state 能力快照——能力判据不回落日志，
+        有 error 级日志 / 没出图（`/shot` 没交图，或磁盘上没有那张文件）/ RPC 没起来、
+        `/shot` 失败、`/quit` 后不退出 / 没拿到 /state 能力快照——能力判据不回落日志，
         见上"能力判据的数据源"段 / 画面零分辨力（钳位）/ 出厂交付档曝光带出界——
         见上"画面自检"段）。
 自检: python3 tools/smoke.py --selftest   # 量具自检（无引擎、毫秒级；同 just regress selftest）
@@ -108,7 +127,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
-import json
 import os
 import platform
 import re
@@ -117,8 +135,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -488,30 +504,6 @@ def set_switch_on(overrides: list[str] | None, target: str, key: str) -> bool:
     return (set_value(overrides, target, key) or "").lower() in {"true", "1"}
 
 
-def gbuf_channel(overrides: list[str] | None) -> int | None:
-    """从 `--set` 里取 dump_gbuf 通道号（N>0 才算开），没注入/值为负 → None。
-
-    为什么工具必须认识这个键：引擎在该档下**忽略 `llm_shot.file`**，出图名写死
-    `screenshots/gbuffer_{N}.png`（`rgl/llm_debug_impl.cppm` 的 writeCapturePng）。于是
-    "请求的名字"与"磁盘上的名字"是两个，而本工具判 PASS 的根据恰恰是"请求的那个文件在不在"
-    ——不核对名字，注入 dump_gbuf 的每一次跑都会误报"没拿到截图"（或更坏：命中上一次留下的
-    同名旧图）。
-    """
-    for item in overrides or []:
-        target, key, value = split_set(item)
-        if target != "diagnostics" or key != "dump_gbuf":
-            continue
-        try:
-            n = int(value.strip())
-        except ValueError:
-            fail(f"--set diagnostics:dump_gbuf 要整数（-1 = 关，0..4 = 通道号），收到 {value!r}")
-        # 🔴 `>= 0` 不是笔误：引擎侧 0..4 都是合法通道（0 = albedo），-1 才是"关"。
-        # 旧写法 `n > 0` 让 dump_gbuf=0 返回 None ⟹ 工具去找 llm_shot.file 里那个引擎
-        # 根本不写的名字 ⟹ ch0 采集每次误报"没拿到截图"（★1-a1ii-β-1 子 agent 发现）。
-        return n if n >= 0 else None
-    return None
-
-
 def png_size(path: Path) -> tuple[int, int] | None:
     """读 PNG 头拿真实宽高（stdlib，不引图像库）。判据用途见调用处注释。"""
     with open(path, "rb") as f:
@@ -521,7 +513,7 @@ def png_size(path: Path) -> tuple[int, int] | None:
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
-def stage_configs(from_build: bool, shot_file: str, frames: int,
+def stage_configs(from_build: bool,
                   size: tuple[int, int] | None, render_scale: float | None,
                   aa: str | None = None,
                   clip: int | None = None,
@@ -530,7 +522,12 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
                   config_base: Path | None = None,
                   overrides: list[str] | None = None,
                   rpc_port: int | None = None) -> None:
-    """把一次性配置铺进 staging 目录并打好运行模式键（每次重建，跑完不残留可复原状态）。"""
+    """把一次性配置铺进 staging 目录并打好运行模式键（每次重建，跑完不残留可复原状态）。
+
+    🔴 这里**只写创建期量**（headless / 尺寸 / 图形态类门）。出图本身不在这写：
+    截图通路收敛后 `file` / 帧号 / gbuf 通道都是 `POST /shot` 的**请求字段**
+    （见 `run_engine`），写进 lua 就是"配置里写了、没人读"的空开关。
+    """
     if config_base is not None and from_build:
         fail("--config-base 与 --from-build 互斥（前者已经指定了基准目录）")
     if config_base is not None and not config_base.is_dir():
@@ -549,11 +546,14 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
 
     runtime = STAGING / "runtime.lua"
     patch_lua(runtime, "headless", "true")
-    patch_lua(runtime, "llm_debug", "true")
-    patch_lua(runtime, "file", f'"{shot_file}"')
-    patch_lua(runtime, "delay_frames", str(frames))
+    # 这里**没有**任何"截图开关"要关或要开：配置驱动的一次性自截模式连同它的键已整条删除
+    # （`docs/截图通路收敛_plan.md` §3），出图只由 RPC `/shot` 触发 ⟹ staging 里既没有要关的键、
+    # 也没有要补的键（留一段"键在场就关掉"的兼容代码 = 让工具继续念一个引擎已经不读的键名）。
     if size:
-        patch_lua(runtime, "size", f"{{ {size[0]}, {size[1]} }}")
+        # `--size` 的落点 = `headless_size`（创建期量，决定交换链 extent = headless 后缓冲尺寸）。
+        # 退役前的自截尺寸键对 headless 的语义与它相同（都是"后缓冲就是这个尺寸"），
+        # 所以逐位锚不必重立。
+        patch_lua(runtime, "headless_size", f"{{ {size[0]}, {size[1]} }}")
     if render_scale is not None:
         # 越界值不在这里挡：引擎侧 clampRenderScale 是口径的唯一权威，工具重复实现一遍
         # = 两处规则漂移的机会。工具只负责**事后核对实际生效值**（见 main 里的核对）。
@@ -586,7 +586,7 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
     # 这类静默状态的来源。键的唯一性由 `patch_lua` 自己守（命中 ≠ 1 即报错）。
     if clip is not None:
         patch_lua(STAGING / "scene.lua", "clip_mode", str(clip))
-    # ── RPC 快照通道（能力观测批 2）：能力判据读 `GET /state`，门必须开 ──
+    # ── RPC 通道（能力观测批 2 拿快照 + P0 起还**出图**）：门必须开，否则本次跑没有采集通路 ──
     # 🔴 **替换原行**（`rpc = false,` → `rpc = true,`）而不是往表前面追加键：Lua 后写的键赢，
     # 追加 = 静默不生效（rpc_endpoints_live.py 同款坑位注释）。端口换临时空闲口：常驻实例 /
     # imgqa harness 用的是 8788，撞口时引擎只降级关 RPC（不崩），smoke 会因拿不到回包 FAIL
@@ -602,10 +602,14 @@ def stage_configs(from_build: bool, shot_file: str, frames: int,
     # 不该每加一枚键就长一条旗标。键唯一性护栏 = patch_lua 本体（命中 ≠ 1 即 FAIL，
     # 拼错键不会被读成"改了"）。作用在**全部具名旗标之后** = 显式 --set 覆盖具名档
     # （后写者赢，可预测）。前缀缺省 runtime；带前缀是为了参考机位（camera.lua 三键联动）
-    # 与 dump_gbuf（diagnostics.lua）这类**必须跨文件**的一次性臂——以前只能手改 configs 副本，
+    # 与 shadow/scene 这类**必须跨文件**的一次性臂——以前只能手改 configs 副本，
     # 而"改了副本不会自动复原"正是本工具立项目标里点名要消灭的双源。
     for item in overrides or []:
         target, key, value = split_set(item)
+        # 这里**不再有任何特例**：G-buffer 直读曾是一枚 `--set diagnostics:` 下的采集参数（被半路
+        # 截走、不写进 lua），随一次性自截模式一起删除后它的正当形态就是具名旗标 `--gbuf N`
+        # （→ `POST /shot {"gbuf": N}`）。旧拼写现在会走到 patch_lua，被它"键命中 ≠ 1 即 FAIL"
+        # 的既有护栏红掉——写错的人听见响声，而不是静默少一个臂。
         patch_lua(STAGING / f"{target}.lua", key, value)
 
 
@@ -634,33 +638,11 @@ def engine_env(syncval: bool) -> dict[str, str]:
     return env
 
 
-def run_engine(exe: Path, timeout: int, syncval: bool = False) -> tuple[int, str, float]:
-    """跑引擎到自行退出（llm_debug 拍完收工）；返回 (退出码, 合并输出, 墙钟秒)。
-
-    syncval = True 时置 `VK_LAYER_VALIDATE_SYNC=1`（VVL 同步验证在本机的唯一有效开关，
-    理由与"哪几个写法是 no-op"见模块 docstring 第 1/2 条）。
-    """
-    env = engine_env(syncval)
-    started = time.monotonic()
-    try:
-        proc = subprocess.run([f"./{EXE_NAME}"], cwd=BUILD_RGL, env=env, timeout=timeout,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace")
-        return proc.returncode, proc.stdout or "", time.monotonic() - started
-    except subprocess.TimeoutExpired as exc:
-        raw = exc.stdout or ""
-        log = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
-        LOG_PATH.write_text(log, encoding="utf-8")
-        print(f"[smoke] 日志尾部：\n{tail(log)}")
-        fail(f"引擎 {timeout}s 未退出（llm_debug 没生效？headless 被别处盖掉？"
-             f"）——日志 {LOG_PATH.relative_to(ROOT)}")
-
-
 def pick_rpc_port() -> int:
-    """挑一个此刻空闲的临时端口给 RPC 快照（同 tools/regress.py 的 _free_port 做法）。
+    """挑一个此刻空闲的临时端口给 RPC（出图 + 能力快照同一条通道）。
 
     不用固定 8788：那是常驻实例与 imgqa harness 的口径端口，撞口时引擎只 warn 着降级关
-    RPC（`debug_rpc: bind 失败` 是 warn 不是 fail）——对 smoke 就是「拿不到回包」，
+    RPC（`debug_rpc: bind 失败` 是 warn 不是 fail）——对 smoke 就是「既没图也没回包」，
     与其赌谁先占，不如每次要一个刚空出来的。
     """
     s = socket.socket()
@@ -670,58 +652,145 @@ def pick_rpc_port() -> int:
     return port
 
 
-def fetch_state(port: int, proc: subprocess.Popen, deadline: float) -> dict | None:
-    """引擎活着期间 GET /state 拿回包；拿不到 = None（调用方必须 FAIL，不许回落捞日志）。
+# `/quit` 之后给引擎的收尾时间（profilerDump / 设备销毁）。为什么不像旧路径那样用总 timeout：
+# 那时"退出"是判据本身（llm 拍完就该自己走），超时说明截图链路没通；现在退出是**采集的收尾**，
+# 帧都画完了、图都写完了，30s 还不退就是真卡住，继续等只是把人挂在终端上。
+QUIT_GRACE_S = 30
 
-    时序（批 2 的全部坑都在这）：RPC 端口在**帧循环之前** bind（main_impl 的 wireDebugRpc
-    先于 renderSystem），而 /state 在**帧边界**兑现（请求排队等 poll()）；llm 截图模式
-    拍完 `delay_frames` 帧就退出 ⟹ 从 Popen 起就要开始轮询，端口一开立刻发请求，
-    大概率落在第 1 个帧边界。504（帧边界超时）/ 拒连（还没 bind）/ reset（正在退出）
-    都重试，直到成功、引擎没了、或总超时到。
+
+class CaptureError(RuntimeError):
+    """RPC 采集通道的失败（端口没起来 / 帧没到 / `/shot` 失败 / `/quit` 后不退）。
+
+    为什么是异常而不是直接 `fail()`：**失败路径也必须把引擎进程收走**。`fail()` 就地
+    `exit(1)`，Popen 的子进程就被留在地上（并行红线：残留实例让下一次跑的画面与日志来自
+    两个进程）。所以采集层抛、`run_engine` 在收尸之后再出声。
     """
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/state", timeout=3) as resp:
-                return json.loads(resp.read())
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError):
-            pass  # 拒连 / 504 / 退出中 reset / 半截 JSON —— 全部按「还没到时候」处理
-        if proc.poll() is not None:
-            return None  # 引擎已退出，不会再有帧边界，重试无意义
-        # 2ms 轮询不是洁癖，是靶配置的实测教训：qa/configs/ssr_rig（阴影/湿面全关）帧循环
-        # 极快，端口从 bind 到停机只有 ~30ms 窗口；50ms 轮询直接赛跑输（实测 FAIL 在
-        # 「没拿到 /state 回包」）。localhost 拒连是微秒级 syscall，2ms 档的开销可忽略。
-        time.sleep(0.002)
-    return None
 
 
-def run_engine_with_state(exe: Path, timeout: int, syncval: bool,
-                          port: int) -> tuple[int, str, float, dict | None]:
-    """跑引擎到自行退出，并在它活着时取 `/state` 快照；返回 (退出码, 合并输出, 墙钟秒, 回包|None)。
+def rpc(port: int, path: str, body: dict | None = None,
+        timeout: float = 30.0) -> dict:
+    """一次 RPC 调用；协议本体 = `tools/regress.py::_rpc`，本函数只换个异常类型。
 
-    与 run_engine 的两处不同，都是「活着时连进去问一次」逼出来的：
-    ① stdout 直接落 LOG_PATH 文件——PIPE 版要有人持续读，而我们忙着轮询 RPC，
-       日志一填满管道缓冲引擎就卡 write（帧边界停摆 ⟹ /state 504，判据自己制造超时）；
-    ② 取快照与等退出并行（fetch_state 在 proc.wait 之前跑）。
-    退出码 / 超时语义与 run_engine 逐条相同（超时 = kill + FAIL，日志尾部照贴）。
+    🔴 **不在这里再写一份 urlopen**：RPC 端点（`/state` `/shot` `/quit` `/shotburst`）的
+    HTTP 形状、错误码到异常的映射在仓库里有两份实现就会漂成两种协议（imgqa 的 C++ 客户端
+    已经是第三份，那是设备侧的无奈；Python 侧没有这个理由）。
     """
+    import regress  # 延迟 import：循环 import 的理由 → image_verdict 的注释
+    try:
+        return regress._rpc(port, path, body, timeout=timeout)
+    except regress.RegressError as exc:
+        raise CaptureError(str(exc)) from exc
+
+
+def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
+               shot_file: str, gbuf: int | None = None,
+               say=print) -> tuple[int, str, float, dict | None, str | None]:
+    """跑引擎到「RPC 出一张图 + 取一次 `/state` + `/quit` 干净退出」。
+
+    返回 (退出码, 合并输出, 墙钟秒, `/state` 回包|None, `/shot` 回包里的 file|None)。
+    `syncval = True` 时置 `VK_LAYER_VALIDATE_SYNC=1`（VVL 同步验证在本机的唯一有效开关，
+    理由与"哪几个写法是 no-op"见模块 docstring 的同步验证段）——env 语义与迁移前逐字不变。
+    采集任一步失败 ⟹ 先收尸（`/quit` → wait → kill）再贴日志尾部 `fail()`，
+    **不留进程**；退出码 / 超时 / 错误语义与迁移前逐条相同（干净 FAIL，不静默）。
+
+    进程模型（P0 截图通路收敛，替代旧的「配置驱动的自截自退 + `subprocess.run` 等自退」）：
+
+        Popen → 等 RPC 端口 → 轮 /state 到 frame >= frames → POST /shot
+              → GET /state（能力快照）→ POST /quit → wait
+
+    两处不显然的时序，都是引擎侧契约（`rgl/debug_rpc_exec_impl.cppm`）：
+    ① 端口在**帧循环之前** bind（`wireDebugRpc` 先于 `renderSystem`），所以"端口通了"
+       不等于"有帧边界"——`/state` 在帧边界兑现，没到就 504，那是「还没到时候」；
+    ② `/shot` 是**跨帧**的：本帧收单、本帧 drawFrame 回读、下帧帧首结算才写盘应答
+       （引擎侧 10s 超时），所以它的 timeout 不能按普通 HTTP 的毫秒级预期给。
+    """
+    import regress  # 延迟 import：循环 import 的理由 → image_verdict 的注释
     env = engine_env(syncval)
     started = time.monotonic()
     deadline = started + timeout
+    state: dict | None = None
+    reply: str | None = None
+    err: str | None = None
+    rpc_alive = False  # 端口起来过吗（决定收尸时 /quit 发不发得出去）
+    # stdout 落文件而不是 PIPE：PIPE 版要有人持续读，而我们忙着轮 RPC，日志一填满管道缓冲
+    # 引擎就卡 write（帧边界停摆 ⟹ /state 504，判据自己制造超时）。
     with open(LOG_PATH, "w", encoding="utf-8", errors="replace") as logf:
         proc = subprocess.Popen([f"./{EXE_NAME}"], cwd=BUILD_RGL, env=env,
                                 stdout=logf, stderr=subprocess.STDOUT)
-        state = fetch_state(port, proc, deadline)
         try:
-            proc.wait(timeout=max(0.1, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            log = LOG_PATH.read_text(encoding="utf-8", errors="replace")
-            print(f"[smoke] 日志尾部：\n{tail(log)}")
-            fail(f"引擎 {timeout}s 未退出（llm_debug 没生效？headless 被别处盖掉？"
-                 f"）——日志 {rel(LOG_PATH)}（/state 快照：{'已取到' if state else '没取到'}）")
+            # ① 等 RPC 端口（起不来 = 本次既没图也没能力快照，直接判死，不回落捞日志）
+            try:
+                regress._wait_rpc(port, proc, secs_left(deadline), log_hint=rel(LOG_PATH))
+                rpc_alive = True
+            except regress.RegressError as exc:
+                raise CaptureError(f"RPC 端口没起来：{exc}") from exc
+            # ② 等到第 N 帧（帧号口径 = `/state` 的 frame；2ms 轮询的理由见 regress._wait_frame 的
+            #    poll 参数注释）。🔴 落点 = "看到 frame ≥ N 之后的下一次收单"，**不是精确第 N 帧**：
+            #    静态档逐位等价（第 8 帧 = 第 60 帧实测同哈希），时域/运动档要精确帧号请走 /shotburst。
+            try:
+                frame = regress._wait_frame(port, frames, proc, secs_left(deadline),
+                                            poll=0.002, tolerant=True)
+            except regress.RegressError as exc:
+                raise CaptureError(f"没跑到第 {frames} 帧：{exc}") from exc
+            say(f"[smoke] RPC 127.0.0.1:{port} 就绪，frame={frame} ⟹ POST /shot {shot_file}"
+                + (f" gbuf={gbuf}" if gbuf is not None else ""))
+            # ③ 出图。gbuf 档引擎**忽略 file**、写死 screenshots/gbuffer_N.png
+            #    （writeCapturePng），名字核对由调用方按回包的 file 做（见 verdicts）。
+            body = {"file": shot_file}
+            if gbuf is not None:
+                body["gbuf"] = gbuf
+            reply = rpc(port, "/shot", body, timeout=60).get("file")
+            # ④ 能力快照**出图之后**再取：判据问的是"这张图的图长什么样"，出图前取会读到
+            #    启动早期某一帧的图（迁移前正是这样——/state 抢在自截之前，实测 frame=2）。
+            state = rpc(port, "/state", None, timeout=30)
+        except CaptureError as exc:
+            err = str(exc)
+        except OSError as exc:  # 端口/进程层面的意外（含引擎已死后连接被重置）
+            err = f"{type(exc).__name__}: {exc}"
+        # ⑤ 收尸：/quit → 等退出（超宽限就 kill）。**成功与失败路径都走这里**，所以收尸的
+        #    失败不覆盖 err（err 是因、收尸是果；两个都有就都报出来）。
+        quit_err = quit_and_wait(proc, port, rpc_alive)
+        code = proc.returncode if proc.returncode is not None else -1
     log = LOG_PATH.read_text(encoding="utf-8", errors="replace")
-    return proc.returncode, log, time.monotonic() - started, state
+    secs = time.monotonic() - started
+    if err or quit_err:
+        print(f"[smoke] 日志尾部：\n{tail(log)}")
+        why = err or quit_err
+        extra = f"（另有：{quit_err}）" if err and quit_err else ""
+        # 内层消息（regress 的 RPC 报错）自己就带日志路径，别再贴一遍同一条尾巴。
+        where = "" if rel(LOG_PATH) in why else f"——日志 {rel(LOG_PATH)}"
+        fail(f"RPC 采集失败：{why}{extra}{where}", say=say)
+    return code, log, secs, state, reply
+
+
+def secs_left(deadline: float) -> int:
+    """距离 deadline 还剩几秒（**至少 1**：0 会让下游的等待一上来就判超时）。"""
+    return max(1, int(deadline - time.monotonic()))
+
+
+def quit_and_wait(proc: subprocess.Popen, port: int, rpc_alive: bool = True) -> str | None:
+    """`POST /quit` 后等进程退出；返回错误消息（None = 干净退出），**任何情况都不抛**。
+
+    `/quit` 失败不直接算失败：引擎可能已经自己退了（崩溃），那时真正的判据是退出码
+    （`verdicts` 的 `code != 0` 那条），这里再报一次是同一条错的两个影子。
+
+    `rpc_alive = False`（端口就没起来过）⟹ **跳过 /quit**、只给 5s 收尾：那条命令发不出去，
+    等满 QUIT_GRACE_S 只是把一次已经定性为失败的跑再拖 30 秒。
+    """
+    grace = QUIT_GRACE_S
+    if rpc_alive:
+        with contextlib.suppress(Exception):  # 拒连 / reset = 进程已经没了，交给 wait 去定性
+            rpc(port, "/quit", {}, timeout=10)
+    else:
+        grace = 5.0
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        return (f"{'POST /quit 后' if rpc_alive else 'RPC 没起来、直接收尾时'}"
+                f" {grace}s 没退出（已 kill）——先 pgrep -x rgl 清残留再重跑（并行红线）")
+    return None
 
 
 def count_severities(log: str) -> tuple[list[str], list[str]]:
@@ -871,6 +940,10 @@ class VerdictCfg:
 
     expect_file: str = ".smoke/probe.png"     # 该出现在磁盘上的出图名（相对 build/rgl）
     shot_exists: bool = True                  # 那张图真在磁盘上吗（main 读）
+    # `POST /shot` 回包里的 `file`（引擎写盘后的**绝对路径**）。None = 没拿到回包。
+    # 只有 gbuf 直读档拿它做判据（那一档引擎忽略请求里的 file、自己定名字 ⟹ "名字口径变了"
+    # 只能问引擎）。普通档不核它：请求什么名字引擎就写什么名字，多一条判据只是多一个假红面。
+    shot_reply: str | None = None
     dims: tuple[int, int] | None = None       # PNG 头里的真实宽高（读不到 = None）
     size: tuple[int, int] | None = None       # --size 请求值
     render_scale: float | None = None         # --render-scale 请求值
@@ -881,7 +954,7 @@ class VerdictCfg:
     sync: bool = False                        # --sync
     aa_eff: str | None = None                 # 含 `--set aa=…` 之后的**实际** aa
     overrides: list[str] | None = None        # --set 原样：反向判据要认这条等价来路
-    gbuf: int | None = None                   # --set diagnostics:dump_gbuf=N（None = 普通档）
+    gbuf: int | None = None                   # --gbuf N（None = 普通档，出图名 = --name 那个）
     log_rel: str = str(LOG_PATH.relative_to(ROOT))  # 报错里指的日志路径（常量，非输入）
     # /state 回包（能力判据的唯一数据源；main 在引擎活着时取好传入，selftest 构造合成档）。
     # None = 没取到 ⟹ 判据必须红（硬规则 3）——**没有**「拿不到就当能力都不在」的宽容档。
@@ -899,8 +972,9 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
 
     三条不变量，改判据前先读：
       1. **首条失败即退出**（fail = 说 + exit(1)）。🔴 不许改成「收集全部失败再一次性报」：
-         后面的判据依赖前面的判据已经退出（`saved` 是正则命中后才 `.group()`；能力段的
-         `render_grid` / `atts` 是严格取数成功后才用）。
+         后面的判据依赖前面的判据已经退出（能力段的 `render_grid` / `atts` 是严格取数成功后
+         才用；`shot_reply` 也先归一成字符串才 `.endswith`——没回包走"名字不对"那条红，
+         而不是 AttributeError）。
       2. 全部输入走 `cfg` 与参数——函数体不读 args / argv / 磁盘 / 时钟 / 网络（可测性的
          全部来源；`/state` 回包由 main 取好经 `cfg.state` 传进来）。
       3. 读数行经 `say` 输出（默认 print）；selftest 传 sink，免得污染回归输出。
@@ -911,7 +985,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     改判据要**两个方向**都留下证据：判据失效（改成不匹配 / 恒假）要有用例红，判据被放宽
     （削掉字面量 ⟹ 错误日志也打 ✓）也要有用例红——后者是假绿，只有近邻行能抓，见 selftest ⑭。
     """
-    gbuf = cfg.gbuf  # dump_gbuf 通道号（None = 普通档，出图名走 llm_shot.file）
+    gbuf = cfg.gbuf  # gbuf 直读通道号（None = 普通档，出图名 = 请求 /shot 时给的那个）
     size = cfg.size  # --size 请求值（None = 随配置）
 
     errors, warnings = report(log, say=say)
@@ -931,20 +1005,25 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     if code != 0:
         say(f"[smoke] 引擎退出码 {code}，日志尾部：\n{tail(log)}")
         fail("引擎非零退出", say=say)
-    if "截图已保存" not in log or not cfg.shot_exists:
+    # 出图判据的数据源 = **磁盘上那个文件在不在**（`/shot` 交没交图，没有比它更近的口径）。
+    # 🔴 迁移前这里还要求日志里有「截图已保存」行——那是引擎自截的产物，改走 RPC 后它不再发。
+    # 少一条日志判据**不是弱化**：旧用例「日志说存了而磁盘上没有」钉的就是"日志行不等于文件在"，
+    # 两条判据里真正承重的一直是磁盘这条；现在只剩它，失效方向仍是响（缺图 = FAIL）。
+    if not cfg.shot_exists:
         say(f"[smoke] 日志尾部：\n{tail(log)}")
-        fail(f"没拿到截图 {cfg.expect_file}——llm_debug 链路没通，见 {cfg.log_rel}", say=say)
-    # dump_gbuf 档的**出图名核对**：光"磁盘上有张 gbuffer_N.png"不够——它可能是上一次别的
-    # 通道/别的尺寸留下的。核对引擎自己报的路径（ecs_frame_diag 的「截图已保存 (<路径>)」行）
-    # 与按通道号推出的名字一致，才算这次注入真的落到了这张图上。
+        fail(f"没拿到截图 {cfg.expect_file}——RPC /shot 没交图（引擎没走到帧边界？回读失败？"
+             f"）——日志 {cfg.log_rel}", say=say)
+    # gbuf 直读档的**出图名核对**：光"磁盘上有张 gbuffer_N.png"不够——它可能是上一次别的
+    # 通道/别的尺寸留下的。核对 `/shot` 回包给的路径（writeCapturePng 的绝对路径）与按通道号
+    # 推出的名字一致，才算这次注入真的落到了这张图上。
     if gbuf is not None:
-        saved = re.search(r"截图已保存 \(([^)]*)\)", log)
         want = f"gbuffer_{gbuf}.png"
-        if not saved or not saved.group(1).endswith(want):
-            fail(f"dump_gbuf={gbuf} 档下引擎报的出图路径不是 {want}"
-                 f"（日志：{saved.group(1) if saved else '没有「截图已保存」行'}）"
+        reply = cfg.shot_reply or ""
+        if not reply.endswith(want):
+            fail(f"--gbuf {gbuf} 档下 /shot 回包的出图路径不是 {want}"
+                 f"（回包：{reply or '没有 /shot 回包'}）"
                  " ⟹ 出图名口径变了，本工具的核对与 diffstruct 的 --gbuf 都会认错图", say=say)
-        say(f"出图名 : {saved.group(1)} ✓（与 dump_gbuf={gbuf} 一致）")
+        say(f"出图名 : {reply} ✓（与 --gbuf {gbuf} 一致）")
 
     for ln in errors[:5]:
         say(f"[smoke] ERROR 行: {ln.strip()}")
@@ -978,7 +1057,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     backbuffer = (int(req_key(render, "windowWidth", "render 段", say=say)),
                   int(req_key(render, "windowHeight", "render 段", say=say)))
     # 后缓冲核对（普通档）：回读链路与交换链对不上 ⟹ 这张图不能当判据。
-    # dump_gbuf 档**跳过这一条**：它直读的是渲染网格上的 G-buffer RT，与后缓冲网格本来就
+    # gbuf 直读档**跳过这一条**：它直读的是渲染网格上的 G-buffer RT，与后缓冲网格本来就
     # 可以不同（render_scale < 1 时必然不同），拿后缓冲判它 = 在合法档上误杀。改与渲染网格比，
     # 见下面 render_grid 处的核对。
     # headless 下 windowWidth/Height == 交换链 extent（都 = headless_size，无钳制档；smoke
@@ -995,17 +1074,18 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
         if abs(scaleEff - cfg.render_scale) > 1e-6:
             fail(f"请求 --render-scale {cfg.render_scale} 引擎实际生效 {scaleEff}"
                  f"（合法区间 [0.25, 1.0]，越界会被钳制；非有限值回落 1.0）", say=say)
-    # dump_gbuf 档的尺寸判据换基准（上面跳过后缓冲核对的对应另一半）：G-buffer RT 与深度
+    # gbuf 直读档的尺寸判据换基准（上面跳过后缓冲核对的对应另一半）：G-buffer RT 与深度
     # **同网格**（渲染网格），diffstruct 的 --gbuf 又要求它与 A/B 两图同尺寸，所以这里必须
     # 真的等于渲染网格——不等就是采集错档（比如 render_scale 不是 1 的那一档）。
     if gbuf is not None and dims and dims != render_grid:
         fail(f"gbuf 出图 {dims[0]}x{dims[1]} ≠ 渲染网格 {render_grid[0]}x{render_grid[1]}"
-             "——dump_gbuf 直读的是渲染分辨率上的 G-buffer RT；要与差分对同尺寸请配 render_scale=1", say=say)
-    # --size 在 dump_gbuf 档**不是不核**，而是换个对象核：那张图量不到"后缓冲是不是这个尺寸"
+             "——gbuf 直读的是渲染分辨率上的 G-buffer RT；要与差分对同尺寸请配 render_scale=1", say=say)
+    # --size 在 gbuf 直读档**不是不核**，而是换个对象核：那张图量不到"后缓冲是不是这个尺寸"
     # （它不经过后缓冲），但渲染网格必须等于请求尺寸，否则 --size 被静默忽略也会一路绿。
     if gbuf is not None and size and render_grid != size:
-        fail(f"请求 --size {size[0]}x{size[1]}，dump_gbuf 档的渲染网格却是 "
-             f"{render_grid[0]}x{render_grid[1]}——--size 没生效（llm_shot.size 被别处盖掉？）", say=say)
+        fail(f"请求 --size {size[0]}x{size[1]}，--gbuf 档的渲染网格却是 "
+             f"{render_grid[0]}x{render_grid[1]}——--size 没生效"
+              "（headless_size 被别处盖掉？它是创建期量，改完必须重开进程）", say=say)
     # velocity 生效核对（批 14.4；债-129 S2.5-C 撤并键后改由 aa 派生）。同 render_scale 的
     # 纪律：patch 只保证"配置里写了"，不保证"引擎按它建了 RT"。**反向同样要核**：默认档不该
     # 出现 velocity RT 行——出现了就说明门关不拢（图里多了一个 pass，而逐位不变红线单看截图
@@ -1187,7 +1267,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
         say(f"速度场: velocity {velDims[0]}x{velDims[1]} = 渲染网格 ✓")
     if size and dims and gbuf is None and dims != size:
         fail(f"请求 --size {size[0]}x{size[1]} 实得 {dims[0]}x{dims[1]}"
-             f"（headless 下 llm_shot.size 应当直接生效；回包后缓冲实测："
+             f"（headless 下 headless_size 应当直接生效；回包后缓冲实测："
              f"{backbuffer[0]}x{backbuffer[1]}）", say=say)
     say(f"网格   : 后缓冲 {backbuffer[0]}x{backbuffer[1]}  渲染 {render_grid[0]}x{render_grid[1]}"
         f"  render_scale={scaleEff}"
@@ -1204,7 +1284,7 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
 # 两条判据是**互补**的，不是冗余：
 #   · 钳位（阈值与算子在 `tools/regress.py` §2b，单一来源）守「整帧截断」——粗、绑配置松。
 #     **白侧对一切档 FAIL**（一张钳到白的图在任何档上都不该被当判据的底）；黑侧只在交付帧档
-#     FAIL、其余档出声不判（合成靶与 `dump_gbuf` 通道的大片纯黑是设计态 → `clamp_state`）。
+#     FAIL、其余档出声不判（合成靶与 gbuf 直读图的大片纯黑是设计态 → `clamp_state`）。
 #   · 曝光带守「还没截断但已经偏亮/偏暗」——细、绑配置，所以只在出厂交付档自动判。
 #     灵敏度实测：`--set scene:exposure=2.0`（线性 ×2 ≈ 原缺陷「2–4 倍过亮」的下界）
 #     纯白占比仍是 **0.000%** ⟹ 钳位判据**抓不到** ×2，只有带抓得到（p50 94.9 > 75）。
@@ -1255,13 +1335,15 @@ def band_mode(*, overrides: list[str] | None = None, from_build: bool = False,
               config_base=None, aa: str | None = None, ssr: bool = False,
               render_scale: float | None = None, clip: int | None = None,
               fsr_temporal: bool = False, fsr_jitter: bool = False,
-              force: bool = False) -> tuple[bool, str]:
+              gbuf: int | None = None, force: bool = False) -> tuple[bool, str]:
     """这次跑**该不该**按曝光带判定（纯函数，selftest 直接驱动）。返回 (判定?, 说明)。
 
     带是按「出厂交付档那一帧」标的，所以任何**换配置基准**的来路都让它不再适用（只报不判）：
     `--set`（含 `--set aa=…` 这类等价开法）、`--from-build`（跑 build 副本调试现场）、
-    `--config-base`（qa 靶配置：阴影/湿面全关，本来就不是交付帧）、以及会改渲染路径的具名
-    旗标 `--aa/--ssr/--render-scale/--clip/--fsr-*`。
+    `--config-base`（qa 靶配置：阴影/湿面全关，本来就不是交付帧）、会改渲染路径的具名
+    旗标 `--aa/--ssr/--render-scale/--clip/--fsr-*`，以及 `--gbuf N`——**G-buffer 通道直读拍
+    的根本不是交付帧**（metalrough / position 通道的天空就是纯黑，实测 0/3 通道 65.7%、
+    2/4 通道 99.9%+），拿交付档标定的带去判它 = 在合法档上误杀。
     🔴 **`--size` 故意不在列**：分位数是对**同一场景同一机位**的像素分布求的，换分辨率只是
     换样本数——实测（2026-10-27，本机同一次构建两档）1280×720 与 1600×900 的 p50/p95 读数
     **逐字相同**（55.7 / 231.1），纯黑 0.088% vs 0.087%。把它当"覆盖"会让每次 `--size`
@@ -1289,6 +1371,10 @@ def band_mode(*, overrides: list[str] | None = None, from_build: bool = False,
         dev.append("fsr-temporal")
     if fsr_jitter:
         dev.append("fsr-jitter")
+    # 🔴 `is not None` 而不是真值判断：0 号通道（albedo）大片纯黑同样是设计态（实测 65.7%），
+    #    `if gbuf:` 会把它读成"没开"，于是 `--gbuf 0` 每次红在钳位上（同旧 gbuf_channel 的 `n > 0` 坑）。
+    if gbuf is not None:
+        dev.append(f"gbuf={gbuf}")
     if force:
         return True, "强制判定（--band）" + (f"，带覆盖 {dev} 已被旗标压过" if dev else "")
     if dev:
@@ -1321,7 +1407,7 @@ def image_verdict(png, *, judge_band: bool, band_note: str = "", say=print) -> N
     say(f"画面   : 纯白 {white * 100:.3f}% 纯黑 {black * 100:.3f}%  "
         f"Rec.709 p50={p50:.1f} p95={p95:.1f}（字节域）  曝光带：{band_note}")
     # 黑侧与带同判据（只在交付帧档才有资格 FAIL，理由逐条写在 regress.clamp_state 的实测块
-    # 里：dump_gbuf 通道与合成靶的大片纯黑是**设计态**，一律判红会误杀 `just ssr-target` /
+    # 里：gbuf 直读图与合成靶的大片纯黑是**设计态**，一律判红会误杀 `just ssr-target` /
     # `just analytic` 这类既有档）；白侧不受管辖——实测 13 条既有档无一误报，而债-141 的
     # 案发形态就是钳白。
     state, note = regress.clamp_state(white, black, judge_black=judge_band)
@@ -1348,9 +1434,23 @@ def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="RGL 一次性 headless 冒烟 / 截图（走 RGL_CONFIG_DIR，不碰配置副本）")
     ap.add_argument("mode", choices=("smoke", "shot"))
-    ap.add_argument("--frames", type=int, default=8, help="第 N 帧截图（默认 8 = llm_shot 默认）")
-    ap.add_argument("--size", default="", help="截图尺寸 WxH（默认用配置里的 llm_shot.size）")
+    ap.add_argument("--frames", type=int, default=8,
+                    help="第 N 帧截图（默认 8 = 出厂交付帧口径）。轮 `GET /state` 到 "
+                         "`frame >= N` 再 `POST /shot` 收单。🔴 落点是「看到 frame ≥ N 之后的"
+                         "**下一次收单**」，不是精确第 N 帧：静态档逐位等价（第 8 帧 = 第 60 帧"
+                         "同哈希，实测），带时域历史或帧驱动运动的档要精确帧号请走 "
+                         "`POST /shotburst {\"start_frame\": N}`（tools/regress.py 的口径）")
+    ap.add_argument("--size", default="",
+                    help="截图尺寸 WxH（= patch runtime.lua 的 headless_size，创建期量；"
+                         "不给 = 用配置基准里的值）")
     ap.add_argument("--name", default="smoke_shot", help="shot 的 PNG 名（screenshots/<name>.png）")
+    ap.add_argument("--gbuf", type=int, default=None, metavar="N",
+                    help="G-buffer 通道直读（N = 通道号，0 = albedo）：作为 `POST /shot "
+                         "{\"gbuf\": N}` 的字段发出去，**不进配置**。该档下引擎忽略 --name、"
+                         "出图名写死 screenshots/gbuffer_N.png ⟹ 本工具按那个名字核对，且尺寸"
+                         "判据的基准换成渲染网格（不是后缓冲）。🔴 N = 0 也算开（旧实现拿 "
+                         "`n > 0` 判开关，ch0 每次误报「没拿到截图」）。上界不在这里挡："
+                         "合法通道数由引擎定，工具重复实现一遍 = 两处规则漂移的机会")
     ap.add_argument("--render-scale", type=float, default=None,
                     help="runtime.lua render_scale（内部渲染分辨率倍率，批 14.3；"
                          "不给 = 用配置基准里的值）。会**核对引擎实际生效值**，"
@@ -1399,9 +1499,8 @@ def parse_args() -> argparse.Namespace:
                          "configs/<文件>.lua 本体为准）。⚠ **字符串值必须自己带引号**："
                          "`--set shadow:mode=pcss` 写进 lua 是 `mode = pcss` = nil = 回落默认，"
                          "patch_lua 现在直接拒收这种裸值。例：`--set camera:mode='\"trackball\"'` "
-                         "换机位模式、`--set diagnostics:dump_gbuf=3` 出 G-buffer 直读图"
-                         "（后者引擎会忽略 --name，出图名固定 screenshots/gbuffer_3.png，"
-                         "本工具按该名字核对）")
+                         "换机位模式。⚠ 采集参数**不在这里**：G-buffer 直读是具名旗标 `--gbuf N`"
+                         "（→ `POST /shot {\"gbuf\": N}`），写进 lua 就是「配置里写了、没人读」的空开关")
     ap.add_argument("--config-base", type=Path, default=None,
                     help="以任意配置目录为基准（如 qa/configs/ssr_rig、qa/configs/analytic）。"
                          "与 --from-build 互斥。走的是同一套 staging + 生效核对，"
@@ -1420,7 +1519,9 @@ def parse_args() -> argparse.Namespace:
                          "--from-build/--config-base/渲染旗标），带覆盖时只报不判——本旗标把"
                          "「只报」升回「判」，灵敏度对照臂（`--set 'scene:exposure=2.0'`）靠它"
                          "才有判据。🔴 **白侧钳位不受本旗标管辖**：整帧钳到白在任何档都 FAIL")
-    ap.add_argument("--timeout", type=int, default=90, help="引擎最长存活秒数（默认 90）")
+    ap.add_argument("--timeout", type=int, default=90,
+                    help="引擎最长存活秒数（默认 90）：覆盖「等 RPC 起来 → 跑到第 N 帧 → "
+                         "/shot → /quit」整段。/quit 之后另有 30s 收尾宽限（smoke.QUIT_GRACE_S）")
     ap.add_argument("--sync", "--syncval", dest="sync", action="store_true",
                     help="在 VK_LAYER_VALIDATE_SYNC=1 下跑 = 打开 VVL 的同步验证（syncval），"
                          "hazard 以 [error] 落日志 ⟹ 计入 errors。默认不开（syncval 有实打实的"
@@ -1463,16 +1564,20 @@ def main() -> int:
     if diff := dirty_build_copy():
         print(f"[smoke] 注意（build 副本 configs/ 与仓库不同）: {', '.join(diff)}")
 
-    # 能力判据的数据源 = 引擎活着时的 `GET /state` 回包（能力观测批 2）——RPC 门由
-    # stage_configs 在 staging 里打开，端口每次现挑（不赌 8788 空着）。
+    # RPC 门由 stage_configs 在 staging 里打开，端口每次现挑（不赌 8788 空着）。它现在同时是
+    # **采集通路**（`/shot` 出图 + `/quit` 退出）与**能力判据的数据源**（`/state`）——
+    # 两个角色共用一条通道，所以"RPC 没起来"从"少一份快照"升级成"本次什么都采不到"。
     rpcPort = pick_rpc_port()
     shot_file = (f"{STAGING.name}/probe.png" if args.mode == "smoke"
                  else f"screenshots/{args.name}.png")
-    # dump_gbuf 注入档：引擎忽略 llm_shot.file、出图名写死 screenshots/gbuffer_N.png
+    # gbuf 直读档：引擎忽略请求里的 file、出图名写死 screenshots/gbuffer_N.png
     # ⟹ "请求的名字"与"该出现在磁盘上的名字"从这里分叉（判 PASS 与末尾的丢弃都按后者）。
-    gbuf = gbuf_channel(args.overrides)
+    # 🔴 `is not None` 而不是真值判断：0 号通道（albedo）是合法档，`if args.gbuf:` 会把它读成"没开"。
+    gbuf = args.gbuf
+    if gbuf is not None and gbuf < 0:
+        fail(f"--gbuf 要 0..N 的通道号（0 = albedo），收到 {gbuf}；不出 gbuf 图就别给这枚旗标")
     expect_file = f"screenshots/gbuffer_{gbuf}.png" if gbuf is not None else shot_file
-    stage_configs(args.from_build, shot_file, args.frames, size,
+    stage_configs(args.from_build, size,
                   args.render_scale, args.aa,
                   args.clip, args.fsr_temporal, args.fsr_jitter,
                   ssr=args.ssr, config_base=args.config_base,
@@ -1488,13 +1593,15 @@ def main() -> int:
           + (f"  fsr(temporal={'on' if args.fsr_temporal else 'off'}"
              f",jitter={'on' if args.fsr_jitter else 'off'})" if args.aa == "fsr" else "")
           + (f"  set[{', '.join(args.overrides)}]" if args.overrides else "")
-          + f"  rpc=127.0.0.1:{rpcPort}（能力判据数据源）")
+          + f"  rpc=127.0.0.1:{rpcPort}（出图 + 能力判据数据源）")
     if gbuf is not None:
-        print(f"出图   : dump_gbuf={gbuf} 注入 ⟹ 引擎忽略 llm_shot.file，按 {expect_file} 核对")
+        print(f'出图   : --gbuf {gbuf} ⟹ 走 `POST /shot {{"gbuf": {gbuf}}}`，'
+              f"引擎忽略 --name，按 {expect_file} 核对")
 
-    # 引擎输出直接落 LOG_PATH（run_engine_with_state 里打开），main 不再二次转写；
-    # /state 快照在引擎退出**之前**取（llm 截图模式一帧即退，端口 bind 在帧循环之前）。
-    code, log, secs, state = run_engine_with_state(exe, args.timeout, args.sync, rpcPort)
+    # 引擎输出直接落 LOG_PATH（run_engine 里打开），main 不再二次转写；`/state` 能力快照在
+    # `/shot` 之后、`/quit` 之前取（读到的才是被截那一帧附近的图）。
+    code, log, secs, state, shot_reply = run_engine(
+        exe, args.timeout, args.sync, rpcPort, args.frames, shot_file, gbuf)
     shot_path = BUILD_RGL / expect_file
     # 判据段整体住进 verdicts()（债-130①），它自己不碰磁盘 ⟹ 图在不在、PNG 多大由这里读好传进
     # 去。🔴 **顺序是隐式契约，别把这两行挪进 verdicts 之后再算**：
@@ -1506,7 +1613,7 @@ def main() -> int:
     #     判据函数重新绑上磁盘；真要收，就把这两行做成 verdicts 的惰性入参（Callable）。
     exists = shot_path.is_file()
     errors, warnings = verdicts(code, log, VerdictCfg(
-        expect_file=expect_file, shot_exists=exists,
+        expect_file=expect_file, shot_exists=exists, shot_reply=shot_reply,
         dims=png_size(shot_path) if exists else None, size=size,
         render_scale=args.render_scale,
         ssr=args.ssr, fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
@@ -1522,7 +1629,8 @@ def main() -> int:
             overrides=args.overrides, from_build=args.from_build,
             config_base=args.config_base, aa=args.aa, ssr=args.ssr,
             render_scale=args.render_scale, clip=args.clip,
-            fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter, force=args.band)
+            fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
+            gbuf=gbuf, force=args.band)
         import regress  # 延迟 import 的理由 → image_verdict 的注释
         try:
             img = regress.png_decode_file(shot_path)
@@ -1535,9 +1643,9 @@ def main() -> int:
         print(f"截图   : {kb} KB（冒烟探针，随 staging 丢弃）")
         shot_path.unlink(missing_ok=True)
     elif args.mode == "smoke":
-        # dump_gbuf 档的产物**不在 staging 里**（引擎写死 screenshots/gbuffer_N.png），
+        # gbuf 直读档的产物**不在 staging 里**（引擎写死 screenshots/gbuffer_N.png），
         # 照探针那句"随 staging 丢弃"去删，删掉的正是用户这次跑要的那张图。
-        print(f"截图   : {shot_path} ({kb} KB) — dump_gbuf 产物，不随 staging 丢弃")
+        print(f"截图   : {shot_path} ({kb} KB) — gbuf 直读产物，不随 staging 丢弃")
     else:
         print(f"截图   : {shot_path} ({kb} KB)")
     print(f"日志   : {LOG_PATH.relative_to(ROOT)}")
@@ -1682,9 +1790,13 @@ def selftest(quiet: bool = False) -> list[str]:
     # 按配置跑"。判据唯一的资产是「它还能不能看见东西」，所以这里的写法是：每条判据造
     # 一份**只坏在它身上**的合成数据，断言"红"且"红在它那一条"（needle）。
     # 批 2 换数据源后夹具是**两种形态**，各喂各的判据：
-    #   · 日志骨架 vlog()——运行模式类判据（headless 行、截图已保存、no_vvl、hazard、
-    #     dump_gbuf 出图名）与设备现场行（GPU / DGC / 设备规格）仍读日志；
-    #   · /state 回包 vstate()——能力类判据（RT / render scale / 后缓冲 / FSR）只读回包。
+    #   · 日志骨架 vlog()——运行模式类判据（headless 行、no_vvl、hazard）与设备现场行
+    #     （GPU / DGC / 设备规格）仍读日志；
+    #   · /state 回包 vstate()——能力类判据（RT / render scale / 后缓冲 / FSR）只读回包；
+    #   · /shot 回包 shot_reply（VerdictCfg 字段）——gbuf 直读档的**出图名**判据读它。
+    # 🔴 P0 截图通路收敛后 vlog 骨架里**没有**「截图已保存」行：那是引擎自截的产物，
+    # 走 `/shot` 后不再发。出图判据改吃磁盘（`shot_exists`），旧行只作为**反向用例**出现
+    # （"日志说存了也不许顶替磁盘上没有"）。
     # 🔴 旧夹具形态是"手抄的日志行"，只能表达"这行文案在/不在"，表达不了"来源整个没了"。
     # ⑭ 组前三条正是旧形态天生写不出的（也是本批真正的收获）：
     #   ① 回包里整个 capabilities 段不存在 ⟹ 红（计划 §5 硬规则 2）；
@@ -1707,7 +1819,11 @@ def selftest(quiet: bool = False) -> list[str]:
 
     def vlog(*extra: str, drop: str = "") -> str:
         """「全好」启动日志骨架（运行模式类判据的数据源 + 设备现场行）；
-        extra 追加行，drop 按子串删行（造"引擎没打这行"的现场）。"""
+        extra 追加行，drop 按子串删行（造"引擎没打这行"的现场）。
+
+        🔴 这里**不含**任何出图行：出图判据的数据源是磁盘（`shot_exists`）与 `/shot` 回包
+        （`shot_reply`），日志不参与（P0 截图通路收敛）。
+        """
         base = [
             "[0] [info] [main_impl.cppm:169] headless 模式：脱离 SDL/compositor（1280x720）",
             "[0] [info] [utils.cppm:333] Selected rendering GPU: Test GPU (score=1)",
@@ -1716,8 +1832,6 @@ def selftest(quiet: bool = False) -> list[str]:
             "[0] [info] [main_impl.cppm:277] render scale = 1 → render 1280x720 (swapchain 1280x720)",
             "[0] [info] [main_scene.cppm:828] DGC path: device='Test GPU' graphicsIndirect=false "
             "computeIndirect=true static=true -> 读回重放 (CPU 回退) [cull_replay=cpu]",
-            "[0] [info] [ecs_frame_diag.cppm:89] llm_debug: 截图已保存 (/abs/.smoke/probe.png) "
-            "— render 1280x720 / swapchain 1280x720 (scale 1)",
         ]
         if drop:
             base = [ln for ln in base if drop not in ln]
@@ -1787,16 +1901,20 @@ def selftest(quiet: bool = False) -> list[str]:
 
     def vcfg(**kw) -> VerdictCfg:
         """合成 cfg：默认 = 「默认档 + 全好」（图在盘上、1280x720、aa/ssr/velocity 全关、
-        回包出厂档），用例只写它要改的那一两个字段。「没拿到回包」显式传 state=None。"""
+        回包出厂档），用例只写它要改的那一两个字段。「没拿到回包」显式传 state=None，
+        「/shot 没回 file」显式传 shot_reply=None。"""
         base = dict(expect_file=".smoke/probe.png", shot_exists=True, dims=(1280, 720),
-                    state=vstate())
+                    shot_reply="/abs/build/rgl/.smoke/probe.png", state=vstate())
         base.update(kw)
         return VerdictCfg(**base)
 
-    def shot_line(name: str) -> str:
-        """引擎的出图行（dump_gbuf 档引擎忽略 llm_shot.file、名字写死 gbuffer_N.png）。"""
-        return ("[0] [info] [ecs_frame_diag.cppm:89] llm_debug: 截图已保存 (/abs/screenshots/"
-                + name + ") — render 1280x720 / swapchain 1280x720 (scale 1)")
+    def shot_reply(name: str) -> str:
+        """`/shot` 回包里的 file（writeCapturePng 给的**绝对路径**）。
+
+        gbuf 直读档引擎忽略请求里的 file、名字写死 gbuffer_N.png ⟹ 出图名判据只能问它，
+        而"名字口径变了"的形态（多挂字 / 换目录 / 换通道号）都在这一个字符串里（⑥⑭ 组）。
+        """
+        return "/abs/build/rgl/screenshots/" + name
 
     # 日志侧夹具：只留**仍在吃日志**的判据所需（运行模式类 + 设备现场）。末尾七行
     # VEL/SSR/SSR_TRACE/TAA/FSR/TEMP_ON/JIT 是引擎今天真发的 RT / FSR 生效行，但批 2 起
@@ -1807,11 +1925,19 @@ def selftest(quiet: bool = False) -> list[str]:
     NO_VVL = "[0] [warning] [diagnostics_impl.cppm:120] diagnostics: no_vvl = true"
     HAZARD = "[0] [error] [utils.cppm:210] Sync validation: WRITE_AFTER_WRITE hazard detected"
     VVL_ERR = "[0] [error] [utils.cppm:210] VUID-VkCmdPipelineBarrier 01133 违规"
-    SHOT_FAIL = "[0] [error] [ecs_frame_diag.cppm:93] llm_debug: 截图失败 (回读超时)"
+    # 引擎**不再自截**，也就再没有任何"截图已保存"的 info 行；这两条各钉一条反向判据：
+    #   · SHOT_SAVED_LEGACY —— 日志说"存了"不许顶替"磁盘上没有"（出图判据只认磁盘）。它现在
+    #     长得跟真行一样（同一个落盘模块的名字），承重的那半边因此更硬：不是"旧格式认不出"，
+    #     而是"任何一条说存好了的日志都不算数"。
+    #   · SHOT_FAIL —— 落盘模块 capture_sink（writeCapturePng 的家）在写盘失败时发的 error 行
+    #     （`rgl/capture_sink_impl.cppm` 的 writePng failed），照旧走 errors 通道：图在盘上时
+    #     不 fail()，但 errors 非空 = main 判 FAIL。
+    SHOT_SAVED_LEGACY = ("[0] [info] [capture_sink_impl.cppm:89] capture_sink: 截图已保存 "
+                         "(/abs/.smoke/probe.png) — render 1280x720 / swapchain 1280x720")
+    SHOT_FAIL = ("[0] [error] [capture_sink_impl.cppm:308] capture_sink: writePng failed: "
+                 "/abs/.smoke/probe.png —— disk full")
     DIAG_OTHER = "[0] [warning] [diagnostics_impl.cppm:62] diagnostics: rpc_port=0 越界（1..65535），回落 8788"
     HAZARD_EDGE = "[0] [info] [shader_impl.cppm:405] compute hazard: a ↔ b（heap 槽 3）由边 'x' 覆盖"
-    SHOT_GBUF_TAILORED = ("[0] [info] [ecs_frame_diag.cppm:89] llm_debug: 截图已保存 "
-                          "(/abs/screenshots/gbuffer_3.png — 1280x720) — render 1280x720")
     GATE_NO_VVL = "[0] [warning] [gate_lint_impl.cppm:354] gate_lint[no_vvl]: 本门 inert（验证层被关）"
     VEL = "[0] [info] [render_graph_rtslot.cppm:148] velocity (RGBA16F, 像素单位 prev−cur): 1280x720 slot 5"
     SSR = "[0] [info] [render_graph_rtslot.cppm:195] ssr (RGBA16F, 成片+屏幕空间反射): 1280x720 slot 6"
@@ -1873,7 +1999,7 @@ def selftest(quiet: bool = False) -> list[str]:
     # ② 引擎非零退出。顺序契约（批 2 版）：非零退出**先于**缺图与缺回包报出——引擎崩了
     #    的时候缺图缺回包都是果不是因，归因必须落在真因上。
     must_fail("引擎非零退出必须红", "引擎非零退出", 1, vlog(), vcfg())
-    must_fail("非零退出优先于缺图", "引擎非零退出", 1, vlog(drop="截图已保存"), vcfg())
+    must_fail("非零退出优先于缺图", "引擎非零退出", 1, vlog(), vcfg(shot_exists=False))
     must_fail("非零退出优先于缺回包", "引擎非零退出", 1, vlog(), vcfg(state=None))
 
     # ③ errors 通道（不走 fail() 的最后一条判据：main 据 errors 非空打 FAIL 并返回 1）
@@ -1888,29 +2014,42 @@ def selftest(quiet: bool = False) -> list[str]:
     must_fail("--sync 撞 no_vvl 必须红", "验证层没启用", 0, vlog(NO_VVL), vcfg(sync=True))
     must_pass("no_vvl 只在 --sync 档算红（默认档不核）", 0, vlog(NO_VVL), vcfg())
 
-    # ⑤ 出图：日志说存了 + 磁盘上真有，两者缺一都算没出图
-    must_fail("日志缺「截图已保存」行必须红", "没拿到截图", 0, vlog(drop="截图已保存"), vcfg())
+    # ⑤ 出图：判据的数据源 = **磁盘上那个文件在不在**（`/shot` 交没交图没有更近的口径）。
+    #    🔴 迁移前这里是「日志说存了 + 磁盘上真有，两者缺一都算没出图」；引擎不再自截后
+    #    日志那条判据**没有对应物**，而它的承重半边（"日志行不等于文件在"）由下面那条
+    #    反向用例保住：旧的「截图已保存」行**不许**顶替"磁盘上没有"——把判据改回"看日志"
+    #    就红在这里。（⑭ 组另有一条：error 级的「截图失败」行仍走 errors 通道，不走磁盘判据。）
     must_fail("磁盘上没有那张图必须红", "没拿到截图", 0, vlog(), vcfg(shot_exists=False))
+    must_fail("旧的「截图已保存」日志行不许顶替磁盘判据", "没拿到截图", 0,
+              vlog(SHOT_SAVED_LEGACY), vcfg(shot_exists=False))
+    must_pass("日志里没有出图行不影响判据（引擎走 /shot，不再自截）", 0, vlog(), vcfg())
     must_fail("截图尺寸 ≠ 后缓冲必须红", "回读链路与交换链对不上", 0, vlog(), vcfg(dims=(800, 600)))
     must_fail("--size 请求了实得却是别的", "实得 1280x720", 0, vlog(), vcfg(size=(800, 600)))
 
-    # ⑥ dump_gbuf 注入档：出图名与尺寸基准都换（引擎忽略 llm_shot.file；出图名判据仍读
-    #    日志，尺寸基准 render_grid 批 2 起来自回包）
-    must_pass("gbuf 档出图名对上就不红", 0, vlog(shot_line("gbuffer_3.png"), drop="截图已保存"),
-              vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png"))
-    must_fail("gbuf 档引擎报的出图名不是推出的那个", "出图路径不是 gbuffer_3.png",
-              0, vlog(), vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png"))
+    # ⑥ gbuf 直读档：出图名与尺寸基准都换（引擎忽略请求里的 file ⟹ 出图名判据读 `/shot`
+    #    回包的 file；尺寸基准 render_grid 批 2 起来自回包）
+    must_pass("gbuf 档出图名对上就不红", 0, vlog(),
+              vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png",
+                   shot_reply=shot_reply("gbuffer_3.png")))
+    #    回包没有 file（RPC 层没交上来）与"交上来的是别的通道/别的名字"都必须红——
+    #    这一档磁盘上可能留着**上一次别的通道**的同名旧图，只问"在不在"就会认错图。
+    must_fail("gbuf 档没有 /shot 回包必须红", "出图路径不是 gbuffer_3.png",
+              0, vlog(), vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png",
+                              shot_reply=None))
+    must_fail("gbuf 档回包是别的通道必须红（磁盘上那张是上一次的）", "出图路径不是 gbuffer_3.png",
+              0, vlog(), vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png",
+                              shot_reply=shot_reply("gbuffer_2.png")))
     #    gbuf 档的尺寸判据基准是**渲染网格**，拿后缓冲判它 = 在合法档上误杀（needle 换掉
     #    就证明它红在 gbuf 那条而不是后缓冲那条 = 两条判据的分档确实生效）
-    must_fail("gbuf 出图 ≠ 渲染网格必须红", "dump_gbuf 直读的是渲染分辨率",
-              0, vlog(shot_line("gbuffer_3.png"), drop="截图已保存"),
-              vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png", dims=(640, 360)))
+    must_fail("gbuf 出图 ≠ 渲染网格必须红", "gbuf 直读的是渲染分辨率",
+              0, vlog(), vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png",
+                              shot_reply=shot_reply("gbuffer_3.png"), dims=(640, 360)))
     must_fail("gbuf 档 --size 没落到渲染网格必须红", "--size 没生效",
-              0, vlog(shot_line("gbuffer_1.png"), drop="截图已保存"),
-              vcfg(gbuf=1, expect_file="screenshots/gbuffer_1.png", size=(800, 600)))
+              0, vlog(), vcfg(gbuf=1, expect_file="screenshots/gbuffer_1.png",
+                              shot_reply=shot_reply("gbuffer_1.png"), size=(800, 600)))
     must_pass("gbuf 档 --size 落到渲染网格就不红（丢掉不等号必须红在这里）", 0,
-              vlog(shot_line("gbuffer_1.png"), drop="截图已保存"),
-              vcfg(gbuf=1, expect_file="screenshots/gbuffer_1.png", size=(1280, 720)))
+              vlog(), vcfg(gbuf=1, expect_file="screenshots/gbuffer_1.png",
+                           shot_reply=shot_reply("gbuffer_1.png"), size=(1280, 720)))
 
     # ⑦ render_scale：请求 ≠ 生效（patch 只保证"配置里写了"）+ render 段的来源核对
     must_fail("render 段缺 scale 键必须红（口径来源坏，缺键是错）", "缺键 'scale'",
@@ -2105,14 +2244,18 @@ def selftest(quiet: bool = False) -> list[str]:
                   fsr={"gateOpen": True, "usable": True, "renderW": 1280, "renderHeight": 720,
                        "upscaleWidth": 1280, "upscaleHeight": 720, "temporalEffective": False,
                        "temporalConfig": False, "jitterWired": False, "jitterPhase": 0})))
-    #    运行模式类判据的近邻行用例（数据源仍是日志，批 2 不动它们）：
-    must_fail("「截图失败」行不能当成出图成功（磁盘上还留着上一次的图）", "没拿到截图",
-              0, vlog(SHOT_FAIL, drop="截图已保存"), vcfg())
+    #    运行模式类判据的近邻行用例（数据源仍是日志，P0 不动它们）：
+    #    「writePng failed」是落盘模块 capture_sink（writeCapturePng 的家）发的 error 行：
+    #    图在盘上时它**不**触发 fail()（出图判据看磁盘），但必须进 errors —— 那条通道是
+    #    main 打 `结果 : FAIL` 的唯一依据，把它读成"日志行不算数"就丢了一半判据。
+    msg, errs, _ = vrun(0, vlog(SHOT_FAIL), vcfg())
+    vok(not msg and len(errs) == 1 and any("writePng failed" in e for e in errs),
+        f"落盘 error 行须走 errors 通道而不是出图判据（msg={msg[:40]!r} errs={errs}）")
     must_pass("--sync 档下非 no_vvl 的 diagnostics 行不该红", 0, vlog(DIAG_OTHER), vcfg(sync=True))
     must_pass("--size 请求且实得一致就不红（丢掉不等号必须红在这里）", 0, vlog(), vcfg(size=(1280, 720)))
     must_fail("出图名后面多挂了字（口径形态变了）必须红", "出图路径不是 gbuffer_3.png",
-              0, vlog(SHOT_GBUF_TAILORED, drop="截图已保存"),
-              vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png"))
+              0, vlog(), vcfg(gbuf=3, expect_file="screenshots/gbuffer_3.png",
+                              shot_reply="/abs/screenshots/gbuffer_3.png — 1280x720"))
     must_pass("gate_lint 提到 no_vvl 不算「验证层没启用」（判据锚在 diagnostics: 行）", 0,
               vlog(GATE_NO_VVL), vcfg(sync=True))
     #    hazard 计数是 --sync 档的核心读数，放宽成数 "hazard" 子串就会被"已覆盖的边"那行喂饱
@@ -2126,7 +2269,8 @@ def selftest(quiet: bool = False) -> list[str]:
         f"能力核对必须打自证读数（数据源可归因）：{readout}")
 
     done.append(f"判据段 verdicts：{vcase} 个合成用例逐条钉住（阳性锚点 + 每条 fail() 会红、"
-                "每条放行档不红；批 2 新增「来源整个没了 / 字段改名 / 日志行不许顶替回包」三类）")
+                "每条放行档不红；批 2 新增「来源整个没了 / 字段改名 / 日志行不许顶替回包」，"
+                "P0 新增「日志行不许顶替磁盘出图判据 / 出图名只认 /shot 回包」）")
 
     # ⑮ 陈旧产物检查（guard_freshness）：三态（拦 / 放行 / 豁免降级）+ 反向用例。
     #    为什么这组必须存在：2026-10-19 的假阴性（哨兵没编进 SPV、截图与正常渲染逐像素相同、
@@ -2250,7 +2394,7 @@ def selftest(quiet: bool = False) -> list[str]:
     vok("零分辨力（钳位）" in msg, f"只报不判档下钳位仍须红：{msg[:80]!r}")
     # 黑侧的射程（与白侧**故意**不对称，理由逐条写在 regress.clamp_state 的实测块里）：
     # 交付帧档全黑必须红，非交付档必须**出声但不红**——把 judge_black 的接线改成恒 True 会
-    # 误杀 `just ssr-target`（靶的负对照要求全黑）与 dump_gbuf 2/4 通道，改成恒 False 会
+    # 误杀 `just ssr-target`（靶的负对照要求全黑）与 gbuf 直读 2/4 通道，改成恒 False 会
     # 放过交付帧黑屏。两条各钉一边，缺一条就是给"顺手统一"留口子。
     msg, out = img_run(_img_px([0] * 100), judge_band=False)
     vok(not msg and any("只出声不判" in ln for ln in out),
@@ -2285,9 +2429,14 @@ def selftest(quiet: bool = False) -> list[str]:
     vok(judge and "强制判定" in note, f"--band 必须压过覆盖继续判：{judge} {note!r}")
     for kw in ({"from_build": True}, {"config_base": "qa/configs/ssr_rig"}, {"aa": "taa"},
                {"ssr": True}, {"render_scale": 0.5}, {"clip": 13},
-               {"fsr_temporal": True}, {"fsr_jitter": True}):
+               {"fsr_temporal": True}, {"fsr_jitter": True},
+               # gbuf 两枚：**0 号通道必须在列**——写成 `if gbuf:` 时 gbuf=3 照样绿、
+               # 只有 gbuf=0 会红（实测 `--gbuf 3` 的纯黑 65.7% 是设计态，见 band_mode 注释）。
+               {"gbuf": 3}, {"gbuf": 0}):
         judge, note = band_mode(**kw)
         vok(not judge and "只报不判" in note, f"带覆盖 {kw} 应只报不判：{judge} {note!r}")
+    vok("gbuf=0" in band_mode(gbuf=0)[1],
+        f"gbuf=0 必须点名（漏掉 0 号通道 = `--gbuf 0` 每次误杀在钳位）：{band_mode(gbuf=0)[1]!r}")
     # 🔴 `--size` **不算覆盖**（分位数对同一场景同一机位换分辨率不敏感，见 band_mode 注释）：
     #    把它算进去 = 每次 `--size` 都自动降级成只报不判 = 这条判据最省事的静默绕法。
     vok("size" not in band_mode.__code__.co_varnames,

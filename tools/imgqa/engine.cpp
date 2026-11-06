@@ -7,6 +7,7 @@
 // 加一个诊断键动那里。
 
 #include "imgqa.h"
+#include "engine_profile_gates.h"  // ensureRpcProfileForm（runEngineOnce 先铺 RPC 形态再驱动）
 #include "engine_spv.h"  // checkShadersFresh（拆出：本文件加 /readback 后顶到 500 行）
 #include "readback.h"  // Engine::readback 的回包类型（定义处；imgqa.h 只前置声明）
 
@@ -44,9 +45,9 @@ const std::string& projectRoot()
 }
 
 /// 引擎运行目录（声明在 `imgqa.h`，`blend_lit.cpp` 也吃它）。原先住本文件的匿名 namespace，
-/// 提出来的理由不是"要给外面用"这一句空话，而是：`blend_lit.cpp` 要按**同一条基准**拼
-/// llm_shot.file 的绝对路径，自己再拼一遍 `projectRoot() + "/build/rgl"` 就是第二份真相，
-/// 而运行期可搬运（RGL_ROOT 覆盖 projectRoot）那条性质会跟着丢。
+/// 提出来的理由不是"要给外面用"这一句空话，而是：`blend_lit.cpp` 要按**同一条基准**把
+/// `/shot` 出的相对路径拼成绝对路径去读图，自己再拼一遍 `projectRoot() + "/build/rgl"` 就是
+/// 第二份真相，而运行期可搬运（RGL_ROOT 覆盖 projectRoot）那条性质会跟着丢。
 std::string buildRglDir() { return projectRoot() + "/build/rgl"; }
 
 // ── Engine ─────────────────────────────────────────────────────────────────
@@ -301,13 +302,13 @@ std::string Engine::stateRaw()
     return res->body;
 }
 
-std::string Engine::shot(const std::string& tag, const char* attachment, int gbuf)
+std::string Engine::shotTo(const std::string& file, const char* attachment, int gbuf)
 {
-    json body{{"file", "screenshots/imgqa_" + tag + ".png"}};
+    json body{{"file", file}};
     if (attachment)
         body["attachment"] = attachment;
-    // 诊断直读 G-buffer 通道（dump_gbuf 同路，线性原字节）。写盘名由引擎硬编码
-    // （gbuffer_N.png，见 writeCapturePng），file 键会被忽略——响应回真实路径，下面照它读。
+    // 诊断直读 G-buffer 通道（线性原字节）。写盘名由引擎硬编码（gbuffer_N.png，见
+    // writeCapturePng），file 键会被忽略——响应回真实路径，下面照它读。
     if (gbuf >= 0)
         body["gbuf"] = gbuf;
     auto res = impl_->http->Post("/shot", body.dump(), "application/json");
@@ -322,6 +323,11 @@ std::string Engine::shot(const std::string& tag, const char* attachment, int gbu
     if (!fs::exists(p))
         throw std::runtime_error("/shot 返回的路径不存在: " + p.string());
     return p.string();
+}
+
+std::string Engine::shot(const std::string& tag, const char* attachment, int gbuf)
+{
+    return shotTo("screenshots/imgqa_" + tag + ".png", attachment, gbuf);
 }
 
 ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefix)
@@ -585,55 +591,25 @@ Engine::~Engine()
     impl_->killTree();
 }
 
-void runEngineOnce(const std::string& configDir, int timeoutSec)
+void runEngineOnce(const std::string& configDir, const ShotOnce& shot, int timeoutSec)
 {
-    // 新鲜度守卫先于一切（与 Engine 构造同一条，见 checkShadersFresh 注释）。
-    checkShadersFresh();
-    // 单实例纪律与 Engine 同款（见 Engine 构造处注释——pgrep 用 returncode，别拿
-    // `-c` 的 stdout "0" 判真假）。
-    if (std::system("pgrep -x rgl >/dev/null 2>&1") == 0)
-        throw std::runtime_error(
-            "已有 rgl 进程在跑。imgqa 要求单实例——并行实例会互相遮挡合成，同时扭曲画面与帧率");
-
-    const std::string bin = buildRglDir() + "/rgl";
-    const std::string logPath = buildRglDir() + "/imgqa_run.log";
-    // **fork 前必须 flush**：子进程 freopen(stdout) 会关闭并冲刷继承来的 stdio 缓冲，
-    // 父进程尚未落盘的输出会被子进程再打一遍（实测：表头打 5 份 = 4 次 fork + 1 次
-    // 父进程退出）。管道下 stdout 是全缓冲，所以只在重定向到文件/终端时才复现。
-    std::fflush(stdout);
-    std::fflush(stderr);
-    const pid_t pid = ::fork();
-    if (pid < 0)
-        throw std::runtime_error("fork 失败");
-    if (pid == 0) {
-        if (::chdir(buildRglDir().c_str()) != 0)
-            _exit(120);
-        if (freopen(logPath.c_str(), "wb", stdout) == nullptr)
-            _exit(121);
-        dup2(fileno(stdout), fileno(stderr));
-        setenv("RGL_CONFIG_DIR", configDir.c_str(), 1);
-        execl(bin.c_str(), "rgl", static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    // llm_debug 截图模式下引擎自己退（llm_shot 拍完收工）；提前退 = 配置错，
-    // 必须当场报错附日志——探针排查里"引擎没起来"被当成"闭式解不符"是最贵的假线索。
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::seconds(timeoutSec);
-    while (std::chrono::steady_clock::now() < deadline) {
-        int st = 0;
-        if (waitpid(pid, &st, WNOHANG) == pid) {
-            if (st != 0)
-                throw std::runtime_error("引擎退出 status=" + std::to_string(st)
-                    + "，见 " + logPath);
-            return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-    }
-    ::kill(pid, SIGTERM);
-    int st = 0;
-    ::waitpid(pid, &st, 0);
-    throw std::runtime_error("引擎 " + std::to_string(timeoutSec)
-        + "s 未退出（llm_shot 未生效？配置未含 llm_debug），见 " + logPath);
+    // 先把副本铺成 RPC 形态，再驱动（改写口径与「键不在就追加到表尾」的理由 →
+    // `ensureRpcProfileForm`）。顺序不能反：`Engine` 构造就要连 RPC。
+    ensureRpcProfileForm(configDir);
+    // 单实例纪律、SPV 新鲜度守卫、fork、等 RPC 就绪、`/quit` 收尸全在 `Engine` 里——
+    // 本函数只是「起一次、推进到目标帧、出一张图、干净退出」这条最短路径的薄封装。
+    // 引擎若因配置没被接受而提前退出，构造当场抛并附日志尾部（比旧路那句
+    // 「N s 未退出（截图键未生效？）」指得准得多——旧路把「配置坏了」与「自截没开」混成一条）。
+    Engine eng(configDir);
+    // 帧号口径：`advanceFrames` 是**相对**推进（旧配置路是精确第 N 帧），落点 = 第 ≥N 的下一帧。
+    // 本函数全部消费方的靶都是静态的（spin=false + aa=off）⟹ 与旧路逐位相同，三条锚已证。
+    // 动态靶要钉死帧号请走 `shotBurstAt`（绝对帧锚），别改这里。
+    if (shot.frame > 0)
+        eng.advanceFrames(static_cast<uint32_t>(shot.frame), timeoutSec);
+    // 返回值（引擎落盘的绝对路径）刻意不接：`shotTo` 内部已验「应答里的路径必须存在」，
+    // 而调用侧读图用的就是它自己传进来的 `shot.file`（同一个 CWD 基准）——再拿一遍路径
+    // 只会多出一个「两个路径哪个才是真相」的问题。
+    static_cast<void>(eng.shotTo(shot.file, nullptr, shot.gbuf));
 }
 
 }  // namespace RGL::imgqa

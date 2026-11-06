@@ -49,7 +49,7 @@ cv::Mat linearLuma(const std::string& path)
     return f.luma;
 }
 
-/// dump_gbuf=3 出图（metalrough）→ .g 通道归一 roughness（UNORM8 → g/255）。
+/// gbuf 直读出图（`just shot --gbuf 3` = metalrough）→ .g 通道归一 roughness（UNORM8 → g/255）。
 /// OpenCV BGR 序：.g = ch[1]。尺寸与 A/B 不符 = 采集错帧/错档，抛。
 cv::Mat roughnessFromGbuf(const cv::Mat& gbufBgr, const cv::Size& extent)
 {
@@ -57,7 +57,7 @@ cv::Mat roughnessFromGbuf(const cv::Mat& gbufBgr, const cv::Size& extent)
         throw std::runtime_error("gbuf 与 A/B 尺寸不符: " + std::to_string(gbufBgr.cols)
             + "x" + std::to_string(gbufBgr.rows) + " vs "
             + std::to_string(extent.width) + "x" + std::to_string(extent.height)
-            + "（dump_gbuf 必须与差分对同 extent 采集）");
+            + "（gbuf 直读图必须与差分对同 extent 采集）");
     cv::Mat ch[3];
     cv::split(gbufBgr, ch);
     cv::Mat rough;
@@ -106,7 +106,7 @@ void printDiffStructReport(const DiffStructStat& st, const std::string& aPath,
     std::printf("参考：过门控（0<roughness<%.2f，g=0 天空除外）像素 = %lld = %.2f%%\n", gate,
         static_cast<long long>(st.gatePixels),
         100.0 * st.gatePixels / std::max<int64_t>(1, st.total));
-    // ④ 命中率（§3.2 未还账⑤：此前手算 = dump_gbuf=3 + 开关差分两个已有产物相除）。
+    // ④ 命中率（§3.2 未还账⑤：此前手算 = gbuf 直读图 + 开关差分两个已有产物相除）。
     // 分母 0 = 无定义，报「无定义」不报 0%（同 p90/p10 的 NaN 纪律）。
     if (st.gatePixels > 0) {
         std::printf("④ 命中率（|Δ|>ε ∧ 过门控 / 过门控）: %lld / %lld = %.2f%%\n",

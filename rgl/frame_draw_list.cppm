@@ -15,7 +15,7 @@ import rtgi_tlas_desc;  // TlasInstanceDesc（RTGI 逐帧 refit 的实例描述�
 namespace RGL {
 
 // 绘制契约（ECS 规范 4：渲染 system 产出、执行器盲执行的唯一接口）。
-// 2026-09-02 拆自 vkrenderer：struct 与 Renderer 执行器解耦——ecs/llm_debug/main 只
+// 2026-09-02 拆自 vkrenderer：struct 与 Renderer 执行器解耦——ecs/截图落盘模块/main 只
 // import 本模块即可表达契约，不必拖入整个 Renderer（Vulkan 执行层）。
 //
 /**

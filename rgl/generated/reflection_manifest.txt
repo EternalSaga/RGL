@@ -104,7 +104,7 @@ b9b0285e96bce645e3eb920dfd89bdaf8266f0dd  rgl/shaders/taa.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
+67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -177,7 +177,7 @@ b9b0285e96bce645e3eb920dfd89bdaf8266f0dd  rgl/shaders/taa.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
+67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
@@ -250,7 +250,7 @@ b9b0285e96bce645e3eb920dfd89bdaf8266f0dd  rgl/shaders/taa.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
+67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 2fe8a12e40fd06dd060c056f46fea061c5df7d82  rgl/shaders/rt_gt.trace.slang
 6e4608885228d2c7aecd52f5df47b2abed247e07  rgl/shaders/rt_gt_sky.trace.slang
 75845a92814543ec1172cd8c41577ea98f84acd6  rgl/shaders/rt_gt_bounce.trace.slang
@@ -323,7 +323,7 @@ b9b0285e96bce645e3eb920dfd89bdaf8266f0dd  rgl/shaders/taa.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
+67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -396,7 +396,7 @@ b9b0285e96bce645e3eb920dfd89bdaf8266f0dd  rgl/shaders/taa.frag.slang
 8c2caa6249bc99f17d61504d1f58bdd50b8ace28  rgl/shaders/transparent_unlit.frag.slang
 ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.frag.slang
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-cfcbcb48b3523c97460f0917c215831192b60ba8  rgl/shaders/velocity.frag.slang
+67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 506c5eb68b693a2071eea7c759d955628793a77f  rgl/features_config.json
 6033ff6a4b97839acdccbe9bc97ddb6fc70091ed  tools/templates/features_cppm.inja
 56b0abc4169eeddac39f5aa8981642a583de52af  rgl/param_semantics.json
@@ -406,4 +406,4 @@ edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
 9a435075bf0485e0e34c2adabb194e27f0c3d02b  rgl/rpc_schema.lua
 edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
 9a435075bf0485e0e34c2adabb194e27f0c3d02b  rgl/rpc_schema.lua
-ee1c036d7427f50ffabedcccf07e0ac3ce2dd3b0  tools/templates/rpc_schema_md.inja
+384451a9f84f1861af5e6dbb4af6479fa39eed46  tools/templates/rpc_schema_md.inja

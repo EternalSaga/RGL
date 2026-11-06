@@ -160,12 +160,12 @@ export class Renderer {
 	[[nodiscard]] std::expected<void, Error> drawFrame(const FrameDrawList& list);
 
 	// ===== 帧内捕获（2026-09-10 Phase 10 批次 0 手术 2：状态与实现迁 frame_capture
-	// 模块 FrameCapturer，此处保留原签名转发——llm_debug/ecs 消费面零改动）=====
-	/** llm_debug 消费的类型别名（原 Renderer 嵌套类型；定义见 frame_capture）。 */
+	// 模块 FrameCapturer，此处保留原签名转发——RPC/ecs 消费面零改动）=====
+	/** 截图落盘侧消费的类型别名（原 Renderer 嵌套类型；定义见 frame_capture）。 */
 	using FrameCapture = RGL::FrameCapture;
 	/**
 	 * drawFrame 前调用：请求本帧回读捕获（转发 FrameCapturer::request）。
-	 * @param gbufChannel -1 = swapchain 后缓冲；>=0 = G-buffer 通道号（dump_gbuf）
+	 * @param gbufChannel -1 = swapchain 后缓冲；>=0 = G-buffer 通道号（RPC `/shot` 的 gbuf）
 	 */
 	void requestFrameCapture(int gbufChannel = -1) { capturer.request(gbufChannel); }
 	/**

@@ -361,6 +361,10 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gltf_loader_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/image_codec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/image_codec_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache.cppm"      # P2a 纹理解码（RGBA8）+ P2b 环境重投影（SH9+6 面 RGBA16F）的**磁盘缓存**。**缝 = 「一段源文件字节 ↔ 一份衍生产物」在磁盘上的存取与自校验**，失效形态 = 读到不该读的字节（键碰撞 / 文件截断 / 版本不符被静默当命中），与 texture_pool（解码调用序）、texture_upload（GPU 分配/barrier/提交）三者互不重叠，判据也各在一处。零设备（哈希 + 文件 IO）⟹ rlbase，坏文件拒绝那条能在 `just test` 里毫秒级钉。拆成主接口 + 分区的判据 = BMI 暴露面：接口不吃 `<filesystem>`/`<fmt>` 的 GMF，先例 = rtgi_probe 的 readFileBytes
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_disk.cppm"  # 同上（**磁盘容器原语**接口分区 `:disk`：小端字段 / fnvWords+payloadChecksum / say / 原子 tmp+rename / 写失败抑制 / 整读 / 汇总计数。拆的判据 = 「一只箱子装两种东西」——两类载荷共用箱子（任务书红线：校验和口径别新造第二套），`:impl` 与 `:env` 各 import :disk；箱子导出的名字主接口不 re-export，消费者一个都看不见）
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_impl.cppm"  # 同上（**纹理解码缓存**实现分区 `:impl`，与接口同登记 FILE_SET；只管 RGBA8 容器的头部布局与校验判据）
+    "${CMAKE_CURRENT_SOURCE_DIR}/asset_cache_env.cppm"   # 同上（**环境重投影缓存**实现分区 `:env`：SH9+6 面 RGBA16F 容器，头部多 faceSize/reprojectVersion 两条核对；分块链式校验和与整段扫逐位同值的成立条件写在文件头判断 2）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_asset.cppm"      # ★0-b1：meshlet_pack 产物读取侧（只读视图+校验，纯 CPU 无设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_asset_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/meshlet_cull.cppm"       # ★0.5-a：CPU 参考簇剔除器（线性扫描，GPU 版的对账伙伴；纯 CPU 无设备）
@@ -556,8 +560,8 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_gt_direct.cppm"  # /gt-direct 会话 + 帧边界执行（读上一次 /readback 缓存 → 渲染线程跑 RtGtPixel；HTTP 线程不碰 Vulkan）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_capabilities.cppm"  # 能力观测批 1：/state.capabilities 纯函数（编译图 + rtBuilt → JSON，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/debug_rpc_decorate.cppm"  # 能力观测批 4：/decorate 探针纯逻辑（refusedAt 词表 + 分类 + 快照差异，零设备可测）
-    "${CMAKE_CURRENT_SOURCE_DIR}/llm_debug.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/llm_debug_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/capture_sink.cppm"  # RPC 截图落盘出口（/shot、/shotburst、/readback 的写盘那一半）；2026-11-06 改名——旧名把「谁触发截图」写进「谁落盘」，而配置驱动的一次性自截模式已删，触发方不复存在
+    "${CMAKE_CURRENT_SOURCE_DIR}/capture_sink_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/shader_registry_fullscreen.cppm"

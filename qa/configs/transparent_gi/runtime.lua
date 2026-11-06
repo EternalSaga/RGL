@@ -1,8 +1,7 @@
 -- transparent_gi 的采集形态（债-181）。
 --
--- 与 blend_lit 的根本差别：那边要 RPC 读透明段条数，本靶**只吃一张自截图**，所以
--- diagnostics.rpc 关掉、llm_debug 打开（引擎在第 delay_frames 帧自己截图后退出）。
--- 静止场景（spin=false）+ aa=off ⟹ 第 8 帧可重放、无时域历史项。
+-- 与 blend_lit 的根本差别：那边要 RPC 读透明段条数，本靶**只吃一张图**（`POST /shot`，
+-- 第 ≥8 帧）。静止场景（spin=false）+ aa=off ⟹ 该帧可重放、无时域历史项。
 return {
     headless = true,
     headless_size = { 1280, 720 },
@@ -45,12 +44,6 @@ return {
         },
     },
 
-    -- 自截自退：单帧、无 RPC 读数 ⟹ delay_frames 8 足够（同 shadow_cutout/blend_sort 的档；
-    -- 本靶不依赖 RPC 绑端口的窗口，故不需要 blend_lit 的 2000 帧）。
-    llm_debug = true,
-    llm_shot = {
-        file = "screenshots/transparent_gi.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
+    -- 采集帧号 = 8（同 shadow_cutout/blend_sort 的档），它是 `POST /shot` 的请求字段，
+    -- 不在本文件里；blend_lit 要 2000 帧是因为它还要在同一次进程里读 /state。
 }

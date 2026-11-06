@@ -13,7 +13,7 @@ namespace RGL {
 
 /**
  * 帧内捕获产物：请求帧的 drawFrame 在 present 前录一条回读拷贝（后缓冲，或
- * deferred G-buffer 第 N 号 RT = 诊断 dump_gbuf），submit 后同步等本帧 inFlight
+ * deferred G-buffer 第 N 号 RT = RPC `/shot {"gbuf":N}`），submit 后同步等本帧 inFlight
  * fence 搬进结果——截图恒等于真实上屏内容（2026-09-10 Phase 10 批次 0 手术 2：
  * 自 Renderer 嵌套类型平迁入独立模块，Renderer 内保留同名 alias 供消费方）。
  */
@@ -21,7 +21,7 @@ export struct FrameCapture {
 	uint32_t width = 0;
 	uint32_t height = 0;
 	vk::Format format = vk::Format::eUndefined;
-	int gbufChannel = -1;          // >=0 = G-buffer 直读（dump_gbuf）；-1 = swapchain 后缓冲
+	int gbufChannel = -1;          // >=0 = G-buffer 直读（RPC `/shot` 的 gbuf）；-1 = 后缓冲
 	std::string attachmentName;    // 非空 = 按附件名捕获（object_id）；空 = 后缓冲 / G-buffer
 	std::string formatName;        // 图里的格式字符串（raw 通路必填；其余通路留空）
 	VkDeviceSize bytes = 0;
@@ -102,7 +102,7 @@ export std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes,
 	uint64_t align = 256);
 
 /**
- * 帧内回读捕获器（llm_debug 截图 / dump_gbuf 诊断的唯一载体）。
+ * 帧内回读捕获器（RPC `/shot` / `/shotburst` / `/readback` 的唯一载体）。
  *
  * 生命周期跨帧三步：request（drawFrame 前挂请求，一次性）→ record（请求帧 ⑫
  * presentTransition 前录回读拷贝，消费布局追踪表）→ collect（⑬ submit 后同步等
@@ -123,9 +123,9 @@ export class FrameCapturer {
 		const RGL::CompiledRenderGraph& graph);
 
 	/**
-	 * drawFrame 前调用（gbufChannel = diagnostics().dumpGbuf）；一次性——acquire 超时
+	 * drawFrame 前调用（gbufChannel = RPC `/shot` 请求里的 `gbuf`）；一次性——acquire 超时
 	 * 跳帧时请求保持 pending，直到真正录制的帧消费。
-	 * @param gbufChannel -1 = swapchain 后缓冲；>=0 = G-buffer 通道号（dump_gbuf，
+	 * @param gbufChannel -1 = swapchain 后缓冲；>=0 = G-buffer 通道号（RPC `/shot` 的 `gbuf`，
 	 *   deferred 图专属，前向图无对应 RT 时跳过并留 warn）
 	 */
 	void request(int gbufChannel = -1) {
@@ -215,8 +215,8 @@ export class FrameCapturer {
 	 * drawFrame 后调用（fence 已在 collect 内等待）。
 	 *
 	 * **取走即清请求**（Phase 12 批 12.2 修的既有缺陷）：此前 `captureRequest` 挂上后
-	 * 永不复位，`record` 每帧都录一条回读。llm_debug 路径靠"每帧重新 request"（ecs
-	 * `requestBeforeDraw`）且截完即退，把这个问题盖住了；RPC `/shot` 让进程继续跑，
+	 * 永不复位，`record` 每帧都录一条回读。旧的配置驱动自截模式靠"每帧重新 request"
+	 * 且截完即退，把这个问题盖住了；RPC `/shot` 让进程继续跑，
 	 * 于是**第一张之后每帧都在做全分辨率回读**（1280×720 r32_uint ≈ 3.7MB/帧）。
 	 * ⚠ 原注释写的理由是「record 未命中（acquire 跳帧）时请求须保持 pending 重试」——
 	 *   **这句把两件事混成了一件事**（2026-10-19 实测纠正）：acquire 超时是 `drawFrame`
@@ -224,7 +224,7 @@ export class FrameCapturer {
 	 *   跳帧」），请求因此天然保持 pending，**不需要靠"未命中时不清"来保**。而一旦走进
 	 *   未命中分支，就说明图里已经查过这个名字了 = 永久性结论，继续不清就得到上面那个
 	 *   每帧重演的循环。两种未命中的正确处置见 `requestAttachment` 注释。
-	 * `dump_gbuf` 的连续直读语义不受影响——它每帧重新 request。
+	 * G-buffer 直读（`/shot {"gbuf":N}`）的语义不受影响——它每次请求都是一次 request。
 	 * @return 本帧捕获产物；空 = 本帧无捕获产物
 	 */
 	std::optional<FrameCapture> take() {
@@ -244,7 +244,7 @@ export class FrameCapturer {
 	/**
 	 * 捕获请求是否已经**注定失败**（2026-10-19 修"一次拼错附件名打死 /shot 端点"）。
 	 *
-	 * 为什么必须有这个通道：消费方（RPC `/shot`、`/shotburst`、llm 截图）原来的写法是
+	 * 为什么必须有这个通道：消费方（RPC `/shot`、`/shotburst`、`/readback`）原来的写法是
 	 * 「没产物就下个帧边界重试」。这个循环只在「未命中是暂时的」时才成立，而
 	 * **请求的附件名不在编译好的图里**是永久性的——图不会自己长出附件。于是：
 	 *   · `record` 每帧 warn 一次（实测 46 秒刷 **1505** 条，而本类接口原本承诺"warn 一次"）
@@ -272,7 +272,7 @@ export class FrameCapturer {
 	 * TransferSrc 拷贝 → 追踪表推进为 TransferSrc（无恢复 barrier，⑫ 直接转 PresentSrc；
 	 * 但 ⑫ 的 src **必须**含这次回读的 Transfer 读——由
 	 * `SlotResolver::emitPresentBarrier` 按追踪布局补，缺它 syncval 报 WRITE_AFTER_READ）；
-	 * GB 通道（dump_gbuf）：帧末追踪布局（SRO）→ TS 拷贝 → 转回（追踪值不变）。
+	 * GB 通道（RPC `/shot` 的 `gbuf`）：帧末追踪布局（SRO）→ TS 拷贝 → 转回（追踪值不变）。
 	 * @param cmd 主命令缓冲（录制期）
 	 * @param swapchainImage 本帧后缓冲
 	 * @param swapchainExtent 后缓冲尺寸

@@ -22,7 +22,6 @@ return {
     no_present = false,
     vtx_canary = false,
     texel_canary = -1,
-    dump_gbuf = -1,
     style_dist = false,
     tex_dist = false,
     texture_force_size = 0,

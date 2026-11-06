@@ -44,7 +44,6 @@ export struct DiagnosticsConfig {
 	bool noPresent = false;             // 渲染但永不 present（可见窗 dmabuf fault 排查，vkrenderer）
 	bool vtxCanary = false;             // 顶点上传回读金丝雀（model_importer uploadModelMeshes）
 	uint64_t texelCanary = ~uint64_t{0};  // 帧 N 重读白纹理比对（ecs renderSystem；MAX = 关）
-	int dumpGbuf = -1;                  // deferred 截图路径直读第 N 个 G-buffer 通道（llm_debug；-1 = 关）
 	bool styleDist = false;             // per-primitive 风格分布日志（main entities 循环）
 	bool texDist = false;               // per-primitive 纹理 slot 分布日志（main entities 循环）
 	uint32_t textureForceSize = 0;      // 近邻缩放强制 N×N（texture 上传路径；0 = 关）

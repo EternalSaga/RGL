@@ -71,7 +71,7 @@ BlendView makeView(const BlendCamera& cam, int width, int height)
     if (width <= 0 || height <= 0)
         throw std::runtime_error("画幅必须为正，实得 " + std::to_string(width) + "x"
             + std::to_string(height) + "（截图尺寸与 manifest 的 closedForm.aspect 对不上？"
-              "先确认跑的是 qa/configs/blend_sort 那份 runtime.lua 的 headless_size / llm_shot.size）");
+              "先确认跑的是 qa/configs/blend_sort 那份 runtime.lua 的 headless_size）");
     const double halfTan = std::tan(std::numbers::pi * cam.fovDegrees / 180.0 / 2.0);
     return {halfTan, static_cast<double>(width) / static_cast<double>(height), width, height};
 }

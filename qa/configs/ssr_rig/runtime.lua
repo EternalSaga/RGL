@@ -36,10 +36,4 @@ return {
     wet = {
         strength = 0.0,
     },
-    llm_debug = true,
-    llm_shot = {
-        file = "screenshots/ssr_rig.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

@@ -55,6 +55,6 @@ return {
         right = "D",
     },
 
-    -- 2026-09-08：llm_debug/llm_shot 截图段已迁至 configs/runtime.lua（截图属运行模式，
-    -- 与相机语义无关）。本文件回归纯相机姿态/输入。相机位置仍编辑顶层 position/target/fovDegrees。
+    -- 本文件是纯相机姿态/输入（截图属运行模式，与相机语义无关，不在这里）。
+    -- 相机位置编辑顶层 position/target/fovDegrees。
 }

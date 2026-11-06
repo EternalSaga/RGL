@@ -1,8 +1,8 @@
--- 运行形态：headless + 自截自退，帧号钉死。
+-- 运行形态：headless，帧号钉死（出图走 RPC `/shot`）。
 --
--- 与 shadow_grain 同形态（llm_shot.delay_frames = 8、不走 RPC）：本靶静态（spin=false），
--- 两臂同帧同机位，帧号是量具的组成部分而不是采集细节。imgqa 只改副本的
--- llm_shot.file（每臂一张），其余键由本文件钉死。
+-- 与 shadow_grain 同形态（headless + 第 8 帧出图）：本靶静态（spin=false），两臂同帧同机位，
+-- 帧号是量具的组成部分而不是采集细节。出图名与帧号是 `POST /shot` 的请求字段（每臂一张），
+-- 不在本文件里；本文件只钉创建期量。
 return {
     headless = true,
     headless_size = { 1280, 720 },
@@ -17,10 +17,4 @@ return {
         strength = 0.0,     -- 湿面调制只改延迟几何的 albedo/粗糙度，对本靶是纯噪声源
     },
 
-    llm_debug = true,       -- 引擎在第 delay_frames 帧自截后退出（imgqa 只读 PNG）
-    llm_shot = {
-        file = "screenshots/shadow_cutout.png",
-        size = { 1280, 720 },
-        delay_frames = 8,
-    },
 }

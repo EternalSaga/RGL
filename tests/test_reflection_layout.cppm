@@ -151,12 +151,12 @@ TEST_CASE("ModelVertex：48B = 12+12+8+16（gltf 上传步长）；kTrianglesPer
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 组 5：G-buffer 契约表（gbuffer_contract）——dump_gbuf 通道号的定义处
+// 组 5：G-buffer 契约表（gbuffer_contract）——RPC `/shot {"gbuf":N}` 通道号的定义处
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("kGBufferAttachments：5 通道、name/format 双唯一、全 gbuffer_ 前缀、emissive 殿后") {
 	// 表顺序 = light.frag binding 4-7 + 尾部 emissive（gbuffer_contract.cppm:27-29），
-	// 也是 diagnostics.lua dump_gbuf 通道号的定义处（越界闸门在 test_scene_config 钉）。
+	// 也是 RPC `/shot {"gbuf":N}` 通道号的定义处（越界判定点 = frame_capture_impl）。
 	CHECK(kGBufferAttachments.size() == 5);
 	CHECK(kGBufferChannelCount == static_cast<int>(kGBufferAttachments.size()));
 	CHECK(kGBufferChannelCount == 5);

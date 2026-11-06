@@ -12,6 +12,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -101,32 +103,67 @@ void applyShadowRouteGate(const std::string& dir, const ProfileOpts& o)
 }
 
 /**
- * 第 5 个例外门（批 N6d）：把 profile 切成**一次性截图**形态（钉死帧号）。
- * 门闭 = 直接返回。rpc 同时关掉是引擎既有约定（llm 截图在跑时 `/shot` 返 409）。
+ * 把已落盘的 profile 目录铺成「可被 RPC 驱动」的形态（幂等）。契约与两条选路理由见头注。
+ *
+ * 为什么放在门层而不是会话层（`engine.cpp`）：本函数认得 `diagnostics.lua` 这个文件名，而会话层
+ * 的头注写明它「不认识任何一份 lua 文件的名字」——改超时/重试口径动那边，加一枚采集期的键动这里。
  */
-void applyLlmShotGate(const std::string& dir, const ProfileOpts& o)
+void ensureRpcProfileForm(const std::string& dir, int port)
 {
-    if (!o.overrideLlmShot)
-        return;
-    if (o.llmShotFile.empty())
-        throw std::runtime_error("overrideLlmShot=true 而 llmShotFile 为空——截图落在哪里都不知道");
-    if (o.llmShotDelayFrames < 0)
-        throw std::runtime_error("llmShotDelayFrames 不能为负: "
-            + std::to_string(o.llmShotDelayFrames));
-    std::string rt = readFile(dir + "/runtime.lua");
-    replaceValue(rt, "runtime.lua", "llm_debug", "true");
-    overrideValueInTable(rt, "runtime.lua", "llm_shot", "file", "\"" + o.llmShotFile + "\"");
-    overrideValueInTable(rt, "runtime.lua", "llm_shot", "size",
-        "{ " + std::to_string(o.size[0]) + ", " + std::to_string(o.size[1]) + " }");
-    overrideValueInTable(rt, "runtime.lua", "llm_shot", "delay_frames",
-        std::to_string(o.llmShotDelayFrames));
-    if (rt.find("llm_debug = true") == std::string::npos)
-        throw std::runtime_error("runtime.lua 覆写后自检失败（llm_debug 不是 true）");
-    writeFile(dir + "/runtime.lua", rt);
+    const std::string file = "diagnostics.lua";
+    std::string dg = readFile(dir + "/" + file);
+    const std::string portText = std::to_string(port);
+    for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
+             {"rpc", "true"}, {"rpc_port", portText}}) {
+        if (hasTopLevelKey(dg, key))
+            overrideTopLevelValue(dg, file, key, value);
+        else
+            appendTopLevelKey(dg, file, key, value);
+    }
+    // 写后读回自检（与覆写同一套定位判据）：rpc 没落上 = 引擎根本不绑端口，后面每一条 RPC
+    // 调用都会以「无响应」收场，而归因会绕到「引擎起不来」那条远路上去。
+    if (topLevelValueOf(dg, "rpc", file) != "true")
+        throw std::runtime_error(file + " 铺 RPC 形态后自检失败：`rpc` 读回的不是 true（读回 = "
+            + topLevelValueOf(dg, "rpc", file) + "）——拒绝在没有采集通路的 profile 上跑判据");
+    if (topLevelValueOf(dg, "rpc_port", file) != portText)
+        throw std::runtime_error(file + " 铺 RPC 形态后自检失败：`rpc_port` 读回的不是 "
+            + portText + "（读回 = " + topLevelValueOf(dg, "rpc_port", file) + "）");
+    writeFile(dir + "/" + file, dg);
+}
 
-    std::string dg = readFile(dir + "/diagnostics.lua");
-    replaceValue(dg, "diagnostics.lua", "rpc", "false");
-    writeFile(dir + "/diagnostics.lua", dg);
+/**
+ * 第 5 个例外门（批 N6d）：把 profile 切成**一次性截图**形态。门闭 = 直接返回 = 一个键都不写
+ * = 现有判据逐位不变。
+ *
+ * 本门只写**创建期量** `headless_size`（截图尺寸 = 交换链 extent，改不了只能重启换档）+ 把
+ * profile 铺成 RPC 形态。出图名与帧号是 `POST /shot` 的请求字段，不在配置里（口径与"为什么
+ * 不许写回配置"见 `ProfileOpts::overrideShot` 的字段注释）。
+ * @throws 出图名为空 / 帧号为负 / `headless_size` 不在或形状不认识 / 读回不是给定尺寸
+ */
+void applyShotGate(const std::string& dir, const ProfileOpts& o)
+{
+    if (!o.overrideShot)
+        return;
+    // 这两枚门开时必填，但**本门不消费**它们（消费方 = `runEngineOnce` 的 ShotOnce）。校验留在
+    // 这里是合法的：门开而采集参数缺失 = 这台仪器连图落在哪里都不知道，必须在生成期就拒。
+    if (o.shotFile.empty())
+        throw std::runtime_error("overrideShot=true 而 shotFile 为空——截图落在哪里都不知道");
+    if (o.shotFrame < 0)
+        throw std::runtime_error("shotFrame 不能为负: " + std::to_string(o.shotFrame));
+    const std::string want = std::to_string(o.size[0]) + ", " + std::to_string(o.size[1]);
+    std::string rt = readFile(dir + "/runtime.lua");
+    replaceTableValue(rt, "runtime.lua", "headless_size", want);
+    // 写后读回：`replaceTableValue` 自带「扁平数值表」形状自检，但它证明不了**数值**是我们要的
+    // 那一组（尺寸错 = 全部闭式取景错位，而判据可能照旧自洽地绿）。
+    // ⚠ 读回必须与覆写**同一套定位判据**：`replaceTableValue` 是子串定位，而 `topLevelValueOf`
+    // 是「键在行首」的顶层口径——合成 profile 的 runtime.lua 把 headless_size 写在
+    // `return { headless = true, headless_size = { … }` 同一行（本轮实测：读回抛「命中 0 处」）。
+    // 用行首口径去验子串口径写进去的东西 = 两条判据本来问的不是一个问题。
+    if (const auto back = "headless_size = { " + want + " }"; rt.find(back) == std::string::npos)
+        throw std::runtime_error("runtime.lua 覆写 headless_size 后自检失败：读回的不是 " + back
+            + "——拒绝在别的画幅上量本量具");
+    writeFile(dir + "/runtime.lua", rt);
+    ensureRpcProfileForm(dir);
 }
 
 /**

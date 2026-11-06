@@ -19,11 +19,16 @@
 // （不启引擎、不读文件）。显示链一行都不在这里：`toBytes` / `roundTrip8Srgb` 是
 // `analytic.cpp` 那份本项目唯一转录，再抄一份 = 给显示链开第二个真相源。
 //
-// ── 为什么不走 RPC（与 `shadow-kernel-scale` 同形）──────────────────────────────
-// 冻结目录 `qa/configs/blend_sort/` 已经是自截形态（runtime.lua：headless + llm_debug +
-// llm_shot + delay_frames=8）。`Engine` 构造就要 RPC，而 llm 截图在跑时 `/shot` 返 409
-// （引擎既有约定）——两种采集形态互斥，工具迁就配置。帧号走 `llm_shot.delay_frames`
-// 而不是 RPC：那是引擎在第 N 帧渲染完成后截图 = 钉死，同配置两跑逐位相同。
+// ── 采集形态：整目录复制（RPC 形态由 runEngineOnce 在副本上铺）────────────────────
+//
+// 为什么不走 RPC 之外的另一条路（与 `shadow-kernel-scale` 同形）：截图通路收敛
+// （docs/截图通路收敛_plan.md 刀 2）之后只有一条采集通路 = `POST /shot`，出图名与帧号是它的
+// 请求字段（`ShotOnce`）。冻结目录 `qa/configs/blend_sort/` 里那份「自截自退」的截图段已随
+// 收敛删除，本命令复制副本的唯一理由 = `runEngineOnce` 要在副本上打开 `diagnostics.rpc`，
+// 而**仓库里的冻结目录一个键不碰**。
+//
+// 帧号口径：旧配置路是精确第 8 帧，新路是「第 ≥8 的下一帧」。本靶静态（spin=false + aa=off）
+// ⟹ 逐位相同，PNG SHA256 迁移前后一致（`imgqa_blend_sort.png` 的锚）。
 //
 // ── 为什么没有 flag ───────────────────────────────────────────────────────────
 // 阈值是量具的组成部分（`kBlendTolLsb`），可调 = 能调绿。缺输入直接 FAIL，**不 SKIP**。
@@ -58,8 +63,11 @@ constexpr const char* kConfigDir = "qa/configs/blend_sort";
 constexpr const char* kGlbStem = "blend_sort";
 /// 副本目录（**不改仓库里的冻结目录**，同 `probe.cpp` 的 stageProbeProfile 那条线）。
 constexpr const char* kProfileDir = "build/rgl/imgqa_blend_sort_profile";
-/// 只改副本的这一枚键：换成专用文件名，免得和手工 `just shot --name blend_sort` 的产物互串。
+/// 出图名（`POST /shot` 的请求字段）：用专用文件名，免得和手工 `just shot --name blend_sort`
+/// 的产物互串。基准 = 引擎 CWD（build/rgl），见 `Engine::shotTo`。
 constexpr const char* kShotFile = "screenshots/imgqa_blend_sort.png";
+/// 采集帧号（量具的一部分，原冻结配置里的 `delay_frames` 同值；口径见 `ShotOnce::frame`）。
+constexpr int32_t kShotFrame = 8;
 
 std::string readFileText(const fs::path& p)
 {
@@ -67,12 +75,6 @@ std::string readFileText(const fs::path& p)
     if (!in)
         throw std::runtime_error("读不到文件: " + p.string());
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-void writeFileText(const fs::path& p, const std::string& text)
-{
-    std::ofstream out(p, std::ios::binary | std::ios::trunc);
-    out << text;
 }
 
 std::string bytesText(const std::array<int, 3>& b)
@@ -93,12 +95,11 @@ std::string vecText(const Vec3d& v)
         std::abs(got[2] - want[2])});
 }
 
-// ── 采集形态：整目录复制 + 只改写 llm_shot.file ─────────────────────────────────
+// ── 采集形态：整目录复制（一个键都不改，RPC 形态由 `runEngineOnce` 铺在副本上）────
 
-/// 把冻结目录整份复制到 build/rgl 下，只改副本的 `llm_shot.file`。
-/// 改不到那枚键**必须抛**（照 `probe.cpp` 的 rewriteKey 那条纪律）：没改到也照跑 =
-/// 引擎把图写到 `screenshots/blend_sort.png`，本命令随后对着一个不存在的文件报「没出图」，
-/// 白跑一场引擎（几十秒）才出声，比抛错贵得多。
+/// 把冻结目录整份复制到 build/rgl 下。
+/// 为什么还要复制：`runEngineOnce` 会在**副本**上打开 `diagnostics.rpc`/`rpc_port`，
+/// 而仓库里的冻结目录一个键不碰（它是冻结的已知量集合，改了就没有"冻结"这回事）。
 std::string stageBlendSortProfile()
 {
     const fs::path src = fs::path(projectRoot()) / kConfigDir;
@@ -111,12 +112,6 @@ std::string stageBlendSortProfile()
     fs::create_directories(dst);
     for (const auto& e : fs::directory_iterator(src))
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
-
-    const fs::path runtime = dst / "runtime.lua";
-    std::string edited = readFileText(runtime);
-    replaceValueInBlock(edited, "runtime.lua", "llm_shot", "file",
-        std::string("\"") + kShotFile + "\"");
-    writeFileText(runtime, edited);
     return dst.string();
 }
 
@@ -277,20 +272,22 @@ void requireCameraAgreement(const BlendCamera& declared)
 /**
  * 跑一次引擎并读回截图。
  *
- * 🔴 **跑之前先删掉目标 PNG**：`llm_debug` 截图是「引擎写、工具读」的文件交接，而
- * `runEngineOnce` 只看退出码。上一轮的旧图留在原地时，本轮引擎即使一帧都没截出来，读图这一步
- * 也照样成功——判据会拿着**上一轮的图**给这一轮发绿。删掉它，「没出图」才是一句真话。
+ * 🔴 **跑之前先删掉目标 PNG**：出图是「引擎写、工具读」的文件交接，而 `runEngineOnce` 只看
+ * RPC 应答。上一轮的旧图留在原地时，本轮引擎即使一张都没截出来，读图这一步也照样成功——
+ * 判据会拿着**上一轮的图**给这一轮发绿。删掉它，「没出图」才是一句真话。
+ * （`Engine::shotTo` 自己也会验「应答里的路径必须存在」，但那条只覆盖"这一张请求的落盘"，
+ *  覆盖不了"整条判据其实读的是残留"——两道不同，都留着。）
  */
 cv::Mat captureBlendSort(const std::string& profileDir)
 {
     const std::string png = projectRoot() + "/build/rgl/" + kShotFile;
     std::error_code ec;
     fs::remove(png, ec);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = kShotFile, .frame = kShotFrame});
     if (!fs::exists(png))
         throw std::runtime_error("引擎跑完了但没有出图: " + png
-            + "（runtime.lua 的 llm_debug / llm_shot 被改了吗？本命令跑之前已把该文件删掉，"
-              "所以这里不可能是上一轮的残留）");
+            + "（`POST /shot` 的 file 字段是 " + kShotFile
+              + "；本命令跑之前已把该文件删掉，所以这里不可能是上一轮的残留）");
     return readPngBgr(png);
 }
 
@@ -399,7 +396,7 @@ int cmdBlendSort()
         throw std::runtime_error("截图 " + std::to_string(bgr.cols) + "x"
             + std::to_string(bgr.rows) + " != manifest 设计尺寸 " + std::to_string(t.width) + "x"
             + std::to_string(t.height) + "——判据区的像素坐标是按设计尺寸解析算的，换画幅要同时改 "
-              "runtime.lua 的 headless_size / llm_shot.size 与 qa_scenes.py 的 aspect");
+              "runtime.lua 的 headless_size 与 qa_scenes.py 的 aspect");
 
     // ③ 四条判据。
     std::printf("\n  %-9s %6s  %-26s %-16s %-14s %s\n", "区", "x", "覆盖的半透层", "闭式字节",

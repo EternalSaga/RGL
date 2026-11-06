@@ -186,16 +186,16 @@ cv::Mat captureOne(FlatCell& c, double camShift, double entityShift, bool noneAr
     o.cameraPosition = cam.position;
     o.cameraTarget = cam.target;
     o.cameraFov = cam.fovDegrees;
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分
-    o.llmShotFile = std::string("screenshots/imgqa_shadow_swim_flat_")
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分
+    o.shotFile = std::string("screenshots/imgqa_shadow_swim_flat_")
         + (c.rebase ? "on" : "off") + "_" + c.stem + "_" + what + ".png";
-    o.llmShotDelayFrames = kEdgeDelayFrames;
+    o.shotFrame = kEdgeDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-swim-flat", c.stem + "/" + what, logText);  // G2 前半
     requireFlatEcho(c, noneArm, logText);                                      // G6
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error(c.title + " 臂 " + what + " 没出图: " + png);
     return readPngBgr(png);
@@ -211,7 +211,7 @@ void captureCell(FlatCell& c, const std::string& profileDir)
     if (c.noneA.cols != kEdgeWidth || c.noneA.rows != kEdgeHeight)
         throw std::runtime_error(c.title + " 采集尺寸是 " + std::to_string(c.noneA.cols) + "x"
             + std::to_string(c.noneA.rows) + "，不是量具钉死的 " + std::to_string(kEdgeWidth)
-            + "x" + std::to_string(kEdgeHeight) + "（llm_shot.size 没生效 = 闭式取景全错位）");
+            + "x" + std::to_string(kEdgeHeight) + "（headless_size 没生效 = 闭式取景全错位）");
     std::printf("  ✓ %-14s 四臂齐（A/B × none/csm）%dx%d，none↔csm 逐位不同 = %lld px\n",
         c.title.c_str(), c.noneA.cols, c.noneA.rows,
         static_cast<long long>(cv::countNonZero(anyChannelDiff(c.noneA, c.csmA))));

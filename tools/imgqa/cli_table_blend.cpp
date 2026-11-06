@@ -26,8 +26,9 @@ std::vector<SubcommandSpec> blendSortSpecs()
                 "输入来自仓库里两份东西：`build/rgl/models/blend_sort.glb` + 同名 "
                 "`.manifest.json`（`tools/qa_scenes.py` 的 scene_blend_sort 生成：OPAQUE 背景 + "
                 "α=0.25 远层 + α=0.5 近层，三层全 unlit ⟹ 着色链塌成「baseColor → 非预乘 over "
-                "→ 曝光 → ACES → sRGB」），以及冻结配置目录 `qa/configs/blend_sort`（自截形态，"
-                "第 8 帧出图；本命令只改**副本**的 llm_shot.file，冻结目录一个键不碰）。缺 `.glb` "
+                "→ 曝光 → ACES → sRGB」），以及冻结配置目录 `qa/configs/blend_sort`（headless 靶，"
+                "第 8 帧出图；出图名与帧号是 `POST /shot` 的请求字段，本命令只在**副本**上打开 "
+                "RPC 采集门，冻结目录一个键不碰）。缺 `.glb` "
                 "或缺 manifest 直接 FAIL，**不 SKIP**，生成命令打在错误消息里。",
                 "四条判据各钉一件事（红灯就按这个顺序归因）：`blend-sort-backdrop` 背景区只钉显示"
                 "链（它红 = tonemap 尾段 / ACES / sRGB 变了，与混合无关）· `blend-sort-layer-far` "

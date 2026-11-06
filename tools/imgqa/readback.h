@@ -130,7 +130,7 @@ struct ReadbackBundle {
     const std::vector<ReadbackManifestEntry>& entries, ReadbackFrameSize render,
     std::string& why);
 
-/// J2 的三个投影算子（**工具侧独立第二实现**，照 `llm_debug_impl.cppm` 的口径重写，
+/// J2 的三个投影算子（**工具侧独立第二实现**，照 `capture_sink_impl.cppm` 的口径重写，
 /// 不 import 引擎）。公式必须与那边同式不同源：两侧一致才有对拍意义。
 [[nodiscard]] uint8_t readbackProjectAoByte(uint8_t raw);
 [[nodiscard]] uint8_t readbackProjectPositionByte(float value);

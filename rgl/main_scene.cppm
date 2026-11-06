@@ -667,7 +667,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Renderer 以 prvalue **直接初始化**进聚合并 move-init 的 RenderBackEnd 槽位——
 	// 绝不 move Renderer：其成员 FrameCapturer::graph 是指向本对象 renderGraph 成员的
 	// 引用，隐式 move 的成员拷贝保留旧绑定（= 本函数栈上旧对象），assembleBackEnd
-	// 返回即悬空，dump_gbuf 路径 record()→slotOfName 解引用悬垂 vector → SIGSEGV
+	// 返回即悬空，G-buffer 直读路径 record()→slotOfName 解引用悬垂 vector → SIGSEGV
 	// （2026-09-15 勘误）。raw 指针在 unique_ptr 移走前捕获（聚合元素按声明序求值：
 	// cull/dgc/dgcStatic/computeRegistry 先 move、Renderer 后构造，对象本体不换地址）。
 	// struct 内析构逆序 renderer→computeRegistry→dgcStatic→dgc→cull 不变，与拆分前 main 局部变量序一致。

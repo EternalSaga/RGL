@@ -25,7 +25,7 @@ namespace RGL::imgqa {
 /// 采集尺寸（必须 == 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器，读数不可比）。
 inline constexpr int kSeamWidth = 1600;
 inline constexpr int kSeamHeight = 900;
-inline constexpr int kSeamDelayFrames = 8; ///< 截图帧号（llm_shot.delay_frames 写死）
+inline constexpr int kSeamDelayFrames = 8; ///< 截图帧号（RPC `/shot` 钉帧写死）
 
 /// 判据机位 = 债-139 的「第三机位」（用户报障时"正好是变化的瞬间"那一枚）。坐标原文抄自
 /// `docs/还债总账.md` 债-139 行；机位朝向由 camera.lua 的 position→target 反推

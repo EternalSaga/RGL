@@ -15,7 +15,7 @@ namespace RGL {
 /**
  * IMGUI 调试面板层（Phase 10 批 10.1 骨架；docs/archive/phase10_plan.md §4）。
  *
- * 装配位置 = **上层调试胶水**（与 llm_debug 同层，允许认识 ECS/renderer；反向禁止）：
+ * 装配位置 = **上层调试胶水**（与截图落盘模块同层，允许认识 ECS/renderer；反向禁止）：
  * main 在 `!headless && diagnostics().imgui` 时构造本层并把
  * `handleEvent` 挂进 registry context 的 InputFilter、`renderFrame` 挂进
  * Renderer 帧末扩展段 hook——imgui.h include 只活在本模块 impl 的 GMF，

@@ -6,7 +6,6 @@ return {
     no_present = false,
     vtx_canary = false,
     texel_canary = -1,
-    dump_gbuf = -1,
     style_dist = false,
     tex_dist = false,
     texture_force_size = 0,
@@ -17,7 +16,9 @@ return {
     config_reload = false,
     shader_reload = false,
     picking = false,        -- 不加 picking/highlight pass（图逐位同基线形态）
-    rpc = false,            -- llm_debug 截图足够，不需要 RPC
+    rpc = true,             -- 🔴 承重：本靶唯一的采集通路 = RPC `POST /shot`
+      rpc_port = 8788,      --    （只绑 127.0.0.1；imgqa 的单实例纪律下用固定口）                            -- ssr 靶的出图走 POST /shot（tools/smoke.py shot --config-base
+                            -- qa/configs/ssr_rig）；采集通路只有一条 = RPC。
     -- 阴影键已迁出（批 N6b）→ 同目录 shadow.lua 的 mode = "none"（= 关键 1：
     -- sampleShadow1Tap 恒 1.0，无遮挡）。旧键 shadow_pass 在本文件出现即启动失败。
     -- 键名坑的教训原样保留：这里曾写 camelCase 的 shadowPass，解析器不认 → 静默回落

@@ -1,7 +1,7 @@
 -- 程序化场景机位（RTGI 批 2）：一眼看全「两面正交的墙 + 地面 + 三盒 + 三球」。
 --
 -- 初始朝向由 position → target **反推**（yaw/pitch，见 camera_config_impl 的
--- readCameraAim：「llm_debug 工作流『编辑 position/target 即定机位』依赖此行为」），
+-- readCameraAim：「改 position/target 即定机位这条工作流依赖此行为」），
 -- 所以 mode 用 fps 也能靠这两行定位机位。
 --
 -- ## 第二批把 target 从 (0,0,0) 抬到 (0, 0.9, 0.3)（**position 一个字没改**）

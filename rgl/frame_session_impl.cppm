@@ -116,7 +116,7 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 	// ② 从 swapchain 取一张后缓冲：成功时驱动信号 imageAvailableSemaphores
 	//（queueSubmit 的等待对象），imageIndex 为取到的图像下标。
 	// 100ms 超时（非无限）：compositor 停发 present（如 Wayland 息屏）时限时返回
-	// eTimeout，跳过本帧保住帧循环存活（llm_debug 离屏截图与事件轮询不依赖本帧
+	// eTimeout，跳过本帧保住帧循环存活（headless 离屏截图与事件轮询不依赖本帧
 	// 上屏）；正常 vsync 节奏下 acquire 在超时前返回，行为不变。
 	// Phase 9：acquire zone 含 ③ CB reset+begin（录制准备，量级同段）
 	{

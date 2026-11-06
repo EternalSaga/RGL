@@ -12,6 +12,7 @@
 #include "rtgi_grid.h"
 
 #include "engine_lua_edit.h"
+#include "engine_profile_gates.h"  // ensureRpcProfileForm
 
 #include <cstring>
 #include <filesystem>
@@ -242,20 +243,17 @@ std::string stageGridProfile(const std::string& configDir, bool rtgiOn, bool rtg
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         out << text;
     };
-    // ① RPC 打开（Engine 驱动要它）② llm_debug 关（第 8 帧自截自退会抢跑）③ **headless 开**
-    // （本目录是离屏判据用的）④ rtgi 门按臂开/关。
+    // ① RPC 打开（Engine 驱动要它；顺带补齐缺席的 rpc_port）② **headless 开**
+    // （本目录是离屏判据用的）③ rtgi 门按臂开/关。
     // 渲染门（shadow/env/ao/wet…）一个不碰——本仪器判的是网格事实，不是像素。
-    edit(dst / "diagnostics.lua",
-        [](std::string& t, const std::string& f) { subLuaLine(t, "rpc", "true", f); });
+    ensureRpcProfileForm(dst.string());
     // 🔴 `headless = true` 必须在**这里**改，别指望源配置或 Engine 类：源 `qa/configs/proc_scene`
     // 的 `headless = false` 是**给 `just run-procedural` 开窗口亲眼看**用的（那是它存在的理由，
     // 见该文件头注释），而那条配方**直接读源目录、不读本 staging 副本**⟹ 本目录只有 imgqa 用，
     // 没有任何理由留窗口。`Engine` 类也不兜底（全仓只有 `engine_profile.cpp` 那条 makeProfile
     // 路改 headless），漏改 = 每次跑判据都弹一个没用的窗抢焦点（2026-10-28 用户叫停实测踩到）。
-    edit(dst / "runtime.lua", [](std::string& t, const std::string&) {
-        subLuaLine(t, "llm_debug", "false", "runtime.lua");
-        subLuaLine(t, "headless", "true", "runtime.lua");
-    });
+    edit(dst / "runtime.lua",
+        [](std::string& t, const std::string&) { subLuaLine(t, "headless", "true", "runtime.lua"); });
     edit(dst / "runtime.lua", [rtgiOn, rtgiReference](std::string& t, const std::string& f) {
         replaceValueInBlock(t, f, "rtgi", "enabled", rtgiOn ? "true" : "false");
         if (rtgiReference)

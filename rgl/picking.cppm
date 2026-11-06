@@ -25,7 +25,7 @@ export inline constexpr std::string_view kObjectIdAttachmentName = "object_id";
  *
  * 装配 = main 门控（diagnostics.picking，默认关 = 不构造，Renderer 零指针零开销）；
  * 请求坐标 = 窗口像素（越界 record 期 clamp 到 RT 尺寸）。每请求一次 = 一次 fence
- * 停顿（调试交互一次性语义，同 llm_debug 截图纪律）。
+ * 停顿（调试交互一次性语义，同 RPC 截图回读纪律）。
  */
 export class PickingService {
    public:

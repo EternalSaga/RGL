@@ -33,7 +33,7 @@ static std::optional<vk::SurfaceFormatKHR> matchSurfaceFormat(
 /**
  * SDL3 窗口 RAII（SDL_Window 创建/销毁 + Vulkan surface/格式/extent/图像数选择）。
  * 仅非 headless 路径使用：headless（runtime.lua headless=true）不建 SDL 窗口，
- * surface 经 vkCreateHeadlessSurfaceEXT（vkswapchain.cppm）；llm_debug / show_after
+ * surface 经 vkCreateHeadlessSurfaceEXT（vkswapchain.cppm）；show_after
  * 隐藏窗（hidden=true）仍走本类——窗口存在但不上屏。
  */
 export class SDLWindow {
@@ -100,7 +100,7 @@ export class SDLWindow {
 	 * @param width 窗口创建宽度
 	 * @param height 窗口创建高度
 	 * @param title 窗口标题
-	 * @param hidden true = 窗口存在但永不映射上屏（llm_debug / show_after DIAG：
+	 * @param hidden true = 窗口存在但永不映射上屏（show_after DIAG：
 	 *   surface/instance 扩展/队列选择全链路照常，只绕过"显示"；compositor 须存活
 	 *   ——息屏可以，suspend 不行）
 	 * @return SDLWindow 实例；SDL 初始化/建窗失败返回 Error(SDLError)（失败时已退子系统）
@@ -116,7 +116,7 @@ export class SDLWindow {
 			return std::unexpected(Error{ErrorCode::SDLError, errMsg});
 		}
 
-		// hidden（llm_debug 模式）：窗口存在但永不映射上屏——surface/instance 扩展/
+		// hidden（DIAG 隐藏窗）：窗口存在但永不映射上屏——surface/instance 扩展/
 		// 队列选择全链路照常，只绕过"显示"；compositor 须存活（息屏可以，suspend 不行）
 		SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
 			| SDL_WINDOW_HIGH_PIXEL_DENSITY;

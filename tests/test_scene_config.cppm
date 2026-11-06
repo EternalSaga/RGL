@@ -17,12 +17,6 @@ module;
 // 注释里显式标"**实际行为**"。反向用例（合法输入必须解析出非默认值）与正向回落
 // 成对出现——否则"loader 什么都不解析"也能全绿。
 //
-// ## 与 dump_gbuf 闸门的联动
-//
-// diagnostics 的 dump_gbuf 越界夹取按 kGBufferChannelCount（gbuffer_contract 表长）
-// 判界。本文件把**边界两侧**（count−1 保留 / count 夹到 −1）钉在常量上：G-buffer
-// 加通道时表长变、闸门跟着动，而 lua 里写死的 4/5 会逼着改动者同步本测试。
-//
 // ## 临时文件策略
 //
 // loader 只吃文件路径（dofile），测试用 temp_directory_path 落最小 lua、RAII 删除。
@@ -37,7 +31,6 @@ import camera;  // 本文件直接调 cameraForward/cameraView（camera_config �
 import runtime_config;
 import diagnostics;
 import shadow_config;
-import gbuffer_contract;
 import vkerror;
 import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
 import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
@@ -986,7 +979,7 @@ TEST_CASE("camera_config：mode 非法串报错；未知顶层键忽略不崩；
 // runtime_config
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("runtime_config：空表全默认（交互窗 800×600、不截图、presentMode=immediate、uiFontSize=18）") {
+TEST_CASE("runtime_config：空表全默认（交互窗 800×600、presentMode=immediate、uiFontSize=18）") {
 	TempLua f("rt_empty", "return {}\n");
 	auto r = loadRuntimeConfig(f.pathStr());
 	REQUIRE(r.has_value());
@@ -997,21 +990,17 @@ TEST_CASE("runtime_config：空表全默认（交互窗 800×600、不截图、p
 	CHECK(r->winHeight == 600u);
 	CHECK(r->showAfter == -1);
 	CHECK(r->presentMode == PresentModePref::immediate);
-	CHECK(r->llm.enabled == false);
-	CHECK(r->llm.delayFrames == 0u);
 	expectNear(r->uiFontSize, 18.0, 0.0, 0.0);
 	// 缺文件同样回落（不报错）
 	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_rt.lua").string();
 	CHECK(loadRuntimeConfig(missing).has_value());
 }
 
-TEST_CASE("runtime_config：全字段解析（size 表 / show_after / fifo / llm 新旧格式 / ui_font_size 非正回落）") {
+TEST_CASE("runtime_config：全字段解析（size 表 / show_after / fifo / ui_font_size 非正回落）") {
 	{
 		TempLua f("rt_full", R"lua(
 return { headless = true, headless_size = { 1920, 1080 }, win_size = { 640, 480 },
   show_after = 120, present_mode = "fifo",
-  llm_debug = true,
-  llm_shot = { file = "out.png", size = { 800, 600 }, delay_frames = 7 },
   ui_font = "MiSans", ui_font_size = 22 }
 )lua");
 		auto r = loadRuntimeConfig(f.pathStr());
@@ -1023,23 +1012,8 @@ return { headless = true, headless_size = { 1920, 1080 }, win_size = { 640, 480 
 		CHECK(r->winHeight == 480u);
 		CHECK(r->showAfter == 120);
 		CHECK(r->presentMode == PresentModePref::fifo);
-		CHECK(r->llm.enabled == true);  // llm_debug 布尔 = 纯开关
-		CHECK(r->llm.file == "out.png");
-		CHECK(r->llm.width == 800u);
-		CHECK(r->llm.height == 600u);
-		CHECK(r->llm.delayFrames == 7u);
 		CHECK(r->uiFont == "MiSans");
 		expectNear(r->uiFontSize, 22.0, 0.0, 0.0);
-	}
-	{  // 向后兼容：llm_debug = table（旧格式）= 启用 + 细字段
-		TempLua f("rt_llmold",
-			R"lua(return { llm_debug = { file = "x.png", size = { 320, 240 }, delay_frames = 3 } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->llm.enabled == true);
-		CHECK(r->llm.file == "x.png");
-		CHECK(r->llm.width == 320u);
-		CHECK(r->llm.delayFrames == 3u);
 	}
 	{  // **实际行为**（readUiFont）：ui_font_size ≤ 0 = 笔误，回落 18（不 fail-fast）
 		TempLua f("rt_fontneg", "return { ui_font_size = -3 }\n");
@@ -1747,12 +1721,11 @@ TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、�
 // diagnostics
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("diagnostics：空表 = 全默认（N6b 起无阴影字段；texelCanary=MAX、dumpGbuf=−1）") {
+TEST_CASE("diagnostics：空表 = 全默认（N6b 起无阴影字段；texelCanary=MAX）") {
 	TempLua f("dg_empty", "return {}\n");
 	auto r = loadDiagnosticsConfig(f.pathStr());
 	REQUIRE(r.has_value());
 	CHECK(r->texelCanary == ~uint64_t{0});
-	CHECK(r->dumpGbuf == -1);
 	CHECK(r->frameStats == 0u);
 	CHECK(r->profiler == 0u);
 	CHECK(r->textureForceSize == 0u);
@@ -1768,40 +1741,6 @@ TEST_CASE("diagnostics：空表 = 全默认（N6b 起无阴影字段；texelCana
 	REQUIRE(m.has_value());
 	CHECK(m->texelCanary == ~uint64_t{0});
 	CHECK(m->frameStats == 0u);
-}
-
-TEST_CASE("diagnostics：dump_gbuf 越界闸门按 kGBufferChannelCount 判界（越界=warn+关闭，界内保留）") {
-	// 闸门实现（diagnostics_impl.cppm:172-178）：> kMaxGbufChannel 夹到 −1。
-	// 表长契约 = 5（本测试先钉表长，lua 里的 4/5 两个数才有意义）。
-	CHECK(kGBufferChannelCount == 5);
-	{  // 界内（0 与 count−1=4）原值保留——闸门不是"全夹"
-		TempLua f("dg_gbuf3", "return { dump_gbuf = 3 }\n");
-		auto r = loadDiagnosticsConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->dumpGbuf == 3);
-		TempLua g("dg_gbuf4", "return { dump_gbuf = 4 }\n");
-		auto r4 = loadDiagnosticsConfig(g.pathStr());
-		REQUIRE(r4.has_value());
-		CHECK(r4->dumpGbuf == kGBufferChannelCount - 1);  // 边界值恰好放行
-	}
-	{  // 越界：= count（off-by-one 哨兵）与 99 都夹到 −1（关）
-		TempLua f("dg_gbuf5", "return { dump_gbuf = 5 }\n");
-		auto r = loadDiagnosticsConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->dumpGbuf == -1);
-		TempLua g("dg_gbuf99", "return { dump_gbuf = 99 }\n");
-		auto r99 = loadDiagnosticsConfig(g.pathStr());
-		REQUIRE(r99.has_value());
-		CHECK(r99->dumpGbuf == -1);
-	}
-	{  // **实际行为**：负数原样保留（−7 → −7，loader 不规范化成 −1）。
-	   // 消费端以 "< 0 = 关"判断，−7 与 −1 等价；若哪天 loader 改成 clamp 到 −1，
-	   // 本断言变红——届时去确认消费端语义后同步改，而不是无脑改期望。
-		TempLua f("dg_gbufneg", "return { dump_gbuf = -7 }\n");
-		auto r = loadDiagnosticsConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->dumpGbuf == -7);
-	}
 }
 
 TEST_CASE("diagnostics：数值门负数=关哨兵（texel_canary=−1→MAX、frame_stats=−5→0）；正数原样") {
@@ -1886,11 +1825,11 @@ TEST_CASE("diagnostics：dgc_static 空表回落 = false（默认关）+ 显式 
 TEST_CASE("diagnostics：setDiagnostics → diagnostics() 单例往返（main 启动期唯一的填充路径）") {
 	DiagnosticsConfig c;
 	c.frameStats = 77;
-	c.dumpGbuf = 2;
+	c.textureForceSize = 32;
 	c.picking = true;  // N6b：原来这里用 shadowPass，字段已删；换任意标量门等价
 	setDiagnostics(c);
 	CHECK(diagnostics().frameStats == 77u);
-	CHECK(diagnostics().dumpGbuf == 2);
+	CHECK(diagnostics().textureForceSize == 32u);
 	CHECK(diagnostics().picking == true);
 	// 还原全默认，避免污染同进程其它用例（单例 = 进程级状态，谁改谁负责收尾）
 	setDiagnostics(DiagnosticsConfig{});
@@ -1954,7 +1893,7 @@ bool containsKey(const std::vector<std::string>& v, std::string_view k) {
 }  // namespace
 
 TEST_CASE("diagnostics 回显覆盖率护栏：解析器读过的键集合 == 回显表键集合（双向）") {
-	// 回显此前是手写子集（38 门只列 ~11 个，连默认开的阴影总开关都不出现）。
+	// 回显此前是手写子集（37 门只列 ~11 个，连默认开的阴影总开关都不出现）。
 	// 本用例是防漂移护栏（docs/archive/gate_lint_plan.md §3-B）：两个方向都断——
 	//   回显表删一行 / 解析器漏记一键 / 两处任一侧改拼写 → set 相等立刻红。
 	// 探针子表字段只在表存在时才被读 → 测试文件写全三张探针表。
@@ -1970,8 +1909,8 @@ return {
 	auto r = loadDiagnosticsConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
 	const auto echo = diagnosticsEchoKeys();
-	CHECK(echo.size() == 38u);            // 钉死门数：加门不更新回显表 → 这里先红
-	CHECK(trace.read.size() == 38u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
+	CHECK(echo.size() == 37u);            // 钉死门数：加门不更新回显表 → 这里先红
+	CHECK(trace.read.size() == 37u);      // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));    // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -2052,16 +1991,16 @@ TEST_CASE("diagnostics 回显 describe：全默认 = 空串；改动只列改动
 	// 反向用例：全默认一个都不喊（configs 写满默认值不狂喊的实现基础）
 	CHECK(describeDiagnosticsGates(d, d).empty());
 	DiagnosticsConfig c;
-	c.dumpGbuf = 2;
+	c.textureForceSize = 32;
 	c.picking = true;  // N6b：原来这里改的是 izbShadow / shadowPass（字段已删，改判任意标量门）
 	const std::string s = describeDiagnosticsGates(c, d);
-	CHECK(s.find("dump_gbuf=2") != std::string::npos);
+	CHECK(s.find("texture_force_size=32") != std::string::npos);
 	CHECK(s.find("picking=true") != std::string::npos);
 	CHECK(s.find("no_vvl") == std::string::npos);       // 未动的门不出现
 	CHECK(s.find("texel_canary") == std::string::npos); // 未动的哨兵门不出现
 	const std::string all = describeAllDiagnosticsGates(d);
-	// 全量表 = 35 段 `k=v`（空格分隔），抽查首、中、尾与两个特殊格式条目
-	CHECK(std::ranges::count(all, '=') == 38);
+	// 全量表 = 37 段 `k=v`（空格分隔），抽查首、中、尾与两个特殊格式条目
+	CHECK(std::ranges::count(all, '=') == 37);
 	CHECK(all.find("no_vvl=false") != std::string::npos);
 	CHECK(all.find("cull_replay=cpu") != std::string::npos);
 	CHECK(all.find("fault_poll=false") != std::string::npos);  // device fault masked 轮询门

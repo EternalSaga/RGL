@@ -174,43 +174,38 @@ export struct CompiledGraphResult {
 };
 
 /**
- * 启动前置产物（loadAllConfigs 之后、registry 之前）：渲染图自检 + headless/llm
- * 尺寸契约（headless+llm 时 headless_size 对齐 llm_shot.size）+ 建窗 + 派生量
- * （窗口 extent / llm 配置指针 / show_after 诊断门控）。
+ * 启动前置产物（loadAllConfigs 之后、registry 之前）：渲染图自检 + 建窗 + 派生量
+ * （窗口 extent / show_after 诊断门控）。
  */
 export struct PreWindow {
-	bool llmEnabled = false;
 	bool headless = false;
-	uint32_t headlessW = 0, headlessH = 0;  // 已按 llm 契约对齐
+	uint32_t headlessW = 0, headlessH = 0;  // 配置 headless_size（日志与 WindowExtent 初值用）
 	uint32_t extentW = 0, extentH = 0;      // WindowExtent 初值（headless 用配置，窗口用实测像素尺寸）
 	int showAfter = -1;
 	bool diagShow = false;                  // show_after 诊断门控（showAfter ≥ 0 且非 headless）
-	const LlmDebugConfig* llm = nullptr;  // llm 配置指针（llmEnabled 时非空）
 	std::unique_ptr<SDLWindow> window;         // headless = nullptr
 };
 
 /**
  * 渲染图编译器自检（无 GPU，纯 CPU 图算法回归守卫，Phase 6 批次 2）——失败 =
- * 编译器/默认图被改坏，启动期报错退出（早于建窗，headless/llm 路径同样被覆盖）。
+ * 编译器/默认图被改坏，启动期报错退出（早于建窗，headless 与窗口两条路径同样被覆盖）。
  * @return false = 自检失败（失败项已在本函数内日志）
  */
 export bool checkRenderGraphSelfCheck();
 
 /**
  * 建交互窗：headless = 不建 SDL 窗返回 nullptr（日志窗口尺寸；surface 由
- * Swapchain 走 vkCreateHeadlessSurfaceEXT）；llm 模式按 llm_shot.size 建离屏隐藏窗
- * 并日志一次性截图模式；show_after ≥ 0 = 隐藏窗启动（DIAG 可见窗 fault 排查）。
- * headlessW/H = 已按 headless+llm 尺寸契约对齐后的值（日志用）。
+ * Swapchain 走 vkCreateHeadlessSurfaceEXT）；show_after ≥ 0 = 隐藏窗启动（DIAG 可见窗
+ * fault 排查）。headlessW/H = 配置尺寸（日志用）。
  * @return 窗口（headless = nullptr）
  * @note 建窗失败 → 抛 std::runtime_error
  */
-export std::unique_ptr<SDLWindow> createAppWindow(const RuntimeConfig& runtime, bool llmEnabled,
+export std::unique_ptr<SDLWindow> createAppWindow(const RuntimeConfig& runtime,
 												  bool headless, uint32_t headlessW, uint32_t headlessH);
 
 /**
- * 启动前置（loadAllConfigs 之后、registry 之前）：渲染图自检 → headless/llm
- * 尺寸契约求值（headless+llm 时 headless_size 对齐 llm_shot.size——截图 = swapchain
- * extent）→ 建窗 → 派生量（extent / llm 指针 / show_after 诊断门控）。
+ * 启动前置（loadAllConfigs 之后、registry 之前）：渲染图自检 → 建窗 → 派生量
+ * （extent / show_after 诊断门控）。
  * @return 空 optional = 自检失败（错误已在本函数内日志）
  */
 export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs);
@@ -736,14 +731,17 @@ export struct MeshletAssembly {
  * 簇化轴 ★1-a1ii-α：影子叠加装配总入口 = ① 簇 buffer 描述符接线（领 4 个 Runtime 段
  * heap 槽 + 把 `MeshletGeometryStore` 四段 BDA 写成 storage buffer 描述符，binding
  * 17-20 固定；ensureIzbSlots fallback 同法 host 直写，单份产物前提与多产物回落 →
- * 定义处注释）→ ② 为**有簇产物的模型**逐 primitive 烘叠加管线条目（与
- * bakePipelineEntries 同风格派生 = resolvePrimitiveSpecName 同一函数 = 同 frag；
+ * 定义处注释）→ ② `meshlet.mode != "off"` 时为**有簇产物的模型**逐 primitive 烘叠加管线条目
+ * （与 bakePipelineEntries 同风格派生 = resolvePrimitiveSpecName 同一函数 = 同 frag；
  * addMeshletEntry 按纹理集去重）写回资产表 meshletPipelineIndex。
  *
  * 调用序契约 = `bakePipelineEntries` / `addDiagnosticCloneEntries` 之后（meshlet 条目
  * modelEntry=false 且晚于克隆调用 = picking/highlight 重放天然跳过）、`assembleBackEnd`
  * 之前；三个 sampler/RT 槽经各自幂等 ensure 重取 = 与模型条目同号。门关
  * （meshletAssets=false）= 连槽号都不领、一条条目都不建（逐位不变构造性成立）。
+ * 🔴 P4：`meshlet.mode = "off"`（出厂默认）时叠加/取代条目**两个消费者都不在** ⟹ 整段不烘
+ * （实测省 1.12 s）；`meshlet.cull = false` 时剔除服务的 compute shader object 也不建
+ * （可见标志 buffer 与槽仍建，binding 21 无条件声明）。两者都不改画面。
  * @param cfg 运行配置（读 meshletAssets 门 + meshletInstrument 三态 SPV 变体位：
  *   offset = 阳性对照（判据 3），tint = ★0.5-b2 双臂阳性对照（债-129 S2 起一枚三值键，
  *   原 debug/tint 两布尔的让位规则已随合并消失）。
@@ -754,7 +752,8 @@ export struct MeshletAssembly {
  *   · `cullService`（★1-a2-i）= 逐簇视锥剔除服务；门不开 / 无产物 / 多产物回落 = nullptr。
  *     🔴 **构造判据是 `meshlet.assets` 而不是 `meshlet.cull`**——mesh SPV 只有一份、binding 21
  *     无条件声明 ⟹ 标志 buffer 与它的描述符在门关时也必须存在（内容 = 全 1 = 全可见）。
- *     「门开但要不要 dispatch」是另一件事，归 `wireMeshletCull`。
+ *     「门开但要不要 dispatch」是另一件事，归 `wireMeshletCull`；`meshlet.cull = false` 时
+ *     服务里的 compute shader object 不建（P4，启动期省一次 vkCreateShadersEXT）。
  *   · `shadowArgs`（★M-1a）**本函数恒留空**：行表载体的每段行数上界要读注册**之后**才 emplace
  *     的选级表（生效事实），填它的时机 = `wireMeshletPostRegistration` 第四步。
  *   🔴 所有权必须落到装配层里**先于 Renderer** 声明的变量（两格都持 GPU buffer，Renderer 只

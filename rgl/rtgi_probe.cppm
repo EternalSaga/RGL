@@ -53,7 +53,7 @@ export import rtgi_probe_types_generated;  // RtgiProbeRay / RtgiProbeHit（布�
  * ## 读回与落盘照抄 IzbShadow（recordDumpCopy → drainReadback → dumpMaskPpm）
  *
  * 全项目唯一一份"图外 compute 写 → staging 拷贝 → host 读 → 自己 `fopen` 落盘"的完整先例，
- * **零图改动、零 G-buffer 契约改动、零出厂锚风险**。🔴 不走 `dump_gbuf`（那张表就是 G-buffer 契约），
+ * **零图改动、零 G-buffer 契约改动、零出厂锚风险**。🔴 不走 G-buffer 直读通道（那张表就是 G-buffer 契约），
  * 不走 `/shot?attachment=`（compute 写的 buffer 不是 RT 附件）。与 IzbShadow 的唯一差别：本探针
  * 是启动期一次性，dispatch 与读回之间隔一次 `submitCmdBufferAndWait`（waitIdle 已过、映射可直接读），
  * 不需要 IzbShadow 那套"下一帧 drain"的帧奇偶（那是每帧路径为不阻塞帧循环才有的）。

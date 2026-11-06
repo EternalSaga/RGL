@@ -221,7 +221,7 @@ export glm::vec3 cameraUp(const Camera& camera) {
  *
  * 动机：fps 模式的 view 只由 yaw/pitch 推导（见 cameraView），`target` 单独写不产生
  * 任何画面变化——"改了 target 却没转视角"。凡是"给 target 就该看向它"的写入路径
- * （llm_debug 机位、RPC `POST /camera`）都必须过这层换算。
+ * （配置写机位、RPC `POST /camera`）都必须过这层换算。
  * 约定与 `camera_config` 的初始机位读取一致（camera_config_impl.cppm
  * readCameraPlacement 直接调用本函数），故两条路径反推结果**逐位**相同。
  *

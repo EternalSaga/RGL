@@ -7,7 +7,7 @@
 // 采集生命周期），且 readback.cpp 加完这些职责后 560 代码行顶到工具侧 500 上限。
 //
 // ## 为什么投影是**工具侧独立实现**（不 import 引擎）
-// `llm_debug_impl.cppm` 的转换是**被拍的对象**；工具侧若 import 它，两边同源同式，J2 就退化成
+// `capture_sink_impl.cppm` 的转换是**被拍的对象**；工具侧若 import 它，两边同源同式，J2 就退化成
 // `f(x) == f(x)`（永远绿）。这里照它的口径重写三个算子（r8_unorm / rgba32_sfloat / rg16_snorm），
 // 只与它共享**磁盘容器格式**（`raw_image` 的 `parseRawImageHeader` + `kRawReadbackAttachments`
 // ——那是同一个文件格式，不共用就重新长出第二份头偏移算术，正是本项目反复踩的假绿来源）。
@@ -29,7 +29,7 @@
 #include <vector>
 
 // 容器契约唯一出处：头布局 / parseRawImageHeader / 附件名单都在这一份模块里。
-// 🔴 只 import `raw_image`——不 import `llm_debug`（投影转换正是 J2 要拍的对象）。
+// 🔴 只 import `raw_image`——不 import `capture_sink`（投影转换正是 J2 要拍的对象）。
 import raw_image;
 
 namespace RGL::imgqa {

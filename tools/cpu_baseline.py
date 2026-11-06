@@ -10,7 +10,7 @@
 
 1. **单实例串行**：帧率 / present timing 是被测对象本身，争用直接扭曲它（→ skill `rgl-verify`
    §测量纪律）。起跑前 `pgrep -x rgl` 双检，跑完再双检（日志终值行）。
-2. **退出走 RPC `/quit`，不走 `llm_debug` 截图**：截图帧自带一次 fence 等待 + 全幅回读，而
+2. **退出走 RPC `/quit`，不走任何配置驱动的截图模式**：截图帧自带一次 fence 等待 + 全幅回读，而
    `FrameCapturer::collect` 就在 `drawFrame` 区间**之内** ⟹ 用截图退出 = 窗口里必然混进一帧
    被回读污染的 `drawFrame` 样本（实测该帧 290ms，把 `frame_ms` 的 p95 整个抬走）。RPC 门
    独立于 imgui 门，headless 可用（`diagnostics.rpc`）。
@@ -267,11 +267,10 @@ def stage(arm: str, window: int) -> Path:
     smoke.patch_lua(STAGING / "diagnostics.lua", "profiler", str(window))
     smoke.patch_lua(STAGING / "diagnostics.lua", "rpc", "true")
     smoke.patch_lua(STAGING / "diagnostics.lua", "rpc_port", str(RPC_PORT))
-    # headless 是**测点**不是臂内容器（本工具不截图，所以不像 `just smoke` 那样开 llm_debug）：
+    # headless 是**测点**不是臂内容器（本工具不截图，所以不打开任何截图通路）：
     # 带窗跑会把合成器的 present 节奏与 acquire 背压混进被测对象（实测 present 0.03→0.67ms、
     # acquire 0.17→0.50ms，且窗口尺寸变化会让可见集逐帧漂 ⟹ draw.count 不再恒定）。
     smoke.patch_lua(STAGING / "runtime.lua", "headless", "true")
-    smoke.patch_lua(STAGING / "runtime.lua", "llm_debug", "false")
     for fname, key, value in ARMS[arm][1]:
         smoke.patch_lua(STAGING / fname, key, value)
     return STAGING

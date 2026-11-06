@@ -33,10 +33,13 @@
 // 极端值有响应（把 sun_degrees 拉到 5° 才有反应 = 交付形态仍然是恒等）。
 //
 // ── 为什么帧号写死（kDelayFrames）─────────────────────────────────────────────
-// 交付场景 `spin` 在转 ⟹ 同配置第 8 帧与第 12 帧的影覆盖差 **0.12pp**（§4.1）。帧号不是
-// 采集细节而是量具的一部分：两臂落在不同帧上，差值里就掺进了"场景转了多少"。所以
-// ① 写死、不给 flag；② 走 `llm_shot.delay_frames`（引擎在第 N 帧渲染完成后截图 = 精确），
-// 不走 RPC `/shot`（落在哪帧取决于 HTTP 往返与帧首钩子的先后 = 墙钟，只能"大约第 N 帧"）。
+// §4.1 当年量到「同配置第 8 帧与第 12 帧的影覆盖差 **0.12pp**」⟹ 帧号不是采集细节而是量具的
+// 一部分：两臂落在不同帧上，差值里就掺进了"场景转了多少"。所以① 写死、不给 flag；
+// ② 采集统一走 RPC `/shot`（截图通路收敛 刀 2），落点口径 = **第 ≥N 的下一帧**。
+// ⚠ 本靶今天静态（交付 `configs/scene.lua` 的 `spin = false` + `aa = "off"`）⟹ 该口径与旧的
+// 「引擎在第 N 帧渲染完成后自截 = 精确第 N 帧」出**同一张图**（PNG SHA256 迁移前后一致）。
+// 哪天 spin 打开或 TAA 进场，单张 `/shot` 就钉不住帧号 ⟹ 改走 `shotBurstAt`（绝对帧锚），
+// **不要**把采集改回配置驱动那两条互斥的老路。
 //
 // ── 为什么度量吃字节域 luma、阈值是 8 / 40 LSB ────────────────────────────────
 // ① 域：阈值是 **LSB**（存储字节）量，而 `Frame::luma` 是 sRGB 解码后的线性亮度——线性域里
@@ -174,12 +177,12 @@ cv::Mat captureArm(const Arm& a, const std::string& tag, const std::string& prof
     o.overrideShadowRoute = true;
     o.shadowRouteMode = a.mode;
     o.shadowRouteSunDegrees = a.sun;
-    o.overrideLlmShot = true;
-    o.llmShotFile = "screenshots/imgqa_shadow_softness_" + tag + ".png";
-    o.llmShotDelayFrames = kDelayFrames;
+    o.overrideShot = true;
+    o.shotFile = "screenshots/imgqa_shadow_softness_" + tag + ".png";
+    o.shotFrame = kDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + std::string(a.name) + " 没出图: " + png);
     return readPngBgr(png);
@@ -394,7 +397,7 @@ int cmdShadowSoftness()
     const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_softness_profile";
     std::printf("shadow-softness —— 软影滤波轴量具（批 N6d 步 0）\n");
     std::printf("  场景 = 交付配置 configs/（只覆写 shadow.lua，izb 强制 false）\n");
-    std::printf("  帧号 = 第 %d 帧（llm_shot.delay_frames 写死；§4.1：第 8 帧与第 12 帧影覆盖差 0.12pp）\n",
+    std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集；§4.1 当年量到第 8 帧与第 12 帧影覆盖差 0.12pp）\n",
         kDelayFrames);
     std::printf("  判据设计 = docs/shadow_routes_plan.md §5.1；量具边界 = §4.1\n");
 

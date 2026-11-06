@@ -3,16 +3,15 @@ module;
 #include <chrono>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>  // manifest.json（第三方头，不受 GMF STL 白名单约束）
-module llm_debug:capture;
+module capture_sink:capture;
 
-import llm_debug;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import capture_sink;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
 import image_codec;  // PNG 写盘（替代旧 stb_image_write）
 import rlvk;
 import rllogger;
 import vkerror;
 import vk_renderer;
-import runtime_config;
 import raw_image;  // 原始回读容器 encode + 头字段回读（bpp 进 manifest）
 
 namespace RGL {
@@ -184,7 +183,7 @@ void convR32Uint(const uint8_t* src, uint8_t* out, size_t px) {
 
 /**
  * 回读原格式 → RGBA8（行紧凑 stride 4；alpha 恒 255，输出初值即 255 白）。
- * gbufRaw = dump_gbuf 诊断直读（无 gamma）。覆盖 = swapchain 候选格式
+ * gbufRaw = G-buffer 直读（RPC `/shot {"gbuf":N}`，无 gamma）。覆盖 = swapchain 候选格式
  *（sdl3window selectFormat）+ G-buffer 词表 4 格式（albedo/metalRough 与
  * srgb/unorm 用例共用，normal rg16_snorm / position rgba32_sfloat 专用用例）+
  * object_id 的 r32_uint（批 12.2 QA 锚点源；**与 gbufRaw 无关**——id 是编码不是颜色，
@@ -192,7 +191,7 @@ void convR32Uint(const uint8_t* src, uint8_t* out, size_t px) {
  * 同样 raw 直出，见 convR8Unorm）；
  * 表外 = 返回空（调用方报错，不静默出图）。逐格式转换见上方 conv* 辅助。
  * @param cap 本帧捕获产物（width/height/format/pixels 原格式行紧凑）
- * @param gbufRaw true = dump_gbuf 直读通道（线性 clamp，不做 sRGB 编码）
+ * @param gbufRaw true = G-buffer 直读通道（线性 clamp，不做 sRGB 编码）
  * @return RGBA8 字节序列（w×h×4）；空 = 该格式无转换规则
  */
 std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
@@ -282,7 +281,7 @@ std::string observeWriteFailure(const std::filesystem::path& path) {
  * 「人眼图」与「字节图」描述不同的帧内容，而两者本应来自同一个 FrameCapture。
  * @param cap 捕获产物（原格式行紧凑）
  * @param relPath 目标 PNG 路径（相对或绝对）
- * @param gbufRaw true = dump_gbuf 诊断直读（无 gamma）
+ * @param gbufRaw true = G-buffer 直读（无 gamma）
  * @return 成功或错误（消息含路径）
  */
 std::expected<void, Error> writeCaptureImage(const Renderer::FrameCapture& cap,
@@ -291,45 +290,44 @@ std::expected<void, Error> writeCaptureImage(const Renderer::FrameCapture& cap,
 	auto rgba = toRgba8(cap, gbufRaw);
 	if (rgba.empty()) {
 		if (logger)
-			logger->error("llm_debug: 回读格式 {} 无转换规则", static_cast<int>(cap.format));
+			logger->error("capture_sink: 回读格式 {} 无转换规则", static_cast<int>(cap.format));
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: unsupported capture format {}",
+			fmt::format("capture_sink: unsupported capture format {}",
 				static_cast<int>(cap.format))});
 	}
 	if (auto why = ensureOutputDir(relPath.parent_path()); !why.empty()) {
 		if (logger)
-			logger->error("llm_debug: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
+			logger->error("capture_sink: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: cannot create output directory {}（根因见引擎日志 error 行）",
+			fmt::format("capture_sink: cannot create output directory {}（根因见引擎日志 error 行）",
 				relPath.parent_path().string())});
 	}
 	if (!writePng(relPath.string(), cap.width, cap.height, rgba.data())) {
 		const auto observed = observeWriteFailure(relPath);
 		if (logger)
-			logger->error("llm_debug: writePng failed: {} —— {}", relPath.string(), observed);
+			logger->error("capture_sink: writePng failed: {} —— {}", relPath.string(), observed);
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
+			fmt::format("capture_sink: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
 				relPath.string(), observed)});
 	}
 	return {};
 }
 
-std::expected<std::string, Error> writeCapturePng(RGL::Renderer& renderer, const LlmDebugConfig& cfg) {
+std::expected<std::string, Error> writeCapturePng(RGL::Renderer& renderer, std::string_view file) {
 	auto cap = renderer.takeFrameCapture();
 	if (!cap)
-		return std::unexpected(Error{ErrorCode::Unknown, "llm_debug: no frame capture pending"});
+		return std::unexpected(Error{ErrorCode::Unknown, "capture_sink: no frame capture pending"});
 	const bool gbufRaw = cap->gbufChannel >= 0;
 	std::filesystem::path relPath;
 	if (gbufRaw)
 		relPath = fmt::format("screenshots/gbuffer_{}.png", cap->gbufChannel);
-	else if (!cfg.file.empty())
-		relPath = cfg.file;  // 显式路径优先（RPC 永远给；命名附件的默认名只是兜底）
+	else if (!file.empty())
+		relPath = file;  // 显式路径优先（RPC 永远给；命名附件的默认名只是兜底）
 	else if (!cap->attachmentName.empty())
-		// 具名附件（批 12.2 QA）：object_id 走这条。llm_debug 一次性截图无 attachment，
-		// 故此分支实际只服务"没给 file 的具名捕获"。
+		// 具名附件（批 12.2 QA）：object_id 走这条。没给 file 的具名捕获才落到这里。
 		relPath = fmt::format("screenshots/attach_{}.png", cap->attachmentName);
 	else
-		relPath = fmt::format("screenshots/llm_{}.png",
+		relPath = fmt::format("screenshots/capture_{}.png",
 			std::chrono::duration_cast<std::chrono::seconds>(
 				std::chrono::system_clock::now().time_since_epoch()).count());
 	if (auto wrote = writeCaptureImage(*cap, relPath, gbufRaw); !wrote)
@@ -346,9 +344,9 @@ std::expected<void, Error> writeBinaryFile(const std::filesystem::path& path,
 	if (!out) {
 		const auto observed = observeWriteFailure(path);
 		if (auto* logger = RLLogger::getInstance())
-			logger->error("llm_debug: write {} failed: {} —— {}", what, path.string(), observed);
+			logger->error("capture_sink: write {} failed: {} —— {}", what, path.string(), observed);
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: failed to write {}: {}（{}；根因见引擎日志 error 行）",
+			fmt::format("capture_sink: failed to write {}: {}（{}；根因见引擎日志 error 行）",
 				what, path.string(), observed)});
 	}
 	return {};
@@ -362,9 +360,9 @@ std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
 	if (!out) {
 		const auto observed = observeWriteFailure(path);
 		if (auto* logger = RLLogger::getInstance())
-			logger->error("llm_debug: write {} failed: {} —— {}", what, path.string(), observed);
+			logger->error("capture_sink: write {} failed: {} —— {}", what, path.string(), observed);
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: failed to write {}: {}（{}；根因见引擎日志 error 行）",
+			fmt::format("capture_sink: failed to write {}: {}（{}；根因见引擎日志 error 行）",
 				what, path.string(), observed)});
 	}
 	return {};
@@ -380,19 +378,19 @@ std::expected<nlohmann::json, Error> writeOneRawAttachment(const Renderer::Frame
 	const std::filesystem::path& dir, std::string_view prefix, RawCaptureOutput& out) {
 	if (cap.formatName.empty())
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: raw capture '{}' has no format name（不能猜格式）",
+			fmt::format("capture_sink: raw capture '{}' has no format name（不能猜格式）",
 				cap.attachmentName)});
 	std::vector<uint8_t> encoded;
 	try {
 		encoded = encodeRawImage(cap.width, cap.height, cap.formatName, cap.pixels);
 	} catch (const std::invalid_argument& e) {
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: encodeRawImage('{}'): {}", cap.attachmentName, e.what())});
+			fmt::format("capture_sink: encodeRawImage('{}'): {}", cap.attachmentName, e.what())});
 	}
 	const auto parsed = parseRawImageHeader(encoded);
 	if (!parsed)
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: encoded raw image '{}' failed self-parse", cap.attachmentName)});
+			fmt::format("capture_sink: encoded raw image '{}' failed self-parse", cap.attachmentName)});
 	// /gt-direct 的输入缓存：在**已经拿到 payload** 的这一跳拷一份，避免消费方再回读磁盘
 	// （理由见 RawCaptureOutput 字段注释）。位置/法线按 kRawReadbackAttachments 的固定顺序取。
 	if (cap.attachmentName == kRawReadbackAttachments[1] ||
@@ -426,13 +424,13 @@ std::expected<RawCaptureOutput, Error> writeRawCapture(RGL::Renderer& renderer,
 	const RawCaptureMeta& meta) {
 	auto captures = renderer.takeRawFrameCapture();
 	if (!captures || captures->empty())
-		return std::unexpected(Error{ErrorCode::Unknown, "llm_debug: no raw frame capture pending"});
+		return std::unexpected(Error{ErrorCode::Unknown, "capture_sink: no raw frame capture pending"});
 	const std::filesystem::path dir = meta.dir;
 	if (auto why = ensureOutputDir(dir); !why.empty()) {
 		if (auto* logger = RLLogger::getInstance())
-			logger->error("llm_debug: 建原始回读目录失败 {} —— {}", meta.dir, why);
+			logger->error("capture_sink: 建原始回读目录失败 {} —— {}", meta.dir, why);
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("llm_debug: cannot create output directory {}（根因见引擎日志 error 行）",
+			fmt::format("capture_sink: cannot create output directory {}（根因见引擎日志 error 行）",
 				meta.dir)});
 	}
 	RawCaptureOutput out;

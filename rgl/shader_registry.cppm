@@ -180,7 +180,7 @@ export class ShaderRegistry {
 		return it == indexByName.end() ? std::nullopt : std::optional<uint32_t>(it->second);
 	}
 	/**
-	 * 下标 → 条目（Renderer draw 循环 / llm_debug 截图路径取整条目：pushDataSet + pipeline）。
+	 * 下标 → 条目（Renderer draw 循环 / 截图回读路径取整条目：pushDataSet + pipeline）。
 	 * @param index 条目下标
 	 * @return 条目 const 引用（无界检查，调用方保证下标有效）
 	 */

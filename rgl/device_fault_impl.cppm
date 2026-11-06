@@ -1,6 +1,6 @@
 module;
 #include <vulkan/vulkan.h>  // VK_DEVICE_FAULT_* 宏（宏不随模块导出；vkerror/features 先例）
-#include <filesystem>       // vendor dump 落盘目录（GMF 三例外之一，llm_debug_impl 先例）
+#include <filesystem>       // vendor dump 落盘目录（GMF 三例外之一，截图落盘模块先例）
 #include <fmt/format.h>     // 地址/码的十六进制拼装（GMF 只放第三方头；先例 = render_list:mdi）
 module device_fault:impl;
 

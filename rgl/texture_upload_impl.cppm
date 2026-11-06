@@ -86,7 +86,7 @@ std::expected<void, Error> recordMipZeroAndChain(vk::raii::CommandBuffer& cmd,
 	toDstDep.imageMemoryBarrierCount = 2;
 	toDstDep.pImageMemoryBarriers = reinterpret_cast<const VkImageMemoryBarrier2*>(uploadBarriers.data());  // hpp wrapper 与裸 struct 布局兼容（hpp 自身转换同法）
 	::vkCmdPipelineBarrier2(*cmd, &toDstDep);
-	// 裸 C 拷贝（同 llm_debug 回读拷贝风格）
+	// 裸 C 拷贝（同帧内回读拷贝风格）
 	VkImageCopy copyRegion{};
 	copyRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};  // aspect, mip, baseArrayLayer, layerCount
 	copyRegion.srcOffset = {0, 0, 0};

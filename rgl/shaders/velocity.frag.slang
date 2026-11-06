@@ -76,7 +76,7 @@ float4 main(VelocityInput input) : SV_Target
     // 上一帧相机背后：「搬到哪里」没有定义。写**零速度**（调用方策略，与 CPU 侧
     // `PixelVelocity::valid == false` 对应——CPU 层保证无效时不吐数，GPU 层的对应形态
     // 就是让 FSR 把它当静止像素，宁可少一次历史混合也不要搬错方向）。
-    // .z = 有效标志（1/0）：FSR 只读 .xy，这一位纯给 llm_debug / RPC 回读留的可视化。
+    // .z = 有效标志（1/0）：FSR 只读 .xy，这一位纯给 RPC 回读留的可视化。
     if (prevClip.w <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
 

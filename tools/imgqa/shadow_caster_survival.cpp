@@ -37,7 +37,7 @@
 //   · `far`  = 出厂默认机位（`just shot` 那个）——实现 = **不写 camera.lua**，把出厂坐标抄进
 //     本文件 = 第二份真相，configs 一改就和 `just shot` 分家。
 // 尺寸 1600×900。走 `deliveryConfigDir`（仓库 `configs/`）——理由与 seam 同（合成 profile 的
-// 绿不算绿 + 只有 bistro 有簇产物）。配置覆写只吃第 4/5/6 三枚例外门（mode / llm_shot /
+// 绿不算绿 + 只有 bistro 有簇产物）。配置覆写只吃第 4/5/6 三枚例外门（mode / 截图形态 /
 // shadow_lod），第 7 枚（force_cascade）刻意关死。
 //
 // ── 四道闸门（全部**抛**，rc=3，不产 Verdict；顺序 = 采集期 1 → 2A → 2B → 3 → 4）─────────
@@ -68,7 +68,7 @@
 // 每机位一张扫描表（行 = D，列 = 本影面积存活率 / 四档小块存活率 / 近场接触存活 / 近场面积 /
 // 消失 vs 变淡 / 翻转率）。这张表是「D 取几」的决策材料，也是后续 shadow-proxy 与轮廓保护
 // 切法两条路的公共尺；要能直接贴进 `docs/还债实测数据.md`。同二进制连跑两次逐位一致
-// （llm_shot 钉帧 + 无墙钟输入，同 seam 的确定性口径）。
+// （RPC `/shot` 钉帧 + 无墙钟输入，同 seam 的确定性口径）。
 //
 // ── 为什么没有 flag ────────────────────────────────────────────────────────────────────
 // 机位、尺寸、帧号、带子、分档边界都是量具的组成部分：能调 = 能调绿（同 shadow-softness /
@@ -232,7 +232,7 @@ void requireArmEcho(const SurvArm& a, const std::string& logText)
     }
 }
 
-/// 采一臂：交付配置 + shadow_lod 单键覆写（**不钉级**）+ 机位从第 1 帧生效 + llm_shot 钉帧。
+/// 采一臂：交付配置 + shadow_lod 单键覆写（**不钉级**）+ 机位从第 1 帧生效 + RPC `/shot` 钉帧。
 /// 每臂重建目录：臂与臂之间不共享可变配置（上一臂的残留键会静默活到下一臂）。
 cv::Mat captureArm(const SurvArm& a, const SurvCamera& cam, const std::string& profileDir)
 {
@@ -252,16 +252,16 @@ cv::Mat captureArm(const SurvArm& a, const SurvCamera& cam, const std::string& p
         o.cameraTarget = { kSurvNearTarget[0], kSurvNearTarget[1], kSurvNearTarget[2] };
         o.cameraFov = kSurvNearFov;
     }
-    o.overrideLlmShot = true;  // 第 5 例外门：帧号是量具的一部分
-    o.llmShotFile = "screenshots/imgqa_shadow_caster_survival_" + std::string(cam.name) + "_"
+    o.overrideShot = true;  // 第 5 例外门：帧号是量具的一部分
+    o.shotFile = "screenshots/imgqa_shadow_caster_survival_" + std::string(cam.name) + "_"
         + a.name + ".png";
-    o.llmShotDelayFrames = kSurvDelayFrames;
+    o.shotFrame = kSurvDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     const std::string logText = readEngineLog();
     requireClusterPathLive("shadow-caster-survival", a.name, logText);  // 🔴 闸门 1
     requireArmEcho(a, logText);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + "（机位 " + cam.name + "）没出图: " + png);
     return readPngBgr(png);
@@ -392,7 +392,7 @@ SurvCameraReadout collectCamera(const SurvCamera& cam, const std::string& profil
     if (img[0].cols != kSurvWidth || img[0].rows != kSurvHeight)
         throw std::runtime_error("采集尺寸是 " + std::to_string(img[0].cols) + "x"
             + std::to_string(img[0].rows) + "，不是量具钉死的 " + std::to_string(kSurvWidth)
-            + "x" + std::to_string(kSurvHeight) + "（llm_shot.size 没生效 = 近场带与分档全错位）");
+            + "x" + std::to_string(kSurvHeight) + "（headless_size 没生效 = 近场带与分档全错位）");
 
     const cv::Rect full(0, 0, img[0].cols, img[0].rows);
     const cv::Rect nearBand(0, kSurvNearRow0, img[0].cols, kSurvNearRows);

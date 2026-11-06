@@ -20,7 +20,7 @@ return {
     headless = true,
     headless_size = { 1280, 720 },
 
-    -- 交互窗尺寸（llm 模式用 llm_shot.size、headless 用 headless_size，此值被覆盖）
+    -- 交互窗尺寸（headless 用下面那枚 headless_size，此值不生效）
     win_size = { 800, 600 },
     -- render_scale（Phase 14 批 14.3）：内部渲染分辨率倍率 = 渲染网格 / 窗口像素。
     --   1.0  = 默认，渲染网格与后缓冲逐像素相同（**交付路径逐位不变**）
@@ -383,8 +383,8 @@ return {
     ui_font = "",
     ui_font_size = 18.0,   -- 字号 px（imgui 内建 13 太挤；Light 字重发虚就调大或改用 MiSans-Regular）
 
-    -- llm_debug 一次性截图（agent 自主工作：渲染 → 截图 → 退出）：
-    -- 截图只改 llm_debug 开关（true/false）；file/size/delay_frames 常驻 llm_shot。
+    -- 一次性截图（agent 自主工作：渲染 → 截图 → 退出）今天**不在配置里**：出图名与帧号是
+    -- `POST /shot` 的请求字段，尺寸就是上面的 headless_size（截图通路收敛 刀 2）。
     -- 相机位置不在本文件——编辑 camera.lua 顶层 position/target/fovDegrees。
     -- ⚠ 改本文件 build 副本**不会**自动复原：copy_if_different 只源更新才覆盖，副本比源新
     -- 就永远不覆盖（2026-10-03 实测踩坑：某次冒烟删了 scene.lua 的 environment 块，之后
@@ -392,10 +392,4 @@ return {
     --   cp configs/*.lua build/rgl/configs/     （或 touch configs/<改过的那个源文件>）
     -- 首选别走这条路：`just smoke` / `just shot` 用 RGL_CONFIG_DIR 跑一次性配置
     -- （tools/smoke.py），不碰本文件也不碰副本，因此没有需要复原的状态。
-    llm_debug = false,
-    llm_shot = {
-        file = "screenshots/llm_debug.png",
-        size = { 1280, 720 },
-        delay_frames = 8,  -- 第 N 帧渲染完成后截图（0 = 首帧）
-    },
 }

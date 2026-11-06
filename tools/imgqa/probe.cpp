@@ -20,15 +20,15 @@
 // ①② 绿而 ③ 红 = light pass 或 tonemap 尾段。锚①② 是 forward 下**不可能存在**的判据——
 // 删 forward 不是失去无基线判据，是把它变深、变多。
 //
-// 取图 = RPC 单启动三拍（后缓冲 + dump_gbuf 通道 0/3，线性原字节无 gamma）。为此工具
-// **总是**复制冻结目录并改两个回读管线键（diagnostics.rpc=true、runtime.llm_debug=false
-// ——后者不自关会第 8 帧自截自退，且 RPC /shot 被 409 拒）；**渲染门一个不碰**，
-// 冻结的已知量集合仍是契约本体。
+// 取图 = RPC 单启动三拍（后缓冲 + gbuf 通道 0/3，线性原字节无 gamma）。为此工具
+// **总是**复制冻结目录，再在副本上打开回读管线键（`ensureRpcProfileForm`：
+// diagnostics.rpc=true + rpc_port）；**渲染门一个不碰**，冻结的已知量集合仍是契约本体。
 //
 // 光照式 = light.frag 的 shadeLight（现行唯一光照路；它与已随刀②.2 删除的 forward
 // model_pbr_ibl shadeDirect 曾逐字相同、连 epsilon 一致，那条对偶是这套闭式解的出身），
 // tonemap 尾段 = 内建图同一个 tonemapPass() ⟹ 闭式模型只补 G-buffer 量化往返（analytic.cpp）。
 #include "imgqa.h"
+#include "engine_profile_gates.h"  // ensureRpcProfileForm
 
 #include <algorithm>
 #include <array>
@@ -59,23 +59,8 @@ void writeFileText(const std::filesystem::path& p, const std::string& text)
     out << text;
 }
 
-/// 把冻结配置里的一处 `key = <old>` 改成 `key = <new>`；定位不到 = 抛错停下，
-/// 绝不"没改到也照跑"（回读管线键没翻 = 引擎第 8 帧自退 / RPC 永不可达，都是白跑一场）。
-void rewriteKey(const std::filesystem::path& file, const std::string& key,
-    const std::string& from, const std::string& to)
-{
-    std::string txt = readFileText(file);
-    const std::string needle = key + " = " + from;
-    const size_t pos = txt.find(needle);
-    if (pos == std::string::npos)
-        throw std::runtime_error(file.string() + " 里定位不到 '" + needle
-            + "'（回读管线键被改名？先对配置再跑探针）");
-    txt.replace(pos, needle.size(), key + " = " + to);
-    writeFileText(file, txt);
-}
-
-/// 把探针配置整目录复制到 build/rgl/imgqa_probe_profile 并改写成 RPC 形态：
-/// diagnostics.rpc → true、runtime.llm_debug → false；lightOverride 时**只改副本**的
+/// 把探针配置整目录复制到 build/rgl/imgqa_probe_profile 并铺成 RPC 形态
+/// （`ensureRpcProfileForm`：rpc=true + rpc_port）；lightOverride 时**只改副本**的
 /// light 块（direction = −L、intensity = 给定值；不接这根线时 --light 改预测不改渲染，
 /// 等于自欺判据——2026-10-01 黑面调查同日修复）。渲染六门逐项不碰。
 /// @return 副本目录，调用侧拿它当 runDir
@@ -90,8 +75,7 @@ std::string stageProbeProfile(const std::string& configDir, bool lightOverride, 
     for (const auto& e : fs::directory_iterator(configDir))
         fs::copy_file(e.path(), dst / e.path().filename(), fs::copy_options::overwrite_existing);
 
-    rewriteKey(dst / "diagnostics.lua", "rpc", "false", "true");
-    rewriteKey(dst / "runtime.lua", "llm_debug", "true", "false");
+    ensureRpcProfileForm((dst / "").string());
 
     if (!lightOverride)
         return dst.string();
@@ -149,11 +133,12 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     double metallic, Vec3 l, double intensity, int tol, bool lightOverride)
 {
     // 探针配置 qa/configs/analytic 是**冻结的已知量集合**：六个门逐项关掉写在配置
-    // 注释里，着色链塌成闭式可解。工具只改回读管线键（rpc/llm_debug）与显式 --light
-    // 覆写，渲染门一个不碰。
+    // 注释里，着色链塌成闭式可解。工具只在副本上打开回读管线键（rpc/rpc_port）与显式
+    // --light 覆写，渲染门一个不碰。
     const std::string runDir = stageProbeProfile(configDir, lightOverride, l, intensity);
     Engine eng(runDir);
-    eng.advanceFrames(8);  // 热身按帧数（原 llm_shot delay_frames=8 同帧数；墙钟睡会量到瞬态）
+    // 热身按**帧数**（墙钟睡会量到历史瞬态）；帧号沿用旧自截档的 8，靶静态 ⟹ 出图逐位不变。
+    eng.advanceFrames(8);
     const std::string swapPng = eng.shot("probe");
     const std::string gbAlbedoPng = eng.shot("probe_gbuf0", nullptr, 0);
     const std::string gbMetalRoughPng = eng.shot("probe_gbuf3", nullptr, 3);
@@ -162,7 +147,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     const auto gotMetalRough = pixelRgb(gbMetalRoughPng, x, y, "gbuffer_metalrough");
     const auto gotPixel = pixelRgb(swapPng, x, y, "swapchain");
 
-    // ── 锚①②：G-buffer 编码契约（期望 = 存储字节本身；dump_gbuf 直出原字节无 gamma）。
+    // ── 锚①②：G-buffer 编码契约（期望 = 存储字节本身；gbuf 直读出图 = 原字节无 gamma）。
     // metalrough 只 R=.r=metallic、G=.g=roughness 两通道有意义（B 恒 0、A 恒 1 不入判据）。
     const std::array<int, 3> wantAlbedo{
         encode8Srgb(albedo.x), encode8Srgb(albedo.y), encode8Srgb(albedo.z)};
@@ -219,7 +204,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     if (!vAlbedo.ok || !vMetalRough.ok || !vPixel.ok) {
         std::printf("  归因顺序（先分段，再前提，最后才怀疑引擎）：\n"
                     "    ① 锚①/② 红 = G-buffer 编码契约变了（rgl/gbuffer_contract.cppm 格式表 /\n"
-                    "       deferred_geometry.frag.slang 写侧 / dump_gbuf 回读转换）——与光照无关\n"
+                    "       deferred_geometry.frag.slang 写侧 / gbuf 直读的回读转换）——与光照无关\n"
                     "    ② 锚①② 绿而锚③ 红 = light pass 或 tonemap 尾段（两路共用的 tonemapPass\n"
                     "       与逐字同源的 shadeLight 式；先对 light.frag 与本闭式）\n"
                     "    ③ 前提：探针面是否真的无纹理/无 normal map；N/V/L 是否真如假设；\n"

@@ -102,7 +102,7 @@
 //
 // ── 为什么没有 flag ────────────────────────────────────────────────────────────
 // 靶、臂、帧号、阈值都是量具的组成部分：能调 = 能调绿（同 shadow-softness /
-// shadow-kernel-scale）。帧号走 llm_shot.delay_frames 钉死（RPC /shot 落在哪帧 = 墙钟）。
+// shadow-kernel-scale）。帧号写死，经 RPC `/shot` 采集（口径：第 ≥N 的下一帧，靶静态 ⟹ 可重放）。
 //
 // ── 变异红线（哪个变异让我红；实跑读数见 2026-10-19 交付记录，弱化形态在内）──────
 //   · 灵魂变异：rgl/shadow_config.cppm 出厂默认 0.0 → 16.0（重编）→ **J1 红**（靶上带
@@ -243,13 +243,13 @@ cv::Mat captureArm(const GrainArm& a, const GrainTarget& t, const std::string& p
     o.cameraPosition = t.camera.position;
     o.cameraTarget = t.camera.target;
     o.cameraFov = t.camera.fovDegrees;
-    o.overrideLlmShot = true;
-    o.llmShotFile = "screenshots/imgqa_shadow_grain_" + a.name + ".png";
-    o.llmShotDelayFrames = kDelayFrames;
+    o.overrideShot = true;
+    o.shotFile = "screenshots/imgqa_shadow_grain_" + a.name + ".png";
+    o.shotFrame = kDelayFrames;
     makeProfile(profileDir, o);
-    runEngineOnce(profileDir);
+    runEngineOnce(profileDir, ShotOnce{.file = o.shotFile, .frame = o.shotFrame});
     requireShadowEcho(a);
-    const std::string png = projectRoot() + "/build/rgl/" + o.llmShotFile;
+    const std::string png = projectRoot() + "/build/rgl/" + o.shotFile;
     if (!fs::exists(png))
         throw std::runtime_error("臂 " + a.name + " 没出图: " + png);
     return readPngBgr(png);
@@ -348,7 +348,7 @@ int cmdShadowGrain()
     const std::string profile = projectRoot() + "/build/rgl/imgqa_shadow_grain_profile";
     std::printf("shadow-grain —— 影场颗粒度：**出厂档不许吃掉真实影带**（靶 = shadow_grain）\n");
     std::printf("  判决方向（2026-10-19 纠正）：守「出厂档真影带存活率下限」，不是「出厂档密度必须低」\n");
-    std::printf("  帧号 = 第 %d 帧（llm_shot.delay_frames 写死）；采集 %dx%d\n", kDelayFrames,
+    std::printf("  帧号 = 第 %d 帧（写死，走 RPC `/shot` 采集）；采集 %dx%d\n", kDelayFrames,
         kWidth, kHeight);
 
     const GrainTarget t = loadGrainTarget();  // 缺靶 = 抛（不 SKIP）

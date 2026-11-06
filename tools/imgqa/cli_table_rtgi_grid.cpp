@@ -20,7 +20,7 @@ std::vector<SubcommandSpec> rtgiGridSpecs()
                 FlagSpec{"--config", "qa/configs/proc_scene",
                     "冻结配置目录（网格 AABB/分辨率/射线数从它的 runtime.lua `rtgi.grid` 读——"
                     "🔴 闭式侧解析**同一份文件同一组键**，任何一侧自动算包围盒就是第二个来源）。"
-                    "工具复制副本只改 rpc/llm_debug/rtgi 三个键，渲染门一个不碰",
+                    "工具复制副本只改 rpc/rpc_port/rtgi 三枚键，渲染门一个不碰",
                     FlagKind::String},
                 FlagSpec{"--weak", nullptr,
                     "浅臂（刀 5b，债-167 的修法）：跳过闭式对拍/敏感性双臂/反半注入/门关臂，"

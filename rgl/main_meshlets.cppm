@@ -251,10 +251,13 @@ void wireMeshletSwitch(entt::registry& registry, const AssetTable& assets,
  * 🔴 第⑤步的判据是「走到这里」而不是「`meshlet.cull` 开」：mesh SPV 只有一份、binding 21
  * 无条件声明 ⟹ 标志 buffer 与它的描述符在门关时也必须存在（内容 = 全 1 = 全可见）。
  * 门关的「零新命令」由 `wireMeshletCull` 不把服务交给 Renderer 来保证。
+ * ⚠ P4 起**服务里的 compute shader object** 按 `withCullShader` 另判：`meshlet.cull = false`
+ * 时它没有消费者，跳过一次性编译；标志 buffer / 槽 / 描述符仍照建（上一条不是它的例外）。
  */
 std::optional<MeshletBindingSlots> wireMeshletBindings(Resources& resources,
 	DeviceContext& device, const MeshletGeometryStore& meshletGeometry, bool meshletAssets,
-	SceneDataService& sceneData, std::unique_ptr<MeshletCullService>& cullService) {
+	SceneDataService& sceneData, std::unique_ptr<MeshletCullService>& cullService,
+	bool withCullShader) {
 	auto* logger = RLLogger::getInstance();
 	if (!meshletAssets)
 		return std::nullopt;  // 门关 = 连号都不领（逐位不变构造性成立）
@@ -293,7 +296,7 @@ std::optional<MeshletBindingSlots> wireMeshletBindings(Resources& resources,
 	const uint32_t clusterCapacity =
 		static_cast<uint32_t>(geom.clusters.bytes / static_cast<vk::DeviceSize>(kClusterStride));
 	cullService = std::make_unique<MeshletCullService>(device, resources, sceneData,
-		slotNumbers[1], clusterCapacity);
+		slotNumbers[1], clusterCapacity, withCullShader);
 	if (logger)
 		logger->info("meshlet: 簇 buffer 描述符已装配 {} —— 槽 {}/{}/{}/{}（binding 17-20，"
 					 "顶点池 {}B）；可见标志槽 {}（binding 21）",
@@ -317,13 +320,11 @@ void bakeMeshletEntries(const UploadedAssets& uploaded, const SceneConfig& scene
 	SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	const MeshletGeometryStore& meshletGeometry, const std::optional<MeshletBindingSlots>& slots,
 	MeshletMeshVariant variant) {
-	// 🔴 **叠加档关 ≠ 关条目**（债-105 的宿主契约，别再往这条门上挂任何东西）：本函数的存在
-	// 条件只有 `slots`（= `meshlet.assets`），而**不**看 `meshlet.mode` 选到哪一档。理由是这批条目同时是
-	// 两个消费者的宿主——① α 影子叠加段（`collectMeshletOverlay`，由 mode 的 "overlay" 档决定采不采
-	// draw）、② β-1 的原位取代（`makeOpaqueCall` 读 `asset.meshletPipelineIndex`）。把烘焙挪进
-	// "overlay" 档门下
-	// ⟹ `mode != "overlay"` 时取代档**静默失去宿主**（取代分支整个不成立，画面回到旧路径而日志
-	// 里没有任何东西说它没切）。叠加档关 = **不采 draw**，条目照烘。
+	// 🔴 **`meshlet.mode = "off"` 时调用方不进来**（P4 启动瘦身，见 `wireMeshletOverlay`）：这批
+	// 条目只有两个消费者——① α 影子叠加段（`collectMeshletOverlay`，仅 "overlay" 档）、② β-1
+	// 的原位取代（`makeOpaqueCall` 读 `asset.meshletPipelineIndex`，仅 "switch" 档）。mode = "off"
+	// 时两者都不在，烘焙纯属白付（出厂默认档实测 1.12 s）；mode ∈ {overlay, switch} 时**两份都
+	// 烘**，不许只按 overlay 档裁——那会让 switch 档静默失去宿主（债-105 的原始教训）。
 	if (!slots)
 		return;  // 门关 / 无产物 / 多产物回落 = 一条条目都不建（逐位不变）
 	// 材质侧三槽幂等重取 = 与模型条目同号（bakePipelineEntries 已领；binding 12/13/15
@@ -442,7 +443,9 @@ void bakeShadowMeshletEntries(const UploadedAssets& uploaded, ShaderRegistry& pi
  * 🔴 债-105 起变体位**归叠加段所有**：`meshlet.mode != "overlay"` = 变体一律 base（变体烘进条目、
  * 条目是 β-1 取代的宿主 ⟹ 不归位会让叠加档关着的跑仍然被诊断改掉产品路几何；偏离默认时
  * 由 gate_lint meshlet.instrument 规则 warn）。
- * 本函数**不**因为叠加档关而少烘一条条目——见 `bakeMeshletEntries` 的宿主契约注释。
+ * 本函数按 `meshlet.mode` 决定是否烘叠加/取代条目：`off` = 两个消费者都不在，整段跳过
+ * （P4 启动瘦身，出厂默认档省 1.12 s）；`overlay` / `switch` = 照烘。`meshlet.cull = false`
+ * 时剔除服务的 compute shader object 也不建（可见标志 buffer 仍建，见 `wireMeshletBindings`）。
  */
 MeshletAssembly wireMeshletOverlay(Resources& resources,
 	DeviceContext& device,
@@ -452,19 +455,21 @@ MeshletAssembly wireMeshletOverlay(Resources& resources,
 	SceneDataService& sceneData) {
 	MeshletAssembly assembly;
 	const auto slots = wireMeshletBindings(resources, device, meshletGeometry, cfg.meshletAssets,
-		sceneData, assembly.cullService);
+		sceneData, assembly.cullService, cfg.meshletCull);
 	// ★M-1b：槽位快照进 assembly（第⑤步 `wireMeshletMdiShadowActivation` 烘 MDI 条目要复用
 	// binding 17-20；此刻是本函数局部的 nullopt/值，nullopt 原样传下去 = 与早退判据同一事实）。
 	assembly.bindingSlots = slots;
-	// mesh SPV 变体选档（门关 = bakeMeshletEntries 首行早退，variant 不被读；孤立组合的 warn
+	// mesh SPV 变体选档（门关 / mode = off = 不烘条目，variant 不被读；孤立组合的 warn
 	// 自债-106 起归 gate_lint 启动期申报——门关 grep meshlet = 0 的护栏由「门关默认档无偏离」
 	// 保证，见 meshlet.instrument 规则）。一件事一个函数：选档 = pickMeshletMeshVariant
 	// （债-129 S2 起住在 shader_registry，= MeshletMeshVariant 的 owner）。
 	const MeshletMeshVariant variant = pickMeshletMeshVariant(cfg);
-	bakeMeshletEntries(uploaded, scene, pipelines, assets, resources, samplers,
-		rtCache, meshletGeometry, slots, variant);
+	if (cfg.meshletMode != MeshletMode::off)
+		bakeMeshletEntries(uploaded, scene, pipelines, assets, resources, samplers,
+			rtCache, meshletGeometry, slots, variant);
 	// ★18-B1：阴影段簇路径条目（**只建条目不接 draw**，接线归 B2）。放在 bakeMeshletEntries
 	// 之后 = 同一份 slots 复用、且不打乱既有条目序之前的任何一条（本条目是纯追加）。
+	// 🔴 它**不**受 `meshlet.mode` 管辖：factory 默认 shadow_lod = 7 需要它，即使 mode = off。
 	bakeShadowMeshletEntries(uploaded, pipelines, meshletGeometry, slots, cfg);
 	// ★1-a2-i / ★M-1a：两格服务的所有权交给调用方（装配层里**先于 Renderer** 声明的变量），
 	// 理由 → main.cppm 声明。🔴 `shadowArgs` 这一格**本函数不填**：它的每段行数上界要读

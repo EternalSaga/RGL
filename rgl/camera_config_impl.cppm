@@ -230,7 +230,7 @@ std::vector<std::string> cameraConfigKnownKeys() {
  * 初始位置/朝向段读取（仅 loadCameraConfig 内部使用）：position/target 可选字段
  * （缺失回落 camera 当前值）+ 朝向由 position→target 反推（yaw/pitch + trackball up
  * 对齐 world-up）。与 trackball 拖拽时"forward 恒指向 target"的反推约定一致——
- * llm_debug 工作流"编辑 position/target 即定机位"依赖此行为——此前朝向固定
+ * 「配置写机位」工作流（编辑 position/target 即定机位，RPC `POST /camera` 同口径）依赖此行为——此前朝向固定
  * yaw=0/-z，导致只改 position/target 时相机并不看向 target。
  * 键轨迹无条件记 position/target（解析器全量问一遍 = 覆盖率护栏的输入）。
  * @param root 配置根表

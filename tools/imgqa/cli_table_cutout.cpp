@@ -49,8 +49,8 @@ std::vector<SubcommandSpec> shadowCutoutSpecs()
                 "camera.lua 与 manifest 机位不一致 · GLB 内嵌贴图的 alpha 覆盖率与 manifest "
                 "不一致（生成器漂了）。",
                 "两臂 = `none`（覆盖度分母）· `csm`（被测）。冻结配置 = "
-                "`qa/configs/shadow_cutout/`，工具只改**副本**（本臂 shadow.lua 与 "
-                "llm_shot.file），仓库里的冻结目录一个键不碰。每臂对账引擎回显 "
+                "`qa/configs/shadow_cutout/`，工具只改**副本**（本臂 shadow.lua + "
+                "RPC 采集门），仓库里的冻结目录一个键不碰。每臂对账引擎回显 "
                 "`shadow: mode=…`，静默换臂 = 抛。",
                 "**无 flag 是设计**（同 shadow-grain / shadow-softness / shadow-kernel-scale）："
                 "靶 / 臂 / 帧号 / 阈值都是量具的组成部分，能调 = 能调绿。",

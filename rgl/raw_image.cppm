@@ -11,7 +11,7 @@ import rlstd;
 // rg16 编码、position 的 float 世界坐标，都不允许经过 8-bit 转换再读回。旧落盘出口只有
 // `writeCapturePng`（FrameCapture → RGBA8 → PNG），对数据格式已经是有损的。
 //
-// 本模块**纯 stdlib、零 Vulkan、零 FreeImage**：引擎侧（llm_debug）与工具侧（tools/imgqa）
+// 本模块**纯 stdlib、零 Vulkan、零 FreeImage**：引擎侧（截图落盘模块）与工具侧（tools/imgqa）
 // 必须 import 同一份编码/解析，否则就会重新长出第二份「头部偏移算术」——那正是本项目
 // 反复踩的假绿来源（看起来两边都能读，实际一处偏移漂了只会静默读到错位字节）。
 //

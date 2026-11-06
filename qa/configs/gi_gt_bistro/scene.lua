@@ -63,7 +63,7 @@ return {
     -- { type = "model", file = "models/grass_variations.glb", position = { 35.3, 0, -171.5 }, rotation = { 0, 177.0, 0 }, scale = 0.37 },
     -- },
 
-    -- 4K 黑屏 UAF 复验（2026-08-28）：真实 4K 纹理（非合成 TEXTURE_FORCE_SIZE）+ 目标 <2048（llm 1280x720）
+    -- 4K 黑屏 UAF 复验（2026-08-28）：真实 4K 纹理（非合成 TEXTURE_FORCE_SIZE）+ 目标 <2048（截图默认 1280x720）
     -- = §十 4K 黑屏的精确配置；master（TexturePool 生命周期已修）上复跑，黑 = 独立内核问题，正常 = §十 定性改写为 UAF
     -- model = "models/transparent.glb",  -- Phase 5 透明排序测试（无纹理，4 primitive：2 OPAQUE + 2 BLEND α=0.25）
     pipelines = {

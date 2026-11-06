@@ -28,8 +28,8 @@ import asset_table;  // AssetTable（参数页构建）
 import vk_renderer;  // Renderer（/shot 帧捕获 + writeCapturePng 宿主）
 import rlvk;         // 能力观测批 1：capabilities 段入参 vk::Extent2D（渲染网格基准，与执行器同口径）
 import vk_swapchain;  // B2-4③′：/resize 经 Renderer::getSwapchainRef 调 requestHeadlessExtent
-import llm_debug;    // writeCapturePng（/shot 落盘，同 main 的 llm 截图出口）
-import runtime_config;  // LlmDebugConfig（writeCapturePng 入参，只需 file 字段）
+import capture_sink;    // writeCapturePng（/shot 与 /shotburst 的截图落盘出口）
+import runtime_config;  // RuntimeConfig（/decorate 探针的配置门读数）
 import debug_rpc_readback;  // /readback 会话 + 跨帧两步（拆出 = 分发宿主的行数红线）
 import debug_rpc_gt_direct;  // /gt-direct 会话 + 帧边界执行（读 /readback 缓存，渲染线程跑 RT）
 import rt_gt;                // GtDirectService（registry ctx 的非拥有服务指针）
@@ -46,18 +46,15 @@ struct RpcWiring {
 	/** @param rg 场景 registry（相机/面板态 + ConfigReloadHook 所在 ctx）
 	 *  @param assetTable 资产表（材质写通道）
 	 *  @param rendererRef 渲染器（帧捕获）
-	 *  @param runtimeRef runtime.lua 生效值（/decorate 的配置门读数，只读）
-	 *  @param llmRunning llm 截图模式在跑（/shot 拒 409） */
+	 *  @param runtimeRef runtime.lua 生效值（/decorate 的配置门读数，只读） */
 	RpcWiring(entt::registry& rg, AssetTable& assetTable, Renderer& rendererRef,
-		const RuntimeConfig& runtimeRef, bool llmRunning)
-		: registry(rg), assets(assetTable), renderer(rendererRef), runtime(runtimeRef),
-		  llmActive(llmRunning) {}
+		const RuntimeConfig& runtimeRef)
+		: registry(rg), assets(assetTable), renderer(rendererRef), runtime(runtimeRef) {}
 
 	entt::registry& registry;
 	AssetTable& assets;
 	Renderer& renderer;
 	const RuntimeConfig& runtime;  // /decorate 探针的配置门（aa / velocityField / ssr.enabled）
-	const bool llmActive;                    // llm 截图模式在跑（/shot 会抢帧 → 拒）
 	std::optional<RpcResponder> pendingShot;  // 在途 /shot（跨帧响应句柄）
 	// ── /readback：同帧原始多附件回读（与 /shot、/shotburst 三方互斥）──
 	ReadbackSession readback;  // 会话状态本体在 debug_rpc_readback（寿命 = 收单→帧边界结算）
@@ -217,17 +214,13 @@ RpcOutcome rpcHandleParam(RpcWiring& w, const nlohmann::json& body) {
  *
  * 批 2 换血：`file` / `gbuf` / `attachment` 三个字段的名字、类型，以及「attachment 与 gbuf
  * 互斥」「attachment 非空」两条都在能力表里，由分发层的 `rpcValidateRequest` 执行；本函数
- * 只剩「状态冲突（llm 在跑 / 已有一张在途）→ 409」与登记。
+ * 只剩「状态冲突（已有一张在途）→ 409」与登记。
  * @param w 装配态
  * @param body 请求体对象（已过形状校验：`file?` 相对路径、`gbuf?` G-buffer 通道、
  *   `attachment?` 附件名——后两者互斥，同时给 = 400）
  * @param responder 跨帧响应句柄（移交给 w.pendingShot）
  */
 void rpcHandleShot(RpcWiring& w, const nlohmann::json& body, RpcResponder responder) {
-	if (w.llmActive) {
-		rpcReject(responder, 409, "/shot unavailable: llm_debug capture mode is running");
-		return;
-	}
 	if (rpcRejectIfReadbackPending(w.readback, responder)) return;
 	if (w.pendingShot) {
 		rpcReject(responder, 409, "another /shot is still pending");
@@ -289,10 +282,6 @@ void rpcRequestBurstCapture(RpcWiring& w) {
  * @param responder 跨帧响应句柄（移交给 w.pendingBurst）
  */
 void rpcHandleShotBurst(RpcWiring& w, const nlohmann::json& body, RpcResponder responder) {
-	if (w.llmActive) {
-		rpcReject(responder, 409, "/shotburst unavailable: llm_debug capture mode is running");
-		return;
-	}
 	if (rpcRejectIfReadbackPending(w.readback, responder)) return;
 	// 与 /shot 抢同一个回读槽：同时挂两种采集 = 客户端 bug，静默排队会拍出错位的图
 	if (w.pendingShot) {
@@ -364,9 +353,8 @@ void rpcSettleBurst(RpcWiring& w) {
 	}
 	if (!w.renderer.hasFrameCapture())
 		return;  // 本帧无产物（acquire 跳帧）：请求保持 pending，下个帧边界重试
-	LlmDebugConfig shot;
-	shot.file = fmt::format("{}/{}{:03d}.png", w.burstDir, w.burstPrefix, w.burstIndex);
-	auto file = writeCapturePng(w.renderer, shot);
+	auto file = writeCapturePng(w.renderer,
+		fmt::format("{}/{}{:03d}.png", w.burstDir, w.burstPrefix, w.burstIndex));
 	if (!file) {
 		auto responder = std::move(*w.pendingBurst);
 		w.pendingBurst.reset();
@@ -396,7 +384,7 @@ void rpcSettleBurst(RpcWiring& w) {
 
 /**
  * /shot 跨帧结算（帧首、drain 之前调用）：捕获产物就绪 → 写 PNG → 兑现响应。
- * 未就绪 = 保持 pending（acquire 超时跳帧时请求保持 pending 重试，同 llm_debug）。
+ * 未就绪 = 保持 pending（acquire 超时跳帧时请求保持 pending 重试）。
  * ⚠ 但「未就绪」有两种，只有暂时的那种该重试：回读源注定不存在时 `hasFrameCapture()`
  *   恒 false，只按它重试 ⟹ 响应句柄永不兑现（客户端等到超时）且 `pendingShot` 卡死，
  *   之后每个 /shot 都吃 409。⟹ 先查 `hasFrameCaptureFailure()` 并立即回 400。
@@ -424,9 +412,7 @@ void rpcSettleShot(RpcWiring& w) {
 	auto responder = std::move(*w.pendingShot);
 	w.pendingShot.reset();
 
-	LlmDebugConfig shot;
-	shot.file = w.pendingShotFile;
-	auto file = writeCapturePng(w.renderer, shot);
+	auto file = writeCapturePng(w.renderer, w.pendingShotFile);
 	if (!file)
 		rpcReject(responder, 500, file.error().message);
 	else
@@ -436,8 +422,8 @@ void rpcSettleShot(RpcWiring& w) {
 /**
  * POST /quit：置 `AppExit.requested` = 帧循环正常收尾退出（**下个帧边界**生效）。
  *
- * 为什么需要（自动化测试）：llm_debug 一进程一张图即退，RPC `/shot` 可连拍但进程
- * 不自停——测试 harness 只能靠 SIGTERM 杀，那会打断 present/in-flight 且拿不到
+ * 为什么需要（自动化测试）：RPC `/shot` 可连拍但进程不自停——测试 harness 只能靠 SIGTERM 杀，
+ * 那会打断 present/in-flight 且拿不到
  * profiler 收口输出（`profilerDump` 在帧循环之后）。走 AppExit = 与用户关窗完全
  * 同一条干净退出路径。
  *
@@ -597,7 +583,7 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 			rpcHandleShot(w, body, responder);
 			return;
 		case RpcRouteId::readback:  // 同帧原始多附件，跨帧兑现
-			rpcHandleReadback(w.readback, w.llmActive, w.pendingShot.has_value(),
+			rpcHandleReadback(w.readback, w.pendingShot.has_value(),
 				w.pendingBurst.has_value(), body, responder, w.renderer);
 			return;
 		case RpcRouteId::gtDirect:  // 读 /readback 缓存，帧边界执行（句柄按值交出）
@@ -637,12 +623,12 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
  *    收单，否则已就绪的捕获会被新 /shot 判 409 busy）。
  */
 std::unique_ptr<DebugRpcServer> wireDebugRpc(entt::registry& registry, AssetTable& assets,
-	Renderer& renderer, const RuntimeConfig& runtime, bool llmActive) {
+	Renderer& renderer, const RuntimeConfig& runtime) {
 	if (!diagnostics().rpc)
 		return nullptr;  // 总开关默认关 = 零行为变化（红线），独立于 imgui 门
 
 	auto server = std::make_unique<DebugRpcServer>();
-	auto wiring = std::make_shared<RpcWiring>(registry, assets, renderer, runtime, llmActive);
+	auto wiring = std::make_shared<RpcWiring>(registry, assets, renderer, runtime);
 	server->setApplier([wiring](const RpcRequest& request, RpcResponder responder) {
 		rpcDispatch(*wiring, request, std::move(responder));
 	});

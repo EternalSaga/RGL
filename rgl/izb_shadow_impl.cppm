@@ -404,7 +404,7 @@ void IzbShadow::drainReadback() {
 	dumpMaskPpm(maskWords, static_cast<uint32_t>(extent.width), static_cast<uint32_t>(extent.height));
 }
 
-// 批 11.3-1e 判据工具：mask 位图导出 PGM（w×h 0/255，行 = fb 行）——与 llm_debug
+// 批 11.3-1e 判据工具：mask 位图导出 PGM（w×h 0/255，行 = fb 行）——与 RPC
 // 截图目检对位（阴影带结构应落在遮挡体光源侧地面）。固定覆盖写，dump 帧后有效。
 void IzbShadow::dumpMaskPpm(const uint32_t* words, uint32_t w, uint32_t h) {
 	// C stdio：模块环境里 ofstream << 的输出被污染成指针序列（首挂实录，原因未追——

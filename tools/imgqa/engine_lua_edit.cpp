@@ -166,6 +166,36 @@ void subLuaLine(std::string& text, const std::string& key, const std::string& va
     text = out.str();
 }
 
+bool hasTopLevelKey(const std::string& text, const std::string& key)
+{
+    return !findKeyHits(text, key).empty();
+}
+
+/**
+ * 把 `key = value` **追加到 return 表的末尾**（最后一个 `}` 之前）。键已存在 = 抛。
+ *
+ * 位置是语义，不是排版：Lua 表构造器**同名键后者覆盖前者** ⟹ 追加在表尾 = 本行说了算；
+ * 追加在表前面会被配置里先写的同名键盖掉 = 配置里写了、什么都没发生（静默不生效）。
+ * 键已存在时拒绝追加而不是再写一份：那等于把「静默不生效」换成「靠文档顺序赌哪行赢」。
+ * 调用侧（`ensureRpcProfileForm`）先用 `hasTopLevelKey` 分流：在场走 `overrideTopLevelValue`。
+ */
+void appendTopLevelKey(std::string& text, const std::string& file, const std::string& key,
+    const std::string& value)
+{
+    if (hasTopLevelKey(text, key))
+        throw std::runtime_error(file + " 的顶层键 `" + key
+            + "` 已存在，appendTopLevelKey 只服务「整个缺席」的形态（在场请走 "
+              "overrideTopLevelValue）——追加出两份同名键 = 让文档顺序决定生效哪份");
+    const auto close = text.rfind('}');
+    if (close == std::string::npos)
+        throw std::runtime_error(file
+            + " 里找不到 return 表的收尾 `}`——不是本工具认识的 lua 表，无处可追加键");
+    // 插入点 = **收尾 `}` 所在行的行首**，不是 `}` 的位置：后者在 `… rpc_port = 8788 }` 这种
+    // 「收尾与内容同行」的排版里会把新键插到行中间，写出 `rpc_port = 8788     rpc = true,`
+    // ——Lua 的 fieldlist 要求字段之间有 `,`/`;`，那是语法错（本轮实测：合成 profile 就踩了）。
+    text.insert(text.rfind('\n', close) + 1, "    " + key + " = " + value + ",\n");
+}
+
 /// 交付配置模式：把 `key = <旧值>,` 一行的**值**换成新值（只认第一处，且必须找到）。
 /// 找不到就抛——静默不替换 = 判据跑在**交付配置的原值**上而工具以为改了，
 /// 与「拼错键 = 静默用默认值」同罪（makeProfile 头注释）。

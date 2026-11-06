@@ -12,10 +12,6 @@ import diagnostics;  // clang 不给 partition impl unit 隐式 import 主接口
 import rlstd;
 import rllogger;
 import vkerror;
-import gbuffer_contract;  // kGBufferAttachments（dump_gbuf 越界闸门按表判界）。**刻意不 import
-	// render_graph**：表是纯 constexpr 数据，2026-09-30 抽到叶子模块 gbuffer_contract，
-	// 避免"配置解析器 → 渲染后端"这条反向依赖边（AGENTS.md 分层原则；也正是它一度
-	// 让本模块无法进单元测试——链上它就得链整个 Vulkan 栈）。
 
 namespace RGL {
 
@@ -375,9 +371,9 @@ static void applyScalarGates(sol::table& root, DiagnosticsConfig& cfg,
 }
 
 /**
- * 探针 + 数值门读取段（picking_probe / 输入探针 / texel_canary / dump_gbuf /
+ * 探针 + 数值门读取段（picking_probe / 输入探针 / texel_canary /
  * frame_stats / profiler / IZB 数值；2026-10-02 从主函数拆出守认知复杂度阈值）。
- * 数值门负数 = 显式"关"哨兵（配置文件写 -1 直观）；dump_gbuf 越界 = warn + 关闭。
+ * 数值门负数 = 显式"关"哨兵（配置文件写 -1 直观）。
  * @param root 配置根表
  * @param cfg 写入目标
  * @param trace 键轨迹
@@ -406,14 +402,6 @@ static void applyProbeAndNumericGates(sol::table& root, DiagnosticsConfig& cfg,
 	cfg.texelCanary = texel >= 0 ? static_cast<uint64_t>(texel) : ~uint64_t{0};
 	cfg.textureForceSize = static_cast<uint32_t>(
 		std::max<int64_t>(0, readI64("texture_force_size", 0).value_or(0)));
-	cfg.dumpGbuf = static_cast<int>(readI64("dump_gbuf", -1).value_or(-1));
-	constexpr int kMaxGbufChannel = kGBufferChannelCount - 1;
-	if (cfg.dumpGbuf > kMaxGbufChannel) {
-		if (auto* logger = RLLogger::getInstance())
-			logger->warn("diagnostics: dump_gbuf={} 超出 G-buffer 通道数（0..{}），已关闭",
-				cfg.dumpGbuf, kMaxGbufChannel);
-		cfg.dumpGbuf = -1;
-	}
 	cfg.frameStats = static_cast<uint32_t>(
 		std::max<int64_t>(0, readI64("frame_stats", 0).value_or(0)));
 	cfg.profiler = static_cast<uint32_t>(
@@ -434,12 +422,12 @@ struct GateEcho {
 
 /**
  * 门回显表 = 「门 ↔ lua 键名 ↔ 怎么打印」的单一真相源。此前回显是手写子集
- * （38 门只列 ~11 个，`shadow_pass` 默认开都不出现），漂移靠这里收口：
+ * （37 门只列 ~11 个，`shadow_pass` 默认开都不出现），漂移靠这里收口：
  * **加门 = 加一行**，回显与 diagnosticsEchoKeys() 自动跟上；忘加的人被
  * tests/test_scene_config.cppm 的覆盖率护栏拦下（解析器读了而表里没有 → 红）。
  * 哨兵值出可读文本：texel_canary MAX = "off"、camera_probe.key 0 = "none"。
  */
-const std::array<GateEcho, 38> kGateEcho{{
+const std::array<GateEcho, 37> kGateEcho{{
 	{"no_vvl", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noVvl); }},
 	{"no_hdr", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noHdr); }},
 	{"no_present", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noPresent); }},
@@ -447,7 +435,6 @@ const std::array<GateEcho, 38> kGateEcho{{
 	{"texel_canary", [](const DiagnosticsConfig& c) {
 		return c.texelCanary == ~uint64_t{0} ? std::string("off")
 		                                     : fmt::format("{}", c.texelCanary); }},
-	{"dump_gbuf", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.dumpGbuf); }},
 	{"style_dist", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.styleDist); }},
 	{"tex_dist", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.texDist); }},
 	{"texture_force_size", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.textureForceSize); }},
@@ -614,13 +601,13 @@ static void collectPresentKeys(const sol::table& root, DiagnosticsKeyTrace& trac
 	}
 }
 
-/** loadDiagnosticsConfig 定义（接口注释见 diagnostics.cppm）。要点：缺文件 = 全默认 + warn；旧阴影键出现 = 启动失败（checkMigratedShadowKeys）；`mode` 类字符串枚举 fail-fast；数值门负数 = 显式"关"哨兵；dump_gbuf 越界 = warn + 关闭；解析完成后打门回显（差集 info + 全量 debug）。 */
+/** loadDiagnosticsConfig 定义（接口注释见 diagnostics.cppm）。要点：缺文件 = 全默认 + warn；旧阴影键出现 = 启动失败（checkMigratedShadowKeys）；`mode` 类字符串枚举 fail-fast；数值门负数 = 显式"关"哨兵；解析完成后打门回显（差集 info + 全量 debug）。 */
 [[nodiscard]] std::expected<DiagnosticsConfig, Error> loadDiagnosticsConfig(
 	std::string_view path, DiagnosticsKeyTrace* trace) {
 	auto* logger = RLLogger::getInstance();
 	DiagnosticsConfig cfg;
 	// 键轨迹**总是**记录（未知键 lint 在启动期就要工作，main 传 nullptr 也不例外）；
-	// 调用方给了出参就带出去，没给就落在本地局部量（记录成本 = 38 个字符串，一次）。
+	// 调用方给了出参就带出去，没给就落在本地局部量（记录成本 = 37 个字符串，一次）。
 	DiagnosticsKeyTrace fallback;
 	if (!trace)
 		trace = &fallback;
@@ -663,7 +650,7 @@ static void collectPresentKeys(const sol::table& root, DiagnosticsKeyTrace& trac
 		lintUnknownDiagnosticsKeys(*trace);
 
 		// 门回显（派生自 kGateEcho，替代此前手写 11 键子集）：info 只列偏离默认值的门，
-		// 全量 38 键走 debug（排障时"这台机器的门到底是什么状态"的一行真相）。
+		// 全量 37 键走 debug（排障时"这台机器的门到底是什么状态"的一行真相）。
 		if (auto* lg = RLLogger::getInstance()) {
 			const std::string changed = describeDiagnosticsGates(cfg, DiagnosticsConfig{});
 			lg->info("diagnostics: {}", changed.empty() ? "all gates default" : changed);

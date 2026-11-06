@@ -1682,7 +1682,7 @@ SSR_GROUND_HALF_X = 25.0
 SSR_GROUND_Z_NEAR = 5.0     # 地面向相机身后延伸（避免画面下缘看到"地面尽头"）
 SSR_GROUND_Z_FAR = 25.0
 SSR_GROUND_ROUGHNESS = 0.12  # 与 nm_rig 交付档一致；越接近镜面判据越锐
-SSR_PROBE_W, SSR_PROBE_H = 1280, 720   # = llm_shot 默认取景，断言与 probe 共用同一份
+SSR_PROBE_W, SSR_PROBE_H = 1280, 720   # = 出厂 headless 默认取景（runtime.lua 的 headless_size），断言与 probe 共用同一份
 
 
 def ssr_dir_to_pixel(d, w: int = SSR_PROBE_W, h: int = SSR_PROBE_H,

@@ -19,7 +19,7 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
             {
                 FlagSpec{"--config", "qa/configs/proc_scene",
                     "冻结配置目录（全量对拍 = proc_scene；含 glb 的目录自动走弱判据）。"
-                    "工具复制副本只改 rpc/llm_debug/rtgi 三个回读键，渲染门一个不碰",
+                    "工具复制副本只改 rpc/rpc_port/rtgi 三枚回读键，渲染门一个不碰",
                     FlagKind::String},
             },
             {

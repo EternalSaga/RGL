@@ -37,7 +37,7 @@ inline constexpr int kCutoutCleanMarginPx = 8;
 inline constexpr const char* kCutoutGlbStem = "shadow_cutout";
 inline constexpr int kCutoutWidth = 1280;   ///< 采集宽（== manifest measure.captureSize[0]）
 inline constexpr int kCutoutHeight = 720;   ///< 采集高
-inline constexpr int kCutoutDelayFrames = 8;  ///< 截图帧号（llm_shot.delay_frames）
+inline constexpr int kCutoutDelayFrames = 8;  ///< 截图帧号（RPC `/shot` 的帧号字段）
 
 /// 臂序（= cutoutArms() 表序 = 采集数组下标）。
 enum CutoutArmIdx : std::size_t {
