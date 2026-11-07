@@ -425,6 +425,32 @@ export inline glm::ivec2 ddgiBorderSourceTexel(const glm::ivec2& localTexel, int
 	return glm::ivec2(localTexel.x > 0 ? interiorTexels : 1, last - localTexel.y);
 }
 
+/**
+ * 辐照度存储值 / 返回值的合法性兜底。对偶 = `ddgi_volume.slang::ddgiSanitizeIrradiance`
+ * （逐字同式；**为什么两步不能合并成 `max(E, 0)`** 的权威理由写在那份 shader 文件的函数头上，
+ * 此处不重述）。债-189。
+ *
+ * ## 这份 CPU 镜像覆盖到哪、覆盖不到哪（🔴 别把它读成「GPU 侧也被测了」）
+ *
+ * 被测的是**这条式子本身的性质**（非负、有限、幂等、正数不动），判据 =
+ * `tests/test_ddgi_volume.cppm`。GPU 那份是手写孪生，`just test` **碰不到它**——
+ * 孪生漂移（改了 shader 没改这里，或反之）本模块测不出来，这是 `ddgi_volume.cppm` 里
+ * 所有 ③ 段孪生函数共有的已知缺口（同文件头那条「对账伙伴」纪律）。
+ * 🔴 GPU 侧的替代判据**不是**「数 E 的负值个数」——8-bit 回读看不到符号，而把返回值改画成
+ * 掩码的探针实测不成立（它的「好」值并没有把画面刷黑，报出的百分比不是符号占比，已撤回）。
+ * 用的判据是**贡献方向**：DDGI 臂帧 64 均值必须 > 「把 DDGI 采样强制归零」的参照 67.1083。
+ * 配方与全部读数 → `docs/ddgi_plan.md` §8.13。
+ * @param linearE 线性域辐照度（可为任意位模式，含 NaN/Inf）
+ * @return 逐分量：非有限 → 0，负 → 0，其余原值
+ */
+export inline glm::vec3 ddgiSanitizeIrradiance(const glm::vec3& linearE) {
+	const glm::vec3 finite = glm::vec3(
+		std::isfinite(linearE.x) ? linearE.x : 0.0f,
+		std::isfinite(linearE.y) ? linearE.y : 0.0f,
+		std::isfinite(linearE.z) ? linearE.z : 0.0f);
+	return glm::max(finite, glm::vec3(0.0f));
+}
+
 // ─── ④ 探针线性号（trace 的 dispatch 轴 / blend 的 tile 定位 / 探针数据 buffer 共用）────
 //
 // 🔴 三条 pass 与探针数据 buffer 吃的是**同一个**线性号，而它必须与图集的 tile 铺法同轴：

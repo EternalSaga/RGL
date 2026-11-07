@@ -166,3 +166,22 @@ float2 ddgiProbeUv(int3 coord, float2 octant, int numTexels, int interiorTexels,
     float2 uv = originTexel + 0.5 * tile + octant * (0.5 * float(interiorTexels));
     return uv / float2(tile * float(countsZ), tile * float(countsX) * float(countsY));
 }
+
+/// 辐照度**存储值 / 返回值的合法性兜底**：非有限（NaN/Inf）→ 0，负值 → 0（债-189）。
+///
+/// 为什么需要它：`ddgi_blend_irradiance` 的更新式 `old + (1−h)·delta` 在 `old`、`sum` 都非负时
+/// **数学上不可能**为负（h ∈ {0, 0.22, 0.97} ⊂ [0,1]，`sum` 的权重全是 `max(0, dot(·))`），
+/// 所以线上读到的负值/NaN 只能来自**存进去之前就已经脏的值**（未初始化显存、fp16 溢出）。
+/// 本函数不是"把负数藏起来"：它把「不合法」变成一个**可数的**读数（判据 = docs/ddgi_plan.md
+/// §8.13 的掩码探针配方），并让脏值不再经 hysteresis 0.97 被钉住、经递归 ePrev 回灌整条链。
+///
+/// 🔴 **两步的顺序是承重的**，不许合并成 `max(linearE, 0.0)`：HLSL/Slang 的 `max(a, b)` 按
+/// `b > a ? b : a` 展开，`a` 为 NaN 时 `0 > NaN` 为假 ⟹ 返回的是 **NaN 而不是 0**（规范对 NaN
+/// 排序本就不保证，所以两种实现都"合法"）。先 `select` 掉非有限值，第二步的 `max` 才在
+/// 一个有限域上工作。哪一步都不能省：只 `max` 挡不住 NaN，只 `select` 挡不住负值。
+/// CPU 镜像 = `rgl/ddgi_volume.cppm::ddgiSanitizeIrradiance`（判据 = tests/test_ddgi_volume.cppm）。
+float3 ddgiSanitizeIrradiance(float3 linearE)
+{
+    const float3 finite = select(isfinite(linearE), linearE, float3(0.0, 0.0, 0.0));
+    return max(finite, float3(0.0, 0.0, 0.0));
+}

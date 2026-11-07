@@ -165,6 +165,10 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
     {
         // 默认值 = 上一帧（本图未写时的内容与 hist 同值，所以「不更新」这条路径不需要写 g_out，
         // 但 border 要读到它 ⟹ 先落进 groupshared）。
+        // ⚠ 债-189 曾在这里加过「首帧不回读 hist」（理由是 hist 由 `initialLayout = eUndefined`
+        //   创建且从不清零 ⟹ 第 0 帧读到未初始化显存）。**该改动已撤**：单点保留实测它对本症状
+        //   零贡献（只留它时 DDGI 帧 64 均值仍是 38.0402，判据红），留着 = 加一处没有判据的改动。
+        //   未初始化这件事本身是真的，但它是**另一条债**（图集/历史的创建期清零），不在本刀。
         float4 value = g_hist.Load(int3(int(tid.x), int(tid.y), 0));
         const bool active = inside && g_probeData[probeIndex].state == kDdgiProbeStateActive;
         if (active)
@@ -227,11 +231,25 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
                 // ⟹ 这里同样用 `newE − oldE`，别"顺手"换成线性 delta（换了就等于换回旧行为）。
                 if (dot(newE - oldE, kLuma) > push.brightnessThreshold)
                     delta *= push.deltaScale;
-                value = float4(old + (1.0 - h) * delta, 1.0);
+                // 🔴 写回前过 `ddgiSanitizeIrradiance`（债-189，**本症状的根因侧护栏**）：
+                // 本式在 old/sum 都非负时数学上不可能为负（h ∈ {0, 0.22, 0.97} ⊂ [0,1]，
+                // `sum` 的权重全是 `max(0, dot(·))`），所以线上读到负值只能是**存进来的东西已经脏**。
+                // 来源已实测定位到 trace 的**递归项**：在 HEAD 态上只钳一处候选，
+                //   钳 `recursive` 的 `ePrev` → 帧 64 均值 38.0402 → **81.6783**（判据转绿）
+                //   钳 `direct` → 38.0402（无变化）；钳 miss 的天空 → 38.0402（无变化）
+                // ⟹ 脏值经「上一帧图集 → `ePrev` → 射线数据 → `sum` → 图集」自我维持，
+                //    而**种子尚未定位**（候选剩：距离图集喂给 `chebyshev`/`weight` 的未初始化值、
+                //    fp16 溢出）。修种子不在本刀（任务书口径），本行只保证脏值不再被 hysteresis
+                //    0.97 钉住并回灌。判据 = `docs/ddgi_plan.md` §8.13。
+                value = float4(ddgiSanitizeIrradiance(old + (1.0 - h) * delta), 1.0);
                 g_out[int2(int(tid.x), int(tid.y))] = value;
             }
         }
         g_tile[local.y][local.x] = value;
+        // ⚠ 债-189 曾把上面那条 g_out 写提到这里（让「本帧不更新」的两条路径也写），**已撤**：
+        //   单点保留实测它把均值推到 96.4472（比出厂 sh9 的 82.9364 还亮，方向更可疑），
+        //   而它不是判据承重项。「跳过路径留空 = 永久保留图集初始内容」这条事实仍然成立，
+        //   与上面那条一起记进创建期清零的债，不在本刀。
     }
 
     // 🔴 **全组统一** barrier（参考实现只在 border 分支里调 `AllMemoryBarrierWithGroupSync`，

@@ -169,5 +169,12 @@ float3 ddgiSampleIrradianceAt<F : IDdgiAtlasFetch>(float3 biasedPRt, float3 N, F
         return float3(0.0, 0.0, 0.0);
 
     // 归一化后 ×2π：图集存的是「除过 2·Σw 的余弦加权均值」，乘回半球面积才是辐照度（文件头）。
-    return (sumE / sumW) * (2.0 * 3.14159265358979323846);
+    // 🔴 外面套一层 `ddgiSanitizeIrradiance`（债-189，**兜底，不是根因**）：辐照度按定义非负，
+    // 而这里读的是图集——图集脏时 `sumE` 直接就是负值。消费端也要兜的**理由**是这条返回值有
+    // 两个消费者、坏的方向不同：light.frag 拿它做 GI（负值 = **减光**，实测把帧 64 均值从
+    // 「采样恒 0」的 67.1083 压到 38.0402），trace 的递归拿它做 `ePrev`（脏值回灌图集并被
+    // hysteresis 0.97 钉住）。根因侧的护栏在 `ddgi_blend_irradiance` 的写回处（同一个函数），
+    // 本行只保证「即使上游又脏了，也不会把画面推到比没有 GI 还暗」。
+    // 来源定位读数 → `docs/ddgi_plan.md` §8.13。
+    return ddgiSanitizeIrradiance((sumE / sumW) * (2.0 * 3.14159265358979323846));
 }

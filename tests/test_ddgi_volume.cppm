@@ -3,6 +3,7 @@ module;
 #include <glm/glm.hpp>
 #include <cmath>
 #include <cstdint>
+#include <limits>       // std::numeric_limits（sanitize 用例的 NaN/Inf 输入）
 #include <algorithm>     // std::min（M1-B 的「球面点互不重合」判据取最近邻间距）
 #include <initializer_list>  // modules 坑：`for (x : {a, b})` 要 GMF 里有真 STL 头才推得出类型
 #include <set>
@@ -87,6 +88,17 @@ module;
  *  M29 `kShadowNormalBias` 退化成地板（0.001 = 抬了等于没抬）→ 「严格大于地板」红。
  *  M30 `kShadowNormalBias` 改到大于 `kNormalBias`（阴影偏置比采样偏置还大）→ 同一条相对量级红
  *      （薄几何不再挡光 = 阴影漏，而画面只是"阴影短了一点"，没有 errors）。
+ *  M31 `ddgiSanitizeIrradiance` 去掉下界钳（`return finite;`）→ 「负值 → +0」红。
+ *  M32 把 `std::isfinite` 换成 `v != 0.0f` 或「只判 Inf」→ NaN 那格红（NaN 既不是 Inf 也不是 0，
+ *      两种写法都放过它）。
+ *  M33 只处理 x 分量（y/z 漏写）→ 「逐分量独立」红。
+ *  M34 返回 `std::abs(v)`（把负值翻正而不是归零）→ 「负值 → +0」红（-5 变成 5 而不是 0）。
+ *  ⚠ **M35 是有意登记的"不覆盖"**：把两步合并成 `glm::max(linearE, 0.0f)`（去掉非有限那一步）
+ *     在 CPU 侧**不会红**——`glm::max(a,b)` 按 `a > b ? a : b` 展开，NaN 比较为假 ⟹ 恰好返回
+ *     `b` = 0，与两步写法同值。而 **shader 的 `max(a,b)` 按 `b > a ? b : a` 展开，NaN 时返回
+ *     NaN**，那边顺序是承重的。所以这条 CPU 判据抓不到该变异，GPU 侧只能靠**贡献方向**判据
+ *     （DDGI 帧 64 均值 > 采样恒 0 的参照 67.1083，配方 → `docs/ddgi_plan.md` §8.13）。
+ *     写成"红点"就是假声明，故登记为已知缺口。
  * 每条还原后重跑全量基线全绿（防线④）。
  *
  * ## 🔴 本文件**不**覆盖的部分（别把绿读成"DDGI 采样已验过"）
@@ -859,6 +871,57 @@ TEST_CASE("M1-C 命中着色三常数：能量上限必须严格小于 1、两�
 	CHECK(kShadowNormalBias < kNormalBias);
 	CHECK(kShadowNormalBias > 0.0f);
 	CHECK(std::isfinite(kShadowNormalBias));
+}
+
+TEST_CASE("ddgiSanitizeIrradiance：非负、有限、合法值逐位不动、逐分量独立（M31–M34 红点）") {
+	// 期望值出处 = **性质本身**（辐照度按定义非负且有限）+ IEEE 特殊值的定义，不抄被测码。
+	// 🔴 阳性锚点是第 ③ 组：一个「什么都不做」的实现会让 `isfinite(sanitize(NaN))` 变红，
+	//    而**不会**让 `sanitize(NaN) != NaN` 变红（NaN ≠ NaN 恒真，那条断言是空的）。
+	using V = glm::vec3;
+	constexpr float kInf = std::numeric_limits<float>::infinity();
+	const float kNan = std::numeric_limits<float>::quiet_NaN();
+
+	// ① 合法输入**逐位不动**（反向半边：钳位不是量化、不是精度截断，也不许把 65504 夹小）。
+	for (const float v : {0.0f, 1.0f, 0.5f, 1e-30f, 65504.0f, 1.0f / 3.0f}) {
+		const V r = ddgiSanitizeIrradiance(V(v));
+		CHECK(r == V(v));  // M34（abs 翻正）在这一格仍然绿，靠 ② 抓
+	}
+
+	// ② 负值 → **恰好 0**。⚠ ±0 的口径要说清（本格就是为了让它是**有意识的决定**而不是巧合）：
+	//    `glm::max(a,b)` 按 `a < b ? b : a` 展开，平局返回 `a` ⟹ 输入 `-0.0f` 会**原样返回
+	//    -0.0f**（实测 signbit 为真）。这是可接受的：三个下游判据都不区分 ±0
+	//    （`-0.0 == 0.0` 为真、`x >= 0` 为真、blend 的 `dot(old,old) == 0` 仍成立），
+	//    而为了归一 +0 再补一次 `+ 0.0f` 是加一步没有消费者的算术。
+	//    🔴 shader 侧的 `max` 平局返回哪一支**未实测也不依赖**——本格只钉 CPU 这一份。
+	const V neg = ddgiSanitizeIrradiance(V(-1.0f, -0.0f, -65504.0f));
+	CHECK(neg == V(0.0f));  // M31（去掉下界钳）在这里红
+	CHECK(std::signbit(neg.x) == false);  // -1.0 → 走 max 的 b 分支 = +0
+	CHECK(std::signbit(neg.z) == false);
+	CHECK(std::signbit(neg.y) == true);   // -0.0 原样保留（上面那条口径，改它要一起改注释）
+
+	// ③ 非有限 → 0，且**必须真的变有限**（这条才是阳性锚点）。
+	const V bad = ddgiSanitizeIrradiance(V(kNan, kInf, -kInf));
+	CHECK(bad == V(0.0f));  // M32（只判 Inf / 只判 !=0）在 x 这一格红
+	for (int c = 0; c < 3; ++c)
+		CHECK(std::isfinite(bad[c]));
+
+	// ④ 逐分量独立：一维脏不许牵连另外两维（M33 = 只处理 x 分量在这里红）。
+	const V mix = ddgiSanitizeIrradiance(V(kNan, 3.5f, -2.0f));
+	CHECK(mix == V(0.0f, 3.5f, 0.0f));
+
+	// ⑤ 恒成立的性质：对任意输入，输出非负且有限；且**幂等**（sanitize 是投影不是滤波——
+	//    不幂等意味着同一帧被两处消费会得到两个不同的值）。
+	const std::initializer_list<V> adversarial = {V(kNan), V(kInf), V(-kInf), V(-1.0f), V(-0.0f),
+	                                              V(1e30f), V(kNan, kInf, -1.0f),
+	                                              V(-2.0f, kNan, 7.0f)};
+	for (const V& v : adversarial) {
+		const V once = ddgiSanitizeIrradiance(v);
+		for (int c = 0; c < 3; ++c) {
+			CHECK(std::isfinite(once[c]));
+			CHECK(once[c] >= 0.0f);
+		}
+		CHECK(ddgiSanitizeIrradiance(once) == once);
+	}
 }
 
 }  // namespace RGL
