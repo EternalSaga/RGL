@@ -126,6 +126,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	// = 四枚截图锚逐位不变；未知值 = 解析期硬失败；"rtao" **蕴含** rtgi.enabled（判点在装配层）。
 	// 全文 → `AoMode` / `RuntimeConfig::aoMode`。
 	"ao.mode",
+	// GI 来源选路（DDGI 移植 M1-A）：两档互斥（"sh9" = 出厂 3D SH9 探针场 / "ddgi" = 世界空间
+	// 探针网格）。默认 "sh9" = 四枚截图锚逐位不变；未知值 = 解析期硬失败；选路在装配期 ⟹ 改它
+	// 要走重启。⚠ M1-A 本键**零消费者**（只落地地基，不接 pass），全文 → `GiSource` 声明处。
+	"rtgi.gi_source",
 	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（表形态块的键 = 表名一条 +
 	// `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。

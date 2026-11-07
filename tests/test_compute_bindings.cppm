@@ -407,8 +407,11 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚�
 	// `RtgiUpsample` 烘映射时查的）；
 	// rtgi_history_fix = 实时链探针先验（第 17 枚，**第五枚住渲染图里的**，键同时是
 	// `RtgiHistoryFix` 烘映射时查的）。
+	// ddgi_trace / ddgi_blend_irradiance / ddgi_blend_distance = DDGI M1-B 的三条图内 compute
+	// pass（第 18/19/20 枚，**第六到八枚住渲染图里的**）。键同时是 `DdgiTrace` /
+	// `DdgiBlendIrradiance` / `DdgiBlendDistance` 烘映射时查的键。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 17);
+	CHECK(shaders.size() == 20);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

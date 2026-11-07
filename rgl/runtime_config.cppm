@@ -199,6 +199,39 @@ export constexpr float aoModeSceneValue(AoMode mode) {
 }
 
 /**
+ * **GI 来源选路**（configs/runtime.lua `rtgi.gi_source`，DDGI 移植 M1-A）：**两态互斥**，
+ * 不是「SH9 布尔 × DDGI 布尔」，也**没有**第三态「两个都开」。
+ *
+ * ## 为什么必须是 enum（`AaMode` / `AoMode` 同一条理由，此处逐字成立）
+ * 两布尔的失效形态 = 「两个都开然后引擎静默关掉一个」，申报值与生效值分家，看配置会以为跑的是
+ * DDGI 而实际跑的是 SH9。一个槽位只有一个值 ⟹ 那种写法**根本不存在**。而本键的失效尤其贵：
+ * DDGI 臂的全部判据（能量一致性 / 静止稳定性 / 收敛速度，→ docs/ddgi_plan.md §6 表）都建立在
+ * 「这一臂的 GI 来自探针网格」上，来源错了读数就只是另一臂的读数。
+ *
+ * ## 两档各是什么（口径 = docs/ddgi_plan.md §4 末「消费者加一枚枚举选路」）
+ *  · `sh9`（默认）= 现有 3D SH9 探针场（`shaders/rtgi_volume_field.slang` 的 9 图采样，出厂态）。
+ *  · `ddgi`       = 世界空间探针网格 + 逐帧射线更新（采样面那份 `.slang` 属 M1-B，本刀不存在）。
+ * 两条路径返回的都是**辐照度 E**，π 契约不变（π 的唯一出处仍是 `rtgi_units.slang`）。
+ *
+ * ## 为什么默认 `sh9`（红线）
+ * 出厂画面与四枚截图锚必须**逐位不变**。M1-A 只落地地基（配置枚举 + 纯函数 + CPU 真相源），
+ * 一个 pass 都不接 ⟹ 本键今天**零消费者**，写 `"ddgi"` 也不会改变任何一帧。
+ *
+ * ## 选路发生在**装配期**，不是 shader 里的运行期 if
+ * 与 `AoMode` 同一条裁决：运行时 flag 挡不住 slang 对源码差异的浮点重排（教训原文在
+ * `shaders/light.frag.slang` 的 IZB_CONSUME 注释，2026-10-02 实测 105401 像素漂移）。
+ * ⟹ **改它要走重启**（RuntimeConfig 只在启动期读一次，装配完就定死走哪条 GI 路）。
+ *
+ * ## 🔴 未知值 = 启动期硬失败并点名（`AaMode` / `AoMode` 同纪律）
+ * 静默回落 = 「DDGI 臂根本没跑而截图判据全绿」= 整批假绿。判点 = `runtime_config:failfast` 的
+ * `applyGiSourceKey`，错误文案直接给可写的两个值。
+ */
+export enum class GiSource : uint8_t {
+	sh9 = 0,   ///< 默认 = 出厂态：3D SH9 探针场（四枚截图锚的构造性前提）
+	ddgi = 1,  ///< DDGI 世界空间探针网格（M1-A 零消费者；接消费者 = M1-B）
+};
+
+/**
  * 簇路径叠加的**共面双臂**深度比较档（configs/runtime.lua `meshlet.coplanar` 键，★0.5-b2）。
  *
  * 为什么必须是 enum + fail-fast（同 `AaMode` / `present_mode` 纪律，本批尤其致命）：
@@ -856,7 +889,8 @@ export struct RuntimeConfig {
 
 	/**
 	 * RTGI **实时链 trace** 门（configs/runtime.lua `rtgi.realtime`，默认 false = 门关）。
-	 * 开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、1 ray/pixel）写 `rtgi_signal`，
+	 * 开 = 图里多一条 `rtgi_trace` **计算 pass**（半分辨率、8 ray/pixel——该数字的真相源 =
+	 * `rtgi_trace.comp.slang::kRaysPerPixel`，本声明与启动日志都是抄它的）写 `rtgi_signal`，
 	 * 且 light / transparent 的 GI 项**改采它**（`rtgi.slang::rtgiIrradiance` 的实时分支，
 	 * 门位 = scene data `aoParams.z`，π 的唯一乘处也在那一行）。
 	 *
@@ -868,6 +902,12 @@ export struct RuntimeConfig {
 	 *    ⚠ 画质**本刀不判优**——1 spp + 半分辨率双线性比探针臂更噪是预期，判据是「通路对、
 	 *    亮度量级对、与 GT 的空间相关为正」（`docs/rtgi_realtime_plan.md` §6 刀 3 原本写的
 	 *    「偏差随帧数收敛曲线」要等时域那一刀才有意义）。
+	 *    ✅ **现状（2026-11-06 噪声修复）——上面那句是刀 3 当时（1 spp）的口径，出厂态已不是它**：trace 抬到
+	 *    **8 ray/pixel**（R2 序号按 `frameIndex*8 + r` 连号取、行内平均 ⟹ 估计量仍无偏）+ temporal 的 α 地板
+	 *    0.05 → **0.03**（等效窗 ~33 帧）。静止机位连拍 16 帧（绝对帧 128–143）：相邻帧 mean |Δluma|
+	 *    **0.064 LSB**（修复前 0.145）、逐像素时序 std p99 **1.28**（原 3.48）；空臂 `rtgi.realtime=false`
+	 *    连拍 8 帧**逐位相同** ⟹ 帧间抖动全在实时链。全表 → `docs/还债实测数据.md` §3.10；本刀当时那条
+	 *    「相邻亮度差 5.80 vs 4.58 LSB」的历史读数不在此重述（→ `git:8150d3b` 的 configs/runtime.lua）。
 	 *
 	 * ## 为什么门关必须"图里根本没有这个 pass"
 	 *
@@ -937,6 +977,24 @@ export struct RuntimeConfig {
 	 * 而本门的判据（TLAS/光栅对账的 WARN 从有到无）恰恰要求知道它跑没跑。
 	 */
 	bool rtgiDynamicTlas = false;
+
+	/**
+	 * **GI 来源选路**（configs/runtime.lua `rtgi.gi_source`，默认 `"sh9"` = 出厂态）。语义展开、
+	 * 「为什么必须是 enum 而不是两布尔」、以及「为什么选路在装配期 ⟹ 改它要走重启」→
+	 * `GiSource` 声明处。
+	 *
+	 * ## 🔴 成员默认刻意不动、只翻 configs/runtime.lua —— 与 `rtgi.enabled` / `aoMode` 同一条裁决
+	 * `qa/configs/` 各靶目录不写本键，翻**成员**默认会把它们一并翻成 `ddgi`，而那些判据的画面与
+	 * 阈值是按出厂 GI 路标定的。本刀更硬：M1-A **零消费者**，成员默认翻成 `ddgi` 只会造出
+	 * 「配置说跑 DDGI、实际一帧都没变」的申报/生效分家——正是本键用 enum 要消灭的那个形态。
+	 *
+	 * ## 蕴含关系（M1-B 落地时补判点，本刀**不**判）
+	 * `ddgi` 要探针网格资源在场，而资源由 DDGI 那组 compute pass 持有 ⟹ 与 `rtgi.enabled`
+	 * 同族。判点必须在装配层（那里才看得见资源在场），配置层看不见设备——分工逐字照
+	 * `aoMode` 的 `rtaoTlasSlotOrThrow` 先例。M1-A 不建这个判点：没有消费者可判，建了就是
+	 * 一条恒真的检查。
+	 */
+	GiSource giSource = GiSource::sh9;
 
 	/**
 	 * **AO 通道选路**（configs/runtime.lua `ao.mode`，默认 `"ssao"` = 出厂态）。语义展开、

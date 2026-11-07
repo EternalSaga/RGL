@@ -316,9 +316,13 @@ void checkRtgiMotionConfigGate(Checker& c)
 
         const std::string off = genRuntime(tmp + "_off", false, true);
         const std::string rtgiOff = blockText(off, "rtgi");
-        c.chk("rtgi 门：门关 = rtgi 块原封不动（realtime 仍是出厂 false；其他命令逐位不变的机器形态）",
-            rtgiOff.find("realtime = false") != std::string::npos
-                && rtgiOff.find("enabled = true") != std::string::npos);
+        // 🔴 判「门关 = 没动过」用**与出厂文件逐字节相同**，不写死任何一枚键的值
+        //（2026-11-06 修正：原文断言 `realtime = false` + `enabled = true`，把「出厂默认
+        // realtime 关」这条**策略**焊进了自检——出厂一翻真值它就假红，而它想量的其实是
+        // 「门关路径不碰这个块」。改后无论出厂翻哪边都只问同一件事。）
+        const std::string factory = readAll(fs::path(projectRoot()) / "configs" / "runtime.lua");
+        c.chk("rtgi 门：门关 = rtgi 块与出厂文件逐字节相同（不写死任何键值；其他命令逐位不变的机器形态）",
+            rtgiOff == blockText(factory, "rtgi"));
         std::error_code ec;
         fs::remove_all(tmp + "_on", ec);
         fs::remove_all(tmp + "_off", ec);

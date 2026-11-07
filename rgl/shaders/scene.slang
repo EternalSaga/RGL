@@ -735,6 +735,25 @@ struct RtgiParamsBlock
     //    「GI 来源怎么选 + 在哪个空间查」的每帧量，同帧同生产者（fillRtgiParams）写入；
     //    新开区域 = 给同一族配置造第二个载体（先例裁决 → scene_data.cppm RTGI 区注释）。
     float4 surfaceParams;
+    // ── DDGI 采样面（M1-B，configs/runtime.lua `rtgi.gi_source`）──
+    // x = **GI 来源门**（0 = sh9 探针场 / 1 = DDGI 体积）：> 0.5 ⟹ `rtgiIrradiance` 改走
+    //   `ddgi_sample.slang`（读取面唯一 = 那里的 `ddgiVolumeReady`）。编码 0/1 而**不是** 1/2
+    //   （与上面 aoParams.x 相反）：这里「没写过」（0）与「sh9 档」是**同一个语义**——出厂默认
+    //   就是 sh9，零值即正确回落，不需要 aoParams.x 那种「区分未初始化」的偏移编码。
+    // yz = 采样偏移（沿法向 / 沿相机→表面），数值出处 = `ddgi_volume.cppm::kNormalBias`/
+    //   `kSurfaceBias`。w = 距离 slab（本段采样面未用，留给 M2 调参；写 0）。
+    float4 ddgiParams;
+    // 两张图集的 tile 铺法（texel 数）：x/y = 辐照度 tile 边长 / interior，z/w = 距离的。
+    // 🔴 为什么把 8/6/16/14 送进 scene data 而不是让 shader 自己 `GetDimensions / counts`：
+    //   后者是**在 shader 里再实现一遍铺法公式**（AGENTS 项目哲学第 1 条点名的正是这种
+    //   「算得出、看起来同源」的推导），而送四个数进来，shader 吃的是 CPU 那份命名常量本身。
+    float4 ddgiTexels;
+    // xyz = **渲染原点 − RT 原点**（小偏移，double 域做差后收窄）：探针位置与 TLAS 住 RT 原点
+    //   空间（烘焙那枚冻结原点），而 G-buffer 的 P 住渲染原点相对空间 ⟹ 查询点要平移。
+    //   与上面 surfaceParams.yzw 是**同一个差**，但刻意不复用那三个分量：那三个的门是
+    //   `surfaceConsume`（门关写 0 是它的既有契约，有单测钉），复用 = 让两扇互不相干的门
+    //   共享一份字节。w = 0（未用）。
+    float4 ddgiShift;
 };
 
 [[vk::binding(35, 0)]]

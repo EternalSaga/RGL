@@ -19,7 +19,8 @@ import render_graph;        // CompiledRenderGraph
 import vk_device;           // DeviceContext
 import rlvk;               // vk::raii::PhysicalDevice（checkMeshletDeviceFit 入参）
 import vk_swapchain;        // Swapchain
-import vk_resources;        // Resources
+import vk_resources;        // Resources / DdgiConsumerSlots（binding 53/54/55 三枚消费者堆槽）
+import ddgi_volume;         // DdgiVolumeDesc（assembleBackEnd 的 DDGI 体积参数，rlbase 纯值类型）
 import scene_data;          // SceneDataService（架构债务续账步骤 1）
 import sampler_library;    // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;        // Environment（架构债务续账步骤 3）
@@ -161,6 +162,11 @@ export struct CompiledGraphResult {
 	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天装饰器返回 false
 	/// 会先拒启动，所以两者**暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
 	bool rtaoDecorated = false;
+	/// DDGI（M1-B）三条 `ddgi_*` compute pass 是否落图（`rtgi.gi_source = "ddgi"` **且**图里有
+	/// deferred 光照 pass + 完整 G-buffer 契约）。装配层据此决定三条节点体是否构造并登记。
+	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律，理由逐字同
+	/// 上面那条（少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state）。
+	bool ddgiDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
 	 * 不支持，与图里没有 highlight 一一对应）。
@@ -647,7 +653,7 @@ export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& sce
 								ShaderRegistry& pipelines, Resources& resources,
 								SamplerLibrary& samplers, AssetTable& assets,
 								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot,
-								uint32_t aoSlot);
+								uint32_t aoSlot, const DdgiConsumerSlots& ddgi);
 
 /**
  * 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight，门 = `diagnostics.picking`
@@ -675,7 +681,7 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
 export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiDiffuseSlot);
+	uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi);
 
 /**
  * C2/C2b：场景实体注册——per **entity**：模型 entity（rootTransform = T·Rx·Ry·Rz·S，
@@ -1018,6 +1024,23 @@ export struct RenderBackEnd {
 };
 
 /**
+ * 由 runtime 配置造 DDGI 体积描述（`rtgi.grid` 的三份参数，**不新增网格参数**）。
+ *
+ * ## 为什么是 main 的一条 helper 而不是 `ddgi_volume.cppm` 的成员
+ * `makeDdgiVolumeDesc` 收的是三份**裸参数**（aabbMin/aabbMax/res），本函数只做「从
+ * `RuntimeConfig` 的三组 `std::array` 搬进 `glm::dvec3`/`ivec3`」这一件装配层的事。
+ * 把它并进 ddgi_volume 要让 rlbase 的纯算术模块 import `runtime_config`（Lua 解析那一坨），
+ * 那条依赖会把配置层拖进 `just test` 的每一个纯逻辑用例。
+ *
+ * ## 🔴 全进程只调一次（调用点 = main:impl 的装配段），产物往下传
+ * 两处各调一次 = 两个 `rtgi.grid` 的解析点；尺寸漂移不报错，只会让「装饰器建的图集」与
+ * 「节点体烘的图集」尺寸不同（AGENTS 项目哲学第 1 条点名的形态）。
+ * 非法输入（res 每维 < 2 / aabb 反向 / 探针数超上限）由 `makeDdgiVolumeDesc` 抛
+ * `std::invalid_argument` 并点名是哪一项、为什么，本函数不包一层。
+ */
+export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
+
+/**
  * C3+deferred+HDR+DGC+Renderer 装配（时序关键；运行期辅助 heap 槽走运行时段）：GPU culling
  * 候选表（守卫/迭代序与 render_list CPU 路径**逐位一致**——重放序 BIT-IDENTICAL 前提，
  * 透明段不入候选）→ GpuCull 构造（静态 DGC 流条目数快照 = 此刻管线表条目数，sky/light
@@ -1042,6 +1065,13 @@ export struct RenderBackEnd {
  *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
  *                 即抛，不静默回落）。🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量：
  *                 同一个调用里再读 `graphResult.rtaoDecorated` = 吃「实参求值序未指定」。
+ * @param ddgiBake DDGI 三条 pass 要追的那枚 TLAS 的来源（`RtgiBake`，nullptr = `rtgi.enabled` 关）。
+ *                 🔴 **与 `rtgiBake` 是两个入参，不是一个**：那一个的门是 `rtgi.realtime`
+ *                 （它同时被 `assembleRtgiTrace` 当门关早退用），而这一个的门是 `rtgi.enabled`
+ *                 ——DDGI 只要烘焙产物，不要实时链。合成一个指针的代价实测踩过：
+ *                 `rtgi.realtime=false` + `gi_source="ddgi"` 会拒启动并说"rtgi.enabled=false"，
+ *                 而配置里它是 true、烘焙日志也在（消息指错门 = 排查方向被带走）。
+ *                 生命周期同 `rtgiBake`（指向的对象必须比返回的 RenderBackEnd 活得久）。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -1053,7 +1083,11 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 RGL::RtgiBake* rtgiBake = nullptr,
 									 uint32_t rtgiDiffuseSlot = 0,
 									 bool rtgiHistoryFix = true,
-									 std::optional<uint32_t> rtaoTlasSlot = {});
+									 std::optional<uint32_t> rtaoTlasSlot = {},
+									 RGL::RtgiBake* ddgiBake = nullptr,
+									 const DdgiConsumerSlots& ddgiSlots = {},
+									 const DdgiVolumeDesc& ddgiVolume = {},
+									 bool ddgiDecorated = false);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

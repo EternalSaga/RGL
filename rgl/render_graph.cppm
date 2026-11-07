@@ -6,6 +6,8 @@ import pass_vocabulary;  // 下面 à-trous 接线表的 static_assert（state �
 import vkerror;
 import vk_swapchain;  // Swapchain&（rtslot 装配分区取 extent，架构债务续账步骤 2）
 import render_target_cache;  // RenderTargetCache&（G-buffer/scene_hdr 装配，架构债务续账步骤 2）
+import ddgi_volume;  // DdgiVolumeDesc（decorateDdgiPasses 的 extent 来源——rlbase 的纯值类型，
+                     // 依赖只向下；装饰器**不自己算第二份图集尺寸**，见那个函数的参数注释）
 
 // G-buffer 契约表转出口：表本体住在叶子模块 gbuffer_contract（纯 constexpr，无 Vulkan
 // 类型），本模块 `export import` 转出，使既有消费方（render_graph_* 分区 /
@@ -721,6 +723,59 @@ export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
  */
 export inline constexpr std::string_view kRtgiDiffuseFullName = "rtgi_diffuse_full";
 export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample";
+
+// ── DDGI（docs/ddgi_plan.md §3/§4，M1-B）的附件 + pass 契约（单一真相源）──────────────────
+//
+// 与上面 `kRtgi*` 那族完全同列的消费方：装饰器 `decorateDdgiPasses`（图声明）、节点体
+// `DdgiTrace`/`DdgiBlendIrradiance`/`DdgiBlendDistance`（启动期 ensure + 烘槽）、
+// 执行器逐帧 `ensureOffscreenAttachments`（吃编译产物透传的位）。名字漂一处 =
+// 「图说写 A、描述符指 B」那类静默错。
+//
+// 🔴 **尺寸不在这里**：五张图的 extent 由 `rtgi.grid`（AABB/res）经 `ddgi_volume.cppm` 的
+// `makeDdgiVolumeDesc` 推出（出厂 16×8×16 ⟹ 射线数据 64×2048、辐照度 128×1024、距离 256×2048），
+// 是**运行期配置**而不是编译期常量。装饰器与节点体都从同一个 `DdgiVolumeDesc` 现取
+// （`ddgiRayDataTexels` / `irradianceAtlas` / `distanceAtlas`），所以尺寸不可能两处各算一份。
+// 格式与缩放才是本族常量的职责（缩放不适用：DDGI 的图集与世界网格分辨率无关）。
+
+/// 射线数据（trace 写、两条 blend 读）。🔴 为什么是图像而不是 `StructuredBuffer`：
+/// 渲染图对图内 compute pass 的预检要求「至少写一张图」（`precheckComputeOutputs`），
+/// 逐条理由与字节数不变的说明 → `ddgi_volume.cppm::ddgiRayDataTexels`。
+/// 格式必须是 32 位浮点：miss 哨兵 1e27 与背面命中的负 hitT 都要装得下（fp16 上限 65504）。
+export inline constexpr std::string_view kDdgiRayDataName = "ddgi_ray_data";
+export inline constexpr std::string_view kDdgiRayDataFormat = "rgba32_sfloat";
+/// 辐照度图集（blend_irradiance 写、light/transparent 采 binding 53）。RGBA16F **线性**
+/// ——docs/ddgi_plan.md §1 差异表：不做参考实现的 gamma(5) 编码，省掉两个补偿常数。
+export inline constexpr std::string_view kDdgiIrradianceName = "ddgi_irradiance";
+export inline constexpr std::string_view kDdgiIrradianceFormat = "rgba16_sfloat";
+/// 距离图集（blend_distance 写、light/transparent 采 binding 54）。RG16F：R = mean、G = mean²，
+/// **存原始矩**（不存 mean/2，与参考实现不同；采样侧也就不乘 2）。
+export inline constexpr std::string_view kDdgiDistanceName = "ddgi_distance";
+/// 🔴 `rg16_sfloat` 是本刀**新开**的格式，挂号三处逐条过：
+///  ① `render_graph_formats` 词表（本名 → `vk::Format::eR16G16Sfloat`）；
+///  ② `frame_capture` 的 `captureBpp`：走 default 分支 = 4B/像素，与 RG16F 实际字节数**相同**，
+///     不需要新分支（那条规则的红线是「漏 1B 分支会把 staging 按 4B 算多」，这里不多不少）；
+///  ③ 截图落盘的通道转换器：`/readback` 按名点到的附件才走它，本图不在默认名单里，
+///     被显式点名时按 4B/通道的通用路径处理。
+export inline constexpr std::string_view kDdgiDistanceFormat = "rg16_sfloat";
+/// 两条历史附件（hysteresis 读上一帧）。为什么不用 UAV 自读、以及本机的
+/// `GENERAL_READ` 实测读数 → `ddgi_blend_irradiance.comp.slang` 文件头那条 🔴。
+/// 形态逐字照 `rtgi_hist`/`rtgi_hist2`：`history=true` + 不给 storage 档（写者是帧末 blit）。
+export inline constexpr std::string_view kDdgiIrradianceHistName = "ddgi_irradiance_hist";
+export inline constexpr std::string_view kDdgiDistanceHistName = "ddgi_distance_hist";
+/// 三条 compute pass 的 pass/state 名（state 名 = `ComputeRegistry` 条目名，词表 =
+/// `pass_vocabulary::kComputePassStates`）。
+export inline constexpr std::string_view kDdgiTracePassName = "ddgi_trace";
+export inline constexpr std::string_view kDdgiBlendIrradiancePassName = "ddgi_blend_irradiance";
+export inline constexpr std::string_view kDdgiBlendDistancePassName = "ddgi_blend_distance";
+/// 两条帧末提交 blit（irradiance→hist、distance→hist2）。blit 档无 state 名（同
+/// `kRtgiCommitPassName` 那条），放图末的理由也逐字相同：本帧所有对图集的读都先于提交。
+export inline constexpr std::string_view kDdgiCommitIrradiancePassName = "ddgi_commit_irradiance";
+export inline constexpr std::string_view kDdgiCommitDistancePassName = "ddgi_commit_distance";
+/// 门关（`gi_source = "sh9"`）时 binding 53/54 的 1×1 占位图名。恒绑定纪律与
+/// `kRtgiDiffuseFullFallbackName` 同一条：SPV 恒声明 ⟹ mapping 恒要合法描述符，
+/// 而门位 0 一次采样都不发（占位图不参与任何像素）。
+export inline constexpr std::string_view kDdgiIrradianceFallbackName = "ddgi_irradiance_fallback";
+export inline constexpr std::string_view kDdgiDistanceFallbackName = "ddgi_distance_fallback";
 
 /**
  * 一轮 à-trous 的**接线**（单一真相源）：pass/state 名、本轮输出、上一轮输入、步长。
@@ -1584,6 +1639,37 @@ export bool decorateSsrPass(RgGraphDesc& desc);
 export bool decorateRtgiTracePass(RgGraphDesc& desc);
 
 /**
+ * DDGI（docs/ddgi_plan.md §4，M1-B）的图装饰：5 附件 + 3 条 compute pass + 2 条帧末提交 blit，
+ * 外加给 light / transparent **追加**两条 sampleRead（辐照度图集 + 距离图集）。
+ *
+ * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
+ *
+ * `render_graph:decorate_rtgi` 住的是**屏幕空间**实时链：每条 pass 都锚 depth/gbuffer_normal，
+ * 位置契约是「geometry 之后、light 之前」，历史是逐像素的重投影。本分区住的是**世界空间**链：
+ * 三条 pass 一条都不读 G-buffer（探针摆在哪由 `rtgi.grid` 决定，与屏幕无关），附件尺寸与窗口
+ * 分辨率**无关**（固定 extent），历史是逐 texel 的 hysteresis。两者的失效形态也不同轴：
+ * 实时链错 = 重投影/遮挡判据错（拖影、鬼影）；DDGI 错 = 探针定位或图集铺法错（GI 整体平移、
+ * 相邻探针互相污染）。共用一个装饰器会让两套位置契约挤进一个函数体，而它们唯一的共同点
+ * 只是「都插在 light 之前」。先例 = `:decorate` / `:decorate_rtgi` / `:decorate_helpers` 那次拆分。
+ *
+ * ## 位置 = light 之前（与实时链同一相位，但理由不同）
+ *
+ * 实时链必须在 geometry 之后是因为 trace 要读 G-buffer；DDGI **不依赖屏幕空间**，它只需要
+ * 在 light 之前写完图集。放在 light 之前 = 布局链「blend 写(eGeneral) → light 读(SRO)」成立，
+ * 这是它唯一的位置契约。
+ *
+ * ## 跳过条件（两条，逐字同 `decorateRtgiTracePass`，理由也逐字同）
+ *  1. 图里没有 deferred 光照 pass（锚点未命中）；
+ *  2. `kGBufferAttachments` 契约表不齐（deferred-only 边界）。
+ *
+ * @param desc   图声明（原地修改）
+ * @param volume 体积描述（`makeDdgiVolumeDesc` 的产物，五张图的 extent 全部由它派生——
+ *               装饰器**不自己算第二份尺寸**，AGENTS 哲学第 1 条）
+ * @return true = 已装饰；false = 两条判据之一未过（图不变）
+ */
+export bool decorateDdgiPasses(RgGraphDesc& desc, const DdgiVolumeDesc& volume);
+
+/**
  * Phase 14 批 14.4 速度场装饰（契约见本函数实现段头）：加 `velocity` 附件 + 一个
  * 全屏 `state="velocity"` pass（读 depth，写速度场），插在「写 swapchain 且采色」的
  * pass（两条路线都是 tonemap）**之前**。
@@ -1911,6 +1997,32 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiFixed2Slot(
 export std::expected<RtgiHistoryTarget, Error> ensureRtgiHistoryTarget(
 	RenderTargetCache& rtCache, std::string_view name, vk::Extent2D extent,
 	vk::Format format);
+
+// ── DDGI（M1-B）的 RT 装配 ────────────────────────────────────────────────────────────────
+//
+// 三条与 `rtgi_*` 那族的**唯一**结构差别：extent 是**独立**的（由 `DdgiVolumeDesc` 派生），
+// 不跟随渲染网格 ⟹ 这些函数**不**收 renderExtent，收的是各图自己的 extent。
+// 规格本身复用 `rtgiStorageSpec`（aspect eColor + storageImage + 一个全图 SAMPLED_IMAGE 项），
+// 因为「compute 写的图」这条规格与图的尺寸来源无关——两处各写一份规格才是漂移的入口。
+
+/**
+ * DDGI 三张可写图（ray_data / irradiance / distance）的采样 + storage 槽。
+ * `enabled = false` 时退 1×1 占位（binding 53/54 恒声明 ⟹ 恒要合法描述符；
+ * 逐字同 `ensureRtgiDiffuseFullSlot` 的关档分支，那条纪律的实测出处在它文件头）。
+ * @param fallbackName 门关档的 1×1 占位图名（门开档不读这个参数）
+ */
+export std::expected<RtgiStorageTarget, Error> ensureDdgiStorageSlot(
+	RenderTargetCache& rtCache, std::string_view name, std::string_view fallbackName,
+	vk::Extent2D extent, std::string_view format, bool enabled);
+
+/**
+ * DDGI 的两条历史附件（`ddgi_irradiance_hist` / `ddgi_distance_hist`）：采样槽 + generation。
+ * 规格 = 默认 sampled 档（无 storage，写者是帧末 commit blit），逐字同 `ensureRtgiHistoryTarget`；
+ * 独立成一条只因为 extent 的来源不同（体积派生，不是渲染网格派生）。
+ */
+export std::expected<RtgiHistoryTarget, Error> ensureDdgiHistorySlot(
+	RenderTargetCache& rtCache, std::string_view name, vk::Extent2D extent,
+	std::string_view format);
 
 /**
  * Phase 14 批 14.4：确保逐像素速度场 RT（名字/格式 = kVelocityName/kVelocityFormat

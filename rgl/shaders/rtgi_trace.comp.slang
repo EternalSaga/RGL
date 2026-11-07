@@ -2,7 +2,7 @@
 //
 // ## 这一刀只回答一个问题
 //
-// **半分辨率、1 ray/pixel 的 trace 一帧多少毫秒。** 烘焙的吞吐（4–8 M ray/s）不能外推到实时形状：
+// **半分辨率、kRaysPerPixel 条 ray/pixel 的 trace 一帧多少毫秒。** 烘焙的吞吐（4–8 M ray/s）不能外推到实时形状：
 // 烘焙是「少量线程 × 每线程 1024 条串行射线」，实时是「每像素一个线程、1–2 条射线」，并行度差
 // 几个量级（§0.5）。所以先测吞吐再写全链——如果这一条压不进预算（§5 建议 ≤ 1.5 ms），后面整条
 // 时域/去噪链的预算都不成立，要先降分辨率或降采样数。
@@ -16,15 +16,17 @@
 //
 // rgb = 接收点的入射**辐亮度 L**（不是辐照度），a = 1 表示「本 texel 有表面样本」、a = 0 表示
 // 「天空，无样本」（时域累积与联合上采样拿它做有效性判据；单帧消费这一刀还没读它）。
-// ⚠ **归一化契约**：余弦加权 1 spp 的**无偏**辐照度估计是 `E ≈ π·mean(L)`，而 π **不在这里乘**
+// ⚠ **归一化契约**：余弦加权 k spp 的**无偏**辐照度估计是 `E ≈ π·mean(L)`，而 π **不在这里乘**
+// （行内平均保留无偏性：`E[mean_r L_r] = E[L]`）
 // ——它的唯一乘处 = 消费者 `rtgi.slang::rtgiIrradiance` 的实时分支（`return 3.14159265 * L`），
 // 因为 π 属于**合成公式**（`color += E/π·albedo·(1−metallic)`，§2）。两边各乘一次 = 亮 π 倍，
 // 都不乘 = 暗 π 倍；判据 = 三臂对比的「实时臂 / 探针臂平均亮度比」。**本文件永远不许出现 π。**
 //
 // ## 形态
 //
-// 一线程一半分辨率像素：从深度重建世界点、从 `gbuffer_normal` 重建法向，沿法向半球发**一条**
-// 余弦加权射线，追 TLAS。命中 = 被命中实例的 baseColor（决定 C 的常数发射面近似，与烘焙同源）；
+// 一线程一半分辨率像素：从深度重建世界点、从 `gbuffer_normal` 重建法向，沿法向半球发
+// **kRaysPerPixel 条**余弦加权射线追 TLAS（序号在 R2 序列上按 `frameIndex*R + r` 连续取，
+// 跨帧互补；命中/天空照旧各自解析），最后行内平均。命中 = 被命中实例的 baseColor（决定 C 的常数发射面近似，与烘焙同源）；
 // miss = 天空表的方向查表均值。
 //
 // 🔴 **确定性是判据的前提**（不是风格，同 rtgi_bake）：样本只依赖 `push.frameIndex` 与像素下标，
@@ -106,6 +108,23 @@ static const float kTraceTMin = 0.001;
 // VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序，与烘焙/探针同一条；权威位图 → rtgi_probe_impl 的
 // kProbeRayFlagsNone 注释，唯一一份，此处引用同一个约定不重述）。
 static const uint kTraceRayFlagsNone = 0u;
+
+// ── 每像素每帧的射线数（**设计常量，不是配置旋钮**）──────────────────────────────
+// 1 → 4（2026-11-06，转正后用户报「画面有随时间流动的水波纹」）。机理：GI 的 L 是重尾
+// 二值量（同一个像素要么命中几何 L≈0.5、要么打到天空 L≈400），1 spp 的误差被时域 EMA
+// 压到 ~16%（α 地板 0.05）后，在**大面积平墙**上仍是 3~5 LSB 的逐帧起伏；它的空间结构不是
+// 白噪声（à-trous 把邻域混成低频带），所以眼睛读成「流动的波纹」而不是「颗粒」。
+// 4 spp 的样本在**时间序列上铺开**（序号 = frameIndex*R + r，见 cosineHemiDir 的调用点）：
+// 每帧多 3 条射线的同时保住「每像素遍历同一条低差异序列」这条时域收敛前提（不是把 4 条
+// 同一帧内随机撒开——那会让相邻两帧的样本集不再互补）。
+// 成本：trace pass 线性 ×8（1 spp 的 720p 半分辨率实测 0.594 ms ⟹ 8 spp ≈ 4.8 ms 量级；
+// 出厂 800×600 窗的半分辨率是 400×300，按像素数折 ≈ 2.5 ms）；判据是目标帧率，不是写死的
+// 毫秒（docs/rtgi_realtime_plan.md §5 的裁决）。
+// ⚠ 为什么是 8 而不是 4：实测 4 spp + α 地板 0.03 只把静态逐像素时序 std 的 p99 从 3.48
+// 压到 1.64 LSB（1.9×），p99 仍在「能看出缓慢起伏」的量级；8 spp 把同一读数再压一半到
+// ≈0.9 才算越过目视门槛。这个门槛不是拍脑袋：std ≈ 1 LSB 时 EMA 的残余起伏小于 8-bit 的
+// 量化步长，肉眼在平墙上读不到「流动」。
+static const uint kRaysPerPixel = 8;
 
 // R2 低差异序列（Roberts 2018，plastic constant ρ = 1.3247179572447460 的有理无关幂）：
 // α = 1/ρ、β = 1/ρ²。与 `rtgi_bake.cppm::gridGoldenRay` 用的是**同一对无理数**——那边是 Kronecker
@@ -197,45 +216,56 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 自己猜一份 = 法向在半个球面上翻转，而 GI 是低频项，画面"看起来还行"。
     const float3 N = octDecode(g_normal.Load(int3(gpix, 0)).xy);
 
-    RayDesc rd;
-    rd.Origin = P;                    // 不自交地板靠 TMin（同烘焙），不靠沿法向抬原点
-    rd.Direction = cosineHemiDir(N, tid.y * push.halfW + tid.x, push.frameIndex);
-    rd.TMin = kTraceTMin;
-    rd.TMax = push.tMax;
-
+    // ── 每像素 kRaysPerPixel 条余弦加权射线，行内平均 ──
+    // 🔴 序号必须读 `frameIndex * kRaysPerPixel + r`（不是 `frameIndex`）：这样第 f 帧用的是
+    // R2 序列的第 4f..4f+3 个点，跨帧仍然互补；若改成同帧随机撒开、帧号照旧推进，序列会
+    // 跳号，时域累积的方差降不下来（等于用 4 spp 换了一个更乱的 1 spp）。
+    const uint pixelIndex = tid.y * push.halfW + tid.x;
     float3 L = float3(0.0, 0.0, 0.0);
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rd);
-    q.Proceed();
+    for (uint r = 0u; r < kRaysPerPixel; ++r)
+    {
+        RayDesc rd;
+        rd.Origin = P;                    // 不自交地板靠 TMin（同烘焙），不靠沿法向抬原点
+        rd.Direction = cosineHemiDir(N, pixelIndex,
+            push.frameIndex * kRaysPerPixel + r);
+        rd.TMin = kTraceTMin;
+        rd.TMax = push.tMax;
 
-    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-    {
-        // 决定 C（与烘焙同源）：命中 = 被命中实例的 baseColor（常数发射面近似）。
-        // 🔴 **不越界**这件事是构造性保证的，不需要 push 里再带一枚 instanceCount 上界（烘焙侧要带
-        // 是因为它同时查三张同序表并要**记账**越界，本 pass 只查一张）：
-        //   `CommittedInstanceIndex()` 的定义域 = 该 TLAS 的实例数组下标
-        //   ⟂ `g_colors` 长度 = `RtgiBakeInput::instanceColors.size()`
-        //   = `input.instanceCount`（`bakeInputIssue` 拒绝不等）= 建 TLAS 用的实例数
-        //   （`RtAssembly::tlasWorldMatrices().size()`，烘焙输入的唯一来源）。
-        // ⚠ 这条不变量在"动态实例进 TLAS"（形式 2 的另一笔账，docs/rtgi_plan.md §8.1 钩子 1）时
-        // 会失效——届时颜色表要随 TLAS 重建，或这里补回上界。现在加一枚读不到的守卫 = 假防线。
-        const uint idx = q.CommittedInstanceIndex();
-        L = float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
-    }
-    else
-    {
-        // miss = 天空。查表本体与烘焙**共用 `rtgi_probe_grid.slang::skyCellOf`**（搬移是纯的，
-        // 判据 = rtgi-gate-on 逐位锚）；定位哨兵按 0 处理而不是静默跳过——烘焙侧那条
-        // "哨兵非 0 就拒绝交付网格"的硬失败已经保证了表覆盖全部方向，实时侧再记一次哨兵
-        // 需要一个跨帧 buffer，而本刀零消费者、没有读它的地方。
-        const uint cell = skyCellOf(rd.Direction, push.skyBaseCount, push.skyCellsPerBase,
-            g_skyBase, g_skyCells);
-        if (cell != kSkyLocateMiss)
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_tlas, kTraceRayFlagsNone, 0xFFu, rd);
+        q.Proceed();
+
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
         {
-            const RtgiSkyCell sc = g_skyCells[cell];
-            L = float3(sc.meanR, sc.meanG, sc.meanB);
+            // 决定 C（与烘焙同源）：命中 = 被命中实例的 baseColor（常数发射面近似）。
+            // 🔴 **不越界**这件事是构造性保证的，不需要 push 里再带一枚 instanceCount 上界（烘焙侧要带
+            // 是因为它同时查三张同序表并要**记账**越界，本 pass 只查一张）：
+            //   `CommittedInstanceIndex()` 的定义域 = 该 TLAS 的实例数组下标
+            //   ⟂ `g_colors` 长度 = `RtgiBakeInput::instanceColors.size()`
+            //   = `input.instanceCount`（`bakeInputIssue` 拒绝不等）= 建 TLAS 用的实例数
+            //   （`RtAssembly::tlasWorldMatrices().size()`，烘焙输入的唯一来源）。
+            // ⚠ 这条不变量在"动态实例进 TLAS"（形式 2 的另一笔账，docs/rtgi_plan.md §8.1 钩子 1）时
+            // 会失效——届时颜色表要随 TLAS 重建，或这里补回上界。现在加一枚读不到的守卫 = 假防线。
+            const uint idx = q.CommittedInstanceIndex();
+            L += float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
+        }
+        else
+        {
+            // miss = 天空。查表本体与烘焙**共用 `rtgi_probe_grid.slang::skyCellOf`**（搬移是纯的，
+            // 判据 = rtgi-gate-on 逐位锚）；定位哨兵按 0 处理而不是静默跳过——烘焙侧那条
+            // "哨兵非 0 就拒绝交付网格"的硬失败已经保证了表覆盖全部方向，实时侧再记一次哨兵
+            // 需要一个跨帧 buffer，而本 pass 零消费者、没有读它的地方。
+            const uint cell = skyCellOf(rd.Direction, push.skyBaseCount, push.skyCellsPerBase,
+                g_skyBase, g_skyCells);
+            if (cell != kSkyLocateMiss)
+            {
+                const RtgiSkyCell sc = g_skyCells[cell];
+                L += float3(sc.meanR, sc.meanG, sc.meanB);
+            }
         }
     }
+    // 行内平均：E[mean] = E[L] ⟹ 估计量仍无偏，π 契约不变（本文件仍然不许出现 π）。
+    L *= 1.0 / float(kRaysPerPixel);
 
     g_out[tid.xy] = float4(L, 1.0);
 }

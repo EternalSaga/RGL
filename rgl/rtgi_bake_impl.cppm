@@ -299,9 +299,11 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// 7 = 天空基面表、8 = 天空细面表，下标即上面 slotSpecs 的条目序（那张表是本模块堆槽的
 	// 唯一真相源）。两张天空表都要带：miss 查表是两级扫描，只给细面表就得扫满 1280 面
 	// （= 第二份实现），语义见 `RtgiTraceSlots::skyBase` 声明处。
+	// M1-C 追加 11 = 实例几何表 + 实例数：DDGI 的 trace 要解命中点法向（顶点 BDA/步长只在这
+	// 张表里），而"表有多长"只有装配期知道——让消费方自己数 TLAS 实例数就是第二个真相源。
 	// 🔴 这里只抄**下标**，不重新 allocSlot、不重写描述符（语义见 Impl::trace 的声明注释）。
 	trace = RtgiTraceSlots{.tlas = slotIds[0], .colors = slotIds[2], .skyBase = slotIds[7],
-		.skyCells = slotIds[8]};
+		.skyCells = slotIds[8], .instances = slotIds[11], .instanceCount = input.instanceCount};
 	// ④ 输入写映射 + flush（映射内存**不保证** host-coherent；先例 rt_assembly::writeInstanceBuffer）。
 	std::memcpy(buffers->rays.getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
 	vmaFlushAllocation(buffers->rays.allocatorBlock->handle, buffers->rays.allocation, 0, rayBytes);

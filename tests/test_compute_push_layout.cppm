@@ -251,12 +251,15 @@ TEST_CASE("数量锚点：生成物里恰好 21 个 struct（漏登记一枚 sha
 	//  第 18 枚 = rtgi_temporal.comp.slang 的 RtgiTemporalPush（实时链时域累积那一刀），
 	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用），
 	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样），
-	//  第 21 枚 = rtgi_history_fix.comp.slang 的 RtgiHistoryFixPush（实时链探针先验））。
+	//  第 21 枚 = rtgi_history_fix.comp.slang 的 RtgiHistoryFixPush（实时链探针先验），
+	//  第 22/23/24 枚 = ddgi_trace / ddgi_blend_irradiance / ddgi_blend_distance 三枚
+	//  （DDGI M1-B 的三条图内 compute pass；旋转四元数与 hysteresis 等调参全部经 push 流入，
+	//   shader 里不写死 —— 所以这三枚的布局 assert 就是「CPU 常量真的进了 GPU」的唯一编译期守卫）。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 21);
+	CHECK(countOccurrences(text, "export struct ") == 24);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 21);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 24);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

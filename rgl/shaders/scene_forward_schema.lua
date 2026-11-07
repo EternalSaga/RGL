@@ -59,11 +59,11 @@ return {
                 { name = "spatial", type = "vec4", offset = 16 },
             },
         },
-        -- RTGI 探针网格参数（binding 35，scene data 尾区 48B = 3×vec4）：
+        -- RTGI 探针网格参数（binding 35，scene data 尾区 128B = 8×vec4）：
         -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
         {
             name = "RtgiParamsBlock",
-            stride = 80,
+            stride = 128,
             attributes = {
                 { name = "grid",     type = "vec4", offset = 0 },
                 { name = "origin",   type = "vec4", offset = 16 },
@@ -72,6 +72,11 @@ return {
                 -- 阶段 3（表面探针消费）：x = 消费门、yzw = 渲染原点 − RT 原点（每帧收窄）。
                 -- 字段语义 → scene.slang RtgiParamsBlock::surfaceParams 注释。
                 { name = "surfaceParams", type = "vec4", offset = 64 },
+                -- DDGI 采样面（M1-B）：门 + 采样偏移 / 两张图集的 tile 铺法 / RT 原点平移。
+                -- 字段语义 → scene.slang RtgiParamsBlock::ddgi* 三条注释。
+                { name = "ddgiParams", type = "vec4", offset = 80 },
+                { name = "ddgiTexels", type = "vec4", offset = 96 },
+                { name = "ddgiShift", type = "vec4", offset = 112 },
             },
         },
         -- 批 R（§9.4 推论）：ObjectMatrix 惯用法登记为**契约类型**（scene.slang struct，

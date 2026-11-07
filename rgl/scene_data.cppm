@@ -703,10 +703,12 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 
 /** RTGI 探针网格参数区（簇区间表之后，尾区追加；既有偏移逐字节不动）。
  *
- *  80B = 5×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
+ *  128B = 8×vec4：`grid` = (enabled, resX, resY, resZ)、`origin` = AABB 下角（**绝对世界
  *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加、
  *  `surfaceParams` = 表面探针消费（x = 门，yzw = 渲染原点 − RT 原点；阶段 3 追加的第五个
- *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）。字段语义与
+ *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）、
+ *  `ddgiParams`/`ddgiTexels`/`ddgiShift` = DDGI 采样面（M1-B 追加的三条，与上面同帧同生产者，
+ *  理由逐字同 surfaceParams 那一条）。字段语义与
  *  采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
  *
  *  生产者 = `Renderer::setRtgiGridParams`（启动期一次性，值来自 `RuntimeConfig::rtgiGrid*`
@@ -717,20 +719,20 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 export inline constexpr uint32_t kSceneDataRtgiOffset =
 	alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes, kSceneRegionAlign);
 export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
-static_assert(kSceneDataRtgiBytes == 80,
-	"RtgiParamsBlock 应为 5×vec4 = 80B（含 aoParams 与 surfaceParams）");
+static_assert(kSceneDataRtgiBytes == 128,
+	"RtgiParamsBlock 应为 8×vec4 = 128B（grid/origin/extent/aoParams/surfaceParams + DDGI 三条）");
 static_assert(kSceneDataRtgiOffset == 790016,
 	"RTGI 区基址漂了（= 簇区间表末端 789776 按 256 取整后的下一格）");
 
-/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 724224 + 65552 = 789776B，
+/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 790016 + 128 = 790144B，
  * 编译期派生）。批 L 起各区基址按 256 取整、区间存在对齐间隙 ⟹ 旧的「各区字节数求和」
  * 公式失真（求和会漏掉间隙），改为直接取尾区末端——它同时就是「最后一个区无重叠无空洞
  * 且贴 buffer 尾」的构造性定义。SceneDataService::ensure 的分配尺寸与 drawFrame 每帧
  * staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
 	kSceneDataRtgiOffset + kSceneDataRtgiBytes;
-static_assert(kSceneDataBytes == 790096,
-	"kSceneDataBytes drifted from the documented 790096 (tail region end)");
+static_assert(kSceneDataBytes == 790144,
+	"kSceneDataBytes drifted from the documented 790144 (tail region end)");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */

@@ -38,8 +38,10 @@ SPV 旧于源、或二进制旧于 .cppm 源 ⟹ 跑引擎之前就 FAIL，**磁
 `/state` 当能力快照（读到的就是被截那一帧附近的图）。
 🔴 ③ 的落点**不是精确第 N 帧**，而是"看到 frame ≥ N 之后的**下一次收单**"。出厂静态档（`aa=off`、
 无帧驱动运动）逐位等价已实测（第 8 帧与第 60 帧同哈希），但带时域历史（`aa=taa` / `aa=fsr` 时域、
-`rtgi.realtime`）或 `spin` 的档，帧号本身就是画面的一部分——那类锚必须走
-`POST /shotburst {"start_frame": N}`（`tools/regress.py` 的逐位回归用的正是它，不是 `/shot`）。
+`rtgi.realtime`）或 `spin` 的档，帧号本身就是画面的一部分——那类锚必须走 **`--start-frame N`**
+（本工具 2026-11-06 接上的 `POST /shotburst {"start_frame": N}`；此前这段与 `--frames` 的 help 都
+写着"走 /shotburst"却没有任何调用点传这个字段 = 指向不存在的口径，实测出厂实时档因此
+连跑 6 次出 4 种哈希）。
 ⚠ 一条随之而来的口径变化：`--sync` 档的 **hazard 条数随进程存活帧数走**（旧路拍完即退、新路跑到
 `/quit` 才退）——本机同一次构建实测 8 条 → 10 条，PASS/FAIL 不变（有 hazard 就红，零 hazard 才绿）。
 
@@ -682,10 +684,52 @@ def rpc(port: int, path: str, body: dict | None = None,
         raise CaptureError(str(exc)) from exc
 
 
+def capture_exact_frame(port: int, shot_file: str, start_frame: int,
+                        timeout: int, say=print) -> str:
+    """`/shotburst {"start_frame": N, "n": 1}` 出一张**钉在绝对帧号 N** 的图，落到 `shot_file`。
+
+    为什么走 scratch 目录再 move：`/shotburst` 的出图名是引擎定的 `<prefix><序号>.png`
+    （`rgl/debug_rpc_exec_impl.cppm`），而 `--name foo` 的契约是 `screenshots/foo.png`。
+    在引擎侧为「n=1」加一条命名特例 = 把工具的形状需求写进引擎；这里收在工具侧。
+
+    🔴 **回包的 `startFrame` 必须回显成 N 才算数**：引擎在锚已过时回 409（不静默退回相对），
+    但"登记成功、回显了别的帧号"这种形态只能靠核对回包抓到。回显不核对 = 拿一张不知道
+    第几帧的图当逐位锚，正是本函数要解决的问题本身。
+    """
+    scratch = STAGING / f"burst_exact_{port}"
+    scratch.mkdir(parents=True, exist_ok=True)
+    for stale in scratch.glob("*.png"):
+        stale.unlink()  # 上一次的残留会被当成这次的产物
+    say(f"[smoke] RPC 127.0.0.1:{port} 就绪 ⟹ POST /shotburst start_frame={start_frame} "
+        f"n=1 → {shot_file}")
+    res = rpc(port, "/shotburst",
+              {"n": 1, "start_frame": start_frame, "dir": str(scratch), "prefix": "f"},
+              timeout=max(60, timeout))
+    echo = res.get("startFrame")
+    if echo != start_frame:
+        raise CaptureError(f"/shotburst 回包 startFrame={echo!r} ≠ 请求的 {start_frame} ⟹ "
+                           "这张图不知道是第几帧的，不能当逐位锚")
+    files = res.get("files") or []
+    if len(files) != 1:
+        raise CaptureError(f"/shotburst n=1 却交了 {len(files)} 张：{files}")
+    got = Path(files[0])
+    if not got.is_absolute():
+        got = BUILD_RGL / got
+    if not got.is_file():
+        raise CaptureError(f"/shotburst 说写了 {got}，磁盘上没有")
+    dest = BUILD_RGL / shot_file
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    got.replace(dest)
+    return shot_file
+
+
 def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
-               shot_file: str, gbuf: int | None = None,
+               shot_file: str, gbuf: int | None = None, start_frame: int | None = None,
                say=print) -> tuple[int, str, float, dict | None, str | None]:
     """跑引擎到「RPC 出一张图 + 取一次 `/state` + `/quit` 干净退出」。
+
+    `start_frame` 给了就走 **精确帧号采集**（`/shotburst {"start_frame": N, "n": 1}`），
+    此时 `frames` 不再参与采集口径（见 ②b 那段注释：两者问的是两个问题）。
 
     返回 (退出码, 合并输出, 墙钟秒, `/state` 回包|None, `/shot` 回包里的 file|None)。
     `syncval = True` 时置 `VK_LAYER_VALIDATE_SYNC=1`（VVL 同步验证在本机的唯一有效开关，
@@ -724,22 +768,35 @@ def run_engine(exe: Path, timeout: int, syncval: bool, port: int, frames: int,
                 rpc_alive = True
             except regress.RegressError as exc:
                 raise CaptureError(f"RPC 端口没起来：{exc}") from exc
-            # ② 等到第 N 帧（帧号口径 = `/state` 的 frame；2ms 轮询的理由见 regress._wait_frame 的
-            #    poll 参数注释）。🔴 落点 = "看到 frame ≥ N 之后的下一次收单"，**不是精确第 N 帧**：
-            #    静态档逐位等价（第 8 帧 = 第 60 帧实测同哈希），时域/运动档要精确帧号请走 /shotburst。
-            try:
-                frame = regress._wait_frame(port, frames, proc, secs_left(deadline),
-                                            poll=0.002, tolerant=True)
-            except regress.RegressError as exc:
-                raise CaptureError(f"没跑到第 {frames} 帧：{exc}") from exc
-            say(f"[smoke] RPC 127.0.0.1:{port} 就绪，frame={frame} ⟹ POST /shot {shot_file}"
-                + (f" gbuf={gbuf}" if gbuf is not None else ""))
-            # ③ 出图。gbuf 档引擎**忽略 file**、写死 screenshots/gbuffer_N.png
-            #    （writeCapturePng），名字核对由调用方按回包的 file 做（见 verdicts）。
-            body = {"file": shot_file}
-            if gbuf is not None:
-                body["gbuf"] = gbuf
-            reply = rpc(port, "/shot", body, timeout=60).get("file")
+            # ② 采集分两条通路，问的是两个问题：
+            #  ②a `frames`（默认）= **轮询到 frame ≥ N 再收单**（2ms 轮询的理由见
+            #     regress._wait_frame 的 poll 参数注释）。🔴 落点 = "看到 frame ≥ N 之后的
+            #     **下一次收单**"，不是精确第 N 帧：静态档逐位等价（第 8 帧 = 第 60 帧实测同哈希），
+            #     带时域历史的档因此**跨进程不可复现**（实测：出厂实时 RTGI 档连跑 6 次出 4 种哈希）。
+            #  ②b `start_frame` = **绝对帧号锚点**（债-89，`/shotburst {"start_frame": N}`）。
+            #     `/shot` 的收单帧号取决于请求落在帧首钩子前还是后（= 墙钟），而 burst 的"下一张"
+            #     由帧首结算钩子自己登记 ⟹ 首张保证落在第 N 帧。锚已过 = 409（引擎**不静默退回
+            #     相对**），所以"复现了"与"根本没到那一帧"两种情况不会混成一种。
+            #     实测（2026-11-06）：出厂实时 RTGI + RTAO 档在 start_frame=64 下多次独立进程
+            #     逐位相同（转正那一代 `40fc6a8d96c18496…` 三次；同日噪声修复后
+            #     `a7f66306a94ffb6e…` 两次）⟹ 时域档**照样能立逐位锚**，只要钉住帧号。
+            if start_frame is not None:
+                reply = capture_exact_frame(port, shot_file, start_frame,
+                                            secs_left(deadline), say)
+            else:
+                try:
+                    frame = regress._wait_frame(port, frames, proc, secs_left(deadline),
+                                                poll=0.002, tolerant=True)
+                except regress.RegressError as exc:
+                    raise CaptureError(f"没跑到第 {frames} 帧：{exc}") from exc
+                say(f"[smoke] RPC 127.0.0.1:{port} 就绪，frame={frame} ⟹ POST /shot {shot_file}"
+                    + (f" gbuf={gbuf}" if gbuf is not None else ""))
+                # ③ 出图。gbuf 档引擎**忽略 file**、写死 screenshots/gbuffer_N.png
+                #    （writeCapturePng），名字核对由调用方按回包的 file 做（见 verdicts）。
+                body = {"file": shot_file}
+                if gbuf is not None:
+                    body["gbuf"] = gbuf
+                reply = rpc(port, "/shot", body, timeout=60).get("file")
             # ④ 能力快照**出图之后**再取：判据问的是"这张图的图长什么样"，出图前取会读到
             #    启动早期某一帧的图（迁移前正是这样——/state 抢在自截之前，实测 frame=2）。
             state = rpc(port, "/state", None, timeout=30)
@@ -1440,6 +1497,13 @@ def parse_args() -> argparse.Namespace:
                          "**下一次收单**」，不是精确第 N 帧：静态档逐位等价（第 8 帧 = 第 60 帧"
                          "同哈希，实测），带时域历史或帧驱动运动的档要精确帧号请走 "
                          "`POST /shotburst {\"start_frame\": N}`（tools/regress.py 的口径）")
+    ap.add_argument("--start-frame", type=int, default=None, metavar="N",
+                    help="**精确帧号**采集：走 `POST /shotburst {\"start_frame\": N, \"n\": 1}`，"
+                         "首张保证落在第 N 帧（引擎侧债-89 的绝对锚点，锚已过 = 409，不静默退回相对）。"
+                         "🔴 给本旗标时 `--frames` 不再参与采集口径。用途：带时域历史的档（实时 RTGI 链 / "
+                         "taa / fsr-temporal）在 `--frames` 的轮询口径下**跨进程不可复现**（实测出厂实时档"
+                         "连跑 6 次出 4 种哈希），而钉住帧号后逐位可复现（实测 start_frame=64 三次独立进程"
+                         "同哈希）⟹ 时域档的逐位锚只能从这里立。与 `--gbuf` 互斥")
     ap.add_argument("--size", default="",
                     help="截图尺寸 WxH（= patch runtime.lua 的 headless_size，创建期量；"
                          "不给 = 用配置基准里的值）")
@@ -1576,6 +1640,13 @@ def main() -> int:
     gbuf = args.gbuf
     if gbuf is not None and gbuf < 0:
         fail(f"--gbuf 要 0..N 的通道号（0 = albedo），收到 {gbuf}；不出 gbuf 图就别给这枚旗标")
+    # `--start-frame` 走的是 /shotburst 的 n=1 通路，出图名由本函数从回包取；`--gbuf` 的出图名
+    # 由引擎写死（writeCapturePng）。两条命名口径叠在一起没有实测过的落点，不在这里猜。
+    if args.start_frame is not None and gbuf is not None:
+        fail("--start-frame 与 --gbuf 互斥：精确帧采集走 /shotburst 的 n=1 通路，"
+             "gbuf 直读的出图名另有口径（screenshots/gbuffer_N.png），叠起来没有可核对的落点名")
+    if args.start_frame is not None and args.start_frame < 1:
+        fail(f"--start-frame 要 ≥ 1 的绝对帧号（引擎侧同口径：锚 = [1, 2^32)），收到 {args.start_frame}")
     expect_file = f"screenshots/gbuffer_{gbuf}.png" if gbuf is not None else shot_file
     stage_configs(args.from_build, size,
                   args.render_scale, args.aa,
@@ -1585,8 +1656,9 @@ def main() -> int:
     base_desc = (str(args.config_base) if args.config_base is not None
                  else ('build 副本' if args.from_build else '仓库 configs/'))
     print(f"配置   : 基准={base_desc}"
-          f"  frames={args.frames}"
-          f"  size={f'{size[0]}x{size[1]}' if size else '(随配置)'}"
+          + (f"  start_frame={args.start_frame}（精确帧，--frames 不参与采集）"
+             if args.start_frame is not None else f"  frames={args.frames}")
+           + f"  size={f'{size[0]}x{size[1]}' if size else '(随配置)'}"
           f"  render_scale={args.render_scale if args.render_scale is not None else '(随配置)'}"
           f"  ssr={'on' if args.ssr else '(随配置)'}"
           f"  aa={args.aa or '(随配置)'}"
@@ -1601,7 +1673,8 @@ def main() -> int:
     # 引擎输出直接落 LOG_PATH（run_engine 里打开），main 不再二次转写；`/state` 能力快照在
     # `/shot` 之后、`/quit` 之前取（读到的才是被截那一帧附近的图）。
     code, log, secs, state, shot_reply = run_engine(
-        exe, args.timeout, args.sync, rpcPort, args.frames, shot_file, gbuf)
+        exe, args.timeout, args.sync, rpcPort, args.frames, shot_file, gbuf,
+        args.start_frame)
     shot_path = BUILD_RGL / expect_file
     # 判据段整体住进 verdicts()（债-130①），它自己不碰磁盘 ⟹ 图在不在、PNG 多大由这里读好传进
     # 去。🔴 **顺序是隐式契约，别把这两行挪进 verdicts 之后再算**：

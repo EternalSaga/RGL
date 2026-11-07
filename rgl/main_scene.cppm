@@ -35,6 +35,8 @@ import scene_context;
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
+import ddgi_passes;    // DDGI M1-B：DdgiTrace / DdgiBlendIrradiance / DdgiBlendDistance 三条节点体
+import ddgi_volume;    // DdgiVolumeDesc + ddgiCheckEnabled（蕴含关系判点）+ 尺寸/铺法常量
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
 import rtgi_bake;         // 同上：RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import gpu_cull;
@@ -527,35 +529,106 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		std::string{kRtgiUpsamplePassName});
 }
 
-/** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
-RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
-	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
-	RenderTargetCache& rtCache, AssetTable& assets,
-							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
-							  entt::registry& registry,
-							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
-							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot,
-							  bool rtgiHistoryFix, std::optional<uint32_t> rtaoTlasSlot) {
-	const bool deferredMode = graphResult.deferredMode;
-	const bool taaDecorated = graphResult.taaDecorated;
-	const bool velocityDecorated = graphResult.velocityDecorated;
-	const bool aoApplyDecorated = graphResult.aoApplyDecorated;
-	const bool ssrDecorated = graphResult.ssrDecorated;
-	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
-	// （`aaWantsTaa()`）。true ⟹ AO 已在 tonemap **之前**施加过，tonemap 跳过；false ⟹ 没有更早的
-	// 施加点（S3-C 起装饰失败即拒启动，false 只剩「aa 不要 taa」一种来源），AO 留在 tonemap 施加。
-	// 取错源 = AO 双施或零施。消费者 = scene data @723600.z → fillTaaData / tonemap.frag。
-	// 批 14.5 第三批：来源从「只有 taa」变成**两个**——`taaDecorated`（AO 乘在 taa.frag 里，
-	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
-	// 两者**互斥**：decorateAoApplyPass 的第一条跳过条件就是「taa 在图里」。
-	// 🔴 2026-11-06：原来还有第三个来源 `|| SceneEnv::aoInLighting`，随那枚键一起删。今天 AO
-	// **恒**在 light/transparent 施加（两条通道都是，只是施加点不同），tonemap 那一侧的判据
-	// 直接吃 `readAoMode()`（scene.slang），不再需要本标志替它记「light 有没有乘过」。
-	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
-	// C3：GPU culling 候选表（Phase 7b 批次 5）：candidate = 不透明 primitive。
-	// 守卫与迭代序和 render_list CPU 路径**完全一致**（同 view、同守卫）——GPU 输出
-	// 固定槽非紧凑，重放序与 CPU opaque 段序逐位一致（截图 BIT-IDENTICAL 前提）。
-	// 透明段不入候选（CPU 排序路径不受 GPU culling 影响）。
+/**
+ * DDGI（M1-B）三条 compute pass 的**节点体**：构造并登记进 compute 注册表。
+ *
+ * ## 为什么与 `assembleRtgiTrace` 是两个函数（而不是往那个函数里加三段）
+ *
+ * 那个函数的三条失败判据全部关于**屏幕空间**链（G-buffer 槽、depth 采样槽、烘焙 trace 槽），
+ * 本函数一条都不读——DDGI 三条 pass 一条 G-buffer 输入都没有（探针摆在哪由 `rtgi.grid` 决定）。
+ * 合在一起会让「装配 rtgi 时为什么要求 gbSlots」这类注释要同时解释两条链，而它们唯一的共同点
+ * 是都借烘焙那三枚槽。拆的判据 = 哪条链，与 `ddgi_passes.cppm` 头注释那条同源。
+ *
+ * ## 三条失败判据（全部硬失败，无静默回落）
+ *
+ *  1. `rtgiBake == nullptr` 而 `ddgiDecorated` 为真 —— 这条**可达**（M1-B 接线实测后改准）：
+ *     调用方按 `rtgi.enabled` 给指针，而 `ddgiDecorated` 只要求图里有那三条 pass，
+ *     两者之间没有蕴含 ⟹ `rtgi.enabled=false` + `gi_source="ddgi"` 走到这里就是 nullptr。
+ *     它不由本判据单独报错，而是由下面第 2 条（`ddgiCheckEnabled` 的 `rtgi.enabled` 那一条）
+ *     报出**点名配置键**的消息 —— 这才是"拒启动且说清缺什么"的形态。
+ *     ⚠ 本函数**不许**改回吃实时链那个指针：那个的门是 `rtgi.realtime`，
+ *     读错门 = `rtgi.realtime=false` 时把"烘焙在场"误报成"rtgi.enabled=false"（实测踩过）。
+ *  2. `ddgiCheckEnabled` 拒绝 —— `gi_source = "ddgi"` 而 `rtgi.enabled=false`，或烘焙没跑成。
+ *     这是任务书点名的**蕴含关系判点**（M1-A 那条「本刀不存在」的账在这里收）：回落 = 图看起来
+ *     正常而 GI 来源不明。实机验收 = `just smoke --set gi_source='"ddgi"' --set rtgi.enabled=false`
+ *     非零退出且日志点名。
+ *  3. 消费者三枚槽不在场（`ddgiSlots.allocated()` 为假）—— `wireDdgiConsume` 没跑或跑在本函数
+ *     之后。图集 storage 槽取不到 = 规格漂了（`checkSpec` 那条红线的成因）。
+ *
+ * @throw std::runtime_error 上面三条之一，或三个节点体构造自身抛（RT ensure / makeMappedCompute）
+ */
+void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	RGL::RtgiBake* rtgiBake, const DdgiConsumerSlots& ddgiSlots,
+	const DdgiVolumeDesc& volume, bool ddgiDecorated) {
+	// 门关：调用方传 ddgiDecorated = false。这里**不查图**——判「该不该装」的权力在调用方
+	// （它同时拿着 graphResult 与配置），本函数只负责「要装则必须装成」。逐字同上那个函数。
+	if (!ddgiDecorated)
+		return;
+	if (const auto check = ddgiCheckEnabled(/*giSourceIsDdgi=*/true, rtgiBake != nullptr,
+			rtgiBake != nullptr && rtgiBake->traceSlots().has_value()); !check.enabled)
+		throw std::runtime_error(std::string{"rtgi.gi_source = \"ddgi\" 装配被拒："} + check.refusal);
+	if (!ddgiSlots.allocated())
+		throw std::runtime_error(
+			"ddgi 消费者三枚堆槽不在场（binding 53/54/55）——wireDdgiConsume 必须早于管线条目烘焙，"
+			"而本函数用的必须是它与本函数共用的那一份；对不上 = 装配接线被改过");
+
+	// 五张图的槽：三张可写图（ray_data / irradiance / distance）走与执行器逐帧装配**同一个**
+	// ensure（规格唯一落点 = render_graph:rtslot，两处各写一份 = checkSpec 项数对账报漂移）；
+	// 两张历史走 sampled 档（写者是帧末 commit blit，不是 compute）。
+	const vk::Extent2D rayExtent{static_cast<uint32_t>(ddgiRayDataTexels(volume).x),
+		static_cast<uint32_t>(ddgiRayDataTexels(volume).y)};
+	const vk::Extent2D irrExtent{static_cast<uint32_t>(volume.irradianceAtlas.x),
+		static_cast<uint32_t>(volume.irradianceAtlas.y)};
+	const vk::Extent2D distExtent{static_cast<uint32_t>(volume.distanceAtlas.x),
+		static_cast<uint32_t>(volume.distanceAtlas.y)};
+	const uint32_t probeSlot = ddgiSlots.probeData;
+	const uint32_t raySampled = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiRayDataName,
+		kDdgiRayDataName, rayExtent, kDdgiRayDataFormat, /*enabled=*/true),
+		"ddgi_ray_data RT 创建失败").sampled;
+	const uint32_t rayStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiRayDataName,
+		kDdgiRayDataName, rayExtent, kDdgiRayDataFormat, /*enabled=*/true),
+		"ddgi_ray_data RT 创建失败").storage;
+	const uint32_t irrStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiIrradianceName,
+		kDdgiIrradianceFallbackName, irrExtent, kDdgiIrradianceFormat, /*enabled=*/true),
+		"ddgi_irradiance RT 创建失败").storage;
+	const uint32_t distStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiDistanceName,
+		kDdgiDistanceFallbackName, distExtent, kDdgiDistanceFormat, /*enabled=*/true),
+		"ddgi_distance RT 创建失败").storage;
+	const auto irrHist = orThrow(ensureDdgiHistorySlot(rtCache, kDdgiIrradianceHistName,
+		irrExtent, kDdgiIrradianceFormat), "ddgi_irradiance_hist RT 创建失败");
+	const auto distHist = orThrow(ensureDdgiHistorySlot(rtCache, kDdgiDistanceHistName,
+		distExtent, kDdgiDistanceFormat), "ddgi_distance_hist RT 创建失败");
+
+	// 顺序不敏感（注册表按 state 名查），按图里的先后写，读起来不用回头查图。少注册任何一条 =
+	// `Renderer` 构造期 throw 点名缺的那条 state（compute pass 档第一刀立的那条核对）。
+	computeRegistry.add(std::make_unique<DdgiTrace>(device, resources, *rtgiBake, rtCache,
+		sceneData, rayStorage, probeSlot, irrHist, distHist, volume, /*enabled=*/true),
+		std::string{kDdgiTracePassName});
+	computeRegistry.add(std::make_unique<DdgiBlendIrradiance>(device, resources, rtCache,
+		sceneData, raySampled, probeSlot, irrStorage, irrHist, volume, /*enabled=*/true),
+		std::string{kDdgiBlendIrradiancePassName});
+	computeRegistry.add(std::make_unique<DdgiBlendDistance>(device, resources, rtCache,
+		sceneData, raySampled, probeSlot, distStorage, distHist, volume, /*enabled=*/true),
+		std::string{kDdgiBlendDistancePassName});
+}
+
+/**
+ * C3：GPU culling 候选表（candidate = 不透明 primitive）。
+ *
+ * ## 为什么从 `assembleBackEnd` 拆出来（判据 = 职责，不是行数）
+ *
+ * 那一段是「**从 registry 抽数据**」：输入 = registry 的三个组件 + 资产表，输出 = 一张表，
+ * 没有装配时序、没有设备调用、失败形态是「抽错/漏抽」。`assembleBackEnd` 是「**按依赖序装配
+ * 对象**」：它的每一行都在维护一条时序契约（谁必须先构造、谁的槽号必须先存在），失败形态是
+ * 悬空指针与构造期 throw。两类行混在一个函数里，改装配序的人会误动数据判据，反之亦然。
+ * 拆完 `assembleBackEnd` 的代码行也从贴线（103 > 100，source_checks 点名过）回到有余量。
+ *
+ * 🔴 **守卫与迭代序与 render_list 的 CPU 路径完全一致**（同 view、同守卫）——GPU 输出固定槽
+ * 非紧凑，重放序与 CPU opaque 段序逐位一致（截图 BIT-IDENTICAL 的前提）。透明段不入候选
+ * （CPU 排序路径不受 GPU culling 影响）。这三条是**判据**，搬家时一条都不能变。
+ */
+std::vector<CullEntry> buildCullCandidates(const AssetTable& assets, entt::registry& registry) {
 	std::vector<CullEntry> cullEntries;
 	registry.view<MeshRef, MaterialRef, CullSphere>().each(
 		[&](const MeshRef& meshRef, const MaterialRef& matRef, const CullSphere& cull) {
@@ -577,6 +650,40 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 				.groupCount = asset.groupCount, .totalTriangles = asset.triangleCount, .vertexOffset = asset.vertexOffset,
 				.baseColor = mat.baseColor, .roughnessMetallic = roughnessMetallic(mat)});  // 字段序单源 = asset_table::roughnessMetallic
 		});
+	return cullEntries;
+}
+
+/** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
+RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
+	SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
+	RenderTargetCache& rtCache, AssetTable& assets,
+							  ShaderRegistry& pipelines, CompiledGraphResult&& graphResult,
+							  entt::registry& registry,
+							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
+							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot,
+							  bool rtgiHistoryFix, std::optional<uint32_t> rtaoTlasSlot,
+							  RGL::RtgiBake* ddgiBake,
+							  const DdgiConsumerSlots& ddgiSlots,
+							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated) {
+	const bool deferredMode = graphResult.deferredMode;
+	const bool taaDecorated = graphResult.taaDecorated;
+	const bool velocityDecorated = graphResult.velocityDecorated;
+	const bool aoApplyDecorated = graphResult.aoApplyDecorated;
+	const bool ssrDecorated = graphResult.ssrDecorated;
+	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
+	// （`aaWantsTaa()`）。true ⟹ AO 已在 tonemap **之前**施加过，tonemap 跳过；false ⟹ 没有更早的
+	// 施加点（S3-C 起装饰失败即拒启动，false 只剩「aa 不要 taa」一种来源），AO 留在 tonemap 施加。
+	// 取错源 = AO 双施或零施。消费者 = scene data @723600.z → fillTaaData / tonemap.frag。
+	// 批 14.5 第三批：来源从「只有 taa」变成**两个**——`taaDecorated`（AO 乘在 taa.frag 里，
+	// 批 13.6）或 `aoApplyDecorated`（AO 乘在专用 ao_apply pass 里，与"谁做时域"解耦）。
+	// 两者**互斥**：decorateAoApplyPass 的第一条跳过条件就是「taa 在图里」。
+	// 🔴 2026-11-06：原来还有第三个来源 `|| SceneEnv::aoInLighting`，随那枚键一起删。今天 AO
+	// **恒**在 light/transparent 施加（两条通道都是，只是施加点不同），tonemap 那一侧的判据
+	// 直接吃 `readAoMode()`（scene.slang），不再需要本标志替它记「light 有没有乘过」。
+	registry.ctx().get<SceneEnv>().aoAppliedPreTemporal = taaDecorated || aoApplyDecorated;
+	// C3：GPU culling 候选表（本体见 `buildCullCandidates`——拆出去的判据是职责：那一段是
+	// 「从 registry 抽数据」，本函数是「按依赖序装配对象」，两者失效形态不同轴）。
+	const std::vector<CullEntry> cullEntries = buildCullCandidates(assets, registry);
 	// 静态 shader DGC 路选路（spike，docs/archive/radv_static_dgc_spike.md）：IES 路缺席
 	// （非 graphicsIndirect）但全集含 MESH 且 diagnostics.dgcStatic 开 → per-entry 流
 	// 随 GpuCull 分配（fanout kernel 输出）。N = 此刻管线表条目数——sky/light 条目在
@@ -599,7 +706,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Renderer（其构造期校验 drawLight pass 有 light 条目）。图无 deferred 光照 pass 时全跳过
 	// （批 15.1 前半：领槽条件放宽到 ssr 也要槽，本体见 gBufferSlotsAndLightEntry）。
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot);
+		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, ddgiSlots);
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
 		velocityDecorated, taaDecorated);
@@ -687,6 +794,16 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 四枚截图锚逐位不变。
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiHistoryFix);
+	// DDGI（M1-B）三条 compute pass 的节点体。与上面那条同一条纪律：门关 = 整段不进 =
+	// 注册表里三条 ddgi 条目缺席，而图里也没有那三条 pass（装饰器同吃图事实）⟹ 执行器构造期
+	// 那条「图里有 compute pass 而表里无条目即 throw」的核对不会误红，出厂锚逐位不变。
+	// 🔴 这里传的是 **`ddgiBake` 而不是 `rtgiBake`**：上面那个指针同时兼任实时链的门
+	// （`assembleRtgiTrace` 把 nullptr 读成"门关早退"），它的门是 `rtgi.realtime`；而 DDGI 要的是
+	// **烘焙那枚 TLAS**，蕴含它的是 `rtgi.enabled`。两者混用会让 `rtgi.realtime=false` +
+	// `gi_source="ddgi"` 报成"rtgi.enabled=false"（实测：装配层拒启动，消息指错门）。
+	// 拆成两个入参 = 让每个消费者读自己那条蕴含（调用点 `main_impl` 按 `rtgiEnabled` 给）。
+	assembleDdgiPasses(*computeRegistryRaw, device, resources, rtCache, sceneData, ddgiBake,
+		ddgiSlots, ddgiVolume, ddgiDecorated);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),

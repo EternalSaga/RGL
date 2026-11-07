@@ -229,9 +229,15 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 //
 // `rtgi_history_fix` = 探针先验（§6 刀 6 后半）：一条 pass 一个条目，读 accum/accum2 + 探针场
 // 写 fixed/fixed2。登记理由同上。
-export inline constexpr std::array<std::string_view, 7> kComputePassStates{{
+//
+// ── DDGI 三条（docs/ddgi_plan.md §4，M1-B）──
+// `ddgi_trace` / `ddgi_blend_irradiance` / `ddgi_blend_distance`：世界空间探针网格的逐帧更新链。
+// 三条各自登记的理由与上面完全同一条（按名查、缺条目 = 执行器构造期 throw 点名 state）。
+// 两条帧末 `ddgi_commit_*` 是 **blit** 档，不进本表（blit 不查词表，逐字同 `rtgi_commit`）。
+export inline constexpr std::array<std::string_view, 10> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
-	"rtgi_atrous2", "rtgi_upsample"}};
+	"rtgi_atrous2", "rtgi_upsample", "ddgi_trace", "ddgi_blend_irradiance",
+	"ddgi_blend_distance"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

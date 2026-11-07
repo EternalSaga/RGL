@@ -234,7 +234,8 @@ export struct SkyTableData {
 export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
 
 /**
- * 实时 trace（`rtgi_trace` 计算 pass）需要的**烘焙已持有**的四枚描述符堆槽。
+ * 实时 trace（`rtgi_trace` 计算 pass）与 **DDGI trace**（`ddgi_trace`）需要的**烘焙已持有**的
+ * 描述符堆槽（M1-C 起从四枚扩到五枚 + 一枚计数，见 `instances` / `instanceCount` 的声明注释）。
  *
  * 🔴 这四枚槽的**归属是烘焙**：TLAS 是 `RtAssembly` 建的、烘焙领了它的 AS 描述符槽
  * （`eAccelerationStructureKHR`，挂号名 `rtgi.bake.tlas`）；颜色表与两张天空表是烘焙自己的
@@ -260,6 +261,19 @@ export struct RtgiTraceSlots {
 	uint32_t colors = 0;    ///< 颜色表（storage buffer，烘焙 slotSpecs[2]）
 	uint32_t skyBase = 0;   ///< 天空**基**面表（storage buffer，烘焙 slotSpecs[7]）
 	uint32_t skyCells = 0;  ///< 天空细面表（storage buffer，烘焙 slotSpecs[8]）
+	/**
+	 * 实例几何表（`RtgiProbeGridInstance`，storage buffer，烘焙 slotSpecs[11]）——M1-C 加。
+	 * 为什么 DDGI 的 trace 需要它而实时链 `rtgi_trace` 不需要：后者只要颜色（常数发射面），
+	 * 而 DDGI M1-C 要算**命中点的几何法向**（直接光的 `N·L` 与阴影射线的起点抬升都要它），
+	 * 顶点池的 BDA/步长只在这张表里。同 `colors` 一条理由：不另建第二份表。
+	 */
+	uint32_t instances = 0;
+	/**
+	 * 实例数（= `RtgiBakeInput::instanceCount`，也是上面两张表的颜色/实例长度）。
+	 * 为什么随槽号一起给：shader 侧解法向要**越界守卫**（`instanceIndex ≥ 本值` 就不读表），
+	 * 而"表有多长"这件事只有装配期知道——让消费方自己再数一遍 TLAS 实例数是第二个真相源。
+	 */
+	uint32_t instanceCount = 0;
 };
 
 /**

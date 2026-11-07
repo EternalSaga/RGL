@@ -662,7 +662,12 @@ JARGON_BASELINE_COMMENT = (
 # 的热重载回调里，要么在基线里写明"为什么只准装载期生效"。
 HOT_RELOAD_WIRING_FILE = "rgl/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
 HOT_RELOAD_WATCH_KEY = 'watch(sourceDir / "scene.lua"'  # 回调体的定位锚（截到下一个 watch）
-HOT_RELOAD_FRAME_FILE = "rgl/render_list_impl.cppm"  # 每帧填 scene data 的地方 = 射程来源
+# 每帧填 scene data 的地方 = 射程来源。**名单而不是单文件**（2026-11-07 拆区）：scene data 尾区
+# 填充七枚从 render_list:impl 搬进兄弟分区 render_list:scene_tail，只数 :impl 会让那七枚读的
+# SceneEnv 字段静默掉出射程（表现 = 基线反过来报「已不在每帧渲染输入里」，诱导人去
+# `--update-hot-reload-baseline` 收账 = 把护栏的覆盖面削掉）。正确反应是把搬去的文件补进这里。
+HOT_RELOAD_FRAME_FILES = ("rgl/render_list_impl.cppm",
+                          "rgl/render_list_scene_tail.cppm")
 HOT_RELOAD_CTX_FILE = "rgl/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
 HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
 HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"

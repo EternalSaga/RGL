@@ -55,6 +55,29 @@ export struct IzbSlots {
 };
 
 /**
+ * DDGI 消费者三枚堆槽（`ddgi_sample.slang` 的 binding 53/54/55，light 与 transparent 条目共用）。
+ *
+ * ## 为什么是一个结构而不是一路加三个形参
+ *
+ * `addModelEntry` / `addLightEntry` 已经各带 12 个 `uint32_t` 槽号形参，再加三个既读不动也
+ * 传不错一次才怪（三个裸 `uint32_t` 相邻同型 = 传错顺序编译过、运行期采错图，正是本项目登记的
+ * 无声形态）。三枚槽是**同一族配置**（DDGI 采样面）的三种资源，打包成一个类型 ⟹ 只能整体传、
+ * 整体非空。
+ *
+ * ## 三枚的来源不同（都在本条目烘焙**之前**存在，mapping 烘后不能换槽）
+ *  · `irradiance` / `distance` = `RenderTargetCache` 的采样槽（图属附件，门关 = 1×1 占位图）；
+ *  · `probeData` = `Resources::ensureDdgiProbeSlot`（模块持有的零内容 buffer）。
+ */
+export struct DdgiConsumerSlots {
+	uint32_t irradiance = 0xFFFFFFFFu;  ///< binding 53：辐照度图集（RGBA16F，SAMPLED_IMAGE）
+	uint32_t distance = 0xFFFFFFFFu;    ///< binding 54：距离图集（RG16F，SAMPLED_IMAGE）
+	uint32_t probeData = 0xFFFFFFFFu;   ///< binding 55：探针数据（StructuredBuffer<float4>）
+
+	/** 三槽是否均已发放（门关档也发放，只是指向占位资源）。 */
+	[[nodiscard]] bool allocated() const { return irradiance != 0xFFFFFFFFu; }
+};
+
+/**
  * GPU 资源内核（main 启动流初始化层构造顺序第 4 站：AppContext→DeviceContext→Swapchain→
  * Resources→ShaderRegistry→Renderer，见 main_impl.cppm）：持有 VmaAllocatorRAII + 深度图/
  * view + 两个 descriptor heap（resource / sampler，VK_EXT_descriptor_heap）。
@@ -373,6 +396,25 @@ export class Resources {
 	[[nodiscard]] std::expected<void, Error> installRtgiSurfaceBuffers(
 		std::span<const RtgiSurfaceProbeRecord> records,
 		std::span<const RtgiSurfaceCellEntry> cells, const RtgiSurfaceGridMeta& meta);
+
+	/**
+	 * DDGI 的**探针数据** storage buffer 槽（`StructuredBuffer<float4>`，binding 55；
+	 * 三条 compute pass 与消费者共用**同一枚**槽）。
+	 *
+	 * ## 内容口径（M1-B）
+	 * `xyz` = relocation 偏移 / spacing（本段恒 0）、`w` = 探针状态（0 = ACTIVE）。
+	 * 全零 = 「不搬、全激活」，所以本函数只做**分配 + 清零**，没有第二条写入路径；
+	 * M3 接 relocation/classification 时加的是**生产者**（一条 compute pass 或一次 CPU 上传），
+	 * 本函数与所有消费者的读法都不动 —— 这就是任务书说的「采样面要按偏移存在的形态写」。
+	 *
+	 * ## 🔴 一次性契约（照 installRtgiSurfaceBuffers 同一条）
+	 * 二次调用字节数不同 = **拒**而不是重建：槽号一经烘进管线条目就终身稳定，换 buffer
+	 * 而槽不换 = 描述符指向已毁的 VA（悬空不报错，只在被读时炸出无意义探针）。
+	 * 定义在分区 `vk_resources:ddgi`（缝 → 该文件头）。
+	 * @param bytes = `probeCount × 16`（调用方由 `DdgiVolumeDesc` 算，本类不认识体积）
+	 * @return 槽号；Error = 槽段耗尽 / 分配失败 / 二次调用字节数不符
+	 */
+	[[nodiscard]] std::expected<uint32_t, Error> ensureDdgiProbeSlot(vk::DeviceSize bytes);
 
 	/**
 	 * 🔴 **debug-only**（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理（RGBA32F，**渲染** extent）
@@ -735,6 +777,16 @@ export class Resources {
 	VmaBuffer rtgiSurfaceCounter;
 	/** 是否已装表（一次性契约 + 退出汇总行「装过才打」判据）。 */
 	bool rtgiSurfaceInstalled = false;
+	// ── DDGI 探针数据 buffer（M1-B，binding 55；定义在分区 vk_resources:ddgi）──
+	/** 「槽未领取」哨兵（同 kNoRtgiSurfaceSlot 惯例）。 */
+	static constexpr uint32_t kNoDdgiProbeSlot = 0xFFFFFFFFu;
+	/** 探针数据槽号（未领取 = 哨兵）。 */
+	uint32_t ddgiProbeSlot = kNoDdgiProbeSlot;
+	/** 探针数据 buffer（`probeCount × 16B` 的零内容；🔴 随 Resources 生命周期——
+	 *  light/transparent 与三条 compute 的描述符都引用它，AGENTS 生命周期红线）。 */
+	std::optional<VmaBuffer> ddgiProbeBuffer;
+	/** 已分配字节数（二次 ensure 字节数不同 = 拒，见 ensureDdgiProbeSlot 的一次性契约）。 */
+	vk::DeviceSize ddgiProbeBytes = 0;
 	/** direct-GT 采样槽"未领取"哨兵（debug-only 门 rtgi.direct_gt，同 kNoRtgiGridSlot 惯例）。 */
 	static constexpr uint32_t kNoDirectGtSlot = 0xFFFFFFFFu;
 	/** direct-GT 屏幕纹理的采样槽（light.frag binding 47；ensureDirectGtSlot 发号，终身稳定）。 */

@@ -108,8 +108,11 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 
 	if (auto* logger = RLLogger::getInstance())
+		// ⚠ 行里的射线数是**抄来的**（唯一真相源 = rtgi_trace.comp.slang 的 kRaysPerPixel，
+		// C++ 侧没有消费它的通道：push 的 8 个槽全占满）。改那个常量必须同步这句，否则日志
+		// 会在一行字上撒谎——而"读日志判断这版跑的是几 spp"正是排查噪声时的第一步。
 		logger->info("rtgi: realtime trace half-res {}x{} / workgroup 8x8 / output slot {}"
-			"（1 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse_full；"
+			"（8 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse_full；"
 			"门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, outSlot);
 }

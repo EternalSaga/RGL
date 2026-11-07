@@ -1003,6 +1003,20 @@ export struct RtgiGridTuning {
 	/// 与「图里有没有生产者」结构上同真同假（同 `taaDecorated` / `fsrUsable` 那条既有纪律）。
 	/// 生产者 = main:impl（在 `graphResult` 可用之后、渲染循环之前一次性写）。
 	bool realtimeConsume = false;
+	// ── DDGI 采样（M1-B，选路键 rtgi.gi_source，默认 sh9 = 逐位不变）──
+	/// 🔴 DDGI 体积可消费（= **图事实** `CompiledGraphResult::ddgiDecorated`：三条 `ddgi_*`
+	/// compute pass 真的落图了）。每帧经 `fillRtgiParams` 写 scene data `ddgiParams.x`，
+	/// 读取面唯一 = `ddgi_sample.slang::ddgiVolumeReady`。
+	///
+	/// 为什么是**图事实**而不是配置意图 `rtgi.giSource`：与上面 `realtimeConsume` 逐字同一条理由
+	/// ——门开而装饰没落图 = shader 去采两张没人写的图集（门关 fallback 的 1×1 图），GI 无声变黑。
+	/// 生产者 = main:impl。
+	bool ddgiConsume = false;
+	/// 两张图集的 tile 铺法（辐照度边长/interior、距离边长/interior）。出处 = `ddgi_volume.cppm`
+	/// 的四个 constexpr；装配层从 `DdgiVolumeDesc` 一次性灌进来，每帧只搬值。
+	glm::vec4 ddgiTexels{0.0f};
+	/// 采样偏移（沿法向、沿相机→表面）与距离 slab（本段未用，恒 0）。同上，出处是命名常量。
+	glm::vec3 ddgiBiases{0.0f};
 };
 
 }  // namespace RGL

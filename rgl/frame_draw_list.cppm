@@ -255,7 +255,7 @@ export struct SceneFrameData {
 /// 半区号 = `groupID.x & 1`，每槽 ≤ 85 三角，3×85 = 255 ≤ maxMeshOutputVertices）），
 	///   写它不改任何像素（门关逐位不变的构造性保证 = 方案 B 追加尾区，见 scene_data 该区注释）。
 	std::span<const ObjectClusterRange> clusterRanges;
-	// ── RTGI 探针网格参数，scene data 尾区 @790016（80B = 5×vec4）──
+	// ── RTGI 探针网格参数，scene data 尾区 @790016（128B = 8×vec4）──
 	/// · rtgiGrid —— (enabled, resX, resY, resZ)：x = 1 ⟹ light.frag 采样网格并加 GI；
 	///   0 = 门关 / 设备不支持线性过滤 32F ⟹ shader 早退（9 枚纹理读都不读）。
 	///   生产者 = fillRtgiParams（render_list_impl，可测接缝；值来自 ctx `RtgiGridTuning`）。
@@ -284,7 +284,50 @@ export struct SceneFrameData {
 	///   yzw 把 P（渲染原点相对）平移进探针表所在的 **RT 原点空间**（double 域做差后收窄）。
 	///   默认 0 = 出厂逐位不变（门关写 0 的口径 → fillRtgiParams 注释）。
 	glm::vec4 rtgiSurfaceParams{0.0f};
+	/// · ddgiParams —— (x = GI 来源门, y = 法向偏移, z = 表面偏移, w = 距离 slab 未用)（DDGI M1-B）。
+	///   x=1 ⟹ `rtgiIrradiance` 改走 `ddgi_sample.slang`（binding 53..56）。与 aoParams.x 相反，
+	///   这里 **0 就是出厂档**（sh9），零值即正确回落。数值出处 = `ddgi_volume.cppm` 的命名常量。
+	///   生产者 = fillRtgiParams（值来自 ctx `RtgiGridTuning::giSource`）。默认 0 = 逐位不变。
+	glm::vec4 ddgiParams{0.0f};
+	/// · ddgiTexels —— (辐照度 tile 边长, 辐照度 interior, 距离 tile 边长, 距离 interior)。
+	///   出处 = `ddgi_volume.cppm` 的四个 constexpr；送进来而不是让 shader 用 `GetDimensions`
+	///   反推 = 不在 shader 里再实现一遍铺法公式（AGENTS 哲学第 1 条）。门关也写真实值
+	///   （门位 0 ⟹ 一次都不读，写 0 反而会让「门关时 shader 读到什么」变成不可推导的态）。
+	glm::vec4 ddgiTexels{0.0f};
+	/// · ddgiShift —— xyz = **渲染原点 − RT 原点**（探针与 TLAS 住 RT 原点空间，P 住渲染相对空间）。
+	///   与 rtgiSurfaceParams.yzw 是同一个差、**不同载体**（那三个的门是 surfaceConsume，
+	///   门关写 0 是它有单测钉的既有契约）。double 域做差后收窄。生产者 = fillRtgiParams。
+	glm::vec4 ddgiShift{0.0f};
 };
+
+/**
+ * 把 `SceneFrameData` 的 RTGI 参数区（上面八条 vec4）**整块**序列化进 scene data staging 的尾区。
+ *
+ * 🔴 **为什么是一条 memcpy 而不是「逐字段拼一个 `RtgiParamsBlock` 再拷」**（这就是 M1-B 现场
+ * 踩的那颗雷）：拼块用的是聚合初始化，**没列出来的字段被静默零初始化**——M1-B 给契约加了
+ * `ddgiParams`/`ddgiTexels`/`ddgiShift` 三条，`fillRtgiParams` 也照写了，而 vkrenderer 的拼块列表
+ * 停在旧的五条 ⟹ shader 永远读到 `ddgiParams.x = 0`，DDGI 分支一次都不进，**画面与 sh9 臂逐位相同**
+ * 而 errors=0、VVL 0、反射 0 问题（`gi_source="ddgi"` 静默失效 = 申报与生效分家，正是 AGENTS
+ * 项目哲学第 1 条点名的形态）。逐字段列表的失效方式是**少写一条而全绿**，编译器不出声、
+ * 反射对账不出声（它只对布局，不对"每个字段都有人写"）。整块拷贝把这一类从根上删掉：
+ * **新增字段自动跟着走**，漏了就是下面那条 static_assert 红（编译期）。
+ *
+ * 前提 = 「`SceneFrameData` 这八条**连续**、顺序 = 契约字段序、总宽 == 契约宽」，由下面两条
+ * 编译期断言钉住（不是靠注释）。字段**序**对不对（CPU 声明序 vs shader 字段序）memcpy 管不了，
+ * 由 `tests/test_rtgi_params` 的「八条各填不同哨兵 ⟹ 逐 16B 落点」用例钉（那条同时抓换序）。
+ *
+ * 与 `scene_data::writeClusterRangeRegion` 同一条先例：写侧做成**无设备**的自由函数，
+ * 判据就能留在 `just test` 的毫秒级层（`Renderer::writeSceneStaging` 要 VkDevice，测不到）。
+ * @param staging 整块 scene data staging（长度须 ≥ `kSceneDataRtgiOffset + kSceneDataRtgiBytes`）
+ */
+export inline void writeRtgiRegion(std::span<std::byte> staging, const SceneFrameData& scene) {
+	static_assert(offsetof(SceneFrameData, ddgiShift) - offsetof(SceneFrameData, rtgiGrid)
+			== kSceneDataRtgiBytes - sizeof(glm::vec4),
+		"SceneFrameData 的 RTGI 八条 vec4 不再连续/总宽不等于契约宽（新增字段没接上整块拷贝）");
+	static_assert(offsetof(SceneFrameData, rtgiGrid) % alignof(RtgiParamsBlock) == 0,
+		"rtgiGrid 未对齐到契约对齐（整块 memcpy 的源必须本身就是那个布局）");
+	std::memcpy(staging.data() + kSceneDataRtgiOffset, &scene.rtgiGrid, kSceneDataRtgiBytes);
+}
 
 /**
  * 每帧 GPU culling 输入（Phase 7b 批次 5；render system 产出 → drawFrame 经 push

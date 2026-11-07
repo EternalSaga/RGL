@@ -17,16 +17,19 @@ namespace RGL {
 /**
  * 格式词表（小写下划线 → vk::Format，接口注释是语义权威）：表驱动，扩展 = 加一行。
  * "inherit" 不在表内——语义 = 随 swapchain 格式，由 resolveRgFormat 单独短路。
- * @return 14 项词表（引用，静态存储）
+ * @return 15 项词表（引用，静态存储）
  */
-const std::array<std::pair<std::string_view, vk::Format>, 14>& rgFormatTable() {
-	static const std::array<std::pair<std::string_view, vk::Format>, 14> table = {
+const std::array<std::pair<std::string_view, vk::Format>, 15>& rgFormatTable() {
+	static const std::array<std::pair<std::string_view, vk::Format>, 15> table = {
 		std::pair{"rgba8_srgb", vk::Format::eR8G8B8A8Srgb},
 		std::pair{"rgba8_unorm", vk::Format::eR8G8B8A8Unorm},
 		std::pair{"b8g8r8a8_srgb", vk::Format::eB8G8R8A8Srgb},
 		std::pair{"rgb8_srgb", vk::Format::eR8G8B8Srgb},
 		std::pair{"rg16_snorm", vk::Format::eR16G16Snorm},
 		std::pair{"rg16_unorm", vk::Format::eR16G16Unorm},
+		// DDGI 距离图集（`kDdgiDistanceFormat`）：R = mean、G = mean²，两个矩都是**世界距离量级**
+		// （米，本场景 <100），fp16 的 11 位尾数给 ~0.01m 分辨率，够用且比 RG32F 省一半。
+		std::pair{"rg16_sfloat", vk::Format::eR16G16Sfloat},
 		std::pair{"rgba16_sfloat", vk::Format::eR16G16B16A16Sfloat},
 		std::pair{"rgb16_sfloat", vk::Format::eR16G16B16Sfloat},
 		std::pair{"r32g32b32_sfloat", vk::Format::eR32G32B32Sfloat},

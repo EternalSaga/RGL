@@ -30,7 +30,8 @@ import main;  // clang 不给 partition impl unit 隐式 import 主接口——�
 import rlstd;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）
-import runtime_config;  // RuntimeConfig（四个图形态开关的唯一来源）
+import runtime_config;  // RuntimeConfig（四个图形态开关的唯一来源 + rtgi.gi_source 选路）
+import ddgi_volume;     // DdgiVolumeDesc / decorateDdgiPasses 的 extent 来源（DDGI M1-B）
 import scene_data;      // kActiveShadowCascades（阴影装饰日志的级联数读数）
 import diagnostics;     // diagnostics().picking（object_id / highlight 装饰门）
 import rllogger;
@@ -193,6 +194,39 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, bool rtgiRealtime) {
 }
 
 /**
+ * DDGI（M1-B，选路键 `rtgi.gi_source`）的图装饰包装：与 `decorateRtgiTraceOrThrow` 同构。
+ *
+ * 关（出厂默认 `"sh9"`）= 不调 `decorateDdgiPasses` = 图里根本没有那三条 pass（**结构性**逐位
+ * 不变，出厂锚的前提，不是"有但旁路"）。
+ * 🔴 开而装饰器返回 false = **拒启动**（`decorationRefused`），与 ssr / taa / velocity / ao_apply /
+ * rtgi_trace / rtao 同纪律（债-129 S3-C）：装饰器返回 false 的图 `compileRenderGraph` **照样编得过**
+ * （pass 没落图不是布局错误），warn + 继续跑 = 配了 DDGI 而静默拿到出厂图，而 DDGI 臂的全部判据
+ * 都建立在「这一臂的 GI 来自探针网格」上。
+ *
+ * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，判点在装配层
+ * （`assembleDdgiPasses` 的 `ddgiCheckEnabled`，那里才看得见烘焙有没有产出 TLAS）。分工逐字照
+ * `decorateRtgiTraceOrThrow`：装饰器只管图形态（跑在 compile 之前，此刻连设备资源都还没领）。
+ *
+ * @return 是否真正装饰落图（false 只可能是「没选 ddgi 档」）
+ */
+bool decorateDdgiOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
+	if (runtime.giSource != GiSource::ddgi)
+		return false;
+	// 体积描述由 `rtgi.grid` 现造（装饰器需要五张图的 extent）。非法参数在这里就抛
+	// `std::invalid_argument` 并点名是哪一项——启动期硬失败，不留到装配层。
+	const DdgiVolumeDesc volume = ddgiVolumeFromRuntime(runtime);
+	if (decorateDdgiPasses(desc, volume))
+		return true;
+	throw decorationRefused("rtgi.gi_source = \"ddgi\"", "decorateDdgiPasses 两条判据之一未过："
+		"① 图里没有 kind=drawLight 且 state=\"light\" 的 pass（三条 ddgi pass 插在它之前——"
+		"图集的消费者是 light / transparent，自定义图没写 deferred 光照 pass 就无处可插）"
+		"② G-buffer 契约表 kGBufferAttachments 通道不齐 = 这张图不是 deferred 图"
+		"（DDGI 与 SSR / 实时 GI 同一条 deferred-only 边界）",
+		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），"
+		"或 rtgi.gi_source = \"sh9\"");
+}
+
+/**
  * `ao.mode = "rtao"`（ray-traced AO 通道）的图装饰包装：把**既有的** `ao` pass 换成 rtao 通道
  * ——重命名 pass/state 成 `"rtao"`（= 执行器据此查到 `rtao` 管线条目）+ 追加一条
  * `gbuffer_normal` 的 sampleRead 输入。
@@ -308,6 +342,14 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// 放在 rtgi_trace 之后纯属"按门从上往下读"的位置，不是次序契约。
 	// 默认 "ssao" = 不调用 = 图逐位不变（四枚截图锚的前提；选路键 = ao.mode）。
 	const bool rtaoDecorated = decorateRtaoOrThrow(desc, runtime.aoMode);
+	// DDGI（M1-B，选路键 `rtgi.gi_source`）：三条 compute pass + 五张附件 + 两条帧末提交。
+	// 关（出厂默认 `"sh9"`）= 不调装饰器 = 图里根本没有这些 pass（**结构性**逐位不变，
+	// 出厂锚 a7f66306a94ffb6e 的前提，不是"有但旁路"）。
+	// ⚠ 与上面 `decorateRtgiTraceOrThrow` 同一条分工：本包装**不**判「`rtgi.enabled` 没开」——
+	// 那是蕴含关系，判点在装配层（`assembleDdgiPasses` 拿 `ddgiCheckEnabled` 拒启动）。
+	// 位置排在 rtgi_trace 之后纯属「按门从上往下读」，不是次序契约：两条链都锚 light 之前、
+	// 各自**现搜**下标（不缓存），互不改对方的搜索结果里 `state=="light"` 的命中位置。
+	const bool ddgiDecorated = decorateDdgiOrThrow(desc, runtime);
 	// 批 15.1 前半：SSR 装饰插在 shadow **之后**、velocity / taa / ao_apply **之前**。理由：
 	//  ① SSR 读 scene_hdr（light pass 的产物），必须在其后——light 在图本体里，任何装饰都
 	//     在它之后跑，shadow 之后自然满足；
@@ -342,7 +384,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const bool deferredMode = graphHasDeferredLight(compiledGraph->passes);
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,
-		rtgiTraceDecorated, rtaoDecorated,
+		rtgiTraceDecorated, rtaoDecorated, ddgiDecorated,
 		std::move(result.highlightPlan)};
 }
 }  // namespace RGL

@@ -326,19 +326,36 @@ pre-push:
 # `eStorageBuffer`（VVL 11462、`errors=1`），而当时四步全绿。两个场景：bistro 出厂
 # （实时烘焙）+ proc_scene（烘焙 + 天空表 + GT 全链路）。要真设备（缺 = FAIL 不 SKIP，
 # 与 test-gpu 同口径）。
-# 2026-11-02 追加：门开态**逐位锚**（`shot --set rtgi.enabled=true`，交付机位）。冒烟的
-# 三条 grep 只证明「烘焙跑了 / 拒绝次数对」，证明不了「画出来的像素是那一版」——门开路径
-# 此前没有任何逐位落点。锚的换代口径与三枚门关锚相同：有意改画质就连它一起重立并同步
-# 还债总账的红线块。
+# 2026-11-02 追加：门开态**逐位锚**（交付机位）。冒烟的三条 grep 只证明「烘焙跑了 / 拒绝次数对」，
+# 证明不了「画出来的像素是那一版」——门开路径此前没有任何逐位落点。锚的换代口径与三枚门关锚相同：
+# 有意改画质就连它一起重立并同步还债总账的红线块。
+# 🔴 2026-11-06 实时 RTGI + RTAO 转正，本步换形（三处，逐条都是实测逼出来的，不是口径偏好）：
+# ① 冒烟不再 `--set rtgi.enabled=true`：出厂已是门开态，裸跑 `just smoke` 测的就是交付配置本身，
+#    而**任何 `--set` 都会让曝光带从「自动判定」降级成「只报不判」**（带按出厂交付档标定，
+#    tools/smoke.py 的 BAND 段）——带着 --set 跑，「图曝掉了」这一条就没在判。门是否真开着，
+#    由下面那条 `Device rtgi gate: … -> enabled=true` 的 grep 守着，不靠 --set 表决心。
+# ② 逐位锚改走 `--start-frame 64`（精确帧号）。实时链带时域历史，样本随绝对帧号变，而 `--frames`
+#    的口径是「轮询到 frame ≥ N 的下一次收单」= 墙钟决定帧号 ⟹ 出厂图**连跑 6 次出 4 种哈希**。
+#    钉住帧号后逐位可复现（当代锚 `a7f66306a94ffb6e…` 两次独立进程逐位相同，2026-11-06 噪声修复后；
+#    4 ray 中间档另有读数。转正那一代 `40fc6a8d96c18496…` 曾五次独立进程相同，含 just shot 通路两次）
+#    ⟹ 时域档不需要放弃逐位红线，放弃的是「用 /shot 采时域档」这件事。
+#    口径缺口已就地补掉：`tools/smoke.py` 的模块 docstring 与 `--frames` help 早就写着「时域档走
+#    /shotburst start_frame」，但没有任何调用点传这个字段（regress.py 的 burst 也不传）= 指向
+#    不存在的口径。现由 `smoke.py --start-frame` 实现。
+# ③ 新增两条 grep 把「实时链在图里」与「AO 走的是 rtao 那条通道」变成机器判据：转正后这两件事
+#    从可选门变成了交付路径，此前没有任何东西守它们（缺了只会让画面变样，不会让任何门变红）。
 rtgi-gate-on:
     @if pgrep -cx rgl >/dev/null; then echo "🔴 有残留 rgl 进程（先 pkill）"; exit 1; fi
-    @just smoke --set rtgi.enabled=true
-    @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI"; exit 1; }
+    @just smoke
+    @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI（出厂 rtgi.enabled 被翻了？）"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
+    @grep -q "rtgi: realtime trace" build/rgl/smoke_run.log || { echo "🔴 出厂实时链没进图（rtgi.realtime 被翻回 false？画面会静默变回静态探针档）"; exit 1; }
+    @grep -q "rtgi: realtime temporal" build/rgl/smoke_run.log || { echo "🔴 实时链缺 temporal pass（时域累积没跑 ⟹ 交付图是 1spp 裸噪声）"; exit 1; }
+    @grep -q "pipeline entry: rtao" build/rgl/smoke_run.log || { echo "🔴 出厂 AO 通道不是 rtao（ao.mode 被翻回 ssao？那档在出厂 GI 下按设计无贡献 = AO 静默消失）"; exit 1; }
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
-    @just shot --name rtgi_gate_on --set rtgi.enabled=true >/dev/null
-    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "26e413d56b668d34" || { echo "🔴 门开逐位锚变了（期望 26e413d56b668d34…）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙"; exit 1; }
+    @just shot --name rtgi_gate_on --start-frame 64 >/dev/null
+    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "a7f66306a94ffb6e" || { echo "🔴 门开逐位锚变了（期望 a7f66306a94ffb6e…，= 出厂实时 RTGI + RTAO（8 ray/pixel + α 地板 0.03）在第 64 帧的落点）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙/实时链；⚠ 别改回不带 --start-frame 的采法——那样帧号随墙钟漂，这一行永远钉不住"; exit 1; }
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
