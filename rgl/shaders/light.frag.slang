@@ -29,6 +29,10 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 //   **11=emissive(RGBA16_SFLOAT)**（Phase 8 剩余批次 B：G-buffer 第 5 通道——排在尾部是因
 //   4-10 已被旧布局占用，勿按 kGBufferAttachments 序推断 binding）。4-11 经
 //   PipelineBindings.extra 映射到 G-buffer RT / env 堆槽。
+//   **17=contact_shadow(R8 可见度) / 18=sampler（共享 LINEAR，与 8 同一枚堆槽）**
+//   （债-178 接触阴影，2026-11-07；门关 = 1×1 白纹理 ⟹ 恒 1.0 逐位旁路。12/13/14/15/16 已被
+//   阴影图 / IZB / EVSSM 占用，17/18 是 light 条目侧下一段空号——meshlet 那两个 frag 的
+//   17-20 是**簇 buffer**，不同条目不同用途，descriptor heap 按条目映射，不冲突。）
 // 注：不 import env.slang（其 envMap/envSampler 声明在 4/5，与本 pass G-buffer 冲突）——
 //   env 绑定本地声明在 9/10，env 参数走 scene.slang 的 readEnvIntensity / readEnvMipRange。
 
@@ -51,6 +55,22 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 // 路径一次都不读——纹理内容可以是全 0，像素逐位不变。恒声明 = 恒绑定（VVL 静态活性，
 // 槽由 addLightEntry 烘进 descriptor set）。
 [[vk::binding(47, 0)]] Texture2D<float4> directGtTex;
+// 债-178 **接触阴影**可见度（binding 17，R8，1 = 亮）+ 共享 sampler（binding 18）。
+// 生产者 = 同帧**本 pass 之前**那条独立的 `contact_shadow` 全屏 pass（沿太阳方向的一条短
+// 遮挡查询，两档实现 = `contact_shadow_ss.frag.slang` 屏幕空间深度步进 /
+// `contact_shadow_rt.frag.slang` TLAS 短射线，选哪档 = configs/shadow.lua 顶层 `contact_shadow`）。
+// 乘的位置在下面 `shadowFactor` 那两分支，
+// 也就是**只乘直接光**——这是 `docs/rtgi_plan.md` §4.3「按光照项分工」表里
+// 「直接光 | 阴影贴图（接触阴影缺）| 该补接触」那一格；两条 AO 通道碰不到这一项
+//（它们乘 IBL 漫反射 / GI 间接漫反射），所以 AO 补不了这条亮缝 = 债-178 的立项理由。
+// 🔴 **门关 = 白纹理 1×1**（`AssetTable::getTexture(0).heapSlot`，纹理段首槽契约在 `texture_pool`）
+// ⟹ `SampleLevel` 恒 1.0 ⟹ `shadowFactor × 1.0` 是 **IEEE 精确**旁路 ⟹ 出厂锚逐位不变。
+// 恒声明 = 恒绑定（VVL 静态活性看 SPV 声明不看门位，同 46/47 那条纪律）。
+// ⚠ **已知边界**（不藏）：阴影因子（含本接触项）今天乘在 `shadeLights` 的**所有**直接光上，
+// 这是既有 `shadowFactor` 的近似而非本刀引入的新近似——出厂场景只有一盏太阳，多灯时它会把
+// 太阳的遮挡也乘到点光上。改这一格要连 `pbr.slang` 的累加次序一起裁决，不在本刀。
+[[vk::binding(17, 0)]] Texture2D<float> contactShadowTex;
+[[vk::binding(18, 0)]] SamplerState contactShadowSampler;
 // 批 11.3-1e：IZB 消费 = **变体编译**——以下整块只存在于 -DIZB_CONSUME 变体 SPV
 // （rgl_shader_defined，registry 按 izb_shadow 门选 spec）。无 -D 原版 = 1e 之前
 // token 流 = 门关逐位红线构造性保证（运行时 flag 分支挡不住 slang 对源码差异的
@@ -233,10 +253,17 @@ float4 main(LightInput input) : SV_Target0
     // forward 已随刀②.2 删除）——11.0c 的教训：两路只要有一路没接就是“只有一路有”的破口。
     // 只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘）。
     // 批 11.3-1e：× IZB 近场硬阴影（cascade-0 mask；门/flag 关 = ×1.0 逐位旁路）。
+    // 债-178：× 接触阴影（独立 contact_shadow pass 的 R8 可见度；门关 = 白纹理恒 1.0 = 逐位旁路）。
+    // 🔴 乘在**阴影因子**上而不是新起一项 = 它天然只作用于直接光（本变量唯一的消费者是
+    // `shadeLights` 的 shadowFactor 形参），不需要动 `shadeLights` / `pbr.slang` 的累加次序。
+    // 采样用 `gbufferSampler` 同源的共享 LINEAR sampler（binding 18 与 binding 8 是**同一枚**
+    // sampler 的堆槽，见 addLightEntry）；接触阴影图与成片 1:1 同网格，`SampleLevel(…, 0.0)`
+    // 显式 mip0 = 逐像素中心取值，不引入邻域混合（那会把桩底那条窄带糊开）。
+    const float contactVis = contactShadowTex.SampleLevel(contactShadowSampler, uv, 0.0).r;
 #ifdef IZB_CONSUME
-    const float shadowFactor = izbShadowFactor(P, N, uv);
+    const float shadowFactor = izbShadowFactor(P, N, uv) * contactVis;
 #else
-    const float shadowFactor = sampleShadow1Tap(P, N);
+    const float shadowFactor = sampleShadow1Tap(P, N) * contactVis;
 #endif
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序

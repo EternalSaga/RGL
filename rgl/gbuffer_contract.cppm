@@ -82,6 +82,16 @@ export inline constexpr std::string_view kGBufferMetalRoughName = "gbuffer_metal
  */
 export inline constexpr std::string_view kGBufferNormalName = "gbuffer_normal";
 
+/**
+ * G-buffer **position** 通道名（债-178 接触阴影，2026-11-07 重新挂号）。判据 =
+ * `decorateContactShadowPass` 的输入引用它（接触阴影的射线原点就来自这一通道）。
+ * 本常量曾因「图里有没有 position」那条判据升级为「契约表全体在不在」而删除（见
+ * `kGBufferEmissiveName` 那条的历史注记），今天**换了另一个判据**重新需要它：装饰器要按名字
+ * 引用这条输入边，而名字抄字面量 = 与契约表两份真相。同款先例与 static_assert 绑定逐字照上面
+ * 三条（改名 = 编译不过，而不是留下恒 false 的死判据）。
+ */
+export inline constexpr std::string_view kGBufferPositionName = "gbuffer_position";
+
 namespace detail {
 /** 名字是否在 kGBufferAttachments 表内（constexpr 版 any_of，本模块零算法头依赖）。 */
 consteval bool inGBufferTable(std::string_view name) {
@@ -98,5 +108,7 @@ static_assert(detail::inGBufferTable(kGBufferMetalRoughName),
 	"kGBufferMetalRoughName 必须是 kGBufferAttachments 里的通道名（同上）");
 static_assert(detail::inGBufferTable(kGBufferNormalName),
 	"kGBufferNormalName 必须是 kGBufferAttachments 里的通道名（同上）");
+static_assert(detail::inGBufferTable(kGBufferPositionName),
+	"kGBufferPositionName 必须是 kGBufferAttachments 里的通道名（同上）");
 
 }  // namespace RGL

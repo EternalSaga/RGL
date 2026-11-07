@@ -146,6 +146,26 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         "的漏引号护栏会当场拒）",
         [("diagnostics.lua", "no_vvl", "true"), ("runtime.lua", "ao.mode", '"rtao"')],
     ),
+    "contact-ss": (
+        "shadow.contact_shadow=\"ss\"（债-178 接触阴影的**屏幕空间档**：又一条全屏 drawLight pass，"
+        "写自己的 R8 附件，施加点 = light 的直接光阴影因子）× no-vvl：**读本臂 pass 行 "
+        "`contact_shadow` 的 gpu= 列** = 这条 pass 自身的 GPU 时间（与 rtao-on 同一口径，不是拿 "
+        "frame p50 之差做代理）。CPU 录制侧 +1 draw（drawLight 恒 1 draw 的那条纪律下它是纯追加）。"
+        "本档不蕴含 rtgi.enabled（遮挡来自本帧深度缓冲）。🔴 值**必须带引号**（裸 ss = 未定义全局 "
+        "= nil = 静默回落 off，patch_lua 的漏引号护栏会当场拒）",
+        [("diagnostics.lua", "no_vvl", "true"), ("shadow.lua", "contact_shadow", '"ss"')],
+    ),
+    "contact-rt": (
+        "shadow.contact_shadow=\"rt\"（债-178 接触阴影的**光追档**：同一条 pass、"
+        "同一张附件、同一个施加点，只是遮挡来自启动期烘焙那枚 TLAS 的一条短射线）× no-vvl：与 "
+        "contact-ss 臂之差 = **两种遮挡来源的帧时间差**（两臂各读自己那行的 gpu= 列）。"
+        "2026-11-07 它一度被改名 \"rt-experimental\"（理由「向阳侧方向错误，根因挂 TLAS 几何」），"
+        "归因已推翻并恢复原名：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让 ddgiShift 退化，"
+        "射线原点偏一整枚 RT 原点（债-187）。⚠ 本臂蕴含 rtgi.enabled（出厂已开；缺它 = "
+        "启动期硬失败并点名四种来源）",
+        [("diagnostics.lua", "no_vvl", "true"),
+         ("shadow.lua", "contact_shadow", '"rt"')],
+    ),
 }
 DEFAULT_ARMS = "default,no-vvl,shadow-off,izb-off,scale-half"
 

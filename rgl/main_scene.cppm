@@ -32,6 +32,7 @@ import model_importer;
 import texture_pool;
 import scene_config;
 import scene_context;
+import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
@@ -664,12 +665,23 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool rtgiHistoryFix, std::optional<uint32_t> rtaoTlasSlot,
 							  RGL::RtgiBake* ddgiBake,
 							  const DdgiConsumerSlots& ddgiSlots,
-							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated) {
+							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
+							  ContactShadowMode contactShadow,
+							  std::optional<uint32_t> contactTlasSlot) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
 	const bool aoApplyDecorated = graphResult.aoApplyDecorated;
 	const bool ssrDecorated = graphResult.ssrDecorated;
+	// 债-178 接触阴影：图事实（不是配置意图，理由 → CompiledGraphResult::contactShadowDecorated
+	// 那条「带出实际图形态」的纪律）。下面两处消费它：领那张 R8 图的采样槽 + 建条目（都在
+	// gBufferSlotsAndLightEntry 里，与 light 条目同一处，因为槽号必须先于条目烘进 binding）。
+	const bool contactShadowDecorated = graphResult.contactShadowDecorated;
+	// 🔴 **档位与图事实的合取**（判据本体 → CompiledGraphResult::contactShadowDecorated 那条）：
+	// 图事实决定「有没有这条 pass」，配置档位决定「哪一份 SPV」。图没落图就把档位折成 off，
+	// 于是下游只需要一个值、且不可能出现「有条目没 pass」。
+	const ContactShadowMode contactMode =
+		contactShadowDecorated ? contactShadow : ContactShadowMode::off;
 	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
 	// （`aaWantsTaa()`）。true ⟹ AO 已在 tonemap **之前**施加过，tonemap 跳过；false ⟹ 没有更早的
 	// 施加点（S3-C 起装饰失败即拒启动，false 只剩「aa 不要 taa」一种来源），AO 留在 tonemap 施加。
@@ -705,8 +717,19 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// G-buffer RT 堆槽（运行时段）+ 建 light 管线，再构造
 	// Renderer（其构造期校验 drawLight pass 有 light 条目）。图无 deferred 光照 pass 时全跳过
 	// （批 15.1 前半：领槽条件放宽到 ssr 也要槽，本体见 gBufferSlotsAndLightEntry）。
+	// 债-178 接触阴影的可见度槽（light 条目 binding 17）：门关 = **1×1 白纹理**（纹理段首槽，
+	// 契约在 `texture_pool`，`AssetTable::getTexture(0)` 按调用序契约 = 白纹理）⟹ shader 恒采到
+	// 1.0 ⟹ `shadowFactor × 1.0` 是 IEEE 精确旁路。门开 = 换成那张 R8 附件的采样槽
+	//（🔴 必须先于 `addLightEntry` / `addContactShadowEntry`：槽号一经烘进 binding 即终身有效）。
+	// 判据是**合取后的档位**而不是图事实布尔：两档共用这张附件、共用这个槽（附件名恒
+	// `contact_shadow`，与两条 AO 通道共用 `ao` 附件名同一条理由）。
+	uint32_t contactShadowSlot = assets.getTexture(0).heapSlot;
+	if (contactMode != ContactShadowMode::off)
+		contactShadowSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
+			"contact_shadow RT 创建失败");
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, ddgiSlots);
+		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, ddgiSlots,
+		contactMode, contactShadowSlot, contactTlasSlot);
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
 		velocityDecorated, taaDecorated);

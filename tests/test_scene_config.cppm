@@ -1878,6 +1878,30 @@ TEST_CASE("shadowFormPlan：形态决策表逐档四件事（N6b 选路判断的
 	// mode=none 下也构造、也每帧无条件清零）。变异红线：掺上 drawAtlas → 本断言红。
 	CHECK(planOf(ShadowMode::none, true).consumeIzbMask == true);
 	CHECK(planOf(ShadowMode::csm, false).consumeIzbMask == false);
+	// contactShadow（债-178）：**只看 cfg.contactShadow**，同样刻意不掺 drawAtlas，且与 izb /
+	// mode **正交**（三格各自独立）。变异红线：① 掺上 drawAtlas → 下面 `mode = none` 那条红
+	// （接触阴影是独立的光照遮挡源，mode=none 时阴影图不画而太阳照旧，那一圈照样缺）；
+	// ② 与 izb 串档 → 最后那条红；③ 表里漏填 → 前两条红。
+	// 🔴 三档化（2026-11-07）后这里断的是**档位透传**而不是布尔：`ss` 与 `rt` 两档都要各自钉住
+	// 「决策表不吞档」（吞成同一个值 = 装配层选错 SPV，而图上看不出区别）。
+	{
+		using CSM = ContactShadowMode;
+		CHECK(shadowFormPlan(ShadowConfig{.contactShadow = CSM::off}).contactShadow == CSM::off);
+		CHECK(shadowFormPlan(ShadowConfig{.contactShadow = CSM::screenSpace}).contactShadow
+		      == CSM::screenSpace);
+		CHECK(shadowFormPlan(ShadowConfig{.contactShadow = CSM::rayTraced}).contactShadow
+		      == CSM::rayTraced);
+		CHECK(shadowFormPlan(ShadowConfig{.mode = ShadowMode::none, .contactShadow = CSM::rayTraced})
+		          .contactShadow == CSM::rayTraced);
+		CHECK(shadowFormPlan(ShadowConfig{.mode = ShadowMode::evssm, .contactShadow = CSM::screenSpace})
+		          .contactShadow == CSM::screenSpace);
+		// 默认构造 = off（出厂形态：图里根本没有这条 pass，出厂锚的前提）
+		CHECK(shadowFormPlan(ShadowConfig{}).contactShadow == CSM::off);
+		// izb 与 contactShadow 各自独立：开 izb 不会带出接触阴影，反之亦然
+		CHECK(planOf(ShadowMode::csm, true).contactShadow == CSM::off);
+		CHECK(shadowFormPlan(ShadowConfig{.mode = ShadowMode::csm, .contactShadow = CSM::rayTraced})
+		          .consumeIzbMask == false);
+	}
 	// **本用例刻意不测"本档的调参块"**：那个量在运行期没有消费者（两个 scene data 区
 	// 同时被写、各自只有一个 shader 变体会读），给它写断言 = 自指绿例。调参按档分立的
 	// 真护栏在 tests/test_render_list_shadow.cppm 的同名用例（串档即红）。
@@ -2280,6 +2304,109 @@ TEST_CASE("shadow_config：csm.force_cascade（强制选级诊断键）——出
 	}
 }
 
+TEST_CASE("shadow_config：contact_shadow（债-178 接触阴影）——出厂 off、三档各自生效、非字符串与旧布尔报错") {
+	// 判据来源 = 本键的契约（顶层**档位字符串**，默认 "off" = 出厂截图锚不动）。
+	// 变异红线（逐条对应下面哪一臂）：
+	// ① `ShadowConfig::contactShadow` 默认改成非 off → 「出厂默认」两条红（出厂画面从此多一条 pass）；
+	// ② 类型闸门整条删掉、改回 `sol::optional<std::string>` 宽松直读 → 「旧布尔必须拒」那组红
+	//    （`contact_shadow = false` 被静默读成 off 而**不报错**：一个已配好接触阴影的配置目录
+	//    看起来一切正常，而它其实什么都没接 = 本仓最怕的「配置写了、什么都没发生」）；
+	// ③ 键轨迹漏记 `contact_shadow` / 回显表漏行 → 覆盖率护栏红（键数钉 15 先红）；
+	// ④ 解析器读了但没写进 cfg → 「显式档生效」红；
+	// ⑤ `contactShadowModeName` 与 `parseContactShadowMode` 集合漂移 → 下面的**往返**断言红。
+	using CSM = ContactShadowMode;
+	const auto load = [](std::string_view body) {
+		TempLua f("sh_contact", body);
+		return loadShadowConfig(f.pathStr());
+	};
+	{  // 出厂默认 = off（**写枚举字面量**而不是 `ShadowConfig{}` 符号：本键的出厂值是出厂截图锚
+	   // a7f66306a94ffb6e 的取数口径，只钉符号 = 默认值被人改了测不出来）
+		CHECK(ShadowConfig{}.contactShadow == CSM::off);
+		auto r = load("return {}\n");
+		REQUIRE(r.has_value());
+		CHECK(r->contactShadow == CSM::off);
+		// 显式 "off" 与缺省同值（这条不是恒真断言：它钉的是「写了 off 确实关掉」）
+		CHECK(load("return { contact_shadow = \"off\" }\n")->contactShadow == CSM::off);
+	}
+	{  // 三档各自生效（**逐档**，不是"非 off 即开"：装配层按档位选 SPV，吞档 = 选错 frag）
+		CHECK(load("return { contact_shadow = \"ss\" }\n")->contactShadow == CSM::screenSpace);
+		// 🔴 `"rt"` 是**有效档**（2026-11-07 恢复原名）。它一度被改名 `"rt-experimental"` 并拒绝
+		// 旧名，理由「向阳侧方向错误，根因挂 TLAS/BLAS 几何」——归因已推翻，真根因是
+		// `RtgiGridTuning::rtOrigin` 零值哨兵（债-187）。见 configs/shadow.lua 的键注释。
+		CHECK(load("return { contact_shadow = \"rt\" }\n")->contactShadow == CSM::rayTraced);
+		// 与其它键互不串（同文件其它键照常回落，本键照常生效）
+		TempLua g("sh_contact_mix",
+			"return { mode = \"pcss\", contact_shadow = \"ss\", izb = { on = true } }\n");
+		auto m = loadShadowConfig(g.pathStr());
+		REQUIRE(m.has_value());
+		CHECK(m->mode == ShadowMode::pcss);
+		CHECK(m->izb == true);
+		CHECK(m->contactShadow == CSM::screenSpace);
+	}
+	{  // **回显 = 配置名**往返（钉住 contactShadowModeName 与 parseContactShadowMode 同集合）：
+	   // 解析出来的档，用回显打出来的名字再解析一次必须回到同一档。
+	   // 变异红线：把 "ss" 的名字改成 "screen_space" 而解析表没改 → 本组红（日志里的名字
+	   // 与配置里能写的名字分叉 = 用户照着日志改配置，改完静默失效）。
+		for (CSM mode : {CSM::off, CSM::screenSpace, CSM::rayTraced}) {
+			const std::string name = contactShadowModeName(mode);
+			auto back = parseContactShadowMode(name);
+			REQUIRE(back.has_value());
+			CHECK(*back == mode);
+		}
+	}
+	{  // 非法值 = **报错不静默**。两组：① 未知字符串（拼错）；② 非字符串（含**旧布尔形态**）。
+	   // 🔴 ② 里的 `false` / `true` 两行是三档化之后的**新增判据**：本键从布尔换成枚举，
+	   // 旧配置里的布尔必须响亮拒绝并点名新写法（静默读成 off = 已经配好的门看起来开了其实没开）。
+		for (const char* body : {
+				 "return { contact_shadow = \"SS\" }\n",
+				 "return { contact_shadow = \"screen_space\" }\n",
+				 "return { contact_shadow = \"raytrace\" }\n",
+				 // 2026-11-07 那一轮短暂用过的改名，已随根因改判一起撤销 ⟹ 它**不是**合法值
+				 // （钉住"只有一个 rt 配置名"，避免改名残留成两个都能写的双真相源）
+				 "return { contact_shadow = \"rt-experimental\" }\n",
+				 "return { contact_shadow = 0 }\n",
+				 "return { contact_shadow = { on = true } }\n" }) {
+			auto r = load(body);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find("contact_shadow must be") != std::string::npos);
+		}
+		for (const char* body : {
+				 "return { contact_shadow = false }\n",
+				 "return { contact_shadow = true }\n" }) {
+			auto r = load(body);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find("不再是布尔") != std::string::npos);
+		}
+	}
+	{  // 键轨迹：读了（进 read，覆盖率护栏的输入）；拼错的顶层键进 present 而不进 read
+		TempLua f("sh_contact_trace", "return { contact_shadow = \"rt\" }\n");
+		ShadowKeyTrace trace;
+		auto r = loadShadowConfig(f.pathStr(), &trace);
+		REQUIRE(r.has_value());
+		CHECK(containsKey(trace.read, "contact_shadow"));
+		CHECK(containsKey(trace.present, "contact_shadow"));
+		// 顶层标量**不下钻**（declaresNestedKeys 只认有点分成员的块）——写个子表也不会被钻，
+		// 而它上面那条类型闸门会先报错，所以这里钉的是「present 里就是裸键名」这一格。
+		CHECK_FALSE(containsKey(trace.present, "contact_shadow.on"));
+	}
+	{  // 回显差集：偏离出厂值时**必须**带出这一行（gate_lint / 启动日志的"这台机器开了什么"）。
+	   // 拼写 = **档位名**（`contactShadowModeName` 的 "ss" / "rt"），不是 0/1、不是 true/false。
+	   // 🔴 三档化后这里钉的是「日志里打出来的名字 == 配置里能写的名字」：日志读起来是
+	   // `contact_shadow=ss`，用户就去配置里写 `"ss"`；回显若打成枚举序号或全名，这条链就断，
+	   // 而断了不报错——上面那组「回显 = 配置名」往返断言钉的是同一件事的另一半。
+		const ShadowConfig ss{.contactShadow = CSM::screenSpace};
+		CHECK(describeShadowGates(ss, ShadowConfig{}).find("contact_shadow=ss")
+			!= std::string::npos);
+		const ShadowConfig rt{.contactShadow = CSM::rayTraced};
+		CHECK(describeShadowGates(rt, ShadowConfig{}).find("contact_shadow=rt")
+			!= std::string::npos);
+		CHECK(describeShadowGates(ShadowConfig{}, ShadowConfig{}).empty());
+		// 全量回显恒列（debug 级那一行是"阴影门到底是什么状态"的一行真相）
+		CHECK(describeAllShadowGates(ShadowConfig{}).find("contact_shadow=off")
+			!= std::string::npos);
+	}
+}
+
 TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 回显表键集合（双向）+ 未知键判据") {
 	// diagnostics 同形护栏（docs/archive/gate_lint_plan.md §3-B）：回显表删一行 / 解析器漏记一键 /
 	// 两处任一侧改拼写 → set 相等立刻红。变异红线：kShadowEcho 删任一条目 → 本用例红。
@@ -2288,8 +2415,10 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	auto r = loadShadowConfig(f.pathStr(), &trace);
 	REQUIRE(r.has_value());
 	const auto echo = shadowConfigEchoKeys();
-	CHECK(echo.size() == 14u);         // 钉死键数：加键不更新回显表 → 这里先红
-	CHECK(trace.read.size() == 14u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
+	// 14 → **15**（债-178 加顶层 `contact_shadow` 一枚门；2026-11-07 由布尔换成三档枚举，
+	// 键数**不变**——档位是那一枚键的取值域，不是新键）。钉死键数：加键不更新回显表 → 这里先红。
+	CHECK(echo.size() == 15u);
+	CHECK(trace.read.size() == 15u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));  // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -2317,7 +2446,7 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	}
 }
 
-TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 14 段") {
+TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 15 段") {
 	const ShadowConfig d;
 	CHECK(describeShadowGates(d, d).empty());  // 反向用例：全默认一个都不喊
 	ShadowConfig c;
@@ -2330,9 +2459,12 @@ TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改�
 	CHECK(s.find("evssm.search_radius=48") != std::string::npos);
 	CHECK(s.find("pcss.sun_degrees") == std::string::npos);  // 未动的键不出现
 	const std::string all = describeAllShadowGates(d);
-	CHECK(std::ranges::count(all, '=') == 14);  // 全量 = 14 段 k=v（空格分隔）
+	CHECK(std::ranges::count(all, '=') == 15);  // 全量 = 15 段 k=v（空格分隔；14 → 15 = 债-178 contact_shadow）
 	CHECK(all.find("mode=csm") != std::string::npos);
 	CHECK(all.find("izb.on=false") != std::string::npos);
+	// 债-178 接触阴影出厂关（差集语义下不喊，但全量必须列 = "这台机器的阴影门到底是什么状态"）。
+	// 三档化后出厂值是档位名 "off"（不是布尔 false）——这一条与上面那组「回显 = 配置名」同判据。
+	CHECK(all.find("contact_shadow=off") != std::string::npos);
 	CHECK(all.find("csm.slope_bias=0") != std::string::npos);  // 出厂值出可读文本（差集语义下不喊）
 	// 诊断键出厂 -1 也在回显里（钉级跑两臂时日志必须看得见那枚键与它的值，否则差分图的归因
 	// 只能靠「我记得我写了 --set」——那是回忆不是证据）。

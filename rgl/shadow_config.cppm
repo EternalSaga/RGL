@@ -45,6 +45,45 @@ export const char* shadowModeName(ShadowMode mode);
 export [[nodiscard]] std::expected<ShadowMode, Error> parseShadowMode(std::string_view name);
 
 /**
+ * **接触阴影**档位（configs/shadow.lua 顶层 `contact_shadow`，三值互斥；债-178）。
+ *
+ * 为什么是枚举而不是布尔（项目纪律，逐字同 `ShadowMode`）：两档实现**互斥**（同一条 pass 只能
+ * 装一份 SPV），而「几档互斥用枚举」把「配置能写出而跑不起来」的组合表达不出来。
+ * 失效形态同样决定未知值必须 fail-fast：拼错的值若静默回落，读数就变成「你以为在测屏幕空间档，
+ * 其实跑的是光追档」——而两档的画面差别恰好就是本刀要量的东西。
+ *
+ * ## 两档的取舍（完整版 → `docs/contact_shadow_plan.md`，此处只留判据形状）
+ *
+ * | 档 | 遮挡来源 | 蕴含 `rtgi.enabled` | 屏幕外遮挡体 |
+ * |---|---|---|---|
+ * | `screenSpace` | 本帧深度缓冲（16 步屏幕空间步进） | **不蕴含** | 看不见（按可见处理）|
+ * | `rayTraced`   | 启动期烘焙那枚 TLAS（一条短射线） | **蕴含** | 看得见 |
+ *
+ * 默认 `off` = 出厂截图锚不动；翻默认要重立锚，等用户按帧预算拍板。
+ */
+export enum class ContactShadowMode {
+	off,          ///< 默认：不接这条 pass（图里没有它，light 的 binding 17 指 1×1 白纹理）
+	screenSpace,  ///< `"ss"`：屏幕空间深度步进，不依赖 RT
+	rayTraced,    ///< `"rt"`：沿太阳方向追 TLAS 短射线，蕴含 rtgi.enabled
+};
+
+/**
+ * 反查 `ContactShadowMode` 的配置名（回显/日志/报错共用；与 `parseContactShadowMode` **必须
+ * 同集合**，tests/test_scene_config.cppm 的往返断言钉住）。
+ * @param mode 接触阴影档位
+ * @return 配置名字符串
+ */
+export const char* contactShadowModeName(ContactShadowMode mode);
+
+/**
+ * `contact_shadow` 字符串 → 枚举（**未知值返回 error 并列出全部合法值，不静默回落**）。
+ * @param name 配置里的字符串值
+ * @return 枚举值；非法串返回 ConfigLoadFailed（message 列出 "off"/"ss"/"rt"）
+ */
+export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowMode(
+	std::string_view name);
+
+/**
  * 软影调参块（pcss / evssm 两档各持一份，**按档分立**——消掉旧门「两套门共用一套
  * `pcss_*`」的债-16⑤）。clamp 口径沿用旧 `pcss_*` 三键（diagnostics_impl 既有实现）：
  * sun_degrees clamp [0, 5]，两个半径 clamp [1, 64]（成本护栏）。
@@ -190,6 +229,35 @@ export struct ShadowConfig {
 	                                      ///< **默认 false 的理由见上方整段**，别当笔误改回 true
 	uint32_t izbGrid = 512;              ///< 光空间 IZB 网格边长 G（izb.grid；clamp [64, 2048]）
 	uint32_t izbDumpFrame = 0;           ///< 第 N 帧起回读 head 直方图打日志（izb.dump_frame；0=关）
+	/**
+	 * **接触阴影**档位（顶层 `contact_shadow`；债-178）。**默认 off = 出厂截图锚不动**。
+	 *
+	 * 治的是阴影图在物体与地面交界处「松手」的那一圈亮缝（peter-panning）：抗痤疮的两枚偏置
+	 * （`kShadowDepthBiasWorld` / `kShadowNormalOffsetScale`）必然把影子从桩底推开一条缝，
+	 * 而 AO 补不了它——出厂 `ao.in_lighting` 之后 AO 只乘 IBL 漫反射 / GI 间接漫反射，
+	 * **直接光那一项不过 AO**（裁决 → `docs/rtgi_plan.md` §4.3「按光照项分工」）。
+	 *
+	 * 形态 = 一条**独立的全屏 fragment pass**，写一张 R8 可见度附件，由 `light.frag` 乘到直接光
+	 * 的阴影因子上。三档取值与两档实现的取舍表在 `ContactShadowMode` 的段头（本文件不重抄）。
+	 * 门关（`"off"`）= 图里没有这条 pass，而 light 的 binding 17 指向 1×1 白纹理 ⟹ 乘 1.0 =
+	 * 逐位不变。
+	 *
+	 * 🔴 **只有 `"rt"` 档蕴含 `rtgi.enabled`**（射线要追启动期烘焙那枚 TLAS）；
+	 * `"ss"` 档读的是本帧深度缓冲，**rtgi 关着也能用**——这一条正是它相对 rt 档的全部存在理由，
+	 * 也是 gate_lint 那条 warn 今天**只判 rt 档**的判据本体。蕴含不满足的判点在装配层
+	 * （`main:impl::contactTlasSlotOrThrow`，抛并点名四种来源），不在解析器里——
+	 * 解析器看不见设备事实，而「配置能写出而跑不起来」的组合由 gate_lint 喊、由装配硬失败兜。
+	 *
+	 * 🔴 **`"rt"` 是有效档**（2026-11-07 恢复原名）。它一度被改名 `"rt-experimental"` 并拒绝旧名，
+	 * 理由「把接触阴影加在向阳侧，根因是 TLAS/BLAS 几何」——**归因错了**：真根因是
+	 * `RtgiGridTuning::rtOrigin` 的零值哨兵让 `ddgiShift` 退化，射线原点偏一整枚 RT 原点
+	 * （债-187，实测 2.4–4.5 m）。BLAS/TLAS 几何逐字段核对通过（债-186 改判）。
+	 * 两档的取舍现在是**画质边界**而非对错：rt 看得见屏幕外的遮挡体、0.037 ms；
+	 * ss 看不见屏幕外、0.070 ms。翻默认（off → ss 或 rt）**都要重立截图锚**，等用户按帧预算
+	 * 拍板；开门验证用 `--set 'shadow:contact_shadow="ss"'` / `="rt"`。
+	 * 读数 → `docs/contact_shadow_plan.md` §验收。
+	 */
+	ContactShadowMode contactShadow = ContactShadowMode::off;
 	ShadowCsmTuning csm{};               ///< CSM 档调参（阴影深度 pass 的光栅阶段消费，与软影滤波档无关）
 	ShadowTuning pcss{};                 ///< PCSS 档调参（mode=pcss 时消费）
 	ShadowTuning evssm{};                ///< EVSSM 档调参（mode=evssm 时消费）
@@ -213,6 +281,20 @@ export struct ShadowFormPlan {
 	std::string_view spvSuffix;      ///< "" | "_PCSS_SOFT" | "_EVSSM_SOFT"（采样 frag 变体后缀）
 	bool buildEvssmMoments = false;  ///< 构不构造 EvssmShadow 矩图链
 	bool consumeIzbMask = false;     ///< light 条目选不选 IZB_CONSUME 变体 / 构不构造 IzbShadow
+	/**
+	 * 接哪一档**接触阴影**（债-178；= configs/shadow.lua 顶层 `contact_shadow`，三值枚举）。
+	 *
+	 * 🔴 它在这里而不是让装饰器自己读 `shadowConfig()`：本表是**形态决策表的唯一真相源**
+	 * （docs/shadow_routes_plan.md §2 红线 4），装饰链的调用点（`main:graph`）从此与 IZB 那一格
+	 * 同形——「这条能力落不落图、落哪一档」只有一个问处。今天它是 `cfg.contactShadow` 的**直通**
+	 * （没有让位链、没有按 mode 分支），将来若要求「mode = none 时接触阴影也无意义」就在此处收，
+	 * 而不是在装饰器里再判一次。
+	 *
+	 * ⚠ 带**档位**而不是带布尔：档位决定装配层选哪份 SPV（`_ss` / `_rt`），而「在不在图上」是
+	 * 装饰器的事。两者今天同源（off ⟺ 不在图上），分开传是为了让「装饰成功但选错 SPV」这种
+	 * 形态在装配层可读，而不是只能靠肉眼看图。
+	 */
+	ContactShadowMode contactShadow = ContactShadowMode::off;
 	// **刻意没有 `tuning` 字段**（N6b 主 agent 裁决）：调参按档分立靠**消费点各读各的块**
 	// （render_list 的 pcss 区读 `shadowConfig().pcss`、evssm 区读 `.evssm`），而不是靠
 	// "按当前档挑一块"——两个 scene data 区同时被写、各自只有一个变体会读，"本档的那一块"
@@ -224,7 +306,7 @@ export struct ShadowFormPlan {
 /**
  * 查形态决策表（纯函数，不读单例 ⟹ `just test` 毫秒级可测）。
  * @param cfg 阴影配置（消费点传 `shadowConfig()`；返回值引用它，见 `ShadowFormPlan` 生命周期条）
- * @return 本形态的四件事 + 本档调参
+ * @return 本形态的五件事 + 本档调参
  */
 export ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg);
 

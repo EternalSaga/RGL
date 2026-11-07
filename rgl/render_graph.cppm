@@ -473,6 +473,27 @@ export inline constexpr std::string_view kAoName = "ao";
 export inline constexpr std::string_view kAoFormat = "r8_unorm";
 
 /**
+ * 债-178 **接触阴影**附件契约（单一真相源，2026-11-07）——`contact_shadow` 可见度 RT
+ * （r8_unorm offscreen，1 = 亮 / 0 = 被遮挡）由 `contact_shadow` pass（state = 同名）写、
+ * `light` pass 采样后乘到**直接光**的阴影因子上。
+ *
+ * 消费方 = `decorateContactShadowPass`（图声明）+ `ensureContactShadowSlot`（启动期建 RT +
+ * 采样堆槽）+ `addContactShadowEntry`（烘 binding 4/5/6）+ `addLightEntry`（烘 binding 17/18）。
+ *
+ * 格式**刻意复用 `kAoFormat`（r8_unorm）而不是新开一档**：新开格式要在
+ * `render_graph_formats` 词表 + `frame_capture` 的 `captureBpp` + 截图落盘模块的通道转换器
+ * **三处**同时挂号，漏掉后两处**不崩不报错**（理由逐字 → `kVelocityFormat` 那条）。
+ * 可见度是 [0,1] 的低动态量，R8 的 1/255 台阶比它要治的那条 7 mm 亮缝细得多，精度足够。
+ *
+ * 🔴 与 `kAoName` **不是同一张附件**（这是本刀与「AO 第三条通道」的分界）：AO 那张乘在
+ * IBL 漫反射 / GI 间接漫反射上，本张乘在直接光上，两条施加点不同项 ⟹ 共用一张图 = 其中
+ * 一项被另一项的语义污染（债-184 的形态，理由全文 → `pass_vocabulary::kRtaoState`）。
+ */
+export inline constexpr std::string_view kContactShadowName = "contact_shadow";
+export inline constexpr std::string_view kContactShadowFormat = "r8_unorm";
+export inline constexpr std::string_view kContactShadowPassName = "contact_shadow";
+
+/**
  * 批 12.6 TAA：时域历史链两附件契约（单一真相源）。
  *  - `kTaaOutName` = 本帧 TAA 结果（taa pass 写、tonemap 采）；
  *  - `kTaaHistName` = **跨帧历史**（history=true：taa pass 首手读它拿上一帧结果，
@@ -1699,6 +1720,40 @@ export bool decorateDdgiPasses(RgGraphDesc& desc, const DdgiVolumeDesc& volume);
  */
 export bool decorateVelocityPass(RgGraphDesc& desc);
 
+/**
+ * 债-178 **接触阴影**图装饰（契约见实现段头 `render_graph_decorate.cppm`）：
+ * 加一张 `contact_shadow` 附件（r8_unorm）+ 一条全屏 `state="contact_shadow"` pass
+ * （读 `gbuffer_position` + `gbuffer_normal`，`wantsDepthInput` 为真时再读 depth，写可见度），
+ * 插在 deferred **光照 pass 之前**，并给那条 light pass 的 inputs **末尾**追加一条
+ * `contact_shadow` 的 sampleRead。
+ *
+ * 与 `decorateRtgiTracePass` 同一条**锚点**（light 之前，不是成片消费者链之前）：
+ * 本 pass 的产物只被 light 消费，而 light 的输入必须在 light 之前写好。
+ *
+ * **跳过条件（两条，任一命中即不改图、返回 false）**：
+ *  1. 图里没有 `kind=drawLight` 且 `state="light"` 的 pass（锚点未命中 = 这张图没有 deferred
+ *     光照，本装饰无处可插，也没有消费者）；
+ *  2. `kGBufferAttachments` 契约表不齐（deferred-only 边界，判据与 `decorateSsrPass` /
+ *     `decorateRtgiTracePass` 逐字同一条）。
+ *
+ * 另有一条**幂等**早退（返回 **true**，不是跳过）：图里已有名为 `contact_shadow` 的 pass
+ * ⟹ 已装饰。它必须返回 true：返回 false 会让调用方把「已经接好」读成「图不支持」而拒启动
+ * （逐字同 `applyRtaoChannel` 那条）。
+ *
+ * 🔴 与链上四个装饰器（taa / velocity / ao_apply / ssr）**无次序契约**：那四个锚的是 tonemap
+ * 且**现搜**下标，本装饰锚的是 light，两个插入点之间隔着 geometry / ao 两条 pass，
+ * 先插后插都不改变那四个的搜索结果。
+ *
+ * @param desc 图声明（原地修改）
+ * @param wantsDepthInput 本档要不要 depth 那条 sampleRead：**屏幕空间档（`"ss"`）= true**，
+ *        光追档（`"rt"`）= false。判据 = SPV 到底采不采深度：ss 档少了这条声明 = 采一张从未被
+ *        转到 SHADER_READ_ONLY 的图（VVL 报布局不符）；rt 档多这条 = 白搭一趟 barrier，
+ *        且把「这条 pass 不读深度」这个形态事实从图上抹掉。🔴 调用方必须让它与
+ *        `addContactShadowEntry` 选的是**同一个档**（两处不同源 = 静默的布局不符）。
+ * @return true = 已装饰；false = 按上面两条跳过（图不变）
+ */
+export bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput);
+
 /** G-buffer 附件契约条目 + 契约表（名字 + 格式串）——已移入叶子模块 gbuffer_contract。 */
 
 /**
@@ -1748,6 +1803,23 @@ export std::expected<uint32_t, Error> ensureSceneHdrSlot(
  * @return ao RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
  */
 export std::expected<uint32_t, Error> ensureAoSlot(
+	RenderTargetCache& rts, Swapchain& swapchain);
+
+/**
+ * 债-178：确保接触阴影可见度 RT（名字/格式 = `kContactShadowName` / `kContactShadowFormat`
+ * 单一真相源，r8_unorm offscreen，**渲染分辨率**）并返回其 SAMPLED_IMAGE 堆槽
+ * （`addLightEntry` 烘 binding 17、`addContactShadowEntry` 写的那张图的采样侧）。
+ * 调用时序同 `ensureAoSlot`，且**必须早于**两个 add*Entry（槽号一经烘进管线 binding 即终身
+ * 有效，resize 换图只重写描述符内容）。
+ *
+ * 🔴 **门关不调用**（门 = configs/shadow.lua 顶层 `contact_shadow`，默认 false）：
+ * 门关 = 不建附件、不建槽、图里没有这条 pass（**结构性**逐位不变，不是"有但旁路"），
+ * 而 `light.frag` 的 binding 17 由调用点指向 1×1 白纹理（恒 1.0 = IEEE 精确旁路）。
+ * @param rts RT 缓存（ensure/heapSlot）
+ * @param swapchain 交换链层（extent）
+ * @return contact_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
+ */
+export std::expected<uint32_t, Error> ensureContactShadowSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**

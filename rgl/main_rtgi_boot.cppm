@@ -129,6 +129,18 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 		.worldBySlot = rtAssembly.tlasWorldMatrices(),
 		.origin = rtAssembly.rtOrigin(),
 	});
+	// 🔴 **债-187**：TLAS 一建成，就把那枚 RT 原点**无条件**交给每帧的 scene data 生产者。
+	// `fillRtgiParams` 每帧算 `ddgiShift = 渲染原点 − tuning.rtOrigin`，而 `ddgiShift` 是
+	// **无条件写、按门读**的：消费者 = DDGI 的 sample/trace/irradiance（门 `rtgi.gi_source`）与
+	// `contact_shadow` 的 rt 档。本行以前**只**在 `runRtgiSurfaceConsume`（门
+	// `rtgi.surface_probes_consume`，出厂关）里写 ⟹ 出厂态下它是零值哨兵 ⟹ `ddgiShift` 静默
+	// 退化成**渲染原点本身** ⟹ 所有吃它的射线原点偏一整枚 `rtOrigin`（实测：用户机位 2 偏
+	// 0.0804 单位 ≈ 2.4 m、旧机位偏 0.1523 单位 ≈ 4.5 m）。症状读数与因果 A/B →
+	// `docs/contact_shadow_plan.md` §7.2b、台账 债-187。
+	// 🔴 **零值只在"根本没有 TLAS"时合法**（门关态 `fillRtgiParams` 拿不到别的原点，写 0 让
+	// 门关路径的 scene data 字节可预测）。所以本行必须排在 `buildTlas` 成功之后、且与上面
+	// `RtgiTlasSnapshot` 吃**同一枚** `rtAssembly.rtOrigin()`——两处各取一次 = 两个真相源。
+	rg.ctx().get<RtgiGridTuning>().rtOrigin = rtAssembly.rtOrigin();
 }
 
 /**
@@ -518,9 +530,15 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
  * 🔴 时序 = `runRtgiSurfaceBake` **之后**（读它的内存 cells——唯一时序依赖，同阶段 2 读
  * 阶段 1）且在 `runRtgiGridBake` 之后（对账 `RtgiGridTuning::consume`）。输入全走内存表，
  * 从 .bin 读回 = 第二个真相源（两侧文件头红线）。
+ *
+ * 🔴 **本函数不碰 `RtgiGridTuning::rtOrigin`**（债-187）：那枚原点由 `buildSceneTlas` 无条件
+ * 提供。它一度住在这里（`tuning.rtOrigin = rtAssembly.rtOrigin()`），于是「DDGI 与接触阴影
+ * rt 档的射线原点是否正确」被挂到了 `rtgi.surface_probes_consume` 这道**与它们无关**的门上——
+ * 出厂关态下 `rtOrigin` 留零值哨兵 ⟹ `ddgiShift` 退化成渲染原点 ⟹ 射线原点偏一整枚 rtOrigin。
+ * 参数 `rtAssembly` 因此一并删除（留着就是一条"这里还该读它"的假线索）。
  */
 void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
-	const RtAssembly& rtAssembly, entt::registry& rg, const RuntimeConfig& runtime,
+	entt::registry& rg, const RuntimeConfig& runtime,
 	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake) {
 	if (!runtime.rtgiSurfaceProbesConsume)
 		return;
@@ -560,10 +578,11 @@ void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources
 	    !installed)
 		throw std::runtime_error(fmt::format("rtgi: 表面探针查找表装表失败：{}",
 			installed.error().describe()));
-	// 点亮每帧消费位（surfaceConsume + rtOrigin 供 fillRtgiParams 每帧做差）。
+	// 点亮每帧消费位（surfaceConsume）。🔴 **不再在这里写 `tuning.rtOrigin`**（债-187）：那枚原点
+	// 由 `buildSceneTlas` 无条件提供，写在这里等于让「DDGI / 接触阴影 rt 档的射线原点正确性」
+	// 挂在这道门（`surface_probes_consume`，出厂关）上——那正是 债-187 的根因形态。
 	auto& tuning = rg.ctx().get<RtgiGridTuning>();
 	tuning.surfaceConsume = true;
-	tuning.rtOrigin = rtAssembly.rtOrigin();
 	// 汇总行 + 两条坏形态出声（覆盖自检 = 结构下界；运行期上界 = 退出收口的回退计数）。
 	auto* logger = RLLogger::getInstance();
 	const uint32_t holes = countSurfaceConsumeHoles(*lookup);
@@ -730,7 +749,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// RTGI 表面探针（阶段 3，消费端）：门 `rtgi.surface_probes_consume` 开才建查找结构并点亮
 	// scene data surfaceParams（consume 无 surface_probes = 启动期硬失败点名两枚门，不静默
 	// 回落）。时序契约见上面第 4 条。
-	runRtgiSurfaceConsume(vkDevice, vkResources, rtAssembly, registry, configs.runtime,
+	runRtgiSurfaceConsume(vkDevice, vkResources, registry, configs.runtime,
 		rtgiSurfaceProbe, rtgiSurfaceBake);
 	// GT 同探针 direct 的**表面档**（阶段 3 判据输入，落 rt_gt_probe_direct_surface.bin，
 	// **不覆盖**体探针那份）：双门都开才跑，判门在函数内。时序契约见上面第 5 条。

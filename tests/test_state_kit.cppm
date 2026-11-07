@@ -20,11 +20,12 @@ module;
  *
  * ## 一条与直觉相反的事实（本文件的核心发现之一）
  *
- * 表里的名字**不是**一名一形态，十五名只有五种形态。把 (cullMode, depthCompareOp,
+ * 表里的名字**不是**一名一形态，十六名只有五种形态。把 (cullMode, depthCompareOp,
  * depthTest, depthWrite, colorBlend) 取成指纹后实际分组是：
  *
  *   A = opaque / shadow              : None, Less, 测, 写, 不混
- *   B = light / tonemap / ao / rtao / velocity / taa / ao_apply / ssr / ssr_trace / izb_mask
+ *   B = light / tonemap / ao / rtao / contact_shadow / velocity / taa / ao_apply
+ *       / ssr / ssr_trace / izb_mask
  *                                    : None, Less, 不测, 不写, 不混
  *   C = picking                      : None, LEQ,  测, 不写, 不混
  *   D = transparent                  : Back, Less, 测, 不写, 混
@@ -322,7 +323,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
     // 计数写死 = 加/减一个状态必须是显式决定（历史上 izb_mask 落地时本文件名单少一名，
     // 各处口径同时变谎言行）。名字名单本身不在本文件抄写 = kAllNames 派生自词表。
-    CHECK(kAllNames.size() == 15);  // "skybox" 一条随 forward 绘制机制删除（刀②.2）；2026-11-06 加 "rtao"（AO 双通道）
+    CHECK(kAllNames.size() == 16);  // "skybox" 一条随 forward 绘制机制删除（刀②.2）；2026-11-06 加 "rtao"（AO 双通道）；2026-11-07 加 "contact_shadow"（债-178）
     // internal 档（izb_mask）**不走图但必须能被 stateFor 解析**：执行器有硬编码录制
     // 路径直接按名取它（vkrenderer_passrec 的 IZB mask）。它的独有形态是 conservative
     // =true（FTIZB 保守覆盖命门）——全表里只有它有，正反两面一起钉。
@@ -335,7 +336,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
 }
 
-TEST_CASE("十五名实际只有五种形态（分组如实记录，防有人悄悄加一段而静默扩面）") {
+TEST_CASE("十六名实际只有五种形态（分组如实记录，防有人悄悄加一段而静默扩面）") {
     // 文件头那份分组表就是从这条断言的期望反推出来的。分组数若变化，说明有人动过
     // 某段的状态——那时**先问是不是有意的**，再改这条。
     const StateKit kit{true};
@@ -352,6 +353,9 @@ TEST_CASE("十五名实际只有五种形态（分组如实记录，防有人悄
     // 同样全屏大三角、深度只作 sampleRead 输入、不挂深度附件、不混合）。它落进 B 组 =
     // 形态数不变；若有人给它单独开一档，这条与上面的 sigs.size() 一起红。
     CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("rtao")));
+    // 2026-11-07 债-178：contact_shadow 与 ao **同形**（又一条全屏 RT pass，不是另一种光栅
+    // 形态：G-buffer 只作 sampleRead 输入、不挂深度附件、不混合）。落进 B 组 = 形态数不变。
+    CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("contact_shadow")));
     CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("velocity")));
     CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("ssr")));
     CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("ssr_trace")));

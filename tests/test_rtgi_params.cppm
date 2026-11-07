@@ -52,6 +52,15 @@ module;
  *      旧写法（逐字段聚合初始化）下这条**编译期不出声**：没列出的字段被静默零初始化。
  *      现在的整块 memcpy 把它抬成编译期 static_assert（`SceneFrameData` 八条不连续/宽度不等
  *      即红），本用例因此是**第二道**（它同时抓"宽度对但源指针错"这类 static_assert 抓不到的）。
+ *   ⑪ 🔴 **债-187 一族**：把 `ddgiShift` 也按 `surfaceConsume` 门控（写成
+ *      `surfaceConsume ? origin − rtOrigin : 0` 这种"与 surfaceParams 对称"的形态）→ 「ddgiShift
+ *      不受 surfaceConsume 门控」用例的①臂红。把减法去掉（直接写 `origin`）→ ①②④臂红
+ *      （③臂恰好同值，正是它存在的理由：它钉的是退化形态，不是正确形态）。先在 float 里做差
+ *      → ④臂（1e6 远工作点）红。让 `ddgiShift` 与 `surfaceParams.yzw` 各减一次原点 → ②臂红。
+ *      ⚠ **本文件测不到真根因**：债-187 坏在装配层（`buildSceneTlas` 没把 RT 原点灌进
+ *      `RtgiGridTuning::rtOrigin`），而 `buildSceneTlas` 住 module `main`（可执行文件，测试链不到）
+ *      ⟹ 那一层的判据是实机读数（`docs/contact_shadow_plan.md` §7.2b 的因果 A/B）+ 本条③臂的
+ *      可观察性。**已知覆盖缺口**：门开而 rtOrigin 恒零这种形态，零设备层没有任何断言会红。
  *   ⑥ writeSceneStaging 里**其它区**用错基址 → 本测试不红（与 test_wet_params 同款已知覆盖
  *      缺口：那些区仍是内联 memcpy，单测复刻结构、不调用真实写侧）。⚠ 本条**原先写的是
  *      「writeSceneStaging 用错基址 → 不红」，覆盖的是整个 RTGI 区**；M1-B 把 RTGI 区的写侧
@@ -295,6 +304,79 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 	// x = 本臂传入的 AO 通道编码（1 = ssao），它**不随** surfaceConsume / 远原点变。
 	CHECK(far.sceneData.rtgiGrid.x == 1.0f);
 	CHECK(far.sceneData.rtgiAoParams == glm::vec4{1.0f, 0.0f, 0.0f, kRtgiSignalScale});
+}
+
+TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受 surfaceConsume 门控**（债-187，变异⑪）") {
+	// 为什么单独一条（不是把 surfaceParams 那条复制一遍）：这两枚 vec4 装的是**同一个差**，
+	// 但门不同——`surfaceParams.yzw` 由 `surfaceConsume` 门控（门关写 0 是它有单测钉的既有契约），
+	// `ddgiShift` **不门控**（消费者 = DDGI sample/trace + `contact_shadow` 的 rt 档，与那道门正交）。
+	// 🔴 债-187 的实际失效不在本函数，而在**装配层**：`RtgiGridTuning::rtOrigin` 以前只在
+	// `runRtgiSurfaceConsume`（门 `rtgi.surface_probes_consume`，出厂关）里写 ⟹ 出厂态它是零值
+	// 哨兵 ⟹ 本函数算出的"差"静默退化成渲染原点本身 ⟹ 射线原点偏一整枚 rtOrigin（实机 2.4–4.5 m）。
+	// 本条因此钉两件事：① 这个差不许被别人的门吃掉（把 `ddgiShift` 也写成
+	// `surfaceConsume ? … : 0` 这个"看起来对称"的变异当场红）；② 零值 rtOrigin 的形态是**可观察**
+	// 的（第三臂），这样"装配层忘了灌 rtOrigin"在图像判据之外至少留下一条可跑的读数。
+	constexpr glm::dvec3 kOrigin{1.25, 0.75, -0.5};
+	constexpr glm::dvec3 kRtOrigin{0.5, -0.25, 2.0};
+	// ① 门关臂（surfaceConsume = false）：surfaceParams 整枚为 0，而 ddgiShift **照写差**。
+	FrameDrawList gateOff;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = false;
+		t.rtOrigin = kRtOrigin;
+		fillRtgiParams(gateOff, t, kOrigin, 1.0f, false);
+	}
+	CHECK(gateOff.sceneData.rtgiSurfaceParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	CHECK(gateOff.sceneData.ddgiShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});  // 期望闭式手算
+	// ② 门开臂（surfaceConsume = true）：两枚字段必须**逐位相等**（同一个差的两个投影；
+	// 任何一边自己减一次原点 / 少减一次，这一条就红——它钉的是"没有第二个真相源"）。
+	FrameDrawList gateOn;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = true;
+		t.rtOrigin = kRtOrigin;
+		fillRtgiParams(gateOn, t, kOrigin, 1.0f, false);
+	}
+	CHECK(gateOn.sceneData.ddgiShift.x == gateOn.sceneData.rtgiSurfaceParams.y);
+	CHECK(gateOn.sceneData.ddgiShift.y == gateOn.sceneData.rtgiSurfaceParams.z);
+	CHECK(gateOn.sceneData.ddgiShift.z == gateOn.sceneData.rtgiSurfaceParams.w);
+	CHECK(gateOn.sceneData.ddgiShift.w == 0.0f);  // 保留位恒 0（不是 -0，也不是脏值）
+	// ③ 债-187 形态的读数：rtOrigin = 0 而渲染原点非零 ⟹ ddgiShift **等于渲染原点本身**
+	// （不是 0、也不是差）。装配层因此必须保证「门开时 rtOrigin 非零」，本条只钉住退化形态可观察。
+	FrameDrawList sentinel;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = false;
+		t.rtOrigin = glm::dvec3{0.0, 0.0, 0.0};
+		fillRtgiParams(sentinel, t, kOrigin, 1.0f, false);
+	}
+	CHECK(sentinel.sceneData.ddgiShift == glm::vec4{1.25f, 0.75f, -0.5f, 0.0f});
+	CHECK(sentinel.sceneData.ddgiShift != glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	// ④ 远工作点（变异④同族）：差是小量、先在 float 里做差会被吃光。
+	// 🔴 工作点必须选在 **float32 表示不了这个偏移**的地方，否则这条臂是摆设：
+	// 1e6 处 ulp = 2^-3 ≈ 0.125，1e6+0.5 精确可表示 ⟹ 「先在 float 里减」与「double 里减」
+	// 同值 ⟹ 实测该变异**绿**（本条第一版就栽在这里，是变异自检抓出来的）。
+	// 1e7 处 ulp = 1.0 ⟹ 1e7+0.5 / +0.25 / −0.5 全部舍入到 1e7 ⟹ float-first 给出 (0,0,0)。
+	FrameDrawList far;
+	{
+		auto t = probeTuning(true);
+		t.surfaceConsume = false;
+		t.rtOrigin = glm::dvec3{10'000'000.0, 10'000'000.0, 10'000'000.0};
+		fillRtgiParams(far, t,
+			glm::dvec3{10'000'000.5, 10'000'000.25, 9'999'999.5}, 1.0f, false);
+	}
+	CHECK(far.sceneData.ddgiShift == glm::vec4{0.5f, 0.25f, -0.5f, 0.0f});
+	// ⑤ 串位对照：ddgiShift 与 ddgiParams / ddgiTexels 互不侵犯（三条 DDGI 字段各写各的）。
+	auto t5 = probeTuning(true);
+	t5.ddgiConsume = true;
+	t5.ddgiTexels = glm::vec4{3.0f, 4.0f, 5.0f, 6.0f};
+	t5.ddgiBiases = glm::vec3{0.125f, 0.25f, 0.5f};
+	t5.rtOrigin = kRtOrigin;
+	FrameDrawList mix;
+	fillRtgiParams(mix, t5, kOrigin, 1.0f, false);
+	CHECK(mix.sceneData.ddgiParams == glm::vec4{1.0f, 0.125f, 0.25f, 0.5f});
+	CHECK(mix.sceneData.ddgiTexels == glm::vec4{3.0f, 4.0f, 5.0f, 6.0f});
+	CHECK(mix.sceneData.ddgiShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
 }
 
 TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中心（shader uvw 公式的 CPU 镜像）") {

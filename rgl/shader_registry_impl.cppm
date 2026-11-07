@@ -356,7 +356,8 @@ namespace RGL {
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
-			uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi) {
+			uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi,
+			uint32_t contactShadowSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
@@ -410,6 +411,16 @@ namespace RGL {
 		// 细则见 addModelEntry 同名注释；不声明 = 批 M 过滤不烘）。
 		b.extra.push_back({.binding = 15, .sampler = false, .heapSlot = evssmMapSlot});
 		b.extra.push_back({.binding = 16, .sampler = true,
+			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
+				* res.getSamplerHeap().getDescriptorSize()});
+		// 债-178 接触阴影（binding 17 = R8 可见度 / 18 = 共享 LINEAR sampler，与 8/16/45 同一枚
+		// sampler 的堆槽，不新发号）。**恒绑定、不看门**（同 46/47/52 那条纪律：被强制的是
+		// mapping 存在，实测删掉 = 启动期 VUID-11292）。门关时调用点传的是 **1×1 白纹理**
+		//（`AssetTable::getTexture(0).heapSlot`）⟹ shader 读到恒 1.0 ⟹ `shadowFactor × 1.0`
+		// 是 IEEE 精确旁路 ⟹ 出厂截图锚逐位不变。细则 → addLightEntry 接口注释里
+		// `contactShadowSlot` 那一段。
+		b.extra.push_back({.binding = 17, .sampler = false, .heapSlot = contactShadowSlot});
+		b.extra.push_back({.binding = 18, .sampler = true,
 			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
 				* res.getSamplerHeap().getDescriptorSize()});
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享

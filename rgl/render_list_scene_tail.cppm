@@ -242,6 +242,12 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	// surfaceConsume（门关写 0 是它有单测钉的既有契约），故 DDGI 自带一份，两扇门不共享字节。
 	// 🔴 减法在 double 域做、最后一步才收窄（同上面 lo 那条：两个大数先在 float 里做差 =
 	// 远工作点上小偏移被吃光，GI 整体平移而读数"看着像对的"）。
+	// 🔴 **「无条件写」≠「无条件正确」**（债-187）：本行的正确性完全取决于 `tuning.rtOrigin`
+	// 是不是**真**原点。它由 `buildSceneTlas` 在 TLAS 建成后无条件灌（以前只在
+	// `runRtgiSurfaceConsume` 里写 ⟹ 出厂态拿零值哨兵 ⟹ 这里算出的差静默退化成 `origin` 本身
+	// ⟹ DDGI 与接触阴影 rt 档的射线原点偏一整枚 rtOrigin）。门关（没有 TLAS）时 rtOrigin 恒零、
+	// 本行退化成 `origin`，但那条路上**没有任何消费者**（`ddgiConsume` 与 rt 档都进不了图）；
+	// 门开而 rtOrigin 为零 = bug 形态，不是合法尾区。判据 = `tests/test_rtgi_params.cppm`。
 	const glm::dvec3 ddgiShift = origin - tuning.rtOrigin;
 	out.sceneData.ddgiShift = {static_cast<float>(ddgiShift.x), static_cast<float>(ddgiShift.y),
 		static_cast<float>(ddgiShift.z), 0.0f};

@@ -172,8 +172,10 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 52u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 53u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
+	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
+	                                  // （三档化后规则数不变：一条规则换了谓词，不是加一条）
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
 	                                  // meshlet.debug/tint 三条 → meshlet.instrument 一条，
 	                                  // meshlet.switch 两条 → meshlet.mode 一条（互斥行整删）；
@@ -183,7 +185,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	CHECK(blockKeys.size() == 23u);   // 2 + 3 + 4 + 2 + 2 + 2 + 8（csm 两块键：slope_bias + force_cascade；
 	                                  // meshlet 块 8 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct）
 	CHECK(echo.size() == 37u);
-	CHECK(shadowEcho.size() == 14u);
+	CHECK(shadowEcho.size() == 15u);  // 14 → 15：债-178 加顶层 contact_shadow 一枚门（2026-11-07 由布尔换成三档枚举，键数不变）
 	CHECK(meshletKeys.size() == 10u); // 整块 10 枚（债-106 红线：接管整块 = 一枚都不能少；
 	                                  // 债-129 S2 起 debug+tint 合并为 instrument、
 	                                  // overlay+switch 合并为 mode；N10 P2 加 shadow_proxy；
@@ -201,7 +203,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 61u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）
+	CHECK(distinctGateCount(unionGates) == 62u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
 		return hasGate(echo, k) || hasGate(shadowEcho, k) || hasGate(meshletKeys, k);
@@ -413,6 +415,43 @@ TEST_CASE("gate_lint warn 组（shadow）：izb 开 = warn（交付默认已关�
 	// 反向：交付默认（izb 关）零 findings —— 变异红线：谓词写成恒真即红
 	CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "izb.on")
 		== nullptr);
+}
+
+TEST_CASE("gate_lint warn 组（shadow）：contact_shadow **只有 rt 档**蕴含 rtgi.enabled（三档化的核心判据）") {
+	// 这条规则是三档化里**唯一档相关**的 lint 判据，也是两档**语义差别**的机器化表达：
+	// ss 档读本帧深度缓冲，`rtgi.enabled=false` 是它的正常用法；rt 档追 TLAS，那扇门是前置。
+	// 变异红线：
+	// ① 谓词写成 `contactShadow != off`（把 ss 也判进去）→ 「ss 档 + rtgi 关 = 不喊」那条红
+	//    = 屏幕空间档在每一次不依赖 RT 的正常运行里被假警淹一下（假警的长期代价是把真警淹掉）；
+	// ② 谓词整个删掉 → 「rt 档 + rtgi 关 = warn」那条红；
+	// ③ 谓词反了（判 rtgiEnabled 而不是 !rtgiEnabled）→ 两条同时红。
+	const auto def = passesOf(deferredRenderGraphDesc());
+	{  // 正例：rt 档 + rtgi 关 ⟹ 恰一条 warn，且消息要**指向另一档**（只喊"你错了"不喊"怎么办"
+	   // 的 warn 等于让人把门关掉，而关掉不是这里的解）
+		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
+			ShadowConfig{.contactShadow = ContactShadowMode::rayTraced});
+		REQUIRE(find(fs, "contact_shadow") != nullptr);
+		CHECK(find(fs, "contact_shadow")->severity == GateSeverity::warn);
+		CHECK(find(fs, "contact_shadow")->message.find("rtgi.enabled") != std::string::npos);
+		CHECK(find(fs, "contact_shadow")->message.find("\"ss\"") != std::string::npos);
+	}
+	{  // 反向①（本用例的主角）：**ss 档 + rtgi 关 = 不喊**。这一条就是「接触阴影不再依赖 RT」
+	   // 在 lint 层的断言，与实机那条 `--set rtgi.enabled=false --set shadow:contact_shadow="ss"`
+	   // 冒烟 errors=0 互为表里（实机那条在 docs/contact_shadow_plan.md §验收）。
+		const auto fs = lint(DiagnosticsConfig{}, def, kHappyEnv,
+			ShadowConfig{.contactShadow = ContactShadowMode::screenSpace});
+		CHECK(find(fs, "contact_shadow") == nullptr);
+	}
+	{  // 反向②：rt 档 + rtgi **开** = 不喊（蕴含满足）
+		RuntimeConfig r;
+		r.rtgiEnabled = true;
+		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv,
+			ShadowConfig{.contactShadow = ContactShadowMode::rayTraced}, r), "contact_shadow")
+			== nullptr);
+	}
+	{  // 反向③：出厂默认（off）不喊
+		CHECK(find(lint(DiagnosticsConfig{}, def, kHappyEnv), "contact_shadow") == nullptr);
+	}
 }
 
 TEST_CASE("gate_lint warn 组（shadow）：izb.dump_frame × izb 关") {

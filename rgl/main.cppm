@@ -14,6 +14,7 @@ import rlstd;
 import camera_config;       // CameraConfig
 import scene_config;        // SceneConfig
 import runtime_config;      // RuntimeConfig
+import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferSlotsAndLightEntry / assembleBackEnd 入参）
 import vulkan_window;       // SDLWindow
 import render_graph;        // CompiledRenderGraph
 import vk_device;           // DeviceContext
@@ -167,6 +168,20 @@ export struct CompiledGraphResult {
 	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律，理由逐字同
 	/// 上面那条（少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state）。
 	bool ddgiDecorated = false;
+	/// 债-178 **接触阴影**（门 configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）是否落图
+	/// （档 != off **且**图里有 deferred 光照 pass **且** G-buffer 契约表齐）。落图 = 图里多了一条
+	/// `contact_shadow` 全屏 pass + 一张 R8 附件，且 light 多了一条 sampleRead 输入。装配层据此决定：
+	///  · 建 `contact_shadow` 条目（`addContactShadowEntry`，SPV 由**档位**选，见下面那条）；
+	///  · `ensureContactShadowSlot` 领那张图的采样槽（light 条目 binding 17）；
+	/// 关（出厂默认 `"off"`）= false = 两件事一件都不做，而 light 条目 binding 17 指向 1×1 白纹理。
+	/// 🔴 本字段只回答「**有没有**」，「**哪一份 SPV**」由档位回答（`"ss"` 采深度、`"rt"` 追 TLAS，
+	/// 两者的绑定面不同）。两个源必须合取使用（`assembleBackEnd` 里做）：只看档位而忽略本字段 =
+	/// 建了一条没有 pass 执行的条目；只看本字段而不知道档位 = 选错 frag。
+	/// 🔴 与 `rtaoDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律：门开而装饰没落图时
+	/// 装配若照样建条目 = 建了一条没有 pass 执行的条目，而图上那条 light 又没声明输入 =
+	/// 采一张从未转布局的图（VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者
+	/// **暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
+	bool contactShadowDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
 	 * 不支持，与图里没有 highlight 一一对应）。
@@ -485,8 +500,8 @@ export void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake,
  * RTGI 表面探针（阶段 3，**消费端**）：门（`rtgi.surface_probes_consume`，默认 false）开时把
  * 阶段 1 的**内存**探针表 + 阶段 2 的**内存** SH9 cells 建成消费端查找结构（哈希格 + 记录表 +
  * 格参数，`rtgi_surface_consume::buildSurfaceConsumeLookup`），装进 binding 48..51
- * （`Resources::installRtgiSurfaceBuffers`），并点亮 scene data `surfaceParams`
- * （`RtgiGridTuning::surfaceConsume/rtOrigin`）⟹ light/transparent 的 GI 项改走表面查找。
+ * （`Resources::installRtgiSurfaceBuffers`），并点亮 scene data `surfaceParams.x`
+ * （`RtgiGridTuning::surfaceConsume`）⟹ light/transparent 的 GI 项改走表面查找。
  *
  * 🔴 **判门在本函数内**（门关 = 直接返回、零分配零描述符写——四枚截图锚逐位不变的构造性保证）。
  * 🔴 **响亮失败，不静默回落**（consume 门的语义 = 显式授权）：`rtgi.surface_probes` 或
@@ -497,14 +512,13 @@ export void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake,
  * `RtgiGridTuning::consume`）**之后**。启动期一次性（表随进程，换表 = 重启）。
  * @param device 设备层（门位 `rtgiEnabled()`）
  * @param resources 资源层（装表落点；buffer 随其生命周期——生命周期红线）
- * @param rtAssembly 已 `buildTlas` 的装配表（读 RT 原点，供每帧 `渲染原点 − RT 原点` 做差）
  * @param rg 场景 registry（读写 ctx `RtgiGridTuning`）
  * @param runtime 运行配置（门位 `rtgiSurfaceProbesConsume` / `rtgiSurfaceProbes`）
  * @param probe 阶段 1 播种器（读其内存探针表；门开时调用方保证已 run）
  * @param bake 阶段 2 烘焙器（读其内存 cells；同上）
  */
 export void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
-	const RtAssembly& rtAssembly, entt::registry& rg, const RuntimeConfig& runtime,
+	entt::registry& rg, const RuntimeConfig& runtime,
 	const std::optional<RtgiSurfaceProbe>& probe, const std::optional<RtgiSurfaceBake>& bake);
 
 /**
@@ -675,13 +689,24 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse_full` SAMPLED_IMAGE 槽（light 条目 binding 52；
  *        来源 = `ensureRtgiDiffuseFullSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
  *        条目吃同一组堆槽，36..45 / 48..51 同先例）
+ * @param contactShadow 债-178 **接触阴影档位**（三档枚举）。🔴 调用点传的是**图事实与档位的合取**：
+ *        图里没落那条 pass（`contactShadowDecorated == false`）就传 `off`，落图了才传配置那一档
+ *        ——图事实决定「有没有」，配置只决定「哪一份 SPV」。两个源分开的后果 = 建了一条没有
+ *        pass 执行的条目（今天装饰器返回 false 会先拒启动，两者**暂时**等价；吃图形态 =
+ *        把"暂时等价"变成"结构上不可能不等价"，逐字同 `rtaoTlasSlotOrThrow` 那条纪律）。
+ * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件，
+ *        由调用点 `assembleBackEnd` 决定并先于本函数领好）
+ * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**；其余档 = nullopt，
+ *        本函数不读。判点在 `main:impl::contactTlasSlotOrThrow`）
  * @return G-buffer 5 个堆槽号；既非 deferred 也非 ssr 时为空 optional（此时不建 light 条目）
  * @note G-buffer RT 创建失败 → 抛 std::runtime_error
  */
 export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi);
+	uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi,
+	ContactShadowMode contactShadow = ContactShadowMode::off, uint32_t contactShadowSlot = 0,
+	std::optional<uint32_t> contactTlasSlot = {});
 
 /**
  * C2/C2b：场景实体注册——per **entity**：模型 entity（rootTransform = T·Rx·Ry·Rz·S，
@@ -1072,6 +1097,18 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
  *                 `rtgi.realtime=false` + `gi_source="ddgi"` 会拒启动并说"rtgi.enabled=false"，
  *                 而配置里它是 true、烘焙日志也在（消息指错门 = 排查方向被带走）。
  *                 生命周期同 `rtgiBake`（指向的对象必须比返回的 RenderBackEnd 活得久）。
+ * @param contactTlasSlot 债-178 接触阴影的 TLAS 堆槽（透给 `gBufferSlotsAndLightEntry` 建
+ *                 `contact_shadow` 条目）。有值 ⟺ **档位是 `rayTraced` 且图事实已落图**（判点 =
+ *                 `main:impl::contactTlasSlotOrThrow`，蕴含不满足即抛，不静默回落）。
+ *                 nullopt = 不追 TLAS（门关，**或**屏幕空间档）= light 条目 binding 17 在门关时
+ *                 指向 1×1 白纹理。
+ *                 🔴 来源唯一 = `RtgiBake::traceSlots()->tlas`（与 RTAO / DDGI 同一枚，**不另建**）。
+ *                 🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量，逐字同
+ *                 `rtaoTlasSlot` 那条「实参求值序未指定」的理由。
+ * @param contactShadow 债-178 接触阴影**档位**（来自 `shadowFormPlan(shadowConfig()).contactShadow`，
+ *                 与图装饰用的是同一份决策表）。本函数把它与图事实 `contactShadowDecorated`
+ *                 做**合取**后再往下传（图事实决定「有没有」，档位决定「哪一份 SPV」）；
+ *                 `ss` 档在这里多领两枚与 rtgi 无关的槽（depth 采样槽 + point sampler，都幂等）。
  */
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
 									 SceneDataService& sceneData, SamplerLibrary& samplers, Environment& env,
@@ -1087,7 +1124,9 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 RGL::RtgiBake* ddgiBake = nullptr,
 									 const DdgiConsumerSlots& ddgiSlots = {},
 									 const DdgiVolumeDesc& ddgiVolume = {},
-									 bool ddgiDecorated = false);
+									 bool ddgiDecorated = false,
+									 ContactShadowMode contactShadow = ContactShadowMode::off,
+									 std::optional<uint32_t> contactTlasSlot = {});
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

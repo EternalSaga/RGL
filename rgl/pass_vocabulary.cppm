@@ -54,14 +54,14 @@ export struct RgStateName {
 };
 
 /**
- * pass.state 全量状态名词表（**单一真相源**，14 条）——键集合 = StateKit::stateFor
+ * pass.state 全量状态名词表（**单一真相源**，16 条）——键集合 = StateKit::stateFor
  * 能解析的名字集合（static_assert 绑定）；按 scope 派生出图校验用的两个子集。
  *
  * 加一个状态 = 本表加一行 + StateKit 加成员与实现（漏实现编译不过）；
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 15> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 16> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -70,6 +70,9 @@ export inline constexpr std::array<RgStateName, 15> kAllPassStates{{
 	{"light", RgStateScope::fullscreenPass},
 	{"ao", RgStateScope::fullscreenPass},      // 批 11.4：SSAO 全屏终图
 	{"rtao", RgStateScope::fullscreenPass},    // 2026-11-06：RTAO 通道（`ao` 的互斥替身，见 kRtaoState）
+	// 2026-11-07 债-178：接触阴影（沿太阳方向的一条短 RT 射线，乘在**直接光**的阴影因子上）。
+	// 与两条 AO 通道**不互斥**：三条各写一张附件、各乘一个光照项（分工表 → docs/rtgi_plan.md §4.3）。
+	{"contact_shadow", RgStateScope::fullscreenPass},
 	{"velocity", RgStateScope::fullscreenPass},  // 批 14.4：逐像素速度场（FSR 输入，与 ao 同形）
 	{"taa", RgStateScope::fullscreenPass},      // 批 12.6：时域滤波全屏 pass（与 ao 同形）
 	{"ao_apply", RgStateScope::fullscreenPass},  // 批 14.5：AO 施加点独立 pass（与 ao/taa 同形）
@@ -150,6 +153,16 @@ export inline constexpr std::string_view kAoState = "ao";
  * 那两行（name/state）。
  */
 export inline constexpr std::string_view kRtaoState = "rtao";
+
+/**
+ * 接触阴影 pass 的 state 名（2026-11-07 债-178）。与 `kAoState` / `kRtaoState` 同因升为具名常量：
+ * 比较侧 = `decorateContactShadowPass`（它锚的是 `kDeferredLightState`，本名字出现在它插入的
+ * pass 上）与单测，构造侧 = 装饰器自己写入的 name/state 两行。
+ * ⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
+ * 🔴 **它不是第三条 AO 通道**：`ao`/`rtao` 写同一张 `ao` 附件、乘 IBL 漫反射或 GI，本条写自己的
+ * `contact_shadow` 附件、乘**直接光**。三条同时在场是合法形态（施加点不同项，不双施）。
+ */
+export inline constexpr std::string_view kContactShadowState = "contact_shadow";
 
 /**
  * drawMesh pass 的合法 state 子集（派生自 kAllPassStates，scope = meshPass）——
@@ -264,6 +277,10 @@ static_assert(isKnownStateName(kAoState) && isFullscreenPassState(kAoState),
 	"kAoState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 static_assert(isKnownStateName(kRtaoState) && isFullscreenPassState(kRtaoState),
 	"kRtaoState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
+// 接触阴影同一条绑定（债-178）：改名 = 编译不过，而不是留下恒假的死判据。
+static_assert(isKnownStateName(kContactShadowState)
+		&& isFullscreenPassState(kContactShadowState),
+	"kContactShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 
 // 同名同数校验（StateKit 用它做 static_assert）。三个函数各管一段，合成一条判据；
 // 用 `export { }` 包一块是因为 doc 检查的"可跳过 template 引入行"只认行首

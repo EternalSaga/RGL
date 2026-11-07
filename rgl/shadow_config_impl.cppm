@@ -42,6 +42,13 @@ ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg) {
 		.spvSuffix = suffix,
 		.buildEvssmMoments = cfg.mode == ShadowMode::evssm,
 		.consumeIzbMask = cfg.izb,
+		// 债-178 接触阴影：**直通**，刻意**不**掺 drawAtlas。理由逐字同上面 consumeIzbMask
+		// 那一条（IZB 的构造判据今天就只有 izbShadow，掺了就把它拆的东西重新立一遍）。
+		// ⚠ 与 IZB 有一处**不同**：IZB 是阴影图**自己**的近场替身（mode=none 时它确实无意义，
+		// 那条 error 由 gate_lint 喊），而接触阴影是一条**独立的光照遮挡源**——mode=none 时
+		// 阴影图不画，但太阳还在照，接触那一圈**照样缺**。所以这里不判 mode，也不该让
+		// gate_lint 拿 izb 那条 error 的形去报它。
+		.contactShadow = cfg.contactShadow,
 	};
 }
 
@@ -94,6 +101,48 @@ std::expected<ShadowMode, Error> parseShadowMode(std::string_view name) {
 		return ShadowMode::evssm;
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 		fmt::format("mode must be \"none\", \"csm\", \"pcss\" or \"evssm\", got \"{}\"", name)});
+}
+
+/**
+ * contactShadowModeName 定义：三态 ↔ `contact_shadow` 配置名的唯一映射（回显与告警共用）。
+ * 与 parseContactShadowMode 的解析表**必须同集合**——tests/test_scene_config.cppm 的
+ * 「回显 = 配置名」往返断言钉住这一层（改一边就红）。
+ * @param mode 接触阴影档位
+ * @return 配置名
+ */
+const char* contactShadowModeName(ContactShadowMode mode) {
+	switch (mode) {
+		case ContactShadowMode::off: return "off";
+		case ContactShadowMode::screenSpace: return "ss";
+		case ContactShadowMode::rayTraced: return "rt";
+	}
+	return "?";  // 不可达（枚举穷尽）；写出来只为不调用 UB 兜底路径的 printf 风格断言
+}
+
+/**
+ * parseContactShadowMode 定义（接口注释见 shadow_config.cppm）。合法值清单与
+ * contactShadowModeName 同集合；未知值 fail-fast 的理由（静默回落 = 「你以为在测 ss 其实跑的是
+ * rt」，而两档的画面差别正是本刀要量的东西）→ `ContactShadowMode` 注释。
+ * @param name 配置里的字符串值
+ * @return 枚举值；非法串返回 ConfigLoadFailed
+ */
+std::expected<ContactShadowMode, Error> parseContactShadowMode(std::string_view name) {
+	if (name == "off")
+		return ContactShadowMode::off;
+	if (name == "ss")
+		return ContactShadowMode::screenSpace;
+	// 🔴 `"rt"` 是**有效档**（2026-11-07 恢复）。它一度被改名成 `"rt-experimental"` 并显式拒绝
+	// 旧名，理由是「实测把接触阴影加在向阳侧，物理方向错误，根因挂债-186 的 TLAS/BLAS 几何」——
+	// **那个归因是错的**。真根因 = `RtgiGridTuning::rtOrigin` 只在 `surface_probes_consume` 门开时
+	// 才被赋值，出厂态是零值哨兵 ⟹ scene data 的 `ddgiShift` 退化成渲染原点 ⟹ 射线原点偏一整枚
+	// RT 原点（用户机位 2 偏 2.4 m、旧机位偏 4.5 m）。修好后（债-187）向阳侧暗块归零、旧机位从
+	// 0 命中变成命中正确实例。BLAS/TLAS 几何与光栅逐字段核对通过（1591/1591），不是它坏的。
+	// 读数与因果 A/B → `docs/contact_shadow_plan.md` §7.2b。
+	if (name == "rt")
+		return ContactShadowMode::rayTraced;
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("contact_shadow must be \"off\", \"ss\" or \"rt\", got \"{}\"",
+			name)});
 }
 
 namespace {
@@ -223,6 +272,42 @@ std::optional<std::string> applyIzbKey(sol::table& root, ShadowConfig& cfg,
 	return std::nullopt;
 }
 
+/**
+ * 顶层 `contact_shadow` 读取（债-178 接触阴影，2026-11-07 三档化）：**只收字符串**，
+ * 其他类型 = 报错不静默回落（与 `applyIzbKey` / `checkTableOrAbsent` 同一族类型闸门），
+ * 合法值集合由 `parseContactShadowMode` 单点持有（未知值 fail-fast，理由 → `ContactShadowMode`）。
+ *
+ * 🔴 为什么不用 `sol::optional<std::string>` 直读（`mode` 那一行的写法）：那条路径对**非字符串**
+ * 值走的是 sol 的宽松转换，`contact_shadow = true` 会被读成一个能转成字符串的东西而**不报错**；
+ * 而本键刚从布尔换成枚举，**旧配置文件里就躺着 `contact_shadow = false` 这种活体**——布尔必须
+ * 明确拒掉并点名新写法，让「改了代码没改配置」以启动失败出声，而不是静默变成「关」（关恰好是
+ * 默认值，静默回落会让一个已经配好接触阴影的目录看起来一切正常）。键轨迹**总是**记
+ * `contact_shadow`（回显覆盖率护栏的输入）。
+ * @param root 配置根表
+ * @param cfg 写入目标（contactShadow）
+ * @param trace 键轨迹
+ * @return 合法（含缺键）= nullopt；有值 = 错误消息
+ */
+std::optional<std::string> applyContactShadowKey(sol::table& root, ShadowConfig& cfg,
+	ShadowKeyTrace& trace) {
+	trace.read.emplace_back("contact_shadow");
+	sol::object o = root["contact_shadow"];
+	if (!o.valid() || o.get_type() == sol::type::lua_nil)
+		return std::nullopt;
+	if (o.get_type() == sol::type::boolean)
+		return std::string(
+			"contact_shadow 现在是档位字符串 \"off\" / \"ss\" / \"rt\"（不再是布尔）；"
+			"旧的 true 请写 \"rt\" 或 \"ss\"，旧的 false 请写 \"off\" 或整行删掉");
+	if (o.get_type() != sol::type::string)
+		return fmt::format("contact_shadow must be a string \"off\", \"ss\" or \"rt\", got {}",
+			solTypeName(o.get_type()));
+	auto mode = parseContactShadowMode(o.as<std::string_view>());
+	if (!mode)
+		return mode.error().message;
+	cfg.contactShadow = *mode;
+	return std::nullopt;
+}
+
 // ———— 门回显（kGateEcho 同派生化，docs/archive/gate_lint_plan.md §3-B）————
 
 /** 回显表条目：lua 键名 + 取值器（非捕获 lambda → 函数指针，格式化用 fmt）。 */
@@ -246,6 +331,10 @@ const ShadowGateEcho kShadowEcho[]{
 	{"izb.on", [](const ShadowConfig& c) { return fmt::format("{}", c.izb); }},
 	{"izb.grid", [](const ShadowConfig& c) { return fmt::format("{}", c.izbGrid); }},
 	{"izb.dump_frame", [](const ShadowConfig& c) { return fmt::format("{}", c.izbDumpFrame); }},
+	// 债-178 接触阴影（顶层三档枚举）。加这一行同时拿到三件事：回显差集自动带出、未知键护栏认得它、
+	// 覆盖率护栏要求解析器读过它（漏记者被 tests 的覆盖率断言拦下）。
+	{"contact_shadow",
+		[](const ShadowConfig& c) { return std::string(contactShadowModeName(c.contactShadow)); }},
 	{"csm.slope_bias", [](const ShadowConfig& c) { return fmt::format("{}", c.csm.slopeBias); }},
 	{"csm.force_cascade", [](const ShadowConfig& c) { return fmt::format("{}", c.csm.forceCascade); }},
 	{"pcss.sun_degrees", [](const ShadowConfig& c) { return fmt::format("{}", c.pcss.sunDegrees); }},
@@ -454,6 +543,10 @@ std::string describeAllShadowGates(const ShadowConfig& cfg) {
 		}
 
 		if (auto err = applyIzbKey(root, cfg, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("shadow config ({}): {}", path, *err)});
+		// 债-178 接触阴影（顶层布尔，类型闸门见 applyContactShadowKey）。
+		if (auto err = applyContactShadowKey(root, cfg, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("shadow config ({}): {}", path, *err)});
 		// csm/pcss/evssm：存在必须是表（类型错 = 报错不静默）。三块的读集 = 各自的**字段键**

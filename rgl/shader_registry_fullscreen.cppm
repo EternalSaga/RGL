@@ -1,8 +1,8 @@
 module;
 #include <fmt/format.h>  // addAoEntry 的变体日志与抛错消息（GMF 先例 = shader_registry:impl 同头）
 /**
- * shader_registry:fullscreen —— 全屏后处理 pass 条目组（tonemap / ao / velocity /
- * ao_apply / taa / ssr_trace / ssr）实现单元（批 15.1 前半自 :impl 拆出，先例 = vk_renderer:offgraph；
+ * shader_registry:fullscreen —— 全屏后处理 pass 条目组（tonemap / ao / rtao / contact_shadow /
+ * velocity / ao_apply / taa / ssr_trace / ssr）实现单元（批 15.1 前半自 :impl 拆出，先例 = vk_renderer:offgraph；
  * 批 15.3-B：ssr 拆成 trace + apply 两条目）。
  *
  * 拆的 cohesion 判据：这些 add*Entry 是**同一形状**的三件套——全屏 drawLight pass、
@@ -13,6 +13,7 @@ module;
 module shader_registry:fullscreen;
 
 import shader_registry;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import shadow_config;  // ContactShadowMode（addContactShadowEntry 按档选 spec）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -146,6 +147,79 @@ namespace RGL {
 			logger->info("pipeline entry: rtao（RTAO，rtao.frag；depth slot {} / normal slot {} / "
 				"TLAS slot {}）→ 下标 {}",
 				depthSlot, normalSlot, tlasSlot, index);
+		return index;
+	}
+
+	/**
+	 * addContactShadowEntry 实现（契约见接口注释；债-178 接触阴影，2026-11-07 三档化）。
+	 * **条目名 = pass state = `"contact_shadow"`（不带档后缀）**，执行器按 state 查条目
+	 * ⟹ 少建这一条 = Renderer 构造期 throw 点名 state（`findMissingGraphEntry`，不是静默不画）。
+	 * 带档后缀的只有 **spec**（选哪份 frag）。
+	 */
+	uint32_t ShaderRegistry::addContactShadowEntry(ContactShadowMode mode, uint32_t depthSlot,
+		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot) {
+		// 档 → spec。🔴 穷尽 switch 不写 default（-Wcovered-switch-default 已第一方启用）：
+		// 将来加第四档时编译器直接点名这里没改。
+		const char* specName = nullptr;
+		switch (mode) {
+			case ContactShadowMode::off:
+				// off = 装饰器没落图 = 调用方根本不该建条目。走到这里说明「图事实」与「档位」
+				// 两个源已经对不上，静默挑一份 SPV = 造一条没有 pass 执行的条目（响亮失败）。
+				throw std::runtime_error(
+					"addContactShadowEntry: contact_shadow = off 不该建条目"
+					"（门关 = 图里没有这条 pass，light 的 binding 17 指 1×1 白纹理）");
+			case ContactShadowMode::screenSpace: specName = "contact_shadow_ss"; break;
+			case ContactShadowMode::rayTraced: specName = "contact_shadow_rt"; break;
+		}
+		if (auto idx = pipelineIndex("contact_shadow"))
+			return *idx;
+		const RGL::PipelineSpec* spec = findSpec(specName);
+		if (!spec)
+			throw std::runtime_error(fmt::format("pipeline spec not found: {}", specName));
+		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		RGL::PipelineBindings b{};
+		b.descriptorSize = descriptorSize;
+		b.slotVertex = 0;   // binding 0/1 占位（mesh = light.mesh 全屏大三角，不声明顶点）
+		b.slotIndex = 1;
+		sceneData.ensure();  // 幂等创建 scene data buffer + 各子范围槽（批 N+1 起无返回槽号）
+		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
+		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
+		b.hasSceneData = true;
+		const uint32_t samplerHeapOffset =
+			samplerSlot * res.getSamplerHeap().getDescriptorSize();
+		// 🔴 号 = 两份 shader 文件（`contact_shadow_ss.frag.slang` / `contact_shadow_rt.frag.slang`）
+		// 的「绑定面」段：4 = depth / 5 = point sampler / 6 = position / 7 = normal / 8 = TLAS。
+		// 两档**共用** 6/7，4/5 只有 ss 声明、8 只有 rt 声明——本函数一次绑**并集**，SPV 没声明的
+		// 由 `bakeBindingMappings` 按真声明集合裁掉（批 M）。为什么不做成「按档各写一份 binding」：
+		// 两份 binding 会漂，而漂移不报错（并集 + 裁剪 = 只有一份代码）。
+		// 两侧号不一致的后果**不是静默读错堆槽**：C++ 写 4 而 shader 声明 5 ⟹ 4 被裁掉、
+		// 5 声明了却没有 mapping ⟹ 启动期 `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮）。
+		// 逐字同 addRtaoEntry 那段（先例出处）。
+		b.extra = {
+			{.binding = 4, .sampler = false, .heapSlot = depthSlot},
+			{.binding = 5, .sampler = true, .samplerHeapOffset = samplerHeapOffset},
+			{.binding = 6, .sampler = false, .heapSlot = positionSlot},
+			{.binding = 7, .sampler = false, .heapSlot = normalSlot},
+		};
+		// 🔴 8 号**按档追加**，不是"绑着无害"：`rtgi.enabled=false` 时那枚 TLAS 描述符从未被
+		// 写入堆槽（它由烘焙 `writeBakeDesc` 填），ss 档在没有 RT 的机器上走到这里也会拿到一个
+		// 无主槽号。4/5 两枚没这个问题——`ensureDepthSampleSlot` / `ensurePointSampler` 幂等且
+		// 与 rtgi 无关（调用方保证已领）。
+		if (mode == ContactShadowMode::rayTraced)
+			b.extra.push_back({.binding = 8, .sampler = false, .heapSlot = tlasSlot});
+		auto entry = PipelineEntry{.name = "contact_shadow",
+			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
+				"contact_shadow"),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		entries.push_back(std::move(entry));
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("pipeline entry: contact_shadow（债-178 接触阴影，档 {}，{}；"
+				"depth slot {} / position slot {} / normal slot {}{}）→ 下标 {}",
+				contactShadowModeName(mode), specName, depthSlot, positionSlot, normalSlot,
+				mode == ContactShadowMode::rayTraced
+					? fmt::format(" / TLAS slot {}", tlasSlot) : std::string{}, index);
 		return index;
 	}
 

@@ -658,6 +658,104 @@ bool decorateSsrPass(RgGraphDesc& desc) {
 // 拆的判据 = 它锚 deferred light 而非成片消费者链，与住本分区的六个链装饰器职责不同轴）。
 
 /**
+ * decorateContactShadowPass 定义（契约见 render_graph.cppm 接口注释）。
+ *
+ * 形状 = `decorateVelocityPass` 的「一个附件 + 一个全屏 pass，纯增量」三件套，
+ * 但**锚点不同**：velocity 锚成片消费者（tonemap），本装饰锚 deferred **light**
+ * （它的产物只被 light 消费，与 `decorateRtgiTracePass` 同一个锚点）。
+ * 因此本函数**不调** `swapchainColorConsumerIndex`，也就不受「链装饰器次序判据不许裸奔」
+ * 那条护栏约束（`tools/checks/rules_text.py::decoration_order_predicate_checks` 的受约束者
+ * = 调了那个锚点的那些）——这不是漏，是它与 taa / ao_apply 无先后关系：它插在 light 之前，
+ * 而那四个插在 tonemap 之前，两个插入点之间隔着 light + transparent 两条 pass。
+ *
+ * 🔴 与 `decorateRtgiTracePass` 相同的一条纪律：给消费者**追加**输入边排在 inputs **末尾**。
+ * `sampledColorName` 取的是「首个 sampleRead 色附件」，而 `contact_shadow` 是 offscreen
+ * ⟹ 按 `isColorAttachment` 判**色**；排首位会让下游 taa / ao_apply / ssr 装饰把接触阴影图
+ * 误认成场景色（`decorateTaaPass` / `decorateSsrPass` 记的同一条教训原文在那两处）。
+ *
+ * 门关（configs/shadow.lua `contact_shadow = "off"`，出厂默认）= 本函数**根本不被调用**
+ * ⟹ 图里没有这条 pass、没有这张附件（**结构性**逐位不变，不是"有但旁路"）。
+ */
+bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput) {
+	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
+	// 与 `decorateRtgiTracePass` / `graphHasDeferredLight` 同一口径）。
+	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
+		return p.kind == RgPassKind::drawLight && p.state == kDeferredLightState;
+	});
+	if (lightIt == desc.passes.end())
+		return false;
+	// 跳过条件 2 = G-buffer 契约表不齐（deferred-only 边界，判据与 decorateSsrPass /
+	// decorateRtgiTracePass 逐字同一条：查**全表**而不是只查本装饰引用的那两条，理由 =
+	// 「表就是契约」，缺任何一通道 = 这张图不是 deferredRenderGraphDesc 产出的那张）。
+	const bool gBufferContractHeld = std::ranges::all_of(kGBufferAttachments,
+		[&](const RgGBufferDesc& gb) {
+			return std::ranges::any_of(desc.attachments,
+				[&](const RgAttachmentDesc& a) { return a.name == gb.name; });
+		});
+	if (!gBufferContractHeld)
+		return false;
+	// 幂等：图里已有本装饰那条 pass（自定义图自己写了一条同名的、或本函数被重复调用）
+	// ⟹ 已装饰 = true（返回 false 会让调用方把「已经接好」读成「图不支持」而拒启动，
+	// 逐字同 `applyRtaoChannel` 那条「幂等判据排在锚点搜索之后、其余判据之前」的教训）。
+	if (std::ranges::any_of(desc.passes, [](const RgPassDesc& p) {
+			return p.name == std::string{kContactShadowPassName};
+		}))
+		return true;
+	const size_t lightIdx = static_cast<size_t>(lightIt - desc.passes.begin());
+
+	// 深度附件名从「插入点之前最后一个写 depth 的 pass」反查（本文件头部「认角色不认名字」纪律，
+	// 同 decorateVelocityPass / decorateSsrPass），并顺手把它的 storeOp 修成 store（depth 按
+	// 「后续无人用」声明 dontCare 的图会让本 pass 读到未定义内容、且编译期「后续使用的写必须
+	// store」校验直接失败）。🔴 **只在 ss 档做**：反查有副作用（改 storeOp），rt 档不读深度却
+	// 因此改图 = 出厂锚之外的图形态被动变化。借不到时引用规范名交 compile 硬拒（债-129 S3-A
+	// 那条换契约，逐字同 decorateSsrPass，理由不重述）。
+	std::string depthName;
+	if (wantsDepthInput)
+		depthName = borrowDepthFromPriorWriter(desc, lightIdx).value_or(std::string{kDepthName});
+
+	desc.attachments.push_back(RgAttachmentDesc{
+		.name = std::string{kContactShadowName}, .kind = RgAttachmentKind::offscreen,
+		.format = std::string{kContactShadowFormat}});
+
+	// 全屏 pass：clear **1.0** = 「无遮挡 = 全亮」这个语义的零元。为什么不是 0：这张附件的
+	// 消费者把它**乘**进阴影因子，清 0 = 整屏直接光归零；而全屏 pass 每像素必写，清值本
+	// 无关紧要——但天空像素走的是 shader 早退 `return 1.0`，让「没写到的 texel」与「早退
+	// 写入的 texel」同值 = 1.0，不给未来的形态留「清成 0 把直接光抹了」的漏洞
+	// （同 decorateSsrPass 那条「clear 全零 = 无贡献哨兵值本身」的同一手法，零元不同轴）。
+	RgPassDesc pass{
+		.name = std::string{kContactShadowPassName}, .kind = RgPassKind::drawLight,
+		// state 名 = ShaderRegistry 的固定全屏条目名（词表 = pass_vocabulary::kAllPassStates
+		// 的 fullscreenPass 档）。装配层没建那条条目 = Renderer 构造期 throw 点名 state。
+		.state = std::string{kContactShadowPassName},
+		.outputs = {RgPassAttachment{.attachment = std::string{kContactShadowName},
+			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear, .storeOp = RgStoreOp::store,
+			.clear = RgClearValue{{1.0f, 1.0f, 1.0f, 1.0f}, 1.0f}}},
+		// 两条 G-buffer 输入都由 geometry 刚写、本 pass 采样时已转 ShaderReadOnly（本 pass 再声明
+		// = 幂等，但没有这条声明，布局保证就来自「没人中途写它」的巧合而不是图——decorateSsrPass
+		// 记的那条「延迟引信」同因）。
+		.inputs = {
+			RgPassAttachment{.attachment = std::string{kGBufferPositionName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead}}};
+	// 🔴 **档相关的一条输入**（接口注释 `wantsDepthInput` 的判据本体）：ss 档的 SPV 声明了
+	// depthTex（binding 4），少了这条 sampleRead 就没有 ColorAttachmentOptimal → ShaderReadOnly
+	// 的布局转换，采样端直接报 VVL；rt 档不采深度，多这条 = 白搭一趟 barrier。
+	// 排在**末尾**：与 light 那条消费者改边同一条纪律（色附件恒排首位，见函数头第三条）。
+	if (wantsDepthInput)
+		pass.inputs.push_back(
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead});
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), std::move(pass));
+
+	// 消费者接线：light pass 此刻已因上面的插入后移一格（lightIdx + 1）。
+	// 🔴 排在 inputs **末尾**（理由见函数头第三条）。
+	desc.passes[lightIdx + 1].inputs.push_back(RgPassAttachment{
+		.attachment = std::string{kContactShadowName}, .usage = RgUsage::sampleRead,
+		.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
+	return true;
+}
+
+/**
  * applyRtaoChannel 定义（契约见 render_graph.cppm 接口注释）。
  *
  * 住本分区而不是 `:decorate_rtgi` 的判据 = **它不新增 pass/附件**：那一份装饰器新增 pass/附件并锚

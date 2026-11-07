@@ -124,6 +124,20 @@ rgl_shader(ao.frag AO_FRAG_SPV scene)
 # light.frag 的 IZB_CONSUME 教训）。DEP 只列 scene（worldFromDepth / octDecode / readAoStrength
 # 三处都住 scene.slang，binding 22 头区随 import 带出）。
 rgl_shader(rtao.frag RTAO_FRAG_SPV scene)
+# 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档枚举** off/ss/rt，默认 off）：
+# 又一条**独立**的全屏 fragment pass，写自己的 R8 可见度附件，施加点 = `light.frag` 的**直接光**
+# 阴影因子（与两条 AO 通道互不重叠：AO 乘 IBL 漫反射 / GI 间接漫反射，直接光那一项不过 AO，
+#  裁决 → docs/rtgi_plan.md §4.3「按光照项分工」）。
+# 🔴 不是 `light.frag` 的又一个变体：那边已有 六 枚 SPV（原 / IZB / PCSS / EVSSM 及组合），
+# 每加一版就要重立全部锚；本形态门关 = 图里根本没有这条 pass = 出厂形态**结构性**不变。
+# 🔴 **两份 frag = 同一个门的两个档**（`_ss` 屏幕空间深度步进 / `_rt` TLAS 短射线），共用同一条
+# pass、同一张附件、同一个施加点，只在装配期选一份 SPV（`addContactShadowEntry` 按档查 spec）。
+# 为什么留两档而不是选一个：ss 档不依赖 `rtgi.enabled`、rt 档能遮屏幕外的遮挡体，取舍是**帧预算**
+# 问题，用户拍板「两条都保留，做成同一个门的三档，以后看帧数预算再裁」→ docs/contact_shadow_plan.md。
+# DEP 只列 scene（readSceneLight / readSsrParams / readSsrViewProj / readRtgiParams / octDecode /
+# worldFromDepth / uvFromClip 的读取面都住 scene.slang，binding 22/31/35 随 import 带出）。
+rgl_shader(contact_shadow_ss.frag CONTACT_SHADOW_SS_FRAG_SPV scene)
+rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # 批 12.6 TAA：时域滤波 frag（mesh 复用 light.mesh.spv；import scene 读 @64 invViewProj
 # + TAA 尾区 @723456；binding 4 本帧色 / 5 历史 / 6 深度 / 7 线性 sampler / 8 point sampler）

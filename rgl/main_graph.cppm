@@ -31,6 +31,7 @@ import rlstd;
 import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（configs/render_graph.lua → RgGraphDesc）
 import runtime_config;  // RuntimeConfig（四个图形态开关的唯一来源 + rtgi.gi_source 选路）
+import shadow_config;   // shadowConfig() / shadowFormPlan()（接触阴影的门：configs/shadow.lua 顶层 contact_shadow）
 import ddgi_volume;     // DdgiVolumeDesc / decorateDdgiPasses 的 extent 来源（DDGI M1-B）
 import scene_data;      // kActiveShadowCascades（阴影装饰日志的级联数读数）
 import diagnostics;     // diagnostics().picking（object_id / highlight 装饰门）
@@ -257,6 +258,46 @@ bool decorateRtaoOrThrow(RgGraphDesc& desc, AoMode aoMode) {
 }
 
 /**
+ * 债-178 **接触阴影**（门 = configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）的图装饰包装：
+ * 与 `decorateRtaoOrThrow` / `decorateRtgiTraceOrThrow` 同构。
+ *
+ * 关（出厂默认 `"off"`）= 不调 `decorateContactShadowPass` = 图里根本没有这条 pass、没有这张
+ * 附件（**结构性**逐位不变，出厂截图锚 a7f66306a94ffb6e 的前提，不是"有但旁路"）。
+ * 🔴 开而装饰器返回 false = **拒启动**（`decorationRefused`），与 picking / highlight / ssr /
+ * velocity / taa / ao_apply / rtgi_trace / rtao / ddgi 同纪律（债-129 S3-C）：装饰器返回 false
+ * 的图 `compileRenderGraph` **照样编得过**（少一条 pass 不是布局错误），warn + 继续跑 =
+ * 配了接触阴影而静默拿到出厂图，而这条能力的全部判据都建立在「这一臂的图里有 contact_shadow」上。
+ *
+ * 🔴 本包装收**档位**而不是布尔：那条 depth 输入是**档相关**的（ss 采深度、rt 不采），而它必须
+ * 与装配层选的那份 SPV 同源。同源的做法 = 两边都从 `shadowFormPlan()` 那一份枚举算，
+ * 装饰器侧传 `wantsDepthInput`、装配侧传 `mode`（判点 `main:assets::gBufferSlotsAndLightEntry`）。
+ * 两处不同源的后果不是「画面错」而是 **VVL 报布局不符**（ss 少声明）或白搭一趟 barrier（rt 多声明）。
+ *
+ * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，且只对 `"rt"` 档成立，判点在装配层
+ * （`main:impl::contactTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
+ * `decorateRtaoOrThrow`：装饰器只管图形态（跑在 compile 之前，此刻连设备资源都还没领），
+ * 而"烘焙在不在场"是装配事实。两处各自硬失败、各点名自己那一半。
+ *
+ * @param desc 图声明（原地修改）
+ * @param mode 接触阴影档位（off = 不调装饰器）
+ * @return 是否真正装饰落图（false 只可能是「没请求」= off）
+ */
+bool decorateContactShadowOrThrow(RgGraphDesc& desc, ContactShadowMode mode) {
+	if (mode == ContactShadowMode::off)
+		return false;
+	if (decorateContactShadowPass(desc, mode == ContactShadowMode::screenSpace))
+		return true;
+	const std::string asked = std::string{"shadow.contact_shadow = \""}
+		+ contactShadowModeName(mode) + "\"";
+	throw decorationRefused(asked, "decorateContactShadowPass 两条判据之一未过："
+		"① 图里没有 kind=drawLight 且 state=\"light\" 的 pass（contact_shadow 的可见度只被 deferred "
+		"光照消费，插在它之前；自定义图没写 deferred 光照 pass 就无处可插，也没人乘这张图）"
+		"② G-buffer 契约表 kGBufferAttachments 通道不齐 = 这张图不是 deferred 图（接触阴影的射线原点"
+		"与法向来自 gbuffer_position / gbuffer_normal，与 SSR / 实时 GI / RTAO 同一条 deferred-only 边界）",
+		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 shadow.contact_shadow = \"off\"");
+}
+
+/**
  * 加载 configs/render_graph.lua + `compileRenderGraph`（校验 + barrier 布局链推导）+
  * 按**图事实**求值 `deferredMode`（2026-10-18 刀②：原按配置层 variant，那枚枚举已删——
  * 装配路径消费图事实 `graphHasDeferredLight`，自定义图手写 light pass 也照样拿到装配）。
@@ -350,6 +391,15 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// 位置排在 rtgi_trace 之后纯属「按门从上往下读」，不是次序契约：两条链都锚 light 之前、
 	// 各自**现搜**下标（不缓存），互不改对方的搜索结果里 `state=="light"` 的命中位置。
 	const bool ddgiDecorated = decorateDdgiOrThrow(desc, runtime);
+	// 债-178 **接触阴影**（门 = configs/shadow.lua 顶层 `contact_shadow`，出厂 "off"）：加一张
+	// R8 可见度附件 + 一条全屏 pass，插在 **light 之前**，并给 light 追加一条 sampleRead 输入。
+	// 位置排在 ddgi 之后纯属「按门从上往下读」，不是次序契约：它锚的是 light（与 rtgi_trace /
+	// ddgi 同一个锚点，三条各自**现搜** `state=="light"` 的下标），而 ssr / velocity / taa /
+	// ao_apply 四个锚的是 tonemap——本装饰插在 light 之前，位置在 tonemap 之前两格以上，
+	// 先插后插都不改变那四个的下标搜索结果（它们现搜、不缓存下标）。
+	// 关（出厂默认）= 不调用 = 图里没有这条 pass = 出厂锚逐位不变（结构性旁路）。
+	const bool contactShadowDecorated = decorateContactShadowOrThrow(desc,
+		shadowFormPlan(shadowConfig()).contactShadow);
 	// 批 15.1 前半：SSR 装饰插在 shadow **之后**、velocity / taa / ao_apply **之前**。理由：
 	//  ① SSR 读 scene_hdr（light pass 的产物），必须在其后——light 在图本体里，任何装饰都
 	//     在它之后跑，shadow 之后自然满足；
@@ -384,7 +434,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const bool deferredMode = graphHasDeferredLight(compiledGraph->passes);
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,
-		rtgiTraceDecorated, rtaoDecorated, ddgiDecorated,
+		rtgiTraceDecorated, rtaoDecorated, ddgiDecorated, contactShadowDecorated,
 		std::move(result.highlightPlan)};
 }
 }  // namespace RGL

@@ -13,6 +13,7 @@ import asset_table;  // AssetTable（F 拆出：不再经内核透传）
 import shader;
 import scene_config;
 import runtime_config;  // RuntimeConfig（pickMeshletMeshVariant 入参：overlay 门 + instrument 三态位）
+import shadow_config;   // ContactShadowMode（addContactShadowEntry 按档选 spec：_ss / _rt）
 import material_types_generated;
 import vkerror;
 
@@ -379,13 +380,21 @@ export class ShaderRegistry {
 	 *        mapping 存在，实测删掉 = 启动期 VUID-11292），门关 = 1×1 fallback。
 	 *        槽号来源 = `ensureRtgiDiffuseFullSlot`（须先于本条目）。
 	 *        与 addModelEntry（transparent 条目）**成对追加**，细则 → appendRtgiSurfaceSlots
+	 * @param contactShadowSlot 接触阴影可见度（R8）的 SAMPLED_IMAGE 槽（**binding 17**）+
+	 *        binding 18 = 复用本条目已有的共享 LINEAR sampler（`samplerSlot` 算出的字节偏移，
+	 *        与 16/45 同一枚，不新发号）。
+	 *        🔴 **门关 = 白纹理 1×1**（`AssetTable::getTexture(0).heapSlot` = 纹理段首槽，契约在
+	 *        `texture_pool`）⟹ `SampleLevel` 恒 1.0，而 `shadowFactor × 1.0` 是 **IEEE 精确**的
+	 *        旁路（x·1.0 == x 逐位，对 [0,1] 内的有限值与 ±0 都成立）⟹ 出厂截图锚逐位不变。
+	 *        恒绑定、不看门（同 46/47/52 那条纪律：被强制的是 mapping 存在，实测删掉 = 启动期
+	 *        VUID-11292；门关只是 shader 乘 1.0，不是不绑）。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
-		const DdgiConsumerSlots& ddgi);
+		const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"
@@ -448,6 +457,48 @@ export class ShaderRegistry {
 	 */
 	[[nodiscard]] uint32_t addRtaoEntry(uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t tlasSlot, uint32_t samplerSlot);
+
+	/**
+	 * 债-178 **接触阴影** pass 的管线条目（条目名 = pass state = `"contact_shadow"`）。
+	 * spec 按档选：`"contact_shadow_ss"` / `"contact_shadow_rt"`（mesh 都复用 light.mesh.spv
+	 * 全屏大三角，只换 frag）。🔴 **条目名不带档后缀**：执行器按 `pass.state` 去本表查固定全屏
+	 * 条目（vkrenderer_draws 的 fullscreenPipelineIdx）⟹ 本条目不在 = Renderer 构造期 throw
+	 * 点名 state（既有核对机制 `findMissingGraphEntry`，不是本刀新加的分支）。
+	 *
+	 * ## 与两条 AO 通道的关系（别读成"第三个 AO"）
+	 * 三条 pass 写三张不同的附件、乘在三个不同的光照项上：`ao`/`rtao` 写 `ao` 附件乘 IBL 漫反射
+	 * 或 GI 间接漫反射，本条目写 `contact_shadow` 附件乘**直接光**的阴影因子。
+	 * 施加点的分工 = `docs/rtgi_plan.md` §4.3 那张表，本条是「直接光 | 接触阴影缺 | 该补接触」
+	 * 那一格的实现体（台账 = 债-178）。
+	 *
+	 * ## binding（号 = 两份 shader 文件「绑定面」段的手抄号，本函数按**并集**一次绑好）
+	 *  4 = 深度图 SAMPLED_IMAGE 堆槽（**只有 ss 档声明**）
+	 *  5 = point sampler（深度图不可过滤；**只有 ss 档声明**）
+	 *  6 = `gbuffer_position` 的 SAMPLED_IMAGE 堆槽（两档都声明，`Load` 直取）
+	 *  7 = `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（两档都声明，`Load` 直取）
+	 *  8 = TLAS 的 ACCELERATION_STRUCTURE 堆槽（**只有 rt 档声明，也只有 rt 档追加**）
+	 * 🔴 **为什么绑并集而不是按档各写一份**：`bakeBindingMappings` 按 SPV 真声明的集合裁 mapping
+	 * （批 M），多绑的那几条被裁掉、无害；而「按档各写一份 binding」= 两份会漂移的真相源，
+	 * 且漂移不报错。号本身两档**共用**（6/7 同号）也是同一条理由。
+	 * 🔴 **8 号必须按档决定是否追加**（不是"绑着无害"）：`tlasSlot` 在 `rtgi.enabled=false` 时
+	 * **根本没有那枚槽**（TLAS 描述符由烘焙写入），追加一条指向不存在槽的 mapping 是启动期炸。
+	 * 4/5 两枚则**恒可绑**：`ensureDepthSampleSlot` / `ensurePointSampler` 都幂等、与 rtgi 无关。
+	 * 🔴 8 号槽**来源唯一** = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` / RTAO 同一枚；
+	 * 本函数不 allocSlot、不写描述符——那是烘焙持有的那一份，另建一枚 = 第二个真相源，且逐帧
+	 * refit 只打中其中一枚）。
+	 * 🔴 图侧前提 = `decorateContactShadowPass(desc, wantsDepthInput)`：`wantsDepthInput` 必须
+	 * **与档同源**（ss = true / rt = false）。ss 档少了那条 depth 的 sampleRead，就是采一张
+	 * 从未被转到 SHADER_READ_ONLY 的图 = VVL 报布局不符。
+	 * @param mode 接触阴影档位（off 不该走到这里——off = 装饰器没落图 = 调用方不建条目）
+	 * @param depthSlot 深度图 SAMPLED_IMAGE 堆槽（binding 4）
+	 * @param samplerSlot point sampler 堆槽（binding 5）
+	 * @param positionSlot gbuffer_position 的 SAMPLED_IMAGE 堆槽（binding 6）
+	 * @param normalSlot gbuffer_normal 的 SAMPLED_IMAGE 堆槽（binding 7）
+	 * @param tlasSlot TLAS 的 ACCELERATION_STRUCTURE 堆槽（binding 8；**仅 rt 档读**）
+	 * @return 条目下标；规格缺失抛 runtime_error
+	 */
+	[[nodiscard]] uint32_t addContactShadowEntry(ContactShadowMode mode, uint32_t depthSlot,
+		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot);
 
 	/**
 	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry；门默认关
@@ -785,7 +836,8 @@ export class ShaderRegistry {
 	/** 回落查表体（批 11.5 起为 findSpec 的内部底座：scene.lua pipelines 命中或默认回落词表
 	 *  cube / 模型 frag 两族八条 kMeshFragSpecs（deferred_geometry×4 写 G-buffer +
 	 *  transparent×4 前向单附件，2026-10-18 透明混合管线刀1 加）/ light×2 / 尾部 kTailSpecs
-	 *  （tonemap/shadow/shadow_meshlet/izb_mask/ao/taa/velocity/ao_apply/ssr_trace/ssr）；
+	 *  （tonemap/shadow/shadow_meshlet/izb_mask/ao/rtao/taa/velocity/ao_apply/ssr_trace/ssr/
+	 *  contact_shadow）；
 	 *  不含 PCSS 变体替换。forward 规格与 skybox 的回落条目已随刀②.2 删除）。 */
 	const RGL::PipelineSpec* findSpecBase(const char* name) const {
 		auto it = styles.find(name);
@@ -833,7 +885,9 @@ export class ShaderRegistry {
 		// 债-140 §27 追加 shadow_meshlet_mdi_direct：表长 12 → **13**。
 		// ao / rtao（两条互斥的 AO 通道，2026-11-06 双通道重构）：表长 14 → **15**（同一条编译期
 		// 护栏：改表忘改长度 = brace-init 元素数与 std::array<N> 不符，直接编不过）。
-		static const std::array<RGL::PipelineSpec, 15> kTailSpecs{{
+		// contact_shadow（债-178 接触阴影，2026-11-07）：表长 15 → **17**（同上）。**两档各一条**
+		// spec（`_ss` / `_rt`），共用条目名 "contact_shadow"——加第二条时表长 +1，别以为改过了。
+		static const std::array<RGL::PipelineSpec, 17> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -890,6 +944,19 @@ export class ShaderRegistry {
 			//    原文在 RglSlang.cmake 的门控变体注释）。
 			{"rtao", "generated_shaders/light.mesh.spv",
 				"generated_shaders/rtao.frag.spv"},
+			// 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档** off/ss/rt，
+			// 默认 off）：施加点 = `light.frag` 的**直接光**阴影因子（两条 AO 通道都碰不到那一项，
+			// 裁决 → docs/rtgi_plan.md §4.3）。与 rtao 同一条「另开一条 spec 而不是改既有那条」
+			// 的理由：门关必须选今天那份原版 `light.frag.spv`（出厂截图锚的构造性保证），
+			// 而 spec 是静态默认表——改表就等于把出厂形态换掉了。
+			// 🔴 **两条 spec = 同一个门的两个档**（遮挡来源不同：屏幕空间深度步进 / TLAS 短射线），
+			// 共用同一条 pass（state = "contact_shadow"）与同一张附件，只在装配期选一份 SPV
+			// （`addContactShadowEntry(mode, …)`）。所以 spec 名带档后缀、**条目名不带**：
+			// 执行器按 state 查固定全屏条目，条目名必须恒等于 state 名 "contact_shadow"。
+			{"contact_shadow_ss", "generated_shaders/light.mesh.spv",
+				"generated_shaders/contact_shadow_ss.frag.spv"},
+			{"contact_shadow_rt", "generated_shaders/light.mesh.spv",
+				"generated_shaders/contact_shadow_rt.frag.spv"},
 			{"taa", "generated_shaders/light.mesh.spv",
 				"generated_shaders/taa.frag.spv"},  // mesh 复用全屏大三角（同 tonemap/ao）
 			{"velocity", "generated_shaders/light.mesh.spv",

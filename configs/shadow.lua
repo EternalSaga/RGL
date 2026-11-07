@@ -44,6 +44,48 @@ return {
     --    开回来 = 把上面两条一起开回来，gate_lint 会 warn。
     izb = { on = false, grid = 512, dump_frame = 0 },
 
+    -- 债-178 **接触阴影**（顶层布尔，2026-11-07）：阴影图在「物体与地面交界」那一圈永远不暗
+    --（peter-panning）。它不是 bug 而是抗痤疮手段的代价——`kShadowDepthBiasWorld`（世界光深偏置）
+    -- 与 `kShadowNormalOffsetScale`（采样点沿法线偏移）必然把影子从桩底推开一条实测约 7 mm 的亮缝；
+    -- 两枚同时归零影子就贴到桩底，代价是地面长出痤疮（台账读数在 docs/还债总账.md 债-178）。
+    -- ⟹ 深度比较必须偏置，这条缝在阴影图那一侧补不回来，只能**另给一路遮挡**。
+    --
+    -- **AO 补不了它**：出厂 `ao.in_lighting = true` 之后 SSAO/RTAO 只乘 IBL 漫反射或 GI 间接漫反射，
+    -- **直接光那一项不过 AO**（施加点 → scene_context / scene_config 注释）。而这条亮缝正是直接光
+    -- 的缺陷 ⟹ 裁决在 docs/rtgi_plan.md §4.3「按光照项分工」表里那一格：
+    -- 「直接光 | 阴影贴图（接触阴影缺）| 该 —— 补接触」。本键就是那一格的开关。
+    --
+    -- 形态 = 一条**独立的全屏 fragment pass**，写一张 R8 可见度附件，由 light.frag 乘到直接光的
+    -- 阴影因子上。**三档枚举**（不是布尔：两档互斥 + 未知值 fail-fast，纪律同上面的 mode）：
+    --   "off" = 不接（出厂默认）
+    --   "ss"  = 屏幕空间深度步进（rgl/shaders/contact_shadow_ss.frag.slang，16 步）
+    --   "rt"  = 沿太阳方向追一条 TLAS 短射线（rgl/shaders/contact_shadow_rt.frag.slang）
+    --           2026-11-07 它一度被改名 "rt-experimental" 并拒绝旧名，理由「实测把接触阴影加在
+    --           **向阳侧**、且中景黑桩/路灯底座 0 命中，根因挂 TLAS/BLAS 几何」——**归因已推翻**：
+    --           真根因 = `RtgiGridTuning::rtOrigin` 只在 rtgi.surface_probes_consume 门开时才赋值，
+    --           出厂态是零值哨兵 ⟹ scene data 的 ddgiShift 退化成渲染原点 ⟹ 射线原点偏一整枚
+    --           RT 原点（用户机位 2 偏 2.4 m、旧机位偏 4.5 m）。修好后向阳侧暗块归零、旧机位
+    --           从 0 命中变成命中正确实例（BLAS/TLAS 几何逐字段核对 1591/1591 通过）。
+    --           ⟹ 本档是**有效档**，与 ss 的差别只剩画质边界与代价：rt 看得见屏幕外的遮挡体、
+    --           0.037 ms；ss 看不见屏幕外、0.070 ms。读数 → docs/contact_shadow_plan.md §7.2b。
+    -- 两档共用同一条 pass / 同一张附件 / 同一个施加点，只在装配期选 SPV（选档 →
+    -- shader_registry_fullscreen.cppm::addContactShadowEntry）。两档都是 1 条射线量级 /
+    -- 无帧号 / 无随机 / 无时域 ⟹ 同输入逐位同图（门开档的确定性判据因此是**硬**判据）。
+    --
+    -- 🔴 **蕴含关系是档相关的**：只有 "rt" 蕴含 `rtgi.enabled`（射线要有 TLAS
+    -- 可追）——只开它不开那扇门 = **拒启动**并点名四种来源（判点
+    -- rgl/main_impl.cppm::contactTlasSlotOrThrow；本键在 shadow.lua、那扇门在 runtime.lua，
+    -- 两处不同文件，是最容易只开一边的组合）。"ss" 读本帧深度缓冲，**rtgi 关着也照样出活**，
+    -- 这是它相对 rt 档的全部存在理由。
+    --
+    -- 两档的画质边界与帧时间取舍表 → docs/contact_shadow_plan.md（ss 看不见屏幕外的遮挡体；
+    -- rt 需要 TLAS）。默认 **off** = 出厂截图锚 a7f66306a94ffb6e 不动（门关 = 图里根本没有这条
+    -- pass，而 light 的 binding 17 指向 1×1 白纹理 ⟹ 乘 1.0 是 IEEE 精确旁路，**结构性**逐位不变）。
+    -- 开门验证：`python3 tools/smoke.py shot --name x --start-frame 64 --set 'shadow:contact_shadow="ss"'`
+    -- 🔴 **翻默认要重立截图锚**（等用户按帧预算拍板）；调参常量的取值理由与验收读数 →
+    -- docs/contact_shadow_plan.md。
+    contact_shadow = "off",
+
     -- CSM 档调参（作用在**阴影深度 pass 的光栅阶段**，与软影滤波档无关：mode 取 csm/pcss/evssm
     -- 三档都要画图集，所以三档都吃这里的键；mode = "none" 时段必空 = gate_lint 的 inertNote）。
     -- 批 N6a 的定案形状里这里是预留空块（"暂无调参键"），本批填入第一枚键；顺带旧注释里

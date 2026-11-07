@@ -197,16 +197,43 @@ uint32_t evssmMomentsSlotOf(Resources& resources) {
  * 领槽 = ensureDeferredGBufferSlots（幂等，light / ssr 条目复用同一组槽号）；light
  * 条目仅 deferred 建（无 G-buffer 附件的自定义图接不了 light pass，ssr 装饰器的跳过条件 3
  * 也保证 ssrDecorated ⟹ 图里 kGBufferAttachments 契约表全部通道都在 ⟹ 槽可领）。
+ *
+ * 债-178 接触阴影（末三个参数）：`contactShadow` = **档位与图事实的合取**（调用点
+ * `assembleBackEnd` 已把「图里没落那条 pass」折成 `off`，理由 → 那里）。非 off 才建
+ * `contact_shadow` 条目，SPV 由档位选（`_ss` 屏幕空间 / `_rt` 光追）。
+ * 🔴 **建条目的顺序 = 先 contact_shadow 后 light**：两者只是各自烘自己的 binding，没有依赖，
+ * 但**同一个 light 条目**要的是 `contactShadowSlot` 那枚**已经存在**的槽号（mapping 烘后不能
+ * 换槽），而那个槽由调用点在进本函数之前领好（门关 = 白纹理槽，门开 = ensureContactShadowSlot）。
+ * @param contactShadow 接触阴影档位（off = 不建条目）
+ * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件）
+ * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**，其余档本函数不读）
  */
 std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiAccumSlot, const DdgiConsumerSlots& ddgi) {
+	uint32_t rtgiAccumSlot, const DdgiConsumerSlots& ddgi,
+	ContactShadowMode contactShadow, uint32_t contactShadowSlot,
+	std::optional<uint32_t> contactTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
 			"deferred: G-buffer RT 创建失败");
 	if (deferredMode) {
+		// 债-178：接触阴影条目（**先于** light 条目建，与 `addRtaoEntry` 相对 ao/light 的位置
+		// 同形：被消费的 pass 先落条目）。`(*gbSlots)[2]` = position、`(*gbSlots)[1]` = normal
+		//（kGBufferAttachments 序，与 addSsrTraceEntry / rtaoNormalSlotOrThrow 同一来源）——
+		// 🔴 **顺序别弄反**：position/normal 两个参数都是 uint32_t，写反了编译器不出声，症状是
+		// 射线原点读到 oct 法线的 RG16_SNORM、法向读到 RGBA32F 位置 = 一片脏影而日志全绿。
+		// 号的本体在两份 shader 文件的「绑定面」段。
+		// 🔴 depth 采样槽与 point sampler 在这里现领（两者**幂等**、且与 rtgi 无关）：ss 档要它们，
+		// rt 档不要但绑了也被批 M 裁掉。TLAS 槽**不在这里领**——它只有一条来路（烘焙持有），
+		// 判点在 `main:impl::contactTlasSlotOrThrow`，本函数只搬运不判定。
+		if (contactShadow != ContactShadowMode::off) {
+			const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
+			[[maybe_unused]] auto contactIdx = pipelines.addContactShadowEntry(
+				contactShadow, depthSlot, samplers.ensurePointSampler(),
+				(*gbSlots)[2], (*gbSlots)[1], contactTlasSlot.value_or(0u));
+		}
 		// light 条目下标由 Renderer 构造期按名 pipelineIndex("light") 取，此处仅需触发建条目
 		// 批 11.6d-2：EVSSM 矩图槽（binding 15 无条件 bake，同 shadowSlot 纪律）。
 		const uint32_t evssmSlot = evssmMomentsSlotOf(resources);
@@ -222,7 +249,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, ddgi);
+			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, ddgi, contactShadowSlot);
 	}
 	return gbSlots;
 }

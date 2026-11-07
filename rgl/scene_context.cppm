@@ -988,10 +988,13 @@ export struct RtgiGridTuning {
 	/// 回退目标是体网格，两者必须同开，装配守卫见 runRtgiSurfaceConsume）。生产者 =
 	/// main:rtgi_boot；每帧经 fillRtgiParams 写 scene data `surfaceParams.x`。
 	bool surfaceConsume = false;
-	/// **RT 原点**（= `RtAssembly::rtOrigin()`，启动期冻结的 double）。surfaceConsume 为真时
-	/// fillRtgiParams 每帧算 `渲染原点 − rtOrigin` 写进 `surfaceParams.yzw`（探针表住 RT 原点
-	/// 空间，P 住渲染原点相对空间，差随相机移动增长 ⟹ 必须每帧做差，不能烘进静态表）。
-	/// 门关 = 零值（不读）。
+	/// **RT 原点**（= `RtAssembly::rtOrigin()`，启动期冻结的 double）。🔴 **债-187 起：由
+	/// `buildSceneTlas` 在 TLAS 建成后无条件写**，与 `surfaceConsume` 无关——它是 scene data
+	/// `ddgiShift` 的输入，而 `ddgiShift` 的消费者（DDGI sample/trace + `contact_shadow` 的 rt 档）
+	/// 与这道门正交。**零值只在「没有 TLAS」（门关）时合法**；门开而零值 = `ddgiShift` 退化成
+	/// 渲染原点本身 ⟹ 射线原点偏一整枚 rtOrigin（实测 2.4–4.5 m，见 债-187）。
+	/// `fillRtgiParams` 每帧算 `渲染原点 − rtOrigin`：写进 `surfaceParams.yzw` 的那份**仍由
+	/// `surfaceConsume` 门控**（门关写 0 是它有单测钉的既有契约），写进 `ddgiShift` 的那份**不门控**。
 	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	// ── 实时单帧消费（门 rtgi.realtime，默认关 = 逐位不变）──
 	/// 🔴 实时 GI 可消费（= **图事实** `CompiledGraphResult::rtgiTraceDecorated`：`rtgi_trace`

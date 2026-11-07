@@ -433,6 +433,52 @@ std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated, const RtgiBake& 
 }
 
 /**
+ * 债-178 **接触阴影**的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateContactShadowOrThrow`）：
+ * 只有**光追档**（`"rt"`）需要一枚 TLAS 可追，而那枚 TLAS **只有一条来路**
+ * = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` / RTAO / DDGI 同一枚）。
+ *
+ * 🔴 **蕴含是档相关的**（2026-11-07 三档化的全部意义在这一行）：`"ss"` 档读本帧深度缓冲，
+ * `rtgi.enabled=false` 是它的**正常用法**，本函数对它返回 nullopt 而**不抛**。把判据写成
+ * 「接触阴影开了就要 TLAS」会让屏幕空间档在每一次不依赖 RT 的正常运行里拒启动 —— 而那正是
+ * 用户选这一档的唯一理由。
+ *
+ * 🔴 **不另建第二枚**（不 allocSlot、不重写描述符）：逐帧 refit（门 `rtgi.dynamic_tlas`）打进的是
+ * 烘焙那枚描述符背后的同一句柄，第二枚 = 第二个真相源，而它**不报错、只在被追时读旧几何**。
+ * 这条与 `rtaoTlasSlotOrThrow` 逐字同一条理由，两枚 TLAS 的坑位在本仓已登记过不止一次。
+ *
+ * 无值 = nullopt（门关，或屏幕空间档：零设备调用、零 TLAS 依赖）。有值 = `rt` 档且烘焙在场，
+ * 装配层据此建 `contact_shadow` 条目（那份 SPV + position/normal/TLAS 三条绑定）。
+ *
+ * ⚠ 入参是**配置档位**而不是图事实布尔：档 != off 而图没落图那种组合走不到本行
+ * （`decorateContactShadowOrThrow` 在 compile 之前就拒启动并点名两条判据）。图事实的合取
+ * 只做**一处** = `assembleBackEnd`（两处都做 = 两个判点，同一件事问两遍）。
+ *
+ * @throw std::runtime_error `"rt"` 档而 TLAS 不在场。消息点名**四种**来源（比 rtao
+ *         那条多一格：接触阴影的门住在 shadow.lua，与 rtgi 那两扇门不同文件，指错门的代价实测
+ *         更高）：`shadow.contact_shadow = "rt"` 但 `rtgi.enabled=false`（本档
+ *         **蕴含**它）/
+ *         `RtgiBake::run` 返回 Error（烘焙失败）/ `buildSceneTlas` 没跑（TLAS 地址为 0）/
+ *         上面三条的混合。**不静默回落成「没有接触阴影」**——回落 = 画面照样出而"这块暗的到底是
+ *         阴影图还是接触阴影"无从判断。想要不依赖 RT 的那一档，配置里写 `"ss"`。
+ */
+std::optional<uint32_t> contactTlasSlotOrThrow(ContactShadowMode mode,
+	const RtgiBake* rtgiBake) {
+	if (mode != ContactShadowMode::rayTraced)
+		return {};
+	const auto slots = rtgiBake ? rtgiBake->traceSlots() : std::optional<RtgiTraceSlots>{};
+	if (!slots)
+		throw std::runtime_error(
+			"shadow.contact_shadow = \"rt\" 但拿不到 TLAS 堆槽——**rt 档**蕴含 rtgi.enabled"
+			"（射线追的是启动期烘焙持有的那枚 TLAS，与 rtgi_trace / RTAO 同一枚，不另建第二份）。"
+			"四种来源之一：① rtgi.enabled=false（烘焙根本没跑，本门在 shadow.lua、那扇门在 "
+			"runtime.lua，两处在不同文件里配，最容易只开一边）；② RtgiBake::run 返回 Error"
+			"（看启动日志 rtgi 那几行）；③ buildSceneTlas 没跑（TLAS 地址为 0）；"
+			"④ 上面三条的组合。静默回落成「没有接触阴影」会让同一份配置在不同机器上出两种画面"
+			"而日志上看不出来，所以这里硬失败并点名。不依赖 RT 的另一档 = contact_shadow = \"ss\"");
+	return slots->tlas;
+}
+
+/**
  * 门组合自检（gate_lint 批 §3-C，docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
  * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
  * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
@@ -853,6 +899,21 @@ int main() {
 		const std::optional<uint32_t> rtaoTlasSlot = rtaoTlasSlotOrThrow(
 			graphResult.rtaoDecorated, rtgiBake);
 
+		// 债-178 **接触阴影**的 TLAS 堆槽（门关 / 屏幕空间档 = nullopt = 不建条目里的 8 号绑定、
+		// light 的 binding 17 在门关时指白纹理，出厂锚逐位不变）。判点排在 `runRtgiStartupPasses`
+		// **之后**、且与上面 rtao 那一条同一位置的理由逐字相同（`traceSlots()` 是那次烘焙的产物）。
+		// 🔴 必须在下面 `std::move(graphResult)` **之前**落成本地量：同一个调用里再读
+		// `graphResult.contactShadowDecorated` = 吃「实参求值序未指定」，读到的可能是已 move 的对象。
+		// 档位取 `shadowFormPlan(shadowConfig())`——**与图装饰那一份同源**（main_graph 的
+		// `decorateContactShadowOrThrow` 吃的就是它），两处各读一次 `shadowConfig()` 就是两个判点。
+		// 传的是 `&rtgiBake`（不是 `configs.runtime.rtgiEnabled ? &rtgiBake : nullptr`）：本档的
+		// 判据是**烘焙事实**而不是配置门——`rtgi.enabled=false` 时 `traceSlots()` 自己返回 nullopt，
+		// 抛出的消息里第 ① 条就是它，不必在外面先判一次（在外面判 = 同一件事两个判点）。
+		const ContactShadowMode contactShadowMode =
+			shadowFormPlan(shadowConfig()).contactShadow;
+		const std::optional<uint32_t> contactTlasSlot =
+			contactTlasSlotOrThrow(contactShadowMode, &rtgiBake);
+
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
 		//（装配时序契约见 assembleBackEnd 接口注释；graph 在此 move 进 Renderer）
 		// 🔴 末位实参 = 实时链 trace 的资源来源：门关传 nullptr（computeRegistry 恒空 = 出厂图
@@ -882,7 +943,10 @@ int main() {
 			configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
 			// DDGI（M1-B）三件套：消费者堆槽 + 体积描述 + 图事实。三者都在 `std::move(graphResult)`
 			// **之前**落好的局部量里（同上面 rtaoTlasSlot 那条实参求值序的理由）。
-			ddgiSlots, ddgiVolume, ddgiDecorated);
+			ddgiSlots, ddgiVolume, ddgiDecorated,
+			// 债-178 接触阴影的**档位**与 TLAS 堆槽（门关 = off + nullopt = 不建 `contact_shadow`
+			// 条目）。求值序的理由逐字同上面 rtaoTlasSlot 那一条（读的是先落好的局部量）。
+			contactShadowMode, contactTlasSlot);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」
