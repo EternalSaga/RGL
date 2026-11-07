@@ -104,7 +104,16 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
 
     if (!isBorder)
     {
-        float4 value = g_hist.Load(int3(int(tid.x), int(tid.y), 0));
+        // 🔴 **首帧/换代不读 hist**（债-189 确定性半边，逐字同 `ddgi_blend_irradiance`）：
+        //   距离图集与它的历史图都是 `initialLayout = eUndefined` 创建、从不清零 ⟹ 第 0 帧
+        //   这次 Load 读的是未初始化显存。下面 `old` 那行用 `historyValid` 挡住了自己，
+        //   `value` 这一路没挡 ⟹ 垃圾经 `g_tile`（border 取源）与帧末 commit blit 扩散，
+        //   第 1 帧起再也分不出「历史」与「垃圾」。
+        //   首帧取 0 = 「距离图集空」，与 §8.12 登记的已知热身行为一致（距离 0 ⟹ 切比雪夫
+        //   可见性权重贴 `kVisibilityFloor` 0.05 保底 ⟹ GI 偏暗后回升），**不是**新行为。
+        float4 value = push.historyValid != 0u
+            ? g_hist.Load(int3(int(tid.x), int(tid.y), 0))
+            : float4(0.0, 0.0, 0.0, 1.0);
         const bool active = inside && g_probeData[probeIndex].state == kDdgiProbeStateActive;
         if (active)
         {
@@ -137,10 +146,15 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
                 if (dot(old, old) == 0.0)
                     h = 0.0;
                 value = float4(lerp(meanMeanSq, old, h), 0.0, 1.0);
-                g_out[int2(int(tid.x), int(tid.y))] = value;
             }
         }
         g_tile[local.y][local.x] = value;
+        // 🔴 **无条件写**（债-189 确定性半边，逐字同 `ddgi_blend_irradiance`）：原来只有
+        //   `sumW > 0` 这一条路径写 g_out，非 active 与零权重两条**留空** ⟹ 那些 texel 永久
+        //   保持图集的创建期内容（未初始化显存），并被帧末 commit blit 整张拷进 hist。
+        //   改成写 `value` 之后，「零权重时保持上一帧的值」这条既有语义**不变**（首帧没有
+        //   上一帧，取 0 = 「距离图集空」，见上面 §8.12 那段），只是「保持」第一次有了定义。
+        g_out[int2(int(tid.x), int(tid.y))] = value;
     }
 
     // 🔴 全组统一 barrier（参考实现只在 border 分支里调 = 非一致执行，不照抄）。

@@ -36,8 +36,8 @@ ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
 49c2b95667d74f81f462929c1c97f85ce359322b  rgl/shaders/ddgi_probe_data_schema.lua
 69ebae222b5acfa4efbef3230e7f24fbff769ecd  tools/templates/types_cppm.inja
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
-96d919d3fe7a54131225810eac1826d632067ec3  rgl/shaders/ddgi_blend_distance.comp.slang
-896e6de43f9a04f97975d3f7dde19f3510ade32c  rgl/shaders/ddgi_blend_irradiance.comp.slang
+ce0ff544e25ef08477fd3ceb4bb902fa626ec604  rgl/shaders/ddgi_blend_distance.comp.slang
+5fc7660eebb93eeeefeda7b5cd77aefd563b1cce  rgl/shaders/ddgi_blend_irradiance.comp.slang
 811607c8fe94b8ad406cfe8644e646cb403f245a  rgl/shaders/ddgi_trace.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -120,8 +120,8 @@ ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.fra
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
-96d919d3fe7a54131225810eac1826d632067ec3  rgl/shaders/ddgi_blend_distance.comp.slang
-896e6de43f9a04f97975d3f7dde19f3510ade32c  rgl/shaders/ddgi_blend_irradiance.comp.slang
+ce0ff544e25ef08477fd3ceb4bb902fa626ec604  rgl/shaders/ddgi_blend_distance.comp.slang
+5fc7660eebb93eeeefeda7b5cd77aefd563b1cce  rgl/shaders/ddgi_blend_irradiance.comp.slang
 811607c8fe94b8ad406cfe8644e646cb403f245a  rgl/shaders/ddgi_trace.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -216,8 +216,8 @@ dc706da86391289ef922df6d0cb910fe9f8d2843  rgl/shaders/cube.frag.slang
 36e236640b9a15dc229540cdc00f0f3b090f08a1  rgl/shaders/cube.mesh.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
-96d919d3fe7a54131225810eac1826d632067ec3  rgl/shaders/ddgi_blend_distance.comp.slang
-896e6de43f9a04f97975d3f7dde19f3510ade32c  rgl/shaders/ddgi_blend_irradiance.comp.slang
+ce0ff544e25ef08477fd3ceb4bb902fa626ec604  rgl/shaders/ddgi_blend_distance.comp.slang
+5fc7660eebb93eeeefeda7b5cd77aefd563b1cce  rgl/shaders/ddgi_blend_irradiance.comp.slang
 5ae4df650f9be985dafd0daa2cedb9edbe69a1ee  rgl/shaders/ddgi_irradiance_core.slang
 edf3279ea135074a84987dad84a5585e2f9bb890  rgl/shaders/ddgi_octahedral.slang
 1187825fe7b86c977ba2a1f04bd570e0c5dbf7ea  rgl/shaders/ddgi_probe_data.slang
@@ -300,8 +300,8 @@ dc706da86391289ef922df6d0cb910fe9f8d2843  rgl/shaders/cube.frag.slang
 36e236640b9a15dc229540cdc00f0f3b090f08a1  rgl/shaders/cube.mesh.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
 e9fd016660fbc17933e695bfb8503fdf1496d78b  rgl/shaders/cull_tables.slang
-96d919d3fe7a54131225810eac1826d632067ec3  rgl/shaders/ddgi_blend_distance.comp.slang
-896e6de43f9a04f97975d3f7dde19f3510ade32c  rgl/shaders/ddgi_blend_irradiance.comp.slang
+ce0ff544e25ef08477fd3ceb4bb902fa626ec604  rgl/shaders/ddgi_blend_distance.comp.slang
+5fc7660eebb93eeeefeda7b5cd77aefd563b1cce  rgl/shaders/ddgi_blend_irradiance.comp.slang
 5ae4df650f9be985dafd0daa2cedb9edbe69a1ee  rgl/shaders/ddgi_irradiance_core.slang
 edf3279ea135074a84987dad84a5585e2f9bb890  rgl/shaders/ddgi_octahedral.slang
 1187825fe7b86c977ba2a1f04bd570e0c5dbf7ea  rgl/shaders/ddgi_probe_data.slang
@@ -372,8 +372,8 @@ ed318966f3ad80d93e1523423156ee686bd9ef5f  rgl/shaders/transparent_vegetation.fra
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
 67561f98da4775b54dd15641da37beea6e2d5828  rgl/shaders/velocity.frag.slang
 f9ddf8af6a22f93a526bc40d43f21c7238cf24eb  rgl/shaders/cull.comp.slang
-96d919d3fe7a54131225810eac1826d632067ec3  rgl/shaders/ddgi_blend_distance.comp.slang
-896e6de43f9a04f97975d3f7dde19f3510ade32c  rgl/shaders/ddgi_blend_irradiance.comp.slang
+ce0ff544e25ef08477fd3ceb4bb902fa626ec604  rgl/shaders/ddgi_blend_distance.comp.slang
+5fc7660eebb93eeeefeda7b5cd77aefd563b1cce  rgl/shaders/ddgi_blend_irradiance.comp.slang
 811607c8fe94b8ad406cfe8644e646cb403f245a  rgl/shaders/ddgi_trace.comp.slang
 8216ea99e8ba46f5083deb81ef776b8c8a26497a  rgl/shaders/env_prefilter.comp.slang
 b823e0c7dcda2ab805da35003bb22db9bc27705a  rgl/shaders/evssm_downsample.comp.slang
@@ -459,9 +459,9 @@ fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
 6033ff6a4b97839acdccbe9bc97ddb6fc70091ed  tools/templates/features_cppm.inja
 56b0abc4169eeddac39f5aa8981642a583de52af  rgl/param_semantics.json
 bea192a811bf3d98992a548e32b9a5c3a23df225  tools/templates/param_semantics_cppm.inja
-9a435075bf0485e0e34c2adabb194e27f0c3d02b  rgl/rpc_schema.lua
+f14968b8a0d16790ad5c7eb425065825e2c22514  rgl/rpc_schema.lua
 edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
-9a435075bf0485e0e34c2adabb194e27f0c3d02b  rgl/rpc_schema.lua
+f14968b8a0d16790ad5c7eb425065825e2c22514  rgl/rpc_schema.lua
 edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
-9a435075bf0485e0e34c2adabb194e27f0c3d02b  rgl/rpc_schema.lua
+f14968b8a0d16790ad5c7eb425065825e2c22514  rgl/rpc_schema.lua
 384451a9f84f1861af5e6dbb4af6479fa39eed46  tools/templates/rpc_schema_md.inja

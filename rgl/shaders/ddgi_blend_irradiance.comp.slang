@@ -163,13 +163,21 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
 
     if (!isBorder)
     {
-        // 默认值 = 上一帧（本图未写时的内容与 hist 同值，所以「不更新」这条路径不需要写 g_out，
-        // 但 border 要读到它 ⟹ 先落进 groupshared）。
-        // ⚠ 债-189 曾在这里加过「首帧不回读 hist」（理由是 hist 由 `initialLayout = eUndefined`
-        //   创建且从不清零 ⟹ 第 0 帧读到未初始化显存）。**该改动已撤**：单点保留实测它对本症状
-        //   零贡献（只留它时 DDGI 帧 64 均值仍是 38.0402，判据红），留着 = 加一处没有判据的改动。
-        //   未初始化这件事本身是真的，但它是**另一条债**（图集/历史的创建期清零），不在本刀。
-        float4 value = g_hist.Load(int3(int(tid.x), int(tid.y), 0));
+        // 默认值 = 上一帧，供「本帧不更新」的路径（非 active / 探针在几何体内）与 border 回读。
+        // 🔴 **首帧/换代必须显式取零，不许回读 hist**（债-189 的确定性半边；消费侧最小兜底，
+        //   不是「创建期清零」本身）：两张图集与两张历史图都由 `RenderTargetCache` 以
+        //   `initialLayout = eUndefined` 创建且**从不清零**（全仓唯一一处 `clearColorImage` 在
+        //   `vkresources_impl.cppm` 的 rtgiGridDummy，与 DDGI 无关）⟹ 第 0 帧这次 Load 读的是
+        //   **未初始化显存**的任意位模式。下面 `old` 那行本来就用 `historyValid` 挡住了自己，
+        //   但 `value` 这一路没挡 ⟹ 垃圾经 `g_tile`（border 取源）与帧末 commit blit（图集→hist）
+        //   扩散，第 1 帧起 `historyValid=1` 就再也分不出「历史」与「垃圾」，再被
+        //   `kHysteresis = 0.97` 每帧只换 3% 地钉住 ⟹ 跨进程不可复现。
+        //   `historyValid` 的判据本体 = `ddgi_passes_impl.cppm`（`frameIndex > 0 && 同代`）。
+        // ⚠ 本改动与「负值」那条判据无关（上一轮为那条判据撤过它，理由是零贡献）；本轮重新引入
+        //   是为了**确定性**，判据不同。读数 → docs/ddgi_plan.md §8.13 之后的重跑记录。
+        float4 value = push.historyValid != 0u
+            ? g_hist.Load(int3(int(tid.x), int(tid.y), 0))
+            : float4(0.0, 0.0, 0.0, 1.0);
         const bool active = inside && g_probeData[probeIndex].state == kDdgiProbeStateActive;
         if (active)
         {
@@ -242,14 +250,21 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID,
                 //    fp16 溢出）。修种子不在本刀（任务书口径），本行只保证脏值不再被 hysteresis
                 //    0.97 钉住并回灌。判据 = `docs/ddgi_plan.md` §8.13。
                 value = float4(ddgiSanitizeIrradiance(old + (1.0 - h) * delta), 1.0);
-                g_out[int2(int(tid.x), int(tid.y))] = value;
             }
         }
         g_tile[local.y][local.x] = value;
-        // ⚠ 债-189 曾把上面那条 g_out 写提到这里（让「本帧不更新」的两条路径也写），**已撤**：
-        //   单点保留实测它把均值推到 96.4472（比出厂 sh9 的 82.9364 还亮，方向更可疑），
-        //   而它不是判据承重项。「跳过路径留空 = 永久保留图集初始内容」这条事实仍然成立，
-        //   与上面那条一起记进创建期清零的债，不在本刀。
+        // 🔴 **无条件写**（债-189 确定性半边，与上面「首帧不读 hist」是一对）：原来只有
+        //   「本帧更新」这一条路径写 g_out，另外两条（非 active / 探针在几何体内）**留空**，
+        //   于是那些 texel 永久保持图集的创建期内容——而图集是 `initialLayout = eUndefined`
+        //   且从不清零的 storage image ⟹ 「留空」= 永久保留未初始化显存，且帧末 commit blit
+        //   把它整张拷进 hist。改成写 `value`（= 上一帧的值，首帧为 0）语义不变（仍是
+        //   「本帧不更新」），但**有定义**、且与 hist 同值，于是「不更新」这条路径第一次真的
+        //   可由 `historyValid` 解释。
+        //   出厂 16×8×16 下「探针在几何体内」不是边角：`kBackfaceRatio = 0.1` 只要 256 条射线
+        //   里 26 条背面命中就成立。
+        //   ⚠ 本改动会把均值从 94.13 推走（上一轮单点实测 96.4472），那是**预期**，
+        //     本轮判据是确定性，不拿均值当判据、也不为保住旧均值回退它。
+        g_out[int2(int(tid.x), int(tid.y))] = value;
     }
 
     // 🔴 **全组统一** barrier（参考实现只在 border 分支里调 `AllMemoryBarrierWithGroupSync`，
