@@ -365,9 +365,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 fcounts = g.grid.yzw;
     const float3 spacing = g.extent.xyz / max(fcounts - float3(1.0, 1.0, 1.0), float3(1.0, 1.0, 1.0));
     const float3 centerRt = g.origin.xyz + g.extent.xyz * 0.5 + g.ddgiShift.xyz;
-    // 本段无 relocation：探针数据恒 (0,0,0,ACTIVE)，偏移恒 0，所以这里不读它（读了也是加 0，
-    // 但会多一次访存）。M3 接 relocation 时这里加 `+ probeData.xyz * spacing`。
-    const float3 origin = ddgiProbeWorldPos(coord, centerRt, spacing, counts);
+    // 🔴 **M3：射线原点 = 网格位置 + relocation 偏移**（偏移单位 = 一个 spacing，契约
+    // → `ddgi_probe_data.slang` 头注释；生产者 = 启动期 `ddgi_relocate.cppm`）。
+    // 漏加这一项的形态值得写下来：探针明明被挪出了几何，射线却仍在原来的位置打背面，
+    // 而启动日志的 moved 计数**照样非零** ⟹ 症状是"relocation 跑了但没效果"，只有画面
+    // 上看得出来的那种错，编译器与 VVL 都不出声。
+    const DdgiProbeData probeData = g_probeData[probeIndex];
+    const float3 origin = ddgiProbeWorldPos(coord, centerRt, spacing, counts)
+        + float3(probeData.offsetX, probeData.offsetY, probeData.offsetZ) * spacing;
 
     RayDesc rd;
     rd.Origin = origin;

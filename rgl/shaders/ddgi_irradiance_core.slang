@@ -162,7 +162,19 @@ float3 ddgiSampleIrradianceAt<F : IDdgiAtlasFetch>(float3 biasedPRt, float3 N, F
         // 辐照度 UV 按**这一角**的 tile 定位（每角一枚 tile，八面体方向才是恒量）
         const float2 uvIrr = saturate(ddgiProbeUv(coord, octIrr, int(g.ddgiTexels.x),
             int(g.ddgiTexels.y), countsI.x, countsI.y, countsI.z));
-        sumE += weight * fetch.irradiance(uvIrr);
+        // 🔴 **候选修法（本刀实验，未定案）**：整枚 tile 全 0 = 「没有数据」，不是「辐照度是 0」。
+        // 主动跳过它，而不是让它以 0 参与加权平均。
+        // 为什么这条与上面的 `state == INACTIVE` 剔除**不是重复**：relocation 只把探针挪出几何或
+        // 判死，仍有探针是 **ACTIVE 却整枚没写出**（`probeInGeometry` 跳过 = 保持历史，而首帧
+        // 初始化之后历史从 0 起 ⟹ 保持 0 = 永久 0）。上一阶段的对照证明**枚数不是驱动量**：
+        // 把上限从 0.45² 放宽到 1.0² 让全 0 探针 82→54，屏幕黑带 8.27%→8.32% 不动，
+        // 而「ACTIVE 且全 0」的枚数 44→46 基本没变 ⟹ 要治的是**采样侧把它当 0 平均**。
+        // ⚠ 八枚**全**为零时 `sumW <= 0` 那条早退返回 0，与改前（sumE=0 / sumW>0 → 0）**同值**
+        //   ⟹ 本改动不会新增「整块黑」的形态，只在「部分角为零」时停止把均值往下拖。
+        const float3 E = fetch.irradiance(uvIrr);
+        if (all(E == float3(0.0, 0.0, 0.0)))
+            continue;
+        sumE += weight * E;
         sumW += weight;
     }
     if (sumW <= 0.0)

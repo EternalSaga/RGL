@@ -114,6 +114,8 @@ export class Renderer {
 	 * @param computeRegistry compute 条注册表（compute pass 档第一刀；main 先于 Renderer 构造，
 	 *   构造期核对「图里有 compute pass 而表内无条目 = 装配错，抛」，同 drawLight 缺管线条目
 	 *   的口径）
+	 * @param offGraphSync 图外同步发射账（DDGI M3 起由装配层持有：启动期 relocation 那条边的
+	 *   发射点在本类构造之前，见成员注释）
 	 * @param renderGraph 编译渲染图（首编译产物；重编译经 graph 派生后按名结转替换）
 	 * @param graphDesc 图描述（move 进 DynamicRenderGraph；重编译的真相源）
 	 * @param gpuCull GPU culling 子系统（Phase 7b；main 先于 Renderer 构造。inactive
@@ -129,6 +131,7 @@ export class Renderer {
 	Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
 		RGL::ShaderRegistry& shaderRegistry, RGL::ComputeRegistry& computeRegistry,
+		RGL::OffGraphSync& offGraphSync,
 		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* gpuCull, RGL::DgcCommands* dgc, RGL::DgcStaticCommands* dgcStatic = nullptr,
@@ -857,8 +860,14 @@ export class Renderer {
 	 * 图外同步发射账（批次 B1b → `docs/compute_调研.md` §7.2）：图外模块经它**申报即发射**
 	 * （barrier 参数由 usage 词表物化，模块不写 mask 字面量），帧末 `offGraphEndFrame` 对账
 	 * 实发次数 vs 应发次数。
+	 *
+	 * 🔴 DDGI M3 起本成员从**值**改成**引用**，所有权上移到 `RenderBackEnd::sync`。理由不是
+	 * 风格：发射点里出现了一条**装配期**的边（启动期 probe relocation，`ddgi_relocate.cppm`），
+	 * 而 `assembleDdgiPasses` 跑在本类构造之前 ⟹ 值成员在那个时刻还不存在。与
+	 * `computeRegistry` 同一条先例（那张表也是「main 先于 Renderer 构造 + Renderer 持引用」）。
+	 * 只有一个实例这件事是判据的一部分：两个实例 = 帧末对账读的是另一本账。
 	 */
-	OffGraphSync offGraphSync;
+	OffGraphSync& offGraphSync;
 	/** 批 9.5 补：首帧补打一次显存统计（`vma[first_frame]`）。动机 = IzbShadow /
 	 *  EvssmShadow 均首帧懒构造，而 `logStartupBaseline` 在帧循环之前 ⟹ `vma[startup]`
 	 *  不含这两个模块的资源（实测开/关 EVSSM 档的 startup 统计逐字节相同）。

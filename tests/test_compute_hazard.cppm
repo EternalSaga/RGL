@@ -29,7 +29,7 @@ module;
  *      **必须红**（人工半边说它是写侧，反射说它不是）。这就是"人工声明被机器消费"的那一格。
  *   2. **shader 改名 / 删 binding**（`izb_prime.comp.slang` 的 `head` 改名 `headBuf`）→ reflect
  *      → 「双源对账」里「两侧都存在于生成物」那条**必须红**（表里还写着旧名）。
- *   3. **偷偷加一条带 reason 的豁免**（hazard 表加第 6 行）→ 「数量锚」红（5 → 6）。
+ *   3. **偷偷加一条带 reason 的豁免**（hazard 表加第 9 行）→ 「数量锚」红（8 → 9）。
  *      本表刻意**没有** reason / 「不需要边」的字段，加豁免只能显式改条数，改条数就红。
  *   4. **判据少一条**：删 `isComputeHazard` 的 ④（至少一方写）→ 「同槽两读者不报」红；
  *      删 ③（跳过 none）→ 「一侧是 none 不报」红；删 ①（跨实例）→ 「同实例两 param 同槽不报」红。
@@ -265,11 +265,12 @@ TEST_CASE("🔴 双源对账：hazard 表每条声明的两个 (shader,param) �
 	}
 }
 
-TEST_CASE("数量锚：hazard 表恰好 5 条（钉「有人偷偷加一条带 reason 的豁免」）") {
-	// 5 = 七个产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
-	// izb head / izb nodes / cull sequences）。多一条 = 有人加了申报（要么真 hazard 要么豁免），
+TEST_CASE("数量锚：hazard 表恰好 8 条（钉「有人偷偷加一条带 reason 的豁免」）") {
+	// 8 = 产品调用点与反射方向相交出的共享槽访问对全集（moments→mipSrc / mipDst→mipSrc /
+	// izb head / izb nodes / cull sequences / ddgi relocation→trace / →blend_irradiance /
+	// →blend_distance）。多一条 = 有人加了申报（要么真 hazard 要么豁免），
 	// 少一条 = 有人删了申报（真 hazard 裸奔）。两种都必须在这里出声，而不是留给运行期。
-	CHECK(computeHazardEdges().size() == 5);
+	CHECK(computeHazardEdges().size() == 8);
 	// 表里没有"不需要边"的豁免位：每条都必须指向一条真实存在的边、且两侧名字非空。
 	for (const auto& e : computeHazardEdges()) {
 		INFO(side(e.writerShader, e.writerParam) << " ↔ " << side(e.readerShader, e.readerParam));
@@ -282,10 +283,11 @@ TEST_CASE("数量锚：hazard 表恰好 5 条（钉「有人偷偷加一条带 r
 	}
 }
 
-TEST_CASE("全产品面复算：七个调用点派生出的 hazard 类集合 == hazard 表（双向）") {
+TEST_CASE("全产品面复算：十一个调用点派生出的 hazard 类集合 == hazard 表（双向）") {
 	// ⚠ **调用点地图是手抄副本**（真身在 izb_shadow_impl / evssm_shadow_impl / gpu_cull_impl /
-	// meshlet_cull_service_impl 四个文件）。它的价值 = 方向来自反射生成物（不是手抄），所以
-	// shader 侧改方向会在这里翻脸；它**不**保证调用点本身不被改（那条限制别读丢）。
+	// meshlet_cull_service_impl / ddgi_relocate / ddgi_passes_impl 六个文件）。它的价值 = 方向来自
+	// 反射生成物（不是手抄），所以 shader 侧改方向会在这里翻脸；它**不**保证调用点本身不被改
+	// （那条限制别读丢）。
 	// 槽号：跨模块互不相同（各模块各自 allocSlot / ensure* 领号），同模块共享的用同一个数。
 	ComputeAccessLog log;
 	std::vector<RgComputeHazardClass> derived;
@@ -316,6 +318,18 @@ TEST_CASE("全产品面复算：七个调用点派生出的 hazard 类集合 == 
 	add("meshlet_cull.comp.slang", {
 		{"cullItems", 500, false, true}, {"clusters", 501, false, true},
 		{"clusterVisible", 502, true, true}, {"objectMatrixTable", 403, false, true}});
+	// DDGI M3：探针数据 buffer 是**同一枚** heap 槽（`Resources::ensureDdgiProbeSlot`，binding 55），
+	// 启动期 relocation 写、三条逐帧 pass 读 ⟹ 三条 hazard。g_tlas 那枚也是共享槽（600），但
+	// 两侧都只读 ⟹ 判据 ④（至少一方写）不成立 ⟹ **不该**派生出第 4 条；本行就是钉这一点的
+	// （哪天有人给 relocate 的 g_tlas 加了写权限，这里立刻多派生一条、数量锚随即红）。
+	// ⚠ 只列与探针表/TLAS 相关的 binding：三条 pass 其余的槽（ray_data / 两张图集 / 两张历史）
+	// 走的是「storage 槽写、sampled 槽读」两个不同号，同槽访问对本来就不成立（不是漏抄）。
+	add("ddgi_relocate.comp.slang", {
+		{"g_tlas", 600, false, true}, {"g_probeData", 610, true, true}});
+	add("ddgi_trace.comp.slang", {
+		{"g_tlas", 600, false, true}, {"g_probeData", 610, false, true}});
+	add("ddgi_blend_irradiance.comp.slang", {{"g_probeData", 610, false, true}});
+	add("ddgi_blend_distance.comp.slang", {{"g_probeData", 610, false, true}});
 
 	// 派生集合 ⊆ 表：每条派生出的 hazard 都能查到边（未申报 ⟹ 这里红并点名两侧）。
 	for (const auto& h : derived) {

@@ -38,7 +38,9 @@ import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
 import ddgi_passes;    // DDGI M1-B：DdgiTrace / DdgiBlendIrradiance / DdgiBlendDistance 三条节点体
 import ddgi_volume;    // DdgiVolumeDesc + ddgiCheckEnabled（蕴含关系判点）+ 尺寸/铺法常量
+import ddgi_relocate;  // DDGI M3：runDdgiRelocation（启动期一次性，不在图内）
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
+import offgraph_sync;     // OffGraphSync（DDGI M3：启动期 relocation 那条边的发射账，本函数造、Renderer 用）
 import rtgi_bake;         // 同上：RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import gpu_cull;
 import vk_indirect_commands;
@@ -531,7 +533,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 }
 
 /**
- * DDGI（M1-B）三条 compute pass 的**节点体**：构造并登记进 compute 注册表。
+ * DDGI（M1-B）三条 compute pass 的**节点体**：构造并登记进 compute 注册表；登记之前先跑一次
+ * 启动期 probe relocation（M3，图外，见 `ddgi_relocate.cppm`）。
  *
  * ## 为什么与 `assembleRtgiTrace` 是两个函数（而不是往那个函数里加三段）
  *
@@ -555,13 +558,18 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
  *     非零退出且日志点名。
  *  3. 消费者三枚槽不在场（`ddgiSlots.allocated()` 为假）—— `wireDdgiConsume` 没跑或跑在本函数
  *     之后。图集 storage 槽取不到 = 规格漂了（`checkSpec` 那条红线的成因）。
+ *  4. `RenderOrigin` / `RtgiGridTuning` 有一枚不在 registry ctx 里 —— 启动期 relocation 的
+ *     `centerRt` 要吃这一对原点，缺省按 0 算的失败形态与债-187 同形（静默偏一整枚原点），
+ *     所以当场拒。
  *
- * @throw std::runtime_error 上面三条之一，或三个节点体构造自身抛（RT ensure / makeMappedCompute）
+ * @throw std::runtime_error 上面四条之一，或三个节点体构造自身抛（RT ensure / makeMappedCompute），
+ *        或启动期 relocation 提交失败（`runDdgiRelocation`）
  */
 void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake* rtgiBake, const DdgiConsumerSlots& ddgiSlots,
-	const DdgiVolumeDesc& volume, bool ddgiDecorated) {
+	const DdgiVolumeDesc& volume, entt::registry& registry, OffGraphSync& sync,
+	bool ddgiDecorated) {
 	// 门关：调用方传 ddgiDecorated = false。这里**不查图**——判「该不该装」的权力在调用方
 	// （它同时拿着 graphResult 与配置），本函数只负责「要装则必须装成」。逐字同上那个函数。
 	if (!ddgiDecorated)
@@ -600,6 +608,30 @@ void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
 		irrExtent, kDdgiIrradianceFormat), "ddgi_irradiance_hist RT 创建失败");
 	const auto distHist = orThrow(ensureDdgiHistorySlot(rtCache, kDdgiDistanceHistName,
 		distExtent, kDdgiDistanceFormat), "ddgi_distance_hist RT 创建失败");
+
+	// 🔴 **启动期 probe relocation**（M3）。跑在三条 pass 注册之前：它写的那张探针表是三条 pass
+	// 与采样面的共同输入，而它自己是一次性同步提交（内部 submit + waitIdle，返回即已完成）。
+	//
+	// centerRt = 体积中心（渲染相对）+ (渲染原点 − RT 原点)，与每帧 scene data 的 `ddgiShift`
+	// **逐字同源**（`render_list_scene_tail.cppm` 那条）。两枚原点用 `find` 取而**不是**缺省按 0：
+	// 按 0 算 = 探针整体偏一整枚原点去追射线，症状与债-187 那次 `ddgiShift` 退化完全同形
+	// （实测偏 0.15 单位 ≈ 4.5 m 才发现），所以这里当场拒启动，不留一个编译器与 VVL 都不出声的错。
+	const auto slots = rtgiBake->traceSlots();
+	const auto* renderOrigin = registry.ctx().find<RenderOrigin>();
+	const auto* tuning = registry.ctx().find<RtgiGridTuning>();
+	if (renderOrigin == nullptr || tuning == nullptr)
+		throw std::runtime_error("ddgi: 启动期 relocation 缺原点——RenderOrigin / RtgiGridTuning"
+			" 有一枚不在 registry ctx 里（前者由坐标重定基接线写、后者由 buildSceneTlas 写）。"
+			"缺省按 0 算会让探针整体偏一整枚原点去追射线，症状与债-187 的 ddgiShift 退化同形，"
+			"故拒启动而不是静默继续");
+	const auto relocated = orThrow(runDdgiRelocation(device, resources, volume,
+		volume.origin + (renderOrigin->position - tuning->rtOrigin), slots->tlas, probeSlot, sync),
+		"ddgi: 启动期 probe relocation 失败");
+	if (auto* logger = RLLogger::getInstance())
+		// 这行是「relocation 到底动了没有」的唯一直接读数：moved 恒 0 = 偏移没生效或椭球上限
+		// 把所有移动都拒了；inactive 异常大 = 原点接错（探针全在几何体外打空）。
+		logger->info("ddgi: relocation 探针 {} / 偏移非零 {} / INACTIVE {}",
+			relocated.probeCount, relocated.movedCount, relocated.inactiveCount);
 
 	// 顺序不敏感（注册表按 state 名查），按图里的先后写，读起来不用回头查图。少注册任何一条 =
 	// `Renderer` 构造期 throw 点名缺的那条 state（compute pass 档第一刀立的那条核对）。
@@ -652,6 +684,97 @@ std::vector<CullEntry> buildCullCandidates(const AssetTable& assets, entt::regis
 				.baseColor = mat.baseColor, .roughnessMetallic = roughnessMetallic(mat)});  // 字段序单源 = asset_table::roughnessMetallic
 		});
 	return cullEntries;
+}
+
+/**
+ * DGC 三条路的产物（`assembleDgcPaths` 的返回）。至多一个非空——互斥判据见那个函数。
+ */
+struct DgcPaths {
+	std::unique_ptr<DgcCommands> dgc;         ///< NVIDIA DGC execute 路（null = 不走这条）
+	std::unique_ptr<DgcStaticCommands> dgcStatic;  ///< RADV 静态 execute 路（null = 不走这条）
+};
+
+/**
+ * DGC 命令生成子系统的**选路 + 构造 + 启动日志**（从 `assembleBackEnd` 拆出）。
+ *
+ * ## 这条缝按什么切（判据 = 失效形态，不是行数）
+ *
+ * 本函数回答的问题只有一个：「这台设备的间接命令走哪条路」。三条路互斥
+ * （NVIDIA `graphicsIndirect` → DGC execute；RADV 静态 spike → 静态 execute；都不是 → CPU
+ * 读回重放），判据全部关于**设备能力 + 候选表是否非空 + 构造有没有抛**，失效形态是
+ * 「选错路」与「构造失败却没回落重放」。`assembleBackEnd` 回答的是「按什么依赖序装配对象」，
+ * 失效形态是悬空引用与构造期 throw。两类行混在一起，改装配序的人会误动选路判据，反之亦然
+ * （同 `buildCullCandidates` 那次拆分的判据，逐字见它的头注释）。
+ *
+ * 🔴 **互斥判据在本函数内**：`dgc` 非空 ⟹ 不再构造 `dgcStatic`（两条 execute 路同时在场 =
+ * 下游不知道听谁）。搬移时这条判据一个字都没改，只是从三元表达式变成了 `if`（见下面那条注释）。
+ *
+ * @param device             设备（能力位 `getDgcSupport()` 从这里现取，不在调用方算第二份）
+ * @param pipelines          管线表（DGC 的 execution set 容量 = 2×条目数）
+ * @param cull               已构造的 GpuCull（候选表 = 序列 pipelineIndex 的唯一来源）
+ * @param dgcStaticEnabled   静态路的门（调用方算：能力 ∧ 诊断门 ∧ 候选表非空）
+ * @param dgcStaticEntryCount 候选表**之外**的条目数快照（sky/light 等杂项条目此刻还没加入，
+ *                             DgcStaticCommands 必须与 GpuCull 用同一个 N，见构造注释）
+ * @return 一对至多一个非空的指针（都空 = 读回重放路）
+ */
+DgcPaths assembleDgcPaths(DeviceContext& device, ShaderRegistry& pipelines, GpuCull& cull,
+	bool dgcStaticEnabled, uint32_t dgcStaticEntryCount) {
+	const auto& dgcSup = device.getDgcSupport();
+	// Phase 7b：DGC 命令生成（NVIDIA 路）：仅 graphicsIndirect 能力时构造（RADV =
+	// compute only → null → Renderer 读回重放路）。管线表定后建（execution set
+	// 容量 = 2×entries，成员 = **候选条目**——判据与理由见 DgcCommands 构造注释）；
+	// 构造异常（容量超设备上限 / 候选间 fragment 输出接口不一致等）回落重放路
+	//（lambda 独立计分）
+	auto makeDgc = [&]() -> std::unique_ptr<DgcCommands> {
+		if (!device.getDgcSupport().graphicsIndirect || !cull.active())
+			return nullptr;
+		try {
+			// 候选表即序列 pipelineIndex 的唯一来源（execSlot = 2×pipelineIndex）——把同一份
+			// 表交给 DGC，而不是让它在整张管线表里猜哪些条目会被序列引用。
+			return std::make_unique<DgcCommands>(device, pipelines, cull.entries(),
+				2);  // framesInFlight=2（preprocess 槽 ×2，11142）
+		} catch (const std::exception& e) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->warn("dgc: 构造失败回落读回重放: {}", e.what());
+		}
+		return nullptr;
+	};
+	// 静态 shader DGC 路（RADV spike）：IES 未建且门控开时构造；异常回落读回重放
+	// （流 buffer 已随 GpuCull 分配但无人消费——仅多占显存，像素路径无影响）
+	auto makeDgcStatic = [&]() -> std::unique_ptr<DgcStaticCommands> {
+		if (!dgcStaticEnabled || !cull.active())
+			return nullptr;
+		try {
+			return std::make_unique<DgcStaticCommands>(device, pipelines,
+				cull.candidateCount(), dgcStaticEntryCount, 2);
+		} catch (const std::exception& e) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->warn("dgc static: 构造失败回落读回重放: {}", e.what());
+		}
+		return nullptr;
+	};
+	// 🔴 两条**分开**求值，不许写成 `DgcPaths{makeDgc(), makeDgc() ? ... }`：那会把 makeDgc
+	//    调两次 = 建两遍 execution set（第二遍的返回值只用来判空，第一遍的对象直接丢掉）。
+	DgcPaths paths{.dgc = makeDgc()};
+	if (!paths.dgc)
+		paths.dgcStatic = makeDgcStatic();
+	// 清晰选路日志（启动期一次）：哪个设备走 DGC execute / 静态 execute / 读回重放。
+	// 末尾附 `cull_replay`（债-30 方案 C）：本行说的是**能力**选了哪条，而"opaque 段到底
+	// 由谁驱动"由该门决定（cpu/gpu_lagged = CPU 剔除驱动，下面三条都不会被走到）。
+	if (auto* logger = RLLogger::getInstance()) {
+		std::string devName(device.getPhysicalDevice().getProperties().deviceName.data());
+		if (paths.dgc && paths.dgc->active())
+			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> DGC execute (vkCmdExecuteGeneratedCommandsEXT) [cull_replay={}]",
+				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect, cullReplayName(diagnostics().cullReplay));
+		else if (paths.dgcStatic && paths.dgcStatic->active())
+			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> DGC static execute ({} entries × vkCmdExecuteGeneratedCommandsEXT) [cull_replay={}]",
+				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect,
+				paths.dgcStatic->entryCount(), cullReplayName(diagnostics().cullReplay));
+		else
+			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> 读回重放 (CPU 回退) [cull_replay={}]",
+				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect, cullReplayName(diagnostics().cullReplay));
+	}
+	return paths;
 }
 
 /** C3 候选表 + GpuCull + deferred + HDR + DGC + Renderer（装配时序见接口注释）。 */
@@ -742,58 +865,15 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleHdrAoChain(swapchain, resources, samplers, rtCache, pipelines, taaDecorated,
 		velocityDecorated, fsrUsable, aoApplyDecorated, ssrDecorated, gbSlots, rtaoTlasSlot);
 
-	// Phase 7b：DGC 命令生成（NVIDIA 路）：仅 graphicsIndirect 能力时构造（RADV =
-	// compute only → null → Renderer 读回重放路）。管线表定后建（execution set
-	// 容量 = 2×entries，成员 = **候选条目**——判据与理由见 DgcCommands 构造注释）；
-	// 构造异常（容量超设备上限 / 候选间 fragment 输出接口不一致等）回落重放路
-	//（lambda 独立计分）
-	auto makeDgc = [&]() -> std::unique_ptr<DgcCommands> {
-		if (!device.getDgcSupport().graphicsIndirect || !cull->active())
-			return nullptr;
-		try {
-			// 候选表即序列 pipelineIndex 的唯一来源（execSlot = 2×pipelineIndex）——把同一份
-			// 表交给 DGC，而不是让它在整张管线表里猜哪些条目会被序列引用。
-			return std::make_unique<DgcCommands>(device, pipelines, cull->entries(),
-				2);  // framesInFlight=2（preprocess 槽 ×2，11142）
-		} catch (const std::exception& e) {
-			if (auto* logger = RLLogger::getInstance())
-				logger->warn("dgc: 构造失败回落读回重放: {}", e.what());
-		}
-		return nullptr;
-	};
-	// 静态 shader DGC 路（RADV spike）：IES 未建且门控开时构造；异常回落读回重放
-	// （流 buffer 已随 GpuCull 分配但无人消费——仅多占显存，像素路径无影响）
-	auto makeDgcStatic = [&]() -> std::unique_ptr<DgcStaticCommands> {
-		if (!dgcStaticEnabled || !cull->active())
-			return nullptr;
-		try {
-			return std::make_unique<DgcStaticCommands>(device, pipelines,
-				cull->candidateCount(), dgcStaticEntryCount, 2);
-		} catch (const std::exception& e) {
-			if (auto* logger = RLLogger::getInstance())
-				logger->warn("dgc static: 构造失败回落读回重放: {}", e.what());
-		}
-		return nullptr;
-	};
-	std::unique_ptr<DgcCommands> dgc = makeDgc();
-	std::unique_ptr<DgcStaticCommands> dgcStatic = (dgc ? nullptr : makeDgcStatic());
-
-	// 清晰选路日志（启动期一次）：哪个设备走 DGC execute / 静态 execute / 读回重放。
-	// 末尾附 `cull_replay`（债-30 方案 C）：本行说的是**能力**选了哪条，而"opaque 段到底
-	// 由谁驱动"由该门决定（cpu/gpu_lagged = CPU 剔除驱动，下面三条都不会被走到）。
-	if (auto* logger = RLLogger::getInstance()) {
-		std::string devName(device.getPhysicalDevice().getProperties().deviceName.data());
-		if (dgc && dgc->active())
-			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> DGC execute (vkCmdExecuteGeneratedCommandsEXT) [cull_replay={}]",
-				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect, cullReplayName(diagnostics().cullReplay));
-		else if (dgcStatic && dgcStatic->active())
-			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> DGC static execute ({} entries × vkCmdExecuteGeneratedCommandsEXT) [cull_replay={}]",
-				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect,
-				dgcStatic->entryCount(), cullReplayName(diagnostics().cullReplay));
-		else
-			logger->info("DGC path: device='{}' graphicsIndirect={} computeIndirect={} static={} -> 读回重放 (CPU 回退) [cull_replay={}]",
-				devName, dgcSup.graphicsIndirect, dgcSup.computeIndirect, dgcSup.staticGraphicsIndirect, cullReplayName(diagnostics().cullReplay));
-	}
+	// Phase 7b：DGC 命令生成（NVIDIA 路 / RADV 静态路 / CPU 读回重放）的选路与构造，
+	// 含那条启动期选路日志。拆出去的判据 = 失效形态不同轴（选错路 vs 装配时序错），
+	// 逐字见 `assembleDgcPaths` 的头注释。`dgcStaticEnabled` 与 `dgcStaticEntryCount`
+	// 留在调用方算：前者要读候选表（本函数上面刚造完 cull），后者是**此刻**的管线表条目数
+	// ——sky/light 等杂项条目在其后加入，那个 N 必须是加之前的快照（契约见 GpuCull 构造）。
+	DgcPaths paths = assembleDgcPaths(device, pipelines, *cull, dgcStaticEnabled,
+		dgcStaticEntryCount);
+	std::unique_ptr<DgcCommands> dgc = std::move(paths.dgc);
+	std::unique_ptr<DgcStaticCommands> dgcStatic = std::move(paths.dgcStatic);
 	// Renderer 以 prvalue **直接初始化**进聚合并 move-init 的 RenderBackEnd 槽位——
 	// 绝不 move Renderer：其成员 FrameCapturer::graph 是指向本对象 renderGraph 成员的
 	// 引用，隐式 move 的成员拷贝保留旧绑定（= 本函数栈上旧对象），assembleBackEnd
@@ -825,14 +905,20 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// **烘焙那枚 TLAS**，蕴含它的是 `rtgi.enabled`。两者混用会让 `rtgi.realtime=false` +
 	// `gi_source="ddgi"` 报成"rtgi.enabled=false"（实测：装配层拒启动，消息指错门）。
 	// 拆成两个入参 = 让每个消费者读自己那条蕴含（调用点 `main_impl` 按 `rtgiEnabled` 给）。
+	// DDGI M3：图外同步发射账的所有权在这里（不在 Renderer）。判据 = **发射点的时序**：
+	// 启动期 relocation 那条申报的边必须在三条 pass 注册之前发出去，而 `Renderer` 要到下面
+	// 聚合初始化才存在 ⟹ 值成员在那个时刻还没被构造。堆分配 + 裸指针捕获与上面
+	// `computeRegistry` 同一条理由（聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。
+	auto sync = std::make_unique<OffGraphSync>();
+	auto* syncRaw = sync.get();
 	assembleDdgiPasses(*computeRegistryRaw, device, resources, rtCache, sceneData, ddgiBake,
-		ddgiSlots, ddgiVolume, ddgiDecorated);
+		ddgiSlots, ddgiVolume, registry, *syncRaw, ddgiDecorated);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
-		std::move(computeRegistry),
+		std::move(computeRegistry), std::move(sync),
 		Renderer(device, swapchain, resources, sceneData, env, rtCache, pipelines,
-			*computeRegistryRaw,
+			*computeRegistryRaw, *syncRaw,
 			std::move(graphResult.graph), std::move(graphResult.desc), cullRaw, dgcRaw, dgcStaticRaw,
 			// 批 14.5：FSR 生效判据 = 配置键 **且** velocity 真的进了图（FSR 的 motionVectors
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。

@@ -202,6 +202,11 @@ rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid scene)
 rgl_shader(ddgi_trace.comp DDGI_TRACE_SPV rtgi_probe_grid scene lights ddgi_irradiance_core ddgi_probe_data ddgi_volume ddgi_octahedral ddgi_rays)
 rgl_shader(ddgi_blend_irradiance.comp DDGI_BLEND_IRR_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
 rgl_shader(ddgi_blend_distance.comp DDGI_BLEND_DIST_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
+# DDGI M3：启动期一次性 probe relocation（🔴 **不在图内**，理由见该文件头那条「为什么不做成图内
+# pass」）。DEP 同两条 blend（方向集 + 体积数学 + 探针契约），但**不 import scene**：体积参数走
+# push，因为「启动期 scene data 的 rtgi 段是否已写好」不是本 pass 能假设的前提（依赖顺序一旦
+# 反过来，探针会静默按 centerRt=0 挪 —— 那种错不报错，只在画面上表现为「relocation 没效果」）。
+rgl_shader(ddgi_relocate.comp DDGI_RELOCATE_SPV ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
 # 实时链时域累积（§6 刀 4 前半）：把 trace 的本帧 L 与上一帧累积结果按历史长度做指数混合。
 # DEP 只列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
 # 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
@@ -492,6 +497,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
+    "${CMAKE_CURRENT_SOURCE_DIR}/ddgi_relocate.cppm"  # DDGI M3：启动期一次性 **probe relocation + 简化 classification** 的执行器（算法与契约在 `shaders/ddgi_relocate.comp.slang`）。缝 = 职责边界：`ddgi_passes` 那三条是「每帧在图里的 compute pass」（失效形态 = 逐帧时序 / 历史换代 / 附件布局），本模块是「启动期跑一次、自带 CB + waitIdle、结果写进一张后续只读的 buffer」（失效形态 = 提交 / barrier / 两枚原点接线），与 rtgi_bake / rtgi_surface_bake 同一条「图外 compute 消费者各占一个模块」的先例。要 VkDevice + descriptor heap → rlgfx；**不** import scene_data / compute_registry ⟹ 比 rlframe 的 ddgi_passes 低一层。🔴 不做成图内 pass 的理由 = 图预检要求每条 compute pass 至少写一张 image，而本 pass 只写 buffer（做成图内要么骗过预检、要么为它白造一张图）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）
     "${CMAKE_CURRENT_SOURCE_DIR}/rtgi_surface_consume.cppm"    # RTGI 表面探针（阶段 3，消费端）：「探针表 + 均匀哈希格」确定性建表 + shader 查找的 CPU 镜像 + 启动期覆盖自检（全纯函数，零设备调用）。层位跟输入走：SurfaceProbe 住 rtgi_surface_probe（rlgfx）⟹ 本模块同层（rlbase 逆向 import 不了它）。GPU 上传/描述符安装不住这里（失效形态不同：建表算术/序 vs 分配/VUID/两段式时序）→ vk_resources:rtgi_surface。判据 = tests/test_rtgi_surface_consume.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/rt_gt.cppm"             # RTGI GT 刀 6-A：RT pipeline 骨架 + 启动期一次性追射线（要 VkDevice → rlgfx；接口 unit 不含 vk 类型，同 rtgi_probe 那条缝）

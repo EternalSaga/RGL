@@ -82,11 +82,13 @@ std::expected<uint32_t, Error> Resources::ensureDdgiProbeSlot(vk::DeviceSize byt
 		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	fi.sharingMode = vk::SharingMode::eExclusive;
 	VmaAllocationCreateInfo fa{};
-	// CPU_TO_GPU + 映射：本段是「CPU 写（全零）→ shader 读」。M3 若改成 GPU 写，
-	// 这一行的 usage 方向要跟着换（先例 = rtgi_surface 的 gpuWrites 分支）。
-	fa.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-	fa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
-		| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	// 🔴 **M3 改了方向**（这条改动被下面这条原注释点名）：M1-B 是「CPU 写全零 → shader 读」，
+	// 而 M3 的 relocation 是**启动期 GPU 写这张表**、随后 host 读回只为打日志 ⟹ 三个方向都有。
+	// 照 `makeSurfaceConsumeBuffer` 的 gpuWrites 分支换成 GPU_TO_CPU + MAPPED（host 仍可读写，
+	// 所以 memset 全零 + flush 那段照旧成立）。留 CPU_TO_GPU 不是"只是提示不准"：它声明的是
+	// 「host 写、device 读」，与实际用法相反，下一个人按注释把 GPU 写去掉就会以为这里没人写。
+	fa.usage = VMA_MEMORY_USAGE_GPU_TO_CPU;
+	fa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
 	VmaAllocationInfo fad{};
 	auto made = getAllocator().createBufferWithAddress(dev, fi, fa, &fad, "resources/ddgi_probe");
 	if (!made)
@@ -104,9 +106,21 @@ std::expected<uint32_t, Error> Resources::ensureDdgiProbeSlot(vk::DeviceSize byt
 	ddgiProbeBytes = bytes;
 	ddgiProbeSlot = *slot;
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("ddgi: 探针数据 {}B（{} 枚 × 16B）storage slot {}（偏移恒 0 / 状态恒 ACTIVE）",
+		// ⚠ 文案在 M3 之后只描述**初值**：启动期 relocation（`ddgi_relocate.cppm`）会在 GPU 侧
+		// 覆写这张表，随后那行 "ddgi: relocation …" 才是终态读数。
+		logger->info("ddgi: 探针数据 {}B（{} 枚 × 16B）storage slot {}"
+			"（初值：偏移 0 / 状态 ACTIVE，M3 起由启动期 relocation 覆写）",
 			bytes, bytes / 16, *slot);
 	return ddgiProbeSlot;
+}
+
+std::span<const float> Resources::ddgiProbeView() const {
+	if (!ddgiProbeBuffer || ddgiProbeBytes == 0)
+		return {};
+	const auto* base = static_cast<const float*>(ddgiProbeBuffer->getMappedData());
+	if (base == nullptr)
+		return {};
+	return {base, static_cast<size_t>(ddgiProbeBytes) / sizeof(float)};
 }
 
 }  // namespace RGL

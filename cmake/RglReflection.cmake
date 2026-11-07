@@ -201,6 +201,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/cull.comp.slang
     shaders/ddgi_blend_distance.comp.slang
     shaders/ddgi_blend_irradiance.comp.slang
+    shaders/ddgi_relocate.comp.slang
     shaders/ddgi_trace.comp.slang
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang
@@ -255,6 +256,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/cull.comp.slang
     shaders/ddgi_blend_distance.comp.slang
     shaders/ddgi_blend_irradiance.comp.slang
+    shaders/ddgi_relocate.comp.slang
     shaders/ddgi_trace.comp.slang
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang

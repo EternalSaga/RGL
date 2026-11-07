@@ -410,8 +410,11 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚�
 	// ddgi_trace / ddgi_blend_irradiance / ddgi_blend_distance = DDGI M1-B 的三条图内 compute
 	// pass（第 18/19/20 枚，**第六到八枚住渲染图里的**）。键同时是 `DdgiTrace` /
 	// `DdgiBlendIrradiance` / `DdgiBlendDistance` 烘映射时查的键。
+	// ddgi_relocate = DDGI M3 的启动期 probe relocation（第 21 枚）。🔴 **它不在图里**（图预检
+	// 要求每条 compute pass 至少写一张 image，而它只写 buffer），但键同样是 `runDdgiRelocation`
+	// 里 `makeMappedCompute` 烘映射时查的键 ⟹ 摘掉登记 = 启动期抛"shader 不在接口表里"。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 20);
+	CHECK(shaders.size() == 21);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

@@ -206,6 +206,12 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// CPU 半边失败时 `recordTlasUpdate` 一条 barrier 都不发 ⟹ 这里读到 0 次 ⟹ 与那条 error
 		// 一起出声：日志是根因、这条对账是症状（口径同 RgSyncGate::meshlet 那条裁决）。
 		tlasRefit != nullptr,
+		// DDGI 的门 = 注册表里有 `ddgi_trace` 条目（**不另开一个 bool 成员**：那张表本身就是
+		// 「DDGI 三条 pass 在不在场」的唯一真相源，Renderer 构造期还拿它核对过图事实）。
+		// 本门位目前只服务一条 `expectedPerFrame = 0` 的边（启动期 relocation），所以它对帧末
+		// 读数的影响是恒真的；它真正生效的那天是动态/temporal relocation 把那条边改成逐帧发射
+		// （口径见 `RgSyncEdgeId::ddgiProbeRelocateToTrace` 的枚举注释）。
+		computeRegistry.contains(std::string{kDdgiTracePassName}),
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

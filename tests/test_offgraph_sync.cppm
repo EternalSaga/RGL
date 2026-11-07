@@ -82,11 +82,13 @@ struct Gates {
 	bool cullFanout = false;
 	bool meshlet = false;
 	bool tlasRefit = false;
+	bool ddgi = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
-	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit};
+	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
+		g.ddgi};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -405,6 +407,13 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::tlasBuildToCompute, "tlas_build_to_compute", executionOrder, tlasRefit,
 			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
 			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
+		// DDGI M3：启动期 relocation 写探针表 → 逐帧 trace/blend 读同一枚 heap 槽。用最窄的一对
+		// （computeWrite → computeRead）：两侧都是普通 storage buffer 的 shader 访问，不涉及
+		// heap / AS。发射点 = `ddgi_relocate.cppm` 的启动 CB（**不在帧里**，应发次数因此是 0，
+		// 口径见 `RgSyncEdgeId::ddgiProbeRelocateToTrace` 的枚举注释）。
+		{RgSyncEdgeId::ddgiProbeRelocateToTrace, "ddgi_probe_relocate_to_trace",
+			executionOrder, ddgi, Stage::eComputeShader, Acc::eShaderWrite,
+			Stage::eComputeShader, Acc::eShaderRead},
 	};
 	// 边数也要钉：加边不写用例 = 新边没人验（这条红比"某条边写错"更常见）。
 	REQUIRE(std::size(expects) == OffGraphSync::kEdgeCount);

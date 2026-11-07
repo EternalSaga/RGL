@@ -163,6 +163,7 @@ std::optional<Renderer::GraphEntryGap> Renderer::findMissingGraphEntry(
 Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
 		RGL::ShaderRegistry& shaderRegistry, RGL::ComputeRegistry& computeRegistry,
+		RGL::OffGraphSync& offGraphSync,
 		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* vkGpuCull, RGL::DgcCommands* vkDgc, RGL::DgcStaticCommands* vkDgcStatic,
@@ -172,6 +173,9 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 	  // ⚠ 排最前不是随手：成员**声明序**里 offGraphWorks 在 vkDevice 之前（-Werror=reorder-ctor
 	  // 逐字管这件事）；要改这里的顺序，得先挪 vkrenderer.cppm 里的声明。
 	  offGraphWorks(offGraphWorkDecls()),
+	  // DDGI M3：本成员从值改成引用（所有权在 `RenderBackEnd::sync`，理由见声明处注释）。
+	  // 初始化位置按**声明序**排在 offGraphWorks 之后、vkDevice 之前（-Werror=reorder-ctor 逐字管）。
+	  offGraphSync(offGraphSync),
 	  vkDevice(vkDevice),
 	  swapchain(&vkSwapchain),
 	  resources(&vkResources),

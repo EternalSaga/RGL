@@ -45,6 +45,7 @@ import meshlet_cull_service;  // MeshletCullService（★1-a2-i 逐簇剔除的 
 import meshlet_shadow_args;   // MeshletShadowArgsService（★M-1a 真 MDI 行表的 GPU 载体，装配层持有）
 import vk_indirect_commands;  // DgcCommands / DgcStaticCommands
 import compute_registry;       // ComputeRegistry（compute pass 档第一刀：RenderBackEnd 持有，先于 Renderer 构造）
+import offgraph_sync;           // OffGraphSync（DDGI M3 起同 computeRegistry：装配层持有，Renderer 持引用）
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
 import vk_renderer;         // Renderer
@@ -1045,6 +1046,11 @@ export struct RenderBackEnd {
 	// 成员逆序毁：renderer → computeRegistry → dgcStatic → dgc → cull（renderer 先于它引用的
 	// 注册表毁，这条本来就有）。
 	std::unique_ptr<ComputeRegistry> computeRegistry;
+	// DDGI M3：图外同步发射账的所有权从 `Renderer` 上移到本 struct（缝 = 生命周期，不是风格）。
+	// 直接触发条件 = 启动期 probe relocation 要在 `Renderer` **构造之前**发一条申报的边
+	// （`ddgi_relocate.cppm`），值成员在那个时刻还不存在。声明在 `renderer` 之前 ⟹ 逆序析构
+	// 时 sync 晚于 renderer 毁，`Renderer::offGraphSync` 那个引用不会悬空。
+	std::unique_ptr<OffGraphSync> sync;
 	Renderer renderer;
 };
 

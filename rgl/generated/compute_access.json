@@ -62,6 +62,15 @@
       ]
     },
     {
+      "shader": "ddgi_relocate.comp.slang",
+      "entry": "main",
+      "params": [
+        {"binding": 0, "param": "g_tlas", "access": "read"},
+        {"binding": 0, "param": "push", "access": "none"},
+        {"binding": 1, "param": "g_probeData", "access": "readWrite"}
+      ]
+    },
+    {
       "shader": "ddgi_trace.comp.slang",
       "entry": "main",
       "params": [

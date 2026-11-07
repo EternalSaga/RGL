@@ -87,6 +87,12 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
+	// ddgi_relocate.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_ddgi_relocate_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_probeData", 1, true, true},
+	}};
+
 	// ddgi_trace.comp.slang（18 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 18> kComputeBindings_ddgi_trace_comp_slang{{
 		{"g_tlas", 0, false, true},
@@ -317,10 +323,11 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 20> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 21> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"ddgi_blend_distance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_distance_comp_slang)},
 		{"ddgi_blend_irradiance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_irradiance_comp_slang)},
+		{"ddgi_relocate.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_relocate_comp_slang)},
 		{"ddgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_trace_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},

@@ -417,6 +417,17 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensureDdgiProbeSlot(vk::DeviceSize bytes);
 
 	/**
+	 * 探针数据 buffer 的 **host 只读视图**（每枚 4 个 float，行序 = 探针线性号）。
+	 *
+	 * 存在的唯一理由 = 给启动期 relocation 打一行规模日志（偏移非零数 / INACTIVE 数）。
+	 * 🔴 **不参与渲染**：渲染侧全部经 descriptor heap 读同一枚 buffer，没有任何一帧走这个视图
+	 * ⟹ 读到脏值只会让那一行日志不准，不会让画面不准。未分配 / 映射指针为空 → **空视图**，
+	 * 调用方必须把"空视图"与"读到了 0 枚非零偏移"分开报——后者会被读成"探针都没挪"，
+	 * 而这两件事的排查方向完全相反。定义在分区 `vk_resources:ddgi`。
+	 */
+	[[nodiscard]] std::span<const float> ddgiProbeView() const;
+
+	/**
 	 * 🔴 **debug-only**（门 `rtgi.direct_gt`）：direct-GT 屏幕纹理（RGBA32F，**渲染** extent）
 	 * + 采样堆槽（light.frag binding 47）。形态照 ensureAoSlot / ensureSceneHdrSlot
 	 * （ensure + heapSlot + 回显行），两段式照 ensureRtgiGridSlots（本函数建的图**立即**

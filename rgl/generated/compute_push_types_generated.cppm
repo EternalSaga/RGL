@@ -93,6 +93,43 @@ namespace RGL {
     static_assert(offsetof(DdgiBlendIrradiancePush, rotationZ) == 72, "Field DdgiBlendIrradiancePush.rotationZ offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(DdgiBlendIrradiancePush, rotationW) == 76, "Field DdgiBlendIrradiancePush.rotationW offset does not match shader reflection (scalar layout drift!)");
 
+    export struct DdgiRelocatePush {
+        uint32_t probeCount;
+        uint32_t raysPerProbe;
+        uint32_t numRaysFixed;
+        uint32_t iterations;
+        float centerRtX;
+        float centerRtY;
+        float centerRtZ;
+        float spacingX;
+        float spacingY;
+        float spacingZ;
+        int32_t countsX;
+        int32_t countsY;
+        int32_t countsZ;
+        float minFrontfaceDistance;
+        float backfaceThreshold;
+        float maxOffsetSq;
+        float tMax;
+    };
+    static_assert(sizeof(DdgiRelocatePush) == 68, "Size of C++ struct DdgiRelocatePush does not match shader reflection!");
+    static_assert(offsetof(DdgiRelocatePush, raysPerProbe) == 4, "Field DdgiRelocatePush.raysPerProbe offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, numRaysFixed) == 8, "Field DdgiRelocatePush.numRaysFixed offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, iterations) == 12, "Field DdgiRelocatePush.iterations offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, centerRtX) == 16, "Field DdgiRelocatePush.centerRtX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, centerRtY) == 20, "Field DdgiRelocatePush.centerRtY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, centerRtZ) == 24, "Field DdgiRelocatePush.centerRtZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, spacingX) == 28, "Field DdgiRelocatePush.spacingX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, spacingY) == 32, "Field DdgiRelocatePush.spacingY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, spacingZ) == 36, "Field DdgiRelocatePush.spacingZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, countsX) == 40, "Field DdgiRelocatePush.countsX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, countsY) == 44, "Field DdgiRelocatePush.countsY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, countsZ) == 48, "Field DdgiRelocatePush.countsZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, minFrontfaceDistance) == 52, "Field DdgiRelocatePush.minFrontfaceDistance offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, backfaceThreshold) == 56, "Field DdgiRelocatePush.backfaceThreshold offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, maxOffsetSq) == 60, "Field DdgiRelocatePush.maxOffsetSq offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(DdgiRelocatePush, tMax) == 64, "Field DdgiRelocatePush.tMax offset does not match shader reflection (scalar layout drift!)");
+
     export struct DdgiTracePush {
         uint32_t frameIndex;
         uint32_t probeCount;
