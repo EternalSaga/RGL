@@ -91,14 +91,24 @@ consteval bool rawAttachmentNamesBound() {
 		if (gb.format == "rg16_snorm" && gb.name == kRawReadbackAttachments[2])
 			normal = true;
 	}
-	return position && normal;
+	if (!position || !normal)
+		return false;
+	// 🔴 **条件追加第四项的绑定**（债-74 收口）。`raw_image` 归 rlbase、`kDdgiIrradianceName`
+	//   住 rlscene，依赖只向下 ⟹ rlbase 里那份字面量**没法靠 import 对账**，只能做在
+	//   rlframe 这一层（本文件两个模块都 import 得到）。绑两条：名字 == 图里的附件名，
+	//   且它的格式串正是容器认识的那个（`rawBytesPerPixel` 里 `rgba16_sfloat → 8u`）。
+	//   任一处改名/换格式 = 编译不过，而不是静默落一份解不出来的 .bin。
+	if (kRawReadbackDdgiAttachment != kDdgiIrradianceName)
+		return false;
+	return kDdgiIrradianceFormat == "rgba16_sfloat";
 }
 
 }  // namespace
 
 static_assert(rawAttachmentNamesBound(),
-	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定"
-	"（改任一处的名字 = 编译不过，而不是留下会漂的第二份名单）");
+	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定，"
+	"且 kRawReadbackDdgiAttachment 必须与 kDdgiIrradianceName / kDdgiIrradianceFormat 绑定"
+	"（改任一处的名字或格式 = 编译不过，而不是留下会漂的第二份名单）");
 
 std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes, uint64_t align) {
 	if (align == 0)
@@ -285,6 +295,80 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 	captureRequest = -2;
 }
 
+namespace {
+
+/** 「名字 → 图事实」解析段的产物：一枚待回读附件在录制期需要的全部事实。 */
+struct RawAttachmentEntry {
+	std::string name;
+	RgAttachmentSlot slot;
+	RtAttachment* rt;
+	uint32_t w;
+	uint32_t h;
+	uint32_t bpp;
+	vk::Format format;
+	std::string formatName;
+};
+
+/** 解析段的结果：三种结局压成一个结构，让调用方一眼看清「本帧不录」的两种原因。 */
+struct RawResolveResult {
+	std::vector<RawAttachmentEntry> entries;
+	std::string failure;    ///< 非空 = 永久失败（整批不录，置 captureFailure）
+	bool retryable = false; ///< true = 图里有但 RT 这帧没建，保持 pending 下帧重试
+};
+
+/**
+ * 把 raw 回读名单解析成「图事实」列表（从 `recordRawAttachments` 拆出）。
+ *
+ * **为什么这是一条缝**：这一段只查编译图与 RT 缓存、不碰命令缓冲，输入是「名单 + 图 +
+ * 缓存」、输出是「待录制的条目 or 为什么不录」；录制段则只吃解析结果做 barrier + copy。
+ * 两件事混在一个函数里时，「条件追加项按图过滤」这种纯判定分支会把认知复杂度直接顶过红线
+ * （实测 16 > 15），而它与 GPU 录制本来无关。
+ * @param graph 编译后的渲染图（附件名 → slot / 格式串的唯一真相源）
+ * @param rts offscreen RT 缓存（名字 → 真实 extent 与 VkFormat）
+ * @param names 请求名单（顺序 = 产物顺序）
+ * @param rtMisses 「图里有、RT 没建」的连续帧数（限次预算，**就地累加**）
+ * @return 解析结果；`entries` 只含实际要录的项（未开门的条件追加项已被过滤）
+ */
+RawResolveResult resolveRawAttachments(const RGL::CompiledRenderGraph& graph,
+	RGL::RenderTargetCache& rts, const std::vector<std::string>& names, uint32_t& rtMisses) {
+	RawResolveResult res;
+	res.entries.reserve(names.size());
+	for (const auto& name : names) {
+		const auto slot = graphAttachmentSlot(graph.attachments, name);
+		if (!slot.has_value()) {
+			// 🔴 **条件追加项按图事实过滤**（工厂 3 项 / DDGI 门开 4 项）：`ddgi_irradiance`
+			//   在工厂图里**本来就不存在**（门未开 = 图里没这枚附件），那不是失败而是
+			//   「不追加」——跳过它，`entries` / `rawInFlight` / manifest 就都只有实际捕获的
+			//   那几项，且**顺序仍是名单顺序**（前三项在前）。
+			//   前三项**不放宽**：少一项就会让消费方按固定下标读到错位的附件（那正是
+			//   「看起来成功、实际读错字节」的形态），照旧整批 unresolved。
+			if (name == kRawReadbackDdgiAttachment)
+				continue;
+			res.failure = fmt::format(
+				"raw attachment '{}' is not in the compiled render graph", name);
+			return res;
+		}
+		auto* rt = rts.find(name);
+		if (rt == nullptr) {
+			// 图里有、RT 这帧还没建 = 暂时失败，复用单附件通路的限次预算；任一附件没就绪
+			// 就整批不录（交付半批产物比失败更糟：消费方会按名单顺序误读缺项）。
+			++rtMisses;
+			res.retryable = classifyCaptureMiss(true, rtMisses) == CaptureMiss::retryable;
+			if (!res.retryable)
+				res.failure = fmt::format(
+					"raw attachment '{}' is in the graph but its RT was never created ({} 帧内)",
+					name, rtMisses);
+			return res;
+		}
+		res.entries.push_back(RawAttachmentEntry{name, *slot, rt, rt->extent.width,
+			rt->extent.height, captureBpp(rt->format), rt->format,
+			graph.attachments[*slot].format});
+	}
+	return res;
+}
+
+}  // namespace
+
 void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 		std::vector<vk::ImageLayout>& layouts) {
 	auto failRaw = [&](CaptureFailureKind kind, std::string why) {
@@ -293,38 +377,18 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 			logger->warn("frame capture (raw): {}", why);
 		captureFailure = CaptureFailure{.kind = kind, .message = std::move(why)};
 	};
-	struct Entry {
-		std::string name;
-		RgAttachmentSlot slot;
-		RtAttachment* rt;
-		uint32_t w;
-		uint32_t h;
-		uint32_t bpp;
-		vk::Format format;
-		std::string formatName;
-	};
-	std::vector<Entry> entries;
-	entries.reserve(rawRequestNames.size());
-	for (const auto& name : rawRequestNames) {
-		const auto slot = graphAttachmentSlot(graph.attachments, name);
-		if (!slot.has_value())
-			return failRaw(CaptureFailureKind::unresolved, fmt::format(
-				"raw attachment '{}' is not in the compiled render graph", name));
-		auto* rt = rts.find(name);
-		if (rt == nullptr) {
-			// 图里有、RT 这帧还没建 = 暂时失败，复用单附件通路的限次预算；任一附件没就绪
-			// 就整批不录（交付半批产物比失败更糟：消费方会按名单顺序误读缺项）。
-			++captureRtMisses;
-			if (classifyCaptureMiss(true, captureRtMisses) == CaptureMiss::retryable)
-				return;  // 保持 pending，下个帧边界重试
-			return failRaw(CaptureFailureKind::unresolved, fmt::format(
-				"raw attachment '{}' is in the graph but its RT was never created ({} 帧内)",
-				name, captureRtMisses));
-		}
-		entries.push_back(Entry{name, *slot, rt, rt->extent.width, rt->extent.height,
-			captureBpp(rt->format), rt->format, graph.attachments[*slot].format});
-	}
+	auto resolved = resolveRawAttachments(graph, rts, rawRequestNames, captureRtMisses);
+	if (!resolved.failure.empty())
+		return failRaw(CaptureFailureKind::unresolved, std::move(resolved.failure));
+	if (resolved.retryable)
+		return;  // 保持 pending，下个帧边界重试
 	captureRtMisses = 0;
+	auto& entries = resolved.entries;
+	// 过滤后可能一件都不剩（名单里只剩条件追加项、而门未开）。空批不录：staging 长度 0 的
+	// 一次拷贝会交出一份「成功但没有任何附件」的产物，消费方按 manifest 读会读到空。
+	if (entries.empty())
+		return failRaw(CaptureFailureKind::unresolved,
+			"raw readback list resolved to zero attachments after filtering optional ones");
 	std::vector<uint64_t> sizes;
 	sizes.reserve(entries.size());
 	for (const auto& e : entries)

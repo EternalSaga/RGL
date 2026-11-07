@@ -191,7 +191,7 @@ return {
         },
         {
             id = "readback", method = "POST", path = "/readback", timeout_ms = 30000,
-            summary = "同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）",
+            summary = "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）",
             request = { fields = {
                 { name = "dir", kind = "string", required = true, nonEmpty = true,
                   error = "'dir' must be a non-empty path" },
@@ -200,9 +200,9 @@ return {
             response = { fields = {
                 { name = "ok", kind = "boolean", note = "恒 true" },
                 { name = "frame", kind = "uint32", note = "实际落帧（回显自证）" },
-                { name = "files", kind = "string[]", note = "三个 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal" },
-                { name = "pngs", kind = "string[]", note = "同帧 8-bit PNG 的绝对路径，同序" },
-                { name = "manifest", kind = "string", note = "manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）" },
+                { name = "files", kind = "string[]", note = "各附件 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance（长度 3 或 4；追加项不在编译图里时不出现，前三项下标恒定）" },
+                { name = "pngs", kind = "string[]", note = "同帧 8-bit PNG 的绝对路径，同序。⚠ ddgi_irradiance 那张经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin" },
+                { name = "manifest", kind = "string", note = "manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序" },
             } },
         },
         {

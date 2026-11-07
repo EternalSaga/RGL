@@ -70,8 +70,10 @@ export bool rpcRejectIfReadbackPending(const ReadbackSession& session,
 /**
  * POST /readback：登记同帧原始多附件回读（应答跨帧兑现）。
  *
- * 名单固定 = `kRawReadbackAttachments`，不接受自定义附件名：manifest 的 `attachments`
- * 顺序契约要能当判据用，允许自定义名单就等于允许顺序失去确定含义。
+ * 名单 = `kRawReadbackCandidates`（固定三项 + 末尾**条件追加**的 DDGI 辐照度），
+ * **不接受自定义附件名**：manifest 的 `attachments` 顺序契约要能当判据用，允许自定义名单
+ * 就等于允许顺序失去确定含义。追加与否由**编译后的图**决定（工厂 3 项、DDGI 门开 4 项），
+ * 客户端不参与 ⟹ 「前三项的下标与顺序」在任何配置下都是稳定判据。
  * @param session 会话（写入 pending/dir/prefix）
  * @param shotPending /shot 在途
  * @param burstPending /shotburst 在途
@@ -94,7 +96,10 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 		rpcReject(responder, 409, "another /readback is still pending");
 		return;
 	}
-	renderer.requestRawFrameCapture(kRawReadbackAttachments);
+	// 交**候选**四项：不在图里的那一项（工厂配置下的 `ddgi_irradiance`）由 capture 层按图事实
+	// 过滤掉 ⟹ 工厂仍回 3 项、DDGI 门开回 4 项，本端点不必知道门的状态（门的真相只有一份，
+	// 住编译后的图里）。
+	renderer.requestRawFrameCapture(kRawReadbackCandidates);
 	session.dir = body.at(rpc_field::readback::dir).get<std::string>();
 	session.prefix = "raw_";
 	if (body.contains(rpc_field::readback::prefix))

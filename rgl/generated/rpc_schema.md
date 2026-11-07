@@ -101,7 +101,7 @@
 
 ### `POST /readback`
 
-同帧原始回读（ao + gbuffer_position + gbuffer_normal，免 8-bit 转换；供逐像素 AO/GI 对拍）
+同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）
 
 - 超时：30000 ms
 - 请求字段（未声明的键 → 400）：
@@ -110,9 +110,9 @@
 - 成功回包字段：
   - `ok`（boolean）恒 true
   - `frame`（uint32）实际落帧（回显自证）
-  - `files`（string[]）三个 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal
-  - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序
-  - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）
+  - `files`（string[]）各附件 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance（长度 3 或 4；追加项不在编译图里时不出现，前三项下标恒定）
+  - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序。⚠ ddgi_irradiance 那张经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin
+  - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序
 
 ### `POST /gt-direct`
 

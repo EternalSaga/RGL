@@ -184,7 +184,8 @@ export class Renderer {
 	/**
 	 * drawFrame 前调用：请求**同一帧**回读一组具名附件（原始字节，不经 8-bit 转换）。
 	 * 转发 FrameCapturer::requestRawAttachments；与上面两个单附件请求互斥。
-	 * @param names 附件名列表（顺序 = 产物顺序；唯一名单 = raw_image::kRawReadbackAttachments）
+	 * @param names 附件名列表（顺序 = 产物顺序；唯一名单 = raw_image::kRawReadbackCandidates，
+	 *   即固定三项 + 末尾的条件追加项；不在图里的条件项由 capture 层过滤掉）
 	 */
 	void requestRawFrameCapture(std::span<const std::string_view> names) {
 		capturer.requestRawAttachments(names);
