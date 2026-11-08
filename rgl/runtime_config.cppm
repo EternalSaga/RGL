@@ -955,6 +955,46 @@ export struct RuntimeConfig {
 	bool rtgiHistoryFix = true;
 
 	/**
+	 * 实时 RTGI 的**天空亮格显式采样**（configs/runtime.lua `rtgi.sky_nee`，默认 **false** = 门关）。
+	 *
+	 * ## 它治的是哪一个病（不是「再降一点噪声」）
+	 *
+	 * 实时 GI 的 L 是**重尾**量：同一个像素要么命中几何 L≈0.5、要么打到天空 L≈400（bistro 出厂 env
+	 * 的天空表实测最大面均值 401.2 对全天空平均 0.78）。`rtgi_trace` 的 8 spp 压的是**平均**方差，
+	 * 而那一格亮天空的样本仍然「这一帧恰好有几条射线朝天」才进来 ⟹ 时域 EMA 之后在大面积平墙上
+	 * 留下**空间相干的低频**起伏，眼睛读成「随时间流动的波纹」而不是颗粒。判据读数 = 用户窄街机位
+	 * 静止连拍 16 帧的 32×32 块均值时序 std max（低频带），出厂实时臂 1.2981 LSB。
+	 *
+	 * 本门的做法 = 把天空表切成 A/B：A = 启动期通量最大的那一格（约占四成天空通量、约 0.3% 立体角），
+	 * 从 trace 的余弦采样里**拿掉**（trace 改绑 B-only 天空表），改由图内一条 `rtgi_skynee` pass 发
+	 * **一根确定性阴影射线**补回。那一格的逐帧方差因此恒为 0，而两边相加对任意 A 的选择都无偏
+	 * （判据 = `tests/test_rtgi_sky_nee.cppm`）。
+	 *
+	 * ## 为什么默认关
+	 * 它是一条**新 pass + 一张新半分辨率附件 + 一根射线/像素**，换的是一个具体病症。门开态的验收
+	 * = 上面那条低频判据过线（≤ 0.5 LSB）+ 全帧均值与对照臂差在噪声内（能量不偏）+ 无新拖影，
+	 * 三条全过才谈翻默认。门关 = 装饰器根本不插这条 pass、不落这张附件、trace 仍绑原天空表
+	 * （结构性旁路，出厂四枚锚逐位不变的前提，不是"建了但旁路"）。
+	 *
+	 * ## 蕴含与互斥 = 启动期硬失败，不静默回落
+	 *  - **蕴含** `rtgi.realtime`：本 pass 是**插进**实时链的（trace 之后、temporal 之前），实时链整条
+	 *    不在图里时它没有任何上下游可接。
+	 *  - 与 `rtgi.gi_source = "ddgi"` **互斥**：DDGI 是另一条 GI 来源（世界空间探针），它与本链都往
+	 *    light/transparent 挂 GI 输入边。两个来源同时消费 = 交付画面的间接漫反射到底来自哪条链没有
+	 *    任何地方说过，而本门的全部判据都建立在「这一臂的 GI 来自屏幕空间实时链」上。
+	 *  两条判点都在 `decorateRtgiTraceOrThrow`（图侧唯一同时拿着这三枚配置的地方），不满足 = 抛并
+	 *  点名缺哪一枚 / 撞了哪一条。静默回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态
+	 *  （同 `rtgiRealtime` / `rtgiSurfaceProbesConsume` / `rtgiDynamicTlas` 三条同族裁决）。
+	 *
+	 * ## ⚠ 门开但**天空没有集中亮源**时它自己会退场（且必须出声）
+	 * 启动期扫天空表算集中度（`fluxFraction ≥ 0.10`），均匀阴天时判「不值得单开一根射线」：trace 绑
+	 * 回**原**天空表、`rtgi_skynee` 的 push `sunEnabled = 0`（退化成 signal 的逐字节拷贝，能量与
+	 * 门关逐位同）。这条**不是**回落开关——图在烘焙之前就编完了，编译期不可能知道这个结论，
+	 * 所以「pass 在图里但什么都不加」是必然形态，代价是一条拷贝 pass。烘焙汇总日志会打实际判据。
+	 */
+	bool rtgiSkyNee = false;
+
+	/**
 	 * RTGI **逐帧 refit TLAS** 门（configs/runtime.lua `rtgi.dynamic_tlas`，默认 **false** = 门关）。
 	 * 开 = 每帧在帧首段（与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次
 	 * 实例数组 + `vkCmdBuildAccelerationStructuresKHR`（`mode = eBuild`），于是场景里的

@@ -930,7 +930,7 @@ int main() {
 			rtgiTraceDecorated ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
-			rtgiDiffuseSlot, configs.runtime.rtgiHistoryFix,
+			rtgiDiffuseSlot, configs.runtime.rtgiHistoryFix, configs.runtime.rtgiSkyNee,
 			// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 `ao` 条目，SSAO 那份 SPV）。
 			// 🔴 上面那个 `std::move(graphResult)` 之后**不许**再读 graphResult 的成员（实参求值
 			// 序未指定），所以本参数用上面落好的局部量算出的 `rtaoTlasSlot`，不在这里现取图事实。

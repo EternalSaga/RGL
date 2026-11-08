@@ -336,6 +336,34 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	CHECK(resolveComputeBinding("rtgi_atrous.comp.slang", "g_accum").has_value() == false);
 }
 
+TEST_CASE("rtgi_skynee 的 binding 名→号：RtgiSkyNee 烘映射吃的就是这 6 个键") {
+	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiSkyNee` 的那张 bindings 列表 +
+	// `rgl/shaders/rtgi_skynee.comp.slang` 的声明面。
+	//
+	// 为什么单独钉一枚（照 trace/temporal 那条纪律）：号由 Slang 按**声明序**自动分配，节点体
+	// 只写 descriptor 数组、号全在 shader 侧 ⟹ 在 shader 里挪一行声明，C++ 侧零报错，而描述符
+	// 串位 = 那条阴影射线采到深度当 TLAS。本表按号钉死。
+	// 🔴 独有的一条：`g_out` = 4 且**只有它**是写（写 rtgi_signal_nee）；`g_signal` = 1 是**读**
+	//   trace 刚写的 rtgi_signal。两者若哪天被写成同一个号，ComputeAccessLog 会派生出"同槽
+	//   又读又写"的 hazard，而执行器照录不报错。
+	// 反向半边：scene 随 import 声明、但只有被引用的 `octDecode` 用到的 `sceneHeader`（22）进 SPV；
+	//   未引用的 27（sceneLights）/30（skyIrradiance）**不进** SPV、产品侧不烘 mapping。
+	for (const std::string name : {"g_tlas", "g_signal", "g_depth", "g_normal", "g_out", "sceneHeader"})
+		CHECK_MESSAGE(resolveComputeBinding("rtgi_skynee.comp.slang", name).has_value(),
+			"rtgi_skynee 缺 binding 名：", name);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_tlas") == 0);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_signal") == 1);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_depth") == 2);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_normal") == 3);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "g_out") == 4);
+	CHECK(*resolveComputeBinding("rtgi_skynee.comp.slang", "sceneHeader") == 22);
+	// 跨 shader 不同轴：`g_signal` 在本 shader 里是**读**、号 1；在 trace 里是**写**、号 0。
+	// 同名不同号是各自声明面的事实，节点体按 shader 键查表，不会串。
+	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_signal") == 0);
+	CHECK(resolveComputeBinding("rtgi_skynee.comp.slang", "g_accum").has_value() == false);
+	CHECK(resolveComputeBinding("rtgi_skynee.comp.slang", "g_skyCells").has_value() == false);
+}
+
 TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就是这 4 个键") {
 	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiUpsample` 的那张 bindings 列表。
 	// 🔴 独有风险 = 输入输出的**方向**：`g_out` = 3 且是写，前三枚是读；把 `g_diffuse` 标成写
@@ -413,8 +441,10 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚�
 	// ddgi_relocate = DDGI M3 的启动期 probe relocation（第 21 枚）。🔴 **它不在图里**（图预检
 	// 要求每条 compute pass 至少写一张 image，而它只写 buffer），但键同样是 `runDdgiRelocation`
 	// 里 `makeMappedCompute` 烘映射时查的键 ⟹ 摘掉登记 = 启动期抛"shader 不在接口表里"。
+	// rtgi_skynee = sky 亮单元显式采样（第 22 枚，**第九枚住渲染图里的**）。只在 rtgi.sky_nee=true
+	// 时进图，但登记与门无关（门关时它是"登记了但没人调"，与 ddgi_relocate 同侧）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 21);
+	CHECK(shaders.size() == 22);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

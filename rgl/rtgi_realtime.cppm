@@ -120,8 +120,7 @@ public:
 
 private:
 	/** rtgi_signal 的 storage image 堆槽（`record` 不需要它，只给启动日志的读数）。 */
-	uint32_t outSlot = 0;
-	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	uint32_t outSlot = 0;	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：shader 侧算 uv 与半→全纹素换算）。 */
 	vk::Extent2D fullExtent{};
@@ -135,6 +134,80 @@ private:
 	 */
 	uint32_t frameIndex = 0;
 	/** rtgi_trace.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+/**
+ * `rtgi_skynee` 的节点体（门 `rtgi.sky_nee`，天空亮格显式采样）：读 trace 本帧写的 `rtgi_signal`
+ * + depth/normal，对启动期挑出的那一格天空发**一根确定性阴影射线**，写 `rtgi_signal_nee`。
+ *
+ * ## 为什么它与 `RtgiRealtime` 同模块、但不是同一个类
+ *
+ * 两者共用同一批纪律（借来的槽号、门关首行早退、"必须先于 `RtgiBake` 析构"这条红线——本类也借
+ * 烘焙那枚 TLAS），但它们是**两条 pass**、两套 push、两种失效形态：trace 错 = 余弦采样/命中着色
+ * 错（画面内容错），本类错 = **能量记账**错（π 乘没乘、立体角用哪个、A 格双计还是漏计），
+ * 后者现场是"整体偏亮/偏暗一个常数"而画面照样动，与前者没有共同的排查路径。
+ * 合成一个类要同时实现两条 record（违反 `ComputePassBody` 的一条注册一条 pass），
+ * 或把两套 shader object 塞进一份状态——同 `RtgiTemporal` 那条"frameIndex 到底是谁的"的理由。
+ *
+ * ## 它比链上其余节点多一样东西：烘焙的启动期判据
+ *
+ * 其余节点体的输入全是「图附件 + 每帧常量」，本类还要 A 格的**方向/辐亮度/立体角**——它们不是
+ * 每帧量，是启动期扫一遍天空表算出来的（`rtgi_bake:sky::buildSkyNeePartition`）。唯一来路 =
+ * `RtgiBake::traceSlots()->skyNee`（🔴 与 trace 换绑 B-only 表吃的是**同一个** optional，两处各判
+ * 一次就有「trace 少算了 A 而 NEE 没补回」那种漏计形态）。
+ * 门开但判据说「无集中亮源」时本 pass 仍在图里（图在烘焙**之前**就编好了，编译期不可能知道这个
+ * 结论），但 push 的 `sunEnabled = 0` ⟹ 输出 = `rtgi_signal` 的逐字节拷贝，能量与门关逐位同。
+ */
+export class RtgiSkyNee final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（`rtgi_signal` 的采样槽 + `rtgi_signal_nee` 的 storage 槽）
+	 * @param sceneData    scene data 服务（binding 22 头区，`worldFromDepth` 吃它的 skyInvVP）
+	 * @param bake         烘焙（🔴 只读 `traceSlots()`：TLAS 槽 + 天空亮格判据；本对象必须先于它
+	 *                     析构，逐字同 `RtgiRealtime` 那条红线）
+	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace/temporal 同一份）
+	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 trace 同一份）
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated` **且** 配置 `rtgi.sky_nee`）。
+	 *                     false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：`traceSlots()` 无值、RT ensure 失败、输出无 storage 槽、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiSkyNee(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		SceneDataService& sceneData, RtgiBake& bake, uint32_t depthSlot, uint32_t normalSlot,
+		vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = `rtgi_signal_nee`）
+	 * @param renderExtent 本帧渲染网格（全分辨率；push 里 fullW/fullH 与半→全纹素换算的基准）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace 同口径）。 */
+	vk::Extent2D fullExtent{};
+	/**
+	 * A 格的启动期判据快照（构造期从 `traceSlots()->skyNee` 拷一份）。
+	 * 🔴 为什么存副本而不是 `record` 里现取 `bake.traceSlots()`：后者返回 `std::optional` 且要
+	 * 解引用烘焙引用，而本类的生命周期契约（先于 `RtgiBake` 析构）已经保证了构造期那一刻的值就是
+	 * 全生命周期唯一的值——存副本让 `record` 不依赖烘焙存活，把「生命周期」这条红线从每帧路径上
+	 * 摘掉（temporal 那侧连烘焙都不引用，同一个方向）。
+	 */
+	RtgiSkyNeeSelection skyNee;
+	/** 射线远界（构造期取，与 trace 的 push.tMax 同一个常量——两个数不同 = 遮挡判据与采样不同深度）。 */
+	float tMax = 0.0f;
+	/** rtgi_skynee.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };
 
@@ -182,12 +255,18 @@ public:
 	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace / ao / taa 复用同一份）
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
 	 * @param enabled      门位（= 图事实 `rtgiTraceDecorated`）。false = 首行早退，零分配
-	 * @param enablePrior  探针先验门（`rtgi.history_fix`）：false = 本 pass 逐字节拷贝
+	 * @param skyNee       门 `rtgi.sky_nee`：true = `g_signal` 绑 `rtgi_signal_nee`（trace 的 L 加上
+	 *                     天空亮格那一项），false = 绑 `rtgi_signal`（出厂态，逐字不变）。
+	 *                     🔴 这个决定**图侧已经做过一次**（`decorateRtgiTracePass` 按同一个 bool 选
+	 *                     temporal 的输入附件名），本参数只是让节点体绑的槽与图声明的那条边**指同一
+	 *                     张图**——两处必须同源，装配层用同一个变量传（一边换一边没换 = 描述符指向
+	 *                     一张图而 barrier 布局按另一张图转，VVL 报布局不符）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、accum 无 storage 槽、hist 无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, uint32_t depthSlot, vk::Extent2D renderExtent, bool enabled);
+		SceneDataService& sceneData, uint32_t depthSlot, vk::Extent2D renderExtent, bool enabled,
+		bool skyNee);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiRealtime::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。

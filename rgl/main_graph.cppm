@@ -179,12 +179,42 @@ bool decorateSsrOrThrow(RgGraphDesc& desc, bool ssrEnabled) {
  * （它跑在 compile 之前，此刻连设备资源都还没领），而"烘焙在不在场"是装配事实。两处各自硬失败，
  * 消息各点名自己那一半，合起来覆盖 `rtgi.realtime=true` 的全部失败形态。
  *
+ * ## 天空亮格显式采样（门 `rtgi.sky_nee`）：本包装是它**唯一**的准入裁决点
+ *
+ * 只有这里同时拿着 `rtgi.realtime` / `rtgi.sky_nee` / `rtgi.gi_source` 三枚配置，而
+ * `decorateDdgiOrThrow` 在它**之后**跑（判到那边时实时链已经插完，冲突已经晚了）。装饰器本体只吃
+ * 一个 bool、不读配置——第二个读配置的地方 = 两条路径可以各自认为该自己上。
+ *
+ * @param desc    图声明（原地修改）
+ * @param runtime 配置（本包装读三枚：`rtgiRealtime` / `rtgiSkyNee` / `giSource`。收整个 config
+ *                而不是一个 bool 的理由 = 上面那两条蕴含/互斥判据；形参形态先例 = 同文件的
+ *                `decorateDdgiOrThrow(desc, runtime)`）
+ * @throw std::runtime_error 三种形态：① `sky_nee` 而 `realtime` 假（蕴含不满足）② `sky_nee` 而
+ *                           `gi_source = "ddgi"`（互斥）③ 门开而装饰器两条图判据之一未过
  * @return 是否真正装饰落图（false 只可能是「没请求」）
  */
-bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, bool rtgiRealtime) {
+bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
+	const bool rtgiRealtime = runtime.rtgiRealtime;
+	// 🔴 蕴含判据必须排在 `!rtgiRealtime` 早退**之前**：否则「sky_nee=true 而 realtime=false」会
+	// 走成一次静默的 return false = 配了能力而什么都没发生，正是本仓反复登记的假绿形态。
+	if (runtime.rtgiSkyNee && !rtgiRealtime)
+		throw decorationRefused("rtgi.sky_nee = true",
+			"本门蕴含 rtgi.realtime：rtgi_skynee 是**插进**实时链的（rtgi_trace 之后、rtgi_temporal "
+			"之前，读 trace 的本帧 L、写 temporal 要读的 signal_nee），实时链整条不在图里时它没有"
+			"任何上下游可接",
+			"rtgi.realtime = true（推荐，这才是本门要跑的臂），或 rtgi.sky_nee = false");
+	// 🔴 互斥判据：DDGI 与本链都往 light/transparent 挂 GI 输入边，而 `decorateDdgiOrThrow` 在本
+	// 函数**之后**跑（见 compileGraphOrThrow 的调用序）——不在这里拒，症状是图里两条 GI 链并存、
+	// 交付画面的间接漫反射到底来自哪条没有任何地方说过。
+	if (runtime.rtgiSkyNee && runtime.giSource == GiSource::ddgi)
+		throw decorationRefused("rtgi.sky_nee = true 且 rtgi.gi_source = \"ddgi\"",
+			"两个 GI 来源互斥：天空亮格显式采样补的是**屏幕空间实时链**的入射光（它的产物写进 "
+			"rtgi_signal_nee 给 rtgi_temporal 累积），DDGI 是世界空间探针网格的另一条 GI。同时上 = "
+			"light/transparent 上两条 GI 输入边，而本门的全部判据都建立在「这一臂的 GI 来自实时链」上",
+			"rtgi.gi_source = \"sh9\"（实时链 + 天空亮格这条臂），或 rtgi.sky_nee = false");
 	if (!rtgiRealtime)
 		return false;
-	if (decorateRtgiTracePass(desc))
+	if (decorateRtgiTracePass(desc, runtime.rtgiSkyNee))
 		return true;
 	throw decorationRefused("rtgi.realtime = true", "decorateRtgiTracePass 两条判据之一未过：① 图里没有 kind=drawLight 且 "
 		"state=\"light\" 的 pass（rtgi_trace 锚在它之前——它读的 depth/gbuffer_normal 由 geometry 写，"
@@ -375,7 +405,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	//  ③ 与 ssr/taa 的 tonemap 前插点**无冲突**：那四个插在 tonemap 之前，本 pass 插在 light
 	//     之前，两个插入点之间隔着 light + transparent 两条 pass。
 	// 默认关 = 不调用 = 图里没有这条 pass = 四枚截图锚逐位不变（门 = rtgi.realtime）。
-	const bool rtgiTraceDecorated = decorateRtgiTraceOrThrow(desc, runtime.rtgiRealtime);
+	const bool rtgiTraceDecorated = decorateRtgiTraceOrThrow(desc, runtime);
 	// `ao.mode = "rtao"`（ray-traced AO 通道）：把**既有的** `ao` pass 换成 rtao 通道（重命名
 	// pass/state + 追加一条 gbuffer_normal 的 sampleRead 输入）。与上面那条 rtgi_trace 不同，
 	// 它**不新增 pass**、只改一条既有 pass 的身份与输入列表 ⟹ 与 ssr / velocity / taa /

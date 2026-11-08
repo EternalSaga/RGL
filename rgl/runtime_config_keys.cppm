@@ -100,6 +100,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 实时链的探针先验门（history-fix 后半，默认 true；A/B 对照臂写 false）。
 	// 全文 → `RuntimeConfig::rtgiHistoryFix` 声明处。
 	"rtgi.history_fix",
+	// 天空亮格显式采样门（rtgi_skynee pass，默认 false）。蕴含 realtime、与 gi_source="ddgi" 互斥，
+	// 不满足 = 启动期硬失败并点名。全文 → `RuntimeConfig::rtgiSkyNee` 声明处。
+	"rtgi.sky_nee",
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步，默认 false）。蕴含 enabled && realtime，不满足 =
 	// 启动期硬失败。全文 → `RuntimeConfig::rtgiDynamicTlas` 声明处。
 	"rtgi.dynamic_tlas",

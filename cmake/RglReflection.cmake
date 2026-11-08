@@ -216,6 +216,7 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_temporal.comp.slang
     shaders/rtgi_trace.comp.slang
+    shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
     shaders/rtgi_history_fix.comp.slang
     shaders/stream_fanout.comp.slang)
@@ -275,6 +276,7 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_atrous.comp.slang
     shaders/rtgi_temporal.comp.slang
     shaders/rtgi_trace.comp.slang
+    shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
     shaders/rtgi_history_fix.comp.slang
     shaders/stream_fanout.comp.slang)

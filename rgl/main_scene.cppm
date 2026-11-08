@@ -477,7 +477,7 @@ bool resolveFsrTemporal(bool fsrUsable, bool fsrTemporal, bool taaDecorated) {
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	Swapchain& swapchain, const std::optional<std::array<uint32_t, 5>>& gbSlots,
-	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix) {
+	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -505,11 +505,22 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	computeRegistry.add(std::make_unique<RtgiRealtime>(device, resources, rtCache, sceneData,
 		*rtgiBake, depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
 		std::string{kRtgiTracePassName});
+	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：一条 pass 一个条目，插在 trace 与 temporal 之间 ──
+	// 🔴 注册条件 = **图事实**（装饰器按同一个 bool 插了这条 pass），不是配置意图。少注册 =
+	// `Renderer` 构造期 throw 点名缺的 state（同下面那条核对）；多注册（门关时注册了）不会红，
+	// 但那条节点体的 shader object 就白建了——所以本行吃的必须是 `rtgiSkyNee`，与装饰器同源。
+	// 它也借烘焙的 TLAS ⟹ 同一条「必须先于 RtgiBake 析构」红线（保证方式逐字同 trace）。
+	if (rtgiSkyNee)
+		computeRegistry.add(std::make_unique<RtgiSkyNee>(device, resources, rtCache, sceneData,
+			*rtgiBake, depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true),
+			std::string{kRtgiSkyNeePassName});
 	// temporal 不碰烘焙的 TLAS / 颜色表 / 天空表（那是 trace 的活），只要 depth + scene data
 	// 的两枚子范围槽 + RT 缓存的图 ⟹ 构造参数比 trace 少两枚，也少一条"必须先于 RtgiBake
 	// 析构"的红线（它不引用烘焙）。
+	// 🔴 末尾那个 `rtgiSkyNee` 与上面装饰器插的输入边**同一个变量**：它决定 temporal 的 g_signal
+	// 绑 `rtgi_signal` 还是 `rtgi_signal_nee`，两处不同源 = 描述符指一张图而 barrier 按另一张转。
 	computeRegistry.add(std::make_unique<RtgiTemporal>(device, resources, rtCache, sceneData,
-		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true),
+		depthSlot, swapchain.getRenderExtent(), /*enabled=*/true, rtgiSkyNee),
 		std::string{kRtgiTemporalPassName});
 	// ── 探针先验（§6 刀 6 后半）：读 temporal 的 accum/accum2 + 探针场，写 fixed/fixed2。
 	// 不引用 RtgiBake（探针场槽走 `Resources::ensureRtgiGridSlots`，与成片 GI 同一批）。
@@ -785,7 +796,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  entt::registry& registry,
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
 							  RGL::RtgiBake* rtgiBake, uint32_t rtgiAccumSlot,
-							  bool rtgiHistoryFix, std::optional<uint32_t> rtaoTlasSlot,
+							  bool rtgiHistoryFix, bool rtgiSkyNee,
+							  std::optional<uint32_t> rtaoTlasSlot,
 							  RGL::RtgiBake* ddgiBake,
 							  const DdgiConsumerSlots& ddgiSlots,
 							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
@@ -896,7 +908,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对循环空转，
 	// 四枚截图锚逐位不变。
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
-		gbSlots, rtgiBake, rtgiHistoryFix);
+		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee);
 	// DDGI（M1-B）三条 compute pass 的节点体。与上面那条同一条纪律：门关 = 整段不进 =
 	// 注册表里三条 ddgi 条目缺席，而图里也没有那三条 pass（装饰器同吃图事实）⟹ 执行器构造期
 	// 那条「图里有 compute pass 而表里无条目即 throw」的核对不会误红，出厂锚逐位不变。

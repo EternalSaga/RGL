@@ -131,6 +131,12 @@ export struct BakeBufferSizes {
     vk::DeviceSize skyBaseBytes = 0;
     vk::DeviceSize skyUnoccBytes = 0;
     vk::DeviceSize skyCellBytes = 0;
+    /**
+     * B-only 天空细面表（门 `rtgi.sky_nee`）。**0 = 不分配**（门关，见 `allocateBakeBuffers`
+     * 里那条零字节跳过）——门关必须连 buffer 都不多，否则「门关 = 零新分配」这条构造性保证
+     * 就不成立了。
+     */
+    vk::DeviceSize skyCellNoSunBytes = 0;
     vk::DeviceSize cellBytes = 0;
     vk::DeviceSize planeBytes = 0;
     vk::DeviceSize hitBytes = 0;
@@ -146,6 +152,12 @@ export struct BakeBuffers {
     VmaBuffer instances, masks, uv;
     VmaBuffer maskStat;  ///< M1b 对拍记账（GPU 写、CPU 读）
     VmaBuffer stagingA, stagingB, stagingSurface, counter, hit, stagingHits, stagingUV;
+    /**
+     * B-only 天空细面表（门 `rtgi.sky_nee` 开**且**确有集中亮源时才分配；其余情况 = 默认构造的空
+     * buffer，`getDeviceAddress()` 不被读）。与 `skyCells` 同规格同长度，只差通量最大那格的
+     * meanRGB 被零掉——见 `RtgiTraceSlots::skyCellsNoSun`。
+     */
+    VmaBuffer skyCellsNoSun;
 };
 
 /**
@@ -217,12 +229,17 @@ export std::expected<BakeBuffers, Error> allocateBakeBuffers(const vk::raii::Dev
     if (auto r = alloc(out.maskStat, s.maskStatBytes,
             storage, BakeBufferMemory::GpuWriteToHost, "rtgi.bake/maskstats"); !r)
         return std::unexpected(std::move(r).error());
+    // B-only 天空表：**零字节 = 不分配**（门关必须连 buffer 都不多，见 BakeBufferSizes 那条注释）。
+    // 分配失败与其余 host buffer 同一条路（已分配的随返回值析构，不留半初始化）。
+    if (s.skyCellNoSunBytes > 0)
+        if (auto r = alloc(out.skyCellsNoSun, s.skyCellNoSunBytes, storage,
+                BakeBufferMemory::HostWriteToGpu, "rtgi.bake/skycells_nosun"); !r)
+            return std::unexpected(std::move(r).error());
     return out;
 }
 
 /**
- * 决定 E 的能力读数：RGBA32F 是否支持**线性过滤**（消费侧三线性采样前提）。
- * 不可过滤 = 网格仍落盘（判据照旧），但 light.frag 不消费（`grid.x = 0`），否则用 linear
+ * 决定 E 的能力读数：RGBA32F 是否支持**线性过滤**（消费侧三线性采样前提）。 * 不可过滤 = 网格仍落盘（判据照旧），但 light.frag 不消费（`grid.x = 0`），否则用 linear
  * sampler 采 32F 是 invalid usage。现查现报，不猜、不写死（vulkaninfo 不列 per-format 属性）。
  * @param device 设备层 @return true = 可消费
  */
@@ -252,6 +269,147 @@ export void uploadSkyTable(VmaBuffer& base, VmaBuffer& cells, VmaBuffer& unocc,
 	write(base, data.base, baseBytes);
 	write(cells, data.cells, cellBytes);
 	write(unocc, data.unocc, unoccBytes);
+}
+
+/**
+ * B-only 天空细面表写进 host-mapped buffer 并 flush（门 `rtgi.sky_nee` 开且确有集中亮源时才有
+ * 这张 buffer）。与 `uploadSkyTable` **分开**而不是给它加一个「可选第二目标」参数：那张表在门关时
+ * **根本不分配**，参数化会把「门关零分配」这条判据从「少一次 alloc」降级成「多传一个 0 字节」——
+ * 后者在代码里读起来与前者一模一样，却把构造性保证换成了一个没人核对的约定。
+ * @param dst 目标 buffer（`allocateBakeBuffers` 分配的那块）
+ * @param cells `makeSkyCellsNoSun` 的产物（长度必须 = `bytes / sizeof(RtgiSkyCell)`）
+ */
+export void uploadSkyCellsNoSun(VmaBuffer& dst, const std::vector<RtgiSkyCell>& cells,
+	vk::DeviceSize bytes) {
+	std::memcpy(dst.getMappedData(), cells.data(), static_cast<size_t>(bytes));
+	vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+}
+
+/**
+ * 门 `rtgi.sky_nee` 的 B-only 天空表：领 Runtime 段堆槽 + 写 storage buffer 描述符。
+ * **只装槽不上传**（上传在 `uploadBakeInputs` 里，与其余五块 buffer 同一处）——两件事分开的判据 =
+ * 装槽失败要**回退整个 prepare**（返回 Error），上传失败无从失败（host-mapped memcpy）。
+ *
+ * ## 为什么住 `:gpu`（而不是 `:impl` 的 prepare 里）
+ *
+ * 本分区已有 `writeBakeDesc` + `allocSlot` 这两块砖，而 `prepare` 实测 110/120 代码行贴线——把
+ * 一段**门控的**装配（门关整段不进）留在 prepare 里，等于让同一个函数同时描述「出厂那张天空表怎么
+ * 装」与「门开时第二张表怎么装」，后者的失效形态（亮格选错 / 副本没零掉 / 槽没写）与前者的不同轴。
+ *
+ * ⚠ 它**不在** `prepare` 那份 `slotSpecs` 表里（那张表是本模块堆槽的真相源，但它是固定 15 项的
+ * `std::array`，逐项无条件分配）。门控的第 16 枚只能单独走这条路，理由见 `BakeBufferSizes::
+ * skyCellNoSunBytes` 那条「0 = 不分配」。
+ * @param noSunBuffer `allocateBakeBuffers` 里那块 B-only buffer（门关时**未被分配**，本函数也不会
+ *                    被调到——判据在调用点，与 `skyCellNoSunBytes = 0` 是同一条事实的两半）
+ * @return 堆槽号；Error = 领槽或写描述符失败
+ */
+std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
+		const vk::raii::Device& dev, const VmaBuffer& noSunBuffer, vk::DeviceSize bytes) {
+	auto slot = resources.allocSlot(SlotSegment::Runtime, "rtgi.bake.skycells_nosun");
+	if (!slot)
+		return std::unexpected(std::move(slot).error());
+	if (auto w = writeBakeDesc(resources, dev, *slot, vk::DescriptorType::eStorageBuffer,
+			noSunBuffer.getDeviceAddress(), bytes); !w)
+		return std::unexpected(std::move(w).error());
+	return *slot;
+}
+
+/**
+ * 堆槽登记的结果。
+ * `ids` 的下标 = `registerBakeSlots` 里那张 `slotSpecs` 的条目序 —— **那张表是本模块堆槽的唯一
+ * 真相源**，`prepare` 与实时链都只抄下标（`RtgiTraceSlots` 的注释那条），不重新领槽。
+ * `skyCellsNoSun` 无值 = 门关 / 判据说无集中亮源 ⟹ 一次 `allocSlot` 都不发，堆槽布局与出厂态逐字相同。
+ */
+export struct BakeSlots {
+	std::array<uint32_t, 15> ids;  ///< 15 枚无条件槽的槽号
+	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的第 16 枚（B-only 天空表）
+};
+
+/**
+ * 把 `allocateBakeBuffers` 分好的 buffer 登记成 Runtime 段堆槽 + 描述符（AS 走 pAddressRange，
+ * 理由 → `writeBakeDesc` 注释），并按门追加第 16 枚（B-only 天空表）。
+ *
+ * ## 为什么这是一条缝（而不是"prepare 有余位就放进去"）
+ *
+ * 生命周期阶段不同：`allocateBakeBuffers` 只管**要多少显存**，`uploadBakeInputs` 只管**往里写什么**，
+ * 本函数只管**这些显存以什么名字被着色器看到**。三者的失效形态互不相交——分配失败是 OOM、
+ * 上传错是数据脏、登记错是**着色器读到别的 buffer**（描述符串位不报错，症状落在三跳之外的画面上）。
+ * 而 `prepare` 的职责是**编排**（按顺序叫这三件事 + 建 shader object），把 15 项表摊在它函数体里
+ * 等于让编排层同时持有"槽位布局"这个事实。
+ *
+ * 🔴 抽本函数的高潮动机是护栏：`prepare` 在加天空亮格那一步之后到了 114/120 代码行、
+ * `rtgi_bake_impl.cppm` 到 462/500。压着上限放着不拆 = 把结构问题藏起来，下一个改动（往往就是我）
+ * 撞上去时只能再绕一次。
+ *
+ * 🔴 尺寸**只吃 `sizes` 这一份**，不从调用点另传：`allocateBakeBuffers` 按 `sizes` 分配、本函数按
+ * `sizes` 写描述符，两边共用同一个结构体 ⟹ "buffer 比描述符短"这种越界读在结构上就不成立。
+ * （`rayBytes`/`cellBytes`/`hitBytes` 曾经既从参数传又进 `sizes`，那是同一个事实的两个入口，已并掉。）
+ *
+ * @param sizes 与 `allocateBakeBuffers` **同一份**（`skyCellNoSunBytes != 0` 就是"门开且有集中亮源"，
+ *              与那块 buffer 的有无是同一条事实的两半 —— 两处判据分家就是"trace 换绑到空 buffer"那种错）
+ * @return 槽号；Error = 首个领槽或写描述符失败，原样上抛（不留半登记状态）
+ */
+export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
+		const vk::raii::Device& dev, const BakeBuffers& buffers, const BakeBufferSizes& sizes,
+		const RtgiBakeInput& input) {
+	struct SlotDesc {
+		const char* name;
+		vk::DescriptorType type;
+		uint64_t addr;
+		vk::DeviceSize size;
+	};
+	const std::array<SlotDesc, 15> slotSpecs{{
+		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
+			input.tlasSize},
+		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
+			sizes.rayBytes},
+		{"rtgi.bake.colors", vk::DescriptorType::eStorageBuffer,
+			buffers.colors.getDeviceAddress(), sizes.colorBytes},
+		{"rtgi.bake.grid", vk::DescriptorType::eStorageBuffer, buffers.cells.getDeviceAddress(),
+			sizes.cellBytes},
+		{"rtgi.bake.planes", vk::DescriptorType::eStorageBuffer,
+			buffers.planes.getDeviceAddress(), sizes.planeBytes},
+		{"rtgi.bake.counter", vk::DescriptorType::eStorageBuffer,
+			buffers.counter.getDeviceAddress(), 4u * sizeof(uint32_t)},
+		{"rtgi.bake.hitinst", vk::DescriptorType::eStorageBuffer,
+			buffers.hit.getDeviceAddress(), sizes.hitBytes},
+		{"rtgi.bake.skybase", vk::DescriptorType::eStorageBuffer,
+			buffers.skyBase.getDeviceAddress(), sizes.skyBaseBytes},
+		{"rtgi.bake.skycells", vk::DescriptorType::eStorageBuffer,
+			buffers.skyCells.getDeviceAddress(), sizes.skyCellBytes},
+		{"rtgi.bake.cellsurface", vk::DescriptorType::eStorageBuffer,
+			buffers.surface.getDeviceAddress(), sizes.cellBytes},
+		{"rtgi.bake.skyunocc", vk::DescriptorType::eStorageBuffer,
+			buffers.skyUnocc.getDeviceAddress(), sizes.skyUnoccBytes},
+		{"rtgi.bake.instances", vk::DescriptorType::eStorageBuffer,
+			buffers.instances.getDeviceAddress(), sizes.instanceBytes},
+		{"rtgi.bake.uvdebug", vk::DescriptorType::eStorageBuffer,
+			buffers.uv.getDeviceAddress(), sizes.uvBytes},
+		{"rtgi.bake.masks", vk::DescriptorType::eStorageBuffer,
+			buffers.masks.getDeviceAddress(), sizes.maskBytes},
+		{"rtgi.bake.maskstats", vk::DescriptorType::eStorageBuffer,
+			buffers.maskStat.getDeviceAddress(), sizes.maskStatBytes},
+	}};
+	BakeSlots out;
+	for (size_t i = 0; i < slotSpecs.size(); ++i) {
+		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
+		if (!slot)
+			return std::unexpected(std::move(slot).error());
+		out.ids[i] = *slot;
+		if (auto w = writeBakeDesc(resources, dev, *slot, slotSpecs[i].type, slotSpecs[i].addr,
+				slotSpecs[i].size); !w)
+			return std::unexpected(std::move(w).error());
+	}
+	// B-only 天空表的第 16 枚：门控，所以**不在**上面那张 15 项表里（那张是无条件分配的真相源）。
+	// 门关/无集中亮源 = 一次 allocSlot 都不发，堆槽布局与出厂态逐字相同。
+	if (sizes.skyCellNoSunBytes != 0) {
+		auto slot = allocSkyNeeSlot(resources, dev, buffers.skyCellsNoSun,
+			sizes.skyCellNoSunBytes);
+		if (!slot)
+			return std::unexpected(std::move(slot).error());
+		out.skyCellsNoSun = *slot;
+	}
+	return out;
 }
 
 /**
@@ -285,6 +443,42 @@ export void writeInstanceTables(VmaBuffer& instDst, VmaBuffer& maskDst, const Rt
 	vmaFlushAllocation(instDst.allocatorBlock->handle, instDst.allocation, 0, instBytes);
 	std::memcpy(maskDst.getMappedData(), masks.data(), static_cast<size_t>(maskBytes));
 	vmaFlushAllocation(maskDst.allocatorBlock->handle, maskDst.allocation, 0, maskBytes);
+}
+
+/**
+ * 把全部 CPU 侧输入搬进 host-mapped buffer 并 flush（映射内存**不保证** host-coherent，先例
+ * `rt_assembly::writeInstanceBuffer`）。
+ *
+ * ## 为什么从 `prepare` 抽出来（不是「prepare 满了找地方搬」）
+ *
+ * `prepare` 实测 110/120 代码行贴线，而本刀要往里加天空亮格那一段。这一段与 prepare 的其余部分
+ * 不同轴：prepare 答「资源怎么装配、失败怎么回退」，本函数答「六块 buffer 各自的字节与 flush」——
+ * 后者坏掉的形态是「buffer 里是脏字节 / 少 flush 一块」（现场 = 画面内容错但零报错），与前者
+ * （分配失败、描述符类型不符）没有共同的排查路径。而且 `writeInstanceTables` / `uploadSkyTable`
+ * 早就是本分区的独立 helper，rays/colors 是这一族里唯一还内联在 prepare 里的两个——收拢它们是
+ * 补完既有分层，不是新造一层。
+ *
+ * @param colors 发射色表（`resolveEmitColors` 的产物；那条判据住 `:input` 分区，本分区不 import
+ *               它，由调用方解析后传进来——本函数只做搬运，不认识「发什么色」这件事）
+ * @param skyNee 天空亮格划分结果（只有 `selection.enabled` 才有 B-only 表可传）
+ */
+export void uploadBakeInputs(BakeBuffers& buffers, const std::vector<RtgiProbeRay>& rays,
+	const std::vector<RtgiProbeGridColor>& colors, const RtgiBakeInput& input,
+	const BakeBufferSizes& sizes, const SkyTableData& skyData, const SkyNeePartition& skyNee) {
+	const auto write = [](VmaBuffer& dst, const void* src, vk::DeviceSize bytes) {
+		std::memcpy(dst.getMappedData(), src, static_cast<size_t>(bytes));
+		vmaFlushAllocation(dst.allocatorBlock->handle, dst.allocation, 0, bytes);
+	};
+	write(buffers.rays, rays.data(), sizes.rayBytes);
+	write(buffers.colors, colors.data(), sizes.colorBytes);
+	writeInstanceTables(buffers.instances, buffers.masks, input, sizes.instanceBytes,
+		sizes.maskBytes);
+	uploadSkyTable(buffers.skyBase, buffers.skyCells, buffers.skyUnocc, sizes.skyBaseBytes,
+		sizes.skyCellBytes, sizes.skyUnoccBytes, skyData);
+	// 🔴 B-only 表只在判据说「有集中亮源」时才传：那块 buffer 在门关/无集中亮源时**没分配**
+	// （`BakeBufferSizes::skyCellNoSunBytes = 0`），往它 memcpy = 写空 buffer 的映射指针。
+	if (skyNee.selection.enabled)
+		uploadSkyCellsNoSun(buffers.skyCellsNoSun, skyNee.cellsNoSun, sizes.skyCellNoSunBytes);
 }
 
 }  // namespace RGL

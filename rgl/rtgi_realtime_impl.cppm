@@ -1,5 +1,9 @@
 module;
 #include <fmt/format.h>  // 抛错消息与启动行（rtgi_realtime 的接口 unit 不碰 fmt，这里带）
+#include <glm/glm.hpp>   // glm::vec3（天空亮格的 direction/radiance 逐分量进 push；接口 unit 侧
+                         // 这些名字只以 `RtgiSkyNeeSelection` 的字段出现，本 unit 才真的读分量。
+                         // GMF 归属判据的同一先例 = procedural_model_impl「接口侧零算术、实现侧要
+                         // GMF 进 glm」）
 module rtgi_realtime:impl;
 
 /**
@@ -93,10 +97,18 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 	// 只映射 SPV 真声明的 8 条。`import scene` 还声明了 27/28/29/30/31/32/35 六枚 ConstantBuffer，
 	// 但未被引用即被死代码消除（实测 spirv-dis 只有 0..6 + 22）⟹ 不给它们烘 mapping
 	// （先例逐字 = gpu_cull_impl 的"scene.slang 随 import 带进来的其余声明未被引用、不进 SPV"）。
+	// 🔴 `g_skyCells` 绑哪张表 = 烘焙那**一次**划分判据（`skyNee.enabled`）单点决定：
+	//  · 门开且确有集中亮源 → 绑 **B-only 表**（A 格的 meanRGB 已被零掉）——trace 的余弦采样因此
+	//    只覆盖 B 组，A 组交给 `rtgi_skynee` 那根确定性射线补回（两边相加对任意 A 的选择都无偏）；
+	//  · 门关 / 无集中亮源 → 绑**原表**，trace 的行为与出厂逐位相同。
+	// 判据不在本模块算，也不在这里再读一次配置（第二个判定点 = 可以与 NEE pass 那侧判得不一样，
+	// 那正是「trace 少算了 A 而 NEE 没补回」的漏计形态）。`g_skyBase` 恒绑原表：两级查表第一级
+	// 要能定位到 A 格（副本的三边平面逐字保留），只是查出来的辐亮度是 0。
+	const uint32_t skyCellsSlot = slots->skyNee.enabled ? slots->skyCellsNoSun : slots->skyCells;
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_tlas", HeapSlot{slots->tlas}},
 		{"g_colors", HeapSlot{slots->colors}},
-		{"g_skyCells", HeapSlot{slots->skyCells}},
+		{"g_skyCells", HeapSlot{skyCellsSlot}},
 		{"g_depth", HeapSlot{depthSlot}},
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_out", HeapSlot{outSlot}},
@@ -113,8 +125,12 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 		// 会在一行字上撒谎——而"读日志判断这版跑的是几 spp"正是排查噪声时的第一步。
 		logger->info("rtgi: realtime trace half-res {}x{} / workgroup 8x8 / output slot {}"
 			"（8 ray/pixel，链内部信号：只有 temporal 读它，消费者采链尾的 rtgi_diffuse_full；"
-			"门关 = 本行不出现）",
-			halfExtent.width, halfExtent.height, outSlot);
+			"天空表 = {}；门关 = 本行不出现）",
+			halfExtent.width, halfExtent.height, outSlot,
+			slots->skyNee.enabled
+				? fmt::format("B-only（A 格 {} 已零掉，交给 rtgi_skynee）", slots->skyNee.cell.index)
+				: "原表")
+			;
 }
 
 void RtgiRealtime::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -153,11 +169,112 @@ void RtgiRealtime::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 	++frameIndex;
 }
 
+// ── rtgi_skynee 的节点体（天空亮格显式采样，门 `rtgi.sky_nee`）─────────────────────────
+
+RtgiSkyNee::RtgiSkyNee(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+	SceneDataService& sceneData, RtgiBake& bake, uint32_t depthSlot, uint32_t normalSlot,
+	vk::Extent2D renderExtent, bool enabled) {
+	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块其余类逐字同一条构造性保证。
+	if (!enabled)
+		return;
+	fullExtent = renderExtent;
+	// 半分辨率口径 = 与执行器逐帧装配同一个函数（输出 `rtgi_signal_nee` 与输入 `rtgi_signal` 必须
+	// 同 extent，否则 temporal 逐 texel 对应地读它时会整体偏一格）。
+	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+
+	// ── ① 输入 `rtgi_signal`（trace 本帧刚写的）：取**采样**槽 ──
+	// 走 `ensureRtgiSignalSlot`（与 trace 节点体、装配层同一个函数、同一份规格），规格漂移的机会
+	// 在结构上就不存在。本类要的是 sampled（读），trace 要的是 storage（写），同一次 ensure 的两个面。
+	auto signalTarget = ensureRtgiSignalSlot(rtCache, renderExtent);
+	if (!signalTarget)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
+			signalTarget.error().describe()));
+
+	// ── ② 输出 `rtgi_signal_nee`：storage 槽给 g_out，采样槽留给 temporal ──
+	auto neeTarget = ensureRtgiSignalNeeSlot(rtCache, renderExtent);
+	if (!neeTarget)
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalNeeName,
+			neeTarget.error().describe()));
+
+	// ── ③ 借来的 TLAS 槽 + 启动期亮格判据 ──
+	// nullopt = 门关 / 从未 run / 烘焙失败。装配层已先查过一次并抛，这里是第二道（本构造函数的契约
+	// 是"门开就必须成功，否则抛"，不许拿 0 号槽去烘 shader object）。
+	const auto slots = bake.traceSlots();
+	if (!slots)
+		refuseRtgiRealtime(
+			"traceSlots() 无值——烘焙没跑或失败。rtgi_skynee 的阴影射线追的是烘焙持有的那枚 TLAS，"
+			"且 A 格的方向/辐亮度/立体角只来自烘焙的那一次天空表扫描（不另建第二份表，也不在这里"
+			"重算一遍——重算就是第二个真相源，与烘焙判出不同的格 = trace 少算的那格和这里补的不是"
+			"同一格 = 静默的能量偏差）");
+	skyNee = slots->skyNee;
+	// 🔴 远界与 trace 的 push.tMax **同一个常量**（同一个匿名 namespace 里的 `kRtgiTraceTMax`）。
+	// 两个数不同 = 「trace 认为远处没东西而 NEE 打到了」这类不一致会**静默改能量**：
+	// 阴影射线在 trace 打不到的距离上判成遮挡，A 格那一项凭空消失，画面偏暗且没有任何读数会响。
+	tMax = kRtgiTraceTMaxPlaceholder;
+
+	// ── ④ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
+	// 只映射 SPV 真引用的 6 条（g_tlas / g_signal / g_depth / g_normal / g_out / sceneHeader）。
+	// `import scene` 还声明了 27/28/29/30/31/32/35 等 ConstantBuffer，未被引用即被死代码消除
+	// ⟹ 不给它们烘 mapping（逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
+	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
+		{"g_tlas", HeapSlot{slots->tlas}},
+		{"g_signal", HeapSlot{signalTarget->sampled}},
+		{"g_depth", HeapSlot{depthSlot}},
+		{"g_normal", HeapSlot{normalSlot}},
+		{"g_out", HeapSlot{neeTarget->storage}},
+		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+	};
+	shader.emplace(makeMappedCompute(device.getDevice(),
+		"generated_shaders/rtgi_skynee.comp.spv", bindings,
+		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime skynee half-res {}x{} / workgroup 8x8 / 1 shadow ray/pixel"
+			"（signal slot {} → signal_nee storage slot {} / TLAS slot {} / A 格 {} "
+			"Ω {:.6f} sr flux {:.1f}% / sunEnabled {}；{}）",  // 百分数自己乘 100：{fmt} 无 `%` 型
+			halfExtent.width, halfExtent.height, signalTarget->sampled, neeTarget->storage,
+			slots->tlas, skyNee.cell.index, skyNee.cell.solidAngle,
+			static_cast<double>(skyNee.cell.fluxFraction) * 100.0,
+			skyNee.enabled ? 1u : 0u,
+			skyNee.enabled ? "trace 已换绑 B-only 表"
+				: "无集中亮源：本 pass 退化成 signal 的逐字节拷贝，能量与门关逐位同");
+}
+
+void RtgiSkyNee::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
+	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+	vk::Extent2D renderExtent) {
+	// 尺寸逐帧取执行器给的，理由逐字同 `RtgiRealtime::record`（构造期缓存在 resize 后就是两个真相源
+	// ——守卫按旧尺寸放行越界写，或新像素被早退成未初始化 texel）。
+	halfExtent = sizeExtent;
+	fullExtent = renderExtent;
+	const glm::vec3& dir = skyNee.cell.direction;
+	const glm::vec3& rgb = skyNee.cell.radiance;
+	const RtgiSkyNeePush push{
+		.halfW = halfExtent.width,
+		.halfH = halfExtent.height,
+		.fullW = fullExtent.width,
+		.fullH = fullExtent.height,
+		.tMax = tMax,
+		.sunDirX = dir.x, .sunDirY = dir.y, .sunDirZ = dir.z,
+		.sunR = rgb.x, .sunG = rgb.y, .sunB = rgb.z,
+		.sunSolidAngle = skyNee.cell.solidAngle,
+		// 0 = 判据说「无集中亮源」：shader 侧整段不进，输出 = signal 的逐字节拷贝。
+		.sunEnabled = skyNee.enabled ? 1u : 0u,
+	};
+	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
+	const std::array<vk::ShaderEXT, 1> handles = {*shader};
+	cmd.bindShadersEXT(stages, handles);
+	cmd.pushDataEXT(vk::PushDataInfoEXT(0, vk::HostAddressRangeConstEXT(&push, sizeof(push))));
+	// 组数来自执行器（按 sizeFrom = `rtgi_signal_nee` 的 extent 与申报的 workgroup 现算）——
+	// 本模块不再算第二遍（口径红线逐字同链上其余节点体）。
+	cmd.dispatch(groups[0], groups[1], groups[2]);
+}
+
 // ── rtgi_temporal 的节点体（时域累积那一刀）─────────────────────────────────────────
 
 RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
-	vk::Extent2D renderExtent, bool enabled) : rtCache(rtCache) {
+	vk::Extent2D renderExtent, bool enabled, bool skyNee) : rtCache(rtCache) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与 `RtgiRealtime` 同一条构造性
 	// 保证。注意**成员初始化列表里的 `rtCache(rtCache)` 已经发生**——那是绑一个引用，
 	// 不发任何 Vulkan 调用，"零设备调用"这条判据不受影响。
@@ -169,12 +286,20 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 
 	// ── ① 输入 `rtgi_signal`（trace 本帧写的）：取**采样**槽 ──
-	// 规格不在这里：走 `ensureRtgiSignalSlot`（与装配层/trace 节点体同一个函数，理由在那边）。
+	// 规格不在这里：走 `ensureRtgiSignalSlot` / `ensureRtgiSignalNeeSlot`（与装配层/trace
+	// 节点体同一个函数、两份规格共用 `rtgiStorageSpec`，理由在那边）。
 	// 一次调用拿号，**不**调两次：函数本身幂等，但"调两次拿同一个号"读起来像在问两件不同的事，
 	// 而它的错误分支已经在下面那次判空里覆盖了失败形态。
-	auto signalTarget = ensureRtgiSignalSlot(this->rtCache, renderExtent);
+	// 🔴 读哪张图 = 构造参数 `skyNee` 单点决定，与图侧 `decorateRtgiTracePass` 给 temporal 挂的那条
+	// 输入边**同源**（装配层用同一个变量传两边，不在这里读配置第二次）。绑错的形态不是格式/缩放不符
+	// （`checkSpec` 的项数对账会当场响），而是**内容**差一项：门开却读了没加 A 格的那张 ⟹ 症状是
+	// 「NEE 白付了一根射线而画面纹丝不动」，恰好是这条 pass 存在理由的反面。
+	const auto signalTarget = skyNee
+		? ensureRtgiSignalNeeSlot(this->rtCache, renderExtent)
+		: ensureRtgiSignalSlot(this->rtCache, renderExtent);
+	const auto signalName = skyNee ? kRtgiSignalNeeName : kRtgiSignalName;
 	if (!signalTarget)
-		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", kRtgiSignalName,
+		refuseRtgiRealtime(fmt::format("{} RT 创建失败：{}", signalName,
 			signalTarget.error().describe()));
 	const uint32_t signalSlot = signalTarget->sampled;
 
@@ -245,6 +370,9 @@ RtgiTemporal::RtgiTemporal(DeviceContext& device, Resources& resources,
 			"同 α 递推，历史 = 帧末 rtgi_commit / rtgi_commit2 提交）",
 			halfExtent.width, halfExtent.height, accumSlot, signalSlot, histSlot,
 			accum2Slot, hist2Slot);
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: realtime temporal 的 g_signal = {}（rtgi.sky_nee {}）",
+			signalName, skyNee ? "开：读 rtgi_skynee 加过天空亮格的那张" : "关：读 trace 的原始 signal");
 }
 
 void RtgiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

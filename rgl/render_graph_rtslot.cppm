@@ -327,6 +327,30 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
 }
 
 /**
+ * 天空亮格显式采样（接口注释见 render_graph.cppm）：`rtgi_signal_nee` 的采样 + storage 槽。
+ * 与 `ensureRtgiSignalSlot` 同规格（共用 `rtgiStorageSpec` 与 `resolvedRtExtent` 口径），只有
+ * 名字进来——**规格不在这里再写一份**，那是 `checkSpec` 项数对账那条红线的成因。
+ */
+std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
+		RenderTargetCache& rtCache, vk::Extent2D renderExtent) {
+	const vk::Format format = resolveRgFormat(
+		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
+	const std::string name{std::string{kRtgiSignalNeeName}.c_str()};
+	// 半分辨率口径与 signal **同一个函数同一个缩放常量**：temporal 逐 texel 对应地读它，
+	// 两张图差一格 = 整条链的重投影口径偏一个全分辨率纹素（trace 的 gpix = tid*2 那条对齐）。
+	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
+	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
+	if (!target)
+		return target;
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi_signal_nee (RGBA16F, 半分辨率 ×{}, 天空亮格 NEE 后的信号): {}x{} "
+			"sample slot {} / storage slot {}",
+			kRtgiSignalScale, halfExtent.width, halfExtent.height, target->sampled,
+			target->storage);
+	return target;
+}
+
+/**
  * 实时 RTGI 时域累积（接口注释见 render_graph.cppm）：`rtgi_accum`（一阶矩）的采样 + storage 槽
  * （只有门开路径——原 `enabled=false` 的 1×1 fallback 分支与 `kRtgiAccumFallbackName` 随
  * 去噪第一刀收账删除，binding 52 的门关占位改由 `ensureRtgiDiffuseFullSlot` 交付）。

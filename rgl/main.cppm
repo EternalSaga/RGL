@@ -1091,6 +1091,15 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
  *                 → light 条目 binding 52）。与 `bakePipelineEntries` 的实参是**同一枚**槽号，
  *                 由装配层在 C1 之前经 `ensureRtgiDiffuseFullSlot` 取一次（两个条目吃同一组堆槽）。
+ * @param rtgiSkyNee 实时链的**天空亮格显式采样**门（`rtgi.sky_nee`，默认 false）。透给
+ *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_skynee` 那条 pass 的节点体、以及
+ *                 `RtgiTemporal` 的 `g_signal` 绑 `rtgi_signal` 还是 `rtgi_signal_nee`。
+ *                 🔴 它必须与图侧 `decorateRtgiTracePass` 插 pass / 挂输入边时吃的是**同一个** bool
+ *                 （调用点 = `configs.runtime.rtgiSkyNee` 一处取）：两处不同源 = 描述符指一张图而
+ *                 barrier 布局按另一张图转（VVL 报布局不符），或门开却没注册节点体（执行器构造期
+ *                 throw）。蕴含与互斥判据（`rtgi.realtime`、与 `gi_source="ddgi"` 互斥）在图侧
+ *                 `decorateRtgiTraceOrThrow` 已经拒过，本函数不重复判（第二个判定点 = 两处可以各自
+ *                 认为该自己上）。
  * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
  *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
  *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
@@ -1126,6 +1135,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 RGL::RtgiBake* rtgiBake = nullptr,
 									 uint32_t rtgiDiffuseSlot = 0,
 									 bool rtgiHistoryFix = true,
+									 bool rtgiSkyNee = false,
 									 std::optional<uint32_t> rtaoTlasSlot = {},
 									 RGL::RtgiBake* ddgiBake = nullptr,
 									 const DdgiConsumerSlots& ddgiSlots = {},

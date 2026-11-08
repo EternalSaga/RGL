@@ -2148,7 +2148,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const auto lightInputsBefore = d.passes[lightBefore].inputs;
 	const auto transInputsBefore = d.passes[transBefore].inputs;
 
-	REQUIRE(decorateRtgiTracePass(d));
+	REQUIRE(decorateRtgiTracePass(d, false));
 
 	// ── 附件形状（单一真相源 = kRtgi* 常量，装饰器不写第二份字面量）──
 	const auto att = std::ranges::find(d.attachments, std::string{kRtgiSignalName},
@@ -2348,7 +2348,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const size_t drop = passIndexOf(d2, "transparent");
 	REQUIRE(drop != d2.passes.size());
 	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
-	REQUIRE(decorateRtgiTracePass(d2));
+	REQUIRE(decorateRtgiTracePass(d2, false));
 	const size_t light2 = passIndexOf(d2, "light");
 	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiDiffuseFullName})
 		== d2.passes[light2].inputs.size() - 1);
@@ -2381,7 +2381,7 @@ TEST_CASE("rtgi 历史附件的**阳性**判据：删掉帧末 rtgi_commit → c
 	// 消费者照吃、画面照动，只是历史永远是未初始化内容。那正是本项目反复登记的
 	// 「看起来已完工的半吊子」，而四枚截图锚在门关态对它结构性失明。
 	auto d = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(d));
+	REQUIRE(decorateRtgiTracePass(d, false));
 	const size_t commitIdx = passIndexOf(d, kRtgiCommitPassName);
 	REQUIRE(commitIdx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commitIdx));
@@ -2405,7 +2405,7 @@ TEST_CASE("rtgi 二阶矩历史附件的**阳性**判据：删掉帧末 rtgi_com
 	// （未初始化读在多数驱动上 = 全零 ⟹ var = m2−m1² 偏负被 clamp 到 0 ⟹ à-trous 退化成纯空间
 	// 均值滤波）。这正是"看起来更好"的静默错，四枚门关锚对它结构性失明。
 	auto d = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(d));
+	REQUIRE(decorateRtgiTracePass(d, false));
 	const size_t commit2Idx = passIndexOf(d, kRtgiCommit2PassName);
 	REQUIRE(commit2Idx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commit2Idx));
@@ -2417,6 +2417,66 @@ TEST_CASE("rtgi 二阶矩历史附件的**阳性**判据：删掉帧末 rtgi_com
 	const std::string& msg = r.error().message;
 	CHECK(msg.find("'" + std::string{kRtgiHist2Name} + "'") != std::string::npos);
 	CHECK(msg.find("never written") != std::string::npos);
+}
+
+TEST_CASE("rtgi.sky_nee 的图声明：门开时 skynee 插在 trace 之后且 temporal **换名**吃新 signal；门关时两者都不存在") {
+	// 这条量的是**图声明**，与四枚截图锚（量像素）独立。它要挡的两个静默错：
+	//   ① 门关却插了 pass —— 出厂默认行为被改，逐位锚会红（那是好事）；
+	//   ② 门开插了 pass 但 temporal 仍吃旧的 rtgi_signal —— **一条没人读的边不会报错**，
+	//      图照编得过、画面照动，只是水波一点不减。这类「加了东西但没接上」正是四枚锚
+	//      结构性失明、只能靠图声明断言抓的形态。
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, false));
+	CHECK(passIndexOf(off, kRtgiSkyNeePassName) == off.passes.size());
+	CHECK(std::ranges::find(off.attachments, std::string{kRtgiSignalNeeName},
+		&RgAttachmentDesc::name) == off.attachments.end());
+	CHECK(inputIndexOf(off.passes[passIndexOf(off, kRtgiTemporalPassName)],
+		std::string{kRtgiSignalName}) != static_cast<size_t>(-1));
+
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, true));
+	const size_t traceIdx = passIndexOf(on, kRtgiTracePassName);
+	const size_t neeIdx = passIndexOf(on, kRtgiSkyNeePassName);
+	REQUIRE(neeIdx == traceIdx + 1);  // 紧跟 trace：它读的 rtgi_signal 就是 trace 刚写的
+	CHECK(passIndexOf(on, kRtgiTemporalPassName) == neeIdx + 1);
+
+	// temporal 的 signal 输入**换名**（不是新增一条边）：槽位名不变、吃的附件变。
+	const size_t temporalIdx = passIndexOf(on, kRtgiTemporalPassName);
+	CHECK(inputIndexOf(on.passes[temporalIdx], std::string{kRtgiSignalName})
+		== static_cast<size_t>(-1));
+	CHECK(inputIndexOf(on.passes[temporalIdx], std::string{kRtgiSignalNeeName})
+		!= static_cast<size_t>(-1));
+
+	// skynee 自己的读写面：写新 signal（storage image 档），读 trace 的 signal + 深度 + 法线。
+	const auto& nee = on.passes[neeIdx];
+	CHECK(nee.kind == RgPassKind::compute);
+	REQUIRE(nee.outputs.size() == 1);
+	CHECK(nee.outputs[0].attachment == std::string{kRtgiSignalNeeName});
+	CHECK(nee.outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(inputIndexOf(nee, std::string{kRtgiSignalName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(nee, std::string{kDepthName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(nee, std::string{"gbuffer_normal"}) != static_cast<size_t>(-1));
+	// dispatch 尺寸来源 = 它自己写的那张图（与 trace 同缩放档，不是跟随全分辨率窗口）。
+	CHECK(nee.compute.sizeFrom == std::string{kRtgiSignalNeeName});
+	CHECK(nee.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+
+	// 新附件的形态与 rtgi_signal 同档（同格式、同缩放、同为 storage image 输出、非 history）。
+	const auto att = std::ranges::find(on.attachments, std::string{kRtgiSignalNeeName},
+		&RgAttachmentDesc::name);
+	REQUIRE(att != on.attachments.end());
+	CHECK(att->kind == RgAttachmentKind::offscreen);
+	CHECK(att->format == std::string{kRtgiSignalFormat});  // 不抄字面量：与 signal 同一真相源
+	CHECK(att->storageImage == true);
+	CHECK(att->history == false);
+	const auto signal = std::ranges::find(on.attachments, std::string{kRtgiSignalName},
+		&RgAttachmentDesc::name);
+	REQUIRE(signal != on.attachments.end());
+	CHECK(att->extentScale == signal->extentScale);
+
+	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽）。
+	// 变异红线：把插入位置挪到 light 之后 → 本行红（skynee 读不到本帧 signal，编译期就拒，
+	// 说明这条边真的在承重）；只加 pass 不换 temporal 输入名 → 上面那两条换名断言红。
+	expectCompileOk(on);
 }
 
 TEST_CASE("债-129 S3-A 新契约（taa）：缺 depth 照插，compile 硬失败且消息点名 'depth'；补齐则成功") {

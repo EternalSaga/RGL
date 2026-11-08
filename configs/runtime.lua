@@ -378,6 +378,21 @@ return {
         -- 有意义；静态收敛态两者逐位相同（len ≫ trustLen）。A/B 量具 `imgqa rtgi-motion` 用
         -- 它做对照臂（`--config-b` 的副本写 false）。
         history_fix = true,
+        -- 实时链的**天空亮格显式采样**（门 `rtgi.sky_nee`，默认 false = 门关）：开 = 图里在
+        -- `rtgi_trace` 之后、`rtgi_temporal` 之前多一条 `rtgi_skynee` compute pass + 一张半分辨率
+        -- 附件 `rtgi_signal_nee`，temporal 改读后者。做法 = 启动期扫天空表挑出**通量最大那一格**
+        -- （L×Ω，bistro 出厂 env 约占四成天空通量、约 0.3% 立体角），把它从 trace 的余弦采样里拿掉
+        -- （trace 改绑 B-only 天空表），改由这一条 pass 发**一根确定性阴影射线**补回。那一格的逐帧
+        -- 方差恒为 0 ⟹ 治的是大面积平墙上「随时间流动的低频波纹」，不是颗粒噪声。
+        -- 🔴 蕴含 `realtime`（本 pass 是插进实时链的，链不在图里就没有上下游可接）**且**与
+        --   `gi_source = "ddgi"` **互斥**（两条 GI 来源不能同时消费）。两条判点都在图侧
+        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        -- 门关 = 装饰器既不插 pass 也不落附件，trace 仍绑原天空表 ⟹ 出厂四枚锚逐位不变。
+        -- ⚠ 门开但天空**没有集中亮源**（均匀阴天，集中度 < 0.10）时判据自己会退场：trace 绑回原表、
+        --   本 pass 的 push sunEnabled=0 退化成逐字节拷贝（能量与门关逐位同）。图在烘焙之前就编完了，
+        --   编译期拿不到这个结论，所以「pass 在场但什么都不加」是必然形态；烘焙汇总行会打实际判据。
+        -- 全文 → runtime_config.cppm `rtgiSkyNee` 声明处。
+        sky_nee = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
         -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，
         -- 于是 `spin` / 任何写进 `Transform` 的动画都能被**射线**看到，而不只是被光栅看到。

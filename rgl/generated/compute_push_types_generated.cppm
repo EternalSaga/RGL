@@ -373,6 +373,35 @@ namespace RGL {
     static_assert(offsetof(RtgiProbePush, tMax) == 8, "Field RtgiProbePush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiProbePush, rayFlags) == 12, "Field RtgiProbePush.rayFlags offset does not match shader reflection (scalar layout drift!)");
 
+    export struct RtgiSkyNeePush {
+        uint32_t halfW;
+        uint32_t halfH;
+        uint32_t fullW;
+        uint32_t fullH;
+        float tMax;
+        float sunDirX;
+        float sunDirY;
+        float sunDirZ;
+        float sunR;
+        float sunG;
+        float sunB;
+        float sunSolidAngle;
+        uint32_t sunEnabled;
+    };
+    static_assert(sizeof(RtgiSkyNeePush) == 52, "Size of C++ struct RtgiSkyNeePush does not match shader reflection!");
+    static_assert(offsetof(RtgiSkyNeePush, halfH) == 4, "Field RtgiSkyNeePush.halfH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, fullW) == 8, "Field RtgiSkyNeePush.fullW offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, fullH) == 12, "Field RtgiSkyNeePush.fullH offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, tMax) == 16, "Field RtgiSkyNeePush.tMax offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunDirX) == 20, "Field RtgiSkyNeePush.sunDirX offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunDirY) == 24, "Field RtgiSkyNeePush.sunDirY offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunDirZ) == 28, "Field RtgiSkyNeePush.sunDirZ offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunR) == 32, "Field RtgiSkyNeePush.sunR offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunG) == 36, "Field RtgiSkyNeePush.sunG offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunB) == 40, "Field RtgiSkyNeePush.sunB offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunSolidAngle) == 44, "Field RtgiSkyNeePush.sunSolidAngle offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiSkyNeePush, sunEnabled) == 48, "Field RtgiSkyNeePush.sunEnabled offset does not match shader reflection (scalar layout drift!)");
+
     export struct RtgiSurfaceProbePush {
         uint32_t probeCount;
         uint32_t instanceCount;

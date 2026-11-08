@@ -195,6 +195,16 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译）。
 # 与烘焙的差别只有：位置在图内逐帧、每像素一条射线、结果留在显存不读回。
 rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid scene)
+# 天空亮格显式采样（门 `rtgi.sky_nee`，插在 rtgi_trace 之后、rtgi_temporal 之前）：读 trace 本帧写的
+# `rtgi_signal` + depth/normal，对启动期挑出的那一格天空发**一根确定性阴影射线**，写 `rtgi_signal_nee`。
+# DEP 只有两份契约：scene（worldFromDepth 的 binding 22 头区 + octDecode 法线解码单一来源）与
+# rtgi_units（E→L 的唯一换算点 = π 的唯一出处，本 pass 算的是辐照度，非过它不可）。
+# 🔴 **不 import rtgi_probe_grid**：本 pass 不查天空表（A 格的方向/辐亮度/立体角全走 push，启动期由
+# CPU 侧 `rtgi_bake:sky` 分区算好），少一份 import = 少一份绑定面，也结构上不可能在这里再查一次表
+# 造成「trace 少算 A 格、这里又按整表算」的双计形态。
+# 🔴 契约必须列 DEP（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，阴影射线就在读另一种
+# 法向编码，画面"能动"只是遮挡判据反了）。
+rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units)
 # DDGI M1-B 三条 compute pass（docs/ddgi_plan.md §4）。🔴 契约必须列 DEP（R1：漏登 = 改契约
 # 不触发本 SPV 重编译）：三份都 import ddgi_rays（**同一份**射线方向集）+ ddgi_volume /
 # ddgi_octahedral（M1-A 那两份纯函数），trace 另 import rtgi_probe_grid（颜色表 + 天空两级查表

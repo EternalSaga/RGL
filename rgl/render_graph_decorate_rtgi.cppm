@@ -23,13 +23,15 @@ import rlstd;
 // `render_graph.cppm`（外部消费者 = main:graph 的 decorateRtgiTraceOrThrow），本分区只带它的
 // **定义**；分区本身不被主接口 `export import` ⟹ 公开面一个名字都没多。
 //
-// ## 图现在的形状（探针先验那一刀起，全链 8 pass + 2 blit）
+// ## 图现在的形状（生产段条数随门 `rtgi.sky_nee` 变，全链 8 或 9 pass + 2 blit）
 //
-// `rtgi_trace` → `rtgi_temporal` → `rtgi_history_fix` → `rtgi_atrous0/1/2` → `rtgi_upsample`
-// → …既有 pass（light/transparent 采 `rtgi_diffuse_full`）… → 帧末 `rtgi_commit`
-// （fixed→hist）+ `rtgi_commit2`（fixed2→hist2）。
+// `rtgi_trace` →（门开：`rtgi_skynee`）→ `rtgi_temporal` → `rtgi_history_fix` →
+// `rtgi_atrous0/1/2` → `rtgi_upsample` → …既有 pass（light/transparent 采 `rtgi_diffuse_full`）…
+// → 帧末 `rtgi_commit`（fixed→hist）+ `rtgi_commit2`（fixed2→hist2）。
 // à-trous 三轮是**表驱动**的（`render_graph.cppm` 的 `kRtgiAtrousStages`：接线 = 数据，
 // 加轮次 = 改表 + 词表；装饰主循环、节点体接线、装配层注册全部跟着表走，零改动）。
+// ⚠ 生产段条数可变 ⟹ 去噪段的插入下标**不能**再由 `lightIdx + 常数` 推（那条硬编码在
+// `appendRtgiDenoiseTail` 的头注释里点名了为什么改成调用方给基准）。
 
 namespace RGL {
 
@@ -77,8 +79,11 @@ RgPassDesc rtgiAtrousPassDesc(const RtgiAtrousStage& stage, const std::string& d
  * VVL usage 红；pass 接线错 = 读前置拒 / 消费者采错图。前者今天全部逐字同构于常量族（规格
  * 三件套 extentScale/storageImage/history 各一条纪律），后者有表驱动的顺序判据。
  * @param desc 图声明（原地追加 attachments）
+ * @param skyNee 门 `rtgi.sky_nee`：开 = 多申报一张 `rtgi_signal_nee`（trace 的 L 加上天空亮格那一项
+ *               的落点）。门关 = **这张附件不存在**，`rtgi_temporal` 的 signal 输入边仍指
+ *               `rtgi_signal` ⟹ 出厂锚逐位不变（结构性旁路，不是"落了但没人写"）。
  */
-void appendRtgiAttachments(RgGraphDesc& desc) {
+void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee) {
 	desc.attachments.push_back(RgAttachmentDesc{
 		.name = std::string{kRtgiSignalName}, .kind = RgAttachmentKind::offscreen,
 		.format = std::string{kRtgiSignalFormat},
@@ -152,6 +157,18 @@ void appendRtgiAttachments(RgGraphDesc& desc) {
 		// 写者 = rtgi_upsample（eGeneral），读者 = light / transparent（SRO）。它的采样档 =
 		// binding 52 烘进条目的那一枚（ensureRtgiDiffuseFullSlot）。
 		.storageImage = true});
+	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：`rtgi_signal_nee`（与 signal 同格式同缩放同 storage
+	//    档，纯逐帧不 history）。🔴 门关 = 这条 push_back 不发生，图里的附件项数与出厂态逐字相同
+	//    （`checkSpec` 的项数对账与四枚锚共同守着这条）。──
+	if (skyNee)
+		desc.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{kRtgiSignalNeeName}, .kind = RgAttachmentKind::offscreen,
+			.format = std::string{kRtgiSignalFormat},
+			.extentScale = kRtgiSignalScale,
+			// 写者 = rtgi_skynee（eGeneral），读者 = rtgi_temporal（SRO）。布局链
+			// trace(eGeneral 写 signal) → skynee(SRO 读 signal / eGeneral 写 signal_nee)
+			// → temporal(SRO 读 signal_nee)，三段全靠下面三条 pass 的**先后序**成立。
+			.storageImage = true});
 }
 
 /**
@@ -161,15 +178,19 @@ void appendRtgiAttachments(RgGraphDesc& desc) {
  * 三条生产 pass（trace / temporal / history_fix）的插入；本段 = 去噪/上采样与**消费者/提交**
  * 这类"接线收尾"。纯搬移，行为零变化。
  *
- * @param desc      图声明（原地插入 pass、追加消费者输入边、追加帧末 blit）
- * @param lightIdx  锚点 pass（deferred light）的下标（插入点基准）
- * @param depthName 按角色反查到的 depth 附件名
+ * @param desc       图声明（原地插入 pass、追加消费者输入边、追加帧末 blit）
+ * @param denoiseIdx 本轮插入基准下标 = **生产段最后一条 pass 之后**的位置（`rtgi_trace` 之后是
+ *                   `lightIdx + 1`，门 `rtgi.sky_nee` 开时中间多一条 `rtgi_skynee` ⟹ `+2`）。
+ *                   🔴 它**不是** `lightIdx`：本函数原来直接吃 `lightIdx` 再 `+3`，那是"生产段恰好
+ *                   三条"的硬编码；天空亮格那一刀让生产段条数变成可变的，基准只能由唯一知道条数的
+ *                   调用方给（在两个地方各数一遍 pass 条数 = 加一条 pass 就静默错位的第二个真相源）。
+ * @param depthName  按角色反查到的 depth 附件名
  */
-void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName) {
-	// ── pass 四/五/六：à-trous 三轮（去噪第一刀，表驱动，依次插在 history_fix 之后）──
+void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::string& depthName) {
+	// ── à-trous 三轮（去噪第一刀，表驱动，依次插在 history_fix 之后）──
 	// 第 k 轮读第 k−1 轮本帧刚写的输出，顺序反了 = 「读前置」编译期拒；三轮都读 fixed / fixed2
 	// （SRO，幂等声明）。
-	size_t atrousIdx = lightIdx + 3;
+	size_t atrousIdx = denoiseIdx;
 	for (const auto& stage : kRtgiAtrousStages)
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(atrousIdx++),
 			rtgiAtrousPassDesc(stage, depthName));
@@ -266,8 +287,18 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t lightIdx, const std::string
  * accum、accum2、prev。各 pass 读的都是 geometry/temporal/上一轮刚写的内容，声明是**幂等**的
  * （不改变最终布局，只保证「本 pass 采样时布局已转换」这条保证来自图声明而不是「没人中途写它」
  * 的巧合——ssr_trace 那条延迟引信同因）。
+ *
+ * ## 门 `rtgi.sky_nee`（天空亮格显式采样）只动**两处**
+ *
+ *  ① 生产段多插一条 `rtgi_skynee`（trace 之后、temporal 之前）+ 多落一张 `rtgi_signal_nee`；
+ *  ② `rtgi_temporal` 的 `g_signal` 输入边从 `rtgi_signal` 换成 `rtgi_signal_nee`。
+ * 其余（history_fix / à-trous ×3 / upsample / 消费者边 / 帧末两条 commit）**一个字不改**——这正是
+ * A/B 读数可归因的前提：换的只有「本帧 L 里有没有那一格天空的显式贡献」，时域/空间滤波/上采样/
+ * 消费者四处逐字同图。
+ * @param skyNee 门 `rtgi.sky_nee`（由 `decorateRtgiTraceOrThrow` 从配置透传；装饰器本体**不读配置**
+ *               ——第二个读配置的地方 = 两条路径可以各自认为该自己上）
  */
-bool decorateRtgiTracePass(RgGraphDesc& desc) {
+bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
 	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
 	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
@@ -288,8 +319,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 
-	// 全部 11 张附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里）。
-	appendRtgiAttachments(desc);
+	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里；门开的 signal_nee 在这一份里）。
+	appendRtgiAttachments(desc, skyNee);
 
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRtgiTracePassName}, .kind = RgPassKind::compute,
@@ -312,10 +343,44 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}});
 
-	// ── pass 二：temporal（本帧 + 上一帧累积 → accum + accum2）──
-	// 插在 trace **之后**（`lightIdx + 1`）：它读 trace 本帧刚写的 signal，布局链
-	// trace(eGeneral) → temporal(SRO) 由这两条声明的先后决定；反过来插 = 「读前置」被 compile 拒。
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + 1, RgPassDesc{
+	// ── 天空亮格显式采样（门 `rtgi.sky_nee`）：插在 trace **之后**、temporal 之前 ──
+	// 它读 trace 本帧刚写的 `rtgi_signal`（布局链 trace(eGeneral) → 本 pass(SRO)，反过来插 =
+	// 「读前置」编译期拒），写 `rtgi_signal_nee` 给 temporal 读。
+	// 🔴 门关 = 这一整段不发生（pass 不落图、state 不查注册表、附件不落图），生产段条数因此是
+	// **可变**的，下面所有插入下标都从 `temporalIdx` 走，不再写 `lightIdx + 常数`。
+	size_t temporalIdx = lightIdx + 1;
+	if (skyNee) {
+		desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx), RgPassDesc{
+			.name = std::string{kRtgiSkyNeePassName}, .kind = RgPassKind::compute,
+			// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
+			.state = std::string{kRtgiSkyNeePassName},
+			// dispatch 尺寸来源 = 本 pass 自己写的那张半分辨率图（与 trace 同缩放）。
+			.compute = RgComputeDesc{
+				.workgroup = {8u, 8u, 1u},  // 与 rtgi_skynee.comp.slang 的 [numthreads(8,8,1)] 逐字一致
+				.sizeFrom = std::string{kRtgiSignalNeeName},
+			},
+			.outputs = {RgPassAttachment{.attachment = std::string{kRtgiSignalNeeName},
+				.usage = RgUsage::storageImageWrite}},
+			// 输入序 = barrier 发射序：depth（geometry 刚写）、normal（geometry 刚写）、
+			// signal（trace 刚写，🔴 排最后 = 它是本帧最新的一次写，barrier 链上必须在最末）。
+			.inputs = {
+				RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
+					.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+				RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+					.usage = RgUsage::sampleRead},
+				RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+					.usage = RgUsage::sampleRead}}});
+		++temporalIdx;
+	}
+
+	// ── 时域那一档：temporal（本帧 + 上一帧累积 → accum + accum2）──
+	// 插在 trace（门开时还有 skynee）**之后**：它读的是上游本帧刚写的 signal，布局链由这两条声明的
+	// 先后决定；反过来插 = 「读前置」编译期拒。
+	// 🔴 `g_signal` 读哪张图 = `skyNee` 单点决定（门开读 `rtgi_signal_nee`，门关读 `rtgi_signal`）。
+	// 节点体那侧按**同一个** bool 选槽（`RtgiTemporal` 的构造参数），两边共用图侧这一个决定。
+	const std::string signalName(skyNee ? std::string{kRtgiSignalNeeName}
+		: std::string{kRtgiSignalName});
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx), RgPassDesc{
 		.name = std::string{kRtgiTemporalPassName}, .kind = RgPassKind::compute,
 		.state = std::string{kRtgiTemporalPassName},
 		// dispatch 尺寸来源 = 本 pass 自己写的 accum（不是 signal：signal 由上一条 pass 写，
@@ -333,12 +398,15 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 			// 两张——拆成两条 pass 要多一次全图 barrier，而它们连"哪些像素有效"的判断都共享。
 			RgPassAttachment{.attachment = std::string{kRtgiAccum2Name},
 				.usage = RgUsage::storageImageWrite}},
-		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（trace 刚写）、hist / hist2
+		// 输入序 = barrier 发射序：depth（geometry 刚写）、signal（上游刚写）、hist / hist2
 		// （跨帧历史排最后，逐字照 decorateTaaPass 那条；两枚同生同死，相邻排一起）。
+		// 🔴 signal 的**名字**由 `signalName` 单点决定（门关 = `rtgi_signal` 逐字不变；门开 =
+		// `rtgi_signal_nee`）。这条边是「temporal 到底吃不吃 A 格那一项」的唯一开关，别在节点体里
+		// 再判一次（两处各判 = 一边换了一边没换 = NEE 白付或双计）。
 		.inputs = {
 			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
 				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kRtgiSignalName},
+			RgPassAttachment{.attachment = signalName,
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kRtgiHistName},
 				.usage = RgUsage::sampleRead},
@@ -350,7 +418,9 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 	// （9 张 SH9 3D 图，binding 36..45 由 rtgi_volume_field 声明），对**历史长度低**的像素用
 	// 探针 E→L 补初值，其余逐字节拷贝；写 fixed / fixed2（à-trous 与帧末 commit 的源）。
 	// 插在 temporal 之后、à-trous 之前：顺序反了 = 「读前置」编译期拒。
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + 2, RgPassDesc{
+	// 🔴 下标 = `temporalIdx + 1`（temporal 刚插在它前面），不是写死的 `lightIdx + 2`——生产段条数
+	// 随门 `rtgi.sky_nee` 变，写死的数会在门开时把 history_fix 插到 temporal **前面**。
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(temporalIdx) + 1, RgPassDesc{
 		.name = std::string{kRtgiHistoryFixPassName}, .kind = RgPassKind::compute,
 		.state = std::string{kRtgiHistoryFixPassName},
 		// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite）。
@@ -376,7 +446,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc) {
 			RgPassAttachment{.attachment = std::string{kRtgiAccum2Name},
 				.usage = RgUsage::sampleRead}}});
 
-	appendRtgiDenoiseTail(desc, lightIdx, depthName);
+	appendRtgiDenoiseTail(desc, temporalIdx + 2, depthName);
 	return true;
 }
 

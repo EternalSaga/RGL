@@ -745,6 +745,45 @@ export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
 export inline constexpr std::string_view kRtgiDiffuseFullName = "rtgi_diffuse_full";
 export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample";
 
+// ── 天空亮格显式采样（门 `rtgi.sky_nee`）的一张附件 + 一条 pass 契约（单一真相源）─────────────
+//
+// 消费方与上面几族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体 `RtgiSkyNee`
+// （启动期 ensure + 烘槽）、执行器逐帧 `ensureOffscreenAttachments`（吃编译产物透传的位）。
+// 名字漂一处 = 「图说写 A、描述符指 B」那类静默错。
+//
+// ## 它是什么
+//
+//  - `rtgi_signal_nee` = **trace 的本帧 L + A 格天空的显式贡献**（半分辨率、rgba16_sfloat、
+//    `storageImage=true`、纯逐帧不 history）。写者 = `rtgi_skynee`，唯一读者 = `rtgi_temporal`。
+//  - `rtgi_skynee` = 插在 `rtgi_trace` 之后、`rtgi_temporal` 之前的一条 compute pass：读
+//    `rtgi_signal` + depth + gbuffer_normal + TLAS，对启动期挑出的那一格天空发一根确定性阴影射线。
+//
+// ## 🔴 门**关**时这张附件与这条 pass 都不存在（出厂锚逐位不变的前提）
+//
+// 门关 = 装饰器既不落附件也不插 pass ⟹ `rtgi_temporal` 的 `g_signal` 输入边仍指 `rtgi_signal`
+// （装饰器按 `skyNee` 参数选附件名，节点体构造时选对应槽）。这不是"建了但旁路"——附件不在图里
+// 就没有那次 RT 分配、没有那枚堆槽、没有那条 barrier，四枚出厂锚逐位不变才是**构造性**的。
+//
+// ## 为什么格式/缩放**不新开常量**（复用 `kRtgiSignalFormat` / `kRtgiSignalScale`）
+//
+// 它与 `rtgi_signal` 是同一个数据产品的「+A 格」版本：同半分辨率（temporal 与它逐 texel 对应，
+// 缩放不同 = 重投影口径整体偏一格）、同 rgba16_sfloat（存的仍是 L，fp16 的相对精度对它正合适）。
+// 与 `kRtgiAccumName` 那族「同值但刻意不共用一个常量」的判据**相反**，所以这里要说清差别：那条
+// 防的是「将来 GI 单独降分辨率时顺手改掉 SSR 画质」，而 signal 与 signal_nee 的分辨率**必须**同生
+// 同死（它们是同一条链上相邻两个 texel 网格），共用常量才是正确的表达。
+//
+// ## 为什么是一条独立 pass 而不是塞进 trace
+//
+// trace 的 SPV 一个字不动 ⟹ 门开的读数与门关的锚之间唯一的差别就是「多了一条 pass 加了一项」，
+// 波纹的归因才干净。塞进 trace 要改它的浮点序（`L +=` 的位置变了），那条出厂实时档锚
+// `a7f66306a94ffb6e…` 就会漂——而它是**门开态**的锚，漂了就再没有东西能证明「8 spp 那条路径
+// 本身没被动过」。先例 = `light.frag` 的 IZB_CONSUME（运行时分支挡不住 slang 浮点重排）。
+
+export inline constexpr std::string_view kRtgiSignalNeeName = "rtgi_signal_nee";
+/** `rtgi_skynee` 的 pass / state 名（state 名 = `ComputeRegistry` 条目名，词表 =
+ *  `pass_vocabulary::kComputePassStates`）。 */
+export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
+
 // ── DDGI（docs/ddgi_plan.md §3/§4，M1-B）的附件 + pass 契约（单一真相源）──────────────────
 //
 // 与上面 `kRtgi*` 那族完全同列的消费方：装饰器 `decorateDdgiPasses`（图声明）、节点体
@@ -1657,7 +1696,7 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *         那张」，不是「资源不够」——缺 depth 附件那种形态由 `compileRenderGraph` 硬拒（同
  *         `decorateSsrPass` 的债-129 S3-A 换契约，不重述）。
  */
-export bool decorateRtgiTracePass(RgGraphDesc& desc);
+export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee);
 
 /**
  * DDGI（docs/ddgi_plan.md §4，M1-B）的图装饰：5 附件 + 3 条 compute pass + 2 条帧末提交 blit，
@@ -1937,6 +1976,23 @@ export struct RtgiHistoryTarget {
  * @return signal 的 SAMPLED_IMAGE 堆槽；Error = RT 创建 / 无采样描述符
  */
 export std::expected<RtgiStorageTarget, Error> ensureRtgiSignalSlot(
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
+
+/**
+ * 天空亮格显式采样（门 `rtgi.sky_nee`）：取 `rtgi_signal_nee` 的采样 + storage 槽。
+ *
+ * 与 `ensureRtgiSignalSlot` **同规格同缩放**（共用 `rtgiStorageSpec` 与 `resolvedRtExtent` 口径），
+ * 只有名字进来——它就是「trace 的本帧 L 加上 A 格那一项」的落点，数据产品同轴。
+ * 🔴 **只有门开路径**：门关时这条 pass 与这张附件都不在图里（装饰器不落它），两个调用方
+ * （`RtgiSkyNee` 取 storage 槽、`RtgiTemporal` 取采样槽）也都在门开分支上 ⟹ 没有关档占位需求
+ * （逐字同 `ensureRtgiSignalSlot` 那条 2026-11-05 收账的理由）。
+ * 规格唯一落点与 `checkSpec` 项数对账纪律逐字同那边：两份规格只要项数不同就当场报漂移，
+ * 那是**要的**响亮失败。
+ * @param rtCache RT 缓存
+ * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+ * @return 采样槽 + storage 槽 + generation；Error = RT 创建 / 描述符缺失
+ */
+export std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent);
 
 /**

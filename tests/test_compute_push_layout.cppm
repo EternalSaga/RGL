@@ -27,12 +27,13 @@ module;
 // ## 🔴 变异红线声明（哪个变异让我红）
 //
 //   ① **改 shader 字段顺序**：把 `evssm_moments.comp.slang` 的 `mapSize` 与 `cols` 换序 →
-//      `just reflect` → 本文件「九枚 push struct」用例**必须红**（EvssmMomentsPush 的
+//      `just reflect` → 本文件「compute push struct 名单」用例**必须红**（EvssmMomentsPush 的
 //      mapSize 期望 @0 实得 @4）。这正是旧的同义反复 assert 抓不到的那种变异——它当时全绿。
 //      （同时产品代码也会红：`{mapSize, cols, exponent}` 按位置发字段，值会串位但编得过，
 //      所以**只有本文件**能把它拦在测试里。）
 //   ② **把某枚 shader 从管线名单里删掉**（cmake/RglReflection.cmake 的
-//      rgl_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（9 → 8）。
+//      rgl_reflect_compute_push 参数表少一行）→ 「总数锚」用例**必须红**（少一枚 = 计数少一）。
+//      （计数值本身随管线加 shader 而涨，改管线名单时**同步改那条期望值**，别拿旧数当判据。）
 //      同一条也覆盖"某枚 shader 哪天把 push constant 删了"：工具端的 selectivity 自检会先
 //      让 just reflect 直接失败，而名单层面的漏登记只有这条锚看得见。
 //   ③ **把 meshlet_cull.comp.slang 加进那条名单**（造第二个 MeshletCullPush 真相源）→
@@ -84,7 +85,7 @@ size_t countOccurrences(const std::string& text, std::string_view needle) {
 
 }  // namespace
 
-TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值 = shader 声明序手算）") {
+TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值 = shader 声明序手算）") {
 	// ── cull.comp.slang `struct CullPush { float4 planes[6]; uint sequenceCount; }` ──
 	// scalar layout：float4 = 16B、数组紧排 ⟹ planes @0 占 96B，sequenceCount @96，总 100。
 	// 100 ≤ maxPushDataSize 且不是 16 的倍数——push 区没有"必须补齐到 16"的规矩（VkPushData 是
@@ -170,6 +171,31 @@ TEST_CASE("九枚 compute push struct：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtgiSurfaceProbePush, instanceCount) == 4);
 	CHECK(offsetof(RtgiSurfaceProbePush, tMax) == 8);
 	CHECK(offsetof(RtgiSurfaceProbePush, rayFlags) == 12);
+
+	// ── rtgi_skynee.comp.slang `struct RtgiSkyNeePush { uint halfW; uint halfH; uint fullW;
+	//      uint fullH; float tMax; float sunDirX/sunDirY/sunDirZ; float sunR/sunG/sunB;
+	//      float sunSolidAngle; uint sunEnabled; }`（sky 亮单元显式采样）──
+	// 期望值 = 声明序 + scalar layout（13 字段紧排 0..48，总 52）手算，**不抄生成物**。
+	// 🔴 为什么这条比"数一下有几个 struct"有用：C++ 侧填的是**指定初始化**，字段名写错编不过，
+	// 但**顺序**由生成物决定——若 shader 把 `sunEnabled` 从末尾挪到 `tMax` 之前而 C++ 没动，
+	// 生成物跟着换、C++ 的指定初始化照编得过，于是 0/1 被当 float 写进 tMax 的槽（射线远界 = 0
+	// 或 1.4e-45），症状 = 那条阴影射线永远打空、水波"看着减了一点其实是根本没采样"。
+	// 🔴 本枚最值钱的三条是 `tMax` @16 / `sunSolidAngle` @44 / `sunEnabled` @48：三格都是"一个
+	// 4B 槽"，同宽标量互换编译器零话，而语义完全不同（远界 / 立体角 / 开关）。
+	CHECK(sizeof(RtgiSkyNeePush) == 52);
+	CHECK(offsetof(RtgiSkyNeePush, halfW) == 0);
+	CHECK(offsetof(RtgiSkyNeePush, halfH) == 4);
+	CHECK(offsetof(RtgiSkyNeePush, fullW) == 8);
+	CHECK(offsetof(RtgiSkyNeePush, fullH) == 12);
+	CHECK(offsetof(RtgiSkyNeePush, tMax) == 16);
+	CHECK(offsetof(RtgiSkyNeePush, sunDirX) == 20);
+	CHECK(offsetof(RtgiSkyNeePush, sunDirY) == 24);
+	CHECK(offsetof(RtgiSkyNeePush, sunDirZ) == 28);
+	CHECK(offsetof(RtgiSkyNeePush, sunR) == 32);
+	CHECK(offsetof(RtgiSkyNeePush, sunG) == 36);
+	CHECK(offsetof(RtgiSkyNeePush, sunB) == 40);
+	CHECK(offsetof(RtgiSkyNeePush, sunSolidAngle) == 44);
+	CHECK(offsetof(RtgiSkyNeePush, sunEnabled) == 48);
 
 	// ── rt_gt.trace.slang `struct RtGtTracePush { uint rayCount; float tMax; uint rayFlags; }`
 	//      （RTGI GT 刀 6-A，**名单里唯一非 compute 的一枚**：RT pipeline 的 raygen 入口）──
@@ -258,11 +284,13 @@ TEST_CASE("数量锚点：生成物里恰好 21 个 struct（漏登记一枚 sha
 	//  第 25 枚 = ddgi_relocate.comp.slang 的 DdgiRelocatePush（DDGI M3 启动期 relocation；
 	//   🔴 它不在图里，但 push 的**布局风险一模一样**——体积中心/spacing/counts 十三格全是
 	//   同宽标量，串一位就是「探针按错的网格挪」，而画面只会表现为「relocation 没效果」）。
+	//  第 26 枚 = rtgi_skynee.comp.slang 的 RtgiSkyNeePush（sky 亮单元显式采样；十三格里
+	//   方向三分量与辐亮度三分量**同宽且相邻**，串一位 = 拿辐亮度当方向归一化）。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 25);
+	CHECK(countOccurrences(text, "export struct ") == 26);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 25);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 26);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

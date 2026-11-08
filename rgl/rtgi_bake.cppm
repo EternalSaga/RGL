@@ -223,6 +223,13 @@ export struct SkyTableData {
 	std::vector<RtgiSkyBaseFace> base;   ///< 20 × 三边平面
 	std::vector<RtgiSkyCell> cells;      ///< 20·4^level × 三边平面 + 面均值
 	std::vector<RtgiProbeGridPlaneTexel> unocc;  ///< 9 × 未遮挡天空 SH（减法契约第一项）
+	/**
+	 * 每格的**分箱立体角**（sr；Σ 全部 = 4π）。来源 = `env_sh::IcoSkyTable::cellSolid`，
+	 * 🔴 **只住 CPU 侧**——它不进 `RtgiSkyCell`（那是 shader 契约，加字段 = 改布局 = 动反射产物 +
+	 * 动烘焙逐位锚），而天空亮格划分（`selectDominantSkyCell`）算通量必须有它。
+	 * 与 `cells` 同长同序（分箱侧本来就是逐面写的）。
+	 */
+	std::vector<float> cellSolid;
 };
 
 /**
@@ -232,6 +239,114 @@ export struct SkyTableData {
  * @return 数据；失败 = 人类可读原因（解码失败 / 覆盖有洞）
  */
 export std::expected<SkyTableData, std::string> buildSkyTableData(const std::string& hdrPath);
+
+/**
+ * 天空亮格划分（`rtgi.sky_nee`）选出的那一格 = 显式采样（NEE）的**唯一**输入。
+ *
+ * ## 它为什么是「划分」而不是「找太阳」
+ *
+ * 把天空表任意切成 A = 这一格 / B = 其余：trace 对 B 做余弦采样（A 格的 meanRGB 已被零掉，
+ * 见 `makeSkyCellsNoSun`），NEE 对 A 做一根确定性阴影射线。两边相加对**任意** A 的选择都无偏，
+ * 所以「按通量挑最大的一格」只是降方差的启发式，不是正确性前提——换天空盒子/体积云/阴天/月亮
+ * 都不需要新逻辑，重算划分即可。判据 = `tests/test_rtgi_sky_nee.cppm` 的蒙特卡洛无偏性用例。
+ */
+export struct RtgiSkyNeeCell {
+	uint32_t index = 0;           ///< 在 `SkyTableData::cells` 里的下标（日志归因用）
+	glm::vec3 direction{0.0f, 1.0f, 0.0f};  ///< 格重心（三顶点归一化后求和再归一化，单位向量）
+	glm::vec3 radiance{};         ///< 该格 meanRGB（辐亮度 L，线性域，原样不乘 π）
+	float solidAngle = 0.0f;      ///< 该格分箱立体角（sr）
+	float fluxFraction = 0.0f;    ///< 该格通量 / 全天空通量（集中度）
+};
+
+/**
+ * 天空亮格划分的启动期结果（`selectDominantSkyCell` 的返回）。
+ *
+ * `enabled = false` 的含义是「**这一刀不值得做**」而不是「坏了」：全天空通量里没有哪一格占到
+ * `minFluxFraction`（均匀阴天）时，重尾不存在，把最大格挪进 NEE 省不下方差，反而多一根阴影射线
+ * ⟹ 装配层保持原路径（trace 绑**原**天空表，图里不插 NEE pass）。日志必须出声（静默降级 =
+ * 「配了门而门没生效」那类假绿）。
+ */
+export struct RtgiSkyNeeSelection {
+	bool enabled = false;
+	RtgiSkyNeeCell cell;             ///< 通量最大的那一格（enabled=false 时也填好，供日志读数）
+	float totalFlux = 0.0f;          ///< Σ L·Ω（全天空，4π 立体角加权）
+	float minFluxFraction = 0.0f;    ///< 判据阈值回显（= 传入值，日志里能一眼看出用的哪档）
+};
+
+/**
+ * 天空亮格划分：逐格算亮度 `L = 0.2126R + 0.7152G + 0.0722B`、通量 `flux = L × cellSolid`，
+ * 取通量最大的一格，并按 `flux_top / totalFlux ≥ minFluxFraction` 决定要不要启用显式采样。
+ *
+ * 定义住 `rtgi_bake:sky` 分区（纯 CPU，单测直接打合成表）。**top-1 而不是 top-K**：最大格吃掉
+ * 约四成天空通量却只占约 0.3% 立体角，重尾就在它身上；top-K 是以后「亮云/多光源不够用」时的扩展，
+ * 本刀不做（多做的那部分没有判据覆盖，正是本仓登记的「看起来已完工」形态）。
+ *
+ * @param table 天空表（`cells` 与 `cellSolid` 必须同长——不等 = 表本身坏了，返回 disabled 并让
+ *              调用方的日志读数暴露它，不在纯函数里抛）
+ * @param minFluxFraction 集中度阈值（配置侧给 0.10）
+ * @return 划分结果；`enabled` 的语义见 `RtgiSkyNeeSelection`
+ */
+export RtgiSkyNeeSelection selectDominantSkyCell(const SkyTableData& table, float minFluxFraction);
+
+/**
+ * 造 **B-only 天空表**：`table.cells` 的副本，把 `cellIndex` 那格的 `meanR/G/B` 置 0，
+ * 三边平面**逐字不动**（两级查表仍要能定位到它，只是查出来的辐亮度是 0）。
+ *
+ * 🔴 原表**不动**：烘焙探针网格（`rtgi_probe_grid.comp`）继续吃原表，只有实时 trace 在门开时
+ * 改绑这张副本。`cellIndex` 越界 = 返回原表逐字副本（不静默丢一格，也不越界写）。
+ */
+export std::vector<RtgiSkyCell> makeSkyCellsNoSun(const SkyTableData& table, uint32_t cellIndex);
+
+/**
+ * 天空亮格划分的**一次完整启动期计算**（判据 + 副本 + 出声），门 `rtgi.sky_nee` 的唯一入口。
+ *
+ * ## 为什么这三步合成一个函数（而不是让 `:impl` 分三次调）
+ *
+ * 「判据 → 造副本 → 出声」必须**同生同死**：判据说启用却没有副本 = trace 换绑到空 buffer；
+ * 造了副本却没跑判据 = 均匀阴天也白绑（能量不丢，但那根阴影射线白付）。分开调就把一条不变式
+ * 拆成了两处约定，而这两处约定在代码里读起来都对。合成一个返回值的函数后，
+ * `cellsNoSun.empty() == !selection.enabled` 是**构造性**成立的。
+ *
+ * 门关（`gateOn = false`）= 首行返回空结果：零判据、零副本、**零日志**（出厂锚逐位不变的前提）。
+ */
+export struct SkyNeePartition {
+	RtgiSkyNeeSelection selection;          ///< 判据结果（门关 = 默认值 = disabled）
+	std::vector<RtgiSkyCell> cellsNoSun;    ///< B-only 表（仅 `selection.enabled` 时非空）
+};
+
+/**
+ * 定义住 `rtgi_bake:sky` 分区（纯 CPU + 一行日志，与 GPU 装配的失效形态分离）。
+ * @param table 天空表（`buildSkyTableData` 的产物，**原样不动**）
+ * @param gateOn 门 `rtgi.sky_nee`
+ * @param minFluxFraction 集中度阈值（装配层给 `kSkyNeeMinFluxFraction`）
+ */
+export SkyNeePartition buildSkyNeePartition(const SkyTableData& table, bool gateOn,
+	float minFluxFraction);
+
+/**
+ * 由天空格的三条**边平面**（`p_k = v_k × v_{k+1}`）还原三顶点并求格重心方向。
+ * 公式：`v0 ∥ p2 × p0`、`v1 ∥ p0 × p1`、`v2 ∥ p1 × p2`（每对平面都过那个顶点，叉积即其方向），
+ * 三者归一化后求和再归一化 = 球面三角形重心方向。判据 = `tests/test_rtgi_sky_nee.cppm`
+ * 拿三个已知顶点正算平面、再反推重心（还原不出顶点就红）。
+ */
+export glm::vec3 skyCellCentroid(const RtgiSkyCell& cell);
+
+/**
+ * 亮度系数（Rec.709 luma，与天空表汇总行/时序噪声量具同一组系数，别在这里换一套）。
+ * 🔴 通量是**亮度**加权而不是三通道各自加权：集中度判据只要一个标量，换一组系数只会在边缘
+ * 翻转 enabled，不会改方向/辐亮度（那两个量是逐通道的，与 luma 无关）。
+ */
+export inline constexpr glm::vec3 kSkyLumaCoeffs{0.2126f, 0.7152f, 0.0722f};
+
+/**
+ * 集中度阈值：通量最大那一格**至少**要吃掉全天空通量的这么多，才值得为它单开一根阴影射线。
+ *
+ * 0.10 的出处 = 均匀天空那一格只占 1/1280 ≈ 0.0008，而 bistro 出厂 env 的最大面均值 401.2 对
+ * 全天空平均 0.78（烘焙汇总行的既有读数）——两者之间差三个数量级，阈值落在哪一档都不影响结论，
+ * 所以它**不是**一个要调的旋钮，是「重尾在不在」的分界。真要把阈值做成配置键，先想清楚换 env 时
+ * 谁来保证它不失效（那才是本刀的设计红线）。
+ */
+export inline constexpr float kSkyNeeMinFluxFraction = 0.10f;
 
 /**
  * 实时 trace（`rtgi_trace` 计算 pass）与 **DDGI trace**（`ddgi_trace`）需要的**烘焙已持有**的
@@ -261,6 +376,24 @@ export struct RtgiTraceSlots {
 	uint32_t colors = 0;    ///< 颜色表（storage buffer，烘焙 slotSpecs[2]）
 	uint32_t skyBase = 0;   ///< 天空**基**面表（storage buffer，烘焙 slotSpecs[7]）
 	uint32_t skyCells = 0;  ///< 天空细面表（storage buffer，烘焙 slotSpecs[8]）
+	/**
+	 * **B-only** 天空细面表（storage buffer，烘焙 slotSpecs[15]）= `skyCells` 的副本、通量最大那格的
+	 * meanRGB 置 0。门 `rtgi.sky_nee` 开**且**天空确有集中亮源时才是有效槽；否则 = 0（未分配），
+	 * trace 照旧绑 `skyCells`。
+	 *
+	 * 🔴 为什么 trace 要换绑这张副本而不是改 shader：`rtgi_trace.comp.slang` 一个字不动 ⟹ 它的
+	 * SPV 与浮点序逐位不变，门开的读数与门关的锚之间唯一的差别就是「输入 buffer 换了」这一件事，
+	 * 波纹的归因才干净。两级查表仍指原 `skyBase`（副本的三边平面逐字保留，仍能定位到那一格，
+	 * 只是查出来的辐亮度是 0 = 把这一格从余弦采样里**拿掉**，交给 NEE 那根确定性射线）。
+	 */
+	uint32_t skyCellsNoSun = 0;
+	/**
+	 * 天空亮格划分的启动期结果（门 `rtgi.sky_nee`）。`enabled=false` = 门关**或**均匀阴天无集中亮源
+	 * （两种来源在烘焙的汇总日志里分开点名）。它随槽号一起给，是为了让「trace 换绑副本」与
+	 * 「NEE pass 发射线」这两个动作读的是**同一次判定**——两处各判一次就有「一边换绑一边没补」的
+	 * 双计/漏计形态（= 能量偏 π 倍那一类，本刀的主判据正是能量）。
+	 */
+	RtgiSkyNeeSelection skyNee;
 	/**
 	 * 实例几何表（`RtgiProbeGridInstance`，storage buffer，烘焙 slotSpecs[11]）——M1-C 加。
 	 * 为什么 DDGI 的 trace 需要它而实时链 `rtgi_trace` 不需要：后者只要颜色（常数发射面），
@@ -331,6 +464,17 @@ export struct RtgiBakeInput {
 	 * 链路各自解码，不共享产物）；空 = 输入非法（宁可拒跑，不许静默退回全黑天空）。
 	 */
 	std::string skyHdrPath;
+	/**
+	 * 门 `rtgi.sky_nee`（= `RuntimeConfig::rtgiSkyNee`）：开 = 烘焙顺手算**天空亮格划分**并上传
+	 * 一张 B-only 天空表（`RtgiTraceSlots::skyCellsNoSun`）。默认关 = 零 buffer 零堆槽零日志
+	 * （出厂锚逐位不变的构造性保证）。
+	 *
+	 * 🔴 为什么这件事住在烘焙而不是新开一个启动期 pass：B-only 表是天空表的**派生副本**，而天空表
+	 * 本体只在这里成形（`buildSkyTableData`）。另建一处去 `data/` 读回那张表 = 第二个真相源，
+	 * 且它必须与烘焙用的那份逐字节同源，否则「trace 少采的那一格」与「NEE 补回的那一格」不是同一格
+	 * ——那种错不报错，只在画面上表现为整体偏亮/偏暗（AGENTS 哲学第 1 条）。
+	 */
+	bool skyNee = false;
 };
 
 /**

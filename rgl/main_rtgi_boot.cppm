@@ -401,9 +401,56 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 		.rtOrigin = rtAssembly.rtOrigin(),  // 只喂落盘边界（加回绝对空间给 imgqa）
 		.tMax = tMax,
 		.skyHdrPath = skyHdr,  // 债-172：miss 回落的天空表从这张 env 建（空 = 输入非法）
+		// 天空亮格划分（门 rtgi.sky_nee）：开 = 烘焙顺手算判据并上传 B-only 天空表。
+		// 🔴 判据住在烘焙是因为**天空表本体只在这里成形**（`buildSkyTableData`）；另建一处去读回
+		// 那张表 = 第二个真相源，而「trace 少采的那一格」与「NEE 补回的那一格」必须逐字节同源。
+		.skyNee = runtime.rtgiSkyNee,
 	};
 	if (auto ran = bake.run(input); !ran)
 		throw std::runtime_error(fmt::format("rtgi: 网格烘焙运行失败：{}", ran.error().describe()));
+}
+
+/**
+ * 天空亮格（门 `rtgi.sky_nee` 的产物）与场景 **authored 方向光**的方向对账：夹角过大就 WARN。
+ *
+ * ## 为什么只出声、不静默覆盖美术
+ *
+ * 亮格是**从天空表算出来的**，方向光是**美术写在 `scene.lua` 的 `light.direction` 里的**。两者本该
+ * 指同一个太阳；对不上有两种完全不同的解释（亮格挑错了 / 美术的太阳与 env 贴图不匹配），而
+ * **两种都不该由本刀替谁做主**：拿亮格改直接光 = 改交付画面的直接光（越界），拿直接光改亮格 =
+ * 让天空表的判据去迁就一个配置字段（本刀的无偏性前提就没了）。所以这里只把偏差打出来，
+ * 让人去看 env 贴图与灯是否本来就不配套。
+ *
+ * ⚠ 判据是**信息性**的，不是闸门：门 `rtgi.sky_nee` 的正确性不依赖两者一致（亮格划分对任意天空
+ * 都无偏，见 `rtgi_bake.cppm::RtgiSkyNeeCell`），偏差大只说明「这个场景的美术灯与 env 不匹配」
+ * 或「重尾不在美术认为的那个方向上」。
+ *
+ * @param scene 场景配置（`light.direction` = authored 照射方向，**指向**光源的反方向，消费时归一化）
+ */
+void warnIfSkyNeeSunMismatch(const RtgiBake& bake, const SceneConfig& scene) {
+	const auto slots = bake.traceSlots();
+	if (!slots || !slots->skyNee.enabled)
+		return;  // 门关 / 无集中亮源：没有亮格可对账（且本函数不该造出任何日志行）
+	const glm::vec3& nee = slots->skyNee.cell.direction;
+	// authored `light.direction` 是**照射方向**（光走的方向），亮格方向是**指向光源**的方向 ⟹
+	// 对账要先把前者取反。搞反了会把「一致」报成 180° 偏差（本函数唯一的自伤形态，故把符号写死在
+	// 这一行并留判据：tests/test_rtgi_sky_nee.cppm 的「authored 灯方向换算」用例）。
+	const glm::vec3 authored = -glm::normalize(scene.light.direction);
+	const float cosAngle = glm::clamp(glm::dot(glm::normalize(nee), authored), -1.0f, 1.0f);
+	const float degrees = glm::degrees(std::acos(cosAngle));
+	if (auto* logger = RLLogger::getInstance()) {
+		// 阈值 25°：天空格本身约 5° 边长（1280 面），而 env 贴图里的太阳与美术灯的「同一个方向」
+		// 本来就有若干度的自由（美术按画面调，不按 env 像素调）。低于它不吭声，免得把噪声当告警。
+		if (degrees > 25.0f)
+			logger->warn("rtgi: 天空亮格 NEE 的方向与 scene.lua 的 light.direction **差 {:.1f}°**"
+				"（亮格 ({:.3f}, {:.3f}, {:.3f}) vs authored 指向光源 ({:.3f}, {:.3f}, {:.3f})）——"
+				"要么 env 贴图里的亮源不在美术灯指的方向上，要么重尾根本不在美术认为的那个位置。"
+				"**两边都不动**（改任何一边都超出本刀授权）：本刀的无偏性不依赖两者一致，"
+				"这条 WARN 只说明「这个场景的美术灯与 env 不匹配」",
+				degrees, nee.x, nee.y, nee.z, authored.x, authored.y, authored.z);
+		else
+			logger->info("rtgi: 天空亮格 NEE 方向与 authored light.direction 差 {:.1f}°（一致）", degrees);
+	}
 }
 
 /**
@@ -733,6 +780,8 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 			configs.scene.environment.hdr, registry.ctx().get<Camera>().farPlane);
 		// 烘焙成功且格式可线性过滤 ⟹ 渲染器消费 GI（否则 grid.x 留 0，light.frag 早退）。
 		registry.ctx().get<RtgiGridTuning>().consume = rtgiBake.consumable();
+		// 天空亮格与场景 authored 方向光的对账（门 rtgi.sky_nee 开时；只出声，不改任何一侧）。
+		warnIfSkyNeeSunMismatch(rtgiBake, configs.scene);
 	}
 	// RTGI GT 刀 6-A：RT pipeline 门（`rtgi.reference`）开才跑（门关整条不进 = 零分配零 pipeline
 	// 零命令，判门在 runRtGt 内，本行因此**不带 if**——这条线本来就该由这条路的入口自己守）。

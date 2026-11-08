@@ -247,9 +247,14 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `ddgi_trace` / `ddgi_blend_irradiance` / `ddgi_blend_distance`：世界空间探针网格的逐帧更新链。
 // 三条各自登记的理由与上面完全同一条（按名查、缺条目 = 执行器构造期 throw 点名 state）。
 // 两条帧末 `ddgi_commit_*` 是 **blit** 档，不进本表（blit 不查词表，逐字同 `rtgi_commit`）。
-export inline constexpr std::array<std::string_view, 10> kComputePassStates{{
+// ── 天空亮格显式采样（门 `rtgi.sky_nee`）一条 ──
+// `rtgi_skynee` = 实时链生产段的第四条 pass（插在 trace 之后、temporal 之前）：读 trace 的本帧 L +
+// depth/normal，对启动期挑出的那一格天空发一根确定性阴影射线。登记理由与上面 rtgi 那族逐字相同
+// （按名查、缺条目 = 执行器构造期 throw 点名 state）；它**只在门开时**才在图里，而词表是编译期
+// 常量表——门关时图里没有这条 pass，多登记一个名字不被任何人查（不构成行为差异）。
+export inline constexpr std::array<std::string_view, 11> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
-	"rtgi_atrous2", "rtgi_upsample", "ddgi_trace", "ddgi_blend_irradiance",
+	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee", "ddgi_trace", "ddgi_blend_irradiance",
 	"ddgi_blend_distance"}};
 
 /**

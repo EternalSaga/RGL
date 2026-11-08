@@ -65,6 +65,11 @@ struct RtgiBake::Impl {
 	VmaBuffer skyBaseBuffer;
 	/** 债-172：天空表细面（host-mapped；1280 × 三边平面 + 面均值，48B）。 */
 	VmaBuffer skyCellBuffer;
+	/**
+	 * 门 `rtgi.sky_nee`：B-only 天空细面表（host-mapped；与 `skyCellBuffer` 同规格，只差通量最大
+	 * 那一格的 meanRGB 被零掉）。门关/无集中亮源 = **未分配**（默认构造的空 buffer，没人读它）。
+	 */
+	VmaBuffer skyCellsNoSunBuffer;
 	/** cell 写出（GPU-only；两档共用一块，靠 waitIdle 串行）。 */
 	VmaBuffer cellsBuffer;
 	/** 纹理平面暂存（GPU-only；平面主序 9×探针数×16B，供 buffer→image 连续拷贝）。 */
@@ -205,11 +210,19 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	const vk::DeviceSize skyCellBytes = sizeof(RtgiSkyCell) * skyData->cells.size();
 	const vk::DeviceSize skyUnoccBytes
 		= sizeof(RtgiProbeGridPlaneTexel) * skyData->unocc.size();
+	// 天空亮格划分（门 `rtgi.sky_nee`）：判据 + B-only 表本体住 `:sky` 分区（纯 CPU，单测直接打）。
+	// 门关 = 首行返回空结果，零判据零副本零日志；判据说「无集中亮源」时同样不建副本，
+	// 所以下面那块 buffer 与那枚堆槽的**有无**都由 `selection.enabled` 单点决定（两处判据分家 =
+	// 「trace 换绑到空 buffer」那种错）。
+	const SkyNeePartition skyNee = buildSkyNeePartition(*skyData, input.skyNee,
+		kSkyNeeMinFluxFraction);
 	// ② buffer 分配（plumbing 住 `:gpu` 分区；这里只做尺寸换算与接管）
 	const BakeBufferSizes sizes{.rayBytes = rayBytes,
 		.colorBytes = sizeof(RtgiProbeGridColor) * static_cast<vk::DeviceSize>(input.instanceCount),
 		.skyBaseBytes = skyBaseBytes, .skyUnoccBytes = skyUnoccBytes,
-		.skyCellBytes = skyCellBytes, .cellBytes = cellBytes, .planeBytes = planeBytes,
+		.skyCellBytes = skyCellBytes,
+		.skyCellNoSunBytes = skyNee.selection.enabled ? skyCellBytes : 0,
+		.cellBytes = cellBytes, .planeBytes = planeBytes,
 		.hitBytes = hitBytes,
 		.instanceBytes = sizeof(RtgiProbeGridInstance)
 			* static_cast<vk::DeviceSize>(input.instanceCount),
@@ -224,55 +237,13 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
 	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
 	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
-	// ② 七枚 Runtime 段堆槽 + 描述符（AS 走 pAddressRange，理由 → writeBakeDesc 注释）。
-	struct SlotDesc {
-		const char* name;
-		vk::DescriptorType type;
-		uint64_t addr;
-		vk::DeviceSize size;
-	};
-	const std::array<SlotDesc, 15> slotSpecs{{
-		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
-			input.tlasSize},
-		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers->rays.getDeviceAddress(),
-			rayBytes},
-		{"rtgi.bake.colors", vk::DescriptorType::eStorageBuffer,
-			buffers->colors.getDeviceAddress(), sizes.colorBytes},
-		{"rtgi.bake.grid", vk::DescriptorType::eStorageBuffer, buffers->cells.getDeviceAddress(),
-			cellBytes},
-		{"rtgi.bake.planes", vk::DescriptorType::eStorageBuffer,
-			buffers->planes.getDeviceAddress(), planeBytes},
-		{"rtgi.bake.counter", vk::DescriptorType::eStorageBuffer,
-			buffers->counter.getDeviceAddress(), 4u * sizeof(uint32_t)},
-		{"rtgi.bake.hitinst", vk::DescriptorType::eStorageBuffer,
-			buffers->hit.getDeviceAddress(), hitBytes},
-		{"rtgi.bake.skybase", vk::DescriptorType::eStorageBuffer,
-			buffers->skyBase.getDeviceAddress(), skyBaseBytes},
-		{"rtgi.bake.skycells", vk::DescriptorType::eStorageBuffer,
-			buffers->skyCells.getDeviceAddress(), skyCellBytes},
-		{"rtgi.bake.cellsurface", vk::DescriptorType::eStorageBuffer,
-			buffers->surface.getDeviceAddress(), cellBytes},
-		{"rtgi.bake.skyunocc", vk::DescriptorType::eStorageBuffer,
-			buffers->skyUnocc.getDeviceAddress(), skyUnoccBytes},
-		{"rtgi.bake.instances", vk::DescriptorType::eStorageBuffer,
-			buffers->instances.getDeviceAddress(), sizes.instanceBytes},
-		{"rtgi.bake.uvdebug", vk::DescriptorType::eStorageBuffer,
-			buffers->uv.getDeviceAddress(), sizes.uvBytes},
-		{"rtgi.bake.masks", vk::DescriptorType::eStorageBuffer,
-			buffers->masks.getDeviceAddress(), sizes.maskBytes},
-		{"rtgi.bake.maskstats", vk::DescriptorType::eStorageBuffer,
-			buffers->maskStat.getDeviceAddress(), sizes.maskStatBytes},
-	}};
-	std::array<uint32_t, 15> slotIds{};
-	for (size_t i = 0; i < slotSpecs.size(); ++i) {
-		auto slot = resources.allocSlot(SlotSegment::Runtime, slotSpecs[i].name);
-		if (!slot)
-			return std::unexpected(std::move(slot).error());
-		slotIds[i] = *slot;
-		if (auto w = writeBakeDesc(resources, dev, *slot, slotSpecs[i].type, slotSpecs[i].addr,
-			slotSpecs[i].size); !w)
-			return std::unexpected(std::move(w).error());
-	}
+	// ② 15 枚 Runtime 段堆槽 + 描述符（+ 门控的第 16 枚 B-only 天空表）。登记这件事住 `:gpu`
+	// （`registerBakeSlots` 的头注释写了为什么这是一条缝：分配 / 登记 / 上传三件事的失效形态互不相交，
+	// 而编排层不该同时持有「槽位布局」这个事实）。
+	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
+	if (!slots)
+		return std::unexpected(std::move(slots).error());
+	const std::array<uint32_t, 15>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -303,20 +274,12 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// 张表里），而"表有多长"只有装配期知道——让消费方自己数 TLAS 实例数就是第二个真相源。
 	// 🔴 这里只抄**下标**，不重新 allocSlot、不重写描述符（语义见 Impl::trace 的声明注释）。
 	trace = RtgiTraceSlots{.tlas = slotIds[0], .colors = slotIds[2], .skyBase = slotIds[7],
-		.skyCells = slotIds[8], .instances = slotIds[11], .instanceCount = input.instanceCount};
-	// ④ 输入写映射 + flush（映射内存**不保证** host-coherent；先例 rt_assembly::writeInstanceBuffer）。
-	std::memcpy(buffers->rays.getMappedData(), rays.data(), static_cast<size_t>(rayBytes));
-	vmaFlushAllocation(buffers->rays.allocatorBlock->handle, buffers->rays.allocation, 0, rayBytes);
-	const std::vector<RtgiProbeGridColor> colors = resolveEmitColors(input);
-	std::memcpy(buffers->colors.getMappedData(), colors.data(),
-		static_cast<size_t>(sizes.colorBytes));
-	vmaFlushAllocation(buffers->colors.allocatorBlock->handle, buffers->colors.allocation, 0,
-		sizes.colorBytes);
-	// M1/M1b：实例几何表 + MASK 判定输入（写入形态住匿名 namespace）。
-	writeInstanceTables(buffers->instances, buffers->masks, input, sizes.instanceBytes,
-		sizes.maskBytes);
-	uploadSkyTable(buffers->skyBase, buffers->skyCells, buffers->skyUnocc,
-		skyBaseBytes, skyCellBytes, skyUnoccBytes, skyData.value());
+		.skyCells = slotIds[8], .skyCellsNoSun = slots->skyCellsNoSun.value_or(0u),
+		.skyNee = skyNee.selection, .instances = slotIds[11], .instanceCount = input.instanceCount};
+	// ④ 输入写映射（rays / colors / 实例表 / MASK 表 / 三张天空表 / B-only 天空表）。抽进 `:gpu` 的
+	// 理由（prepare 贴 120 行红线 + 这一族 helper 早已住那边）见 `uploadBakeInputs` 头注释。
+	uploadBakeInputs(*buffers, rays, resolveEmitColors(input), input, sizes, skyData.value(),
+		skyNee);
 	takeOverBuffers(std::move(*buffers));
 	return {};
 }
@@ -327,6 +290,7 @@ void RtgiBake::Impl::takeOverBuffers(BakeBuffers&& buffers) {
 	colorsBuffer = std::move(buffers.colors);
 	skyBaseBuffer = std::move(buffers.skyBase);
 	skyCellBuffer = std::move(buffers.skyCells);
+	skyCellsNoSunBuffer = std::move(buffers.skyCellsNoSun);
 	gridSurfaceBuffer = std::move(buffers.surface);
 	cellsBuffer = std::move(buffers.cells);
 	planesBuffer = std::move(buffers.planes);
