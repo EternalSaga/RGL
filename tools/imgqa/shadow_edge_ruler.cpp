@@ -75,7 +75,7 @@
 //   两两图不得逐位相同（臂混装）；(b) 缝宽不得在所有板所有交界上恒 0（算子对级不敏感）。
 //   逐板全等降级为**显式警告**（点名 + 归因，不静默）。理由全文住 requireCascadeDivergence。）
 //
-// ── 判决线（全部 INFO 只报数不判；挂号 → judgments_table_edge.cpp）────────────────────
+// ── 判决线（全部 INFO 只报数不判；挂号 → tools/imgqa/data/judgments.lua）────────────────────
 // J1 `shadow-edge-absolute-error`：每板每级 |误差| 与**本级纹素尺寸**并排打印（主表）——
 //   这就是定 K 的推导材料；K 未定不判。
 // J2 `shadow-edge-seam-width`：🔴 **头条数** = seam(c↔c+1) = |误差(级c) − 误差(级c+1)|，

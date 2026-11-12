@@ -2,10 +2,10 @@
 //
 // 缝 = 「四格怎么采」（`shadow_edge_rebase.cpp`：臂表 / 采集 / 回显四查 / 读数装配）与
 // 「读数怎么裁」（本文件：G1 靶同源 / G5 每板必量 / J-R1·R2·R3 / 像素差）。改界动本文件与
-// `judgments_table_edge.cpp` 的 rebase 段（两处口径必须同改），改采集动另一侧。
+// `tools/imgqa/data/judgments.lua` 的 rebase 段（两处口径必须同改），改采集动另一侧。
 //
 // 三条判决线为什么长这样（尤其「变好」为什么不写成 ④/③ 的比值）全文住
-// `shadow_edge_rebase.cpp` 头注与 `judgments_table_edge.cpp`，本文件不重述。
+// `shadow_edge_rebase.cpp` 头注与 `tools/imgqa/data/judgments.lua`，本文件不重述。
 //
 // ## 变异红线（哪个变异让我红；🔴 四条全部真跑，实跑记录在文件末）
 //   · **M1** 生成器把远点靶 measure 的 trueEdge 的 `off` 删掉（= 「真值不随平移」）

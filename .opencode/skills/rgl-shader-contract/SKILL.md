@@ -58,4 +58,4 @@ description: 修改 Slang 着色器契约与反射管线——just reflect、sca
 | `rgl/builtin_geometry.cppm` | **内建几何契约**：cube 等程序化几何的上传/注册，与 gltf 同路；`vk_resources` 不认识任何内容 |
 | `shaders/meshlet_cull.slang` + `shaders/meshlet_cull_schema.lua` | **逐簇剔除契约（★1-a2-i）**：compute 契约走反射的**首个样板**（`MeshletCullItem` 8B / `cullPush` 100B → `meshlet_cull_types_generated`）；消费者 = `meshlet_cull.comp.slang`（shader 侧）+ `meshlet_ranges.cppm`（C++ 侧） |
 | `shaders/cull.comp.slang` + `rgl/gpu_cull.cppm` | 🔴 **遗留形态，勿效仿**（手写字节偏移双源，见上条红线）。**GPU culling 契约**：布局走 static_assert（见上）；CPU 算 mvp 进 scene data per-object 表、GPU 只写可见性（保 forward diff0）；DGC 序列契约见 `vk_indirect_commands.cppm` + `docs/device_generated_commands_research.md` |
-| `configs/*.lua` | 运行时配置（sol2 沙箱，字段可选回落默认）；**与 `shaders/*_schema.lua`（build 时契约）是两套机制，勿混** |
+| `configs/*.lua` | 运行时配置（luacpp 沙箱，字段可选回落默认）；**与 `shaders/*_schema.lua`（build 时契约）是两套机制，勿混** |

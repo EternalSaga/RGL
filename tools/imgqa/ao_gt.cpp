@@ -15,7 +15,7 @@
 // 本仪器**没有画质阈值**：SSAO 的 0.5 m 近场与 GT 的全天空可见度量的不是同一个物理量，
 // 差异大首先是定义差。J1/J2 只钉"输入自洽 + 仪器量到了东西"；分布行是交付本身。
 //
-// 判据契约（容差理由 + guard 出处 + 定义边界）→ `judgments_table_ao_gt.cpp`。
+// 判据契约（容差理由 + guard 出处 + 定义边界）→ `tools/imgqa/data/judgments.lua`。
 #include "ao_gt.h"
 
 #include "rtgi_grid.h"  // 复用 loadRtgiSceneFacts（网格参数唯一来源）

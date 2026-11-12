@@ -418,6 +418,40 @@ void Engine::setCameraYaw(double yawDegrees)
 
 namespace {
 
+/// `/camera` 回显里的 position/target 解析（`setCameraEcho` 与 `cameraPosition` 共用一份：
+/// 「读回引擎侧的机位」这个口径只准有一处，两处各写各的字段名就会有一处先漂）。
+/// 缺字段/形状不对一律抛（口径同 `requireJsonObject`：拿 {0,0,0} 当回显会让守卫以为相机没动）。
+[[nodiscard]] EngineCamPos camPosFromJson(const json& cam, const char* what)
+{
+    EngineCamPos out;
+    for (const char* key : { "position", "target" }) {
+        if (!cam.contains(key) || !cam.at(key).is_array() || cam.at(key).size() != 3)
+            throw std::runtime_error(std::string(what)
+                + " 的回显缺合法 position/target（引擎侧 rpcCameraJson 的形状变了，"
+                  "dolly 的「相机真的动了」守卫无从求值）");
+        std::array<double, 3>& dst = std::string(key) == "position" ? out.position : out.target;
+        for (int i = 0; i < 3; ++i)
+            dst[i] = cam.at(key).at(static_cast<size_t>(i)).get<double>();
+    }
+    return out;
+}
+
+}  // namespace
+
+EngineCamPos Engine::setCameraEcho(const Camera& cam)
+{
+    json body = { { "mode", "fps" }, { "position", cam.position },
+        { "target", cam.target }, { "fovDegrees", cam.fovDegrees } };
+    auto res = impl_->http->Post("/camera", body.dump(), "application/json");
+    if (!res || res->status != 200)
+        throw std::runtime_error("POST /camera（写机位取回显）失败: "
+            + (res ? std::to_string(res->status) + ": " + res->body : "无响应"));
+    return camPosFromJson(json::parse(res->body).at("camera"), "POST /camera 写入回显");
+}
+
+
+namespace {
+
 /// `GET /` 的 `frame` 字段（`Engine::frameCount` 与锚点预检共用一份解析；预检住在
 /// postShotBurst 里，那里只拿得到 Impl，见其注释）。
 [[nodiscard]] uint32_t readFrame(httplib::Client& http)

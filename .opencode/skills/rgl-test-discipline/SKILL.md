@@ -56,11 +56,15 @@ description: 写/评审单元测试的硬纪律——阳性锚点、反向用例
   被读成绿，差点当成"测试无效"的结论入账）。要么不管道直接取返回码，要么用 `PIPESTATUS`。
   2026-10-18 又一种触发方式：clang 22 在"shader 变更引发大量模块重建"的构建里约 20 次撞 2 次
   **SIGSEGV**（崩在与本任务无关的 TU 上，**原样重跑即过**）——不取返回码，它就是"编译通过 + 全绿"。
+  ⚠ **这条随机抖动 = llvm/llvm-project#170099**：2026-11-12 起本机 `clang-22.1.8` **build 3**
+  （binhost user patch）已修复（最小复现 20/20 崩 → 20/20 过；读数 →
+  `docs/还债实测数据.md` §6）。**下面两种形态（半写 BMI / 陈旧 TU 产物）不是它**，build 3
+  不修，仍按原处置；未打补丁的机器仍会撞。
   🔴 **但 SIGSEGV 连续崩同一个 TU 时就不是抖动**（2026-10-25 实测：变异构建中途失败留下**半写
   BMI** ⟹ 之后连 3 次崩在同一个无关测试 TU，`error: clang frontend command failed with exit code 135`）。
   此时**继续重试是白费**，正解 = 先 `just build` 把引擎库 BMI 重建完整，再建测试目标
   （同族先例 = AGENTS 给 `source_checks` 记的「libclang 读半写 BMI 会崩，勿删该 add_dependencies」）。
-  **区分办法**：随机抖动每次崩的 TU 不同、重跑即过；半写 BMI 每次崩**同一个** TU、重跑必崩。
+  **区分办法**：随机抖动（#170099）每次崩的 TU 不同、重跑即过；半写 BMI 每次崩**同一个** TU、重跑必崩。
   第三种形态（2026-10-25 实测，同族但解法不同）：**改某些被大量 TU import 的模块**（实测 =
   `scene_context.cppm`）后，某个固定测试 TU（实测 = `test_render_list_light.cppm`）**必崩**
   （exit 139/135），重跑与重建引擎库都躲不掉 ⟹ 既不是抖动也不是半写 BMI，是那个 TU 自己的

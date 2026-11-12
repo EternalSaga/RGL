@@ -21,7 +21,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；每条阈值的出处 = judgments_table_seam.cpp 的容差理由）────────
+// ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────────
 /// 采集尺寸（必须 == 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器，读数不可比）。
 inline constexpr int kSeamWidth = 1600;
 inline constexpr int kSeamHeight = 900;
@@ -42,7 +42,7 @@ inline constexpr int kSeamBandRow0 = 30;
 inline constexpr int kSeamBandRows = 841;
 
 /// J1 上限：`maxRowStep(Δ|D=5) − maxRowStep(Δ|D=-1) ≤ 0.1`。固有下界 = 「一个纹素的影边
-/// 摆放误差」≈ 0.057（推导住 judgments_table_seam.cpp），0.1 = 下界留一倍裕量。
+/// 摆放误差」≈ 0.057（推导住 tools/imgqa/data/judgments.lua），0.1 = 下界留一倍裕量。
 /// 🔴 **今天这条是红的，且红是正确的交付内容**（实测增量 0.379 = 下界的 6.6 倍）。
 inline constexpr double kSeamLodGrowthCeil = 0.1;
 
@@ -51,7 +51,7 @@ inline constexpr double kSeamLodGrowthCeil = 0.1;
 /// ⟹ 允许错位 0.528 mm；该处 cov 梯度 ≈ 0.108 /mm（0.65 跨度 ÷ 6 mm）⟹ 一个纹素折成 cov
 /// 台阶 ≈ **0.057**。判决线 0.1 = 它的一倍裕量。
 /// ⚠ 这个数是**推导**不是实测读数（实测读数只用来核对真实读数不落在线的中段）：换机位/尺寸
-/// 要重推，改出厂 D 也要重推（相邻级纹素比随 D 变）。完整推导住 judgments_table_seam.cpp。
+/// 要重推，改出厂 D 也要重推（相邻级纹素比随 D 变）。完整推导住 tools/imgqa/data/judgments.lua。
 inline constexpr double kSeamTexelFloor = 0.057;
 
 /// **闸门 B 的下界**：每条 csm 臂的有影面积（cov > 0.5 的像素占比，全幅）必须 ≥ 1%。

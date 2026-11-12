@@ -99,4 +99,158 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
     };
 }
 
+/// `rtgi-dolly` 的 flag 表（从 `rtgiDollySpecs` 拆出：一个函数搬 14 枚 flag 会超代码行红线，
+/// 而表本身是**口径**，拆走的是排版不是语义）。
+std::vector<FlagSpec> rtgiDollyFlags()
+{
+    return {
+            FlagSpec{"--config", "configs",
+                "A 臂配置基底（相对路径按工程根展开）。副本**强制** runtime.lua headless=true"
+                " + rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true，并把"
+                "--camera 的机位写进 camera.lua（从第 1 帧生效，避开「RPC 落帧前那几帧已经"
+                "进了历史」的实测污染）；frame_yaw 恒 0（不注入旋转）。其余键原样",
+                FlagKind::String},
+            FlagSpec{"--config-b", "",
+                "B 臂配置基底；**缺省 = A = A/A 仪器自检模式**（守卫 G7 判「两臂是不是同一个"
+                "实验」）。A/B 变体（去噪尾档位、`--nrd` 对非 `--nrd` 等）传第二份配置目录",
+                FlagKind::String},
+            FlagSpec{"--camera", "doorframe",
+                "起点机位（仓库资产 kBistroCams：doorframe / wetground / doorpanel /"
+                " brickfence / report1 / report2）。门洞机位 = 用户报障机位",
+                FlagKind::String},
+            FlagSpec{"--step", "0.002",
+                "**每跳位移**（世界单位）。任务单原写作「世界单位/帧」，但每行一次 RPC 往返的"
+                "下界是附件 PNG 编码（实测 ≈150ms ≈ 10 个渲染帧），「一帧一步」在 RPC 驱动的"
+                " dolly 下**不可达**；这里定的是一步一跳，速度 = step ÷ 实测帧距（表里逐行打印）。"
+                "引擎的跳切判据吃的正是这一枚（每帧位移 = step），守卫 G6 判的就是它",
+                FlagKind::Number},
+            FlagSpec{"--stride", "32",
+                "相邻两行锚点的帧距计划值（帧）。必须 ≥ --dwell + 2。守卫 G3 要求**实况落帧逐行"
+                "等于** firstAnchor + k·stride，所以「PNG 编码慢一点就把锚点后移」在这里不是"
+                "容忍项而是红：帧号表一旦漂移，两臂就不是同一张表，A/A 的 Δ 会凭空变大。"
+                "默认 32 是照实测算的：一行采集的实际墙钟 ≈ 一次 /camera(5–18ms) + 一次 "
+                "/shotburst n=1(≈150–190ms ≈ 10–12 帧@62fps) + 读图 ⟹ 下一行的 fWritten 已"
+                "≈ 上一行锚点 + 12；再留 --dwell(8) 只剩 4 帧余量，所以取 32 留 12 帧。"
+                "首跑实测用过 24，最小帧距读出 22（= 有一行锚点被抬后把下一行压短），那批"
+                "G3 红",
+                FlagKind::Number},
+            FlagSpec{"--dwell", "8",
+                "动态腿每行的计划停留：写完机位 → 采集之间至少渲染几帧。它就是「这一行有几帧"
+                "历史」，Δ(a) 与滞后比读的都是它。分辨率 = ±1 帧（RPC 写入落帧只能界定到帧计数"
+                "上界），这句话在 result.txt 顶部也回显",
+                FlagKind::Number},
+            FlagSpec{"--frames", "8",
+                "每腿跳数（阶梯档位数 = frames + 1；往返 ⟹ 动态腿行数 = 2·frames + 1）",
+                FlagKind::Number},
+            FlagSpec{"--warm", "256",
+                "动态腿第一行之前的热身帧数（锚点 = kBurstAnchorBase + warm，两臂同一张表）。"
+                "GI 时域链要长够历史，否则第 0 档的静态参考本身还在瞬态里",
+                FlagKind::Number},
+            FlagSpec{"--ref-warm", "48",
+                "静态参考腿每个档位的沉降帧数（口径 (a) 的参考）。0 = **不跑**这条腿 ⟹ Δ(a) 与"
+                "守卫 G6 的静态端都没有数（G6 会自己说「判不了」，不会假装绿）",
+                FlagKind::Number},
+            FlagSpec{"--probe", "-1.0",
+                "探针腿的大跳位移（世界单位，**带符号**：负 = 沿视线拉远，正 = 推进）。这一腿"
+                "**不是**被测量，绝对值不进任何结论。原设计 = 给 G6 造出「历史没了」那一端；"
+                "🔴 实测（2026-11-11，doorframe）`-1` 与 `-40` 都判不了：大跳首帧的 spN 与"
+                "同位姿沉降差 <0.07（探针换了位姿，spN 被内容差异主导）⟹ G6 只作顾问、不红，"
+                "加大绝对值不是有效处置。默认取负：门洞机位向前跳 1.0 会穿进几何里（首跑实测"
+                "那一帧全屏 0.00 = 纯黑 ⟹ 探针端退化成「没画面」而不是「没历史」）",
+                FlagKind::Number},
+            FlagSpec{"--edge-pct", "0.90",
+                "边缘带 = 当前行梯度幅值 ≥ 该分位（0.90 = 梯度最高的 10%），口径逐字同 rtgi-motion",
+                FlagKind::Number},
+            FlagSpec{"--attachment", "swapchain",
+                "采集面：`swapchain`（默认，**交付面后缓冲** = 用户实际看到的 tonemap 后 8-bit"
+                " 图；RPC 里不传 attachment，走 `capture_sink.cppm::writeCapturePng` 的"
+                " fallback）｜其它值 = 具名 GBuffer 附件（如 `rtgi_diffuse_full` = GI 链尾，"
+                "不掺材质与 tonemap）。默认换成交付面的理由：首跑实测 GI 链尾在门洞机位上整幅"
+                "贴 254（G5 的削顶比会红），那张图不代表交付形态",
+                FlagKind::String},
+            FlagSpec{"--nrd", nullptr,
+                "覆写 rtgi.restir / rtgi.nrd_shape / rtgi.nrd_external = true，跑**真 NRD** 尾"
+                "（需 RGL_NRD=ON 的构建；不满足则起跑前报错，**不静默回落到自研尾**）。"
+                "默认 = 普通实时 GI 臂",
+                FlagKind::Bool},
+            FlagSpec{"--no-roundtrip", nullptr,
+                "只跑进场腿（省一半动态行采集），代价 = 口径 (b) 的往返差没数。**默认跑往返**"
+                "——同档位两腿位姿逐位相同，那是本命令唯一不含几何成分的时域读数",
+                FlagKind::Bool},
+            FlagSpec{"--out", "build/rgl/rtgi_dolly",
+                "输出目录：result.txt（逐行表 + summary + 守卫结论）+ arm_a/ arm_b/ 两套 PNG",
+                FlagKind::String},
+    };
+}
+
+/// `rtgi-dolly` 的长帮助段（同上：口径正文与 flag 表分开，两个函数各自可读）。
+std::vector<const char*> rtgiDollyHelp()
+{
+    return {
+                "**只出数**：没有任何画质阈值，读数的好坏不归本命令判。非零退出的唯一途径 = 七道"
+                "仪器守卫红（G1 激励在场：逐行**引擎回显**的 position 相邻位移 == --step，且动态腿"
+                "前后 yaw/pitch/fov 差 < 1e-3 度 = 证明全程只平移；G2 被测链在场：日志必须有"
+                " `rtgi: realtime upsample` 与 `rtgi_diffuse_full`（两枚都是**链在场**指纹，与"
+                " --attachment 采哪面无关：门关时的 fallback 行也含附件名，所以两枚都要在）；"
+                "--nrd 时还要 `rtgi: nrd_external` 与 `rtgi restir:`；G3 帧时序兑现：落帧**逐行等于**"
+                "计划锚点 firstAnchor + k·stride（失配即红：两臂的帧号表必须同源）且 dwell ≥"
+                " --dwell；G4 两臂日志 [error]=0 且 VVL=0；G5 画面非退化（含整幅削顶/压黑比超阈）；"
+                "G6 历史在场性；G7 两臂同源）。",
+                "**「dolly 本身会让亮度真的变」怎么拆开**：沿视线推进时可见面积 ∝ 1/depth²，"
+                "透视与去遮挡都在变，所以相邻帧的 meanLuma 差里混着「本该变的」与「时域链没跟上"
+                "的」两笔账——只看相邻帧差会把前者读成闪烁。本命令**两种口径都出**：(a) 每档再沉降"
+                " --ref-warm 帧采一张静态参考，Δ(a) = 动态 − 同档参考（有绝对参考，但分不开「滞后」"
+                "与「新露出的内容」）；(b) 往返 dolly，同一档位的进场−出场（位姿逐位相同 ⟹ 几何"
+                "同构 ⟹ 差只剩时域账，但它只是相对量，系统性偏亮/偏暗看不见）。两者各自漏掉的失效"
+                "不重叠，所以默认都跑。滞后比 lag/signal = Δ(a) 的归一化版：分母是一档的静态台阶，"
+                "于是它读「这一行离它的收敛态有几档远」，跨 --step 可比。",
+                "**cameraJumps 坑**：引擎的跳切判据（`rgl/taa_jitter.cppm`）在单帧位移 >"
+                " 0.25·sceneRadius 时把历史作废；两处消费它——TAA 历史，以及**真 NRD 尾**的"
+                " nrdHistoryValid（`rgl/ecs_impl.cppm` 用同一个纯函数以 enabled=true 再调一次，"
+                "注释写明「NRD 尾在 aa=off 下也跑」）。阈值里的 sceneRadius 是 CPU 侧 SceneBounds"
+                ".radius，imgqa 不链 rgl **拿不到**（temporal_step 记过同一课），所以 G6 原设计"
+                "是同一次运行内两点标定：静态参考的 spN（历史活着且已收敛）↔ --probe 大跳后首帧的"
+                " spN（历史死了）。🔴 **实测（2026-11-11，doorframe）这个标定不成立**：`--probe -1`"
+                " 与 `-40` 都判不了——大跳首帧的 spN 与同位姿沉降只差 <0.07，spN 被「探针换了"
+                "位姿」的内容差异主导，不随历史被切而抬。所以 G6 **只打印三态+三个数、不红**，"
+                "不能当「历史在场」的证明，加大 --probe 也不是有效处置。⚠ 口径边界：默认采的交付"
+                "面后缓冲，其 GI 成分的时域是 rtgi_temporal 的 EMA（判据是世界距离遮挡，**不经**"
+                " cameraJumps），而交付配置 aa=off ⟹ 本命令**不覆盖**「TAA 被跳切」那一格；"
+                "真 NRD 尾那一格确实消费 cameraJumps，但 G6 的探针量不到它（见上）。本命令的"
+                "硬证据是 G1（只平移）与 G3（锚点逐行兑现）。",
+                "**为什么两臂不承诺逐位相同**（A/A 的口径）：`rtgi_trace` 的样本序号 = frameIndex ×"
+                " kRaysPerPixel + r（那份文件头的确定性契约）。锚点表本身是帧号的纯函数，G3 又"
+                "要求两臂逐行兑现同一张表，所以**测量帧的样本序列相同**（实测 17/17 行同帧号）；"
+                "剩下的差来自 `POST /camera` 的写入落在两臂差 1–2 帧（同一位姿的历史多/少一帧"
+                "EMA），静态参考腿沉降 `--ref-warm` 帧后收敛。RPC 落帧时刻不是帧号纯函数，所以"
+                "「逐位相同」仍不承诺；G7 只判「两臂是不是同一个实验」（尺子 = 本批动态相邻差"
+                "中位数 ×2，不借外部画质线），并逐行打印两臂帧号。要逐位可复现的运动态采集请用"
+                " `imgqa rtgi-motion`（零 RPC 写相机，代价 = 只有旋转、无视差）。",
+                "复现：`just imgqa rtgi-dolly`（默认 doorframe、A/A 自检、普通实时 GI 臂）；"
+                "`just imgqa rtgi-dolly --nrd`（真 NRD 尾）；`just imgqa rtgi-dolly --step 0.006`"
+                "（把每跳位移抬到 3 倍，看 G6 是否翻成「被切」；--stride 保持默认，G3 才不红）；"
+                "`just imgqa rtgi-dolly --attachment rtgi_diffuse_full`（只看 GI 链尾，不掺材质与"
+                " tonemap）；`just imgqa rtgi-dolly --no-roundtrip --ref-warm 0`（只留相邻帧差的"
+                "省钱跑）。守卫全绿 = 读数可用；红 = 先修仪器再谈数。",
+
+    };
+}
+
+std::vector<SubcommandSpec> rtgiDollySpecs()
+{
+    return {
+        /* rtgi-dolly */
+        SubcommandSpec{
+            "rtgi-dolly",
+            "**RPC 推拉机位的运动态 RTGI 量具**：沿相机前向逐档平移（position/target 同步、朝向"
+            "不变），每档一次 `POST /camera` + 一次绝对帧锚采集，出逐行 meanLuma / 相邻行"
+            "|Δluma| / 静态参考差 Δ(a) / 往返差 Δ(b)（🔴 只出数、无 GT、无画质阈值）",
+            rtgiDollyFlags(),
+            rtgiDollyHelp(),
+            false,
+            "",
+        },
+    };
+}
+
 }  // namespace RGL::imgqa

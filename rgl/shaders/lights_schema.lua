@@ -17,6 +17,11 @@ return {
     -- scene_data 公式两侧对账抓，测试侧第三处独立重算）。
     constants = {
         { name = "kMaxLights", value = 8 },
+        -- ReSTIR DI 的**独立**灯数组容量（Stage 2，`docs/restir_di_plan.md`）。16 覆盖 bistro
+        -- 的 12 盏；与前向 kMaxLights=8 **刻意分开**：DI buffer 是独立 storage buffer，扩前向
+        -- 数组会改 scene data 布局与出厂锚。生成 C++ 常量 `kDiLightMaxLights`（FrameDrawList
+        -- 与 `Resources` 共用同一真相源）。
+        { name = "kDiLightMaxLights", value = 16 },
         { name = "kGpuLightStride", value = 64 },
         { name = "kSceneDataLightArrayBase", value = 262656 },
     },

@@ -193,6 +193,11 @@ rgl_reflect_slang(shaders/rt_gt_sky.slang shaders/rt_gt_sky_schema.lua rt_gt_sky
 # 元素类型在反射契约集合内，而 `StructuredBuffer<float4>` 没有 C++ 侧 sizeof 可对账 ⟹ 必须进
 # schema（三条先例逐字见 rtgi_probe_grid.slang 那段【三条"标量记录也要进 schema"的契约】）。
 rgl_reflect_slang(shaders/ddgi_probe_data.slang shaders/ddgi_probe_data_schema.lua ddgi_probe_data_types_generated)
+# ReSTIR GI spatial 的邻居偏移表元素契约（RestirNeighborOffset，8B = 2×float）。同上一条的形态：
+# R4 闸门要求 StructuredBuffer 的元素类型在反射契约集合内，而 `StructuredBuffer<float2>` 没有
+# C++ 侧 sizeof 可对账 ⟹ 必须进 schema。这张表是 spatial 那一段**唯一**的跨侧布局事实
+# （CPU 生成 8192 项 → GPU 逐元素读），生成物自带 sizeof/offsetof assert，两侧不再各抄 8 这个数。
+rgl_reflect_slang(shaders/restir_gi_offsets.slang shaders/restir_gi_offsets_schema.lua restir_gi_offsets_types_generated)
 
 # compute binding 表（B2，docs/compute_调研.md §7.10/§7.11）——**一条管线两份产物**：
 # compute_access.json（binding × 方向）+ compute_bindings_generated.cppm（binding 名 → 号）。
@@ -219,6 +224,30 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
     shaders/rtgi_history_fix.comp.slang
+    # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
+    # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
+    # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），
+    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚）。三条将来都要进渲染图
+    # ⟹ 与同组其余 pass 一样，access 表与 push 布局两份产物都少不了（节点体烘 mapping 查名字、
+    # 填 push 查偏移）。
+    shaders/rtgi_nrd_pack.comp.slang
+    shaders/rtgi_nrd_temporal.comp.slang
+    shaders/rtgi_nrd_unpack.comp.slang
+    shaders/rtgi_nrd_adapter.comp.slang
+    shaders/rtgi_nrd_external_unpack.comp.slang
+    # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。
+    # 两条都在渲染图里 ⟹ 都要 push 布局 assert（"CPU 常量真的进了 GPU"的唯一编译期守卫）
+    # 与 access 表（binding 名→号 + 读写方向，节点体烘 mapping 查的就是它）。
+    # ReSTIR DI Stage 3a：initial sampling 直出（门 `rtgi.di`）。它进渲染图 ⟹ 需要 push
+    # 布局（RtgiDiInitialPush）与 access 表（binding 名→号），节点体烘 mapping 查名字。
+    shaders/rtgi_di_initial.comp.slang
+    shaders/rtgi_di_temporal.comp.slang
+    shaders/rtgi_di_spatial.comp.slang
+    shaders/rtgi_di_final.comp.slang
+    shaders/restir_init.comp.slang
+    shaders/restir_resolve.comp.slang
+    shaders/restir_temporal.comp.slang
+    shaders/restir_spatial.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # GT 参考路径追踪刀 6-A：RT pipeline 的 raygen 入口 binding 表（`STAGE=raygeneration`）。
@@ -279,6 +308,30 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_skynee.comp.slang
     shaders/rtgi_upsample.comp.slang
     shaders/rtgi_history_fix.comp.slang
+    # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` +
+    # 全分辨率 G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），
+    # temporal 做最小 RELAX-like 时域累积（吃 pack 四张 + 一份历史，写累积 L + 本帧 viewZ），
+    # unpack 把 `rtgi_diffuse` 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚）。三条将来都要进渲染图
+    # ⟹ 与同组其余 pass 一样，access 表与 push 布局两份产物都少不了（节点体烘 mapping 查名字、
+    # 填 push 查偏移）。
+    shaders/rtgi_nrd_pack.comp.slang
+    shaders/rtgi_nrd_temporal.comp.slang
+    shaders/rtgi_nrd_unpack.comp.slang
+    shaders/rtgi_nrd_adapter.comp.slang
+    shaders/rtgi_nrd_external_unpack.comp.slang
+    # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。
+    # 两条都在渲染图里 ⟹ 都要 push 布局 assert（"CPU 常量真的进了 GPU"的唯一编译期守卫）
+    # 与 access 表（binding 名→号 + 读写方向，节点体烘 mapping 查的就是它）。
+    # ReSTIR DI Stage 3a：initial sampling 直出（门 `rtgi.di`）。它进渲染图 ⟹ 需要 push
+    # 布局（RtgiDiInitialPush）与 access 表（binding 名→号），节点体烘 mapping 查名字。
+    shaders/rtgi_di_initial.comp.slang
+    shaders/rtgi_di_temporal.comp.slang
+    shaders/rtgi_di_spatial.comp.slang
+    shaders/rtgi_di_final.comp.slang
+    shaders/restir_init.comp.slang
+    shaders/restir_resolve.comp.slang
+    shaders/restir_temporal.comp.slang
+    shaders/restir_spatial.comp.slang
     shaders/stream_fanout.comp.slang)
 
 # features 管线（config JSON → 模板渲染，无 slangc 步骤）

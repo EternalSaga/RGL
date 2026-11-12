@@ -14,6 +14,11 @@ description: 新建或拆分 C++20 模块 (.cppm)——rlstd/GMF include 细则�
 刻意不抄规则清单**（曾抄过一份，工具侧后来加了独立阈值集 + 基线棘轮，抄本整节失效）。
 工具侧（`tools/imgqa/`）走独立阈值集 + 基线棘轮（`tool_baseline.json`，只准降不准升）。
 
+**文件放在哪 = 层目录**（2026-11-12 分层搬迁后）：`rgl/{base,gfx,scene,frame,app}/<模块>.cppm`，
+`rgl/` 根下不再有 `.cppm`（入口分区也住 `app/`；`generated/` 例外，那里按产物摆）。
+目录与清单是**两份独立事实**，configure 期闸门逐条对账并 `FATAL_ERROR` 点名"应住哪个目录"——
+放错不会静默，所以别拿 `file(GLOB)` 找文件当"已登记"。判据仍只有一条：需不需要 VkDevice。
+
 只有两条机器**不知道**：
 
 1. **入口 = main 模块三件套**：`main.cppm`（接口）+ `main_impl` / `main_scene`（分区实现）。
@@ -29,7 +34,7 @@ description: 新建或拆分 C++20 模块 (.cppm)——rlstd/GMF include 细则�
   `__gnu_cxx::operator==/<=>`（libstdc++ 容器迭代器比较在 `__gnu_cxx`）。
   **BMI 只序列化被声明引用的类本体、不带自由运算符** ⟹ 缺名时症状是
   `invalid operands to binary expression`，而不是"找不到符号"。补进 `rlstd.cppm` 而不是往 GMF 加头。
-- GMF 只留第三方库头（SDL/glm/fmt/sol2…）+ 三例外 `<ranges>`（`std::views::` 是 libstdc++
+- GMF 只留第三方库头（SDL/glm/fmt…）+ 三例外 `<ranges>`（`std::views::` 是 libstdc++
   namespace alias，无法 re-export）`<filesystem>` `<chrono>`。
 - **GMF 要收敛**：GMF 头解析 + BMI 序列化（WriteAST）是模块编译耗时大头（`-ftime-trace` 实测
   codegen 仅 8~11%）——未用的第三方 include 一律删。

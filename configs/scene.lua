@@ -176,8 +176,11 @@ return {
     -- 时域判据的参考图才能与候选图逐帧对齐；dt 累积随帧时长漂 = 不可复现，
     -- tools/imgqa/temporal.cpp 头注释）。spin_axis 覆写旋转轴（默认 (0.5,1,0) = 今天；
     -- 诊断激励用绕 up 轴 yaw = {0,1,0}）。消费方 = imgqa temporal-motion。
-    -- spin_frame_angle = 0.0,
-    -- spin_axis = { 0.5, 1.0, 0.0 },
+    -- 🔴 2026-11-11：显式写出 0.0（默认关）。`just smoke --set scene:spin_frame_angle=...`
+    --    要求键在文件里**恰好出现一次**；原先整行注释掉时无法用 --set 做帧确定性的
+    --    motion-vector A/B（dt 累积的 `spin=true` 跨进程不可复现）。
+    spin_frame_angle = 0.0,
+    spin_axis = { 0.5, 1.0, 0.0 },
     cube = false,  -- 是否渲染硬编码 cube（Phase 1 遗留，原点 ±0.5，与模型互穿时建议关掉）
     exposure = 1.0,  -- tonemap 曝光（ACES 前线性倍率，缺省 1.0 = 直通）。2026-09-29：1.2→1.0。
                      -- env 从 0.2 抬到 1.0 后画面整体亮度本就上来，曝光回到中性 1.0，

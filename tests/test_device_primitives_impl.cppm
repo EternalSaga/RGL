@@ -59,7 +59,12 @@ uint32_t bytesPerPixel(vk::Format f) {
         case vk::Format::eR8G8B8A8Unorm:
         case vk::Format::eR8G8B8A8Srgb:
         case vk::Format::eB8G8R8A8Unorm:
-        case vk::Format::eB8G8R8A8Srgb: return 4;
+        case vk::Format::eB8G8R8A8Srgb:
+        case vk::Format::eA2B10G10R10UnormPack32:  // NRD normal+roughness（R10G10B10A2）
+        case vk::Format::eB10G11R11UfloatPack32:   // NRD/REBLUR 的存储格式族（回读探针用）
+            return 4;
+        case vk::Format::eR16Sfloat: return 2;          // NRD IN_VIEWZ
+        case vk::Format::eR16G16B16A16Sfloat: return 8; // NRD radiance / motion / output
         default:
             throw std::runtime_error(
                 "test_device_primitives: 未经测量的格式，bpp 拒绝猜测（见 bytesPerPixel）");

@@ -3,10 +3,10 @@
 // ## 缝在哪
 //
 // 缝 = **只读注册表的命令**这一族。`check` 读 `registeredJudgments()`（判据契约表，本体在
-// judgments_table*.cpp），`refuse` 读 `antiPatterns()`（反模式登记，本体在 judge.cpp）——两条
-// 命令都不碰引擎、不碰像素，输出**逐字节**由注册表决定（`verify.sh noengine` 那条逐字节对账
-// 正是打在这两条上）。它们与"仪器"（要引擎采集的判据）不是同一条改动缝：加一条判据只动
-// judgments_table*.cpp，加一种打印分组只动这里。
+// tools/imgqa/data/judgments.lua，装载器 = judgments_table.cpp），`refuse` 读
+// `antiPatterns()`（反模式登记，本体在 judge.cpp）——两条命令都不碰引擎、不碰像素，输出
+// **逐字节**由注册表决定（`verify.sh noengine` 那条逐字节对账正是打在这两条上）。它们与
+// "仪器"（要引擎采集的判据）不是同一条改动缝：加一条判据只动数据档，加一种打印分组只动这里。
 //
 // 搬动的纪律：两个命令的函数体与文案从 main.cpp **整块照搬**，一个字节未改。
 // `printAntiFields` 是 refuse 专属的 static helper（列表与单条共用同一份打印，免得格式漂移），
@@ -38,8 +38,8 @@ int cmdCheck()
         for (const auto& j : all) {
             if (j.family != family)
                 continue;
-            std::printf("  %s\n", j.name);
-            std::printf("             容差理由：%s\n", j.whyTol);
+            std::printf("  %s\n", j.name.c_str());
+            std::printf("             容差理由：%s\n", j.whyTol.c_str());
             for (const auto& g : j.guards)
                 std::printf("             钉住：%s\n", g.c_str());
         }

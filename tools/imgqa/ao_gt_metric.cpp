@@ -14,7 +14,7 @@
 // ## 本层最容易写错的量（selftest 有一条闭式）
 // **先逐探针算标量 AO，再插值**；先插值 SH 系数再相除会把非线性比值做成错的。
 //
-// 阈值理由与 guard 出处 → `judgments_table_ao_gt.cpp`；仪器层 → `ao_gt.cpp` 头注。
+// 阈值理由与 guard 出处 → `tools/imgqa/data/judgments.lua`；仪器层 → `ao_gt.cpp` 头注。
 #include "ao_gt.h"
 
 #include "rtgi_grid.h"

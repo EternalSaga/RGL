@@ -62,7 +62,7 @@
 // G6 **阴影在场性出声**（`fillCellReadouts` 打印 + J-R3 裁决）：恰 0 才叫没有。🔴 绝不允许
 //    把「没有阴影」静默读成「误差为 0」或「误差量不到」。
 //
-// 判决线（J-R1/R2/R3）与界的推导 → `shadow_edge_rebase_judge.cpp` + `judgments_table_edge.cpp`。
+// 判决线（J-R1/R2/R3）与界的推导 → `shadow_edge_rebase_judge.cpp` + `tools/imgqa/data/judgments.lua`。
 //
 // ── 为什么没有 flag ──────────────────────────────────────────────────────────────────
 // 工作点 / 开关态 / 机位 / 尺寸 / 帧号 / 阈值都是量具的组成部分：能调 = 能调绿（同 ruler）。

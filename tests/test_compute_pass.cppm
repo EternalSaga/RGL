@@ -521,10 +521,11 @@ TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒�
 // 组 5：compute state 词表与 StateKit 词表**分表**（红线：不并表）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("kComputePassStates 独立于 kAllPassStates：七条 rtgi state 在 compute 档、不在 StateKit 档") {
-	// 正向：compute 档认七条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
+TEST_CASE("kComputePassStates 独立于 kAllPassStates：九条 rtgi state 在 compute 档、不在 StateKit 档") {
+	// 正向：compute 档认九条 rtgi state（rtgi_temporal = 时域累积那一刀加的第二枚；
 	// rtgi_atrous0/1/2 = 去噪第一刀的三轮 à-trous（一份 SPV 三条 pass，三条各自登记的理由
-	// 写在词表注释）；rtgi_upsample = 全分辨率联合双边上采样那一刀；表从 1→2→5→6 枚**不改变**
+	// 写在词表注释）；rtgi_upsample = 全分辨率联合双边上采样那一刀；rtgi_nrd_pack/temporal/unpack =
+	// NRD 形状去噪尾那三条 pass（门 `rtgi.nrd_shape`）；表从 1→2→5→6→…→18 枚**不改变**
 	// 分表判据，只证明这张表真的会长）。
 	CHECK(isComputePassState("rtgi_trace"));
 	CHECK(isComputePassState("rtgi_temporal"));
@@ -533,10 +534,23 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：七条 rtgi state 在 c
 	CHECK(isComputePassState("rtgi_atrous2"));
 	CHECK(isComputePassState("rtgi_upsample"));
 	CHECK(isComputePassState("rtgi_history_fix"));
+	// NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass：三条**各自**登记，判据与 à-trous
+	// 那三条同一条（「图里有 pass 而表里无条目」这条核对按名查，两条共用一个名就绕过它）。
+	// `rtgi_nrd_temporal` 是第二刀新增的那条时域累积（本尾**唯一**有跨帧状态的一环）。
+	CHECK(isComputePassState("rtgi_nrd_pack"));
+	CHECK(isComputePassState("rtgi_nrd_temporal"));
+	CHECK(isComputePassState("rtgi_nrd_unpack"));
 	// 反向半边：图形档的名字不是 compute 档的（并表 = 让 draw pass 拿 compute state 蒙混）。
 	CHECK_FALSE(isComputePassState("light"));
 	CHECK_FALSE(isComputePassState("opaque"));
 	CHECK_FALSE(isComputePassState(""));
+	// 反向半边（防"拼接式登记"，与下面 `rtgi_atrous` 那条同一条）：`rtgi_nrd`（不带后缀）与
+	// `rtgi_nrd_pack_unpack` 都**不是** state——把两条合成一个名就绕过了按名核对。
+	CHECK_FALSE(isComputePassState("rtgi_nrd"));
+	CHECK_FALSE(isComputePassState("rtgi_nrd_pack_unpack"));
+	// 🔴 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，**不进**本表（逐字同 `rtgi_commit` /
+	// `restir_commit*` / `ddgi_commit_*`：blit 不查 compute 词表）。它回来时这里必须红一条。
+	CHECK_FALSE(isComputePassState("rtgi_nrd_commit"));
 	// 🔴 分表判据（变异 M11 的靶子）：两条 rtgi state **都不在** StateKit 绑定的 kAllPassStates 里
 	// ——并进那张表会绑架 StateKit::stateNamesCoverAll 的 static_assert，逼着给 compute 造
 	// 一堆无用的图形动态状态（pass_vocabulary 注释块的原话）。
@@ -547,7 +561,7 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：七条 rtgi state 在 c
 	CHECK_FALSE(isMeshPassState("rtgi_temporal"));
 	CHECK_FALSE(isFullscreenPassState("rtgi_temporal"));
 	for (const std::string s : {"rtgi_atrous0", "rtgi_atrous1", "rtgi_atrous2", "rtgi_upsample",
-		 "rtgi_history_fix"}) {
+		 "rtgi_history_fix", "rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack"}) {
 		CHECK_FALSE_MESSAGE(isKnownStateName(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isMeshPassState(s), s.c_str());
 		CHECK_FALSE_MESSAGE(isFullscreenPassState(s), s.c_str());

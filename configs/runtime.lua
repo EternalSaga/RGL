@@ -388,11 +388,128 @@ return {
         --   `gi_source = "ddgi"` **互斥**（两条 GI 来源不能同时消费）。两条判点都在图侧
         --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 装饰器既不插 pass 也不落附件，trace 仍绑原天空表 ⟹ 出厂四枚锚逐位不变。
+        -- ⚠ 第 6 刀：本门**不再是**天空亮格划分的唯一开关 —— `rtgi.restir = true` 也点亮它
+        --   （ReSTIR 分支自己补 A 格）。本门此后只决定对照臂那条 `rtgi_skynee` pass 在不在图里。
+        --   `restir = true` 时写本门为 true 不改变任何事（那条 pass 在实验臂里没有上下游）。
         -- ⚠ 门开但天空**没有集中亮源**（均匀阴天，集中度 < 0.10）时判据自己会退场：trace 绑回原表、
         --   本 pass 的 push sunEnabled=0 退化成逐字节拷贝（能量与门关逐位同）。图在烘焙之前就编完了，
         --   编译期拿不到这个结论，所以「pass 在场但什么都不加」是必然形态；烘焙汇总行会打实际判据。
         -- 全文 → runtime_config.cppm `rtgiSkyNee` 声明处。
         sky_nee = false,
+        -- RTGI **ReSTIR GI 第 1 段**门（默认 false = 门关）：开 = 用 `restir_init` → `restir_resolve`
+        -- **替换**掉实时链的生产段（trace / skynee / temporal / history_fix 那三条），去噪尾
+        -- （à-trous ×3 + upsample）与消费者一个字不改 —— 两条臂都写既有的 rtgi_fixed / rtgi_fixed2。
+        -- 第 1 段**只**做「K=4 余弦候选建初始 reservoir + final shading」：无时间复用、无空间复用、
+        -- 无 final visibility、无 MIS。目的 = 钉住 reservoir 的数学/单位/能量，**不是**消波纹
+        -- （没有时域复用，噪声只会更高，那是预期）。
+        -- 🔴 蕴含 `realtime`；与 `gi_source = "ddgi"` **互斥**。两条判点都在图侧
+        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        -- ⚠ 本臂**自带**天空亮格 NEE（第 6 刀）：开本门就点亮天空亮格划分（init 绑 B-only 表 +
+        --   `restir_resolve` 那根确定性阴影射线），**不需要**也**不受** `rtgi.sky_nee` 控制。
+        --   原来这里写的"与 `sky_nee` 互斥"是第 1 段的限制，那条 pass 在本臂确实没有输入输出，
+        --   但那件事第 5 刀已换到 resolve 内部落地。为什么不给本臂留一个关闭旋钮：那一格留在
+        --   随机候选里的后果是**全帧能量偏低 5.10%**（朝它的那 32.2% 像素平均少 21.6 LSB），
+        --   属正确性项而非去噪档。`sky_nee` 此后只管 `restir = false` 那条 legacy pass。
+        -- 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂四枚锚逐位不变。
+        -- 全文 → runtime_config.cppm `rtgiRestir` 声明处；单位契约与闭式解推导 → shaders/restir_gi.slang。
+        restir = false,
+        -- ReSTIR **初始候选数 K**（默认 4，合法域 1..8；只在 `restir = true` 时有意义）。
+        -- 为什么做成配置：第 2 段（temporal）的公平对照是「K=8 无复用 vs K=4 有复用」，
+        -- 钉死在 shader 里的基线跑不了第二次，就不成其为对照。
+        -- (★) 对任意 K 成立 ⟹ 调 K **不**改变无偏性，只改变方差与耗时，故无正确性风险。
+        -- 🔴 合法域判点在**唯一消费点** `RtgiRestirInit`（非法 = 拒启动并点名），不在配置层：
+        --   配置层拦不住 RPC/直调那条路，只校验一层 = 给人"已经防住"的错觉。
+        --   上界 8 = 与 `rtgi_trace` 的 `kRaysPerPixel` 同值（超过它就不是"与对照臂同量级的采样"）。
+        -- ⚠ K 是运行期值 ⟹ 候选循环不被 slang 展开，K=4 的毫秒数与它还是编译期常量时不可直接比。
+        -- 全文 → runtime_config.cppm `rtgiRestirCandidates` 声明处。
+        restir_candidates = 4,
+        -- ReSTIR **第 3 段：同帧空间重采样**门（默认 **false** = 门关）。
+        -- 开 = 在 `restir_temporal` 与 `restir_resolve` 之间插一条 `restir_spatial`（同帧邻居
+        -- 重采样，图案见下面两枚参数），并把 resolve 的四张输入改指 spatial 的输出；门关 = 那条
+        -- pass 与它的四张附件**都不在图里**，resolve 读 temporal 的四张。
+        -- 🔴 **为什么它不跟着 `restir` 一起开**（本键存在的全部理由）：用户实测开 `restir = true`
+        --   看到满屏**黄色大斑块**，而斑块是这一刀的不是 temporal 的 —— 门的粒度必须与"能被
+        --   单独否证的那一刀"对齐。第 3 段的读数已把它否证（交付面 p99 47.3 LSB vs 不加 spatial
+        --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/rgl/restir_gi/stage3/stage3.md`。
+        -- 🔴 蕴含 `restir`（本门只合并 temporal 的输出，restir 关时它没有输入也没有读者），
+        --   判点在图侧 `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名。
+        -- 全文 → runtime_config.cppm `rtgiRestirSpatial` 声明处。
+        restir_spatial = false,
+        -- spatial 的**邻居样本数**（默认 **2** = 规格 §5.2 的默认档；合法域 **1..8**；只在
+        -- `restir_spatial = true` 时有意义）。
+        -- 出处：规格 §5.2 的 spatial 组的 `numSamples = 2`
+        --   （与下面那枚半径同一组、同一次对齐）。
+        -- 🔴 合法域判点在唯一消费点 `RtgiRestirSpatial`（非法 = 拒启动并点名），配置层不校验。
+        --   上界 8 的来历 = shader 里那个"两轮必须对同一批邻居求值"的位掩码只有 8 位，
+        --   **不是**"8 是个合理的样本数"。
+        -- 历史：本仓此前跑的是 **8**（固定 3×3 / 半径 1），不是标准。
+        -- ⚠ 旧口径**不能**靠把本键写 8、下面那键写 1 配回来：新表是归一化圆盘坐标
+        --   （最大半径 0.9827705），乘 1 再向零截断 ⟹ 8192 项全部截成 (0,0) ⟹ 八个"邻居"
+        --   全是本像素自己（同一条 reservoir 被 Combine 八次，M 双计、有偏）。旧那张表是
+        --   整数 3×3 直接乘半径，半径 1 在它身上有意义、在这张表上没有。要跑旧口径只能
+        --   把整数表接回来（另一刀）。实测 8/1 的 64 帧读数与 spatial=false 同档。
+        restir_spatial_samples = 2,
+        -- spatial 的**邻居半径**，单位 = **半分辨率像素**（默认 **32.0** = 规格 §5.2 的默认档；
+        -- 合法域 **> 0**）。同上一条的出处与判点纪律。
+        -- ⚠ **32 实际是最远约 31 像素**，不是 16：偏移表把 `[-0.5, 0.5]` 的圆盘坐标乘
+        --   `R = 250` 存进字节、再按 RG8_SNORM 的 `/127` 读回来（标准那两个常数不配对，
+        --   圆盘被放大约 2 倍），实际最大偏移 ≤ `radius × 125/127`（闭式上界；本表实测最大
+        --   半径 0.9827705，所以 32 实际是 **31** 个半分辨率像素）。本仓**连这个不配对一起**
+        --   复现，不"顺手修正"——修了半径就换档，而半径是读数表那一行的含义本身。
+        --   等价性论证与"为什么存 float2 而标准存 RG8_SNORM" → `rtgi_restir_offsets.cppm`。
+        restir_spatial_radius = 32.0,
+        -- ReSTIR **时域窗长**（默认 **8** = 规格 §5.2 的 `maxHistoryLength`；合法域 **0..20**；只在
+        -- `restir = true` 时有意义）。`0` = 历史权重归零（`restir_temporal` 透传 = **k4n**）；
+        -- `8` = 标准 temporal 臂（新样本权重 K/(K+M) = 4/12 ≈ 33%）；`20` = 旧默认/长窗档。
+        -- 🔴 2026-11-09 对齐标准，默认从 20 改 8：先接标准再调参（偏差表 →
+        --   docs/restir_standard_adoption.md）。旧机位（交付面，帧 128..143）读数：
+        --   · M=0（k4n）  p99 5.17 / 32×32 块 1.03 / 相邻帧 0.6404  = 同机位 EMA 的 **28 倍**
+        --   · M=20 + 天空 NEE  p99 1.95 / 块 0.524 / 相邻帧 0.1570  = EMA 的 **7 倍**
+        --   · M=8 介于两者之间：比 20 噪、比 0 稳。
+        -- 🔴 M=0 仍是运动那一头的对照臂（推拉瞬态 2.947 < EMA 4.163）⟹ 跑运动实验显式写 0。
+        -- ⚠ 默认 8 **不等于** D 可用：它静态仍比 EMA 抖、运动比 EMA 差；先接完标准再谈可用性。
+        -- 🔴 单一来源：shader 里 `kMaxHistoryLength` 常量已删除，算式吃 push 的 `historyWindow`；
+        --   合法域判点在唯一消费点 `RtgiRestirTemporal`（非法 = 拒启动并点名），配置层不校验。
+        -- 全文 → runtime_config.cppm `rtgiRestirHistory` 声明处。
+        restir_history = 8,
+        -- ReSTIR **沸腾过滤**门（默认 **true** = 开）。标准件：一条极不可能被采到的亮样本会经
+        -- 时域/空间复用传播成**闪点**，判据 = 它的 reservoir 权重超过组内平均的某个倍数就清空。
+        -- 🔴 默认值不是本仓定的：规格 §5.2 的默认档就是 **启用 + strength 0.2**（阈值 41 倍），
+        --   位置 = temporal resampling 之后、spatial 读之前。
+        -- 为什么默认开而**出厂四枚逐位锚不动**：本键住在 `rtgi.restir` 之内，而 `restir` 默认关
+        --   （那条 pass 根本不在图里）；restir 臂内部则对齐标准（同 `restir_history = 8` 的裁决）。
+        -- ⚠ 关它请写本键 = false，**不要**把 strength 写 0：0 被 clamp 到 1e-6 ⟹ 阈值 1e7 倍
+        --   = 事实上不生效，但组内归约与两条 barrier 照跑，而启动日志上"开还是关"就说不清了。
+        -- 判据与"为什么是**非零**权重平均"→ shaders/restir_gi.slang 的「沸腾过滤」段。
+        -- 全文 → runtime_config.cppm `rtgiBoilingFilter` 声明处。
+        boiling_filter = true,
+        -- 沸腾过滤**强度**（默认 **0.2** = 规格 §5.2 的默认档）。阈值 = `10/clamp(s,1e-6,1) − 9` 倍组内
+        -- 非零权重平均：`0.2` ⟹ **41 倍**（标准）、`1.0` ⟹ 1 倍（高于平均就清 = 最严）。
+        -- 合法域 (0,1]，越界由判据里的 clamp 兜住（配置层不校验，同 `restir_history`）。
+        -- 全文 → runtime_config.cppm `rtgiBoilingFilterStrength` 声明处。
+        boiling_filter_strength = 0.2,
+        -- RTGI **NRD 形状去噪尾**门（默认 **false** = 门关）。
+        -- 🔴 本门**不链 NRD**、仓内也没有 NRD SDK：它承载的是把去噪尾改成 NRD 形状的**输入/输出
+        --   契约**——`rtgi_nrd_pack` 在 à-trous 前把 rtgi_fixed 抄成 rtgi_nrd_radiance（`.w` 是
+        --   **假 hitDist** 0.5，只为通道占位），`rtgi_nrd_unpack` 在它之后把 rtgi_diffuse 逐字节
+        --   抄成 rtgi_nrd_diffuse。语义/通道的单一来源 = shaders/rtgi_nrd_shape.slang（那份文件头
+        --   逐条写着我们和 NRD v4.18 真实 ABI 还差哪些，别把这里的 float4 当它的 ABI）。
+        -- 为什么先做两条**恒等** pass：要验的第一件事是"换图不换数值"，判据 = 把 à-trous/upsample
+        --   的输入切到新图之后**不接滤波时逐位不变**。真滤波器是后面几刀，届时它有自己的画质判据。
+        -- 🔴 蕴含 `rtgi.restir`（两条 pass 夹的是 ReSTIR 臂的去噪尾），判点在图侧
+        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
+        -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
+        nrd_shape = false,
+        -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
+        -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。
+        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape（不满足 = 拒启动并点名）。
+        nrd_external = false,
+        -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
+        -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
+        -- 🔴 本键**没有 shader 消费者**（DI initial sampling 是 Stage 3）；它不蕴含 restir / nrd。
+        -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
+        di = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
         -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，
         -- 于是 `spin` / 任何写进 `Transform` 的动画都能被**射线**看到，而不只是被光栅看到。

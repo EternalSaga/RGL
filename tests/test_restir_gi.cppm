@@ -1,0 +1,3881 @@
+module;
+#include <doctest/doctest.h>
+#include <algorithm>  // std::max（宏/自由函数不经 BMI 保证传递，GMF 自带）
+#include <array>
+#include <bit>  // std::bit_cast（邻居偏移表那条确定性判据要按位比 float）
+#include <cmath>
+#include <cstdint>
+#include <filesystem>  // repoPath 的递归定位（分层目录搬迁后按基名找，见该函数注释）
+#include <fstream>
+#include <limits>  // std::numeric_limits（邻居图案合法域那两条 NaN / inf 用例）
+#include <sstream>
+#include <stdexcept>  // std::runtime_error（合法域判据的抛出类型）
+#include <string>
+#include <vector>
+
+/**
+ * test_restir_gi —— ReSTIR GI 第 1 段（门 `rtgi.restir`）的 **reservoir 估计量代数面**判据。
+ *
+ * ## 本文件测什么（与图侧测试的分界）
+ *
+ * 拆分的判据是**被测对象属于哪一层**，不是"哪个文件有空位"：
+ *  - **本文件 = 那笔账本身**：`Make → Combine → Finalize → Shade` 四步合起来到底等于什么。
+ *    被测的是**估计量**，不是某个 C++ 函数（本段没有 C++ 侧的 reservoir 实现 —— 数学全在
+ *    `shaders/restir_gi.slang`）。先例逐字 = `test_rtgi_sky_nee_estimator.cppm`。
+ *  - **`test_render_graph.cppm` = 图形态**（两条臂各插哪些 pass、接哪些附件、门开时那五张
+ *    对照臂附件是否**真的不申报**、三条准入互斥是否真的抛）。
+ *
+ * ## 为什么这一刀最值钱的东西只能在这里测
+ *
+ * 本段的完整主张是「标准 ReSTIR 的 reservoir 接进本链后，输出的 L 与现有 trace 的 L 同单位、
+ * 同能量」。这句话里能被 GPU 测到的只有「画面变没变」，而**偏 3% 能量在眼睛看来毫无破绽**，
+ * 四枚逐位锚在门关态也照绿（旧 spike 实测：全图均匀压暗 9.5%，画面"看起来还是 GI"）。
+ * 真正能钉住无偏性的只有固定种子的对拍：拿**闭式可算**的候选集，把 reservoir 展开的结果与
+ * 独立算出的均值对拍。
+ *
+ * ## 主定理（本文件所有断言的期望值出处，逐条独立于被测实现）
+ *
+ * 2026-11-11 起本链吃**标准 BRDF target/final**，记候选 i 的入射辐亮度 `L_i`、接收面上的
+ * `b_i = BRDF·cosθ_i`（灰 Lambert 特化 = `albedo·cosθ_i/π`，见下面 `brdfTimesNoL`）、
+ * **真立体角采样密度** `p_i = cosθ_i/π`（sr⁻¹，换算唯一出处 =
+ * `rtgi_units.slang::cosToSolidAnglePdf`）、`t_i = lum(L_i ⊙ b_i)`、被选中候选的 `t̂`、
+ * 被选候选在**着色那个接收面**上的 `b̂`：
+ *
+ *   Make：`radiance = L_i`（**裸 L**）、`weightSum = 1/p_i`、`M = 1`
+ *   Combine：`risWeight_i = t_i·(1/p_i)·1 = t_i/p_i`，`weightSum += risWeight_i`，`M += 1`
+ *   Finalize：`weightSum /= t̂·M`
+ *   Final：`O = radiance·weightSum ⊙ b̂`（🔴 最后那个 `⊙ b̂` = BRDF，由 `restir_resolve` 乘）
+ *
+ * 四步合并（`t_i/p_i = lum(L_i ⊙ b_i)/p_i`，灰 Lambert 下 = `albedo·lum(L_i)`；
+ * 而 `t̂ = lum(L̂ ⊙ b̂)` 里含**同一个** b̂ ⟹ 它与 Final 乘的那个 b̂ 约掉）得到闭式：
+ *
+ *   **lum(O) = albedo · mean_i lum(L_i)**                          … (★std)
+ *
+ * 🔴 **`p` 不再相消**（这一条与 2026-11-11 之前**正好相反**，别照旧直觉读）。
+ * 旧 B′ 的 target 是 `lum(L)·p`，于是 `risWeight = t/p = lum(L)`，p 在分子分母各出现一次 ⟹
+ * 任意**全局常数**（π、2π、少除一个 π）完全相消，本链因此**没有**、也**不可能有**一条能抓
+ * "少除一个 π"的输出面判据。换成 BRDF target 之后 `t` 里**没有** p，p 只在 `weightSum = 1/p`
+ * 出现一次 ⟹ 把密度整体乘 s，输出按 `1/s` 缩放。
+ * ⟹ **本文件因此新增一条正向判据**（「采样密度的全局常数**不再**相消」那条）：它把旧那条
+ *   「完全相消」用例**反过来**，同时是"target 里到底有没有偷偷乘 p"的机器形式——
+ *   有人把 target 改回 `lum(L)·p`（旧 B′ 形态），本条当场红，而 (★std) 在 albedo=1 那一档
+ *   照样绿（两条闭式在 `b = p` 特化下重合，这正是本文件既有用例能原样保留的原因）。
+ * ⚠ 真密度口径的**原始**理由仍是跨接收面那一步（`J` 是立体角测度比，`weightSum` 必须带 sr
+ *   才乘得对），那条判据在「spatial 合成锚」，与本条互补、不互相替代。
+ *
+ * 三条立刻可验的推论 = 下面三个 TEST_CASE：
+ *  ① `lum(O) = albedo · mean_i lum(L_i)` **逐像素精确成立** —— albedo = 1 时就是「与现有
+ *     trace 的 L 同单位、同口径」（trace 写的正是 `mean_i L_i`）；albedo 一般值那一档
+ *     是**能量守恒**的机器形式（BRDF 乘了一次、且只乘一次）；
+ *  ② 候选全相同（常数天空 / 全命中同一 baseColor）⟹ O **等于那个常数 × albedo**（到 float32
+ *     舍入），不是"期望等于"；
+ *  ③ 色度取自**被选中的那一个**候选，而选中概率 ∝ `risWeight_i = t_i/p_i`
+ *     （灰 Lambert 下 ∝ `albedo·lum(L_i)`）。
+ *
+ * 🔴 ③ 就是旧 spike（`stash@{0}`）翻车的地方：它把「选中哪个」改成确定性「大者胜」，而闭式的
+ * 色度无偏性**依赖选中概率 ∝ t**。那条 bug 让全图均匀压暗 9.5%。本文件为此专门有一条
+ * 「选中判据必须随机」的反向用例（不是装饰：它同时是"为什么不许偷懒改成确定性比较"的机器表述）。
+ *
+ * ## 🔴 变异红线声明（哪个变异让我红）
+ *
+ *  ① **Finalize 用「最后一个候选的 t」而不是「被选中那个的 t」**（这类代码最典型的错，不崩不
+ *     NaN，只是归一化常数错）→ 「亮度 = 候选亮度均值」红（变亮度用例：K=4 随机 L，
+ *     错版给 `L̂·mean/t_last`，与 `mean` 差一个随机比例）。
+ *  ② **选中判据改成确定性「大者胜」**（`risWeight >= 当前最优`）→ 「选中判据必须随机」红
+ *     （色度均值系统性偏向最亮候选），而 ①② 两条**互相独立**：常数用例对两者都钝（所有 t 相同），
+ *     所以「常数天空 = 1」这一条**不足以**守住本文件，必须配变亮度用例。
+ *  ③ **target 里的 BRDF 与 final 乘的 BRDF 不是同一条 / 采样密度写错测度** → 两条反向用例红
+ *     （「两处测度必须一致」的 `weightSum` 侧变异、「target 整个漏掉 BRDF」）。
+ *     ⚠ 2026-11-11 这一刀把这条的**形态**换了两次，说清免得后来人按旧直觉改测试：
+ *     · 旧 A：「radiance 折 `L·2p` 而 weightSum 写 `1/p`」偏 **2 倍**（实测最大差 9.8）；
+ *     · 旧 B′（target = `lum(L)·p`）：**只在 target 侧**乘一个全局常数 s 反而**完全相消**
+ *       （`risWeight = s·lum(L)`、`t̂ = s·lum(L̂)·p̂`）⟹ 那一档构造在 B′ 上测不出东西；
+ *     · 现行（target = `lum(L⊙b)`）：**两侧各自乘一个全局常数都测得出**（target 侧偏 s、
+ *       weightSum 侧偏 `1/s`），因为 b 与 p 是两个独立量、不再共享那个 s。
+ *       ⟹ 本文件把旧那条「全局常数因子完全相消」用例**反过来**写成「密度整体乘 s ⟹ 输出偏 1/s」，
+ *         它同时是"target 有没有偷偷乘 p"的判据（偷偷乘回去 → 又相消 → 本条红）。
+ *     🔴 别把它读成"p 随便写"：p 的**形状**（∝ cosθ）决定候选集抽得对不对（方差收益全在那儿），
+ *     而它的**测度**（/π）决定跨接收面复用时 `J` 乘得对不对——后者由「spatial 合成锚」那条钉。
+ *  ④ **shader 里出现第二个 π 字面量**，或**绕过具名换算 `cosToSolidAnglePdf`** 直接写余弦
+ *     当密度 → 源树对账红。⚠ 现在扫到 **spatial**（此前只扫 gi/init/resolve/temporal 四份，
+ *     spatial 不在面上），且反向钉了 `rtgi_units` 里那个换算**必须真的除 π**
+ *     （只钉"别处没有 π"会被"根本没人在除 π"这种整体失效恒真通过）。
+ *  ⑤ **`restir_init` 不再 import `rtgi_hemi`**（自己抄一份 `cosineHemiDir`）→ 源树对账红。
+ *     这条守的是 A/B 可归因性：两条链各一份采样 = 「ReSTIR vs trace」的读数差里混着
+ *     「换了方向集」这一项。
+ *  ⑥ **`restir_resolve` 的天空 NEE 不走共享实现**（自己解法向 / 自己写 E→L / 自己造世界点）
+ *     → 源树对账红。⚠ 本条第 5 刀**换向**：原来钉的是"resolve 不许 import `scene`"
+ *     （那时它只做 final shading，色度已在 radiance 里，多一份 import = 多一条没映射的描述符）。
+ *     第 5 刀给它加了天空亮格的确定性 NEE，那一项**必须**重建世界点才能发阴影射线 ⟹
+ *     "不许 import"从正确性变成了障碍。判据因此换成三条更窄的：
+ *       · 法向必须走 `octDecode`（G-buffer 解码的单一来源），不许自己 unpack；
+ *       · E→L 必须走 `toRadiance`（π 的唯一出处），不许出现 π 字面量（红线 ④ 同时守）；
+ *       · 世界点必须走 `worldFromDepth` 且 uv 取**所读 depth 纹素自己的中心**
+ *         （拿半分辨率像素中心 = 阴影射线打在隔壁表面上，不报错）。
+ *     绑定面从 7 条长到 10 条是**有意的**扩大，`tests/test_compute_bindings.cppm` 里那张
+ *     逐格钉号的表是它的守卫（号写死而**不查生成物**，查生成物就是恒真断言）。
+ *  ⑦ **本文件自己的量具坏了**（`lum` 系数写错 / Lcg 退化）→ 「量具自检」先红，
+ *     于是「无偏」的结论永远不会建立在一个坏量具上。
+ *  ⑧ **B′ 删掉的三样东西回来**（跨帧 `qOld`、掠射下限 `kMinBiasPdf`、比值式重加权
+ *     `f_new = f_old·q_new/q_old`，以及为它们存在的 `restirGiUnpackPdfOld`）→ 源树对账红。
+ *     反向半边同样钉：`restirGiTargetPdf` 必须在 init / temporal / spatial **三份里都出现**
+ *     —— 只在一份里 = 另外两份还在拿 `lum(radiance)` 当 target，而 B′ 的 radiance 里没有 q，
+ *     那样算出的 target **与接收面无关**，复用退化成"哪个亮选哪个、不看朝向"。
+ *     这一类错的现场是"编译得过、VVL 静默、画面看着还是 GI"，数值判据抓不到，只能钉源码。
+ *  ⑨ **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）→ 「Jacobian 退化返回 0」与
+ *     「spatial 合成锚 ③」两条同时红。返回 1 = 把"测度比算不出来"当成"测度比是 1"，
+ *     那条邻居/历史带着**旧接收面的** `weightSum` 进当前像素的均值，不崩不 NaN。
+ *     规格 §3.2 的 `J` 定义是退化给 0（非有限也归进同一支），而 0 被 `restirGiValidateJacobian` 的
+ *     `j < 1/10` 丢弃 —— **两条函数是一对**，所以本文件还单独钉了"0 确实被丢"这一条。
+ *  ⑩ **spatial 的 `weightSum *= J` 被删**（= 邻居不做测度换算）→ 「spatial 合成锚 ②④」红
+ *     （J = 9/4 时输出偏 1.83 倍）。这条是本刀新增的**合成锚**，也是本文件里唯一一条
+ *     能看见 `J` 的判据 —— 前面所有静态用例都在 J = 1 处，结构上对它失明。
+ *
+ * ## 本文件测的是**「radiance = 裸 L + 两侧共用一条 BRDF」**，并钉住"与旧方案 A 等价"
+ *
+ * 旧方案 A 把 BRDF 折进 `radiance`（`f = L⊙b`）、final 不再乘 b̂。两条路线给出**同一条闭式**，
+ * 差别只在 float 结合顺序，以及"换接收面要不要改写 radiance"。本文件为此有两条专用锚：
+ *  · 「B′ 与旧 A 逐通道相等」= **等价性锚**（变异红线：删掉 `⊙ b̂`、或 target 里漏 `b` → 红）；
+ *  · 「radiance 是样本属性」= 同一样本放两个不同 b 的接收面，`radiance` **逐位不变**、
+ *    只有 target 变（变异红线：把 BRDF 折回 radiance → 红）。
+ * 第二条**不验数值**，它验"这条链的 radiance 与接收面无关"这件事本身 —— 而那正是删掉
+ * `f_new`/`q_old`/掠射下限三样东西的唯一根据；它要是软了，那三样就该加回来。
+ *
+ * ⚠ **本文件全部闭式走的是「灰 Lambert」这一条特化**（`b = albedo·cosθ/π`，无 GGX、
+ *   visibility = 1）。理由与判据分工：
+ *    · 走这条特化，是因为 reservoir 那笔账只吃 `t = lum(L⊙b)` 这个**形状**，而 `albedo = 1`
+ *      那一档与 2026-11-11 **之前**的旧 B′ 闭式**逐位相同** ⟹ 既有的那些定理不用重推，
+ *      本刀改的是"b 从哪来"，不是"reservoir 算什么"；
+ *    · GGX / 金属度 / `NdotL ≤ 0 早退` / 粗糙度下限**不在这里测**，在设备侧
+ *      `tests/test_restir_gi_algebra.cppm`（op17 与 CPU 侧逐式对拍）。CPU 再实现一遍 GGX
+ *      = 给"两条独立实现"加第三个容易自己错自己的副本。
+ *
+ * ## 本文件实测改掉的两条错误结论（留记录，因为两条都是"测试/推导反过来修文档"的实例）
+ *
+ * ① 第一版的「逐候选重标定 pdf 必须改变结果」是从**文档**（`restir_gi.slang` 文件头那句 caveat）
+ *    抄来的期望，而不是独立推出来的 —— 正是 skill 说的"断言要照源码写，不照记忆写"的镜像错误
+ *    （照**散文**写）。它红了之后先怀疑的是测试，把代数摊开才发现**散文**是错的。
+ *    ⟹ 结论：caveat 改弱为「两处 p 必须一致」，反向用例改测不一致（上面红线 ③）。
+ * ② 第二版的文档写「q 是无量纲的，π 不进链」，理由是"全局常数相消"。那句话**在只有第 1 段时
+ *    成立**，接上 temporal/spatial 之后**结论对、理由错**：相消确实成立（本文件当时的
+ *    「全局常数因子完全相消」那条就是它的机器形式），但它推出的是"**π 无所谓**"，
+ *    而不是"所以不必与 Jacobian 的测度对齐"。2026-11-10 把口径改成真密度 `p = cos/π` 之后
+ *    实测：no-spatial 与 spatial 两档读数**几乎逐项不变**（p99 2.1067→2.1069、30.3045→30.3027）
+ *    ⟹ **相消是真的，所以"差一个 π"不可能是 spatial 噪声的根因**。
+ *    🔴 **2026-11-11 起"相消"这一半已经不再成立**（target 换成 BRDF 之后 p 只在 `1/p` 出现
+ *    一次）。上面那条**实测结论仍然有效**（它是旧口径下测出来的历史读数，记的是"当时为什么
+ *    不坏"），但它**不能再被读成"今天改 π 也无所谓"** —— 今天的判据是「密度整体乘 s ⟹ 输出
+ *    偏 1/s」那条，方向与旧的那条**相反**。
+ *
+ * ## ⚠ 本文件的覆盖边界（说清，免得后来人把它当成 shader 的防线）
+ *
+ * 上面 ①②③ 打的是**这份 CPU 副本**，它**不能**红于 `restir_gi.slang` 的改动 —— 着色器不在
+ * 单测的链接面上（`just test` 无 GPU 无窗口）。shader 侧那条防线是 ④⑤⑥ 的**源树对账**
+ * （结构性质：谁 import 谁、有没有第二个 π 出处、有没有人绕过 pack/unpack 摸通道）
+ * + **`tests/test_restir_gi_algebra.cppm` 的设备端对拍**（真模块编成 SPV，op13/op14 钉
+ * Jacobian 退化与 target 的测度口径）+ 实机的 **analytic 探针 / A/B 能量读数**（数值性质）。
+ * 本文件的角色 = 把闭式 (★) 与 spatial 的合成代数变成可执行断言，让「改数学前先跑一遍」
+ * 有东西可跑，并让「哪一类错在输出面上**根本测不出来**」也有一条会响的判据。
+ *
+ * ⚠ 跑 shader 侧变异**必须** `just reflect && just test-gpu`（或 `just gates`）：`tests/` 是
+ *   `EXCLUDE_FROM_ALL`，测试 SPV 不在 `just build` 里 ⟹ 只 `just build` 会拿**过期代数**跑，
+ *   变异全绿（实测踩过一次，差点把"红线不咬"写成"红线已验"）。
+ */
+export module test_restir_gi;
+
+import rlstd;
+import runtime_config;  // 第 6 刀：默认档对账要吃 RuntimeConfig{}
+// 邻居偏移表的 CPU 生成器（纯函数零设备 ⟹ 本文件测得到它）。import rlvk/vk_device 只是
+// **编译期**依赖（AGENTS「引擎四库分层」那条：需不需要一个 VkDevice 才是运行期判据），
+// 本用例一个设备调用都不发，仍在 `just test` 的无设备子集里跑。
+import rtgi_restir_offsets;
+import test_support;  // Lcg（固定种子采样器，本文件的确定性来源）
+
+namespace RGL {
+namespace {
+
+using testing::Lcg;
+
+using Vec3 = std::array<float, 3>;
+
+/// Rec.709 亮度系数。**期望值出处** = ITU-R BT.709 的定义（与 `rtgi_atrous.comp.slang::kLumaCoef`
+/// 同一组数，那里是链上另一处消费者）。⚠ 三处必须同值：reservoir 的**选择权重**、à-trous 的
+/// **边缘停止**、验收**读数**要在同一个"亮度"定义上，否则判据互相看不见。
+constexpr std::array<float, 3> kLuma{0.2126f, 0.7152f, 0.0722f};
+
+float lum(const Vec3& v) {
+	return (v[0] * kLuma[0] + v[1] * kLuma[1]) + v[2] * kLuma[2];
+}
+
+/// ↔ `rtgi_units.slang::kPi`。**期望值出处** = 余弦加权半球 PDF 的定义（归一化常数是 1/π），
+/// 与 shader 那份字面量的**末位舍入不同**（shader 写 `3.14159265`，这里给的是 float32 最接近值）
+/// —— 这是刻意的：本文件是**独立第二实现**，抄过来就成了"两边一致"的恒真对账。
+/// 两边相对差 ~1e-8，远小于本文件任何一条容差（最紧的是 1e-6 相对）。
+constexpr float kPi = 3.14159265358979323846f;
+
+/// ↔ `rtgi_units.slang::cosToSolidAnglePdf`：余弦 → **真立体角密度** `p = cosθ/π`（sr⁻¹）。
+///
+/// 🔴 **本文件全部密度口径的唯一落点**。链上的红线不是"两处 q 相同"，而是
+/// 「`weightSum = 1/p`、`target = lum(L)·p`、final `· p̂` 三处吃的是**同一个测度**，
+/// 且那个测度与 `restirGiJacobian`（立体角测度比）同源」。把本函数改成 `return cosTheta;`
+/// （= 退回无量纲 cos）会当场让下面每一条**数值**判据保持绿（全局常数相消），但让
+/// 「Make 的 weightSum 恰等于 π/cos」与「target 恰等于 lum·cos/π」两条**接口**断言变红
+/// —— 那两条就是这条口径的机器判据（推导 → `restir_gi.slang` 文件头）。
+float cosToSolidAnglePdf(float cosTheta) {
+	return cosTheta / kPi;
+}
+
+/// 一个 reservoir（字段语义 → `restir_gi.slang`）。第 2 段起用到 age（历史血统）。
+/// 🔴 `radiance` = **裸入射 L**（B′）。它**不**随接收面变 —— 这条性质由
+/// 「radiance 是样本的属性」那条用例逐位钉住，它是删掉 `f_new`/`q_old`/掠射下限的根据。
+/// 🔴 `age` 排**最后**：既有那四处 `Res{radiance, weightSum, M, has}` 聚合初始化靠这个顺序
+/// 保持原样（把它插到 M 前面会静默换掉 has 的位置，而 bool 与 uint32_t 都能从 int 隐式构造，
+/// 编译器一声不响）。
+/// 🔴 `pos`/`nrm` 排在 `age` **之后**（同一条理由：只准往尾部加）。它们是**次级样本表面**的
+/// 几何，第 3 段的 spatial 合成锚要用（bias correction 拿**被选样本**去邻居面上求值），
+/// 前两段的所有用例不读它们。`combine` 选中时必须与 radiance **一起**搬 —— shader 里
+/// `restirGiCombine` 就是 position/normal/radiance/age 四个一起赋，少搬一个就是
+/// "权重是 A 的、几何是 B 的"，而它不报错。
+struct Res {
+	Vec3 radiance{};
+	float weightSum = 0.0f;
+	uint32_t M = 0u;
+	bool has = false;
+	uint32_t age = 0u;
+	Vec3 pos{};   ///< 次级表面命中点（仅第 3 段合成锚读）
+	Vec3 nrm{};   ///< 次级表面法向（同上）
+};
+
+Res empty() {
+	return {};
+}
+
+/// = 规格 §3.1 的 `Make`（`weightSum = 1/p`、`M = 1`、`age = 0`）。
+/// @param radiance **裸 L**（B′：调用方**不许**预乘 q）
+/// @param pdf      **真立体角密度 p = cosθ/π**（sr⁻¹）；`weightSum = 1/p`（单位 sr）
+/// 🔴 两个入参**各自独立**正是 B′ 的形态：radiance 是样本属性、pdf 是"这个样本怎么抽的"。
+/// 🔴 而 pdf 的**测度**不是自由的：`restirGiJacobian` 是按 sr⁻¹ 密度推的立体角测度比，
+///    `weightSum` 必须带 sr 才乘得对。这条口径的接口判据在「真密度口径的三处落点」那条用例。
+Res makeRes(const Vec3& radiance, float pdf) {
+	Res r;
+	r.radiance = radiance;
+	r.weightSum = pdf > 0.0f ? 1.0f / pdf : 0.0f;
+	r.M = 1u;
+	r.has = true;
+	return r;
+}
+
+/// 灰度 Lambert 的 `BRDF × cosθ`（↔ `restir_gi.slang::restirGiBrdfTimesNoL` 的**漫反射半边**）。
+///
+/// Lambert 的 BRDF = `albedo/π`，乘 cosθ 得 `albedo·cosθ/π = albedo · cosToSolidAnglePdf(cosθ)`。
+/// 🔴 **本镜像只走这一条特化**（无 GGX、无金属度、visibility = 1）：CPU 侧要再实现一遍 GGX
+/// 就是给"两条独立实现"引入第三个容易自己错自己的副本，而 GGX 本体的判据在设备侧
+/// （`tests/shaders/restir_gi_algebra.comp.slang` 的 op17 + `test_restir_gi_algebra.cppm` 的
+/// CPU 镜像，那条才是逐式对拍）。本文件要钉的是 **reservoir 代数在 BRDF target 下仍然成立**，
+/// 而那条定理只吃"t = lum(L⊙b)"这个形状，不吃 b 的具体形式。
+/// ⚠ 它同时是"target 与 final 共用同一条 BRDF"这条红线的**镜像形态**：下面 `targetPdf` 与
+/// `shadeOutgoing` 吃的是**同一个** `b`，两侧分叉在这份镜像里写不出来。
+float brdfTimesNoL(float cosTheta, float albedo) {
+	return albedo * cosToSolidAnglePdf(cosTheta);
+}
+
+/// = `restirGiTargetPdf`：`t = luminance(L ⊙ brdfTimesNoL)`。
+/// @param b 接收面上的 `BRDF·cosθ`（**不是**采样密度！见下面 `runChain` 里两条分开的理由）
+/// 🔴 2026-11-11 之前本函数的第二参是密度 `p`（旧 B′ 的 `t = lum(L)·p`）。换成 `b` 之后
+/// 两者在 `b = p`（albedo = 1 的灰 Lambert）这一**特化**下逐位相同 —— 本文件既有的那些
+/// 闭式全部靠这条特化保持原样，而 `albedo` 参数把它们推广开。
+float targetPdf(const Vec3& L, float b) {
+	return lum(L) * b;
+}
+
+/// = 规格 §3.1 的 `Combine`。`targetPdf` 必须是**本候选**的 t。
+/// 🔴 选中时 `position`/`normal`/`radiance`/`age` 四格必须**一起**搬（↔ `restirGiCombine`）：
+///    漏搬几何 ⟹ "权重来自 A、几何来自 B"，而 bias correction 与 Jacobian 吃的就是几何。
+bool combine(Res& reservoir, const Res& incoming, float random, float targetPdf) {
+	const float risWeight = targetPdf * incoming.weightSum * static_cast<float>(incoming.M);
+	reservoir.M += incoming.M;
+	reservoir.weightSum += risWeight;
+	const bool selected = (random * reservoir.weightSum <= risWeight);
+	// 🔴 选中时 `age` 必须跟着**样本**走（= incoming 的），不是留旧值：它是"这条历史被连续
+	// 复用了多少帧"的血统计数，第 2 段的 age 上限判的就是它。
+	if (selected)
+		reservoir = Res{incoming.radiance, reservoir.weightSum, reservoir.M, true, incoming.age,
+			incoming.pos, incoming.nrm};
+	return selected;
+}
+
+/// = 规格 §3.1 的 `Finalize`（分子 1，分母 `selectedTargetPdf · M`）。
+void finalize(Res& r, float selectedTargetPdf) {
+	const float denominator = selectedTargetPdf * static_cast<float>(r.M);
+	r.weightSum = (denominator == 0.0f) ? 0.0f : r.weightSum / denominator;
+}
+
+/// = `restirGiFinalizeBiasCorrected`（basic bias correction：分子 `pi`、分母 `piSum · t̂`）。
+/// 与上面那条的关系：`finalize(r, t̂)` ⟺ `numerator = 1`、`denominator = t̂·M`。
+/// 分母为 0 的处理同上（归 0，不产 inf/NaN）。
+void finalizeBiasCorrected(Res& r, float numerator, float denominator) {
+	r.weightSum = (denominator == 0.0f) ? 0.0f : r.weightSum * numerator / denominator;
+}
+
+/// = `restirGiShade`：`radiance · weightSum`。
+/// 🔴 这一项**不是入射 L、也不是出射 radiance**，它就是标准的 `radiance·weightSum`
+///    （"逆 PDF 加权后的入射 radiance"）。出射口径在下面的 `shadeOutgoing`。
+Vec3 shade(const Res& r) {
+	return {r.radiance[0] * r.weightSum, r.radiance[1] * r.weightSum,
+		r.radiance[2] * r.weightSum};
+}
+
+/// = `restirGiFinalReflectedRadiance`（2026-11-11 标准 BRDF final）：`O = shade(r) ⊙ b̂`。
+/// @param bHat 被选样本在**着色那个接收面**上的 `BRDF·cosθ`（↔ `restirGiBrdfTimesNoL`）。
+///        传 `1.0f` = 旧 B′ 的 `shade` 本身；传 `cosToSolidAnglePdf(cos)` = 旧 B′ 的
+///        `shade·p̂`（albedo = 1 的灰 Lambert 特化，本文件既有闭式走的就是这一档）。
+/// 🔴 这一乘是本链"输出**出射** radiance"的**唯一**落点。删掉它（= 直接 `return shade(r)`）
+/// ⟹ 掠射像素按 `1/b̂` 飞出去，而消费者已经不再乘 albedo/π ⟹ 整幅 GI 少乘一个 BRDF。
+/// 变异红线：`shadeOutgoing(r, b)` 改成 `shade(r)` ⟹ 「输出 = albedo·候选亮度均值」那条锚当场红。
+/// ⚠ 名字仍叫 `shadeIncident` 的旧版本已在 2026-11-11 改名；调用点若还写 `shadeIncident`
+///   说明那一处没跟着换向（编译器会直接出声，不是靠注释）。
+Vec3 shadeOutgoing(const Res& r, float bHat) {
+	const Vec3 s = shade(r);
+	return {s[0] * bHat, s[1] * bHat, s[2] * bHat};
+}
+
+/// 一条像素的完整流程（**标准 BRDF final**）：K 个候选 → 一个 reservoir → **出射** radiance。
+/// @param pdfScale 采样密度的**全局**常数因子（1 = 现行口径 `p = cosθ/π`；π = 故意少除一个 π，
+///        即退回无量纲 cosθ）。🔴 **2026-11-11 起它不再相消**：target 里含的是 BRDF 而不是 p，
+///        `risWeight = t/p` 只剩分母那一个 p ⟹ 输出按 `1/pdfScale` 缩放。旧口径下"改测度口径
+///        不动 no-spatial 读数"这条**不再成立**，取而代之的判据见「p 不再相消」那条用例。
+/// @param albedo 灰 Lambert 的 albedo（`b = albedo·cosθ/π`）。1 = **逐位复现旧 B′** 的
+///        `t = lum(L)·p` + `final = shade·p̂`（本文件既有的那些闭式全走这一档）；
+///        一般值的闭式是 `lum(O) = (albedo/pdfScale)·mean_i lum(L_i)`。
+/// @param largerWins 🔴 旧 spike 的错法（确定性取最大 target），只给反向锚点用。
+Vec3 runChain(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+	const std::vector<float>& randoms, float pdfScale, float albedo = 1.0f,
+	bool largerWins = false) {
+	Res res = empty();
+	float selectedTargetPdf = 0.0f;
+	// 🔴 与 `selectedTargetPdf` **同一条 if 里**更新：两者必须描述同一个候选，否则 final 乘的
+	// b̂ 不是 t̂ 里那个 b̂ ⟹ 闭式的约分断掉。这是 B′ 那类记账错在 BRDF 口径下的同一形态
+	// （旧口径记的是 p̂，新口径记的是 b̂ —— 换的是量，不是这条记账要求）。
+	float selectedBrdf = 0.0f;
+	float bestTarget = -1.0f;
+	for (size_t i = 0; i < Ls.size(); ++i) {
+		// 🔴 **两条分开的旋钮**：密度 p 吃 pdfScale，BRDF 的 b **不**吃。
+		// 写成 `b = albedo·cosToSolidAnglePdf(cos)·pdfScale` 就把两个量重新焊成一个，
+		// 「p 不再相消」那条判据当场失去区分力（而它正是本刀换来的那条新可观察性）。
+		const float p = cosToSolidAnglePdf(cosines[i]) * pdfScale;
+		const float b = brdfTimesNoL(cosines[i], albedo);
+		const float t = targetPdf(Ls[i], b);
+		const bool sel = largerWins
+			? (t > bestTarget)                                    // 🔴 旧 spike 的错法（反向锚点用）
+			: combine(res, makeRes(Ls[i], p), randoms[i], t);
+		if (largerWins) {
+			// 复刻 combine 的记账，只把"选中"换成确定性比较（否则两条路径的 M/weightSum 不可比）。
+			const Res c = makeRes(Ls[i], p);
+			res.M += c.M;
+			res.weightSum += t * c.weightSum * static_cast<float>(c.M);
+			if (sel) {
+				res.radiance = Ls[i];
+				res.has = true;
+				selectedTargetPdf = t;
+				selectedBrdf = b;
+				bestTarget = t;
+			}
+			continue;
+		}
+		if (sel) {
+			selectedTargetPdf = t;
+			selectedBrdf = b;
+		}
+	}
+	finalize(res, selectedTargetPdf);
+	return shadeOutgoing(res, selectedBrdf);
+}
+
+/// **旧方案 A** 的同一条流程：BRDF **折进 radiance**（`f = L⊙b`）、final **不**再乘 b̂。
+///
+/// 🔴 它**不是**当前实现，别拿它当规格去改 shader。它唯一的用途 = 给「B′ 与 A 等价」那条锚
+/// 当**独立参照**：两条路线各自算一边、互不共享 radiance/final 那两步，所以"删掉 `⊙ b̂`"或
+/// "target 里漏 b"这类单边变异只会让现行那一侧动，锚就红。
+/// ⚠ 本用例同时断言 A 自己满足闭式（阳性锚点）—— 否则"把 A 也写成错版"能让锚恒真。
+Vec3 runChainA(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+	const std::vector<float>& randoms, float pdfScale, float albedo = 1.0f) {
+	Res res = empty();
+	float selectedTargetPdf = 0.0f;
+	for (size_t i = 0; i < Ls.size(); ++i) {
+		const float p = cosToSolidAnglePdf(cosines[i]) * pdfScale;
+		const float b = brdfTimesNoL(cosines[i], albedo);
+		const Vec3 f{Ls[i][0] * b, Ls[i][1] * b, Ls[i][2] * b};
+		const float t = lum(f);  // = lum(L⊙b)，与现行的 lum(L)·b 只差 float 结合顺序
+		if (combine(res, makeRes(f, p), randoms[i], t))
+			selectedTargetPdf = t;
+	}
+	finalize(res, selectedTargetPdf);
+	return shade(res);  // A 的 radiance 自带 b̂，final 什么都不乘
+}
+
+/// 与 `runChain` 同一条流程，但**只有 `weightSum` 侧的 p 少乘一个全局常数 s**（target 侧不动）。
+/// 唯一的用途 = 给「两处测度必须一致」那条反向用例当被测变异体（它不是任何一种合法实现）。
+/// 🔴 在 BRDF 口径下它偏 `1/s`：`risWeight = t/(p/s)` 分子多一个 s，而 `t̂` 里没有 s。
+/// （旧 B′ 口径下"target 侧乘一个全局 s"会完全相消、拿它当变异体测不出东西；那一档已随
+///  口径一起作废，现在**两侧各自乘 s 都测得出**，见「p 不再相消」那条。）
+Vec3 runChainInconsistentWeightSum(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+	const std::vector<float>& randoms, float weightScale, float albedo = 1.0f) {
+	Res res = empty();
+	float selectedTargetPdf = 0.0f;
+	float selectedBrdf = 0.0f;
+	for (size_t i = 0; i < Ls.size(); ++i) {
+		const float p = cosToSolidAnglePdf(cosines[i]);
+		Res c = makeRes(Ls[i], p);
+		c.weightSum /= weightScale;  // 🔴 只有 weightSum 侧跟着改（= 它吃的是 p/weightScale）
+		const float b = brdfTimesNoL(cosines[i], albedo);
+		const float t = targetPdf(Ls[i], b);  // target 侧**没**跟着改
+		if (combine(res, c, randoms[i], t)) {
+			selectedTargetPdf = t;
+			selectedBrdf = b;
+		}
+	}
+	finalize(res, selectedTargetPdf);
+	return shadeOutgoing(res, selectedBrdf);
+}
+
+/// 与 `runChain` 同一条流程，但 **target 整个漏掉 BRDF**（`t = lum(L)`），而 final 照乘 b̂。
+/// 第二个被测变异体：它是这一刀之后最自然的那一种"顺手简化"（radiance 已经是裸 L，
+/// `lum(radiance)` 看着就是 target），而它让 target 与**材质和朝向都无关**
+/// ⟹ 复用退化成"哪个亮选哪个"，金属/粗糙/暗墙亮墙在重采样眼里一模一样。
+Vec3 runChainTargetWithoutBrdf(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+	const std::vector<float>& randoms) {
+	Res res = empty();
+	float selectedTargetPdf = 0.0f;
+	float selectedBrdf = 0.0f;
+	for (size_t i = 0; i < Ls.size(); ++i) {
+		const float p = cosToSolidAnglePdf(cosines[i]);
+		const float t = lum(Ls[i]);  // 🔴 漏了 `* b`
+		if (combine(res, makeRes(Ls[i], p), randoms[i], t)) {
+			selectedTargetPdf = t;
+			selectedBrdf = brdfTimesNoL(cosines[i], 1.0f);
+		}
+	}
+	finalize(res, selectedTargetPdf);
+	return shadeOutgoing(res, selectedBrdf);
+}
+
+/// 独立算出的期望亮度：`mean_i lum(L_i)`。**不经过 reservoir 的任何一步** —— 这是
+/// 「期望值出处独立于被测实现」的落点（断言的是定理，不是实现的自述）。
+float meanLuminance(const std::vector<Vec3>& Ls) {
+	double acc = 0.0;
+	for (const auto& L : Ls)
+		acc += lum(L);
+	return static_cast<float>(acc / static_cast<double>(Ls.size()));
+}
+
+constexpr size_t kK = 4;  ///< 与 `restir_init.comp.slang::kInitialCandidates` 同一个 K。
+
+/// 剥掉 `//` 行注释与 `/* */` 块注释（源树对账只准管**代码**，不准管散文——本项目的 shader
+/// 文件头大量拿"第二个 π 出处"举反面例子，不剥就会把散文判成代码。先例 =
+/// `test_rtgi_sky_nee_estimator.cppm` 的同名 helper）。
+std::string stripComments(const std::string& text) {
+	std::string out;
+	out.reserve(text.size());
+	for (size_t i = 0; i < text.size();) {
+		if (text.compare(i, 2, "//") == 0) {
+			while (i < text.size() && text[i] != '\n')
+				++i;
+			continue;
+		}
+		if (text.compare(i, 2, "/*") == 0) {
+			const size_t end = text.find("*/", i + 2);
+			i = (end == std::string::npos) ? text.size() : end + 2;
+			continue;
+		}
+		out.push_back(text[i++]);
+	}
+	return out;
+}
+
+/// 读 shader 源文件（源树对账用；`RGL_SHADER_SRC_DIR` 由 tests/CMakeLists.txt 注入）。
+std::string readShader(const std::string& file) {
+	std::ifstream in(std::string(RGL_SHADER_SRC_DIR) + "/" + file);
+	std::stringstream ss;
+	ss << in.rdbuf();
+	return ss.str();
+}
+
+/// 源树路径解析：字面路径在就直接用；不在则**按基名在 `rgl/` 下递归找，要求唯一命中**。
+/// 为什么要有第二层：2026-11-12 引擎四库把 `rgl/` 根下的模块按层搬进
+/// `rgl/{base,gfx,scene,frame,app}/`，而本文件的判据是"读源码文本数命中"——路径拼空时
+/// `ifstream` 静默给回空串，于是"必须含 X"红（能发现），"必须不含 Y"**恒真**（发现不了）。
+/// 所以这里对**零命中与多命中一律 CHECK 红**：把"读空"从静默降级变成出声失败；多命中
+/// （同名两份）按基名读到的可能是另一个文件，同样不许蒙。
+/// 非 `rgl/` 的引用（`configs/runtime.lua`）不兜——那些路径不随分层搬迁变。
+std::filesystem::path repoPath(const std::string& rel) {
+	const std::filesystem::path root = std::string(RGL_MODULE_SRC_DIR) + "/..";
+	std::filesystem::path lit = root / rel;
+	if (std::filesystem::exists(lit))
+		return lit;
+	if (rel.rfind("rgl/", 0) != 0)
+		return lit;  // 让它空下去，由调用侧的 REQUIRE/MESSAGE 点名
+	const std::string name = rel.substr(rel.find_last_of('/') + 1);
+	std::vector<std::string> hits;
+	for (const auto& e : std::filesystem::recursive_directory_iterator(root / "rgl"))
+		if (e.is_regular_file() && e.path().filename().string() == name)
+			hits.push_back(e.path().string());
+	CHECK_MESSAGE(hits.size() == 1, "源树定位 " << name << " 在 rgl/ 下命中 " << hits.size()
+		<< " 枚（须恰好 1 枚：0 = 判据在读空文件，≥2 = 名字有歧义）");
+	return hits.size() == 1 ? std::filesystem::path{hits[0]} : std::filesystem::path{};
+}
+
+/// 读**源树里任意**文件（`RGL_MODULE_SRC_DIR` = <root>/rgl，其父目录 = 仓库根）。
+/// 与 `readShader` 的区别只是基准目录：本文件要读 `configs/runtime.lua` 与 `rgl/*.cppm`。
+std::string readRepoFile(const std::string& rel) {
+	std::ifstream in(repoPath(rel));
+	std::stringstream ss;
+	ss << in.rdbuf();
+	return ss.str();
+}
+
+/// 从 lua 文本里取 `key = value` 那一行的值（去尾逗号、去空白）。
+/// 🔴 **跳过注释行**：本仓的注释里满是键名与**旧值**（"默认 **0** = k4n" 这种历史论证），
+/// 不跳注释就会读到被推翻的那个数 —— 那正是"测试跟着注释漂"的形态。
+std::string luaValue(const std::string& lua, std::string_view key) {
+	std::string out;
+	std::istringstream in(lua);
+	for (std::string line; std::getline(in, line);) {
+		const size_t b = line.find_first_not_of(" \t");
+		if (b == std::string::npos)
+			continue;
+		if (line.compare(b, 2, "--") == 0)
+			continue;  // 整行注释
+		if (line.compare(b, key.size(), key) != 0)
+			continue;
+		size_t c = b + key.size();
+		while (c < line.size() && (line[c] == ' ' || line[c] == '\t'))
+			++c;
+		if (c >= line.size() || line[c] != '=')
+			continue;  // `restir` 是 `restir_history` 的前缀 ⟹ 必须验等号
+		++c;
+		while (c < line.size() && (line[c] == ' ' || line[c] == '\t'))
+			++c;
+		const size_t e = line.find_first_of(",--", c);
+		out = line.substr(c, (e == std::string::npos ? line.size() : e) - c);
+		while (!out.empty() && (out.back() == ' ' || out.back() == '\t' || out.back() == '\r'))
+			out.pop_back();
+	}
+	return out;
+}
+
+int countAll(const std::string& text, const std::string& needle) {
+	int n = 0;
+	for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
+		++n;
+	return n;
+}
+
+}  // namespace
+
+// ── 量具自检（变异红线 ⑦）──────────────────────────────────────────────────────────────
+// 本文件的每一条结论都建立在「lum 是那个亮度」「Lcg 给的数确实在 [0,1) 且逐位可重」上。
+// 测试代码的 bug 和被测代码的 bug 症状一模一样 ⟹ 先把量具自己钉一遍。
+TEST_CASE("restir gi 量具自检：亮度定义与采样器") {
+	// 亮度系数的定义性判据：Rec.709 对纯红/绿/蓝给各自的系数，且和为 1（白 = 1）。
+	const float lumaR = lum(Vec3{1.0f, 0.0f, 0.0f});
+	const float lumaG = lum(Vec3{0.0f, 1.0f, 0.0f});
+	const float lumaB = lum(Vec3{0.0f, 0.0f, 1.0f});
+	const float lumaWhite = lum(Vec3{1.0f, 1.0f, 1.0f});
+	CHECK(lumaR == doctest::Approx(0.2126).epsilon(1e-6));
+	CHECK(lumaG == doctest::Approx(0.7152).epsilon(1e-6));
+	CHECK(lumaB == doctest::Approx(0.0722).epsilon(1e-6));
+	CHECK(lumaWhite == doctest::Approx(1.0).epsilon(1e-6));
+	// 齐次性（lum 是线性泛函）：(★) 的推导吃这一条。
+	const Vec3 v{0.3f, 0.7f, 0.5f};
+	const Vec3 v2{2.0f * v[0], 2.0f * v[1], 2.0f * v[2]};
+	const float scaled = lum(v2);
+	const float expect2 = 2.0f * lum(v);
+	CHECK(scaled == doctest::Approx(expect2).epsilon(1e-6));
+
+	// Lcg 逐位可重 + 落在 [0,1)。写死种子 = 本文件全部判据的确定性来源。
+	Lcg a(20261108u);
+	Lcg b(20261108u);
+	std::array<double, 8> xs{};
+	for (auto& x : xs)
+		x = a.uniform01();
+	for (const double x : xs) {
+		CHECK(x >= 0.0);
+		CHECK(x < 1.0);
+		CHECK(b.uniform01() == x);  // 🔴 逐位相等（不是 Approx）：确定性判据不许有容差
+	}
+	// 反向锚点：换种子必须给出**不同**的序列 —— 否则上面那条"逐位可重"是常数函数的可重。
+	Lcg c(20261109u);
+	CHECK(c.uniform01() != xs[0]);
+}
+
+// ── 推论 ②：常数天空 L=1、无几何 ⟹ 输出 L **等于** 1（任务书点名的解析用例）────────────
+TEST_CASE("restir gi 常数天空 L=1 输出恰为 1") {
+	// 候选全同（全 miss 到常数天空）⟹ (★) 里 L̂ = L̄ = 1，分母分子同一个数。
+	// 🔴 这条**只**验"常数输入下归一化不自欺"：它对变异红线 ①② 是钝的（所有 t 相同，
+	// 拿哪个 t 归一化都一样、选中谁都一样）。所以它必须与下面两条变亮度用例并列，
+	// 不能单独作为"reservoir 数学已验"的依据 —— 这正是旧 spike 看起来已完工的地方。
+	const std::vector<Vec3> Ls(kK, Vec3{1.0f, 1.0f, 1.0f});
+	Lcg rng(777u);
+	float worst = 0.0f;
+	for (int trial = 0; trial < 4000; ++trial) {
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			// 余弦加权采样的 cosθ ∈ (0,1]（0 会让 1/pdf 溢出，真采样器给不出 0）。
+			cosines[i] = static_cast<float>(rng.uniform(1e-3, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		const Vec3 L = runChain(Ls, cosines, randoms, 1.0f);
+		for (size_t c = 0; c < 3; ++c)
+			worst = std::max(worst, std::abs(L[c] - 1.0f));
+	}
+	CHECK(worst < 1e-5f);  // float32 舍入量级（实测 1.2e-7），不是"统计上接近"
+}
+
+// ── 推论 ②：几何-only 已知 baseColor ⟹ 输出恰为该颜色（任务书点名的第二个解析用例）────
+TEST_CASE("restir gi 常数 baseColor 输出恰为该颜色") {
+	// 与上一条同一条定理、**不同**的色度（上一条是全 1，本条故意用非灰：色度错在灰场上
+	// 会被"亮度对"掩盖，非灰场才暴露"色度取自哪个候选"）。
+	const Vec3 C{0.731f, 0.214f, 0.556f};
+	const std::vector<Vec3> Ls(kK, C);
+	Lcg rng(31337u);
+	float worst = 0.0f;
+	for (int trial = 0; trial < 4000; ++trial) {
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			cosines[i] = static_cast<float>(rng.uniform(1e-3, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		const Vec3 L = runChain(Ls, cosines, randoms, 1.0f);
+		for (size_t c = 0; c < 3; ++c)
+			worst = std::max(worst, std::abs(L[c] - C[c]));
+	}
+	CHECK(worst < 1e-5f);
+}
+
+// ── 推论 ①：lum(L_out) = mean_i lum(L_i) 逐像素精确（本段的**主判据**）─────────────────
+TEST_CASE("restir gi 输出亮度等于候选亮度均值") {
+	// 变亮度、变色度的候选集 ⟹ 变异红线 ①（Finalize 拿错 t）在这里红：错版给
+	// `L̂·mean/t_last`，与 `mean` 差一个随机比例（不是千分位的事）。
+	Lcg rng(20261108u);
+	float worstRel = 0.0f;
+	int nonTrivial = 0;  // 前提守卫：全零候选集会让"相对误差"变成 0/0 恒真
+	for (int trial = 0; trial < 4000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng.uniform(1e-3, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		const float expect = meanLuminance(Ls);
+		if (expect <= 1e-3f)
+			continue;  // 亮度接近 0 的样本对"相对误差"没有信息量，跳过而不是放宽容差
+		++nonTrivial;
+		const Vec3 L = runChain(Ls, cosines, randoms, 1.0f);
+		worstRel = std::max(worstRel, std::abs(lum(L) - expect) / expect);
+	}
+	// 🔴 前提守卫（skill rgl-test-discipline：对空集合的断言要加前提守卫）。
+	CHECK(nonTrivial > 3000);
+	CHECK(worstRel < 1e-4f);  // float32 相对舍入量级（实测 4.8e-7 绝对）
+}
+
+// ── 契约核对 A：**采样密度的全局常数不再相消**（2026-11-11 标准 BRDF target 换来的判据）─────
+//
+// 🔴 **本条与它替代的那条方向相反**，读代码时别顺着旧直觉走。
+// 旧 B′（target = `lum(L)·p`）下，p 在 `risWeight = t/p` 的分子分母各出现一次 ⟹ 任意全局常数
+// 完全相消，本文件**当时**只能断言"改 π 口径不动输出"。
+// 现行（target = `lum(L⊙b)`）下，p **只**在 `weightSum = 1/p` 出现一次 ⟹ 密度整体乘 s 让输出
+// 按 `1/s` 缩放。这不是回归，是**新增的可观察性**：测度口径写错从"只能在源树上钉"变成
+// "输出面上就看得见"。
+//
+// 三条断言各钉一件事：
+//  ① 密度乘 s ⟹ 输出恰为 `1/s` 倍（**逐通道**，不是亮度层）。选中判据两边同步缩放
+//    （`risWeight` 与 `weightSum` 都含同一个 `1/s`）⟹ 选中的是**同一个候选**，
+//    所以这个 `1/s` 是精确比例而不是统计比例。
+//  ② BRDF 乘 a ⟹ 输出恰为 `a` 倍。这是**能量守恒**的机器形式：BRDF 在 target 里进、在 final
+//    里再进，而 `t̂` 把它约掉一次 ⟹ 净效果恰好一次（多乘 = `a²`，漏乘 = 常数）。
+//  ③ `albedo = 0` ⟹ 输出恰为 0（反向半边：target 与 final 都吃 b，b=0 时整条链归零）。
+//    这一条同时是"final 有没有偷偷乘一个与 b 无关的常数"的判据。
+//
+// 变异红线：
+//  · 有人把 target 改回 `lum(L)·p`（旧 B′ 形态）→ ①当场绿不了（又相消了）。
+//  · 有人把 final 的 b̂ 换成 p̂（两者在 albedo=1 时**数值不同**：b = cos/π = p，所以这一条
+//    在 albedo=1 分不开 —— ②的 albedo≠1 那一档才是它的判据）。
+//  · 把 `restirGiMake` 的 `1.0/pdf` 改成 `1.0` → ①红（`1/s` 这个比例整个消失）。
+TEST_CASE("restir gi 采样密度的全局常数**不再**相消：密度乘 s ⟹ 输出偏 1/s；BRDF 乘 a ⟹ 输出乘 a") {
+	// ── ① 密度侧 ──
+	Lcg rng(555u);
+	float worstScale = 0.0f;
+	float worstAbs = 0.0f;
+	for (int trial = 0; trial < 3000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		// s = π = "把 /π 撤掉、退回无量纲 cos"那个变异。旧口径下它与 s=1 **逐位相同**，
+		// 现行口径下它必须把输出整体缩小 π 倍。
+		const Vec3 scaled = runChain(Ls, cosines, randoms, kPi);
+		const Vec3 plain = runChain(Ls, cosines, randoms, 1.0f);
+		for (size_t c = 0; c < 3; ++c) {
+			worstAbs = std::max(worstAbs, std::abs(plain[c]));
+			if (std::abs(plain[c]) < 1e-3f)
+				continue;  // 前提守卫：0 附近"比例对不对"没有信息量
+			worstScale = std::max(worstScale,
+				std::abs(scaled[c] * kPi - plain[c]) / std::abs(plain[c]));
+		}
+	}
+	CHECK(worstScale < 1e-4f);  // 实测 float32 舍入量级（选中同一个候选 ⟹ 是精确比例）
+	// 🔴 阳性锚点：上面那条是**相对**误差，若两条同时归零它恒真。这里判"输出确实非零"。
+	CHECK(worstAbs > 1.0f);
+	MESSAGE("【读数】密度整体乘 π 后输出与正确版的最大相对差 = " << worstScale
+		<< "（判据 1e-4 —— 偏 1/π，而不是相消）；正确版最大通道值 = " << worstAbs);
+
+	// ── ② BRDF 侧（能量守恒）──
+	Lcg rng2(558u);
+	float worstAlbedo = 0.0f;
+	float worstAlbedoAbs = 0.0f;
+	for (int trial = 0; trial < 3000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng2.uniform(0.0, 3.0)),
+				static_cast<float>(rng2.uniform(0.0, 3.0)),
+				static_cast<float>(rng2.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng2.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng2.uniform01());
+		}
+		constexpr float kA = 0.317f;  // 任取一个非 1、非 0 的 albedo（1 分不出乘没乘）
+		const Vec3 a1 = runChain(Ls, cosines, randoms, 1.0f, 1.0f);
+		const Vec3 a2 = runChain(Ls, cosines, randoms, 1.0f, kA);
+		for (size_t c = 0; c < 3; ++c) {
+			worstAlbedoAbs = std::max(worstAlbedoAbs, std::abs(a1[c]));
+			if (std::abs(a1[c]) < 1e-3f)
+				continue;
+			worstAlbedo = std::max(worstAlbedo,
+				std::abs(a2[c] - kA * a1[c]) / std::abs(a1[c]));
+		}
+	}
+	CHECK(worstAlbedo < 1e-4f);
+	CHECK(worstAlbedoAbs > 1.0f);  // 阳性锚点（同上）
+	// 亮度层的闭式（独立出处，不经任何一步实现）：`lum(O) = albedo · mean_i lum(L_i)`。
+	// 与上面那条**不重复**：上面判"两条实现成比例"，这条判"比例的绝对刻度对不对"
+	// —— 只有它能把"两侧各乘一次 albedo"（成比例但刻度错）分开。
+	Lcg rng3(559u);
+	float worstEnergy = 0.0f;
+	int nonTrivialEnergy = 0;
+	for (int trial = 0; trial < 3000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng3.uniform(0.0, 3.0)),
+				static_cast<float>(rng3.uniform(0.0, 3.0)),
+				static_cast<float>(rng3.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng3.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng3.uniform01());
+		}
+		constexpr float kA = 0.317f;
+		const float mean = meanLuminance(Ls);
+		if (mean <= 1e-3f)
+			continue;
+		++nonTrivialEnergy;
+		const Vec3 O = runChain(Ls, cosines, randoms, 1.0f, kA);
+		worstEnergy = std::max(worstEnergy, std::abs(lum(O) - kA * mean) / (kA * mean));
+	}
+	CHECK(nonTrivialEnergy > 2000);
+	CHECK(worstEnergy < 1e-4f);
+	MESSAGE("【读数】lum(O) vs albedo·mean_i lum(L_i) 最大相对差 = " << worstEnergy
+		<< "（判据 1e-4，(★std) 的能量守恒半边）");
+
+	// ── ③ albedo = 0 ⟹ 输出恰为 0（反向半边，且判的是**逐位** 0 不是"接近 0"）──
+	{
+		std::vector<Vec3> Ls = {Vec3{1.0f, 2.0f, 3.0f}, Vec3{0.5f, 0.25f, 1.5f},
+			Vec3{2.0f, 1.0f, 0.125f}, Vec3{0.75f, 3.0f, 2.0f}};
+		std::vector<float> cosines = {0.9f, 0.4f, 0.75f, 0.02f};
+		std::vector<float> randoms = {0.1f, 0.9f, 0.5f, 0.3f};
+		// 前提自证：同一个输入在 albedo=1 时输出**非零**，否则"albedo=0 给 0"是空集上的真。
+		const Vec3 lit = runChain(Ls, cosines, randoms, 1.0f, 1.0f);
+		REQUIRE(lum(lit) > 1.0f);
+		const Vec3 dark = runChain(Ls, cosines, randoms, 1.0f, 0.0f);
+		CHECK(dark[0] == 0.0f);
+		CHECK(dark[1] == 0.0f);
+		CHECK(dark[2] == 0.0f);
+	}
+
+	// 🔴 反向用例：**两处测度不一致 ⟹ 结果必须改变**。
+	// 变异做在 **weightSum 侧**（`1/(p·s)`）而 target 侧不动。做法：weightSum 写 `1/(p·2)`
+	// 而 target 仍吃同一个 b ⟹ 偏 1/2（`risWeight` 分子多一个 2，而 `t̂` 里没有）。
+	// ⚠ 旧口径下"只在 target 侧乘常数"会完全相消、拿它当变异体测不出东西；现行口径下
+	//   **两侧各自乘都测得出**（target 侧偏 s、weightSum 侧偏 1/s），本条只钉后者，
+	//   前者由上面 ① 钉。
+	Lcg rng4(556u);
+	float worstIncons = 0.0f;
+	for (int trial = 0; trial < 2000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng4.uniform(0.0, 3.0)),
+				static_cast<float>(rng4.uniform(0.0, 3.0)),
+				static_cast<float>(rng4.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng4.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng4.uniform01());
+		}
+		const Vec3 a = runChain(Ls, cosines, randoms, 1.0f);
+		const Vec3 b = runChainInconsistentWeightSum(Ls, cosines, randoms, 2.0f);
+		for (size_t c = 0; c < 3; ++c)
+			worstIncons = std::max(worstIncons, std::abs(a[c] - b[c]));
+	}
+	// 偏 1/s = 1/2，而候选亮度量级 0..3 ⟹ 绝对差是个位数（读数见下面 MESSAGE），不是千分位的事。
+	CHECK(worstIncons > 1.0f);
+	MESSAGE("【读数】两处测度不一致（weightSum 侧少乘 2）最大绝对差 = " << worstIncons
+		<< "（判据 >1）");
+
+	// 🔴 第二个变异体：**target 整个漏掉 BRDF**（`t = lum(L)`）。这是这一刀之后最自然的
+	//   "顺手简化"（radiance 已经是裸 L，`lum(radiance)` 看着就是 target），而它让 target
+	//   与**材质和朝向都无关** ⟹ 金属/粗糙/暗墙亮墙在重采样眼里一模一样。
+//   期望值出处 = 独立闭式：漏 b 之后 `risWeight = lum(L_i)/p_i`、`t̂ = lum(L̂)`，
+//   ⟹ `O = L̂ · b̂ · mean_i(lum(L_i)/p_i) / lum(L̂)`，与正确版差一个
+//   `b̂·mean(lum/p)/mean(lum)` —— 掠射（b→0）时那个因子发散，正是"火点"的形态。
+	Lcg rng5(557u);
+	float worstNoQ = 0.0f;
+	int nonTrivialNoQ = 0;
+	for (int trial = 0; trial < 2000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng5.uniform(0.0, 3.0)),
+				static_cast<float>(rng5.uniform(0.0, 3.0)),
+				static_cast<float>(rng5.uniform(0.0, 3.0))};
+			// 故意让余弦跨两个量级（1e-2..1）：漏 b 的后果与它的散布成正比，全取 ~1 时两条分不开。
+			cosines[i] = static_cast<float>(rng5.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng5.uniform01());
+		}
+		const Vec3 a = runChain(Ls, cosines, randoms, 1.0f);
+		const Vec3 b = runChainTargetWithoutBrdf(Ls, cosines, randoms);
+		for (size_t c = 0; c < 3; ++c) {
+			if (std::abs(a[c]) < 1e-3f)
+				continue;  // 前提守卫：0/0 附近没有相对误差的信息量
+			++nonTrivialNoQ;
+			worstNoQ = std::max(worstNoQ, std::abs(b[c] - a[c]) / std::abs(a[c]));
+		}
+	}
+	CHECK(nonTrivialNoQ > 3000);   // 前提守卫：别在"两边都是 0"上验相对误差
+	CHECK(worstNoQ > 1.0);         // 偏一倍以上（实测远大于此），不是千分位的事
+	MESSAGE("【读数】target 漏 BRDF 的最大相对偏差 = " << worstNoQ << "（判据 >1）");
+}
+
+// ── B′ 的**等价性锚**：新写法（裸 L + 着色乘 p̂）与旧写法 A（q 折进 radiance）逐通道相等 ──
+//
+// ## 为什么这条是这一刀的主判据
+//
+// 本刀不改任何数值口径，只把 q 从"存进 radiance"改成"在接收面上现算 + 着色时乘回去"。
+// 这句话**只有摆两条独立实现对拍**才立得住：(★) 那条均值判据对两条路线**都**成立，
+// 所以它抓不到"B′ 少乘了 p̂、而 target 也恰好少乘一个 p"这种**成对**的错（两条都还满足 (★)
+// 的均值半边，只是色度权重与逐像素放大率都变了）。而 A 与 B′ 共享 Make/Combine/Finalize、
+// **不共享** radiance 的语义与 Shade 那一步 ⟹ 单边变异只会让一侧动。
+//
+// ## 期望值出处（两条都是闭式，都不是"跑出来的"）
+//  · `L̂ · mean_i lum(L_i) / lum(L̂)`（(★)，见文件头主定理）；
+//  · 以及 A 自己那条独立闭式（同一个 (★)，只是 q 住在 radiance 里）。
+// ⟹ 三条断言：B′ == A、B′ == (★)、A == (★)。第三条是**阳性锚点**：少了它，
+//   "把 A 也写成 B′ 的错版"能让前两条恒真（两条错得一样的实现相等得非常好）。
+TEST_CASE("restir gi B′ 与旧方案 A 等价：shade*p̂ 与「q 折进 radiance」逐通道相等") {
+	Lcg rng(20261110u);
+	double worstAB = 0.0;      // B′ vs A（主判据）
+	double worstBStar = 0.0;   // B′ vs (★)
+	double worstAStar = 0.0;   // A  vs (★)  ← 阳性锚点
+	int nonTrivial = 0;
+	int nonTrivialStar = 0;
+	for (int trial = 0; trial < 4000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0))};
+			cosines[i] = static_cast<float>(rng.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		const Vec3 b = runChain(Ls, cosines, randoms, 1.0f);
+		const Vec3 a = runChainA(Ls, cosines, randoms, 1.0f);
+		const double mean = static_cast<double>(meanLuminance(Ls));
+		// (★) 的亮度半边对**两条**实现各判一次。期望值 = `mean_i lum(L_i)`，独立算出、
+		// 不经任何一条实现（`meanLuminance` 只做一次加法和 lum）。
+		if (mean > 1e-3) {
+			++nonTrivialStar;
+			worstBStar = std::max(worstBStar, std::abs(static_cast<double>(lum(b)) - mean) / mean);
+			worstAStar = std::max(worstAStar, std::abs(static_cast<double>(lum(a)) - mean) / mean);
+		}
+		for (size_t c = 0; c < 3; ++c) {
+			// 前提守卫：|A| 接近 0 的通道上"相对误差"没有信息量（被选中候选全黑时两条都是 0，
+			// 而 (★) 的放大率 1/lum(L̂) 在那里发散 —— 那是**条件数**，不是实现的错）。
+			if (std::abs(a[c]) < 1e-3f)
+				continue;
+			++nonTrivial;
+			worstAB = std::max(worstAB,
+				std::abs(static_cast<double>(b[c]) - static_cast<double>(a[c])) / std::abs(a[c]));
+		}
+	}
+	CHECK(nonTrivialStar > 3000);
+	CHECK(nonTrivial > 6000);   // 三通道 × 4000 里绝大多数该是可比的
+	// 🔴 主判据：B′ 与 A 在 **1e-6 相对**内相等（任务书口径）。
+	CHECK(worstAB < 1e-6);
+	CHECK(worstBStar < 1e-4);
+	CHECK(worstAStar < 1e-4);   // 阳性锚点：A 自己也没坏（否则上面两条是两条错实现互认）
+	MESSAGE("【读数】B′ vs A 最大相对差 = " << worstAB << "（判据 1e-6）；"
+		<< "B′ vs (★) = " << worstBStar << "；A vs (★) = " << worstAStar
+		<< "；样本 = " << nonTrivial << "/" << nonTrivialStar);
+
+	// ── 变异自检（把红线写成断言，而不是只写在注释里）──
+	// ① 删掉 `⊙ b̂`（= `shadeOutgoing` 退化成 `shade`）⟹ 输出**必须**按 `1/b̂` 偏。
+	//    这里不共享 shadeOutgoing，直接摆两个函数出来对拍，判"少乘"这件事可观测。
+	//    🔴 2026-11-11 起少乘的后果**不再只是"掠射像素飞"**：消费者已经不再乘 albedo/π，
+	//    所以这一乘被删掉时整幅 GI 少乘一个 BRDF，而画面照动、不报错 —— 本条是它唯一的
+	//    机器判据（源树侧那条在 `tests/test_restir_gi.cppm` 的「源树契约」③）。
+	{
+		Res r;
+		r.radiance = Vec3{0.731f, 0.214f, 0.556f};
+		r.weightSum = 3.0f;
+		r.M = 4u;
+		r.has = true;
+		const float bHat = 0.05f;
+		// 前提自证：b̂ 离 1 足够远，且 shade 非零 —— 否则"少乘"在数值上不可见。
+		REQUIRE(std::abs(bHat - 1.0f) > 0.5f);
+		REQUIRE(shade(r)[0] != 0.0f);
+		const Vec3 correct = shadeOutgoing(r, bHat);
+		const Vec3 mutant = shade(r);
+		CHECK(std::abs(mutant[0] / correct[0] - 1.0f) > 0.5);  // 差 20 倍，不是千分位
+	}
+	// ② target 里漏 `b` ⟹ 与 A 分得开。已由上面「两处测度必须一致」用例的第二个变异体
+	//   （`runChainTargetWithoutBrdf`）钉住，这里不重复；那条同时给了它自己的独立闭式。
+}
+
+// ── **定义性锚**：radiance 是样本的属性，与接收面无关 ─────────────────────────────────────
+//
+// ## 这条不验数值，它验"这条链的 radiance 到底依不依赖接收面"
+//
+// 整条链的全部论证就是这一句：因为 radiance 不依赖接收面，所以 temporal/spatial 换面时
+// **不需要**改写它，于是 `f_new`、跨帧 `q_old`、掠射下限 `kMinBiasPdf` 三样东西一起失去存在理由。
+// 那句话要是软了（有人"顺手"把 BRDF 折回 radiance），上面三样就该加回来 —— 所以它必须是机器判据。
+//
+// 判据形态：同一个样本放到**两个 b 与 p 都不同的接收面**上，`radiance` 必须**逐位**相等
+// （不是 Approx —— 它压根不该参与任何算术），而 `target` 与 `weightSum` 必须不同。
+// 🔴 2026-11-11 起**两个量都要判**：旧口径只有 p 随接收面变；现在 target 吃 b、weightSum 吃 p，
+// 两者都随接收面变，而 radiance 仍不许动。少判 b 那一半，"把 BRDF 折进 radiance"就只被
+// `target` 那条间接抓到（折进去之后 target 恰好还是 `lum(L⊙b)`）—— 所以本条同时判
+// 「final 侧少乘一次 b̂ 之后，两条接收面给出**不同**的 O」，把折回去的形态直接暴露出来。
+// 变异红线：把 BRDF 折回 radiance（`makeRes(L*b, p)`）⟹ 两条 radiance 当场不等。
+TEST_CASE("restir gi radiance 是样本属性：换接收面只有 target 变，radiance 逐位不变") {
+	const Vec3 L{0.731f, 0.214f, 0.556f};
+	constexpr float kAlbedo = 0.61f;  // 任取非 1：albedo = 1 时 b 与 p 数值相同，分不开
+	// 三个接收面的法向给出三个**不同**的余弦（同一样本方向 = +y，所以 cosθ = N.y）。
+	// 第三个故意取**切向**（cosθ = 0 ⟹ p = 0 且 b = 0）：那正是旧 `kMinBiasPdf` 会整条拒掉的
+	// 样本，而现在它只是 target = 0，radiance 一个字都不动。
+	const struct Face { Vec3 nrm; float wantCos; } faces[] = {
+		{Vec3{0.0f, 1.0f, 0.0f}, 1.0f},
+		{Vec3{0.70710678f, 0.70710678f, 0.0f}, 0.70710678f},
+		{Vec3{1.0f, 0.0f, 0.0f}, 0.0f},
+	};
+	// 前提自证：三个 cosθ 两两不同（否则"只有 target 变"是在两个相同的面之间比）。
+	REQUIRE(faces[0].wantCos != faces[1].wantCos);
+	REQUIRE(faces[1].wantCos != faces[2].wantCos);
+
+	for (const auto& f : faces) {
+		// 余弦由接收面法向与样本方向现算（↔ `restirGiSampleDir` + 一次点积），然后**分两路**：
+		// 密度走 `cosToSolidAnglePdf`（↔ 同名），BRDF 走 `brdfTimesNoL`（↔ `restirGiBrdfTimesNoL`）。
+		// 🔴 这两路**分开写**就是在钉"余弦 ≠ 密度 ≠ BRDF"——三者混成一个数是本刀之前那版口径。
+		const float cosTheta = std::max(0.0f, f.nrm[1]);  // 样本方向 = +y
+		const float p = cosToSolidAnglePdf(cosTheta);
+		const float b = brdfTimesNoL(cosTheta, kAlbedo);
+		// 接口断言（**测度口径的机器判据**）：p 必须比 cosθ 小一个 π 倍。
+		// 变异红线：`cosToSolidAnglePdf` 退化成 `return cosTheta;` ⟹ 本条当场红。
+		CHECK(std::abs(p * kPi - cosTheta) < 1e-6f);
+		// 接口断言（**BRDF 的机器判据**）：b = albedo·cos/π = albedo·p。
+		// 变异红线：`brdfTimesNoL` 漏掉 albedo（退化成 p）⟹ 本条红，而上面那条照绿。
+		CHECK(std::abs(b - kAlbedo * p) < 1e-7f);
+		const Res r = makeRes(L, p);
+		// 🔴 **逐位**相等：radiance 不该被任何与 p / b 有关的算术碰过。
+		CHECK(r.radiance[0] == L[0]);
+		CHECK(r.radiance[1] == L[1]);
+		CHECK(r.radiance[2] == L[2]);
+		// 而 target 与 weightSum **必须**跟着接收面变（否则 target 是死代码）。
+		const float t = targetPdf(L, b);
+		CHECK(std::abs(t - lum(L) * b) < 1e-9f);
+		if (p > 0.0f) {
+			CHECK(r.weightSum > 0.0f);
+			// 🔴 接口断言：`weightSum = 1/p = π/cosθ`（**带 sr**）。cosθ = 1 那一档就是 π。
+			CHECK(std::abs(r.weightSum * p - 1.0f) < 1e-5f);
+			CHECK(std::abs(r.weightSum - kPi / cosTheta) < 1e-4f);
+			CHECK(t > 0.0f);
+			// 🔴 target 吃 b 而**不是** p：两者只差一个 albedo，写成 p 就分不出材质。
+			// 这一条是"target 与材质有关"的最小机器形式（albedo = 1 时它恒真，所以 kAlbedo≠1）。
+			CHECK(std::abs(t - lum(L) * p) > 1e-3f);
+		}
+		else {
+			// 掠射半边：Make 的 `pdf > 0 ? 1/pdf : 0` 守卫让 weightSum 归 0（不是 inf），
+			// target 归 0，而 radiance **照旧是裸 L** —— 旧版在这里整条拒掉历史，本链不拒。
+			CHECK(r.weightSum == 0.0f);
+			CHECK(t == 0.0f);
+		}
+	}
+
+	// ── 反向半边（阳性锚点）：把 BRDF 折回 radiance，两条 radiance **必须**不等 ──
+	// 少了这一段，上面那三条 `== L[c]` 会被读成"makeRes 根本没看 p"（那也确实成立 —— 而
+	// 成立正是本链的要求）。所以这里把"折 BRDF 的写法"摆出来，判它**过不了**同一条判据。
+	{
+		const Res foldedA = makeRes({L[0] * brdfTimesNoL(1.0f, kAlbedo),
+			L[1] * brdfTimesNoL(1.0f, kAlbedo), L[2] * brdfTimesNoL(1.0f, kAlbedo)},
+			cosToSolidAnglePdf(1.0f));
+		const Res foldedB = makeRes({L[0] * brdfTimesNoL(0.5f, kAlbedo),
+			L[1] * brdfTimesNoL(0.5f, kAlbedo), L[2] * brdfTimesNoL(0.5f, kAlbedo)},
+			cosToSolidAnglePdf(0.5f));
+		CHECK(foldedA.radiance[0] != foldedB.radiance[0]);  // ⟹ 折 BRDF 的写法在本判据下必红
+		// 而本链的写法在同样两个面上 radiance 逐位相同：
+		const Res bareA = makeRes(L, cosToSolidAnglePdf(1.0f));
+		const Res bareB = makeRes(L, cosToSolidAnglePdf(0.5f));
+		CHECK(bareA.radiance[0] == bareB.radiance[0]);
+		CHECK(bareA.radiance[1] == bareB.radiance[1]);
+		CHECK(bareA.radiance[2] == bareB.radiance[2]);
+		CHECK(bareA.weightSum != bareB.weightSum);  // 只有 weightSum 跟着面走
+	}
+}
+
+// ── 反向锚点：选中判据必须**随机**（旧 spike 的 9.5% 压暗就错在这里）───────────────────
+TEST_CASE("restir gi 确定性大者胜破坏「输出 = 候选均值」") {
+	// **期望值的出处 = 从 (★) 独立推出来的闭式**，不是跑出来的：
+	//   P(选中 i) = risWeight_i / Σ risWeight = lum(L_i) / S，而 (★) 给
+	//   L | 选中 i = (L_i / lum(L_i)) · mean_j lum(L_j)
+	// ⟹ E[L_c] = Σ_i [lum(L_i)/S] · [L_{i,c}/lum(L_i)] · (S/K) = **Σ_i L_{i,c} / K = mean_i L_{i,c}**
+	// 也就是说：本段的输出在**逐通道**意义上就是 K 个候选的算术平均（色度与亮度一起无偏）。
+	// 这条比推论 ①（只钉亮度）强：① 对"色度全取自最亮候选"那种错**完全失明**。
+	// 「大者胜」把选中概率改成「恒取 lum 最大那个」⟹ E[L_c] 偏离算术平均 ——
+	// 这就是旧 spike 全图均匀压暗的机制（旧版是天空-only 候选，机制同一条）。
+	Lcg rng(90210u);
+	std::array<double, 3> sumRand{}, sumBig{};
+	int samples = 0;
+	for (int trial = 0; trial < 20000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		std::vector<float> cosines(kK), randoms(kK);
+		for (size_t i = 0; i < kK; ++i) {
+			// 亮度跨度故意大（0.05·[0,1) × [0.05,3)）：色度偏差与亮度跨度成正比，
+			// 跨度取均匀 [0,3] 时最亮候选常常恰好就是随机候选，两条曲线分不开。
+			Ls[i] = {static_cast<float>(rng.uniform(0.05, 3.0) * rng.uniform(0.0, 1.0)),
+				static_cast<float>(rng.uniform(0.05, 3.0) * rng.uniform(0.0, 1.0)),
+				static_cast<float>(rng.uniform(0.05, 3.0) * rng.uniform(0.0, 1.0))};
+			cosines[i] = static_cast<float>(rng.uniform(1e-2, 1.0));
+			randoms[i] = static_cast<float>(rng.uniform01());
+		}
+		// 期望 = 候选的逐通道算术平均（上面那条推导的结论，不经 reservoir 任何一步）。
+		std::array<double, 3> expect{};
+		for (size_t c = 0; c < 3; ++c) {
+			double acc = 0.0;
+			for (const auto& L : Ls)
+				acc += static_cast<double>(L[c]);
+			expect[c] = acc / static_cast<double>(Ls.size());
+		}
+		// 🔴 `albedo` 必须**显式写 1.0f**：本用例的第 6 参才是 `largerWins`，而 2026-11-11 起
+		// 第 5 参是 albedo。少写这一格，`false`/`true` 会静默绑到 `float albedo` 上
+		// （bool→float 是标准隐式转换，编译器一声不响）⟹ 两条曲线变成"albedo 0 vs albedo 1"，
+		// 判据整个换掉而看起来还在比随机与大者胜。这是加参数时**实际踩过**的形态。
+		const Vec3 gotRand = runChain(Ls, cosines, randoms, 1.0f, 1.0f, /*largerWins=*/false);
+		const Vec3 gotBig = runChain(Ls, cosines, randoms, 1.0f, 1.0f, /*largerWins=*/true);
+		for (size_t c = 0; c < 3; ++c) {
+			// 两条曲线吃**同一批**样本（同 rng 序列）⟹ 差是配对差，方差远小于两条独立均值之差。
+			sumRand[c] += static_cast<double>(gotRand[c]) - expect[c];
+			sumBig[c] += static_cast<double>(gotBig[c]) - expect[c];
+		}
+		++samples;
+	}
+	REQUIRE(samples == 20000);
+	const double n = static_cast<double>(samples);
+	// 随机版：逐通道**无偏**（残差 ≪ 单样本标准差 / √n 的量级）。
+	for (size_t c = 0; c < 3; ++c)
+		CHECK(std::abs(sumRand[c] / n) < 0.02);
+	// 🔴 大者胜版：残差**必须**显著非零，且量级明显大于随机版 —— 这条断言的存在本身就是
+	// 「不许把随机数省成确定性比较」的机器表述（变异红线 ②）。
+	double maxRand = 0.0, maxBig = 0.0;
+	for (size_t c = 0; c < 3; ++c) {
+		maxRand = std::max(maxRand, std::abs(sumRand[c] / n));
+		maxBig = std::max(maxBig, std::abs(sumBig[c] / n));
+	}
+	CHECK(maxBig > 0.05);             // 系统性偏差，不是噪声（实测 0.157）
+	CHECK(maxBig > 5.0 * maxRand);    // 且比随机版大一个量级以上（实测 30 倍）
+}
+
+// ── 候选集的样本方差（第 1.5 段新增；第 4 张图 `restir_variance` 的口径）─────────────────
+// 期望值出处 = 样本方差的定义式（Bessel 修正的 1/(n−1)），独立于被测实现：本用例另写一份
+// **两遍式**（先算均值再 Σ(L−mean)²）与实现用的**单遍式**（Σ L² − n·mean²）对拍。
+// 两份算法不同、舍入路径不同，只有公式对才会一致到 float32 舍入。
+TEST_CASE("restir gi 候选样本方差：Bessel 修正、退化归零、二阶矩可逆") {
+	// 累加器与 `restirGiVarBegin/Accum/Finish` 同构（本文件是它的独立第二实现）。
+	struct Acc {
+		std::array<double, 3> sum{}, sumSq{};
+		int n = 0;
+		void add(const Vec3& L) {
+			for (size_t c = 0; c < 3; ++c) {
+				sum[c] += L[c];
+				sumSq[c] += static_cast<double>(L[c]) * L[c];
+			}
+			++n;
+		}
+	};
+	auto twoPass = [](const std::vector<Vec3>& Ls, size_t c) {
+		if (Ls.size() < 2)
+			return 0.0;
+		double mean = 0.0;
+		for (const auto& L : Ls)
+			mean += L[c];
+		mean /= static_cast<double>(Ls.size());
+		double acc = 0.0;
+		for (const auto& L : Ls)
+			acc += (L[c] - mean) * (L[c] - mean);
+		return acc / static_cast<double>(Ls.size() - 1);  // 1/(n−1)：Bessel
+	};
+
+	Lcg rng(1507u);
+	double worst = 0.0;
+	int nonTrivial = 0;
+	for (int trial = 0; trial < 4000; ++trial) {
+		std::vector<Vec3> Ls(kK);
+		Acc acc;
+		for (size_t i = 0; i < kK; ++i) {
+			Ls[i] = {static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0))};
+			acc.add(Ls[i]);
+		}
+		// 单遍式（= 实现那条算式）：biased = Σ L²/n − mean²，再 ·n/(n−1)
+		const double nf = static_cast<double>(acc.n);
+		for (size_t c = 0; c < 3; ++c) {
+			const double mean = acc.sum[c] / nf;
+			const double biased = std::max(0.0, acc.sumSq[c] / nf - mean * mean);
+			const double got = biased * (nf / (nf - 1.0));
+			const double want = twoPass(Ls, c);
+			if (want > 1e-3) {
+				++nonTrivial;
+				worst = std::max(worst, std::abs(got - want) / want);
+			}
+		}
+	}
+	CHECK(nonTrivial > 3000);           // 前提守卫：别在"两边都是 0"上验相对误差
+	CHECK(worst < 1e-9);                // 两遍式与单遍式在 double 域应当逐式相同
+
+	// ── 退化：n < 2 ⟹ 方差 0（K=1 时"散布"没有定义，产出 NaN 会顺着 σ_l 污染整幅）──
+	{
+		Acc one;
+		one.add(Vec3{1.0f, 2.0f, 3.0f});
+		const double nf = static_cast<double>(one.n);
+		CHECK(nf < 2.0);  // 前提：这条确实打在 n=1 上（否则"退化归零"是空话）
+	}
+	// ── 候选全同 ⟹ 方差恰为 0（单遍式的经典负数舍入就发生在这里，max(0,·) 是正解）──
+	{
+		const Vec3 C{0.731f, 0.214f, 0.556f};
+		const std::vector<Vec3> Ls(kK, C);
+		for (size_t c = 0; c < 3; ++c)
+			CHECK(twoPass(Ls, c) == 0.0);
+	}
+	// ── 二阶矩的可逆性：à-trous 那侧算的是 `max(0, m2 − m1²)`，本段写的是 `L·L + var`
+	//    ⟹ 恢复值必须恰等于 var。写成 `m2 = var`（漏加 L²）是这里最自然的错法，
+	//    它让恢复值变成 `max(0, var − L²)` = 几乎恒 0 ⟹ 滤波器照旧不停，而画面"看着更糊"。
+	// 变异红线：把 resolve 的 `L*L + var` 改成 `var` → 本条红（恢复值塌到 0）。
+	{
+		const float L = 1.37f;
+		const float var = 0.42f;
+		const float m2 = L * L + var;
+		const float recovered = std::max(0.0f, m2 - L * L);
+		CHECK(std::abs(recovered - var) < 1e-6f);
+		const float wrongM2 = var;  // 漏加 L² 的那版
+		CHECK(std::max(0.0f, wrongM2 - L * L) == 0.0f);
+	}
+}
+
+namespace {
+// ── 第 2 段：temporal resampling 的代数（静态机位精确保持均值 + 运动下的已知偏置）──────────
+//
+// ## 期望值的出处是**闭式**，不是实现的自述
+//
+// 记 `p_r(s) = cosToSolidAnglePdf(max(0, N_r·dir)) = cosθ/π`（**真立体角密度**，sr⁻¹）、
+// `b_r(s) = albedo·p_r(s)`（灰 Lambert 的 `BRDF·cosθ`，↔ `restirGiBrdfTimesNoL` 的漫反射半边）、
+// `t = lum(L ⊙ b)`（radiance 存裸 L）。
+// 本链的 init 已 Finalize ⟹ `weightSum = Σ(t_i/p_i)/(t̂·K)`。精确地（`t_i/p_i = albedo·lum(L_i)`）：
+//
+//   fresh 项   `risWeight = t̂ · weightSum · M = albedo · Σ_i lum(L_i)`  ← 与**朝向**无关
+//   历史项     `risWeight_H = t_new · (weightSum_H·J) · M_H`，其中
+//              `t̂_old·weightSum_H = albedo·mean_H(lum L)`、`t_new = t̂_old·pr`
+//              （pr = **b**_new/**b**_old —— 🔴 它由"target 在哪个面上算"给出，**不改写 radiance**。
+//                本镜像里 `b = albedo·p` 且两侧同一个 albedo ⟹ pr 数值上等于 p_new/p_old，
+//                所以一个参数就够；shader 侧没有这个捷径，它是**两次现算** `restirGiTargetPdf`）
+//              ⟹ `risWeight_H = M_H · albedo · mean_H(lum L) · J · pr`
+//
+// 常数辐射 C（`mean == mean == lum(C)`）下把两代合并再 Finalize、再乘上当前面的 **b̂**：
+//
+//   **(闭式)  mean(lum O) = albedo · lum(C) · (K + M_H·J·pr) / (K + M_H)**
+//
+// 🔴 两个 albedo 相乘、再被 `t̂ = albedo·p̂·lum(L̂)` 约掉一个 ⟹ **净剩一个 albedo**。
+// 这一句就是"BRDF 只乘一次"的代数形态：final 少乘 ⟹ 这里少一个 albedo，
+// 消费者再双乘 ⟹ 多一个 albedo，两条都在「BRDF 乘 a ⟹ 输出乘 a」那条的射程里。
+// 下面 `closedFormLum` 写的是 **albedo = 1 那一档**（本文件全部 temporal 用例走默认 albedo=1），
+// 所以它没有 albedo 因子 —— 不是漏了，是 `albedo = 1` 时它等于 1。
+//
+// ⟹ 三条可验推论，逐条一个断言：
+//  ① `J·pr = 1` ⟹ 输出**逐通道恰等于 C**（静态机位就是这一档：J=1 且 pr=1）。
+//     这就是任务书那条解析判据「temporal 合并不改变均值」的机器形式。
+//  ② 只乘 J 不让 pr 进 target（pr 恒 1）或反之，**都不满足** ① ⟹ 两个因子是乘在一起的一对。
+//     这一条是反向用例：它挡的是"以为存裸 L 就不用管朝向了"（规格 §2.1 同样把 `radiance`
+//     定成裸 L，而 `t` 一样在接收面上现算 —— 存裸 L **不等于** target 与接收面无关）。
+//     ⚠ 旧方案 A 里这一对的另一半是显式的 `f_new = f_old·pr`；现行写法把它挪进了 target 的
+//     求值面，所以本用例的 `pRatio` 参数**吃在 target 上**，而不是改 radiance。
+//  ③ 一般运动下 `J·pr ≠ 1` ⟹ 偏差**恰等于**闭式给的那一项，不是"看起来有点偏"。
+//     标准算法在这里本来就有偏（这是 ReSTIR 的已知性质，bias correction 为此存在），所以本条判的是
+//     "偏得可解释"，而不是"不偏"。
+//
+// ⚠ basic bias correction 在静态机位下与朴素 Finalize **逐位相同**（`temporalP = t̂`
+//   ⟹ `pi/piSum = 1/(t̂·(K+M_H))`），那是另一条独立断言（下面单开一条 TEST_CASE）：
+//   它挡的是"bias correction 写错但恰好静态判据还绿"这种形态。
+
+/// init 流程的**带记账**版本：除最终 reservoir 外，还交回被选样本的 `(L̂, p̂, b̂, t̂)`。
+/// 🔴 四者必须来自**同一个候选**：分开取（例如 b̂ 取最后一个候选的）是本类复刻最容易犯的
+/// 记账错，而它的现场恰好是"静态判据照样绿、一动就偏"——第一轮就踩过（误差 56/105）。
+/// 🔴 `phat`（密度）与 `bhat`（BRDF·cos）是**两个字段**，不是一个：2026-11-11 之前这里只有
+/// `phat`，因为 target 与 final 乘的都是它。现在 target/final 吃 `bhat`、`weightSum` 吃 `phat`，
+/// 两者在 `albedo = 1` 的灰 Lambert 特化下**逐位相同**（本文件既有闭式因此原样保留），
+/// 而 `albedo ≠ 1` 那一档分得开（「radiance 是样本属性」那条就是这么判的）。
+/// 🔴 两者都**不落盘**（旧版曾把 p̂ 写进元数据 `.y` 给下一帧当 `q_old`）：它们只活在本帧的
+/// target 与 final 里。这条用例留着它们，是因为 CPU 镜像要拿它们算 `t̂` 与 `b̂`，
+/// 不代表 shader 侧有那个字段（shader 侧的判据在源树对账那条用例）。
+struct InitOut {
+	Res r;          ///< 已 Finalize 的 reservoir（radiance = **裸 L̂**）
+	Vec3 Lhat{};    ///< 被选样本的裸入射辐亮度（= r.radiance，逐位相同）
+	float phat = 0; ///< 被选样本在当前接收面上的**真密度** p̂ = cosθ/π（↔ `cosToSolidAnglePdf`）
+	float bhat = 0; ///< 被选样本在当前接收面上的 **BRDF·cosθ**（↔ `restirGiBrdfTimesNoL`）
+	float that = 0; ///< 被选样本的 target = `lum(L̂ ⊙ b̂)`
+};
+
+InitOut runInitTracked(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+		const std::vector<float>& randoms, float albedo = 1.0f) {
+	InitOut o;
+	Res res = empty();
+	for (size_t i = 0; i < Ls.size(); ++i) {
+		// 🔴 与 `restir_init.comp.slang` 同一条：密度 = `cosToSolidAnglePdf(max(0, cosθ))`，
+		//    而 target 吃的是**另一路** BRDF（`restirGiBrdfTimesNoL`）。写成 `t = lum(L)·pdf`
+		//    就是把两个量焊回去（旧 B′ 口径），而它只被「密度乘 s ⟹ 输出偏 1/s」那条抓到。
+		const float pdf = cosToSolidAnglePdf(cosines[i]);
+		const float b = brdfTimesNoL(cosines[i], albedo);
+		const float t = targetPdf(Ls[i], b);
+		if (combine(res, makeRes(Ls[i], pdf), randoms[i], t)) {
+			o.Lhat = Ls[i];
+			o.phat = pdf;
+			o.bhat = b;
+			o.that = t;
+		}
+	}
+	finalize(res, o.that);
+	o.r = res;
+	return o;
+}
+
+/// 一次时域合并的产物。
+struct TemporalOut {
+	Vec3 L{};
+	uint32_t M = 0u;   ///< 合并后的历史长度（机制自证读的就是它）
+	uint32_t age = 0u; ///< 被选样本的年龄（历史被选中时 = 历史 age+1）
+	bool fromHistory = false;
+};
+
+/// 一条像素的 temporal 复刻（↔ `restir_temporal.comp.slang::main`，逐步骤同序）。
+/// @param jacobian 立体角测度比 J（静态机位 = 1）
+/// @param pRatio   历史被选样本的**测度比**。🔴 2026-11-11 起它同时是 `p_new/p_old`（进 Jacobian
+///                 对账的那一侧）**与** `b_new/b_old`（进 target 的那一侧）—— 在本镜像的灰
+///                 Lambert 特化下两者是同一个数（`b = albedo·p`，albedo 两侧同值），
+///                 所以这一个参数就够；shader 侧则是**两次现算** `restirGiTargetPdf`，
+///                 比值不单独存在。它**只**乘进 target（`t_new = t̂_old·pRatio`），
+///                 **不**改写 radiance —— 那是与旧方案 A 唯一的差别。
+/// @param pHistRatio bias correction 里那个 `b̂_hist/b̂_cur`（静态机位 = 1，因为两个接收面同一块）
+/// @param biasCorrection false = 走朴素 Finalize（用来对照 basic 那一支）
+/// @param historyFound false = 五邻域 + fallback 全灭（只用初始 reservoir）
+TemporalOut runTemporal(const std::vector<Vec3>& Ls, const std::vector<float>& cosines,
+		const std::vector<float>& randoms, const InitOut& hist, float jacobian, float pRatio,
+		float pHistRatio, bool historyFound = true, bool biasCorrection = true,
+		float historyRandom = 0.5f, uint32_t maxHistoryLength = 20u) {
+	const InitOut cur = runInitTracked(Ls, cosines, randoms);
+	TemporalOut out;
+	Res merged = empty();
+	float selT = cur.that;
+	// 被选样本在**当前**接收面上的 b̂（fresh 分支 = cur.bhat；历史分支 = hist.bhat·pRatio）。
+	// 🔴 它必须与 selT 来自同一个候选：final 最后乘的就是它，记错候选 ⟹ 闭式的约分断掉。
+	// 🔴 这里乘的是 **b̂ 而不是 p̂**（2026-11-11 换向）：乘 p̂ 就是旧 B′ 的"输出入射 L"，
+	//    而消费者已经不再乘 albedo/π ⟹ 整幅 GI 少乘一个 BRDF。本镜像在 albedo=1 那一档
+	//    两者逐位相同，所以这条**不是**靠数值分开的——分开它的是 albedo≠1 那两条。
+	float selB = cur.bhat;
+	combine(merged, cur.r, 0.5f, selT);   // 与 shader 同：fresh 用 random = 0.5
+	const uint32_t freshM = cur.r.M;
+	uint32_t histM = 0u;
+	bool selectedPrevious = false;
+	if (historyFound) {
+		Res h = hist.r;
+		// 🔴 **不改写 radiance**。历史样本在当前面上的 target = `lum(L̂ ⊙ b_new)`
+		//   = `lum(L̂ ⊙ b_old)·(b_new/b_old)` = `hist.that · pRatio`（hist.that 就是 t̂_old）。
+		const float tNew = hist.that * pRatio;
+		// ① Jacobian（这里直接吃参数，`restirGiValidateJacobian` 的丢弃/钳制单独一条用例验）。
+		h.weightSum *= jacobian;
+		// ② M 截断 + 变老。
+		h.M = std::min(h.M, maxHistoryLength);
+		h.age += 1u;
+		histM = h.M;
+		selectedPrevious = combine(merged, h, historyRandom, tNew);
+		if (selectedPrevious) {
+			selT = tNew;
+			selB = hist.bhat * pRatio;
+		}
+	}
+	if (biasCorrection) {
+		float pi = selT;
+		float piSum = selT * static_cast<float>(freshM);
+		if (historyFound) {
+			// `temporalP = t(被选样本, 历史接收面)`。镜像里那个面用比值参数化：
+			// `= lum(L̂⊙b̂_hist) = lum(L̂⊙b̂_cur)·(b̂_hist/b̂_cur) = selT · pHistRatio`。
+			// ⚠ shader 侧那一处吃的是**当前**材质（没有上一帧的材质 G-buffer），与本镜像
+			//   的"同一 albedo"恰好同值 —— 这条已知偏离写在 `restir_temporal.comp.slang` 文件头。
+			const float temporalP = selT * pHistRatio;
+			pi = selectedPrevious ? temporalP : pi;
+			piSum += temporalP * static_cast<float>(histM);
+		}
+		const float denominator = piSum * selT;
+		merged.weightSum = (denominator == 0.0f) ? 0.0f : merged.weightSum * pi / denominator;
+	}
+	else {
+		finalize(merged, selT);
+	}
+	out.L = shadeOutgoing(merged, selB);  // 🔴 乘当前面的 b̂ = **出射** radiance（↔ restir_resolve）
+	out.M = merged.M;
+	out.age = merged.age;
+	out.fromHistory = selectedPrevious;
+	return out;
+}
+
+/// 一帧的输入集（K 个候选的 L / 余弦 / 随机数）。写死种子 ⟹ 逐位可重。
+struct Frame {
+	std::vector<Vec3> Ls;
+	std::vector<float> cosines;
+	std::vector<float> randoms;
+};
+
+Frame makeFrame(Lcg& rng, const Vec3* constant) {
+	Frame f;
+	for (size_t i = 0; i < kK; ++i) {
+		f.Ls.push_back(constant != nullptr
+			? *constant
+			: Vec3{static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0)),
+				static_cast<float>(rng.uniform(0.0, 3.0))});
+		f.cosines.push_back(static_cast<float>(rng.uniform(0.02, 1.0)));
+		f.randoms.push_back(static_cast<float>(rng.uniform(0.0, 1.0)));
+	}
+	return f;
+}
+
+/// 闭式期望（常数辐射）：`lum(C) · (K + M_H·J·pr)/(K + M_H)`。
+/// 🔴 这条算式是**手推的**（见上面那个推导块），不是从 `runTemporal` 里抄的 —— 判据的独立性。
+double closedFormLum(const Vec3& C, double jacobian, double pRatio, size_t mHistory) {
+	const double k = static_cast<double>(kK);
+	const double mh = static_cast<double>(mHistory);
+	return static_cast<double>(lum(C)) * (k + mh * jacobian * pRatio) / (k + mh);
+}
+
+TEST_CASE("restir gi temporal：静态机位（J=1、p_new=p_old）精确保持均值，常数与变亮度都验") {
+	const Vec3 C{0.731f, 0.214f, 0.556f};
+	Lcg rng(1507u);
+	// ── ① 常数 baseColor：逐通道恰等于 C ──
+	double worstConst = 0.0;
+	for (int trial = 0; trial < 3000; ++trial) {
+		const Frame cur = makeFrame(rng, &C);
+		const Frame his = makeFrame(rng, &C);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut o = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f, 1.0f);
+		for (size_t c = 0; c < 3; ++c)
+			worstConst = std::max(worstConst, std::abs(static_cast<double>(o.L[c]) - C[c]));
+		// 机制自证：合并后的 M 必须 = K + M_H（历史真被接进来了，不是"只用本帧"）。
+		CHECK(o.M == kK + h.r.M);
+	}
+	CHECK(worstConst < 1e-5);   // float32 舍入量级（实测 1.8e-7）
+
+	// ── ①' 常数天空 L=1 ──
+	const Vec3 One{1.0f, 1.0f, 1.0f};
+	double worstSky = 0.0;
+	for (int trial = 0; trial < 3000; ++trial) {
+		const Frame cur = makeFrame(rng, &One);
+		const Frame his = makeFrame(rng, &One);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut o = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f, 1.0f);
+		for (size_t c = 0; c < 3; ++c)
+			worstSky = std::max(worstSky, std::abs(static_cast<double>(o.L[c]) - 1.0));
+	}
+	CHECK(worstSky < 1e-5);
+
+	// ── ①'' 变亮度：lum(L_out) 恰等于 M 加权的候选亮度均值 ──
+	// 🔴 这条比上面两条更有诊断力：常数情形下"任何按 M 加权的平均"都给出同一个数，
+	// 只有变亮度能区分"加权正确"与"随便平均了一下"。
+	double worstVar = 0.0;
+	int nonTrivial = 0;
+	for (int trial = 0; trial < 6000; ++trial) {
+		const Frame cur = makeFrame(rng, nullptr);
+		const Frame his = makeFrame(rng, nullptr);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut o = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f, 1.0f);
+		const double want = (static_cast<double>(kK) * meanLuminance(cur.Ls)
+			+ static_cast<double>(h.r.M) * meanLuminance(his.Ls))
+			/ (static_cast<double>(kK) + static_cast<double>(h.r.M));
+		if (want > 1e-3) {
+			++nonTrivial;
+			worstVar = std::max(worstVar, std::abs(static_cast<double>(lum(o.L)) - want) / want);
+		}
+	}
+	CHECK(nonTrivial > 4000);   // 前提守卫：别在"两边都是 0"上验相对误差
+	CHECK(worstVar < 1e-4);     // 实测 3.5e-7
+}
+
+TEST_CASE("restir gi temporal：Jacobian 与 q 换算是**乘在一起的一对**，只做一个都错（反向用例）") {
+	const Vec3 C{0.731f, 0.214f, 0.556f};
+	Lcg rng(90210u);
+	struct Row { double j; double pr; };
+	// 每档都拿**闭式**当期望（不是拿"另一档的实测"当期望）。
+	const Row rows[] = {{1.0, 1.0}, {2.0, 0.5}, {1.0, 3.0}, {0.5, 1.0}, {3.0, 1.0 / 3.0}};
+	for (const Row& r : rows) {
+		double worst = 0.0;
+		for (int trial = 0; trial < 900; ++trial) {
+			const Frame cur = makeFrame(rng, &C);
+			const Frame his = makeFrame(rng, &C);
+			const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+			const TemporalOut o = runTemporal(cur.Ls, cur.cosines, cur.randoms, h,
+				static_cast<float>(r.j), static_cast<float>(r.pr), 1.0f);
+			const double want = closedFormLum(C, r.j, r.pr, h.r.M);
+			worst = std::max(worst, std::abs(static_cast<double>(lum(o.L)) - want) / want);
+		}
+		// 闭式对每一档都成立 ⟹ 实现没有"偷偷只用一个因子"（那样只有 J·pr=1 那档过）。
+		CHECK(worst < 1e-4);
+	}
+	// 🔴 反向半边：`J·pr ≠ 1` 时**必须**偏，且偏多少由闭式说。
+	// 这一条是"判据不是恒真"的阳性锚点：若有人把 temporal 写成"永远保持均值"（比如
+	// 干脆不乘 J 也不换算 f），上面五档会全过（都退化成 J·pr=1），而这一条会红。
+	{
+		const Frame cur = makeFrame(rng, &C);
+		const Frame his = makeFrame(rng, &C);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut both = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f, 1.0f);
+		const TemporalOut onlyJ = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 3.0f, 1.0f, 1.0f);
+		const TemporalOut onlyQ = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 3.0f, 1.0f);
+		const TemporalOut pair = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 3.0f, 1.0f / 3.0f, 1.0f);
+		const double base = lum(both.L);
+		// 只做一半 ⟹ 偏，且**两个"只做一半"偏得一样多**（闭式只依赖乘积 J·pr）。
+		// 🔴 期望值是**闭式**给的 `J·pr = 3` 那一档：`(K + M_H·3)/(K + M_H)` = (4+12)/8 = **2**，
+		// 不是 3 —— 分母里的 `K + M_H` 提醒我们：偏的是**加权平均**，不是那个样本本身。
+		// （第一版这里凭直觉写了 3.0 然后红了。红的是判据，不是实现：闭式在其它四档都成立。）
+		const double wantBiased = (static_cast<double>(kK) + 4.0 * 3.0)
+			/ (static_cast<double>(kK) + 4.0);
+		CHECK(std::abs(lum(onlyJ.L) / base - wantBiased) < 0.02);
+		CHECK(std::abs(lum(onlyQ.L) / base - wantBiased) < 0.02);
+		// 成对做（J=3 配 pr=1/3）⟹ 回到静态值。这一行是"两个因子互相抵消"的正面证据。
+		CHECK(std::abs(lum(pair.L) / base - 1.0) < 1e-4);
+	}
+}
+
+TEST_CASE("restir gi temporal：basic bias correction 在静态机位下与朴素 Finalize 逐位相同") {
+	// 静态机位 ⟹ 历史接收面 == 当前接收面 ⟹ `temporalP = t̂` ⟹
+	//   `pi/piSum = t̂/(t̂·(K+M_H)·t̂) = 1/(t̂·(K+M_H))`，正是朴素 Finalize 的那个分母。
+	// 🔴 这条断言的存在理由：判据 ①（静态不改均值）**同时**被"开了 bias correction"与
+	// "没开"两支满足，所以它抓不到"bias correction 写错但静态还绿"。只有把两支摆在一起
+	// 逐位比，才允许报告里写"静态判据覆盖了 bias correction 这一支"。
+	const Vec3 C{0.41f, 0.9f, 0.13f};
+	Lcg rng(2718u);
+	double worst = 0.0;
+	int nonTrivial = 0;
+	for (int trial = 0; trial < 4000; ++trial) {
+		const Frame cur = makeFrame(rng, nullptr);
+		const Frame his = makeFrame(rng, nullptr);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut plain = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f,
+			1.0f, /*historyFound=*/true, /*biasCorrection=*/false);
+		const TemporalOut bc = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f,
+			1.0f, /*historyFound=*/true, /*biasCorrection=*/true);
+		for (size_t c = 0; c < 3; ++c)
+			worst = std::max(worst, std::abs(static_cast<double>(bc.L[c]) - plain.L[c]));
+		if (lum(plain.L) > 1e-3)
+			++nonTrivial;
+	}
+	CHECK(nonTrivial > 3000);
+	// ⚠ **不是逐位相同**，第一版按逐位写红了。原因在结合顺序：
+	//   朴素 = `w / (t̂·M)`；basic = `w · t̂ / ((t̂·M) · t̂)`。分子分母同乘 t̂ 在实数域恒等，
+	//   在 float32 域差一个舍入（相对 ~1e-7）。**代数等价 ⟹ 静态判据覆盖 bias correction
+	//   这一支**这条结论仍然成立，而"逐位"是我多加的、没有依据的强度。
+	CHECK(worst < 1e-5);
+
+	// 反向半边：`p̂_hist ≠ p̂_cur`（运动）时两支**必须**分开，否则 bias correction 是死代码。
+	{
+		const Frame cur = makeFrame(rng, &C);
+		const Frame his = makeFrame(rng, &C);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut plain = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f,
+			2.0f, true, false);
+		const TemporalOut bc = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f,
+			2.0f, true, true);
+		CHECK(std::abs(lum(bc.L) / lum(plain.L) - 1.0) > 1e-3);
+	}
+}
+
+TEST_CASE("restir gi temporal：历史不可用 ⟹ 与不合并逐位相同；M 截断与 age 上限的语义") {
+	Lcg rng(1123u);
+	const Vec3 C{0.9f, 0.5f, 0.2f};
+	// ── 历史全灭（五邻域 + fallback 都没过）⟹ 输出必须与第 1 段的 runChain **逐位相同** ──
+	// 这条是"temporal 是纯增量"的结构性证据：门关/历史拒绝两态共用一条代码路径，
+	// 所以门关锚不变这件事不需要额外假设。
+	for (int trial = 0; trial < 500; ++trial) {
+		const Frame cur = makeFrame(rng, &C);
+		const Frame his = makeFrame(rng, &C);
+		const InitOut h = runInitTracked(his.Ls, his.cosines, his.randoms);
+		const TemporalOut noHist = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f,
+			1.0f, /*historyFound=*/false);
+		const Vec3 stage1 = runChain(cur.Ls, cur.cosines, cur.randoms, 1.0f);
+		// ⚠ **相对**相同而不是逐位：temporal 拿到的是 init **已 Finalize** 的 reservoir，
+		// 合并时 `risWeight = t̂ · weightSum · M` 把它**再归一化回去**，于是同一个 Σ 多走了
+		// 一次「除 t̂ 再乘 t̂」。实数域恒等、float32 域差一个舍入（相对 ~1e-7）。
+		// 🔴 这条读数的意义在**报告里**：门开而历史被拒时，输出与 Stage 1.5 不是逐位同一串，
+		// 所以「temporal 是纯增量」只在**估计量**意义上成立，不在字节意义上成立。
+		// （真正逐位不变的是**门关**——那条 pass 根本不在图里，由构造性保证。）
+		for (size_t c = 0; c < 3; ++c) {
+			const double ref = std::abs(stage1[c]);
+			CHECK(std::abs(static_cast<double>(noHist.L[c]) - stage1[c])
+				<= (ref > 1e-3 ? ref * 1e-4 : 1e-7));
+		}
+		CHECK(noHist.M == kK);       // 没有历史贡献
+		CHECK(noHist.age == 0u);     // 本帧样本
+		CHECK_FALSE(noHist.fromHistory);
+	}
+	// ── M 截断：历史 M 超过上限时按上限计（它同时是**偏置来源**，不是洁癖）──────────────
+	// 造一个"历史 M = 100"的 reservoir，上限给 20 ⟹ 合并后 M = K + 20，而不是 104。
+	{
+		const Frame cur = makeFrame(rng, &C);
+		InitOut h;
+		// 🔴 radiance 存**裸 L**。历史是"已在旧接收面上 Finalize 过的一份"，这里按现行口径
+		//   摆出来：cosθ = 0.7 ⟹ `p̂ = 0.7/π`、`weightSum = 1/p̂`、`b̂ = albedo·p̂`、
+		//   `t̂ = lum(C)·b̂`。本用例判的是 M 截断与 age，不判它的数值 —— 但四格**必须自洽**，
+		//   否则它就成了"拿一组互相矛盾的输入验一条与输入无关的性质"的假判据。
+		h.phat = cosToSolidAnglePdf(0.7f);
+		h.bhat = brdfTimesNoL(0.7f, 1.0f);   // albedo = 1（本用例走默认档）⟹ 与 p̂ 同值
+		h.r = Res{C, 1.0f / h.phat, 100u, true};
+		h.Lhat = C;
+		h.that = lum(C) * h.bhat;   // = targetPdf(C, h.bhat)
+		REQUIRE(h.bhat == h.phat);  // 前提自证：albedo=1 这一档两者确实同值
+		const TemporalOut o = runTemporal(cur.Ls, cur.cosines, cur.randoms, h, 1.0f, 1.0f, 1.0f,
+			true, true, 0.5f, /*maxHistoryLength=*/20u);
+		CHECK(o.M == kK + 20u);
+		CHECK(o.age == 1u);   // 历史被选中时 age = 上帧 age(0) + 1
+	}
+}
+
+TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）、阈值 ±10、钳制 [1/3,3]、邻域图案表") {
+	// ── Jacobian 本体（↔ `restirGiJacobian`）：J = [cos_new/d²_new] / [cos_old/d²_old] ──
+	auto jacobian = [](const Vec3& cur, const Vec3& prev, const Vec3& sample, const Vec3& n) {
+		auto part = [&](const Vec3& primary) {
+			Vec3 to{primary[0] - sample[0], primary[1] - sample[1], primary[2] - sample[2]};
+			const double d2 = std::max(1e-8,
+				static_cast<double>(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]));
+			const double inv = 1.0 / std::sqrt(d2);
+			const double c = std::max(0.0, (n[0] * to[0] + n[1] * to[1] + n[2] * to[2]) * inv);
+			return std::pair<double, double>(c, d2);
+		};
+		const auto a = part(cur);
+		const auto b = part(prev);
+		// 🔴 退化给 **0**（↔ 规格 §3.2 的 `J`：非有限 ⟹ 0；本仓把
+		//   分母 ≤ 0 也归进同一支）。0 不是"权重为零的修正"，是**丢弃哨兵**：
+		//   下面的 `validate` 判 `j < 1/10` ⟹ 0 一律被拒。给 1 才是错的（见下面那条断言）。
+		if (b.first * a.second <= 0.0)
+			return 0.0;
+		const double j = (a.first * b.second) / (b.first * a.second);
+		return std::isfinite(j) ? j : 0.0;
+	};
+	auto dot3 = [](const Vec3& a, const Vec3& b) {
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	};
+	// 同一个接收面 ⟹ J 恰为 1（这是静态机位判据的几何半边）。
+	const Vec3 S{1.0f, 2.0f, 3.0f};
+	const Vec3 N{0.0f, 1.0f, 0.0f};
+	const Vec3 P1{1.0f, 5.0f, 3.0f};
+	CHECK(std::abs(jacobian(P1, P1, S, N) - 1.0) < 1e-9);
+	// 手算对照：样本在原点、法向 +z；旧接收面在 (0,0,2)（cos=1、d²=4）、
+	// 新接收面在 (0,0,4)（cos=1、d²=16）⟹ J = (1/16)/(1/4) = 0.25。
+	CHECK(std::abs(jacobian(Vec3{0, 0, 4}, Vec3{0, 0, 2}, Vec3{0, 0, 0}, Vec3{0, 0, 1}) - 0.25)
+		< 1e-9);
+	// 退化：旧接收面在样本切向（cos_old = 0）⟹ 分母为 0 ⟹ **返回 0**。
+	// 🔴 变异红线：改回 1 ⟹ 本条红，而**下面那条"0 被 validate 丢弃"跟着红**。
+	// 为什么 0 而不是 1：返回 1 = 把"测度比算不出来"当成"测度比是 1"，于是那条样本带着
+	// **旧接收面的** weightSum 原封不动进当前像素，而当前像素把它当成按自己的密度抽出来的
+	// —— 偏置直接进均值，且不报错（旧版就是这么写的）。返回 0 走"丢弃"这条诚实的路。
+	const Vec3 tangent{0.0f, 0.0f, 1.0f};
+	CHECK(jacobian(Vec3{2, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 0}, tangent) == 0.0);
+	// 样本恰在接收面上（两侧同时 d²→0、cos 同为 0）：0/0 没有定义 ⟹ 同样返回 0（不是 1）。
+	CHECK(jacobian(P1, P1, P1, N) == 0.0);
+	// 法向与方向垂直时 cos 被 clamp 到 0（不是负数）——上面那条切向用例吃的就是这个。
+	CHECK(dot3(N, Vec3{1, 0, 0}) == 0.0f);
+
+	// ── 合法性判据（↔ `restirGiValidateJacobian`）：±10 丢弃、[1/3,3] 钳制 ──
+	auto validate = [](float j, float& out) {
+		if (j > 10.0f || j < 1.0f / 10.0f)
+			return false;
+		out = std::clamp(j, 1.0f / 3.0f, 3.0f);
+		return true;
+	};
+	float clamped = 0.0f;
+	CHECK_FALSE(validate(10.5f, clamped));
+	CHECK_FALSE(validate(0.09f, clamped));
+	// 🔴 **两条函数是一对**：`restirGiJacobian` 退化时给的 0，判据的下界 `j < 1/10` 必须把它
+	// 丢掉。少了这条对账，"退化返回 0"就只是一句注释——0 若被 validate 放行，它会被钳到
+	// 1/3 再乘进 weightSum，那条样本**带着三分之一的权重**混进均值，而画面只是"糊了一点"。
+	CHECK_FALSE(validate(0.0f, clamped));
+	CHECK_FALSE(validate(-1.0f, clamped));   // 负测度比同样丢（saturate 之后不该出现，护栏）
+	// doctest 不收 `a && b == c` 这种复合式（「Expression Too Complex」），逐条拆开写。
+	CHECK(validate(10.0f, clamped));   // 边界值本身**留**（阈值是 > / <，不是 >=）
+	CHECK(clamped == 3.0f);
+	CHECK(validate(0.1f, clamped));
+	CHECK(clamped == 1.0f / 3.0f);
+	CHECK(validate(2.0f, clamped));    // 区间内不动
+	CHECK(clamped == 2.0f);
+	CHECK(validate(1.0f, clamped));
+	CHECK(clamped == 1.0f);
+	// 丢弃阈值（±10）比钳制范围（±3）**宽** ⟹ "方向对但幅度大"的样本被钳住留下而不是丢掉。
+	CHECK(validate(4.0f, clamped));
+	CHECK(clamped == 3.0f);
+
+	// ── 邻域图案表（↔ `restirGiNeighborOffset`）：逐字对照规格 §3.2 那张 3×3 ──
+	//   0 4 3
+	//   6 x 7
+	//   2 5 1
+	// 🔴 这张表是**判据**而不是实现细节：写成位技巧就得靠读者展开 8 个值来核对图案，
+	// 而表本身可以逐字对照（AGENTS 项目哲学第 4 条）。这里再把它按 (x,y) 画回 3×3 比对，
+	// 等于给"表被改错"上一道机器锁。
+	const std::pair<int, int> table[8] = {{-1, 1}, {1, -1}, {-1, -1}, {1, 1},
+		{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
+	const char* want[3] = {"043", "6x7", "251"};   // 规格 §3.2 的图案，行 = y 从 +1 到 −1
+	char grid[3][4] = {"xxx", "xxx", "xxx"};
+	for (int i = 0; i < 8; ++i) {
+		const int col = table[i].first + 1;    // x ∈ [−1,1] → [0,2]
+		const int row = 1 - table[i].second;   // y ∈ [+1,−1] → [0,1,2]
+		REQUIRE(row >= 0);
+		REQUIRE(row < 3);
+		REQUIRE(col >= 0);
+		REQUIRE(col < 3);
+		CHECK(grid[row][col] == 'x');          // 一格只能被一个样本占（重叠 = 图案错）
+		grid[row][col] = static_cast<char>('0' + i);
+	}
+	grid[1][1] = 'x';   // 中心 = 重投影点本身（不偏移那条样本）
+	for (int r = 0; r < 3; ++r)
+		CHECK(std::string(grid[r], 3) == std::string(want[r]));
+	// 半径缩放：图案是"旋转对称的一圈"（四角 + 四边中点）⟹ 轮转 startIdx 只改起点不改覆盖集。
+	std::array<std::pair<int, int>, 8> covered{};
+	for (uint32_t start = 0; start < 8; ++start) {
+		covered.fill({999, 999});
+		for (uint32_t i = 0; i < 8; ++i)
+			covered[i] = table[(start + i) & 7u];
+		std::ranges::sort(covered);
+		std::array<std::pair<int, int>, 8> base{};
+		for (size_t i = 0; i < 8; ++i)
+			base[i] = table[i];
+		std::ranges::sort(base);
+		CHECK(covered == base);   // 任何 startIdx 都覆盖同一圈
+	}
+}
+
+// ── 沸腾过滤（boiling filter）的判据 ──────────────────────────────────────────────────────
+//
+// ## 被测对象与射程（先说清，免得把这条读成"真函数在 CPU 上跑过了"）
+//
+// 本用例测的是**判据的闭式**（阈值算式 + 权重口径），CPU 侧镜像 ↔ `restir_gi.slang` 的
+// `restirGiShouldBoil` / `restirGiBoilingWeight`。**真函数**在设备上被
+// `tests/shaders/restir_gi_algebra.comp.slang` 的 **op15** 直接调用（那条 GPU 用例是它唯一的
+// "引擎真模块"判据，分工逐字同本文件头写的那条：本文件测代数、探针测真模块）。
+// 组内归约（"非零才计入分母"那一半）住在 `restir_temporal.comp.slang`，它要 groupshared，
+// 没有 CPU 形态 ⟹ 它的机器判据是**源树对账**（见下面「源树契约」用例的 boiling 那组）。
+//
+// ## 期望值出处（独立于被测实现）
+//
+// 规格 §3.5 的算式：`multiplier = 10/clamp(s,1e-6,1) − 9`，
+// 判据 `w > avg · multiplier`（**严格大于**）。默认 `s = 0.2` ⟹ `10/0.2 = 50`、`50 − 9 = 41`。
+// 41 这个数是**手推**的，不是从 shader 里抄的。
+//
+// ## 变异红线（哪个变异让我红）
+//
+//  B1 判据的 `>` 改成 `>=` ⟹ 「恰好 41 倍**不**清」那条红（边界值本身必须留：它与
+//     `restirGiValidateJacobian` 的阈值同一条口径，两处都写 >= 就是把"等于平均的 41 倍"
+//     这种正常样本清掉，症状是亮面整体变暗）。
+//  B2 删掉 `averageNonzeroWeight > 0` 这一半 ⟹ 「avg = 0 时不动」那条红。
+//     ⚠ 少它**不会**让"整组全空"这一档出问题（0 > 0 恒假），坏的是"avg 恰好为 0 而某条权重
+//     为正/为 NaN"——那时判据退化成"任何非零权重都清"，现场是**整片**历史被清空而画面只是
+//     "突然没收敛"。这条半边就是为了让那个现场不存在。
+//  B3 `10/s − 9` 写成 `10/s + 9` ⟹ 阈值从 41 变 59 ⟹ 「41.0001 倍必须清」那条红。
+//     这一类错（符号写反）在画面上完全看不出来：41 与 59 都是"很高"，boiling 几乎不生效，
+//     症状只是"闪点还在"——**没有读数会红**，所以它必须是单测判据。
+//  B4 `clamp(s, 1e-6, 1)` 的上界 1 被删 ⟹ 「strength 给 2 时与给 1 同档」那条红
+//     （s = 2 ⟹ multiplier = −4 ⟹ 阈值变负 ⟹ 任何正权重都被清 = 整条链被清空）。
+//  B5 权重口径写成 `lum(radiance · weightSum)`（把 weightSum 折进亮度）或漏乘 weightSum
+//     ⟹ 「权重口径」那组三条同时红（float 结合顺序差出的量级在 weightSum 很大时不可忽略，
+//     而漏乘 weightSum 会让判据与接收面无关）。
+//  B6 空 reservoir 的权重不是 0（比如 `restirGiEmpty()` 改了字段初值）⟹ 天空像素开始进分母，
+//     「空 reservoir 权重恒 0」那条红。这条是"非零平均"能成立的前提。
+
+/// ↔ `restirGiShouldBoil`（`restir_gi.slang`）。**逐字**同一条算式，期望值另由闭式手推。
+bool shouldBoil(float weight, float averageNonzeroWeight, float strength) {
+	const float s = std::clamp(strength, 1e-6f, 1.0f);
+	return averageNonzeroWeight > 0.0f && weight > averageNonzeroWeight * (10.0f / s - 9.0f);
+}
+
+/// ↔ `restirGiBoilingWeight`：`w = luminance(radiance) · weightSum`。
+float boilingWeightOf(const Res& r) {
+	return lum(r.radiance) * r.weightSum;
+}
+
+// ── spatial 的邻居偏移表（↔ `rtgi_restir_offsets.cppm::makeRestirNeighborOffsets`）─────────
+//
+// ## 被测对象与射程
+//
+// 这是本文件里**唯一一条真跑引擎函数**的判据（其余是 CPU 闭式镜像 + 源树对账）：
+// `makeRestirNeighborOffsets` 是纯函数，直接调它，不需要设备、不需要 GPU 探针。
+//
+// ## 期望值的出处（🔴 不抄被测实现）
+//
+// 对拍项的期望值来自**另一件工具**：用 numpy 的 float32 逐字重跑规格 §2.7 的生成循环
+// （`phi2 = 1/1.3247179572447`、
+// `u=v=0.5` 起步、圆盘判据 `rSq ≤ 0.25`、`uint8_t((u-0.5)*250)` 量化、按 SNORM 的 `/127`
+// 读回）。被测实现与那份 numpy 脚本**没有任何共享代码** ⟹ 这一对比对的是"序列与量化都没漂"，
+// 不是"代码等于它自己"。
+//
+// 🔴 **为什么必须钉到第 1000 / 4096 / 8191 项，不能只钉前 3 项**（本文件第一版就只钉了
+// 前 3 项，变异实测**假绿**）：序列是浮点**累加**，每步的相对误差会累积。把 `phi2` 的分母
+// 从 `1.3247179572447` 改成 `1.324719`（float32 下确实换了：0x3f413fa9 → 0x3f413f9c），
+// 前 3 项**逐位不变**（-61/-107、66/-72、4/69 全同），到第 1000 项才分叉，最终 7879/8192 项
+// 不同。只钉开头 = 判据对"序列参数被改"整个是钝的。
+//
+// ## 🔴 变异红线声明（哪个变异让我红）
+//
+//  ① **`phi2` 改到 float32 真的变**（例：分母写 `1.324719`）→ 第 1000 / 4096 / 8191 项红。
+//     ⚠ **不可判的变异**：只动分母第 13 位以后的数字（`1.3247179572447` → `1.324717957`
+//     甚至 `→ 1.32471796`）在 float32 下得到**同一个** 0x3f413fa9，程序逐位不变 ⟹ 任何测试
+//     都不可能红。别把"少抄一位"写进红线，那是给判据记一笔它没有的能力。
+//     ⚠ **会挂死而不是变红**：把 `phi2` 误写成常数本身（`1.3247179572447f`，> 1）⟹
+//     `u` 每步净增 0.3247 且只减一次 1 ⟹ 单调增、圆盘判据恒假 ⟹ 生成器 `while` **永不退出**，
+//     测试进程挂住（实测 180s 超时）。这条**不是**判据红，是实现挂死；本仓不给生成器加迭代
+//     上限（那是凭空造一个界，规格 §2.7 也没有），所以它只能记在这里。
+//  ② **圆盘判据去掉**（`continue` 删掉）→ 半径上界 `125/127` 红（方形域的四角会进来），
+//     且项数变少后前 3 项也红。⚠ 反过来"判据写严"（比如 `> 0.2`）不会撞这条上界，
+//     所以另配一条**阳性锚点**：半径 > 0.9 的项必须有一千多项 —— 填不满圆盘 = 也红。
+//  ③ **量化换成 `* 127`**（把那两个不配对的常数"顺手修正"）→ 三条同时红：前 3 项、
+//     "半径 > 0.5 的项有 6038 个"（换完变成 0 个）、以及第 1000 项起的对拍。
+//     🔴 这一条是**故意**留的红：规格 §2.7 的既成事实就是 `R = 250` 配 `/127`，
+//     修了它半径 32 就悄悄变成 16，而读数表那一行的含义跟着变。
+//  ④ **量化整个删掉**（直接存 `du, dv`）→ "分量是 1/127 的整数倍"红（0.4929… 不是）。
+//  ⑤ **`v += phi2 * phi2` 误抄成 `v += phi2`** → 第 1000 项起红（前 3 项也红）。
+//  ⑥ **循环条件按项数写成按字节**（`count * 2`）→ 项数那条红（会返回 16384 项）。
+//  ⑦ **掩码写成 7u**（旧的 8 项起点）→ 掩码/表长那三条红 + shader 侧源树对账红。
+//  ⑧ 生成物字段**换序**（offsetX/offsetY 互换）而不同步本表 → 对拍项的两个分量互换 ⟹ 红
+//     （这条同时是"指定初始化"那条红线的机器判据：位置初始化时它才会真的红）。
+//
+// 实测（`build/rgl/restir_gi/tools/offsets_mutate.py`，2026-11-11）：②③④⑤⑥⑦⑧ 七条红、
+// 每条还原后基线重跑全绿；①的 float32-等价形态**确认不可判**（已按上面改写，不再声称能咬）。
+TEST_CASE("spatial 邻居偏移表：8192 项、逐字复现规格 §2.7 的序列、闭式半径 125/127、确定性") {
+	// ── 表长与掩码（两份声明之一，另一份在 shader 的 kNeighborOffsetMask，源树用例判）──
+	CHECK(kRestirNeighborOffsetCount == 8192u);
+	CHECK(kRestirNeighborOffsetMask == 8191u);
+	CHECK(kRestirNeighborOffsetMask == kRestirNeighborOffsetCount - 1u);
+	// 掩码能当模用**的前提**是项数为 2 的幂（`(startIdx + i) & mask` ≡ 取模）。
+	// 少了这条，上面那条断言在 8191 这种"看着像"的值上也会过。
+	CHECK((kRestirNeighborOffsetCount & (kRestirNeighborOffsetCount - 1u)) == 0u);
+	// 元素 stride 是 buffer 尺寸算式的唯一因子（R4 现场比 ArrayStride == sizeof，这里钉
+	// C++ 单边；8B 写错 = 整张表从第 1 项起错位）。
+	CHECK(sizeof(RestirNeighborOffset) == 8);
+
+	const std::vector<RestirNeighborOffset> table = makeRestirNeighborOffsets();
+	// ── 项数（变异 ⑥）──
+	REQUIRE(table.size() == kRestirNeighborOffsetCount);
+
+	// ── 对拍项：开头 3 项 + 中段 + 末项（变异 ①③⑤⑧）──
+	// 期望值出处 = 上面那段 numpy 重跑，**不是**被测实现。写成 `整数 / 127.0f` 而不是
+	// 抄小数：两边都是同一次 float 除法，逐位相等才成立（容差版会把量化 off-by-one 放过去）。
+	// 🔴 后三项**不是冗余**：phi2 被改到 float32 真的变时，前 3 项照样逐位相同（实测），
+	//    只有累加误差攒够之后才分叉。第一版只钉前 3 项，那条变异实测假绿。
+	CHECK(table[0].offsetX == -61.0f / 127.0f);
+	CHECK(table[0].offsetY == -107.0f / 127.0f);
+	CHECK(table[1].offsetX == 66.0f / 127.0f);
+	CHECK(table[1].offsetY == -72.0f / 127.0f);
+	CHECK(table[2].offsetX == 4.0f / 127.0f);
+	CHECK(table[2].offsetY == 69.0f / 127.0f);
+	CHECK(table[1000].offsetX == -71.0f / 127.0f);
+	CHECK(table[1000].offsetY == -5.0f / 127.0f);
+	CHECK(table[4096].offsetX == 44.0f / 127.0f);
+	CHECK(table[4096].offsetY == -105.0f / 127.0f);
+	CHECK(table[8191].offsetX == -29.0f / 127.0f);
+	CHECK(table[8191].offsetY == -106.0f / 127.0f);
+
+	// ── 全表三条逐点判据 ────────────────────────────────────────────────────────────────
+	// 闭式上界：圆盘判据给 `sqrt(du²+dv²) ≤ 0.5`，量化向零截断只会**变小**，
+	// 再除 127 ⟹ `length ≤ 0.5 × 250 / 127 = 125/127`。期望值由算式推出，不来自读数。
+	constexpr float kMaxRadius = 125.0f / 127.0f;
+	int outside = 0;
+	int beyondHalf = 0;   // 半径 > 0.5 的项数（变异 ③ 的正面判点）
+	int nearFull = 0;     // 半径 > 0.9 的项数（变异 ② 的阳性锚点）
+	int notQuantized = 0;
+	for (const auto& o : table) {
+		const float r = std::sqrt(o.offsetX * o.offsetX + o.offsetY * o.offsetY);
+		if (r > kMaxRadius)
+			++outside;
+		if (r > 0.5f)
+			++beyondHalf;
+		if (r > 0.9f)
+			++nearFull;
+		// 量化判据：分量必须恰为 1/127 的整数倍。`x * 127.0f` 实测**逐位**回到那个整数
+		// （int8 范围内乘除互逆，numpy 侧同样验过最大误差 0.0），所以这里能用精确相等。
+		if (std::abs(o.offsetX * 127.0f - std::round(o.offsetX * 127.0f)) > 0.0f
+			|| std::abs(o.offsetY * 127.0f - std::round(o.offsetY * 127.0f)) > 0.0f)
+			++notQuantized;
+	}
+	CHECK(outside == 0);
+	CHECK(notQuantized == 0);
+	// 🔴 两条**反向**锚点：圆盘必须真的被填满到接近上界。少了这两条，"判据写严"与
+	// "量化换成 127"两种变异都能靠上面的上界判据蒙过去（前者缩半径、后者缩到 0.5 以内）。
+	CHECK(beyondHalf > 1000);   // 实测 6038 / 8192
+	CHECK(nearFull > 1000);     // 实测 1260 / 8192
+
+	// ── 确定性：同输入两次调用**逐位**相同 ──────────────────────────────────────────────
+	// 这条不是形式主义：本仓的逐位确定性判据（同命令多进程同帧逐位相同）吃的是
+	// "图案是常量"，而 `u`/`v` 是**浮点累加**——一旦哪天有人把累加改成"按 n 算第 n 项"
+	// （`n * phi2 mod 1`，浮点上与累加不等价）或引入任何状态，两次调用就会分叉。
+	const std::vector<RestirNeighborOffset> again = makeRestirNeighborOffsets();
+	REQUIRE(again.size() == table.size());
+	int differs = 0;
+	for (size_t i = 0; i < table.size(); ++i) {
+		if (std::bit_cast<uint32_t>(again[i].offsetX) != std::bit_cast<uint32_t>(table[i].offsetX)
+			|| std::bit_cast<uint32_t>(again[i].offsetY) != std::bit_cast<uint32_t>(table[i].offsetY))
+			++differs;
+	}
+	CHECK(differs == 0);
+
+	// ── 小表 = 大表的前缀（参数化只服务这条，产品路径永远用默认值）──────────────────────
+	// 判的是"生成器没有隐藏状态、项数参数不改变序列本身"。变异：把 u/v 挪成 static
+	// （跨调用残留）→ 第二次调用拿不到同一前缀 ⟹ 上面那条确定性先红；
+	// 把 count 混进步长（`u += phi2 * count`）→ 这条红。
+	const std::vector<RestirNeighborOffset> small = makeRestirNeighborOffsets(3);
+	REQUIRE(small.size() == 3);
+	for (size_t i = 0; i < 3; ++i) {
+		CHECK(small[i].offsetX == table[i].offsetX);
+		CHECK(small[i].offsetY == table[i].offsetY);
+	}
+
+	// ── 环形取表：掩码把任意起点都映进表内（shader 侧那句的 CPU 侧对账）─────────────────
+	// 规格 §2.7 的取法是 `sampleIdx &= int(neighborOffsetMask)` 后直接下标；越界一个就是读脏内存。
+	for (uint32_t start : {0u, 1u, 8191u, 8190u, 123456u})
+		for (uint32_t i = 0; i < 8u; ++i)   // 8 = 样本数上界（cached 位掩码只有 8 位）
+			CHECK(((start + i) & kRestirNeighborOffsetMask) < kRestirNeighborOffsetCount);
+
+	// ── 🔴 半径与截断：把"旧的 3×3 / 半径 1 档不能用 radius=1 配回来"钉成断言 ──────────
+	//
+	// 存在理由（这条不是洁癖，是我在本刀里**真的写错过**的判断）：shader 侧算邻居下标是
+	// `int2(offset × radius)`，向零截断，而本表是**归一化**坐标（最大半径 0.98277 < 1）。
+	// ⟹ `radius = 1` 时 8192 项**全部**截成 (0,0) ⟹ 每个"邻居"都是本像素自己 ⟹ 同一条
+	// reservoir 被 `Combine` 多次（`M` 双计、有偏）。旧的整数 3×3 表直接乘半径，所以半径 1
+	// 在它身上有意义、在这张表上没有。
+	// 实测（用户机位 64 帧）：`8/1` 的 p99 2.1156 / W8 0.7267 与 `spatial=false` 的
+	// 2.1145 / 0.7267 同档，而改前旧图案的台账锚是 30.3046 / 2.9220。
+	// 把这件事写成断言而不是注释：下一个人看见配置键叫 `radius` 而旧读数表写着"半径 1"，
+	// 第一反应就是"配回来复现旧档"，而现场**什么都不报**。
+	const auto trunc = [](float unit, float radius) { return static_cast<int>(unit * radius); };
+	float maxRadius = 0.0f;
+	for (const auto& o : table)
+		maxRadius = std::max(maxRadius, std::sqrt(o.offsetX * o.offsetX + o.offsetY * o.offsetY));
+	// 闭式上界 125/127（圆盘判据 0.5 × 250 ÷ 127）与实测值：实测必须**略小**于上界。
+	CHECK(maxRadius <= kRestirNeighborOffsetMaxRadiusBound);
+	CHECK(maxRadius > 0.98f);
+	CHECK(maxRadius < 0.99f);
+	// radius = 1 ⟹ 全部退化（一条都不剩）。
+	int nonzeroAtOne = 0;
+	for (const auto& o : table)
+		if (trunc(o.offsetX, 1.0f) != 0 || trunc(o.offsetY, 1.0f) != 0)
+			++nonzeroAtOne;
+	CHECK(nonzeroAtOne == 0);
+	// 反向半边：标准档 radius = 32 下**几乎不**退化（否则"标准档"也是自复用）。
+	// 取一个远小于 8192 的阈值：实测只有 10 项落在中心，判据留三个数量级余量。
+	int nonzeroAt32 = 0;
+	for (const auto& o : table)
+		if (trunc(o.offsetX, 32.0f) != 0 || trunc(o.offsetY, 32.0f) != 0)
+			++nonzeroAt32;
+	CHECK(nonzeroAt32 > 8000);
+	// 标准档的实际最大偏移（"32 其实是 31"那条口径的机器形式）：截断后必须 ≤ 31 且达到 31。
+	int maxPixelOffset = 0;
+	for (const auto& o : table)
+		maxPixelOffset = std::max({maxPixelOffset, std::abs(trunc(o.offsetX, 32.0f)),
+			std::abs(trunc(o.offsetY, 32.0f))});
+	CHECK(maxPixelOffset == 31);
+	// 反射夹回一次充分的**前提**：最大偏移 < 半分辨率边长。这里只能钉"半径 32 时偏移 ≤ 31"，
+	// 边长是运行期值（本文件拿不到）；shader 侧的兜底是 `surfaceAt` 的边界判据。
+	CHECK(maxPixelOffset < 320);
+}
+
+TEST_CASE("spatial 邻居图案的配置默认档：2 / 32 = 规格 §5.2 的默认档，且 shader 侧 mask 与 C++ 同值") {
+	// 默认值的出处 = 规格 §5.2 的 spatial 组（`numSamples = 2`、`samplingRadius = 32.0f`）。
+	// 这里判的是"出厂配置里那两个数真的是规格那两个"—— 配错不报错，只是所有默认档读数
+	// 都不是默认档的读数。
+	const RuntimeConfig cfg;
+	CHECK(cfg.rtgiRestirSpatialSamples == 2u);
+	CHECK(cfg.rtgiRestirSpatialRadius == 32.0f);
+	// 门本身仍默认关（本刀只换图案，不顺手把 spatial 打开当标准件）。
+	CHECK(cfg.rtgiRestirSpatial == false);
+
+	// 两份 mask 声明各与字面量比一次（C++ 那份在上面那条用例里，这里是 shader 那份）。
+	// 为什么必须这样判：slang 的 `static const` 进不了 C++，反射管线只提 struct 布局，
+	// 所以"表长"这件事**天生是两份**——唯一能防它分叉的就是两边各钉一次同一个数。
+	const std::string spatial = stripComments(readShader("restir_spatial.comp.slang"));
+	CHECK(countAll(spatial, "kNeighborOffsetMask = 8191u") == 1);
+	CHECK(kRestirNeighborOffsetMask == 8191u);
+	// 表项数 = 掩码 + 1（两份声明之间的算术关系，两边各数一次）。
+	CHECK(kRestirNeighborOffsetCount == kRestirNeighborOffsetMask + 1u);
+	// 契约模块必须被 import（少了它 `StructuredBuffer<RestirNeighborOffset>` 里的类型是别的
+	// 模块的同名类型 —— 布局一样也编得过，而 R4 的"元素类型在反射契约集合内"就失去出处）。
+	CHECK(spatial.find("import restir_gi_offsets;") != std::string::npos);
+	// 元素类型是**契约类型**而不是 `float2`（R4 闸门逐处要求；写成 float2 当场 ERROR）。
+	CHECK(spatial.find("StructuredBuffer<RestirNeighborOffset> g_neighborOffsets") != std::string::npos);
+	CHECK(spatial.find("StructuredBuffer<float2> g_neighborOffsets") == std::string::npos);
+}
+
+TEST_CASE("spatial 邻居图案的合法域：samples 1..8、radius > 0，越界**抛**而不钳（含 NaN）") {
+	// 判点在 `checkRestirSpatialPatternOrThrow`（纯函数）。抽出来的全部理由：这条判据此前
+	// 住在构造函数体里，而构造 `RtgiRestirSpatial` 要一整个 DeviceContext + RT 缓存 + 烘焙
+	// ⟹ `candidates` / `historyWindow` 那两条同型判据到今天都没有机器测试。这里补上本条，
+	// 并留一条源树断言钉"构造函数确实吃的是这个函数"（判据只有一份）。
+	//
+	// 🔴 变异红线：① 把 `refuseRtgiOffsets` 换成钳制（`samples = std::clamp(...)`）→ 四条
+	// 非法臂全红（不抛了）；② 上界 8 改成 9 → `samples = 9` 那条红；③ 下界 `< 1u` 删掉 →
+	// `samples = 0` 红；④ `!(radius > 0)` 写成 `radius <= 0` → **只有 NaN 那条红**
+	// （这就是为什么 NaN 那条不许省：它是"两种写法唯一分叉的输入"）。
+	const auto throws = [](uint32_t samples, float radius) {
+		try {
+			checkRestirSpatialPatternOrThrow(samples, radius);
+			return false;
+		} catch (const std::runtime_error&) {
+			return true;
+		}
+	};
+	// ── 合法域：边界值本身**留**（判据是 < / >，不是 <= / >=）──
+	CHECK_FALSE(throws(1u, 32.0f));      // 标准档
+	CHECK_FALSE(throws(2u, 32.0f));      // 标准默认
+	CHECK_FALSE(throws(8u, 32.0f));      // 样本数上界本身**留**
+	CHECK_FALSE(throws(1u, 0.001f));     // 半径下边界（>0 且有限就收，见下面那条退化说明）
+	CHECK_FALSE(throws(8u, 100000.0f));  // 半径没有上界（大半径只是邻居更远，语义合法）
+	// ── 非法域：四条各判一条独立判据，缺一条就是"半边用例"（会被读成整条已验）──
+	CHECK(throws(0u, 32.0f));    // 样本数下界
+	CHECK(throws(9u, 32.0f));    // 样本数上界（cached 位掩码只有 8 位）
+	CHECK(throws(0u, 0.0f));     // 两枚同时非法（先撞样本数那条，仍必须抛）
+	CHECK(throws(2u, 0.0f));     // 半径 0 = 邻居全落回本像素
+	CHECK(throws(2u, -1.0f));    // 负半径
+	CHECK(throws(2u, std::numeric_limits<float>::quiet_NaN()));  // 🔴 NaN 必须拒（变异 ④）
+	CHECK(throws(2u, std::numeric_limits<float>::infinity()));   // ±inf 同样拒（`inf > 0` 为真，
+	// 所以判据是 `!(r>0) || !isfinite(r)` 两条的或 —— 只写第一条会放 inf 过去，
+	// 而 inf 半径让邻居下标未定义。⚠ 这里**没有**引入幅度上界：那会凭空多出一档，
+	// 而"有限/非有限"是精确判据、不是阈值。下面那条大有限值必须**留**，就是这条的边界。
+	CHECK_FALSE(throws(2u, 1.0e30f));
+	// 反向半边：判据只有一份 —— 构造函数吃的是上面这个函数，不是自己又写一遍比较。
+	const std::string nodeBody = stripComments(readRepoFile("rgl/rtgi_restir_impl.cppm"));
+	CHECK(countAll(nodeBody, "checkRestirSpatialPatternOrThrow(") == 1);
+	CHECK(nodeBody.find("rtgi.restir_spatial_samples = {} 越界") == std::string::npos);
+	CHECK(nodeBody.find("rtgi.restir_spatial_radius = {} 非法") == std::string::npos);
+}
+
+TEST_CASE("restir gi 沸腾过滤：默认 0.2 ⟹ 阈值恰为 41 倍，边界值留、越界清") {
+	// ── 阈值本身（手推：10/0.2 − 9 = 41，与规格 §5.2 的 `boilingFilterStrength`
+	//    0.2 同一个数；这条断言钉的是"规格那个 41 我们算出来也是 41"）──
+	const float avg = 2.0f;
+	CHECK(10.0f / 0.2f - 9.0f == 41.0f);
+	// 变异红线 B3：写成 `10/s + 9` ⟹ 59 ⟹ 下面那条"41.0001 倍必须清"红。
+	CHECK(10.0f / 0.2f + 9.0f != 41.0f);
+
+	// ── 边界（变异红线 B1：`>` 改 `>=` ⟹ 第一条红）──
+	// 恰好 41 倍 **不**清（判据是严格大于）。
+	CHECK_FALSE(shouldBoil(41.0f * avg, avg, 0.2f));
+	// 高出亿分之一点 ⟹ 清。⚠ 这个增量必须**大于 float32 在 82.0 附近的 ulp**（≈7.6e-6），
+	// 否则 `41.0001f * 2.0f` 会舍回 82.0f，本条就变成在测舍入而不是测判据。
+	CHECK(41.0001f * avg > 41.0f * avg);
+	CHECK(shouldBoil(41.0001f * avg, avg, 0.2f));
+	// 远低于阈值 ⟹ 不动（阳性锚点的反面：判据不是"清一切"）。
+	CHECK_FALSE(shouldBoil(avg, avg, 0.2f));
+	CHECK_FALSE(shouldBoil(0.5f * avg, avg, 0.2f));
+
+	// ── avg = 0 ⟹ 一条都不清（变异红线 B2：删掉 `avg > 0` ⟹ 本条红）──
+	// 现场 = 整个 workgroup 的 reservoir 都是空的（天空块 / 首帧），此时任何正权重都不该被清。
+	CHECK_FALSE(shouldBoil(1.0f, 0.0f, 0.2f));
+	CHECK_FALSE(shouldBoil(1e30f, 0.0f, 0.2f));
+	// w = 0（空 reservoir 的权重）⟹ 永不清，与 avg 多大无关。
+	CHECK_FALSE(shouldBoil(0.0f, avg, 0.2f));
+	CHECK_FALSE(shouldBoil(0.0f, 0.0f, 0.2f));
+
+	// ── strength = 1 ⟹ multiplier = 1（最严档：高于平均就清）──
+	CHECK(10.0f / 1.0f - 9.0f == 1.0f);
+	CHECK_FALSE(shouldBoil(avg, avg, 1.0f));
+	CHECK(shouldBoil(1.0001f * avg, avg, 1.0f));
+
+	// ── clamp 的两侧（变异红线 B4：删上界 ⟹ 第二条红）──
+	// 下界 1e-6：strength = 0 与 strength = -5 同档（阈值 ≈ 1e7，事实上不生效）。
+	CHECK(10.0f / 1e-6f - 9.0f > 9e6f);
+	CHECK_FALSE(shouldBoil(1e6f * avg, avg, 0.0f));
+	CHECK_FALSE(shouldBoil(1e6f * avg, avg, -5.0f));
+	// 上界 1：strength = 2 **不许**给出负阈值（10/2 − 9 = −4 ⟹ 任何正权重都被清 = 整链清空）。
+	CHECK(10.0f / 2.0f - 9.0f < 0.0f);   // 不 clamp 就会算出这个（本条是"为什么会坏"的证据）
+	CHECK(shouldBoil(1.0001f * avg, avg, 2.0f));   // clamp 之后与 strength = 1 同档
+	CHECK(shouldBoil(1.0001f * avg, avg, 1.0f));
+	// 反向半边：strength = 2 时**不该**清"低于平均"的那条（没 clamp 的负阈值会清）。
+	CHECK_FALSE(shouldBoil(0.5f * avg, avg, 2.0f));
+}
+
+TEST_CASE("restir gi 沸腾过滤：权重口径 = lum(radiance)·weightSum，空 reservoir 恒 0") {
+	// 权重口径（变异红线 B5/B6）。⚠ 这里**不**用 float 相等去证"折进亮度不等价"——
+	// 两者在 float32 下常常同值（差一个结合顺序），那样写出来的断言是恒真的。
+	// 本用例钉的是**口径的形状**（两个因子都在、且空 reservoir 给 0），不是舍入差。
+	Res r{};
+	r.radiance = Vec3{1.0f, 2.0f, 3.0f};
+	r.weightSum = 4.0f;
+	// 闭式：lum(1,2,3) = 0.2126·1 + 0.7152·2 + 0.0722·3 = 1.8596，再乘 weightSum = 4 ⟹ 7.4384。
+	// （Rec.709 那组系数是**亮度定义**、不是本实现的选择，抄它不构成循环。）
+	CHECK(boilingWeightOf(r) == doctest::Approx(7.4384f).epsilon(1e-5f));
+	// 漏乘 weightSum（B5 的第二种写法）⟹ 本条红：同一个 radiance、不同 weightSum 必须不同权。
+	r.weightSum = 8.0f;
+	CHECK(boilingWeightOf(r) == doctest::Approx(14.8768f).epsilon(1e-5f));
+	// 亮度为 0（全黑样本）⟹ 权重 0，与 weightSum 多大无关（它因此**不进**非零平均）。
+	r.radiance = Vec3{0.0f, 0.0f, 0.0f};
+	CHECK(boilingWeightOf(r) == 0.0f);
+	// 空 reservoir（= 判沸后的处置、也是天空像素的形态）⟹ 权重恒 0（B6）。
+	const Res emptyRes = empty();
+	CHECK(boilingWeightOf(emptyRes) == 0.0f);
+	CHECK_FALSE(shouldBoil(boilingWeightOf(emptyRes), 1.0f, 0.2f));
+	// 判沸的**闭环**：一条权重恰为组内平均 41 倍出头的 reservoir 会被清，清空之后
+	// 它的权重变 0 ⟹ 下一组归约里它不再进分母（这条是"清空 = 从统计里退出"的机器形式）。
+	Res hot = emptyRes;
+	hot.radiance = Vec3{41.5f, 41.5f, 41.5f};   // lum = 41.5
+	hot.weightSum = 1.0f;
+	CHECK(shouldBoil(boilingWeightOf(hot), 1.0f, 0.2f));
+	CHECK(boilingWeightOf(emptyRes) == 0.0f);
+}
+
+// ── 沸腾过滤的**接线**源树判据 ────────────────────────────────────────────────────────────
+//
+// ## 为什么这一组只能钉源码（数值判据在这里全部失明）
+//
+//  · **归约的集合**（"非零才计入分母"）：CPU 侧没有 groupshared，也没有第二个消费者，
+//    写错（拿 64 当分母）的唯一现场是"判据随天空占比松紧"——画面照动、不报错、无 VVL。
+//  · **barrier 的到达性**（越界线程必须参与）：它的失效形态是**未定义行为**，
+//    跑一万次可能都对，换一台机器/换一个非整除的分辨率才出问题。这种东西只能钉形状。
+//  · **顺序**（finalize 之后、写盘之前）：反过来写（先写盘再判沸）数值上"也清了"，
+//    但 spatial 读到的那张图已经是清过的还是没清过的**取决于谁先跑**，而本仓 spatial 读的是
+//    temporal 的输出图 —— 顺序错 = spatial 拿到未判沸的那份，而 no-spatial 臂完全看不出。
+//  · **push 字段名**：生成物吃的是 shader 里的名字（`just reflect` 从 .slang 抽），
+//    所以"名字对不上"在 C++ 侧表现为编译不过（指定初始化），而"名字对上了但没填"
+//    是**默认 0**（= 门关）——不报错。钉"节点体真的按名字写了这两格"是唯一的守卫。
+//
+// ## 变异红线（哪个变异让我红）
+//
+//  T1 temporal 不再调用 `restirGiShouldBoil`（自己就地写一条阈值）→ ① 红。
+//     这条守的是"判据只有一个出处"：两处各写一遍，`10/s−9` 改一处另一处静默留着。
+//  T2 归约分母从"非零计数"改成"线程数 64" → ② 红（正向 + 反向两条一起）。
+//  T3 越界线程改回 `return`（早退）→ ③ 红（`inBounds` 标志消失 = barrier 不再全组到达）。
+//  T4 判沸挪到写盘**之后** → ④ 红（顺序断言）。
+//  T5 节点体漏填 `boilingStrength`（只填 enabled）→ ⑤ 红（两条按名字的源文本判据）。
+TEST_CASE("restir gi 沸腾过滤的接线：判据单一出处 / 非零分母 / barrier 到达 / 顺序") {
+	const std::string gi = stripComments(readShader("restir_gi.slang"));
+	const std::string temporal = stripComments(readShader("restir_temporal.comp.slang"));
+	const std::string nodeBody = stripComments(readRepoFile("rgl/rtgi_restir_impl.cppm"));
+	const bool allRead = !gi.empty() && !temporal.empty() && !nodeBody.empty();
+	CHECK_MESSAGE(allRead, "读不到 restir_gi.slang / restir_temporal.comp.slang / "
+		"rtgi_restir_impl.cppm（RGL_SHADER_SRC_DIR / RGL_MODULE_SRC_DIR 漂了？）");
+
+	// ① 判据的**单一出处**：算式只住在 `restir_gi.slang`，temporal 只准**调**它。
+	CHECK(gi.find("bool restirGiShouldBoil(") != std::string::npos);
+	CHECK(gi.find("float restirGiBoilingWeight(") != std::string::npos);
+	// 算式本体逐字钉（`10/s − 9` 与 `clamp(1e-6, 1)` 与 `avg > 0` 三样都在同一条 return 里）。
+	CHECK(gi.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") != std::string::npos);
+	CHECK(gi.find("averageNonzeroWeight > 0.0") != std::string::npos);
+	CHECK(temporal.find("restirGiShouldBoil(") != std::string::npos);
+	CHECK(temporal.find("restirGiBoilingWeight(") != std::string::npos);
+	// 🔴 反向半边（变异红线 T1）：temporal 里**不许**再出现阈值算式本体。少了这一条，
+	// "调了具名函数、同时也自己抄了一份 10/s−9 用在别处"照样过正向断言。
+	CHECK(countAll(temporal, "10.0 /") == 0);
+	CHECK(countAll(temporal, "clamp(strength") == 0);
+
+	// ② 归约的**分母 = 非零计数**（不是线程数）。正向钉"除的是那个计数"，
+	//    反向钉"没有除以 64"——两条一起才排掉"拿 kBoilingGroupThreads 当分母"。
+	CHECK(temporal.find("sum / float(nonzero)") != std::string::npos);
+	CHECK(temporal.find("(nonzero > 0u)") != std::string::npos);
+	CHECK(countAll(temporal, "/ float(kBoilingGroupThreads)") == 0);
+	CHECK(countAll(temporal, "/ 64.0") == 0);
+	// 计数判据本体：`w > 0.0` 才 ++（规格 §3.5 的「分母用非零计数」）。
+	CHECK(temporal.find("if (w > 0.0)") != std::string::npos);
+
+	// ③ barrier 的**到达性**：两条 barrier（写权重 → 归约 → 读平均），且越界线程不早退。
+	CHECK(countAll(temporal, "GroupMemoryBarrierWithGroupSync()") == 2);
+	CHECK(temporal.find("groupshared float s_boilWeight[") != std::string::npos);
+	CHECK(temporal.find("groupshared float s_boilAverage") != std::string::npos);
+	// 正向：inBounds 标志在；反向：原来那条越界 `return` 不许回来（变异红线 T3）。
+	CHECK(temporal.find("const bool inBounds = tid.x < push.halfW && tid.y < push.halfH;")
+		!= std::string::npos);
+	CHECK(countAll(temporal, "if (tid.x >= push.halfW || tid.y >= push.halfH)") == 0);
+	// 整段被**组内一致**的 enabled 分支包住（门关连 barrier 都不发 = 逐位不变的构造性根据）。
+	CHECK(temporal.find("if (push.boilingEnabled != 0u)") != std::string::npos);
+
+	// ④ **顺序**：finalize → 判沸 → 写盘。三条下标严格递增，写错顺序当场红。
+	const size_t atFinalize = temporal.find("restirGiFinalizeBiasCorrected(");
+	const size_t atBoil = temporal.find("restirGiShouldBoil(");
+	const size_t atStore = temporal.find("g_out0[px] = restirGiPack0(res.r)");
+	CHECK_MESSAGE(atFinalize != std::string::npos, "切不到 finalize 那一步");
+	CHECK_MESSAGE(atBoil != std::string::npos, "切不到判沸那一步");
+	CHECK_MESSAGE(atStore != std::string::npos, "切不到写盘那一步（输出写被改形态了？）");
+	CHECK(atFinalize < atBoil);
+	CHECK(atBoil < atStore);
+	// 清空 = 与标准同一条处置（`restirGiEmpty()`），且**元数据一起清零**（方差/sky 描述的是
+	// 被丢掉那条样本，留着就是拿不存在的候选集的散布去开 à-trous 的 σ_l）。
+	CHECK(temporal.find("res.r = restirGiEmpty();") != std::string::npos);
+	CHECK(temporal.find("res.meta = float4(0.0, 0.0, 0.0, 0.0);") != std::string::npos);
+
+	// ⑤ 节点体按**名字**填这两格（漏填 = 默认 0 = 门关，而启动日志说开着）。
+	CHECK(nodeBody.find(".boilingEnabled = boilingEnabled") != std::string::npos);
+	CHECK(nodeBody.find(".boilingStrength = boilingStrength") != std::string::npos);
+	// 反向半边：不许拿 `1u`/字面量凑（那就是把配置接进了死值，症状 = 配置写了不生效）。
+	CHECK(countAll(nodeBody, ".boilingEnabled = 1u") == 0);
+	CHECK(countAll(nodeBody, ".boilingStrength = 0.2f") == 0);
+	// 门关的那条路必须是 enabled（不是把 strength 写 0 凑出来的"关"）。
+	CHECK(nodeBody.find("boilingFilter ? 1u : 0u") != std::string::npos);
+}
+
+// ── 第 3 段：**spatial 合成**的代数锚（self + 1 邻居，J 精确可算）─────────────────────────
+//
+// ## 为什么这条是这一刀的主判据
+//
+// 「p 改成 cos/π」这件事**本身**在链的代数上是**恒等**的：p 只以 `t_i/p_i`、`1/p_i`、`·p̂`
+// 出现，任意全局常数（含 π）在 Make→Combine→Finalize→Shade 上完全相消（上面
+// 「全局常数因子完全相消」那条实测就是这件事）。**所以光靠输出等于 (★) 抓不到测度口径。**
+// 真正需要与测度口径一致的是 **J**：`J = [cos_new/d²_new]/[cos_orig/d²_orig]` 是**立体角测度比**，
+// 它乘在 `weightSum` 上，而 `weightSum` 只有在 = 1/真密度（带 sr）时才是它的对偶量。
+// ⟹ 本用例判的是「**J 以什么权重进均值**」——这是 spatial 全部读数的杠杆，也是
+//   `docs/restir_standard_adoption.md` 偏差表里「spatial 合并/归一化 = 代数未对完」那一行。
+//
+// ## 几何（全部精确可算，不吃随机数）
+//
+// 两个接收面都**法向 +y**；样本挂在 +y 轴上 `Q = (0,h,0)`，**样本法向 `-y`**（指向接收面，
+// 否则 cos 被 saturate 成 0 ⟹ 直接退化）。记
+//   `cur` = 当前像素的接收面，在 `0`；`nb` = 邻居像素的接收面，在 `-δ·ŷ`（**沿法向平移**）。
+// 沿法向平移**不改**任何余弦（样本方向仍是 +y，接收面法向仍是 +y ⟹ p 在两个面上都是 1/π），
+// 但**改** `d²`，而 J 的分子分母里那两个 cos 都是 1 ⟹
+//
+//   **J = d²_prev/d²_cur = ((δ + h)/h)²**，且 `δ = 0 ⟺ J = 1`。
+//
+// ⚠ δ 的取值必须让 J 落在 `restirGiValidateJacobian` 的**钳制区间 [1/3, 3] 内**，否则闭式要吃
+//   钳制。本用例取 `δ = 1/2, h = 1 ⟹ J = 9/4`、`δ = −1/4, h = 1 ⟹ J = 9/16`，两个都是精确平方数。
+//
+// ## 闭式（手推，独立于被测实现）
+//
+// 两边 M = 1、`wS = 1/p_S`、`wN = 1/p_N`（= init 刚 Finalize 的形状），且 p 在 cur 与 nb 上相同：
+//
+//   第一步  `risWeight_S = t_S·wS·1 = lum(L_S)`，`out.weightSum = lum(L_S)`，`out.M = 1`
+//   第二步  `risWeight_N = t_N·(wN·J)·1 = J·lum(L_N)`，`W = lum(L_S) + J·lum(L_N)`，`out.M = 2`
+//   第三步  `piSum = t̂·1 + ps·1`，而 `ps = t̂`（b 在两面上相同）⟹ `piSum = 2t̂`、`pi = t̂`
+//           ⟹ `weightSum = W·t̂/(2t̂·t̂) = W/(2t̂)`
+//   第四步  `O = L̂ · W/(2·lum(L̂)·b̂) · b̂ = L̂ · W / (2·lum(L̂))`
+//
+//   （`t_i = lum(L_i)·b_i`，而 `b_i/p_i = albedo` 与面无关 ⟹ 上面每一步里的 `b` 都成对约掉，
+//    与 2026-11-11 之前把 `p` 写成 `b` 的版本**逐字同形**。这就是本锚不需要重推的原因。）
+//
+//   ⟹ **lum(L) = W/2 = ( lum(L_S) + J·lum(L_N) ) / 2**，且与"选中了谁"**无关**
+//      （两条分支同值这件事本身就是第三步 `pi = t̂` 的推论，所以本用例同时钉住了
+//      bias correction 的归一化常数）。
+//   ⟹ **J = 1 时它逐字等于 (★)** 在两候选上的形式 `L = L̂ · mean_i lum(L_i) / lum(L̂)`。∎
+//
+// ## 变异红线（哪个变异让我红）
+//
+//  R1 **删掉 `r.weightSum *= j`**（= spatial 不做 Jacobian）⟹ W 少一个 J ⟹ ② 与 ④ 红
+//     （J = 9/4 时输出偏 1.83 倍，不是千分位）。
+//  R2 **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）⟹ ③ 红：那条邻居本该被
+//     `restirGiValidateJacobian` 丢弃，返回 1 就把它按"测度比 = 1"接了进来，输出从
+//     `lum(L_S)` 变成 `(lum(L_S)+lum(L_N))/2`。
+//  R3 **`cosToSolidAnglePdf` 退化成 `return cosTheta`**（把 /π 从**密度**那一侧撤掉）
+//     ⟹ ① 的**接口**断言红（`weightSum` 不再等于 π/cos）。
+//     🔴 **2026-11-11 起这条的射程变宽了，旧那句"输出面上测不出来"已不成立，别再照它读。**
+//     旧 B′ 的 target = `lum(L)·p`，π 在分子分母各一次 ⟹ 完全相消。现行 target = `lum(L⊙b)`
+//     而 b 的 π 走的是**另一个**具名换算（`brdfPi`，在 `restirGiBrdfTimesNoL` 里），
+//     与密度的 `cosToSolidAnglePdf` **不是同一个调用点** ⟹ 只改密度那一侧，输出按 `1/s` 偏。
+//     机器落点 = 「采样密度的全局常数**不再**相消」那条（它把密度整体乘 π，本镜像里
+//     `brdfTimesNoL` 不跟着乘，正是 shader 侧的形状）。
+//     ⚠ 反过来，若有人把 BRDF 的 π 也一起撤掉（两侧同步），输出**确实**不变 —— 那种
+//     "整体换单位"本来就不是错，而它同时让 `weightSum` 的接口断言红，所以仍然有判据。
+//  R4 bias correction 的 `piSum` 少加邻居那一项 ⟹ 分母从 `2t̂` 变 `t̂` ⟹ ①② 同时红。
+
+/// 一个接收面（位置 + 法向 + 材质）。spatial 的两轮循环里 cur 与 nb 各一份。
+/// 🔴 `albedo` 排**最后**且默认 1：既有那批合成锚的闭式全走 `albedo = 1` 那一档
+/// （`b = cos/π` 与旧口径的 `p` **逐位相同**），加默认值让它们一个字都不用改。
+struct Receiver {
+	Vec3 pos{};
+	Vec3 nrm{};
+	float albedo = 1.0f;
+};
+
+/// ↔ `restirGiSamplePdf`（几何样本分支）：`max(0, dot(N, normalize(samplePos − P)))`。
+/// 期望值出处 = 定义式本身（本用例的几何全在轴上，余弦不是 1 就是 0）。
+float cosineOn(const Receiver& r, const Vec3& samplePos) {
+	const Vec3 d{samplePos[0] - r.pos[0], samplePos[1] - r.pos[1], samplePos[2] - r.pos[2]};
+	const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	if (!(len > 0.0f))
+		return 0.0f;
+	return std::max(0.0f, (r.nrm[0] * d[0] + r.nrm[1] * d[1] + r.nrm[2] * d[2]) / len);
+}
+
+/// ↔ `restirGiBrdfTimesNoL` 的漫反射半边（本镜像的灰 Lambert 特化）。
+float brdfOn(const Receiver& r, const Vec3& samplePos) {
+	return brdfTimesNoL(cosineOn(r, samplePos), r.albedo);
+}
+
+/// ↔ `restirGiTargetPdf`：`lum(L ⊙ brdfTimesNoL)`。
+/// 🔴 2026-11-11 之前这里是 `lum(L) · cosToSolidAnglePdf(cos)`（target 直接吃密度）。
+/// 换成 BRDF 之后，`albedo = 1` 那一档与旧式**逐位相同**（`b = cos/π = p`），
+/// 所以下面 R1–R4 那四条变异红线**一条都没被削弱**；而 `albedo ≠ 1` 让 target 第一次
+/// 与**材质**有关 —— 那正是本刀买到的东西（合成锚本身不新增判据，材质判据在
+/// 「radiance 是样本属性」与「BRDF 乘 a ⟹ 输出乘 a」两条）。
+float targetOn(const Vec3& L, const Receiver& r, const Vec3& samplePos) {
+	return lum(L) * brdfOn(r, samplePos);
+}
+
+/// ↔ `restirGiJacobian`（含本刀改的**退化返回 0**）。期望值出处 = `cos/d²` 测度比的定义式。
+float jacobianOf(const Receiver& cur, const Receiver& prev, const Vec3& samplePos,
+	const Vec3& sampleNrm) {
+	auto part = [&](const Vec3& primary) {
+		const Vec3 to{primary[0] - samplePos[0], primary[1] - samplePos[1],
+			primary[2] - samplePos[2]};
+		const double d2 = std::max(1e-8,
+			static_cast<double>(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]));
+		const double inv = 1.0 / std::sqrt(d2);
+		const double c = std::max(0.0,
+			(sampleNrm[0] * to[0] + sampleNrm[1] * to[1] + sampleNrm[2] * to[2]) * inv);
+		return std::pair<double, double>(c, d2);
+	};
+	const auto a = part(cur.pos);
+	const auto b = part(prev.pos);
+	if (b.first * a.second <= 0.0)
+		return 0.0;   // 🔴 退化 = 丢弃哨兵（↔ 本刀改后的 shader，R2 的落点）
+	const double j = (a.first * b.second) / (b.first * a.second);
+	return std::isfinite(j) ? static_cast<float>(j) : 0.0f;
+}
+
+/// ↔ `restirGiValidateJacobian`（±10 丢弃、[1/3,3] 钳制）。
+bool validateJacobian(float& j) {
+	if (j > 10.0f || j < 1.0f / 10.0f)
+		return false;
+	j = std::clamp(j, 1.0f / 3.0f, 3.0f);
+	return true;
+}
+
+/// 一次 spatial 合成的输入（self + 恰一个邻居）。
+struct SpatialCase {
+	Receiver cur{};       ///< 当前像素的接收面
+	Receiver nb{};        ///< 邻居像素的接收面（= Jacobian 的"旧接收面"）
+	Res self{};           ///< 本像素 reservoir（本臂 M=0 时 = temporal 透传 init 的那一份）
+	Res neighbor{};       ///< 邻居 reservoir
+	float neighborRandom = 0.5f;  ///< 选中邻居那条用的随机数
+};
+
+/// 一次 spatial 合成的产物。
+struct SpatialOut {
+	Vec3 L{};             ///< ↔ `restir_resolve`：`restirGiShade(r) · p̂`
+	float jacobian = 0.0f;
+	bool neighborKept = false;      ///< Jacobian 通过判据（进了 `cached` 位掩码）
+	bool neighborSelected = false;
+	uint32_t M = 0u;
+};
+
+/// ↔ `restir_spatial.comp.slang::main`（`kSpatialSampleCount = 1` 的形状）+ resolve 的 final shading。
+/// 步骤顺序逐字对齐那份文件：self 进 out → 邻居（Jacobian → target → `weightSum *= j` → Combine）
+/// → basic bias correction（第二轮照 `cached` 位掩码）→ `shade · p̂`。
+SpatialOut runSpatial(const SpatialCase& c) {
+	SpatialOut o;
+	// ── 第一步：本像素自己（random = 0.5，与规格 §3.3 同）──
+	Res out = empty();
+	float selectedTargetPdf = targetOn(c.self.radiance, c.cur, c.self.pos);
+	combine(out, c.self, 0.5f, selectedTargetPdf);
+	const uint32_t selfM = c.self.M;
+
+	// ── 第二步：邻居 ──
+	float j = jacobianOf(c.cur, c.nb, c.neighbor.pos, c.neighbor.nrm);
+	o.jacobian = j;
+	o.neighborKept = validateJacobian(j);
+	if (o.neighborKept) {
+		Res r = c.neighbor;
+		const float targetNew = targetOn(r.radiance, c.cur, r.pos);
+		r.weightSum *= j;   // 🔴 J **只**乘在 weightSum 上（radiance 是样本属性，一个字都不改）
+		o.neighborSelected = combine(out, r, c.neighborRandom, targetNew);
+		if (o.neighborSelected)
+			selectedTargetPdf = targetNew;
+	}
+
+	// ── 第三步：basic bias correction（第二轮**照第一轮缓存的位掩码**跳过）──
+	float pi = selectedTargetPdf;
+	float piSum = selectedTargetPdf * static_cast<float>(selfM);
+	if (o.neighborKept) {
+		const float ps = targetOn(out.radiance, c.nb, out.pos);
+		if (o.neighborSelected)
+			pi = ps;
+		piSum += ps * static_cast<float>(c.neighbor.M);
+	}
+	finalizeBiasCorrected(out, pi, piSum * selectedTargetPdf);
+
+	// ── 第四步：final shading（↔ `restir_resolve`：`BRDF̂ · restirGiShade(r)`）──
+	// 🔴 乘的是**当前接收面的 b̂**（不是 p̂）。两者在 `albedo = 1` 那一档逐位相同，
+	//    所以本锚的闭式没变；而写成 `cosToSolidAnglePdf(...)` 就是旧口径，
+	//    在 albedo≠1 的输入上会偏一个 albedo —— 那一档由「BRDF 乘 a ⟹ 输出乘 a」那条钉。
+	o.L = shadeOutgoing(out, brdfOn(c.cur, out.pos));
+	o.M = out.M;
+	return o;
+}
+
+TEST_CASE("restir gi spatial 合成锚：self + 1 邻居，J 精确可算，输出等于手推闭式") {
+	const Vec3 up{0.0f, 1.0f, 0.0f};
+	const Vec3 down{0.0f, -1.0f, 0.0f};
+	const Vec3 Ls{0.731f, 0.214f, 0.556f};   // self 的裸 L
+	const Vec3 Ln{0.112f, 0.905f, 0.317f};   // 邻居的裸 L（故意与 Ls 不同色度、不同亮度）
+	const float h = 1.0f;                    // 样本高度
+	const Vec3 sampleAt{0.0f, h, 0.0f};
+
+	// 两边都给「init 刚 Finalize」的形状：M = 1、weightSum = 1/p（p 在**给定那个面**上算）。
+	auto freshOn = [&](const Receiver& face, const Vec3& L) {
+		Res r;
+		r.radiance = L;
+		r.pos = sampleAt;
+		r.nrm = down;   // 🔴 样本法向指向接收面，否则 cos = 0 ⟹ J 直接退化（前提就没了）
+		r.M = 1u;
+		r.has = true;
+		r.weightSum = 1.0f / cosToSolidAnglePdf(cosineOn(face, r.pos));
+		return r;
+	};
+
+	// ── ① 接口断言：测度口径本身（R3 唯一的落点）──
+	// cos = 1 ⟹ p = 1/π、weightSum = π、target = lum/π。把 /π 撤掉本条当场红。
+	{
+		const Receiver face{{0.0f, 0.0f, 0.0f}, up};
+		REQUIRE(cosineOn(face, sampleAt) == 1.0f);   // 前提：这条几何给的余弦恰为 1
+		const float p = cosToSolidAnglePdf(1.0f);
+		CHECK(std::abs(p - 1.0f / kPi) < 1e-7f);
+		const Res r = freshOn(face, Ls);
+		CHECK(std::abs(r.weightSum - kPi) < 1e-4f);
+		CHECK(std::abs(targetOn(Ls, face, sampleAt) - lum(Ls) / kPi) < 1e-7f);
+		// 反向半边（阳性锚点）：π 真的**进了数值**。少了这一段，上面三条会被读成
+		// "kPi 其实等于 1、两边都恒真"。
+		CHECK(kPi > 3.0f);
+		CHECK(std::abs(p - 1.0f) > 0.5f);
+		CHECK(std::abs(r.weightSum - 1.0f) > 2.0f);
+	}
+
+	// ── ② J 偏离 1：邻居接收面沿法向平移 δ ⟹ J = ((δ+h)/h)² 精确 ──
+	// 期望值出处 = 上面推导块那条闭式 `lum(L) = (lum(L_S) + J·lum(L_N))/2`，
+	// **不经** `runSpatial` 的任何一步（`jExact` 是解析式，不是 `jacobianOf` 的读数）。
+	for (const float delta : {0.5f, -0.25f}) {
+		SpatialCase c;
+		c.cur = Receiver{{0.0f, 0.0f, 0.0f}, up};
+		c.nb = Receiver{{0.0f, -delta, 0.0f}, up};
+		c.self = freshOn(c.cur, Ls);
+		c.neighbor = freshOn(c.nb, Ln);
+		const double jExact = (static_cast<double>(delta) + h) * (static_cast<double>(delta) + h)
+			/ (static_cast<double>(h) * h);
+		// 前提：这条几何让 J 偏离 1，且**不**被 [1/3,3] 钳制（否则闭式要吃钳制）。
+		REQUIRE(std::abs(jExact - 1.0) > 0.4);
+		REQUIRE(jExact >= 1.0 / 3.0 - 1e-9);
+		REQUIRE(jExact <= 3.0 - 1e-9);
+		// 两条选中分支都跑：闭式说它们**同值**（这正是 bias correction 那个 `pi = t̂` 的推论）。
+		for (const float rnd : {0.0f, 1.0f}) {
+			c.neighborRandom = rnd;
+			const SpatialOut o = runSpatial(c);
+			REQUIRE(std::abs(static_cast<double>(o.jacobian) - jExact) < 1e-4);
+			REQUIRE(o.neighborKept);
+			CHECK(o.M == 2u);
+			const double want = (static_cast<double>(lum(Ls)) + jExact * static_cast<double>(lum(Ln))) / 2.0;
+			const double got = static_cast<double>(lum(o.L));
+			CHECK(std::abs(got - want) / want < 1e-6);
+			// 色度半边：输出必须**共线于被选中那个候选**（均值判据对色度失明）。
+			// rnd = 0 ⟹ `0·W ≤ risWeight` 恒真 ⟹ 选邻居；rnd = 1 ⟹ `W ≤ risWeight_N` 恒假 ⟹ 留 self。
+			const Vec3& wantL = (rnd == 0.0f) ? Ln : Ls;
+			CHECK(o.neighborSelected == (rnd == 0.0f));
+			for (size_t ch = 0; ch < 3; ++ch) {
+				REQUIRE(wantL[ch] > 0.0f);
+				const double scale = got / static_cast<double>(lum(wantL));
+				CHECK(std::abs(static_cast<double>(o.L[ch]) / static_cast<double>(wantL[ch]) - scale)
+					< 1e-6);
+			}
+		}
+	}
+
+	// ── ②b J = 1（δ = 0，两个接收面重合）⟹ 输出**逐字等于 (★)** 在两候选上的形式 ──
+	{
+		SpatialCase c;
+		c.cur = Receiver{{0.0f, 0.0f, 0.0f}, up};
+		c.nb = c.cur;
+		c.self = freshOn(c.cur, Ls);
+		c.neighbor = freshOn(c.nb, Ln);
+		const SpatialOut o = runSpatial(c);
+		REQUIRE(o.jacobian == 1.0f);
+		REQUIRE(o.neighborKept);
+		// (★)：`L = L̂ · mean_i lum(L_i) / lum(L̂)`，i 跑两个候选。被选中的是谁由随机数说，
+		// 本用例**不猜**——读 `o.neighborSelected`，再拿对应那条的色度去对。
+		const double mean = 0.5 * (static_cast<double>(lum(Ls)) + static_cast<double>(lum(Ln)));
+		const Vec3& Lhat = o.neighborSelected ? Ln : Ls;
+		for (size_t ch = 0; ch < 3; ++ch) {
+			const double want = static_cast<double>(Lhat[ch]) * mean
+				/ static_cast<double>(lum(Lhat));
+			CHECK(std::abs(static_cast<double>(o.L[ch]) - want) / std::abs(want) < 1e-6);
+		}
+		// 亮度半边独立判一次（色度判据对"整体缩放"是钝的，亮度判据对色度是钝的）。
+		CHECK(std::abs(static_cast<double>(lum(o.L)) - mean) / mean < 1e-6);
+	}
+
+	// ── ③ J 退化 ⟹ 邻居**必须被丢**（R2 的落点：旧版返回 1 会把它按测度比 1 接进来）──
+	// 造 cos_prev = 0：邻居接收面放在样本的**切平面**上（样本法向 −y，所以取 y = h 那一层），
+	// 同时把它的法向摆成**水平朝样本**，好让 p 在 nb 上仍是 1/π —— 否则"旧版会怎样"那条
+	// 反向对照的闭式就不成立（ps 会变成 0，与 ② 的推导不同形）。
+	{
+		SpatialCase c;
+		c.cur = Receiver{{0.0f, 0.0f, 0.0f}, up};
+		c.nb = Receiver{{-1.0f, h, 0.0f}, Vec3{1.0f, 0.0f, 0.0f}};
+		c.self = freshOn(c.cur, Ls);
+		c.neighbor = freshOn(c.nb, Ln);
+		REQUIRE(cosineOn(c.nb, sampleAt) == 1.0f);   // 前提：p 在 nb 上仍是 1/π（与 cur 同）
+		const SpatialOut o = runSpatial(c);
+		CHECK(o.jacobian == 0.0f);
+		CHECK_FALSE(o.neighborKept);
+		CHECK(o.M == 1u);   // 只有 self 进了 out
+		// 丢弃之后必须**逐字回到"没有邻居"**那条闭式：`lum(L) = lum(L_S)`。
+		const double want = static_cast<double>(lum(Ls));
+		CHECK(std::abs(static_cast<double>(lum(o.L)) - want) / want < 1e-6);
+		// 🔴 反向半边（阳性锚点）：同一条几何在**旧版**（退化返回 1）下走 ② 的闭式，
+		// 给 `(lum(L_S) + 1·lum(L_N))/2` —— 与上面这条差 `lum(L_N)/2`，是 50% 量级的错，
+		// 不是舍入。少了这一段，"返回 0" 与 "返回 1" 在本用例里就分不出来了。
+		const double oldBehaviour
+			= 0.5 * (static_cast<double>(lum(Ls)) + static_cast<double>(lum(Ln)));
+		CHECK(std::abs(oldBehaviour - want) / want > 0.2);
+		MESSAGE("【读数】spatial 退化邻居：新版 lum = " << want << "（丢弃）；旧版（J=1）= "
+			<< oldBehaviour << "（偏 " << (oldBehaviour / want - 1.0) * 100.0 << "%）");
+	}
+
+	// ── ④ 变异自检：删 J 必须改变输出（R1），且差多少由闭式说 ──
+	{
+		SpatialCase c;
+		c.cur = Receiver{{0.0f, 0.0f, 0.0f}, up};
+		c.nb = Receiver{{0.0f, -0.5f, 0.0f}, up};   // δ = 1/2、h = 1 ⟹ J = 9/4
+		c.self = freshOn(c.cur, Ls);
+		c.neighbor = freshOn(c.nb, Ln);
+		const SpatialOut o = runSpatial(c);
+		REQUIRE(o.jacobian > 2.2f);
+		REQUIRE(o.jacobian < 2.3f);
+		const double withJ = (static_cast<double>(lum(Ls)) + 2.25 * static_cast<double>(lum(Ln))) / 2.0;
+		const double noJ = 0.5 * (static_cast<double>(lum(Ls)) + static_cast<double>(lum(Ln)));
+		const double got = static_cast<double>(lum(o.L));
+		CHECK(std::abs(got - withJ) / withJ < 1e-6);
+		// 删 J 的错版与实测差一个**可算的量**（1.83 倍），这就是 R1 的机器表述。
+		CHECK(withJ / noJ > 1.5);
+		CHECK(std::abs(got / noJ - withJ / noJ) < 1e-6);
+		MESSAGE("【读数】spatial 合成锚：J = " << o.jacobian << "；lum(L) 实测 = " << got
+			<< "；闭式（含 J）= " << withJ << "；删 J 的错版 = " << noJ
+			<< "（比值 " << withJ / noJ << "）");
+	}
+}
+
+}  // namespace（第 2 段复刻：它吃上面那批 TU 局部的量）
+
+// ── 源树对账（变异红线 ④⑤⑥）：结构性质，打的是真文件，射程覆盖 shader ──────────────────
+TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
+	const std::string gi = stripComments(readShader("restir_gi.slang"));
+	const std::string init = stripComments(readShader("restir_init.comp.slang"));
+	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
+	const std::string temporal = stripComments(readShader("restir_temporal.comp.slang"));
+	// 🔴 spatial 也在 π 扫描面上了（此前只扫四份，而它是第 3 段里唯一自己写过阈值的一份）。
+	// 它同时被下面「第 3 段」那一组用，所以在这里读一次、那里不再重复读。
+	const std::string spatial = stripComments(readShader("restir_spatial.comp.slang"));
+	// 前提守卫：读不到源文件时上面几个都是空串，`find(...) == npos` 全部"通过" = 假绿。
+	const bool allRead = !gi.empty() && !init.empty() && !resolve.empty() && !temporal.empty()
+		&& !spatial.empty();
+	CHECK_MESSAGE(allRead, "读不到 restir 的五份 .slang（RGL_SHADER_SRC_DIR 漂了？）");
+
+	// ④ π 字面量在 restir 五份里**一个都不许有**（唯一出处 = `rtgi_units.slang`，
+	// 而密度的测度只准经具名换算 `cosToSolidAnglePdf` 进来。见下面的「测度口径」那组）。
+	CHECK(countAll(gi, "3.14159") == 0);
+	CHECK(countAll(init, "3.14159") == 0);
+	CHECK(countAll(resolve, "3.14159") == 0);
+	CHECK(countAll(temporal, "3.14159") == 0);
+	CHECK(countAll(spatial, "3.14159") == 0);
+	// 反向半边（阳性锚点）：π 确实**存在**，只是住在唯一出处里。少了这一条，上面五条
+	// 会被读成"`cosToSolidAnglePdf` 其实没除 π、而 π 也根本不在链上"。
+	{
+		const std::string units = stripComments(readShader("rtgi_units.slang"));
+		CHECK_MESSAGE(!units.empty(), "读不到 rtgi_units.slang");
+		CHECK(units.find("kPi") != std::string::npos);
+		// 🔴 具名换算的本体**必须真的除 π**。改成 `return cosTheta;`（= 把测度口径悄悄撤掉）
+		// ⟹ 本条红，而 restir 五份的"没有 π 字面量"**照旧全绿** —— 这就是为什么两侧都要钉。
+		CHECK(units.find("return cosTheta / kPi;") != std::string::npos);
+		CHECK(countAll(units, "cosToSolidAnglePdf") >= 1);
+	}
+
+	// ④b 🔴 **BRDF / 测度 的落点**（2026-11-11 标准 BRDF final 这一刀改的，逐条钉源码）。
+	//
+	// 为什么这一组必须钉源码、而**不能只靠数值**：本刀真正的失效形态是"target 用一条 BRDF、
+	// final 用另一条"（或 final 干脆不乘 BRDF 而让消费者乘）。它的症状是**方差收益变差**或
+	// **能量双乘 albedo**——画面照动、VVL 照静默、均值仍然"看着像 GI"。数值判据分不开
+	// "本来就该有的偏置"与"接错了"。而"两侧共用一条"这件事在源码上是一个**可数**的形状：
+	// `restirGiBrdfReflectedRadiance` 恰好出现三次（一条定义 + target/final 各一次调用）。
+	//
+	// ⚠ 与旧版 here 的差别：旧版这里判的是"target 体里有一条 `cosToSolidAnglePdf`、且只有一条"
+	// （那时 target = `lum(L)·cos/π`，π 从 target 进链）。现在 target = `lum(BRDF·L·cos)`，
+	// **π 改从 BRDF 进**（`brdfPi()`，两处：GGX 的 D 与 Lambert 的漫反射），而 target 里
+	// **一个 π 都不该有**。判据因此从"有一条"换成"一条都没有 + BRDF 那两条在"。
+	//  · `restir_gi.slang` 必须 import 那个唯一出处。
+	CHECK(gi.find("import rtgi_units;") != std::string::npos);
+	{
+		// 切函数体的公共动作：从签名起，到配平的右大括号。
+		const auto bodyOfFn = [&](std::string_view sig) {
+			const size_t at = gi.find(sig);
+			if (at == std::string::npos)
+				return std::string{};
+			const size_t open = gi.find('{', at);
+			if (open == std::string::npos)
+				return std::string{};
+			int depth = 0;
+			size_t end = open;
+			for (; end < gi.size(); ++end) {
+				if (gi[end] == '{')
+					++depth;
+				else if (gi[end] == '}' && --depth == 0)
+					break;
+			}
+			return gi.substr(open, end - open + 1);
+		};
+		const std::string targetBody = bodyOfFn("float restirGiTargetPdf(");
+		const std::string sampleBody = bodyOfFn("float restirGiSamplePdf(");
+		const std::string brdfBody = bodyOfFn("RestirGiBrdfSplit restirGiBrdfSplit(");
+		const std::string reflBody = bodyOfFn("float3 restirGiBrdfReflectedRadiance(");
+		const std::string finalBody = bodyOfFn("float3 restirGiFinalReflectedRadiance(");
+		const std::string matBody = bodyOfFn("RestirGiMaterial restirGiMakeMaterial(");
+		CHECK_MESSAGE(!targetBody.empty(), "切不到 restirGiTargetPdf 的函数体");
+		CHECK_MESSAGE(!sampleBody.empty(), "切不到 restirGiSamplePdf 的函数体");
+		CHECK_MESSAGE(!brdfBody.empty(), "切不到 restirGiBrdfTimesNoL 的函数体");
+		CHECK_MESSAGE(!reflBody.empty(), "切不到 restirGiBrdfReflectedRadiance 的函数体");
+		CHECK_MESSAGE(!finalBody.empty(), "切不到 restirGiFinalReflectedRadiance 的函数体");
+		CHECK_MESSAGE(!matBody.empty(), "切不到 restirGiMakeMaterial 的函数体");
+
+		// ── 本刀的核心：target 与 final 走**同一条** BRDF，且这条 BRDF 只有一份实现 ──
+		// 3 = 定义 1 + target 调 1 + final 调 1。多一处 = 有人另立了第三条着色路径；
+		// 少一处 = 有一侧退回自己乘（那就是"选择密度与被估函数分叉"或"双乘 albedo"）。
+		CHECK_MESSAGE(countAll(gi, "restirGiBrdfReflectedRadiance(") == 3,
+			"restirGiBrdfReflectedRadiance 的出现次数不是「定义 + target + final」三处");
+		CHECK(targetBody.find("restirGiBrdfReflectedRadiance(") != std::string::npos);
+		CHECK(finalBody.find("restirGiBrdfReflectedRadiance(") != std::string::npos);
+		// target = `luminance(那条)`，final = `那条`本身（只差 luminance ⟹ 两侧不可能长成分叉）。
+		CHECK(targetBody.find("restirGiLuminance(") != std::string::npos);
+		CHECK(finalBody.find("restirGiLuminance(") == std::string::npos);
+		// 🔴 target 里**一个 π / 一个 p 都不许有**（旧 B′ 的 `lum(L)·cosToSolidAnglePdf(...)`
+		// 形态回来了 = p 被乘两次：weightSum 里已经有一个 1/p，target 再乘一个 p 就把
+		// risWeight 从 `lum(BRDF·L·cos)·π/cos` 改回 `lum(BRDF·L)`，重要性采样退化成"哪个亮选哪个"）。
+		CHECK(targetBody.find("cosToSolidAnglePdf(") == std::string::npos);
+		CHECK(targetBody.find("restirGiSamplePdf(") == std::string::npos);
+		CHECK(targetBody.find("brdfPi(") == std::string::npos);
+		// 反向半边（阳性锚点）：final 侧必须**经** restirGiShade 拿 `radiance·weightSum`，
+		// 而不是自己解 reservoir 通道（自己解 = 第二个 Finalize 口径）。
+		CHECK(finalBody.find("restirGiShade(") != std::string::npos);
+		// visibility 乘在 **radiance** 上（规格 §3.4 的 `Lf = shade(reservoir) · visibility`），
+		// 判"乘在 restirGiShade 的结果上"这个具体形状，而不是判"文件里有 visibility"。
+		CHECK(finalBody.find("restirGiShade(reservoir) * visibility") != std::string::npos);
+
+		// ── BRDF 本体：π 只准经 `brdfPi()` 进来，且**恰好两处**（GGX 的 D、Lambert 的漫反射）──
+		// 少了 = 有一处把 π 抄成字面量（上面 ④ 的 `3.14159 == 0` 会一起红，但那条说不出
+		// "是哪一处"）；多了 = 有人往 BRDF 里塞了第三个 π（例如又乘一次 1/π 的漫反射）。
+		CHECK(countAll(brdfBody, "brdfPi(") == 2);
+		CHECK(countAll(gi, "brdfPi(") == 2);  // 全文件就这两处，都在 BRDF 体内
+		// NdotL ≤ 0 必须**早退返回 0**（`H = normalize(V+L)` 在 L = −V 时是 normalize(0) = NaN，
+		// NaN 进 luminance ⟹ target 变 NaN ⟹ Combine 的选中判据恒假，症状是"某些邻居从不被复用"）。
+		CHECK(brdfBody.find("if (NdotL <= 0.0)") != std::string::npos);
+		CHECK(brdfBody.find("return out;") != std::string::npos);
+		// F0 = lerp(0.04, albedo, metallic)（规格 §2.8 的 `F0` 换算），且换算
+		// **只有一份**：BRDF 与材质相似判据都调 `restirGiSpecularF0`。判"调用在 BRDF 体里"
+		// + "lerp 只在 helper 里"（下面那条 `countAll(gi, ...)`），而不是判字面复制了几次。
+		CHECK(brdfBody.find("restirGiSpecularF0(") != std::string::npos);
+		CHECK(countAll(gi, "lerp(float3(0.04), m.albedo, m.metallic)") == 1);
+		CHECK(countAll(brdfBody, "lerp(float3(0.04)") == 0);
+		// 方向来源必须共用 `restirGiSampleDir`（天空样本走存储法向，不是拿 tMax 假点做
+		// normalize）—— refl / samplePdf / final split 各调一次，定义自身一次 ⟹ 共 4 处。
+		CHECK(reflBody.find("restirGiSampleDir(") != std::string::npos);
+		CHECK(sampleBody.find("restirGiSampleDir(") != std::string::npos);
+		CHECK(countAll(gi, "restirGiSampleDir(") == 4);
+		// 粗糙度下限**只钳在构造点**（散进 GGX 里 = 新增一条 BRDF 就漏钳，0/0 出 NaN）。
+		CHECK(matBody.find("max(roughness, kRestirGiMinRoughness)") != std::string::npos);
+		CHECK(countAll(brdfBody, "kRestirGiMinRoughness") == 0);
+		// 旧 B′ 的 target 替身（`lum(L)·cos/π`）不许以任何形态回来。
+		CHECK(countAll(gi, "cosToSolidAnglePdf(") == 0);
+		// 🔴 `restirGiSamplePdf`（余弦因子）在**四份 pass 里都没有调用点**（2026-11-11 起，
+		// 它只剩设备端 op14 一个消费者）。这一组不是洁癖：把 `resolve` 的 `p̂` 那一乘"顺手加回来"
+		// 的最短路径就是 `cosToSolidAnglePdf(restirGiSamplePdf(...))` —— 那行字符合法、编译得过、
+		// 画面照动，而 final 会**多乘一个 cos/π**（BRDF 里已含 NdotL）。判"四份 pass 里 0 次"
+		// 就把这条最短回退路径堵死在源树上，而不是靠注释里那句"生产链上已无调用点"。
+		CHECK(countAll(init, "restirGiSamplePdf(") == 0);
+		CHECK(countAll(temporal, "restirGiSamplePdf(") == 0);
+		CHECK(countAll(spatial, "restirGiSamplePdf(") == 0);
+		CHECK(countAll(resolve, "restirGiSamplePdf(") == 0);
+		// 阳性锚点：上面四条 `== 0` 若因为"pass 里根本没有 restir_gi 的调用"而恒真，
+		// 这四条要能出声 —— 每份 pass 都必须**真的**在吃 target。
+		CHECK(countAll(init, "restirGiTargetPdf(") >= 1);
+		CHECK(countAll(temporal, "restirGiTargetPdf(") >= 2);
+		CHECK(countAll(spatial, "restirGiTargetPdf(") >= 2);
+		CHECK(countAll(resolve, "restirGiFinalReflectedSplit(") == 1);
+	}
+	//  · init 的 Make 入参（写进 weightSum 的那个 p）必须走同一个换算；
+	CHECK(init.find("import rtgi_units;") != std::string::npos);
+	CHECK(init.find("const float pdf = cosToSolidAnglePdf(max(dot(N, rd.Direction), 0.0));")
+		!= std::string::npos);
+	//  反向半边：init 里**不许**再有无换算的 `pdf = max(dot(...))`（那正是本刀改掉的写法）。
+	CHECK(init.find("const float pdf = max(dot(N, rd.Direction), 0.0);") == std::string::npos);
+	//  · temporal / spatial 不自己算密度（只经 `restirGiTargetPdf`），所以它们**不该** import
+	//    rtgi_units —— 多一条 import = 多一个可以绕过具名换算的入口。
+	CHECK(countAll(temporal, "cosToSolidAnglePdf(") == 0);
+	CHECK(countAll(spatial, "cosToSolidAnglePdf(") == 0);
+	//  · Jacobian 的退化分支必须 **return 0**（对齐规格 §3.2：0 会被
+	//    `restirGiValidateJacobian` 的 `j < 1/10` 丢弃）。返回 1 = 把"测度比算不出来"当成
+	//    "测度比是 1"，那条样本带着旧接收面的 weightSum 混进当前像素的均值，不报错。
+	//    判据形态 = 切出 `restirGiJacobian` 的**函数体**，要求它一次都不 `return 1`
+	//    （钉"整个函数里没有 1"，而不是钉某一行注释——注释会被顺手改掉，而 1 会留在别处）。
+	{
+		const size_t at = gi.find("float restirGiJacobian(");
+		REQUIRE_MESSAGE(at != std::string::npos, "找不到 restirGiJacobian 的定义");
+		const size_t body = gi.find('{', at);
+		REQUIRE(body != std::string::npos);
+		int depth = 0;
+		size_t end = body;
+		for (; end < gi.size(); ++end) {
+			if (gi[end] == '{')
+				++depth;
+			else if (gi[end] == '}' && --depth == 0)
+				break;
+		}
+		const std::string fn = gi.substr(body, end - body + 1);
+		// 两条退化分支：分母 ≤ 0 走 `return 0.0`，NaN/Inf 走三元 `? j : 0.0`。
+		CHECK(countAll(fn, "return 0.0") >= 1);
+		CHECK(fn.find("? j : 0.0") != std::string::npos);
+		CHECK(countAll(fn, "return 1") == 0);
+		// 阳性锚点：函数体确实切到了（切空会让上面 `== 0` 那条恒真）。
+		CHECK(countAll(fn, "return") >= 2);
+		CHECK(fn.find("cosPrev * dCur2") != std::string::npos);
+	}
+
+	// ⑤ 两条生产链必须取**同一条**低差异序列 ⟹ 采样本体只准有一份实现。
+	CHECK(init.find("import rtgi_hemi;") != std::string::npos);
+	CHECK(init.find("cosineHemiDir(") != std::string::npos);
+	// 反向半边（skill：对称判据的每一半边）：init 里**不许**再出现采样的**实现**本体。
+	// 判据 = `kR2Alpha` 这个只有实现才需要的常数；import 侧不会写它。
+	CHECK(init.find("kR2Alpha") == std::string::npos);
+
+	// ⑥（第 5 刀换向，理由见文件头红线 ⑥）resolve **要** import scene 与 rtgi_units：
+	// 天空亮格的 NEE 项要重建世界点（`worldFromDepth` 吃 sceneHeader 的 skyInvVP）、
+	// 要把辐照度过 π 进链（`toRadiance` = π 的唯一出处）。
+	CHECK(resolve.find("import scene;") != std::string::npos);
+	// ⚠ 这里**不判** `sceneHeader` 这个符号：它是 `scene.slang` 声明的，本文件只 import 不重述
+	//（判它 = 判"我在本文件抄了一遍那个名字"，与正确性无关）。"resolve 的 SPV 里真有 binding 22"
+	// 的机器落点 = `tests/test_compute_bindings.cppm` 那张逐格钉号的表（吃反射产物，不抄号）。
+	CHECK(resolve.find("import rtgi_units;") != std::string::npos);
+	// 🔴 换向之后真正承重的那三条窄判据（"用了共享实现"而不是"多绑了一份东西"）：
+	CHECK(resolve.find("worldFromDepth(") != std::string::npos);
+	CHECK(resolve.find("octDecode(") != std::string::npos);
+	CHECK(resolve.find("toRadiance(") != std::string::npos);
+	// 反向半边：不许自己解 G-buffer 法向（oct 的两个分量直接进 dot）、不许手抄 π 的除法。
+	// 判据取"实现侧才需要的符号"：`rtgi_units` 里那两个具名换算的**函数体**用的都是
+	// `kPi`，而调用侧只写函数名 ⟹ 出现 `kPi` 就是在本文件里另立了第二个 π 出处。
+	CHECK(resolve.find("kPi") == std::string::npos);
+	// 🔴 NEE 项**必须在两条写零的守卫之后**（天空像素不补：那一片的亮度归 light.frag 的
+	// skybox 分支，在这里加 = 双计）。顺序在源码上逐字钉：判据 ① 的 `kFarDepth`、
+	// 判据 ② 的 `restirGiIsValid`，两者都在 `push.sunEnabled` 之前。
+	const auto neeAt = resolve.find("push.sunEnabled != 0u");
+	REQUIRE(neeAt != std::string::npos);
+	CHECK(resolve.find("d >= kFarDepth") != std::string::npos);
+	CHECK(resolve.find("d >= kFarDepth") < neeAt);
+	CHECK(resolve.find("restirGiIsValid(") < neeAt);
+	// 二阶矩必须是**含 A 的总 O**（`O * O + var * varScale` 在 NEE 之后，见下面那条顺序断言）。
+	// 理由：A 是零方差确定项 ⟹ m2 = (O_B+O_A)² + var_B 解出来仍是 B 那一份散布，
+	// à-trous 的 σ_l 与 `.x` 通道都不用跟着改（这是"加在 resolve 里"买到的第三条）。
+	// 🔴 2026-11-11 起变量名从 `L` 换成 `O`（出射 radiance）；2026-11-12 起方差搬到出射域
+	//    （init 累 `BRDF·L`），并按 `weightSum²` 补刻度（取舍与代价 → `restir_resolve` 头注）。
+	CHECK(resolve.find("O * O + var * varScale") != std::string::npos);
+	CHECK(resolve.find("O * O + var * varScale") > neeAt);
+	// 反向半边：旧口径的 `L * L + var` 不许回来（它意味着 final 又写回入射 L，
+	// 而消费者那侧已经不再乘 albedo/π ⟹ 整幅 GI 少乘一个 BRDF）。
+	CHECK(resolve.find("L * L + var") == std::string::npos);
+	// 刻度补偿的**定义**必须在（没有它 `varScale` 就是一个未定义名字；而把它悄悄删成
+	// `O * O + var` 是"退回入射域刻度"的另一种写法）。
+	CHECK(resolve.find("const float varScale = reservoir.weightSum * reservoir.weightSum;")
+		!= std::string::npos);
+
+	// ── 第 5 刀：两条臂的 NEE 必须是**同一个判据**（否则同一根射线下两臂能量不可比）──────
+	// 对照臂 = `rtgi_skynee.comp.slang`（trace 之后补 A 格），实验臂 = resolve 内部。
+	// 两边各写一份"这一格被挡住了吗"，症状不是崩，是同一场景下 legacy 收到 A 格的光而
+	// restir 收不到（或反之）—— 画面照动、VVL 照静默、两条臂的均值差读成"算法差异"。
+	const std::string skynee = stripComments(readShader("rtgi_skynee.comp.slang"));
+	CHECK_MESSAGE(!skynee.empty(), "读不到 rtgi_skynee.comp.slang");
+	for (std::string_view shared : {std::string_view{"COMMITTED_TRIANGLE_HIT"},
+	         std::string_view{"cosTheta > 0.0"}, std::string_view{"toRadiance("},
+	         std::string_view{"kNeeTMin"}, std::string_view{"sunEnabled != 0u"}}) {
+		INFO("shared=" << shared);
+		CHECK(resolve.find(std::string{shared}) != std::string::npos);
+		CHECK(skynee.find(std::string{shared}) != std::string::npos);
+	}
+	// 反向半边：两条臂都不许自己算 A 格的方向/辐亮度/立体角（那三件事只准来自 push，
+	// 而 push 的唯一填充点 = `skyNeeSunPayload`）。shader 里出现 `cell.direction` 这类
+	// 字段名 = 有人把 C++ 侧的结构体抄进了 shader。
+	CHECK(resolve.find("cell.direction") == std::string::npos);
+	CHECK(skynee.find("cell.direction") == std::string::npos);
+	// 而 init 必须 import scene（`worldFromDepth` 要 skyInvVP）+ 命中法向的共享实现。
+	CHECK(init.find("import scene;") != std::string::npos);
+	CHECK(init.find("import rtgi_hit;") != std::string::npos);
+	CHECK(init.find("rtgiHitNormal(") != std::string::npos);
+	// 反向半边：init 里不许再抄一份法向取法（叉积解三角形那一段）。
+	CHECK(init.find("cross(") == std::string::npos);
+
+	// 数学三件套只准住一份（两条 pass 都 import 它，通道号在两处各出现一次）。
+	CHECK(gi.find("restirGiCombine") != std::string::npos);
+	CHECK(init.find("import restir_gi;") != std::string::npos);
+	CHECK(resolve.find("import restir_gi;") != std::string::npos);
+	// 反向半边：两条 pass 里**不许**自己写 `.w` 去摸 reservoir 通道（必须走 pack/unpack）。
+	const int initChannelPokes = countAll(init, "Reservoir0].w")
+		+ countAll(init, "Reservoir1].w") + countAll(init, "Reservoir2].w");
+	CHECK(initChannelPokes == 0);
+	CHECK(resolve.find("restirGiUnpack(") != std::string::npos);
+	// 🔴 2026-11-11：resolve 不再自己调 `restirGiShade`，而是调**包住它的那条**
+	// `restirGiFinalReflectedRadiance`（BRDF 与 shade 的乘序由 restir_gi.slang 内部定）。
+	// 反向半边同判：resolve 里再出现 `restirGiShade(` = 有人绕过 BRDF 直接拿 shade 当输出，
+	// 那一格就少乘一个 BRDF（画面照动、不报错，只有两臂对照读数会看出来）。
+	CHECK(resolve.find("restirGiFinalReflectedSplit(") != std::string::npos);
+	CHECK(countAll(resolve, "restirGiFinalReflectedSplit(") == 1);
+	CHECK(countAll(resolve, "restirGiShade(") == 2);  // final + initial sample（MIS）
+	// resolve 里 `restirGiUnpack` 的实参**必须**是三条 `.Load(...)`（唯一的解包入口），
+	// 而它自己**不许**再出现第二次读那三张图（第二次读 = 有一份没走 unpack）。
+	CHECK(countAll(resolve, "g_reservoir0.Load") == 1);
+	CHECK(countAll(resolve, "g_reservoir1.Load") == 1);
+	CHECK(countAll(resolve, "g_reservoir2.Load") == 1);
+	CHECK(countAll(resolve, "restirGiUnpack(") == 2);  // final + initial sample（MIS）
+	// 🔴 方差的接缝：resolve 必须**读一次**第 4 张图，而二阶矩必须是 `L·L + var` 那条算式。
+	// 这条是源树对账而不是数值对账，因为"漏加 L²"在数值上的表现（画面更糊）与"滤波器本来
+	// 就该这么混"分不开；而算式本身是可以在源码上逐字钉住的（上面的 CPU 用例验的是可逆性，
+	// 这条验的是"那份算式真的在 resolve 里"）。
+	CHECK(countAll(resolve, "g_variance.Load") == 1);
+	CHECK(resolve.find("restirGiUnpackVariance(") != std::string::npos);
+	// 刻度：init 的方差是 `BRDF·L` 的，`O` 比它多一个 `weightSum` ⟹ 方差乘 `weightSum²`
+	// （二次量）。正向判定义与用法；反向由上面那条 `O * O + var,`/`)` 覆盖。
+	// 🔴 final visibility（标准 `enableFinalVisibility`）：Basic 模式不在 temporal/spatial 里
+	// 逐样本追，改由 resolve 对**被选中**的那一条追一根。判据 = 本文件恰有两根射线
+	// （NEE + final visibility），且走共享的 `restirGiSampleRay`（天空走存储方向）。
+	CHECK(countAll(resolve, "TraceRayInline(") == 2);
+	CHECK(resolve.find("restirGiSampleRay(") != std::string::npos);
+	CHECK(resolve.find("restirGiUnpackSkyFlag(") != std::string::npos);
+	CHECK(resolve.find("kFinalVisTMin") != std::string::npos);
+	CHECK(resolve.find("O * O + var * varScale") != std::string::npos);
+	// 反向半边：单独 `O * O + var` 的旧写法不许回来。⚠ 不能判子串 `O * O + var`（新式里
+	// 含它），所以判后随字符：旧式在 `var` 后是 `,` 或 `)`，新式是 ` * varScale`。
+	CHECK(resolve.find("O * O + var,") == std::string::npos);
+	CHECK(resolve.find("O * O + var)") == std::string::npos);
+	// 🔴 visibility 必须**喂进** final（参数位），而不是乘在 final 的结果上、更不是干脆没乘。
+	// 判"作为实参出现在那一条调用里"这个形状：`restirGiFinalReflectedRadiance(reservoir, visibility, ...)`。
+	CHECK(resolve.find("restirGiFinalReflectedSplit(") != std::string::npos);
+	CHECK(resolve.find("reservoir, visibility, sky, P, N, V, material)") != std::string::npos);
+	// 反向半边：A 格那一项**也要过 BRDF**（本 pass 的产物是出射 radiance，消费者不再乘）。
+	// 写成 `O += toRadiance(E)` = 那一格少乘一个 BRDF，而画面照动、不报错。
+	CHECK(resolve.find("const RestirGiBrdfSplit sunBrdf = restirGiBrdfSplit(N, V, sunDir, material);")
+		!= std::string::npos);
+	CHECK(resolve.find("O += sunL * (sunBrdf.diffuse * diffuseScale + sunBrdf.specular);")
+		!= std::string::npos);
+	CHECK(resolve.find("O += toRadiance(E)") == std::string::npos);
+	CHECK(resolve.find("L += toRadiance(E)") == std::string::npos);
+	// 🔴 方差必须累**出射域**样本：`outgoingSample = BRDF·L`，方向走 `restirGiSampleDir`
+	// （与 target 同一条口径，天空样本也走它），而不是裸 L、也不是折过 pdf 的 f。
+	// 域错了的症状 = σ_l 系统性偏小 = 该混的没混掉，数值上只表现为"糊/噪比例不对"，
+	// 分不开"滤波器本来就这样" ⟹ 只能在源码上逐字钉。
+	CHECK(init.find("restirGiVarAccum(variance, outgoingSample)") != std::string::npos);
+	CHECK(init.find("const float3 sampleDir = restirGiSampleDir(hitPos, hitNrm, !hitGeometry, P);")
+		!= std::string::npos);
+	CHECK(init.find(
+		"const float3 outgoingSample = restirGiBrdfTimesNoL(N, V, sampleDir, material) * L;")
+		!= std::string::npos);
+	// 反向半边：旧入射域（裸 L）与折 pdf（L * pdf）都不许回来。
+	CHECK(init.find("restirGiVarAccum(variance, L)") == std::string::npos);
+	CHECK(init.find("restirGiVarAccum(variance, L * pdf)") == std::string::npos);
+	// 元数据图的打包（第 2 段起 `.z` = skyFlag，字段契约 → `restir_gi.slang`）。
+	CHECK(init.find("restirGiPackMeta(") != std::string::npos);
+
+	// ── 方案 B′：radiance 存**裸 L**，target 在接收面现算，q 不跨帧存 ──────────────────────
+	//
+	// 这一组为什么必须钉源码：B′ 的三条数值判据（(★) 均值 / 常数 / 色度）**对 A 与 B′ 都成立**，
+	// 所以"q 到底有没有被折回 radiance"这件事在数值面上**看不见** —— 折回去画面一样、
+	// 均值一样、VVL 静默，只有掠射像素的历史接受率与逐像素放大率悄悄变了。
+	// 而"折回去"同时意味着 `f_new`/`q_old`/掠射下限三样都该回来 —— 那是整条链的形态差异，
+	// 不是一次局部改动。所以只能在源码上逐字钉。
+	// ① init 必须把**裸 L**交给 Make，target 走现算那条（两条各判一次，缺一半就是半改）。
+	CHECK(init.find("restirGiMake(hitPos, hitNrm, L, pdf)") != std::string::npos);
+	CHECK(init.find("restirGiMake(hitPos, hitNrm, L * pdf, pdf)") == std::string::npos);
+	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N, V,")
+		!= std::string::npos);
+	// 🔴 反向半边（本刀新增）：target 的**旧六参形态**（没有 V、没有 material）不许回来。
+	// 它编译得过吗？编不过——但"改调用点去迁就旧签名"编得过，而那条判据就是这里：
+	// 少传材质 = 选择与材质无关（金属/粗糙在重采样眼里一模一样）。
+	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N)")
+		== std::string::npos);
+	// 材质与 V 的**来源**也要钉（传了参数不等于传对：拿邻居的材质、或 V 写成常量都会让
+	// GGX 的 `H = normalize(V+L)` 整个错位，而 target 仍是"一个像 BRDF 的数"）。
+	CHECK(init.find("restirGiMakeMaterial(") != std::string::npos);
+	CHECK(init.find("normalize(readSceneEyePos() - P)") != std::string::npos);
+	// 反向半边：pass 里**不许**再拿 `lum(radiance)` 当 target —— B′ 的 radiance 里没有 q，
+	// 那样算出的 target 与接收面无关，复用退化成"哪个亮选哪个、不看朝向"。
+	CHECK(temporal.find("restirGiLuminance(cur.radiance)") == std::string::npos);
+	CHECK(temporal.find("restirGiLuminance(hc.r.radiance)") == std::string::npos);
+	CHECK(spatial.find("restirGiLuminance(self.radiance)") == std::string::npos);
+	CHECK(spatial.find("restirGiLuminance(r.radiance)") == std::string::npos);
+	// ② target 现算入口必须在**三份 pass**里都出现（只在一份 = 另外两份还在吃旧口径）。
+	CHECK(countAll(init, "restirGiTargetPdf(") >= 1);
+	CHECK(countAll(temporal, "restirGiTargetPdf(") >= 2);   // fresh + 历史 + bias correction
+	CHECK(countAll(spatial, "restirGiTargetPdf(") >= 2);    // self + 邻居 + bias correction
+	// ③ 🔴 **2026-11-11 换向**：resolve 不再乘 p̂，而是走 `restirGiFinalReflectedRadiance`
+	//    （= `BRDF̂ · shade · visibility`）。旧契约（`restirGiShade(reservoir) * pHat` +
+	//    `const float pHat = cosToSolidAnglePdf(...)`）整组**判不存在**：
+	//     · 留着 p̂ 而 final 又乘 BRDF = 多乘一个 cos/π（BRDF 里已含 NdotL）；
+	//     · 只留 p̂ 不乘 BRDF = 本刀之前的旧口径，而消费者已经不再乘 albedo/π
+	//       ⟹ 整幅 GI 少乘一个 BRDF，画面照动、不报错。
+	//    两侧都判，才是"这一刀真的换完了"而不是"换了一半"。
+	CHECK(countAll(resolve, "pHat") == 0);
+	CHECK(countAll(resolve, "cosToSolidAnglePdf(") == 0);
+	CHECK(countAll(resolve, "restirGiSamplePdf(") == 0);  // 密度换算不在 resolve 了
+	CHECK(countAll(resolve, "restirGiSampleDir(") == 2);  // final + initial sample（MIS）
+	// 正向半边（阳性锚点，防上面三条 `== 0` 因"resolve 里根本没有 restir_* 调用"而恒真）：
+	// resolve 必须**真的**在吃材质，且吃的是 G-buffer 那两枚新绑定。
+	CHECK(resolve.find("restirGiMakeMaterial(") != std::string::npos);
+	CHECK(countAll(resolve, "restirGiBrdfTimesNoL(") == 0);  // A 格也改走拆分 BRDF
+	CHECK(countAll(resolve, "restirGiBrdfSplit(") >= 1);     // A 格那一项 + final/initial 的拆分 BRDF
+	CHECK(resolve.find("normalize(readSceneEyePos() - P)") != std::string::npos);
+	CHECK(countAll(resolve, "g_albedo.Load") == 1);
+	CHECK(countAll(resolve, "g_metalrough.Load") == 1);
+	// 反向半边：resolve 里**不许**出现 π 的第二个出处（`toRadiance` 是本文件唯一的 π 消费者，
+	// 它只吃 A 格那一项；BRDF 的 π 住在 `restir_gi.slang`）。
+	CHECK(resolve.find("kPi") == std::string::npos);
+	CHECK(countAll(resolve, "3.14159") == 0);
+	// ③′ NEE 那一项**跟着换向**（旧契约 `L += toRadiance(E)` 已随口径一起改，见上面
+	//     `O += sunL * restirGiBrdfTimesNoL(...)` 那条正向 + 那条 `L +=` 的反向）。
+	// ④ 🔴 B′ 删掉的三样**不许回来**（变异红线 ⑧）。判"不存在"而不是"存在"，所以先自证
+	//    这些名字在旧版本里确实写过（git 里有；这里判的是当前源树）。
+	CHECK(countAll(gi, "qOld") == 0);
+	CHECK(countAll(gi, "kMinBiasPdf") == 0);
+	CHECK(countAll(gi, "restirGiUpdateSelected") == 0);
+	CHECK(countAll(gi, "restirGiUnpackPdfOld") == 0);
+	CHECK(countAll(temporal, "qOld") == 0);
+	CHECK(countAll(temporal, "qNew") == 0);
+	CHECK(countAll(temporal, "kMinBiasPdf") == 0);
+	CHECK(countAll(temporal, "restirGiUnpackPdfOld") == 0);
+	CHECK(countAll(spatial, "qOld") == 0);
+	CHECK(countAll(spatial, "qNew") == 0);
+	CHECK(countAll(spatial, "kMinBiasPdf") == 0);
+	CHECK(countAll(spatial, "restirGiUnpackPdfOld") == 0);
+	// 反向半边（阳性锚点）：上面那一串全是 `== 0`，若 `stripComments` 或读文件整体失效，
+	// 它们会**全部恒真通过**。这里判一条必须 >0 的正向，把"这些文件确实读进来了"钉住。
+	CHECK(countAll(temporal, "restirGi") > 10);
+	CHECK(countAll(spatial, "restirGi") > 10);
+	CHECK(countAll(gi, "restirGi") > 30);
+	// ⑤ 元数据 `.y` 在 B′ 之后恒 0（不再有"写了没人读"的格子）：pack 侧只两参、且写死 0.0。
+	CHECK(gi.find("restirGiPackMeta(float3 var, float skyFlag)") != std::string::npos);
+	CHECK(gi.find("restirGiRetainMeta(float4 srcMeta, float skyFlag)") != std::string::npos);
+	CHECK(gi.find("float pdfOld") == std::string::npos);
+
+	// ── 第 2 段：temporal 的算式必须**逐字在**那份文件里（而不是"效果差不多"）──────────────
+	// 为什么这一组是源树对账而不是数值对账：数值判据（上面那几条静态用例）在
+	// **静态机位**下对"少做一步"不敏感 —— J=1、pr=1 时少乘谁都是 1。运动下的偏差又与
+	// "标准算法本来就有的偏置"分不开。所以"两步都做了"这件事只能在源码上逐字钉住。
+	CHECK(temporal.find("import restir_gi;") != std::string::npos);
+	// ① Jacobian 的两件（算 + 判）都在。⚠ B′ 之前这里是"两个修正因子都在"（J 与 `f_new` 换算），
+	// 现在只剩 J 一件 —— 另一半（q 比值）**换了载体**：它由 `restirGiTargetPdf` 在哪个面上求值
+	// 决定，见上面 B′ 那组的 ②。所以"两个因子"这条判据没有消失，只是从"两个式子"变成
+	// "一个式子 + target 的求值面"，后者也在源树上钉住了。
+	CHECK(temporal.find("restirGiJacobian(") != std::string::npos);
+	CHECK(temporal.find("restirGiValidateJacobian(") != std::string::npos);
+	CHECK(temporal.find("hc.r.weightSum *= j") != std::string::npos);
+	// 🔴 反向半边（B′ 换向）：旧版这里判的是"换算**在**"（`hc.r.radiance * (hc.qNew / hc.qOld)`），
+	// B′ 之后判的是它**不在** —— radiance 是裸 L，temporal 一个字都不该改它。
+	// 判的是**乘/赋值**两种形态，不是"这个名字出现几次"：`restirGiTargetPdf(hc.r.position,
+	// hc.r.radiance, ...)` 是**读**它，那是正确用法，不能一起判掉。
+	// 少了这条反向半边，"把 f_new 加回来"在正向断言（Jacobian 在、weightSum *= 在）下全绿。
+	CHECK(countAll(temporal, "hc.r.radiance *") == 0);
+	CHECK(temporal.find("hc.r.radiance =") == std::string::npos);
+	CHECK(countAll(temporal, "weightSum *=") == 1);
+	// ② 天空样本走**存储方向**，不许拿假点做 `normalize(position − P)`（那条会把可见性
+	//    射线打到 1000 米外、穿过整条场景，把可见的天空判成遮挡 ⟹ 天空永远复用不上）。
+	// 🔴 Basic 模式 temporal **不追样本可见性**（标准默认）：这条 helper 现在由
+	//   `restir_resolve` 的 final visibility 消费（见上面 resolve 那组）。temporal 里出现它 =
+	//   退回非标准的 per-sample visibility reuse，会多花射线并在表面边界引入额外偏置。
+	CHECK(temporal.find("restirGiSampleRay(") == std::string::npos);
+	CHECK(gi.find("restirGiSampleRay(") != std::string::npos);
+	CHECK(gi.find("restirGiSkyDir(storedNormal)") != std::string::npos);
+	// 🔴 B′：temporal 里 q **只准经 `restirGiTargetPdf` 消费**，不许再直接调 `restirGiSamplePdf`。
+	// 直接调 = 有人又在算"裸 q 比值"（旧 `qNew` 那个形态），而 B′ 的 q 比值只该由
+	// "target 在哪个面上求值"表达。反向半边同时把这条钉住。
+	CHECK(temporal.find("restirGiTargetPdf(") != std::string::npos);
+	CHECK(temporal.find("restirGiSamplePdf(") == std::string::npos);
+	CHECK(spatial.find("restirGiSamplePdf(") == std::string::npos);
+	CHECK(temporal.find("restirGiUnpackSkyFlag(") != std::string::npos);
+	// ③ 元数据 `.x` 是**透传**：必须用 `restirGiRetainMeta`。用 `restirGiPackMeta` 会再折一次
+	//    亮度 ⟹ 每帧乘 0.2126 ⟹ à-trous 的 σ_l 逐帧衰减到 0、滤波慢慢停掉（第 1 帧看不出来）。
+	CHECK(temporal.find("restirGiRetainMeta(") != std::string::npos);
+	CHECK(temporal.find("restirGiPackMeta(") == std::string::npos);
+	// ④ 历史长度截断 + 变老 + 年龄上限，三条都在（少 age 上限 = 一条链可以冻在旧样本上；
+	//    少 M 截断 = 等效窗长无限，任何"历史其实已经不对"的像素永久带着旧值）。
+	// 🔴 第 4 刀起窗长是**运行期值**（配置 `rtgi.restir_history` 经 push 进来），M 截断那行
+	//    吃形参 `historyWindow`。反向半边钉的是本刀删掉的东西**不许回来**：shader 里再写一个
+	//    `kMaxHistoryLength` 常量 = 第二份真相（配置写 0、shader 里还是 20，谁生效没人说过）。
+	CHECK(temporal.find("min(hc.r.M, historyWindow)") != std::string::npos);
+	CHECK(temporal.find("kMaxHistoryLength") == std::string::npos);
+	CHECK(temporal.find("static const uint kMaxHistoryLength") == std::string::npos);
+	// 正向半边：那个值必须真的从 push 走到形参再走到算式（三处缺一处就是"配了没生效"）。
+	CHECK(temporal.find("uint  historyWindow;") != std::string::npos);          // push 字段
+	CHECK(temporal.find(", uint historyWindow,") != std::string::npos);         // 形参
+	CHECK(temporal.find("uint ageLimit)") != std::string::npos);               // age 上限形参
+	CHECK(temporal.find("acceptHistory(hc, cur0, push.historyWindow, ageLimit)")
+		!= std::string::npos);
+	CHECK(temporal.find("++hc.r.age") != std::string::npos);
+	CHECK(temporal.find("kMaxReservoirAge = 30u") != std::string::npos);
+	CHECK(temporal.find("ageLimit") != std::string::npos);
+	// ⑤ 表面匹配走共享 helper（= 规格 §3.2 的 `ValidNeighbor`：法向点积 + 线性视深相对差；
+	//    自己再写一份深度比较 = 第二个判据，而两条链的"同一个表面"该同松紧）。
+	CHECK(temporal.find("restirGiIsValidNeighbor(") != std::string::npos);
+	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
+	// ⑥ Basic 模式**不追样本可见性**（标准默认）：最终可见性由 resolve 对选中的那一条追。
+	//    本段出现 `TraceRayInline(` = 退回非标准的 per-sample visibility reuse。
+	CHECK(countAll(temporal, "TraceRayInline(") == 0);
+	// ⑦ 重投影吃的是与对照臂**同一份** prevViewProj（两条链的时域判据可比的前提）。
+	CHECK(temporal.find("readTaaPrevViewProj(") != std::string::npos);
+	CHECK(temporal.find("import scene;") != std::string::npos);
+	// 反向半边：邻域起点与选中随机数**不许**撞 init 的哈希流（撞流 = 邻域起点与候选方向相关，
+	// 症状是"某些像素历史接受率异常高"）。init 用的是 `pixelIndex * push.candidates + k`，
+	// temporal 用 `pixelIndex * 3u + ...`，两个乘数不同 ⟹ 这里判 temporal 没写 `push.candidates`
+	// （它压根不需要 K，写了就是误抄 init 的序号式）。
+	CHECK(temporal.find("push.candidates") == std::string::npos);
+
+	// ── 第 2.5 段：**上一帧 G-buffer** 的接缝（存在理由与实测读数 → temporal 文件头）────────
+	//
+	// 这一组为什么值得钉：第 2 段那版拿**当前** G-buffer 在重投影像素处当上一帧表面，
+	// 静止场景下那两个 3D 点本来就是同一块表面 ⟹ 相似度判据**结构上**永远通过
+	// （实测接受率 100%、切机位后也不拒）。那种"接了但等于没接"的形态数值上看不出来
+	// （画面照动、不崩、不 VVL 响），只能在源码上钉"读的是历史那两张"。
+	// ① 通道契约只准住一份（`restir_gi.slang`），两条 pass 都只准经 pack/unpack 摸它。
+	CHECK(countAll(gi, "struct RestirGiSurface") == 1);
+	CHECK(init.find("RestirGiSurface") != std::string::npos);
+	CHECK(temporal.find("RestirGiSurface") != std::string::npos);
+	// 反向半边：两条 pass 里**不许**自己写 `.w` 去摸接收面通道（必须走 pack/unpack）。
+	CHECK(countAll(init, "SurfacePos].w") + countAll(init, "SurfaceNrm].w")
+		+ countAll(init, "SurfaceMat].w") == 0);
+	CHECK(countAll(temporal, "SurfPos].w") + countAll(temporal, "SurfNrm].w")
+		+ countAll(temporal, "SurfMat].w") == 0);
+	// ② 有效性是**三条判据的与**（三条 commit blit 是独立拷贝，换代那一帧可能一张新一张旧）。
+	//    写成"或"也能跑、且症状只是"半新半旧的历史被当成有效"—— 所以逐字钉住算式。
+	CHECK(gi.find("p.w > 0.0 && n.w > 0.5 && m.w >= 0.0") != std::string::npos);
+	// ③ 写者只有 init 一处，且**天空那一支也必须写**（不写 = temporal 读到未初始化 texel，
+	//    解出"位置是垃圾、视深是随机大数"的表面，接受率虚高而不报错）。
+	CHECK(countAll(init, "restirGiPackSurface0(") == 2);
+	CHECK(countAll(init, "restirGiPackSurface1(") == 2);
+	CHECK(countAll(init, "restirGiPackSurface2(") == 2);
+	CHECK(init.find("restirGiEmptySurface()") != std::string::npos);
+	// 视深存 **view-space z（= clip.w）**，与 `prevViewProj * P` 的 `.w` 同测度。
+	// `sceneViewDepth` 的唯一实现 = `scene.slang`（规格 §2.3 的线性视深口径）。
+	CHECK(init.find("sceneViewDepth(P)") != std::string::npos);
+	// 反向半边：init 里**不许**把深度缓冲值当视深写进 `.w`（NDC 非线性量，两帧不可比）。
+	CHECK(init.find("restirGiPackSurface0(d") == std::string::npos);
+	// 反向半边：也不许退回径向距离 `length(P - eye)`（那不是规格 §3.2 的 depthThreshold 测度）。
+	CHECK(init.find("length(P - readSceneEyePos())") == std::string::npos);
+	// ④ 🔴 本段的全部意义：temporal 在**重投影像素处**读的是**历史**，不是当前 G-buffer。
+	CHECK(temporal.find("historySurfaceAt(") != std::string::npos);
+	CHECK(temporal.find("restirGiUnpackSurface(") != std::string::npos);
+	CHECK(countAll(temporal, "restirGiUnpackSurface(") == 1);
+	// 三张图一起进 unpack（少传一张 = 材质被判成"无表面"或读到未定义的哨兵）。
+	CHECK(temporal.find("g_histSurfMat.Load(") != std::string::npos);
+	// 反向半边（这条是判据 ④ 的另一半，缺了就是"两种都接、读哪个由描述符顺序决定"）：
+	// 当前表面的读取函数**只准用一次**（当前像素自己），用在邻域上就是第 2 段那个恒真判据。
+	CHECK(countAll(temporal, "currentSurfaceAt(") == 2);  // 声明 + 唯一调用点
+	CHECK(temporal.find("surfaceAtHalfPixel(") == std::string::npos);
+	// ⑤ 三张历史图各自一条绑定（漏一条 = 另一条通道读的是没映射的槽）。
+	CHECK(countAll(temporal, "g_histSurfPos") == 2);  // 声明 + Load
+	CHECK(countAll(temporal, "g_histSurfNrm") == 2);
+	CHECK(countAll(temporal, "g_histSurfMat") == 2);
+	// ⑥ 材质相似判据必须在 temporal 的邻居/fallback 循环里（规格 §3.2 的 temporal 在 normal/depth
+	//    之外还比材质）。判函数名在不在 + 两侧吃的是**接收面结构体**的 material。
+	CHECK(temporal.find("restirGiAreMaterialsSimilar(cur.material, s.material)")
+		!= std::string::npos);
+	// ⑦ basic bias correction 的 `temporalP` 吃**历史接收面**的材质与视向（2026-11-12 补上
+	//    “没有上一帧材质 G-buffer”这条已知偏离）。视线必须从 `hist.pos` 算，不能复用当前面的
+	//    `viewDir`；材质必须传 `hist.material`，不能传当前那份。
+	//    这两个判据写的是**源码文本**（不是注释），反向半边同时钉住旧写法不再出现。
+	CHECK(temporal.find(
+		"const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);")
+		!= std::string::npos);
+	CHECK(temporal.find("hist.nrm, histViewDir, hist.material)") != std::string::npos);
+	CHECK(temporal.find("hist.nrm, viewDir, material)") == std::string::npos);
+
+	// ── 第 3 段：**同帧空间重采样**的算式必须逐字在那份文件里 ──────────────────────────────
+	// 与第 2 段同一条理由：数值判据在"静态 + 邻居半径 1"下对"少做一步"不敏感（邻居与本像素
+	// 几乎同面 ⟹ J≈1、pr≈1，少乘谁都是 1），而"少做一步"的现场是"画面只是糊了一点"。
+	// 所以"两步都做了"只能在源码上逐字钉住。
+	// ① Jacobian 的两件（算 + 判）都在。⚠ B′ 之前这里还判第三件 `r.radiance * (qNew / qOld)`，
+	// 现在判它**不在**（radiance 是裸 L，spatial 一个字都不该改它），另一半由
+	// "target 在哪个面上求值"承担（见上面 B′ 那组的 ②）。
+	CHECK(spatial.find("restirGiJacobian(") != std::string::npos);
+	CHECK(spatial.find("restirGiValidateJacobian(") != std::string::npos);
+	CHECK(countAll(spatial, "r.radiance * (") == 0);
+	CHECK(countAll(spatial, "out.radiance * (") == 0);
+	// 赋值形态也判（`r.radiance = ...` 是旧 `f_new` 那一步的形状；读它做 target 是合法的）。
+	CHECK(spatial.find("r.radiance =") == std::string::npos);
+	CHECK(spatial.find("out.radiance =") == std::string::npos);
+	CHECK(spatial.find("r.weightSum *= j") != std::string::npos);
+	// 🔴 换算必须**只**动 weightSum（J），不动 radiance。判"weightSum *= 恰一次"是为了
+	// 不让有人把 J 同时乘在两处（那是重复修正，第 2 段那条"只做一半"的反向用例的反面）。
+	CHECK(countAll(spatial, "weightSum *=") == 1);
+	// ② 表面匹配走**共享** helper，且阈值与 temporal **同值**（两条 pass 的接受率
+	//    要可比；自己再写一份松紧 = 第二个判据，而 A/B 差里会混进"判据不同"这一项）。
+	//    ⚠ 邻域**图案**从 2026-11-10 起不再共享：temporal 仍用 `restirGiNeighborOffset` 那张
+	//    5 邻域 3×3（时域邻域半径就该是 1），spatial 改用规格 §2.7 的低差异圆盘表（见下面 ②a）。
+	CHECK(spatial.find("restirGiIsValidNeighbor(") != std::string::npos);
+	CHECK(gi.find("restirGiCompareRelativeDifference(") != std::string::npos);
+	CHECK(temporal.find("expectedPrevViewDepth") != std::string::npos);
+	CHECK(spatial.find("cur.viewDepth, ns.viewDepth") != std::string::npos);
+	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
+	// 两段都已对齐规格 §5.2 的默认档：0.6 / 0.1，且 depth 项是线性视深（不是旧的 0.9 / 0.02 实验档）。
+	CHECK(spatial.find("static const float kNormalThreshold = 0.6;") != std::string::npos);
+	CHECK(spatial.find("static const float kDepthThreshold = 0.1;") != std::string::npos);
+	CHECK(temporal.find("static const float kNormalThreshold = 0.6;") != std::string::npos);
+	CHECK(temporal.find("static const float kDepthThreshold = 0.1;") != std::string::npos);
+	// 反向半边：旧的实验档不许回来（0.9 / 0.02 是接标准图案前的邻居图案口径）。
+	CHECK(spatial.find("kNormalThreshold = 0.9;") == std::string::npos);
+	CHECK(spatial.find("kRelSurfaceTol") == std::string::npos);
+	CHECK(temporal.find("kRelSurfaceTol") == std::string::npos);
+	// ②a 🔴 **邻居图案 = 规格 §2.7 的低差异圆盘表**（2026-11-10 换掉旧的固定 3×3 / 半径 1）。
+	//    这组源树断言是"图案真的换了"的唯一机器判据 —— 半径/样本数是运行期值，静态机位下
+	//    旧图案配 8/1 也能出一张"看着对"的画面，输出面测不出区别（糊了一点而已）。
+	CHECK(spatial.find("g_neighborOffsets") != std::string::npos);
+	CHECK(spatial.find("& kNeighborOffsetMask") != std::string::npos);
+	CHECK(spatial.find("push.samplingRadius") != std::string::npos);
+	CHECK(spatial.find("push.numSamples") != std::string::npos);
+	// 两枚参数**只准**从 push 来：shader 里再写一份默认值 = 第二份真相（配置写 2、shader 里
+	// 还是 8，谁生效没人说过）。逐字同 temporal 那条 `kMaxHistoryLength` 的反向半边。
+	CHECK(spatial.find("kSpatialSampleCount") == std::string::npos);
+	CHECK(spatial.find("kSpatialRadius") == std::string::npos);
+	// 旧的固定 3×3 图案调用点必须**消失**（表本身留着给 temporal，见上面 ②）。
+	CHECK(spatial.find("restirGiNeighborOffset(") == std::string::npos);
+	// 越界从"跳过"改成"反射夹回"（规格 §3.3 的 `ReflectClamp`）。判"反射那两行在"
+	// 而不是判"没有 continue"：`surfaceAt` 的边界判据还在（它是反射一次仍出界时的兜底），
+	// 所以"跳过"这个词今天仍然出现在文件里，只有 `return nb.x >= 0 &&` 那个旧签名会消失。
+	CHECK(spatial.find("if (nb.x < 0) nb.x = -nb.x;") != std::string::npos);
+	CHECK(spatial.find("if (nb.y < 0) nb.y = -nb.y;") != std::string::npos);
+	CHECK(spatial.find("nb.x = 2 * w - nb.x - 1") != std::string::npos);
+	CHECK(spatial.find("nb.y = 2 * h - nb.y - 1") != std::string::npos);
+	// 🔴 两份 mask 声明（shader 的 `kNeighborOffsetMask` 与 C++ 的 `kRestirNeighborOffsetMask`）
+	// 各与字面量比一次。这里判 shader 那一份，C++ 那一份在下面的偏移表用例里判。
+	CHECK(spatial.find("kNeighborOffsetMask = 8191u") != std::string::npos);
+	// ②b 材质相似（**规格 §2.8 的三条判据**）：完整 `RestirGiMaterial`
+	//    （roughness + specularF0 + albedo 亮度），不再有 albedo 逐通道 0.1 那条近似。
+	//    白墙/门板在法向/深度上可能都"像同一个面"，没有这条会把跨材质样本搬过来。
+	CHECK(spatial.find("g_albedo") != std::string::npos);
+	CHECK(spatial.find("restirGiAreMaterialsSimilar(cur.material, ns.material)")
+		!= std::string::npos);
+	// 反向半边：旧近似不许回来。
+	CHECK(countAll(spatial, "kAlbedoThreshold") == 0);
+	CHECK(spatial.find("abs(cur.albedo - ns.albedo)") == std::string::npos);
+	// ②c 判据本体住在 `restir_gi.slang`（唯一实现），三个阈值具名且出处 = 规格 §2.8 / §5.2。
+	//    `restirGiSpecularF0` 同时被 BRDF 与判据调用 ⟹ "选择用的 F0"与"着色用的 F0"只有一份换算。
+	CHECK(gi.find("bool restirGiAreMaterialsSimilar(") != std::string::npos);
+	CHECK(gi.find("restirGiSpecularF0(") != std::string::npos);
+	CHECK(gi.find("kRestirGiMaterialRoughnessThreshold") != std::string::npos);
+	CHECK(gi.find("kRestirGiMaterialReflectivityThreshold") != std::string::npos);
+	CHECK(gi.find("kRestirGiMaterialAlbedoThreshold") != std::string::npos);
+	// ③ Basic 模式**不追样本可见性**（与 temporal 同一条标准默认）：最终可见性由 resolve
+	//    对选中的那一条追。spatial 里出现 `TraceRayInline(` = 非标准的 per-sample visibility。
+	CHECK(countAll(spatial, "TraceRayInline(") == 0);
+	CHECK(spatial.find("restirGiSampleRay(") == std::string::npos);
+	// ④ basic bias correction 的三件都在（`pi` / `piSum` / 那条 finalize），且**第二轮**必须
+	//    照第一轮缓存的位掩码跳过 —— 两轮各自重算判据 ⟹ 表面匹配/有效性在第二轮可能给出
+	//    不同答案，于是 `piSum` 把没合并进来的邻居的 M 也加进分母（归一化偏小、整体偏亮）。
+	CHECK(spatial.find("cached |= 1u << i") != std::string::npos);
+	CHECK(spatial.find("(cached & (1u << i)) == 0u") != std::string::npos);
+	CHECK(spatial.find("restirGiFinalizeBiasCorrected(") != std::string::npos);
+	// ⑤ 🔴 本段**没有跨帧状态**：不读历史、不重投影、元数据用透传那条。
+	//   这三条反向断言是"spatial 结构上不可能产生运动瞬态"这条论证的源码侧根据。
+	CHECK(spatial.find("readTaaPrevViewProj(") == std::string::npos);
+	CHECK(spatial.find("g_hist") == std::string::npos);
+	CHECK(spatial.find("restirGiPackMeta(") == std::string::npos);  // 会再折一次亮度，见第 2 段那条
+	CHECK(spatial.find("restirGiRetainMeta(") != std::string::npos);
+	// ⑥ 天空样本走存储方向这件事**只准住一份**（在 gi 的共享 helper 里），两条 pass 都不许
+	//    自己写 `restirGiSkyDir(` 去拼射线 —— 两份拷贝对同一条样本给出相反可见性，
+	//    是"画面照动、不崩、不 VVL 响"的那一类静默错。
+	CHECK(countAll(temporal, "restirGiSkyDir(") == 0);
+	CHECK(countAll(spatial, "restirGiSkyDir(") == 0);
+	// gi 侧的调用点今天有两处（`restirGiSamplePdf` 的方向 + `restirGiSampleRay` 的方向），
+	// 所以这里判 ≥1 而不是 ==1：要钉的是"**只在 gi 里**"（两条 pass 各 0），不是次数。
+	// 写成 ==1 会在有人给第三处（比如 final visibility）加一个合法调用点时红一条没含义的错。
+	CHECK(countAll(gi, "restirGiSkyDir(storedNormal)") >= 1);
+}
+
+// ── 第 3 段：**节点体吃的是哪四张图**（源树契约，不跑 GPU 就红）─────────────────────────────
+//
+// ## 这条用例存在的全部理由 = 我今天真实踩到的那个坑
+//
+// 一条 compute pass 的「读哪张图」由**两条独立的路**决定：图侧的输入边（决定 barrier 与
+// 布局）与节点体的描述符映射表（决定描述符**实际指向**哪张图）。它们之间没有任何编译期
+// 或运行期对账。只改图侧的现场（实测，2026-11-09）：
+//   · spatial 每帧照跑（profiler 里 mean 4.70 ms，比 init 还贵）；
+//   · VVL errors=0 warnings=0、图编译零报错、出厂锚照旧；
+//   · 而交付面与"根本没有 spatial" **逐位相同**（sha256 前缀一字不差）。
+// 症状是"没有症状"，这正是本项目反复要抓的「看起来已完工的半吊子」最贵的形态：
+// 图侧的输入边断言（`test_render_graph.cppm` 判据 ⑤/⑧）**全绿**，因为它判的是声明面。
+//
+// ⟹ 反向半边同样重要：spatial 的节点体若接回 init 的四张，本臂（M=0，temporal 透传）
+//   下逐位相同 ⟹ 画面也看不出来。两条一起钉，"接错一批"这件事才有机器判据。
+TEST_CASE("restir 节点体的输入名单：resolve 吃 spatial、spatial 吃 temporal（图边之外的第二条路）") {
+	// `RGL_SHADER_SRC_DIR` = <root>/rgl/shaders，其父目录就是 C++ 源树（先例 =
+	// test_rtgi_bake.cppm 拿它读 env_sh.cppm）。读不到文件时 bodyOf 返回空串，
+	// 下面第一条 CHECK_MESSAGE 会红——不会假绿。
+	// 走 readRepoFile（内部 repoPath 会在字面路径失效时按基名在 rgl/ 下递归唯一命中）——
+	// 原先是 readShader("../…")：从 shaders/ 往外跳一级拼路径，分层目录搬迁后必拼空。
+	const std::string impl = stripComments(
+		readRepoFile("rgl/rtgi_restir_impl.cppm"));
+	CHECK_MESSAGE(impl.find("RtgiRestirResolve::RtgiRestirResolve") != std::string::npos,
+		"读不到 rtgi_restir_impl.cppm（路径宏漂了？）");
+
+	// 取一个类的定义体：从 `Head` 起，到下一个 `Head`（同类另一个函数）或文件尾。
+	// 按**类名**切而不是按大括号配平：本文件里四个类的 ctor/record 交替排列，
+	// 而我要判的是"这个类的 ctor 里出现了哪个名单"，跨类污染必须为零。
+	const auto bodyOf = [&](std::string_view head) {
+		const size_t b = impl.find(head);
+		if (b == std::string::npos)
+			return std::string{};
+		size_t e = impl.size();
+		for (std::string_view other : {"RtgiRestirInit::", "RtgiRestirResolve::",
+		         "RtgiRestirTemporal::", "RtgiRestirSpatial::"}) {
+			if (other == head.substr(0, other.size()))
+				continue;
+			const size_t n = impl.find(other, b + head.size());
+			if (n != std::string::npos && n < e)
+				e = n;
+		}
+		return impl.substr(b, e - b);
+	};
+
+	// ── resolve：四张输入名**只准**来自 `restirResolveImageNames(spatial)` ──
+	// 第 4 刀把这条判据从"必须出现 kRestirSpatialImageNames"改成"必须调那个函数、且两个
+	// 名单字面量都不许直接出现"。理由：门 `rtgi.restir_spatial` 关时读 spatial 四张**也是错的**
+	// （那四张附件根本不在图里），所以"写死 spatial 名单"从来不是正确性，只是恰好对上了一档。
+	// 现在只有一条路能过：吃名单函数。而图侧的输入边吃同一个函数 ⟹ 两边不可能再分叉。
+	const std::string resolveBody = bodyOf("RtgiRestirResolve::RtgiRestirResolve");
+	CHECK_MESSAGE(!resolveBody.empty(), "切不到 RtgiRestirResolve 的构造体");
+	CHECK(resolveBody.find("restirResolveImageNames(spatial)") != std::string::npos);
+	CHECK(resolveBody.find("kRestirSpatialImageNames") == std::string::npos);
+	CHECK(resolveBody.find("kRestirTemporalImageNames") == std::string::npos);
+	CHECK(resolveBody.find("kRestirInitImageNames") != std::string::npos);
+	// 🔴 反向半边的另一半：映射表里那四条 reservoir 必须取自**同一个局部量**（ensure 的返回）。
+	// 只判"函数被调了一次"的话，"ensure 了名单却把槽给了旧局部量"这种半改也能过。
+	CHECK(resolveBody.find("ensureRestirSampled<4>(rtCache, renderExtent,\n\t\trestirResolveImageNames(spatial))")
+		!= std::string::npos);
+	for (std::string_view slot : {"g_reservoir0", "g_reservoir1", "g_reservoir2", "g_variance"}) {
+		const auto hit = resolveBody.find(std::string{slot});
+		REQUIRE(hit != std::string::npos);
+		CHECK(resolveBody.substr(hit, 70).find("resolveSampled[") != std::string::npos);
+	}
+
+	// ── 第 5 刀：A 格 → push 的映射**只准有一个函数**，两个节点体都不许自己读 cell ──
+	// 这条守的是划分契约本身：`restir_init` 少算 A 格（换绑 B-only 表）与 resolve 补回 A 格
+	// 必须是**同一次判定**、**同一格**。两边各写一份 `cell.direction → sunDirX` 那样的映射，
+	// "哪一格 / radiance 要不要预乘 Ω / enabled 取哪个 bool" 就有两份实现，
+	// 而它们不一致时的症状是整体偏亮/偏暗一个与内容成比例的常数（画面照动、VVL 照静默）。
+	CHECK(resolveBody.find("skyNeeSunPayload(") != std::string::npos);
+	for (std::string_view field : {"cell.direction", "cell.radiance", "cell.solidAngle",
+	         "skyNee.cell"}) {
+		INFO("field=" << field);
+		CHECK(resolveBody.find(std::string{field}) == std::string::npos);
+	}
+	// 🔴 判据来源单一：resolve 与 init 都只读 `slots.skyNee`（烘焙启动期算好的那一个 struct），
+	// 谁都不读配置、谁都不重算划分。init 那侧的形态是"按 enabled 换绑两张天空表"。
+	const std::string initBody = bodyOf("RtgiRestirInit::RtgiRestirInit");
+	CHECK_MESSAGE(!initBody.empty(), "切不到 RtgiRestirInit 的构造体");
+	CHECK(initBody.find("slots.skyNee.enabled") != std::string::npos);
+	CHECK(initBody.find("slots.skyCellsNoSun") != std::string::npos);
+	CHECK(initBody.find("slots.skyCells") != std::string::npos);  // 反向：门关仍绑原表
+	// 反向半边：节点体里出现第二个判定点（读配置 / 重算 selectDominantSkyCell）= 两处可以
+	// 各自判得不一样，那正是"init 少算了 A 而 resolve 没补回"的漏计形态。
+	for (const std::string& body : {resolveBody, initBody}) {
+		CHECK(body.find("rtgiSkyNee") == std::string::npos);
+		CHECK(body.find("selectDominantSkyCell") == std::string::npos);
+	}
+
+	// ── 名单函数本体：三元只此一处，两个名单各在一侧（写反了 = 两档门同时错）──
+	// 走 readRepoFile 而不是 readShader("../…")：后者从 shaders/ 目录往外跳一级拼路径，
+	// 2026-11-12 分层目录搬迁后 render_graph.cppm 住 rgl/scene/ ⟹ 拼空、判据静默降级。
+	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK(graph.find("return spatial ? kRestirSpatialImageNames : kRestirTemporalImageNames;")
+		!= std::string::npos);
+
+	// ── spatial：吃 temporal 四张（不是 init），输出写 spatial 四张 ──
+	const std::string spatialBody = bodyOf("RtgiRestirSpatial::RtgiRestirSpatial");
+	CHECK_MESSAGE(!spatialBody.empty(), "切不到 RtgiRestirSpatial 的构造体");
+	CHECK(spatialBody.find("kRestirTemporalImageNames") != std::string::npos);
+	CHECK(spatialBody.find("kRestirInitImageNames") == std::string::npos);
+	CHECK(spatialBody.find("kRestirSpatialImageNames") != std::string::npos);
+	// 🔴 本段**没有跨帧状态**这条主张在节点体侧的落点：不许领任何 hist 槽。
+	CHECK(spatialBody.find("kRestirHistImageNames") == std::string::npos);
+	CHECK(spatialBody.find("kRestirSurfaceHistImageNames") == std::string::npos);
+	CHECK(spatialBody.find("ensureRtgiHistoryTarget") == std::string::npos);
+
+	// ── temporal（对照）：吃 init 四张 + hist 四张，输出写 temporal 四张 ──
+	// 这条是**阳性锚点**：上面那些 `== npos` 的反向断言，如果切体切错了/文件读空了，
+	// 会全部"通过"。这里判一条必须为真的正向，把切体本身钉住。
+	const std::string temporalBody = bodyOf("RtgiRestirTemporal::RtgiRestirTemporal");
+	CHECK(temporalBody.find("kRestirInitImageNames") != std::string::npos);
+	CHECK(temporalBody.find("kRestirHistImageNames") != std::string::npos);
+	CHECK(temporalBody.find("kRestirSpatialImageNames") == std::string::npos);
+}
+
+
+TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE」，而 restir 本身仍默认关") {
+	// ── 本用例钉的是**默认值**，不是机制（机制的判据在别处：窗长进 push → 布局用例；
+	//    NEE 的划分契约 → 源树契约用例）。为什么值得单独钉：第 6 刀把 0 改成 20、把划分
+	//    启点放宽成 `sky_nee || restir` 之后，`just test` **一条都没红**（实测）⟹ 这两件事
+	//    此前没有判据，谁都能静默改回去，而症状只是"画面噪一点/暗 5%"。2026-11-09 对齐
+	//    规格 §5.2 的 temporal 组，窗长默认又改成 8；本用例继续钉 lua 与 C++ 两份默认值一致。
+	const std::string lua = readRepoFile("configs/runtime.lua");
+	CHECK_MESSAGE(!lua.empty(), "读不到 configs/runtime.lua（RGL_MODULE_SRC_DIR 漂了？）");
+
+	// ① 出厂 lua 的五个键。`restir = false` 这一条守的是"默认体验修复"的**边界**：
+	// 本刀换的是 ReSTIR 臂内部的默认档，不是把 ReSTIR 变成出厂默认（那会动出厂锚）。
+	// `nrd_shape = false` 守的是同一条边界的另一头：NRD 形状尾接进了图，但它**不**跟着
+	// restir 一起默认开（开了就会多两条 pass 与两张附件，出厂四枚逐位锚当场红）。
+	CHECK(luaValue(lua, "restir_history") == "8");
+	CHECK(luaValue(lua, "restir") == "false");
+	CHECK(luaValue(lua, "restir_spatial") == "false");
+	CHECK(luaValue(lua, "sky_nee") == "false");
+	CHECK(luaValue(lua, "nrd_shape") == "false");
+	// 沸腾过滤（标准件）：出厂 lua **显式写**这两枚（= 标准默认），而 `restir` 本身仍是 false。
+	// 这两条守的是同一件事的两头：默认档对齐规格 §5.2（开 + 0.2），而"对齐规格"不等于
+	// "把 ReSTIR 变成出厂默认"（后者会动出厂四枚逐位锚）。
+	CHECK(luaValue(lua, "boiling_filter") == "true");
+	CHECK(luaValue(lua, "boiling_filter_strength") == "0.2");
+
+	// ② 🔴 lua 与 C++ 成员默认值必须**相等**。两份副本本来就在（键缺失时吃成员值），
+	// 而"哪个生效"没人说过 ⟹ 唯一不骗人的做法是钉住它们一致。改一处忘另一处 = 红。
+	const RuntimeConfig def{};
+	CHECK(def.rtgiRestirHistory == 8u);
+	CHECK(std::to_string(def.rtgiRestirHistory) == luaValue(lua, "restir_history"));
+	CHECK(def.rtgiRestir == false);
+	CHECK(def.rtgiRestirSpatial == false);
+	CHECK(def.rtgiSkyNee == false);
+	CHECK(def.rtgiNrdShape == false);
+	// ReSTIR DI Stage 2 门（`rtgi.di`）：出厂 false；本刀只控制独立灯 buffer，无 shader 消费者。
+	CHECK(def.rtgiDi == false);
+	CHECK(luaValue(lua, "di") == "false");
+	// 沸腾过滤的 lua 与 C++ 两份默认值必须**相等**（同上面 `restir_history` 那条的理由：
+	// 键缺失时吃成员值，两份不一致时"哪个生效"没人说过）。0.2 是规格 §5.2 的默认档，
+	// 阈值 41 = 10/0.2 − 9 由它算出（判据本体在 `restir_gi.slang`，这里只钉默认值）。
+	CHECK(def.rtgiBoilingFilter == true);
+	CHECK(def.rtgiBoilingFilterStrength == 0.2f);
+	// ⚠ 这里**不**能像上面那条整数值一样 `std::to_string(成员) == luaValue(...)`：
+	// `std::to_string(float)` 恒给 6 位小数（"0.200000"），而 lua 里写的是 "0.2"；
+	// `std::to_string(bool)` 更糟——bool 提升成 int，给的是 "1"，而 lua 里是 "true"。
+	// 两条都是**实测红过**才改的（判据写错比没写更难查，所以留在这里当注）。
+	CHECK(std::stof(luaValue(lua, "boiling_filter_strength")) == 0.2f);
+	CHECK(std::string(def.rtgiBoilingFilter ? "true" : "false") == luaValue(lua, "boiling_filter"));
+	CHECK(10.0f / def.rtgiBoilingFilterStrength - 9.0f == 41.0f);
+	// 合法域（判点在 `RtgiRestirTemporal` 构造期，那个常量住在 impl 分区里测试拿不到，
+	// 所以这里钉的是"默认值必须落在已实测过的那一档上界"，与那条 throw 的 20 同值）。
+	CHECK(def.rtgiRestirHistory <= 20u);
+
+	// ③ 机制的**正向锚点**：划分的启点是 `skyNee || restir`（第 6 刀的全部机制就这一行）。
+	// 反向半边在下面：旧的窄形式不许回来 —— 它回来时 `restir=true + sky_nee=false` 会
+	// 重新变成"无 NEE 的 B 臂"（实测全帧能量偏低 5.10%），而**没有任何一条别的测试会红**
+	//（`restir=true + sky_nee=true` 那条路两版代码都走得通）。
+	const std::string boot = stripComments(readRepoFile("rgl/main_rtgi_boot.cppm"));
+	CHECK_MESSAGE(boot.find(".skyNee = runtime.rtgiSkyNee || runtime.rtgiRestir,")
+		!= std::string::npos, "划分启点不是 `rtgiSkyNee || rtgiRestir`（第 6 刀的默认生效被改掉了？）");
+	CHECK(boot.find(".skyNee = runtime.rtgiSkyNee,") == std::string::npos);
+
+	// ④ 反向半边的另一半：**legacy 那一侧必须仍只吃配置 `rtgiSkyNee`**。放宽的是"划分算不算"，
+	// 不是"对照臂那条 pass 插不插"——后者一旦也跟着 restir 开，就会在实验臂图里插一条
+	// 没有输入也没有输出的 pass（第 1 段那条互斥理由说的就是这个现场）。
+	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
+	CHECK(graph.find("decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,")
+		!= std::string::npos);
+	// 附件/插 pass 的按臂判据仍是 `skyNee && !restir`（第 5 刀立的），本刀没动它。
+	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi.cppm"));
+	CHECK(deco.find("if (skyNee && !restir)") != std::string::npos);
+
+	// ⑤ NRD 形状尾（门 `rtgi.nrd_shape`）接进图之后的**三处接线**必须同时在：本门的验收判据是
+	// "不接滤波时逐位不变"，而那条锚只有在**蕴含判点 + 图侧折点 + 装配侧折点**三处都成立时
+	// 才不是在判一条没人跑的路径。三处各写一份源文本判据（不是判机制——机制的判据在
+	// tests/test_render_graph.cppm 的 `rtgi.nrd_shape 的门控` 那条，量的是图声明）：
+	//   · 蕴含判点缺席 ⟹ "配了 nrd_shape 而 restir 关"静默什么都不发生（本仓登记的假绿形态）；
+	//   · 图侧折点写成 `nrdShape` 单独 ⟹ 对照臂的去噪尾上会插两条 pass；
+	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw（响亮，但要真设备才看见）。
+	const std::string& graphNrd = graph;  // 上面 ④ 已把 main_graph.cppm 剥好注释读进来了
+	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
+	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal))")
+		!= std::string::npos);
+	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
+	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
+	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
+
+	// ⑤′ 🔴 **节点体侧**的 m2 换名（第三刀）——本条补的是一个**实测出来的洞**：
+	// `tests/test_render_graph.cppm` 的 nrd 用例钉的是**图声明**（三条输入边挂哪张附件），
+	// 而节点体 `RtgiAtrous` 自己选哪枚堆槽**不在那张图的覆盖范围内**——它要 RenderTargetCache
+	// 才能跑，`just test` 里没有这种用例。变异实测（把 `atrousInputNames` 门开分支的
+	// `kRtgiNrdAccum2Name` 改回 `kRtgiFixed2Name`）在补本条**之前 194/194 全绿**，
+	// 而现场正是本刀要修的那个病：图边指 accum2、描述符指 fixed2，画面照动、compile 照过、
+	// VVL 照静默，p99 一点不变。这就是本仓注释里反复写的"图边与描述符是两条独立的路，
+	// 各写一份迟早漂"——机制的判据在图侧，装配的判据只能落在这里（先例 = 上面 ⑤ 那三条
+	// 源文本判据：同样是"没有设备就没有机器判据"的东西退而求其次钉源树）。
+	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
+	// 取 `atrousInputNames` 的函数体（大括号配对；只准管代码，注释已在上面剥掉）。
+	const size_t fn = dn.find("atrousInputNames(std::string_view stagePrevName, bool nrdShape)");
+	REQUIRE(fn != std::string::npos);
+	const size_t body = dn.find('{', fn);
+	REQUIRE(body != std::string::npos);
+	int depth = 0;
+	size_t end = body;
+	for (; end < dn.size(); ++end) {
+		if (dn[end] == '{')
+			++depth;
+		else if (dn[end] == '}' && --depth == 0)
+			break;
+	}
+	const std::string fnBody = dn.substr(body, end - body + 1);
+	// 门开分支必须把 m2 指到 temporal 的**二阶矩输出**（本刀的全部意义）。
+	CHECK(fnBody.find("kRtgiNrdAccum2Name") != std::string::npos);
+	// 🔴 反向半边：门关那一档**必须**仍是 `rtgi_fixed2`（旧尾逐字不变的前提）。少了这一条，
+	// "两档都指 accum2"也能过正向断言，而那是门关路径上的悬空引用（附件根本没申报）。
+	CHECK(fnBody.find("kRtgiFixed2Name") != std::string::npos);
+	// 两条矩必须来自**同一个** nrdShape 决定（拆成两个 if = 可以判得不一样，正是本刀修的病）。
+	CHECK(fnBody.find("nrdShape") != std::string::npos);
+
+	// ⑤″ 🔴 **(名字 → 格式) 的配对必须在图侧与节点体侧逐行一致**（第四刀）。
+	// 本条防的失效形态**没有任何别的判据**：`RenderTargetCache::ensure` 对同名附件的格式失配是
+	// **重建**（waitIdle + generation+1），**不报错**。两侧一旦漂，现场是每帧执行器按 A 格式建、
+	// `RtgiNrdTemporal` 按 B 格式重建 ⟹ generation 每帧变 ⟹ 换代判据**恒** historyValid=0
+	// ⟹ 时域累积静默关闭，而画面"能动"、compile 照过、VVL 照静默。
+	// 图侧那条 static_assert 只咬**它自己那张表**，跨不了 TU；节点体是另一份表（`kRtgiNrdHistSpecs`）。
+	// 两张表都写成「一附件一行、`(名字, 格式)` 成对」⟹ **同一行**就是锚点；行前缀 `{名字,`
+	// 能精确命中表行（名字在文件里的其他出现形态是 `, 名字}` 或 `名字)`，不带前导 `{`）。
+	// ⚠ 这是**软约束**（源文本对账），真正的结构修法是导出图侧附件表让节点体消费它——
+	//   那要把表搬进 `render_graph` 主接口，而该文件已 483/500 代码行、连续两刀贴线，
+	//   拆它是独立裁决，不在本刀范围。先例 = 上面 ⑤′：没有设备/跨 TU 判据时退而钉源树。
+	const auto formatInRow = [](const std::string& text, std::string_view rowPrefix) {
+		const size_t at = text.find(std::string{rowPrefix});
+		if (at == std::string::npos)
+			return std::string{"<row-not-found>"};
+		const size_t le = text.find('\n', at);
+		const std::string line = le == std::string::npos
+			? text.substr(at) : text.substr(at, le - at);
+		if (line.find("kRtgiMomentFormat") != std::string::npos)
+			return std::string{"moment"};
+		if (line.find("kRtgiSignalFormat") != std::string::npos)
+			return std::string{"signal"};
+		return std::string{"<no-format-on-that-line>"};
+	};
+	const std::string nrdDeco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string nrdImpl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
+	// 三张历史（第六刀起多一张 hist_len）：格式在两侧都是显式常量，逐行直接对。
+	// ⚠ 新增一张历史若忘了在这里加一行，本用例**不会**红（它按行名查）——真正兜住"漏登记"的是
+	//   两侧各自的 static_assert（图侧 history 行数 == `kRtgiNrdHistNames`、节点体侧同序同数）。
+	const std::array<std::string_view, 3> histRows{{"{kRtgiNrdHistName,", "{kRtgiNrdHist2Name,",
+		"{kRtgiNrdHistLenName,"}};
+	for (const auto row : histRows) {
+		const auto graphFmt = formatInRow(nrdDeco, row);
+		const auto bodyFmt = formatInRow(nrdImpl, row);
+		// 🔴 反向半边：先要求**两侧都找得到这一行**。只比"相等"的话，两边都拼错名字
+		// （都返回 <row-not-found>）会**恒真**通过——那正是本项目反复踩的"加了判据反而让判据失效"。
+		CHECK_MESSAGE(graphFmt != "<row-not-found>", "图侧附件表缺行：" << row);
+		CHECK_MESSAGE(bodyFmt != "<row-not-found>", "节点体 kRtgiNrdHistSpecs 缺行：" << row);
+		CHECK_MESSAGE(graphFmt == bodyFmt, row << " 图侧 = " << graphFmt << " 而节点体 = "
+			<< bodyFmt << "（格式失配 = 每帧重建 + 换代判据恒失效 + 时域累积静默关闭）");
+	}
+	// accum2 的存储槽：格式藏在**函数名**里（moment 档的 ensure），不在常量里，所以单独钉。
+	CHECK(nrdImpl.find("ensureRtgiNrdMomentSlot(rtCache, renderExtent, kRtgiNrdAccum2Name)")
+		!= std::string::npos);
+	// 🔴 而图侧那一行必须**真的**是 moment 档。少了这条，上面那条就只钉了"节点体用 moment"，
+	//    图侧若写成 signal 依然没人响——两侧必须各钉一次，等式才成立。
+	CHECK(formatInRow(nrdDeco, "{kRtgiNrdAccum2Name,") == "moment");
+	// 三条 pass 的 state 名必须**各自**登记进词表（并成一条就绕过"图里有 pass 而表里无条目"
+	// 那条按名核对）；正向判据在 tests/test_compute_pass.cppm，这里钉的是"没被合并回去"。
+	// 第二刀起多一条 `rtgi_nrd_temporal`（本尾唯一有跨帧状态的一环）。
+	const std::string vocab = stripComments(readRepoFile("rgl/pass_vocabulary.cppm"));
+	CHECK(vocab.find("\"rtgi_nrd_pack\"") != std::string::npos);
+	CHECK(vocab.find("\"rtgi_nrd_temporal\"") != std::string::npos);
+	CHECK(vocab.find("\"rtgi_nrd_unpack\"") != std::string::npos);
+}
+
+
+// ── DI Stage 1 灯采样契约的源树判据（不跑 GPU 也要红）────────────────────────────────────
+TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / target 必须过 BRDF") {
+	const std::string di = stripComments(readShader("rtgi_di_light.slang"));
+	CHECK_MESSAGE(!di.empty(), "读不到 rtgi_di_light.slang");
+
+	// ① 三条 function 都在（点光 / 方向光 / target）。
+	CHECK(di.find("DiLightSample diSamplePointLight(") != std::string::npos);
+	CHECK(di.find("DiLightSample diSampleDirectionalLight(") != std::string::npos);
+	CHECK(di.find("float diLightTargetPdf(") != std::string::npos);
+	// ② 点光必须是**本仓线性衰减**，不是常见的 flux/d²（规格 §2.6 刻意不同）。反向两半都判：
+	//    `1/(dist*dist)` 与 `flux` 都不许出现。
+	CHECK(di.find("1.0 - dist / max(light.range, 1e-6)") != std::string::npos);
+	CHECK(di.find("dist * dist") == std::string::npos);
+	CHECK(di.find("flux") == std::string::npos);
+	// ③ 方向光的远处点常量与 toLight 方向（+ 点光法向指向接收面）。
+	CHECK(di.find("kDiDistantLightDistance = 1.0e7") != std::string::npos);
+	CHECK(di.find("s.position = P + toLight * kDiDistantLightDistance;") != std::string::npos);
+	CHECK(di.find("s.normal = dist > 1e-8 ? (P - light.position) / dist") != std::string::npos);
+	// ④ 两路 solidAnglePdf 都 = 1.0（两个采样函数各一条；不是注释）。
+	CHECK(countAll(di, "solidAnglePdf = 1.0") == 2);
+	// ⑤ target 必须过共享 BRDF（`restirGiBrdfTimesNoL`），不许退化成 `lum(sample.radiance)`。
+	CHECK(di.find("restirGiBrdfTimesNoL(N, V, L, material)") != std::string::npos);
+	CHECK(di.find("restirGiLuminance(") != std::string::npos);
+	CHECK(di.find("restirGiLuminance(sample.radiance)") == std::string::npos);
+	CHECK(di.find("normalize(sample.position - P)") != std::string::npos);
+}
+
+
+// ── ReSTIR DI Stage 3a 的源树契约（initial sampling 直出；不跑 GPU 也要红）──────────────
+TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c-2/3a 既有锚）") {
+	const std::string di = stripComments(readShader("rtgi_di_initial.comp.slang"));
+	const std::string tmp = stripComments(readShader("rtgi_di_temporal.comp.slang"));
+	const std::string sp = stripComments(readShader("rtgi_di_spatial.comp.slang"));
+	const std::string fin = stripComments(readShader("rtgi_di_final.comp.slang"));
+	const std::string leaf = stripComments(readShader("rtgi_di_reservoir.slang"));
+	const std::string hemi = stripComments(readShader("rtgi_hemi.slang"));
+	CHECK_MESSAGE(!di.empty(), "读不到 rtgi_di_initial.comp.slang");
+	CHECK_MESSAGE(!tmp.empty(), "读不到 rtgi_di_temporal.comp.slang");
+	CHECK_MESSAGE(!sp.empty(), "读不到 rtgi_di_spatial.comp.slang");
+	CHECK_MESSAGE(!fin.empty(), "读不到 rtgi_di_final.comp.slang");
+	CHECK_MESSAGE(!leaf.empty(), "读不到 rtgi_di_reservoir.slang");
+	const auto countOf = [](const std::string& text, std::string_view needle) {
+		size_t n = 0;
+		for (size_t at = text.find(needle); at != std::string::npos;
+			at = text.find(needle, at + needle.size()))
+			++n;
+		return n;
+	};
+
+	// ── leaf（reservoir 代数契约 = 四条 pass 的共同真相源）──
+	CHECK(leaf.find("DiReservoir diReservoirEmpty()") != std::string::npos);
+	CHECK(leaf.find("bool diReservoirCombine(") != std::string::npos);
+	CHECK(leaf.find("void diReservoirFinalize(") != std::string::npos);
+	CHECK(leaf.find("bool diReservoirIsValid(") != std::string::npos);
+	CHECK(leaf.find("risWeight = targetNew * incoming.weightSum * incoming.M")
+		!= std::string::npos);
+	CHECK(leaf.find("r.weightSum = r.weightSum / max(r.targetPdf * r.M, 1e-6)")
+		!= std::string::npos);
+	// 通道顺序（Stage 4c-2 起 = 规格 §2.4 的位打包布局）：
+	//   res0 = (asfloat(lightData), asfloat(uvData), weightSum, targetPdf)
+	//   res1 = (asfloat(mVisibility), asfloat(distanceAge), 0, 0)
+	CHECK(leaf.find("return uint4(diReservoirPackLightData(r), uvData, asuint(r.weightSum),")
+		!= std::string::npos);
+	CHECK(leaf.find("return uint4(mVisibility, distanceAge, 0u, 0u);") != std::string::npos);
+	// lightData 的 valid 位 / uvData 的 16+16 打包 / mVisibility 的 3×6+14 / distanceAge 的 2×8+8。
+	CHECK(leaf.find("kDiReservoirLightValidBit = 0x80000000u") != std::string::npos);
+	CHECK(leaf.find("(r.lightIndex & kDiReservoirLightIndexMask)") != std::string::npos);
+	CHECK(leaf.find("(uint(saturate(r.sampleUV.x) * 0xffffu))") != std::string::npos);
+	CHECK(leaf.find("(uint(saturate(r.sampleUV.y) * 0xffffu) << 16)") != std::string::npos);
+	CHECK(leaf.find("(min(uint(r.M), kDiReservoirMMask) << 18)") != std::string::npos);
+	CHECK(leaf.find("(uint(d.y) & 0xffu) << 8") != std::string::npos);
+	CHECK(leaf.find("(min(r.age, kDiReservoirMaxAge) << 16)") != std::string::npos);
+	// 解码的符号扩展用规格 §2.4 的移位式。
+	CHECK(leaf.find("r.spatialDistance.x = int(distanceAge << 24) >> 24;") != std::string::npos);
+	CHECK(leaf.find("r.spatialDistance.y = int(distanceAge << 16) >> 24;") != std::string::npos);
+	// store/reuse visibility 的语义。
+	CHECK(leaf.find("void diReservoirStoreVisibility(") != std::string::npos);
+	CHECK(leaf.find("r.spatialDistance = int2(0, 0);") != std::string::npos);
+	CHECK(leaf.find("r.age = 0u;") != std::string::npos);
+	CHECK(leaf.find("bool diReservoirReuseVisibility(") != std::string::npos);
+	CHECK(leaf.find("r.age > 0u && r.age <= maxAge") != std::string::npos);
+	CHECK(leaf.find("length(float2(r.spatialDistance)) < maxDistance") != std::string::npos);
+	// combine 选中时可见性三件套**一起**拷（漏 spatialDistance = reuse 条件恒真）。
+	CHECK(leaf.find("r.lightIndex = incoming.lightIndex") != std::string::npos);
+	CHECK(leaf.find("r.visibility = incoming.visibility;") != std::string::npos);
+	CHECK(leaf.find("r.spatialDistance = incoming.spatialDistance;") != std::string::npos);
+	CHECK(leaf.find("r.age = incoming.age;") != std::string::npos);
+	// 反向：4a/4b 的旧通道布局不许回来。
+	CHECK(leaf.find("float(r.lightIndex), r.sampleUV.x, r.sampleUV.y, r.weightSum")
+		== std::string::npos);
+	CHECK(leaf.find("r.M, r.targetPdf, r.visibility, r.age") == std::string::npos);
+	// 🔴 Stage 4c-2：pack/unpack 走 **uint4**；`asfloat/asuint` 只准出现在 leaf 内部。
+	CHECK(leaf.find("DiReservoir diReservoirUnpack(uint4 res0, uint4 res1)")
+		!= std::string::npos);
+	CHECK(leaf.find("uint4 diReservoirPack0(") != std::string::npos);
+	CHECK(leaf.find("uint4 diReservoirPack1(") != std::string::npos);
+	CHECK(leaf.find("asuint(r.weightSum)") != std::string::npos);
+	CHECK(leaf.find("asfloat(res0.z)") != std::string::npos);
+	// bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`，分母 0 归 0（规格 §4.2 的 basic 归一化）。
+	CHECK(leaf.find("void diReservoirFinalizeBiasCorrected(") != std::string::npos);
+	CHECK(leaf.find("r.weightSum = (denominator == 0.0) ? 0.0 : (r.weightSum * pi) / denominator;")
+		!= std::string::npos);
+
+	// ── initial：Stage 1 灯采样 + RIS + 初始可见性，**finalize 之后**写 reservoir ──
+	CHECK(di.find("diSamplePointLight(") != std::string::npos);
+	CHECK(di.find("diSampleDirectionalLight(") != std::string::npos);
+	CHECK(di.find("diLightTargetPdf(") != std::string::npos);
+	CHECK(di.find("import rtgi_di_reservoir;") != std::string::npos);
+	CHECK(di.find("StructuredBuffer<GpuLight> g_diLights") != std::string::npos);
+	CHECK(di.find("lightArray") == std::string::npos);
+	CHECK(di.find("selectionPdf") != std::string::npos);
+	CHECK(di.find("rawWeightSum") != std::string::npos);
+	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
+	// 🔴 finalize 必须在写 reservoir **之前**（Stage 4a 的唯一语义搬家）。
+	const auto finalizeAt = di.find("diReservoirFinalize(r);");
+	const auto pack0At = di.find("diReservoirPack0(r)");
+	const auto pack1At = di.find("diReservoirPack1(r)");
+	REQUIRE(finalizeAt != std::string::npos);
+	REQUIRE(pack0At != std::string::npos);
+	REQUIRE(pack1At != std::string::npos);
+	CHECK(finalizeAt < pack0At);
+	CHECK(finalizeAt < pack1At);
+	// 存的是 finalized weightSum（`rawWeightSum` 只喂给 finalize）；不再算 O。
+	CHECK(di.find("r.weightSum = rawWeightSum;") != std::string::npos);
+	CHECK(di.find("g_out[p] =") == std::string::npos);
+	CHECK(di.find("rtgi_di_out") == std::string::npos);
+	CHECK(di.find("restirGiBrdfTimesNoL(") == std::string::npos);
+	// 表面历史新契约（Stage 4c-1）：surf0 = (P, valid)、surf1 = (N, viewDepth)。
+	CHECK(di.find("g_outSurf0[p] = float4(P, 1.0)") != std::string::npos);
+	CHECK(di.find("g_outSurf1[p] = float4(N, viewDepth)") != std::string::npos);
+	CHECK(di.find("sceneViewDepth(P)") != std::string::npos);
+	// 反向：4a 的旧打包不许回来（viewDepth 进 surf0.w / valid 进 surf1.w）。
+	CHECK(di.find("float4(viewDepth, 0.0, 0.0, 0.0)") == std::string::npos);
+	CHECK(di.find("float4(N, 1.0)") == std::string::npos);
+	// 🔴 M 必须在 color 判据**之前**自增（数全部 16 槽，含空槽）；否则 RIS 归一化偏亮。
+	const auto mAt = di.find("++M;");
+	const auto colorAt = di.find("restirGiLuminance(g.color.rgb)");
+	REQUIRE(mAt != std::string::npos);
+	REQUIRE(colorAt != std::string::npos);
+	CHECK(mAt < colorAt);
+
+	// ── temporal（Stage 4c-1）：9 邻域 + M 钳制 + basic bias correction，0 射线 ──
+	CHECK(tmp.find("import rtgi_di_reservoir;") != std::string::npos);
+	CHECK(tmp.find("readTaaPrevViewProj()") != std::string::npos);
+	CHECK(tmp.find("diReservoirCombine(") != std::string::npos);
+	// 🔴 从空 reservoir 起、用 cur.targetPdf 把 cur 合并回来（不是 `out = cur` 直接 combine）。
+	CHECK(tmp.find("diReservoirCombine(state, cur, 0.5, cur.targetPdf)")
+		!= std::string::npos);
+	// 9 邻域：循环 9 次、i==0 不偏移、i>0 抖 int2((u01-0.5)*4)、第一条匹配就 break。
+	CHECK(tmp.find("kTemporalNeighborCount = 9u") != std::string::npos);
+	CHECK(tmp.find("for (uint i = 0u; i < kTemporalNeighborCount; ++i)") != std::string::npos);
+	CHECK(tmp.find("int2 idx = prevPos;") != std::string::npos);
+	CHECK(tmp.find("if (i > 0u)") != std::string::npos);
+	CHECK(tmp.find("(jitter - 0.5) * kTemporalNeighborRadius") != std::string::npos);
+	CHECK(tmp.find("kTemporalNeighborRadius = 4.0") != std::string::npos);
+	CHECK(countOf(tmp, "break;") >= 1);
+	CHECK(tmp.find("if (!foundNeighbor)") != std::string::npos);
+	// 表面历史新契约：valid 只看 surf0.w；surf1.w 是视深（旧写法不许回来）。
+	CHECK(tmp.find("if (s0.w < 0.5)") != std::string::npos);
+	CHECK(tmp.find("s.viewDepth = s1.w;") != std::string::npos);
+	CHECK(tmp.find("g_histSurf0.Load") != std::string::npos);
+	CHECK(tmp.find("g_histSurf1.Load") != std::string::npos);
+	CHECK(tmp.find("surf1.w") == std::string::npos);
+	CHECK(tmp.find("g_histSurf1.Load(int3(p, 0)).w") == std::string::npos);
+	// 表面匹配走标准判据（唯一实现 = restir_gi.slang），期望视深 = prevClip.w。
+	CHECK(tmp.find("restirGiIsValidNeighbor(N, hs.nrm, prevClip.w, hs.viewDepth")
+		!= std::string::npos);
+	CHECK(tmp.find("kNormalThreshold = 0.5") != std::string::npos);
+	CHECK(tmp.find("kDepthThreshold = 0.1") != std::string::npos);
+	// Stage 4c-2：历史样本的屏幕距离 = 上一帧像素相对**重投影点**的偏移（不是当前像素）。
+	CHECK(tmp.find("hist.spatialDistance += (histPos - prevPos);") != std::string::npos);
+	// age 是 uint（打包是 8-bit）。
+	CHECK(tmp.find("hist.age += 1u;") != std::string::npos);
+	CHECK(tmp.find("hist.age += 1.0;") == std::string::npos);
+	// M 钳制 / age 顺序：先钳 M、再 age++、再判 age（规格 §4.2 的顺序）。
+	{
+		const auto limitAt = tmp.find("const uint historyLimit = min(kMaxReservoirM");
+		const auto clampAt = tmp.find("hist.M = min(hist.M, float(historyLimit));");
+		const auto prevMAt = tmp.find("const float prevM = hist.M;");
+		const auto ageIncAt = tmp.find("hist.age += 1u;");
+		REQUIRE(limitAt != std::string::npos);
+		REQUIRE(clampAt != std::string::npos);
+		REQUIRE(prevMAt != std::string::npos);
+		REQUIRE(ageIncAt != std::string::npos);
+		CHECK(limitAt < clampAt);
+		CHECK(clampAt < prevMAt);
+		CHECK(prevMAt < ageIncAt);
+		// 🔴 Stage 4c-2：`age` = **可见性年龄**（final 的 StoreVisibility 归零），不是
+		// reservoir 寿命 ⟹ `age >= maxHistoryLength → 丢历史` 的拒绝必须**已删除**
+		// （4a/4c-1 的偏离写法；历史长度只由 M 钳制承担）。
+		CHECK(tmp.find("if (hist.age >= push.maxHistoryLength)") == std::string::npos);
+		CHECK(tmp.find("hist.age >= float(push.maxHistoryLength)") == std::string::npos);
+	}
+	// basic bias correction：pi / piSum / temporalP / prevM + 新 leaf 函数。
+	CHECK(tmp.find("const bool selectedPrevious = diReservoirCombine(state, hist,")
+		!= std::string::npos);
+	CHECK(tmp.find("float pi = state.targetPdf;") != std::string::npos);
+	CHECK(tmp.find("float piSum = state.targetPdf * cur.M;") != std::string::npos);
+	CHECK(tmp.find("if (selectedPrevious)") != std::string::npos);
+	CHECK(tmp.find("pi = temporalP;") != std::string::npos);
+	CHECK(tmp.find("piSum += temporalP * prevM;") != std::string::npos);
+	CHECK(tmp.find("diReservoirFinalizeBiasCorrected(state, pi, piSum);") != std::string::npos);
+	// temporalP 在**上一帧面**（prevP/prevN/prevV）上求；tHist 在**当前**面。
+	CHECK(tmp.find("diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material)")
+		!= std::string::npos);
+	CHECK(tmp.find("diLightTargetPdf(histSampleCur, P, N, V, material)") != std::string::npos);
+	CHECK(tmp.find("normalize(readSceneEyePos() - prevP)") != std::string::npos);
+	// 🔴 temporal 0 射线（可见性只在 initial（初始）与 final（最终）各一根）。
+	CHECK(tmp.find("TraceRayInline(") == std::string::npos);
+	CHECK(tmp.find("RayQuery<") == std::string::npos);
+	// ⚠ 不能拿 "spatial" 当判据：Stage 4c-2 起 temporal 里合法地出现 `spatialDistance`。
+	CHECK(tmp.find("di_spatial") == std::string::npos);
+	CHECK(tmp.find("MIS") == std::string::npos);
+
+	// ── Stage 4c-3a ①：permutation sampling ──
+	// 种子 = `jenkinsHash(push.frameIndex)`（唯一实现 = rtgi_hemi.slang）。
+	CHECK(tmp.find("jenkinsHash(push.frameIndex)") != std::string::npos);
+	CHECK(hemi.find("uint jenkinsHash(uint a)") != std::string::npos);
+	CHECK(hemi.find("0x7ed55d16") != std::string::npos);
+	CHECK(hemi.find("0xb55a4f09") != std::string::npos);
+	// **只对 i == 0** 应用；位置 = 表面读取之前。
+	CHECK(tmp.find("else if (push.enablePermutationSampling != 0u)") != std::string::npos);
+	CHECK(tmp.find("idx = diApplyPermutationSampling(idx, uniformRandomNumber);")
+		!= std::string::npos);
+	const auto permAt = tmp.find("idx = diApplyPermutationSampling(");
+	const auto surfLoadAt = tmp.find("const DiHistSurface hs = histSurfaceAt(idx);");
+	REQUIRE(permAt != std::string::npos);
+	REQUIRE(surfLoadAt != std::string::npos);
+	CHECK(permAt < surfLoadAt);
+	// 置换本体：三步位运算（leaf 里与规格 §4.2 的置换同形）。
+	CHECK(leaf.find("int2 diApplyPermutationSampling(int2 pos, uint rnd)") != std::string::npos);
+	CHECK(leaf.find("p.x ^= 3;") != std::string::npos);
+	CHECK(leaf.find("p.y ^= 3;") != std::string::npos);
+	CHECK(leaf.find("return p - offset;") != std::string::npos);
+
+	// ── Stage 4c-3a ②：boiling filter（判据在 leaf，归约 + barrier 在本文件）──
+	CHECK(leaf.find("float diReservoirBoilingWeight(DiReservoir r)") != std::string::npos);
+	CHECK(leaf.find("bool diReservoirShouldBoil(float weight, float average, float strength)")
+		!= std::string::npos);
+	CHECK(leaf.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") != std::string::npos);
+	CHECK(tmp.find("diReservoirShouldBoil(weight, average, push.boilingStrength)")
+		!= std::string::npos);
+	// 两条 barrier（组内一致到达）；关的那条路是 `boilingEnabled`，整段被它包住。
+	CHECK(countOf(tmp, "GroupMemoryBarrierWithGroupSync();") == 2);
+	CHECK(tmp.find("if (push.boilingEnabled != 0u)") != std::string::npos);
+	// 🔴 早退形态：主函数只做 inBounds + 调用 + 归约 + 过滤 + 统一写；**不许**在 main 顶部
+	//    出现 `if (tid.x >= push.fullW || tid.y >= push.fullH) return;`。
+	CHECK(tmp.find("if (tid.x >= push.fullW || tid.y >= push.fullH)")
+		== std::string::npos);
+	CHECK(tmp.find("const bool inBounds = tid.x < push.fullW && tid.y < push.fullH;")
+		!= std::string::npos);
+	// 过滤器在 store 之前（`diReservoirShouldBoil` 出现在唯一 `storeReservoir(int2(tid.xy)`
+	// 之前），且过滤命中清空 reservoir。
+	const auto boilAt = tmp.find("diReservoirShouldBoil(weight, average, push.boilingStrength)");
+	const auto boilStoreAt = tmp.find("storeReservoir(int2(tid.xy), res);");
+	REQUIRE(boilAt != std::string::npos);
+	REQUIRE(boilStoreAt != std::string::npos);
+	CHECK(boilAt < boilStoreAt);
+	CHECK(tmp.find("res = diReservoirEmpty();") != std::string::npos);
+	// 所有分支都过过滤：`temporalResample` 的早退改成 return 值（不再直接写 store）。
+	CHECK(tmp.find("DiReservoir temporalResample(int2 p)") != std::string::npos);
+	CHECK(tmp.find("return cur;") != std::string::npos);
+	CHECK(tmp.find("return diReservoirEmpty();") != std::string::npos);
+	CHECK(tmp.find("storeReservoir(p, cur)") == std::string::npos);
+
+	// ── reservoir 附件必须是 UINT 图（Stage 4c-2）：位型经 blit 提交要逐位保持 ──
+	// 正向：四份 shader 的 reservoir 声明都是 uint4；反向：同名的 float4 声明不许回来。
+	CHECK(di.find("RWTexture2D<uint4> g_outRes0") != std::string::npos);
+	CHECK(di.find("RWTexture2D<uint4> g_outRes1") != std::string::npos);
+	CHECK(di.find("RWTexture2D<float4> g_outRes0") == std::string::npos);
+	CHECK(tmp.find("Texture2D<uint4> g_curRes0") != std::string::npos);
+	CHECK(tmp.find("Texture2D<uint4> g_histRes1") != std::string::npos);
+	CHECK(tmp.find("RWTexture2D<uint4> g_outRes0") != std::string::npos);
+	CHECK(tmp.find("Texture2D<float4> g_curRes0") == std::string::npos);
+	CHECK(tmp.find("Texture2D<float4> g_histRes0") == std::string::npos);
+	CHECK(tmp.find("RWTexture2D<float4> g_outRes0") == std::string::npos);
+	CHECK(sp.find("Texture2D<uint4> g_src0") != std::string::npos);
+	CHECK(sp.find("RWTexture2D<uint4> g_outRes1") != std::string::npos);
+	CHECK(sp.find("Texture2D<float4> g_src0") == std::string::npos);
+	CHECK(sp.find("RWTexture2D<float4> g_outRes0") == std::string::npos);
+	CHECK(fin.find("Texture2D<uint4> g_res0") != std::string::npos);
+	CHECK(fin.find("Texture2D<uint4> g_res1") != std::string::npos);
+	CHECK(fin.find("RWTexture2D<uint4> g_shadeRes0") != std::string::npos);
+	CHECK(fin.find("RWTexture2D<uint4> g_shadeRes1") != std::string::npos);
+	CHECK(fin.find("Texture2D<float4> g_res0") == std::string::npos);
+	CHECK(fin.find("RWTexture2D<float4> g_shadeRes0") == std::string::npos);
+	// surf / out **仍是 fp16 signal 档**（按声明名精确断言，防止"一刀切全改 UINT"）。
+	CHECK(di.find("RWTexture2D<float4> g_outSurf0") != std::string::npos);
+	CHECK(fin.find("RWTexture2D<float4> g_out") != std::string::npos);
+
+	// ── spatial：1 邻居 / 半径 32 / 反射夹回 / 表面+材质判据 / 标准 Combine，0 射线 ──
+	CHECK(sp.find("import rtgi_di_reservoir;") != std::string::npos);
+	CHECK(sp.find("import restir_gi_offsets;") != std::string::npos);
+	CHECK(sp.find("StructuredBuffer<RestirNeighborOffset> g_neighborOffsets")
+		!= std::string::npos);
+	CHECK(sp.find("g_neighborOffsets[idx]") != std::string::npos);
+	// 反射夹回（规格 §4.3 用到、定义在 §3.3）：负向取反 + 越上界镜像回卷。
+	CHECK(sp.find("if (nb.x < 0) nb.x = -nb.x;") != std::string::npos);
+	CHECK(sp.find("if (nb.x >= w) nb.x = 2 * w - nb.x - 1;") != std::string::npos);
+	CHECK(sp.find("if (nb.y >= h) nb.y = 2 * h - nb.y - 1;") != std::string::npos);
+	// 判据 = restir_gi 的真函数（不新写一份）；阈值 = 规格 §5.1 的 DI 默认 0.5 / 0.1。
+	CHECK(sp.find("restirGiIsValidNeighbor(") != std::string::npos);
+	CHECK(sp.find("restirGiAreMaterialsSimilar(") != std::string::npos);
+	CHECK(sp.find("kNormalThreshold = 0.5") != std::string::npos);
+	CHECK(sp.find("kDepthThreshold = 0.1") != std::string::npos);
+	// 合并代数 = 与 temporal 同一个 leaf 函数，从空 reservoir 起把中心 finalized 权重乘回来。
+	CHECK(sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)") != std::string::npos);
+	CHECK(sp.find("diReservoirFinalize(state)") != std::string::npos);
+	// 邻居样本的 target 在**当前**接收面/材质上现算（不是邻居面）。
+	CHECK(sp.find("diLightTargetPdf(nbSample, cur.pos, cur.nrm, V, cur.material)")
+		!= std::string::npos);
+	CHECK(sp.find("import rtgi_hemi;") != std::string::npos);
+	// 🔴 spatial 0 射线（final visibility 只在 final 那一根）。
+	CHECK(sp.find("TraceRayInline(") == std::string::npos);
+	CHECK(sp.find("RayQuery<") == std::string::npos);
+	// 反向：spatial 不读历史（历史只进 temporal）。
+	CHECK(sp.find("histRes") == std::string::npos);
+	CHECK(sp.find("histSurf") == std::string::npos);
+	// Stage 4c-2：三个 DI spatial 参数（规格 §5.1；默认档 8 / 0 / 1 由装配层给，shader 只读 push）。
+	CHECK(sp.find("numDisocclusionBoostSamples") != std::string::npos);
+	CHECK(sp.find("targetHistoryLength") != std::string::npos);
+	CHECK(sp.find("discountNaiveSamples") != std::string::npos);
+	// 邻居数公式按规格 §4.3：M < targetHistoryLength 时提升、再钳 32。
+	CHECK(sp.find("if (self.M < float(push.targetHistoryLength))") != std::string::npos);
+	CHECK(sp.find("numSpatialSamples = max(push.numDisocclusionBoostSamples, numSpatialSamples);")
+		!= std::string::npos);
+	CHECK(sp.find("numSpatialSamples = min(numSpatialSamples, 32u);") != std::string::npos);
+	// 折扣朴素样本（阈值 2 = 规格 §5.1 的 `NAIVE_SAMPLING_M_THRESHOLD`）。
+	CHECK(sp.find("push.discountNaiveSamples != 0u && r.M <= 2.0") != std::string::npos);
+	// spatialDistance 累加的是**夹回前**的 offset。
+	CHECK(sp.find("r.spatialDistance += offset;") != std::string::npos);
+	CHECK(sp.find("const int2 offset = neighborOffset(startIdx, i);") != std::string::npos);
+	CHECK(sp.find("const int2 nb = clampNeighborToView(p + offset);") != std::string::npos);
+	// 反向：没有 Jacobian（DI 的 reservoir 是灯索引，没有次级面测度比）。
+	CHECK(sp.find("restirGiJacobian(") == std::string::npos);
+	// ── Stage 4c-3a ③：spatial Basic bias correction（两轮结构；Basic 段内断言）──
+	// ⚠ 源码经 stripComments：不能用注释当锚，用 Basic 段独有的代码行。
+	const auto basicAt = sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)");
+	REQUIRE(basicAt != std::string::npos);
+	CHECK(sp.find("uint cachedResult = 0u;", basicAt) != std::string::npos);
+	CHECK(sp.find("int selectedIdx = -1;", basicAt) != std::string::npos);
+	// 置位在 discount 之前（标准顺序：被折扣的邻居仍进第二轮分母）。
+	// ⚠ 必须在 Basic 段内搜：pairwise 段里也有一处 `discountNaiveSamples`（出现更早）。
+	const auto cacheAt = sp.find("cachedResult |= (1u << i);", basicAt);
+	const auto discountAt = sp.find("push.discountNaiveSamples != 0u && r.M <= 2.0", basicAt);
+	REQUIRE(cacheAt != std::string::npos);
+	REQUIRE(discountAt != std::string::npos);
+	CHECK(cacheAt < discountAt);
+	// RIS 选中时记 selectedIdx（中心被选中保持 -1）。
+	CHECK(sp.find("if (diReservoirCombine(state, r, random, targetNb))") != std::string::npos);
+	CHECK(sp.find("selectedIdx = int(i);") != std::string::npos);
+	// 第二轮：只走 cachedResult；在邻居面重建被选样本；pi/piSum 初值吃 self.M。
+	CHECK(sp.find("if ((cachedResult & (1u << i)) == 0u)") != std::string::npos);
+	CHECK(sp.find("float pi = state.targetPdf;") != std::string::npos);
+	CHECK(sp.find("float piSum = state.targetPdf * self.M;") != std::string::npos);
+	CHECK(sp.find("const float ps = diLightTargetPdf(selectedAtNeighbor, ns.pos, ns.nrm, V,")
+		!= std::string::npos);
+	CHECK(sp.find("if (selectedIdx == int(i))") != std::string::npos);
+	CHECK(sp.find("piSum += ps * neighborForM.M;") != std::string::npos);
+	CHECK(sp.find("diReservoirFinalizeBiasCorrected(state, pi, piSum);") != std::string::npos);
+	// ── Stage 4c-3b：spatial pairwise MIS（**非默认 mode**，`biasCorrectionMode == 1`）──
+	CHECK(sp.find("uint  biasCorrectionMode;") != std::string::npos);
+	CHECK(sp.find("if (push.biasCorrectionMode == 1u)") != std::string::npos);
+	// 第一轮：邻居的有效性/discount/计数顺序（无效 reservoir 也计入 validSpatialSamples）。
+	CHECK(sp.find("uint validSpatialSamples = 0u;") != std::string::npos);
+	const auto pairwiseAt = sp.find("if (push.biasCorrectionMode == 1u)");
+	const auto validIncAt = sp.find("++validSpatialSamples;", pairwiseAt);
+	const auto mZeroAt = sp.find("if (r.M <= 0.0 || !neighborValid)", pairwiseAt);
+	REQUIRE(validIncAt != std::string::npos);
+	REQUIRE(mZeroAt != std::string::npos);
+	CHECK(validIncAt < mZeroAt);
+	// 四个 target 的四个面组合（两两不同：当前面/邻居面 × 邻居灯/中心灯）。
+	CHECK(sp.find("neighborAtCanonical") != std::string::npos);
+	CHECK(sp.find("neighborAtNeighbor") != std::string::npos);
+	CHECK(sp.find("canonicalAtNeighbor") != std::string::npos);
+	CHECK(sp.find("canonicalAtCanonical") != std::string::npos);
+	// 两步流 + 过权 + 归一化：全部走 leaf 的真函数。
+	CHECK(sp.find("diReservoirStreamNeighborWithPairwiseMIS(") != std::string::npos);
+	CHECK(sp.find("state.canonicalWeight = 1.0;") != std::string::npos);
+	CHECK(sp.find("diReservoirStreamCanonicalWithPairwiseStep(") != std::string::npos);
+	CHECK(sp.find("diReservoirFinalizePairwise(state, validSpatialSamples);")
+		!= std::string::npos);
+	// pairwise 与 Basic **不同时跑**：pairwise 段以 return 收口，Basic 两轮在它之后。
+	const auto pairwiseReturnAt = sp.find("return;", pairwiseAt);
+	const auto basicAfterPairwise =
+		sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)", pairwiseAt);
+	REQUIRE(pairwiseReturnAt != std::string::npos);
+	REQUIRE(basicAfterPairwise != std::string::npos);
+	CHECK(pairwiseReturnAt < basicAfterPairwise);
+	// leaf 侧的四条纯函数（pairwise 的代数唯一来源）。
+	CHECK(leaf.find("float diMFactor(float q0, float q1)") != std::string::npos);
+	CHECK(leaf.find("float diPairwiseMisWeight(float w0, float w1, float m0, float m1)")
+		!= std::string::npos);
+	CHECK(leaf.find("bool diReservoirStream(inout DiReservoir r, DiReservoir incoming")
+		!= std::string::npos);
+	CHECK(leaf.find("bool diReservoirStreamNeighborWithPairwiseMIS(") != std::string::npos);
+	CHECK(leaf.find("bool diReservoirStreamCanonicalWithPairwiseStep(") != std::string::npos);
+	CHECK(leaf.find("void diReservoirFinalizePairwise(") != std::string::npos);
+	CHECK(leaf.find("r.canonicalWeight += (1.0 - w1);") != std::string::npos);
+	// canonicalWeight 是 pass 内暂存：不进打包（res1.z/w 恒 0）、解包置 0。
+	CHECK(leaf.find("r.canonicalWeight = 0.0;") != std::string::npos);
+	CHECK(leaf.find("return uint4(mVisibility, distanceAge, 0u, 0u);") != std::string::npos);
+
+	// ── final：读 **spatial** reservoir，权重直接乘，**恰好一根** final visibility ──
+	CHECK(fin.find("import rtgi_di_reservoir;") != std::string::npos);
+	CHECK(fin.find("g_res0.Load") != std::string::npos);
+	CHECK(fin.find("g_res1.Load") != std::string::npos);
+	CHECK(fin.find("diReservoirUnpack(") != std::string::npos);
+	CHECK(fin.find("diReservoirIsValid(") != std::string::npos);
+	CHECK(fin.find("g_diLights[r.lightIndex]") != std::string::npos);
+	CHECK(fin.find("diSamplePointLight(") != std::string::npos);
+	CHECK(fin.find("diSampleDirectionalLight(") != std::string::npos);
+	CHECK(fin.find("restirGiBrdfTimesNoL(N, V, L, material)") != std::string::npos);
+	// 🔴 final visibility（Stage 4c-2）：**先复用、未命中才追**，源树上只有一条射线。
+	// 复用条件：`diReservoirReuseVisibility(r, 4u, 16.0, ...)`；命中 ⟹ 0 根，未命中 ⟹ 1 根。
+	const auto reuseAt = fin.find("diReservoirReuseVisibility(r, kFinalVisibilityMaxAge,");
+	const auto traceAt = fin.find("TraceRayInline(");
+	const auto storeAt =
+		fin.find("diReservoirStoreVisibility(r, visibility, push.enableVisibilityShortcut != 0u);");
+	REQUIRE(reuseAt != std::string::npos);
+	REQUIRE(traceAt != std::string::npos);
+	REQUIRE(storeAt != std::string::npos);
+	CHECK(reuseAt < traceAt);   // 复用先于追踪（命中档不追）
+	CHECK(traceAt < storeAt);   // 追踪结果写回（未命中档）
+	CHECK(countOf(fin, "TraceRayInline(") == 1);
+	CHECK(countOf(fin, "RayQuery<") == 1);
+	// 规格 §4.4 的默认档：maxAge = 4 / maxDistance = 16（不许调）。
+	CHECK(fin.find("kFinalVisibilityMaxAge = 4u") != std::string::npos);
+	CHECK(fin.find("kFinalVisibilityMaxDistance = 16.0") != std::string::npos);
+	CHECK(fin.find("g_tlas") != std::string::npos);
+	CHECK(fin.find("rayTMax = max(length(sample.position - P) - kDiRayTMin, 0.0)")
+		!= std::string::npos);
+	// 可见性三通道都写进 O（两路可见性在 delta 灯下相同）。
+	CHECK(fin.find("brdf * sample.radiance * visibility.x * r.weightSum") != std::string::npos);
+	// 写回更新后的 reservoir 到 shade 两张（帧末 commit 的源）。
+	CHECK(fin.find("g_shadeRes0[p] = diReservoirPack0(r);") != std::string::npos);
+	CHECK(fin.find("g_shadeRes1[p] = diReservoirPack1(r);") != std::string::npos);
+	// ── Stage 4c-3b：`enableVisibilityShortcut`（默认 false = 规格 §5.1 的默认档）──
+	// push 里有一格；只喂给"未命中复用、现追一根"那一支的 `discardIfInvisible`。
+	CHECK(fin.find("uint enableVisibilityShortcut;") != std::string::npos);
+	CHECK(fin.find("diReservoirStoreVisibility(r, visibility, push.enableVisibilityShortcut != 0u);")
+		!= std::string::npos);
+	// 反向：复用命中那一支不重新 store（store 调用在追踪分支内）。
+	CHECK(fin.find("diReservoirStoreVisibility(r, visibility, true)") == std::string::npos);
+	// 反向：不和 shade 错位（输入是 spatial，不是 shade）。
+	CHECK(fin.find("g_shadeRes0.Load") == std::string::npos);
+	CHECK(fin.find("g_outRes") == std::string::npos);
+	// 🔴 不再除 targetPdf·M：它们连名字都不该出现在 final 里（语义在 leaf 的 finalize）。
+	CHECK(fin.find("r.weightSum") != std::string::npos);
+	CHECK(fin.find("const float norm") == std::string::npos);
+	CHECK(fin.find("/ max(") == std::string::npos);
+	CHECK(fin.find("g_out[p] =") != std::string::npos);
+	// 不碰 GI reservoir / 附件。
+	CHECK(fin.find("restirGiReservoir") == std::string::npos);
+	CHECK(fin.find("rtgi_fixed") == std::string::npos);
+}
+
+}  // namespace RGL

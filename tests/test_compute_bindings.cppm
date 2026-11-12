@@ -415,7 +415,143 @@ TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃�
 	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 11 键，四张输出与四张输入**同序**") {
+	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
+	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
+	//   2 个变成 10 个（第四刀加 g_velocity）、temporal 是 11 个（第六刀加了 g_historyLen /
+	//   g_outLen），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
+	//   只在门开时启动期抛（要真设备、且默认门关根本走不到）。这里不跑 GPU 就能抓到。
+	// 🔴 本用例的**独有**判据 = pack 的四张输出与 temporal 的四张输入**同序同名位**：
+	//   `kRtgiNrdPackOutputNames` 那张表同时喂 pack 的 storage 槽与 temporal 的 sampled 槽，
+	//   而 shader 侧的 binding 号是**各自独立声明**的。shader 里把 guides1 与 motion 的号对调
+	//   （C++ 侧两张表都照旧、图侧也照旧）⟹ 只有这里会红，而现场是"roughness 通道当法向用"
+	//   这种画面能动、没人说话的错。
+	const auto pack = computeBindings("rtgi_nrd_pack.comp.slang");
+	// 17 条 = 9 条真资源（第四刀加了 g_velocity）+ `import scene` 带出的 8 段 ConstantBuffer
+	// （22/27/28/29/30/31/32/35）。
+	// ⚠ 本 pass 只真吃 sceneHeader(22) 那一段，其余是**声明面**而非存活面（逐字同 restir_spatial
+	//   那条的理由：死代码消除后 SPV 里没有，表里照列，所以不能在这里断言"没有 sceneTaa"）。
+	REQUIRE(pack.size() == 17);
+	const std::array<std::pair<std::string_view, uint32_t>, 10> wantPack{{
+		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
+		{"g_velocity", 4},
+		{"g_outRadiance", 5}, {"g_outGuides0", 6}, {"g_outGuides1", 7}, {"g_outMotion", 8},
+		{"sceneHeader", 22}}};
+	for (const auto& [name, number] : wantPack) {
+		const auto it = std::ranges::find(pack, name, &RgComputeBinding::name);
+		REQUIRE_MESSAGE(it != pack.end(), "rtgi_nrd_pack 缺 binding 名：" << name);
+		CHECK(it->binding == number);
+	}
+	// 读写方向：四张 out 是写、四张输入是读。方向错 = 图侧 barrier 发射错（VVL 会响，
+	// 但这里不跑 GPU 就能抓到）。
+	// ⚠ 对**写**侧只断 `writable` 而**不**断 `!readable`：反射把 `RWTexture2D` 报成 readWrite
+	//   （writable 与 readable 同时为真，逐字同 restir_spatial 那条的钉法），断 `!readable`
+	//   红的是宏的口径而不是实现。读侧反过来断——`Texture2D` 的 writable 恒 false，那条才咬得住。
+	for (std::string_view w : {"g_outRadiance", "g_outGuides0", "g_outGuides1", "g_outMotion"}) {
+		const auto it = std::ranges::find(pack, w, &RgComputeBinding::name);
+		REQUIRE(it != pack.end());
+		CHECK(it->writable);
+	}
+	for (std::string_view r : {"g_fixed", "g_depth", "g_normal", "g_metalrough", "g_velocity"}) {
+		const auto it = std::ranges::find(pack, r, &RgComputeBinding::name);
+		REQUIRE(it != pack.end());
+		CHECK(it->readable);
+		CHECK_FALSE(it->writable);
+	}
+	// 🔴 反向半边：第一刀那个**单数**的 `g_out` 不许回来。它回来了而 C++ 侧仍按四张烘 ⟹
+	//   启动期抛"binding 名 'g_outRadiance' 不在接口表里"（响亮）；反过来 shader 留着 g_out 而
+	//   又新加四张，就是两条写者打同一张图（不响亮）。这条钉的是"本刀的声明面只有一种形态"。
+	CHECK(resolveComputeBinding("rtgi_nrd_pack.comp.slang", "g_out").has_value() == false);
+
+	// ── temporal：11 条（第三刀起 6/7/8 = 二阶矩那一条、第六刀起 9/10 = history length 那一条）、
+	//    **不 import scene** ──
+	const auto tmp = computeBindings("rtgi_nrd_temporal.comp.slang");
+	REQUIRE(tmp.size() == 11);
+	const std::array<std::pair<std::string_view, uint32_t>, 11> wantTemporal{{
+		{"g_radiance", 0}, {"g_guides0", 1}, {"g_guides1", 2}, {"g_motion", 3},
+		{"g_history", 4}, {"g_out", 5},
+		// 第三刀新增三枚：本帧二阶矩 / 上一帧二阶矩 / 二阶矩输出。
+		{"g_moments", 6}, {"g_history2", 7}, {"g_out2", 8},
+		// 第六刀新增两枚：上一帧的历史长度 / 本帧的历史长度。
+		{"g_historyLen", 9}, {"g_outLen", 10}}};
+	for (const auto& [name, number] : wantTemporal) {
+		const auto it = std::ranges::find(tmp, name, &RgComputeBinding::name);
+		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_nrd_temporal 缺 binding 名：" << name);
+		CHECK(it->binding == number);
+	}
+	// 🔴 与 pack 的四张输出**同序**（0..3 ↔ 4..7 的相对次序一致）：这条就是上面说的那个对调洞。
+	for (size_t i = 0; i < 4; ++i) {
+		const auto p = std::ranges::find(pack, wantPack[i + 4].first, &RgComputeBinding::name);
+		const auto t = std::ranges::find(tmp, wantTemporal[i].first, &RgComputeBinding::name);
+		REQUIRE(p != pack.end());
+		REQUIRE(t != tmp.end());
+		INFO("pack[" << p->name << "]=" << p->binding << " temporal[" << t->name << "]="
+			<< t->binding << " 的相对次序必须一致（i=" << i << "）");
+		CHECK(p->binding - 4 == t->binding);
+	}
+	// 🔴 本 pass **不 import scene**（viewZ 由 pack 交过来、重投影吃的是 pack 已换算成 UV 的位移）
+	// ⟹ 表里一条 scene 段都不许有。多一条而节点体不映射它不红（`resolveComputeBindings` 只咬
+	// "映射了表里没有的名字"），但节点体的 mapping 表就少了一条**该映射的**而没人发现。
+	// ⚠ 判据落进一个 bool 再交给 CHECK_MESSAGE：doctest 的表达式分解只吃**单个**二元比较，
+	//   `a && b && c` 直接 static_assert "Expression Too Complex"（不是判据红，是宏用错）。
+	const auto isSceneSegment = [](std::string_view n) {
+		return n == "sceneHeader" || n == "sceneTaa" || n == "rtgiParams";
+	};
+	for (const auto& e : tmp)
+		CHECK_MESSAGE(!isSceneSegment(e.name), "rtgi_nrd_temporal 不该 import scene：" << e.name);
+	// 历史是**读**、accum 是**写**（对调 = 图侧 barrier 反了 + 帧末 commit 写一张没人读的图）。
+	// ⚠ 先落局部量再比：doctest 的 CHECK 吃不下 `find(...)->member` 这种形态（"Expression Too
+	//   Complex"），而把它写成三元/函数调用只是把判据写得更难读，不值得。
+	const auto hist = *std::ranges::find(tmp, "g_history", &RgComputeBinding::name);
+	const auto accum = *std::ranges::find(tmp, "g_out", &RgComputeBinding::name);
+	CHECK(hist.readable);
+	CHECK_FALSE(hist.writable);
+	CHECK(accum.writable);
+
+	// ── 第三刀：二阶矩那一条（6/7/8）──
+	// 🔴 三条**必须成对**：`g_moments`（本帧 fixed2）与 `g_history2`（上一帧 accum2）是读、
+	//   `g_out2`（accum2）是写。方向错 = 图侧 barrier 发射错 + 帧末 commit2 写一张没人读的图。
+	const auto moments = *std::ranges::find(tmp, "g_moments", &RgComputeBinding::name);
+	const auto hist2 = *std::ranges::find(tmp, "g_history2", &RgComputeBinding::name);
+	const auto accum2 = *std::ranges::find(tmp, "g_out2", &RgComputeBinding::name);
+	CHECK(moments.readable);
+	CHECK_FALSE(moments.writable);
+	CHECK(hist2.readable);
+	CHECK_FALSE(hist2.writable);
+	CHECK(accum2.writable);
+	// ── 第六刀：history length 那一条（9/10）──
+	// 🔴 两条**必须成对**：`g_historyLen`（上一帧的 n）是读、`g_outLen`（本帧的 n）是写。
+	//   方向错 = 图侧 barrier 发射错 + 帧末 commit_len 写一张没人读的图。
+	const auto histLen = *std::ranges::find(tmp, "g_historyLen", &RgComputeBinding::name);
+	const auto outLen = *std::ranges::find(tmp, "g_outLen", &RgComputeBinding::name);
+	CHECK(histLen.readable);
+	CHECK_FALSE(histLen.writable);
+	CHECK(outLen.writable);
+	// 号必须是**紧接二阶矩那一条**的 9/10（号本身不承重，承重的是这两枚在表里存在、且节点体
+	// 按名字查得到它们——节点体的 mapping 就是按名字烘的，号查这张表）。
+	CHECK(histLen.binding == 9);
+	CHECK(outLen.binding == 10);
+
+	// 🔴 **本 pass 恰好三条写者**（accum / accum2 / len）。多一条 = 有人给某张输入加了写档，
+	// 现场是"读前置"编译期拒（响亮）；少一条 = accum2 或 len 漏接，而那条**不响亮**（画面照动、
+	// compile 照过、VVL 照静默，只是本刀什么都没修）。这条按数量钉住"三条输出都接上了"。
+	size_t writableCount = 0;
+	for (const auto& e : tmp)
+		if (e.writable)
+			++writableCount;
+	CHECK(writableCount == 3);
+	// 🔴 三条历史**成对存在**（hist / hist2 / hist_len）：shader 里两条矩共用同一个 `if` 块、
+	//   第六刀的 n 也在同一个块里读，少一张历史就没有可混的东西。节点体那侧的换代判据按
+	//   `kRtgiNrdHistNames` 三枚一起读，这张表少一条就是启动期"binding 名不在接口表里"（响亮）
+	//   —— 这条钉的是"别只加一条"。
+	size_t historyCount = 0;
+	for (const auto& e : tmp)
+		if (e.name == "g_history" || e.name == "g_history2" || e.name == "g_historyLen")
+			++historyCount;
+	CHECK(historyCount == 3);
+}
+
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -443,8 +579,27 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚�
 	// 里 `makeMappedCompute` 烘映射时查的键 ⟹ 摘掉登记 = 启动期抛"shader 不在接口表里"。
 	// rtgi_skynee = sky 亮单元显式采样（第 22 枚，**第九枚住渲染图里的**）。只在 rtgi.sky_nee=true
 	// 时进图，但登记与门无关（门关时它是"登记了但没人调"，与 ddgi_relocate 同侧）。
+	// restir_init / restir_resolve = ReSTIR GI 第 1 段（门 `rtgi.restir`）的两条，第 23/24 枚，
+	// 也是**第十/十一枚住渲染图里的**。只在门开时进图，但登记与门无关（门关时"登记了但没人调"，
+	// 与 ddgi_relocate / rtgi_skynee 同侧）。
+	// restir_temporal = ReSTIR GI 第 2 段（**同一扇门**）的时域复用，第 25 枚、第十二枚住渲染图里。
+	// 🔴 它与那两条同生同死（同一扇门、同一条准入判据），所以它的登记**不可能**被单独忘在门关
+	// 之外——但接口表登记与门无关，漏一行 = 门开时启动期抛"shader 不在接口表里"（响亮），
+	// 而这里先红（不跑 GPU 就能抓到）。
+	// restir_spatial = ReSTIR GI 第 3 段（**同一扇门**）的同帧空间重采样，第 26 枚、
+	// 第十三枚住渲染图里。登记与门无关的理由逐字同 restir_temporal 那段（同一扇门 ⟹
+	// 不可能被单独忘在门关之外，但接口表登记与门无关，漏一行 = 门开时启动期抛）。
+	// rtgi_nrd_pack / rtgi_nrd_temporal / rtgi_nrd_unpack = NRD 形状去噪尾（门 `rtgi.nrd_shape`）
+	// 的三条，第 27/28/29 枚。⚠ 第二刀**已接图**（装饰器 `:decorate_rtgi_nrd` 按
+	// `restir && nrdShape` 把三条插进渲染图并查这三个键），门默认关时它们是"登记了但没人调"，
+	// 与 rtgi_skynee 同侧。为什么登记要先进：节点体 `makeMappedCompute` 是按**文件名**查接口表
+	// 的，接线那一刀若发现表里没有就得回来补登记 + 重跑 reflect，把两刀能分开验的东西搅在一起。
+	// rtgi_nrd_adapter / rtgi_nrd_external_unpack = 真 NRD ABI 的适配器与输出解码
+	// （门 `rtgi.nrd_external`），第 30/31 枚；登记与门无关的理由逐字同上。
+	// rtgi_di_initial / rtgi_di_temporal / rtgi_di_spatial / rtgi_di_final = ReSTIR DI Stage 4b
+	// 的四条 pass（门 `rtgi.di`），第 32/33/34/35 枚；同样要 access 表（节点体按变量名烘 mapping）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 22);
+	CHECK(shaders.size() == 35);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {
@@ -477,8 +632,121 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 17 枚 shader，逐枚�
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang", "cull.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
-	         "rtgi_surface_probe.comp.slang"})
+	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
+	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
+	         "rtgi_di_final.comp.slang"})
 		CHECK(contains(joined, need));
+}
+
+TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给 metalrough）、**没有 sceneTaa(30)**") {
+	// 存在理由（不是洁癖）：本段的设计主张是"**同帧**邻居 ⟹ 不重投影 ⟹ 不吃上一帧矩阵"。
+	// 少一条输出 = 那条通道指到别的图的 storage 槽（画面照动、compile 照过、VVL 照静默）。
+	//
+	// 🔴 **这张表是"声明面"而不是"SPV 存活面"**：`import scene` 声明的 24/27/28/29/30/31/32/35
+	//   等 ConstantBuffer 即使被死代码消除（`spirv-dis` 里只剩 sceneHeader=22），表里照列
+	//   —— 所以**不能**在这里断言"没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条
+	//   没有含义的错；先例 = temporal 节点体那条"未被引用即被死代码消除 ⟹ 不给它们烘 mapping"）。
+	//   "本段不重投影"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约
+	//   （`readTaaPrevViewProj(` 与 `g_hist` 都必须不出现），不在这里。
+	// 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
+	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
+	const auto b = computeBindings("restir_spatial.comp.slang");
+	REQUIRE(b.size() == 22);   // 14 条真资源 + sceneHeader + 7 条 scene 声明的 ConstantBuffer
+	const std::array<std::pair<std::string_view, uint32_t>, 15> want{{
+		{"g_depth", 0}, {"g_normal", 1},
+		{"g_src0", 2}, {"g_src1", 3}, {"g_src2", 4}, {"g_srcMeta", 5},
+		{"g_out0", 6}, {"g_out1", 7}, {"g_out2", 8}, {"g_outMeta", 9},
+		{"g_tlas", 10}, {"g_albedo", 11},
+		// 标准 BRDF target（2026-11-11）：金属度/粗糙度。12 号原先**空着**（本表按任务书取 13），
+		// 现在由它填上——所以本用例的名字写"号升序"而不是"无洞"（上面那条通用用例判严格升序）。
+		{"g_metalrough", 12},
+		// 邻居偏移表（8192 项低差异圆盘，节点体构造期生成的 host-visible buffer）。
+		{"g_neighborOffsets", 13},
+		{"sceneHeader", 22}}};
+	for (unsigned i = 0; i < want.size(); ++i) {
+		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
+		CHECK(b[i].name == want[i].first);
+		CHECK(b[i].binding == want[i].second);
+	}
+	const auto named = [&](std::string_view n) {
+		return std::ranges::find(b, n, &RgComputeBinding::name);
+	};
+	// 🔴 反向半边（这条才是本段的判据）：本 shader **不许声明任何 `g_hist*`**。
+	// 上面那 14 条是"我声明了什么"，这一条是"我**没有**声明什么"——跨帧输入一旦进来，
+	// 本段"结构上不可能产生运动瞬态"这条论证就作废，而画面只会表现为"收敛快了一点"。
+	for (const auto& e : b)
+		CHECK(e.name.substr(0, 6) != "g_hist");
+	// 读写方向：四条 out 是写、四条 src 是读（方向错 = 图侧 barrier 发射错，VVL 会响，
+	// 但这里不跑 GPU 就能抓到）。ConstantBuffer（sceneHeader）两个都 false，不参与。
+	for (std::string_view w : {"g_out0", "g_out1", "g_out2", "g_outMeta"}) {
+		const auto it = named(w);
+		REQUIRE(it != b.end());
+		CHECK(it->writable);
+	}
+	for (std::string_view r : {"g_depth", "g_normal", "g_albedo", "g_metalrough",
+	         "g_src0", "g_src1", "g_src2", "g_srcMeta", "g_neighborOffsets"}) {
+		const auto it = named(r);
+		REQUIRE(it != b.end());
+		CHECK(it->readable);
+		CHECK_FALSE(it->writable);  // 🔴 偏移表是**只读**的：写成可写 = 图侧会给它发一条
+		// 不该有的 barrier，而它是节点体自有的常量 buffer、不在图里（VVL 报布局不符）。
+	}
+}
+
+TEST_CASE("restir_resolve 的绑定面：12 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
+	// 第 5 刀：本枚从 7 条长到 10 条（+ g_normal=7 + g_tlas=8 + sceneHeader=22）。
+	// 标准 BRDF final（2026-11-11）：再长到 12 条（+ g_albedo=9 + g_metalrough=10）——
+	// final 侧要按接收点材质把 reservoir 里的入射辐亮度换成出射辐亮度。
+	// 存在理由与 `restir_spatial` 那条同型：一条 compute pass 的绑定面由 shader 的
+	// `[[vk::binding]]` 与节点体的映射表**两条独立的路**决定，这里钉的是 shader 那一侧的号。
+	// 🔴 号写死而**不查生成物**：查它就是恒真断言（本项目「单一来源不承重、访问路径必须消费
+	// 那个来源」那条反的形态）——这里判的是"shader 侧的号与我声明的一致"。
+	// ⚠ **这张表是声明面而不是 SPV 存活面**：`import scene` 声明的 27/28/29/30/31/32/35 即使
+	//   被死代码消除（`spirv-dis` 里只剩 sceneHeader=22），表里照列 ⟹ **不许**在这里断言
+	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
+	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
+	const auto b = computeBindings("restir_resolve.comp.slang");
+	REQUIRE(b.size() == 23);   // 15 条真资源（含 final MIS 的 init 四张）+ 7 条 scene* ConstantBuffer + rtgiParams
+	const std::array<std::pair<std::string_view, uint32_t>, 16> want{{
+		{"g_depth", 0},
+		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
+		{"g_out", 4}, {"g_out2", 5},
+		{"g_variance", 6},
+		{"g_normal", 7},    // 第 5 刀：NEE 的 cosθ
+		{"g_tlas", 8},      // 第 5 刀：NEE 的那一根阴影射线（与 trace/init 同一枚 TLAS）
+		{"g_albedo", 9},    // 标准 BRDF final：接收点材质（出射 radiance 要用它，不能再让
+		{"g_metalrough", 10},  //   消费者乘 albedo/π——两条路都乘 = 双乘 albedo）
+		// 标准 final MIS 的 initial sample reservoir（本仓来源 = restir_init 的四张）。
+		{"g_initial0", 11}, {"g_initial1", 12}, {"g_initial2", 13}, {"g_initialMeta", 14},
+		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
+	for (unsigned i = 0; i < want.size(); ++i) {
+		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
+		CHECK(b[i].name == want[i].first);
+		CHECK(b[i].binding == want[i].second);
+	}
+	// 读写方向：两条 out 是写，其余是读。🔴 新加的两条**必须是纯读**——NEE 只采样法向、
+	// 只追射线，写 G-buffer 或写 TLAS 都不是这一项该做的事（方向错 = 图侧 barrier 发射错）。
+	for (std::string_view w : {"g_out", "g_out2"}) {
+		const auto it = std::ranges::find(b, w, &RgComputeBinding::name);
+		REQUIRE(it != b.end());
+		CHECK(it->writable);
+	}
+	for (std::string_view r : {"g_depth", "g_reservoir0", "g_reservoir1", "g_reservoir2",
+	         "g_variance", "g_normal", "g_tlas", "g_albedo", "g_metalrough",
+	         "g_initial0", "g_initial1", "g_initial2", "g_initialMeta"}) {
+		const auto it = std::ranges::find(b, r, &RgComputeBinding::name);
+		REQUIRE(it != b.end());
+		CHECK(it->readable);
+		CHECK_FALSE(it->writable);
+	}
+	// ConstantBuffer（sceneHeader 那一族）两个方向都 false：它不是"读写一张图"，
+	// 生成物那里就是 {false,false}，这里跟着钉一次（漂了说明反射的判别子动了）。
+	for (const auto& e : b)
+		if (e.name.substr(0, 5) == "scene") {
+			// ⚠ 两条分开写：doctest 的 `CHECK_FALSE(a || b)` 直接静态断言"Expression Too Complex"
+			CHECK_FALSE(e.readable);
+			CHECK_FALSE(e.writable);
+		}
 }
 
 TEST_CASE("computeShaderKey：spvPath → 接口表键（basename + .spv 换 .slang）") {

@@ -63,7 +63,7 @@ return {
         -- light.frag 的 GI 项消费；字段语义 → scene.slang RtgiParamsBlock 注释。
         {
             name = "RtgiParamsBlock",
-            stride = 128,
+            stride = 144,
             attributes = {
                 { name = "grid",     type = "vec4", offset = 0 },
                 { name = "origin",   type = "vec4", offset = 16 },
@@ -77,6 +77,10 @@ return {
                 { name = "ddgiParams", type = "vec4", offset = 80 },
                 { name = "ddgiTexels", type = "vec4", offset = 96 },
                 { name = "ddgiShift", type = "vec4", offset = 112 },
+                -- ReSTIR final 口径门（2026-11-11 标准 BRDF final）：x = 出射 radiance 门。
+                -- 加这一格把本区从 128B 撑到 144B ⟹ kSceneDataRtgiBytes / kSceneDataBytes
+                -- 与 tests/test_rtgi_params 的偏移镜像同步跟改。字段语义 → scene.slang 注释。
+                { name = "finalParams", type = "vec4", offset = 128 },
             },
         },
         -- 批 R（§9.4 推论）：ObjectMatrix 惯用法登记为**契约类型**（scene.slang struct，

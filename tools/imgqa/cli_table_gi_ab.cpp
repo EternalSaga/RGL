@@ -4,7 +4,7 @@
 // 代码行」，缝按**仪器**切。规矩与主表一致：默认值只准写在这里（本段两条**都无 flag 是设计**）；
 // 拼接顺序只在 `cli_table.cpp` 的 allSpecs()。
 // help 只从既有权威散文（`gi_ab.cpp` / `gi_ab_score.cpp` / `gi_ab_math.h` 头注、冻结配置头注、
-// `judgments_table_gi_ab.cpp`）里摘，**不许新写事实**。
+// `tools/imgqa/data/judgments.lua`）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>

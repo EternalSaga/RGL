@@ -3,7 +3,7 @@
 // 另立 TU 的理由与 cli_table_edge.cpp 逐字相同：主表撞「单文件 < 500 代码行」，缝按**仪器**
 // 切。规矩与主表一致：默认值只准写在这里（本条**无 flag 是设计**）；拼接顺序只在
 // `cli_table.cpp` 的 allSpecs()。help 只从既有权威散文（`material_swim.cpp` 头注释、
-// `judgments_table_material.cpp` 与 `judgments_table_material_cont.cpp`）里摘，**不许新写事实**。
+// `tools/imgqa/data/judgments.lua`）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>
@@ -57,8 +57,8 @@ std::vector<SubcommandSpec> materialSwimSpecs()
                 "算法不在这里第二份：住 `field_diff_metric.{h,cpp}`，与 `shadow-swim-flat` 的 "
                 "mean(Δcov) **同一份**；二值与连续吃**同一批共同格**（`compareFields` 里分母不等"
                 "即抛）。",
-                "八条判决线（挂号 → judgments_table_material.cpp 的 J1–J4 与 "
-                "judgments_table_material_cont.cpp 的 J5–J8）：**原有四条一字未动**——J1 "
+                "八条判决线（挂号 → tools/imgqa/data/judgments.lua 的 J1–J8）："
+                "**原有四条一字未动**——J1 "
                 "`material-swim-world-invariant`（门开两机位翻转 ≤ 0.5% 且最优平移恰为零位移；🔴 "
                 "**修前红**，实测 11.60% 且滑移恰等于相机平移量）· J2 "
                 "`material-swim-determinism`（同机位两跑**恰为 0**）· "

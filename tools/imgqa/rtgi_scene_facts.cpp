@@ -9,15 +9,17 @@
 // 只住在两份数据档里；本文件是闭式侧读它们的唯一通道。数值出处注释（为什么薄板住在
 // 预设半轴、为什么地面 geometry 缺省 = 继承盒那枚）在数据档头部，本处不重述。
 //
-// 解析器是 **lua 表字面量的子集**（数字/字符串/布尔/嵌套表/`--` 行注释），不是 lua：
-// 三份被消费的文件都只用到这个子集，且子集外的东西（函数调用、`[==[`、多行注释）
-// 出现即**抛**——「顺手支持一下」的代价是把读不懂的东西静默读成缺省值。
+// 解析器 = `imgqa_lua_data`（lua_cpp 的 `lua_config`/`embed`，full Lua）⟹ 数据档里出现
+// 函数 / userdata / nil 等非数据类型仍由那一层抛；本层继续逐键做严格类型检查。
+// 🔴 **同名键计数必须留在文本层**：lua 语义把 `direct_gt = false, direct_gt = true` 折叠成
+// 最后一条，解析后的表根本数不出「两枚」——`gi-ab` 的「哪一臂没有唯一答案」守卫因此走
+// `engine_lua_edit.h::countTableKeyHits`（文本口径），不能数 `LuaValue::names`。
 #include "rtgi_hits.h"
 
+#include "engine_lua_edit.h"  // countTableKeyHits（同名键的文本层计数）
 #include "imgqa.h"
-#include "rtgi_lua_subset.h"
+#include "imgqa_lua_data.h"
 
-#include <algorithm>  // std::count（rtgi.direct_gt 的同名键计数）
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -339,8 +341,15 @@ void loadConfigGates(const std::string& configDir, const LuaValue& runtimeRoot,
         // 同名键**计数**（`find` 只回第一条；重复时 lua 的「后写覆盖前写」不报错）。
         // 2AFC 的 GT 臂靠工具往这张表里插一行 `direct_gt = true,`，冻结配置若已写了这枚键，
         // 插完就是两枚同名键 ⟹「哪一臂」没有唯一答案（理由 → rtgi_hits.h 字段注释）。
+        // 🔴 必须数**文本**：真 lua 解析会把同名键折叠成最后一条，解析后的表永远只有 1 枚
+        // （2026-11-12 从子集解析器换成 lua_cpp 时实测；删掉这条文本计数会让 gi-ab 的守卫恒绿）。
+        std::ifstream runtimeIn(configDir + "/runtime.lua", std::ios::binary);
+        if (!runtimeIn)
+            throw std::runtime_error("runtime.lua: 读不到（direct_gt 同名键计数需要原文）");
+        const std::string runtimeText{std::istreambuf_iterator<char>{runtimeIn},
+            std::istreambuf_iterator<char>{}};
         facts.rtgiDirectGtKeys = static_cast<uint32_t>(
-            std::count(rtgi->names.begin(), rtgi->names.end(), "direct_gt"));
+            countTableKeyHits(runtimeText, "rtgi", "direct_gt", file));
     }
     if (const LuaValue* ao = sceneRoot.find("ao");
         ao != nullptr && ao->kind == LuaValue::Kind::Table) {

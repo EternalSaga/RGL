@@ -156,7 +156,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
    `rgl/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
    `tools/imgqa/engine_lua_edit.cpp` 的 `parseLuaVec3`（已是 `std::array<double,3>`，工具侧手撕字符串）。
    引擎侧两份合一（放 `rlstd` 或配置层公共模块，归属由 `rgl/CMakeLists.txt` 五份清单的
-   configure 期归属闸门裁决）；工具侧那份**不动**（它不吃 sol2，且已是 double）。
+   configure 期归属闸门裁决）；工具侧那份**不动**（它不吃任何 Lua VM，是手撕字符串，且已是 double）。
    🔴 必须在批 2 之前或同批做：批 2 要改这个函数的返回类型，**三份各改一遍 = 亲手制造三份新漂移**。
 3. 同族顺手项（**只在批 2 真碰到时收，不单独开工**）：`worldScaleOf` 的算式在
    `rgl/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 与
@@ -475,8 +475,9 @@ worker 没放过，按那条纪律补了「origin 离相机 **sub-ULP** 差」�
 ——它验的是「都不减」，而弱化形态才是判据最真实的漂移）打上去，**确实由这条 sub-ULP 锚点变红**
 ⟹ 补的锚点真承重，不是应付。
 
-⚠ 主 agent 自己在这轮也差点栽一次：弱化变异首轮构建 **RC=1**（clang 22 SIGSEGV 抖动，
-原样重跑即过），而我当时已经把「816 全绿」读进了结论 —— 那是**陈旧二进制的假绿**，
+⚠ 主 agent 自己在这轮也差点栽一次：弱化变异首轮构建 **RC=1**（当时是未打补丁的 clang 22
+build 2 的 SIGSEGV 抖动，原样重跑即过；2026-11-12 的 build 3 已不复现，但核对构建返回码
+仍是纪律），而我当时已经把「816 全绿」读进了结论 —— 那是**陈旧二进制的假绿**，
 正是 skill `rgl-test-discipline` 第 ③ 条登记的形态。核对构建返回码是唯一拦住它的东西。
 
 **✅ 批 4 第三刀落地（2026-10-25）：把「自动跟」从推理变成判据 + 漏改审计**

@@ -174,6 +174,119 @@ namespace RGL {
 		{"linearSampler", 2, false, false},
 	}};
 
+	// restir_init.comp.slang（24 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 24> kComputeBindings_restir_init_comp_slang{{
+		{"g_tlas", 0, false, true},
+		{"g_colors", 1, false, true},
+		{"g_skyCells", 2, false, true},
+		{"g_depth", 3, false, true},
+		{"g_normal", 4, false, true},
+		{"g_skyBase", 5, false, true},
+		{"g_instances", 6, false, true},
+		{"g_outReservoir0", 7, true, true},
+		{"g_outReservoir1", 8, true, true},
+		{"g_outReservoir2", 9, true, true},
+		{"g_outVariance", 10, true, true},
+		{"g_outSurfacePos", 11, true, true},
+		{"g_outSurfaceNrm", 12, true, true},
+		{"g_albedo", 13, false, true},
+		{"g_metalrough", 14, false, true},
+		{"g_outSurfaceMat", 15, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// restir_resolve.comp.slang（23 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_restir_resolve_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_reservoir0", 1, false, true},
+		{"g_reservoir1", 2, false, true},
+		{"g_reservoir2", 3, false, true},
+		{"g_out", 4, true, true},
+		{"g_out2", 5, true, true},
+		{"g_variance", 6, false, true},
+		{"g_normal", 7, false, true},
+		{"g_tlas", 8, false, true},
+		{"g_albedo", 9, false, true},
+		{"g_metalrough", 10, false, true},
+		{"g_initial0", 11, false, true},
+		{"g_initial1", 12, false, true},
+		{"g_initial2", 13, false, true},
+		{"g_initialMeta", 14, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// restir_spatial.comp.slang（22 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 22> kComputeBindings_restir_spatial_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_normal", 1, false, true},
+		{"g_src0", 2, false, true},
+		{"g_src1", 3, false, true},
+		{"g_src2", 4, false, true},
+		{"g_srcMeta", 5, false, true},
+		{"g_out0", 6, true, true},
+		{"g_out1", 7, true, true},
+		{"g_out2", 8, true, true},
+		{"g_outMeta", 9, true, true},
+		{"g_tlas", 10, false, true},
+		{"g_albedo", 11, false, true},
+		{"g_metalrough", 12, false, true},
+		{"g_neighborOffsets", 13, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// restir_temporal.comp.slang（28 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_temporal_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_normal", 1, false, true},
+		{"g_cur0", 2, false, true},
+		{"g_cur1", 3, false, true},
+		{"g_cur2", 4, false, true},
+		{"g_curMeta", 5, false, true},
+		{"g_hist0", 6, false, true},
+		{"g_hist1", 7, false, true},
+		{"g_hist2", 8, false, true},
+		{"g_histMeta", 9, false, true},
+		{"g_out0", 10, true, true},
+		{"g_out1", 11, true, true},
+		{"g_out2", 12, true, true},
+		{"g_outMeta", 13, true, true},
+		{"g_tlas", 14, false, true},
+		{"g_histSurfPos", 15, false, true},
+		{"g_histSurfNrm", 16, false, true},
+		{"g_albedo", 17, false, true},
+		{"g_metalrough", 18, false, true},
+		{"g_histSurfMat", 19, false, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
 	// rtgi_atrous.comp.slang（14 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_atrous_comp_slang{{
 		{"g_m1", 0, false, true},
@@ -183,6 +296,102 @@ namespace RGL {
 		{"g_prev", 4, false, true},
 		{"g_out", 5, true, true},
 		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_di_final.comp.slang（20 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_di_final_comp_slang{{
+		{"g_res0", 0, false, true},
+		{"g_res1", 1, false, true},
+		{"g_depth", 2, false, true},
+		{"g_normal", 3, false, true},
+		{"g_albedo", 4, false, true},
+		{"g_metalrough", 5, false, true},
+		{"g_diLights", 6, false, true},
+		{"g_out", 7, true, true},
+		{"g_tlas", 8, false, true},
+		{"g_shadeRes0", 9, true, true},
+		{"g_shadeRes1", 10, true, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_di_initial.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_rtgi_di_initial_comp_slang{{
+		{"g_depth", 0, false, true},
+		{"g_normal", 1, false, true},
+		{"g_albedo", 2, false, true},
+		{"g_metalrough", 3, false, true},
+		{"g_tlas", 4, false, true},
+		{"g_diLights", 5, false, true},
+		{"g_outRes0", 6, true, true},
+		{"g_outRes1", 7, true, true},
+		{"g_outSurf0", 8, true, true},
+		{"g_outSurf1", 9, true, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_di_spatial.comp.slang（19 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_rtgi_di_spatial_comp_slang{{
+		{"g_src0", 0, false, true},
+		{"g_src1", 1, false, true},
+		{"g_depth", 2, false, true},
+		{"g_normal", 3, false, true},
+		{"g_albedo", 4, false, true},
+		{"g_metalrough", 5, false, true},
+		{"g_diLights", 6, false, true},
+		{"g_outRes0", 7, true, true},
+		{"g_outRes1", 8, true, true},
+		{"g_neighborOffsets", 9, false, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_di_temporal.comp.slang（22 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 22> kComputeBindings_rtgi_di_temporal_comp_slang{{
+		{"g_curRes0", 0, false, true},
+		{"g_curRes1", 1, false, true},
+		{"g_histRes0", 2, false, true},
+		{"g_histRes1", 3, false, true},
+		{"g_depth", 4, false, true},
+		{"g_normal", 5, false, true},
+		{"g_histSurf0", 6, false, true},
+		{"g_histSurf1", 7, false, true},
+		{"g_diLights", 8, false, true},
+		{"g_outRes0", 9, true, true},
+		{"g_outRes1", 10, true, true},
+		{"g_albedo", 11, false, true},
+		{"g_metalrough", 12, false, true},
+		{"sceneHeader", 22, false, false},
+		{"lightArray", 24, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
 		{"sceneShadowParams", 29, false, false},
@@ -218,6 +427,78 @@ namespace RGL {
 		{"rtgiGrid7", 43, false, true},
 		{"rtgiGrid8", 44, false, true},
 		{"rtgiGridSampler", 45, false, false},
+	}};
+
+	// rtgi_nrd_adapter.comp.slang（17 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_rtgi_nrd_adapter_comp_slang{{
+		{"g_radiance", 0, false, true},
+		{"g_guides0", 1, false, true},
+		{"g_guides1", 2, false, true},
+		{"g_depth", 3, false, true},
+		{"g_outViewZ", 4, true, true},
+		{"g_outNormalRoughness", 5, true, true},
+		{"g_outDiffuseYCoCg", 6, true, true},
+		{"g_specular", 7, false, true},
+		{"g_outSpecularYCoCg", 10, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_nrd_external_unpack.comp.slang（5 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 5> kComputeBindings_rtgi_nrd_external_unpack_comp_slang{{
+		{"g_nrdDiffuse", 0, false, true},
+		{"g_nrdSpecular", 1, false, true},
+		{"g_albedo", 2, false, true},
+		{"g_metalrough", 3, false, true},
+		{"g_out", 4, true, true},
+	}};
+
+	// rtgi_nrd_pack.comp.slang（17 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_rtgi_nrd_pack_comp_slang{{
+		{"g_fixed", 0, false, true},
+		{"g_depth", 1, false, true},
+		{"g_normal", 2, false, true},
+		{"g_metalrough", 3, false, true},
+		{"g_velocity", 4, false, true},
+		{"g_outRadiance", 5, true, true},
+		{"g_outGuides0", 6, true, true},
+		{"g_outGuides1", 7, true, true},
+		{"g_outMotion", 8, true, true},
+		{"sceneHeader", 22, false, false},
+		{"sceneIrradiance", 27, false, false},
+		{"sceneShadowViewProj", 28, false, false},
+		{"sceneShadowParams", 29, false, false},
+		{"sceneTaa", 30, false, false},
+		{"sceneSsr", 31, false, false},
+		{"sceneWet", 32, false, false},
+		{"rtgiParams", 35, false, false},
+	}};
+
+	// rtgi_nrd_temporal.comp.slang（11 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 11> kComputeBindings_rtgi_nrd_temporal_comp_slang{{
+		{"g_radiance", 0, false, true},
+		{"g_guides0", 1, false, true},
+		{"g_guides1", 2, false, true},
+		{"g_motion", 3, false, true},
+		{"g_history", 4, false, true},
+		{"g_out", 5, true, true},
+		{"g_moments", 6, false, true},
+		{"g_history2", 7, false, true},
+		{"g_out2", 8, true, true},
+		{"g_historyLen", 9, false, true},
+		{"g_outLen", 10, true, true},
+	}};
+
+	// rtgi_nrd_unpack.comp.slang（2 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_rtgi_nrd_unpack_comp_slang{{
+		{"g_diffuse", 0, false, true},
+		{"g_out", 1, true, true},
 	}};
 
 	// rtgi_probe.comp.slang（3 个 descriptor-table-slot 参数）
@@ -340,7 +621,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 22> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 35> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"ddgi_blend_distance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_distance_comp_slang)},
 		{"ddgi_blend_irradiance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_irradiance_comp_slang)},
@@ -353,8 +634,21 @@ namespace RGL {
 		{"izb_prime.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_izb_prime_comp_slang)},
 		{"meshlet_cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_meshlet_cull_comp_slang)},
 		{"mip_gen.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_mip_gen_comp_slang)},
+		{"restir_init.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_init_comp_slang)},
+		{"restir_resolve.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_resolve_comp_slang)},
+		{"restir_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_spatial_comp_slang)},
+		{"restir_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_restir_temporal_comp_slang)},
 		{"rtgi_atrous.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_atrous_comp_slang)},
+		{"rtgi_di_final.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_final_comp_slang)},
+		{"rtgi_di_initial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_initial_comp_slang)},
+		{"rtgi_di_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_spatial_comp_slang)},
+		{"rtgi_di_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_temporal_comp_slang)},
 		{"rtgi_history_fix.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_history_fix_comp_slang)},
+		{"rtgi_nrd_adapter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_adapter_comp_slang)},
+		{"rtgi_nrd_external_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_external_unpack_comp_slang)},
+		{"rtgi_nrd_pack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_pack_comp_slang)},
+		{"rtgi_nrd_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_temporal_comp_slang)},
+		{"rtgi_nrd_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_unpack_comp_slang)},
 		{"rtgi_probe.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_comp_slang)},
 		{"rtgi_probe_grid.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_probe_grid_comp_slang)},
 		{"rtgi_skynee.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_skynee_comp_slang)},

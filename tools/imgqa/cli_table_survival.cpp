@@ -5,7 +5,7 @@
 // 缝按**仪器**切。规矩与主表一致：默认值只准写在这里（本条**无 flag 是设计**）；拼接顺序只在
 // `cli_table.cpp` 的 allSpecs()（本段在 shadow-cascade-seam 之后，理由写在那里的注释）。
 // help 只从既有权威散文（`shadow_caster_survival.cpp` / `shadow_survival_metric.h` 头注释、
-// `judgments_table_survival.cpp`、主 agent Y 实验记录）里摘，**不许新写事实**。
+// `tools/imgqa/data/judgments.lua`、主 agent Y 实验记录）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>

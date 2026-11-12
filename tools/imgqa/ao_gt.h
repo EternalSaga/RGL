@@ -32,7 +32,7 @@
 //   · `ao_gt.cpp` = **仪器层**：冻结配置自检 + 起跑前删除陈旧产物 + Engine 会话 +
 //     `/readback` + 读 GT bins + 调 metric + 打印 + 台账。
 //
-// ## 判据（阈值理由 → judgments_table_ao_gt.cpp）
+// ## 判据（阈值理由 → tools/imgqa/data/judgments.lua）
 //
 //   J1 `ao-gt-inputs`      —— GT 三件在场且尺寸互推；探针格点与配置 AABB/res 一致（1e-5）；
 //                             readback 三容器自洽（复用 readback 的 `checkReadbackContainer`）；
@@ -55,7 +55,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；阈值理由 = judgments_table_ao_gt.cpp）────────────────
+// ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）────────────────
 /// 冻结配置目录（qa/configs/readback 的副本；与它的差异 = runtime.lua 的 RTGI 两枚门）。
 inline constexpr const char* kAoGtConfigDir = "qa/configs/ao_gt";
 /// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除。

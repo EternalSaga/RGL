@@ -19,7 +19,7 @@
 //   · 仪器层（readback.cpp 的匿名 namespace）：冻结配置自检 + Engine 会话 + RPC + 读盘 +
 //     四条 Verdict + 台账。
 //
-// ## 判据（阈值理由 → judgments_table_readback.cpp）
+// ## 判据（阈值理由 → tools/imgqa/data/judgments.lua）
 //
 //   J1 `readback-container`   —— 容器头 / 尺寸三方对账 / 名字与顺序 == kRawReadbackAttachments
 //   J2 `readback-projection`  —— 工具侧独立投影逐像素 == 同帧 PNG（主判据）
@@ -37,7 +37,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；阈值理由 = judgments_table_readback.cpp）──────────────
+// ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）──────────────
 /// 冻结配置目录（qa/configs/proc_scene 的副本，三处差异写在目录内各文件头注）。
 inline constexpr const char* kReadbackConfigDir = "qa/configs/readback";
 /// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除，防止陈旧文件冒充新鲜产物。

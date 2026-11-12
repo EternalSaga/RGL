@@ -5,9 +5,8 @@
 #include "gi_ab_poses.h"
 #include "imgqa.h"
 #include "readback.h"         // ReadbackBundle（`Engine::readback` 的返回型在 imgqa.h 里只是前置声明）
-#include "rtgi_lua_subset.h"  // parseLuaFile（插入前的锚点计数）
+#include "imgqa_lua_data.h"  // parseLuaFile（插入前的锚点计数）
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -49,7 +48,11 @@ void writeText(const fs::path& p, const std::string& text)
     out << text;
 }
 
-/// `rtgi` 表里某枚键出现了几次（**语义**计数，不按字符格式数行）。表不在 = 抛。
+/// `rtgi` 表里某枚键出现了几次。表不在 = 抛。
+///
+/// 🔴 **必须数文本**：真 Lua 会把同名键折叠成最后一条，`LuaValue::names` 上「两枚 reference」
+/// 永远只看见 1 枚——那会让「锚不唯一则拒注入」这条守卫静默失效（2026-11-12 从子集解析器
+/// 换到 lua_cpp 时实测）。`countTableKeyHits` 与覆写器同一套表跨度/注释口径。
 uint32_t countRtgiKey(const fs::path& runtimeLua, const char* key)
 {
     const LuaValue root = parseLuaFile(runtimeLua.string());
@@ -58,7 +61,8 @@ uint32_t countRtgiKey(const fs::path& runtimeLua, const char* key)
         throw std::runtime_error("gi-ab: 副本 runtime.lua 里没有 `rtgi` 表——注入的锚点"
             "（`reference = true,`）根本不存在，插进去的键不会属于这张表："
             + runtimeLua.string());
-    return static_cast<uint32_t>(std::count(rtgi->names.begin(), rtgi->names.end(), key));
+    return static_cast<uint32_t>(
+        countTableKeyHits(readText(runtimeLua), "rtgi", key, "runtime.lua"));
 }
 
 /// 整份复制冻结目录到副本目录（先删旧的：上一轮 GT 臂注入的 `direct_gt` 留在 bake 臂副本里

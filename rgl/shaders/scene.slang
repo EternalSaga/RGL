@@ -439,6 +439,26 @@ float3 worldFromDepth(float2 uv, float depth)
     return clip.xyz / clip.w;
 }
 
+// 相机前向（世界空间单位向量）。用途 = 把世界点换算成 **view-space z**（= 投影后的 `clip.w`），
+// 也就是规格 §2.3 定义的线性视深（`o_viewDepth = clipPos.w`）；表面匹配的深度项必须用它，
+// 不能用 `length(P − eye)` 的径向距离。
+// 取 NDC 中心 near/far 两点之差：`skyInvVP` 是**抖动后**逆矩阵，抖动只动 x/y ⟹ 前向方向的
+// 误差 < 亚像素，远小于 10% 的深度阈值；不要把这里换回径向距离（两条链会得到两个测度）。
+float3 readSceneViewForward()
+{
+    const float4 nearH = clipToWorld(float4(0.0, 0.0, 0.0, 1.0));
+    const float4 farH = clipToWorld(float4(0.0, 0.0, 1.0, 1.0));
+    return normalize(farH.xyz / farH.w - nearH.xyz / nearH.w);
+}
+
+/// 世界点 → 线性视深（view-space z = `clip.w`；规格 §2.3 的口径）。
+/// 🔴 与 `prevViewProj * P` 的 `.w` **同测度**：temporal 的期望上一帧视深直接用后者，
+/// 两者相减/相比才有意义。`eyePos` 与本函数的世界点都在**同一个渲染原点空间**。
+float sceneViewDepth(float3 worldPos)
+{
+    return dot(worldPos - readSceneEyePos(), readSceneViewForward());
+}
+
 // clip → **framebuffer uv**（`worldFromDepth` 的逆方向；y 翻转互逆：uv.y = (1 − ndc.y)/2）。
 // w ≤ 0（相机背后）时结果无意义，调用方须自行判——本函数不判，因为各消费者的拒收形态不同
 // （taa.frag 直接输出本帧、velocity 写零）。刻意收 clip 而非世界点：调用方本来就要先拿
@@ -754,6 +774,26 @@ struct RtgiParamsBlock
     //   `surfaceConsume`（门关写 0 是它的既有契约，有单测钉），复用 = 让两扇互不相干的门
     //   共享一份字节。w = 0（未用）。
     float4 ddgiShift;
+    // ── ReSTIR GI 的 final 口径门（2026-11-11 标准 BRDF final 那一刀加的，第 9 个 vec4）──
+    // x = **ReSTIR final 出射 radiance 门**：1 ⟹ `rtgi_diffuse_full` 里装的是**出射 radiance**
+    //   （`restir_resolve` 已经乘过 BRDF 与 visibility），消费者 `light.frag` / `transparent.frag`
+    //   的 GI 项**直接加**它，不再走 `rtgiDiffuse`（那条会再乘 π 与 albedo/π = **双乘 albedo**，
+    //   暗一个与材质成比例的量，而画面照动、VVL 静默）。读取面唯一 =
+    //   `rtgi.slang::readRtgiFinalBrdf`。
+    //   🔴 CPU 侧真值 = **图事实** `rtgiTraceDecorated && rtgi.restir`（不是配置意图
+    //   `rtgi.restir` 单独一个）：装饰没落图而 shader 去按出射口径消费一张没人写的图 = 无声黑 GI，
+    //   与 `aoParams.z` / `ddgiParams.x` 是同一条既有纪律。
+    //   0 = 走旧的 `rtgiDiffuse`（探针 / DDGI / 对照臂 trace 三条路照旧，出厂逐位不变）。
+    // yzw = 保留（恒 0）。
+    // 🔴 **为什么必须新开第 9 个 vec4、而不是复用 aoParams 的保留位**（与上面那段"为什么 z/w
+    //    复用 aoParams"看似矛盾，差别在门归谁）：aoParams 的四格是「AO/GI 如何组合」这一个配置面，
+    //    而本位是「ReSTIR 这条 pass 的产物是什么量」—— 它由**图形态**决定，与 AO 档正交
+    //    （ssao 档与 rtao 档下它都要能是 1）。复用 = 让两扇互不相干的门共享字节，
+    //    先例裁决同 ddgiShift 与 surfaceParams.yzw 那一对。
+    // 🔴 加这一格 = `RtgiParamsBlock` 从 128B（8×vec4）长到 **144B**（9×vec4）⟹
+    //    `kSceneDataRtgiBytes` / `kSceneDataBytes` 两处 static_assert 与 `tests/test_rtgi_params`
+    //    的偏移镜像同步跟改（那是这条布局面的守卫）。
+    float4 finalParams;
 };
 
 [[vk::binding(35, 0)]]

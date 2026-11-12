@@ -258,4 +258,75 @@ TEST_CASE("fillLightData：GpuLight.params = (range, type, 0, 0)（含点光 typ
 	CHECK(list.sceneData.lightArray[1].params == glm::vec4(6.0f, 1.0f, 0.0f, 0.0f));
 }
 
+TEST_CASE("fillLightData：DI 独立灯数组 12 盏不丢（前向仍 8）+ 12..15 尾部零") {
+	entt::registry rg;
+	std::array<Light, kDiLightMaxLights> expect{};
+	for (uint32_t i = 0; i < 12u; ++i) {
+		expect[i] = makeLight(i);
+		rg.emplace<Light>(rg.create(), expect[i]);
+	}
+	FrameDrawList list;
+	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list);
+
+	// 前向数组不扩：仍封顶 kMaxLights（= 8）。
+	CHECK(kMaxLights == 8u);
+	CHECK(list.sceneData.lightCount == kMaxLights);
+	// DI 数组拿全 12 盏（这正是 bistro 12 的容量理由）。
+	CHECK(kDiLightMaxLights == 16u);
+	CHECK(list.sceneData.diLightCount == 12u);
+	for (uint32_t i = 0; i < 12u; ++i)
+		checkSlot(list.sceneData.diLightArray[i], expectSlot(expect[i]),
+			("diLightArray[" + std::to_string(i) + "]").c_str());
+	// 12..15 未触及 = 默认零（不是上一帧残值；fillLightData 每帧先清零）。
+	for (uint32_t i = 12u; i < kDiLightMaxLights; ++i)
+		checkSlot(list.sceneData.diLightArray[i], GpuLight{},
+			("diLightArray[" + std::to_string(i) + "] 默认零").c_str());
+}
+
+TEST_CASE("fillLightData：DI 数组 17 盏截断到 16，前向仍 8") {
+	entt::registry rg;
+	for (uint32_t i = 0; i < 17u; ++i)
+		rg.emplace<Light>(rg.create(), makeLight(i));
+	FrameDrawList list;
+	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list);
+
+	CHECK(list.sceneData.lightCount == kMaxLights);
+	CHECK(list.sceneData.diLightCount == kDiLightMaxLights);
+	// 第 17 盏（index 16）被容量截断；前 16 盏按 index 精确落槽。
+	for (uint32_t i = 0; i < kDiLightMaxLights; ++i) {
+		const Light want = makeLight(i);
+		checkSlot(list.sceneData.diLightArray[i], expectSlot(want),
+			("diLightArray[" + std::to_string(i) + "]").c_str());
+	}
+}
+
+TEST_CASE("fillLightData：复用 FrameDrawList 时 DI 尾部不留上帧残值") {
+	entt::registry rg16;
+	for (uint32_t i = 0; i < 16u; ++i)
+		rg16.emplace<Light>(rg16.create(), makeLight(i));
+	FrameDrawList reused;
+	fillLightData(rg16, glm::dvec3{kEye}, kZeroOrigin, reused);
+	REQUIRE(reused.sceneData.diLightCount == 16u);
+	CHECK(reused.sceneData.diLightArray[15].params.x != 0.0f);  // 阳性锚：上帧该槽确实有值
+
+	entt::registry rg3;
+	for (uint32_t i = 0; i < 3u; ++i)
+		rg3.emplace<Light>(rg3.create(), makeLight(i));
+	fillLightData(rg3, glm::dvec3{kEye}, kZeroOrigin, reused);
+	CHECK(reused.sceneData.diLightCount == 3u);
+	for (uint32_t i = 0; i < 3u; ++i)
+		checkSlot(reused.sceneData.diLightArray[i], expectSlot(makeLight(i)),
+			("reused diLightArray[" + std::to_string(i) + "]").c_str());
+	for (uint32_t i = 3u; i < kDiLightMaxLights; ++i)
+		checkSlot(reused.sceneData.diLightArray[i], GpuLight{},
+			("reused diLightArray[" + std::to_string(i) + "] 零").c_str());
+}
+
+TEST_CASE("DI 灯 buffer 契约常量：容量 16 / GpuLight stride 64") {
+	CHECK(kDiLightMaxLights == 16u);
+	CHECK(kGpuLightStride == 64u);
+	CHECK(sizeof(GpuLight) == 64u);
+	CHECK(sizeof(GpuLight) == kGpuLightStride);
+}
+
 }  // namespace RGL

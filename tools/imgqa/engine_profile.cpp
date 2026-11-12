@@ -71,6 +71,25 @@ std::set<std::string> knownRootKeys(const std::string& implRel)
     for (auto* re : {&reRoot, &reRead, &reGet, &reHelper})
         for (std::sregex_iterator it(src.begin(), src.end(), *re), e; it != e; ++it)
             keys.insert((*it)[1].str());
+    // 第五种形态（lua_cpp 迁移，2026-11-10）：解析器不再写 `root["key"]`，键名只住在
+    // `constexpr std::string_view kXxxKeys[]{ "a.b", ... }` 这张表里。这里把每个键的**根段**
+    // 收进来（`ao.strength` → `ao`、`entities.type` → `entities`），与 assertKeys 的顶层
+    // 口径一致。只扫 `Keys[]{` 块、不扫整个源文件——否则所有错误消息里的字符串都会变成
+    // "合法键"，校验器就退化成恒真。
+    static const std::regex reKeyArray(R"rx("([a-z_][a-z0-9_.]*)"\s*,)rx");
+    for (size_t pos = src.find("Keys[]{"); pos != std::string::npos;
+         pos = src.find("Keys[]{", pos + 1)) {
+        const size_t end = src.find("\n};", pos);
+        if (end == std::string::npos)
+            continue;
+        for (std::sregex_iterator it(src.begin() + static_cast<long>(pos),
+                 src.begin() + static_cast<long>(end), reKeyArray), e; it != e; ++it) {
+            std::string k = (*it)[1].str();
+            const size_t dot = k.find('.');
+            keys.insert(dot == std::string::npos ? k : k.substr(0, dot));
+        }
+        pos = end;
+    }
     return keys;
 }
 
@@ -261,7 +280,7 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
     // izb 子表是**唯一形态**（硬切 2026-10-17：扁平布尔 = 引擎启动报错），dump_frame 才按需写。
     // ⚠ 只校验两个顶层键：izb 子表的 on/grid/dump_frame 在解析器里是 `t["…"]` 形态，
     //   knownRootKeys 的 `root["…"]` 正则抽不到，写进校验集会把校验器自己变成假阳性源。
-    assertKeys("shadow.lua", {"mode", "izb"}, knownRootKeys("rgl/shadow_config_impl.cppm"));
+    assertKeys("shadow.lua", {"mode", "izb"}, knownRootKeys("rgl/base/shadow_config_impl.cppm"));
     writeFile(outDir + "/shadow.lua",
         "return { mode = \"" + shadowMode + "\", izb = { on = " + lb(izb)
         + (o.izbDumpFrame > 0 ? ", dump_frame = " + std::to_string(o.izbDumpFrame) : "")
@@ -433,6 +452,15 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
     if (o.overrideRtgiRealtime)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "realtime",
             o.rtgiRealtimeValue ? "true" : "false");
+    // 第 13/14 例外门（`temporal-tail --motion step --nrd`）：NRD 鬼影量具的**自变量**。
+    // 只写 true，理由同 ProfileOpts 那两枚声明处（N0 = 不写 = 交付原值 false）。
+    if (o.overrideRtgiRestir)
+        overrideValueInTable(rt, "runtime.lua", "rtgi", "restir", "true");
+    if (o.overrideRtgiNrdShape)
+        overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_shape", "true");
+    // 第 15 例外门（`rtgi-dolly --nrd`）：真 NRD vendor 尾。同上一条只写 true。
+    if (o.overrideRtgiNrdExternal)
+        overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_external", "true");
     writeFile(outDir + "/runtime.lua", rt);
 }
 
@@ -540,7 +568,7 @@ void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& 
         "texel_canary", "style_dist", "tex_dist", "texture_force_size",
         "texture_force_white", "texture_force_unorm", "profiler", "imgui", "config_reload",
         "shader_reload", "picking", "rpc", "rpc_port"};
-    assertKeys("diagnostics.lua", diagKeys, knownRootKeys("rgl/diagnostics_impl.cppm"));
+    assertKeys("diagnostics.lua", diagKeys, knownRootKeys("rgl/base/diagnostics_impl.cppm"));
     // 🔴 **一枚键一行、且键在行首**：`ensureRpcProfileForm` 的覆写与追加都走「顶层键」口径
     // （`findKeyHits` 要求键是行首第一个 token）。旧排版把 picking/rpc/rpc_port 挤在同一行，
     // 于是那枚口径找不到它们 ⟹ 追加出重复键（本轮实测：自检抛「顶层键 rpc 命中 0 处」）。
@@ -565,7 +593,7 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
            "spin", "cube", "exposure", "ao"};
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
-    assertKeys("scene.lua", sceneKeys, knownRootKeys("rgl/scene_config_impl.cppm"));
+    assertKeys("scene.lua", sceneKeys, knownRootKeys("rgl/base/scene_config_impl.cppm"));
     const auto j3 = [](std::array<double, 3> a) {
         return std::to_string(a[0]) + ", " + std::to_string(a[1]) + ", " + std::to_string(a[2]);
     };
@@ -674,12 +702,14 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
             "不生效 = 四格对拍里两格跑在同一个开关态上，拒绝生成");
     // 第 11/12 例外门（rtgi.enabled / rtgi.realtime，`rtgi-motion`）同罪同判据：合成 profile
     // 的 runtime.lua 是从零写的、没有 rtgi 块（写了 = 静默不生效 = 采的是探针 GI 或门关图）。
-    if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime))
+    if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime
+            || o.overrideRtgiRestir || o.overrideRtgiNrdShape || o.overrideRtgiNrdExternal))
         throw std::runtime_error(
-            "overrideRtgiEnabled / overrideRtgiRealtime 是交付配置模式的例外门（覆写**交付** "
-            "runtime.lua 的 rtgi.enabled / rtgi.realtime），而本 opts 没给 deliveryConfigDir ⟹ "
-            "没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。开着门却静默不生效"
-            " = 在门关态上量「实时链运动态」，拒绝生成");
+            "overrideRtgiEnabled / overrideRtgiRealtime / overrideRtgiRestir / "
+            "overrideRtgiNrdShape / overrideRtgiNrdExternal "
+            "是交付配置模式的例外门（覆写**交付** runtime.lua 的 rtgi 块），而本 opts 没给 "
+            "deliveryConfigDir ⟹ 没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。"
+            "开着门却静默不生效 = 在门关态上量「实时链 / ReSTIR / NRD 的运动态」，拒绝生成");
     fs::create_directories(outDir);
     // ── 交付配置模式（批 13.1e）：基底 = 仓库 configs/，只覆写 headless / rpc / taa ──
     // 判据必须在**用户实际跑的那份配置**上求值（ProfileOpts::deliveryConfigDir 的注释里

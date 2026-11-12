@@ -44,7 +44,11 @@ rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 
 # ─── assets/*.rgl.lua → build models/（债-161：每模型资产 sidecar，与 glb 同名一对一）────
-# sidecar 是纯文本（**不走 LFS**，.gitignore 无匹配规则）；装载器 = rgl/asset_profile.cppm
+# sidecar 本体是纯文本，但 `.gitattributes` 的 `assets/**/* filter=lfs` 把它一起收进 LFS
+# （实测 `git check-attr filter assets/bistro_exterior.rgl.lua` = lfs；原注释写"不走 LFS"是
+# 错的，2026-11-12 改正。代价：这类小文本的 `git diff`/`blame` 需要先拉 LFS 对象——要收窄
+# pattern 得连 `assets/bag/source_attribution.txt` 等既有对象一起处置，另案）。
+# 装载器 = rgl/base/asset_profile.cppm
 # 装载点 = main_assets::loadAndMergeProfile（按 models/<name>.rgl.lua 就近装载 + 对账，
 # 债-161 Phase 1 已落地）⟹ **这一行没拷到 = 出厂画面直接变**（引擎按门关态跑：无 unitScale、
 # 风格全落 pbr），启动日志会有一条 warn 但不会拒启动。
@@ -84,19 +88,33 @@ foreach(dir ${SKYBOX_DIRS})
 endforeach()
 add_custom_target(copy_skybox ALL DEPENDS ${SKYBOX_OUTPUTS})
 
-# ─── Bistro_v5_2/*.hdr → build env/（Phase 8 批次 ②b）────────────────────────
-# .hdr 属 gitignore 本地素材（Bistro_v5_2/ 1.7G 不入 git）：存在才拷，缺失时引擎按
-# scene.lua environment.hdr 探测告警并回落 faces PNG 路径（干净 checkout 仍可运行）。
-# 新增 .hdr 素材需在此加文件名 + just config。
-set(ENV_HDR_FILES san_giuseppe_bridge_4k.hdr)
-set(ENV_HDR_EXISTING)
+# ─── assets/env/*.hdr → build env/（出厂与 QA 用图，入 LFS）──────────────────
+# 2026-11-12 起随仓库跟踪。原先这些图只存在于 **gitignore 的 `Bistro_v5_2/`**（本机 drop，
+# 干净 checkout 拿不到），而原注释写的"缺失时告警回落 faces PNG，干净 checkout 仍可运行"
+# 对 rtgi 这条路径**不成立**：实测缺失 → 天空表烘焙 `TextureDecodeFailed` → 引擎退出 255
+# → `just gates` 第五道冒烟才红。
+# 🔴 所以这里改成**响亮失败**：缺文件、或 LFS 对象没拉下来（拷进去一份 130 B 指针文本 = 引擎
+# 报一个和真因无关的解码错误），都在 configure 期 FATAL 点名并给取回命令。
+# 「哪张图必须存在」的判据本体不在这里，而是「配置引用 ↔ 供给通道」的对账 =
+# `tests/test_env_asset_contract.cppm`（`just test`，毫秒级）；本表只声明供给方式。
+# 来路分两种：`san_giuseppe`（出厂交付图）与 `band_e25_w0.6_i4000`（nm_rig 窄带图——其生成
+# 脚本 `git:tools/env_band_hdr.py` 已随图变体收敛刀②.2 `d117845` 删除，现**不可再生产**，故入库）。
+# `transparent_gi_dim.hdr` 不在本表：它由 `tools/qa_scenes.py` 现生成（可再生 ⟹ 不入库）。
+set(ENV_HDR_FILES san_giuseppe_bridge_4k.hdr band_e25_w0.6_i4000.hdr)
+set(ENV_HDR_SOURCES)
 foreach(hdr ${ENV_HDR_FILES})
-    set(hdr_src "${PROJECT_SOURCE_DIR}/Bistro_v5_2/${hdr}")
-    if(EXISTS ${hdr_src})
-        list(APPEND ENV_HDR_EXISTING ${hdr_src})
+    set(hdr_src "${PROJECT_SOURCE_DIR}/assets/env/${hdr}")
+    if(NOT EXISTS ${hdr_src})
+        message(FATAL_ERROR
+            "环境贴图缺失：assets/env/${hdr}（configs/scene.lua 或 qa/configs/ 在引用它，走 LFS）\n"
+            "  取回：git lfs pull --include assets/env")
     endif()
+    file(READ "${hdr_src}" _hdr_head LIMIT 40)
+    if(_hdr_head MATCHES "^version https://git-lfs")
+        message(FATAL_ERROR
+            "assets/env/${hdr} 还是 LFS 指针文本（对象没拉下来）：git lfs pull --include assets/env")
+    endif()
+    list(APPEND ENV_HDR_SOURCES ${hdr_src})
 endforeach()
-if(ENV_HDR_EXISTING)
-    rgl_copy_files(ENV_HDR_OUTPUTS env ${ENV_HDR_EXISTING})
-    add_custom_target(copy_env_hdr ALL DEPENDS ${ENV_HDR_OUTPUTS})
-endif()
+rgl_copy_files(ENV_HDR_OUTPUTS env ${ENV_HDR_SOURCES})
+add_custom_target(copy_env_hdr ALL DEPENDS ${ENV_HDR_OUTPUTS})

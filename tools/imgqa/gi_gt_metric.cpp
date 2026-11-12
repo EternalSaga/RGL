@@ -16,7 +16,7 @@
 //  ③ 覆盖守卫只看 **GT total**：bake 侧某像素为零是「GI 没供上」的**读数**，不是剔除理由；
 //     把它一起剔掉，正好把最该报的那批像素藏起来。
 //
-// 阈值理由与 guard 出处 → `judgments_table_gi_gt.cpp`；仪器层 → `gi_gt.cpp` 头注。
+// 阈值理由与 guard 出处 → `tools/imgqa/data/judgments.lua`；仪器层 → `gi_gt.cpp` 头注。
 #include "gi_gt.h"
 
 #include "rtgi_grid.h"  // rtgiIrradianceAt / rtgiIrradianceBands（卷积因子的唯一出处）

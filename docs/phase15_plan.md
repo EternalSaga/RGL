@@ -928,7 +928,7 @@ shader 内注释逐条带出处）：R 同式（:220）、envSpec LOD = roughnes
 
 - **算子三层**（缝 = 口径 / 仪器 / 注册表，同 `shadow_kernel_*` 的拆法）：`diff_struct_metric.{h,cpp}`
   纯度量（吃内存数组 ⟹ selftest 闭式直接测）· `diff_struct.cpp` 读图 + 报数 + 判决 ·
-  `cli_table_diffstruct.cpp` + `judgments_table_ssr.cpp` 注册表。**场景无关是设计约束**：输入 =
+  `cli_table_diffstruct.cpp` + `tools/imgqa/data/judgments.lua` 注册表。**场景无关是设计约束**：输入 =
   磁盘两张 PNG，不启引擎、不读 manifest（bistro 没有 manifest，靶算子那套机位驱动用不上）。
 - **CLI**：`imgqa diffstruct --a A.png --b B.png [--gbuf g.png] [--gate 0.40] [--expect-dark]
   [--min-delta 1e-6]`；A = 实验档、B = 基线档，Δ = lum(A) − lum(B) 在**线性亮度域**（sRGB 解码后

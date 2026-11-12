@@ -1,0 +1,273 @@
+module;
+// 本模块无 GMF 头：Vulkan 类型全部经 `import rlvk;` 来（AGENTS §代码规范「rlstd / rlvk 优先」），
+// 一个 #include 都不需要。
+export module rtgi_nrd;
+
+/**
+ * rtgi_nrd —— **RELAX-like 去噪尾**的三条 compute pass 节点体（门 `rtgi.nrd_shape`，rlframe）。
+ *
+ * ## 这一刀回答的问题换过了
+ *
+ * 第一刀只回答「把三轮 à-trous 的输入/输出各换成一张 NRD 形状的图，画面会不会变」，答案是
+ * 「不变」，判据 = **不接滤波时逐位不变**。第二刀接进 `rtgi_nrd_temporal` 之后，那条锚**作废**：
+ * temporal 有跨帧状态，门开的画面与门关不再逐位相同（同一份场景跑两遍只有在历史也逐位相同时
+ * 才逐位相同）。今天的判据分成三条，各自住在各自的类注释里：
+ *  ① `RtgiNrdPack` 的 radiance 那一格**仍**逐字节等于 `rtgi_fixed.rgb`（另三张 guides 是新数据，
+ *     判据是「每个 texel 必写 + 通道语义与 shader 文件头那张表一致」）；
+ *  ② `RtgiNrdTemporal` 的判据是**统计读数**（时域方差 / 边缘保持 / 拖影长度），不是逐位锚；
+ *  ③ `RtgiNrdUnpack` 仍是**恒等**拷贝（四格全带），那条锚在它这一端还成立。
+ *
+ * 🔴 **恒等形状 ≠ NRD 的 ABI**。仓内没有 NRD SDK，本模块也不引入。pack 写进 radiance `.w` 的
+ * `0.5` 是**假 hitDist**、guides0 `.z` 的 `1.0` 是**假 confidence**、motion `.z` 的 `0` 是
+ * **假 mvZ**（`.xy` 自第四刀起是 `velocity.frag` 的真 MV，但只含相机运动 + 场景自旋，
+ * 没有逐物体运动）；temporal 侧还缺真 confidence、上一帧法向、邻域 clamp
+ * （history length 爬坡已于第六刀接上，且**只改爬坡、不改稳态** ⟹ 静态长跑读数应当逐位不变，
+ * 判据与"为什么取 10"写在 `rtgi_nrd_temporal.comp.slang` 文件头）。NRD 真实 ABI 差的三件事
+ * （R10G10B10A2 法向打包、YCoCg radiance、
+ * `NRD_MaterialFactors` 的 demodulation）逐条写在 `shaders/rtgi_nrd_shape.slang` 的文件头。
+ * 别据本模块的三张图给「已支持 NRD」下结论。
+ *
+ * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
+ *
+ * 三条独立的边界叠在这里：
+ *  ① **图 vs 节点体**：与 `rtgi_realtime` / `rtgi_restir` 同一条（图管位置/附件/布局/校验，
+ *     模块管绑 shader object + 填 push + 发 dispatch）。先例逐字在那两个字模块文件头。
+ *  ② **门 vs 门**：本模块的三个类**只在 `rtgi.nrd_shape` 开时存在**，而 `rtgi_realtime` 那份
+ *     文件头承载的是「实时链 trace/temporal/history_fix/atrous/upsample 的借槽纪律 + 必须先于
+ *     `RtgiBake` 析构」这条契约。本模块**不引用烘焙**（不碰 TLAS / 颜色表 / 天空表），那条红线
+ *     在这里根本不存在——把它抄进同一份文件头 = 让一条不适用的红线去解释三个新类。
+ *  ③ **失效形态不同轴**：`rtgi_realtime` 那五个类的失效形态是「滤波核/方差/坐标映射/历史判据
+ *     错」（画面糊、噪、拖影、平移半像素）；本模块三个类的失效形态是「**接错图**」（描述符指 A
+ *     而图边指 B，画面照动、compile 照过、VVL 照静默）与「**历史闭环断了**」（换代帧把上一帧
+ *     的垃圾混进来）。第二类今天**看起来**与 `rtgi_realtime` 同轴，但它在这里是全新的：本模块
+ *     是实时链之外**第一条自己持有 history 附件的尾**，换代判据只有一份 generation 可读
+ *     （`RtgiRestirTemporal` 有六份），排查路径不重合。
+ * ⚠ 触发拆分的实测读数：`rtgi_realtime_impl.cppm` 拆前 **449/500** 代码行，两条节点体
+ *    （构造 + record）约 80 行，混住即超线。上限不是要绕的，是要找缝的（先例 =
+ *    `rtgi_restir.cppm` 那次按「臂」拆，判据写在它的文件头 ②）。
+ *
+ * ## 资源全部是**借来的槽号**，本模块零自有 GPU 资源
+ *
+ * 与 `rtgi_realtime` 同一条纪律：所有槽全部来自 `RenderTargetCache` 的按名 ensure
+ * （`ensureRtgiFixedSlot` / `ensureRtgiDiffuseSlot` 取**采样**槽，
+ * `ensureRtgiAtrousSlot(..., kRtgiNrd*Name)` 取**存储**槽，`ensureRtgiHistoryTarget` 取历史），
+ * 规格唯一落点在 `render_graph:rtslot`——与执行器逐帧 `ensureOffscreenAttachments` 装配的那份
+ * 同源，两份规格只要项数或顺序不同，`checkSpec` 的项数对账就当场报漂移（那是**要的**响亮失败）。
+ * ⟹ 三个类的析构各只毁一枚 shader object；无「先于烘焙析构」红线（不引用 `RtgiBake`）。
+ *
+ * ## 门关 = 构造首行早退
+ *
+ * `enabled = false`（出厂默认）时三个构造函数**一个 Vulkan 调用都不发**：不 ensure RT、不领槽、
+ * 不建 shader object、不打日志。而门关时图里也没有这三条 pass（`:decorate_rtgi_nrd` 按
+ * `restir && nrdShape` 插）⟹ 出厂四枚截图锚逐位不变是**构造性**的，不是"建了但旁路"。
+ */
+
+import rlstd;
+import rlvk;
+import vk_device;            // DeviceContext（raii device）
+import vk_resources;         // Resources（descriptor heap 尺寸 + compute 访问日志）
+import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
+import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
+import render_graph;         // kRtgiNrd* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
+import compute_registry;     // ComputePassBody（本模块三个类实现的接口）
+
+namespace RGL {
+
+/**
+ * `rtgi_nrd_pack` 的节点体：把半分辨率入射 L + 四张全分辨率输入（depth / normal / metalrough /
+ * velocity）打成**四张半分辨率图**
+ * （radiance / guides0 / guides1 / motion），四张的唯一读者 = `rtgi_nrd_temporal`。
+ *
+ * 本类的正确性判据（第一刀那条「输出与输入逐位同」只覆盖 radiance 一张，第二刀起另三张有自己的
+ * 判据）：① radiance 的 `.rgb` 逐字节等于 `rtgi_fixed.rgb`；② 四个 texel 网格**每个 texel 必写**
+ * （含天空/无效分支）——storage image 不逐帧清，未写的那格会被 temporal 当成「上一帧的某个值」
+ * 读进来；③ 通道语义与 `rtgi_nrd_pack.comp.slang` 文件头那张真/假表逐格一致。
+ *
+ * 🔴 本类**没有跨帧状态**：不领 hist 槽、不读 generation、不管 commit blit。四张输出全是
+ * 同帧输入的确定性函数（`rtgi_nrd_pack.comp.slang` 文件头「确定性」那节）。
+ */
+export class RtgiNrdPack final : public ComputePassBody {
+public:
+	/**
+	 * @param device         设备层（raii device）
+	 * @param resources      资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache        RT 缓存（`rtgi_fixed` 采样槽 + 四张输出的 ensure/存储槽）
+	 * @param sceneData      scene data 服务（binding 22 头区：`worldFromDepth` 吃它的 skyInvVP）
+	 * @param depthSlot      主深度图的 **SAMPLED_IMAGE** 堆槽（与 trace / à-trous 同一份）
+	 * @param normalSlot     `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（oct 法向，guides1 的来源）
+	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（`.g` = 线性 roughness）
+	 * @param velocitySlot   `velocity` 的 SAMPLED_IMAGE 堆槽（`.xy` = prev−cur 像素、`.z` = 有效位）。
+	 *                       它的门由 `runtime_config.cppm::deriveVelocityField` 派生：
+	 *                       `aa=fsr` **或** `rtgi.nrd_shape`（两条来源，不是"NRD 绑到 FSR"）。
+	 *                       本类**不** ensure 它——槽由 `assembleHdrAoChain` 领，本函数只收号。
+	 * @param renderExtent   **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
+	 *                       传两个尺寸 = 两个真相源，缩放公式就有两份）
+	 * @param enabled        门位（= 图事实：装饰器按 `restir && nrdShape` 插了这条 pass）。
+	 *                       false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiNrdPack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
+		uint32_t metalroughSlot, uint32_t velocitySlot, vk::Extent2D renderExtent,
+		bool enabled);
+
+	/**
+	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = `rtgi_nrd_radiance`）
+	 * @param renderExtent 本帧渲染网格（全分辨率；push 里 fullW/fullH = 半→全纹素换算与 uv
+	 *                      归一化的基准，与 `RtgiRestirInit` 的 `fullExtent` 同一个来源）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** rtgi_nrd_pack.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+/**
+ * `rtgi_nrd_temporal` 的节点体：读 pack 的四张 + 本帧二阶矩 `rtgi_fixed2` + **三张**跨帧历史，
+ * 写三条输出（`rtgi_nrd_accum` = 累积 L，`.a` = 本帧 viewZ；`rtgi_nrd_accum2` = 累积 L²+var；
+ * `rtgi_nrd_len` = 逐像素历史长度 n，`.r`，第六刀）。
+ *
+ * 第三刀起本类**同时累积二阶矩**，存在理由是一条实测读数：只累积 m1 时低频 W8 变好
+ * （0.726→0.260）而白墙逐像素 p99 **反升**（0.789→1.598）——à-trous 的
+ * `var = max(0, m2 − m1²)` 里两条矩口径不一致。全文 → shader 文件头「数据产品」那节。
+ *
+ * 🔴 **三条输出、两个格式档**：`accum` = `kRtgiSignalFormat`（rgba16_sfloat，存 L 本身），
+ * `accum2` = `kRtgiMomentFormat`（**rgba32_sfloat，与它的源 `rtgi_fixed2` 同精度**，第四刀的裁决：
+ * 它存的是 `L² + var`，本场景天空 L~400 ⟹ L² ≈ 1.6e5 超过 fp16 上限 65504，存 fp16 直接溢出成
+ * inf；第三刀第一版曾按 rgba16f 存，复测前改回——否则 p99 的读数里同时掺着「m2 是否累积」与
+ * 「fp16 是否溢出」两件事，无法归因），`len` = `kRtgiSignalFormat`（第六刀，存 1..10 的整数计数，
+ * fp16 精确表示 2048 以内的全部整数 ⟹ 不需要 moment 档）。三张历史的格式与各自那张输出同档。
+ * ⚠ 格式在**图侧附件表**与本类 `kRtgiNrdHistSpecs` 里各写了一份，而失配在 RT 缓存那一侧是
+ *   **重建**（每帧 waitIdle + generation 变 ⟹ 换代判据恒失效 ⟹ 时域静默关闭），**不报错**；
+ *   跨 TU 的编译期判据写不出来，两侧一致性由 `tests/test_restir_gi.cppm` 的源文本锚钉
+ *   （改任何一侧的格式常量都会让它红，实测过）。
+ *
+ * 本模块**唯一**持有跨帧状态的类（**三枚** generation + 一个帧号）。它是整条 NRD 尾上唯一
+ * 「同一份输入跑两遍不保证逐位同」的一环 ⟹ 它的验收判据不是逐位锚而是统计读数
+ * （时域方差 / 边缘保持 / 拖影长度，→ `rtgi_nrd_temporal.comp.slang` 文件头「确定性」）。
+ *
+ * 🔴 混合权重、两条 disocclusion 判据、history length 的爬坡式子、四个「今天已知没接」的东西
+ * （真 confidence / 上一帧法向 / mvZ / 邻域 clamp）**全部住在 shader 里**，本类只负责：领槽、
+ * 烘 mapping、填那四格 push、每帧判一次历史能不能用。把任何一条判据挪到 C++ 侧 = 同一个
+ * 算法两份真相，而 shader 那份还会因为"看起来没人读配置"而被当成活的。
+ * 🔴 本类**不**给二阶矩单独立一个 alpha、一条判据或一个 n（shader 里两条矩共用同一个 `if` 块、
+ *   同一个 alpha、同一个 n）：那样「m1 混了几帧」与「m2 混了几帧」变成两个独立自由度，
+ *   p99 的读数就说不清是哪条改的。
+ */
+export class RtgiNrdTemporal final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（pack 四张的采样槽 + `rtgi_fixed2` 的采样槽 +
+	 *                     三条输出 accum / accum2 / len 的存储槽 + **三张**历史
+	 *                     hist / hist2 / hist_len 的采样槽与 generation）
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch。
+	 *
+	 * 🔴 每帧读**三张**历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）的 generation
+	 * 判换代：**任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧
+	 * 历史不可用，push 里的 `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支
+	 * 同时把 n 记成 1，于是下一帧的爬坡从头开始）。首帧（frameIndex 0）同理。
+	 * 为什么三枚必须一起判：shader 里两条矩共用同一个 `if` 块、而第六刀的 n 也在同一个块里读，
+	 * 只判两枚的话第三枚换代那一帧会把 m1 与 m2（同帧）和一个来自已作废旧图的 n 混进同一个 alpha。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = `rtgi_nrd_accum`，
+	 *                    三条输出同 extent，precheck 只要求命中其一）
+	 * @param renderExtent 本帧渲染网格（本类不读它——temporal 不碰全分辨率，push 里只有半尺寸）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/**
+	 * RT 缓存（`record` 每帧读 `rtgi_nrd_hist` 的 generation 判历史是否换代）。
+	 * 🔴 引用成员在**成员初始化列表**里绑，早退之前就已绑好——那只是绑一个引用，
+	 * 不发任何 Vulkan 调用，「门关 = 零设备调用」这条判据不受影响（逐字同 `RtgiTemporal`）。
+	 */
+	RenderTargetCache& rtCache;
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/**
+	 * 构造期领到的**三张**历史图（accum 的、accum2 的、len 的）各自的 generation（`record` 每帧
+	 * 比对后**就地更新**）。下标 = `kRtgiNrdHistNames` 的下标，两边共用那张名单，不另抄一份顺序。
+	 * 🔴 换代判据是**三枚一起判**（任一变都算 `historyValid = 0`）：shader 里两条矩共用同一个
+	 *   `if` 块、第六刀的 n 也在同一个块里读，一张新两张旧就是让 m1 / m2 / n 来自不同帧。本尾只有
+	 *   三张（`RtgiRestirTemporal` 要六枚），但判据的**形态**与那边逐字相同 —— 枚数不是重点，
+	 *   "分叉了会响"才是。
+	 */
+	std::array<uint64_t, kRtgiNrdHistNames.size()> histGenerations{};
+	/**
+	 * 帧号（只用来判「首帧没有上一帧」）。⚠ 与同链其余节点体的 frameIndex 各自独立计数，
+	 * 本类比 restir 少一个用途：temporal 的哈希流不住在这里（shader 里没随机数），
+	 * 所以这个数**不进**任何数值路径，只在 `historyValid` 里当一次「是不是第 0 帧」。
+	 */
+	uint32_t frameIndex = 0;
+	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+/**
+ * `rtgi_nrd_unpack` 的节点体：把三轮 à-trous 的输出 `rtgi_diffuse` **逐字节**抄进
+ * `rtgi_nrd_diffuse`（四格全带，含 `.w`），`rtgi_upsample` 的 `g_diffuse` 读它。
+ *
+ * 三个类里**只有它今天还保持恒等**（pack 的另三张输出是新数据、temporal 有跨帧状态），
+ * 所以第一刀那条「不许偷偷改值」的红线对它**仍然成立**：乘 albedo / 钳下限 / 把 `.w` 从 1
+ * 改成 0.5 / 走一遍 `nrdToIncident` 都会让「demodulation 那一刀有自己的判据」这件事失去起点——
+ * 届时它有自己的判据（对 GT 的能量读数），但起点必须是今天的逐字节拷贝。
+ */
+export class RtgiNrdUnpack final : public ComputePassBody {
+public:
+	/**
+	 * @param device       设备层（raii device）
+	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
+	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_nrd_diffuse` 的 ensure/存储槽）
+	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
+	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
+	 *                           `makeMappedCompute` 的三类构造期抛
+	 */
+	RtgiNrdUnpack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
+		vk::Extent2D renderExtent, bool enabled);
+
+	/**
+	 * 录一次 dispatch（逐字同 `RtgiNrdPack::record`，只是不读 renderExtent）。
+	 * @param cmd     本帧命令缓冲（录制期）
+	 * @param pass    编译 pass 计划（本实现不读它）
+	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
+	 * @param sizeExtent 本帧**自己输出**的 extent（半分辨率；sizeFrom = `rtgi_nrd_diffuse`）
+	 * @param renderExtent 本帧渲染网格（本类不读它）
+	 */
+	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
+		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
+		vk::Extent2D renderExtent) override;
+
+private:
+	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
+	vk::Extent2D halfExtent{};
+	/** rtgi_nrd_unpack.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
+	std::optional<vk::raii::ShaderEXT> shader;
+};
+
+}  // namespace RGL

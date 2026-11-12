@@ -1,0 +1,456 @@
+// restir_resolve.comp.slang —— ReSTIR GI：**final shading**（reservoir → 出射 radiance）。
+//
+// 🔴 **第 2 段起本 pass 读的是 `restir_temporal` 的四张输出，不是 `restir_init` 的**：
+// 那次换输入**一个算术都没改**（final shading 与二阶矩那两条算式对「reservoir 从哪来」
+// 完全无感），换的只是四张输入图接的是哪一组附件（节点体 `RtgiRestirResolve` + 图侧
+// `insertRestirPasses` 两处同步，唯一机器判据在 `tests/test_render_graph.cppm`）。
+//
+// ## 这一段只回答一个问题
+//
+// **reservoir（第 2 段起 = temporal 合并之后的那一份），按规格 §3.4 的 final shading 展开
+// 之后，写进 `rtgi_fixed` 的那个数是不是**出射 radiance**。**
+// 本 pass 是 ReSTIR 侧与既有去噪链的**唯一接缝**：写的是既有附件、既有格式、既有
+// 「m1 是 radiance、m2 是它的二阶矩」口径（à-trous 里 `var = max(0, m2 − m1²)` 那一条），
+// 所以 à-trous 三轮与 upsample 零改动。
+//
+// 🔴 **口径（2026-11-11 这一刀改的）：本 pass 的产物从「入射辐亮度 L」换成「出射 radiance」。**
+// 旧的那一版是 `L = restirGiShade(r) · p̂`（p̂ = 当前像素的真密度 cos/π），消费者
+// `rtgi.slang::rtgiDiffuse` 再乘 π/albedo 摊成 Lambert 出射。现在消费者直接消费本图，
+// 门位 = scene data `RtgiParamsBlock::finalParams.x`（读取面 `rtgi.slang::readRtgiFinalBrdf`）。
+// **两代口径不能双乘**：门开着而消费者又乘一次 albedo = 暗一个 albedo 倍且没人会红，
+// 所以那道门是**图事实**（`rtgiTraceDecorated && rtgi.restir`），不是配置意图。
+//
+// ## 本体：一行 shade + 一次 visibility + 一次 BRDF
+//
+//   O = BRDF · ( reservoir.radiance · reservoir.weightSum ) · visibility
+//
+// 前两项 = 规格 §3.4 的 `shade(r) = r.radiance · r.weightSum`（这里不含 BRDF / MIS）；
+// **final visibility 已加**（规格 §3.4 / §5.2 的 `enableFinalVisibility`：对选中的那一条追一根）；
+// **BRDF 那一乘走 `restirGiFinalReflectedRadiance`**，与 target 侧共用同一条
+// `restirGiBrdfTimesNoL` ⟹ "选择用的 BRDF"与"着色用的 BRDF"结构上不可能分叉。
+// **final MIS 已接**（`enableFinalMIS`，规格 §3.4 默认开）：初始样本来自 `restir_init` 本帧
+// 写的四张（binding 11..14，见下面那段）。规格的初始样本是单条 DI 样本、本仓是 K 候选 RIS
+// 结果 —— 这处语义差别记在规格 §9 第 4 行，台账 → `docs/restir_standard_adoption.md` §2。
+//
+// ⚠ **visibility 乘在 radiance 上**（规格 §3.4 同：`radiance *= visibility` 在 BRDF 之前）。
+//   BRDF 对 radiance 线性，先乘后乘逐式等价，照规格写免得将来对账时多一处差异。
+// ⚠ **顺序红线**：BRDF 那一乘只乘 `restirGiShade` 那一项。天空亮格 A 的 NEE 项（下面那段）
+//   给的是**入射** radiance，它**也要过同一条 BRDF**（旧版是把它加到入射 L 上、由消费者统一
+//   乘 BRDF，现在消费者不乘了，所以必须在这里过）—— 写成"先加进 O 再一起不管"会让那一格
+//   少乘一个 BRDF，而画面照动、不报错。
+// 为什么这一乘就是规格口径的出射 radiance，推导逐字写在 `restir_gi.slang` 文件头
+// —— 本文件不重述，重述就是第二个真相源。
+//
+// ## 二阶矩：本段写 `O·O + var·weightSum²`
+//
+// 方差由 `restir_init` 从 K 个候选算出（逐通道样本方差的亮度，1/(K−1)，**不除 K**），
+// 经元数据图传进来（init 的 `restir_variance` → temporal 的 `restir_temporal_meta`）。
+// 🔴 temporal 对 `.x` 是**原样透传**（用 `restirGiRetainMeta`，不是会再折一次亮度的
+// `restirGiPackMeta`）⟹ 本 pass 拿到的仍是**本帧 K 个候选**的散布，不是"合并后的散布"。
+// 这是保守方向（时域复用之后真实散布更小 ⟹ σ_l 偏大 ⟹ à-trous 敢多混）；换成真时域方差
+// 要 MIS，属第 3 段。口径 → `restir_gi.slang` 的「候选集的样本方差」段，本文件不重述。
+//
+// **域与刻度**：init 累的是**出射域**的样本 `BRDF·L`（接收面上按候选方向的出射辐亮度），
+// 而 `O = BRDF·L·weightSum·vis` 比它多一个 `weightSum`。方差是二次量 ⟹ 这里乘
+// `varScale = weightSum²` 把 init 的方差搬到 `O` 的刻度。
+//
+// 🔴 **这条刻度是实测取舍，不是白送的**（2026-11-12 隔离读数，同机位 64 帧）：
+//   · nospatial：不乘 = p99 **7.65** / W8 **1.61** / mean **125.35**；
+//     乘 = p99 **6.40** / W8 **1.78** / mean **125.22** ⟹ p99 好 1.25，W8 差 0.17、暗 0.13。
+//   · spatial：不乘 = p99 **49.22** / W8 **3.64** / mean **122.11**；
+//     乘 = p99 **26.46** / W8 **3.22** / mean **121.63** ⟹ 两档都明显更好，均值再暗 0.48。
+//   ⟹ 乘 `weightSum²` 是**为了 spatial 臂**（它是噪声主战场），代价是 nospatial 的低频
+//     W8 略差、两臂都更暗一点。不把它藏起来：这三个 nospatial 数字就是代价。
+//
+// 🔴 **visibility 刻意不进 `varScale`**：`visibility = 0` 时 `O = 0`，但保留 `var > 0` 是对的
+// —— 不可见像素应当保留"这里不确定"，而不是把 σ_l 压到 eps、让 à-trous 完全不混。把
+// `visibility²` 乘进来等于把"看不见"改写成"确定为零"，那是把一个不确定性事实变成确定性事实。
+// 同理**不许**为了压火点在这里 clamp var 或调 eps（理由见下面「为什么这一条是必需的」末尾）。
+//
+// ### 为什么这一条是**必需**的，不是画质优化
+//
+// 第一版这里写的是 `L·L`（方差**恰为 0**），当时的判断是"à-trous 会退化成更敢混邻居"。
+// **那个判断是反的**，被 float 回读的实测读数推翻：门开臂 `rtgi_fixed` 的逐像素标准差
+// 3.63 vs 门关臂 0.264（13.7 倍），且 0.13% 的像素贴在 L≈100.8 的一堆**离散值**上
+// （17 个不同值，色度相同）—— 那是 reservoir 按闭式 (★) 把一个暗色候选放大 100 倍
+// （`L = L̂·mean_i lum(L_i)/lum(L̂)`，选中一个 lum 很小的候选时放大率就大），
+// 而 à-trous 本该把它混掉。
+//
+// 把亮度权重摊开看（`rtgi_atrous.comp.slang:178`）：
+//
+//   `sigmaL = kSigmaLumaK·sqrt(var) + kSigmaLumaEps = 0 + 1e-3`
+//   `w *= exp( −(dl·dl) / (2·sigmaL²) )`   ⟹ |dl| ≳ 3e-3 的邻居权重直接归 0
+//
+// 也就是 var=0 **不是**"更敢混"，而是**几乎不混**：只有几乎等亮的邻居参与平均。
+// ⚠ `rtgi_atrous.comp.slang` 里那句 eps 注释「不会把该混的挡掉」成立的前提是**输入已收敛**
+//   （dl 本来就小），本臂不满足那个前提 —— 这也是为什么它没拦住这个坑。
+//
+// 写进真方差之后 σ_l 由数据开：火点像素 var 大 → 敢混 → 被邻居平均掉；
+// 收敛像素 var 小 → 保持锐利。**第 1.5 段的目标就是让滤波器先工作起来**，不追求画质。
+//
+// 🔴 不许为了压火点在这里 clamp var 或调 eps —— 那会把"滤波器有没有在工作"这个待验命题
+// 变成常数选择。判据 = `rtgi_fixed` 的逐像素标准差与 >10 的像素占比（见任务报告）。
+//
+// ## 天空 / 无效 reservoir：两图写全零
+//
+// 两条独立判据都要写零，缺一不可：
+//  ① `d >= kFarDepth`（没有接收面，与 trace/temporal/à-trous 同一个 `kFarDepth`）；
+//  ② `M == 0`（init 写了空 reservoir；或理论上不可达的"整像素无候选"）。
+// 写零 = 消费者按 a=0/rgb=0 判无贡献，与 trace 的天空分支逐字同值。
+// 🔴 ② 不能省：`restirGiUnpack` 把 `M` 从 img1.w 的 float 读回来，未初始化 texel 会解出
+// 一个 `M != 0` 的"有效"reservoir，而它的 radiance/weightSum 也是垃圾 —— 那正是
+// 「画面某些像素随机亮一块、重启就换位置」的形态。本 pass 的守卫让 init 的"天空写零"
+// 即使漏了也只是白跑，而不是产出垃圾。
+//
+// ## 天空亮格的确定性 NEE 项（门 `rtgi.sky_nee`，第 5 刀）
+//
+// 现象：本臂的太阳格是**随机候选**（init 沿半球追射线，命中天空就查表），那一格占全天空通量
+// 约 46% 却只占 0.09% 的立体角 ⟹ 它只在"这一帧恰好有射线朝天"时进来，逐帧来去 = 交付面上
+// 一片暖黄色的小点火点（实测读数 → `build/rgl/restir_gi/stage4/stage4.md`）。
+// 治法与对照臂的 `rtgi_skynee` 同一条：**把那一格从随机采样里拿掉，改成每像素一根确定性的
+// 阴影射线**。确定性的意思是它的逐帧方差恒为 0（连帧号都不吃）。
+//
+// ### 为什么加在本 pass 而不是新插一条 pass（任务书让二选一，这里记选边理由）
+//
+//  ① 本 pass 写的 `rtgi_fixed` / `rtgi_fixed2` 就是**与对照臂共享的那条接缝**（à-trous 三轮
+//     与 upsample 零改动的全部依据）。项加在这里 ⟹ **图零改动**：不新增附件、不新增 pass、
+//     不改 à-trous 的输入。对照臂把 NEE 放在 trace 与 temporal 之间，也仍在 fixed 之前
+//     ⟹ 两条臂都把 NEE 落在"进 à-trous 之前"这同一条边界上（任务书的要求）。
+//  ② 反过来，"resolve 之后再插一条 pass 写新的 fixed"必须让 à-trous 的输入按门切换
+//     ⟹ 去噪尾有两种图形态，而"两条臂共享去噪尾"正是 A/B 读数可归因的前提。
+//  ③ 二阶矩顺手就对：A 是**零方差**的确定项 ⟹ `m2 = (L_B + L_A)² + var_B`，à-trous 从
+//     `m2 − m1²` 解出来的仍是 B 那一份散布，`.x` 那格不用跟着改（它本来就是 B 候选集的方差）。
+//
+// ### 划分契约（与 `rtgi_skynee.comp.slang` 是同一条契约的两半，不许单独改一半）
+//
+// A = 启动期挑出的通量最大格，B = 其余。`restir_init` 换绑 **B-only 表**（A 格 meanRGB 已零）
+// ⟹ reservoir 只覆盖 B；本 pass 对 A 做单格求积 `E_A = L_A·cosθ·Ω_A` 再 `toRadiance` 加回来。
+// 🔴 两边必须吃**同一次判定**：唯一读点 = `registerRestirProduction` 里那一处
+// `slots.skyNee.enabled`（烘焙启动期结果，门关与"无集中亮源"都是 false）。任何一半单独改
+// 都会双计或漏计，症状是整体偏亮/偏暗一个与内容成比例的常数。
+// 🔴 方向/辐亮度/立体角**不在本文件算**，全走 push（C++ 侧唯一填充点 = `skyNeeSunPayload`）。
+//
+// ### π 契约
+//
+// `E_A` 是**辐照度**，进链必须过 `rtgi_units::toRadiance`（π 的唯一出处）。本文件**不许**
+// 出现 π 字面量，也不许把 `E_A` 直接写进 `g_out`（那是亮 π 倍）。
+//
+// ### 天空像素不补
+//
+// 两条写零的守卫（`d >= kFarDepth` / 空 reservoir）都在 NEE 之前 return —— 屏幕上朝天的那一
+// 片是背景本身，亮度由 light.frag 的 skybox 分支负责，与 GI 是两条路（在这里加 = 双计）。
+// 这一条与 `rtgi_skynee` 的天空分支逐字同意。
+//
+// ## 绑定面（避让 `scene.slang` 的 22 起整段号）
+//
+//   0 = depth（全分辨率）        1 = img0   2 = img1   3 = img2
+//   4 = RW `rtgi_fixed`          5 = RW `rtgi_fixed2`
+//   6 = `restir_temporal_meta`（temporal 透传的候选集样本方差，字段契约 → restir_gi.slang）
+//   7 = g_normal（全分辨率 oct 法线；final visibility 与 NEE 共用）
+//   8 = TLAS（final visibility + NEE 的阴影射线，与 trace/烘焙/init/temporal 同一枚，不另建）
+//   9 = gbuffer_albedo          10 = gbuffer_metalrough（final 的 BRDF；2026-11-11 加）
+//  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
+//
+// 🔴 **9/10 是规格 final 的 BRDF 输入**。为什么本 pass **必须**自己读材质而不能留给消费者：
+// 消费者的 `rtgiDiffuse` 那条路只有 Lambert 的 `albedo/π`，没有 GGX、没有 V，而规格 §3.4 的
+// final 是 `BRDF·radiance`（diffuse + specular 合并）。留在消费者侧 = 每个消费者各自决定乘什么，
+// "ReSTIR 出射口径"这件事就散成三份实现（light.frag / transparent.frag / 探针）。
+// ⚠ 材质与 P/N 取**同一个全分辨率纹素**（块左上），口径逐字同 init/temporal/spatial。
+//
+// ⚠ 第 5 刀之前本 pass **不 import scene**（不重建世界点、不解法向，SPV 里没有 sceneHeader）。
+//   现在它必须重建世界点才能发那根射线 ⟹ 绑定面从 7 条长到 10 条，这是**有意的**扩大，
+//   不是漂移：判据从"resolve 不许 import scene"换成"resolve 的 NEE 必须自己重建 P，
+//   且 uv 口径逐字同 trace/skynee"（拿邻居像素的 P 会让阴影射线打在隔壁表面上）。
+//   本刀（规格 final）再把它长到 12 条，同一条性质：BRDF 要 V 与材质，而 V 要 eyePos、
+//   材质要 G-buffer —— 都是"本 pass 自己算得出才算"的输入。
+
+import restir_gi;   // RestirGiReservoir / restirGiUnpack / restirGiShade / restirGiFinalReflectedRadiance / restirGiIsValid
+import rtgi_nrd_shape;  // nrdNormHitDist（REBLUR 的命中距离归一化，单一来源）
+import scene;       // worldFromDepth（binding 22 头区）+ octDecode + readSceneEyePos（GGX 的 V）
+import rtgi_units;  // toRadiance（E→L 的唯一换算点）
+
+/// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
+/// 布局 = 13 个 4B 槽、零 padding、52B；尺寸契约单一落点 = 反射生成物。
+/// 🔴 后 8 格与 `RtgiSkyNeePush` 的 sun 段**逐字同形同序**（同一个划分的两个消费者），
+/// 而 C++ 侧的填充只有 `skyNeeSunPayload` 一个函数（两处各写一份映射 = 迟早漂）。
+/// 方向与辐亮度**拆成标量**而不是 `float3`：`float3` 的尺寸/对齐是编译器口径而不是契约声明
+/// （逐字同 `rtgi_skynee.comp.slang` 那条）。
+struct RestirResolvePush
+{
+    uint  halfW;           // 输出图宽（= dispatch 覆盖的像素数，越界守卫）
+    uint  halfH;           // 输出图高
+    uint  fullW;           // 渲染网格宽（半→全纹素换算）
+    uint  fullH;           // 渲染网格高
+    float tMax;            // 阴影射线远界。🔴 与 trace / rtgi_skynee / restir_init 的 tMax
+                           //   **同一个值**，否则"trace 打不到而 NEE 打到了"会静默改能量。
+    float sunDirX;         // A 格重心方向（单位向量），启动期由天空表算好，逐帧常量。
+    float sunDirY;
+    float sunDirZ;
+    float sunR;            // A 格 meanRGB（辐亮度 L，线性域）——**不是**辐照度，别在这里乘 Ω
+    float sunG;
+    float sunB;
+    float sunSolidAngle;   // A 格立体角（sr）。E_A = L·cosθ·Ω 里的那个 Ω
+    uint  sunEnabled;      // 0 = 门关或无集中亮源 ⟹ 整段不进，输出与本刀之前**逐位相同**
+    // 0 = `g_out2` 写「O² + var·weightSum²」（自研 à-trous 的二阶矩）；1 = `g_out2` 写**原始 specular
+    // 出射 radiance**（真 NRD 的 `IN_SPEC_RADIANCE_HITDIST` 来源）。两种形态由节点体按
+    // `rtgi.nrd_external` 单点选择；同一张 `rtgi_fixed2` 附件因此是**尾相关语义**，见
+    // `render_graph_contracts.cppm` 的 `kRtgiFixed2Name` 注释。
+    uint  splitSpecular;
+};
+
+[[vk::binding(0, 0)]] Texture2D<float> g_depth;
+[[vk::binding(1, 0)]] Texture2D<float4> g_reservoir0;
+[[vk::binding(2, 0)]] Texture2D<float4> g_reservoir1;
+[[vk::binding(3, 0)]] Texture2D<float4> g_reservoir2;
+[[vk::binding(4, 0)]] RWTexture2D<float4> g_out;
+[[vk::binding(5, 0)]] RWTexture2D<float4> g_out2;
+// 候选集的样本方差（temporal 透传 init 的那一份，`.x` = 方差的亮度）。
+// 口径与"为什么不进 reservoir"→ restir_gi.slang。
+[[vk::binding(6, 0)]] Texture2D<float4> g_variance;
+// ── 第 5 刀：NEE 那一项要的两条（门关时也**恒绑**，见下面"为什么不做条件绑定"）──
+[[vk::binding(7, 0)]] Texture2D<float2> g_normal;
+[[vk::binding(8, 0)]] RaytracingAccelerationStructure g_tlas;
+// ── 规格 final 的 BRDF 输入（2026-11-11 这一刀加的，口径逐字同 init 的 13/14）──
+[[vk::binding(9, 0)]] Texture2D<float4> g_albedo;
+[[vk::binding(10, 0)]] Texture2D<float4> g_metalrough;
+// ── 规格 final MIS 的 initial sample reservoir（2026-11-11）──
+// 规格从 DI 对次级面的着色读初始样本（§3.4 / §9 第 1、4 行）；本仓没有 DI/secondary G-buffer，
+// 最近的可用来源 = `restir_init` 本帧刚写的初始 reservoir（K 个余弦候选 RIS 后的那一份）。
+// 这是**已知偏离**（§9 第 4 行）：规格的 initial sample 是单条 DI 样本，我们是 K 候选 RIS 结果；
+// 语义见 docs/restir_standard_adoption.md §2。四张图与 resolve 的 temporal/spatial 输入
+// 同规格，节点体与图侧都用 `kRestirInitImageNames`。
+[[vk::binding(11, 0)]] Texture2D<float4> g_initial0;
+[[vk::binding(12, 0)]] Texture2D<float4> g_initial1;
+[[vk::binding(13, 0)]] Texture2D<float4> g_initial2;
+[[vk::binding(14, 0)]] Texture2D<float4> g_initialMeta;
+
+[[vk::push_constant]] RestirResolvePush push;
+
+// NEE 阴影射线的自交地板与位选择：**逐字同** `rtgi_skynee.comp.slang` 的 kNeeTMin /
+// kNeeRayFlagsNone（1mm 与 RAY_FLAG_NONE + 判 `!= COMMITTED_TRIANGLE_HIT`）。
+// 🔴 两条臂的"这一格被挡住了吗"必须是同一个判据，否则同一根射线下 legacy 收到 A 格的光而
+//   restir 收不到（或反之），两条臂的能量读数就不可比 —— 而画面照动、VVL 照静默。
+static const float kNeeTMin = 0.001;
+static const uint kNeeRayFlagsNone = 0u;
+
+// final visibility 的自交地板：同 NEE / temporal / spatial 的 1mm。
+static const float kFinalVisTMin = 0.001;
+
+// 天空判据：逐字同链上其余 pass 的 kFarDepth（两边必须同一个数，理由在 rtgi_temporal 那条注释里）。
+static const float kFarDepth = 0.9999;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]  // 与图侧装饰器申报的 workgroup 逐字一致（同链 8×8）
+void main(uint3 tid : SV_DispatchThreadID)
+{
+    // 边界：越界写 storage image 是内存破坏。**必须**早退（同链上其余 pass）。
+    if (tid.x >= push.halfW || tid.y >= push.halfH)
+        return;
+
+    const int2 px = int2(tid.xy);
+    const int2 gpix = px * 2;  // 半→全口径（取块左上像素，逐字同 trace/temporal/à-trous）
+    const float d = g_depth.Load(int3(gpix, 0));
+
+    // 判据 ①：天空。两图写全零（没有接收面，GI 量没有定义）。
+    if (d >= kFarDepth)
+    {
+        g_out[px] = float4(0.0, 0.0, 0.0, 0.0);
+        g_out2[px] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // 判据 ②：空 reservoir。
+    const RestirGiReservoir reservoir = restirGiUnpack(
+        g_reservoir0.Load(int3(px, 0)),
+        g_reservoir1.Load(int3(px, 0)),
+        g_reservoir2.Load(int3(px, 0)));
+    if (!restirGiIsValid(reservoir))
+    {
+        g_out[px] = float4(0.0, 0.0, 0.0, 0.0);
+        g_out2[px] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    // ── 本像素的 primary 接收面 + 材质 + 元数据（final / visibility / NEE 共用，只算一次）──
+    // uv 取**所读 depth 纹素自己的中心**（不是半分辨率像素中心），逐字同 trace/skynee。
+    const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
+    const float3 N = octDecode(g_normal.Load(int3(gpix, 0)).xy);
+    const float3 P = worldFromDepth(uv, d);
+    // binding 6 = temporal 透传的元数据图：`.x` 方差、`.z` sky flag。
+    const float4 meta = g_variance.Load(int3(px, 0));
+    // 材质与 V（GGX 的两条新入参）。材质取**与 P/N 同一个纹素**（块左上），口径逐字同
+    // init/temporal/spatial；V = 表面指向相机，逐字同 `light.frag` 的 `normalize(eyePos - P)`。
+    const float4 metalrough = g_metalrough.Load(int3(gpix, 0));
+    const RestirGiMaterial material = restirGiMakeMaterial(
+        g_albedo.Load(int3(gpix, 0)).rgb, metalrough.r, metalrough.g);
+    const float3 V = normalize(readSceneEyePos() - P);
+
+    // ── final shading（规格口径：出射 radiance）─────────────────────────────────────────
+    // 🔴 `restirGiFinalReflectedRadiance` = `BRDF · (radiance·weightSum) · visibility`，
+    //   与 target 侧共用同一条 `restirGiBrdfTimesNoL`（两侧分叉 = 方差收益全丢，见那份注释）。
+    //   本函数**没有** p̂：2026-11-11 之前这里是 `restirGiShade(r) * pHat`（p̂ = cos/π），
+    //   乘它是因为旧口径要输出**入射** L 而 target 里含一个 p。现在 target 不含 p、
+    //   输出是**出射** radiance，那一乘整个从链上消失 —— 留着它就是双乘一个 cos/π。
+    //   天空样本的方向逐字还原自存储法向（`sky` 来自元数据 `.z`），不是拿那个 tMax 假点做 normalize。
+    // ⚠ `shade` 现在**不是 const**：final visibility 要把它清 0（A 格那一项是**另加**的，
+    //   见下面那段），而 `g_out2` 的 `O·O` 用的是**最终 O** —— 这是对的，见文件头二阶矩那条。
+    const bool sky = restirGiUnpackSkyFlag(meta);
+    // ── final visibility（规格 §3.4 / §5.2 的 `enableFinalVisibility`）：对**被选中**的那一条追一根 ──
+    // Basic 模式不在 temporal/spatial 里逐样本追（见两份文件头）；这里只追选中样本，避免
+    // 历史/邻居样本在换机位后被当成可见（规格 §8 第 4 行承认的 visibility reuse 偏置的另一半）。
+    // 天空样本走存储方向（`restirGiSampleRay` 内部），不是拿假点位置当终点。
+    // 🔴 visibility 走**参数**进 final（乘在 radiance 上），照规格 §3.4 `radiance *= visibility`
+    //   的位置。BRDF 对 radiance 线性，与"算完再乘"逐式等价，但规格是前者，照它写。
+    float visibility = 1.0;
+    RayDesc visRd;
+    if (restirGiSampleRay(P, reservoir.position, reservoir.normal, sky, kFinalVisTMin, push.tMax,
+            visRd))
+    {
+        RayQuery<RAY_FLAG_NONE> vq;
+        vq.TraceRayInline(g_tlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFFu, visRd);
+        vq.Proceed();
+        if (vq.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            visibility = 0.0;
+    }
+    // ── 规格 final MIS（§3.4）：final reservoir 与 initial sample 按
+    //    `restirGiMisWeight` 的三次方启发式混合。initial 来源 = `restir_init` 本帧的四张。
+    const RestirGiReservoir initial = restirGiUnpack(
+        g_initial0.Load(int3(px, 0)),
+        g_initial1.Load(int3(px, 0)),
+        g_initial2.Load(int3(px, 0)));
+    const bool initialValid = restirGiIsValid(initial);
+    const bool initialSky = restirGiUnpackSkyFlag(g_initialMeta.Load(int3(px, 0)));
+    const float3 diffuseScale = material.albedo * (1.0 - material.metallic);
+    float3 O;
+    float3 diffuseO = float3(0.0, 0.0, 0.0);
+    float3 specularO = float3(0.0, 0.0, 0.0);
+    if (initialValid)
+    {
+        const float3 finalDir = restirGiSampleDir(
+            reservoir.position, reservoir.normal, sky, P);
+        const float3 initialDir = restirGiSampleDir(
+            initial.position, initial.normal, initialSky, P);
+        const RestirGiBrdfSplit finalTrue = restirGiBrdfSplit(N, V, finalDir, material);
+        const RestirGiBrdfSplit initialTrue = restirGiBrdfSplit(N, V, initialDir, material);
+        RestirGiMaterial roughMaterial = material;
+        roughMaterial.roughness = max(material.roughness, 0.3);  // 规格 §5.2 的 kMISRoughness
+        const RestirGiBrdfSplit finalRough = restirGiBrdfSplit(N, V, finalDir, roughMaterial);
+        const RestirGiBrdfSplit initialRough = restirGiBrdfSplit(N, V, initialDir, roughMaterial);
+        const float finalWeight = 1.0 - restirGiMisWeight(
+            finalRough, finalTrue, material.albedo, material.metallic);
+        const float initialWeight = restirGiMisWeight(
+            initialRough, initialTrue, material.albedo, material.metallic);
+        const float3 finalRadiance = restirGiShade(reservoir) * visibility;
+        const float3 initialRadiance = restirGiShade(initial);
+        // 自研尾的 `O` 保持**逐位同**改前算式（它是 `rtgi_fixed` 的唯一写者，背后挂着
+        // 逐位锚与 à-trous 的二阶矩）；拆分量只服务 `g_out2` 的 specular 模式。
+        O = (finalTrue.diffuse * diffuseScale + finalTrue.specular)
+                * finalRadiance * finalWeight
+            + (initialTrue.diffuse * diffuseScale + initialTrue.specular)
+                * initialRadiance * initialWeight;
+        diffuseO = finalTrue.diffuse * finalRadiance * finalWeight
+            + initialTrue.diffuse * initialRadiance * initialWeight;
+        specularO = finalTrue.specular * finalRadiance * finalWeight
+            + initialTrue.specular * initialRadiance * initialWeight;
+    }
+    else
+    {
+        if (push.splitSpecular != 0u)
+        {
+            const RestirGiBrdfSplit split = restirGiFinalReflectedSplit(
+                reservoir, visibility, sky, P, N, V, material);
+            diffuseO = split.diffuse;
+            specularO = split.specular;
+            O = split.diffuse * diffuseScale + specularO;
+        }
+        else
+        {
+            O = restirGiFinalReflectedRadiance(reservoir, visibility, sky, P, N, V, material);
+            specularO = float3(0.0, 0.0, 0.0);
+        }
+    }
+
+    // ── 天空亮格 A 的显式贡献（门 `rtgi.sky_nee`；契约与判据见文件头）─────────────────────
+    // 判据关掉时整段不进 ⟹ 本 pass 的算术与本刀之前**逐位相同**（不是"等价"：加零不改任何
+    // 有限浮点值，而 restirGiShade 的三条分支只写有限值）。
+    if (push.sunEnabled != 0u)
+    {
+        const float3 sunDir = float3(push.sunDirX, push.sunDirY, push.sunDirZ);
+        const float cosTheta = max(0.0, dot(N, sunDir));
+        // 背向 A 格的表面收不到它。🔴 这条判据与 `rtgi_skynee` 同一条：B-only 表那边，余弦
+        // 采样也永远不会朝那个方向打出去（pdf 含 cosθ）⟹ 两侧同判据 = 不漏不重。
+        if (cosTheta > 0.0)
+        {
+            RayDesc rd;
+            rd.Origin = P;            // 不自交地板靠 TMin，不靠沿法向抬原点（逐字同 skynee）
+            rd.Direction = sunDir;    // 逐像素同一个方向 ⟹ 确定性是本项的定义而非要求
+            rd.TMin = kNeeTMin;
+            rd.TMax = push.tMax;
+
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(g_tlas, kNeeRayFlagsNone, 0xFFu, rd);
+            q.Proceed();
+            // 命中 = A 格被挡住，贡献 0（**不是**打折：单格求积没有半影概念）。
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            {
+                // E_A = L_A · cosθ · Ω_A（辐照度）；/π 由 toRadiance 做，这一处是本项**唯一**
+                // 的 π 相关运算，别在外面再乘/除一次。
+                const float3 E = float3(push.sunR, push.sunG, push.sunB)
+                    * (cosTheta * push.sunSolidAngle);
+                // 🔴 2026-11-11 起这一项**也要过 BRDF**：`toRadiance(E)` 给的是 A 格沿 sunDir
+                // 的**入射** radiance，而本 pass 的产物是**出射** radiance。旧版直接 `L +=` 是
+                // 对的（那时 L 就是入射口径，BRDF 由消费者统一乘）；现在消费者不乘了，
+                // 这里不过 BRDF = 那一格**少乘一个 BRDF**（暗一个与材质成比例的量），
+                // 而画面照动、不报错。走 `restirGiBrdfTimesNoL` 本体而不是
+                // `restirGiBrdfReflectedRadiance`：A 格的方向是 push 给的 sunDir，
+                // 不是从样本位置反推的（拿假点做 normalize 会偏，见 `restirGiSkyDir`）。
+                const float3 sunL = toRadiance(E);
+                const RestirGiBrdfSplit sunBrdf = restirGiBrdfSplit(N, V, sunDir, material);
+                O += sunL * (sunBrdf.diffuse * diffuseScale + sunBrdf.specular);
+                diffuseO += sunL * sunBrdf.diffuse;
+                specularO += sunL * sunBrdf.specular;
+            }
+        }
+    }
+
+    // a 通道：对照臂在这里存**历史长度**（`rtgi_history_fix` 拿它算置信度），而本臂没有历史
+    // ⟹ 写 0 明确"这里没有第二个真相"。唯一读者 `rtgi_history_fix` 在本臂**不在图里**，
+    // 所以这个 0 今天无人读；写 0 而不是写 M 是为了不让它被误读成"历史长度 = 4"。
+    // ── 自研尾 vs 真 NRD 尾的通道语义（`push.splitSpecular` 单点选择）──
+    //   自研：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`（à-trous 的一阶/二阶矩）。
+    //   真 NRD：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, normHitDist)`。
+    //   `diffuseDemod` 是**不含 albedo** 的 `Λ·L`，`specularDemod` 已除 `F0`；adapter 直接
+    //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
+    const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
+    const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
+    g_out[px] = push.splitSpecular != 0u ? float4(diffuseO, 0.0) : float4(O, 0.0);
+    // ── 二阶矩 = O² + var·weightSum² ──
+    // à-trous 那侧算的是 `var = max(0, m2 − m1²)`（逐通道），所以这里**必须**把方差加进 m2
+    // 而不是只写 `O·O`：只写 `O·O` 会让它解出 0（第一版那个病），只写 var 会让它解出负数
+    // （clamp 到 0，同一个病）。
+    // 加完之后逐通道都拿到同一个标量方差（init 存的是方差的**亮度**，因为 à-trous 的 σ_l
+    // 吃的正是 `dot(var, lumaCoef)`，逐通道存储没有额外信息量），`dot(·, lumaCoef)` 权值和为 1
+    // ⟹ 恢复出的 σ_l² 恰等于那个标量。
+    // 域与刻度：`var` 是 init 在**出射域**（`BRDF·L`）算出的逐通道样本方差；本 pass 乘
+    // `weightSum²` 搬到 `O` 的刻度（方差是二次量）。隔离读数与代价 → 文件头「二阶矩」那条。
+    // `visibility` 刻意不进这个乘子：不可见像素 `O = 0` 但 `var > 0` 要保留"这里不确定"。
+    // ⚠ 精度口径：`rtgi_fixed` 是 rgba16_sfloat 而 `rtgi_fixed2` 是 rgba32_sfloat，于是
+    //   `m1·m1` 与这里的 `O·O` 差一个 fp16 舍入（O≈1 时约 1e-3，与 à-trous 的 eps 同量级）。
+    //   **对照臂同样吃这个差**（它的 fixed 也是 fp16），所以两臂可比、本刀不引入新误差源；
+    //   真要收它，改的是 fixed 的格式而不是这里。
+    const float var = restirGiUnpackVariance(meta);
+    const float varScale = reservoir.weightSum * reservoir.weightSum;
+    // 真 NRD 的 hitDist：用被选中样本（final reservoir）到接收面的世界距离，按 NRD 的
+    // `REBLUR_FrontEnd_GetNormHitDist` 归一化。自研尾不读 `.a`，仍写 0（保持 `.a` 语义不变）。
+    float normHitDist = 0.0;
+    if (push.splitSpecular != 0u)
+    {
+        const float hitDist = sky ? push.tMax : length(reservoir.position - P);
+        normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness);
+        g_out2[px] = float4(specularDemod, normHitDist);
+    }
+    else
+    {
+        g_out2[px] = float4(O * O + var * varScale, 0.0);
+    }
+}

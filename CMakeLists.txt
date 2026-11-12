@@ -1,5 +1,11 @@
 cmake_minimum_required (VERSION 3.29)
 project("RGL" LANGUAGES CXX)
+# 严格 C++23（-std=c++23，而非 CMake 默认的 gnu++23）。
+# 理由不只是洁癖：luacpp（third_party/lua_cpp）显式用 CXX_EXTENSIONS OFF，而 C++20
+# modules 的 PCM 会记录方言配置；两侧一个 gnu++23、一个 c++23 时 clang 直接拒绝加载
+# （module-file-config-mismatch）。对齐到更严格的一侧，比反过来把 luacpp 拉进 GNU
+# 方言正确——本项目没有需要 GNU 扩展的代码。
+set(CMAKE_CXX_EXTENSIONS OFF)
 option(FMT_UNICODE "Enable Unicode support." ON)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 add_compile_options("$<$<C_COMPILER_ID:MSVC>:/utf-8>")
@@ -73,6 +79,41 @@ set(RGL_GLM_DEFINES
 
 add_subdirectory(rlstd)
 add_subdirectory("./logger")
+# 姊妹项目 lua_cpp（git submodule）——配置层 Lua 的唯一 VM。
+# EXCLUDE_FROM_ALL = 只构建被 rlbase 依赖的 lua_core，不构建它的 CLI / spike / 测试。
+# -w：第三方实验项目的警告面不进本项目 -Werror（同 basisu 桥的处理惯例）。
+# luacpp 默认开 ThinLTO（它自己的构建假设）。本仓 Release 不做 LTO，静态库里留 LLVM
+# bitcode 会让链接器报 "file format not recognized" ⟹ 在它配置前把开关关掉。
+set(LUACPP_LTO OFF CACHE BOOL "luacpp ThinLTO（RGL 侧关闭：避免 bitcode 与宿主链接面混用）" FORCE)
+add_subdirectory(third_party/lua_cpp EXCLUDE_FROM_ALL)
+
+# ── NVIDIA NRD（临时 vendor；后续按用户拍板“重写去 license”替换）──────────────
+# 先以**descriptor set 模式**接入：NRD 的 shader 使用 set=0（资源）/ set=1（CB+samplers），
+# 与 RGL 的 descriptor heap 是两套绑定模型；本选项只负责把库和 SPIR-V 编出来，接线在
+# `nrd_backend` / `rtgi_nrd`。默认 OFF：出厂构建不拉 NRD 的网络依赖（ShaderMake/MathLib/DXC）。
+# 开启：`cmake -B build-nrd -DRGL_NRD=ON ...`（或 `just config` 传 `-DRGL_NRD=ON`）。
+option(RGL_NRD "Vendor NVIDIA NRD (descriptor-set backend spike; proprietary license)" OFF)
+if(RGL_NRD)
+    message(STATUS "RGL_NRD=ON: vendoring NRD @ third_party/nrd（proprietary; 后续重写去 license）")
+    set(NRD_STATIC_LIBRARY ON CACHE BOOL "" FORCE)
+    set(NRD_EMBEDS_SPIRV_SHADERS ON CACHE BOOL "" FORCE)
+    set(NRD_EMBEDS_DXIL_SHADERS OFF CACHE BOOL "" FORCE)
+    set(NRD_EMBEDS_DXBC_SHADERS OFF CACHE BOOL "" FORCE)
+    set(NRD_NRI OFF CACHE BOOL "" FORCE)
+    # 第一版不吃 VK_KHR_compute_shader_derivatives；RADV 的 quad 支持后续单独验。
+    set(NRD_SUPPORTS_QUAD_INTRINSICS OFF CACHE BOOL "" FORCE)
+    set(NRD_SHADERS_PATH "${CMAKE_BINARY_DIR}/nrd_shaders" CACHE STRING "" FORCE)
+    add_subdirectory(third_party/nrd "${CMAKE_BINARY_DIR}/nrd" EXCLUDE_FROM_ALL)
+    # 第三方源码不参与本仓 -Werror 面（同 lua_core / basisu 桥）。
+    target_compile_options(NRD PRIVATE -w)
+endif()
+target_compile_options(lua_core PRIVATE -w)
+# 关掉 luacpp 的 glibc fortify：发行版 clang 在 -O2 默认 `_FORTIFY_SOURCE=2`，
+# `<bits/stdio2.h>` 的 fread 是带 pass_object_size 的 inline 包装。它的调用点被
+# 序列化进 `lua.load` 的 BMI 后，在**另一个**（开启 fortify 的）TU 里实例化时
+# 会留下 `_Z5freadPvU17pass_object_size1mmP8_IO_FILE` 这种无定义符号 ⟹ 链接失败。
+# 让 BMI 里出现的是 libc 的普通 C 符号，跨模块内联就不再依赖 fortify 包装的定义。
+target_compile_options(lua_core PRIVATE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0)
 # EXCLUDE_FROM_ALL（2026-09-02 编译提速）：反射产物（*_reflection.json +
 # generated/*.cppm）已纳入版本控制，日常/全新构建无需重跑反射管线；只有
 # slang/schema/模板真变更时，ninja 才按需构建 reflection_tool。默认 ALL
@@ -85,3 +126,6 @@ add_subdirectory(rgl)
 # 单元测试层（Phase 12 批 12.1）：纯函数/契约测试，无 GPU 无窗口。EXCLUDE_FROM_ALL
 # ——不进默认构建序列（测试不是引擎产物，AGENTS.md「rgl 不认识测试」），`just test` 显式构建。
 add_subdirectory(tests EXCLUDE_FROM_ALL)
+
+
+

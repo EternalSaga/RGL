@@ -555,7 +555,7 @@ void testRtgiGridWeak(Checker& c)
     }
 
     // 原判据 5「通道区分度」的锚点已随判据一起撤下（glb 场景结构性无 factor 色 ⟹ 永不为真）；
-    // 撤下的理由与"撤后无人覆盖颜色失效形态"的账 → judgments_table_rtgi_grid.cpp + 债-169。
+    // 撤下的理由与"撤后无人覆盖颜色失效形态"的账 → tools/imgqa/data/judgments.lua + 债-169。
 
     // 读盘安全谓词 + 两条判决包装（红绿界本身承重：包装层是 stdout 上真正被读的那条判据）。
     {

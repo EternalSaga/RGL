@@ -102,7 +102,7 @@
 //   红**（翻转率 ≤ 0.5 % 而 mean 与 p99 都越界）。它红 = 连续量判据自己失去区分力。
 //
 // 界的推导全部挂在实测数据上（门关地板 mean **0.272 ‰**、p99 **恰 1 LSB**；注入 mean
-// **9.366 ‰**、p99 **11.765 ‰**），逐条理由 → `judgments_table_material_cont.cpp`。
+// **9.366 ‰**、p99 **11.765 ‰**），逐条理由 → `tools/imgqa/data/judgments.lua`。
 //
 // ## 六道闸门（全部抛 rc=3、一条 Verdict 都不产；表先出、闸门后抛）
 //
@@ -247,11 +247,11 @@ constexpr int kMinCells = 2000;
 /// 湿面对比度偏置 δ（粗糙度线性域）。🔴 这个数的选取**不是**调参，是被两条实测夹出来的：
 /// 上界 = 单端挪到多少会**开始翻标签**（翻了就说明阈值被一起挪走，注入不再是「亚阈值」形态）；
 /// 下界 = 对称展开到多少，连续量 mean(Δ) 才**明显高出门关地板**（太小就是量具精度）。
-/// 实测读数与推导 → 文件头「亚阈值注入臂 offT」一节 + `judgments_table_material.cpp` 的 J8 容差理由。
+/// 实测读数与推导 → 文件头「亚阈值注入臂 offT」一节 + `tools/imgqa/data/judgments.lua` 的 J8 容差理由。
 constexpr double kContrastBias = 0.01;
 
 /// 连续量 mean(|Δroughness|) 的上界（满量程千分点 = 0.001 粗糙度满量程）。
-/// 🔴 界的推导挂在实测数据上（本机 2026-10-26，完整理由 → `judgments_table_material.cpp`）：
+/// 🔴 界的推导挂在实测数据上（本机 2026-10-26，完整理由 → `tools/imgqa/data/judgments.lua`）：
 ///   门关地板（offA vs offB，按构造世界不变）实测 **0.272 ‰** ⟹ 取 **1.0 ‰** ≈ 地板的 3.7 倍
 ///   ≈ **0.255 LSB**（粗糙度字节域）；而亚阈值注入臂实测 9.366 ‰ ⟹ 界两侧各留 3.7× / 9.4× 余量。
 constexpr double kMeanTolPermilleValue = 1.0;
@@ -585,7 +585,7 @@ void requireCoverage(const char* what, const PairReadout& r, const GroundField& 
             + "）⟹ 两个几乎不相交的场对拍，分母是彩票");
 }
 
-/// 八条判决线（阈值理由的完整推导 → judgments_table_material.cpp，这里只写判据形状）。
+/// 八条判决线（阈值理由的完整推导 → tools/imgqa/data/judgments.lua，这里只写判据形状）。
 /// J1–J4 = 二值翻转率（债-152 立的原有四条，**一条都不动**）；
 /// J5–J8 = 连续量 mean(Δ)/p99(Δ)（债-154 补的四条，🔴 主判据）。
 void pushVerdicts(std::vector<Verdict>& vs, const PairReadout& det, const PairReadout& floor_,

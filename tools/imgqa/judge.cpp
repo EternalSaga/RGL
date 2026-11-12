@@ -21,8 +21,8 @@ std::string Verdict::line() const
     return (ok ? "PASS [" : "FAIL [") + name + "] " + observed;
 }
 
-// registeredJudgments()（43 条判据的容差理由 + guard 出处）已按族拆到 judgments_table.cpp
-// 与 judgments_table_motion.cpp；族 = 成立条件分组（声明与理由 → judgments_table.h）。
+// registeredJudgments()（判据的容差理由 + guard 出处）现在由 `judgments_table.cpp` 从
+// `tools/imgqa/data/judgments.lua` 装载；族 = 成立条件分组（声明与理由 → 同一份数据档）。
 
 namespace {
 const JudgmentInfo& info(const char* name)

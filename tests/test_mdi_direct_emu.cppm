@@ -186,7 +186,7 @@ TEST_CASE("runtime_config：mdi_shadow_direct 默认 auto、三值命中、未�
 		CHECK(r.error().message.find("mdi_shadow_direct") != std::string::npos);
 	}
 	{  // 非字符串（布尔/数字）= 缺键保默认（applyMeshletShadowLodFallbackKey 同族边界：
-	   // sol::optional<string> 读成 nullopt，⚠ 已写进键函数注释的覆盖面，不谎称 fail-fast）
+	   // LuaValue::asString() 读成 nullopt，⚠ 已写进键函数注释的覆盖面，不谎称 fail-fast）
 		TempLua f("rt_emu_bool", R"lua(return { meshlet = { mdi_shadow_direct = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());

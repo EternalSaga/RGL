@@ -27,7 +27,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；每条阈值的出处 = judgments_table_swim_flat.cpp 的容差理由）──
+// ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）──
 /// 远工作点靶（与 shadow-edge-rebase **同一枚**靶，manifest 自带自证 assert ⑪ + ⑫）。
 /// 复用而不是另造：两枚靶的 GLB **顶点缓冲**逐字节相同，差别只在 node 的 translation 与
 /// manifest。🔴 平移量（`measure.worldOffset`）与 node 平移（`measure.nodeTranslation`）都从
@@ -75,7 +75,7 @@ inline constexpr double kFlatSearchFineRadiusM = 0.10;
 /// 角落平移当最优解 = 分母是彩票。
 inline constexpr double kFlatCoverageFloor = 0.8;
 
-// ── 判据阈值（先测后定，2026-10-26 本机；逐条推导住 judgments_table_swim_flat.cpp）────────
+// ── 判据阈值（先测后定，2026-10-26 本机；逐条推导住 tools/imgqa/data/judgments.lua）────────
 /// 无地板翻转率上界（%）。实测 ①②④ 全为 **恰 0.0000 %**，③（预期最差）0.0009 %。
 inline constexpr double kFlatFlipLimitPct = 0.01;
 /// 无地板 mean |Δcov| 上界（千分点）。

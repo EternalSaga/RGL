@@ -232,7 +232,7 @@ computeIndirect, maxIndirectShaderObjectCount}`（graphicsIndirect = `shaderStag
 
 **BIT-IDENTICAL 设计约束**（forward diff0 硬约束推导）：mvp 必须 **CPU 算进序列**（GPU 的
 float4x4 乘法 FMA 收缩序与 glm 无位级契约）——GPU 只覆盖可见性（meshCmd.x）+ count；
-DGC 路与重放路消费同一序列。详见 `phase7_devlog.md` 2026-09-09 条目"设计修正"。
+DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09 条目"设计修正"。
 
 ---
 

@@ -25,8 +25,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOC_POINTER_REF_ROOTS, DOC_POINTER_UPDATE_CMD,
                     DOCS_STATUS_MAX_LINES, EXCLUDE_FILES,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
-                    FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOB,
-                    RT_BOUND_TOKENS, RT_PIPELINE_MARKER,
+                    FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOBS,
+                    RT_BOUND_TOKENS, RT_PIPELINE_MARKER, NRD_BOUND_TOKENS, NRD_MARKER,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
                     HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
                     HOT_RELOAD_CTX_FILE, HOT_RELOAD_CTX_STRUCT,
@@ -390,7 +390,7 @@ def doc_pointer_checks() -> list[Warning]:
             path = m.group(1)
             if "*" in path or "~" in path:
                 continue
-            if not (Path(ROOT) / path).exists():
+            if not _rel_path_exists(path):
                 warnings.append(Warning(rel, src[:m.start()].count("\n") + 1,
                     f"悬空文档指针 {path} 磁盘上不存在——先补目的地再修指针"
                     "（见 skill rgl-doc-placement）", "error"))
@@ -437,6 +437,52 @@ def doc_pointer_counts() -> dict[str, int]:
     return dict(LAST_BACKTICK_COUNTS)
 
 
+# 「基名 → 仓库内全部相对路径」索引，一次扫描多处共用（裸名判据 + 斜杠路径的搬迁容忍）。
+_PATH_INDEX: dict[str, set[str]] | None = None
+
+
+def _repo_path_index() -> dict[str, set[str]]:
+    """基名 → 它在项目根目录下的全部相对路径（POSIX、仓库根起）。扫描面同 `_basename_index`。"""
+    global _PATH_INDEX
+    if _PATH_INDEX is None:
+        idx: dict[str, set[str]] = {}
+        for d in DOC_POINTER_PATH_ROOTS:
+            base = Path(ROOT) / d
+            if not base.is_dir():
+                continue
+            for p in base.rglob("*"):
+                if p.is_file():
+                    idx.setdefault(p.name, set()).add(p.relative_to(Path(ROOT)).as_posix())
+        _PATH_INDEX = idx
+    return _PATH_INDEX
+
+
+def _rel_path_exists(s: str) -> bool:
+    """项目路径指针是否**可导航**——容忍目录搬迁，不容忍查无此名与歧义。
+
+    三层判定：① 字面路径在；② 补上已知扩展名后在（`tests/test_scene_config` 就是
+    `test_scene_config.cppm`）；③ 都不在，但**末段基名在同一个根目录下唯一命中**。
+
+    ③ 是为 2026-11-12 那笔分层目录搬迁开的（`rgl/` 根下 281 个 `.cppm` 按四库搬进
+    `rgl/{base,gfx,scene,frame,app}/`）：指针写的是「模块名 + 落笔当时的目录」，目录那一层
+    是装饰，而搬一次目录要跟着改的指针实测 351 处——用户拍板不改文档，故让判据吃基名。
+    🔴 只放**唯一命中**：零命中仍悬空；多命中（同名两份）也算悬空——指针的价值是可导航，
+    两条落点让人自己挑 = 把护栏哑掉。
+    """
+    if (Path(ROOT) / s).exists():
+        return True
+    if any((Path(ROOT) / (s + e)).exists() for e in DOC_POINTER_PATH_EXTS):
+        return True
+    segs = s.split("/")
+    if len(segs) < 2 or segs[0] not in DOC_POINTER_PATH_ROOTS:
+        return False
+    tail = segs[-1]
+    names = {tail} | {tail + e for e in DOC_POINTER_PATH_EXTS if "." not in tail}
+    hits = {h for n in names for h in _repo_path_index().get(n, ())
+            if h.split("/")[0] == segs[0]}
+    return len(hits) == 1
+
+
 def _basename_index() -> set[str]:
     """裸名判据的存在性索引 = 各仓库根目录下所有文件的基名（不含 build/ 与 .git/）。
 
@@ -445,13 +491,7 @@ def _basename_index() -> set[str]:
     把真存在的 `rllogger.cppm` 判成悬空、漏了仓库根把 `AGENTS.md` 判成悬空 ×27）。
     """
     out: set[str] = {p.name for p in Path(ROOT).iterdir() if p.is_file()}
-    for d in DOC_POINTER_PATH_ROOTS:
-        base = Path(ROOT) / d
-        if not base.is_dir():
-            continue
-        for p in base.rglob("*"):
-            if p.is_file():
-                out.add(p.name)
+    out |= set(_repo_path_index())
     return out
 
 
@@ -489,11 +529,9 @@ def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None]:
             return False, None
         if segs[0] not in DOC_POINTER_PATH_ROOTS:
             return False, None
-        if (Path(ROOT) / s).exists():
-            return True, None
-        # 无扩展名的文件指针：`tests/test_scene_config` 指的就是 test_scene_config.cppm
-        return (True, None) if any(Path(ROOT, s + e).exists()
-                                   for e in DOC_POINTER_PATH_EXTS) else (True, s)
+        # 存在性 + 搬迁容忍 + 无扩展名补全（`tests/test_scene_config` 指的就是
+        # test_scene_config.cppm）全部走 _rel_path_exists，别在这里各抄一遍口径
+        return (True, None) if _rel_path_exists(s) else (True, s)
     if s.startswith(("_", ".")) or Path(s).suffix.lower() not in DOC_POINTER_BARE_EXTS:
         return False, None
     return (True, None) if s in names else (True, s)
@@ -719,7 +757,8 @@ def judgments_pointer_checks() -> list[Warning]:
     imgqa = root / "tools/imgqa"
     corpus = {p.name: (read_text(p) or "")
               for p in sorted(imgqa.glob("*.cpp")) + sorted(imgqa.glob("*.h"))}
-    for tbl in sorted(imgqa.glob(JUDGMENTS_TABLE_GLOB)):
+    tables = [p for pattern in JUDGMENTS_TABLE_GLOBS for p in sorted(imgqa.glob(pattern))]
+    for tbl in tables:
         src = read_text(tbl) or ""
         rel = rel_posix(tbl)
         for m in _JUDGMENTS_POINTER_RX.finditer(src):
@@ -892,13 +931,17 @@ def _scan_forbidden(files: dict[str, str]) -> list[Warning]:
         codes[rel] = code
         bases[rel] = _module_base(code)
     rt_modules = {b for rel, b in bases.items() if b and RT_PIPELINE_MARKER in codes[rel]}
+    nrd_modules = {b for rel, b in bases.items() if b and NRD_MARKER in codes[rel]}
     # 第二遍：按行匹配。
     warnings: list[Warning] = []
     for rel, code in codes.items():
         exempt = bases[rel] in rt_modules
+        nrd_exempt = bases[rel] in nrd_modules
         for lineno, line in enumerate(code.splitlines(), 1):
             for tok, rx in FORBIDDEN_REGEXES:
                 if exempt and tok in RT_BOUND_TOKENS:
+                    continue
+                if nrd_exempt and tok in NRD_BOUND_TOKENS:
                     continue
                 if rx.search(line):
                     warnings.append(Warning(rel, lineno, f"{tok}——{FORBIDDEN_VULKAN_MSG}"))
@@ -938,6 +981,14 @@ _RT_EXEMPTION_CASES: tuple[tuple[str, dict[str, str], str | None, str | None], .
      {"rgl/probe_f1.cppm": "module;\nexport module probe_f:pipeline;\nvoid f() { " + _RT_MARKER_LINE + " }\n",
       "rgl/probe_f2.cppm": "module;\nmodule probe_f:impl;\nvoid g() { cmd.bindDescriptorSets(a); }\n"},
      None, "bindDescriptorSets"),
+    ("NRD 模块用 DescriptorSetLayout 必须放行（descriptor-set vendor 的窄豁免）",
+     {"rgl/probe_nrd.cppm": "module;\nexport module probe_nrd;\nvoid f() { nrd::CreateInstance(); "
+                            "vk::DescriptorSetLayout l; }\n"},
+     None, "vk::DescriptorSetLayout"),
+    ("非 NRD 模块用 DescriptorSetLayout 必须报（阳性对照）",
+     {"rgl/probe_plain.cppm": "module;\nexport module probe_plain;\nvoid f() { "
+                               "vk::DescriptorSetLayout l; }\n"},
+     "vk::DescriptorSetLayout", None),
 )
 
 

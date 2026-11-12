@@ -5,7 +5,7 @@
 // 与主表一致：默认值只准写在这里（本条**无 flag 是设计**）；拼接顺序只在 `cli_table.cpp`
 // 的 allSpecs()（本段在 shadow-caster-survival 之后，理由写在那里的注释）。
 // help 只从既有权威散文（`shadow_edge_ruler.cpp` / `shadow_edge_metric.h` 头注释、
-// `judgments_table_edge.cpp`、qa_scenes.py 靶注）里摘，**不许新写事实**。
+// `tools/imgqa/data/judgments.lua`、qa_scenes.py 靶注）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>
@@ -152,7 +152,7 @@ std::vector<SubcommandSpec> shadowEdgeRebaseSpecs()
                 "vs 门关不得逐位相同（接了但没接上 = 四格只剩两格）；G5 每块板必须真的量到"
                 "过，除非闭式预判量不到或该格阴影整块缺席；G6 阴影在场性出声（恰 0 才叫没有，"
                 "🔴 绝不允许把「没有阴影」静默读成「误差为 0」）。",
-                "判决线三条（挂号 → judgments_table_edge.cpp）：J-R1 "
+                "判决线三条（挂号 → tools/imgqa/data/judgments.lua）：J-R1 "
                 "`shadow-edge-rebase-no-harm`（出厂点 门开 vs 门关 逐板 |Δ误差| ≤ 界）· J-R2 "
                 "`shadow-edge-rebase-benefit`（🔴 远点门开可量板数 ≥ 门关 且逐板 |误差| ≤ 界 "
                 "= rebase 的存在理由）· J-R3 `shadow-edge-rebase-shadow-present`（四格 "

@@ -47,12 +47,16 @@ const std::vector<SubcommandSpec>& subcommands();
 const SubcommandSpec* findSubcommand(const std::string& name);
 
 /// `diffstruct` 段的正文在 `cli_table_diffstruct.cpp`（主表撞「单文件 < 500 代码行」护栏，
-/// 缝按**仪器**切，同 `judgments_table_shadow.cpp`）。**拼接顺序只在** `cli_table.cpp` 的
+/// 缝按**仪器**切，同 `tools/imgqa/data/judgments.lua`）。**拼接顺序只在** `cli_table.cpp` 的
 /// `allSpecs()`，本头不抄条数。
 [[nodiscard]] std::vector<SubcommandSpec> diffStructSpecs();
 
 /// `diffblock` 段的正文在 `cli_table_diffblock.cpp`（同上一条的拆法：主表撞护栏，缝按仪器切）。
 [[nodiscard]] std::vector<SubcommandSpec> diffBlockSpecs();
+
+/// `temporal-tail` / `temporal-motion` 段的正文在 `cli_table_tail.cpp`（加 `--nrd` 后主表
+/// 501 代码行撞护栏；缝按仪器族切）。-h 位置 = 原 `allSpecs()` 里那两条 append 之间。
+[[nodiscard]] std::vector<SubcommandSpec> tailAndMotionSpecs();
 
 /// `blend-sort` 段的正文在 `cli_table_blend.cpp`（同上一条的拆法：主表撞「单文件 < 500 代码行」
 /// 而 `specsSwimAndProbe()` 装下本条后撞「单函数 < 120 代码行」，缝按仪器切）。它在 -h 里的
@@ -141,6 +145,14 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// 无画质阈值；与 rtgi-hits 同 TU = 同族「吃交付配置副本的 RTGI 仪器」，该文件很小直接加）。
 /// -h 位置 = rtgi-grid 之后（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> rtgiMotionSpecs();
+
+/// `rtgi-dolly` 段的正文在 `cli_table_rtgi.cpp`（RPC 推拉机位的运动态 RTGI 量具：只出数 + 七道
+/// 仪器守卫，无画质阈值）。同 rtgi-motion 段的拆法（缝按仪器切，同族 TU）。它**刻意不并进**
+/// rtgi-motion 的 flag 面（不加 `--motion dolly`）：那台的 G1/G3 建立在「yaw 是绝对帧号的纯函数
+/// + 零 RPC 写相机」上，而 dolly 的前提正好相反（每行一次 RPC 写入，落帧带 ±1 帧不确定）——
+/// 共用一条命令只会让守卫退化成按 flag 分支的 if。理由全文 → `rtgi_dolly.cpp` 头注。
+/// -h 位置 = rtgi-motion 之后（理由见 `cli_table.cpp` 的 allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> rtgiDollySpecs();
 
 /// 绑定到某个 spec 的解析结果。**默认值只能来自 spec**——旧的三参数
 /// `get(args, key, def)` 已删除：留着它，字面量默认值就还有地方活。

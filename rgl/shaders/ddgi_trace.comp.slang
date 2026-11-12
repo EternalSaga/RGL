@@ -131,6 +131,7 @@
 // 实测读数、区域口径、以及"对照臂为什么要带 `--set realtime=false`" → docs/ddgi_plan.md §8/§9。
 
 import rtgi_probe_grid;      // RtgiProbeGridColor / RtgiProbeGridInstance / 两张天空表 / skyCellOf
+import rtgi_hit;             // rtgiHitNormal（命中几何法向，2026-11-08 自本文件抽出的共享叶子模块）
 import scene;                // RtgiParamsBlock（binding 35）+ readRtgiParams + readSceneLight
 import lights;               // GpuLight / readLightCount / readGpuLight（binding 24）
 import ddgi_volume;          // ddgiProbeWorldPos（网格坐标 → RT 原点空间的世界位置）
@@ -234,47 +235,14 @@ struct DdgiHistoryAtlas : IDdgiAtlasFetch
     }
 }
 
-/// 命中点的**几何法向**（RT 原点空间，已翻向射线来向）。取法与理由 → 文件头那条。
-///
-/// @param o2w 命中实例的 object→world，由调用点从 `CommittedObjectToWorld3x4()` 取好传进来——
-///        RayQuery 是句柄型局部量，传不进函数，而**矩阵**传得进，所以这里不需要全局变量。
-/// @return 退化三角形（叉积 = 0）时返回 (0,0,0)：`normalize` 出 NaN 会顺着
-///         `N·L` 把整条射线的辐亮度变成 NaN，而 NaN 不进 VVL、也不进切比雪夫的分母护栏
-///         ——它会把一枚探针的图集格子污染掉。返回 0 让这一条射线的直接光整项为 0，
-///         递归项因 `octEncode(0)` 退化到 tile 中心，都是「这一条不贡献」而不是「整枚坏掉」。
-float3 ddgiHitNormal(uint instanceIndex, uint primitiveIndex, float3 rayDir, float3x4 o2w)
-{
-    if (instanceIndex >= push.instanceCount)
-        return float3(0.0, 0.0, 0.0);  // 实例表长度 = 颜色表长度（装配期对账），越界 = 排布坏了
-    const RtgiProbeGridInstance gi = g_instances[instanceIndex];
-    const uint64_t vaddr
-        = (uint64_t(gi.vertexAddressHi) << 32) | uint64_t(gi.vertexAddressLo);
-    const uint stride = gi.vertexStride;
-    // 顶点基址 = 池 BDA + primitiveIndex·3·stride（去索引展开，triangleCount·3 顶点，
-    // 与 rtgi_probe_grid.comp.slang M1a / rtgi_surface_probe 同一条寻址；顶点是**局部空间**）。
-    const uint64_t vb = vaddr + uint64_t(primitiveIndex * 3u) * uint64_t(stride);
-    const float3 p0 = *(float3*)(uint64_t(vb));
-    const float3 p1 = *(float3*)(uint64_t(vb + uint64_t(stride)));
-    const float3 p2 = *(float3*)(uint64_t(vb + 2u * uint64_t(stride)));
-    const float3 e1 = p1 - p0;
-    const float3 e2 = p2 - p0;
-    const float3 nl = cross(e1, e2);
-    const float len2 = dot(nl, nl);
-    if (len2 <= 0.0)
-        return float3(0.0, 0.0, 0.0);  // 退化三角形（先判再除：不赌"资产里没有退化三角形"）
-    const float3 inv = rsqrt(len2);
-    const float3 nlUnit = nl * inv;
-    // 局部 → 世界（RT 原点空间）：只吃实例矩阵的线性部分（行收缩，平移列不参与）。
-    float3 nw = o2w[0].xyz * nlUnit.x + o2w[1].xyz * nlUnit.y + o2w[2].xyz * nlUnit.z;
-    const float wlen2 = dot(nw, nw);
-    if (wlen2 <= 0.0)
-        return float3(0.0, 0.0, 0.0);  // 实例矩阵奇异（缩放为 0 的实例）
-    nw *= rsqrt(wlen2);
-    // 🔴 翻向射线来向：dot > 0 = 法向背对射线来向 ⟹ 取反（与 G-buffer 的 frontFace 翻向同义）。
-    if (dot(nw, rayDir) > 0.0)
-        nw = -nw;
-    return nw;
-}
+// ── 命中几何法向不在这里（2026-11-08 抽给 `rtgi_hit.slang`）───────────────────────────────
+// `ddgiHitNormal` 是那份取法在本仓的**第三处**（前两处 = `rtgi_surface_probe.comp.slang:85-103`
+// 与 `rtgi_probe_grid.comp.slang` M1a 读 UV，见上面文件头那条），本刀因 ReSTIR 第 1 段要存
+// 次级表面法向（第四处）而把它抽成共享叶子模块，逐字搬移、一个算术 bit 未动。
+// 无损性 = DDGI 臂逐位锚搬移前后同值（证据记在 `rtgi_hit.slang` 文件头）。
+// 前两处**没**一起改：它们各自带落盘锚（`rtgi_surface_probe` 的记录、`rtgi_grid_hits.bin`），
+// 与本次的判据不同轴，一起动会让"DDGI 锚红"与"探针记录红"混在一次改动里分不清是谁。
+// 那两处的账仍挂在 docs/ddgi_plan.md §9。
 
 /// 一条从命中点朝光源去的可见性：命中 = 0（被遮），未命中 = 1（可见）。
 ///
@@ -400,8 +368,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 要连那边一起补上界。
         const float3 albedo = float3(g_colors[idx].r, g_colors[idx].g, g_colors[idx].b);
         const float3 P = rd.Origin + rd.Direction * hitT;
-        const float3 N = ddgiHitNormal(idx, q.CommittedPrimitiveIndex(), rd.Direction,
-            q.CommittedObjectToWorld3x4());
+        const float3 N = rtgiHitNormal(g_instances, push.instanceCount, idx,
+            q.CommittedPrimitiveIndex(), rd.Direction, q.CommittedObjectToWorld3x4());
         // 灯位是**渲染相对**空间（与 light.frag 同一个来源），命中点是 RT 原点空间 ⟹ 换空间。
         const float3 PForLights = P - g.ddgiShift.xyz;
         // 递归项：命中点自己**上一帧**的辐照度（沿法向抬采样用的 normalBias，与消费者同值同病）。

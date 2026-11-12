@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1173
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1234
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -353,5 +353,12 @@ void testRtgiGridWeak(Checker& c);
 // 帧序列统计 / 边缘带 / A-B 对比 / 第 11/12 枚配置门 / 挂号），全部闭式不启引擎，
 // 逐条说明见 `selftest_rtgi_motion.cpp` 头注。
 void checkRtgiMotionAll(Checker& c);
+
+// —— `rtgi_dolly_metric.*`（`rtgi-dolly` RPC 推拉机位的运动态 RTGI 量具的纯度量层）——
+// 名字同样是 `check...` 不是 `test...`：由 `checkRtgiMotionAll` 调用（同族仪器的断言相邻排着，
+// 而两台的度量层共用 `rtgi_motion_metric` 那几个算子）。缝 = 被测层（常数图与空集纪律 / 单帧跳变与
+// 描述统计口径 / 线性趋势与滞后比 / 位姿阶梯「只平移」与往返逐位相同 / 锚点时序表 / 像移换算 /
+// 历史在场性三态 / 第 15 枚配置门 / 挂号），全部闭式不启引擎，逐条说明见其 TU 头注。
+void checkRtgiDollyAll(Checker& c);
 
 }  // namespace RGL::imgqa

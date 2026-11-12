@@ -32,12 +32,17 @@ Mesh shader 渲染管线，使用 ShaderObject + DescriptorHeap + DynamicState�
 - 随时思考是否可以拆分子任务给子 agent 执行。**主 agent 必须校验子 agent 结果**。
 - 只读调研（代码/文档定位）可委派`researcher` 子 agent，主agent简要查验结果。
 - 优先分解执行任务给`worker`子agent执行。
+- **"按下葫芦浮起瓢"是换路径的信号，不是继续扫参数的信号。** 一个修复让另一个症状冒出来
+  （尤其同一类症状在不同位置反复）时，先停：回到标准答案/根因测量，判断是不是路径选错或
+  撞到帕累托边界；不要用更多局部旋钮把错路走完。案例与读数 → `docs/rtgi_realtime_plan.md` §7.1–§7.2。
 
 ## 项目 Skills（按需加载，命中触发词先 skill 工具读取）
 
 - **`rgl-verify`** — 运行环境、headless 冒烟、RPC 截图（`/shot`）、BIT-IDENTICAL 回归、**什么能并行**、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
 - **`rgl-shader-contract`** — 反射管线 / `just reflect` / scalar layout / bindless / 关键契约文件位置表（改 `rgl/shaders/`、`*_schema.lua`、`generated/` 前必读）
 - **`rgl-new-module`** — 新建/拆分 `.cppm`、rlstd/GMF 细则、impl partition 分层原则
+- **`rgl-lua-pilot`** — lua_cpp 逐步引入的裁决与试点流程（数据表外置 / 替换手写 Lua 子集 /
+  测试数据 / typed FFI 边界；**搬迁或评估脚本化前必读**）
 - **`rgl-test-discipline`** — 写测试硬纪律（阳性锚点/变异红线/沉淀地址/modules 坑；写单测、加用例、收账教训前必读）
 - **`rgl-doc-placement`** — 改 AGENTS.md 前的归宿裁决五问 + **抄名单反模式**（**拟向 AGENTS 增删任何段落前必读**）
 - **`rgl-glossary`** — 项目自造简写的白话对照表；**向用户解释任何项目概念前先查它**，命中就用
@@ -120,8 +125,9 @@ just clean / clean-all / all           # 增量清理 / 删 build 目录 / clean
 `rlframe` = 设备级。
 
 - **模块清单以 `rgl/CMakeLists.txt` 五份清单为唯一真相源**（本文件不抄模块名——抄一次漂一次）。
-- **新增模块的流程**：加进职责归属正确的那份清单 → configure 期**归属完整性闸门**核对「磁盘上每个
-  `.cppm` 恰好登记一次」，漏登记即 `FATAL_ERROR` 点名。判据只有一个：**这段逻辑需不需要一个
+- **新增模块的流程**：文件落进对应**层目录**（`rgl/{base,gfx,scene,frame,app}/`）+ 加进职责归属
+  正确的那份清单 → configure 期**归属完整性闸门**两道对账：「磁盘上每个 `.cppm` 恰好登记一次」
+  与「所在目录 == 它登记的库」，违反即 `FATAL_ERROR` 点名。判据只有一个：**这段逻辑需不需要一个
   VkDevice 才能跑**——不需要 → 属 `rlbase`，就该能在 `just test` 里测。
 - 依赖只向下，逆向 import 立刻链接失败，**机器可验**：`tools/checks/rules_layers.py` 以那五份清单为
   真相源扫 import 边；规则可能静默失效时也报 error（失效不出声 = 「零警告」会被读成「分层干净」）。

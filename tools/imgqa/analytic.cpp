@@ -133,7 +133,7 @@ double roundTrip8Unorm(double v)
     // 先落 float32 再 ×255（引擎材质系数是 float32）。⚠ 平局带输入（0.9×255=229.5）
     // 模型给不出落点方向：float32(0.9)×255 又舍回 229.5，而 shader 侧乘法链
     //（factor×ORM、normalFiltering 的 sqrt 往返）实测落在平局下方 → 存 229。
-    // 这一格的不确定由 gbuffer 锚的容差 1 吸收（理由登记 → judgments_table）。
+    // 这一格的不确定由 gbuffer 锚的容差 1 吸收（理由登记 → tools/imgqa/data/judgments.lua）。
     return std::lround(static_cast<float>(v) * 255.0f) / 255.0;
 }
 

@@ -100,7 +100,7 @@ inline constexpr double kEdgeShiftTolM = 1e-6;
 
 /**
  * 一板在本格的**界**（mm）= 1 枚该板本级纹素 + 2 枚像素刻度。逐项推导住
- * `judgments_table_edge.cpp` 的 J-R1 容差理由（两态盒心各离真盒心 ≤ 半纹素 ⟹ 三角不等式
+ * `tools/imgqa/data/judgments.lua` 的 J-R1 容差理由（两态盒心各离真盒心 ≤ 半纹素 ⟹ 三角不等式
  * 给 1 纹素；像素刻度项与 ruler 闸门 4 同口径，不另推）。
  */
 [[nodiscard]] double plateBoundMm(const Cell& c, std::size_t p);

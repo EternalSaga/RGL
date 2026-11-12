@@ -15,7 +15,7 @@ ROOT = str((HERE / ".." / "..").resolve())
 
 # 检查排除项：生成物目录与 Vulkan 包装层不参与样式规则
 EXCLUDE_SUBDIRS = ("/rgl/generated/",)
-EXCLUDE_FILES = ("rgl/rlvk.cppm",)
+EXCLUDE_FILES = ("rgl/gfx/rlvk.cppm",)
 
 # 缓存版本：指标结构变化时 +1（自动失效旧缓存）。
 # v2→v3：函数指标 nesting → cognitive（认知复杂度替换嵌套深度）
@@ -261,10 +261,27 @@ RT_BOUND_TOKENS = frozenset({
     "vkCmdPushConstants", "pushConstants(",
 })
 
+# ─── NRD descriptor-set 后端的**窄豁免**（2026-11-11，用户拍板“先 descriptor set vendor”）──
+# NRD 的 shader 是外部 SDK 的 SPIR-V，绑定模型固定为 set 0 资源 / set 1 CB+samplers，
+# 没有 descriptor heap 形态；我们按用户拍板先在 `nrd_backend` 模块里用经典 descriptor set。
+# 豁免钥匙 = 代码里真的出现 `nrd::CreateInstance`（剥注释后），单位 = 模块（同 RT 那条）。
+# 🔴 它**不**放宽 descriptor heap 主路径：其余模块出现这些 token 照旧红；且只放行
+# “descriptor set”这一族，不含 render pass / graphics pipeline / 经典输入装配。
+NRD_MARKER = "nrd::CreateInstance"
+NRD_BOUND_TOKENS = frozenset({
+    "VkDescriptorPool", "vk::DescriptorPool",
+    "vkCreateDescriptorPool", "vkDestroyDescriptorPool", "vkResetDescriptorPool",
+    "vkAllocateDescriptorSets", "vkFreeDescriptorSets", "allocateDescriptorSet",
+    "vkUpdateDescriptorSets", "updateDescriptorSet",
+    "vkCmdBindDescriptorSets", "bindDescriptorSets",
+    "VkDescriptorSetLayout", "vk::DescriptorSetLayout", "vkCreateDescriptorSetLayout",
+    "VkWriteDescriptorSet", "VkCopyDescriptorSet",
+})
+
 # ─── 风格检查两轮扩展（docs/风格检查规则.md，2026-09-24）──────────────────────
 
 # C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）
-VULKAN_HPP_INCLUDE_FILES = {"rgl/rlvk.cppm"}
+VULKAN_HPP_INCLUDE_FILES = {"rgl/gfx/rlvk.cppm"}
 
 # docs/** 状态头：文件前 N 行内须出现状态行（`> **状态**` / 行首 `状态：` 等）
 DOCS_STATUS_MAX_LINES = 10
@@ -286,9 +303,11 @@ AGENTS_INDEX_STATUS_WORDS = ("已落地", "未开工", "挂起", "冻结", "未�
                              "已反转", "已降级", "迁移完成", "立项开工", "不阻塞")
 
 # 判据契约表出处指针（rules_text.judgments_pointer_checks，§1.8）：判据表把「这条判据钉在
-# 哪个文件的哪段注释」抄成字符串打印在 imgqa check 里 ⟹ 拆文件后锚点会搬空（文件还在、符号没了，
-# §1.7 查不到）。glob 只圈判据表本体，不圈全部 imgqa 源码（那里的注释由 §1.7 与人工评审管）。
-JUDGMENTS_TABLE_GLOB = "judgments_table*.cpp"
+# 哪个文件的哪段注释」抄成字符串打印在 imgqa check 里 ⟹ 拆文件/搬数据档后锚点会搬空（文件还在、
+# 符号没了，§1.7 查不到）。glob 只圈判据表本体，不圈全部 imgqa 源码（那里的注释由 §1.7 与人工
+# 评审管）。2026-11-12 起判据表本体是 **Lua 数据档**（`data/judgments.lua`），与旧 C++ 表
+# 两种形态都要扫——只扫 `*.cpp` 会让数据档里的出处指针整片失去对账。
+JUDGMENTS_TABLE_GLOBS = ("judgments_table*.cpp", "data/judgments*.lua")
 
 # 文档指针有效性（rules_text.doc_pointer_checks，§1.7）：
 # 扫描面 = 下列目录（按后缀白名单）+ 下列散文件；排除目录 = 生成物 / 依赖 / 日志 / 离线文献。
@@ -301,8 +320,10 @@ DOC_POINTER_SUFFIXES = frozenset({
 })
 # tools/checks/ 不参与：规则自身与本文档必然写出被禁名（写了才拦得住别人）。
 # qa/log/ 是历史调用台账（追加式日志，指针当时为真、不回改）。
+# docs/参考资料/ 是离线文献索引；third_party/ 是第三方依赖（含 git submodule 自带的
+# 文档），它们不是本仓维护面，指针失效不该由本仓的检查器判红。
 DOC_POINTER_EXCLUDE_DIRS = ("tools/checks/", ".opencode/node_modules/", "qa/log/",
-                            "docs/参考资料/")
+                            "docs/参考资料/", "third_party/")
 # 路径形如 `<root>/….md` 的引用（rules_text 用它拼正则）——只认仓库根起的项目目录
 DOC_POINTER_REF_ROOTS = ("docs", "tools", "tests", "rgl", "qa", "cmake", "configs",
                          "third_party", "script_spike", ".opencode")
@@ -393,13 +414,13 @@ MODERN_BANNED = [
 ]
 
 # new/delete 表达式豁免（= delete 特殊成员删除不命中；名单 = 分配器/C API 包装）
-NEW_DELETE_EXEMPT = {"rgl/VmaBuffer.cppm"}
+NEW_DELETE_EXEMPT = {"rgl/gfx/VmaBuffer.cppm"}
 
 # using namespace 豁免（仅入口模块合法；见 AGENTS.md 入口约定）
-USING_NAMESPACE_EXEMPT = {"rgl/main_impl.cppm"}
+USING_NAMESPACE_EXEMPT = {"rgl/app/main_impl.cppm"}
 
 # export namespace 豁免（rlvk 的 vk re-export 字典；且 rlvk 在 EXCLUDE_FILES）
-EXPORT_NAMESPACE_EXEMPT = {"rgl/rlvk.cppm"}
+EXPORT_NAMESPACE_EXEMPT = {"rgl/gfx/rlvk.cppm"}
 
 # ─── 反射三方对账（债-12；规则 = rules_reflection.reflection_contract_checks）────
 # 对账面、与 reflection_check SHA1 护栏的分工、不覆盖面 → **rules_reflection.py 模块
@@ -450,7 +471,7 @@ REFLECTION_CONSTANTS_SHADER_EXEMPT = ("rgl/shaders/meshlet_cull_schema.lua",)
 
 # 组件唯一定义位（契约模块，叶子值类型层）。R-EC1 的扫描面 = 本文件的 export struct；
 # R-EC2 把「被当组件用的类型」钉回本文件，否则纯度检查对新组件静默漏检。
-ECS_COMPONENT_MODULE = "rgl/scene_context.cppm"
+ECS_COMPONENT_MODULE = "rgl/base/scene_context.cppm"
 
 # 规范 2 括号里的拍板：显式 system 列表，不用 entt::scheduler（process 调度器执行顺序
 # 无保证，ecs_compliance_review 处置记录 2026-08-24）。名单为空 = 规则被掏空 ⟹ error。
@@ -487,9 +508,9 @@ RPC_RESPONSE_KINDS = ("boolean", "uint32", "number", "string", "vec3",
 # 消费文件必须真的 import 生成模块：找不到这一行 = 分发/注册不再查表 = 这条面已经瞎了，
 # 而"零警告"会被读成"单源还在"（失效必须出声）。改名/搬文件同理。
 # 批 2 起含 debug_rpc_shape（形状校验 = 生成表的新消费点）。
-RPC_SCHEMA_CONSUMER_FILES = ("rgl/debug_rpc_impl.cppm", "rgl/debug_rpc_exec_impl.cppm",
-                             "rgl/debug_rpc_payload.cppm", "rgl/debug_rpc_shape.cppm",
-                             "rgl/debug_rpc_burst.cppm")
+RPC_SCHEMA_CONSUMER_FILES = ("rgl/base/debug_rpc_impl.cppm", "rgl/frame/debug_rpc_exec_impl.cppm",
+                             "rgl/base/debug_rpc_payload.cppm", "rgl/base/debug_rpc_shape.cppm",
+                             "rgl/base/debug_rpc_burst.cppm")
 # 判据 = **语句形态**（行首 import），不是"文件里出现过这串字"：实测把 import 注释掉
 # （`// import rpc_schema_generated;`）时子串仍在 ⟹ 规则全绿，而消费点已经没了（注入 5e 抓到）。
 RPC_SCHEMA_IMPORT_MODULE = "rpc_schema_generated"
@@ -503,7 +524,7 @@ RPC_SCHEMA_SCAN_SUFFIXES = (".cppm",)
 # refusedAt note 里的「固定词表：a | b | c」一句；kRefusedVocabulary 数组是运行期消费的那份。
 # 三方任一处加档而其余没跟上 = 本面红；「加一档没有生产者」由单测的词表覆盖用例红兜
 # （tests/test_debug_rpc_decorate.cppm），两侧合起来才封死「装饰性枚举值」这个形态。
-RPC_DECORATE_MODULE = "rgl/debug_rpc_decorate.cppm"
+RPC_DECORATE_MODULE = "rgl/frame/debug_rpc_decorate.cppm"
 RPC_DECORATE_ENDPOINT_ID = "decorate"
 RPC_REFUSED_CONST_RX = r'(kRefused[A-Za-z]+)\s*=\s*"([a-z][a-z-]*)"'
 RPC_REFUSED_VOCAB_ARRAY_RX = r"kRefusedVocabulary[^=]*=\s*\{([^}]*)\}"
@@ -541,8 +562,8 @@ RPC_SCHEMA_ROUTE_RE = (
 # 在源文件找不到定义 = error，不许静默少对一张表）。五张表都经 parseEnum；右值口径见
 # 规则 docstring：`RgXxx::<enumerator>` 形态的词表右值，**不是**「枚举名当串在文件里找」
 # （RgPassKind::drawMesh 的 Lua 拼写是 "draw"，照串找一上来就误报）。
-RG_ENUM_VOCAB_SOURCE_FILE = "rgl/render_graph.cppm"
-RG_ENUM_VOCAB_TABLE_FILE = "rgl/render_graph_config_impl.cppm"
+RG_ENUM_VOCAB_SOURCE_FILE = "rgl/scene/render_graph.cppm"
+RG_ENUM_VOCAB_TABLE_FILE = "rgl/scene/render_graph_config_impl.cppm"
 RG_ENUM_VOCAB_ENUMS = ("RgAttachmentKind", "RgUsage", "RgLoadOp", "RgStoreOp", "RgPassKind")
 
 # ─── 生成物聚合初始化必须写指定初始化器（债-118；规则 = rules_text.generated_init_checks，§12）──
@@ -594,7 +615,7 @@ IMGQA_SELFTEST_DECL_COUNT_RE = r"(\d+)\s*条[\s\S]{0,24}?(?:testXxx 声明|测�
 # 🔴 名单不在本文件抄（抄名单反模式，AGENTS 明文）：抄一份「哪些是谓词」正是本规则要防的副本。
 # 反面教材 = `OffGraphSchedule::isSchedulable`：接口 + 实现 + 十几条单测都在，生产侧零调用者
 # ⟹「有查询面」被读成「已收口」。裁决句 → docs/archive/配置正交性_plan.md §5.2。
-GRAPH_FACT_PREDICATE_SOURCE_FILE = "rgl/render_graph.cppm"
+GRAPH_FACT_PREDICATE_SOURCE_FILE = "rgl/scene/render_graph.cppm"
 # 声明式（跨行）：`export <返回类型> graph<大写>(`。返回类型段不许吃 `;{}` ⟹ 防跨语句过匹配。
 GRAPH_FACT_PREDICATE_RE = r"^export\s+[^;{}]*?\b(graph[A-Z]\w*)\s*\("
 # 提供方自己的文件不算问者（接口声明、impl 分区、:facts 分区的定义都在里面）。
@@ -607,7 +628,7 @@ GRAPH_FACT_PROVIDER_FILES = ("render_graph.cppm", "render_graph_impl.cppm", "ren
 # ⟹ 锚点对**当前 desc** 求值 ⟹ main_impl 的调用序决定最终落点。挪错（velocity 排到 taa 之后）
 # 的图 compile 照样过、无 hazard、无 warning、**画面静默错**。补一条 velocity 的次序判据只守住
 # 今天，**下一个**链装饰器照样裸奔——所以钉的是覆盖面（本债 D 刀「加键不申报宿主绕不过去」同手法）。
-DECORATION_ORDER_SOURCE_FILE = "rgl/render_graph_decorate.cppm"
+DECORATION_ORDER_SOURCE_FILE = "rgl/scene/render_graph_decorate.cppm"
 # 锚点判据（= 「装饰器插在谁之前」的那个共享搜索）。调了它 = 本装饰器排在链上、受次序契约约束。
 DECORATION_ORDER_ANCHOR = "swapchainColorConsumerIndex"
 # 共用次序判据（「我装饰得太晚了」）。🔴 只登记**这一个名字**：豁免名单不抄，由它的**函数体**里
@@ -660,15 +681,15 @@ JARGON_BASELINE_COMMENT = (
 # 从 35 秒变成 8.1 分钟（tools/cfgscan.py 的 docstring 记着这次测量）。慢到没人扫 = 旋钮白加。
 # 口径只取**机器可判**的那一半：每帧渲染路径读到的 SceneEnv 字段，必须要么出现在 scene.lua
 # 的热重载回调里，要么在基线里写明"为什么只准装载期生效"。
-HOT_RELOAD_WIRING_FILE = "rgl/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
+HOT_RELOAD_WIRING_FILE = "rgl/app/main_wiring.cppm"     # 白名单本体 = wireHotReload 的 scene.lua 回调
 HOT_RELOAD_WATCH_KEY = 'watch(sourceDir / "scene.lua"'  # 回调体的定位锚（截到下一个 watch）
 # 每帧填 scene data 的地方 = 射程来源。**名单而不是单文件**（2026-11-07 拆区）：scene data 尾区
 # 填充七枚从 render_list:impl 搬进兄弟分区 render_list:scene_tail，只数 :impl 会让那七枚读的
 # SceneEnv 字段静默掉出射程（表现 = 基线反过来报「已不在每帧渲染输入里」，诱导人去
 # `--update-hot-reload-baseline` 收账 = 把护栏的覆盖面削掉）。正确反应是把搬去的文件补进这里。
-HOT_RELOAD_FRAME_FILES = ("rgl/render_list_impl.cppm",
-                          "rgl/render_list_scene_tail.cppm")
-HOT_RELOAD_CTX_FILE = "rgl/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
+HOT_RELOAD_FRAME_FILES = ("rgl/scene/render_list_impl.cppm",
+                          "rgl/scene/render_list_scene_tail.cppm")
+HOT_RELOAD_CTX_FILE = "rgl/base/scene_context.cppm"       # SceneEnv 字段声明 = 抽取结果的自检表
 HOT_RELOAD_CTX_STRUCT = "export struct SceneEnv {"
 HOT_RELOAD_BASELINE_FILE = "tools/checks/hot_reload_baseline.json"
 HOT_RELOAD_UPDATE_CMD = "python3 tools/checks/main.py --update-hot-reload-baseline"

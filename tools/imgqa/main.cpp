@@ -85,7 +85,8 @@ int dispatchTemporalTail(const Args& P)
     }
     if (motion == "step")
         return cmdTemporalTailStep(P.get("--camera"), P.number("--step"), P.integer("--burst"),
-            P.integer("--warm"), P.number("--tau"), P.integer("--margin"), P.has("--fsr"));
+            P.integer("--warm"), P.number("--tau"), P.integer("--margin"), P.has("--fsr"),
+            P.has("--nrd"));
     if (motion == "camera")
         return cmdTemporalTailCamera(P.get("--camera"), P.number("--angle"),
             P.number("--gate-angle"), P.integer("--burst"), P.integer("--warm"),
@@ -289,6 +290,18 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
                  b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
                  a.integer("--burst"), a.number("--yaw"), a.number("--edge-pct"), a.get("--out"));
+         } },
+        // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
+        // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有
+        // 容差可调 ⟹ 本命令没有任何画质阈值，非零退出只可能来自七道仪器守卫。
+        { "rtgi-dolly", +[](const Args& a) {
+             const std::string b = a.get("--config-b");
+             return cmdRtgiDolly(configDirOrRoot(a.get("--config")),
+                 b.empty() ? std::string{} : configDirOrRoot(b), a.get("--camera"),
+                 a.number("--step"), a.integer("--stride"), a.integer("--frames"),
+                 a.integer("--warm"), a.integer("--dwell"), a.integer("--ref-warm"),
+                 a.number("--probe"), a.number("--edge-pct"), a.get("--attachment"),
+                 a.has("--nrd"), a.has("--no-roundtrip"), a.get("--out"));
          } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())

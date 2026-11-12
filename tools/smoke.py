@@ -369,7 +369,8 @@ def _lua_block_span(text: str, block: str) -> tuple[int, int]:
 def patch_lua(path: Path, key: str, value: str) -> None:
     """换掉 lua 表里 `key = <值>` 的值（保留尾逗号与同行注释）。
 
-    不走 `dofile` 重序列化：sol2 沙箱禁 dofile/require，且重序列化会丢注释。
+    不走 `dofile` 重序列化：配置 VM 只装 lua_cpp 的 Lib::None（无 dofile/require），
+    且重序列化会丢注释。
     键命中 0 次或多于 1 次 = **报错**而不是静默不改——拼错键的失效形态最坏（看着改了、
     引擎看着读了、判据看着在跑，其实跑在默认值上）。行首必须是键名（`headless_size`
     不会被 `size` 命中）。
@@ -1143,7 +1144,8 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
         fail(f"请求 --size {size[0]}x{size[1]}，--gbuf 档的渲染网格却是 "
              f"{render_grid[0]}x{render_grid[1]}——--size 没生效"
               "（headless_size 被别处盖掉？它是创建期量，改完必须重开进程）", say=say)
-    # velocity 生效核对（批 14.4；债-129 S2.5-C 撤并键后改由 aa 派生）。同 render_scale 的
+    # velocity 生效核对（批 14.4；债-129 S2.5-C 撤并键后改由派生；第四刀起两条来源：
+    # aa=fsr 或 rtgi.nrd_shape）。同 render_scale 的
     # 纪律：patch 只保证"配置里写了"，不保证"引擎按它建了 RT"。**反向同样要核**：默认档不该
     # 出现 velocity RT 行——出现了就说明门关不拢（图里多了一个 pass，而逐位不变红线单看截图
     # 未必抓得住）。
@@ -1152,14 +1154,21 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # 一门其实开着的图，把正确行为报成缺陷：
     #   ① 具名旗标：--ssr / --aa taa|fsr
     #   ② `--set [runtime:]KEY=VALUE` 这条**等价**来路（低频/一次性臂的唯一入口）
-    #   ③ 引擎解析期的**隐含依赖**：aa=fsr 隐含打开速度场（唯一置重点在 applyAaKey）
-    # 🔴 债-129 S2.5-C：velocity_field 键已撤并 ⟹ velocity 的来路**只剩 aa=fsr 一条**，
-    # 判据不再收独立输入（留一个能独立置真的字段 = 在工具层复刻刚删掉的不正交形态）。
+    #   ③ 引擎解析期的**隐含依赖**：aa=fsr 隐含打开速度场（`deriveVelocityField`），
+    #      `rtgi.nrd_shape` 是**第二条**独立来源（NRD temporal 要真 MV 重投影历史）
+    # 🔴 债-129 S2.5-C：velocity_field 键已撤并 ⟹ 本判据不读任何独立速度场键，只复刻引擎
+    # 那两条来源（留一个能独立置真的字段 = 在工具层复刻刚删掉的不正交形态）。
     # aa_eff 在 main 开头算（guard_flags 也要它），这里只派生其余三态。
     taaRequested = cfg.aa_eff == "taa"
     fsrRequested = cfg.aa_eff == "fsr"
     ssrRequested = cfg.ssr or set_switch_on(cfg.overrides, "runtime", "ssr.enabled")
-    velRequested = fsrRequested
+    # 第二条来源要连 rtgi.enabled 一起看：引擎的 `deriveVelocityField` 是
+    # `aa=fsr || (rtgi.enabled && nrd_shape)`，只读 nrd_shape 会在「显式关掉 rtgi」的 profile 上
+    # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
+    # 所以这里只需要处理**显式覆盖成 false** 的那一档。
+    nrdShapeRequested = set_switch_on(cfg.overrides, "runtime", "rtgi.nrd_shape")
+    rtgiDisabled = (set_value(cfg.overrides, "runtime", "rtgi.enabled") or "").lower() in {"false", "0"}
+    velRequested = fsrRequested or (nrdShapeRequested and not rtgiDisabled)
     # velocity（旧数据源 = `velocity (RGBA16F…): WxH slot N` 行；新 = attachments 里名为
     # velocity 的条目）。旧行「出现 ⟺ ensure 成功建了」，新判据同口径：条目在**且 rtBuilt
     # = true** 才算建了；「条目在而 rtBuilt = false」是 JSON 才能分出的新事实，单独报。
@@ -1167,14 +1176,15 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # fail，位置在本判据之前 ⟹ 不会装绿），本判据抓的是「装饰器静默没落图」。
     vel = find_attachment(atts, "velocity", say=say)
     if velRequested and vel is None:
-        fail("请求 velocity（aa=fsr 隐含，债-129 S2.5-C 起无独立键/旗标）但能力段 attachments "
+        fail("请求 velocity（来源 = aa=fsr 或 rtgi.nrd_shape；无独立键/旗标）但能力段 attachments "
              "里没有 velocity 附件 ⟹ 装饰器静默没落图（配置键名漂了 / 装饰调用被删）", say=say)
     if velRequested and vel is not None and not att_built(vel, say=say):
         fail("请求 velocity、图里有 velocity 附件，但 rtBuilt = false ⟹ RT 实际没建。"
              "旧判据吃 ensure 成功后的行、行在 ⟺ 建了；把「声明了」当「建了」是弱化，不放行", say=say)
     if not velRequested and vel is not None:
-        fail(f"默认档（aa 非 fsr ⟹ velocity 关）却见 velocity 附件（rtBuilt={att_built(vel, say=say)}）"
-             " ⟹ 门关不拢，「图里没有这个 pass」的逐位不变前提失效", say=say)
+        fail(f"两条来源都没请求（aa 非 fsr 且非 rtgi.nrd_shape）却见 velocity 附件"
+             f"（rtBuilt={att_built(vel, say=say)}） ⟹ 门关不拢，"
+             "「图里没有这个 pass」的逐位不变前提失效", say=say)
     # ssr 生效核对（批 15.1 前半；批 15.3 子步 B 起 = **两 RT 两 pass**）。旧数据源 =
     # `ssr (RGBA16F…)` 行（那是 apply pass 的 RT，**附件名 = ssr_applied**）与
     # `ssr_trace (RGBA16F…)` 行（附件名同名）；新 = attachments 两条目。
@@ -2136,7 +2146,7 @@ def selftest(quiet: bool = False) -> list[str]:
     # ⑧ velocity（aa=fsr 派生）：双向核对（门开必须有附件**且建了**、门关不许有附件）。
     #    旧「图形态不支持」warn 的逃生门用例（S3-C 反转）随日志数据源一起退役——现在连
     #    "文案匹配"这条通道都不存在，⑭ 第一条更强：日志行**全在**也不顶替回包。
-    must_fail("请求 velocity（aa=fsr 隐含）但能力段没有", "请求 velocity（aa=fsr",
+    must_fail("请求 velocity（aa=fsr 隐含）但能力段没有", "请求 velocity（来源 = aa=fsr",
               0, vlog(), vcfg(aa_eff="fsr"))
     must_fail("velocity 在图但 rtBuilt=false 必须红（声明≠建了）", "rtBuilt = false",
               0, vlog(), vcfg(aa_eff="fsr",
@@ -2308,7 +2318,7 @@ def selftest(quiet: bool = False) -> list[str]:
                   "frame": 8, "dirty": False, "attachments": {"velocity": {}}, "passes": []}}))
     must_fail("附件条目缺 name ⟹ 必须红（静默跳过 = 名单整个没了伪装成什么都没开）", "缺 name 键",
               0, vlog(), vcfg(state=vstate(atts=vbuiltin() + [{"kind": "offscreen"}])))
-    must_fail("附件名精确匹配：velocity_x 不算 velocity（前缀相似不开门）", "请求 velocity（aa=fsr",
+    must_fail("附件名精确匹配：velocity_x 不算 velocity（前缀相似不开门）", "请求 velocity（来源 = aa=fsr",
               0, vlog(), vcfg(aa_eff="fsr", state=vstate(atts=vbuiltin() + [vatt("velocity_x")])))
     must_fail("fsr usable=true 而尺寸键被改名 ⟹ 必须红（conditional 字段该有必在）",
               "缺键 'renderWidth'",

@@ -14,6 +14,7 @@ add_executable(imgqa
     # 拆两个文件是护栏逼的（tools/ 侧样式规则：单文件 < 500 代码行），缝在"表 vs 机制"上。
     cli.cpp
     cli_table.cpp
+    cli_table_tail.cpp         # temporal-tail / temporal-motion 段（主表 501 行后按仪器族拆出）
     # `diffstruct` 的 spec 段（护栏逼的另立 TU：主表 481 代码行、上限 500），缝按仪器切。
     cli_table_diffstruct.cpp
     # `diffblock` 的 spec 段（★0.5-b1，同上一条的拆法：主表撞护栏，缝按仪器切）。
@@ -108,75 +109,12 @@ add_executable(imgqa
     engine.cpp
     image.cpp
     judge.cpp
-    # 判据契约表（批次 C3）：按族拆多个 TU + judgments_table.h 声明。拆文件是护栏逼的
-    # （表体 558 代码行 > 单文件 500；TemporalStatic 198 / TemporalMotion 269 > 单函数 120），
-    # 族 = 成立条件分组，拼接顺序只在 judgments_table.cpp 的 registeredJudgments()。
-    # 批 13.15b 再拆一次：`temporal-tail-*` 三段（护栏 / 机位运动 / 平移阶跃，13 条）另立
-    # `judgments_table_tail.cpp`——同样是文件代码行护栏逼的（motion.cpp 加判据 ⑤ 后 505 > 500），
-    # 缝按**仪器**选（同一台 `temporal-tail` 的三段同处），**判据现序一字未动**。
+    # 判据契约表：**数据在 `data/judgments.lua`，本 TU 只是 lua_cpp 装载器**（2026-11-12 实验）。
+    # 此前 26 个 `judgments_table*.cpp` 是纯文本数据，被「单文件 <500 / 单函数 <120」两条
+    # 工具护栏拆成按仪器切的多个 TU：改一段容差理由要重编 ~2.5 秒，全量为这批纯文本付 ~61 秒
+    # CPU（26 个 `.o` 的 end−start 之和，本机实测）。数据档化后改判据**零重编**；schema 与
+    # 未知键在装载期点名（第 N 条 + 键），内容判据（why >20 字符 / guards 非空）仍在 selftest。
     judgments_table.cpp
-    judgments_table_motion.cpp
-    judgments_table_shadow.cpp
-    judgments_table_ssr.cpp
-    judgments_table_tail.cpp
-    # `diffblock` 判据段（★0.5-b1，1 条 `diffblock-thickness`），缝按仪器切（同 ssr 段）。
-    judgments_table_block.cpp
-    # `blend-sort` 判据段（债-132，4 条），缝按仪器切（同 block / ssr 段）。
-    judgments_table_blend.cpp
-    # `blend-lit` 判据段（债-134 先决，5 条），缝按仪器切（同 blend / block / ssr 段）。
-    judgments_table_blend_lit.cpp
-    # `shadow-grain` 判据段（2 条：痤疮上界 + slope_bias 接线阳性锚点），缝按仪器切
-    # （`judgments_table_shadow.cpp` 把头注缝声明为「三条全部属于 shadow-kernel-scale」）。
-    judgments_table_grain.cpp
-    # `shadow-cutout` 判据段（3 条：MASK/OPAQUE 落区覆盖度之比 / OPAQUE 阳性锚点 /
-    # 干净性），缝按仪器切。
-    judgments_table_cutout.cpp
-    # `transparent-gi` 判据段（3 条：红度比值 / 场景对比阳性锚点 / OPAQUE 同画面对照），
-    # 缝按仪器切（债-181）。
-    judgments_table_transparent_gi.cpp
-    # `readback` 判据段（4 条：容器契约 / 工具侧独立投影逐像素对拍 / AO 阳性锚点 /
-    # 两次请求逐字节相同），缝按仪器切。
-    judgments_table_readback.cpp
-    # `ao-gt` 判据段（2 条：输入契约 / 阳性锚点；report-only 无画质阈值），缝按仪器切。
-    judgments_table_ao_gt.cpp
-    # `gi-gt` 判据段（输入契约 / 阳性锚点 × proc / bistro；report-only 无画质阈值；
-    # 条数以 TU 本体为准），缝按仪器切。
-    judgments_table_gi_gt.cpp
-    # `gi-gt` **同探针两档臂**判据段（体探针档 2 条 + 表面探针档 2 条；report-only 无画质阈值），
-    # 缝 = 量的对象（逐像素/逐场的 cells 配对 vs 同探针×共享 10 法向的 SH9-direct 配对）；
-    # 从上一行 TU 拆出 = 那边函数撞 120 代码行红线的正解（按职责拆，不是压行数）。
-    judgments_table_gi_gt_probe.cpp
-    # 2AFC 盲选仪判据段（债-175 的验收步，2 条：交付物自洽 / 两臂阳性锚点；🔴 两条都不是画质
-    # 判据——画质由人投），缝按仪器切（同各段）。
-    judgments_table_gi_ab.cpp
-    # `shadow-cascade-seam` 判据段（3 条：LOD 归因增量 / 两 force 臂阳性锚点 / D 扫描形状），
-    # 缝按仪器切（`judgments_table_grain.cpp` 把头注缝声明为「三条全部属于 shadow-grain」）。
-    judgments_table_seam.cpp
-    # `shadow-caster-survival` 判据段（2 条：出厂档小块/近场存活率【阈值未定只报数】/ 面积存活率
-    # 随 D 单调不增），缝按仪器切（`judgments_table_seam.cpp` 把头注缝声明为「本段三条全部属于
-    # shadow-cascade-seam」）。
-    judgments_table_survival.cpp
-    # `shadow-edge-ruler` 判据段（3 条：出厂档绝对误差【界未定只报数】/ 相邻级缝宽【N 未定
-    # 只报数】/ |误差| 随 D 单调不减），缝按仪器切（`judgments_table_survival.cpp` 把头注缝
-    # 声明为「本段两条属于 shadow-caster-survival」）。
-    judgments_table_edge.cpp
-    # `material-swim` 判据段（债-152，4 条**二值翻转率**线），缝按仪器切（同 edge / ssr / block 段）。
-    judgments_table_material.cpp
-    # `material-swim` 判据段的**连续量半段**（债-154，4 条 mean/p99 线）。从上一条拆出是护栏逼的
-    # （那个函数加完四条变 186 代码行 > 120），🔴 但缝按**统计量**切而不是按行数切：二值那半问
-    # 「湿/干标签跨没跨阈值」，连续量这半问「场的数值搬动了多少」，两半的界来自不同的实测
-    # （33/28270 格 vs 0.272 ‰ 地板），挤进一个函数会把两种容差推导混成一段散文。
-    judgments_table_material_cont.cpp
-    # `shadow-swim-flat` 判据段（债-139 结案批，5 条：无地板残差 / 阴性对照 / 不坏 / 变好 🔴 /
-    # 区分力守卫），缝按仪器切（同 material / edge / ssr / block 段）。
-    judgments_table_swim_flat.cpp
-    judgments_table_swim_wall.cpp
-    # `rtgi-hits` 判据段（RTGI 批 2 刀 4b-1，10 条：正半三条 + 非平凡性 + 反半四条 + 弱两条），
-    # 缝按仪器切（同 block / ssr / 各 shadow 段）。
-    judgments_table_rtgi.cpp
-    # `rtgi-grid` 判据段（RTGI 批 2 刀 5，13 条：正半五条 + 非平凡性 + 反半四条 + 敏感性 + 门关），
-    # 缝按仪器切（同各段）。
-    judgments_table_rtgi_grid.cpp
     # `selftest`（护栏逼的五刀：selftest.cpp 1927 代码行 > 500），缝按**被测仪器**切、
     # 缝说明全文见 `selftest.h` 头注释。`selftest.cpp` 留**地基**（image.cpp 的图像算子 +
     # judge.cpp 的判据/反模式注册表 + cli.cpp 的 CLI 注册表）与 `cmdSelftest` 汇总路由
@@ -325,6 +263,12 @@ add_executable(imgqa
     # `checkRtgiMotionAll` 挂在 `testRtgiGridWeak` 体内（`cmdSelftest` 已 120 代码行上限，
     # 先例 = `checkGiAbAll`）。
     selftest_rtgi_motion.cpp
+    # `rtgi-dolly` 纯度量层（`rtgi_dolly_metric.cpp`）的自检段：阶梯位姿「只平移不转」/ 位移由
+    # 下标乘出来（往返两腿逐位相同，用 == 钉）/ 锚点时序表单调与非法抛 / 描述统计的 NaN 剔除与
+    # 常数·单帧跳变·线性趋势三组闭式 / 滞后比的分母不足出声 / 历史在场性三态两端 / 像移换算闭式
+    # / 第 15 枚配置门（rtgi.nrd_external）/ 挂号，全部闭式不启引擎。入口 `checkRtgiDollyAll`
+    # 挂在 `checkRtgiMotionAll` 体内（`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
+    selftest_rtgi_dolly.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -393,6 +337,7 @@ add_executable(imgqa
     temporal_tail_camera.cpp
     temporal_step.cpp
     temporal_step_fsr.cpp
+    temporal_step_nrd.cpp      # `temporal-tail --motion step --nrd` 的 NRD 臂集（同台仪器、另一族臂）
     # `temporal-flicker`（护栏逼的一刀：temporal_flicker.cpp 571 代码行 > 500），缝按**仪器层次**切、
     # 缝说明全文见 `temporal_flicker_metric.h` 头注释。`temporal_flicker_metric.cpp` = **口径层**
     # （闭式解 / 反标定 / Hann 半谱 / 帧差分位 / 边缘定位 / measureGroup，不碰引擎、selftest 用
@@ -674,7 +619,7 @@ add_executable(imgqa
     registry_read.cpp
     # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = docs/rtgi批2_场景TLAS.md §1.10）。
     # 缝按**职责**切四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）：
-    #   · rtgi_lua_subset.cpp   = **lua 表字面量子集解析器**（输入字节 → LuaValue）。拆出来
+    #   · imgqa_lua_data.cpp   = **数据档读取**（full Lua via `lua_config` → LuaValue 树）。拆出来
     #     是因为它被「场景事实装配」与「配置门位语义」两条访问路径共用，且失效形态不同：
     #     这里坏在读不懂却静默读成缺省值，装配层坏在把读对的表装错。
     #   · rtgi_scene_facts.cpp  = **数据消费层**——两份数据档
@@ -686,7 +631,7 @@ add_executable(imgqa
     #   · rtgi_hits.cpp         = **仪器编排**：配置副本 + Engine 会话 + bin 读盘 + 前提守卫 +
     #     正半/反半编排 + Verdict + logCall（样板 = probe.cpp 的「一台仪器一个 TU」；本台在撞
     #     500 行护栏前按上面的缝先拆，不是先塞）。
-    rtgi_lua_subset.cpp
+    imgqa_lua_data.cpp
     rtgi_scene_facts.cpp
     rtgi_closed_form.cpp
     rtgi_hits_inject.cpp
@@ -742,7 +687,23 @@ add_executable(imgqa
     #     绝对帧锚连拍 → 逐帧读图 → G1–G5 → result.txt 与 stdout 同一份文本）。
     # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion_metric.h`。
     rtgi_motion_metric.cpp
-    rtgi_motion.cpp)
+    rtgi_motion.cpp
+    # `rtgi-dolly`（RPC 推拉机位的运动态 RTGI 量具：逐档 `POST /camera` 写位姿 + 绝对帧锚采一张，
+    # 出逐行 meanLuma / 相邻帧差 / 静态参考差 Δ(a) / 往返差 Δ(b)，只出数 + 七道仪器守卫，无画质
+    # 阈值）。缝按**职责**切四刀（每一刀的判据都不是行数）：
+    #   · rtgi_dolly_metric.cpp  = **纯度量层**（阶梯位姿 / 锚点时序表 / 描述统计 / 滞后比 /
+    #     历史在场性判据），不读文件、不启引擎，被 `selftest_rtgi_dolly.cpp` 闭式直测；
+    #   · rtgi_dolly.cpp         = **采集编排**（交付副本 rtgi 双门 + 可选 NRD 三门 → 三条腿逐行
+    #     「写位姿取回显 → 等绝对帧锚 → /shotburst{n:1}」→ 读图 → 扫日志）+ 命令入口；
+    #   · rtgi_dolly_report.cpp  = **算数 + 出表 + summary**（不判任何东西）；
+    #   · rtgi_dolly_guards.cpp  = **七道仪器守卫**（本命令唯一能决定退出码的地方）。
+    # 切「出表」与「守卫」的判据 = 表的列是**口径**（改它要连文档一起改），守卫的红线随仪器
+    # 反复改；混在一起时两种改动的 diff 互相淹掉（先例 = `temporal_tail_camera.cpp`、
+    # `rtgi_grid_judge.cpp`）。跨 TU 类型与口径常量唯一出处 = `rtgi_dolly.h` / `rtgi_dolly_metric.h`。
+    rtgi_dolly_metric.cpp
+    rtgi_dolly.cpp
+    rtgi_dolly_report.cpp
+    rtgi_dolly_guards.cpp)
 
 target_compile_features(imgqa PRIVATE cxx_std_23)
 target_include_directories(imgqa PRIVATE ${OpenCV_INCLUDE_DIRS})

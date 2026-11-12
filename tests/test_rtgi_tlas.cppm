@@ -54,8 +54,10 @@ module;
  *
  * ⚠ 两条**工具侧**噪声如实记（都不是判据红）：M10 还原后那次构建先撞 clang 前端崩溃（exit 135），
  * 崩后留下一个**截断的** `test_render_list_light.cppm.o` ⟹ 下一次链接报 `.text.startup … defined in
- * discarded section`；删该 TU 的 `.o`/`.pcm` 后单编第一次仍崩、第二次过（债-162 同族，解法照旧
- * "删该 TU 产物再建"）。此后 `just gates` 四步全绿。
+ * discarded section`；删该 TU 的 `.o`/`.pcm` 后单编第一次仍崩、第二次过（当时是旧 build 2 的
+ * #170099；2026-11-12 的 build 3 已修，读数 → `docs/还债实测数据.md` §6）。若构建中途失败留下
+ * 截断的 `.o`/`.pcm`，仍按"删该 TU 产物再建"处置——那是产物卫生，不是 #170099 复现。
+ * 此后 `just gates` 四步全绿。
  *
  * ### 🔴 第二轮变异实测（2026-10-28 改判「只对残差出声」之后；
  * harness = `/tmp/opencode/mutate_rtgi_tlas_r2.py`，日志 = `/tmp/opencode/r2_mutate.log`。

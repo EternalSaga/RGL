@@ -248,9 +248,10 @@ TEST_CASE("rtgi bake：SH 约定源树对账（三份副本必须逐字同；改
 	const std::string sh9 = readStripped(fs::path(kShadersDir) / "sh9.slang");
 	const std::string scene = readStripped(fs::path(kShadersDir) / "scene.slang");
 	const std::string envSh = readStripped(
-		fs::path(kShadersDir).parent_path() / "env_sh.cppm");
-	// 读不到源 = 对账空转（假绿），先钉住它。env_sh.cppm 在 rgl/ 根，测试进程的 CWD 不固定，
-	// 故用 RGL_SHADER_SRC_DIR 的父目录拼绝对路径。
+		fs::path(kShadersDir).parent_path() / "base/env_sh.cppm");
+	// 读不到源 = 对账空转（假绿），先钉住它。测试进程的 CWD 不固定，故从
+	// RGL_SHADER_SRC_DIR 的父目录（= rgl/）拼绝对路径；env_sh.cppm 现住 rgl/base/
+	// （2026-11-12 分层目录搬迁，目录 = 库），搬走它的人会被本条 REQUIRE 顶红。
 	REQUIRE_FALSE(sh9.empty());
 	REQUIRE_FALSE(scene.empty());
 	REQUIRE_FALSE(envSh.empty());

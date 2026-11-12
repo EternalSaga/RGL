@@ -4,12 +4,12 @@ module;
 #include <cmath>          // std::floor / std::fabs（整值归一）
 #include <filesystem>
 #include <nlohmann/json.hpp>
-#include <sol/sol.hpp>
 #include <fmt/format.h>
 
 export module schema_loader;
 
 import rlstd;
+import lua.embed;
 
 namespace RGL {
 
@@ -172,45 +172,44 @@ export inline const char* getString(const nlohmann::json& obj, std::string_view 
 // 不是新造机制：沙箱、读取路径、报错出口全部照抄下面的 loadSchema。
 //
 // 🔴 沙箱不是防攻击（schema 是仓库内文件），是让「在 schema 里写函数 / 读环境」这种形态
-// **当场报错而不是静默生效**：dofile/loadfile/require/package 置 nil 挡住"读别的文件"，
-// 而函数/userdata 值本身转不出 JSON ⟹ 下面必须**抛**，绝不许转成 null 或空串（静默降级
+// **当场报错而不是静默生效**：配置 VM 只装 Lib::None（无 IO / 无 require），而函数 /
+// userdata / 协程值本身转不出 JSON ⟹ 下面必须**抛**，绝不许转成 null 或空串（静默降级
 // 会让"schema 里写了个函数"变成"该字段读起来是空的"，那是最难归因的一类错）。
 //
-// 数字：Lua 5.4 区分整数与浮点，但 sol2 的 `get_type()` 两者都报 `number`。这里按
-// 「值本身是整值」归一为整数（timeout_ms = 2000 必须渲染成 `2000` 而不是 `2000.0`，
-// 否则模板产出的 C++ 字面量带小数点、`uint32_t` 字段当场编不过）。
+// 数字：Lua 区分整数与浮点；这里按「值本身是整值」归一为整数（timeout_ms = 2000 必须
+// 渲染成 `2000` 而不是 `2000.0`，否则模板产出的 C++ 字面量带小数点、`uint32_t` 字段
+// 当场编不过）。
 //
-// 表：键全为 1..n 连续整数 → JSON 数组；全为字符串 → JSON 对象；混合/非连续/其它键类型
-// → 抛（JSON 表达不了，静默挑一种 = 给下游一份看起来正常的错形状）。
+// 表：键全为 0..n-1 连续整数 → JSON 数组；全为字符串 → JSON 对象；混合/非连续/其它键类型
+// → 抛（JSON 表达不了，静默挑一种 = 给下游一份看起来正常的错形状）。🔴 0-based 是
+// luacpp 方言的数组口径，与旧 sol2 的 1..n 不同。
 
 /** 递归深度上限（自引用表的最便宜防线；schema 实际深度 ≤4，留足余量）。 */
 inline constexpr int kLuaJsonMaxDepth = 32;
 
-export nlohmann::json luaValueToJson(const sol::object& value, std::string_view where, int depth);
-
-/** 一个 Lua 表的键值对（显式类型而不是 `auto` 形参：泛型 lambda 里 `.as<T>()` 要写 `template as`）。 */
-using LuaEntry = std::pair<sol::object, sol::object>;
+export nlohmann::json luaValueToJson(const lua::embed::LuaValue& value, std::string_view where,
+	int depth);
 
 /** 一个 Lua 表 → 数组或对象（判据见 luaValueToJson 的注释）。 */
-inline nlohmann::json luaTableToJson(sol::table table, std::string_view where, int depth) {
+inline nlohmann::json luaTableToJson(const lua::embed::LuaTable& table, std::string_view where,
+	int depth) {
 	if (depth > kLuaJsonMaxDepth)
 		throw std::runtime_error(fmt::format(
 			"{}: 嵌套深度超过 {}——自引用表或写错了层级", where, kLuaJsonMaxDepth));
 
-	std::vector<LuaEntry> items;
-	items.reserve(static_cast<size_t>(table.size()));
-	table.for_each([&items](const sol::object& key, const sol::object& val) {
-		items.emplace_back(key, val);
-	});
+	const std::vector<std::pair<lua::embed::LuaValue, lua::embed::LuaValue>> items = table.entries();
 	if (items.empty())
 		return nlohmann::json::object();  // 空表按对象出（nlohmann 的默认形态）
 
-	const bool allInteger = std::ranges::all_of(items, [](const LuaEntry& kv) {
-		return kv.first.get_type() == sol::type::number
-		    && kv.first.as<double>() == std::floor(kv.first.as<double>());
+	const bool allInteger = std::ranges::all_of(items, [](const auto& kv) {
+		const auto kind = kv.first.kind();
+		const std::optional<double> num = kv.first.as_number();
+		return (kind == lua::embed::LuaValue::Kind::Integer
+			|| kind == lua::embed::LuaValue::Kind::Number)
+		    && num && *num == std::floor(*num);
 	});
-	const bool allString = std::ranges::all_of(items, [](const LuaEntry& kv) {
-		return kv.first.get_type() == sol::type::string;
+	const bool allString = std::ranges::all_of(items, [](const auto& kv) {
+		return kv.first.kind() == lua::embed::LuaValue::Kind::String;
 	});
 	if (!allInteger && !allString)
 		throw std::runtime_error(fmt::format(
@@ -218,56 +217,74 @@ inline nlohmann::json luaTableToJson(sol::table table, std::string_view where, i
 
 	if (allString) {
 		nlohmann::json out = nlohmann::json::object();
-		for (const auto& [key, val] : items)
-			out[key.as<std::string>()] =
-				luaValueToJson(val, fmt::format("{}[{}]", where, key.as<std::string>()), depth + 1);
+		for (const auto& [key, val] : items) {
+			const std::string name = key.as_string().value_or(std::string{});
+			out[name] = luaValueToJson(val, fmt::format("{}[{}]", where, name), depth + 1);
+		}
 		return out;
 	}
 
-	std::vector<double> keys;
+	std::vector<std::pair<double, const lua::embed::LuaValue*>> keys;
 	keys.reserve(items.size());
-	for (const auto& [key, _val] : items)
-		keys.push_back(key.as<double>());
-	std::ranges::sort(keys);
-	for (size_t i = 0; i < keys.size(); ++i) {
-		if (keys[i] != static_cast<double>(i + 1))
-			throw std::runtime_error(fmt::format(
-				"{}: 整数键必须是 1..n 连续（第 {} 个键是 {:g}）——"
-				"稀疏数组/0 基下标在 JSON 里没有对应形态",
-				where, i + 1, keys[i]));
-	}
-	nlohmann::json out = nlohmann::json::array();
 	for (const auto& [key, val] : items)
-		out[static_cast<size_t>(key.as<double>()) - 1] = luaValueToJson(
-			val, fmt::format("{}[{:g}]", where, key.as<double>()), depth + 1);
+		keys.emplace_back(key.as_number().value_or(0.0), &val);
+	std::ranges::sort(keys, {}, &std::pair<double, const lua::embed::LuaValue*>::first);
+	for (size_t i = 0; i < keys.size(); ++i)
+		if (keys[i].first != static_cast<double>(i))
+			throw std::runtime_error(fmt::format(
+				"{}: 整数键必须是 0..n-1 连续（第 {} 个键是 {:g}）——"
+				"稀疏数组/非 0 基下标在 JSON 里没有对应形态",
+				where, i, keys[i].first));
+	nlohmann::json out = nlohmann::json::array();
+	for (const auto& [number, val] : keys)
+		out.push_back(luaValueToJson(*val, fmt::format("{}[{:g}]", where, number), depth + 1));
 	return out;
 }
 
-export nlohmann::json luaValueToJson(const sol::object& value, std::string_view where, int depth) {
-	switch (value.get_type()) {
-	case sol::type::lua_nil: return nullptr;
-	case sol::type::boolean: return value.as<bool>();
-	case sol::type::number: {
-		const double num = value.as<double>();
-		if (num == std::floor(num) && std::abs(num) < 9.0e15)
-			return static_cast<int64_t>(num);  // 整值归一（见函数头注释）
-		return num;
+export nlohmann::json luaValueToJson(const lua::embed::LuaValue& value, std::string_view where,
+	int depth) {
+	switch (value.kind()) {
+		case lua::embed::LuaValue::Kind::Nil: return nullptr;
+		case lua::embed::LuaValue::Kind::Boolean: return value.as_bool().value_or(false);
+		case lua::embed::LuaValue::Kind::Integer:
+			return static_cast<int64_t>(value.as_int().value_or(0));
+		case lua::embed::LuaValue::Kind::Number: {
+			const double num = value.as_number().value_or(0.0);
+			if (num == std::floor(num) && std::abs(num) < 9.0e15)
+				return static_cast<int64_t>(num);  // 整值归一（见函数头注释）
+			return num;
+		}
+		case lua::embed::LuaValue::Kind::String:
+			return value.as_string().value_or(std::string{});
+		case lua::embed::LuaValue::Kind::Table:
+			return luaTableToJson(*value.as_table(), where, depth);
+		// 🔴 这三类一律抛：转成 null/空串 = 「schema 里写了函数」静默变成「该字段是空的」
+		case lua::embed::LuaValue::Kind::Function:
+			throw std::runtime_error(fmt::format(
+				"{}: schema 里写了函数值——能力清单是数据，不是代码（沙箱纪律：函数不落地）", where));
+		case lua::embed::LuaValue::Kind::Other:
+			throw std::runtime_error(fmt::format(
+				"{}: schema 里写了无法转成 JSON 的 Lua 值（userdata / 协程 / 未知类型）", where));
 	}
-	case sol::type::string: return value.as<std::string>();
-	case sol::type::table: return luaTableToJson(value.as<sol::table>(), where, depth);
-	// 🔴 这四类一律抛：转成 null/空串 = 「schema 里写了函数」静默变成「该字段是空的」
-	case sol::type::function:
-		throw std::runtime_error(fmt::format(
-			"{}: schema 里写了函数值——能力清单是数据，不是代码（沙箱纪律：函数不落地）", where));
-	case sol::type::userdata:
-	case sol::type::lightuserdata:
-		throw std::runtime_error(fmt::format("{}: schema 里写了 userdata 值", where));
-	case sol::type::thread:
-		throw std::runtime_error(fmt::format("{}: schema 里写了协程值", where));
-	default:
-		throw std::runtime_error(fmt::format("{}: 无法转成 JSON 的 Lua 值", where));
-	}
+	throw std::runtime_error(fmt::format("{}: 无法转成 JSON 的 Lua 值", where));
 }
+
+namespace {
+
+/** 读一份 Lua 源文件（读不到 = 抛；schema_loader 的失败口径是炸，不回落）。 */
+std::string readLuaSource(const std::filesystem::path& path) {
+	std::ifstream in(path);
+	if (!in.is_open())
+		throw std::runtime_error(fmt::format("Failed to load Lua: {}: cannot open file",
+			path.string()));
+	std::string source;
+	char buffer[4096];
+	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
+		source.append(buffer, static_cast<std::size_t>(in.gcount()));
+	return source;
+}
+
+}  // namespace
 
 /**
  * 读一份 Lua 文件并把它的返回值转成 `nlohmann::json`（`render --lua` 的输入面）。
@@ -276,67 +293,62 @@ export nlohmann::json luaValueToJson(const sol::object& value, std::string_view 
  * @throw std::runtime_error 读不到 / 根不是表 / 含函数等不可转换值 / 键形态非法
  */
 export nlohmann::json loadLuaToJson(const std::filesystem::path& luaPath) {
-	sol::state lua;
-	lua.open_libraries(sol::lib::base, sol::lib::table, sol::lib::string, sol::lib::math);
-	lua["dofile"] = sol::nil;
-	lua["loadfile"] = sol::nil;
-	lua["package"] = sol::nil;
-	lua["require"] = sol::nil;
-
+	const std::string source = readLuaSource(luaPath);
 	const std::string path = luaPath.string();
-	auto result = lua.do_file(path.c_str());
-	if (!result.valid()) {
-		const sol::error err = result;
-		throw std::runtime_error(fmt::format("Failed to load Lua: {}: {}", path, err.what()));
-	}
-	if (result.return_count() < 1)
-		throw std::runtime_error(fmt::format("{}: 没有返回值（schema 文件必须 `return {{ … }}`）", path));
-	const sol::object root = result.get<sol::object>(0);  // 0 = 第一个返回值（sol2 的偏移口径）
-	if (root.get_type() != sol::type::table)
+	lua::embed::State state{lua::embed::Lib::None};
+	auto result = state.run_values(source, path);
+	if (!result.outcome.ok)
+		throw std::runtime_error(fmt::format("Failed to load Lua: {}: {}", path,
+			result.outcome.message));
+	if (result.values.empty())
+		throw std::runtime_error(fmt::format(
+			"{}: 没有返回值（schema 文件必须 `return {{ … }}`）", path));
+	const lua::embed::LuaValue& root = result.values.front();
+	if (!root.is_table())
 		throw std::runtime_error(fmt::format(
 			"{}: 根不是表（实际是 {}）——schema 文件必须 `return {{ … }}`", path,
-			static_cast<int>(root.get_type())));
-	return luaTableToJson(root.as<sol::table>(), path, 0);
+			static_cast<int>(root.kind())));
+	return luaTableToJson(*root.as_table(), path, 0);
 }
 
 export Schema loadSchema(const std::filesystem::path& luaPath) {
-	sol::state lua;
-	lua.open_libraries(sol::lib::base, sol::lib::table, sol::lib::string, sol::lib::math);
-	lua["dofile"] = sol::nil;
-	lua["loadfile"] = sol::nil;
-	lua["package"] = sol::nil;
-	lua["require"] = sol::nil;
-
-	auto result = lua.do_file(luaPath.string().c_str());
-	if (!result.valid()) {
-		throw std::runtime_error(fmt::format("Failed to load schema: {}", luaPath.string()));
-	}
-
-	sol::table rootTable = result[0].as<sol::table>();
+	const std::string source = readLuaSource(luaPath);
+	const std::string path = luaPath.string();
+	lua::embed::State state{lua::embed::Lib::None};
+	auto result = state.run_values(source, path);
+	if (!result.outcome.ok)
+		throw std::runtime_error(fmt::format("Failed to load schema: {}: {}", path,
+			result.outcome.message));
+	if (result.values.empty() || !result.values.front().is_table())
+		throw std::runtime_error(fmt::format("Failed to load schema: {}: 根不是表", path));
+	const lua::embed::LuaTable rootTable = *result.values.front().as_table();
 
 	Schema schema;
 
-	sol::table pcArray = rootTable["pushConstants"];
-	if (pcArray.valid() && pcArray.is<sol::table>()) {
-		for (int i = 1; i <= static_cast<int>(pcArray.size()); ++i) {
+	if (const auto pcArray = rootTable.get("pushConstants").as_table()) {
+		for (std::size_t i = 0; i < pcArray->length(); ++i) {
+			const auto pcItem = pcArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!pcItem)
+				throw std::runtime_error(fmt::format("{}: pushConstants[{}] 不是表", path, i));
 			SchemaPushConst pc;
-			sol::table pcItem = pcArray[i];
-			sol::optional<std::string> nameOpt = pcItem["name"];
-			if (nameOpt) pc.name = *nameOpt;
+			if (const auto name = pcItem->get("name").as_string())
+				pc.name = *name;
 
-			sol::table fieldsArray = pcItem["fields"];
-			if (fieldsArray.valid() && fieldsArray.is<sol::table>()) {
-				for (int fi = 1; fi <= static_cast<int>(fieldsArray.size()); ++fi) {
+			if (const auto fieldsArray = pcItem->get("fields").as_table()) {
+				for (std::size_t fi = 0; fi < fieldsArray->length(); ++fi) {
+					const auto fObj = fieldsArray->get(static_cast<std::int64_t>(fi)).as_table();
+					if (!fObj)
+						throw std::runtime_error(fmt::format(
+							"{}: pushConstants[{}].fields[{}] 不是表", path, i, fi));
 					SchemaField f;
-					sol::table fObj = fieldsArray[fi];
-					sol::optional<std::string> fname = fObj["name"];
-					if (fname) f.name = *fname;
-					sol::optional<std::string> ftype = fObj["type"];
-					if (ftype) f.type = *ftype;
-					sol::optional<int> rc = fObj["rowCount"];
-					if (rc) f.rowCount = *rc;
-					sol::optional<int> cc = fObj["columnCount"];
-					if (cc) f.columnCount = *cc;
+					if (const auto fname = fObj->get("name").as_string())
+						f.name = *fname;
+					if (const auto ftype = fObj->get("type").as_string())
+						f.type = *ftype;
+					if (const auto rc = fObj->get("rowCount").as_int())
+						f.rowCount = static_cast<int>(*rc);
+					if (const auto cc = fObj->get("columnCount").as_int())
+						f.columnCount = static_cast<int>(*cc);
 					pc.fields.push_back(std::move(f));
 				}
 			}
@@ -344,45 +356,49 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 		}
 	}
 
-	sol::table dsArray = rootTable["descriptorSlots"];
-	if (dsArray.valid() && dsArray.is<sol::table>()) {
-		for (int i = 1; i <= static_cast<int>(dsArray.size()); ++i) {
+	if (const auto dsArray = rootTable.get("descriptorSlots").as_table()) {
+		for (std::size_t i = 0; i < dsArray->length(); ++i) {
+			const auto dsItem = dsArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!dsItem)
+				throw std::runtime_error(fmt::format("{}: descriptorSlots[{}] 不是表", path, i));
 			SchemaDescSlot ds;
-			sol::table dsItem = dsArray[i];
-			sol::optional<std::string> nameOpt = dsItem["name"];
-			if (nameOpt) ds.name = *nameOpt;
-			sol::optional<int> idx = dsItem["index"];
-			if (idx) ds.index = *idx;
-			sol::optional<std::string> shape = dsItem["shape"];
-			if (shape) ds.shape = *shape;
-			sol::optional<int> hs = dsItem["heapSlotOffset"];
-			if (hs) ds.heapSlotOffset = *hs;
-			sol::optional<std::string> cppName = dsItem["cppName"];
-			if (cppName) ds.cppName = *cppName;
+			if (const auto name = dsItem->get("name").as_string())
+				ds.name = *name;
+			if (const auto idx = dsItem->get("index").as_int())
+				ds.index = static_cast<int>(*idx);
+			if (const auto shape = dsItem->get("shape").as_string())
+				ds.shape = *shape;
+			if (const auto hs = dsItem->get("heapSlotOffset").as_int())
+				ds.heapSlotOffset = static_cast<int>(*hs);
+			if (const auto cppName = dsItem->get("cppName").as_string())
+				ds.cppName = *cppName;
 			schema.descriptorSlots.push_back(std::move(ds));
 		}
 	}
 
-	sol::table vlArray = rootTable["vertexLayouts"];
-	if (vlArray.valid() && vlArray.is<sol::table>()) {
-		for (int i = 1; i <= static_cast<int>(vlArray.size()); ++i) {
+	if (const auto vlArray = rootTable.get("vertexLayouts").as_table()) {
+		for (std::size_t i = 0; i < vlArray->length(); ++i) {
+			const auto vlItem = vlArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!vlItem)
+				throw std::runtime_error(fmt::format("{}: vertexLayouts[{}] 不是表", path, i));
 			SchemaVertexLayout vl;
-			sol::table vlItem = vlArray[i];
-			sol::optional<std::string> nameOpt = vlItem["name"];
-			if (nameOpt) vl.name = *nameOpt;
-			sol::optional<int> stride = vlItem["stride"];
-			if (stride) vl.stride = static_cast<uint32_t>(*stride);
-			sol::table attrsArray = vlItem["attributes"];
-			if (attrsArray.valid() && attrsArray.is<sol::table>()) {
-				for (int ai = 1; ai <= static_cast<int>(attrsArray.size()); ++ai) {
+			if (const auto name = vlItem->get("name").as_string())
+				vl.name = *name;
+			if (const auto stride = vlItem->get("stride").as_int())
+				vl.stride = static_cast<uint32_t>(*stride);
+			if (const auto attrsArray = vlItem->get("attributes").as_table()) {
+				for (std::size_t ai = 0; ai < attrsArray->length(); ++ai) {
+					const auto attrObj = attrsArray->get(static_cast<std::int64_t>(ai)).as_table();
+					if (!attrObj)
+						throw std::runtime_error(fmt::format(
+							"{}: vertexLayouts[{}].attributes[{}] 不是表", path, i, ai));
 					SchemaVertexAttr attr;
-					sol::table attrObj = attrsArray[ai];
-					sol::optional<std::string> aname = attrObj["name"];
-					if (aname) attr.name = *aname;
-					sol::optional<std::string> atype = attrObj["type"];
-					if (atype) attr.type = *atype;
-					sol::optional<int> aoff = attrObj["offset"];
-					if (aoff) attr.offset = static_cast<uint32_t>(*aoff);
+					if (const auto aname = attrObj->get("name").as_string())
+						attr.name = *aname;
+					if (const auto atype = attrObj->get("type").as_string())
+						attr.type = *atype;
+					if (const auto aoff = attrObj->get("offset").as_int())
+						attr.offset = static_cast<uint32_t>(*aoff);
 					vl.attributes.push_back(std::move(attr));
 				}
 			}
@@ -390,15 +406,16 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 		}
 	}
 
-	sol::table ctArray = rootTable["constants"];
-	if (ctArray.valid() && ctArray.is<sol::table>()) {
-		for (int i = 1; i <= static_cast<int>(ctArray.size()); ++i) {
+	if (const auto ctArray = rootTable.get("constants").as_table()) {
+		for (std::size_t i = 0; i < ctArray->length(); ++i) {
+			const auto ctItem = ctArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!ctItem)
+				throw std::runtime_error(fmt::format("{}: constants[{}] 不是表", path, i));
 			SchemaConstant ct;
-			sol::table ctItem = ctArray[i];
-			sol::optional<std::string> ctName = ctItem["name"];
-			if (ctName) ct.name = *ctName;
-			sol::optional<int> ctValue = ctItem["value"];
-			if (ctValue) ct.value = static_cast<uint32_t>(*ctValue);
+			if (const auto ctName = ctItem->get("name").as_string())
+				ct.name = *ctName;
+			if (const auto ctValue = ctItem->get("value").as_int())
+				ct.value = static_cast<uint32_t>(*ctValue);
 			schema.constants.push_back(std::move(ct));
 		}
 	}

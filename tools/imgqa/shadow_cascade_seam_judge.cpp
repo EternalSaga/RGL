@@ -2,7 +2,7 @@
 // 跨 TU 面在 shadow_cascade_seam.h；本文件只出 Verdict，不碰引擎、不读像素）。
 //
 // 判决方向的完整论证（含「为什么必须差分、单张屏幕空间统计量为什么被证伪」）住
-// `shadow_cascade_seam.cpp` 头注；容差理由的**用户可见版**住 `judgments_table_seam.cpp`
+// `shadow_cascade_seam.cpp` 头注；容差理由的**用户可见版**住 `tools/imgqa/data/judgments.lua`
 // （`imgqa check` 打印的就是它，两边口径必须一致，改一边必须改另一边）。
 //
 // ## 🔴 J1 今天是红的，而**红是正确的交付内容**

@@ -65,12 +65,6 @@
       "name": "inja"
     },
     {
-      "name": "lua"
-    },
-    {
-      "name": "sol2"
-    },
-    {
       "name": "vulkan-memory-allocator"
     },
     {
@@ -87,12 +81,6 @@
       "features": [
         "png"
       ]
-    }
-  ],
-  "overrides": [
-    {
-      "name": "lua",
-      "version": "5.4.8"
     }
   ]
 }

@@ -37,6 +37,7 @@ module;
  *      （dontCare → store）。改的是入参，故「装饰不该改图」这种直觉是错的。
  */
 #include <doctest/doctest.h>
+#include <cstdio>            // 阳性锚点的格式名打印（doctest 把 std::string 当容器打印成字节表）
 #include <initializer_list>  // 必须：modules 下 std::initializer_list 不从 import rlstd 带进来
                              // （clang 需要本 TU 的 GMF 里有一个真 STL 头才声明它）
 
@@ -2121,6 +2122,27 @@ size_t inputIndexOf(const RgPassDesc& p, std::string_view name) {
 	return static_cast<size_t>(-1);
 }
 
+/**
+ * 一张 ReSTIR 附件的**规格形状**判据（格式 / 缩放 / storage / history 四项一次查完）。
+ *
+ * 为什么做成一个函数而不是把四个 CHECK 在调用点写三遍：那三遍的**唯一**差别就是
+ * `storage`/`history` 这两个 bool 的组合，而写三遍 ⟹ 有人改格式时只改一处。
+ * 🔴 两个 bool 必须**成对**判（而不是只判 history）：`storageImage=false` 而 `history=true`
+ * 是"写者是 blit"这一条契约的两面，只判一面就允许「hist 多给一枚 STORAGE usage」——
+ * 那不会让本测试红，只会在启动期 `checkSpec` 的项数对账里红（离根因更远）。
+ * @return false = 附件不在图里，或四项里任一项不符（调用点 CHECK 本返回值）
+ */
+bool restirAttachmentShape(const RgGraphDesc& d, std::string_view name, bool storage,
+		bool history) {
+	const auto att = std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
+	if (att == d.attachments.end())
+		return false;
+	return att->kind == RgAttachmentKind::offscreen
+		&& att->format == std::string{kRtgiMomentFormat}
+		&& att->format != std::string{kRtgiSignalFormat} && att->extentScale == kRestirScale
+		&& att->storageImage == storage && att->history == history;
+}
+
 }  // namespace
 
 TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾追加** rtgi_diffuse_full，"
@@ -2148,7 +2170,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const auto lightInputsBefore = d.passes[lightBefore].inputs;
 	const auto transInputsBefore = d.passes[transBefore].inputs;
 
-	REQUIRE(decorateRtgiTracePass(d, false));
+	REQUIRE(decorateRtgiTracePass(d, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 
 	// ── 附件形状（单一真相源 = kRtgi* 常量，装饰器不写第二份字面量）──
 	const auto att = std::ranges::find(d.attachments, std::string{kRtgiSignalName},
@@ -2348,7 +2370,7 @@ TEST_CASE("decorateRtgiTracePass 的消费者边：light / transparent **末尾�
 	const size_t drop = passIndexOf(d2, "transparent");
 	REQUIRE(drop != d2.passes.size());
 	d2.passes.erase(d2.passes.begin() + static_cast<long>(drop));
-	REQUIRE(decorateRtgiTracePass(d2, false));
+	REQUIRE(decorateRtgiTracePass(d2, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 	const size_t light2 = passIndexOf(d2, "light");
 	CHECK(inputIndexOf(d2.passes[light2], std::string{kRtgiDiffuseFullName})
 		== d2.passes[light2].inputs.size() - 1);
@@ -2381,7 +2403,7 @@ TEST_CASE("rtgi 历史附件的**阳性**判据：删掉帧末 rtgi_commit → c
 	// 消费者照吃、画面照动，只是历史永远是未初始化内容。那正是本项目反复登记的
 	// 「看起来已完工的半吊子」，而四枚截图锚在门关态对它结构性失明。
 	auto d = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(d, false));
+	REQUIRE(decorateRtgiTracePass(d, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 	const size_t commitIdx = passIndexOf(d, kRtgiCommitPassName);
 	REQUIRE(commitIdx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commitIdx));
@@ -2405,7 +2427,7 @@ TEST_CASE("rtgi 二阶矩历史附件的**阳性**判据：删掉帧末 rtgi_com
 	// （未初始化读在多数驱动上 = 全零 ⟹ var = m2−m1² 偏负被 clamp 到 0 ⟹ à-trous 退化成纯空间
 	// 均值滤波）。这正是"看起来更好"的静默错，四枚门关锚对它结构性失明。
 	auto d = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(d, false));
+	REQUIRE(decorateRtgiTracePass(d, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 	const size_t commit2Idx = passIndexOf(d, kRtgiCommit2PassName);
 	REQUIRE(commit2Idx != d.passes.size());
 	d.passes.erase(d.passes.begin() + static_cast<long>(commit2Idx));
@@ -2426,7 +2448,7 @@ TEST_CASE("rtgi.sky_nee 的图声明：门开时 skynee 插在 trace 之后且 t
 	//      图照编得过、画面照动，只是水波一点不减。这类「加了东西但没接上」正是四枚锚
 	//      结构性失明、只能靠图声明断言抓的形态。
 	auto off = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(off, false));
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 	CHECK(passIndexOf(off, kRtgiSkyNeePassName) == off.passes.size());
 	CHECK(std::ranges::find(off.attachments, std::string{kRtgiSignalNeeName},
 		&RgAttachmentDesc::name) == off.attachments.end());
@@ -2434,7 +2456,7 @@ TEST_CASE("rtgi.sky_nee 的图声明：门开时 skynee 插在 trace 之后且 t
 		std::string{kRtgiSignalName}) != static_cast<size_t>(-1));
 
 	auto on = deferredRenderGraphDesc();
-	REQUIRE(decorateRtgiTracePass(on, true));
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/true, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
 	const size_t traceIdx = passIndexOf(on, kRtgiTracePassName);
 	const size_t neeIdx = passIndexOf(on, kRtgiSkyNeePassName);
 	REQUIRE(neeIdx == traceIdx + 1);  // 紧跟 trace：它读的 rtgi_signal 就是 trace 刚写的
@@ -2477,6 +2499,795 @@ TEST_CASE("rtgi.sky_nee 的图声明：门开时 skynee 插在 trace 之后且 t
 	// 变异红线：把插入位置挪到 light 之后 → 本行红（skynee 读不到本帧 signal，编译期就拒，
 	// 说明这条边真的在承重）；只加 pass 不换 temporal 输入名 → 上面那两条换名断言红。
 	expectCompileOk(on);
+}
+
+// ── ReSTIR GI（门 `rtgi.restir`）的图形态：三条 pass + 十八张图 + 七条历史提交 ────────────────
+//
+// 与上面 skynee 那条同一条量法（量**图声明**，与逐位截图锚独立）。要挡的静默错按代价排：
+//   ① 门关却插了 pass / 落了附件 —— 出厂默认行为被改（四枚逐位锚会红，那是好事）；
+//   ② 门开却**留着**对照臂那五张附件 —— 白分配五张半分辨率图 + 每帧两条无人读的 blit，
+//      而「附件从未被读」的 warning 只在 checks 里响，不在验收上响；
+//   ③ 门开插了三条 pass 但 resolve 写的不是 `rtgi_fixed` —— **一条没人读的边不会报错**；
+//   ④ reservoir 少接一张 —— 画面照动、compile 照过、VVL 照静默，只有一个字段是错的；
+//   ⑤ 🔴 **第 2 段新增，代价最高的一条**：resolve 的输入接回 **init** 的四张而不是 temporal
+//      的四张。它**不会崩、不会 compile 红、不会 VVL 响**，画面与门关 K=4 逐位相同，
+//      唯一后果是每帧白跑一条带可见性射线的 pass —— 那正是本项目反复要抓的
+//      「看起来已完工的半吊子」。下面「resolve 读 temporal 四张且**不读** init 四张」
+//      那组正反双向断言是它唯一的机器判据。
+//   ⑥ commit blit 与 temporal 输出**错位配对**（hist1 接 temporal0）—— 症状是
+//      "normal/M 通道读到上一帧的 radiance/age"，一整类不报错的垃圾。第 2.5 段起配对由
+//      `RgHistoryCommit` 三元组表达（pass 名 + 源 + 目的住同一个元素），错位**在类型上**
+//      表达不出来；本用例判的是三元组的**内容**仍是那七对正确的图。
+//   ⑦ 🔴 **第 2.5 段新增**：primary 接收面的三张当前图 / 三张历史图**没接上**。
+//      它的失效形态与 ⑤ 同族：画面照动、compile 照过、VVL 照静默，只是 temporal 的表面
+//      匹配退回"拿当前 G-buffer 当上一帧"—— 而那正是第 2 段实测**结构上失效**的判据
+//      （接受率 100%、切机位后也不拒，读数 → `restir_temporal.comp.slang` 文件头）。
+//      所以"这三张图在不在图里"不是洁癖，是那条判据有没有在跑的**唯一**机器证据。
+//   ⑧ 🔴 **第 3 段新增，与 ⑤ 同族**：resolve 的输入接回 **temporal** 的四张而不是 spatial 的
+//      四张。代价比 ⑤ 当年更隐蔽——接回 temporal 只等于"少一层同帧去噪"，画面看着正常、
+//      spatial 每帧照跑、GPU 时间照付，VVL 全程静默。判据 = 「resolve 读 spatial 四张」的
+//      正向 + 「不读 temporal 四张、不读 init 四张」的反向，三组一起写。
+//      同族第二条：spatial **不该有任何跨帧边**（不读 hist、不读接收面历史、不被任何
+//      commit blit 碰）。"没有跨帧状态"是本段"结构上不可能产生运动瞬态"这条论证的
+//      实现侧根据，多一条跨帧边就把它作废了。
+// ⚠ 本用例的"门开"= `restir = true` **且** `restir_spatial = true`（第 3 段那两档一起开）。
+// 第 4 刀把 spatial 拆成独立门之后，"restir 开而 spatial 关"（= 出厂实验臂的默认形态）由
+// 下面那条 `rtgi.restir_spatial 的门控` 用例单独判，两档各测一遍，不共用断言。
+TEST_CASE("rtgi.restir + restir_spatial 的图声明：门开时四条 pass 替换生产段、二十二张图齐、七条历史提交按三元组配对；门关时全不存在") {
+	// ── 门关（出厂默认）：ReSTIR 的一切都不在图里 ──
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+	CHECK(passIndexOf(off, kRestirInitPassName) == off.passes.size());
+	CHECK(passIndexOf(off, kRestirTemporalPassName) == off.passes.size());
+	CHECK(passIndexOf(off, kRestirSpatialPassName) == off.passes.size());
+	CHECK(passIndexOf(off, kRestirResolvePassName) == off.passes.size());
+	for (const auto name : {kRestirReservoir0Name, kRestirReservoir1Name, kRestirReservoir2Name,
+				kRestirVarianceName, kRestirTemporal0Name, kRestirTemporal1Name,
+				kRestirTemporal2Name, kRestirTemporalMetaName, kRestirHist0Name,
+				kRestirHist1Name, kRestirHist2Name, kRestirHistMetaName,
+				kRestirSurface0Name, kRestirSurface1Name, kRestirSurface2Name,
+				kRestirSurfaceHist0Name, kRestirSurfaceHist1Name, kRestirSurfaceHist2Name,
+				kRestirSpatial0Name, kRestirSpatial1Name, kRestirSpatial2Name,
+				kRestirSpatialMetaName})
+		CHECK(std::ranges::find(off.attachments, std::string{name}, &RgAttachmentDesc::name)
+			== off.attachments.end());
+	// 🔴 七条历史提交 blit 也不在图里（判据 ⑥ 的反向半边：门关 = 一条都不发，
+	// 而不是"发了但写一张不存在的附件"，那条 compile 会红，反倒是好事）。
+	for (const auto& c : kRestirCommits)
+		CHECK(passIndexOf(off, c.passName) == off.passes.size());
+	// 对照臂那三条照在（门关 = 逐字原行为，四枚出厂锚的前提）。
+	CHECK(passIndexOf(off, kRtgiTracePassName) != off.passes.size());
+	CHECK(passIndexOf(off, kRtgiTemporalPassName) != off.passes.size());
+	CHECK(passIndexOf(off, kRtgiHistoryFixPassName) != off.passes.size());
+
+	// ── 门开：生产段换成三条，对照臂那三条一条都不在 ──
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/false, /*restir=*/true, /*spatial=*/true, /*nrdShape=*/false));
+	const size_t initIdx = passIndexOf(on, kRestirInitPassName);
+	const size_t temporalIdx = passIndexOf(on, kRestirTemporalPassName);
+	const size_t spatialIdx = passIndexOf(on, kRestirSpatialPassName);
+	const size_t resolveIdx = passIndexOf(on, kRestirResolvePassName);
+	REQUIRE(initIdx != on.passes.size());
+	// 🔴 四条的**相对顺序**是判据：temporal 读 init 本帧刚写的四张、spatial 读 temporal 本帧
+	// 刚写的四张、resolve 读 **spatial** 本帧刚写的四张。顺序反了 = 读前置编译期拒（响亮），
+	// 所以这里量的不是"会不会红"，而是"插入基准有没有随生产段条数漂"（写死 `lightIdx + 1`
+	// 的那版会把 resolve 插到 temporal 之前，compile 红 —— 但报错点离根因隔了两个函数）。
+	REQUIRE(temporalIdx == initIdx + 1);
+	REQUIRE(spatialIdx == initIdx + 2);
+	REQUIRE(resolveIdx == initIdx + 3);
+	CHECK(passIndexOf(on, kRtgiTracePassName) == on.passes.size());
+	CHECK(passIndexOf(on, kRtgiTemporalPassName) == on.passes.size());
+	CHECK(passIndexOf(on, kRtgiHistoryFixPassName) == on.passes.size());
+	CHECK(passIndexOf(on, kRtgiSkyNeePassName) == on.passes.size());
+
+	// 判据 ②：对照臂独有的五张附件**不申报**（写者与读者都被替换掉了）。
+	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiAccum2Name, kRtgiHistName,
+			 kRtgiHist2Name})
+		CHECK(std::ranges::find(on.attachments, std::string{name}, &RgAttachmentDesc::name)
+			== on.attachments.end());
+	// 对照臂帧末两条 commit blit 也不发（它们要写的 hist/hist2 在本臂没申报）。
+	CHECK(passIndexOf(on, kRtgiCommitPassName) == on.passes.size());
+	CHECK(passIndexOf(on, kRtgiCommit2PassName) == on.passes.size());
+
+	// 去噪尾**原样复用**（这是本段读数可归因到「时域复用」一件事上的图侧前提）。
+	CHECK(passIndexOf(on, kRtgiAtrous0PassName) == resolveIdx + 1);
+	CHECK(passIndexOf(on, kRtgiUpsamplePassName) != on.passes.size());
+	for (const auto& stage : kRtgiAtrousStages)
+		CHECK(passIndexOf(on, stage.passName) != on.passes.size());
+
+	// ── init 的读写面 ──
+	const auto& init = on.passes[initIdx];
+	CHECK(init.kind == RgPassKind::compute);
+	CHECK(init.state == std::string{kRestirInitPassName});  // state 名 = 注册表条目名
+	// 判据 ④：七条 storageImageWrite 输出**齐**（少一条 = 那条通道指到别的图的 storage 槽，
+	// 画面照动、compile 照过、VVL 照静默 —— 本行是它唯一的机器判据）。
+	// 🔴 第 2.5 段起第 5/6/7 条 = primary 接收面（判据 ⑦）：它们与 reservoir 四张**同一次 dispatch**
+	//   写（另开一条 pass 重建 P/N/材质 = 第二个 uv/深度纹素口径），条数断言一并覆盖它们。
+	REQUIRE(init.outputs.size() == 7);
+	for (size_t i = 0; i < kRestirReservoirNames.size(); ++i) {
+		CHECK(init.outputs[i].attachment == std::string{kRestirReservoirNames[i]});
+		CHECK(init.outputs[i].usage == RgUsage::storageImageWrite);
+	}
+	CHECK(init.outputs[3].attachment == std::string{kRestirVarianceName});
+	CHECK(init.outputs[3].usage == RgUsage::storageImageWrite);
+	for (size_t i = 0; i < kRestirSurfaceImageNames.size(); ++i) {
+		CHECK(init.outputs[4 + i].attachment == std::string{kRestirSurfaceImageNames[i]});
+		CHECK(init.outputs[4 + i].usage == RgUsage::storageImageWrite);
+	}
+	CHECK(inputIndexOf(init, std::string{kDepthName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(init, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+	CHECK(init.compute.sizeFrom == std::string{kRestirReservoir0Name});
+	CHECK(init.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+
+	// ── temporal 的读写面（第 2 段新增）──
+	const auto& temporal = on.passes[temporalIdx];
+	CHECK(temporal.kind == RgPassKind::compute);
+	CHECK(temporal.state == std::string{kRestirTemporalPassName});
+	REQUIRE(temporal.outputs.size() == 4);
+	for (size_t i = 0; i < kRestirTemporalImageNames.size(); ++i) {
+		CHECK(temporal.outputs[i].attachment == std::string{kRestirTemporalImageNames[i]});
+		CHECK(temporal.outputs[i].usage == RgUsage::storageImageWrite);
+	}
+	// 输入 = depth + normal + init 四张 + hist 四张 + **接收面历史三张** = **13 条**。
+	// 🔴 判的是条数而不是"每条都在"：条数少一条的形态是"某张图根本没接"，
+	// 而 `inputIndexOf` 逐条查在漏接**同一张**时也会红，两者等价；但条数断言额外能抓
+	// "多接一条"（多一条边 = 节点体多一条没映射的描述符，VVL 报布局不符）。
+	REQUIRE(temporal.inputs.size() == 13);
+	CHECK(inputIndexOf(temporal, std::string{kDepthName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(temporal, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+	for (const auto name : kRestirInitImageNames)
+		CHECK(inputIndexOf(temporal, std::string{name}) != static_cast<size_t>(-1));
+	for (const auto name : kRestirHistImageNames)
+		CHECK(inputIndexOf(temporal, std::string{name}) != static_cast<size_t>(-1));
+	// 判据 ⑦：三张接收面历史**必须**是 temporal 的输入（缺了 = 表面匹配/材质判据退化）。
+	for (const auto name : kRestirSurfaceHistImageNames)
+		CHECK(inputIndexOf(temporal, std::string{name}) != static_cast<size_t>(-1));
+	// 🔴 反向半边：temporal 读的是接收面**历史**，不是本帧那三张（读成本帧那三张 = 拿自己
+	// 与自己比相似度，距离恒 0、判据恒过 —— 第 2 段那个失效形态的另一种写法，不报错）。
+	for (const auto name : kRestirSurfaceImageNames)
+		CHECK(inputIndexOf(temporal, std::string{name}) == static_cast<size_t>(-1));
+	CHECK(temporal.compute.sizeFrom == std::string{kRestirTemporal0Name});
+	CHECK(temporal.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+
+	// 判据 ⑨（第 3 段，被一次真实的插入基准错逼出来的）：**去噪尾整段必须在 light 之前**。
+	// 为什么这条最值钱的断言此前不存在：`insertRestirPasses` 的返回值 = 去噪尾的插入基准，
+	// 而它的偏移全是**相对原始 lightIdx 的绝对量**（每插一条 pass，light 自己也被推后一格）。
+	// 加 spatial 时把返回值从 +3 改成 +4（"最后一条之后一格"的直觉），现场是
+	// `light` 读到**本帧还没人写过**的 `rtgi_diffuse_full` ⟹ 图编译期响亮拒绝。
+	// 它今天红得起来，是因为**恰好** light 声明了那条输入边；而"resolve 排到 light 之后"
+	// 这件事本身（写 fixed 排到读 fixed 之后）图是**不报**的 —— 症状只是 GI 慢一帧。
+	// ⟹ 判据按四条 pass 与 upsample / light 的**下标全序**写，不判"存在"。
+	{
+		const size_t upIdx = passIndexOf(on, kRtgiUpsamplePassName);
+		const size_t litIdx = passIndexOf(on, std::string_view{"light"});
+		CHECK(upIdx != on.passes.size());
+		CHECK(litIdx != on.passes.size());
+		CHECK(initIdx < temporalIdx);
+		CHECK(temporalIdx < spatialIdx);
+		CHECK(spatialIdx < resolveIdx);
+		CHECK(resolveIdx < passIndexOf(on, kRtgiAtrous0PassName));
+		CHECK(passIndexOf(on, kRtgiAtrous2PassName) < upIdx);
+		CHECK(upIdx < litIdx);   // 🔴 这一条就是本次实测红过的那条
+	}
+
+	// ── spatial 的读写面（第 3 段新增）──
+	const auto& spatial = on.passes[spatialIdx];
+	CHECK(spatial.kind == RgPassKind::compute);
+	CHECK(spatial.state == std::string{kRestirSpatialPassName});
+	REQUIRE(spatial.outputs.size() == 4);
+	for (size_t i = 0; i < kRestirSpatialImageNames.size(); ++i) {
+		CHECK(spatial.outputs[i].attachment == std::string{kRestirSpatialImageNames[i]});
+		CHECK(spatial.outputs[i].usage == RgUsage::storageImageWrite);
+	}
+	// 输入 = depth + normal + **albedo**（材质相似）+ temporal 四张 = **7 条**。
+	// 🔴 判条数不判"每条都在"的理由逐字同 temporal 那段（条数断言额外能抓"多接一条"）。
+	REQUIRE(spatial.inputs.size() == 7);
+	CHECK(inputIndexOf(spatial, std::string{kDepthName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(spatial, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(spatial, std::string{kGBufferAlbedoName}) != static_cast<size_t>(-1));
+	for (const auto name : kRestirTemporalImageNames)
+		CHECK(inputIndexOf(spatial, std::string{name}) != static_cast<size_t>(-1));
+	// 🔴 反向半边 ①：spatial **不读** init 的四张。读了就是"合并的是没过时域的那一份"，
+	//   与规格 §6.1 的 pass 顺序相反；本臂（M=0）下两者逐位相同 ⟹ **画面看不出来**，
+	//   只有这条断言能看出输入接错了一批。
+	for (const auto name : kRestirInitImageNames)
+		CHECK(inputIndexOf(spatial, std::string{name}) == static_cast<size_t>(-1));
+	// 🔴 反向半边 ②：spatial **不读**任何 hist / 接收面历史 —— 本段没有跨帧状态是它的
+	//   存在理由（"spatial 结构上不可能产生运动瞬态"），多一条跨帧边就是打自己脸。
+	for (const auto name : kRestirHistImageNames)
+		CHECK(inputIndexOf(spatial, std::string{name}) == static_cast<size_t>(-1));
+	for (const auto name : kRestirSurfaceHistImageNames)
+		CHECK(inputIndexOf(spatial, std::string{name}) == static_cast<size_t>(-1));
+	CHECK(spatial.compute.sizeFrom == std::string{kRestirSpatial0Name});
+	CHECK(spatial.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+
+	// ── resolve 的读写面（判据 ③：输出必须是**既有的** fixed / fixed2）──
+	const auto& resolve = on.passes[resolveIdx];
+	REQUIRE(resolve.outputs.size() == 2);
+	CHECK(resolve.outputs[0].attachment == std::string{kRtgiFixedName});
+	CHECK(resolve.outputs[1].attachment == std::string{kRtgiFixed2Name});
+	// 🔴🔴 判据 ⑤ 的正反双向半边（本用例最值钱的两组断言）。第 3 段起正向换成 **spatial**：
+	// 正向 = resolve 读 spatial 的四张；反向 = resolve **不读** temporal 的四张；
+	// 标准 final MIS 另行正向要求读 init 的四张（本仓的 initial sample reservoir 来源）。
+	// 只写正向的话，"三组都接"也能过，而那是同一个静默错的另一种形态（读哪一张由描述符
+	// 顺序决定，而节点体的顺序与图声明的顺序是两条独立的路）。
+	// ⚠ 第 3 段把"接回上一段"这条错路的**代价**放大了：接回 temporal 只等于"少一层同帧去噪"，
+	//   画面看着正常、spatial 每帧照跑、GPU 时间照付 —— 正是本项目反复要抓的
+	//   「看起来已完工的半吊子」，而这条反向断言是它唯一的机器判据。
+	for (const auto name : kRestirSpatialImageNames)
+		CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+	for (const auto name : kRestirTemporalImageNames)
+		CHECK(inputIndexOf(resolve, std::string{name}) == static_cast<size_t>(-1));
+	// 标准 final MIS：resolve 额外读 init 的四张作为 initial sample reservoir。
+	for (const auto name : kRestirInitImageNames)
+		CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+	// ⚠ 第 5 刀换向：本 pass **要读** gbuffer_normal（天空亮格 NEE 的 cosθ）。原来这条反向
+	// 断言守的是"不多绑一条边"（那时它只做 final shading，色度已在 reservoir.radiance 里）。
+	// 现在正向钉它，且**恒在**不按 `rtgi.sky_nee` 分叉 —— 图边与节点体的描述符是两条独立的
+	// 路，两边同进同退才不会漂（本仓实测过只改一边的静默错）。
+	CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+	CHECK(resolve.compute.sizeFrom == std::string{kRtgiFixedName});
+
+	// ── 十八张图的形态：rgba32_sfloat（**不是** rgba16_sfloat）+ 半分辨率 ──
+	// 格式判据不是洁癖：weightSum = 1/pdf 能冲到 1e7，fp16 的 65504 上限会**静默夹住**它，
+	// 症状是"少数像素的 GI 突然变成常数"，既不崩也不 VVL 响。
+	// 🔴 三个 flag 组（storage/history）就是三张表的差别，逐组点名：
+	//  · init 四张 + temporal 四张 = compute 写 ⟹ storageImage=true、history=false；
+	//  · hist 四张 = 帧末 blit 写 ⟹ storageImage=**false**（多给一枚 STORAGE usage 会被
+	//    启动期与逐帧两侧 `checkSpec` 的项数对账报漂移）、history=**true**（跨帧读豁免读前置）。
+	for (const auto name : kRestirInitImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/true, /*history=*/false));
+	for (const auto name : kRestirTemporalImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/true, /*history=*/false));
+	for (const auto name : kRestirHistImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/false, /*history=*/true));
+	// 判据 ⑦：接收面三张当前图 = compute 写（storage），三张历史 = 帧末 blit 写（history）。
+	// 🔴 规格与 reservoir 那批**逐字相同**是刻意的（同格式同缩放）：漂了就换描述符种类，
+	//   启动期与逐帧两侧 `checkSpec` 的项数对账会报 —— 这里判的是"图声明侧"的同一件事。
+	for (const auto name : kRestirSurfaceImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/true, /*history=*/false));
+	for (const auto name : kRestirSurfaceHistImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/false, /*history=*/true));
+	// 判据 ⑧（第 3 段）：spatial 四张 = compute 写（storage），且**一律不是 history**。
+	// 🔴 `history=true` 在这里是**错的**：本段没有跨帧状态，给了就等于申报一条"本帧没人写
+	//   却要跨帧读"的边，而那条豁免会让"某帧真的漏写"这件事静默通过。
+	for (const auto name : kRestirSpatialImageNames)
+		CHECK(restirAttachmentShape(on, name, /*storage=*/true, /*history=*/false));
+
+	// ── 判据 ⑥：七条 commit blit 的三元组**内容**逐条对账，且在图末 ──
+	// 🔴 期望值**不抄 `restirCommits(true)`**（抄它 = 恒真断言，那张表整个写错也测不出来 ——
+	//   正是「单一来源不承重、访问路径必须消费那个来源」那条反的形态）。这里按
+	//   "哪张源该进哪张目的"这条**语义**独立写死，表与语义不一致就红。
+	constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kWantCommits{{
+		{kRestirSpatial0Name, kRestirHist0Name},
+		{kRestirSpatial1Name, kRestirHist1Name},
+		{kRestirSpatial2Name, kRestirHist2Name},
+		{kRestirSpatialMetaName, kRestirHistMetaName},
+		{kRestirSurface0Name, kRestirSurfaceHist0Name},
+		{kRestirSurface1Name, kRestirSurfaceHist1Name},
+		{kRestirSurface2Name, kRestirSurfaceHist2Name}}};
+	// 🔴 判据 ⑧ 的另一半（标准 ST-ReSTIR）：spatial 门开时前四条提交的源必须是 **spatial**
+	// 四张（下一帧 temporal 读上一帧最终结果；规格 §6.1 的帧末 blit 源），**不许**退回 temporal。退回的症状 = spatial 每帧照跑、画面照动、VVL 照静默，
+	// 但跨帧累积又变成 temporal-only —— 正是这条测试要抓的"看起来改了、实际没改"。
+	const auto& commits = restirCommits(/*spatial=*/true);
+	for (const auto& c : commits)
+		CHECK(std::ranges::find(kRestirTemporalImageNames, c.source)
+			== kRestirTemporalImageNames.end());
+	REQUIRE(commits.size() == kWantCommits.size());
+	for (size_t i = 0; i < commits.size(); ++i) {
+		const size_t idx = passIndexOf(on, commits[i].passName);
+		REQUIRE(idx != on.passes.size());
+		const auto& blit = on.passes[idx];
+		CHECK(blit.kind == RgPassKind::blit);
+		REQUIRE(blit.outputs.size() == 1);
+		REQUIRE(blit.inputs.size() == 1);
+		// 源 = 本帧写的那张、目的 = 下一帧读的那张（错位 = 通道串味，不报错的垃圾）。
+		CHECK(blit.inputs[0].attachment == std::string{kWantCommits[i].first});
+		CHECK(blit.outputs[0].attachment == std::string{kWantCommits[i].second});
+		CHECK(blit.inputs[0].usage == RgUsage::transferRead);
+		CHECK(blit.outputs[0].usage == RgUsage::transferWrite);
+		// 提交必须在**去噪尾之后**（本帧所有对 temporal 图的读要先于提交完成）。
+		CHECK(idx > passIndexOf(on, kRtgiUpsamplePassName));
+		CHECK(idx > temporalIdx);
+	}
+
+	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽、history 附件本帧有写者）。
+	// 变异红线：把 resolve 插到 temporal **之前** → 本行红（读前置编译期拒）；
+	// 删掉任意一条 commit blit → 本行红（`history=true` 的附件本帧无人写，编译期⑤拒）；
+	// 把 resolve 的输出换成一张新附件 → 上面那两条 outputs 断言红，而 à-trous 会读未写的 fixed。
+	expectCompileOk(on);
+}
+
+TEST_CASE("rtgi.sky_nee 与 rtgi.restir 共存：实验臂不插 rtgi_skynee、不申报 signal_nee，NEE 落在 resolve 内") {
+	// ── 本用例钉的是第 5 刀的门控形态 ──
+	// 第 1 段起两门互斥，理由是「rtgi_skynee 那条 pass 在实验臂里没有输入也没有输出」——
+	// 那条理由到今天仍然成立，成立的是那条 **pass**，不是那件**事**。第 5 刀把同一件事
+	//（把太阳格从随机采样里拿掉、改成确定性 NEE）落到 `restir_resolve` 内部。
+	// ⟹ 图侧的断言因此是**反向**的：实验臂里那条 pass 与那张附件**都不许在**。
+	// 漏掉这条 if 的现场不是崩溃，是"白分配一张半分辨率 RGBA16F + 每帧一条 never-used 警告"
+	//（Stage 3 的 spatial 附件实测过同型形态）。
+	auto on = deferredRenderGraphDesc();  // 非 const：装饰器原地改图
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/true, /*restir=*/true, /*spatial=*/false, /*nrdShape=*/false));
+	CHECK(passIndexOf(on, kRtgiSkyNeePassName) == on.passes.size());
+	CHECK(std::ranges::find(on.attachments, std::string{kRtgiSignalNeeName},
+		&RgAttachmentDesc::name) == on.attachments.end());
+	// 对照臂独有的那三张也不许被牵连进来（signal / accum / hist 整条链都被替换掉了）。
+	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiHistName})
+		CHECK(std::ranges::find(on.attachments, std::string{name}, &RgAttachmentDesc::name)
+			== on.attachments.end());
+	// resolve 要读 normal（NEE 的 cosθ），且这条边**不随 skyNee 变**（下面 off 档同样有）。
+	const size_t resolveIdx = passIndexOf(on, kRestirResolvePassName);
+	REQUIRE(resolveIdx != on.passes.size());
+	CHECK(inputIndexOf(on.passes[resolveIdx], std::string{kGBufferNormalName})
+		!= static_cast<size_t>(-1));
+	CHECK(on.passes[resolveIdx].inputs.size() == 10);  // + final MIS 的 init 四张
+	expectCompileOk(on);
+
+	// 对照：skyNee 关时实验臂的图**逐条同**（NEE 是 resolve 内部的事，图形态不随它变）。
+	// 🔴 这条"两档图形态相同"是本刀选择"加在 resolve 里而不是新插一条 pass"的直接后果，
+	// 也是 A/B 读数可归因的前提：去噪尾与消费者一个字没动。
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false, /*nrdShape=*/false));
+	REQUIRE(off.passes.size() == on.passes.size());
+	REQUIRE(off.attachments.size() == on.attachments.size());
+	for (size_t i = 0; i < on.passes.size(); ++i) {
+		CHECK(off.passes[i].name == on.passes[i].name);
+		CHECK(off.passes[i].inputs.size() == on.passes[i].inputs.size());
+	}
+	// 而**对照臂**两档必须不同（那条 pass 与那张附件是对照臂的）—— 反向半边防"两边都关"。
+	auto legacyOn = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(legacyOn, /*skyNee=*/true, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+	CHECK(passIndexOf(legacyOn, kRtgiSkyNeePassName) != legacyOn.passes.size());
+	CHECK(std::ranges::find(legacyOn.attachments, std::string{kRtgiSignalNeeName},
+		&RgAttachmentDesc::name) != legacyOn.attachments.end());
+	auto legacyOff = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(legacyOff, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+	CHECK(legacyOn.attachments.size() == legacyOff.attachments.size() + 1);
+	// 序号比较**各按自己那张图**（门关的图里根本没有那条 pass，`passIndexOf` 返回 size()，
+	// 拿两张图的返回值相加是恒假的错判据）。正确形态：在 legacyOn 里它紧跟 trace。
+	CHECK(passIndexOf(legacyOn, kRtgiSkyNeePassName)
+		== passIndexOf(legacyOn, kRtgiTracePassName) + 1);
+	CHECK(passIndexOf(legacyOff, kRtgiSkyNeePassName) == legacyOff.passes.size());
+}
+
+TEST_CASE("rtgi.restir_spatial 的门控：门关 = spatial 的 pass 与四张附件都不在，resolve 读 temporal") {
+	// ── 本用例存在的全部理由 = 用户实测的满屏黄色大斑块 ──
+	// 第 3 段的 spatial 此前**没有自己的门**：`rtgi.restir = true` 就无条件插 restir_spatial、
+	// 无条件让 resolve 读它的四张图。开 temporal 的人被动拿到了 spatial，而现场没有任何地方
+	// 说过这件事。门的粒度必须与"能被单独否证的那一刀"对齐（第 3 段读数已否证它：
+	// 交付面 p99 47.3 LSB vs 不加 spatial 的 6.39 → build/rgl/restir_gi/stage3/stage3.md）。
+	const auto spatialNames = {kRestirSpatial0Name, kRestirSpatial1Name,
+		kRestirSpatial2Name, kRestirSpatialMetaName};
+
+	// ── 档 A：restir 开、spatial 关（= 出厂实验臂默认）──
+	auto a = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(a, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false, /*nrdShape=*/false));
+	// ① 三条 pass：init/temporal/resolve 在，spatial **不在**
+	CHECK(passIndexOf(a, kRestirInitPassName) != a.passes.size());
+	CHECK(passIndexOf(a, kRestirTemporalPassName) != a.passes.size());
+	CHECK(passIndexOf(a, kRestirResolvePassName) != a.passes.size());
+	CHECK(passIndexOf(a, kRestirSpatialPassName) == a.passes.size());
+	// ② 🔴 spatial 的四张附件**一张都不申报**。漏这条的现场不是崩溃，是"白分配四张半分辨率
+	//   RGBA32F + 每帧一条 `attachment 'restir_spatial0' is never used by any pass` 警告"
+	//  （实测出现过），而警告会被当成门关噪声忽略掉。
+	for (const auto name : spatialNames)
+		CHECK(std::ranges::find(a.attachments, std::string{name}, &RgAttachmentDesc::name)
+			== a.attachments.end());
+	// ③ resolve 读 temporal + init 四张，且**不读** spatial 的四张（正反双向，与门开那档同形）。
+	{
+		const auto& resolve = a.passes[passIndexOf(a, kRestirResolvePassName)];
+		// depth + 四张 reservoir 面 + gbuffer_normal（第 5 刀：NEE 项要 cosθ）。
+		// 🔴 normal **恒在**，不按 `rtgi.sky_nee` 分叉（节点体的描述符也恒绑）——
+		// 图边与描述符是两条独立的路，两边同进同退才不会漂（见 restirResolveImageNames 那段）。
+		REQUIRE(resolve.inputs.size() == 10);
+		CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+		for (const auto name : kRestirTemporalImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+		for (const auto name : kRestirSpatialImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) == static_cast<size_t>(-1));
+		// 标准 final MIS：init 四张也是 resolve 的输入。
+		for (const auto name : kRestirInitImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+		// 第 5 刀换向（见上面那条同名的正向断言）：normal 恒在，两档 `restir_spatial` 都有。
+		CHECK(inputIndexOf(resolve, std::string{kGBufferNormalName}) != static_cast<size_t>(-1));
+	}
+	// ④ 🔴 判据 ⑨ 的门关版：去噪尾整段仍在 light **之前**。
+	//   `insertRestirPasses` 的返回值（去噪尾插入基准）随门在 +3 / +4 之间切，切错的症状是
+	//   `light` 读到本帧还没人写过的 `rtgi_diffuse_full`（图编译期响亮拒绝，实测红过一次）。
+	//   两档各测一遍，是因为"只测门开"会让门关那条分支没人走过。
+	{
+		const size_t initIdx = passIndexOf(a, kRestirInitPassName);
+		const size_t temporalIdx = passIndexOf(a, kRestirTemporalPassName);
+		const size_t resolveIdx = passIndexOf(a, kRestirResolvePassName);
+		const size_t upIdx = passIndexOf(a, kRtgiUpsamplePassName);
+		const size_t litIdx = passIndexOf(a, std::string_view{"light"});
+		CHECK(temporalIdx == initIdx + 1);
+		CHECK(resolveIdx == initIdx + 2);   // spatial 不在，resolve 紧跟 temporal
+		CHECK(upIdx != a.passes.size());
+		CHECK(litIdx != a.passes.size());
+		CHECK(resolveIdx < passIndexOf(a, kRtgiAtrous0PassName));
+		CHECK(passIndexOf(a, kRtgiAtrous2PassName) < upIdx);
+		CHECK(upIdx < litIdx);
+	}
+	// ⑤ 门关不影响别的：七条 commit、接收面六张照旧，且 spatial 关时**不许**从 spatial 提交
+	//    （历史源必须是 temporal 四张；这条是上面 spatial 门开那条的镜像半边）。
+	for (const auto& c : restirCommits(/*spatial=*/false)) {
+		CHECK(passIndexOf(a, c.passName) != a.passes.size());
+		CHECK(std::ranges::find(kRestirSpatialImageNames, c.source)
+			== kRestirSpatialImageNames.end());
+	}
+	// ⑥ compile 必须过（"resolve 读 temporal 四张"这条边在图上成立，没有读前置违规）。
+	expectCompileOk(a);
+
+	// ── 档 B：restir 开、spatial 开（= 第 3 段原行为，逐字由上面那条主用例覆盖形态）──
+	// 这里只钉"两档必须真的不同"这一条：门开时四张附件在、pass 在、resolve 换读 spatial。
+	auto b = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(b, /*skyNee=*/false, /*restir=*/true, /*spatial=*/true, /*nrdShape=*/false));
+	CHECK(passIndexOf(b, kRestirSpatialPassName) != b.passes.size());
+	for (const auto name : spatialNames)
+		CHECK(std::ranges::find(b.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= b.attachments.end());
+	{
+		const auto& resolve = b.passes[passIndexOf(b, kRestirResolvePassName)];
+		REQUIRE(resolve.inputs.size() == 10);   // depth + 四张 + normal（第 5 刀，见上面那条注释）
+		for (const auto name : kRestirSpatialImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+		for (const auto name : kRestirTemporalImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) == static_cast<size_t>(-1));
+		// 标准 final MIS：init 四张也是 resolve 的输入。
+		for (const auto name : kRestirInitImageNames)
+			CHECK(inputIndexOf(resolve, std::string{name}) != static_cast<size_t>(-1));
+	}
+	// 两档的 pass 条数差一条（就是 spatial），附件数差四张。这条"差值"断言防的是
+	// "门关只是把 pass 摘了、附件还留着"这种半修。
+	CHECK(passIndexOf(b, kRestirResolvePassName) == passIndexOf(a, kRestirResolvePassName) + 1);
+	CHECK(b.attachments.size() == a.attachments.size() + spatialNames.size());
+	expectCompileOk(b);
+}
+
+TEST_CASE("rtgi.restir 门开时 à-trous 的输入边照指 rtgi_fixed（写者换成 resolve 而不是新增附件）") {
+	// 这条是上面那条的**反向半边**：确认两条臂共享的 à-trous 一个字没改 —— 它的第 0 轮
+	// 读 `rtgi_fixed`，而本臂的写者是 `restir_resolve`。若哪天有人为了"区分两条臂"给实验臂
+	// 另起一张 fixed 图，à-trous 就会读一张没人写的图（读前置当场拒 = 好事），或者更糟：
+	// 装饰器两条臂各挂一份 à-trous 接线（第二个真相源，加轮次就要改两处）。
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/false, /*restir=*/true, /*spatial=*/true, /*nrdShape=*/false));
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false));
+
+	for (const auto& stage : kRtgiAtrousStages) {
+		const size_t a = passIndexOf(on, stage.passName);
+		const size_t b = passIndexOf(off, stage.passName);
+		REQUIRE(a != on.passes.size());
+		REQUIRE(b != off.passes.size());
+		// 两条臂的这条 pass 输入/输出**逐条同**（名字与 usage 都不许变）。
+		REQUIRE(on.passes[a].inputs.size() == off.passes[b].inputs.size());
+		for (size_t i = 0; i < on.passes[a].inputs.size(); ++i) {
+			CHECK(on.passes[a].inputs[i].attachment == off.passes[b].inputs[i].attachment);
+			CHECK(on.passes[a].inputs[i].usage == off.passes[b].inputs[i].usage);
+		}
+		REQUIRE(on.passes[a].outputs.size() == off.passes[b].outputs.size());
+		for (size_t i = 0; i < on.passes[a].outputs.size(); ++i)
+			CHECK(on.passes[a].outputs[i].attachment == off.passes[b].outputs[i].attachment);
+	}
+	// 而 fixed 的写者**确实换了**（否则上面"逐条同"就是"两条臂完全没区别"的假绿）。
+	const auto writerOf = [](const RgGraphDesc& d, std::string_view att) {
+		std::string name;
+		for (const auto& p : d.passes)
+			for (const auto& o : p.outputs)
+				if (o.attachment == std::string{att})
+					name = p.name;
+		return name;
+	};
+	CHECK(writerOf(on, kRtgiFixedName) == std::string{kRestirResolvePassName});
+	CHECK(writerOf(off, kRtgiFixedName) == std::string{kRtgiHistoryFixPassName});
+}
+
+TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、unpack 在后、帧末三条 commit，"
+	"m1/m2/upsample 换读 nrd 图；门关（含 restir 关）= 表里每一个 nrd 名字一个都不在") {
+	// ── 本用例钉的是**图声明**（与逐位截图锚独立），量的是门 `rtgi.nrd_shape` 的同进同退 ──
+	// 要挡的静默错按代价排：
+	//   ① 门关却插了 pass / 落了附件 —— 出厂默认行为被改（四枚逐位锚会红，那是好事）；
+	//   ② 门开插了 pass 但 à-trous 的 m1 **没换名** —— pack/temporal 白跑（写一张没人读的图），
+	//      画面与门关逐位相同、compile 照过、VVL 照静默。第二刀起 m1 换的是 **accum**（temporal
+	//      的输出）而不是 radiance：只接 pack 不接 temporal 的形态，读到的是一张**没有时域状态**
+	//      的图，而图上一条断言都不会红；
+	//   ③ 只换了 m1 没换 upsample 的输入（或反之）—— 半边接上，同样不报错；
+	//   ④ unpack 插到 upsample **之后** —— upsample 读到上一帧的 unpack 输出（跨帧读不报错，
+	//      症状只是慢一帧）。下面用下标全序把它钉死；
+	//   ⑤ 第二刀新增：temporal 的**历史闭环**断了 —— `rtgi_nrd_hist` 没被任何 pass 写（编译期⑤
+	//      当场拒，响亮），或 commit 的源/目的写反（**不响亮**：accum 变成"本帧无人读"、hist 变成
+	//      "本帧无人写"，前者只是 warning、后者才是编译期拒——所以这里按名双向钉死方向）；
+	//   ⑥ 第二刀新增：pack 的四张输出少接一张 —— 那条通道指到别的图的 storage 槽，画面照动、
+	//      compile 照过、VVL 照静默。按 `kRtgiNrdPackOutputNames` 逐项钉。
+	// 蕴含判点（`nrd_shape` 而 `restir` 关 = 拒启动）住在 `decorateRtgiTraceOrThrow`，本用例
+	// 同时钉**装饰器自己不依赖那个判点没漏判**：`restir=false + nrdShape=true` 时下面两张表里的
+	// 每一个名字也一个都不许在（与 `skyNee && !restir` 那条同一条纪律）。
+	// 🔴 十一张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：九张 signal 存 L / guides /
+	// 打包后的 diffuse / 第六刀的历史长度，两张 moment 存 **L²+var**）。为什么格式必须由测试钉：图侧附件表与节点体
+	// 的 ensure 是两份代码，而 `RenderTargetCache::ensure` 对同名附件的格式失配是**重建**
+	// （waitIdle + generation+1），**不报错**——漂了之后每帧重建、换代判据恒失效、时域累积
+	// 静默关闭，画面"能动"而没有任何一条运行期判据会响。本用例钉住图侧那一半。
+	// 🔴 反向半边同样承重：只写「accum2 是 moment」的话，"九张全改成 moment"也能过，
+	//    而那是把六张 fp16 够用的图白涨一倍显存。所以格式是**每行一个期望值**，不是一条公共判据。
+	struct NrdAttWant { std::string_view name; std::string_view format; bool history; };
+	const std::array<NrdAttWant, 11> nrdAtts{{
+		{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
+		{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
+		{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
+		{kRtgiNrdMotionName, kRtgiSignalFormat, false},
+		{kRtgiNrdAccumName, kRtgiSignalFormat, false},
+		// 二阶矩那一档：与它的**源** `rtgi_fixed2` 同格式（fp16 装不下天空的 L²≈1.6e5）。
+		{kRtgiNrdAccum2Name, kRtgiMomentFormat, false},
+		// 第六刀：逐像素历史长度（`.r` = n，1..10）。signal 档就够——fp16 精确表示 2048 以内的
+		// 全部整数，与 moment 档逐位同而省一半带宽（判据见 `kRtgiNrdLenName` 声明处）。
+		{kRtgiNrdLenName, kRtgiSignalFormat, false},
+		{kRtgiNrdDiffuseName, kRtgiSignalFormat, false},
+		{kRtgiNrdHistName, kRtgiSignalFormat, true},
+		{kRtgiNrdHist2Name, kRtgiMomentFormat, true},
+		{kRtgiNrdHistLenName, kRtgiSignalFormat, true}}};
+
+	const auto nrdPasses = {kRtgiNrdPackPassName, kRtgiNrdTemporalPassName, kRtgiNrdUnpackPassName,
+		kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName, kRtgiNrdCommitLenPassName};
+	const auto hasAttachment = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= d.attachments.end();
+	};
+	// 按名查附件格式（查不到给空串 ⟹ 与任何真格式相比都**不等**，让比较它的断言红而不是静默过）。
+	const auto attFormatOf = [](const RgGraphDesc& d, std::string_view name) -> std::string_view {
+		const auto it = std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
+		return it == d.attachments.end() ? std::string_view{} : std::string_view{it->format};
+	};
+
+	// ── 档 A：门关（出厂默认，两条臂都关）──
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
+		/*nrdShape=*/false));
+	for (const auto name : nrdPasses)
+		CHECK(passIndexOf(off, name) == off.passes.size());
+	for (const auto& w : nrdAtts)
+		CHECK_FALSE(hasAttachment(off, w.name));
+	// 旧尾逐字不变：à-trous 的 m1 仍指 `rtgi_fixed`，upsample 仍读 `rtgi_diffuse`。
+	CHECK(inputIndexOf(off.passes[passIndexOf(off, kRtgiAtrous0PassName)],
+		std::string{kRtgiFixedName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(off.passes[passIndexOf(off, kRtgiUpsamplePassName)],
+		std::string{kRtgiDiffuseName}) != static_cast<size_t>(-1));
+
+	// ── 档 B：门开（restir 开 + nrd_shape 开）──
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true));
+	// pack 现在把速度场声明成输入边（NRD 的 IN_MV 必须读**本帧**速度场）。生产路径的
+	// `deriveVelocityField` 在 `rtgi.nrd_shape` 下恒为真，所以这里补上同一次装饰；
+	// `decorateVelocityPass` 会把 velocity pass 插在 pack 之前（见那个函数里的插入点）。
+	REQUIRE(decorateVelocityPass(on));
+	const size_t velocityIdx = passIndexOf(on, kVelocityPassName);
+	const size_t packIdx = passIndexOf(on, kRtgiNrdPackPassName);
+	const size_t temporalIdx = passIndexOf(on, kRtgiNrdTemporalPassName);
+	const size_t unpackIdx = passIndexOf(on, kRtgiNrdUnpackPassName);
+	const size_t atrous0Idx = passIndexOf(on, kRtgiAtrous0PassName);
+	const size_t atrous2Idx = passIndexOf(on, kRtgiAtrous2PassName);
+	const size_t upIdx = passIndexOf(on, kRtgiUpsamplePassName);
+	const size_t litIdx = passIndexOf(on, std::string_view{"light"});
+	const size_t commitIdx = passIndexOf(on, kRtgiNrdCommitPassName);
+	const size_t commit2Idx = passIndexOf(on, kRtgiNrdCommit2PassName);
+	const size_t commitLenIdx = passIndexOf(on, kRtgiNrdCommitLenPassName);
+	for (const auto name : nrdPasses)
+		REQUIRE(passIndexOf(on, name) != on.passes.size());
+	// 🔴 velocity 边：pass 必须在 pack **之前**（否则 pack 读上一帧的速度场），且因为本装饰器
+	// 的插入点是 pack 的下标，两者相邻。附件也存在（没有它 = compile 报 unknown attachment）。
+	REQUIRE(velocityIdx != on.passes.size());
+	CHECK(velocityIdx + 1 == packIdx);
+	// 🔴 判据 ④：位置全序。pack → temporal 紧贴 à-trous 之前（两条的先后也不能换：temporal 的
+	// 输入由 pack 本帧刚写）、unpack 在末轮之后 / upsample 之前、commit 在整条图**最末**。
+	CHECK(packIdx + 1 == temporalIdx);
+	CHECK(temporalIdx + 1 == atrous0Idx);
+	CHECK(atrous2Idx + 1 == unpackIdx);
+	CHECK(unpackIdx + 1 == upIdx);
+	CHECK(upIdx < litIdx);  // 去噪尾整段仍在 light 之前（判据 ⑨ 的门开版）
+	// 🔴 三条 commit 在整条图**最末**且相邻（本档 spatial=false 所以 restir 那七条不在）；
+	// 第三刀起 commit2 是最后一条、第六刀起 commit_len 是最后一条（commit2 退到倒数第二、commit 到
+	// 倒数第三）。顺序本身不承重（三条互不依赖），承重的是"三条都在 upsample 之后"——那才是
+	// "本帧所有读先于提交"那条纪律。
+	CHECK(commitLenIdx == on.passes.size() - 1);
+	CHECK(commit2Idx == on.passes.size() - 2);
+	CHECK(commitIdx == on.passes.size() - 3);
+	CHECK(commitIdx > upIdx);
+	// 两档差值的对照档：同样跑 restir 臂、只关 nrd_shape，把生产段的差异剔掉。
+	// 速度场两档都装饰（`aa=fsr` 时它恒在；`nrd_shape` 是它的第二来源），否则 +11 那条会被
+	// 「多了一张 velocity」污染成 +12。
+	auto restirOff = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(restirOff, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/false));
+	REQUIRE(decorateVelocityPass(restirOff));
+
+	// 十一张附件齐。缩放十一张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
+	// à-trous 逐 texel 读 accum、三条 commit 是 1:1 blit ⟹ 缩放不同 = "同一个像素"这个前提
+	// 直接不成立）；格式则**按行取期望值**（见上面那张表的注释）。
+	// 🔴 判据 ⑤ 的前半：三张历史必须 history=true 而 storageImage=false（写者是帧末三条 blit，
+	// 不是 compute；给了 storage 档就是多一枚描述符，启动期与逐帧两侧 `checkSpec` 项数对账报
+	// 漂移），而八张 storage 必须反过来。storage/history 的分工与格式是**两个正交自由度**，
+	// 所以两者都从同一行取，不给"只改对一半"留空间。
+	for (const auto& w : nrdAtts) {
+		const auto att = std::ranges::find(on.attachments, std::string{w.name},
+			&RgAttachmentDesc::name);
+		REQUIRE_MESSAGE(att != on.attachments.end(), "缺附件：");
+		CHECK(att->kind == RgAttachmentKind::offscreen);
+		CHECK(att->format == std::string{w.format});
+		CHECK(att->extentScale == kRtgiSignalScale);
+		CHECK(att->storageImage == !w.history);
+		CHECK(att->history == w.history);
+	}
+
+
+	// ── pack：一入四出 + 三张全分辨率 G-buffer ──
+	{
+		const auto& pack = on.passes[packIdx];
+		CHECK(pack.kind == RgPassKind::compute);
+		CHECK(pack.state == std::string{kRtgiNrdPackPassName});
+		// 🔴 判据 ⑥：四张输出**逐项、按名、按序**（名单 = 图侧与节点体共用的那份）。少一张的
+		// 现场不是崩溃，是「那条通道指到别的图的 storage 槽」——画面照动、compile 照过、VVL 静默。
+		REQUIRE(pack.outputs.size() == kRtgiNrdPackOutputNames.size());
+		for (size_t i = 0; i < kRtgiNrdPackOutputNames.size(); ++i) {
+			CHECK(pack.outputs[i].attachment == std::string{kRtgiNrdPackOutputNames[i]});
+			CHECK(pack.outputs[i].usage == RgUsage::storageImageWrite);
+		}
+		// 五条输入：depth（load/store 口径）+ normal + metalrough + fixed + **velocity**。
+		// velocity 排最后 = 本帧最新的一次写（velocity pass 被插在 pack 之前）。
+		REQUIRE(pack.inputs.size() == 5);
+		CHECK(pack.inputs[0].usage == RgUsage::sampleRead);
+		CHECK(pack.inputs[0].loadOp == RgLoadOp::load);
+		CHECK(pack.inputs[0].storeOp == RgStoreOp::store);
+		CHECK(pack.inputs[1].attachment == std::string{kGBufferNormalName});
+		CHECK(pack.inputs[2].attachment == std::string{kGBufferMetalRoughName});
+		CHECK(pack.inputs[3].attachment == std::string{kRtgiFixedName});
+		CHECK(pack.inputs[4].attachment == std::string{kVelocityName});
+		CHECK(pack.inputs[4].usage == RgUsage::sampleRead);
+		CHECK(pack.compute.sizeFrom == std::string{kRtgiNrdRadianceName});
+		CHECK(pack.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+	}
+	// ── temporal：读 pack 四张 + 本帧 fixed2 + 三份历史，写 accum / accum2 / len ──
+	{
+		const auto& temporal = on.passes[temporalIdx];
+		CHECK(temporal.kind == RgPassKind::compute);
+		CHECK(temporal.state == std::string{kRtgiNrdTemporalPassName});
+		// 🔴 三条输出**逐项、按名、按序**（名单 = 图侧与节点体共用的 `kRtgiNrdTemporalOutputNames`）。
+		// 第三刀的全部意义在 accum2、第六刀的全部意义在 len：漏接时画面照动、compile 照过、VVL 照静默，
+		// 而读数只显示"p99 没变 / 收敛差不多"——没有任何一条别的断言会红。所以这里按名双向钉。
+		REQUIRE(temporal.outputs.size() == kRtgiNrdTemporalOutputNames.size());
+		for (size_t i = 0; i < kRtgiNrdTemporalOutputNames.size(); ++i) {
+			CHECK(temporal.outputs[i].attachment == std::string{kRtgiNrdTemporalOutputNames[i]});
+			CHECK(temporal.outputs[i].usage == RgUsage::storageImageWrite);
+		}
+		// 🔴 输入序 = pack 的四张（同序）→ 本帧 fixed2 → **三份历史排最后**（跨帧读排在最新写
+		// 之后，barrier 链才成立；逐字同 `insertRestirTemporalPass` 那条纪律）。
+		// ⚠ 条数与"历史排最后"都由 `kRtgiNrdHistNames.size()` 推出来：第六刀那张 hist_len 一加，
+		//   下面那个按名循环自动多钉一条，不需要改这里的字面量（易漂的硬编码只留数量差值那两条）。
+		REQUIRE(temporal.inputs.size()
+			== kRtgiNrdPackOutputNames.size() + 1 + kRtgiNrdHistNames.size());
+		for (size_t i = 0; i < kRtgiNrdPackOutputNames.size(); ++i) {
+			CHECK(temporal.inputs[i].attachment == std::string{kRtgiNrdPackOutputNames[i]});
+			CHECK(temporal.inputs[i].usage == RgUsage::sampleRead);
+		}
+		CHECK(temporal.inputs[kRtgiNrdPackOutputNames.size()].attachment
+			== std::string{kRtgiFixed2Name});
+		for (size_t i = 0; i < kRtgiNrdHistNames.size(); ++i) {
+			CHECK(temporal.inputs[kRtgiNrdPackOutputNames.size() + 1 + i].attachment
+				== std::string{kRtgiNrdHistNames[i]});
+			CHECK(temporal.inputs[kRtgiNrdPackOutputNames.size() + 1 + i].usage
+				== RgUsage::sampleRead);
+		}
+		CHECK(temporal.compute.sizeFrom == std::string{kRtgiNrdAccumName});
+		CHECK(temporal.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
+		// 🔴 本 pass **不读** depth/normal/G-buffer（viewZ 由 pack 交过来）：多一条边不红，只是
+		// 多一条 barrier，但"temporal 不认识 G-buffer"这条边界本身就是它的契约。
+		CHECK(inputIndexOf(temporal, std::string{kGBufferNormalName})
+			== static_cast<size_t>(-1));
+	}
+	// ── unpack：读 rtgi_diffuse，写 nrd_diffuse（仍是恒等出口）──
+	{
+		const auto& unpack = on.passes[unpackIdx];
+		CHECK(unpack.state == std::string{kRtgiNrdUnpackPassName});
+		REQUIRE(unpack.outputs.size() == 1);
+		CHECK(unpack.outputs[0].attachment == std::string{kRtgiNrdDiffuseName});
+		REQUIRE(unpack.inputs.size() == 1);
+		CHECK(unpack.inputs[0].attachment == std::string{kRtgiDiffuseName});
+		CHECK(unpack.compute.sizeFrom == std::string{kRtgiNrdDiffuseName});
+	}
+	// ── 帧末三条 commit：accum→hist、accum2→hist2、len→hist_len，**配对与方向**双向钉死 ──
+	// 🔴 源/目的写反不响亮：accum 变成"本帧无人读"（只是 warning，会被当成噪声忽略），
+	// hist 变成"本帧无人写"（这条才是编译期⑤拒）。所以这里同时钉 output 与 input。
+	// 🔴 第三刀起有**两条**，于是多一类不响亮的错：**交叉错位**（commit 提交 accum→hist 而
+	//   commit2 提交 accum→hist2，或两条源相同）。它同样不响亮——两张 hist 里有一张本帧无人写
+	//   才会被编译期⑤拒，而"accum2 提交进 hist"这种错**两边都有写者**，compile 照过。
+	//   所以按 (pass 名 → 源, 目的) 三元组逐条钉，不给"只钉数量"留空间。
+	struct NrdCommitWant { std::string_view pass; std::string_view source; std::string_view dest; };
+	const std::array<NrdCommitWant, 3> wantCommits{{
+		{kRtgiNrdCommitPassName, kRtgiNrdAccumName, kRtgiNrdHistName},
+		{kRtgiNrdCommit2PassName, kRtgiNrdAccum2Name, kRtgiNrdHist2Name},
+		// 第六刀：历史长度那条。它同样吃"源/目的同格式"判据（两端都是 signal），而这条正是
+		// `len → hist2`（把整数计数提交进二阶矩历史）那种**不响亮**错位的唯一机器判据。
+		{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName}}};
+	for (const auto& want : wantCommits) {
+		const size_t idx = passIndexOf(on, want.pass);
+		REQUIRE(idx != on.passes.size());
+		const auto& commit = on.passes[idx];
+		CHECK(commit.kind == RgPassKind::blit);
+		REQUIRE(commit.outputs.size() == 1);
+		CHECK(commit.outputs[0].attachment == std::string{want.dest});
+		CHECK(commit.outputs[0].usage == RgUsage::transferWrite);
+		REQUIRE(commit.inputs.size() == 1);
+		CHECK(commit.inputs[0].attachment == std::string{want.source});
+		CHECK(commit.inputs[0].usage == RgUsage::transferRead);
+		// 🔴 第四刀新增：**源与目的必须同格式**（1:1 blit 的前提）。图侧那条 static_assert 钉的是
+		// "附件表没写错"，这条钉的是"编出来的图上真是这样"——不重复：前者防新增一档忘登记，
+		// 后者防装饰器把表读错（例如申报循环里串了行）。不同格式的 blit 不是"提交历史"而是
+		// **每帧给历史重编码一次**，症状是历史收敛但抖，而 VVL 对同 extent 的格式转换 blit 不管。
+		const auto srcFmt = attFormatOf(on, want.source);
+		const auto dstFmt = attFormatOf(on, want.dest);
+		CHECK_MESSAGE(srcFmt == dstFmt, want.pass << " 两端格式不同：" << want.source << " = "
+			<< srcFmt << "，" << want.dest << " = " << dstFmt);
+	}
+
+	// 🔴 判据 ②③：三轮 à-trous 的 m1 **与 m2** 全部换名成 temporal 的两条输出（不是只换
+	// round 0，也不是换成 radiance / 留着 fixed2）；upsample 的 g_diffuse 换名，
+	// 输出 `rtgi_diffuse_full` 不动。
+	for (const auto& stage : kRtgiAtrousStages) {
+		const auto& atrous = on.passes[passIndexOf(on, stage.passName)];
+		// m1 换名（正向）：这条红 = temporal 写了一张没人读的图（判据 ②，本门锚失效的形态）。
+		CHECK(inputIndexOf(atrous, std::string{kRtgiNrdAccumName}) != static_cast<size_t>(-1));
+		// 🔴 反向半边：m1 **不是** pack 的 radiance（第一刀那个名字今天只剩"temporal 的输入"
+		// 这一个身份）。漏这条的话，"接了 pack 没接 temporal"与"两个都接了"在断言上同形。
+		CHECK(inputIndexOf(atrous, std::string{kRtgiNrdRadianceName}) == static_cast<size_t>(-1));
+		// 🔴 m2 **也换名**（第三刀）：`var = max(0, m2 − m1²)` 要求两条矩同口径，只换 m1 不换 m2
+		// 就是本刀要修的病（门开白墙逐像素 p99 0.789→1.598）。正向钉 accum2 在、反向钉 fixed2
+		// 不在——只钉正向的话，"两条边都挂"这种过度声明也算过，而那不是本刀要的形状。
+		CHECK(inputIndexOf(atrous, std::string{kRtgiNrdAccum2Name}) != static_cast<size_t>(-1));
+		CHECK(inputIndexOf(atrous, std::string{kRtgiFixed2Name}) == static_cast<size_t>(-1));
+		CHECK(atrous.outputs[0].attachment == std::string{stage.outName});
+		// 🔴 输入**条数**也不变：round 0 的 `g_prev` 仍是 `rtgi_fixed` 而图侧**不重复声明**它
+		// （pack 已把它转成 SRO，此后无人写它）。这里钉条数而不是钉"fixed 一定不在"——
+		// 多声明一条 fixed 不改变正确性，只多一条 barrier，不值得为它把本用例变脆。
+		CHECK(atrous.inputs.size() ==
+			restirOff.passes[passIndexOf(restirOff, stage.passName)].inputs.size());
+	}
+	{
+		const auto& up = on.passes[upIdx];
+		CHECK(inputIndexOf(up, std::string{kRtgiNrdDiffuseName}) != static_cast<size_t>(-1));
+		CHECK(inputIndexOf(up, std::string{kRtgiDiffuseName}) == static_cast<size_t>(-1));
+		REQUIRE(up.outputs.size() == 1);
+		CHECK(up.outputs[0].attachment == std::string{kRtgiDiffuseFullName});
+	}
+	// 两档差值：pass 差 **6**（pack/temporal/unpack/commit/commit2/commit_len）、附件差 **11**
+	// （八张 storage + 三张 history）。这条防的是"门关只是把 pass 摘了、附件还留着"那种半修（与
+	// `rtgi.restir_spatial` 那条同一条判据方向）。
+	// 🔴 差值历史：第一刀 2/2 → 第二刀 4/7 → 第三刀 5/9（多一条 commit2、一张 accum2、一张 hist2）
+	// → 第六刀 **6/11**（多一条 commit_len、一张 len、一张 hist_len）。写死这两个数本身就是判据：
+	// 门开态的绝对数 = 24 pass / 42 附件（对照档 restir 开、nrd 关 = 18 pass / 31 附件）。
+	CHECK(on.passes.size() == restirOff.passes.size() + 6);
+	CHECK(on.attachments.size() == restirOff.attachments.size() + 11);
+	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽、history 有写者）。
+	// 变异红线：把 unpack 插到 upsample **之后** → 本行红（upsample 读一张本帧没人写过的图 =
+	// 读前置编译期拒）；把 commit 的源/目的对调 → 红在 hist 的"history 附件本帧无人写"；
+	// 只换 m1 不换 upsample 输入 → 上面那两条换名断言红。
+	expectCompileOk(on);
+
+	// ── 反向半边：`restir=false + nrdShape=true` 时全部 nrd 名字**也**一个都不在 ──
+	// 蕴含判点在 `decorateRtgiTraceOrThrow`（启动期 throw），本用例不跑它；这里钉的是
+	// **装饰器自己**不依赖那条判点：`appendRtgiAttachments` 与 `appendRtgiDenoiseTail` 折的都是
+	// `restir && nrdShape`，而对照臂那条 `appendRtgiDenoiseTail` 的实参写死 false。
+	// 漏掉这层的现场不是崩溃，是"在对照臂的去噪尾上插三条 pass"——pack 的输入 fixed 有写者、
+	// compile 照过、画面照旧，只是那条锚判的是一条没人跑的臂。
+	auto legacyNrd = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(legacyNrd, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
+		/*nrdShape=*/true));
+	for (const auto name : nrdPasses)
+		CHECK(passIndexOf(legacyNrd, name) == legacyNrd.passes.size());
+	for (const auto& w : nrdAtts)
+		CHECK_FALSE(hasAttachment(legacyNrd, w.name));
+	// 与门关逐字同（不是"少了三条 pass 但附件留着"）：pass 数与附件数都等于出厂态。
+	CHECK(legacyNrd.passes.size() == off.passes.size());
+	CHECK(legacyNrd.attachments.size() == off.attachments.size());
 }
 
 TEST_CASE("债-129 S3-A 新契约（taa）：缺 depth 照插，compile 硬失败且消息点名 'depth'；补齐则成功") {
@@ -2556,16 +3367,14 @@ TEST_CASE("债-129 S3-A 新契约（ao_apply）：缺 ao 照插，compile 硬失
 // 那张图 compile 照样过、无 hazard、无 warning、画面静默错——图 / 布局 / 像素三层全无异常，
 // 单测与冒烟全绿抓不到（就是 phase15_plan §3.2 缺口 2 给 ssr 记过的那个形态）。
 //
-// 🔴 【可达性实测（2026-10-17，修正本刀任务书里的原始论证）】"velocity 挪到 **taa** 之后"
-// 今天**配不出来**：`aa` 是三态互斥键，而 `velocityField` 只在 `aa="fsr"` 时置真
-// （runtime_config_impl.cppm 全项目唯一置重点）⟹ velocity 与 taa 不可能同时在图里。把
-// main_impl 那两个调用对调实测 = 启动照过、图逐位不变（**不是**判据失灵，是那个形态根本
-// 不存在）。真正可达的挪错是 **velocity 挪到 ao_apply 之后**（`aa="fsr"` 同时开这两者），
-// 变异红线 A 按这一形态执行并实测拒启动。taa 那一半是**防御性**覆盖：`velocity_field` 独立
-// 键撤并（S2.5-C）之前它可达，将来谁把速度场重新独立出来就重新可达——而共用判据本来就要
-// 同时拒两枚（ssr 需要 taa 那一半），velocity 吃共用判据顺手拿到，不为它单开一条只查
-// ao_apply 的判据（那才是第二份真相源）。下面 ① 用 decorateTaaPass 造图因此是
-// **API 层**用例（装饰器契约本身要覆盖两枚 pass 名），② 的 ao_apply 那一半才是配置可达形态。
+// 🔴 【可达性（2026-10-17 首测，2026-11-10 第四刀改判）】旧版本这里写的是「"velocity 挪到
+// taa 之后"**配不出来**」——当时 `velocityField` 只由 `aa="fsr"` 派生，而 `aa` 是三态互斥键
+// ⟹ velocity 与 taa 不可能同时在图里。第四刀给速度场加了第二条来源 `rtgi.nrd_shape`
+// （`deriveVelocityField`），于是 **`aa="taa"` + `rtgi.nrd_shape=true` 让两枚 pass 第一次
+// 可以同时在图里**，下面 ① 那组从 API 层用例升级为**配置可达形态**。
+// 真正可达的另一种挪错仍是 **velocity 挪到 ao_apply 之后**（`aa="fsr"` 同时开这两者），
+// 变异红线 A 按这一形态执行并实测拒启动。两枚共用同一条判据（ssr 也需要 taa 那一半），
+// velocity 吃共用判据顺手拿到，不为它单开一条只查 ao_apply 的判据（那才是第二份真相源）。
 //
 // 【为什么不给 taa 加判据】"taa / ao_apply 必须最后"是**涌现**性质：只要链上每个成员在
 // "那两个已在图里"时都拒绝，它就成立——不需要问它们"我是不是太晚了"。覆盖面本身由
@@ -3171,5 +3980,301 @@ TEST_CASE("applyRtaoChannel：rtao 通道改 pass 身份 + 末尾追加 gbuffer_
 	CHECK(std::ranges::find(noNormal.passes, std::string{kRtaoState}, &RgPassDesc::state)
 		== noNormal.passes.end());
 }
+
+
+TEST_CASE("rtgi.nrd_external 的门控：门开 = pack/adapter/external/unpack/upsample 五条，"
+	"自研尾的 temporal/à-trous/commits 全部不在；门关 = 真 NRD 名字一个都不在") {
+	// 量的是**图声明**：真 NRD 尾与自研尾是两条不同形态的链，不是同一链里的开关。要挡的静默错：
+	//   ① 门开却仍插 à-trous / temporal —— 画面照动，但 NRD 的输出被一段没人管的旧尾盖掉；
+	//   ② 门开却仍申报 accum/hist 等自研尾附件 —— 三条 `never used` 警告（实测抓到过）；
+	//   ③ adapter / external / external_unpack 少接一条 —— 下游读到未写图（读前置会拒）或
+	//      输出被跳过（不报错，画面慢一帧）。
+	const auto hasAttachment = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= d.attachments.end();
+	};
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/true));
+	// 真 NRD 尾同样要 pack 读本帧速度场：生产路径 `deriveVelocityField` 在 nrd_shape 下恒真。
+	REQUIRE(decorateVelocityPass(on));
+	const size_t velocityIdx = passIndexOf(on, kVelocityPassName);
+	const size_t packIdx = passIndexOf(on, kRtgiNrdPackPassName);
+	const size_t adapterIdx = passIndexOf(on, kRtgiNrdAdapterPassName);
+	const size_t externalIdx = passIndexOf(on, kRtgiNrdExternalPassName);
+	const size_t unpackIdx = passIndexOf(on, kRtgiNrdExternalUnpackPassName);
+	const size_t upIdx = passIndexOf(on, kRtgiUpsamplePassName);
+	REQUIRE(velocityIdx != on.passes.size());
+	REQUIRE(packIdx != on.passes.size());
+	REQUIRE(adapterIdx != on.passes.size());
+	REQUIRE(externalIdx != on.passes.size());
+	REQUIRE(unpackIdx != on.passes.size());
+	REQUIRE(upIdx != on.passes.size());
+	CHECK(velocityIdx + 1 == packIdx);
+	CHECK(packIdx + 1 == adapterIdx);
+	CHECK(adapterIdx + 1 == externalIdx);
+	CHECK(externalIdx + 1 == unpackIdx);
+	CHECK(unpackIdx + 1 == upIdx);
+	// 自研尾的 pass 一个都不许在（temporal / à-trous×3 / 自研 unpack / 三条 commit）。
+	for (const auto name : {kRtgiNrdTemporalPassName, kRtgiAtrous0PassName,
+			kRtgiAtrous1PassName, kRtgiAtrous2PassName, kRtgiNrdUnpackPassName,
+			kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName, kRtgiNrdCommitLenPassName})
+		CHECK(passIndexOf(on, name) == on.passes.size());
+
+	// 附件：pack 四张 + ABI 四张 + diffuse 在；accum/accum2/len/hist/hist2/hist_len 不在。
+	for (const auto name : {kRtgiNrdRadianceName, kRtgiNrdGuides0Name, kRtgiNrdGuides1Name,
+			kRtgiNrdMotionName, kRtgiNrdViewZName, kRtgiNrdNormalRoughnessName,
+			kRtgiNrdYCoCgName, kRtgiNrdSpecularYCoCgName, kRtgiNrdExternalOutName,
+			kRtgiNrdSpecularOutName, kRtgiNrdDiffuseName})
+		CHECK(hasAttachment(on, name));
+	for (const auto name : {kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName,
+			kRtgiNrdHistName, kRtgiNrdHist2Name, kRtgiNrdHistLenName, kRtgiDiffuseName,
+			kRtgiAtrousStages[0].outName})
+		CHECK_FALSE(hasAttachment(on, name));
+	// 格式：normal+roughness 必须是 NRD 的 10+10+10+2 档；其余 aux 走 signal。
+	const auto attFormatOf = [&](std::string_view name) -> std::string_view {
+		const auto it = std::ranges::find(on.attachments, std::string{name},
+			&RgAttachmentDesc::name);
+		return it == on.attachments.end() ? std::string_view{} : std::string_view{it->format};
+	};
+	CHECK(attFormatOf(kRtgiNrdNormalRoughnessName) == kRtgiNrdNormalRoughnessFormat);
+	CHECK(attFormatOf(kRtgiNrdViewZName) == kRtgiSignalFormat);
+
+	// adapter：两路出射 radiance 的来源。combined 在 radiance、specular 在 fixed2
+	// （外部尾 `splitSpecular=1`，resolve 把 fixed2 写成原始 specular），材质走 G-buffer。
+	const auto& adapter = on.passes[adapterIdx];
+	CHECK(inputIndexOf(adapter, std::string{kRtgiNrdRadianceName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(adapter, std::string{kRtgiFixed2Name}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(adapter, std::string{kRtgiNrdSpecularYCoCgName}) == static_cast<size_t>(-1));
+
+	// external pass：输入 viewz/nr/两路 ycocg 用 GENERAL（storageImageRead），输出两路 radiance + motion。
+	const auto& ext = on.passes[externalIdx];
+	REQUIRE(ext.outputs.size() == 3);
+	CHECK(ext.outputs[0].attachment == std::string{kRtgiNrdExternalOutName});
+	CHECK(ext.outputs[1].attachment == std::string{kRtgiNrdSpecularOutName});
+	CHECK(ext.outputs[2].attachment == std::string{kRtgiNrdMotionName});
+	REQUIRE(ext.inputs.size() == 4);
+	for (const auto& in : ext.inputs)
+		CHECK(in.usage == RgUsage::storageImageRead);
+	CHECK(inputIndexOf(ext, std::string{kRtgiNrdSpecularYCoCgName}) != static_cast<size_t>(-1));
+	// external_unpack：读两路 NRD 输出 + 材质，写 diffuse。
+	const auto& un = on.passes[unpackIdx];
+	REQUIRE(un.outputs.size() == 1);
+	CHECK(un.outputs[0].attachment == std::string{kRtgiNrdDiffuseName});
+	REQUIRE(un.inputs.size() == 4);
+	CHECK(inputIndexOf(un, std::string{kRtgiNrdExternalOutName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(un, std::string{kRtgiNrdSpecularOutName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(un, std::string{kGBufferAlbedoName}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(un, std::string{kGBufferMetalRoughName}) != static_cast<size_t>(-1));
+
+	// 正向锚：整图可编译（真 NRD 尾没有 history 附件，不需要 commit；读先于写、布局链自洽）。
+	expectCompileOk(on);
+
+	// 反向：同样 restir + nrd_shape，只是 external 关 = 自研尾（temporal 在、external 不在）。
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/false));
+	CHECK(passIndexOf(off, kRtgiNrdTemporalPassName) != off.passes.size());
+	CHECK(passIndexOf(off, kRtgiNrdExternalPassName) == off.passes.size());
+	CHECK_FALSE(hasAttachment(off, kRtgiNrdNormalRoughnessName));
+}
+
+// ── ReSTIR DI Stage 3a：门 `rtgi.di` 的图声明（一条 full-res 直出 pass）──────────────────
+TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 附件）+ 四条历史提交") {
+	const auto attachOf = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
+	};
+	constexpr std::array<std::string_view, 15> kAllDiAttachments{kRtgiDiRes0Name,
+		kRtgiDiRes1Name, kRtgiDiTmpRes0Name, kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name,
+		kRtgiDiSpatialRes1Name, kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name,
+		kRtgiDiSurf1Name, kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
+		kRtgiDiSurfHist1Name, kRtgiDiOutName};
+
+	// 门关 = 装饰器根本不调（main_graph 的 decorateRtgiDiOrThrow 判门）⟹ 15 张附件 / 四条 pass /
+	// 四条 commit **全都不在**（结构性逐位不变）。
+	auto off = deferredRenderGraphDesc();
+	for (const auto name : {kRtgiDiInitialPassName, kRtgiDiTemporalPassName,
+	         kRtgiDiSpatialPassName, kRtgiDiFinalPassName})
+		CHECK(passIndexOf(off, name) == off.passes.size());
+	for (const auto name : kAllDiAttachments)
+		CHECK(attachOf(off, name) == off.attachments.end());
+	for (const auto& c : kRtgiDiCommits)
+		CHECK(passIndexOf(off, c.passName) == off.passes.size());
+
+	// 门开：15 张附件 + 四条 pass（initial → temporal → spatial → final → light）+ 四条 commit 在图末。
+	auto on = deferredRenderGraphDesc();
+	const size_t lightIdx = passIndexOf(on, "light");
+	REQUIRE(lightIdx != on.passes.size());
+	REQUIRE(decorateRtgiDiPass(on));
+	const size_t initialIdx = passIndexOf(on, kRtgiDiInitialPassName);
+	const size_t temporalIdx = passIndexOf(on, kRtgiDiTemporalPassName);
+	const size_t spatialIdx = passIndexOf(on, kRtgiDiSpatialPassName);
+	const size_t finalIdx = passIndexOf(on, kRtgiDiFinalPassName);
+	REQUIRE(initialIdx != on.passes.size());
+	REQUIRE(temporalIdx != on.passes.size());
+	REQUIRE(spatialIdx != on.passes.size());
+	REQUIRE(finalIdx != on.passes.size());
+	CHECK(initialIdx < temporalIdx);
+	CHECK(temporalIdx < spatialIdx);
+	CHECK(spatialIdx < finalIdx);
+	CHECK(finalIdx < passIndexOf(on, "light"));
+	// 附件规格：
+	//  · reservoir（initial / tmp / spatial / hist）= moment 档（RGBA32F）；out / surf = signal 档；
+	//  · current = storage 写、无历史；hist = history=true 且 **无 storage**（写者是 commit blit）；
+	//  · 全部 full-res（extentScale 0）。
+	// 十张 reservoir = **rgba32_uint**（位型经帧末 blit 提交必须逐位保持；float 图不承诺）。
+	// 🔴 这条断言是"别改回 float 而所有测试照绿"的唯一机器判据。
+	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
+	         kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name,
+	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiHistRes0Name,
+	         kRtgiDiHistRes1Name}) {
+		const auto att = attachOf(on, name);
+		REQUIRE(att != on.attachments.end());
+		CHECK(att->format == std::string{kRtgiDiReservoirFormat});
+		CHECK(att->extentScale == 0.0f);
+		std::printf("DI reservoir 附件 %s 格式 = %s\n", std::string{name}.c_str(),
+			att->format.c_str());
+	}
+	for (const auto name : {kRtgiDiSurf0Name, kRtgiDiSurf1Name, kRtgiDiSurfHist0Name,
+	         kRtgiDiSurfHist1Name, kRtgiDiOutName}) {
+		const auto att = attachOf(on, name);
+		REQUIRE(att != on.attachments.end());
+		CHECK(att->format == std::string{kRtgiSignalFormat});
+		CHECK(att->extentScale == 0.0f);
+	}
+	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
+	         kRtgiDiTmpRes1Name, kRtgiDiSpatialRes0Name, kRtgiDiSpatialRes1Name,
+	         kRtgiDiShadeRes0Name, kRtgiDiShadeRes1Name, kRtgiDiSurf0Name, kRtgiDiSurf1Name,
+	         kRtgiDiOutName}) {
+		const auto att = attachOf(on, name);
+		CHECK(att->storageImage == true);
+		CHECK(att->history == false);
+	}
+	for (const auto name : {kRtgiDiHistRes0Name, kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name,
+	         kRtgiDiSurfHist1Name}) {
+		const auto att = attachOf(on, name);
+		CHECK(att->storageImage == false);
+		CHECK(att->history == true);
+	}
+	// initial：输出 4 张（res0/1 + surf0/1），输入 4 条 G-buffer；**不写** tmp/spatial/out。
+	const auto& init = on.passes[initialIdx];
+	CHECK(init.kind == RgPassKind::compute);
+	CHECK(init.state == std::string{kRtgiDiInitialPassName});
+	CHECK(init.compute.sizeFrom == std::string{kRtgiDiRes0Name});
+	REQUIRE(init.outputs.size() == 4);
+	CHECK(init.outputs[0].attachment == std::string{kRtgiDiRes0Name});
+	CHECK(init.outputs[1].attachment == std::string{kRtgiDiRes1Name});
+	CHECK(init.outputs[2].attachment == std::string{kRtgiDiSurf0Name});
+	CHECK(init.outputs[3].attachment == std::string{kRtgiDiSurf1Name});
+	for (const auto& o : init.outputs)
+		CHECK(o.usage == RgUsage::storageImageWrite);
+	REQUIRE(init.inputs.size() == 4);
+	for (const auto& in : init.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	// temporal：输出 2 张 tmp；输入 = 本帧 reservoir ×2 + 上一帧 reservoir ×2 + G-buffer ×4
+	// + 上一帧表面历史 ×2。
+	const auto& temp = on.passes[temporalIdx];
+	CHECK(temp.kind == RgPassKind::compute);
+	CHECK(temp.state == std::string{kRtgiDiTemporalPassName});
+	CHECK(temp.compute.sizeFrom == std::string{kRtgiDiTmpRes0Name});
+	REQUIRE(temp.outputs.size() == 2);
+	CHECK(temp.outputs[0].attachment == std::string{kRtgiDiTmpRes0Name});
+	CHECK(temp.outputs[1].attachment == std::string{kRtgiDiTmpRes1Name});
+	for (const auto& o : temp.outputs)
+		CHECK(o.usage == RgUsage::storageImageWrite);
+	REQUIRE(temp.inputs.size() == 10);
+	for (const auto& in : temp.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiHistRes0Name,
+	         kRtgiDiHistRes1Name, kRtgiDiSurfHist0Name, kRtgiDiSurfHist1Name})
+		CHECK(inputIndexOf(temp, std::string{name}) != static_cast<size_t>(-1));
+	// 反向：temporal 不读 tmp（它是自己的输出）、不读 spatial/out。
+	CHECK(inputIndexOf(temp, std::string{kRtgiDiTmpRes0Name}) == static_cast<size_t>(-1));
+	CHECK(inputIndexOf(temp, std::string{kRtgiDiSpatialRes0Name}) == static_cast<size_t>(-1));
+	CHECK(inputIndexOf(temp, std::string{kRtgiDiOutName}) == static_cast<size_t>(-1));
+	// spatial：输出 2 张 spatial；输入 = temporal 的 tmp ×2 + 4 条 G-buffer（邻居表面/材质）。
+	const auto& spat = on.passes[spatialIdx];
+	CHECK(spat.kind == RgPassKind::compute);
+	CHECK(spat.state == std::string{kRtgiDiSpatialPassName});
+	CHECK(spat.compute.sizeFrom == std::string{kRtgiDiSpatialRes0Name});
+	REQUIRE(spat.outputs.size() == 2);
+	CHECK(spat.outputs[0].attachment == std::string{kRtgiDiSpatialRes0Name});
+	CHECK(spat.outputs[1].attachment == std::string{kRtgiDiSpatialRes1Name});
+	for (const auto& o : spat.outputs)
+		CHECK(o.usage == RgUsage::storageImageWrite);
+	REQUIRE(spat.inputs.size() == 6);
+	for (const auto& in : spat.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	for (const auto name : {kRtgiDiTmpRes0Name, kRtgiDiTmpRes1Name, kDepthName,
+	         kGBufferNormalName, kGBufferAlbedoName, kGBufferMetalRoughName})
+		CHECK(inputIndexOf(spat, std::string{name}) != static_cast<size_t>(-1));
+	// 反向：spatial 不读 out / hist / shade（历史只进 temporal；shade 只由 final 写）。
+	for (const auto name : {kRtgiDiOutName, kRtgiDiHistRes0Name, kRtgiDiSurfHist0Name,
+	         kRtgiDiShadeRes0Name})
+		CHECK(inputIndexOf(spat, std::string{name}) == static_cast<size_t>(-1));
+	// final：读 **spatial** ×2 + 4 条 G-buffer；输出 out + **写回的 shade 两张**；不读 tmp。
+	const auto& fin = on.passes[finalIdx];
+	CHECK(fin.kind == RgPassKind::compute);
+	CHECK(fin.state == std::string{kRtgiDiFinalPassName});
+	CHECK(fin.compute.sizeFrom == std::string{kRtgiDiOutName});
+	REQUIRE(fin.outputs.size() == 3);
+	CHECK(fin.outputs[0].attachment == std::string{kRtgiDiOutName});
+	CHECK(fin.outputs[1].attachment == std::string{kRtgiDiShadeRes0Name});
+	CHECK(fin.outputs[2].attachment == std::string{kRtgiDiShadeRes1Name});
+	for (const auto& o : fin.outputs)
+		CHECK(o.usage == RgUsage::storageImageWrite);
+	REQUIRE(fin.inputs.size() == 6);
+	for (const auto& in : fin.inputs)
+		CHECK(in.usage == RgUsage::sampleRead);
+	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes0Name}) != static_cast<size_t>(-1));
+	CHECK(inputIndexOf(fin, std::string{kRtgiDiSpatialRes1Name}) != static_cast<size_t>(-1));
+	for (const auto name : {kRtgiDiRes0Name, kRtgiDiRes1Name, kRtgiDiTmpRes0Name,
+	         kRtgiDiTmpRes1Name})
+		CHECK(inputIndexOf(fin, std::string{name}) == static_cast<size_t>(-1));
+	// 四条历史提交：reservoir 源 = **final 写回的 shade**（本帧最终，含 final visibility 更新）、
+	// 表面源 = 本帧表面。
+	// 🔴 提交 spatial 会让 final 的 `StoreVisibility`（age/spatialDistance 归零）永远丢不掉
+	//    ⟹ visibility reuse 恒不触发；提交 tmp/initial 则丢 spatial 或时域的贡献。三者都不报错。
+	for (const auto& c : kRtgiDiCommits) {
+		const size_t ci = passIndexOf(on, c.passName);
+		REQUIRE(ci != on.passes.size());
+		const auto& blit = on.passes[ci];
+		CHECK(blit.kind == RgPassKind::blit);
+		REQUIRE(blit.inputs.size() == 1);
+		REQUIRE(blit.outputs.size() == 1);
+		CHECK(blit.inputs[0].attachment == std::string{c.source});
+		CHECK(blit.inputs[0].usage == RgUsage::transferRead);
+		CHECK(blit.outputs[0].attachment == std::string{c.destination});
+		CHECK(blit.outputs[0].usage == RgUsage::transferWrite);
+		CHECK(ci > finalIdx);  // 图末：本帧所有读先于提交
+	}
+	CHECK(std::ranges::find(kRtgiDiCommits, kRtgiDiShadeRes0Name, &RgHistoryCommit::source)
+		!= kRtgiDiCommits.end());  // 源必须是 final 写回的 shade
+	for (const auto forbidden : {kRtgiDiRes0Name, kRtgiDiTmpRes0Name, kRtgiDiSpatialRes0Name})
+		CHECK(std::ranges::find(kRtgiDiCommits, forbidden, &RgHistoryCommit::source)
+			== kRtgiDiCommits.end());
+	expectCompileOk(on);
+
+	// 跳过条件 1：图里没有 state=light 的 drawLight pass → 返回 false、不改图。
+	auto noLight = deferredRenderGraphDesc();
+	const size_t li = passIndexOf(noLight, "light");
+	REQUIRE(li != noLight.passes.size());
+	noLight.passes.erase(noLight.passes.begin() + static_cast<long>(li));
+	const size_t passesBefore = noLight.passes.size();
+	CHECK_FALSE(decorateRtgiDiPass(noLight));
+	CHECK(noLight.passes.size() == passesBefore);
+
+	// 跳过条件 2：G-buffer 契约表不齐 → 返回 false、不改图。
+	auto noGb = deferredRenderGraphDesc();
+	const auto gbIt = attachOf(noGb, kGBufferAlbedoName);
+	REQUIRE(gbIt != noGb.attachments.end());
+	noGb.attachments.erase(gbIt);
+	const size_t passesBefore2 = noGb.passes.size();
+	const size_t attsBefore2 = noGb.attachments.size();
+	CHECK_FALSE(decorateRtgiDiPass(noGb));
+	CHECK(noGb.passes.size() == passesBefore2);
+	CHECK(noGb.attachments.size() == attsBefore2);
+}
+
 
 }  // namespace RGL

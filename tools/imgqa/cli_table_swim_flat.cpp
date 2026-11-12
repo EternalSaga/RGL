@@ -3,7 +3,7 @@
 // 另立 TU 的理由与 cli_table_material.cpp 逐字相同：主表撞「单文件 < 500 代码行」，缝按**仪器**
 // 切。规矩与主表一致：默认值只准写在这里（本条**无 flag 是设计**）；拼接顺序只在
 // `cli_table.cpp` 的 allSpecs()。help 只从既有权威散文（`shadow_swim_flat.cpp` 头注释、
-// `shadow_transport_metric.h` 头注释、`judgments_table_swim_flat.cpp`）里摘，**不许新写事实**。
+// `shadow_transport_metric.h` 头注释、`tools/imgqa/data/judgments.lua`）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>
@@ -54,7 +54,7 @@ std::vector<SubcommandSpec> swimFlatSpecs()
                 "⟹ dx = 0.960 m 才翻到 4；取 0.5 m 时 nearRaw ∈ [1.22, 1.72]，两枚机位都量化到 2。"
                 "🔴 这条**不靠手算兜**：G1 把两枚机位的 `edgeCascadeModel` 逐数对账，翻桶就抛。"
                 "② **必须大到能看见滑移**——0.5 m 在 6 m 处 = 88 像素，远大于侵蚀带 2 像素。",
-                "五条判决线（挂号 → judgments_table_swim_flat.cpp）：J-F1 `shadow-swim-flat-floor`"
+                "五条判决线（挂号 → tools/imgqa/data/judgments.lua）：J-F1 `shadow-swim-flat-floor`"
                 "（① 的无地板翻转率 ≤ 0.01 % 且 mean |Δcov| ≤ 2.0 ‰ 且最优滑移恰为零位移）· "
                 "J-F2 `-determinism`（同机位重跑逐位相同 ⟹ 翻转**恰 0**）· J-F3 `-no-harm`（② 与 "
                 "J-F1 同一个阈值、同一个算子）· J-F4 `-benefit` 🔴（④ 回到出厂水平；🔴 通过条件里"

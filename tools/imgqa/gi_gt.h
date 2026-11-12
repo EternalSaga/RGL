@@ -84,7 +84,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；阈值理由 = judgments_table_gi_gt.cpp）────────────────
+// ── 量具常数（改动 = 改判据；阈值理由 = tools/imgqa/data/judgments.lua）────────────────
 /// 冻结配置目录（`qa/configs/ao_gt` 的副本；差异 = `scene.lua` 的 `ao.strength = 0.0`）。
 inline constexpr const char* kGiGtConfigDir = "qa/configs/gi_gt";
 /// 仪器输出根（相对引擎 CWD = build/rgl）。每次起跑前整棵删除。

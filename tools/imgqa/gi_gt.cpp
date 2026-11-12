@@ -19,7 +19,7 @@
 // J1/J2 只钉「输入自洽 + 仪器量到了东西」。🔴 **report-only：债-175 的验收百分比仍待 owner
 // 拍板，本行不设阈值**。
 //
-// 判据契约（容差理由 + guard 出处 + 定义边界）→ `judgments_table_gi_gt.cpp`。
+// 判据契约（容差理由 + guard 出处 + 定义边界）→ `tools/imgqa/data/judgments.lua`。
 #include "gi_gt.h"
 
 #include "gi_gt_bistro.h"  // bistro 段：GPU 逐像素直接 GT（`/readback` + `/gt-direct`）

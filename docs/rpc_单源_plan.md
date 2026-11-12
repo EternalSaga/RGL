@@ -74,11 +74,12 @@ return {
 
 - 🔴 **扩展 1｜`reflection_tool render` 加 `--lua` 输入**：现在 `render` 只认 `--json`
   （`tools/reflection_tool.cpp:734` 段），而项目里读 Lua 的能力**已经有了**——
-  `tools/schema_loader.cppm:166` 的 `loadSchema` 用 sol2 开沙箱读 `*_schema.lua`。
+  `tools/schema_loader.cppm` 的 `loadSchema` 用 lua_cpp 的 `Lib::None` 沙箱读 `*_schema.lua`。
   本扩展 = 加一个「Lua 表 → `nlohmann::json`」的通用转换（放 `schema_loader`，与
-  `loadSchema` 同一沙箱纪律：**`dofile`/`loadfile`/`require`/`package` 一律置 nil**，
-  那条不是防攻击，是让"schema 文件里写函数/读环境"这种形态**当场报错而不是静默生效**），
-  `render` 再吃它。先例 = 图形侧 6 份 `*_schema.lua` 走的同一条 sol2 读取路径。
+  `loadSchema` 同一沙箱纪律：**`dofile`/`loadfile`/`require`/`package` 一律不存在**
+  （`Lib::None` 不装任何标准库），那条不是防攻击，是让"schema 文件里写函数/读环境"这种形态
+  **当场报错而不是静默生效**），
+  `render` 再吃它。先例 = 图形侧 6 份 `*_schema.lua` 走的同一条 lua_cpp 读取路径。
 - 🔴 **扩展 2｜额外产一份 JSON 生成物给客户端**：`rgl/generated/rpc_schema.json`（**已提交产物**，
   与 `.cppm` 同一次 `just reflect` 生成）。理由 = 批 4 的客户端是 Python，而 Python 没有
   标准库 Lua 解析器；让客户端去 shell 调 `lua` 解释器 = 给工具加一个运行期外部依赖。

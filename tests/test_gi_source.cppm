@@ -115,7 +115,7 @@ TEST_CASE("rtgi.gi_source 键：缺块/缺键保默认、两值各自命中、�
 		CHECK_FALSE(loadGiSource(std::string("return { rtgi = { gi_source = \"") + c.lit + "\" } }\n", src));
 		CHECK(src == c.want);
 	}
-	{  // 非字符串（布尔/数字）= 缺键保默认。⚠ 这是 `sol::optional<string>` 的**覆盖面边界**，
+	{  // 非字符串（布尔/数字）= 缺键保默认。⚠ 这是 `LuaValue::asString()` 的**覆盖面边界**，
 	   // 已写进同族键函数注释（applyMeshletShadowLodFallbackKey 的 ⚠ 条），不谎称 fail-fast。
 		src = S::ddgi;
 		CHECK_FALSE(loadGiSource("return { rtgi = { gi_source = true } }\n", src));

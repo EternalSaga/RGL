@@ -29,7 +29,7 @@
 //     （slot 映射前提「每 proc entity 一枚实例、按声明序领槽」被未来改动破坏时当场出声）。
 //
 // 一台仪器一个 TU 的既有形态（样板 = probe.cpp）：Verdict + logCall。判据契约（容差理由 +
-// guard 出处）住 `judgments_table_rtgi.cpp`，`imgqa check` 可查。
+// guard 出处）住 `tools/imgqa/data/judgments.lua`，`imgqa check` 可查。
 #include "rtgi_hits.h"
 
 #include "engine_lua_edit.h"

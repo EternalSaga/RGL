@@ -44,7 +44,7 @@
 // G5 门开确实动了图：② vs ①、④ vs ③ 的自然臂不得逐位相同（原点没进链路 = 四格只剩两格）。
 // G6 引擎回显对账：`shadow: mode=` / `min(D=5,` / `coordinate.rebase = true` 的在场与缺席。
 //
-// 判决线（J-F1…J-F5）与阈值推导 → `shadow_swim_flat_judge.cpp` + `judgments_table_swim_flat.cpp`。
+// 判决线（J-F1…J-F5）与阈值推导 → `shadow_swim_flat_judge.cpp` + `tools/imgqa/data/judgments.lua`。
 //
 // ── 为什么没有 flag ──────────────────────────────────────────────────────────────────
 // 靶 / 机位 / 激励量 / 尺寸 / 帧号 / 侵蚀半径 / 搜索网格 / 阈值都是量具的组成部分：

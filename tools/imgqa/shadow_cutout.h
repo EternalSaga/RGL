@@ -23,7 +23,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；阈值理由 = shadow_cutout.cpp 头注 + judgments_table_cutout.cpp）────
+// ── 量具常数（改动 = 改判据；阈值理由 = shadow_cutout.cpp 头注 + tools/imgqa/data/judgments.lua）────
 /// 主判据容差：f 的 20%（见头注「三条判决线」的推导：PCF 边缘带 + 两臂纹素对齐差）。
 inline constexpr double kCutoutRatioTol = 0.10;
 /// OPAQUE 阳性锚点：完全遮挡的 cov 在本仓其它仪器实测 0.6–0.9，0.35 只当「影子存在」的地板。

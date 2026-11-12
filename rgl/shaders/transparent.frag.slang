@@ -130,7 +130,15 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
     // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把
     // 半分辨率 `rtgi_signal` 折回全分辨率。门关路径不读 ⟹ 逐位不变。
-    color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
+    // 🔴 **ReSTIR 出射口径分支**（门 `readRtgiFinalBrdf`）与 light.frag **同一条选路、同一条
+    // 理由**：门开时那张图已是出射 radiance，直接加、不走 `rtgiDiffuse`（否则双乘 albedo）。
+    // 两条分支写在这里而不是抽进 rtgi.slang：本文件的 `aoOnGi` 与 light.frag 的算法不同
+    // （`Load(像素)` 而不是 `Sample(uv)`，理由见上面那条），抽成一条就要多带一个"怎么取 AO"
+    // 的参数，反而把两条臂的差别藏起来。
+    if (readRtgiFinalBrdf() > 0.5)
+        color += rtgiRealtimeRadiance(svPosition.xy) * aoOnGi;
+    else
+        color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);

@@ -17,7 +17,7 @@
 // RGB/RG，B/A 保持 255。只比有效通道会漏掉「PNG 其实来自另一张图」的一种形态（另一张图的
 // alpha 恰好不同）。比四个通道零额外成本。
 //
-// 阈值理由与 guard 出处 → `judgments_table_readback.cpp`；仪器层 → `readback.cpp` 头注。
+// 阈值理由与 guard 出处 → `tools/imgqa/data/judgments.lua`；仪器层 → `readback.cpp` 头注。
 #include "readback.h"
 
 #include <algorithm>

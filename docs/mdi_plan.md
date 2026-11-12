@@ -12,6 +12,8 @@
 > **性能数字绑机** = AMD Radeon 8060S / RADV STRIX_HALO / Mesa 26.2.3，换机先复测
 > （AGENTS「本机不著书」）。
 > ⚠ **译名注**：`meshlet.enable` 已于 2026-10-17 随债-129 拍板 A 改名 `meshlet.assets`，本文旧名按此读。
+> **任务线程剔除设计稿**：把逐簇剔除从 compute 搬进 task shader 的独立设计（2026-11-10 立，未开工）
+> → [`meshlet_task_cull_plan.md`](meshlet_task_cull_plan.md)。
 
 ## 0. 结论速览与拍板
 
@@ -35,7 +37,7 @@
 动手前须重新确认指的是哪条。
 
 **必须先纠正的一句旧结论**（两处文档，`device_generated_commands_research.md` §4.3 /
-`phase7_devlog.md` 2026-09-09 批次 5）：
+`git:phase7_devlog.md` 2026-09-09 批次 5）：
 
 > ~~`vkCmdDrawMeshTasksIndirectCountEXT` 不可行：该命令无 per-draw push data 机制，mesh shader
 > 拿不到 per-draw DrawArgs~~

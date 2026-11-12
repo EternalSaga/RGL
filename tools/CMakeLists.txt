@@ -1,8 +1,6 @@
 find_package(nlohmann_json CONFIG REQUIRED)
-find_package(Sol2 CONFIG REQUIRED)
 find_package(Boost REQUIRED COMPONENTS program_options)
 find_package(glm CONFIG REQUIRED)
-find_package(unofficial-lua CONFIG REQUIRED)
 find_package(inja CONFIG REQUIRED)
 
 # Slang C API（slang 子命令）：链接预构建包 libslang.so + include/slang.h。
@@ -46,10 +44,9 @@ target_compile_features(reflection_tool PRIVATE cxx_std_23)
 target_link_libraries(reflection_tool
     PRIVATE
         nlohmann_json::nlohmann_json
-        sol2::sol2
         Boost::program_options
         glm::glm
-        lua
+        lua_core
         pantor::inja
         rllogger
         rlstd
@@ -75,6 +72,15 @@ add_custom_command(
         "${CMAKE_CURRENT_BINARY_DIR}/templates"
     COMMENT "Copying inja templates to build directory..."
 )
+
+# NRD vendor spike：只创建 CPU 侧 nrd::Instance 并打印 InstanceDesc（无 Vulkan/无设备）。
+# 用途 = 在接 descriptor-set 后端之前，把 pipeline/资源池/常量缓冲契约钉成可读读数。
+if(RGL_NRD)
+    add_executable(nrd_probe nrd_probe.cpp)
+    target_link_libraries(nrd_probe PRIVATE NRD)
+    target_compile_features(nrd_probe PRIVATE cxx_std_17)
+    target_compile_options(nrd_probe PRIVATE -w)
+endif()
 
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)

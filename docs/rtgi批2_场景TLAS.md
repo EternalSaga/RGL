@@ -1142,7 +1142,7 @@ chunk 实测：`baseColorFactor` 出现 0 次，全部走 glTF 规范的隐式�
 #### 1.12.4 合法改动面
 
 `tools/imgqa/rtgi_grid*.cpp`、`tools/imgqa/rtgi_grid.h`、`tools/imgqa/cli*rtgi_grid*`、
-`tools/imgqa/judgments_table_rtgi_grid.cpp`、`tools/imgqa/selftest_rtgi_grid*`、
+`tools/imgqa/data/judgments.lua`、`tools/imgqa/selftest_rtgi_grid*`、
 `tools/imgqa/main.cpp`（仅参数解析）、`Justfile`（仅透传）。
 🔴 **不许碰**：`configs/**`、`qa/configs/**`、`rgl/**`（引擎侧零改动）、`docs/**`（主 agent 收账）。
 
@@ -1395,8 +1395,9 @@ GT 侧确实要从零移植实例几何表 / 顶点池 / 纹理数组，而且**
 ## 2. 验收口径（每刀都跑，不许省）
 
 - `just gates` 四步全绿（读法：`>日志 2>&1; echo RC=$?`，**别用管道判绿**）。
-  ⚠ 债-162：`just test` 构建步会偶发 clang 前端崩溃（`exit 139`/`135`），**那是工具崩了不是判据红**，
-  重跑一次再判定。
+  ✅ 债-162：旧 build 2 的 `just test` 构建步会偶发 clang 前端崩溃（`exit 139`/`135`），
+  本机已于 2026-11-12 安装 build 3 修复（读数 → `docs/还债实测数据.md` §6）。未打补丁的
+  机器若撞到，仍按「那是工具崩了不是判据红」处置，重跑一次再判定。
 - **三枚截图锚各连跑两次**（单次不算数）：门关三脚 `7ab9c6b6…` / 出厂默认 `6a3f48b0…` /
   湿面消融 `2fee04a3…`。配方 → `docs/还债总账.md` 的对应条目。
 - 门开 / 门关两次冒烟各一次，`errors=0`。

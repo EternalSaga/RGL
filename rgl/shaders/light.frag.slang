@@ -242,6 +242,17 @@ float4 main(LightInput input) : SV_Target0
         const int2 px = int2(input.position.xy);
         const float3 E = directGtTex.Load(int3(px, 0)).rgb;
         color += E / 3.14159265 * albedo * (1.0 - metallic);
+    } else if (readRtgiFinalBrdf() > 0.5) {
+        // 🔴 **ReSTIR 出射口径分支**（门 scene data `finalParams.x`，读取面 `readRtgiFinalBrdf`）：
+        // `rtgi_diffuse_full` 里装的是 `restir_resolve` 算好的**出射 radiance**
+        // （`BRDF·radiance·weightSum·visibility`，diffuse + specular 已合并），
+        // 所以这里**直接加**，不走 `rtgiDiffuse` —— 那条会再乘一次 π 与 albedo/π，
+        // 净效果 = 双乘 albedo（金属面直接变黑，暗墙亮墙差一个与材质成比例的量），
+        // 而画面照动、VVL 静默、编译照过。两条分支由那道门**互斥**选择，不可叠加。
+        // AO 口径与下面那条 else **逐字相同**（`× aoOnGi`，rtao 档才乘）：出射 radiance 是
+        // 间接光，SSAO/RTAO 该不该乘与它是哪个口径无关。
+        // 探针 / DDGI / 对照臂 trace 三条路都在 else 那一支，本刀一字未动。
+        color += rtgiRealtimeRadiance(input.position.xy) * aoOnGi;
     } else {
         // 屏幕像素坐标 = `input.position.xy`（SV_Position，与上面 direct-GT 分支同一个来源）：
         // 实时 GI 门开时它要按它把半分辨率 `rtgi_signal` 折回全分辨率（`rtgiIrradiance` 的

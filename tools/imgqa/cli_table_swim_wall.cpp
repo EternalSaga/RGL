@@ -3,7 +3,7 @@
 // 另立 TU 的理由与 cli_table_swim_flat.cpp 逐字相同：主表撞「单文件 < 500 代码行」，缝按
 // **仪器**切。规矩与主表一致：默认值只准写在这里（本条**无 flag 是设计**）；拼接顺序只在
 // `cli_table.cpp` 的 allSpecs()。help 只从既有权威散文（`shadow_swim_wall.cpp` 头注释、
-// `shadow_wall_metric.h` 头注释、`judgments_table_swim_wall.cpp`）里摘，**不许新写事实**。
+// `shadow_wall_metric.h` 头注释、`tools/imgqa/data/judgments.lua`）里摘，**不许新写事实**。
 #include "cli.h"
 
 #include <vector>
@@ -59,7 +59,7 @@ std::vector<SubcommandSpec> swimWallSpecs()
                 "（qa_scenes.py 场景 11 的机关 ②，构建期 assert 逐角点投影核对），于是画内每条"
                 "射线要么命中门面矩形、要么命中天穹；门面是平面且不透明 ⟹ 「射线命中矩形」就是"
                 "门面像素，闭式、零阈值、不读图。",
-                "六条判决线（挂号 → judgments_table_swim_wall.cpp）：J-W1 `-near-side`（同机位"
+                "六条判决线（挂号 → tools/imgqa/data/judgments.lua）：J-W1 `-near-side`（同机位"
                 "钉级对拍近侧 |Δcov| **恰 0**）· J-W2 `-seam-predicted`（实测接缝视深 = 闭式预测 "
                 "splits[c]，界 20 mm = 1 枚纹素）· J-W3 `-seam-causal` 🔴（同桶对不动、跨桶对"
                 "跟着切分距离跳）· J-W4 `-world-invariance`（四格残差 + S/T/C 归因读数）· "

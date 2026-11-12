@@ -243,6 +243,8 @@ reflect:
 # --file-threshold N / --verbose 等）
 checks *ARGS="":
     @python "{{ WORKSPACE }}/tools/checks/main.py" --build-dir "{{ BUILD }}" {{ ARGS }}
+    @python "{{ WORKSPACE }}/tools/checks/restir_spec_checks.py"
+    @python "{{ WORKSPACE }}/tools/checks/cleanroom_gate.py"
 
 # Doxygen 注释检查（= checks --only doc，兼容旧调用位）
 doc-check *ARGS="":

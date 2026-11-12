@@ -403,7 +403,7 @@ E3 接缝不取模 → 🔴 红（④d）｜E5 纬度除数写死 → 🔴 红�
 **"我以为应该怎样"不是判据；但"实测与定理冲突"也不是把定理改掉的许可。**
 
 
-## 4e. 一个**会反复咬门禁**的 clang 崩溃（已定性到 LLVM 中端，附复现与缓解读数）
+## 4e. 一个**曾经反复咬门禁**的 clang 崩溃（2026-11-12 已由 build 3 修复；附复现与缓解读数）
 
 `just gates` 第 2 步（`just test`）编译测试模块时 clang 22.1.8 **前端崩溃**（`exit code 139` =
 SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_absolute_domain.cppm` 一次、
@@ -435,8 +435,22 @@ SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_abso
 ### 尚未做（明确挂着，不在本批）
 
 **没有**给该 TU 降优化档、**没有**拆文件。为一个编译器崩溃改动构建形态，日后会顺手盖掉真问题；
-且"哪个 TU 会崩"本身在漂（已见两个文件）。要收口得先回答"换 clang 版本是否消失"——
-登记为独立债（见 `docs/还债总账.md`），不在 RTGI 批内。
+且"哪个 TU 会崩"本身在漂（已见两个文件）。当时的收口问题 = "换 clang 版本是否消失"，
+登记为独立债（债-162）；2026-11-12 已由 binhost 的 build 3 回答，见下。
+
+### 4e.1 结案（2026-11-12）：clang build 3 修复
+
+本机旧的 `llvm-core/clang-22.1.8` build 2 不含 PR #186752；安装 binhost 的 **build 3**
+（`BUILD_ID=3`，带 user patch）后复验：
+
+- 旧的最小复现（全局模块片段里的 `inline` 动态初始化器）：**20/20 崩 → 20/20 通过**；
+- 全量测试 TU 强制重编两轮（其中一轮 `RGL_CLANG_RETRY_MAX=0`）：**0 重试 / 0 崩**；
+- `test_taa_cross_frame.cppm` / `test_render_list_light.cppm` 绕过 launcher 直编：各 **12 次 0 崩**；
+- `just test` **1225/1225、517587 断言**；`just test-gpu` **72/72、31124 断言**。
+
+`tools/clang_crash_retry.sh` **保留**给未打补丁的机器（本机 build 3 上已空转）。
+完整读数 → `docs/还债实测数据.md` §6；机制 → `docs/技术概念.md` §测试构建的编译器崩溃重试；
+债-162 结案 → `docs/还债总账.md` §1。
 
 ## 4f. 5b 的开工 brief（2026-10-27 夜做完的设计核查，逐条带出处）
 

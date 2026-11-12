@@ -22,7 +22,7 @@ namespace RGL::imgqa {
 
 struct Projector;  // shadow_kernel_metric.h：投影口径唯一出处（本头只持引用，不重复定义）
 
-// ── 量具常数（改动 = 改判据；阈值理由 = `transparent_gi.cpp` 头注 + judgments_table_transparent_gi.cpp）──
+// ── 量具常数（改动 = 改判据；阈值理由 = `transparent_gi.cpp` 头注 + tools/imgqa/data/judgments.lua）──
 /// 主判据下限：两个闭式假设 1.0（吃 GI）与 1−alpha = 0.5（只吃 IBL）的**中点**。
 /// 这不是实测倒推——见透明混合的 over 合成式与本靶 `measure.alpha`。
 inline constexpr double kTransparentGiRatioFloor = 0.75;

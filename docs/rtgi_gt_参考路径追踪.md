@@ -154,7 +154,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `tools/imgqa/rtgi_grid_judge.cpp` | 105 `judgeGtSky` | 判据包装 |
 | `tools/imgqa/rtgi_grid_l1.cpp` | 196 `rtgiIrradianceAt`；208 `rtgiFitBandGain`；232 `reportGtL1` | L1/IBL 读数 |
 | `tools/imgqa/rtgi_grid.cpp` | 325 `judgeGtSky` 调用；340 `reportGtL1`；60–100 读 GT 三件 | 仪器编排 |
-| `tools/imgqa/judgments_table_rtgi_grid.cpp` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
+| `tools/imgqa/data/judgments.lua` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
 | `rgl/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
 | `rgl/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
 | `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 实时 IBL |

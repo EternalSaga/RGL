@@ -46,6 +46,47 @@ find_package(SDL3 CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)  # test_burst_protocol 的入参类型（rlbase 里 PRIVATE 链接，不传递到测试）
 
+# ─── 编译器自身崩溃的重试包装（只包测试 target）───────────────────────────────
+# 症状：**未打补丁的** clang 22.1.8 编译若干 `tests/test_*.cppm` 时**非确定性**崩在 LLVM
+# 优化器构造调用图处（`llvm::LazyCallGraph::visitReferences`，exit 135/139）——同一份输入、
+# 同一串 flag，重跑就过。观测过的 TU 不止一个（test_render_origin / test_taa_cross_frame
+# / test_root_transform_absolute），而引擎 `rgl` 用 -j8 构建从不崩。
+# 上游同签名 issue = **llvm/llvm-project#170099**（clang: crash in
+# LazyCallGraph::visitReferences (using modules)），其修复 PR #186752 于 2026-03-16
+# 合入主干。本机旧的 binpkg build 2 不含（实测：上游最小复现 20/20 必崩）；
+# 2026-11-12 安装 binhost 的 build 3（user patch）后已 20/20 通过、全量测试 TU 两轮
+# 0 重试（读数 → docs/还债实测数据.md §6）。本 launcher 因此保留给**未打补丁的机器**；
+# build 3 上它空转。删不删是跨机策略，不是本机构建需要。
+#
+# 为什么这条缝在这里、为什么形态是"按崩溃签名重试"而不是别的：
+#   · 降优化只改概率、压不到 0（实测真实 TU：-O2 崩 3/12、-O1 崩 4/12、-O2 -fno-inline 崩
+#     4/12、-O2 -Xclang -disable-llvm-optzns 崩 1/12、-O0 崩 1/30；而上游最小复现连 -O0
+#     也 6/6）⟹ 治不了本；代价却是**改测试 TU 自己的 codegen**——本仓大量断言是逐位/ULP
+#     比较、期望值有一部分在测试 TU 里现算，换优化级别会换 `-ffp-contract` 的合并行为，
+#     等于为了躲编译器去动判据的地基。不做。
+#   · 限并发（-j1）与本问题无关：崩的那次机器上没有并发构建（引擎 .pcm 最后写入比
+#     崩溃早 5 分钟，输入完全静止），而固定输入 8-way 并发跑 18 次一次不崩 ⟹ 并发既非
+#     必要条件也非充分条件。（"主 agent 报 -j1 也崩"与此一致；-j1 我本次没单独测。）
+#   · 重试**一个字节都不改 codegen**，语义与引擎完全一致；风险只在"什么算编译器崩了"
+#     判不准 → 会掩盖真错误。故判据写死在包装脚本里：命中 clang 崩溃横幅才重试，
+#     真编译错误/`-Werror` 一律**立刻**原样失败（一条都不多跑），重试用尽仍崩则以非零码
+#     点名"这是确定性崩溃，需就地改写法或补 clang 补丁"。判据与代价的完整推导见脚本头注释，
+#     读数表与复现/验收命令 → docs/技术概念.md §测试构建的编译器崩溃重试。
+# 作用域：`CMAKE_CXX_COMPILER_LAUNCHER` 是本目录变量 ⟹ 只有下面两个 target
+# （rgl_test_support / rgl_tests）经过包装，引擎四库与 rgl 可执行不受影响。
+# Windows 不启用（Ninja + clang-cl 下 .sh 不可用；该崩溃目前只在 linux/llvm-22 实测到）。
+set(RGL_CLANG_CRASH_RETRY "")
+if(NOT CMAKE_HOST_WIN32)
+    set(RGL_CLANG_CRASH_RETRY "${CMAKE_SOURCE_DIR}/tools/clang_crash_retry.sh")
+    if(NOT EXISTS "${RGL_CLANG_CRASH_RETRY}")
+        message(FATAL_ERROR
+            "缺少编译器崩溃重试包装 ${RGL_CLANG_CRASH_RETRY}\n"
+            "tests/ 的构建在未打补丁的 clang 上依赖它才能稳定通过（理由见本文件上方注释块）。"
+            "不要靠删掉本段让 configure 变绿——那等于把'just test 能不能跑'交回运气。")
+    endif()
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${RGL_CLANG_CRASH_RETRY}")
+endif()
+
 set(RGL_TEST_SOURCES
     test_main.cppm              # DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN + main()
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
@@ -55,6 +96,7 @@ set(RGL_TEST_SOURCES
     test_compute_bindings.cppm    # B2-1″ compute binding 名→号 接口表：调用点七枚逐条阳性锚 + 反向 + 覆盖锚（9 枚）+ 三类报错可归因
     test_compute_hazard.cppm      # B2-2 compute hazard 机器派生 + 双源对账：判据四条各配反向 + 按类去重 + 🔴 人工半边↔反射互锁 + 数量锚 5 + 全产品面复算
     test_scene_config.cppm      # 四份配置解析契约
+    test_lua_config.cppm        # 2026-11-10 sol2→lua_cpp 迁移：`LuaValue` 的 nil / false / 类型不符 三态边界（false 是值不是缺键；非布尔一律 nullopt 不做 truthiness 转换）——全项目每枚可选键的「缺省回落」都踩在这个判据上，而它由 VM 语义决定，不由读取侧的 `if` 决定
     test_gpu_poison.cppm        # 债-140 H3 毒化实验的纯函数面：毒值恒非零 + 逐字节小端 + 尾部不留洞不越界 + scope fail-fast + 🔴 门关三目标全 false（"门关=逐位不变"的唯一机器判据）
     test_blackbox.cppm          # 债-140 A1/A2：FNV 摘要公开向量 + 首末行摘取 hasRows 反向 + ndjson 里 COUNT 与 rows 各自在场 + 自证 push 超限不截断 + 🔴 五条自证谓词的 CPU 镜像（每条含相邻合法界；shader 侧判据唯一可单测的那一份）
     test_render_scale.cppm      # 批 14.3 渲染倍率纯算术：1.0 档逐像素红线 / 取整 / 钳制 / 非退化
@@ -140,6 +182,7 @@ set(RGL_TEST_SOURCES
                                  # （🔴 门数不在这里抄——真相源 = `kGateRules` / `kGateBlocks`，抄一次漂一次）
     test_frisvad_tangent.cppm    # Frisvad 切线兜底：轴向/±Z 奇点/随机有限性（黑面 bug 回归）
     test_asset_profile.cppm      # 债-161 批 A asset_profile：三态出口（缺文件 nullopt/类型错 unexpected/门关出声）+ 沙箱真文件阳性锚点 + 重名拒收 + 键覆盖双向 + 🔴 useProfile 未知键 = A6 门 + styleForMaterial 精确匹配两半边 + 对账消息含两侧数字与键缺省跳过 + applyUnitScale 恒等早退逐位（−0.0f/0.0f）+ 出厂草稿文件解析干净与实测数值（1591/132/0.01/22 材质）
+    test_env_asset_contract.cppm # 配置引用 ↔ 构建供给对账（env/*.hdr）：13 处引用逐张两条通道复核（cmake ENV_HDR_FILES + 源树真有图 / qa_scenes 现生成）+ 🔴 覆盖面下限（扫描面塌了"0 缺失"就是假绿）+ 两条通道各至少命中一次 + 反向半边（喂不存在的名字必须判缺并给原因）+ LFS 指针未拉也判缺。动因：23MB 出厂天空图过去只活在 gitignore 的 Bistro_v5_2/，缺失要跑到 rtgi 门开冒烟（退出 255）才暴露
     test_render_list_shadow.cppm # fillShadowData 尾区契约：splits 哨兵/VP 拷贝/texel/params 两态（12.3d）
     test_shadow_lod_emit.cppm    # §18 批 B2 阴影段 draw 构造：级间同源（可切即切含 c0）/×2 唯一真相源/条数不变/索引公式（collect+emit 接缝）
     test_meshlet_overlay.cppm    # 债-105 α 叠加段自有档 meshlet.mode="overlay"（债-129 S2 合并）：门关零 draw/真值表四格/四条既有判据反向/×2 同一入口/配置键探针
@@ -163,6 +206,7 @@ set(RGL_TEST_SOURCES
     test_mdi_shadow_emit.cppm    # ★M-1b（§19.2 D4 / §19.5）生效档采集判据：constexpr 桥（schema↔mdi_rows）+ 每级联一条 MDI + 同源 pair 闭式字面 + 混合形态/孔洞流/五档回落 + 行序=候选序
     test_mdi_direct_emu.cppm     # 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：三态裁决全表 + 保守上界网格 + 容量边界 + 组号→行号同源对账 + 空组早退 + 配置键
     test_ao_mode.cppm            # 2026-11-06 AO 双通道重构：ao.mode 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "off" 也是未知值）+ aoModeSceneValue 线上编码（1/2、非 0、两值可分）+ 出厂默认 = ssao（四枚截图锚的地基）
+    test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/nrd）+ 容量契约 kDiLightMaxLights=16 / GpuLight stride=64 / 前向 kMaxLights=8 不动。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
     test_gi_source.cppm          # DDGI 移植 M1-A：rtgi.gi_source 两态键（缺块保默认 / 两值各自命中 / 非字符串=缺键 / 无扁平键双读 / 未知值 fail-fast 且点名两枚合法值 / "off" 也是未知值）+ 出厂默认 = sh9。**M1-A 本键零消费者** ⟹ 没有任何图像判据测得到它，这条是唯一的机器判据
     test_ddgi_volume.cppm        # DDGI 移植 M1-A（**纯 CPU**，零设备）：八面体往返（±轴/对角/32 条 LCG 固定种子）+ 解析锚点（±Z 落中心/角点、(1,1,1)→(1/3,1/3)、缩放不变）+ 逐 texel 划分 + 体积参数手算（origin/spacing/probeCount/两类图集尺寸）+ 角探针 = AABB 八角 + 三线性（alpha 逐位、base+1 恒在体积内）+ 三条校验各自抛且点名（各配合法下界的反向半边）+ **非对称网格钉死 tile 铺法轴向**（出厂 16×8×16 转置测不出来）+ UV 永不跨进隔壁 tile（含 interior↔numTexels 的反向半边）
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
@@ -204,6 +248,8 @@ set(RGL_TEST_SOURCES
     test_rt_gt_sky.cppm              # GT 刀 6-B（**纯 CPU**，零设备）：采样表打包/探针收窄/cell 字段映射/自证与遮挡统计 + 求积误差读数（每条带阳性锚点）
     test_rtgi_sky_nee.cppm           # 门 rtgi.sky_nee 的**产品函数面**（**纯 CPU**，零设备）：合成表自检（20·4^level / ΣΩ=4π / 每格 Ω>0 抓退化格）/ top-1 挑格与通量占比闭式 + 方向走「平面→顶点」往返 / 均匀天空自动禁用（80 格 < 10%）/ 阈值 `>=` 边界（Ω=1 才逐位精确）/ 坏表三形态不抛 / B-only 表逐字节只差 A 格 meanRGB / 门关零副本 / 🔴 它同时是**日志的判据**（两条分支各跑一次 info——本仓 {fmt} v12 无 `%` 型，`{:.1%}` 运行期抛，已抓到过一次真 bug）
     test_rtgi_sky_nee_estimator.cppm # 门 rtgi.sky_nee 的**估计量代数面**（**纯 CPU**，零设备）：格重心闭式 (±1,±1,±1)/√3 + 退化格零向量 + **绕序翻方向** / 🔴 固定种子蒙特卡洛无偏性（八分格闭式真值 100.75，实测 σ 先对闭式 σ 自证量具）+ **故意选错格仍无偏**（无偏性不依赖选格的机器表述）+ **均匀天空方差恰为 0**（自动禁用是最优而非妥协）/ π 契约超出量对拍 100·(π−1) + shader 侧 π 字面量零枚源树对账（**剥注释后**计数）
+    test_restir_gi.cppm # 门 rtgi.restir（ReSTIR GI 第 1 段）的 **reservoir 估计量代数面**（**纯 CPU**，零设备）：闭式 (★) L = L̂·mean(lum Lᵢ)/lum(L̂) 的三条推论（常数天空恰为 1 / 常数 baseColor 恰为该色 / 变亮度下 lum 输出 = 候选亮度均值，期望值**不经 reservoir 任何一步**独立算）+ π 在全链相消（pdfScale 1 vs 1/π 逐位同，**且**逐候选重标定必须改变结果 = 对称判据的另半边）+ 🔴 反向锚点「确定性大者胜破坏色度无偏」（配对样本差：随机版残差 <0.02、大者胜版 >0.05 且大 5 倍 = 旧 spike 全图压暗 9.5% 的机制）+ 源树对账（π 字面量零枚 / init 必须 import rtgi_hemi 且**不许**有 kR2Alpha 实现体 / resolve **不许** import scene / 两条 pass 不许自己摸 reservoir 的 .w 通道）
+    test_restir_gi_algebra.cppm # gpu 套件：**真 `restir_gi.slang`** 的设备端代数（不是 CPU 副本）——测试 shader import 引擎模块，1 case/线程跑 Make 三态 / Combine 选中与不选中 / Finalize basic+bias+零分母 / Shade+Empty / Pack 与 Unpack 两个方向的通道映射；每条用例先回读哨兵自证，再逐 16 槽对拍
     test_rt_gt_pixel.cppm            # GT 逐像素 direct（**纯 CPU**，零设备）：oct 法线解码对拍 / readback 字节 → RT 原点空间输入（double 域减法）/ 非有限与负值统计 / 32B 落盘头
                                       # —— probeRayBasis 两个闭式姿态（identity + 45° 俯角）+ aspect 钉带 + 退化早退
                                       # —— probeRayAt 四角逐分量闭式（y 翻转口径 + 非 1 宽高比各钉一处）+ 中心行 ndcY 恰 0
@@ -219,6 +265,13 @@ set(RGL_TEST_SOURCES
     test_descriptor_heap_ubo.cppm    # gpu 套件能力 spike：resource heap 能否放 eUniformBuffer 并被 ConstantBuffer<T> 读（+ binding→槽机制证伪）；dheap 4/5 = StructuredBuffer 元素 stride 8/44 设备端往返（R3 撤销条件第 2 条）
     test_render_target_cache.cppm    # gpu 套件 RT 缓存多描述符：跨重建槽复用（EVSSM 矩图迁入的结构性收益）+ 逐项独立领号 + 预发号不重复领 + 规格漂移报错不动已有附件
 )
+# NRD 测试与引擎模块同款：归属登记常驻（闸门要求磁盘上每个 test_*.cppm 都被认领），
+# 只在 RGL_NRD=ON 时真正编译。
+set(RGL_NRD_TEST_SOURCES test_nrd_backend.cppm)
+if(RGL_NRD)
+    list(APPEND RGL_TEST_SOURCES ${RGL_NRD_TEST_SOURCES})
+endif()
+
 # ── 测试归属完整性闸门（与 rgl/CMakeLists.txt 的引擎模块闸门同款理由）────────────
 # 磁盘上每个 `test_*.cppm` 必须**恰好登记一次**。漏登记**不会有人红**：那个文件只是不再
 # 编译，而 "663 passed" 与 "680 passed" 在门禁眼里一样绿 —— 少了东西同样让判据失效而
@@ -232,7 +285,7 @@ set(RGL_TEST_NON_CASE_FILES test_support.cppm)
 set(RGL_TEST_REGISTERED_ABS "")
 # 🔴 `IN LISTS` 后面接的是**变量名**而不是值：写成 ${RGL_TEST_NON_CASE_FILES} 会去找一个
 # 名叫 `test_support.cppm` 的变量（恒空）⟹ 闸门反过来误报（本批实测踩过）。
-foreach(_t IN LISTS RGL_TEST_SOURCES RGL_TEST_NON_CASE_FILES)
+foreach(_t IN LISTS RGL_TEST_SOURCES RGL_TEST_NON_CASE_FILES RGL_NRD_TEST_SOURCES)
     list(APPEND RGL_TEST_REGISTERED_ABS "${CMAKE_CURRENT_SOURCE_DIR}/${_t}")
 endforeach()
 set(_test_unregistered "")
@@ -293,6 +346,17 @@ compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_ubo_wrong.comp.slang" D
 # §8.4）：stride 8 与 **44**（非 16 倍数的奇数 stride）；主判据读元素 1/2，阳性对照读元素 0
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride.comp.slang" DHEAP_STRIDE_COMP_SPV)
 compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/dheap_stride_wrong.comp.slang" DHEAP_STRIDE_WRONG_COMP_SPV)
+# ReSTIR GI 代数探针（tests/test_restir_gi_algebra.cppm）：测试 shader `import restir_gi;`
+# 用的是**引擎真模块**（rgl/shaders/restir_gi.slang），故走 compile_slang_imports 多给一条
+# `-I`；dep 显式列 restir_gi.slang 与 rtgi_units.slang，改任一份必须重编测试 SPV（否则拿到
+# 过期代数，红/绿都无意义 —— rtgi_units 是 op14 那条测度口径判据的依赖）。
+compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/restir_gi_algebra.comp.slang"
+    RESTIR_GI_ALGEBRA_SPV "${CMAKE_SOURCE_DIR}/rgl/shaders"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/restir_gi.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_units.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_nrd_shape.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_light.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_reservoir.slang")
 
 # ─── 测试支撑模块 ─────────────────────────────────────────────────────────
 # doctest 头（GMF）+ 共享断言宏 + **确定性采样器**。确定性是硬要求：历史教训
@@ -332,6 +396,7 @@ target_sources(rgl_tests PRIVATE ${IZB_SPIKE_MESH_SPV} ${IZB_SPIKE_FRAG_SPV}
     ${MAPPING_TASK_TASK_SPV}
     ${DHEAP_UBO_COMP_SPV} ${DHEAP_UBO_WRONG_COMP_SPV}
     ${DHEAP_STRIDE_COMP_SPV} ${DHEAP_STRIDE_WRONG_COMP_SPV}
+    ${RESTIR_GI_ALGEBRA_SPV}
     ${RT_HIT_COMP_SPV})
 # 链接面：rlbase 之外**也**链 rlgfx/rlscene/rlframe（批 12.2d）。
 #
@@ -352,6 +417,12 @@ target_link_libraries(rgl_tests
     PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
+if(RGL_NRD)
+    target_link_libraries(rgl_tests PRIVATE NRD)
+    target_include_directories(rgl_tests SYSTEM PRIVATE
+        "${PROJECT_SOURCE_DIR}/third_party/nrd/Include")
+    target_compile_definitions(rgl_tests PRIVATE RGL_NRD=1)
+endif()
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
 # 这里不重复列出。
 

@@ -43,6 +43,11 @@
 //     消费那一刀的），因为余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于
 //     **合成公式**（`lambertOutgoing` 的 `E/π·albedo·(1−metallic)`）。线性域里两边各乘一次
 //     = 亮 π 倍、都不乘 = 暗 π 倍；
+//     🔴 **这条「乘 π → E」只对旧路径成立**（对照臂 trace / 探针 / DDGI / direct-GT）。
+//     🔴 **ReSTIR 出射口径那一支（`rtgiRealtimeRadiance`，门 `readRtgiFinalBrdf`）完全不碰 π**：
+//     `restir_resolve` 已经把 BRDF 与 visibility 乘进去了，那张图里的数**就是**出射 radiance，
+//     再乘 π 或再乘 albedo/π 都是双乘。两支选哪一支由 scene data `finalParams.x` 决定，
+//     互斥、不可叠加（口径来源与"为什么必须有一道门"→ 那两个函数各自的注释）。
 //     🔴 但**别把这条推成「截图亮度比会等于 π」**——出图要过 ACES + sRGB 的压缩曲线，实测
 //     （bistro、同机位同帧、8-bit 字节域 Rec.709 luma 均值比）：正确 = **0.9613**，删掉 π =
 //     **0.8641**，π 乘两次 = **1.1138**。所以判据是**方向 + 幅度**（比值明显离开 1），不是
@@ -128,6 +133,49 @@ float readRtgiSurfaceEnabled()
 float readRtgiRealtime()
 {
     return readRtgiParams().aoParams.z;
+}
+
+/// ReSTIR final 的**出射 radiance 门**（scene data `finalParams.x`，读取面只此一份，
+/// `readRtgiRealtime` 同风格）：> 0.5 ⟹ `rtgi_diffuse_full`（binding 52）里装的是
+/// **出射 radiance**（`restir_resolve` 已乘过 `BRDF·visibility`），light/transparent 的 GI 项
+/// **直接加**它，不走 `rtgiDiffuse`。
+///
+/// 🔴 **为什么必须有这道门、而不是直接把 `rtgiDiffuse` 改掉**：binding 52 那一张图是
+/// **两条臂共用**的（对照臂 `rtgi_trace`+`rtgi_temporal`+`history_fix` 也写它，写的是**入射 L**）。
+/// 两条臂的口径不同，而消费者只有一处 ⟹ 必须有一个数告诉它"这一帧是哪条臂写的"。
+/// 那个数的 CPU 真值 = **图事实** `rtgiTraceDecorated && rtgi.restir`（装配层把它灌进
+/// `RtgiGridTuning::restirFinalBrdf` → `fillRtgiParams` → 本位），不是配置意图。
+/// 门关（出厂默认，也含"实时链开而 ReSTIR 关"那一档）⟹ 0 ⟹ 分支不进，
+/// `rtgiDiffuse` 那条路一个 bit 不动（四枚出厂锚的逐位不变由这条构造性保证）。
+float readRtgiFinalBrdf()
+{
+    return readRtgiParams().finalParams.x;
+}
+
+/**
+ * ReSTIR 出射口径的 GI 消费（门 `readRtgiFinalBrdf`，见那条）。
+ *
+ * 采 binding 52 的 `rtgi_diffuse_full` 并**原样返回 .rgb**：不乘 π、不除 π、不乘 albedo。
+ * 🔴 这三条"不做"就是本函数与 `rtgiIrradiance` 实时分支的**全部**差别，也是它必须独立成一条
+ * 函数的理由：那一条的产物是**辐照度 E**（`π·L`），`rtgiDiffuse` 随后除 π 再乘 albedo/π；
+ * 本函数的产物已经是**出射 radiance**，任何再乘都是双乘。两条的口径由 `finalParams.x` 选，
+ * 互斥、不可叠加。
+ *
+ * 采样口径与实时分支逐字相同（四条口径的完整论述在 `rtgiIrradiance` 上面那段，不重述）：
+ *  ① uv = **全分辨率像素中心** `pixel / dims`（半→全换算与联合双边已在上采样 pass 做完）；
+ *  ② **必须 saturate**：共享 sampler（binding 45）的 wrap 是 REPEAT，屏幕边缘半像素越界会
+ *     绕回采到**对侧** = 一条假边；钳到 [0,1] 等价 CLAMP_TO_EDGE，不改内部像素一个 bit；
+ *  ③ 尺寸从纹理自己问（`GetDimensions`），不读 scene data 的渲染 extent；
+ *  ④ 只读 `.rgb`（`.a` 装的是"恒 1 = 有表面样本"），天空像素整个 texel 写 0 ⟹ 这里采到 0。
+ * @param pixel 屏幕像素坐标（SV_Position.xy）
+ * @return 间接光的**出射 radiance**（diffuse + specular 合并，不含 AO——AO 由调用点乘）
+ */
+float3 rtgiRealtimeRadiance(float2 pixel)
+{
+    float2 dims;
+    rtgiDiffuseTexture.GetDimensions(dims.x, dims.y);
+    const float2 uv = saturate(pixel / dims);
+    return rtgiDiffuseTexture.SampleLevel(rtgiGridSampler, uv, 0.0).rgb;
 }
 
 /// 实时链的附件**缩放**（scene data `aoParams.w` = CPU 的 `kRtgiSignalScale`）——链内四张半分辨率

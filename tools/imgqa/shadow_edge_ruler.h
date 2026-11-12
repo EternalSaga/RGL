@@ -21,7 +21,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；每条阈值的出处 = judgments_table_edge.cpp 的容差理由）────
+// ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────
 /// 采集尺寸（= 靶 manifest 的 captureSize；不一致 = 抛，生成器的取景 assert 按它算）。
 inline constexpr int kEdgeWidth = 1600;
 inline constexpr int kEdgeHeight = 900;
@@ -141,7 +141,7 @@ void printAbsoluteErrorInfo(const EdgeReadout& r);
 /// 逐交界）。= 债-139「交界带混合该开多宽」的设计输入。N 未定 ⟹ 只报数不判（INFO）。
 void printSeamWidthInfo(const EdgeReadout& r);
 /// J3 `shadow-edge-cascade-agreement`：seam / max(两纹素) 的无量纲比值（INFO，不进 rc）。
-/// 🔴 N 未定不判；N 的推导两头住 judgments_table_edge.cpp（固有下界 + 混合方案容忍度）。
+/// 🔴 N 未定不判；N 的推导两头住 tools/imgqa/data/judgments.lua（固有下界 + 混合方案容忍度）。
 /// 原「误差随 D 单调」（shadow-edge-monotone）退役：本靶上 D 逐位空操作，前提不存在。
 void printCascadeAgreementInfo(const EdgeReadout& r);
 

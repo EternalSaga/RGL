@@ -358,6 +358,27 @@ std::string topLevelValueOf(const std::string& text, const std::string& key,
     return v.substr(a, v.find_last_not_of(" \t\r\n") - a + 1);
 }
 
+std::size_t countTableKeyHits(const std::string& text, const std::string& table,
+    const std::string& key, const std::string& file)
+{
+    // 表头按 `overrideValueInTable` 同一套口径找（顶层键 + 其后是 `{`），不抄一份字面量
+    // `table = {`——那会对齐排版（`pcss  = {`）失效，而失效形态是「计数恒 0」。
+    size_t head = std::string::npos;
+    for (const auto hit : findKeyHits(text, table)) {
+        size_t i = hit + table.size();
+        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '='))
+            ++i;
+        if (i < text.size() && text[i] == '{') {
+            head = i;
+            break;
+        }
+    }
+    if (head == std::string::npos)
+        return 0;
+    const auto span = valueSpanAt(text, head, file, table);
+    return findKeyHits(text, key, span.first, span.first + span.second, false).size();
+}
+
 /// 交付配置覆写器：**限定在某个表的括号跨度内**整值替换（表头允许任意空白，
 /// `pcss  = {` 这种对齐排版也认）。见文件头 ②③ 两条为什么必须有它。
 void overrideValueInTable(std::string& text, const std::string& file, const std::string& table,

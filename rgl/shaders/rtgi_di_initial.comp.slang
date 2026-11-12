@@ -1,0 +1,233 @@
+// rtgi_di_initial.comp.slang —— ReSTIR DI **Stage 4a**：initial sampling → finalized reservoir
+// + 本帧表面历史。
+//
+// ## 本刀做什么 / 不做什么
+//
+// **做**：门 `rtgi.di` 开时，每个全分辨率像素对 DI 灯 buffer 的 16 个槽做一次 RIS（空槽
+// `color` 亮度 = 0 自动跳过），对选中的灯追一根初始可见性射线，然后：
+//
+//   · 把 RIS 结果**归一化**（`diReservoirFinalize`）后存进 DI reservoir 的两张 full-res
+//     RGBA32F（`rtgi_di_res0/1`）；
+//   · 写两张**本帧表面历史**（`rtgi_di_surf0/1`）——下一帧 temporal 的重投影遮挡校验原料。
+//
+// 本刀 `sampleU/V` 恒 0（面光是后续才用）、`age` 恒 0（跨帧年龄由 temporal 维护）。
+//
+// **不做**（4c-3）：不做 pairwise MIS、不做 permutation sampling、不做 ray-traced 纠正。
+// 最终着色由 `rtgi_di_final` 从 spatial 的 reservoir 重建（本文件**不算 O**）。
+// 🔴 reservoir 附件是 **UINT 图**（`kRtgiDiReservoirFormat = rgba32_uint`）：位型经帧末 blit
+// 提交要逐位保持，这是格式契约不是实测假设。
+//
+// ## 灯模型与 target（唯一来源 = Stage 1 契约）
+//
+//   · 点光：`radiance = color × max(0, 1 − dist/range)`（**本仓线性衰减**，不是 `flux/d²`；
+//     规格 §2.6，刻意不同 → §9 第 11 行）；
+//   · 方向光：远处点 `P + toLight·1e7`，radiance = color；
+//   · target：`lum(radiance ⊙ BRDF·cos) / solidAnglePdf`（规格 §4.1 的 `TargetPdf`，
+//     实现 = `rtgi_di_light.slang::diLightTargetPdf`）。
+// 逐条纯函数住在 `rtgi_di_light.slang`，打包/归一化住在 `rtgi_di_reservoir.slang`，本文件只调用。
+//
+// ## RIS 口径
+//
+// 灯选择概率 = 均匀 `1 / maxLights`（**空槽也计入**，保持齐全概率）。
+// `risWeight = target / selectionPdf = target · maxLights`；
+// `weightSum += risWeight`、`M++`、`random · weightSum < risWeight` 时选中。
+// 选中后做一次 `diReservoirFinalize` ⟹ **存下去的是 inverse PDF**，final shading 直接乘。
+//
+// `M` = **全部 maxLights 个候选**（含空槽；选择概率 1/maxLights 的分母），不是有效灯数。
+// 无效/天空/无选中 → reservoir 两张图都写 `float4(0,0,0,0)`（`M = 0` 即无效）；但**表面历史
+// 仍照写**（表面存在与否与灯是否被选中无关，temporal 的重投影校验要用它）。
+//
+// ## 表面历史通道（唯一声明点；读端 = `rtgi_di_temporal.comp.slang`）
+//
+//   surf0 = (P.xyz, valid ? 1 : 0)        P = `worldFromDepth(uv, d)`（与重投影同一个空间）
+//   surf1 = (N.xyz, viewDepth)            viewDepth = `sceneViewDepth(P)`（view-space z = clip.w）
+//
+// 🔴 Stage 4c-1 改版（4a 是 `surf0=(viewDepth,0,0,0)` / `surf1=(N,valid)`）：bias correction
+// 要在**上一帧那个面**上求 `temporalP`，而那个面需要世界位置（只有视深重建不出 P 之外的法向
+// 与视线）。valid 因此挪到 `surf0.w`（读端只准看这一格）。
+// 🔴 视深为什么存 view-space z：深度项要比的是**线性视深**（规格 §2.5：`surf1.w` 存
+// `view-space z`，与 `prevViewProj * P` 的 `.w` 同测度），深度缓冲值是 NDC 非线性量，两帧
+// 不能直接比；`sceneViewDepth(P)` 与 `prevViewProj * P` 的 `.w` 同测度（理由与 GI 链的
+// `restirGiIsValidNeighbor` 同一条）。
+//
+// ## 确定性
+//
+// 随机数 = 整数哈希 `hashU(pixelIndex·23 + frameIndex·37 + i + 1013)`（与 GI 的 init/temporal/
+// spatial 三条流乘数都不同，与 DI temporal 的乘数也不同）。不吃 GPU 随机数设备、不读时钟
+// ⟹ 同输入逐位同。
+//
+// ## 绑定面（避让 `scene` 的 22 起 / `lights` 的 24）
+//
+//   0 = depth（全分辨率）              1 = gbuffer_normal（oct）
+//   2 = gbuffer_albedo                 3 = gbuffer_metalrough
+//   4 = TLAS                           5 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
+//   6 = RW `rtgi_di_res0`（**uint4**：lightData (lightIndex|valid), uvData, asuint(weightSum),
+//        asuint(targetPdf)）
+//   7 = RW `rtgi_di_res1`（**uint4**：mVisibility (3×6-bit vis + 14-bit M), distanceAge, 0, 0）
+//   8 = RW `rtgi_di_surf0`（P.xyz, valid）
+//   9 = RW `rtgi_di_surf1`（N.xyz, viewDepth）
+//   22 = sceneHeader（`import scene` 带出）
+//   24 = lightArray（`import lights` 带出；本 pass **不读** —— 若 SPV 声明存活，节点体映射到
+//        scene data 灯槽即可，绝不把它当 DI 灯源）
+
+import scene;             // worldFromDepth / octDecode / readSceneEyePos / sceneViewDepth
+import lights;            // GpuLight（DI buffer 的元素契约；24 号绑定本 pass 不读）
+import rtgi_di_light;     // DiLight / DiLightSample / diSample* / diLightTargetPdf
+import rtgi_di_reservoir; // DiReservoir / pack / finalize（Stage 4a 的归一化提前点）
+import rtgi_hemi;         // hashU / u01（确定性随机数）
+import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance
+
+struct RtgiDiInitialPush
+{
+    uint fullW;      // 渲染网格宽（越界守卫 / uv）
+    uint fullH;      // 渲染网格高
+    uint frameIndex; // 帧号（随机数哈希的时间输入）
+    uint maxLights;  // DI 灯槽数（= kDiLightMaxLights = 16；空槽 color=0 跳过）
+};
+
+[[vk::binding(0, 0)]] Texture2D<float> g_depth;
+[[vk::binding(1, 0)]] Texture2D<float2> g_normal;
+[[vk::binding(2, 0)]] Texture2D<float4> g_albedo;
+[[vk::binding(3, 0)]] Texture2D<float4> g_metalrough;
+[[vk::binding(4, 0)]] RaytracingAccelerationStructure g_tlas;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuLight> g_diLights;
+[[vk::binding(6, 0)]] RWTexture2D<uint4> g_outRes0;
+[[vk::binding(7, 0)]] RWTexture2D<uint4> g_outRes1;
+[[vk::binding(8, 0)]] RWTexture2D<float4> g_outSurf0;
+[[vk::binding(9, 0)]] RWTexture2D<float4> g_outSurf1;
+
+[[vk::push_constant]] RtgiDiInitialPush push;
+
+// 天空判据：逐字同 trace/temporal/atrous 的 kFarDepth（同链必须同一个数）。
+static const float kFarDepth = 0.9999;
+// 初始可见性射线的近端（与规格 §5.1 的 `brdfRayMinT = 1e-3` 同一量级；自交由 TMin 挡）。
+static const float kDiRayTMin = 0.001;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void main(uint3 tid : SV_DispatchThreadID)
+{
+    if (tid.x >= push.fullW || tid.y >= push.fullH)
+        return;
+
+    const int2 p = int2(tid.xy);
+    const float d = g_depth.Load(int3(p, 0));
+    if (d >= kFarDepth)
+    {
+        // 天空：reservoir 无效 + 表面历史无效（两者都要写——未初始化 texel 会被读成
+        // "M 随机大数 / 表面视深随机"的假历史）。
+        g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
+        g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
+        g_outSurf0[p] = float4(0.0, 0.0, 0.0, 0.0);
+        g_outSurf1[p] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    const float2 uv = (float2(p) + 0.5) / float2(float(push.fullW), float(push.fullH));
+    const float3 P = worldFromDepth(uv, d);
+    const float3 N = octDecode(g_normal.Load(int3(p, 0)));
+    const float3 V = normalize(readSceneEyePos() - P);
+    const RestirGiMaterial material = restirGiMakeMaterial(
+        g_albedo.Load(int3(p, 0)).rgb,
+        g_metalrough.Load(int3(p, 0)).r,   // .r = metallic
+        g_metalrough.Load(int3(p, 0)).g);  // .g = roughness
+
+    // ── 本帧表面历史（Stage 4c-1 契约：surf0 = (P, valid)、surf1 = (N, viewDepth)）──
+    // 🔴 在灯采样之前写：reservoir 无效（无选中）时表面仍然存在，temporal 的重投影校验
+    //    不能因为"这个像素没选中灯"就把表面历史当无效。
+    const float viewDepth = sceneViewDepth(P);
+    g_outSurf0[p] = float4(P, 1.0);
+    g_outSurf1[p] = float4(N, viewDepth);
+
+    const uint pixelIndex = tid.y * push.fullW + tid.x;
+    const float selectionPdf = 1.0 / float(max(push.maxLights, 1u));
+
+    // RIS 累加器。`selectedSample` 先给一个合法初值，选中后才被真正使用（`hasSelection` 判点）。
+    float rawWeightSum = 0.0;
+    uint M = 0u;
+    float selectedTarget = 0.0;
+    uint selectedType = kDiLightTypeDirectional;
+    uint selectedLightIndex = 0u;
+    bool hasSelection = false;
+    DiLightSample selectedSample;
+    selectedSample.position = float3(0.0, 0.0, 0.0);
+    selectedSample.normal = float3(0.0, 0.0, 0.0);
+    selectedSample.radiance = float3(0.0, 0.0, 0.0);
+    selectedSample.solidAnglePdf = 1.0;
+
+    for (uint i = 0u; i < push.maxLights; ++i)
+    {
+        // 🔴 M 必须数**全部** maxLights 个候选（含空槽）：选择概率是 1/maxLights，空槽也占一格；
+        //    只数有效灯会让 RIS 归一化按 16/validCount 偏亮（bistro 12 灯 + 4 空槽 = 1.33×）。
+        ++M;
+        const GpuLight g = g_diLights[i];
+        // 空槽（color = 0）跳过；选择概率仍然按 1/maxLights 均匀。
+        if (restirGiLuminance(g.color.rgb) <= 0.0)
+            continue;
+        const uint type = uint(round(g.params.y));
+        if (type != kDiLightTypeDirectional && type != kDiLightTypePoint)
+            continue;
+
+        DiLight light;
+        light.position = g.position.xyz;
+        light.direction = g.direction.xyz;
+        light.radiance = g.color.rgb;
+        light.range = g.params.x;
+        light.type = type;
+        const DiLightSample sample = (type == kDiLightTypeDirectional)
+            ? diSampleDirectionalLight(light, P)
+            : diSamplePointLight(light, P);
+        const float target = diLightTargetPdf(sample, P, N, V, material);
+        const float risWeight = target / max(selectionPdf, 1e-8);
+        rawWeightSum += risWeight;
+        const float random = u01(hashU(pixelIndex * 23u + push.frameIndex * 37u + i + 1013u));
+        if (random * rawWeightSum < risWeight)
+        {
+            hasSelection = true;
+            selectedTarget = target;
+            selectedType = type;
+            selectedLightIndex = i;
+            selectedSample = sample;
+        }
+    }
+
+    if (!hasSelection || selectedTarget <= 0.0 || M == 0u)
+    {
+        g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
+        g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
+        return;
+    }
+
+    // ── 初始可见性（本 pass 唯一的射线）：点光到灯位置、方向光沿 toLight ──
+    const float3 L = normalize(selectedSample.position - P);
+    float rayTMax = kDiDistantLightDistance;
+    if (selectedType == kDiLightTypePoint)
+        rayTMax = max(length(selectedSample.position - P) - kDiRayTMin, 0.0);
+    float visibility = 1.0;
+    if (rayTMax > 0.0)
+    {
+        RayDesc rd;
+        rd.Origin = P;
+        rd.Direction = L;
+        rd.TMin = kDiRayTMin;
+        rd.TMax = rayTMax;
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
+        q.Proceed();
+        visibility = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+    }
+
+    // ── 存 reservoir（Stage 4a：**先归一化再存**，final shading 直接乘 weightSum）──
+    // `sampleU/V` 恒 0（delta 灯）；`age` 恒 0（temporal 才推进）。
+    DiReservoir r = diReservoirEmpty();
+    r.lightIndex = selectedLightIndex;
+    r.weightSum = rawWeightSum;
+    r.M = float(M);
+    r.targetPdf = selectedTarget;
+    // 可见性三通道都写同一个 0/1（DI 的灯是 delta 光，三通道可见性相同；6-bit 量化在
+    // `diReservoirPack1` 里做）。`spatialDistance`/`age` 保持 empty 的 0（本帧生成）。
+    r.visibility = float3(visibility, visibility, visibility);
+    diReservoirFinalize(r);
+    g_outRes0[p] = diReservoirPack0(r);
+    g_outRes1[p] = diReservoirPack1(r);
+}

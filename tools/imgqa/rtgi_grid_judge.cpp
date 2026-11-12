@@ -3,7 +3,7 @@
 // 缝与"为什么这是一条缝"见 `rtgi_grid_judge.h` 头注释。本文件只做一件事：把已经算好的四套数
 // 比成 Verdict（容差怎么来、归因点到哪一格）。**不**起引擎、**不**读盘、**不**落台账。
 //
-// 🔴 各条的容差口径同时写在两处：本文件的实现 + `judgments_table_rtgi_grid.cpp` 的契约表
+// 🔴 各条的容差口径同时写在两处：本文件的实现 + `tools/imgqa/data/judgments.lua` 的契约表
 //    （`imgqa check` 打印的那份凭据）。改一边不改另一边 = 凭据变假，本批已因此重查过一次。
 #include "rtgi_grid_judge.h"
 

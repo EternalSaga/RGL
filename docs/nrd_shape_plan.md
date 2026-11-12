@@ -1,0 +1,861 @@
+> 状态：**现行**（2026-11-10 起）。本文件是「ReSTIR GI 去噪尾改成 NRD 形状」的任务台账；
+> 偏差分类与抄作业判决仍以 `docs/restir_standard_adoption.md` 为准，本文件只记 NRD 这一层的
+> 契约、改造顺序和读数，不复制标准默认值表。
+
+# NRD 形状去噪尾（先抄形状，后接库）
+
+## 0. 决策与边界
+
+- **方向**：先把现有 `rtgi_atrous` 改成 **NRD 形状**（数据面 + pass 结构），中间滤波器仍自研；
+  **RELAX-like** 作为第一版形态（3×3、多轮、history/confidence；和现有 à-trous 最近）。
+- **2026-11-11 用户拍板**：直接开始接真 NRD，**先以 descriptor set 模式 vendor**，确保
+  标准 ReSTIR 链路无误；**许可证重写是后续独立阶段**（不阻塞本轮接线）。
+- **vendor 形态**（独立 vendor 路径，不借用任何外部工程里随附的副本）：`third_party/nrd`
+  git submodule 钉 `c862a54`（v4.18.0，§1 的契约表按这个版本复核）；CMake 开关 `RGL_NRD`
+  （默认 **OFF**，出厂构建不拉网络依赖）；`=ON` 时用 NRD 内嵌 SPIR-V + ShaderMake/DXC/MathLib
+  （由 NRD CMake 拉取）。
+- **出厂默认**：新尾必须门控，门关 = 旧 à-trous 尾**逐位不变**；默认仍是旧尾。
+- NRD 版本：`third_party/nrd` 的 `Include/NRD.h` = **4.18.0**（`c862a54`）。
+- NRD 许可：**NVIDIA RTX SDKs proprietary license**（`third_party/nrd/LICENSE.txt`）。
+  本轮只把 SDK 作为**本地 vendor 依赖**；后续按拍板重写成自己的 denoiser 后移除。
+
+## 0.5 接续点（2026-11-11；新会话先读这一节）
+
+> 这一节只回答「现在在哪、下一步按什么顺序、去哪读细节」。数值与逐格状态**不在这里抄**：
+> 读数 → §6.1.0 / §6.1.0.0；假数据 → §4；风险 → §5；标准对账 → `docs/restir_standard_adoption.md`。
+
+> 🔴 **主线一直没变 = 完整接上规格（`docs/restir_spec.md`）**（对账与下一步 → `docs/restir_standard_adoption.md` §0.5）。
+> 本文件只是**去噪尾/NRD**这一层的实验台账；confidence / full-res remod 排在 ReSTIR 标准件之后。
+> 上下文压缩后不要直接接 NRD 调参，先看那份接续点。
+
+### 当前状态
+
+- 实验门 `rtgi.nrd_shape`（bool，默认 **false**，蕴含 `rtgi.restir`）：门关 = 旧 à-trous 尾
+  18 pass / 31 附件；门开（自研形状尾）= pack / temporal / atrous×3 / unpack / upsample
+  + 三条 commit，实测 **44 附件**；真 NRD 尾（`rtgi.nrd_external`）= **41 附件**。
+  ⚠ 附件/ pass 数以启动日志 `RenderGraph:` 行为准；下面第二/第三检查点里的
+  `7/5`、`21/7`、`REBLUR_DIFFUSE` 是**历史形态**，当前是 `13/8`、`31/7`、
+  `REBLUR_DIFFUSE_SPECULAR`（第四检查点）。
+- **2026-11-11 真 NRD vendor 检查点**：`third_party/nrd` submodule + CMake `RGL_NRD`；
+  `NrdBackend`（`rgl/nrd_backend.cppm` / `:impl`）从 NRD `InstanceDesc` 建
+  set0（资源）/ set1（CB+samplers）descriptor set layout，并用 `VK_EXT_shader_object`
+  的 **descriptor set 模式**（不带 heap 标志）创建 `REBLUR_DIFFUSE` 的 14 条 pipeline。
+  设备测试 `tests/test_nrd_backend.cppm`（`TEST_SUITE("gpu")`）：14 pipeline / 2 samplers /
+  spaces 0/1 / 三个 binding offset 全过；`just test-gpu` **71/71、31111 断言**
+  （RGL_NRD=ON 的构建）。
+  - **binding offset 是布局的一部分**：NRD 构建用 `--sRegShift 0 --bRegShift 2
+    --uRegShift 3 --tRegShift 20`，所以 set0 的 SRV 从 20、UAV 从 3 起，set1 的 CB 在 2；
+    `InstanceDesc` 里的 base register 全是 0，只抄 base 会得到一套与 SPIR-V 差位的布局，
+    而 shader object 创建不报错（dispatch 才红）。当前实现显式加 `LibraryDesc
+    .spirvBindingOffsets`，测试钉住 20/3/2 三个数。
+  - **资源范围按描述符展开**：NRD 的 HLSL 是 `register(t0)/t1/…` 逐个声明，DXC 把它们变成
+    binding 20/21/…；descriptor set layout 必须一个描述符一个 binding，写成「一个 binding +
+    count=N」的数组形态同样是「建得出、dispatch 才红」。
+  - **默认 OFF 已验证**：`-DRGL_NRD=OFF` 配置 / `just build` / `just gates` 全绿，
+    `rgl` 与 `rgl_tests` 里 `NrdBackend` 符号数为 0；`nrd_backend*.cppm` 仍登记在归属清单里
+    （否则归属闸门会把默认 OFF 变成 configure FATAL），只是不进编译面。
+- **2026-11-11 第二检查点：资源池 + dispatch 全链路已通**（`rgl/nrd_backend_*.cppm` 三个
+  分区：主接口 / `:resources` / `:dispatch`）：
+  - 按 `InstanceDesc` 分配 permanent pool **7** 张、transient pool **5** 张（格式/下采样因子
+    全部走 `nrd::Format → vk::Format` 的逐个枚举映射，缺一档编译期 `-Wswitch` 红）；
+  - 每帧 `SetCommonSettings` / `SetDenoiserSettings` / `GetComputeDispatches`，为每个 dispatch
+    分配 set0/set1、写资源/UBO/sampler 描述符、上传 `constantBufferData`、`bindShadersEXT` +
+    `bindDescriptorSets` + `dispatch`，pass 之间发 compute→compute coarse barrier；
+  - 池纹理一次性从 Undefined 转到 **General** 并长期保持（NRD 同一张历史图在不同 pass 里
+    既当 SRV 又当 UAV；逐 pass 跟踪布局会成为第二份真相源）；
+  - 双帧槽（描述符池 + constants UBO）；调用方必须保证同一槽上一次提交已完成；
+  - 设备测试 `tests/test_nrd_backend.cppm`：14 pipeline / 2 samplers / 7 permanent / 5 transient，
+    以及两帧完整 dispatch（首帧 **21** 条含 clear、第二帧 **7** 条），输出有限且非零；
+    `just test-gpu` **72/72、31120 断言**（第二检查点当时）。
+  🔴 **第二检查点当时尚未做**（第三/第四检查点已完成）：把 NRD 接到图里替换自研 tail、
+    adapter pack（YCoCg / R10G10B10A2 / viewZ）、NRD 输入/输出图的布局与 resize 重建、画质
+    读数。当时测试喂的是人工构造输入，不是 RGL 渲染链的产物；当时不能据此说“NRD 已替换”。
+
+- **2026-11-11 第三检查点：真 NRD 已进图（门 `rtgi.nrd_external`，默认 false）**：
+  - 图形态：`rtgi_nrd_pack → rtgi_nrd_adapter → rtgi_nrd_external → rtgi_nrd_external_unpack
+    → rtgi_upsample`。adapter 把自研 pack 的线性 L / guides0 / guides1 转成 NRD ABI
+    （RGBA16F viewZ / R10G10B10A2 normal+roughness / YCoCg radiance；第四检查点起改为
+    两路 demodulated 信号）；external 在一条图
+    pass 内发 NRD 的多条 dispatch；external_unpack 把 YCoCg 解回线性 L 写
+    `rtgi_nrd_diffuse`。自研尾的 temporal / à-trous×3 / 自研 unpack / 三条 commit **整段不在**，
+    对应附件也不申报（第三检查点当时 39 张；split/demod 后 41 张，自研尾 44 张）。
+  - 用户图布局：external 的输入用 `storageImageRead`（eGeneral）、输出用
+    `storageImageWrite`；NRD 的 descriptor-set 后端因此与图的布局一致。external 之后
+    重新绑定主路径的 resource/sampler heap（经典 `bindDescriptorSets` 与
+    `vkCmdPushDataEXT` 两种描述符模式互斥，实测 VUID-vkCmdDispatch-None-11308）。
+  - 单帧读数（1280×720，start_frame=30，同一组 ReSTIR 设置）：自研尾 p50 **61.3** /
+    p95 **228.1**；真 NRD 尾 p50 **62.0** / p95 **228.1**。`just shot` PASS、
+    errors=0、warnings=1（既有的天空亮格/美术灯方向不一致）。这是**接线读数**，不是画质结论。
+  - 已修的接线 bug：external_unpack 最初误用了自研尾的 `ensureRtgiDiffuseSlot`
+    （= `rtgi_diffuse`），NRD 输出被写进一张图里不存在的附件，`rtgi_nrd_diffuse` 全零、
+    画面建筑全黑。现改为 `ensureRtgiAtrousSlot(..., kRtgiNrdDiffuseName)`；读图/读数
+    验证才通过。
+  - 图声明测试：`tests/test_render_graph.cppm` 新增 `rtgi.nrd_external` 门控用例
+    （五条 pass 的顺序、自研尾 pass/附件全部缺席、第三检查点当时 39 张附件、external 的
+    GENERAL 输入、`expectCompileOk`）；`just test` **1223/1223、517520 断言**（当时；split/demod
+    后 1225/1225、517587）。
+  - **64 帧 burst 读数（第一版，MV/矩阵修复前）**（1566×1080，start_frame=128，同一组
+    ReSTIR 设置；burst_measure.py（构建产物，路径见复现命令），用户机位）：
+    | 指标 | 自研尾 | 真 NRD 尾 |
+    |---|---|---|
+    | 逐像素时序 std p50 | 0.1083 | **0.0126** |
+    | 逐像素时序 std p99 | 1.5506 | **0.4551** |
+    | 32×32 块均值 std max | 1.0175 | **0.5496** |
+    | 相邻帧 mean\|Δluma\| | 0.0610 | **0.0201** |
+    | 全帧均值 | 125.749 | 124.66（−1.09 LSB） |
+    - `p99 ≤ 0.5` 这条**过**（0.4551）；低频 `max ≤ 0.5` 仍红（0.5496，自研 1.0175）。
+    - 全帧均值低 1.09 LSB：**未归因**（候选 = NRD 的 firefly suppressor / 入射 L 未
+      demodulate / hitDist 占位）；这是读数，不是调参目标。
+  - **2026-11-11 MV/矩阵修复后的 64 帧重测**（同构建、同机位、同 `start_frame=128`）：
+    | 指标 | 自研尾 | 真 NRD 尾 |
+    |---|---|---|
+    | 逐像素时序 std p50 | 0.1084 | **0.0000** |
+    | 逐像素时序 std p99 | 1.5509 | **0.4489–0.4491**（两次连跑） |
+    | 32×32 块均值 std max | 1.0119 | **0.7732–0.7803**（两次连跑） |
+    | 相邻帧 mean\|Δluma\| | 0.0610 | **0.0203** |
+    | 全帧均值 | 125.750 | 124.96（−0.79 LSB） |
+    - **修复了什么**：NRD 的 `viewToClipMatrix` 之前误传 `proj·view`（world→clip），而 NRD
+      契约是**投影矩阵**（view→clip，NRD 官方集成示例）；`worldToViewMatrixPrev`
+      之前只传 `prevView`，现在传 `prevView · payloadMotion`（当前世界→上一帧 view，复合场景
+      自旋与渲染原点差）。两条都是 NRD 自己的 `gFrustumPrev` / `mv.z` 重建输入。
+    - 读数变化：p99 从 0.4551 降到 **0.449**（仍过 0.5 线）；p50 从 0.0126 降到 **0.0000**
+      （超过一半像素 64 帧内逐位不变 = 更收敛）；**低频 max 从 0.5496 变差到 0.77–0.78**
+      （仍红）；全帧均值从 −1.09 LSB 拉回 **−0.79 LSB**。低频 max 变差**如实记录**：它可能是
+      矩阵正确后 NRD 更信任历史、某些低频区域出现更长的漂移；没有调参去把它压回 0.5。
+    - 判据线：`p99 ≤ 0.5` ✅；低频 `max ≤ 0.5` 🔴。这两条只是**读数门槛**，不是“NRD 已正确”的
+      证明；接线正确性的判据是 §2.5 的图边/顺序/门控单测与上面的矩阵契约。
+  - **2026-11-11 split/demod 第一版（当前工作树）**：`restir_resolve` 在 `rtgi.nrd_external`
+    下把两路写成 **demodulated** 信号（`rtgi_fixed` = diffuseDemod，`rtgi_fixed2` =
+    specularDemod + `.a` normalized hitDist）；adapter 只转 YCoCg，**不再做除 albedo**；
+    NRD 用 `REBLUR_DIFFUSE_SPECULAR`，`hitDistanceReconstructionMode = AREA_3X3`；
+    `rtgi_nrd_external_unpack` 用逐像素 albedo / F0 乘回再合并。hitDist 走
+    `REBLUR_FrontEnd_GetNormHitDist`（`rtgi_nrd_shape.slang::nrdNormHitDist`，默认 A=3/B=0.1/C=20），
+    不再是 0.5 占位。
+    | 指标 | 自研尾 | 真 NRD 尾（split/demod） |
+    |---|---|---|
+    | 逐像素时序 std p50 | 0.1084 | **0.0000** |
+    | 逐像素时序 std p99 | 1.5509 | **0.4737** |
+    | 32×32 块均值 std max | 1.0119 | **0.5507** |
+    | 逐像素时序 std p99.9 | 4.8437 | **3.1494** |
+    | 相邻帧 mean\|Δluma\| | 0.0610 | **0.0130** |
+    | 全帧均值 | 125.750 | 124.29（−1.46 LSB） |
+    - 低频 max 从矩阵修复版的 0.77 降到 **0.55**（好）；p99.9 从 1.38 升到 **3.15**（坏），
+      表现为窗框/材质边缘的暗色小斑。根因 = 半分辨率 NRD 输出在 unpack 里用**全分辨率**
+      albedo/F0 乘回时的 texel 错配（GI 的边缘纹素乘到隔壁材质的 albedo 上），不是
+      `ReblurSettings` 的强度能修的；下一步是 **full-res remod / full-res NRD**，不是调参。
+    - 自研尾在 split 模式下**逐位不变**：同一 start_frame=30 的 `gray_self.png` 与
+      `split_self.png` 逐像素相同（max diff 0），因为 `push.splitSpecular=0` 时
+      `g_out/g_out2` 的算式保持改前形态。
+  - 🔴 **仍是的偏离（摘要，不是全部）**：confidence 仍未接（`isHistoryConfidenceAvailable=false`）；
+    半分辨率 remod 的边缘暗斑见上；
+    radiance `.w` 仍是 pack 的 hitDist 0.5 占位；没有真 confidence。速度场本身的三处接线
+    （同帧性 / 图边、`historyValid` 门掉自旋、跳切 reset）已于 2026-11-11 修掉（见 §2.5），
+    剩下的 MV 偏离只有**逐物体运动**（债-35）。**完整逐项对账见 §2.6**：还有
+    denoiser 类型（`REBLUR_DIFFUSE` vs `REBLUR_DIFFUSE_SPECULAR`）、diffuse/specular 合并、
+    `AREA_3X3` 未开、半分辨率尾、逐物体 MV、`denoisingRange` 固定 1e4、quad intrinsics
+    关闭等。不能把 62.0 当成“NRD 已正确接入”的最终结论。
+- 已落地：pack 产出 radiance + guides0（真 viewZ/roughness）+ guides1（真世界法向）+ motion；
+  第四刀起 motion `.xy` 是 `velocity.frag` 的真 MV（`deriveVelocityField` 的第二来源 =
+  `rtgi.nrd_shape`，`aa=off` / `taa` 下也有速度场；只含相机运动 + 场景自旋 + 渲染原点差，
+  无逐物体运动），`.z` 仍是假 0（NRD 在 `motionVectorScale.z = 0` 时自算 `mv.z`，不读它）。`rtgi_nrd_temporal` 的 EMA 是 `alpha = max(alphaBase, 1/n)`（第六刀起带逐像素
+  history length 爬坡，`n ≤ 10`；`alphaBase` 今天恒 0.1 ⟹ 稳态 alpha 与爬坡前是**同一个 float**），
+  m1/m2 共用同一条 disocclusion/alpha/n，帧末三条 commit；à-trous 的 m1/m2/round0 prev 都读
+  temporal 输出（m2 = rgba32f，len = rgba16f）。
+- 已修：round0 `g_m1` 换成 `nrd_accum` 时 `g_prev` 必须同步，否则中心 tap 的亮度项误杀、
+  画面变暗（p50 58.5→33.4）；修后 58.6。回归时先看这一条。
+- 最新 burst（用户机位 64 帧）：全图 p99 2.106→0.431、白墙 p99 0.789→0.418、全图 W8 0.726→0.167、
+  白墙 W8 0.481→0.146；均值 −0.404 LSB 已归因（§6.1.0.3）：**不是历史拒绝/边缘、也不是 NRD 尾
+  丢能量**，是 EMA 混合在显示域的分布效应。**这不是“可替换 EMA”的结论**。
+- 验证（第五刀读数）：`just test` 1208/1208、**516697** 断言；`just test-gpu` 65/65；
+  `just gates` 五绿（门关锚）。门开 `just shot` errors=0，`warnings=1` 是既有的天空亮格/美术灯方向不一致。
+  第六刀（主 agent 复测）：`just test` 1208/1208 / **516752**、`just test-gpu` 65/65、
+  `just gates` 五绿；门开 `just shot` PASS（errors=0）、门关 PASS 且无 velocity/nrd。
+- 第四刀真 MV 的移动机位读数见 §6.1.0.1。⚠ `rtgi-motion` **没有 GT、没有画质阈值**：
+  它证明通道生效、行为变了，**不**证明“拖影更小”。下一刀要专门的 ghosting 判据。
+
+### 2026-11-11 第四检查点（当前形态，细节在上面「split/demod 第一版」）
+
+- NRD 后端已从 `REBLUR_DIFFUSE` 换成 **`REBLUR_DIFFUSE_SPECULAR`**：permanent **13** /
+  transient **8**（不是第二检查点的 7/5）；设备测试两帧 dispatch **31 / 7**（不是 21/7）。
+- `restir_resolve` 在 `rtgi.nrd_external` 下写两路 demodulated 信号：
+  `rtgi_fixed = diffuseDemod`、`rtgi_fixed2 = specularDemod + .a normHitDist`；
+  `splitSpecular=0`（自研尾）时两条输出的算式保持改前形态，**自研尾逐像素不变**。
+- `NrdFrameParams` 加 specular 输入/输出；`hitDistanceReconstructionMode = AREA_3X3`；
+  hitDist = `REBLUR_FrontEnd_GetNormHitDist`（`rtgi_nrd_shape.slang::nrdNormHitDist`）。
+- external_unpack 用逐像素 albedo/F0 乘回；已知半分辨率 remod 边缘暗斑，下一步
+  **full-res remod / full-res NRD**，不是 `ReblurSettings` 调参。
+- 验证（`b91c5b5`）：`just test` 1225/1225、517587 断言；`just test-gpu` 72/72、31124；
+  `just gates` 五绿。静态 64 帧读数与自研对照见上面「split/demod 第一版」表。
+- 移动读数（2026-11-11 落地）：`just imgqa rtgi-dolly`（doorframe + RPC 推拉，全屏逐帧
+  `meanLuma` / 相邻 `|Δluma|`；A/A 两臂 + 七道仪器守卫，只出数、无画质线）。`--nrd` 需
+  `RGL_NRD=ON`；同一默认计划（step 0.002 / 8 跳往返 / stride 32 / dwell 8 / ref-warm 48）：
+  全屏相邻 `|Δluma|` mean **14.12** / p99 **15.57** LSB、Δ(a) absMean **0.5685**、
+  lag/signal p50 **0.0645**、Δ(b) absMean **0.4952** / max **0.8975**（自研尾同批
+  19.35 / 20.99、0.7347、0.0811、0.3387 / 0.8602）。🔴 只出数；G6 历史在场性在本场景
+  **判不了**（探针 spN 不随历史被切而抬），不能拿它当「历史活着」的证明。口径与限制 →
+  `tools/imgqa/rtgi_dolly.cpp` 头注 + `imgqa -h rtgi-dolly`。
+
+### 2026-11-12 尝试：confidence v1 与 full-res remod（均未落地）
+
+- **confidence v1（空间梯度）**：adapter 里用当前 demod 的 4 邻域亮度梯度 + 标准实现的默认
+  `exp2(-12)` / sensitivity 8 写两张 R8_UNORM，`isHistoryConfidenceAvailable=true`。
+  静态 64 帧读数：p99 **0.4737→2.4863**、W8 **0.5507→2.5513**、p99.9 **3.1494→7.4191**、
+  相邻帧 **0.0130→0.2223**、mean 124.29→125.59；dolly 的 Δ(a)/lag/Δ(b) 反而大幅下降。
+  根因：标准实现的 confidence 吃的是**跨帧**梯度——按灯索引跨帧比较算梯度 → 梯度滤波 →
+  confidence pass（含 `confidenceHistoryLength=0.75` 时域滤波），
+  不是当前帧逐像素空间梯度；逐像素噪声让 `c^8` 落到接近 0，NRD 每帧重置历史。
+  **裁决：不落地**。下一步要接就先 port 梯度管线（或至少用上一帧数据做 temporal gradient），
+  不要在空间梯度上继续调 sensitivity/darknessBias。
+  读数落盘：`/tmp/opencode/restir_spike/readings/nrd_confidence_static.json`；
+  dolly `build/rgl/build/rgl/rtgi_dolly/result.txt`。
+- **full-res remod v1/v2（v2 加材质权重）**：external_unpack 改全分辨率 dispatch，2×2 tent +
+  深度/法向（v2 再加材质）gather demod，再按当前全像素材质 remod；upsample 走全分辨率拷贝。
+  静态读数：p99 **0.4737→0.5770→0.5761**、W8 **0.5507→0.6163→0.6146**、p99.9
+  **3.1494→4.7780→4.8088**、相邻帧 0.0130→0.0220、mean 124.29→124.14；dolly 基本同档。
+  **直接图像对账（同一帧 063）**：暗像素（<40）里变亮 >5 的 1296 个、变暗 >5 的 791 个；
+  `luma<30` 的像素 44355→44532；强边缘上的暗像素 2615→2635 —— **没有证据显示边缘暗斑被消掉**。
+  **裁决：不落地**。全局 p99.9 不是边缘局部判据；下一刀要么先做一个 edge-local 判据，
+  要么直接 full-res NRD（需要改信号链），不要在半分辨率 NRD 出口上继续加权重。
+  读数落盘：`/tmp/opencode/restir_spike/readings/nrd_fullres_remod{,_mat}.json`。
+- **保留的改动**：`restir_resolve` 的 DEP 补登 `rtgi_nrd_shape`（`e0a5e65`），只修构建依赖
+  （改 `rtgi_nrd_shape.slang` 时 resolve SPV 不重编，gate-on smoke 会误报陈旧 SPV）。
+
+### 下一步（按顺序，不跳步）
+
+1. ~~`render_graph.cppm` 契约常量拆分~~ **已完成**：新分区 `render_graph:contracts`，
+   主接口 485→350 代码行；导出名与门关行为不变，门开截图与拆分前逐位相同；`just gates` 五绿。
+2. ~~真 MV（把假 0 换掉）~~ **已完成（第四刀）**：`deriveVelocityField` =
+   `aa=fsr || (rtgi.enabled && nrd_shape)`；pack 读 `velocity`，temporal 把 `.w` 也当否决票。
+   静态读数不变；移动机位 A/B 见 §6.1.0.1（通道生效，但该量具无 GT，不判优劣）。
+   **剩余**：mvZ 接 `nrd_hist.a − viewZ`；逐物体运动（债-35 另一半）未接。
+3. ~~history length~~ **已接（第六刀）**：`alpha = max(alphaBase, 1/n)`、`n ≤ 10`、逐像素 ping-pong
+   （`rtgi_nrd_len` / `rtgi_nrd_hist_len` / `rtgi_nrd_commit_len`），稳态那格一字未动。
+   **剩余 = confidence / 邻域 clamp**：confidence 仍假 1（`alphaBase` 恒 0.1）；先量均值偏暗
+   （0.15–0.65 LSB）是否来自历史拒绝/边缘，再决定是否接 clamp。不要先调 alpha 稳态。
+4. **spatial kernel**：仍是 5×5×3 轮、固定 step；RELAX-like 的 3×3 变半径是后一步。先确认
+   temporal+m2 读数稳定，再换核。
+5. **真 NRD 接线（第一版已完成，2026-11-11）**：vendor + descriptor-set 后端 + 资源池/描述符/
+   dispatch + 图内 `rtgi.nrd_external` 门控替换旧 tail 已落地；MV 同帧性/图边/自旋门控/跳切
+   reset、CommonSettings 矩阵语义、specular 分离 + demodulation + 归一化 hitDist + AREA_3X3
+   已修/已接。**confidence v1 与 full-res remod 已于 2026-11-12 尝试并均未落地**（读数与裁决
+   → 上面「2026-11-12 尝试」节）：confidence 要先接标准的梯度管线（按灯索引跨帧梯度 →
+   梯度滤波 → confidence pass，或 temporal gradient），full-res remod 要先有 edge-local
+   判据或改 full-res NRD 信号链。**下一刀不是调 ReblurSettings**；门关仍走自研尾。
+   但**排期不在本文件**：confidence 要吃按灯索引跨帧比较的梯度，得等
+   `docs/restir_di_plan.md` 的 DI 4c/Stage 5 把灯索引样本接进 GI 消费面之后再谈（路由 →
+   `docs/restir_standard_adoption.md` §0.5）。
+   移动读数已由 `imgqa rtgi-dolly` 补上（见第四检查点）。
+   - **descriptor set 模式**：NRD shader 用 set0 资源 / set1 CB+samplers；本仓 `nrd_backend`
+     走 `pSetLayouts`（不带 `VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT`），与主路径的
+     descriptor heap 分离。检查器对 `nrd_backend` 模块给窄豁免（钥匙 = 代码里出现
+     `nrd::CreateInstance`，不是注释）。
+   - **许可**：本轮保留 NVIDIA license；重写去 license 是后续独立阶段，不阻塞接线。
+   - **quad intrinsics**：第一版 `NRD_SUPPORTS_QUAD_INTRINSICS=OFF`，先不依赖
+     `VK_KHR_compute_shader_derivatives`；RADV 帧后再开并测。
+
+### 接续要读的文件
+
+- 本文件 §2.5（FSR/velocity）、§4（假数据）、§5（风险）、§6.1.0/§6.1.0.0（读数）。
+- `rgl/shaders/rtgi_nrd_pack.comp.slang` / `rtgi_nrd_temporal.comp.slang`（真/假数据边界在文件头）。
+- `rgl/rtgi_nrd.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/rtgi_realtime_denoise.cppm`
+  （à-trous/upsample 选槽）、`rgl/rtgi_nrd_external.cppm` / `_impl.cppm`（adapter/external/unpack）、
+  `rgl/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
+- `rgl/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
+- `rgl/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
+  `rgl/render_graph_decorate_rtgi_nrd.cppm`（NRD 尾的图声明）。
+
+### 文档分工（本次规划各写在哪）
+
+- **本文件** = NRD 去噪尾的**唯一活动台账**：当前状态、读数、假数据、FSR/velocity 依赖、
+  下一步顺序。状态与读数只住这里。
+- `docs/restir_standard_adoption.md` = ReSTIR 标准对账台账（偏差表 / 标准承认缺陷 / 读数表）；
+  对 NRD 只留一行指针与最终读数，不复制本文件的实现细节。
+- `docs/技术概念.md` = 模块/分区的**职责表**（名字与职责）；不写“当前做到哪”“哪一档读数多少”。
+- `AGENTS.md` = 每次开工会需要的路由/硬约束/决策结论；**不写**本次实验状态、读数、进行中的 worker。
+- `docs/还债总账.md` = 只有**正式开的债**才写；`render_graph.cppm` 贴线是结构维护事项，
+  拆完即消，不先开债号。
+
+### 复现命令
+
+```bash
+just build && just test && just test-gpu && just gates
+# 门开单帧（静态）
+just shot --name nrd_on --start-frame 64 \
+  --set 'rtgi.restir=true' --set 'rtgi.restir_spatial=false' \
+  --set 'rtgi.restir_history=8' --set 'rtgi.nrd_shape=true'
+# 64 帧 burst（用户机位）→ build/rgl/doorway_metric/<tag>/
+python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 128 --n 64 \
+  --size 1566x1080 --outdir build/rgl/doorway_metric/user_wall \
+  --set 'camera:mode="fps"' \
+  --set 'camera:position={ 0.628196, 0.174497, 0.305885 }' \
+  --set 'camera:target={ 0.267147, 0.016088, -0.103488 }' \
+  --set 'camera:fovDegrees=45' --set 'rtgi.gi_source="sh9"' \
+  --set 'rtgi.realtime=true' --set 'rtgi.restir=true' \
+  --set 'rtgi.restir_history=8' --set 'rtgi.restir_spatial=false' \
+  --set 'rtgi.nrd_shape=true' --set 'rtgi.sky_nee=true'
+```
+
+## 1. NRD v4.18 契约要点（已对源码复核）
+
+| 项 | 事实 | 出处 |
+|---|---|---|
+| 资源名 | `IN_DIFF_RADIANCE` / `IN_SPEC_RADIANCE` 是 v2 旧名；v4.18 用合并的 `IN_DIFF_RADIANCE_HITDIST` / `IN_SPEC_RADIANCE_HITDIST`（RGBA16F，`.xyz`=radiance、`.w`=hitDist） | `NRD/Include/NRDDescs.h:71-80` |
+| denoiser | REBLUR / RELAX / SIGMA；GI diffuse 推荐 `REBLUR_DIFFUSE`（RELAX 内部 FP16 二阶矩，HDR 天空 L~400 有溢出风险） | `NRD/README.md:13-27,880,940` |
+| 宿主职责 | NRD **不发任何 GAPI 调用**；宿主负责 descriptor、barrier、dispatch、shader pipeline、历史纹理分配 | `NRD/README.md:131-138` |
+| 着色器 | 构建期由 ShaderMake/DXC 编成 SPIR-V 并**嵌进库**（`InstanceDesc::pipelines[i].computeShaderSPIRV`） | `NRD/Include/NRDDescs.h:436-455`、`NRD/CMakeLists.txt:401-403` |
+| Slang | `NRD.hlsli` 显式有 `__SLANG__` 分支，但**未实机验证** NRD 全部 HLSL 能被 Slang 编过 | `NRD/Shaders/NRD.hlsli:136,351` |
+| 绑定 | 两个 space：resources=0、CB+samplers=1；binding offset 由构建档给（sampler 0 / CB 2 / UAV 3 / texture 20） | `NRD/Shaders/NRD.hlsli:81-85`、`NRD/CMakeLists.txt:90-94` |
+| 历史 | 住在 NRD 的 `PERMANENT_POOL`，由 NRD 中途覆写，**不是**本仓 history 附件 + 帧末 commit | `NRD/Source/Denoisers/Reblur_Diffuse.hpp:19-49,160-198` |
+| MV 回写 | REBLUR 的 Temporal stabilization 会**写回 `IN_MV`**；不想要就把 `maxStabilizedFrameNum` 设 0 | `NRD/Source/Denoisers/Reblur_Diffuse.hpp:223` |
+| 设备扩展 | `NRD_SUPPORTS_QUAD_INTRINSICS=ON` 时 Vulkan 需要 `VK_KHR_compute_shader_derivatives`；RADV 是否可用**未验** | `NRD/CMakeLists.txt:14` |
+| 分辨率 | 没有 resize 能力；改分辨率 = 销毁 instance 重建 | `NRD/README.md:142` |
+| 单位 | 喂 NRD 的是**已 demodulate 的出射 radiance**，不是本仓的入射 L | `NRD/README.md:578-589`、`NRD/Shaders/NRD.hlsli:752-763` |
+
+## 2. 当前 à-trous 的实际形态（RGL 源码事实）
+
+- 3 轮 5×5 孔洞核，step 1/2/4；半分辨率；纯逐帧、无 history、无 commit；
+- 输入 = `rtgi_fixed`（L）、`rtgi_fixed2`（L²+方差）、depth、gbuffer_normal；
+- 输出 = A/B/`rtgi_diffuse`，再由 `rtgi_upsample` 写全分辨率 `rtgi_diffuse_full`；
+- 只有入射 L / diffuse，没有 specular、viewZ、normal+roughness 合并图、MV、hitDist、confidence。
+- 接线表单一真相源 = `rgl/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
+  `rtgi_fixed`/`rtgi_fixed2`（`rgl/rtgi_realtime_impl.cppm:531-541`）。shader 文件头仍写
+  `rtgi_accum/accum2`，是过期注释。
+
+## 2.5 FSR / velocity 依赖（为什么 MV 现在还是假 0）
+
+本仓有 **`aa` 三态**（`RuntimeConfig::AaMode`：`off` / `fsr` / `taa`），`velocityField` 是
+**派生件**，不是独立配置键：
+
+- `deriveVelocityField`（`rgl/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
+  来源：`aa = "fsr"` **或**（`rtgi.enabled && rtgi.nrd_shape`）。旧的 `velocity_field` lua 键已撤并。
+- 图侧 `decorateVelocityOrThrow(desc, runtime.velocityField)` 只在它为真时插 `velocity` pass；
+  装配层 `assembleHdrAoChain` 也只在 `velocityDecorated` 时创建 velocity RT/条目。
+- `velocity.frag.slang` 输出「渲染分辨率像素 · prev−cur · y 向下」，消费 scene data 的
+  `prevViewProj` / `motion` / 本帧与上一帧内容位移；`fillTaaData` **无条件**填这些字段
+  （门关写 0），所以速度场本身不依赖 TAA/FSR 是否开着。
+- **FSR 3.1 upscaler 把 motion vectors 当硬要求**（`docs/FSR输入契约.md` / `main_scene.cppm`
+  的 FSR 生效判据）；TAA 走自己的 `prevViewProj` 重投影，不读 velocity 图。
+- **真 NRD 也把 `IN_MV` 当硬要求**（REBLUR 的重投影与 disocclusion 都吃它），所以
+  `rtgi.nrd_shape` 是 velocity 的第二来源；`rtgi.nrd_external` 启用时同一张 motion 图直接进
+  NRD 后端。
+
+### 2026-11-11 的 MV / 矩阵修复（这四条不修，NRD 的时域读数不可信）
+
+1. **同帧性 / 图边**：`rtgi_nrd_pack` 在 shader 里读 `velocity`，但图侧最初**没有**这条输入边，
+   而 velocity pass 被 `decorateVelocityPass` 插在 tonemap 之前（pack 在 light 之前）⟹ pack
+   实际读到的是**上一帧**的速度场，且没有任何 barrier。现已把 `velocity` 声明成 pack 的
+   输入边（排最后 = 最新写），并让 `decorateVelocityPass` 在图里有 `rtgi_nrd_pack` 时把
+   velocity pass 插在 pack **之前**。变异自检：删除这条边 → `reads 'velocity' before any
+   write in the frame`；删除插入点特判 → `velocityIdx + 1 == packIdx` 红。
+2. **自旋补偿不再被 `historyValid` 门掉**：`payloadMotion` 原来是
+   `(taaMotionCompensation && historyValid) ? spinRatio : I`，而 `aa=off` 时 `historyValid`
+   恒 false ⟹ `scene.spin` 在速度场里整段丢失（NRD 把静止表面判成运动）。现在只看
+   `taaMotionCompensation`；TAA 在 `historyValid=false` 时本来就输出本帧、不看 motion，所以
+   对 TAA 逐位无影响。判据 = `tests/test_taa_cross_frame.cppm` 的「自旋补偿不许被
+   historyValid 门掉」。
+3. **历史 reset 接上相机跳切**：`NrdFrameParams.resetHistory` 原来只在首帧 / resize 重建时
+   置真。现在 `taaSystem` 每帧算 `nrdHistoryValid`（判据与 TAA `historyValid` 同源，但**不看
+   `aa` 开关**），经 `FrameDrawList → SceneDataService::NrdCameraSnapshot` 传给
+   `RtgiNrdExternal`；相机跳切 / 首帧 / resize 三种形态都会清 NRD 历史。
+4. **CommonSettings 矩阵语义**：`viewToClipMatrix` 之前误传 `proj·view`（world→clip），而
+   NRD 契约是**投影**（view→clip，NRD 官方集成示例）；`worldToViewMatrixPrev`
+   之前只传 `prevView`，现在传 `prevView · payloadMotion`（当前世界→上一帧 view，复合场景
+   自旋与渲染原点差）。两条都喂 NRD 的 `gFrustumPrev` / `mv.z` / `Xprev` 重建；矩阵错时
+   2D MV 的屏幕位置仍对，但深度/平面 disocclusion 会系统性错。静态 64 帧重测读数 →
+   §0.5「MV/矩阵修复后」表（p99 0.4551→0.449，低频 max 0.5496→0.77，均值 −1.09→−0.79 LSB）。
+
+验证：`just test` **1225/1225、517552 断言**（新增 2 条判据 + 1 条 nrdHistoryValid 用例）；
+`just test-gpu` **72/72、31120**；`just gates` 五绿。带自旋激励的单帧
+`just shot ... --set scene:spin_frame_angle=0.003` PASS、errors=0（warnings=1 是既有的
+天空亮格/美术灯方向不一致，另加一条 `dynamic_tlas` 关着而场景在动的诊断 WARN 属预期）。
+⚠ 这**不是**画质读数：当前 burst 量具没有运动 GT，静态 64 帧那组读数在 spin=off 下
+重测过（§0.5 的「MV/矩阵修复后」表）；MV 修复的判据是图边/顺序/门控的机器判据，不是
+「拖影降低了多少」。矩阵修正让静态 p99 略降、低频 max 变差，两次读数都如实留在 §0.5。
+
+### 尚未做的 MV 项
+
+- **逐物体运动**：`velocity.frag` 只重建相机 + 场景自旋 + 渲染原点差；实体级动画（`Transform`
+  逐帧变化）没有进速度场。这是债-35 的另一半，等实体动画落地后再接（TAA 侧的 3×3 max 移动
+  边缘拒绝也同一条前置）。
+- **半分辨率 MV 的边界 dilation**：pack 取 2×2 足迹的左上纹素，与 `restir_resolve` 的半分辨率
+  信号口径一致；换全分辨率 NRD 或换半分辨率重建口径时再谈 dilation，现在单独做会与
+  radiance/guides 的表面归属不一致。
+- **2.5D / 世界空间 MV**：NRD 在 `motionVectorScale.z = 0` 时用 `worldToViewPrev` 自算
+  `mv.z`，pack 的 `.z` 占位不被读；将来切 2.5D 或世界空间 MV 时才需要真 `mvZ`。
+
+### 接真 MV 的选项
+
+- **A（已落地，2026-11-10 第四刀）把派生关系扩成 `velocityField = aaWantsFsr() || rtgiNrdShape`**：
+  `deriveVelocityField` 收在 `runtime_config_impl.cppm`（所有键解析完后调一次；`applyAaKey` 不再
+  自己写 `velocityField`）。`nrd_shape` 自己
+  触发 velocity pass/RT，不经过 FSR、不做升频。`fillTaaData` 已经无条件写 `prevViewProj/motion`，
+  所以理论上 `aa=off` 也能出速度；需要实测移动机位与 `aa=off` 的 velocity pass 产物。
+  - 门关（`nrd_shape=false`、`aa=off`）仍不建 velocity pass ⟹ 出厂锚不变；
+  - `aa=fsr` 原路径不变；`aa=taa` 仍不需要 velocity；
+  - pack 的 motion 从假 0 换成 `nrdMotionVectorUV(vel.xy, fullSize)`；`mvZ` 可继续 0，等
+    ping-pong 历史接上后从 `nrd_accum.a`（viewZ）取。
+- **B 让 nrd_shape 依赖 `aa=fsr`**：不推荐。FSR 升频会改变整图尺度和细节，NRD 的 p99/W8
+  读数会被“升频器”混进来；且默认档不是 FSR。
+- **C 单独写一条半分辨率 motion pass**：只服务 NRD，从 TAA 的 `prevViewProj` 在 pack 里现算
+  上一帧 UV；工作量比 A 大，只在 A 的 velocity pass 在 `aa=off` 下确实不可用时才走。
+
+### A 的验证清单
+
+1. 门关（默认 `nrd_shape=false`）日志没有 velocity pass、`just shot` PASS —— ✅ 实测；
+2. 门开但 `aa=off`：日志出现 velocity pass，pack 映射到 `velocity` 槽 —— ✅ 实测；
+   移动机位读数见 §6.1.0.1（通道非零；该量具无 GT，不判“拖影更小”）；
+3. `aa=fsr` 原路径 PASS；`aa=taa + nrd_shape` PASS（taa 与 velocity 第一次同时在图里，
+   velocity 仍在 taa 之前，`graphDecoratedTooLate` 那条“防御性覆盖”从此可达）—— ✅ 实测；
+4. 全 0 的排查未触发：移动机位的 spatialNoise / temporalResidual 明显变化 ⟹ 通道非零。
+
+⚠ **这是一条架构决定，不是顺手改**：`velocityField` 在债-129 S2.5-C 被收成“纯 FSR 派生”，
+扩派生关系会新增一个 velocity 消费者；必须用门关/门开两档截图和移动机位读数证明没把
+工厂默认路径带脏。
+
+## 2.6 真 NRD 对账表（2026-11-11）
+
+> 这一节回答「我们和标准实现的 NRD 接线到底差多少」。**不要把 §0.5 的四条当成全部**
+> ——那四条只是当时随手记下的 NRD adapter 缺口；下面是按标准实现逐项对过的表。
+> 对照物 = NRD 官方集成示例与 NRD 自己的头文件；版本 = §0 钉的 submodule（v4.18.0）。
+
+| 特性 | 标准行为 | 本仓当前（文件:行） | 判决 | 状态 / 影响 |
+|---|---|---|---|---|
+| denoiser 类型 | `REBLUR_DIFFUSE_SPECULAR` | `REBLUR_DIFFUSE_SPECULAR`（`nrd_backend_impl.cppm`）；两路信号见下 | **已对齐（2026-11-11）** | 高：原先镜面被当漫反射去噪 |
+| diffuse/specular 输入 | 两张信号 `IN_DIFF/IN_SPEC_RADIANCE_HITDIST` | `restir_resolve` split 模式写两路 demodulated 信号（`rtgi_fixed` / `rtgi_fixed2.rgb`）；adapter 转两张 YCoCg | **已对齐（2026-11-11）** | 高：原先没有 specular 通道 |
+| material demodulation | specular 用 `DemodulateSpecular`，合成时乘回 albedo/specularF0；diffuse 的 `Lambert` 是去 albedo 的 BRDF 因子 | 两路都在 `restir_resolve` 里用**同一个样本的 BRDF** 拆出：diffuseDemod（不含 albedo）/ specularDemod（除 F0）；unpack 用逐像素 albedo/F0 乘回（`rtgi_nrd_external_unpack.comp.slang`） | **已对齐（2026-11-11；半分辨率 remod 边缘待修）** | 高：原先 NRD 在带 albedo 的域里滤波，颜色被抹灰 |
+| hit distance | `REBLUR_FrontEnd_GetNormHitDist` 用真实 diffuse/spec hitT + viewZ + roughness | `restir_resolve` 用被选中 final 样本到接收面的距离 + `nrdNormHitDist`（`rtgi_nrd_shape.slang`，默认 A=3/B=0.1/C=20）；写 `rtgi_fixed2.a`，两路共用 | **已接（2026-11-11）** | 高：不再用 0.5 占位；specular 的命中距离/跟踪仍需 confidence 才稳 |
+| confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（`nrd_backend_dispatch.cppm:86`）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient） | 中：历史响应性靠 NRD 内部 anti-lag |
+| history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（`rtgi_nrd_external_impl.cppm`） | **已接（第一版）** | 低：跳切不再拖影；判据 = 新增 `rtgi_nrd_external` 的 reset 真值（尚无跳切读数） |
+| hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（`nrd_backend_dispatch.cppm`） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
+| denoising resolution | 标准集成示例的 NRD 输入走渲染分辨率 | pack/adapter/NRD 全部半分辨率；unpack 用全分辨率 albedo remod ⟹ 边缘暗斑。2026-11-12 full-res remod v1/v2（含材质权重）尝试被读数否决（p99.9 3.15→4.78/4.81、暗边缘像素未减少），未落地 | **架构 + scope**（本仓 GI 信号本来就是半分辨率；要全分辨率得改信号链/加 edge-local 判据后重做 full-res NRD） | 高：当前 split/demod 的暗斑即由此而来 |
+| denoising range | `1000.0f`（NRD 官方集成示例） | 固定 `1.0e4f`（`rtgi_nrd_external_impl.cppm:152`） | **参数偏离** | 低：远场景可能提前失效；没有按场景 far 推导 |
+| **MV 同帧性 / 图边** | 同一 G-buffer pass 产出 MV | `rtgi_nrd_pack` 的 `velocity` 输入边 + `decorateVelocityPass` 插在 pack **之前**（`render_graph_decorate.cppm`）；此前无图边、pack 读上一帧速度场 | **已修（2026-11-11）** | 高：相机一动即按旧位移重投影 |
+| motion vector 内容 | gbuffer 的逐像素 MV（含动态物体） | `velocity.frag` 的相机运动 + 场景自旋 + 渲染原点差，**无逐物体运动**（`rtgi_nrd_pack.comp.slang` 文件头）；自旋补偿原先被 `historyValid` 门掉，2026-11-11 已修 | **架构/既有债**（债-35 的另一半） | 中：动态物体历史会被错误复用；静态/自旋场景已正确 |
+| mvZ | 标准实现的 2D/2.5D 约定 | `kPlaceholderMvZ = 0`（`rtgi_nrd_pack.comp.slang`）；NRD 在 `motionVectorScale.z = 0` 时用 `worldToViewPrev` **自算** `mv.z`，不读 pack 的 `.z` | **等价（当前 2D MV）** | 低：切 2.5D / 世界空间 MV 时才需要真 `mvZ` |
+| normal/roughness encoding | `normal*0.5+0.5` + roughness | R10G10B10A2/OCT + LINEAR（`rtgi_nrd_adapter.comp.slang:92`，`nrd_backend_impl.cppm` 构造期复核） | **已对齐（build 档不同，语义一致）** | 低；materialID 固定 0（`nrdPackNormalRoughness101010(...,0u)`），无材质分离 |
+| viewZ | `primarySurface.viewDepth`（线性视深） | adapter 用 `dot(P − eye, viewForward)`（`rtgi_nrd_adapter.comp.slang:71-78`） | **已对齐** | — |
+| motionVectorScale | 标准集成示例用像素 MV + `1/size` | 本仓 pack 已转 UV，scale = 1（`nrd_backend_dispatch.cppm` 的 `motionVectorScale`） | **等价（数据域不同）** | — |
+| CommonSettings 矩阵语义 | `viewToClipMatrix` = **投影**（view→clip，NRD 官方集成示例）；`worldToViewMatrixPrev` = 上一帧 view | 第一版误传 `proj·view` 到 `viewToClipMatrix`、只传 `prevView` 到 `worldToViewPrev`；2026-11-11 改为 `projUnjittered` 与 `prevView · payloadMotion` | **已修（2026-11-11）** | 高：NRD 的 `gFrustumPrev` / `mv.z` / `Xprev` 重建都吃这两条 |
+| camera jitter | `view.GetPixelOffset()`（NRD 官方集成示例） | `ViewProjection::jitterPx`（`fillNrdCamera`），单位 = 像素；NRD 的 `gJitter` 也是像素 | **已对齐（符号/单位未实机验）** | 低：aa=off 恒 0；TAA/FSR 档要专门对 |
+| quad intrinsics | NRD 默认 `NRD_SUPPORTS_QUAD_INTRINSICS=ON`（NRD `CMakeLists.txt:14`） | 本仓 ON 构建显式设 `OFF`（`CMakeLists.txt` 的 `RGL_NRD` 段） | **设备/构建约束 + scope** | 中：RADV 的 `VK_KHR_compute_shader_derivatives` 未验；影响质量/性能 |
+| NRD validation / debug | `enableValidation` 可开（NRD 官方集成示例） | 固定 false（`nrd_backend_dispatch.cppm:88`） | 诊断缺口 | 低：不判画质，但排查少一层 |
+
+**这张表怎么用**：逐行「scope cut」才是可以按顺序接回来的；「架构」行要先解决它点名的子系统，
+不能靠调参。2026-11-11 已把 MV / specular 分离 / demodulation / 归一化 hitDist / AREA_3X3
+接上；当前第一优先级变成 **半分辨率 remod 的边缘暗斑**（需要 full-res remod 或 full-res NRD）
+与 **confidence**（`IN_DIFF/SPEC_CONFIDENCE`，specular 的时域稳定性靠它）。这两条都不是
+`ReblurSettings` 强度能修的。
+
+## 3. 改造顺序
+
+### 第一步：数据契约层（本文件落地）
+
+- `rgl/shaders/rtgi_nrd_shape.slang`：NRD 形状的纯函数单一来源
+  （normal+roughness / radiance+hitDist / motion / confidence / demodulation）。
+- `tests/shaders/restir_gi_algebra.comp.slang` 新增 op 8..12，GPU 探针直接 import 真模块；
+  `tests/test_restir_gi_algebra.cppm` 新增「NRD 形状契约」用例。
+- **注意**：这一层是**语义原型**，不是 NRD ABI：R10G10B10A2/OCT、YCoCg、归一化 hitDist、
+  `NRD_MaterialFactors` 的 `(1−Fenv)` 都留到真 NRD adapter。
+
+### 第二步：生产 pack/unpack（2026-11-10 落地；⚠ pack 的形态已被第三步改掉）
+
+- `rtgi_nrd_pack`：读 `rtgi_fixed`，写 `rtgi_nrd_radiance = (L.rgb, 0.5)`；`.w` 是**假 hitDist**。
+  🔴 **第三步起本行已过时**：pack 现在是**一入四出**（radiance / guides0 / guides1 / motion），
+  输入另加 depth / gbuffer_normal / gbuffer_metalrough 三张全分辨率 G-buffer。
+- `rtgi_nrd_unpack`：读 `rtgi_diffuse`，逐字节拷贝到 `rtgi_nrd_diffuse`。（**未变**，仍是恒等出口。）
+- 中间保留现有三轮 à-trous：m1 换读 ~~`rtgi_nrd_radiance`~~（第三步起 = `rtgi_nrd_accum`），
+  m2 仍读 `rtgi_fixed2`；upsample 换读 `rtgi_nrd_diffuse`，输出 `rtgi_diffuse_full` 不变。
+- 门 = **bool `rtgi.nrd_shape`**（默认 false，蕴含 `restir`）；enum `rtgi.denoiser` 留到真 NRD
+  那一刀再换（现在只有两个档，再加 enum 是过早抽象）。
+- 已验：门关/门开同帧截图**逐位相同**（SHA256 `874b2d0a…`）；门关 18 pass/31 附件、
+  门开 20 pass/33 附件；`just test` 1207/1207、`just test-gpu` 65/65、`just gates` 五绿。
+- **尚未接**：depth/normal/metalrough/velocity 的 guides、真实 hitDist、confidence、MV。
+  这些是第三步 RELAX-like 的输入，不是本刀的脚注。
+
+### 第三步：RELAX-like 自研尾（**temporal 已接、空间 kernel 未改**，2026-11-10 第二刀）
+
+- **已接（第二刀）**：`rtgi_nrd_temporal`（最小 RELAX-like 时域累积）进图。
+  **已接（第三刀）**：二阶矩也走同一条 EMA，形态 =
+  `restir_resolve → rtgi_nrd_pack（一入四出）→ rtgi_nrd_temporal（**三出八入**：accum + accum2 +
+  len ← pack 四张 + fixed2 + hist + hist2 + hist_len，第六刀起）→
+  rtgi_atrous0/1/2 → rtgi_nrd_unpack → rtgi_upsample → …→ 帧末**三条** commit
+  （rtgi_nrd_commit: accum→hist、rtgi_nrd_commit2: accum2→hist2、rtgi_nrd_commit_len: len→hist_len）`。
+  à-trous 的 `g_m1` 读 **`rtgi_nrd_accum`**、`g_m2` 读 **`rtgi_nrd_accum2`**（第三刀起两条矩
+  同口径），都不再是 `rtgi_fixed` / `rtgi_fixed2`。
+
+#### 第三刀：累积二阶矩（**这是对白墙 p99 反升的修法**，2026-11-10）
+
+- **为什么要有这一刀**（读数，用户机位 64 帧 burst，第二刀之后）：低频 W8 全图 0.726→0.260、
+  白墙 0.481→0.169（都变好），但**白墙逐像素 p99 0.789→1.598（变差）**。机制：à-trous 的方差项
+  吃 `var = max(0, m2 − m1²)`（`rtgi_atrous.comp.slang`），第二刀只把 m1 换成时域平滑过的 accum、
+  m2 仍是瞬时的 `rtgi_fixed2` ⟹ 那个差里混进「本帧 L 相对其时域均值的偏离」这一项，
+  大面积低频面（白墙）上被系统性放大。
+- **改了什么**：`rtgi_nrd_temporal` 多三个 binding（`g_moments` = 本帧 fixed2、`g_history2` =
+  上一帧 accum2、`g_out2` = accum2），在**同一个** `if (depthOk && normalOk)` 块里用**同一个**
+  alpha 做 `accum2 = lerp(m2cur, m2hist, 1−alpha)`；图侧多两张附件（accum2 storage + hist2
+  history）与一条 `rtgi_nrd_commit2`；à-trous 的 m2 输入名与 m1 由**同一个** `nrdTail` 选。
+- 🔴 **没有**给二阶矩单独立 alpha / 判据 / 阈值 —— 本刀的 alpha、两条 disocclusion 阈值、
+  历史语义**一字未动**。理由：拆成两条独立递推之后，「m1 混了几帧」与「m2 混了几帧」是两个
+  自由度，p99 的读数就说不清是哪条改的（本仓反复踩的"按下葫芦浮起瓢"）。
+- 🔴 **两张历史的换代判据是两枚一起判**（任一代变 → `historyValid = 0`）。只判一枚的话，另一枚
+  换代那一帧会把 m1（同帧）与 m2（来自一张已作废的旧图）混进同一个 alpha——同一个病的反向版本。
+- ⚠ **第三刀第一版留了两个混淆项，第四刀已消掉**（2026-11-10 同日，读数前必读这段的终态）：
+  第一版把 accum2/hist2 按 `rgba16_sfloat` 存（理由"与 nrd 尾其余各张同格式"，当时主 agent 拍板），
+  于是同一次 p99 差里掺着两件事：① 门开路径的 m2 比门关路径（直读 rgba32f 的 fixed2）**低一档
+  精度**；② fp16 上限 65504 而 accum2 存的是 `L² + var` ⟹ **L > 256 的亮面溢出成 inf**
+  （本文件 §1 早记过「RELAX 内部 FP16 二阶矩，HDR 天空 L~400 有溢出风险」，同一条）。
+  **第四刀把 accum2/hist2 改回 `kRtgiMomentFormat`（rgba32_sfloat，与源 fixed2 同精度）**，
+  两条混淆项一起消失：本场景天空 L~400 ⟹ L² ≈ 1.6e5 > 65504，fp16 装不下，这不是"精度略降"
+  而是**直接 inf**。裁决理由与"为什么这条改过两次"写在 `kRtgiNrdAccum2Name` 声明处。
+  ⟹ 复测 p99 现在**只**归因于「m2 是否累积」一件事。
+- **空间 kernel 仍未改**：三轮 5×5 à-trous（step 1/2/4），没换成 RELAX 的 3×3 变半径。
+  二阶矩整条链（源 `rtgi_fixed2` → nrd 尾累积副本 accum2/hist2 → à-trous 的 `g_m2`）
+  **全程 rgba32_sfloat**，门关与门开在 m2 上只差"是否累积"，不差精度、不差格式。
+- 测试：`tests/test_render_graph.cppm` 的 `rtgi.nrd_shape 的门控` 钉「m2 换 accum2 且 fixed2
+  **不在**」「temporal 三条输出按名按序」「三条 commit 的三元组配对」「十一张附件**逐行连格式**」
+  「每条 commit 源/目的同格式」；`tests/test_compute_bindings.cppm` 钉 temporal 的 11 枚绑定面 +
+  「恰好三条写者」「三条历史成对」；`tests/test_restir_gi.cppm` 钉节点体侧的 m2 选图与
+  **两侧格式表逐行一致**（跨 TU 的编译期判据写不出来，见下）。
+  变异实测（m2 退回 fixed2 / commit2 源写错成 accum / accum2 漏申报 / 装饰器不读格式表 /
+  节点体 hist2 格式与图侧漂 / accum2 走错 ensure）**全部红**。
+  **画质读数（主 agent 复测，2026-11-10）**：白墙 p99 从只累积 m1 的 **1.598 → 0.418**
+  （回到 ≤0.789 的目标内），全图 p99 **2.106 → 0.431**；低频 W8 全图 **0.726 → 0.167**、
+  白墙 **0.481 → 0.146**。均值略暗 0.15–0.65 LSB，未定因（history length/confidence/邻域
+  clamp 下一刀一起量）。⟹ 第三刀成立：m1/m2 口径不一致就是 p99 反升的根因。
+- 🔴 **格式失配是"静默关闭"型失效，不是报错型**（第四刀实测出来的机制，值得单独记）：
+  `RenderTargetCache::ensure` 对同名附件的 format 失配走**重建**（waitIdle + generation+1），
+  不走错误分支。所以图侧附件表与节点体 `kRtgiNrdHistSpecs` 一旦漂了，现场是**每帧**执行器按
+  A 建、节点体按 B 重建 ⟹ generation 每帧变 ⟹ 换代判据**恒** `historyValid = 0` ⟹ 时域累积
+  **静默关闭**，而画面"能动"、compile 照过、VVL 照静默，唯一痕迹是启动行里的格式列。
+  图侧那条 `static_assert`（commit 源/目的同格式）只咬它自己那张表，**跨不了 TU**；
+  真正的结构修法是导出附件表让节点体消费，但那要把表搬进已 483/500 代码行的
+  `render_graph.cppm`（连续两刀贴线，拆它是独立裁决）。当前用源文本锚两侧各钉一次顶上。
+- 🔴 **本门的验收判据随这一刀换了口径**：第一刀那条「不接滤波时逐位不变」在门开态**不再成立**
+  （temporal 有跨帧状态，同一份场景跑两遍只有在历史也逐位相同时才逐位相同）。门关仍是**构造性**
+  逐位不变（十一张附件不申报、三条 pass 与三条 commit 不插、节点体不注册）。门开的判据 = 统计读数
+  （时域方差 / 边缘保持 / 拖影长度），逐位锚只对 **unpack** 与 **pack 的 radiance `.rgb`** 仍成立。
+- 🔴 **真数据 / 假数据的逐格边界**（下一刀的判据只能建在「真」那几格上）：
+  - **真**：guides0.x = viewZ（`worldFromDepth` + 眼位欧氏距离）、guides0.y = 线性 roughness
+    （G-buffer `.g`）、guides1.xyz = 世界法向（`octDecode` 单一来源）。
+  - **假 hitDist = 0.5**：radiance `.w`。真命中距离住在 `rtgi_trace` 的命中记录里，本 pass 不追
+    射线就拿不到；🔴 也**不许**拿 viewZ 冒充（那是相机到表面的距离，不是表面到命中的距离）。
+  - **假 confidence = 1.0**：guides0.z。真 confidence 要「本像素本帧有多少独立样本」这类量
+    （trace 的 spp / 方差）。它今天唯一的作用是让 temporal 的 `alpha = clamp(kAlpha·confidence,…)`
+    有格可乘 ⟹ **alpha 今天恒等于 0.1**，那条乘法是接口形状，不是已生效的自适应。
+  - **假 MV = 0**：motion `.xy`。本仓 `velocity` 图只在 `aa=fsr` 时派生存在，把本门绑到 FSR 会
+    换掉默认档的验收面 ⟹ 静止机位语义正确、**运动机位会拖影**（已知，不是 bug）。
+  - **假 mvZ = 0**：motion `.z`。缺的入参是「上一帧 viewZ」，而那个量就在这条 pass 输出的 `.a`
+    里——接成 ping-pong 之后才有真 mvZ。
+  - ~~无 history length~~ **已接（第六刀，只改爬坡）**：`alpha = max(alphaBase, 1/n)`，`n` 逐像素
+    存在 `rtgi_nrd_len.r` 里 ping-pong，上限 `kMaxHistoryLength = 10`。取 10 是为了让稳态
+    （`n` 饱和）时 `1/n` 与 `0.1f` 是**同一个 float** ⟹ 静态长跑读数应当逐位不变；会变的是门刚开
+    的前 10 帧、换代帧、去遮挡处（那三处 `n` 重置成 1 ⟹ `alpha = 1` ⟹ 纯本帧）。
+    ⚠ 本刀的静态读数**待主 agent 复测**（预期逐位不变；若变了就是本刀写错，不是画质变了）。
+  - **无邻域 clamp / 颜色校正**：历史直接混进来，不做"把历史钳进本帧邻域颜色包围盒"那一类
+    防拖影后处理。
+  - **上一帧法向未接**：disocclusion 的法向判据两侧都取**当前帧** guides1，只挡"重投影落到了
+    另一个面上"，挡不住"表面自己转过去了但位置没变"。阈值刻意取严的 0.9（不是 restir_temporal
+    那档 0.6），理由就是一条：近似判据不配松阈值。
+- **未改**：空间 kernel 仍是三轮 5×5 à-trous（step 1/2/4），没换成 RELAX 的 3×3 变半径；
+  FP32 二阶矩（`rtgi_fixed2`）保留，不引入 NRD 的 FP16 限制。
+- 历史用本仓 `history=true` 附件 + 帧末 commit blit（`rtgi_nrd_accum → rtgi_nrd_hist`），
+  不与 NRD 的常驻池混用。
+- 测试：`tests/test_render_graph.cppm` 的 `rtgi.nrd_shape 的门控` 钉图形态（七张附件、四条
+  pass 的下标全序、commit 的源/目的方向、m1=accum 且**不是** radiance）；
+  `tests/test_compute_push_layout.cppm` 钉三枚同尺寸 push 的字段名分家。
+  **尚未做**：静态/运动两档的统计读数、reset 测试、门关逐位截图锚复测（主 agent 跑）。
+
+### 第四步：真 NRD 接线（vendor + descriptor-set spike 已完成，2026-11-11）
+
+- 用 Slang 编一个 NRD pass（如 `REBLUR_ClassifyTiles`）成 SPIR-V，在 tests gpu 套件 1×1
+  dispatch 回读；同时检查 RADV `VK_KHR_compute_shader_derivatives`。
+- 检查本仓 `makeMappedCompute` 的 `descriptorSet=0` 能否通过 NRD 自定义宏映射到两个 space，
+  或需要新增 blob/space 入口。
+- 通过才谈 third_party/nrd（尚未入库）与许可；不通过就停在自研 NRD-like。
+
+## 4. 假数据清单（只用于接线/形状验证，不用于画质验收）
+
+> 第二刀（2026-11-10）后的状态列已就地改过一遍——**被实测推翻的旧结论直接删**，不留"旧值 + 更正"
+> 双层误导后来者（`AGENTS §其他文档` 那条「教训写哪」的纪律）。逐格的机制与"为什么是这个数"
+> 以 `rgl/shaders/rtgi_nrd_pack.comp.slang` 文件头那张真/假表为权威，本表只是台账。
+
+| 缺什么 | 假值 | 能接受的原因 | 什么测试会暴露 |
+|---|---|---|---|
+| ~~MV~~ | **已接真数据**（第四刀：`velocity.frag` 的 prev−cur 像素 ÷ 全分辨率；来源 = `aa=fsr` 或 `rtgi.nrd_shape`） | 只补相机运动 + 场景自旋，**没有逐物体运动**（per-entity 动画 = 债-35 的另一半）；`.w=0` 的像素被 temporal 拒绝混历史 | 有动画/位移的物体仍会拖影 |
+| ~~viewZ~~ | **已接真数据**（第二刀：`worldFromDepth` + 眼位欧氏距离，写进 guides0.x） | — | — |
+| normal/roughness | **已接真数据**（第二刀：oct 法向 → guides1.xyz；G-buffer `.g` → guides0.y） | — | 开 specular 后金属/玻璃边缘糊（specular 仍未跑） |
+| hitDist | 0.5 | 等价于固定空间半径 | 改 0.05/0.95 输出必须变化；不变说明通道没接上 |
+| confidence | 1.0 | 等价于暂时关自适应 alpha（temporal 的 alpha 今天恒 = 0.1） | 改 0.1 输出必须变化 |
+| mvZ | 0 | `nrd_hist.a` 里已经有上一帧 viewZ，`mvZ = h.a − viewZ` 今天就算得出来；不接是因为两条 disocclusion 判据还没消费它 | 接消费者时一起换真值 |
+| ~~history length~~ | **已接**（第六刀：`alpha = max(alphaBase, 1/n)`，`n` 逐像素 ping-pong，上限 10） | **steady-state 仍 0.1**（`n` 饱和时 `1/n` 与 `0.1f` 同一个 float），只改前 10 帧与去遮挡处 | 门刚开/刚 resize 的前若干帧收敛不可控；`len` 那条 commit 错位 → 图侧「源/目的同格式」static_assert 红 |
+| 邻域 clamp / 颜色校正 | 未接 | 同上：一次只动一件事 | 遮挡边缘拖影长度不可控 |
+| specular | 不跑 specular 变体 | 没有真 spec 信号，假数据比不喂更坏 | 无（刻意不做） |
+| 历史 | **已接**（第二刀：`rtgi_nrd_hist` + 帧末 commit blit + 一枚 generation 换代判据） | — | resize 帧若仍混历史 = 换代判据失效 |
+
+## 5. 风险与未验
+
+1. **NRD 许可**：proprietary；真接库前需要用户明确同意分发条款。
+2. **Slang 编 NRD HLSL**：只有 `__SLANG__` 分支，未实机编译。
+3. **两个 descriptor space**：RGL 当前写死 `descriptorSet=0`（`rgl/shader.cppm:142`）。
+4. **`VK_KHR_compute_shader_derivatives`**：RADV STRIX_HALO 未验；不可用则 quad intrinsics 关档。
+5. **hitT 语义**：NRD 对 ReSTIR 选中样本的 hitT 有“in-lobe/概率性接受”要求
+   （`NRD/README.md:521-522`）；本仓 `length(reservoir.position−P)` 是否满足**未验**。
+6. **格式词表**：`render_graph_formats.cppm` 只有 15 档；真 NRD 需要 `r16_sfloat` /
+   `r10_g10_b10_a2_unorm` 等，要按“格式词表 + captureBpp + 截图通道转换”三处挂号。
+7. **MV 回写**：REBLUR stabilization 会写 `IN_MV`，与 FSR/velocity 的现有消费者可能冲突；
+   可先设 `maxStabilizedFrameNum=0` 绕过。
+
+## 6. 实测
+
+### 6.1.0 第三刀（2026-11-10，累积二阶矩）
+
+- 图形态（**由 `tests/test_render_graph.cppm` 的 `rtgi.nrd_shape 的门控` 那条用例现测**：
+  临时加 MESSAGE 打印、取数后已还原文件）：
+  - 门开（`restir=true / nrd_shape=true / spatial=false`）= **23 pass / 40 附件**；
+  - 对照档（`restir=true / nrd_shape=false`）= **18 pass / 31 附件**（与第二刀逐字同，
+    门关路径没被本刀动过一个字节）；
+  - 出厂档（全关）= **14 pass / 20 附件**（同上）。
+  ⟹ 本刀差值 = **+1 pass**（`rtgi_nrd_commit2`）、**+2 附件**（accum2 storage + hist2 history）。
+- 门禁：`just build` RC=0、`just test` **1208/1208 用例 / 516677 断言**全绿、
+  `just checks --strict` RC=0。
+- 变异实测（三条，全部红 → 证明新锚不是恒绿）：
+  - 图侧 m2 换名退回 `rtgi_fixed2`（模拟"只换 m1 没换 m2"，正是本刀要修的形态）→ 6 条断言红
+    （3 轮 à-trous × 正反两条）；
+  - `rtgi_nrd_commit2` 的源写错成 `rtgi_nrd_accum`（交叉错位）→ 1 条红，**且 compile 照过**
+    （印证了"这种错不响亮，只有按名断言抓得到"）；
+  - temporal 漏申报 `rtgi_nrd_accum2` 输出 → 1 条 FATAL 红。
+- 🔴 **画质读数待主 agent 复测**（本刀没跑截图）：要看的是白墙逐像素 p99 能否从 1.598 回到
+  ≤0.789（第二刀之前的基线），同时低频 W8 保持 ~0.26 不回弹。
+  ⚠ 本条原写"复测前先读两条混淆项"——**那两条已被下面的第四刀消掉**，读数现在只归因一件事。
+
+### 6.1.0.0 第四刀（2026-11-10，accum2/hist2 改回 rgba32f）
+
+- **只改格式，不改任何接线**：`rtgi_nrd_accum2` / `rtgi_nrd_hist2` 从 `kRtgiSignalFormat`
+  （rgba16_sfloat）改成 `kRtgiMomentFormat`（rgba32_sfloat）= 与它们各自的源 `rtgi_fixed2` /
+  累积内容 `L²+var` 同精度。裁决理由：本场景天空 L~400 ⟹ L² ≈ 1.6e5 **超过 fp16 上限 65504**，
+  存 fp16 不是"精度降一档"而是**溢出成 inf**；且那样复测 p99 会把「m2 是否累积」与
+  「fp16 是否溢出」两件事混进同一个读数。
+- **图形态与第三刀逐字同**（现测，同一批临时 MESSAGE 取数后已还原）：门开 **23 pass / 40 附件**、
+  对照档 **18 / 31**、出厂档 **14 / 20**。差值 = 0，只有两行的 format 变。
+- **连带的结构变化**（不是顺手改的，是这条格式的推论）：
+  1. 图侧附件表从「名字数组」变成 `(名字, 格式, 是否历史)` 三元组数组，申报循环体里
+     **不再出现任何格式常量**——九张两种格式若还共用一枚常量就是把两种格式藏成一种。
+  2. 新增 `static_assert`：**每条 commit 的源与目的必须同格式**（1:1 blit 的前提）。
+     实测它真拦得住——把 accum2 改回 signal 后**编译失败**，而不是等到运行期。
+  3. à-trous 的 `g_m2` 两档（门关 fixed2 / 门开 accum2）**同格式**了 ⟹ 第三刀那个
+     `m2IsMomentFormat` 分叉参数**整个删除**，领槽收成一次 `ensureRtgiNrdMomentSlot(…, names.m2)`
+     按名参数化。"两档只差名字、不差规格"从此由格式常量相同**保证**，不靠注释。
+  4. 新增导出 `ensureRtgiNrdMomentSlot`（`ensureRtgiMomentSlot` 的按名薄壳，与
+     `ensureRestirStorageSlot` 同型）。不复用后者的理由只有归属：从 NRD 节点体调
+     `ensureRestir*` 会让"这张 RT 属于哪条链"在代码里说不清。
+- 🔴 **实测出来的机制**（值得单独记，见上面第三刀那节的同名条目）：RT 缓存对同名附件的
+  **格式失配是重建、不是报错**（waitIdle + generation+1）。图侧表与节点体表若漂 ⟹ 每帧重建
+  ⟹ generation 每帧变 ⟹ 换代判据恒 `historyValid=0` ⟹ **时域累积静默关闭**，画面照动、
+  compile 照过、VVL 照静默。跨 TU 的编译期判据写不出来（图侧表住在 `render_graph` 的分区里，
+  外部 import 不到），所以两侧各钉一次源文本锚。
+- 门禁：`just build` RC=0、`just test` **1208/1208 用例 / 516669 断言**全绿、
+  `just checks --strict` RC=0。反射：只改了 shader 注释 ⟹ `just reflect` 后**生成码位级不变**、
+  仅清单哈希更新（`git diff --stat rgl/generated/` 与改注释前同一形状）。
+- 变异实测（三条新的，全部红）：
+  - 图侧 accum2 格式改回 signal → **编译失败**（新 static_assert），测试根本没机会跑；
+  - 装饰器不读表（循环里硬编码 signal）→ 2 条格式断言红（accum2 + hist2）；
+  - 节点体 hist2 格式与图侧漂 / accum2 走错 ensure（`ensureRtgiAtrousSlot`）→ **各自编译通过**，
+    只有新加的源文本锚红。这两条正是"别的判据都够不着"的那个洞。
+- 🔴 **画质读数仍待主 agent 复测**（本刀没跑截图、没跑 gates 第五步）。
+
+### 6.1.0.1 第五刀（2026-11-10，真 MV）
+
+- **改了什么**：`velocityField` 的派生从 `applyAaKey` 内一行改成 `deriveVelocityField`
+  （`aa=fsr || (rtgi.enabled && nrd_shape)`，所有键解析完后调一次）；pack 的 binding 4 恢复为
+  `velocity`（输出顺延到 5..8）；temporal 把 `g_motion.w` 也作为混历史的否决票。
+- **门控实测**：默认档 `just shot` PASS、无 velocity pass；`nrd_shape+aa=off` PASS，日志有
+  velocity pass 且 pack 映射到 velocity 槽；`aa=taa+nrd_shape` PASS（taa 与 velocity 同时在图里）；
+  `aa=fsr+nrd_shape` PASS。门开截图与拆分前**逐位相同**（SHA256 `a1ad5ab1…`）。
+- **静态 64 帧 burst（用户机位）**：全图 p99 **0.4311**、W8 **0.1665**、均值 127.833 —— 与
+  MV=0 时（0.4312 / 0.1665 / 127.84）一致。静止机位下真 MV = 0，这是**应该**相同。
+- **移动机位 `imgqa rtgi-motion`（yaw 0.2°/帧，A/A 两臂逐位相同、G1–G6 全绿）**：
+
+  | 臂 | meanLuma | spatialNoise | temporalResidual | 边缘带 spatial | 边缘带 temporal |
+  |---|---:|---:|---:|---:|---:|
+  | MV=0（旧） | 79.979 | 1.242 | 2.254 | 14.404 | 15.140 |
+  | 真 MV（第四刀） | 78.509 | 2.400 | 4.495 | 27.051 | 33.263 |
+
+  🔴 **解读边界**：该量具**没有 GT、没有画质阈值**，上面的差只证明「motion 通道真的接上了、
+  行为变了」。MV=0 的数字更“安静”是因为历史在同像素上反复累积 = 更糊/更滞后，不是更好；
+  真 MV 让图像更锐（spatialNoise 上升）、同时去遮挡处更多拒绝历史（residual 上升）。要判
+  “拖影是否更短”需要一条专门的 ghosting 判据（静态 GT 同机位、或运动前后边缘位移量），下一刀补。
+- `just gates` 五绿；`just test` 1208/1208、516697 断言。
+- 已知未接：mvZ（可从 `nrd_hist.a − viewZ` 取）、逐物体运动、history length/confidence/邻域 clamp。
+
+### 6.1.0.3 均值偏暗归因（2026-11-10，只测量、不改代码）
+
+**问题**：门开（`nrd_shape=true`）比门关对照的 64 帧全图均值低约 0.40 LSB（128.237→127.833）。
+本刀的裁决是「先量它是不是来自历史拒绝/边缘，再决定接 confidence 还是邻域 clamp」。
+
+**测量与结果**（全部是同一用户机位、start_frame=128、64 帧）：
+
+| 实验 | 读数 | 说明 |
+|---|---|---|
+| 门关对照（`nrd_shape=false`） | 128.237 | 基线 |
+| 门开完整 NRD | 127.833 | −0.404 LSB |
+| 门开 + `historyValid=0`（时域只透传） | **128.237** | 与对照一致；p99/W8 也回到 2.106/0.726 |
+| 完整 vs 透传逐像素 | **17.864% 像素逐位相同** | 这些是 n=1 的纯透传像素；**100% 的差值都在 EMA 混合像素上** |
+| 完整 vs 透传，按控制臂时序 std 分桶 | std 0.5–2 → −0.75；std >2 → −1.24 | 越噪的像素被 EMA 拉得越多 |
+| `rtgi_diffuse_full`（tonemap 前）A/B | NRD 开 meanLuma **217.5** vs 关 **213.1** | GI 链尾在显示编码域**没有变暗，反而更亮** |
+| 旧 EMA 臂（`restir=false/nrd_shape=false`） | 126.17 | 时域累积在这条管线上普遍把 8-bit 均值往下带 |
+
+**结论**：
+1. **不是历史拒绝/边缘**：n=1 的透传像素与消融臂逐位相同，差值全部在 EMA 混合像素上。
+2. **不是 pack/unpack/半分辨率往返的能量损失**：`historyValid=0` 回到对照均值，图形态/格式也
+   回到对照读数。
+3. **不是 NRD 尾独有的问题**：旧 EMA 臂同样偏暗且幅度更大；GI 链尾在 tonemap 前反而略亮。
+   ⟹ `−0.404 LSB` 是时域累积在**显示域**（tonemap + 分布）上的效应，不是线性能量损失。
+4. **不要用邻域 clamp / confidence 去修这个均值**：那会把“拖影保护”和“自适应权重”两个功能
+   变成对显示域均值的假补偿，读数会绿、语义会错。
+5. 真正的线性 HDR 能量对账需要 `/readback` 能读 `rtgi_diffuse_full` 的原始 half；当前
+   `/readback` 固定 ao/position/normal 三项，这是一个**工具缺口**，不是本尾的缺陷。
+
+**决策**：均值这条线到此收口（不再追“调平”）。下一件真正的质量项是**拖影**。
+2026-11-10 复核发现：**ghosting 量具在 TAA 批次已建过**——`imgqa temporal-tail --motion step`
+（债-63 的真鬼影量具，平移阶跃 + AUC），FSR 接入时已扩过六臂。不需要新造，直接给同一台仪器
+加 NRD 臂（`--nrd`）：N0 = `aa=off + rtgi.restir=true + nrd 关`、N1 = 同上 + `nrd_shape=true`；
+两臂共享 ReSTIR 时域历史，AUC 之差归因 NRD。接入与首跑读数 → §6.1.0.4。
+
+在那之前不接邻域 clamp / 可变 spatial 半径——现在有量具了，但仍要先看 N0/N1 的拖影差再决定
+（clamp 是修“历史颜色不对”，不是修“历史长度”）。
+
+### 6.1.0.2 第六刀（2026-11-10，逐像素 history length 爬坡）
+
+- **改了什么**（只改爬坡，**不改稳态**）：`rtgi_nrd_temporal` 的 alpha 从
+  `clamp(kAlphaScale × confidence, 0.05, 0.25)` 改成 `max(alphaBase, 1/n)`，`n` 逐像素存在
+  `rtgi_nrd_len.r` 里 ping-pong（新增 binding 9 `g_historyLen` / 10 `g_outLen`），上限
+  `kMaxHistoryLength = 10`。图侧多一张 storage（len）+ 一张 history（hist_len）+ 一条 blit
+  （`rtgi_nrd_commit_len`）；节点体 `kRtgiNrdHistSpecs` 涨到三条、换代判据涨到**三枚 generation
+  一起判**（任一变 = `historyValid=0`）。
+- 🔴 **稳态 alpha 与爬坡前是同一个 float**，靠两个数咬出来：`n` 饱和在 10 ⟹ `1/n = 1/10`，
+  而 float 的 `1.0f/10.0f` 与字面量 `0.1f`（= `kAlphaScale`）是同一个数 ⟹ `max` 两侧相等。
+  取 30 会把稳态拉到 0.0333 = **同时改了稳态**（第二个自由度），所以不取。
+  会变的地方只有：门刚开的前 10 帧、换代帧、去遮挡处（那三处 `n` 重置成 1 ⟹ `alpha = 1` ⟹ 纯本帧）。
+  ⚠ **实测不是整帧逐位相同**：静态 64 帧 burst 与上一刀逐帧比，**99.91%–99.94% 像素逐位相同**，
+  其余像素最多差 6 LSB —— 那些是 `n < 10` 的像素（历史在边缘/法向判据处偶发被拒，n 被重置），
+  这正是本刀要改的那部分；不要把它读成"稳态破了"。
+- **图形态实测**（由 `tests/test_render_graph.cppm` 的 `rtgi.nrd_shape 的门控` 现测：临时加
+  MESSAGE 打印、取数后已还原文件；落盘物 = 该用例里写死的差值断言 `+6 pass / +11 附件`）：
+  - 门开（`restir=true / nrd_shape=true / spatial=false`）= **24 pass / 42 附件**（第五刀是 23/40）；
+  - 对照档（`restir=true / nrd_shape=false`）= **18 pass / 31 附件**（与第三/四/五刀逐字同）；
+  - 门关（两条臂都关）与 `restir=false + nrd_shape=true` = **14 pass / 20 附件**，两者逐字同，
+    且 17 个 nrd 名字（6 条 pass + 11 张附件）一个都不在图里。
+- **主 agent 复测（2026-11-10）**：
+  - 运行期图形态：门开 `attachments=44`、对照档（`restir=true / nrd_shape=false`）= `32`，
+    差 **+12** = nrd 尾 11 张 + velocity 1 张（真 MV 那刀）；门关出厂 `attachments=21`。
+  - 静态 64 帧 burst（用户机位，start_frame=128）：p99 **0.4310**（上一刀 0.4311）、
+    W8 **0.1665**（同）、均值 **127.833**（同）。逐帧像素比：99.91%–99.94% 逐位相同、其余 ≤6 LSB。
+  - `just shot` 门开 PASS（errors=0、warnings=1 是既有天空亮格/美术灯方向）；门关 PASS 且
+    日志无 velocity/nrd 行。
+  - `just test` 1208/1208 / 516752 断言、`just test-gpu` 65/65、`just gates` 五绿。
+  - temporal 绑定面 = **11 条**（`g_historyLen`=9 读、`g_outLen`=10 写），三条写者、三条历史。
+- **画质读数：本刀未跑**（截图 / burst / `just gates` 第五步归主 agent）。**预期**静态长跑逐位
+  不变（上面那条稳态论证），运动/去遮挡处才变——若静态档变了，先怀疑本刀写错，不要读成画质变了。
+- 验证：`just build` RC=0（style 0 警告、doc 0 警告）、`just test` **1208/1208**、**516752** 断言
+  （第五刀基线 516697，+55 来自本刀新增的按名/按格式/按方向断言）、`just checks --strict` RC=0。
+- 已知未接：mvZ（可从 `nrd_hist.a − viewZ` 取）、逐物体运动、真 confidence、邻域 clamp。
+
+### 6.1.0.4 复用阶跃鬼影量具（2026-11-10，`temporal-tail --motion step --nrd`）
+
+**为什么不是新量具**：TAA 批次已建 `temporal-tail --motion step`（`tools/imgqa/temporal_step.cpp`，
+债-63），主指标 `AUC = Σ ghost(n)`、掩膜来自 `|A−B∞| > τ` 再腐蚀、每臂三跑（A/B∞/阶跃）；
+FSR 接入时已用 `--fsr` 扩过六臂（`temporal_step_fsr.cpp`）。本刀在**同一台仪器**上加
+`--nrd` 两臂（`temporal_step_nrd.cpp`），不另写量具。
+
+**两臂**：
+- `N0` = `aa=off` + `rtgi.restir=true` + NRD 关（参考臂，共享 ReSTIR 时域历史）；
+- `N1` = 同上 + `rtgi.nrd_shape=true`。
+两臂唯一差别 = NRD 尾 ⟹ AUC 之差归因 NRD。NRD **没有** TAA 的 `ghost(n)=(1−α)ⁿ` 闭式锚，
+所以本臂**只出数**，只保留两条量具守卫（不进“谁更好”的判决）。
+
+**首跑（brickfence / 阶跃 0.02 世界单位 / burst 32 / 阶跃后 32 帧；2026-11-10）**：
+
+| 臂 | 掩膜 | 分母 | AUC | 可见 AUC | max ghost | 地板 | 收敛态 max 偏离 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| N0（ReSTIR，NRD 关） | 10.015% | 0.3178 | 1.877 | 17.013 | 0.2107 | 0.0039 | 0.2202 |
+| N1（ReSTIR + NRD） | 10.072% | 0.3185 | 1.916 | 19.256 | **0.1852** | 0.0007 | 0.1526 |
+
+- `ΔAUC = +0.039`（N1/N0 = 1.021）、`max ghost −0.0256`（−12%）、`visAUC +2.243`（+13%）。
+  读法：NRD 把**第一帧的峰值**压下去，但**可见尾巴更长**（它的历史窗口 10 帧 > ReSTIR 的 8 帧），
+  所以 AUC 略升。**这是读数，不是优劣判决**；要与闪烁/噪声轴合看。
+- 量具守卫：`temporal-tail-step-nrd-floor` PASS（地板 0.0039/0.0007 ≤ 各自 20%×ghost(0)）、
+  `temporal-tail-step-nrd-stimulus` PASS（N0 max ghost 0.2107 ≥ 0.02，掩膜/分母非零）。
+  两条已登记进 `tools/imgqa/data/judgments.lua`（判据总数 161→163，selftest 同步）。
+
+**复现**：
+```bash
+build/tools/imgqa/imgqa temporal-tail --motion step --nrd \
+  --camera brickfence --burst 32 --warm 64 --tau 0.05 --margin 8
+```
+
+⚠ **已知仪器边界**：这次 TAA/FSR 臂的 `temporal-tail-step-zero` 红了（α=1 零锚 0.065 > 0.02）。
+根因是 TAA/FSR 臂走 `restir=false` ⟹ 图里还有 legacy `rtgi_temporal` 的 EMA 历史，阶跃后 GI
+本身带鬼影，不是 TAA 的历史。NRD 臂走 `restir=true`，所以不受这条污染，`--nrd` 的退出码只吃
+NRD 自己的两条守卫。**若要重新信任 TAA/FSR 的阶跃读数，需要另开一刀处理 legacy `rtgi_temporal`
+的历史污染**（不在本刀范围）。
+
+### 6.1 第二刀（2026-11-10，RELAX-like temporal 接图）
+
+- 图形态（**由 `tests/test_render_graph.cppm` 的 `rtgi.nrd_shape 的门控` 那条用例现测**：
+  临时加 MESSAGE 打印、取数后已还原文件）：
+  - 门开（`restir=true / nrd_shape=true / spatial=false`）= **22 pass / 38 附件**（已被 6.1.0 的
+    23/40 取代）；
+  - 对照档（`restir=true / nrd_shape=false`）= **18 pass / 31 附件**；
+  - 出厂档（全关）= **14 pass / 20 附件**。
+  ⟹ 本刀的差值 = **+4 pass**（pack / temporal / unpack / commit）、**+7 附件**
+  （六张 storage + 一张 history）。
+- 门禁：`just build` RC=0、`just test` **1208/1208 用例 / 516596 断言**全绿、
+  `just checks --strict` RC=0（style 0 警告 / doc-check 0 警告）。
+- 门开运行期（`just shot --start-frame 16/64`，`restir=true / spatial=false / history=8 /
+  nrd_shape=true`）：**PASS errors=0**，`warnings=1` 是既有的天空亮格/美术灯方向不一致；
+  日志确认 `pack（四出）→ temporal（读 hist）→ atrous（m1/prev=accum）→ unpack → upsample`。
+- 🔴 **接图首版发现并修掉一个真实 bug**：round0 的 `g_m1` 已换成 `nrd_accum`，但 `g_prev`
+  仍绑 `rtgi_fixed`。à-trous 用 `g_m1` 算中心亮度 `lumaC`、用 `g_prev` 取中心颜色 `cQ`，
+  中心 tap 的亮度项变成 `exp(-(luma(cQ)-lumaC)²/2σ²)`，两者不同图 ⟹ 中心被误杀。
+  实测 p50 58.5→33.4、纯黑 30.8%；修法 = round0 的 `g_prev` 也读 `nrd_accum`（节点体
+  `rtgi_realtime_impl.cppm`），修后 p50 58.6、纯黑 0.088%。图侧只声明 m1 一条边，`g_prev`
+  的槽不在编译期判据里——这是本刀最贵的教训。
+- **64 帧静态 burst（用户机位，start_frame=128；单位 LSB）**：
+
+  | 臂 | 白墙 p99 | 白墙 W8 | 门板 p99 | 全图 p99 | 全图 W8 | 全图均值 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | nrd_shape=false（ReSTIR+旧尾） | 0.789 | 0.481 | 1.292 | 2.106 | 0.726 | 128.24 |
+  | +最小 EMA（只累积 m1） | 1.598 | 0.169 | 0.861 | 1.860 | 0.260 | 127.86 |
+  | +EMA 累积 m1 **和 m2**（最终） | **0.418** | **0.146** | **0.361** | **0.431** | **0.167** | 127.84 |
+
+  读数解读（第三刀后的最终档）：
+  - 只累积 m1 时低频 W8 下降、但白墙 p99 反升；把 m2 也按同一个 alpha/同一组 disocclusion
+    累积（`nrd_accum2`/`nrd_hist2`，**rgba32f**，与 `fixed2` 同精度）后，白墙 p99 从 1.598
+    降到 0.418、全图 p99 2.106→0.431，W8 保持 0.146/0.167。⟹ m1/m2 口径不一致就是那条
+    p99 反升的根因；这组读数同时验证了“只修 m1 不够”。
+  - 均值略暗：白墙 −0.15 / 门板 −0.65 / 全图 −0.40 LSB。尚未定因（历史拒绝/边缘/EMA 初始相位
+    都可能），下一刀带 history length/confidence/邻域 clamp 时一起量；**不是“能量已对平”的结论**。
+  - 这仍是**实验门**（默认 false）；它比“无 NRD 的 ReSTIR 尾”明显好，但还不能拿来宣布
+    “ReSTIR 可替换 EMA”——EMA 的白墙 p99 0.378 / W8 0.064 仍是更低的一档。
+- 门关态逐位不变仍是**构造性**的（七张附件不申报、三条 pass 与 commit 不插、节点体不注册），
+  但门开态不再与门关逐位相同——第一刀那条锚在门开态已随 temporal 作废。
+
+### 6.2 第一刀（2026-11-10，pack/unpack 恒等尾）
+
+- GPU 探针 `NRD 形状契约`：7 个 case、456 断言全绿（RADV STRIX_HALO）。
+- 生产 pack/unpack 接图（2026-11-10）：门关/门开同帧截图逐位相同
+  （`nrd_off.png` = `nrd_on.png` = SHA256 `874b2d0a…`，1280×720，`--start-frame 64`，
+  `restir=true / restir_spatial=false / restir_history=8`）；门开日志出现
+  `nrd_radiance → atrous0/1/2 → nrd_diffuse → upsample`，门关日志没有任何 nrd 行；
+  `errors=0`，`warnings=1` 是既有的天空亮格/美术灯方向不一致，与本门无关。
+- 组合验收：`restir_spatial=true` 时门关/门开也逐位相同（SHA256 `8399896f…`）——空间臂的
+  附件/插入顺序没有改变新尾的恒等性；该臂本身噪声更高，所以整图哈希与 spatial=false 那档不同
+  是预期的。
+- 图形态（**第一刀当时的数，已被 6.1 取代**）：门关 18 pass / 31 附件，门开 20 pass / 33 附件；
+  `just test` 1207/1207（516336 断言）、`just test-gpu` 65/65（28986 断言）、`just gates` 五绿。
+- 变异实测：
+  - `nrdPackNormalRoughness` 交换 x/z → 2 条断言红；
+  - `nrdMotionVectorUV` 用 `extent.yx` → 2 条红；
+  - `nrdPackConfidence` 去掉 clamp → 2 条红；
+  - 还原后基线 456 断言全绿。
+- 这一步只验语义/通道/往返，**不验** NRD 的算法质量与真实 ABI。

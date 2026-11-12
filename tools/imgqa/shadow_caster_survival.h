@@ -20,7 +20,7 @@
 
 namespace RGL::imgqa {
 
-// ── 量具常数（改动 = 改判据；每条阈值的出处 = judgments_table_survival.cpp 的容差理由）────
+// ── 量具常数（改动 = 改判据；每条阈值的出处 = tools/imgqa/data/judgments.lua 的容差理由）────
 /// 采集尺寸（与 shadow-cascade-seam 同 = 主 agent 定口径时的取景尺寸；换尺寸 = 换一台仪器）。
 /**
  * J2 单调性判据允许的**回升**上限（面积存活率是比值，故为绝对量）。
@@ -83,7 +83,7 @@ struct SurvCameraReadout {
 
 // ── shadow_caster_survival_judge.cpp ─────────────────────────────────────────────────
 /// J1 `shadow-caster-survival-factory`（**阈值未定期：只报数不判**，打印 INFO，不出
-/// PASS/FAIL、不进 rc）。阈值 TODO(债-139)，理由住本函数定义处与 judgments_table_survival.cpp。
+/// PASS/FAIL、不进 rc）。阈值 TODO(债-139)，理由住本函数定义处与 tools/imgqa/data/judgments.lua。
 void printFactoryInfo(const SurvCameraReadout& r);
 /// J2 `shadow-caster-survival-monotone`：本影面积存活率随 D **单调不增**（每台机位各自判，
 /// 全过才绿）。D 点 < 3 ⟹ 抛。

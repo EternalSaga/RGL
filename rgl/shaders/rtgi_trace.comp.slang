@@ -63,6 +63,7 @@
 // 具名字段：**字节布局与 32B 尺寸逐字不变**。
 
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / skyCellOf / kSkyLocateMiss
+import rtgi_hemi;        // cosineHemiDir / hashU / u01（2026-11-08 抽给两条生产链共用的叶子模块）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -126,64 +127,10 @@ static const uint kTraceRayFlagsNone = 0u;
 // 量化步长，肉眼在平墙上读不到「流动」。
 static const uint kRaysPerPixel = 8;
 
-// R2 低差异序列（Roberts 2018，plastic constant ρ = 1.3247179572447460 的有理无关幂）：
-// α = 1/ρ、β = 1/ρ²。与 `rtgi_bake.cppm::gridGoldenRay` 用的是**同一对无理数**——那边是 Kronecker
-// 序列的二维版，两侧共用同一组常数意味着"烘焙的方向集"与"实时的方向集"在同一个序列上取点，
-// 下一刀拿烘焙值做时域先验时不必再证一次两套方向的可比性。
-static const float kR2Alpha = 0.75487766624669276f;
-static const float kR2Beta  = 0.56984029099805323f;
-static const float kTwoPi   = 6.283185307179586476925286766559;
-
-/// 整数哈希 → [0,1)（Cranley–Patterson 旋转的每像素随机平移源）。
-/// 纯整数运算 ⟹ 逐位确定（跨驱动/跨机器同值；浮点的 hash 会把确定性交给编译器的融合策略）。
-uint hashU(uint x)
-{
-    x ^= x >> 16; x *= 0x7feb352du;
-    x ^= x >> 15; x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
-/// uint → [0,1)。除以 2^32 而不是 4294967295：分子上界取不到，结果恒 < 1（frac 的输入域）。
-float u01(uint h)
-{
-    return float(h) * (1.0 / 4294967296.0);
-}
-
-/// 法向半球上的**余弦加权**单位方向（Frisvad ONB + R2 + 每像素 Cranley–Patterson 旋转）。
-///
-/// 余弦加权采样下 pdf = cosθ/π，被积函数里的 cosθ 与之相消 ⟹ 1 spp 的估计量就是 L 本身
-/// （再乘 π 才是辐照度，见文件头那条 ⚠）。
-///
-/// 确定性：输入只有 `frameIndex` 与像素下标。Cranley–Patterson = 给低差异点加一个每像素常量
-/// 平移再取 frac——它保持序列的整体均匀性（每个像素各自遍历同一条 R2），只把像素之间的样本
-/// **去相关**（不平移的话全图每帧取的是同一个方向，1 spp 的误差会呈现为整幅同色的系统偏置）。
-float3 cosineHemiDir(float3 N, uint pixelIndex, uint frameIndex)
-{
-    const float2 rot = float2(
-        u01(hashU(pixelIndex * 2u)),
-        u01(hashU(pixelIndex * 2u + 1u)));
-    // 帧号 + 0.5：第 f 帧取序列第 f 个点（1 spp）。0.5 偏移让 f = 0 不落在 rot 这个整值点上。
-    const float n = float(frameIndex) + 0.5;
-    const float2 xi = frac(float2(n * kR2Alpha, n * kR2Beta) + rot);
-
-    // 余弦加权球面点（标准参数化）：r = √ξ2、z = √(1−ξ2)、φ = 2πξ1。
-    const float r = sqrt(xi.y);
-    const float z = sqrt(max(0.0, 1.0 - xi.y));
-    const float s = sin(kTwoPi * xi.x);
-    const float c = cos(kTwoPi * xi.x);
-
-    // 分支无关正交基（Duff et al., "Building an Orthonormal Basis, Revisited"）：N 平行于 +z 时
-    // 常见的 cross(N, (0,1,0)) 退化在这里不出现，而分支会让相邻像素走不同代码路径（波前发散）。
-    const float sn = copysign(1.0, N.z);
-    const float a = -1.0 / (sn + N.z);
-    const float b = N.x * N.y * a;
-    const float3 T = float3(1.0 + sn * N.x * N.x * a, sn * b, -sn * N.x);
-    const float3 B = float3(b, sn + N.y * N.y * a, -N.y);
-
-    return T * (r * c) + B * (r * s) + N * z;
-}
-
+// ── 采样本体不在这里（2026-11-08 抽给 `rtgi_hemi.slang`，与 restir_init 共用）──────────────
+// `cosineHemiDir` / `hashU` / `u01` / R2 三常数 = **逐字搬移**，一个算术 bit 未动。
+// 抽的理由（两条生产链必须取同一条低差异序列的同一批点，否则"ReSTIR vs trace"的读数差里混着
+// "换了方向集"这一项）与无损性的机器证据（出厂实时档逐位锚）→ `rtgi_hemi.slang` 文件头。
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（8×8 = 本项目图像类 compute 的常用档）
 void main(uint3 tid : SV_DispatchThreadID)

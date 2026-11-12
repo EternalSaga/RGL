@@ -123,6 +123,9 @@ StepRun captureStepRun(const std::string& dir, const std::string& name, const st
     o.renderScale = sp.renderScale;
     o.fsrTemporal = sp.fsrTemporal;
     o.fsrJitter = sp.fsrJitter;
+    // NRD 臂（`--nrd`）：只写 true；N0 的 nrd_shape 保持交付原值 false。
+    o.overrideRtgiRestir = sp.rtgiRestir;
+    o.overrideRtgiNrdShape = sp.rtgiNrdShape;
     makeProfile(dir, o);
 
     Engine eng(dir);
@@ -447,8 +450,41 @@ int emitStepVerdicts(const std::string& cameraName, double stepDist, int burst, 
 
 }  // namespace tmotion
 
+/**
+ * `--fsr` / `--nrd` 的追加臂集分派（从 `cmdTemporalTailStep` 抽出：两个 bool + 嵌套 `if`
+ * 把该函数的认知复杂度推到 22 > 15；抽出来之后两边各自都远低于线）。
+ *
+ * 退出码按**被测对象**分：FSR 用 TAA 刻度（`taaGuardsOk`），故 FSR 请求仍吃 `taaRc`；
+ * NRD 自成一套守卫，只有 `--nrd` 时返回 `nrdRc`（否则 TAA 侧的历史遗留红会把 NRD 的有效
+ * 运行也标红）。
+ */
+int runExtraStepArms(const std::string& dir, const BistroCam& from, const BistroCam& to,
+    int burst, int warm, double tau, int margin, bool fsr, bool nrd, bool taaGuardsOk, int taaRc)
+{
+    int fsrRc = 0;
+    if (fsr) {
+        // 六条 TAA 臂**照跑**，不是浪费：Z（零锚）与 E（闭式锚 `ghost(n) = (1−α)ⁿ`）是量具的
+        // 刻度，FSR 臂要用同一把尺 ⟹ 刻度必须在**同一次运行**里自证。它们红了就不往下读。
+        if (runFsrStepArms(dir, from, to, burst, warm, tau, margin, taaGuardsOk) != 0)
+            fsrRc = 1;
+    }
+    int nrdRc = 0;
+    if (nrd) {
+        // NRD 臂**不依赖** TAA 闭式锚（那是 TAA EMA 的刻度，不是 NRD 的）。它只依赖同一次
+        // 阶跃的掩膜/收敛态与本臂自己的地板/激励守卫；TAA 锚红时打一行提示但**不**跳过——
+        // 否则一次 TAA 侧的改动会把 NRD 量具一起关掉（两个被测对象不同轴）。
+        if (!taaGuardsOk)
+            std::printf("\n  ⚠ TAA 锚臂守卫红，但 NRD 臂不依赖 TAA 闭式锚 ⟹ 照跑；"
+                        "NRD 读数只认自己的地板/激励守卫\n");
+        nrdRc = runNrdStepArms(dir, from, to, burst, warm, tau, margin);
+    }
+    if (fsr)
+        return (fsrRc == 0 && nrdRc == 0) ? taaRc : 1;
+    return nrdRc;
+}
+
 int cmdTemporalTailStep(const std::string& cameraName, double stepDist, int burst, int warm,
-    double tau, int margin, bool fsr)
+    double tau, int margin, bool fsr, bool nrd)
 {
     const BistroCam* base = nullptr;
     for (const BistroCam& c : kBistroCams)
@@ -515,13 +551,10 @@ int cmdTemporalTailStep(const std::string& cameraName, double stepDist, int burs
     bool taaGuardsOk = false;
     const int taaRc = emitStepVerdicts(cameraName, dist, burst, tau, margin, main[0], main[1],
         main[3], main[4], main[5], &taaGuardsOk);
-    if (!fsr)
+    if (!fsr && !nrd)
         return taaRc;
-    // 六条 TAA 臂**照跑**，不是浪费：Z（零锚）与 E（闭式锚 `ghost(n) = (1−α)ⁿ`）是量具的
-    // 刻度，FSR 臂要用同一把尺 ⟹ 刻度必须在**同一次运行**里自证。它们红了就不往下读。
-    return runFsrStepArms(dir, *base, camB, burst, warm, tau, margin, taaGuardsOk) == 0
-        ? taaRc
-        : 1;
+    return runExtraStepArms(dir, *base, camB, burst, warm, tau, margin, fsr, nrd, taaGuardsOk,
+        taaRc);
 }
 
 

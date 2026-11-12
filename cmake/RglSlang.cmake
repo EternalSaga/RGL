@@ -31,17 +31,16 @@ string(REPLACE ";" " " SLANG_FLAGS_STR "${SLANG_FLAGS}")
 set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders")
 file(MAKE_DIRECTORY ${GEN_DIR})
 
-# 调用：compile_slang(SHADER_SOURCE OUT_SPV_PATH [EXTRA_DEPS...])
-# 不声明命名参数（CMake 4 对固定参数个数校验严格，可选参数/UNPARSED 行为均变化），
-# 从 ARGN 手动取参。
-function(compile_slang)
-    list(GET ARGN 0 SHADER_SOURCE)
-    list(GET ARGN 1 OUT_SPV_PATH)
-    list(REMOVE_AT ARGN 0 1)
-    set(EXTRA_DEPS ${ARGN})
+# ─── 内部：compile_slang / compile_slang_imports 共用的 add_custom_command 形状 ───
+# 参数：SHADER_SOURCE OUT_SPV_PATH OUT_VAR
+# 额外输入从**调用方作用域变量**读：
+#   _slang_include_dirs（分号列表）、_slang_extra_deps（分号列表）
+# 🔴 为什么不把它们做成函数参数：CMake 的 ARGN 本身是分号分隔的列表，带分号的列表参数
+#    在函数里会被再拆一次，`list(GET ARGN 4 OUT_VAR)` 会取到某个依赖文件而不是变量名
+#    （2026-11-10 实测踩过，症状是 SPV 输出变量为空、custom command 根本没生成）。
+function(_compile_slang_command SHADER_SOURCE OUT_SPV_PATH OUT_VAR)
     get_filename_component(SHADER_ABS ${SHADER_SOURCE} ABSOLUTE)
     get_filename_component(SHADER_FULL_NAME ${SHADER_SOURCE} NAME)
-    get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
     if(NOT EXISTS ${SHADER_SOURCE})
         message(FATAL_ERROR "【Slang 编译错误】找不到该 Shader 文件: ${SHADER_SOURCE}")
     endif()
@@ -49,19 +48,61 @@ function(compile_slang)
 
     set(OUTPUT_SPV "${GEN_DIR}/${SPV_NAME}")
 
+    # `-I` 逐目录展开（不能拼成一个带空格的字符串：VERBATIM 下那会变成一个参数）。
+    set(INCLUDE_ARGS "")
+    foreach(_dir IN LISTS _slang_include_dirs)
+        list(APPEND INCLUDE_ARGS -I "${_dir}")
+    endforeach()
+
     # EXTRA_DEPS：本 shader import 的模块文件——只依赖自身时，改共享模块不会触发重编译
     #（model.*.slang import model；2026-08-27 model.slang 改 float4 后 spv 未重编译踩坑）
     add_custom_command(
         OUTPUT ${OUTPUT_SPV}
         COMMAND ${SLANGC_EXECUTABLE} ${SHADER_ABS} ${SLANG_FLAGS}
-                -I "${SHADER_DIR}"
+                ${INCLUDE_ARGS}
                 -o ${OUTPUT_SPV}
-        DEPENDS ${SHADER_ABS} ${EXTRA_DEPS}
+        DEPENDS ${SHADER_ABS} ${_slang_extra_deps}
         COMMENT "Slangc automatically compiling: ${SHADER_FULL_NAME} -> ${SPV_NAME}"
         VERBATIM
     )
 
-    set(${OUT_SPV_PATH} ${OUTPUT_SPV} PARENT_SCOPE)
+    set(${OUT_VAR} ${OUTPUT_SPV} PARENT_SCOPE)
+endfunction()
+
+# 调用：compile_slang(SHADER_SOURCE OUT_SPV_PATH [EXTRA_DEPS...])
+# 不声明命名参数（CMake 4 对固定参数个数校验严格，可选参数/UNPARSED 行为均变化），
+# 从 ARGN 手动取参。
+function(compile_slang)
+    list(GET ARGN 0 SHADER_SOURCE)
+    list(GET ARGN 1 OUT_SPV_PATH)
+    list(REMOVE_AT ARGN 0 1)
+    set(_slang_extra_deps ${ARGN})
+    get_filename_component(SHADER_ABS ${SHADER_SOURCE} ABSOLUTE)
+    get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
+    set(_slang_include_dirs "${SHADER_DIR}")
+    _compile_slang_command("${SHADER_SOURCE}" "${OUT_SPV_PATH}" _spv)
+    set(${OUT_SPV_PATH} ${_spv} PARENT_SCOPE)
+endfunction()
+
+# 调用：compile_slang_imports(SHADER_SOURCE OUT_SPV_PATH IMPORT_DIR [EXTRA_DEPS...])
+#
+# 与 compile_slang 相同，额外把 IMPORT_DIR 加进 `-I`。存在的理由只有一条：tests/shaders
+# 下的用例要 import **引擎** shader 模块（例如 `import restir_gi;`），而 compile_slang 只
+# `-I` 测试 shader 自己目录。不要让测试侧复制一份被测模块——那等于测自己（先例 →
+# `test_izb_engine_contract` / `test_mip_gen_chain` 文件头）。
+#
+# @param IMPORT_DIR 被 import 模块所在目录（通常是 `${CMAKE_SOURCE_DIR}/rgl/shaders`）
+function(compile_slang_imports)
+    list(GET ARGN 0 SHADER_SOURCE)
+    list(GET ARGN 1 OUT_SPV_PATH)
+    list(GET ARGN 2 IMPORT_DIR)
+    list(REMOVE_AT ARGN 0 1 2)
+    set(_slang_extra_deps ${ARGN})
+    get_filename_component(SHADER_ABS ${SHADER_SOURCE} ABSOLUTE)
+    get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
+    set(_slang_include_dirs "${SHADER_DIR};${IMPORT_DIR}")
+    _compile_slang_command("${SHADER_SOURCE}" "${OUT_SPV_PATH}" _spv)
+    set(${OUT_SPV_PATH} ${_spv} PARENT_SCOPE)
 endfunction()
 
 # 调用：rgl_shader(<name> <OUT_VAR> [<DEP>...])

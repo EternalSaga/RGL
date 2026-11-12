@@ -19,6 +19,7 @@
 #include "imgqa.h"
 
 #include <array>
+#include <cstddef>
 #include <string>
 
 namespace RGL::imgqa {
@@ -73,6 +74,20 @@ void overrideTopLevelValue(std::string& text, const std::string& file, const std
 /// 读回**顶层键当前的值文本**（去空白），供覆写器写后自检用。
 std::string topLevelValueOf(const std::string& text, const std::string& key,
     const std::string& file);
+
+/**
+ * 某个表的跨度内 `key =` 未注释出现次数（**文本口径**）。
+ *
+ * 为什么需要它而不是数解析后的表：**lua 语义会把同名键折叠成最后一条**，所以「源里写了两枚
+ * `direct_gt`」在 `LuaTable` 上根本不可见。2AFC 的 `gi-ab` 正是靠「冻结配置 + 工具注入 = 两枚
+ * 同名键」这条守卫拒绝「哪一臂没有唯一答案」的图；换成真 lua 解析器后必须把这条判据留在**文本
+ * 层**，否则它会静默变成恒 0。
+ *
+ * 口径与覆写器同一套：表头 = 字面量 `table = {`，跨度按花括号配对，`--` 行注释里的命中不算。
+ * 表或键不在 = 0（调用侧本来就要处理「缺省」）。不递归进嵌套表（本用例的键不在嵌套表里）。
+ */
+std::size_t countTableKeyHits(const std::string& text, const std::string& table,
+    const std::string& key, const std::string& file);
 
 /**
  * lua 的 `{ a, b, c }` 文本 → 三元数组（`topLevelValueOf` 的下游读法，两台仪器共用）。

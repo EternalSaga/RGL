@@ -182,7 +182,7 @@ struct WeakDirection {
 // 原判据 5「通道区分度」（`weakColorStats` / `judgeWeakColor`）已撤下：浅臂唯一要跑的 glb
 // 场景结构性没有 factor 色（bistro 132 枚材质无一写 `baseColorFactor`，全走 glTF 隐式默认白），
 // 「rgb 三通道不全同」永不为真。撤下理由 + 撤后「颜色没吃命中实例」这一失效形态**无人覆盖**
-// 的账 → `judgments_table_rtgi_grid.cpp` 同位置注释 + 债-169 + 批文档 §1.12.2。
+// 的账 → `tools/imgqa/data/judgments.lua` 同位置注释 + 债-169 + 批文档 §1.12.2。
 
 // Verdict 包装（名字 = 契约表条目；`imgqa check` 可查容差理由与 guard 出处）。
 // `cfg = nullptr` = 配置 `grid = {}`（浅臂主场景 bistro：互推基准只剩日志回显，格点阵无从对账）；

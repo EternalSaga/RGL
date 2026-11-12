@@ -154,7 +154,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
     const std::array<int, 3> wantMetalRough{static_cast<int>(std::lround(
             static_cast<float>(metallic) * 255.0f)),
         static_cast<int>(std::lround(static_cast<float>(roughness) * 255.0f)), 0};
-    const int kGbufTol = 1;  // 容差理由 → judgments_table（float32 vs float64 + 平局取整模式）
+    const int kGbufTol = 1;  // 容差理由 → tools/imgqa/data/judgments.lua（float32 vs float64 + 平局取整模式）
     const int dAlbedo = maxAbsDiff(gotAlbedo, wantAlbedo);
     const int dMr = std::max(std::abs(gotMetalRough[0] - wantMetalRough[0]),
         std::abs(gotMetalRough[1] - wantMetalRough[1]));

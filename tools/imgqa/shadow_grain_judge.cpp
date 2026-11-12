@@ -2,7 +2,7 @@
 // 跨 TU 面在 shadow_grain.h；本文件只出 Verdict，不碰引擎也不读 manifest）。
 //
 // 判决方向的完整论证（含「密度必须低」为什么是被证伪的旧方向）住 `shadow_grain.cpp`
-// 头注；容差理由的**用户可见版**住 `judgments_table_grain.cpp`（`imgqa check` 打印的
+// 头注；容差理由的**用户可见版**住 `tools/imgqa/data/judgments.lua`（`imgqa check` 打印的
 // 就是它，两边口径必须一致，改一边必须改另一边）。
 //
 // ## 变异红线（哪个变异让我红；实跑读数见 2026-10-19 交付说明）

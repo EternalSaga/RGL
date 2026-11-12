@@ -1,7 +1,7 @@
 // imgqa CLI 注册表 · **diffstruct 段**（Phase 15 批 15.2 子步 D1）。
 //
 // 从 `cli_table.cpp` 另立 TU 的理由是**文件**代码行护栏（该表现 481 代码行、上限 500，
-// 一条带完整判据语义的条目装不下），缝按**仪器**选（同 `judgments_table_shadow.cpp` 的切法）。
+// 一条带完整判据语义的条目装不下），缝按**仪器**选（同 `tools/imgqa/data/judgments.lua` 的切法）。
 // 规矩与主表逐字相同：默认值只准写在这里；flags 顺序 = 代码读取顺序 = `imgqa args` 回显顺序
 // = -h 打印顺序；summary/notes 是判据契约原文，help 只从既有权威散文里摘。
 // ⚠ 拼接顺序只在 `cli_table.cpp` 的 allSpecs()。

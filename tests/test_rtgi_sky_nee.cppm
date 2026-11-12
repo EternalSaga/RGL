@@ -439,4 +439,58 @@ TEST_CASE("buildSkyNeePartition：门关 = 零判据零副本；门开 = 判据�
 		CHECK(p.cellsNoSun.empty() == !p.selection.enabled);
 }
 
+TEST_CASE("skyNeeSunPayload：字段原样带出、不预乘 Ω、enabled 取判定结果（不是门）") {
+	// 被测 = `rtgi_bake_sky.cppm::skyNeeSunPayload`。它是两个消费者（对照臂的 `RtgiSkyNee`
+	// 与实验臂的 `RtgiRestirResolve`）共同的**唯一**上游，所以本用例同时是两条臂的判据。
+	SkyTableData spiky = makeUniformSky(1);
+	brightenCell(spiky, 7, 400.0f);
+	const auto on = buildSkyNeePartition(spiky, true, kSkyNeeMinFluxFraction);
+	REQUIRE(on.selection.enabled);
+	const auto sun = skyNeeSunPayload(on.selection);
+
+	// ① 字段**逐字**来自 cell（不做任何运算）。
+	CHECK(sun.enabled == 1u);
+	CHECK(sun.dirX == on.selection.cell.direction.x);
+	CHECK(sun.dirY == on.selection.cell.direction.y);
+	CHECK(sun.dirZ == on.selection.cell.direction.z);
+	CHECK(sun.solidAngle == on.selection.cell.solidAngle);
+
+	// ② 🔴 载荷里**不许**预先乘 Ω 或除 π：`radiance` 是辐亮度 L，进链的算式
+	//（`E_A = L·cosθ·Ω` 再过 `toRadiance`）只准住在 shader 那一侧。
+	// 这里用**独立算出来的期望值**（cell 的原始 meanRGB）而不是"payload 等于自己"。
+	const RtgiSkyCell& raw = spiky.cells[on.selection.cell.index];
+	CHECK(sun.r == raw.meanR);
+	CHECK(sun.g == raw.meanG);
+	CHECK(sun.b == raw.meanB);
+	// 阳性锚点（反向半边）：本用例的天空表是 level 1 = 20·4 = 80 格 ⟹ 单格 Ω = 4π/80 ≈ 0.157 sr
+	// （**不是**出厂那张 level 3 的 4π/1280）。它远小于 1，所以"预乘 Ω"一定被抓住；
+	// 而"除了 π"同样被抓住（π≈3.14 不在任何因子里）。
+	CHECK(on.selection.cell.solidAngle > 0.05f);   // 前提守卫：表不是空表/不是 level 0
+	CHECK(on.selection.cell.solidAngle < 1.0f);
+	CHECK(sun.r != raw.meanR * on.selection.cell.solidAngle);
+	CHECK(sun.r != raw.meanR / 3.14159265f);
+
+	// ③ 🔴 与 B-only 表**交叉对账**：载荷报的那一格，必须正好是副本里被零掉的那一格。
+	// 这条才是"同一划分"的机器表述 —— 两份名单各写各的时，症状是双计或漏计（整体偏亮/偏暗
+	// 一个与内容成比例的常数），而画面照动、VVL 照静默、编译照过。
+	REQUIRE(on.cellsNoSun.size() == spiky.cells.size());
+	CHECK(on.cellsNoSun[on.selection.cell.index].meanR == 0.0f);
+	CHECK(on.cellsNoSun[on.selection.cell.index].meanG == 0.0f);
+	CHECK(on.cellsNoSun[on.selection.cell.index].meanB == 0.0f);
+	// 而原表那一格**没被**零（否则就是"两边都少算了 A 格"= 漏计偏暗）。
+	CHECK(raw.meanR != 0.0f);
+
+	// ④ `enabled` 的两种 false 都要映射成 0（门关 / 门开但判据说无集中亮源），
+	// 且**其余字段照实填**（不清零）：shader 侧整段不进，而日志要能看到"判据挑了哪一格"。
+	const auto gateOff = buildSkyNeePartition(spiky, false, kSkyNeeMinFluxFraction);
+	CHECK(skyNeeSunPayload(gateOff.selection).enabled == 0u);
+	CHECK(skyNeeSunPayload(gateOff.selection).solidAngle == gateOff.selection.cell.solidAngle);
+	const auto flat = buildSkyNeePartition(makeUniformSky(1), true, kSkyNeeMinFluxFraction);
+	const auto flatSun = skyNeeSunPayload(flat.selection);
+	CHECK(flatSun.enabled == 0u);
+	CHECK(flat.selection.cell.solidAngle > 0.0f);   // 前提：判据照实算了那一格
+	CHECK(flatSun.solidAngle == flat.selection.cell.solidAngle);
+	CHECK(flatSun.dirZ == flat.selection.cell.direction.z);
+}
+
 }  // namespace RGL

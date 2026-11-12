@@ -435,6 +435,10 @@ void checkRtgiMotionAll(Checker& c)
     checkRtgiMotionCameraInject(c);
     checkRtgiMotionRegistration(c);
     checkRtgiMotionWholeTurn(c);
+    // 同族的下一台仪器（`rtgi-dolly`：RPC 推拉机位）。挂在这里而不是另占一条 `cmdSelftest`
+    // 路由位，理由与 `checkGiAbAll` 同一条：汇总路由函数已正好 120 代码行上限。两台的度量层
+    // 共用 `rtgi_motion_metric` 那几个算子 ⟹ 断言相邻排着，红了也能一眼看出是不是共用的那把尺坏。
+    checkRtgiDollyAll(c);
 }
 
 }  // namespace RGL::imgqa

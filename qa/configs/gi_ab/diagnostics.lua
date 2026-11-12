@@ -46,9 +46,9 @@ return {
     -- 自此才有消费者。**要整条路真被走到还需 cull_replay="gpu_sync"**——cpu 档 cull GPU
     -- 集整条不上 CB，gate_lint[cull_replay] 会 warn 点名这一点（设备不支持时另有
     -- gate_lint[dgc_static] warn）。非布尔值 = **静默回落 false**（readBool 走
-    -- sol::optional<bool>，类型检查失败即取默认；实测 "yes" 与 1 均无 warn 无 error，
-    -- 与 cull_replay 三态键的「未知值 = 启动失败」不同——那是字符串键，这是 bool 族
-    -- 的既有共同行为，本刀不修族）。
+    -- LuaValue::asBool，只有类型真是 boolean 才给值，类型不符即 nullopt = 取默认；
+    -- 实测 "yes" 与 1 均无 warn 无 error，与 cull_replay 三态键的「未知值 = 启动失败」
+    -- 不同——那是字符串键，这是 bool 族的既有共同行为，本刀不修族）。
     dgc_static = false,
 
     -- 差异 ③（本目录 = qa/configs/gi_ab，头注 → runtime.lua）：true（仓库 configs/ 是 false）。

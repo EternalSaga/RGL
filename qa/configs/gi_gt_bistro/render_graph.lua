@@ -13,7 +13,8 @@
 --   而出厂 = deferred」的活雷随刀②拆除）。
 --
 -- 自定义图字段速查（权威记录 = rgl/render_graph.cppm 类型契约 +
--- render_graph_config.cppm 选路与 Lua 格式；加载 = sol2 沙箱，禁 dofile/require，
+-- render_graph_config.cppm 选路与 Lua 格式；加载 = lua_cpp 的 Lib::None 沙箱（一台
+-- 不开任何标准库的 VM：dofile/require/print/io 全是 nil 全局，调用即脚本报错），
 -- 枚举字符串写错 = 启动报错并列出合法值）：
 --
 -- attachments: kind = "swapchain" | "depth" | "offscreen"（帧首丢弃规则：

@@ -11,7 +11,7 @@
 // 本层只剩四条，但**不回收**：实测 judge.cpp 现 384 行，384 + 220 = 604 > 500 上限；
 // 先例 = 同一仪器的 sh/replay/inject/engine/arms/judge 那条「按被测层切」的缝（rtgi_grid.h 头注释）。
 //
-// 判据本体（四条 + 两条「不许」的权威全文）→ judgments_table_rtgi_grid.cpp 浅臂段 +
+// 判据本体（四条 + 两条「不许」的权威全文）→ tools/imgqa/data/judgments.lua 浅臂段 +
 // docs/rtgi批2_场景TLAS.md §1.12.2；编排与分流 → rtgi_grid.cpp::runWeakArm。
 #include "rtgi_grid_judge.h"
 
@@ -31,7 +31,7 @@ namespace RGL::imgqa {
 
 namespace {
 
-/// 运行时红文本用的排查顺序提示（权威出处 = judgments_table_rtgi_grid.cpp 的浅臂段正文，
+/// 运行时红文本用的排查顺序提示（权威出处 = tools/imgqa/data/judgments.lua 的浅臂段正文，
 /// 逐字相同；改那边必须改这边。§1.12.2 的红线：浅臂的红不许被归因成"烘焙坏了"就完事）。
 constexpr const char* kWeakAabbHint =
     "；🔴 本条红有两种可能：烘焙/装配坏了，或 AABB 落到了几何之外（债-168）；"

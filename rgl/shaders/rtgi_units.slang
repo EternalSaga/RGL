@@ -41,3 +41,31 @@ export float3 lambertOutgoing(float3 E, float3 albedo, float metallic)
 {
     return E / kPi * albedo * (1.0 - metallic);
 }
+
+/// BRDF 侧取 π 的**读取面**（`restir_gi.slang` 的 GGX `D` 项与 Lambert 的 `1/π`）。
+///
+/// 🔴 **为什么是一条函数而不是把 `kPi` 直接 `export`**：本文件的契约是「π 只有一个**字面量**
+/// 出处」，而导出裸常量会让下游写成 `kPi * x` 这种**看不出在做什么换算**的式子（四个具名换算
+/// 的存在理由逐字见文件头）。函数形态还多买到一条：`tests/test_restir_gi.cppm` 的源树对账
+/// 可以判「`restir_gi.slang` 里出现了 `brdfPi()`」而不是「出现了某个数」。
+/// 值与 `pbr.slang::shadeLight` 里那个 `3.14159265` **逐字相同**（同一个 `kPi`），
+/// 所以 ReSTIR 的 BRDF 与成片直接光的 GGX 在最后一位舍入上也一致。
+export float brdfPi()
+{
+    return kPi;
+}
+
+/// 余弦 → **真立体角采样密度**（cosine-weighted hemisphere 的 PDF = cosθ/π，单位 sr⁻¹）。
+///
+/// 🔴 **为什么这是一条契约而不是一个除法**：ReSTIR 的 reservoir 里 `weightSum = 1/p`，而
+/// Jacobian `J = [cos_new/d²_new]/[cos_orig/d²_orig]` 是**立体角测度比**（规格 §3.2
+/// 的同一式子）。两者必须吃**同一个测度**：`p` 取无量纲的 `cosθ` 而 `J` 按 `cosθ/π` 推，
+/// 就是"密度与测度比不同源"——换接收面时那个 π 不会自己出现，也不会自己消掉。
+/// 所以密度换算必须**具名、单点**，而不是在各 pass 里各写一遍 `/ 3.14159`。
+///
+/// @param cosTheta 接收面法向与样本方向的点积，调用方负责 clamp 到 ≥ 0（掠射给 0）
+/// @return 该方向上的立体角采样密度（sr⁻¹）。cosθ = 1 时 = 1/π ≈ 0.3183。
+export float cosToSolidAnglePdf(float cosTheta)
+{
+    return cosTheta / kPi;
+}

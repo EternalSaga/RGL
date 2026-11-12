@@ -229,7 +229,7 @@ void testRegistry(Checker& c)
     c.chk("判据注册表非空（否则下面两条恒真是假绿）", !all.empty(), std::to_string(all.size()));
     for (const auto& j : all) {
         c.chk("每条判据必须有 guard 出处", !j.guards.empty(), j.name);
-        c.chk("每条判据的容差理由必须 >20 字符", std::strlen(j.whyTol) > 20, j.name);
+        c.chk("每条判据的容差理由必须 >20 字符", j.whyTol.size() > 20, j.name);
     }
 }
 
@@ -250,57 +250,57 @@ void testJudgmentFamilies(Checker& c)
     // 52 → 54 = 批 14.5 FSR 臂两条守卫（`temporal-tail-step-fsr-floor` / `-basespace`）。
     // 54 → 57：批 N6d 步 0 的 `shadow-softness` 三条（J1 量具有效 / J2 现状缺陷 / J3 对账出数）。
     // 57 → 60：`shadow-kernel-scale` 三条（CSM 本影存在性 / 核尺度不随 cascade 半径漂移 /
-    // PCSS 半影随高度展开）。写法照抄 `shadow-softness` 那三条，见 judgments_table_shadow.cpp。
+    // PCSS 半影随高度展开）。写法照抄 `shadow-softness` 那三条，见 tools/imgqa/data/judgments.lua。
     // 60 → 62：批 15.2 子步 D1 的 `diffstruct` 两条（变暗阳性锚点 / 域外变暗恰 0），见
-    // judgments_table_ssr.cpp。
+    // tools/imgqa/data/judgments.lua。
     // 62 → 63：★0.5-b1 的 `diffblock` 一条（U(r) 恰 0 = 差异处处够薄没有整块），见
-    // judgments_table_block.cpp。
+    // tools/imgqa/data/judgments.lua。
     // 63 → 65：探针重立到 deferred 的两条 G-buffer 编码锚（`probe-gbuffer-albedo` /
     // `probe-gbuffer-metalrough`，2026-10-18 图变体收敛刀①，docs/archive/图变体收敛_plan.md §6.1-1）。
     // 65 → 69：债-132 结案的 `blend-sort` 四条（背景区钉显示链 / 两个 α 各钉一次非预乘 over /
-    // 重叠区钉合成次序），见 judgments_table_blend.cpp。
+    // 重叠区钉合成次序），见 tools/imgqa/data/judgments.lua。
     // 69 → 71 → 72：`shadow-grain` 首版两条（痤疮上界 + 锚点，69→71）→ 2026-10-19 判决
-    // 方向纠正：两条退役、三条新立（J1 存活率 / J2 接线锚点 / J3 出厂档对账），见 judgments_table_grain.cpp。
+    // 方向纠正：两条退役、三条新立（J1 存活率 / J2 接线锚点 / J3 出厂档对账），见 tools/imgqa/data/judgments.lua。
     // 72 → 75：`shadow-cascade-seam` 三条（债-110 把 ★18 的图像侧判据从一次性脚本入库）：
-    // J1 LOD 归因的缝台阶增量 / J2 两 force 臂阳性锚点 / J3 D 扫描形状，见 judgments_table_seam.cpp。
+    // J1 LOD 归因的缝台阶增量 / J2 两 force 臂阳性锚点 / J3 D 扫描形状，见 tools/imgqa/data/judgments.lua。
     // 75 → 77：`shadow-caster-survival` 两条（债-139 补位：差分判据对「四级一起变差」结构失明，
     // 本台量**绝对量**存活率）：J1 出厂档小块/近场存活率（🔴 阈值未定 TODO：运行期只出 INFO）/
-    // J2 本影面积存活率随 D 单调不增，见 judgments_table_survival.cpp。
+    // J2 本影面积存活率随 D 单调不增，见 tools/imgqa/data/judgments.lua。
     // 77 → 80：`shadow-edge-ruler` 三条（真值 = 闭式算术，补两台「拿渲染比渲染」仪器对共模
     // 错误的结构失明）：J1 出厂档绝对误差 / J2 相邻级缝宽（两条界未定只报数）/ J3 |误差| 随 D
-    // 单调不减（形状判据），见 judgments_table_edge.cpp。
+    // 单调不减（形状判据），见 tools/imgqa/data/judgments.lua。
     // 80 → 85 → 86：`blend-lit`（债-134 的先决：透明段 lit 变体的常驻像素贡献）——引擎回显
     // 条数 / 反向臂条数恰 0 / footprint 内确有不同 / footprint 外逐位相同 / 同臂内 pane 众数
     // ≠ 背景板众数 / [error] 计数为 0。第 6 条不是想到的，是**变异跑出来的**：删掉透明段
     // append 循环后「两臂不同」那条照旧绿（BLEND 臂露出背景板 vs OPAQUE 臂的不透明 pane），
-    // 详见 judgments_table_blend_lit.cpp 的 blend-lit-visible 正文。
+    // 详见 tools/imgqa/data/judgments.lua 的 blend-lit-visible 正文。
     // 与 blend-sort 四条的分工 = 那边证「画对了」（有闭式），这边证「**有**贡献」（无闭式，刻意）。
     // 86 → 89：`shadow-edge-rebase`（相对坐标批 5 第 2 刀，四格对拍 = 2 工作点 × 2 开关态）
     // 三条：J-R1 出厂点「不坏」/ J-R2 远点「变好」🔴（rebase 的存在理由）/ J-R3 阴影在场性。
     // J-R3 不是想到的，是**实测跑出来的**：远点门关态读出的不是「影边摆偏」而是「影边根本不
     // 存在」（csm 臂与 none 臂逐位相同），而那种格子在误差表上是一个 NaN，与「阴影对但量不出」
-    // 同形 ⟹ 必须有一条独立判据在这里分家（详见 judgments_table_edge.cpp 的 rebase 段）。
+    // 同形 ⟹ 必须有一条独立判据在这里分家（详见 tools/imgqa/data/judgments.lua 的 rebase 段）。
     // 这条硬计数的意义 = 族拆分/改名最容易掉条目，而掉掉的正是没人再读的那几条。
     // 102 → 108：`shadow-swim-wall`（债-139 竖直面对照批）六条 J-W1…J-W6，正文在
-    // `judgments_table_swim_wall.cpp`；六条的容差理由与 guard 出处由上面两条逐条判据
+    // `tools/imgqa/data/judgments.lua`；六条的容差理由与 guard 出处由上面两条逐条判据
     // （「必须有 guard 出处」/「容差理由 >20 字符」）强制，挂号本身另有 ⑮ 一条。
     // 108 → 118：`rtgi-hits`（RTGI 批 2 刀 4b-1 逐像素闭式对拍）十条 = 正半三条（solid /
     // sphere / miss）+ 非平凡性 + 反半四条（字节注入必须恰红在注入格且 reason 对号）+ 弱模式
-    // 两条（格式 / 非平凡性），正文在 `judgments_table_rtgi.cpp`。
+    // 两条（格式 / 非平凡性），正文在 `tools/imgqa/data/judgments.lua`。
     // 118 → 132：`rtgi-grid`（RTGI 批 2 刀 5 SH9 探针网格闭式对拍）十四条 = 正半六条（逐射线
     // 追交 / 紧累加 / 精确 l=0·1 / 单调性 / 参考 l=2）+ 参考自检 + 非平凡性 + 反半四条 + 输入
-    // 敏感性 + 门关零命令，正文在 `judgments_table_rtgi_grid.cpp`。
+    // 敏感性 + 门关零命令，正文在 `tools/imgqa/data/judgments.lua`。
     // 132 → 136：`rtgi-grid` 浅臂（刀 5b，债-167 的修法）四条 = 产物互推 / 九系数非全零 /
     // 命中率>0 / 方向性（全部**与 AABB 无关**的结构性判据），正文同文件浅臂段。
     // 🔴 原第五条「通道区分度」已撤下：浅臂唯一要跑的 glb 场景结构性没有 factor 色
     // （bistro 132 枚材质无一写 `baseColorFactor`）⟹ 永不为真。账 → 债-169 + §1.12.2。
     // 157 → 159：2AFC 盲选仪出题端（债-175 的验收步）两条 = `gi-ab-pairs`（交付物自洽：键与图
     // 同源 / 画布几何 / 平衡随机化）+ `gi-ab-arms`（每臂 12 张互不相同 + 各遍逐位相同），
-    // 正文在 `judgments_table_gi_ab.cpp`。🔴 两条都不是画质判据——画质由人投，`gi-ab-score` 只算数。
+    // 正文在 `tools/imgqa/data/judgments.lua`。🔴 两条都不是画质判据——画质由人投，`gi-ab-score` 只算数。
     // 159 → 161：表面探针臂（阶段 3：表面位置上的纯 SH9 截断）两条 = `gi-gt-surface-probe-inputs`
     // （三方 count 互推 + 两份头守卫）+ `gi-gt-surface-probe-both-alive`（阳性锚，阈值与体探针臂
-    // 同源），正文在 `judgments_table_gi_gt.cpp`。两条都不是画质判据。
-    c.chk("判据总数 == 161（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条）", all.size() == 161,
+    // 同源），正文在 `tools/imgqa/data/judgments.lua`。两条都不是画质判据。
+    c.chk("判据总数 == 163（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --nrd 加地板/激励两条）", all.size() == 163,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {

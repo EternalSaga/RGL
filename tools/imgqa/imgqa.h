@@ -283,6 +283,26 @@ struct ProfileOpts {
     /// 采到的 GI 不是探针 bake）。默认两枚都**不写键** = 其他命令逐位不变。
     bool overrideRtgiRealtime = false;
     bool rtgiRealtimeValue = true;
+    /// **第 13/14 个例外门**（`temporal-tail --motion step --nrd`）：覆写交付配置
+    /// `runtime.lua` 的 `rtgi.restir` / `rtgi.nrd_shape` 成 true。
+    ///
+    /// 判据同第 11/12 枚：NRD 尾的鬼影只能在 ReSTIR 臂上量（pack 读的 `rtgi_fixed` 以
+    /// `restir_resolve` 为写者），而交付配置两者默认 false ⟹ 不覆写就没有被测对象。
+    /// 只写 `true`（本量具没有「强制 false」的臂：N0 = 不写 `nrd_shape` = 交付原值 false）。
+    /// 🔴 只在交付配置路径有实现；门开而无 `deliveryConfigDir` 一律抛（合成 profile 的
+    /// runtime.lua 没有 rtgi 块，写了 = 静默不生效 = 在门关图上量 NRD）。
+    bool overrideRtgiRestir = false;
+    bool overrideRtgiNrdShape = false;
+    /// **第 15 个例外门**（`rtgi-dolly --nrd`）：true = 覆写交付配置 `runtime.lua` 的
+    /// `rtgi.nrd_external` 成 true（真 NRD 的 descriptor-set vendor 尾）。
+    ///
+    /// 判据同第 11..14 枚：交付配置默认 false ⟹ 不覆写就没有被测对象。
+    /// 🔴 **只有 `RGL_NRD=ON` 的构建能开它**：门关构建里引擎在装配期直接 throw
+    /// （`rgl/main_gi.cppm`「rtgi.nrd_external = true 需要 RGL_NRD=ON 的构建」），本量具把它
+    /// 转成起跑前的可读错误（读 `build/CMakeCache.txt` 的那一枚 BOOL），**不静默回落**到自研尾
+    /// ——回落 = 拿着自研尾的数报「NRD 的运动态」，正是本仓反复要的响亮失败反面。
+    /// 🔴 只在交付配置路径有实现（同第 6..14 枚）；门开而无 `deliveryConfigDir` 一律抛。
+    bool overrideRtgiNrdExternal = false;
     /// 可选机位（**写进 profile 的 camera.lua**，从第 1 帧生效）。false = 不动 camera.lua。
     ///
     /// 为什么不能只靠 `Engine::setCamera`（RPC）：RPC 落在引擎已经跑了几帧之后，而那些帧是用
@@ -396,6 +416,20 @@ struct EngineCameraPose {
     double yawDegrees = 0.0;
     double pitchDegrees = 0.0;
     double fovDegrees = 0.0;
+};
+
+/**
+ * 引擎回显的相机**位置**与注视点（绝对层 double）。
+ *
+ * 为什么单独一枚而不是塞进 `EngineCameraPose`：那枚是**角度**快照（yaw/pitch/fov），
+ * 供「朝向是帧号纯函数」那一族量具（frame_yaw）用；本枚是**平移**快照，供 dolly 那一族用。
+ * 一台仪器只该读自己那族字段——合并成一枚六字段的结构，「dolly 有没有真的推动相机」就会
+ * 被写成「yaw 变了没有」，而 dolly **恰好**要求 yaw/pitch 逐位不变（`rtgi-dolly` 的 G1）。
+ * 字段名 = `debug_rpc_camera.cppm::rpcCameraJson` 的 `camera.position` / `camera.target`。
+ */
+struct EngineCamPos {
+    std::array<double, 3> position{};
+    std::array<double, 3> target{};
 };
 
 /// 引擎日志尾部（默认尾 12 行，每行前缀 `\n    | `）：`Engine` 构造失败时把日志尾部带进
@@ -525,6 +559,19 @@ public:
     /// 只改 yaw（position/target/fov 不动）。RPC 写相机 = **重设基准**，之后 frame_yaw 从新基准
     /// 继续推进 ⟹ 调用方要按「一次 /shot 会推进多少帧」预先补偿，见 captureFlickerSeries。
     void setCameraYaw(double yawDegrees);
+
+    /**
+     * **写机位并回传引擎侧的 position/target**（同一枚 `POST /camera`，不额外发一次只读请求）。
+     *
+     * 为什么必须有这根线（`imgqa rtgi-dolly`）：dolly 的「相机真的在动」这条守卫不能吃自己写进
+     * 报文的数——那正是「用被测量证明被测量」。而 `setCamera` 把响应体丢了（旧调用点不需要），
+     * 补一次只读 `POST /camera {}` 又要多一个 RPC 往返、给每帧时序再加一格不确定度。故一次往返
+     * 同时完成「写」与「取回显」。
+     * @throws 与 `setCamera` 同一条（非 200 / 无响应）；回显里缺 `position` 或 `target` 同样抛
+     *         （缺字段 = 引擎侧回显形状坏了，静默给 {0,0,0} 会让守卫以为相机纹丝不动）
+     */
+    [[nodiscard]] EngineCamPos setCameraEcho(const Camera& cam);
+
     /**
      * 运行期改一个滑杆（POST /param）。
      *
@@ -837,11 +884,15 @@ enum class JudgmentFamily {
 };
 
 /// 判据元信息注册表（check 子命令按族分组打印用；求值函数在 commands.cpp 直接调用）。
+///
+/// 数据在 `tools/imgqa/data/judgments.lua`（装载器 = `judgments_table.cpp`），所以字段是**拥有
+/// 字符串**而不是 `const char*`：字面量的生命周期不再由这张表负责。schema 与未知键校验在装载器，
+/// 「why >20 字符 / guards 非空」两条内容判据仍在 `imgqa selftest`（判据与 schema 分开）。
 struct JudgmentInfo {
-    const char* name;
-    JudgmentFamily family;               ///< 排第 2 位且无默认值：漏填 → const char* 转不进 enum → 编译失败
-    const char* whyTol;                  // 每条必填（>20 字符的**理由**，selftest 强制）
-    std::vector<std::string> guards;     // 每条至少一条真实 bug/变异出处（selftest 强制）
+    std::string name;
+    JudgmentFamily family;
+    std::string whyTol;
+    std::vector<std::string> guards;
 };
 [[nodiscard]] const std::vector<JudgmentInfo>& registeredJudgments();
 
@@ -1068,6 +1119,35 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
 int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
     int burst, double yawRadPerFrame, double edgePct, const std::string& outDir);
 
+/**
+ * **RPC 推拉机位的运动态 RTGI 量具**（`rtgi-dolly`，只出数 + 七道仪器守卫，🔴 无画质阈值、无 GT）：
+ * 从 `--camera`（默认门洞机位 **doorframe**，仓库资产 `kBistroCams`）出发，沿相机前向逐档
+ * **平移**（position 与 target 同步 ⟹ 朝向逐位不变），每档一次 `POST /camera` 写入 + 一次
+ * `POST /shotburst {n:1, start_frame}` 绝对帧锚采集，采集面见 `--attachment`（默认交付面后缓冲）。
+ * 逐行出 meanLuma / 相邻行 |Δluma| / spN / 边缘带同三项 / **Δ(a)**（减同档位静态参考）/
+ * **Δ(b)**（同档位进场−出场）/ 滞后比 `lag/signal`，并逐行打印**引擎回显**的落帧号、dwell 与
+ * position。`--config-b` 缺省 = **A/A 自检**（守卫 G7 判「两臂是不是同一个实验」；本命令的
+ * 锚点含 RPC 时序 ⟹ 逐位相同是协议买不到的性质，见 `rtgi_dolly_guards.cpp` 头注 G7）。
+ *
+ * 为什么不是给 `rtgi-motion` 加一个 `--motion dolly`：那台的 G1/G3 全部建立在「yaw 是绝对帧号
+ * 的纯函数 + **零 RPC 写相机**」上，而 dolly 的前提正好相反（每行一次 RPC 写入，落帧带 ±1 帧
+ * 不确定）。共用一条命令 = 同一个命令里两套互斥的时序前提，守卫会退化成按 flag 分支的 if。
+ *
+ * 亮度混淆的拆法（任务单第 2 条）：**(a) 同档位静态参考** + **(b) 往返 dolly** 两种口径都出——
+ * (a) 给绝对参考但含真实透视差，(b) 位姿逐位相同 ⟹ 差只剩时域账但只是相对量；两者各自漏掉的
+ * 失效不重叠（全文 → `rtgi_dolly_report.cpp` 头注）。历史在场性用**同一次运行内两点标定**
+ * （静态端 ↔ `--probe` 大跳端）自证，不猜 `0.25·sceneRadius`（imgqa 拿不到 sceneRadius）。
+ * 采集面由 `--attachment` 选：默认 `swapchain`（**交付面后缓冲** = 用户实际看到的 tonemap 后
+ * 8-bit 图，首跑实测发现 GI 链尾在门洞机位上整幅削顶，那张图不能代表交付形态）；
+ * `--attachment rtgi_diffuse_full` 留作「只看 GI 链尾、不掺材质/tonemap」的可选视角。
+ * @param nrd true = 覆写 `rtgi.restir/nrd_shape/nrd_external` 走真 NRD 尾（需 `RGL_NRD=ON` 构建；
+ *            不满足则起跑前报错，🔴 不静默回落到自研尾）；false = 普通实时 GI 臂
+ */
+int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
+    const std::string& cameraName, double step, int stride, int frames, int warm, int dwell,
+    int refWarm, double probe, double edgePct, const std::string& attachment, bool nrd,
+    bool noRoundtrip, const std::string& outDir);
+
 /// 时域阳性锚点（批 12.6 T4，docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
 /// 比值（另配 TAA 全关的确定性地板组）。三条硬判据，理由见 temporal.cpp 头注释。
@@ -1268,7 +1348,7 @@ int cmdTemporalTailCamera(const std::string& camera, double angleDeg, double gat
  * @param margin    掩膜**向内腐蚀**的像素数（排掉「新内容从画外入画」，那不是鬼影）
  */
 int cmdTemporalTailStep(const std::string& camera, double stepDist, int burst, int warm,
-    double tau, int margin, bool fsr = false);
+    double tau, int margin, bool fsr = false, bool nrd = false);
 
 /// 逐杆覆盖率对拍闭式（批 12.6 T4，docs/archive/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
 /// 「黑度积分 vs 投影宽度」，TAA 关应当被二值覆盖量化破坏、TAA 开应当贴合闭式。

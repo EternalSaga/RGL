@@ -1,0 +1,353 @@
+module;
+#include <glm/glm.hpp>  // SceneEntityDesc 成员 glm::vec3 需名可见（同 render_list.cppm 先例）
+export module scene_config;
+
+import rlstd;
+import vkerror;
+import rllogger;
+import scene_context;
+import coordinate_rebase;  // wetSceneAnchor（债-152 湿面图案的世界锚，坐标层纯函数）
+export import env_sh;  // ShBandGain（债-175 验收线量具：environment.sh_band_gain 的落点类型）
+                       // 🔴 **export** import：EnvironmentConfig 的公开成员就是这个类型，
+                       // 消费者（main:assets 的接线点 / render_list 的每帧作用点）一句 import
+                       // scene_config 就该拿到它（先例 = gpu_cull 的 export import cull_tables）
+                       // 🔴 用**同一个类型**而不是 std::array<float,3>：默认值 1.0f 只准有一个
+                       // 真相源（ShBandGain 的成员初值），配置侧再抄一份 = 迟早漂出第二个"出厂默认"
+
+namespace RGL {
+
+// Lua vec3 读取（可选字段回落默认值，同 camera.cppm loadCameraConfig 惯例）：{x,y,z} → glm::vec3
+// readVec3 + 配置加载定义随 scene_config_impl.cppm 迁出（本接口只留类型与声明）
+
+/**
+ * 一条 pipeline 规格：shader 风格的 SPV 路径（由 configs/scene.lua 传入，
+ * 取代原 vkrenderer.cppm 里写死的 SPV 文件名）。
+ */
+export struct PipelineSpec {
+	std::string name;    // "cube" / "model"
+	std::string meshSpv; // mesh shader SPV 相对路径
+	std::string fragSpv; // fragment shader SPV 相对路径
+	/** task stage 的 SPV 相对路径（★M-3T-a，docs/mdi_plan.md §19.16）。
+	 *  🔴 **空 = 无 task stage**（= 改前形态：两条 createInfo + `NO_TASK_SHADER_BIT`）。
+	 *  本字段是聚合**末尾**追加 + 带默认成员初始化器 ⟹ 既有全部三元素 brace-init 点不到它。
+	 *  🔴 `= {}` 不是可选写法：本构建开 `-Werror,-Wmissing-field-initializers`，不带 DMI 则
+	 *  20 处三元素 brace-init 当场编不过（实测；带 DMI 后该规则不对"有默认值的成员"出声）。 */
+	std::string taskSpv = {};
+};
+
+/**
+ * 环境贴图（Phase 5.5：scene.lua environment 段，可选缺省 = 不启用）。faces 按
+ * **Vulkan 层序** 0-5 = (+X,−X,+Y,−Y,+Z,−Z) 排列（素材面顺序定案表 =
+ * git:phase5_5_plan.md 素材定案；nightSky 层序 1,3,5,6,2,4 / rainbow 方案 B
+ * ft,bk,up,dn,rt,lf），完整路径 = dir + "/" + faces[i]。intensity 进 scene data
+ * @48（pbr.slang readEnvParams）；原 skybox 背景天穹开关已随 forward 绘制机制删除
+ * （2026-10-18 刀②.2，docs/archive/图变体收敛_plan.md §6.2：deferred 的天穹对应物 = intensity
+ * 总闸，light.frag sky 分支门控 mipRange>0 && intensity>0）。
+ *
+ * Phase 8 批次 ②b：`hdr` 非空 = 走 Radiance .hdr 环境路径（image_codec::decodeHdr →
+ * CPU 等距柱状→cubemap 重投影 → RGBA16F 上传），**优先于** dir/faces 六面 PNG 路径；
+ * .hdr 文件缺失时回落 PNG 路径（素材 gitignore，干净 checkout 仍可运行）。
+ * hdrSize = 重投影面边长（2 的幂，默认 2048）。
+ *
+ * 债-175 量具：`shBandGain` = 环境 radiance SH9 的三带增益（scene.lua
+ * `environment.sh_band_gain = { l0, l1, l2 }`），**默认全 1 = 恒等 = 出厂画面逐位不变**。
+ * 射程只有漫反射 IBL 那一路（唯一作用点 = renderListSystem 每帧拷 irradianceSH 那一句；
+ * 天空盒背景与镜面立方图吃的是 env cubemap 资产，不经过它），语义与"为什么缩辐亮度带
+ * 等于缩辐照度带" → env_sh.cppm 的三带增益分节头。
+ * 🔴 增益值落进 **SceneEnv ctx** 而不是 Environment 服务，是为了可热重载（改配置下一帧
+ * 生效，扫一档 ≈0.3s 而不是重开进程 ≈13s）→ scene_context.cppm `SceneEnv::shBandGain`。
+ */
+export struct EnvironmentConfig {
+	bool enabled = false;
+	std::string dir;
+	std::array<std::string, 6> faces;
+	float intensity = 1.0f;
+	std::string hdr;      // Phase 8 ②b：.hdr 环境路径（非空优先于 faces）
+	uint32_t hdrSize = 2048;  // 重投影面边长（2 的幂）
+	ShBandGain shBandGain;  // 债-175：受控偏差注入旋钮（默认恒等；缺键 = 回落 ShBandGain 的初值）
+};
+
+/**
+ * 场景 entity 声明（Phase 6 批次 5，scene.lua entities 段）："场景里有什么"的
+ * 数据驱动列表——每项注册为场景实体（画不画 = entity 有无，ECS 规范 3）。
+ * type 的**白名单唯一真相源 = `scene_config_impl.cppm::kEntityTypes`**（本行不抄全名单，抄一次
+ * 漂一次），三类形态：
+ *   - `"model"`：文件驱动，`file` = glTF 路径（唯一强制要求 file 的类型）；
+ *   - `"cube"`：内建索引几何（见 builtin_geometry），走 mesh shader 那条独立上传路；
+ *   - `"aa_target"` / `"proc_box"` / `"proc_sphere"` / `"proc_wall"` / `"proc_ground"`：**内存合成**
+ *     的 `GltfModel`，走与 model 完全相同的去重/上传/注册路，差别只在去重键是模块常量而不是路径
+ *     （合成模型没有路径）。proc_* 各型的几何与外观清单 → `procedural_presets.cppm`。
+ * transform（三类通用）：position 世界平移 + rotation 欧拉角（度，
+ * 应用序 X→Y→Z）+ scale 均匀缩放（约束同 Phase 5 已知近似②：world 法线 mat3
+ * 直乘假定均匀缩放）。缺省 = identity（模型原始位姿）。
+ * ⚠ `scale` 是**单个 float**（均匀）——"拉平一块地面"只能靠把单位盒整体放大后取它的顶面，
+ * 写不出 `scale = {20, 0.1, 20}`；要非均匀缩放得先给本结构加 vec3，那是另一刀。
+ */
+export struct SceneEntityDesc {
+	std::string type = "model";
+	std::string file;
+	// position 是**绝对层**（double，相对坐标计划批 2 第一刀）：Lua 里那个数字原样存
+	// （Lua 的数字就是 double，读成 float 才是多舍了一遍），一路到
+	// rootTransformOf 的 double 平移列都不收窄（批 3 第二刀；旧形态在这里收窄回 float）。
+	// rotation/scale **不在**绝对层——欧拉角与均匀缩放是方向/尺度量，平移无关，保持 float。
+	glm::dvec3 position{0.0, 0.0, 0.0};
+	glm::vec3 rotation{0.0f};
+	/** **实例**均匀缩放（债-161 批 B 归位：资产单位修正不住这里，住 sidecar 的 asset.unitScale，
+	 *  两者经 applyUnitScale 相乘——见 rootTransformOf 头注释）。 */
+	float scale = 1.0f;
+};
+
+/**
+ * 场景配置：加载哪些模型 + 用哪些 pipeline + 是否场景旋转。
+ * 沿用 Phase 1 确立的 configs/ 目录 *.lua 模式（Lua 沙箱 + 字段可选回落默认值）。
+ */
+export struct SceneConfig {
+	std::string modelPath;                 // 旧单模型字段（entities 缺省时的兼容合成源，空 = 无模型）
+	std::vector<SceneEntityDesc> entities; // Phase 6 批次 5：entity 列表（非空 = 权威场景构成）
+	std::vector<PipelineSpec> pipelines;   // pipeline 规格列表
+	// 原 styleMap（Phase 4 批次 3：风格名→forward 管线规格名）已随刀②.2 删除——
+	// forward 规格与 styles 配置键同刀消失（docs/archive/图变体收敛_plan.md §5）。
+	// Phase 8 批次 F：材质名连连看规则表（有序，首个命中生效）——材质名含 pattern → 风格键。
+	// 风格键经 deferredStyleMap 落规格名；空 = 全走 pbr。
+	// 🔴 **债-161 批 B 起它是退役中的兼容层**：风格的第一来源是资产 sidecar 的精确名登记
+	// （`models/<name>.rgl.lua` → `GltfPrimitive::style`），本表只在**未登记**时兜底，命中即
+	// warn 点名（查序 → resolvePipelineSpecName）。默认集里**不再有** pattern（原
+	// {Emissive→light, Foliage→vegetation} 是 bistro 的命名习惯，已按实测全量迁进它的
+	// sidecar）⟹ 出厂态本表为空 = 回落面为空。字段与 `material_styles` 解析**保留**：
+	// 无 sidecar 的资产（第三方 glb 直读）仍靠它路由，清零即删（plan §3）。
+	std::vector<std::pair<std::string, std::string>> materialRules;
+	std::map<std::string, std::string> deferredStyleMap;  // 风格名→deferred 规格名（缺省风格 = deferred_geometry）
+	// 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批风格键**在透明族里的落点。
+	// 为什么是第二张表而不是给规格名加命名约定（"风格 + _transparent 后缀"之类）：约定 =
+	// 靠字符串猜的第二个真相源，改名/加风格时没有任何东西会替你核对；表是显式的，缺哪一格
+	// 回落哪一格写在 resolvePipelineSpecName 里，一眼看得完。
+	// 🔴 blend 图元**只查这张表**（不查 deferredStyleMap）——见 resolvePipelineSpecName 的护栏说明。
+	std::map<std::string, std::string> transparentStyleMap;
+	bool spin = true;                      // 场景整体时间旋转（便于肉眼判断渲染对错）
+	// ── 帧驱动 spin（scene.lua `spin_frame_angle` / `spin_axis`，诊断激励门，默认 = 逐位今天）──
+	// spin_frame_angle ≠ 0 = 门开：angle 按帧号定步推进（纯函数，见 SceneSpin 注释），
+	// dt 累积停用；spin_axis 覆写旋转轴（默认 (0.5,1,0) = 今天）。imgqa temporal-motion
+	// 用它造**跨进程可复现**的相机运动激励（绕 up 轴定角 yaw：刚体运动、prevSpin 重投影
+	// 精确对齐；dt 累积随帧时长漂 = 不可复现，tools/imgqa/temporal.cpp 头注释）。
+	float spinFrameAngle = 0.0f;           // rad/帧（0 = 门关）
+	glm::vec3 spinAxis{0.5f, 1.0f, 0.0f};  // 旋转轴（默认 = SceneSpin.axis 现值）
+	bool showCube = true;                  // 是否渲染硬编码 cube（Phase 1 遗留；模型在场时通常关掉）
+	Light light;                           // Phase 5 批次 2：定向光（scene.lua light 段，可选回落默认）
+	std::vector<Light> lights;             // Phase 7 D3：多灯（scene.lua lights 列表；空则 loadSceneConfig 回落合成 [light]）
+	EnvironmentConfig environment;         // Phase 5.5：环境贴图（scene.lua environment 段，可选缺省）
+	float exposure = 1.0f;                 // Phase 8 收尾：tonemap 曝光（scene.lua 顶层 exposure，ACES 前线性倍率，1.0 = 直通）
+	// Phase 11 批 11.4：SSAO 施加强度（scene.lua ao 段 ao.strength，进 scene data @60；
+	// 0 = 逐位旁路。半径/采样数等形状参数在 ao.frag.slang 内为常量，不走配置）
+	float aoStrength = 0.0f;
+	// 🔴 2026-11-06：**施加点键 `ao.in_lighting` 已删**（AO 双通道重构）。施加点由「走哪条 AO
+	// 通道」决定 = **图形态**，归 runtime.lua `ao.mode`（`AoMode`）。留在 scene 侧的只有强度。
+	// 为什么必须删（债-184 的病灶本体）：`in_lighting=true` 的 AO 只乘 IBL 漫反射，而出厂
+	// `rtgi.enabled=true` 把那一整项置 0 ⟹ 出厂路径上 AO 对成片零贡献（strength 0↔1 两张截图
+	// 逐位相同），而配置里两个键都写着"开"。
+	// ── 批 12.6 TAA（时域抗锯齿，scene.lua `taa` 段）──
+	// 批 14.6：**本结构不再持有 TAA 开关**——「TAA 在不在图里」= **图形态**问题，归
+	// runtime.lua 的 `aa` 三态（`RuntimeConfig::aaWantsTaa()`，原 `taa.enabled` 键已删）。
+	// 留在 scene 侧的只有**调参**（下面各项是每帧运行参数）。开关搬走的理由不是洁癖：
+	// 它与 `fsr_temporal` 分家两个布尔时，失效形态 = 两个都开、引擎静默关掉一个而配置
+	// 里还写着 true；收进一个槽位后该写法不存在。
+	// 本帧权重（taa.frag: lerp(clipped, cur, x)）⟹ **调小 = 更信历史**，等效累积窗 ≈1/α。
+	// 0.01 是 2026-10-05 扫档拍板的交付档（原 static boost 的静止地板，boost 已删 ⟹ 它
+	// 就是唯一档位）：aa_target 交付态 base_space=true 下 meanSwing / 梯度比 =
+	// 门关 0.00446/0.968 · 0.05→0.00226/0.953 · 0.02→0.00110/0.941 · **0.01→0.00062/0.932**，
+	// 三档梯度比全在 [0.85,1.02] 带内 ⟹ 带内取残差最低者（判据 = imgqa temporal-residual）。
+	float taaFeedback = 0.01f;          ///< 本帧权重（0.01 ⇒ 等效累积窗 ≈100 帧）
+	float taaJitterScale = 1.0f;        ///< 抖动幅度倍率（1 = ±0.5 像素）
+	bool taaMotionCompensation = true;  ///< prevSpin 刚体补偿（关 = 纯相机重投影）
+	// 批 13.5 **基空间累积**（`taa.base_space`，**语义于批 13.5 改义**，旧名沿用）：
+	// 旧义（批 13.2）：在 tonemap 加 `+c_t` 采样偏移，把 TAA **输出**从抖动空间搬回基网格。
+	//   那只修了显示那一半——历史仍住抖动空间 ⟹ 累积内部每帧按 `δ_t = c_t − c_{t−1}`
+	//   （闭式均值 0.667px）亚像素重采样 ⟹ 「固定频率 + 固定位置」的 16 帧周期 shimmer
+	//   原样留在交付画面（实测相邻帧 9.22% 像素 >2LSB），且老贡献被反复重采样 = 还糊 1.5 倍。
+	// 新义（批 13.5）：在 **taa pass 的输入侧**按 c_t 做 un-jitter，并给历史采样修正
+	//   c_{t−1} ⟹ **混合与累积都发生在基空间** ⟹ 静止机位下历史采样偏移恒 0（点采样）。
+	//   tonemap 侧的偏移随之删除（留着 = 双重 un-jitter，比改前更糟）。
+	// 门判定只有一处 = `render_list_impl.cppm::fillTaaData`（shader 侧无门逻辑）：
+	//   门关 ⇒ 两个载荷恒 0 ⇒ 逐位回到**改前的 `base_space = false` 形态**（输出在抖动空间
+	//   + 历史每帧重采样）⟹ 门开/门关之差 = 本次架构改造的净效果，**同一构建可 A/B**。
+	// 默认 **true**。改前的拍板依据（游动 0.643→0.060px 等）见 docs/archive/phase13_plan.md §1.10；
+	// 本批改义后的实测 → docs/archive/taa_history_space_plan.md §5（待回填）。全案 → 同文件。
+	bool taaBaseSpace = true;
+	// ── 重投影消融门（scene.lua `taa.reprojection`，默认 true = 逐位今天）──
+	// false = **完全不重投影**：历史按「同基位置」采样（载荷 prevViewProj := 本帧抖动后
+	// viewProj、prevContentShift := 0、motion := 单位阵 ⟹ prevUvBase ≡ baseUv）。
+	// 与 `motion_compensation` 的分工：那条只关 **prevSpin 场景旋转补偿**（相机不动、
+	// spin 关时它是恒等阵 = 关与不关逐位相同）；本条关的是 **prevViewProj 相机重投影**
+	// 本身——相机运动激励下唯一有意义的重投影消融（消费方 = imgqa temporal-motion 的 M3）。
+	// 静止机位下 prevViewProj ≡ 本帧矩阵 ⟹ 本门关与不关逐位相同（对照组免费成立）。
+	bool taaReprojection = true;
+	// ── 历史拒收诊断门（scene.lua `taa.diag_reject`，默认**关**）──
+	// 开 = taa.frag 把逐像素「历史怎么了」编进 **taa_out 的 alpha 通道**（0=原样收下 /
+	// 0.25=被邻域盒裁剪 / 0.5=塌回邻域盒 centroid=拒收 / 0.75=重投影出画拒收 /
+	// 1=本帧无历史），经 `POST /shot {"attachment":"taa_out"}` 回读取数。
+	// RGB 一个 bit 不动（tonemap 只读 rgb、历史采样只读 rgb）⟹ 交付图逐位不变；
+	// 门关 = alpha 恒 1.0 = 今天。要回答的问题：「α 调多小都不用的像素，是不是历史被
+	// 邻域盒拒收了」（docs/archive/phase13_plan.md §1.7 的 98.3% 恒拒有前科，根因 CR 核奇偶性）。
+	bool taaDiagReject = false;
+	// ── 输入侧 un-jitter 的**重建核选择**（scene.lua `taa.input_kernel`，批 13.8，默认 0）──
+	// 0 = 双线性（4 抽头，权重恒 ∈[0,1]，**= 改前行为，逐位不变**）/ 1 = Catmull-Rom 4×4
+	// （与历史侧同一份权重实现）/ 2 = Lanczos3 6×6（Filament 输入侧那个）。
+	// 为什么要有：批 13.2 定案双线性用的两条判据（梯度能量 / `aa-coverage`）全是**静止口径**，
+	// 运动下从未重测；本门让「换核」在同一构建里可 A/B（判据 = `imgqa temporal-flicker` 的
+	// 闭式刻度 ζ + `aa-coverage`，消费方 = imgqa `--kernel`）。核语义与实测判决 →
+	// `taa.frag.slang` 的 `sampleInputColor` 与 main 内 un-jitter 段。
+	float taaInputKernel = 0.0f;
+	// ── **历史裁剪消融门**（scene.lua `taa.clip_mode` / `taa.clip_soft`，批 13.11）──
+	// 默认 clip_mode = 0 = **现行行为，逐位不变**；4 = 软裁剪（弹簧不是墙），λ = clip_soft。
+	// 档位语义、为什么这条门存在、以及 λ 的选值安全线（λ < α 时盒不再是鬼影刹车）
+	// → `scene_data.cppm` TaaParamsBlock::clipControl 与 `git:调试历史` 2026-10-06。
+	float taaClipMode = 0.0f;
+	float taaClipSoft = 1.0f;
+};
+
+/**
+ * 解析器键轨迹（`DiagnosticsKeyTrace` 同形，债-11：docs/archive/gate_lint_plan.md §3-B 的
+ * 未知键 lint + 覆盖率护栏回灌 scene.lua）。键名书写与 Lua 路径一致，子表字段用
+ * `表名.字段`（如 `ao.strength`）。本 loader 没有门回显行 ⟹ 判据表叫 KnownKeys 而非
+ * EchoKeys：与 kGateEcho 同角色（未知键 lint 的判据表 + 覆盖率断言的输入），只是无回显输出。
+ */
+export struct SceneKeyTrace {
+	std::vector<std::string> read;     ///< 解析器读过的键（解析器总是全量问一遍 = 与文件内容无关）
+	std::vector<std::string> present;  ///< 文件里实际出现的键名：顶层 + 固定字段块下钻一层的 `块.子键`（债-129 第三刀；开放 map 只记表名）
+};
+
+/**
+ * 键表的全部键名（与 `SceneKeyTrace::read` 同拼写）——单测据此做「读过的键集合 ==
+ * 键表键集合」的双向覆盖率断言（解析器读了而表不列 = 表撒谎，表列了而解析器不读 =
+ * 陈旧键）；表本体在实现单元（不把 fmt 拉进本模块接口）。
+ * @return 键名列表（顺序 = 键表顺序）
+ */
+export std::vector<std::string> sceneConfigKnownKeys();
+
+/**
+ * 默认配置：cube + deferred_geometry×4（本体/vegetation/light/unlit）五条内建
+ * pipeline（SPV 路径与构建产物对应），无模型，开启旋转。
+ * 默认 deferred_styles：unlit/vegetation/light → 对应 deferred 规格（缺表风格回落
+ * deferred_geometry 本体）。原 forward 规格（model/model_pbr/model_phong/model_pbr_ibl/
+ * model_vegetation/model_light）、skybox 规格与 styles 表已随刀②.2 删除
+ * （docs/archive/图变体收敛_plan.md §5）。
+ * @return 默认 SceneConfig（值）
+ */
+export SceneConfig defaultSceneConfig();
+
+/**
+ * 两条**基础规格名**（族内缺风格的回落落点）。名字同时是 `ShaderRegistry::findSpecBase`
+ * 查表的键与 `rgl_shader()` 的 frag 名——改这里必须同步改那两处（表键是定义处，不是副本）。
+ * `transparent` 族是**前向着色**（只写一张色附件），`deferred_geometry` 族写 5-MRT G-buffer。
+ */
+export inline constexpr std::string_view kDeferredGeometrySpec = "deferred_geometry";
+export inline constexpr std::string_view kTransparentSpec = "transparent";
+
+/**
+ * 风格 → 管线规格名派生（**纯函数**，从 main 搬进本模块的唯一理由：main 的
+ * CXX_MODULES FILE_SET 只有可执行文件自己能 import，"blend 永远拿不到 G-buffer 规格"
+ * 这条护栏在 main 里写不出测试；本模块在 rlbase，`just test` 直接打）。
+ *
+ * 三步，各管一个独立维度：
+ *  ① **风格键**（查序 = 登记优先，债-161 批 B）：`unlit` → "unlit"（资产自带元数据，
+ *     不参与名字路由）；否则 `profileStyle` 非空 → 用它（= 资产 sidecar 的**精确名登记**，
+ *     登记即真相）；否则 `material_styles` pattern 有序首个命中（**退役中的兼容层**，
+ *     命中即 warn 点名）；否则 "pbr"。
+ *  ② **族**：`alphaModeBlend` 决定查 `transparent_styles` 还是 `deferred_styles`，
+ *     缺格回落各自族的基础规格（② 是透明混合管线刀1 新加的那一步）。
+ *
+ * 🔴 **护栏在 ② 的顺序里**：blend 图元**永不**查 `deferredStyleMap`。透明 pass 只挂
+ * `scene_hdr` 一张色附件，而 blend 图元只可能落在透明段 ⟹ 一个 5-MRT 的
+ * `deferred_geometry*` 条目画进那张 pass 是"编译得过、VVL 才炸"的形态。把族判据放在
+ * 风格查表**之前**（而不是事后校验规格名），这条就不可能被"忘了加一条检查"绕过。
+ * 残余（明知不堵）：用户把 `transparent_styles` 显式指向某个 G-buffer 规格 = 自己写的
+ * 配置，症状是 VVL 报错（响亮），账挂 docs/透明混合管线_plan.md §4。
+ *
+ * @param scene 场景配置（materialRules + 两张风格表）
+ * @param materialName glTF 材质名（pattern 匹配对象，可为空）
+ * @param unlit glTF `KHR_materials_unlit` 存在性
+ * @param alphaModeBlend glTF `alphaMode == "BLEND"`
+ * @param profileStyle 资产 sidecar 登记的风格键（`GltfPrimitive::style` 解包值；空 = 未登记
+ *                     ⟹ 走 pattern 回落。优先级见 ①，判据本体只有一处）
+ * @return 管线规格名（交 `ShaderRegistry::findSpec` 落 SPV 对）
+ */
+export std::string resolvePipelineSpecName(const SceneConfig& scene,
+	std::string_view materialName, bool unlit, bool alphaModeBlend,
+	std::string_view profileStyle = {});
+
+/**
+ * 材质名 pattern 连连看的**匹配本体**（有序首个命中）。债-161 批 B 起它只剩两个消费者：
+ * `resolvePipelineSpecName` 查序的第二档（回落）与装载期回落审计（main_assets 的 warn）。
+ * 抽成函数的理由不是复用本身，是**只留一份匹配循环**：查序与审计各写一遍 `find`，
+ * 「首中序」这条语义就有两个真相源（改一处漏一处 = 审计报的与路由做的不一致，
+ * 而那正是本批要杀的病形态）。出厂态 `materialRules` 为空 ⟹ 本函数恒返回 nullptr。
+ * @param scene        场景配置（materialRules 有序规则表）
+ * @param materialName glTF 材质名（子串匹配对象，可为空）
+ * @return 命中的风格键指针（指向 scene 内部，生命周期随 scene）；无命中 = nullptr
+ */
+export const std::string* patternStyleForMaterial(const SceneConfig& scene,
+	std::string_view materialName);
+
+/**
+ * 从 Lua 配置（configs/scene.lua）初始化场景（字段可选，缺省回落默认值）。
+ * 文件缺失 → 返回默认 SceneConfig + warn；脚本/类型错误 → std::unexpected。
+ * 沙箱限制与 camera.cppm / tools/schema_loader 一致：禁用 dofile/loadfile/package/require。
+ * @param path 配置文件路径
+ * @param trace 可选出参：键轨迹（覆盖率护栏与未知键 lint 的输入；传 nullptr = 不记录）
+ * @return 解析好的 SceneConfig；失败返回 ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(
+	std::string_view path, SceneKeyTrace* trace = nullptr);
+
+/**
+ * 湿面图案的**世界锚**（债-152）= 本场景各 entity 根平移的均值（绝对层）。
+ *
+ * 算法、三条候选锚的裁决（相机无关 / 出厂恰零 / 离场景够近）、以及「为什么不能把渲染原点
+ * 直接加回去」全在 coordinate_rebase::wetSceneAnchor 的头注释，本函数只做一件事：把
+ * `SceneConfig::entities` 的 `position` 列出来喂给它。放在本模块（而不是 main）的理由：
+ * 「场景在哪」是**场景配置**的事实，而 main_impl 的文件代码行已经贴着 500 上限——为了塞
+ * 六行去拆一个无关文件是错的取舍。
+ *
+ * 生产点 = main 启动流里 emplace 进 `WetAnchor` ctx（装配期一次、运行期只读）；唯一消费者
+ * = renderListSystem → fillWetParams（算「原点 − 锚」写进 scene data 湿面区 spatial.zw）。
+ */
+export inline glm::dvec3 wetSceneAnchorOf(const SceneConfig& scene) {
+	std::vector<glm::dvec3> roots;
+	roots.reserve(scene.entities.size());
+	for (const auto& ent : scene.entities)
+		roots.push_back(ent.position);  // 绝对层 double（相对坐标批 2 第一刀起）
+	return wetSceneAnchor(roots);
+}
+
+/**
+ * 实体 rootTransform 组装（scene.lua entities 的 transform 字段 → 4x4 世界矩阵）：
+ * 契约 = `T(position) · Rx · Ry · Rz · S`（旋转应用序 X→Y→Z、rotation 为度、scale 均匀，
+ * 三条约束写在 SceneEntityDesc 头上）。实现按域分两段：rotation/scale 先在 **float 域**
+ * 从单位阵合成 `Rx·Ry·Rz·S`（`glm::rotate`/`glm::scale` 都是「右乘」，等价于旧式把 translate
+ * 一路带在左边），平移在 **double 域**起步后左乘复合——两种写法给出同一个矩阵（结合律），
+ * 区别只在「平移列存了多少位」。顺序同构的机器判据见下方函数体注释指向的测试。
+ *
+ * ## 为什么住 scene_config（而不是留在 main 的 lambda 里）
+ * 与 `wetSceneAnchorOf` 同一个理由，且更硬：**「配置字段怎么变成世界矩阵」是配置契约的一部分**
+ * （欧拉角单位/应用序/均匀缩放三条约束就写在 SceneEntityDesc 头上），而 main 住在可执行文件里
+ * ——留在 main ⟹ 这条契约在 `just test` 里**一条判据都写不出**（AGENTS「可测逻辑必须住进库」）。
+ * 判据 = tests/test_root_transform_absolute.cppm（保真度 + 乘法顺序同构 + 生产点落库三组）。
+ * 依赖方向不变：本模块在 rlbase，只认 glm 与自己的配置类型，不认任何执行层模块。
+ *
+ * ## 资产单位修正（债-161 批 B）
+ * `unitScale` = 该 entity 所用**资产**的 unitScale（sidecar `asset.unitScale`，经
+ * `applyUnitScale(ent.scale, unitScale)` 与实例缩放相乘）。它存在的全部理由：
+ * 「bistro 是厘米单位」是资产固有事实，过去被写成 `entities[].scale = 0.01`
+ * （实例变换），本批把它搬回 sidecar，`scale` 恢复"实例缩放"本义。
+ * 🔴 **门关（无 sidecar / 键缺失）= 1.0f ⟹ `applyUnitScale` 恒等早退逐位返回 ent.scale**，
+ * 不引入任何新舍入（早退为什么必须是早退 → asset_profile::applyUnitScale 头注释）。
+ * 出厂迁移（scale 0.01 → scale 缺省 1.0 + unitScale 0.01）的逐位等价判据 =
+ * tests/test_root_transform_absolute.cppm「出厂迁移等价」用例 + 三锚截图。
+ *
+ * @param ent       一条 entity 声明（position 绝对层 double，rotation/scale float）
+ * @param unitScale 资产单位修正（> 0；1.0f = 无 sidecar / 未登记 = 逐位不变）
+ * @return 根位姿矩阵（**绝对层 double**：批 3 第二刀起平移列不再经 float 影子；
+ *         线性部分仍是 float 合成的无损提升，理由见函数体注释与 SceneEntityDesc 契约）
+ */
+export glm::dmat4 rootTransformOf(const SceneEntityDesc& ent, float unitScale = 1.0f);
+
+}  // namespace RGL

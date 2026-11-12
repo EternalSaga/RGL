@@ -3,7 +3,7 @@
 // 从 `cli_table.cpp` 另立 TU 的理由与 readback / transparent_gi 逐字相同：主表撞「单文件
 // < 500 代码行」，缝按**仪器**切。规矩与主表一致：默认值只准写在这里（本条**无 flag 是
 // 设计**）；拼接顺序只在 `cli_table.cpp` 的 allSpecs()。
-// help 只从既有权威散文（`ao_gt.h` 头注、`judgments_table_ao_gt.cpp`、冻结配置头注）里摘，
+// help 只从既有权威散文（`ao_gt.h` 头注、`tools/imgqa/data/judgments.lua`、冻结配置头注）里摘，
 // **不许新写事实**。
 #include "cli.h"
 

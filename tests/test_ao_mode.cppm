@@ -132,7 +132,7 @@ TEST_CASE("ao.mode 键：缺块/缺键保默认、两值各自命中、非字符
 		CHECK_FALSE(loadAoMode(std::string("return { ao = { mode = \"") + c.lit + "\" } }\n", mode));
 		CHECK(mode == c.want);
 	}
-	{  // 非字符串（布尔/数字）= 缺键保默认。⚠ 这是 `sol::optional<string>` 的**覆盖面边界**，
+	{  // 非字符串（布尔/数字）= 缺键保默认。⚠ 这是 `LuaValue::asString()` 的**覆盖面边界**，
 	   // 已写进同族键函数注释（applyMeshletShadowLodFallbackKey 的 ⚠ 条），不谎称 fail-fast。
 		mode = M::rtao;
 		CHECK_FALSE(loadAoMode("return { ao = { mode = true } }\n", mode));

@@ -8,7 +8,7 @@ module;
 
 // 五份配置 loader 的解析契约（批 12.1 · B1；批 N6a 加 shadow_config）——被测对象 =
 // scene_config / camera_config / runtime_config / diagnostics / shadow_config
-// （rlcore/rlbase 成员，sol2 沙箱 + 缺省回落）。
+// （rlcore/rlbase 成员，Lua 沙箱 + 缺省回落）。
 //
 // ## 判据来源纪律
 //
@@ -1051,7 +1051,7 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		CHECK(r->aaWantsTaa() == false);
 		CHECK(r->aaWantsFsr() == false);
 	}
-	{  // taa 态：只推导 TAA，**不**碰 velocity（原 scene.lua taa.enabled 的消费者改走 aa）
+	{  // taa 态单独：只推导 TAA，**不**碰 velocity（nrd_shape 关时）
 		TempLua f("rt_aa_taa", R"lua(return { aa = "taa" })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -1090,13 +1090,194 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->aaWantsFsr() == false);
-		CHECK(r->velocityField == false);  // 键已撤并 = 纯派生件，只有 aa=fsr 能置真
+		CHECK(r->velocityField == false);  // 键已撤并 = 纯派生件，手写 true 不算来源
+	}
+	// 第四刀：NRD 形状尾是速度场的**第二条来源**（`rtgi.nrd_shape` ⇒ 真 MV）。
+	// 变异红线：把 derive 退回 applyAaKey 内一行（只认 aa=fsr）→ 下面两条 nrd 用例红，
+	// 失效形态 = NRD temporal 的 motion 静默全 0（静态机位读数全绿、运动机位拖影）。
+	{
+		TempLua f("rt_nrd_off_vel", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->aaWantsFsr() == false);
+		CHECK(r->rtgiNrdShape == true);
+		CHECK(r->velocityField == true);  // 不经过 FSR 的第二来源
+	}
+	// aa=taa 同样打开：velocity 与 taa 第一次可以同时在图里（装饰次序判据仍拒绝
+	// "velocity 落在 taa 之后"，那条防御性覆盖从此变成可达判据）。
+	{
+		TempLua f("rt_nrd_taa_vel", R"lua(return { aa = "taa",
+			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->aaWantsTaa() == true);
+		CHECK(r->velocityField == true);
+	}
+	// 反向：nrd_shape = false 时 rtgi 的其余门**不得**顺手打开速度场（否则默认档每帧白付
+	// 一条全屏 pass + RT）。变异红线：derive 写成只看 rtgiEnabled → 本条红。
+	{
+		TempLua f("rt_nrd_off_novel", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = false } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityField == false);
+	}
+	// 反向：nrd_shape 而 rtgi.enabled = false —— 没有 RT 烘焙就没有 NRD 尾，不派生速度场。
+	{
+		TempLua f("rt_nrd_disabled_vel", R"lua(return { aa = "off",
+			rtgi = { enabled = false, nrd_shape = true } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityField == false);
 	}
 	{  // 未知值 = fail-fast（present_mode 同纪律：静默回落 = 你以为开着抗锯齿在量图）
 		TempLua f("rt_aa_bad", R"lua(return { aa = "msaa" })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE_FALSE(r.has_value());
 		CHECK(r.error().message.find("aa") != std::string::npos);
+	}
+}
+
+TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键（默认 true/0.2 = 规格 §5.2 的默认档；显式关读得出；无扁平键双读）") {
+	// 被测 = readRtgiBlock 的 `readBoolKey(rtgi, "boiling_filter")` +
+	// `readFloatKey(rtgi, "boiling_filter_strength")`。形态先例逐字 = 上面 meshlet 块那条
+	// （缺块/缺键 = 保持成员默认，🔴 **不** fail-fast —— 本块的 restir_* 全是这个边界，
+	//  fail-fast 只留给"静默回落会让人误以为开着"的键，如 aa / gi_source）。
+	// 变异红线声明：
+	//   ① 成员默认翻成 false / 0.5 → 「成员初始化」与「缺块回落」两条断言红
+	//     （出厂 restir 关，所以这**不**动四枚逐位锚；红的是"标准默认档被换掉了"）。
+	//   ② 解析器漏读键 / 键名打错 → 「显式关掉」与「显式改强度」两条红
+	//     （🔴 探针值刻意取**与默认相反**的那一侧：默认 true 就探 false、默认 0.2 就探 0.75，
+	//     否则"键被忽略"与"键被读到"给出同一个数 = 用例失去判别力，那是翻默认最常留的假绿）。
+	//   ③ 加了扁平键双读兼容（顶层 boiling_filter）→ 「顶层写什么都不发生」那条红。
+	//   ④ strength 被误读成整数（`asUint32`）→ 0.75 那档读不出来 = 保默认 0.2 ⟹ ② 的红。
+	{  // 成员初始化默认路径（不看 lua 文件）
+		CHECK(RuntimeConfig{}.rtgiBoilingFilter == true);
+		CHECK(RuntimeConfig{}.rtgiBoilingFilterStrength == 0.2f);
+	}
+	{  // 缺块 = 出厂默认（两枚都是规格 §5.2 的默认档）
+		TempLua f("rt_boil_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilter == true);
+		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
+	}
+	{  // 块内键名命中：显式**关掉**（探针值与默认相反）
+		TempLua f("rt_boil_off", R"lua(return { rtgi = { boiling_filter = false } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilter == false);
+		// 反向半边：关过滤**不许**顺手改强度（两枚键各自独立，合读 = 一处漏读被另一处掩盖）
+		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
+	}
+	{  // 块内键名命中：显式改强度（float，不是整数）
+		TempLua f("rt_boil_strength",
+			R"lua(return { rtgi = { boiling_filter_strength = 0.75 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilterStrength == 0.75f);
+		CHECK(r->rtgiBoilingFilter == true);   // 门不被强度带着走
+	}
+	{  // 两枚同时命中（装配层透传的就是这两枚，这里确认解析层不互相覆盖）
+		TempLua f("rt_boil_both",
+			R"lua(return { rtgi = { boiling_filter = false, boiling_filter_strength = 1.0 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilter == false);
+		CHECK(r->rtgiBoilingFilterStrength == 1.0f);
+	}
+	{  // **没有**扁平键的兼容双读（两个真相源 = 本项目反复登记的反模式）
+		TempLua f("rt_boil_flat", R"lua(return { boiling_filter = false })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilter == true);
+	}
+	{  // 类型不对 = 保持默认、不报错（与 readBoolKey/readFloatKey 的边界逐字相同）
+		TempLua f("rt_boil_badtype",
+			R"lua(return { rtgi = { boiling_filter = "yes", boiling_filter_strength = "0.5" } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiBoilingFilter == true);
+		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
+	}
+}
+
+TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格 §5.2 的默认档；显式覆盖读得出；无扁平键双读）") {
+	// 被测 = readRtgiBlock 的 `rtgi["restir_spatial_samples"].asUint32()` +
+	// `readFloatKey(rtgi, "restir_spatial_radius")`。形态先例逐字 = 上面沸腾过滤那条
+	//（缺块/缺键 = 保持成员默认，🔴 **不** fail-fast —— 本块的 restir_* 全是这个边界）。
+	// 默认值出处 = 规格 §5.2 的 spatial 组
+	//（`numSamples = 2`、`samplingRadius = 32.0f`），**不是**本仓定的数。
+	// 变异红线声明：
+	//   ① 成员默认翻成 8 / 1（旧的固定 3×3 档）→ 「成员初始化」与「缺块回落」两条红
+	//     （出厂 restir 关，所以这**不**动四枚逐位锚；红的是"标准默认档被换掉了"）。
+	//   ② 解析器漏读键 / 键名打错 → 两条"显式覆盖"红。🔴 探针值刻意取**与默认不同**的那一侧
+	//     （默认 2 就探 5、默认 32 就探 1.5），否则"键被忽略"与"键被读到"给出同一个数 = 假绿。
+	//   ③ 加了扁平键双读兼容（顶层 restir_spatial_samples）→ 「顶层写什么都不发生」那条红。
+	//   ④ radius 被误读成整数（`asUint32`）→ 1.5 那档读不出来 = 保默认 32 ⟹ ② 的红。
+	//   ⑤ 合法域挪进配置层（在这里加校验）→ 本用例**不**判（判点在唯一消费点，见
+	//     `test_restir_gi.cppm` 的合法域那条）；这里额外钉一条"越界值照样解析成功"，
+	//     因为配置层一旦开始拦，RPC/直调那条路就没人管了（假防线）。
+	{  // 成员初始化默认路径（不看 lua 文件）
+		CHECK(RuntimeConfig{}.rtgiRestirSpatialSamples == 2u);
+		CHECK(RuntimeConfig{}.rtgiRestirSpatialRadius == 32.0f);
+	}
+	{  // 缺块 = 出厂默认（两枚都是规格 §5.2 的默认档）
+		TempLua f("rt_spatial_pat_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatialSamples == 2u);
+		CHECK(r->rtgiRestirSpatialRadius == 32.0f);
+	}
+	{  // 块内键名命中：显式覆盖（探针值与默认不同）
+		TempLua f("rt_spatial_pat_override",
+			R"lua(return { rtgi = { restir_spatial_samples = 5, restir_spatial_radius = 1.5 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatialSamples == 5u);
+		CHECK(r->rtgiRestirSpatialRadius == 1.5f);   // 🔴 小数读得出来 ⟹ 不是被当整数截断
+	}
+	{  // 8 / 1 这一档**解析层照收**（配置层不拦，判点在构造期）。
+	  // 🔴 但它**不是**旧的 3×3 档：归一化表乘 1 会把全部偏移截成 (0,0)，退化到"邻居=本像素"。
+	  // 本用例只判"两枚键读得出来、不被拒"，**不**判它复现旧图案（那件事由
+	  // `test_restir_gi.cppm` 的"半径 1 全退化"那条钉，理由写在那儿）。
+		TempLua f("rt_spatial_pat_legacy", R"lua(return { rtgi = { restir_spatial = true, restir_spatial_samples = 8, restir_spatial_radius = 1 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatial == true);
+		CHECK(r->rtgiRestirSpatialSamples == 8u);
+		CHECK(r->rtgiRestirSpatialRadius == 1.0f);
+	}
+	{  // 两枚键互不越界（反向半边）：只写一枚，另一枚必须**纹丝不动**停在默认
+		TempLua f("rt_spatial_pat_half", R"lua(return { rtgi = { restir_spatial_samples = 3 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatialSamples == 3u);
+		CHECK(r->rtgiRestirSpatialRadius == 32.0f);
+	}
+	{  // **没有**扁平键的兼容双读（两个真相源 = 本项目反复登记的反模式）
+		TempLua f("rt_spatial_pat_flat", R"lua(return { restir_spatial_samples = 5 })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatialSamples == 2u);
+	}
+	{  // 类型不对 = 保持默认、不报错（与 asUint32/readFloatKey 的边界逐字相同）
+		TempLua f("rt_spatial_pat_badtype", R"lua(return { rtgi = { restir_spatial_samples = "two", restir_spatial_radius = "big" } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiRestirSpatialSamples == 2u);
+		CHECK(r->rtgiRestirSpatialRadius == 32.0f);
+	}
+	{  // 🔴 越界值**照样解析成功**（配置层不拦 = 刻意的，判点在唯一消费点 RtgiRestirSpatial）
+		// 这条钉的是"配置层没有偷偷长出一道校验"。真拦了会怎样：RPC / 直调绕过配置层，
+		// 于是"配置层拦过"变成假防线，而合法域真正的权威判点反而没人认（两处可以各自判得不一样）。
+		TempLua f("rt_spatial_pat_oob",
+			R"lua(return { rtgi = { restir_spatial_samples = 0, restir_spatial_radius = -1 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());   // 解析不拒
+		CHECK(r->rtgiRestirSpatialSamples == 0u);   // 原样带出，由构造期拒启动并点名
+		CHECK(r->rtgiRestirSpatialRadius == -1.0f);
 	}
 }
 
@@ -1384,7 +1565,7 @@ TEST_CASE("runtime_config：meshlet.mode（债-129 S2 三值选路位）——�
 		}
 	}
 	{  // 🔴 已知限制（与先例 instrument / coplanar / shadow_lod_fallback 共有，实机对照同形）：
-	   // 值写成**非字符串**时 sol 的 optional<string> 读成 nullopt = 走缺键保默认，**不**报错。
+	   // 值写成**非字符串**时 `LuaValue::asString()` 读成 nullopt = 走缺键保默认，**不**报错。
 	   // （旧布尔时代的「非布尔即失败」严格面随键形态一起退役；未知键护栏管不到**值**类型。）
 		TempLua f("rt_mode_bool", R"lua(return { meshlet = { mode = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
@@ -1493,7 +1674,7 @@ TEST_CASE("runtime_config：meshlet.instrument（债-129 S2 三值仪器位）�
 		}
 	}
 	{  // 🔴 已知限制（与先例 coplanar / shadow_lod_fallback 共有，实机对照同形）：值写成**非
-	   // 字符串**时 sol 的 optional<string> 读成 nullopt = 走缺键保默认，**不**报错。
+	   // 字符串**时 `LuaValue::asString()` 读成 nullopt = 走缺键保默认，**不**报错。
 		TempLua f("rt_instr_bool", R"lua(return { meshlet = { instrument = true } })lua");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
@@ -1608,7 +1789,7 @@ TEST_CASE("runtime_config：meshlet.shadow_lod_fallback（★18-B1 回落策略�
 	//   ② "l0" 分支映射错（写成 deepest）→ 「显式命中 l0」红（默认也是 deepest，故必须显式给）。
 	//   ③ 未知字符串静默回落 → 「未知字符串即失败」三条红（拼错值 / 大小写错 / 空串）。
 	//      这条是本键最坏的失效：静默回落成默认 = 成本判据整批读错的臂，而日志一切正常。
-	//      ⚠ 覆盖面 = 字符串值；**数字值**走「缺键保默认」不报错（sol 的 optional<string> 对
+	//      ⚠ 覆盖面 = 字符串值；**数字值**走「缺键保默认」不报错（`LuaValue::asString()` 对
 	//      number 给 nullopt，与先例 coplanar 共有）——该限制由下方最后一条用例显式钉住。
 	CHECK(MeshletLodFallbackMode::deepest != MeshletLodFallbackMode::l0);  // 两档必须可区分
 	{  // 成员初始化默认路径
@@ -1644,10 +1825,10 @@ TEST_CASE("runtime_config：meshlet.shadow_lod_fallback（★18-B1 回落策略�
 			CHECK_FALSE(r.has_value());
 		}
 	}
-	{  // 🔴 已知限制（**与先例 coplanar 共有，实机对照过**）：值写成**数字**时 sol 的
-		// `sol::optional<std::string>` 给 nullopt ⟹ 走「缺键保默认」那条，**不**报错。
+	{  // 🔴 已知限制（**与先例 coplanar 共有，实机对照过**）：值写成**数字**时
+		// `LuaValue::asString()` 给 nullopt ⟹ 走「缺键保默认」那条，**不**报错。
 		// 本用例把它钉成显式行为而不是留白：① 别误以为本键有 readStrictIntKey 那种全类型严格面
-		// （那枚走的是 `sol::object::get_type()`，另一条代码形状）；② 将来若把字符串键也换成
+		// （那枚走的是 `LuaValue::get_type()`，另一条代码形状）；② 将来若把字符串键也换成
 		// 类型严格读，本断言会红 ⟹ 逼改的人显式裁决，而不是悄悄多覆盖一种输入。
 		TempLua f("rt_mfb_number_is_missing_key",
 			"return { meshlet = { shadow_lod_fallback = 0 } }\n");
@@ -1673,6 +1854,9 @@ TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、�
 	//      下钻/未知键三条红（coordinate 块不再被下钻，顶层表名反被喊未知）；
 	//   ⑤ 块内拼错的子键不喊（下钻判据坏）→ 最后一条 LogTailer 用例红
 	//      （实测经 ④ 的形态触发：键表没前缀 ⟹ hasUnknownKeyWarn 拿不到 warn 行）。
+	//   ⑥ `readBoolKey` 改成「nullopt 也写 false」（把「不给值」当成「读到 false」）→
+	//      「缺块/缺键」三条红 + 新增的「类型不符」四条红（默认 true 被冲成 false）。
+	//      这条是 2026-11-10 sol2→lua_cpp 迁移点名的边界：false 与「没有值」不可混。
 	{  // 成员初始化默认路径（不经 lua 文件）
 		CHECK(RuntimeConfig{}.coordinateRebase == true);
 	}
@@ -1701,6 +1885,27 @@ TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、�
 		auto r2 = loadRuntimeConfig(f2.pathStr());
 		REQUIRE(r2.has_value());
 		CHECK(r2->coordinateRebase == false);  // 🔴 门关态**必须**还能显式到达（阴影归因的对照臂）
+	}
+	{  // 🔴 值类型不符 = 与缺键同形（保默认、不报错）。`readBoolKey` 只在 `asBool()` 给值时才写
+		// 目标，所以 `"yes"` / `1` / `0` / 表 全都落回默认。本块把这件事钉成**显式行为**而不是留白：
+		// ① 别误以为布尔键有 `readStrictIntKey` 那种全类型严格面（那枚走 `get_type()`，另一条代码形状）；
+		// ② 将来若把布尔键也改成类型严格，本断言红 ⟹ 逼改的人显式裁决，而不是悄悄多覆盖一种输入。
+		// 句柄层「为什么非布尔不给值」→ tests/test_lua_config.cppm（那里钉 asBool，这里钉消费方）。
+		// 选本键是因为默认是 **true**：默认 false 的键上「回落」与「读成 false」不可分，测不出东西。
+		struct { const char* tag; const char* value; } bad[] = {
+			{"str", R"("yes")"}, {"one", "1"}, {"zero", "0"}, {"tab", "{ true }"},
+			// 值写成一个**拼错的标识符**：Lua 里那是未定义全局 = nil ⟹ 键在但值是 nil。
+			// 这条最贴近真实笔误（`rebase = flase`），而未知键护栏看不见它（键名是对的）。
+			{"nilglobal", "flase"},
+		};
+		for (const auto& b : bad) {
+			INFO("tag = " << b.tag);
+			TempLua f((std::string("rt_coord_type_") + b.tag).c_str(),
+				"return { coordinate = { rebase = " + std::string(b.value) + " } }\n");
+			auto r = loadRuntimeConfig(f.pathStr());
+			REQUIRE(r.has_value());                     // 不报错 = 本条的一半
+			CHECK(r->coordinateRebase == true);         // 保默认 = 另一半
+		}
 	}
 	// 🔴 未知键仍被拦（任务点名的那条）：coordinate 块被键表声明了点分前缀 ⟹ collectPresentKeys
 	// 下钻一层，块内拼错的子键以 `coordinate.子键` 精确成员判据出声（债-129 第三刀口径）。
@@ -2308,7 +2513,7 @@ TEST_CASE("shadow_config：contact_shadow（债-178 接触阴影）——出厂 
 	// 判据来源 = 本键的契约（顶层**档位字符串**，默认 "off" = 出厂截图锚不动）。
 	// 变异红线（逐条对应下面哪一臂）：
 	// ① `ShadowConfig::contactShadow` 默认改成非 off → 「出厂默认」两条红（出厂画面从此多一条 pass）；
-	// ② 类型闸门整条删掉、改回 `sol::optional<std::string>` 宽松直读 → 「旧布尔必须拒」那组红
+	// ② 类型闸门整条删掉、改回 `LuaValue::asString()` 宽松直读 → 「旧布尔必须拒」那组红
 	//    （`contact_shadow = false` 被静默读成 off 而**不报错**：一个已配好接触阴影的配置目录
 	//    看起来一切正常，而它其实什么都没接 = 本仓最怕的「配置写了、什么都没发生」）；
 	// ③ 键轨迹漏记 `contact_shadow` / 回显表漏行 → 覆盖率护栏红（键数钉 15 先红）；

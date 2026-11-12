@@ -30,7 +30,7 @@
 //     （本批点名的假绿形态）；ambiguous 计数进读数。
 //
 // 一台仪器一个 TU 的既有形态（样板 = rtgi_hits.cpp）：Verdict + logCall。判据契约（容差
-// 理由 + guard 出处）住 `judgments_table_rtgi_grid.cpp`，`imgqa check` 可查。
+// 理由 + guard 出处）住 `tools/imgqa/data/judgments.lua`，`imgqa check` 可查。
 
 #include "rtgi_grid.h"
 
@@ -220,7 +220,7 @@ int runWeakArm(const std::string& configDir, const RtgiSceneFacts& facts, const 
         vs.push_back(judgeWeakDirection(b));
         // 原判据 5「通道区分度」已撤下：浅臂唯一要跑的 glb 场景**结构性没有 factor 色**
         // （bistro 132 枚材质无一写 baseColorFactor），永不为真。撤下理由与"撤后无人覆盖颜色
-        // 这一失效形态"的账 → judgments_table_rtgi_grid.cpp 同位置注释 + 债-169。
+        // 这一失效形态"的账 → tools/imgqa/data/judgments.lua 同位置注释 + 债-169。
     }
     else {
         // 🔴 判据 1 红到"字节读不得"时，2–4 各打一条**红**的"未评"——跳过 = 空集上的绿，

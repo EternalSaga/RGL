@@ -56,7 +56,7 @@
 //   阴影图分辨率下与全量不可区分，d2 起才有差异）：那是合法态（且是一条免费的画质结论），
 //   逐臂判会把正常构建判死。见证选法全文住 requireReferenceGates 注释。
 //
-// ── 判决线（挂号 → judgments_table_survival.cpp）───────────────────────────────────────
+// ── 判决线（挂号 → tools/imgqa/data/judgments.lua）───────────────────────────────────────
 // J1 `shadow-caster-survival-factory`：出厂档 D=5 的小块（<50px）存活率与近场接触阴影存活率。
 //   🔴 **阈值本批不定死**（TODO(债-139)）：只报数不判（INFO，不出 PASS/FAIL、不进 rc）——
 //   这台仪器今天才建，拿一个没推导过的数当门 = 把「实测没超所以钉个数」写进判据网。**本批的
@@ -444,7 +444,7 @@ int cmdShadowCasterSurvival()
     for (const auto& cam : survCameras())
         cams.push_back(collectCamera(cam, profile));
 
-    // J1：阈值未定期（TODO(债-139)）——只报数不判，见头注与 judgments_table_survival.cpp。
+    // J1：阈值未定期（TODO(债-139)）——只报数不判，见头注与 tools/imgqa/data/judgments.lua。
     for (const auto& r : cams)
         printFactoryInfo(r);
 
