@@ -36,10 +36,10 @@
 //
 // ## 字段口径
 //
-// 两个分量都是**归一化圆盘坐标**：由 CPU 侧的 plastic-number 低差异序列生成、按 `int8` 量化
-// （= 标准把这张表存成 RG8_SNORM 再让 GPU 除 127 读回来的那个值）。有效范围因此不是 `[-0.5, 0.5]`
-// 而是 `[-125/127, 125/127]`（标准那两个常数 `R = 250` 与 `/127` 不配对，圆盘被放大约 2 倍）。
-// 完整等价性论证与"为什么不修正它" → `rtgi_restir_offsets.cppm` 的 `makeRestirNeighborOffsets` 文件头。
+// 两个分量都是**单位圆盘坐标**：CPU 侧由 Halton(base 2, 3) 低差异序列经同心映射
+// （Shirley–Chiu）生成、直接存 float，**不做任何整数量化**。有效范围因此就是单位圆盘
+// （`offsetX² + offsetY² ≤ 1`，半径上界精确为 1）。
+// 完整构造与各项性质 → `rtgi_restir_offsets.cppm` 的 `makeRestirNeighborOffsets` 文件头。
 // 本文件不重述那些，只钉布局。
 
 /// 一项邻居偏移（`g_neighborOffsets` 的元素，8B = 2×float，4B 对齐零 padding）。

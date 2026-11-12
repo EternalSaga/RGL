@@ -664,7 +664,8 @@ RtgiRestirSpatial::RtgiRestirSpatial(DeviceContext& device, Resources& resources
 		// 钉不了"传进去的是 2/32 还是 8/1"，而这两档差出来的画面差一个量级（半径 1 的邻居
 		// 与本像素几乎同面），症状只是"糊了一点"，没有任何东西会红。
 		logger->info("rtgi restir: spatial half-res {}x{} / workgroup 8x8 / **邻居 {} 样本 / 半径 {}**"
-			"（标准默认 2 / 32；实际最大偏移 = 半径 × 0.98277，即 32 → 31 个半分辨率像素）"
+			"（标准默认 2 / 32；表是归一化单位圆盘，实际最大偏移 = floor(0.9999 × 半径)，"
+			"即 32 → 31 个半分辨率像素）"
 			" / 偏移表 slot {} = {} 项 × 8B"
 			"（temporal sampled {} {} {} + {} / spatial storage {} {} {} + {} / TLAS slot {} / "
 			"albedo slot {} / **metalrough slot {}**）",

@@ -292,8 +292,8 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di spatial full-res {}x{} / workgroup 8x8 / **邻居 1 样本 / 半径 32 / "
 			"boost 8 / targetHistoryLength 0 / discountNaiveSamples 1**"
-			"（全是标准 DI 默认；targetHistoryLength=0 ⟹ boost 不触发。实际最大偏移 = 32 × 0.98277 "
-			"≈ 31 个全分辨率像素）/ 偏移表 slot {} = {} 项 × 8B（tmp sampled {} {} / spatial "
+			"（全是标准 DI 默认；targetHistoryLength=0 ⟹ boost 不触发。实际最大偏移 = floor(0.9999 × 32) "
+			"= 31 个全分辨率像素）/ 偏移表 slot {} = {} 项 × 8B（tmp sampled {} {} / spatial "
 			"storage {} {} / DI lights slot {}；Stage 4c-3b bias correction mode = {}"
 			"（0=Basic 标准默认 / 1=Pairwise））",
 			fullExtent.width, fullExtent.height, neighborOffsets.slot,

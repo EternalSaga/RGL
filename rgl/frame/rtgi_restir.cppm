@@ -473,12 +473,11 @@ public:
 	 *                     规格默认 **32.0**，§5.2）。合法域 > 0 且**有限**，越界同样抛（半径 0 =
 	 *                     每个邻居都落回本像素自己 ⟹ 同一条 reservoir 被 `Combine` `samples`
 	 *                     次 ⟹ `M` 与 `weightSum` 一起双计，**有偏且不报错**）。
-	 *                     ⚠ 半径与表配合后的**实际**最大偏移 = `radius × 0.98277`（规格 §2.7 的
-	 *                       `R = 250` 与 SNORM 的 `/127` 不配对，见
-	 *                       `kRestirNeighborOffsetMaxRadiusBound`），所以 32 实际是 31 像素，
-	 *                       不是 16。而 `radius ≤ 1.0175` 会让**全部** 8192 项偏移截成 0
-	 *                       （退化形态同半径 0）—— 本判据**不**拒它（抬下界要凭空选一个数，
-	 *                       而规格只规定默认 32），只拒 0 与非有限值。
+	 *                     ⚠ 半径与表配合后的**实际**最大偏移 = `floor(0.999898 × radius)`
+	 *                       （表是归一化单位圆盘，见 `kRestirNeighborOffsetMaxRadiusBound`），
+	 *                       所以 32 实际是 31 像素，不是 32。而 `radius < 1.0` 会让**全部**
+	 *                       8192 项偏移截成 0（退化形态同半径 0）—— 本判据**不**拒它（抬下界
+	 *                       要凭空选一个数，而规格只规定默认 32），只拒 0 与非有限值。
 	 *                     🔴 旧的整数 3×3 档**不能**用 `samples=8 / radius=1` 配回来，
 	 *                       理由与实测读数 → `RuntimeConfig::rtgiRestirSpatialSamples` 声明处。
 	 * @throw std::runtime_error 门开时：samples / radius 越界、RT ensure 失败、任一图无对应堆槽、

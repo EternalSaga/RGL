@@ -23,12 +23,12 @@
 //  ① **邻居图案 = 已对齐规格**：`numSamples = 2` / `samplingRadius = 32` /
 //     8192 项低差异圆盘偏移表（`g_neighborOffsets`）。两枚参数走 push（配置
 //     `rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认 2 / 32 =
-//     规格 §5.2 的 GI spatial 默认档），表住 CPU 侧生成的 buffer（生成算法与量化口径 =
-//     规格 §2.7；为什么本仓的 `float2` 表与规格的 typed buffer 等价 →
-//     `rtgi_restir_offsets.cppm`、§9 第 22 行）。
+//     规格 §5.2 的 GI spatial 默认档），表住 CPU 侧生成的 buffer（生成算法 = Halton(2,3)
+//     → 同心映射、float2 无量化、半径上界 1.0，见规格 §2.7 与
+//     `rtgi_restir_offsets.cppm`）。
 //     历史：本段曾跑固定 3×3 / 半径 1 / 8 样本（`restir_history` 那一批读数的口径）。
-//     ⚠ **旧口径不能用 `samples=8 / radius=1` 配回来**：新表是**归一化**圆盘坐标
-//       （最大半径 0.98277，见 `rtgi_restir_offsets.cppm`），乘 1 再向零截断 ⟹ 8192 项
+//     ⚠ **旧口径不能用 `samples=8 / radius=1` 配回来**：新表是**单位圆盘**坐标
+//       （最大半径 0.99990，见 `rtgi_restir_offsets.cppm`），乘 1 再向零截断 ⟹ 8192 项
 //       **全部**截成 (0,0) ⟹ 八个"邻居"全是本像素自己（同一条 reservoir 被 `Combine` 八次）。
 //       旧那张表是**整数** 3×3 直接乘半径，所以半径 1 在它身上有意义、在这张表上没有。
 //       ⟹ 想跑旧口径只能把整数表接回来（另一刀），不是调这两个键。
@@ -149,9 +149,9 @@ struct RestirSpatialPush
 // 邻居偏移表（8192 项，每项 = 单位圆盘内的一点）。元素类型是**契约类型**而不是 `float2`：
 // R4 闸门逐处要求 `StructuredBuffer<T>` 的 T 在反射契约集合内（`float2` 没有 C++ 侧 sizeof
 // 可对账 ⟹ 查不到 stride），而 R7 禁新 ByteAddressBuffer ⟹ 进 schema 是唯一合法形态。
-// 🔴 布局原文 = `restir_gi_offsets.slang`；图案与量化口径（为什么分量范围是 ±125/127 而不是
-//    ±0.5）的单一论述处 = `rtgi_restir_offsets.cppm::makeRestirNeighborOffsets`，本文件只消费它。
-//    半径与样本数**不在表里**（表是归一化图案，半径是 push 的运行期值）——
+// 🔴 布局原文 = `restir_gi_offsets.slang`；图案（Halton(2,3) → 同心映射、float2 无量化、
+//    半径上界 1.0）的单一论述处 = `rtgi_restir_offsets.cppm::makeRestirNeighborOffsets`，
+//    本文件只消费它。半径与样本数**不在表里**（表是单位圆盘图案，半径是 push 的运行期值）——
 //    与规格同形：§2.7 的取邻居偏移也是 `offset * radius`。
 [[vk::binding(13, 0)]] StructuredBuffer<RestirNeighborOffset> g_neighborOffsets;
 

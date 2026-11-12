@@ -54,8 +54,8 @@
 //     所以本文件有"中心 M 决定邻居数"和"M ≤ 2 的邻居不进 RIS"两段，而 GI spatial 里对应位置
 //     是空的 —— 少一整类不报错的记账。
 //  ③ **半径单位 = 全分辨率像素**：DI 全程全分辨率；GI 是半分辨率（邻居最远 31 个半分辨率
-//     像素）。表本体（8192 项归一化圆盘，规格 §2.7）与"反射夹回"（规格 §3.3 的
-//     `ReflectClamp`）与 GI 同一条，差的只有基准尺寸。
+//     像素）。表本体（8192 项单位圆盘，Halton(2,3) → 同心映射、无量化，规格 §2.7）与
+//     "反射夹回"（规格 §3.3 的 `ReflectClamp`）与 GI 同一条，差的只有基准尺寸。
 //
 // 🔴 reservoir 附件是 **UINT 图**（`kRtgiDiReservoirFormat = rgba32_uint`）：位型经帧末 blit
 // 提交要逐位保持，这是格式契约不是实测假设。`asfloat/asuint` 只在 `rtgi_di_reservoir.slang`。
@@ -80,7 +80,7 @@
 //   4   = gbuffer_albedo           5 = gbuffer_metalrough
 //   6   = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
 //   7/8 = RW `rtgi_di_spatial_res0/1`
-//   9   = `StructuredBuffer<RestirNeighborOffset>`（8192 项归一化圆盘；与 GI spatial 同一份表）
+//   9   = `StructuredBuffer<RestirNeighborOffset>`（8192 项单位圆盘；与 GI spatial 同一份表）
 //   22  = sceneHeader（`import scene` 带出）
 //   24  = lightArray（`import lights` 带出；本 pass **不读**）
 

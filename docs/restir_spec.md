@@ -255,36 +255,36 @@ res1.w = 0
 
 ### 2.7 邻居偏移表
 
-**项数 8192**（2 的幂），序号掩码 = 8191。元素 = 单位圆盘内的一点（归一化坐标）。
+**项数 8192**（2 的幂），序号掩码 = 8191。元素 = **单位圆盘**内的一点（归一化坐标，`float2`，
+**不做整数量化**）。
 
-生成算法（二维低差异序列 + 圆盘截断 + int8 量化）：
-
-```
-phi2 = 1 / 1.3247179572447     // 1/φ，φ = plastic constant
-u = v = 0.5
-while (项数 < 8192):
-    u += phi2;  v += phi2*phi2
-    if (u >= 1) u -= 1
-    if (v >= 1) v -= 1
-    du = u − 0.5;  dv = v − 0.5
-    if (du² + dv² > 0.25) continue          // 半径 0.5 的圆盘
-    写入 (q(du), q(dv))                       // q 见下
-```
-
-量化 `q(x)`（三步都要显式写出来，不要合成一个"数学等价"的乘法）：
+生成算法（Halton 低差异序列 + 同心映射）：
 
 ```
-byte = uint8_t( int(x * 250) )        // 向零截断，再按 2^8 回绕（负数成为补码）
-q(x) = int8_t(byte) / 127.0           // 按 SNORM 语义读回
+// 第 i 项（i = 1..8192，跳过第 0 项 = 原点）：
+u = radicalInverse(2, i)                     // base-2 Halton
+v = radicalInverse(3, i)                     // base-3 Halton
+a = 2u − 1;  b = 2v − 1
+if (a == 0 && b == 0):  (x, y) = (0, 0)
+else if (|a| > |b|):    r = a;  θ = (π/4)·(b/a)
+else:                   r = b;  θ = π/2 − (π/4)·(a/b)
+写入 (r·cosθ, r·sinθ)                         // 直接 float，不量化
 ```
 
-**`R = 250` 与 `/127` 不配对，这是本规格的既成事实**：
+- `radicalInverse(b, n)` = 把 `n` 写成 `b` 进制后的数字倒序放到小数点后（标准定义）：
+  `n = Σ d_k·b^k` ⟹ `radicalInverse = Σ d_k·b^(−k−1)`。索引从 1 起，跳过全 0 的第 0 项。
+- 把方形点重标定到圆盘的那一步是**同心映射（Shirley–Chiu）**：方形切成四块三角形，每块
+  按面积缠到圆盘上，所以圆盘上的点按**面积**均匀分布（不是极坐标映射那种沿半径可分辨的环）。
+- **半径上界精确为 1.0**：`r = max(|a|, |b|) ≤ 1` 且 `|(cosθ, sinθ)| = 1` ⟹ `|(x,y)| = |r| ≤ 1`。
+  Halton 点取不到方角，所以严格小于 1：实测最大半径 **0.9998984**；最小半径 0.0114，
+  任意两点最小间距 0.0041。
+- 8192 项**互不重复**；两分量均值 ≈ 0（实测 −9.0e−5 / −4.0e−4，来自序列的对称性）。
+- **没有整数量化**：表里存的就是映射算出的 float。此前那版带整数量化的口径整段删除，
+  图案是本仓自己的构造，不再继承任何外部实现的量化口径。
 
-- 圆盘坐标域是 `[-0.5, 0.5]`，乘 250 之后落在 `[-125, 125]`（能进 int8）；
-- 解码除以 127 而不是 250 ⟹ 解码后的半径上界 = `125/127 = 0.98425`；
-- 实测最长偏移的模 = **0.98277**，乘 `samplingRadius = 32` = **31.45 px**，`int2()` 向零截断
-  ⟹ 邻居最远落在 **31 像素**外（不是 `32×0.5 = 16`）。
-- 若把 `R` 改成 127，半径立刻换档，所有与邻居距离有关的读数都要重标定。**不允许顺手"修正"**。
+乘上 `samplingRadius = 32` 后的实际最大偏移 = `32 × 0.9998984 = 31.99`，`int2()` 向零截断
+⟹ 邻居最远落在 **31 个半分辨率像素**外（不是 32）。半径 ≤ `1/0.9998984 ≈ 1.0001` 时全部
+8192 项截成 (0,0)（退化形态见 §5.2 的 `samplingRadius` 注）。
 
 取邻居偏移：`idx = (startIdx + i) & 8191`；`offset = int2(table[idx] * samplingRadius)`
 （**向零截断**，不是四舍五入；半径 32 下一格差 1 像素，会让两版读数逐位不同）。
@@ -1096,7 +1096,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 19 | DI/GI spatial 第二轮 `ps` 的材质 | 邻居面的材质 | 当帧材质（邻居面只提供位置/法向） | 偏离（已知，裁决 = 两条 pass 材质来源必须同一处，保证接受率可比） | `restir_spatial.comp.slang`、`rtgi_di_spatial.comp.slang` |
 | 20 | GI fallback 样本 | 零运动、跳过几何判据、有真上一帧 G-buffer 可验 | 保留同一形态，但读本像素自己的历史；实测占比 0% | 偏离（保留）；真正的修法在历史 G-buffer（已接） | `restir_temporal.comp.slang` 文件头 |
 | 21 | 随机数来源 | GPU 随机采样器（帧号 + 像素种子） | 纯整数哈希（`hashU` / `jenkinsHash`），逐位确定 | 刻意不同（本仓的"多进程同帧逐位相同"判据依赖它）；分布性质相同、序列不同 | `rtgi_hemi.slang` |
-| 22 | 邻居偏移表的容器 | RG8_SNORM typed buffer（`/127` 由硬件做） | `StructuredBuffer<RestirNeighborOffset>`（float2，量化在 CPU 侧显式做） | 等价（图案逐位一致） | `rtgi_restir_offsets.cppm` |
+| 22 | 邻居偏移表的构造与容器 | Halton(2,3) → 同心映射，8192 项 `float2`、无量化、半径上界 1.0 | 同（`StructuredBuffer<RestirNeighborOffset>`，8B/项，无量化） | 一致（无偏离；图案由本仓自定，不继承外部量化口径） | `rtgi_restir_offsets.cppm` |
 | 23 | 沸腾过滤的归约 | 两级：wave 内求和 → 每 wave 一条 shared 槽 → 一 wave 再求和 | 一条线程扫整个 workgroup 的 64 格 | 等价（最终集合都是整个 workgroup 的非零权重） | `restir_gi.slang` 沸腾段 |
 | 24 | DI pairwise MIS | 可选非默认 mode | 已接（配置键默认 false）；`canonicalWeight` 只作 pass 内暂存 | 与规格一致（多一个可选 mode） | `rtgi_di_spatial.comp.slang` |
 | 25 | DI `rtgi_di_out` 的消费者 | 直接参与最终着色（与 GI 的初始样本合一） | 无消费者（独立直出图） | **scope cut** —— 何时接回：§9 第 1 行（DI 次级面 → GI 初始样本） | `render_graph_decorate_di.cppm` |

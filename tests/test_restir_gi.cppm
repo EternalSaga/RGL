@@ -1745,47 +1745,39 @@ float boilingWeightOf(const Res& r) {
 // 这是本文件里**唯一一条真跑引擎函数**的判据（其余是 CPU 闭式镜像 + 源树对账）：
 // `makeRestirNeighborOffsets` 是纯函数，直接调它，不需要设备、不需要 GPU 探针。
 //
-// ## 期望值的出处（🔴 不抄被测实现）
+// ## 图案是什么（规格 §2.7）
 //
-// 对拍项的期望值来自**另一件工具**：用 numpy 的 float32 逐字重跑规格 §2.7 的生成循环
-// （`phi2 = 1/1.3247179572447`、
-// `u=v=0.5` 起步、圆盘判据 `rSq ≤ 0.25`、`uint8_t((u-0.5)*250)` 量化、按 SNORM 的 `/127`
-// 读回）。被测实现与那份 numpy 脚本**没有任何共享代码** ⟹ 这一对比对的是"序列与量化都没漂"，
-// 不是"代码等于它自己"。
+// Halton(base 2, 3) 的前 8192 项 → 同心映射（Shirley–Chiu）→ **单位圆盘**，直接存 float2、
+// 无整数量化。期望值出处 = **另一件工具**：一份用 Python 标准库 `math` 独立重跑同一条公式
+// 的临时脚本（逐步舍入到 float32，脚本不入库、与被测实现无共享代码）；下面写死的就是它算出
+// 来的值，不是从被测实现抄的。
 //
-// 🔴 **为什么必须钉到第 1000 / 4096 / 8191 项，不能只钉前 3 项**（本文件第一版就只钉了
-// 前 3 项，变异实测**假绿**）：序列是浮点**累加**，每步的相对误差会累积。把 `phi2` 的分母
-// 从 `1.3247179572447` 改成 `1.324719`（float32 下确实换了：0x3f413fa9 → 0x3f413f9c），
-// 前 3 项**逐位不变**（-61/-107、66/-72、4/69 全同），到第 1000 项才分叉，最终 7879/8192 项
-// 不同。只钉开头 = 判据对"序列参数被改"整个是钝的。
+// ## 阳性锚点（"图案真的填满了圆盘"，不是"判据写严也能过"）
+//
+//  - 8192 项**全部**在单位圆盘内（`r ≤ 1`），且最大半径 ∈ [0.999, 1.0]（实测 0.9998984）；
+//  - 半径 > 0.5 的项 6146 个、> 0.9 的 1560 个（按面积均匀分布的理论值是 6144 / 1556）；
+//  - 8192 项**互不重复**；任意两点最小间距 0.00409（不能塌缩成少数几个值）；
+//  - 两分量均值 ≈ 0（实测 −9.0e−5 / −4.0e−4）；同输入两次调用**逐位**相同。
+//
+// ## 🔴 "不再有整数量化"的判据
+//
+// 老表的每个分量都是 `int8 / 127` ⟹ 落在 1/127 网格上（16384 个分量全中）。新构造的分量
+// 分母只含 2 的幂与 3 的幂，127 是质数 ⟹ **一个都落不到网格上**（实测 0 / 16384）。
+// 这条同时是把老口径接回来时的第一道红线。
 //
 // ## 🔴 变异红线声明（哪个变异让我红）
 //
-//  ① **`phi2` 改到 float32 真的变**（例：分母写 `1.324719`）→ 第 1000 / 4096 / 8191 项红。
-//     ⚠ **不可判的变异**：只动分母第 13 位以后的数字（`1.3247179572447` → `1.324717957`
-//     甚至 `→ 1.32471796`）在 float32 下得到**同一个** 0x3f413fa9，程序逐位不变 ⟹ 任何测试
-//     都不可能红。别把"少抄一位"写进红线，那是给判据记一笔它没有的能力。
-//     ⚠ **会挂死而不是变红**：把 `phi2` 误写成常数本身（`1.3247179572447f`，> 1）⟹
-//     `u` 每步净增 0.3247 且只减一次 1 ⟹ 单调增、圆盘判据恒假 ⟹ 生成器 `while` **永不退出**，
-//     测试进程挂住（实测 180s 超时）。这条**不是**判据红，是实现挂死；本仓不给生成器加迭代
-//     上限（那是凭空造一个界，规格 §2.7 也没有），所以它只能记在这里。
-//  ② **圆盘判据去掉**（`continue` 删掉）→ 半径上界 `125/127` 红（方形域的四角会进来），
-//     且项数变少后前 3 项也红。⚠ 反过来"判据写严"（比如 `> 0.2`）不会撞这条上界，
-//     所以另配一条**阳性锚点**：半径 > 0.9 的项必须有一千多项 —— 填不满圆盘 = 也红。
-//  ③ **量化换成 `* 127`**（把那两个不配对的常数"顺手修正"）→ 三条同时红：前 3 项、
-//     "半径 > 0.5 的项有 6038 个"（换完变成 0 个）、以及第 1000 项起的对拍。
-//     🔴 这一条是**故意**留的红：规格 §2.7 的既成事实就是 `R = 250` 配 `/127`，
-//     修了它半径 32 就悄悄变成 16，而读数表那一行的含义跟着变。
-//  ④ **量化整个删掉**（直接存 `du, dv`）→ "分量是 1/127 的整数倍"红（0.4929… 不是）。
-//  ⑤ **`v += phi2 * phi2` 误抄成 `v += phi2`** → 第 1000 项起红（前 3 项也红）。
-//  ⑥ **循环条件按项数写成按字节**（`count * 2`）→ 项数那条红（会返回 16384 项）。
-//  ⑦ **掩码写成 7u**（旧的 8 项起点）→ 掩码/表长那三条红 + shader 侧源树对账红。
-//  ⑧ 生成物字段**换序**（offsetX/offsetY 互换）而不同步本表 → 对拍项的两个分量互换 ⟹ 红
+//  ① base 换掉（2↔3）→ 对拍项前 5 项就分叉、均值/分布形状也变 ⟹ 红。
+//  ② 同心映射换成别的圆盘映射（例：`r = sqrt(u), θ = 2πv`）→ 对拍项红（两种映射都按面积
+//     均匀，半径分布相同，所以**只能**靠对拍项抓；这是"必须钉具体值"的理由）。
+//  ③ 索引从 0 起（不跳过原点）→ 第 0 项变 (0,0) ⟹ 对拍项整体后移一位、最小半径 0 ⟹ 红。
+//  ④ 重新引入 1/127 量化 → "落在 1/127 网格上的分量 = 0" 红（量化后 16384 个全中）。
+//  ⑤ 半径再乘一个放大系数（老口径那类 ~2 倍）→ `maxRadius ∈ [0.999, 1.0]` 红。
+//  ⑥ 循环条件按字节写成 `count * 2` → 项数那条红（会返回 16384 项）。
+//  ⑦ 掩码写成 7u（旧的 8 项起点）→ 掩码/表长那三条红 + shader 侧源树对账红。
+//  ⑧ 生成物字段换序（offsetX / offsetY 互换）而不同步本表 → 对拍项两个分量互换 ⟹ 红
 //     （这条同时是"指定初始化"那条红线的机器判据：位置初始化时它才会真的红）。
-//
-// 实测（`build/rgl/restir_gi/tools/offsets_mutate.py`，2026-11-11）：②③④⑤⑥⑦⑧ 七条红、
-// 每条还原后基线重跑全绿；①的 float32-等价形态**确认不可判**（已按上面改写，不再声称能咬）。
-TEST_CASE("spatial 邻居偏移表：8192 项、逐字复现规格 §2.7 的序列、闭式半径 125/127、确定性") {
+TEST_CASE("spatial 邻居偏移表：8192 项 Halton(2,3)→同心映射、半径上界 1.0、无量化、确定性") {
 	// ── 表长与掩码（两份声明之一，另一份在 shader 的 kNeighborOffsetMask，源树用例判）──
 	CHECK(kRestirNeighborOffsetCount == 8192u);
 	CHECK(kRestirNeighborOffsetMask == 8191u);
@@ -1801,57 +1793,121 @@ TEST_CASE("spatial 邻居偏移表：8192 项、逐字复现规格 §2.7 的序�
 	// ── 项数（变异 ⑥）──
 	REQUIRE(table.size() == kRestirNeighborOffsetCount);
 
-	// ── 对拍项：开头 3 项 + 中段 + 末项（变异 ①③⑤⑧）──
-	// 期望值出处 = 上面那段 numpy 重跑，**不是**被测实现。写成 `整数 / 127.0f` 而不是
-	// 抄小数：两边都是同一次 float 除法，逐位相等才成立（容差版会把量化 off-by-one 放过去）。
-	// 🔴 后三项**不是冗余**：phi2 被改到 float32 真的变时，前 3 项照样逐位相同（实测），
-	//    只有累加误差攒够之后才分叉。第一版只钉前 3 项，那条变异实测假绿。
-	CHECK(table[0].offsetX == -61.0f / 127.0f);
-	CHECK(table[0].offsetY == -107.0f / 127.0f);
-	CHECK(table[1].offsetX == 66.0f / 127.0f);
-	CHECK(table[1].offsetY == -72.0f / 127.0f);
-	CHECK(table[2].offsetX == 4.0f / 127.0f);
-	CHECK(table[2].offsetY == 69.0f / 127.0f);
-	CHECK(table[1000].offsetX == -71.0f / 127.0f);
-	CHECK(table[1000].offsetY == -5.0f / 127.0f);
-	CHECK(table[4096].offsetX == 44.0f / 127.0f);
-	CHECK(table[4096].offsetY == -105.0f / 127.0f);
-	CHECK(table[8191].offsetX == -29.0f / 127.0f);
-	CHECK(table[8191].offsetY == -106.0f / 127.0f);
+	// ── 对拍项：开头 5 项 + 中段 + 末项（变异 ①②③⑧）──
+	// 期望值出处 = 上面说的独立脚本。浮点上限（`std::cos` / `std::sin`）在不同 libm 之间
+	// 有 1-2 ulp 差，所以用 `epsilon(1e-5)` 而不是逐位相等；分量**不**再是 1/127 的整数倍，
+	// 逐位相等那种写法在这里本来就不成立。
+	const auto approx = [](float expected) {
+		return doctest::Approx(static_cast<double>(expected)).epsilon(1e-5);
+	};
+	// 第 0 项的 `(a, b) = (0, −1/3)` 不触发圆心分支：走 else 支、`a/b = 0` ⟹ `θ = π/2`、
+	// y = r = −1/3，x 只剩 `cos(π/2)` 在 float 下的残差（实测 1.46e-8）。
+	CHECK(std::abs(table[0].offsetX) < 1e-6f);
+	CHECK(table[0].offsetY == approx(-1.0f / 3.0f));
+	CHECK(table[1].offsetX == approx(-0.433012694f));
+	CHECK(table[1].offsetY == approx(0.250000030f));
+	CHECK(table[2].offsetX == approx(0.376225889f));
+	CHECK(table[2].offsetY == approx(-0.680729270f));
+	CHECK(table[3].offsetX == approx(-0.744928777f));
+	CHECK(table[3].offsetY == approx(-0.087069683f));
+	CHECK(table[4].offsetX == approx(0.192287251f));
+	CHECK(table[4].offsetY == approx(0.521217465f));
+	// 中段与末项**不是冗余**：单点对拍抓不到"序列在长索引上分岔"（例：radical inverse 的
+	// 精度处理写错、或把 `index` 换成 `index + 1` 只在前几项恰好同值）。
+	CHECK(table[1000].offsetX == approx(0.141817078f));
+	CHECK(table[1000].offsetY == approx(0.332719475f));
+	CHECK(table[4096].offsetX == approx(0.000191711f));
+	CHECK(table[4096].offsetY == approx(0.527511060f));
+	CHECK(table[8191].offsetX == approx(-0.944471598f));
+	CHECK(table[8191].offsetY == approx(0.328221411f));
 
-	// ── 全表三条逐点判据 ────────────────────────────────────────────────────────────────
-	// 闭式上界：圆盘判据给 `sqrt(du²+dv²) ≤ 0.5`，量化向零截断只会**变小**，
-	// 再除 127 ⟹ `length ≤ 0.5 × 250 / 127 = 125/127`。期望值由算式推出，不来自读数。
-	constexpr float kMaxRadius = 125.0f / 127.0f;
+	// ── 全表判据（阳性锚点，见文件头上方那组）──────────────────────────────────────────
+	// 闭式上界：`r = max(|a|,|b|) ≤ 1` 且 `|(cosθ,sinθ)| = 1` ⟹ `|(x,y)| ≤ 1`。
+	constexpr float kMaxRadius = kRestirNeighborOffsetMaxRadiusBound;
 	int outside = 0;
-	int beyondHalf = 0;   // 半径 > 0.5 的项数（变异 ③ 的正面判点）
-	int nearFull = 0;     // 半径 > 0.9 的项数（变异 ② 的阳性锚点）
-	int notQuantized = 0;
+	int beyondHalf = 0;  // 半径 > 0.5 的项数（判"真的按面积填满"）
+	int nearFull = 0;    // 半径 > 0.9 的项数
+	int onGrid = 0;      // 落在 1/127 网格上的分量数（"不再有整数量化"）
+	float maxRadius = 0.0f;
+	float minRadius = 2.0f;
 	for (const auto& o : table) {
 		const float r = std::sqrt(o.offsetX * o.offsetX + o.offsetY * o.offsetY);
+		maxRadius = std::max(maxRadius, r);
+		minRadius = std::min(minRadius, r);
 		if (r > kMaxRadius)
 			++outside;
 		if (r > 0.5f)
 			++beyondHalf;
 		if (r > 0.9f)
 			++nearFull;
-		// 量化判据：分量必须恰为 1/127 的整数倍。`x * 127.0f` 实测**逐位**回到那个整数
-		// （int8 范围内乘除互逆，numpy 侧同样验过最大误差 0.0），所以这里能用精确相等。
-		if (std::abs(o.offsetX * 127.0f - std::round(o.offsetX * 127.0f)) > 0.0f
-			|| std::abs(o.offsetY * 127.0f - std::round(o.offsetY * 127.0f)) > 0.0f)
-			++notQuantized;
+		// 量化判据：老口径下每个分量都是 `整数 / 127` ⟹ `c * 127` 是整数值。
+		for (const float c : {o.offsetX, o.offsetY}) {
+			const float scaled = c * 127.0f;
+			if (scaled == std::round(scaled))
+				++onGrid;
+		}
 	}
 	CHECK(outside == 0);
-	CHECK(notQuantized == 0);
-	// 🔴 两条**反向**锚点：圆盘必须真的被填满到接近上界。少了这两条，"判据写严"与
-	// "量化换成 127"两种变异都能靠上面的上界判据蒙过去（前者缩半径、后者缩到 0.5 以内）。
-	CHECK(beyondHalf > 1000);   // 实测 6038 / 8192
-	CHECK(nearFull > 1000);     // 实测 1260 / 8192
+	// 🔴 量化回归判据：一个分量都不许落在 1/127 网格上（实测 0 / 16384）。
+	CHECK(onGrid == 0);
+	// 两条**反向**锚点：圆盘必须真的被填满到接近上界。少了它们，"判据写严/半径缩水"
+	// 都能靠上面的 `outside == 0` 蒙过去。
+	CHECK(beyondHalf > 6000);  // 实测 6146 / 8192（面积均匀的理论值 6144）
+	CHECK(nearFull > 1400);    // 实测 1560 / 8192（理论值 1556）
+	CHECK(maxRadius <= kMaxRadius);
+	CHECK(maxRadius >= 0.999f);  // 实测 0.9998984：上界 1.0 真的被逼近
+	CHECK(maxRadius < 1.0f);     // Halton 点取不到方角 ⟹ 严格小于
+	CHECK(minRadius > 0.0f);     // 第 0 项（原点）必须被跳过
+
+	// ── 互不重复 + 最小间距（"8192 项不是几个值轮转"）────────────────────────────────────
+	// 按 (x, y) 排序后相邻相等即重复；同时用排序结果算最小间距（x 方向扫窗，O(n·k)）。
+	std::vector<uint32_t> order(table.size());
+	for (uint32_t i = 0; i < static_cast<uint32_t>(order.size()); ++i)
+		order[i] = i;
+	std::sort(order.begin(), order.end(), [&table](uint32_t a, uint32_t b) {
+		if (table[a].offsetX != table[b].offsetX)
+			return table[a].offsetX < table[b].offsetX;
+		return table[a].offsetY < table[b].offsetY;
+	});
+	bool duplicate = false;
+	float minSpacing = 2.0f;
+	for (size_t k = 0; k < order.size(); ++k) {
+		const RestirNeighborOffset& p = table[order[k]];
+		if (k + 1 < order.size()) {
+			const RestirNeighborOffset& q = table[order[k + 1]];
+			if (p.offsetX == q.offsetX && p.offsetY == q.offsetY)
+				duplicate = true;
+		}
+		for (size_t m = k + 1; m < order.size(); ++m) {
+			const RestirNeighborOffset& q = table[order[m]];
+			const float dx = q.offsetX - p.offsetX;
+			if (dx >= minSpacing)
+				break;
+			const float dy = q.offsetY - p.offsetY;
+			minSpacing = std::min(minSpacing, std::sqrt(dx * dx + dy * dy));
+		}
+	}
+	CHECK_FALSE(duplicate);
+	// 实测 0.00409；下界只防"塌缩成少数几个位置"，上界防"点没填满圆盘"。
+	CHECK(minSpacing > 0.003f);
+	CHECK(minSpacing < 0.01f);
+
+	// ── 均值 ≈ 0（同心映射的对称性；偏移量系统性偏向一侧会让邻居各向异性）──────────────
+	double meanX = 0.0;
+	double meanY = 0.0;
+	for (const auto& o : table) {
+		meanX += o.offsetX;
+		meanY += o.offsetY;
+	}
+	meanX /= static_cast<double>(table.size());
+	meanY /= static_cast<double>(table.size());
+	CHECK(std::abs(meanX) < 0.01);
+	CHECK(std::abs(meanY) < 0.01);
 
 	// ── 确定性：同输入两次调用**逐位**相同 ──────────────────────────────────────────────
 	// 这条不是形式主义：本仓的逐位确定性判据（同命令多进程同帧逐位相同）吃的是
-	// "图案是常量"，而 `u`/`v` 是**浮点累加**——一旦哪天有人把累加改成"按 n 算第 n 项"
-	// （`n * phi2 mod 1`，浮点上与累加不等价）或引入任何状态，两次调用就会分叉。
+	// "图案是常量"，一旦哪天有人把 `radicalInverse` 改成依赖外部状态（表/随机源），
+	// 两次调用就会分叉。
 	const std::vector<RestirNeighborOffset> again = makeRestirNeighborOffsets();
 	REQUIRE(again.size() == table.size());
 	int differs = 0;
@@ -1863,9 +1919,7 @@ TEST_CASE("spatial 邻居偏移表：8192 项、逐字复现规格 §2.7 的序�
 	CHECK(differs == 0);
 
 	// ── 小表 = 大表的前缀（参数化只服务这条，产品路径永远用默认值）──────────────────────
-	// 判的是"生成器没有隐藏状态、项数参数不改变序列本身"。变异：把 u/v 挪成 static
-	// （跨调用残留）→ 第二次调用拿不到同一前缀 ⟹ 上面那条确定性先红；
-	// 把 count 混进步长（`u += phi2 * count`）→ 这条红。
+	// 判的是"生成器没有隐藏状态、项数参数不改变序列本身"（第 i 项只依赖 i）。
 	const std::vector<RestirNeighborOffset> small = makeRestirNeighborOffsets(3);
 	REQUIRE(small.size() == 3);
 	for (size_t i = 0; i < 3; ++i) {
@@ -1881,37 +1935,24 @@ TEST_CASE("spatial 邻居偏移表：8192 项、逐字复现规格 §2.7 的序�
 
 	// ── 🔴 半径与截断：把"旧的 3×3 / 半径 1 档不能用 radius=1 配回来"钉成断言 ──────────
 	//
-	// 存在理由（这条不是洁癖，是我在本刀里**真的写错过**的判断）：shader 侧算邻居下标是
-	// `int2(offset × radius)`，向零截断，而本表是**归一化**坐标（最大半径 0.98277 < 1）。
-	// ⟹ `radius = 1` 时 8192 项**全部**截成 (0,0) ⟹ 每个"邻居"都是本像素自己 ⟹ 同一条
-	// reservoir 被 `Combine` 多次（`M` 双计、有偏）。旧的整数 3×3 表直接乘半径，所以半径 1
-	// 在它身上有意义、在这张表上没有。
-	// 实测（用户机位 64 帧）：`8/1` 的 p99 2.1156 / W8 0.7267 与 `spatial=false` 的
-	// 2.1145 / 0.7267 同档，而改前旧图案的台账锚是 30.3046 / 2.9220。
-	// 把这件事写成断言而不是注释：下一个人看见配置键叫 `radius` 而旧读数表写着"半径 1"，
-	// 第一反应就是"配回来复现旧档"，而现场**什么都不报**。
+	// 存在理由：shader 侧算邻居下标是 `int2(offset × radius)`，向零截断，而本表是
+	// **单位圆盘**坐标（最大半径 0.9998984 < 1）⟹ `radius = 1` 时 8192 项**全部**截成
+	// (0,0) ⟹ 每个"邻居"都是本像素自己 ⟹ 同一条 reservoir 被 `Combine` 多次（`M` 双计、
+	// 有偏）。旧的整数 3×3 表直接乘半径，所以半径 1 在它身上有意义、在这张表上没有。
 	const auto trunc = [](float unit, float radius) { return static_cast<int>(unit * radius); };
-	float maxRadius = 0.0f;
-	for (const auto& o : table)
-		maxRadius = std::max(maxRadius, std::sqrt(o.offsetX * o.offsetX + o.offsetY * o.offsetY));
-	// 闭式上界 125/127（圆盘判据 0.5 × 250 ÷ 127）与实测值：实测必须**略小**于上界。
-	CHECK(maxRadius <= kRestirNeighborOffsetMaxRadiusBound);
-	CHECK(maxRadius > 0.98f);
-	CHECK(maxRadius < 0.99f);
 	// radius = 1 ⟹ 全部退化（一条都不剩）。
 	int nonzeroAtOne = 0;
 	for (const auto& o : table)
 		if (trunc(o.offsetX, 1.0f) != 0 || trunc(o.offsetY, 1.0f) != 0)
 			++nonzeroAtOne;
 	CHECK(nonzeroAtOne == 0);
-	// 反向半边：标准档 radius = 32 下**几乎不**退化（否则"标准档"也是自复用）。
-	// 取一个远小于 8192 的阈值：实测只有 10 项落在中心，判据留三个数量级余量。
+	// 反向半边：默认档 radius = 32 下**几乎不**退化（否则"默认档"也是自复用）。
 	int nonzeroAt32 = 0;
 	for (const auto& o : table)
 		if (trunc(o.offsetX, 32.0f) != 0 || trunc(o.offsetY, 32.0f) != 0)
 			++nonzeroAt32;
-	CHECK(nonzeroAt32 > 8000);
-	// 标准档的实际最大偏移（"32 其实是 31"那条口径的机器形式）：截断后必须 ≤ 31 且达到 31。
+	CHECK(nonzeroAt32 > 8000);   // 实测 8179
+	// 默认档的实际最大偏移（"32 其实是 31"那条口径的机器形式）：≤ 31 且达到 31。
 	int maxPixelOffset = 0;
 	for (const auto& o : table)
 		maxPixelOffset = std::max({maxPixelOffset, std::abs(trunc(o.offsetX, 32.0f)),
