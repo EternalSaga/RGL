@@ -1849,6 +1849,270 @@ TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）
 	}
 }
 
+// ── 时域年龄上限的**逐像素分层图案**（↔ `restir_temporal.comp.slang::ageLimitAtPixel`）──────
+//
+// ## 被测对象与射程
+// 图案住在**入口单元**（`*.comp.slang`）⟹ 与上面那条圆盘用例同样不能 import，只能走
+// 「独立第二实现 + 性质断言」+ 一组源树锚点（「restir gi 源树契约」用例的 ⑤b 那组）。
+//
+// ## 这条用例存在的**唯一理由**：把上限从"每帧重掷"改成"每像素固定"之后，承重的那件事
+// 不再是"分布均匀"，而是**"任何一小片里各档都有"**。每像素只抽一次 ⟹ 一片像素如果共享
+// 同一个短上限，它们就**永久**一起扔历史（旧口径每帧重掷，同一片共享的坏运气每帧换一批）。
+// 分布形状本身（15 档 / 15..29 / 均值 21.97）是**抄过来的旧值**，本轮不动（净室计划 §10.2），
+// 所以钉死形状不是本用例的重点；重点全在下面那三条空间性质。
+//
+// ## 期望值出处
+// 一次性 Python 脚本 `/tmp/opencode/w6/final_numbers.py`（标准库重跑同一条整数公式，
+// 与被测实现无共享代码）。下面每个整数都是它给出的，不是从 shader 抄的。
+//
+// ## 阳性锚点（钉"分层真的成立"，不是"判据写严也能过"）
+//  ① **每个对齐 16×16 块内 256 个槽两两不同、且 15 档全齐**（880 个完整块，0 例外）
+//     ⟹ "整片同时死出历史"的上界被压到一个块的大小，而不是"碰运气不撞上"。
+//  ② **任一对齐 2×2 子块的 4 个像素落在 4 个不同四分位**（56320/56320 = 100.000%）
+//     ⟹ 最小的四邻域就已经把值域铺满，不是靠大样本摊平的。
+//  ③ 相邻同值率 水平 0.403% / 垂直 0.432%，而同分布的逐像素白噪声是 **6.6%**（= 1/15）
+//     ⟹ 同档像素几乎不粘连；同值最大连通块 3 个纹素（对照：白噪声 7、旧的每帧重掷 9）。
+//  ④ 跨一块的同值率 6.343%（≈ 白噪声水平）⟹ 块与块之间**不相关**（数字网本身对滑窗是
+//     有周期的，去周期全靠那个块级平移）。
+//
+// ## 🔴 变异红线声明（哪个变异让我红）
+// 🔴 **先分清两件事**：镜像用例钉的是「镜像 ↔ 常量表 ↔ 逐点期望」，它**看不见 shader**；
+//    源树锚点（「restir gi 源树契约」⑤b 那组）才把 shader 的**位序与盐值**钉在镜像所建模的
+//    那一式上。两边都必须在，缺一边就是假绿 —— 这条不是推测：实测「`shift = 0u`」和
+//    「盐值 19→21」两个变异在补源树锚点**之前**全绿（镜像与常量表谁都没变）。
+//
+// **红在源树锚点**（shader 侧改动）：
+//  ① 删掉块级平移（`shift = 0u`）/ 换盐值 / 交换 Morton 的两个轴参数 / 把位反序的宽度写成
+//     `kAgeLimitTileBits` / 档位算式改形式 ⟹ ⑤b 反向半边 4 的那 6 条逐字锚红。
+//  ② 重新吃帧号（`+ push.frameIndex * 13u`）→ `countAll(temporal, "push.frameIndex") == 1` 红
+//     （镜像测不出跨帧性，红的是这里；后来人别以为性质用例覆盖了它）。
+//
+// **红在镜像用例**（构造本身被等价改写或换掉时，下面这些数会跟着塌）：
+//  ③ 删掉块级平移（镜像里 `withShift=false`）→ ④ 那格「跨一块同值率」从 6.343% 跳到
+//     **100.000%** 红；用例内已把这条对照**自己算一遍并钉住**（`crossSameNoShift > 0.99`），
+//     所以判据失效时会当场出声，而不是安静地恒真。
+//  ④ 去掉 Morton 交织、改 `(位反序(x) << 4 | 位反序(y))`（Hammersley 拼法）→ 垂直相邻同值率
+//     从 0.432% 涨到 **52.868%**、最大连通块 3 → 48 ⟹ ③ 那组红（两个轴的位不再交替进高位）。
+//  ⑤ 去掉位反序（直接拿 Morton 码）→ 相邻同值率 水平 **72.618%** / 垂直 **61.015%** ⟹ 红。
+//  ⑥ 换成逐像素白噪声 → 相邻同值率 6.72% / 最大连通块 7 ⟹ 红（用例内的白噪声对照钉着）。
+//  ⑦ 块位宽 4 → 3（8×8 块）→ 逐点期望全分叉 +「每档占比 ∈ [6.6%, 7.1%]」红（64 槽摊 15 档
+//     会摊成 6.25%/7.81%）。⚠ 三条空间性质**都还绿** ⟹ 位宽只能靠逐点期望与占比带钉住。
+//  ⑧ 把上限整体加一档（`span + 1`）→ 逐点期望与"值域 = [15, 30)"红（本轮不许动数值）。
+TEST_CASE("restir gi 时域年龄上限：逐像素 15 档数字网（块内双射 / 2×2 铺满四分位 / 块间去相关）") {
+	// 🔴 两个形状常数**从 shader 读**，不抄第二份（手抄的副本不承重 → 上面 ⑤ 那条红线就会
+	// 静默失效）。读不到就红，不代默认值。
+	const std::string ageSrc = stripComments(readShader("restir_temporal.comp.slang"));
+	double ageMaxRaw = -1.0, bitsRaw = -1.0;
+	CHECK_MESSAGE(slangNum(ageSrc, "kMaxReservoirAge", ageMaxRaw),
+		"shader 里读不到 kMaxReservoirAge（镜像没有输入了）");
+	CHECK_MESSAGE(slangNum(ageSrc, "kAgeLimitTileBits", bitsRaw),
+		"shader 里读不到 kAgeLimitTileBits（镜像没有输入了）");
+	const uint32_t kAgeMax = ageMaxRaw > 0.0 ? uint32_t(ageMaxRaw) : 0u;
+	const uint32_t kAgeBits = bitsRaw > 0.0 ? uint32_t(bitsRaw) : 0u;
+	// 形状 = 抄来的旧值，本轮不动（净室计划 §10.2）；改它们 = 一次独立的扫参，要重跑
+	// `/tmp/opencode/w6/final_numbers.py` 重新逐字给下面所有期望。
+	CHECK(kAgeMax == 30u);
+	CHECK(kAgeBits == 4u);
+
+	const uint32_t span = kAgeMax / 2u;              // 15 档，上限取 [15, 30)
+	const uint32_t side = 1u << kAgeBits;            // 分层块边长（半分辨率纹素）
+	const uint32_t slots = side * side;              // 每块槽数 = 2^(2·bits)
+	// 独立镜像：位反序走**查表**（8 位反序 = 两个 4 位 nibble 各自反序再交换），被测那版是逐位
+	// 循环；两条路只在公式等价时同值，下面第 0 段把等价性在全部 256 个输入上对拍掉。
+	const uint32_t revTab[16] = { 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15 };
+	auto hashU = [](uint32_t x) {
+		x ^= x >> 16; x *= 0x7feb352du;
+		x ^= x >> 15; x *= 0x846ca68bu;
+		x ^= x >> 16;
+		return x;
+	};
+	auto morton = [&](uint32_t ix, uint32_t iy) {
+		uint32_t m = 0u;
+		for (uint32_t i = 0u; i < kAgeBits; ++i)
+			m |= (((ix >> i) & 1u) << (2u * i)) | (((iy >> i) & 1u) << (2u * i + 1u));
+		return m;
+	};
+	auto slot = [&](uint32_t x, uint32_t y, uint32_t tilesX, bool withShift) {
+		const uint32_t m = morton(x & (side - 1u), y & (side - 1u));
+		const uint32_t net = (revTab[m & 15u] << 4u) | revTab[(m >> 4u) & 15u];
+		const uint32_t sh = withShift
+			? hashU(((y >> kAgeBits) * tilesX + (x >> kAgeBits)) * 19u + 5u) & (slots - 1u) : 0u;
+		return (net + sh) & (slots - 1u);
+	};
+	auto limitAt = [&](uint32_t x, uint32_t y, uint32_t tilesX, bool withShift = true) {
+		return span + slot(x, y, tilesX, withShift) * span / slots;
+	};
+
+	constexpr uint32_t halfW = 640u, halfH = 360u;   // 交付档半分辨率网格
+	const uint32_t tilesX = (halfW + side - 1u) / side;
+	CHECK(tilesX == 40u);
+
+	// 数字网的代数身份：**交织与位反序可交换，代价是交换两个轴**
+	//（`位反序(Morton(x,y)) == Morton(反序(y), 反序(x))`）。它就是"各向同性"的出处：
+	// 两个轴的位被**交替**塞进码的高位，所以沿 x 或沿 y 挪一格都会把值掀翻半个量程；
+	// 而 Hammersley 拼法 `(反序(x) << bits) | 反序(y)` 把 y 全塞进低位 ⟹ 垂直方向跨不过
+	// 档位边界（实测垂直同值率 52.9%，下面 ③ 的反向对照）。
+	for (uint32_t x = 0u; x < side; ++x)
+		for (uint32_t y = 0u; y < side; ++y) {
+			const uint32_t m = morton(x, y);
+			const uint32_t viaTable = (revTab[m & 15u] << 4u) | revTab[(m >> 4u) & 15u];
+			CHECK(viaTable == morton(revTab[y], revTab[x]));
+		}
+
+	// ── ①② 形状与三条空间性质（全域 230 400 个半分辨率纹素）────────────────────────────
+	{
+		std::vector<uint32_t> hist(kAgeMax + 1u, 0u);
+		uint32_t lo = 0xffffffffu, hi = 0u;
+		double sum = 0.0, adjSameH = 0.0, adjSameV = 0.0, adjTotH = 0.0, adjTotV = 0.0;
+		std::vector<std::vector<uint32_t>> lim(halfH, std::vector<uint32_t>(halfW, 0u));
+		for (uint32_t y = 0u; y < halfH; ++y)
+			for (uint32_t x = 0u; x < halfW; ++x) {
+				const uint32_t v = limitAt(x, y, tilesX);
+				lim[y][x] = v;
+				hist[v]++;
+				lo = std::min(lo, v); hi = std::max(hi, v);
+				sum += static_cast<double>(v);
+				if (x + 1u < halfW) { adjTotH += 1.0; adjSameH += (v == limitAt(x + 1u, y, tilesX)); }
+				if (y + 1u < halfH) { adjTotV += 1.0; adjSameV += (v == limitAt(x, y + 1u, tilesX)); }
+			}
+		const double tot = static_cast<double>(halfW) * static_cast<double>(halfH);
+		CHECK_MESSAGE(lo == span, "值域下界不再是 kMaxReservoirAge/2（本轮不动数值）");
+		CHECK_MESSAGE(hi == kAgeMax - 1u, "值域上界不再是 kMaxReservoirAge-1（本轮不动数值）");
+		const double mean = sum / tot;
+		CHECK_MESSAGE(mean > 21.9, "均值掉出带下界：上限被整体调小");
+		CHECK_MESSAGE(mean < 22.1, "均值掉出带上界：上限被整体调大");
+		uint32_t bands = 0u;
+		double bandMin = 1.0, bandMax = 0.0;
+		for (uint32_t v = span; v < kAgeMax; ++v)
+			if (hist[v] != 0u) {
+				++bands;
+				const double share = static_cast<double>(hist[v]) / tot;
+				bandMin = std::min(bandMin, share); bandMax = std::max(bandMax, share);
+			}
+		CHECK(bands == span);                       // 15 档全出现
+		// 每档占比 ∈ [6.6%, 7.1%]（理想 1/15 = 6.667%；64 槽那档会摊成 6.25..7.81 ⟹ 变异 ⑤ 红）
+		CHECK(bandMin > 0.065);
+		CHECK(bandMax < 0.071);
+		// ③ 相邻同值率：分层要求 < 1%，而同分布白噪声 = 1/15 = 6.67%（下面反向用例给数）
+		CHECK(adjSameH / adjTotH < 0.01);
+		CHECK(adjSameV / adjTotV < 0.01);
+
+		// ① 每个完整 16×16 块：256 个槽两两不同（双射）且覆盖全部 15 档。
+		uint32_t badBij = 0u, badCover = 0u, blocks = 0u;
+		std::vector<uint8_t> seenSlot(slots, 0u);
+		for (uint32_t by = 0u; by + side <= halfH; by += side)
+			for (uint32_t bx = 0u; bx + side <= halfW; bx += side) {
+				++blocks;
+				std::fill(seenSlot.begin(), seenSlot.end(), 0u);
+				std::vector<uint8_t> seenBand(kAgeMax + 1u, 0u);
+				for (uint32_t j = 0u; j < side; ++j)
+					for (uint32_t i = 0u; i < side; ++i) {
+						const uint32_t s = slot(bx + i, by + j, tilesX, true);
+						if (seenSlot[s]++ != 0u) ++badBij;
+						seenBand[limitAt(bx + i, by + j, tilesX)] = 1u;
+					}
+				uint32_t cover = 0u;
+				for (uint32_t v = span; v < kAgeMax; ++v) cover += seenBand[v];
+				if (cover != span) ++badCover;
+			}
+		CHECK(blocks == (halfH / side) * tilesX);    // 22 × 40 = 880 个完整块
+		CHECK_MESSAGE(badBij == 0u, "块内槽不双射：分层塌了，同档开始成团");
+		CHECK_MESSAGE(badCover == 0u, "有块没铺满 15 档：那片像素会一起扔历史");
+		// ② 任一对齐 2×2 子块四点落四个不同四分位（这是**硬**保证，不是统计）。
+		uint32_t quad = 0u, quadOk = 0u;
+		for (uint32_t by = 0u; by + side <= halfH; by += side)
+			for (uint32_t bx = 0u; bx + side <= halfW; bx += side)
+				for (uint32_t j = 0u; j < side; j += 2u)
+					for (uint32_t i = 0u; i < side; i += 2u) {
+						const uint32_t q0 = slot(bx + i, by + j, tilesX, true) >> (2u * kAgeBits - 2u);
+						const uint32_t q1 = slot(bx + i + 1u, by + j, tilesX, true) >> (2u * kAgeBits - 2u);
+						const uint32_t q2 = slot(bx + i, by + j + 1u, tilesX, true) >> (2u * kAgeBits - 2u);
+						const uint32_t q3 = slot(bx + i + 1u, by + j + 1u, tilesX, true) >> (2u * kAgeBits - 2u);
+						++quad;
+						quadOk += (q0 != q1 && q0 != q2 && q0 != q3 && q1 != q2 && q1 != q3 && q2 != q3);
+					}
+		CHECK(quad == (halfH / side) * tilesX * (side / 2u) * (side / 2u));
+		CHECK_MESSAGE(quadOk == quad, "有 2×2 子块落进同一个四分位：各向同性/交织被改坏");
+		// ④ 跨一块的同值率：块间必须**不相关**（≈ 白噪声的 1/15），去掉平移就是 100%。
+		double crossSame = 0.0, crossTot = 0.0, crossSameNoShift = 0.0;
+		for (uint32_t y = 0u; y < halfH; ++y)
+			for (uint32_t x = 0u; x + side < halfW; ++x) {
+				crossTot += 1.0;
+				crossSame += (limitAt(x, y, tilesX) == limitAt(x + side, y, tilesX));
+				crossSameNoShift += (limitAt(x, y, tilesX, false) == limitAt(x + side, y, tilesX, false));
+			}
+		CHECK(crossSame / crossTot > 0.03);
+		CHECK(crossSame / crossTot < 0.10);
+		CHECK_MESSAGE(crossSameNoShift / crossTot > 0.99,
+			"反向对照失守：这条判据抓不住「删掉块级平移」，整个 ④ 是假的");
+
+		// 🔴 反向对照：同分布的**逐像素白噪声**必须在这三条上明显更差（判据的射程自证）。
+		auto white = [&](uint32_t x, uint32_t y) { return span + (hashU(x + y * halfW) & (slots - 1u)) * span / slots; };
+		double wSameH = 0.0;
+		for (uint32_t y = 0u; y < halfH; ++y)
+			for (uint32_t x = 0u; x + 1u < halfW; ++x)
+				wSameH += (white(x, y) == white(x + 1u, y));
+		CHECK(wSameH / adjTotH > 0.05);              // ≈ 1/15 = 6.7%，是分层版的 16 倍
+
+		// 同值最大连通块（4 邻域）：分层版 ≤ 4；白噪声 7、无位反序 51、Hammersley 48。
+		auto maxComponent = [&](auto value) {
+			std::vector<uint8_t> done(static_cast<size_t>(halfW) * halfH, 0u);
+			std::vector<std::pair<uint32_t, uint32_t>> stack;
+			uint32_t mx = 0u;
+			for (uint32_t y0 = 0u; y0 < halfH; ++y0)
+				for (uint32_t x0 = 0u; x0 < halfW; ++x0) {
+					if (done[static_cast<size_t>(y0) * halfW + x0] != 0u)
+						continue;
+					const uint32_t v = value(x0, y0);
+					stack.emplace_back(x0, y0);
+					done[static_cast<size_t>(y0) * halfW + x0] = 1u;
+					uint32_t n = 0u;
+					while (!stack.empty()) {
+						const auto [cx, cy] = stack.back();
+						stack.pop_back();
+						++n;
+						const int32_t dxs[4] = { 1, -1, 0, 0 }, dys[4] = { 0, 0, 1, -1 };
+						for (int32_t k = 0; k < 4; ++k) {
+							const int32_t ax = static_cast<int32_t>(cx) + dxs[k];
+							const int32_t ay = static_cast<int32_t>(cy) + dys[k];
+							if (ax < 0 || ay < 0 || static_cast<uint32_t>(ax) >= halfW
+								|| static_cast<uint32_t>(ay) >= halfH)
+								continue;
+							const size_t idx = static_cast<size_t>(ay) * halfW + static_cast<uint32_t>(ax);
+							if (done[idx] != 0u || value(static_cast<uint32_t>(ax), static_cast<uint32_t>(ay)) != v)
+								continue;
+							done[idx] = 1u;
+							stack.emplace_back(static_cast<uint32_t>(ax), static_cast<uint32_t>(ay));
+						}
+					}
+					mx = std::max(mx, n);
+				}
+			return mx;
+		};
+		const uint32_t compStrat = maxComponent([&](uint32_t x, uint32_t y) { return lim[y][x]; });
+		const uint32_t compWhite = maxComponent([&](uint32_t x, uint32_t y) { return white(x, y); });
+		CHECK_MESSAGE(compStrat <= 4u, "同档连成片：一片像素会同一帧扔历史");
+		CHECK(compWhite > compStrat);
+	}
+
+	// ── 逐点期望：整条构造（交织 / 位反序 / 平移 / 档位算式）换掉任何一个部件都分叉 ────────
+	{
+		struct Want { uint32_t x, y, slot, lim; };
+		const Want want[] = {
+			{  0u,   0u,  62u, 18u }, {  1u,  0u, 190u, 26u }, {  0u,  1u, 126u, 22u },
+			{  1u,   1u, 254u, 29u }, {  7u,  9u,  39u, 17u }, { 15u, 15u,  61u, 18u },
+			{ 16u,   0u, 251u, 29u }, { 17u,  3u, 203u, 26u }, { 40u,200u, 240u, 29u },
+			{300u, 123u,  73u, 19u }, {611u, 77u, 173u, 25u }, {639u,359u, 130u, 22u },
+		};
+		for (const auto& w : want) {
+			CHECK_MESSAGE(slot(w.x, w.y, tilesX, true) == w.slot,
+				"像素 " << w.x << "," << w.y << " 的槽变了（构造被改动）");
+			CHECK_MESSAGE(limitAt(w.x, w.y, tilesX) == w.lim,
+				"像素 " << w.x << "," << w.y << " 的上限变了（档位算式被改动）");
+		}
+	}
+}
+
 // ── 沸腾过滤（boiling filter）**已删除**：这一组是反向锚点 ────────────────────────────────
 //
 // 2026-11-13 按净室口径删掉参考实现特有的沸腾过滤（公开论文没有这条机制；判决 = scope cut，
@@ -3102,6 +3366,49 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 		+ countAll(temporal, "int2(0, ") == 0);                 // 手写整数偏移表
 	// 旧形态里"零运动那条豁免几何判据"的形状（`!isFallback` 短路）；新版所有候选同一条路径。
 	CHECK(temporal.find("!isFallback") == std::string::npos);
+	// ⑤b 🔴 **年龄上限不吃帧号**（2026-11-13 第四阶段 W6）。旧写法每帧重掷 `0.5..1 倍`，
+	//    同一条链的上限逐帧变 ⟹ "该不该丢这条历史"变成每帧一枚与画面无关的硬币，而本 pass
+	//    下游只有空间滤波 ⟹ 那枚硬币自己就是一个时域抖动源。改成"档位是像素的属性"之后，
+	//    **跨帧稳定性只能靠源树钉住**：镜像用例（「时域年龄上限」那条）没有帧参数，它测不出
+	//    "有人又把帧号接回来"。下面三条就是那个洞的补丁（理由与读数 → §10.9）。
+	// 正向半边：上限由这个只吃**像素下标**的函数现算（形参只有一个 ⟹ 结构上就没有帧号可吃）。
+	CHECK(countAll(temporal, "ageLimitAtPixel") == 2);            // 声明 + 唯一调用点
+	CHECK(temporal.find("uint ageLimitAtPixel(int2 hp)") != std::string::npos);
+	CHECK(temporal.find("const uint ageLimit = ageLimitAtPixel(px);") != std::string::npos);
+	// 反向半边 1：**整个文件**里帧号只准有一个消费者（圆盘图案的相位）。W6 之前是两处
+	//（圆盘相位 + age 上限），旧的第二处就在下面这条要否掉的乘法上。
+	CHECK(countAll(temporal, "push.frameIndex") == 1);
+	// 反向半边 2：`ageLimitAtPixel` 的**函数体**里不许出现帧号/旧哈希流/旧的 float 倍率式。
+	// 按大括号配对取函数体（不是"从函数名找到文件尾"）：体外的注释提帧号是允许的、也是必要的。
+	{
+		const size_t fn = temporal.find("uint ageLimitAtPixel(int2 hp)");
+		REQUIRE(fn != std::string::npos);
+		const size_t open = temporal.find('{', fn);
+		REQUIRE(open != std::string::npos);
+		const size_t close = temporal.find("\n}", open);
+		REQUIRE(close != std::string::npos);
+		const std::string body = temporal.substr(open, close - open);
+		CHECK(body.find("frameIndex") == std::string::npos);
+		CHECK(body.find("pixelIndex") == std::string::npos);      // 旧的逐像素盐值整条退役
+		CHECK(body.find("0.5 + 0.5") == std::string::npos);       // 旧倍率式不许就地复活
+	}
+	// 反向半边 3：图案的两个部件各只有一个出处（交织 + 位反序被抄第二份 = 两份真相，
+	// 而"哪个生效"没人说过 —— 与 ⑤a 那组钉 2π 不重抄是同一条理由）。
+	CHECK(countAll(temporal, "mortonInterleave(") == 2);          // 声明 + 唯一调用点
+	CHECK(countAll(temporal, "reverseBits(") == 2);
+	// 反向半边 4 🔴 **把 shader 钉在镜像所建模的那一式上**。逐点期望钉的是「镜像 vs 常量表」，
+	// 它自己看不见 shader：把块级平移改成 0、或把盐值 19/5 换成别的，镜像一条都不红（实测试过：
+	// 变异「`shift = 0u`」与「盐值 19→21」当时**全绿**）。下面这组源树锚点才是抓住它们的那条
+	// ——镜像的 Morton 轴序 / 平移盐值 / 档位算式必须有逐字对应，缺一处就是两份真相。
+	CHECK(temporal.find("mortonInterleave(u.x & mask, u.y & mask, kAgeLimitTileBits)")
+		!= std::string::npos);                                    // 轴序：x 偶 y 奇（换轴 = 各向异性）
+	CHECK(temporal.find("2u * kAgeLimitTileBits)") != std::string::npos);   // 位反序的宽度 = 2·bits
+	CHECK(temporal.find("const uint slots = (mask + 1u) * (mask + 1u);")
+		!= std::string::npos);                                    // 槽数 = 边长²
+	CHECK(temporal.find("(tile.y * tilesX + tile.x) * 19u + 5u") != std::string::npos);
+	CHECK(temporal.find("const uint span = kMaxReservoirAge / 2u;") != std::string::npos);
+	CHECK(temporal.find("return span + ((net + shift) & (slots - 1u)) * span / slots;")
+		!= std::string::npos);                                    // 档位算式（整数，无浮点）
 	// ⑥ Basic 模式**不追样本可见性**（标准默认）：最终可见性由 resolve 对选中的那一条追。
 	//    本段出现 `TraceRayInline(` = 退回非标准的 per-sample visibility reuse。
 	CHECK(countAll(temporal, "TraceRayInline(") == 0);

@@ -246,9 +246,16 @@ static const float kDepthThreshold = 0.1;
 //   running average 的新样本权重 = K/(K+M_cap)，也是"复用有没有把历史无限攥着不放"的
 //   机器上界，同时是**偏置的来源**（M 截断 = 丢掉 (M − cap) 个样本的权重）。
 // age 上限 30（= 规格 §5.2 的 `maxReservoirAge` 默认）。它管的是"整条链冻在某个旧样本上"这种失效，
-// 与 M 上限不重复（M 管权重、age 管血统）。规格每像素按 `0.5 + 0.5·u` 倍随机化（§3.2 的
-// `ageLimit`），避免一整片像素同时死掉；随机化在 `main` 里做，不另立常量。
+// 与 M 上限不重复（M 管权重、age 管血统）。上限逐像素取 `[15, 30)` 内的一档（§3.2 的
+// `ageLimit`），避免一整片像素同时死出历史；🔴 **档位的随机数不吃 frameIndex**（2026-11-13
+// 这一刀，理由见下面 `ageLimitAtPixel` 的函数头），所以这里只留基值一枚常量，档位由函数现算。
 static const uint kMaxReservoirAge = 30u;
+
+/// 逐像素年龄上限的**分层块边长**取 2 的几次幂（半分辨率纹素，边长 = 1 << 本值）。
+/// 块内纹素数 = 边长² 同时就是档位的**槽数**，所以这一枚常数同时定了两件事：
+/// 块有多大（"整片同时死"的上界）与每块把值域铺多匀（每块每档 ⌊槽数/档数⌋ 个纹素）。
+/// 4 ⟹ 16×16 块 / 256 槽；3 ⟹ 8×8 块 / 64 槽（值域 15 档摊不匀到 ±17%），故取 4。
+static const uint kAgeLimitTileBits = 4u;
 
 // ── 时域候选图案与扫描次序（规格 §3.2 / §5.2；构造与选型理由 → `temporalDiscOffset` 函数头）─
 /// 圆盘候选条数（不含「重投影点本身」与「本像素自己」这两条固定候选）。
@@ -421,6 +428,93 @@ int2 temporalDiscOffset(float phase, uint k)
     return int2(round(float2(cos(turns * kTwoPi), sin(turns * kTwoPi)) * r));
 }
 
+// ## 年龄上限：逐像素固定，**不吃帧号**（2026-11-13 第四阶段 W6）
+//
+// 旧口径 `ageLimit = 30·(0.5 + 0.5·u)`，u 每帧每像素各掷一次 ⟹ **同一条链的上限逐帧变**：
+// 一条年龄 20 的历史这一帧被收、下一帧被丢，而这两帧之间画面什么都没变 —— 丢历史这个动作
+// 本身成了抖动源（本 pass 下游是 à-trous + 上采样，链上**没有**时域平滑去摊它）。
+// 这条随机门**不在**规格 §8 那张"设计自带缺陷"表里 —— 它不是算法自带的，是我们自己多加的
+// 第二个时域随机源（第一个是"选中哪一条"，那是 RIS 无偏性的定义性要求，删不掉，也不是本轮
+// 的对象）。症状与 §8 第 6 行"概率性亮一帧又消失"同一类，但根因不同：那行是**采样**方差，
+// 这条是**判决**方差 —— 采样方差无解，判决方差可以搬走。
+// 所以改成：**档位是像素的属性**（跨帧固定），随机性只留一个用途 —— 让不同像素断开历史的
+// 时刻互相错峰，别在一帧里同步断。"什么时候断"这件事从此只由链自身的年龄决定。
+//
+// **档数与值域一字不改**（15 档、[15, 30)，与旧口径同一个整数集合）；均值 21.97 vs 旧 22.01、
+// 每档占比 6.64..7.03% vs 旧的 6.60..6.74% —— 这零点几档的差别**不是**刻意调参，而是"把 256
+// 个槽摊到 15 档"在有限网格上的必然结果（有的档摊 17 槽、有的 16 槽），如实记在这里。
+// 本轮只问"重掷 vs 固定"，把值域一起改了就没法把读数变化归到哪一个因子上（§10.2 明令不动数值）。
+// 换掉的只是抽样方式：由「每帧白噪声」换成「逐像素分层置换」——**理由不是好看**，是旧的
+// 白噪声在同一条链上每帧重抽 ⟹ 分布只需整体均匀；换成固定映射后，**每个像素只抽一次**，
+// 于是"局部必须铺满各档"从可忽略升格成硬要求（否则一片像素共享同一个短上限，一起死）。
+// 实测（交付档半分辨率 640×360 全域，脚本与全部读数 → `docs/restir_cleanroom_plan.md`
+// §10.9）：每个 16×16 块内 256 个槽两两不同（双射）、15 档全齐（880/880 块）；任一 2×2 子块
+// 的 4 个像素必落 4 个不同四分位（57 600/57 600 = 100.000%，硬保证）；相邻同值率 0.403%/0.432%
+// （旧口径同一帧是 6.588%/6.583%）；同值最大连通块 3 个纹素（旧口径 9）——"一整片同时死出
+// 历史"的上界从 9 个纹素压到 3 个。
+// ⚠ **刻意不选**「按块连成片」的形态：块内共享上限 = 一块像素在同一帧一起扔历史，那正是
+//   本条机制要防的同步断链；要的是"任何一小片里各档都有"，而这一条只有分层给得起。
+// ⚠ 一条没验的：跨帧固定 ⟹ 一条冻结链的重置从"随机时刻"变成"该像素的固定周期"（上限+1
+//   帧）。周期信号比随机信号更显眼是通识，但本量具分不出这个差别（读数 → §10.9）。
+//
+// 构造与全部性质断言 → 函数头与 `tests/test_restir_gi.cppm` 的「时域年龄上限」用例；
+// 跨帧稳定性**只有**源树锚点钉得住（镜像没有帧参数，它测不出有人把帧号接回来）。
+
+/// 低 `bits` 位**反序**（更高位丢弃）。纯整数 ⟹ 逐位确定（跨驱动/跨机器同值）。
+uint reverseBits(uint value, uint bits)
+{
+    uint r = 0u;
+    for (uint i = 0u; i < bits; ++i)
+    {
+        r = (r << 1u) | (value & 1u);
+        value >>= 1u;
+    }
+    return r;
+}
+
+/// 二维 Morton 交织：`x` 的位落**偶数位**、`y` 的位落**奇数位**（各取低 `bits` 位 ⟹ 2·bits 位）。
+uint mortonInterleave(uint x, uint y, uint bits)
+{
+    uint m = 0u;
+    for (uint i = 0u; i < bits; ++i)
+        m |= (((x >> i) & 1u) << (2u * i)) | (((y >> i) & 1u) << (2u * i + 1u));
+    return m;
+}
+
+/// 本像素的**年龄上限**（规格 §3.2 的 `ageLimit`；为什么是这个形状 → 上面「年龄上限」那一整段）。
+///
+/// ```
+/// slot  = 位反序( Morton( 块内下标 ) )                        // 二维 (0,2) 数字网
+/// limit = kMaxReservoirAge/2 + (slot + 块级循环平移)·(kMaxReservoirAge/2) / 槽数
+/// ```
+/// 三条性质，前两条各对应一个**实测挡回来的失败形态**（数值 → §10.9）：
+///  ① **任一对齐 2^k × 2^k 块（k ≤ 块位宽）里的 4^k 个槽恰好把 [0,1) 等分成 4^k 份**
+///     ⟹ 2×2 内四点必落四个不同四分位、相邻像素不同档。这是"分层"而不是"碰巧均匀"：
+///     白噪声要靠样本多才均匀，数字网在 4 个像素上就均匀。
+///  ② **各向同性**靠 Morton 交织拿到：直接写 `(位反序(x) << bits | 位反序(y))`（Hammersley
+///     拼法）水平相邻同值率也只有 0.4%，但垂直相邻的差别全落在码的**低位**、跨不过档位边界
+///     ⟹ 实测垂直同值率 **52.9%** = 一整片等高线。交织把两个轴的位**交替**塞进高位，
+///     两个方向的相邻才都翻档。
+///  ③ **块级循环平移**：数字网只保证**对齐**块的分层，滑窗跨块边界时同档可以连成一条线；
+///     每个块加一个自己的平移量把它错开。平移是"常数 + 模加" ⟹ **不破坏** ① 的双射与
+///     四分位性质（模加是集合上的置换），只把块与块之间的相关性打掉。
+uint ageLimitAtPixel(int2 hp)
+{
+    const uint2 u = uint2(hp);
+    const uint mask = (1u << kAgeLimitTileBits) - 1u;           // 块内下标掩码（16 ⟹ 0xF）
+    const uint slots = (mask + 1u) * (mask + 1u);               // 每块槽数 = 2^(2·bits) = 256
+    const uint net = reverseBits(mortonInterleave(u.x & mask, u.y & mask, kAgeLimitTileBits),
+                                 2u * kAgeLimitTileBits);
+    const uint tilesX = (push.halfW + mask) >> kAgeLimitTileBits;
+    const uint2 tile = u >> kAgeLimitTileBits;
+    // 块级平移的哈希流乘 19 加 5：与 init（乘 K、+2）、temporal 图案（乘 3 加 7）、spatial
+    //（乘 5 加 13）都不撞；旧的 age 那一路（乘 7 加 3、加帧号）本轮整条退役。输入是**块号**
+    //（交付档 40×23 = 920 个）而不是像素号 ⟹ 与逐像素那三路本来就没有对应关系，乘数只是再隔一层。
+    const uint shift = hashU((tile.y * tilesX + tile.x) * 19u + 5u) & (slots - 1u);
+    const uint span = kMaxReservoirAge / 2u;                    // 档数 15（上限取 [15, 30)）
+    return span + ((net + shift) & (slots - 1u)) * span / slots;
+}
+
 /// 一条候选位置的全部判据（四道，顺序 = 便宜的在前）：上一帧**有**表面 → 重投影遮挡校验
 /// （法向 + 线性视深）→ 材质相似 → 历史 reservoir 非空。全过才算"可用历史"。
 ///
@@ -530,7 +624,7 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
 /// @param historyWindow M 上限（`push.historyWindow` = 配置 `rtgi.restir_history`，0..20）。
 ///        🔴 它是**形参**而不是文件级常量：本文件曾经写着 `static const uint kMaxHistoryLength
 ///        = 20u`，那与配置是两份真相（配置改 0、这里还是 20）。0 = 历史权重归零 = k4n 透传。
-/// @param ageLimit     本像素的 age 上限（`kMaxReservoirAge` 的 0.5..1 倍随机化，规格 §3.2 同）。
+/// @param ageLimit     本像素的 age 上限（`ageLimitAtPixel` 现算，跨帧固定；规格 §3.2.3）。
 /// @return false = 这条历史不能用（本帧只用初始 reservoir）
 bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint historyWindow,
     uint ageLimit)
@@ -625,10 +719,10 @@ TemporalResult temporalResample(uint3 tid)
         //（`hashU(salt) & 7`），现在喂相位 ⟹ 取值域变宽（8 档 → 2^32 档），不需要新哈希流。
         const uint salt = pixelIndex * 3u + 7u + push.frameIndex * 11u;
         const float discPhase = u01(hashU(salt));
-        // age 上限按规格 §3.2 每像素随机化到 0.5..1 倍（避免一整片像素同时死出历史）。
-        // 哈希流乘 7 加 3：与 init（乘 K）、temporal 图案（乘 3）、spatial（乘 5）都不撞。
-        const uint ageLimit = uint(float(kMaxReservoirAge)
-            * (0.5 + 0.5 * u01(hashU(pixelIndex * 7u + 3u + push.frameIndex * 13u))));
+        // 年龄上限 = **本像素固定**的一档（不吃帧号；形状与理由 → 上面「年龄上限」那一整段与
+        // `ageLimitAtPixel` 函数头）。旧写法在这里每帧重掷 `0.5..1 倍`，同一个哈希流（乘 7 加 3
+        // 加帧号乘 13）本轮整条退役 —— 它不需要"另一路随机数"，需要的是"一个像素一个档"。
+        const uint ageLimit = ageLimitAtPixel(px);
         HistoryCandidate hc;
         found = gatherHistory(px, reproj, discPhase, cur0, hc);
         if (found)
