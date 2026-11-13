@@ -290,3 +290,153 @@ fork、依赖具体 SHA。本仓是单人仓库，目的就是删——这种情
   不是本轮的收尾条件。
 - 反过来说：它买到的正是 §6 那条推论的执行面——把"你知道"的举证成本重新抬起来。这是它值得
   做的理由，但也只是**唯一**的理由。
+
+## 9. 第三阶段：结构残留（2026-11-13 复查，改写进行中）
+
+### 9.1 为什么前两阶段没碰到它
+
+前两阶段改的都是**能一句话说清**的东西：存储布局（DI 位打包）、邻居表（整数量化 → Halton）、
+工程机制（可见性复用 / 沸腾过滤 / 9 邻域抖动 / 置换采样）。剩下的雷同住在**代码形状**里——
+函数怎么切、参数叫什么、比较符朝哪边、guard 写成三段 if 还是三元式、结构体字段谁在前。
+这类东西现有的两道闸门都量不到：词表闸门只认字符串，规格对账只认 `§N` 与常量值；连第一阶段
+用过的 token 重合度也只量文本，量不到"两个文件是同一个骨架换名"。
+
+所以这一阶段的量具只能是**逐函数对读**，判据只能是一条：**把外部实现从读者眼前拿走，这个函数
+还剩下什么理由长成现在这样？** 答案若是"没有，它就是那么写的"，就是本轮要改的。
+
+### 9.2 盘点（逐条带本仓位置；只描述形态，不写外部专名）
+
+| # | 本仓位置 | 雷同形态（可核对的特征） | 判决 |
+|---|---|---|---|
+| 1 | `restirGiCompareRelativeDifference` | 表达式逐字同：`(threshold <= 0) \|\| abs(a-b) <= threshold * max(a,b)` | 表达，重写 |
+| 2 | `restirGiIsValidNeighbor` | 组合式同（法向点积 ≥ 阈值 ∧ 视深相对差），连"零阈值恒真"的语义一起 | 表达，重写 |
+| 3 | `restirGiAreMaterialsSimilar` | 三条判据同序、同阈值 0.5 / 0.25 / 0.25；连"比 `specularF0` 的**亮度**"这个不寻常选择也同 | 表达 + 事实，重写形状、保留数值 |
+| 4 | `restirGiValidateJacobian` | 丢弃 ±10、钳 `[1/3, 3]`，连"先判丢弃再钳"的次序同 | 同 #3 |
+| 5 | GI reservoir 四函数（`restirGiEmpty` / `restirGiMake` / `restirGiCombine` / `restirGiFinalize`） | 函数体逐行同：`pdf > 0 ? 1/pdf : 0`、`random * weightSum <= risWeight`、选中时拷哪四个字段、`denominator == 0 ? 0 : …` | 表达，重写 |
+| 6 | `RestirGiReservoir` | 六字段同集**同序**（position / normal / radiance / weightSum / M / age） | 表达，重排 + 分栏 |
+| 7 | DI reservoir 三函数（`diReservoirStream` / `diReservoirCombine` / `diReservoirFinalizeBiasCorrected`） | 函数体同；形参名 `targetPdf` / `sampleNormalization` / `sampleM` 同 | 表达，重写 **→ W2 已重写（§9.7）** |
+| 8 | `diMFactor` / `diPairwiseMisWeight` | **逐字符同**（含三元式形状与 `balanceDenom` 这个局部名） | 表达，重写 **→ W2 已换名换组织（§9.7）** |
+| 9 | `diReservoirStreamNeighborWithPairwiseMIS` / `diReservoirStreamCanonicalWithPairwiseStep` | 结构同：四个 target 的求值顺序、`w0` / `w1` / `M` 三个中间量、`canonicalWeight += 1 - w1`、最后补流 canonical | 表达，重写 **→ W2 已拆成"乘数结构 + 累加动作"（§9.7）** |
+| 10 | `rtgi_di_spatial.comp.slang` 两轮 bias correction | `cachedResult \|= 1u << i` 位掩码、`validSpatialSamples` 计数、`pi` / `piSum` 两个局部名 | 表达，重写 |
+| 11 | `restir_temporal.comp.slang` 的候选扫描 | 5 条抖动 + 1 条 fallback 的固定 6 次循环，`i == 5` 切换语义，`i == 0` 不偏移 | 结构，重写 |
+| 12 | `restirGiNeighborOffset` | 3×3 环的 8 个偏移同集合（顺序已不同） | 机制，保留（见下） |
+| 13 | `DiLightSample` | 四字段同集同序（position / normal / radiance / solidAnglePdf） | 表达，重写 |
+| 14 | 参数名族（`maxHistoryLength` / `samplingRadius` / `normalThreshold` / `depthThreshold` / `biasCorrectionMode` / `maxReservoirAge`） | 与外部实现的参数结构同名同粒度 | 表达，重写 |
+
+⚠ 这张表是**动手前的快照**：#7/#8/#9 里点名的那些函数名在 W2 之后已不在源树里（新形态 → §9.7）。
+保留旧名是因为"雷同形态"那一列只有对着旧形状才可核对，不是说那些名字该留。
+
+### 9.3 判决口径（这一阶段怎么定"是抄还是自己想的"）
+
+- **数值是事实**：阈值 0.5 / 0.25、指数 8、丢弃 ±10、钳 ±3、窗长 8、半径 32——这些是可以
+  读来用的，保留，不改。
+- **形状是表达**：函数分解、命名、guard 的写法、字段顺序、中间变量的个数与名字、数据通路
+  （谁算 target、谁写历史）——这些必须重写。
+- **机制是中间地带**：3×3 环这个"邻居图案"是工程选择不是事实；但换成别的图案会改采样集，
+  从而改实验臂像素。它已经在 #12 只保留集合，**本轮不再动**（要动必须先有一轮自己的测量）。
+
+### 9.4 重写任务与验收
+
+四条任务，边界按"一个文件的调用面"切，串行执行（同一条链上的重命名会互相撞）：
+
+| 任务 | 文件 | 内容 | 验收 |
+|---|---|---|---|
+| W1 | `rgl/shaders/restir_gi.slang` + 5 个调用点 + `tests/test_restir_gi.cppm` | GI reservoir 六字段分栏重排、四函数重分解（流式累加器形态）、三条判据重新组合 | 逐位相同 + `just test` |
+| W2 | `rgl/shaders/rtgi_di_reservoir.slang` + 3 个调用点 + 探针/CPU 镜像 | DI reservoir 代数重分解（一个累加器 + 五种流入 + 三种收尾）、pairwise 拆成"乘数结构 + 流入动作" | 逐位相同 + `just test` **→ 已完成，见 §9.7** |
+| W3 | `rgl/shaders/rtgi_di_spatial.comp.slang`、`rtgi_di_temporal.comp.slang` | 邻居扫描的记账形态、两轮 bias correction 的函数边界 | 逐位相同 + `just test` |
+| W4 | `rgl/shaders/restir_temporal.comp.slang`、`restir_spatial.comp.slang`、`rtgi_di_light.slang` | 候选扫描重分解、判决函数重生、灯样本结构重排 | 逐位相同 + `just test` |
+
+**"逐位相同"是这一阶段的硬判据，不是"看起来差不多"**：这一阶段不删机制、不改数值，所以任何
+像素变化都是写错了（浮点求值顺序被改动、比较符方向被改动、或某个 guard 少了一层）。收口命令
+= `just gates` + `just regress ab --ref HEAD`。
+
+### 9.5 隔离形态（与第二阶段同一条）
+
+改写者**只读** `docs/restir_spec.md` 与本仓代码，不读任何外部实现；主 agent 负责对读与定性。
+与第二阶段不同的是：这一阶段主 agent 也不把"第几条对应外部哪个函数"写进仓库——那张对照表
+本身就是被禁的形态，只存在于本轮会话里。
+
+### 9.6 W1 结果（2026-11-13）
+
+- 改成的形状：`restir_gi.slang` 的六字段按「换接收面时动不动它」分栏（`hit` / `est`）；四个自由函数合成
+  一个 `RestirGiStream`（`Push` / `PushNormalized` / `Close`）；四条判据重组成
+  `restirGiWithinRelativeTolerance` + `restirGiSameReceiverSurface` + `RestirGiSurfaceKey` /
+  `restirGiSurfaceKeyOf` / `restirGiSameSurfaceKey` + `restirGiKeepJacobian`。
+- 读数：`just test` 1240/1240 · 519418 断言（与改前逐数相同）；`just test-gpu` 76/76 · 34020；
+  `just gates` 五绿；三档像素逐位不变（默认 `a7f66306a94ffb6e…` / `rtgi.restir` `a8fbb55d…` /
+  带 spatial `d4be58b8…`）。主 agent 复核：自跑 `just shot --start-frame 64` 复现
+  `a7f66306a94ffb6e`（文件层）与 `d9b0fadb725f36f3`（像素层）。
+- **教训（写死在这，别再踩）**：反射护栏的哈希是**按文件字节**算的，改注释也会让它 FATAL。
+  所以"只改 shader 内部、不动契约"**不等于**不用 `just reflect` —— 每次动 `rgl/shaders/` 都要
+  跑一遍并把 `rgl/generated/reflection_manifest.txt` 一起提交。本轮的任务书写过"不需要
+  reflect"，是错的。
+- 遗留：源树锚点换了名字，"锚点会不会静默失效"要在后续批次里做一次故意写错的变异自检
+  （现在是四条任务里唯一没有阳性锚点复核的一条）。
+- **同日附带发现（闸门自己曾恒真）**：`cleanroom_gate.py` 的匹配是「先把文本转小写，再拿
+  **大写**的被禁词去 `find`」⟹ 永远 −1、永远 0 命中。拿一个装着被禁词的探针文件实测：rc=0
+  通过。修法 = 匹配收成一个 `_matches()` 入口 + **每次扫描前先跑自检**（含"应当命中的写法"
+  与"不许误伤的合法命名"两组样本）；同时把第三个形态从裸子串 `REF_` 收紧成
+  `\bREF_[A-Z][a-z]`（裸子串会命中 `ref_blend` / `ref_j` / `DOC_POINTER_REF_ROOTS` 等 135 处
+  正常命名；全大写的 `REF_SH` / `REF_CAM` 是本仓工具自己的变量，也必须放过）。教训：
+  **一道从来没红过的闸门，要先证明它能红，再相信它是绿的。**
+
+### 9.7 W2 结果（2026-11-13）
+
+- **改成的形状**：`rtgi_di_reservoir.slang` 里合并代数收成一个 `DiReservoirStream`（两格状态：
+  `held` = 目前胜出的样本 + 两条账；`canonicalCredit` = pairwise 的过权记账）。状态只能经
+  **五个流入动作**变（`CountCandidate` / `MergeRaw` / `MergeUpstream` / `MergePairwiseNeighbor` /
+  `ReweightCenter`），它们的差别只在"权重增量与候选数增量从哪来"，选中判据与拷贝语义是共用的一步
+  `Absorb`（严格小于因此只有一个出处）；收尾**三档互斥**（`Close` / `CloseBiasCorrected` /
+  `ClosePairwise`）。pairwise 由"一条 11 参函数"拆成**乘数结构 + 流入动作**：四格 target 摆进
+  `DiPairwiseTargets` → `diPairwiseMergePlan` 只算乘数（不碰累加状态）→ `MergePairwiseNeighbor` /
+  `ReweightCenter` 动状态。旧自由函数全部删除，**不留同名薄包装**。
+- **新旧分解对照**（左边是 §9.2 #7/#8/#9 点名的形态）：
+
+  | 旧 | 新 | 代数上动了什么 |
+  |---|---|---|
+  | `diReservoirStream(state, rnd, targetPdf, sampleNormalization, sampleM, …)`（`risWeight = targetPdf × sampleNormalization`）| `MergeRaw(src, random, target, sourcePdf, candidates)`（`weightDelta = target ÷ max(sourcePdf, 1e-8)`）| **这两条表达式本身不同形**，但生产通路没换：initial 原本不经过这条 leaf 函数，它自己写的就是 `target / max(selectionPdf, 1e-8)`，新形态把那句原样搬进 `MergeRaw`（乘除没互换 → 见下一条读数的 `FDiv`/`FMul` 计数持平）。探针 13 号子模式的输入因此从"归一化因子"换成"源密度" |
+  | `diReservoirCombine(state, rnd, targetNew, hist)` | `MergeUpstream(incoming, random, targetNew)` | 无（`t·w·M` 左结合逐字保留）|
+  | `diReservoirFinalize(state)` | `Close()` | 无 |
+  | `diReservoirFinalizeBiasCorrected(state, pi, piSum)` | `CloseBiasCorrected(pi, piSum)` | 无 |
+  | `diReservoirFinalizePairwise(state, n)` | `ClosePairwise(countedNeighbors)` | 无 |
+  | `diMFactor(a, b)` | `diCandidateShrink(reference, other)` | 无（`pow(x, 8.0)` 原样，没换 `exp2/log2`、没换结合）|
+  | `diPairwiseMisWeight(t0, t1, m0, m1)` | `diBalanceShare(ownTarget, otherTarget, ownCandidates, otherCandidates)` | 无；局部名 `balanceDenom` → `pool` |
+  | `diReservoirStreamNeighborWithPairwiseMIS`（11 参）| `diPairwiseMergePlan(...) + MergePairwiseNeighbor(neighbor, plan, target, random)` | 无；中间量 `w0`/`w1` 不再是函数里的名字 |
+  | `diReservoirStreamCanonicalWithPairwiseStep(state, canonical, rnd, cw, n)` | `ReweightCenter(canonicalSample, random, countedNeighbors)` | 无；"零合格邻居 ⟹ 补流权重 1"这条退化从调用点搬进来 |
+  | `DiReservoir` 的第七格 `canonicalWeight` | `DiReservoirStream.canonicalCredit`（reservoir 回到**六**格 = 两张 UINT 图的通道数）| 无；"进不了那两张图的量不许进 reservoir"这条不变量因此有了机器判据（字段数 = 6）|
+  | initial 里的 `rawWeightSum` / `uint M` / `selectedTarget` / `selectedLightIndex` / `hasSelection` | 同一条累加器（空槽只 `CountCandidate()`）| `M` 由 uint 计数改 float 池（收尾本来就要 `float(M)`；编码仍走 `uint(r.M)` 同一条截断路径）|
+
+- **读数**（逐条落盘在 `/tmp/opencode/w2/README.log`，量具在同目录三份：算术指令多重集脚本 /
+  新旧 CPU 镜像逐位对比 / 截图脚本）：`just gates` 五绿；`just test` 1240/1240 · **519467** 断言（本轮起点 519418，
+  多出的来自新锚点）；`just test-gpu` 76/76 · **34021**（起点 34020）；`just checks` rc=0（style /
+  doc-check 各 0 警告）；`cleanroom_gate.py -v` rc=0；`restir_spec_checks.py -v` rc=0（319 处 `§`
+  引用 / 37 具名常量 / 41 个 §5 数值）；截图 14 张（改前 / 改后 / 最终 × 默认档 / DI 臂 / pairwise
+  臂，口径 `--start-frame 64`）文件层逐字节同为 `a7f66306a94ffb6e`、像素层同为 `333eab69a0e842a7`。
+- 🔴 **本轮写错过一次，而且测试与像素当时全绿**：pairwise 两个流入动作的权重漏了 `target ·`
+  一乘（正确形状 `target · (weightSum · 份额)`）。漏乘**同时**被抄进了 CPU 镜像，于是两条
+  "两边对拍"的判据（GPU 探针 op21、新旧镜像逐位对比）一起报绿；像素也抓不到（下一条）。真正抓到
+  它的是 **SPIR-V 算术指令多重集**：四条 DI compute 的浮点算术 / 比较指令计数改前 vs 改后，
+  `OpFMul` 少了 2 条 —— 那是本轮唯一一条拿"改前的二进制"当参照的判据。修好后同一量具的残余差异
+  只剩比较形态（`FOrdLessThan → FUnordGreaterThanEqual` + `LogicalNot`，即 `!(a < b)` 的等价降级，
+  NaN 语义相同）。
+- **同一把量具再加严一档**（只数算术、剥掉比较与布尔，`/tmp/opencode/w2/arith_seq_only.py`）：
+  spatial 的算术**多重集逐 op 相同**（394 条 = 394 条）、initial 只差 `FAdd 15 → 17`
+  （就是 `CountCandidate` 的两条 `M += 1.0`）；temporal 与本轮没动的 `rtgi_di_final`（控制组）连
+  **保序序列**都逐条相同（134 / 61 条）。⚠ 这条加严判据对 spatial 只能到多重集那一层：成员函数
+  内联后有一整块算术的相对位置被搬动（394 → 394 条、内容同、次序不同），所以"保序"在那里不可用，
+  两条一起看才行。
+- **DI 臂的像素判据结构性失明**（下一批也要知道）：`rtgi_di_out` 目前没有消费者，所以默认档 /
+  DI 臂 / pairwise 臂三档出图同哈希 —— 逐位相同**证明不了** DI 代数没被改坏。本轮的证据链因此是
+  三条：op21（GPU == 新镜像）+ 新旧 CPU 镜像逐位对比（新镜像 == 改前镜像，110 项 0 处不同）+
+  上面那条 SPIR-V 多重集。像素只承担"没把别的链带坏"这一半。
+- **补上 §9.6 留的那条变异自检**：把 `target * (neighbor.weightSum * plan.neighborWeight)` 的
+  `target * ` 删掉 → `just test` 红在 `tests/test_restir_gi.cppm:3492`；还原后 1240/1240 复绿，
+  多重集读数与红之前逐行相同。锚点是能红的。
+- **语言侧一条实测**（别再试第二次）：`.slang` 的访问修饰符在本仓这种 leaf（无 `module` 声明）
+  用不了 —— 给任一成员加 `private` / `internal` 会让该模块**全部**导出报 `declaration not
+  accessible`（E30600，slangc 2025.15.3）；只给字段加 `private` 则 `= {}` 起步报"没有为它初始化"
+  （E41021）。所以"`held` 只能被动作改、调用点不许直接写"这条不变量由源树锚点守（四条 pass 的文件里
+  连 `stream.held =` 都不许出现），不是语言守。
+- 遗留：pairwise 的 `counted=0`（零合格邻居）那档本轮只加了**改后**的锚点（op21 多一条子模式 +
+  镜像同步），没有改前对照 —— 它是逐条搬过来的旧代码，形状没变，所以只能说"当前口径钉住了"，
+  不能说"已证明与改前相同"。

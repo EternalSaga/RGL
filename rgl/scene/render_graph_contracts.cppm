@@ -572,7 +572,8 @@ export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
 export inline constexpr std::string_view kRestirReservoir0Name = "restir_reservoir0";
 export inline constexpr std::string_view kRestirReservoir1Name = "restir_reservoir1";
 export inline constexpr std::string_view kRestirReservoir2Name = "restir_reservoir2";
-/// 三张 reservoir 图的名字表（下标 = 图号，与 `restir_gi.slang` 的 `restirGiPack0/1/2` 同序）。
+/// 三张 reservoir 图的名字表（下标 = 图号，与 `restir_gi.slang` 的 `restirGiPackPoint /
+/// PackFacing / PackIncidence` 同序）。
 /// 装饰器申报附件、节点体领槽两处消费同一份 —— 少一张 = 节点体烘出 0 号槽，而 VVL 未必当场报。
 export inline constexpr std::array<std::string_view, 3> kRestirReservoirNames{
     kRestirReservoir0Name, kRestirReservoir1Name, kRestirReservoir2Name};
@@ -580,7 +581,8 @@ export inline constexpr std::array<std::string_view, 3> kRestirReservoirNames{
  * 候选集的**样本方差**（第 4 张半分辨率 RGBA32F，`.x` = 方差的亮度，`.yzw` 留 0）。
  *
  * 🔴 **它不是 reservoir 的一部分，所以刻意不进 `kRestirReservoirNames`**：那张表是"一个
- * reservoir 的三张图"，消费者按 `restirGiPack0/1/2` 的下标寻址；方差描述的是"这一批候选"
+ * reservoir 的三张图"，消费者按 `restirGiPackPoint / PackFacing / PackIncidence` 的下标寻址；
+ * 方差描述的是"这一批候选"
  * 而不是"被选中那一个样本"，混进那张表会让第 2 段读 reservoir 时多读一张与 reservoir
  * 无关的图。口径与"为什么不塞进三张图的空闲通道"→ `restir_gi.slang` 的「候选集的样本方差」段。
  *
@@ -680,7 +682,8 @@ export inline constexpr std::string_view kRestirSurfaceHist1Name = "restir_surfa
 export inline constexpr std::string_view kRestirSurfaceHist2Name = "restir_surface_hist2";
 
 /// init 的第 5/6/7 张输出（当前帧 primary 接收面）。🔴 **不在** `kRestirInitImageNames` 里：
-/// 那张表是"一个 reservoir 的四张面"，消费者按 `restirGiPack0/1/2` + 元数据的下标寻址；
+/// 那张表是"一个 reservoir 的四张面"，消费者按 `restirGiPackPoint / PackFacing /
+/// PackIncidence` + 元数据的下标寻址；
 /// 接收面是**另一个概念**（primary 的法向 vs reservoir 里那个 secondary 样本的法向同名不同物）。
 export inline constexpr std::array<std::string_view, 3> kRestirSurfaceImageNames{
     kRestirSurface0Name, kRestirSurface1Name, kRestirSurface2Name};

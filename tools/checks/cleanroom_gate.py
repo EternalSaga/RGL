@@ -33,17 +33,32 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-# 被禁词表。大小写不敏感匹配；`_` 结尾的那几条是函数/宏前缀，避免误伤普通英文单词。
+# 被禁词表 = (正则, 报告标签)。三条形态各不相同，为什么不用裸子串见 §"三种形态"。
+#
+# ## 三种形态（2026-11-13 改准）
+#
+# 1. **专名**（大小写不敏感子串）：只在某个外部实现的上下文里出现，误伤面为零。
+# 2. **同族专名**（同上）。
+# 3. **桥接前缀**：`REF_` + **大写开头的标识符**（`REF_AreMaterialsSimilar` 这种）。
+#    这一条**必须**带 `\b` 且**区分大小写**：
+#    · 裸子串 `REF_` 会命中 `ref_blend` / `ref_j` / `PREF_*` 这类**正常命名**——实测全仓
+#      有 135 处，那不是一个"存量"，是把闸门变成噪声；
+#    · 不区分大小写就分不出 `ref_blend`（合法）与 `REF_Material`（痕迹）；
+#    · 不带 `\b` 会命中 `DOC_POINTER_REF_ROOTS`（前缀前面是下划线）。
 BANNED = (
-    "REFIMPL",
-    "REF_",
-    "REFRIS",
+    (r"(?i)refimpl", "REFIMPL"),
+    (r"(?i)refris", "REFRIS"),
+    # PascalCase 形态：第二个字符也要求小写，把 `REF_SH` / `REF_CAM`（本仓工具里的
+    # "参考 SH / 参考机位"变量）这类**全大写缩写**排除掉。历史里真正带过来的是
+    # `REF_Material` / `REF_AreMaterialsSimilar` 这种"前缀 + 类型/函数名"。
+    (r"\bREF_[A-Z][a-z]", "REF_<PascalCase>"),
 )
 
 # 整目录豁免（前缀匹配，相对仓库根，正斜杠）。
@@ -77,13 +92,45 @@ def _git_bytes(*args: str) -> bytes:
                           check=True, capture_output=True).stdout
 
 
+def _matches(text: str) -> list[tuple[int, str]]:
+    """返回 (字符偏移, 报告标签)，按偏移排序。唯一的匹配入口——调用点不许各写一份。"""
+    found: list[tuple[int, str]] = []
+    for pattern, label in BANNED:
+        for m in re.finditer(pattern, text):
+            found.append((m.start(), label))
+    return sorted(found)
+
+
 def _scan_text(text: str, where: str, hits: list[str]) -> None:
-    low = text.lower()
-    for token in BANNED:
-        start = 0
-        while (idx := low.find(token, start)) != -1:
-            hits.append(f"{where}: {token}")
-            start = idx + len(token)
+    for _, label in _matches(text):
+        hits.append(f"{where}: {label}")
+
+
+def selftest() -> int:
+    """闸门自检：每条被禁词都必须能被"文本"与"二进制"两条路径抓到。
+
+    **为什么放进主路径**：2026-11-13 实测这道闸门**曾经恒真**——它把文本转小写之后仍拿
+    大写词去 `find`，于是"0 命中"是规则在空跑，不是仓库干净（连一个装着被禁词的探针文件
+    都能 rc=0 通过）。护栏失效时不出声，正是本仓吃过最多次亏的那类假绿，所以自检不设开关、
+    不设独立子命令，每次扫描前先跑（微秒级）。
+    """
+    bad: list[str] = []
+    # ① 每条形态必须能抓到（大小写两种写法都要）。
+    for sample in ("REFIMPL", "refimpl", "Refimpl", "REFRIS", "refris",
+                   "REF_Material", "REF_AreMaterialsSimilar"):
+        if not _matches(sample):
+            bad.append(f"漏掉了应当命中的写法 {sample!r}")
+    # ② 合法命名必须**不**命中（假阳性会让闸门被基线豁免掉，等于关掉它）。
+    for sample in ("ref_blend", "ref_j", "pref_x", "DOC_POINTER_REF_ROOTS",
+                   "transparent_gi", "screen_ref_depth", "REF_SH", "REF_CAM"):
+        if _matches(sample):
+            bad.append(f"误伤了合法写法 {sample!r}")
+    if bad:
+        for item in bad:
+            print(f"  ERROR [cleanroom] 自检失败：{item}", file=sys.stderr)
+        print("[cleanroom] 🔴 闸门自身失效（规则空跑），不给出扫描结论", file=sys.stderr)
+        return 1
+    return 0
 
 
 def history_scan(verbose: bool) -> int:
@@ -167,12 +214,13 @@ def history_scan(verbose: bool) -> int:
             size = int(fields[2])
             data = out[off:off + size]
             off += size + 1  # 内容后面的 \n
-            low = data.lower()
-            if any(t.encode() in low for t in BANNED):
+            # 二进制也走同一条匹配入口：`errors="replace"` 不会动 ASCII 字节，
+            # 所以"压缩数据里碰巧命中"仍然会被报出来（那是误报，看上下文就能排除）。
+            matched = sorted({label for _, label in _matches(data.decode("utf-8", "replace"))})
+            if matched:
                 blob_hits += 1
                 name = paths.get(sha, "(无路径：不可达对象)")
-                hits.append(f"blob {sha.decode()[:12]} @ {name}: "
-                            + ", ".join(t for t in BANNED if t.encode() in low))
+                hits.append(f"blob {sha.decode()[:12]} @ {name}: " + ", ".join(matched))
 
     print(f"[cleanroom --history] blob {len(blob_shas)} 个（含不可达）/ 提交信息 / reflog / stash；"
           f"含被禁词的 blob {blob_hits} 个")
@@ -189,6 +237,10 @@ def history_scan(verbose: bool) -> int:
 
 def main() -> int:
     verbose = "-v" in sys.argv[1:]
+    # 先自检，再扫描：闸门失效时不许给出"干净"这个结论（失败不出声 = 假绿）。
+    self_rc = selftest()
+    if self_rc != 0:
+        return self_rc
     if "--history" in sys.argv[1:]:
         return history_scan(verbose)
     files = tracked_files()
@@ -210,13 +262,9 @@ def main() -> int:
         except (UnicodeDecodeError, OSError):
             continue  # 二进制 / 读不到：不是本闸门的射程
         scanned += 1
-        low = text.lower()
-        for token in BANNED:
-            start = 0
-            while (idx := low.find(token, start)) != -1:
-                line = text.count("\n", 0, idx) + 1
-                hits.append(f"{rel}:{line}: {token}")
-                start = idx + len(token)
+        for offset, label in _matches(text):
+            line = text.count("\n", 0, offset) + 1
+            hits.append(f"{rel}:{line}: {label}")
 
     if verbose or hits:
         print(f"[cleanroom] 扫描 {scanned} 个文本文件，被禁词 {len(BANNED)} 条（豁免 "

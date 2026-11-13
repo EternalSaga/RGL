@@ -8,15 +8,16 @@
 //   ① 用 `readTaaPrevViewProj()` 把当前世界点重投影到上一帧，得到 `prevPos`；
 //   ② **唯一候选 = `prevPos`**：这就是论文口径 —— backward motion vector 指向上一帧的
 //      **同一个像素**，表面匹配通过就复用它的 reservoir。表面匹配（法向 ≥ 0.5 且线性视深
-//      相对差 ≤ 0.1，`restirGiIsValidNeighbor`）不通过 ⟹ 该处是去遮挡 / 画外，原样写 cur；
+//      相对差 ≤ 0.1，`restirGiSameReceiverSurface`）不通过 ⟹ 该处是去遮挡 / 画外，原样写 cur；
 //   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(kMaxReservoirM, maxHistoryLength · cur.M))`、
 //      `age += 1`（`age` = **样本年龄**），超过 `kMaxSampleAge = 32` 的历史直接丢（原样写 cur）；
-//   ④ Combine（从空起，规格 §4.2）+ **basic bias correction**：
-//        `pi = state.targetPdf`、`piSum = state.targetPdf · cur.M`；
+//   ④ 合并 + **basic bias correction**（累加与收尾都走 `rtgi_di_reservoir.slang::DiReservoirStream`，
+//      与 spatial 的 Basic 档同一个落点；规格 §4.2）：
+//        `pi = stream.held.targetPdf`、`piSum = stream.held.targetPdf · cur.M`；
 //        在**上一帧表面**（worldPos/normal/viewDepth，来自表面历史）上现算
 //        `temporalP = diLightTargetPdf(histSample, prevP, prevN, prevV, curMaterial)`；
 //        `pi = selectedPrevious ? temporalP : pi`、`piSum += temporalP · prevM`；
-//        `diReservoirFinalizeBiasCorrected(state, pi, piSum)`；
+//        `stream.CloseBiasCorrected(pi, piSum)`；
 //   ⑤ 写 `rtgi_di_tmp_res0/1`。
 //
 // ## 🔴 为什么不再搜索邻域（本批的行为变更）
@@ -112,7 +113,7 @@ import rtgi_di_reservoir; // DiReservoir / unpack / pack / combine / finalize
                       //   / finalizeBiasCorrected
 import rtgi_hemi;         // hashU / u01（确定性随机数）
 import restir_gi;         // RestirGiMaterial / restirGiMakeMaterial / restirGiLuminance
-                      //   / restirGiIsValidNeighbor（表面匹配的唯一实现）
+                      //   / restirGiSameReceiverSurface（表面匹配的唯一实现）
 
 struct RtgiDiTemporalPush
 {
@@ -216,7 +217,8 @@ DiReservoir temporalResample(int2 p)
     const float d = g_depth.Load(int3(p, 0));
     if (d >= kFarDepth)
     {
-        return diReservoirEmpty();
+        const DiReservoir empty = {};
+        return empty;
     }
 
     uint maxLights = 0u;
@@ -226,7 +228,8 @@ DiReservoir temporalResample(int2 p)
         g_curRes1.Load(int3(p, 0)));
     if (!diReservoirIsValid(cur, maxLights))
     {
-        return diReservoirEmpty();
+        const DiReservoir empty = {};
+        return empty;
     }
     // 首帧 / 历史图换代：新图内容未定义 ⟹ 原样写 cur（与"历史不可用"同一支，逐位等价）。
     if (push.historyValid == 0u)
@@ -270,7 +273,7 @@ DiReservoir temporalResample(int2 p)
     const DiHistSurface histSurface = histSurfaceAt(histPos);
     if (!histSurface.valid)
         return cur;
-    if (!restirGiIsValidNeighbor(N, histSurface.nrm, prevClip.w, histSurface.viewDepth,
+    if (!restirGiSameReceiverSurface(N, histSurface.nrm, prevClip.w, histSurface.viewDepth,
            kNormalThreshold, kDepthThreshold))
         return cur;
 
@@ -320,21 +323,20 @@ DiReservoir temporalResample(int2 p)
     // 🔴 已知偏离：材质取**当前**帧那份（没有上一帧材质 G-buffer；见文件头）。
     const float temporalP = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material);
 
-    // ── ⑤ Combine + basic bias correction（规格 §4.2）──
+    // ── ⑤ 合并 + basic bias correction（规格 §4.2）──
     // `random = 0.5`（规格 §4.2：`Combine(state, cur, 0.5, cur.targetPdf)`，cur 是"当前帧这一条流"）。
-    DiReservoir state = diReservoirEmpty();
-    diReservoirCombine(state, cur, 0.5, cur.targetPdf);
-    const bool selectedPrevious = diReservoirCombine(state, hist,
-        u01(hashU(salt)), tHist);
+    DiReservoirStream stream = {};
+    stream.MergeUpstream(cur, 0.5, cur.targetPdf);
+    const bool selectedPrevious = stream.MergeUpstream(hist, u01(hashU(salt)), tHist);
     // `pi` 的默认 = 被选样本在**当前**面上的 target；历史被选中时换成它在**上一帧**面上的
     // target（`temporalP`）。`piSum` = 当前面贡献（t̂·M_cur）+ 上一帧面贡献（temporalP·prevM）。
-    float pi = state.targetPdf;
-    float piSum = state.targetPdf * cur.M;
+    float pi = stream.held.targetPdf;
+    float piSum = stream.held.targetPdf * cur.M;
     if (selectedPrevious)
         pi = temporalP;
     piSum += temporalP * prevM;
-    diReservoirFinalizeBiasCorrected(state, pi, piSum);
-    return state;
+    stream.CloseBiasCorrected(pi, piSum);
+    return stream.held;
 }
 
 [shader("compute")]

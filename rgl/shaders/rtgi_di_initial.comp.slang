@@ -8,8 +8,8 @@
 //
 //   · 射线**被遮挡** ⟹ 该像素写空 reservoir（`M = 0`）—— 选中样本不可见，与"没有有效样本"
 //     同形；表面历史上一步已经写好，不受影响；
-//   · 射线**未被遮挡** ⟹ 把 RIS 结果**归一化**（`diReservoirFinalize`）后存进 DI reservoir 的
-//     两张 full-res RGBA32_UINT（`rtgi_di_res0/1`）。
+//   · 射线**未被遮挡** ⟹ 把 RIS 结果**收尾归一化**（`DiReservoirStream::Close`）后存进 DI
+//     reservoir 的两张 full-res RGBA32_UINT（`rtgi_di_res0/1`）。
 //
 // 另外写两张**本帧表面历史**（`rtgi_di_surf0/1`）——下一帧 temporal 的重投影遮挡校验原料。
 //
@@ -36,12 +36,13 @@
 // ## RIS 口径
 //
 // 灯选择概率 = 均匀 `1 / maxLights`（**空槽也计入**，保持齐全概率）。
-// `risWeight = target / selectionPdf = target · maxLights`；
-// `weightSum += risWeight`、`M++`、`random · weightSum < risWeight` 时选中。
-// 选中后做一次 `diReservoirFinalize` ⟹ **存下去的是 inverse PDF**，final shading 直接乘。
+// `risWeight = target / selectionPdf = target · maxLights`；累加、选中判据、收尾都走
+// `rtgi_di_reservoir.slang::DiReservoirStream`（`CountCandidate` 记空槽那一条的候选数、
+// `MergeRaw` 交样本与权重、`Close` 收尾）—— 于是这里的 RIS 与 temporal / spatial 的合并不可能
+// 长成两套判据。
 //
 // `M` = **全部 maxLights 个候选**（含空槽；选择概率 1/maxLights 的分母），不是有效灯数。
-// 无效/天空/无选中 → reservoir 两张图都写 `float4(0,0,0,0)`（`M = 0` 即无效）；但**表面历史
+// 无效/天空/无选中 → reservoir 两张图都写 `uint4(0,0,0,0)`（`M = 0` 即无效）；但**表面历史
 // 仍照写**（表面存在与否与灯是否被选中无关，temporal 的重投影校验要用它）。
 //
 // ## 表面历史通道（唯一声明点；读端 = `rtgi_di_temporal.comp.slang`）
@@ -55,7 +56,7 @@
 // 🔴 视深为什么存 view-space z：深度项要比的是**线性视深**（规格 §2.5：`surf1.w` 存
 // `view-space z`，与 `prevViewProj * P` 的 `.w` 同测度），深度缓冲值是 NDC 非线性量，两帧
 // 不能直接比；`sceneViewDepth(P)` 与 `prevViewProj * P` 的 `.w` 同测度（理由与 GI 链的
-// `restirGiIsValidNeighbor` 同一条）。
+// `restirGiSameReceiverSurface` 同一条）。
 //
 // ## 确定性
 //
@@ -148,13 +149,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     const uint pixelIndex = tid.y * push.fullW + tid.x;
     const float selectionPdf = 1.0 / float(max(push.maxLights, 1u));
 
-    // RIS 累加器。`selectedSample` 先给一个合法初值，选中后才被真正使用（`hasSelection` 判点）。
-    float rawWeightSum = 0.0;
-    uint M = 0u;
-    float selectedTarget = 0.0;
+    // RIS 累加走 reservoir 代数那同一个落点（`rtgi_di_reservoir.slang::DiReservoirStream`）：
+    // 选中判据与候选数记账因此与 temporal / spatial 结构上同源，不在这儿再抄一份。
+    // `selectedSample` / `selectedType` 只为**下面那根样本有效性射线**存在（射线的终点与 TMax
+    // 要样本位置与灯类型）；reservoir 那一侧的身份与两条账全由累加器记，不在外面养副本 ——
+    // 连"有没有选中"都不另存一个 bool：累加器只在选中时写 `targetPdf`，所以 `targetPdf > 0`
+    // 就是"选过"，两处判据同源。
+    DiReservoirStream stream = {};
     uint selectedType = kDiLightTypeDirectional;
-    uint selectedLightIndex = 0u;
-    bool hasSelection = false;
     DiLightSample selectedSample;
     selectedSample.position = float3(0.0, 0.0, 0.0);
     selectedSample.normal = float3(0.0, 0.0, 0.0);
@@ -163,9 +165,10 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     for (uint i = 0u; i < push.maxLights; ++i)
     {
-        // 🔴 M 必须数**全部** maxLights 个候选（含空槽）：选择概率是 1/maxLights，空槽也占一格；
-        //    只数有效灯会让 RIS 归一化按 16/validCount 偏亮（bistro 12 灯 + 4 空槽 = 1.33×）。
-        ++M;
+        // 🔴 候选数必须数**全部** maxLights 条（含空槽）：选择概率是 1/maxLights，空槽也占一格；
+        //    只数有效灯会让 RIS 归一化按 16/validCount 偏亮（bistro 12 灯 + 4 个空槽 = 1.33×）。
+        //    所以计数走在两条 `continue` 前面，且与"交样本"分家（规格 §9 第 10 行 = 本仓口径）。
+        stream.CountCandidate();
         const GpuLight g = g_diLights[i];
         // 空槽（color = 0）跳过；选择概率仍然按 1/maxLights 均匀。
         if (restirGiLuminance(g.color.rgb) <= 0.0)
@@ -184,20 +187,23 @@ void main(uint3 tid : SV_DispatchThreadID)
             ? diSampleDirectionalLight(light, P)
             : diSamplePointLight(light, P);
         const float target = diLightTargetPdf(sample, P, N, V, material);
-        const float risWeight = target / max(selectionPdf, 1e-8);
-        rawWeightSum += risWeight;
+        // 本仓 Stage 1 只送 delta 灯（点光 / 方向光）：样本值就是灯辐亮度，不再乘立体角密度，
+        // 所以 `MergeRaw` 里那个 `solidAnglePdf` 因子恒 1（规格 §2.4 的量纲那一节）。
+        // 灯身份 = 循环下标；`age = 0u`（本帧新生成的样本没有跨帧血统）、`sampleUV = 0`
+        // （delta 灯的采样参数在本 Stage 恒 0）。两者都由下面的零初始化给出，不重复赋。
+        DiReservoir src = {};
+        src.lightIndex = i;
         const float random = u01(hashU(pixelIndex * 23u + push.frameIndex * 37u + i + 1013u));
-        if (random * rawWeightSum < risWeight)
+        if (stream.MergeRaw(src, random, target, selectionPdf, 1.0))
         {
-            hasSelection = true;
-            selectedTarget = target;
             selectedType = type;
-            selectedLightIndex = i;
             selectedSample = sample;
         }
     }
 
-    if (!hasSelection || selectedTarget <= 0.0 || M == 0u)
+    // "到底有没有选中一条样本" = 累加器写没写过 `targetPdf`（它只在选中时被写），所以这里不再
+    // 养一个平行的 `hasSelection`。`M == 0` 那一支留给 `maxLights = 0` 的退化输入。
+    if (stream.held.targetPdf <= 0.0 || stream.held.M == 0.0)
     {
         g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
         g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
@@ -230,15 +236,12 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // ── 存 reservoir（Stage 4a：**先归一化再存**，final shading 直接乘 weightSum）──
-    // `sampleU/V` 恒 0（delta 灯）；`age` 恒 0（样本年龄从本帧开始，temporal 才推进）。
-    DiReservoir r = diReservoirEmpty();
-    r.lightIndex = selectedLightIndex;
-    r.weightSum = rawWeightSum;
-    r.M = float(M);
-    r.targetPdf = selectedTarget;
-    diReservoirFinalize(r);
-    const DiReservoirBits bits = diReservoirEncode(r);
+    // ── 存 reservoir（Stage 4a：**先收尾再存**，final shading 直接乘 weightSum）──
+    // 两条账与选中样本的身份（`lightIndex` / `targetPdf`）都在 `stream.held` 里，收尾只需一步；
+    // `sampleUV` 恒 0（delta 灯）、`age` 恒 0（样本年龄从本帧开始，temporal 才推进）——两者都是
+    // 零初始化给的，不重复赋（规格 §2.4 的 `age = 0` ⟺ 本帧新生成）。
+    stream.Close();
+    const DiReservoirBits bits = diReservoirEncode(stream.held);
     g_outRes0[p] = bits.sample;
     g_outRes1[p] = bits.evidence;
 }

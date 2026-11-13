@@ -303,8 +303,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   的位置。BRDF 对 radiance 线性，与"算完再乘"逐式等价，但规格是前者，照它写。
     float visibility = 1.0;
     RayDesc visRd;
-    if (restirGiSampleRay(P, reservoir.position, reservoir.normal, sky, kFinalVisTMin, push.tMax,
-            visRd))
+    if (restirGiSampleRay(P, reservoir.hit.point, reservoir.hit.facing, sky, kFinalVisTMin,
+            push.tMax, visRd))
     {
         RayQuery<RAY_FLAG_NONE> vq;
         vq.TraceRayInline(g_tlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFFu, visRd);
@@ -327,9 +327,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (initialValid)
     {
         const float3 finalDir = restirGiSampleDir(
-            reservoir.position, reservoir.normal, sky, P);
+            reservoir.hit.point, reservoir.hit.facing, sky, P);
         const float3 initialDir = restirGiSampleDir(
-            initial.position, initial.normal, initialSky, P);
+            initial.hit.point, initial.hit.facing, initialSky, P);
         const RestirGiBrdfSplit finalTrue = restirGiBrdfSplit(N, V, finalDir, material);
         const RestirGiBrdfSplit initialTrue = restirGiBrdfSplit(N, V, initialDir, material);
         RestirGiMaterial roughMaterial = material;
@@ -439,13 +439,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   **对照臂同样吃这个差**（它的 fixed 也是 fp16），所以两臂可比、本刀不引入新误差源；
     //   真要收它，改的是 fixed 的格式而不是这里。
     const float var = restirGiUnpackVariance(meta);
-    const float varScale = reservoir.weightSum * reservoir.weightSum;
+    const float varScale = reservoir.est.weight * reservoir.est.weight;
     // 真 NRD 的 hitDist：用被选中样本（final reservoir）到接收面的世界距离，按 NRD 的
     // `REBLUR_FrontEnd_GetNormHitDist` 归一化。自研尾不读 `.a`，仍写 0（保持 `.a` 语义不变）。
     float normHitDist = 0.0;
     if (push.splitSpecular != 0u)
     {
-        const float hitDist = sky ? push.tMax : length(reservoir.position - P);
+        const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P);
         normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness);
         g_out2[px] = float4(specularDemod, normHitDist);
     }

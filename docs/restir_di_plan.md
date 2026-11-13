@@ -126,7 +126,7 @@ delta 光极限口径（点光把 `1/d²` 折进 `sampleValue`，即本仓的 `r
 | `targetPdf` | 被选中样本的 target PDF |
 | `age` | **样本年龄**：样本被首次选中起过了几帧（initial 0、temporal +1；本仓自定上限 32） |
 
-规格的 reservoir 还有 `canonicalWeight`（pairwise MIS，§2.4），本仓作为 pass 内暂存、不编码。
+规格里 pairwise MIS（§2.4）还带一份过权记账（那边叫 `canonicalWeight`）；本仓**不把它做成 `DiReservoir` 字段**，它只活在 pass 内的 `DiReservoirStream.canonicalCredit`，不进两张 rgba32_uint 通道（净室 W2 之后 `DiReservoir` 仍是四字段）。
 参考实现的 `visibility` / `spatialDistance`（可见性复用）已删除（2026-11-13，规格 §9 第 31 行）。
 
 ### 2.3 pass 顺序与乒乓
@@ -156,7 +156,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
 | 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ 写空 reservoir，不存可见性）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**。**无 boiling filter**（2026-11-13 删除；论文没有这条机制，规格 §9 第 30 行）、**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换/沸腾不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS；要接回 firefly 抑制需先有本仓读数 + 能红的判据 |
-| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选；**`spatialDistance` 累加也已删除**（随可见性复用，规格 §9 第 31 行）。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
+| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + 一份 pass 内过权记账）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选；**`spatialDistance` 累加也已删除**（随可见性复用，规格 §9 第 31 行）。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
 | 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：`res0` = 权重/身份、`res1 = (M, age, 0, 0)`、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
 | 灯索引跨帧映射 | 灯索引翻译表（灯集合/顺序可变；规格 §9 第 13 行） | DI 4c-2：仍是 **identity**（沿用下标），兜底 = `diLightIdentityHash`（纯函数：`count` + 每灯 `color` + `params.x` 范围 + `params.y` 类型，**不含 position/direction**），**身份变 ⟹ temporal 丢一帧历史**（`historyValid=0`）。🔴 位置随 `RenderOrigin` snap 变但灯没换，不该误触发（4c-2 初版整块 1024B hash 实测一次抓图误重置 4 次，已改）。覆盖「少一盏/换一盏」，但**不做索引翻译**；残余风险 = 同槽换「类型/颜色/范围全同、位置不同」的灯不会触发（错几帧权重，不崩） | **已知偏离（hash 兜底）** | `vkresources_di_lights.cppm`、`rtgi_di_impl.cppm` | 4c-3/后续若要灯集合顺序稳定下的连续复用，才需要翻译表 |
 | 支持光源范围 | 面光 / 环境光 / IES / shaping（完整光源类型集；规格 §4.1 只列本地灯 / 无限远 / 环境 / BRDF 四类源） | Stage 1 只 point + directional | **scope cut**（面光/环境光留到后续阶段） | `rtgi_di_light.slang` 的 `type` 只有 0/1 | Stage 1 明示 |
@@ -164,6 +164,14 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 | initial sample 来源（GI） | DI 对次级面着色（规格 §9 第 1 行） | K=4 余弦候选 | **scope cut**（Stage 5 替换/补充） | `restir_init.comp.slang` | Stage 5 |
 
 ## 4. 分阶段计划
+
+> **名字对照（2026-11-13 净室 W2）**：下面各 Stage 里出现的 `diReservoirStream` /
+> `diReservoirCombine` / `diReservoirFinalize` / `diReservoirFinalizeBiasCorrected` /
+> `diReservoirFinalizePairwise` / `diMFactor` / `diPairwiseMisWeight` / `canonicalWeight`
+> 是**当时**的名字。现在这些代数收在 `DiReservoirStream` 的 `MergeRaw` / `MergeUpstream` /
+> `MergePairwiseNeighbor` / `ReweightCenter` / `Close` / `CloseBiasCorrected` / `ClosePairwise`
+> 与两个纯函数 `diCandidateShrink` / `diBalanceShare` 里，记账字段叫 `canonicalCredit`；
+> 逐条对照与新形态的理由 → `docs/restir_cleanroom_plan.md` §9.7。
 
 ### Stage 1（已落地 2026-11-12）：灯采样纯函数契约 + 测试
 
@@ -304,7 +312,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   乘 finalized weightSum → `rtgi_di_out`）。
 - **spatial 的口径**（规格 §5.1 的 DI spatial 默认档）：
   1 样本 / 半径 32 个**全分辨率**像素 / 法向 `dot >= 0.5` / 线性视深相对差 `<= 0.1` /
-  完整材质相似（`restirGiAreMaterialsSimilar`）。邻居下标 = 8192 项归一化圆盘表（与 GI spatial
+  完整材质相似（`restirGiSameSurfaceKey`）。邻居下标 = 8192 项归一化圆盘表（与 GI spatial
   **同一份表**、同一个 `makeRestirNeighborOffsets`）× 半径，再**反射夹回**
   （反射夹回，与 `restir_spatial.comp.slang` 同一条式子；规格 §2.7 / §3.3）。
   合并代数 = 与 temporal 同一个 leaf（`empty → combine(center,0.5) → combine(nb,random) → finalize`）。
@@ -552,7 +560,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   · `rtgi_di_temporal.comp.slang`：删 `kTemporalNeighborCount` / `kTemporalNeighborRadius` /
     抖动 / `foundNeighbor` / `break`，`prevPos` 成为唯一候选；删 `uniformRandomNumber` 与
     `push.enablePermutationSampling` 的消费。**保留**：重投影与出画判定、`prevClip.w` 作期望
-    视深、`restirGiIsValidNeighbor` 表面匹配、M 钳制、`age += 1`、非法/无效历史原样写 `cur`、combine、
+    视深、`restirGiSameReceiverSurface` 表面匹配、M 钳制、`age += 1`、非法/无效历史原样写 `cur`、combine、
     basic bias correction、（当时还保留的）沸腾过滤 —— 后者已于 2026-11-13 删除。
     （当时"保留"的 `hist.spatialDistance += (histPos − prevPos)` 也已于 2026-11-13 随可见性复用删除。）
   · `rtgi_di_reservoir.slang`：删 `diApplyPermutationSampling`。

@@ -22,8 +22,9 @@
 //
 // ## 输入槽位（每个 case 32 个 float）
 //
-//   [0] op                    0=Make 1=Combine 2=Finalize 3=FinalizeBiasCorrected
-//                             4=Shade 5=Pack 6=Unpack 7=Empty
+//   [0] op                    0=Make（`Push` 的 target 取 1）1=合并（`PushNormalized`）
+//                             2=收尾 basic（`Close`）3=收尾 bias-corrected（`Close`）
+//                             4=Shade 5=Pack 6=Unpack 7=空状态（零初始化）
 //                             8=NRD normal/roughness 9=NRD radiance/hitDist
 //                             10=NRD motion 11=NRD confidence 12=NRD demod roundtrip
 //                             13=Jacobian（+ Validate 成对）14=TargetPdf（**标准 BRDF 口径**）
@@ -35,20 +36,24 @@
 //                             20=DiLight（DI 灯采样纯函数契约：点光/方向光 + target PDF）
 //                             21=DiReservoir（DI reservoir 代数：pack/unpack 往返 / combine /
 //                                finalize；被测 = `rtgi_di_reservoir.slang` 真模块）
-//   [1] random                Combine 的随机数
-//   [2] targetPdf             Combine 的 incoming 目标 PDF
-//   [3] selectedTargetPdf     Finalize(basic) 的被选中样本目标 PDF
-//   [4] numerator             FinalizeBiasCorrected 的分子
-//   [5] denominator           FinalizeBiasCorrected 的分母
+//   [1] random                合并（`PushNormalized`）的随机数
+//   [2] targetPdf             合并的 incoming 目标 PDF
+//   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
+//   [4] numerator             收尾 bias-corrected 档的分子
+//   [5] denominator           收尾 bias-corrected 档的分母
 //   [6..8]   A.position       [9..11]  A.normal       [12..14] A.radiance
 //   [15]     A.pdf            [16]     A.weightSum    [17]     A.M          [18] A.age
+//          ⚠ 上面这些槽名 = **C++ 侧协议 struct**（`Fields`）的字段，不是引擎 reservoir 的
+//            字段；引擎侧对应 `est.weight` / `est.pooled` / `est.tenure`（规格 §2.1 的
+//            `weightSum` / `M` / `age`）。协议名不跟着改：改它要连动 21 个 op 的期望表，
+//            而它只是测试协议、不是引擎契约。
 //   [19..21] B.position       [22..24] B.normal       [25..27] B.radiance
 //   [28]     B.pdf
 //   [29..31] 保留（op14 复用为 albedo 的 y/z，见下面那张表；其余 op 恒 0）
 //
 // ## op13 / op14 / op17 复用哪些槽（名字按各自的语义读，不是 reservoir 字段）
 //
-//   op13（Jacobian）  A.position = **当前接收面**位置，A.normal = **样本**位置，
+//   op13（Jacobian + `restirGiKeepJacobian`）  A.position = **当前接收面**位置，A.normal = **样本**位置，
 //                     A.radiance = **样本法向**，B.position = **旧接收面**位置。
 //     输出 [0]=未钳制 J、[1]=Validate 的 bool（1=留 / 0=丢）、[2]=钳制后的 J、[3]=1.0（跑到了）。
 //     🔴 本 op 存在的理由 = 本刀把退化分支从 `return 1` 改成 `return 0`，而 CPU 那份镜像
@@ -63,7 +68,7 @@
 //          [3]=真密度 p（`cosToSolidAnglePdf`，见下面那条为什么还留着它）。
 //     🔴 **口径变了，说清免得读成笔误**：旧 op14 的 target 是 `lum(L)·cos/π`（B′ 的替身），
 //        现在是 `lum(L ⊙ brdfTimesNoL)`，**不再含采样密度**。那为什么 [3] 还要交回密度？
-//        因为 `p = cos/π` 这条测度**仍然承重**（`restirGiMake` 的 `weightSum = 1/p`、
+//        因为 `p = cos/π` 这条测度**仍然承重**（`Push` 的 `est.weight = 1/p`、
 //        `restirGiJacobian` 的测度对账都靠它），而 [1] 与 [3] 摆在一起才是它的机器判据：
 //        `cosToSolidAnglePdf` 退化成 `return cosTheta` ⟹ [1] == [3]，本条红（M14）。
 //        三条一起交回（target / 余弦 / 密度）还同时钉住"target 里**没有**密度"：
@@ -80,16 +85,17 @@
 //     B 材质：B.radiance = albedo、B.pdf = metallic、B.weightSum = roughness。
 //     两侧都经 `restirGiMakeMaterial` 构造（钳 roughness 下限 0.03，与产品同一个构造点）。
 //     输出（16 槽）：
-//       [0] = `restirGiAreMaterialsSimilar(a, b)` 的 bool
-//       [1] = roughness 子判据 bool（`restirGiCompareRelativeDifference`，阈值 0.5）
+//       [0] = `restirGiSameSurfaceKey(ka, kb)` 的 bool（ka/kb = 两侧的表面键）
+//       [1] = roughness 子判据 bool（`restirGiWithinRelativeTolerance`，阈值 0.5）
 //       [2] = specularF0 子判据 bool（亮度差 ≤ 0.25）
 //       [3] = albedo 子判据 bool（亮度差 ≤ 0.25）
-//       [4] = `luminance(restirGiSpecularF0(a))`
-//       [5] = `luminance(restirGiSpecularF0(b))`
-//       [6] = `luminance(a.albedo)`
-//       [7] = `luminance(b.albedo)`
+//       [4] = `ka.reflectivity`（= `luminance(restirGiSpecularF0(a))`）
+//       [5] = `kb.reflectivity`（= `luminance(restirGiSpecularF0(b))`）
+//       [6] = `ka.albedoLuma`（= `luminance(a.albedo)`）
+//       [7] = `kb.albedoLuma`（= `luminance(b.albedo)`）
 //       [8] = 1.0（跑到本分支的哨兵）、[9..14] = 0、[15] = 1.0
-//     🔴 存在的理由 = `restirGiAreMaterialsSimilar` 是 `restir_gi.slang` 的**真函数**，
+//     🔴 存在的理由 = `restirGiSurfaceKeyOf` / `restirGiSameSurfaceKey` 是 `restir_gi.slang`
+//        的**真函数**，
 //        CPU 那份镜像不会因为它改错而红。三个子判据分别交回 ⟹ "整体恒真/恒假" 与
 //        "某一半写反了" 分得开；[4..7] 又钉住 `restirGiSpecularF0` 的
 //        `lerp(0.04, albedo, metallic)` 真的被算出来（不是只回一个 bool）。
@@ -151,14 +157,15 @@
 //
 // ## 输出槽位（每个 case 16 个 float）
 //
-//   [0..3]   reservoir pack0 = (position.xyz, weightSum)
-//   [4..7]   reservoir pack1 = (normal.xyz, M)
-//   [8..11]  reservoir pack2 = (radiance.xyz, age)
+//   [0..3]   `restirGiPackPoint` = (`hit.point.xyz`, `est.weight`)   ← 规格 position/weightSum
+//   [4..7]   `restirGiPackFacing` = (`hit.facing.xyz`, `est.pooled`) ← normal / M
+//   [8..11]  `restirGiPackIncidence` = (`est.incidence.xyz`, `est.tenure`) ← radiance / age
 //   [12..14] final shading = restirGiShade(r)
-//   [15]     op1 = Combine 的 selected 标志（1/0）；其余 op = restirGiIsValid(r)
+//   [15]     op1 = 合并（`PushNormalized`）的 selected 标志（1/0）；其余 op = restirGiIsValid(r)
 //
 // op6（Unpack）是唯一例外：它的 [0..11] 是**手工展开**的 unpacked 字段，而不是 pack 回去：
-//   [0..2]=position [3]=weightSum [4..6]=normal [7]=M [8..10]=radiance [11]=age
+//   [0..2]=`hit.point` [3]=`est.weight` [4..6]=`hit.facing` [7]=`est.pooled`
+//   [8..10]=`est.incidence` [11]=`est.tenure`
 // 理由：如果 pack 与 unpack 在 `restir_gi.slang` 里被同一个通道交换同时改掉，pack→unpack→pack
 // 的往返仍然会通过；只有让 C++ 侧按**语义字段**读回，才能让「位置读到法向」这种交换变红。
 
@@ -210,7 +217,7 @@ static const uint kOpTargetPdf = 14u;
 // 🔴 **编号不复用**（与 op21 的 8 号槽同一条纪律）：旧日志/旧案号指到 15 时不该打到别的 op 上。
 // 该分支现在恒写 0 并置 [15]=1（"跑到本分支"），C++ 侧已没有 case 喂它。
 static const uint kOpBoiling = 15u;
-// 表面匹配判据（`restirGiIsValidNeighbor` + `restirGiCompareRelativeDifference`）的 op。
+// 表面匹配判据（`restirGiSameReceiverSurface` + `restirGiWithinRelativeTolerance`）的 op。
 // 槽位：A.normal = 当前法向、B.normal = 另一法向、A.pdf = 当前视深、B.pdf = 另一视深、
 //       A.weightSum = normalThreshold、B.weightSum = depthThreshold。
 static const uint kOpValidNeighbor = 16u;
@@ -229,25 +236,26 @@ static const uint kOpDiLight = 20u;
 // DI reservoir 代数（`rtgi_di_reservoir.slang`；Stage 4a）。槽位见文件头 op21。
 static const uint kOpDiReservoir = 21u;
 // op21 的子模式（选择子 = [3] selectedTargetPdf 槽；Stage 4c-2 起编号重排）。
+// 🔴 编号是**协议**：删除的机制留下的号位不复用（下面 5/6/8/9），改名字可以、改号不行。
 static const uint kDiResPack = 0u;             // 打包位布局（输出各分量的整数）
 static const uint kDiResUnpack = 1u;           // 手工组装 packed 分量 → unpack（语义字段）
-static const uint kDiResCombine = 2u;          // combine 选中/不选中（含 age 拷贝）
-static const uint kDiResFinalize = 3u;         // 朴素 finalize
+static const uint kDiResMergeUpstream = 2u;    // 流进一条已收尾的上游（选中/不选中，含 age 拷贝）
+static const uint kDiResClose = 3u;            // 朴素收尾
 static const uint kDiResSpatialSame = 4u;      // 同一 finalized reservoir 合并两次（spatial 自证）
 // 5/6 号槽位原为 storeVisibility / reuseVisibility，随可见性复用删除（2026-11-13，规格 §9 第 31 行）；
 // 编号**不复用**，分支恒写 0（"不适用"）。
 static const uint kDiResStoreVisibility = 5u;
 static const uint kDiResReuseVisibility = 6u;
-static const uint kDiResBiasCorrected = 7u;    // bias-corrected finalize
+static const uint kDiResCloseBias = 7u;        // bias-corrected 收尾
 // 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9 偏离表）；
 // 编号**不复用**，免得旧日志/旧案号指到别的子模式。
 // 9 号槽位原为 DI 沸腾判据，随同一刀删除（2026-11-13）；编号**不复用**，分支恒写 0。
 static const uint kDiResBoiling = 9u;
 static const uint kDiResBiasSame = 10u;        // bias-corrected 同值自证（pi=t, piSum=t·M）
-static const uint kDiResMFactor = 11u;         // pairwise 的 MFactor
-static const uint kDiResPairwiseWeight = 12u;  // pairwise 的 balance-heuristic 权重
-static const uint kDiResStream = 13u;          // `Stream`（规格 §4.3；选中/不选中）
-static const uint kDiResPairwiseSeq = 14u;     // canonical + 1 neighbor 的 pairwise 两步序列
+static const uint kDiResShrink = 11u;          // pairwise 的候选数因子
+static const uint kDiResShare = 12u;           // pairwise 的平衡份额
+static const uint kDiResMergeRaw = 13u;        // 流进一条原始候选（规格 §4.1；选中/不选中）
+static const uint kDiResPairwiseSeq = 14u;     // 中心样本 + 0/1 个邻居的 pairwise 序列
 // op21 的 B 侧槽位补充（encode 把 B.reserved30 写在 [30]）。
 static const uint kBReserved30 = 30u;
 
@@ -277,32 +285,41 @@ void outAt(uint caseIdx, uint slot, float value)
     g_out[uint2(caseIdx * kOutFloats + slot, 0u)] = value;
 }
 
+/// A 侧的 reservoir：经引擎**真**累加器建出来 —— `Push` 的 target 取 1、random 取 0
+/// ⟹ `est.weight` 恰等于这条候选自己的 `1/pdf`、`est.pooled` = 1、身份栏 = 这条候选，
+/// 也就是规格 §3.1 Make 步的产物。测试侧**不**自己写 `1/pdf`：那样 op0 就是在测测试自己。
 RestirGiReservoir makeA(uint caseIdx)
 {
-    return restirGiMake(inVec3(caseIdx, kAPosition), inVec3(caseIdx, kANormal),
-        inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf));
+    RestirGiStream stream = {};
+    stream.Push(inVec3(caseIdx, kAPosition), inVec3(caseIdx, kANormal),
+        inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf), 1.0, 0.0);
+    return stream.acc;
 }
 
+/// B 侧同上（op1 用它当"被合并进来的上游 reservoir"）。
 RestirGiReservoir makeB(uint caseIdx)
 {
-    return restirGiMake(inVec3(caseIdx, kBPosition), inVec3(caseIdx, kBNormal),
-        inVec3(caseIdx, kBRadiance), inAt(caseIdx, kBPdf));
+    RestirGiStream stream = {};
+    stream.Push(inVec3(caseIdx, kBPosition), inVec3(caseIdx, kBNormal),
+        inVec3(caseIdx, kBRadiance), inAt(caseIdx, kBPdf), 1.0, 0.0);
+    return stream.acc;
 }
 
-/// 把 A 的 weightSum/M/age 覆盖成输入值（Finalize/Pack 用例要“不经过 Make 的 reservoir”）。
+/// 把 A 的 weight/pooled/tenure（规格的 `weightSum` / `M` / `age`）覆盖成输入值
+/// （Close/Pack 用例要"不经过 Push 的累加状态"）。
 void overrideWeightFields(inout RestirGiReservoir r, uint caseIdx)
 {
-    r.weightSum = inAt(caseIdx, kAWeightSum);
-    r.M = uint(round(inAt(caseIdx, kAM)));
-    r.age = uint(round(inAt(caseIdx, kAAge)));
+    r.est.weight = inAt(caseIdx, kAWeightSum);
+    r.est.pooled = uint(round(inAt(caseIdx, kAM)));
+    r.est.tenure = uint(round(inAt(caseIdx, kAAge)));
 }
 
 /// 统一输出：pack 三行 + shade + flag。
 void writePacked(uint caseIdx, const RestirGiReservoir r, float flag)
 {
-    const float4 p0 = restirGiPack0(r);
-    const float4 p1 = restirGiPack1(r);
-    const float4 p2 = restirGiPack2(r);
+    const float4 p0 = restirGiPackPoint(r);
+    const float4 p1 = restirGiPackFacing(r);
+    const float4 p2 = restirGiPackIncidence(r);
     outAt(caseIdx, 0u, p0.x);
     outAt(caseIdx, 1u, p0.y);
     outAt(caseIdx, 2u, p0.z);
@@ -330,42 +347,55 @@ void main(uint3 tid : SV_DispatchThreadID)
     const uint op = uint(round(inAt(caseIdx, kOp)));
 
     // 每个 case 的默认返回值（op 分支一定会覆盖它；这里只是让编译器看到初始化）。
-    RestirGiReservoir r = restirGiEmpty();
+    // 🔴 `= {}` 就是引擎定义的"空状态"（`est.pooled == 0` ⟹ `restirGiIsValid` 为假），
+    //   op7 钉的正是这件事；哪天零初始化不成立了，op7 会红而不是静默给出随机值。
+    RestirGiReservoir r = {};
     float flag = 0.0;
 
     switch (op)
     {
-    case 0u:  // Make：pdf>0 / pdf<=0 两条路径都由同一个函数覆盖
+    case 0u:  // Make（规格 §3.1 的第一步）：pdf>0 / pdf<=0 两条路径都由同一个 `Push` 覆盖
         r = makeA(caseIdx);
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
         break;
 
-    case 1u:  // Combine：选中/不选中两条路径
+    case 1u:  // 合并（`PushNormalized`）：选中/不选中两条路径
         {
-            r = makeA(caseIdx);
+            // A 先作为初始候选进累加器（= 上一条），再把 B 当"上游 reservoir"合进来 ——
+            // 与生产链第 2/3 段走的是同一个成员函数，测试侧不另写合并式。
+            RestirGiStream stream = {};
+            stream.acc = makeA(caseIdx);
             const RestirGiReservoir incoming = makeB(caseIdx);
-            const bool selected = restirGiCombine(r, incoming,
-                inAt(caseIdx, kRandom), inAt(caseIdx, kTargetPdf));
+            const bool selected = stream.PushNormalized(incoming,
+                inAt(caseIdx, kTargetPdf), inAt(caseIdx, kRandom));
+            r = stream.acc;
             flag = selected ? 1.0 : 0.0;
         }
         break;
 
-    case 2u:  // Finalize basic（分母 = selectedTargetPdf · M）
-        r = makeA(caseIdx);
-        overrideWeightFields(r, caseIdx);
-        restirGiFinalize(r, inAt(caseIdx, kSelectedTargetPdf));
+    case 2u:  // Close 的 basic 档（分母 = selectedTargetPdf · pooled）
+        {
+            RestirGiStream stream = {};
+            stream.acc = makeA(caseIdx);
+            overrideWeightFields(stream.acc, caseIdx);
+            stream.Close(1.0, inAt(caseIdx, kSelectedTargetPdf) * float(stream.acc.est.pooled));
+            r = stream.acc;
+        }
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
         break;
 
-    case 3u:  // FinalizeBiasCorrected
-        r = makeA(caseIdx);
-        overrideWeightFields(r, caseIdx);
-        restirGiFinalizeBiasCorrected(r, inAt(caseIdx, kNumerator),
-            inAt(caseIdx, kDenominator));
+    case 3u:  // Close 的 basic bias correction 档（分子 / 分母都由输入给）
+        {
+            RestirGiStream stream = {};
+            stream.acc = makeA(caseIdx);
+            overrideWeightFields(stream.acc, caseIdx);
+            stream.Close(inAt(caseIdx, kNumerator), inAt(caseIdx, kDenominator));
+            r = stream.acc;
+        }
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
         break;
 
-    case 4u:  // Shade：radiance · weightSum
+    case 4u:  // Shade：incidence · weight
         r = makeA(caseIdx);
         overrideWeightFields(r, caseIdx);
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
@@ -383,18 +413,18 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float4 i1 = float4(inVec3(caseIdx, kANormal), inAt(caseIdx, kAM));
             const float4 i2 = float4(inVec3(caseIdx, kARadiance), inAt(caseIdx, kAAge));
             const RestirGiReservoir u = restirGiUnpack(i0, i1, i2);
-            outAt(caseIdx, 0u, u.position.x);
-            outAt(caseIdx, 1u, u.position.y);
-            outAt(caseIdx, 2u, u.position.z);
-            outAt(caseIdx, 3u, u.weightSum);
-            outAt(caseIdx, 4u, u.normal.x);
-            outAt(caseIdx, 5u, u.normal.y);
-            outAt(caseIdx, 6u, u.normal.z);
-            outAt(caseIdx, 7u, float(u.M));
-            outAt(caseIdx, 8u, u.radiance.x);
-            outAt(caseIdx, 9u, u.radiance.y);
-            outAt(caseIdx, 10u, u.radiance.z);
-            outAt(caseIdx, 11u, float(u.age));
+            outAt(caseIdx, 0u, u.hit.point.x);
+            outAt(caseIdx, 1u, u.hit.point.y);
+            outAt(caseIdx, 2u, u.hit.point.z);
+            outAt(caseIdx, 3u, u.est.weight);
+            outAt(caseIdx, 4u, u.hit.facing.x);
+            outAt(caseIdx, 5u, u.hit.facing.y);
+            outAt(caseIdx, 6u, u.hit.facing.z);
+            outAt(caseIdx, 7u, float(u.est.pooled));
+            outAt(caseIdx, 8u, u.est.incidence.x);
+            outAt(caseIdx, 9u, u.est.incidence.y);
+            outAt(caseIdx, 10u, u.est.incidence.z);
+            outAt(caseIdx, 11u, float(u.est.tenure));
             const float3 shade = restirGiShade(u);
             outAt(caseIdx, 12u, shade.x);
             outAt(caseIdx, 13u, shade.y);
@@ -403,8 +433,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case 7u:  // Empty：M=0 + 全零
-        r = restirGiEmpty();
+    case 7u:  // 空状态：pooled=0 + 全零（零初始化本身就是被测对象）
+        r = {};
         flag = restirGiIsValid(r) ? 1.0 : 0.0;
         break;
 
@@ -412,8 +442,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         {
             const NrdNormalRoughness u = nrdUnpackNormalRoughness(
                 nrdPackNormalRoughness(inVec3(caseIdx, kAPosition), inAt(caseIdx, kAPdf)));
-            r.position = u.normal;
-            r.weightSum = u.roughness;
+            r.hit.point = u.normal;
+            r.est.weight = u.roughness;
             flag = 0.0;
         }
         break;
@@ -422,8 +452,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         {
             const NrdRadianceHitDist u = nrdUnpackRadianceHitDist(
                 nrdPackRadianceHitDist(inVec3(caseIdx, kARadiance), inAt(caseIdx, kAPdf)));
-            r.position = u.radiance;
-            r.weightSum = u.hitDist;
+            r.hit.point = u.radiance;
+            r.est.weight = u.hitDist;
             flag = 0.0;
         }
         break;
@@ -435,14 +465,14 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float2 mvUV = nrdMotionVectorUV(mvPixels, extent);
             const float mvZ = nrdMotionVectorZ(inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
             const float4 mv = nrdPackMotion(mvUV, mvZ, 1.0);
-            r.position = mv.xyz;
-            r.weightSum = mv.w;
+            r.hit.point = mv.xyz;
+            r.est.weight = mv.w;
             flag = 0.0;
         }
         break;
 
     case kOpNrdConfidence:  // 11：confidence 钳制
-        r.position = float3(nrdPackConfidence(inAt(caseIdx, kAPdf)), 0.0, 0.0);
+        r.hit.point = float3(nrdPackConfidence(inAt(caseIdx, kAPdf)), 0.0, 0.0);
         flag = 0.0;
         break;
 
@@ -451,8 +481,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float3 incidentL = inVec3(caseIdx, kARadiance);
             const float3 diffFactor = inVec3(caseIdx, kANormal);
             const float3 outgoing = nrdToOutgoing(incidentL, diffFactor);
-            r.position = nrdToIncident(outgoing, diffFactor);
-            r.normal = outgoing;
+            r.hit.point = nrdToIncident(outgoing, diffFactor);
+            r.hit.facing = outgoing;
             flag = 0.0;
         }
         break;
@@ -464,7 +494,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             float j = restirGiJacobian(inVec3(caseIdx, kAPosition), inVec3(caseIdx, kBPosition),
                 inVec3(caseIdx, kANormal), inVec3(caseIdx, kARadiance));
             const float raw = j;
-            const bool kept = restirGiValidateJacobian(j);
+            const bool kept = restirGiKeepJacobian(j);
             // 输出**不**走 reservoir 语义（这里没有 reservoir），按文件头那条槽位表放：
             // [0] 未钳制 J、[1] kept、[2] 钳制后 J、[3] 1.0 = "本 op 跑过了"。
             outAt(caseIdx, 0u, raw);
@@ -537,23 +567,25 @@ void main(uint3 tid : SV_DispatchThreadID)
                 inAt(caseIdx, kAPdf), inAt(caseIdx, kAWeightSum));
             const RestirGiMaterial b = restirGiMakeMaterial(inVec3(caseIdx, kBRadiance),
                 inAt(caseIdx, kBPdf), inAt(caseIdx, kBWeightSum));
+            // 产品侧先把两侧材质各折成一枚表面键（[4..7] 交回键的两个亮度坐标，
+            // 于是"键算错了"与"比较写反了"分得开），再比键。
+            const RestirGiSurfaceKey ka = restirGiSurfaceKeyOf(a);
+            const RestirGiSurfaceKey kb = restirGiSurfaceKeyOf(b);
             // 三个子判据分别交回：用的阈值是上面测试侧的 `kTestMaterial*Threshold`。
-            const bool roughOk = restirGiCompareRelativeDifference(
+            const bool roughOk = restirGiWithinRelativeTolerance(
                 a.roughness, b.roughness, kTestMaterialRoughnessThreshold);
-            const float3 f0a = restirGiSpecularF0(a);
-            const float3 f0b = restirGiSpecularF0(b);
-            const bool reflOk = abs(restirGiLuminance(f0a) - restirGiLuminance(f0b))
+            const bool reflOk = abs(ka.reflectivity - kb.reflectivity)
                 <= kTestMaterialReflectivityThreshold;
-            const bool albedoOk = abs(restirGiLuminance(a.albedo) - restirGiLuminance(b.albedo))
+            const bool albedoOk = abs(ka.albedoLuma - kb.albedoLuma)
                 <= kTestMaterialAlbedoThreshold;
-            outAt(caseIdx, 0u, restirGiAreMaterialsSimilar(a, b) ? 1.0 : 0.0);
+            outAt(caseIdx, 0u, restirGiSameSurfaceKey(ka, kb) ? 1.0 : 0.0);
             outAt(caseIdx, 1u, roughOk ? 1.0 : 0.0);
             outAt(caseIdx, 2u, reflOk ? 1.0 : 0.0);
             outAt(caseIdx, 3u, albedoOk ? 1.0 : 0.0);
-            outAt(caseIdx, 4u, restirGiLuminance(f0a));
-            outAt(caseIdx, 5u, restirGiLuminance(f0b));
-            outAt(caseIdx, 6u, restirGiLuminance(a.albedo));
-            outAt(caseIdx, 7u, restirGiLuminance(b.albedo));
+            outAt(caseIdx, 4u, ka.reflectivity);
+            outAt(caseIdx, 5u, kb.reflectivity);
+            outAt(caseIdx, 6u, ka.albedoLuma);
+            outAt(caseIdx, 7u, kb.albedoLuma);
             outAt(caseIdx, 8u, 1.0);   // 跑到本分支的哨兵
             for (uint s = 9u; s < 15u; ++s)
                 outAt(caseIdx, s, 0.0);
@@ -623,7 +655,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpValidNeighbor:  // 16：表面匹配（**真函数**，规格 §3.2 `ValidNeighbor` 的语义）
+    case kOpValidNeighbor:  // 16：表面匹配（**真函数** = `restirGiSameReceiverSurface`，规格 §3.2）
         {
             const float3 ourNrm = normalize(inVec3(caseIdx, kANormal));
             const float3 theirNrm = normalize(inVec3(caseIdx, kBNormal));
@@ -632,9 +664,9 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float normalThreshold = inAt(caseIdx, kAWeightSum);
             const float depthThreshold = inAt(caseIdx, kBWeightSum);
             const float dotN = dot(ourNrm, theirNrm);
-            const bool relative = restirGiCompareRelativeDifference(
+            const bool relative = restirGiWithinRelativeTolerance(
                 ourDepth, theirDepth, depthThreshold);
-            outAt(caseIdx, 0u, restirGiIsValidNeighbor(ourNrm, theirNrm, ourDepth, theirDepth,
+            outAt(caseIdx, 0u, restirGiSameReceiverSurface(ourNrm, theirNrm, ourDepth, theirDepth,
                 normalThreshold, depthThreshold) ? 1.0 : 0.0);
             outAt(caseIdx, 1u, relative ? 1.0 : 0.0);
             outAt(caseIdx, 2u, dotN);
@@ -657,16 +689,20 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpDiReservoir:  // 21：DI reservoir（Stage 4c-2 = 规格 §2.4 的打包形状 + 可见性复用）
+    case kOpDiReservoir:  // 21：DI reservoir（规格 §2.4 的通道形状 + §4.1–§4.3 的累加代数）
         {
             // 槽位（协议见文件头 op21 那条）：
-            //   子模式 = [3]（selectedTargetPdf 槽）；random = [1]；targetNew = [2]。
-            //   基准 reservoir（A 侧）：lightIndex = A.pdf、u/v = A.pos.xy、weightSum = A.weightSum、
-            //     M = A.M、targetPdf = A.nrm.x、vis = (A.nrm.y, A.nrm.z, A.rad.z)、
-            //     dist = (A.rad.x, A.rad.y)、age = A.age。
-            //   邻居 reservoir（B 侧）：lightIndex = B.pdf、u/v = B.pos.xy、M = B.pos.z、
-            //     weightSum = B.weightSum、targetPdf = B.nrm.x、vis = (B.nrm.y, B.nrm.z, B.rad.z)、
-            //     dist = (B.rad.x, B.rad.y)、age = B.reserved30。
+            //   子模式 = [3]（selectedTargetPdf 槽）；random = [1]；target / targetNew = [2]。
+            //   `MergeRaw` 另吃 sourcePdf = [4]、candidates = [5]；`diBalanceShare` 另吃
+            //   ownCandidates = [4]、otherCandidates = A.pdf；pairwise 序列吃
+            //   nn=[2] nc=[4] cn=[5] cc=A.pos.x counted=A.pos.y。
+            //   基准（A 侧）= **中心** reservoir：lightIndex = A.pdf、u/v = A.pos.xy、
+            //     weightSum = A.weightSum、M = A.M、targetPdf = A.nrm.x、age = A.age。
+            //   邻居（B 侧）：lightIndex = B.pdf、u/v = B.pos.xy、M = B.pos.z、
+            //     weightSum = B.weightSum、targetPdf = B.nrm.x、age = B.reserved30。
+            // 🔴 A/B 两侧都**没有** pairwise 的过权记账那一栏：它是累加器的状态，不是 reservoir
+            //   的字段（判据 = 它进不进那两张 UINT 图）。原来钉"合并时不许拷它"的那条因此变成
+            //   结构性的，这里改钉另一面：四个流入动作都**不读不写**与本档无关的记账。
             const uint sub = uint(round(inAt(caseIdx, kSelectedTargetPdf)));
 
             DiReservoir base;
@@ -676,7 +712,14 @@ void main(uint3 tid : SV_DispatchThreadID)
             base.M = inAt(caseIdx, kAM);
             base.targetPdf = inAt(caseIdx, kANormal);
             base.age = uint(round(inAt(caseIdx, kAAge)));
-            base.canonicalWeight = 0.0;  // pass 内暂存，起步 0（不打包）
+
+            DiReservoir incoming;
+            incoming.lightIndex = uint(round(inAt(caseIdx, kBPdf)));
+            incoming.sampleUV = inVec3(caseIdx, kBPosition).xy;
+            incoming.weightSum = inAt(caseIdx, kBWeightSum);
+            incoming.M = inVec3(caseIdx, kBPosition).z;
+            incoming.targetPdf = inAt(caseIdx, kBNormal);
+            incoming.age = uint(round(inAt(caseIdx, kBReserved30)));
 
             if (sub == kDiResPack)
             {
@@ -724,27 +767,23 @@ void main(uint3 tid : SV_DispatchThreadID)
                 for (uint s1b = 8u; s1b < 15u; ++s1b)
                     outAt(caseIdx, s1b, 0.0);
             }
-            else if (sub == kDiResCombine)
+            else if (sub == kDiResMergeUpstream)
             {
-                // incoming 按语义构造（本子模式测 combine 的拷贝语义，不经过 pack/unpack）。
-                DiReservoir inc;
-                inc.lightIndex = uint(round(inAt(caseIdx, kBPdf)));
-                inc.sampleUV = inVec3(caseIdx, kBPosition).xy;
-                inc.weightSum = inAt(caseIdx, kBWeightSum);
-                inc.M = inVec3(caseIdx, kBPosition).z;
-                inc.targetPdf = inAt(caseIdx, kBNormal);
-                inc.age = uint(round(inAt(caseIdx, kBReserved30)));
-                inc.canonicalWeight = 0.0;
-                const bool selected = diReservoirCombine(base, inc, inAt(caseIdx, kRandom),
+                // 流进一条**已收尾**的上游（规格 §4.2 / §4.3 的合并步）：起点 = A、上游 = B。
+                DiReservoirStream stream = {};
+                stream.held = base;
+                const bool selected = stream.MergeUpstream(incoming, inAt(caseIdx, kRandom),
                     inAt(caseIdx, kTargetPdf));
-                outAt(caseIdx, 0u, float(base.lightIndex));
-                outAt(caseIdx, 1u, base.weightSum);
-                outAt(caseIdx, 2u, base.M);
-                outAt(caseIdx, 3u, base.targetPdf);
-                outAt(caseIdx, 4u, float(base.age));
+                outAt(caseIdx, 0u, float(stream.held.lightIndex));
+                outAt(caseIdx, 1u, stream.held.weightSum);
+                outAt(caseIdx, 2u, stream.held.M);
+                outAt(caseIdx, 3u, stream.held.targetPdf);
+                outAt(caseIdx, 4u, float(stream.held.age));
                 outAt(caseIdx, 5u, selected ? 1.0 : 0.0);
-                outAt(caseIdx, 6u, 1.0);
-                for (uint s2b = 7u; s2b < 15u; ++s2b)
+                // 与 pairwise 无关的动作不得碰过权记账（原来这条钉在"不拷 incoming 的字段"上）。
+                outAt(caseIdx, 6u, stream.canonicalCredit);
+                outAt(caseIdx, 7u, 1.0);
+                for (uint s2b = 8u; s2b < 15u; ++s2b)
                     outAt(caseIdx, s2b, 0.0);
             }
             else if (sub == kDiResStoreVisibility)
@@ -763,24 +802,27 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
             else if (sub == kDiResSpatialSame)
             {
-                DiReservoir state = diReservoirEmpty();
-                diReservoirCombine(state, base, 0.5, base.targetPdf);
-                diReservoirCombine(state, base, 0.5, base.targetPdf);
-                diReservoirFinalize(state);
-                outAt(caseIdx, 0u, state.weightSum);
-                outAt(caseIdx, 1u, state.M);
-                outAt(caseIdx, 2u, state.targetPdf);
+                // 同一条已收尾的 reservoir 连吃两次再收尾：weightSum 回到原值、M 翻倍
+                // （spatial 的 Basic 第一步 + 中心自证的算式）。
+                DiReservoirStream stream = {};
+                stream.MergeUpstream(base, 0.5, base.targetPdf);
+                stream.MergeUpstream(base, 0.5, base.targetPdf);
+                stream.Close();
+                outAt(caseIdx, 0u, stream.held.weightSum);
+                outAt(caseIdx, 1u, stream.held.M);
+                outAt(caseIdx, 2u, stream.held.targetPdf);
                 outAt(caseIdx, 3u, 1.0);
                 for (uint s5 = 4u; s5 < 15u; ++s5)
                     outAt(caseIdx, s5, 0.0);
             }
-            else if (sub == kDiResBiasCorrected)
+            else if (sub == kDiResCloseBias)
             {
-                diReservoirFinalizeBiasCorrected(base, inAt(caseIdx, kRandom),
-                    inAt(caseIdx, kTargetPdf));
-                outAt(caseIdx, 0u, base.weightSum);
-                outAt(caseIdx, 1u, base.M);
-                outAt(caseIdx, 2u, base.targetPdf);
+                DiReservoirStream stream = {};
+                stream.held = base;
+                stream.CloseBiasCorrected(inAt(caseIdx, kRandom), inAt(caseIdx, kTargetPdf));
+                outAt(caseIdx, 0u, stream.held.weightSum);
+                outAt(caseIdx, 1u, stream.held.M);
+                outAt(caseIdx, 2u, stream.held.targetPdf);
                 outAt(caseIdx, 3u, 1.0);
                 for (uint s6 = 4u; s6 < 15u; ++s6)
                     outAt(caseIdx, s6, 0.0);
@@ -796,111 +838,103 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
             else if (sub == kDiResBiasSame)
             {
-                // `pi = targetPdf`、`piSum = targetPdf·M` 时 bias-corrected 与朴素 finalize 同值。
-                DiReservoir naive = base;
-                DiReservoir bc = base;
-                diReservoirFinalize(naive);
-                diReservoirFinalizeBiasCorrected(bc, bc.targetPdf, bc.targetPdf * bc.M);
-                outAt(caseIdx, 0u, naive.weightSum);
-                outAt(caseIdx, 1u, bc.weightSum);
+                // `pi = targetPdf`、`piSum = targetPdf·M` 时 bias-corrected 收尾与朴素收尾同值。
+                DiReservoirStream naive = {};
+                DiReservoirStream bc = {};
+                naive.held = base;
+                bc.held = base;
+                naive.Close();
+                bc.CloseBiasCorrected(bc.held.targetPdf, bc.held.targetPdf * bc.held.M);
+                outAt(caseIdx, 0u, naive.held.weightSum);
+                outAt(caseIdx, 1u, bc.held.weightSum);
                 outAt(caseIdx, 2u,
-                    abs(bc.weightSum - naive.weightSum) <= 1e-6 * max(1.0, abs(naive.weightSum))
-                        ? 1.0 : 0.0);
-                outAt(caseIdx, 3u, naive.M);
+                    abs(bc.held.weightSum - naive.held.weightSum)
+                        <= 1e-6 * max(1.0, abs(naive.held.weightSum)) ? 1.0 : 0.0);
+                outAt(caseIdx, 3u, naive.held.M);
                 outAt(caseIdx, 4u, 1.0);
                 for (uint s10 = 5u; s10 < 15u; ++s10)
                     outAt(caseIdx, s10, 0.0);
             }
-            else if (sub == kDiResMFactor)
+            else if (sub == kDiResShrink)
             {
-                // q0 = [1]、q1 = [2]；输出 (factor, 1)。
-                outAt(caseIdx, 0u, diMFactor(inAt(caseIdx, kRandom), inAt(caseIdx, kTargetPdf)));
+                // 候选数因子：reference = [1]、other = [2]；输出 (factor, 1)。
+                outAt(caseIdx, 0u, diCandidateShrink(inAt(caseIdx, kRandom),
+                    inAt(caseIdx, kTargetPdf)));
                 outAt(caseIdx, 1u, 1.0);
                 for (uint s11 = 2u; s11 < 15u; ++s11)
                     outAt(caseIdx, s11, 0.0);
             }
-            else if (sub == kDiResPairwiseWeight)
+            else if (sub == kDiResShare)
             {
-                // w0=[1]、w1=[2]、m0=[4]、m1=A.pdf；输出 (weight, 1)。
-                outAt(caseIdx, 0u, diPairwiseMisWeight(inAt(caseIdx, kRandom),
-                    inAt(caseIdx, kTargetPdf), inAt(caseIdx, kNumerator), inAt(caseIdx, kAPdf)));
+                // 平衡份额：ownTarget=[1]、otherTarget=[2]、ownCandidates=[4]、
+                // otherCandidates=A.pdf；输出 (share, 1)。
+                outAt(caseIdx, 0u, diBalanceShare(inAt(caseIdx, kRandom), inAt(caseIdx, kTargetPdf),
+                    inAt(caseIdx, kNumerator), inAt(caseIdx, kAPdf)));
                 outAt(caseIdx, 1u, 1.0);
                 for (uint s12 = 2u; s12 < 15u; ++s12)
                     outAt(caseIdx, s12, 0.0);
             }
-            else if (sub == kDiResStream)
+            else if (sub == kDiResMergeRaw)
             {
-                // base = A、incoming = B；random=[1]、targetPdf=[2]、
-                // sampleNormalization = [4]、sampleM = [5]。
-                // 🔴 incoming.canonicalWeight 故意置 9：验证 stream **不拷**它。
-                DiReservoir inc;
-                inc.lightIndex = uint(round(inAt(caseIdx, kBPdf)));
-                inc.sampleUV = inVec3(caseIdx, kBPosition).xy;
-                inc.weightSum = inAt(caseIdx, kBWeightSum);
-                inc.M = inVec3(caseIdx, kBPosition).z;
-                inc.targetPdf = inAt(caseIdx, kBNormal);
-                inc.age = uint(round(inAt(caseIdx, kBReserved30)));
-                inc.canonicalWeight = 9.0;
-                // sampleNormalization = [4]、sampleM = [5]（B 侧仍是 incoming 的语义字段）。
-                const bool selected = diReservoirStream(base, inc, inAt(caseIdx, kRandom),
+                // 流进一条**原始候选**（规格 §4.1）：起点 = A、候选 = B；
+                // random=[1]、target=[2]、sourcePdf=[4]、candidates=[5]。
+                DiReservoirStream stream = {};
+                stream.held = base;
+                const bool selected = stream.MergeRaw(incoming, inAt(caseIdx, kRandom),
                     inAt(caseIdx, kTargetPdf), inAt(caseIdx, kNumerator),
                     inAt(caseIdx, kDenominator));
-                outAt(caseIdx, 0u, float(base.lightIndex));
-                outAt(caseIdx, 1u, base.weightSum);
-                outAt(caseIdx, 2u, base.M);
-                outAt(caseIdx, 3u, base.targetPdf);
-                outAt(caseIdx, 4u, float(base.age));
+                outAt(caseIdx, 0u, float(stream.held.lightIndex));
+                outAt(caseIdx, 1u, stream.held.weightSum);
+                outAt(caseIdx, 2u, stream.held.M);
+                outAt(caseIdx, 3u, stream.held.targetPdf);
+                outAt(caseIdx, 4u, float(stream.held.age));
                 outAt(caseIdx, 5u, selected ? 1.0 : 0.0);
-                outAt(caseIdx, 6u, base.canonicalWeight);  // 必须仍是 0（不拷 9）
+                outAt(caseIdx, 6u, stream.canonicalCredit);   // 同样必须仍是 0
                 outAt(caseIdx, 7u, 1.0);
                 for (uint s13b = 8u; s13b < 15u; ++s13b)
                     outAt(caseIdx, s13b, 0.0);
             }
             else if (sub == kDiResPairwiseSeq)
             {
-                // canonical = A、neighbor = B。四个 target 与邻居数借槽：
-                //   nn = [2] targetPdf 槽、nc = [4] numerator、cn = [5] denominator、
-                //   cc = [6] A.pos.x、numSpatialSamples = [7] A.pos.y（A 的 u/v 本子模式恒 0）。
-                DiReservoir neighbor;
-                neighbor.lightIndex = uint(round(inAt(caseIdx, kBPdf)));
-                neighbor.sampleUV = inVec3(caseIdx, kBPosition).xy;
-                neighbor.weightSum = inAt(caseIdx, kBWeightSum);
-                neighbor.M = inVec3(caseIdx, kBPosition).z;
-                neighbor.targetPdf = inAt(caseIdx, kBNormal);
-                neighbor.age = uint(round(inAt(caseIdx, kBReserved30)));
-                neighbor.canonicalWeight = 0.0;
-                const float nn = inAt(caseIdx, kTargetPdf);
-                const float nc = inAt(caseIdx, kNumerator);
-                const float cn = inAt(caseIdx, kDenominator);
-                const float cc = inVec3(caseIdx, kAPosition).x;
-                const uint numSpatialSamples = uint(round(inVec3(caseIdx, kAPosition).y));
-                const float random = inAt(caseIdx, kRandom);
-                DiReservoir state = diReservoirEmpty();
-                state.canonicalWeight = 0.0;
-                diReservoirStreamNeighborWithPairwiseMIS(state, random, neighbor, nn, nc, cn, cc,
-                    numSpatialSamples, base.M);
-                if (numSpatialSamples == 0u)
-                    state.canonicalWeight = 1.0;
+                // pairwise 序列（规格 §4.3）：中心 = A、邻居 = B。四格 target 与"合格邻居数"
+                // 借槽：nn=[2] nc=[4] cn=[5] cc=A.pos.x counted=A.pos.y。
+                // 🔴 `counted == 0` 时**没有邻居被流进来**（与生产同形：计数为 0 就意味着
+                //   没有任何邻居通过表面/材质判据），只剩"补流中心 + 收尾"两步。
+                const float neighborRandom = inAt(caseIdx, kRandom);
+                const uint counted = uint(round(inVec3(caseIdx, kAPosition).y));
+                DiPairwiseTargets targets;
+                targets.neighborOnNeighbor = inAt(caseIdx, kTargetPdf);
+                targets.neighborOnCenter = inAt(caseIdx, kNumerator);
+                targets.canonicalOnNeighbor = inAt(caseIdx, kDenominator);
+                targets.canonicalOnCenter = inVec3(caseIdx, kAPosition).x;
+                DiReservoirStream stream = {};
+                if (counted > 0u)
+                {
+                    stream.MergePairwiseNeighbor(incoming,
+                        diPairwiseMergePlan(incoming, base, targets, counted),
+                        targets.neighborOnCenter, neighborRandom);
+                }
                 // 第二步的随机数 = 第一条的确定性派生（本 op 不需要引擎哈希流）。
-                diReservoirStreamCanonicalWithPairwiseStep(state,
-                    frac(random * 0.6180339887 + 0.5), base);
-                diReservoirFinalizePairwise(state, numSpatialSamples);
-                outAt(caseIdx, 0u, float(state.lightIndex));
-                outAt(caseIdx, 1u, state.weightSum);
-                outAt(caseIdx, 2u, state.M);
-                outAt(caseIdx, 3u, state.targetPdf);
-                outAt(caseIdx, 4u, float(state.age));
-                outAt(caseIdx, 5u, state.canonicalWeight);
+                stream.ReweightCenter(base, frac(neighborRandom * 0.6180339887 + 0.5), counted);
+                stream.ClosePairwise(counted);
+                outAt(caseIdx, 0u, float(stream.held.lightIndex));
+                outAt(caseIdx, 1u, stream.held.weightSum);
+                outAt(caseIdx, 2u, stream.held.M);
+                outAt(caseIdx, 3u, stream.held.targetPdf);
+                outAt(caseIdx, 4u, float(stream.held.age));
+                outAt(caseIdx, 5u, stream.canonicalCredit);
                 outAt(caseIdx, 6u, 1.0);
                 for (uint s14b = 7u; s14b < 15u; ++s14b)
                     outAt(caseIdx, s14b, 0.0);
             }
             else
             {
-                diReservoirFinalize(base);
-                outAt(caseIdx, 0u, base.weightSum);
-                outAt(caseIdx, 1u, base.M);
-                outAt(caseIdx, 2u, base.targetPdf);
+                DiReservoirStream stream = {};
+                stream.held = base;
+                stream.Close();
+                outAt(caseIdx, 0u, stream.held.weightSum);
+                outAt(caseIdx, 1u, stream.held.M);
+                outAt(caseIdx, 2u, stream.held.targetPdf);
                 outAt(caseIdx, 3u, 1.0);
                 for (uint s7 = 4u; s7 < 15u; ++s7)
                     outAt(caseIdx, s7, 0.0);
@@ -910,7 +944,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     default:  // 不可达（C++ 侧只发 0..21）；写成显式分支是为了不让未初始化 r 漏到输出
-        r = restirGiEmpty();
+        r = {};
         flag = 0.0;
         break;
     }

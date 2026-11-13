@@ -65,13 +65,13 @@
 //
 // ## 代数（逐条对到规格 §3.3）
 //
-//   第一步  `Combine(out, 本像素, random=0.5, t̂)`                     ← 规格 §3.3 第一行
-//   第二步  `numSamples` 个邻居：表面匹配 → 有效性 → Jacobian → `Combine`
+//   第一步  `stream.PushNormalized(本像素, t̂, random=0.5)`             ← 规格 §3.3 第一行
+//   第二步  `numSamples` 个邻居：表面匹配 → 有效性 → Jacobian → `PushNormalized`
 //           （`risWeight = t_new · (weightSum·J) · M`，与规格 `Combine(..., t_new·J)`
 //            实数域同值，只是 J 乘在 weightSum 上还是乘在 target 上）← 规格 §3.3 的邻居循环
 //   第三步  basic bias correction：`pi = t̂`、`piSum = t̂·M_self`，再对**第一步缓存下来的**
 //           邻居逐个 `ps = t(被选样本, 邻居面)`、`piSum += ps·M_nb`、`pi = (选中那条 ? ps : pi)`
-//           最后 `weightSum ·= pi / (piSum·t̂)`                              ← 规格 §3.3 归一化段
+//           最后 `est.weight ·= pi/(piSum·t̂)`（`stream.Close`）             ← 规格 §3.3 归一化段
 //
 // 🔴 第二步的**缓存位掩码**不是优化而是**判据**：两轮循环必须对同一批邻居求值，
 //    第一轮跳过的邻居在第二轮**必须**继续跳过（规格 §3.3 原文：「第一轮跳过的这里必须继续
@@ -137,8 +137,9 @@ struct RestirSpatialPush
 //    correction（规格 §5.2 的第三种档，未开；§9 第 6 行）。
 [[vk::binding(10, 0)]] RaytracingAccelerationStructure g_tlas;
 // G-buffer albedo：**只**是规格 target 的漫反射输入 + 材质构造输入（`restirGiMakeMaterial`
-// 的 albedo 那一格）。材质相似判据比的是**完整的** `RestirGiMaterial`（roughness + specularF0
-// + albedo，规格 §2.8 的三条阈值，实现 = `restirGiAreMaterialsSimilar`），不再是
+// 的 albedo 那一格）。材质相似判据比的是**完整材质折出的表面键**（`restirGiSurfaceKeyOf` →
+// `restirGiSameSurfaceKey`，roughness + specularF0
+// + albedo，规格 §2.8 的三条阈值），不再是
 // "albedo 逐通道 0.1"那种近似。
 // 白墙 0.18 与门板 0.45 在法向/深度上可能都"像同一个面"，只有材质能把跨材质复用拦住。
 [[vk::binding(11, 0)]] Texture2D<float4> g_albedo;
@@ -181,13 +182,13 @@ static const uint kNeighborOffsetMask = 8191u;
 /// 一个"接收面"的最小描述：世界位置 + 法向 + 材质 + 线性视深。`valid = false` = 天空或越界。
 /// 与 temporal 的同名 struct 同形 —— 两段的表面判据必须同一条（见文件头阈值那条）。
 /// 🔴 `material` 有两个**互相独立**的用途，别当成一回事：
-///  · 整条 `material` 参与**材质相似判据**（`restirGiAreMaterialsSimilar`，邻居 vs 当前）——
+///  · 整条 `material` 参与**材质相似判据**（`restirGiSameSurfaceKey`，邻居 vs 当前）——
 ///    那是"能不能复用"（规格 §2.8 的 roughness + specularF0 + albedo 三条）；
 ///  · 整条 `material` 参与**当前面的 target**—— 那是"这个样本对我多重要"。
 ///    邻居的 material **只**喂给判据，一次都不进 target（target 永远吃 `cur.material`，
 ///    与 temporal 同一条裁决：规格 §3.3 的 `target(r, 当前面 + 当前材质)`）。
 /// ⚠ albedo 不单独留在 struct 里：它只是 `material` 的构造输入（`surfaceAt` 的局部量），
-///   存第二份 = 两条材质判据（`restirGiAreMaterialsSimilar` 与逐通道近似）共存的机会。
+///   存第二份 = 两条材质判据（表面键比较与逐通道近似）共存的机会。
 struct SpatialSurface
 {
     float3 pos;
@@ -285,9 +286,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const SpatialSurface cur = surfaceAt(px);
     if (!restirGiIsValid(self) || !cur.valid)
     {
-        g_out0[px] = restirGiPack0(self);
-        g_out1[px] = restirGiPack1(self);
-        g_out2[px] = restirGiPack2(self);
+        g_out0[px] = restirGiPackPoint(self);
+        g_out1[px] = restirGiPackFacing(self);
+        g_out2[px] = restirGiPackIncidence(self);
         g_outMeta[px] = selfMeta;
         return;
     }
@@ -299,12 +300,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     // ── 第一步：把本像素自己放进输出（random = 0.5，规格 §3.3）──────────────────────────
     // 被选样本的两个属性必须**同行更新**（target / sky），理由见 temporal 里那条同型注释。
     // 🔴 B′ 起这里**不再有第三个"q̂"**：q 不跨帧存，target 每次在接收面上现算。
-    RestirGiReservoir out = restirGiEmpty();
+    RestirGiStream stream = {};
     bool selectedSky = restirGiUnpackSkyFlag(selfMeta);
-    float selectedTargetPdf = restirGiTargetPdf(self.position, self.radiance, self.normal,
-        selectedSky, cur.pos, cur.nrm, viewDir, cur.material);
-    restirGiCombine(out, self, 0.5, selectedTargetPdf);
-    const uint selfM = self.M;
+    float selectedTargetPdf = restirGiTargetPdf(self.hit.point, self.est.incidence,
+        self.hit.facing, selectedSky, cur.pos, cur.nrm, viewDir, cur.material);
+    stream.PushNormalized(self, selectedTargetPdf, 0.5);
+    const uint selfM = self.est.pooled;
 
     // ── 第二步：`numSamples` 个邻居 RIS ───────────────────────────────────────────────────
     // 邻域起点每帧每像素各自随机（整数哈希 ⟹ 逐位确定）。乘 5 加 13 是为了不撞 init 的
@@ -329,12 +330,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 材质相似（规格 §2.8 的三条阈值）：roughness（相对差 0.5）+
         // specularF0 亮度差（0.25）+ albedo 亮度差（0.25）。法向/深度相同但材质差得多
         // = 白墙/门板这类跨材质边界，必须拒，否则会把邻居的亮/暗样本搬过来。
-        // 🔴 判据吃**完整材质**，不是 albedo 逐通道近似（旧 `kAlbedoThreshold = 0.1`）。
-        if (!restirGiAreMaterialsSimilar(cur.material, ns.material))
+        // 🔴 判据吃**完整材质折出的表面键**，不是 albedo 逐通道近似（旧 `kAlbedoThreshold = 0.1`）。
+        const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
+        const RestirGiSurfaceKey nbKey = restirGiSurfaceKeyOf(ns.material);
+        if (!restirGiSameSurfaceKey(curKey, nbKey))
             continue;
         // 表面匹配（同帧、当前 G-buffer，不涉及历史）：规格 §3.3 的线性视深相对差 + 法向阈值。
         // 两侧都是当前帧的 `sceneViewDepth`，与规格的"线性视深"同口径（§2.3）。
-        if (!restirGiIsValidNeighbor(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
+        if (!restirGiSameReceiverSurface(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                kNormalThreshold, kDepthThreshold))
             continue;
         RestirGiReservoir r = reservoirAt(nb);
@@ -353,25 +356,25 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 🔴 旧接收面 = **邻居的 primary**（同帧），不是上一帧 —— 这是 spatial 与 temporal
         //   在同一个式子上唯一的差别。
         // 🔴 J 与 `p = cos/π` 是同一个测度口径的两半（`restir_gi.slang` 文件头那条）：
-        //   退化时 J 返回 **0**，被下面的 `restirGiValidateJacobian`（`j < 1/10`）丢弃，
+        //   退化时 J 返回 **0**，被下面的 `restirGiKeepJacobian`（`j < 1/10`）丢弃，
         //   而不是返回 1 把"测度比算不出来"当成"测度比是 1"。
-        float j = restirGiJacobian(cur.pos, ns.pos, r.position, r.normal);
-        if (!restirGiValidateJacobian(j))
+        float j = restirGiJacobian(cur.pos, ns.pos, r.hit.point, r.hit.facing);
+        if (!restirGiKeepJacobian(j))
             continue;
 
         // 🔴 Basic 模式不追样本可见性（同 temporal）：可见性由 resolve 对**被选中**的那一条追。
         //    这里再追 = 规格 Basic 档之外的 visibility reuse，会在表面边界处引入 Basic 档没有的偏置。
-        // 邻居样本在**当前**接收面上的 target（现算，🔴 不改写 radiance）。
+        // 邻居样本在**当前**接收面上的 target（现算，🔴 不改写 `est.incidence`）。
         // 🔴 材质与 V 都吃**当前**那份（`cur.material` / `viewDir`），**不是**邻居的：
         //   target 问的是"这个样本对我多重要"，规格 §3.3 的 `target(r 样本, 当前面 + 当前
         //   材质)` 用的就是当前那个面。传邻居的材质 = 把邻居的重要性当自己的用，
         //   那是第二个偏置，而画面照动、不报错、VVL 照静默。
         //   （邻居的 `ns.material` 只喂给上面那条**材质相似判据**，两个用途别混。）
-        const float targetNew = restirGiTargetPdf(r.position, r.radiance, r.normal, sky,
+        const float targetNew = restirGiTargetPdf(r.hit.point, r.est.incidence, r.hit.facing, sky,
             cur.pos, cur.nrm, viewDir, cur.material);
-        r.weightSum *= j;
+        r.est.weight *= j;
         cached |= 1u << i;
-        if (restirGiCombine(out, r, u01(hashU(salt + i + 29u)), targetNew))
+        if (stream.PushNormalized(r, targetNew, u01(hashU(salt + i + 29u))))
         {
             selected = int(i);
             selectedTargetPdf = targetNew;
@@ -385,10 +388,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   `pi = (选中的那条 ? ps : pi)`、`piSum += ps·M_nb`
     // 最后 `weightSum ·= pi / (piSum·t̂)`。
     // 🔴 旧版这里有一道 `selectedPdf > kMinBiasPdf` 的分支：被选样本在当前面上恰切向时
-    //   退回**朴素 Finalize**（`pi=1`、`分母 = t̂·M`），因为 `ps` 要除 `q̂_cur`。B′ 的 `ps`
+    //   退回**basic 档**（`pi=1`、`分母 = t̂·M`），因为 `ps` 要除 `q̂_cur`。B′ 的 `ps`
     //   是一次求值、分母里没有 q ⟹ 那道分支连同它的副作用一起删掉。
     //   ⚠ 而 `t̂ = 0`（被选样本全黑 / 全切向）这件事仍然照旧安全：`piSum·t̂ = 0` ⟹
-    //   `restirGiFinalizeBiasCorrected` 把 weightSum 归 0（= 该像素无贡献），与"这个样本没有
+    //   `Close` 把 `est.weight` 归 0（= 该像素无贡献），与"这个样本没有
     //   入射贡献"逐位一致。写成显式分支反而会把这条**已经成立**的等式藏起来。
     float pi = selectedTargetPdf;
     float piSum = selectedTargetPdf * float(selfM);
@@ -405,17 +408,17 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   当前接收面这一处**，两条 pass 一个口径。理由不是"邻居材质拿不到"（temporal 那边
         //   是真拿不到：历史图只有几何），而是"两处各写一份材质来源 = 两条 pass 的接受率
         //   不可比"，而可比性是这一整段论证的地基。台账 → docs/restir_standard_adoption.md §2。
-        const float ps = restirGiTargetPdf(out.position, out.radiance, out.normal, selectedSky,
-            ns.pos, ns.nrm, viewDir, cur.material);
+        const float ps = restirGiTargetPdf(stream.acc.hit.point, stream.acc.est.incidence,
+            stream.acc.hit.facing, selectedSky, ns.pos, ns.nrm, viewDir, cur.material);
         if (selected == int(i))
             pi = ps;
-        piSum += ps * float(r.M);
+        piSum += ps * float(r.est.pooled);
     }
-    restirGiFinalizeBiasCorrected(out, pi, piSum * selectedTargetPdf);
+    stream.Close(pi, piSum * selectedTargetPdf);
 
-    g_out0[px] = restirGiPack0(out);
-    g_out1[px] = restirGiPack1(out);
-    g_out2[px] = restirGiPack2(out);
+    g_out0[px] = restirGiPackPoint(stream.acc);
+    g_out1[px] = restirGiPackFacing(stream.acc);
+    g_out2[px] = restirGiPackIncidence(stream.acc);
     // 元数据：`.x` 方差**原样透传**（本段不重算散布，与 temporal 对 `.x` 的处理同一条理由；
     // 换成"邻居合并后的真实散布"要 MIS，不在本段）。`.z` = 被选样本的天空 flag（字段契约 →
     // `restir_gi.slang`；`.y` 在 B′ 之后恒 0）。

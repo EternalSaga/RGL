@@ -125,7 +125,7 @@ module;
  *  ⑨ **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）→ 「Jacobian 退化返回 0」与
  *     「spatial 合成锚 ③」两条同时红。返回 1 = 把"测度比算不出来"当成"测度比是 1"，
  *     那条邻居/历史带着**旧接收面的** `weightSum` 进当前像素的均值，不崩不 NaN。
- *     规格 §3.2 的 `J` 定义是退化给 0（非有限也归进同一支），而 0 被 `restirGiValidateJacobian` 的
+ *     规格 §3.2 的 `J` 定义是退化给 0（非有限也归进同一支），而 0 被 `restirGiKeepJacobian` 的
  *     `j < 1/10` 丢弃 —— **两条函数是一对**，所以本文件还单独钉了"0 确实被丢"这一条。
  *  ⑩ **spatial 的 `weightSum *= J` 被删**（= 邻居不做测度换算）→ 「spatial 合成锚 ②④」红
  *     （J = 9/4 时输出偏 1.83 倍）。这条是本刀新增的**合成锚**，也是本文件里唯一一条
@@ -234,7 +234,8 @@ float cosToSolidAnglePdf(float cosTheta) {
 /// 🔴 `pos`/`nrm` 排在 `age` **之后**（同一条理由：只准往尾部加）。它们是**次级样本表面**的
 /// 几何，第 3 段的 spatial 合成锚要用（bias correction 拿**被选样本**去邻居面上求值），
 /// 前两段的所有用例不读它们。`combine` 选中时必须与 radiance **一起**搬 —— shader 里
-/// `restirGiCombine` 就是 position/normal/radiance/age 四个一起赋，少搬一个就是
+/// `RestirGiStream::PushNormalized` 就是把 `hit` 整栏 + `est.incidence` + `est.tenure`
+/// 一起搬，少搬一个就是
 /// "权重是 A 的、几何是 B 的"，而它不报错。
 struct Res {
 	Vec3 radiance{};
@@ -289,7 +290,8 @@ float targetPdf(const Vec3& L, float b) {
 }
 
 /// = 规格 §3.1 的 `Combine`。`targetPdf` 必须是**本候选**的 t。
-/// 🔴 选中时 `position`/`normal`/`radiance`/`age` 四格必须**一起**搬（↔ `restirGiCombine`）：
+/// 🔴 选中时身份（`hit.point`/`hit.facing`）与 `est.incidence`/`est.tenure` 必须**一起**搬
+/// （↔ `RestirGiStream::PushNormalized`）：
 ///    漏搬几何 ⟹ "权重来自 A、几何来自 B"，而 bias correction 与 Jacobian 吃的就是几何。
 bool combine(Res& reservoir, const Res& incoming, float random, float targetPdf) {
 	const float risWeight = targetPdf * incoming.weightSum * static_cast<float>(incoming.M);
@@ -310,7 +312,7 @@ void finalize(Res& r, float selectedTargetPdf) {
 	r.weightSum = (denominator == 0.0f) ? 0.0f : r.weightSum / denominator;
 }
 
-/// = `restirGiFinalizeBiasCorrected`（basic bias correction：分子 `pi`、分母 `piSum · t̂`）。
+/// = `RestirGiStream::Close` 的 bias-corrected 档（分子 `pi`、分母 `piSum · t̂`）。
 /// 与上面那条的关系：`finalize(r, t̂)` ⟺ `numerator = 1`、`denominator = t̂·M`。
 /// 分母为 0 的处理同上（归 0，不产 inf/NaN）。
 void finalizeBiasCorrected(Res& r, float numerator, float denominator) {
@@ -703,7 +705,7 @@ TEST_CASE("restir gi 输出亮度等于候选亮度均值") {
 //  · 有人把 target 改回 `lum(L)·p`（旧 B′ 形态）→ ①当场绿不了（又相消了）。
 //  · 有人把 final 的 b̂ 换成 p̂（两者在 albedo=1 时**数值不同**：b = cos/π = p，所以这一条
 //    在 albedo=1 分不开 —— ②的 albedo≠1 那一档才是它的判据）。
-//  · 把 `restirGiMake` 的 `1.0/pdf` 改成 `1.0` → ①红（`1/s` 这个比例整个消失）。
+//  · 把 `RestirGiStream::Push` 的 `1.0/pdf` 改成 `1.0` → ①红（`1/s` 这个比例整个消失）。
 TEST_CASE("restir gi 采样密度的全局常数**不再**相消：密度乘 s ⟹ 输出偏 1/s；BRDF 乘 a ⟹ 输出乘 a") {
 	// ── ① 密度侧 ──
 	Lcg rng(555u);
@@ -1322,7 +1324,7 @@ TemporalOut runTemporal(const std::vector<Vec3>& Ls, const std::vector<float>& c
 		// 🔴 **不改写 radiance**。历史样本在当前面上的 target = `lum(L̂ ⊙ b_new)`
 		//   = `lum(L̂ ⊙ b_old)·(b_new/b_old)` = `hist.that · pRatio`（hist.that 就是 t̂_old）。
 		const float tNew = hist.that * pRatio;
-		// ① Jacobian（这里直接吃参数，`restirGiValidateJacobian` 的丢弃/钳制单独一条用例验）。
+		// ① Jacobian（这里直接吃参数，`restirGiKeepJacobian` 的丢弃/钳制单独一条用例验）。
 		h.weightSum *= jacobian;
 		// ② M 截断 + 变老。
 		h.M = std::min(h.M, maxHistoryLength);
@@ -1623,7 +1625,7 @@ TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）
 	// 法向与方向垂直时 cos 被 clamp 到 0（不是负数）——上面那条切向用例吃的就是这个。
 	CHECK(dot3(N, Vec3{1, 0, 0}) == 0.0f);
 
-	// ── 合法性判据（↔ `restirGiValidateJacobian`）：±10 丢弃、[1/3,3] 钳制 ──
+	// ── 合法性判据（↔ `restirGiKeepJacobian`）：±10 丢弃、[1/3,3] 钳制 ──
 	auto validate = [](float j, float& out) {
 		if (j > 10.0f || j < 1.0f / 10.0f)
 			return false;
@@ -1712,8 +1714,8 @@ TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）
 //
 // ## 阳性锚点（读空文件也是"没有这些名字"）
 //
-// 每份被扫的文件都先钉一条**必须存在**的代码行（`restirGiFinalizeBiasCorrected(`、
-// `g_out0[px] = restirGiPack0`、`storeReservoir(` 等）：源树路径漂了、文件读空时那些
+// 每份被扫的文件都先钉一条**必须存在**的代码行（`.Close(`、
+// `g_out0[px] = restirGiPackPoint`、`storeReservoir(` 等）：源树路径漂了、文件读空时那些
 // `== npos` 会全绿，这条把它变成红。
 
 // ── spatial 的邻居偏移表（↔ `rtgi_restir_offsets.cppm::makeRestirNeighborOffsets`）─────────
@@ -2048,8 +2050,8 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 	// ── 阳性锚点：三份文件里必须各自留着本 pass 的本体 ──
 	CHECK(gi.find("float restirGiLuminance(") != std::string::npos);
 	CHECK(gi.find("bool restirGiUnpackSkyFlag(") != std::string::npos);
-	CHECK(temporal.find("restirGiFinalizeBiasCorrected(") != std::string::npos);
-	CHECK(temporal.find("g_out0[px] = restirGiPack0(res.r)") != std::string::npos);
+	CHECK(temporal.find(".Close(") != std::string::npos);
+	CHECK(temporal.find("g_out0[px] = restirGiPackPoint(res.r)") != std::string::npos);
 	CHECK(nodeBody.find("{\"g_outMeta\", HeapSlot{temporalStorages[3]}}")
 		!= std::string::npos);
 
@@ -2074,9 +2076,12 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 	CHECK(temporal.find("kBoilingGroupSize") == std::string::npos);
 	CHECK(temporal.find("s_boilWeight") == std::string::npos);
 	CHECK(temporal.find("s_boilAverage") == std::string::npos);
-	// 判沸的**处置**（`res.r = restirGiEmpty()` + 元数据清零）不许留：`restirGiEmpty()` 本身
-	// 仍在（`temporalResample` 的 `out` 从空 reservoir 起），所以钉的是那条处置语句。
-	CHECK(temporal.find("res.r = restirGiEmpty();") == std::string::npos);
+	// 判沸的**处置**（把落盘的 reservoir 换成空状态 + 元数据清零）不许留：空状态本身今天仍然
+	// 在用（`RestirGiStream` 的零初始化 = 累加起点），所以钉的是那条**处置语句**——判"往 `res.r`
+	// 上重新赋一个 reservoir"这个形态（旧拼法写 `restirGiEmpty()`、新拼法写 `{}`，两种都挡）。
+	const bool noBoilingDisposal =
+		temporal.find("res.r = ") == std::string::npos;
+	CHECK(noBoilingDisposal);
 	CHECK(temporal.find("res.meta = float4(0.0, 0.0, 0.0, 0.0);") == std::string::npos);
 	// 正向：守卫仍是第一行的早退（越界**写** storage image 是内存破坏）。
 	CHECK(temporal.find("if (tid.x >= push.halfW || tid.y >= push.halfH)") != std::string::npos);
@@ -2125,7 +2130,7 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 //
 //   **J = d²_prev/d²_cur = ((δ + h)/h)²**，且 `δ = 0 ⟺ J = 1`。
 //
-// ⚠ δ 的取值必须让 J 落在 `restirGiValidateJacobian` 的**钳制区间 [1/3, 3] 内**，否则闭式要吃
+// ⚠ δ 的取值必须让 J 落在 `restirGiKeepJacobian` 的**钳制区间 [1/3, 3] 内**，否则闭式要吃
 //   钳制。本用例取 `δ = 1/2, h = 1 ⟹ J = 9/4`、`δ = −1/4, h = 1 ⟹ J = 9/16`，两个都是精确平方数。
 //
 // ## 闭式（手推，独立于被测实现）
@@ -2151,7 +2156,7 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 //  R1 **删掉 `r.weightSum *= j`**（= spatial 不做 Jacobian）⟹ W 少一个 J ⟹ ② 与 ④ 红
 //     （J = 9/4 时输出偏 1.83 倍，不是千分位）。
 //  R2 **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）⟹ ③ 红：那条邻居本该被
-//     `restirGiValidateJacobian` 丢弃，返回 1 就把它按"测度比 = 1"接了进来，输出从
+//     `restirGiKeepJacobian` 丢弃，返回 1 就把它按"测度比 = 1"接了进来，输出从
 //     `lum(L_S)` 变成 `(lum(L_S)+lum(L_N))/2`。
 //  R3 **`cosToSolidAnglePdf` 退化成 `return cosTheta`**（把 /π 从**密度**那一侧撤掉）
 //     ⟹ ① 的**接口**断言红（`weightSum` 不再等于 π/cos）。
@@ -2220,7 +2225,7 @@ float jacobianOf(const Receiver& cur, const Receiver& prev, const Vec3& samplePo
 	return std::isfinite(j) ? static_cast<float>(j) : 0.0f;
 }
 
-/// ↔ `restirGiValidateJacobian`（±10 丢弃、[1/3,3] 钳制）。
+/// ↔ `restirGiKeepJacobian`（±10 丢弃、[1/3,3] 钳制）。
 bool validateJacobian(float& j) {
 	if (j > 10.0f || j < 1.0f / 10.0f)
 		return false;
@@ -2595,7 +2600,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(countAll(temporal, "cosToSolidAnglePdf(") == 0);
 	CHECK(countAll(spatial, "cosToSolidAnglePdf(") == 0);
 	//  · Jacobian 的退化分支必须 **return 0**（对齐规格 §3.2：0 会被
-	//    `restirGiValidateJacobian` 的 `j < 1/10` 丢弃）。返回 1 = 把"测度比算不出来"当成
+	//    `restirGiKeepJacobian` 的 `j < 1/10` 丢弃）。返回 1 = 把"测度比算不出来"当成
 	//    "测度比是 1"，那条样本带着旧接收面的 weightSum 混进当前像素的均值，不报错。
 	//    判据形态 = 切出 `restirGiJacobian` 的**函数体**，要求它一次都不 `return 1`
 	//    （钉"整个函数里没有 1"，而不是钉某一行注释——注释会被顺手改掉，而 1 会留在别处）。
@@ -2665,8 +2670,8 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(resolve.find("L * L + var") == std::string::npos);
 	// 刻度补偿的**定义**必须在（没有它 `varScale` 就是一个未定义名字；而把它悄悄删成
 	// `O * O + var` 是"退回入射域刻度"的另一种写法）。
-	CHECK(resolve.find("const float varScale = reservoir.weightSum * reservoir.weightSum;")
-		!= std::string::npos);
+	CHECK(resolve.find(
+		"const float varScale = reservoir.est.weight * reservoir.est.weight;") != std::string::npos);
 
 	// ── 第 5 刀：两条臂的 NEE 必须是**同一个判据**（否则同一根射线下两臂能量不可比）──────
 	// 对照臂 = `rtgi_skynee.comp.slang`（trace 之后补 A 格），实验臂 = resolve 内部。
@@ -2694,7 +2699,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(init.find("cross(") == std::string::npos);
 
 	// 数学三件套只准住一份（两条 pass 都 import 它，通道号在两处各出现一次）。
-	CHECK(gi.find("restirGiCombine") != std::string::npos);
+	CHECK(gi.find("PushNormalized(") != std::string::npos);
 	CHECK(init.find("import restir_gi;") != std::string::npos);
 	CHECK(resolve.find("import restir_gi;") != std::string::npos);
 	// 反向半边：两条 pass 里**不许**自己写 `.w` 去摸 reservoir 通道（必须走 pack/unpack）。
@@ -2771,8 +2776,9 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 而"折回去"同时意味着 `f_new`/`q_old`/掠射下限三样都该回来 —— 那是整条链的形态差异，
 	// 不是一次局部改动。所以只能在源码上逐字钉。
 	// ① init 必须把**裸 L**交给 Make，target 走现算那条（两条各判一次，缺一半就是半改）。
-	CHECK(init.find("restirGiMake(hitPos, hitNrm, L, pdf)") != std::string::npos);
-	CHECK(init.find("restirGiMake(hitPos, hitNrm, L * pdf, pdf)") == std::string::npos);
+	CHECK(init.find("stream.Push(hitPos, hitNrm, L, pdf, targetPdf, random)")
+		!= std::string::npos);
+	CHECK(init.find("stream.Push(hitPos, hitNrm, L * pdf, pdf") == std::string::npos);
 	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N, V,")
 		!= std::string::npos);
 	// 🔴 反向半边（本刀新增）：target 的**旧六参形态**（没有 V、没有 material）不许回来。
@@ -2786,10 +2792,10 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(init.find("normalize(readSceneEyePos() - P)") != std::string::npos);
 	// 反向半边：pass 里**不许**再拿 `lum(radiance)` 当 target —— B′ 的 radiance 里没有 q，
 	// 那样算出的 target 与接收面无关，复用退化成"哪个亮选哪个、不看朝向"。
-	CHECK(temporal.find("restirGiLuminance(cur.radiance)") == std::string::npos);
-	CHECK(temporal.find("restirGiLuminance(hc.r.radiance)") == std::string::npos);
-	CHECK(spatial.find("restirGiLuminance(self.radiance)") == std::string::npos);
-	CHECK(spatial.find("restirGiLuminance(r.radiance)") == std::string::npos);
+	CHECK(temporal.find("restirGiLuminance(cur.est.incidence)") == std::string::npos);
+	CHECK(temporal.find("restirGiLuminance(hc.r.est.incidence)") == std::string::npos);
+	CHECK(spatial.find("restirGiLuminance(self.est.incidence)") == std::string::npos);
+	CHECK(spatial.find("restirGiLuminance(r.est.incidence)") == std::string::npos);
 	// ② target 现算入口必须在**三份 pass**里都出现（只在一份 = 另外两份还在吃旧口径）。
 	CHECK(countAll(init, "restirGiTargetPdf(") >= 1);
 	CHECK(countAll(temporal, "restirGiTargetPdf(") >= 2);   // fresh + 历史 + bias correction
@@ -2853,16 +2859,16 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 决定，见上面 B′ 那组的 ②。所以"两个因子"这条判据没有消失，只是从"两个式子"变成
 	// "一个式子 + target 的求值面"，后者也在源树上钉住了。
 	CHECK(temporal.find("restirGiJacobian(") != std::string::npos);
-	CHECK(temporal.find("restirGiValidateJacobian(") != std::string::npos);
-	CHECK(temporal.find("hc.r.weightSum *= j") != std::string::npos);
+	CHECK(temporal.find("restirGiKeepJacobian(") != std::string::npos);
+	CHECK(temporal.find("hc.r.est.weight *= j") != std::string::npos);
 	// 🔴 反向半边（B′ 换向）：旧版这里判的是"换算**在**"（`hc.r.radiance * (hc.qNew / hc.qOld)`），
 	// B′ 之后判的是它**不在** —— radiance 是裸 L，temporal 一个字都不该改它。
 	// 判的是**乘/赋值**两种形态，不是"这个名字出现几次"：`restirGiTargetPdf(hc.r.position,
 	// hc.r.radiance, ...)` 是**读**它，那是正确用法，不能一起判掉。
 	// 少了这条反向半边，"把 f_new 加回来"在正向断言（Jacobian 在、weightSum *= 在）下全绿。
-	CHECK(countAll(temporal, "hc.r.radiance *") == 0);
-	CHECK(temporal.find("hc.r.radiance =") == std::string::npos);
-	CHECK(countAll(temporal, "weightSum *=") == 1);
+	CHECK(countAll(temporal, "hc.r.est.incidence *") == 0);
+	CHECK(temporal.find("hc.r.est.incidence =") == std::string::npos);
+	CHECK(countAll(temporal, "est.weight *=") == 1);
 	// ② 天空样本走**存储方向**，不许拿假点做 `normalize(position − P)`（那条会把可见性
 	//    射线打到 1000 米外、穿过整条场景，把可见的天空判成遮挡 ⟹ 天空永远复用不上）。
 	// 🔴 Basic 模式 temporal **不追样本可见性**（标准默认）：这条 helper 现在由
@@ -2887,7 +2893,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 🔴 第 4 刀起窗长是**运行期值**（配置 `rtgi.restir_history` 经 push 进来），M 截断那行
 	//    吃形参 `historyWindow`。反向半边钉的是本刀删掉的东西**不许回来**：shader 里再写一个
 	//    `kMaxHistoryLength` 常量 = 第二份真相（配置写 0、shader 里还是 20，谁生效没人说过）。
-	CHECK(temporal.find("min(hc.r.M, historyWindow)") != std::string::npos);
+	CHECK(temporal.find("min(hc.r.est.pooled, historyWindow)") != std::string::npos);
 	CHECK(temporal.find("kMaxHistoryLength") == std::string::npos);
 	CHECK(temporal.find("static const uint kMaxHistoryLength") == std::string::npos);
 	// 正向半边：那个值必须真的从 push 走到形参再走到算式（三处缺一处就是"配了没生效"）。
@@ -2896,12 +2902,12 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find("uint ageLimit)") != std::string::npos);               // age 上限形参
 	CHECK(temporal.find("acceptHistory(hc, cur0, push.historyWindow, ageLimit)")
 		!= std::string::npos);
-	CHECK(temporal.find("++hc.r.age") != std::string::npos);
+	CHECK(temporal.find("++hc.r.est.tenure") != std::string::npos);
 	CHECK(temporal.find("kMaxReservoirAge = 30u") != std::string::npos);
 	CHECK(temporal.find("ageLimit") != std::string::npos);
 	// ⑤ 表面匹配走共享 helper（= 规格 §3.2 的 `ValidNeighbor`：法向点积 + 线性视深相对差；
 	//    自己再写一份深度比较 = 第二个判据，而两条链的"同一个表面"该同松紧）。
-	CHECK(temporal.find("restirGiIsValidNeighbor(") != std::string::npos);
+	CHECK(temporal.find("restirGiSameReceiverSurface(") != std::string::npos);
 	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
 	// ⑥ Basic 模式**不追样本可见性**（标准默认）：最终可见性由 resolve 对选中的那一条追。
 	//    本段出现 `TraceRayInline(` = 退回非标准的 per-sample visibility reuse。
@@ -2922,7 +2928,9 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// （实测接受率 100%、切机位后也不拒）。那种"接了但等于没接"的形态数值上看不出来
 	// （画面照动、不崩、不 VVL 响），只能在源码上钉"读的是历史那两张"。
 	// ① 通道契约只准住一份（`restir_gi.slang`），两条 pass 都只准经 pack/unpack 摸它。
-	CHECK(countAll(gi, "struct RestirGiSurface") == 1);
+	// ⚠ 锚点带 `\n{`：`struct RestirGiSurface` 是新增的 `struct RestirGiSurfaceKey` 的前缀，
+	//   不带终止符的话"键结构体"会被数成第二份接收面结构体（假红）。
+	CHECK(countAll(gi, "struct RestirGiSurface\n{") == 1);
 	CHECK(init.find("RestirGiSurface") != std::string::npos);
 	CHECK(temporal.find("RestirGiSurface") != std::string::npos);
 	// 反向半边：两条 pass 里**不许**自己写 `.w` 去摸接收面通道（必须走 pack/unpack）。
@@ -2962,7 +2970,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(countAll(temporal, "g_histSurfMat") == 2);
 	// ⑥ 材质相似判据必须在 temporal 的邻居/fallback 循环里（规格 §3.2 的 temporal 在 normal/depth
 	//    之外还比材质）。判函数名在不在 + 两侧吃的是**接收面结构体**的 material。
-	CHECK(temporal.find("restirGiAreMaterialsSimilar(cur.material, s.material)")
+	CHECK(temporal.find("restirGiSameSurfaceKey(curKey, histKey)")
 		!= std::string::npos);
 	// ⑦ basic bias correction 的 `temporalP` 吃**历史接收面**的材质与视向（2026-11-12 补上
 	//    “没有上一帧材质 G-buffer”这条已知偏离）。视线必须从 `hist.pos` 算，不能复用当前面的
@@ -2982,22 +2990,22 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 现在判它**不在**（radiance 是裸 L，spatial 一个字都不该改它），另一半由
 	// "target 在哪个面上求值"承担（见上面 B′ 那组的 ②）。
 	CHECK(spatial.find("restirGiJacobian(") != std::string::npos);
-	CHECK(spatial.find("restirGiValidateJacobian(") != std::string::npos);
-	CHECK(countAll(spatial, "r.radiance * (") == 0);
-	CHECK(countAll(spatial, "out.radiance * (") == 0);
+	CHECK(spatial.find("restirGiKeepJacobian(") != std::string::npos);
+	CHECK(countAll(spatial, "r.est.incidence * (") == 0);
+	CHECK(countAll(spatial, "stream.acc.est.incidence * (") == 0);
 	// 赋值形态也判（`r.radiance = ...` 是旧 `f_new` 那一步的形状；读它做 target 是合法的）。
-	CHECK(spatial.find("r.radiance =") == std::string::npos);
-	CHECK(spatial.find("out.radiance =") == std::string::npos);
-	CHECK(spatial.find("r.weightSum *= j") != std::string::npos);
+	CHECK(spatial.find("r.est.incidence =") == std::string::npos);
+	CHECK(spatial.find("stream.acc.est.incidence =") == std::string::npos);
+	CHECK(spatial.find("r.est.weight *= j") != std::string::npos);
 	// 🔴 换算必须**只**动 weightSum（J），不动 radiance。判"weightSum *= 恰一次"是为了
 	// 不让有人把 J 同时乘在两处（那是重复修正，第 2 段那条"只做一半"的反向用例的反面）。
-	CHECK(countAll(spatial, "weightSum *=") == 1);
+	CHECK(countAll(spatial, "est.weight *=") == 1);
 	// ② 表面匹配走**共享** helper，且阈值与 temporal **同值**（两条 pass 的接受率
 	//    要可比；自己再写一份松紧 = 第二个判据，而 A/B 差里会混进"判据不同"这一项）。
 	//    ⚠ 邻域**图案**从 2026-11-10 起不再共享：temporal 仍用 `restirGiNeighborOffset` 那张
 	//    5 邻域 3×3（时域邻域半径就该是 1），spatial 改用规格 §2.7 的低差异圆盘表（见下面 ②a）。
-	CHECK(spatial.find("restirGiIsValidNeighbor(") != std::string::npos);
-	CHECK(gi.find("restirGiCompareRelativeDifference(") != std::string::npos);
+	CHECK(spatial.find("restirGiSameReceiverSurface(") != std::string::npos);
+	CHECK(gi.find("restirGiWithinRelativeTolerance(") != std::string::npos);
 	CHECK(temporal.find("expectedPrevViewDepth") != std::string::npos);
 	CHECK(spatial.find("cur.viewDepth, ns.viewDepth") != std::string::npos);
 	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
@@ -3037,14 +3045,14 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//    （roughness + specularF0 + albedo 亮度），不再有 albedo 逐通道 0.1 那条近似。
 	//    白墙/门板在法向/深度上可能都"像同一个面"，没有这条会把跨材质样本搬过来。
 	CHECK(spatial.find("g_albedo") != std::string::npos);
-	CHECK(spatial.find("restirGiAreMaterialsSimilar(cur.material, ns.material)")
+	CHECK(spatial.find("restirGiSameSurfaceKey(curKey, nbKey)")
 		!= std::string::npos);
 	// 反向半边：旧近似不许回来。
 	CHECK(countAll(spatial, "kAlbedoThreshold") == 0);
 	CHECK(spatial.find("abs(cur.albedo - ns.albedo)") == std::string::npos);
 	// ②c 判据本体住在 `restir_gi.slang`（唯一实现），三个阈值具名且出处 = 规格 §2.8 / §5.2。
 	//    `restirGiSpecularF0` 同时被 BRDF 与判据调用 ⟹ "选择用的 F0"与"着色用的 F0"只有一份换算。
-	CHECK(gi.find("bool restirGiAreMaterialsSimilar(") != std::string::npos);
+	CHECK(gi.find("bool restirGiSameSurfaceKey(") != std::string::npos);
 	CHECK(gi.find("restirGiSpecularF0(") != std::string::npos);
 	CHECK(gi.find("kRestirGiMaterialRoughnessThreshold") != std::string::npos);
 	CHECK(gi.find("kRestirGiMaterialReflectivityThreshold") != std::string::npos);
@@ -3058,7 +3066,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//    不同答案，于是 `piSum` 把没合并进来的邻居的 M 也加进分母（归一化偏小、整体偏亮）。
 	CHECK(spatial.find("cached |= 1u << i") != std::string::npos);
 	CHECK(spatial.find("(cached & (1u << i)) == 0u") != std::string::npos);
-	CHECK(spatial.find("restirGiFinalizeBiasCorrected(") != std::string::npos);
+	CHECK(spatial.find("stream.Close(") != std::string::npos);
 	// ⑤ 🔴 本段**没有跨帧状态**：不读历史、不重投影、元数据用透传那条。
 	//   这三条反向断言是"spatial 结构上不可能产生运动瞬态"这条论证的源码侧根据。
 	CHECK(spatial.find("readTaaPrevViewProj(") == std::string::npos);
@@ -3408,19 +3416,44 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		size_t n = 0;
 		for (size_t at = text.find(needle); at != std::string::npos;
 			at = text.find(needle, at + needle.size()))
-			++n;
-		return n;
+	++n;
+	return n;
 	};
 
 	// ── leaf（reservoir 代数契约 = 四条 pass 的共同真相源）──
-	CHECK(leaf.find("DiReservoir diReservoirEmpty()") != std::string::npos);
-	CHECK(leaf.find("bool diReservoirCombine(") != std::string::npos);
-	CHECK(leaf.find("void diReservoirFinalize(") != std::string::npos);
-	CHECK(leaf.find("bool diReservoirIsValid(") != std::string::npos);
-	CHECK(leaf.find("risWeight = targetNew * incoming.weightSum * incoming.M")
+	// 合并代数住在一个**持状态的累加器**里（`DiReservoirStream`）：状态只能经"流入动作 + 收尾动作"
+	// 变。正向锚 = 结构体 + 五个流入动作 + 三种收尾 + 共用判据各一条签名；反向锚见下面那组 npos。
+	CHECK(leaf.find("struct DiReservoirStream") != std::string::npos);
+	CHECK(leaf.find("[mutating] void CountCandidate()") != std::string::npos);
+	CHECK(leaf.find("[mutating] bool MergeRaw(DiReservoir src, float random, float target, float sourcePdf,")
 		!= std::string::npos);
-	CHECK(leaf.find("r.weightSum = r.weightSum / max(r.targetPdf * r.M, 1e-6)")
+	CHECK(leaf.find("[mutating] bool MergeUpstream(DiReservoir incoming, float random, float targetNew)")
 		!= std::string::npos);
+	CHECK(leaf.find("[mutating] bool MergePairwiseNeighbor(DiReservoir neighbor, DiPairwiseMerge plan,")
+		!= std::string::npos);
+	CHECK(leaf.find("[mutating] bool ReweightCenter(DiReservoir canonicalSample, float random,")
+		!= std::string::npos);
+	CHECK(leaf.find("[mutating] void Close()") != std::string::npos);
+	CHECK(leaf.find("[mutating] void CloseBiasCorrected(float pi, float piSum)") != std::string::npos);
+	CHECK(leaf.find("[mutating] void ClosePairwise(uint countedNeighbors)") != std::string::npos);
+	// 四个流入动作共用同一条选中判据与同一组拷贝语义（"一处随机一处不随机"在这里被结构性堵掉）。
+	CHECK(leaf.find("held.M += candidates;") != std::string::npos);
+	CHECK(leaf.find("held.weightSum += weightDelta;") != std::string::npos);
+	// 🔴 选中判据 = **严格小于**（DI 的口径；GI 链用 `<=`，规格 §1.2 写明两条链有意不同）。
+	// 反向判据在下面（`<=` 的乘完再比形态不许出现在 DI leaf）。
+	CHECK(leaf.find("if (!(random * held.weightSum < weightDelta))") != std::string::npos);
+	CHECK(countOf(leaf, "held.weightSum < weightDelta") == 1);
+	CHECK(leaf.find("random * held.weightSum <= weightDelta") == std::string::npos);
+	// `MergeUpstream` 的三个乘数是**左结合**（`(t·w)·M`）：浮点上它与"调用方先算 `w·M`"不同值，
+	// 所以这条式子的写法本身就是契约（改结合顺序 = 改画面）。
+	CHECK(leaf.find("targetNew * incoming.weightSum * incoming.M") != std::string::npos);
+	// 朴素收尾 + 分母下限的唯一落点（`Close` 与 `ClosePairwise` 共用 `diSafeDenominator`）。
+	CHECK(leaf.find("held.weightSum = held.weightSum / diSafeDenominator(held.targetPdf * held.M);")
+		!= std::string::npos);
+	CHECK(leaf.find("/ diSafeDenominator(held.targetPdf * float(max(1u, countedNeighbors)));")
+		!= std::string::npos);
+	CHECK(leaf.find("return max(denominator, 1e-6);") != std::string::npos);
+	CHECK(countOf(leaf, "diSafeDenominator(") == 3);  // 1 定义 + 2 调用（第三条收尾自己判 0）
 	// 通道顺序（2026-11-13 起 = 六个逻辑字段，规格 §2.4）：
 	//   第一张 = 样本身份与权重：asuint(weightSum) / asuint(targetPdf) / lightIndex / uvPacked
 	//   第二张 = 候选数与样本年龄：M / age / 0 / 0（后两格保留恒 0）
@@ -3430,6 +3463,36 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// UV 16+16 / M 与 age 各 32 位原值。
 	CHECK(leaf.find("uint(saturate(r.sampleUV.x) * float(kDiUvFixedMax))") != std::string::npos);
 	CHECK(leaf.find("| (uint(saturate(r.sampleUV.y) * float(kDiUvFixedMax)) << 16)")
+		!= std::string::npos);
+	// 🔴 reservoir 的字段数就是通道数：**六个**，且里面既没有可见性、也没有 pairwise 过权记账
+	//（后者住在 `DiReservoirStream`，判据 = 它进不进那两张 UINT 图）。多一个字段 = 要么它进不了
+	//  历史（那它不该在这儿），要么它进了历史（那它就是跨帧契约，得连规格 §2.4 一起改）。
+	{
+		const auto fieldsAt = leaf.find("struct DiReservoir");
+		const auto bodyEndAt = leaf.find("};", fieldsAt);   // 结构体自己的收尾（不算进字段数）
+		REQUIRE(fieldsAt != std::string::npos);
+		REQUIRE(bodyEndAt != std::string::npos);
+		const std::string fields = leaf.substr(fieldsAt, bodyEndAt - fieldsAt);
+		CHECK(countOf(fields, ";") == 6);      // 六格 ⟺ 两张 UINT 图的六个通道
+		CHECK(fields.find("lightIndex") != std::string::npos);
+		CHECK(fields.find("sampleUV") != std::string::npos);
+		CHECK(fields.find("weightSum") != std::string::npos);
+		CHECK(fields.find("targetPdf") != std::string::npos);
+		CHECK(fields.find("canonical") == std::string::npos);
+		CHECK(fields.find("visibility") == std::string::npos);
+		CHECK(fields.find("spatialDistance") == std::string::npos);
+	}
+	// 记账的家：只有两个 pairwise 动作读它，四个调用点连这个词都不许出现（见下面的反向锚）。
+	CHECK(leaf.find("float canonicalCredit;") != std::string::npos);
+	CHECK(leaf.find("canonicalCredit += plan.centerOvercount;") != std::string::npos);
+	// 🔴 pairwise 两个动作的权重增量都必须**带上 target 那一乘**（`t · (w · 份额)`）。少乘一次
+	// 不会有任何报错，也不会改变像素（`rtgi_di_out` 无消费者）—— 本轮实测就是这样错过去的，靠
+	// SPIR-V 的 FMul 计数才抓到。这两条源树锚 + op21 sub 14 的数值对拍是它仅有的两道网。
+	CHECK(leaf.find("target * (neighbor.weightSum * plan.neighborWeight), plan.candidates);")
+		!= std::string::npos);
+	CHECK(leaf.find("canonicalSample.targetPdf * (canonicalSample.weightSum * credit), canonicalSample.M);")
+		!= std::string::npos);
+	CHECK(leaf.find("const float credit = (countedNeighbors == 0u) ? 1.0 : canonicalCredit;")
 		!= std::string::npos);
 	// 🔴 三个"本仓自己定"的口径各钉一条**反向**：压位 / 有效位 / 8 位距离都不许回来。
 	CHECK(leaf.find("kDiReservoirLightValidBit") == std::string::npos);
@@ -3449,12 +3512,36 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(leaf.find("diVisibilityToByte") == std::string::npos);
 	CHECK(leaf.find("diVisibilityFromByte") == std::string::npos);
 	CHECK(leaf.find("kDiSpatialDistanceLimit") == std::string::npos);
+	// 🔴 **旧的自由函数分解不许以薄包装回来**（本轮把状态收进累加器，不是给旧函数换层皮）：
+	// 只要这些名字还在，"谁能改累加状态"就又回到注释里去了。签名级写法（不写裸前缀，避免
+	// 误伤 `DiReservoirStream` 这类新名字）。
+	CHECK(leaf.find("diReservoirEmpty") == std::string::npos);
+	CHECK(leaf.find("bool diReservoirCombine(") == std::string::npos);
+	CHECK(leaf.find("void diReservoirFinalize(") == std::string::npos);
+	CHECK(leaf.find("diReservoirFinalizeBiasCorrected") == std::string::npos);
+	CHECK(leaf.find("diReservoirFinalizePairwise") == std::string::npos);
+	CHECK(leaf.find("bool diReservoirStream(") == std::string::npos);
+	CHECK(leaf.find("diReservoirStreamNeighborWithPairwiseMIS") == std::string::npos);
+	CHECK(leaf.find("diReservoirStreamCanonicalWithPairwiseStep") == std::string::npos);
+	CHECK(leaf.find("float diMFactor(") == std::string::npos);
+	CHECK(leaf.find("float diPairwiseMisWeight(") == std::string::npos);
 	// 解码：两个无损字段各回各位。
 	CHECK(leaf.find("r.M = float(evidence.x);") != std::string::npos);
 	CHECK(leaf.find("r.age = evidence.y;") != std::string::npos);
-	// combine/stream 选中时样本年龄跟着样本走（唯一随样本拷贝的"证据"字段）。
-	CHECK(leaf.find("r.lightIndex = incoming.lightIndex") != std::string::npos);
-	CHECK(leaf.find("r.age = incoming.age;") != std::string::npos);
+	// 合并选中时样本年龄跟着样本走（唯一随样本拷贝的"证据"字段）。
+	CHECK(leaf.find("held.lightIndex = src.lightIndex;") != std::string::npos);
+	CHECK(leaf.find("held.age = src.age;") != std::string::npos);
+	// 🔴 共用那一步只在本文件内被四个动作吃：四个调用点直接吃它 = 自己拼"权重增量 / 候选数增量"，
+	// 拼错不报错。累加状态也只由动作写：调用点里没有一处 `stream.held =`（读是允许的）。
+	CHECK(countOf(leaf, "Absorb(") == 5);  // 1 条定义 + 4 个动作各调一次
+	const auto absentInPasses = [&](const char* needle) {
+	CHECK(di.find(needle) == std::string::npos);
+	CHECK(tmp.find(needle) == std::string::npos);
+	CHECK(sp.find(needle) == std::string::npos);
+	CHECK(fin.find(needle) == std::string::npos);
+	};
+	absentInPasses("Absorb(");
+	absentInPasses("stream.held =");
 	// 反向：4a/4b 的旧通道布局不许回来。
 	CHECK(leaf.find("float(r.lightIndex), r.sampleUV.x, r.sampleUV.y, r.weightSum")
 		== std::string::npos);
@@ -3473,15 +3560,17 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(leaf.find("return r.M > 0.0 && r.targetPdf > 0.0 && r.weightSum > 0.0"
 		" && r.lightIndex < maxLights;") != std::string::npos);
 	// ── age 的语义（2026-11-13：**样本年龄**，不再是可见性年龄）──
-	//   ① empty = 0；② 编码/解码按 uint32 原值往返；③ initial 不碰它（恒 0）；
-	//   ④ temporal 每次 +1、超过 `kMaxSampleAge = 32` 丢历史（锚点在上面 temporal 段）。
-	CHECK(leaf.find("r.age = 0u;") != std::string::npos);
+	//   ① 空 = 零初始化（`M` 因此是 0，前三条有效性判据即假）；② 编码/解码按 uint32 原值往返；
+	//   ③ initial 不碰它（恒 0）；④ temporal 每次 +1、超过 `kMaxSampleAge = 32` 丢历史。
+	//   ① 的锚点在三个调用点（`const DiReservoir empty = {};` 与累加器的 `= {}` 起步）；
+	//   leaf 里**不该再有填零函数**（那条已进上面的反向锚：`diReservoirEmpty` 为 npos）。
 	CHECK(leaf.find("b.evidence = uint4(uint(r.M), r.age, 0u, 0u);") != std::string::npos);
 	CHECK(leaf.find("r.age = evidence.y;") != std::string::npos);
-	// bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`，分母 0 归 0（规格 §4.2 的 basic 归一化）。
-	CHECK(leaf.find("void diReservoirFinalizeBiasCorrected(") != std::string::npos);
-	CHECK(leaf.find("r.weightSum = (denominator == 0.0) ? 0.0 : (r.weightSum * pi) / denominator;")
+	// bias-corrected 收尾：`weightSum·pi/(targetPdf·piSum)`，分母 0 归 0（规格 §4.2 的 basic 归一化）。
+	// 🔴 它**不走** `diSafeDenominator`：那条是"除以 1e-6"，这一条要求结果恰为 0。
+	CHECK(leaf.find("[mutating] void CloseBiasCorrected(float pi, float piSum)")
 		!= std::string::npos);
+	CHECK(leaf.find("held.weightSum = (held.weightSum * pi) / denominator;") != std::string::npos);
 
 	// ── initial：Stage 1 灯采样 + RIS + 初始**样本有效性**射线，**finalize 之后**写 reservoir ──
 	CHECK(di.find("diSamplePointLight(") != std::string::npos);
@@ -3491,7 +3580,9 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(di.find("StructuredBuffer<GpuLight> g_diLights") != std::string::npos);
 	CHECK(di.find("lightArray") == std::string::npos);
 	CHECK(di.find("selectionPdf") != std::string::npos);
-	CHECK(di.find("rawWeightSum") != std::string::npos);
+	CHECK(di.find("stream.CountCandidate();") != std::string::npos);
+	// RIS 的权重算式（target ÷ 源密度）现在住在 leaf 的 `MergeRaw` 里；本文件只交参数。
+	CHECK(di.find("stream.MergeRaw(src, random, target, selectionPdf, 1.0)") != std::string::npos);
 	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
 	// 🔴 射线仍在（样本有效性验证），但**不再存可见性**：命中 ⟹ 写空 reservoir。
 	CHECK(di.find("bool occluded = false;") != std::string::npos);
@@ -3504,15 +3595,15 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	{
 		const auto occAt = di.find("if (occluded)");
 		const auto zeroAt = di.find("g_outRes0[p] = uint4(0u, 0u, 0u, 0u);", occAt);
-		const auto finalizeAt2 = di.find("diReservoirFinalize(r);", occAt);
+	const auto finalizeAt2 = di.find("stream.Close();", occAt);
 		REQUIRE(occAt != std::string::npos);
 		REQUIRE(zeroAt != std::string::npos);
 		REQUIRE(finalizeAt2 != std::string::npos);
 		CHECK(zeroAt < finalizeAt2);  // 遮挡 ⟹ 早退，不走存 reservoir 那一段
 	}
 	// 🔴 finalize 必须在写 reservoir **之前**（Stage 4a 的唯一语义搬家）。
-	const auto finalizeAt = di.find("diReservoirFinalize(r);");
-	const auto encodeAt = di.find("diReservoirEncode(r)");
+	const auto finalizeAt = di.find("stream.Close();");
+	const auto encodeAt = di.find("diReservoirEncode(stream.held)");
 	REQUIRE(finalizeAt != std::string::npos);
 	REQUIRE(encodeAt != std::string::npos);
 	CHECK(finalizeAt < encodeAt);
@@ -3520,7 +3611,9 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(di.find("g_outRes0[p] = bits.sample;") != std::string::npos);
 	CHECK(di.find("g_outRes1[p] = bits.evidence;") != std::string::npos);
 	// 存的是 finalized weightSum（`rawWeightSum` 只喂给 finalize）；不再算 O。
-	CHECK(di.find("r.weightSum = rawWeightSum;") != std::string::npos);
+	// 反向：**原始权重和不再由调用点抄进 reservoir**（它只能由累加器自己加出来）。
+	CHECK(di.find("rawWeightSum") == std::string::npos);
+	CHECK(di.find("r.weightSum =") == std::string::npos);
 	CHECK(di.find("g_out[p] =") == std::string::npos);
 	CHECK(di.find("rtgi_di_out") == std::string::npos);
 	CHECK(di.find("restirGiBrdfTimesNoL(") == std::string::npos);
@@ -3532,7 +3625,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(di.find("float4(viewDepth, 0.0, 0.0, 0.0)") == std::string::npos);
 	CHECK(di.find("float4(N, 1.0)") == std::string::npos);
 	// 🔴 M 必须在 color 判据**之前**自增（数全部 16 槽，含空槽）；否则 RIS 归一化偏亮。
-	const auto mAt = di.find("++M;");
+	const auto mAt = di.find("stream.CountCandidate();");
 	const auto colorAt = di.find("restirGiLuminance(g.color.rgb)");
 	REQUIRE(mAt != std::string::npos);
 	REQUIRE(colorAt != std::string::npos);
@@ -3541,9 +3634,9 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// ── temporal：**单像素重投影**（论文口径）+ M 钳制 + basic bias correction，0 射线 ──
 	CHECK(tmp.find("import rtgi_di_reservoir;") != std::string::npos);
 	CHECK(tmp.find("readTaaPrevViewProj()") != std::string::npos);
-	CHECK(tmp.find("diReservoirCombine(") != std::string::npos);
+	CHECK(tmp.find("stream.MergeUpstream(") != std::string::npos);
 	// 🔴 从空 reservoir 起、用 cur.targetPdf 把 cur 合并回来（不是 `out = cur` 直接 combine）。
-	CHECK(tmp.find("diReservoirCombine(state, cur, 0.5, cur.targetPdf)")
+	CHECK(tmp.find("stream.MergeUpstream(cur, 0.5, cur.targetPdf)")
 		!= std::string::npos);
 	// 单像素重投影：重投影像素 = 唯一候选；9 邻域搜索与首匹配停必须**已删除**
 	// （旧的 `kTemporalNeighborCount = 9u` / 抖动 / `foundNeighbor` / `break` 都不许回来）。
@@ -3563,7 +3656,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("surf1.w") == std::string::npos);
 	CHECK(tmp.find("g_histSurf1.Load(int3(p, 0)).w") == std::string::npos);
 	// 表面匹配走标准判据（唯一实现 = restir_gi.slang），期望视深 = prevClip.w。
-	CHECK(tmp.find("restirGiIsValidNeighbor(N, histSurface.nrm, prevClip.w, histSurface.viewDepth")
+	CHECK(tmp.find("restirGiSameReceiverSurface(N, histSurface.nrm, prevClip.w, histSurface.viewDepth")
 		!= std::string::npos);
 	CHECK(tmp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(tmp.find("kDepthThreshold = 0.1") != std::string::npos);
@@ -3598,14 +3691,14 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		CHECK(tmp.find("hist.age >= float(push.maxHistoryLength)") == std::string::npos);
 	}
 	// basic bias correction：pi / piSum / temporalP / prevM + 新 leaf 函数。
-	CHECK(tmp.find("const bool selectedPrevious = diReservoirCombine(state, hist,")
+	CHECK(tmp.find("const bool selectedPrevious = stream.MergeUpstream(hist, u01(hashU(salt)), tHist);")
 		!= std::string::npos);
-	CHECK(tmp.find("float pi = state.targetPdf;") != std::string::npos);
-	CHECK(tmp.find("float piSum = state.targetPdf * cur.M;") != std::string::npos);
+	CHECK(tmp.find("float pi = stream.held.targetPdf;") != std::string::npos);
+	CHECK(tmp.find("float piSum = stream.held.targetPdf * cur.M;") != std::string::npos);
 	CHECK(tmp.find("if (selectedPrevious)") != std::string::npos);
 	CHECK(tmp.find("pi = temporalP;") != std::string::npos);
 	CHECK(tmp.find("piSum += temporalP * prevM;") != std::string::npos);
-	CHECK(tmp.find("diReservoirFinalizeBiasCorrected(state, pi, piSum);") != std::string::npos);
+	CHECK(tmp.find("stream.CloseBiasCorrected(pi, piSum);") != std::string::npos);
 	// temporalP 在**上一帧面**（prevP/prevN/prevV）上求；tHist 在**当前**面。
 	CHECK(tmp.find("diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material)")
 		!= std::string::npos);
@@ -3671,8 +3764,16 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		!= std::string::npos);
 	CHECK(tmp.find("storeReservoir(p, cur)") == std::string::npos);
 	CHECK(tmp.find("return cur;") != std::string::npos);
-	CHECK(tmp.find("return diReservoirEmpty();") != std::string::npos);
-	CHECK(tmp.find("res = diReservoirEmpty();") == std::string::npos);
+	// 空 reservoir = **零初始化**（leaf 不提供 `Empty()`）：两条早退各自 return 一个 `{}`。
+	CHECK(countOf(tmp, "const DiReservoir empty = {};") == 2);
+	// 累加器也必须 `= {}` 起步（`held.M` 的初值就是候选数累加的起点）。
+	CHECK(tmp.find("DiReservoirStream stream = {};") != std::string::npos);
+	// 反向：填零函数与"自己往状态里写"的形态都不许回来。
+	CHECK(tmp.find("diReservoirEmpty") == std::string::npos);
+	CHECK(tmp.find("stream.held =") == std::string::npos);
+	// pairwise 的过权记账只属于 leaf 的累加器：本文件连这个词都不许出现。
+	CHECK(tmp.find("canonicalCredit") == std::string::npos);
+	
 
 
 	// ── reservoir 附件必须是 UINT 图（Stage 4c-2）：位型经 blit 提交要逐位保持 ──
@@ -3711,13 +3812,13 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(sp.find("if (nb.x >= w) nb.x = 2 * w - nb.x - 1;") != std::string::npos);
 	CHECK(sp.find("if (nb.y >= h) nb.y = 2 * h - nb.y - 1;") != std::string::npos);
 	// 判据 = restir_gi 的真函数（不新写一份）；阈值 = 规格 §5.1 的 DI 默认 0.5 / 0.1。
-	CHECK(sp.find("restirGiIsValidNeighbor(") != std::string::npos);
-	CHECK(sp.find("restirGiAreMaterialsSimilar(") != std::string::npos);
+	CHECK(sp.find("restirGiSameReceiverSurface(") != std::string::npos);
+	CHECK(sp.find("restirGiSameSurfaceKey(") != std::string::npos);
 	CHECK(sp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(sp.find("kDepthThreshold = 0.1") != std::string::npos);
 	// 合并代数 = 与 temporal 同一个 leaf 函数，从空 reservoir 起把中心 finalized 权重乘回来。
-	CHECK(sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)") != std::string::npos);
-	CHECK(sp.find("diReservoirFinalize(state)") != std::string::npos);
+		CHECK(sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)") != std::string::npos);
+		CHECK(sp.find("stream.Close();") != std::string::npos);
 	// 邻居样本的 target 在**当前**接收面/材质上现算（不是邻居面）。
 	CHECK(sp.find("diLightTargetPdf(nbSample, cur.pos, cur.nrm, V, cur.material)")
 		!= std::string::npos);
@@ -3749,7 +3850,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(sp.find("restirGiJacobian(") == std::string::npos);
 	// ── Stage 4c-3a ③：spatial Basic bias correction（两轮结构；Basic 段内断言）──
 	// ⚠ 源码经 stripComments：不能用注释当锚，用 Basic 段独有的代码行。
-	const auto basicAt = sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)");
+	const auto basicAt = sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)");
 	REQUIRE(basicAt != std::string::npos);
 	CHECK(sp.find("uint cachedResult = 0u;", basicAt) != std::string::npos);
 	CHECK(sp.find("int selectedIdx = -1;", basicAt) != std::string::npos);
@@ -3761,17 +3862,17 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	REQUIRE(neighborValidAt != std::string::npos);
 	CHECK(cacheAt < neighborValidAt);
 	// RIS 选中时记 selectedIdx（中心被选中保持 -1）。
-	CHECK(sp.find("if (diReservoirCombine(state, r, random, targetNb))") != std::string::npos);
+		CHECK(sp.find("if (stream.MergeUpstream(r, random, targetNb))") != std::string::npos);
 	CHECK(sp.find("selectedIdx = int(i);") != std::string::npos);
 	// 第二轮：只走 cachedResult；在邻居面重建被选样本；pi/piSum 初值吃 self.M。
 	CHECK(sp.find("if ((cachedResult & (1u << i)) == 0u)") != std::string::npos);
-	CHECK(sp.find("float pi = state.targetPdf;") != std::string::npos);
-	CHECK(sp.find("float piSum = state.targetPdf * self.M;") != std::string::npos);
+		CHECK(sp.find("float pi = stream.held.targetPdf;") != std::string::npos);
+		CHECK(sp.find("float piSum = stream.held.targetPdf * self.M;") != std::string::npos);
 	CHECK(sp.find("const float ps = diLightTargetPdf(selectedAtNeighbor, ns.pos, ns.nrm, V,")
 		!= std::string::npos);
 	CHECK(sp.find("if (selectedIdx == int(i))") != std::string::npos);
 	CHECK(sp.find("piSum += ps * neighborForM.M;") != std::string::npos);
-	CHECK(sp.find("diReservoirFinalizeBiasCorrected(state, pi, piSum);") != std::string::npos);
+		CHECK(sp.find("stream.CloseBiasCorrected(pi, piSum);") != std::string::npos);
 	// ── Stage 4c-3b：spatial pairwise MIS（**非默认 mode**，`biasCorrectionMode == 1`）──
 	CHECK(sp.find("uint  biasCorrectionMode;") != std::string::npos);
 	CHECK(sp.find("if (push.biasCorrectionMode == 1u)") != std::string::npos);
@@ -3784,35 +3885,38 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	REQUIRE(mZeroAt != std::string::npos);
 	CHECK(validIncAt < mZeroAt);
 	// 四个 target 的四个面组合（两两不同：当前面/邻居面 × 邻居灯/中心灯）。
-	CHECK(sp.find("neighborAtCanonical") != std::string::npos);
-	CHECK(sp.find("neighborAtNeighbor") != std::string::npos);
-	CHECK(sp.find("canonicalAtNeighbor") != std::string::npos);
-	CHECK(sp.find("canonicalAtCanonical") != std::string::npos);
+		CHECK(sp.find("neighborOnCenter") != std::string::npos);
+		CHECK(sp.find("targets.neighborOnNeighbor") != std::string::npos);
+		CHECK(sp.find("targets.canonicalOnNeighbor") != std::string::npos);
+		CHECK(sp.find("canonicalOnCenter") != std::string::npos);
 	// 两步流 + 过权 + 归一化：全部走 leaf 的真函数。
-	CHECK(sp.find("diReservoirStreamNeighborWithPairwiseMIS(") != std::string::npos);
-	CHECK(sp.find("state.canonicalWeight = 1.0;") != std::string::npos);
-	CHECK(sp.find("diReservoirStreamCanonicalWithPairwiseStep(") != std::string::npos);
-	CHECK(sp.find("diReservoirFinalizePairwise(state, validSpatialSamples);")
+		// 乘数由 leaf 算（`diPairwiseMergePlan` 吃 `DiPairwiseTargets` 的四格），流入走累加器动作；
+	// 调用点不再自己拼 `w0` / `w1` / `M`。
+	CHECK(sp.find("diPairwiseMergePlan(r, self, targets, numSpatialSamples)") != std::string::npos);
+	CHECK(sp.find("stream.MergePairwiseNeighbor(") != std::string::npos);
+		// 反向：退化值（零合格邻居 ⟹ 记账按 1）住在 leaf 的 `ReweightCenter` 里，本文件既不知道
+	// 也不该知道有这份记账 —— 否则"补流的权重规则"就有两个落点（规格 §7 那一行只有一处说法）。
+	CHECK(sp.find("canonicalCredit") == std::string::npos);
+		CHECK(sp.find("stream.ReweightCenter(") != std::string::npos);
+		CHECK(sp.find("stream.ClosePairwise(validSpatialSamples);")
 		!= std::string::npos);
 	// pairwise 与 Basic **不同时跑**：pairwise 段以 return 收口，Basic 两轮在它之后。
 	const auto pairwiseReturnAt = sp.find("return;", pairwiseAt);
 	const auto basicAfterPairwise =
-		sp.find("diReservoirCombine(state, self, 0.5, self.targetPdf)", pairwiseAt);
+		sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)", pairwiseAt);
 	REQUIRE(pairwiseReturnAt != std::string::npos);
 	REQUIRE(basicAfterPairwise != std::string::npos);
 	CHECK(pairwiseReturnAt < basicAfterPairwise);
 	// leaf 侧的四条纯函数（pairwise 的代数唯一来源）。
-	CHECK(leaf.find("float diMFactor(float q0, float q1)") != std::string::npos);
-	CHECK(leaf.find("float diPairwiseMisWeight(float w0, float w1, float m0, float m1)")
+		CHECK(leaf.find("float diCandidateShrink(float reference, float other)") != std::string::npos);
+		CHECK(leaf.find("float diBalanceShare(float ownTarget, float otherTarget, float ownCandidates,")
 		!= std::string::npos);
-	CHECK(leaf.find("bool diReservoirStream(inout DiReservoir r, DiReservoir incoming")
-		!= std::string::npos);
-	CHECK(leaf.find("bool diReservoirStreamNeighborWithPairwiseMIS(") != std::string::npos);
-	CHECK(leaf.find("bool diReservoirStreamCanonicalWithPairwiseStep(") != std::string::npos);
-	CHECK(leaf.find("void diReservoirFinalizePairwise(") != std::string::npos);
-	CHECK(leaf.find("r.canonicalWeight += (1.0 - w1);") != std::string::npos);
-	// canonicalWeight 是 pass 内暂存：不进编码（第二张字里没有它的位置）、解码置 0。
-	CHECK(leaf.find("r.canonicalWeight = 0.0;") != std::string::npos);
+	// 四格 target 摆进一个结构、而不是四条松散参数（漏算哪一格在源码上看得出来）。
+	CHECK(leaf.find("struct DiPairwiseTargets") != std::string::npos);
+	CHECK(leaf.find("DiPairwiseMerge diPairwiseMergePlan(") != std::string::npos);
+	CHECK(leaf.find("struct DiPairwiseMerge") != std::string::npos);
+	// pairwise 的过权记账住在**累加器**里：reservoir 结构里没有它（字段数那条判据在上面），
+	// 两张 UINT 字里也没有它的位置（`b.evidence` 只有 M / age / 两个保留槽）。
 	CHECK(leaf.find("b.evidence = uint4(uint(r.M), r.age, 0u, 0u);") != std::string::npos);
 
 	// ── final：读 **spatial** reservoir，权重直接乘，**每帧无条件追恰好一根**可见性 ──

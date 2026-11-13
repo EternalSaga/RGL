@@ -1,6 +1,7 @@
 module;
 /**
- * test_restir_gi_algebra —— [gpu] **真 `restir_gi.slang`** 的 Make/Combine/Finalize/Shade/Pack 代数
+ * test_restir_gi_algebra —— [gpu] **真 `restir_gi.slang`** 的累加器（Push / PushNormalized /
+ * Close）+ Shade / Pack / 三条复用判据的代数
  *
  * ## 与 `test_restir_gi.cppm` 的分工（别把两条读成重复）
  *
@@ -35,8 +36,8 @@ module;
  *   ⑧ op16 ValidNeighbor：规格 §3.2 的「法向点积 + 线性视深相对差」，
  *      含 10% 边界两侧、零/负阈值恒真（`RelDiff` 的语义同上）。
  *
- * 期望值出处 = `restir_gi.slang` 函数注释里的闭式（Make 的 1/pdf、Combine 的
- * `t·w·M`、Finalize 的 `w/(t̂·M)`、Shade 的 `rad·w`），**不是**调用被测函数算出来的。
+ * 期望值出处 = `restir_gi.slang` 函数注释里的闭式（`Push` 的 1/pdf、`PushNormalized` 的
+ * `t·w·pooled`、`Close` 的 `w/(t̂·pooled)`、Shade 的 `rad·w`），**不是**调用被测函数算出来的。
  *
  * ## 判据 ⓪：哨兵机制自检（每条用例都先跑）
  *
@@ -46,16 +47,17 @@ module;
  *
  * ## 变异红线声明（哪个变异让我红）
  *
- *   M1 `restirGiMake` 的 `pdf > 0 ? 1.0/pdf : 0.0` 改成 `1.0/pdf`（去掉负半支）→ ① 的
+ *   M1 `RestirGiStream::Push` 的 `pdf > 0 ? 1.0/pdf : 0.0` 改成 `1.0/pdf`（去掉负半支）→ ① 的
  *      pdf=0 / pdf<0 两条红（inf/NaN，且哨兵断言之前的数值断言就出声）。
- *   M2 `restirGiCombine` 的 `risWeight = targetPdf * incoming.weightSum * incoming.M`
+ *   M2 `PushNormalized` 的 `risWeight = target * src.est.weight * float(src.est.pooled)`
  *      删掉 `* incoming.M`（本用例 M 恒 1，结构上不可观测）→ **不声明**；要钉它必须让
  *      incoming.M > 1，那需要一条“已 Finalize 的邻居”输入路径，属下一刀。
- *   M3 `restirGiFinalize` 的分母改成 `selectedTargetPdf`（漏乘 M）→ ③ 的 basic 用例红。
- *   M4 `restirGiFinalize` 的 `denominator == 0 ? 0 : …` 改成直接除 → ③ 的零分母用例红。
- *   M5 `restirGiCombine` 的选中判据 `<=` 改成 `>=`（或把 random 丢掉）→ ② 的
+ *   M3 `Close` 的分母改成 `selectedTargetPdf`（漏乘 pooled）→ ③ 的 basic 档用例红。
+ *   M4 `Close` 的 `denominator == 0 ? 0 : …` 改成直接除 → ③ 的零分母用例红。
+ *   M5 `PushNormalized` 的选中判据 `<=` 改成 `>=`（或把 random 丢掉）→ ② 的
  *      “选中/不选中”两条必有一条红。
- *   M6 `restirGiPack0/1/2` 的任一通道交换（例如 position.xyz 与 normal.xyz 对调）→
+ *   M6 `restirGiPackPoint / PackFacing / PackIncidence` 的任一通道交换
+ *      （例如 `hit.point.xyz` 与 `hit.facing.xyz` 对调）→
  *      ⑤ 的 Pack 用例红（12 个字段两两不同）。
  *   M7 `restirGiUnpack` 的通道交换 → ⑤ 的 Unpack 用例红（它按语义字段手工展开，不经过 pack）。
  *   M8 测试自己把 `kSentinel` 写成某个期望值（例如 0）→ `runCases` 开头的
@@ -134,38 +136,39 @@ constexpr uint32_t kOpTargetPdf = 14;
 // 的同名分支一起变成"不适用"（恒写 0，只留 [15]=1 的跑到标记）。
 // 🔴 **编号不复用**（与 op21 的 8/9 号槽同一条纪律）：旧日志/旧案号指到 15 时不该打到别的 op 上。
 constexpr uint32_t kOpBoiling = 15;
-// 表面匹配判据（restirGiIsValidNeighbor / restirGiCompareRelativeDifference）
+// 表面匹配判据（restirGiSameReceiverSurface / restirGiWithinRelativeTolerance）
 constexpr uint32_t kOpValidNeighbor = 16;
 // BRDF 单方向闭式（restirGiBrdfTimesNoL，2026-11-11 标准 BRDF final 那一刀新增）
 constexpr uint32_t kOpBrdfTimesNoL = 17;
-// 材质相似（restirGiAreMaterialsSimilar，规格 §2.8 的三条判据）
+// 材质相似（restirGiSurfaceKeyOf + restirGiSameSurfaceKey，规格 §2.8 的三条判据）
 constexpr uint32_t kOpMaterialSimilar = 18;
 // surface2 的 12+12 bit 打包/解包往返（restirGiPackSurface2 / restirGiUnpackSurface）
 constexpr uint32_t kOpSurfaceMaterial = 19;
 // DI 灯采样纯函数契约（rtgi_di_light.slang；Stage 1）
 constexpr uint32_t kOpDiLight = 20;
-// DI reservoir（rtgi_di_reservoir.slang；Stage 4c-2）：规格 §2.4 的位打包 + §4.4 的可见性 store/reuse
+// DI reservoir（rtgi_di_reservoir.slang；Stage 4c-2）：规格 §2.4 的位打包 + §4.1–§4.3 的累加代数
 constexpr uint32_t kOpDiReservoir = 21;
 // op21 的子模式（选择子 = [3] selectedTargetPdf 槽；与 shader 的 kDiRes* 同步）。
+// 🔴 编号是协议：改名可以，**换号不行**（旧日志/旧案号指到某号时必须还打到同一个子模式）。
 constexpr uint32_t kDiResPack = 0;
 constexpr uint32_t kDiResUnpack = 1;
-constexpr uint32_t kDiResCombine = 2;
-constexpr uint32_t kDiResFinalize = 3;
-// 空间自证：`empty → combine(base) → combine(base) → finalize`（与 spatial 同一序列）。
+constexpr uint32_t kDiResMergeUpstream = 2;
+constexpr uint32_t kDiResClose = 3;
+// 空间自证：空累加器 → 同一条已收尾的上游连吃两次 → `Close`（与 spatial 同一序列）。
 constexpr uint32_t kDiResSpatialSame = 4;
 constexpr uint32_t kDiResStoreVisibility = 5;
 constexpr uint32_t kDiResReuseVisibility = 6;
-// bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`（pi 走 [1]、piSum 走 [2]）。
-constexpr uint32_t kDiResBiasCorrected = 7;
+// bias-corrected 收尾：`weightSum·pi/(targetPdf·piSum)`（pi 走 [1]、piSum 走 [2]）。
+constexpr uint32_t kDiResCloseBias = 7;
 // 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9）；
 // 编号不复用，免得旧日志指到别的子模式。
 // 9 号槽位原为 DI 沸腾判据，随同一刀删除（2026-11-13）；编号**不复用**，分支恒走"不适用"。
 constexpr uint32_t kDiResBoiling = 9;
 constexpr uint32_t kDiResBiasSame = 10;
-constexpr uint32_t kDiResMFactor = 11;
-constexpr uint32_t kDiResPairwiseWeight = 12;
-constexpr uint32_t kDiResStream = 13;
-constexpr uint32_t kDiResPairwiseSeq = 14;
+constexpr uint32_t kDiResShrink = 11;       // 候选数因子（规格 §4.3 的 8 次方饱和）
+constexpr uint32_t kDiResShare = 12;        // 平衡份额（规格 §4.3 的 balance heuristic）
+constexpr uint32_t kDiResMergeRaw = 13;     // 流进一条原始候选（规格 §4.1）
+constexpr uint32_t kDiResPairwiseSeq = 14;  // 中心样本 + 0/1 个合格邻居的 pairwise 序列（§4.3）
 
 /// op13/op14/op17 的输出**不是** reservoir 语义（那几条 op 没有 reservoir），按测试 shader
 /// 文件头那张表逐槽摆：[0..3]（或 [0..4]）是各自的量 + "跑过了"标记，其余恒 0，[15] = 1。
@@ -455,8 +458,12 @@ std::array<float, kOutFloats> diLightExpected(const CpuDiSample& s, float target
 
 // ── CPU 侧的 DI reservoir 镜像（op21 的**期望值出处**，2026-11-13 = 规格 §2.4 的六字段布局）──
 //
-// 🔴 独立第二实现：通道布局是对着规格 §2.4 的**通道表**手写的（第一张 = 样本身份与权重、
-// 第二张 = `(M, age, 0, 0)`），不是把 `rtgi_di_reservoir.slang` 抄一遍。
+// 🔴 独立第二实现：通道布局对着规格 §2.4 的**通道表**手写（第一张 = 样本身份与权重、
+// 第二张 = `(M, age, 0, 0)`），合并与收尾的式子对着规格 §4.1–§4.3 手写，不是把
+// `rtgi_di_reservoir.slang` 抄一遍。
+// 🔴 **本轮换了引擎侧的分解**（自由函数 → 持状态的累加器 + "乘数计算 / 收下增量"分家），这份
+// 镜像的**每个算式都没跟着改**（只有函数名与中间变量的名字跟着换）。它是"只改形状"那条判据
+// 的落点：期望值的出处不变 ⟹ 引擎侧无论怎么分解，都必须仍然交出同一批数；对不上就是红。
 struct DiResSpec {
     uint32_t lightIndex = 0;
     float u = 0.0f;
@@ -465,110 +472,146 @@ struct DiResSpec {
     float M = 0.0f;
     float targetPdf = 0.0f;
     uint32_t age = 0;
-    float canonicalWeight = 0.0f;  ///< pairwise 的 pass 内暂存（不编码、combine 不拷）
+    /// pairwise 的过权记账。🔴 它**不是 reservoir 的字段**：引擎侧住在累加器
+    /// (`DiReservoirStream::canonicalCredit`) 里、不进那两张 UINT 图。本镜像把"reservoir"与
+    /// "累加器状态"合成一个结构（省得每个用例摆两个对象），所以这一栏挂在这里。
+    float canonicalCredit = 0.0f;
 };
 
 /// op21 的 pack 子模式给 `diReservoirIsValid` 的测试上界（够大 ⟹ 只测前三条判据）。
 constexpr uint32_t kDiTestMaxLights = 0xffffu;
 
-/// `diReservoirCombine` 的镜像（返回合并后的 base 与 selected）。
-std::pair<DiResSpec, bool> cpuDiCombine(const DiResSpec& base, const DiResSpec& inc, float random,
-    float targetNew) {
-    DiResSpec r = base;
-    const float risWeight = targetNew * inc.weightSum * inc.M;
-    r.M += inc.M;
-    r.weightSum += risWeight;
-    const bool selected = random * r.weightSum < risWeight;
-    if (selected) {
-        r.lightIndex = inc.lightIndex;
-        r.u = inc.u;
-        r.v = inc.v;
-        r.targetPdf = targetNew;
-        r.age = inc.age;
-    }
-    return {r, selected};
-}
-
-DiResSpec cpuDiFinalize(DiResSpec r) {
-    r.weightSum = r.weightSum / std::max(r.targetPdf * r.M, 1e-6f);
-    return r;
-}
-
-DiResSpec cpuDiFinalizeBiasCorrected(DiResSpec r, float pi, float piSum) {
-    const float denominator = r.targetPdf * piSum;
-    r.weightSum = (denominator == 0.0f) ? 0.0f : (r.weightSum * pi) / denominator;
-    return r;
-}
-
-/// spatial 的自证序列（`empty → combine(base,0.5) → combine(base,0.5) → finalize`）。
-DiResSpec cpuDiSpatialSame(const DiResSpec& base) {
-    DiResSpec state{};
-    auto [s1, ignored1] = cpuDiCombine(state, base, 0.5f, base.targetPdf);
-    (void)ignored1;
-    auto [s2, ignored2] = cpuDiCombine(s1, base, 0.5f, base.targetPdf);
-    (void)ignored2;
-    return cpuDiFinalize(s2);
-}
-
-/// `diMFactor` 的镜像（= 规格 §4.3 的 `MFactor`）。
-float cpuDiMFactor(float q0, float q1) {
-    return (q0 <= 0.0f) ? 1.0f : std::clamp(std::pow(std::min(q1 / q0, 1.0f), 8.0f), 0.0f, 1.0f);
-}
-
-/// `diPairwiseMisWeight` 的镜像（= 规格 §4.3 的 `Balance`）。
-float cpuDiPairwiseMisWeight(float w0, float w1, float m0, float m1) {
-    const float balance = m0 * w0 + m1 * w1;
-    return (balance <= 0.0f) ? 0.0f : std::max(0.0f, m0 * w0) / balance;
-}
-
-/// `diReservoirStream` 的镜像（= 规格 §4.3 的 `Stream`；**不拷 canonicalWeight**）。
+/// 一次流入的结果（合并后的状态 + 这次有没有换样本）。
 struct DiStreamResult {
     DiResSpec r{};
     bool selected = false;
 };
 
-DiStreamResult cpuDiStream(const DiResSpec& base, const DiResSpec& inc, float random,
-    float targetPdf, float sampleNormalization, float sampleM) {
-    DiResSpec r = base;
-    const float risWeight = targetPdf * sampleNormalization;
-    r.M += sampleM;
-    r.weightSum += risWeight;
-    const bool selected = random * r.weightSum < risWeight;
+/// `DiReservoirStream::Absorb` 的镜像 = 四个流入动作共用的那一步。
+/// 🔴 选中判据是**严格小于**（DI 的口径，与 GI 链的 `<=` 是两条链的有意差异）。
+DiStreamResult cpuDiAbsorb(const DiResSpec& state, const DiResSpec& src, float random, float target,
+    float weightDelta, float candidates) {
+    DiResSpec r = state;
+    r.M += candidates;
+    r.weightSum += weightDelta;
+    const bool selected = random * r.weightSum < weightDelta;
     if (selected) {
-        r.lightIndex = inc.lightIndex;
-        r.u = inc.u;
-        r.v = inc.v;
-        r.targetPdf = targetPdf;
-        r.age = inc.age;
-        // canonicalWeight 刻意不拷。
+        r.lightIndex = src.lightIndex;
+        r.u = src.u;
+        r.v = src.v;
+        r.targetPdf = target;
+        r.age = src.age;
+        // canonicalCredit 刻意不动：它是**本条流**的记账，不属于样本。
     }
     return {r, selected};
 }
 
-/// `diReservoirStreamNeighborWithPairwiseMIS` 的镜像。
-DiStreamResult cpuDiStreamNeighborWithPairwiseMIS(const DiResSpec& state, float random,
-    const DiResSpec& neighbor, float nn, float nc, float cn, float cc, uint32_t numSpatial,
-    float canonicalM) {
-    const float weightedNeighborM = neighbor.M * static_cast<float>(numSpatial);
-    const float w0 = cpuDiPairwiseMisWeight(nn, nc, weightedNeighborM, canonicalM);
-    const float w1 = cpuDiPairwiseMisWeight(cn, cc, weightedNeighborM, canonicalM);
-    const float m = neighbor.M * std::min(cpuDiMFactor(nn, nc), cpuDiMFactor(cn, cc));
-    DiResSpec r = state;
-    r.canonicalWeight += (1.0f - w1);
-    return cpuDiStream(r, neighbor, random, nc, neighbor.weightSum * w0, m);
+/// `MergeUpstream` 的镜像（规格 §4.2 / §4.3：流进一条**已收尾**的上游）。
+/// `targetNew · incoming.weightSum · incoming.M` 是把 inverse PDF **还原**回原始权重和。
+DiStreamResult cpuDiMergeUpstream(const DiResSpec& state, const DiResSpec& incoming, float random,
+    float targetNew) {
+    return cpuDiAbsorb(state, incoming, random, targetNew,
+        targetNew * incoming.weightSum * incoming.M, incoming.M);
 }
 
-/// `diReservoirStreamCanonicalWithPairwiseStep` 的镜像。
-DiStreamResult cpuDiStreamCanonicalWithPairwiseStep(const DiResSpec& state, float random,
-    const DiResSpec& canonical) {
-    return cpuDiStream(state, canonical, random, canonical.targetPdf,
-        canonical.weightSum * state.canonicalWeight, canonical.M);
+/// `MergeRaw` 的镜像（规格 §4.1：流进一条**本帧刚抽出来**的候选，权重 = target ÷ 源密度）。
+DiStreamResult cpuDiMergeRaw(const DiResSpec& state, const DiResSpec& src, float random,
+    float target, float sourcePdf, float candidates) {
+    return cpuDiAbsorb(state, src, random, target, target / std::max(sourcePdf, 1e-8f),
+        candidates);
 }
 
-/// `diReservoirFinalizePairwise` 的镜像。
-DiResSpec cpuDiFinalizePairwise(DiResSpec r, uint32_t validSpatialSamples) {
+/// `Close` 的镜像（朴素收尾）。
+DiResSpec cpuDiClose(DiResSpec r) {
+    r.weightSum = r.weightSum / std::max(r.targetPdf * r.M, 1e-6f);
+    return r;
+}
+
+/// `CloseBiasCorrected` 的镜像（Basic 两轮的收尾）。
+DiResSpec cpuDiCloseBiasCorrected(DiResSpec r, float pi, float piSum) {
+    const float denominator = r.targetPdf * piSum;
+    r.weightSum = (denominator == 0.0f) ? 0.0f : (r.weightSum * pi) / denominator;
+    return r;
+}
+
+/// spatial 的自证序列（空累加器 → 同一条已收尾的 upstream 连吃两次 → `Close`）。
+DiResSpec cpuDiSpatialSame(const DiResSpec& base) {
+    const auto [s1, ignored1] = cpuDiMergeUpstream(DiResSpec{}, base, 0.5f, base.targetPdf);
+    (void)ignored1;
+    const auto [s2, ignored2] = cpuDiMergeUpstream(s1, base, 0.5f, base.targetPdf);
+    (void)ignored2;
+    return cpuDiClose(s2);
+}
+
+/// `diCandidateShrink` 的镜像（规格 §4.3 的候选数因子：比值饱和到 8 次方）。
+float cpuDiCandidateShrink(float reference, float other) {
+    return (reference <= 0.0f)
+        ? 1.0f
+        : std::clamp(std::pow(std::min(other / reference, 1.0f), 8.0f), 0.0f, 1.0f);
+}
+
+/// `diBalanceShare` 的镜像（规格 §4.3 的 balance heuristic）。
+/// `own`/`other` 的先后就是式子的先后（`m0·w0 + m1·w1`），与 shader 同口径。
+float cpuDiBalanceShare(float ownTarget, float otherTarget, float ownCandidates,
+    float otherCandidates) {
+    const float pool = ownCandidates * ownTarget + otherCandidates * otherTarget;
+    return (pool <= 0.0f) ? 0.0f : std::max(0.0f, ownCandidates * ownTarget) / pool;
+}
+
+/// pairwise 一步的四格 target（两条样本 × 两块接收面）。
+struct DiPairwiseTargetsSpec {
+    float neighborOnNeighbor = 0.0f;   ///< 邻居样本在邻居面上
+    float neighborOnCenter = 0.0f;     ///< 邻居样本在当前面上
+    float canonicalOnNeighbor = 0.0f;  ///< 中心样本在邻居面上
+    float canonicalOnCenter = 0.0f;    ///< 中心样本在当前面上
+};
+
+/// `diPairwiseMergePlan` 的镜像（四格 target → 三个乘数）。
+struct DiPairwiseMergeSpec {
+    float neighborWeight = 0.0f;   ///< 邻居 weightSum 要乘的平衡份额
+    float candidates = 0.0f;       ///< 计入候选池的 M
+    float centerOvercount = 0.0f;  ///< 中心样本被这一对重复计入的部分
+};
+
+DiPairwiseMergeSpec cpuDiPairwiseMergePlan(const DiResSpec& neighbor, const DiResSpec& canonical,
+    const DiPairwiseTargetsSpec& targets, uint32_t numNeighbors) {
+    const float neighborPool = neighbor.M * static_cast<float>(numNeighbors);
+    DiPairwiseMergeSpec plan;
+    plan.neighborWeight = cpuDiBalanceShare(targets.neighborOnNeighbor, targets.neighborOnCenter,
+        neighborPool, canonical.M);
+    const float centerShare = cpuDiBalanceShare(targets.canonicalOnNeighbor,
+        targets.canonicalOnCenter, neighborPool, canonical.M);
+    plan.centerOvercount = 1.0f - centerShare;
+    plan.candidates = neighbor.M * std::min(cpuDiCandidateShrink(targets.neighborOnNeighbor,
+        targets.neighborOnCenter), cpuDiCandidateShrink(targets.canonicalOnNeighbor,
+        targets.canonicalOnCenter));
+    return plan;
+}
+
+/// `MergePairwiseNeighbor` 的镜像（记账先加、再把邻居流进来）。
+DiStreamResult cpuDiMergePairwiseNeighbor(const DiResSpec& state, const DiResSpec& neighbor,
+    const DiPairwiseMergeSpec& plan, float target, float random) {
+    DiResSpec booked = state;
+    booked.canonicalCredit += plan.centerOvercount;
+    // 🔴 权重 = `target · (neighbor.weightSum · 份额)`，括号不能少：份额先折进邻居自己的权重和，
+    // 再乘它落到当前面上的 target。少乘 target ⟹ 整轮 pairwise 的尺度全错，而这一档**画面看不出来**
+    //（`rtgi_di_out` 无消费者），本轮就是靠 SPIR-V 的 FMul 计数抓到漏乘的。
+    return cpuDiAbsorb(booked, neighbor, random, target,
+        target * (neighbor.weightSum * plan.neighborWeight), plan.candidates);
+}
+
+/// `ReweightCenter` 的镜像（收尾前补一次中心样本；一个邻居都没计上时补流权重归 1）。
+DiStreamResult cpuDiReweightCenter(const DiResSpec& state, const DiResSpec& canonical,
+    float random, uint32_t countedNeighbors) {
+    const float credit = (countedNeighbors == 0u) ? 1.0f : state.canonicalCredit;
+    return cpuDiAbsorb(state, canonical, random, canonical.targetPdf,
+        canonical.targetPdf * (canonical.weightSum * credit), canonical.M);
+}
+
+/// `ClosePairwise` 的镜像（分母 = `targetPdf · max(1, 合格邻居数)`，不是 M）。
+DiResSpec cpuDiClosePairwise(DiResSpec r, uint32_t countedNeighbors) {
     r.weightSum = r.weightSum
-        / std::max(r.targetPdf * static_cast<float>(std::max(1u, validSpatialSamples)), 1e-6f);
+        / std::max(r.targetPdf * static_cast<float>(std::max(1u, countedNeighbors)), 1e-6f);
     return r;
 }
 
@@ -628,7 +671,11 @@ DiResSpec cpuDiUnpack(const DiUnpackInput& in) {
     return r;
 }
 
-/// 一个 reservoir 的输入/期望字段（语义与 `restir_gi.slang` 的 struct 同名）。
+/// 一个 reservoir 的输入/期望字段（**测试协议**的字段名，按规格 §2.1 的逻辑字段命名）。
+/// 引擎侧的 struct 已按栏目重排：`pos`/`nrm` ↔ `hit.point`/`hit.facing`、
+/// `rad` ↔ `est.incidence`、`weightSum` ↔ `est.weight`、`M` ↔ `est.pooled`、
+/// `age` ↔ `est.tenure`。协议名不跟着改：那要连动 21 个 op 的期望表，
+/// 而它只是测试协议、不是引擎契约（改它只会让「两边都抄同一份」更难看出来）。
 struct Fields {
     std::array<float, 3> pos{};
     std::array<float, 3> nrm{};
@@ -715,7 +762,9 @@ std::array<float, kOutFloats> unpackExpected(const Fields& f, bool valid) {
         shadeR, shadeG, shadeB, valid ? 1.0f : 0.0f};
 }
 
-/// `restirGiMake` 的期望值（独立闭式：`weightSum = pdf>0 ? 1/pdf : 0`，M=1，age=0）。
+/// Make 步的期望值（独立闭式：`weightSum = pdf>0 ? 1/pdf : 0`，M=1，age=0）。
+/// 被测侧走 `Push`（target 取 1 ⟹ `est.weight` 恰等于这条候选自己的 1/pdf），
+/// 所以测试**不**自己写那条 `1/pdf`。
 Fields makeFields(const std::array<float, 3>& pos, const std::array<float, 3>& nrm,
     const std::array<float, 3>& rad, float pdf) {
     Fields f;
@@ -1334,7 +1383,7 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
 //
 //   M12 `restirGiJacobian` 退化改回 `return 1.0` → 「Jacobian 退化」那条红
 //       （期望 raw=0 / kept=0 / clamped=0，错版给 1/1/1）。
-//   M13 `restirGiValidateJacobian` 的下界从 `1/10` 挪到 `0`（= 0 被放行）→ 同一条红
+//   M13 `restirGiKeepJacobian` 的下界从 `1/10` 挪到 `0`（= 0 被放行）→ 同一条红
 //       （kept 期望 0 变 1）。**两条函数是一对**，这就是"成对判"的意义。
 //   M14 `cosToSolidAnglePdf` 退化成 `return cosTheta` → 「TargetPdf 的测度口径」那条红
 //       （[0] 与 [2] 同时差 π 倍；[1] 余弦不动，正好暴露"少除的那个常数"）。
@@ -1596,7 +1645,8 @@ TEST_CASE("restir gi shader 代数：BRDF 单方向闭式（NdotL / F0 / GGX / �
 }
 
 TEST_CASE("restir gi shader 代数：材质相似 = 规格 §2.8 的三条判据（三个子判据分别钉）") {
-    // 被测 = `restirGiAreMaterialsSimilar` + `restirGiSpecularF0` + `restirGiCompareRelativeDifference`
+    // 被测 = `restirGiSurfaceKeyOf` + `restirGiSameSurfaceKey`
+    //（+ `restirGiSpecularF0`、`restirGiWithinRelativeTolerance`）
     // （引擎真模块）。期望值出处 = `cpuAreMaterialsSimilar`（本文件的独立第二实现，按规格契约手写）。
     // 🔴 三条子判据在 op18 里**分别**交回，所以"整体恒真/恒假"与"某一半写反"分得开；
     //    [4..7] 的亮度输出又钉住 `restirGiSpecularF0` 的 `lerp(0.04, albedo, metallic)` 真的算了。
@@ -1933,48 +1983,48 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
             static_cast<float>(u.age), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
-    // ── sub 2：combine 不选中 / 选中（age 跟着样本走）──
+    // ── sub 2：流进一条已收尾的上游（不选中 / 选中；age 跟着样本走；不碰 pairwise 记账）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, 0.0f, 0.0f, /*weightSum=*/0.05f, /*M=*/1.0f,
             /*targetPdf=*/9.0f, /*age=*/7u};
-        const auto [r, selected] = cpuDiCombine(base, inc, 0.99f, 0.01f);
+        const auto [r, selected] = cpuDiMergeUpstream(base, inc, 0.99f, 0.01f);
         Case c;
-        c.name = "combine 不选中（M/weightSum 累加，age 不动）";
+        c.name = "上游不选中（两条账累加，age 不动，记账不动）";
         c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResCombine);
+        c.selectedTargetPdf = static_cast<float>(kDiResMergeUpstream);
         c.random = 0.99f;
         c.targetPdf = 0.01f;
         setBase(c, base);
         setIncoming(c, inc);
         c.expected = {static_cast<float>(r.lightIndex), r.weightSum, r.M, r.targetPdf,
-            static_cast<float>(r.age), selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            static_cast<float>(r.age), selected ? 1.0f : 0.0f, r.canonicalCredit, 1.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f, /*weightSum=*/1.5f,
             /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
-        const auto [r, selected] = cpuDiCombine(base, inc, 0.0f, 3.5f);
+        const auto [r, selected] = cpuDiMergeUpstream(base, inc, 0.0f, 3.5f);
         Case c;
-        c.name = "combine 选中（age 跟着样本拷）";
+        c.name = "上游选中（age 跟着样本拷）";
         c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResCombine);
+        c.selectedTargetPdf = static_cast<float>(kDiResMergeUpstream);
         c.random = 0.0f;
         c.targetPdf = 3.5f;
         setBase(c, base);
         setIncoming(c, inc);
         c.expected = {static_cast<float>(r.lightIndex), r.weightSum, r.M, r.targetPdf,
-            static_cast<float>(r.age), selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            static_cast<float>(r.age), selected ? 1.0f : 0.0f, r.canonicalCredit, 1.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
     // ── sub 3：朴素 finalize ──
     {
-        const DiResSpec r = cpuDiFinalize(base);
+        const DiResSpec r = cpuDiClose(base);
         Case c;
         c.name = "finalize 闭式";
         c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResFinalize);
+        c.selectedTargetPdf = static_cast<float>(kDiResClose);
         setBase(c, base);
         c.expected = {r.weightSum, r.M, r.targetPdf, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -2015,11 +2065,11 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
     {
         const float piSum0 = base.targetPdf * base.M + 0.3f * 8.0f;
         const auto addBiasCase = [&](const char* name, float pi, float piSum) {
-            const DiResSpec r = cpuDiFinalizeBiasCorrected(base, pi, piSum);
+            const DiResSpec r = cpuDiCloseBiasCorrected(base, pi, piSum);
             Case c;
             c.name = name;
             c.op = kOpDiReservoir;
-            c.selectedTargetPdf = static_cast<float>(kDiResBiasCorrected);
+            c.selectedTargetPdf = static_cast<float>(kDiResCloseBias);
             c.random = pi;
             c.targetPdf = piSum;
             setBase(c, base);
@@ -2091,8 +2141,8 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
     }
     // ── sub 10：bias-corrected 同值自证（pi = targetPdf、piSum = targetPdf·M）──
     {
-        DiResSpec naive = cpuDiFinalize(base);
-        DiResSpec bc = cpuDiFinalizeBiasCorrected(base, base.targetPdf, base.targetPdf * base.M);
+        DiResSpec naive = cpuDiClose(base);
+        DiResSpec bc = cpuDiCloseBiasCorrected(base, base.targetPdf, base.targetPdf * base.M);
         REQUIRE(std::abs(naive.weightSum - bc.weightSum)
             <= 1e-6f * std::max(1.0f, std::abs(naive.weightSum)));
         Case c;
@@ -2122,10 +2172,10 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
             Case c;
             c.name = row.name;
             c.op = kOpDiReservoir;
-            c.selectedTargetPdf = static_cast<float>(kDiResMFactor);
+            c.selectedTargetPdf = static_cast<float>(kDiResShrink);
             c.random = row.q0;
             c.targetPdf = row.q1;
-            c.expected = {cpuDiMFactor(row.q0, row.q1), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            c.expected = {cpuDiCandidateShrink(row.q0, row.q1), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
         }
@@ -2146,67 +2196,71 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
             Case c;
             c.name = row.name;
             c.op = kOpDiReservoir;
-            c.selectedTargetPdf = static_cast<float>(kDiResPairwiseWeight);
+            c.selectedTargetPdf = static_cast<float>(kDiResShare);
             c.random = row.w0;
             c.targetPdf = row.w1;
             c.numerator = row.m0;
             c.a.pdf = row.m1;
-            c.expected = {cpuDiPairwiseMisWeight(row.w0, row.w1, row.m0, row.m1), 1.0f, 0.0f,
+            c.expected = {cpuDiBalanceShare(row.w0, row.w1, row.m0, row.m1), 1.0f, 0.0f,
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
         }
     }
-    // ── sub 13：diReservoirStream（选中/不选中，M 用 sampleM，canonicalWeight 不拷）──
+    // ── sub 13：流进一条原始候选（选中/不选中；M 记 candidates、不碰 pairwise 记账）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f,
             /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
-        const auto addStream = [&](const char* name, float random, float targetPdf,
-                                   float normalization, float sampleM) {
-            const auto st = cpuDiStream(base, inc, random, targetPdf, normalization, sampleM);
+        const auto addRaw = [&](const char* name, float random, float target,
+                                float sourcePdf, float candidates) {
+            const auto st = cpuDiMergeRaw(base, inc, random, target, sourcePdf, candidates);
             Case c;
             c.name = name;
             c.op = kOpDiReservoir;
-            c.selectedTargetPdf = static_cast<float>(kDiResStream);
+            c.selectedTargetPdf = static_cast<float>(kDiResMergeRaw);
             c.random = random;
-            c.targetPdf = targetPdf;
-            c.numerator = normalization;
-            c.denominator = sampleM;
+            c.targetPdf = target;
+            c.numerator = sourcePdf;
+            c.denominator = candidates;
             setBase(c, base);
             setIncoming(c, inc);
             c.expected = {static_cast<float>(st.r.lightIndex), st.r.weightSum, st.r.M,
                 st.r.targetPdf, static_cast<float>(st.r.age), st.selected ? 1.0f : 0.0f,
-                st.r.canonicalWeight, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+                st.r.canonicalCredit, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
         };
-        // 选中：random=0 ⟹ 选中 incoming；M 增 += sampleM(3)，不是 incoming.M(8)。
-        addStream("stream 选中（M 用 sampleM）", 0.0f, 3.5f, 1.2f, 3.0f);
-        // 不选中：weightSum/M 仍累加，样本属性保留 base。
-        addStream("stream 不选中", 0.99f, 0.01f, 0.05f, 1.0f);
+        // 🔴 输入取**二进制可精确表示**的比值（3.5 ÷ 0.5 = 7.0）：CPU 的 `pow` / `clamp` 与 GPU
+        // 不同源（`kDiResShrink` / `kDiResShare` 两档就是靠 1e-5 容差过的），这一档不该再叠一层
+        // 舍入差 —— 它要钉的是"M 记的是 candidates、不是 incoming.M"这条**记账口径**。
+        // 选中：random=0 ⟹ 选中 incoming；M 增 += candidates(3)，不是 incoming.M(8)。
+        addRaw("raw 候选选中（M 用 candidates，不是 incoming.M）", 0.0f, 3.5f, 0.5f, 3.0f);
+        // 不选中：两条账仍累加，样本属性保留 base。
+        addRaw("raw 候选不选中（两条账仍累加）", 0.99f, 1.0f, 2.0f, 1.0f);
+        REQUIRE(std::abs(cases[cases.size() - 2].expected[1] - (base.weightSum + 7.0f)) < 1e-6f);
         REQUIRE(std::abs(cases[cases.size() - 2].expected[2] - (base.M + 3.0f)) < 1e-6f);
         REQUIRE(cases[cases.size() - 2].expected[5] == 1.0f);
         REQUIRE(cases[cases.size() - 1].expected[5] == 0.0f);
-        REQUIRE(cases[cases.size() - 2].expected[6] == 0.0f);  // canonicalWeight 未从 incoming 拷
+        REQUIRE(cases[cases.size() - 2].expected[6] == 0.0f);  // 流入动作不碰 pairwise 记账
         REQUIRE(cases[cases.size() - 2].expected[4] == 7.0f);  // age 跟着 incoming 拷
     }
-    // ── sub 14：pairwise 两步序列（canonical + 1 neighbor）──
+    // ── sub 14：pairwise 序列（中心样本 + 0 或 1 个合格邻居）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f,
             /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
         const auto addPairwise = [&](const char* name, float nn, float nc, float cn, float cc,
-                                     uint32_t numSpatial, float random) {
+                                     uint32_t counted, float random) {
             DiResSpec state{};
-            const auto mid = cpuDiStreamNeighborWithPairwiseMIS(state, random, inc, nn, nc, cn, cc,
-                numSpatial, base.M);
-            DiResSpec seed = mid.r;
-            if (numSpatial == 0u)
-                seed.canonicalWeight = 1.0f;
+            // 🔴 与引擎侧同形：**没有**合格邻居时根本不存在合并步。旧探针在这里无条件合一次再把
+            // 记账覆盖成 1 —— 那是生产里走不到的序列（计数为 0 就意味着循环一次都没走到合并）。
+            if (counted > 0u) {
+                const DiPairwiseTargetsSpec targets{nn, nc, cn, cc};
+                const auto plan = cpuDiPairwiseMergePlan(inc, base, targets, counted);
+                state = cpuDiMergePairwiseNeighbor(state, inc, plan, targets.neighborOnCenter,
+                    random).r;
+            }
             // 与 shader 同一派生：`frac(random * 0.6180339887 + 0.5)`（< 1 ⟹ frac 即本体）。
             const float secondRandom = random * 0.6180339887f + 0.5f;
-            const auto canon = cpuDiStreamCanonicalWithPairwiseStep(seed, secondRandom, base);
-            DiResSpec fin = canon.r;
-            if (numSpatial == 0u)
-                fin.canonicalWeight = seed.canonicalWeight;
-            const DiResSpec out = cpuDiFinalizePairwise(fin, numSpatial);
+            const auto canon = cpuDiReweightCenter(state, base, secondRandom, counted);
+            const DiResSpec out = cpuDiClosePairwise(canon.r, counted);
             Case c;
             c.name = name;
             c.op = kOpDiReservoir;
@@ -2217,19 +2271,19 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
             c.denominator = cn;
             setBase(c, base);
             setIncoming(c, inc);
-            c.a.pos = {cc, static_cast<float>(numSpatial), 0.0f};
+            c.a.pos = {cc, static_cast<float>(counted), 0.0f};
             c.expected = {static_cast<float>(out.lightIndex), out.weightSum, out.M, out.targetPdf,
-                static_cast<float>(out.age), out.canonicalWeight, 1.0f, 0.0f, 0.0f, 0.0f,
+                static_cast<float>(out.age), out.canonicalCredit, 1.0f, 0.0f, 0.0f, 0.0f,
                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
             return out;
         };
-        const DiResSpec a = addPairwise("pairwise 两步（canonical + 1 neighbor）", 3.0f, 2.5f,
+        const DiResSpec a = addPairwise("pairwise（中心 + 1 个合格邻居）", 3.0f, 2.5f,
             1.5f, 0.4f, 1u, 0.3f);
         const DiResSpec b = addPairwise("pairwise 两步（换 nn ⟹ 结果不同）", 30.0f, 2.5f,
             1.5f, 0.4f, 1u, 0.3f);
-        // 阳性锚点 + 可分辨性：canonicalWeight 确实被累加；换 nn 结果必须变。
-        REQUIRE(a.canonicalWeight > 0.0f);
+        // 阳性锚点 + 可分辨性：canonicalCredit 确实被累加；换 nn 结果必须变。
+        REQUIRE(a.canonicalCredit > 0.0f);
         REQUIRE(std::abs(a.weightSum - b.weightSum) > 1e-6f);
     }
 
@@ -2239,7 +2293,7 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
 }
 
 TEST_CASE("restir gi shader 代数：表面匹配 = 规格 §3.2 的线性视深相对差（法向 / 深度 / 零阈值）") {
-    // 被测 = `restirGiIsValidNeighbor` + `restirGiCompareRelativeDifference`（引擎真模块）。
+    // 被测 = `restirGiSameReceiverSurface` + `restirGiWithinRelativeTolerance`（引擎真模块）。
     // 期望值出处 = 规格 §3.2 的两条式：
     //   `dot(theirNorm, ourNorm) >= normalThreshold`
     //   `threshold <= 0 || |ref − cand| <= threshold · max(ref, cand)`

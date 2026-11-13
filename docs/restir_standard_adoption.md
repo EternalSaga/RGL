@@ -167,7 +167,7 @@
 
 12. **spatial 标准材质相似**（2026-11-12，`7721b01`）：`restir_gi.slang` 新增
     `restirGiSpecularF0`（`lerp(0.04, albedo, metallic)` 的**唯一**换算点）与
-    `restirGiAreMaterialsSimilar`（roughness 相对差 0.5 + specularF0 亮度绝对差 0.25 +
+    `restirGiSameSurfaceKey`（roughness 相对差 0.5 + specularF0 亮度绝对差 0.25 +
     diffuseAlbedo 亮度绝对差 0.25，与规格 §2.8 的阈值同值）。spatial 邻居判据从
     albedo 逐通道 0.1 近似换成完整 `RestirGiMaterial`；删除 `kAlbedoThreshold` 与
     `SpatialSurface::albedo` 第二份数据。GPU op18 把三条子判据分别交回，并钉住
@@ -182,7 +182,8 @@
     三张，第三张 = `(albedo.rgb, packedMetalRough)`，metallic/roughness 各 12 bit
     （`(m<<12)|r`；12+12=24 位，float32 精确；16+16 会丢低位），无效写 `-1` 哨兵。
     有效性 = 三张图一起判（`p.w > 0 && n.w > 0.5 && m.w >= 0`），commit 从 6 条变 7 条。
-    temporal 在 normal/depth 之后调用 `restirGiAreMaterialsSimilar(cur.material, s.material)`，
+    temporal 在 normal/depth 之后先把两侧材质各折成一枚表面键再比
+    （`restirGiSameSurfaceKey(restirGiSurfaceKeyOf(cur.material), restirGiSurfaceKeyOf(s.material))`），
     **fallback 也过**；bias correction 的 `temporalP` 改吃 `hist.material` 与
     `normalize(eyePos - hist.pos)`，补掉“没有上一帧材质 G-buffer”的已知偏离。
     GPU op19 钉 12+12 往返 / 哨兵 / 金属度 / 粗糙度边界；`just test` 1225/1225（517635 断言）、
@@ -407,8 +408,8 @@
 | fallback 样本 | 有，跳过相似度 | 有，但实测占比 0% | 未对齐/待验证 | 保留 |
 | spatial 邻居 | 2 样本 / 半径 32 / 圆盘表 | **已对齐（2026-11-11）：2 / 32 / 8192 项低差异圆盘表（§2.7 的 int8 量化）+ 反射 clamp**；读数 p99 24.32 / W8 2.75（仍差 nospatial 一个量级） | **已对齐（图案）**；不修好 spatial 方差 | 已落地 |
 | spatial 历史提交 | spatial 输出进历史 | **已接（`3128e03`）：门开时 `restirCommits(spatial)` 把四条 commit 源切到 spatial 四张** | **已对齐** | 已落地；默认仍关（读数差一个量级） |
-| temporal 材质相似 | 材质相似判据（roughness + specularF0 + diffuseAlbedo，§2.8） | **已对齐（2026-11-12）**：上一帧材质走第三张接收面历史（albedo + 12+12 bit metallic/roughness）；normal/depth 之后调用 `restirGiAreMaterialsSimilar`，**fallback 也过** | **已对齐** | 已落地；静态/dolly 读数无可归因变化（历史材质≈当前材质） |
-| spatial 材质相似 | 材质相似判据（roughness + specularF0 + diffuseAlbedo，§2.8） | **已对齐（2026-11-12）**：`restirGiAreMaterialsSimilar` = roughness 相对差 0.5 + specularF0 亮度差 0.25 + albedo 亮度差 0.25；spatial 邻居循环调用完整 `RestirGiMaterial` | **已对齐** | 已落地；读数 p99 48.3455→**42.7752** / W8 4.7680→**4.1201** / mean 123.494→123.368；仍差 nospatial 3.5× |
+| temporal 材质相似 | 材质相似判据（roughness + specularF0 + diffuseAlbedo，§2.8） | **已对齐（2026-11-12）**：上一帧材质走第三张接收面历史（albedo + 12+12 bit metallic/roughness）；normal/depth 之后调用 `restirGiSameSurfaceKey`，**fallback 也过** | **已对齐** | 已落地；静态/dolly 读数无可归因变化（历史材质≈当前材质） |
+| spatial 材质相似 | 材质相似判据（roughness + specularF0 + diffuseAlbedo，§2.8） | **已对齐（2026-11-12）**：`restirGiSameSurfaceKey` = roughness 相对差 0.5 + specularF0 亮度差 0.25 + albedo 亮度差 0.25；spatial 邻居循环调用完整 `RestirGiMaterial` | **已对齐** | 已落地；读数 p99 48.3455→**42.7752** / W8 4.7680→**4.1201** / mean 123.494→123.368；仍差 nospatial 3.5× |
 | spatial 可见性 | Basic 不追 | 曾每邻居追一根 | **非标准多余机制** | 已删（2026-11-09） |
 | spatial 越界 | clamp 到画面 | **反射 clamp（§2.7 / §3.3）** | **已对齐（2026-11-11）** | 已落地 |
 | boiling filter | 默认开，strength 0.2 | **已删除（2026-11-13）**：`restirGiShouldBoil`/`diReservoirShouldBoil` 两条判据、两处 `groupshared` 归约、push 两格、配置两键全部移除。删除前的读数（2026-11-10，默认开 / 0.2 / 41×）：41× 对本场景 spatial **无效果**（30.30→30.31），但 `strength=1` 对照证明路径有效（nospatial p99 2.11→60.03、spatial 30.31→60.25）⟹ 本场景 spatial 噪声不是沸腾型 | **多余机制（已删）** —— 论文没有这条机制；本场景也证明它不治这里的病 | 要接回需先有本仓画质读数 + 能红的判据（规格 §9 第 30 行） |
@@ -475,7 +476,7 @@
   换算的唯一出处 = `rtgi_units.slang`（新增具名函数，π 仍只有一个字面量）；`weightSum = 1/p`、
   `target = lum(L)·p`、final `= shade·p̂` 三处同源，与规格 §3.1 的 Make（`overall_PDF = cos/π`）
   + §3.2 的 Jacobian 对齐。同时把 `restirGiJacobian` 的退化分支从 **返回 1** 改成
-  **返回 0**（按规格的退化约定 `isinf||isnan ⟹ 0`；0 被 `restirGiValidateJacobian` 的
+  **返回 0**（按规格的退化约定 `isinf||isnan ⟹ 0`；0 被 `restirGiKeepJacobian` 的
   `j < 1/10` 丢弃 = "测度比算不出来"就丢这条复用，而不是当成 1 接进来）。
   四门绿；`just test` **1211/1211、516933 断言**；`just test-gpu` **67/67、29713 断言**
   （新增 op13 Jacobian 五档 + 退化、op14 TargetPdf 三格同交）。

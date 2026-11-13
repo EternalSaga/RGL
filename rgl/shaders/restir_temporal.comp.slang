@@ -13,9 +13,9 @@
 // reservoir 存的是**裸入射 L**（B′，与规格 §2.1 的 `radiance` 字段同义）—— 🔴 本 pass **不改写**
 // `radiance`，它只换"被选中的是哪一个样本"。
 //
-//   fresh（init 已 Finalize）：`weightSum = Σ(t_i/p_i)/(t̂·K)`，`t = lum(BRDF·L·cos)`
+//   fresh（init 已收尾）：`weightSum = Σ(t_i/p_i)/(t̂·K)`，`t = lum(BRDF·L·cos)`
 //     ⟹ 合并时 `risWeight = t̂ · weightSum · M = Σ_i t_i/p_i`  ← 含 BRDF，**与接收面有关**
-//   历史（上帧已 Finalize）：`weightSum_H = Σ(t_i/p_i)/t̂_old`
+//   历史（上帧已收尾）：`weightSum_H = Σ(t_i/p_i)/t̂_old`
 //   本帧：`t_new = lum(BRDF_cur·L̂·cos_cur)`（`restirGiTargetPdf` 在**当前**接收面 + **当前**
 //        材质上现算）
 //        `risWeight_H = t_new · (weightSum_H · J) · M_H = (t_new/t̂_old) · M_H · mean_H(t/p) · J`
@@ -39,7 +39,8 @@
 //     （常数 baseColor / 常数天空 / 变亮度三种输入都验）。
 //     这就是任务书那条解析判据，也是"没把复用做成又一层平均"的机器形式。
 //     ⚠ basic bias correction 在这一条里**不添乱**：静态机位下历史接收面 == 当前接收面
-//     ⟹ `temporalP = t̂` ⟹ `pi/piSum = 1/(t̂·(K+M_H))`，与朴素 Finalize **代数等价**
+//     ⟹ `temporalP = t̂` ⟹ `pi/piSum = 1/(t̂·(K+M_H))`，与 basic 档（`Close(1.0, t̂·M)`）
+//     **代数等价**
 //     （不是逐位：`w·t̂/((t̂·M)·t̂)` 与 `w/(t̂·M)` 差一个结合顺序的舍入，相对 ~1e-7。
 //     推导在下面归一化那段注释里，独立断言在 `tests/test_restir_gi.cppm`）。
 //  ② 常数辐射 + 常数材质下均值保持 ⟺ `J · (t_new/t̂_old) = 1` ⟹ 这两个因子是**乘在一起的一对**，
@@ -88,7 +89,7 @@
 //    ⟹ **J ≈ 1 且 qr ≈ 1** ⟹ 第 1 节那个闭式偏置应当自己消失。
 //    ⚠ 这是**预测**，不是读数。读数在任务报告里；如果偏置没消失，先查历史图的读取与
 //      坐标系（uv 口径、半→全纹素、y 翻转），**不要**放宽阈值或调窗长 `rtgi.restir_history`。
-//  · 深度项 = 规格 §3.2 的**线性视深相对差**（实现 = `restirGiIsValidNeighbor`）。
+//  · 深度项 = 规格 §3.2 的**线性视深相对差**（实现 = `restirGiSameReceiverSurface`）。
 //    本仓没有 motion 向量，但 `prevViewProj * P` 的 `.w` 就是规格式子里的
 //    `expectedPrevViewDepth`；历史图里存的也是同一口径的 `view-space z`（`sceneViewDepth`）
 //    ⟹ 两者直接比，不需要再合成 `motion.z`。静止机位下它与旧的世界距离判据都拒同样的遮挡物，
@@ -99,7 +100,7 @@
 //  ① **fallback 样本（零运动）保留，但它读的是本像素自己的历史**。规格 §3.2 里这条是给
 //     "当前表面在上一帧不存在"（去遮挡）用的，且**跳过 normal/depth 相似度判据** —— 因为规格
 //     有真上一帧 G-buffer 可验。本仓的 fallback 读的是本像素自己的历史 ⟹ 它在相机运动时会把
-//     "这个像素之前那块表面的历史"接进来。⚠ 材质相似判据（`restirGiAreMaterialsSimilar`）
+//     "这个像素之前那块表面的历史"接进来。⚠ 材质相似判据（`restirGiSameSurfaceKey`）
 //     **不**随 fallback 跳过（规格同）：前一条跳过的是由运动向量解释的几何差，材质差不能这么解释。
 //     ⚠ 实测它**今天一条都没接到**（fallback 占比 0.0%）：静止场景里重投影总能落在某块
 //     有效表面上，5 邻域第一发就中 ⟹ 这条分支目前是死代码。它不是上面那条瞬态的原因
@@ -206,7 +207,7 @@ static const float kFarDepth = 0.9999;
 
 // ── 表面匹配阈值（规格 §5.2 的 temporal 组：`normalThreshold` 0.6 / `depthThreshold` 0.1）──
 // 法向 0.6 / 深度 0.1 是规格默认值，且深度项口径 = **线性视深**（view-space z，见
-// `restirGiIsValidNeighbor`）。两枚都只住这里：spatial 通过共享 helper
+// `restirGiSameReceiverSurface`）。两枚都只住这里：spatial 通过共享 helper
 // 吃同一套阈值语义，但各自保留自己的常量（规格两段默认值相同，改动时仍要分别确认）。
 static const float kNormalThreshold = 0.6;
 static const float kDepthThreshold = 0.1;
@@ -237,7 +238,7 @@ struct TemporalSurface
 /// 邻域搜索的产物：一条**候选**历史（还没做重加权与可见性）。
 struct HistoryCandidate
 {
-    RestirGiReservoir r;       ///< 上一帧的 reservoir（已 Finalize 的那份，radiance = **裸 L**）
+    RestirGiReservoir r;       ///< 上一帧的 reservoir（已归一化的那份，`est.incidence` = **裸 L**）
     TemporalSurface   surface; ///< **上一帧**接收面（读自 G-buffer 历史，第 2.5 段）
     bool              sky;     ///< 被选样本是不是天空方向（元数据 `.z`）
 };
@@ -357,16 +358,18 @@ bool gatherHistory(int2 curHalf, int2 prevHalf, bool inBounds, uint startIdx,
         // 左边是 `expectedPrevViewDepth`（当前世界点经上一帧矩阵投出的 clip.w），
         // 右边是历史图里存的上一帧 `sceneViewDepth`。两者同测度，直接比。
         if (!isFallback
-            && !restirGiIsValidNeighbor(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
+            && !restirGiSameReceiverSurface(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
                    kNormalThreshold, kDepthThreshold))
             continue;
         // 材质相似（规格 §2.8 的三条阈值）：规格的 temporal 在 normal/depth 之外
-        // **还比材质**（§3.2 的 `MaterialsSimilar`）。fallback 也要过这一条 —— 规格只对
+        // **还比材质**（§3.2 的材质相似判据）。fallback 也要过这一条 —— 规格只对
         // normal/depth 跳过判据，材质不是"零运动就当然相同"的量（相机不动而材质编辑/延迟着色抖动
         // 都会让它变）。
-        if (!restirGiAreMaterialsSimilar(cur.material, s.material))
+        const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
+        const RestirGiSurfaceKey histKey = restirGiSurfaceKeyOf(s.material);
+        if (!restirGiSameSurfaceKey(curKey, histKey))
             continue;
-        // 历史 reservoir 有效性（M != 0）。
+        // 历史 reservoir 有效性（候选数 != 0）。
         const RestirGiReservoir h = restirGiUnpack(g_hist0.Load(int3(hp, 0)),
             g_hist1.Load(int3(hp, 0)), g_hist2.Load(int3(hp, 0)));
         if (!restirGiIsValid(h))
@@ -376,7 +379,7 @@ bool gatherHistory(int2 curHalf, int2 prevHalf, bool inBounds, uint startIdx,
         hc.surface = s;
         hc.sky = restirGiUnpackSkyFlag(hm);
         // 🔴 这里**不再**读元数据 `.y` 当 `q_old`、也不再拿它做掠射拒绝：B′ 的 radiance 是裸 L，
-        //   `q_new/q_old` 的分母已经烘在 `hc.r.weightSum` 里（文件头单位推导那条）。
+        //   `q_new/q_old` 的分母已经烘在 `hc.r.est.weight` 里（文件头单位推导那条）。
         //   ⚠ **行为差异**：旧版会把"上一帧那个面恰好切向（q_old < 1e-3）"的历史直接拒掉，
         //   现在不拒。那是比值式重加权的**护栏**而不是算法判据（规格 §3.2 没有这一条），
         //   删掉它 ⟹ 掠射像素的历史接受率上升；常数场景的均值判据不受影响。
@@ -390,7 +393,8 @@ bool gatherHistory(int2 curHalf, int2 prevHalf, bool inBounds, uint startIdx,
 ///  ① Jacobian 合法性（`>10 / <0.1` 丢弃，否则钳到 `[1/3, 3]`）—— 立体角测度差太远 = 大概率
 ///     不是同一个表面，钳制会把鬼影硬接进来，所以**丢**而不是钳。
 ///  ② M 截断 + age++ + 年龄上限（顺序按规格 §3.2：先截 M、再 `age += 1`、再判 `ageLimit`）。
-///  ③ `weightSum *= J`（副作用写回 `hc.r`）。🔴 **不动 `radiance`**：B′ 存裸 L，它是**样本的
+///  ③ `est.weight *= J`（副作用写回 `hc.r`）。🔴 **不动 `est.incidence`**（规格 §2.1 的
+///     `radiance`）：B′ 存裸 L，它是**样本的
 ///     属性**，换接收面不需要改写。旧写法在这里做 `f_new = f_old·q_new/q_old`，与 J 是
 ///     "乘在一起的一对"（文件头推论 ②）；B′ 里那一对的 q 半边改由 `restirGiTargetPdf`
 ///     在当前接收面上现算，所以这一句只剩 J 一个因子，**不是漏掉了另一半**。
@@ -404,20 +408,20 @@ bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint hi
     uint ageLimit)
 {
     // ① Jacobian。
-    float j = restirGiJacobian(cur.pos, hc.surface.pos, hc.r.position, hc.r.normal);
-    if (!restirGiValidateJacobian(j))
+    float j = restirGiJacobian(cur.pos, hc.surface.pos, hc.r.hit.point, hc.r.hit.facing);
+    if (!restirGiKeepJacobian(j))
         return false;
-    // ② M 截断 + 变老。窗长 0 ⟹ M 归零 ⟹ `risWeight = t̂·weightSum·0 = 0` ⟹ 历史**权重**为 0
+    // ② M 截断 + 变老。窗长 0 ⟹ M 归零 ⟹ `risWeight = t̂·weight·0 = 0` ⟹ 历史**权重**为 0
     // （它仍然"被接受"，探针的 `.w` 五分类照旧记接受，但输出里不占分量 —— 两条量法在 0 这一档
     // 必然分开，那不是自检失败，见 `build/rgl/restir_gi/pareto/pareto.md` 的口径注）。
-    hc.r.M = min(hc.r.M, historyWindow);
-    ++hc.r.age;
-    if (hc.r.age > ageLimit)
+    hc.r.est.pooled = min(hc.r.est.pooled, historyWindow);
+    ++hc.r.est.tenure;
+    if (hc.r.est.tenure > ageLimit)
         return false;
     // ③ 不做样本可见性（Basic 模式，规格 §3.2 / §4.2 同）：可见性由 resolve 对**被选中**的那一条
     //    追一根。这里再追一根 = 规格 Basic 档之外的 visibility reuse，会把邻居/历史按"当前面
     //    可见"预筛，既多花射线，又在表面边界处引入 Basic 档没有的偏置。
-    hc.r.weightSum *= j;
+    hc.r.est.weight *= j;
     return true;
 }
 
@@ -463,17 +467,17 @@ TemporalResult temporalResample(uint3 tid)
     const float3 viewDir = normalize(readSceneEyePos() - cur0.pos);
 
     // ── 第一步：把本帧的初始 reservoir 放进输出（random = 0.5，规格 §3.2 的
-    //    `Combine(out, cur, 0.5, …)`）──────────────
+    //    「合并(out, cur, 0.5, …)」）──────────────
     // 被选样本的两个属性必须**同行更新**（target / sky），理由见 init 里那条同型注释。
     // 🔴 B′ 起这里**不再有第三个"q̂"**：q 不跨帧存，target 每次在接收面上现算。
-    RestirGiReservoir out = restirGiEmpty();
+    RestirGiStream stream = {};
     bool selectedSky = restirGiUnpackSkyFlag(curMeta);
-    // fresh 分支的 target：在**本像素这个接收面**上算（`cur` 是 init 刚写的、已 Finalize 的
+    // fresh 分支的 target：在**本像素这个接收面**上算（`cur` 是 init 刚写的、已归一化的
     // reservoir，它的 t̂ 也是同一个函数在同一个面 + 同一份材质上算的 ⟹ 两处**逐位相同**）。
-    float selectedTargetPdf = restirGiTargetPdf(cur.position, cur.radiance, cur.normal,
+    float selectedTargetPdf = restirGiTargetPdf(cur.hit.point, cur.est.incidence, cur.hit.facing,
         selectedSky, cur0.pos, cur0.nrm, viewDir, cur0.material);
-    restirGiCombine(out, cur, 0.5, selectedTargetPdf);
-    const uint freshM = cur.M;
+    stream.PushNormalized(cur, selectedTargetPdf, 0.5);
+    const uint freshM = cur.est.pooled;
 
     // ── 第二步：找历史、换算、合并 ────────────────────────────────────────────────────────
     bool found = false;
@@ -506,13 +510,13 @@ TemporalResult temporalResample(uint3 tid)
             found = acceptHistory(hc, cur0, push.historyWindow, ageLimit);
         if (found)
         {
-            histM = hc.r.M;
+            histM = hc.r.est.pooled;
             hist = hc.surface;
-            // 历史样本在**当前**接收面上的 target（现算，🔴 不改写 radiance；材质也吃**当前**
+            // 历史样本在**当前**接收面上的 target（现算，🔴 不改写 `est.incidence`；材质也吃**当前**
             // 那份 `cur0.material`，理由见上面 `viewDir` 那段）。
-            const float targetNew = restirGiTargetPdf(hc.r.position, hc.r.radiance, hc.r.normal,
-                hc.sky, cur0.pos, cur0.nrm, viewDir, cur0.material);
-            selectedPrevious = restirGiCombine(out, hc.r, u01(hashU(salt + 6u)), targetNew);
+            const float targetNew = restirGiTargetPdf(hc.r.hit.point, hc.r.est.incidence,
+                hc.r.hit.facing, hc.sky, cur0.pos, cur0.nrm, viewDir, cur0.material);
+            selectedPrevious = stream.PushNormalized(hc.r, targetNew, u01(hashU(salt + 6u)));
             if (selectedPrevious)
             {
                 selectedTargetPdf = targetNew;
@@ -526,9 +530,9 @@ TemporalResult temporalResample(uint3 tid)
     //   `temporalP = t(被选样本, 历史接收面)`  ← **直接在那个面上求值**，不是比值
     //   `pi = selectedPrevious ? temporalP : pi`、`piSum += temporalP · M_H`
     // 最后 `weightSum ·= pi / (piSum · t̂)`。
-    // 🔴 **静态机位下它与朴素 Finalize 代数等价**：那时历史接收面 == 当前接收面
+    // 🔴 **静态机位下它与 basic 档（`Close(1.0, t̂ · 候选数)`）代数等价**：那时历史接收面 == 当前接收面
     //   ⟹ temporalP = t̂
-    //   ⟹ pi/piSum = t̂/(t̂·(K+M_H)·t̂) = 1/(t̂·(K+M_H))，与 `restirGiFinalize(out, t̂)` 同值。
+    //   ⟹ pi/piSum = t̂/(t̂·(K+M_H)·t̂) = 1/(t̂·(K+M_H))，与 basic 档同值。
     //   ⚠ "同值"是**实数域**的：两条算式的 float32 结合顺序不同，差一个舍入（相对 ~1e-7），
     //     所以测试写的是相对容差。这条等式是判据 1（静态不改均值）在 bias correction 这一侧
     //     的半边，`tests/test_restir_gi.cppm` 里有它的独立断言（含"运动下两支必须分开"的
@@ -547,19 +551,19 @@ TemporalResult temporalResample(uint3 tid)
         //   这一处被迫吃当前材质与当前 viewDir —— 那是"没有上一帧材质"的已知偏离，**已补**。
         //   静态机位下历史面 == 当前面，这一处与旧写法逐位等价（判据 1 覆盖的就是这一档）。
         const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);
-    const float temporalP = restirGiTargetPdf(out.position, out.radiance, out.normal,
-        selectedSky, hist.pos, hist.nrm, histViewDir, hist.material);
+        const float temporalP = restirGiTargetPdf(stream.acc.hit.point, stream.acc.est.incidence,
+            stream.acc.hit.facing, selectedSky, hist.pos, hist.nrm, histViewDir, hist.material);
         pi = selectedPrevious ? temporalP : pi;
         piSum += temporalP * float(histM);
     }
-    restirGiFinalizeBiasCorrected(out, pi, piSum * selectedTargetPdf);
+    stream.Close(pi, piSum * selectedTargetPdf);
 
     // 元数据：`.x` 方差**原样透传**本帧 init 的那一份（时域合并后的真实散布更小，透传是保守
     // 方向 = à-trous 敢多混；换成"时域方差"要 MIS，那是第 3 段的活）。这里必须用
     // `restirGiRetainMeta` 而不是 `restirGiPackMeta` —— 后者会再折一次亮度，每帧乘 0.2126。
     // `.z` = 被选样本的天空 flag（字段契约 → `restir_gi.slang`；`.y` 在 B′ 之后恒 0）。
     TemporalResult t;
-    t.r = out;
+    t.r = stream.acc;
     t.meta = restirGiRetainMeta(curMeta, selectedSky ? 1.0 : 0.0);
     return t;
 }
@@ -577,8 +581,8 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     const int2 px = int2(tid.xy);
     const TemporalResult res = temporalResample(tid);
-    g_out0[px] = restirGiPack0(res.r);
-    g_out1[px] = restirGiPack1(res.r);
-    g_out2[px] = restirGiPack2(res.r);
+    g_out0[px] = restirGiPackPoint(res.r);
+    g_out1[px] = restirGiPackFacing(res.r);
+    g_out2[px] = restirGiPackIncidence(res.r);
     g_outMeta[px] = res.meta;
 }

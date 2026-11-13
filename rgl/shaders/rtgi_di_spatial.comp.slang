@@ -7,9 +7,9 @@
 // **1 个邻居**的空间复用（半径 32 个**全分辨率**像素、法向 0.5、线性视深相对差 0.1、
 // 完整材质相似），写 `rtgi_di_spatial_res0/1`（final shading 的输入）：
 //
-//   ① `state = empty; diReservoirCombine(state, center, 0.5, center.targetPdf)`（本像素自己）
+//   ① `stream.MergeUpstream(self, 0.5, self.targetPdf)`（本像素自己；累加器从空起）
 //   ② 邻居：反射夹回取下标 → 表面匹配 + 材质相似 → 邻居 reservoir 有效 → 在当前接收面现算
-//      `tNb` → `diReservoirCombine(state, nb, random, tNb)`
+//      `tNb` → `stream.MergeUpstream(r, random, tNb)`
 //   ③ 归一化（Basic 档的两轮 `pi`/`piSum`，细节见下面「Basic 的细节」）
 //
 // 与 temporal 的 Combine/Finalize 是**同一套**（唯一实现 = `rtgi_di_reservoir.slang`），
@@ -37,16 +37,16 @@
 //   · **Basic（0，默认）**：4c-3a 落地的两轮 `pi/piSum` 归一化（下面第一段）。规格 §4.3 的
 //     默认档 = Basic ⟹ 本仓默认档也是它。
 //   · **Pairwise（1，非默认，配置 `rtgi.di_pairwise`）**：4c-3b 新增（规格 §4.3 的非默认档，
-//     §9 第 24 行）：`O(N)` 的 MIS —— 每个邻居与 canonical 做一对，最后用 `canonicalWeight`
-//     补回 canonical 的过权，再按 `max(1, validSpatialSamples)` 归一化。
+//     §9 第 24 行）：`O(N)` 的 MIS —— 每个邻居与中心样本做一对，最后用累加器里的**过权记账**
+//     把中心样本补流一次，再按 `max(1, validSpatialSamples)` 收尾。
 // 两种 mode **不会同时跑**；`biasCorrectionMode` 由 push 给。
 //
 // **Basic 的细节**（4c-3a 落地，未改）：规格 §4.3「默认档 = Basic（两轮归一化）」的两轮结构：
 //   第一轮：RIS 合并，同时 `cachedResult |= 1u << i` 记录**通过表面/材质判据**的邻居，
-//           `diReservoirCombine` 选中时记 `selectedIdx`；
+//           `MergeUpstream` 选中时记 `selectedIdx`；
 //   第二轮：只走 `cachedResult` 置位的邻居，在**邻居面**上用**当前材质/视线**重建被选样本、
 //           算 `ps`；`pi = (selectedIdx == i) ? ps : pi`、`piSum += ps · neighbor.M`；
-//           最后 `diReservoirFinalizeBiasCorrected(state, pi, piSum)`。
+//           最后 `stream.CloseBiasCorrected(pi, piSum)`。
 // **不做**：ray-traced 纠正（需要上一帧 BVH，§9 第 6 行）；不做 permutation sampling
 // （那是 temporal 的）、默认档不做多邻居（`numSamples = 1` 就是规格 §5.1 的默认值，不是退化）。
 // 本 pass **0 射线**（可见性由 final 对最终被选中的那条无条件追一根）。
@@ -70,10 +70,10 @@
 // ## 表面匹配口径（与 temporal 同一条）
 //
 // 法向 `dot >= 0.5`、线性视深相对差 `<= 0.1`（规格 §5.1 的 DI 默认档），判据函数 = `restir_gi.slang`
-// 的 `restirGiIsValidNeighbor`（唯一实现）；材质相似 = `restirGiAreMaterialsSimilar`
-// （规格 §2.8 的三条阈值：roughness 相对差 0.5 + specularF0 亮度差 0.25 +
-// albedo 亮度差 0.25）。邻居的材质**只**喂相似判据，一次都不进 target —— target 永远在当前
-// 接收面 + 当前材质上算（与 temporal 同一条裁决）。
+// 的 `restirGiSameReceiverSurface`（唯一实现）；材质相似 = `restirGiSameSurfaceKey`（两侧材质各
+// 折成一枚 `restirGiSurfaceKeyOf` 表面键再比；规格 §2.8 的三条阈值：roughness 相对差 0.5 +
+// specularF0 亮度差 0.25 + albedo 亮度差 0.25）。邻居的材质**只**喂相似判据，一次都不进 target
+// —— target 永远在当前接收面 + 当前材质上算（与 temporal 同一条裁决）。
 //
 // ## 确定性
 //
@@ -96,8 +96,8 @@ import lights;                // GpuLight
 import rtgi_di_light;         // DiLight / DiLightSample / diSample* / diLightTargetPdf
 import rtgi_di_reservoir;     // DiReservoir / unpack / pack / combine / finalize
 import rtgi_hemi;             // hashU / u01（确定性随机数）
-import restir_gi;             // RestirGiMaterial / restirGiMakeMaterial / restirGiIsValidNeighbor
-                          //   / restirGiAreMaterialsSimilar / restirGiLuminance
+import restir_gi;             // RestirGiMaterial / restirGiMakeMaterial / restirGiSameReceiverSurface
+                          //   / restirGiSurfaceKeyOf + restirGiSameSurfaceKey / restirGiLuminance
 import restir_gi_offsets;     // RestirNeighborOffset（binding 9 的元素契约）
 
 struct RtgiDiSpatialPush
@@ -236,11 +236,11 @@ void main(uint3 tid : SV_DispatchThreadID)
         & kNeighborOffsetMask;
 
     // ── Pairwise MIS mode（非默认；`biasCorrectionMode == 1`）────────────────────────────
-    // 规格 §4.3 的 pairwise 档：每个邻居与 canonical 做一次 pairwise
-    // MIS（O(N)），全部流完后再补一次 canonical（补掉 pairwise 造成的过权），最后按
-    // `max(1, validSpatialSamples)` 归一化。四个 target 必须**在对应面上现算**（§4.3 点名：
-    // 拿 `reservoir.targetPdf` 顶替是已知 bug）。材质/视线取当前帧（与 Basic 第二轮同一条偏离，
-    // §9 第 19 行）。
+    // 规格 §4.3 的 pairwise 档：每个邻居与中心样本做一次 pairwise MIS（O(N)），全部流完之后
+    // 补一次中心样本（补掉 pairwise 造成的过权），最后按 `max(1, validSpatialSamples)` 收尾。
+    // 四个 target 必须**在对应面上现算**（§4.3 点名：拿 `reservoir.targetPdf` 顶替是它自己记录
+    // 在案的 bug）；材质/视线取当前帧（与 Basic 第二轮同一条偏离，§9 第 19 行）。
+    // 累加与收尾走 leaf 的 `DiReservoirStream`；过权记账也在那里（不进 reservoir）。
     if (push.biasCorrectionMode == 1u)
     {
         const GpuLight canonLight = g_diLights[self.lightIndex];
@@ -250,15 +250,15 @@ void main(uint3 tid : SV_DispatchThreadID)
         canonDiLight.radiance = canonLight.color.rgb;
         canonDiLight.range = canonLight.params.x;
         canonDiLight.type = uint(round(canonLight.params.y));
-        // canonical 样本在**当前面**上的 target（现算；不读 self.targetPdf）。
-        const DiLightSample canonAtCanonicalSample = (canonDiLight.type == kDiLightTypeDirectional)
+        // 中心样本在**当前面**上的 target（现算；不读 self.targetPdf）。这一格整轮不变，
+        // 所以放在循环外，四格里只有它不需要每个邻居重算。
+        const DiLightSample canonicalOnCenterSample = (canonDiLight.type == kDiLightTypeDirectional)
             ? diSampleDirectionalLight(canonDiLight, cur.pos)
             : diSamplePointLight(canonDiLight, cur.pos);
-        const float canonicalAtCanonical = max(0.0, diLightTargetPdf(canonAtCanonicalSample,
+        const float canonicalOnCenter = max(0.0, diLightTargetPdf(canonicalOnCenterSample,
             cur.pos, cur.nrm, V, cur.material));
 
-        DiReservoir state = diReservoirEmpty();
-        state.canonicalWeight = 0.0;
+        DiReservoirStream stream = {};
         uint validSpatialSamples = 0u;
         for (uint i = 0u; i < numSpatialSamples; ++i)
         {
@@ -267,9 +267,10 @@ void main(uint3 tid : SV_DispatchThreadID)
             const DiSpatialSurface ns = surfaceAt(nb);
             if (!ns.valid)
                 continue;
-            if (!restirGiAreMaterialsSimilar(cur.material, ns.material))
+            if (!restirGiSameSurfaceKey(restirGiSurfaceKeyOf(cur.material),
+                    restirGiSurfaceKeyOf(ns.material)))
                 continue;
-            if (!restirGiIsValidNeighbor(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
+            if (!restirGiSameReceiverSurface(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                    kNormalThreshold, kDepthThreshold))
                 continue;
             DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
@@ -291,44 +292,51 @@ void main(uint3 tid : SV_DispatchThreadID)
             nbDiLight.radiance = nbLight.color.rgb;
             nbDiLight.range = nbLight.params.x;
             nbDiLight.type = nbType;
-            const DiLightSample nbAtCanonicalSample = (nbType == kDiLightTypeDirectional)
+            // 四格 target 现算（两样本 × 两面，见 `DiPairwiseTargets`）。邻居灯两格 + 中心灯在
+            // 邻居面那一格必须在**各自那个面**上求值（规格 §4.3：拿 `reservoir.targetPdf` 顶替
+            // 是它自己记录在案的 bug）。材质与视线取当前帧（与 Basic 第二轮同一条偏离，
+            // §9 第 19 行）。
+            const DiLightSample neighborOnCenterSample = (nbType == kDiLightTypeDirectional)
                 ? diSampleDirectionalLight(nbDiLight, cur.pos)
                 : diSamplePointLight(nbDiLight, cur.pos);
-            const float neighborAtCanonical = max(0.0, diLightTargetPdf(nbAtCanonicalSample,
-                cur.pos, cur.nrm, V, cur.material));
-            const DiLightSample nbAtNeighborSample = (nbType == kDiLightTypeDirectional)
+            const DiLightSample neighborOnNeighborSample = (nbType == kDiLightTypeDirectional)
                 ? diSampleDirectionalLight(nbDiLight, ns.pos)
                 : diSamplePointLight(nbDiLight, ns.pos);
-            const float neighborAtNeighbor = max(0.0, diLightTargetPdf(nbAtNeighborSample,
-                ns.pos, ns.nrm, V, cur.material));
-            const DiLightSample canonAtNeighborSample =
+            const DiLightSample canonicalOnNeighborSample =
                 (canonDiLight.type == kDiLightTypeDirectional)
                 ? diSampleDirectionalLight(canonDiLight, ns.pos)
                 : diSamplePointLight(canonDiLight, ns.pos);
-            const float canonicalAtNeighbor = max(0.0, diLightTargetPdf(canonAtNeighborSample,
+            DiPairwiseTargets targets;
+            targets.neighborOnNeighbor = max(0.0, diLightTargetPdf(neighborOnNeighborSample,
                 ns.pos, ns.nrm, V, cur.material));
+            targets.neighborOnCenter = max(0.0, diLightTargetPdf(neighborOnCenterSample,
+                cur.pos, cur.nrm, V, cur.material));
+            targets.canonicalOnNeighbor = max(0.0, diLightTargetPdf(canonicalOnNeighborSample,
+                ns.pos, ns.nrm, V, cur.material));
+            targets.canonicalOnCenter = canonicalOnCenter;
             // 随机数流与 Basic 分开（Basic 用 47 / 6007；本流用 53 / 7001 / 7777）。
-            const float random = u01(hashU(pixelIndex * 31u + push.frameIndex * 53u + i + 7001u));
-            diReservoirStreamNeighborWithPairwiseMIS(state, random, r, neighborAtNeighbor,
-                neighborAtCanonical, canonicalAtNeighbor, canonicalAtCanonical,
-                numSpatialSamples, self.M);
+            const float neighborRandom =
+                u01(hashU(pixelIndex * 31u + push.frameIndex * 53u + i + 7001u));
+            stream.MergePairwiseNeighbor(r,
+                diPairwiseMergePlan(r, self, targets, numSpatialSamples),
+                targets.neighborOnCenter, neighborRandom);
         }
-        if (validSpatialSamples <= 0u)
-            state.canonicalWeight = 1.0;
-        diReservoirStreamCanonicalWithPairwiseStep(state,
-            u01(hashU(pixelIndex * 31u + push.frameIndex * 53u + 7777u)), self);
-        diReservoirFinalizePairwise(state, validSpatialSamples);
-        const DiReservoirBits bits = diReservoirEncode(state);
+        // 补一次中心样本（把它被每一对 MIS 重复计入的那一份补回来），再按邻居数收尾。
+        // `validSpatialSamples == 0` 那一档的退化值（中心权重归一）住在 `ReweightCenter` 里。
+        stream.ReweightCenter(self, u01(hashU(pixelIndex * 31u + push.frameIndex * 53u + 7777u)),
+            validSpatialSamples);
+        stream.ClosePairwise(validSpatialSamples);
+        const DiReservoirBits bits = diReservoirEncode(stream.held);
         g_outRes0[p] = bits.sample;
         g_outRes1[p] = bits.evidence;
         return;
     }
 
     // ── ① Basic：本像素自己（random = 0.5，规格 §4.3 的 `Combine(state, self, 0.5,
-    //    self.targetPdf)`）：从空 reservoir 起，把 finalized 权重乘回原始权重和（与 temporal
+    //    self.targetPdf)`）：从空累加器起，把 finalized 权重乘回原始权重和（与 temporal
     //    的写法同一套，理由见 temporal 文件头）。
-    DiReservoir state = diReservoirEmpty();
-    diReservoirCombine(state, self, 0.5, self.targetPdf);
+    DiReservoirStream stream = {};
+    stream.MergeUpstream(self, 0.5, self.targetPdf);
 
     // Basic bias correction 的两轮共享位：第一轮记录"通过表面/材质判据"的邻居（规格 §4.3 的
     // `cached` 掩码），以及 RIS 选中的是哪个邻居（-1 = 中心）。
@@ -344,9 +352,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (!ns.valid)
             continue;
         // 材质相似（规格 §2.8 的三条阈值）：邻居材质只喂这条判据，不进 target。
-        if (!restirGiAreMaterialsSimilar(cur.material, ns.material))
+        if (!restirGiSameSurfaceKey(restirGiSurfaceKeyOf(cur.material),
+                restirGiSurfaceKeyOf(ns.material)))
             continue;
-        if (!restirGiIsValidNeighbor(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
+        if (!restirGiSameReceiverSurface(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                kNormalThreshold, kDepthThreshold))
             continue;
         // 🔴 置位在 surface/material 判据之后、邻居有效性判据之前：规格 §4.3 的顺序。无效
@@ -374,18 +383,18 @@ void main(uint3 tid : SV_DispatchThreadID)
         const float targetNb = diLightTargetPdf(nbSample, cur.pos, cur.nrm, V, cur.material);
         // 乘数与 initial/temporal 都不同：同一条流复用同一随机数会让选择判据相关。
         const float random = u01(hashU(pixelIndex * 31u + push.frameIndex * 47u + i + 6007u));
-        if (diReservoirCombine(state, r, random, targetNb))
+        if (stream.MergeUpstream(r, random, targetNb))
             selectedIdx = int(i);
     }
 
     // ── ③ Basic bias correction（规格 §4.3 的默认档：两轮归一化）──
-    // `pi` 的默认 = 被选样本在**当前**面上的 target（= `state.targetPdf`）；
-    // `piSum` 的初值 = `state.targetPdf · self.M`（规格 §4.3 的 `self.M`，**不是**合并后的 M）。
+    // `pi` 的默认 = 被选样本在**当前**面上的 target（= `stream.held.targetPdf`）；
+    // `piSum` 的初值 = `stream.held.targetPdf · self.M`（规格 §4.3 的 `self.M`，**不是**合并后的 M）。
     // 第二轮只走 `cachedResult` 置位的邻居，且必须用同一批邻居（第一轮跳过的这里也跳过）。
-    if (diReservoirIsValid(state, maxLights))
+    if (diReservoirIsValid(stream.held, maxLights))
     {
         // 被选样本的灯（`sampleUV` 本仓恒 0，delta 灯）。
-        const GpuLight selectedLight = g_diLights[state.lightIndex];
+        const GpuLight selectedLight = g_diLights[stream.held.lightIndex];
         const uint selectedType = uint(round(selectedLight.params.y));
         DiLight selectedDiLight;
         selectedDiLight.position = selectedLight.position.xyz;
@@ -394,8 +403,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         selectedDiLight.range = selectedLight.params.x;
         selectedDiLight.type = selectedType;
 
-        float pi = state.targetPdf;
-        float piSum = state.targetPdf * self.M;
+        float pi = stream.held.targetPdf;
+        float piSum = stream.held.targetPdf * self.M;
         for (uint i = 0u; i < numSpatialSamples; ++i)
         {
             if ((cachedResult & (1u << i)) == 0u)
@@ -417,15 +426,15 @@ void main(uint3 tid : SV_DispatchThreadID)
                 g_src1.Load(int3(nb, 0)));
             piSum += ps * neighborForM.M;
         }
-        diReservoirFinalizeBiasCorrected(state, pi, piSum);
+        stream.CloseBiasCorrected(pi, piSum);
     }
     else
     {
-        // 中心无效（理论上走不到：上面已判过 self 有效）——保底用朴素归一化（规格 §4.3 的 `else`
+        // 中心无效（理论上走不到：上面已判过 self 有效）——保底用朴素收尾（规格 §4.3 的 `else`
 // 分支同形）。
-        diReservoirFinalize(state);
+        stream.Close();
     }
-    const DiReservoirBits bits = diReservoirEncode(state);
+    const DiReservoirBits bits = diReservoirEncode(stream.held);
     g_outRes0[p] = bits.sample;
     g_outRes1[p] = bits.evidence;
 }

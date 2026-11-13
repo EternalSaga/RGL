@@ -3,15 +3,17 @@
 // ## 规格出处
 //
 // 本文件是该子系统的代数与存储契约的唯一落点；规格见 `docs/restir_spec.md`：§2.1（GI
-// reservoir 的逻辑字段与单位）、§2.2（本仓的逐像素浮点图存储形态）、§3.1–§3.5（Make /
-// Combine / Finalize 在 init、temporal、spatial、resolve 四处的用法）。
+// reservoir 的逻辑字段与单位）、§2.2（本仓的逐像素浮点图存储形态）、§3.1–§3.5（规格把候选
+// 合并写成 Make / 合并 / 归一化三步，本文件的落点是 `RestirGiStream` 的 `Push` /
+// `PushNormalized` / `Close`，四条 pass 都只经这三个动作改累加状态）。
 //
 // ## 为什么这是一条缝（三处消费同一份）
 //
 // reservoir 被 `restir_init`（写）与 `restir_resolve`（读）两条 pass 摸到，而它的**通道号**
 // 在两处各出现一次。任何一处把 `weightSum` 从 img0.w 挪到 img1.w，得到的是「没有编译错、
 // 没有 VVL 错、画面看起来还是 GI」的错 —— AGENTS 项目哲学第 1 条点名的正是这种形态。
-// 所以通道号只住在本文件，两个消费者一律走 `restirGiPack* / restirGiUnpack`。
+// 所以通道号只住在本文件，两个消费者一律走 `restirGiPackPoint / PackFacing / PackIncidence`
+// 与 `restirGiUnpack`。
 //
 // ## 单位契约（本文件存在的最重要理由，读这段再读代码）
 //
@@ -30,15 +32,15 @@
 //   · 候选 i：入射 radiance `L_i`（裸的，不乘任何东西）；**真立体角密度**
 //     `p_i = cosToSolidAnglePdf(max(0, N·dir_i)) = max(0, N·dir_i) / π`（单位 sr⁻¹，
 //     换算的唯一出处 = `rtgi_units.slang`，本文件不出现 π 字面量）
-//   · 存进 reservoir 的 `radiance` 字段 = **裸 L_i**（规格 §2.1 的 `radiance` 字段）
-//   · `MakeGIReservoir`：`weightSum = 1/p_i`，`M = 1`
+//   · 存进 reservoir 的 `est.incidence` 一栏 = **裸 L_i**（规格 §2.1 的 `radiance` 字段）
+//   · `RestirGiStream::Push`（收一条原始候选）：`est.weight = 1/p_i`，`est.pooled = 1`
 //   · 目标 PDF **在接收面上现算**：`t_i = luminance(BRDF_i · L_i · cos_i)`
 //     （= 下面那条 `restirGiTargetPdf`，规格 §3.1 的 `t` 定义）
-//   · `Combine`：`risWeight_i = t_i · (1/p_i) · 1 = t_i/p_i`
+//   · 合并（`PushNormalized`）：`risWeight_i = t_i · (1/p_i) · 1 = t_i/p_i`
 //     ⚠ p **不再消掉**（旧 B′ 的 `t = lum(L)·p` 才消）—— 这正是重要性采样该有的形状：
 //     被选概率 ∝ 被估函数 `BRDF·L·cos`，而不是 ∝ 亮度。
-//   · `Finalize`（basic 归一化）：`weightSum /= t̂ · M`
-//   · final shading：`O = BRDF̂ · (reservoir.radiance · weightSum) · visibility`
+//   · 收尾（`Close` 的 basic 档）：`est.weight /= t̂ · pooled`
+//   · final shading：`O = BRDF̂ · (est.incidence · est.weight) · visibility`
 //     （`restirGiShade` 只给中间那两项，BRDF 与 visibility 由 `restir_resolve` 乘 ——
 //     只有它拿得到最终着色那个像素的 P/N/V 与材质）
 //
@@ -65,7 +67,7 @@
 //
 // 🔴 ② 就是旧 spike（`stash@{0}`）翻车的地方：它把「选中哪个」改成确定性「大者胜」，
 // 而 (★std) 的色度无偏性**依赖选中概率 ∝ t**。那条 bug 让全图均匀压暗 9.5%。
-// 本实现按规格 §3.1「选中判据必须是随机的」用随机数选（`restirGiCombine` 的 `random`
+// 本实现按规格 §3.1「选中判据必须是随机的」用随机数选（`RestirGiStream` 的 `random`
 // 参数），不偷懒。
 //
 // ## 本刀**没有**做的两件事（别把它读成"全标准了"）
@@ -184,11 +186,18 @@ RestirGiMaterial restirGiMakeMaterial(float3 albedo, float metallic, float rough
     return m;
 }
 
-// ── 材质相似判据（规格 §2.8）───────────────────────────────────────────────────────────────
+// ── 复用判据的两块地基：**相对容差**基元 + **表面键**比较（规格 §2.8 / §3.2）────────────────
 //
-// 判据 = 规格 §2.8 的三条：roughness 相对差 ≤ 0.5、`lum(specularF0)` 差 ≤ 0.25、
-// `lum(albedo)` 差 ≤ 0.25。判据本体的落点是下面
-// `restirGiCompareRelativeDifference` 之后（它要调用后者），这里只放 F0 换算与阈值。
+// 这两条是整个复用链的"能不能复用"的入口（temporal / spatial / DI 两条链都吃它们），
+// 所以它们的**边界**要切在"问什么问题"上，而不是切在"用了哪几个数"上：
+//  · 相对容差是一条**算术判点**，被"距离对不对"和"粗糙度像不像"两处共用 ⟹ 一处一份就迟早分叉；
+//  · 材质相似问的其实是"这两块表面在复用判据眼里是不是**同一类**"⟹ 先把材质折成一枚可比较的
+//    键、再比键（键的三个坐标还能被设备端逐条交回，红的时候说得出是哪一栏）。
+// 表面匹配（法向 + 视深）的另一半在下面「第 2 段」那节，因为它要与 `restirGiSampleDir` 的
+// 测度口径同处一节才被读得懂。
+//
+// 材质键的三条阈值 = 规格 §2.8：roughness 相对差 ≤ 0.5、`lum(specularF0)` 差 ≤ 0.25、
+// `lum(albedo)` 差 ≤ 0.25。
 //
 // 🔴 三枚阈值写成具名常量而不是散在判据里的字面量：判据的每一半在设备端 op18 里分别交回
 //    （见 `tests/shaders/restir_gi_algebra.comp.slang`），具名常量让"改了一个数"与
@@ -198,11 +207,64 @@ static const float kRestirGiMaterialReflectivityThreshold = 0.25;
 static const float kRestirGiMaterialAlbedoThreshold = 0.25;
 
 /// 规格 §2.8 的 `specularF0` 换算：`lerp(float3(0.04), diffuseAlbedo, metallic)`。
-/// 🔴 **唯一换算点**：BRDF（`restirGiBrdfSplit`）与材质相似判据（`restirGiAreMaterialsSimilar`）
+/// 🔴 **唯一换算点**：BRDF（`restirGiBrdfSplit`）与表面键（`restirGiSurfaceKeyOf`）
 ///    都调这一条。两处各写一份 = "选择用的 F0"与"着色用的 F0"可以分叉，而画面照动、不报错。
 float3 restirGiSpecularF0(RestirGiMaterial m)
 {
     return lerp(float3(0.04), m.albedo, m.metallic);
+}
+
+/// 相对容差判点（规格 §3.2 的深度判据定义；本链两条判据共用这一条算术）：
+/// `tolerance <= 0` **恒真**（规格 §3.2：零/负阈值是"关掉这条判据"），否则要求
+/// `|reference − candidate| <= tolerance · max(reference, candidate)`。
+/// 两个视深都是正数；式子里**没有除法**，所以 `depth = 0` 也不会炸（有效性由别的判据管）。
+/// ⚠ 写成"先判阈值、再比较"两条 return，而不是一条 `||` 表达式：这条判点在两条链上被复用，
+///   读的人要一眼看到"阈值 ≤ 0 时后面的 abs/max 根本没被求值"。
+bool restirGiWithinRelativeTolerance(float reference, float candidate, float tolerance)
+{
+    if (tolerance <= 0.0)
+        return true;
+    return abs(reference - candidate) <= tolerance * max(reference, candidate);
+}
+
+/// 一块表面的**键**：材质相似判据真正比较的那三个坐标（由材质折出来）。
+/// 为什么先折成键、而不是在判据里三条各比各的：折出来之后"同一类表面"是一个**可交回、可打印**
+/// 的三元组（设备端 op18 逐条交回 [4..7]），而"三条 if"形态只能交回一个 bool，
+/// 红的时候说不出是粗糙度还是亮度。
+/// 🔴 两条彩色项是**亮度**，不是逐通道最大差：规格 §2.8 就是这么定义的，而逐通道近似会把
+///    `{1,0,0}` 与 `{0,0,1}`（同亮度档的两种材质）判成不同材质 —— 设备端 op18 有一条
+///    专门钉这个差别（旧的逐通道 0.1 近似会拒，规格判据会收）。
+struct RestirGiSurfaceKey
+{
+    float roughness;    ///< 构造点钳过下限的粗糙度（下限只在 `restirGiMakeMaterial` 钳）
+    float reflectivity; ///< `lum(specularF0)`（F0 换算的唯一出处 = `restirGiSpecularF0`）
+    float albedoLuma;   ///< `lum(albedo)`
+};
+
+/// 材质 → 表面键（规格 §2.8 的三条判据所依赖的三个量，折一次算一份）。
+RestirGiSurfaceKey restirGiSurfaceKeyOf(RestirGiMaterial m)
+{
+    RestirGiSurfaceKey key;
+    key.roughness = m.roughness;
+    key.reflectivity = restirGiLuminance(restirGiSpecularF0(m));
+    key.albedoLuma = restirGiLuminance(m.albedo);
+    return key;
+}
+
+/// 两块表面是不是**同一类材质**（= 上面那枚键的三条比较）。阈值 → 上面三枚
+/// `kRestirGiMaterial*Threshold`（出处 = 规格 §2.8）。
+/// 🔴 比较方向不许"顺手统一"：粗糙度走**相对**差（绝对差对 0.03 下限附近那档太严），
+///   两条彩色项走**绝对**亮度差（相对差对暗材质太松，`0.0` 与 `0.2` 的墙会被判成同一类）。
+bool restirGiSameSurfaceKey(const RestirGiSurfaceKey a, const RestirGiSurfaceKey b)
+{
+    if (!restirGiWithinRelativeTolerance(
+            a.roughness, b.roughness, kRestirGiMaterialRoughnessThreshold))
+        return false;
+    if (abs(a.reflectivity - b.reflectivity) > kRestirGiMaterialReflectivityThreshold)
+        return false;
+    if (abs(a.albedoLuma - b.albedoLuma) > kRestirGiMaterialAlbedoThreshold)
+        return false;
+    return true;
 }
 
 /// BRDF 的拆分形态（规格 §3.4 的 `diffuse` / `specular` 两半）：`diffuse` 是**不含 albedo**
@@ -285,115 +347,145 @@ float3 restirGiBrdfReflectedRadiance(float3 samplePos, float3 sampleRadiance, fl
         receiverNormal, receiverViewDir, L, material);
 }
 
-/// 一个 GI reservoir。字段语义 = 规格 §2.1 的 GI reservoir 表，
-/// **逐字相同**（B′ 起 `radiance` 也回到裸入射 radiance，本链没有字段差异）。
-struct RestirGiReservoir
+/// 一条候选的**样本身份**：这一格里存的到底是哪一次命中。对应规格 §2.1 的 `position` +
+/// `normal` 两栏。
+///
+/// 🔴 两栏为什么必须捆在一起传：定住一条样本要同时问"打在哪"（几何样本的方向 =
+/// `normalize(point − 接收面)`）与"朝哪儿"（天空样本的方向 = `−facing`，那个 point 是假点），
+/// 分开的形态是"某一处只拿 point 反推方向" —— 天空样本恰好在这一步悄悄变错（`restirGiSampleDir`
+/// 那条写了偏在哪），而函数签名看起来没少参数。
+struct RestirGiSampleHit
 {
-    float3 position;  ///< 次级表面命中点（RT 原点空间）。第 1 段的着色**不读它**，为第 2 段存。
-    float3 normal;    ///< 次级表面世界法向（已翻向射线来向）。同上，第 1 段不读。
-    float3 radiance;  ///< **裸入射辐亮度 L**（🔴 不乘任何 pdf / 余弦因子）。final shading 读它。
-    float  weightSum; ///< Finalize 后 = 逆 PDF 意义上的权重（"reservoir weight"）。
-    uint   M;         ///< 参与合并的候选数（第 1 段恒 = K，天空像素 = 0）。
-    uint   age;       ///< 选中样本存活帧数。第 1 段恒写 0；第 2 段 temporal 每接受一次历史
-                      ///   `++age`，超过 `maxReservoirAge` 时丢历史（`restir_temporal.comp.slang`）。
+    float3 point;   ///< 次级表面命中点（RT 原点空间）。第 1 段的着色**不读它**，为第 2 段存。
+    float3 facing;  ///< 样本朝向：几何 = 次级表面世界法向（已翻向射线来向）；天空 = −dir。
 };
 
-/// 空 reservoir（M = 0 = 无效）。天空像素写这一份，`restir_resolve` 按 M == 0 判并写零。
-RestirGiReservoir restirGiEmpty()
-{
-    RestirGiReservoir r;
-    r.position = float3(0.0, 0.0, 0.0);
-    r.normal = float3(0.0, 0.0, 0.0);
-    r.radiance = float3(0.0, 0.0, 0.0);
-    r.weightSum = 0.0;
-    r.M = 0u;
-    r.age = 0u;
-    return r;
-}
-
-/// 由**一个**候选建 reservoir（= 规格 §3.1 的 Make 步）。
-/// @param radiance **裸入射辐亮度 L**（调用方**不许**预乘任何东西，本函数也不做任何单位换算）
-/// @param pdf      **真立体角采样密度 p = cosθ/π**（sr⁻¹）。调用方必须走
-///                 `rtgi_units::cosToSolidAnglePdf`，🔴 不许传无量纲的 `cosθ` —— 那样
-///                 `weightSum` 就少了 sr 这一半量纲，而 `restirGiJacobian` 是按 sr⁻¹
-///                 密度推的测度比（推导 → 文件头「为什么密度必须是真立体角密度」那条）。
-///                 ≤ 0 的候选**权重记 0**（= 不参与选择、不贡献），按规格 §7 的退化规定
-///                 `weightSum = pdf > 0 ? 1/pdf : 0` —— 它同时是 1/0 = inf 的护栏。
-/// 🔴 `radiance` 与 `pdf` 是**两个独立入参**，正是 B′ 的形态：radiance 是样本的属性、
-/// pdf 是"这个样本怎么抽出来的"。旧写法在这里传 `L·pdf`，于是同一个 q 被写进两个字段，
-/// 换接收面时必须改写 radiance（文件头「单位契约」推论 ②）。
-RestirGiReservoir restirGiMake(float3 position, float3 normal, float3 radiance, float pdf)
-{
-    RestirGiReservoir r = restirGiEmpty();
-    r.position = position;
-    r.normal = normal;
-    r.radiance = radiance;
-    r.weightSum = pdf > 0.0 ? 1.0 / pdf : 0.0;
-    r.M = 1u;
-    r.age = 0u;
-    return r;
-}
-
-/// 把 `incoming` 合并进 `reservoir`（规格 §1.2 的 combine / §3.1 的合并步）。
+/// reservoir 的**估计量**：这一格代表多少入射辐亮度。对应规格 §2.1 的 `radiance` /
+/// `weightSum` / `M` / `age` 四栏。
 ///
-/// 与规格同一条前提：`incoming` 是**未归一化**的初始 reservoir（第 1 段只有初始候选，
-/// weightSum = 1/p、M = 1 ⟹ `risWeight = targetPdf/p`，正是 RIS 的 w·t）。第 2 段传进来的
-/// 会是已 Finalize 的邻居 reservoir，那时 `weightSum · M` 恰好把归一化**还原**回 Σ(g/p)，
-/// 同一个式子两种场合都对 —— 这就是规格里 `M` 也乘进去的原因，不是笔误。
-/// @param random    ∈ [0,1) 的确定性随机数（调用点从整数哈希来，**不吃 GPU 随机数设备**）
-/// @param targetPdf 该候选在**当前接收面**上的目标 PDF = `luminance(L) · p(receiver)`，
-///                  p 是**真立体角密度** cosθ/π
-///                  （现算入口 = 下面的 `restirGiTargetPdf`，🔴 不许再写 `luminance(radiance)`——
-///                   B′ 的 radiance 里没有 p，那样算出来的 target 与接收面无关，
-///                   时间/空间复用会退化成"谁亮选谁"而**不看朝向**）
-/// @return true = 本次换成了 incoming 的样本
-bool restirGiCombine(inout RestirGiReservoir reservoir, const RestirGiReservoir incoming,
-    float random, float targetPdf)
+/// ⚠ 四栏里 `incidence` 的单位与其余三栏**不同类**（辐亮度 vs sr 与两个计数），所以它与
+/// 样本身份分栏、而不是和"权重"混成一组同名词汇；`weight` 一栏在 `Close` 前后单位也换
+/// （Σ t/p → sr），换的时点由本文件唯一决定（见 `RestirGiStream::Close`）。
+struct RestirGiEstimate
 {
-    const float risWeight = targetPdf * incoming.weightSum * float(incoming.M);
-    reservoir.M += incoming.M;
-    reservoir.weightSum += risWeight;
-    // 🔴 选中判据必须**随机**：(★) 的色度无偏性依赖「选中概率 ∝ risWeight」。
-    // 判据写成 `random * weightSum <= risWeight`（乘完再比）而不是 `random <= risWeight/weightSum`：
-    // 后者在 weightSum 很小时会把比值放大过 1，前者不会 —— 与规格 §1.2 的比较符口径逐字同形。
-    const bool selected = (random * reservoir.weightSum <= risWeight);
-    if (selected)
+    float3 incidence;  ///< 选中样本的**裸入射辐亮度 L**（🔴 不乘任何 pdf / 余弦因子）。final shading 读它。
+    float  weight;     ///< `Close` 之前 = 原始权重和 Σ t_i/p_i；之后 = 逆密度意义上的权重（"reservoir weight"）。
+    uint   pooled;     ///< 已合并进来的候选条数（规格 §2.1 的 `M`）。第 1 段恒 = K，天空像素 = 0。
+    uint   tenure;     ///< 选中样本存活帧数（规格 §2.1 的 `age`）。第 1 段恒写 0；第 2 段 temporal 每接受一次
+                       ///   历史 `++tenure`，超过 `maxReservoirAge` 时丢历史（`restir_temporal.comp.slang`）。
+};
+
+/// 一个 GI reservoir = **样本身份 + 估计量**。
+///
+/// 分栏的判据只有一条，就是"换接收面时动不动它"（规格 §2.1 的硬性禁止那一行）：
+///  · `hit` 与 `est.incidence` 是**样本的属性** ⟹ 任何 pass 都不许多帧改写、也不许多接收面改写；
+///  · `est.weight` / `est.pooled` 是**这一批候选的记账** ⟹ temporal 只乘 `weight`（乘 `J`）、
+///    只加 `pooled`（规格 §3.2 的两处），spatial 同理；
+///  · `est.tenure` 是跨帧血统，只有 temporal 加一。
+/// 所以"哪些字段能被哪条 pass 写"这件事在代码里看得见，而不是靠每条 pass 的文件头各说一遍。
+struct RestirGiReservoir
+{
+    RestirGiSampleHit hit;
+    RestirGiEstimate  est;
+};
+
+/// reservoir 的**流式累加器**（规格 §1.2 的 RIS 流式合并，即 §3.1 的 Make + 合并步 + 收尾
+/// 归一化三步的可执行形态）。
+///
+/// ## 为什么它是一个对象、而不是"建一份 + 合并 N 次 + 收尾"三条自由函数
+///
+/// 三个动作吃的是**同一份累加状态**，而自由函数形态下这份状态由调用点自己声明、自己保证
+/// "没人只调其中两步"。收进一个对象之后：状态只能经这三个动作变，而"还没收尾的 reservoir"
+/// 与"已归一化、可以被别的像素当输入合并的 reservoir"在代码里分得开（前者住在 `acc` 里、
+/// 后者是 `PushNormalized` 的入参）。第 1 段（K 条原始候选）与第 2/3 段（本帧/历史/邻居的
+/// 已归一化 reservoir）走的因此是**同一条**选中判据，不可能一处随机一处不随机。
+///
+/// ## 空状态 = 零初始化
+///
+/// 没有 `Empty()` 那样的构造函数：`pooled == 0` 就是空（规格 §2.1 的 `M = 0` 即无效），
+/// 而它恰好是 `= {}` 的零初始化结果。写一条专门填零的函数 = 给"空的定义"开第二个落点。
+struct RestirGiStream
+{
+    RestirGiReservoir acc;
+
+    /// 把**一个上游 reservoir** 流式合并进来（规格 §3.2 / §3.3 的合并步：本帧 init 的输出、
+    /// 上一帧的历史、或同帧邻居的那一份）。
+    ///
+    /// 入参可以是**未归一化**的（第 1 段的初始候选：`weight = 1/p`、`pooled = 1`
+    /// ⟹ `risWeight = target/p`，正是 RIS 的 w·t），也可以是**已 `Close` 过**的上游 reservoir
+    /// （那时 `weight · pooled` 恰好把归一化**还原**回它自己的 Σ(g/p)）—— 同一个式子两种场合
+    /// 都对，这就是规格里 `M` 也要乘进去的原因，不是笔误。
+    /// @param random ∈ [0,1) 的确定性随机数（调用点从整数哈希来，**不吃 GPU 随机数设备**）
+    /// @param target 该候选在**当前接收面**上的目标 PDF
+    ///               （现算入口 = 下面的 `restirGiTargetPdf`，🔴 不许再写 `luminance(incidence)`——
+    ///                入射 L 里没有密度与 BRDF，那样算出来的 target 与接收面无关，
+    ///                时间/空间复用会退化成"谁亮选谁"而**不看朝向**）
+    /// @return true = 本次换成了 `src` 的样本
+    [mutating] bool PushNormalized(const RestirGiReservoir src, float target, float random)
     {
-        reservoir.position = incoming.position;
-        reservoir.normal = incoming.normal;
-        reservoir.radiance = incoming.radiance;
-        reservoir.age = incoming.age;
+        const float risWeight = target * src.est.weight * float(src.est.pooled);
+        acc.est.pooled += src.est.pooled;
+        acc.est.weight += risWeight;
+        // 🔴 选中判据必须**随机**：文件头 (★std) 的色度无偏性依赖「选中概率 ∝ risWeight」。
+        // 判据写成 `random * weight <= risWeight`（乘完再比）而不是 `random <= risWeight/weight`：
+        // 后者在 weight 很小时会把比值放大过 1，前者不会 —— 与规格 §1.2 的比较符口径一致
+        // （同一条还写明 GI 用**小于等于**、DI 用严格小于，这一位只影响"权重恰好为 0 的边界
+        // 样本会不会被选中"，不许"统一"）。
+        const bool selected = (random * acc.est.weight <= risWeight);
+        if (selected)
+        {
+            acc.hit = src.hit;
+            acc.est.incidence = src.est.incidence;
+            acc.est.tenure = src.est.tenure;
+        }
+        return selected;
     }
-    return selected;
-}
 
-/// 流式合并结束后的归一化（规格 §1.2 的 finalize / §3.1 的 Finalize 步；**basic** 归一化，
-/// 不做 bias correction）。
-///
-/// `normalizationNumerator = 1`、`normalizationDenominator = selectedTargetPdf · M`
-/// （规格 §3.2 里关掉 bias correction 的那条式子：`weightSum = weightSum / (t̂ · M)`）。
-/// 分母为 0（K 个候选全黑 / 全切向）时把 weightSum 归 0 而不是产出 inf/NaN：
-/// 那 ⟹ L = radiance·0 = 0，与"这一像素没有任何贡献"逐位一致。
-void restirGiFinalize(inout RestirGiReservoir reservoir, float selectedTargetPdf)
-{
-    const float denominator = selectedTargetPdf * float(reservoir.M);
-    reservoir.weightSum = (denominator == 0.0) ? 0.0
-        : (reservoir.weightSum * 1.0) / denominator;
-}
+    /// 把**一条本帧刚抽出来的原始候选**收进来（规格 §3.1 的 Make 步 + 合并步，一步做完）。
+    /// @param incidence **裸入射辐亮度 L**（调用方**不许**预乘任何东西，这里也不做任何单位换算）
+    /// @param pdf       **真立体角采样密度 p = cosθ/π**（sr⁻¹）。调用方必须走
+    ///                  `rtgi_units::cosToSolidAnglePdf`，🔴 不许传无量纲的 `cosθ` —— 那样
+    ///                  `est.weight` 就少了 sr 这一半量纲，而 `restirGiJacobian` 是按 sr⁻¹
+    ///                  密度推的测度比（推导 → 文件头「为什么密度必须是真立体角密度」那条）。
+    ///                  ≤ 0 的候选**权重记 0**（= 不参与选择、不贡献），按规格 §7 的退化规定
+    ///                  `weight = pdf > 0 ? 1/pdf : 0` —— 它同时是 1/0 = inf 的护栏。
+    /// 🔴 `incidence` 与 `pdf` 是**两个独立入参**：L 是样本的属性、pdf 是"这个样本怎么抽出来的"。
+    /// 旧写法在这里传 `L·pdf`，于是同一个 q 被写进两栏，换接收面时必须改写 L（文件头「单位契约」
+    /// 推论 ②）。判据 = `tests/test_restir_gi.cppm` 的源树对账钉着调用点不许乘。
+    [mutating] bool Push(float3 point, float3 facing, float3 incidence, float pdf,
+        float target, float random)
+    {
+        RestirGiReservoir fresh = {};
+        fresh.hit.point = point;
+        fresh.hit.facing = facing;
+        fresh.est.incidence = incidence;
+        fresh.est.weight = pdf > 0.0 ? 1.0 / pdf : 0.0;
+        fresh.est.pooled = 1u;
+        // est.tenure 留在零初始化给的 0：本帧新生成的样本没有跨帧血统（规格 §2.1 的
+        // `age = 0` ⟺ 本帧新生成），显式再赋一次 0 只会让下一个人以为这里有别的取值路径。
+        return PushNormalized(fresh, target, random);
+    }
 
-/// 带**基本偏差修正**的归一化（规格 §3.2 的 basic bias correction 归一化）。
-/// 与上面那条的关系：`restirGiFinalize(r, t̂)` ⟺ `numerator = 1`、`denominator = t̂·M`。
-/// 第 2 段用它把「被选样本在**历史接收面**上的 target PDF」折进归一化常数（`pi` / `piSum`），
-/// 算式与"为什么静态机位下它与上面那条逐位相同"的推导在 `restir_temporal.comp.slang` 文件头。
-/// 分母为 0 的处理同上（归 0，不产 inf/NaN）。
-void restirGiFinalizeBiasCorrected(inout RestirGiReservoir reservoir, float numerator,
-    float denominator)
-{
-    reservoir.weightSum = (denominator == 0.0) ? 0.0
-        : (reservoir.weightSum * numerator) / denominator;
-}
+    /// 收尾归一化（规格 §1.2 的 finalize）：`est.weight ← est.weight · numerator / denominator`，
+    /// 把"权重和"变成"逆密度"，使 `incidence · weight` 可直接被 final shading 乘。
+    ///
+    /// 两档各由调用点用一次，🔴 同一个像素里不许混用（混 = 归一化两次）：
+    ///  · **basic**（规格 §3.2 里关掉 bias correction 的那条式子 `weight / (t̂ · M)`）
+    ///    = `Close(1.0, t̂ · float(pooled))`；第 1 段用它（没有邻居可 bias）。
+    ///  · **basic bias correction**（规格 §3.2 / §3.3 的默认档）= `Close(pi, piSum · t̂)`，
+    ///    `pi` / `piSum` 的组装与"为什么静态机位下它与 basic 同值"的推导在
+    ///    `restir_temporal.comp.slang` 文件头。
+    /// 分母为 0（候选全黑 / 全切向）时把 weight 归 0 而不是产出 inf/NaN：那 ⟹
+    /// `incidence · weight = 0`，与"这一像素没有任何贡献"逐位一致。
+    [mutating] void Close(float numerator, float denominator)
+    {
+        acc.est.weight = (denominator == 0.0) ? 0.0
+            : (acc.est.weight * numerator) / denominator;
+    }
+};
 
-/// final shading 的**被选中样本那一项**（= 规格 §3.4 的 `shade(r) = r.radiance · r.weightSum`）。
+/// final shading 的**被选中样本那一项**（= 规格 §3.4 的 `shade(r) = r.radiance · r.weightSum`，
+/// 本仓字段 = `est.incidence · est.weight`）。
 ///
 /// 🔴 **返回值既不是入射 L、也不是出射 radiance**，它就是规格 §3.4 的
 /// `reservoir.radiance * reservoir.weightSum`（"逆 PDF 加权后的入射 radiance"）。
@@ -407,7 +499,7 @@ void restirGiFinalizeBiasCorrected(inout RestirGiReservoir reservoir, float nume
 /// 就是把"reservoir 的代数"和"像素的几何"重新焊在一起，而拆开正是 B′ 的目的。
 float3 restirGiShade(const RestirGiReservoir reservoir)
 {
-    return reservoir.radiance * reservoir.weightSum;
+    return reservoir.est.incidence * reservoir.est.weight;
 }
 
 /// final shading 的**拆分形态**（规格 §3.4 的两半各自乘入射 radiance）：
@@ -420,7 +512,7 @@ RestirGiBrdfSplit restirGiFinalReflectedSplit(const RestirGiReservoir reservoir,
     RestirGiMaterial material)
 {
     const float3 radiance = restirGiShade(reservoir) * visibility;
-    const float3 L = restirGiSampleDir(reservoir.position, reservoir.normal, sky, receiverPos);
+    const float3 L = restirGiSampleDir(reservoir.hit.point, reservoir.hit.facing, sky, receiverPos);
     RestirGiBrdfSplit split = restirGiBrdfSplit(receiverNormal, receiverViewDir, L, material);
     split.diffuse *= radiance;
     split.specular *= radiance;
@@ -435,19 +527,19 @@ RestirGiBrdfSplit restirGiFinalReflectedSplit(const RestirGiReservoir reservoir,
 /// 只差外面套不套 `luminance`：target 要的是标量重要性，final 要的是那个 float3 本身。
 /// 两侧共用一条 = "选择用的 BRDF"与"着色用的 BRDF"在结构上不可能写成两个数
 /// （分开的失效形态是"画面看着更干净了，而方差收益全丢"，数值判据不响）。
-/// @param reservoir 已 Finalize 的那一份（`radiance` = 裸入射 L）
+/// @param reservoir 已收尾（`Close`）的那一份（`est.incidence` = 裸入射 L）
 /// @param visibility 被选样本的可见性（0/1 或分数）。🔴 乘在 **radiance** 上而不是乘在结果上：
 ///        BRDF 对 radiance 线性，两者逐式等价，而规格 §3.4 写的是 `radiance *= visibility`，
 ///        照它写免得将来对账时多一处差异。
-/// @param sky 被选样本是不是天空方向（元数据图 `.z`，🔴 由调用点给，不许从 normal/position
-///        反推 —— 那是第二个真相源，见「第 4 张图 = reservoir 的元数据图」那条字段契约）
+/// @param sky 被选样本是不是天空方向（元数据图 `.z`，🔴 由调用点给，不许从 `hit.facing` /
+///        `hit.point` 反推 —— 那是第二个真相源，见「第 4 张图 = reservoir 的元数据图」那条字段契约）
 /// @param receiverPos/receiverNormal/receiverViewDir **当前着色像素**的接收面
 ///        （不是历史/邻居那个面 —— 出射 radiance 是"从我这个方向看出去有多亮"）
 float3 restirGiFinalReflectedRadiance(const RestirGiReservoir reservoir, float visibility, bool sky,
     float3 receiverPos, float3 receiverNormal, float3 receiverViewDir, RestirGiMaterial material)
 {
-    return restirGiBrdfReflectedRadiance(reservoir.position,
-        restirGiShade(reservoir) * visibility, reservoir.normal, sky,
+    return restirGiBrdfReflectedRadiance(reservoir.hit.point,
+        restirGiShade(reservoir) * visibility, reservoir.hit.facing, sky,
         receiverPos, receiverNormal, receiverViewDir, material);
 }
 
@@ -460,46 +552,57 @@ float3 restirGiFinalReflectedRadiance(const RestirGiReservoir reservoir, float v
 // 根本不能是图内 pass，也就拿不到图的 barrier / 位置 / 校验，而本刀要的就是"替换图里那三条"。
 // 三张 RGBA32F 正好装下 12 个 float，不需要打包位运算，也不需要新引一套 buffer 附件。
 //
-// 🔴 **M / age 存成 float 而不是 `asfloat` 位模式**：两者都是小非负整数，float32 在 [0, 2^24]
-// 内精确可表示，`float→uint` 走 `round` 还原。位模式会把 M=1 读成 1.4e-45 那一类"看着像
-// 另一个量"的值，而通道错了不报错。
+// 🔴 **pooled / tenure（规格 §2.1 的 `M` / `age`）存成 float 而不是 `asfloat` 位模式**：两者都
+// 是小非负整数，float32 在 [0, 2^24] 内精确可表示，`float→uint` 走 `round` 还原。位模式会把
+// 1 读成 1.4e-45 那一类"看着像另一个量"的值，而通道错了不报错。
 //
-//   img0 = ( position.xyz , weightSum )
-//   img1 = ( normal.xyz   , M         )
-//   img2 = ( radiance.xyz , age       )
+// 三张图的通道**物理含义与顺序是契约**（规格 §2.2 的第二种形态；装饰器申报、init 写、
+// temporal/spatial/resolve 读四处都指回这一份）。按"哪一栏住在哪张图"读它：
+//
+//   img0 = ( hit.point.xyz    , est.weight )   ← 规格 §2.2 的 position / weightSum
+//   img1 = ( hit.facing.xyz   , est.pooled )   ← normal / M
+//   img2 = ( est.incidence.xyz, est.tenure )   ← radiance / age
+//
+// ⚠ 每张图的 `.xyz` 与 `.w` **来自不同栏**（身份 + 记账混排），这是规格 §2.2 的既有布局，
+// 本仓照它排而没有重排：重排三张图的通道 = 同时改装饰器申报、回读名单、imgqa 探针与逐位锚，
+// 而它不解决任何问题（分栏解决的是"代码里谁有权写哪一栏"，不是"字节落在哪个通道"）。
 
-float4 restirGiPack0(const RestirGiReservoir r)
+/// 第 0 张：命中点 + 权重（`est.weight` 在 `Close` 前后单位不同，同一通道）。
+float4 restirGiPackPoint(const RestirGiReservoir r)
 {
-    return float4(r.position, r.weightSum);
+    return float4(r.hit.point, r.est.weight);
 }
 
-float4 restirGiPack1(const RestirGiReservoir r)
+/// 第 1 张：样本朝向 + 已合并的候选条数。
+float4 restirGiPackFacing(const RestirGiReservoir r)
 {
-    return float4(r.normal, float(r.M));
+    return float4(r.hit.facing, float(r.est.pooled));
 }
 
-float4 restirGiPack2(const RestirGiReservoir r)
+/// 第 2 张：裸入射辐亮度 + 样本存活帧数。
+float4 restirGiPackIncidence(const RestirGiReservoir r)
 {
-    return float4(r.radiance, float(r.age));
+    return float4(r.est.incidence, float(r.est.tenure));
 }
 
 /// 三张图 → reservoir（读式唯一入口；两条 pass 都不许自己 .xyz/.w）。
 RestirGiReservoir restirGiUnpack(float4 i0, float4 i1, float4 i2)
 {
     RestirGiReservoir r;
-    r.position = i0.xyz;
-    r.weightSum = i0.w;
-    r.normal = i1.xyz;
-    r.M = uint(round(i1.w));
-    r.radiance = i2.xyz;
-    r.age = uint(round(i2.w));
+    r.hit.point = i0.xyz;
+    r.est.weight = i0.w;
+    r.hit.facing = i1.xyz;
+    r.est.pooled = uint(round(i1.w));
+    r.est.incidence = i2.xyz;
+    r.est.tenure = uint(round(i2.w));
     return r;
 }
 
 /// reservoir 是否有效（规格 §2.1：`M = 0` 即无效，`M != 0` 即有效）。
+/// ⟹ "空"与"无效"是同一件事，所以 `RestirGiStream` 的零初始化状态天然就是"还没有候选"。
 bool restirGiIsValid(const RestirGiReservoir r)
 {
-    return r.M != 0u;
+    return r.est.pooled != 0u;
 }
 
 // ── 第 2.5 段：**primary 接收面**的三张半分辨率图（上一帧 G-buffer 的原料）─────────────────
@@ -522,7 +625,7 @@ bool restirGiIsValid(const RestirGiReservoir r)
 // 🔴 **`.w` 为什么存 view-space z 而不是深度缓冲值**：表面匹配要的是**线性视深**（规格 §2.3
 // 的 `clipPos.w`）。深度缓冲值是 NDC 非线性量，两帧不能直接比；
 // 而 `sceneViewDepth(P)` 与 `prevViewProj * P` 的 `.w` 同测度，temporal 的期望上一帧视深
-// 直接取后者即可（见 `restirGiIsValidNeighbor`）。`viewDepth > 0` 同时兼作"有没有表面"的判据。
+// 直接取后者即可（见 `restirGiSameReceiverSurface`）。`viewDepth > 0` 同时兼作"有没有表面"的判据。
 // 三张图的 `.w` 都存一份 valid 语义（surface0 用 viewDepth > 0、surface2 用 `>= 0` 表达），
 // 是为了让**任一张单独**都能判有效——commit blit 是三条独立的拷贝，没有"要么都新要么都旧"
 // 的原子性。有效性判据 = 三个条件**一起**成立（见 `restirGiUnpackSurface`）。
@@ -539,9 +642,10 @@ bool restirGiIsValid(const RestirGiReservoir r)
 // ## 与 reservoir 的**同生同死但不同批**
 //
 // 它们是 init 的第 5/6/7 张输出、走自己的一对（现在是一组三条）history 附件与 commit blit。
-// ⚠ 不要图省事把 position/normal/材质塞进 reservoir 的空闲通道：reservoir 的三张图 `.xyz`/`.w`
-//   全部有主（position/weightSum、normal/M、radiance/age），而这里的 normal 是**primary 接收面**
-//   的法向，reservoir 的 `.normal` 是**次级样本表面**的法向 —— 同名不同物，混在一行注释里
+// ⚠ 不要图省事把位置/法向/材质塞进 reservoir 的空闲通道：reservoir 的三张图 `.xyz`/`.w`
+//   全部有主（`hit.point`/`est.weight`、`hit.facing`/`est.pooled`、
+//   `est.incidence`/`est.tenure`），而这里的 `nrm` 是**primary 接收面**
+//   的法向，reservoir 的 `hit.facing` 是**次级样本表面**的朝向 —— 同名不同物，混在一行注释里
 //   迟早有人拿错。
 struct RestirGiSurface
 {
@@ -638,7 +742,7 @@ RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m)
 // （`restirGiTargetPdf`）—— 所以规格的 `weightSum *= jacobian` 在这里逐字成立，不是看起来像而已。
 //
 //   fresh：`weightSum = 1/p`、`M = 1` ⟹ `risWeight = t/p = lum(BRDF·L·cos)·π/cos`
-//   历史（已 Finalize）：`weightSum_H = Σ(t_i/p_i) / (t̂_old·M_H)`
+//   历史（已收尾）：`weightSum_H = Σ(t_i/p_i) / (t̂_old·M_H)`
 //   合并：`risWeight_H = t_new · (weightSum_H·J) · M_H`
 //
 // 其中 `t_new = lum(BRDF_cur · L(ŝ) · cos_cur)` —— 🔴 **只读样本自己存的裸 L 与当前接收面**，
@@ -703,7 +807,7 @@ RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m)
 ///         🔴 这里**不**返回 1：返回 1 = "测度比没有定义"被读成"测度比是 1"，于是那条样本
 ///         带着**旧接收面的** `weightSum` 原封不动进当前像素 —— 而当前像素把它当成"按我的
 ///         密度抽出来的"，偏置直接进均值（旧版就是这么写的，读数见 `docs/restir_standard_adoption.md`）。
-///         返回 0 会被下面的 `restirGiValidateJacobian`（阈值 `j < 1/10`）**丢弃**，
+///         返回 0 会被下面的 `restirGiKeepJacobian`（阈值 `j < 1/10`）**丢弃**，
 ///         也就是"这条历史/邻居不可用"—— 那是退化时唯一诚实的答案：宁可少一条复用，
 ///         不要一条测度算不出来的复用。
 float restirGiJacobian(float3 currentPrimaryPos, float3 prevPrimaryPos, float3 samplePos,
@@ -726,15 +830,20 @@ float restirGiJacobian(float3 currentPrimaryPos, float3 prevPrimaryPos, float3 s
     return isfinite(j) ? j : 0.0;
 }
 
-/// Jacobian 合法性判据 + 钳制（规格 §3.2 的 `ValidateJacobian`）。
-/// @return false = 两个接收面的立体角差得太远，**丢弃这条历史**（不钳：钳了就是把一个
+/// 测度比的**合法性判点 + 就地钳制**（规格 §3.2 里跟着 Jacobian 的那条判据）。
+/// @return false = 两个接收面的立体角差得太远，**丢弃这条历史/邻居**（不钳：钳了就是把一个
 ///         可能来自完全不同表面的样本硬接进来，那是鬼影的直接来源）
-/// @param j 就地钳到 [1/3, 3]（丢弃阈值 ±10 比钳制范围宽，留出"方向对但幅度大"的余量）
-/// 🔴 下界 `j < 1/10` 同时就是 `restirGiJacobian` 退化时那个 **0** 的丢弃判据 —— 两条
-/// 函数是**一对**（算 + 判），改任何一边的退化语义必须同时看另一边。
-bool restirGiValidateJacobian(inout float j)
+/// @param j 只在返回 true 时才被就地钳到 [1/3, 3]（丢弃阈值比钳制范围宽，留出
+///         "方向对但幅度大"的余量；返回 false 时调用点直接丢掉它，不读这个值）
+/// 🔴 上界与下界**各判一条**而不是写成一个 `||` 式子：两条边在实测里的失效形态不同
+///    （上界拦"邻居那个面几乎切向"、下界同时兼作 `restirGiJacobian` 退化给的那个 **0** 的
+///    丢弃判据），分开写才看得出动了哪一边。
+/// 🔴 它与 `restirGiJacobian` 是**一对**（算 + 判），改任何一边的退化语义必须同时看另一边。
+bool restirGiKeepJacobian(inout float j)
 {
-    if (j > 10.0 || j < 1.0 / 10.0)
+    if (j > 10.0)
+        return false;
+    if (j < 1.0 / 10.0)
         return false;
     j = clamp(j, 1.0 / 3.0, 3.0);
     return true;
@@ -746,8 +855,8 @@ bool restirGiValidateJacobian(inout float j)
 ///  ① 拿 `normalize(position − P_new)` 当方向 = 用有限距离近似无穷远，相机一动就偏，
 ///     且 tMax=1000 米在本场景（scale 0.01）里是"几乎整个 BVH"的量级，偏差不可忽略；
 ///  ② 可见性射线打到那个假点会**穿过整条场景**，把本来可见的天空样本判成遮挡。
-/// 而 init 给天空样本存的 `normal = −dir`（`restir_init.comp.slang` 的 miss 分支），
-/// ⟹ 方向可以**逐字还原**：`dir = −normal`。距离则取 tMax（= 与 init 同一个远界）。
+/// 而 init 给天空样本存的 `hit.facing = −dir`（`restir_init.comp.slang` 的 miss 分支），
+/// ⟹ 方向可以**逐字还原**：`dir = −facing`。距离则取 tMax（= 与 init 同一个远界）。
 /// 这就是第 4 张图 `.z` 存 sky flag 的全部理由。
 float3 restirGiSkyDir(float3 storedNormal)
 {
@@ -763,7 +872,7 @@ float3 restirGiSkyDir(float3 storedNormal)
 /// （`restirGiTargetPdf`）、final（`restirGiBrdfReflectedRadiance`）三条都从它取方向，
 /// 于是"哪一侧把天空样本当成了有限距离的点"这种错在结构上写不出来。
 /// @param samplePos 样本的世界位置（天空时不参与方向计算，方向来自存储法向）
-/// @param storedNormal reservoir 里的 normal（天空 = −dir，几何 = 命中面法向）
+/// @param storedNormal reservoir 的 `hit.facing`（天空 = −dir，几何 = 命中面法向）
 /// @param sky 该样本是不是天空方向（元数据图 `.z`）
 float3 restirGiSampleDir(float3 samplePos, float3 storedNormal, bool sky, float3 primaryPos)
 {
@@ -788,7 +897,7 @@ float3 restirGiSampleDir(float3 samplePos, float3 storedNormal, bool sky, float3
 ///
 /// 🔴 方向本体在 `restirGiSampleDir`（本函数只是它的一次点积）。
 /// @param samplePos 样本的世界位置（天空时不参与方向计算，方向来自存储法向）
-/// @param storedNormal reservoir 里的 normal（天空 = −dir，几何 = 命中面法向）
+/// @param storedNormal reservoir 的 `hit.facing`（天空 = −dir，几何 = 命中面法向）
 /// @param sky 该样本是不是天空方向（元数据图 `.z`）
 /// @return **余弦因子** cosθ（不是密度）。要密度请再套 `cosToSolidAnglePdf`。
 float restirGiSamplePdf(float3 samplePos, float3 storedNormal, bool sky, float3 primaryPos,
@@ -812,11 +921,11 @@ float restirGiSamplePdf(float3 samplePos, float3 storedNormal, bool sky, float3 
 /// `risWeight = t/p = lum(L)`，p 整个消掉，于是**选择权重与接收面无关**（谁亮选哪个、
 /// 只看余弦）。规格口径下 `risWeight = t/p = lum(BRDF·L·cos)·π/cos`，p 不消 ——
 /// 这正是重要性采样该有的形状：被选概率 ∝ 被估函数（BRDF·L·cos），而不是 ∝ 亮度。
-/// ⚠ 采样密度本身**照旧**是真立体角密度 `p = cos/π`（`restirGiMake` 的 `weightSum = 1/p`、
+/// ⚠ 采样密度本身**照旧**是真立体角密度 `p = cos/π`（`RestirGiStream::Push` 的 `est.weight = 1/p`、
 ///   `restirGiJacobian` 的测度对账都靠它，见文件头「为什么密度必须是真立体角密度」）。
 ///   本刀删的是"target 顺手乘一个 p"，**不是** p 这个量。
 /// @param samplePos    样本世界位置（天空时不参与方向，见 `restirGiSampleDir`）
-/// @param sampleRadiance reservoir.radiance = **裸入射 L**
+/// @param sampleRadiance reservoir 的 `est.incidence` = **裸入射 L**
 /// @param storedNormal 样本存储法向（天空 = −dir）
 /// @param sky          样本是不是天空方向（元数据图 `.z`）
 /// @param receiverPos/receiverNormal/receiverViewDir **要算 target 的那个接收面**：当前像素、
@@ -832,40 +941,14 @@ float restirGiTargetPdf(float3 samplePos, float3 sampleRadiance, float3 storedNo
         sky, receiverPos, receiverNormal, receiverViewDir, material));
 }
 
-/// 相对差比较（规格 §3.2 的 `RelDiff`）：
-/// `threshold <= 0` 时恒真（规格 §3.2：零/负阈值是"关掉这条判据"），
-/// 否则 `|reference − candidate| <= threshold · max(reference, candidate)`。
-/// 两个视深都是正数；无除法，所以 `depth = 0` 也不会炸（交给 `valid` 判据）。
-bool restirGiCompareRelativeDifference(float reference, float candidate, float threshold)
-{
-    return (threshold <= 0.0)
-        || abs(reference - candidate) <= threshold * max(reference, candidate);
-}
-
-/// 材质相似（规格 §2.8）：
-/// ① roughness 走相对差（阈值 0.5）；
-/// ② `specularF0` 的**亮度**绝对差 ≤ 0.25；
-/// ③ `diffuseAlbedo` 的**亮度**绝对差 ≤ 0.25。
+/// 两个接收面是不是**同一块表面**（规格 §3.2 的表面匹配）。
 ///
-/// 🔴 两条彩色项比的是**亮度**，不是逐通道最大差：规格就是这么定义的，而逐通道近似会把
-///    `{1,0,0}` 与 `{0,0,1}`（同亮度档的两种材质）判成不同材质 —— 设备端 op18 有一条
-///    专门钉这个差别（旧的逐通道 0.1 近似会拒，规格判据会收）。
-/// 阈值 → 上面三枚 `kRestirGiMaterial*Threshold`（出处 = 规格 §2.8）。
-bool restirGiAreMaterialsSimilar(RestirGiMaterial a, RestirGiMaterial b)
-{
-    if (!restirGiCompareRelativeDifference(
-            a.roughness, b.roughness, kRestirGiMaterialRoughnessThreshold))
-        return false;
-    if (abs(restirGiLuminance(restirGiSpecularF0(a))
-            - restirGiLuminance(restirGiSpecularF0(b))) > kRestirGiMaterialReflectivityThreshold)
-        return false;
-    if (abs(restirGiLuminance(a.albedo) - restirGiLuminance(b.albedo))
-        > kRestirGiMaterialAlbedoThreshold)
-        return false;
-    return true;
-}
-
-/// 表面匹配（规格 §3.2 的 `ValidNeighbor`：法向阈值 + **线性视深**相对差）。
+/// 一条判据问两件互相独立的事，所以先各问一次、任一不过就拒（而不是把两个条件乘成一个数）：
+///  ① 朝向对不对：`dot(ourNormal, theirNormal) >= normalTolerance`（点积越**大**越像同一个面，
+///     比较方向照规格；NaN 在这里就被拒 —— `>=` 对 NaN 为假，后面的深度判据不会被求值）；
+///  ② 距离对不对：**线性视深**的相对差（走上面那条共用的 `restirGiWithinRelativeTolerance`）。
+/// 自己把这两条抄进调用点 = 第二个判据，而两条链的"同一个表面"该同松紧（temporal 与 spatial
+/// 的接受率要可比，DI 链也吃这一条）。
 ///
 /// 调用点给的两组 (normal, depth) 第 2.5 段起**确实来自两个不同帧**：`our*` = 当前帧本像素
 /// （或同帧当前面），`their*` = 上一帧 G-buffer 在重投影像素处（或同帧邻居）。于是这一条
@@ -877,13 +960,15 @@ bool restirGiAreMaterialsSimilar(RestirGiMaterial a, RestirGiMaterial b)
 /// 规格 §3.2 的期望值是 `currentLinearDepth + motion.z`；本仓没有 motion 向量，但
 /// `prevViewProj * P` 的 `.w` 就是同一量（投影的 w 行 = 视深），所以调用点直接传它，
 /// 不需要再合成 `motion.z`。spatial 两侧都是当前帧，直接各算一次 `sceneViewDepth`。
-/// @param normalThreshold 法向点积下限（规格 §5.2 的默认 0.6）
-/// @param depthThreshold  相对视深容差（规格 §5.2 的默认 0.1 = 10%）；`<= 0` 按规格恒真
-bool restirGiIsValidNeighbor(float3 ourNormal, float3 theirNormal, float ourDepth, float theirDepth,
-    float normalThreshold, float depthThreshold)
+/// @param normalTolerance 法向点积下限（规格 §5.2 的默认 0.6）
+/// @param depthTolerance  相对视深容差（规格 §5.2 的默认 0.1 = 10%）；`<= 0` 按规格恒真
+bool restirGiSameReceiverSurface(float3 ourNormal, float3 theirNormal, float ourDepth,
+    float theirDepth, float normalTolerance, float depthTolerance)
 {
-    return dot(ourNormal, theirNormal) >= normalThreshold
-        && restirGiCompareRelativeDifference(ourDepth, theirDepth, depthThreshold);
+    const bool sameOrientation = dot(ourNormal, theirNormal) >= normalTolerance;
+    if (!sameOrientation)
+        return false;
+    return restirGiWithinRelativeTolerance(ourDepth, theirDepth, depthTolerance);
 }
 
 /// 时域邻域搜索的偏移图案（规格 §3.2 的 `TemporalPattern`；语义等价，不含位技巧）。
@@ -965,10 +1050,12 @@ bool restirGiSampleRay(float3 P, float3 samplePos, float3 storedNormal, bool sky
 // ── 候选集的**样本方差**（第 4 张图，`restir_variance`）─────────────────────────────────
 //
 // 🔴 **为什么它不住在 reservoir 里、也不塞进那三张图的某个通道**：
-// 它是**估计量在这个像素上的不确定度**，不是被选中那个样本的属性 —— reservoir 的四个字段
-// （position / normal / radiance / weightSum）描述的都是"那一个样本"，而方差描述的是"这一批
-// 样本"。三张图的 .xyz 与 .w 全部有主（weightSum / M / age），抢任何一格都是把两个概念压进
-// 一个 float；而 `age` 是第 2 段 temporal 的 `maxReservoirAge` 要读的，明确不能占。
+// 它是**估计量在这个像素上的不确定度**，不是被选中那个样本的属性 —— reservoir 的样本身份与
+// `est.incidence` 描述的都是"那一个样本"，`est.weight` / `est.pooled` 描述"这一批候选的记账"，
+// 而方差描述的是"这一批样本的散布"。三张图的 .xyz 与 .w 全部有主（`est.weight` /
+// `est.pooled` / `est.tenure`），抢任何一格都是把两个概念压进
+// 一个 float；而 `est.tenure`（规格 §2.1 的 `age`）是第 2 段 temporal 的 `maxReservoirAge`
+// 要读的，明确不能占。
 // 单开一张图还有一条实打实的好处：reservoir 的三图布局对第 2 段保持**逐字不变**。
 //
 // 口径：逐通道样本方差 `var_c = 1/(K−1) · Σ_i (x_{i,c} − mean_c)²`，**不除 K**。
@@ -1059,8 +1146,8 @@ float3 restirGiVarFinish(const RestirGiVariance v)
 // ## 为什么这两格放在这张图、而不是 reservoir 三张图里
 //
 // 与第 1.5 段那条「方差不是 reservoir 的字段」同源：reservoir 的三张图 `.xyz`/`.w` 全部有主
-// （position/weightSum、normal/M、radiance/age），`age` 是 temporal 的 `maxReservoirAge`
-// 要读的。
+// （`hit.point`/`est.weight`、`hit.facing`/`est.pooled`、`est.incidence`/`est.tenure`），
+// 而 `est.tenure`（规格 §2.1 的 `age`）是 temporal 的 `maxReservoirAge` 要读的。
 // 而这张图**与 reservoir 同生命周期**（同 extent、同换代路径、帧末一起 commit），
 // 所以「第 4 张图」实际是「reservoir 的元数据面」—— 名字还叫 `restir_variance` 是历史原因，
 // 🔴 改名要同时动装饰器/节点体/回读名单/测试锚，收益只是命名，本段不做。

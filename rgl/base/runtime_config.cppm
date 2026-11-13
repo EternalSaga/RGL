@@ -1274,7 +1274,7 @@ export struct RuntimeConfig {
 	 *
 	 * 🔴 规格 §4.3 的默认档 = Basic（两轮归一化）⟹ 默认 false
 	 * 是**规格 §4.3 的默认 mode**，不是 scope cut。开 = spatial pass 走
-	 * pairwise MIS 档（O(N) 的 MIS，`canonicalWeight` 暂存）；
+	 * pairwise MIS 档（O(N) 的 MIS，过权记账住在累加器 `DiReservoirStream` 里）；
 	 * 与 Basic 的 `pi/piSum` 是两种 mode，不会同时跑。**不蕴含/不改变** `rtgi.di`
 	 * （它只选 mode，不控制 pass 在不在图里）。语义细节 → `docs/restir_di_plan.md` Stage 4c-3b。
 	 */

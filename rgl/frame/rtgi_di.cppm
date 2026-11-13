@@ -9,7 +9,7 @@ export module rtgi_di;
  *
  * 四条 pass：
  *  · `RtgiDiInitial` = 每条 full-res 像素对 DI 灯 buffer 的 16 个槽做 RIS，对选中灯追一根
- *    初始可见性射线，`diReservoirFinalize` 后写**两张 full-res reservoir**（`rtgi_di_res0/1`，
+ *    初始可见性射线，`DiReservoirStream::Close` 收尾后写**两张 full-res reservoir**（`rtgi_di_res0/1`，
  *    `weightSum` = inverse PDF），并写**两张本帧表面历史**（`rtgi_di_surf0/1`）；**不算最终 O**。
  *  · `RtgiDiTemporal` = temporal resampling：重投影 + **单像素**表面匹配（论文口径，不搜索
  *    邻域）+ M 钳制 + 对上一帧 reservoir 做 `combine` + **basic bias correction**，写

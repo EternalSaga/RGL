@@ -1,4 +1,4 @@
-// restir_init.comp.slang —— ReSTIR GI 第 1 段：**初始 reservoir**（K 候选 → Make/Combine/Finalize）。
+// restir_init.comp.slang —— ReSTIR GI 第 1 段：**初始 reservoir**（K 条候选 → 流式累加 → 收尾归一化）。
 //
 // ## 这一段只回答一个问题
 //
@@ -74,7 +74,7 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / RtgiProbeGridInstance / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（与 rtgi_trace **同一份**方向序列）
 import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ddgi_trace 同一份实现）
-import restir_gi;        // RestirGiReservoir / Make / Combine / Finalize / Pack
+import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
 import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
 
@@ -179,10 +179,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 与 trace/temporal 的天空分支同判据（那边写全零）。
     if (d >= kFarDepth)
     {
-        const RestirGiReservoir empty = restirGiEmpty();
-        g_outReservoir0[tid.xy] = restirGiPack0(empty);
-        g_outReservoir1[tid.xy] = restirGiPack1(empty);
-        g_outReservoir2[tid.xy] = restirGiPack2(empty);
+        const RestirGiReservoir empty = {};
+        g_outReservoir0[tid.xy] = restirGiPackPoint(empty);
+        g_outReservoir1[tid.xy] = restirGiPackFacing(empty);
+        g_outReservoir2[tid.xy] = restirGiPackIncidence(empty);
         // 元数据图同样要写（全 0 = "这一像素没有估计量"）：`restir_resolve` 与
         // `restir_temporal` 都无条件读它，未初始化 texel 会解出一个随机方差（直接开 à-trous 的
         // σ_l）与一个随机的 skyFlag（后者会让天空像素被当成"一个有限距离的几何样本"复用）。
@@ -210,7 +210,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   症状是历史接受率莫名偏低——那比全通过更难查。
     // 视深取 **view-space z（clip.w）**，不是深度缓冲值、也不是径向距离：规格 §2.3
     // 就是这个口径，且与 `prevViewProj * P` 的 `.w` 同测度
-    // （理由 → restir_gi.slang::restirGiIsValidNeighbor / scene.slang::sceneViewDepth）。
+    // （理由 → restir_gi.slang::restirGiSameReceiverSurface / scene.slang::sceneViewDepth）。
     RestirGiSurface primary;
     primary.pos = P;
     primary.nrm = N;
@@ -234,7 +234,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     g_outSurfaceMat[tid.xy] = restirGiPackSurface2(primary);
 
     const uint pixelIndex = tid.y * push.halfW + tid.x;
-    RestirGiReservoir reservoir = restirGiEmpty();
+    // 空累加器 = 零初始化（`est.pooled == 0` 即"还没有任何候选"，见 `RestirGiStream` 那条）。
+    RestirGiStream stream = {};
     // 候选集的方差累加器。🔴 累的是**出射域**的样本：`BRDF·L`（接收面上的出射辐亮度），
     // 不是裸入射 L。m1（`rtgi_fixed`）是出射 radiance，方差必须同域，à-trous 的
     // `var = m2 − m1²` 才有意义；少了 BRDF 这一乘 ⟹ σ_l 系统性偏小 ⟹ 该混的没混掉。
@@ -242,7 +243,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 不是辐亮度散布。resolve 再乘 `weightSum²` 把它搬到 `O` 的刻度；隔离读数与
     // nospatial W8/均值的代价见 `restir_resolve.comp.slang` 文件头「二阶矩」段。
     RestirGiVariance variance = restirGiVarBegin();
-    // 被**选中**那个候选的目标 PDF。Finalize 的归一化分母要用它（不是当前候选的 t！）——
+    // 被**选中**那个候选的目标 PDF。收尾（`Close`）的归一化分母要用它（不是当前候选的 t！）——
     // 写成"最后一个候选的 t"是这类代码最典型的错：它不崩、不 NaN，只是归一化常数错，
     // 症状 = 全图按一个随机比例偏亮/偏暗。
     float selectedTargetPdf = 0.0;
@@ -317,7 +318,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         const float3 outgoingSample = restirGiBrdfTimesNoL(N, V, sampleDir, material) * L;
         restirGiVarAccum(variance, outgoingSample);
 
-        // ── 建候选 reservoir 并合并 ────────────────────────────────────────────────────
+        // ── 收进这条候选 ──────────────────────────────────────────────────────────────
         // 🔴 存进 reservoir 的是**裸 L**（不乘 pdf），单位契约的落点；target 在**本像素这个
         // 接收面**上现算（`restirGiTargetPdf` = `lum(BRDF·L·cos)`，与 temporal/spatial
         // 同一个函数、同一个接收面材质，所以本帧的 fresh target 与 temporal 重算出来的那个
@@ -326,13 +327,12 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   存储位置），两处都从同一个接收面法向来，差 float 舍入（相对 ~1e-7）。
         //   红线不是"必须是同一个变量"，而是"必须是同一个测度"—— 一边除 π 一边不除都会坏
         //   （推导 → restir_gi.slang 文件头）。
-        const RestirGiReservoir candidate = restirGiMake(hitPos, hitNrm, L, pdf);
         const float targetPdf = restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N, V,
             material);
         // 随机数走整数哈希的另一路（不吃 GPU 随机数设备 ⟹ 逐位确定）。偏移 +2 是因为
         // `cosineHemiDir` 已经占了 pixelIndex*2 与 pixelIndex*2+1 两路，不能撞同一个流。
         const float random = u01(hashU(pixelIndex * push.candidates + k + 2u));
-        if (restirGiCombine(reservoir, candidate, random, targetPdf))
+        if (stream.Push(hitPos, hitNrm, L, pdf, targetPdf, random))
         {
             selectedTargetPdf = targetPdf;
             // 天空判据 = 本候选走的是 miss 分支（与 hitPos/hitNrm 同一个 if/else，不另立判据：
@@ -342,11 +342,12 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    // basic 归一化（不做 bias correction，第 1 段没有邻居可 bias）。
-    restirGiFinalize(reservoir, selectedTargetPdf);
+    // basic 归一化（不做 bias correction，第 1 段没有邻居可 bias）：分子取 1、分母 = t̂·候选数
+    // （规格 §3.1 的 `weightSum = W / (t̂ · M)`；`Close` 的 basic 档，见 `restir_gi.slang`）。
+    stream.Close(1.0, selectedTargetPdf * float(stream.acc.est.pooled));
 
-    g_outReservoir0[tid.xy] = restirGiPack0(reservoir);
-    g_outReservoir1[tid.xy] = restirGiPack1(reservoir);
-    g_outReservoir2[tid.xy] = restirGiPack2(reservoir);
+    g_outReservoir0[tid.xy] = restirGiPackPoint(stream.acc);
+    g_outReservoir1[tid.xy] = restirGiPackFacing(stream.acc);
+    g_outReservoir2[tid.xy] = restirGiPackIncidence(stream.acc);
     g_outVariance[tid.xy] = restirGiPackMeta(restirGiVarFinish(variance), selectedSkyFlag);
 }
