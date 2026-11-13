@@ -223,8 +223,9 @@
 - **Stage 4c-2（已落地 2026-11-12）**：reservoir 改成两张 `rgba32_uint`（当时的通道布局
   逐位对齐外部实现；**2026-11-13 已换成自研编码**，见本节末条）+ **final visibility reuse**
   （age ∈ (0,4]、|spatialDistance| < 16；未命中追一根并写回）+ final 写回 `rtgi_di_shade_res0/1`
-  （commit 源 → shade）+ spatial 三参数（boost 8 / targetHistoryLength 0 ⟹ 不触发 /
-  discountNaiveSamples 1）+ 灯集合**身份** hash（count/color/range/type，不含位置/方向；变 ⟹ 丢一帧历史）。细节 →
+  （commit 源 → shade）+ spatial 邻居筛选（**2026-11-13 起只剩表面/材质/有效性**：当时的
+  boost 8 / targetHistoryLength 0 / discountNaiveSamples 1 三条启发式已删除，见下条）+ 灯集合
+  **身份** hash（count/color/range/type，不含位置/方向；变 ⟹ 丢一帧历史）。细节 →
   `docs/restir_di_plan.md` 的 Stage 4c-2 节。
 - **Stage 4c-3a（已落地 2026-11-12）**：标准默认档的三件 —— temporal permutation sampling
   （`jenkinsHash(frameIndex)`，仅 `i==0`；**2026-11-13 已删除**，见下条）、temporal boiling
@@ -400,7 +401,7 @@
 | boiling filter | 默认开，strength 0.2 | **已接（2026-11-10）**：默认开 / 0.2 / 41×，组内非零权重平均，temporal 末尾；41× 对本场景 spatial **无效果**（30.30→30.31），但 `strength=1` 对照证明路径有效（nospatial p99 2.11→60.03、spatial 30.31→60.25）| 已对齐；本场景 spatial 噪声不是沸腾型 | 已加；不拿它修 spatial |
 | final visibility | 默认开，选中样本追一根 | 原无 | **偷懒** | 已加（2026-11-09） |
 | final MIS | 默认开 | **已接（2026-11-11）**：三次方混合（§3.4），initial 来源 = `restir_init` reservoir（非标准 DI secondary G-buffer） | 接口已对齐；initial 来源架构偏离 | 已落地；p99 12.09→12.25（未改善） |
-| disocclusion boost | 有 | 无 | scope cut | 待评估 |
+| disocclusion boost | 有（参考实现给 DI 的启发式，不在公开论文） | 无（DI 侧 2026-11-13 判决不实现，机制已删；GI 侧本来就没有） | **已删除（论文口径）** | 需要时按本仓读数自研 + 配能红的判据 |
 | 初始采样 | ReSTIR DI 的次级面着色喂 GI（§9 第 1 行） | K=4 余弦候选；DI 子系统 Stage 1-4c-3b 已落（独立台账 `docs/restir_di_plan.md`），Stage 5 才接 GI 初始样本 | 架构 + scope（DI 子系统正在补） | 记录为偏差；DI 完成后替换/补充 |
 | previous TLAS/BLAS | 有则 Raytraced bias correction | 无 → 只能 Basic | **架构约束** | Basic 是标准默认；记录缺陷 → **债-194**（等蒙皮动画再加） |
 | denoiser | NRD / DLSS-RR | à-trous ×3 | 架构（外部依赖），但需验证等价性 | 记录 |

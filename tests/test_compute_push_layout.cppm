@@ -329,9 +329,12 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	// maxLights 同格不同义，@16 是换代判据的布尔，@28 是 strength；32B）；第 38 枚 =
 	// rtgi_di_spatial.comp.slang 的
 	// RtgiDiSpatialPush（fullW/fullH/frameIndex/numSamples + **float samplingRadius** 在 @16
-	// + Stage 4c-3b 追加的 **biasCorrectionMode** 在 @32 —— 与 temporal 的 @12/@16 同格不同义，
-	// 串一位 = 半径恒 0 / mode 恒 Basic；36B）；第 39 枚 = rtgi_di_final.comp.slang 的
-	// RtgiDiFinalPush（fullW/fullH + Stage 4c-3b 的 **enableVisibilityShortcut** 在 @8；12B）。
+	// + **biasCorrectionMode** 在 @20 —— 与 temporal 的 @12/@16 同格不同义，串一位 = 半径恒 0 /
+	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
+	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
+	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 39 枚 =
+	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH + Stage 4c-3b 的
+	// **enableVisibilityShortcut** 在 @8；12B）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
 	CHECK(countOccurrences(text, "export struct ") == 39);

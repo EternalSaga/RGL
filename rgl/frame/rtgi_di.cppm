@@ -19,8 +19,10 @@ export module rtgi_di;
  *  · `RtgiDiFinal` = 读 spatial reservoir + DI 灯 buffer + G-buffer，重算 BRDF/样本，
  *    对最终选中样本追**一根** final visibility，写 `rtgi_di_out`。
  *
- * 🔴 **没有 final visibility reuse、没有 pairwise MIS、没有邻域搜索/permutation sampling、
- * 没有 ray-traced bias correction、没有 spatial disocclusion boost**（Stage 4c-2/4c-3）。
+ * 🔴 **没有邻域搜索/permutation sampling、没有 ray-traced bias correction**（Stage 4c-3）——
+ * final visibility reuse 与 spatial pairwise MIS 已接（4c-2 / 4c-3b，前者默认开、后者默认关）；
+ * spatial 的 disocclusion boost 与 discountNaiveSamples 两条参考实现启发式**已删除**
+ * （2026-11-13：邻居只按有效性筛选，规格 §9 第 26 行）。
  * `rtgi_di_out` 本刀仍**没有消费者**：它不写 `rtgi_fixed` / GI 的任何附件，也不参与成片链。
  * reservoir 是**四对**
  * （initial / tmp / spatial / hist），跨帧历史走渲染图的 `history = true` 附件 + 帧末 commit

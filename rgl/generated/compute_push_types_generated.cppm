@@ -440,20 +440,14 @@ namespace RGL {
         uint32_t frameIndex;
         uint32_t numSamples;
         float samplingRadius;
-        uint32_t numDisocclusionBoostSamples;
-        uint32_t targetHistoryLength;
-        uint32_t discountNaiveSamples;
         uint32_t biasCorrectionMode;
     };
-    static_assert(sizeof(RtgiDiSpatialPush) == 36, "Size of C++ struct RtgiDiSpatialPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiSpatialPush) == 24, "Size of C++ struct RtgiDiSpatialPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiSpatialPush, fullH) == 4, "Field RtgiDiSpatialPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiSpatialPush, frameIndex) == 8, "Field RtgiDiSpatialPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiSpatialPush, numSamples) == 12, "Field RtgiDiSpatialPush.numSamples offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiSpatialPush, samplingRadius) == 16, "Field RtgiDiSpatialPush.samplingRadius offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, numDisocclusionBoostSamples) == 20, "Field RtgiDiSpatialPush.numDisocclusionBoostSamples offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, targetHistoryLength) == 24, "Field RtgiDiSpatialPush.targetHistoryLength offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, discountNaiveSamples) == 28, "Field RtgiDiSpatialPush.discountNaiveSamples offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, biasCorrectionMode) == 32, "Field RtgiDiSpatialPush.biasCorrectionMode offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiSpatialPush, biasCorrectionMode) == 20, "Field RtgiDiSpatialPush.biasCorrectionMode offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiTemporalPush {
         uint32_t fullW;

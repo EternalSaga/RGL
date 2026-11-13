@@ -58,9 +58,10 @@
 | `depthThreshold` | 0.1 |
 | `normalThreshold` | 0.5 |
 | `enableMaterialSimilarityTest` | true |
-| `numDisocclusionBoostSamples` | 8 |
-| `discountNaiveSamples` | true |
-| `targetHistoryLength` | 0（不强制） |
+
+> 参考实现的 spatial 默认值组里还有 `numDisocclusionBoostSamples` / `discountNaiveSamples` /
+> `targetHistoryLength` 三项。**本仓不消费、不装配**（2026-11-13 删除，判决 = 参考实现在画质
+> 问题之后补的启发式、论文没有；规格 §9 第 26 行）。邻居只按表面/材质/有效性筛选。
 
 ### 1.4 shading
 
@@ -154,7 +155,7 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
 | 可见性 | `enableInitialVisibility=true` + final visibility reuse（maxAge 4 / maxDistance 16）+ `enableVisibilityShortcut`（默认 false） | DI 4c-3b：initial 追一根；temporal 只累加 `spatialDistance`；final 先复用、未命中追一根并写回。**shortcut 已接语义但默认 false**（0 可见性也保留样本）；开 = `discardIfInvisible`（lightIndex/weightSum 清 0、保留 M）。**ray-traced 仍 blocked by previous TLAS**（不写「已对齐」） | **默认档已对齐（4c-3b）** | `rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**、**boiling filter**（strength 0.2，组内非零权重均值 × 41）。**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS |
-| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / disocclusion boost 8 / discountNaiveSamples 1 / targetHistoryLength 0 / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似 + boost 8 + discount 1 + spatialDistance；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。`targetHistoryLength = 0` ⟹ boost 不触发。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **对齐标准默认档 + 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | — |
+| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似 + spatialDistance；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
 | 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：可见性 3×8-bit、`M`/`age` 各 32 位原值、屏幕距离两路 int16、两个权重按 `asuint` 无损、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
 | 灯索引跨帧映射 | 灯索引翻译表（灯集合/顺序可变；规格 §9 第 13 行） | DI 4c-2：仍是 **identity**（沿用下标），兜底 = `diLightIdentityHash`（纯函数：`count` + 每灯 `color` + `params.x` 范围 + `params.y` 类型，**不含 position/direction**），**身份变 ⟹ temporal 丢一帧历史**（`historyValid=0`）。🔴 位置随 `RenderOrigin` snap 变但灯没换，不该误触发（4c-2 初版整块 1024B hash 实测一次抓图误重置 4 次，已改）。覆盖「少一盏/换一盏」，但**不做索引翻译**；残余风险 = 同槽换「类型/颜色/范围全同、位置不同」的灯不会触发（错几帧权重，不崩） | **已知偏离（hash 兜底）** | `vkresources_di_lights.cppm`、`rtgi_di_impl.cppm` | 4c-3/后续若要灯集合顺序稳定下的连续复用，才需要翻译表 |
 | 支持光源范围 | 面光 / 环境光 / IES / shaping（完整光源类型集；规格 §4.1 只列本地灯 / 无限远 / 环境 / BRDF 四类源） | Stage 1 只 point + directional | **scope cut**（面光/环境光留到后续阶段） | `rtgi_di_light.slang` 的 `type` 只有 0/1 | Stage 1 明示 |
@@ -391,12 +392,12 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   （age/dist 归零）、`enableVisibilityShortcut=false`（0 可见性也保留样本）。更新后的
   reservoir 写到**新的一对 `rtgi_di_shade_res0/1`**，帧末 commit 的源从 spatial 改成 **shade**
   —— 不这样改，`StoreVisibility` 的归零永远提交不出去、reuse 恒不触发（不报错）。
-- **spatial**：补 `numDisocclusionBoostSamples=8` / `targetHistoryLength=0` /
-  `discountNaiveSamples=1` 三个标准参数：
-  `numSpatialSamples = (self.M < targetHistoryLength) ? max(boost, numSamples) : numSamples`
-  再 `min(…,32)`；邻居有效后 `discountNaiveSamples != 0 && r.M <= 2` 跳过；每个邻居
-  `r.spatialDistance += 未夹回的 offset`。🔴 `targetHistoryLength=0` 是标准默认 ⟹ **boost
-  分支不触发**（机制接了、档位是 0，不是漏接；不许为了看它生效改成 20）。
+- **spatial 的邻居筛选（2026-11-13 起 = 论文口径）**：邻居数恒 = `min(numSamples, 32)`，
+  不随中心 `M` 变化；邻居只按表面/材质/有效性筛选。参考实现那套
+  `numDisocclusionBoostSamples` / `targetHistoryLength` / `discountNaiveSamples`
+  （`M` 低时提高邻居数、`M ≤ 2` 的邻居跳过）是它在画质问题之后补的启发式、论文没有，
+  **已删除**（判决 = 多余机制已删，规格 §9 第 26 行：push 三字段、`NAIVE_SAMPLING_M_THRESHOLD`
+  与两条分支一并移除，push 36B → 24B）。每个邻居仍 `r.spatialDistance += 未夹回的 offset`。
 - **灯集合身份 hash**：`diLightIdentityHash(lights, count)`（纯函数，零设备；定义在
   `vkresources_di_lights.cppm`）只 hash **身份字段**：`count` + 每灯 `color` + `params.x`
   （范围）+ `params.y`（类型）。**不含 `position` / `direction`** —— position 是相对
@@ -409,7 +410,8 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 - 图：附件 13 → **15**（加 shade 两张，moment 档、full-res、storage、无历史）；pass 仍四条；
   commit 仍四条（reservoir 源 = shade）。门关 = 15 附件 / 4 pass / 4 commit 全不在。
 - 验收：`just test`（源树契约：位布局四组位移/掩码、符号扩展、store/reuse 语义、combine 三件套、
-  temporal `spatialDistance += (histPos - prevPos)`、spatial 三参数/公式/`M<=2`/未夹回 offset、
+  temporal `spatialDistance += (histPos - prevPos)`、spatial 邻居数 = `min(numSamples,32)`
+  + 只按有效性筛选（无 boost/discount，2026-11-13 起）/ 未夹回 offset、
   final reuse 先于 trace 且 0 可见性不 discard、写 shade、图 15/4/4 + commit 源 = shade）+
   `test-gpu`（op21 重写：pack 位布局 / unpack 手工解码 / combine / store 三档 / reuse 七档 /
   finalize / spatial 自证 / bias-corrected 四档）+ `just gates` + 门开/门关 smoke。
@@ -450,8 +452,8 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   + 组内归约 + 过滤 + 统一写；越界线程照样过两条 `GroupMemoryBarrierWithGroupSync`（权重写 0、
   不写 storage）。`boilingEnabled` 是**组内一致**的分支 ⟹ 关时连 barrier 都不发。
 - **③ spatial Basic bias correction**（= 规格 §4.3 的 Basic 段）：
-  第一轮 `cachedResult |= 1u << i`（在 surface/material 判据之后、`discountNaiveSamples`
-  **之前** —— 标准顺序，被折扣的邻居仍进第二轮分母）、`selectedIdx` 记录 RIS 选中项；
+  第一轮 `cachedResult |= 1u << i`（在 surface/material 判据之后、**邻居有效性判据之前** ——
+  无效 reservoir 的邻居仍进第二轮分母）、`selectedIdx` 记录 RIS 选中项；
   第二轮只走 `cachedResult`，在**邻居面**上重建被选样本算 `ps`（位置/法向取邻居面，材质/视线
   取当前 —— 与 GI spatial 同一条已知偏离），`pi = selectedIdx==i ? ps : pi`、
   `piSum += ps · neighbor.M`（初值 `state.targetPdf` / `state.targetPdf · self.M`），最后
@@ -483,10 +485,11 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   `M = neighbor.M·min(MFactor…)`、`canonicalWeight += 1−w1`）/
   `diReservoirStreamCanonicalWithPairwiseStep` / `diReservoirFinalizePairwise`
   （分母 = `targetPdf·max(1, validSpatialSamples)`）。
-- **spatial pairwise 分支**（`biasCorrectionMode == 1`）：邻居数/判据/discount 与 Basic 同；四个
+- **spatial pairwise 分支**（`biasCorrectionMode == 1`）：邻居数/判据与 Basic 同（表面/材质/
+  有效性，无 boost/discount）；四个
   target 在**对应面**上现算（`neighborAtCanonical` / `neighborAtNeighbor` /
   `canonicalAtNeighbor` / `canonicalAtCanonical`，不偷懒复用 `targetPdf`）；`validSpatialSamples`
-  在 discount 之后自增（**无效 reservoir 也计入**）；邻居全部流完后补一次 canonical、再 pairwise
+  在有效性判据之外自增（**无效 reservoir 也计入**）；邻居全部流完后补一次 canonical、再 pairwise
   finalize；以 `return` 收口 ⟹ 不会与 Basic 两轮同时跑。随机数流与 Basic 分开（53 / 7001 / 7777）。
 - **final shortcut**：只在「未命中复用、现追一根」的分支里 `StoreVisibility(..., discard)`；
   默认 false = 0 可见性也保留样本（4c-3a 行为）。复用命中不重新 store（标准）。
@@ -529,8 +532,8 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   · C++：`kDiEnablePermutationSampling` 删除；push 字段 `enablePermutationSampling`
     **保留不删**（跨侧布局稳定，offset 20 由 `test_compute_push_layout` 钉着），装配层写 0
     并注明"本仓不消费"；启动日志改成单像素重投影口径。
-- **不动**：`age` 语义、final 的可见性复用判据、M 钳制公式、沸腾过滤、spatial 的
-  discount/boost、GI 侧、reservoir 位布局。
+- **不动**：`age` 语义、final 的可见性复用判据、M 钳制公式、沸腾过滤、GI 侧、
+  reservoir 位布局。
 - **验收**：`just reflect && just build`（doc-check / style 0 警告）+ `just test` +
   `restir_spec_checks` / `cleanroom_gate` rc=0 + 四张 DI 锚逐位不变（期望
   `a7f66306a94ffb6e` / `fdcc11dc781c1ef0` / `4f50c2348fcdcecd` / `a7f66306a94ffb6e`）+

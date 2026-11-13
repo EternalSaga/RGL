@@ -69,11 +69,11 @@
   **组内非零权重平均**的 `10/clamp(s,1e-6,1)-9` 倍的 reservoir 被清空（`s=0.2` ⟹ 41 倍）。
 - **permutation sampling**：把重投影像素在 4×4 块内按一个全屏一致的置换重映射
   （`p += o; p.x ^= 3; p.y ^= 3; p -= o`，`o = (rnd&3, (rnd>>2)&3)`），用来给时域采样加抖动。
-- **disocclusion boost**：中心 reservoir 的 `M` 小于 `targetHistoryLength` 时，把空间邻居数
-  提升到 `max(numDisocclusionBoostSamples, numSamples)`。
-- **discountNaiveSamples**：`M ≤ 2` 的邻居（本帧刚生成、还没被时域/空间加权过）不参与 RIS。
 - **pairwise MIS**：把每个邻居与"中心样本（canonical）"两两做 MIS，最后按 `canonicalWeight`
   补回 canonical 的过权；`O(N)` 而非常规 MIS 的 `O(N²)`。
+- **邻居筛选（DI spatial）**：只有三条 —— 表面匹配、材质相似、邻居 reservoir 有效。
+  参考实现另有两类启发式（`M` 低时提高邻居数的 disocclusion boost、`M ≤ 2` 的邻居跳过），
+  论文没有、本仓已删除，见 §9 第 26 行。
 
 ### 1.3 像素坐标与分辨率
 
@@ -551,8 +551,9 @@ for i in 0..numSamples−1:                      // 默认 numSamples = 2
 - **缓存位掩码是判据**：两轮循环必须对同一批邻居求值。两轮各自重算判据 ⟹ 判据在第二轮可能
   给出不同答案，`piSum` 会把没合并进来的邻居的 `M` 也加进分母 ⟹ 归一化偏小、画面整体偏亮，
   且不报错。
-- GI spatial **没有** disocclusion boost、没有 `discountNaiveSamples`、**不做** `age += 1`
-  （这三条是 DI 的；GI 的邻居样本不因空间复用变老）。
+- GI spatial **不做** `age += 1`（GI 的邻居样本不因空间复用变老）；DI spatial 也**没有**
+  disocclusion boost、没有 `discountNaiveSamples` —— 那两条是参考实现的启发式，已删除
+  （§9 第 26 行），两条链的邻居筛选口径因此一致（都只剩有效性）。
 - GI spatial 的合并**没有** `M` 钳制（`maxHistoryLength` 只在 temporal 用）。
 
 ### 3.4 `resolve`：final shading
@@ -762,11 +763,14 @@ weightSum = weightSum · pi / (state.targetPdf · piSum)
 ```
 如果当前表面无效 或 self 无效: 写零，返回
 
-numSpatialSamples = numSamples                                  // 默认 1
-if self.M < targetHistoryLength: numSpatialSamples = max(numDisocclusionBoostSamples, numSamples)
-numSpatialSamples = min(numSpatialSamples, 32)                  // 位掩码只有 32 位
+numSpatialSamples = min(numSamples, 32)                         // 默认 1；位掩码只有 32 位
 startIdx = hash(pixel, frame) & 8191
 ```
+
+- **论文口径：邻居只按有效性筛选。** 入选条件 = 表面匹配 + 材质相似 + 邻居 reservoir 有效，
+  邻居数恒 = `numSamples`（不随中心 `M` 变化）。参考实现在画质问题之后补的
+  disocclusion boost（`M < targetHistoryLength` 时提高邻居数）与 `M ≤ 2` 的邻居跳过
+  （`discountNaiveSamples`）都不在本规格正文，已从实现删除，判决见 §9 第 26 行。
 
 **默认档 = Basic（两轮归一化）**：
 
@@ -779,10 +783,9 @@ for i in 0..numSpatialSamples−1:
     ns  = 当前帧表面[nb]; if !ns.valid: continue
     if !MaterialsSimilar(cur.material, ns.material): continue
     if !ValidNeighbor(cur.N, ns.N, cur.viewDepth, ns.viewDepth, 0.5, 0.1): continue
-    cached |= 1 << i                                            // 在 discount **之前**置位
+    cached |= 1 << i                                            // 在"邻居有效"判据**之前**置位
     r = reservoir[nb];  r.spatialDistance += off                 // **未夹回**的偏移
     if r 无效: continue
-    if discountNaiveSamples && r.M <= 2: continue
     t_new = TargetPdf(r 样本, 当前面)
     if Combine(state, r, u_i, t_new): selectedIdx = i
 
@@ -804,8 +807,8 @@ else:
 canonical = self（中心样本），canonicalAtCanonical = TargetPdf(canonical, 当前面)
 state = Empty();  state.canonicalWeight = 0;  validSpatialSamples = 0
 for i in 0..numSpatialSamples−1:
-    ...同样的表面/材质/夹回/discount 判据...
-    validSpatialSamples += 1                        // **无效 reservoir 也计入**（在 discount 之后）
+    ...同样的表面/材质/夹回判据...
+    validSpatialSamples += 1                        // **无效 reservoir 也计入**（判据只到"邻居有效"之前）
     if r.M <= 0 || r 无效: continue
     四个 target 必须**在对应面**上现算：
         nAtN = TargetPdf(r 样本, 邻居面);          nAtC = TargetPdf(r 样本, 当前面)
@@ -889,13 +892,10 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | `enableVisibilityShortcut` | false | bool | final 的 `discardIfInvisible` |
 | `enablePermutationSampling` | true | bool | temporal 的 `i==0` 置换 —— **本仓不消费**（置换采样已删除，§9 第 29 行） |
 | `uniformRandomNumber` | `JenkinsHash(frameIndex)` | 任意 uint | 置换种子 —— **本仓不消费**（同上） |
-| `numSamples`（spatial） | **1** | 1..32 | 邻居数 |
-| `numDisocclusionBoostSamples` | **8** | 1..32 | boost 分支 |
-| `targetHistoryLength` | **0** | ≥0 | boost 触发条件（0 ⟹ **不触发**） |
+| `numSamples`（spatial） | **1** | 1..32 | 邻居数（论文口径；不随中心 `M` 变） |
 | spatial `samplingRadius` | **32** | >0（全分辨率像素） | 邻居偏移乘数 |
 | spatial `depthThreshold` / `normalThreshold` | 0.1 / 0.5 | 同上 | 表面匹配 |
 | `enableMaterialSimilarityTest` | true | bool | 材质相似判据 |
-| `discountNaiveSamples` | true | bool | `M ≤ 2` 的邻居跳过（阈值 = 2） |
 | `enableBoilingFilter` | true | bool | temporal 末尾 |
 | `boilingFilterStrength` | **0.2** ⟹ 41× | (0,1] | 沸腾判据 |
 | `enableFinalVisibility` | true | bool | final 追一根 |
@@ -904,18 +904,17 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | `finalVisibilityMaxDistance` | **16** | ≥0 | 复用条件 `|spatialDistance| < 16` |
 | `enableDenoiserInputPacking` | false | bool | 输出打包（与算法无关） |
 | 邻居偏移项数 | 8192 | 2 的幂 | 取表掩码 8191 |
-| `NAIVE_SAMPLING_M_THRESHOLD` | 2 | 常量 | discount 判据 |
 | 灯槽数（本仓） | 16 | ≥1 | initial 的循环上界 |
 | `visibility` 的量化步宽 | 8 bit（每通道） | 常量 | 编码（§2.4） |
 | `spatialDistance` 的存储宽度 | int16（两路） | 常量 | 编码（§2.4） |
 
 **§5.1 的来源分组**（全部 `[默认值来源: 默认参数组实测]`，五组默认值来自同一族的参数定义）：
 `numLocalLightSamples`…`localLightSamplingMode` ← **initial 组**；`maxHistoryLength`…`uniformRandomNumber`
-← **temporal 组**；`numSamples`…`discountNaiveSamples` ← **spatial 组**；
+← **temporal 组**；`numSamples`…`enableMaterialSimilarityTest` ← **spatial 组**；
 `enableFinalVisibility`…`enableDenoiserInputPacking` ← **shading 组**；`enableBoilingFilter` /
-`boilingFilterStrength` ← **boiling 组**。不来自这五组的三类：`NAIVE_SAMPLING_M_THRESHOLD` 与
-"邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自
-§2.4 的通道表，灯槽数 16 来自本仓的配置（`lights_schema.lua` 的常量）。
+`boilingFilterStrength` ← **boiling 组**。不来自这五组的三类："邻居偏移项数"来自参数头常量
+（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自 §2.4 的通道表，灯槽数 16 来自
+本仓的配置（`lights_schema.lua` 的常量）。
 
 ### 5.2 GI
 
@@ -1048,7 +1047,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | `age > ageLimit`（GI） / `age > maxReservoirAge` | 丢弃该历史 |
 | `historyWindow = 0`（GI） | `M` 钳到 0 ⟹ 历史权重 0 ⟹ temporal 退化成透传（"无历史"档） |
 | 灯索引在当帧失效（DI） | 丢弃该历史（GI 无此情形：样本是面点，不是灯索引） |
-| DI 邻居 `M ≤ 2` 且 `discountNaiveSamples` | 该邻居不进 RIS，但**仍进**第二轮 `piSum` 的分母（`cached` 在 discount 之前置位） |
+| DI 邻居 reservoir 无效（`M=0` / `weightSum=0` 等） | 该邻居不进 RIS，但**仍进**第二轮 `piSum` 的分母（`cached` 在有效性判据之前置位） |
 | DI `validSpatialSamples = 0`（pairwise） | `canonicalWeight = 1`（canonical 权重归一，不进 MIS） |
 | 可见性三元组全 0 且 `discardIfInvisible = false` | 样本**保留**（`O` 乘出 0，但 `M`/选择不变） |
 | 可见性三元组全 0 且 `discardIfInvisible = true` | `lightIndex = 0`、`weightSum = 0`、**保留 `M`** |
@@ -1072,7 +1071,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 2 | **运动时亮团**：相邻帧的样本粘成团移动 | 只有 temporal，且相机/物体运动 | 同上；另外 GI 可用 permutation sampling（默认关）；DI 侧已不消费（§9 第 29 行） |
 | 3 | **复用偏置**：几何/阴影边界处偏暗或偏亮，且不会随采样增多收敛 | 跨面复用（Basic 只做 MIS 式归一化，不纠正） | 接受：Basic 是默认档；完全纠正需要"按上一帧数据验证样本能否由该来源产生"（追射线），需要上一帧 BVH |
 | 4 | **可见性复用偏置**：阴影边缘暗/亮 | 丢弃不可见样本 / 跨面复用可见性 | 接受：`reuseFinalVisibility` 默认开、`shortcut` 默认关；关闭复用才能消 |
-| 5 | **空间样本越多偏置越强** | `numSamples` 增大 | 默认 1（DI）/ 2（GI）；boost 只在 `targetHistoryLength>0` 时触发 |
+| 5 | **空间样本越多偏置越强** | `numSamples` 增大 | 默认 1（DI）/ 2（GI），邻居数不随中心 `M` 变（无 boost） |
 | 6 | **火点/闪点（firefly/boiling）**：单片区域概率性亮一帧又消失 | 极低概率的高亮样本被采中并经复用扩散 | 沸腾过滤（默认开、0.2 ⟹ 41×）；它只治"单条远高于邻居"的形态，治不了估计量本身的方差 |
 | 7 | **低粗糙度镜面失效**：ReSTIR 在低粗糙度下不稳定、更稀疏；去噪器友好度差 | `roughness` 小、GGX 尖峰 | final MIS（默认开）把 ReSTIR 结果与初始信号按三次方启发式混合；本场景实测它不是主因（§9 与读数台账） |
 | 8 | **初始采样不足导致的沸腾**：稀疏、极噪的初始信号被复用放大 | 初始候选少 / 灯多 / 环境有极亮小立体角 | K=4（GI）+ DI 8+1+1+1 的规格形态；本仓 DI 只做单流均匀（§9）。缓解手段 = 更多的初始样本或预采样表 |
@@ -1113,7 +1112,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 23 | 沸腾过滤的归约 | 两级：wave 内求和 → 每 wave 一条 shared 槽 → 一 wave 再求和 | 一条线程扫整个 workgroup 的 64 格 | 等价（最终集合都是整个 workgroup 的非零权重） | `restir_gi.slang` 沸腾段 |
 | 24 | DI pairwise MIS | 可选非默认 mode | 已接（配置键默认 false）；`canonicalWeight` 只作 pass 内暂存 | 与规格一致（多一个可选 mode） | `rtgi_di_spatial.comp.slang` |
 | 25 | DI `rtgi_di_out` 的消费者 | 直接参与最终着色（与 GI 的初始样本合一） | 无消费者（独立直出图） | **scope cut** —— 何时接回：§9 第 1 行（DI 次级面 → GI 初始样本） | `render_graph_decorate_di.cppm` |
-| 26 | DI disocclusion boost | 参数在（8 条，`targetHistoryLength` 默认 0 ⟹ 不触发） | 机制已接、档位 0 | 与规格一致（不许为了"看它生效"把 0 改成 20） | `rtgi_di_spatial.comp.slang` |
+| 26 | DI disocclusion boost + `discountNaiveSamples` | 规格不写（公开论文没有）；参考实现在画质问题之后补的两条启发式（`M < targetHistoryLength` 时提高邻居数；`M ≤ 2` 的邻居跳过） | **已删除（2026-11-13）**：邻居只按表面/材质/有效性筛选，邻居数恒 = `numSamples`；三枚 push 字段与 `NAIVE_SAMPLING_M_THRESHOLD` 一并移除 | **多余机制（已删）** —— 论文口径。要接回必须先有本仓自己证明"它治的是真问题"的画质读数 + 一条能红的判据 | `rtgi_di_spatial.comp.slang` |
 | 27 | GI 深度判据的"期望上一帧视深" | `currentLinearDepth + motion.z` | 当前世界点经上一帧矩阵投出的 `.w`（同测度） | 等价（本仓没有 motion 向量） | `restir_temporal.comp.slang::reprojectToHalf` |
 | 28 | GI 时域邻域图案 | 位运算展开的 8 邻域 | 显式 8 项表 + 环形轮转 | 等价（同一圈；顺序不同，轮转后覆盖集相同） | `restir_gi.slang::restirGiNeighborOffset` |
 | 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段保留只为布局稳定） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
@@ -1139,7 +1138,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 |---|---|---|---|
 | `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（可见性 3×8 / `M` / 两路 int16 距离 / `age`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0 |
 | `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影），`spatialDistance += (histPos − prevPos)` 恒 +0；④ 历史不可用/出画/表面不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ 沸腾在写盘前、所有分支都过 |
-| `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ `cached` 在 discount 之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
+| `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ 邻居只按表面/材质/有效性筛选（无 boost、无 discount），`cached` 在有效性判据之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
 | `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（可见性更新后的 reservoir） | ① 复用条件严格是 `age ∈ (0,4] && |dist| < 16`；② 未命中 ⟹ 恰好一根射线 + `StoreVisibility`（归零 age/dist）；③ `O = BRDF·cos·value·vis.x·weightSum`（**不再除** `t̂·M`）；④ 天空/无效写零（含写回两张） |
 
 帧末 4 条 blit 见 §6.2。

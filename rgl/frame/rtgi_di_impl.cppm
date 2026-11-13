@@ -292,12 +292,11 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 		"generated_shaders/rtgi_di_spatial.comp.spv", bindings,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: di spatial full-res {}x{} / workgroup 8x8 / **邻居 1 样本 / 半径 32 / "
-			"boost 8 / targetHistoryLength 0 / discountNaiveSamples 1**"
-			"（全是标准 DI 默认；targetHistoryLength=0 ⟹ boost 不触发。实际最大偏移 = floor(0.9999 × 32) "
-			"= 31 个全分辨率像素）/ 偏移表 slot {} = {} 项 × 8B（tmp sampled {} {} / spatial "
-			"storage {} {} / DI lights slot {}；Stage 4c-3b bias correction mode = {}"
-			"（0=Basic 标准默认 / 1=Pairwise））",
+		logger->info("rtgi: di spatial full-res {}x{} / workgroup 8x8 / **邻居 1 样本 / 半径 32 "
+			"/ 邻居筛选 = 只按有效性（boost / discountNaiveSamples 已删除，论文口径）**"
+			"（实际最大偏移 = floor(0.9999 × 32) = 31 个全分辨率像素）/ 偏移表 slot {} = {} 项 "
+			"× 8B（tmp sampled {} {} / spatial storage {} {} / DI lights slot {}；"
+			"Stage 4c-3b bias correction mode = {}（0=Basic 标准默认 / 1=Pairwise））",
 			fullExtent.width, fullExtent.height, neighborOffsets.slot,
 			kRestirNeighborOffsetCount, tmp[0].sampled, tmp[1].sampled, spatial[0].storage,
 			spatial[1].storage, diLightSlot, biasCorrectionMode);
@@ -307,18 +306,15 @@ void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 	const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
 	vk::Extent2D renderExtent) {
 	fullExtent = sizeExtent;
-	// 四个默认值（规格 §5.1 的 spatial 组）：
-	// numSamples=1 / numDisocclusionBoostSamples=8 / targetHistoryLength=0 / discountNaiveSamples=1。
-	// 🔴 targetHistoryLength=0 ⟹ `M < 0` 恒假 ⟹ boost 分支按规格默认档**不触发**（机制接了、档是 0）。
+	// push 的三个值（规格 §5.1 的 spatial 组 + 4c-3b 的 mode）：
+	// numSamples=1 / samplingRadius=32 + bias correction mode。邻居只按有效性筛选
+	// （boost / discountNaiveSamples 已删除）。
 	const RtgiDiSpatialPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
 		.frameIndex = frameIndex,
 		.numSamples = 1u,
 		.samplingRadius = 32.0f,
-		.numDisocclusionBoostSamples = 8u,
-		.targetHistoryLength = 0u,
-		.discountNaiveSamples = 1u,
 		.biasCorrectionMode = biasCorrectionMode,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};

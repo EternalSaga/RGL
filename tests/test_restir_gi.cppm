@@ -3789,17 +3789,18 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	// 反向：spatial 不读历史（历史只进 temporal）。
 	CHECK(sp.find("histRes") == std::string::npos);
 	CHECK(sp.find("histSurf") == std::string::npos);
-	// Stage 4c-2：三个 DI spatial 参数（规格 §5.1；默认档 8 / 0 / 1 由装配层给，shader 只读 push）。
-	CHECK(sp.find("numDisocclusionBoostSamples") != std::string::npos);
-	CHECK(sp.find("targetHistoryLength") != std::string::npos);
-	CHECK(sp.find("discountNaiveSamples") != std::string::npos);
-	// 邻居数公式按规格 §4.3：M < targetHistoryLength 时提升、再钳 32。
-	CHECK(sp.find("if (self.M < float(push.targetHistoryLength))") != std::string::npos);
-	CHECK(sp.find("numSpatialSamples = max(push.numDisocclusionBoostSamples, numSpatialSamples);")
+	// 🔴 论文口径：邻居只按**有效性**筛选（2026-11-13 删掉参考实现的两条启发式）。
+	// 反向判据 = 三枚 push 字段与两条分支**不许回来**（正向锚：它们的名字一个都不留）。
+	CHECK(sp.find("numDisocclusionBoostSamples") == std::string::npos);
+	CHECK(sp.find("targetHistoryLength") == std::string::npos);
+	CHECK(sp.find("discountNaiveSamples") == std::string::npos);
+	CHECK(sp.find("NAIVE_SAMPLING_M_THRESHOLD") == std::string::npos);
+	CHECK(sp.find("max(push.numDisocclusionBoostSamples") == std::string::npos);
+	CHECK(sp.find("r.M <= 2.0") == std::string::npos);
+	// 正向：邻居数恒 = push 给的 numSamples，只钳 32（位掩码只有 32 位），不随 self.M 变。
+	CHECK(sp.find("const uint numSpatialSamples = min(push.numSamples, 32u);")
 		!= std::string::npos);
-	CHECK(sp.find("numSpatialSamples = min(numSpatialSamples, 32u);") != std::string::npos);
-	// 折扣朴素样本（阈值 2 = 规格 §5.1 的 `NAIVE_SAMPLING_M_THRESHOLD`）。
-	CHECK(sp.find("push.discountNaiveSamples != 0u && r.M <= 2.0") != std::string::npos);
+	CHECK(sp.find("min(numSpatialSamples, 32u)") == std::string::npos);
 	// spatialDistance 累加的是**夹回前**的 offset。
 	CHECK(sp.find("r.spatialDistance += offset;") != std::string::npos);
 	CHECK(sp.find("const int2 offset = neighborOffset(startIdx, i);") != std::string::npos);
@@ -3812,13 +3813,13 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	REQUIRE(basicAt != std::string::npos);
 	CHECK(sp.find("uint cachedResult = 0u;", basicAt) != std::string::npos);
 	CHECK(sp.find("int selectedIdx = -1;", basicAt) != std::string::npos);
-	// 置位在 discount 之前（标准顺序：被折扣的邻居仍进第二轮分母）。
-	// ⚠ 必须在 Basic 段内搜：pairwise 段里也有一处 `discountNaiveSamples`（出现更早）。
+	// 置位在 surface/material 判据之后、邻居有效性判据之前（标准顺序：无效 reservoir 的邻居
+	// 仍进第二轮分母）。
 	const auto cacheAt = sp.find("cachedResult |= (1u << i);", basicAt);
-	const auto discountAt = sp.find("push.discountNaiveSamples != 0u && r.M <= 2.0", basicAt);
+	const auto neighborValidAt = sp.find("if (!diReservoirIsValid(r, maxLights))", basicAt);
 	REQUIRE(cacheAt != std::string::npos);
-	REQUIRE(discountAt != std::string::npos);
-	CHECK(cacheAt < discountAt);
+	REQUIRE(neighborValidAt != std::string::npos);
+	CHECK(cacheAt < neighborValidAt);
 	// RIS 选中时记 selectedIdx（中心被选中保持 -1）。
 	CHECK(sp.find("if (diReservoirCombine(state, r, random, targetNb))") != std::string::npos);
 	CHECK(sp.find("selectedIdx = int(i);") != std::string::npos);
@@ -3834,7 +3835,7 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	// ── Stage 4c-3b：spatial pairwise MIS（**非默认 mode**，`biasCorrectionMode == 1`）──
 	CHECK(sp.find("uint  biasCorrectionMode;") != std::string::npos);
 	CHECK(sp.find("if (push.biasCorrectionMode == 1u)") != std::string::npos);
-	// 第一轮：邻居的有效性/discount/计数顺序（无效 reservoir 也计入 validSpatialSamples）。
+	// 第一轮：邻居的有效性/计数顺序（无效 reservoir 也计入 validSpatialSamples）。
 	CHECK(sp.find("uint validSpatialSamples = 0u;") != std::string::npos);
 	const auto pairwiseAt = sp.find("if (push.biasCorrectionMode == 1u)");
 	const auto validIncAt = sp.find("++validSpatialSamples;", pairwiseAt);

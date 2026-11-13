@@ -1,5 +1,5 @@
 // rtgi_di_spatial.comp.slang —— ReSTIR DI **Stage 4c-2**：同帧空间重采样（spatial reuse）
-// + disocclusion boost / discountNaiveSamples / spatialDistance 累加（规格 §4.3）。
+// + spatialDistance 累加（规格 §4.3）。
 //
 // ## 本刀做什么 / 不做什么
 //
@@ -15,13 +15,22 @@
 // 与 temporal 的 Combine/Finalize 是**同一套**（唯一实现 = `rtgi_di_reservoir.slang`），
 // 差别只在"候选从哪来"：temporal 是上一帧的同像素，spatial 是本帧的邻居像素。
 //
-// **本刀新增**（规格 §5.1 的默认档，参数不许为读数好看而调）：
-//   · `numDisocclusionBoostSamples = 8` / `targetHistoryLength = 0`：中心 `M < targetHistoryLength`
-//     时把邻居数提升到 `max(numDisocclusionBoostSamples, numSamples)`（规格 §1.2 "disocclusion
-//     boost" / §4.3）。🔴 规格默认 0 ⟹ `M < 0` 恒假 ⟹ **本仓按默认档装配，boost 分支
-//     不触发**（机制接了、档位是 0，不是漏接；§9 第 26 行）。
-//   · `discountNaiveSamples = 1`：邻居 `M <= 2`（规格 §5.1 的 `NAIVE_SAMPLING_M_THRESHOLD`）跳过。
-//   · `spatialDistance += 未夹回的 offset`：供 final 的 final visibility reuse 判距离。
+// ## 🔴 论文口径：邻居只按**有效性**筛选
+//
+// 每个邻居的入选条件只有三条：表面匹配（法向/显深）、材质相似、reservoir 有效
+// （`diReservoirIsValid`，即 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`）。
+// 邻居数恒 = `numSamples`（默认 1）。
+//
+// 参考实现在观察到画质问题之后补过两条**启发式**，本规格正文与公开论文都没有，已删除
+// （2026-11-13，判决与理由 = 规格 §9 第 26 行）：
+//   · **disocclusion boost**：中心 `M < targetHistoryLength` 时把邻居数提升到
+//     `max(numDisocclusionBoostSamples, numSamples)`。它的默认 `targetHistoryLength = 0` ⟹
+//     分支恒假 ⟹ 在本仓从来就是死代码（"接了机制、档位是 0" 不等于它有效）。
+//   · **discountNaiveSamples**：邻居 `M <= 2`（阈值 `NAIVE_SAMPLING_M_THRESHOLD`）时跳过它。
+// 要接回来必须先有本仓自己的画质读数证明它治的是真问题，并配一条能红的判据（只加参数不算接回）。
+//
+// `spatialDistance += 未夹回的 offset` 仍在：供 final 的 final visibility reuse 判距离
+// （这一刀不动可见性复用，下一刀才处理）。
 //
 // ## 两种 mode（规格 §4.3：`biasCorrectionMode` 的 Basic / Pairwise）
 //
@@ -33,8 +42,7 @@
 // 两种 mode **不会同时跑**；`biasCorrectionMode` 由 push 给。
 //
 // **Basic 的细节**（4c-3a 落地，未改）：规格 §4.3「默认档 = Basic（两轮归一化）」的两轮结构：
-//   第一轮：RIS 合并，同时 `cachedResult |= 1u << i` 记录**通过表面/材质判据**的邻居
-//           （置位在 `discountNaiveSamples` 之前 —— 规格如此：被折扣的邻居仍进第二轮分母），
+//   第一轮：RIS 合并，同时 `cachedResult |= 1u << i` 记录**通过表面/材质判据**的邻居，
 //           `diReservoirCombine` 选中时记 `selectedIdx`；
 //   第二轮：只走 `cachedResult` 置位的邻居，在**邻居面**上用**当前材质/视线**重建被选样本、
 //           算 `ps`；`pi = (selectedIdx == i) ? ps : pi`、`piSum += ps · neighbor.M`；
@@ -43,19 +51,18 @@
 // （那是 temporal 的）、默认档不做多邻居（`numSamples = 1` 就是规格 §5.1 的默认值，不是退化）。
 // 本 pass **0 射线**（可见性由 final 对最终被选中的那条追一根/复用）。
 //
-// ## 🔴 与 GI spatial（`restir_spatial.comp.slang`）的三处刻意不同
+// ## 🔴 与 GI spatial（`restir_spatial.comp.slang`）的两处刻意不同
 //
 //  ① **没有 Jacobian**：GI 的 reservoir 存的是"次级面方向密度"采出来的样本，换接收面要乘
 //     立体角测度比 J；DI 的 reservoir 存的是**灯的索引 + sampleUV**（delta 灯），换接收面
 //     只换"在哪个面上算 target"，没有测度比这一步（规格 §4.3 的 DI 侧只有 target，§3.3 的
 //     GI 侧才有 Jacobian）。
-//  ② **DI 有 `discountNaiveSamples` 与 disocclusion boost，GI 没有**：那两条是规格 §4.3 给
-//     DI 的规定；GI 侧明令没有（§3.3 末段：无 boost、无 discount、不做 `age += 1`）。
-//     所以本文件有"中心 M 决定邻居数"和"M ≤ 2 的邻居不进 RIS"两段，而 GI spatial 里对应位置
-//     是空的 —— 少一整类不报错的记账。
-//  ③ **半径单位 = 全分辨率像素**：DI 全程全分辨率；GI 是半分辨率（邻居最远 31 个半分辨率
+//  ② **半径单位 = 全分辨率像素**：DI 全程全分辨率；GI 是半分辨率（邻居最远 31 个半分辨率
 //     像素）。表本体（8192 项单位圆盘，Halton(2,3) → 同心映射、无量化，规格 §2.7）与
 //     "反射夹回"（规格 §3.3 的 `ReflectClamp`）与 GI 同一条，差的只有基准尺寸。
+//
+// 反过来：GI spatial 明令无 boost、无 discount（规格 §3.3 末段），DI 现在也没有 ——
+// 两条链的邻居筛选口径因此一致（都只剩有效性那一道）。
 //
 // 🔴 reservoir 附件是 **UINT 图**（`kRtgiDiReservoirFormat = rgba32_uint`）：位型经帧末 blit
 // 提交要逐位保持，这是格式契约不是实测假设。`asfloat/asuint` 只在 `rtgi_di_reservoir.slang`。
@@ -100,15 +107,6 @@ struct RtgiDiSpatialPush
     uint  frameIndex;      // 帧号（随机数哈希的时间输入，与 initial/temporal 的乘数分开）
     uint  numSamples;      // 邻居数（规格 §5.1 的 DI 默认 1）
     float samplingRadius;  // 邻居半径，**全分辨率像素**（规格 §5.1 的 DI 默认 32）
-    // ── Stage 4c-2 的三个参数（默认值 = 规格 §5.1 的 DI spatial 组）──
-    // 解遮挡提升：中心 reservoir 的 M < targetHistoryLength 时，邻居数提升到这个值。
-    // 🔴 规格默认 targetHistoryLength = 0 ⟹ `M < 0` 恒假 ⟹ **boost 分支不触发**（这是规格
-    //    默认档，不许为了"看它生效"把 targetHistoryLength 调成 20；§9 第 26 行）。
-    uint  numDisocclusionBoostSamples;  // 规格默认 8
-    uint  targetHistoryLength;          // 规格默认 0
-    // 折扣"朴素样本"：邻居 reservoir 的 M <= 2（规格 §5.1 的 `NAIVE_SAMPLING_M_THRESHOLD`，
-    // 本帧刚生成、还没被时域/空间加权过）时跳过它，避免把单样本噪声抹给邻居。规格默认 1（开）。
-    uint  discountNaiveSamples;
     // bias correction mode（规格 §4.3 的两种档）：
     // 0 = Basic（规格默认档，4c-3a），1 = Pairwise（非默认，配置 `rtgi.di_pairwise`）。
     uint  biasCorrectionMode;
@@ -232,13 +230,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 V = normalize(readSceneEyePos() - cur.pos);
     const uint pixelIndex = tid.y * push.fullW + tid.x;
 
-    // 邻居数按规格 §4.3（两种 mode 共用）：中心 M 低于 targetHistoryLength 时用解遮挡提升样本数，
-    // 再钳到 32（§4.3 的 `min(numSpatialSamples, 32)`：位掩码只有 32 位）。
-    // 🔴 targetHistoryLength 规格默认 0 ⟹ 提升分支不触发；本仓按默认档装配。
-    uint numSpatialSamples = push.numSamples;
-    if (self.M < float(push.targetHistoryLength))
-        numSpatialSamples = max(push.numDisocclusionBoostSamples, numSpatialSamples);
-    numSpatialSamples = min(numSpatialSamples, 32u);
+    // 邻居数 = push 给的 `numSamples`（规格 §5.1 的 DI 默认 1），钳到 32：位掩码只有 32 位。
+    // 论文口径：邻居数不随中心 reservoir 的状态变化（参考实现的 disocclusion boost 已删除）。
+    const uint numSpatialSamples = min(push.numSamples, 32u);
     // 邻域起点每帧每像素各自随机（整数哈希 ⟹ 逐位确定）；乘数与三条已有流分开。
     const uint startIdx = hashU(pixelIndex * 31u + push.frameIndex * 43u + 4099u)
         & kNeighborOffsetMask;
@@ -284,10 +278,8 @@ void main(uint3 tid : SV_DispatchThreadID)
                 g_src1.Load(int3(nb, 0)));
             r.spatialDistance += offset;
             const bool neighborValid = diReservoirIsValid(r, maxLights);
-            // 规格 §4.3：discount 只在"邻居有效"那一支里；`validSpatialSamples++` 在 discount 之后，
-            // **无效 reservoir 也计入**（只是不进 RIS）。
-            if (neighborValid && push.discountNaiveSamples != 0u && r.M <= 2.0)
-                continue;
+            // 规格 §4.3：`validSpatialSamples++` 在"邻居有效"判据之外 —— **无效 reservoir
+            // 也计入**折算邻居数（只是不进 RIS）。
             ++validSpatialSamples;
             if (r.M <= 0.0 || !neighborValid)
                 continue;
@@ -342,8 +334,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     diReservoirCombine(state, self, 0.5, self.targetPdf);
 
     // Basic bias correction 的两轮共享位：第一轮记录"通过表面/材质判据"的邻居（规格 §4.3 的
-    // `cached` 掩码，在 `discountNaiveSamples` **之前**置位），以及 RIS 选中的
-    // 是哪个邻居（-1 = 中心）。
+    // `cached` 掩码），以及 RIS 选中的是哪个邻居（-1 = 中心）。
     uint cachedResult = 0u;
     int selectedIdx = -1;
 
@@ -361,19 +352,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (!restirGiIsValidNeighbor(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                kNormalThreshold, kDepthThreshold))
             continue;
-        // 🔴 置位在 surface/material 判据之后、discount 之前：规格 §4.3 / §7 的顺序。被 discount 掉的
-        // 邻居仍要进第二轮的 `piSum` 分母（`M <= 2` 只是不进 RIS 候选；本仓 M=16 > 2，这一支
-        // 实际不触发，但口径同规格）。
+        // 🔴 置位在 surface/material 判据之后、邻居有效性判据之前：规格 §4.3 的顺序。无效
+        // reservoir 的邻居仍要进第二轮的 `piSum` 分母（它只是不进 RIS 候选）。
         cachedResult |= (1u << i);
         DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
             g_src1.Load(int3(nb, 0)));
         // 样本被从多远搬过来（夹回前的偏移；规格 §4.3 累加的就是未夹回的 `off`）。
         r.spatialDistance += offset;
         if (!diReservoirIsValid(r, maxLights))
-            continue;
-        // 折扣朴素样本（规格默认开）：M <= 2 的邻居是本帧刚生成、没被时域/空间加权过的单样本，
-        // 把它抹给邻居等于空间传播噪声。阈值 = 规格 §5.1 的 `NAIVE_SAMPLING_M_THRESHOLD`（2）。
-        if (push.discountNaiveSamples != 0u && r.M <= 2.0)
             continue;
         const GpuLight nbLight = g_diLights[r.lightIndex];
         const uint nbType = uint(round(nbLight.params.y));
