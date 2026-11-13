@@ -572,6 +572,52 @@ int countAll(const std::string& text, const std::string& needle) {
 	return n;
 }
 
+/// 取 shader 文本里 `<name> = <数>;` 那一行的数（`static const` 声明的常数）。
+/// 🔴 为什么要有它：本文件一度把图案的三个常数**手抄**成镜像参数（注释里写"↔ kTemporalDisc…"
+/// 表示"我对应手抄的那份"）—— 手抄的副本不承重：2026-11-13 变异实测「shader 半径 2→1」时，
+/// 镜像那批绑在 R=2 上的性质期望**一条都不红**（可达纹素、退化率各算各的），只有源树锚点红。
+/// 项目哲学第 1 条说的就是这个：单一来源不承重，**访问路径吃掉那个来源**才承重。
+/// **跳过注释行**（理由同 `luaValue`：注释里满是被推翻的旧值），并验等号、验整词 —— 否则
+/// `k <= kTemporalDiscSamples` 这种比较式会被当成赋值。取不到返回 false，由调用侧点名，
+/// 不许在这里代一个默认值（那等于把"读空"重新变回静默降级）。
+bool slangNum(const std::string& src, std::string_view name, double& out) {
+	std::istringstream in(src);
+	for (std::string line; std::getline(in, line);) {
+		const size_t b = line.find_first_not_of(" \t");
+		if (b == std::string::npos)
+			continue;
+		if (line.compare(b, 2, "//") == 0)
+			continue;  // 整行注释
+		const size_t k = line.find(name, b);
+		if (k == std::string::npos)
+			continue;
+		if (k > b) {
+			const char prev = line[k - 1];
+			const bool glued = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z')
+				|| (prev >= '0' && prev <= '9') || prev == '_';
+			if (glued)
+				continue;  // 前缀撞上更长的名字（`kDiscSamples` 不许吃 `kDiscSamplesExtra`）
+		}
+		size_t c = k + name.size();
+		while (c < line.size() && (line[c] == ' ' || line[c] == '\t'))
+			++c;
+		if (c >= line.size() || line[c] != '=')
+			continue;  // 比较式里没有等号
+		++c;
+		while (c < line.size() && (line[c] == ' ' || line[c] == '\t'))
+			++c;
+		const size_t e = line.find_first_of(";,\r", c);
+		const std::string tok = line.substr(c, (e == std::string::npos ? line.size() : e) - c);
+		try {
+			out = std::stod(tok);
+		} catch (...) {
+			continue;
+		}
+		return true;
+	}
+	return false;
+}
+
 }  // namespace
 
 // ── 量具自检（变异红线 ⑦）──────────────────────────────────────────────────────────────
@@ -1580,7 +1626,7 @@ TEST_CASE("restir gi temporal：历史不可用 ⟹ 与不合并逐位相同；M
 	}
 }
 
-TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）、阈值 ±10、钳制 [1/3,3]、邻域图案表") {
+TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）、阈值 ±10、钳制 [1/3,3]、时域圆盘图案") {
 	// ── Jacobian 本体（↔ `restirGiJacobian`）：J = [cos_new/d²_new] / [cos_old/d²_old] ──
 	auto jacobian = [](const Vec3& cur, const Vec3& prev, const Vec3& sample, const Vec3& n) {
 		auto part = [&](const Vec3& primary) {
@@ -1653,42 +1699,153 @@ TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）
 	CHECK(validate(4.0f, clamped));
 	CHECK(clamped == 3.0f);
 
-	// ── 邻域图案表（↔ `restirGiNeighborOffset`）：逐字对照规格 §3.2 那张 3×3 ──
-	//   0 4 3
-	//   6 x 7
-	//   2 5 1
-	// 🔴 这张表是**判据**而不是实现细节：写成位技巧就得靠读者展开 8 个值来核对图案，
-	// 而表本身可以逐字对照（AGENTS 项目哲学第 4 条）。这里再把它按 (x,y) 画回 3×3 比对，
-	// 等于给"表被改错"上一道机器锁。
-	const std::pair<int, int> table[8] = {{-1, 1}, {1, -1}, {-1, -1}, {1, 1},
-		{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
-	const char* want[3] = {"043", "6x7", "251"};   // 规格 §3.2 的图案，行 = y 从 +1 到 −1
-	char grid[3][4] = {"xxx", "xxx", "xxx"};
-	for (int i = 0; i < 8; ++i) {
-		const int col = table[i].first + 1;    // x ∈ [−1,1] → [0,2]
-		const int row = 1 - table[i].second;   // y ∈ [+1,−1] → [0,1,2]
-		REQUIRE(row >= 0);
-		REQUIRE(row < 3);
-		REQUIRE(col >= 0);
-		REQUIRE(col < 3);
-		CHECK(grid[row][col] == 'x');          // 一格只能被一个样本占（重叠 = 图案错）
-		grid[row][col] = static_cast<char>('0' + i);
+	// ── 时域候选图案（↔ `restir_temporal.comp.slang::temporalDiscOffset`）：独立镜像 + 性质 ──
+	//
+	// ## 被测对象与射程
+	// 图案住在 **入口单元**（`*.comp.slang`），而 slang 的 `import` 把 `.` 当路径分隔符 ⟹
+	// 入口单元结构性不可 import（同一句理由逐字见 `restir_gi_offsets.slang` 文件头）⟹ 本用例
+	// **不能**像 §2.7 那张偏移表那样直接调被测函数，只能走「独立第二实现 + 性质断言」，
+	// 再配一组源树锚点（下面「源树契约」用例的 ②d 那组）钉住公式本体没被换掉。
+	//
+	// ## 期望值出处
+	// 一次性 Python 脚本（标准库重跑同一条公式；`double` 与**逐操作折回 float32** 两版在同一张
+	// 4096 点相位网格上给出**完全相同**的读数，所以下面这些整数期望对两种精度都成立）。
+	// 良态相位 = 每条候选的分量距 `.5` 取整界的余度 > 0.02（实测最小的那枚 0.0336，
+	// 而 float32 的 cos/sin 误差 ~1e-7 量级）——余度不够的相位不许拿来钉整数。
+	//
+	// ## 阳性锚点（钉的是图案"真的展开了"，不是"判据写严也能过"）
+	//  ① 连续半径随 k **严格单调不减**、全部 ∈ (0.5, R] ⟹ "首条命中即停"拿到的就是最近的那条；
+	//  ② 跨 4096 个相位可走到的纹素 = **21** 个（旧图案恒为 8，且每帧只用其中连续 4 个）；
+	//  ③ 落回圆心只发生在**最内环**（k=1），占全部候选 3.203% ⟹ 调用点那条"跳过 (0,0)"的
+	//     去重规则有活干（不是装饰）；候选之间互撞 **0**（一次扫描不会重复探测同一纹素）；
+	//  ④ 9 个良态相位的逐条落点 = 脚本逐字给出的整数（sqrt 面积分层 / 黄金角增量 / 就近取整 /
+	//     索引从 1 起，四个部件换掉任一个都分叉）。
+	//
+	// ## 🔴 变异红线声明（哪个变异让我红）
+	//  ① 面积分层去掉 `sqrt`（写成 `r = k/N`）→ 逐条落点全分叉 + 单调性那两条仍然绿，
+	//     所以**必须**靠 ④ 才抓得住（这就是"只钉性质不钉值"的漏洞，别删 ④）。
+	//  ② 角度增量换成有理性的数（例 `0.5` = 半圈）→ ④ 红，且 ② 的可达纹素从 21 塌到 ≤ 8。
+	//  ③ 索引从 0 起（`k` 不减 0.5）→ 第 1 条恒落圆心 ⟹ ③ 的"只有 k=1 会退化 / 3.203%"红。
+	//  ④ 取整改成向零截断（照抄 §2.7 的口径）→ ④ 里 `−1` 变 `0`、`−2` 变 `−1` 各若干条红。
+	//  ⑤ 半径常量 2 → 1 → ② 的可达纹素红（21 → 8）+ ③ 的退化率跳到 20% + ④ 的逐条落点分叉。
+	//     🔴 这条**第一次实测时不成立**（只红源树锚点那 1 条）：那时 N/R 是手抄进镜像的字面量。
+	//     改成 `slangNum` 从 shader 读之后才真红 —— 所以别把这三个常数抄回本地字面量。
+	// 🔴 三个图案常数**从 shader 里读出来**当镜像的输入，不在这里抄第二份（抄了就是我改 shader
+	// 的参数、镜像的性质期望不跟着红 —— 上面 ⑤ 那条红线就会静默失效）。读不到就红，不代默认值。
+	// 下面三条 CHECK 钉的是"设计值就是这两个数"：镜像里所有整数期望（45 条逐条落点、可达 21、
+	// 退化 3.2%）都绑在 N=5 / R=2 / 黄金角增量上，改它们 ⟹ 必须重跑脚本重新逐字给期望。
+	const std::string discSrc = stripComments(readShader("restir_temporal.comp.slang"));
+	double nRaw = -1.0, rRaw = -1.0, turnRaw = -1.0;
+	CHECK_MESSAGE(slangNum(discSrc, "kTemporalDiscSamples", nRaw),
+		"shader 里读不到 kTemporalDiscSamples（镜像没有输入了）");
+	CHECK_MESSAGE(slangNum(discSrc, "kTemporalDiscRadius", rRaw),
+		"shader 里读不到 kTemporalDiscRadius（镜像没有输入了）");
+	CHECK_MESSAGE(slangNum(discSrc, "kGoldenTurn", turnRaw),
+		"shader 里读不到 kGoldenTurn（镜像没有输入了）");
+	const uint32_t kDiscSamples = nRaw > 0.0 ? uint32_t(nRaw) : 0u;
+	const float kDiscRadius = float(rRaw);            // 单位 = 半分辨率纹素
+	const float kDiscGoldenTurn = float(turnRaw);     // = (3 − √5)/2
+	CHECK(kDiscSamples == 5u);
+	CHECK(kDiscRadius == 2.0f);
+	CHECK(kDiscGoldenTurn == 0.38196601125010515f);
+	const float kDiscTwoPi = 6.283185307179586476925286766559f;   // ↔ `rtgi_hemi.slang::kTwoPi`
+	// 独立镜像：全程单精度（与 shader 的 `float` 同口径），`round` = .5 远离零。
+	auto discOffset = [&](float phase, uint32_t k) {
+		const float r = std::sqrt((float(k) - 0.5f) / float(kDiscSamples)) * kDiscRadius;
+		float turns = phase + float(k) * kDiscGoldenTurn;
+		turns -= std::floor(turns);                     // frac
+		const float angle = turns * kDiscTwoPi;
+		const auto rnd = [](float v) {
+			return v >= 0.0f ? std::floor(v + 0.5f) : std::ceil(v - 0.5f);
+		};
+		return std::pair<int, int>{int(rnd(std::cos(angle) * r)), int(rnd(std::sin(angle) * r))};
+	};
+	// ① 连续半径单调不减 + 上界（"由近及远"的前提）。
+	{
+		float prev = 0.0f;
+		for (uint32_t k = 1u; k <= kDiscSamples; ++k) {
+			const float r = std::sqrt((float(k) - 0.5f) / float(kDiscSamples)) * kDiscRadius;
+			CHECK(r > prev);                       // 严格单调（k=1 起，故 prev 从 0 起）
+			CHECK(r <= kDiscRadius);               // 恒在单位圆盘内（乘 R 后 ≤ R）
+			prev = r;
+		}
+		CHECK(std::abs(std::sqrt(0.5f / 5.0f) * 2.0f - 0.632456f) < 1e-5f);   // r_1
+		CHECK(std::abs(std::sqrt(4.5f / 5.0f) * 2.0f - 1.897367f) < 1e-5f);   // r_5
 	}
-	grid[1][1] = 'x';   // 中心 = 重投影点本身（不偏移那条样本）
-	for (int r = 0; r < 3; ++r)
-		CHECK(std::string(grid[r], 3) == std::string(want[r]));
-	// 半径缩放：图案是"旋转对称的一圈"（四角 + 四边中点）⟹ 轮转 startIdx 只改起点不改覆盖集。
-	std::array<std::pair<int, int>, 8> covered{};
-	for (uint32_t start = 0; start < 8; ++start) {
-		covered.fill({999, 999});
-		for (uint32_t i = 0; i < 8; ++i)
-			covered[i] = table[(start + i) & 7u];
-		std::ranges::sort(covered);
-		std::array<std::pair<int, int>, 8> base{};
-		for (size_t i = 0; i < 8; ++i)
-			base[i] = table[i];
-		std::ranges::sort(base);
-		CHECK(covered == base);   // 任何 startIdx 都覆盖同一圈
+	// ④ 逐条落点（9 个良态相位，期望值 = 上面那个脚本）。
+	{
+		struct Want { float phase; std::pair<int, int> off[5]; };
+		const Want want[9] = {
+			{0.0f,            {{0, 0}, {0, -1}, {1, 1}, {-2, 0}, {2, -1}}},
+			{0.1f,            {{-1, 0}, {1, -1}, {0, 1}, {-1, -1}, {2, 0}}},
+			{0.25f,           {{0, 0}, {1, 0}, {-1, 1}, {0, -2}, {1, 2}}},
+			{1.0f / 3.0f,     {{0, -1}, {1, 1}, {-1, 0}, {1, -1}, {0, 2}}},
+			{0.5f,            {{0, 0}, {0, 1}, {-1, -1}, {2, 0}, {-2, 1}}},
+			{0.618034f,       {{1, 0}, {-1, 1}, {0, -1}, {1, 1}, {-2, 0}}},
+			{0.75f,           {{0, 0}, {-1, 0}, {1, -1}, {0, 2}, {-1, -2}}},
+			{0.9f,            {{0, 1}, {-1, -1}, {1, 0}, {-2, 1}, {1, -2}}},
+			{0.999f,          {{0, 0}, {0, -1}, {1, 1}, {-2, 0}, {2, -1}}},
+		};
+		for (const auto& w : want) {
+			for (uint32_t k = 1u; k <= kDiscSamples; ++k) {
+				const auto got = discOffset(w.phase, k);
+				CHECK_MESSAGE(got == w.off[k - 1],
+					"相位 " << w.phase << " 第 " << k << " 条：图案公式被改动");
+			}
+		}
+	}
+	// ②③ 相位全域：可达纹素 / 退化只发生在最内环 / 互撞为零 / 分量不出切比雪夫半径 2。
+	{
+		// 可达集与"同一次扫描内是否重复"都用 5×5 布尔网格（分量 ∈ [−2,2]，偏移 +2 落格），
+		// 不引 <set>：本文件 GMF 没有它，为一处判据加头文件不如用一个更小的数据结构。
+		std::array<bool, 25> reach{};
+		std::array<bool, 25> nonCenter{};   // 可达集里剔掉"(0,0) 那一档"（与旧图案的 8 同口径比）
+		uint32_t reachCount = 0, nonCenterCount = 0, collapse = 0, dupe = 0, maxAbs = 0, outOfBox = 0;
+		std::array<uint32_t, 6> collapseByK{};      // 下标 = k（1..5）
+		const auto cell = [](const std::pair<int, int>& o) {
+			return (o.second + 2) * 5 + (o.first + 2);
+		};
+		for (uint32_t i = 0; i < 4096u; ++i) {
+			const float phase = float(i) / 4096.0f;
+			std::array<bool, 25> seen{};
+			for (uint32_t k = 1u; k <= kDiscSamples; ++k) {
+				const auto o = discOffset(phase, k);
+				// 越界先自己数，**不**在此处发断言（一条候选一发断言会把全域扫描的断言数
+				// 灌到四万条，把台账里"断言数变化"这个信号彻底淹掉 —— 见下面 outOfBox 那条）。
+				if (std::abs(o.first) > 2 || std::abs(o.second) > 2) {
+					++outOfBox;
+					continue;
+				}
+				const size_t c = size_t(cell(o));
+				if (!reach[c]) { reach[c] = true; ++reachCount; }
+				if (!(o.first == 0 && o.second == 0)) nonCenter[c] = true;
+				maxAbs = std::max(maxAbs, uint32_t(std::abs(o.first)));
+				maxAbs = std::max(maxAbs, uint32_t(std::abs(o.second)));
+				if (o.first == 0 && o.second == 0) {
+					++collapse;
+					++collapseByK[k];
+				} else if (seen[c]) {
+					++dupe;                 // 同一次扫描里两条撞在同一纹素
+				}
+				seen[c] = true;
+			}
+		}
+		for (size_t c = 0; c < nonCenter.size(); ++c)
+			if (nonCenter[c])
+				++nonCenterCount;
+		// 上界判据先于一切：分量跑出 ±2 = 半径被改大，`cell()` 的 5×5 网格就装不下它了。
+		CHECK(outOfBox == 0u);           // 全部候选都在切比雪夫半径 2 = kTemporalDiscRadius 内
+		CHECK(reachCount == 21u);        // 21 = 20 个非零偏移 + 舍回圆心的那一格
+		CHECK(nonCenterCount == 20u);    // ← 与旧图案同口径可比：那张 8 项环表恒为 8 个
+		CHECK(maxAbs == 2u);             // 半径**确实**被用到（退回 1 的话这里会是 1 ⟹ 变异 ⑤ 红）
+		CHECK(dupe == 0u);               // 一次扫描 5 条互不重复（除下面那条 (0,0)）
+		CHECK(collapseByK[1] == collapse);   // 退化**只**发生在最内环
+		// 3.203%（4096 点网格）：去重规则的"工作量"。判区间而不是判等值——它随相位网格的
+		// 取点方式漂 ±0.2 个百分点，而它要挡的是"跳到 20%（半径退回 1）/ 掉到 0（分层被改平）"
+		// 那一类结构性变化。30..34 = 千分比上下界。
+		const uint32_t probes = 4096u * kDiscSamples;
+		CHECK(collapse * 1000u > probes * 30u);
+		CHECK(collapse * 1000u < probes * 34u);
 	}
 }
 
@@ -2907,8 +3064,44 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find("ageLimit") != std::string::npos);
 	// ⑤ 表面匹配走共享 helper（= 规格 §3.2 的 `ValidNeighbor`：法向点积 + 线性视深相对差；
 	//    自己再写一份深度比较 = 第二个判据，而两条链的"同一个表面"该同松紧）。
-	CHECK(temporal.find("restirGiSameReceiverSurface(") != std::string::npos);
-	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
+	//    🔴 且全文件**恰好一次**：判据只有一条路径 ⟹ 结构上不存在"某条候选绕过它"的旁路。
+	//    W5 之前那条零运动候选就是这么绕过去的（`!isFallback && !restirGiSameReceiverSurface(`），
+	//    数量判据把那种"同一个判据两种松紧"的形态直接编不过去。
+	CHECK(countAll(temporal, "restirGiSameReceiverSurface(") == 1);
+	CHECK(countAll(temporal, "restirGiSameSurfaceKey(curKey, histKey)") == 1);
+	// ⑤a 🔴 **时域候选图案 = 自研低差异圆盘**（2026-11-13 换掉「8 项 3×3 环表 + 环形轮转 +
+	//    固定 6 次循环」，净室第四阶段 W5）。这组源树锚点是"图案与扫描结构真的换了"的**唯一**
+	//    机器判据：静止机位下这条搜索整个不被行使（重投影就是本像素、候选 0 恒通过）⟹ 三档
+	//    截图逐位相同，输出面对它结构性失明（读数 → docs/restir_cleanroom_plan.md §10 的 W5 段；
+	//    同一条"图案换了而图看不出来"的教训在 ②a 那组已经记过一次）。
+	//    正向半边 = 公式的四个部件逐字在（sqrt 面积分层 / 黄金角推进 / 就近取整 / 条数与半径）。
+	CHECK(countAll(temporal, "temporalDiscOffset(") == 2);            // 声明 + 唯一调用点
+	CHECK(temporal.find("kTemporalDiscSamples = 5u") != std::string::npos);
+	CHECK(temporal.find("kTemporalDiscRadius = 2;") != std::string::npos);
+	CHECK(temporal.find("sqrt((float(k) - 0.5) / float(kTemporalDiscSamples))")
+		!= std::string::npos);
+	CHECK(temporal.find("frac(phase + float(k) * kGoldenTurn)") != std::string::npos);
+	CHECK(temporal.find("int2(round(float2(cos(turns * kTwoPi), sin(turns * kTwoPi)) * r))")
+		!= std::string::npos);
+	// 2π 不许在这里再抄一份字面量（`rtgi_hemi.slang` 那份是实时链角度参数化的唯一出处；
+	// 抄一份进来 slang 会报 ambiguous reference，而"同一个数两处写"本来就该红）。
+	CHECK(countAll(temporal, "6.283185307179586476925286766559") == 0);
+	// 扫描结构：中心 → 圆盘（由近及远）→ 零运动位置；(0,0) 与"圆心已试过"两处去重各就各位；
+	// 判据路径只有一个出处（声明 + 中心 / 圆盘 / 零运动三处调用 = 4）。
+	CHECK(countAll(temporal, "temporalHistoryCandidate(") == 4);
+	CHECK(temporal.find("if (off.x == 0 && off.y == 0)") != std::string::npos);
+	CHECK(temporal.find("if (!all(curHalf == reproj.texel))") != std::string::npos);
+	CHECK(temporal.find("if (!reproj.depthRefUsable)") != std::string::npos);
+	// 反向半边：旧图案与旧扫描形状的任何一种写法回来了就红。
+	CHECK(temporal.find("restirGiNeighborOffset(") == std::string::npos);
+	CHECK(temporal.find("kTemporalSampleCount") == std::string::npos);
+	CHECK(temporal.find("isFallback") == std::string::npos);
+	CHECK(temporal.find("firstSample") == std::string::npos);
+	CHECK(temporal.find("& 7u") == std::string::npos);          // 8 档起点轮转
+	CHECK(countAll(temporal, "int2(-1, ") + countAll(temporal, "int2(1, ")
+		+ countAll(temporal, "int2(0, ") == 0);                 // 手写整数偏移表
+	// 旧形态里"零运动那条豁免几何判据"的形状（`!isFallback` 短路）；新版所有候选同一条路径。
+	CHECK(temporal.find("!isFallback") == std::string::npos);
 	// ⑥ Basic 模式**不追样本可见性**（标准默认）：最终可见性由 resolve 对选中的那一条追。
 	//    本段出现 `TraceRayInline(` = 退回非标准的 per-sample visibility reuse。
 	CHECK(countAll(temporal, "TraceRayInline(") == 0);
@@ -3002,13 +3195,14 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(countAll(spatial, "est.weight *=") == 1);
 	// ② 表面匹配走**共享** helper，且阈值与 temporal **同值**（两条 pass 的接受率
 	//    要可比；自己再写一份松紧 = 第二个判据，而 A/B 差里会混进"判据不同"这一项）。
-	//    ⚠ 邻域**图案**从 2026-11-10 起不再共享：temporal 仍用 `restirGiNeighborOffset` 那张
-	//    5 邻域 3×3（时域邻域半径就该是 1），spatial 改用规格 §2.7 的低差异圆盘表（见下面 ②a）。
+	//    ⚠ 两条链的**图案**各自独立、共用的只有判据：spatial = 规格 §2.7 的 8192 项圆盘表
+	//    （运行期半径、向零截断、反射夹回，见下面 ②a）；temporal = 入口单元里那个 by-distance
+	//    圆盘小函数（固定半径 2 个半分辨率纹素、就近取整、由近及远，见上面 ⑤a）。图案不必共用
+	//    的理由：时域问的是"重投影量化残差"（1~2 格），同帧空间问的是"另一块同材质的面"（32 格）。
 	CHECK(spatial.find("restirGiSameReceiverSurface(") != std::string::npos);
 	CHECK(gi.find("restirGiWithinRelativeTolerance(") != std::string::npos);
 	CHECK(temporal.find("expectedPrevViewDepth") != std::string::npos);
 	CHECK(spatial.find("cur.viewDepth, ns.viewDepth") != std::string::npos);
-	CHECK(temporal.find("restirGiNeighborOffset(") != std::string::npos);
 	// 两段都已对齐规格 §5.2 的默认档：0.6 / 0.1，且 depth 项是线性视深（不是旧的 0.9 / 0.02 实验档）。
 	CHECK(spatial.find("static const float kNormalThreshold = 0.6;") != std::string::npos);
 	CHECK(spatial.find("static const float kDepthThreshold = 0.1;") != std::string::npos);
@@ -3029,8 +3223,11 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 还是 8，谁生效没人说过）。逐字同 temporal 那条 `kMaxHistoryLength` 的反向半边。
 	CHECK(spatial.find("kSpatialSampleCount") == std::string::npos);
 	CHECK(spatial.find("kSpatialRadius") == std::string::npos);
-	// 旧的固定 3×3 图案调用点必须**消失**（表本身留着给 temporal，见上面 ②）。
+	// 旧的固定 3×3 图案：调用点与**表本体**都必须消失（W5 之后连 temporal 都不用它了，
+	// 所以 `restir_gi.slang` 里那份 8 项表也整段删除 —— 留着就是一份"看着像真相源"的死代码）。
 	CHECK(spatial.find("restirGiNeighborOffset(") == std::string::npos);
+	CHECK(gi.find("restirGiNeighborOffset") == std::string::npos);
+	CHECK(gi.find("int2(-1, 1), int2(1, -1)") == std::string::npos);
 	// 越界从"跳过"改成"反射夹回"（规格 §3.3 的 `ReflectClamp`）。判"反射那两行在"
 	// 而不是判"没有 continue"：`surfaceAt` 的边界判据还在（它是反射一次仍出界时的兜底），
 	// 所以"跳过"这个词今天仍然出现在文件里，只有 `return nb.x >= 0 &&` 那个旧签名会消失。

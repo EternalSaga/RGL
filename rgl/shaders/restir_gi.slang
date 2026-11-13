@@ -971,26 +971,16 @@ bool restirGiSameReceiverSurface(float3 ourNormal, float3 theirNormal, float our
     return restirGiWithinRelativeTolerance(ourDepth, theirDepth, depthTolerance);
 }
 
-/// 时域邻域搜索的偏移图案（规格 §3.2 的 `TemporalPattern`；语义等价，不含位技巧）。
+/// 时域邻域搜索的偏移图案 —— **已删除（2026-11-13，净室第四阶段 W5）**。
 ///
-/// 规格给的图案是：
-/// ```
-///  0 4 3
-///  6 x 7
-///  2 5 1
-/// ```
-/// 这里直接把它写成**显式表**：位技巧版本要读者自己展开 8 个值才知道它是不是那个图案，
-/// 而表本身可逐字对照（AGENTS 项目哲学第 4 条：能写成"错了就看得见"的形态就别写成要推导的形态）。
-/// ⚠ 表的**顺序**是判据的一部分：调用点用 `(startIdx + i) & 7` 轮转，图案的旋转对称性
-///   （四角 + 四边中点）保证轮转后仍是同一圈，所以 startIdx 只改起点不改覆盖集。
-int2 restirGiNeighborOffset(uint idx, int radius)
-{
-    //      0        1        2        3        4       5       6        7
-    const int2 table[8] = {
-        int2(-1, 1), int2(1, -1), int2(-1, -1), int2(1, 1),
-        int2(0, 1), int2(0, -1), int2(-1, 0), int2(1, 0)};
-    return table[idx & 7u] * radius;
-}
+/// 这里原来是一张 8 项 3×3 环表（四角 + 四边中点）配 `(startIdx + i) & 7` 的环形轮转。
+/// 它唯一的消费者是 `restir_temporal.comp.slang`，而那张表有三个可核对的毛病（"5 邻域"
+/// 实际只扫 4 条 / `startIdx == 7` 时一条距离 1 的边中点都不试 / 半径序列先远后近），
+/// 换成该文件里的 `temporalDiscOffset`（低差异圆盘：面积分层半径 + 黄金角推进）。
+/// 空间那条（规格 §2.7 的 8192 项圆盘表）不受影响，图案与阈值语义两条链各自独立。
+/// ⚠ 不许把它"顺手改小"回来：`tests/test_restir_gi.cppm` 有一组反向锚点（这五个名字与
+///   那张 3×3 图案的任何一种写法一旦重新出现就红），而它判的是"图案换了"这件事在输出面
+///   上**测不出来**的唯一理由 —— 静止机位下这条搜索整条不被行使。
 
 // ── 第 3 段：**保守可见性射线**的线段本体（temporal 与 spatial 共用同一份语义）───────────────
 //

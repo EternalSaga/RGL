@@ -95,22 +95,50 @@
 //    ⟹ 两者直接比，不需要再合成 `motion.z`。静止机位下它与旧的世界距离判据都拒同样的遮挡物，
 //    相机运动时则按规格只比深度方向、不再把横向位移算进深度差。
 //
-// ## 与规格的两处刻意偏离（其余逐条对齐）
+// ## 候选图案与扫描结构（2026-11-13 换成自研构造；构造细节 → `temporalDiscOffset` 函数头）
 //
-//  ① **fallback 样本（零运动）保留，但它读的是本像素自己的历史**。规格 §3.2 里这条是给
-//     "当前表面在上一帧不存在"（去遮挡）用的，且**跳过 normal/depth 相似度判据** —— 因为规格
-//     有真上一帧 G-buffer 可验。本仓的 fallback 读的是本像素自己的历史 ⟹ 它在相机运动时会把
-//     "这个像素之前那块表面的历史"接进来。⚠ 材质相似判据（`restirGiSameSurfaceKey`）
-//     **不**随 fallback 跳过（规格同）：前一条跳过的是由运动向量解释的几何差，材质差不能这么解释。
-//     ⚠ 实测它**今天一条都没接到**（fallback 占比 0.0%）：静止场景里重投影总能落在某块
-//     有效表面上，5 邻域第一发就中 ⟹ 这条分支目前是死代码。它不是上面那条瞬态的原因
-//     （消融实验里 cap=0 时它同样不工作，而瞬态消失了）。留着是因为删它等于改算法，
-//     而真正的修法在 G-buffer 历史。
-//  ② **ray-traced bias correction 未做**，本段只开 basic（规格 §5.2 的默认档）。
+// 原来这里是「8 项 3×3 环表 + 环形轮转 + 固定 6 次循环 + `i == 5` 切换 fallback 语义」。
+// 换掉它的理由不是风格，是三条可核对的事实：
+//
+//  ① **名义"5 邻域"，实际只扫 4 条。** 循环上界是「样本数 + 1」，而第一条（`i == 0`）不吃
+//    偏移 = 重投影点本身 ⟹ 6 次迭代 = 中心 + **4** 条邻域 + 1 条 fallback，配置与规格注释
+//    里写的「5 邻域」从来没有过。
+//  ② **有的像素永远不试最近的邻居。** 环表把四个角（距离 √2）排在四条边（距离 1）前面，
+//    而每次只扫起点之后**连续** 4 项 ⟹ `startIdx == 7`（1/8 的像素×帧）扫到的四项**全是角**，
+//    一条距离 1 的边中点都不试。同一相位的整片像素共享同一组盲区。
+//  ③ **扫描次序里没有"近"这个概念。** 首条命中即停 ⟹ 次序直接决定接到的是哪块表面，
+//    而环表的半径序列先远后近。
+//
+// 现在：候选 0 = 重投影纹素 → 候选 1..5 = **自研低差异圆盘**（面积分层半径 + 黄金角推进，
+// 半径随 k 单调不减，尺度 2 个半分辨率纹素）→ 最后一条 = 本像素自己（零运动位置）。
+// **首条命中即停**保留，含义随次序变成「取最近的可用历史」。三处口径与旧版不同：
+//  · 半径 1 → 2：半径 1 的圆盘在纹素网格里只有 8 个落点，序列根本没有展开的余地
+//    （实测：R=1 / N=5 有 20% 的候选落回中心，而 R=2 只有 3.2%）；而放宽半径的代价
+//    ——「把真历史误杀」——在本仓的判据口径下是可以算的：横向挪 d 个半分辨率纹素，
+//    45° 倾斜面的**线性视深**相对差 ≈ 2d/焦距像素 ≈ 0.09%·d（1600×900 / fov 45° 的交付档
+//    焦距 ≈ 1100 px），d=2 就是 0.18%，比深度判据的预算（10%，`kDepthThreshold`）低两个量级。
+//    ⟹ 连续表面上半径 2 几乎不多杀一条，被多杀掉的都是真几何间断（那正是判据要杀的）。
+//  · 🔴 最后那条**零运动候选不再豁免几何判据**（旧版只判材质与有效性）。豁免的用处是给
+//    "当前表面在上一帧不存在"兜底，而自第 2.5 段起几何判据比的已经是**真正的**上一帧表面
+//    ⟹ 豁免等于在这一个位置把唯一能认出"这块历史不是这块面"的校验关掉，而那正是拖影的
+//    结构入口。方向由本仓自己的消融读数定：同一管线只把时域窗长 20 → 0，推拉运动瞬态 mAD
+//    18.0 → 2.95（上面「第 2 段没有它时发生了什么」第 ④ 条）——**错的**历史比**没有**历史贵。
+//  · 出画分两种处置（旧版一种 `inBounds` 管两种）：投到画面外但 `.w > 0` ⟹ 视深参考量有效
+//    ⟹ 只试零运动那条并照判全部判据；点在上一帧相机**背后**（`.w ≤ 0`）⟹ 参考量本身就是
+//    垃圾 ⟹ 整帧不用历史（旧版在这里会**不校验**地把本像素历史接进来）。
+//
+// ## 与规格的一处刻意偏离（其余逐条对齐）
+//
+//  ① **ray-traced bias correction 未做**，本段只开 basic（规格 §5.2 的默认档）。
 //     Basic **不追样本可见性**：最终可见性由 `restir_resolve` 对**被选中**的那一条追一根。
 //     TLAS 绑定保留给 ray-traced 档（未开）。⚠ basic 只改归一化常数，不改"被选中的样本
 //     来自哪个接收面"—— 这条偏置是规格 §8 第 3 行承认的缺陷，不是本实现的额外偏差；
 //     该行同时列了三种档位的取舍（Basic / Pairwise / 追射线）。
+//
+// ⚠ 零运动候选的实测占比照旧是 **0.0%**（静止场景里重投影第一发就中，走不到它），而静止
+//   机位下它与候选 0 是同一个纹素 ⟹ 被去重跳过。这一整条搜索**在静止档上不被行使**，
+//   所以它的改动在第 64 帧的三档截图上逐位不可见（读数 → `docs/restir_cleanroom_plan.md`
+//   §10 的 W5 段）；信息只在运动档。
 //
 // ## 🔴 本 pass 没有沸腾过滤（boiling filter，2026-11-13 删）
 //
@@ -222,8 +250,22 @@ static const float kDepthThreshold = 0.1;
 // `ageLimit`），避免一整片像素同时死掉；随机化在 `main` 里做，不另立常量。
 static const uint kMaxReservoirAge = 30u;
 
-/// 邻域搜索的样本数（+ 1 条 fallback = 规格 §5.2「时域邻域样本数 5 (+1 fallback)」）。
-static const uint kTemporalSampleCount = 5u;
+// ── 时域候选图案与扫描次序（规格 §3.2 / §5.2；构造与选型理由 → `temporalDiscOffset` 函数头）─
+/// 圆盘候选条数（不含「重投影点本身」与「本像素自己」这两条固定候选）。
+static const uint kTemporalDiscSamples = 5u;
+
+/// 单位圆盘到纹素的尺度，**半分辨率纹素**（1 = 2 个全分辨率像素）。
+static const int kTemporalDiscRadius = 2;
+
+/// 黄金角占一整圈的比例 = (3 − √5) / 2（= 0.38196601125010515 ⟹ 137.5077°）。
+/// 相邻候选的方向差恒等于它：任意前缀都是圆周上分布最好的几条（低差异的 Kronecker 序列）。
+static const float kGoldenTurn = 0.38196601125010515;
+
+// 2π **不在这里另立一份**：吃的是本文件已经 `import` 的 `rtgi_hemi.slang::kTwoPi`
+// （那里是实时链角度参数化的 2π，`cosineHemiDir` 用的就是它；再声明一份会被 slang 报
+// ambiguous reference，而这正好挡住了"同一个数两处写"）。
+// ⚠ 它与 `rtgi_units.slang` 那个「π 的唯一出处」无关：那是**测度 / BRDF** 的 π（链上只准
+//   乘一次的地方），这里要的只是几何角度。
 
 /// 一个"接收面"的最小描述：世界位置 + 法向 + 材质 + 线性视深。`valid = false` = 天空或越界。
 struct TemporalSurface
@@ -307,84 +349,170 @@ TemporalSurface historySurfaceAt(int2 hp)
     return s;
 }
 
-/// 当前帧世界点 → 上一帧的**半分辨率**像素下标。
+/// 当前帧世界点 → 上一帧的落点，**连同两条可用性判点**。
+///
+/// 为什么要连落点一起返回两条判点、而不是一个 `inBounds` 布尔：出画有两种，处置不同
+/// （旧版一种判点管两种情况，于是"投到画面外"与"在上一帧相机背后"走的是同一条支路，
+/// 而后者连**几何判据的参考量**都没有 —— 见 `depthRefUsable` 那条）。
 /// y 翻转与"写成 `0.5 + ndc.y*0.5` 只会让历史上下颠倒、静止机位看着仍收敛"那条教训
 /// 逐字同 `rtgi_temporal.comp.slang` 的重投影段（那里有变异自检读数当证据），不重述。
-/// @param inBounds 出画（w ≤ 0 或投到画面外）时 false ⟹ 只允许 fallback 那一支
-int2 reprojectToHalf(float3 worldPos, out bool inBounds)
+struct Reprojection
+{
+    int2  texel;          ///< 上一帧的半分辨率纹素（`neighborhoodUsable` 为假时是画外的无意义下标）
+    float prevViewDepth;  ///< 规格 §3.2 的 `expectedPrevViewDepth` = `prevViewProj · P` 的 `.w`
+                          ///  （= 本点在**上一帧**的线性视深，与历史图里的 `sceneViewDepth` 同测度）
+    bool  neighborhoodUsable;  ///< 落在画面内 ⟹ 可以拿 `texel` 当圆心展开邻域
+    bool  depthRefUsable;      ///< `.w > 0` ⟹ `prevViewDepth` 是一个**有意义的**视深，
+                               ///  几何判据可比（`.w ≤ 0` = 点在上一帧相机背后 ⟹ 没有任何
+                               ///  一块历史能说"它就是我现在这个点"，本像素整帧不用历史）
+};
+
+Reprojection reprojectToHalf(float3 worldPos)
 {
     const float4 prevClip = mulM(readTaaPrevViewProj(), float4(worldPos, 1.0));
     const float2 prevNdc = prevClip.xy / prevClip.w;
     // y 翻转：`worldFromDepth` 的正向是 ndc.y = 1 − uv·2，逆向即 uv = 0.5 − ndc·0.5。
     const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
-    inBounds = prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0
-        && prevUv.y <= 1.0;
+    Reprojection r;
+    r.prevViewDepth = prevClip.w;
+    r.depthRefUsable = prevClip.w > 0.0;
+    r.neighborhoodUsable = r.depthRefUsable && prevUv.x >= 0.0 && prevUv.x <= 1.0
+        && prevUv.y >= 0.0 && prevUv.y <= 1.0;
     // floor 而不是 round：半像素 h 的代表纹素是全像素 2h，其 uv 中心 = (h + 0.25)/halfW，
     // floor(uv·halfW) 恰好回到 h（round 会在 h 与 h+1 的边界上偏一格）。
-    return int2(prevUv * float2(float(push.halfW), float(push.halfH)));
+    r.texel = int2(prevUv * float2(float(push.halfW), float(push.halfH)));
+    return r;
 }
 
-/// 第一步：在重投影点附近找一条**表面匹配、reservoir 有效**的历史（= 规格 §3.2 的 5 邻域循环）。
+/// 第 k 条（k = 1..`kTemporalDiscSamples`）圆盘候选的**纹素偏移**（半分辨率单位）。
 ///
-/// @param inBounds 重投影是否在画面内。false = 当前表面在上一帧画外（≈ 去遮挡）⟹ 跳过 5 邻域、
-///                 **只试 fallback**（本像素自己的历史），理由见文件头「两处刻意偏离 ①」。
-/// @param expectedPrevViewDepth 规格 §3.2 的 `expectedPrevViewDepth`
-///        （= 本像素世界点经上一帧矩阵投出的 `.w`；等价于 `viewDepth + motion.z`）
-/// @return false = 没找到（本帧只用初始 reservoir）
-bool gatherHistory(int2 curHalf, int2 prevHalf, bool inBounds, uint startIdx,
-    const TemporalSurface cur, float expectedPrevViewDepth, out HistoryCandidate hc)
+/// ## 构造（规格 §3.2；低差异序列 → 单位圆盘 → 就近落到纹素，**不做整数量化**）
+/// ```
+/// r_k = R · sqrt((k − 0.5) / N)              // 第 k 个**等面积**环带的中位半径
+/// θ_k = 2π · frac(φ + k · (3−√5)/2)          // 黄金角推进 + 每像素每帧随机相位
+/// off = round(r_k · (cos θ_k, sin θ_k))
+/// ```
+/// 三条性质就是它替掉「8 项 3×3 环表 + 环形轮转」的理由（每一条都可核对，不是风格偏好）：
+///  ① **半径随 k 单调不减**（`sqrt` 单调）⟹ 配上"首条命中即停"，选到的是**最近的**可用历史。
+///    环表做不到：它的半径序列是「四个角(√2) 在前、四条边(1) 在后」，实测 8 个起点里有
+///    **1 个**（`startIdx = 7`）扫到的连续 4 项**全是 √2**，一条距离 1 的边中点都不试 ——
+///    静止机位下无所谓（第一条就中），运动时它就是"能用的历史在眼前却不去拿"那一格。
+///  ② **各向同性**：黄金角是圆周上"最无理"的推进量，任意前缀的角分布都是最好的那一档；
+///    每像素再叠一个随机相位去相关。环表的盲区是结构性的：一个像素每帧只吃 8 项里连续的
+///    4 项，**哪 4 项**由 `startIdx` 决定，同一相位的整片像素共享同一组盲区。
+///  ③ **按面积均匀**：`sqrt` 让每条候选代表圆盘上等面积的一块环带，而不是整张贴在半径 1
+///    的格点上（半径 1 的圆盘在纹素网格里只有 8 个落点，低差异序列根本没有展开的余地）。
+///
+/// 🔴 分量**不经过任何整数量化**：`r_k` / `θ_k` 全程 float，只有"落到纹素下标"这一步要取整。
+///   取整口径是**就近**（`round`，.5 远离零）而不是空间那条的**向零截断**（`int2()`，规格 §2.7
+///   明令那一处不许改）：半径 32 时两者只差 1 个像素、不影响任何判据；半径 2 时截断会毁掉
+///   **对称性** —— `int2(−1.4) = −1` 而 `int2(+1.4) = +1`，于是"取到 −2"要求分量 ≤ −1.5
+///   （圆盘上够得着），而"取到 +2"要求分量 ≥ +1.5（`r_k < 2`，永远够不着）⟹ 整张图案
+///   系统性朝右上偏。就近取整没有这个偏置。
+/// @return `(0,0)` = 最内环的那条舍回圆心（= 候选 0 已经试过的那个纹素），调用点直接跳过。
+///         实测 N=5 / R=2 下这种退化占全部候选的 **3.217%**、候选之间互撞 **0%**、
+///         可达落点 **21** 个纹素（旧图案恒为 8 个）；三条期望值都由
+///         `tests/test_restir_gi.cppm` 的「时域圆盘图案」用例钉住（独立镜像 + 相位扫描）。
+int2 temporalDiscOffset(float phase, uint k)
 {
-    const uint sampleCount = kTemporalSampleCount + 1u;  // 5 邻域 + 1 条 fallback
-    // 出画时从 fallback 那一支起（前 5 支的 prevHalf 是未定义的屏幕外位置）。
-    const uint firstSample = inBounds ? 0u : kTemporalSampleCount;
-    for (uint i = firstSample; i < sampleCount; ++i)
-    {
-        const bool isFallback = i == kTemporalSampleCount;
-        int2 hp = prevHalf;
-        if (isFallback)
-            hp = curHalf;  // 零运动：本像素自己
-        else if (i != 0u)
-            hp += restirGiNeighborOffset(startIdx + i, 1);
-        // 第一条样本 = 重投影点本身（不轮转、不偏移），规格 §3.2 的 `i == 0` 同。
+    const float r = sqrt((float(k) - 0.5) / float(kTemporalDiscSamples))
+        * float(kTemporalDiscRadius);
+    const float turns = frac(phase + float(k) * kGoldenTurn);
+    return int2(round(float2(cos(turns * kTwoPi), sin(turns * kTwoPi)) * r));
+}
 
-        // 🔴 第 2.5 段的核心一行：这里读的是**上一帧**的 G-buffer，不再是当前帧的。
-        // 于是这条相似度判据从"重投影落点是不是同一块表面"（永远真）变成了规格 §3.2 的
-        // **重投影遮挡校验**：上一帧那个屏幕位置上的表面，是不是就是我现在这个点。
-        // 去遮挡处上一帧那里是**前面的遮挡物** ⟹ 视深差得远 ⟹ 拒。
-        const TemporalSurface s = historySurfaceAt(hp);
-        if (!s.valid)
-            continue;
-        // 相似度判据（fallback 跳过，见文件头 ①）。深度项 = 规格 §3.2 的线性视深相对差：
-        // 左边是 `expectedPrevViewDepth`（当前世界点经上一帧矩阵投出的 clip.w），
-        // 右边是历史图里存的上一帧 `sceneViewDepth`。两者同测度，直接比。
-        if (!isFallback
-            && !restirGiSameReceiverSurface(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
-                   kNormalThreshold, kDepthThreshold))
-            continue;
-        // 材质相似（规格 §2.8 的三条阈值）：规格的 temporal 在 normal/depth 之外
-        // **还比材质**（§3.2 的材质相似判据）。fallback 也要过这一条 —— 规格只对
-        // normal/depth 跳过判据，材质不是"零运动就当然相同"的量（相机不动而材质编辑/延迟着色抖动
-        // 都会让它变）。
-        const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
-        const RestirGiSurfaceKey histKey = restirGiSurfaceKeyOf(s.material);
-        if (!restirGiSameSurfaceKey(curKey, histKey))
-            continue;
-        // 历史 reservoir 有效性（候选数 != 0）。
-        const RestirGiReservoir h = restirGiUnpack(g_hist0.Load(int3(hp, 0)),
-            g_hist1.Load(int3(hp, 0)), g_hist2.Load(int3(hp, 0)));
-        if (!restirGiIsValid(h))
-            continue;
-        const float4 hm = g_histMeta.Load(int3(hp, 0));
-        hc.r = h;
-        hc.surface = s;
-        hc.sky = restirGiUnpackSkyFlag(hm);
-        // 🔴 这里**不再**读元数据 `.y` 当 `q_old`、也不再拿它做掠射拒绝：B′ 的 radiance 是裸 L，
-        //   `q_new/q_old` 的分母已经烘在 `hc.r.est.weight` 里（文件头单位推导那条）。
-        //   ⚠ **行为差异**：旧版会把"上一帧那个面恰好切向（q_old < 1e-3）"的历史直接拒掉，
-        //   现在不拒。那是比值式重加权的**护栏**而不是算法判据（规格 §3.2 没有这一条），
-        //   删掉它 ⟹ 掠射像素的历史接受率上升；常数场景的均值判据不受影响。
-        return true;
+/// 一条候选位置的全部判据（四道，顺序 = 便宜的在前）：上一帧**有**表面 → 重投影遮挡校验
+/// （法向 + 线性视深）→ 材质相似 → 历史 reservoir 非空。全过才算"可用历史"。
+///
+/// 🔴 写成一个函数、且**所有**候选都走它，是这一版的结构要求：旧版在同一段里有一份
+///   `isFallback` 的语义分叉（零运动那条跳过前两道判据），而"哪条候选可以不过几何判据"
+///   正是最容易在改动里被悄悄改宽的那一格。判据现在只有一条路径，没有旁路可言。
+/// 深度项的口径 = 规格 §3.2 的线性视深相对差：左边是 `expectedPrevViewDepth`（当前世界点经
+/// 上一帧矩阵投出的 clip.w），右边是历史图里存的上一帧 `sceneViewDepth`；两者同测度，直接比。
+bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
+    const RestirGiSurfaceKey curKey, float expectedPrevViewDepth, out HistoryCandidate hc)
+{
+    // 🔴 第 2.5 段的核心一行：这里读的是**上一帧**的 G-buffer，不再是当前帧的。
+    // 于是这条相似度判据从"重投影落点是不是同一块表面"（永远真）变成了规格 §3.2 的
+    // **重投影遮挡校验**：上一帧那个屏幕位置上的表面，是不是就是我现在这个点。
+    // 去遮挡处上一帧那里是**前面的遮挡物** ⟹ 视深差得远 ⟹ 拒。
+    const TemporalSurface s = historySurfaceAt(hp);
+    if (!s.valid)
+        return false;
+    if (!restirGiSameReceiverSurface(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
+           kNormalThreshold, kDepthThreshold))
+        return false;
+    // 材质相似（规格 §2.8 的三条阈值）：temporal 在 normal/depth 之外**还比材质**。
+    // 材质不是"零运动就当然相同"的量（相机不动而材质编辑/延迟着色抖动都会让它变），
+    // 所以它对**每一条**候选都要判，包括"本像素自己"那条。
+    const RestirGiSurfaceKey histKey = restirGiSurfaceKeyOf(s.material);
+    if (!restirGiSameSurfaceKey(curKey, histKey))
+        return false;
+    // 历史 reservoir 有效性（候选数 != 0）。
+    const RestirGiReservoir h = restirGiUnpack(g_hist0.Load(int3(hp, 0)),
+        g_hist1.Load(int3(hp, 0)), g_hist2.Load(int3(hp, 0)));
+    if (!restirGiIsValid(h))
+        return false;
+    hc.r = h;
+    hc.surface = s;
+    hc.sky = restirGiUnpackSkyFlag(g_histMeta.Load(int3(hp, 0)));
+    // 🔴 这里**不再**读元数据 `.y` 当 `q_old`、也不再拿它做掠射拒绝：B′ 的 radiance 是裸 L，
+    //   `q_new/q_old` 的分母已经烘在 `hc.r.est.weight` 里（文件头单位推导那条）。
+    //   ⚠ **行为差异**：旧版会把"上一帧那个面恰好切向（q_old < 1e-3）"的历史直接拒掉，
+    //   现在不拒。那是比值式重加权的**护栏**而不是算法判据（规格 §3.2 没有这一条），
+    //   删掉它 ⟹ 掠射像素的历史接受率上升；常数场景的均值判据不受影响。
+    return true;
+}
+
+/// 第一步：按**由近及远**的次序试候选位置，返回**第一条**通过全部判据的历史（规格 §3.2 的搜索段）。
+///
+/// 候选次序（本仓自定，构造见 `temporalDiscOffset`）：
+///  ```
+///  0        reproj.texel            重投影点本身（最大似然位置，永远第一个试）
+///  1..N     reproj.texel + 圆盘偏移  半径单调不减 ⟹ 首条命中 = 最近命中
+///  最后     curHalf                  本像素自己的上一帧（零运动位置），只在前面全灭时才试
+///  ```
+/// 🔴 **保留"首条命中即停"，但把图案排成由近及远**，两件事合起来才是这条规则的意义：
+///  - 为什么必须停在第一条：一次时域合并只能并**一条**历史（规格 §3.2 的算式里历史侧只有
+///    一次 `Combine`，没有跨候选的 MIS），所以"扫完 N 条再挑一条"要么退化回"挑了哪条由
+///    一个没定义的规则决定"，要么得先补一条 MIS。
+///  - 那"挑哪条"就完全由**次序**决定 ⟹ 次序必须是有理由的次序，而不是轮转出来的随机次序。
+///    由近及远 ⟹ 拿到的是重投影误差最小的那块历史；旧的环表次序把 √2 排在 1 前面，
+///    等于系统性优先接受更远的表面。
+///  - 代价（本 pass **Basic 档一根射线都不追**，所以代价只有纹理 Load）：最坏探测次数
+///    旧 6（中心 + 4 邻域 + fallback）→ 新 7（中心 + 5 圆盘 + 零运动），最多多 **7 次
+///    Load**，而多出来的那一条只会在"其它全灭"的像素上跑到；静止机位下中心第一条就中，
+///    两侧都是 1 次探测（`temporalHistoryCandidate` 一次 = 7 次 Load，与旧版同形）。
+/// @param reproj 重投影结果。`neighborhoodUsable` 为假时圆心不可用 ⟹ 只走"零运动位置"那条；
+///               `depthRefUsable` 为假时连视深参考都没有 ⟹ 一条都不试（见 `Reprojection`）。
+/// @param phase  本像素本帧的圆盘相位 ∈ [0,1)（Cranley–Patterson 平移，随机源见调用点）
+bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
+    const TemporalSurface cur, out HistoryCandidate hc)
+{
+    if (!reproj.depthRefUsable)
+        return false;
+    // 当前面的材质键只算一次（所有候选共用；旧版在循环里逐候选重复折一次）。
+    const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
+    if (reproj.neighborhoodUsable)
+    {
+        if (temporalHistoryCandidate(reproj.texel, cur, curKey, reproj.prevViewDepth, hc))
+            return true;
+        for (uint k = 1u; k <= kTemporalDiscSamples; ++k)
+        {
+            const int2 off = temporalDiscOffset(phase, k);
+            // 最内环舍回圆心：那条纹素上一发刚试过，判据是纯函数 ⟹ 答案必然一样，不重复探测。
+            if (off.x == 0 && off.y == 0)
+                continue;
+            // 邻域可以投到画外：不必在这里判，`historySurfaceAt` 对画外纹素返回 invalid。
+            if (temporalHistoryCandidate(reproj.texel + off, cur, curKey,
+                    reproj.prevViewDepth, hc))
+                return true;
+        }
     }
+    // 最后一条候选：**本像素自己**的上一帧（零运动位置）。它与圆心重合时（静止机位下恒重合）
+    // 已经在第一轮试过并被判据拒过，判据确定 ⟹ 不再重复探测。
+    if (!all(curHalf == reproj.texel))
+        return temporalHistoryCandidate(curHalf, cur, curKey, reproj.prevViewDepth, hc);
     return false;
 }
 
@@ -486,26 +614,23 @@ TemporalResult temporalResample(uint3 tid)
     TemporalSurface hist = emptySurface();
     if (push.historyValid != 0u)
     {
-        bool inBounds = false;
-        const int2 prevHalf = reprojectToHalf(cur0.pos, inBounds);
-        // 规格 §3.2 的 `expectedPrevViewDepth`：当前世界点在上一帧矩阵下的 `.w`
-        // （投影 w 行 = 视深）。本仓没有 motion 向量，但 `prevViewProj * P` 直接给出同一量，
-        // 与历史图里的 `sceneViewDepth` 同测度；不要再改回“当前径向距离”或“当前视深直接
-        // 比上一帧视深”（后者在相机平移时会系统性误杀历史）。
-        const float expectedPrevViewDepth
-            = mulM(readTaaPrevViewProj(), float4(cur0.pos, 1.0)).w;
-        // 邻域起点每帧每像素各自随机（整数哈希 ⟹ 逐位确定）。乘 3 加 7 是为了不撞 init 的
-        // `pixelIndex*K + k`（方向）与 `+k+2`（选中）两路（撞流 = 邻域起点与候选方向相关，
-        // 症状是"某些像素的历史接受率异常高"，极难归因）。
+        // 落点 + 视深参考 + 两条可用性判点**同源**（一次 `prevViewProj · P`）。规格 §3.2 的
+        // `expectedPrevViewDepth` 就是投影的 w 行 = 本点在上一帧的线性视深，与历史图里的
+        // `sceneViewDepth` 同测度；不要再改回“当前径向距离”或“当前视深直接比上一帧视深”
+        //（后者在相机平移时会系统性误杀历史）。
+        const Reprojection reproj = reprojectToHalf(cur0.pos);
+        // 圆盘图案的相位每帧每像素各自随机（整数哈希 ⟹ 逐位确定）。乘 3 加 7 是为了不撞 init 的
+        // `pixelIndex*K + k`（方向）与 `+k+2`（选中）两路（撞流 = 候选图案与方向样本相关，
+        // 症状是"某些像素的历史接受率异常高"，极难归因）。这条流旧版喂的是 8 项环表的起点
+        //（`hashU(salt) & 7`），现在喂相位 ⟹ 取值域变宽（8 档 → 2^32 档），不需要新哈希流。
         const uint salt = pixelIndex * 3u + 7u + push.frameIndex * 11u;
-        const uint startIdx = hashU(salt) & 7u;
+        const float discPhase = u01(hashU(salt));
         // age 上限按规格 §3.2 每像素随机化到 0.5..1 倍（避免一整片像素同时死出历史）。
-        // 哈希流乘 7 加 3：与 init（乘 K）、temporal 邻域（乘 3）、spatial（乘 5）都不撞。
+        // 哈希流乘 7 加 3：与 init（乘 K）、temporal 图案（乘 3）、spatial（乘 5）都不撞。
         const uint ageLimit = uint(float(kMaxReservoirAge)
             * (0.5 + 0.5 * u01(hashU(pixelIndex * 7u + 3u + push.frameIndex * 13u))));
         HistoryCandidate hc;
-        found = gatherHistory(px, prevHalf, inBounds, startIdx, cur0,
-            expectedPrevViewDepth, hc);
+        found = gatherHistory(px, reproj, discPhase, cur0, hc);
         if (found)
             found = acceptHistory(hc, cur0, push.historyWindow, ageLimit);
         if (found)
