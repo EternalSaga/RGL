@@ -256,7 +256,7 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
 	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent, bool pairwise,
-	bool visibilityShortcut, bool enabled) {
+	bool enabled) {
 	// 门关 / 图里没有这条 pass = 调用方传 false ⟹ 不注册（结构性零改动）。
 	if (!enabled)
 		return;
@@ -282,10 +282,11 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 		depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent, pairwise,
 		/*enabled=*/true),
 		std::string{kRtgiDiSpatialPassName});
-	// final 吃 TLAS：对最终被选中的样本追**一根** final visibility（无 reuse）。
+	// final 吃 TLAS：对最终被选中的样本追**恰好一根** final visibility（论文口径，每帧无条件追，
+	// 没有复用窗口 / shortcut）。
 	computeRegistry.add(std::make_unique<RtgiDiFinal>(device, resources, rtCache, sceneData,
 		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
-		renderExtent, visibilityShortcut, /*enabled=*/true),
+		renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiFinalPassName});
 }
 

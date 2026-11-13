@@ -115,39 +115,36 @@
 //           [12..14] = 0、[15] = 1.0。
 //     🔴 存在的理由 = `rtgi_di_light.slang` 是 Stage 1 的**纯函数契约**（点光线性衰减、
 //        方向光远处点、target 必须过 BRDF）；CPU 镜像按本仓灯模型手写，不抄 shader。
-//   op21（DiReservoir，Stage 4c-2：规格 §2.4 的**本仓**通道布局）
-//     被测 = `rtgi_di_reservoir.slang` 的 encode/decode/combine/finalize/storeVisibility/
-//     reuseVisibility（真模块）。子模式 = `[3]`；random = `[1]`；targetNew/piSum/maxDistance = `[2]`。
+//   op21（DiReservoir，2026-11-13：规格 §2.4 的**本仓**通道布局，六个逻辑字段）
+//     被测 = `rtgi_di_reservoir.slang` 的 encode/decode/combine/finalize/stream（真模块）。
+//     子模式 = `[3]`；random = `[1]`；targetNew/piSum = `[2]`。
 //     基准 reservoir（A 侧）：lightIndex = A.pdf、u/v = A.pos.xy、weightSum = A.weightSum、
-//       M = A.M、targetPdf = A.nrm.x、vis = (A.nrm.y, A.nrm.z, A.rad.z)、
-//       dist = (A.rad.x, A.rad.y)、age = A.age。
+//       M = A.M、targetPdf = A.nrm.x、**age = A.age**。
 //     邻居 reservoir（B 侧）：lightIndex = B.pdf、u/v = B.pos.xy、M = B.pos.z、
-//       weightSum = B.weightSum、targetPdf = B.nrm.x、vis = (B.nrm.y, B.nrm.z, B.rad.x)、
-//       dist = (B.rad.y, B.rad.z)、age = B.reserved30。
-//     store 子模式：待存可见性 = B.rad.xyz、discard 标志 = B.pdf > 0.5。
+//       weightSum = B.weightSum、targetPdf = B.nrm.x、**age = B.reserved30**。
 //     unpack 子模式（手工组装两张字）：A.pos = (uvLow, uvHigh, lightIndex)、
-//       A.nrm = (weightSum, targetPdf, visRbits)、A.rad = (visGbits, visBbits, M)、
-//       A.pdf = distX（int）、A.weightSum = distY（int）、A.M = age。
-//       （旧协议的 validBit 槽没有了：有效性不是位，是解码后现算。）
+//       A.nrm = (weightSum, targetPdf, 0)、A.rad = (M, age, 0)。
+//       （旧协议的 validBit / 可见性位 / 距离位都没有了。）
 //     输出：
 //       pack     → [0]=lightIndex [1]=**灯下标字的 bit31（必须恒 0）** [2]=uvLow [3]=uvHigh
-//                  [4]=weightSum [5]=targetPdf [6..8]=vis 3×8bit [9]=M（原值，不压位）
-//                  [10]=dist.x（int16） [11]=dist.y [12]=age（原值） [13]=1
-//                  [14]=diReservoirIsValid(base, 0xffff) 的 bool [15]=1
-//       unpack   → [0]=lightIndex [1]=u [2]=v [3]=weightSum [4]=M [5]=targetPdf
-//                  [6..8]=vis [9]=dist.x [10]=dist.y [11]=age [12]=1
-//       combine  → [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=dist.x [5]=dist.y
-//                  [6]=age [7..9]=vis [10]=selected [11]=1
-//       store    → [0..2]=vis [3]=dist.x [4]=dist.y [5]=age [6]=weightSum [7]=lightIndex
-//                  [8]=M [9]=1
-//       reuse    → [0]=ok [1..3]=vis [4]=1
+//                  [4]=weightSum [5]=targetPdf [6]=M（res1.x，原值） [7]=age（res1.y，原值）
+//                  [8]=res1.z（**必须恒 0**，保留槽） [9]=res1.w（**必须恒 0**）
+//                  [10..12]=0 [13]=1 [14]=diReservoirIsValid(base, 0xffff) 的 bool [15]=1
+//       unpack   → [0]=lightIndex [1]=u [2]=v [3]=weightSum [4]=M [5]=targetPdf [6]=age
+//                  [7]=1 [8..14]=0 [15]=1
+//       combine  → [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=age
+//                  [5]=selected [6]=1 [7..14]=0 [15]=1
 //       finalize / spatial-same / bias → [0]=weightSum [1]=M [2]=targetPdf [3]=1
+//       （5）storeVisibility（**已删除，2026-11-13**）：编号不复用，[0..14]=0、[15]=1
+//       （6）reuseVisibility（**已删除，2026-11-13**）：编号不复用，[0..14]=0、[15]=1
 //       （9）已退役：原 boiling 判据（2026-11-13 删除）；编号不复用，本槽恒 0
 //       bias-same（10）→ [0]=naive.weightSum [1]=bc.weightSum [2]=同值标志 [3]=M [4]=1
 //       MFactor（11）  → [0]=factor [1]=1
 //       pairWeight（12）→ [0]=weight [1]=1（w0=[1] w1=[2] m0=[4] m1=A.pdf）
-//       stream（13）   → [0..9]=合并后语义字段 [10]=selected [11]=canonicalWeight(必须 0) [12]=1
-//       pairwiseSeq（14）→ [0..9]=两步后语义字段 [11]=canonicalWeight [12]=1
+//       stream（13）   → [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=age
+//                        [5]=selected [6]=canonicalWeight(必须 0) [7]=1
+//       pairwiseSeq（14）→ [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=age
+//                        [5]=canonicalWeight [6]=1
 //         （canonical=A、neighbor=B；nn=[2] nc=[4] cn=[5] cc=[6] numSpatial=[7]）
 //       [15] = 1.0（跑到本分支）
 
@@ -234,11 +231,13 @@ static const uint kOpDiReservoir = 21u;
 // op21 的子模式（选择子 = [3] selectedTargetPdf 槽；Stage 4c-2 起编号重排）。
 static const uint kDiResPack = 0u;             // 打包位布局（输出各分量的整数）
 static const uint kDiResUnpack = 1u;           // 手工组装 packed 分量 → unpack（语义字段）
-static const uint kDiResCombine = 2u;          // combine 选中/不选中（含可见性三件套拷贝）
+static const uint kDiResCombine = 2u;          // combine 选中/不选中（含 age 拷贝）
 static const uint kDiResFinalize = 3u;         // 朴素 finalize
 static const uint kDiResSpatialSame = 4u;      // 同一 finalized reservoir 合并两次（spatial 自证）
-static const uint kDiResStoreVisibility = 5u;  // storeVisibility（量化/清零/discard）
-static const uint kDiResReuseVisibility = 6u;  // reuse 条件边界
+// 5/6 号槽位原为 storeVisibility / reuseVisibility，随可见性复用删除（2026-11-13，规格 §9 第 31 行）；
+// 编号**不复用**，分支恒写 0（"不适用"）。
+static const uint kDiResStoreVisibility = 5u;
+static const uint kDiResReuseVisibility = 6u;
 static const uint kDiResBiasCorrected = 7u;    // bias-corrected finalize
 // 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9 偏离表）；
 // 编号**不复用**，免得旧日志/旧案号指到别的子模式。
@@ -676,17 +675,12 @@ void main(uint3 tid : SV_DispatchThreadID)
             base.weightSum = inAt(caseIdx, kAWeightSum);
             base.M = inAt(caseIdx, kAM);
             base.targetPdf = inAt(caseIdx, kANormal);
-            base.visibility = float3(inAt(caseIdx, kANormal + 1u),
-                inVec3(caseIdx, kANormal).z, inVec3(caseIdx, kARadiance).z);
-            base.spatialDistance = int2(int(round(inVec3(caseIdx, kARadiance).x)),
-                int(round(inVec3(caseIdx, kARadiance).y)));
             base.age = uint(round(inAt(caseIdx, kAAge)));
             base.canonicalWeight = 0.0;  // pass 内暂存，起步 0（不打包）
 
             if (sub == kDiResPack)
             {
-                // 通道布局：第一张是"样本身份与权重"、第二张是"可见性证据"（见文件头那张表）。
-                // 输出各字段的**线上分量**（本 op 自定的观测口径，不是引擎契约）。
+                // 通道布局：第一张 = 样本身份与权重，第二张 = (M, age, 0, 0)（见文件头那张表）。
                 const DiReservoirBits bits = diReservoirEncode(base);
                 const uint4 s0 = bits.sample;
                 const uint4 s1 = bits.evidence;
@@ -696,13 +690,13 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 3u, float(s0.w >> 16));        // uv 高半
                 outAt(caseIdx, 4u, asfloat(s0.x));            // weightSum（leaf 内部才 asuint）
                 outAt(caseIdx, 5u, asfloat(s0.y));            // targetPdf
-                outAt(caseIdx, 6u, float(s1.x & 0xffu));      // visR（8-bit）
-                outAt(caseIdx, 7u, float((s1.x >> 8) & 0xffu));
-                outAt(caseIdx, 8u, float((s1.x >> 16) & 0xffu));
-                outAt(caseIdx, 9u, float(s1.y));              // M（uint32，不压位）
-                outAt(caseIdx, 10u, float(int(s1.z << 16) >> 16));  // dist.x（int16）
-                outAt(caseIdx, 11u, float(int(s1.z) >> 16));        // dist.y（int16）
-                outAt(caseIdx, 12u, float(s1.w));             // age（uint32，不压位）
+                outAt(caseIdx, 6u, float(s1.x));              // M（uint32，不压位）
+                outAt(caseIdx, 7u, float(s1.y));              // age（uint32，不压位）
+                outAt(caseIdx, 8u, float(s1.z));              // 保留槽：必须恒 0
+                outAt(caseIdx, 9u, float(s1.w));              // 保留槽：必须恒 0
+                outAt(caseIdx, 10u, 0.0);
+                outAt(caseIdx, 11u, 0.0);
+                outAt(caseIdx, 12u, 0.0);
                 outAt(caseIdx, 13u, 1.0);
                 // 有效性是**现算**的判据（不是位）：这里给 maxLights 一个够大的测试上界。
                 outAt(caseIdx, 14u, diReservoirIsValid(base, 0xffffu) ? 1.0 : 0.0);
@@ -710,37 +704,25 @@ void main(uint3 tid : SV_DispatchThreadID)
             else if (sub == kDiResUnpack)
             {
                 // 用**手工组装**的两张字调 decode（不经过 encode）⟹ 通道映射独立可归因。
-                // 槽位：A.pos = (uvLow, uvHigh, lightIndex)、A.nrm = (weightSum, targetPdf,
-                // visRbits)、A.rad = (visGbits, visBbits, M)、A.pdf = distX（int）、
-                // A.weightSum = distY（int）、A.M = age。
+                // 槽位：A.pos = (uvLow, uvHigh, lightIndex)、A.nrm = (weightSum, targetPdf, 0)、
+                //       A.rad = (M, age, 0)。
                 const uint uvPacked = uint(round(inVec3(caseIdx, kAPosition).x))
                     | (uint(round(inVec3(caseIdx, kAPosition).y)) << 16);
-                const uint visPacked = uint(round(inVec3(caseIdx, kANormal).z))
-                    | (uint(round(inVec3(caseIdx, kARadiance).x)) << 8)
-                    | (uint(round(inVec3(caseIdx, kARadiance).y)) << 16);
-                const int dx = int(round(inAt(caseIdx, kAPdf)));
-                const int dy = int(round(inAt(caseIdx, kAWeightSum)));
-                const uint distancePacked = (uint(dx) & 0xffffu) | ((uint(dy) & 0xffffu) << 16);
                 const DiReservoir u = diReservoirDecode(
                     uint4(asuint(inVec3(caseIdx, kANormal).x), asuint(inVec3(caseIdx, kANormal).y),
                         uint(round(inVec3(caseIdx, kAPosition).z)), uvPacked),
-                    uint4(visPacked, uint(round(inVec3(caseIdx, kARadiance).z)), distancePacked,
-                        uint(round(inAt(caseIdx, kAM)))));
+                    uint4(uint(round(inVec3(caseIdx, kARadiance).x)),
+                        uint(round(inVec3(caseIdx, kARadiance).y)), 0u, 0u));
                 outAt(caseIdx, 0u, float(u.lightIndex));
                 outAt(caseIdx, 1u, u.sampleUV.x);
                 outAt(caseIdx, 2u, u.sampleUV.y);
                 outAt(caseIdx, 3u, u.weightSum);
                 outAt(caseIdx, 4u, u.M);
                 outAt(caseIdx, 5u, u.targetPdf);
-                outAt(caseIdx, 6u, u.visibility.x);
-                outAt(caseIdx, 7u, u.visibility.y);
-                outAt(caseIdx, 8u, u.visibility.z);
-                outAt(caseIdx, 9u, float(u.spatialDistance.x));
-                outAt(caseIdx, 10u, float(u.spatialDistance.y));
-                outAt(caseIdx, 11u, float(u.age));
-                outAt(caseIdx, 12u, 1.0);
-                outAt(caseIdx, 13u, 0.0);
-                outAt(caseIdx, 14u, 0.0);
+                outAt(caseIdx, 6u, float(u.age));
+                outAt(caseIdx, 7u, 1.0);
+                for (uint s1b = 8u; s1b < 15u; ++s1b)
+                    outAt(caseIdx, s1b, 0.0);
             }
             else if (sub == kDiResCombine)
             {
@@ -751,10 +733,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 inc.weightSum = inAt(caseIdx, kBWeightSum);
                 inc.M = inVec3(caseIdx, kBPosition).z;
                 inc.targetPdf = inAt(caseIdx, kBNormal);
-                inc.visibility = float3(inAt(caseIdx, kBNormal + 1u),
-                    inVec3(caseIdx, kBNormal).z, inVec3(caseIdx, kBRadiance).x);
-                inc.spatialDistance = int2(int(round(inVec3(caseIdx, kBRadiance).y)),
-                    int(round(inVec3(caseIdx, kBRadiance).z)));
                 inc.age = uint(round(inAt(caseIdx, kBReserved30)));
                 inc.canonicalWeight = 0.0;
                 const bool selected = diReservoirCombine(base, inc, inAt(caseIdx, kRandom),
@@ -763,48 +741,25 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 1u, base.weightSum);
                 outAt(caseIdx, 2u, base.M);
                 outAt(caseIdx, 3u, base.targetPdf);
-                outAt(caseIdx, 4u, float(base.spatialDistance.x));
-                outAt(caseIdx, 5u, float(base.spatialDistance.y));
-                outAt(caseIdx, 6u, float(base.age));
-                outAt(caseIdx, 7u, base.visibility.x);
-                outAt(caseIdx, 8u, base.visibility.y);
-                outAt(caseIdx, 9u, base.visibility.z);
-                outAt(caseIdx, 10u, selected ? 1.0 : 0.0);
-                outAt(caseIdx, 11u, 1.0);
-                outAt(caseIdx, 12u, 0.0);
-                outAt(caseIdx, 13u, 0.0);
-                outAt(caseIdx, 14u, 0.0);
+                outAt(caseIdx, 4u, float(base.age));
+                outAt(caseIdx, 5u, selected ? 1.0 : 0.0);
+                outAt(caseIdx, 6u, 1.0);
+                for (uint s2b = 7u; s2b < 15u; ++s2b)
+                    outAt(caseIdx, s2b, 0.0);
             }
             else if (sub == kDiResStoreVisibility)
             {
-                const float3 visIn = float3(inVec3(caseIdx, kBRadiance).x,
-                    inVec3(caseIdx, kBRadiance).y, inVec3(caseIdx, kBRadiance).z);
-                diReservoirStoreVisibility(base, visIn, inAt(caseIdx, kBPdf) > 0.5);
-                outAt(caseIdx, 0u, base.visibility.x);
-                outAt(caseIdx, 1u, base.visibility.y);
-                outAt(caseIdx, 2u, base.visibility.z);
-                outAt(caseIdx, 3u, float(base.spatialDistance.x));
-                outAt(caseIdx, 4u, float(base.spatialDistance.y));
-                outAt(caseIdx, 5u, float(base.age));
-                outAt(caseIdx, 6u, base.weightSum);
-                outAt(caseIdx, 7u, float(base.lightIndex));
-                outAt(caseIdx, 8u, base.M);
-                outAt(caseIdx, 9u, 1.0);
-                for (uint s3 = 10u; s3 < 15u; ++s3)
-                    outAt(caseIdx, s3, 0.0);
+                // **保留空槽**（原 storeVisibility，2026-11-13 随可见性复用删除；编号不复用）。
+                // `diReservoirStoreVisibility` 已不在 `rtgi_di_reservoir.slang` 里 ⟹ 不适用：
+                // 全部槽写 0，只有 [15] 置 1（跑到本分支）。
+                for (uint s3b = 0u; s3b < 15u; ++s3b)
+                    outAt(caseIdx, s3b, 0.0);
             }
             else if (sub == kDiResReuseVisibility)
             {
-                float3 vis = float3(0.0, 0.0, 0.0);
-                const bool ok = diReservoirReuseVisibility(base,
-                    uint(round(inAt(caseIdx, kRandom))), inAt(caseIdx, kTargetPdf), vis);
-                outAt(caseIdx, 0u, ok ? 1.0 : 0.0);
-                outAt(caseIdx, 1u, vis.x);
-                outAt(caseIdx, 2u, vis.y);
-                outAt(caseIdx, 3u, vis.z);
-                outAt(caseIdx, 4u, 1.0);
-                for (uint s4 = 5u; s4 < 15u; ++s4)
-                    outAt(caseIdx, s4, 0.0);
+                // **保留空槽**（原 reuseVisibility，2026-11-13 随可见性复用删除；编号不复用）。
+                for (uint s4b = 0u; s4b < 15u; ++s4b)
+                    outAt(caseIdx, s4b, 0.0);
             }
             else if (sub == kDiResSpatialSame)
             {
@@ -884,10 +839,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 inc.weightSum = inAt(caseIdx, kBWeightSum);
                 inc.M = inVec3(caseIdx, kBPosition).z;
                 inc.targetPdf = inAt(caseIdx, kBNormal);
-                inc.visibility = float3(inAt(caseIdx, kBNormal + 1u),
-                    inVec3(caseIdx, kBNormal).z, inVec3(caseIdx, kBRadiance).x);
-                inc.spatialDistance = int2(int(round(inVec3(caseIdx, kBRadiance).y)),
-                    int(round(inVec3(caseIdx, kBRadiance).z)));
                 inc.age = uint(round(inAt(caseIdx, kBReserved30)));
                 inc.canonicalWeight = 9.0;
                 // sampleNormalization = [4]、sampleM = [5]（B 侧仍是 incoming 的语义字段）。
@@ -898,17 +849,12 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 1u, base.weightSum);
                 outAt(caseIdx, 2u, base.M);
                 outAt(caseIdx, 3u, base.targetPdf);
-                outAt(caseIdx, 4u, float(base.spatialDistance.x));
-                outAt(caseIdx, 5u, float(base.spatialDistance.y));
-                outAt(caseIdx, 6u, float(base.age));
-                outAt(caseIdx, 7u, base.visibility.x);
-                outAt(caseIdx, 8u, base.visibility.y);
-                outAt(caseIdx, 9u, base.visibility.z);
-                outAt(caseIdx, 10u, selected ? 1.0 : 0.0);
-                outAt(caseIdx, 11u, base.canonicalWeight);  // 必须仍是 0（不拷 9）
-                outAt(caseIdx, 12u, 1.0);
-                outAt(caseIdx, 13u, 0.0);
-                outAt(caseIdx, 14u, 0.0);
+                outAt(caseIdx, 4u, float(base.age));
+                outAt(caseIdx, 5u, selected ? 1.0 : 0.0);
+                outAt(caseIdx, 6u, base.canonicalWeight);  // 必须仍是 0（不拷 9）
+                outAt(caseIdx, 7u, 1.0);
+                for (uint s13b = 8u; s13b < 15u; ++s13b)
+                    outAt(caseIdx, s13b, 0.0);
             }
             else if (sub == kDiResPairwiseSeq)
             {
@@ -921,10 +867,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 neighbor.weightSum = inAt(caseIdx, kBWeightSum);
                 neighbor.M = inVec3(caseIdx, kBPosition).z;
                 neighbor.targetPdf = inAt(caseIdx, kBNormal);
-                neighbor.visibility = float3(inAt(caseIdx, kBNormal + 1u),
-                    inVec3(caseIdx, kBNormal).z, inVec3(caseIdx, kBRadiance).x);
-                neighbor.spatialDistance = int2(int(round(inVec3(caseIdx, kBRadiance).y)),
-                    int(round(inVec3(caseIdx, kBRadiance).z)));
                 neighbor.age = uint(round(inAt(caseIdx, kBReserved30)));
                 neighbor.canonicalWeight = 0.0;
                 const float nn = inAt(caseIdx, kTargetPdf);
@@ -947,17 +889,11 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 1u, state.weightSum);
                 outAt(caseIdx, 2u, state.M);
                 outAt(caseIdx, 3u, state.targetPdf);
-                outAt(caseIdx, 4u, float(state.spatialDistance.x));
-                outAt(caseIdx, 5u, float(state.spatialDistance.y));
-                outAt(caseIdx, 6u, float(state.age));
-                outAt(caseIdx, 7u, state.visibility.x);
-                outAt(caseIdx, 8u, state.visibility.y);
-                outAt(caseIdx, 9u, state.visibility.z);
-                outAt(caseIdx, 10u, 0.0);
-                outAt(caseIdx, 11u, state.canonicalWeight);
-                outAt(caseIdx, 12u, 1.0);
-                outAt(caseIdx, 13u, 0.0);
-                outAt(caseIdx, 14u, 0.0);
+                outAt(caseIdx, 4u, float(state.age));
+                outAt(caseIdx, 5u, state.canonicalWeight);
+                outAt(caseIdx, 6u, 1.0);
+                for (uint s14b = 7u; s14b < 15u; ++s14b)
+                    outAt(caseIdx, s14b, 0.0);
             }
             else
             {

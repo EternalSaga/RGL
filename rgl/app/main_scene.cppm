@@ -589,7 +589,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 							  uint32_t rtgiRestirHistory,
 							  bool rtgiNrdShape, bool rtgiNrdExternal, bool rtgiDi,
-							  bool rtgiDiPairwise, bool rtgiDiVisibilityShortcut,
+							  bool rtgiDiPairwise,
 							  std::optional<uint32_t> rtaoTlasSlot,
 							  RGL::RtgiBake* ddgiBake,
 							  const DdgiConsumerSlots& ddgiSlots,
@@ -725,7 +725,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 				"rtgi.di=true 但 DI 灯 buffer 槽未领取——assembleBackEnd 的 ensureDiLightSlot 被绕过");
 		assembleRtgiDi(*computeRegistryRaw, device, resources, rtCache, sceneData, *diBake,
 			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
-			swapchain.getRenderExtent(), rtgiDiPairwise, rtgiDiVisibilityShortcut,
+			swapchain.getRenderExtent(), rtgiDiPairwise,
 			/*enabled=*/true);
 	}
 	// DDGI（M1-B）三条 compute pass 的节点体。与上面那条同一条纪律：门关 = 整段不进 =

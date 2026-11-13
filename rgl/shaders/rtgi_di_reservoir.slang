@@ -2,10 +2,10 @@
 //
 // ## 这份文件是什么 / 不是什么
 //
-// **是**：DI reservoir 的**唯一一份**编码/解码/有效性/归一化/合并/可见性复用代数，逐条对齐
+// **是**：DI reservoir 的**唯一一份**编码/解码/有效性/归一化/合并代数，逐条对齐
 // 规格 `docs/restir_spec.md`：
 //   · §2.4（逻辑字段与两张 RGBA32_UINT 的通道布局）
-//   · §4.1–§4.4（Make / Combine / Finalize / StoreVisibility / 可见性复用的代数）
+//   · §4.1–§4.4（Make / Combine / Finalize 的代数）
 //   · §7（退化与边界情形表）
 //
 // **不是**：不是灯采样（`rtgi_di_light.slang`），不是复用策略（阈值/邻域/窗长住调用点），
@@ -20,15 +20,12 @@
 //
 // ## 结构体（规格 §2.4 的 DI reservoir 逻辑字段）
 //
-//   lightIndex / sampleUV / weightSum / M / targetPdf / visibility(float3) /
-//   spatialDistance(int2) / age(uint)
+//   lightIndex / sampleUV / weightSum / M / targetPdf / age（+ pass 内暂存的 canonicalWeight）
 //
-//   · `visibility` = **8-bit 量化后的**三通道（0/255 … 255/255），不是原始浮点：规格 §2.4
-//     的 `visibility` 就是 8-bit 量化的（`uint(saturate(v)·255)`），struct 里存 `float3`
-//     只是把它解成便于乘的形态；`diReservoirStoreVisibility` 在写时就量化，编码再量化一次
-//     是同值（幂等：解码值 `k/255` 乘 255 截断后精确回到 `k`）。
-//   · `spatialDistance` = 该可见性/样本被生成处与当前像素的屏幕距离（修正 motion 之后）。
-//   · `age` = 该可见性多少帧前生成（0 = 本帧）。
+//   · `age` = **样本年龄**：这条样本被首次选中起过了几帧（initial 生成 ⟹ 0；temporal 每
+//     跨一帧 +1）。它不携带任何可见性语义 —— final 每帧对选中样本**无条件追一根**射线。
+//   · reservoir 里**没有可见性字段**：参考实现的可见性复用（三通道 6/8 位量化 + 屏幕距离 +
+//     可见性年龄）已按净室口径删除（2026-11-13，判决 = scope cut，规格 §9 第 31 行）。
 //
 // ## 两张 **RGBA32_UINT** 的通道表（= 规格 §2.4 的布局表）
 //
@@ -39,16 +36,16 @@
 //   res0.z = lightIndex                 0..2^31-1 纯下标（**没有**有效位）
 //   res0.w = uvPacked                   u16 | (v16 << 16)；delta 灯恒 0
 //
-//   ── 第二张：可见性证据（`DiReservoirBits::evidence`）────────────────
-//   res1.x = visR8 | (visG8 << 8) | (visB8 << 16)    每通道 8 位，bits 24..31 恒 0
-//   res1.y = M 的 uint32               候选数（整数；不压位）
-//   res1.z = uint16(distX) | (uint16(distY) << 16)   两路 int16（低半 = x，高半 = y）
-//   res1.w = age 的 uint32             可见性年龄（不压位）
+//   ── 第二张：样本计数与年龄（`DiReservoirBits::evidence`）────────────
+//   res1.x = M 的 uint32               候选数（整数；不压位）
+//   res1.y = age 的 uint32             样本年龄（不压位）
+//   res1.z = 0                         保留（恒 0；原可见性距离槽位）
+//   res1.w = 0                         保留（恒 0）
 //   ```
 //
-// 名字里的 `sample` / `evidence` 就是这条切分的判据：**"这条样本是谁、值多少"** 与
-// **"凭什么相信它的可见性"** 是两件事——前者跨帧原样携带，后者由 final 重写、由 temporal
-// 老化。第一组全无损（`asuint` 往返 + 32 位下标），第二组的唯一有损项是可见性 8 位量化。
+// 名字里的 `sample` / `evidence` 保留自旧布局，但第二组现在只装「候选数 + 样本年龄」：
+// 第一组是样本值本身，第二组是**这条样本活了多久、由多少候选加权而来**。第一组全无损
+// （`asuint` 往返 + 32 位下标），第二组也全无损（两个 uint32）。
 //
 // 🔴 附件是 **UINT 图**（`kRtgiDiReservoirFormat = "rgba32_uint"`），不是浮点图：
 // 跨帧历史靠帧末 `vkCmdBlitImage` 提交，而浮点图的 blit **不承诺**位保持（NaN/负零/
@@ -62,19 +59,14 @@
 //   `diReservoirIsValid` 现算 `M > 0 && targetPdf > 0 && weightSum > 0 && lightIndex < maxLights`。
 //   四条各自承重：`M`/`targetPdf` 是 finalize 的分母、`weightSum` 是着色乘数、灯下标无翻译表
 //   所以越界必须在读端拒。`diReservoirEmpty` 写全 0 ⟹ 前三条即假。
-//   `diReservoirStoreVisibility(..., discardIfInvisible = true)` 的 kill 形态（清 `lightIndex`/
-//   `weightSum`、保留 `M`）在新口径下**不再算有效**（`weightSum = 0`），这正是规格 §7 期望的
-//   "被 kill 的样本不参与"。
 //
-// ## 编码是**有损**的（这不是 bug）
+// ## 编码精度（唯一有损项 = UV 定点）
 //
 //   · `weightSum` / `targetPdf` → 无损（`asuint`/`asfloat`）；
 //   · `lightIndex` / `age` / `M` → 无损（各 32 位；pairwise 档的 `M` 可含小数，按 uint 截断）；
-//   · `sampleUV` → 每路 16 位定点（步长 1/65535）；
-//   · `visibility` → 每通道 8 位（量化步长 1/255 ≈ 0.0039）；
-//   · `spatialDistance` → 每路 int16（步长 1 像素；实际半径 ≤ 32，钳制够不着）。
-// 所以"同一帧多写/少写一次 reservoir"**不会**逐位相同（可见性那一项就有损）——
-// 判断"某刀没改着色"要看真误差量级，见 `docs/restir_di_plan.md` Stage 4c-2 的读数口径。
+//   · `sampleUV` → 每路 16 位定点（步长 1/65535）。
+// 同一帧多写/少写一次 reservoir 因此**可能**逐位相同；判断"某刀没改着色"仍以截图与量化为准，
+// 见 `docs/restir_di_plan.md` Stage 4c-2 的读数口径。
 //
 // ## Pairwise MIS（Stage 4c-3b，**非默认 mode**）
 //
@@ -97,21 +89,19 @@ struct DiReservoir
     float  weightSum;       ///< **FINALIZED**：inverse PDF（`rawSum / (targetPdf · M)`）
     float  M;               ///< 候选数（初始 = 全部灯槽，含空槽）
     float  targetPdf;       ///< 被选中样本在当前接收面上的 target
-    float3 visibility;      ///< 8-bit 量化后的可见性（0/255 … 255/255）
-    int2   spatialDistance; ///< 可见性生成处与本像素的屏幕距离（修正 motion 后）
-    uint   age;             ///< 可见性多少帧前生成（0 = 本帧）
+    uint   age;             ///< **样本年龄**：首次被选中起过了几帧（initial 0、temporal +1）
     /// pairwise MIS 的 canonical 过权累计（**pass 内暂存**，不编码、不上历史）。
     float  canonicalWeight;
 };
 
 /// 两张 RGBA32_UINT 的编码结果（通道表见文件头）。
 ///
-/// 切分判据 = 数据流的两个方向：`sample` 是**样本本身**（值 + 身份，跨帧原样携带），
-/// `evidence` 是**可见性证据**（由 final 重写、由 temporal 老化）。
+/// 切分判据 = 数据流的两个方向：`sample` 是**样本值 + 身份**（跨帧原样携带），
+/// `evidence` 是**候选数与样本年龄**（由 temporal 老化）。
 struct DiReservoirBits
 {
     uint4 sample;    ///< res0：asuint(weightSum) / asuint(targetPdf) / lightIndex / uvPacked
-    uint4 evidence;  ///< res1：可见性三元组 / M / 两路 int16 距离 / age
+    uint4 evidence;  ///< res1：M / age / 0 / 0
 };
 
 /// 空 reservoir（规格 §2.4 / §7：M = 0、全零 ⟹ 判定无效、编码后两张字也全 0）。
@@ -123,52 +113,29 @@ DiReservoir diReservoirEmpty()
     r.weightSum = 0.0;
     r.M = 0.0;
     r.targetPdf = 0.0;
-    r.visibility = float3(0.0, 0.0, 0.0);
-    r.spatialDistance = int2(0, 0);
     r.age = 0u;
     r.canonicalWeight = 0.0;
     return r;
 }
 
 // ── 编码用的小工具（唯一出处；测试按这里的常量对账）──────────────────────────────────────
-static const uint kDiVisibilityByteMax = 255u;
 static const uint kDiUvFixedMax = 0xffffu;
-static const int kDiSpatialDistanceLimit = 32767;  // int16 半幅；实际半径 ≤ 32
 
-/// 一个可见性通道 → 8-bit（`uint(saturate(v)·255)`，规格 §2.4 的量化那一步）。
-uint diVisibilityToByte(float v)
-{
-    return uint(saturate(v) * float(kDiVisibilityByteMax));
-}
-
-/// 8-bit → 可见性通道（`float(byte)/255`；调用点拿到的 struct 里恒是这个值）。
-float diVisibilityFromByte(uint b)
-{
-    return float(b & kDiVisibilityByteMax) / float(kDiVisibilityByteMax);
-}
-
-/// reservoir → 两张 RGBA32_UINT（通道表见文件头；第二组的唯一有损项是可见性 8 位）。
+/// reservoir → 两张 RGBA32_UINT（通道表见文件头；两组都无损）。
 DiReservoirBits diReservoirEncode(DiReservoir r)
 {
     const uint uvPacked = uint(saturate(r.sampleUV.x) * float(kDiUvFixedMax))
         | (uint(saturate(r.sampleUV.y) * float(kDiUvFixedMax)) << 16);
-    // 屏幕距离：先钳到 int16 全域（−32768..32767；实际范围 ±32，钳不到），再按 16 位截断落位。
-    const int2 d = clamp(r.spatialDistance, int2(-kDiSpatialDistanceLimit - 1),
-        int2(kDiSpatialDistanceLimit));
-    const uint distancePacked = (uint(d.x) & 0xffffu) | ((uint(d.y) & 0xffffu) << 16);
-    const uint visPacked = diVisibilityToByte(r.visibility.x)
-        | (diVisibilityToByte(r.visibility.y) << 8)
-        | (diVisibilityToByte(r.visibility.z) << 16);
 
     DiReservoirBits b;
     b.sample = uint4(asuint(r.weightSum), asuint(r.targetPdf), r.lightIndex, uvPacked);
-    // `M` 是候选数：Basic 档恒整数、无损；pairwise 档可含小数，按 uint 截断（与旧布局同一种
-    // 截断，只是不再压 14 位）。`age` 是 uint，原样落位。
-    b.evidence = uint4(visPacked, uint(r.M), distancePacked, r.age);
+    // `M` 是候选数：Basic 档恒整数、无损；pairwise 档可含小数，按 uint 截断。`age` 是 uint，
+    // 原样落位。res1 的后两格是**保留槽**（恒 0）：原可见性距离/可见性打包位已删除。
+    b.evidence = uint4(uint(r.M), r.age, 0u, 0u);
     return b;
 }
 
-/// 两张 RGBA32_UINT → reservoir（通道表见文件头；含两路 int16 的符号扩展）。
+/// 两张 RGBA32_UINT → reservoir（通道表见文件头）。
 DiReservoir diReservoirDecode(uint4 sample, uint4 evidence)
 {
     DiReservoir r;
@@ -177,14 +144,8 @@ DiReservoir diReservoirDecode(uint4 sample, uint4 evidence)
     r.lightIndex = sample.z;
     r.sampleUV = float2(float(sample.w & 0xffffu), float(sample.w >> 16))
         / float(kDiUvFixedMax);
-    r.visibility = float3(diVisibilityFromByte(evidence.x),
-        diVisibilityFromByte(evidence.x >> 8),
-        diVisibilityFromByte(evidence.x >> 16));
-    r.M = float(evidence.y);
-    // int16 的符号扩展：x 在低半（左移 16 位再算术右移），y 在高半（直接算术右移）。
-    r.spatialDistance.x = int(evidence.z << 16) >> 16;
-    r.spatialDistance.y = int(evidence.z) >> 16;
-    r.age = evidence.w;
+    r.M = float(evidence.x);
+    r.age = evidence.y;
     r.canonicalWeight = 0.0;  // 暂存字段：不进编码、解码恒 0
     return r;
 }
@@ -230,36 +191,12 @@ bool diReservoirCombine(inout DiReservoir r, DiReservoir incoming, float random,
         r.lightIndex = incoming.lightIndex;
         r.sampleUV = incoming.sampleUV;
         r.targetPdf = targetNew;
-        // 可见性三件套（含 spatialDistance）必须一起走：只拷 visibility 会让新样本带着
-        // **旧样本的屏幕距离/年龄**，visibility reuse 的条件于是变成恒真（症状是阴影拖尾，
-        // 不报错）。Stage 4c-2 之前这里漏了 spatialDistance。
-        r.visibility = incoming.visibility;
-        r.spatialDistance = incoming.spatialDistance;
+        // `age` 跟着样本走：选中邻居/历史样本时，它的年龄就是那条样本被首次选中起过的帧数。
         r.age = incoming.age;
         // 🔴 **不拷** `canonicalWeight`：它是本条流的 pass 内暂存（规格 §4.3：合并选中时
         // 不拷 canonicalWeight），拷过来 = 把别条流的过权计数混进本流。
     }
     return selected;
-}
-
-/// 把一次可见性求值写回 reservoir（规格 §4.4 的 `StoreVisibility`）：
-/// 8-bit 量化（每通道 `uint(saturate(v)·255)`）、`spatialDistance`/`age` 归零（"刚生成"）。
-/// @param discardIfInvisible 三通道全 0 时把样本 kill（`lightIndex`/`weightSum` 清 0，**保留 M**）
-///        —— 本仓 `enableVisibilityShortcut = false` ⟹ 产品路径不用这一档（只影响 leaf 单测）。
-void diReservoirStoreVisibility(inout DiReservoir r, float3 visibility, bool discardIfInvisible)
-{
-    r.visibility = float3(diVisibilityFromByte(diVisibilityToByte(visibility.x)),
-        diVisibilityFromByte(diVisibilityToByte(visibility.y)),
-        diVisibilityFromByte(diVisibilityToByte(visibility.z)));
-    r.spatialDistance = int2(0, 0);
-    r.age = 0u;
-    if (discardIfInvisible && visibility.x == 0.0 && visibility.y == 0.0
-        && visibility.z == 0.0)
-    {
-        // 规格 §7 / §4.4：保留 M（候选数守恒），删掉"样本身份"与权重。
-        r.lightIndex = 0u;
-        r.weightSum = 0.0;
-    }
 }
 
 // ── Pairwise MIS 纯函数（Stage 4c-3b；规格 §4.3 的 pairwise 式子）──
@@ -299,8 +236,6 @@ bool diReservoirStream(inout DiReservoir r, DiReservoir incoming, float random,
         r.lightIndex = incoming.lightIndex;
         r.sampleUV = incoming.sampleUV;
         r.targetPdf = targetPdf;
-        r.visibility = incoming.visibility;
-        r.spatialDistance = incoming.spatialDistance;
         r.age = incoming.age;
     }
     return selected;
@@ -349,16 +284,4 @@ void diReservoirFinalizePairwise(inout DiReservoir r, uint validSpatialSamples)
 {
     r.weightSum = r.weightSum
         / max(r.targetPdf * float(max(1u, validSpatialSamples)), 1e-6);
-}
-
-/// 可见性复用（规格 §4.4 的可见性复用默认档）：
-/// 条件逐字 `age ∈ (0, maxAge] && length(spatialDistance) < maxDistance`。
-/// 命中时交回 8-bit 解出的三元组（解码已经解过，这里直接给 struct 里的值）；否则给 0。
-bool diReservoirReuseVisibility(DiReservoir r, uint maxAge, float maxDistance,
-    out float3 visibility)
-{
-    const bool reuse = r.age > 0u && r.age <= maxAge
-        && length(float2(r.spatialDistance)) < maxDistance;
-    visibility = reuse ? r.visibility : float3(0.0, 0.0, 0.0);
-    return reuse;
 }

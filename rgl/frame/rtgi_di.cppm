@@ -120,16 +120,13 @@ public:
 	 * @param metalroughSlot gbuffer_metalrough 采样槽
 	 * @param diLightSlot Stage 2 的 DI 灯 buffer storage 槽（只读）
 	 * @param renderExtent 渲染网格（全分辨率）
-	 * @param visibilityShortcut `enableVisibilityShortcut`（默认 false = 规格默认档；配置
-	 *        `rtgi.di_visibility_shortcut`）
 	 * @param enabled     门位（= 配置 `rtgi.di` **且**图事实 `rtgiDiDecorated`）
 	 * @throw std::runtime_error 门开时：RT ensure 失败 / 槽缺失 / makeMappedCompute 构造期抛
 	 */
 	RtgiDiFinal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		uint32_t diLightSlot, vk::Extent2D renderExtent, bool visibilityShortcut,
-		bool enabled);
+		uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled);
 
 	/** 录一次 `rtgi_di_final` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -138,8 +135,6 @@ public:
 
 private:
 	vk::Extent2D fullExtent{};
-	/** `enableVisibilityShortcut`（0 = 规格默认：0 可见性也保留样本；1 = discard）。 */
-	uint32_t enableVisibilityShortcut = 0u;
 	/** `rtgi_di_final.comp` 的 shader object（门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

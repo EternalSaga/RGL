@@ -527,13 +527,15 @@ export inline auto restirCommits(bool spatial) -> const std::array<RgHistoryComm
 /// restir 那张表）。
 ///
 /// 🔴 **reservoir 的源必须是 final 的写回**（`rtgi_di_shade_res0/1`），不是 initial 的
-/// `rtgi_di_res0/1`、不是 temporal 的 `rtgi_di_tmp_res0/1`、也**不是** spatial 的
+/// `rtgi_di_res0/1`、不是 temporal 的 `rtgi_di_tmp_res0/1`、也不是 spatial 的
 /// `rtgi_di_spatial_res0/1`：
-///   · 下一帧 temporal 要复用**本帧最终**（时域 + 空间合并 + 最终可见性）的 reservoir；
-///   · final 在未命中复用时会 `StoreVisibility`（age/spatialDistance 归零），那个更新**只在
-///     shade 两张里**——提交 spatial 会让 final 的可见性写回永远丢不掉，visibility reuse
-///     于是恒不触发（`age` 永远停在 temporal 加出来的值，且 `spatialDistance` 不含 final 的
-///     归零），而画面上只是"阴影更新慢半拍"，没有任何东西会响。
+///   · 下一帧 temporal 要复用**本帧最终**（时域 + 空间合并后的 reservoir）；
+///   · final 是目前图里唯一收口的 pass：它把天空 / 无效 / 灯类型不对的像素清成空
+///     reservoir，那个清理**只写在 shade 两张里**。提交 spatial 会把这些清零丢掉，
+///     让一条无效 reservoir 带着 M 继续跨帧累积——症状只是"偶发脏数据"，没有东西会响。
+///   · 2026-11-13 起 final **不再改写可见性**（可见性复用已删除），所以 shade 与 spatial
+///     的**有效像素**逐位相同；留 shade 这一对是为了保住"本帧最终只有一个写口"这条
+///     不变量，不是因为内容不同。
 /// 与规格 §6.1 的「下一帧 temporal 读上一帧最终输出」同一条裁决，也是 GI 链
 /// `kRestirCommitsSpatial` 的同一条（源 = 本帧最终）。
 export inline constexpr std::array<RgHistoryCommit, 4> kRtgiDiCommits{{

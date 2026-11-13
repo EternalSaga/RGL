@@ -136,9 +136,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// DI spatial 的 pairwise MIS 档（非默认 mode；默认 false = Basic = 规格 §4.3 的默认档）。
 	// 语义 → `RuntimeConfig::rtgiDiPairwise` 声明处。
 	"rtgi.di_pairwise",
-	// DI final 的 visibility shortcut（默认 false = 规格 §4.4 的默认档：0 可见性也保留样本）。
-	// 语义 → `RuntimeConfig::rtgiDiVisibilityShortcut` 声明处。
-	"rtgi.di_visibility_shortcut",
+	// 键 `rtgi.di_visibility_shortcut` 已删除（2026-11-13）：可见性复用/写回整套下线，
+	// final 每帧无条件追一根（判决 = scope cut，规格 §9 第 31 行）。如需再引入，走新的自研
+	// 判据（理由 → `runtime_config_impl.cppm` 对应注释）。
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步，默认 false）。蕴含 enabled && realtime，不满足 =
 	// 启动期硬失败。全文 → `RuntimeConfig::rtgiDynamicTlas` 声明处。
 	"rtgi.dynamic_tlas",

@@ -413,11 +413,9 @@ namespace RGL {
     export struct RtgiDiFinalPush {
         uint32_t fullW;
         uint32_t fullH;
-        uint32_t enableVisibilityShortcut;
     };
-    static_assert(sizeof(RtgiDiFinalPush) == 12, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiFinalPush) == 8, "Size of C++ struct RtgiDiFinalPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiFinalPush, fullH) == 4, "Field RtgiDiFinalPush.fullH offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiFinalPush, enableVisibilityShortcut) == 8, "Field RtgiDiFinalPush.enableVisibilityShortcut offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiInitialPush {
         uint32_t fullW;

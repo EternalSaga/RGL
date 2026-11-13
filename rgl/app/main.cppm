@@ -1103,7 +1103,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
 	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent,
-	bool pairwise, bool visibilityShortcut, bool enabled);
+	bool pairwise, bool enabled);
 
 /**
  * DDGI 探针链的节点体登记（含启动期一次性 relocation 的发射账）。
@@ -1238,7 +1238,6 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 bool rtgiNrdExternal = false,
 									 bool rtgiDi = false,
 									 bool rtgiDiPairwise = false,
-									 bool rtgiDiVisibilityShortcut = false,
 									 std::optional<uint32_t> rtaoTlasSlot = {},
 									 RGL::RtgiBake* ddgiBake = nullptr,
 									 const DdgiConsumerSlots& ddgiSlots = {},

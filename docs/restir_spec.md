@@ -166,14 +166,11 @@ temporal 要拿"上一帧那个屏幕位置**是什么表面**"与当前表面�
 | `weightSum` | float | 流式期间 = 原始权重和；finalize 之后 = 逆密度（**本仓无量纲**，见下） |
 | `targetPdf` | float | 被选中样本在**当前接收面**上的 target |
 | `M` | float | 候选数（pairwise MIS 时是 float）；编码时落成 uint32 |
-| `visibility` | float3 | 8-bit 量化后的三元组（`k/255`） |
-| `spatialDistance` | int2 | 该可见性生成处相对**重投影点**的屏幕偏移（修正 motion 之后），可负 |
-| `age` | uint | 该可见性信息是**几帧前**生成的（0 = 本帧） |
+| `age` | uint | **样本年龄**：样本被首次选中起过了几帧（initial 生成 = 0，temporal 每帧 +1） |
 | `canonicalWeight` | float | pairwise MIS 的过权累计，**pass 内暂存**，不编码、不上历史 |
 
 **通道布局（两张 RGBA32_UINT）**。切分判据 = 数据流的两个方向：第一张是**样本本身**
-（值 + 身份，跨帧原样携带），第二张是**可见性证据**（由 `final` 每帧重写、由 `temporal`
-每帧老化）：
+（值 + 身份，跨帧原样携带），第二张是**候选数与样本年龄**：
 
 ```
 ── 第一张：样本身份与权重（res0）────────────────────────────
@@ -182,11 +179,11 @@ res0.y = asuint(targetPdf)                            // 无损浮点位
 res0.z = lightIndex                                   // 0..2^31-1，纯下标
 res0.w = uint(saturate(u)·0xffff) | (uint(saturate(v)·0xffff) << 16)
 
-── 第二张：可见性证据（res1）──────────────────────────────
-res1.x = vis8(r) | (vis8(g) << 8) | (vis8(b) << 16)   // 每通道 8 位，bits 24..31 恒 0
-res1.y = uint32(M)
-res1.z = uint16(dx) | (uint16(dy) << 16)              // 两路 int16：低半 = x、高半 = y
-res1.w = uint32(age)
+── 第二张：候选数与年龄（res1）────────────────────────────
+res1.x = uint32(M)                                    // 候选数
+res1.y = uint32(age)                                  // 样本年龄
+res1.z = 0                                            // 保留（恒 0）
+res1.w = 0                                            // 保留（恒 0）
 ```
 
 | 段 | 位 | 编码 | 解码 |
@@ -195,22 +192,17 @@ res1.w = uint32(age)
 | targetPdf | res0.y[0..31] | `asuint` | `asfloat`（无损） |
 | 灯索引 | res0.z[0..31] | 原值（**不掩码、不置位**） | 原值 |
 | UV | res0.w[0..15] / [16..31] | `uint(saturate(v)·0xffff)` | `float(bits)/65535` |
-| 可见性 R/G/B | res1.x[0..7] / [8..15] / [16..23] | `uint(saturate(v)·255)` | `float(bits)/255` |
-| M | res1.y[0..31] | `uint(M)`（整数无损；pairwise 的小数按截断） | `float(bits)` |
-| dx | res1.z[0..15] | `uint16(dx)`（先钳到 int16 全域 `[-32768, 32767]`；实际半径 ≤ 32 钳不到） | **符号扩展** `int(v<<16)>>16` |
-| dy | res1.z[16..31] | `uint16(dy)` | **符号扩展** `int(v)>>16` |
-| age | res1.w[0..31] | 原值 | 原值 |
+| M | res1.x[0..31] | `uint(M)`（整数无损；pairwise 的小数按截断） | `float(bits)` |
+| age | res1.y[0..31] | 原值 | 原值 |
+| 保留 | res1.z / res1.w | 恒 0 | 恒 0 |
 
-- **符号扩展**必须写成移位形式（`int(v<<16)>>16`），不要写 `int16_t(v)`：前者与 HLSL 的
-  `int` 语义一致，后者在跨编译器时的行为依赖实现。
 - **没有有效位**。有效性由读端现算：`M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`
   （§9 第 15 行）。四条各自承重：`M`/`targetPdf` 是 finalize 的分母、`weightSum` 是着色乘数、
-  灯下标没有翻译表所以越界必须在读端拒。`StoreVisibility(discardIfInvisible)` 的 kill 形态
-  （清 `lightIndex`/`weightSum`、保留 `M`）在新口径下**不再算有效**，与 §7 的期望一致。
-- **量化代价**（唯一有损项）：可见性每通道 8 位（步长 `1/255 ≈ 0.0039`）。UV 是 16+16 定点
-  （`1/65535`），其余字段（两个权重、灯下标、`M`、两路 int16 距离、`age`）在各自域内无损。
-  解码值再编码是**逐位幂等**的：`float(k)/255·255` 对这 256 个字节值精确回到 `k`
-  （UV 的 65536 个取值同理）。
+  灯下标没有翻译表所以越界必须在读端拒。
+- **量化代价**：唯一有损项是 UV 的 16+16 定点（步长 `1/65535`）；其余字段（两个权重、灯下标、
+  `M`、`age`）在各自域内无损。解码值再编码是**逐位幂等**的。
+- **res1 后两格是保留槽**（恒 0）。参考实现曾在这里存可见性三通道与屏幕距离，那套可见性复用
+  已删除（2026-11-13，§9 第 31 行），槽位保留但不复用其语义。
 - **为什么必须是 UINT 图**：跨帧历史靠帧末 `vkCmdBlitImage` 提交，而**浮点图的 blit 不承诺
   位保持**（NaN/负零/denormal 是否被规范化没有契约）。整数图同格式 NEAREST blit 是逐位拷贝。
   `asfloat/asuint` 的换算只允许出现在一个 leaf 模块内部（`rtgi_di_reservoir.slang`），
@@ -680,9 +672,15 @@ BRDF 采样：沿 V 的重要性采样方向追射线；
   Combine(state, BRDF子, u, BRDF子.targetPdf)
   Finalize(state, 1, 1);  M = 1
 
-初始可见性（默认开）：
-  if state 有效 && !Visible(P, 选中样本): StoreVisibility(state, 0, discardIfInvisible = true)
+初始样本有效性（默认开）：
+  if state 有效 && !Visible(P, 选中样本):
+      写空 reservoir（M = 0）        // 被遮挡 = 选中样本不可用，与"没有有效样本"同形
 ```
+
+- 这条射线只决定"这个样本要不要活"：命中（被遮挡）⟹ 该像素写空 reservoir；
+  未命中 ⟹ 正常存样本。**结果不写进 reservoir** —— final 每帧会对最终被选中的样本
+  再追一根（§4.4）。参考实现把可见性三通道（8-bit）+ 屏幕距离 + 可见性年龄存进 reservoir
+  供 final 复用，那套机制不在本规格正文、本仓已删除（§9 第 31 行）。
 
 `MISBlend`（把灯选择的源密度与 BRDF 密度按条数权重混合，再换回"除以灯面密度"的形式）：
 
@@ -727,12 +725,10 @@ s = 上一帧表面[prevPos];  if !s.valid: 原样写 cur（去遮挡/画外）
 if !ValidNeighbor(N, s.N, expectedPrevDepth, s.viewDepth, 0.5, 0.1): 原样写 cur
 
 hist = 历史 reservoir[prevPos]
-hist.spatialDistance += (prevPos − prevPos)                    // **恒 +0**：单像素重投影使
-                                                               // `spatialOffset` 必为 0
-                                                               //（字段仍由 spatial 继续累加）
 if hist 无效: 原样写 cur
 hist.M = min(hist.M, historyLimit)
-hist.age += 1
+hist.age += 1                                                  // 样本年龄过了一帧
+if hist.age > kMaxSampleAge(32): 原样写 cur                    // 本仓自定的样本年龄上限
 if 灯索引在当帧已失效（类型/颜色非法）: 该历史作废（`weightSum = 0`、样本位清零），仍走合并
                                              // 等价于"只剩本帧这一条"；本仓这一支直接原样写 cur（§9 第 13 行）
 
@@ -748,13 +744,10 @@ weightSum = weightSum · pi / (state.targetPdf · piSum)
 - **为什么只有 `prevPos` 一个候选**：论文的时域复用定义就是"找回同一个像素的样本"。多候选
   搜索换来的是解遮挡处的命中率，代价是样本可能来自**另一个面**（额外的偏差来源）以及多一条
   只为搜索服务的随机流。两条都不在本规格的算法定义里，见 §9 的偏离行。
-- `hist.spatialDistance` 这一项在单像素重投影下**恒为 +0**（`spatialOffset = 0`）。保留它的
-  理由 = 这个字段的语义是"可见性/样本被生成处相对重投影点的屏幕偏移"，而 spatial（§4.3）往
-  同一个字段上累加；删掉这一行等于把"谁负责维护它"的边界挪走。
-- `age` 的语义 = **可见性信息是几帧前生成的**，不是 reservoir 寿命。它由 final 重新追可见性时
-  归零、由 temporal 每帧 +1。所以这里**没有**"`age >= maxHistoryLength` 就丢历史"的拒绝：
-  历史长度只由 `historyLimit = maxHistoryLength · cur.M` 的 **M 钳制**承担。
-  （早期实现把它当寿命用，是偏离，见 §9。）
+- `age` 的语义 = **样本年龄**：这条样本被首次选中起过了几帧（initial 生成 = 0，temporal
+  每帧 +1）。超过 `kMaxSampleAge = 32` 的历史直接丢（原样写 cur）。⚠ 这条上限是**本仓自定**的，
+  参考实现没有它（它用的是可见性年龄）；理由是限制一条样本无限期累积过权（M 钳制同时仍在起作用）。
+  参考实现的可见性年龄（final 每次重追可见性归零、temporal +1）随可见性复用删除（§9 第 31 行）。
 - 不追样本可见性（Basic 档）。最终可见性由 final 对**被选中**的那一条追一根。
 - **没有沸腾过滤**（本仓口径，见 §3.5 与 §9 第 30 行）：上面这段合并结果**原样写进**
   `tmp_res0/1`，中间不插组内归约、不插"高权重清空"这一步。历史无效/出画/表面不匹配那几条
@@ -786,7 +779,7 @@ for i in 0..numSpatialSamples−1:
     if !MaterialsSimilar(cur.material, ns.material): continue
     if !ValidNeighbor(cur.N, ns.N, cur.viewDepth, ns.viewDepth, 0.5, 0.1): continue
     cached |= 1 << i                                            // 在"邻居有效"判据**之前**置位
-    r = reservoir[nb];  r.spatialDistance += off                 // **未夹回**的偏移
+    r = reservoir[nb]
     if r 无效: continue
     t_new = TargetPdf(r 样本, 当前面)
     if Combine(state, r, u_i, t_new): selectedIdx = i
@@ -834,9 +827,11 @@ MFactor(q0, q1)         = q0 <= 0 ? 1 : clamp( min(q1/q0, 1)^8, 0, 1 )
 
 - 四个 target **不能**用 `r.targetPdf` / `canonical.targetPdf` 顶替：那两个是**别的面**上的值，
   而且朴素复用有一个已知的 bug（标准实现自己的注释点名过）。
+- 参考实现还在邻居搬运时累加"屏幕距离"（供 final 的可见性复用判距离）；随可见性复用删除
+  （2026-11-13，§9 第 31 行），本仓 reservoir 不携带屏幕距离。
 - `canonicalWeight` 是 pass 内暂存：不打包、不上历史、合并选中时不拷。
 
-### 4.4 `final`：着色 + 可见性复用
+### 4.4 `final`：着色 + 每帧一根可见性
 
 ```
 如果 depth 是天空 或 reservoir 无效 或 灯类型非法: 直出图与写回两张都写 0，返回
@@ -846,25 +841,20 @@ sample = SampleLight(灯, P, reservoir.sampleUV)
 L = normalize(sample.position − P)
 brdf = BRDF·cos(N, V, L, material)
 
-visibility = ?
-if age > 0 && age <= maxAge(4) && |spatialDistance| < maxDistance(16):
-    visibility = reservoir.visibility                    // **不追射线**，age/dist 不动
-else:
-    vis = TraceVisibility(P, L, TMax) ? 0 : 1
-    visibility = (vis,vis,vis)
-    StoreVisibility(reservoir, visibility, discardIfInvisible = shortcut)
-    // 归零 age 与 spatialDistance（"本帧生成"）
+vis = TraceVisibility(P, L, TMax) ? 0 : 1          // **无条件追恰好一根**
+visibility = (vis,vis,vis)
 
 O = max( BRDF·cos · sample.value · visibility.x · weightSum , 0 )
-写直出 = (O, 1)；写回 = 更新后的 reservoir（下一帧历史）
+写直出 = (O, 1)；写回 = reservoir 原样（下一帧历史）
 ```
 
 - `O` 里 `weightSum` 已经是 finalized 逆密度，**不再除** `targetPdf·M`（那一刀在 initial）。
 - 只取 `visibility.x`：delta 灯的三个通道恒等（本仓）；面光/带 shaped 的灯要按三通道分别乘。
-- 复用命中 ⟹ 同一份可见性最多被复用 `maxAge` 帧（`age` 每帧 +1，超过就不再命中）。
-- 0 可见性的样本**保留**（默认 `discardIfInvisible = false`）：它与"样本不存在"是两件事，
-  前者参与候选数与选择，后者不该被继续搬运。开 shortcut 时 0 可见性样本被 kill
-  （`lightIndex`/`weightSum` 清 0、**保留 M** —— 候选数守恒）。
+- **没有复用窗口**：reservoir 不存可见性、不存屏幕距离、不存"可见性几帧前生成"的年龄，
+  所以每帧对被选中的样本追一根。0 可见性的样本**保留**（它只把 `O` 乘成 0，仍参与候选数与
+  选择）——"样本存在但当前不可见"与"样本不存在"是两件事。
+- 参考实现的可见性复用（`age ∈ (0,4] && |spatialDistance| < 16` 命中就不追、否则追一根并
+  写回，另有 `enableVisibilityShortcut` 的 kill 档）不在公开论文里，本仓已删除（§9 第 31 行）。
 
 ---
 
@@ -884,38 +874,35 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | `numBrdfSamples` | 1 | ≥0 | initial 的 BRDF 循环 |
 | `brdfCutoff` | 1e-4 | ≥0（0 = 关截断） | `maxDist` 反推 + 命中后复核 |
 | `brdfRayMinT` | 1e-3 | >0 | BRDF 采样射线的 `TMin` |
-| `enableInitialVisibility` | true | bool | initial 末尾那根射线 |
+| `enableInitialVisibility` | true | bool | initial 末尾那根**样本有效性**射线（命中 ⟹ 写空 reservoir） |
 | `environmentMapImportanceSampling` | 1 | bool | 环境方向密度的来源 |
 | `localLightSamplingMode` | 均匀 | 均匀 / 预采样表 | 灯选择 |
 | `maxHistoryLength` | **20** | 1..~60 | temporal 的 `historyLimit`（`× cur.M`） |
+| 样本年龄上限 `kMaxSampleAge` | **32** | ≥1（本仓自定） | temporal：`age > 32` 丢历史 |
 | temporal `biasCorrectionMode` | **Basic** | Off / Basic / Pairwise / 追射线 | temporal 归一化 |
 | temporal `depthThreshold` | 0.1 | ≥0（0 = 恒真） | 表面匹配 |
 | temporal `normalThreshold` | 0.5 | [-1,1] | 表面匹配 |
-| `enableVisibilityShortcut` | false | bool | final 的 `discardIfInvisible` |
 | `enablePermutationSampling` | true | bool | temporal 的 `i==0` 置换 —— **本仓不消费**（置换采样已删除，§9 第 29 行） |
 | `uniformRandomNumber` | `JenkinsHash(frameIndex)` | 任意 uint | 置换种子 —— **本仓不消费**（同上） |
 | `numSamples`（spatial） | **1** | 1..32 | 邻居数（论文口径；不随中心 `M` 变） |
 | spatial `samplingRadius` | **32** | >0（全分辨率像素） | 邻居偏移乘数 |
 | spatial `depthThreshold` / `normalThreshold` | 0.1 / 0.5 | 同上 | 表面匹配 |
 | `enableMaterialSimilarityTest` | true | bool | 材质相似判据 |
-| `enableFinalVisibility` | true | bool | final 追一根 |
-| `reuseFinalVisibility` | true | bool | final 先试复用 |
-| `finalVisibilityMaxAge` | **4** | ≥0 | 复用条件 `age ∈ (0,4]` |
-| `finalVisibilityMaxDistance` | **16** | ≥0 | 复用条件 `|spatialDistance| < 16` |
+| `enableFinalVisibility` | true | bool | final 每帧追一根 |
 | `enableDenoiserInputPacking` | false | bool | 输出打包（与算法无关） |
 | 邻居偏移项数 | 8192 | 2 的幂 | 取表掩码 8191 |
 | 灯槽数（本仓） | 16 | ≥1 | initial 的循环上界 |
-| `visibility` 的量化步宽 | 8 bit（每通道） | 常量 | 编码（§2.4） |
-| `spatialDistance` 的存储宽度 | int16（两路） | 常量 | 编码（§2.4） |
 
 **§5.1 的来源分组**（全部 `[默认值来源: 默认参数组实测]`，五组默认值来自同一族的参数定义）：
 `numLocalLightSamples`…`localLightSamplingMode` ← **initial 组**；`maxHistoryLength`…`uniformRandomNumber`
-← **temporal 组**；`numSamples`…`enableMaterialSimilarityTest` ← **spatial 组**；
-`enableFinalVisibility`…`enableDenoiserInputPacking` ← **shading 组**。不来自这四组的三类：
-"邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自
+← **temporal 组**（含"样本年龄上限"那条本仓自定常量）；`numSamples`…`enableMaterialSimilarityTest`
+← **spatial 组**；`enableFinalVisibility` / `enableDenoiserInputPacking` ← **shading 组**。不来自
+这四组的三类："邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用）、UV 的 16+16 定点来自
 §2.4 的通道表，灯槽数 16 来自本仓的配置（`lights_schema.lua` 的常量）。
 ⚠ 原本还引第五组 **boiling 组**（`enableBoilingFilter` / `boilingFilterStrength`）：该组随沸腾
 过滤删除（§9 第 30 行），表里不再有这两行 ⟹ 不要按旧分组数（五组）读本节。
+⚠ `enableVisibilityShortcut` / `reuseFinalVisibility` / `finalVisibilityMaxAge` /
+`finalVisibilityMaxDistance` 四行随可见性复用删除（2026-11-13，§9 第 31 行）。
 
 ### 5.2 GI
 
@@ -996,15 +983,15 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
   spatial   读 tmp_res0/1 + depth/normal/albedo/metalrough + 邻居偏移表
             写 spatial_res0/1
   final     读 spatial_res0/1 + depth/normal/albedo/metalrough + TLAS + DI 灯 buffer
-            写 rtgi_di_out + shade_res0/1（可见性更新后的 reservoir）
+            写 rtgi_di_out + shade_res0/1（reservoir 原样；每帧追一根可见性，无复用）
   帧末 4 条 blit：
       shade_res0/1 → hist_res0/1        （**不是** spatial，也不是 tmp）
       surf0/1      → surf_hist0/1
 ```
 
-- 为什么提交 `shade`：final 在未命中复用时会把 `age`/`spatialDistance` 归零，那个更新只写在
-  `shade` 里。提交 `spatial` 会让可见性写回永远丢不掉、复用恒不触发，而画面上只是"阴影更新慢
-  半拍"，没有任何东西会响。
+- 为什么提交 `shade`：DI 的跨帧历史 = final 写回的那一对，提交 `spatial`/`tmp` 都等于换一条
+  数据流；本 pass 现在原样把 spatial 的 reservoir 写进 `shade`（它不再改写 reservoir），保留
+  这条提交边的理由是**通道位置单一**（换源要连图声明一起改），不是"某处更新只能写在 shade 里"。
 - 本仓用"帧末 blit + 历史附件"表达跨帧，而规格的默认形态是 3 个结构化缓冲轮转
   （`initialOut = (last+1)%3`、`temporalIn = last`、`temporalOut = temporalIn+1`、
   `spatialIn = temporalOut`、`spatialOut = spatialIn+1`、`shadingIn = spatialOut`）。
@@ -1047,8 +1034,8 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 灯索引在当帧失效（DI） | 丢弃该历史（GI 无此情形：样本是面点，不是灯索引） |
 | DI 邻居 reservoir 无效（`M=0` / `weightSum=0` 等） | 该邻居不进 RIS，但**仍进**第二轮 `piSum` 的分母（`cached` 在有效性判据之前置位） |
 | DI `validSpatialSamples = 0`（pairwise） | `canonicalWeight = 1`（canonical 权重归一，不进 MIS） |
-| 可见性三元组全 0 且 `discardIfInvisible = false` | 样本**保留**（`O` 乘出 0，但 `M`/选择不变） |
-| 可见性三元组全 0 且 `discardIfInvisible = true` | `lightIndex = 0`、`weightSum = 0`、**保留 `M`** |
+| DI `age > 32`（样本年龄上限） | 丢该历史，原样写 cur（本仓自定的上限，§4.2） |
+| 可见性三元组全 0（final 追到遮挡） | 样本**保留**：`O` 乘出 0，`M`/选择不变。"样本存在但当前不可见"≠"样本不存在" |
 | `weightSum` 为 0 的 reservoir（被 kill 过，`M` 仍 > 0） | **算无效**（读端现算的四条里 `weightSum>0` 不成立）⟹ 各 pass 走本表"无效"分支：`temporal` 原样写 cur、`spatial` 写零、`final` 写零。旧口径「`M>0` 即有效、只是乘出 0」已随有效位一起删除 |
 | 半→全换算落到非整数纹素 | 一律取块左上 `2h`，uv 取该纹素中心（口径只有一处） |
 | `K = 1`（GI 候选数） | 方差 = 0（`n<2`）；combine 只跑一次、选中判据恒真 |
@@ -1065,7 +1052,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 1 | **时域斑块（blotch）**：静止画面"过于稳定"，低频大块；去噪器看不到时域变化因而不敢混 | 只有 temporal、窗长偏大、无 spatial | GI/C 链保留 spatial 作为破除手段；`restir_spatial` 默认关（读数仍差，见 `docs/restir_standard_adoption.md`） |
 | 2 | **运动时亮团**：相邻帧的样本粘成团移动 | 只有 temporal，且相机/物体运动 | 同上；另外 GI 可用 permutation sampling（默认关）；DI 侧已不消费（§9 第 29 行） |
 | 3 | **复用偏置**：几何/阴影边界处偏暗或偏亮，且不会随采样增多收敛 | 跨面复用（Basic 只做 MIS 式归一化，不纠正） | 接受：Basic 是默认档；完全纠正需要"按上一帧数据验证样本能否由该来源产生"（追射线），需要上一帧 BVH |
-| 4 | **可见性复用偏置**：阴影边缘暗/亮 | 丢弃不可见样本 / 跨面复用可见性 | 接受：`reuseFinalVisibility` 默认开、`shortcut` 默认关；关闭复用才能消 |
+| 4 | **可见性复用偏置**：阴影边缘暗/亮 | 丢弃不可见样本 / 跨面复用可见性 | **机制已删除**（2026-11-13，§9 第 31 行）：每帧追一根、无复用，这一类偏置随之消失 |
 | 5 | **空间样本越多偏置越强** | `numSamples` 增大 | 默认 1（DI）/ 2（GI），邻居数不随中心 `M` 变（无 boost） |
 | 6 | **火点/闪点（firefly/boiling）**：单片区域概率性亮一帧又消失 | 极低概率的高亮样本被采中并经复用扩散 | **接受**：本仓**没有**沸腾过滤（2026-11-13 删除，§9 第 30 行）。这是估计量本身的方差，只能靠更多/更好的初始样本或另立自研抑制方案（需先有画质读数） |
 | 7 | **低粗糙度镜面失效**：ReSTIR 在低粗糙度下不稳定、更稀疏；去噪器友好度差 | `roughness` 小、GGX 尖峰 | final MIS（默认开）把 ReSTIR 结果与初始信号按三次方启发式混合；本场景实测它不是主因（§9 与读数台账） |
@@ -1096,7 +1083,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 12 | DI 方向光 | 有限锥（`solidAnglePdf = 1/Ω`）+ 盘采样 | delta（`solidAnglePdf = 1`，`intensity` 当辐照度） | 刻意不同（与灯模型一致）；接面光时一并重审 | `rtgi_di_light.slang` |
 | 13 | DI 灯索引跨帧映射 | 翻译表（灯集合/顺序可变） | identity + 灯身份 hash（count/颜色/范围/类型；变 ⟹ 丢一帧历史） | 偏离（已知）；残余风险 = 同槽换"全同但位置不同"的灯不触发 | `vkresources_di_lights.cppm`、`rtgi_di_temporal` |
 | 14 | DI reservoir 存储 | 3 个结构化缓冲轮转 | 五对 RGBA32_UINT 纹理（initial/tmp/spatial/shade/hist）+ 帧末 4 条 blit；两张图各 4 通道的通道表由本仓自定（§2.4：样本身份与权重 / 可见性证据） | 等价实现（同一件事：本帧最终 → 下一帧输入）；**通道布局不是规格规定的**，是本仓自己的编码 | `render_graph_contracts.cppm`、`kRtgiDiCommits` |
-| 15 | DI 有效性 | 一枚随样本存储的"有效位"（灯索引字段非 0 即有效） | **没有有效位**：解码后现算 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights` | 本仓更严（灯索引无翻译表，越界必须在读端拒）；把"有效"做成字段会让 kill 过的样本仍带有效位 | `rtgi_di_reservoir.slang::diReservoirIsValid` |
+| 15 | DI 有效性 | 一枚随样本存储的"有效位"（灯索引字段非 0 即有效） | **没有有效位**：解码后现算 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights` | 本仓更严（灯索引无翻译表，越界必须在读端拒）；把"有效"做成独立字段会与 `M`/`weightSum` 的现算判据分叉（一条样本被清零后仍可能带有效位） | `rtgi_di_reservoir.slang::diReservoirIsValid` |
 | 16 | DI 归一化分母护栏 | `den == 0 ? 0 : …` | `max(targetPdf·M, 1e-6)` | **多余机制**（数值护栏，待评估是否回退成精确 0 判断） | `rtgi_di_reservoir.slang::diReservoirFinalize` |
 | 17 | 从历史读回时的 Inf/NaN 丢弃 | 丢弃整条 reservoir | 未实现 | **scope cut** —— 何时接回：接面光 UV 采样与打包往返之后（当前只写有限值） | `rtgi_di_reservoir.slang` 无对应分支 |
 | 18 | DI basic correction 的 `temporalP` 材质 | 上一帧那个面的材质 | **当帧**材质（表面历史不存材质） | 偏离（已知）；接上一帧材质 G-buffer 即可消 | `rtgi_di_temporal.comp.slang` 文件头 |
@@ -1112,6 +1099,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 28 | GI 时域邻域图案 | 位运算展开的 8 邻域 | 显式 8 项表 + 环形轮转 | 等价（同一圈；顺序不同，轮转后覆盖集相同） | `restir_gi.slang::restirGiNeighborOffset` |
 | 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段保留只为布局稳定） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
 | 30 | 沸腾过滤（boiling filter） | 规格不写（**公开论文没有这条机制**）；参考实现在画质问题之后补的 firefly 抑制：temporal 合并之后按"组内非零权重平均 × `10/clamp(strength,1e-6,1)−9`"（默认 `strength = 0.2` ⟹ 41 倍）清空高权重 reservoir，GI 权重 = `lum(radiance)·weightSum`、DI 权重 = `weightSum` | **已删除（2026-11-13）**：两个 temporal pass 的 `groupshared` 归约、两条 barrier、清空处置、push 两格与配置两键（`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）全部移除；判据函数（`restirGiShouldBoil` / `restirGiBoilingWeight` / `diReservoirShouldBoil` / `diReservoirBoilingWeight`）一并删除。push 尺寸：`RestirTemporalPush` 40B → 32B、`RtgiDiTemporalPush` 32B → 24B | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**出现 firefly 且自研方案有读数时**（先有本仓自己的画质结论 + 一条能红的判据，不要按参考实现的阈值形状抄回来） | `restir_gi.slang`、`rtgi_di_reservoir.slang`、`restir_temporal.comp.slang`、`rtgi_di_temporal.comp.slang`；反向锚点 = `tests/test_restir_gi.cppm` |
+| 31 | DI 可见性复用 + `age` 的可见性年龄语义 | **论文口径：reservoir 只有 `(灯, uv, 权重, M)`；final 每帧对选中样本追一根可见性射线，没有任何复用窗口。** 参考实现另存可见性三通道（6/8 位量化）+ 屏幕距离 + "可见性几帧前生成"的年龄，final 先按 `age ∈ (0,4] && \|spatialDistance\| < 16` 复用、命中不追 | **已删除（2026-11-13）**：reservoir 字段回到 `lightIndex / sampleUV / weightSum / M / targetPdf / age`（`res1 = (M, age, 0, 0)`）；`diReservoirStoreVisibility` / `diReservoirReuseVisibility`、可见性量化常量、spatial 的 `spatialDistance +=`、final 的复用分支与 `enableVisibilityShortcut`（含配置键 `rtgi.di_visibility_shortcut`）全部移除；`age` 改为**样本年龄**（initial 0、temporal +1），并新增本仓自定的 `kMaxSampleAge = 32` 上限 | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**可见性复用重新实现且自带偏置说明时**（先有一次能红的画质读数；只加参数/阈值不算接回） | `rtgi_di_reservoir.slang`、`rtgi_di_initial.comp.slang`、`rtgi_di_temporal.comp.slang`、`rtgi_di_spatial.comp.slang`、`rtgi_di_final.comp.slang`、`rgl/frame/rtgi_di*.cppm`、`rgl/base/runtime_config*.cppm`；反向锚点 = `tests/test_restir_gi.cppm` / `tests/test_restir_gi_algebra.cppm` |
 
 ---
 
@@ -1132,10 +1120,10 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 
 | pass | 输入（buffer + 语义） | 输出（buffer + 语义） | 关键不变量 |
 |---|---|---|---|
-| `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（可见性 3×8 / `M` / 两路 int16 距离 / `age`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0 |
-| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影），`spatialDistance += (histPos − prevPos)` 恒 +0；④ 历史不可用/出画/表面不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ **没有**组内归约/清空那一步（合并产物直接写盘，越界线程首行早退） |
+| `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（`M` / `age` / 0 / 0）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0；⑤ 初始射线命中 ⟹ res0/res1 写 0（不存可见性） |
+| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影）；④ 历史不可用/出画/表面不匹配/`age > 32` ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ **没有**组内归约/清空那一步（合并产物直接写盘，越界线程首行早退） |
 | `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ 邻居只按表面/材质/有效性筛选（无 boost、无 discount），`cached` 在有效性判据之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
-| `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（可见性更新后的 reservoir） | ① 复用条件严格是 `age ∈ (0,4] && |dist| < 16`；② 未命中 ⟹ 恰好一根射线 + `StoreVisibility`（归零 age/dist）；③ `O = BRDF·cos·value·vis.x·weightSum`（**不再除** `t̂·M`）；④ 天空/无效写零（含写回两张） |
+| `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（reservoir 原样） | ① **每帧无条件追恰好一根**可见性（无复用窗口）；② `O = BRDF·cos·value·vis·weightSum`（**不再除** `t̂·M`）；③ 天空/无效写零（含写回两张）；④ reservoir 不改写（没有 `age`/距离归零） |
 
 帧末 4 条 blit 见 §6.2。
 

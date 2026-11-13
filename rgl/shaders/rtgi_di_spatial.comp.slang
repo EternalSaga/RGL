@@ -1,5 +1,5 @@
 // rtgi_di_spatial.comp.slang —— ReSTIR DI **Stage 4c-2**：同帧空间重采样（spatial reuse）
-// + spatialDistance 累加（规格 §4.3）。
+// （规格 §4.3）。
 //
 // ## 本刀做什么 / 不做什么
 //
@@ -29,8 +29,8 @@
 //   · **discountNaiveSamples**：邻居 `M <= 2`（阈值 `NAIVE_SAMPLING_M_THRESHOLD`）时跳过它。
 // 要接回来必须先有本仓自己的画质读数证明它治的是真问题，并配一条能红的判据（只加参数不算接回）。
 //
-// `spatialDistance += 未夹回的 offset` 仍在：供 final 的 final visibility reuse 判距离
-// （这一刀不动可见性复用，下一刀才处理）。
+// 参考实现的 `spatialDistance += 未夹回的 offset`（供 final 的可见性复用判屏幕距离）已随
+// 可见性复用一起删除（2026-11-13，规格 §9 第 31 行）：reservoir 不再携带屏幕距离。
 //
 // ## 两种 mode（规格 §4.3：`biasCorrectionMode` 的 Basic / Pairwise）
 //
@@ -49,7 +49,7 @@
 //           最后 `diReservoirFinalizeBiasCorrected(state, pi, piSum)`。
 // **不做**：ray-traced 纠正（需要上一帧 BVH，§9 第 6 行）；不做 permutation sampling
 // （那是 temporal 的）、默认档不做多邻居（`numSamples = 1` 就是规格 §5.1 的默认值，不是退化）。
-// 本 pass **0 射线**（可见性由 final 对最终被选中的那条追一根/复用）。
+// 本 pass **0 射线**（可见性由 final 对最终被选中的那条无条件追一根）。
 //
 // ## 🔴 与 GI spatial（`restir_spatial.comp.slang`）的两处刻意不同
 //
@@ -175,8 +175,6 @@ DiSpatialSurface surfaceAt(int2 p)
 
 /// 第 i 个邻居的**偏移**（未夹回）：`int2(表项 * samplingRadius)`，向零截断
 /// （规格 §2.7 的取邻居偏移：`offset = int2(table[idx] * samplingRadius)`）。
-/// 🔴 这个**未夹回**的值也要累进 `spatialDistance`（规格 §4.3 的 `r.spatialDistance += off`
-/// 用的就是它）：夹回只是为了读像素，屏幕距离仍是"样本从多远处被搬过来"。
 int2 neighborOffset(uint startIdx, uint i)
 {
     const uint idx = (startIdx + i) & kNeighborOffsetMask;
@@ -276,7 +274,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 continue;
             DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
                 g_src1.Load(int3(nb, 0)));
-            r.spatialDistance += offset;
             const bool neighborValid = diReservoirIsValid(r, maxLights);
             // 规格 §4.3：`validSpatialSamples++` 在"邻居有效"判据之外 —— **无效 reservoir
             // 也计入**折算邻居数（只是不进 RIS）。
@@ -357,8 +354,6 @@ void main(uint3 tid : SV_DispatchThreadID)
         cachedResult |= (1u << i);
         DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
             g_src1.Load(int3(nb, 0)));
-        // 样本被从多远搬过来（夹回前的偏移；规格 §4.3 累加的就是未夹回的 `off`）。
-        r.spatialDistance += offset;
         if (!diReservoirIsValid(r, maxLights))
             continue;
         const GpuLight nbLight = g_diLights[r.lightIndex];

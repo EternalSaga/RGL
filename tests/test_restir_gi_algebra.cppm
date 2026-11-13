@@ -453,12 +453,10 @@ std::array<float, kOutFloats> diLightExpected(const CpuDiSample& s, float target
     return out;
 }
 
-// ── CPU 侧的 DI reservoir 镜像（op21 的**期望值出处**，Stage 4c-2 = 规格 §2.4 的通道布局）──────
+// ── CPU 侧的 DI reservoir 镜像（op21 的**期望值出处**，2026-11-13 = 规格 §2.4 的六字段布局）──
 //
 // 🔴 独立第二实现：通道布局是对着规格 §2.4 的**通道表**手写的（第一张 = 样本身份与权重、
-// 第二张 = 可见性证据），不是把 `rtgi_di_reservoir.slang` 抄一遍。`visibility` 在结构体里是
-// **已量化**的 8-bit 值（`uint(saturate(x)·255)/255`）——与 shader 的
-// `diReservoirStoreVisibility`/`diReservoirDecode` 同一口径。
+// 第二张 = `(M, age, 0, 0)`），不是把 `rtgi_di_reservoir.slang` 抄一遍。
 struct DiResSpec {
     uint32_t lightIndex = 0;
     float u = 0.0f;
@@ -466,46 +464,12 @@ struct DiResSpec {
     float weightSum = 0.0f;
     float M = 0.0f;
     float targetPdf = 0.0f;
-    float visX = 0.0f;
-    float visY = 0.0f;
-    float visZ = 0.0f;
-    int32_t distX = 0;
-    int32_t distY = 0;
     uint32_t age = 0;
     float canonicalWeight = 0.0f;  ///< pairwise 的 pass 内暂存（不编码、combine 不拷）
 };
 
-constexpr uint32_t kDiVisByteMax = 255u;
-constexpr int32_t kDiSpatialDistanceHalf = 32767;  ///< int16 半幅（实际半径 ≤ 32）
 /// op21 的 pack 子模式给 `diReservoirIsValid` 的测试上界（够大 ⟹ 只测前三条判据）。
 constexpr uint32_t kDiTestMaxLights = 0xffffu;
-
-uint32_t cpuDiVisibilityToByte(float v) {
-    const float s = std::clamp(v, 0.0f, 1.0f);
-    return static_cast<uint32_t>(s * static_cast<float>(kDiVisByteMax));
-}
-
-float cpuDiVisibilityFromByte(uint32_t b) {
-    return static_cast<float>(b & 0xffu) / static_cast<float>(kDiVisByteMax);
-}
-
-/// `diReservoirStoreVisibility` 的镜像。
-DiResSpec cpuDiStoreVisibility(DiResSpec r, float vx, float vy, float vz, bool discard) {
-    const uint32_t qx = cpuDiVisibilityToByte(vx);
-    const uint32_t qy = cpuDiVisibilityToByte(vy);
-    const uint32_t qz = cpuDiVisibilityToByte(vz);
-    r.visX = cpuDiVisibilityFromByte(qx);
-    r.visY = cpuDiVisibilityFromByte(qy);
-    r.visZ = cpuDiVisibilityFromByte(qz);
-    r.distX = 0;
-    r.distY = 0;
-    r.age = 0u;
-    if (discard && qx == 0u && qy == 0u && qz == 0u) {
-        r.lightIndex = 0u;
-        r.weightSum = 0.0f;
-    }
-    return r;
-}
 
 /// `diReservoirCombine` 的镜像（返回合并后的 base 与 selected）。
 std::pair<DiResSpec, bool> cpuDiCombine(const DiResSpec& base, const DiResSpec& inc, float random,
@@ -520,11 +484,6 @@ std::pair<DiResSpec, bool> cpuDiCombine(const DiResSpec& base, const DiResSpec& 
         r.u = inc.u;
         r.v = inc.v;
         r.targetPdf = targetNew;
-        r.visX = inc.visX;
-        r.visY = inc.visY;
-        r.visZ = inc.visZ;
-        r.distX = inc.distX;
-        r.distY = inc.distY;
         r.age = inc.age;
     }
     return {r, selected};
@@ -539,21 +498,6 @@ DiResSpec cpuDiFinalizeBiasCorrected(DiResSpec r, float pi, float piSum) {
     const float denominator = r.targetPdf * piSum;
     r.weightSum = (denominator == 0.0f) ? 0.0f : (r.weightSum * pi) / denominator;
     return r;
-}
-
-std::pair<DiResSpec, bool> cpuDiReuseVisibility(const DiResSpec& r, uint32_t maxAge,
-    float maxDistance) {
-    const bool ok = r.age > 0u && r.age <= maxAge
-        && std::sqrt(static_cast<float>(r.distX) * static_cast<float>(r.distX)
-               + static_cast<float>(r.distY) * static_cast<float>(r.distY))
-            < maxDistance;
-    DiResSpec out = r;
-    if (!ok) {
-        out.visX = 0.0f;
-        out.visY = 0.0f;
-        out.visZ = 0.0f;
-    }
-    return {out, ok};
 }
 
 /// spatial 的自证序列（`empty → combine(base,0.5) → combine(base,0.5) → finalize`）。
@@ -595,11 +539,6 @@ DiStreamResult cpuDiStream(const DiResSpec& base, const DiResSpec& inc, float ra
         r.u = inc.u;
         r.v = inc.v;
         r.targetPdf = targetPdf;
-        r.visX = inc.visX;
-        r.visY = inc.visY;
-        r.visZ = inc.visZ;
-        r.distX = inc.distX;
-        r.distY = inc.distY;
         r.age = inc.age;
         // canonicalWeight 刻意不拷。
     }
@@ -641,13 +580,10 @@ struct DiPackedBits {
     uint32_t lightIndexHighBit = 0; ///< res0.z 的 bit31：**必须恒 0**（没有有效位）
     uint32_t uvLow = 0;             ///< res0.w 低半（u）
     uint32_t uvHigh = 0;            ///< res0.w 高半（v）
-    uint32_t visR = 0;              ///< res1.x bits 0..7（8-bit）
-    uint32_t visG = 0;              ///< res1.x bits 8..15
-    uint32_t visB = 0;              ///< res1.x bits 16..23
-    uint32_t M = 0;                 ///< res1.y（uint32，不压位）
-    int32_t distX = 0;              ///< res1.z 低半（int16）
-    int32_t distY = 0;              ///< res1.z 高半（int16）
-    uint32_t age = 0;               ///< res1.w（uint32，不压位）
+    uint32_t M = 0;                 ///< res1.x（uint32，不压位）
+    uint32_t age = 0;               ///< res1.y（uint32，不压位）
+    uint32_t reservedZ = 0;         ///< res1.z：保留槽，**必须恒 0**
+    uint32_t reservedW = 0;         ///< res1.w：保留槽，**必须恒 0**
     bool valid = false;             ///< 解码后**现算**的判据（不是位）
 };
 
@@ -659,13 +595,10 @@ DiPackedBits cpuDiPackBits(const DiResSpec& r) {
     b.lightIndexHighBit = (r.lightIndex >> 31) & 1u;
     b.uvLow = static_cast<uint32_t>(std::clamp(r.u, 0.0f, 1.0f) * 65535.0f);
     b.uvHigh = static_cast<uint32_t>(std::clamp(r.v, 0.0f, 1.0f) * 65535.0f);
-    b.visR = cpuDiVisibilityToByte(r.visX);
-    b.visG = cpuDiVisibilityToByte(r.visY);
-    b.visB = cpuDiVisibilityToByte(r.visZ);
     b.M = static_cast<uint32_t>(r.M);  // 候选数：不压 14 位（pairwise 的小数按截断，与 shader 同）
-    b.distX = std::clamp(r.distX, -kDiSpatialDistanceHalf - 1, kDiSpatialDistanceHalf);
-    b.distY = std::clamp(r.distY, -kDiSpatialDistanceHalf - 1, kDiSpatialDistanceHalf);
-    b.age = r.age;  // 不压 8 位
+    b.age = r.age;                     // 不压 8 位
+    b.reservedZ = 0;                   // res1.z 恒 0
+    b.reservedW = 0;                   // res1.w 恒 0
     // 有效性四条里的前三条（上界那条在 shader 侧吃 maxLights，本测试用 kDiTestMaxLights）。
     b.valid = r.M > 0.0f && r.targetPdf > 0.0f && r.weightSum > 0.0f
         && r.lightIndex < kDiTestMaxLights;
@@ -679,12 +612,7 @@ struct DiUnpackInput {
     uint32_t lightIndex = 0;
     float weightSum = 0.0f;
     float targetPdf = 0.0f;
-    uint32_t visR = 0;
-    uint32_t visG = 0;
-    uint32_t visB = 0;
     uint32_t M = 0;
-    int32_t distX = 0;
-    int32_t distY = 0;
     uint32_t age = 0;
 };
 
@@ -696,12 +624,6 @@ DiResSpec cpuDiUnpack(const DiUnpackInput& in) {
     r.weightSum = in.weightSum;
     r.targetPdf = in.targetPdf;
     r.M = static_cast<float>(in.M);
-    r.visX = cpuDiVisibilityFromByte(in.visR);
-    r.visY = cpuDiVisibilityFromByte(in.visG);
-    r.visZ = cpuDiVisibilityFromByte(in.visB);
-    // 落位是 16 位截断 + int16 符号扩展（输入已在 int16 域内 ⟹ 恒等）。
-    r.distX = static_cast<int16_t>(static_cast<uint16_t>(in.distX));
-    r.distY = static_cast<int16_t>(static_cast<uint16_t>(in.distY));
     r.age = in.age;
     return r;
 }
@@ -1913,51 +1835,49 @@ TEST_CASE("restir gi shader 代数：DI 灯采样契约（点光线性衰减 / �
     runCases(cases);
 }
 
-TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布局编码 + 可见性复用（**真模块** Stage 4c-2）") {
-    // 被测 = `rtgi_di_reservoir.slang` 的 encode/decode/combine/finalize/storeVisibility/
-    // reuseVisibility（引擎真模块）。期望值出处 = 上面 `DiResSpec` 一族（按规格 §2.4
-    // 的通道表手写，不抄 shader）。
+TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段布局编码（**真模块** 2026-11-13）") {
+    // 被测 = `rtgi_di_reservoir.slang` 的 encode/decode/combine/finalize/stream（引擎真模块）。
+    // 期望值出处 = 上面 `DiResSpec` 一族（按规格 §2.4 的通道表手写，不抄 shader）。
     // 🔴 这一条钉三件事：① 两张 RGBA32_UINT 的通道布局（第一张 = 样本身份与权重、
-    //    第二张 = 可见性证据）；② 三个**本仓自己定**的口径——可见性 8 位、M/age/距离不压位、
-    //    **没有有效位**（有效性解码后现算）；③ 可见性复用条件（age ∈ (0,4] 且 |dist| < 16）。
+    //    第二张 = `(M, age, 0, 0)`）；② 两个**本仓自己定**的口径——M/age 不压位、
+    //    **没有有效位**（有效性解码后现算）；③ 可见性复用已删除 ⟹ store/reuse 两个子模式
+    //    是"不适用"空槽（编号不复用，规格 §9 第 31 行）。
     const DiResSpec base{/*lightIndex=*/3u, /*u=*/0.25f, /*v=*/0.75f, /*weightSum=*/2.5f,
-        /*M=*/16.0f, /*targetPdf=*/0.4f, /*visX=*/0.0f, /*visY=*/1.0f, /*visZ=*/0.5f,
-        /*distX=*/-7, /*distY=*/9, /*age=*/3u};
+        /*M=*/16.0f, /*targetPdf=*/0.4f, /*age=*/3u};
 
     const auto setBase = [](Case& c, const DiResSpec& r) {
         c.a.pdf = static_cast<float>(r.lightIndex);
         c.a.pos = {r.u, r.v, 0.0f};
         c.a.weightSum = r.weightSum;
         c.a.M = r.M;
-        c.a.nrm = {r.targetPdf, r.visX, r.visY};
-        c.a.rad = {static_cast<float>(r.distX), static_cast<float>(r.distY), r.visZ};
+        c.a.nrm = {r.targetPdf, 0.0f, 0.0f};
+        c.a.rad = {0.0f, 0.0f, 0.0f};
         c.a.age = static_cast<float>(r.age);
     };
     const auto setIncoming = [](Case& c, const DiResSpec& r) {
         c.b.pdf = static_cast<float>(r.lightIndex);
         c.b.pos = {r.u, r.v, r.M};
         c.b.weightSum = r.weightSum;
-        c.b.nrm = {r.targetPdf, r.visX, r.visY};
-        c.b.rad = {r.visZ, static_cast<float>(r.distX), static_cast<float>(r.distY)};
+        c.b.nrm = {r.targetPdf, 0.0f, 0.0f};
+        c.b.rad = {0.0f, 0.0f, 0.0f};
         c.b.reserved30 = static_cast<float>(r.age);
     };
     // pack 子模式的期望向量（槽序见测试 shader 文件头 op21）：重量 / 目标密度落在第一张的
-    // x、y（无损位），样本身份落在 z、w，证据落在第二张。
+    // x、y（无损位），样本身份落在 z、w，第二张只装 M/age（后两格保留恒 0）。
     const auto packExpected = [](const DiPackedBits& b) {
         return std::array<float, kOutFloats>{static_cast<float>(b.lightIndex),
             static_cast<float>(b.lightIndexHighBit), static_cast<float>(b.uvLow),
-            static_cast<float>(b.uvHigh), b.weightSum, b.targetPdf, static_cast<float>(b.visR),
-            static_cast<float>(b.visG), static_cast<float>(b.visB), static_cast<float>(b.M),
-            static_cast<float>(b.distX), static_cast<float>(b.distY),
-            static_cast<float>(b.age), 1.0f, b.valid ? 1.0f : 0.0f, 1.0f};
+            static_cast<float>(b.uvHigh), b.weightSum, b.targetPdf, static_cast<float>(b.M),
+            static_cast<float>(b.age), static_cast<float>(b.reservedZ),
+            static_cast<float>(b.reservedW), 0.0f, 0.0f, 0.0f, 1.0f,
+            b.valid ? 1.0f : 0.0f, 1.0f};
     };
 
     std::vector<Case> cases;
     // ── sub 0：pack 的通道布局（C++ 按 §2.4 的通道表独立算）──
     {
-        // ① 常规槽：可见性 (0, 1, 0.5) 的 8-bit 量化值 = (0, 255, 127)。
         Case c;
-        c.name = "pack 通道布局（vis 8-bit / 灯下标无有效位）";
+        c.name = "pack 通道布局（六字段 / 灯下标无有效位 / res1 后两格恒 0）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResPack);
         setBase(c, base);
@@ -1966,15 +1886,12 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         cases.push_back(c);
     }
     {
-        // ② **不压位**：M 20000（旧 14 位口径会变 16383）、age 1000（旧 8 位口径变 255）、
-        //    屏幕距离 −300 / +300（旧 8 位口径钳到 ±127）。
+        // **不压位**：M 20000（旧 14 位口径会变 16383）、age 1000（旧 8 位口径变 255）。
         DiResSpec wide = base;
         wide.M = 20000.0f;
         wide.age = 1000u;
-        wide.distX = -300;
-        wide.distY = 300;
         Case c;
-        c.name = "pack 不压位（M/age/距离都按 32 位或 int16）";
+        c.name = "pack 不压位（M/age 都按 32 位）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResPack);
         setBase(c, wide);
@@ -1983,8 +1900,7 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         cases.push_back(c);
     }
     {
-        // ③ 被 kill 的 reservoir（weightSum = 0 = `StoreVisibility(discard=true)` 的形态）：
-        //    有效性是**现算**的判据 ⟹ [14] = 0（旧布局靠一枚 valid 位，那种写法已删除）。
+        // 无效 reservoir（weightSum = 0）：有效性是**现算**的判据 ⟹ [14] = 0。
         DiResSpec killed = base;
         killed.weightSum = 0.0f;
         Case c;
@@ -1999,36 +1915,31 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
     // ── sub 1：unpack（手工组装两张字）──
     {
         const DiUnpackInput in{/*uvLow=*/0x1234u, /*uvHigh=*/0xABCDu, /*lightIndex=*/5u,
-            /*weightSum=*/1.25f, /*targetPdf=*/0.5f, /*visR=*/255u, /*visG=*/0u,
-            /*visB=*/68u, /*M=*/400u, /*distX=*/-300, /*distY=*/1000, /*age=*/200u};
+            /*weightSum=*/1.25f, /*targetPdf=*/0.5f, /*M=*/400u, /*age=*/200u};
         const DiResSpec u = cpuDiUnpack(in);
         Case c;
-        c.name = "unpack（int16 符号扩展 + 8-bit 可见性 + uint32 M/age）";
+        c.name = "unpack（uint32 M/age 原值 + uv 定点）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResUnpack);
         c.a.pos = {static_cast<float>(in.uvLow), static_cast<float>(in.uvHigh),
             static_cast<float>(in.lightIndex)};
-        c.a.nrm = {in.weightSum, in.targetPdf, static_cast<float>(in.visR)};
-        c.a.rad = {static_cast<float>(in.visG), static_cast<float>(in.visB),
-            static_cast<float>(in.M)};
-        c.a.pdf = static_cast<float>(in.distX);
-        c.a.weightSum = static_cast<float>(in.distY);
-        c.a.M = static_cast<float>(in.age);
-        // 旧协议的 validBit 槽不再被解码消费（有效性不是位），但仍要写（哨兵要求）。
+        c.a.nrm = {in.weightSum, in.targetPdf, 0.0f};
+        c.a.rad = {static_cast<float>(in.M), static_cast<float>(in.age), 0.0f};
+        c.a.pdf = 0.0f;
+        c.a.weightSum = 0.0f;
+        c.a.M = 0.0f;
         c.a.age = 0.0f;
         c.expected = {static_cast<float>(u.lightIndex), u.u, u.v, u.weightSum, u.M, u.targetPdf,
-            u.visX, u.visY, u.visZ, static_cast<float>(u.distX), static_cast<float>(u.distY),
-            static_cast<float>(u.age), 1.0f, 0.0f, 0.0f, 1.0f};
+            static_cast<float>(u.age), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
-    // ── sub 2：combine 不选中 / 选中（可见性三件套拷贝）──
+    // ── sub 2：combine 不选中 / 选中（age 跟着样本走）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, 0.0f, 0.0f, /*weightSum=*/0.05f, /*M=*/1.0f,
-            /*targetPdf=*/9.0f, /*visX=*/1.0f, /*visY=*/0.0f, /*visZ=*/0.0f, /*distX=*/2,
-            /*distY=*/3, /*age=*/7u};
+            /*targetPdf=*/9.0f, /*age=*/7u};
         const auto [r, selected] = cpuDiCombine(base, inc, 0.99f, 0.01f);
         Case c;
-        c.name = "combine 不选中（M/weightSum 累加，可见性不动）";
+        c.name = "combine 不选中（M/weightSum 累加，age 不动）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResCombine);
         c.random = 0.99f;
@@ -2036,17 +1947,16 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         setBase(c, base);
         setIncoming(c, inc);
         c.expected = {static_cast<float>(r.lightIndex), r.weightSum, r.M, r.targetPdf,
-            static_cast<float>(r.distX), static_cast<float>(r.distY), static_cast<float>(r.age),
-            r.visX, r.visY, r.visZ, selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            static_cast<float>(r.age), selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f, /*weightSum=*/1.5f,
-            /*M=*/8.0f, /*targetPdf=*/2.0f, /*visX=*/1.0f, /*visY=*/0.0f, /*visZ=*/0.0f,
-            /*distX=*/4, /*distY=*/-5, /*age=*/7u};
+            /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
         const auto [r, selected] = cpuDiCombine(base, inc, 0.0f, 3.5f);
         Case c;
-        c.name = "combine 选中（可见性/距离/年龄一起拷）";
+        c.name = "combine 选中（age 跟着样本拷）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResCombine);
         c.random = 0.0f;
@@ -2054,8 +1964,8 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         setBase(c, base);
         setIncoming(c, inc);
         c.expected = {static_cast<float>(r.lightIndex), r.weightSum, r.M, r.targetPdf,
-            static_cast<float>(r.distX), static_cast<float>(r.distY), static_cast<float>(r.age),
-            r.visX, r.visY, r.visZ, selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+            static_cast<float>(r.age), selected ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
         cases.push_back(c);
     }
     // ── sub 3：朴素 finalize ──
@@ -2084,50 +1994,23 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         REQUIRE(std::abs(r.M - 2.0f * base.M) < 1e-5f);
         cases.push_back(c);
     }
-    // ── sub 5：storeVisibility（量化 + 清零 + discard 两档）──
-    const auto addStoreCase = [&](const char* name, float vx, float vy, float vz, bool discard) {
-        const DiResSpec r = cpuDiStoreVisibility(base, vx, vy, vz, discard);
+    // ── sub 5/6：storeVisibility / reuseVisibility **已删除**（2026-11-13，可见性复用整体下线）。
+    // 编号保留、分支"不适用"：设备侧全部槽写 0（只有 [15]=1），期望值同样全 0。
+    // 🔴 这就是"编号保留但不复用"的机器形式：旧日志/旧案号指到 5/6 时不该打到别的子模式。
+    for (const uint32_t retired : {kDiResStoreVisibility, kDiResReuseVisibility}) {
         Case c;
-        c.name = name;
+        c.name = retired == kDiResStoreVisibility
+            ? "sub5 保留槽：storeVisibility 已删除（不适用）"
+            : "sub6 保留槽：reuseVisibility 已删除（不适用）";
         c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResStoreVisibility);
+        c.selectedTargetPdf = static_cast<float>(retired);
         setBase(c, base);
-        c.b.rad = {vx, vy, vz};
-        c.b.pdf = discard ? 1.0f : 0.0f;
-        c.expected = {r.visX, r.visY, r.visZ, static_cast<float>(r.distX),
-            static_cast<float>(r.distY), static_cast<float>(r.age), r.weightSum,
-            static_cast<float>(r.lightIndex), r.M, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;  // 跑到本分支的标记（其余恒 0）
+        c.expected = e;
         cases.push_back(c);
-    };
-    addStoreCase("store 可见性（0/1/0.5 量化，age/dist 归零）", 0.0f, 1.0f, 0.5f, false);
-    addStoreCase("store 全 0 + discard（kill 样本、保留 M）", 0.0f, 0.0f, 0.0f, true);
-    addStoreCase("store 全 0 + 不 discard（样本保留）", 0.0f, 0.0f, 0.0f, false);
-    // ── sub 6：reuse 条件边界 ──
-    const auto addReuseCase = [&](const char* name, uint32_t age, int32_t dx, int32_t dy,
-                                  uint32_t maxAge, float maxDist) {
-        DiResSpec r = base;
-        r.age = age;
-        r.distX = dx;
-        r.distY = dy;
-        const auto [out, ok] = cpuDiReuseVisibility(r, maxAge, maxDist);
-        Case c;
-        c.name = name;
-        c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResReuseVisibility);
-        c.random = static_cast<float>(maxAge);
-        c.targetPdf = maxDist;
-        setBase(c, r);
-        c.expected = {ok ? 1.0f : 0.0f, out.visX, out.visY, out.visZ, 1.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-        cases.push_back(c);
-    };
-    addReuseCase("reuse age=0 拒", 0u, 3, 4, 4u, 16.0f);
-    addReuseCase("reuse age=1 收", 1u, 3, 4, 4u, 16.0f);
-    addReuseCase("reuse age=4 收（上界）", 4u, 3, 4, 4u, 16.0f);
-    addReuseCase("reuse age=5 拒（超龄）", 5u, 3, 4, 4u, 16.0f);
-    addReuseCase("reuse dist=(9,9) 收（len 12.7 < 16）", 2u, 9, 9, 4u, 16.0f);
-    addReuseCase("reuse dist=(16,0) 拒（len 16 不 < 16）", 2u, 16, 0, 4u, 16.0f);
-    addReuseCase("reuse 负距离 (符号扩展)", 2u, -9, -9, 4u, 16.0f);
+        REQUIRE(c.expected[0] == 0.0f);
+    }
     // ── sub 7：bias-corrected finalize（选中/不选中/piSum=0/pi=0）──
     {
         const float piSum0 = base.targetPdf * base.M + 0.3f * 8.0f;
@@ -2153,51 +2036,39 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
     // 🔴 阳性锚点 + 可分辨性（索引按上面 push 顺序）：
     //   [0]=pack 通道布局、[1]=pack 不压位、[2]=pack 现算有效性、[3]=unpack、
     //   [4]=combine 不选中、[5]=combine 选中、[6]=finalize、[7]=spatial、
-    //   [8..10]=store、[11..17]=reuse、[18..21]=bias。
+    //   [8]=store（已删，空槽）、[9]=reuse（已删，空槽）、[10..13]=bias、[14]=boiling 空槽。
     // ── 三条"本仓自己定的口径"各有一条**能真红**的锚点（旧布局的读法写在括号里）──
     REQUIRE(cases[0].expected[1] == 0.0f);    // 灯下标字的 bit31 恒 0：**没有有效位**
                                              // （旧布局对有效 reservoir 恒 1 ⟹ 塞回位就红）
-    REQUIRE(cases[0].expected[8] == 127.0f);  // 可见性 **8-bit**：0.5 ⟹ 127（6-bit 口径 31）
-    REQUIRE(cases[0].expected[7] == 255.0f);  // 1.0 ⟹ 255（6-bit 口径 63）
-    REQUIRE(cases[1].expected[9] == 20000.0f);  // **M 不压 14 位**（旧口径 16383）
-    REQUIRE(cases[1].expected[12] == 1000.0f);  // age 不压 8 位（旧口径 255）
-    REQUIRE(cases[1].expected[10] == -300.0f);  // 距离 int16（旧口径钳到 −127）
-    REQUIRE(cases[1].expected[11] == 300.0f);
+    REQUIRE(cases[0].expected[6] == base.M);  // M 在 res1.x（原值，不压位）
+    REQUIRE(cases[0].expected[7] == static_cast<float>(base.age));  // age 在 res1.y（原值）
+    REQUIRE(cases[0].expected[8] == 0.0f);    // res1.z 保留槽恒 0（原屏幕距离位）
+    REQUIRE(cases[0].expected[9] == 0.0f);    // res1.w 保留槽恒 0
+    REQUIRE(cases[1].expected[6] == 20000.0f);  // **M 不压 14 位**（旧口径 16383）
+    REQUIRE(cases[1].expected[7] == 1000.0f);   // age 不压 8 位（旧口径 255）
     // 有效性 = 解码后**现算**的判据：同一条 pack 路径，[14] 跟着三条判据走（没有位可查）。
     REQUIRE(cases[0].expected[14] == 1.0f);
     REQUIRE(cases[2].expected[14] == 0.0f);   // weightSum=0 ⟹ 无效
-    // unpack：int16 符号扩展（−300 / +1000）+ uint32 的 M/age 各自原值回来 + 8-bit 可见性。
-    REQUIRE(cases[3].expected[9] == -300.0f);
-    REQUIRE(cases[3].expected[10] == 1000.0f);
-    REQUIRE(cases[3].expected[4] == 400.0f);  // M
-    REQUIRE(cases[3].expected[11] == 200.0f); // age
-    REQUIRE(cases[3].expected[6] == 1.0f);    // vis.x = 255/255
-    REQUIRE(cases[3].expected[8] == cpuDiVisibilityFromByte(68u));  // vis.z = 68/255
-    // combine / finalize / spatial / store / reuse / bias：语义不变（索引比旧表右移一格）。
-    REQUIRE(cases[5].expected[10] == 1.0f);  // combine 选中
-    REQUIRE(cases[4].expected[10] == 0.0f);  // combine 不选中
-    REQUIRE(cases[5].expected[4] == 4.0f);   // 选中 ⟹ dist.x 拷 incoming
-    REQUIRE(cases[5].expected[5] == -5.0f);  // dist.y
-    REQUIRE(cases[5].expected[6] == 7.0f);   // age
-    REQUIRE(cases[5].expected[7] == 1.0f);   // vis.x（incoming）
-    REQUIRE(cases[4].expected[4] == -7.0f);  // 不选中 ⟹ dist 保留 base
-    REQUIRE(cases[9].expected[7] == 0.0f);   // store+discard: lightIndex=0
-    REQUIRE(cases[9].expected[6] == 0.0f);   // store+discard: weightSum=0
-    REQUIRE(cases[9].expected[8] == base.M); // …但 M 保留
-    REQUIRE(cases[10].expected[7] == static_cast<float>(base.lightIndex));  // 不 discard 保留样本
-    REQUIRE(cases[11].expected[0] == 0.0f);  // reuse age=0 拒
-    REQUIRE(cases[12].expected[0] == 1.0f);  // reuse age=1 收
-    REQUIRE(cases[13].expected[0] == 1.0f);  // reuse age=4 收
-    REQUIRE(cases[14].expected[0] == 0.0f);  // reuse age=5 拒
-    REQUIRE(cases[15].expected[0] == 1.0f);  // dist 12.7 < 16
-    REQUIRE(cases[16].expected[0] == 0.0f);  // dist 16 不 < 16
-    REQUIRE(cases[17].expected[0] == 1.0f);  // 负距离符号扩展后 len 仍 12.7
-    REQUIRE(cases[17].expected[2] == base.visY);  // 命中交回可见性（vis.y = 1）
-    REQUIRE(cases[18].expected[0] > 0.0f);   // bias 不选中
-    REQUIRE(cases[19].expected[0] > 0.0f);   // bias 选中
-    REQUIRE(std::abs(cases[18].expected[0] - cases[19].expected[0]) > 1e-4f);
-    REQUIRE(cases[20].expected[0] == 0.0f);  // piSum=0
-    REQUIRE(cases[21].expected[0] == 0.0f);  // pi=0
+    // unpack：uv 定点 + uint32 的 M/age 各自原值回来。
+    REQUIRE(cases[3].expected[0] == 5.0f);      // lightIndex
+    REQUIRE(cases[3].expected[3] == 1.25f);     // weightSum
+    REQUIRE(cases[3].expected[4] == 400.0f);    // M
+    REQUIRE(cases[3].expected[5] == 0.5f);      // targetPdf
+    REQUIRE(cases[3].expected[6] == 200.0f);    // age
+    // combine / finalize / spatial /（已删的 store/reuse 空槽）/ bias。
+    REQUIRE(cases[5].expected[5] == 1.0f);   // combine 选中
+    REQUIRE(cases[4].expected[5] == 0.0f);   // combine 不选中
+    REQUIRE(cases[5].expected[0] == 11.0f);  // 选中 ⟹ lightIndex 拷 incoming
+    REQUIRE(cases[5].expected[4] == 7.0f);   // age 跟着样本拷
+    REQUIRE(cases[4].expected[4] == static_cast<float>(base.age));  // 不选中 ⟹ age 保留 base
+    // 🔴 保留槽 8/9（storeVisibility / reuseVisibility 已删除）：输入摆位进来也必须恒 0。
+    REQUIRE(cases[8].expected[0] == 0.0f);
+    REQUIRE(cases[9].expected[0] == 0.0f);
+    REQUIRE(cases[10].expected[0] > 0.0f);   // bias 不选中
+    REQUIRE(cases[11].expected[0] > 0.0f);   // bias 选中
+    REQUIRE(std::abs(cases[10].expected[0] - cases[11].expected[0]) > 1e-4f);
+    REQUIRE(cases[12].expected[0] == 0.0f);  // piSum=0
+    REQUIRE(cases[13].expected[0] == 0.0f);  // pi=0
 
     // ── sub 9（保留槽）：旧判据的输入摆位进来，**不许**再产生判据 ──
     // 2026-11-13 删除沸腾过滤之后，`rtgi_di_reservoir.slang` 里已经没有 `diReservoirShouldBoil`
@@ -2288,8 +2159,7 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
     // ── sub 13：diReservoirStream（选中/不选中，M 用 sampleM，canonicalWeight 不拷）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f,
-            /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*visX=*/1.0f,
-            /*visY=*/0.0f, /*visZ=*/0.0f, /*distX=*/4, /*distY=*/-5, /*age=*/7u};
+            /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
         const auto addStream = [&](const char* name, float random, float targetPdf,
                                    float normalization, float sampleM) {
             const auto st = cpuDiStream(base, inc, random, targetPdf, normalization, sampleM);
@@ -2304,10 +2174,8 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
             setBase(c, base);
             setIncoming(c, inc);
             c.expected = {static_cast<float>(st.r.lightIndex), st.r.weightSum, st.r.M,
-                st.r.targetPdf, static_cast<float>(st.r.distX),
-                static_cast<float>(st.r.distY), static_cast<float>(st.r.age), st.r.visX,
-                st.r.visY, st.r.visZ, st.selected ? 1.0f : 0.0f, st.r.canonicalWeight, 1.0f,
-                0.0f, 0.0f, 1.0f};
+                st.r.targetPdf, static_cast<float>(st.r.age), st.selected ? 1.0f : 0.0f,
+                st.r.canonicalWeight, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
         };
         // 选中：random=0 ⟹ 选中 incoming；M 增 += sampleM(3)，不是 incoming.M(8)。
@@ -2315,15 +2183,15 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
         // 不选中：weightSum/M 仍累加，样本属性保留 base。
         addStream("stream 不选中", 0.99f, 0.01f, 0.05f, 1.0f);
         REQUIRE(std::abs(cases[cases.size() - 2].expected[2] - (base.M + 3.0f)) < 1e-6f);
-        REQUIRE(cases[cases.size() - 2].expected[10] == 1.0f);
-        REQUIRE(cases[cases.size() - 1].expected[10] == 0.0f);
-        REQUIRE(cases[cases.size() - 2].expected[11] == 0.0f);  // canonicalWeight 未从 incoming 拷
+        REQUIRE(cases[cases.size() - 2].expected[5] == 1.0f);
+        REQUIRE(cases[cases.size() - 1].expected[5] == 0.0f);
+        REQUIRE(cases[cases.size() - 2].expected[6] == 0.0f);  // canonicalWeight 未从 incoming 拷
+        REQUIRE(cases[cases.size() - 2].expected[4] == 7.0f);  // age 跟着 incoming 拷
     }
     // ── sub 14：pairwise 两步序列（canonical + 1 neighbor）──
     {
         const DiResSpec inc{/*lightIndex=*/11u, /*u=*/0.5f, /*v=*/0.25f,
-            /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*visX=*/1.0f,
-            /*visY=*/0.0f, /*visZ=*/0.0f, /*distX=*/4, /*distY=*/-5, /*age=*/7u};
+            /*weightSum=*/1.5f, /*M=*/8.0f, /*targetPdf=*/2.0f, /*age=*/7u};
         const auto addPairwise = [&](const char* name, float nn, float nc, float cn, float cc,
                                      uint32_t numSpatial, float random) {
             DiResSpec state{};
@@ -2351,9 +2219,8 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
             setIncoming(c, inc);
             c.a.pos = {cc, static_cast<float>(numSpatial), 0.0f};
             c.expected = {static_cast<float>(out.lightIndex), out.weightSum, out.M, out.targetPdf,
-                static_cast<float>(out.distX), static_cast<float>(out.distY),
-                static_cast<float>(out.age), out.visX, out.visY, out.visZ, 0.0f,
-                out.canonicalWeight, 1.0f, 0.0f, 0.0f, 1.0f};
+                static_cast<float>(out.age), out.canonicalWeight, 1.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
             cases.push_back(c);
             return out;
         };

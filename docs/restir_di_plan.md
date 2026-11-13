@@ -45,7 +45,7 @@
 | `biasCorrectionMode` | `Basic` |
 | `depthThreshold` | 0.1 |
 | `normalThreshold` | 0.5 |
-| `enableVisibilityShortcut` | false |
+| 样本年龄上限 `kMaxSampleAge` | 32（**本仓自定**；参考实现没有这条，它用可见性年龄） |
 | `enablePermutationSampling` | true（**本仓不消费**：置换采样已删除，见 §3 偏差表与规格 §9；push 字段保留只为布局稳定） |
 | `uniformRandomNumber` | 由 `JenkinsHash(frameIndex)` 逐帧给（**本仓不消费**，同上） |
 
@@ -67,11 +67,13 @@
 
 | 参数 | 值 |
 |---|---|
-| `enableFinalVisibility` | true |
-| `finalVisibilityMaxAge` | 4 |
-| `finalVisibilityMaxDistance` | 16 |
-| `reuseFinalVisibility` | true |
+| `enableFinalVisibility` | true（**每帧追恰好一根**） |
 | `enableDenoiserInputPacking` | false |
+
+> 参考实现的 shading 组还有 `finalVisibilityMaxAge = 4` / `finalVisibilityMaxDistance = 16` /
+> `reuseFinalVisibility = true` / `enableVisibilityShortcut = false` 四项。**本仓不消费、不装配**
+> （2026-11-13 删除，判决 = scope cut：可见性复用不在公开论文里；规格 §9 第 31 行）。final 每帧
+> 对被选中的样本无条件追一根射线，reservoir 不携带可见性。
 
 ### 1.5 buffer indices / 历史乒乓
 
@@ -122,11 +124,10 @@ delta 光极限口径（点光把 `1/d²` 折进 `sampleValue`，即本仓的 `r
 | `weightSum` | RIS 权重和；Finalize 后 = 1/p̂ |
 | `M` | 参与样本数（pairwise MIS 时是 float） |
 | `targetPdf` | 被选中样本的 target PDF |
-| `visibility` | 复用可见性（每通道 8-bit 量化；Basic 模式不逐样本填） |
-| `age` | 该份 reservoir 的年龄（帧） |
+| `age` | **样本年龄**：样本被首次选中起过了几帧（initial 0、temporal +1；本仓自定上限 32） |
 
-规格的 reservoir 还有 `spatialDistance` / `canonicalWeight`（pairwise MIS，§2.4），本仓 Stage 2
-视形态再定；Stage 1 不落任何 buffer。
+规格的 reservoir 还有 `canonicalWeight`（pairwise MIS，§2.4），本仓作为 pass 内暂存、不编码。
+参考实现的 `visibility` / `spatialDistance`（可见性复用）已删除（2026-11-13，规格 §9 第 31 行）。
 
 ### 2.3 pass 顺序与乒乓
 
@@ -153,10 +154,10 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 | 点光能量模型 | `flux / dist²`（常见实现，规格 §2.6 的对照面） | `color·intensity·saturate(1−dist/range)`（`pbr.slang:160-172`、`rtgi_di_light.slang` Stage 1） | **刻意不同（本仓灯模型）** | `lights.slang` / `pbr.slang` / `fillLightData`；DI 采样函数与线性衰减同一式 | Stage 1 已有纯函数与测试 |
 | 灯 buffer 容量 | 标准场景 12 盏（bistro） | 前向 `kMaxLights = 8`；DI 独立 `kDiLightMaxLights = 16` | **架构/容量 scope 已处置**（DI 用独立 buffer 16） | `lights_schema.lua` / `frame_draw_list.cppm` / `vkresources_di_lights.cppm` | 已落地（2026-11-12） |
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
-| 可见性 | `enableInitialVisibility=true` + final visibility reuse（maxAge 4 / maxDistance 16）+ `enableVisibilityShortcut`（默认 false） | DI 4c-3b：initial 追一根；temporal 只累加 `spatialDistance`；final 先复用、未命中追一根并写回。**shortcut 已接语义但默认 false**（0 可见性也保留样本）；开 = `discardIfInvisible`（lightIndex/weightSum 清 0、保留 M）。**ray-traced 仍 blocked by previous TLAS**（不写「已对齐」） | **默认档已对齐（4c-3b）** | `rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
+| 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ 写空 reservoir，不存可见性）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**。**无 boiling filter**（2026-11-13 删除；论文没有这条机制，规格 §9 第 30 行）、**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换/沸腾不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS；要接回 firefly 抑制需先有本仓读数 + 能红的判据 |
-| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似 + spatialDistance；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
-| 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：可见性 3×8-bit、`M`/`age` 各 32 位原值、屏幕距离两路 int16、两个权重按 `asuint` 无损、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
+| spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选；**`spatialDistance` 累加也已删除**（随可见性复用，规格 §9 第 31 行）。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
+| 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：`res0` = 权重/身份、`res1 = (M, age, 0, 0)`、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
 | 灯索引跨帧映射 | 灯索引翻译表（灯集合/顺序可变；规格 §9 第 13 行） | DI 4c-2：仍是 **identity**（沿用下标），兜底 = `diLightIdentityHash`（纯函数：`count` + 每灯 `color` + `params.x` 范围 + `params.y` 类型，**不含 position/direction**），**身份变 ⟹ temporal 丢一帧历史**（`historyValid=0`）。🔴 位置随 `RenderOrigin` snap 变但灯没换，不该误触发（4c-2 初版整块 1024B hash 实测一次抓图误重置 4 次，已改）。覆盖「少一盏/换一盏」，但**不做索引翻译**；残余风险 = 同槽换「类型/颜色/范围全同、位置不同」的灯不会触发（错几帧权重，不崩） | **已知偏离（hash 兜底）** | `vkresources_di_lights.cppm`、`rtgi_di_impl.cppm` | 4c-3/后续若要灯集合顺序稳定下的连续复用，才需要翻译表 |
 | 支持光源范围 | 面光 / 环境光 / IES / shaping（完整光源类型集；规格 §4.1 只列本地灯 / 无限远 / 环境 / BRDF 四类源） | Stage 1 只 point + directional | **scope cut**（面光/环境光留到后续阶段） | `rtgi_di_light.slang` 的 `type` 只有 0/1 | Stage 1 明示 |
 | previous TLAS / Raytraced bias correction | 有（可选 ray-traced 纠正） | 没有 previous TLAS ⟹ Basic bias correction | **架构约束** | `docs/restir_standard_adoption.md` §2 | 记债 |
@@ -278,6 +279,8 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
      🔴 **这条是偏离写法，4c-2 已删除**：按规格（§4.2）`age` 是**可见性信息是几帧前生成的**
      （`StoreVisibility` 归零），不是 reservoir 寿命；历史长度只由
      `historyLimit = maxHistoryLength · cur.M` 的 **M 钳制**承担。见 Stage 4c-2。
+     ⚠ 2026-11-13 起 `age` 改为**样本年龄**，并新增本仓自定的 `kMaxSampleAge = 32` 上限
+     （规格 §4.2 / §9 第 31 行）——那与这里当年那条"按 maxHistoryLength 拒绝"不是一回事。
 - **首帧 / 换代保护**：temporal 每帧读四张历史图的 generation（与 `restir_temporal` 同一机制），
   首帧或任一代变 ⟹ push `historyValid = 0` ⟹ shader 原样写 cur。⚠ 不挡的话新分配 RT 的
   **未定义内容**会被当成合法历史（不崩、不报错，偶发一个垃圾样本）。
@@ -372,13 +375,18 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   + `just gates` + 门开/门关 smoke。
 - 读数（只记录，无画质阈值）：`rtgi_di_out` 与 Stage 4b 对照 → 任务报告。
 
-## Stage 4c-2（已落地 2026-11-12）：规格位打包 + final visibility reuse + spatial 三参数 + 灯 hash
+## Stage 4c-2（已落地 2026-11-12；其中 **visibility 打包 / final visibility reuse** 已于 2026-11-13 删除）：规格位打包 + final visibility reuse + spatial 三参数 + 灯 hash
+
+> ⚠ **本节是历史记录**：reservoir 的可见性字段、`StoreVisibility`/`ReuseVisibility`、final 的
+> 复用分支与 `age` 的可见性年龄语义**已于 2026-11-13 删除**（净室口径，判决 = scope cut，规格
+> §9 第 31 行）。下面描述的是**当时**的实现与**删除前**测的读数；现状（六字段 reservoir、
+> `res1=(M,age,0,0)`、final 每帧追一根、`age` = 样本年龄 + 上限 32）见 §3 偏差表与规格 §4.4。
 
 - **reservoir 的线上表示 = 两张 `rgba32_uint`**（通道表见规格 §2.4；2026-11-13 换成本仓
-  自己的编码，函数 = `diReservoirEncode`/`diReservoirDecode`，切分 = 第一张「样本身份与权重」
-  / 第二张「可见性证据」）：
-  · `res0 = (asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`
-  · `res1 = (vis 3×8-bit, uint32(M), 两路 int16 距离, uint32(age))`
+  自己的编码，函数 = `diReservoirEncode`/`diReservoirDecode`）：
+  · `res0 = (asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`（**未变**）
+  · `res1 = (vis 3×8-bit, uint32(M), 两路 int16 距离, uint32(age))` —— **2026-11-13 已删除**，
+    现为 `res1 = (uint32(M), uint32(age), 0, 0)`；后两格保留恒 0。
   · 🔴 **为什么必须是 UINT 图**（`kRtgiDiReservoirFormat = "rgba32_uint"`）：位型经帧末
     `vkCmdBlitImage` 提交，浮点图的 blit 不承诺 NaN/负零/denormal 位保持；整数图同格式
     NEAREST blit 是逐位拷贝。`asfloat/asuint` 只准出现在 `rtgi_di_reservoir.slang` 内部。
@@ -387,17 +395,21 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   · 新增 `diReservoirStoreVisibility`（8-bit 量化 + 距离/年龄归零 + 可选 kill 保留 M）与
     `diReservoirReuseVisibility`（`age∈(0,maxAge] && length(spatialDistance)<maxDistance`）；
     `diReservoirCombine` 选中时**一起拷** visibility / spatialDistance / age（4b 漏了最后一格）。
+    🔴 **以上三个函数/字段已于 2026-11-13 删除**；`diReservoirCombine` 现在只拷 `age`。
 - **final visibility reuse**（标准 `finalVisibilityMaxAge=4` / `finalVisibilityMaxDistance=16`）：
   final 先试复用，命中 ⟹ **0 射线**、age/dist 不动；未命中 ⟹ 追**一根**、`StoreVisibility`
   （age/dist 归零）、`enableVisibilityShortcut=false`（0 可见性也保留样本）。更新后的
   reservoir 写到**新的一对 `rtgi_di_shade_res0/1`**，帧末 commit 的源从 spatial 改成 **shade**
   —— 不这样改，`StoreVisibility` 的归零永远提交不出去、reuse 恒不触发（不报错）。
+  🔴 **复用分支与 shortcut 已于 2026-11-13 删除**：final 现在**每帧无条件追一根**，写回 shade
+  的是**原样** reservoir；commit 源仍是 shade（保留这条边只为通道位置单一，不是"只有 shade 存更新"）。
 - **spatial 的邻居筛选（2026-11-13 起 = 论文口径）**：邻居数恒 = `min(numSamples, 32)`，
   不随中心 `M` 变化；邻居只按表面/材质/有效性筛选。参考实现那套
   `numDisocclusionBoostSamples` / `targetHistoryLength` / `discountNaiveSamples`
   （`M` 低时提高邻居数、`M ≤ 2` 的邻居跳过）是它在画质问题之后补的启发式、论文没有，
   **已删除**（判决 = 多余机制已删，规格 §9 第 26 行：push 三字段、`NAIVE_SAMPLING_M_THRESHOLD`
-  与两条分支一并移除，push 36B → 24B）。每个邻居仍 `r.spatialDistance += 未夹回的 offset`。
+  与两条分支一并移除，push 36B → 24B）。每个邻居当时还会 `r.spatialDistance += 未夹回的 offset`；
+  这一行**已于 2026-11-13 随可见性复用删除**（规格 §9 第 31 行）。
 - **灯集合身份 hash**：`diLightIdentityHash(lights, count)`（纯函数，零设备；定义在
   `vkresources_di_lights.cppm`）只 hash **身份字段**：`count` + 每灯 `color` + `params.x`
   （范围）+ `params.y`（类型）。**不含 `position` / `direction`** —— position 是相对
@@ -409,27 +421,27 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   触发重置（历史权重错几帧，不崩、不报错）。
 - 图：附件 13 → **15**（加 shade 两张，moment 档、full-res、storage、无历史）；pass 仍四条；
   commit 仍四条（reservoir 源 = shade）。门关 = 15 附件 / 4 pass / 4 commit 全不在。
-- 验收：`just test`（源树契约：位布局四组位移/掩码、符号扩展、store/reuse 语义、combine 三件套、
-  temporal `spatialDistance += (histPos - prevPos)`、spatial 邻居数 = `min(numSamples,32)`
-  + 只按有效性筛选（无 boost/discount，2026-11-13 起）/ 未夹回 offset、
-  final reuse 先于 trace 且 0 可见性不 discard、写 shade、图 15/4/4 + commit 源 = shade）+
-  `test-gpu`（op21 重写：pack 位布局 / unpack 手工解码 / combine / store 三档 / reuse 七档 /
-  finalize / spatial 自证 / bias-corrected 四档）+ `just gates` + 门开/门关 smoke。
-- **`age` 的语义（4c-2 起回到标准）**：`age` = 「可见性信息是几帧前生成的」，不是 reservoir
-  寿命。final 每次重新追可见性都会 `StoreVisibility`（`age/dist` 归零），稳态 age 在 0..4；
-  所以 **4a/4c-1 那条 `age >= maxHistoryLength → 丢历史` 已删除**，历史长度只由 M 钳制
-  （`maxHistoryLength · cur.M`）承担。⚠ 因此「maxAge=0 档应与 4c-1 逐字节等价」这个预期
-  **不成立**（提交的 reservoir 里 age 每帧归零、visibility 换成 final 现追那份、dist 归零，
-  历史生命周期变了），这不是打包损失。正确锚点 = op21 位级对拍 + final 着色表达式源码级
-  未变 + 首帧（`historyValid=0`）路径同式。
-- **读数口径**：`rtgi_di_out` 与 4c-1 同机位对照只记录不设阈值（visibility 复用会让 0 可见性
-  样本多活几帧）。⚠ **跨进程不逐位同**：帧锚点/绝对帧号进随机数，同二进制两次运行实测
-  3,549 / 3,686,400 字节不同（max 15、mean 0.001）—— 这是仪表噪声，别拿跨进程逐字节比对
-  当判据。
-- **量化误差**：2026-11-13 换编码后只剩**可见性每通道 8 位**一项（步长 1/255 ≈ 0.0039），
-  两个权重、灯下标、`M`、两路 int16 距离、`age` 在各自域内无损；解码→编码逐位幂等。
-  即便如此，"多写一对 reservoir"仍不必逐字节等价（可见性那一项有损 + final 会重追可见性）；
-  判据在 op21 的通道对拍与源树契约上。
+- 验收（**删除前**的口径，留作历史）：`just test`（源树契约：位布局四组位移/掩码、符号扩展、
+  store/reuse 语义、combine 三件套、temporal `spatialDistance += (histPos - prevPos)`、
+  spatial 邻居数 = `min(numSamples,32)` + 只按有效性筛选（无 boost/discount，2026-11-13 起）/
+  未夹回 offset、final reuse 先于 trace 且 0 可见性不 discard、写 shade、图 15/4/4 +
+  commit 源 = shade）+ `test-gpu`（op21 重写：pack 位布局 / unpack 手工解码 / combine /
+  store 三档 / reuse 七档 / finalize / spatial 自证 / bias-corrected 四档）。
+  2026-11-13 删除复用后：store/reuse 两档变成"不适用"空槽（编号不复用），反向往反锚点
+  = `tests/test_restir_gi.cppm`。
+- **`age` 的语义（4c-2 当时）**：`age` = 「可见性信息是几帧前生成的」。final 每次重新追可见性
+  都会 `StoreVisibility`（`age/dist` 归零），稳态 age 在 0..4；所以 4a/4c-1 那条
+  `age >= maxHistoryLength → 丢历史` 已删除，历史长度只由 M 钳制承担。⚠ 因此「maxAge=0 档应与
+  4c-1 逐字节等价」这个预期**不成立**（提交的 reservoir 里 age 每帧归零、visibility 换成 final
+  现追那份、dist 归零）。正确锚点 = op21 位级对拍 + final 着色表达式源码级未变 + 首帧路径同式。
+  🔴 **2026-11-13 起 `age` 改为样本年龄**（initial 0、temporal +1、>32 丢历史）；上述可见性年龄
+  读数是**删除前**测的，不再代表现状。
+- **读数口径（删除前测的，留作历史）**：`rtgi_di_out` 与 4c-1 同机位对照只记录不设阈值
+  （visibility 复用会让 0 可见性样本多活几帧）。⚠ **跨进程不逐位同**：帧锚点/绝对帧号进随机数，
+  同二进制两次运行实测 3,549 / 3,686,400 字节不同（max 15、mean 0.001）—— 这是仪表噪声，别拿
+  跨进程逐字节比对当判据。
+- **量化误差（4c-2 当时）**：换编码后只剩**可见性每通道 8 位**一项（步长 1/255 ≈ 0.0039）；
+  2026-11-13 删除可见性后，编码**全部无损**（UV 16+16 定点除外），解码→编码逐位幂等。
 
 ## Stage 4c-3a（已落地 2026-11-12；其中 ①② 已于 2026-11-13 删除）：permutation sampling + boiling filter + spatial Basic
 
@@ -440,8 +452,8 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 - **范围裁决（不是 scope cut）**：`TemporalAndSpatial` 默认档 = temporal
   `enablePermutationSampling=true`、boiling `enable=true/strength=0.2`、spatial
   `biasCorrectionMode=Basic`。这三件是本刀。**pairwise MIS 不是默认档**（默认是 Basic），
-  它和 `enableVisibilityShortcut`、ray-traced 纠正一起留到 **4c-3b**；ray-traced 还受
-  previous TLAS 架构约束。
+  它和（当时还没接、**已于 2026-11-13 删除的**）`enableVisibilityShortcut`、ray-traced 纠正
+  一起留到 **4c-3b**；ray-traced 还受 previous TLAS 架构约束。
 - **① temporal permutation sampling —— 已删除（4c-3c）**：当时的做法是
   `jenkinsHash(frameIndex)` 作 `uniformRandomNumber`（`rtgi_hemi.slang` 的六行整数哈希）、
   9 邻域里**只对 `i == 0`** 的 idx 在表面读取之前置换（4×4 块内双射，偏移 ±3）。
@@ -476,7 +488,11 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   预期会变（permutation 改历史采样、boiling 杀高权重闪光、spatial Basic 改归一化），
   **不调参压回去**。⚠ 如今 permutation 与 boiling 都已删除，这些读数只作历史对照。
 
-## Stage 4c-3b（已落地 2026-11-12）：pairwise MIS + visibility shortcut（**都非默认档**）
+## Stage 4c-3b（已落地 2026-11-12；其中 **visibility shortcut 已于 2026-11-13 删除**）：pairwise MIS + visibility shortcut（**都非默认档**）
+
+> ⚠ **visibility shortcut 已删除**（随可见性复用下线的同一刀；配置键 `rtgi.di_visibility_shortcut`
+> 与 final 的 `discardIfInvisible` 消费面一并移除，规格 §9 第 31 行）。下面涉及 shortcut 的
+> 描述与读数 = **删除前测的**历史记录；pairwise MIS 仍现行（默认 false）。
 
 - **范围裁决**：这两件都是**非默认 mode**。标准默认档 =
   spatial `biasCorrectionMode = Basic`、`enableVisibilityShortcut = false` ⟹ 两个新键默认
@@ -485,6 +501,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 - **配置键**（`rgl/base/runtime_config*.cppm`，相邻放 `rtgi.di` 后面）：
   · `rtgi.di_pairwise`（默认 **false**）：spatial 的 `biasCorrectionMode` 选 0/1；
   · `rtgi.di_visibility_shortcut`（默认 **false**）：final 的 `discardIfInvisible`。
+    🔴 **该键已于 2026-11-13 删除**（final 不再有 shortcut 的消费面）。
   两者都**不蕴含/不改变** `rtgi.di`（只选 mode/语义，不控制 pass 在不在图里）。
 - **reservoir 契约**：`DiReservoir` 加 `float canonicalWeight`（**pass 内暂存**，`res1.z/w` 仍 0、
   不上历史、`diReservoirCombine`/`diReservoirStream` 选中时都不拷）；新增纯函数
@@ -499,26 +516,29 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   `canonicalAtNeighbor` / `canonicalAtCanonical`，不偷懒复用 `targetPdf`）；`validSpatialSamples`
   在有效性判据之外自增（**无效 reservoir 也计入**）；邻居全部流完后补一次 canonical、再 pairwise
   finalize；以 `return` 收口 ⟹ 不会与 Basic 两轮同时跑。随机数流与 Basic 分开（53 / 7001 / 7777）。
-- **final shortcut**：只在「未命中复用、现追一根」的分支里 `StoreVisibility(..., discard)`；
-  默认 false = 0 可见性也保留样本（4c-3a 行为）。复用命中不重新 store（标准）。
+- **final shortcut（已删除，2026-11-13）**：当时只在「未命中复用、现追一根」的分支里
+  `StoreVisibility(..., discard)`；默认 false = 0 可见性也保留样本。现在 final 每帧无条件追
+  一根，没有 shortcut 分支。
 - **ray-traced bias correction 仍不实现**：需要 previous TLAS（架构约束），文档写
   blocked-by-previous-TLAS，**不**写「已对齐」。触发条件与成本已记 **债-194**（等蒙皮动画再加，
   当前 Default 档不受影响）。
-- 测试：op21 子模式 11–14（`diMFactor` 5 档、`diPairwiseMisWeight` 4 档、`diReservoirStream`
-  选中/不选中且 M 用 `sampleM`/canonicalWeight 不拷、pairwise 两步序列 2 档 + 可分辨性）；源树
-  契约（两 mode、四 target、`validSpatialSamples` 顺序、leaf 六条纯函数、shortcut 传给
-  `StoreVisibility`、默认路径与 pairwise 分支互斥）；`test_restir_di_stage2` 两键默认 false /
-  显式 true / 不蕴含 `rtgi.di`。
+- 测试（**删除 shortcut 前**的口径）：op21 子模式 11–14（`diMFactor` 5 档、
+  `diPairwiseMisWeight` 4 档、`diReservoirStream` 选中/不选中且 M 用 `sampleM`/
+  canonicalWeight 不拷、pairwise 两步序列 2 档 + 可分辨性）；源树契约（两 mode、四 target、
+  `validSpatialSamples` 顺序、leaf 六条纯函数）；`test_restir_di_stage2` 两键默认 false /
+  显式 true / 不蕴含 `rtgi.di`。2026-11-13 之后：shortcut 那几条换成反向往返锚点
+  （键/成员/`StoreVisibility` 名 `== npos`），`test_restir_di_stage2` 只剩 pairwise 一键。
 - 默认路径逐位锚：两个键 false 时 `rtgi_di_out` 与 4c-3a **逐字节相同**（Basic 未改、
   `canonicalWeight` 不打包、push 多两格 0）；跨构建抓图有帧锚噪声，读数给同源码两次运行的
   噪声作对照。
-- 读数（wetground、`rtgi_di_out`，只记录无阈值）：
+- 读数（wetground、`rtgi_di_out`，只记录无阈值，**均为删除 visibility shortcut 之前测的**）：
   · **默认档 vs 4c-3a：0 / 3,686,400 字节不同**（把工作树 rgl/ 临时 stash 回 HEAD 重建 4c-3a
     源做同树 A/B；同源码两次运行也是 0 字节）⟹ Basic 路径确实没被动；
   · `di_pairwise=true`：与默认 159,370 字节不同（4.3%），max 255，mean 1.4656；非零 52810
     （默认 53285），mean luma 7.9526（默认 7.9634）；
-  · `di_visibility_shortcut=true`：与默认 176,772 字节不同（4.8%），max 255，mean 2.5405；
-    非零 58876（6.39%），mean luma 5.4954 —— 0 可见性样本被丢弃，阴影更硬/背景更亮，符合预期。
+  · `di_visibility_shortcut=true`（**键已删除，历史读数**）：与默认 176,772 字节不同（4.8%），
+    max 255，mean 2.5405；非零 58876（6.39%），mean luma 5.4954 —— 0 可见性样本被丢弃，
+    阴影更硬/背景更亮，符合当时的预期。
 
 ## Stage 4c-3c（2026-11-13）：DI temporal 换回论文口径的**单像素重投影**
 
@@ -532,15 +552,16 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   · `rtgi_di_temporal.comp.slang`：删 `kTemporalNeighborCount` / `kTemporalNeighborRadius` /
     抖动 / `foundNeighbor` / `break`，`prevPos` 成为唯一候选；删 `uniformRandomNumber` 与
     `push.enablePermutationSampling` 的消费。**保留**：重投影与出画判定、`prevClip.w` 作期望
-    视深、`restirGiIsValidNeighbor` 表面匹配、`hist.spatialDistance += (histPos − prevPos)`
-    （单像素下恒 +0，仍保留）、M 钳制、`age += 1`、非法/无效历史原样写 `cur`、combine、
+    视深、`restirGiIsValidNeighbor` 表面匹配、M 钳制、`age += 1`、非法/无效历史原样写 `cur`、combine、
     basic bias correction、（当时还保留的）沸腾过滤 —— 后者已于 2026-11-13 删除。
+    （当时"保留"的 `hist.spatialDistance += (histPos − prevPos)` 也已于 2026-11-13 随可见性复用删除。）
   · `rtgi_di_reservoir.slang`：删 `diApplyPermutationSampling`。
   · `rtgi_hemi.slang`：删 `jenkinsHash`（唯一消费者就是置换采样）。
   · C++：`kDiEnablePermutationSampling` 删除；push 字段 `enablePermutationSampling`
     **保留不删**（跨侧布局稳定，offset 20 由 `test_compute_push_layout` 钉着），装配层写 0
     并注明"本仓不消费"；启动日志改成单像素重投影口径。
-- **不动**：`age` 语义、final 的可见性复用判据、M 钳制公式、GI 侧、reservoir 位布局。
+- **不动**（当时的边界）：M 钳制公式、GI 侧、reservoir 位布局；`age` 语义与 final 的可见性
+  复用判据当时也不动，**两者已于 2026-11-13 删除/改写**（规格 §9 第 31 行）。
   （当时"不动"清单里还有沸腾过滤；它已在 2026-11-13 的删刀里整条移除。）
 - **验收**：`just reflect && just build`（doc-check / style 0 警告）+ `just test` +
   `restir_spec_checks` / `cleanroom_gate` rc=0 + 四张 DI 锚逐位不变（期望

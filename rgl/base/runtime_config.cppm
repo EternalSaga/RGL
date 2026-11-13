@@ -1281,17 +1281,6 @@ export struct RuntimeConfig {
 	bool rtgiDiPairwise = false;
 
 	/**
-	 * DI final 的 **visibility shortcut**（configs/runtime.lua `rtgi.di_visibility_shortcut`，
-	 * 默认 **false**）。
-	 *
-	 * 规格 §5.1 的 `enableVisibilityShortcut` 默认 false（消费点 = final 的 discardIfInvisible，
-	 * §4.4）⟹ 默认 false 是**规格的默认档**。开 = "未命中复用、现追一根"的 final 追到 0 可见性时，把样本
-	 * kill（`lightIndex/weightSum` 清 0、**保留 M**）；关 = 0 可见性也保留样本（4c-3a 行为）。
-	 * **不蕴含/不改变** `rtgi.di`。
-	 */
-	bool rtgiDiVisibilityShortcut = false;
-
-	/**
 	 * RTGI **逐帧 refit TLAS** 门（configs/runtime.lua `rtgi.dynamic_tlas`，默认 **false** = 门关）。
 	 * 开 = 每帧在帧首段（与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次
 	 * 实例数组 + `vkCmdBuildAccelerationStructuresKHR`（`mode = eBuild`），于是场景里的

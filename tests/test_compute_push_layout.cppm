@@ -336,8 +336,9 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
 	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 39 枚 =
-	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH + Stage 4c-3b 的
-	// **enableVisibilityShortcut** 在 @8；12B）。
+	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH 两格；8B）。⚠ 2026-11-13
+	// 删掉 `enableVisibilityShortcut` 一格后 12B → 8B（生成物的 static_assert 跟着
+	// `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
 	CHECK(countOccurrences(text, "export struct ") == 39);

@@ -4,13 +4,20 @@
 // ## 本刀做什么 / 不做什么
 //
 // **做**：门 `rtgi.di` 开时，每个全分辨率像素对 DI 灯 buffer 的 16 个槽做一次 RIS（空槽
-// `color` 亮度 = 0 自动跳过），对选中的灯追一根初始可见性射线，然后：
+// `color` 亮度 = 0 自动跳过），对选中的灯追一根**样本有效性**射线，然后：
 //
-//   · 把 RIS 结果**归一化**（`diReservoirFinalize`）后存进 DI reservoir 的两张 full-res
-//     RGBA32_UINT（`rtgi_di_res0/1`）；
-//   · 写两张**本帧表面历史**（`rtgi_di_surf0/1`）——下一帧 temporal 的重投影遮挡校验原料。
+//   · 射线**被遮挡** ⟹ 该像素写空 reservoir（`M = 0`）—— 选中样本不可见，与"没有有效样本"
+//     同形；表面历史上一步已经写好，不受影响；
+//   · 射线**未被遮挡** ⟹ 把 RIS 结果**归一化**（`diReservoirFinalize`）后存进 DI reservoir 的
+//     两张 full-res RGBA32_UINT（`rtgi_di_res0/1`）。
 //
-// 本刀 `sampleU/V` 恒 0（面光是后续才用）、`age` 恒 0（跨帧年龄由 temporal 维护）。
+// 另外写两张**本帧表面历史**（`rtgi_di_surf0/1`）——下一帧 temporal 的重投影遮挡校验原料。
+//
+// 本刀 `sampleU/V` 恒 0（面光是后续才用）、`age` 恒 0（样本年龄由 temporal 维护）。
+//
+// 🔴 reservoir **不存可见性**：这条初始射线只决定"这个样本要不要活"，结果不写进 reservoir
+// ——final 每帧会对最终被选中的样本**无条件再追一根**（规格 §4.4）。参考实现的可见性复用
+// （reservoir 里存三通道可见性 + 屏幕距离 + 可见性年龄）已删除，判决 = scope cut，规格 §9 第 31 行。
 //
 // **不做**（4c-3）：不做 pairwise MIS、不做 permutation sampling、不做 ray-traced 纠正。
 // 最终着色由 `rtgi_di_final` 从 spatial 的 reservoir 重建（本文件**不算 O**）。
@@ -62,7 +69,7 @@
 //   2 = gbuffer_albedo                 3 = gbuffer_metalrough
 //   4 = TLAS                           5 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
 //   6 = RW `rtgi_di_res0`（**uint4**：asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked）
-//   7 = RW `rtgi_di_res1`（**uint4**：3×8-bit 可见性, M, 两路 int16 距离, age）
+//   7 = RW `rtgi_di_res1`（**uint4**：M, age, 0, 0）
 //   8 = RW `rtgi_di_surf0`（P.xyz, valid）
 //   9 = RW `rtgi_di_surf1`（N.xyz, viewDepth）
 //   22 = sceneHeader（`import scene` 带出）
@@ -99,7 +106,7 @@ struct RtgiDiInitialPush
 
 // 天空判据：逐字同 trace/temporal/atrous 的 kFarDepth（同链必须同一个数）。
 static const float kFarDepth = 0.9999;
-// 初始可见性射线的近端（与规格 §5.1 的 `brdfRayMinT = 1e-3` 同一量级；自交由 TMin 挡）。
+// 初始**样本有效性**射线的近端（与规格 §5.1 的 `brdfRayMinT = 1e-3` 同一量级；自交由 TMin 挡）。
 static const float kDiRayTMin = 0.001;
 
 [shader("compute")]
@@ -197,12 +204,13 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // ── 初始可见性（本 pass 唯一的射线）：点光到灯位置、方向光沿 toLight ──
+    // ── 初始样本有效性射线（本 pass 唯一的一条）：点光到灯位置、方向光沿 toLight ──
+    // 命中 = 选中样本被遮挡 ⟹ 写空 reservoir（`M = 0`），与"没有有效样本"同形；不存可见性。
     const float3 L = normalize(selectedSample.position - P);
     float rayTMax = kDiDistantLightDistance;
     if (selectedType == kDiLightTypePoint)
         rayTMax = max(length(selectedSample.position - P) - kDiRayTMin, 0.0);
-    float visibility = 1.0;
+    bool occluded = false;
     if (rayTMax > 0.0)
     {
         RayDesc rd;
@@ -213,19 +221,22 @@ void main(uint3 tid : SV_DispatchThreadID)
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
         q.Proceed();
-        visibility = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+        occluded = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+    if (occluded)
+    {
+        g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
+        g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
+        return;
     }
 
     // ── 存 reservoir（Stage 4a：**先归一化再存**，final shading 直接乘 weightSum）──
-    // `sampleU/V` 恒 0（delta 灯）；`age` 恒 0（temporal 才推进）。
+    // `sampleU/V` 恒 0（delta 灯）；`age` 恒 0（样本年龄从本帧开始，temporal 才推进）。
     DiReservoir r = diReservoirEmpty();
     r.lightIndex = selectedLightIndex;
     r.weightSum = rawWeightSum;
     r.M = float(M);
     r.targetPdf = selectedTarget;
-    // 可见性三通道都写同一个 0/1（DI 的灯是 delta 光，三通道可见性相同；8-bit 量化在
-    // `diReservoirEncode` 里做）。`spatialDistance`/`age` 保持 empty 的 0（本帧生成）。
-    r.visibility = float3(visibility, visibility, visibility);
     diReservoirFinalize(r);
     const DiReservoirBits bits = diReservoirEncode(r);
     g_outRes0[p] = bits.sample;

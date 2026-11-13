@@ -3,6 +3,7 @@ module;
 #include <filesystem>  // 临时 lua 落盘（GMF 例外清单成员，先例 test_gi_source）
 #include <fstream>
 #include <glm/glm.hpp>  // glm::vec4（GpuLight 字段；import 不转出 glm 名字）
+#include <sstream>
 #include <string>
 
 /**
@@ -52,6 +53,39 @@ class TempLua {
   private:
 	std::filesystem::path path_;
 };
+
+/// 仓库根 = `RGL_SHADER_SRC_DIR`（<root>/rgl/shaders）的上两级（与 test_restir_gi 同一个宏来源）。
+std::filesystem::path repoRoot() {
+	return std::filesystem::path(RGL_SHADER_SRC_DIR).parent_path().parent_path();
+}
+
+/// 读仓库内文本文件（读不到 = 空串；调用点用空串兜底断言点名）。
+std::string readRepoText(const std::string& rel) {
+	std::ifstream in(repoRoot() / rel);
+	std::stringstream ss;
+	ss << in.rdbuf();
+	return ss.str();
+}
+
+/// 去 `//` 与块注释（反向锚点必须看代码而不是注释；同 test_restir_gi::stripComments）。
+std::string stripComments(const std::string& text) {
+	std::string out;
+	out.reserve(text.size());
+	for (size_t i = 0; i < text.size();) {
+		if (text.compare(i, 2, "//") == 0) {
+			while (i < text.size() && text[i] != '\n')
+				++i;
+			continue;
+		}
+		if (text.compare(i, 2, "/*") == 0) {
+			const size_t end = text.find("*/", i + 2);
+			i = (end == std::string::npos) ? text.size() : end + 2;
+			continue;
+		}
+		out.push_back(text[i++]);
+	}
+	return out;
+}
 
 }  // namespace
 
@@ -174,20 +208,20 @@ TEST_CASE("DI 灯身份 hash：位置/方向不入 hash；颜色/范围/类型/c
 	}
 }
 
-TEST_CASE("rtgi.di 的两个非默认档：di_pairwise / di_visibility_shortcut 默认 false、不蕴含 rtgi.di") {
-	// Stage 4c-3b：两个键都是**标准默认档 = false**（Basic / 不 discard），不是 scope cut。
-	// 变异红线：任一成员默认改成 true → 本用例第一条红；`readBoolKey` 漏一行 → 显式 true 那条红；
+TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.di；di_visibility_shortcut 已删除") {
+	// Stage 4c-3b：pairwise 是**标准默认档 = false**（Basic），不是 scope cut。
+	// 变异红线：默认改成 true → 本用例第一条红；`readBoolKey` 漏一行 → 显式 true 那条红；
 	// 把键接到 `rtgi.di` 的解析上 → 「不蕴含」那条红。
+	//
+	// 🔴 2026-11-13：`rtgi.di_visibility_shortcut` 随可见性复用整套下线（判决 = scope cut，
+	// 规格 §9 第 31 行）。反向锚点 = 键表 / trace.read / 成员名一个都不许回来。
 	CHECK(RuntimeConfig{}.rtgiDiPairwise == false);
-	CHECK(RuntimeConfig{}.rtgiDiVisibilityShortcut == false);
 	{
-		TempLua f("di_pairwise_true",
-			"return { rtgi = { di_pairwise = true, di_visibility_shortcut = true } }\n");
+		TempLua f("di_pairwise_true", "return { rtgi = { di_pairwise = true } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDiPairwise == true);
-		CHECK(r->rtgiDiVisibilityShortcut == true);
-		// 🔴 两个键只选 mode/语义，不把 DI 子系统门带开。
+		// 🔴 键只选 mode，不把 DI 子系统门带开。
 		CHECK(r->rtgiDi == false);
 		CHECK(r->rtgiRestir == false);
 		CHECK(r->rtgiNrdShape == false);
@@ -198,8 +232,18 @@ TEST_CASE("rtgi.di 的两个非默认档：di_pairwise / di_visibility_shortcut 
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDi == true);
 		CHECK(r->rtgiDiPairwise == false);
-		CHECK(r->rtgiDiVisibilityShortcut == false);
 	}
+	// ── 反向锚点：已删除的键/成员不许回来（名字在源码里 `== npos`）──
+	const std::string keys = stripComments(readRepoText("rgl/base/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("rgl/base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("rgl/base/runtime_config.cppm"));
+	CHECK_MESSAGE(!keys.empty(), "读不到 runtime_config_keys.cppm");
+	CHECK_MESSAGE(!impl.empty(), "读不到 runtime_config_impl.cppm");
+	CHECK_MESSAGE(!cfg.empty(), "读不到 runtime_config.cppm");
+	CHECK(keys.find("rtgi.di_visibility_shortcut\"") == std::string::npos);
+	CHECK(impl.find("di_visibility_shortcut") == std::string::npos);
+	CHECK(impl.find("rtgiDiVisibilityShortcut") == std::string::npos);
+	CHECK(cfg.find("rtgiDiVisibilityShortcut") == std::string::npos);
 }
 
 TEST_CASE("DI 灯 buffer 容量契约：16 元素 / GpuLight 64B（与前向 kMaxLights=8 刻意分开）") {

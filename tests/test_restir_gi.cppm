@@ -3391,8 +3391,8 @@ TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / 
 }
 
 
-// ── ReSTIR DI Stage 3a 的源树契约（initial sampling 直出；不跑 GPU 也要红）──────────────
-TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c-2/3a 既有锚）") {
+// ── ReSTIR DI 的源树契约（initial/temporal/spatial/final/leaf；不跑 GPU 也要红）──────────────
+TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c-2/3a 既有锚）") {
 	const std::string di = stripComments(readShader("rtgi_di_initial.comp.slang"));
 	const std::string tmp = stripComments(readShader("rtgi_di_temporal.comp.slang"));
 	const std::string sp = stripComments(readShader("rtgi_di_spatial.comp.slang"));
@@ -3421,19 +3421,16 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 		!= std::string::npos);
 	CHECK(leaf.find("r.weightSum = r.weightSum / max(r.targetPdf * r.M, 1e-6)")
 		!= std::string::npos);
-	// 通道顺序（Stage 4c-2 起 = 规格 §2.4 的通道布局，本仓自己的编码）：
+	// 通道顺序（2026-11-13 起 = 六个逻辑字段，规格 §2.4）：
 	//   第一张 = 样本身份与权重：asuint(weightSum) / asuint(targetPdf) / lightIndex / uvPacked
-	//   第二张 = 可见性证据：vis 3×8 / M / 两路 int16 距离 / age
+	//   第二张 = 候选数与样本年龄：M / age / 0 / 0（后两格保留恒 0）
 	CHECK(leaf.find("b.sample = uint4(asuint(r.weightSum), asuint(r.targetPdf), r.lightIndex, uvPacked);")
 		!= std::string::npos);
-	CHECK(leaf.find("b.evidence = uint4(visPacked, uint(r.M), distancePacked, r.age);")
-		!= std::string::npos);
-	// 可见性 8 位 / UV 16+16 / 距离 int16 / M 与 age 各 32 位原值。
-	CHECK(leaf.find("uint(saturate(v) * float(kDiVisibilityByteMax))") != std::string::npos);
-	CHECK(leaf.find("| (diVisibilityToByte(r.visibility.y) << 8)") != std::string::npos);
-	CHECK(leaf.find("| (diVisibilityToByte(r.visibility.z) << 16)") != std::string::npos);
+	CHECK(leaf.find("b.evidence = uint4(uint(r.M), r.age, 0u, 0u);") != std::string::npos);
+	// UV 16+16 / M 与 age 各 32 位原值。
 	CHECK(leaf.find("uint(saturate(r.sampleUV.x) * float(kDiUvFixedMax))") != std::string::npos);
-	CHECK(leaf.find("| ((uint(d.y) & 0xffffu) << 16)") != std::string::npos);
+	CHECK(leaf.find("| (uint(saturate(r.sampleUV.y) * float(kDiUvFixedMax)) << 16)")
+		!= std::string::npos);
 	// 🔴 三个"本仓自己定"的口径各钉一条**反向**：压位 / 有效位 / 8 位距离都不许回来。
 	CHECK(leaf.find("kDiReservoirLightValidBit") == std::string::npos);
 	CHECK(leaf.find("0x80000000") == std::string::npos);
@@ -3441,20 +3438,22 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(leaf.find("kDiReservoirMaxAge") == std::string::npos);
 	CHECK(leaf.find("kDiReservoirMaxDistance") == std::string::npos);
 	CHECK(leaf.find("kDiReservoirVisChannelMax") == std::string::npos);
-	// 解码的符号扩展用 int16 的移位式（x 低半左移再算术右移、y 高半直接算术右移）。
-	CHECK(leaf.find("r.spatialDistance.x = int(evidence.z << 16) >> 16;") != std::string::npos);
-	CHECK(leaf.find("r.spatialDistance.y = int(evidence.z) >> 16;") != std::string::npos);
-	// store/reuse visibility 的语义。
-	CHECK(leaf.find("void diReservoirStoreVisibility(") != std::string::npos);
-	CHECK(leaf.find("r.spatialDistance = int2(0, 0);") != std::string::npos);
-	CHECK(leaf.find("r.age = 0u;") != std::string::npos);
-	CHECK(leaf.find("bool diReservoirReuseVisibility(") != std::string::npos);
-	CHECK(leaf.find("r.age > 0u && r.age <= maxAge") != std::string::npos);
-	CHECK(leaf.find("length(float2(r.spatialDistance)) < maxDistance") != std::string::npos);
-	// combine 选中时可见性三件套**一起**拷（漏 spatialDistance = reuse 条件恒真）。
+	// 🔴 **可见性复用整套已删除**（2026-11-13，判决 = scope cut，规格 §9 第 31 行）。
+	// 反向锚点 = reservoir 里连字段都没有：可见性字段/屏幕距离字段/store/reuse 函数/量化常量
+	// 一个都不许回来（旧机制的"必须有"断言在这里全部翻面）。
+	CHECK(leaf.find("visibility") == std::string::npos);
+	CHECK(leaf.find("spatialDistance") == std::string::npos);
+	CHECK(leaf.find("void diReservoirStoreVisibility(") == std::string::npos);
+	CHECK(leaf.find("bool diReservoirReuseVisibility(") == std::string::npos);
+	CHECK(leaf.find("kDiVisibilityByteMax") == std::string::npos);
+	CHECK(leaf.find("diVisibilityToByte") == std::string::npos);
+	CHECK(leaf.find("diVisibilityFromByte") == std::string::npos);
+	CHECK(leaf.find("kDiSpatialDistanceLimit") == std::string::npos);
+	// 解码：两个无损字段各回各位。
+	CHECK(leaf.find("r.M = float(evidence.x);") != std::string::npos);
+	CHECK(leaf.find("r.age = evidence.y;") != std::string::npos);
+	// combine/stream 选中时样本年龄跟着样本走（唯一随样本拷贝的"证据"字段）。
 	CHECK(leaf.find("r.lightIndex = incoming.lightIndex") != std::string::npos);
-	CHECK(leaf.find("r.visibility = incoming.visibility;") != std::string::npos);
-	CHECK(leaf.find("r.spatialDistance = incoming.spatialDistance;") != std::string::npos);
 	CHECK(leaf.find("r.age = incoming.age;") != std::string::npos);
 	// 反向：4a/4b 的旧通道布局不许回来。
 	CHECK(leaf.find("float(r.lightIndex), r.sampleUV.x, r.sampleUV.y, r.weightSum")
@@ -3468,19 +3467,23 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(leaf.find("diReservoirPack0") == std::string::npos);
 	CHECK(leaf.find("diReservoirPack1") == std::string::npos);
 	CHECK(leaf.find("diReservoirUnpack") == std::string::npos);
-	CHECK(leaf.find("uint diVisibilityToByte(float v)") != std::string::npos);
-	CHECK(leaf.find("float diVisibilityFromByte(uint b)") != std::string::npos);
 	CHECK(leaf.find("r.weightSum = asfloat(sample.x);") != std::string::npos);
 	CHECK(leaf.find("r.targetPdf = asfloat(sample.y);") != std::string::npos);
 	// 有效性四条（规格 §9 第 15 行）：现算，不是位。
 	CHECK(leaf.find("return r.M > 0.0 && r.targetPdf > 0.0 && r.weightSum > 0.0"
 		" && r.lightIndex < maxLights;") != std::string::npos);
+	// ── age 的语义（2026-11-13：**样本年龄**，不再是可见性年龄）──
+	//   ① empty = 0；② 编码/解码按 uint32 原值往返；③ initial 不碰它（恒 0）；
+	//   ④ temporal 每次 +1、超过 `kMaxSampleAge = 32` 丢历史（锚点在上面 temporal 段）。
+	CHECK(leaf.find("r.age = 0u;") != std::string::npos);
+	CHECK(leaf.find("b.evidence = uint4(uint(r.M), r.age, 0u, 0u);") != std::string::npos);
+	CHECK(leaf.find("r.age = evidence.y;") != std::string::npos);
 	// bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`，分母 0 归 0（规格 §4.2 的 basic 归一化）。
 	CHECK(leaf.find("void diReservoirFinalizeBiasCorrected(") != std::string::npos);
 	CHECK(leaf.find("r.weightSum = (denominator == 0.0) ? 0.0 : (r.weightSum * pi) / denominator;")
 		!= std::string::npos);
 
-	// ── initial：Stage 1 灯采样 + RIS + 初始可见性，**finalize 之后**写 reservoir ──
+	// ── initial：Stage 1 灯采样 + RIS + 初始**样本有效性**射线，**finalize 之后**写 reservoir ──
 	CHECK(di.find("diSamplePointLight(") != std::string::npos);
 	CHECK(di.find("diSampleDirectionalLight(") != std::string::npos);
 	CHECK(di.find("diLightTargetPdf(") != std::string::npos);
@@ -3490,6 +3493,23 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(di.find("selectionPdf") != std::string::npos);
 	CHECK(di.find("rawWeightSum") != std::string::npos);
 	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
+	// 🔴 射线仍在（样本有效性验证），但**不再存可见性**：命中 ⟹ 写空 reservoir。
+	CHECK(di.find("bool occluded = false;") != std::string::npos);
+	CHECK(di.find("if (occluded)") != std::string::npos);
+	CHECK(di.find("r.visibility") == std::string::npos);
+	CHECK(di.find("visibility") == std::string::npos);
+	// initial 不碰 `age`（empty 的 0 就是"样本年龄 0"）。
+	CHECK(di.find("r.age =") == std::string::npos);
+	// 命中那一支必须写空 reservoir（M = 0）而不是写一个 0 可见性的样本。
+	{
+		const auto occAt = di.find("if (occluded)");
+		const auto zeroAt = di.find("g_outRes0[p] = uint4(0u, 0u, 0u, 0u);", occAt);
+		const auto finalizeAt2 = di.find("diReservoirFinalize(r);", occAt);
+		REQUIRE(occAt != std::string::npos);
+		REQUIRE(zeroAt != std::string::npos);
+		REQUIRE(finalizeAt2 != std::string::npos);
+		CHECK(zeroAt < finalizeAt2);  // 遮挡 ⟹ 早退，不走存 reservoir 那一段
+	}
 	// 🔴 finalize 必须在写 reservoir **之前**（Stage 4a 的唯一语义搬家）。
 	const auto finalizeAt = di.find("diReservoirFinalize(r);");
 	const auto encodeAt = di.find("diReservoirEncode(r)");
@@ -3547,12 +3567,13 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 		!= std::string::npos);
 	CHECK(tmp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(tmp.find("kDepthThreshold = 0.1") != std::string::npos);
-	// Stage 4c-2：历史样本的屏幕距离 = 上一帧像素相对**重投影点**的偏移（不是当前像素）。
-	CHECK(tmp.find("hist.spatialDistance += (histPos - prevPos);") != std::string::npos);
-	// age 是 uint（打包是 8-bit）。
+	// `age` = **样本年龄**（uint），temporal 每次跨帧 +1。
 	CHECK(tmp.find("hist.age += 1u;") != std::string::npos);
 	CHECK(tmp.find("hist.age += 1.0;") == std::string::npos);
-	// M 钳制 / age 顺序：先钳 M、再 age++、再判 age（规格 §4.2 的顺序）。
+	// 🔴 可见性复用已删除（2026-11-13）：不再累加屏幕距离、不再有可见性年龄语义。
+	CHECK(tmp.find("spatialDistance") == std::string::npos);
+	CHECK(tmp.find("visibility") == std::string::npos);
+	// M 钳制 / age 顺序：先钳 M、再 age++、再判 age 上限（规格 §4.2 的顺序）。
 	{
 		const auto limitAt = tmp.find("const uint historyLimit = min(kMaxReservoirM");
 		const auto clampAt = tmp.find("hist.M = min(hist.M, float(historyLimit));");
@@ -3565,9 +3586,14 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 		CHECK(limitAt < clampAt);
 		CHECK(clampAt < prevMAt);
 		CHECK(prevMAt < ageIncAt);
-		// 🔴 Stage 4c-2：`age` = **可见性年龄**（final 的 StoreVisibility 归零），不是
-		// reservoir 寿命 ⟹ `age >= maxHistoryLength → 丢历史` 的拒绝必须**已删除**
-		// （4a/4c-1 的偏离写法；历史长度只由 M 钳制承担）。
+		// 🔴 2026-11-13 起：`age` = **样本年龄**，超过本仓自定的 `kMaxSampleAge = 32` 就丢历史
+		// （原样写 cur）。上限常量必须只有一处、拒绝必须紧跟在 age++ 之后。
+		CHECK(tmp.find("static const uint kMaxSampleAge = 32u;") != std::string::npos);
+		const auto ageLimitAt = tmp.find("if (hist.age > kMaxSampleAge)");
+		REQUIRE(ageLimitAt != std::string::npos);
+		CHECK(ageIncAt < ageLimitAt);
+		CHECK(tmp.find("return cur;", ageLimitAt) != std::string::npos);
+		// 反向：旧的"可见性年龄 ⟹ 不做 age 拒绝"与 maxHistoryLength 拒绝都不许回来。
 		CHECK(tmp.find("if (hist.age >= push.maxHistoryLength)") == std::string::npos);
 		CHECK(tmp.find("hist.age >= float(push.maxHistoryLength)") == std::string::npos);
 	}
@@ -3588,7 +3614,7 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	// 🔴 temporal 0 射线（可见性只在 initial（初始）与 final（最终）各一根）。
 	CHECK(tmp.find("TraceRayInline(") == std::string::npos);
 	CHECK(tmp.find("RayQuery<") == std::string::npos);
-	// ⚠ 不能拿 "spatial" 当判据：Stage 4c-2 起 temporal 里合法地出现 `spatialDistance`。
+	// ⚠ 不能拿 "spatial" 当判据：temporal 里合法地出现 `di_spatial` 以外的字样（如 `spatial` 变量名）。
 	CHECK(tmp.find("di_spatial") == std::string::npos);
 	CHECK(tmp.find("MIS") == std::string::npos);
 
@@ -3631,6 +3657,9 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(diBody.find("boilingEnabled") == std::string::npos);
 	CHECK(diBody.find("boilingStrength") == std::string::npos);
 	CHECK(diBody.find("kDiBoiling") == std::string::npos);
+	// 可见性复用的节点体侧同样不留名（2026-11-13）：参数/成员/push 赋值都不许回来。
+	CHECK(diBody.find("enableVisibilityShortcut") == std::string::npos);
+	CHECK(diBody.find("visibilityShortcut") == std::string::npos);
 	// 🔴 早退形态（正向）：守卫是第一行 `return`，`inBounds` 那个为 barrier 而生的标志不许回来。
 	CHECK(tmp.find("if (tid.x >= push.fullW || tid.y >= push.fullH)") != std::string::npos);
 	CHECK(tmp.find("const bool inBounds = tid.x < push.fullW && tid.y < push.fullH;")
@@ -3711,8 +3740,9 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(sp.find("const uint numSpatialSamples = min(push.numSamples, 32u);")
 		!= std::string::npos);
 	CHECK(sp.find("min(numSpatialSamples, 32u)") == std::string::npos);
-	// spatialDistance 累加的是**夹回前**的 offset。
-	CHECK(sp.find("r.spatialDistance += offset;") != std::string::npos);
+	// 🔴 可见性复用已删除（2026-11-13）：spatial 不再累加屏幕距离。
+	CHECK(sp.find("spatialDistance") == std::string::npos);
+	// 邻域偏移仍然照常算（夹回只影响读像素）。
 	CHECK(sp.find("const int2 offset = neighborOffset(startIdx, i);") != std::string::npos);
 	CHECK(sp.find("const int2 nb = clampNeighborToView(p + offset);") != std::string::npos);
 	// 反向：没有 Jacobian（DI 的 reservoir 是灯索引，没有次级面测度比）。
@@ -3783,10 +3813,9 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(leaf.find("r.canonicalWeight += (1.0 - w1);") != std::string::npos);
 	// canonicalWeight 是 pass 内暂存：不进编码（第二张字里没有它的位置）、解码置 0。
 	CHECK(leaf.find("r.canonicalWeight = 0.0;") != std::string::npos);
-	CHECK(leaf.find("b.evidence = uint4(visPacked, uint(r.M), distancePacked, r.age);")
-		!= std::string::npos);
+	CHECK(leaf.find("b.evidence = uint4(uint(r.M), r.age, 0u, 0u);") != std::string::npos);
 
-	// ── final：读 **spatial** reservoir，权重直接乘，**恰好一根** final visibility ──
+	// ── final：读 **spatial** reservoir，权重直接乘，**每帧无条件追恰好一根**可见性 ──
 	CHECK(fin.find("import rtgi_di_reservoir;") != std::string::npos);
 	CHECK(fin.find("g_res0.Load") != std::string::npos);
 	CHECK(fin.find("g_res1.Load") != std::string::npos);
@@ -3796,37 +3825,27 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(fin.find("diSamplePointLight(") != std::string::npos);
 	CHECK(fin.find("diSampleDirectionalLight(") != std::string::npos);
 	CHECK(fin.find("restirGiBrdfTimesNoL(N, V, L, material)") != std::string::npos);
-	// 🔴 final visibility（Stage 4c-2）：**先复用、未命中才追**，源树上只有一条射线。
-	// 复用条件：`diReservoirReuseVisibility(r, 4u, 16.0, ...)`；命中 ⟹ 0 根，未命中 ⟹ 1 根。
-	const auto reuseAt = fin.find("diReservoirReuseVisibility(r, kFinalVisibilityMaxAge,");
+	// 🔴 2026-11-13：可见性复用整套删除（判决 = scope cut，规格 §9 第 31 行）。
+	// 正向锚点 = "每帧无条件追一根"；反向锚点 = 复用分支/store/阈值常量/push 字段一个不留。
 	const auto traceAt = fin.find("TraceRayInline(");
-	const auto storeAt =
-		fin.find("diReservoirStoreVisibility(r, visibility, push.enableVisibilityShortcut != 0u);");
-	REQUIRE(reuseAt != std::string::npos);
 	REQUIRE(traceAt != std::string::npos);
-	REQUIRE(storeAt != std::string::npos);
-	CHECK(reuseAt < traceAt);   // 复用先于追踪（命中档不追）
-	CHECK(traceAt < storeAt);   // 追踪结果写回（未命中档）
 	CHECK(countOf(fin, "TraceRayInline(") == 1);
 	CHECK(countOf(fin, "RayQuery<") == 1);
-	// 规格 §4.4 的默认档：maxAge = 4 / maxDistance = 16（不许调）。
-	CHECK(fin.find("kFinalVisibilityMaxAge = 4u") != std::string::npos);
-	CHECK(fin.find("kFinalVisibilityMaxDistance = 16.0") != std::string::npos);
+	CHECK(fin.find("diReservoirReuseVisibility") == std::string::npos);
+	CHECK(fin.find("diReservoirStoreVisibility") == std::string::npos);
+	CHECK(fin.find("kFinalVisibilityMaxAge") == std::string::npos);
+	CHECK(fin.find("kFinalVisibilityMaxDistance") == std::string::npos);
+	CHECK(fin.find("enableVisibilityShortcut") == std::string::npos);
+	CHECK(fin.find("spatialDistance") == std::string::npos);
+	CHECK(fin.find("visibility") != std::string::npos);  // 局部可见性标量仍在（着色乘数）
 	CHECK(fin.find("g_tlas") != std::string::npos);
 	CHECK(fin.find("rayTMax = max(length(sample.position - P) - kDiRayTMin, 0.0)")
 		!= std::string::npos);
-	// 可见性三通道都写进 O（两路可见性在 delta 灯下相同）。
-	CHECK(fin.find("brdf * sample.radiance * visibility.x * r.weightSum") != std::string::npos);
-	// 写回更新后的 reservoir 到 shade 两张（帧末 commit 的源）。
+	// 可见性是一个标量（delta 灯三通道相同），直接写进 O。
+	CHECK(fin.find("brdf * sample.radiance * visibility * r.weightSum") != std::string::npos);
+	// reservoir 原样写到 shade 两张（帧末 commit 的源；本 pass 不改写它）。
 	CHECK(fin.find("g_shadeRes0[p] = bits.sample;") != std::string::npos);
 	CHECK(fin.find("g_shadeRes1[p] = bits.evidence;") != std::string::npos);
-	// ── Stage 4c-3b：`enableVisibilityShortcut`（默认 false = 规格 §5.1 的默认档）──
-	// push 里有一格；只喂给"未命中复用、现追一根"那一支的 `discardIfInvisible`。
-	CHECK(fin.find("uint enableVisibilityShortcut;") != std::string::npos);
-	CHECK(fin.find("diReservoirStoreVisibility(r, visibility, push.enableVisibilityShortcut != 0u);")
-		!= std::string::npos);
-	// 反向：复用命中那一支不重新 store（store 调用在追踪分支内）。
-	CHECK(fin.find("diReservoirStoreVisibility(r, visibility, true)") == std::string::npos);
 	// 反向：不和 shade 错位（输入是 spatial，不是 shade）。
 	CHECK(fin.find("g_shadeRes0.Load") == std::string::npos);
 	CHECK(fin.find("g_outRes") == std::string::npos);

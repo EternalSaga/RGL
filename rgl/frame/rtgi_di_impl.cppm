@@ -196,7 +196,7 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: di temporal full-res {}x{} / workgroup 8x8 / 历史窗长 {} / "
 			"**单像素重投影（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索、无 permutation）"
 			" + M 钳制（窗长×cur.M，上限 0x3fff）+ basic bias correction + "
-			"spatialDistance 累加（单像素下恒 +0）+ 灯身份 hash 兜底**"
+			"灯身份 hash 兜底 / 样本年龄上限 32**"
 			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
 			"tmp {} {}；论文口径，0 射线）",
 			fullExtent.width, fullExtent.height, maxHistoryLength,
@@ -321,13 +321,12 @@ void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	uint32_t diLightSlot, vk::Extent2D renderExtent, bool visibilityShortcut, bool enabled) {
+	uint32_t diLightSlot, vk::Extent2D renderExtent, bool enabled) {
 	if (!enabled)
 		return;
-	enableVisibilityShortcut = visibilityShortcut ? 1u : 0u;
 	fullExtent = renderExtent;
 	// 输出 = 直出图 + **写回**的两张 shade reservoir（storage）；输入 = spatial 的 sampled 槽 +
-	// TLAS（final visibility 一根或复用）。
+	// TLAS（final visibility 的那一根射线；每帧无条件追，无复用）。
 	const auto outTarget = ensureRtgiDiOutSlot(rtCache, renderExtent);
 	const auto spatial = ensureDiStorages<2>(rtCache, renderExtent, kDiSpatialResNames,
 		kRtgiDiReservoirFormat);
@@ -353,11 +352,10 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di final full-res {}x{} / workgroup 8x8（spatial sampled {} {} / "
 			"DI lights slot {} / TLAS slot {} / out storage {} / **shade 写回 {} {}**；"
-			"Stage 4c-2 final-vis **reuse age∈(0,4] & |spatialDistance|<16**，未命中追 1 根 / "
-			"visibility-shortcut = {}（0=标准默认保留 0 可见样本 / 1=discard）；无 ray-traced/MIS）",
+			"final-vis = **每帧无条件追 1 根**（论文口径，无复用窗口 / 无 visibility-shortcut）；"
+			"无 ray-traced/MIS）",
 			fullExtent.width, fullExtent.height, spatial[0].sampled, spatial[1].sampled,
-			diLightSlot, tlasSlot, outTarget->storage, shade[0].storage, shade[1].storage,
-			enableVisibilityShortcut);
+			diLightSlot, tlasSlot, outTarget->storage, shade[0].storage, shade[1].storage);
 }
 
 void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -367,7 +365,6 @@ void RtgiDiFinal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 	const RtgiDiFinalPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
-		.enableVisibilityShortcut = enableVisibilityShortcut,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

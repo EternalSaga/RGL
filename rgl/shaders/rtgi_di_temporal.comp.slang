@@ -10,7 +10,7 @@
 //      **同一个像素**，表面匹配通过就复用它的 reservoir。表面匹配（法向 ≥ 0.5 且线性视深
 //      相对差 ≤ 0.1，`restirGiIsValidNeighbor`）不通过 ⟹ 该处是去遮挡 / 画外，原样写 cur；
 //   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(kMaxReservoirM, maxHistoryLength · cur.M))`、
-//      `age += 1`（`age` = 可见性年龄，**不做** age 拒绝；历史长度由 M 钳制承担）；
+//      `age += 1`（`age` = **样本年龄**），超过 `kMaxSampleAge = 32` 的历史直接丢（原样写 cur）；
 //   ④ Combine（从空起，规格 §4.2）+ **basic bias correction**：
 //        `pi = state.targetPdf`、`piSum = state.targetPdf · cur.M`；
 //        在**上一帧表面**（worldPos/normal/viewDepth，来自表面历史）上现算
@@ -29,12 +29,20 @@
 // 的额外偏差与两条只为搜索服务的随机流。本仓选论文口径，判决 = **scope cut**
 // （规格 §9 登记；何时接回 = 需要更强的解遮挡处理时）。
 //
-// 于是本 pass 的时域流只剩一条：`prevPos` 本身。`hist.spatialDistance += (histPos − prevPos)`
-// 因此恒为 **+0**，但仍保留这一行 —— spatial 还在往这个字段上累加，语义是"可见性/样本被
-// 生成处相对重投影点的偏移"（见下节）。
+// 于是本 pass 的时域流只剩一条：`prevPos` 本身。
+// （参考实现另有一条 `hist.spatialDistance += (histPos − prevPos)` 的累计，随可见性复用一起
+//  删除，2026-11-13；见下节。）
 //
-// **不做**（4c-3b）：pairwise MIS（非默认 mode）、`enableVisibilityShortcut`、ray-traced
-// 可见性纠正（需要 previous TLAS）。本 pass 仍 **0 射线**。
+// **不做**（4c-3b）：pairwise MIS（非默认 mode）、ray-traced 可见性纠正（需要 previous TLAS）。
+// 本 pass 仍 **0 射线**。
+//
+// ## `age` = 样本年龄，超 32 帧丢历史（本仓自定上限）
+//
+// `age` 记的是**这条样本被首次选中起过了几帧**：initial 生成时 0，temporal 每跨一帧 +1。
+// 参考实现把 `age` 当可见性年龄（由 final 的可见性写回归零、用于可见性复用窗口），那条语义
+// 已随可见性复用删除。本仓保留一个**样本年龄上限** `kMaxSampleAge = 32u`：超过就扔历史、
+// 原样写 cur。⚠ 这条上限是**本仓自定的**，参考实现没有它（它用可见性年龄）；理由是限制
+// 一条样本无限期累积过权（M 钳制同时仍在起作用）。
 //
 // ## 🔴 本 pass 没有沸腾过滤（boiling filter，2026-11-13 删）
 //
@@ -43,11 +51,11 @@
 // 第 30 行。⚠ 早退形态也跟着回来了：没有 `groupshared` 就没有 barrier，越界线程在 `main`
 // 首行直接 return（越界写 storage image 仍是内存破坏，守卫留在写之前）。
 //
-// ## Stage 4c-2：可见性三件套（visibility / spatialDistance / age）开始跨帧携带
+// ## Stage 4c-2 起的携带面（可见性复用已删除，2026-11-13）
 //
-// 本 pass 把候选像素相对重投影点的偏移累进 `hist.spatialDistance`（`histPos - prevPos`；
-// 单像素重投影下恒 +0，见文件头）。`visibility` / `age` 由 final 在写回时维护
-// （`shade_res` → 帧末 commit → 下一帧的 hist）。
+// reservoir 跨帧只携带样本身份/权重/`M`/`age`。参考实现的"可见性三件套"（visibility /
+// spatialDistance / age 作为可见性年龄）已按净室口径删除：本 pass 不再累加 `spatialDistance`，
+// final 每帧无条件追一根可见性（规格 §4.4 / §9 第 31 行）。
 //
 // ## 🔴 表面历史契约（Stage 4c-1 起，写端 = `rtgi_di_initial`）
 //
@@ -62,9 +70,8 @@
 //
 // ## 🔴 历史无效 / 出画 / 表面不匹配 ⟹ **原样写 cur**
 //
-// 这几支不重新归一化，直接把 `cur` 解码再编码写出去。解码→编码是**逐位幂等**的：可见性
-// 解码值是 `k/255`（`float(k)/255·255` 对 256 个字节值精确回到 k）、UV 是 `k/65535`、
-// `weightSum`/`targetPdf`/`M`/`age`/距离本来就是无损字段。
+// 这几支不重新归一化，直接把 `cur` 解码再编码写出去。解码→编码是**逐位幂等**的：
+// UV 是 `k/65535`，`weightSum`/`targetPdf`/`M`/`age` 本来就是无损字段。
 // 理由 = 自证口径：**历史无效那一档必须与 Stage 3b 逐位等价**（同一个 finalized 估计量）。
 // 若这里也跑一遍 combine+bias-corrected finalize，`raw → raw/(t·M) → ·(t·M) → /(t·M)` 会引入
 // 额外舍入，"等价"就只剩"近似"。这几支是唯一的逐位保证点，别顺手统一成一条路。
@@ -113,7 +120,7 @@ struct RtgiDiTemporalPush
     uint fullH;
     uint frameIndex;       // 帧号（随机数哈希的时间输入，与 initial 的乘数分开）
     uint maxHistoryLength; // 时域窗长 = M 钳制的乘数（规格 §5.1 的 20）。⚠ 不是 age 上限：
-                           // `age` 是**可见性**年龄，由 final 的 StoreVisibility 归零。
+                           // 样本年龄上限是 shader 里的 `kMaxSampleAge`（本仓自定 32）。
     // 1 = 上一帧历史可用；0 = 首帧 / 历史图换代（新图内容未定义）。
     // 🔴 与 GI 链的 `restir_temporal` 同一条机制（节点体读 generation 判）：新分配的 RT 内容
     // 是**未定义**的，不挡就会把"随机位模式"当成合法历史（不崩、不报错，只是偶发一个垃圾样本）。
@@ -152,6 +159,9 @@ static const float kDepthThreshold = 0.1;
 // 溢出护栏（存储早就不按 14 位压了，M 是 uint32 无损），实际窗长 20 × 每帧 16 个候选 ≈ 336
 // 远够不着。**不要**把它读成"打包位宽"——那是旧布局的痕迹。
 static const uint kMaxReservoirM = 0x3fffu;
+// 样本年龄上限（**本仓自定**；参考实现没有这条，它用的是"可见性年龄"）。超过就丢历史、
+// 原样写 cur：限制一条样本被无限期搬运。M 钳制仍在同一支里独立起作用。
+static const uint kMaxSampleAge = 32u;
 
 /// 上一帧表面（新契约：valid 在 surf0.w）。
 struct DiHistSurface
@@ -267,10 +277,6 @@ DiReservoir temporalResample(int2 p)
     // ── ③ 历史 reservoir：有效性 + M 钳制 + age（顺序按规格 §4.2：先钳 M、再 age++）──
     DiReservoir hist = diReservoirDecode(g_histRes0.Load(int3(histPos, 0)),
         g_histRes1.Load(int3(histPos, 0)));
-    // 可见性/样本被生成处与当前像素的屏幕距离 = 上一帧的那个像素相对**重投影点**的偏移
-    // （规格 §4.2 的 `spatialOffset = idx − prevPos`）。单像素重投影下 `idx == prevPos` ⟹
-    // **恒 +0**；这一行**保留**：spatial 还在往这个字段上累加，"相对重投影点"的口径由它承载。
-    hist.spatialDistance += (histPos - prevPos);
     if (!diReservoirIsValid(hist, maxLights))
     {
         return cur;
@@ -279,11 +285,11 @@ DiReservoir temporalResample(int2 p)
     const uint historyLimit = min(kMaxReservoirM, uint(float(push.maxHistoryLength) * cur.M));
     hist.M = min(hist.M, float(historyLimit));
     const float prevM = hist.M;  // 🔴 bias correction 的 piSum 吃**钳制后**的 M
-    // `age` = **可见性信息是几帧前生成的**（规格 §4.2 的 `age` 语义），由 final
-    // 在重新追可见性时 `StoreVisibility` 归零。它**不是** reservoir 寿命 ⟹ 这里没有
-    // `age >= maxHistoryLength → 丢历史` 的拒绝（4a/4c-1 那条是偏离，4c-2 删除）；历史长度
-    // 只由上面 `historyLimit = maxHistoryLength × cur.M` 的 **M 钳制**承担。
+    // `age` = **样本年龄**（首次被选中起过了几帧）。超过 `kMaxSampleAge` 就丢历史、原样写 cur
+    // —— 上限是本仓自定的（参考实现没有，它用可见性年龄）；M 钳制仍独立承担窗长。
     hist.age += 1u;
+    if (hist.age > kMaxSampleAge)
+        return cur;
     const GpuLight histLight = g_diLights[hist.lightIndex];
     const uint histType = uint(round(histLight.params.y));
     if (restirGiLuminance(histLight.color.rgb) <= 0.0

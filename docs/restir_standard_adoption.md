@@ -221,9 +221,10 @@
 - **Stage 4c-1（已落地 2026-11-12）**：temporal **9 邻域** + `historyLimit` M 钳制 +
   **basic bias correction** + surface history 改 `(prevWorldPos, valid)` /
   `(normal, viewDepth)`。细节与读数 → `docs/restir_di_plan.md` 的 Stage 4c-1 节。
-- **Stage 4c-2（已落地 2026-11-12）**：reservoir 改成两张 `rgba32_uint`（当时的通道布局
-  逐位对齐外部实现；**2026-11-13 已换成自研编码**，见本节末条）+ **final visibility reuse**
-  （age ∈ (0,4]、|spatialDistance| < 16；未命中追一根并写回）+ final 写回 `rtgi_di_shade_res0/1`
+- **Stage 4c-2（已落地 2026-11-12；其中 visibility 打包 / final visibility reuse 已于 2026-11-13 删除）**：
+  reservoir 改成两张 `rgba32_uint`（当时的通道布局逐位对齐外部实现；**2026-11-13 已换成自研编码**，
+  见本节末条）+ **final visibility reuse**（age ∈ (0,4]、`\|spatialDistance\| < 16`；未命中追一根并
+  写回；**2026-11-13 已删除**，见本节"可见性复用删除"条）+ final 写回 `rtgi_di_shade_res0/1`
   （commit 源 → shade）+ spatial 邻居筛选（**2026-11-13 起只剩表面/材质/有效性**：当时的
   boost 8 / targetHistoryLength 0 / discountNaiveSamples 1 三条启发式已删除，见下条）+ 灯集合
   **身份** hash（count/color/range/type，不含位置/方向；变 ⟹ 丢一帧历史）。细节 →
@@ -233,11 +234,11 @@
   filter（0.2 ⟹ 41×，组内 barrier 重构；**2026-11-13 已删除**，见下方"删沸腾"那条与
   `docs/restir_di_plan.md`）、spatial Basic bias correction（两轮 `pi/piSum`）。
   细节 → `docs/restir_di_plan.md` 的 Stage 4c-3a 节。
-- **Stage 4c-3b（已落地 2026-11-12）**：两件**非默认档** —— spatial pairwise MIS
-  （`rtgi.di_pairwise`，默认 false = Basic）与 `enableVisibilityShortcut`
-  （`rtgi.di_visibility_shortcut`，默认 false）；两者关闭时与 4c-3a 逐位相同。
-  **ray-traced bias correction 仍 blocked by previous TLAS**（不写"已对齐"）。细节 →
-  `docs/restir_di_plan.md` 的 Stage 4c-3b 节。
+- **Stage 4c-3b（已落地 2026-11-12；其中 visibility shortcut 已于 2026-11-13 删除）**：两件**非默认档**
+  —— spatial pairwise MIS（`rtgi.di_pairwise`，默认 false = Basic）与 `enableVisibilityShortcut`
+  （`rtgi.di_visibility_shortcut`，默认 false；**键与消费面 2026-11-13 已删除**）；pairwise 关闭时
+  与 4c-3a 逐位相同。**ray-traced bias correction 仍 blocked by previous TLAS**（不写"已对齐"）。
+  细节 → `docs/restir_di_plan.md` 的 Stage 4c-3b 节。
 - **temporal 换回论文口径（2026-11-13）**：DI 时域复用从"参考实现特有的 9 邻域抖动搜索 +
   `i==0` 的 permutation sampling"换成**单像素重投影**（`prevPos` 是唯一候选，表面匹配不过就
   原样写 cur）。`jenkinsHash` / `diApplyPermutationSampling` 删除，push 里
@@ -246,10 +247,15 @@
   `docs/restir_di_plan.md` Stage 4c-3c。四张门锚逐位不变（DI 产物无消费者）。
 - **编码换轨（2026-11-13）**：DI reservoir 的两张图换成**本仓自己的通道布局**（规格 §2.4）——
   第一张 = 样本身份与权重 `(asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`，
-  第二张 = 可见性证据 `(可见性 3×8 位, uint32(M), 两路 int16 距离, uint32(age))`；
-  **没有有效位**，有效性解码后现算；函数 `diReservoirEncode`/`diReservoirDecode`/
-  `diVisibilityToByte`/`diVisibilityFromByte`（"包 0/包 1" 那套命名删除）。四张门锚
+  第二张 = `(uint32(M), uint32(age), 0, 0)`；**没有有效位**，有效性解码后现算；函数
+  `diReservoirEncode`/`diReservoirDecode`（"包 0/包 1" 那套命名删除）。四张门锚
   （交付档 / restir / restir_spatial / di）逐位不变（DI 产物无消费者）。
+- **可见性复用删除（2026-11-13）**：reservoir 不再存可见性三通道/屏幕距离/可见性年龄
+  （字段回到六个），`diReservoirStoreVisibility` / `diReservoirReuseVisibility` 与两个 8-bit
+  量化函数删除；spatial 不再累加 `spatialDistance`；final **每帧无条件追恰好一根**（无复用窗口、
+  无 `enableVisibilityShortcut`）；`age` 改为**样本年龄**（initial 0、temporal +1，本仓自定上限
+  `kMaxSampleAge = 32`）。判决 = **scope cut**（论文没有复用），登记 → 规格 §9 第 31 行；
+  细节 → `docs/restir_di_plan.md` Stage 4c-2 的历史注记。四张门锚逐位不变（DI 产物无消费者）。
 - **之后**：Stage 5 = 把 DI 对次级面的着色接 GI 初始样本（替换/补充 K=4 余弦候选）。
 - **全链都在渲染图内**：DI 的 pass/附件/commit 全部由 `rtgi.di` 门控的图声明产生，没有
   离线/测试专用路径；门关 = 15 张附件 + 4 条 pass + 4 条 commit 都不在。
@@ -282,7 +288,8 @@
      2026-11-12 已落 Stage 1-4c-3b（灯采样、独立 16 槽灯 buffer、initial/temporal/spatial/
      final-visibility reuse、规格位打包、spatial 三参数、灯身份 hash、spatial Basic、
      pairwise MIS 与 visibility shortcut 两个非默认档；其中 permutation 与 boiling 两个
-     参考实现特有的增强均已于 2026-11-13 删除，规格 §9 第 29/30 行）；
+     参考实现特有的增强均已于 2026-11-13 删除，规格 §9 第 29/30 行；**final-visibility reuse /
+     规格位打包里的可见性通道 / visibility shortcut 也于 2026-11-13 删除**，规格 §9 第 31 行）；
      ray-traced 纠正仍 blocked by previous TLAS。Stage 5 才把 DI 对次级面的着色接 GI
      初始样本，替换/补充本仓的 K=4 余弦候选。
   6. previous TLAS / Raytraced bias correction：架构约束；Basic 已对齐，记债。
