@@ -37,19 +37,13 @@
 
 #include <opencv2/core.hpp>
 
+#include "rtgi_gates.h"  // 采集面/去噪尾的共用词汇（kRtgiAttachment + 日志指纹表 + nrdBuildNotice）
+#include "rtgi_motion_metric.h"  // 逐级结果表要吃的两族读数（亮度分布 / 尖峰突出度）
+
 namespace RGL::imgqa {
 
 /// 弧度 → 度（表与守卫都按度打印/判，命令行按 rad 收）。
 inline constexpr double kRtgiMotionRad2Deg = 57.29577951308232087680;
-
-/// 采集的 GI 链尾附件名（引擎侧唯一出处 = `rgl/scene/render_graph_contracts.cppm` 的
-/// `kRtgiDiffuseFullName`；imgqa 不链 rgl，同值重抄，先例 = `kTaaFeedbackLabel`）。
-/// 两个 TU 都用它（采集吃它、表回显它），所以住本头而不是任一 TU。
-constexpr const char* kRtgiAttachment = "rtgi_diffuse_full";
-/// 实时链在场性的日志指纹（引擎侧出处 = `rgl/frame/rtgi_realtime_denoise.cppm` 的 upsample 行
-/// 与 `rgl/scene/render_graph_rtslot.cppm` 的槽行；匹配与打印共用这一份字面量）。
-constexpr const char* kRtgiLogUpsample = "rtgi: realtime upsample";
-constexpr const char* kRtgiLogDiffuseFull = "rtgi_diffuse_full";
 
 /// 运动激励的两种形态（互斥；为什么互斥 → `-h` 与 `cmdRtgiMotion` 的用法行）。
 enum class RtgiMotionStimulus {
@@ -72,12 +66,37 @@ struct RtgiMotionStimulusSpec {
     }
 };
 
+/// 一条「本跑必须真出现过的日志指纹」在一臂日志里的命中情况（G2 的原料）。
+/// 存**命中行数 + 首行原文**而不是只存 bool：守卫红时要能说出「我找的是这条，日志里没有」，
+/// 绿时要能说出「它是这一行」（否则一声「在」不能区分「链真在图里」与「needle 写宽了」）。
+struct RtgiMotionLogHit {
+    std::string needle;   ///< 要找的子串（唯一出处 = `rtgi_gates.h` 的指纹表）
+    std::string what;     ///< 它证明什么（红时直接给读者看）
+    int lines = 0;        ///< 命中行数（0 = 本臂日志里没出现过）
+    std::string sample;   ///< 首个命中行的原文（截断到 120 字符，够认即可）
+};
+
 /// 一臂引擎日志的扫描结果（G2/G4 的原料；口径同 `rtgi_dolly.h` 的同名结构）。
 struct RtgiMotionLogScan {
     int errorLines = 0;
     int vvlLines = 0;
-    bool upsample = false;     ///< 日志有 `rtgi: realtime upsample`（实时链在图里）
-    bool diffuseFull = false;  ///< 日志有 `rtgi_diffuse_full`（采的那条附件存在）
+    /// 与 `rtgiRequiredLogNeedles()` 那份清单**同序同数**（G2 逐条判 `lines > 0`）。
+    std::vector<RtgiMotionLogHit> hits;
+    /// 本臂日志里有 `rtgi restir:`（= 这条臂跑的是 ReSTIR 生产段）。**不参与 G2 求值**：
+    /// 它存在的理由只有一条 —— 两臂里只有一臂为真时，两臂的**同名附件装的不是同一个量**
+    /// （对照臂 = 入射 L，ReSTIR 臂 = 已乘 BRDF 的出射 radiance；文件与函数名见
+    /// `rtgi_motion.cpp::printDomainCaveat`）。那句话必须由引擎报的这条事实撑着，
+    /// 不能由「调用侧知道自己在 `--config-b` 里写了什么」撑着（用被测量证明被测量）。
+    bool restirArm = false;
+};
+
+/// 这一跑采**哪一面**、装**哪条尾**（两臂同一份 ⟹ 表与守卫吃的是同一把尺）。
+/// 默认值 = 加这两个旋钮之前的唯一形态（GI 链尾 + 自研尾），缺省档逐位兼容靠它。
+struct RtgiMotionCapture {
+    std::string attachment = kRtgiAttachment;  ///< CLI 原文（`delivery`/`swapchain`/空 = 交付面）
+    bool nrd = false;                          ///< 真 NRD 尾（蕴含 restir + nrd_shape）
+    /// 去噪尾的档位名（表与 -h 都按这一句回显；两档之外没有第三档）。
+    [[nodiscard]] const char* tailName() const { return nrd ? "真 NRD 尾" : "自研尾"; }
 };
 
 /**
@@ -123,6 +142,38 @@ struct RtgiMotionAbSummary {
     double maxMeanD = 0.0;
 };
 
+/**
+ * 一次运行的**不变量**（单面跑与逐级跑共用；两臂、各级都是同一份）。
+ *
+ * 为什么要把它们收成一个结构而不是继续往函数签名上加参数：`--ladder` 起，「一跑」变成
+ * 「N 个采集面各一跑」，而激励/锚点/帧数/边缘带分位**必须**在 N 跑之间逐字相同 —— 那正是
+ * 逐级表能横向比的前提（帧驱动激励 = 帧号纯函数 ⟹ 同一个绝对锚点就是同一台相机、同一串
+ * 抖动相位）。参数摊在签名上时，「某一处少传了一枚 warm」编译能过、表也照样出，只是那一级的
+ * 锚点不同 = 整张表静默失去可比性。收成一枚 = 只有一处能定它。
+ */
+struct RtgiMotionRun {
+    std::string configDir;   ///< A 臂配置基底（绝对路径）
+    std::string configBDir;  ///< B 臂配置基底（空 = A/A 自检）
+    std::string outRoot;     ///< 输出根（绝对；单面跑写 `arm_a`/`arm_b`，逐级跑再按面分目录）
+    std::string profileBase; ///< `buildRglDir()`：profile 目录的公共前缀
+    RtgiMotionStimulusSpec stim;
+    uint32_t anchor = 0;     ///< 绝对帧锚（= kBurstAnchorBase + warm）
+    uint32_t burst = 0;
+    double edgePct = 0.90;
+    [[nodiscard]] bool aaMode() const { return configBDir.empty() || configBDir == configDir; }
+};
+
+/// 一个采集面的一跑之结果（逐级汇总表的原料；**读数 + 守卫结论**，不含画质判断）。
+struct RtgiMotionLevelResult {
+    std::string attachment;          ///< 采集面（CLI 原文）
+    RtgiLumaDistribution distA{};    ///< 臂 A 的亮度分布（帧数 0 = 没采到）
+    RtgiLumaDistribution distB{};
+    RtgiSpikeProminence spikeA{};    ///< 臂 A 的边缘带时域残差尖峰突出度
+    RtgiSpikeProminence spikeB{};
+    bool collected = false;          ///< 两臂都采到了才算 false（那一行的比值全是「—」）
+    bool guardsOk = false;           ///< 那一跑六道守卫是否全绿
+};
+
 /// 报告 = 同时进 stdout 与 result.txt 的**同一份**文本（两份各写一遍迟早漂成两个结论）。
 /// 形态与 `rtgi_dolly.h` 的同名结构一致；提到本头是为了两个 TU 共用一份，不抄第二份。
 struct RtgiMotionReport {
@@ -154,9 +205,30 @@ struct RtgiMotionReport {
 [[nodiscard]] double rtgiMotionFoldDeg(double deg);
 
 /// 跑六道仪器守卫（住 `rtgi_motion_guards.cpp`）。返回守卫是否全绿——本命令**没有画质阈值**，
-/// 非零退出的唯一途径就是这里红。
+/// 非零退出的唯一途径就是这里红。`capture` = 这一跑采的那一面 + 那条尾：G2 按它现算
+/// 「该出现哪几行日志」（判据随采集口径分岔，见 `rtgi_gates.h`）。
 bool runRtgiMotionGuards(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMotionArm& b,
-    const RtgiMotionStimulusSpec& stim, uint32_t anchor, uint32_t burst, bool aaMode,
-    const RtgiMotionAbSummary& ab);
+    const RtgiMotionStimulusSpec& stim, const RtgiMotionCapture& capture, uint32_t anchor,
+    uint32_t burst, bool aaMode, const RtgiMotionAbSummary& ab);
+
+// ── 逐级清单与逐级汇总表（住 `rtgi_motion_ladder.cpp`；拆缝理由见那个 TU 的头注）──────
+// 三个都是**纯函数**（字符串进、字符串/表出，不碰引擎不碰磁盘）⟹ selftest 闭式直测。
+// 「一面之内的一跑」（两臂采集 + 表 + 守卫）不抬进本头：它的调用点与定义同 TU
+// （`cmdRtgiMotion` 的逐级循环就在 `rtgi_motion.cpp`），抬出来只会多一处能被绕过的入口。
+
+/// 逗号分隔的面名清单（去空白、跳空段）。`--ladder` 与单枚 `--attachment` 共用这一支笔。
+[[nodiscard]] std::vector<std::string> rtgiMotionSplitFaces(const std::string& spec);
+
+/// `--ladder` 的规格 → 采集面清单：交付面的两个别名（delivery/swapchain/空值）归一成
+/// `delivery`，同名面只留一次（跑两遍 = 白付两次引擎进程，还会在表里冒充两级）。
+[[nodiscard]] std::vector<std::string> rtgiMotionLadderLevels(const std::string& ladderSpec);
+
+/// 第 `index` 面的产物子目录名（「序号_面名」：序号让目录按采集序排，面名让人不打开 result.txt
+/// 也知道里面是哪一面）。
+[[nodiscard]] std::string rtgiMotionLevelDir(size_t index, const std::string& attachment);
+
+/// 逐级汇总表（两臂的 mean/p50/p95/削顶/压黑/尖峰突出度 + 比值，一面一行）。
+void printRtgiMotionLadderTable(
+    RtgiMotionReport& r, const std::vector<RtgiMotionLevelResult>& levels);
 
 }  // namespace RGL::imgqa

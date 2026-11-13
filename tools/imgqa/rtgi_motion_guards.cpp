@@ -21,10 +21,16 @@
 //       ⚠ 分辨力取决于 Δframe：位置与帧计数是相邻两次 RPC（读序两臂相同 ⟹ 系统性偏差相消），残余
 //       ±1 帧；Δframe 实测 ~10² 帧 ⟹ ≤1%，5% 留五倍余量。`--burst 2` 时 Δframe 掉到 ~20，±1 帧
 //       就是 5% —— 真红在这里先看表里那列 Δframe，别先怀疑激励。
-//   G2 实时链在场：引擎日志必须有 `rtgi: realtime upsample` 与 `rtgi_diffuse_full` 行。附件不在图里
-//     连拍自己会 404，本守卫多抓的是另一种形态：链在图里但实时门没开（门关的 fallback 行同样含
-//     `rtgi_diffuse_full` 字样，而 `rtgi: realtime upsample` 只在实时门开时才有）⟹ 没有它 = 采的是
-//     探针 GI 或图里没这条链。两档通用，一字未改。
+//   G2 被测链 + 采集面 + 去噪尾 三者都在场：判据原料 = `rtgi_gates.h/.cpp` 那张「这一跑该出现
+//     哪几行引擎日志」的清单（纯函数、selftest 闭式直测），本条只判「清单里每一条都真出现过」，
+//     并逐条打印命中行数与首行原文（绿的那声「在」因此带着物证）。缺一条即红。
+//     🔴 2026-11-13 加 `--attachment` / `--nrd` 时这条**收紧**而不是放松：
+//       · 旧版认两条固定字面量，其中第二条是**裸附件名** —— 门关时那条 1×1 fallback 行也含它
+//         （旧注释自己写了这件事，全靠第一条兜住）。新版面指纹取「`<附件名> (`」这个槽行形态，
+//         fallback 行（`rtgi_diffuse_full fallback: 1x1 …`）喂不饱它。
+//       · 换面/换尾时清单**整套换掉**而不是摘几条：自研尾查 `rtgi: realtime atrous`，`--nrd` 查
+//         `rtgi: nrd_external` + `rtgi restir:`（后者是蕴含前置，NRD 臂里没有它就是装配没成）。
+//       · 清单与扫描条目数不同 = 当场红（采集与守卫用的不是同一份采集口径时，逐条判定会拿错条目）。
 //   G3 两臂对齐：burst 中点 yaw 两臂差 < 0.01°（各臂 yawPre + 实测每帧角外推到中点帧）——**两档都判**。
 //     推拉档那里 yaw 恒定，所以这条量的是「两臂启动朝向同不同」，**再追加**一条同形式的中点
 //     **位置**对齐：各臂用自己的实测沿视线速率把 position 外推到同一个绝对中点帧，两臂距离 ≤
@@ -188,15 +194,45 @@ bool guardStimulus(RtgiMotionReport& r, const char* name, const RtgiMotionArm& a
         : guardStimulusDolly(r, name, arm, stim.dollyMeterPerFrame);
 }
 
-/// G2：实时链在场（每臂）。两档通用，判据本体一字未改。
-bool guardRealtimeChain(RtgiMotionReport& r, const char* name, const RtgiMotionArm& arm)
+/// G2：被测链 + 采集面 + 去噪尾 三者都在场（每臂）。
+///
+/// 判据原料**不在本 TU**：那张「这一跑该出现哪几行」的清单由 `rtgiRequiredLogNeedles(采集面, 尾)`
+/// 现算（唯一出处 = `rtgi_gates.h/.cpp`，被 selftest 闭式直测）。本 TU 只判「清单里每一条都
+/// 真出现过」，缺一条即红。
+/// 🔴 与旧版的差别是**收紧**，不是放松：
+///   · 旧版只认两条固定字面量（`rtgi: realtime upsample` + `rtgi_diffuse_full`），且第二条是
+///     **裸附件名** —— 门关时那条 1×1 fallback 行也含它（旧注释自己就写了这件事，靠第一条兜住）。
+///     新版面指纹取「`<附件名> (`」这个**槽行形态**，fallback 行喂不饱它（它写的是
+///     `rtgi_diffuse_full fallback: 1x1 …`，没有紧跟的左括号）。
+///   · 换采集面/换去噪尾之后清单**随之换一套**（自研尾查 `rtgi: realtime atrous`；`--nrd` 查
+///     `rtgi: nrd_external` + `rtgi restir:`），而不是把判据摘掉几条让它绿。
+///   · 每一条都打印「命中几行 + 首行原文」，绿的那声「在」因此带着物证，不是一句断言。
+bool guardChainPresent(RtgiMotionReport& r, const char* name, const RtgiMotionArm& arm,
+    const RtgiMotionCapture& capture)
 {
-    const bool ok = arm.log.upsample && arm.log.diffuseFull;
-    r.print("  G2 实时链在场（臂 %s）：\"%s\"=%s｜\"%s\"=%s … %s\n", name, kRtgiLogUpsample,
-        arm.log.upsample ? "在" : "**缺**", kRtgiLogDiffuseFull,
-        arm.log.diffuseFull ? "在" : "**缺**", ok ? okText(true)
-                                                  : "**FAIL：采的不是实时 GI 链（探针 GI / 图里没这条"
-                                                    "链 / 实时门没开）**");
+    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(capture.attachment, capture.nrd);
+    // 扫描产物与清单**必须同序同数**（`scanEngineLog` 按清单逐条扫）。不同数 = 采集与守卫用的
+    // 不是同一份清单（例如日志是在换面之前扫的），那时逐条判定会拿错条目 ⟹ 直接红并点名。
+    if (arm.log.hits.size() != need.size()) {
+        r.print("  G2 被测链与采集面在场（臂 %s）… **FAIL：清单 %zu 条、扫描 %zu 条不同数"
+                "（采集与守卫用的不是同一份采集口径，逐条判定无从谈起）**\n",
+            name, need.size(), arm.log.hits.size());
+        return false;
+    }
+    bool ok = true;
+    for (const auto& hit : arm.log.hits)
+        ok = ok && hit.lines > 0;
+    r.print("  G2 被测链与采集面在场（臂 %s｜面 = %s｜尾 = %s｜要求 %zu 条日志全命中）… %s\n", name,
+        rtgiFaceLabel(capture.attachment).c_str(), capture.tailName(), need.size(), okText(ok));
+    for (const auto& hit : arm.log.hits) {
+        r.print("      \"%s\" %s（%d 行）｜%s\n", hit.needle.c_str(),
+            hit.lines > 0 ? "在" : "**缺**", hit.lines, hit.what.c_str());
+        if (hit.lines > 0)
+            r.print("          命中行：%s\n", hit.sample.c_str());
+        else
+            r.print("          🔴 这一行没出现 ⟹ 采的**不是**它声称的那条链 / 那一面（三种可能："
+                    "图里没这条链 / 实时门没开、拿的是 1x1 fallback / 装的是另一条去噪尾）。\n");
+    }
     return ok;
 }
 
@@ -334,16 +370,17 @@ bool guardNonDegenerate(RtgiMotionReport& r, const char* name, const RtgiMotionA
 }  // namespace
 
 bool runRtgiMotionGuards(RtgiMotionReport& r, const RtgiMotionArm& a, const RtgiMotionArm& b,
-    const RtgiMotionStimulusSpec& stim, uint32_t anchor, uint32_t burst, bool aaMode,
-    const RtgiMotionAbSummary& ab)
+    const RtgiMotionStimulusSpec& stim, const RtgiMotionCapture& capture, uint32_t anchor,
+    uint32_t burst, bool aaMode, const RtgiMotionAbSummary& ab)
 {
-    r.print("\n── 仪器守卫（激励 = %s）──\n",
-        stim.kind == RtgiMotionStimulus::Yaw ? "偏航 frame_yaw" : "推拉 frame_dolly");
+    r.print("\n── 仪器守卫（激励 = %s｜采集面 = %s｜尾 = %s）──\n",
+        stim.kind == RtgiMotionStimulus::Yaw ? "偏航 frame_yaw" : "推拉 frame_dolly",
+        rtgiFaceLabel(capture.attachment).c_str(), capture.tailName());
     bool ok = true;
     ok = guardStimulus(r, "A", a, stim) && ok;
     ok = guardStimulus(r, "B", b, stim) && ok;
-    ok = guardRealtimeChain(r, "A", a) && ok;
-    ok = guardRealtimeChain(r, "B", b) && ok;
+    ok = guardChainPresent(r, "A", a, capture) && ok;
+    ok = guardChainPresent(r, "B", b, capture) && ok;
     const bool aligned = guardAlignment(r, a, b, stim, anchor, burst);
     ok = aligned && ok;
     ok = guardClean(r, a, b) && ok;

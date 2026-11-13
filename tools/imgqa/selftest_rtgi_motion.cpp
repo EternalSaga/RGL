@@ -553,6 +553,11 @@ void checkRtgiMotionAll(Checker& c)
     checkRtgiMotionDollyRate(c);
     checkRtgiMotionRegistration(c);
     checkRtgiMotionWholeTurn(c);
+    // 本轮加的两块：① 跨仪器共用件（G2 的日志指纹表 / 采集面映射 / `--ladder` 清单）；
+    // ② 度量层新增的两个读数算子（亮度分布 / 尖峰突出度）。挂在这里而不是另占一条
+    // `cmdSelftest` 路由位，理由与 `checkRtgiDollyAll` 同一条：汇总路由函数已正好 120 代码行上限。
+    checkRtgiGatesAll(c);
+    checkRtgiMotionLevelsAll(c);
     // 同族的下一台仪器（`rtgi-dolly`：RPC 推拉机位）。挂在这里而不是另占一条 `cmdSelftest`
     // 路由位，理由与 `checkGiAbAll` 同一条：汇总路由函数已正好 120 代码行上限。两台的度量层
     // 共用 `rtgi_motion_metric` 那几个算子 ⟹ 断言相邻排着，红了也能一眼看出是不是共用的那把尺坏。

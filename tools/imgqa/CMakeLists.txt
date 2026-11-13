@@ -263,6 +263,18 @@ add_executable(imgqa
     # `checkRtgiMotionAll` 挂在 `testRtgiGridWeak` 体内（`cmdSelftest` 已 120 代码行上限，
     # 先例 = `checkGiAbAll`）。
     selftest_rtgi_motion.cpp
+    # 本轮（采集面 / 去噪尾 / 逐级采集）新增两层的自检段，都由 `checkRtgiMotionAll` 调用
+    # （`cmdSelftest` 已正好 120 代码行上限；先例 = `checkRtgiDollyAll`）：
+    #   · `selftest_rtgi_gates.cpp` = 被测 = `rtgi_gates.cpp` + `rtgi_motion_ladder.cpp`：G2 的
+    #     判据原料（清单按采集面/尾整套分岔）+ 🔴「门关 fallback 行喂不饱面指纹」这条收紧的
+    #     反向半边 + 采集面→RPC 字段映射 + `--ladder` 清单解析 + 挂号（`--attachment` 默认值 =
+    #     「缺省档逐位兼容」的机器形态）。
+    #   · `selftest_rtgi_motion_levels.cpp` = 被测 = `rtgi_motion_metric.cpp` 新增的两个读数算子
+    #     （亮度分布的四像素闭式图 / 尖峰突出度的分母纪律与计数两侧）。分文件的判据不是行数偏好：
+    #     `selftest_rtgi_motion.cpp` 已 413 代码行，再塞就贴 500 红线，而两段的被测算子与变异红线
+    #     不同轴。全部闭式不启引擎。
+    selftest_rtgi_gates.cpp
+    selftest_rtgi_motion_levels.cpp
     # `rtgi-dolly` 纯度量层（`rtgi_dolly_metric.cpp`）的自检段：阶梯位姿「只平移不转」/ 位移由
     # 下标乘出来（往返两腿逐位相同，用 == 钉）/ 锚点时序表单调与非法抛 / 描述统计的 NaN 剔除与
     # 常数·单帧跳变·线性趋势三组闭式 / 滞后比的分母不足出声 / 历史在场性三态两端 / 像移换算闭式
@@ -690,8 +702,19 @@ add_executable(imgqa
     # 改——这一批正是「激励多一档、只有 G1/G3 跟着分岔」，两种改动的 diff 挤在一个文件里会互相淹掉。
     # 同一条缝的先例 = `rtgi_dolly.cpp` / `rtgi_dolly_report.cpp` / `rtgi_dolly_guards.cpp`。
     # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion.h`（词汇）/ `rtgi_motion_metric.h`（度量）。
+    # `rtgi_gates.{h,cpp}` = **两台 RTGI 仪器共用**的起跑前构建门确认（`nrdBuildNotice`，从
+    # `rtgi_dolly.cpp` 逐字搬入，搬移无损性 = 函数体 23 行逐行相同）+ 「这一跑该出现哪几行引擎
+    # 日志」的指纹表（`rtgiRequiredLogNeedles`，G2 的判据原料，被 selftest 闭式直测）。
+    # 拆出来的判据 = 输入/输出与生命周期阶段：它读的是构建产物与引擎日志，不认识任何一台仪器的
+    # 采集时序；抄两份 = 一台改了文案另一台静默不跟。
+    rtgi_gates.cpp
     rtgi_motion_metric.cpp
     rtgi_motion.cpp
+    # `rtgi_motion_ladder.cpp` = `--ladder` 的采集面清单解析 + 逐级汇总表（本轮定位「两臂亮度差
+    # 从哪一级开始出现」的产出面）。拆 TU 的判据 = 改动原因不同：这里改的是「允许写哪些面名、
+    # 表要哪几列」，与「一面之内怎么起引擎、两臂怎么对齐」无关；三个函数都是纯函数（不碰引擎、
+    # 不碰磁盘）⟹ selftest 直测。先例 = `rtgi_dolly_report.cpp` 与采集 TU 那一刀。
+    rtgi_motion_ladder.cpp
     rtgi_motion_guards.cpp
     # `rtgi-dolly`（RPC 推拉机位的运动态 RTGI 量具：逐档 `POST /camera` 写位姿 + 绝对帧锚采一张，
     # 出逐行 meanLuma / 相邻帧差 / 静态参考差 Δ(a) / 往返差 Δ(b)，只出数 + 七道仪器守卫，无画质

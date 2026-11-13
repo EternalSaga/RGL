@@ -292,7 +292,8 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
                  b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
                  a.integer("--burst"), a.number("--yaw"), a.number("--dolly"), a.has("--yaw"),
-                  a.number("--edge-pct"), a.get("--out"));
+                 a.number("--edge-pct"), a.get("--attachment"), a.has("--attachment"),
+                 a.has("--nrd"), a.get("--ladder"), a.get("--out"));
          } },
         // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
         // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有

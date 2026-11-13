@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1248
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1297
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -360,5 +360,17 @@ void checkRtgiMotionAll(Checker& c);
 // 描述统计口径 / 线性趋势与滞后比 / 位姿阶梯「只平移」与往返逐位相同 / 锚点时序表 / 像移换算 /
 // 历史在场性三态 / 第 15 枚配置门 / 挂号），全部闭式不启引擎，逐条说明见其 TU 头注。
 void checkRtgiDollyAll(Checker& c);
+
+// —— `rtgi_gates.*` + `rtgi_motion_ladder.*`（两台 RTGI 仪器**共用**的那一层）——
+// 由 `checkRtgiMotionAll` 调用（同上：`cmdSelftest` 的 120 代码行上限）。缝 = 被测层：
+// G2 的判据原料（「这一跑该出现哪几行引擎日志」的清单）+ 采集面 → RPC 字段的映射 +
+// `--ladder` 清单解析。全部闭式不启引擎，逐条说明与变异红线见其 TU 头注。
+void checkRtgiGatesAll(Checker& c);
+
+// —— `rtgi_motion_metric.cpp` 本轮新增的两个**读数算子**（亮度分布 / 尖峰突出度）——
+// 与 `checkRtgiMotionAll` 分文件的原因不是行数偏好：`selftest_rtgi_motion.cpp` 已 413 代码行，
+// 再塞 60+ 条就贴 500 红线，而两段的被测算子与变异红线不同轴（那一段钉字节域统计与配置门，
+// 这一段钉分位下标口径与「分母为 0 不许编比值」）。同样由 `checkRtgiMotionAll` 调用。
+void checkRtgiMotionLevelsAll(Checker& c);
 
 }  // namespace RGL::imgqa

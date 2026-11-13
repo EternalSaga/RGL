@@ -1142,11 +1142,22 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
  * @param dollyMeterPerFrame 推拉激励（**米/帧**，写进 camera.lua `frame_dolly`；0 = 不用这档）
  * @param yawSupplied      命令行**显式**给了 `--yaw`（两枚激励互斥的判据之一：`--dolly` 与非零
  *                         的显式 `--yaw` 同时出现 = 响亮拒绝，一台仪器不跑两套时序前提）
+ * @param attachment       采集面（`--attachment`）：具名附件原样，`delivery`/`swapchain`/空值 =
+ *                         交付面后缓冲。注册表默认 = `rtgi_diffuse_full`（= 加这个旋钮之前的
+ *                         唯一形态 ⟹ 缺省档逐位兼容）
+ * @param attachmentSupplied 命令行**显式**给了 `--attachment`（与 `--ladder` 互斥的判据：两者都
+ *                         给就有两种「这一跑采哪一面」的说法）
+ * @param nrd              `--nrd` = 注入 `rtgi.nrd_external`（蕴含 restir + nrd_shape）跑真 NRD 尾。
+ *                         构建没带 `RGL_NRD=ON` ⟹ **起跑前**抛，不静默回落到自研尾
+ * @param ladderSpec       `--ladder` 的采集面清单（逗号分隔）。非空 = 逐级模式：同一张锚点/激励
+ *                         表下逐面各起一次引擎，末尾多一张逐级汇总表（回答「差异从哪一级开始
+ *                         出现」）。空 = 单面跑（`--attachment` 那一面）
  * @return 0 = 守卫全绿（读数可用，好坏不归本命令判）；1 = 守卫红或采集失败；2 = 用法错
  */
 int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
     int burst, double yawRadPerFrame, double dollyMeterPerFrame, bool yawSupplied,
-    double edgePct, const std::string& outDir);
+    double edgePct, const std::string& attachment, bool attachmentSupplied, bool nrd,
+    const std::string& ladderSpec, const std::string& outDir);
 
 /**
  * **RPC 推拉机位的运动态 RTGI 量具**（`rtgi-dolly`，只出数 + 七道仪器守卫，🔴 无画质阈值、无 GT）：

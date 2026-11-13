@@ -126,6 +126,55 @@ struct RtgiMotionAbStat {
     const std::vector<cv::Mat>& lumasB);
 
 /**
+ * 一臂的**亮度分布**（全 burst；逐级附件对表的主读数：只看 meanLuma 分不清「整体压暗」与
+ * 「分布挪了个尾巴」，而削顶/压黑大的那一臂的均值本身还是被字节域吃掉的结果）。
+ *
+ * 口径：`mean` / `p50` / `p95` 都是**逐帧算再对帧取均值**——不是把全 burst 的像素池化成
+ * 一条 14.7M 样本的分布再取分位。池化那条在数值上没有更「真」（帧间本来就稳，见 rtgi-motion
+ * 的逐帧表），却要多一次全量排序；而「对帧取均值」这句话写在这里，读者不会把它读成分布本身。
+ * 分位下标 = `percentileOf`（与边缘带 / temporal-* 族同一条 `p·n` 口径）；削顶/压黑 =
+ * `rtgiClipFractions`（与 `rtgi-dolly` 共用那一份），**一个算子都不抄第二份**。
+ */
+struct RtgiLumaDistribution {
+    double mean = 0.0;      ///< 逐帧 meanLuma 的均值
+    double p50 = 0.0;       ///< 逐帧中位亮度的均值
+    double p95 = 0.0;       ///< 逐帧 p95 亮度的均值
+    double clipHi = 0.0;    ///< 逐帧「≥254 占比」的均值（**削顶**）
+    double clipLo = 0.0;    ///< 逐帧「==0 占比」的均值（**压黑**）
+    int64_t frames = 0;     ///< 参与统计的帧数（0 = 空序列 ⟹ 上面全是 NaN）
+    [[nodiscard]] bool empty() const { return frames == 0; }
+};
+/// 空序列 / 任一帧不是 CV_64FC1 = 抛（同本层「不足就抛，不出数」的纪律；`frames==0` 那种
+/// 「全 NaN 的读数」只留给「样本在但统计量无从算」，不留给「根本没采到」）。
+[[nodiscard]] RtgiLumaDistribution rtgiMotionLumaDistribution(const std::vector<cv::Mat>& lumas);
+
+/**
+ * **尖峰突出度**（一列逐帧读数 → 「最尖的那一帧比本底尖多少 + 有几帧尖」）。
+ *
+ * 为什么不能用均值做三臂对照（本轮实测逼出来的口径，写死在这里免得下一轮又去比均值）：
+ * 时域残差的均值会被「大部分帧都平静」摊平，而肉眼看到的闪烁是**少数几帧的边缘尖峰**。
+ * 均值方向与肉眼相反的那次读数 → `build/rgl/rtgi_motion_ab_pull/result.txt`。
+ * 于是判据换成两条同源的数：
+ *   · `prominence = peak / baseline`（baseline = 中位数 = 「本底」，peak = 最尖那一帧）
+ *   · `spikes` = `x ≥ factor × baseline` 的帧数（factor 默认 1.8）
+ * 两条都是**相对量**，跨臂/跨档可比，而它不比「谁更亮」，只比「谁更尖」。
+ * 🔴 分母口径写死：baseline ≤ 0（本底全零 = 附件没内容 / 全黑帧）时 `prominence` 与 `spikes`
+ * 一律**无定义**（NaN / −1），不做 0÷0 的粉饰——「没有本底」与「尖峰为零」是两件事。
+ * NaN 一律先剔除（首帧无前帧、空带帧都是 NaN）；剔到空集 ⟹ 全 NaN + samples=0。
+ */
+inline constexpr double kRtgiMotionSpikeFactor = 1.8;
+struct RtgiSpikeProminence {
+    double baseline = kRtgiMotionNaN;   ///< 本底 = 中位数
+    double peak = kRtgiMotionNaN;       ///< 最尖的一帧
+    double prominence = kRtgiMotionNaN; ///< peak / baseline（baseline ≤ 0 ⟹ NaN）
+    int64_t spikes = -1;                ///< ≥ factor×baseline 的帧数；**−1 = 无从判**
+    int64_t samples = 0;                ///< 参与统计的帧数（NaN 已剔除）
+    [[nodiscard]] bool defined() const { return samples > 0 && baseline > 0.0; }
+};
+[[nodiscard]] RtgiSpikeProminence rtgiMotionSpikeProminence(const std::vector<double>& xs,
+    double factor = kRtgiMotionSpikeFactor);
+
+/**
  * **推拉（dolly）激励的在场性读数**（G1 推拉档的判据本体；纯函数、无图、无引擎 ⟹ 与字节域
  * 那些算子同侧，被 selftest 闭式直测）。
  *

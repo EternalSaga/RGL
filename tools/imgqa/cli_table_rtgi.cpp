@@ -42,16 +42,12 @@ std::vector<SubcommandSpec> rtgiHitsSpecs()
     };
 }
 
-std::vector<SubcommandSpec> rtgiMotionSpecs()
+/// `rtgi-motion` 的 flag 表（从 `rtgiMotionSpecs` 拆出：加完 `--attachment` / `--nrd` /
+/// `--ladder` 三枚后该函数 148 代码行 > 120 红线，而表本身是**口径**——拆走的是排版不是语义。
+/// 先例 = 同文件的 `rtgiDollyFlags()` / `rtgiDollyHelp()`）。
+std::vector<FlagSpec> rtgiMotionFlags()
 {
     return {
-        /* rtgi-motion */
-        SubcommandSpec{
-            "rtgi-motion",
-            "**运动态 RTGI 量具**：相机做帧号纯函数的匀速运动（`--yaw` 偏航 / `--dolly` 推拉，两档"
-            "互斥）下连拍 GI 链尾附件 rtgi_diffuse_full，出逐帧噪声/时域残差 + A/B 对比"
-            "（🔴 只出数、无 GT、无画质阈值；A/A = 仪器自检）",
-            {
                 FlagSpec{"--config", "configs",
                     "A 臂配置基底（相对路径按工程根展开）。副本**强制** runtime.lua headless=true "
                     "+ rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true，并写入选中"
@@ -86,22 +82,80 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
                     FlagKind::Number},
                 FlagSpec{"--edge-pct", "0.90", "边缘带 = 当前帧梯度幅值 ≥ 该分位（0.90 = 梯度最高的 10%）",
                     FlagKind::Number},
-                FlagSpec{"--out", "build/rgl/rtgi_motion",
-                    "输出目录：result.txt（逐帧表 + 汇总 + 守卫结论）+ arm_a/ arm_b/ 两个 PNG burst",
+                FlagSpec{"--attachment", "rtgi_diffuse_full",
+                    "**采集面**。缺省 = `rtgi_diffuse_full`（GI 链尾，= 加这个旋钮之前的唯一形态 ⟹"
+                    " 缺省档逐位兼容）｜`delivery` / `swapchain` / 空值 = **交付面后缓冲**（RPC 不传"
+                    " attachment，走 `capture_sink.cppm::writeCapturePng` 的 fallback 那条路）｜其它"
+                    "值 = 具名附件，逐级采集用得上：`rtgi_accum`（时域累积后，**只有对照臂的图里有**，"
+                    "ReSTIR 臂不申报那五张）→ `rtgi_fixed`（两臂共同的第一格：对照臂 = history_fix 的"
+                    " 输出，ReSTIR 臂 = `restir_resolve` 的输出）→ `rtgi_atrous_a` → `rtgi_atrous_b`"
+                    " → `rtgi_diffuse` → `rtgi_diffuse_full` → `delivery`。⚠ 半分辨率那几级采出来是"
+                    " 640×360（不是 1280×720），空间噪声类读数跨级不可比，亮度分布类可以。"
+                    "🔴 **同名附件在两臂里不一定是同一个量**（见 notes 的「两臂不同域」那条）",
+                    FlagKind::String, true},
+                FlagSpec{"--nrd", nullptr,
+                    "注入 `rtgi.nrd_external = true`（蕴含 `rtgi.restir` + `rtgi.nrd_shape`）跑**真"
+                    " NRD** 尾，与默认的自研 à-trous 尾对照。需 `RGL_NRD=ON` 的构建：起跑前读"
+                    " `build/CMakeCache.txt` 确认，不满足就**当场报错**、**不静默回落到自研尾**"
+                    "（回落 = 拿自研尾的数去报「NRD 的运动态」）。守卫 G2 随之改查 `rtgi: nrd_external`"
+                    " + `rtgi restir:` 两行。可与 `--dolly` / `--attachment` 同时用",
+                    FlagKind::Bool},
+                FlagSpec{"--ladder", "",
+                    "**逐级采集**：逗号分隔的采集面清单（例 `rtgi_fixed,rtgi_atrous_a,rtgi_atrous_b,"
+                    "rtgi_diffuse_full,delivery`）。每一面各起一次引擎，但**共用同一张锚点/激励表**"
+                    "（激励 = 帧号纯函数 ⟹ 同一个绝对锚点就是同一台相机、同一串抖动相位），末尾并出"
+                    "一张逐级汇总表：mean/p50/p95/削顶/压黑 + B/A 比值 + 两臂的时域残差尖峰突出度"
+                    "——回答「两臂的差异从**哪一级**开始出现」。与 `--attachment` 互斥（两个采集口径）；"
+                    "某一面在某臂的图里不存在时那一行按「**缺**」出并保留引擎原文，其余面照跑",
                     FlagKind::String},
-            },
-            {
+                FlagSpec{"--out", "build/rgl/rtgi_motion",
+                    "输出目录：result.txt（逐帧表 + 汇总 + 守卫结论）+ arm_a/ arm_b/ 两个 PNG burst"
+                    "（逐级模式改成每面一个子目录 `1_<面名>/`、`2_<面名>/`…）",
+                    FlagKind::String},
+    };
+}
+
+/// `rtgi-motion` 的长帮助段（同上：口径正文与 flag 表分开，两个函数各自可读；
+/// `--attachment` / `--nrd` / `--ladder` 三枚旋钮的口径全文都在这里）。
+std::vector<const char*> rtgiMotionHelp()
+{
+    return {
                 "**只出数**：没有任何画质阈值，读数的「好/坏」不归本命令判。非零退出的唯一途径 = "
                 "六道仪器守卫红（G1 激励在场：**判据与激励匹配**——偏航档 Δyaw/Δframe ≈ --yaw（容差 "
                 "5%+0.01°），推拉档 = 引擎回显 position 的**沿视线**分量速率 ≈ --dolly（带符号比，"
                 "反号也红）+ **侧向残差 ≈ 0** + yaw/pitch 前后差 < 1e-3 度（= 证明全程只平移，口径同 "
                 "rtgi-dolly 的 G1）；相机没动 = 激励键没生效（lua 侧拼错键是静默的）= 整张表作废。"
-                "G2 实时链在场：日志必须有 `rtgi: realtime upsample` 与 `rtgi_diffuse_full` 行，没有 = "
-                "采的是探针 GI；G3 两臂对齐：中点帧 yaw 差 < 0.01°（**两档都判**），推拉档**再加**一条"
-                "中点位置对齐（≤ 2 帧的推拉量 + 1e-6 m），否则 A/B 无意义；G4 两臂日志 [error]=0 且 "
-                "VVL=0；G5 A/A 模式两臂 PNG 逐位相同；G6 画面非退化：meanLuma>0 且 spatialNoise>0，"
-                "全黑/全平在表里也是一片 0.0000 = 假绿的图像形态。加推拉档时**一条都没放松**，G3 是"
-                "加了条件）。",
+                "G2 **被测链 + 采集面 + 去噪尾三者都在场**：判据原料 = `rtgi_gates.cpp` 那张「这一跑"
+                "该出现哪几行引擎日志」的清单（纯函数、selftest 闭式直测），本条只判「清单里每一条都"
+                "真出现过」并逐条打印命中行数与首行原文。缺一条即红。默认档要求三行：`rtgi: realtime "
+                "upsample`（实时链在图里）+ `rtgi: realtime atrous`（自研尾装了）+ "
+                "`\"rtgi_diffuse_full (\"`（**这一面的槽行**）。`--nrd` 时第二行换成 "
+                "`rtgi: nrd_external` + `rtgi restir:`。🔴 这一条是**收紧**不是放松：旧版认的是"
+                "**裸附件名**，而门关时那条 `rtgi_diffuse_full fallback: 1x1 …` 也含它（全靠另一条"
+                "兜住）；新版按面查「`<附件名> (`」这个槽行形态，fallback 行喂不饱。G3 两臂对齐："
+                "中点帧 yaw 差 < 0.01°（**两档都判**），推拉档**再加**一条中点位置对齐（≤ 2 帧的推拉"
+                "量 + 1e-6 m），否则 A/B 无意义；G4 两臂日志 [error]=0 且 VVL=0；G5 A/A 模式两臂 PNG "
+                "逐位相同；G6 画面非退化：meanLuma>0 且 spatialNoise>0，全黑/全平在表里也是一片 "
+                "0.0000 = 假绿的图像形态。加推拉档/换面/换尾时**一条都没放松**（G3 是加了条件）。",
+                "**🔴 两臂的 `rtgi_diffuse_full` 不是同一个量**（读到「两臂 meanLuma 差 2 倍」这类数"
+                "之前先读这段，否则一定解释错）。工具在两臂的生产段不同时会自己打一段「两臂不同域」"
+                "（事实来源 = 引擎日志里只有一臂有 `rtgi restir:`，不是命令行猜的）。口径链条：写"
+                " `rtgi_diffuse_full` 的 pass **同一个**（`rtgi_upsample`），但喂进去的量不同域 —— "
+                "对照臂的 `rtgi_fixed` 由 `rtgi_history_fix` 写（**入射辐亮度 L**），ReSTIR 臂的 "
+                "`rtgi_fixed` 由 `restir_resolve` 写（**出射 radiance**，已乘 BRDF·visibility；见 "
+                "`rgl/shaders/restir_resolve.comp.slang` 文件头）。消费者靠 scene data 一个位选路："
+                "`rgl/shaders/scene.slang` 的 `RtgiParamsBlock::finalParams.x`（CPU 真值 = "
+                "`rgl/app/main_impl.cppm` 的 `tuning.restirFinalBrdf = rtgiTraceDecorated && "
+                "rtgi.restir`），读取面 = `rgl/shaders/rtgi.slang`：对照臂 `rtgiIrradiance` 返回 "
+                "`π·L` 再由 `rtgiDiffuse` 除 π 乘 albedo/π，ReSTIR 臂 `rtgiRealtimeRadiance` **原样"
+                "加**。⟹ 链上任何一级的亮度比值天然差 ≈ albedo 倍（净效果 = 少乘 π、多乘 albedo），"
+                "**不是**「谁丢了能量」。可比的两格 = **交付面**（`--attachment delivery`，两条臂在那"
+                "里同域）与**同域内的相对量**（尖峰突出度、逐帧残差比、比值随帧号的变化）。",
+                "**为什么三臂对照不比均值**（用户判断 + 实测）：时域闪烁是**少数几帧的边缘尖峰**，"
+                "均值把它摊平了，上一轮的均值方向与肉眼相反。本命令因此另出一列 `尖峰突出度`：本底 = "
+                "边缘带时域残差的**中位数**、`max/median` = 突出度、以及「≥1.8× 本底的帧数」。口径"
+                "本体 = `rtgi_motion_metric.h::rtgiMotionSpikeProminence`（纯函数、selftest 闭式直测）；"
+                "本底 ≤ 0 时两条读数一律「—」，不做 0÷0 的粉饰。仍是 **report-only**，不进守卫。",
                 "**两档量的不是同一件事**（别读成「更准的那一次」）：偏航 = 刚体原地转动 ⟹ 像素位移与"
                 "深度无关 ⟹ **结构上不产生去遮挡**，它量的是「普通运动边缘上的时域行为」；推拉 = 沿视线"
                 "平移 ⟹ 有视差、有去遮挡，正是 ReSTIR 这类时域 GI 的闪烁/水波纹激励。代价：推拉档的位移"
@@ -123,7 +177,30 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
                 "默认 warm=1288（锚点 1800）配 --dolly 0.002 = 3.6 m ⟹ 穿到球的另一面、画面全黑"
                 "（2026-11-13 实测，G6 红并给同一条建议）。`--config-b <第二份配置>` 换成 A/B"
                 "（B 键不许动相机）。守卫全绿 = 读数可用；红 = 先修仪器再谈数。",
-            },
+                "**逐级 + 三臂的一条命令**（本轮定位「两臂亮度差从哪一级开始出现」用的就是它）："
+                "`just imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0 --config-b <restir 配置> "
+                "--ladder rtgi_fixed,rtgi_atrous_a,rtgi_atrous_b,rtgi_diffuse_full,delivery "
+                "--out build/rgl/rtgi_motion_ladder`。`rtgi_accum` **不进**这份清单：它是对照臂独有"
+                "的五张附件之一（`render_graph_decorate_rtgi.cppm` 只在 `!restir` 时申报），ReSTIR 臂"
+                "采它会拿到引擎的 `not in the compiled render graph`——那一格要用单面跑补"
+                "（`--attachment rtgi_accum --config configs`）。第三臂 = `--nrd`（自研尾 vs 真 NRD 尾"
+                "在同一张锚点表上的对照），它**不与** --config-b 混用：两臂都装 NRD 尾，A/A 自检照跑。"
+                "逐级表每面一行的比值只在**两臂同域**时可读（见上面那段），跨域的那几行只说明口径差。",
+    };
+}
+
+std::vector<SubcommandSpec> rtgiMotionSpecs()
+{
+    return {
+        /* rtgi-motion */
+        SubcommandSpec{
+            "rtgi-motion",
+            "**运动态 RTGI 量具**：相机做帧号纯函数的匀速运动（`--yaw` 偏航 / `--dolly` 推拉，两档"
+            "互斥）下连拍**指定采集面**（`--attachment`，缺省 GI 链尾 rtgi_diffuse_full；`delivery`"
+            " = 交付面；`--ladder` = 逐级采集多面并出一张横表），出逐帧噪声/时域残差/亮度分布/"
+            "尖峰突出度 + A/B 对比（🔴 只出数、无 GT、无画质阈值；A/A = 仪器自检）",
+            rtgiMotionFlags(),
+            rtgiMotionHelp(),
             false,
             "",
         },

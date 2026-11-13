@@ -478,8 +478,8 @@ fork、依赖具体 SHA。本仓是单人仓库，目的就是删——这种情
 | 任务 | 改哪个文件 | 选择要改成什么 | 判据 |
 |---|---|---|---|
 | W5 | `restir_temporal.comp.slang` | **已完成（2026-11-13）**：时域候选图案换成自研低差异圆盘（5 条 / 半径 2 个半分辨率纹素 / 由近及远 / 首条命中即停），零运动候选取消判据豁免，旧的 8 项环表 helper 整段删除 | 双臂哈希 + 白/黑 + p50/p95 + 运动档接受率分布 → 全部读数见 §10.6 |
-| W6 | `restir_temporal.comp.slang` | age 上限：每像素 0.5–1 倍随机 → 按帧号错峰的确定性上限 | 静态机位逐位不变（这条不改常量场景），运动档读数 |
-| W7 | `restir_spatial.comp.slang` | 邻居图案已经是自研的（§7.2），本轮只改"扫描结构"与"提前停" | 与 W5 同口径 |
+| W6 | `restir_temporal.comp.slang` | age 上限：每像素 0.5–1 倍随机 → 按帧号错峰的确定性上限 | 静态机位逐位不变（这条不改常量场景）+ `just imgqa rtgi-dolly --attachment rtgi_diffuse_full` 的相邻 `\|Δluma\|` / Δ(a) / Δ(b) |
+| W7 | `restir_spatial.comp.slang` | 邻居图案已经是自研的（§7.2），本轮只改"扫描结构"与"提前停" | 同 W6：dolly 三串读数（W5 那次的连续旋转只算旁证） |
 | W8 | `restir_gi.slang` + 两臂 | Jacobian 处置策略（±10 丢弃 / ±3 钳制）→ 按两接收面夹角分段 | 掠影/去遮挡处的影响域读数 |
 
 **W5 先开**：它是最像"抄来的"一处（固定 6 次、`i == 5` 切换语义），影响面又只碰 GI 臂。
@@ -565,8 +565,20 @@ bbox `525,135–1279,719`（门洞与远景那一块，正是重投影量化误�
 ⚠ 这把尺子在 0.2°/帧 的定常转动下**被真实运动主导**（全帧 mAD ≈ 10 LSB，而本轮改动只影响
 "中心候选没通过"的那 3.615% 半分辨率纹素 = 100% − 96.385%，见下面 C），所以这几位小数只支持
 一句话：**没有变坏**；不支持"变好了"。
-要读出增益得换协议（切机位后的 age 收敛曲线，`build/rgl/restir_gi/tools/dolly.py` 那一套，同样
-未入库），本轮没跑（跑它需要把改前的构建再搭一遍）。
+要读出增益得换协议：**本仓已有一台维护好的运动量具，不要另建**——
+
+    just imgqa rtgi-dolly --attachment rtgi_diffuse_full
+
+= `doorframe` 用户机位 + 沿视线 RPC 推拉（`POST /camera` 逐行改位姿、`/shotburst` 取绝对帧锚），
+带 G1（只平移）/G3（锚点逐行兑现）/G7（A/A 同源）三条守卫，出全屏逐帧 `meanLuma`、相邻
+`|Δluma|`、同档静态参考差 Δ(a)、往返差 Δ(b)。`--attachment rtgi_diffuse_full` 让它只看 **GI 链尾**
+（不掺材质与 tonemap），这才是时域改动该看的通道。口径与限制见
+`docs/restir_standard_adoption.md` 第 11 条（🔴 它自己写明"只出数、无画质阈值"，且 G6「历史在场性」
+在 doorframe 上判不了）。
+
+本轮用 `camera:frame_yaw` 的连续旋转代替它，是**另一条激励**（纯旋转 = 单应；dolly = 视差 +
+去遮挡），读数只够支持"没变坏"。后续 W6 / W7 一律用上面那条命令出数，别在 `/tmp` 里自建没有
+守卫的量具。
 
 **C. 接受率分布**（探针：把"哪一类候选拿到历史"编进 `restir_temporal_meta.y`，链上无人读该通道；
 量具与原始 PNG 在仓库外：`/tmp/opencode/w5/{probe.py,probe_ab.py,probe_capture.py,AB_READINGS.md}`，

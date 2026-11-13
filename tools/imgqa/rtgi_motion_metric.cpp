@@ -9,6 +9,7 @@
 #include "rtgi_motion_metric.h"
 
 #include "imgqa.h"
+#include "rtgi_dolly_metric.h"  // rtgiClipFractions（削顶/压黑共用那一份算子；本层不抄第二份）
 #include "temporal_residual.h"
 
 #include <algorithm>
@@ -292,6 +293,65 @@ double rtgiLumaRatio(const std::vector<cv::Mat>& lumasA, const std::vector<cv::M
     const double a = totalMean(lumasA);
     const double b = totalMean(lumasB);
     return a > 0.0 ? b / a : kNaN;
+}
+
+RtgiLumaDistribution rtgiMotionLumaDistribution(const std::vector<cv::Mat>& lumas)
+{
+    if (lumas.empty())
+        throw std::runtime_error("rtgi-motion：亮度分布要至少一帧（没采到图 ≠ 一帧全黑的分布）");
+    RtgiLumaDistribution d;
+    double mean = 0.0;
+    double p50 = 0.0;
+    double p95 = 0.0;
+    for (const auto& m : lumas) {
+        assertLuma(m, "luma");
+        // 逐帧排序取分位（**不**跨帧池化，口径与理由 → 声明处）。valuesInMask 空掩码 = 全图。
+        std::vector<double> sorted = valuesInMask(m, {});
+        std::sort(sorted.begin(), sorted.end());
+        mean += cv::mean(m)[0];
+        p50 += percentileOf(sorted, 0.50);
+        p95 += percentileOf(sorted, 0.95);
+        const auto clip = rtgiClipFractions(m);
+        d.clipHi += clip.first;
+        d.clipLo += clip.second;
+        ++d.frames;
+    }
+    const double n = static_cast<double>(d.frames);
+    d.mean = mean / n;
+    d.p50 = p50 / n;
+    d.p95 = p95 / n;
+    d.clipHi /= n;
+    d.clipLo /= n;
+    return d;
+}
+
+RtgiSpikeProminence rtgiMotionSpikeProminence(const std::vector<double>& xs, const double factor)
+{
+    if (!(factor > 1.0))
+        throw std::runtime_error("rtgi-motion：尖峰判据的 factor 必须 > 1（给了 "
+            + std::to_string(factor) + "）——factor ≤ 1 时「尖峰」与「本底」是同一格，"
+              "计数退化成样本数，那条读数就没有内容");
+    RtgiSpikeProminence s;
+    std::vector<double> v;
+    v.reserve(xs.size());
+    for (const double x : xs)
+        if (!std::isnan(x))
+            v.push_back(x);
+    s.samples = static_cast<int64_t>(v.size());
+    if (v.empty())
+        return s;  // 全 NaN（首帧 + 空带帧）：四个读数留 NaN、spikes 留 −1 = 无从判
+    std::sort(v.begin(), v.end());
+    s.baseline = percentileOf(v, 0.50);
+    s.peak = v.back();
+    if (!s.defined())
+        return s;  // 本底 ≤ 0（附件全黑 / 逐帧同值）：比值的分母没有定义，不编一个数出来
+    s.prominence = s.peak / s.baseline;
+    const double thr = factor * s.baseline;
+    s.spikes = 0;
+    for (const double x : v)
+        if (x >= thr)
+            ++s.spikes;
+    return s;
 }
 
 RtgiWholeTurnHint rtgiWholeTurnFrame(double yawDegPerFrame, long targetFrame)

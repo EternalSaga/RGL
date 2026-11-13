@@ -33,6 +33,7 @@
 #include "imgqa.h"
 #include "rtgi_dolly.h"
 #include "rtgi_dolly_metric.h"
+#include "rtgi_gates.h"  // 共用词汇：日志指纹名 / nrdBuildNotice / 采集面 → RPC 字段的映射
 #include "temporal_residual.h"  // kBistroCams / BistroCam（doorframe 坐标的唯一来源）
 
 #include <algorithm>
@@ -52,10 +53,15 @@ namespace RGL::imgqa {
 namespace {
 
 // 引擎日志里的链在场指纹（真值 = 引擎侧装配日志；同一条线两种形态都数，见 scanEngineLog）。
-constexpr const char* kLogUpsample = "rtgi: realtime upsample";
-constexpr const char* kLogDiffuseFull = "rtgi_diffuse_full";
-constexpr const char* kLogRestir = "rtgi restir:";
-constexpr const char* kLogNrdExternal = "rtgi: nrd_external";
+// 引擎日志里的链在场指纹：名取自 `rtgi_gates.h`（两台 rtgi 仪器共用一份），本 TU 只留别名。
+// ⚠ 本命令的 G2 判的是「这条链在图里」，所以 `kLogDiffuseFull` 用**裸附件名**（门关时那条 1×1
+// fallback 行也含附件名，判死它靠的是 `kLogUpsample` 那条）——那是 `rtgi-dolly` 自己的口径。
+// `rtgi-motion` 的 G2 已改成按采集面查「槽行形态」（`<附件名> (`），两处刻意不同源，理由各写在
+// 自己的守卫头注里；把它们合并 = 拿一台仪器的口径改另一台的判据。
+constexpr const char* kLogUpsample = kRtgiLogUpsample;
+constexpr const char* kLogDiffuseFull = kRtgiAttachment;
+constexpr const char* kLogRestir = kRtgiLogRestir;
+constexpr const char* kLogNrdExternal = kRtgiLogNrdExternal;
 
 /// 一条腿结束到下一条腿开始之间的锚点余量（帧）：写完新位姿后 `POST /camera` 要 drain，
 /// 写入本身要落一帧，`/shotburst` 请求也要在锚点之前被 drain 到（口径见文件头）。
@@ -72,41 +78,6 @@ double camDepth(const BistroCam& c)
     for (int i = 0; i < 3; ++i)
         acc += (c.target[i] - c.position[i]) * (c.target[i] - c.position[i]);
     return std::sqrt(acc);
-}
-
-/**
- * 起跑前确认本构建带 NRD（`--nrd` 臂的前提）。返回要写进报告的一行（空串 = 已确认 ON）。
- *
- * 为什么不「跑了再说」：门关构建里引擎装配期直接 throw「rtgi.nrd_external = true 需要
- * RGL_NRD=ON 的构建」（`rgl/main_gi.cppm`），`Engine` 构造会把它转成「引擎提前退出 + 日志尾部」
- * ——那已经够响亮，但要**白付一次进程启动 + BLAS 装配**，而文案是引擎侧的，读者还得自己判断
- * 「是我们的配置写坏了，还是构建没开这枚门」。这里先读 `build/CMakeCache.txt` 的那一枚 BOOL，
- * 给一句直指旋钮的话。
- * 🔴 读不到缓存**不**判成 OFF（RGL_ROOT 可搬运、自建构建目录都可能没这文件）：那种情况继续跑，
- * 由引擎侧硬失败与守卫 G2（日志必须出现 `rtgi: nrd_external`）兜住——两者都比猜强。
- */
-std::string nrdBuildNotice()
-{
-    const fs::path cache = fs::path(buildRglDir()).parent_path() / "CMakeCache.txt";
-    std::ifstream in(cache, std::ios::binary);
-    if (!in)
-        return "  ⚠ 读不到 " + cache.string()
-            + " ⟹ 起跑前确认不了 RGL_NRD；继续跑，改由**引擎侧硬失败** + 守卫 G2（日志必须出现"
-              " `rtgi: nrd_external` 行）兜住\n";
-    const std::string body{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-    std::istringstream lines(body);
-    std::string line;
-    while (std::getline(lines, line)) {
-        if (line.rfind("RGL_NRD:", 0) != 0)
-            continue;
-        if (line.find("=ON") != std::string::npos)
-            return {};
-        throw std::runtime_error("--nrd 需要 `RGL_NRD=ON` 的构建，而 " + cache.string()
-            + " 里写的是 `" + line + "`。**不静默回落到自研去噪尾**（回落 = 拿着自研尾的数去报"
-              "「NRD 的运动态」）。处置：`just config` 传 `-DRGL_NRD=ON` 重新构建，或去掉 --nrd");
-    }
-    return "  ⚠ " + cache.string()
-        + " 里没有 RGL_NRD 这一行 ⟹ 起跑前确认不了；继续跑，由引擎侧硬失败 + 守卫 G2 兜住\n";
 }
 
 /// 扫**最后一次**引擎运行的日志（`build/rgl/imgqa_run.log` 每次启动覆盖 ⟹ 必须在两臂之间读）。
@@ -141,13 +112,14 @@ RtgiDollyLogScan scanEngineLog()
     return s;
 }
 
-/// 采集面 → `/shotburst` 的 `attachment` 字段。
+/// 采集面 → `/shotburst` 的 `attachment` 字段（映射本体在 `rtgi_gates.h` 的
+/// `rtgiRpcAttachment`，两台 rtgi 仪器共用一份；本函数只负责从 plan 里取那一枚）。
 /// 🔴 引擎语义：**空串 = 后缓冲**（`postShotBurst` 只在非空时写这个字段），而图里没有叫
 /// `swapchain` 的附件——`swapchain` 只是本命令对外的名字，直接发会 404
 /// （实测原文：「attachment 'swapchain' is in the graph but its RT was never created」）。
 std::string rpcAttachment(const RtgiDollyPlan& plan)
 {
-    return plan.attachment == "swapchain" ? std::string{} : plan.attachment;
+    return rtgiRpcAttachment(plan.attachment);
 }
 
 /**
