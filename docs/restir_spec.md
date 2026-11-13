@@ -289,11 +289,21 @@ else:                   r = b;  θ = π/2 − (π/4)·(a/b)
 
 乘上 `samplingRadius = 32` 后的实际最大偏移 = `32 × 0.9998984 = 31.99`，`int2()` 向零截断
 ⟹ 邻居最远落在 **31 个半分辨率像素**外（不是 32）。半径 ≤ `1/0.9998984 ≈ 1.0001` 时全部
-8192 项截成 (0,0)（退化形态见 §5.2 的 `samplingRadius` 注）。
+8192 项截成 (0,0)（退化形态见 §5.2 的 `samplingRadius` 注）。⚠ 默认档半径 32 下也有
+**13/8192** 项截成 (0,0)（表的最小半径 0.0114 ⟹ 偏移 0.366 像素）——这不是"半径配错"，
+是低差异序列在圆心附近本来就有项；谁吃这张表谁就得处理它（GI 的处置见 §3.3 的"落回本像素"）。
 
-取邻居偏移：`idx = (startIdx + i) & 8191`；`offset = int2(table[idx] * samplingRadius)`
-（**向零截断**，不是四舍五入；半径 32 下一格差 1 像素，会让两版读数逐位不同）。
-出界用**反射夹回**（见 §3.3），不要用 clamp：clamp 会把边上一列复制给一整圈邻居。
+**这张表怎么被吃**（两条 pass 各一条；共同口径 = 环形取表 + 向零截断 + 出界反射夹回）：
+
+- **GI spatial：只吃半径。** 第 `i` 个邻居的半径 `r_i = |table[(startIdx + i) & 8191]|`，
+  🔴 表自己的**极角一次都不吃** —— 方向由 §3.3 的扇区分层给。把表项的二维值直接当偏移用
+  （= 吃它的极角）会把 §3.3 的分层**静默抵消**：两个随机方向相加仍然是一个随机方向。
+- **DI spatial：吃完整二维偏移。** `offset = int2(table[(startIdx + i) & 8191] · samplingRadius)`
+  （§4.3）。这条链仍按"起点 + 连续 N 项"取，本轮没动它。
+
+两条都：`int2()` 是**向零截断**，不是四舍五入（半径 32 下一格差 1 像素，会让两版读数逐位不同，
+不许顺手"修正"）；出界用**反射夹回**（见 §3.3 / §4.3），不要用 clamp —— clamp 会把边上一列
+的 reservoir 复制给一整圈邻居（重复计数）。
 
 ### 2.8 BRDF 与材质（两条链共用一份）
 
@@ -583,12 +593,17 @@ depth/normal/albedo/metalrough + 邻居偏移表（§2.7）。
 
 out = Empty(); Combine(out, self, 0.5, t̂ = target(self, 当前面))
 selfM = self.M
-startIdx = hash(pixel, frame) & 8191
+startIdx = hash(pixel, frame) & 8191             // 半径侧起点
+phase    = u01(hash 流(起点 ⊕ 扇区相位))          // 方向侧起点：整张扇形转过的随机角度 ∈ [0,1) 圈
 cached = 0                                     // 第一轮通过判据的邻居位掩码
 selected = −1
 for i in 0..numSamples−1:                      // 默认 numSamples = 2
-    off = NeighborOffset(startIdx + i) · samplingRadius        // 向零截断
-    nb  = ReflectClamp(px + off)                                // 反射夹回画面
+    r_i    = |table[(startIdx + i) & 8191]| · samplingRadius    // 半径 ← 表（§2.7：只吃半径）
+    u_i    = u01(hash 流(起点 ⊕ 逐邻居抖动 ⊕ i))                 // 与相位/起点/选中互不重叠的一路
+    turn_i = frac(phase + (i + 0.25 + 0.5·u_i) / numSamples)    // 第 i 个扇区里、抖中间那一半
+    off    = int2(r_i · (cos(2π·turn_i), sin(2π·turn_i)))       // 向零截断
+    nb     = ReflectClamp(px + off)                             // 反射夹回画面
+    if nb == px: continue                        // 截断之后落回本像素 ⟹ 它不是邻居（见下面）
     ns  = 当前帧表面[nb];  if !ns.valid: continue
     if !MaterialsSimilar(cur.material, ns.material): continue
     if !ValidNeighbor(cur.N, ns.N, cur.viewDepth, ns.viewDepth, 0.6, 0.1): continue
@@ -602,6 +617,19 @@ for i in 0..numSamples−1:                      // 默认 numSamples = 2
     // 等价写法：J 也可以乘在 `t_new` 上（`Combine(..., t_new·J)`）；两种写法实数域同值，
     // 但**必须**与 `init`/`temporal` 选同一种，并在两条链内部保持一致（DI 完全没有 J）。
 
+邻居图案（上面那四行 `r_i` / `u_i` / `turn_i` / `off`）的全部性质：
+ ① **硬下界**：同一批里任意两个邻居的方向差 ≥ (1 − 0.5) · 360°/numSamples = **180°/numSamples**
+    （默认档 2 个邻居 ⟹ ≥ 90°；配置上界档 8 个 ⟹ ≥ 22.5°）。这是"每个邻居占一个互不重叠的
+    等分扇区 + 抖动只占该扇区中间 0.5"直接推出来的，不是统计期望。
+ ② **每个邻居自己的分布一字未改**：半径仍是那张低差异表的半径（面积均匀，实测 p05/p50/p95 =
+    0.2236 / **0.7073** / 0.9747，闭式中位 √0.5 = 0.7071），方位角全域 12 桶占比
+    8.18..8.45%（理想 8.33%）⟹ 本轮改的只有"这一批**彼此**之间怎么排"，没有任何一个邻居的
+    提议分布被换掉，所以 Jacobian 的测度口径与两道表面判据不需要重新论证。
+ ③ **起点仍每帧每像素随机**：`startIdx`（半径轴）与 `phase`（方向轴）都只由 (像素, 帧) 决定，
+    同一像素跨帧拿到不同的半径与不同的扇形朝向。扇形必须整体随机旋转：不转的话整幅图的
+    扇区边界落在同一条射线上，噪声会沿固定方向成条纹。
+ ④ 四条哈希流（半径起点 / 扇区相位 / 逐邻居抖动 / 选中样本）**必须互不重叠**（本仓用同一枚
+    salt 的不同偏移区间）。撞流的形态 = "某类像素的邻居接受率异常高"，极难归因。
 归一化（basic bias correction）：
     pi = t̂;  piSum = t̂ · selfM
     for i in 0..numSamples−1:
@@ -612,11 +640,31 @@ for i in 0..numSamples−1:                      // 默认 numSamples = 2
     weightSum = weightSum · pi / (t̂ · piSum)
 ```
 
+- 🔴 **不排"由近及远"、不做"提前停"**（这两条是 §3.2 时域搜索的形状，搬到本段是错的）：
+  时域一次只能并**一条**历史 ⟹ 必须首条命中即停，而一旦只能拿第一条，次序就是选择本身，
+  所以那里要由近及远。本段 `numSamples` 条**全部**要进 `Combine`（`M` 的记账与上面归一化的
+  `piSum` 都以"这一批扫完"为前提）⟹ 次序不决定任何东西，有意义的只有这批的**几何铺开**。
+  而"由近及远"恰恰是反铺开：半径 32 下最近的那项只离中心 0.37 个像素（表的最小半径 0.0114），
+  与中心像素是同一块表面 ⟹ `J ≈ 1`、`t_new ≈ t̂`、邻居的 `weightSum` 又已归一化到同一个 t̂
+  ⟹ 合并退化成恒等（同一条教训的实测版：半径 1 的邻居图案下"单邻居就炸"，
+  `docs/restir_standard_adoption.md` 的 spatial 读数段）。
+- 🔴 **`nb == px` 必须跳过**：表里有 **13/8192** 项的半径 < 1/samplingRadius（§2.7），
+  而反射夹回在靠边那一列也可能把邻居指回自己 ⟹ 那条"邻居"就是本像素，同一条 reservoir 会被
+  `Combine` **两次**（`M` 双计、有偏 —— 与 §7「半径配小到全部退化」那一格同一种失效，只是
+  这里每次只多算一条，所以不会自己发现）。默认档实测这类邻居出现在 0.293%（numSamples=2）
+  / 1.123%（=8）的像素-帧里（同一判据换 float32 实现 = 0.281% / 1.115%，差的全是
+  `|分量 × 半径|` 恰好跨过 1 的边界项 ⟹ 这一格按带口读，不按等值读）。跳过 ⟹ 该批少一个候选；不跳 ⟹ 有偏。少一个候选是便宜的。
+- **两个邻居撞同一纹素**：默认档与配置上界档实测都是 **0 批** ⟹ 本规格**没有**去重记账
+  （不存邻居下标数组、不加第二位掩码）。这个"0"本身是判据（`tests/test_restir_gi.cppm`
+  的「spatial 邻居选取」用例同时钉"新口径 0 批"与"无分层对照 > 0 批"），别读成"反正不会发生"。
 - `ReflectClamp`：`x<0 → −x`；`x ≥ w → 2w−x−1`（y 同理）。单次反射在"半径 < 画面宽"时充分；
   反射后仍出界由 `surfaceAt` 的边界判据兜住（该邻居被跳过，不会越界读图）。
 - **缓存位掩码是判据**：两轮循环必须对同一批邻居求值。两轮各自重算判据 ⟹ 判据在第二轮可能
   给出不同答案，`piSum` 会把没合并进来的邻居的 `M` 也加进分母 ⟹ 归一化偏小、画面整体偏亮，
-  且不报错。
+  且不报错。邻居下标本身同理：它是「**批次**（`startIdx` + `phase` + 逐邻居抖动的哈希基数，
+  两轮之前算**一次**）+ 序号 `i`」的纯函数，第二轮**不许**自带新的随机源 —— 只有位掩码而
+  批次可变 ⟹ 两轮在一批不同的像素上求值；只有不变批次而没有位掩码 ⟹ 第二轮把第一轮拒掉的
+  邻居算了进来。两者各挡一半。
 - GI spatial **不做** `age += 1`（GI 的邻居样本不因空间复用变老）；DI spatial 也**没有**
   disocclusion boost、没有 `discountNaiveSamples` —— 那两条是参考实现的启发式，已删除
   （§9 第 26 行），两条链的邻居筛选口径因此一致（都只剩有效性）。
@@ -992,8 +1040,9 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | 黄金角分数 (3 − √5)/2 | 0.38196601125010515 | 常量 | 圆盘候选的角度推进 |
 | 扫描规则 | 由近及远、首条命中即停 | 常量 | §3.2.2（半径随 k 单调不减是这条规则成立的前提） |
 | temporal `biasCorrectionMode` | **Basic** | Off / Basic / 追射线 | temporal 归一化 |
-| spatial `numSamples` | **2** | 1..8（本仓位掩码上界） | 邻居数 |
-| spatial `samplingRadius` | **32** | >0（半分辨率像素，实测最远 31 px） | 邻居偏移乘数 |
+| spatial `numSamples` | **2** | 1..8（本仓位掩码上界） | 邻居数 = 扇区数（§3.3） |
+| spatial `samplingRadius` | **32** | >0（半分辨率像素，实测最远 31 px） | 邻居半径乘数 |
+| spatial 扇区抖动宽度 | **0.5** | 常量（新图案自己的形状参数） | 方向差的硬下界 = (1−本值)·360°/`numSamples`；抖动点在扇区内的位置 = (1−本值)/2 = **0.25**（§3.3） |
 | spatial `depthThreshold` / `normalThreshold` | **0.1** / **0.6** | 同上 | 表面匹配 |
 | spatial `biasCorrectionMode` | **Basic** | Off / Basic / 追射线 | spatial 归一化 |
 | `enableFinalVisibility` | true | bool | resolve 追一根 |
@@ -1176,6 +1225,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段保留只为布局稳定） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
 | 30 | 沸腾过滤（boiling filter） | 规格不写（**公开论文没有这条机制**）；参考实现在画质问题之后补的 firefly 抑制：temporal 合并之后按"组内非零权重平均 × `10/clamp(strength,1e-6,1)−9`"（默认 `strength = 0.2` ⟹ 41 倍）清空高权重 reservoir，GI 权重 = `lum(radiance)·weightSum`、DI 权重 = `weightSum` | **已删除（2026-11-13）**：两个 temporal pass 的 `groupshared` 归约、两条 barrier、清空处置、push 两格与配置两键（`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）全部移除；判据函数（`restirGiShouldBoil` / `restirGiBoilingWeight` / `diReservoirShouldBoil` / `diReservoirBoilingWeight`）一并删除。push 尺寸：`RestirTemporalPush` 40B → 32B、`RtgiDiTemporalPush` 32B → 24B | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**出现 firefly 且自研方案有读数时**（先有本仓自己的画质结论 + 一条能红的判据，不要按参考实现的阈值形状抄回来） | `restir_gi.slang`、`rtgi_di_reservoir.slang`、`restir_temporal.comp.slang`、`rtgi_di_temporal.comp.slang`；反向锚点 = `tests/test_restir_gi.cppm` |
 | 31 | DI 可见性复用 + `age` 的可见性年龄语义 | **论文口径：reservoir 只有 `(灯, uv, 权重, M)`；final 每帧对选中样本追一根可见性射线，没有任何复用窗口。** 参考实现另存可见性三通道（6/8 位量化）+ 屏幕距离 + "可见性几帧前生成"的年龄，final 先按 `age ∈ (0,4] && \|spatialDistance\| < 16` 复用、命中不追 | **已删除（2026-11-13）**：reservoir 字段回到 `lightIndex / sampleUV / weightSum / M / targetPdf / age`（`res1 = (M, age, 0, 0)`）；`diReservoirStoreVisibility` / `diReservoirReuseVisibility`、可见性量化常量、spatial 的 `spatialDistance +=`、final 的复用分支与 `enableVisibilityShortcut`（含配置键 `rtgi.di_visibility_shortcut`）全部移除；`age` 改为**样本年龄**（initial 0、temporal +1），并新增本仓自定的 `kMaxSampleAge = 32` 上限 | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**可见性复用重新实现且自带偏置说明时**（先有一次能红的画质读数；只加参数/阈值不算接回） | `rtgi_di_reservoir.slang`、`rtgi_di_initial.comp.slang`、`rtgi_di_temporal.comp.slang`、`rtgi_di_spatial.comp.slang`、`rtgi_di_final.comp.slang`、`rgl/frame/rtgi_di*.cppm`、`rgl/base/runtime_config*.cppm`；反向锚点 = `tests/test_restir_gi.cppm` / `tests/test_restir_gi_algebra.cppm` |
+| 32 | GI spatial 的邻居选取 | 从预生成的低差异圆盘表里**连续取 N 项**，表项的二维值直接当偏移（起点每帧每像素随机；一批之内的方向差**没有任何保证**——实测连续 8 项的一批内最小方向差中位只有 7.7°） | **已换成本仓设计（2026-11-13）**：半径侧照旧吃同一张表（`r_i = \|table[(startIdx+i)&8191]\|`，每个邻居的边际分布逐位不变），方向侧换成**扇区分层**——整圈按 `numSamples` 等分、第 i 个邻居只在第 i 个扇区的**中间一半**里抖、整张扇形再被每帧每像素的相位旋转 ⟹ 方向差的硬下界 = 180°/`numSamples`。另加一条判点：**截断后落回本像素的邻居不算邻居**（表里 13/8192 项如此，否则同一条 reservoir 被 `Combine` 两次、`M` 双计）。不做提前停、不按由近及远排（理由 → §3.3） | **本仓自定**（选取规则是工程选择而不是事实；§2.7 / §3.3 已同步成本仓口径） | `restir_spatial.comp.slang::makeSpatialBatch` / `neighborPixel`；判据 = `tests/test_restir_gi.cppm` 的「spatial 邻居选取」用例 + 「restir gi 源树契约」②a′ 那组；读数 → `docs/restir_cleanroom_plan.md` §10.11 |
 
 ---
 

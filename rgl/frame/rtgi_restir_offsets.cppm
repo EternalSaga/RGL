@@ -32,6 +32,14 @@ export module rtgi_restir_offsets;
  * 项数 8192 = 2 的幂，取表掩码 = `8191`（`idx = (startIdx + i) & 8191`）。完整定义与
  * 性质（半径上界 / 不重复 / 均值）逐字写在下面 `makeRestirNeighborOffsets` 的文件头。
  * 容器 = 反射契约类型 `RestirNeighborOffset`（8B = float2）。
+ *
+ * ⚠ **这张表被吃的方式两条 pass 不一样**（口径 → 规格 §2.7）：GI spatial 从 2026-11-13 起
+ * **只吃半径**（`r_i = |table[idx]|`，方向由 `restir_spatial.comp.slang` 的扇区分层现算，
+ * 表项的极角一次都不吃）；DI spatial 仍吃**完整二维偏移**。把 GI 那侧改回"二维值直接当偏移"
+ * 不会崩、也不报错——它只是把 shader 里的分层**静默抵消**（随机方向 + 随机方向仍是随机方向），
+ * 判据 = `tests/test_restir_gi.cppm` 的「spatial 邻居选取」用例（旧写法回来就大面积红）。
+ * 另：默认半径 32 下有 **13/8192** 项截断后是 (0,0)（圆心附近本来就有项，不是配错），
+ * 所以吃这张表的 pass 都得处理"邻居 = 本像素"这一格（GI 的处置 = 跳过，见规格 §3.3）。
  */
 
 import rlstd;

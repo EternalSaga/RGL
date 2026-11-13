@@ -2433,6 +2433,306 @@ TEST_CASE("spatial 邻居图案的合法域：samples 1..8、radius > 0，越界
 	CHECK(nodeBody.find("rtgi.restir_spatial_radius = {} 非法") == std::string::npos);
 }
 
+// ── 空间邻居的**选取规则**（↔ `restir_spatial.comp.slang::makeSpatialBatch`/`neighborPixel`）─
+//
+// ## 被测对象与射程
+// 规则住在**入口单元**（`*.comp.slang`）⟹ 与 §3.2 那两条图案用例同样不能 import，只能走
+// 「独立第二实现 + 性质断言」，再配一组源树锚点（「restir gi 源树契约」的 ②a′ 那组）钉住
+// 公式本体没被换掉。两边射程不同、缺一边都是半条判据：锚点只说"式子长这样"，本条只说
+// "这个式子真有那么一条硬性质"。
+// 🔴 但**偏移表本体不是抄的**：`makeRestirNeighborOffsets()` 是可 import 的纯函数，本用例
+//    直接调它 ⟹ 半径那一侧与 GPU 吃的是同一组数，镜像里唯一独立的就是"怎么挑"这一维。
+//
+// ## 期望值出处
+// 一次性 Python 脚本（标准库，逐字镜像同一条公式：`/tmp/opencode/w7/{w7_numbers,w7_points}.py`；
+// 起点穷举 8192 × 帧号 3 个 = 24 576 批）。逐点整数锚同时要求 **double 版与逐操作折回
+// float32 版同值**，并要求该点距整数截断边界 > 0.1 —— cos/sin 在 CPU 与 GPU 的末位不同，
+// 落在边界上的点不配当整数锚（W5 的"良态相位"教训，同一个坑不踩第二次）。
+//
+// ## 阳性锚点（钉的是"分层真的在"，不是"判据写严也能过"）
+//  ① **硬下界成立**：同一批里任意两个邻居的方向差 ≥ (1 − w)·360°/N（w 从 shader 读），
+//     在全起点 × 3 帧 × N ∈ {2,4,8} 上逐批判，**一条不许违**。
+//  ② **同一条判据对旧口径不成立**（用例内自己算对照，不引外部数据）：同一张表按"连续取 N 项"
+//     挑，违反率 = **13.957%**（N=2）/ 56.746%（N=4）/ **92.546%**（N=8）；再加一条**无分层对照**
+//     （半径照旧吃表、方向换成独立哈希）= 49.898% / 87.150% / 99.182%，**三档都比旧口径差**
+//     ⟹ ① 不是恒真式，而且它的收益归因给"分层"、不归因给"重新掷了一次随机数"。
+//     （这六个百分数是**本用例自己的** MESSAGE 读数除以 24 576，脚本同口径逐位对得上。）
+//  ③ **每个邻居的半径一字未改**：新口径第 i 个邻居的半径与旧口径**逐点相等**（同一个表项的
+//     长度），且 p05/p50/p95 = 0.2236 / 0.7073 / 0.9747，中位与**闭式** √0.5 = 0.7071 差
+//     4e-4（面积均匀的半径边际）。⟹ "本轮只动了方向"是断言，不是叙述。
+//  ④ **没有把方向钉成格点**：方位角 12 桶占比在 8.33% 附近（脚本口径 8.18..8.45%，本镜像的
+//     min/max 打进 MESSAGE）——分层是"互不重叠"，
+//     不是"排成辐条"（`kNeighborSectorJitter` 取 0 就退化成辐条，见下面红线 ②）。
+//  ⑤ **起点与相位都吃帧号**：同一像素在 frame 0 / 1 / 7 的 (startIdx, phase) 互不相同
+//     （"不同帧扫到不同位置"这条既有性质保留），而同一 (像素, 帧) 重复求值逐位相同。
+//  ⑥ **邻居 = 本像素**这一格确有活干：表里 **13/8192** 项截断后是 (0,0)，新口径下这类批占
+//     0.281%（N=2）/ 1.115%（N=8）（本镜像 float32 口径；脚本 double 口径 0.293% / 1.123%，
+//     差在截断边界项）⟹ shader 那条守卫不是装饰（守卫本体由 ②a′ 锚点钉）。
+//  ⑦ **两个邻居撞同一纹素 = 0 批**（新旧都是 0），而同一套统计里无分层对照违例 15/56/227 批
+//     （N=2/4/8；脚本 double 口径给 13/53/201 —— 差在 `|分量 × 32|` 恰好跨过 1 的那几格，
+//     所以这一格两边都判"带"而不是判等值）
+//     ⟹ 本轮**不需要**额外的去重记账；这条断言同时钉住"不必加"这件事（否则后人会加一套
+//     数组去重，而那要往 shader 里再写一个样本数上界 = 第二个真相源）。
+//
+// ## 🔴 变异红线声明（哪个变异让我红）
+//  ① 选取改回旧口径（表项二维值直接当偏移）→ ①②③④⑥⑦ 全红；
+//  ② `kNeighborSectorJitter` 0.5 → 0（邻居严格等分整圈）→ ④ 的 12 桶红（全挤在 12 个格里）
+//     + 逐点锚红；→ 1（铺满整扇区）⟹ ① 红（下界归零，实测 min ≈ 0.1°）；
+//  ③ 抖窗起点 `(1−w)/2` 改成 0（贴扇区边界）→ ① 红；
+//  ④ 半径改成 `sqrt(u01(...))`（脱离表）→ ③ 的逐点相等红（+ ①⑥⑦ 不受影响，所以必须两条
+//     都在：这就是"只钉性质"抓不住"换了来源"的实例）；
+//  ⑤ `phase` 或起点丢掉 `push.frameIndex` → ⑤ 红；
+//  ⑥ 取整改就近（`round`）→ 逐点锚里至少一条分量差 1（本用例挑的点在 ±0.5 两侧都有分布）；
+//  ⑦ 扇区序号 `float(i)` 改成 `float(2*i)` → ① 红（两个邻居撞进同一扇区）。
+TEST_CASE("spatial 邻居选取：扇区分层给的是方向差的**硬下界**（旧口径与无分层对照都违反）") {
+	// 🔴 两枚形状常数从 shader 读，不抄第二份（手抄的副本不承重 → 上面红线 ②④ 会静默失效）。
+	const std::string patSrc = stripComments(readShader("restir_spatial.comp.slang"));
+	double jitRaw = -1.0, maskRaw = -1.0;
+	CHECK_MESSAGE(slangNum(patSrc, "kNeighborSectorJitter", jitRaw),
+		"shader 里读不到 kNeighborSectorJitter（镜像没有输入了）");
+	CHECK_MESSAGE(slangNum(patSrc, "kNeighborOffsetMask", maskRaw),
+		"shader 里读不到 kNeighborOffsetMask（镜像没有输入了）");
+	const float kJitter = float(jitRaw);
+	const uint32_t kMask = maskRaw > 0.0 ? uint32_t(maskRaw) : 0u;
+	// 设计值本身：改它 = 换下界 = 换整套区间期望，必须重跑脚本重新逐字给（同 §10.2 的口径）。
+	CHECK(kJitter == 0.5f);
+	CHECK(kMask == 8191u);
+	// 哈希流的四个盐值是入口单元里的**行内字面量**（`static const` 才进得了 slangNum），
+	// 所以用源树锚点钉住 ⟹ 镜像不持有一份会漂的副本。
+	CHECK(patSrc.find("pixelIndex * 5u + 13u + push.frameIndex * 17u") != std::string::npos);
+	CHECK(patSrc.find("hashU(salt) & kNeighborOffsetMask") != std::string::npos);
+	CHECK(patSrc.find("u01(hashU(salt + 53u))") != std::string::npos);
+	CHECK(patSrc.find("batch.jitterBase + i * 9u") != std::string::npos);
+	CHECK(patSrc.find("float(i)\n        + (1.0 - kNeighborSectorJitter) * 0.5")
+		!= std::string::npos);
+
+	const auto hashU = [](uint32_t x) {
+		x ^= x >> 16; x *= 0x7feb352du;
+		x ^= x >> 15; x *= 0x846ca68bu;
+		x ^= x >> 16;
+		return x;
+	};
+	const auto u01 = [](uint32_t h) { return float(h) * (1.0f / 4294967296.0f); };
+	const auto frac = [](float v) { return v - std::floor(v); };
+	// 两个方向之间的夹角（度，0..180）。入参 = **圈数分数**。
+	// ⚠ 必须乘 360，不是 `std::degrees`：Python 那侧的第一版就把圈数分数当弧度换了度，
+	//    178° 读成 28.3°，整套角度读数全部作废（那条错就是下面这三条闭式锚要挡的）。
+	const auto angGap = [&frac](float a, float b) {
+		const float d = frac(std::abs(a - b));
+		return 360.0f * std::min(d, 1.0f - d);
+	};
+	{
+		const float probe[3][3] = {{0.0f, 0.5f, 180.0f}, {0.0f, 0.25f, 90.0f}, {0.9f, 0.1f, 72.0f}};
+		for (const auto& p : probe) {
+			const float got = angGap(p[0], p[1]);
+			CHECK_MESSAGE(std::abs(got - p[2]) < 1e-4f,
+				"角度算子自己错了：" << p[0] << " / " << p[1] << " 读成 " << got << "°，应为 " << p[2] << "°");
+		}
+	}
+
+	const float kTwoPi = 6.283185307179586476925286766559f;   // ↔ `rtgi_hemi.slang::kTwoPi`
+	const float kRadius = 32.0f;   // 交付档（值本身由「配置默认档」那条用例对规格 §5.2 钉）
+	const std::vector<RestirNeighborOffset> table = makeRestirNeighborOffsets();
+	REQUIRE(table.size() == kRestirNeighborOffsetCount);
+
+	// 一个邻居：未截断的偏移分量 + 它用的表半径 + 它的方向（圈数分数）。
+	struct Pick { float dx; float dy; float r; float turn; };
+	const auto saltOf = [](uint32_t pixel, uint32_t frame) {
+		return pixel * 5u + 13u + frame * 17u;   // 起点 / 相位 / 抖动全从这一枚派生
+	};
+	const auto radiusOf = [](const RestirNeighborOffset& it) {
+		return std::sqrt(it.offsetX * it.offsetX + it.offsetY * it.offsetY);
+	};
+	// 新口径 = 被测式的独立镜像：半径吃表、方向按扇区分层（↔ `makeSpatialBatch` +
+	// `neighborPixel`）。🔴 取表那一步两次掩码都要写全（`(startIdx + i) & mask`，而
+	// `startIdx = hashU(salt) & mask`）—— 少写第二次就在 startIdx > 8191−i 的起点上越界读
+	// vector（本用例穷举全部 8192 个起点，所以这条一路都走在真实边界上）。
+	// ⚠ **不**含反射夹回：夹回只作用在画面靠边那一圈，而这里判的方向差 / 半径 / 纹素互异性
+	//   都是**偏移本体**的性质（夹回本身由「源树契约」②a 那组逐字钉）。
+	const auto pickNew = [&](uint32_t pixel, uint32_t frame, uint32_t i, uint32_t n) {
+		const uint32_t salt = saltOf(pixel, frame);
+		const RestirNeighborOffset& it = table[((hashU(salt) & kMask) + i) & kMask];
+		const float u = u01(hashU(salt + 97u + i * 9u));
+		const float turn = frac(u01(hashU(salt + 53u))
+			+ (float(i) + (1.0f - kJitter) * 0.5f + kJitter * u) / float(n));
+		const float r = radiusOf(it);
+		return Pick{std::cos(turn * kTwoPi) * (r * kRadius), std::sin(turn * kTwoPi) * (r * kRadius),
+			r, turn};
+	};
+	// 旧口径（**对照**，不是被测码）：表项二维值直接当偏移，方向 = 表自己的极角。
+	const auto pickOld = [&](uint32_t pixel, uint32_t frame, uint32_t i) {
+		const uint32_t salt = saltOf(pixel, frame);
+		const RestirNeighborOffset& it = table[((hashU(salt) & kMask) + i) & kMask];
+		return Pick{it.offsetX * kRadius, it.offsetY * kRadius, radiusOf(it),
+			frac(std::atan2(it.offsetY, it.offsetX) / kTwoPi)};
+	};
+	// 无分层对照：半径照旧吃表，方向换成独立哈希 ⟹ 把"分层"与"换随机源"分开归因。
+	const auto pickFree = [&](uint32_t pixel, uint32_t frame, uint32_t i) {
+		const uint32_t salt = saltOf(pixel, frame);
+		const RestirNeighborOffset& it = table[((hashU(salt) & kMask) + i) & kMask];
+		const float turn = u01(hashU(salt + 97u + i * 9u));
+		const float r = radiusOf(it);
+		return Pick{std::cos(turn * kTwoPi) * (r * kRadius), std::sin(turn * kTwoPi) * (r * kRadius),
+			r, turn};
+	};
+	// 截断后的偏移打包成一个整数（向零截断，同 shader 的 `int2()`）：同一纹素 ⟺ 同一个键。
+	const auto cellKey = [](const Pick& p) {
+		return (uint64_t(uint32_t(int(p.dx))) << 32) | uint32_t(int(p.dy));
+	};
+
+	// ── ①②③④⑥⑦ 全域：8192 个起点 × 3 个帧号 × 三档样本数 ──────────────────────────────
+	for (const uint32_t n : {2u, 4u, 8u}) {
+		const float bound = (1.0f - kJitter) * 360.0f / float(n);
+		uint32_t batches = 0, violNew = 0, violOld = 0, violFree = 0;
+		uint32_t dupNew = 0, dupOld = 0, dupFree = 0, selfNew = 0, selfOld = 0;
+		uint32_t hist[12] = {};
+		std::vector<float> radiiNew, radiiOld;
+		// 一批内最小方向差（n==1 时没有配对，返回 360 = "永不违"）。
+		const auto worstGap = [n, &angGap](const Pick* p) {
+			float g = 360.0f;
+			for (uint32_t i = 0; i < n; ++i)
+				for (uint32_t j = i + 1u; j < n; ++j)
+					g = std::min(g, angGap(p[i].turn, p[j].turn));
+			return g;
+		};
+		// 一批的截断结果里：有没有两个邻居落进同一格（dup）/ 有没有落回本像素（self）。
+		const auto cells = [&](const Pick* p, bool& duplicate, bool& ontoSelf) {
+			uint64_t key[8];
+			for (uint32_t i = 0; i < n; ++i)
+				key[i] = cellKey(p[i]);
+			std::sort(key, key + n);
+			duplicate = std::adjacent_find(key, key + n) != key + n;
+			ontoSelf = std::find(key, key + n, uint64_t(0)) != key + n;
+		};
+		for (uint32_t s = 0; s < kRestirNeighborOffsetCount; ++s) {
+			for (const uint32_t frame : {0u, 1u, 7u}) {
+				++batches;
+				Pick nw[8], od[8], fr[8];
+				for (uint32_t i = 0; i < n; ++i) {
+					nw[i] = pickNew(s, frame, i, n);
+					od[i] = pickOld(s, frame, i);
+					fr[i] = pickFree(s, frame, i);
+					radiiNew.push_back(nw[i].r);
+					radiiOld.push_back(od[i].r);
+					hist[std::min(11u, uint32_t(nw[i].turn * 12.0f))]++;
+				}
+				violNew += worstGap(nw) < bound - 1e-4f;
+				violOld += worstGap(od) < bound - 1e-4f;
+				violFree += worstGap(fr) < bound - 1e-4f;
+				bool dup = false, self = false;
+				cells(nw, dup, self);
+				dupNew += dup;
+				selfNew += self;
+				cells(od, dup, self);
+				dupOld += dup;
+				selfOld += self;
+				cells(fr, dup, self);
+				dupFree += dup;
+			}
+		}
+		// ③ 半径多重集与旧口径**逐点相等**（"本轮只改了方向"的机器形式）。
+		CHECK(std::equal(radiiNew.begin(), radiiNew.end(), radiiOld.begin()));
+		std::sort(radiiNew.begin(), radiiNew.end());
+		const size_t p05 = size_t(0.05 * double(radiiNew.size()));
+		const size_t p50 = radiiNew.size() / 2u;
+		const size_t p95 = size_t(0.95 * double(radiiNew.size()));
+		CHECK(std::abs(radiiNew[p50] - std::sqrt(0.5f)) < 2e-3f);   // 面积均匀的闭式中位
+		CHECK(radiiNew[p05] > 0.22f);
+		CHECK(radiiNew[p05] < 0.23f);
+		CHECK(radiiNew[p95] > 0.97f);
+		CHECK(radiiNew[p95] < 0.98f);
+		// ①② 硬下界：新口径一条不许违；旧口径与无分层对照必须大面积违（否则 ① 是恒真式）。
+		CHECK_MESSAGE(violNew == 0u, "新口径违例 " << violNew << " 批 ⟹ 方向差的硬下界不再是 "
+			<< bound << "°（分层结构被改坏了）");
+		CHECK_MESSAGE(violOld * 1000u > batches * 100u,
+			"旧口径违反率掉到 10% 以下 ⟹ 这条判据对旧写法也快绿了（区间出处 = 脚本）");
+		CHECK(violFree > violOld);   // 分层 > 换随机源（N=2/4/8 三档都成立）
+		// ④ 各向同性：12 桶都应在 8.33% 附近（`kNeighborSectorJitter` 改成 0 会塌成辐条 ⟹ 红）
+		for (uint32_t b = 0; b < 12u; ++b) {
+			const double share = double(hist[b]) / double(batches * n);
+			CHECK(share > 0.075);
+			CHECK(share < 0.092);
+		}
+		// ⑥ shader 那条守卫确有活干：新口径下"邻居截断回本像素"的批占比。两侧口径都对得上，
+		//    差在精度：Python 脚本（double）新 0.293%/0.582%/1.123%、旧 0.317%/0.635%/1.270%；
+		//    本镜像（float32，与 shader 同精度）新 0.281%/0.618%/1.115%、旧 0.330%/0.659%/1.290%——差的
+		//    那零点几个百分点全部来自 |分量×32| 恰好跨过 1 的边界项 ⟹ 判带口不判等值。
+		CHECK(selfNew * 10000u > batches * 25u);
+		CHECK(selfNew * 10000u < batches * 150u);
+		CHECK(selfOld * 10000u > batches * 25u);
+		// ⑦ 两个邻居撞同一纹素：新旧都 0 批 ⟹ 本轮不需要去重记账。同一套统计里无分层对照
+		//    违例 > 0 ⟹ 这个"0"不是算子空转（阳性锚点）。
+		CHECK(dupNew == 0u);
+		CHECK(dupOld == 0u);
+		CHECK(dupFree > 0u);
+		MESSAGE("【读数】N=" << n << "｜硬下界 " << bound << "°｜违反的批 新 " << violNew
+			<< " / 旧 " << violOld << " / 无分层对照 " << violFree << "（共 " << batches
+			<< " 批）｜撞同一纹素 新 " << dupNew << " / 旧 " << dupOld << " / 对照 " << dupFree
+			<< "｜落回本像素的批 新 " << selfNew << " / 旧 " << selfOld
+			<< "｜方位角 12 桶占比 min/max = " << 100.0 * double(*std::min_element(hist, hist + 12))
+			/ double(batches * n) << "% / " << 100.0 * double(*std::max_element(hist, hist + 12))
+			/ double(batches * n) << "%");
+	}
+
+	// ── ⑤ 起点与相位吃帧号 + 重复求值逐位相同（本仓逐位确定性判据的前提）───────────────
+	{
+		uint32_t differ = 0, same = 0;
+		for (uint32_t p = 0; p < 4096u; ++p) {
+			const uint32_t s0 = hashU(saltOf(p, 0)) & kMask;
+			const uint32_t s1 = hashU(saltOf(p, 1)) & kMask;
+			const uint32_t s7 = hashU(saltOf(p, 7)) & kMask;
+			const float ph0 = u01(hashU(saltOf(p, 0) + 53u));
+			const float ph1 = u01(hashU(saltOf(p, 1) + 53u));
+			const float ph7 = u01(hashU(saltOf(p, 7) + 53u));
+			differ += (s0 != s1 || s0 != s7 || ph0 != ph1 || ph0 != ph7);
+			const Pick a = pickNew(p, 3, 1, 2), b = pickNew(p, 3, 1, 2);
+			same += (a.dx == b.dx && a.dy == b.dy && a.r == b.r && a.turn == b.turn);
+		}
+		CHECK(differ == 4096u);   // 每个像素都随帧换起点/相位（"别丢起点随机"那条要求的正是它）
+		CHECK(same == 4096u);
+		// 反向半边：相邻像素的邻居也不能同一格（"同一相位的整片像素共享同一组盲区"正是旧
+		// temporal 环表被记过账的那条，新口径不许在起点这一维把它带回来）。
+		uint32_t adjSame = 0;
+		for (uint32_t p = 0; p + 1u < 4096u; ++p) {
+			const Pick a = pickNew(p, 0, 0, 2), b = pickNew(p + 1u, 0, 0, 2);
+			adjSame += (int(a.dx) == int(b.dx) && int(a.dy) == int(b.dy));
+		}
+		CHECK(adjSame < 8u);
+	}
+
+	// ── 逐点整数锚（出处 = 脚本；每条都验过 double/float32 同值 + 距整数边界 > 0.1）──────
+	{
+		struct Want { uint32_t pixel; uint32_t frame; uint32_t n; std::pair<int, int> off[8]; };
+		const Want want[] = {
+			{6013u, 11u, 2u, {{-1, -20}, {1, 28}}},
+			{840u, 11u, 2u, {{24, -14}, {-5, 25}}},
+			{6188u, 3u, 2u, {{1, 11}, {-8, -4}}},
+			{2884u, 0u, 8u, {{-22, 12}, {-28, -4}, {-4, -6}, {5, -12},
+			                 {18, -12}, {17, 3}, {8, 18}, {-1, 14}}},
+			{343u, 0u, 8u, {{9, 11}, {-9, 27}, {-20, 15}, {-9, -1},
+			                {-7, -15}, {2, -25}, {24, -10}, {23, 5}}},
+		};
+		for (const auto& w : want) {
+			for (uint32_t i = 0; i < w.n; ++i) {
+				const Pick p = pickNew(w.pixel, w.frame, i, w.n);
+				const std::pair<int, int> got{int(p.dx), int(p.dy)};
+				CHECK_MESSAGE(got == w.off[i], "像素 " << w.pixel << " 帧 " << w.frame
+					<< " 第 " << i << " 个邻居：" << got.first << "," << got.second
+					<< " ≠ " << w.off[i].first << "," << w.off[i].second << "（图案公式被改动）");
+			}
+		}
+	}
+	// 表里"截断后落回本像素"的项数（= 上面那条守卫的工作面，脚本同值 13）。
+	{
+		uint32_t degenerate = 0;
+		for (const auto& o : table)
+			if (int(o.offsetX * kRadius) == 0 && int(o.offsetY * kRadius) == 0)
+				++degenerate;
+		CHECK_MESSAGE(degenerate == 13u,
+			"默认档下截断回本像素的表项数变了（实测 13/8192；变了要同步 shader 与文档那条读数）");
+	}
+}
+
 // ── 沸腾过滤的**接线**已删除：这一条也是反向锚点 ──────────────────────────────────────────
 //
 // 原来的接线判据（判据单一出处 / 非零分母 / barrier 到达 / push 两格顺序）随机制一起下线。
@@ -3519,9 +3819,11 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(spatial.find("kNormalThreshold = 0.9;") == std::string::npos);
 	CHECK(spatial.find("kRelSurfaceTol") == std::string::npos);
 	CHECK(temporal.find("kRelSurfaceTol") == std::string::npos);
-	// ②a 🔴 **邻居图案 = 规格 §2.7 的低差异圆盘表**（2026-11-10 换掉旧的固定 3×3 / 半径 1）。
+	// ②a 🔴 **邻居的半径来源 = 规格 §2.7 的低差异圆盘表**（2026-11-10 换掉旧的固定 3×3 / 半径 1）。
 	//    这组源树断言是"图案真的换了"的唯一机器判据 —— 半径/样本数是运行期值，静态机位下
 	//    旧图案配 8/1 也能出一张"看着对"的画面，输出面测不出区别（糊了一点而已）。
+	//    ⚠ 2026-11-13 W7 起这张表**只**当半径序列用（方向改由扇区给，见下面 ②a′）；
+	//      掩码 / 契约类型 / 反射夹回这些既有口径一字未动，所以这组断言也不动。
 	CHECK(spatial.find("g_neighborOffsets") != std::string::npos);
 	CHECK(spatial.find("& kNeighborOffsetMask") != std::string::npos);
 	CHECK(spatial.find("push.samplingRadius") != std::string::npos);
@@ -3545,6 +3847,52 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 🔴 两份 mask 声明（shader 的 `kNeighborOffsetMask` 与 C++ 的 `kRestirNeighborOffsetMask`）
 	// 各与字面量比一次。这里判 shader 那一份，C++ 那一份在下面的偏移表用例里判。
 	CHECK(spatial.find("kNeighborOffsetMask = 8191u") != std::string::npos);
+	// ②a′ 🔴 **邻居怎么挑 = 扇区分层**（2026-11-13 第四阶段 W7；规格 §2.7 给半径、§3.3 给方向）。
+	//     与 ②a 完全同一条理由：这条改动**不碰任何判据**，静态截图上只是"糊的方式不同"，
+	//     输出面测不出来 ⟹ "规则真的换了"只能由这组断言钉；"换完的规则真有那条硬性质"
+	//     由「spatial 邻居选取」那条镜像用例负责（两边射程不同，缺一边都是半条判据）。
+	// 批次只建**一次**：它就是"第二轮重访同一批"的记账本体（文件头「记账」那一整段）。
+	CHECK(countAll(spatial, "const SpatialBatch batch = makeSpatialBatch(salt);") == 1);
+	CHECK(countAll(spatial, "makeSpatialBatch(") == 2);           // 定义 + 唯一调用点
+	CHECK(countAll(spatial, "neighborPixel(px, batch, i)") == 2);  // 第一步 / 第三步各一次
+	// 帧号只准进 `salt` 那一路（起点 / 扇区相位 / 逐邻居抖动 / 选中随机数全从它派生）。
+	// 逐字同 temporal 的 ⑤b：帧号散进别处 = 同一批邻居跨帧漂，本仓的逐位确定性当场失效。
+	CHECK(countAll(spatial, "push.frameIndex") == 1);
+	// 方向那一侧的三件部件：扇区序号 = 循环下标、抖窗宽度 = `kNeighborSectorJitter`、
+	// 整体旋转 = `batch.phase`；`frac` 全文件只准出现在那一处（多一处 = 有人又转了一次）。
+	CHECK(countAll(spatial, "frac(") == 1);
+	CHECK(countAll(spatial, "kNeighborSectorJitter") == 3);   // 1 声明 + 2 用（窗起点 / 窗宽度）
+	CHECK(spatial.find("/ float(push.numSamples)") != std::string::npos);
+	CHECK(spatial.find("length(float2(item.offsetX, item.offsetY))") != std::string::npos);
+	// 🔴 反向半边一：**表自己的极角**一次都不许吃。它是"连续取 N 项"那条旧规则唯一的方向来源，
+	//    加回扇区上 = 两个随机方向相加 ⟹ 分层被**静默**抵消（画面照动、不报错、VVL 照静默）。
+	CHECK(spatial.find("atan2(") == std::string::npos);
+	// 🔴 反向半边二：旧口径的两种写法都不许回来（表项二维值直接当偏移 / 起点做局部量）。
+	CHECK(spatial.find("int2(float2(off.offsetX, off.offsetY) * push.samplingRadius)")
+		== std::string::npos);
+	CHECK(spatial.find("neighborPixel(px, startIdx, i)") == std::string::npos);
+	// 🔴 记账的第二半：**第三步那一段里没有任何新哈希、也没有第二次扇区计算**。
+	// "重算一遍碰运气"的可表示形态就是这里多一条 `hashU` —— 那条一出现，两轮就可能读到
+	// 不同的一批邻居，而 `piSum` 照加、画面照动、不报错（正是位掩码当年挡的那类失效）。
+	{
+		const std::string needle = "for (uint i = 0u; i < push.numSamples; ++i)";
+		const size_t first = spatial.find(needle);
+		const size_t second = spatial.find(needle, first + needle.size());
+		const size_t close = spatial.find("stream.Close(", second);
+		REQUIRE(first != std::string::npos);
+		REQUIRE(second != std::string::npos);   // 两轮各一条循环
+		REQUIRE(close != std::string::npos);
+		const std::string secondLoop = spatial.substr(second, close - second);
+		CHECK(countAll(secondLoop, "hashU(") == 0);
+		CHECK(countAll(secondLoop, "u01(") == 0);
+		CHECK(countAll(secondLoop, "frac(") == 0);
+		CHECK(countAll(secondLoop, "g_neighborOffsets") == 0);
+		CHECK(countAll(secondLoop, "neighborPixel(px, batch, i)") == 1);  // 复用同一个 batch
+	}
+	// 「邻居 = 本像素」的守卫：截断（13/8192 项半径 < 1/32）或反射夹回都可能让 nb 指回自己
+	// ⟹ 同一条 reservoir 被 `Combine` 两次（`M` 双计、有偏）。默认档实测这类邻居占 0.317%
+	// 的批（N=2）/ 1.270%（N=8），所以这条不是装饰（镜像用例里钉住"它有活干"）。
+	CHECK(spatial.find("if (all(nb == px))") != std::string::npos);
 	// ②b 材质相似（**规格 §2.8 的三条判据**）：完整 `RestirGiMaterial`
 	//    （roughness + specularF0 + albedo 亮度），不再有 albedo 逐通道 0.1 那条近似。
 	//    白墙/门板在法向/深度上可能都"像同一个面"，没有这条会把跨材质样本搬过来。
