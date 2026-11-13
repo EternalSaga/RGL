@@ -275,6 +275,24 @@ add_executable(imgqa
     #     不同轴。全部闭式不启引擎。
     selftest_rtgi_gates.cpp
     selftest_rtgi_motion_levels.cpp
+    # 剖面上升沿这一层的自检段，**按被测层切两个 TU**（合起来 502 代码行 > 工具侧 500 红线，而
+    # 切法本身就是这里一贯的判据）：
+    #   · `selftest_edge_profile.cpp` = 被测 = `edge_profile_metric.cpp`：四件**共用**基元（过渡区
+    #     定位 / 平台中位数 / 过零扫描 / 亚像素插值）+ `edgeRiseWidth` 的两条闭式锚（线性斜坡
+    #     0.8·W、高斯 2.5631σ，Φ⁻¹ 由二分独立解出）+ 六类失败（文案两两不同、一律不给宽度、端点
+    #     守卫先于过浅守卫、走廊外扩不可挪 0）。
+    #     🔴 这一段同时是「把 `shadow_edge_metric.cpp` 的数值本体抽到共用层而没伤到它」的判据另一半：
+    #     前一半是 `selftest_edge.cpp` 那些按归因子串钉着的既有断言（本次一字未改、一条不红）。
+    #   · `selftest_edge_sharpness.cpp` = 被测 = `rtgi_motion_sharpness.cpp`：采样窗口（每帧条数 /
+    #     尺寸与窗口四格守卫 / 不可测留 NaN 不补 0 / 逐帧再平均不是池化）与两臂配对（阳性锚 = 同一批
+    #     图独立量两次 ⟹ 宽度逐位相同、Δ **恰 0**；阴性锚 = 已知核再糊一刀宽度单调变大；Δ = B − A 的
+    #     符号约定两侧都钉；onlyA/onlyB 计数）+ 输出面对账（`-h` 里的窗口数值与 `RtgiMotionSharpWindow`
+    #     的默认值逐枚核）。
+    # 两个入口 `checkEdgeProfileAll` / `checkEdgeSharpnessAll` 都挂在 `checkRtgiMotionAll` 体内
+    # （`cmdSelftest` 已正好 120 代码行上限；先例 = `checkRtgiDollyAll`）。全部闭式不启引擎：
+    # 合成 1280×720 的 luma 图直打采样层。
+    selftest_edge_profile.cpp
+    selftest_edge_sharpness.cpp
     # `rtgi-dolly` 纯度量层（`rtgi_dolly_metric.cpp`）的自检段：阶梯位姿「只平移不转」/ 位移由
     # 下标乘出来（往返两腿逐位相同，用 == 钉）/ 锚点时序表单调与非法抛 / 描述统计的 NaN 剔除与
     # 常数·单帧跳变·线性趋势三组闭式 / 滞后比的分母不足出声 / 历史在场性三态两端 / 像移换算闭式
@@ -535,6 +553,14 @@ add_executable(imgqa
     shadow_survival_metric.cpp
     shadow_caster_survival_judge.cpp
     shadow_caster_survival.cpp
+    # `edge_profile_metric.cpp` = 两台仪器**共用**的「一条剖面上的上升沿」数值层（最大梯度 →
+    # 走行定过渡区 → 平台中位数 → 阈值过零 → 亚像素插值）。挂号判据不是行数而是 AGENTS 哲学
+    # 第 1 条：`shadow-edge-ruler`（过渡**位置**）与 `rtgi-motion` 的边宽列（过渡**宽度**）本来
+    # 各写一遍这套数值本体 = 两条访问路径各吃一份副本，日后一边修了过零判据的边界归属，另一边
+    # 静默留着旧行为，而两台读数都会被读成「同一个算子」。**文案不共用**（各台仪器的失败归因
+    # 是它自己的判据面，`selftest_edge.cpp` 按子串逐条钉着），所以搬移后它那条自检一字未改
+    # ——那条自检本身就是这次搬移的判据。口径与被测算子 → 该文件头注。
+    edge_profile_metric.cpp
     # `shadow-edge-ruler`：影边世界位置**绝对尺**（真值 = 闭式算术，补两台「拿渲染比渲染」
     # 仪器对共模错误的结构失明）。拆 TU 的缝 = **口径 vs 仪器内部**（四切法照
     # shadow-caster-survival）：`shadow_edge_metric.cpp` = 口径层（50% 过零点 / 世界毫米换算 /
@@ -709,6 +735,15 @@ add_executable(imgqa
     # 采集时序；抄两份 = 一台改了文案另一台静默不跟。
     rtgi_gates.cpp
     rtgi_motion_metric.cpp
+    # `rtgi_motion_sharpness.cpp` = `rtgi-motion` 的**边宽列**（10–90% 上升宽度：固定窗口取剖面
+    # → 共用算子 → 逐帧/跨帧统计 → 两臂配对 → 出表）。拆 TU 的判据 = 问的东西不同轴：
+    # `rtgi_motion_metric.cpp` 答「这一臂的帧序列稳不稳」（输入 = 整帧、失败形态 = 空带），本层答
+    # 「这条边还有几个像素宽」（输入 = 一个固定窗口、失败形态 = 五类剖面级不可测）；两种改动的
+    # 原因从来不同轴，挤在一起会互相淹掉。触发点也照实记（`--only style` 现算的代码行数）：
+    # `rtgi_motion_metric.cpp` 现 320，本层 238 ⟹ 合起来 558 已越过工具侧 500 上限。
+    # 缝的另一半：纯度量声明在 `rtgi_motion_sharpness.h`，出表声明在
+    # `rtgi_motion.h`（出表要 `RtgiMotionReport`，那枚在跨 TU 词汇头里，反向依赖会成环）。
+    rtgi_motion_sharpness.cpp
     rtgi_motion.cpp
     # `rtgi_motion_ladder.cpp` = `--ladder` 的采集面清单解析 + 逐级汇总表（本轮定位「两臂亮度差
     # 从哪一级开始出现」的产出面）。拆 TU 的判据 = 改动原因不同：这里改的是「允许写哪些面名、

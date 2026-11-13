@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1297
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1369
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -372,5 +372,20 @@ void checkRtgiGatesAll(Checker& c);
 // 再塞 60+ 条就贴 500 红线，而两段的被测算子与变异红线不同轴（那一段钉字节域统计与配置门，
 // 这一段钉分位下标口径与「分母为 0 不许编比值」）。同样由 `checkRtgiMotionAll` 调用。
 void checkRtgiMotionLevelsAll(Checker& c);
+
+// —— `edge_profile_metric.*`（剖面上升沿的**共用**数值层）+ `rtgi_motion_sharpness.*`（边宽列）——
+// 名字同样是 `check...`，挂在 `checkRtgiMotionAll` 体内（`cmdSelftest` 已正好 120 代码行上限）。
+// 缝 = 被测层：那四件基元被 `shadow-edge-ruler`（过渡**位置**）与边宽列（过渡**宽度**）两台仪器
+// 共用 ⟹ 它红两台一起不可比，而没有任何一条既有判据会红；所以这一段的断言全部**与仪器无关**
+// （闭式斜坡 0.8·W、高斯 2.5631σ、五类失败两两不同文案、配对 Δ 恰 0 的阳性锚）。逐条与被测函数
+// 一一对应，变异红线见该 TU 头注。全部闭式不启引擎。
+void checkEdgeProfileAll(Checker& c);
+
+// —— `rtgi_motion_sharpness.*`（`rtgi-motion` 边宽列的**消费侧**：采样窗口 / 统计 / 配对 / 出表）——
+// 同样挂 `checkRtgiMotionAll` 体内。与上一段分文件的判据 = 被测层（数值层坏了两台仪器一起不可比，
+// 这一层坏了只脏一台，且第一嫌疑是「窗口/采集」而不是「算子」）。阳性锚 = 同一份采集自比 ⟹ 配对
+// Δ **逐位恰 0**；阴性锚 = 已知核再糊一刀 ⟹ 宽度单调变大；再加四格守卫的抛、不可测留 NaN 不补 0、
+// 逐帧再平均不是池化、`-h` 文本与窗口常量逐枚对账。全部闭式不启引擎。
+void checkEdgeSharpnessAll(Checker& c);
 
 }  // namespace RGL::imgqa

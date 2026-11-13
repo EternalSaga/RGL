@@ -290,7 +290,8 @@ void printSpikeLines(RtgiMotionReport& r, const RtgiMotionSeries& s)
 /// 一臂的逐帧表（整帧 + 边缘带）。
 void printArmTable(RtgiMotionReport& r, const char* name, const RtgiMotionArm& arm,
     const RtgiMotionSeries& s, const RtgiMotionStimulusSpec& stim,
-    const RtgiMotionCapture& capture)
+    const RtgiMotionCapture& capture, const RtgiMotionSharpSeries& sharp,
+    const std::string& sharpUnavailable)
 {
     r.print("\n── 臂 %s：逐帧（字节域 luma，LSB；「—」= 无定义：首帧无前帧 / 空带）──\n", name);
     printStimulusLine(r, arm, stim);
@@ -300,6 +301,8 @@ void printArmTable(RtgiMotionReport& r, const char* name, const RtgiMotionArm& a
         kRtgiLogRestir, arm.log.restirArm ? "在（ReSTIR 生产段）" : "缺（对照臂）");
     printDistributionLine(r, arm);
     printSpikeLines(r, s);
+    // 与尖峰并排的那根秤砣：尖峰只认「相邻帧差小」，糊成一坨也能拿高分（理由 → 本 TU 头注）。
+    printRtgiMotionSharpSummary(r, name, sharp, sharpUnavailable);
     r.print("   k | meanLuma | spatialNoise | temporalResidual | 带px | 带spatialNoise | 带temporalResidual\n");
     for (size_t k = 0; k < s.full.size(); ++k) {
         const auto& f = s.full[k];
@@ -415,9 +418,14 @@ void printRunHeader(RtgiMotionReport& r, const RtgiMotionRun& run,
             ? "（RPC 不传 attachment = 后缓冲；图里没有叫 swapchain 的附件）" : "");
     r.print("  锚点 = kBurstAnchorBase(%u) + warm = %u（两臂同一个绝对帧号；shotBurstAt 三闸门自证）\n",
         kBurstAnchorBase, run.anchor);
+    // 边宽列的采样窗口回显：**这是读数的一部分**（读表的人必须知道数是屏幕上哪块取的），
+    // 数值唯一出处 = `RtgiMotionSharpWindow` 的默认值，`-h` 与 selftest 都对账这一句。
+    r.print("  边宽列（缺省开）窗口：%s\n", rtgiMotionSharpGeometryText().c_str());
     r.print("  已知局限：字节域削顶/暗部量化会**低估**贴 0/255 像素的噪声；边缘带定在被采帧自身梯度上\n"
             "            （两臂同式的对比才作数）；采集面由上面的「采集面」一行给出，**不是**交付面时\n"
-            "            「最终画面噪不噪」不归本命令判。详见本命令 -h 与源码头注。\n");
+            "            「最终画面噪不噪」不归本命令判。边宽列走 PNG 字节域（raw 通路不认这枚附件，"
+            "理由见\n"
+            "            本命令 -h），平台中位数贴 0 或 254 的剖面**不给数**、只计数。详见 -h 与源码头注。\n");
 }
 
 /// 一个采集面的一跑（两臂采集 → 度量层 → 表 → 六道守卫）。住本 TU：缝 = 「一面之内」，
@@ -456,10 +464,30 @@ bool runRtgiMotionLevel(RtgiMotionReport& r, const RtgiMotionRun& run,
     // 度量层（纯函数，selftest 直测的就是它）+ 读数表 + 仪器守卫（判据本体在另一个 TU）。
     const RtgiMotionSeries sa = rtgiMotionSeriesStats(a.lumas, run.edgePct);
     const RtgiMotionSeries sb = rtgiMotionSeriesStats(b.lumas, run.edgePct);
-    printArmTable(r, "A", a, sa, run.stim, capture);
-    printArmTable(r, "B", b, sb, run.stim, capture);
+    // 边宽列（缺省开启，无开关）。整列**不适用**时把原因原文留着打印，不静默少一列：
+    // 半分辨率那几级（640×360）走的就是这条分支——窗口的像素坐标只在全分辨率面上有意义。
+    // 一臂失败 = 两臂一起不出（窗口是公共刻度，一臂量能出、另一臂量不出 = 网格不同，
+    // 那已经不是一个实验了），所以只留一份原因。
+    RtgiMotionSharpSeries sharpA, sharpB;
+    std::string sharpBad;
+    try {
+        sharpA = rtgiMotionSharpSeries(a.lumas);
+        sharpB = rtgiMotionSharpSeries(b.lumas);
+    } catch (const std::exception& e) {
+        sharpBad = e.what();
+    }
+    printArmTable(r, "A", a, sa, run.stim, capture, sharpA, sharpBad);
+    printArmTable(r, "B", b, sb, run.stim, capture, sharpB, sharpBad);
     printDomainCaveat(r, a, b, capture);
     const RtgiMotionAbSummary ab = printAbTable(r, a, b, run.aaMode());
+    if (sharpBad.empty()) {
+        printRtgiMotionSharpTable(r, sharpA, sharpB, rtgiMotionSharpPair(sharpA, sharpB));
+        res.sharpA = std::move(sharpA);
+        res.sharpB = std::move(sharpB);
+    }
+    else {
+        r.print("\n── 边宽逐帧：**本级整列不适用**（见上面两臂那两行原因），不出表 ──\n");
+    }
     try {
         res.distA = rtgiMotionLumaDistribution(a.lumas);
         res.distB = rtgiMotionLumaDistribution(b.lumas);

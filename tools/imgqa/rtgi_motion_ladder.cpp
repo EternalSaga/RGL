@@ -115,6 +115,23 @@ void printRtgiMotionLadderTable(
             rtgiMotionNum(lv.spikeB.prominence, 3).c_str(), spikes(lv.spikeA).c_str(),
             spikes(lv.spikeB).c_str());
     }
+    // 🔴 边宽与尖峰**并排**：只有尖峰那一行，「把画面糊掉」也能拿一个漂亮的时域读数；
+    // 加上边宽才能分辨「变稳了」与「糊了」。两列同看，单独看任何一列都能骗人。
+    r.print("  采集面               | 边宽px(10–90%% 中位) A   B   | 可测条数 A/B（全列不适用时"
+            "两格都是「—」）\n");
+    for (size_t i = 0; i < levels.size(); ++i) {
+        const RtgiMotionLevelResult& lv = levels[i];
+        if (!lv.collected)
+            continue;
+        const auto count = [](const RtgiMotionSharpSeries& s) {
+            return s.profiles == 0 ? std::string("—")
+                                   : std::to_string(s.measuredPx) + "/" + std::to_string(s.profiles);
+        };
+        r.print("  %2zu. %-18s | %20s %6s | %12s %12s\n", i + 1, lv.attachment.c_str(),
+            rtgiMotionNum(lv.sharpA.crossP50, 3).c_str(),
+            rtgiMotionNum(lv.sharpB.crossP50, 3).c_str(), count(lv.sharpA).c_str(),
+            count(lv.sharpB).c_str());
+    }
 }
 
 }  // namespace RGL::imgqa

@@ -1,7 +1,12 @@
 // shadow_edge_metric.cpp — `shadow-edge-ruler` 口径层实现（闭式、无引擎；自检 = selftest_edge.cpp）。
 //
 // 口径与变异红线的全文在 `shadow_edge_metric.h` 头注；本文件只写实现处的局部理由。
+// 🔴 剖面定位的四件**数值基元**（过渡区走行 / 平台中位数 / 阈值过零扫描 / 亚像素插值）已抽到
+// `edge_profile_metric.h`，与 `edgeRiseWidth`（10–90% 边宽，`rtgi-motion` 的边宽列）共用一份；
+// 本文件保留的是**本仪器自己的四类归因文案**（被 selftest_edge.cpp 按子串逐条钉着）。
+// 抽基元时这里一条文案都没改 ⟹ `selftest_edge.cpp` 全绿就是「抽对了」的证据。
 #include "shadow_edge_metric.h"
+#include "edge_profile_metric.h"
 #include "imgqa.h"
 
 #include <opencv2/core.hpp>
@@ -75,23 +80,6 @@ double frustumRadius(double tanHalf, double aspect, double n, double f)
 
 }  // namespace
 
-/// 样本区间 [lo, hi) 的 cov 中位数（偶数取中间两样本均值；区间空 = 调用方守卫，不到这）。
-double medianRange(const std::vector<std::pair<double, double>>& prof, std::size_t lo,
-    std::size_t hi)
-{
-    std::vector<double> vals;
-    vals.reserve(hi - lo);
-    for (std::size_t i = lo; i < hi; ++i)
-        vals.push_back(prof[i].second);
-    const std::size_t mid = vals.size() / 2;
-    std::nth_element(vals.begin(), vals.begin() + static_cast<long>(mid), vals.end());
-    const double hiMid = vals[mid];
-    if (vals.size() % 2 == 1)
-        return hiMid;
-    const double loMid = *std::max_element(vals.begin(), vals.begin() + static_cast<long>(mid));
-    return 0.5 * (loMid + hiMid);
-}
-
 /// 一个世界采样点沿 v 的平行子线求 cov 均值（从 sampleCovProfile 拆出 = 认知复杂度护栏）。
 /// 返回 false = 该 s 的所有子线都投不到/贴边取不到 2×2（**不夹边**、不拿部分子线凑数——
 /// 凑数会让窗口边缘样本与内部样本混在同一列里比较，同 shadow_kernel_scale 的口径）。
@@ -146,45 +134,29 @@ std::vector<std::pair<double, double>> sampleCovProfile(const cv::Mat& cov,
 
 namespace {
 
-/// 过渡区 [lo..hi]（步骤 ①②）：最大梯度处向两侧走到梯度 ≤ kEdgeWalkFraction·gmax。
-/// 常函数（gmax = 0）⟹ 抛，错误串按电平给「整窗受光 / 整窗本影 / 影缘不在窗口」归因。
-struct TransitionSpan {
-    std::size_t lo, hi;
-};
-TransitionSpan findTransition(const std::vector<std::pair<double, double>>& prof)
+/// 过渡区 [lo..hi]（步骤 ①②）：**数值本体已抽到 `edge_profile_metric.h` 的
+/// `edgeTransitionSpan`**（与边宽算子共用一份，别在这里重写第二遍）；本函数只保留
+/// `shadow-edge-ruler` 自己的那条归因（常函数按电平提示「整窗受光 / 整窗本影 / 影缘不在窗口」）。
+/// 文案留在这里的理由 → `edge_profile_metric.h` 头注第 ③ 条。
+EdgeTransitionSpan findTransition(const std::vector<std::pair<double, double>>& prof)
 {
-    const std::size_t n = prof.size();
-    std::vector<double> g(n - 1);
-    double gmax = 0.0;
-    std::size_t k = 0;
-    for (std::size_t i = 0; i + 1 < n; ++i) {
-        g[i] = std::abs(prof[i + 1].second - prof[i].second);
-        if (g[i] > gmax) {
-            gmax = g[i];
-            k = i;
-        }
-    }
-    if (!(gmax > 0.0)) {
-        const double level = prof[0].second;
-        const char* hint = level < 0.05
-            ? "≈全 0 = 整窗受光：影没画出来（塌了/没进图）"
-            : (level > 0.95 ? "≈全 1 = 整窗本影：影没退出去或窗口放错了" : "影缘不在窗口里");
-        throw std::runtime_error(std::string("edgePosition: 剖面常函数（找不到梯度，窗口内 cov ≡ ")
-            + mmStr(level) + "）——" + hint
-            + "——不许静默返回 NaN/0，那是把「量不到」读成读数");
-    }
-    TransitionSpan sp { k, k + 1 };
-    while (sp.lo > 0 && g[sp.lo - 1] > kEdgeWalkFraction * gmax)
-        --sp.lo;
-    while (sp.hi + 1 < n && g[sp.hi] > kEdgeWalkFraction * gmax)
-        ++sp.hi;
-    return sp;
+    const auto span = edgeTransitionSpan(prof, kEdgeWalkFraction);
+    if (span)
+        return *span;
+    const double level = prof.empty() ? 0.0 : prof[0].second;
+    const char* hint = level < 0.05
+        ? "≈全 0 = 整窗受光：影没画出来（塌了/没进图）"
+        : (level > 0.95 ? "≈全 1 = 整窗本影：影没退出去或窗口放错了" : "影缘不在窗口里");
+    throw std::runtime_error(std::string("edgePosition: 剖面常函数（找不到梯度，窗口内 cov ≡ ")
+        + mmStr(level) + "）——" + hint
+        + "——不许静默返回 NaN/0，那是把「量不到」读成读数");
 }
 
-/// 平台值与相对阈值（步骤 ③④）：过渡区两侧剩余全部样本取中位数，按值排 umbra/lit，
-/// 过渡高 < kEdgeTransitionMinH ⟹ 抛（噪声定位的「边」不许出数）。返回阈值 t。
+/// 平台值与相对阈值（步骤 ③④）：过渡区两侧剩余全部样本取中位数（中位数本体 =
+/// `edgeMedianRange`，共用），按值排 umbra/lit，过渡高 < kEdgeTransitionMinH ⟹ 抛
+/// （噪声定位的「边」不许出数）。返回阈值 t。
 double plateauThreshold(const std::vector<std::pair<double, double>>& prof,
-    const TransitionSpan& sp)
+    const EdgeTransitionSpan& sp)
 {
     const std::size_t n = prof.size();
     if (sp.lo < kEdgePlateauMinSamples || n - (sp.hi + 1) < kEdgePlateauMinSamples)
@@ -192,8 +164,10 @@ double plateauThreshold(const std::vector<std::pair<double, double>>& prof,
             + " 样本 / 下游 " + std::to_string(n - (sp.hi + 1)) + " 样本，最少 "
             + std::to_string(kEdgePlateauMinSamples) + "）——过渡区几乎占满窗口，lit/umbra "
               "平台量不出来，阈值无从谈起（窗口该重摆或过渡比窗还宽）");
-    const double medUp = medianRange(prof, 0, sp.lo);
-    const double medDn = medianRange(prof, sp.hi + 1, n);
+    // `.value()`：上面刚按样本数挡过空区间，走到空 = 两处守卫不一致（内部错误必须出声，
+    // 拿 0.0 兜底会让阈值凭空偏一格 = 一个「看起来正常」的错位读数）。
+    const double medUp = edgeMedianRange(prof, 0, sp.lo).value();
+    const double medDn = edgeMedianRange(prof, sp.hi + 1, n).value();
     const double umbra = std::max(medUp, medDn);
     const double lit = std::min(medUp, medDn);
     if (umbra - lit < kEdgeTransitionMinH)
@@ -204,19 +178,14 @@ double plateauThreshold(const std::vector<std::pair<double, double>>& prof,
     return 0.5 * (lit + umbra);
 }
 
-/// 全窗口扫相对阈值 t 的过零点（步骤 ⑤）：0 个 / >1 个各抛各的串；恰 1 个返回括号对。
+/// 全窗口扫相对阈值 t 的过零点（步骤 ⑤）：过零扫描本体 = `edgeCrossings`（共用），
+/// 「0 个 / >1 个各抛各的串」是**本仪器**的判据，留在下面。恰 1 个返回括号对。
 struct EdgeBracket {
     double s0, s1, v0, v1;
 };
 EdgeBracket soleCrossing(const std::vector<std::pair<double, double>>& prof, double t)
 {
-    std::vector<EdgeBracket> cross;
-    for (std::size_t i = 1; i < prof.size(); ++i) {
-        const double a = prof[i - 1].second;
-        const double b = prof[i].second;
-        if ((a >= t) != (b >= t))
-            cross.push_back({prof[i - 1].first, prof[i].first, a, b});
-    }
+    const auto cross = edgeCrossings(prof, t, 0, prof.size() == 0 ? 0 : prof.size() - 1);
     if (cross.empty())
         throw std::runtime_error("edgePosition: 相对阈值 t = " + mmStr(t) + " 在窗口内无过零点"
             "（平台中位数说有两级、样本却没跨过去 = 剖面与平台估计矛盾，拒绝出数）");
@@ -225,11 +194,11 @@ EdgeBracket soleCrossing(const std::vector<std::pair<double, double>>& prof, dou
         o << "edgePosition: 窗口内有 " << cross.size() << " 个 50% 过零点（相对阈值 " << mmStr(t)
           << "，s ≈";
         for (const auto& c : cross)
-            o << " " << mmStr(c.s0 * 1000.0) << "mm";
+            o << " " << mmStr(c.x0 * 1000.0) << "mm";
         o << "）——多半是窗口吞进了接触缘或邻影；返回第一个 = 静默选错边，抛";
         throw std::runtime_error(o.str());
     }
-    return cross[0];
+    return { cross[0].x0, cross[0].x1, cross[0].v0, cross[0].v1 };
 }
 
 }  // namespace
@@ -239,14 +208,13 @@ double edgePosition(const cv::Mat& cov, const Projector& proj, const EdgeScanLin
 {
     const auto prof = sampleCovProfile(cov, proj, line);
     // 五步（定义与每步的抛住 shadow_edge_metric.h 头注「过零点 = 相对阈值」）。
-    const TransitionSpan sp = findTransition(prof);
+    const EdgeTransitionSpan sp = findTransition(prof);
     const double t = plateauThreshold(prof, sp);
     const EdgeBracket c = soleCrossing(prof, t);
     if (!subpixel)
         return 0.5 * (c.s0 + c.s1);
-    if (c.v1 == c.v0)
-        return 0.5 * (c.s0 + c.s1);  // 等值跨零（理论不可达）：中点兜底
-    return c.s0 + (t - c.v0) * (c.s1 - c.s0) / (c.v1 - c.v0);
+    // 亚像素插值本体 = `edgeCrossingX`（共用；等值跨零的中点兜底也在那边，别再抄一份）
+    return edgeCrossingX({ c.s0, c.s1, c.v0, c.v1 }, t);
 }
 
 std::array<double, 3> edgeWorldAt(const EdgeScanLine& line, double s)

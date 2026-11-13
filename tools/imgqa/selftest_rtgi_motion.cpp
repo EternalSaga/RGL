@@ -562,6 +562,12 @@ void checkRtgiMotionAll(Checker& c)
     // 路由位，理由与 `checkGiAbAll` 同一条：汇总路由函数已正好 120 代码行上限。两台的度量层
     // 共用 `rtgi_motion_metric` 那几个算子 ⟹ 断言相邻排着，红了也能一眼看出是不是共用的那把尺坏。
     checkRtgiDollyAll(c);
+    // 边宽那一列（`edge_profile_metric.cpp` 的共用数值层 + `rtgi_motion_sharpness.cpp` 的采样与
+    // 配对）。挂在 `checkRtgiMotionAll` 体内 = 它是边宽列的**消费者**，两者一起红先看共用尺；
+    // 不占 `cmdSelftest` 路由位，理由同上（该函数已正好 120 代码行上限）。
+    checkEdgeProfileAll(c);
+    // 边宽列的消费侧（采样窗口 / 统计 / 配对 / 出表），与上一行分文件的判据 = 被测层。
+    checkEdgeSharpnessAll(c);
 }
 
 }  // namespace RGL::imgqa

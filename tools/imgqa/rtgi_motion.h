@@ -39,6 +39,7 @@
 
 #include "rtgi_gates.h"  // 采集面/去噪尾的共用词汇（kRtgiAttachment + 日志指纹表 + nrdBuildNotice）
 #include "rtgi_motion_metric.h"  // 逐级结果表要吃的两族读数（亮度分布 / 尖峰突出度）
+#include "rtgi_motion_sharpness.h"  // 边宽列（10–90% 上升宽度）的窗口口径与逐帧/配对读数
 
 namespace RGL::imgqa {
 
@@ -170,6 +171,10 @@ struct RtgiMotionLevelResult {
     RtgiLumaDistribution distB{};
     RtgiSpikeProminence spikeA{};    ///< 臂 A 的边缘带时域残差尖峰突出度
     RtgiSpikeProminence spikeB{};
+    /// 臂 A/B 的边宽跨帧读数（`crossP50` = 中位数 px）。半分辨率那几级整列不适用时
+    /// 三格全是 NaN ⟹ 表里画「—」，**不画 0**（0 px = 「比一条像素还利」，那是假结论）。
+    RtgiMotionSharpSeries sharpA{};
+    RtgiMotionSharpSeries sharpB{};
     bool collected = false;          ///< 两臂都采到了才算 false（那一行的比值全是「—」）
     bool guardsOk = false;           ///< 那一跑六道守卫是否全绿
 };
@@ -191,6 +196,22 @@ struct RtgiMotionReport {
         std::fputs(buf, stdout);
     }
 };
+
+// ── 边宽列（10–90% 上升宽度；住 `rtgi_motion_sharpness.cpp`）─────────────────────────
+// 拆缝理由 = 那个 TU 的头注（一根秤砣的口径与排布，和「一面之内怎么起引擎」不同轴）。
+// 算子与采样在度量层（`rtgi_motion_metric.*`），本头只出「口径文本 + 三个打印入口」。
+
+/// 采样窗口的**一句**人话回显（表头与 `-h` 共用这一份，两处各写一遍迟早漂成两种口径）。
+[[nodiscard]] std::string rtgiMotionSharpGeometryText();
+
+/// 一臂的边宽汇总行（与尖峰那两行并排打印）。`unavailable` 非空 = 本采集面整列不适用，
+/// 把原因原文打出来（尺寸不符那格的处置是「换面或重标窗口」，不是给一个数）。
+void printRtgiMotionSharpSummary(RtgiMotionReport& r, const char* armName,
+    const RtgiMotionSharpSeries& s, const std::string& unavailable = {});
+
+/// 逐帧边宽表 + 两臂配对汇总（A/B 都要采到才打印；`pair` = `rtgiMotionSharpPair` 的产物）。
+void printRtgiMotionSharpTable(RtgiMotionReport& r, const RtgiMotionSharpSeries& a,
+    const RtgiMotionSharpSeries& b, const RtgiMotionSharpPair& pair);
 
 /// 读数格式化：NaN = 「—」（空带 / 首帧无前帧 / changed 空集 / 帧计数没推进这几种「无定义」
 /// 共用一个记号，具体原因在表头与守卫里点名，不在数字上打哑谜）。口径同 `rtgiDollyNum`。
