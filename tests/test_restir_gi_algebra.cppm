@@ -80,7 +80,6 @@ module;
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
-#include <set>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -155,7 +154,8 @@ constexpr uint32_t kDiResStoreVisibility = 5;
 constexpr uint32_t kDiResReuseVisibility = 6;
 // bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`（pi 走 [1]、piSum 走 [2]）。
 constexpr uint32_t kDiResBiasCorrected = 7;
-constexpr uint32_t kDiResPermutation = 8;
+// 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9）；
+// 编号不复用，免得旧日志指到别的子模式。
 constexpr uint32_t kDiResBoiling = 9;
 constexpr uint32_t kDiResBiasSame = 10;
 constexpr uint32_t kDiResMFactor = 11;
@@ -560,17 +560,6 @@ DiResSpec cpuDiSpatialSame(const DiResSpec& base) {
     auto [s2, ignored2] = cpuDiCombine(s1, base, 0.5f, base.targetPdf);
     (void)ignored2;
     return cpuDiFinalize(s2);
-}
-
-/// `diApplyPermutationSampling` 的镜像（= 规格 §4.2 的 `Permute`）。
-std::pair<int32_t, int32_t> cpuDiApplyPermutation(int32_t px, int32_t py, uint32_t rnd) {
-    const int32_t ox = static_cast<int32_t>(rnd & 3u);
-    const int32_t oy = static_cast<int32_t>((rnd >> 2) & 3u);
-    int32_t x = px + ox;
-    int32_t y = py + oy;
-    x ^= 3;
-    y ^= 3;
-    return {x - ox, y - oy};
 }
 
 /// `diReservoirShouldBoil` 的镜像（阈值 = `10/clamp(strength,1e-6,1) − 9`）。
@@ -2219,52 +2208,6 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
     REQUIRE(cases[20].expected[0] == 0.0f);  // piSum=0
     REQUIRE(cases[21].expected[0] == 0.0f);  // pi=0
 
-    // ── sub 8：permutation sampling（4×4 块内双射）──
-    // 16 个 rnd 扫一遍固定 pos（双射 + 偏移范围），再验两条标准已知值。
-    constexpr int32_t kPermPosX = 5;
-    constexpr int32_t kPermPosY = 7;
-    std::vector<std::pair<int32_t, int32_t>> permuted;
-    for (uint32_t rnd = 0u; rnd < 16u; ++rnd) {
-        const auto [mx, my] = cpuDiApplyPermutation(kPermPosX, kPermPosY, rnd);
-        permuted.push_back({mx, my});
-        Case c;
-        c.name = "permutation rnd=" + std::to_string(rnd);
-        c.op = kOpDiReservoir;
-        c.selectedTargetPdf = static_cast<float>(kDiResPermutation);
-        c.random = static_cast<float>(rnd);
-        c.a.pos = {static_cast<float>(kPermPosX), static_cast<float>(kPermPosY), 0.0f};
-        c.expected = {static_cast<float>(mx), static_cast<float>(my), 1.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-        cases.push_back(c);
-    }
-    {
-        // 标准已知值：pos=(0,0), rnd=0 → (3,3)；rnd=1 → (1,3)。
-        const auto addKnown = [&](uint32_t rnd, int32_t ex, int32_t ey) {
-            const auto [mx, my] = cpuDiApplyPermutation(0, 0, rnd);
-            REQUIRE(mx == ex);
-            REQUIRE(my == ey);
-            Case c;
-            c.name = "permutation 已知值 pos=(0,0) rnd=" + std::to_string(rnd);
-            c.op = kOpDiReservoir;
-            c.selectedTargetPdf = static_cast<float>(kDiResPermutation);
-            c.random = static_cast<float>(rnd);
-            c.a.pos = {0.0f, 0.0f, 0.0f};
-            c.expected = {static_cast<float>(mx), static_cast<float>(my), 1.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-            cases.push_back(c);
-        };
-        addKnown(0u, 3, 3);
-        addKnown(1u, 1, 3);
-    }
-    // 双射 + 偏移范围（镜像侧断言；每一条 GPU case 又逐值对拍 shader 真模块）。
-    {
-        std::set<std::pair<int32_t, int32_t>> unique(permuted.begin(), permuted.end());
-        REQUIRE(unique.size() == permuted.size());
-        for (const auto& [mx, my] : permuted) {
-            REQUIRE(std::abs(mx - kPermPosX) <= 3);
-            REQUIRE(std::abs(my - kPermPosY) <= 3);
-        }
-    }
     // ── sub 9：boiling 判据边界 ──
     const auto addBoilCase = [&](const char* name, float weight, float average, float strength,
                                  bool want) {

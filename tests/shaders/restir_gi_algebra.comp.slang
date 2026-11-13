@@ -142,7 +142,6 @@
 //                  [8]=M [9]=1
 //       reuse    → [0]=ok [1..3]=vis [4]=1
 //       finalize / spatial-same / bias → [0]=weightSum [1]=M [2]=targetPdf [3]=1
-//       permutation（8）→ [0]=mapped.x [1]=mapped.y [2]=1（pos = A.pos.xy、rnd = [1]）
 //       boiling（9）   → [0]=shouldBoil [1]=weight [2]=average [3]=multiplier [4]=1
 //       bias-same（10）→ [0]=naive.weightSum [1]=bc.weightSum [2]=同值标志 [3]=M [4]=1
 //       MFactor（11）  → [0]=factor [1]=1
@@ -239,7 +238,8 @@ static const uint kDiResSpatialSame = 4u;      // 同一 finalized reservoir 合
 static const uint kDiResStoreVisibility = 5u;  // storeVisibility（量化/清零/discard）
 static const uint kDiResReuseVisibility = 6u;  // reuse 条件边界
 static const uint kDiResBiasCorrected = 7u;    // bias-corrected finalize
-static const uint kDiResPermutation = 8u;      // permutation sampling（4×4 块内双射）
+// 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9 偏离表）；
+// 编号**不复用**，免得旧日志/旧案号指到别的子模式。
 static const uint kDiResBoiling = 9u;          // 沸腾判据（阈值/false 负例）
 static const uint kDiResBiasSame = 10u;        // bias-corrected 同值自证（pi=t, piSum=t·M）
 static const uint kDiResMFactor = 11u;         // pairwise 的 MFactor
@@ -838,19 +838,6 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 3u, 1.0);
                 for (uint s6 = 4u; s6 < 15u; ++s6)
                     outAt(caseIdx, s6, 0.0);
-            }
-            else if (sub == kDiResPermutation)
-            {
-                // pos = A.pos.xy、rnd = [1]；输出 (mapped.x, mapped.y)（其余槽给诊断哨兵）。
-                const int2 pos = int2(int(round(inVec3(caseIdx, kAPosition).x)),
-                    int(round(inVec3(caseIdx, kAPosition).y)));
-                const int2 mapped = diApplyPermutationSampling(pos,
-                    uint(round(inAt(caseIdx, kRandom))));
-                outAt(caseIdx, 0u, float(mapped.x));
-                outAt(caseIdx, 1u, float(mapped.y));
-                outAt(caseIdx, 2u, 1.0);
-                for (uint s8 = 3u; s8 < 15u; ++s8)
-                    outAt(caseIdx, s8, 0.0);
             }
             else if (sub == kDiResBoiling)
             {

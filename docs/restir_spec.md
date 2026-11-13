@@ -708,6 +708,11 @@ return blended / lightSolidAnglePdf
 
 ### 4.2 `temporal`：时域复用
 
+本节的时域复用是**论文口径的单像素重投影**：backward motion vector 指到上一帧的**同一个
+像素**，表面匹配通过就复用它；匹配不通过就当作去遮挡/画外（原样写 `cur`）。
+参考实现特有的"9 邻域抖动搜索（第一条匹配就停）+ `i==0` 的 permutation sampling"是它自己的
+工程增强（提高解遮挡处的历史命中率），**不在本规格正文**；本仓也不做，判决与接回时机见 §9。
+
 ```
 如果 depth 是天空 ⟹ Empty()
 如果 cur 无效 ⟹ Empty()（★ 见 §7：这一支由调用点决定，规格允许"原样写 cur"）
@@ -715,24 +720,16 @@ return blended / lightSolidAnglePdf
 
 historyLimit = min(0x3fff, uint(maxHistoryLength · cur.M))     // **乘** cur.M（与 GI 不同）
 
-motion = screenSpaceMotion
-if !permutationSampling: motion.xy += (u,u') − 0.5             // 关掉置换时给重投影点加半像素抖动
-prevPos = round(px + motion.xy)
-expectedPrevDepth = viewDepth(cur) + motion.z
+prevPos = round( px + motion.xy )                              // 重投影像素 = **唯一**候选
+expectedPrevDepth = viewDepth(cur) + motion.z                  // 本仓的等价物 = (prevViewProj·P).w
 
-for i in 0..8:                                                 // 9 个候选
-    off = (i == 0) ? 0 : int2( (u−0.5)·R, (u'−0.5)·R )         // R = 4（半率棋盘 8）
-    idx = prevPos + off
-    if permutationSampling && i == 0: idx = Permute(idx, uniformRandomNumber)
-    s = 上一帧表面[idx];  if !s.valid: continue
-    if !ValidNeighbor(N, s.N, expectedPrevDepth, s.viewDepth, 0.5, 0.1): continue
-    spatialOffset = idx − prevPos                              // **相对重投影点**，不是相对当前像素
-    prevPos = idx;  histSurface = s;  found = true;  break     // 第一条匹配就停（不累加 9 个）
+s = 上一帧表面[prevPos];  if !s.valid: 原样写 cur（去遮挡/画外）
+if !ValidNeighbor(N, s.N, expectedPrevDepth, s.viewDepth, 0.5, 0.1): 原样写 cur
 
-如果 !found: 原样写 cur（去遮挡/出画）
-
-hist = 历史 reservoir[histPos]
-hist.spatialDistance += spatialOffset
+hist = 历史 reservoir[prevPos]
+hist.spatialDistance += (prevPos − prevPos)                    // **恒 +0**：单像素重投影使
+                                                               // `spatialOffset` 必为 0
+                                                               //（字段仍由 spatial 继续累加）
 if hist 无效: 原样写 cur
 hist.M = min(hist.M, historyLimit)
 hist.age += 1
@@ -748,6 +745,12 @@ piSum = state.targetPdf · cur.M  +  temporalP · hist.M        // hist.M 是**�
 weightSum = weightSum · pi / (state.targetPdf · piSum)
 ```
 
+- **为什么只有 `prevPos` 一个候选**：论文的时域复用定义就是"找回同一个像素的样本"。多候选
+  搜索换来的是解遮挡处的命中率，代价是样本可能来自**另一个面**（额外的偏差来源）以及多一条
+  只为搜索服务的随机流。两条都不在本规格的算法定义里，见 §9 的偏离行。
+- `hist.spatialDistance` 这一项在单像素重投影下**恒为 +0**（`spatialOffset = 0`）。保留它的
+  理由 = 这个字段的语义是"可见性/样本被生成处相对重投影点的屏幕偏移"，而 spatial（§4.3）往
+  同一个字段上累加；删掉这一行等于把"谁负责维护它"的边界挪走。
 - `age` 的语义 = **可见性信息是几帧前生成的**，不是 reservoir 寿命。它由 final 重新追可见性时
   归零、由 temporal 每帧 +1。所以这里**没有**"`age >= maxHistoryLength` 就丢历史"的拒绝：
   历史长度只由 `historyLimit = maxHistoryLength · cur.M` 的 **M 钳制**承担。
@@ -884,8 +887,8 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | temporal `depthThreshold` | 0.1 | ≥0（0 = 恒真） | 表面匹配 |
 | temporal `normalThreshold` | 0.5 | [-1,1] | 表面匹配 |
 | `enableVisibilityShortcut` | false | bool | final 的 `discardIfInvisible` |
-| `enablePermutationSampling` | true | bool | temporal 的 `i==0` 置换 |
-| `uniformRandomNumber` | `JenkinsHash(frameIndex)` | 任意 uint | 置换种子 |
+| `enablePermutationSampling` | true | bool | temporal 的 `i==0` 置换 —— **本仓不消费**（置换采样已删除，§9 第 29 行） |
+| `uniformRandomNumber` | `JenkinsHash(frameIndex)` | 任意 uint | 置换种子 —— **本仓不消费**（同上） |
 | `numSamples`（spatial） | **1** | 1..32 | 邻居数 |
 | `numDisocclusionBoostSamples` | **8** | 1..32 | boost 分支 |
 | `targetHistoryLength` | **0** | ≥0 | boost 触发条件（0 ⟹ **不触发**） |
@@ -1041,7 +1044,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 表面不匹配（法向/深度） | 跳过该候选 |
 | 材质不相似 | 跳过该候选 |
 | 历史 `M = 0` | 跳过（temporal 退化为只用本帧初始 reservoir） |
-| 历史不可用（首帧 / 图换代 / 出画 / 9 或 5 邻域全不匹配） | **原样写 cur**，不重新归一化。规格形态是"跑一遍只含本帧的 combine + finalize"，它在实数域上**恒等于** `cur`（`t̂·w·M·t̂/(t̂·t̂·M) = w`），本仓取逐位等价的写法（省掉那两次乘除的舍入） |
+| 历史不可用（首帧 / 图换代 / 出画 / 表面不匹配，GI 另含 5 邻域全不匹配） | **原样写 cur**，不重新归一化。规格形态是"跑一遍只含本帧的 combine + finalize"，它在实数域上**恒等于** `cur`（`t̂·w·M·t̂/(t̂·t̂·M) = w`），本仓取逐位等价的写法（省掉那两次乘除的舍入） |
 | `age > ageLimit`（GI） / `age > maxReservoirAge` | 丢弃该历史 |
 | `historyWindow = 0`（GI） | `M` 钳到 0 ⟹ 历史权重 0 ⟹ temporal 退化成透传（"无历史"档） |
 | 灯索引在当帧失效（DI） | 丢弃该历史（GI 无此情形：样本是面点，不是灯索引） |
@@ -1066,7 +1069,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | # | 症状 | 触发条件 | 本仓当前处置 |
 |---|---|---|---|
 | 1 | **时域斑块（blotch）**：静止画面"过于稳定"，低频大块；去噪器看不到时域变化因而不敢混 | 只有 temporal、窗长偏大、无 spatial | GI/C 链保留 spatial 作为破除手段；`restir_spatial` 默认关（读数仍差，见 `docs/restir_standard_adoption.md`） |
-| 2 | **运动时亮团**：相邻帧的样本粘成团移动 | 只有 temporal，且相机/物体运动 | 同上；另有 permutation sampling（DI 默认开、GI 默认关） |
+| 2 | **运动时亮团**：相邻帧的样本粘成团移动 | 只有 temporal，且相机/物体运动 | 同上；另外 GI 可用 permutation sampling（默认关）；DI 侧已不消费（§9 第 29 行） |
 | 3 | **复用偏置**：几何/阴影边界处偏暗或偏亮，且不会随采样增多收敛 | 跨面复用（Basic 只做 MIS 式归一化，不纠正） | 接受：Basic 是默认档；完全纠正需要"按上一帧数据验证样本能否由该来源产生"（追射线），需要上一帧 BVH |
 | 4 | **可见性复用偏置**：阴影边缘暗/亮 | 丢弃不可见样本 / 跨面复用可见性 | 接受：`reuseFinalVisibility` 默认开、`shortcut` 默认关；关闭复用才能消 |
 | 5 | **空间样本越多偏置越强** | `numSamples` 增大 | 默认 1（DI）/ 2（GI）；boost 只在 `targetHistoryLength>0` 时触发 |
@@ -1105,7 +1108,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 18 | DI basic correction 的 `temporalP` 材质 | 上一帧那个面的材质 | **当帧**材质（表面历史不存材质） | 偏离（已知）；接上一帧材质 G-buffer 即可消 | `rtgi_di_temporal.comp.slang` 文件头 |
 | 19 | DI/GI spatial 第二轮 `ps` 的材质 | 邻居面的材质 | 当帧材质（邻居面只提供位置/法向） | 偏离（已知，裁决 = 两条 pass 材质来源必须同一处，保证接受率可比） | `restir_spatial.comp.slang`、`rtgi_di_spatial.comp.slang` |
 | 20 | GI fallback 样本 | 零运动、跳过几何判据、有真上一帧 G-buffer 可验 | 保留同一形态，但读本像素自己的历史；实测占比 0% | 偏离（保留）；真正的修法在历史 G-buffer（已接） | `restir_temporal.comp.slang` 文件头 |
-| 21 | 随机数来源 | GPU 随机采样器（帧号 + 像素种子） | 纯整数哈希（`hashU` / `jenkinsHash`），逐位确定 | 刻意不同（本仓的"多进程同帧逐位相同"判据依赖它）；分布性质相同、序列不同 | `rtgi_hemi.slang` |
+| 21 | 随机数来源 | GPU 随机采样器（帧号 + 像素种子） | 纯整数哈希（`hashU`），逐位确定 | 刻意不同（本仓的"多进程同帧逐位相同"判据依赖它）；分布性质相同、序列不同 | `rtgi_hemi.slang` |
 | 22 | 邻居偏移表的构造与容器 | Halton(2,3) → 同心映射，8192 项 `float2`、无量化、半径上界 1.0 | 同（`StructuredBuffer<RestirNeighborOffset>`，8B/项，无量化） | 一致（无偏离；图案由本仓自定，不继承外部量化口径） | `rtgi_restir_offsets.cppm` |
 | 23 | 沸腾过滤的归约 | 两级：wave 内求和 → 每 wave 一条 shared 槽 → 一 wave 再求和 | 一条线程扫整个 workgroup 的 64 格 | 等价（最终集合都是整个 workgroup 的非零权重） | `restir_gi.slang` 沸腾段 |
 | 24 | DI pairwise MIS | 可选非默认 mode | 已接（配置键默认 false）；`canonicalWeight` 只作 pass 内暂存 | 与规格一致（多一个可选 mode） | `rtgi_di_spatial.comp.slang` |
@@ -1113,6 +1116,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 26 | DI disocclusion boost | 参数在（8 条，`targetHistoryLength` 默认 0 ⟹ 不触发） | 机制已接、档位 0 | 与规格一致（不许为了"看它生效"把 0 改成 20） | `rtgi_di_spatial.comp.slang` |
 | 27 | GI 深度判据的"期望上一帧视深" | `currentLinearDepth + motion.z` | 当前世界点经上一帧矩阵投出的 `.w`（同测度） | 等价（本仓没有 motion 向量） | `restir_temporal.comp.slang::reprojectToHalf` |
 | 28 | GI 时域邻域图案 | 位运算展开的 8 邻域 | 显式 8 项表 + 环形轮转 | 等价（同一圈；顺序不同，轮转后覆盖集相同） | `restir_gi.slang::restirGiNeighborOffset` |
+| 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段保留只为布局稳定） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
 
 ---
 
@@ -1134,7 +1138,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | pass | 输入（buffer + 语义） | 输出（buffer + 语义） | 关键不变量 |
 |---|---|---|---|
 | `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（可见性 3×8 / `M` / 两路 int16 距离 / `age`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0 |
-| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `spatialDistance += (histPos − prevPos)`；④ 历史不可用/出画/全不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ 沸腾在写盘前、所有分支都过 |
+| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影），`spatialDistance += (histPos − prevPos)` 恒 +0；④ 历史不可用/出画/表面不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ 沸腾在写盘前、所有分支都过 |
 | `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ `cached` 在 discount 之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
 | `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（可见性更新后的 reservoir） | ① 复用条件严格是 `age ∈ (0,4] && |dist| < 16`；② 未命中 ⟹ 恰好一根射线 + `StoreVisibility`（归零 age/dist）；③ `O = BRDF·cos·value·vis.x·weightSum`（**不再除** `t̂·M`）；④ 天空/无效写零（含写回两张） |
 

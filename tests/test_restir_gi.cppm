@@ -3617,22 +3617,23 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	REQUIRE(colorAt != std::string::npos);
 	CHECK(mAt < colorAt);
 
-	// ── temporal（Stage 4c-1）：9 邻域 + M 钳制 + basic bias correction，0 射线 ──
+	// ── temporal：**单像素重投影**（论文口径）+ M 钳制 + basic bias correction，0 射线 ──
 	CHECK(tmp.find("import rtgi_di_reservoir;") != std::string::npos);
 	CHECK(tmp.find("readTaaPrevViewProj()") != std::string::npos);
 	CHECK(tmp.find("diReservoirCombine(") != std::string::npos);
 	// 🔴 从空 reservoir 起、用 cur.targetPdf 把 cur 合并回来（不是 `out = cur` 直接 combine）。
 	CHECK(tmp.find("diReservoirCombine(state, cur, 0.5, cur.targetPdf)")
 		!= std::string::npos);
-	// 9 邻域：循环 9 次、i==0 不偏移、i>0 抖 int2((u01-0.5)*4)、第一条匹配就 break。
-	CHECK(tmp.find("kTemporalNeighborCount = 9u") != std::string::npos);
-	CHECK(tmp.find("for (uint i = 0u; i < kTemporalNeighborCount; ++i)") != std::string::npos);
-	CHECK(tmp.find("int2 idx = prevPos;") != std::string::npos);
-	CHECK(tmp.find("if (i > 0u)") != std::string::npos);
-	CHECK(tmp.find("(jitter - 0.5) * kTemporalNeighborRadius") != std::string::npos);
-	CHECK(tmp.find("kTemporalNeighborRadius = 4.0") != std::string::npos);
-	CHECK(countOf(tmp, "break;") >= 1);
-	CHECK(tmp.find("if (!foundNeighbor)") != std::string::npos);
+	// 单像素重投影：重投影像素 = 唯一候选；9 邻域搜索与首匹配停必须**已删除**
+	// （旧的 `kTemporalNeighborCount = 9u` / 抖动 / `foundNeighbor` / `break` 都不许回来）。
+	CHECK(tmp.find("const int2 histPos = prevPos;") != std::string::npos);
+	CHECK(tmp.find("const DiHistSurface histSurface = histSurfaceAt(histPos);")
+		!= std::string::npos);
+	CHECK(tmp.find("kTemporalNeighborCount") == std::string::npos);
+	CHECK(tmp.find("kTemporalNeighborRadius") == std::string::npos);
+	CHECK(tmp.find("foundNeighbor") == std::string::npos);
+	CHECK(tmp.find("(jitter - 0.5)") == std::string::npos);
+	CHECK(tmp.find("for (uint i = 0u; i < kTemporalNeighborCount") == std::string::npos);
 	// 表面历史新契约：valid 只看 surf0.w；surf1.w 是视深（旧写法不许回来）。
 	CHECK(tmp.find("if (s0.w < 0.5)") != std::string::npos);
 	CHECK(tmp.find("s.viewDepth = s1.w;") != std::string::npos);
@@ -3641,7 +3642,7 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(tmp.find("surf1.w") == std::string::npos);
 	CHECK(tmp.find("g_histSurf1.Load(int3(p, 0)).w") == std::string::npos);
 	// 表面匹配走标准判据（唯一实现 = restir_gi.slang），期望视深 = prevClip.w。
-	CHECK(tmp.find("restirGiIsValidNeighbor(N, hs.nrm, prevClip.w, hs.viewDepth")
+	CHECK(tmp.find("restirGiIsValidNeighbor(N, histSurface.nrm, prevClip.w, histSurface.viewDepth")
 		!= std::string::npos);
 	CHECK(tmp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(tmp.find("kDepthThreshold = 0.1") != std::string::npos);
@@ -3690,26 +3691,20 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(tmp.find("di_spatial") == std::string::npos);
 	CHECK(tmp.find("MIS") == std::string::npos);
 
-	// ── Stage 4c-3a ①：permutation sampling ──
-	// 种子 = `jenkinsHash(push.frameIndex)`（唯一实现 = rtgi_hemi.slang）。
-	CHECK(tmp.find("jenkinsHash(push.frameIndex)") != std::string::npos);
-	CHECK(hemi.find("uint jenkinsHash(uint a)") != std::string::npos);
-	CHECK(hemi.find("0x7ed55d16") != std::string::npos);
-	CHECK(hemi.find("0xb55a4f09") != std::string::npos);
-	// **只对 i == 0** 应用；位置 = 表面读取之前。
-	CHECK(tmp.find("else if (push.enablePermutationSampling != 0u)") != std::string::npos);
-	CHECK(tmp.find("idx = diApplyPermutationSampling(idx, uniformRandomNumber);")
-		!= std::string::npos);
-	const auto permAt = tmp.find("idx = diApplyPermutationSampling(");
-	const auto surfLoadAt = tmp.find("const DiHistSurface hs = histSurfaceAt(idx);");
-	REQUIRE(permAt != std::string::npos);
-	REQUIRE(surfLoadAt != std::string::npos);
-	CHECK(permAt < surfLoadAt);
-	// 置换本体：三步位运算（leaf 里与规格 §4.2 的置换同形）。
-	CHECK(leaf.find("int2 diApplyPermutationSampling(int2 pos, uint rnd)") != std::string::npos);
-	CHECK(leaf.find("p.x ^= 3;") != std::string::npos);
-	CHECK(leaf.find("p.y ^= 3;") != std::string::npos);
-	CHECK(leaf.find("return p - offset;") != std::string::npos);
+	// ── permutation sampling 已删除（换回论文口径的单像素重投影；规格 §9 偏离表）──
+	// 🔴 这一组是**反向**判据：旧机制若被顺手抄回来，这里必须红。种子函数 `jenkinsHash`
+	// （唯一实现 = rtgi_hemi.slang）与 leaf 里的 `diApplyPermutationSampling` 一起下线。
+	CHECK(tmp.find("jenkinsHash") == std::string::npos);
+	CHECK(hemi.find("uint jenkinsHash(uint a)") == std::string::npos);
+	CHECK(hemi.find("0x7ed55d16") == std::string::npos);
+	CHECK(hemi.find("0xb55a4f09") == std::string::npos);
+	CHECK(tmp.find("uniformRandomNumber") == std::string::npos);
+	CHECK(tmp.find("diApplyPermutationSampling") == std::string::npos);
+	CHECK(tmp.find("push.enablePermutationSampling") == std::string::npos);
+	CHECK(leaf.find("diApplyPermutationSampling") == std::string::npos);
+	CHECK(leaf.find("p.x ^= 3;") == std::string::npos);
+	// 字段本身**保留**（跨侧布局稳定，offset 20 由 test_compute_push_layout 钉着）。
+	CHECK(tmp.find("uint enablePermutationSampling;") != std::string::npos);
 
 	// ── Stage 4c-3a ②：boiling filter（判据在 leaf，归约 + barrier 在本文件）──
 	CHECK(leaf.find("float diReservoirBoilingWeight(DiReservoir r)") != std::string::npos);

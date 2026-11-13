@@ -11,16 +11,16 @@ export module rtgi_di;
  *  · `RtgiDiInitial` = 每条 full-res 像素对 DI 灯 buffer 的 16 个槽做 RIS，对选中灯追一根
  *    初始可见性射线，`diReservoirFinalize` 后写**两张 full-res reservoir**（`rtgi_di_res0/1`，
  *    `weightSum` = inverse PDF），并写**两张本帧表面历史**（`rtgi_di_surf0/1`）；**不算最终 O**。
- *  · `RtgiDiTemporal` = 标准 temporal resampling（Stage 4c-1）：重投影 + **9 邻域**表面搜索 +
- *    M 钳制 + 对上一帧 reservoir 做 `combine` + **basic bias correction**，写
+ *  · `RtgiDiTemporal` = temporal resampling：重投影 + **单像素**表面匹配（论文口径，不搜索
+ *    邻域）+ M 钳制 + 对上一帧 reservoir 做 `combine` + **basic bias correction**，写
  *    `rtgi_di_tmp_res0/1`；**0 射线**。
  *  · `RtgiDiSpatial` = 同帧空间复用（1 邻居 / 半径 32 / 材质相似）：邻居偏移表 +
  *    反射夹回 + 表面匹配 + `combine`/`finalize`，写 `rtgi_di_spatial_res0/1`；**0 射线**。
  *  · `RtgiDiFinal` = 读 spatial reservoir + DI 灯 buffer + G-buffer，重算 BRDF/样本，
  *    对最终选中样本追**一根** final visibility，写 `rtgi_di_out`。
  *
- * 🔴 **没有 final visibility reuse、没有 pairwise MIS、没有 permutation sampling、没有
- * ray-traced bias correction、没有 spatial disocclusion boost**（Stage 4c-2/4c-3）。
+ * 🔴 **没有 final visibility reuse、没有 pairwise MIS、没有邻域搜索/permutation sampling、
+ * 没有 ray-traced bias correction、没有 spatial disocclusion boost**（Stage 4c-2/4c-3）。
  * `rtgi_di_out` 本刀仍**没有消费者**：它不写 `rtgi_fixed` / GI 的任何附件，也不参与成片链。
  * reservoir 是**四对**
  * （initial / tmp / spatial / hist），跨帧历史走渲染图的 `history = true` 附件 + 帧末 commit
@@ -143,7 +143,7 @@ private:
 };
 
 /**
- * `rtgi_di_temporal` 的节点体（Stage 4c-1）：9 邻域 temporal + M 钳制 + basic bias correction。
+ * `rtgi_di_temporal` 的节点体：单像素重投影 temporal + M 钳制 + basic bias correction。
  *
  * 输入 = 本帧 initial reservoir（`rtgi_di_res0/1` sampled）+ 上一帧 reservoir
  * （`rtgi_di_hist_res0/1` sampled）+ depth/normal/albedo/metalrough + 上一帧表面历史
@@ -155,7 +155,7 @@ private:
  * **丢一帧历史**（已知偏离，规格 §9 第 13 行；见 `rtgi_di_temporal.comp.slang` 与
  * `docs/restir_di_plan.md`）。
  *
- * 🔴 **0 射线**（visibility 来自 reservoir）、无 permutation/MIS/ray-traced bias correction。
+ * 🔴 **0 射线**（visibility 来自 reservoir）、无邻域搜索/permutation/MIS/ray-traced bias correction。
  * 重投影吃 `sceneData.taaSlot()` 的 `prevViewProj`（与 GI temporal 同一份 TAA 区）。
  * 门关 = 构造首行早退。
  */
@@ -211,8 +211,8 @@ private:
  * 输入 = temporal 输出的 `rtgi_di_tmp_res0/1` sampled + depth/normal/albedo/metalrough +
  * DI 灯 buffer + **自有**邻居偏移表；输出 = `rtgi_di_spatial_res0/1` storage。
  *
- * 🔴 **0 射线**（可见性由 final 对最终样本追一根）；无 Jacobian / bias correction / MIS /
- * permutation（与 GI spatial 的三处刻意不同写在这个类的实现与 shader 文件头）。
+ * 🔴 **0 射线**（可见性由 final 对最终样本追一根）；无 Jacobian / bias correction / MIS
+ * （与 GI spatial 的几处刻意不同写在这个类的实现与 shader 文件头）。
  * 🔴 偏移表是**自有 GPU 资源**：`RestirNeighborOffsetTable` 成员必须声明在 `shader` 之前
  * （析构逆序 ⟹ 先毁 shader、再毁 buffer；反过来描述符里的 BDA 会指向已归还内存）。
  * 门关 = 构造首行早退（零分配、零偏移表）。

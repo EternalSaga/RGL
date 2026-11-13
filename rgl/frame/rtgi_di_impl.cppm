@@ -79,10 +79,11 @@ constexpr std::array<std::string_view, 2> kDiSpatialResNames{kRtgiDiSpatialRes0N
 constexpr std::array<std::string_view, 2> kDiShadeResNames{kRtgiDiShadeRes0Name,
 	kRtgiDiShadeRes1Name};
 
-// ── Stage 4c-3a 的两件规格默认组件（装配层常量；DI 与 GI 各成链，**不接** GI 的
+// ── 沸腾过滤（规格默认档；装配层常量；DI 与 GI 各成链，**不接** GI 的
 //    `rtgi.boiling_filter` 配置键 —— 与窗长 20 同一条处置）──
-// permutation sampling：规格 §5.1 的默认档 = 开。
-constexpr uint32_t kDiEnablePermutationSampling = 1u;
+// 🔴 旧的 `kDiEnablePermutationSampling` 已删：置换采样随"换回论文口径的单像素重投影"一起
+//    下线（规格 §9 偏离表）。push 里的 `enablePermutationSampling` 字段**保留**（布局稳定），
+//    见 `RtgiDiTemporal::record` 的赋值处。
 // boiling filter：默认档 = 开 + strength 0.2 ⟹ 阈值 10/0.2 − 9 = **41×**。
 constexpr uint32_t kDiBoilingEnabled = 1u;
 constexpr float kDiBoilingStrength = 0.2f;
@@ -195,11 +196,12 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di temporal full-res {}x{} / workgroup 8x8 / 历史窗长 {} / "
-			"**9 邻域 + M 钳制（窗长×cur.M，上限 0x3fff）+ basic bias correction + "
-			"spatialDistance 累加 + 灯身份 hash 兜底 + permutation sampling（JenkinsHash(frameIndex)，"
-			"仅 i==0）+ boiling filter（strength {:.2f} ⟹ 阈值 {:.0f}×）**"
+			"**单像素重投影（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索、无 permutation）"
+			" + M 钳制（窗长×cur.M，上限 0x3fff）+ basic bias correction + "
+			"spatialDistance 累加（单像素下恒 +0）+ 灯身份 hash 兜底 + "
+			"boiling filter（strength {:.2f} ⟹ 阈值 {:.0f}×）**"
 			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
-			"tmp {} {}；Stage 4c-3a，0 射线）",
+			"tmp {} {}；论文口径，0 射线）",
 			fullExtent.width, fullExtent.height, maxHistoryLength,
 			static_cast<double>(kDiBoilingStrength),
 			10.0 / static_cast<double>(kDiBoilingStrength) - 9.0, cur[0].sampled,
@@ -240,7 +242,7 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 		.frameIndex = frameIndex,
 		.maxHistoryLength = maxHistoryLength,
 		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
-		.enablePermutationSampling = kDiEnablePermutationSampling,
+		.enablePermutationSampling = 0u,  // 本仓不消费（置换采样已删除）；字段保留只为布局稳定
 		.boilingEnabled = kDiBoilingEnabled,
 		.boilingStrength = kDiBoilingStrength,
 	};

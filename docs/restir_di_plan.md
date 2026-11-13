@@ -46,8 +46,8 @@
 | `depthThreshold` | 0.1 |
 | `normalThreshold` | 0.5 |
 | `enableVisibilityShortcut` | false |
-| `enablePermutationSampling` | true |
-| `uniformRandomNumber` | 由 `JenkinsHash(frameIndex)` 逐帧给 |
+| `enablePermutationSampling` | true（**本仓不消费**：置换采样已删除，见 §3 偏差表与规格 §9；push 字段保留只为布局稳定） |
+| `uniformRandomNumber` | 由 `JenkinsHash(frameIndex)` 逐帧给（**本仓不消费**，同上） |
 
 ### 1.3 spatial
 
@@ -153,7 +153,7 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 | 灯 buffer 容量 | 标准场景 12 盏（bistro） | 前向 `kMaxLights = 8`；DI 独立 `kDiLightMaxLights = 16` | **架构/容量 scope 已处置**（DI 用独立 buffer 16） | `lights_schema.lua` / `frame_draw_list.cppm` / `vkresources_di_lights.cppm` | 已落地（2026-11-12） |
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
 | 可见性 | `enableInitialVisibility=true` + final visibility reuse（maxAge 4 / maxDistance 16）+ `enableVisibilityShortcut`（默认 false） | DI 4c-3b：initial 追一根；temporal 只累加 `spatialDistance`；final 先复用、未命中追一根并写回。**shortcut 已接语义但默认 false**（0 可见性也保留样本）；开 = `discardIfInvisible`（lightIndex/weightSum 清 0、保留 M）。**ray-traced 仍 blocked by previous TLAS**（不写「已对齐」） | **默认档已对齐（4c-3b）** | `rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
-| temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | DI 4c-3a：窗长 20、阈值 0.5 / 0.1、**9 邻域**、**M 钳制**、**basic bias correction**、**permutation sampling**（`i==0` 起点经 `jenkinsHash(frameIndex)` 在 4×4 块内置换）、**boiling filter**（strength 0.2，组内非零权重均值 × 41）。**无 pairwise MIS**（非默认 mode）、无 ray-traced 纠正（previous TLAS 约束）。 | **对齐标准默认档（4c-3a）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` | pairwise MIS 已在 4c-3b 作为非默认 mode 接上；ray-traced 仍 blocked by previous TLAS |
+| temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**、**boiling filter**（strength 0.2，组内非零权重均值 × 41）。**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS |
 | spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / disocclusion boost 8 / discountNaiveSamples 1 / targetHistoryLength 0 / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似 + boost 8 + discount 1 + spatialDistance；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。`targetHistoryLength = 0` ⟹ boost 不触发。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **对齐标准默认档 + 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | — |
 | 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：可见性 3×8-bit、`M`/`age` 各 32 位原值、屏幕距离两路 int16、两个权重按 `asuint` 无损、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
 | 灯索引跨帧映射 | 灯索引翻译表（灯集合/顺序可变；规格 §9 第 13 行） | DI 4c-2：仍是 **identity**（沿用下标），兜底 = `diLightIdentityHash`（纯函数：`count` + 每灯 `color` + `params.x` 范围 + `params.y` 类型，**不含 position/direction**），**身份变 ⟹ temporal 丢一帧历史**（`historyValid=0`）。🔴 位置随 `RenderOrigin` snap 变但灯没换，不该误触发（4c-2 初版整块 1024B hash 实测一次抓图误重置 4 次，已改）。覆盖「少一盏/换一盏」，但**不做索引翻译**；残余风险 = 同槽换「类型/颜色/范围全同、位置不同」的灯不会触发（错几帧权重，不崩） | **已知偏离（hash 兜底）** | `vkresources_di_lights.cppm`、`rtgi_di_impl.cppm` | 4c-3/后续若要灯集合顺序稳定下的连续复用，才需要翻译表 |
@@ -272,7 +272,7 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   buffer 机制：那会让历史同时有两份真相源。
 - **temporal 的已知偏离**（4a 时）：① 灯索引映射是 **identity**（固定 16 槽、灯集合不变才
   成立；条件一变旧索引会指到别的灯，不崩不报错）；② 单次重投影、无 9 邻域搜索；③ 无 permutation
-  sampling；④ 无 bias correction（朴素 Finalize）；⑤ 历史窗长写死 20（装配层常量，不走配置）；
+  sampling（②③ 在 4c-1~4c-3b 期间不成立，**4c-3c 起重新成立**：换回论文口径的单像素重投影）；④ 无 bias correction（朴素 Finalize）；⑤ 历史窗长写死 20（装配层常量，不走配置）；
   ⑥ `maxHistoryLength` 当时写成"按 **age** 拒绝历史"（`age >= maxHistoryLength → 丢历史`）。
      🔴 **这条是偏离写法，4c-2 已删除**：按规格（§4.2）`age` 是**可见性信息是几帧前生成的**
      （`StoreVisibility` 归零），不是 reservoir 寿命；历史长度只由
@@ -342,10 +342,12 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   🔴 读端只准看 `surf0.w` 判有效；`surf1.w` 现在是视深（4a 的旧写法不许回来）。
   ⚠ worldPos 存在 **rgba16f** 里（格式未变）：相对精度 ~1e-3，`temporalP` 是选择权重、对这点
   误差不敏感；如果将来发现边界处闪烁，先查这里再考虑换 moment 档（那会改 13 附件里两张的格式）。
-- **9 邻域**（规格 §4.2 的前半段）：`prevPos = round(重投影像素)`；
-  `i == 0` 用 `prevPos` 本身，`i = 1..8` 加 `int2((u01 − 0.5) · 4)` 抖动（x/y 两路独立随机）；
-  越界/天空/表面不匹配 → continue；**第一条匹配表面就 break**（不是累加 9 个）。
-  全不匹配 ⟹ 原样写 cur（与 4a 的"历史无效"同一支，逐位等价那一条仍在）。
+- **单像素重投影**（论文口径；本批 4c-3c 起）。4c-1 当时做的是**参考实现特有的 9 邻域**：
+  `prevPos = round(重投影像素)`；`i == 0` 用 `prevPos` 本身，`i = 1..8` 加
+  `int2((u01 − 0.5) · 4)` 抖动（x/y 两路独立随机）；越界/天空/表面不匹配 → continue；
+  **第一条匹配表面就 break**。该机制已删除（理由与判决见 Stage 4c-3c / 规格 §9 第 29 行），
+  现在 `prevPos` 是唯一候选，表面不匹配 ⟹ 原样写 cur（与 4a 的"历史无效"同一支，逐位等价
+  那一条仍在）。
 - **M 钳制**：`historyLimit = min(0x3fff, uint(maxHistoryLength · cur.M))`；
   `hist.M = min(hist.M, historyLimit)`；`prevM` 用**钳制后**的值；`age += 1` 后再判
   `age >= maxHistoryLength`（**4c-1 当时的写法；4c-2 已删除这条 age 拒绝**，见 Stage 4c-2）。
@@ -356,11 +358,13 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   `pi = selectedPrevious ? temporalP : pi`、`piSum += temporalP · prevM`；
   `diReservoirFinalizeBiasCorrected(state, pi, piSum)` =
   `weightSum · pi / (targetPdf · piSum)`（分母 0 ⟹ 0，与规格 §4.2 的 finalize 同式）。
-  历史无效/出画/全不匹配三支**不走** bias correction（原样写 cur）。
+  历史无效/出画/表面不匹配三支**不走** bias correction（原样写 cur）。
 - **已知偏离**：① `temporalP` 用的是**当前**帧材质（表面历史没有上一帧材质 G-buffer —— 与 GI
   链 temporal 同一条裁决）；② 灯索引映射仍是 **identity**（固定 16 槽、灯集合不变才成立）；
   ③ 窗长仍写死 20（装配层常量，不走配置）。
-- 验收：`just test`（源树契约：9 次循环/i==0 不偏移/抖动半径 4/break、`historyLimit` →
+- 验收：`just test`（源树契约：单像素重投影 —— `prevPos` 是唯一候选、无 9 邻域循环/抖动/
+  `foundNeighbor`/`break`；4c-1 当时验的是 9 次循环/i==0 不偏移/抖动半径 4/break，4c-3c 换成
+  反向判据、`historyLimit` →
   `min(hist.M,…)` → `prevM` → `age++` → `age>=max` 的**顺序**、`pi`/`piSum`/`temporalP`/`prevM`、
   `diReservoirFinalizeBiasCorrected`、surf0/surf1 新契约且旧写法不回来、0 次 `TraceRayInline`；
   图测试 13/4 不变）+ `test-gpu`（op21 新增 bias-corrected 四档：选中/不选中/piSum=0/pi=0）
@@ -432,11 +436,11 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   `biasCorrectionMode=Basic`。这三件是本刀。**pairwise MIS 不是默认档**（默认是 Basic），
   它和 `enableVisibilityShortcut`、ray-traced 纠正一起留到 **4c-3b**；ray-traced 还受
   previous TLAS 架构约束。
-- **① temporal permutation sampling**（= 标准的置换采样，§4.2）：
-  `jenkinsHash(frameIndex)` 作 `uniformRandomNumber`（`rtgi_hemi.slang` 的六行整数哈希）；
+- **① temporal permutation sampling —— 已删除（4c-3c）**：当时的做法是
+  `jenkinsHash(frameIndex)` 作 `uniformRandomNumber`（`rtgi_hemi.slang` 的六行整数哈希）、
   9 邻域里**只对 `i == 0`** 的 idx 在表面读取之前置换（4×4 块内双射，偏移 ±3）。
-  `enablePermutationSampling` 走 push（标准默认 1），装配层常量；**不接**样例层的
-  复杂表面关闭启发式（那是应用侧 UI 启发式，规格不规定）。
+  它只为"9 邻域搜索的起点轮转"服务：搜索一删，置换就没有消费者（`jenkinsHash` /
+  `diApplyPermutationSampling` 都已删除）。详见 Stage 4c-3c 与规格 §9 第 29 行。
 - **② temporal boiling filter**（= 标准的沸腾过滤，§3.5 / §5.1）：
   判据 = `diReservoirBoilingWeight`（`weightSum`，**不乘 luminance**，与 GI 刻意不同）+
   `diReservoirShouldBoil`（`weight > average · (10/clamp(strength,1e-6,1) − 9)`；strength 0.2
@@ -455,10 +459,10 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 - 自证：`pi = targetPdf`、`piSum = targetPdf · M` 时 bias-corrected finalize 与朴素 finalize
   同值 —— 记为 op21 子模式 10（非端到端读数）。
 - 图不变（15 附件 / 4 pass / 4 commit）；本刀只改 push 与 shader 内部。
-- 验收：源树契约（jenkinsHash/仅 i==0 置换/三条位运算/两条 barrier/无顶部 return/过滤在 store
-  前/`cachedResult`/`selectedIdx`/`pi/piSum`/`ps` 在邻居面/`FinalizeBiasCorrected`/无
-  `canonicalWeight`·`Pairwise`）+ op21（permutation 双射 16 档 + 两条标准已知值、boiling 七档、
-  bias 同值自证）+ `just gates` + 门开/门关 smoke。
+- 验收：源树契约（两条 barrier/无顶部 return/过滤在 store 前/`cachedResult`/`selectedIdx`/
+  `pi/piSum`/`ps` 在邻居面/`FinalizeBiasCorrected`/无 `canonicalWeight`·`Pairwise`；置换那几条
+  已换成反向判据，见 Stage 4c-3c）+ op21（boiling 七档、bias 同值自证；permutation 双射 16 档
+  已随该机制删除）+ `just gates` + 门开/门关 smoke。
 - 读数（只记录，无阈值）：`rtgi_di_out` 与 4c-2 对照 → 任务报告。预期会变（permutation 改历史
   采样、boiling 杀高权重闪光、spatial Basic 改归一化），**不调参压回去**。
 
@@ -504,6 +508,34 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
     （默认 53285），mean luma 7.9526（默认 7.9634）；
   · `di_visibility_shortcut=true`：与默认 176,772 字节不同（4.8%），max 255，mean 2.5405；
     非零 58876（6.39%），mean luma 5.4954 —— 0 可见性样本被丢弃，阴影更硬/背景更亮，符合预期。
+
+## Stage 4c-3c（2026-11-13）：DI temporal 换回论文口径的**单像素重投影**
+
+- **动机**：4c-1 起的时域复用是**参考实现特有的**机制 —— 9 个抖动候选 + 第一条表面匹配就停
+  + `i == 0` 的 permutation sampling。公开的 ReSTIR 论文只做**单像素重投影**（backward motion
+  vector 找回同一个像素，表面匹配通过就复用）。这一刀把它换回论文口径。
+- **行为变更**（预期之内）：DI 实验臂的画质会变（解遮挡处不再从邻居借历史 ⟹ 历史命中率下降、
+  该处方差上升）。**判据不受影响**：DI 链产物无消费者，四张锚
+  （默认 / `restir` / `restir_spatial` / `di`）必须与改动前逐位相同 —— 真变了就是动错了路径。
+- **改了什么**：
+  · `rtgi_di_temporal.comp.slang`：删 `kTemporalNeighborCount` / `kTemporalNeighborRadius` /
+    抖动 / `foundNeighbor` / `break`，`prevPos` 成为唯一候选；删 `uniformRandomNumber` 与
+    `push.enablePermutationSampling` 的消费。**保留**：重投影与出画判定、`prevClip.w` 作期望
+    视深、`restirGiIsValidNeighbor` 表面匹配、`hist.spatialDistance += (histPos − prevPos)`
+    （单像素下恒 +0，仍保留）、M 钳制、`age += 1`、非法/无效历史原样写 `cur`、combine、
+    basic bias correction、沸腾过滤。
+  · `rtgi_di_reservoir.slang`：删 `diApplyPermutationSampling`。
+  · `rtgi_hemi.slang`：删 `jenkinsHash`（唯一消费者就是置换采样）。
+  · C++：`kDiEnablePermutationSampling` 删除；push 字段 `enablePermutationSampling`
+    **保留不删**（跨侧布局稳定，offset 20 由 `test_compute_push_layout` 钉着），装配层写 0
+    并注明"本仓不消费"；启动日志改成单像素重投影口径。
+- **不动**：`age` 语义、final 的可见性复用判据、M 钳制公式、沸腾过滤、spatial 的
+  discount/boost、GI 侧、reservoir 位布局。
+- **验收**：`just reflect && just build`（doc-check / style 0 警告）+ `just test` +
+  `restir_spec_checks` / `cleanroom_gate` rc=0 + 四张 DI 锚逐位不变（期望
+  `a7f66306a94ffb6e` / `fdcc11dc781c1ef0` / `4f50c2348fcdcecd` / `a7f66306a94ffb6e`）+
+  源树里 `jenkinsHash` / `diApplyPermutationSampling` 只剩测试的反向断言。
+- **偏离登记**：规格 §9 第 29 行（判决 = scope cut；何时接回 = 需要更强的解遮挡处理时）。
 
 ### Stage 5（下一步）：secondary surface shading 接 GI 初始样本
 

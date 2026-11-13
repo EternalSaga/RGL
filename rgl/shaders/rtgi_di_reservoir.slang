@@ -262,24 +262,7 @@ void diReservoirStoreVisibility(inout DiReservoir r, float3 visibility, bool dis
     }
 }
 
-// ── 时间/地址类纯函数（Stage 4c-3a；零绑定、可被 GPU 探针直接调）─────────────────────────
-
-/// permutation sampling（规格 §1.2 的 permutation sampling）：
-/// 把重投影像素在 **4×4 块内按固定 permutation 重映射**（同一帧全屏同一个置换，帧号经
-/// `jenkinsHash` 变成 `rnd`）。作用 = 让时域邻域搜索的起点覆盖整块而不是永远钉在同一格。
-///
-/// 逐字三步：`p += offset; p.x ^= 3; p.y ^= 3; p -= offset;`（offset = rnd 的低 4 位拆 x/y）。
-/// 这是 4×4 块内的**双射**（对每个 rnd 成立），且偏移范围 = ±3。
-/// @param pos 重投影像素（可越界；上游随后按 fullW/H 判）
-/// @param rnd `jenkinsHash(frameIndex)`
-int2 diApplyPermutationSampling(int2 pos, uint rnd)
-{
-    const int2 offset = int2(int(rnd & 3u), int((rnd >> 2) & 3u));
-    int2 p = pos + offset;
-    p.x ^= 3;
-    p.y ^= 3;
-    return p - offset;
-}
+// ── 沸腾过滤的判据（Stage 4c-3a；零绑定、可被 GPU 探针直接调）──────────────────────────
 
 /// 沸腾过滤的权重（DI 规格只看 `weightSum`，**不乘 luminance** —— 与 GI 的
 /// `restirGiBoilingWeight` 刻意不同：DI 的 reservoir 存的是灯索引，radiance 要在 final 才重建，

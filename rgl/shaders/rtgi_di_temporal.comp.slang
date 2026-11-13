@@ -1,14 +1,14 @@
-// rtgi_di_temporal.comp.slang —— ReSTIR DI **Stage 4c-1**：9 邻域 temporal + M 钳制 +
-// basic bias correction + worldPos 表面历史。
+// rtgi_di_temporal.comp.slang —— ReSTIR DI 的 temporal：**论文口径的单像素重投影** +
+// M 钳制 + basic bias correction + worldPos 表面历史。
 //
-// ## 本刀做什么 / 不做什么
+// ## 本 pass 做什么 / 不做什么
 //
 // **做**（规格 §4.2 的 `temporal`：时域复用）：
 //
 //   ① 用 `readTaaPrevViewProj()` 把当前世界点重投影到上一帧，得到 `prevPos`；
-//   ② **9 邻域**搜索：`i == 0` 用 `prevPos` 本身；`i > 0` 加一个 `int2((u01-0.5)·4)` 的
-//      抖动偏移（x/y 两路独立随机）；第一条表面匹配（法向 ≥ 0.5 且线性视深相对差 ≤ 0.1）
-//      就 `break`（规格 §4.2：第一条匹配就停，不是累加 9 个）；
+//   ② **唯一候选 = `prevPos`**：这就是论文口径 —— backward motion vector 指向上一帧的
+//      **同一个像素**，表面匹配通过就复用它的 reservoir。表面匹配（法向 ≥ 0.5 且线性视深
+//      相对差 ≤ 0.1，`restirGiIsValidNeighbor`）不通过 ⟹ 该处是去遮挡 / 画外，原样写 cur；
 //   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(kMaxReservoirM, maxHistoryLength · cur.M))`、
 //      `age += 1`（`age` = 可见性年龄，**不做** age 拒绝；历史长度由 M 钳制承担）；
 //   ④ Combine（从空起，规格 §4.2）+ **basic bias correction**：
@@ -19,20 +19,30 @@
 //        `diReservoirFinalizeBiasCorrected(state, pi, piSum)`；
 //   ⑤ 写 `rtgi_di_tmp_res0/1`。
 //
-// **本刀（4c-3a）新增两件默认组件**（规格 §5.1：`enablePermutationSampling = true`、
-// `enableBoilingFilter = true`）：
-//   · **permutation sampling**（`enablePermutationSampling = true`）：9 邻域里 `i == 0` 的
-//     起点经 `diApplyPermutationSampling(prevPos, jenkinsHash(frameIndex))` 在 4×4 块内重映射；
-//   · **boiling filter**（`enable = true`、`strength = 0.2` ⟹ 阈值 **41×**）：temporal 合并
-//     **之后**、写 tmp 之前，按组内非零权重平均清掉高权重闪光。
+// ## 🔴 为什么不再搜索邻域（本批的行为变更）
+//
+// 旧版在这里做**参考实现特有的**两件工程增强：先 9 个候选（`prevPos` + 8 个
+// `int2((u01-0.5)·4)` 抖动偏移）按序试探、**第一条表面匹配就 break**；其中 `i == 0` 的起点
+// 还要在 4×4 块内做一次固定置换（种子 = 帧号的整数哈希）。
+// 这两件都**不在公开的 ReSTIR 论文里**：论文的时域复用就是"按 motion vector 找回同一个像素"。
+// 邻域搜索提高的是解遮挡处的历史命中率（从隔壁像素借历史），代价是引入"样本来自另一个面"
+// 的额外偏差与两条只为搜索服务的随机流。本仓选论文口径，判决 = **scope cut**
+// （规格 §9 登记；何时接回 = 需要更强的解遮挡处理时）。
+//
+// 于是本 pass 的时域流只剩一条：`prevPos` 本身。`hist.spatialDistance += (histPos − prevPos)`
+// 因此恒为 **+0**，但仍保留这一行 —— spatial 还在往这个字段上累加，语义是"可见性/样本被
+// 生成处相对重投影点的偏移"（见下节）。
+//
+// **boiling filter**（`enable = true`、`strength = 0.2` ⟹ 阈值 **41×**）：temporal 合并
+// **之后**、写 tmp 之前，按组内非零权重平均清掉高权重闪光。
 // **不做**（4c-3b）：pairwise MIS（非默认 mode）、`enableVisibilityShortcut`、ray-traced
 // 可见性纠正（需要 previous TLAS）。本 pass 仍 **0 射线**。
 //
 // ## Stage 4c-2：可见性三件套（visibility / spatialDistance / age）开始跨帧携带
 //
-// 本 pass 只做一件事：把找到的上一帧像素相对重投影点的偏移累进 `hist.spatialDistance`
-// （`histPos - prevPos`）。`visibility` / `age` 由 final 在写回时维护（`shade_res` → 帧末
-// commit → 下一帧的 hist）。
+// 本 pass 把候选像素相对重投影点的偏移累进 `hist.spatialDistance`（`histPos - prevPos`；
+// 单像素重投影下恒 +0，见文件头）。`visibility` / `age` 由 final 在写回时维护
+// （`shade_res` → 帧末 commit → 下一帧的 hist）。
 //
 // ## 🔴 表面历史契约（Stage 4c-1 起，写端 = `rtgi_di_initial`）
 //
@@ -45,14 +55,14 @@
 // 与视线）；valid 因此挪到 surf0.w。🔴 读端**只准**用 `surf0.w` 判有效，不许再用 `surf1.w`
 // （那里现在是视深）。
 //
-// ## 🔴 历史无效 / 出画 / 9 邻域全不匹配 ⟹ **原样写 cur**
+// ## 🔴 历史无效 / 出画 / 表面不匹配 ⟹ **原样写 cur**
 //
 // 这几支不重新归一化，直接把 `cur` 解码再编码写出去。解码→编码是**逐位幂等**的：可见性
 // 解码值是 `k/255`（`float(k)/255·255` 对 256 个字节值精确回到 k）、UV 是 `k/65535`、
 // `weightSum`/`targetPdf`/`M`/`age`/距离本来就是无损字段。
 // 理由 = 自证口径：**历史无效那一档必须与 Stage 3b 逐位等价**（同一个 finalized 估计量）。
 // 若这里也跑一遍 combine+bias-corrected finalize，`raw → raw/(t·M) → ·(t·M) → /(t·M)` 会引入
-// 额外舍入，"等价"就只剩"近似"。这三支是唯一的逐位保证点，别顺手统一成一条路。
+// 额外舍入，"等价"就只剩"近似"。这几支是唯一的逐位保证点，别顺手统一成一条路。
 //
 // ## 🔴 两处已知偏离（别读成"已完全对齐"）
 //
@@ -103,9 +113,10 @@ struct RtgiDiTemporalPush
     // 🔴 与 GI 链的 `restir_temporal` 同一条机制（节点体读 generation 判）：新分配的 RT 内容
     // 是**未定义**的，不挡就会把"随机位模式"当成合法历史（不崩、不报错，只是偶发一个垃圾样本）。
     uint historyValid;
-    // ── Stage 4c-3a：两件默认组件（追加在末尾；前五格偏移一格未动）──
-    // permutation sampling：1 = 开（规格 §5.1 默认开）。
-    // 🔴 不许"只写在注释里不接"：`i == 0` 的起点会走 `diApplyPermutationSampling`。
+    // ── Stage 4c-3a 起追加在末尾；前五格偏移一格未动 ──
+    // 🔴 **本仓不消费**：置换采样（原 `i == 0` 起点在 4×4 块内的置换）已随"换回论文口径的
+    // 单像素重投影"删除（规格 §9 偏离表）。字段保留只为**布局稳定**（跨侧偏移 + 单测
+    // `test_compute_push_layout` 钉着 offset 20），不要读它、也不要删它。
     uint enablePermutationSampling;
     // 沸腾过滤：1 = 开（规格 §5.1 默认开）。🔴 **关的那条路是 `boilingEnabled = 0`**，不是把
     // strength 写 0（strength 被 clamp 到 1e-6 ⟹ 阈值 1e7 倍 = 事实上不生效，但归约与两条
@@ -135,10 +146,6 @@ static const float kFarDepth = 0.9999;
 // 表面匹配的 DI 默认档（规格 §5.1：`normalThreshold` 0.5 / `depthThreshold` 0.1）。
 static const float kNormalThreshold = 0.5;
 static const float kDepthThreshold = 0.1;
-// 9 邻域搜索：`i == 0` 是重投影像素本身，其余 8 个在 ±2 像素内抖动
-// （规格 §4.2：`off = int2((u−0.5)·R, (u'−0.5)·R)`，R = 4）。
-static const uint kTemporalNeighborCount = 9u;
-static const float kTemporalNeighborRadius = 4.0;
 // M 钳制的上限。规格 §5.1 的 historyLimit 就是 `maxHistoryLength · cur.M`；这枚常量是它的
 // 溢出护栏（存储早就不按 14 位压了，M 是 uint32 无损），实际窗长 20 × 每帧 16 个候选 ≈ 336
 // 远够不着。**不要**把它读成"打包位宽"——那是旧布局的痕迹。
@@ -276,54 +283,25 @@ DiReservoir temporalResample(int2 p)
     // 乘数与 initial（23/37/1013）分开：同一条时域流复用同一随机数会让选择判据相关。
     const uint salt = pixelIndex * 29u + push.frameIndex * 41u + 7919u;
 
-    // ── ② 9 邻域：第一条表面匹配就停（规格 §4.2 的 9 候选循环）──
-    // 🔴 `i == 0` 是重投影像素本身（不抖动）；`i > 0` 的偏移是 `int2((u01-0.5)·4)`，x/y 两路
-    //    独立随机。越界/天空/表面不匹配 → continue；**找到第一条就 break**（不是累加 9 个）。
-    int2 histPos = int2(-1, -1);
-    DiHistSurface histSurface = invalidHistSurface();
-    bool foundNeighbor = false;
-    // permutation sampling 的置换种子（= 规格 §5.1 的 `uniformRandomNumber = JenkinsHash(frameIndex)`）。
-    // 只影响 `i == 0` 的起点，让"第一条候选"在 4×4 块内轮转而不是永远钉在重投影像素上。
-    const uint uniformRandomNumber = jenkinsHash(push.frameIndex);
-    for (uint i = 0u; i < kTemporalNeighborCount; ++i)
-    {
-        int2 idx = prevPos;
-        if (i > 0u)
-        {
-            const float2 jitter = float2(u01(hashU(salt + i * 2u)),
-                u01(hashU(salt + i * 2u + 1u)));
-            idx += int2((jitter - 0.5) * kTemporalNeighborRadius);
-        }
-        else if (push.enablePermutationSampling != 0u)
-        {
-            // 规格位置：`i == 0` 的 idx 在表面读取**之前**置换（§4.2）。
-            idx = diApplyPermutationSampling(idx, uniformRandomNumber);
-        }
-        const DiHistSurface hs = histSurfaceAt(idx);
-        if (!hs.valid)
-            continue;
-        // 表面匹配（规格 §4.2）：当前法向 vs **上一帧**法向 + 线性视深相对差；期望视深 =
-        // `prevClip.w`（规格式里的 `viewDepth + motion.z` 在本仓的等价物，§2.5）。
-        if (!restirGiIsValidNeighbor(N, hs.nrm, prevClip.w, hs.viewDepth,
-               kNormalThreshold, kDepthThreshold))
-            continue;
-        histPos = idx;
-        histSurface = hs;
-        foundNeighbor = true;
-        break;
-    }
-    if (!foundNeighbor)
-    {
-        // 9 个候选全不匹配（= 去遮挡/画外）：与"历史无效"同一支，原样写 cur。
+    // ── ② 单像素重投影（论文口径）：重投影像素是**唯一**候选，不做邻域搜索 ──
+    // 参考实现的 9 邻域抖动搜索 + `i == 0` permutation 已删除（文件头「为什么不再搜索邻域」、
+    // 规格 §9 偏离表）。表面匹配（规格 §4.2）：当前法向 vs **上一帧**法向 + 线性视深相对差；
+    // 期望视深 = `prevClip.w`（规格式里的 `viewDepth + motion.z` 在本仓的等价物，§2.5）。
+    // 越界/天空/不匹配 ⟹ 去遮挡/画外，与"历史无效"同一支，原样写 cur。
+    const int2 histPos = prevPos;
+    const DiHistSurface histSurface = histSurfaceAt(histPos);
+    if (!histSurface.valid)
         return cur;
-    }
+    if (!restirGiIsValidNeighbor(N, histSurface.nrm, prevClip.w, histSurface.viewDepth,
+           kNormalThreshold, kDepthThreshold))
+        return cur;
 
     // ── ③ 历史 reservoir：有效性 + M 钳制 + age（顺序按规格 §4.2：先钳 M、再 age++）──
     DiReservoir hist = diReservoirDecode(g_histRes0.Load(int3(histPos, 0)),
         g_histRes1.Load(int3(histPos, 0)));
     // 可见性/样本被生成处与当前像素的屏幕距离 = 上一帧的那个像素相对**重投影点**的偏移
-    // （规格 §4.2 的 `spatialOffset = idx − prevPos`；不是 `idx − 当前像素`）。下一帧的 final 用
-    // 它判断"这条可见性能不能复用"。
+    // （规格 §4.2 的 `spatialOffset = idx − prevPos`）。单像素重投影下 `idx == prevPos` ⟹
+    // **恒 +0**；这一行**保留**：spatial 还在往这个字段上累加，"相对重投影点"的口径由它承载。
     hist.spatialDistance += (histPos - prevPos);
     if (!diReservoirIsValid(hist, maxLights))
     {

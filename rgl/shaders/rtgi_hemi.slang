@@ -41,23 +41,6 @@ uint hashU(uint x)
     return x;
 }
 
-/// Jenkins 整数 hash（规格 §5.1/§5.2 的 `uniformRandomNumber = JenkinsHash(frameIndex)`）。
-///
-/// 消费者 = DI temporal 的 **permutation sampling**：`uniformRandomNumber =
-/// jenkinsHash(frameIndex)`（规格 §4.2 / §5.1 的 `uniformRandomNumber`）。
-/// 逐位确定性（纯整数），与本文件的 `hashU` 是**两条不同**的流（一个喂采样序列、一个喂
-/// permutation 地址），不要互相替换。
-uint jenkinsHash(uint a)
-{
-    a = (a + 0x7ed55d16) + (a << 12);
-    a = (a ^ 0xc761c23c) ^ (a >> 19);
-    a = (a + 0x165667b1) + (a << 5);
-    a = (a + 0xd3a2646c) ^ (a << 9);
-    a = (a + 0xfd7046c5) + (a << 3);
-    a = (a ^ 0xb55a4f09) ^ (a >> 16);
-    return a;
-}
-
 /// uint → [0,1)。除以 2^32 而不是 4294967295：分子上界取不到，结果恒 < 1（frac 的输入域）。
 float u01(uint h)
 {

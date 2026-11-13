@@ -227,14 +227,20 @@
   discountNaiveSamples 1）+ 灯集合**身份** hash（count/color/range/type，不含位置/方向；变 ⟹ 丢一帧历史）。细节 →
   `docs/restir_di_plan.md` 的 Stage 4c-2 节。
 - **Stage 4c-3a（已落地 2026-11-12）**：标准默认档的三件 —— temporal permutation sampling
-  （`jenkinsHash(frameIndex)`，仅 `i==0`）、temporal boiling filter（0.2 ⟹ 41×，组内 barrier
-  重构）、spatial Basic bias correction（两轮 `pi/piSum`）。细节 →
-  `docs/restir_di_plan.md` 的 Stage 4c-3a 节。
+  （`jenkinsHash(frameIndex)`，仅 `i==0`；**2026-11-13 已删除**，见下条）、temporal boiling
+  filter（0.2 ⟹ 41×，组内 barrier 重构）、spatial Basic bias correction（两轮 `pi/piSum`）。
+  细节 → `docs/restir_di_plan.md` 的 Stage 4c-3a 节。
 - **Stage 4c-3b（已落地 2026-11-12）**：两件**非默认档** —— spatial pairwise MIS
   （`rtgi.di_pairwise`，默认 false = Basic）与 `enableVisibilityShortcut`
   （`rtgi.di_visibility_shortcut`，默认 false）；两者关闭时与 4c-3a 逐位相同。
   **ray-traced bias correction 仍 blocked by previous TLAS**（不写"已对齐"）。细节 →
   `docs/restir_di_plan.md` 的 Stage 4c-3b 节。
+- **temporal 换回论文口径（2026-11-13）**：DI 时域复用从"参考实现特有的 9 邻域抖动搜索 +
+  `i==0` 的 permutation sampling"换成**单像素重投影**（`prevPos` 是唯一候选，表面匹配不过就
+  原样写 cur）。`jenkinsHash` / `diApplyPermutationSampling` 删除，push 里
+  `enablePermutationSampling` 字段保留只为布局稳定。判决 = **scope cut**（论文口径本来就只做
+  单像素；何时接回 = 需要更强的解遮挡处理时），登记 → 规格 §9 第 29 行；细节 →
+  `docs/restir_di_plan.md` Stage 4c-3c。四张门锚逐位不变（DI 产物无消费者）。
 - **编码换轨（2026-11-13）**：DI reservoir 的两张图换成**本仓自己的通道布局**（规格 §2.4）——
   第一张 = 样本身份与权重 `(asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`，
   第二张 = 可见性证据 `(可见性 3×8 位, uint32(M), 两路 int16 距离, uint32(age))`；
