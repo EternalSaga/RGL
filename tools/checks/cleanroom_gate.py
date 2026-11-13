@@ -72,8 +72,125 @@ def tracked_files() -> list[str]:
     return sorted(names)
 
 
+def _git_bytes(*args: str) -> bytes:
+    return subprocess.run(["git", "-C", str(ROOT), *args],
+                          check=True, capture_output=True).stdout
+
+
+def _scan_text(text: str, where: str, hits: list[str]) -> None:
+    low = text.lower()
+    for token in BANNED:
+        start = 0
+        while (idx := low.find(token, start)) != -1:
+            hits.append(f"{where}: {token}")
+            start = idx + len(token)
+
+
+def history_scan(verbose: bool) -> int:
+    """扫**对象库与提交信息**，而不只是工作树。
+
+    ## 为什么单独一个模式
+
+    工作树干净不等于仓库干净：旧版本的内容住在 commit / blob 里，`reflog` 与 `stash` 还会
+    让"已经删掉的提交"继续可读。这个模式回答的是另一个问题——**这台机器上跑 git 能不能
+    把这串字读回来**。它不参与 `just checks`（要遍历全部对象，秒级到分钟级），只在历史
+    清理的前后手动跑。
+
+    ## 扫描面
+
+    1. 全部 **blob** 内容（`git cat-file --batch-all-objects`，**含不可达对象**——这正是
+       `git fsck` 那类残留）；
+    2. 全部 **提交信息**（`git log --all --format`）；
+    3. **reflog** 的每条消息；
+    4. **stash** 的每条消息。
+
+    二进制 blob 按字节搜（压缩数据里碰巧命中的概率可以忽略）。命中会给出 blob 对应的
+    第一个路径，方便定位。
+    """
+    hits: list[str] = []
+
+    # ── 1. 提交信息 ───────────────────────────────────────────────────────────────
+    msgs = _git_bytes("log", "--all", "--format=%H%x1f%s%x1f%b%x1e").decode("utf-8", "replace")
+    for rec in msgs.split("\x1e"):
+        rec = rec.strip("\n")
+        if not rec:
+            continue
+        sha = rec.split("\x1f", 1)[0]
+        _scan_text(rec, f"commit {sha[:12]} message", hits)
+
+    # ── 2. reflog / stash ─────────────────────────────────────────────────────────
+    reflog = _git_bytes("reflog", "--all", "--format=%H%x1f%gs").decode("utf-8", "replace")
+    for line in reflog.splitlines():
+        if line.strip():
+            _scan_text(line, f"reflog {line.split(chr(31))[0][:12]}", hits)
+    stash = _git_bytes("stash", "list", "--format=%H%x1f%gs").decode("utf-8", "replace")
+    for line in stash.splitlines():
+        if line.strip():
+            _scan_text(line, f"stash {line.split(chr(31))[0][:12]}", hits)
+
+    # ── 3. 全部对象（含不可达） ───────────────────────────────────────────────────
+    listing = _git_bytes("cat-file", "--batch-all-objects",
+                         "--batch-check=%(objectname) %(objecttype)")
+    blob_shas = [ln.split()[0] for ln in listing.splitlines()
+                 if ln.endswith(b" blob")]
+    if not blob_shas:
+        print("error: 对象库里一个 blob 都没有——扫描面为空，零命中会被读成干净", file=sys.stderr)
+        return 1
+
+    # blob → 第一个已知路径（只用于报告；同一个 blob 可能有多个路径）
+    paths: dict[bytes, str] = {}
+    for ln in _git_bytes("rev-list", "--all", "--objects").splitlines():
+        parts = ln.split(b" ", 1)
+        if len(parts) == 2 and parts[0] not in paths:
+            paths[parts[0]] = parts[1].decode("utf-8", "replace")
+
+    blob_hits = 0
+    # 🔴 必须**分块**：把上万个 SHA 一次写进 `cat-file --batch` 的 stdin，会在"子进程 stdout
+    # 写满 64KB 管道、而父进程还在写 stdin"时死锁（实测挂住 20 分钟）。`communicate` 每次只
+    # 喂一小批，读写由它内部交错，内存也被块大小封顶。
+    chunk_size = 128
+    for start in range(0, len(blob_shas), chunk_size):
+        chunk = blob_shas[start:start + chunk_size]
+        out = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"],
+                             input=b"\n".join(chunk) + b"\n",
+                             check=True, capture_output=True).stdout
+        off = 0
+        for sha in chunk:
+            nl = out.find(b"\n", off)
+            if nl < 0:
+                break
+            header = out[off:nl]
+            fields = header.split()
+            off = nl + 1
+            if len(fields) < 3 or fields[1] != b"blob":
+                continue
+            size = int(fields[2])
+            data = out[off:off + size]
+            off += size + 1  # 内容后面的 \n
+            low = data.lower()
+            if any(t.encode() in low for t in BANNED):
+                blob_hits += 1
+                name = paths.get(sha, "(无路径：不可达对象)")
+                hits.append(f"blob {sha.decode()[:12]} @ {name}: "
+                            + ", ".join(t for t in BANNED if t.encode() in low))
+
+    print(f"[cleanroom --history] blob {len(blob_shas)} 个（含不可达）/ 提交信息 / reflog / stash；"
+          f"含被禁词的 blob {blob_hits} 个")
+    if hits:
+        for h in hits[:200]:
+            print(f"  ERROR {h}")
+        if len(hits) > 200:
+            print(f"  … 另有 {len(hits) - 200} 条")
+        print(f"[cleanroom --history] 🔴 {len(hits)} 处命中。清理路线 → "
+              f"docs/cleanroom_history_scrub.md")
+        return 1
+    return 0
+
+
 def main() -> int:
     verbose = "-v" in sys.argv[1:]
+    if "--history" in sys.argv[1:]:
+        return history_scan(verbose)
     files = tracked_files()
     if not files:
         print("error: 扫描面为空（git ls-files 没给出任何文件）——零命中会被读成干净，"

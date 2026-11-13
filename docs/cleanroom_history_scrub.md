@@ -154,6 +154,99 @@ git -C /tmp/verify.git rev-list --all --count      # 期望 1
 3. **三台机器全部重 clone**，LFS 重新上传。
 4. **git 变成"从今天开始"**：任何跨年度的考古都只能靠 `docs/`，不能靠 `git log`。
 
+## 5.5 路线 A 的执行手册（`git-filter-repo`）
+
+已确认工具在位：`/usr/bin/git-filter-repo`（版本串 `c1511bf`），支持
+`--replace-text` / `--replace-message` / `--message-callback` / `--force`。
+
+### 5.5.1 前置（顺序不能换）
+
+1. **先把该合的分支合进目标分支**。重写会改所有 ref 的 SHA，未合并的 worktree 提交会
+   变成孤儿。
+2. **删掉所有 worktree**（`git worktree remove <path>`）。filter-repo 的安全检查不容忍
+   多 worktree，而且 worktree 里的 ref 会指向旧 SHA。
+3. **清 stash**：需要的内容先 `git stash show -p > /tmp/x.patch`，再 `git stash clear`。
+4. **打离线 bundle**：`git bundle create ~/rgl-before-scrub.bundle --all`。
+   🔴 这个 bundle **含被禁词**，它自己就是一份副本；确认不需要后要删。
+5. **导出文档里的提交号映射**（见 5.5.4）。这一步必须在重写**之前**做，因为重写之后
+   旧 SHA 就查不到日期了。
+
+### 5.5.2 表达式文件（放仓库外，用完删）
+
+```
+# /tmp/scrub-rules.txt
+# 三条规则，词面 = tools/checks/cleanroom_gate.py 的 BANNED 列表（本文不重复写出它们，
+# 否则这份文档自己会被那道闸门判红——实测过，红得对）。
+regex:(?i)<主词>==>REFIMPL
+regex:(?i)<桥接前缀>==>REF_
+regex:(?i)<网格化采样缩写>==>REFRIS
+```
+
+生成规则文件时直接从闸门的 `BANNED` 元组取值拼行，别手打——手打一次大小写写错，重写就漏一类。
+
+- 必须用 `regex:(?i)`：`literal:` 区分大小写，而历史里三种大小写都有。
+- 替换词选短、无歧义的中性串（`REFIMPL` / `REF_` / `REFRIS`）。别替换成空串——
+  会让 `<前缀>_Combine…` 变成 `_Combine…`，读起来像被吞了一个词。
+- 文件本身含被禁词，**不要放进仓库**，跑完 `rm`。
+
+### 5.5.3 执行
+
+```
+cd /home/robin/program/RGL
+git filter-repo --replace-text   /tmp/scrub-rules.txt \
+                --replace-message /tmp/scrub-rules.txt \
+                --force
+git reflog expire --expire=now --all
+git gc --prune=now --aggressive
+```
+
+三点要知道：
+
+- `filter-repo` 默认会**删掉 `origin` 远端**（防止把旧历史推回去）。跑完要重新
+  `git remote add origin …` 与 `git remote add github …`。
+- 它会留一个 `.git/filter-repo/` 目录，里面是 `commit-map`（旧→新）与 `already_ran`。
+  `commit-map` 是 5.5.4 修文档时要用的，修完再删。
+- 重写**不改工作树内容**（当前 HEAD 已经干净），只改历史 blob 与 SHA。
+
+### 5.5.4 文档里 173 处提交号的处置（A 路线特有）
+
+`docs/` 里有 173 处反引号包着的提交号。重写后它们全部悬空，而 `doc_pointer_checks` 会把
+悬空指针当 error。处置顺序：
+
+1. 重写前：对每个能 `git rev-parse` 成功的串，记下它对应的**作者日期**。
+2. 重写后：把这些引用改写成 `git:调试历史 <日期>`（本仓已有这个引用约定），而不是
+   改写成新 SHA——新 SHA 下次重写又会烂，日期不会。
+3. 不要去 `doc_pointer_baseline.json` 登记额度：那些是真的悬空，登记等于把错误钉成基线。
+
+### 5.5.5 远端与 LFS
+
+- Gitea：force push 之后在服务端跑一次仓库 GC。
+- GitHub：force push **不删旧对象**，已知 SHA 仍可取到，缓存的视图也不消失。私有单仓库
+  最省事是删库重建；不删就得提 support 清 dangling，而且你无法自行验证清完。
+  ⟹ **A 路线在 GitHub 上不能保证"彻底没有"**，这一条在选 A 之前就要知道。
+- LFS 服务端对象不随历史重写删除；`git lfs prune` 只清本地。若确定 LFS 里没有含词的
+  文本，可在验证清单里显式记一条"LFS 未清，且已单独检查过不含词"。
+
+### 5.5.6 反复检测
+
+```
+python3 tools/checks/cleanroom_gate.py --history
+```
+
+这个模式扫**全部对象（含不可达）+ 提交信息 + reflog + stash**，比工作树那道闸门严格得多。
+清理前后各跑一次，记下两次的 `blob 含词个数`：这就是"到底删掉了多少"的读数。
+⚠ 它扫的是**本地**对象库；远端必须 `git clone --bare` 回来单独跑一次。
+
+### 5.5.7 清理前基线（2026-11-13 实测）
+
+```
+[cleanroom --history] blob 11735 个（含不可达）/ 提交信息 / reflog / stash；含被禁词的 blob 434 个
+[cleanroom --history] 🔴 528 处命中
+```
+
+清理后这一行必须变成 `含被禁词的 blob 0 个` + `0 处命中`。这两个数就是"到底删掉了多少"的
+读数；只看 `git rev-list --count` 变化是不够的（提交数少了不代表 blob 里没剩）。
+
 ## 6. 这件事证明不了什么
 
 - **删痕迹 ≠ 删事实**。代码仍然是从那份实现推出来的；清理之后最容易长出来的误读是
