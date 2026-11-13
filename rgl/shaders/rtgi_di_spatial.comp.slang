@@ -220,7 +220,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     uint maxLights = 0u;
     uint stride = 0u;
     g_diLights.GetDimensions(maxLights, stride);
-    const DiReservoir self = diReservoirUnpack(g_src0.Load(int3(p, 0)),
+    const DiReservoir self = diReservoirDecode(g_src0.Load(int3(p, 0)),
         g_src1.Load(int3(p, 0)));
     if (!diReservoirIsValid(self, maxLights))
     {
@@ -280,7 +280,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             if (!restirGiIsValidNeighbor(cur.nrm, ns.nrm, cur.viewDepth, ns.viewDepth,
                    kNormalThreshold, kDepthThreshold))
                 continue;
-            DiReservoir r = diReservoirUnpack(g_src0.Load(int3(nb, 0)),
+            DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
                 g_src1.Load(int3(nb, 0)));
             r.spatialDistance += offset;
             const bool neighborValid = diReservoirIsValid(r, maxLights);
@@ -329,8 +329,9 @@ void main(uint3 tid : SV_DispatchThreadID)
         diReservoirStreamCanonicalWithPairwiseStep(state,
             u01(hashU(pixelIndex * 31u + push.frameIndex * 53u + 7777u)), self);
         diReservoirFinalizePairwise(state, validSpatialSamples);
-        g_outRes0[p] = diReservoirPack0(state);
-        g_outRes1[p] = diReservoirPack1(state);
+        const DiReservoirBits bits = diReservoirEncode(state);
+        g_outRes0[p] = bits.sample;
+        g_outRes1[p] = bits.evidence;
         return;
     }
 
@@ -364,7 +365,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 邻居仍要进第二轮的 `piSum` 分母（`M <= 2` 只是不进 RIS 候选；本仓 M=16 > 2，这一支
         // 实际不触发，但口径同规格）。
         cachedResult |= (1u << i);
-        DiReservoir r = diReservoirUnpack(g_src0.Load(int3(nb, 0)),
+        DiReservoir r = diReservoirDecode(g_src0.Load(int3(nb, 0)),
             g_src1.Load(int3(nb, 0)));
         // 样本被从多远搬过来（夹回前的偏移；规格 §4.3 累加的就是未夹回的 `off`）。
         r.spatialDistance += offset;
@@ -431,7 +432,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 cur.material);
             if (selectedIdx == int(i))
                 pi = ps;
-            const DiReservoir neighborForM = diReservoirUnpack(g_src0.Load(int3(nb, 0)),
+            const DiReservoir neighborForM = diReservoirDecode(g_src0.Load(int3(nb, 0)),
                 g_src1.Load(int3(nb, 0)));
             piSum += ps * neighborForM.M;
         }
@@ -443,6 +444,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 // 分支同形）。
         diReservoirFinalize(state);
     }
-    g_outRes0[p] = diReservoirPack0(state);
-    g_outRes1[p] = diReservoirPack1(state);
+    const DiReservoirBits bits = diReservoirEncode(state);
+    g_outRes0[p] = bits.sample;
+    g_outRes1[p] = bits.evidence;
 }

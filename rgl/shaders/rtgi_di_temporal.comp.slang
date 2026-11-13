@@ -9,7 +9,7 @@
 //   ② **9 邻域**搜索：`i == 0` 用 `prevPos` 本身；`i > 0` 加一个 `int2((u01-0.5)·4)` 的
 //      抖动偏移（x/y 两路独立随机）；第一条表面匹配（法向 ≥ 0.5 且线性视深相对差 ≤ 0.1）
 //      就 `break`（规格 §4.2：第一条匹配就停，不是累加 9 个）；
-//   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(0x3fff, maxHistoryLength · cur.M))`、
+//   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(kMaxReservoirM, maxHistoryLength · cur.M))`、
 //      `age += 1`（`age` = 可见性年龄，**不做** age 拒绝；历史长度由 M 钳制承担）；
 //   ④ Combine（从空起，规格 §4.2）+ **basic bias correction**：
 //        `pi = state.targetPdf`、`piSum = state.targetPdf · cur.M`；
@@ -47,7 +47,9 @@
 //
 // ## 🔴 历史无效 / 出画 / 9 邻域全不匹配 ⟹ **原样写 cur**
 //
-// 这几支不重新归一化，直接把 `cur` 打包写出去（unpack→pack 走 float32，逐位无损）。
+// 这几支不重新归一化，直接把 `cur` 解码再编码写出去。解码→编码是**逐位幂等**的：可见性
+// 解码值是 `k/255`（`float(k)/255·255` 对 256 个字节值精确回到 k）、UV 是 `k/65535`、
+// `weightSum`/`targetPdf`/`M`/`age`/距离本来就是无损字段。
 // 理由 = 自证口径：**历史无效那一档必须与 Stage 3b 逐位等价**（同一个 finalized 估计量）。
 // 若这里也跑一遍 combine+bias-corrected finalize，`raw → raw/(t·M) → ·(t·M) → /(t·M)` 会引入
 // 额外舍入，"等价"就只剩"近似"。这三支是唯一的逐位保证点，别顺手统一成一条路。
@@ -137,7 +139,9 @@ static const float kDepthThreshold = 0.1;
 // （规格 §4.2：`off = int2((u−0.5)·R, (u'−0.5)·R)`，R = 4）。
 static const uint kTemporalNeighborCount = 9u;
 static const float kTemporalNeighborRadius = 4.0;
-// M 钳制的位宽上限（规格 §2.4：打包时取 `min(M, 0x3fff)`；本仓不打包 M，但保留同一条钳制口径）。
+// M 钳制的上限。规格 §5.1 的 historyLimit 就是 `maxHistoryLength · cur.M`；这枚常量是它的
+// 溢出护栏（存储早就不按 14 位压了，M 是 uint32 无损），实际窗长 20 × 每帧 16 个候选 ≈ 336
+// 远够不着。**不要**把它读成"打包位宽"——那是旧布局的痕迹。
 static const uint kMaxReservoirM = 0x3fffu;
 
 /// 上一帧表面（新契约：valid 在 surf0.w）。
@@ -180,8 +184,9 @@ DiHistSurface histSurfaceAt(int2 p)
 /// 把 reservoir 写到两张 tmp 图（唯一写出口）。
 void storeReservoir(int2 p, DiReservoir r)
 {
-    g_outRes0[p] = diReservoirPack0(r);
-    g_outRes1[p] = diReservoirPack1(r);
+    const DiReservoirBits bits = diReservoirEncode(r);
+    g_outRes0[p] = bits.sample;
+    g_outRes1[p] = bits.evidence;
 }
 
 // ── 沸腾过滤的组内归约（workgroup 8×8 = 64；线程布局纪律同 GI temporal）─────────────
@@ -232,7 +237,7 @@ DiReservoir temporalResample(int2 p)
     uint maxLights = 0u;
     uint stride = 0u;
     g_diLights.GetDimensions(maxLights, stride);
-    const DiReservoir cur = diReservoirUnpack(g_curRes0.Load(int3(p, 0)),
+    const DiReservoir cur = diReservoirDecode(g_curRes0.Load(int3(p, 0)),
         g_curRes1.Load(int3(p, 0)));
     if (!diReservoirIsValid(cur, maxLights))
     {
@@ -314,7 +319,7 @@ DiReservoir temporalResample(int2 p)
     }
 
     // ── ③ 历史 reservoir：有效性 + M 钳制 + age（顺序按规格 §4.2：先钳 M、再 age++）──
-    DiReservoir hist = diReservoirUnpack(g_histRes0.Load(int3(histPos, 0)),
+    DiReservoir hist = diReservoirDecode(g_histRes0.Load(int3(histPos, 0)),
         g_histRes1.Load(int3(histPos, 0)));
     // 可见性/样本被生成处与当前像素的屏幕距离 = 上一帧的那个像素相对**重投影点**的偏移
     // （规格 §4.2 的 `spatialOffset = idx − prevPos`；不是 `idx − 当前像素`）。下一帧的 final 用

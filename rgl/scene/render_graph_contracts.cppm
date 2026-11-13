@@ -694,8 +694,10 @@ export inline constexpr std::string_view kRtgiDiOutName = "rtgi_di_out";
 /**
  * ReSTIR DI 的 reservoir 附件格式 = **`rgba32_uint`**（不是 `kRtgiMomentFormat` 的 rgba32f）。
  *
- * 🔴 为什么必须是整数格式：reservoir 的两张图里装的是 **位型**（`lightData` 带 valid 高位、
- * `uvData`、`mVisibility` 的 3×6+14 位、`distanceAge` 的 2×8+8 位）。跨帧历史靠帧末
+ * 🔴 为什么必须是整数格式：reservoir 的两张图里装的是 **位型**（两张各 4 个 32 位通道：
+ * 第一张 = `asuint(weightSum)` / `asuint(targetPdf)` / `lightIndex` / `uvPacked`，
+ * 第二张 = 可见性 3×8 位 / `M` / 两路 int16 距离 / `age`；通道表唯一来源 =
+ * `rtgi_di_reservoir.slang` 文件头与规格 §2.4）。跨帧历史靠帧末
  * `vkCmdBlitImage` 提交，而浮点图的 blit **不承诺**位保持（NaN/负零/denormal 是否被规范化
  * 没有契约）⟹ 位型必须住在整数图里，blit 才是逐位拷贝。这就是规格 §9 第 14 行「3 个结构化
  * 缓冲轮转」那条性质在纹理侧的等价物。
@@ -705,9 +707,10 @@ export inline constexpr std::string_view kRtgiDiOutName = "rtgi_di_out";
  */
 export inline constexpr std::string_view kRtgiDiReservoirFormat = "rgba32_uint";
 
-/** ReSTIR DI 的 reservoir（RGBA32_UINT 位打包）：res0 = (lightData, uvData, asuint(weightSum), asuint(targetPdf))；
- *  res1 = (mVisibility, distanceAge, 0, 0)。`weightSum` 是 **finalized**（inverse PDF），在
- *  leaf 内部 `asfloat` 解读；两张图的通道语义唯一来源 = `rtgi_di_reservoir.slang` 文件头。
+/** ReSTIR DI 的 reservoir（RGBA32_UINT 编码）：res0 = (asuint(weightSum), asuint(targetPdf),
+ *  lightIndex, uvPacked)；res1 = (可见性 3×8, M, 两路 int16 距离, age)。`weightSum` 是
+ *  **finalized**（inverse PDF），在 leaf 内部 `asfloat` 解读；两张图的通道语义唯一来源 =
+ *  `rtgi_di_reservoir.slang` 文件头（= 规格 §2.4）。**没有有效位**：有效性解码后现算。
  *
  *  🔴 Stage 4c-2 是**五对**（initial / temporal / spatial / shade 写回 / 上一帧历史），不是
  *  规格 §6.2 默认形态的 3 缓冲下标轮转：本仓的跨帧历史走渲染图的 `history = true` 附件 +

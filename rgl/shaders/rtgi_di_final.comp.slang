@@ -7,7 +7,7 @@
 //   ① 读 spatial 输出的 DI reservoir（`rtgi_di_spatial_res0/1`）+ DI 灯 buffer + G-buffer；
 //   ② 可见性**先试复用**：`diReservoirReuseVisibility(r, maxAge=4, maxDistance=16)` ——
 //      条件 `age ∈ (0, 4]` 且 `length(spatialDistance) < 16`。命中 ⟹ **不追射线**，直接用
-//      reservoir 里的 6-bit 可见性；未命中 ⟹ 追**恰好一根**，结果 `diReservoirStoreVisibility`
+//      reservoir 里的 8-bit 可见性；未命中 ⟹ 追**恰好一根**，结果 `diReservoirStoreVisibility`
 //      写回（`age`/`spatialDistance` 归零 = "本帧生成"）；
 //   ③ `O = BRDF·cos · sample.radiance · visible · weightSum`；
 //   ④ 把**更新后**的 reservoir 写到 `rtgi_di_shade_res0/1`（帧末 commit 的源 → 下一帧 temporal
@@ -34,8 +34,8 @@
 //
 // ## 绑定面（避让 `scene` 的 22 起 / `lights` 的 24）
 //
-//   0 = `rtgi_di_spatial_res0`（lightData, uvData, weightSum, targetPdf）
-//   1 = `rtgi_di_spatial_res1`（mVisibility, distanceAge, 0, 0）
+//   0 = `rtgi_di_spatial_res0`（asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked）
+//   1 = `rtgi_di_spatial_res1`（可见性 3×8-bit, M, 两路 int16 距离, age）
 //   2 = depth          3 = gbuffer_normal
 //   4 = gbuffer_albedo 5 = gbuffer_metalrough
 //   6 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
@@ -116,7 +116,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     uint maxLights = 0u;
     uint stride = 0u;
     g_diLights.GetDimensions(maxLights, stride);
-    DiReservoir r = diReservoirUnpack(g_res0.Load(int3(p, 0)), g_res1.Load(int3(p, 0)));
+    DiReservoir r = diReservoirDecode(g_res0.Load(int3(p, 0)), g_res1.Load(int3(p, 0)));
     if (!diReservoirIsValid(r, maxLights))
     {
         storeZero(p);
@@ -187,6 +187,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         float3(0.0, 0.0, 0.0));
     g_out[p] = float4(O, 1.0);
     // 更新后的 reservoir 写给下一帧（帧末 commit → `rtgi_di_hist_res0/1`）。
-    g_shadeRes0[p] = diReservoirPack0(r);
-    g_shadeRes1[p] = diReservoirPack1(r);
+    const DiReservoirBits bits = diReservoirEncode(r);
+    g_shadeRes0[p] = bits.sample;
+    g_shadeRes1[p] = bits.evidence;
 }

@@ -3520,23 +3520,29 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 		!= std::string::npos);
 	CHECK(leaf.find("r.weightSum = r.weightSum / max(r.targetPdf * r.M, 1e-6)")
 		!= std::string::npos);
-	// 通道顺序（Stage 4c-2 起 = 规格 §2.4 的位打包布局）：
-	//   res0 = (asfloat(lightData), asfloat(uvData), weightSum, targetPdf)
-	//   res1 = (asfloat(mVisibility), asfloat(distanceAge), 0, 0)
-	CHECK(leaf.find("return uint4(diReservoirPackLightData(r), uvData, asuint(r.weightSum),")
+	// 通道顺序（Stage 4c-2 起 = 规格 §2.4 的通道布局，本仓自己的编码）：
+	//   第一张 = 样本身份与权重：asuint(weightSum) / asuint(targetPdf) / lightIndex / uvPacked
+	//   第二张 = 可见性证据：vis 3×8 / M / 两路 int16 距离 / age
+	CHECK(leaf.find("b.sample = uint4(asuint(r.weightSum), asuint(r.targetPdf), r.lightIndex, uvPacked);")
 		!= std::string::npos);
-	CHECK(leaf.find("return uint4(mVisibility, distanceAge, 0u, 0u);") != std::string::npos);
-	// lightData 的 valid 位 / uvData 的 16+16 打包 / mVisibility 的 3×6+14 / distanceAge 的 2×8+8。
-	CHECK(leaf.find("kDiReservoirLightValidBit = 0x80000000u") != std::string::npos);
-	CHECK(leaf.find("(r.lightIndex & kDiReservoirLightIndexMask)") != std::string::npos);
-	CHECK(leaf.find("(uint(saturate(r.sampleUV.x) * 0xffffu))") != std::string::npos);
-	CHECK(leaf.find("(uint(saturate(r.sampleUV.y) * 0xffffu) << 16)") != std::string::npos);
-	CHECK(leaf.find("(min(uint(r.M), kDiReservoirMMask) << 18)") != std::string::npos);
-	CHECK(leaf.find("(uint(d.y) & 0xffu) << 8") != std::string::npos);
-	CHECK(leaf.find("(min(r.age, kDiReservoirMaxAge) << 16)") != std::string::npos);
-	// 解码的符号扩展用规格 §2.4 的移位式。
-	CHECK(leaf.find("r.spatialDistance.x = int(distanceAge << 24) >> 24;") != std::string::npos);
-	CHECK(leaf.find("r.spatialDistance.y = int(distanceAge << 16) >> 24;") != std::string::npos);
+	CHECK(leaf.find("b.evidence = uint4(visPacked, uint(r.M), distancePacked, r.age);")
+		!= std::string::npos);
+	// 可见性 8 位 / UV 16+16 / 距离 int16 / M 与 age 各 32 位原值。
+	CHECK(leaf.find("uint(saturate(v) * float(kDiVisibilityByteMax))") != std::string::npos);
+	CHECK(leaf.find("| (diVisibilityToByte(r.visibility.y) << 8)") != std::string::npos);
+	CHECK(leaf.find("| (diVisibilityToByte(r.visibility.z) << 16)") != std::string::npos);
+	CHECK(leaf.find("uint(saturate(r.sampleUV.x) * float(kDiUvFixedMax))") != std::string::npos);
+	CHECK(leaf.find("| ((uint(d.y) & 0xffffu) << 16)") != std::string::npos);
+	// 🔴 三个"本仓自己定"的口径各钉一条**反向**：压位 / 有效位 / 8 位距离都不许回来。
+	CHECK(leaf.find("kDiReservoirLightValidBit") == std::string::npos);
+	CHECK(leaf.find("0x80000000") == std::string::npos);
+	CHECK(leaf.find("kDiReservoirMMask") == std::string::npos);
+	CHECK(leaf.find("kDiReservoirMaxAge") == std::string::npos);
+	CHECK(leaf.find("kDiReservoirMaxDistance") == std::string::npos);
+	CHECK(leaf.find("kDiReservoirVisChannelMax") == std::string::npos);
+	// 解码的符号扩展用 int16 的移位式（x 低半左移再算术右移、y 高半直接算术右移）。
+	CHECK(leaf.find("r.spatialDistance.x = int(evidence.z << 16) >> 16;") != std::string::npos);
+	CHECK(leaf.find("r.spatialDistance.y = int(evidence.z) >> 16;") != std::string::npos);
 	// store/reuse visibility 的语义。
 	CHECK(leaf.find("void diReservoirStoreVisibility(") != std::string::npos);
 	CHECK(leaf.find("r.spatialDistance = int2(0, 0);") != std::string::npos);
@@ -3553,13 +3559,21 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(leaf.find("float(r.lightIndex), r.sampleUV.x, r.sampleUV.y, r.weightSum")
 		== std::string::npos);
 	CHECK(leaf.find("r.M, r.targetPdf, r.visibility, r.age") == std::string::npos);
-	// 🔴 Stage 4c-2：pack/unpack 走 **uint4**；`asfloat/asuint` 只准出现在 leaf 内部。
-	CHECK(leaf.find("DiReservoir diReservoirUnpack(uint4 res0, uint4 res1)")
+	// 🔴 Stage 4c-2：编码/解码走 **两张 uint4**；`asfloat/asuint` 只准出现在 leaf 内部。
+	//    反向：旧的"包 0 / 包 1"切分（按外部布局命名的四个函数）不许回来。
+	CHECK(leaf.find("DiReservoir diReservoirDecode(uint4 sample, uint4 evidence)")
 		!= std::string::npos);
-	CHECK(leaf.find("uint4 diReservoirPack0(") != std::string::npos);
-	CHECK(leaf.find("uint4 diReservoirPack1(") != std::string::npos);
-	CHECK(leaf.find("asuint(r.weightSum)") != std::string::npos);
-	CHECK(leaf.find("asfloat(res0.z)") != std::string::npos);
+	CHECK(leaf.find("DiReservoirBits diReservoirEncode(DiReservoir r)") != std::string::npos);
+	CHECK(leaf.find("diReservoirPack0") == std::string::npos);
+	CHECK(leaf.find("diReservoirPack1") == std::string::npos);
+	CHECK(leaf.find("diReservoirUnpack") == std::string::npos);
+	CHECK(leaf.find("uint diVisibilityToByte(float v)") != std::string::npos);
+	CHECK(leaf.find("float diVisibilityFromByte(uint b)") != std::string::npos);
+	CHECK(leaf.find("r.weightSum = asfloat(sample.x);") != std::string::npos);
+	CHECK(leaf.find("r.targetPdf = asfloat(sample.y);") != std::string::npos);
+	// 有效性四条（规格 §9 第 15 行）：现算，不是位。
+	CHECK(leaf.find("return r.M > 0.0 && r.targetPdf > 0.0 && r.weightSum > 0.0"
+		" && r.lightIndex < maxLights;") != std::string::npos);
 	// bias-corrected finalize：`weightSum·pi/(targetPdf·piSum)`，分母 0 归 0（规格 §4.2 的 basic 归一化）。
 	CHECK(leaf.find("void diReservoirFinalizeBiasCorrected(") != std::string::npos);
 	CHECK(leaf.find("r.weightSum = (denominator == 0.0) ? 0.0 : (r.weightSum * pi) / denominator;")
@@ -3577,13 +3591,13 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
 	// 🔴 finalize 必须在写 reservoir **之前**（Stage 4a 的唯一语义搬家）。
 	const auto finalizeAt = di.find("diReservoirFinalize(r);");
-	const auto pack0At = di.find("diReservoirPack0(r)");
-	const auto pack1At = di.find("diReservoirPack1(r)");
+	const auto encodeAt = di.find("diReservoirEncode(r)");
 	REQUIRE(finalizeAt != std::string::npos);
-	REQUIRE(pack0At != std::string::npos);
-	REQUIRE(pack1At != std::string::npos);
-	CHECK(finalizeAt < pack0At);
-	CHECK(finalizeAt < pack1At);
+	REQUIRE(encodeAt != std::string::npos);
+	CHECK(finalizeAt < encodeAt);
+	// 两条通道各写一张图（`bits.sample` → res0、`bits.evidence` → res1）。
+	CHECK(di.find("g_outRes0[p] = bits.sample;") != std::string::npos);
+	CHECK(di.find("g_outRes1[p] = bits.evidence;") != std::string::npos);
 	// 存的是 finalized weightSum（`rawWeightSum` 只喂给 finalize）；不再算 O。
 	CHECK(di.find("r.weightSum = rawWeightSum;") != std::string::npos);
 	CHECK(di.find("g_out[p] =") == std::string::npos);
@@ -3861,15 +3875,16 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	CHECK(leaf.find("bool diReservoirStreamCanonicalWithPairwiseStep(") != std::string::npos);
 	CHECK(leaf.find("void diReservoirFinalizePairwise(") != std::string::npos);
 	CHECK(leaf.find("r.canonicalWeight += (1.0 - w1);") != std::string::npos);
-	// canonicalWeight 是 pass 内暂存：不进打包（res1.z/w 恒 0）、解包置 0。
+	// canonicalWeight 是 pass 内暂存：不进编码（第二张字里没有它的位置）、解码置 0。
 	CHECK(leaf.find("r.canonicalWeight = 0.0;") != std::string::npos);
-	CHECK(leaf.find("return uint4(mVisibility, distanceAge, 0u, 0u);") != std::string::npos);
+	CHECK(leaf.find("b.evidence = uint4(visPacked, uint(r.M), distancePacked, r.age);")
+		!= std::string::npos);
 
 	// ── final：读 **spatial** reservoir，权重直接乘，**恰好一根** final visibility ──
 	CHECK(fin.find("import rtgi_di_reservoir;") != std::string::npos);
 	CHECK(fin.find("g_res0.Load") != std::string::npos);
 	CHECK(fin.find("g_res1.Load") != std::string::npos);
-	CHECK(fin.find("diReservoirUnpack(") != std::string::npos);
+	CHECK(fin.find("diReservoirDecode(") != std::string::npos);
 	CHECK(fin.find("diReservoirIsValid(") != std::string::npos);
 	CHECK(fin.find("g_diLights[r.lightIndex]") != std::string::npos);
 	CHECK(fin.find("diSamplePointLight(") != std::string::npos);
@@ -3897,8 +3912,8 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	// 可见性三通道都写进 O（两路可见性在 delta 灯下相同）。
 	CHECK(fin.find("brdf * sample.radiance * visibility.x * r.weightSum") != std::string::npos);
 	// 写回更新后的 reservoir 到 shade 两张（帧末 commit 的源）。
-	CHECK(fin.find("g_shadeRes0[p] = diReservoirPack0(r);") != std::string::npos);
-	CHECK(fin.find("g_shadeRes1[p] = diReservoirPack1(r);") != std::string::npos);
+	CHECK(fin.find("g_shadeRes0[p] = bits.sample;") != std::string::npos);
+	CHECK(fin.find("g_shadeRes1[p] = bits.evidence;") != std::string::npos);
 	// ── Stage 4c-3b：`enableVisibilityShortcut`（默认 false = 规格 §5.1 的默认档）──
 	// push 里有一格；只喂给"未命中复用、现追一根"那一支的 `discardIfInvisible`。
 	CHECK(fin.find("uint enableVisibilityShortcut;") != std::string::npos);

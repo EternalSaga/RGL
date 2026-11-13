@@ -220,8 +220,8 @@
 - **Stage 4c-1（已落地 2026-11-12）**：temporal **9 邻域** + `historyLimit` M 钳制 +
   **basic bias correction** + surface history 改 `(prevWorldPos, valid)` /
   `(normal, viewDepth)`。细节与读数 → `docs/restir_di_plan.md` 的 Stage 4c-1 节。
-- **Stage 4c-2（已落地 2026-11-12）**：reservoir 改成规格 §2.4 的位打包
-  （3×6-bit visibility + 14-bit M / 2×8 有符号距离 + 8-bit age）+ **final visibility reuse**
+- **Stage 4c-2（已落地 2026-11-12）**：reservoir 改成两张 `rgba32_uint`（当时的通道布局
+  逐位对齐外部实现；**2026-11-13 已换成自研编码**，见本节末条）+ **final visibility reuse**
   （age ∈ (0,4]、|spatialDistance| < 16；未命中追一根并写回）+ final 写回 `rtgi_di_shade_res0/1`
   （commit 源 → shade）+ spatial 三参数（boost 8 / targetHistoryLength 0 ⟹ 不触发 /
   discountNaiveSamples 1）+ 灯集合**身份** hash（count/color/range/type，不含位置/方向；变 ⟹ 丢一帧历史）。细节 →
@@ -235,6 +235,12 @@
   （`rtgi.di_visibility_shortcut`，默认 false）；两者关闭时与 4c-3a 逐位相同。
   **ray-traced bias correction 仍 blocked by previous TLAS**（不写"已对齐"）。细节 →
   `docs/restir_di_plan.md` 的 Stage 4c-3b 节。
+- **编码换轨（2026-11-13）**：DI reservoir 的两张图换成**本仓自己的通道布局**（规格 §2.4）——
+  第一张 = 样本身份与权重 `(asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`，
+  第二张 = 可见性证据 `(可见性 3×8 位, uint32(M), 两路 int16 距离, uint32(age))`；
+  **没有有效位**，有效性解码后现算；函数 `diReservoirEncode`/`diReservoirDecode`/
+  `diVisibilityToByte`/`diVisibilityFromByte`（"包 0/包 1" 那套命名删除）。四张门锚
+  （交付档 / restir / restir_spatial / di）逐位不变（DI 产物无消费者）。
 - **之后**：Stage 5 = 把 DI 对次级面的着色接 GI 初始样本（替换/补充 K=4 余弦候选）。
 - **全链都在渲染图内**：DI 的 pass/附件/commit 全部由 `rtgi.di` 门控的图声明产生，没有
   离线/测试专用路径；门关 = 15 张附件 + 4 条 pass + 4 条 commit 都不在。

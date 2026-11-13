@@ -174,7 +174,7 @@ license 重写是**另一条独立工作线**（`rgl/nrd_backend*` 那一层已�
 
 | # | 工程痕迹 | 位置 | 性质 |
 |---|---|---|---|
-| 1 | DI reservoir 位打包（6/6/6+14 位可见性与 M、8/8/8 距离与 age、符号扩展） | `rtgi_di_reservoir.slang` §2.4 段 | 与外部实现**逐位相同**（只换了宿主：结构化缓冲 → 两张 UINT 图） |
+| 1 | DI reservoir 位打包（6/6/6+14 位可见性与 M、8/8/8 距离与 age、符号扩展） | `rtgi_di_reservoir.slang` §2.4 段 | 与外部实现**逐位相同**（只换了宿主：结构化缓冲 → 两张 UINT 图）。**已消除（2026-11-13，见 §7.3 第 1 条）** |
 | 2 | 邻居偏移表：低差异序列 + 整数量化，连 `250` 与 `/127` 不配对的那个 bug 一起复现 | `rtgi_restir_offsets.cppm` | 逐行同构 + **bug 复现** |
 | 3 | 函数分解 1:1（Make / Combine / Finalize / StoreVisibility / 置换采样 / 逐候选流式复用 / Jacobian / 邻居判据） | 全链 | 结构对映 |
 | 4 | 默认值整组照抄（2/32/0.1/0.5、boost 8、discount 1、窗长 20、GI 8/30/0.2/0.6/0.1） | `configs/runtime.lua` | 调参成果 |
@@ -206,9 +206,12 @@ license 重写是**另一条独立工作线**（`rgl/nrd_backend*` 那一层已�
 
 ### 7.3 尚未消除的（按优先级）
 
-1. **DI reservoir 位布局**（第 1 条）：要换成我们自己的编码（例如可见性 8 位、M 16 位、距离 2×8、
-   age 8，与外部实现的 6/6/6+14 不同）。会动 `rtgi_di_reservoir.slang` + 测试里的 CPU 镜像 +
-   规格 §2.4；改完 DI 臂的像素会变。
+1. ~~**DI reservoir 位布局**（第 1 条）~~ **已消除（2026-11-13）**：换成本仓自己的通道布局——
+   第一张「样本身份与权重」`(asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`、
+   第二张「可见性证据」`(可见性 3×8 位, uint32(M), 两路 int16 距离, uint32(age))`；**没有有效位**
+   （有效性解码后现算 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`）。
+   函数分解也一并换了（`diReservoirEncode`/`diReservoirDecode`/`diVisibilityToByte`/
+   `diVisibilityFromByte`，"包 0/包 1" 那套按外部布局切分的命名删除）。见下面第二张表。
 2. **函数分解**（第 3 条）：按规格的算术语汇重组，不再与外部实现的 API 一一对映。
 3. **默认值**（第 4 条）：**本轮刻意不动**。它们是"按标准"的部分，换掉等于另开一次调参；
    要动必须先有一轮自己的测量，不能顺手改。

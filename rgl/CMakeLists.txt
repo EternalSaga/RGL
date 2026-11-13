@@ -285,7 +285,10 @@ rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene)
 # ReSTIR DI Stage 4a：三条 pass 共用 `rtgi_di_reservoir.slang`（reservoir 代数 / 通道契约的唯一
 # 来源）与 `rtgi_di_light.slang`（灯采样）。DEP 必须列全（R1：漏登 = 改契约不触发 SPV 重编译，
 # 而 reservoir 的 weightSum 语义一漂 = final 少乘/多除一遍，画面只是整体亮度变，没有判据会响）。
-rgl_shader(rtgi_di_initial.comp RTGI_DI_INITIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units)
+# 🔴 `rtgi_hemi`（`hashU`/`u01`）漏登过一次：initial 用它出确定性随机数，而 DEP 里没有它 ——
+# 改 `rtgi_hemi` 不重编译 initial，SPV 里会留着旧哈希常量（2026-11-13 换编码时由
+# `check_shader_deps.py` 的 R1 抓出，补登）。
+rgl_shader(rtgi_di_initial.comp RTGI_DI_INITIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi)
 rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi)
 # spatial 的 DEP：`restir_gi_offsets`（偏移表元素契约）、`restir_gi`（表面/材质判据的唯一实现）、
 # `rtgi_di_reservoir`（combine/finalize 的唯一实现）、`rtgi_di_light`（灯采样）、`rtgi_hemi`

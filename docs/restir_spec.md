@@ -153,55 +153,66 @@ temporal 要拿"上一帧那个屏幕位置**是什么表面**"与当前表面�
 - 12+12 bit 而不是 16+16：`2^24` 是 float32 尾数上限，12+12=24 位能精确表示；
   量化步长 `1/4095 ≈ 2.4e-4`，远小于材质相似的三枚阈值（0.5 / 0.25 / 0.25）。
 
-### 2.4 DI reservoir：字段与位打包
+### 2.4 DI reservoir：字段与编码布局
 
-逻辑字段（与打包形式一一对应）：
+逻辑字段（与两张 RGBA32_UINT 的通道一一对应）：
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
-| `lightIndex` | uint | 灯数组下标，`0..2^31-1`；高 1 位是有效位 |
+| `lightIndex` | uint | 灯数组下标，`0..2^31-1`；**纯下标**，没有有效位 |
 | `sampleUV` | float2 | 灯面采样参数，16+16 定点；**delta 灯（点光/方向光）恒 0** |
 | `weightSum` | float | 流式期间 = 原始权重和；finalize 之后 = 逆密度（**本仓无量纲**，见下） |
 | `targetPdf` | float | 被选中样本在**当前接收面**上的 target |
-| `M` | float | 候选数（pairwise MIS 时是 float）；打包时取 `min(M, 0x3fff)` |
-| `visibility` | float3 | 6-bit 量化后的三元组（`k/63`） |
+| `M` | float | 候选数（pairwise MIS 时是 float）；编码时落成 uint32 |
+| `visibility` | float3 | 8-bit 量化后的三元组（`k/255`） |
 | `spatialDistance` | int2 | 该可见性生成处相对**重投影点**的屏幕偏移（修正 motion 之后），可负 |
 | `age` | uint | 该可见性信息是**几帧前**生成的（0 = 本帧） |
-| `canonicalWeight` | float | pairwise MIS 的过权累计，**pass 内暂存**，不打包、不上历史 |
+| `canonicalWeight` | float | pairwise MIS 的过权累计，**pass 内暂存**，不编码、不上历史 |
 
-**位打包布局（两张 RGBA32_UINT）**：
+**通道布局（两张 RGBA32_UINT）**。切分判据 = 数据流的两个方向：第一张是**样本本身**
+（值 + 身份，跨帧原样携带），第二张是**可见性证据**（由 `final` 每帧重写、由 `temporal`
+每帧老化）：
 
 ```
-res0.x = lightData   = lightIndex(bits 0..30) | valid(bit 31)
-res0.y = uvData      = uint(saturate(u)*0xffff) | (uint(saturate(v)*0xffff) << 16)
-res0.z = asuint(weightSum)
-res0.w = asuint(targetPdf)
+── 第一张：样本身份与权重（res0）────────────────────────────
+res0.x = asuint(weightSum)                            // 无损浮点位
+res0.y = asuint(targetPdf)                            // 无损浮点位
+res0.z = lightIndex                                   // 0..2^31-1，纯下标
+res0.w = uint(saturate(u)·0xffff) | (uint(saturate(v)·0xffff) << 16)
 
-res1.x = mVisibility = vis6(r) | (vis6(g)<<6) | (vis6(b)<<12) | (min(uint(M),0x3fff) << 18)
-res1.y = distanceAge = (dx & 0xff) | ((dy & 0xff) << 8) | (min(age,0xff) << 16)
-res1.z = 0
-res1.w = 0
+── 第二张：可见性证据（res1）──────────────────────────────
+res1.x = vis8(r) | (vis8(g) << 8) | (vis8(b) << 16)   // 每通道 8 位，bits 24..31 恒 0
+res1.y = uint32(M)
+res1.z = uint16(dx) | (uint16(dy) << 16)              // 两路 int16：低半 = x、高半 = y
+res1.w = uint32(age)
 ```
 
 | 段 | 位 | 编码 | 解码 |
 |---|---|---|---|
-| 灯索引 | res0.x[0..30] | `idx & 0x7fffffff` | 同 |
-| 有效位 | res0.x[31] | 1 = 有效（代码里就是 `kDiReservoirLightValidBit` = `0x80000000`） | 见下（本仓口径） |
-| UV | res0.y[0..15] / [16..31] | `uint(saturate(v)*0xffff)` | `float(bits)/65535` |
-| 可见性 R/G/B | res1.x[0..5] / [6..11] / [12..17] | `uint(saturate(v)*63)` | `float(bits)/63` |
-| M | res1.x[18..31] | `min(M, 0x3fff)` | `(bits>>18) & 0x3fff` |
-| dx | res1.y[0..7] | `clamp(dx,-127,127) & 0xff` | **符号扩展** `int(v<<24)>>24` |
-| dy | res1.y[8..15] | 同上 | `int(v<<16)>>24` |
-| age | res1.y[16..23] | `min(age,255)` | `(v>>16) & 0xff` |
+| weightSum | res0.x[0..31] | `asuint` | `asfloat`（无损） |
+| targetPdf | res0.y[0..31] | `asuint` | `asfloat`（无损） |
+| 灯索引 | res0.z[0..31] | 原值（**不掩码、不置位**） | 原值 |
+| UV | res0.w[0..15] / [16..31] | `uint(saturate(v)·0xffff)` | `float(bits)/65535` |
+| 可见性 R/G/B | res1.x[0..7] / [8..15] / [16..23] | `uint(saturate(v)·255)` | `float(bits)/255` |
+| M | res1.y[0..31] | `uint(M)`（整数无损；pairwise 的小数按截断） | `float(bits)` |
+| dx | res1.z[0..15] | `uint16(dx)`（先钳到 int16 全域 `[-32768, 32767]`；实际半径 ≤ 32 钳不到） | **符号扩展** `int(v<<16)>>16` |
+| dy | res1.z[16..31] | `uint16(dy)` | **符号扩展** `int(v)>>16` |
+| age | res1.w[0..31] | 原值 | 原值 |
 
-- **符号扩展**必须写成移位形式（`int(v<<24)>>24`），不要写 `int8_t(v)`：前者与 HLSL 的
+- **符号扩展**必须写成移位形式（`int(v<<16)>>16`），不要写 `int16_t(v)`：前者与 HLSL 的
   `int` 语义一致，后者在跨编译器时的行为依赖实现。
-- **valid 位的口径**：规格只规定"`lightData != 0` 即有效"；本仓更严，用
-  `M>0 && targetPdf>0 && weightSum>0`（见 §9）。原因是本仓没有"kill 后保留 M"以外的
-  无效形态，而 `targetPdf`/`M` 是 finalize 的分母。
+- **没有有效位**。有效性由读端现算：`M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`
+  （§9 第 15 行）。四条各自承重：`M`/`targetPdf` 是 finalize 的分母、`weightSum` 是着色乘数、
+  灯下标没有翻译表所以越界必须在读端拒。`StoreVisibility(discardIfInvisible)` 的 kill 形态
+  （清 `lightIndex`/`weightSum`、保留 `M`）在新口径下**不再算有效**，与 §7 的期望一致。
+- **量化代价**（唯一有损项）：可见性每通道 8 位（步长 `1/255 ≈ 0.0039`）。UV 是 16+16 定点
+  （`1/65535`），其余字段（两个权重、灯下标、`M`、两路 int16 距离、`age`）在各自域内无损。
+  解码值再编码是**逐位幂等**的：`float(k)/255·255` 对这 256 个字节值精确回到 `k`
+  （UV 的 65536 个取值同理）。
 - **为什么必须是 UINT 图**：跨帧历史靠帧末 `vkCmdBlitImage` 提交，而**浮点图的 blit 不承诺
   位保持**（NaN/负零/denormal 是否被规范化没有契约）。整数图同格式 NEAREST blit 是逐位拷贝。
-  `asfloat/asuint` 的换算只允许出现在一个 leaf 模块内部，调用点只看见 `uint4`。
+  `asfloat/asuint` 的换算只允许出现在一个 leaf 模块内部（`rtgi_di_reservoir.slang`），
+  调用点只看见 `uint4`。
 - `weightSum` 的量纲（DI 与 GI 不同，**最容易错的一处**）：DI 的 delta 灯 `solidAnglePdf = 1`
   （无量纲，`1/d²` 已经折进样本值），所以 `t` 与 `raw` 同量纲，finalize 后 `weightSum`
   **无量纲**。final 的 `O = BRDF·cos · sampleValue · visibility · weightSum` 里，
@@ -892,17 +903,16 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | 邻居偏移项数 | 8192 | 2 的幂 | 取表掩码 8191 |
 | `NAIVE_SAMPLING_M_THRESHOLD` | 2 | 常量 | discount 判据 |
 | 灯槽数（本仓） | 16 | ≥1 | initial 的循环上界 |
-| reservoir 的 `M` 位宽 | 14 bit（16383） | 常量 | 打包钳制 |
-| `age` 位宽 | 8 bit（255） | 常量 | 打包钳制 |
-| `spatialDistance` 分量 | ±127 | 常量 | 打包钳制 |
+| `visibility` 的量化步宽 | 8 bit（每通道） | 常量 | 编码（§2.4） |
+| `spatialDistance` 的存储宽度 | int16（两路） | 常量 | 编码（§2.4） |
 
 **§5.1 的来源分组**（全部 `[默认值来源: 默认参数组实测]`，五组默认值来自同一族的参数定义）：
 `numLocalLightSamples`…`localLightSamplingMode` ← **initial 组**；`maxHistoryLength`…`uniformRandomNumber`
 ← **temporal 组**；`numSamples`…`discountNaiveSamples` ← **spatial 组**；
 `enableFinalVisibility`…`enableDenoiserInputPacking` ← **shading 组**；`enableBoilingFilter` /
 `boilingFilterStrength` ← **boiling 组**。不来自这五组的三类：`NAIVE_SAMPLING_M_THRESHOLD` 与
-"邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用），打包位宽来自 §2.4 的位定义，
-灯槽数 16 来自本仓的配置（`lights_schema.lua` 的常量）。
+"邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自
+§2.4 的通道表，灯槽数 16 来自本仓的配置（`lights_schema.lua` 的常量）。
 
 ### 5.2 GI
 
@@ -1039,7 +1049,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | DI `validSpatialSamples = 0`（pairwise） | `canonicalWeight = 1`（canonical 权重归一，不进 MIS） |
 | 可见性三元组全 0 且 `discardIfInvisible = false` | 样本**保留**（`O` 乘出 0，但 `M`/选择不变） |
 | 可见性三元组全 0 且 `discardIfInvisible = true` | `lightIndex = 0`、`weightSum = 0`、**保留 `M`** |
-| `weightSum` 为 0 的 reservoir（被 kill 过） | 仍算"有效"（`M>0`），`combine` 加 `M` 不加权重，`final` 乘出 0 |
+| `weightSum` 为 0 的 reservoir（被 kill 过，`M` 仍 > 0） | **算无效**（读端现算的四条里 `weightSum>0` 不成立）⟹ 各 pass 走本表"无效"分支：`temporal` 原样写 cur、`spatial` 写零、`final` 写零。旧口径「`M>0` 即有效、只是乘出 0」已随有效位一起删除 |
 | 沸腾判据整组权重全 0 | `avg = 0` ⟹ 判据恒假（不清任何一条） |
 | 沸腾命中 | reservoir 清空（`M` 一起清）；GI 元数据一并清零 |
 | 组内归约时越界线程 | 照样过 barrier，权重交 0，不参与判据，不写 storage image |
@@ -1088,9 +1098,9 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 11 | DI 灯模型 | `flux / dist²` | `color·intensity·max(0, 1 − dist/range)` | **架构约束/刻意不同**：必须与渲染器前向直接光同一式，否则读数无法归因 | `rtgi_di_light.slang`、`pbr.slang` |
 | 12 | DI 方向光 | 有限锥（`solidAnglePdf = 1/Ω`）+ 盘采样 | delta（`solidAnglePdf = 1`，`intensity` 当辐照度） | 刻意不同（与灯模型一致）；接面光时一并重审 | `rtgi_di_light.slang` |
 | 13 | DI 灯索引跨帧映射 | 翻译表（灯集合/顺序可变） | identity + 灯身份 hash（count/颜色/范围/类型；变 ⟹ 丢一帧历史） | 偏离（已知）；残余风险 = 同槽换"全同但位置不同"的灯不触发 | `vkresources_di_lights.cppm`、`rtgi_di_temporal` |
-| 14 | DI reservoir 存储 | 3 个结构化缓冲轮转 | 五对 RGBA32_UINT 纹理（initial/tmp/spatial/shade/hist）+ 帧末 4 条 blit | 等价实现（同一件事：本帧最终 → 下一帧输入） | `render_graph_contracts.cppm`、`kRtgiDiCommits` |
-| 15 | DI 有效位 | `lightData != 0` | `M>0 && targetPdf>0 && weightSum>0` | 本仓更严（灯索引无翻译表，越界必须在读端拒） | `rtgi_di_reservoir.slang` |
-| 16 | DI 归一化分母护栏 | `den == 0 ? 0 : …` | `max(targetPdf·M, 1e-6)` | **多余机制**（数值护栏，待评估是否回退成精确 0 判断） | `rtgi_di_reservoir.slang:205` |
+| 14 | DI reservoir 存储 | 3 个结构化缓冲轮转 | 五对 RGBA32_UINT 纹理（initial/tmp/spatial/shade/hist）+ 帧末 4 条 blit；两张图各 4 通道的通道表由本仓自定（§2.4：样本身份与权重 / 可见性证据） | 等价实现（同一件事：本帧最终 → 下一帧输入）；**通道布局不是规格规定的**，是本仓自己的编码 | `render_graph_contracts.cppm`、`kRtgiDiCommits` |
+| 15 | DI 有效性 | 一枚随样本存储的"有效位"（灯索引字段非 0 即有效） | **没有有效位**：解码后现算 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights` | 本仓更严（灯索引无翻译表，越界必须在读端拒）；把"有效"做成字段会让 kill 过的样本仍带有效位 | `rtgi_di_reservoir.slang::diReservoirIsValid` |
+| 16 | DI 归一化分母护栏 | `den == 0 ? 0 : …` | `max(targetPdf·M, 1e-6)` | **多余机制**（数值护栏，待评估是否回退成精确 0 判断） | `rtgi_di_reservoir.slang::diReservoirFinalize` |
 | 17 | 从历史读回时的 Inf/NaN 丢弃 | 丢弃整条 reservoir | 未实现 | **scope cut** —— 何时接回：接面光 UV 采样与打包往返之后（当前只写有限值） | `rtgi_di_reservoir.slang` 无对应分支 |
 | 18 | DI basic correction 的 `temporalP` 材质 | 上一帧那个面的材质 | **当帧**材质（表面历史不存材质） | 偏离（已知）；接上一帧材质 G-buffer 即可消 | `rtgi_di_temporal.comp.slang` 文件头 |
 | 19 | DI/GI spatial 第二轮 `ps` 的材质 | 邻居面的材质 | 当帧材质（邻居面只提供位置/法向） | 偏离（已知，裁决 = 两条 pass 材质来源必须同一处，保证接受率可比） | `restir_spatial.comp.slang`、`rtgi_di_spatial.comp.slang` |
@@ -1123,7 +1133,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 
 | pass | 输入（buffer + 语义） | 输出（buffer + 语义） | 关键不变量 |
 |---|---|---|---|
-| `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`lightData/uvData/weightSum/targetPdf`）、res1（`mVisibility/distanceAge/0/0`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再打包；④ 天空四张都写 0 |
+| `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（可见性 3×8 / `M` / 两路 int16 距离 / `age`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0 |
 | `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `spatialDistance += (histPos − prevPos)`；④ 历史不可用/出画/全不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ 沸腾在写盘前、所有分支都过 |
 | `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ `cached` 在 discount 之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
 | `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（可见性更新后的 reservoir） | ① 复用条件严格是 `age ∈ (0,4] && |dist| < 16`；② 未命中 ⟹ 恰好一根射线 + `StoreVisibility`（归零 age/dist）；③ `O = BRDF·cos·value·vis.x·weightSum`（**不再除** `t̂·M`）；④ 天空/无效写零（含写回两张） |

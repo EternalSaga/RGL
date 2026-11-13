@@ -116,12 +116,12 @@ delta 光极限口径（点光把 `1/d²` 折进 `sampleValue`，即本仓的 `r
 
 | 字段 | 语义 |
 |---|---|
-| `lightIndex` | 灯 buffer 下标（+ 有效位，见规格 §2.4） |
+| `lightIndex` | 灯 buffer 下标（纯下标；**没有有效位**，有效性解码后现算，见规格 §2.4） |
 | `sampleUV` | 灯面/方向的采样 UV（16-bit 定点；点光/方向光在本仓 Stage 1 可恒 0） |
 | `weightSum` | RIS 权重和；Finalize 后 = 1/p̂ |
 | `M` | 参与样本数（pairwise MIS 时是 float） |
 | `targetPdf` | 被选中样本的 target PDF |
-| `visibility` | 复用可见性（packed；Basic 模式不逐样本填） |
+| `visibility` | 复用可见性（每通道 8-bit 量化；Basic 模式不逐样本填） |
 | `age` | 该份 reservoir 的年龄（帧） |
 
 规格的 reservoir 还有 `spatialDistance` / `canonicalWeight`（pairwise MIS，§2.4），本仓 Stage 2
@@ -155,7 +155,7 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 | 可见性 | `enableInitialVisibility=true` + final visibility reuse（maxAge 4 / maxDistance 16）+ `enableVisibilityShortcut`（默认 false） | DI 4c-3b：initial 追一根；temporal 只累加 `spatialDistance`；final 先复用、未命中追一根并写回。**shortcut 已接语义但默认 false**（0 可见性也保留样本）；开 = `discardIfInvisible`（lightIndex/weightSum 清 0、保留 M）。**ray-traced 仍 blocked by previous TLAS**（不写「已对齐」） | **默认档已对齐（4c-3b）** | `rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | DI 4c-3a：窗长 20、阈值 0.5 / 0.1、**9 邻域**、**M 钳制**、**basic bias correction**、**permutation sampling**（`i==0` 起点经 `jenkinsHash(frameIndex)` 在 4×4 块内置换）、**boiling filter**（strength 0.2，组内非零权重均值 × 41）。**无 pairwise MIS**（非默认 mode）、无 ray-traced 纠正（previous TLAS 约束）。 | **对齐标准默认档（4c-3a）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` | pairwise MIS 已在 4c-3b 作为非默认 mode 接上；ray-traced 仍 blocked by previous TLAS |
 | spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / disocclusion boost 8 / discountNaiveSamples 1 / targetHistoryLength 0 / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似 + boost 8 + discount 1 + spatialDistance；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + `canonicalWeight` 暂存）。`targetHistoryLength = 0` ⟹ boost 不触发。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **对齐标准默认档 + 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | — |
-| 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图按规格 §2.4 位打包（3×6-bit visibility + 14-bit M、2×8 有符号距离 + 8-bit age）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
+| 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：可见性 3×8-bit、`M`/`age` 各 32 位原值、屏幕距离两路 int16、两个权重按 `asuint` 无损、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
 | 灯索引跨帧映射 | 灯索引翻译表（灯集合/顺序可变；规格 §9 第 13 行） | DI 4c-2：仍是 **identity**（沿用下标），兜底 = `diLightIdentityHash`（纯函数：`count` + 每灯 `color` + `params.x` 范围 + `params.y` 类型，**不含 position/direction**），**身份变 ⟹ temporal 丢一帧历史**（`historyValid=0`）。🔴 位置随 `RenderOrigin` snap 变但灯没换，不该误触发（4c-2 初版整块 1024B hash 实测一次抓图误重置 4 次，已改）。覆盖「少一盏/换一盏」，但**不做索引翻译**；残余风险 = 同槽换「类型/颜色/范围全同、位置不同」的灯不会触发（错几帧权重，不崩） | **已知偏离（hash 兜底）** | `vkresources_di_lights.cppm`、`rtgi_di_impl.cppm` | 4c-3/后续若要灯集合顺序稳定下的连续复用，才需要翻译表 |
 | 支持光源范围 | 面光 / 环境光 / IES / shaping（完整光源类型集；规格 §4.1 只列本地灯 / 无限远 / 环境 / BRDF 四类源） | Stage 1 只 point + directional | **scope cut**（面光/环境光留到后续阶段） | `rtgi_di_light.slang` 的 `type` 只有 0/1 | Stage 1 明示 |
 | previous TLAS / Raytraced bias correction | 有（可选 ray-traced 纠正） | 没有 previous TLAS ⟹ Basic bias correction | **架构约束** | `docs/restir_standard_adoption.md` §2 | 记债 |
@@ -369,17 +369,17 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
 
 ## Stage 4c-2（已落地 2026-11-12）：规格位打包 + final visibility reuse + spatial 三参数 + 灯 hash
 
-- **reservoir 打包改成规格 §2.4 的形状**（两张 **`rgba32_uint`**）：
-  · `res0 = (lightData, uvData, asuint(weightSum), asuint(targetPdf))`
-  · `res1 = (mVisibility, distanceAge, 0u, 0u)`
+- **reservoir 的线上表示 = 两张 `rgba32_uint`**（通道表见规格 §2.4；2026-11-13 换成本仓
+  自己的编码，函数 = `diReservoirEncode`/`diReservoirDecode`，切分 = 第一张「样本身份与权重」
+  / 第二张「可见性证据」）：
+  · `res0 = (asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked)`
+  · `res1 = (vis 3×8-bit, uint32(M), 两路 int16 距离, uint32(age))`
   · 🔴 **为什么必须是 UINT 图**（`kRtgiDiReservoirFormat = "rgba32_uint"`）：位型经帧末
     `vkCmdBlitImage` 提交，浮点图的 blit 不承诺 NaN/负零/denormal 位保持；整数图同格式
     NEAREST blit 是逐位拷贝。`asfloat/asuint` 只准出现在 `rtgi_di_reservoir.slang` 内部。
-  · `lightData = lightIndex | (valid ? 0x80000000 : 0)`（本仓 valid = `M>0 && targetPdf>0 &&
-    weightSum>0`；最后一格是 `StoreVisibility(discard=true)` kill 的痕迹，文件头写明差异）；
-  · `uvData` 16+16；`mVisibility` = 3×6-bit visibility + 14-bit M（shift 18）；
-  · `distanceAge` = x/y 各 8-bit **有符号**（解码 `int(v<<24)>>24` / `int(v<<16)>>24`）+ 8-bit age。
-  · 新增 `diReservoirStoreVisibility`（量化 + 距离/年龄归零 + 可选 kill 保留 M）与
+  · **没有有效位**：`diReservoirIsValid` 解码后现算 `M>0 && targetPdf>0 && weightSum>0 &&
+    lightIndex<maxLights`（kill 过（`weightSum=0`）的样本因此算无效，见规格 §7）。
+  · 新增 `diReservoirStoreVisibility`（8-bit 量化 + 距离/年龄归零 + 可选 kill 保留 M）与
     `diReservoirReuseVisibility`（`age∈(0,maxAge] && length(spatialDistance)<maxDistance`）；
     `diReservoirCombine` 选中时**一起拷** visibility / spatialDistance / age（4b 漏了最后一格）。
 - **final visibility reuse**（标准 `finalVisibilityMaxAge=4` / `finalVisibilityMaxDistance=16`）：
@@ -420,9 +420,10 @@ initial sampling → temporal（末尾 boiling filter，组内非零权重均值
   样本多活几帧）。⚠ **跨进程不逐位同**：帧锚点/绝对帧号进随机数，同二进制两次运行实测
   3,549 / 3,686,400 字节不同（max 15、mean 0.001）—— 这是仪表噪声，别拿跨进程逐字节比对
   当判据。
-- **量化误差**（本刀必然有）：visibility 6-bit（步长 1/63 ≈ 0.0159）、M 14-bit、距离 8-bit、
-  age 8-bit。所以多写一对 reservoir **不可能逐字节等价**；读数只做量级对照，判据在 op21 与
-  源树契约上。
+- **量化误差**：2026-11-13 换编码后只剩**可见性每通道 8 位**一项（步长 1/255 ≈ 0.0039），
+  两个权重、灯下标、`M`、两路 int16 距离、`age` 在各自域内无损；解码→编码逐位幂等。
+  即便如此，"多写一对 reservoir"仍不必逐字节等价（可见性那一项有损 + final 会重追可见性）；
+  判据在 op21 的通道对拍与源树契约上。
 
 ## Stage 4c-3a（已落地 2026-11-12）：permutation sampling + boiling filter + spatial Basic
 

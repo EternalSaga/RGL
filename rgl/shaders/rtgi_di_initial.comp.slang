@@ -7,7 +7,7 @@
 // `color` 亮度 = 0 自动跳过），对选中的灯追一根初始可见性射线，然后：
 //
 //   · 把 RIS 结果**归一化**（`diReservoirFinalize`）后存进 DI reservoir 的两张 full-res
-//     RGBA32F（`rtgi_di_res0/1`）；
+//     RGBA32_UINT（`rtgi_di_res0/1`）；
 //   · 写两张**本帧表面历史**（`rtgi_di_surf0/1`）——下一帧 temporal 的重投影遮挡校验原料。
 //
 // 本刀 `sampleU/V` 恒 0（面光是后续才用）、`age` 恒 0（跨帧年龄由 temporal 维护）。
@@ -61,9 +61,8 @@
 //   0 = depth（全分辨率）              1 = gbuffer_normal（oct）
 //   2 = gbuffer_albedo                 3 = gbuffer_metalrough
 //   4 = TLAS                           5 = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
-//   6 = RW `rtgi_di_res0`（**uint4**：lightData (lightIndex|valid), uvData, asuint(weightSum),
-//        asuint(targetPdf)）
-//   7 = RW `rtgi_di_res1`（**uint4**：mVisibility (3×6-bit vis + 14-bit M), distanceAge, 0, 0）
+//   6 = RW `rtgi_di_res0`（**uint4**：asuint(weightSum), asuint(targetPdf), lightIndex, uvPacked）
+//   7 = RW `rtgi_di_res1`（**uint4**：3×8-bit 可见性, M, 两路 int16 距离, age）
 //   8 = RW `rtgi_di_surf0`（P.xyz, valid）
 //   9 = RW `rtgi_di_surf1`（N.xyz, viewDepth）
 //   22 = sceneHeader（`import scene` 带出）
@@ -224,10 +223,11 @@ void main(uint3 tid : SV_DispatchThreadID)
     r.weightSum = rawWeightSum;
     r.M = float(M);
     r.targetPdf = selectedTarget;
-    // 可见性三通道都写同一个 0/1（DI 的灯是 delta 光，三通道可见性相同；6-bit 量化在
-    // `diReservoirPack1` 里做）。`spatialDistance`/`age` 保持 empty 的 0（本帧生成）。
+    // 可见性三通道都写同一个 0/1（DI 的灯是 delta 光，三通道可见性相同；8-bit 量化在
+    // `diReservoirEncode` 里做）。`spatialDistance`/`age` 保持 empty 的 0（本帧生成）。
     r.visibility = float3(visibility, visibility, visibility);
     diReservoirFinalize(r);
-    g_outRes0[p] = diReservoirPack0(r);
-    g_outRes1[p] = diReservoirPack1(r);
+    const DiReservoirBits bits = diReservoirEncode(r);
+    g_outRes0[p] = bits.sample;
+    g_outRes1[p] = bits.evidence;
 }
