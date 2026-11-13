@@ -30,7 +30,9 @@ module;
  *   ③ Finalize：basic 闭式 / bias-corrected 闭式 / 分母为 0 归 0（不是 inf/NaN）；
  *   ④ Shade + Empty：`radiance·weightSum`、空 reservoir 的 M=0 与全零；
  *   ⑤ Pack/Unpack：**两个方向分别**对拍，12 个字段两两不同（通道交换必红）；
- *   ⑥ op13 Jacobian：五档解析 J（含被钳制的 9→3、被丢弃的 25）+ **退化返回 0 且被 Validate 丢**；
+ *   ⑥ op13 Jacobian：两条失配轴（距离 / 朝向）**各自**成界 —— 各自 `[1/9,9]` 丢弃、`[1/3,3]`
+ *     钳制；三档"与乘积口径的判决/数值不同"的解析档 + 一档"两轴都在带内 ⟹ 一点不钳"
+ *     + **退化返回 0 且被丢** + 两侧都在背面的那档；
  *   ⑦ op14 TargetPdf：一次交回「余弦 / 真密度 / target」三格，钉住
  *      `t = lum(L)·cosθ/π` 与「余弦 ≠ 密度」（本刀改的测度口径）。
  *   ⑧ op16 ValidNeighbor：规格 §3.2 的「法向点积 + 线性视深相对差」，
@@ -194,6 +196,82 @@ std::array<float, kOutFloats> scalarExpected4(float a, float b, float c, float d
     e[3] = d;
     e[4] = 1.0f;
     e[15] = 1.0f;
+    return e;
+}
+
+/// 同上，但本 op 交回**七个**量（[0..6]）+ [7] = "跑过了"标记（op13 的两条失配轴用的就是它：
+/// 两条轴的原始值 / 原始合成 / kept / 判定后的合成与两条轴）。
+std::array<float, kOutFloats> jacobianExpected(float distRaw, float cosRaw, float valueRaw,
+    bool kept, float valueFinal, float distFinal, float cosFinal) {
+    std::array<float, kOutFloats> e{};
+    e[0] = distRaw;
+    e[1] = cosRaw;
+    e[2] = valueRaw;
+    e[3] = kept ? 1.0f : 0.0f;
+    e[4] = valueFinal;
+    e[5] = distFinal;
+    e[6] = cosFinal;
+    e[7] = 1.0f;
+    e[15] = 1.0f;
+    return e;
+}
+
+// ── op13 的 CPU 侧第二实现（期望值出处）───────────────────────────────────────────────
+//
+// 🔴 **不是把 `restir_gi.slang` 的式子抄过来对抄**：这里按规格 §3.2「两条失配轴各自定界」
+// 的**契约文字**独立写：两侧各自的 `d²` 与 `cos`（点积 + 归一化，与着色器求值顺序无关，容差
+// 1e-5 覆盖 float 差），两条轴各自过 `[1/limit, limit]` 的带并各自钳制，最后相乘。
+// 带口的**数值**在这里是手打的（9 / 3 / 9 / 3），与 shader 那四枚 `static const` 同源**于规格**
+// 而不同源于代码 —— 谁把 shader 的界挪走，这几档期望立刻红（GPU 对拍），而挪走规格里那几个数
+// 则由 `tools/checks/restir_spec_checks.py` 的常量双向覆盖拦下。
+struct JacobianExpect {
+    float distRaw = 0.0f;
+    float cosRaw = 0.0f;
+    float valueRaw = 0.0f;
+    bool kept = false;
+    float valueFinal = 0.0f;
+    float distFinal = 0.0f;
+    float cosFinal = 0.0f;
+};
+
+/// 规格 §3.2 的四条界（手打的期望值，与被测实现无关）。
+constexpr float kCpuDistDiscardLimit = 9.0f;   ///< 距离轴丢弃带上界（下界 = 其倒数）
+constexpr float kCpuDistClampLimit = 3.0f;     ///< 距离轴钳制上界
+constexpr float kCpuCosDiscardLimit = 9.0f;    ///< 朝向轴丢弃带上界
+constexpr float kCpuCosClampLimit = 3.0f;      ///< 朝向轴钳制上界
+
+JacobianExpect cpuJacobian(const std::array<float, 3>& curPos, const std::array<float, 3>& prevPos,
+    const std::array<float, 3>& samplePos, const std::array<float, 3>& sampleNrm) {
+    JacobianExpect e;
+    auto side = [&](const std::array<float, 3>& p, double& d2, double& cosine) {
+        const double to0 = p[0] - samplePos[0];
+        const double to1 = p[1] - samplePos[1];
+        const double to2 = p[2] - samplePos[2];
+        d2 = std::max(1e-8, to0 * to0 + to1 * to1 + to2 * to2);
+        cosine = (sampleNrm[0] * to0 + sampleNrm[1] * to1 + sampleNrm[2] * to2) / std::sqrt(d2);
+    };
+    double d2Cur = 0.0;
+    double d2Prev = 0.0;
+    double cosCur = 0.0;
+    double cosPrev = 0.0;
+    side(curPos, d2Cur, cosCur);
+    side(prevPos, d2Prev, cosPrev);
+    // 两条轴都必须**两侧各自朝向样本**（cos > 0）：只判乘积的符号会把"两侧都在背面"
+    // （两个负号相消）读成合法比值（M20 的红点）。
+    if (!(cosCur > 0.0) || !(cosPrev > 0.0))
+        return e;   // 退化 = 全 0 + kept=false（丢弃哨兵）
+    e.distRaw = static_cast<float>(d2Prev / d2Cur);
+    e.cosRaw = static_cast<float>(cosCur / cosPrev);
+    e.valueRaw = e.distRaw * e.cosRaw;
+    const bool inBand = e.distRaw >= 1.0f / kCpuDistDiscardLimit
+        && e.distRaw <= kCpuDistDiscardLimit
+        && e.cosRaw >= 1.0f / kCpuCosDiscardLimit && e.cosRaw <= kCpuCosDiscardLimit;
+    if (!inBand)
+        return e;   // 丢弃：本 op 交回的判定后三格恒 0
+    e.kept = true;
+    e.distFinal = std::clamp(e.distRaw, 1.0f / kCpuDistClampLimit, kCpuDistClampLimit);
+    e.cosFinal = std::clamp(e.cosRaw, 1.0f / kCpuCosClampLimit, kCpuCosClampLimit);
+    e.valueFinal = e.distFinal * e.cosFinal;
     return e;
 }
 
@@ -1374,75 +1452,150 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
 //
 // `tests/test_restir_gi.cppm` 是 CPU 副本，它**不会**因为 `restir_gi.slang` 改错而变红。
 // 本刀改掉的正是那份文件里的两条语义：
-//   · `restirGiJacobian` 退化时 `return 1` → **`return 0`**（0 被 Validate 的 `j < 1/10` 丢弃，
-//     对齐规格 §3.2 的 `J` 退化 ⟹ 0 + §3.2 的 `ValidateJacobian`）；
+//   · `restirGiJacobian` 退化时 `return 1` → **`return 0`**（0 落在两条带的下界之外 ⟹ 被丢，
+//     对齐规格 §3.2 的 `J` 退化 ⟹ 0 + 同节的两条失配带）；
 //   · `restirGiTargetPdf` 现在过 `cosToSolidAnglePdf`（真立体角密度 cos/π）。
 // 源树对账能钉"写法"，钉不了"算出来的数"。这两条 op 打的是**引擎真模块**编出来的 SPV。
 //
+// ## op13 这一轮又加了一格：两条失配轴分别交回（规格 §3.2「两条失配轴各自定界」）
+//
+// 乘积形式的判据（旧的 `J > 10 丢弃 / [1/3,3] 钳制`）把"离两个接收面远近差很多"与"两个接收面
+// 看它的角度差很多"读成同一个数，于是一批几何上完全不同的输入会得到同一个判决。本 op 现在把
+// **两条轴的原始值与钳后值分别交回**，所以下面 rows[] 里有四档专门钉这件事：两轴各自在带内而
+// 乘积早已超 10（新留旧丢）、单轴超界而乘积看着没事（新丢旧留 ×2，一条栽在距离轴、一条栽在
+// 朝向轴）、以及**两轴都在带内就一点都不钳**（x=1/2 那档：新与旧都给 1.3975，但只有分开交回
+// 才说得出"这 1.3975 是 1.25 × 1.118"）。**判决不同的那三档在乘积口径下写不出来** ——
+// 它们就是本轮改动的机器判据：谁把两条带退回成一条乘积带，那三档同时红。
+//
 // ## 变异红线（哪个变异让我红）
 //
-//   M12 `restirGiJacobian` 退化改回 `return 1.0` → 「Jacobian 退化」那条红
-//       （期望 raw=0 / kept=0 / clamped=0，错版给 1/1/1）。
-//   M13 `restirGiKeepJacobian` 的下界从 `1/10` 挪到 `0`（= 0 被放行）→ 同一条红
-//       （kept 期望 0 变 1）。**两条函数是一对**，这就是"成对判"的意义。
+//   M12 `restirGiJacobian` 退化改回 `return 1.0`（或把三条 0 里漏掉一条）→ 「Jacobian 退化」
+//       那条红（期望 raw=0 / kept=0 / final=0，错版给非零）。
+//   M13 两条带的下界从 `1/9` 挪到 `0`（= 退化给的那个 0 被放行）→ 同一条红（kept 期望 0 变 1）。
+//       🔴 **算与判是一对**，这就是"成对判"的意义。
+//   M19 把两条轴退回成对**乘积**判（`J > 10 / <1/10` + 钳 `[1/3,3]`）→ (x=2,δ=1)、(x=0.25,
+//       δ=−0.85)、(x=0.99,δ=−0.9) 三档同时红（前两档判决翻转、第三档朝向轴单轴超界而乘积看着
+//       没事）。另有一档 (x=1/2,δ=0) 在两口径下同值，它钉的是"两轴都在带内 ⟹ 一点不钳"。
+//   M20 朝向判点从「两侧各自 `> 0`」放宽成「两侧**同号**」（`cosCur·cosPrev > 0`）→
+//       「两侧都在样本背面」那档红：错版算出 dist=4 / cos=1 的正数比值并把它**留下**。
+//       这条几何在乘积口径下也是 J=4 被留，所以它同时是本轮"显式化"的阳性锚点。
 //   M14 `cosToSolidAnglePdf` 退化成 `return cosTheta` → 「TargetPdf 的测度口径」那条红
 //       （[0] 与 [2] 同时差 π 倍；[1] 余弦不动，正好暴露"少除的那个常数"）。
 //   M15 `restirGiTargetPdf` 整个漏掉密度（`t = lum(L)`）→ 同一条红（[0] 差一个 p̂ 倍）。
 //   M16/M17/M18 原为沸腾过滤判据的三条变异（阈值符号 / `avg > 0` 半边 / 权重口径）。
 //       2026-11-13 该机制整条删除（规格 §9 第 30 行）⟹ op15 变成**保留空槽**，
 //       本条改成"旧判据的输入摆位进来必须恒 0"（把判据接回来 ⟹ [0] 从 0 变 1 ⟹ 红）。
-TEST_CASE("restir gi shader 代数：Jacobian 退化返回 0 且被 Validate 丢弃（成对判）") {
-    // 几何：两个接收面都法向 +y；样本在 (0,1,0)、样本法向 −y（指向接收面，否则 cos=0 直接退化）。
-    // 沿法向平移邻居接收面 δ ⟹ 两个 cos 都是 1、只有 d² 变 ⟹ **J = ((δ+1)/1)²**（解析）。
+TEST_CASE("restir gi shader 代数：Jacobian 两条失配轴各自成界（退化返回 0 且被丢，成对判）") {
+    // 几何（全部解析）：样本在 (0,1,0)、样本法向 −y（指向接收面那侧，否则 cos = 0 直接退化）；
+    // **当前**接收面固定在原点；**旧**接收面摆在 `(x, −δ, 0)`。记 D² = x² + (1+δ)²，则
+    //
+    //   dist = d²_prev/d²_cur = D²                 （当前面到样本的距离恒为 1）
+    //   cos  = cos_cur/cos_prev = D/(1+δ)          （cos_cur ≡ 1，cos_prev = (1+δ)/D）
+    //   raw  = dist · cos = D³/(1+δ)
+    //
+    // ⟹ x 只管"把旧接收面横着挪"（同时抬高两条轴），δ 只管"沿样本法向拉远近"（只动距离轴）。
+    // 两轴能分开摆，才有下面那批"新口径与乘积口径判决/数值不同"的用例。
     struct Row {
-        float delta;
-        float wantRaw;   // 未钳制 J
-        bool kept;
-        float wantClamped;
+        float x;            ///< 旧接收面的横向偏移
+        float delta;        ///< 旧接收面沿样本法向的平移（δ = 0 ⟹ 与当前面重合）
+        float wantDist;     ///< 原始距离因子
+        float wantCos;      ///< 原始朝向因子
+        float wantRaw;      ///< 原始合成 J
+        bool kept;          ///< 两条带都过？
+        float wantFinal;    ///< 判定后的 J（丢弃时本 op 写 0）
+        float wantDistC;    ///< 判定后的距离因子（丢弃时 0）
+        float wantCosC;     ///< 判定后的朝向因子（丢弃时 0）
+        const char* why;    ///< 这一档在钉什么（失败信息里直接打出来）
     };
-    // δ = 0 ⟹ J=1；δ = 1/2 ⟹ 9/4；δ = −1/4 ⟹ 9/16（三个都在 [1/3,3] 内，不吃钳制）
-    // δ = 2 ⟹ 9：在 ±10 内**留**，但被钳到 3（钉"丢弃阈值比钳制范围宽"）
-    // δ = 4 ⟹ 25：> 10 ⟹ 丢
+    // 前三档与旧口径的几何一字不差（δ=0/1/2 的 1、4、9），后面四档才是本轮新增的形状判据。
     const Row rows[] = {
-        {0.0f, 1.0f, true, 1.0f},
-        {0.5f, 2.25f, true, 2.25f},
-        {-0.25f, 0.5625f, true, 0.5625f},
-        {2.0f, 9.0f, true, 3.0f},
-        {4.0f, 25.0f, false, 25.0f},   // 丢弃：clamped 那格不被写回（shader 里 return false 前不动 j）
+        // ── 带内 / 钳制 / 丢弃三态（距离轴单独动，朝向轴恒 1）────────────────────────
+        {0.0f, 0.0f, 1.0f, 1.0f, 1.0f, true, 1.0f, 1.0f, 1.0f,
+            "δ=0：两个接收面重合 ⟹ 两轴都恰为 1（静态机位判据的几何半边）"},
+        {0.0f, 1.0f, 4.0f, 1.0f, 4.0f, true, 3.0f, 3.0f, 1.0f,
+            "δ=1：dist=4 落在「钳制带外、丢弃带内」⟹ 留，但只按 3 倍修（朝向轴不动）"},
+        {0.0f, 2.0f, 9.0f, 1.0f, 9.0f, true, 3.0f, 3.0f, 1.0f,
+            "δ=2：dist=9 **恰在**距离丢弃带上（带是闭的）⟹ 留并钳到 3"},
+        {0.0f, 4.0f, 25.0f, 1.0f, 25.0f, false, 0.0f, 0.0f, 0.0f,
+            "δ=4：dist=25 > 9 ⟹ 丢（与旧口径同判决：25 > 10 也丢）"},
+        // ── 两轴合起来才看得出"分开定界"买了什么（这四档是本轮的机器判据，M19 的落点）─────
+        {0.5f, 0.0f, 1.25f, 1.1180339887f, 1.3975424859f, true, 1.3975424859f, 1.25f,
+            1.1180339887f, "x=1/2：两轴都带内 ⟹ 照实修正，**不吃任何钳制**（钳后逐字等于原始）"},
+        {2.0f, 1.0f, 8.0f, 1.4142135624f, 11.3137084990f, true, 4.2426406871f, 3.0f,
+            1.4142135624f,
+            "x=2,δ=1：乘积 11.31 **在旧口径里被丢**，而两条轴各自都没超 ⟹ 本轮留（钳后 4.24）"},
+        {0.25f, -0.85f, 0.085f, 1.9436506316f, 0.1652103037f, false, 0.0f, 0.0f, 0.0f,
+            "x=1/4,δ=−0.85：距离轴 0.085 < 1/9 单轴超界 ⟹ 丢（乘积 0.165 在旧口径里**被留**并钳到 1/3）"},
+        {0.99f, -0.9f, 0.9901f, 9.9503768773f, 9.8518681462f, false, 0.0f, 0.0f, 0.0f,
+            "x=0.99,δ=−0.9：朝向轴 9.95 > 9（旧接收面离样本切平面只剩 5.7°）单轴超界 ⟹ 丢"
+            "（乘积 9.85 在旧口径里**被留**并钳到 3）"},
+        // ── 退化 = 三个 0，且必须被两条带丢掉（与上面"成对判"的 M12/M13 同一条）──────────
+        // 旧接收面落在样本的**切平面**上（同高、横挪 1）⟹ cos_prev = 0。
+        {-1.0f, -1.0f, 0.0f, 0.0f, 0.0f, false, 0.0f, 0.0f, 0.0f,
+            "x=−1,δ=−1（旧接收面落在样本的切平面里）：cos_prev = 0 ⟹ 退化给 0 并被丢弃"},
     };
     std::vector<Case> cases;
     for (const Row& r : rows) {
         Case c;
-        c.name = "Jacobian delta=" + std::to_string(r.delta);
+        c.name = std::string("Jacobian x=") + std::to_string(r.x) + " delta="
+            + std::to_string(r.delta) + " ｜" + r.why;
         c.op = kOpJacobian;
         c.a.pos = {0.0f, 0.0f, 0.0f};                              // 当前接收面
         c.a.nrm = {0.0f, 1.0f, 0.0f};                              // 样本位置
         c.a.rad = {0.0f, -1.0f, 0.0f};                             // 样本法向
-        c.b.pos = {0.0f, -r.delta, 0.0f};                           // 旧接收面
-        c.expected = scalarExpected(r.wantRaw, r.kept ? 1.0f : 0.0f, r.wantClamped);
+        c.b.pos = {r.x, -r.delta, 0.0f};                           // 旧接收面
+        // 期望值出处 = **两条轴的闭式定义**（上面那个 D² 推导，手算）+ 规格 §3.2 的两条带；
+        // 🔴 不是把 shader 的式子抄一份：抄来的期望与实现同错时本条恒绿。
+        c.expected = jacobianExpected(r.wantDist, r.wantCos, r.wantRaw, r.kept, r.wantFinal,
+            r.wantDistC, r.wantCosC);
+        // 🔴 **两条期望值出处互相核对**（手打闭式 ↔ CPU 第二实现）：任一条自己算错，GPU 对拍
+        //    就退化成"两个错一起绿"或"谁也说不清是谁错"。先要求这两条同意，再拿它们去比真模块。
+        //    口径与 GPU 比对同一条（相对 1e-5、以 1 兜底），免得这里比 GPU 严、那边比这里松。
+        const JacobianExpect cpu = cpuJacobian(c.a.pos, c.b.pos, c.a.nrm, c.a.rad);
+        const std::array<float, 7> hand = {r.wantDist, r.wantCos, r.wantRaw,
+            r.kept ? 1.0f : 0.0f, r.wantFinal, r.wantDistC, r.wantCosC};
+        const std::array<float, 7> mirror = {cpu.distRaw, cpu.cosRaw, cpu.valueRaw,
+            cpu.kept ? 1.0f : 0.0f, cpu.valueFinal, cpu.distFinal, cpu.cosFinal};
+        const char* slotName[7] = {"dist", "cos", "raw", "kept", "final", "distC", "cosC"};
+        for (size_t slot = 0; slot < hand.size(); ++slot) {
+            const float a = mirror[slot];
+            const float b = hand[slot];
+            CHECK_MESSAGE(std::abs(a - b) <= 1e-5f * std::max(1.0f, std::max(std::abs(a), std::abs(b))),
+                c.name << " ｜槽 " << slotName[slot] << "：手打闭式 " << b << " 与 CPU 第二实现 "
+                    << a << " 不同意");
+        }
         cases.push_back(c);
     }
-    // 🔴 退化：旧接收面落在样本的**切平面**上（同高、侧向）⟹ cos_prev = 0 ⟹ 分母为 0。
-    // 期望 raw = **0**（本刀改的）、kept = **0**（被丢）、clamped = 0（没被钳，因为直接返回了）。
-    // 变异红线 M12：改回 `return 1.0` ⟹ 这三格同时红。
+    // 🔴 退化还有第二种形态，而且它**只在**本轮的显式判点上红：两个接收面**都在样本法向的
+    // 背面**（样本法向摆成 +y，两个接收面都在它下方）。⚠ 旧实现靠 `saturate` 把两侧的负 cos 都
+    // 压成 0，这条**也是丢**（判决相同）—— 本档钉的不是"旧代码漏了"，而是"这条前提现在写在
+    // 明处、并且能被红"：只要朝向判点被"简化"成只判一个符号，两个负号相消就给出**正数** 4 与
+    // 朝向轴 1 ⟹ 完全在带内 ⟹ 会被"合法地"复用。期望：三个 0 + kept=0。
+    // 变异红线 M20：判点若写成「两侧同号」（`cosCur*cosPrev > 0`）或只判一侧，本档给
+    // dist=4 / cos=1 / kept=1 ⟹ 红。
     {
         Case c;
-        c.name = "Jacobian 退化（cos_prev = 0）→ 0 且被丢";
+        c.name = "Jacobian 退化（两侧都在样本背面）→ 0 且被丢";
         c.op = kOpJacobian;
         c.a.pos = {0.0f, 0.0f, 0.0f};
         c.a.nrm = {0.0f, 1.0f, 0.0f};
-        c.a.rad = {0.0f, -1.0f, 0.0f};
-        c.b.pos = {-1.0f, 1.0f, 0.0f};
-        c.expected = scalarExpected(0.0f, 0.0f, 0.0f);
-        // 前提自证：这条的期望**不是**"恰好也是 1"的旧行为，否则 M12 测不出东西。
-        REQUIRE(c.expected[0] == 0.0f);
-        REQUIRE(c.expected[1] == 0.0f);
+        c.a.rad = {0.0f, 1.0f, 0.0f};          // 样本法向 +y：两个接收面都在背面
+        c.b.pos = {0.0f, -1.0f, 0.0f};         // 旧接收面（同样在背面）
+        c.expected = jacobianExpected(0.0f, 0.0f, 0.0f, false, 0.0f, 0.0f, 0.0f);
+        // 前提自证（阳性锚点）：**同一条几何**只把样本翻面（法向 −y）就必须被留 —— 那正是
+        // rows[1]（x=0,δ=1）那一档：dist=4 / cos=1 / kept=1 / final=3。⟹ 本档的红只能来自
+        // "朝向判点"本身，而不是别的判据顺带把它挡住了（那种情况下本条会假绿）。
+        REQUIRE(cases[1].expected[0] == 4.0f);
+        REQUIRE(cases[1].expected[3] == 1.0f);
         cases.push_back(c);
     }
-    // 阳性锚点：上面那些档必须**彼此不同**，否则"kept 恒 1 / raw 恒 0"这类整体失效看不出来。
+    // 阳性锚点：上面那些档必须**彼此不同**，否则"kept 恒 1 / 因子恒 0"这类整体失效看不出来。
     REQUIRE(cases[0].expected[0] != cases[1].expected[0]);
-    REQUIRE(cases[1].expected[1] != cases[4].expected[1]);
-    REQUIRE(cases[2].expected[0] != 1.0f);
+    REQUIRE(cases[1].expected[1] != cases[6].expected[1]);   // 朝向轴确实动过
+    REQUIRE(cases[2].expected[3] != cases[3].expected[3]);   // 留/丢两种判决都在
+    REQUIRE(cases[1].expected[4] != cases[6].expected[4]);   // 钳后合成值确实分档
+    REQUIRE(cases[6].expected[3] == 0.0f);   // doctest 不收 `a && b`（Expression Too Complex）
+    REQUIRE(cases[7].expected[3] == 0.0f);   // 两条"新丢旧留"的档都必须真的在丢
     runCases(cases);
 }
 

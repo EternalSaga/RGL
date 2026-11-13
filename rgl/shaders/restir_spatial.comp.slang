@@ -471,9 +471,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 🔴 旧接收面 = **邻居的 primary**（同帧），不是上一帧 —— 这是 spatial 与 temporal
         //   在同一个式子上唯一的差别。
         // 🔴 J 与 `p = cos/π` 是同一个测度口径的两半（`restir_gi.slang` 文件头那条）：
-        //   退化时 J 返回 **0**，被下面的 `restirGiKeepJacobian`（`j < 1/10`）丢弃，
+        //   退化（两侧至少一侧背对样本 / 恰切向 / 非有限）时三个字段都返回 **0**，被下面的
+        //   `restirGiKeepJacobian`（两条带 `[1/9, 9]` 都不含 0）丢弃，
         //   而不是返回 1 把"测度比算不出来"当成"测度比是 1"。
-        float j = restirGiJacobian(cur.pos, ns.pos, r.hit.point, r.hit.facing);
+        RestirGiJacobian j = restirGiJacobian(cur.pos, ns.pos, r.hit.point, r.hit.facing);
         if (!restirGiKeepJacobian(j))
             continue;
 
@@ -487,7 +488,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   （邻居的 `ns.material` 只喂给上面那条**材质相似判据**，两个用途别混。）
         const float targetNew = restirGiTargetPdf(r.hit.point, r.est.incidence, r.hit.facing, sky,
             cur.pos, cur.nrm, viewDir, cur.material);
-        r.est.weight *= j;
+        r.est.weight *= j.value;
         cached |= 1u << i;
         if (stream.PushNormalized(r, targetNew, u01(hashU(salt + i + 29u))))
         {

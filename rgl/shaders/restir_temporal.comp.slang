@@ -612,8 +612,9 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
 
 /// 第二步：把历史样本搬到当前接收面，并过三道合法性判点（顺序 = 便宜的在前）。
 ///
-///  ① Jacobian 合法性（`>10 / <0.1` 丢弃，否则钳到 `[1/3, 3]`）—— 立体角测度差太远 = 大概率
-///     不是同一个表面，钳制会把鬼影硬接进来，所以**丢**而不是钳。
+///  ① Jacobian 合法性（**两条失配轴各自判界**：距离比 > 9 倍或朝向比 > 9 倍 ⟹ 丢弃；各自
+///     钳到 `[1/3, 3]`，规格 §3.2）—— 距离差太多 = 大概率不是同一个表面，朝向差太多 = 掠射处
+///     测度比发散，两种病各自的界；钳制会把鬼影硬接进来，所以超界是**丢**而不是钳。
 ///  ② M 截断 + age++ + 年龄上限（顺序按规格 §3.2：先截 M、再 `age += 1`、再判 `ageLimit`）。
 ///  ③ `est.weight *= J`（副作用写回 `hc.r`）。🔴 **不动 `est.incidence`**（规格 §2.1 的
 ///     `radiance`）：B′ 存裸 L，它是**样本的
@@ -629,8 +630,9 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
 bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint historyWindow,
     uint ageLimit)
 {
-    // ① Jacobian。
-    float j = restirGiJacobian(cur.pos, hc.surface.pos, hc.r.hit.point, hc.r.hit.facing);
+    // ① Jacobian（两条失配轴：距离比 / 朝向比，各自的界见 `restir_gi.slang` 那四枚常量）。
+    RestirGiJacobian j =
+        restirGiJacobian(cur.pos, hc.surface.pos, hc.r.hit.point, hc.r.hit.facing);
     if (!restirGiKeepJacobian(j))
         return false;
     // ② M 截断 + 变老。窗长 0 ⟹ M 归零 ⟹ `risWeight = t̂·weight·0 = 0` ⟹ 历史**权重**为 0
@@ -643,7 +645,7 @@ bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint hi
     // ③ 不做样本可见性（Basic 模式，规格 §3.2 / §4.2 同）：可见性由 resolve 对**被选中**的那一条
     //    追一根。这里再追一根 = 规格 Basic 档之外的 visibility reuse，会把邻居/历史按"当前面
     //    可见"预筛，既多花射线，又在表面边界处引入 Basic 档没有的偏置。
-    hc.r.est.weight *= j;
+    hc.r.est.weight *= j.value;
     return true;
 }
 

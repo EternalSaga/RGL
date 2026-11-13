@@ -122,11 +122,12 @@ module;
  *     —— 只在一份里 = 另外两份还在拿 `lum(radiance)` 当 target，而 B′ 的 radiance 里没有 q，
  *     那样算出的 target **与接收面无关**，复用退化成"哪个亮选哪个、不看朝向"。
  *     这一类错的现场是"编译得过、VVL 静默、画面看着还是 GI"，数值判据抓不到，只能钉源码。
- *  ⑨ **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）→ 「Jacobian 退化返回 0」与
+ *  ⑨ **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）→ 「Jacobian 两条失配轴各自成界」与
  *     「spatial 合成锚 ③」两条同时红。返回 1 = 把"测度比算不出来"当成"测度比是 1"，
  *     那条邻居/历史带着**旧接收面的** `weightSum` 进当前像素的均值，不崩不 NaN。
- *     规格 §3.2 的 `J` 定义是退化给 0（非有限也归进同一支），而 0 被 `restirGiKeepJacobian` 的
- *     `j < 1/10` 丢弃 —— **两条函数是一对**，所以本文件还单独钉了"0 确实被丢"这一条。
+ *     规格 §3.2 的 `J` 定义是退化给 0（非有限、以及"两侧至少一侧没朝向样本"都归进同一支），
+ *     而 0 被 `restirGiKeepJacobian` 的**两条带**（各自 `[1/9, 9]`，0 落在带外）丢弃
+ *     —— **两条函数是一对**，所以本文件还单独钉了"0 确实被丢"这一条。
  *  ⑩ **spatial 的 `weightSum *= J` 被删**（= 邻居不做测度换算）→ 「spatial 合成锚 ②④」红
  *     （J = 9/4 时输出偏 1.83 倍）。这条是本刀新增的**合成锚**，也是本文件里唯一一条
  *     能看见 `J` 的判据 —— 前面所有静态用例都在 J = 1 处，结构上对它失明。
@@ -570,6 +571,26 @@ int countAll(const std::string& text, const std::string& needle) {
 	for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
 		++n;
 	return n;
+}
+
+/// 切出**剥掉注释之后**的源码里某个函数的函数体（从签名后的第一个 `{` 起、到大括号配平）。
+/// 签名找不到时返回空串 —— 调用点必须 `REQUIRE` 它非空，否则"函数体里不许出现 X"这类判据
+/// 会因为切到一个空串而恒真（本项目反复撞到的那种假绿形态）。
+std::string functionBody(const std::string& text, const std::string& signature) {
+	const size_t at = text.find(signature);
+	if (at == std::string::npos)
+		return {};
+	const size_t body = text.find('{', at);
+	if (body == std::string::npos)
+		return {};
+	int depth = 0;
+	for (size_t i = body; i < text.size(); ++i) {
+		if (text[i] == '{')
+			++depth;
+		else if (text[i] == '}' && --depth == 0)
+			return text.substr(body, i - body + 1);
+	}
+	return {};
 }
 
 /// 取 shader 文本里 `<name> = <数>;` 那一行的数（`static const` 声明的常数）。
@@ -1626,78 +1647,163 @@ TEST_CASE("restir gi temporal：历史不可用 ⟹ 与不合并逐位相同；M
 	}
 }
 
-TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）、阈值 ±10、钳制 [1/3,3]、时域圆盘图案") {
-	// ── Jacobian 本体（↔ `restirGiJacobian`）：J = [cos_new/d²_new] / [cos_old/d²_old] ──
-	auto jacobian = [](const Vec3& cur, const Vec3& prev, const Vec3& sample, const Vec3& n) {
+TEST_CASE("restir gi temporal：Jacobian 两条失配轴各自成界（退化返回 0 被丢）、时域圆盘图案") {
+	// ── Jacobian 本体（↔ `restirGiJacobian`）：两轴 `dist = d²_old/d²_new`、`cos = cos_new/cos_old` ──
+	// 返回 `[dist, cos, value]`，退化 = 三个 0（丢弃哨兵）。
+	auto factors = [](const Vec3& cur, const Vec3& prev, const Vec3& sample, const Vec3& n) {
 		auto part = [&](const Vec3& primary) {
 			Vec3 to{primary[0] - sample[0], primary[1] - sample[1], primary[2] - sample[2]};
 			const double d2 = std::max(1e-8,
 				static_cast<double>(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]));
 			const double inv = 1.0 / std::sqrt(d2);
-			const double c = std::max(0.0, (n[0] * to[0] + n[1] * to[1] + n[2] * to[2]) * inv);
+			// 🔴 不 saturate：符号是"这一侧看没看见样本"的信息，压成 0 就只剩乘积的下界在兜。
+			const double c = (n[0] * to[0] + n[1] * to[1] + n[2] * to[2]) * inv;
 			return std::pair<double, double>(c, d2);
 		};
-		const auto a = part(cur);
-		const auto b = part(prev);
-		// 🔴 退化给 **0**（↔ 规格 §3.2 的 `J`：非有限 ⟹ 0；本仓把
-		//   分母 ≤ 0 也归进同一支）。0 不是"权重为零的修正"，是**丢弃哨兵**：
-		//   下面的 `validate` 判 `j < 1/10` ⟹ 0 一律被拒。给 1 才是错的（见下面那条断言）。
-		if (b.first * a.second <= 0.0)
-			return 0.0;
-		const double j = (a.first * b.second) / (b.first * a.second);
-		return std::isfinite(j) ? j : 0.0;
+		const auto a = part(cur);     // 新接收面
+		const auto b = part(prev);    // 旧接收面
+		// 🔴 退化给 **0**（↔ 规格 §3.2 的 `J`：非有限 ⟹ 0；本仓把"两侧至少一侧没朝向样本"
+		//   也归进同一支）。0 不是"权重为零的修正"，是**丢弃哨兵**：下面的 `keep` 两条带都不含
+		//   0 ⟹ 一律被拒。给 1 才是错的（见下面那条断言）。
+		std::array<double, 3> out{0.0, 0.0, 0.0};
+		if (!(a.first > 0.0) || !(b.first > 0.0))
+			return out;
+		out[0] = b.second / a.second;
+		out[1] = a.first / b.first;
+		if (!std::isfinite(out[0]) || !std::isfinite(out[1]))
+			return std::array<double, 3>{0.0, 0.0, 0.0};
+		out[2] = out[0] * out[1];
+		return std::isfinite(out[2]) ? out : std::array<double, 3>{0.0, 0.0, 0.0};
 	};
 	auto dot3 = [](const Vec3& a, const Vec3& b) {
 		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 	};
-	// 同一个接收面 ⟹ J 恰为 1（这是静态机位判据的几何半边）。
+	// 同一个接收面 ⟹ 两轴都恰为 1（这是静态机位判据的几何半边）。
 	const Vec3 S{1.0f, 2.0f, 3.0f};
 	const Vec3 N{0.0f, 1.0f, 0.0f};
 	const Vec3 P1{1.0f, 5.0f, 3.0f};
-	CHECK(std::abs(jacobian(P1, P1, S, N) - 1.0) < 1e-9);
-	// 手算对照：样本在原点、法向 +z；旧接收面在 (0,0,2)（cos=1、d²=4）、
-	// 新接收面在 (0,0,4)（cos=1、d²=16）⟹ J = (1/16)/(1/4) = 0.25。
-	CHECK(std::abs(jacobian(Vec3{0, 0, 4}, Vec3{0, 0, 2}, Vec3{0, 0, 0}, Vec3{0, 0, 1}) - 0.25)
-		< 1e-9);
-	// 退化：旧接收面在样本切向（cos_old = 0）⟹ 分母为 0 ⟹ **返回 0**。
-	// 🔴 变异红线：改回 1 ⟹ 本条红，而**下面那条"0 被 validate 丢弃"跟着红**。
+	{
+		const auto j = factors(P1, P1, S, N);
+		CHECK(std::abs(j[0] - 1.0) < 1e-9);
+		CHECK(std::abs(j[1] - 1.0) < 1e-9);
+	}
+	// 手算对照（只动距离轴）：样本在原点、法向 +z；旧接收面在 (0,0,2)（cos=1、d²=4）、
+	// 新接收面在 (0,0,4)（cos=1、d²=16）⟹ dist = 4/16 = 0.25、cos = 1、J = 0.25。
+	{
+		const auto j = factors(Vec3{0, 0, 4}, Vec3{0, 0, 2}, Vec3{0, 0, 0}, Vec3{0, 0, 1});
+		CHECK(std::abs(j[0] - 0.25) < 1e-9);
+		CHECK(std::abs(j[1] - 1.0) < 1e-9);
+		CHECK(std::abs(j[2] - 0.25) < 1e-9);
+	}
+	// 手算对照（只动朝向轴）：两个接收面到样本**等距**（d² 都 = 1），但旧那个偏离样本法向，
+	// 使 cos_old = 1/2 ⟹ dist = 1、cos = 2。⟹ "乘积 = 2"这件事全部由朝向轴贡献。
+	{
+		const auto j = factors(Vec3{0, 0, 1}, Vec3{0.8660254f, 0, 0.5f}, Vec3{0, 0, 0},
+			Vec3{0, 0, 1});
+		CHECK(std::abs(j[0] - 1.0) < 1e-5);
+		CHECK(std::abs(j[1] - 2.0) < 1e-5);
+		CHECK(std::abs(j[2] - 2.0) < 1e-5);
+	}
+	// 退化：旧接收面在样本切向（cos_old = 0）⟹ **返回三个 0**。
+	// 🔴 变异红线：改回 1 ⟹ 本条红，而**下面那条"0 被丢弃"跟着红**。
 	// 为什么 0 而不是 1：返回 1 = 把"测度比算不出来"当成"测度比是 1"，于是那条样本带着
 	// **旧接收面的** weightSum 原封不动进当前像素，而当前像素把它当成按自己的密度抽出来的
 	// —— 偏置直接进均值，且不报错（旧版就是这么写的）。返回 0 走"丢弃"这条诚实的路。
 	const Vec3 tangent{0.0f, 0.0f, 1.0f};
-	CHECK(jacobian(Vec3{2, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 0}, tangent) == 0.0);
+	CHECK(factors(Vec3{2, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 0}, tangent)[2] == 0.0);
 	// 样本恰在接收面上（两侧同时 d²→0、cos 同为 0）：0/0 没有定义 ⟹ 同样返回 0（不是 1）。
-	CHECK(jacobian(P1, P1, P1, N) == 0.0);
-	// 法向与方向垂直时 cos 被 clamp 到 0（不是负数）——上面那条切向用例吃的就是这个。
+	CHECK(factors(P1, P1, P1, N)[2] == 0.0);
+	// 🔴 **本轮显式化的退化分支**：两个接收面**都在样本法向的背面**（cos_new = cos_old = −1）。
+	// ⚠ 旧写法（`saturate` 把两侧的负 cos 都压成 0 ⟹ 分母 ≤ 0）在这一条上**也是丢**，判决相同；
+	//    本条钉的是"前提写在明处、并且能被红"——只要有人把朝向判点"简化"成只判一个符号，两个
+	//    负号相消就给出 cos 比值 +1、dist = 4（距离 1 与 2）⟹ J = 4 完全在带内 ⟹ 被"合法地"复用。
+	// 变异对照 M20：判点写成「两侧同号」或只判一侧 ⟹ 本条红（会给出 4 / 1 / 4）。
+	{
+		const auto j = factors(Vec3{0, 0, -1}, Vec3{0, 0, -2}, Vec3{0, 0, 0}, Vec3{0, 0, 1});
+		CHECK(j[0] == 0.0);
+		CHECK(j[1] == 0.0);
+		CHECK(j[2] == 0.0);
+	}
+	// 法向与方向垂直时 cos 恰为 0（不是负数）——上面那条切向用例吃的就是这个。
 	CHECK(dot3(N, Vec3{1, 0, 0}) == 0.0f);
 
-	// ── 合法性判据（↔ `restirGiKeepJacobian`）：±10 丢弃、[1/3,3] 钳制 ──
-	auto validate = [](float j, float& out) {
-		if (j > 10.0f || j < 1.0f / 10.0f)
+	// ── 合法性判据（↔ `restirGiKeepJacobian`）：两条轴**各自** `[1/9,9]` 丢弃、`[1/3,3]` 钳制 ──
+	// 就地钳制后把合成值写回 `j[2]`（与 shader 同一条：乘进 weightSum 的是**钳过之后**的乘积）。
+	auto keep = [](std::array<double, 3>& j) {
+		if (!(j[0] >= 1.0 / 9.0 && j[0] <= 9.0))
 			return false;
-		out = std::clamp(j, 1.0f / 3.0f, 3.0f);
+		if (!(j[1] >= 1.0 / 9.0 && j[1] <= 9.0))
+			return false;
+		j[0] = std::clamp(j[0], 1.0 / 3.0, 3.0);
+		j[1] = std::clamp(j[1], 1.0 / 3.0, 3.0);
+		j[2] = j[0] * j[1];
 		return true;
 	};
-	float clamped = 0.0f;
-	CHECK_FALSE(validate(10.5f, clamped));
-	CHECK_FALSE(validate(0.09f, clamped));
-	// 🔴 **两条函数是一对**：`restirGiJacobian` 退化时给的 0，判据的下界 `j < 1/10` 必须把它
-	// 丢掉。少了这条对账，"退化返回 0"就只是一句注释——0 若被 validate 放行，它会被钳到
-	// 1/3 再乘进 weightSum，那条样本**带着三分之一的权重**混进均值，而画面只是"糊了一点"。
-	CHECK_FALSE(validate(0.0f, clamped));
-	CHECK_FALSE(validate(-1.0f, clamped));   // 负测度比同样丢（saturate 之后不该出现，护栏）
+	// 对照口径（**本轮换掉的那一版**，只用来让"形状变了"这件事机器可见）：对乘积一次判界。
+	auto keepProductOld = [](double j) {
+		if (j > 10.0 || j < 1.0 / 10.0)
+			return std::pair<bool, double>{false, j};
+		return std::pair<bool, double>{true, std::clamp(j, 1.0 / 3.0, 3.0)};
+	};
+	std::array<double, 3> j{0.0, 0.0, 0.0};
+	// 单轴越界：距离轴 10.5 > 9 ⟹ 丢。
+	j = {10.5, 1.0, 10.5};
+	CHECK_FALSE(keep(j));
+	// 单轴越界（下界那一侧）：朝向轴 0.09 < 1/9 ⟹ 丢。
+	j = {1.0, 0.09, 0.09};
+	CHECK_FALSE(keep(j));
+	// 🔴 **两条函数是一对**：`restirGiJacobian` 退化时给的 0，两条带的下界必须把它丢掉。
+	// 少了这条对账，"退化返回 0"就只是一句注释——0 若被放行，它会被钳到 1/3 再乘进
+	// weightSum，那条样本**带着三分之一的权重**混进均值，而画面只是"糊了一点"。
+	j = {0.0, 0.0, 0.0};
+	CHECK_FALSE(keep(j));
+	// 负因子（算子不该给出，护栏）同样落带外。
+	j = {-1.0, -1.0, 1.0};
+	CHECK_FALSE(keep(j));
+	// 非有限同样落带外（NaN 与任何比较都是 false ⟹ 带口自己就拒；旧写法要靠上游 isfinite 兜）。
+	j = {std::numeric_limits<double>::quiet_NaN(), 1.0, 1.0};
+	CHECK_FALSE(keep(j));
 	// doctest 不收 `a && b == c` 这种复合式（「Expression Too Complex」），逐条拆开写。
-	CHECK(validate(10.0f, clamped));   // 边界值本身**留**（阈值是 > / <，不是 >=）
-	CHECK(clamped == 3.0f);
-	CHECK(validate(0.1f, clamped));
-	CHECK(clamped == 1.0f / 3.0f);
-	CHECK(validate(2.0f, clamped));    // 区间内不动
-	CHECK(clamped == 2.0f);
-	CHECK(validate(1.0f, clamped));
-	CHECK(clamped == 1.0f);
-	// 丢弃阈值（±10）比钳制范围（±3）**宽** ⟹ "方向对但幅度大"的样本被钳住留下而不是丢掉。
-	CHECK(validate(4.0f, clamped));
-	CHECK(clamped == 3.0f);
+	j = {9.0, 1.0, 9.0};
+	CHECK(keep(j));                       // 边界值本身**留**（带是闭的）
+	CHECK(j[0] == 3.0);                   // 留 ≠ 照实：超出钳制带的那部分按 3 倍算
+	CHECK(j[2] == 3.0);
+	j = {1.0, 1.0 / 9.0, 1.0 / 9.0};
+	CHECK(keep(j));
+	CHECK(j[1] == 1.0 / 3.0);
+	CHECK(j[2] == 1.0 / 3.0);
+	j = {2.0, 2.0, 4.0};
+	CHECK(keep(j));                       // 两轴都带内 ⟹ 都不动
+	CHECK(j[2] == 4.0);
+	// 🔴 形状判据（M19 的落点）：同样这批输入在**乘积口径**下的判决与新口径**不同**，
+	// 而新口径的每一格都是"两条轴各自留、各自钳、再相乘"。三条各自对应一种几何：
+	//  ① dist=6 · cos=2（乘积 12）：旧**丢**（12 > 10），新留 → 钳后 3×2 = 6。
+	//     几何 = 距离比 √6 ≈ 2.45 且朝向比 2（两块面离样本差 2.45 倍、看它差 2 倍）。
+	//  ② dist=0.2 · cos=6（乘积 1.2）：旧留并钳到 1.2，新留但按 1/3 × 3 = 1 算。
+	//     几何 = 旧接收面离样本近 2.24 倍、而当前面看它更接近正面 6 倍（两侧都还看得见样本）。
+	//  ③ dist=0.05 · cos=12（乘积 0.6）：旧**留**且照实用 0.6（0.6 本就在 `[1/3,3]` 里），
+	//     新**丢**（两轴各自超界）。
+	//     几何 = 距离比 0.224（样本几乎贴在旧接收面上）+ 朝向比 12（当前面侧对样本）。
+	// 少了这三条，"两条带"会被读成"把旧的 10 改成 9"这种纯数值挪位。
+	{
+		std::array<double, 3> a{6.0, 2.0, 12.0};
+		CHECK(keep(a));
+		CHECK(a[2] == 6.0);
+		CHECK_FALSE(keepProductOld(12.0).first);      // 对照：旧口径在这一格是"丢"
+		std::array<double, 3> b{0.2, 6.0, 1.2};
+		CHECK(keep(b));
+		CHECK(b[2] == 1.0);
+		CHECK(keepProductOld(1.2).first);             // 对照：旧口径留，但给的是 1.2
+		CHECK(keepProductOld(1.2).second == 1.2);
+		std::array<double, 3> c{0.05, 12.0, 0.6};
+		CHECK_FALSE(keep(c));
+		CHECK(keepProductOld(0.6).first);             // 对照：旧口径留，且照实用 0.6（不吃钳制）
+		CHECK(keepProductOld(0.6).second == 0.6);
+	}
+	// 丢弃阈值（[1/9,9]）比钳制带（[1/3,3]）**宽** ⟹ "方向对但幅度大"的轴被钳住留下而不是丢掉。
+	j = {4.0, 1.0, 4.0};
+	CHECK(keep(j));
+	CHECK(j[0] == 3.0);
 
 	// ── 时域候选图案（↔ `restir_temporal.comp.slang::temporalDiscOffset`）：独立镜像 + 性质 ──
 	//
@@ -2851,8 +2957,9 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 //
 //   **J = d²_prev/d²_cur = ((δ + h)/h)²**，且 `δ = 0 ⟺ J = 1`。
 //
-// ⚠ δ 的取值必须让 J 落在 `restirGiKeepJacobian` 的**钳制区间 [1/3, 3] 内**，否则闭式要吃
-//   钳制。本用例取 `δ = 1/2, h = 1 ⟹ J = 9/4`、`δ = −1/4, h = 1 ⟹ J = 9/16`，两个都是精确平方数。
+// ⚠ δ 的取值必须让**距离轴**落在 `restirGiKeepJacobian` 的钳制带 `[1/3, 3]` 内（本几何的朝向轴
+//   恒为 1，所以两条带的下界与上界在这一族里都由距离轴决定），否则闭式要吃钳制。
+//   本用例取 `δ = 1/2, h = 1 ⟹ J = 9/4`、`δ = −1/4, h = 1 ⟹ J = 9/16`，两个都是精确平方数。
 //
 // ## 闭式（手推，独立于被测实现）
 //
@@ -2874,11 +2981,15 @@ TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配
 //
 // ## 变异红线（哪个变异让我红）
 //
-//  R1 **删掉 `r.weightSum *= j`**（= spatial 不做 Jacobian）⟹ W 少一个 J ⟹ ② 与 ④ 红
+//  R1 **删掉 `r.est.weight *= j.value`**（= spatial 不做 Jacobian）⟹ W 少一个 J ⟹ ② 与 ④ 红
 //     （J = 9/4 时输出偏 1.83 倍，不是千分位）。
 //  R2 **`restirGiJacobian` 退化时返回 1**（本刀改掉的旧行为）⟹ ③ 红：那条邻居本该被
 //     `restirGiKeepJacobian` 丢弃，返回 1 就把它按"测度比 = 1"接了进来，输出从
 //     `lum(L_S)` 变成 `(lum(L_S)+lum(L_N))/2`。
+//  R5 **两条带退回成一条乘积带**（W8 换掉的旧口径）⟹ ②b 的两轴断言红（`o.jacobianCos` 在
+//     乘积口径下根本没有独立可读的形态），而"这一族只动距离轴"这件事失去机器表述。
+//     值级别的"新旧判决不同"不在这里，在 `tests/test_restir_gi_algebra.cppm` 的 op13
+//     （四档，GPU 上打真模块）与 `restir gi temporal：Jacobian 两条失配轴各自成界` 的对照段。
 //  R3 **`cosToSolidAnglePdf` 退化成 `return cosTheta`**（把 /π 从**密度**那一侧撤掉）
 //     ⟹ ① 的**接口**断言红（`weightSum` 不再等于 π/cos）。
 //     🔴 **2026-11-11 起这条的射程变宽了，旧那句"输出面上测不出来"已不成立，别再照它读。**
@@ -2925,8 +3036,15 @@ float targetOn(const Vec3& L, const Receiver& r, const Vec3& samplePos) {
 	return lum(L) * brdfOn(r, samplePos);
 }
 
-/// ↔ `restirGiJacobian`（含本刀改的**退化返回 0**）。期望值出处 = `cos/d²` 测度比的定义式。
-float jacobianOf(const Receiver& cur, const Receiver& prev, const Vec3& samplePos,
+/// ↔ `restirGiJacobian`：两条失配轴（距离 / 朝向）+ 它们的合成，**退化 = 三个字段全 0**
+/// （R2 的落点）。期望值出处 = 规格 §3.2 的两条定义式 `d²_prev/d²_cur` 与 `cos_cur/cos_prev`。
+struct JacobianPair {
+	float dist = 0.0f;    ///< 距离因子
+	float cos = 0.0f;     ///< 朝向因子
+	float value = 0.0f;   ///< 合成测度比（判定后被钳制更新）
+};
+
+JacobianPair jacobianOf(const Receiver& cur, const Receiver& prev, const Vec3& samplePos,
 	const Vec3& sampleNrm) {
 	auto part = [&](const Vec3& primary) {
 		const Vec3 to{primary[0] - samplePos[0], primary[1] - samplePos[1],
@@ -2934,24 +3052,36 @@ float jacobianOf(const Receiver& cur, const Receiver& prev, const Vec3& samplePo
 		const double d2 = std::max(1e-8,
 			static_cast<double>(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]));
 		const double inv = 1.0 / std::sqrt(d2);
-		const double c = std::max(0.0,
-			(sampleNrm[0] * to[0] + sampleNrm[1] * to[1] + sampleNrm[2] * to[2]) * inv);
-		return std::pair<double, double>(c, d2);
+		// 🔴 **不**saturate：符号留着才判得出"这一侧到底看没看见样本"。旧写法把背对 saturate 成
+		//    0、由"分母 ≤ 0"那条退化分支一起丢掉 —— 判决相同，但那句前提藏在 clamp 里；这里
+		//    两侧各自判，"只判一个符号"的简化就会漏（两个负号相消）。
+		return std::pair<double, double>(
+			(sampleNrm[0] * to[0] + sampleNrm[1] * to[1] + sampleNrm[2] * to[2]) * inv, d2);
 	};
-	const auto a = part(cur.pos);
-	const auto b = part(prev.pos);
-	if (b.first * a.second <= 0.0)
-		return 0.0;   // 🔴 退化 = 丢弃哨兵（↔ 本刀改后的 shader，R2 的落点）
-	const double j = (a.first * b.second) / (b.first * a.second);
-	return std::isfinite(j) ? static_cast<float>(j) : 0.0f;
+	const auto a = part(cur.pos);      // a.first = cos_cur，a.second = d²_cur
+	const auto b = part(prev.pos);     // b.first = cos_prev，b.second = d²_prev
+	JacobianPair j;
+	if (!(a.first > 0.0) || !(b.first > 0.0))
+		return j;   // 🔴 退化 = 丢弃哨兵（三个 0；`!(>)` 对 NaN 同样成立）
+	j.dist = static_cast<float>(b.second / a.second);
+	j.cos = static_cast<float>(a.first / b.first);
+	if (!std::isfinite(j.dist) || !std::isfinite(j.cos))
+		return JacobianPair{};
+	j.value = j.dist * j.cos;
+	return std::isfinite(j.value) ? j : JacobianPair{};
 }
 
-/// ↔ `restirGiKeepJacobian`（±10 丢弃、[1/3,3] 钳制）。
-bool validateJacobian(float& j) {
-	if (j > 10.0f || j < 1.0f / 10.0f)
+/// ↔ `restirGiKeepJacobian`（两条轴**各自** `[1/9, 9]` 丢弃、`[1/3, 3]` 钳制，
+/// 钳过的两条轴重新相乘写回 `value`）。数值出处 = 规格 §3.2 的四条界，不是抄实现。
+bool validateJacobian(JacobianPair& j) {
+	if (!(j.dist >= 1.0f / 9.0f && j.dist <= 9.0f))
 		return false;
-	j = std::clamp(j, 1.0f / 3.0f, 3.0f);
-	return true;
+	if (!(j.cos >= 1.0f / 9.0f && j.cos <= 9.0f))
+		return false;
+	j.dist = std::clamp(j.dist, 1.0f / 3.0f, 3.0f);
+	j.cos = std::clamp(j.cos, 1.0f / 3.0f, 3.0f);
+	j.value = j.dist * j.cos;
+	return std::isfinite(j.value);
 }
 
 /// 一次 spatial 合成的输入（self + 恰一个邻居）。
@@ -2966,7 +3096,9 @@ struct SpatialCase {
 /// 一次 spatial 合成的产物。
 struct SpatialOut {
 	Vec3 L{};             ///< ↔ `restir_resolve`：`restirGiShade(r) · p̂`
-	float jacobian = 0.0f;
+	float jacobian = 0.0f;      ///< ↔ `RestirGiJacobian::value`（**判定后**）= 乘进 weightSum 的数
+	float jacobianDist = 0.0f;  ///< ↔ `j.dist` 原始距离因子（判定**前**，未被钳制）
+	float jacobianCos = 0.0f;   ///< ↔ `j.cos` 原始朝向因子（判定**前**，未被钳制）
 	bool neighborKept = false;      ///< Jacobian 通过判据（进了 `cached` 位掩码）
 	bool neighborSelected = false;
 	uint32_t M = 0u;
@@ -2984,13 +3116,15 @@ SpatialOut runSpatial(const SpatialCase& c) {
 	const uint32_t selfM = c.self.M;
 
 	// ── 第二步：邻居 ──
-	float j = jacobianOf(c.cur, c.nb, c.neighbor.pos, c.neighbor.nrm);
-	o.jacobian = j;
+	JacobianPair j = jacobianOf(c.cur, c.nb, c.neighbor.pos, c.neighbor.nrm);
+	o.jacobianDist = j.dist;      // 🔴 判定**之前**取两条轴的原始值（判定会就地钳制它们）
+	o.jacobianCos = j.cos;
 	o.neighborKept = validateJacobian(j);
+	o.jacobian = j.value;         // 判定后的合成值 = 真正乘进 weightSum 的那一个数
 	if (o.neighborKept) {
 		Res r = c.neighbor;
 		const float targetNew = targetOn(r.radiance, c.cur, r.pos);
-		r.weightSum *= j;   // 🔴 J **只**乘在 weightSum 上（radiance 是样本属性，一个字都不改）
+		r.weightSum *= j.value;   // 🔴 J **只**乘在 weightSum 上（radiance 是样本属性，一个字都不改）
 		o.neighborSelected = combine(out, r, c.neighborRandom, targetNew);
 		if (o.neighborSelected)
 			selectedTargetPdf = targetNew;
@@ -3064,7 +3198,7 @@ TEST_CASE("restir gi spatial 合成锚：self + 1 邻居，J 精确可算，输�
 		c.neighbor = freshOn(c.nb, Ln);
 		const double jExact = (static_cast<double>(delta) + h) * (static_cast<double>(delta) + h)
 			/ (static_cast<double>(h) * h);
-		// 前提：这条几何让 J 偏离 1，且**不**被 [1/3,3] 钳制（否则闭式要吃钳制）。
+		// 前提：这条几何让 J 偏离 1，且**不**被两条带的钳制界吃掉（朝向轴恒 1、距离轴 2.25）。
 		REQUIRE(std::abs(jExact - 1.0) > 0.4);
 		REQUIRE(jExact >= 1.0 / 3.0 - 1e-9);
 		REQUIRE(jExact <= 3.0 - 1e-9);
@@ -3162,6 +3296,36 @@ TEST_CASE("restir gi spatial 合成锚：self + 1 邻居，J 精确可算，输�
 		MESSAGE("【读数】spatial 合成锚：J = " << o.jacobian << "；lum(L) 实测 = " << got
 			<< "；闭式（含 J）= " << withJ << "；删 J 的错版 = " << noJ
 			<< "（比值 " << withJ / noJ << "）");
+	}
+
+	// ── ⑤ 两条失配轴**各自**读得到（W8 的形状判据；R5 的落点）────────────────────────
+	// 把邻居横着摆开：cur 在样本正下方（cos_cur = 1、d²_cur = 1），邻居摆在
+	//   样本下方 60° 方向、距离 √2 ⟹ cos_nb = 0.5、d²_nb = 2
+	// ⟹ **距离轴 = 2、朝向轴 = 2**（两个 2 都能手算出来，不是从乘积里反推的）。
+	// 乘积口径在这一档只剩一个数「4 ⟹ 钳到 3」；分开交回之后，"这一倍是距离给的、那一倍是
+	// 朝向给的"变成可以直接断言的事实，而合成值也不再被乘积钳制压掉一档。
+	{
+		SpatialCase c;
+		c.cur = Receiver{{0.0f, 0.0f, 0.0f}, up};
+		c.nb = Receiver{{1.2247449f, 0.2928932f, 0.0f}, up};
+		c.self = freshOn(c.cur, Ls);
+		c.neighbor = freshOn(c.nb, Ln);
+		// 前提自证：这条几何确实把朝向轴拉开了（否则本档退化成 ② 那种"只动距离轴"）。
+		REQUIRE(std::abs(cosineOn(c.nb, sampleAt) - 0.5f) < 1e-5f);
+		const SpatialOut o = runSpatial(c);
+		CHECK(o.neighborKept);
+		CHECK(std::abs(static_cast<double>(o.jacobianDist) - 2.0) < 1e-4);
+		CHECK(std::abs(static_cast<double>(o.jacobianCos) - 2.0) < 1e-4);
+		// 两条轴都在 `[1/3, 3]` 里 ⟹ 都不吃钳制 ⟹ 合成 = 4（不是乘积口径的 3）。
+		CHECK(std::abs(static_cast<double>(o.jacobian) - 4.0) < 1e-4);
+		// 🔴 反向半边：乘积口径（对 4 钳到 3）给出的数与本轮**差 1**（25%），所以本档不是
+		//    "换个写法算同一个数"。少了这条，两条带会被读成一次无害的重构。
+		const float productPolicy = std::clamp(o.jacobianDist * o.jacobianCos, 1.0f / 3.0f, 3.0f);
+		CHECK(std::abs(o.jacobian - productPolicy) > 0.5f);
+		MESSAGE("【读数】spatial 两轴分离：dist = " << o.jacobianDist << " / cos = "
+			<< o.jacobianCos << " → 本轮 J = " << o.jacobian
+			<< "；乘积口径会给 " << productPolicy << "（差 "
+			<< (o.jacobian / productPolicy - 1.0) * 100.0 << "%）");
 	}
 }
 
@@ -3320,32 +3484,50 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//    rtgi_units —— 多一条 import = 多一个可以绕过具名换算的入口。
 	CHECK(countAll(temporal, "cosToSolidAnglePdf(") == 0);
 	CHECK(countAll(spatial, "cosToSolidAnglePdf(") == 0);
-	//  · Jacobian 的退化分支必须 **return 0**（对齐规格 §3.2：0 会被
-	//    `restirGiKeepJacobian` 的 `j < 1/10` 丢弃）。返回 1 = 把"测度比算不出来"当成
-	//    "测度比是 1"，那条样本带着旧接收面的 weightSum 混进当前像素的均值，不报错。
-	//    判据形态 = 切出 `restirGiJacobian` 的**函数体**，要求它一次都不 `return 1`
-	//    （钉"整个函数里没有 1"，而不是钉某一行注释——注释会被顺手改掉，而 1 会留在别处）。
+	//  · Jacobian 的两条退化路径必须**都**给 0（对齐规格 §3.2：0 落在两条带的下界之外 ⟹ 被丢）。
+	//    给 1 = 把"测度比算不出来"当成"测度比是 1"，那条样本带着旧接收面的 weightSum 混进
+	//    当前像素的均值，不报错。判据形态 = 切出 `restirGiJacobian` 的**函数体**逐条钉：
+	//    ① 一次都不许出现"把退化答成 1"；② 两条轴的表达式各自在；③ 朝向判点**两侧各自**判
+	//    （只判一侧 ⟹ 两侧都在背面时两个负号相消，比值变正数被留下来 —— M20 的红点）。
 	{
-		const size_t at = gi.find("float restirGiJacobian(");
-		REQUIRE_MESSAGE(at != std::string::npos, "找不到 restirGiJacobian 的定义");
-		const size_t body = gi.find('{', at);
-		REQUIRE(body != std::string::npos);
-		int depth = 0;
-		size_t end = body;
-		for (; end < gi.size(); ++end) {
-			if (gi[end] == '{')
-				++depth;
-			else if (gi[end] == '}' && --depth == 0)
-				break;
-		}
-		const std::string fn = gi.substr(body, end - body + 1);
-		// 两条退化分支：分母 ≤ 0 走 `return 0.0`，NaN/Inf 走三元 `? j : 0.0`。
-		CHECK(countAll(fn, "return 0.0") >= 1);
-		CHECK(fn.find("? j : 0.0") != std::string::npos);
-		CHECK(countAll(fn, "return 1") == 0);
-		// 阳性锚点：函数体确实切到了（切空会让上面 `== 0` 那条恒真）。
-		CHECK(countAll(fn, "return") >= 2);
-		CHECK(fn.find("cosPrev * dCur2") != std::string::npos);
+		const std::string fn = functionBody(gi, "RestirGiJacobian restirGiJacobian(");
+		REQUIRE_MESSAGE(!fn.empty(), "切不到 restirGiJacobian 的函数体（签名改了？判据会恒真）");
+		// 退化答案：三个字段一起归零（只归一条 = 另外两条带着未定义的值进判点）。
+		CHECK(countAll(fn, "dropped.dist = 0.0") == 1);
+		CHECK(countAll(fn, "dropped.cos = 0.0") == 1);
+		CHECK(countAll(fn, "dropped.value = 0.0") == 1);
+		CHECK(countAll(fn, "= 0.0") >= 3);
+		// 反向半边：整个函数里不许出现"退化成 1"的任何写法。
+		CHECK(countAll(fn, "1.0") == 0);
+		// 两条轴各自成式（乘积只在 `j.value` 里出现一次，不在判点里重新展开）。
+		CHECK(fn.find("j.dist = dPrev2 / dCur2") != std::string::npos);
+		CHECK(fn.find("j.cos = cosCur / cosPrev") != std::string::npos);
+		CHECK(fn.find("j.value = j.dist * j.cos") != std::string::npos);
+		// 🔴 朝向判点两侧各自在，且是 NaN 安全的写法（`cosCur <= 0.0` 对 NaN 恒假 = 漏放行）。
+		CHECK(countAll(fn, "!(cosCur > 0.0)") == 1);
+		CHECK(countAll(fn, "!(cosPrev > 0.0)") == 1);
+		// saturate 已从这条路径上消失（它把"背对"与"恰切向"压成同一个 0，前提就看不见了）。
+		CHECK(countAll(fn, "saturate") == 0);
+		// 阳性锚点：函数体确实切到了（切空会让上面那几条 `== 0` 与 `== 1` 全部恒真）。
+		CHECK(countAll(fn, "return") >= 3);
+	}
+	//  · 判点必须**两条轴各自判、各自钳**，而旧的"对乘积一次判 `±10`"不许以任何形态回来。
+	{
+		const std::string keep = functionBody(gi, "bool restirGiKeepJacobian(inout RestirGiJacobian j)");
+		REQUIRE_MESSAGE(!keep.empty(), "切不到 restirGiKeepJacobian 的函数体");
+		CHECK(countAll(keep, "restirGiWithinFactorBand(j.dist, kJacobianDistDiscard)") == 1);
+		CHECK(countAll(keep, "restirGiWithinFactorBand(j.cos, kJacobianCosDiscard)") == 1);
+		CHECK(countAll(keep, "clamp(j.dist, 1.0 / kJacobianDistClamp, kJacobianDistClamp)") == 1);
+		CHECK(countAll(keep, "clamp(j.cos, 1.0 / kJacobianCosClamp, kJacobianCosClamp)") == 1);
+		// 钳过的两条轴**重新相乘**才是乘进 weightSum 的那个数（少这一句 = 还在用原始乘积）。
+		CHECK(keep.find("j.value = j.dist * j.cos") != std::string::npos);
+		// 反向半边：乘积口径的两个字面量在整份 restir_gi.slang 里都不该再有。
+		CHECK(countAll(gi, "10.0") == 0);
+		// 带口的**四条界**是四枚具名常量（数值 ↔ 规格 §3.2 由 `restir_spec_checks.py` 双向对账）。
+		CHECK(countAll(gi, "static const float kJacobianDistDiscard = 9.0;") == 1);
+		CHECK(countAll(gi, "static const float kJacobianDistClamp = 3.0;") == 1);
+		CHECK(countAll(gi, "static const float kJacobianCosDiscard = 9.0;") == 1);
+		CHECK(countAll(gi, "static const float kJacobianCosClamp = 3.0;") == 1);
 	}
 
 	// ⑤ 两条生产链必须取**同一条**低差异序列 ⟹ 采样本体只准有一份实现。
@@ -3581,7 +3763,11 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// "一个式子 + target 的求值面"，后者也在源树上钉住了。
 	CHECK(temporal.find("restirGiJacobian(") != std::string::npos);
 	CHECK(temporal.find("restirGiKeepJacobian(") != std::string::npos);
-	CHECK(temporal.find("hc.r.est.weight *= j") != std::string::npos);
+	CHECK(temporal.find("hc.r.est.weight *= j.value") != std::string::npos);
+	// 🔴 两条失配轴只准在 `restir_gi.slang` 里被分开用；pass 侧**只**吃合成后的 `.value`。
+	//   谁在这里单独乘一条轴（例如只乘距离、把朝向当没看见），本条红。
+	CHECK(countAll(temporal, "j.dist") == 0);
+	CHECK(countAll(temporal, "j.cos") == 0);
 	// 🔴 反向半边（B′ 换向）：旧版这里判的是"换算**在**"（`hc.r.radiance * (hc.qNew / hc.qOld)`），
 	// B′ 之后判的是它**不在** —— radiance 是裸 L，temporal 一个字都不该改它。
 	// 判的是**乘/赋值**两种形态，不是"这个名字出现几次"：`restirGiTargetPdf(hc.r.position,
@@ -3791,6 +3977,10 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// "target 在哪个面上求值"承担（见上面 B′ 那组的 ②）。
 	CHECK(spatial.find("restirGiJacobian(") != std::string::npos);
 	CHECK(spatial.find("restirGiKeepJacobian(") != std::string::npos);
+	CHECK(spatial.find("r.est.weight *= j.value") != std::string::npos);
+	// 🔴 同 temporal：邻居那条也只吃合成后的 `.value`（两条失配轴不进 pass 侧）。
+	CHECK(countAll(spatial, "j.dist") == 0);
+	CHECK(countAll(spatial, "j.cos") == 0);
 	CHECK(countAll(spatial, "r.est.incidence * (") == 0);
 	CHECK(countAll(spatial, "stream.acc.est.incidence * (") == 0);
 	// 赋值形态也判（`r.radiance = ...` 是旧 `f_new` 那一步的形状；读它做 target 是合法的）。

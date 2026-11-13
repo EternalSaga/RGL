@@ -27,7 +27,7 @@
 //                             4=Shade 5=Pack 6=Unpack 7=空状态（零初始化）
 //                             8=NRD normal/roughness 9=NRD radiance/hitDist
 //                             10=NRD motion 11=NRD confidence 12=NRD demod roundtrip
-//                             13=Jacobian（+ Validate 成对）14=TargetPdf（**标准 BRDF 口径**）
+//                             13=Jacobian（**两因子** + 两条带的处置，成对判）14=TargetPdf（**标准 BRDF 口径**）
 //                             15=（保留：原 boiling 判据，2026-11-13 删除，编号不复用）
 //                             16=ValidNeighbor（表面匹配：法向 + 线性视深相对差）
 //                             17=BrdfTimesNoL（BRDF 单方向闭式，见下面 op17 那条）
@@ -53,10 +53,15 @@
 //
 // ## op13 / op14 / op17 复用哪些槽（名字按各自的语义读，不是 reservoir 字段）
 //
-//   op13（Jacobian + `restirGiKeepJacobian`）  A.position = **当前接收面**位置，A.normal = **样本**位置，
-//                     A.radiance = **样本法向**，B.position = **旧接收面**位置。
-//     输出 [0]=未钳制 J、[1]=Validate 的 bool（1=留 / 0=丢）、[2]=钳制后的 J、[3]=1.0（跑到了）。
-//     🔴 本 op 存在的理由 = 本刀把退化分支从 `return 1` 改成 `return 0`，而 CPU 那份镜像
+//   op13（Jacobian **两因子** + `restirGiKeepJacobian` 的两条带）  A.position = **当前接收面**位置，
+//                     A.normal = **样本**位置，A.radiance = **样本法向**，B.position = **旧接收面**位置。
+//     输出 [0]=距离因子原始值、[1]=朝向因子原始值、[2]=合成 J 原始值、[3]=kept（1 留 / 0 丢）、
+//          [4]=判定后的 J、[5]=判定后的距离因子、[6]=判定后的朝向因子、[7]=1.0（跑到了）。
+//     🔴 两条因子**分别**交回（而不只是一个合成 J）才有本轮的判据：乘积把"离得远近差很多"与
+//        "看它的角度差很多"混成一个数，只有分开才看得出**哪一条轴**在拦这条样本。
+//        [0..2] 是判点**之前**取的原始值，[4..6] 是判点钳过之后的值 —— 两组并排才钉得住
+//        "钳在哪条轴、钳了多少"（丢弃时 [4..6] 全写 0 = 没有任何可用量）。
+//     🔴 本 op 存在的理由 = 本仓把退化分支写成 `return 0`（而不是 1），而 CPU 那份镜像
 //        不会因为 `restir_gi.slang` 改错而红。这条 op 打的是**引擎真模块**。
 //   op14（TargetPdf，**2026-11-11 起是标准 BRDF 口径**）
 //     A.position = 样本位置，A.normal = 样本存储法向，A.radiance = 样本裸 L，
@@ -487,21 +492,31 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         break;
 
-    case kOpJacobian:  // 13：Jacobian + Validate（**成对**判，退化必须被丢）
+    case kOpJacobian:  // 13：Jacobian 两因子 + 两条带的处置（**成对**判，退化必须被丢）
         {
             // A.position = 当前接收面，A.normal = 样本位置，A.radiance = 样本法向，
             // B.position = 旧接收面。语义 ↔ `restirGiJacobian(cur, prev, samplePos, sampleNrm)`。
-            float j = restirGiJacobian(inVec3(caseIdx, kAPosition), inVec3(caseIdx, kBPosition),
-                inVec3(caseIdx, kANormal), inVec3(caseIdx, kARadiance));
-            const float raw = j;
+            RestirGiJacobian j = restirGiJacobian(inVec3(caseIdx, kAPosition),
+                inVec3(caseIdx, kBPosition), inVec3(caseIdx, kANormal),
+                inVec3(caseIdx, kARadiance));
+            // 🔴 三条**原始**读数必须在判点**之前**取走：判点会就地钳制那两条轴，取晚了就只剩
+            //    钳后的数，"钳了没有""钳在哪条轴"这两件事一起失明。
+            const float rawDist = j.dist;
+            const float rawCos = j.cos;
+            const float rawValue = j.value;
             const bool kept = restirGiKeepJacobian(j);
             // 输出**不**走 reservoir 语义（这里没有 reservoir），按文件头那条槽位表放：
-            // [0] 未钳制 J、[1] kept、[2] 钳制后 J、[3] 1.0 = "本 op 跑过了"。
-            outAt(caseIdx, 0u, raw);
-            outAt(caseIdx, 1u, kept ? 1.0 : 0.0);
-            outAt(caseIdx, 2u, j);
-            outAt(caseIdx, 3u, 1.0);
-            for (uint s = 4u; s < 15u; ++s)
+            // [0..2] = 原始两因子与合成、[3] = kept、[4..6] = 判定后的合成与两因子（丢弃时全
+            // 写 0 = "没有任何可用量"）、[7] = 1.0 = "本 op 跑过了"。
+            outAt(caseIdx, 0u, rawDist);
+            outAt(caseIdx, 1u, rawCos);
+            outAt(caseIdx, 2u, rawValue);
+            outAt(caseIdx, 3u, kept ? 1.0 : 0.0);
+            outAt(caseIdx, 4u, kept ? j.value : 0.0);
+            outAt(caseIdx, 5u, kept ? j.dist : 0.0);
+            outAt(caseIdx, 6u, kept ? j.cos : 0.0);
+            outAt(caseIdx, 7u, 1.0);
+            for (uint s = 8u; s < 15u; ++s)
                 outAt(caseIdx, s, 0.0);   // 未用槽显式写 0（哨兵判据要求"每个槽都被写过"）
             outAt(caseIdx, 15u, 1.0);
         }

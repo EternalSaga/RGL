@@ -443,10 +443,10 @@ found = false
     found = true;  break
 
 如果 found:
-    J = Jacobian(P, s.pos, h.position, h.normal)              // 见下
-    if !ValidateJacobian(J): found = false
+    F = Jacobian(P, s.pos, h.position, h.normal)              // 两条失配轴 + 合成，见下
+    if !ValidateJacobian(F): found = false                   // 距离轴 / 朝向轴**各自**判带
     else:
-        h.weightSum *= J
+        h.weightSum *= F.J                                   // F.J = 钳过的两条轴之积
         h.M = min(h.M, historyWindow)                         // GI：窗长 8，**不乘** cur.M
         h.age += 1
         if h.age > ageLimit: found = false                    // ageLimit = 本像素**固定**的一档（§3.2.3）
@@ -516,20 +516,57 @@ r_k = R · sqrt((k − 0.5) / N)              // 第 k 个**等面积**环带的
   这几类本就没有历史的像素）⟹ 图案与次序的任何改动在静止档截图上**逐位不可见**。要读出这条
   分支的行为必须给相机运动（`camera.frame_yaw` 是帧号纯函数 ⟹ 跨进程可复现）。
 
-**Jacobian（立体角测度比）**：
+**Jacobian（立体角测度比）——两条失配轴各自定界**：
 
 ```
-toNew  = P_new − sample.pos;      d²_new  = max(|toNew|², 1e-8)
-toOld  = P_old − sample.pos;      d²_old  = max(|toOld|², 1e-8)
-cosNew = saturate(dot(sample.nrm, toNew / |toNew|))
-cosOld = saturate(dot(sample.nrm, toOld / |toOld|))
-J = (cosNew · d²_old) / (cosOld · d²_new)
-若 cosOld·d²_new ≤ 0 或 J 非有限 ⟹ J = 0        // 零会被校验丢弃，不要返回 1
+toNew  = P_new − sample.pos;     toOld  = P_old − sample.pos
+d²_new = max(|toNew|², 1e-8)     d²_old = max(|toOld|², 1e-8)
+cosNew = dot(sample.nrm, toNew / |toNew|)      // 🔴 带符号，**不** saturate
+cosOld = dot(sample.nrm, toOld / |toOld|)
+若 cosNew ≤ 0 或 cosOld ≤ 0 ⟹ 退化             // 至少一侧没朝向样本（在背面，或恰在切平面里）
+F_d = d²_old / d²_new                          // 距离轴（立体角里"远近"那一半）
+F_c = cosNew / cosOld                          // 朝向轴（"掠射"那一半）
+J   = F_d · F_c                                // = [cosNew·d²_old]/[cosOld·d²_new]，逐式同一个量
+若退化，或 F_d / F_c / J 任一非有限 ⟹ 三条一起写 0   // 0 会被校验丢弃，不要返回 1
 ```
 
-`ValidateJacobian(J)`：`J > 10` 或 `J < 1/10` ⟹ **丢弃**这条历史；否则把 `J` 钳到 `[1/3, 3]`。
-丢弃而不是钳：钳了就是把一个可能来自完全不同表面的样本硬接进来，那是拖影的直接来源。
-`J` 退化返回 0 与这条判据是**一对**（算 + 判），改任何一边都要同时看另一边。
+`ValidateJacobian(F_d, F_c)`：**两条轴各自判带、各自钳制**，再拿钳过的两条轴**重新相乘**得到
+乘进 `weightSum` 的那一个数：
+
+```
+若 F_d ∉ [1/9, 9] 或 F_c ∉ [1/9, 9] ⟹ 丢弃这条历史/邻居（不钳）
+J = clamp(F_d, 1/3, 3) · clamp(F_c, 1/3, 3)
+```
+
+- **为什么必须分开**：乘积把两种性质不同的失配读成同一个数。`F_d` 大 ⟺ 样本离两个接收面的
+  远近差很多（两块接收面对这个样本的**深度关系**已经不同 ⟹ 大概率不是同一块表面；此时钳住它
+  只是把错表面的亮度按一个较小的权重搬过来）；`F_c` 大 ⟺ 两个接收面**看它的角度**差很多
+  （掠射，常常完全合法：同一块曲面上相邻两点看一个远处光源就能差几倍）。一个 12 倍的乘积
+  既可能来自"距离差 3.5 倍、朝向几乎没变"，也可能来自"距离几乎没变、朝向差 12 倍"——
+  这两种该不该复用是不同的判断，一条乘积带回答不了。
+- **四条界各自对应一句几何**（带都写成"关于 1 乘法对称"的 `[1/上界, 上界]`，故每个数只给
+  上界；`F_d` 那两条的单位是**立体角比** = 两个 `d²` 之比）：
+
+  | 界 | 值 | 对应的几何情形 |
+  |---|---|---|
+  | 距离轴丢弃 | 9 | 两个接收面到样本的距离差 **3 倍**（= √9）⟹ 同一样本张出的立体角差 9 倍 |
+  | 距离轴钳制 | 3 | 距离差 **√3 ≈ 1.73 倍**以内的测度修正照实算；更远只按 3 倍修 |
+  | 朝向轴丢弃 | 9 | 两个余弦之比 9。由于 cos ≤ 1，这**只可能**来自较小那侧 < 1/9 ⟺ 该侧看样本**离切平面不足 6.4°**（入射角 > 83.6°）⟹ 测度比在几何上已经发散 |
+  | 朝向轴钳制 | 3 | 余弦比 3 ⟺ 一侧正对样本时，另一侧最多离样本法向 **arccos(1/3) = 70.5°** |
+
+- **丢弃带比钳制带宽**：幅度大但还没到不可信的那一段被留下、只按界修正；超出丢弃带就整条
+  不要。丢弃而不是钳：钳了就是把一个可能来自完全不同表面的样本硬接进来，那是拖影的直接来源。
+- **合成值的使用范围**：`J ∈ [1/9, 9]`（两条轴同时顶到钳制界时取到 9）。⚠ 乘积口径那一版的
+  使用范围是 `[1/3, 3]` ⟹ 变宽的不是容差，而是"**每个来源各自**不超过 3 倍"替代了
+  "两者之积不超过 3 倍"；要走到 9 倍，必须距离轴与朝向轴**同时**超出各自的照实修正范围。
+- 🔴 **朝向判点是两侧各自判的**（`cosNew > 0` **且** `cosOld > 0`）。这条**不改判决**：旧口径把
+  两侧的 cos `saturate` 成 0，于是分母 ≤ 0 命中同一条退化分支，结论也是丢。改的是**理由的形态**：
+  "两侧都看得见这个样本"本来就是复用的前提，藏在一次 clamp 里就看不出它是判点，而任何人把它
+  "简化"成只判一个符号（或取绝对值），两个负号相消就会让背面两侧得出一个落在带内的正数比值。
+- 静止机位（`P_new = P_old`）下 `F_d = F_c = 1` ⟹ `J = 1`：静态机位判据的几何半边与乘积口径
+  时代相同。
+- `J` / `F_d` / `F_c` 退化写的那个 0 与这两条带是**一对**（算 + 判）：0 落在 `[1/9, 9]` 之外，
+  所以退化必然被丢弃。改任何一边都要同时看另一边。
 
 **相对差**（深度判据）：
 
@@ -608,14 +645,14 @@ for i in 0..numSamples−1:                      // 默认 numSamples = 2
     if !MaterialsSimilar(cur.material, ns.material): continue
     if !ValidNeighbor(cur.N, ns.N, cur.viewDepth, ns.viewDepth, 0.6, 0.1): continue
     r = reservoir[nb];  if r.M == 0: continue
-    J = Jacobian(cur.pos, ns.pos, r.position, r.normal)         // 旧接收面 = **邻居的** primary
-    if !ValidateJacobian(J): continue
-    r.weightSum *= J
+    F = Jacobian(cur.pos, ns.pos, r.position, r.normal)         // 旧接收面 = **邻居的** primary
+    if !ValidateJacobian(F): continue                          // 两条失配轴各自判带（§3.2）
+    r.weightSum *= F.J                                         // 钳过的两条轴之积
     t_new = target(r, **当前**面 + **当前**材质)
     cached |= 1 << i
     if Combine(out, r, u_i, t_new): selected = i; t̂ = t_new; skyFlaĝ = r.sky
-    // 等价写法：J 也可以乘在 `t_new` 上（`Combine(..., t_new·J)`）；两种写法实数域同值，
-    // 但**必须**与 `init`/`temporal` 选同一种，并在两条链内部保持一致（DI 完全没有 J）。
+    // 等价写法：`F.J` 也可以乘在 `t_new` 上（`Combine(..., t_new·F.J)`）；两种写法实数域同值，
+    // 但**必须**与 `init`/`temporal` 选同一种，并在两条链内部保持一致（DI 完全没有 Jacobian）。
 
 邻居图案（上面那四行 `r_i` / `u_i` / `turn_i` / `off`）的全部性质：
  ① **硬下界**：同一批里任意两个邻居的方向差 ≥ (1 − 0.5) · 360°/numSamples = **180°/numSamples**
@@ -1045,6 +1082,10 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | spatial 扇区抖动宽度 | **0.5** | 常量（新图案自己的形状参数） | 方向差的硬下界 = (1−本值)·360°/`numSamples`；抖动点在扇区内的位置 = (1−本值)/2 = **0.25**（§3.3） |
 | spatial `depthThreshold` / `normalThreshold` | **0.1** / **0.6** | 同上 | 表面匹配 |
 | spatial `biasCorrectionMode` | **Basic** | Off / Basic / 追射线 | spatial 归一化 |
+| Jacobian 距离轴丢弃带（上界） | **9** | >1（带 = `[1/上界, 上界]`） | temporal + spatial 的失配判点；9 = 距离比 3（§3.2） |
+| Jacobian 距离轴钳制带（上界） | **3** | >1 | 同上；3 = 距离比 √3，以内照实修正（§3.2） |
+| Jacobian 朝向轴丢弃带（上界） | **9** | >1 | 同上；9 ⟺ 两侧之一离样本切平面不足 6.4°（§3.2） |
+| Jacobian 朝向轴钳制带（上界） | **3** | >1 | 同上；3 ⟺ 一侧正对时另一侧最多离法向 70.5°（§3.2） |
 | `enableFinalVisibility` | true | bool | resolve 追一根 |
 | `enableFinalMIS` | **true** | bool | resolve 的三次方混合 |
 | `kMISRoughness` | **0.3** | 常量 | final MIS 的"粗糙版" BRDF |
@@ -1062,7 +1103,9 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode` ← **spatial 组**；
 `enableFinalVisibility` / `enableFinalMIS` ← **final shading 组**。不来自这三组的：`kMISRoughness` / `kMaxBrdfValue` /
 材质相似阈值 / 最小粗糙度（final shading 与材质模块里的具名常量，§2.8 与 §3.4 引用）、
-每像素候选数 K（本仓配置键）、`TMin`（射线地板，§2.9）、打包位宽（§2.2/§2.4）。
+每像素候选数 K（本仓配置键）、`TMin`（射线地板，§2.9）、打包位宽（§2.2/§2.4）、
+**Jacobian 两条失配轴的四个上界**（本仓自定的处置参数，几何含义逐条见 §3.2；§9 第 33 行记着
+它替换掉了什么）。
 
 ---
 
@@ -1144,9 +1187,10 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | `t̂ = 0` 但 `M > 0`（全部候选切向/全黑） | 同上：`weightSum = 0`。**不要**写显式分支退回朴素归一化（那条等式已经成立，分支会把等式藏起来） |
 | `p = 0`（候选方向在接收面背后） | `Make` 里 `weightSum = pdf > 0 ? 1/pdf : 0`，候选权重 0 ⟹ 不参与选择、不贡献 |
 | `weightSum` 为 Inf/NaN（从历史读回） | 规格：**丢弃整条 reservoir**。本仓未实现（§9） |
-| Jacobian 非有限 / 退化（旧接收面切向） | `J = 0` ⟹ 被 `J < 0.1` 丢弃（该历史/邻居不可用） |
-| `J > 10` 或 `< 1/10` | 丢弃该历史/邻居（不钳） |
-| `J ∈ [0.1, 10]` | 钳到 `[1/3, 3]` 后使用 |
+| Jacobian 非有限 / 退化（两侧至少一侧没朝向样本：背面或恰切向） | `F_d`、`F_c`、`J` 三条一起写 **0** ⟹ 0 落在两条带 `[1/9, 9]` 之外 ⟹ 被丢弃（该历史/邻居不可用）。🔴 不要给 1 |
+| `F_d`（距离轴）∉ `[1/9, 9]` | 丢弃该历史/邻居（不钳）——距离比超出 3 倍 |
+| `F_c`（朝向轴）∉ `[1/9, 9]` | 丢弃该历史/邻居（不钳）——两侧之中有一侧离样本切平面不足 6.4° |
+| `F_d`、`F_c` 都在 `[1/9, 9]` 内 | 各自钳到 `[1/3, 3]` 后**相乘**使用 ⟹ 乘进 `weightSum` 的 `J ∈ [1/9, 9]` |
 | 邻居/历史像素越界 | 该候选跳过（不写、不读）。GI spatial 先反射夹回；反射后仍越界 ⟹ 表面判据返回 invalid。GI temporal **不反射**（历史图里没有"这一帧的另一个像素"可以对映，反射一次仍出界由表面判据兜住） |
 | 重投影在上一帧相机背后（`(prevViewProj·P).w ≤ 0`） | GI temporal：**整帧不用历史**（原样写 cur）——几何判据的参考量本身就是垃圾，任何"通过"都不可信。旧口径在这里会不校验地接进本像素历史，**已改**（§3.2.2） |
 | 邻居/历史表面为天空 | 同"越界"：跳过 |
@@ -1226,6 +1270,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 30 | 沸腾过滤（boiling filter） | 规格不写（**公开论文没有这条机制**）；参考实现在画质问题之后补的 firefly 抑制：temporal 合并之后按"组内非零权重平均 × `10/clamp(strength,1e-6,1)−9`"（默认 `strength = 0.2` ⟹ 41 倍）清空高权重 reservoir，GI 权重 = `lum(radiance)·weightSum`、DI 权重 = `weightSum` | **已删除（2026-11-13）**：两个 temporal pass 的 `groupshared` 归约、两条 barrier、清空处置、push 两格与配置两键（`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）全部移除；判据函数（`restirGiShouldBoil` / `restirGiBoilingWeight` / `diReservoirShouldBoil` / `diReservoirBoilingWeight`）一并删除。push 尺寸：`RestirTemporalPush` 40B → 32B、`RtgiDiTemporalPush` 32B → 24B | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**出现 firefly 且自研方案有读数时**（先有本仓自己的画质结论 + 一条能红的判据，不要按参考实现的阈值形状抄回来） | `restir_gi.slang`、`rtgi_di_reservoir.slang`、`restir_temporal.comp.slang`、`rtgi_di_temporal.comp.slang`；反向锚点 = `tests/test_restir_gi.cppm` |
 | 31 | DI 可见性复用 + `age` 的可见性年龄语义 | **论文口径：reservoir 只有 `(灯, uv, 权重, M)`；final 每帧对选中样本追一根可见性射线，没有任何复用窗口。** 参考实现另存可见性三通道（6/8 位量化）+ 屏幕距离 + "可见性几帧前生成"的年龄，final 先按 `age ∈ (0,4] && \|spatialDistance\| < 16` 复用、命中不追 | **已删除（2026-11-13）**：reservoir 字段回到 `lightIndex / sampleUV / weightSum / M / targetPdf / age`（`res1 = (M, age, 0, 0)`）；`diReservoirStoreVisibility` / `diReservoirReuseVisibility`、可见性量化常量、spatial 的 `spatialDistance +=`、final 的复用分支与 `enableVisibilityShortcut`（含配置键 `rtgi.di_visibility_shortcut`）全部移除；`age` 改为**样本年龄**（initial 0、temporal +1），并新增本仓自定的 `kMaxSampleAge = 32` 上限 | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**可见性复用重新实现且自带偏置说明时**（先有一次能红的画质读数；只加参数/阈值不算接回） | `rtgi_di_reservoir.slang`、`rtgi_di_initial.comp.slang`、`rtgi_di_temporal.comp.slang`、`rtgi_di_spatial.comp.slang`、`rtgi_di_final.comp.slang`、`rgl/frame/rtgi_di*.cppm`、`rgl/base/runtime_config*.cppm`；反向锚点 = `tests/test_restir_gi.cppm` / `tests/test_restir_gi_algebra.cppm` |
 | 32 | GI spatial 的邻居选取 | 从预生成的低差异圆盘表里**连续取 N 项**，表项的二维值直接当偏移（起点每帧每像素随机；一批之内的方向差**没有任何保证**——实测连续 8 项的一批内最小方向差中位只有 7.7°） | **已换成本仓设计（2026-11-13）**：半径侧照旧吃同一张表（`r_i = \|table[(startIdx+i)&8191]\|`，每个邻居的边际分布逐位不变），方向侧换成**扇区分层**——整圈按 `numSamples` 等分、第 i 个邻居只在第 i 个扇区的**中间一半**里抖、整张扇形再被每帧每像素的相位旋转 ⟹ 方向差的硬下界 = 180°/`numSamples`。另加一条判点：**截断后落回本像素的邻居不算邻居**（表里 13/8192 项如此，否则同一条 reservoir 被 `Combine` 两次、`M` 双计）。不做提前停、不按由近及远排（理由 → §3.3） | **本仓自定**（选取规则是工程选择而不是事实；§2.7 / §3.3 已同步成本仓口径） | `restir_spatial.comp.slang::makeSpatialBatch` / `neighborPixel`；判据 = `tests/test_restir_gi.cppm` 的「spatial 邻居选取」用例 + 「restir gi 源树契约」②a′ 那组；读数 → `docs/restir_cleanroom_plan.md` §10.11 |
+| 33 | Jacobian 的丢弃 / 钳制策略 | 只对**合成值**判一次界：`J > 10` 或 `J < 1/10` ⟹ 丢弃，否则把 `J` 钳到 `[1/3, 3]`。一个数同时代表"样本离两个接收面远近差多少"与"两个接收面看它的角度差多少" | **已换成本仓设计（2026-11-13）**：先拆成两条失配轴——**距离轴** `F_d = d²_old/d²_new`、**朝向轴** `F_c = cos_new/cos_old`——**各自** `[1/9, 9]` 丢弃、**各自** `[1/3, 3]` 钳制，再把钳过的两轴相乘（合成使用范围 `J ∈ [1/9, 9]`）。退化答案改成**两侧各自 `cos > 0`** 的显式朝向判点：⚠ 这**不改判决**（旧写法 `saturate` 把背对压成 0 ⟹ 分母 ≤ 0 命中同一条退化分支，也是丢），改的是**理由的形态**——"两侧都看得见样本"本来就是复用的前提，藏在一次 clamp 里就看不出它是判点，而一旦有人把它"简化"成只判一个符号，两个负号相消就会让背面两侧给出一个落在带内的正数比值；退化仍给 0，而 0 落在两条带之外 ⟹ 必然被丢。带口判式写成"两个方向都成立"，NaN 结构上进不去（旧写法要靠上游 `isfinite` 兜） | **本仓自定**（乘积把两种性质不同的失配读成同一个数：距离差 3 倍 = 大概率不是同一块表面 ⟹ 该丢；朝向差 3 倍 = 掠射，常常完全合法 ⟹ 该留、至多钳。分开定界才各自有数、各自能归因。四条界各自的几何 → §3.2 那张表 + §5.2 四行。代价说清：合成值的使用范围由 `[1/3, 3]` 放宽到 `[1/9, 9]`） | `restir_gi.slang::restirGiJacobian` / `restirGiKeepJacobian` / `restirGiWithinFactorBand` 与四枚 `kJacobian*` 常量；判据 = `tests/test_restir_gi_algebra.cppm` op13（10 档真模块对拍，含三档"与乘积口径判决/数值不同"、一档"两轴都带内 ⟹ 不钳"、与"两侧都在背面"档）+ `tests/test_restir_gi.cppm` 的同名 CPU 镜像与源树锚点；读数 → `docs/restir_cleanroom_plan.md` §10.12 |
 
 ---
 

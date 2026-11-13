@@ -93,6 +93,9 @@
 //   · 换接收面时，链上唯一的重加权因子是 `restirGiJacobian`
 //     `J = [cos_new/d²_new] / [cos_orig/d²_orig]` —— 它是**立体角测度比**（`cos/d²` 正是
 //     "接收面处每单位样本面积张的立体角"，sr·m⁻²），规格 §3.1 按 `p = cos/π`（sr⁻¹）定义它。
+//     ⚠ 它**算**的时候由两条失配轴合成（距离 `d²_orig/d²_new` × 朝向 `cos_new/cos_orig`），
+//     两条轴的丢弃/钳制界各自独立（规格 §3.2）；**乘进 `weightSum` 的仍是那一个合成数**，
+//     所以下面几句关于"J 是一个测度比"的论证不受影响。
 //   · 于是 `weightSum · J` 的量纲对账要求 `weightSum` 本身是 **sr**（= 1/真密度）。
 //     存 `1/cos`（无量纲）时，`J` 里那个"每球面度"的含义没有承接者：两个接收面之间的
 //     测度换算被**静默丢掉了一个常数**，而这一刀之后连"全局常数相消"这层遮羞布也没了
@@ -783,16 +786,44 @@ RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m)
 // 出处：规格 §3.2（Jacobian 的定义与 `ValidateJacobian` 判据）与 §2.9（射线）。下面三个函数
 // 是那两节的可执行落点。
 
-/// 接收面空间改变时的**立体角测度比**（规格 §3.2 的 Jacobian 定义）。
+// ── Jacobian 的两条失配轴：四条界（规格 §3.2「两条失配轴各自定界」）───────────────────────
+// 距离轴的单位是**立体角比**（两个 d² 之比），所以「两个接收面离样本远近差 3 倍」在这里是 9。
+// 朝向轴没有平方，比值的分子分母就是两个余弦。四条界各自独立成常量：两条轴判的是两种病，
+// 任何一条想单独挪动都不该被迫改动另一条（数值 → 几何情形的对照，规格 §3.2 那节逐条给了）。
+static const float kJacobianDistDiscard = 9.0;  // 距离比 3 倍 = 立体角差 9 倍
+static const float kJacobianDistClamp = 3.0;    // 立体角差 3 倍以内照实修正
+static const float kJacobianCosDiscard = 9.0;   // 另一侧 cos < 1/9 ⟺ 离样本法向 > 83.6°
+static const float kJacobianCosClamp = 3.0;     // 另一侧最多离样本法向 70.5°
+
+/// 一条历史/邻居样本相对**两个接收面**的失配两因子（规格 §3.2）。
 ///
-/// `J = [cos_new/d²_new] / [cos_orig/d²_orig]`，其中 cos 是**样本表面法向**与"样本→接收面"
-/// 方向夹角的 clamp，d 是样本到接收面的距离。`cos/d²` 正是"接收面处每单位样本面积张的立体角"
-/// ⟹ J = 两个接收面各自的立体角测度之比 = 把"按旧接收面的方向密度采样"换成"按新接收面"
-/// 所需的测度修正（文件头推论 ② 的那一半）。
+/// 🔴 **为什么拆成两个数而不是一个乘积**：乘积把两种性质不同的失配读成同一个数。距离差 3 倍
+///   （大概率不是同一块表面 ⟹ 该丢）在这条轴上是 9，朝向差 3 倍（掠射，常常完全合法 ⟹ 该留、
+///   至多钳）在这条轴上是 3 —— 而它们**混进同一个乘积**之后，一个 9 倍的 `J` 既可能全部来自
+///   距离（9 × 1），也可能来自距离 3 倍 × 朝向 3 倍（3 × 3），一条判据对这两种给同一个判决。
+///   拆开后每条轴只回答一个问题，而"为什么是这个数"能落到一句几何话上
+///   （见上面四枚常量的注释与规格 §3.2）。
+/// 🔴 **乘积仍是同一个 J**（`dist · cos` 逐项展开就是 `[cos_cur/d²_cur]/[cos_prev/d²_prev]`），
+///   换的是**处置策略**，不是测度口径 —— 与 `cosToSolidAnglePdf` 的同源关系一个字没动。
+struct RestirGiJacobian
+{
+    float dist;   ///< 距离（立体角）因子 `d²_prev / d²_cur`；> 1 = 样本离当前面更近
+    float cos;    ///< 朝向因子 `cos_cur / cos_prev`；> 1 = 样本更正面地朝向当前面
+    float value;  ///< 合成测度比 `dist · cos`；🔴 退化 = **0**（不是 1，见 `restirGiJacobian`）
+};
+
+/// 失配**两因子**本体（只算，不判不钳；判与钳在 `restirGiKeepJacobian`）。
 ///
-/// 🔴 **J 与 `cosToSolidAnglePdf` 是同一个测度口径的两半**：J 无量纲、把"每 sr"从一个接收面
-/// 换算到另一个，而 `weightSum = 1/p` 必须**带 sr**这个乘法才成立。p 取无量纲 `cos` 时，
-/// 这一乘就失去承接者（文件头「为什么密度必须是真立体角密度」那条是这件事的唯一论述处）。
+/// `dist = d²_prev/d²_cur`、`cos = cos_cur/cos_prev`，两者无量纲，合成
+/// `value = dist · cos = [cos_cur/d²_cur] / [cos_prev/d²_prev]` —— 规格 §3.2 的那个**立体角
+/// 测度比**，逐式同一个量，只是分开算。其中 cos 是**样本表面法向**与"样本→接收面"方向夹角
+/// 的余弦，d 是样本到接收面的距离；`cos/d²` 正是"接收面处每单位样本面积张的立体角"
+/// ⟹ 合成值 = 两个接收面各自的立体角测度之比 = 把"按旧接收面的方向密度采样"换成
+/// "按新接收面"所需的测度修正（文件头推论 ② 的那一半）。
+///
+/// 🔴 **`value` 与 `cosToSolidAnglePdf` 是同一个测度口径的两半**：`value` 无量纲、把"每 sr"
+/// 从一个接收面换算到另一个，而 `weightSum = 1/p` 必须**带 sr**这个乘法才成立。p 取无量纲
+/// `cos` 时，这一乘就失去承接者（文件头「为什么密度必须是真立体角密度」那条是这件事的唯一论述处）。
 ///
 /// @param currentPrimaryPos 当前帧主表面点（新接收面）
 /// @param prevPrimaryPos    上一帧主表面点（旧接收面）。🔴 第 2.5 段起它**读自上一帧 G-buffer
@@ -802,51 +833,80 @@ RestirGiSurface restirGiUnpackSurface(float4 p, float4 n, float4 m)
 ///                          → 那份文件头）。
 /// @param samplePos         reservoir 里的次级表面点
 /// @param sampleNormal      次级表面法向（天空样本存的是 `-dir`，见 `restirGiSkyDir`）
-/// @return 测度比；**退化（分母 ≤ 0 / 结果 NaN 或 Inf）时返回 0**，与
-///         规格 §3.2「J 非有限 ⟹ J = 0」同形。
+/// @return 两因子 + 合成值。**退化时三个字段全 0**：退化 = 至少一侧的 cos ≤ 0（该接收面在样本
+///         法向的**背面**或恰在切平面里）/ 任何一步算出 NaN 或 Inf，与规格 §3.2「J 非有限
+///         ⟹ J = 0」同形。
 ///         🔴 这里**不**返回 1：返回 1 = "测度比没有定义"被读成"测度比是 1"，于是那条样本
 ///         带着**旧接收面的** `weightSum` 原封不动进当前像素 —— 而当前像素把它当成"按我的
 ///         密度抽出来的"，偏置直接进均值（旧版就是这么写的，读数见 `docs/restir_standard_adoption.md`）。
-///         返回 0 会被下面的 `restirGiKeepJacobian`（阈值 `j < 1/10`）**丢弃**，
-///         也就是"这条历史/邻居不可用"—— 那是退化时唯一诚实的答案：宁可少一条复用，
-///         不要一条测度算不出来的复用。
-float restirGiJacobian(float3 currentPrimaryPos, float3 prevPrimaryPos, float3 samplePos,
-    float3 sampleNormal)
+///         给 0 会被下面的 `restirGiKeepJacobian`（两条带都不含 0）**丢弃**，也就是"这条历史/
+///         邻居不可用"—— 那是退化时唯一诚实的答案：宁可少一条复用，不要一条测度算不出来的复用。
+RestirGiJacobian restirGiJacobian(float3 currentPrimaryPos, float3 prevPrimaryPos,
+    float3 samplePos, float3 sampleNormal)
 {
+    // 退化答案：三个字段一起 0（0 不是"权重为零的修正"，是**丢弃哨兵**，见 @return）。
+    RestirGiJacobian dropped;
+    dropped.dist = 0.0;
+    dropped.cos = 0.0;
+    dropped.value = 0.0;
+
     // 逐接收面：cos(样本法向, 样本→接收面) 与 距离²。
     const float3 toCur = currentPrimaryPos - samplePos;
     const float3 toPrev = prevPrimaryPos - samplePos;
     const float dCur2 = max(dot(toCur, toCur), 1e-8);
     const float dPrev2 = max(dot(toPrev, toPrev), 1e-8);
-    const float cosCur = saturate(dot(sampleNormal, toCur * rsqrt(dCur2)));
-    const float cosPrev = saturate(dot(sampleNormal, toPrev * rsqrt(dPrev2)));
-    const float numerator = cosCur * dPrev2;
-    const float denominator = cosPrev * dCur2;
-    // 旧接收面恰在样本切向（cosPrev = 0）：测度比没有定义 ⟹ 0 = 交给 validate 丢弃（见 @return）。
-    if (denominator <= 0.0)
-        return 0.0;
-    const float j = numerator / denominator;
-    // NaN/Inf 护栏同一条：给 0 而不是给 1（d² 已 clamp，但 cos 可能同为 0 ⟹ 0/0 = NaN）。
-    return isfinite(j) ? j : 0.0;
+    // 🔴 两侧的 cos 都**必须 > 0**：这是"该不该复用"的**物理前提**（两侧都看得见这个样本，
+    //   它的测度比才有意义），不是一次数值保护。旧写法在这里 saturate，把"背对"与"恰切向"
+    //   压成 0、再靠合成值的下界把它们丢掉 —— 判决结果一字不变，但那句前提被藏进了一次
+    //   clamp，读代码的人看不出它是判点。本刀显式化。
+    // ⚠ 判式写 `!(x > 0.0)` 而不是 `x <= 0.0`：后者对 NaN 恒假 ⟹ 非有限方向会漏过去。
+    const float cosCur = dot(sampleNormal, toCur * rsqrt(dCur2));
+    const float cosPrev = dot(sampleNormal, toPrev * rsqrt(dPrev2));
+    if (!(cosCur > 0.0) || !(cosPrev > 0.0))
+        return dropped;
+
+    RestirGiJacobian j;
+    j.dist = dPrev2 / dCur2;
+    j.cos = cosCur / cosPrev;
+    if (!isfinite(j.dist) || !isfinite(j.cos))
+        return dropped;
+    j.value = j.dist * j.cos;
+    // d² 已 clamp，但两个 cos 同为极小值时 `cosCur/cosPrev` 仍可能给出 Inf/NaN ⟹ 同一条
+    // 退化答案（给 0 而不是给 1）。
+    return isfinite(j.value) ? j : dropped;
 }
 
-/// 测度比的**合法性判点 + 就地钳制**（规格 §3.2 里跟着 Jacobian 的那条判据）。
-/// @return false = 两个接收面的立体角差得太远，**丢弃这条历史/邻居**（不钳：钳了就是把一个
-///         可能来自完全不同表面的样本硬接进来，那是鬼影的直接来源）
-/// @param j 只在返回 true 时才被就地钳到 [1/3, 3]（丢弃阈值比钳制范围宽，留出
-///         "方向对但幅度大"的余量；返回 false 时调用点直接丢掉它，不读这个值）
-/// 🔴 上界与下界**各判一条**而不是写成一个 `||` 式子：两条边在实测里的失效形态不同
-///    （上界拦"邻居那个面几乎切向"、下界同时兼作 `restirGiJacobian` 退化给的那个 **0** 的
-///    丢弃判据），分开写才看得出动了哪一边。
-/// 🔴 它与 `restirGiJacobian` 是**一对**（算 + 判），改任何一边的退化语义必须同时看另一边。
-bool restirGiKeepJacobian(inout float j)
+/// 一个失配因子是否落在 `[1/上界, 上界]` 这条**关于 1 乘法对称**的带里。
+/// 🔴 判式必须是「两个方向都成立」，不许写成 `f < a || f > b` 的取反形态：后者对 NaN 恒
+///    假 ⟹ NaN 被放行（NaN 与任何数比较都是 false）。旧口径的 NaN 是靠**上游算子**的
+///    isfinite 护栏兜住的（跨函数依赖），现在这条带自己就堵得住。
+bool restirGiWithinFactorBand(float factor, float limit)
 {
-    if (j > 10.0)
+    return factor >= 1.0 / limit && factor <= limit;
+}
+
+/// 两条失配轴的**合法性判点 + 就地钳制**，并把钳制后的合成值写回 `j.value`
+/// （规格 §3.2 里跟着 Jacobian 的那条判据）。
+/// @return false = 任一条轴超出自己的丢弃带 ⟹ **丢弃这条历史/邻居**（不钳：钳了就是把一个
+///         可能来自完全不同表面的样本硬接进来，那是鬼影的直接来源）
+/// @param j 只在返回 true 时才被就地钳制（三条字段同时更新：两条因子 + 由它们重新合成的
+///         `value`）；返回 false 时调用点直接丢掉它，不读这些值
+/// 🔴 **两条轴各自判、各自钳**，不许合并成对乘积的一次判断：距离轴的病是"这大概不是同一块
+///    面"，朝向轴的病是"掠射处测度比发散"，同一条带喂不了两种病；而分开判之后，"这条被拒"
+///    才归得清因（拒在哪条轴 = 哪一种几何）。每条轴的**丢弃带比钳制带宽**，留出"方向对但
+///    幅度大"的余量（超出钳制界的照收，只是不再让它继续放大权重）。
+/// 🔴 它与 `restirGiJacobian` 是**一对**（算 + 判）：退化给的那三个 **0** 必须由这里的两条带
+///    丢掉（0 落在 `[1/9, 9]` 之外）。改任何一边的退化语义必须同时看另一边。
+bool restirGiKeepJacobian(inout RestirGiJacobian j)
+{
+    if (!restirGiWithinFactorBand(j.dist, kJacobianDistDiscard))
         return false;
-    if (j < 1.0 / 10.0)
+    if (!restirGiWithinFactorBand(j.cos, kJacobianCosDiscard))
         return false;
-    j = clamp(j, 1.0 / 3.0, 3.0);
-    return true;
+    j.dist = clamp(j.dist, 1.0 / kJacobianDistClamp, kJacobianDistClamp);
+    j.cos = clamp(j.cos, 1.0 / kJacobianCosClamp, kJacobianCosClamp);
+    j.value = j.dist * j.cos;
+    return isfinite(j.value);
 }
 
 /// 天空样本的**精确**方向。
