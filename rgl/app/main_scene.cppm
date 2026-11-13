@@ -588,7 +588,6 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool rtgiRestirSpatial,
 							  uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 							  uint32_t rtgiRestirHistory,
-							  bool rtgiBoilingFilter, float rtgiBoilingFilterStrength,
 							  bool rtgiNrdShape, bool rtgiNrdExternal, bool rtgiDi,
 							  bool rtgiDiPairwise, bool rtgiDiVisibilityShortcut,
 							  std::optional<uint32_t> rtaoTlasSlot,
@@ -709,8 +708,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
-		rtgiRestirHistory, rtgiBoilingFilter, rtgiBoilingFilterStrength,
-		rtgiNrdShape, rtgiNrdExternal);
+		rtgiRestirHistory, rtgiNrdShape, rtgiNrdExternal);
 	// ReSTIR DI Stage 4b：门 `rtgi.di` 开且图里落了四条 DI pass 才注册节点体。与实时 GI
 	// **独立**（DI 只要求 rtgi.enabled 的 TLAS，不要求 rtgi.realtime），所以它不吃上面那个
 	// `rtgiBake` 门（那个指针兼任实时链门），而吃 `diBake`（= rtgiEnabled ? &rtgiBake : nullptr）。

@@ -1139,73 +1139,56 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	}
 }
 
-TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键（默认 true/0.2 = 规格 §5.2 的默认档；显式关读得出；无扁平键双读）") {
-	// 被测 = readRtgiBlock 的 `readBoolKey(rtgi, "boiling_filter")` +
-	// `readFloatKey(rtgi, "boiling_filter_strength")`。形态先例逐字 = 上面 meshlet 块那条
-	// （缺块/缺键 = 保持成员默认，🔴 **不** fail-fast —— 本块的 restir_* 全是这个边界，
-	//  fail-fast 只留给"静默回落会让人误以为开着"的键，如 aa / gi_source）。
-	// 变异红线声明：
-	//   ① 成员默认翻成 false / 0.5 → 「成员初始化」与「缺块回落」两条断言红
-	//     （出厂 restir 关，所以这**不**动四枚逐位锚；红的是"标准默认档被换掉了"）。
-	//   ② 解析器漏读键 / 键名打错 → 「显式关掉」与「显式改强度」两条红
-	//     （🔴 探针值刻意取**与默认相反**的那一侧：默认 true 就探 false、默认 0.2 就探 0.75，
-	//     否则"键被忽略"与"键被读到"给出同一个数 = 用例失去判别力，那是翻默认最常留的假绿）。
-	//   ③ 加了扁平键双读兼容（顶层 boiling_filter）→ 「顶层写什么都不发生」那条红。
-	//   ④ strength 被误读成整数（`asUint32`）→ 0.75 那档读不出来 = 保默认 0.2 ⟹ ② 的红。
-	{  // 成员初始化默认路径（不看 lua 文件）
-		CHECK(RuntimeConfig{}.rtgiBoilingFilter == true);
-		CHECK(RuntimeConfig{}.rtgiBoilingFilterStrength == 0.2f);
-	}
-	{  // 缺块 = 出厂默认（两枚都是规格 §5.2 的默认档）
-		TempLua f("rt_boil_default", "return {}\n");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilter == true);
-		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
-	}
-	{  // 块内键名命中：显式**关掉**（探针值与默认相反）
-		TempLua f("rt_boil_off", R"lua(return { rtgi = { boiling_filter = false } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilter == false);
-		// 反向半边：关过滤**不许**顺手改强度（两枚键各自独立，合读 = 一处漏读被另一处掩盖）
-		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
-	}
-	{  // 块内键名命中：显式改强度（float，不是整数）
-		TempLua f("rt_boil_strength",
-			R"lua(return { rtgi = { boiling_filter_strength = 0.75 } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilterStrength == 0.75f);
-		CHECK(r->rtgiBoilingFilter == true);   // 门不被强度带着走
-	}
-	{  // 两枚同时命中（装配层透传的就是这两枚，这里确认解析层不互相覆盖）
-		TempLua f("rt_boil_both",
-			R"lua(return { rtgi = { boiling_filter = false, boiling_filter_strength = 1.0 } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilter == false);
-		CHECK(r->rtgiBoilingFilterStrength == 1.0f);
-	}
-	{  // **没有**扁平键的兼容双读（两个真相源 = 本项目反复登记的反模式）
-		TempLua f("rt_boil_flat", R"lua(return { boiling_filter = false })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilter == true);
-	}
-	{  // 类型不对 = 保持默认、不报错（与 readBoolKey/readFloatKey 的边界逐字相同）
-		TempLua f("rt_boil_badtype",
-			R"lua(return { rtgi = { boiling_filter = "yes", boiling_filter_strength = "0.5" } })lua");
-		auto r = loadRuntimeConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		CHECK(r->rtgiBoilingFilter == true);
-		CHECK(r->rtgiBoilingFilterStrength == 0.2f);
-	}
+TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 也读不出，只剩未知键 lint 出声") {
+	// 2026-11-13 删掉沸腾过滤（参考实现特有的 firefly 抑制，公开论文没有；判决 = scope cut，
+	// 规格 §9 第 30 行）⟹ `RuntimeConfig` 不再有 `rtgiBoilingFilter` /
+	// `rtgiBoilingFilterStrength` 两枚成员，`readRtgiBlock` 也不再读那两个键。
+	//
+	// 本用例钉的是**删除落到解析面**这件事，形状沿用本文件既有的"反向用例 + 阳性锚点"：
+	//  ① 键表（`runtimeConfigKnownKeys()`，门 lint 与覆盖率断言的真相源）里没有那两个键名；
+	//  ② 把它们写进 lua **不报错、也不产生任何效果**（`restir_history` 仍是默认 8 ⟹ 那两个键
+	//     没有悄悄接回某个字段）；
+	//  ③ `trace.read`（解析器实际问过的键）里没有它们，而 `trace.present`（文件里出现的键）
+	//     里**有**——这正是未知键 lint 的输入，于是
+	//  ④ 启动日志里逐条点名"未知键 'rtgi.boiling_filter'"。
+	// ③④ 一起才有判别力：只钉 ① 的话，"键没有登记但也没人拦"这种半吊子状态照样绿。
+	//
+	// 变异红线：
+	//  ① 有人把两个键加回键表 → 断言 ① 红（`runtimeConfigKnownKeys` 命中）。
+	//  ② 有人把 `readBoolKey(rtgi, "boiling_filter", …)` 抄回解析器 → 卷宗里那句
+	//     `trace.read` 命中（③ 红），而 **如果连成员一起接回来**，① 也会红（新键必须登记）。
+	//  ③ 未知键 lint 被摘掉（collectPresentKeys / lintUnknownRuntimeKeys 不跑）→ ④ 红。
+	const auto known = runtimeConfigKnownKeys();
+	CHECK(std::ranges::find(known, "rtgi.boiling_filter") == known.end());
+	CHECK(std::ranges::find(known, "rtgi.boiling_filter_strength") == known.end());
+	// 阳性锚点：键表本身非空且仍含相邻的两个 restir 键（"表读空了"不许让上面两条恒真）。
+	CHECK(std::ranges::find(known, "rtgi.restir_history") != known.end());
+	CHECK(std::ranges::find(known, "rtgi.restir_spatial_radius") != known.end());
+
+	LogTailer log;
+	TempLua f("rt_boil_gone",
+		R"lua(return { rtgi = { boiling_filter = false, boiling_filter_strength = 0.75 } })lua");
+	RuntimeKeyTrace trace;
+	auto r = loadRuntimeConfig(f.pathStr(), &trace);
+	REQUIRE(r.has_value());   // 不 fail-fast：它就是两个没人读的键
+	// ② 没有字段可读 ⟹ 钉"别的字段没被这两个键带偏"（默认值仍是 8，见上面那条默认档用例）。
+	CHECK(r->rtgiRestirHistory == 8u);
+	CHECK(r->rtgiRestir == false);
+	// ③ 解析器**没有问**这两个键（问过就会进 read），但文件里确实有（进 present）。
+	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter") == trace.read.end());
+	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter_strength") == trace.read.end());
+	CHECK(std::ranges::find(trace.present, "rtgi.boiling_filter") != trace.present.end());
+	CHECK(std::ranges::find(trace.present, "rtgi.boiling_filter_strength")
+		!= trace.present.end());
+	// ④ 未知键 lint 逐条点名（这是配置侧**唯一**的出声形态：删掉的键不会静默生效）。
+	const std::string delta = log.delta();
+	CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.boiling_filter"));
+	CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.boiling_filter_strength"));
 }
 
 TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格 §5.2 的默认档；显式覆盖读得出；无扁平键双读）") {
 	// 被测 = readRtgiBlock 的 `rtgi["restir_spatial_samples"].asUint32()` +
-	// `readFloatKey(rtgi, "restir_spatial_radius")`。形态先例逐字 = 上面沸腾过滤那条
+	// `readFloatKey(rtgi, "restir_spatial_radius")`。形态先例逐字 = 上面 `restir_history` 那条
 	//（缺块/缺键 = 保持成员默认，🔴 **不** fail-fast —— 本块的 restir_* 全是这个边界）。
 	// 默认值出处 = 规格 §5.2 的 spatial 组
 	//（`numSamples = 2`、`samplingRadius = 32.0f`），**不是**本仓定的数。

@@ -320,10 +320,8 @@ namespace RGL {
         uint32_t historyValid;
         float tMax;
         uint32_t historyWindow;
-        uint32_t boilingEnabled;
-        float boilingStrength;
     };
-    static_assert(sizeof(RestirTemporalPush) == 40, "Size of C++ struct RestirTemporalPush does not match shader reflection!");
+    static_assert(sizeof(RestirTemporalPush) == 32, "Size of C++ struct RestirTemporalPush does not match shader reflection!");
     static_assert(offsetof(RestirTemporalPush, halfW) == 4, "Field RestirTemporalPush.halfW offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirTemporalPush, halfH) == 8, "Field RestirTemporalPush.halfH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirTemporalPush, fullW) == 12, "Field RestirTemporalPush.fullW offset does not match shader reflection (scalar layout drift!)");
@@ -331,8 +329,6 @@ namespace RGL {
     static_assert(offsetof(RestirTemporalPush, historyValid) == 20, "Field RestirTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirTemporalPush, tMax) == 24, "Field RestirTemporalPush.tMax offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirTemporalPush, historyWindow) == 28, "Field RestirTemporalPush.historyWindow offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RestirTemporalPush, boilingEnabled) == 32, "Field RestirTemporalPush.boilingEnabled offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RestirTemporalPush, boilingStrength) == 36, "Field RestirTemporalPush.boilingStrength offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtGtBouncePush {
         uint32_t probeCount;
@@ -456,17 +452,13 @@ namespace RGL {
         uint32_t maxHistoryLength;
         uint32_t historyValid;
         uint32_t enablePermutationSampling;
-        uint32_t boilingEnabled;
-        float boilingStrength;
     };
-    static_assert(sizeof(RtgiDiTemporalPush) == 32, "Size of C++ struct RtgiDiTemporalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiTemporalPush) == 24, "Size of C++ struct RtgiDiTemporalPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiTemporalPush, fullH) == 4, "Field RtgiDiTemporalPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, frameIndex) == 8, "Field RtgiDiTemporalPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, maxHistoryLength) == 12, "Field RtgiDiTemporalPush.maxHistoryLength offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, historyValid) == 16, "Field RtgiDiTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, enablePermutationSampling) == 20, "Field RtgiDiTemporalPush.enablePermutationSampling offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiTemporalPush, boilingEnabled) == 24, "Field RtgiDiTemporalPush.boilingEnabled offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiTemporalPush, boilingStrength) == 28, "Field RtgiDiTemporalPush.boilingStrength offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiHistoryFixPush {
         uint32_t halfW;

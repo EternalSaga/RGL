@@ -122,12 +122,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	// ReSTIR 时域窗长（默认 8 = 带时域复用，合法域 0..20；判点在唯一消费点 RtgiRestirTemporal）。
 	// 全文 → `RuntimeConfig::rtgiRestirHistory` 声明处。
 	"rtgi.restir_history",
-	// ReSTIR 沸腾过滤门（默认 **true** = 规格 §5.2 的默认档，住在 `rtgi.restir` 之内）。全文 →
-	// `RuntimeConfig::rtgiBoilingFilter` 声明处（含"为什么默认而出厂锚不动"）。
-	"rtgi.boiling_filter",
-	// ReSTIR 沸腾过滤强度（默认 **0.2** ⟹ 阈值 41 倍；合法域 (0,1]，越界由判据 clamp 兜住）。
-	// 全文 → `RuntimeConfig::rtgiBoilingFilterStrength` 声明处。
-	"rtgi.boiling_filter_strength",
+	// 键 `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）；如需再引入，
+	// 走新的自研判据（理由 → `RuntimeConfig` 里那条同名注）。
 	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.restir（判点在 `decorateRtgiTraceOrThrow`，
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。

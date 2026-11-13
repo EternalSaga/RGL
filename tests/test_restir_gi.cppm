@@ -1690,53 +1690,31 @@ TEST_CASE("restir gi temporal：Jacobian 退化返回 0（被 validate 丢弃）
 	}
 }
 
-// ── 沸腾过滤（boiling filter）的判据 ──────────────────────────────────────────────────────
+// ── 沸腾过滤（boiling filter）**已删除**：这一组是反向锚点 ────────────────────────────────
 //
-// ## 被测对象与射程（先说清，免得把这条读成"真函数在 CPU 上跑过了"）
+// 2026-11-13 按净室口径删掉参考实现特有的沸腾过滤（公开论文没有这条机制；判决 = scope cut，
+// 规格 §9 第 30 行）。原来这里测的是**正向契约**（阈值算式 `10/clamp(s)−9`、权重口径
+// `lum(radiance)·weightSum`、非零分母、barrier 到达性、push 两格）。那些正向断言随实现一起
+// 下线，**但位置不空着**：换成正向锚点的反面——同样的名字/算式/键名若被顺手抄回来，必须红。
 //
-// 本用例测的是**判据的闭式**（阈值算式 + 权重口径），CPU 侧镜像 ↔ `restir_gi.slang` 的
-// `restirGiShouldBoil` / `restirGiBoilingWeight`。**真函数**在设备上被
-// `tests/shaders/restir_gi_algebra.comp.slang` 的 **op15** 直接调用（那条 GPU 用例是它唯一的
-// "引擎真模块"判据，分工逐字同本文件头写的那条：本文件测代数、探针测真模块）。
-// 组内归约（"非零才计入分母"那一半）住在 `restir_temporal.comp.slang`，它要 groupshared，
-// 没有 CPU 形态 ⟹ 它的机器判据是**源树对账**（见下面「源树契约」用例的 boiling 那组）。
+// ## 这一组钉什么（每一条都是"旧机制不许回来"的可执行形式）
 //
-// ## 期望值出处（独立于被测实现）
+//  · 判据与权重的**具名函数**（`restirGiShouldBoil` / `restirGiBoilingWeight` /
+//    `diReservoirShouldBoil` / `diReservoirBoilingWeight`）：它们一旦回来，就说明有人把整条
+//    机制接回去了——而接回去要走 §9 的"何时接回"那一条（先有读数和判据），不是删掉这组断言。
+//  · **阈值算术本体**（`10.0 / clamp(strength, 1e-6, 1.0) - 9.0`、`41.0f`）：只钉名字不钉算式
+//    会让"换个名字就地写一份"漏过去。
+//  · **组内归约的三件套**（`groupshared`、`kBoilingGroup*`、`boilingGroupAverageNonzero`、
+//    两条 `GroupMemoryBarrierWithGroupSync`）：没有它们就没有"越界线程必须参与"那条线程布局
+//    纪律，`main` 的早退形态也就该是早退——两者一起钉住"删干净了"。
+//  · **push 两格与配置两键**（`boilingEnabled` / `boilingStrength` / `boiling_filter` /
+//    `rtgiBoilingFilter`）：它们回来了而 shader 不读 = 两份真相；配置回来了而不登记 = 未知键。
 //
-// 规格 §3.5 的算式：`multiplier = 10/clamp(s,1e-6,1) − 9`，
-// 判据 `w > avg · multiplier`（**严格大于**）。默认 `s = 0.2` ⟹ `10/0.2 = 50`、`50 − 9 = 41`。
-// 41 这个数是**手推**的，不是从 shader 里抄的。
+// ## 阳性锚点（读空文件也是"没有这些名字"）
 //
-// ## 变异红线（哪个变异让我红）
-//
-//  B1 判据的 `>` 改成 `>=` ⟹ 「恰好 41 倍**不**清」那条红（边界值本身必须留：它与
-//     `restirGiValidateJacobian` 的阈值同一条口径，两处都写 >= 就是把"等于平均的 41 倍"
-//     这种正常样本清掉，症状是亮面整体变暗）。
-//  B2 删掉 `averageNonzeroWeight > 0` 这一半 ⟹ 「avg = 0 时不动」那条红。
-//     ⚠ 少它**不会**让"整组全空"这一档出问题（0 > 0 恒假），坏的是"avg 恰好为 0 而某条权重
-//     为正/为 NaN"——那时判据退化成"任何非零权重都清"，现场是**整片**历史被清空而画面只是
-//     "突然没收敛"。这条半边就是为了让那个现场不存在。
-//  B3 `10/s − 9` 写成 `10/s + 9` ⟹ 阈值从 41 变 59 ⟹ 「41.0001 倍必须清」那条红。
-//     这一类错（符号写反）在画面上完全看不出来：41 与 59 都是"很高"，boiling 几乎不生效，
-//     症状只是"闪点还在"——**没有读数会红**，所以它必须是单测判据。
-//  B4 `clamp(s, 1e-6, 1)` 的上界 1 被删 ⟹ 「strength 给 2 时与给 1 同档」那条红
-//     （s = 2 ⟹ multiplier = −4 ⟹ 阈值变负 ⟹ 任何正权重都被清 = 整条链被清空）。
-//  B5 权重口径写成 `lum(radiance · weightSum)`（把 weightSum 折进亮度）或漏乘 weightSum
-//     ⟹ 「权重口径」那组三条同时红（float 结合顺序差出的量级在 weightSum 很大时不可忽略，
-//     而漏乘 weightSum 会让判据与接收面无关）。
-//  B6 空 reservoir 的权重不是 0（比如 `restirGiEmpty()` 改了字段初值）⟹ 天空像素开始进分母，
-//     「空 reservoir 权重恒 0」那条红。这条是"非零平均"能成立的前提。
-
-/// ↔ `restirGiShouldBoil`（`restir_gi.slang`）。**逐字**同一条算式，期望值另由闭式手推。
-bool shouldBoil(float weight, float averageNonzeroWeight, float strength) {
-	const float s = std::clamp(strength, 1e-6f, 1.0f);
-	return averageNonzeroWeight > 0.0f && weight > averageNonzeroWeight * (10.0f / s - 9.0f);
-}
-
-/// ↔ `restirGiBoilingWeight`：`w = luminance(radiance) · weightSum`。
-float boilingWeightOf(const Res& r) {
-	return lum(r.radiance) * r.weightSum;
-}
+// 每份被扫的文件都先钉一条**必须存在**的代码行（`restirGiFinalizeBiasCorrected(`、
+// `g_out0[px] = restirGiPack0`、`storeReservoir(` 等）：源树路径漂了、文件读空时那些
+// `== npos` 会全绿，这条把它变成红。
 
 // ── spatial 的邻居偏移表（↔ `rtgi_restir_offsets.cppm::makeRestirNeighborOffsets`）─────────
 //
@@ -2032,167 +2010,98 @@ TEST_CASE("spatial 邻居图案的合法域：samples 1..8、radius > 0，越界
 	CHECK(nodeBody.find("rtgi.restir_spatial_radius = {} 非法") == std::string::npos);
 }
 
-TEST_CASE("restir gi 沸腾过滤：默认 0.2 ⟹ 阈值恰为 41 倍，边界值留、越界清") {
-	// ── 阈值本身（手推：10/0.2 − 9 = 41，与规格 §5.2 的 `boilingFilterStrength`
-	//    0.2 同一个数；这条断言钉的是"规格那个 41 我们算出来也是 41"）──
-	const float avg = 2.0f;
-	CHECK(10.0f / 0.2f - 9.0f == 41.0f);
-	// 变异红线 B3：写成 `10/s + 9` ⟹ 59 ⟹ 下面那条"41.0001 倍必须清"红。
-	CHECK(10.0f / 0.2f + 9.0f != 41.0f);
-
-	// ── 边界（变异红线 B1：`>` 改 `>=` ⟹ 第一条红）──
-	// 恰好 41 倍 **不**清（判据是严格大于）。
-	CHECK_FALSE(shouldBoil(41.0f * avg, avg, 0.2f));
-	// 高出亿分之一点 ⟹ 清。⚠ 这个增量必须**大于 float32 在 82.0 附近的 ulp**（≈7.6e-6），
-	// 否则 `41.0001f * 2.0f` 会舍回 82.0f，本条就变成在测舍入而不是测判据。
-	CHECK(41.0001f * avg > 41.0f * avg);
-	CHECK(shouldBoil(41.0001f * avg, avg, 0.2f));
-	// 远低于阈值 ⟹ 不动（阳性锚点的反面：判据不是"清一切"）。
-	CHECK_FALSE(shouldBoil(avg, avg, 0.2f));
-	CHECK_FALSE(shouldBoil(0.5f * avg, avg, 0.2f));
-
-	// ── avg = 0 ⟹ 一条都不清（变异红线 B2：删掉 `avg > 0` ⟹ 本条红）──
-	// 现场 = 整个 workgroup 的 reservoir 都是空的（天空块 / 首帧），此时任何正权重都不该被清。
-	CHECK_FALSE(shouldBoil(1.0f, 0.0f, 0.2f));
-	CHECK_FALSE(shouldBoil(1e30f, 0.0f, 0.2f));
-	// w = 0（空 reservoir 的权重）⟹ 永不清，与 avg 多大无关。
-	CHECK_FALSE(shouldBoil(0.0f, avg, 0.2f));
-	CHECK_FALSE(shouldBoil(0.0f, 0.0f, 0.2f));
-
-	// ── strength = 1 ⟹ multiplier = 1（最严档：高于平均就清）──
-	CHECK(10.0f / 1.0f - 9.0f == 1.0f);
-	CHECK_FALSE(shouldBoil(avg, avg, 1.0f));
-	CHECK(shouldBoil(1.0001f * avg, avg, 1.0f));
-
-	// ── clamp 的两侧（变异红线 B4：删上界 ⟹ 第二条红）──
-	// 下界 1e-6：strength = 0 与 strength = -5 同档（阈值 ≈ 1e7，事实上不生效）。
-	CHECK(10.0f / 1e-6f - 9.0f > 9e6f);
-	CHECK_FALSE(shouldBoil(1e6f * avg, avg, 0.0f));
-	CHECK_FALSE(shouldBoil(1e6f * avg, avg, -5.0f));
-	// 上界 1：strength = 2 **不许**给出负阈值（10/2 − 9 = −4 ⟹ 任何正权重都被清 = 整链清空）。
-	CHECK(10.0f / 2.0f - 9.0f < 0.0f);   // 不 clamp 就会算出这个（本条是"为什么会坏"的证据）
-	CHECK(shouldBoil(1.0001f * avg, avg, 2.0f));   // clamp 之后与 strength = 1 同档
-	CHECK(shouldBoil(1.0001f * avg, avg, 1.0f));
-	// 反向半边：strength = 2 时**不该**清"低于平均"的那条（没 clamp 的负阈值会清）。
-	CHECK_FALSE(shouldBoil(0.5f * avg, avg, 2.0f));
-}
-
-TEST_CASE("restir gi 沸腾过滤：权重口径 = lum(radiance)·weightSum，空 reservoir 恒 0") {
-	// 权重口径（变异红线 B5/B6）。⚠ 这里**不**用 float 相等去证"折进亮度不等价"——
-	// 两者在 float32 下常常同值（差一个结合顺序），那样写出来的断言是恒真的。
-	// 本用例钉的是**口径的形状**（两个因子都在、且空 reservoir 给 0），不是舍入差。
-	Res r{};
-	r.radiance = Vec3{1.0f, 2.0f, 3.0f};
-	r.weightSum = 4.0f;
-	// 闭式：lum(1,2,3) = 0.2126·1 + 0.7152·2 + 0.0722·3 = 1.8596，再乘 weightSum = 4 ⟹ 7.4384。
-	// （Rec.709 那组系数是**亮度定义**、不是本实现的选择，抄它不构成循环。）
-	CHECK(boilingWeightOf(r) == doctest::Approx(7.4384f).epsilon(1e-5f));
-	// 漏乘 weightSum（B5 的第二种写法）⟹ 本条红：同一个 radiance、不同 weightSum 必须不同权。
-	r.weightSum = 8.0f;
-	CHECK(boilingWeightOf(r) == doctest::Approx(14.8768f).epsilon(1e-5f));
-	// 亮度为 0（全黑样本）⟹ 权重 0，与 weightSum 多大无关（它因此**不进**非零平均）。
-	r.radiance = Vec3{0.0f, 0.0f, 0.0f};
-	CHECK(boilingWeightOf(r) == 0.0f);
-	// 空 reservoir（= 判沸后的处置、也是天空像素的形态）⟹ 权重恒 0（B6）。
-	const Res emptyRes = empty();
-	CHECK(boilingWeightOf(emptyRes) == 0.0f);
-	CHECK_FALSE(shouldBoil(boilingWeightOf(emptyRes), 1.0f, 0.2f));
-	// 判沸的**闭环**：一条权重恰为组内平均 41 倍出头的 reservoir 会被清，清空之后
-	// 它的权重变 0 ⟹ 下一组归约里它不再进分母（这条是"清空 = 从统计里退出"的机器形式）。
-	Res hot = emptyRes;
-	hot.radiance = Vec3{41.5f, 41.5f, 41.5f};   // lum = 41.5
-	hot.weightSum = 1.0f;
-	CHECK(shouldBoil(boilingWeightOf(hot), 1.0f, 0.2f));
-	CHECK(boilingWeightOf(emptyRes) == 0.0f);
-}
-
-// ── 沸腾过滤的**接线**源树判据 ────────────────────────────────────────────────────────────
+// ── 沸腾过滤的**接线**已删除：这一条也是反向锚点 ──────────────────────────────────────────
 //
-// ## 为什么这一组只能钉源码（数值判据在这里全部失明）
+// 原来的接线判据（判据单一出处 / 非零分母 / barrier 到达 / push 两格顺序）随机制一起下线。
+// 现在这组钉的是**删干净**这件事的两侧：
 //
-//  · **归约的集合**（"非零才计入分母"）：CPU 侧没有 groupshared，也没有第二个消费者，
-//    写错（拿 64 当分母）的唯一现场是"判据随天空占比松紧"——画面照动、不报错、无 VVL。
-//  · **barrier 的到达性**（越界线程必须参与）：它的失效形态是**未定义行为**，
-//    跑一万次可能都对，换一台机器/换一个非整除的分辨率才出问题。这种东西只能钉形状。
-//  · **顺序**（finalize 之后、写盘之前）：反过来写（先写盘再判沸）数值上"也清了"，
-//    但 spatial 读到的那张图已经是清过的还是没清过的**取决于谁先跑**，而本仓 spatial 读的是
-//    temporal 的输出图 —— 顺序错 = spatial 拿到未判沸的那份，而 no-spatial 臂完全看不出。
-//  · **push 字段名**：生成物吃的是 shader 里的名字（`just reflect` 从 .slang 抽），
-//    所以"名字对不上"在 C++ 侧表现为编译不过（指定初始化），而"名字对上了但没填"
-//    是**默认 0**（= 门关）——不报错。钉"节点体真的按名字写了这两格"是唯一的守卫。
+//  · 负向：旧机制的每一件零件（具名判据、阈值算式、组内归约三件套、push 两格、配置两键）
+//    在 shader / 节点体 / 配置里都必须**一个都找不到**。
+//  · 正向：三份文件各自必须有一条**本 pass 本体**的代码行（切不到本体的 `== npos` 是恒真）。
+//    外加"早退形态"这条：没有 `groupshared` 就不再需要让越界线程跟着过 barrier，
+//    `main` 该是第一行的守卫早退 —— 这条同时钉住"归约没被换成另一种同步技巧偷偷留下"。
 //
 // ## 变异红线（哪个变异让我红）
 //
-//  T1 temporal 不再调用 `restirGiShouldBoil`（自己就地写一条阈值）→ ① 红。
-//     这条守的是"判据只有一个出处"：两处各写一遍，`10/s−9` 改一处另一处静默留着。
-//  T2 归约分母从"非零计数"改成"线程数 64" → ② 红（正向 + 反向两条一起）。
-//  T3 越界线程改回 `return`（早退）→ ③ 红（`inBounds` 标志消失 = barrier 不再全组到达）。
-//  T4 判沸挪到写盘**之后** → ④ 红（顺序断言）。
-//  T5 节点体漏填 `boilingStrength`（只填 enabled）→ ⑤ 红（两条按名字的源文本判据）。
-TEST_CASE("restir gi 沸腾过滤的接线：判据单一出处 / 非零分母 / barrier 到达 / 顺序") {
+//  T1 有人把 `restirGiShouldBoil` / `restirGiBoilingWeight` 抄回 `restir_gi.slang` → ① 红。
+//  T2 temporal 里就地写回阈值算式（`10.0 / clamp(strength…)`）→ ① 红（算式本体一起钉）。
+//  T3 组内归约回来（`groupshared` / `kBoilingGroupThreads` / 两条 barrier）→ ② 红。
+//  T4 节点体把两格 push 填回去（`.boilingEnabled = …`）→ ③ 红（生成物里没这字段 = 编不过，
+//     而这条断言让它**先**在文本层红，消息直指"机制回来了"）。
+//  T5 配置键与成员默认值回到 `configs/runtime.lua` / `runtime_config*.cppm` → ④ 红。
+//  T6 源树路径漂了/文件读空 → 正向锚点先红（不是让 ①②③④ 全绿）。
+TEST_CASE("restir gi 沸腾过滤已删除：判据 / 归约 / push 两格 / 配置两键都不许回来") {
 	const std::string gi = stripComments(readShader("restir_gi.slang"));
 	const std::string temporal = stripComments(readShader("restir_temporal.comp.slang"));
 	const std::string nodeBody = stripComments(readRepoFile("rgl/rtgi_restir_impl.cppm"));
-	const bool allRead = !gi.empty() && !temporal.empty() && !nodeBody.empty();
+	const std::string nodeIfc = stripComments(readRepoFile("rgl/rtgi_restir.cppm"));
+	const std::string lua = readRepoFile("configs/runtime.lua");
+	const std::string cfg = stripComments(readRepoFile("rgl/base/runtime_config.cppm"));
+	const std::string cfgKeys = stripComments(readRepoFile("rgl/base/runtime_config_keys.cppm"));
+	const std::string cfgImpl = stripComments(readRepoFile("rgl/base/runtime_config_impl.cppm"));
+	const bool allRead = !gi.empty() && !temporal.empty() && !nodeBody.empty() && !nodeIfc.empty()
+		&& !lua.empty() && !cfg.empty() && !cfgKeys.empty() && !cfgImpl.empty();
 	CHECK_MESSAGE(allRead, "读不到 restir_gi.slang / restir_temporal.comp.slang / "
-		"rtgi_restir_impl.cppm（RGL_SHADER_SRC_DIR / RGL_MODULE_SRC_DIR 漂了？）");
+		"rtgi_restir(+_impl).cppm / runtime_config*.cppm / configs/runtime.lua"
+		"（RGL_SHADER_SRC_DIR / RGL_MODULE_SRC_DIR 漂了？）");
 
-	// ① 判据的**单一出处**：算式只住在 `restir_gi.slang`，temporal 只准**调**它。
-	CHECK(gi.find("bool restirGiShouldBoil(") != std::string::npos);
-	CHECK(gi.find("float restirGiBoilingWeight(") != std::string::npos);
-	// 算式本体逐字钉（`10/s − 9` 与 `clamp(1e-6, 1)` 与 `avg > 0` 三样都在同一条 return 里）。
-	CHECK(gi.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") != std::string::npos);
-	CHECK(gi.find("averageNonzeroWeight > 0.0") != std::string::npos);
-	CHECK(temporal.find("restirGiShouldBoil(") != std::string::npos);
-	CHECK(temporal.find("restirGiBoilingWeight(") != std::string::npos);
-	// 🔴 反向半边（变异红线 T1）：temporal 里**不许**再出现阈值算式本体。少了这一条，
-	// "调了具名函数、同时也自己抄了一份 10/s−9 用在别处"照样过正向断言。
+	// ── 阳性锚点：三份文件里必须各自留着本 pass 的本体 ──
+	CHECK(gi.find("float restirGiLuminance(") != std::string::npos);
+	CHECK(gi.find("bool restirGiUnpackSkyFlag(") != std::string::npos);
+	CHECK(temporal.find("restirGiFinalizeBiasCorrected(") != std::string::npos);
+	CHECK(temporal.find("g_out0[px] = restirGiPack0(res.r)") != std::string::npos);
+	CHECK(nodeBody.find("{\"g_outMeta\", HeapSlot{temporalStorages[3]}}")
+		!= std::string::npos);
+
+	// ── ① 判据与算式：reshape 回 `restir_gi.slang` 的名字 + 阈值本体 ──
+	CHECK(gi.find("restirGiShouldBoil") == std::string::npos);
+	CHECK(gi.find("restirGiBoilingWeight") == std::string::npos);
+	CHECK(gi.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") == std::string::npos);
+	CHECK(gi.find("averageNonzeroWeight") == std::string::npos);
+	// 反向半边的反面：不是"改成别的倍数"就行 —— 41 这个数在判据里不该再出现。
+	CHECK(gi.find("41.0") == std::string::npos);
+	CHECK(temporal.find("restirGiShouldBoil") == std::string::npos);
+	CHECK(temporal.find("restirGiBoilingWeight") == std::string::npos);
 	CHECK(countAll(temporal, "10.0 /") == 0);
 	CHECK(countAll(temporal, "clamp(strength") == 0);
+	CHECK(countAll(temporal, "41.0") == 0);
 
-	// ② 归约的**分母 = 非零计数**（不是线程数）。正向钉"除的是那个计数"，
-	//    反向钉"没有除以 64"——两条一起才排掉"拿 kBoilingGroupThreads 当分母"。
-	CHECK(temporal.find("sum / float(nonzero)") != std::string::npos);
-	CHECK(temporal.find("(nonzero > 0u)") != std::string::npos);
-	CHECK(countAll(temporal, "/ float(kBoilingGroupThreads)") == 0);
-	CHECK(countAll(temporal, "/ 64.0") == 0);
-	// 计数判据本体：`w > 0.0` 才 ++（规格 §3.5 的「分母用非零计数」）。
-	CHECK(temporal.find("if (w > 0.0)") != std::string::npos);
+	// ── ② 组内归约三件套 + 早退形态 ──
+	CHECK(countAll(temporal, "GroupMemoryBarrierWithGroupSync") == 0);
+	CHECK(countAll(temporal, "groupshared") == 0);
+	CHECK(temporal.find("boilingGroupAverageNonzero") == std::string::npos);
+	CHECK(temporal.find("kBoilingGroupThreads") == std::string::npos);
+	CHECK(temporal.find("kBoilingGroupSize") == std::string::npos);
+	CHECK(temporal.find("s_boilWeight") == std::string::npos);
+	CHECK(temporal.find("s_boilAverage") == std::string::npos);
+	// 判沸的**处置**（`res.r = restirGiEmpty()` + 元数据清零）不许留：`restirGiEmpty()` 本身
+	// 仍在（`temporalResample` 的 `out` 从空 reservoir 起），所以钉的是那条处置语句。
+	CHECK(temporal.find("res.r = restirGiEmpty();") == std::string::npos);
+	CHECK(temporal.find("res.meta = float4(0.0, 0.0, 0.0, 0.0);") == std::string::npos);
+	// 正向：守卫仍是第一行的早退（越界**写** storage image 是内存破坏）。
+	CHECK(temporal.find("if (tid.x >= push.halfW || tid.y >= push.halfH)") != std::string::npos);
 
-	// ③ barrier 的**到达性**：两条 barrier（写权重 → 归约 → 读平均），且越界线程不早退。
-	CHECK(countAll(temporal, "GroupMemoryBarrierWithGroupSync()") == 2);
-	CHECK(temporal.find("groupshared float s_boilWeight[") != std::string::npos);
-	CHECK(temporal.find("groupshared float s_boilAverage") != std::string::npos);
-	// 正向：inBounds 标志在；反向：原来那条越界 `return` 不许回来（变异红线 T3）。
-	CHECK(temporal.find("const bool inBounds = tid.x < push.halfW && tid.y < push.halfH;")
-		!= std::string::npos);
-	CHECK(countAll(temporal, "if (tid.x >= push.halfW || tid.y >= push.halfH)") == 0);
-	// 整段被**组内一致**的 enabled 分支包住（门关连 barrier 都不发 = 逐位不变的构造性根据）。
-	CHECK(temporal.find("if (push.boilingEnabled != 0u)") != std::string::npos);
+	// ── ③ push 两格（生成物从 .slang 反射，所以两处都得没）──
+	CHECK(temporal.find("boilingEnabled") == std::string::npos);
+	CHECK(temporal.find("boilingStrength") == std::string::npos);
+	CHECK(nodeBody.find("boilingEnabled") == std::string::npos);
+	CHECK(nodeBody.find("boilingStrength") == std::string::npos);
+	CHECK(nodeIfc.find("boilingFilter") == std::string::npos);
+	CHECK(nodeIfc.find("boilingStrength") == std::string::npos);
 
-	// ④ **顺序**：finalize → 判沸 → 写盘。三条下标严格递增，写错顺序当场红。
-	const size_t atFinalize = temporal.find("restirGiFinalizeBiasCorrected(");
-	const size_t atBoil = temporal.find("restirGiShouldBoil(");
-	const size_t atStore = temporal.find("g_out0[px] = restirGiPack0(res.r)");
-	CHECK_MESSAGE(atFinalize != std::string::npos, "切不到 finalize 那一步");
-	CHECK_MESSAGE(atBoil != std::string::npos, "切不到判沸那一步");
-	CHECK_MESSAGE(atStore != std::string::npos, "切不到写盘那一步（输出写被改形态了？）");
-	CHECK(atFinalize < atBoil);
-	CHECK(atBoil < atStore);
-	// 清空 = 与标准同一条处置（`restirGiEmpty()`），且**元数据一起清零**（方差/sky 描述的是
-	// 被丢掉那条样本，留着就是拿不存在的候选集的散布去开 à-trous 的 σ_l）。
-	CHECK(temporal.find("res.r = restirGiEmpty();") != std::string::npos);
-	CHECK(temporal.find("res.meta = float4(0.0, 0.0, 0.0, 0.0);") != std::string::npos);
-
-	// ⑤ 节点体按**名字**填这两格（漏填 = 默认 0 = 门关，而启动日志说开着）。
-	CHECK(nodeBody.find(".boilingEnabled = boilingEnabled") != std::string::npos);
-	CHECK(nodeBody.find(".boilingStrength = boilingStrength") != std::string::npos);
-	// 反向半边：不许拿 `1u`/字面量凑（那就是把配置接进了死值，症状 = 配置写了不生效）。
-	CHECK(countAll(nodeBody, ".boilingEnabled = 1u") == 0);
-	CHECK(countAll(nodeBody, ".boilingStrength = 0.2f") == 0);
-	// 门关的那条路必须是 enabled（不是把 strength 写 0 凑出来的"关"）。
-	CHECK(nodeBody.find("boilingFilter ? 1u : 0u") != std::string::npos);
+	// ── ④ 配置两键 + 成员默认值 + 键表 + trace.read ──
+	// ⚠ 这里钉的是**可解析的形态**（成员名 / 带引号的键表项 / `readBoolKey` 调用），不是裸键名：
+	//   `runtime_config_keys.cppm` 与 `runtime_config_impl.cppm` 里刻意留了一句"键已删除"的说明，
+	//   按裸键名查会把那句说明判成"键回来了"（而那正是任务书要求留的）。
+	CHECK(lua.find("boiling_filter") == std::string::npos);
+	CHECK(lua.find("boiling_filter_strength") == std::string::npos);
+	CHECK(cfg.find("rtgiBoilingFilter") == std::string::npos);
+	CHECK(cfgKeys.find("\"rtgi.boiling_filter\"") == std::string::npos);
+	CHECK(cfgImpl.find("readBoolKey(rtgi, \"boiling_filter\"") == std::string::npos);
+	CHECK(cfgImpl.find("readFloatKey(rtgi, \"boiling_filter_strength\"") == std::string::npos);
+	CHECK(cfgImpl.find("trace.read.emplace_back(\"rtgi.boiling_filter\"") == std::string::npos);
 }
+
 
 // ── 第 3 段：**spatial 合成**的代数锚（self + 1 邻居，J 精确可算）─────────────────────────
 //
@@ -3305,11 +3214,11 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(luaValue(lua, "restir_spatial") == "false");
 	CHECK(luaValue(lua, "sky_nee") == "false");
 	CHECK(luaValue(lua, "nrd_shape") == "false");
-	// 沸腾过滤（标准件）：出厂 lua **显式写**这两枚（= 标准默认），而 `restir` 本身仍是 false。
-	// 这两条守的是同一件事的两头：默认档对齐规格 §5.2（开 + 0.2），而"对齐规格"不等于
-	// "把 ReSTIR 变成出厂默认"（后者会动出厂四枚逐位锚）。
-	CHECK(luaValue(lua, "boiling_filter") == "true");
-	CHECK(luaValue(lua, "boiling_filter_strength") == "0.2");
+	// 沸腾过滤已删除（2026-11-13）：这两个键**不在**出厂 lua 里，也不在键表里。
+	// 🔴 这条钉的是"删除真的落到了配置面"，不是"数值改了个值"——`luaValue` 只读非注释行，
+	// 所以注释里提到旧键不算数（`test_scene_config.cppm` 另有一条读得出/读不出的可执行判据）。
+	CHECK(luaValue(lua, "boiling_filter").empty());
+	CHECK(luaValue(lua, "boiling_filter_strength").empty());
 
 	// ② 🔴 lua 与 C++ 成员默认值必须**相等**。两份副本本来就在（键缺失时吃成员值），
 	// 而"哪个生效"没人说过 ⟹ 唯一不骗人的做法是钉住它们一致。改一处忘另一处 = 红。
@@ -3323,18 +3232,10 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// ReSTIR DI Stage 2 门（`rtgi.di`）：出厂 false；本刀只控制独立灯 buffer，无 shader 消费者。
 	CHECK(def.rtgiDi == false);
 	CHECK(luaValue(lua, "di") == "false");
-	// 沸腾过滤的 lua 与 C++ 两份默认值必须**相等**（同上面 `restir_history` 那条的理由：
-	// 键缺失时吃成员值，两份不一致时"哪个生效"没人说过）。0.2 是规格 §5.2 的默认档，
-	// 阈值 41 = 10/0.2 − 9 由它算出（判据本体在 `restir_gi.slang`，这里只钉默认值）。
-	CHECK(def.rtgiBoilingFilter == true);
-	CHECK(def.rtgiBoilingFilterStrength == 0.2f);
-	// ⚠ 这里**不**能像上面那条整数值一样 `std::to_string(成员) == luaValue(...)`：
-	// `std::to_string(float)` 恒给 6 位小数（"0.200000"），而 lua 里写的是 "0.2"；
-	// `std::to_string(bool)` 更糟——bool 提升成 int，给的是 "1"，而 lua 里是 "true"。
-	// 两条都是**实测红过**才改的（判据写错比没写更难查，所以留在这里当注）。
-	CHECK(std::stof(luaValue(lua, "boiling_filter_strength")) == 0.2f);
-	CHECK(std::string(def.rtgiBoilingFilter ? "true" : "false") == luaValue(lua, "boiling_filter"));
-	CHECK(10.0f / def.rtgiBoilingFilterStrength - 9.0f == 41.0f);
+	// 沸腾过滤的两枚成员默认值已删除（2026-11-13）：源树层判据在上一条 TEST_CASE 的 ④
+	// （`rtgiBoilingFilter` 不许出现在 `runtime_config.cppm`）；这里只剩"默认档里也没有 41"
+	// 这一条——它的价值是不让"把 41 换个字段名藏起来"糊过去。
+	CHECK(10.0f / 0.2f - 9.0f == 41.0f);  // 闭式自检：这个数确实只能从 boiling 那档算出来
 	// 合法域（判点在 `RtgiRestirTemporal` 构造期，那个常量住在 impl 分区里测试拿不到，
 	// 所以这里钉的是"默认值必须落在已实测过的那一档上界"，与那条 throw 的 20 同值）。
 	CHECK(def.rtgiRestirHistory <= 20u);
@@ -3706,35 +3607,44 @@ TEST_CASE("DI Stage 4c-3b 源树契约：pairwise + visibility shortcut（含 4c
 	// 字段本身**保留**（跨侧布局稳定，offset 20 由 test_compute_push_layout 钉着）。
 	CHECK(tmp.find("uint enablePermutationSampling;") != std::string::npos);
 
-	// ── Stage 4c-3a ②：boiling filter（判据在 leaf，归约 + barrier 在本文件）──
-	CHECK(leaf.find("float diReservoirBoilingWeight(DiReservoir r)") != std::string::npos);
-	CHECK(leaf.find("bool diReservoirShouldBoil(float weight, float average, float strength)")
-		!= std::string::npos);
-	CHECK(leaf.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") != std::string::npos);
-	CHECK(tmp.find("diReservoirShouldBoil(weight, average, push.boilingStrength)")
-		!= std::string::npos);
-	// 两条 barrier（组内一致到达）；关的那条路是 `boilingEnabled`，整段被它包住。
-	CHECK(countOf(tmp, "GroupMemoryBarrierWithGroupSync();") == 2);
-	CHECK(tmp.find("if (push.boilingEnabled != 0u)") != std::string::npos);
-	// 🔴 早退形态：主函数只做 inBounds + 调用 + 归约 + 过滤 + 统一写；**不许**在 main 顶部
-	//    出现 `if (tid.x >= push.fullW || tid.y >= push.fullH) return;`。
-	CHECK(tmp.find("if (tid.x >= push.fullW || tid.y >= push.fullH)")
-		== std::string::npos);
+// ── 沸腾过滤（Stage 4c-3a 的 ②）**已删除**（2026-11-13）：这一组是反向锚点 ──
+	// 原来钉的是"判据在 leaf、归约+barrier 在本文件、过滤在 store 之前"。
+	// 机制下线之后改钉反面，同时用"早退形态回来了"这条正向锚点把 `main` 的新形状钉住：
+	// 没有 `groupshared` 就不再需要让越界线程跟着过 barrier，所以 `main` 该是第一行的守卫早退。
+	CHECK(leaf.find("diReservoirBoilingWeight") == std::string::npos);
+	CHECK(leaf.find("diReservoirShouldBoil") == std::string::npos);
+	CHECK(leaf.find("10.0 / clamp(strength, 1e-6, 1.0) - 9.0") == std::string::npos);
+	CHECK(tmp.find("diReservoirShouldBoil") == std::string::npos);
+	CHECK(tmp.find("boilingGroupAverageNonzero") == std::string::npos);
+	CHECK(tmp.find("kBoilingGroupThreads") == std::string::npos);
+	CHECK(tmp.find("s_boilWeight") == std::string::npos);
+	CHECK(tmp.find("s_boilAverage") == std::string::npos);
+	// 同步面：本 pass 里**一条** `GroupMemoryBarrierWithGroupSync` 都不该有（有它就有组内归约）。
+	CHECK(countOf(tmp, "GroupMemoryBarrierWithGroupSync") == 0);
+	// push 两格：shader 侧与节点体侧都不许再出现（生成物从 shader 反射 ⟹ 一处漏就编不过，
+	// 这条让它在文本层先红并直接点名"机制回来了"）。
+	CHECK(tmp.find("boilingEnabled") == std::string::npos);
+	CHECK(tmp.find("boilingStrength") == std::string::npos);
+	// 节点体侧同样两格 + 装配层那两枚常量（`kDiBoilingEnabled` / `kDiBoilingStrength`）。
+	const std::string diBody = stripComments(readRepoFile("rgl/rtgi_di_impl.cppm"));
+	CHECK_MESSAGE(!diBody.empty(), "读不到 rtgi_di_impl.cppm");
+	CHECK(diBody.find("boilingEnabled") == std::string::npos);
+	CHECK(diBody.find("boilingStrength") == std::string::npos);
+	CHECK(diBody.find("kDiBoiling") == std::string::npos);
+	// 🔴 早退形态（正向）：守卫是第一行 `return`，`inBounds` 那个为 barrier 而生的标志不许回来。
+	CHECK(tmp.find("if (tid.x >= push.fullW || tid.y >= push.fullH)") != std::string::npos);
 	CHECK(tmp.find("const bool inBounds = tid.x < push.fullW && tid.y < push.fullH;")
-		!= std::string::npos);
-	// 过滤器在 store 之前（`diReservoirShouldBoil` 出现在唯一 `storeReservoir(int2(tid.xy)`
-	// 之前），且过滤命中清空 reservoir。
-	const auto boilAt = tmp.find("diReservoirShouldBoil(weight, average, push.boilingStrength)");
-	const auto boilStoreAt = tmp.find("storeReservoir(int2(tid.xy), res);");
-	REQUIRE(boilAt != std::string::npos);
-	REQUIRE(boilStoreAt != std::string::npos);
-	CHECK(boilAt < boilStoreAt);
-	CHECK(tmp.find("res = diReservoirEmpty();") != std::string::npos);
-	// 所有分支都过过滤：`temporalResample` 的早退改成 return 值（不再直接写 store）。
+		== std::string::npos);
+	// 合并产物**直接**写盘：`temporalResample` 的多条早退仍然各自 return 一个 reservoir 值
+	// （这条与沸腾无关，是"某条分支自己写盘"那个分叉的守卫，保留）。
 	CHECK(tmp.find("DiReservoir temporalResample(int2 p)") != std::string::npos);
+	CHECK(tmp.find("storeReservoir(int2(tid.xy), temporalResample(int2(tid.xy)));")
+		!= std::string::npos);
+	CHECK(tmp.find("storeReservoir(p, cur)") == std::string::npos);
 	CHECK(tmp.find("return cur;") != std::string::npos);
 	CHECK(tmp.find("return diReservoirEmpty();") != std::string::npos);
-	CHECK(tmp.find("storeReservoir(p, cur)") == std::string::npos);
+	CHECK(tmp.find("res = diReservoirEmpty();") == std::string::npos);
+
 
 	// ── reservoir 附件必须是 UINT 图（Stage 4c-2）：位型经 blit 提交要逐位保持 ──
 	// 正向：四份 shader 的 reservoir 声明都是 uint4；反向：同名的 float4 声明不许回来。

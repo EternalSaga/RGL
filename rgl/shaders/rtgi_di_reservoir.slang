@@ -262,28 +262,6 @@ void diReservoirStoreVisibility(inout DiReservoir r, float3 visibility, bool dis
     }
 }
 
-// ── 沸腾过滤的判据（Stage 4c-3a；零绑定、可被 GPU 探针直接调）──────────────────────────
-
-/// 沸腾过滤的权重（DI 规格只看 `weightSum`，**不乘 luminance** —— 与 GI 的
-/// `restirGiBoilingWeight` 刻意不同：DI 的 reservoir 存的是灯索引，radiance 要在 final 才重建，
-/// 而规格 §3.5 / §1.2 的 DI 版权重就是 `reservoir.weightSum`）。
-float diReservoirBoilingWeight(DiReservoir r)
-{
-    return r.weightSum;
-}
-
-/// 沸腾判据（规格 §1.2 的 boiling 判据 = 阈值那一步）：
-/// `weight > average · (10 / clamp(strength, 1e-6, 1) − 9)`。
-/// 默认 `strength = 0.2` ⟹ 倍数 = **41**（规格 §5.1 的默认档）。
-/// @param weight  本像素的 `diReservoirBoilingWeight`
-/// @param average 组内**非零**权重的平均（整组皆零时传 0 ⟹ 判据恒假）
-/// @param strength boiling filter strength（clamp 到 (0,1]；0 = 极松但仍在跑，规格同）
-bool diReservoirShouldBoil(float weight, float average, float strength)
-{
-    const float multiplier = 10.0 / clamp(strength, 1e-6, 1.0) - 9.0;
-    return weight > average * multiplier;
-}
-
 // ── Pairwise MIS 纯函数（Stage 4c-3b；规格 §4.3 的 pairwise 式子）──
 
 /// `M_eff` 的候选数因子（规格 §4.3 的 `MFactor`）：`q0 <= 0` ⟹ 1（分母无意义时退化为"不缩"）；

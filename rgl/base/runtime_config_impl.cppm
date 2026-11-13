@@ -318,8 +318,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.restir_spatial_samples");  // spatial 邻居样本数（默认 2 = 规格 §5.2），键表必须有它
 	trace.read.emplace_back("rtgi.restir_spatial_radius");  // spatial 邻居半径（默认 32 = 规格 §5.2），键表必须有它
 	trace.read.emplace_back("rtgi.restir_history");  // ReSTIR 时域窗长（push 进 temporal），键表必须有它
-	trace.read.emplace_back("rtgi.boiling_filter");  // ReSTIR 沸腾过滤门（默认开），键表必须有它
-	trace.read.emplace_back("rtgi.boiling_filter_strength");  // 沸腾过滤强度（默认 0.2 = 规格 §5.2），键表必须有它
+	// `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13），键表同步移除。
 	trace.read.emplace_back("rtgi.nrd_shape");  // NRD 形状去噪尾门（两条恒等 pass），键表必须有它
 	trace.read.emplace_back("rtgi.nrd_external");  // 真 NRD 门（adapter + 后端 + unpack），键表必须有它
 	trace.read.emplace_back("rtgi.di");  // ReSTIR DI 门（Stage 2 = 独立灯 buffer），键表必须有它
@@ -389,18 +388,10 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// ⚠ shader 侧那个 `kMaxHistoryLength` 常量已删 ⟹ 本字段是唯一真相源，走 push 进 shader。
 	if (std::optional<uint32_t> hw = rtgi["restir_history"].asUint32(); hw)
 		cfg.rtgiRestirHistory = *hw;
-	// ReSTIR **沸腾过滤**（规格 §3.5，位置 = temporal 归一化之后、写输出之前）：门默认 **true**、
-	// 强度默认 **0.2**（阈值 41 倍）——两枚都是规格 §5.2 的默认档，
-	// 不是本仓调出来的数。语义与"为什么默认开而出厂锚不动 / 为什么关的那条路是本键而不是
-	// strength 写 0"→ runtime_config.cppm `rtgiBoilingFilter` / `rtgiBoilingFilterStrength`。
-	// 🔴 与其它可选键同一条边界：缺块/缺键 = 保持成员默认，类型不对 = 也保持默认，**不 fail-fast**
-	//（本块的 `restir_*` 全是这个形态；fail-fast 只用在"静默回落会让人误以为开着"的门上，
-	// 例如 aa / gi_source，判据在那两处）。
-	readBoolKey(rtgi, "boiling_filter", cfg.rtgiBoilingFilter);
-	// strength 是 float（`readFloatKey` 与 `readBoolKey` 同形：缺键/类型错 = 保持默认）。
-	// 合法域 (0,1] **不在这里校验**：判据里 `clamp(·, 1e-6, 1)` 兜住越界，而配置层拦不住
-	// RPC/直调那条路（逐字同上面 `restir_history` 那条的理由）。
-	readFloatKey(rtgi, "boiling_filter_strength", cfg.rtgiBoilingFilterStrength);
+	// `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）：沸腾过滤不在
+	// 公开论文里，整条机制下线（判决 = scope cut，规格 §9 第 30 行）。键若还留在 lua 里，
+	// `gate_lint` 的未知键 lint 会报出来（`trace.read` 不再登记它，`runtimeConfigKnownKeys()`
+	// 也没有它）。
 	// NRD 形状去噪尾门：默认 false。图侧两条恒等 pass 与蕴含判点已接好（`rtgi.nrd_shape`
 	// 而 `restir` 关 = `decorateRtgiTraceOrThrow` 拒启动），本处只解析。
 	// 语义与"为什么承载形状而不是 NRD 库 / 为什么蕴含 restir / 门关为什么逐位不变"→

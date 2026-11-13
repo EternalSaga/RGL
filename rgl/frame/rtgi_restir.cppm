@@ -324,29 +324,11 @@ public:
 	 *        `0` = 历史权重归零（temporal 退化成透传，即 k4n 臂）；`20` = Stage 2.5 那条标准
 	 *        temporal。它经 push 进 shader —— `restir_temporal.comp.slang` 里那个
 	 *        `kMaxHistoryLength` 常量**已删除**，本处是**唯一写入点**（两份真相 = 任务书红线）。
-	 * @param boilingFilter 沸腾过滤门（配置 `rtgi.boiling_filter`，默认 **true** = 规格 §5.2 的默认档）。
-	 *        它**不是**图门：boiling 住在 `restir_temporal` 这条 pass 之内（不新增 pass、不新增
-	 *        附件），所以图侧装饰器与 `ComputeRegistry` 的注册集合都不读它——它改的是那条 pass
-	 *        里的算术，不是那条 pass 在不在（与上面 `historyWindow` 同一种"pass 内的运行期值"）。
-	 *        false = push 的 `boilingEnabled` 写 0 ⟹ shader 整段不进（**连 groupshared 的两条
-	 *        barrier 都不发**）⟹ 本 pass 的算术与同步面与本刀之前逐位相同。
-	 *        ⚠ 关它的唯一一条路是本参数，**不是**把 strength 传 0：0 被判据里的
-	 *        `clamp(·, 1e-6, 1)` 兜住 = 事实上不生效，但归约照跑（白付一次同步），
-	 *        而启动日志上"开还是关"就说不清了。
-	 * @param boilingStrength 沸腾过滤强度（配置 `rtgi.boiling_filter_strength`，默认 **0.2**
-	 *        ⟹ 阈值 `10/0.2 − 9 =` **41 倍**）。合法域 (0,1]，越界由判据里的 clamp 兜住。
-	 *        本类**不钳制**（钳制 = 静默换档，这一半沿用上面 `historyWindow` 的裁决），
-	 *        但**也不拒启动**（那一半**不**沿用）：窗长越界没有语义（21 与 20 不是同一档实测过的
-	 *        配置）所以必须拒，而 strength 越界有明确语义（clamp 之后就是 1e7 倍 / 1 倍，
-	 *        那是标准自己定义的行为）。阈值算式只有一个落点 =
-	 *        `restir_gi.slang::restirGiShouldBoil`，这里再判一次 = 两份真相。
-	 *        门关时它是死值（shader 整段不进），本类照原样发进 push 不做条件化。
 	 */
 	RtgiRestirTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
-		bool boilingFilter, float boilingStrength);
+		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -394,16 +376,6 @@ private:
 	 * 不再有 `kMaxHistoryLength` 常量（留着就是两份真相）。
 	 */
 	uint32_t historyWindow = 0;
-	/**
-	 * 沸腾过滤的 push 载荷两枚（构造期存下，逐帧原样进 push）。
-	 * 🔴 与 `historyWindow` 同一条纪律：**值只住配置**，shader 里没有对应的常量，本处是那两个
-	 * 值进 GPU 的唯一路径。`boilingEnabled = 0` 是"关"的唯一形态（strength 传 0 不是关，
-	 * 判据里的 clamp 会把它兜成"极松但仍在跑"，理由 → 构造函数 @param boilingFilter）。
-	 * 两者都是**启动期常量**（不吃帧号）⟹ 逐帧方差恒 0，这正是它们能当门用的根据。
-	 */
-	uint32_t boilingEnabled = 0u;
-	/** 沸腾过滤强度（规格默认 0.2，§5.2 ⟹ 阈值 41 倍）。门关时它是死值，照原样发。 */
-	float boilingStrength = 0.2f;
 	/** restir_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

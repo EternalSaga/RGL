@@ -177,8 +177,8 @@ license 重写是**另一条独立工作线**（`rgl/nrd_backend*` 那一层已�
 | 1 | DI reservoir 位打包（6/6/6+14 位可见性与 M、8/8/8 距离与 age、符号扩展） | `rtgi_di_reservoir.slang` §2.4 段 | 与外部实现**逐位相同**（只换了宿主：结构化缓冲 → 两张 UINT 图）。**已消除（2026-11-13，见 §7.3 第 1 条）** |
 | 2 | 邻居偏移表：低差异序列 + 整数量化，连 `250` 与 `/127` 不配对的那个 bug 一起复现 | `rtgi_restir_offsets.cppm` | 逐行同构 + **bug 复现** |
 | 3 | 函数分解 1:1（Make / Combine / Finalize / StoreVisibility / 置换采样 / 逐候选流式复用 / Jacobian / 邻居判据） | 全链 | 结构对映 |
-| 4 | 默认值整组照抄（2/32/0.1/0.5、boost 8、discount 1、窗长 20、GI 8/30/0.2/0.6/0.1） | `configs/runtime.lua` | 调参成果。`boost 8` / `discount 1` 两项**已删除（2026-11-13，见 §7.3 第 4 条）**：它们是参考实现在画质问题之后补的启发式，不是"标准默认" |
-| 5 | 参考特有的工程机制（9 邻域首匹配停、`spatialDistance` 累计、`age` = 可见性年龄、`min(M, 20·cur.M)`、沸腾阈值 `10/clamp(s)−9`、置换只在 `i==0`） | 各 pass | 不在公开论文里。**9 邻域 + 置换已消除（2026-11-13，见 §7.3 第 4 条）**，其余四项仍在 |
+| 4 | 默认值整组照抄（2/32/0.1/0.5、boost 8、discount 1、窗长 20、GI 8/30/0.2/0.6/0.1） | `configs/runtime.lua` | 调参成果。`boost 8` / `discount 1` 两项**已删除（2026-11-13，见 §7.3 第 4 条）**：它们是参考实现在画质问题之后补的启发式，不是"标准默认"。GI 那串里的 `0.2` 是沸腾强度，也随机制删除（同上条目） |
+| 5 | 参考特有的工程机制（9 邻域首匹配停、`spatialDistance` 累计、`age` = 可见性年龄、`min(M, 20·cur.M)`、沸腾阈值 `10/clamp(s)−9`、置换只在 `i==0`） | 各 pass | 不在公开论文里。**9 邻域 + 置换已消除（2026-11-13，见 §7.3 第 4 条）、沸腾过滤整条已消除（2026-11-13，见 §7.3 第 4 条）**，其余三项仍在 |
 | 6 | 图拓扑（`TemporalAndSpatial`：下一帧 temporal 读上一帧最终 + 帧末提交） | `render_graph.cppm` | 结构对映 |
 
 **"逐位相同"这条判据本身是复刻的证据**：独立实现在同一组默认值下会统计上相似，不会逐位相同。
@@ -215,16 +215,19 @@ license 重写是**另一条独立工作线**（`rgl/nrd_backend*` 那一层已�
 2. **函数分解**（第 3 条）：按规格的算术语汇重组，不再与外部实现的 API 一一对映。
 3. **默认值**（第 4 条）：**本轮刻意不动**。它们是"按标准"的部分，换掉等于另开一次调参；
    要动必须先有一轮自己的测量，不能顺手改。
-4. **参考特有的工程机制**（第 5 条）：**已部分消除（2026-11-13）** —— DI temporal 的 9 邻域
+4. **参考特有的工程机制**（第 5 条）：**已大部分消除（2026-11-13）** —— DI temporal 的 9 邻域
    抖动搜索（首匹配停）与 `i==0` 的 permutation sampling 换回**论文口径的单像素重投影**
    （`jenkinsHash` / `diApplyPermutationSampling` 删除；判决 = scope cut，规格 §9 第 29 行，
    细节 → `docs/restir_di_plan.md` Stage 4c-3c）。DI spatial 的两条启发式
    （disocclusion boost `numDisocclusionBoostSamples`/`targetHistoryLength`、
    `discountNaiveSamples` + `NAIVE_SAMPLING_M_THRESHOLD`）**同日删除**：邻居数恒 = `numSamples`、
    邻居只按表面/材质/有效性筛选，push 三字段一并移除（判决 = 多余机制已删，规格 §9 第 26 行，
-   细节 → `docs/restir_di_plan.md` Stage 4c-2）。剩下的 `spatialDistance` 累计、`age` =
-   可见性年龄、`min(M, 20·cur.M)`、沸腾阈值 `10/clamp(s)−9` 四项**仍在**：它们各自承载一条
-   语义（可见性复用条件 / 历史长度 / 组内判据），换掉要先有读数支撑。
+   细节 → `docs/restir_di_plan.md` Stage 4c-2）。**沸腾过滤**（GI 与 DI 两侧的
+   `groupshared` 归约 + `10/clamp(s)−9` 倍阈值 + 清空处置 + push 两格 + 配置两键）也在同日
+   整条删除：参考实现在画质问题之后补的 firefly 抑制，公开论文没有（判决 = scope cut，
+   规格 §9 第 30 行）。剩下的 `spatialDistance` 累计、`age` = 可见性年龄、
+   `min(M, 20·cur.M)` 三项**仍在**：它们各自承载一条语义（可见性复用条件 / 历史长度），
+   换掉要先有读数支撑。
 5. **图拓扑**（第 6 条）：由"时域重采样必须读上一帧"这条算法事实逼出来，只保留语义、不保留
    具体的索引编号方案。
 

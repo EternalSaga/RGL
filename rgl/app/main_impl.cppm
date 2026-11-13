@@ -995,16 +995,12 @@ int main() {
 			// 是同一份配置（各读各的 = 两条路可以各自认为该自己上）；窗长的合法域判点在
 			// RtgiRestirTemporal，这里只透传。
 			configs.runtime.rtgiRestirSpatial,
-			// spatial 的**邻居图案**两枚（默认 2 / 32 = 规格 §5.2 的默认档）。🔴 与 boiling 同一条：
-			// 不是图门（不新增 pass/附件，改的是那条 pass 采哪些邻居），读它的只有节点体一条路；
-			// 合法域判点在 RtgiRestirSpatial，这里只透传。⚠ 旧的整数 3×3 档**不能**用
+			// spatial 的**邻居图案**两枚（默认 2 / 32 = 规格 §5.2 的默认档）。🔴 与窗长同一条
+			// 纪律：不是图门（不新增 pass/附件，改的是那条 pass 采哪些邻居），读它的只有节点体
+			// 一条路；合法域判点在 RtgiRestirSpatial，这里只透传。⚠ 旧的整数 3×3 档**不能**用
 			// 8/1 配回来（归一化表乘 1 全部截成 0），理由 → `rtgiRestirSpatialSamples` 声明处。
 			configs.runtime.rtgiRestirSpatialSamples, configs.runtime.rtgiRestirSpatialRadius,
 			configs.runtime.rtgiRestirHistory,
-			// ReSTIR 沸腾过滤（门 + 强度，默认 true / 0.2 = 规格 §5.2 的默认档）。🔴 它**不是**图门：
-			// boiling 住在 restir_temporal 这条 pass 之内（不新增 pass/附件），所以图侧装饰器
-			// 不读它、这里也不存在"与图侧同源"的问题——读它的只有节点体，一条路。
-			configs.runtime.rtgiBoilingFilter, configs.runtime.rtgiBoilingFilterStrength,
 			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 decorateRtgiTraceOrThrow /
 			// decorateRtgiTracePass 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
 			configs.runtime.rtgiNrdShape,

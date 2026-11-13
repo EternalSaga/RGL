@@ -111,34 +111,13 @@
 //     来自哪个接收面"—— 这条偏置是规格 §8 第 3 行承认的缺陷，不是本实现的额外偏差；
 //     该行同时列了三种档位的取舍（Basic / Pairwise / 追射线）。
 //
-// ## 沸腾过滤（boiling filter）：本 pass 的**最后一步**，在写四条输出之前
+// ## 🔴 本 pass 没有沸腾过滤（boiling filter，2026-11-13 删）
 //
-// 规格 §3.5 的组内判据，逐条对齐：
-//  · **位置** = temporal resampling 之后、store 之前（规格 §3.5「位置」）。
-//    本文件同一条位置 ⟹ 它清掉的是"本帧刚合并出来的那条亮样本"，而 spatial（若开）读到的
-//    已经是清过的那份 —— 顺序反了就是把闪点先传播一轮再删。
-//  · **默认档** = **启用** + `strength = 0.2` ⟹ 阈值 `10/0.2 − 9 =` **41 倍**
-//    （规格 §5.2 的 `enableBoilingFilter` / `boilingFilterStrength`）。两枚值都走配置
-//    （`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）经 push 进来，**shader 里不写默认值**
-//    （与上面 `kMaxHistoryLength` 已删除同一条理由：写在这里就是两份真相）。
-//  · **权重** `w = luminance(reservoir.radiance) · reservoir.weightSum`；**平均 = 组内非零权重的
-//    平均**（分母 = 非零计数，🔴 不是线程数）。写成全组平均会让判据随"这一组里有多少天空像素"
-//    松紧不同（天空恒 0，把分母摊薄 ⟹ 阈值降低 ⟹ 几何像素被误清），而规格 §3.5 明确分母是
-//    非零计数。
-//  · **处置** = 清空（`restirGiEmpty()`）+ 元数据清零；三张 reservoir 与元数据仍**每 texel 必写**
-//    （`restir_resolve` 无条件读，未初始化 texel 会解出 M != 0 的"有效"reservoir）。
-//  · **判据住在 `restir_gi.slang`**（`restirGiShouldBoil` / `restirGiBoilingWeight` 两条纯函数），
-//    本文件只做组内归约那一半（要 `groupshared` 与 barrier）。拆开的理由、以及"我们和规格
-//    到底差在哪"（答：**归约策略**不同，**集合**相同 —— 规格的 workgroup 也是 8×8 = 64，
-//    两级归约只是中间层，§3.5 / §9 第 23 行）→ 那份文件的「沸腾过滤」段。
-//
-// 🔴 **早退与 barrier 的坑（本刀改掉的形态）**：原来 `main` 顶部是
-// `if (tid.x >= halfW || tid.y >= halfH) return;`。workgroup 是 8×8，而半分辨率不是 8 的整除
-// （1566/2 = 783 ⟹ 尾列线程越界）⟹ 尾线程早退、组内线程**不齐**，而 `groupshared` 的 barrier
-// 要求全组一致到达（`ddgi_blend_distance` 那条"barrier 只在 border 分支里调 = 非一致执行"
-// 是同一条纪律）。现在改成 `inBounds` 标志：越界线程照样过两条 barrier（权重写 0、
-// 不参与判据、不写输出），只有 `inBounds` 线程执行原逻辑与最终写入。
-// 门关（`boilingEnabled = 0`）时整段不进 ⟹ 连 barrier 都不发，算术与同步面与本刀之前逐位相同。
+// 参考实现在 temporal 末尾做组内"高权重样本清空"（`10/clamp(s)−9` 倍阈值）。公开论文没有
+// 这条机制，本仓已按净室口径删除：本 pass 的产物**直接**写进四张输出图，中间不再有裁决。
+// 判决与接回时机 → 规格 §9 第 30 行。⚠ 早退形态也跟着回来了：没有 `groupshared` 就没有
+// barrier，越界线程在 `main` 首行直接 return（越界**写** storage image 仍是内存破坏，
+// 所以守卫留在写之前）。
 //
 // ## 机制自证（任务书"如果历史长度仍然很高、拒绝率很低、瞬态不降，就是没咬住"）
 //
@@ -168,16 +147,6 @@ struct RestirTemporalPush
     //   而算式里还写着 20，"哪个生效"没有任何地方说过（任务书红线：单一来源）。
     //   0 = 历史权重归零（temporal 退化成透传，即 k4n 臂）；20 = Stage 2.5 那条完整 temporal。
     uint  historyWindow;
-    // ── 沸腾过滤（boiling filter，规格 §3.5；判据住在 `restir_gi.slang` 的两条纯函数）────────
-    // 🔴 两枚都**追加在末尾**（第 9/10 格）：前八格偏移一格未动，`tests/test_compute_push_layout.cppm`
-    //   里那组与 `RtgiTemporalPush` 的交叉断言、以及 `tMax == pad0` 那条全部照旧成立。
-    //   插在中间会把 `historyWindow` 从 28 漂到 32，而 CPU 侧照抄的构造体不会报错 ——
-    //   那正是本文件反复钉的那类静默错。
-    // 🔴 **关的那条路是 `boilingEnabled = 0`**（配置 `rtgi.boiling_filter = false`），不是
-    //   "把 strength 写成 0"：strength=0 被 `clamp(·, 1e-6, 1)` 兜住 ⟹ 阈值 1e7 倍 = 事实上
-    //   不生效，但归约与两条 barrier 照跑（白付一次同步，且"关没关"在启动日志里说不清）。
-    uint  boilingEnabled;   // 非 0 = 启用（规格 §5.2 默认启用）；0 = 整段不进，含两条 barrier
-    float boilingStrength;  // 规格 §5.2 默认 0.2 ⟹ 阈值 41 倍
 };
 
 // ── 绑定面（避让 `scene.slang` 的 22 / 30 整段号）─────────────────────────────────────────
@@ -254,19 +223,6 @@ static const uint kMaxReservoirAge = 30u;
 
 /// 邻域搜索的样本数（+ 1 条 fallback = 规格 §5.2「时域邻域样本数 5 (+1 fallback)」）。
 static const uint kTemporalSampleCount = 5u;
-
-// ── 沸腾过滤（boiling filter）的 workgroup 归约 ───────────────────────────────────────────
-// 🔴 **判据本体不在这里**：`restir_gi.slang::restirGiShouldBoil` / `restirGiBoilingWeight`
-//   两条纯函数（阈值算式 + 权重口径）。本文件只做"组内非零权重平均"那一半，因为它要
-//   `groupshared` 与 barrier，属于**线程布局**而不是代数（拆开的完整理由 → 那份文件头）。
-// 平均的集合 = **本 workgroup（8×8 = 64 线程）的非零权重**，与规格**同一条集合**
-// （§3.5 / §9 第 23 行：规格的 wave + groupshared 两级只是中间层，最终归约的也是整个
-//  workgroup 的非零权重平均；论证 → `restir_gi.slang` 那条 ①）。
-static const uint kBoilingGroupSize = 8u;              // = [numthreads] 的 x/y，两处同值
-static const uint kBoilingGroupThreads = 64u;          // = 8×8
-
-groupshared float s_boilWeight[kBoilingGroupThreads];
-groupshared float s_boilAverage;
 
 /// 一个"接收面"的最小描述：世界位置 + 法向 + 材质 + 线性视深。`valid = false` = 天空或越界。
 struct TemporalSurface
@@ -466,23 +422,14 @@ bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint hi
 }
 
 /// 时域合并的产物 = 四条输出面要写的两个东西（reservoir 三张 + 元数据一张）。
-/// 🔴 它存在的全部理由：**沸腾过滤要在写盘之前插一脚**（规格 §3.5 的顺序 = temporal resampling
-/// 之后、store 之前），所以"合并出来的东西"与"落盘"必须分成两步，原来那一版是合在一起的
-/// （两条分支各自 `g_out*[px] = …; return;`）。
+/// 存在理由：`temporalResample` 有多条早退（天空 / 空 reservoir / 拿不到当前表面）且每条都要
+/// 写满四张图，把"这一个像素要落盘的东西"打包成一个返回值，`main` 就只有一条写路径
+/// （不会再出现"某条分支忘了写某张图 ⟹ resolve 解出未初始化的 texel"那种静默错）。
 struct TemporalResult
 {
     RestirGiReservoir r;
     float4 meta;
 };
-
-/// 空产物（越界线程用：它不进 `temporalResample`，但照样要参与组内 barrier，见 `main`）。
-TemporalResult emptyTemporalResult()
-{
-    TemporalResult t;
-    t.r = restirGiEmpty();
-    t.meta = float4(0.0, 0.0, 0.0, 0.0);
-    return t;
-}
 
 /// 本像素的 temporal resampling（规格 §3.2；主体是从原来的 `main` 原样挪出来的，只是不再落盘）。
 TemporalResult temporalResample(uint3 tid)
@@ -617,81 +564,19 @@ TemporalResult temporalResample(uint3 tid)
     return t;
 }
 
-/// 组内**非零**权重的平均（= 规格 §3.5 的组内平均；本仓按整个 workgroup 归约，规格是
-/// wave + groupshared 两级 —— 等价，§9 第 23 行）。
-/// 🔴 **调用契约：本函数含两条 barrier，必须被组内每一条线程调用恰好一次**（越界线程也要，
-/// 给它传 0）。少一条线程到达 = barrier 的同步语义未定义（`ddgi_blend_distance` 的同一条
-/// 纪律：barrier 只在 border 分支里调 = 非一致执行）。
-/// @return 组内非零权重的平均；整组皆零 = 0（判据此时**不动**任何一条，见 `restirGiShouldBoil`）
-float boilingGroupAverageNonzero(uint lane, float weight)
-{
-    s_boilWeight[lane] = weight;
-    GroupMemoryBarrierWithGroupSync();
-    // 归约集中在组内**一条**线程上扫 64 格：64 次 shared 读换掉"树形归约 + 6 道 barrier"，
-    // 而这里只有一条需要向读者证明的性质——**每个线程都过了两道 barrier**。
-    if (lane == 0u)
-    {
-        float sum = 0.0;
-        uint nonzero = 0u;
-        for (uint i = 0u; i < kBoilingGroupThreads; ++i)
-        {
-            const float w = s_boilWeight[i];
-            if (w > 0.0)  // 🔴 非零才计入分母（规格 §3.5：分母用非零计数，不是线程数）
-            {
-                sum += w;
-                ++nonzero;
-            }
-        }
-        s_boilAverage = (nonzero > 0u) ? (sum / float(nonzero)) : 0.0;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    return s_boilAverage;
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 workgroup 逐字一致（同链 8×8）
-void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
+void main(uint3 tid : SV_DispatchThreadID)
 {
     // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。
-    // 🔴 越界线程**不许 return**（这一条在本刀之前是 `return`，沸腾过滤来了就必须换形态）：
-    //   `GroupMemoryBarrierWithGroupSync` 要求**全组一致到达**，尾线程早退 ⟹ 组内线程不齐
-    //   ⟹ 同步语义未定义（现场不是崩，是"读到上一批留下的 s_boilAverage"这种静默错）。
-    //   所以改成 inBounds 标志：越界线程照样过两条 barrier（权重写 0、不参与判据），
-    //   只是不进 `temporalResample`、不写输出。
-    // ⚠ 越界**写** storage image 是内存破坏（VVL 未必抓到），所以四条写必须留在 inBounds 里。
-    const bool inBounds = tid.x < push.halfW && tid.y < push.halfH;
-
-    TemporalResult res = emptyTemporalResult();
-    if (inBounds)
-        res = temporalResample(tid);
-
-    // ── 沸腾过滤（规格 §3.5）：位置 = temporal resampling **之后**、写输出**之前** ────────────
-    // 规格 §3.5 把这一步钉在"合并之后、写盘之前"。默认档 = **启用** + `strength = 0.2`
-    // ⟹ 阈值 **41 倍**（规格 §5.2 的 `enableBoilingFilter` / `boilingFilterStrength`），
-    // 两枚值都从配置来
-    // （`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`），shader 里**没有**默认值。
-    // 🔴 整段被 `push.boilingEnabled` 这一条**组内一致**的分支包住 ⟹ 门关时连 barrier 都不发，
-    //   本 pass 的算术与同步面与本刀之前**逐位相同**（判"关"的那条路是 enabled，不是 strength
-    //   传 0，理由写在 push 结构那两条注释里）。
-    if (push.boilingEnabled != 0u)
-    {
-        const uint lane = gtid.x + gtid.y * kBoilingGroupSize;
-        // 越界线程交 0：它既不进分母（非零才计数），也不可能被判沸（`weight > avg·倍数` 恒假）。
-        const float weight = inBounds ? restirGiBoilingWeight(res.r) : 0.0;
-        const float average = boilingGroupAverageNonzero(lane, weight);
-        if (inBounds && restirGiShouldBoil(weight, average, push.boilingStrength))
-        {
-            // 清空 = 规格 §7「沸腾命中」的同一条处置：reservoir 连同 `M` 一起清 ⟹ `restir_resolve` 按
-            // "没有贡献"写零。元数据**一起**清零（方差与 sky flag 描述的都是被丢掉那条样本，
-            // 留着就是拿"已经不存在的候选集"的散布去开 à-trous 的 σ_l）。
-            res.r = restirGiEmpty();
-            res.meta = float4(0.0, 0.0, 0.0, 0.0);
-        }
-    }
-
-    if (!inBounds)
+    // ⚠ 越界**写** storage image 是内存破坏（VVL 未必抓到）⟹ 守卫必须在四条写之前。
+    //   本 pass 没有 `groupshared`/barrier（沸腾过滤已删，见文件头），所以这里可以早退：
+    //   没有"组内一致到达"要照顾，早退就是最便宜的形状。
+    if (tid.x >= push.halfW || tid.y >= push.halfH)
         return;
+
     const int2 px = int2(tid.xy);
+    const TemporalResult res = temporalResample(tid);
     g_out0[px] = restirGiPack0(res.r);
     g_out1[px] = restirGiPack1(res.r);
     g_out2[px] = restirGiPack2(res.r);

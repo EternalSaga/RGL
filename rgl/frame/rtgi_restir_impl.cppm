@@ -414,8 +414,7 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled,
-	uint32_t historyWindow, bool boilingFilter, float boilingStrength)
+	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow)
 		: rtCache(rtCache) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上面两条。
 	// 初始化列表里的 `rtCache(rtCache)` 已经发生，但它只是绑引用、零设备调用（逐字同
@@ -432,14 +431,6 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 			historyWindow, kRestirHistoryWindowMax, kRestirHistoryWindowMax,
 			kRestirHistoryWindowMax));
 	this->historyWindow = historyWindow;
-	// ── 沸腾过滤（标准件，门 + 强度）──
-	// 🔴 本类**不校验** strength 的合法域 (0,1]：阈值算式只有一个落点 =
-	//   `restir_gi.slang::restirGiShouldBoil` 里那条 `clamp(1e-6, 1)`，这里再判一次就是两份真相
-	//   （而"两份真相哪个生效"没有任何地方说过，逐字同上面 `historyWindow` 那条红线的理由）。
-	//   与窗长不同的一条：窗长越界**没有**语义（21 与 20 不是同一档实测过的配置）所以拒启动，
-	//   而 strength 越界有明确语义（clamp 之后就是 1e7 倍 / 1 倍），钳与不钳都是标准的行为。
-	this->boilingEnabled = boilingFilter ? 1u : 0u;
-	this->boilingStrength = boilingStrength;
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRestirScale, renderExtent);
 
@@ -506,18 +497,13 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 	// **唯一**现场证据 —— 布局用例钉的是偏移（第 8 格 @28），钉不了"传进去的是 20 还是 0"，
 	// 而这两者差出来的画面差 4 倍（相邻帧 0.157 vs 0.652），症状只是"噪一点"，没有任何东西会红。
 	logger->info("rtgi restir: temporal half-res {}x{} / workgroup 8x8 / 5 邻域 + 可见性射线"
-			" / **窗长 M 上限 = {}**{} / **沸腾过滤 {} strength = {}**（阈值 {} 倍组内非零权重平均）"
+			" / **窗长 M 上限 = {}**{}"
 			"（init sampled {} {} {} + {} / hist sampled {} {} {} + {}"
 			" + **histSurface** {} {} {} / temporal storage {} {} {} + {} / TLAS slot {}"
 			" / **材质** albedo slot {} + metalrough slot {}）",
 			halfExtent.width, halfExtent.height, historyWindow,
 			historyWindow == 0u ? "（= 0 ⟹ 历史权重归零，本臂退化成 **k4n**）"
 				: "（8 = 出厂默认档；0 = 运动对照臂 k4n）",
-			boilingFilter ? "on" : "off", boilingStrength,
-			// 阈值 = `10/clamp(s,1e-6,1) − 9`（判据本体在 `restir_gi.slang::restirGiShouldBoil`）。
-			// 🔴 这里**只把它算出来打印**当现场证据（"配置里那个 0.2 真的进了节点体"），
-			//   判据不在此处复用——写第二份算式就是给"两份真相"开先例。
-			10.0f / std::clamp(boilingStrength, 1e-6f, 1.0f) - 9.0f,
 			initSampled[0], initSampled[1], initSampled[2], initSampled[3],
 			histSampled[0], histSampled[1], histSampled[2], histSampled[3],
 			histSurfSampled[0], histSurfSampled[1], histSurfSampled[2],
@@ -571,12 +557,6 @@ void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// 🔴 窗长的**唯一写入点**（构造期已校验 0..20）。shader 侧那个 `kMaxHistoryLength`
 		// 常量已删 ⟹ 这里写什么就跑什么，没有第二份真相。0 = 历史权重归零（k4n）。
 		.historyWindow = historyWindow,
-		// ── 沸腾过滤（构造期存下，逐帧原样进 push；两枚都是启动期常量，不吃帧号）──
-		// 🔴 `boilingEnabled = 0` 是"关"的唯一形态：shader 里整段（含两条 groupshared barrier）
-		// 不进 ⟹ 门关路径与本刀之前逐位相同。strength 传 0 **不是**关（判据里 clamp 到 1e-6
-		// = 极松而仍在跑），理由 → 构造函数 @param boilingFilter。
-		.boilingEnabled = boilingEnabled,
-		.boilingStrength = boilingStrength,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

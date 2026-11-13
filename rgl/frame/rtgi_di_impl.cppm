@@ -79,14 +79,12 @@ constexpr std::array<std::string_view, 2> kDiSpatialResNames{kRtgiDiSpatialRes0N
 constexpr std::array<std::string_view, 2> kDiShadeResNames{kRtgiDiShadeRes0Name,
 	kRtgiDiShadeRes1Name};
 
-// ── 沸腾过滤（规格默认档；装配层常量；DI 与 GI 各成链，**不接** GI 的
-//    `rtgi.boiling_filter` 配置键 —— 与窗长 20 同一条处置）──
+// ── DI 链的装配层常量 ──
 // 🔴 旧的 `kDiEnablePermutationSampling` 已删：置换采样随"换回论文口径的单像素重投影"一起
 //    下线（规格 §9 偏离表）。push 里的 `enablePermutationSampling` 字段**保留**（布局稳定），
 //    见 `RtgiDiTemporal::record` 的赋值处。
-// boiling filter：默认档 = 开 + strength 0.2 ⟹ 阈值 10/0.2 − 9 = **41×**。
-constexpr uint32_t kDiBoilingEnabled = 1u;
-constexpr float kDiBoilingStrength = 0.2f;
+// 🔴 旧的 `kDiBoilingEnabled` / `kDiBoilingStrength` 已删：沸腾过滤不在公开论文里，2026-11-13
+//    整条删除（规格 §9 第 30 行）。push 里那两格一并移除 ⟹ `RtgiDiTemporalPush` 32B → 24B。
 constexpr std::array<std::string_view, 2> kDiHistResNames{kRtgiDiHistRes0Name,
 	kRtgiDiHistRes1Name};
 constexpr std::array<std::string_view, 2> kDiSurfHistNames{kRtgiDiSurfHist0Name,
@@ -198,15 +196,12 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: di temporal full-res {}x{} / workgroup 8x8 / 历史窗长 {} / "
 			"**单像素重投影（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索、无 permutation）"
 			" + M 钳制（窗长×cur.M，上限 0x3fff）+ basic bias correction + "
-			"spatialDistance 累加（单像素下恒 +0）+ 灯身份 hash 兜底 + "
-			"boiling filter（strength {:.2f} ⟹ 阈值 {:.0f}×）**"
+			"spatialDistance 累加（单像素下恒 +0）+ 灯身份 hash 兜底**"
 			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
 			"tmp {} {}；论文口径，0 射线）",
 			fullExtent.width, fullExtent.height, maxHistoryLength,
-			static_cast<double>(kDiBoilingStrength),
-			10.0 / static_cast<double>(kDiBoilingStrength) - 9.0, cur[0].sampled,
-			cur[1].sampled, hist[0], hist[1], surfHist[0], surfHist[1], diLightSlot,
-			tmp[0].storage, tmp[1].storage);
+			cur[0].sampled, cur[1].sampled, hist[0], hist[1], surfHist[0], surfHist[1],
+			diLightSlot, tmp[0].storage, tmp[1].storage);
 }
 
 void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -243,8 +238,6 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 		.maxHistoryLength = maxHistoryLength,
 		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
 		.enablePermutationSampling = 0u,  // 本仓不消费（置换采样已删除）；字段保留只为布局稳定
-		.boilingEnabled = kDiBoilingEnabled,
-		.boilingStrength = kDiBoilingStrength,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

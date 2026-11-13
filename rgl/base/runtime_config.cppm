@@ -1193,43 +1193,10 @@ export struct RuntimeConfig {
 	 */
 	uint32_t rtgiRestirHistory = 8u;
 
-	/**
-	 * ReSTIR GI **沸腾过滤**门（configs/runtime.lua `rtgi.boiling_filter`，默认 **true** = 开）。
-	 *
-	 * ## 默认值出处（本键的默认值不是本仓定的）
-	 *
-	 * 规格 §5.2 的沸腾过滤组 = `enableBoilingFilter = true` + `boilingFilterStrength = 0.2`，
-	 * 阈值因此是 `10/0.2 − 9 =` **41 倍**。位置 = 规格 §3.5：temporal 合并之后、写输出之前
-	 * ⟹ 本仓把它接在 `restir_temporal` 的归一化之后、写四条输出之前（同一个位置）。
-	 * 机制与判据的单一论述处
-	 * = `rgl/shaders/restir_gi.slang` 的「沸腾过滤」段，本文件不重述。
-	 *
-	 * ## 为什么默认**开**（与 `rtgi.restir` 默认关不矛盾）
-	 *
-	 * 本键住在 `rtgi.restir` **之内**：门 `rtgi.restir` 关时本键没有任何消费者（那条 pass 不在
-	 * 图里），所以出厂四枚逐位锚**结构性**不受影响（不是"落了但旁路"）。而在 restir 臂**内部**，
-	 * 默认档回答的是"规格件接进来该长什么样"——规格 §5.2 的默认就是开，按规格接，
-	 * 这样第一次开 `rtgi.restir` 的人拿到的是规格 §5.2 那一档（同 `restir_history = 8` 的裁决理由）。
-	 *
-	 * ## 关闭的**唯一**一条路是本键（不是把 strength 写 0）
-	 *
-	 * `strength = 0` 会被判据里的 `clamp(·, 1e-6, 1)` 兜住 ⟹ 阈值 1e7 倍 = 事实上不生效，
-	 * 但组内归约与两条 barrier 照跑（白付一次同步），而启动日志上"开还是关"就说不清了。
-	 * 判"关"的是本键 = false（节点体据此把 push 的 `boilingEnabled` 写 0，整段不进）。
-	 */
-	bool rtgiBoilingFilter = true;
-
-	/**
-	 * 沸腾过滤强度（configs/runtime.lua `rtgi.boiling_filter_strength`，默认 **0.2** = 规格 §5.2 的默认档）。
-	 *
-	 * 阈值 = `10 / clamp(strength, 1e-6, 1) − 9` 倍组内**非零**权重平均：
-	 * `0.2` ⟹ 41 倍（规格 §5.2 的默认档）、`1.0` ⟹ 1 倍（凡是高于平均就清 = 最严）、
-	 * 越小越松、越大越严。合法域 (0,1]，越界由判据里的 clamp 兜住（配置层不校验，
-	 * 理由逐字同 `rtgiRestirHistory`：配置层拦不住 RPC/直调那条路，只校验一层 = 假防线）。
-	 * 🔴 它**只在** `rtgi.boiling_filter = true` 时被读；门关时它是死值（节点体照发，
-	 * shader 整段不进）。"关掉"请写本键的上一行，不要写 0（理由 → `rtgiBoilingFilter` 那条末尾）。
-	 */
-	float rtgiBoilingFilterStrength = 0.2f;
+	// 键 `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）。
+	// 沸腾过滤是参考实现在画质问题之后补的工程机制，公开论文没有 ⟹ 整条机制下线（判决 =
+	// scope cut，规格 §9 第 30 行）。如需再引入，走新的自研判据（先有"它治的是真问题"的画质
+	// 读数 + 一条能红的判据），不要直接把这两个键加回来。
 
 	/**
 	 * RTGI **NRD 形状去噪尾**门（configs/runtime.lua `rtgi.nrd_shape`，默认 **false** = 门关）。

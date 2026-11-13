@@ -296,7 +296,6 @@ struct RestirGiReservoir
     uint   M;         ///< 参与合并的候选数（第 1 段恒 = K，天空像素 = 0）。
     uint   age;       ///< 选中样本存活帧数。第 1 段恒写 0；第 2 段 temporal 每接受一次历史
                       ///   `++age`，超过 `maxReservoirAge` 时丢历史（`restir_temporal.comp.slang`）。
-                      ///   🔴 **boiling filter 不读它**：GI 版权重 = `lum(radiance)·weightSum`。
 };
 
 /// 空 reservoir（M = 0 = 无效）。天空像素写这一份，`restir_resolve` 按 M == 0 判并写零。
@@ -1061,7 +1060,7 @@ float3 restirGiVarFinish(const RestirGiVariance v)
 //
 // 与第 1.5 段那条「方差不是 reservoir 的字段」同源：reservoir 的三张图 `.xyz`/`.w` 全部有主
 // （position/weightSum、normal/M、radiance/age），`age` 是 temporal 的 `maxReservoirAge`
-// 要读的；boiling filter 读的是权重，不是 age。
+// 要读的。
 // 而这张图**与 reservoir 同生命周期**（同 extent、同换代路径、帧末一起 commit），
 // 所以「第 4 张图」实际是「reservoir 的元数据面」—— 名字还叫 `restir_variance` 是历史原因，
 // 🔴 改名要同时动装饰器/节点体/回读名单/测试锚，收益只是命名，本段不做。
@@ -1094,70 +1093,4 @@ float restirGiUnpackVariance(float4 v)
 bool restirGiUnpackSkyFlag(float4 v)
 {
     return v.z > 0.5;
-}
-
-// ── 沸腾过滤（boiling filter）的判据 ──────────────────────────────────────────────────────
-//
-// ## 它治什么病（规格 §1.2 的 boiling filter / §3.5 的判据）
-//
-// 一条**极不可能**的亮样本（典型 = 只对着很小立体角的高亮光源）被某个 reservoir 采中之后，
-// 会经时域/空间复用把"我很亮"这件事传播到整片邻居 —— 现场是**闪点**（flash）。判据便宜而
-// 有效：这种样本的权重显著高于同组邻居的权重，超过一个倍数就当它没采中过，**清空**这条
-// reservoir（规格 §7：沸腾命中 ⟹ reservoir 清空，`M` 一起清）。
-//
-// ## 为什么判据是**纯函数**、而"组内平均"住在调用点（这条缝就是本段的全部结构）
-//
-// 规格把两件事描述成一个判据（§3.5：组内归约 + 阈值比较一起写）。本仓拆开：
-//  · **判据**（阈值算式）= 下面这两条纯函数 ⟹ 它有 CPU 单测（`tests/test_restir_gi.cppm`）
-//    与设备端探针（`tests/shaders/restir_gi_algebra.comp.slang` 的 op15）两条独立机器判据；
-//  · **组内非零权重平均** = 住在 `restir_temporal.comp.slang`，因为它要 `groupshared` 与
-//    barrier，而那是**pass 的线程布局**（workgroup 尺寸、越界线程怎么参与）而不是代数。
-// 混在一起的代价实测过：归约那一半没有 CPU 镜像，判据那一半就只能靠"跑一次看画面"来验，
-// 而 boiling 的失效形态恰好是"画面看着还是 GI，只是偶发闪点"——数值判据不响。
-//
-// ## 与规格的两处口径差（其余逐条对齐）
-//
-//  ① **归约策略**不同，**集合相同**。规格 §3.5 要求的是整个 workgroup 的**非零**权重平均
-//    （workgroup 8×8 = 64 线程；§9 第 23 行记了"两级 wave 归约"与"一条线程扫 64 格"的等价性）。
-//    本仓直接按整个 workgroup 归约（一条线程扫 64 格），所以**判据的集合与规格逐字相同**，
-//    只有"怎么把 64 个数加起来"不同。
-//    ⚠ 本条第一版写的是"规格按 32 线程 wavefront 分桶、本仓按 64，所以本仓更严一档" ——
-//    **那是错的**（把"两级归约的中间层"读成了"分桶边界"）。留这句话在这里，是因为这类错
-//    （把归约的中间层当成判据边界）比算式写错更难发现：算式错了单测会红，集合理解错了
-//    两边都能自洽。
-//  ② 规格 §3.5 规定 `avg` 用**非零计数**算，整组皆零 ⟹ `avg = 0` ⟹ 判据恒假。本仓把
-//    "avg 必须 > 0"写成**显式**判据，不依赖"全零组里每条权重也是 0"那个巧合 —— 少写它，
-//    "整组全空 + 某条权重恰好为负/为 NaN"这类现场就会变成静默清空。
-//
-// 默认档（规格 §5.2）：**启用** + `strength = 0.2` ⟹ 阈值 `10/0.2 − 9 = 41` 倍。位置 =
-// **temporal resampling 之后**、spatial 读之前（规格 §3.5「位置」与 §6.1 的 pass 顺序），
-// 本仓同一条位置，见 `restir_temporal.comp.slang` 文件头。
-
-/// 沸腾过滤吃的**权重** `w = luminance(radiance) · weightSum`（= 规格 §3.5 的判据第一行）。
-/// 🔴 它是"这条 reservoir 有多重要"的**唯一**口径：判据、组内平均、探针三处必须同一个式子，
-/// 所以这里给一条具名函数而不是让调用点各写一遍乘法（两处各写 = 迟早有一处忘乘 `weightSum`，
-/// 那时判据退化成"比亮度平均"，而天空像素的 weightSum 与几何像素差几个量级）。
-/// 空 reservoir（`restirGiEmpty()`）给 0 —— 它**不进**非零平均（规格 §3.5：只统计非零权重）。
-float restirGiBoilingWeight(const RestirGiReservoir r)
-{
-    return restirGiLuminance(r.radiance) * r.weightSum;
-}
-
-/// 沸腾过滤判据：这条 reservoir 的权重是不是高到该清空（= 规格 §3.5 的
-/// `if avg > 0 && w > avg · (10/clamp(strength,1e-6,1) − 9)`）。
-/// @param weight             `restirGiBoilingWeight(reservoir)`
-/// @param averageNonzeroWeight **组内非零**权重的平均（🔴 分母是非零计数，不是线程数；
-///                             全组皆零时传 0，本函数据此**不动**任何一条，见上面那条 ②）
-/// @param strength           规格 §5.1/§5.2 的 `boilingFilterStrength`，合法域 (0,1]，
-///                           默认 **0.2** ⟹ 41 倍。
-///                           越界由 `clamp` 兜住（配置层刻意不校验，判点口径逐字同
-///                           `rtgiRestirHistory`：配置层拦不住 RPC/直调那条路）。
-///                           `strength = 0` ⟹ clamp 到 1e-6 ⟹ 阈值 1e7 倍 = 事实上不生效，
-///                           但**关节点体那条路是 `enabled = false`**（见 push 的注释），
-///                           不是靠这个下界凑出来的"关"。
-/// @return true = 清空（调用点写 `restirGiEmpty()`，元数据一并清零）
-bool restirGiShouldBoil(float weight, float averageNonzeroWeight, float strength)
-{
-    const float multiplier = 10.0 / clamp(strength, 1e-6, 1.0) - 9.0;
-    return averageNonzeroWeight > 0.0 && weight > averageNonzeroWeight * multiplier;
 }

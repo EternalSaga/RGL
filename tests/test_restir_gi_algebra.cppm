@@ -129,7 +129,10 @@ constexpr uint32_t kOpNrdDemod = 12;
 // 测度口径用例（与 tests/shaders/restir_gi_algebra.comp.slang 的 kOp* 同步）
 constexpr uint32_t kOpJacobian = 13;
 constexpr uint32_t kOpTargetPdf = 14;
-// 沸腾过滤判据（🔴 这两条纯函数唯一的"引擎真模块"判据；CPU 镜像在 test_restir_gi.cppm）
+// op15 = **保留空槽**（原"沸腾过滤判据"）。2026-11-13 沸腾过滤整条删除（公开论文没有这条
+// 机制；规格 §9 第 30 行）⟹ 被测的两条纯函数已不在 `restir_gi.slang` 里，本 op 与测试 shader
+// 的同名分支一起变成"不适用"（恒写 0，只留 [15]=1 的跑到标记）。
+// 🔴 **编号不复用**（与 op21 的 8/9 号槽同一条纪律）：旧日志/旧案号指到 15 时不该打到别的 op 上。
 constexpr uint32_t kOpBoiling = 15;
 // 表面匹配判据（restirGiIsValidNeighbor / restirGiCompareRelativeDifference）
 constexpr uint32_t kOpValidNeighbor = 16;
@@ -156,6 +159,7 @@ constexpr uint32_t kDiResReuseVisibility = 6;
 constexpr uint32_t kDiResBiasCorrected = 7;
 // 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9）；
 // 编号不复用，免得旧日志指到别的子模式。
+// 9 号槽位原为 DI 沸腾判据，随同一刀删除（2026-11-13）；编号**不复用**，分支恒走"不适用"。
 constexpr uint32_t kDiResBoiling = 9;
 constexpr uint32_t kDiResBiasSame = 10;
 constexpr uint32_t kDiResMFactor = 11;
@@ -560,15 +564,6 @@ DiResSpec cpuDiSpatialSame(const DiResSpec& base) {
     auto [s2, ignored2] = cpuDiCombine(s1, base, 0.5f, base.targetPdf);
     (void)ignored2;
     return cpuDiFinalize(s2);
-}
-
-/// `diReservoirShouldBoil` 的镜像（阈值 = `10/clamp(strength,1e-6,1) − 9`）。
-float cpuDiBoilingMultiplier(float strength) {
-    return 10.0f / std::clamp(strength, 1e-6f, 1.0f) - 9.0f;
-}
-
-bool cpuDiShouldBoil(float weight, float average, float strength) {
-    return weight > average * cpuDiBoilingMultiplier(strength);
 }
 
 /// `diMFactor` 的镜像（= 规格 §4.3 的 `MFactor`）。
@@ -1422,13 +1417,9 @@ TEST_CASE("NRD 形状契约：normal/roughness、radiance/hitDist、motion、con
 //   M14 `cosToSolidAnglePdf` 退化成 `return cosTheta` → 「TargetPdf 的测度口径」那条红
 //       （[0] 与 [2] 同时差 π 倍；[1] 余弦不动，正好暴露"少除的那个常数"）。
 //   M15 `restirGiTargetPdf` 整个漏掉密度（`t = lum(L)`）→ 同一条红（[0] 差一个 p̂ 倍）。
-//   M16 `restirGiShouldBoil` 的 `10/s − 9` 写成 `10/s + 9`（阈值 41→59）→ 「沸腾过滤」那条红
-//       （41.0001 倍那档期望判沸=1，错版给 0）。
-//   M17 同一条判据删掉 `averageNonzeroWeight > 0` 半边 → 同一条红的**第 [2] 槽**
-//       （那一槽恒拿 avg=0 调判据，删了 guard 就从 0 变 1，而 [0] 完全不变）。
-//       🔴 这一条是 op15 存在的理由：只钉 [0] 的写法对这条半边是瞎的。
-//   M18 `restirGiBoilingWeight` 漏乘 `weightSum` → 同一条红的第 [1] 槽（期望 = weightSum 本身，
-//       因为 radiance 取 (1,1,1) ⟹ lum = 1；漏乘就恒 1）。
+//   M16/M17/M18 原为沸腾过滤判据的三条变异（阈值符号 / `avg > 0` 半边 / 权重口径）。
+//       2026-11-13 该机制整条删除（规格 §9 第 30 行）⟹ op15 变成**保留空槽**，
+//       本条改成"旧判据的输入摆位进来必须恒 0"（把判据接回来 ⟹ [0] 从 0 变 1 ⟹ 红）。
 TEST_CASE("restir gi shader 代数：Jacobian 退化返回 0 且被 Validate 丢弃（成对判）") {
     // 几何：两个接收面都法向 +y；样本在 (0,1,0)、样本法向 −y（指向接收面，否则 cos=0 直接退化）。
     // 沿法向平移邻居接收面 δ ⟹ 两个 cos 都是 1、只有 d² 变 ⟹ **J = ((δ+1)/1)²**（解析）。
@@ -2208,30 +2199,25 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的通道布�
     REQUIRE(cases[20].expected[0] == 0.0f);  // piSum=0
     REQUIRE(cases[21].expected[0] == 0.0f);  // pi=0
 
-    // ── sub 9：boiling 判据边界 ──
-    const auto addBoilCase = [&](const char* name, float weight, float average, float strength,
-                                 bool want) {
-        // 期望值出处 = 独立镜像；`want` 是对判据的**意图**，两者不一致说明镜像写错。
-        const bool got = cpuDiShouldBoil(weight, average, strength);
-        REQUIRE(got == want);
+    // ── sub 9（保留槽）：旧判据的输入摆位进来，**不许**再产生判据 ──
+    // 2026-11-13 删除沸腾过滤之后，`rtgi_di_reservoir.slang` 里已经没有 `diReservoirShouldBoil`
+    // ⟹ 该子模式 = "不适用"，全部槽写 0，只留 [15]=1。
+    // 🔴 摆位刻意取**旧判据会判 true 的那组**（weight 远高于 average、strength = 0.2 ⟹ 41×）：
+    //   若有人把判据接回来，[0] 会从 0 变 1 ⟹ 本条红。这就是"编号保留但不复用"的机器形式。
+    {
         Case c;
-        c.name = name;
+        c.name = "sub9 保留槽：旧判据输入恒 0（不适用）";
         c.op = kOpDiReservoir;
         c.selectedTargetPdf = static_cast<float>(kDiResBoiling);
-        c.random = weight;
-        c.targetPdf = average;
-        c.a.pdf = strength;
-        c.expected = {got ? 1.0f : 0.0f, weight, average, cpuDiBoilingMultiplier(strength),
-            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        c.random = 1.0e6f;      // 原语义 = weight
+        c.targetPdf = 1.0f;     // 原语义 = average（1e6 ≫ 41·1）
+        c.a.pdf = 0.2f;         // 原语义 = strength
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;           // 跑到本分支的标记（其余恒 0）
+        c.expected = e;
         cases.push_back(c);
-    };
-    addBoilCase("boiling weight=0 永不沸", 0.0f, 10.0f, 0.2f, false);
-    addBoilCase("boiling group 全零 / weight>0 沸", 5.0f, 0.0f, 0.2f, true);
-    addBoilCase("boiling weight == 41·avg 不沸", 41.0f, 1.0f, 0.2f, false);
-    addBoilCase("boiling weight > 41·avg 沸", 41.5f, 1.0f, 0.2f, true);
-    addBoilCase("boiling strength=0 clamp 到 1e-6", 2000.0f, 0.0001f, 0.0f, true);
-    addBoilCase("boiling strength=2 clamp 到 1（不沸）", 1.0f, 1.0f, 2.0f, false);
-    addBoilCase("boiling strength=2 clamp 到 1（沸）", 2.0f, 1.0f, 2.0f, true);
+        REQUIRE(c.expected[0] == 0.0f);
+    }
     // ── sub 10：bias-corrected 同值自证（pi = targetPdf、piSum = targetPdf·M）──
     {
         DiResSpec naive = cpuDiFinalize(base);
@@ -2453,65 +2439,32 @@ TEST_CASE("restir gi shader 代数：表面匹配 = 规格 §3.2 的线性视深
     runCases(cases);
 }
 
-TEST_CASE("restir gi shader 代数：沸腾过滤判据（阈值 / 权重口径 / avg>0 半边）") {
-    // 🔴 本用例是 `restirGiShouldBoil` + `restirGiBoilingWeight` 这两条**引擎真模块**里纯函数
-    // 的唯一设备端判据（CPU 那份镜像在 `tests/test_restir_gi.cppm`，它不会因为 .slang 改错而红
-    // —— 那正是本文件存在的理由，见它文件头）。
-    // 期望值出处 = 规格 §3.5 的算式 `w > avg · (10/clamp(s,1e-6,1) − 9)`（**严格大于**）+
-    // 默认 strength 0.2 ⟹ 41 倍（§3.5 的 `strength = 0.2 ⟹ 阈值 41 倍`）。41 是手推的，不是从 shader 抄的。
-    // 输入用 radiance = (1,1,1) ⟹ lum = 1（Rec.709 三系数之和），于是 w **就是** weightSum，
-    // 阈值边界可以精确摆位（不需要在期望值里重算一遍亮度）。
-    constexpr float kStrength = 0.2f;
-    auto lumOnes = [](float w) { return w; };   // radiance=(1,1,1) ⟹ lum = 1（见上面那条）
-
-    struct Row {
-        const char* name;
-        float w;        // = weightSum（radiance 恒 (1,1,1)）
-        float avg;      // 组内非零权重平均
-        float strength;
-        bool want;
-    };
-    const Row rows[] = {
-        // 阈值边界：判据是**严格大于**，恰好 41 倍必须留（`>=` 的变异在这里红）。
-        {"恰 41 倍不清", 41.0f, 1.0f, kStrength, false},
-        {"41.0001 倍清", 41.0001f, 1.0f, kStrength, true},
-        {"远低于阈值", 0.5f, 1.0f, kStrength, false},
-        // avg = 0（整组皆空）⟹ 一条都不清。⚠ 这一档同时被输出 [2] 钉：那一格**恒**拿 avg=0
-        // 去调判据，所以"`averageNonzeroWeight > 0` 那半条被删"在这里红（删了它 [2] 从 0 变 1，
-        // 而 [0] 完全不变 —— 只钉 [0] 的写法对这条半边是瞎的）。
-        {"avg=0 不动", 1e30f, 0.0f, kStrength, false},
-        // strength = 1 ⟹ multiplier = 1（最严档：高于平均就清）。
-        {"s=1 高于平均就清", 1.0001f, 1.0f, 1.0f, true},
-        // clamp 的**上界**：s = 2 不 clamp 会算出 10/2 − 9 = **−4** ⟹ 任何正权重都被清
-        // （整条链被清空）。clamp 到 1 之后与 s=1 同档 ⟹ 低于平均的那条必须留。
-        {"s=2 被 clamp（低于平均不清）", 0.5f, 1.0f, 2.0f, false},
-        // clamp 的**下界**：s = 0 ⟹ 1e-6 ⟹ 阈值 ≈ 1e7 倍 ⟹ 1e6 倍仍然留（"关"不走这条路，
-        // 走 push 的 boilingEnabled=0；本条钉的是那个下界真的兜住了除零）。
-        {"s=0 被 clamp 到 1e-6", 1e6f, 1.0f, 0.0f, false},
-    };
+TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据的输入摆位进来必须恒 0") {
+    // 2026-11-13 删除沸腾过滤（参考实现特有、公开论文没有；判决 = scope cut，规格 §9 第 30 行）
+    // ⟹ `restirGiBoilingWeight` / `restirGiShouldBoil` 已不在 `restir_gi.slang` 里，测试 shader 的
+    // op15 分支变成"不适用"（全槽写 0，只留 [15]=1）。
+    // 🔴 这条**不是**装饰：它钉住"op 编号不复用"这件事的设备侧半边——
+    //   · 输入摆位刻意取**旧判据会判 true 的那组**（w = 1e6、avg = 1、strength = 0.2 ⟹ 阈值 41×
+    //     ⟹ 旧代码 [0] = 1）：谁把判据接回来，[0] 就从 0 变 1 ⟹ 本条红。
+    //   · 反过来，谁把 15 号槽"复用"成别的东西（比如让 slot0 吐别的量），同样红。
+    // ⚠ 这里的期望是**全 0 + 跑到标记**，所以它对"判据算错了"没有判别力——那种情况已经不可能
+    //   发生（函数不存在，抄回去会先撞 `tests/test_restir_gi.cppm` 的源树反向锚点）。两条一起
+    //   才是完整的守卫：源树那条挡"接回来"，本条挡"槽位被悄悄改用途"。
     std::vector<Case> cases;
-    for (const Row& r : rows) {
+    {
         Case c;
-        c.name = r.name;
+        c.name = "op15 保留槽：旧判据输入恒 0（不适用）";
         c.op = kOpBoiling;
-        c.a.rad = {1.0f, 1.0f, 1.0f};
-        c.a.weightSum = r.w;
-        c.a.pdf = r.avg;        // 本 op 复用为 averageNonzeroWeight
-        c.a.M = r.strength;     // 本 op 复用为 strength
-        // [0] 判据、[1] 引擎自己算的权重 w、[2] avg 传 0 时的判据（恒 0）、[3] 跑到标记。
-        c.expected = scalarExpected(r.want ? 1.0f : 0.0f, lumOnes(r.w), 0.0f);
+        c.a.rad = {1.0f, 1.0f, 1.0f};   // 旧语义：lum(radiance) = 1
+        c.a.weightSum = 1.0e6f;         // 旧语义：w = 1e6
+        c.a.pdf = 1.0f;                 // 旧语义：averageNonzeroWeight
+        c.a.M = 0.2f;                   // 旧语义：strength
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;                   // 只留"跑到本分支"
+        c.expected = e;
         cases.push_back(c);
+        REQUIRE(cases[0].expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
     }
-    // 🔴 阳性锚点 + 可分辨性自证（少了这几条，"判据恒 false"这种整体失效也能全绿）：
-    //  ① 边界两侧必须**一个 0 一个 1**（否则阈值不在 41 上，或压根没生效）。
-    REQUIRE(cases[0].expected[0] == 0.0f);
-    REQUIRE(cases[1].expected[0] == 1.0f);
-    //  ② 权重那一格必须**非零且随输入变**（否则 `restirGiBoilingWeight` 整个没被调用也测不出）。
-    REQUIRE(cases[0].expected[1] == 41.0f);
-    REQUIRE(cases[2].expected[1] == 0.5f);
-    //  ③ avg=0 那档的 [0] 必须是 0（它就是"删掉 avg>0 半边"的靶）。
-    REQUIRE(cases[3].expected[0] == 0.0f);
-    REQUIRE(cases[3].expected[1] > 0.0f);   // 权重本身非零 ⟹ [0]=0 只可能来自那条 guard
     runCases(cases);
 }
 

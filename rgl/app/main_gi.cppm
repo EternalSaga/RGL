@@ -122,15 +122,9 @@ void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContex
  * 所以这里只需要再判 `nrdShape` 一枚；把三条放进共享的那一段，就得在**每条臂**的调用路径上各折
  * 一次同一个合取。
  * @param nrdShape 门 `rtgi.nrd_shape`（由 `assembleRtgiTrace` 透传，与图侧同一个配置源）。
- * @param boilingFilter / boilingStrength 沸腾过滤的**门 + 强度**（`rtgi.boiling_filter` /
- *        `rtgi.boiling_filter_strength`，默认 true / 0.2 = 规格 §5.2 的默认档）。两枚都只透给
- *        `RtgiRestirTemporal` 的 push：boiling 住在那条 pass **之内**，不新增 pass、不新增附件，
- *        所以本函数不为它做任何图侧裁决（与上面 `spatial` 那条"注册集合必须与图里实际插了哪些
- *        pass 对齐"无关——它改的是那条 pass 里的算术，不是 pass 在不在）。门关 = 节点体把 push
- *        的 `boilingEnabled` 写 0 ⟹ shader 整段不进，连 groupshared 的两条 barrier 都不发。
  * @param spatialSamples / spatialRadius spatial 的**邻居图案**两枚（`rtgi.restir_spatial_samples` /
  *        `rtgi.restir_spatial_radius`，默认 **2 / 32** = 规格 §5.2 的默认档）。两枚都只透给
- *        `RtgiRestirSpatial` 的 push，与上面 `boilingFilter` 同一条纪律：它们改的是那条 pass
+ *        `RtgiRestirSpatial` 的 push，纪律与上面 `historyWindow` 相同：它们改的是那条 pass
  *        **采哪些邻居**（图案），不新增 pass、不新增附件，所以本函数不为它们做任何图侧裁决。
  *        🔴 合法域（samples 1..8、radius > 0）的判点在 `RtgiRestirSpatial` 构造函数（唯一消费点），
  *        本函数与配置层都不校验；shader 里那两个 `kSpatialSampleCount` / `kSpatialRadius`
@@ -155,7 +149,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
-		bool boilingFilter, float boilingStrength, bool nrdShape, bool nrdExternal) {
+		bool nrdShape, bool nrdExternal) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -172,11 +166,9 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// 它也是本臂**唯一**持有跨帧状态的节点体（四枚 generation 判换代）。
 	// 窗长（`rtgi.restir_history`）在这里进节点体：它是 shader 侧那个 M 上限的**唯一来源**
 	// （shader 里的 `kMaxHistoryLength` 常量已删），合法域 0..20 的判点也在那个构造函数。
-	// 沸腾过滤（门 + 强度）同一条做法：两枚值只住配置，经 push 进 shader，shader 里没有默认值。
 	computeRegistry.add(std::make_unique<RtgiRestirTemporal>(device, resources, rtCache,
 		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
-		swapchain.getRenderExtent(), /*enabled=*/true,
-		historyWindow, boilingFilter, boilingStrength),
+		swapchain.getRenderExtent(), /*enabled=*/true, historyWindow),
 		std::string{kRestirTemporalPassName});
 	// ── 同帧空间重采样（第 3 段）：temporal 本帧刚写的四张 + 同帧邻居 → spatial 四张 ──
 	// 它要 `gbuffer_albedo`（材质相似判据）；TLAS 绑定保留给 ray-traced bias correction
@@ -358,9 +350,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-		uint32_t rtgiRestirHistory,
-		bool rtgiBoilingFilter, float rtgiBoilingFilterStrength, bool rtgiNrdShape,
-		bool rtgiNrdExternal) {
+		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -424,8 +414,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-			rtgiRestirSpatialRadius, rtgiRestirHistory, rtgiBoilingFilter,
-			rtgiBoilingFilterStrength, nrdTail, rtgiNrdExternal);
+			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);

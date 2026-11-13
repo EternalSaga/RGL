@@ -293,12 +293,14 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	//   四枚尺寸 + tMax + A 格七格。前四格与加长之前逐字同偏移（`sunEnabled=0` 时算术逐位相同
 	//   的全部依据），后九格与 `RtgiSkyNeePush` 逐格同偏移（同一个划分的两个消费者）。
 	//  第 29 枚 = restir_temporal.comp.slang 的 RestirTemporalPush（ReSTIR GI 第 2 段时域复用；
-	//   前六格与 `RtgiTemporalPush` **同序同义**（帧号/四枚尺寸/historyValid），末四格是本臂独有：
-	//   `tMax`（天空样本可见性射线的远界）+ `historyWindow`（时域窗长）+ 沸腾过滤两格。
-	//   🔴 `historyValid` 与 `tMax`、`historyWindow` 与 `boilingEnabled`、`boilingEnabled` 与
-	//   `boilingStrength` **三处都是 uint 后紧跟 float**：串一位 = 把 1 当 1.4e-45 用（历史永远
-	//   "有效"/门恒"关"而日志说开着）或把 1000.0f 的位模式当布尔用，两种都不报错。
-	//   下面那组逐字段 offsetof 与「与 RtgiTemporalPush 前六格同偏移」的交叉断言是它的守卫）。
+	//   前六格与 `RtgiTemporalPush` **同序同义**（帧号/四枚尺寸/historyValid），末两格是本臂独有：
+	//   `tMax`（天空样本可见性射线的远界）+ `historyWindow`（时域窗长），共 8 格 = 32B。
+	//   ⚠ 原本末尾还有沸腾过滤两格（`boilingEnabled`/`boilingStrength`，40B）——2026-11-13 随
+	//   机制删除，本枚缩回 32B、前八格一格未动（这是"与 `RtgiTemporalPush` 同尺寸"的由来）。
+	//   🔴 `historyValid` 与 `tMax`、`tMax` 与 `historyWindow` **两处都是 uint 后紧跟 float**：
+	//   串一位 = 把 1 当 1.4e-45 用（历史永远"有效"）或把 1000.0f 的位模式当 uint 用（窗长
+	//   天文数字），两种都不报错。下面那组逐字段 offsetof 与「与 RtgiTemporalPush 前六格同偏移」
+	//   的交叉断言是它的守卫）。
 	//  第 30 枚 = restir_spatial.comp.slang 的 RestirSpatialPush（ReSTIR GI 第 3 段同帧空间
 	//   重采样；八格 = 帧号/四枚尺寸/tMax + 邻居图案两格）。🔴 它比 `RestirTemporalPush` **少一格
 	//   `historyValid`**（本段没有跨帧状态），于是 `tMax` 的偏移从 24 变成 20 —— 而两枚 struct
@@ -325,8 +327,9 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	// 第 36 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
 	// 四格全 uint；第 37 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush
 	// （fullW/fullH/frameIndex/maxHistoryLength/historyValid + Stage 4c-3a 追加的
-	// enablePermutationSampling/boilingEnabled/**float boilingStrength** —— @12 与 initial 的
-	// maxLights 同格不同义，@16 是换代判据的布尔，@28 是 strength；32B）；第 38 枚 =
+	// enablePermutationSampling —— @12 与 initial 的 maxLights 同格不同义，@16 是换代判据的
+	// 布尔，@20 是**本仓不消费**的置换字段；⚠ 2026-11-13 删掉沸腾过滤两格后 32B → 24B，
+	// @20 未动，@24/@28 空出来）；第 38 枚 =
 	// rtgi_di_spatial.comp.slang 的
 	// RtgiDiSpatialPush（fullW/fullH/frameIndex/numSamples + **float samplingRadius** 在 @16
 	// + **biasCorrectionMode** 在 @20 —— 与 temporal 的 @12/@16 同格不同义，串一位 = 半径恒 0 /
@@ -511,8 +514,8 @@ TEST_CASE("RestirTemporalPush 布局：40B 零 padding，且前六格与 RtgiTem
 	//   `RtgiTemporalPush` 的交叉断言、以及 `tMax == pad0` 那条全部照旧成立（改的是尺寸，
 	//   不是布局）。反过来，插在 historyValid 与 tMax 之间会让 `tMax` 从 24 漂到 28，
 	//   而 CPU 侧照抄的构造体不会报错 —— 那正是本用例上面几行反复钉的那类静默错。
-	//   ⚠ 本刀的 boiling 两格追加在**它**之后（第 9/10 格），所以"排在末尾"这句现在只对
-	//   前八格成立；它的守卫搬到了下面那组 boiling 断言里（`boilingEnabled != historyWindow`）。
+	//   ⚠ 它现在是**末格**（第 8 格）：沸腾过滤那两格 2026-11-13 已删除，本枚从 40B 缩回 32B，
+	//   而前八格一格未动（`historyWindow == 28` 就是这条的读数）。
 	CHECK(offsetof(RestirTemporalPush, historyWindow) == 28);
 	// 与 `tMax` 同宽相邻（串一位 = 把 20 当 2.8e-44 用 ⟹ 窗长恒 0 = 静默退化成 k4n）
 	CHECK(offsetof(RestirTemporalPush, historyWindow)
@@ -521,28 +524,17 @@ TEST_CASE("RestirTemporalPush 布局：40B 零 padding，且前六格与 RtgiTem
 	// 这条断言钉的是"窗长只属于 restir 这条臂"——对照臂的窗长是编译期 α，不是运行期值。
 	CHECK(offsetof(RestirTemporalPush, historyWindow) != offsetof(RtgiTemporalPush, historyValid));
 
-	// ── 第 9/10 格 `boilingEnabled` / `boilingStrength`（沸腾过滤，标准件）─────────────────
-	// 风险形态与 `historyWindow` 那一条**同一种**：`uint` 后紧跟 `float`，两者同宽相邻。
-	// 串一位 = 把 1（开）当 1.4e-45 用（= 门恒"关"而日志说开着），或把 0.2f 的位模式当布尔用
-	// （非零 ⟹ 恒真 = 门关不掉）。两种都不报错、不崩、不 VVL 响，现场只是"闪点还在/不在"。
-	// 所以按**名字**各查各的（改名 = 编译不过，正是我们要的形态）。
-	CHECK(sizeof(RestirTemporalPush) == 40);
-	CHECK(offsetof(RestirTemporalPush, boilingEnabled) == 32);
-	CHECK(offsetof(RestirTemporalPush, boilingStrength) == 36);
-	// 与前一格同宽相邻（上面那条"串一位"风险的直接守卫）
-	CHECK(offsetof(RestirTemporalPush, boilingEnabled)
-		== offsetof(RestirTemporalPush, historyWindow) + 4);
-	CHECK(offsetof(RestirTemporalPush, boilingStrength)
-		== offsetof(RestirTemporalPush, boilingEnabled) + 4);
-	// 🔴 **追加在末尾**这件事本身也要钉：第 9/10 格的偏移必须恰好在第 8 格之后，
-	// 且前八格一格未动（上面那六条与 `RtgiTemporalPush` 的交叉断言 + `tMax == pad0` +
-	// `historyWindow == 28` 就是"前八格未动"的读法）。谁把 boilingEnabled 插到 historyWindow
-	// 之前，`historyWindow` 就从 28 漂到 32 ⟹ CPU 侧照抄的构造体把窗长写进 boilingEnabled，
-	// 而 `sizeof` 仍是 40、上面那六条交叉断言照旧全过。
-	CHECK(offsetof(RestirTemporalPush, boilingEnabled) != offsetof(RestirTemporalPush, historyWindow));
-	// 反向半边：对照臂（`RtgiTemporalPush`，32B）**没有**这两格 ⟹  boiling 只属于 restir 这条臂。
-	// 这条同时钉住"本刀没有把 boiling 泄漏进 EMA 那条链"（它连 push 里都没有这一格）。
-	CHECK(sizeof(RestirTemporalPush) == sizeof(RtgiTemporalPush) + 8);
+	// ── 尺寸：沸腾过滤两格删除后的形态（2026-11-13）──
+	// 原来第 9/10 格是 `boilingEnabled`(uint) / `boilingStrength`(float)（40B）。它们随机制
+	// 删除 ⟹ 本枚缩回 32B，而**前八格偏移一格未动**（`tMax == 24`、`historyWindow == 28`、
+	// 上面六条与 `RtgiTemporalPush` 的交叉断言就是这句话的读数）。
+	CHECK(sizeof(RestirTemporalPush) == 32);
+	// 🔴 反向半边：对照臂（`RtgiTemporalPush`）也是 32B 且前六格同偏移 ⟹ 两枚现在**同尺寸**。
+	// 这条不是"巧合"而是判据：谁给任一枚在中间插一格（比如把删掉的两格塞回去），差立刻变 4/8，
+	// 而上面那些逐字段 offsetof 照旧可能全过（插在末格之后）。
+	// ⚠ 别把它读成"两枚可以互抄构造体"：`tMax`(float,@24) 与 `historyWindow`(uint,@28) 在对照臂
+	//   那边没有（它的 @24/@28/post@28 分别是 pad1/pad2/…），照抄填本枚 = 编译不过。
+	CHECK(sizeof(RestirTemporalPush) == sizeof(RtgiTemporalPush));
 }
 
 TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案，且与 RestirTemporalPush 在第五格之后**分家**") {
@@ -582,8 +574,14 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	// 钉的是"两枚到这里已经彻底分家"，而 sizeof 差恰为 8（少一格）。
 	CHECK(offsetof(RestirSpatialPush, numSamples) == offsetof(RestirTemporalPush, tMax));
 	CHECK(offsetof(RestirSpatialPush, samplingRadius) == offsetof(RestirTemporalPush, historyWindow));
-	CHECK(offsetof(RestirSpatialPush, samplingRadius) != offsetof(RestirTemporalPush, boilingStrength));
-	CHECK(sizeof(RestirSpatialPush) == sizeof(RestirTemporalPush) - 8);
+	// ⚠ 这一条原来是"samplingRadius 不与 temporal 的 `boilingStrength` 同偏移"；那格已删除
+	// （2026-11-13）⟹ 改钉"它只与 temporal 的 `historyWindow` 同偏移，与 `tMax` 不同"——同一件事
+	// 的正面表述（下面那条 `==` 就是它），所以这里不再重复。
+	CHECK(offsetof(RestirSpatialPush, samplingRadius) != offsetof(RestirTemporalPush, tMax));
+	// ⚠ 尺寸差原来是 8（temporal 多 `historyWindow` + 沸腾两格、spatial 多末两格）；沸腾两格删除
+	//   之后两枚**同尺寸**（都是 8 格 32B），而"同尺寸"恰恰是最容易互抄构造体的形态 ⟹ 上面那组
+	//   **同偏移不同类型**的交叉断言是这里唯一的守卫，别把它当冗余删掉。
+	CHECK(sizeof(RestirSpatialPush) == sizeof(RestirTemporalPush));
 }
 
 TEST_CASE("RestirResolvePush 布局：56B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {

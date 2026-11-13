@@ -67,6 +67,8 @@
   见 §3.2/§4.2。它只改归一化常数，不改"选中了谁"。
 - **boiling filter**：组内权重（GI 用 `lum(radiance)·weightSum`，DI 用 `weightSum`）超过
   **组内非零权重平均**的 `10/clamp(s,1e-6,1)-9` 倍的 reservoir 被清空（`s=0.2` ⟹ 41 倍）。
+  **本仓不实现这条机制**（公开论文没有它；判决与接回时机 → §9 第 30 行）。本行保留定义只为
+  读懂 §9 的判决与其它文档里的引用，§3.5 起不再给出它的算法步骤。
 - **permutation sampling**：把重投影像素在 4×4 块内按一个全屏一致的置换重映射
   （`p += o; p.x ^= 3; p.y ^= 3; p -= o`，`o = (rnd&3, (rnd>>2)&3)`），用来给时域采样加抖动。
 - **pairwise MIS**：把每个邻居与"中心样本（canonical）"两两做 MIS，最后按 `canonicalWeight`
@@ -607,22 +609,19 @@ m2 = O·O + var · weightSum²        // 方差是二次量，用 weightSum² �
 `L_A = E/π`，再乘同一条 `BRDF·cos` 后加进 `O`；它**也要**过 BRDF（不能当成入射 L 直接加）。
 天空像素本身不补（背景由天空盒负责，在这里加 = 双计）。
 
-### 3.5 沸腾过滤（GI 版）
+### 3.5 沸腾过滤（GI 版）—— **本仓不实现**
 
-位置：temporal 合并**之后**、写输出**之前**（这样 spatial 读到的已经是清过的；顺序反了 =
-把闪点先传播一轮再删）。
+沸腾过滤（组内权重显著高于邻居的 reservoir 直接清空）是参考实现在画质问题之后补的工程机制，
+**不在公开论文的算法定义里**。本仓 2026-11-13 整条删除（GI 与 DI 两侧一起），判决 = **scope cut**，
+接回时机与理由 → §9 第 30 行。
 
-```
-w = luminance(reservoir.radiance) · reservoir.weightSum      // 空 reservoir ⟹ 0
-avg = 组内**非零** w 的平均（整组皆零 ⟹ 0）
-if avg > 0 && w > avg · (10/clamp(strength,1e-6,1) − 9):  reservoir = Empty(); meta = 0
-```
+因此本节**不给算法步骤**：GI temporal 的产物就是 §3.2 合并 + basic bias correction 的结果，
+**原样写进** temporal 的三张 reservoir 与元数据图，中间没有任何裁决。DI 同理（§4.2）。
 
-- 分母用**非零计数**，不是线程数：写成全组平均会让判据随"这一组里有多少天空像素"松紧不同
-  （天空恒 0，把分母摊薄 ⟹ 阈值降低 ⟹ 几何像素被误清）。
-- `strength = 0.2` ⟹ 阈值 **41 倍**。
-- 组内归约需要 `groupshared` + barrier ⟹ **越界线程不许早退**（必须照样过 barrier、权重交 0）。
-  这条会改变整个 `main` 的形状：早退全部改成返回值，写盘统一在末尾。
+⚠ 与它相关的两条**结构性**后果，别当成遗漏：
+- 两个 temporal pass 不再需要 `groupshared` 归约 ⟹ 没有 barrier ⟹ **越界线程在 `main` 首行早退**
+  （越界写 storage image 仍是内存破坏，所以守卫仍在写之前）。
+- 「一条极亮样本经复用被传播成闪点」这个失效形态**不再有抑制**：它回到 §8 第 6 行的"接受"。
 
 ### 3.6 天空样本的特殊性（GI）
 
@@ -757,6 +756,9 @@ weightSum = weightSum · pi / (state.targetPdf · piSum)
   历史长度只由 `historyLimit = maxHistoryLength · cur.M` 的 **M 钳制**承担。
   （早期实现把它当寿命用，是偏离，见 §9。）
 - 不追样本可见性（Basic 档）。最终可见性由 final 对**被选中**的那一条追一根。
+- **没有沸腾过滤**（本仓口径，见 §3.5 与 §9 第 30 行）：上面这段合并结果**原样写进**
+  `tmp_res0/1`，中间不插组内归约、不插"高权重清空"这一步。历史无效/出画/表面不匹配那几条
+  "原样写 `cur`"的分支也一样直接写盘。
 
 ### 4.3 `spatial`：同帧空间复用
 
@@ -896,8 +898,6 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | spatial `samplingRadius` | **32** | >0（全分辨率像素） | 邻居偏移乘数 |
 | spatial `depthThreshold` / `normalThreshold` | 0.1 / 0.5 | 同上 | 表面匹配 |
 | `enableMaterialSimilarityTest` | true | bool | 材质相似判据 |
-| `enableBoilingFilter` | true | bool | temporal 末尾 |
-| `boilingFilterStrength` | **0.2** ⟹ 41× | (0,1] | 沸腾判据 |
 | `enableFinalVisibility` | true | bool | final 追一根 |
 | `reuseFinalVisibility` | true | bool | final 先试复用 |
 | `finalVisibilityMaxAge` | **4** | ≥0 | 复用条件 `age ∈ (0,4]` |
@@ -911,10 +911,11 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 **§5.1 的来源分组**（全部 `[默认值来源: 默认参数组实测]`，五组默认值来自同一族的参数定义）：
 `numLocalLightSamples`…`localLightSamplingMode` ← **initial 组**；`maxHistoryLength`…`uniformRandomNumber`
 ← **temporal 组**；`numSamples`…`enableMaterialSimilarityTest` ← **spatial 组**；
-`enableFinalVisibility`…`enableDenoiserInputPacking` ← **shading 组**；`enableBoilingFilter` /
-`boilingFilterStrength` ← **boiling 组**。不来自这五组的三类："邻居偏移项数"来自参数头常量
-（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自 §2.4 的通道表，灯槽数 16 来自
-本仓的配置（`lights_schema.lua` 的常量）。
+`enableFinalVisibility`…`enableDenoiserInputPacking` ← **shading 组**。不来自这四组的三类：
+"邻居偏移项数"来自参数头常量（§2.7/§1.2 处引用），编码宽度（可见性 8 位、距离 int16）来自
+§2.4 的通道表，灯槽数 16 来自本仓的配置（`lights_schema.lua` 的常量）。
+⚠ 原本还引第五组 **boiling 组**（`enableBoilingFilter` / `boilingFilterStrength`）：该组随沸腾
+过滤删除（§9 第 30 行），表里不再有这两行 ⟹ 不要按旧分组数（五组）读本节。
 
 ### 5.2 GI
 
@@ -933,8 +934,6 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 | spatial `samplingRadius` | **32** | >0（半分辨率像素，实测最远 31 px） | 邻居偏移乘数 |
 | spatial `depthThreshold` / `normalThreshold` | **0.1** / **0.6** | 同上 | 表面匹配 |
 | spatial `biasCorrectionMode` | **Basic** | Off / Basic / 追射线 | spatial 归一化 |
-| `enableBoilingFilter` | true | bool | temporal 末尾 |
-| `boilingFilterStrength` | **0.2** ⟹ 41× | (0,1] | 沸腾判据 |
 | `enableFinalVisibility` | true | bool | resolve 追一根 |
 | `enableFinalMIS` | **true** | bool | resolve 的三次方混合 |
 | `kMISRoughness` | **0.3** | 常量 | final MIS 的"粗糙版" BRDF |
@@ -950,8 +949,7 @@ DI 与 GI 的默认值分别取自两套**默认参数组**的实测读取 `[默
 `maxReservoirAge` / temporal 的 `depthThreshold` / `normalThreshold` / `enableFallbackSampling` /
 `enablePermutationSampling` / temporal `biasCorrectionMode` ← **temporal 组**；
 spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode` ← **spatial 组**；
-`enableBoilingFilter` / `boilingFilterStrength` ← **boiling 组**；`enableFinalVisibility` /
-`enableFinalMIS` ← **final shading 组**。不来自这四组的：`kMISRoughness` / `kMaxBrdfValue` /
+`enableFinalVisibility` / `enableFinalMIS` ← **final shading 组**。不来自这三组的：`kMISRoughness` / `kMaxBrdfValue` /
 材质相似阈值 / 最小粗糙度（final shading 与材质模块里的具名常量，§2.8 与 §3.4 引用）、
 每像素候选数 K（本仓配置键）、`TMin`（射线地板，§2.9）、打包位宽（§2.2/§2.4）。
 
@@ -1052,9 +1050,6 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 可见性三元组全 0 且 `discardIfInvisible = false` | 样本**保留**（`O` 乘出 0，但 `M`/选择不变） |
 | 可见性三元组全 0 且 `discardIfInvisible = true` | `lightIndex = 0`、`weightSum = 0`、**保留 `M`** |
 | `weightSum` 为 0 的 reservoir（被 kill 过，`M` 仍 > 0） | **算无效**（读端现算的四条里 `weightSum>0` 不成立）⟹ 各 pass 走本表"无效"分支：`temporal` 原样写 cur、`spatial` 写零、`final` 写零。旧口径「`M>0` 即有效、只是乘出 0」已随有效位一起删除 |
-| 沸腾判据整组权重全 0 | `avg = 0` ⟹ 判据恒假（不清任何一条） |
-| 沸腾命中 | reservoir 清空（`M` 一起清）；GI 元数据一并清零 |
-| 组内归约时越界线程 | 照样过 barrier，权重交 0，不参与判据，不写 storage image |
 | 半→全换算落到非整数纹素 | 一律取块左上 `2h`，uv 取该纹素中心（口径只有一处） |
 | `K = 1`（GI 候选数） | 方差 = 0（`n<2`）；combine 只跑一次、选中判据恒真 |
 
@@ -1072,7 +1067,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 3 | **复用偏置**：几何/阴影边界处偏暗或偏亮，且不会随采样增多收敛 | 跨面复用（Basic 只做 MIS 式归一化，不纠正） | 接受：Basic 是默认档；完全纠正需要"按上一帧数据验证样本能否由该来源产生"（追射线），需要上一帧 BVH |
 | 4 | **可见性复用偏置**：阴影边缘暗/亮 | 丢弃不可见样本 / 跨面复用可见性 | 接受：`reuseFinalVisibility` 默认开、`shortcut` 默认关；关闭复用才能消 |
 | 5 | **空间样本越多偏置越强** | `numSamples` 增大 | 默认 1（DI）/ 2（GI），邻居数不随中心 `M` 变（无 boost） |
-| 6 | **火点/闪点（firefly/boiling）**：单片区域概率性亮一帧又消失 | 极低概率的高亮样本被采中并经复用扩散 | 沸腾过滤（默认开、0.2 ⟹ 41×）；它只治"单条远高于邻居"的形态，治不了估计量本身的方差 |
+| 6 | **火点/闪点（firefly/boiling）**：单片区域概率性亮一帧又消失 | 极低概率的高亮样本被采中并经复用扩散 | **接受**：本仓**没有**沸腾过滤（2026-11-13 删除，§9 第 30 行）。这是估计量本身的方差，只能靠更多/更好的初始样本或另立自研抑制方案（需先有画质读数） |
 | 7 | **低粗糙度镜面失效**：ReSTIR 在低粗糙度下不稳定、更稀疏；去噪器友好度差 | `roughness` 小、GGX 尖峰 | final MIS（默认开）把 ReSTIR 结果与初始信号按三次方启发式混合；本场景实测它不是主因（§9 与读数台账） |
 | 8 | **初始采样不足导致的沸腾**：稀疏、极噪的初始信号被复用放大 | 初始候选少 / 灯多 / 环境有极亮小立体角 | K=4（GI）+ DI 8+1+1+1 的规格形态；本仓 DI 只做单流均匀（§9）。缓解手段 = 更多的初始样本或预采样表 |
 | 9 | **缺上一帧几何导致的动态偏暗** | 没有上一帧 BVH/材质/变换时，bias correction 只能用当前数据近似 | 接受：Basic + 当前帧材质 + 历史位置/法向（§9 第 17/18 行） |
@@ -1109,13 +1104,14 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | 20 | GI fallback 样本 | 零运动、跳过几何判据、有真上一帧 G-buffer 可验 | 保留同一形态，但读本像素自己的历史；实测占比 0% | 偏离（保留）；真正的修法在历史 G-buffer（已接） | `restir_temporal.comp.slang` 文件头 |
 | 21 | 随机数来源 | GPU 随机采样器（帧号 + 像素种子） | 纯整数哈希（`hashU`），逐位确定 | 刻意不同（本仓的"多进程同帧逐位相同"判据依赖它）；分布性质相同、序列不同 | `rtgi_hemi.slang` |
 | 22 | 邻居偏移表的构造与容器 | Halton(2,3) → 同心映射，8192 项 `float2`、无量化、半径上界 1.0 | 同（`StructuredBuffer<RestirNeighborOffset>`，8B/项，无量化） | 一致（无偏离；图案由本仓自定，不继承外部量化口径） | `rtgi_restir_offsets.cppm` |
-| 23 | 沸腾过滤的归约 | 两级：wave 内求和 → 每 wave 一条 shared 槽 → 一 wave 再求和 | 一条线程扫整个 workgroup 的 64 格 | 等价（最终集合都是整个 workgroup 的非零权重） | `restir_gi.slang` 沸腾段 |
+| 23 | 沸腾过滤的归约 | 两级：wave 内求和 → 每 wave 一条 shared 槽 → 一 wave 再求和 | **不再适用**：机制已删（2026-11-13），本仓没有归约、没有 barrier | 本行随机制作废（判决与接回时机 → 第 30 行） | 无（`restir_gi.slang` / 两个 temporal pass 里都不再有该段） |
 | 24 | DI pairwise MIS | 可选非默认 mode | 已接（配置键默认 false）；`canonicalWeight` 只作 pass 内暂存 | 与规格一致（多一个可选 mode） | `rtgi_di_spatial.comp.slang` |
 | 25 | DI `rtgi_di_out` 的消费者 | 直接参与最终着色（与 GI 的初始样本合一） | 无消费者（独立直出图） | **scope cut** —— 何时接回：§9 第 1 行（DI 次级面 → GI 初始样本） | `render_graph_decorate_di.cppm` |
 | 26 | DI disocclusion boost + `discountNaiveSamples` | 规格不写（公开论文没有）；参考实现在画质问题之后补的两条启发式（`M < targetHistoryLength` 时提高邻居数；`M ≤ 2` 的邻居跳过） | **已删除（2026-11-13）**：邻居只按表面/材质/有效性筛选，邻居数恒 = `numSamples`；三枚 push 字段与 `NAIVE_SAMPLING_M_THRESHOLD` 一并移除 | **多余机制（已删）** —— 论文口径。要接回必须先有本仓自己证明"它治的是真问题"的画质读数 + 一条能红的判据 | `rtgi_di_spatial.comp.slang` |
 | 27 | GI 深度判据的"期望上一帧视深" | `currentLinearDepth + motion.z` | 当前世界点经上一帧矩阵投出的 `.w`（同测度） | 等价（本仓没有 motion 向量） | `restir_temporal.comp.slang::reprojectToHalf` |
 | 28 | GI 时域邻域图案 | 位运算展开的 8 邻域 | 显式 8 项表 + 环形轮转 | 等价（同一圈；顺序不同，轮转后覆盖集相同） | `restir_gi.slang::restirGiNeighborOffset` |
 | 29 | DI 时域候选搜索 | **论文口径 = 单像素重投影**（§4.2）；参考实现另有工程增强：9 邻域抖动搜索（首条匹配就停）+ `i==0` 的 permutation sampling（`JenkinsHash(frameIndex)` 作种子） | 单像素重投影：`prevPos` 是唯一候选，表面匹配不过就原样写 `cur`；不做邻域搜索、不做置换采样（`jenkinsHash` 与 `diApplyPermutationSampling` 均已删除；push 里 `enablePermutationSampling` 字段保留只为布局稳定） | **scope cut** —— 参考特有的增强，论文没有。何时接回：需要更强的解遮挡处理时（邻域搜索提高历史命中率，代价是跨面样本带来的额外偏差） | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang`、`rtgi_hemi.slang` |
+| 30 | 沸腾过滤（boiling filter） | 规格不写（**公开论文没有这条机制**）；参考实现在画质问题之后补的 firefly 抑制：temporal 合并之后按"组内非零权重平均 × `10/clamp(strength,1e-6,1)−9`"（默认 `strength = 0.2` ⟹ 41 倍）清空高权重 reservoir，GI 权重 = `lum(radiance)·weightSum`、DI 权重 = `weightSum` | **已删除（2026-11-13）**：两个 temporal pass 的 `groupshared` 归约、两条 barrier、清空处置、push 两格与配置两键（`rtgi.boiling_filter` / `rtgi.boiling_filter_strength`）全部移除；判据函数（`restirGiShouldBoil` / `restirGiBoilingWeight` / `diReservoirShouldBoil` / `diReservoirBoilingWeight`）一并删除。push 尺寸：`RestirTemporalPush` 40B → 32B、`RtgiDiTemporalPush` 32B → 24B | **scope cut**（多余机制，已删）—— 论文口径。何时接回：**出现 firefly 且自研方案有读数时**（先有本仓自己的画质结论 + 一条能红的判据，不要按参考实现的阈值形状抄回来） | `restir_gi.slang`、`rtgi_di_reservoir.slang`、`restir_temporal.comp.slang`、`rtgi_di_temporal.comp.slang`；反向锚点 = `tests/test_restir_gi.cppm` |
 
 ---
 
@@ -1126,7 +1122,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | pass | 输入（buffer + 语义） | 输出（buffer + 语义） | 关键不变量 |
 |---|---|---|---|
 | `init` | depth（全率，天空判据）、normal（oct）、albedo、metalrough、TLAS、次级面颜色/辐亮度来源 | reservoir0/1/2（`position/weightSum`、`normal/M`、`radiance/age`）、meta（`varLum / 0 / skyFlag / 0`）、surface0/1/2（`P/viewDepth`、`N/valid`、`albedo/packedMR`） | ① 天空写空 reservoir + `meta=0` + 无表面；② 每 texel **必写**全部 7 张（下游无条件读）；③ `radiance` = 裸 L；④ `weightSum` = `Σ(t/p)/(t̂·M)`；⑤ `M`/`age` 存 float |
-| `temporal` | 上一行四张（本帧 init）、hist0/1/2+meta、surface_hist0/1/2、depth、normal、albedo、metalrough | temporal0/1/2+meta | ① 历史不可用/无效/全不匹配 ⟹ **原样透传**；② `J` 乘在 `weightSum` 上，`radiance` 不动；③ `M = min(M, 窗长)`、`age++` 在 `J` 之后；④ basic 归一化的 `piSum` 含 `t̂·K` 与 `temporalP·M_H`；⑤ 沸腾在写盘前、所有分支都过 |
+| `temporal` | 上一行四张（本帧 init）、hist0/1/2+meta、surface_hist0/1/2、depth、normal、albedo、metalrough | temporal0/1/2+meta | ① 历史不可用/无效/全不匹配 ⟹ **原样透传**；② `J` 乘在 `weightSum` 上，`radiance` 不动；③ `M = min(M, 窗长)`、`age++` 在 `J` 之后；④ basic 归一化的 `piSum` 含 `t̂·K` 与 `temporalP·M_H`；⑤ **没有**组内归约/清空那一步（合并产物直接写盘，越界线程首行早退） |
 | `spatial`（可选） | temporal0/1/2+meta、depth、normal、albedo、metalrough、邻居偏移表 | spatial0/1/2+meta | ① 无 Jacobian 则不许合并；② 两轮必须同一批邻居（缓存掩码）；③ 无 boost / 无 discount / 无 `age++`；④ 越界反射夹回 |
 | `resolve` | spatial*（或 temporal*）、init 四张、depth、normal、albedo、metalrough、TLAS | `rtgi_fixed`（出射 radiance 一阶矩）、`rtgi_fixed2`（二阶矩或 specular 拆分） | ① `O = BRDF·(radiance·weightSum)·visibility`；② 天空与 `M=0` 都写 0；③ visibility 乘在 radiance 上（BRDF 之前）；④ MIS 权重三次方；⑤ 二阶矩 = `O² + var·weightSum²` |
 
@@ -1137,7 +1133,7 @@ spatial 的 `numSamples` / `samplingRadius` / 两枚阈值 / `biasCorrectionMode
 | pass | 输入（buffer + 语义） | 输出（buffer + 语义） | 关键不变量 |
 |---|---|---|---|
 | `initial` | depth、normal、albedo、metalrough、TLAS、DI 灯 buffer | res0（`asuint(weightSum)/asuint(targetPdf)/lightIndex/uvPacked`）、res1（可见性 3×8 / `M` / 两路 int16 距离 / `age`）、surf0（`P/valid`）、surf1（`N/viewDepth`） | ① 表面历史在灯采样**之前**写；② `M` 的口径与选择概率分母一致；③ 先 finalize 再编码；④ 天空四张都写 0 |
-| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影），`spatialDistance += (histPos − prevPos)` 恒 +0；④ 历史不可用/出画/表面不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ 沸腾在写盘前、所有分支都过 |
+| `temporal` | res0/1（本帧）、hist_res0/1、surf_hist0/1、depth、normal、albedo、metalrough、灯 buffer | tmp_res0/1 | ① 0 射线；② `historyLimit = min(0x3fff, 窗长·cur.M)`，`prevM` 用钳制后的值；③ `prevPos` 是唯一候选（单像素重投影），`spatialDistance += (histPos − prevPos)` 恒 +0；④ 历史不可用/出画/表面不匹配 ⟹ 原样写 cur；⑤ basic 归一化的 `pi`/`piSum`；⑥ **没有**组内归约/清空那一步（合并产物直接写盘，越界线程首行早退） |
 | `spatial` | tmp_res0/1、depth、normal、albedo、metalrough、灯 buffer、邻居偏移表 | spatial_res0/1 | ① 0 射线；② 无 Jacobian（样本身份是灯索引）；③ 邻居只按表面/材质/有效性筛选（无 boost、无 discount），`cached` 在有效性判据之前置位；④ `piSum` 用 `self.M` 起算；⑤ 半径单位 = 全分辨率像素；⑥ pairwise 与 Basic 互斥 |
 | `final` | spatial_res0/1、depth、normal、albedo、metalrough、灯 buffer、TLAS | `rtgi_di_out`（`O,1`）、shade_res0/1（可见性更新后的 reservoir） | ① 复用条件严格是 `age ∈ (0,4] && |dist| < 16`；② 未命中 ⟹ 恰好一根射线 + `StoreVisibility`（归零 age/dist）；③ `O = BRDF·cos·value·vis.x·weightSum`（**不再除** `t̂·M`）；④ 天空/无效写零（含写回两张） |
 

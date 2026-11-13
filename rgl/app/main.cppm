@@ -1089,9 +1089,7 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-	uint32_t rtgiRestirHistory,
-	bool rtgiBoilingFilter, float rtgiBoilingFilterStrength,
-	bool rtgiNrdShape, bool rtgiNrdExternal);
+	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal);
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /
@@ -1176,15 +1174,6 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 0..20）。透给 `RtgiRestirTemporal` 的 push。🔴 合法域判点在**那个构造函数**
  *                 （唯一消费点），本函数与配置层都不校验；shader 里那个 `kMaxHistoryLength`
  *                 常量已删 ⟹ 这条路径是那个值的唯一来源。
- * @param rtgiBoilingFilter ReSTIR **沸腾过滤**门（`rtgi.boiling_filter`，默认 **true** = 规格 §5.2
- *                 的默认档）。透给 `assembleRtgiTrace` → `RtgiRestirTemporal` 的 push。
- *                 🔴 它**不是**图门：boiling 住在 `restir_temporal` 这条 pass **之内**，
- *                 不新增 pass、不新增附件，所以图侧与装饰器都不读它（读它的只有节点体）。
- *                 门关 = push 的 `boilingEnabled` 写 0 ⟹ shader 整段不进（连 groupshared 的
- *                 两条 barrier 都不发）⟹ 该臂算术与本刀之前逐位相同。
- * @param rtgiBoilingFilterStrength 沸腾过滤强度（`rtgi.boiling_filter_strength`，默认 **0.2**
- *                 ⟹ 阈值 41 倍）。合法域 (0,1]，越界由判据里的 clamp 兜住，配置层与本函数都不校验。
- *                 🔴 门关时它是死值（shader 整段不进），所以"关"只由上面那枚门决定。
  * @param rtgiNrdShape **NRD 形状去噪尾**门（`rtgi.nrd_shape`，默认 false）。透给
  *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_nrd_pack` / `rtgi_nrd_temporal` /
  *                 `rtgi_nrd_unpack` 三条节点体、以及 `RtgiAtrous` 的 `g_m1` 与 `RtgiUpsample` 的
@@ -1245,8 +1234,6 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 uint32_t rtgiRestirSpatialSamples = 2u,
 									 float rtgiRestirSpatialRadius = 32.0f,
 									 uint32_t rtgiRestirHistory = 0u,
-									 bool rtgiBoilingFilter = true,
-									 float rtgiBoilingFilterStrength = 0.2f,
 									 bool rtgiNrdShape = false,
 									 bool rtgiNrdExternal = false,
 									 bool rtgiDi = false,

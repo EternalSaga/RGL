@@ -57,9 +57,10 @@
    π 唯一出处 = `rtgi_units::cosToSolidAnglePdf`。
 3. **spatial 代数判定**：RGL 与规格 §3.3 的代数同构（23,526 例随机几何，
    最大相对差 6.6e-16）；30× 不是漏因子，是 `J·p_B/p_A` 在掠射处的无界方差。
-4. **boiling filter**（`de090e2`）：默认开 / `strength = 0.2` / 41×，组内非零权重平均；
-   41× 对 spatial 无效果（30.3028→30.3143 p99），`strength=1` 对照证明路径有效（p99→~60）
-   ⟹ 本场景 spatial 噪声不是沸腾型。
+4. **~~boiling filter~~（`de090e2`，2026-11-13 已删除）**：当时默认开 / `strength = 0.2` / 41×，
+   组内非零权重平均；41× 对 spatial 无效果（30.3028→30.3143 p99），`strength=1` 对照证明路径
+   有效（p99→~60）⟹ 本场景 spatial 噪声不是沸腾型。**该机制是参考实现特有、公开论文没有的**，
+   已整条删除（规格 §9 第 30 行）；下面是**删除前**的读数。
 5. **spatial 历史提交**（`3128e03`，2026-11-09）：`restirCommits(spatial)` 在 spatial 门开时
    把四条 `restir_commit*` 的源从 temporal 四张换成 spatial 四张（标准 `TemporalAndSpatial`
    的 buffer 乒乓），下一帧 temporal 读上一帧最终的 spatial 输出。**已接，但默认仍关**
@@ -229,7 +230,8 @@
   `docs/restir_di_plan.md` 的 Stage 4c-2 节。
 - **Stage 4c-3a（已落地 2026-11-12）**：标准默认档的三件 —— temporal permutation sampling
   （`jenkinsHash(frameIndex)`，仅 `i==0`；**2026-11-13 已删除**，见下条）、temporal boiling
-  filter（0.2 ⟹ 41×，组内 barrier 重构）、spatial Basic bias correction（两轮 `pi/piSum`）。
+  filter（0.2 ⟹ 41×，组内 barrier 重构；**2026-11-13 已删除**，见下方"删沸腾"那条与
+  `docs/restir_di_plan.md`）、spatial Basic bias correction（两轮 `pi/piSum`）。
   细节 → `docs/restir_di_plan.md` 的 Stage 4c-3a 节。
 - **Stage 4c-3b（已落地 2026-11-12）**：两件**非默认档** —— spatial pairwise MIS
   （`rtgi.di_pairwise`，默认 false = Basic）与 `enableVisibilityShortcut`
@@ -278,8 +280,9 @@
      剩余 = 空间合并后的方差仍复用 init 的 K 候选散布，不是 spatial 输出的真实散布。
   5. **完整 ReSTIR DI / secondary surface**：独立台账 → `docs/restir_di_plan.md`。
      2026-11-12 已落 Stage 1-4c-3b（灯采样、独立 16 槽灯 buffer、initial/temporal/spatial/
-     final-visibility reuse、规格位打包、spatial 三参数、灯身份 hash、permutation +
-     boiling + spatial Basic、pairwise MIS 与 visibility shortcut 两个非默认档）；
+     final-visibility reuse、规格位打包、spatial 三参数、灯身份 hash、spatial Basic、
+     pairwise MIS 与 visibility shortcut 两个非默认档；其中 permutation 与 boiling 两个
+     参考实现特有的增强均已于 2026-11-13 删除，规格 §9 第 29/30 行）；
      ray-traced 纠正仍 blocked by previous TLAS。Stage 5 才把 DI 对次级面的着色接 GI
      初始样本，替换/补充本仓的 K=4 余弦候选。
   6. previous TLAS / Raytraced bias correction：架构约束；Basic 已对齐，记债。
@@ -306,7 +309,8 @@
   ~24×，但**不要**为这个数继续调 radius/samples（标准默认就是 2/32）。
 - 新表下 `8/1` 是**退化档**（8192 项全截成 (0,0)），不是旧 3×3 档；旧图案要复现必须
   接回整数表，不是改两个配置键。
-- boiling 默认开，但不拿它修 spatial。
+- 沸腾过滤已删除（2026-11-13）：别再用"默认开 / 41×"的旧口径衡量它，也别按参考实现的阈值
+  形状把它抄回来——要接回 firefly 抑制得先有本仓画质读数 + 一条能红的判据（规格 §9 第 30 行）。
 - spatial 材质相似把 p99 从 48.35 拉到 42.78、W8 从 4.77 拉到 4.12，是**真实改善但不是解药**：
   随后第 14 条把方差搬到出射域，两臂变成 spatial **26.46** / nospatial **6.40**，仍差 ~4×。
   不要因此调 radius/samples/阈值，也不要把这条读数读成“spatial 已修好”；它只是把跨材质
@@ -332,7 +336,8 @@
 - 门禁：`just test`、`just test-gpu`、`just gates`。
 - 用户机位：`{0.628196,0.174497,0.305885} → {0.267147,0.016088,-0.103488}`，fov 45，
   1566×1080，start_frame 128，64 帧；`restir=true`、`history=8`、`nrd_shape=false`、`sky_nee=true`。
-- 读数锚（LSB，2026-11-11 默认 boiling 开）：nospatial p99 **2.1145** / W8 **0.7267** /
+- 读数锚（LSB，2026-11-11，**沸腾过滤删除前**测的；boiling 那一档的差别见下面 `boiling off` 旧锚）：
+  nospatial p99 **2.1145** / W8 **0.7267** /
   mean **128.238**；spatial 标准 2/32 p99 **24.3210** / W8 **2.7486** / mean **127.710**；
   spatial 8/1（退化）p99 **2.1156** / W8 **0.7267**。旧整数 3×3 的台账锚 p99 **30.3028** /
   W8 **2.9220**（旧图案已不在代码里）；boiling off 的 nospatial 旧锚 p99 **2.1068** /
@@ -345,7 +350,7 @@
 | GI reservoir 代数 / Make / Combine / Finalize | §2.1（逻辑结构）、§3.1 |
 | temporal resampling | §3.2 |
 | spatial resampling | §3.3 |
-| boiling filter | §3.5 |
+| boiling filter（**本仓不实现**，2026-11-13 删除） | §3.5、§9 第 30 行 |
 | 默认参数 / buffer 乒乓 / 历史提交 | §5.2、§6.1 |
 | sample 的 pass 顺序 / final shading | §6.1、§3.4 |
 | 噪声 / 偏置 / 缺陷的说明 | §8 |
@@ -360,8 +365,9 @@
   `depthThreshold = 0.1`、`biasCorrectionMode = Basic`、邻居从预生成圆盘表随机取。
 - 历史：`TemporalAndSpatial` 档 `temporalInput = 上一帧 spatial 输出`、
   `temporalOutput = 0`、`spatialInput = 0`、`spatialOutput = 1`、`finalShading = 1`。
-- boiling filter：GI context 默认 **开启**，`strength = 0.2`；组内非零权重平均，超过
-  `10/strength − 9 = 41×` 平均的 reservoir 清空。
+- boiling filter：标准默认是**开启**、`strength = 0.2`（组内非零权重平均，超过
+  `10/strength − 9 = 41×` 平均的 reservoir 清空）；**本仓 2026-11-13 已整条删除**（公开论文
+  没有这条机制；规格 §9 第 30 行）。这一行只说明标准那一档是什么，不是本仓现状。
 - final shading：`enableFinalVisibility = true`、`enableFinalMIS = true`。
 - target PDF：标准的 GI target = `luminance(BRDF·L·cos)`（§3.1）；
   reservoir 存**裸 L**。`weightSum` 在 Finalize 后是「有效目标密度的倒数」——规格里它带
@@ -398,7 +404,7 @@
 | spatial 材质相似 | 材质相似判据（roughness + specularF0 + diffuseAlbedo，§2.8） | **已对齐（2026-11-12）**：`restirGiAreMaterialsSimilar` = roughness 相对差 0.5 + specularF0 亮度差 0.25 + albedo 亮度差 0.25；spatial 邻居循环调用完整 `RestirGiMaterial` | **已对齐** | 已落地；读数 p99 48.3455→**42.7752** / W8 4.7680→**4.1201** / mean 123.494→123.368；仍差 nospatial 3.5× |
 | spatial 可见性 | Basic 不追 | 曾每邻居追一根 | **非标准多余机制** | 已删（2026-11-09） |
 | spatial 越界 | clamp 到画面 | **反射 clamp（§2.7 / §3.3）** | **已对齐（2026-11-11）** | 已落地 |
-| boiling filter | 默认开，strength 0.2 | **已接（2026-11-10）**：默认开 / 0.2 / 41×，组内非零权重平均，temporal 末尾；41× 对本场景 spatial **无效果**（30.30→30.31），但 `strength=1` 对照证明路径有效（nospatial p99 2.11→60.03、spatial 30.31→60.25）| 已对齐；本场景 spatial 噪声不是沸腾型 | 已加；不拿它修 spatial |
+| boiling filter | 默认开，strength 0.2 | **已删除（2026-11-13）**：`restirGiShouldBoil`/`diReservoirShouldBoil` 两条判据、两处 `groupshared` 归约、push 两格、配置两键全部移除。删除前的读数（2026-11-10，默认开 / 0.2 / 41×）：41× 对本场景 spatial **无效果**（30.30→30.31），但 `strength=1` 对照证明路径有效（nospatial p99 2.11→60.03、spatial 30.31→60.25）⟹ 本场景 spatial 噪声不是沸腾型 | **多余机制（已删）** —— 论文没有这条机制；本场景也证明它不治这里的病 | 要接回需先有本仓画质读数 + 能红的判据（规格 §9 第 30 行） |
 | final visibility | 默认开，选中样本追一根 | 原无 | **偷懒** | 已加（2026-11-09） |
 | final MIS | 默认开 | **已接（2026-11-11）**：三次方混合（§3.4），initial 来源 = `restir_init` reservoir（非标准 DI secondary G-buffer） | 接口已对齐；initial 来源架构偏离 | 已落地；p99 12.09→12.25（未改善） |
 | disocclusion boost | 有（参考实现给 DI 的启发式，不在公开论文） | 无（DI 侧 2026-11-13 判决不实现，机制已删；GI 侧本来就没有） | **已删除（论文口径）** | 需要时按本仓读数自研 + 配能红的判据 |
@@ -524,13 +530,15 @@
   剩余 = confidence/邻域 clamp；hitDist=0.5、confidence=1、mvZ=0 仍是假数据。
   移动机位读数（`imgqa rtgi-motion`，无 GT、不判优劣）→ `docs/nrd_shape_plan.md` §6.1.0.1。
 
-- **boiling filter 接入（2026-11-10）**：标准默认开 / `strength = 0.2`（阈值 41×），
+- **~~boiling filter 接入~~（2026-11-10；**2026-11-13 整条删除**）**：标准默认开 /
+  `strength = 0.2`（阈值 41×），
   temporal 末尾按 workgroup 非零权重平均清空。四组 64 帧（用户机位）读数：
   nospatial 2.1068→2.1149 p99 / 0.7262→0.7267 W8；spatial 30.3028→30.3143 /
   2.9220→2.9166。**41× 档没有压住 spatial 的 30×**；`strength=1` 对照把 p99 推到 ~60，
   证明归约/清空路径确实在跑，只是本场景 spatial 噪声不是“单条极亮样本被传播”的沸腾型。
-  ⟹ boiling 作为标准件保留（默认开），但**不指望它修 spatial**；spatial 的下一步是
-  标准 target / final MIS（邻居图案已于 2026-11-11 对齐，见下一条）。
+  ⟹ 当时的结论是"boiling 作为标准件保留（默认开），但不指望它修 spatial"。
+  ⚠ **该结论已被推翻**（2026-11-13）：沸腾过滤不在公开论文里，按净室口径整条删除
+  （规格 §9 第 30 行）。上面这串读数是**删除前**测的，保留只作历史对照。
 - **表面匹配标准口径（2026-11-11）**：把 spatial 阈值从旧实验档 `0.9 / 0.02` 改成标准
   默认 `0.6 / 0.1`，并把 temporal/spatial 的深度项从“世界距离相对误差代理”改成标准
   的 **线性视深**（`clip.w`，§2.3）。本仓新增
@@ -595,7 +603,9 @@
 3. **visibility reuse bias**：丢弃不可见样本、复用可见性**无法纠正**；边界处暗/亮。
    我们已把可见性挪到 final，仍需观察边界。
 4. **spatial 样本越多 → 偏置越强**；fused spatiotemporal 比分开的 temporal+spatial 更偏。
-5. **boiling filter** 用偏置换 boiling；strength 越大越容易误删有效亮样本。
+5. **火点/闪点（firefly/boiling）**：极亮样本经复用被传播。标准实现用 boiling filter 抑制；
+   **本仓没有这条机制**（2026-11-13 删除），所以这是**接受**的失效形态，只能靠更多/更好的
+   初始样本或另立自研方案（规格 §8 第 6 行、§9 第 30 行）。
 6. **低粗糙度 specular**：ReSTIR GI 不擅长；需要 final MIS 与输入信号混合。
 7. **denoiser 依赖**：ReSTIR 输出不是最终图；没有 NRD/DLSS-RR 时，raw 噪声是预期缺陷。
 8. **初始采样质量**：初始样本太少/太差会导致 boiling；ReSTIR DI 与预采样表是标准缓解。
@@ -632,7 +642,7 @@
 | nospatial + **final MIS**（2026-11-11，initial = init reservoir） | — | — | **12.2458** | W8 **2.1737** / mean 126.315；p99 +1.3%、W8 −1.8% ⟹ MIS 没修掉 5.7× |
 | 标准 spatial 2/32 + 旧阈值 + 新深度判据（隔离臂） | — | — | 40.5361 | W8 3.6336 / mean 126.710；归因用，不提交默认 |
 | spatial 8/1（新表退化档，2026-11-11） | — | — | 2.1156 | W8 0.7267；8192 项全截成 (0,0)，**不是旧 3×3 档** |
-| nospatial（boiling 默认开，2026-11-11） | — | — | 2.1145 | W8 0.7267 / mean 128.238；对照 |
+| nospatial（boiling 默认开，2026-11-11；**删除前**） | — | — | 2.1145 | W8 0.7267 / mean 128.238；对照 |
 
 ### 本刀读数的归因状态（**根因已定位：彩色出射 radiance × legacy 尾域**）
 

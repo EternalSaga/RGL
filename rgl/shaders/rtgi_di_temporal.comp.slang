@@ -33,10 +33,15 @@
 // 因此恒为 **+0**，但仍保留这一行 —— spatial 还在往这个字段上累加，语义是"可见性/样本被
 // 生成处相对重投影点的偏移"（见下节）。
 //
-// **boiling filter**（`enable = true`、`strength = 0.2` ⟹ 阈值 **41×**）：temporal 合并
-// **之后**、写 tmp 之前，按组内非零权重平均清掉高权重闪光。
 // **不做**（4c-3b）：pairwise MIS（非默认 mode）、`enableVisibilityShortcut`、ray-traced
 // 可见性纠正（需要 previous TLAS）。本 pass 仍 **0 射线**。
+//
+// ## 🔴 本 pass 没有沸腾过滤（boiling filter，2026-11-13 删）
+//
+// 参考实现在 temporal 合并之后按"组内非零权重平均 × 41"清空高权重闪光。公开论文没有这条
+// 机制，本仓已按净室口径删除：合并产物**直接**写两张 tmp 图。判决与接回时机 → 规格 §9
+// 第 30 行。⚠ 早退形态也跟着回来了：没有 `groupshared` 就没有 barrier，越界线程在 `main`
+// 首行直接 return（越界写 storage image 仍是内存破坏，守卫留在写之前）。
 //
 // ## Stage 4c-2：可见性三件套（visibility / spatialDistance / age）开始跨帧携带
 //
@@ -117,12 +122,9 @@ struct RtgiDiTemporalPush
     // 🔴 **本仓不消费**：置换采样（原 `i == 0` 起点在 4×4 块内的置换）已随"换回论文口径的
     // 单像素重投影"删除（规格 §9 偏离表）。字段保留只为**布局稳定**（跨侧偏移 + 单测
     // `test_compute_push_layout` 钉着 offset 20），不要读它、也不要删它。
+    // ⚠ 它后面的 `boilingEnabled` / `boilingStrength` 两格已随沸腾过滤删除（2026-11-13），
+    //   于是本 struct 从 32B 缩回 24B，而 @20 这一格**没有动**。
     uint enablePermutationSampling;
-    // 沸腾过滤：1 = 开（规格 §5.1 默认开）。🔴 **关的那条路是 `boilingEnabled = 0`**，不是把
-    // strength 写 0（strength 被 clamp 到 1e-6 ⟹ 阈值 1e7 倍 = 事实上不生效，但归约与两条
-    // barrier 照跑，且日志里说不清"关没关"）。
-    uint  boilingEnabled;
-    float boilingStrength;  // 规格 §5.1：默认 0.2 ⟹ 阈值 41×
 };
 
 [[vk::binding(0, 0)]] Texture2D<uint4> g_curRes0;
@@ -196,43 +198,9 @@ void storeReservoir(int2 p, DiReservoir r)
     g_outRes1[p] = bits.evidence;
 }
 
-// ── 沸腾过滤的组内归约（workgroup 8×8 = 64；线程布局纪律同 GI temporal）─────────────
-// 🔴 调用契约：本函数含**两条** `GroupMemoryBarrierWithGroupSync`，必须被组内**每一条**
-// 线程调用**恰好一次**（越界线程也要，给它传 0）。少一条线程到达 = 同步语义未定义
-// （现场不是崩，是读到上一批留下的 `s_boilAverage` 这种静默错）。
-static const uint kBoilingGroupThreads = 64u;  // = 8×8，与 [numthreads] 一致
-groupshared float s_boilWeight[kBoilingGroupThreads];
-groupshared float s_boilAverage;
-
-float boilingGroupAverageNonzero(uint lane, float weight)
-{
-    s_boilWeight[lane] = weight;
-    GroupMemoryBarrierWithGroupSync();
-    // 归约集中在一条线程上扫 64 格（64 次 shared 读换掉"树形归约 + 6 道 barrier"），
-    // 这里只需要证明的性质是"每个线程都过了两道 barrier"。
-    if (lane == 0u)
-    {
-        float sum = 0.0;
-        uint nonzero = 0u;
-        for (uint i = 0u; i < kBoilingGroupThreads; ++i)
-        {
-            const float w = s_boilWeight[i];
-            if (w > 0.0)  // 🔴 非零才计入分母（规格 §3.5：分母是**非零计数**，不是线程数）
-            {
-                sum += w;
-                ++nonzero;
-            }
-        }
-        s_boilAverage = (nonzero > 0u) ? (sum / float(nonzero)) : 0.0;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    return s_boilAverage;
-}
-
-/// 一个像素的完整 temporal resample（**所有早退都改成 return 值**）。
-/// 🔴 为什么把整个主体收进函数：沸腾过滤的 `GroupMemoryBarrierWithGroupSync` 要求组内一致
-/// 到达，而这里原本有天空/无效/历史无效/出画/全不匹配/灯无效等多个 `return` —— 尾线程或早退
-/// 线程少到一条就是未定义同步。现在 `main` 只做 `inBounds` + 本调用 + 归约 + 过滤 + 统一写。
+/// 一个像素的完整 temporal resample（所有早退都返回一个 reservoir 值）。
+/// 存在理由：本 pass 有天空/无效/历史无效/出画/表面不匹配/灯无效等多条早退，把主体收进函数
+/// 之后 `main` 只有"守卫 + 调用 + 写出口"三行，不会再出现"某条分支自己写盘"的分叉。
 DiReservoir temporalResample(int2 p)
 {
     const float d = g_depth.Load(int3(p, 0));
@@ -365,32 +333,12 @@ DiReservoir temporalResample(int2 p)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 workgroup 逐字一致（同链 8×8）
-void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
+void main(uint3 tid : SV_DispatchThreadID)
 {
-    // 🔴 越界线程**不许 return**：`GroupMemoryBarrierWithGroupSync` 要求全组一致到达，
-    //   尾线程早退 ⟹ 组内线程不齐 ⟹ 同步语义未定义（读到上一批的平均值，不崩不报错）。
-    //   改成 inBounds 标志：越界线程照样过两条 barrier（权重写 0、不写 storage）。
-    const bool inBounds = tid.x < push.fullW && tid.y < push.fullH;
-
-    DiReservoir res = diReservoirEmpty();
-    if (inBounds)
-        res = temporalResample(int2(tid.xy));
-
-    // ── 沸腾过滤（规格 §3.5 的组内判据）：位置 = temporal resampling **之后**、写输出**之前** ──
-    // 规格 §3.5 与 §5.1：位置在合并之后、写盘之前，且**所有分支都要过**（含"历史无效原样写
-    // cur"那一支）—— 只在合并分支里过滤会让高权重的 cur 漏过去。命中 ⟹ `diReservoirEmpty()`
-    // （M 一起清）。
-    // 🔴 整段被 `push.boilingEnabled` 这条**组内一致**的分支包住 ⟹ 关时连 barrier 都不发。
-    if (push.boilingEnabled != 0u)
-    {
-        const uint lane = gtid.x + gtid.y * 8u;
-        const float weight = inBounds ? diReservoirBoilingWeight(res) : 0.0;
-        const float average = boilingGroupAverageNonzero(lane, weight);
-        if (inBounds && diReservoirShouldBoil(weight, average, push.boilingStrength))
-            res = diReservoirEmpty();
-    }
-
-    if (!inBounds)
+    // 越界守卫：dispatch 组数按 ceil(full/8)，非整除时尾部线程越界。
+    // ⚠ 越界**写** storage image 是内存破坏（VVL 未必抓到）⟹ 守卫必须在 `storeReservoir` 之前。
+    //   本 pass 没有 `groupshared`/barrier（沸腾过滤已删，见文件头），所以早退是最便宜的形状。
+    if (tid.x >= push.fullW || tid.y >= push.fullH)
         return;
-    storeReservoir(int2(tid.xy), res);
+    storeReservoir(int2(tid.xy), temporalResample(int2(tid.xy)));
 }

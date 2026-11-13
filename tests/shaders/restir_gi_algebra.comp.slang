@@ -27,7 +27,7 @@
 //                             8=NRD normal/roughness 9=NRD radiance/hitDist
 //                             10=NRD motion 11=NRD confidence 12=NRD demod roundtrip
 //                             13=Jacobian（+ Validate 成对）14=TargetPdf（**标准 BRDF 口径**）
-//                             15=Boiling（沸腾过滤判据，见下面 op15 那条）
+//                             15=（保留：原 boiling 判据，2026-11-13 删除，编号不复用）
 //                             16=ValidNeighbor（表面匹配：法向 + 线性视深相对差）
 //                             17=BrdfTimesNoL（BRDF 单方向闭式，见下面 op17 那条）
 //                             18=MaterialSimilar（规格 §2.8 的三条判据，见下面 op18 那条）
@@ -142,7 +142,7 @@
 //                  [8]=M [9]=1
 //       reuse    → [0]=ok [1..3]=vis [4]=1
 //       finalize / spatial-same / bias → [0]=weightSum [1]=M [2]=targetPdf [3]=1
-//       boiling（9）   → [0]=shouldBoil [1]=weight [2]=average [3]=multiplier [4]=1
+//       （9）已退役：原 boiling 判据（2026-11-13 删除）；编号不复用，本槽恒 0
 //       bias-same（10）→ [0]=naive.weightSum [1]=bc.weightSum [2]=同值标志 [3]=M [4]=1
 //       MFactor（11）  → [0]=factor [1]=1
 //       pairWeight（12）→ [0]=weight [1]=1（w0=[1] w1=[2] m0=[4] m1=A.pdf）
@@ -208,8 +208,10 @@ static const uint kOpNrdDemod = 12u;
 static const uint kOpJacobian = 13u;
 // op14 = **标准 BRDF target**（2026-11-11 从 `lum(L)·cos/π` 换成 `lum(L ⊙ brdfTimesNoL)`）。
 static const uint kOpTargetPdf = 14u;
-// 沸腾过滤判据的 op（🔴 本 op 是 `restirGiShouldBoil` / `restirGiBoilingWeight` 这两条
-// 纯函数的**唯一**"引擎真模块"判据 —— CPU 那份镜像不会因为 restir_gi.slang 改错而红）
+// op15 = **保留空槽**（原"沸腾过滤判据"）。2026-11-13 沸腾过滤整条删除（公开论文没有这条
+// 机制；规格 §9 第 30 行）⟹ 被测的真函数已不在 `restir_gi.slang` 里。
+// 🔴 **编号不复用**（与 op21 的 8 号槽同一条纪律）：旧日志/旧案号指到 15 时不该打到别的 op 上。
+// 该分支现在恒写 0 并置 [15]=1（"跑到本分支"），C++ 侧已没有 case 喂它。
 static const uint kOpBoiling = 15u;
 // 表面匹配判据（`restirGiIsValidNeighbor` + `restirGiCompareRelativeDifference`）的 op。
 // 槽位：A.normal = 当前法向、B.normal = 另一法向、A.pdf = 当前视深、B.pdf = 另一视深、
@@ -240,7 +242,8 @@ static const uint kDiResReuseVisibility = 6u;  // reuse 条件边界
 static const uint kDiResBiasCorrected = 7u;    // bias-corrected finalize
 // 8 号槽位原为 permutation sampling，随"换回论文口径的单像素重投影"删除（规格 §9 偏离表）；
 // 编号**不复用**，免得旧日志/旧案号指到别的子模式。
-static const uint kDiResBoiling = 9u;          // 沸腾判据（阈值/false 负例）
+// 9 号槽位原为 DI 沸腾判据，随同一刀删除（2026-11-13）；编号**不复用**，分支恒写 0。
+static const uint kDiResBoiling = 9u;
 static const uint kDiResBiasSame = 10u;        // bias-corrected 同值自证（pi=t, piSum=t·M）
 static const uint kDiResMFactor = 11u;         // pairwise 的 MFactor
 static const uint kDiResPairwiseWeight = 12u;  // pairwise 的 balance-heuristic 权重
@@ -643,25 +646,13 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpBoiling:  // 15：沸腾过滤判据（**真函数**，CPU 镜像测不到它）
+    case kOpBoiling:  // 15：**保留空槽**（原沸腾过滤判据，2026-11-13 删除；编号不复用）
         {
-            // 槽位（名字按本 op 的语义读，不是 reservoir 字段）：
-            //   A.radiance = reservoir.radiance（裸 L）、A.weightSum = reservoir.weightSum
-            //   A.pdf      = averageNonzeroWeight（组内非零权重平均）、A.M = strength
-            // 输出 [0] = 判据结果、[1] = 引擎自己算出的权重 w、[2] = **avg 传 0** 时的判据
-            // （必须是 0 —— 这一槽就是 `averageNonzeroWeight > 0` 那半条 guard 的探针：删掉它，
-            //  本槽从 0 变 1，而 [0] 完全不变，即"只钉阈值不钉 guard"的那种写法会在这里漏掉），
-            // [3] = 1.0（跑到本分支）、[15] = 1.0。
-            RestirGiReservoir r = makeA(caseIdx);   // radiance / weightSum 由 override 覆盖
-            overrideWeightFields(r, caseIdx);
-            const float avg = inAt(caseIdx, kAPdf);
-            const float strength = inAt(caseIdx, kAM);
-            const float w = restirGiBoilingWeight(r);
-            outAt(caseIdx, 0u, restirGiShouldBoil(w, avg, strength) ? 1.0 : 0.0);
-            outAt(caseIdx, 1u, w);
-            outAt(caseIdx, 2u, restirGiShouldBoil(w, 0.0, strength) ? 1.0 : 0.0);
-            outAt(caseIdx, 3u, 1.0);
-            for (uint s = 4u; s < 15u; ++s)
+            // 被测的真函数（`restirGiBoilingWeight` / `restirGiShouldBoil`）已不在
+            // `restir_gi.slang` 里 ⟹ 本分支**不适用**，全部槽写 0，只有 [15] 置 1
+            // （"跑到本分支"，槽位自检要求每个输入槽都被写过、每个未用输出槽显式 0）。
+            // 🔴 别把它删掉换成复用编号：旧日志/旧案号指到 15 时不该打到别的 op 上。
+            for (uint s = 0u; s < 15u; ++s)
                 outAt(caseIdx, s, 0.0);
             outAt(caseIdx, 15u, 1.0);
         }
@@ -841,19 +832,12 @@ void main(uint3 tid : SV_DispatchThreadID)
             }
             else if (sub == kDiResBoiling)
             {
-                // weight = [1]、average = [2]、strength = A.pdf；输出判据、三个入参与倍数。
-                const float weight = inAt(caseIdx, kRandom);
-                const float average = inAt(caseIdx, kTargetPdf);
-                const float strength = inAt(caseIdx, kAPdf);
-                const float multiplier = 10.0 / clamp(strength, 1e-6, 1.0) - 9.0;
-                outAt(caseIdx, 0u,
-                    diReservoirShouldBoil(weight, average, strength) ? 1.0 : 0.0);
-                outAt(caseIdx, 1u, weight);
-                outAt(caseIdx, 2u, average);
-                outAt(caseIdx, 3u, multiplier);
-                outAt(caseIdx, 4u, 1.0);
-                for (uint s9 = 5u; s9 < 15u; ++s9)
+                // **保留空槽**（原 DI 沸腾判据，2026-11-13 删除；编号不复用）。
+                // `diReservoirShouldBoil` 已不在 `rtgi_di_reservoir.slang` 里 ⟹ 不适用：
+                // 全部槽写 0，只有 [15] 置 1（跑到本分支）。
+                for (uint s9 = 0u; s9 < 15u; ++s9)
                     outAt(caseIdx, s9, 0.0);
+                outAt(caseIdx, 15u, 1.0);
             }
             else if (sub == kDiResBiasSame)
             {
