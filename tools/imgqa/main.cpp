@@ -283,13 +283,16 @@ int dispatch(const std::string& cmd, const Args& P)
          } },
         // 同上：吃交付配置副本（`--config` 相对路径按工程根展开，同 `rtgi-hits`/`rtgi-grid` 惯例）。
         // `--config-b` 空串 = A/A 自检（cmdRtgiMotion 内判），非空才按工程根展开成第二臂基底。
-        // 判据阈值（yaw/edge-pct/warm/burst）是量具的组成部分，但**本命令是运动态对比仪器**，
+        // 判据阈值（yaw/dolly/edge-pct/warm/burst）是量具的组成部分，但**本命令是运动态对比仪器**，
         // 与闭式对拍族「容差是推导量不做成 flag」不同：这里没有容差，只有激励与采集参数。
+        // `--yaw` 要连「有没有显式给」一起吃（`has`）：两枚激励互斥，而只给 `--dolly` 时 `--yaw`
+        // 仍是它的默认值（非零）——只看**值**就把这种命令误判成「两个激励都给了」，默认档会跑不了。
         { "rtgi-motion", +[](const Args& a) {
              const std::string b = a.get("--config-b");
              return cmdRtgiMotion(configDirOrRoot(a.get("--config")),
                  b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
-                 a.integer("--burst"), a.number("--yaw"), a.number("--edge-pct"), a.get("--out"));
+                 a.integer("--burst"), a.number("--yaw"), a.number("--dolly"), a.has("--yaw"),
+                  a.number("--edge-pct"), a.get("--out"));
          } },
         // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
         // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有

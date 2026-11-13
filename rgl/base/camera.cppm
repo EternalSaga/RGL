@@ -78,11 +78,30 @@ export struct Camera {
 	// （tools/imgqa/temporal.cpp 头注释）。为什么必须是绕 up 轴定角 yaw：刚体相机运动
 	// 的像素位移与深度无关（u′=(u+tanθ)/(1−u·tanθ)，只依赖屏位不依赖深度），
 	// prevViewProj 重投影能精确对齐；平移 dolly 的位移 ∝1/深度，远处信号衰减。
+	// ⚠ 那句「平移信号远处衰减」只是否掉了**远处**，不是否掉平移本身：评 GI 的**去遮挡**
+	//   噪声（新露出的表面没有历史）只有平移做得到——原地纯旋转结构上不产生去遮挡
+	//   （imgqa judgments 里 `clip_mode` 那一格记过同一课）⟹ 于是有了下面那枚 `frameDolly`。
 	// ⚠ 仅 fps 模式生效（trackball 的 view 由 position/target 推导，yaw 是死字段）；
 	//   门开时拖拽改朝向会被下一帧的纯函数值覆盖（诊断激励刻意压过交互，非 bug）。
 	float frameYaw = 0.0f;       ///< rad/帧；≠0 = 门开
 	float yawBase = 0.0f;        ///< 基准朝向（cameraSystem 自动重定基，见 applyFrameDrivenYaw）
+	// 帧号计数器：**两枚帧驱动门共用这一枚**（`frame_yaw` 与 `frame_dolly` 同一条时间轴，
+	// 见 applyFrameDrivenMotion）。名字留 `yaw_` 前缀是历史事实而不是当前职责——改名会牵动
+	// RPC 的 `yaw_at_frame` 锚点（`frameDrivenYawPin` 的 off-by-one 由单测钉死），不改。
 	uint32_t yawFrameIndex = 0;  ///< cameraSystem 每帧 +1（先加后用 ⟹ 首帧偏转 = frameYaw）
+	// ── 帧驱动推拉（camera.lua `frame_dolly`，**米/帧**；0 = 门关 = 逐位今天）──
+	// 与 `frame_yaw` 同一族诊断激励、同一枚帧号：沿**本帧视线方向**（dollyDirection）把
+	// `position` 与 `target` **同步**平移 ⟹ 朝向逐位不变（平移不带旋转，故 trackball 也适用；
+	// 那边 yaw 是死字段，所以推拉门的视线方向按模式取，见 dollyDirection）。
+	// 约定与 yaw 那条**逐字一致**：帧号 0 起、**先加后用** ⟹ 首帧位移 = frameDolly（不是 0）；
+	// 与 dt 无关 ⟹ 同一帧号在任何运行给出同一条机位序列（跨进程 A/A 的前提）。
+	// ⚠ 为什么这里**没有** `yawBase` 那种「基准」字段、也不做「与期望值比对 ⟹ 重定基」：
+	//   `yaw` 是**绝对字段**（纯函数写的就是最终角度），外部写入（RPC `POST /camera`）会被
+	//   下一帧覆盖，所以必须识别写入并重定基准；推拉落库的是**增量**（每帧加 frameDolly），
+	//   外部写入天然就是新基准——语义与 yaw 那条**相同**（写入值 + 每帧量·(帧 − 落帧帧号)），
+	//   而再存一份「基准位移」是恒零的死状态（AGENTS 哲学 §1：像状态字段的双零不是状态字段）。
+	double frameDolly = 0.0;     ///< 米/帧；≠0 = 门开（带符号：>0 = 沿视线推进，<0 = 拉远）
+	double dollyApplied = 0.0;   ///< 已打进 position/target 的**累计**位移（米）——记账用，见 applyFrameDrivenDolly
 };
 
 /**
@@ -98,6 +117,24 @@ export struct Camera {
  */
 export float frameDrivenCameraYaw(float yawBase, float yawPerFrame, uint32_t frameIndex) {
 	return yawBase + yawPerFrame * static_cast<float>(frameIndex);
+}
+
+/**
+ * 帧驱动推拉的**累计**位移（门 `frame_dolly` 的判据本体；与 `frameDrivenCameraYaw` 同族闭式）。
+ *
+ * 位移 = dollyPerFrame·frameIndex（米）——无累积、无帧时长：同一 frameIndex 在任何运行给出
+ * 同一条机位序列（跨进程 A/A 对齐的唯一前提）。消费方把本函数**两次求值相减**得到本帧增量
+ * （见 applyFrameDrivenDolly），于是「机位是帧号的函数」而不是「机位是调用次数的函数」：
+ * 帧号一次跳两帧时落库的位移也跟着跳两帧。
+ * @param dollyPerFrame 每帧位移（米，可负 = 沿视线拉远）
+ * @param frameIndex 帧号（0 起；0 帧 = 零位移 = 基准机位）
+ * @return 该帧应当累计的位移（米）
+ * @note 精度账比 yaw 那条更不用操心：域是 double，1.8e3 帧 × 2e-3 米/帧 = 3.6 m 的 ULP ≈ 4e-16。
+ *       形状上**刻意没有** yaw 那条的 `base` 参数——推拉落库的是增量，基准恒零（理由 →
+ *       `Camera::frameDolly` 那段注释）。
+ */
+export double frameDrivenCameraDolly(double dollyPerFrame, uint32_t frameIndex) {
+	return dollyPerFrame * static_cast<double>(frameIndex);
 }
 
 /**
@@ -500,18 +537,86 @@ void applyMovement(Camera& camera, const CameraState& state, float wheel, float 
  * 一个**常数帧偏移**（RPC 落在第几帧由启动时序决定），temporal-motion 的逐帧
  * argmin 对齐正是为此而设。等式两侧同式计算 ⟹ 门开且无外部写入时逐位相等，
  * float 比较无容差是刻意的（有容差 = 微小真实写入被吞，对齐偏移里混进亚帧漂移）。
- * @param camera 读写 yaw/yawBase/yawFrameIndex
+ * @param camera 读写 yaw/yawBase
+ * @param indexBefore 自增**前**的共享帧号（= 本函数自己数过的那一帧；计数已提到
+ *        `applyFrameDrivenMotion`，两枚门共用一枚计数器）。期望值用 `indexBefore` 判、
+ *        落库用自增后的值——**这条不对称就是「先加后用」的本体**（`frameDrivenYawPin`
+ *        与它的单测钉的正是同一件事，写反 = RPC 机位锚点静默挪走一帧）。
  */
-void applyFrameDrivenYaw(Camera& camera) {
+void applyFrameDrivenYaw(Camera& camera, uint32_t indexBefore) {
 	if (camera.frameYaw == 0.0f)
 		return;  // 门关：不进任何算术（门红线）
-	const float expected
-		= frameDrivenCameraYaw(camera.yawBase, camera.frameYaw, camera.yawFrameIndex);
+	const float expected = frameDrivenCameraYaw(camera.yawBase, camera.frameYaw, indexBefore);
 	if (camera.yaw != expected)
-		camera.yawBase = camera.yaw
-			- frameDrivenCameraYaw(0.0f, camera.frameYaw, camera.yawFrameIndex);
-	camera.yawFrameIndex += 1u;
+		camera.yawBase = camera.yaw - frameDrivenCameraYaw(0.0f, camera.frameYaw, indexBefore);
 	camera.yaw = frameDrivenCameraYaw(camera.yawBase, camera.frameYaw, camera.yawFrameIndex);
+}
+
+/**
+ * 推拉门用的「本帧视线方向」（单位向量，double）。
+ *
+ * 为什么按模式分两条：fps 的 view 由 yaw/pitch 推（`cameraView` 用的就是 `cameraForward`），
+ * 所以推拉必须吃**同一个**方向，否则「沿视线」只是名义上的；trackball 的 view 由
+ * position→target 推、yaw 是死字段——那里沿 `cameraForward` 平移 = 沿一条与画面无关的轴平移，
+ * 激励看着在场、方向是错的。
+ * 差向量在 **double 域**相减（债-151 的域约定：两个绝对层的点各自收窄再相减 = 用
+ * 0.0625 m 的格子量一个几米长的差），收窄只发生在 fps 那条——它吃的 `cameraForward` 本身就是
+ * float 方向量，且**与渲染器同式**（一致性优先于多一位精度）。
+ * @param camera 读 mode/position/target/yaw/pitch
+ * @return 单位视线方向；trackball 下 target 与 position 重合（退化）时返回**零向量** = 本帧不推
+ *         （不猜方向：猜出来的机位序列仍会被当成「激励在场」）
+ */
+glm::dvec3 dollyDirection(const Camera& camera) {
+	if (camera.mode == CameraMode::Fps)
+		return glm::dvec3(cameraForward(camera));
+	const glm::dvec3 offset = camera.target - camera.position;
+	const double length = glm::length(offset);
+	return length > 1e-9 ? offset / length : glm::dvec3(0.0);
+}
+
+/**
+ * 帧驱动推拉推进（门 `frame_dolly`，默认 0 = 本函数首行早退 = 机位逐位今天）。
+ *
+ * 落库 = **两次纯函数求值相减**（`want(index) − dollyApplied`），不是「每帧加一个常数」：
+ * 前者让机位是**帧号的函数**（帧号一次跳两帧 ⟹ 位移也跟着跳两帧），后者是调用次数的函数，
+ * 而本量具的守卫（imgqa rtgi-motion 的 G1/G3）拿 `|Δposition| / Δ帧号` 反推进激励速率——
+ * 只有前者那条等式成立，守卫才是「测」而不是「凑」。记账量 `dollyApplied` 的存在理由就是它。
+ * @param camera 读写 frameDolly/dollyApplied/position/target（朝向字段只读）
+ */
+void applyFrameDrivenDolly(Camera& camera) {
+	if (camera.frameDolly == 0.0)
+		return;  // 门关：不进任何算术、不碰 position（门红线 = 交付截图逐位不变）
+	const double want = frameDrivenCameraDolly(camera.frameDolly, camera.yawFrameIndex);
+	const double delta = want - camera.dollyApplied;
+	// 记账**先落**，再判要不要推：视线退化（trackball 下 target 与 position 重合）时本帧不推，
+	// 但位移预算不追溯累计——否则修好机位的那一帧会一次跳出若干帧的量，把「激励速率」读成尖峰。
+	camera.dollyApplied = want;
+	if (delta == 0.0)
+		return;
+	const glm::dvec3 step = dollyDirection(camera) * delta;
+	// position 与 target **同步**平移 = 刚体平移 ⟹ 朝向（yaw/pitch/up）一个字节都不动，
+	// 所以本门不需要像 yaw 那样防「被别的写入覆盖」：它不写任何绝对字段。
+	camera.position += step;
+	camera.target += step;
+}
+
+/**
+ * 帧驱动激励推进（两枚诊断门 `frame_yaw` / `frame_dolly` 的**唯一**帧号推进点）。
+ *
+ * 计数器为什么只能有一枚、且只能在这里自增：两枚门描述的是**同一段时间**上的相机运动，
+ * 各数各的 ⟹ 「第 k 帧的机位」有两个版本，跨进程对齐（G3）与绝对帧锚采集失去共同基准。
+ * 两门都关（出厂默认）时首行早退 ⟹ 连计数器都不碰 = 与今天逐位相同。
+ * @param camera 读写 yawFrameIndex 及两门各自的状态字段
+ */
+void applyFrameDrivenMotion(Camera& camera) {
+	if (camera.frameYaw == 0.0f && camera.frameDolly == 0.0)
+		return;  // 两门都关：不进任何算术（门红线）
+	const uint32_t indexBefore = camera.yawFrameIndex;
+	camera.yawFrameIndex += 1u;  // 先加后用（约定见 applyFrameDrivenYaw 的 indexBefore）
+	applyFrameDrivenYaw(camera, indexBefore);
+	// 推拉**在 yaw 之后**：本帧的视线方向要用本帧的角度（先推后转会让首帧沿上一帧的视线走，
+	// 而消费方拿「相邻帧位移 = 本帧视线 × frameDolly」反推速率，方向取上一帧 = 系统性偏差）。
+	applyFrameDrivenDolly(camera);
 }
 
 /**
@@ -521,7 +626,8 @@ void applyFrameDrivenYaw(Camera& camera) {
  * 2) 拖拽旋转（Fps = 右键，Trackball = 左键），增量限幅后按模式分发；
  * 3) pitch 每帧 clamp 到 ±89°（防万向翻转）；
  * 4) 移动（WASD 平移 / 滚轮缩放）；
- * 5) 帧驱动 yaw（门 `frame_yaw`，默认关；见 applyFrameDrivenYaw）。
+ * 5) 帧驱动激励（两枚诊断门 `frame_yaw` / `frame_dolly`，默认全关；见 applyFrameDrivenMotion，
+ *    计数器只在这里推进一次，两门共用）。
  * @param rg registry（读写 ctx 中的 Camera/CameraState/InputEvents）
  * @param dt 帧间隔（秒，调用方已限幅到 0.1s）
  */
@@ -542,7 +648,7 @@ export void cameraSystem(entt::registry& rg, float dt) {
 
 	applyMovement(camera, state, frame.wheel, dt);
 
-	applyFrameDrivenYaw(camera);  // 门 `frame_yaw`（默认 0 = 早退，yaw 逐位不变）
+	applyFrameDrivenMotion(camera);  // 门 `frame_yaw` / `frame_dolly`（默认 0 = 早退，机位逐位不变）
 }
 
 

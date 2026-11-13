@@ -113,9 +113,10 @@ std::string blockText(const std::string& text, const std::string& key)
     return {};
 }
 
-/// 未注释的 `frame_yaw = …` 行（Lua 表构造器**同名键后者覆盖前者** ⟹ 条数 >1 就是注入失效；
-/// 注释里的示例行不参与，`subLuaLine` 本就不该碰它）。⑩ 的判据本体。
-std::vector<std::string> uncommentedYawLines(const std::string& text)
+/// 未注释的 `key = …` 行（Lua 表构造器**同名键后者覆盖前者** ⟹ 条数 >1 就是注入失效；
+/// 注释里的示例行不参与，`subLuaLine` 本就不该碰它）。⑩ / ⑬ 两枚激励键共用一支笔
+/// （各写一份「怎么数未注释行」= 以后只改一枚，而注入路径对两枚是同一段代码）。
+std::vector<std::string> uncommentedKeyLines(const std::string& text, const std::string& key)
 {
     std::vector<std::string> out;
     std::istringstream in(text);
@@ -124,7 +125,7 @@ std::vector<std::string> uncommentedYawLines(const std::string& text)
         const auto first = line.find_first_not_of(" \t");
         if (first == std::string::npos || line.compare(first, 2, "--") == 0)
             continue;
-        if (line.compare(first, 9, "frame_yaw") == 0)
+        if (line.compare(first, key.size(), key) == 0)
             out.push_back(line.substr(first));
     }
     return out;
@@ -149,7 +150,7 @@ std::string genRuntime(const std::string& tmp, bool gateOpen, bool enabledValue)
 
 }  // namespace
 
-// 下面按「问的东西」切六个 check（`checkRtgiMotionAll` 本体到 149 代码行 / 认知 18 撞护栏，
+// 下面按「问的东西」切若干个 check（`checkRtgiMotionAll` 本体曾到 149 代码行 / 认知 18 撞护栏，
 // 正解是按职责拆而不是压行数——缝与断言编号一一对应，红了直接知道是哪族口径）。
 
 /// ①② 零点与刻度：两帧相同 → 残差/d 恰 0；整体 +3 LSB → 恰 3（分子分母两头钉）。
@@ -346,7 +347,7 @@ void checkRtgiMotionCameraInject(Checker& c)
     o.cameraFrameYaw = 0.00349066;  // 0.2°/帧 = CLI 默认 = 激励本体
     makeProfile(tmp, o);
     const std::string cam = readAll(fs::path(tmp) / "camera.lua");
-    const auto lines = uncommentedYawLines(cam);
+    const auto lines = uncommentedKeyLines(cam, "frame_yaw");
     c.chk("相机注入：camera.lua 里未注释的 frame_yaw 恰好 1 行（>1 = Lua 后者覆盖前者 = 注入静默"
           "失效，相机不动而工具以为改了）",
         lines.size() == 1, std::to_string(lines.size()));
@@ -365,12 +366,124 @@ void checkRtgiMotionCameraInject(Checker& c)
     ProfileOpts so;
     so.cameraFrameYaw = 0.00349066;
     makeProfile(syn, so);
-    const auto synLines = uncommentedYawLines(readAll(fs::path(syn) / "camera.lua"));
+    const auto synLines = uncommentedKeyLines(readAll(fs::path(syn) / "camera.lua"), "frame_yaw");
     c.chk("相机注入·合成模板（无真键）→ 插行分支也恰好 1 行且值 = 注入值（两条分支各自成立，"
           "少一条要么静默失效要么当场抛）",
         synLines.size() == 1 && synLines[0].find("= 0.00349066") != std::string::npos,
         synLines.empty() ? "无" : synLines[0]);
     fs::remove_all(syn, ec);
+
+    // ── ⑬ 推拉键 `frame_dolly`（与 ⑩ 同一段注入代码 = 同一份失效面，所以两条都要钉）──────
+    // 交付配置里它是**真键 + 出厂 0.0**（`configs/camera.lua` 自己的注释写着为什么必须是真键：
+    // `smoke.py --set` 的替换语义要求键在场恰好 1 次）。注错分支的下一种坏法是「插到真键前面
+    // ⟹ Lua 后者覆盖前者 ⟹ 相机不动而工具以为改了」——⑩ 就是那次事故留下的回归测试。
+    const std::string dtmp = tmp + "_dolly";
+    fs::remove_all(dtmp, ec);
+    ProfileOpts dop;
+    dop.deliveryConfigDir = projectRoot() + "/configs";
+    dop.cameraFrameDolly = 0.002;  // = `--dolly` 的推荐档 = 激励本体
+    makeProfile(dtmp, dop);
+    const std::string dcam = readAll(fs::path(dtmp) / "camera.lua");
+    const auto dlines = uncommentedKeyLines(dcam, "frame_dolly");
+    c.chk("相机注入：camera.lua 里未注释的 frame_dolly 恰好 1 行且值 = 注入值"
+          "（>1 = Lua 后者覆盖前者 = 静默失效；出厂 0.0 若还在场就是没改到真键）",
+        dlines.size() == 1 && dlines[0].find("= 0.002") != std::string::npos,
+        dlines.empty() ? "无" : dlines[0]);
+    c.chk("相机注入：frame_dolly 的注释示例行原样留着（subLuaLine 只改未注释的同名行）",
+        dcam.find("-- frame_dolly = 0.002,") != std::string::npos);
+    // 🔴 门关的那一枚**不被牵连**：只注入推拉时 `frame_yaw` 必须仍是出厂 0.0（未写键 = 不动）。
+    // 这条钉的是「两枚门各自独立」在注入面上的形态——它一旦坏，推拉档会顺带把相机转起来，
+    // 而表里只有位移列好看，旋转那部分没人报（G1 推拉档的 yaw 不变判据反倒会因此恒红/恒绿漂）。
+    const auto yawLines = uncommentedKeyLines(dcam, "frame_yaw");
+    c.chk("相机注入·反向半边：只注入 frame_dolly 时 frame_yaw 仍是出厂 0.0（门关不牵连另一枚）",
+        yawLines.size() == 1 && yawLines[0].compare(0, 15, "frame_yaw = 0.0") == 0
+            && yawLines[0].find("0.00349066") == std::string::npos,
+        yawLines.empty() ? "无" : yawLines[0]);
+    fs::remove_all(dtmp, ec);
+    // 合成模板同样没有 frame_dolly 真键 ⟹ 也走插行分支（与 yaw 那条同一判据的另一枚键）
+    const std::string dsyn = tmp + "_synth_dolly";
+    fs::remove_all(dsyn, ec);
+    ProfileOpts dso;
+    dso.cameraFrameDolly = 0.002;
+    makeProfile(dsyn, dso);
+    const auto dsynLines = uncommentedKeyLines(readAll(fs::path(dsyn) / "camera.lua"), "frame_dolly");
+    c.chk("相机注入·合成模板（无真键）→ frame_dolly 也走插行分支且恰好 1 行、值 = 注入值",
+        dsynLines.size() == 1 && dsynLines[0].find("= 0.002") != std::string::npos,
+        dsynLines.empty() ? "无" : dsynLines[0]);
+    fs::remove_all(dsyn, ec);
+}
+
+//! ⑫ 推拉速率闭式（G1 推拉档与 G3 位置对齐**共用的那把尺**）：断言全部闭式手算，不启引擎。
+//! 立命点 = 「侧向残差与沿视线分量必须分开报」——只看模长的实现能把「相机被别的门带着飘」
+//! 读成「按 --dolly 平移」（两者模长可以一样），而那条判据存在的意义正是分开这两格。
+void checkRtgiMotionDollyRate(Checker& c)
+{
+    // ── 纯推进：16 帧走 32 mm，位移与视线同向 ────────────────────────────────────
+    {
+        const RtgiMotionDollyRate d
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -1.0}, 16);
+        c.chk("推拉速率·纯推进 → valid，沿视线恰 +0.002 m/帧（带符号 = 与 --dolly 同号才对）",
+            d.valid && d.alongPerFrame == 0.002,
+            "valid=" + std::to_string(d.valid) + " along=" + std::to_string(d.alongPerFrame));
+        c.chk("推拉速率·纯推进 → 侧向残差**恰 0**（叉积版；点积相减版在 off≪distance 时被"
+              "两个近乎相等的数相减淹没，而这条判据要的正是那个小量）",
+            d.offPerFrame == 0.0, "off=" + std::to_string(d.offPerFrame));
+        c.chk("推拉速率·模长速率与沿视线速率相等（无侧向分量时两列本就该同值；分母 = 帧数 16）",
+            d.perFrame == 0.002 && d.distance == 0.032 && d.frames == 16,
+            "perFrame=" + std::to_string(d.perFrame) + " dist=" + std::to_string(d.distance));
+    }
+    // ── 反向半边：侧向漂移（模长与偏航档一样好看，但量的不是推拉）──────────────────
+    {
+        const RtgiMotionDollyRate d
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.016, 0.0, -0.032}, {0.0, 0.0, -1.0}, 16);
+        c.chk("推拉速率·位移带侧向分量时：沿视线仍是 0.002 而**侧向残差 = 0.001**（只看 |Δp|/帧"
+              "的实现会把这一格读成「按 --dolly 平移」）",
+            d.alongPerFrame == 0.002 && d.offPerFrame == 0.001
+                && d.perFrame > 0.0022 && d.perFrame < 0.0023,
+            "along=" + std::to_string(d.alongPerFrame) + " off=" + std::to_string(d.offPerFrame)
+                + " perFrame=" + std::to_string(d.perFrame));
+    }
+    // ── 拉远（--dolly < 0）：沿视线分量必须**变号** ───────────────────────────────
+    {
+        const RtgiMotionDollyRate pull
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, 0.032}, {0.0, 0.0, -1.0}, 16);
+        const RtgiMotionDollyRate push
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -1.0}, 16);
+        c.chk("推拉速率·拉远 → alongPerFrame = −0.002（与推进**反号**：守卫吃带符号值，"
+              "「命令写推进而实际在拉远」才红得掉；无符号版对此失明）",
+            pull.alongPerFrame == -0.002 && push.alongPerFrame == 0.002
+                && pull.perFrame == push.perFrame,
+            "pull=" + std::to_string(pull.alongPerFrame));
+    }
+    // ── 视线不必预先归一化（引擎回显的 target−position 是任意长度）─────────────────
+    {
+        const RtgiMotionDollyRate unit
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -1.0}, 16);
+        const RtgiMotionDollyRate long3
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -3.0}, 16);
+        c.chk("推拉速率·viewDir 未归一化（target−position 的原始长度）→ 与归一化版逐位相同"
+              "（内部归一是口径；不归一的话「速率」会随机位到注视点的距离漂）",
+            long3.alongPerFrame == unit.alongPerFrame && long3.offPerFrame == unit.offPerFrame);
+    }
+    // ── 两条「无从求值」的反向用例（一律 invalid + 全 NaN，不编一个 0）─────────────
+    {
+        const RtgiMotionDollyRate noFrames
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -1.0}, 0);
+        c.chk("推拉速率·Δframe = 0 → invalid 且四个读数全 NaN（帧计数没推进 = 采集/读序坏了，"
+              "把它读成「位移为 0」会指错故障）",
+            !noFrames.valid && std::isnan(noFrames.perFrame) && std::isnan(noFrames.alongPerFrame)
+                && std::isnan(noFrames.offPerFrame) && std::isnan(noFrames.distance));
+        const RtgiMotionDollyRate negFrames
+            = rtgiMotionDollyRate({0.0, 0.0, 0.0}, {0.0, 0.0, -0.032}, {0.0, 0.0, -1.0}, -3);
+        c.chk("推拉速率·Δframe < 0（回显读反了）→ 同样 invalid（负分母摊出一个「漂亮」的负速率"
+              "是最坏的一种假读数）",
+            !negFrames.valid && std::isnan(negFrames.alongPerFrame));
+        const RtgiMotionDollyRate degenerateView
+            = rtgiMotionDollyRate({1.0, 2.0, 3.0}, {1.0, 2.0, 2.0}, {0.0, 0.0, 0.0}, 16);
+        c.chk("推拉速率·视线退化（target 与 position 重合，aim() 是零向量）→ invalid："
+              "「沿哪条轴推」没有定义，不猜一个方向出来",
+            !degenerateView.valid && std::isnan(degenerateView.alongPerFrame));
+    }
 }
 
 //! ⑨ 挂号：CLI 注册表是默认值的唯一真相源，漂了 = 读数口径变了而命令还是同一条。
@@ -391,6 +504,10 @@ void checkRtgiMotionRegistration(Checker& c)
             empty.get("--burst"));
         c.chk("挂号：--yaw 默认 0.00349066 rad/帧 = 0.2°/帧（激励本体，与 temporal-motion 同档）",
             std::abs(empty.number("--yaw") - 0.00349066) < 1e-9, empty.get("--yaw"));
+        // 推拉档的默认值必须是**关**：它决定「不加 --dolly 的既有跑法逐位不变」（与引擎侧
+        // `frame_dolly` 出厂 0.0 同一条红线）。翻成非 0 = 所有历史读数换口径，而命令名一个字没改。
+        c.chk("挂号：--dolly 默认 **0.0**（= 推拉门关 = 默认命令仍是偏航档；翻非 0 = 换口径）",
+            empty.number("--dolly") == 0.0, empty.get("--dolly"));
         c.chk("挂号：--edge-pct 默认 0.90（边缘带 = 梯度最高的 10%）",
             std::abs(empty.number("--edge-pct") - 0.90) < 1e-12, empty.get("--edge-pct"));
         c.chk("挂号：--config-b 默认空 = A/A 仪器自检模式（缺省必须是「B 不存在」而不是某个目录）",
@@ -433,6 +550,7 @@ void checkRtgiMotionAll(Checker& c)
     checkRtgiMotionBandsAndGuards(c);
     checkRtgiMotionConfigGate(c);
     checkRtgiMotionCameraInject(c);
+    checkRtgiMotionDollyRate(c);
     checkRtgiMotionRegistration(c);
     checkRtgiMotionWholeTurn(c);
     // 同族的下一台仪器（`rtgi-dolly`：RPC 推拉机位）。挂在这里而不是另占一条 `cmdSelftest`

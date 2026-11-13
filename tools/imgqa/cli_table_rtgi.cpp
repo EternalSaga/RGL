@@ -48,13 +48,15 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
         /* rtgi-motion */
         SubcommandSpec{
             "rtgi-motion",
-            "**运动态 RTGI 量具**：相机匀速 yaw 下连拍 GI 链尾附件 rtgi_diffuse_full，出逐帧噪声/"
-            "时域残差 + A/B 对比（🔴 只出数、无 GT、无画质阈值；A/A = 仪器自检）",
+            "**运动态 RTGI 量具**：相机做帧号纯函数的匀速运动（`--yaw` 偏航 / `--dolly` 推拉，两档"
+            "互斥）下连拍 GI 链尾附件 rtgi_diffuse_full，出逐帧噪声/时域残差 + A/B 对比"
+            "（🔴 只出数、无 GT、无画质阈值；A/A = 仪器自检）",
             {
                 FlagSpec{"--config", "configs",
                     "A 臂配置基底（相对路径按工程根展开）。副本**强制** runtime.lua headless=true "
-                    "+ rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true、"
-                    "camera.lua frame_yaw=--yaw；其余键原样",
+                    "+ rtgi.enabled=true + rtgi.realtime=true、diagnostics.lua rpc=true，并写入选中"
+                    "那一档的激励键（camera.lua `frame_yaw`=--yaw 或 `frame_dolly`=--dolly，另一档"
+                    "不写 = 引擎默认 0 = 门关）；其余键原样",
                     FlagKind::String},
                 FlagSpec{"--config-b", "",
                     "B 臂配置基底；**缺省 = A = A/A 仪器自检模式**（同配置两臂必须逐位相同，"
@@ -65,10 +67,22 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
                     "热身帧数（锚点 = kBurstAnchorBase + warm，两臂同一个绝对帧号）。默认 1288 ⟹ 锚点 "
                     "1800 = 默认 --yaw 的**一整圈**：`frame_yaw` 是「基准 + 每帧角 × 帧号」的纯函数，"
                     "本量具零 RPC 写相机（债-182）⟹ 基准 = 启动机位，锚点转不到整圈时机位就背对场景、"
-                    "GI 附件全黑（G6 当场红并给建议 warm）",
+                    "GI 附件全黑（G6 当场红并给建议 warm）。"
+                    "🔴 **推拉档必须调小**：位移没有「整圈」可回，锚点帧 1800 × 0.002 m = 3.6 m 会把"
+                    "相机推穿整个 Bistro 世界球（半径 ≈1.17 m）⟹ 表头打出累计位移，G6 红时同条建议",
                     FlagKind::Number},
                 FlagSpec{"--burst", "16", "连拍帧数（≥2：temporalResidual 要相邻帧对）", FlagKind::Number},
-                FlagSpec{"--yaw", "0.00349066", "每帧偏航（rad/帧，默认 0.2°/帧 = temporal-motion 同档激励）",
+                FlagSpec{"--yaw", "0.00349066", "每帧偏航（rad/帧，默认 0.2°/帧 = temporal-motion 同档激励）。"
+                    "**原地**绕 up 轴转 ⟹ 像素位移与深度无关、**无视差、无去遮挡**。与 --dolly 互斥；"
+                    "给了非零 --dolly 就不消费它（存在性也被读，故 args 回显多一行 (bool)）",
+                    FlagKind::Number, true},
+                FlagSpec{"--dolly", "0.0", "每帧推拉（**米/帧**，>0 = 沿当前视线推进，<0 = 拉远）。"
+                    "position 与 target 同步平移 ⟹ 朝向不变；**有视差 = 有去遮挡**（新露出的表面没有"
+                    "历史 = 时域 GI 闪烁与水波纹的主激励）。非零即选推拉档，此时 --yaw 不被消费；"
+                    "与非零的显式 --yaw 同时给 = 拒绝（一台仪器不跑两套时序前提）。"
+                    "⚠ 两条量级账：① 逐帧视差 ∝ 1/深度（交付机位竖向焦距 869 px，0.001 m/帧在近面"
+                    "≈2.6 px、远面 ≈0.4 px）；② **累计位移 = 每帧量 × 锚点帧号**才是穿墙的那笔账，"
+                    "上限 ≲ 0.3 m（见 --warm）。",
                     FlagKind::Number},
                 FlagSpec{"--edge-pct", "0.90", "边缘带 = 当前帧梯度幅值 ≥ 该分位（0.90 = 梯度最高的 10%）",
                     FlagKind::Number},
@@ -78,12 +92,21 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
             },
             {
                 "**只出数**：没有任何画质阈值，读数的「好/坏」不归本命令判。非零退出的唯一途径 = "
-                "六道仪器守卫红（G1 激励在场：Δyaw/Δframe ≈ --yaw，容差 5%+0.01°，相机没动 = "
-                "frame_yaw 键没生效 = 整张表作废；G2 实时链在场：日志必须有 `rtgi: realtime "
-                "upsample` 与 `rtgi_diffuse_full` 行，没有 = 采的是探针 GI；G3 两臂 burst 中点 "
-                "yaw 差 < 0.01°，否则 A/B 无意义；G4 两臂日志 [error]=0 且 VVL=0；G5 A/A 模式两臂 "
-                "PNG 逐位相同；G6 画面非退化：meanLuma>0 且 spatialNoise>0，全黑/全平在表里也是一片"
-                " 0.0000 = 假绿的图像形态）。",
+                "六道仪器守卫红（G1 激励在场：**判据与激励匹配**——偏航档 Δyaw/Δframe ≈ --yaw（容差 "
+                "5%+0.01°），推拉档 = 引擎回显 position 的**沿视线**分量速率 ≈ --dolly（带符号比，"
+                "反号也红）+ **侧向残差 ≈ 0** + yaw/pitch 前后差 < 1e-3 度（= 证明全程只平移，口径同 "
+                "rtgi-dolly 的 G1）；相机没动 = 激励键没生效（lua 侧拼错键是静默的）= 整张表作废。"
+                "G2 实时链在场：日志必须有 `rtgi: realtime upsample` 与 `rtgi_diffuse_full` 行，没有 = "
+                "采的是探针 GI；G3 两臂对齐：中点帧 yaw 差 < 0.01°（**两档都判**），推拉档**再加**一条"
+                "中点位置对齐（≤ 2 帧的推拉量 + 1e-6 m），否则 A/B 无意义；G4 两臂日志 [error]=0 且 "
+                "VVL=0；G5 A/A 模式两臂 PNG 逐位相同；G6 画面非退化：meanLuma>0 且 spatialNoise>0，"
+                "全黑/全平在表里也是一片 0.0000 = 假绿的图像形态。加推拉档时**一条都没放松**，G3 是"
+                "加了条件）。",
+                "**两档量的不是同一件事**（别读成「更准的那一次」）：偏航 = 刚体原地转动 ⟹ 像素位移与"
+                "深度无关 ⟹ **结构上不产生去遮挡**，它量的是「普通运动边缘上的时域行为」；推拉 = 沿视线"
+                "平移 ⟹ 有视差、有去遮挡，正是 ReSTIR 这类时域 GI 的闪烁/水波纹激励。代价：推拉档的位移"
+                "∝ 1/深度 且随离主点的半径变化 ⟹ 帧序列不是均匀位移，**只能同位对比、不能配准后再比**。"
+                "两档各跑一次才凑齐两格。",
                 "**A/A 是仪器自检**：--config-b 缺省时两臂是同一份配置的两次进程，changed 必须为 "
                 "0（绝对帧锚 + 引擎确定性）。不为 0 时命令点名归因（锚点回显已被 shotBurstAt 闸门 "
                 "兑现，剩下看 G3：姿态没对齐 = 启动路径/键问题；对齐而图不同 = 引擎非确定性）——"
@@ -92,6 +115,14 @@ std::vector<SubcommandSpec> rtgiMotionSpecs()
                 "rtgi_tools/rtgi_denoise_arm.py 同口径）。已知局限随输出回显：字节域削顶/暗部量化"
                 "会**低估**贴 0/255 像素的噪声；边缘带定在被采帧自身梯度上（无参考图），两臂同式的"
                 "对比才作数；采的是 GI 链尾 L，不是交付面（交付面归 temporal-* 族）。",
+                "复现：`just imgqa rtgi-motion`（默认偏航档、A/A 自检）；推拉档的可用档（本机实测）："
+                "`just imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0`（交付机位，锚点 512 ⟹ "
+                "累计推进 0.512 m，画面仍是整簇建筑；六条守卫全绿）与 `--dolly -0.001 --warm 0`"
+                "（拉远 0.512 m，最安全）。⚠ 速度上限由**锚点处的累计位移**定：交付机位离世界球近面"
+                "只有 0.373 m（|p0−target| 1.543 − r 1.17），所以 |dolly| × 锚点帧号 ≲ 0.3 m；"
+                "默认 warm=1288（锚点 1800）配 --dolly 0.002 = 3.6 m ⟹ 穿到球的另一面、画面全黑"
+                "（2026-11-13 实测，G6 红并给同一条建议）。`--config-b <第二份配置>` 换成 A/B"
+                "（B 键不许动相机）。守卫全绿 = 读数可用；红 = 先修仪器再谈数。",
             },
             false,
             "",

@@ -169,6 +169,9 @@ set(RGL_TEST_SOURCES
     test_timing_util.cppm        # 时间戳/时间统计叶子：toMs 定义值 / percentile 口径逐点手算 / 时钟单调（三处副本收敛的护栏）
     test_scene_spin.cppm         # 帧驱动 spin 角闭式（门 spin_frame_angle 判据本体，跨进程 A/B 对齐的地基）
     test_camera_frame_yaw.cppm   # 帧驱动相机 yaw 闭式（门 frame_yaw 判据本体，temporal-motion 相机运动激励的地基）
+    test_camera_frame_dolly.cppm # 帧驱动相机**推拉**闭式 + system 推进（门 frame_dolly 判据本体：position/target
+                                 # 同步平移不改朝向、与 frame_yaw 共用一枚帧号、外部写机位 = 天然新基准；
+                                 # imgqa rtgi-motion 推拉档的 G1/G3 反推进就建立在这四条性质上）
     test_burst_protocol.cppm     # /shotburst 协议判据：形状六反向 + 绝对帧号锚点三态（债-89，跨进程逐帧复现的地基）
     test_rpc_contract.cppm       # RPC 路由单源生成物内部契约：唯一性 + 查表可逆 + 回包逐条同序（批 1）
     test_rpc_capabilities.cppm   # 能力观测批 1：/state.capabilities 拼装——内容只吃编译图（脏窗口判据 ①）

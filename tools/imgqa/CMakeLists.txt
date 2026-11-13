@@ -678,16 +678,21 @@ add_executable(imgqa
     rtgi_sky_judge.cpp
     rtgi_grid.cpp
     rtgi_grid_arms.cpp
-    # `rtgi-motion`（运动态 RTGI 量具：相机匀速 yaw 下连拍 GI 链尾附件，只出数 + 五道仪器守卫，
-    # 无画质阈值）。缝按**口径 vs 仪器**切两刀（同 `temporal_flicker_metric.*` / `shadow_kernel_metric.*`
-    # 那条缝，判据 = 口径层要能被合成小图闭式自检）：
+    # `rtgi-motion`（运动态 RTGI 量具：相机做帧号纯函数的匀速运动——`--yaw` 偏航 / `--dolly` 推拉——
+    # 下连拍 GI 链尾附件，只出数 + 六道仪器守卫，无画质阈值）。缝按**口径 vs 仪器**切：
     #   · rtgi_motion_metric.cpp = **纯度量层**（字节域 luma 上的帧序列统计 / 边缘带 / A-B 对比 /
-    #     亮度比），不读文件、不启引擎，被 `selftest_rtgi_motion.cpp` 闭式直测；
-    #   · rtgi_motion.cpp        = **采集 + 守卫 + 打印**（交付副本强制 rtgi 双门 + frame_yaw →
-    #     绝对帧锚连拍 → 逐帧读图 → G1–G5 → result.txt 与 stdout 同一份文本）。
-    # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion_metric.h`。
+    #     亮度比 / **推拉速率闭式**），不读文件、不启引擎，被 `selftest_rtgi_motion.cpp` 闭式直测；
+    #   · rtgi_motion.cpp        = **采集 + 出表**（交付副本强制 rtgi 双门 + 一枚激励键 → 绝对帧锚
+    #     连拍 → 逐帧读图 → 逐帧表与 A/B 表 → result.txt 与 stdout 同一份文本）；
+    #   · rtgi_motion_guards.cpp = **六道仪器守卫**（G1–G6；本命令唯一能决定退出码的地方）。
+    # 拆「出表」与「守卫」这一刀的判据不是行数（加推拉档会让采集 TU 贴着 500 行代码上限，但那只是
+    # 把已有的缝压扁）：表的列就是**口径**（改它要连 -h 与 selftest 一起改），守卫的红线随仪器反复
+    # 改——这一批正是「激励多一档、只有 G1/G3 跟着分岔」，两种改动的 diff 挤在一个文件里会互相淹掉。
+    # 同一条缝的先例 = `rtgi_dolly.cpp` / `rtgi_dolly_report.cpp` / `rtgi_dolly_guards.cpp`。
+    # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion.h`（词汇）/ `rtgi_motion_metric.h`（度量）。
     rtgi_motion_metric.cpp
     rtgi_motion.cpp
+    rtgi_motion_guards.cpp
     # `rtgi-dolly`（RPC 推拉机位的运动态 RTGI 量具：逐档 `POST /camera` 写位姿 + 绝对帧锚采一张，
     # 出逐行 meanLuma / 相邻帧差 / 静态参考差 Δ(a) / 往返差 Δ(b)，只出数 + 七道仪器守卫，无画质
     # 阈值）。缝按**职责**切四刀（每一刀的判据都不是行数）：

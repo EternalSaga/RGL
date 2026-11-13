@@ -379,6 +379,41 @@ TEST_CASE("camera_config：frame_yaw 帧驱动 yaw 门（默认 0 = 门关；显
 	}
 }
 
+TEST_CASE("camera_config：frame_dolly 帧驱动推拉门（默认 0 = 门关；显式命中且不碰初始朝向反推）") {
+	// 默认 = 0（门关 = 交付截图逐位不变）。变异红线：默认被翻成非 0 = 门默认开 = 交付相机自己
+	// 往前走；`frame_dolly` 从 kCameraKeys 或 trace.read 任一侧删掉 → 债-11 覆盖率护栏红。
+	{
+		TempLua f("cc_framedolly_absent", "return {}\n");
+		auto r = loadCameraConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		expectNear(r->camera.frameDolly, 0.0, 0.0, 1e-9);
+	}
+	// 显式命中 + **不干扰** position/target 反推（推拉门只填自己的字段：朝向仍由机位反推，
+	// 门推进发生在 cameraSystem，不在 loader）。反向对照：yaw/pitch 若被 frame_dolly 覆写，
+	// 本条的 yaw 断言红。
+	{
+		TempLua f("cc_framedolly_on",
+			"return { mode = \"fps\", position = { 0, 0, 5 }, target = { 0, 0, 0 }, "
+			"frame_dolly = 0.002 }\n");
+		auto r = loadCameraConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		expectNear(r->camera.frameDolly, 0.002, 1e-6, 0.0);  // 容差 = float32 档位（asFloat 收窄）
+		expectNear(r->camera.frameYaw, 0.0, 0.0, 1e-9);  // 两枚门互相独立（开一枚不带动另一枚）
+		// fps + position/target 反推：看向 −z ⟹ yaw = atan2(0, 5) = 0、pitch = 0
+		expectNear(r->camera.yaw, 0.0, 1e-6, 0.0);
+		expectNear(r->camera.pitch, 0.0, 1e-6, 0.0);
+	}
+	// 负值合法（沿视线拉远），且**与 frame_yaw 同时给**也各自落到自己的字段。
+	{
+		TempLua f("cc_framedolly_neg_both",
+			"return { frame_yaw = 0.00349066, frame_dolly = -0.002 }\n");
+		auto r = loadCameraConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		expectNear(r->camera.frameDolly, -0.002, 1e-6, 0.0);  // 同上：float32 档位的容差
+		expectNear(r->camera.frameYaw, 0.00349066, 1e-6, 0.0);
+	}
+}
+
 TEST_CASE("scene_config：entities 列表解析（type/file/position/rotation/scale，rotation 度原样透传）") {
 	TempLua f("sc_entities", R"lua(
 return {

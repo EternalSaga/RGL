@@ -22,7 +22,9 @@
 namespace RGL::imgqa {
 namespace {
 
-constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+// `kNaN` = 头里那枚常量的别名（口径只在 `rtgi_motion_metric.h` 定义一次；本文件历史上有
+// 二十来个使用点，全部改名的收益是 0，留别名而不开第二份值）。
+constexpr double kNaN = kRtgiMotionNaN;
 
 void assertLuma(const cv::Mat& m, const char* what)
 {
@@ -236,6 +238,39 @@ RtgiMotionAbStat rtgiMotionAbPair(const cv::Mat& lumaA, const cv::Mat& lumaB,
         r.spatialNoiseA = r.spatialNoiseB = r.temporalResidualA = r.temporalResidualB
             = r.meanLumaA = r.meanLumaB = kNaN;
     }
+    return r;
+}
+
+RtgiMotionDollyRate rtgiMotionDollyRate(const std::array<double, 3>& posPre,
+    const std::array<double, 3>& posPost, const std::array<double, 3>& viewDir, long frames)
+{
+    // 头注已写：分母与视线两条退化路径一律 `valid = false` + 全 NaN，**不猜**一个速率。
+    // 调用侧（G1）把它读成「无从求值」而不是「位移为 0」——后者与「frame_dolly 键没生效」
+    // 是同一种误读，而这条守卫存在的唯一理由就是抓住那种形态。
+    RtgiMotionDollyRate r;
+    r.frames = frames;
+    if (frames <= 0)
+        return r;
+    const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const double viewLen = std::sqrt(dot(viewDir, viewDir));
+    if (!(viewLen > 1e-12))
+        return r;
+    const std::array<double, 3> disp{ posPost[0] - posPre[0], posPost[1] - posPre[1],
+        posPost[2] - posPre[2] };
+    r.distance = std::sqrt(dot(disp, disp));
+    // 侧向残差走**叉积**而不是「先求模长再减去沿视线分量」：后者是两个几乎相等的数相减，
+    // 而这条判据要的正是「残差远小于位移」（1e-3 相对量）——点积版的相对误差会淹没信号。
+    const std::array<double, 3> cross{ disp[1] * viewDir[2] - disp[2] * viewDir[1],
+        disp[2] * viewDir[0] - disp[0] * viewDir[2], disp[0] * viewDir[1] - disp[1] * viewDir[0] };
+    const double along = dot(disp, viewDir) / viewLen;  // 带符号：与 viewDir 同向 = 推进
+    const double off = std::sqrt(dot(cross, cross)) / viewLen;
+    const double f = static_cast<double>(frames);
+    r.valid = true;
+    r.perFrame = r.distance / f;
+    r.alongPerFrame = along / f;
+    r.offPerFrame = off / f;
     return r;
 }
 

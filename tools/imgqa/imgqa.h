@@ -399,6 +399,15 @@ struct ProfileOpts {
     /// 像素位移与深度无关（刚体相机运动，prevViewProj 重投影精确对齐；平移 dolly 位移 ∝1/深度
     /// 远处信号衰减——`temporal.cpp` 头注释当年登记的理由）。消费方 = `temporal-motion` 默认模式。
     double cameraFrameYaw = 0.0;
+    /// **相机**帧驱动推拉（camera.lua `frame_dolly`，**米/帧**）。0 = 不写键 = 门关 = 逐位今天。
+    /// ≠0 ⟹ 沿**本帧视线方向**把 position 与 target **同步**平移（朝向不变），位移 = 每帧量 ×
+    /// 帧号（**纯函数**，与 `cameraFrameYaw` 共用引擎侧那一枚帧号计数器 ⟹ 两枚门描述同一段时间）。
+    /// 与 yaw 那枚的分工不是"两种写法"而是**两种激励**：原地纯旋转无视差 ⟹ 结构上不产生
+    /// 「新露出的表面没有历史」，而那正是时域 GI（ReSTIR）闪烁与水波纹的主激励；推拉才有去遮挡。
+    /// 代价（读表时要记住）：位移的像素量 ∝ 1/深度 且随屏位变化（中心与边缘不同），所以
+    /// 推拉档的逐帧表**不是**均匀位移的画面序列，跨帧对比只能同位对比、不能配准后再比。
+    /// 消费方 = `rtgi-motion --dolly`。
+    double cameraFrameDolly = 0.0;
     /// 交付配置模式下**覆写 `runtime.lua::headless_size` 为 `size`**（默认 false = 不动，
     /// 现有判据全部钉 1280×720，隐式改尺寸 = 换口径）。`temporal-motion` 的超采样参考组用。
     bool overrideHeadlessSize = false;
@@ -571,6 +580,18 @@ public:
      *         （缺字段 = 引擎侧回显形状坏了，静默给 {0,0,0} 会让守卫以为相机纹丝不动）
      */
     [[nodiscard]] EngineCamPos setCameraEcho(const Camera& cam);
+
+    /**
+     * **只读**回显引擎当前的 position/target（空 body `POST /camera {}`，不改任何状态）。
+     *
+     * 为什么必须有这根线（`imgqa rtgi-motion --dolly` 的 G1/G3）：「相机真的在平移」这条守卫
+     * 不能吃命令行给的 `--dolly`——那是「用被测量证明被测量」（同 `setCameraEcho` 立这条红线时
+     * 的同一课，那边连写路径的回显都要吃引擎侧的）。与 `setCameraEcho` 的区别只有一个：这里
+     * 没有机位可写（推拉档**刻意零 RPC 写相机**，机位是帧号纯函数，写一次就把纯函数打成阶梯）。
+     * @throws 与 `cameraPoseDegrees` 同一条（无响应 / 非 200）；回显缺合法 position/target 同样抛
+     *         （`camPosFromJson`：静默给 {0,0,0} 会让守卫以为相机纹丝不动）
+     */
+    [[nodiscard]] EngineCamPos cameraPosition();
 
     /**
      * 运行期改一个滑杆（POST /param）。
@@ -1101,23 +1122,31 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
 
 /**
  * **运动态 RTGI 量具**（`rtgi-motion`，只出数 + 仪器守卫，🔴 无画质阈值、无 GT）：
- * 相机以 `camera.lua frame_yaw` 匀速 yaw（默认 0.2°/帧），两臂各在**同一绝对帧号锚点**上
- * `shotBurstAt` 连拍 burst 帧，在 **8-bit PNG 字节域**（Rec.709 权重直接吃字节，与
- * `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 同口径，不做 sRGB 解码）逐帧报
- * meanLuma / spatialNoise（水平+垂直相邻像素 |Δluma|）/ temporalResidual（相邻帧 |Δluma|），
- * 整帧与**边缘带**（当前帧梯度幅值 ≥ `--edge-pct` 分位）各一份；A/B 对同一帧号报
- * d = |A−B| 的均值 / p99 / `d>1 LSB` 占比，并在 changed 像素上比两臂的噪声与稳定性。
+ * 相机做**帧号纯函数**的运动（默认 `camera.lua frame_yaw` 匀速偏航，`--dolly` 档换成匀速
+ * 推拉），两臂各在**同一绝对帧号锚点**上 `shotBurstAt` 连拍 burst 帧，在 **8-bit PNG 字节域**
+ * （Rec.709 权重直接吃字节，与 `build/rgl/rtgi_tools/rtgi_denoise_arm.py` 同口径，不做 sRGB
+ * 解码）逐帧报 meanLuma / spatialNoise（水平+垂直相邻像素 |Δluma|）/ temporalResidual
+ * （相邻帧 |Δluma|），整帧与**边缘带**（当前帧梯度幅值 ≥ `--edge-pct` 分位）各一份；A/B 对同
+ * 一帧号报 d = |A−B| 的均值 / p99 / `d>1 LSB` 占比，并在 changed 像素上比两臂的噪声与稳定性。
  * `--config-b` 缺省 = **A/A 仪器自检**（同配置两臂必须逐位相同；不为 0 = 仪器坏，点名归因）。
  *
  * 与 `temporal-motion` 的分工：那条读 TAA 的 `taa_out`（交付图离理想 720p 多远），本条读
  * **实时 GI 在场时的交付图运动态**（去遮挡噪声 / 时域滞后），未来用它 A/B history-fix 变体。
- * 采集范式（绝对帧锚 + yaw 前后读回）照抄 `temporal_flicker.cpp`；六道仪器守卫 G1–G6（激励在场 /
- * 实时链在场 / 两臂姿态对齐 / VVL+error 零行 / A-A 逐位相同 / 画面非退化）任何一条红 = 非零退出。
- * 纯度量算子住 `rtgi_motion_metric.{h,cpp}`（selftest 闭式直测，不启引擎）；全部口径理由 →
- * `rtgi_motion.cpp` 头注释。
+ * 采集范式（绝对帧锚 + 姿态/位置前后读回）照抄 `temporal_flicker.cpp`；六道仪器守卫 G1–G6
+ * （激励在场 / 实时链在场 / 两臂姿态对齐 / VVL+error 零行 / A-A 逐位相同 / 画面非退化）任何一条
+ * 红 = 非零退出。**G1 与激励匹配**：偏航档比「Δyaw/Δ帧号 ≈ `--yaw`」，推拉档比「引擎回显的
+ * 相邻位姿位移沿视线方向的分量/帧号 ≈ `--dolly`」并附「侧向残差 ≈ 0」+「yaw/pitch 全程不变」
+ * （= 证明这一档真的只平移）；两种档的其余五条守卫一字不改（推拉档的 G3 是**加了**一条位置
+ * 对齐，不是把 yaw 对齐换掉）。
+ * @param yawRadPerFrame   偏航激励（rad/帧，写进 camera.lua `frame_yaw`）
+ * @param dollyMeterPerFrame 推拉激励（**米/帧**，写进 camera.lua `frame_dolly`；0 = 不用这档）
+ * @param yawSupplied      命令行**显式**给了 `--yaw`（两枚激励互斥的判据之一：`--dolly` 与非零
+ *                         的显式 `--yaw` 同时出现 = 响亮拒绝，一台仪器不跑两套时序前提）
+ * @return 0 = 守卫全绿（读数可用，好坏不归本命令判）；1 = 守卫红或采集失败；2 = 用法错
  */
 int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
-    int burst, double yawRadPerFrame, double edgePct, const std::string& outDir);
+    int burst, double yawRadPerFrame, double dollyMeterPerFrame, bool yawSupplied,
+    double edgePct, const std::string& outDir);
 
 /**
  * **RPC 推拉机位的运动态 RTGI 量具**（`rtgi-dolly`，只出数 + 七道仪器守卫，🔴 无画质阈值、无 GT）：

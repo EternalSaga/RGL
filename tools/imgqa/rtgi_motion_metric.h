@@ -37,12 +37,19 @@
 //   空带无定义——一律 **NaN + 计数 0**，由打印层显式出「—（空带）/ —（首帧）」，
 //   绝不把 NaN 混进均值表（读者会把 nan 当成 0 或当成 bug，两种都致命）。
 //
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
 namespace RGL::imgqa {
+
+/// 「无定义」的读数一律这个值（打印层出「—」）。为什么不用 0：0 会被读成「没有噪声 / 相机没动」，
+/// 而那两种解释都是**结论**——本层的原则是「没样本」与「样本统计量是 0」两件事（见文件头）。
+inline constexpr double kRtgiMotionNaN = std::numeric_limits<double>::quiet_NaN();
 
 /// A/B `changed` 判据的字节阈值（LSB）：`d > 1` 才算「变了」。写死在此 = 口径单点；
 /// 为什么不是 `d > 0`：交付链上相邻两帧的字节抖动里 `d == 1` 是常态（8bit 平局翻转），
@@ -117,6 +124,37 @@ struct RtgiMotionAbStat {
 /// A 均值为 0 = NaN（调用侧出「无亮度可比」，不做 0/0 → 1 的粉饰）。
 [[nodiscard]] double rtgiLumaRatio(const std::vector<cv::Mat>& lumasA,
     const std::vector<cv::Mat>& lumasB);
+
+/**
+ * **推拉（dolly）激励的在场性读数**（G1 推拉档的判据本体；纯函数、无图、无引擎 ⟹ 与字节域
+ * 那些算子同侧，被 selftest 闭式直测）。
+ *
+ * 输入全部是**引擎回显**：连拍前后两次只读 `POST /camera` 的 position、前一次的
+ * `target − position` 当视线参考方向、以及 `GET /` 的帧数差。为什么视线方向从 target−position
+ * 拿、而不由回显的 yaw/pitch 反算：后者等于在工具里再抄一遍引擎的 `cameraForward` 三角式
+ * （「复制引擎公式会漂」= `Engine::cameraPoseDegrees` 注释里为反解 pitch 记过的同一课）；
+ * 而引擎自己保证 fps 下 target 与 yaw/pitch 一致（`debug_rpc_camera.cppm::rpcCameraJson` 头注：
+ * 写入即经 `cameraAimAt` 换算），推拉门又**同步**平移 position/target（`applyFrameDrivenDolly`）
+ * ⟹ 这对点的差正是那条视线，且整段连拍内**逐位不变**。
+ * 为什么沿视线分量与侧向残差要**分开**报：只看 |Δposition|/帧数 无法区分「沿视线推拉」与「相机
+ * 被别的门带着飘」——两者可以有一样的模长。侧向残差 ≈ 0 才配上「只平移」这句话（口径同
+ * `rtgi-dolly` 的 G1：位移 == --step 且 yaw/pitch/fov 全程不变）。
+ * @param posPre/posPost  连拍前后引擎回显的 position（绝对层米）
+ * @param viewDir         视线参考方向（= 前一次回显的 target − position；**不必**预先归一化）
+ * @param frames          两次回显之间的引擎帧数（= 分母）；≤0 = 帧计数没推进 = 采集坏了
+ * @return `valid = false` ⟹ 四个读数全 NaN（由打印层出「—」，由守卫点名「无从求值」）；
+ *         `valid = true` ⟹ 速率按 frames 摊平，`alongPerFrame` 带符号（与 `--dolly` 同号才对）
+ */
+struct RtgiMotionDollyRate {
+    bool valid = false;
+    long frames = 0;
+    double distance = kRtgiMotionNaN;      ///< |Δposition|（米；整段位移，不是速率）
+    double perFrame = kRtgiMotionNaN;      ///< |Δposition| / frames（米/帧，**无符号**）
+    double alongPerFrame = kRtgiMotionNaN; ///< 沿视线的**带符号**分量 / frames
+    double offPerFrame = kRtgiMotionNaN;   ///< 垂直于视线的残差 / frames（只平移时 ≈ 0）
+};
+[[nodiscard]] RtgiMotionDollyRate rtgiMotionDollyRate(const std::array<double, 3>& posPre,
+    const std::array<double, 3>& posPost, const std::array<double, 3>& viewDir, long frames);
 
 /// **整圈对齐提示**（G6 的归因输出本体）：`frame_yaw` 是「基准 + 每帧角 × 帧号」的纯函数，
 /// 而零 RPC 写入 ⟹ 基准 = 启动机位，到锚点帧已累计转了 `yawDegPerFrame × targetFrame` 度。

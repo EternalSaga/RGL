@@ -34,6 +34,7 @@ constexpr std::string_view kCameraKeys[]{
 	"near",
 	"far",
 	"frame_yaw",
+	"frame_dolly",
 	"trackball.sensitivity",
 	"trackball.zoom",
 	"fps.speed",
@@ -267,11 +268,11 @@ void readCameraPlacement(const LuaTable& root, Camera& camera, CameraKeyTrace& t
 }
 
 /**
- * fovDegrees/near/far/frame_yaw 标量字段读取（仅 loadCameraConfig 内部使用）：缺字段回落
- * camera 当前值；fov 度转弧度。键轨迹无条件记四枚标量键（解析器全量问一遍 =
+ * fovDegrees/near/far/frame_yaw/frame_dolly 标量字段读取（仅 loadCameraConfig 内部使用）：
+ * 缺字段回落 camera 当前值；fov 度转弧度。键轨迹无条件记五枚标量键（解析器全量问一遍 =
  * 覆盖率护栏的输入）。
  * @param root 配置根表
- * @param camera 写入目标（fov/nearPlane/farPlane/frameYaw）
+ * @param camera 写入目标（fov/nearPlane/farPlane/frameYaw/frameDolly）
  * @param trace 键轨迹
  */
 void readCameraScalars(const LuaTable& root, Camera& camera, CameraKeyTrace& trace) {
@@ -279,6 +280,7 @@ void readCameraScalars(const LuaTable& root, Camera& camera, CameraKeyTrace& tra
 	trace.read.emplace_back("near");
 	trace.read.emplace_back("far");
 	trace.read.emplace_back("frame_yaw");
+	trace.read.emplace_back("frame_dolly");
 	std::optional<float> fov = root["fovDegrees"].asFloat();
 	if (fov)
 		camera.fov = *fov * glm::pi<float>() / 180.0f;
@@ -292,6 +294,20 @@ void readCameraScalars(const LuaTable& root, Camera& camera, CameraKeyTrace& tra
 	std::optional<float> frameYaw = root["frame_yaw"].asFloat();
 	if (frameYaw)
 		camera.frameYaw = *frameYaw;
+	// 帧驱动推拉（诊断激励门，单位**米/帧**，默认 0 = 关 = 逐位今天；判据本体 =
+	// frameDrivenCameraDolly）。为什么也要是**帧号纯函数**而不是「速度 × dt」：本门的消费方
+	// （imgqa rtgi-motion 的推拉档）拿「相邻帧位移 ÷ 帧号差」反推进激励是否在场，且两臂要
+	// 在同一个绝对帧号上逐像素对比——dt 驱动的两条时间轴在两个进程里根本不对齐
+	// （同 frame_yaw 那条的理由，tools/imgqa/temporal.cpp 头注释）。
+	// ⚠ 精度账（写清楚，别读成「原样透传」）：`asFloat()` 把 Lua 的 double **收窄成 float32**
+	//（相对 6e-8 ⟹ 0.002 m/帧上差 1.2e-10 m），随后 float→double 是精确放大 ⟹ 落库的步长是
+	// **float32 量化的 double**。1.8e3 帧累计上这点量化 ≈ 2e-7 m（门框机位 2e-4 px），且它作用
+	// 在同一个常数上（帧帧同值）⟹ 跨进程逐位一致，不影响 A/A 自检。
+	// 为什么字段仍是 double：`position` 是绝对层（dvec3），位移要吃 double 域加法（债-151 的域
+	// 约定）；把步长留成 float 会诱使后来人写成 `position += float` 的混合式。
+	std::optional<float> frameDolly = root["frame_dolly"].asFloat();
+	if (frameDolly)
+		camera.frameDolly = static_cast<double>(*frameDolly);
 }
 
 /**

@@ -287,10 +287,42 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
         + " } }\n");
 }
 
+/**
+ * 把一枚**帧驱动激励**键写进 camera.lua 文本：`frame_yaw` 与 `frame_dolly` 共用它。
+ *
+ * 为什么两枚键共用而不是各写一遍：它们是同一族诊断激励、同一个注入面，抄两遍的下一种坏法
+ * 是「改了一枚的选路、另一枚还留在坏的那条上」——那种坏**只在其中一档激励上出声**，另一档
+ * 全绿，正是最难归因的形态（下面这条历史就是过一次）。
+ *
+ * ⚠ **有真键就原地替换，没有才插行**——两条分支都必需，缺一条就静默坏一次。
+ * 【插行坏在哪】债-140 动机位批把交付 `configs/camera.lua` 的 `frame_yaw` 从"注释掉的示例"
+ * 改成**真键 + 默认 0.0**（那文件自己的注释写着「键只存在于注释里 ⟹ 注入直接 FAIL」），而
+ * 当时留的正是 `insertAfterKey`：插出的行在真键**之前**，Lua 表构造器同名键**后者覆盖前者**
+ * ⟹ 注入静默失效、相机从第 0 帧就不动。抓它的 = `imgqa rtgi-motion` 的 G1（「实测 0.000000°/帧
+ * vs 配置 0.200000°/帧」），当时 profile 的 camera.lua 里 `frame_yaw` 出现两次（0.00349066 与
+ * 0.0）。旧注释那句"两份 camera.lua 里 frame_yaw 都只有注释行"在债-140 那天就过期了。
+ * 【只替换又会坏在哪】`qa/configs/` 里 11 份 camera.lua 至今没有真键（含合成路径的模板
+ * `qa/configs/analytic/camera.lua`）⟹ 一律 `subLuaLine` 会让 `temporal-flicker --target edge`
+ * 那条合成靶路径当场抛「没有未注释的 frame_yaw 行」（它的 --sweep 恒 >0）。
+ * @param cam camera.lua 全文（就地改）
+ * @param key 激励键名（`frame_yaw` / `frame_dolly`）
+ * @param value 每帧量（rad 或米；`setprecision(9)` 与两枚键的默认档位数一致）
+ */
+void injectFrameDriveKey(std::string& cam, const char* key, double value)
+{
+    std::ostringstream s;
+    s << std::setprecision(9) << value;
+    const std::string line = std::string("    ") + key + " = " + s.str() + ",\n";
+    if (hasLuaKeyLine(cam, key))
+        subLuaLine(cam, key, s.str(), "camera.lua");
+    else
+        insertAfterKey(cam, "camera.lua", "mode", line);
+}
+
 }  // namespace
 
 /**
- * 机位 + 帧驱动 yaw 写进 camera.lua（**两条路径共用一份实现**）。
+ * 机位 + 两枚帧驱动激励（`frame_yaw` / `frame_dolly`）写进 camera.lua（**两条路径共用一份实现**）。
  *
  * 为什么必须共用：此前只有交付分支写，合成 profile 根本不产出 camera.lua
  * ⟹ `ProfileOpts::hasCamera` 在合成路径上**静默失效**——`temporal.cpp` 的注释一直声称
@@ -299,8 +331,8 @@ void writeSyntheticShadowLua(const std::string& outDir, const ProfileOpts& o)
  */
 void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
 {
-    if (!o.hasCamera && o.cameraFrameYaw == 0.0)
-        return;  // 两边都没要求 ⟹ 不产出 camera.lua（保持既有合成判据的逐位行为）
+    if (!o.hasCamera && o.cameraFrameYaw == 0.0 && o.cameraFrameDolly == 0.0)
+        return;  // 三处都没要求 ⟹ 不产出 camera.lua（保持既有合成判据的逐位行为）
     const std::string path = outDir + "/camera.lua";
     std::string cam = readFile(fs::exists(path) ? path : profileTemplate() + "/camera.lua");
     if (o.hasCamera) {
@@ -317,25 +349,12 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
         subLuaLine(cam, "target", vec(o.cameraTarget), "camera.lua");
         subLuaLine(cam, "fovDegrees", fov.str(), "camera.lua");
     }
-    if (o.cameraFrameYaw != 0.0) {
-        // ⚠ **有真键就原地替换，没有才插行**——两条分支都必需，缺一条就静默坏一次。
-        // 【插行坏在哪】债-140 动机位批把交付 `configs/camera.lua` 的 `frame_yaw` 从"注释掉的
-        // 示例"改成**真键 + 默认 0.0**（那文件自己的注释写着「键只存在于注释里 ⟹ 注入直接
-        // FAIL」），而这里当时留的正是 `insertAfterKey`：插出的行在真键**之前**，Lua 表构造器
-        // 同名键**后者覆盖前者** ⟹ 注入静默失效、相机从第 0 帧就不动。抓它的 = `imgqa rtgi-motion`
-        // 的 G1（「实测 0.000000°/帧 vs 配置 0.200000°/帧」），当时 profile 的 camera.lua 里
-        // `frame_yaw` 出现两次（0.00349066 与 0.0）。旧注释那句"两份 camera.lua 里 frame_yaw
-        // 都只有注释行"在债-140 那天就过期了。
-        // 【只替换又会坏在哪】`qa/configs/` 里 11 份 camera.lua 至今没有真键（含合成路径的模板
-        // `qa/configs/analytic/camera.lua`）⟹ 一律 `subLuaLine` 会让 `temporal-flicker --target
-        // edge` 那条合成靶路径当场抛「没有未注释的 frame_yaw 行」（它的 --sweep 恒 >0）。
-        std::ostringstream yaw;
-        yaw << std::setprecision(9) << o.cameraFrameYaw;
-        if (hasLuaKeyLine(cam, "frame_yaw"))
-            subLuaLine(cam, "frame_yaw", yaw.str(), "camera.lua");
-        else
-            insertAfterKey(cam, "camera.lua", "mode", "    frame_yaw = " + yaw.str() + ",\n");
-    }
+    // 两枚帧驱动激励各写各的键（选路与历史 → `injectFrameDriveKey`）：值为 0 = 不写 = 引擎默认
+    // = 逐位今天；只有被要求的那一枚进副本。
+    if (o.cameraFrameYaw != 0.0)
+        injectFrameDriveKey(cam, "frame_yaw", o.cameraFrameYaw);
+    if (o.cameraFrameDolly != 0.0)
+        injectFrameDriveKey(cam, "frame_dolly", o.cameraFrameDolly);
     writeFile(path, cam);
 }
 

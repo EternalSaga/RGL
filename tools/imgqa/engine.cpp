@@ -449,6 +449,18 @@ EngineCamPos Engine::setCameraEcho(const Camera& cam)
     return camPosFromJson(json::parse(res->body).at("camera"), "POST /camera 写入回显");
 }
 
+EngineCamPos Engine::cameraPosition()
+{
+    // 空 body = 只读回显（同 `cameraPoseDegrees` 那条线：`rpcHandleCamera` 对缺字段一律不改）。
+    // 与写入版共用 `camPosFromJson` = 「读回引擎侧机位」的口径只有一份（两处各写各的字段名，
+    // 必有一处先漂，而漂了的方向是「守卫以为相机纹丝不动」）。
+    auto res = impl_->http->Post("/camera", "{}", "application/json");
+    if (!res || res->status != 200)
+        throw std::runtime_error(
+            "POST /camera（只读回显机位）失败: " + (res ? std::to_string(res->status) : "无响应"));
+    return camPosFromJson(json::parse(res->body).at("camera"), "POST /camera 只读回显");
+}
+
 
 namespace {
 
