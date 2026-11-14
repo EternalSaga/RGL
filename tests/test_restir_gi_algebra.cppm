@@ -86,7 +86,29 @@ module;
  *     两个 descriptor space 是接真库时的 adapter，不能拿本用例当“NRD 已兼容”的证据。
  *
  * ⚠ M2 刻意**不声明为已测**：本文件第一条用例只有 `M=1` 的 incoming，乘不乘 M 在数值上
- * 不可区分。写出来是为了防止后来人把“Combine 测过了”读成“M 那一项也测过了”。
+ * 不可区分。写出来是为了防止后来人把"Combine 测过了"读成"M 那一项也测过了"。
+ *
+ * ## 邻域包围盒（op22，2026-11-14 B 刀）的变异红线
+ *
+ * 全部按**逐位**判（`relTol = absTol = 0`），取值 dyadic ⟹ 下面每条都是"差恰为 0"级别的判据。
+ *
+ *   M12 `nrdYccBoxClamp` 去掉 `clamp(…, lo, hi)`（历史原样往返）→ ①②⑥⑦⑧ 全部红
+ *      （盒失去钳位＝这一刀被整条删掉）。
+ *   M13 盒的中心从 `(lo+hi)*0.5` 改成锚在 `cur` 上 → ④ 红（gamma=0 塌到"中心"这一档
+ *      在两种中心下给出不同的数；这条就是"锚在 cur = 偷开第二个混权重自由度"的红点）。
+ *   M14 `gamma` 那一步写成 `gamma * bound`（漏掉 `- center`）→ ④ 红（塌缩值不再是中点）。
+ *   M15 只缩上界不缩下界（把 `lo` 那条写回原值）→ ⑥ 红（天空档的下界参与结果）。
+ *   M16 `nrdYccBoxMerge` 去掉 `valid <= 0.5` 闸门（天空邻居照样并盒）→ ⑥ 红
+ *      （与 ⑦ 成对：那条把这格算有效，两档一起才排掉"恒并/恒不并"两种错法）。
+ *   M17 起盒改成 `lo = hi = 0`（即"空盒拿 0 起底"）→ ⑧ 红，且 ⑥ 的下界被拉到 0 一起红。
+ *   M18 `kAabbGamma` 从 1.0 改成 0 → ⑤ 红（产品档回显与期望的 `kTestAabbGammaDefault` 不符，
+ *      且钳后值与②分叉）。这一条就是任务书要的"把 gamma 写 0 → 探针红"。
+ *   M19 `nrdLinearToYCoCg` 的 Co 与 Cg 两条 dot 互换 → ⑨（无盒往返）与 ②③ 红。
+ *      ⚠ **单独**互换**逆变换**的 Co/Cg 符号：往返档 ⑨ 会绿（正反一致地对消），红点是
+ *      ⑥⑦⑧ 里 lo/hi 那几格——它们由正向算出、又被 C++ 侧的独立转写比着。
+ *      （与"断言独立于实现"同一条理由：正反两份都钉，才不会被"一致地错"绕过。）
+ *
+ * 实测（2026-11-14，设备名与红点数 → `docs/nrd_shape_plan.md` §0.5「B」那节的变异表）。
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
@@ -181,6 +203,81 @@ constexpr uint32_t kDiResPairwiseSeq = 14;  // 中心样本 + 0/1 个合格邻�
 // temporal 的合并序列（规格 §4.2 第 ⑤ 步）。🔴 2026-11-14 新增：本档的 A 侧允许是
 // 「只有候选数」那一档（规格 §4.1 的 initial 遮挡产物），它是那条状态唯一的数值落点。
 constexpr uint32_t kDiResTemporalSeq = 15;
+
+// 邻域包围盒（`rtgi_nrd_shape.slang` 的 `nrdYccBox*` + YCoCg 对；2026-11-14 B 刀）。
+// 被测的是**产品真函数**：`rtgi_nrd_temporal` 那条 5×5 循环跑的就是这三个 + 那对色空间变换。
+constexpr uint32_t kOpNrdAabb = 22;
+constexpr uint32_t kAabbSubGammaInput = 0;     ///< 用输入 [1] 的 gamma 钳
+constexpr uint32_t kAabbSubGammaProduct = 1;   ///< 用**产品常量** `kAabbGamma` 钳（钉"产品取哪一档"）
+constexpr uint32_t kAabbSubNoBoxRoundtrip = 2;  ///< 无盒：只测 YCoCg 正反这一对（逐位档）
+constexpr uint32_t kAabbSubUnknown = 9;        ///< 未知子模式：恒 0（协议哨兵）
+/// op22 里产品常量 `kAabbGamma` 的**测试侧期望值**。🔴 这是刻意的第二份：产品漂档时
+/// `[9..11]`（回显生效的 gamma）与这里的期望不一致 ⟹ 红。（先例 = op18 的三枚阈值。）
+constexpr float kTestAabbGammaDefault = 1.0f;
+
+/// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
+/// 那三条 dot；期望值的独立第二实现。
+struct Ycc3 { float y; float co; float cg; };
+
+Ycc3 cpuYcc(const std::array<float, 3>& c) {
+    return {c[0] * 0.25f + c[1] * 0.5f + c[2] * 0.25f,
+        c[0] * 0.5f - c[2] * 0.5f,
+        -c[0] * 0.25f + c[1] * 0.5f - c[2] * 0.25f};
+}
+
+/// CPU 侧独立转写：YCoCg → 线性 RGB（含产品那条 `max(…, 0)` —— 越界的 Co/Cg 会让某个通道变负）。
+std::array<float, 3> cpuLinear(const Ycc3& v) {
+    const float t = v.y - v.cg;
+    return {std::max(t + v.co, 0.0f), std::max(v.y + v.cg, 0.0f), std::max(t - v.co, 0.0f)};
+}
+
+/**
+ * op22 的期望输出（16 槽），按 `tests/shaders/restir_gi_algebra.comp.slang` 文件头那张表摆：
+ *   [0..2] 钳后的历史（线性）｜[3..5] 盒下界 lo（YCoCg，**缩放前**原值）｜[6..8] 上界 hi
+ *   [9..11] 生效 gamma（三格冗余）｜[12..14] 历史的 YCoCg（钳之前）｜[15] = 1（跑到本分支）
+ * `taps`/`valids` 的顺序 = shader 里四次 merge 的顺序（超出 `nTaps` 的格喂 valid=0）。
+ */
+std::array<float, kOutFloats> aabbExpected(const std::array<float, 3>& hist,
+    const std::array<float, 3>& cur, const std::array<std::array<float, 3>, 4>& taps,
+    const std::array<float, 4>& valids, float gamma) {
+    Ycc3 lo = cpuYcc(cur);
+    Ycc3 hi = lo;
+    for (int t = 0; t < 4; ++t) {
+        if (valids[static_cast<size_t>(t)] <= 0.5f)
+            continue;  // 🔴 天空/无效格**不并入**（这条判断本身就是被测项之一）
+        const Ycc3 v = cpuYcc(taps[static_cast<size_t>(t)]);
+        lo = {std::min(lo.y, v.y), std::min(lo.co, v.co), std::min(lo.cg, v.cg)};
+        hi = {std::max(hi.y, v.y), std::max(hi.co, v.co), std::max(hi.cg, v.cg)};
+    }
+    // 缩放后的两条边：center ± gamma·(bound − center)（gamma = 1 时逐位回到 lo/hi）
+    const Ycc3 center = {(lo.y + hi.y) * 0.5f, (lo.co + hi.co) * 0.5f, (lo.cg + hi.cg) * 0.5f};
+    const Ycc3 effLo = {center.y + gamma * (lo.y - center.y), center.co + gamma * (lo.co - center.co),
+        center.cg + gamma * (lo.cg - center.cg)};
+    const Ycc3 effHi = {center.y + gamma * (hi.y - center.y), center.co + gamma * (hi.co - center.co),
+        center.cg + gamma * (hi.cg - center.cg)};
+    const Ycc3 h = cpuYcc(hist);
+    const Ycc3 clampedYcc = {std::clamp(h.y, effLo.y, effHi.y), std::clamp(h.co, effLo.co, effHi.co),
+        std::clamp(h.cg, effLo.cg, effHi.cg)};
+    const auto outLin = cpuLinear(clampedYcc);
+    std::array<float, kOutFloats> e{};
+    e[0] = outLin[0];
+    e[1] = outLin[1];
+    e[2] = outLin[2];
+    e[3] = lo.y;
+    e[4] = lo.co;
+    e[5] = lo.cg;
+    e[6] = hi.y;
+    e[7] = hi.co;
+    e[8] = hi.cg;
+    e[9] = gamma;
+    e[10] = gamma;
+    e[11] = gamma;
+    e[12] = h.y;
+    e[13] = h.co;
+    e[14] = h.cg;
+    e[15] = 1.0f;
+    return e;
+}
 
 /// op13/op14/op17 的输出**不是** reservoir 语义（那几条 op 没有 reservoir），按测试 shader
 /// 文件头那张表逐槽摆：[0..3]（或 [0..4]）是各自的量 + "跑过了"标记，其余恒 0，[15] = 1。
@@ -2736,6 +2833,292 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
         c.expected = e;
         cases.push_back(c);
         REQUIRE(cases[0].expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
+    }
+    runCases(cases);
+}
+
+// ── op22：邻域包围盒（B 刀 2026-11-14，**真模块** `rtgi_nrd_shape.slang`）─────────────────
+TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心 / 天空邻居不并盒 / YCoCg 逐位往返") {
+    // 被测 = 产品那条 5×5 循环里调的同三个函数（`nrdYccBoxFrom` / `nrdYccBoxMerge` /
+    // `nrdYccBoxClamp`）+ 那对 YCoCg 变换。**取值全取 dyadic**（二进分数、有效位很短）：
+    // 正反变换与 `center ± gamma·(bound−center)` 的每一步在 fp32 里都**精确**，于是本用例
+    // 全程按**逐位**判（relTol = absTol = 0），不给"差不多"留余地 —— 通道交换、符号写反、
+    // 少乘 0.5 这类错都会当场红，而不是被 1e-5 的容差吃掉。
+    // 期望值出处 = 本文件上面的 `cpuYcc` / `cpuLinear` / `aabbExpected`（CPU 侧独立转写，
+    // **不调用**被测函数），不是把被测函数再跑一遍。
+    const std::array<float, 3> cur{0.5f, 0.25f, 0.125f};
+    const std::array<std::array<float, 3>, 4> taps{{
+        {1.0f, 1.0f, 1.0f},       // A：唯一把 hi.Y 抬到 1 的格（下面"天空档"专门排除它）
+        {0.25f, 0.5f, 0.75f},     // B：Co 负方向的本底
+        {0.125f, 0.0f, 0.0f},     // C：唯一把 lo.Y 压到 1/32 的格
+        {0.0f, 1.0f, 0.0f},       // D：Cg 正方向的本底
+    }};
+    const std::array<float, 4> allValid{{1.0f, 1.0f, 1.0f, 1.0f}};
+    // 手推的盒（期望值出处；与 aabbExpected 的算法各写一遍，两者不一致也会红）：
+    //   lo = (1/32, −1/4, −1/32)   hi = (1, 3/16, 1/2)
+    constexpr float kLoY = 0.03125f, kLoCo = -0.25f, kLoCg = -0.03125f;
+    constexpr float kHiY = 1.0f, kHiCo = 0.1875f, kHiCg = 0.5f;
+
+    std::vector<Case> cases;
+    auto add = [&](const char* name, const std::array<float, 3>& hist, float gamma,
+                   uint32_t submode, const std::array<float, 4>& valids, float nTaps) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdAabb;
+        c.random = gamma;                       // [1]
+        c.targetPdf = nTaps;                    // [2]
+        c.selectedTargetPdf = static_cast<float>(submode);  // [3]
+        c.a.pos = hist;                         // 历史
+        c.a.nrm = cur;                          // 起盒格
+        c.a.rad = taps[0];  c.a.pdf = valids[0];
+        c.b.pos = taps[1];  c.b.pdf = valids[1];
+        c.b.nrm = taps[2];  c.b.weightSum = valids[2];
+        c.b.rad = taps[3];  c.b.reserved30 = valids[3];
+        // 子模式 1 时 shader 吃**产品常量** `kAabbGamma`，期望按测试侧默认档写：两边不等就红
+        // （这就是"把 gamma 写 0"必须红的那条）。其余子模式吃输入的 [1]。
+        const float gammaWanted =
+            submode == kAabbSubGammaProduct ? kTestAabbGammaDefault : gamma;
+        c.expected = aabbExpected(hist, cur, taps, valids, gammaWanted);
+        c.relTol = 0.0;  c.absTol = 0.0;        // 🔴 逐位档（dyadic 取值 ⟹ 没有舍入预算可谈）
+        cases.push_back(c);
+    };
+
+    // ① **盒的下界把太暗的历史抬回来**（三条边里先撞 Y）。
+    //    hist = 全黑 ⟹ YCoCg (0,0,0)：Y 低于 lo.Y ⟹ 钳到 (1/32, 0, 0) ⟹ 线性 = 三格同值 1/32。
+    add("①历史低于下界 ⟹ 钳到 lo（Y 通道）", {0.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[0].expected[0] == 0.03125f);
+    REQUIRE(cases[0].expected[1] == 0.03125f);
+    REQUIRE(cases[0].expected[2] == 0.03125f);
+    // ② **上界与两条色度边同时咬**：hist = (8,0,0) 的 Co 高于 hi.Co、Cg 低于 lo.Cg。
+    add("②历史越过上界 ⟹ 三条边各自钳住", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[1].expected[3] == kLoY);   // 盒本身交回（缩放前原值），C++ 独立复算钳位
+    REQUIRE(cases[1].expected[4] == kLoCo);
+    REQUIRE(cases[1].expected[5] == kLoCg);
+    REQUIRE(cases[1].expected[6] == kHiY);
+    REQUIRE(cases[1].expected[7] == kHiCo);
+    REQUIRE(cases[1].expected[8] == kHiCg);
+    REQUIRE(cases[1].expected[0] == 1.21875f);   // 手推：(1, 3/16, −1/32) → 线性
+    REQUIRE(cases[1].expected[1] == 0.96875f);
+    REQUIRE(cases[1].expected[2] == 0.84375f);
+    // ③ **盒内的历史一字不动**（钳位不改变合法值；这条同时是 YCoCg 往返的逐位判据）。
+    add("③盒内历史逐位不变（= YCoCg 往返精确）", {0.5f, 0.5f, 0.25f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[2].expected[0] == 0.5f);   // 期望 = 输入本身（逐位）
+    REQUIRE(cases[2].expected[1] == 0.5f);
+    REQUIRE(cases[2].expected[2] == 0.25f);
+    // ④ **gamma = 0 ⟹ 盒塌到自身中心**（历史被钉成中点，不是 cur）。
+    //    中心 = (33/64, −1/32, 15/64) → 线性 (1/4, 3/4, 5/16)。这条同时是"中心不是 cur"的判据：
+    //    cur 的 Y = 0.28125 ≠ 33/64 = 0.515625。
+    add("④gamma=0 ⟹ 盒塌到中心", {8.0f, 0.0f, 0.0f}, 0.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[3].expected[0] == 0.25f);
+    REQUIRE(cases[3].expected[1] == 0.75f);
+    REQUIRE(cases[3].expected[2] == 0.3125f);
+    REQUIRE(cases[3].expected[0] != cases[2].expected[0]);  // 与③区分：本档真的动了值
+    // ⑤ **产品取的档 = 不缩放**（子模式 1 吃产品常量 `kAabbGamma`，期望按测试侧的 1.0 写）。
+    //    与②同输入 ⟹ 期望逐格相同；谁把 kAabbGamma 改成 0/2，[0..2] 立刻与②分叉、[9..11] 红。
+    add("⑤产品默认档（kAabbGamma）= 盒不缩放", {8.0f, 0.0f, 0.0f}, 42.0f, kAabbSubGammaProduct, allValid, 4.0f);
+    REQUIRE(cases[4].expected[9] == kTestAabbGammaDefault);
+    for (uint32_t slot = 0; slot < 3; ++slot)
+        REQUIRE(cases[4].expected[slot] == cases[1].expected[slot]);  // 与②同值 = 默认档是恒等
+    // ⑥ **天空/无效邻居不并盒**（A 那格标成天空 ⟹ hi.Y 从 1 掉到 1/2 ⟹ 钳得**更狠**）。
+    //    与②只差一枚 valid；"永不排除"与"永远排除"两种错法各红一条（⑦ 是反向对照）。
+    add("⑥天空邻居被排除 ⟹ 盒变窄", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
+        {0.0f, 1.0f, 1.0f, 1.0f}, 4.0f);
+    REQUIRE(cases[5].expected[6] == 0.5f);            // hi.Y 不再由天空格决定
+    REQUIRE(cases[5].expected[0] != cases[1].expected[0]);
+    // ⑦ 反向对照：同一格算**有效**时盒更宽（⑥ 的 valid 翻回去）。
+    add("⑦同一格算有效 ⟹ 盒更宽（与⑥成对）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[6].expected[6] == 1.0f);
+    REQUIRE(cases[6].expected[0] == cases[1].expected[0]);
+    // ⑧ **盒恒非空**：nTaps=0 时只剩起盒格 ⟹ lo = hi = YCoCg(cur) ⟹ 任何历史都被钉到 `cur`。
+    //    这条钉的是"空盒不拿 ±inf 起底"：起底格就是中心格，钳位退化成交换到 cur，不是 NaN。
+    add("⑧无邻居 ⟹ 盒 = 中心格（历史被钉成 cur）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
+        {0.0f, 0.0f, 0.0f, 0.0f}, 0.0f);
+    REQUIRE(cases[7].expected[0] == cur[0]);
+    REQUIRE(cases[7].expected[1] == cur[1]);
+    REQUIRE(cases[7].expected[2] == cur[2]);
+    // ⑨ **无盒往返**（子模式 2）：只过 YCoCg 这一对正反变换，盒不参与。
+    //    与③合起来才是"色空间只在钳那一句里存在"的正反两半：③ 说盒内不变，本条说**没有盒时
+    //    也逐位不变**（写歪任一变换的符号，这里先红，不会伪装成"盒的问题"）。
+    {
+        Case c;
+        c.name = "⑨无盒：YCoCg 正反变换逐位";
+        c.op = kOpNrdAabb;
+        c.selectedTargetPdf = static_cast<float>(kAabbSubNoBoxRoundtrip);
+        c.a.pos = {0.25f, 0.5f, 0.75f};   // 与③不同的 dyadic 三元组（防"恰好等于 cur"蒙过）
+        c.a.nrm = cur;
+        std::array<float, kOutFloats> e{};
+        const auto rt = cpuLinear(cpuYcc(c.a.pos));
+        e[0] = rt[0];  e[1] = rt[1];  e[2] = rt[2];
+        const Ycc3 h = cpuYcc(c.a.pos);
+        e[12] = h.y;  e[13] = h.co;  e[14] = h.cg;
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        REQUIRE(cases[8].expected[0] == 0.25f);   // 逐位回到输入
+        REQUIRE(cases[8].expected[1] == 0.5f);
+        REQUIRE(cases[8].expected[2] == 0.75f);
+        REQUIRE(cases[8].expected[12] == 0.5f);    // (1/2, −1/4, 0)：手推
+        REQUIRE(cases[8].expected[13] == -0.25f);
+        REQUIRE(cases[8].expected[14] == 0.0f);
+    }
+    // ⑩ **未知子模式恒 0**（协议哨兵）：编号不复用 ⟹ 旧号/错号不许悄悄落进任何一条算式。
+    {
+        Case c;
+        c.name = "⑩未知子模式恒 0";
+        c.op = kOpNrdAabb;
+        c.selectedTargetPdf = static_cast<float>(kAabbSubUnknown);
+        c.a.pos = {0.25f, 0.5f, 0.75f};
+        c.a.nrm = cur;
+        c.expected = [] { std::array<float, kOutFloats> e{}; e[15] = 1.0f; return e; }();
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        REQUIRE(cases[9].expected[0] == 0.0f);
+    }
+    runCases(cases);
+}
+
+// ── op22：邻域包围盒（B 刀 2026-11-14，**真模块** `rtgi_nrd_shape.slang`）─────────────────
+TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心 / 天空邻居不并盒 / YCoCg 逐位往返") {
+    // 被测 = 产品那条 5×5 循环里调的同一组函数（`nrdYccBoxFrom` / `nrdYccBoxMerge` /
+    // `nrdYccBoxClamp` + `nrdLinearToYCoCg` / `nrdYCoCgToLinear`）。
+    // 🔴 **取值全取 dyadic**（二进分数、有效位极短）：正反变换与 `center ± gamma·(bound−center)`
+    //    的每一步在 fp32 里都**精确**，于是全程按**逐位**判（`relTol = absTol = 0` ⟹
+    //    `expectNear` 退化成"差必须恰为 0"），不给"差不多"留余地。通道交换、符号写反、少乘 0.5
+    //    这类错都会当场红，而不是被 1e-5 的容差吃掉。
+    // 期望值出处 = `cpuYcc` / `cpuLinear` / `aabbExpected`（CPU 侧独立转写，**不调用**被测函数），
+    // 并在每条 case 后 `REQUIRE` 一次**手推的字面量**（防止镜像自己写错还自洽地全绿）。
+    const std::array<float, 3> cur{0.5f, 0.25f, 0.125f};   // YCoCg = (9/32, 3/16, −1/32)
+    const std::array<std::array<float, 3>, 4> taps{{
+        {1.0f, 1.0f, 1.0f},     // A：唯一把 hi.Y 抬到 1 的格（"天空档"专门排除它）
+        {0.25f, 0.5f, 0.75f},   // B：Co 的负方向（YCoCg = (1/2, −1/4, 0)）
+        {0.125f, 0.0f, 0.0f},   // C：唯一把 lo.Y 压到 1/32 的格
+        {0.0f, 1.0f, 0.0f},     // D：Cg 的正方向（YCoCg = (1/2, 0, 1/2)）
+    }};
+    const std::array<float, 4> allValid{{1.0f, 1.0f, 1.0f, 1.0f}};
+    // 手推的盒（与 aabbExpected 各写一遍，不一致也会红）：lo = (1/32, −1/4, −1/32)、
+    // hi = (1, 3/16, 1/2)。中心 = (33/64, −1/32, 15/64) —— ④ 那档就钉它。
+    constexpr float kLoY = 0.03125f, kLoCo = -0.25f, kLoCg = -0.03125f;
+    constexpr float kHiY = 1.0f, kHiCo = 0.1875f, kHiCg = 0.5f;
+
+    std::vector<Case> cases;
+    auto add = [&](const char* name, const std::array<float, 3>& hist, float gamma,
+                   uint32_t submode, const std::array<float, 4>& valids, float nTaps) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdAabb;
+        c.random = gamma;                      // [1]
+        c.targetPdf = nTaps;                   // [2]
+        c.selectedTargetPdf = static_cast<float>(submode);  // [3]
+        c.a.pos = hist;                        // 历史（线性 RGB）
+        c.a.nrm = cur;                         // 起盒格 = 产品侧的 `cur`
+        c.a.rad = taps[0];  c.a.pdf = valids[0];
+        c.b.pos = taps[1];  c.b.pdf = valids[1];
+        c.b.nrm = taps[2];  c.b.weightSum = valids[2];
+        c.b.rad = taps[3];  c.b.reserved30 = valids[3];
+        // 子模式 1 的 shader 吃**产品常量** `kAabbGamma`，期望按测试侧那一份默认档写：两边不等
+        // 就红 ⟹ 这就是"把 gamma 写 0"必须红的那条（先例 = op18 的阈值各写一份）。
+        const float gammaWanted =
+            submode == kAabbSubGammaProduct ? kTestAabbGammaDefault : gamma;
+        c.expected = aabbExpected(hist, cur, taps, valids, gammaWanted);
+        c.relTol = 0.0;  c.absTol = 0.0;       // 🔴 逐位档：dyadic 取值 ⟹ 没有舍入预算可谈
+        cases.push_back(c);
+    };
+
+    // ① **下界把太暗的历史抬回来**：hist = 全黑 ⟹ YCoCg (0,0,0)，Y 低于 lo.Y ⟹ 钳到
+    //    (1/32, 0, 0) ⟹ 回到线性 = 三格同值 1/32。
+    add("①历史低于下界 ⟹ 钳到 lo（Y 通道）", {0.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[0].expected[0] == 0.03125f);
+    REQUIRE(cases[0].expected[1] == 0.03125f);
+    REQUIRE(cases[0].expected[2] == 0.03125f);
+    // ② **上界与两条色度边同时咬**：hist = (8,0,0) 的 Y/Co 高于上界、Cg 低于下界
+    //    ⟹ 钳到 (1, 3/16, −1/32) ⟹ 线性 (39/32, 31/32, 27/32)。三条边各钉一次。
+    add("②历史越过上界 ⟹ 三条边各自钳住", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[1].expected[3] == kLoY);    // 盒原样交回（**缩放前**），C++ 独立复算钳位
+    REQUIRE(cases[1].expected[4] == kLoCo);
+    REQUIRE(cases[1].expected[5] == kLoCg);
+    REQUIRE(cases[1].expected[6] == kHiY);
+    REQUIRE(cases[1].expected[7] == kHiCo);
+    REQUIRE(cases[1].expected[8] == kHiCg);
+    REQUIRE(cases[1].expected[0] == 1.21875f);
+    REQUIRE(cases[1].expected[1] == 0.96875f);
+    REQUIRE(cases[1].expected[2] == 0.84375f);
+    // ③ **盒内的历史一字不动**（= YCoCg 往返在本仓取值下逐位精确）。
+    add("③盒内历史逐位不变（= YCoCg 往返精确）", {0.5f, 0.5f, 0.25f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[2].expected[0] == 0.5f);    // 期望 = 输入本身
+    REQUIRE(cases[2].expected[1] == 0.5f);
+    REQUIRE(cases[2].expected[2] == 0.25f);
+    // ④ **gamma = 0 ⟹ 盒塌到自身中心**（历史被钉成中点）。这条同时钉"中心不是 cur"：
+    //    中心 Y = 33/64 = 0.515625，而 cur 的 Y = 0.28125 —— 锚在 cur 上会给出另一个数。
+    add("④gamma=0 ⟹ 盒塌到中心", {8.0f, 0.0f, 0.0f}, 0.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[3].expected[0] == 0.25f);   // 线性 (1/4, 3/4, 5/16)
+    REQUIRE(cases[3].expected[1] == 0.75f);
+    REQUIRE(cases[3].expected[2] == 0.3125f);
+    REQUIRE(cases[3].expected[0] != cases[2].expected[0]);  // 本档真的动了值（不是③的重复）
+    // ⑤ **产品取的档 = 不缩放**（子模式 1 吃产品常量 `kAabbGamma`）。与②同输入 ⟹ 期望逐格相同；
+    //    谁把 `kAabbGamma` 改成 0 / 2，[0..2] 立刻与②分叉、[9..11] 的生效档回显也跟着红。
+    add("⑤产品默认档（kAabbGamma）= 盒不缩放", {8.0f, 0.0f, 0.0f}, 42.0f, kAabbSubGammaProduct, allValid, 4.0f);
+    REQUIRE(cases[4].expected[9] == kTestAabbGammaDefault);
+    REQUIRE(cases[4].expected[10] == kTestAabbGammaDefault);
+    REQUIRE(cases[4].expected[11] == kTestAabbGammaDefault);
+    for (uint32_t slot = 0; slot < 3; ++slot)
+        REQUIRE(cases[4].expected[slot] == cases[1].expected[slot]);  // 默认档 = 恒等
+    // ⑥ **天空/无效邻居不并盒**：只把 A 那格标成天空 ⟹ hi.Y 从 1 掉到 1/2 ⟹ 钳得**更狠**。
+    //    与⑦只差一枚 valid，"永不排除"与"永远排除"两种错法各红一条。
+    add("⑥天空邻居被排除 ⟹ 盒变窄", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
+        {0.0f, 1.0f, 1.0f, 1.0f}, 4.0f);
+    REQUIRE(cases[5].expected[6] == 0.5f);            // 上界不再由那格天空决定
+    REQUIRE(cases[5].expected[0] != cases[1].expected[0]);
+    // ⑦ 反向对照：同一格算**有效** ⟹ 盒更宽（⑥ 的 valid 翻回去）。
+    add("⑦同一格算有效 ⟹ 盒更宽（与⑥成对）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
+    REQUIRE(cases[6].expected[6] == 1.0f);
+    REQUIRE(cases[6].expected[0] == cases[1].expected[0]);
+    // ⑧ **盒恒非空**：nTaps=0 ⟹ 只剩起盒格 ⟹ lo = hi = YCoCg(cur) ⟹ 任何历史都被钉成 `cur`。
+    //    钉的是"空盒不拿 ±inf 起底"：中心格就是底，钳位退化成交换到 cur，而不是 NaN / 涂黑。
+    add("⑧无邻居 ⟹ 盒 = 中心格（历史被钉成 cur）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
+        {0.0f, 0.0f, 0.0f, 0.0f}, 0.0f);
+    REQUIRE(cases[7].expected[0] == cur[0]);
+    REQUIRE(cases[7].expected[1] == cur[1]);
+    REQUIRE(cases[7].expected[2] == cur[2]);
+    REQUIRE(cases[7].expected[3] == cases[7].expected[6]);  // lo == hi（盒塌成一点的形态）
+    // ⑨ **无盒往返**（子模式 2）：只过 YCoCg 这一对正反变换，盒不参与。与③合起来才是
+    //    "色空间只在钳那一句里存在"的正反两半：③ 说盒内不变，本条说**没有盒时也逐位不变**
+    //    ⟹ 写歪任一变换的符号会先在这里红，而不是伪装成"盒的问题"。
+    {
+        Case c;
+        c.name = "⑨无盒：YCoCg 正反变换逐位";
+        c.op = kOpNrdAabb;
+        c.selectedTargetPdf = static_cast<float>(kAabbSubNoBoxRoundtrip);
+        c.a.pos = {0.25f, 0.5f, 0.75f};      // 与③不同的一三元组（防"恰好等于 cur"蒙过）
+        c.a.nrm = cur;
+        std::array<float, kOutFloats> e{};
+        const auto rt = cpuLinear(cpuYcc(c.a.pos));
+        e[0] = rt[0];  e[1] = rt[1];  e[2] = rt[2];
+        const Ycc3 h = cpuYcc(c.a.pos);      // (1/2, −1/4, 0)：手推
+        e[12] = h.y;  e[13] = h.co;  e[14] = h.cg;
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        REQUIRE(cases[8].expected[0] == 0.25f);   // 逐位回到输入
+        REQUIRE(cases[8].expected[1] == 0.5f);
+        REQUIRE(cases[8].expected[2] == 0.75f);
+        REQUIRE(cases[8].expected[12] == 0.5f);
+        REQUIRE(cases[8].expected[13] == -0.25f);
+        REQUIRE(cases[8].expected[14] == 0.0f);
+    }
+    // ⑩ **未知子模式恒 0**（协议哨兵）：op/子模式编号不复用 ⟹ 旧的或写错的号不许悄悄落进某条算式。
+    {
+        Case c;
+        c.name = "⑩未知子模式恒 0";
+        c.op = kOpNrdAabb;
+        c.selectedTargetPdf = static_cast<float>(kAabbSubUnknown);
+        c.a.pos = {0.25f, 0.5f, 0.75f};
+        c.a.nrm = cur;
+        c.expected = [] { std::array<float, kOutFloats> e{}; e[15] = 1.0f; return e; }();
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        REQUIRE(cases[9].expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
     }
     runCases(cases);
 }

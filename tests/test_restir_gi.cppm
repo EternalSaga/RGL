@@ -181,6 +181,28 @@ module;
  * ⚠ 跑 shader 侧变异**必须** `just reflect && just test-gpu`（或 `just gates`）：`tests/` 是
  *   `EXCLUDE_FROM_ALL`，测试 SPV 不在 `just build` 里 ⟹ 只 `just build` 会拿**过期代数**跑，
  *   变异全绿（实测踩过一次，差点把"红线不咬"写成"红线已验"）。
+ *
+ * ## 「nrd 自研尾邻域盒源树契约」那批锚点的变异红线（2026-11-14 B 刀）
+ *
+ * 这批只读源文件文本 ⟹ **不需要重新编译**就能看到红（与设备探针 op22 互补：文本锚钉接线次序与
+ * 输入来源，探针钉算出来的数；缺一个就有洞 = A/A′ 两刀的实测教训，→ docs/nrd_shape_plan.md §0.5）。
+ *
+ *   · 删掉 `nrdYccBoxClamp(...)` 那一行 / 把 lerp 改回吃未钳的 `h.rgb` → ① 红（盒失去消费点）
+ *   · 把盒或钳位挪到 `lerp` **之后** → ① 红（两个下标比较都吃这个次序）
+ *   · 把钳位改在线性域（`clamp(valueLinear…)`）或忘了转回线性 → ② 红
+ *   · 把 `(box.lo + box.hi) * 0.5` 改成锚在 `cur` 上 → ② 红（本刀只回答"盒多宽"，不许偷开
+ *     第二个混权重的自由度）
+ *   · 邻域坐标去掉 `clamp`（越界交给 `Load` 兜）或把上界写成 `halfW` 而不是 `halfW-1` → ③ 红
+ *   · 邻居换图源 / 用带采样器的 `Sample` → ③ 红
+ *   · 天空邻居不排除（把 merge 的第三参写成 `1.0`）→ ④ 红（`guides0.w` 那次读消失）
+ *   · `kAabbRadius` 写 0 / 写死循环的一个界 / 改成裸字面量 → ⑤ 红
+ *   · `kAabbGamma` 从 1.0 挪档 → ⑤ 红（本仓第一档 = 不缩放，动了它就同时改了盒宽）
+ *   · 二阶矩那条 lerp 改吃 `hClamped` → ⑥ 红
+ *   · `alpha` / `n` / 四枚常数任一处动过一个字符 → ⑦ 红（逐字比）
+ *   · 已回退的时域 confidence（A2）半套请回来 → ⑦ 的反向那组红
+ *   · 盒顺手长进 `rtgi_atrous` / `rtgi_upsample` → ⑧ 红（本刀只改一条 pass）
+ *
+ * 实测红点数与命令 → `docs/nrd_shape_plan.md` §0.5「B：空间邻域包围盒」那节的变异表。
  */
 export module test_restir_gi;
 
@@ -575,6 +597,23 @@ int countAll(const std::string& text, const std::string& needle) {
 	for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
 		++n;
 	return n;
+}
+
+/// 取源文本里**第一条**含 `token` 的行（已剥注释，去行首尾空白）。
+/// 为什么要它而不是 `find(needle)`：钉"某一行里的值"要先把那一行切出来（⑤ 的档位判据），
+/// 而反向判据"这一行里不许出现别的名字"必须有行边界——全文 `find` 会把隔壁行的在场算成违规。
+/// 找不到返回空串 —— 调用点必须 REQUIRE/MESSAGE 非空：`find` 在空串上恒假、"不许出现 X"恒真，
+/// 后者正是本项目反复抓到的静默降级形态。
+std::string lineWithToken(const std::string& text, std::string_view token) {
+	std::istringstream in(text);
+	for (std::string line; std::getline(in, line);) {
+		if (line.find(token) == std::string::npos)
+			continue;
+		const size_t b = line.find_first_not_of(" \t\r");
+		const size_t e = line.find_last_not_of(" \t\r");
+		return b == std::string::npos ? std::string{} : line.substr(b, e - b + 1);
+	}
+	return {};
 }
 
 /// 切出**剥掉注释之后**的源码里某个函数的函数体（从签名后的第一个 `{` 起、到大括号配平）。
@@ -4454,6 +4493,170 @@ TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / 
 	CHECK(di.find("normalize(sample.position - P)") != std::string::npos);
 }
 
+
+// ── NRD 自研尾的**邻域包围盒**（B 刀 2026-11-14）源树契约 ────────────────────────────────
+// 为什么这批是源树对账而不是数值对账：本 pass **有跨帧状态**（`g_history`），"钳位有没有真的
+// 生效"在单帧截图里看不出来，而它的三种错法（钳在 lerp 之后 / 钳在线性域 / 天空邻居混进盒）
+// 在画面上的表现与"盒本来就该这样"分不开。数值那一格由设备探针 op22 顶（它吃的是同一份
+// `rtgi_nrd_shape.slang` 纯函数，不是测试副本），这里只钉**接线次序与输入来源**。
+// 分工口径逐字沿用上一节（A/A′ 两刀的教训 → docs/nrd_shape_plan.md §0.5）：文本锚钉接线次序、
+// 探针钉算出来的数，缺一个就有洞。
+TEST_CASE("nrd 自研尾邻域盒源树契约：界来自空间邻域 / 钳在 lerp 之前 / m2 不吃钳位后的历史") {
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang（判据会在空串上恒真）");
+	CHECK_MESSAGE(!shape.empty(), "读不到 rtgi_nrd_shape.slang");
+	// 盒的算式**必须**住在 shape（零绑定纯函数层），因为设备探针 import 的是它。
+	// 挪进 temporal = 探针失去被测物（它 import 不了入口单元）⟹ 那条数值判据静默消失。
+	const std::string boxFn = functionBody(shape, "float3 nrdYccBoxClamp(NrdYccBox box, float3 valueLinear, float gamma)");
+	REQUIRE_MESSAGE(!boxFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdYccBoxClamp 的函数体");
+	const std::string mergeFn = functionBody(shape, "NrdYccBox nrdYccBoxMerge(NrdYccBox box, float3 valueYCoCg, float valid)");
+	REQUIRE_MESSAGE(!mergeFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdYccBoxMerge 的函数体");
+
+	// ① **盒计算与钳位都在 lerp 之前**（钳在混之后 = 第二条递推：每帧被盒拽一次又被 EMA 拽一次）。
+	const size_t boxBuild = temporal.find("nrdYccBoxFrom(nrdLinearToYCoCg(cur))");
+	const size_t boxClamp = temporal.find("nrdYccBoxClamp(box, h.rgb, kAabbGamma)");
+	const size_t lerpM1 = temporal.find("accum.rgb = lerp(cur, hClamped, 1.0 - alpha);");
+	REQUIRE(boxBuild != std::string::npos);
+	REQUIRE(boxClamp != std::string::npos);
+	REQUIRE_MESSAGE(lerpM1 != std::string::npos,
+		"一阶矩那条 lerp 不再吃 hClamped ⟹ 邻域盒失去唯一消费点（盒成了装饰代码）");
+	CHECK(boxBuild < lerpM1);
+	CHECK(boxClamp < lerpM1);
+	// 盒只在历史**被接受**之后才算（三条判据没过本来就不混，白算 25 格）；且界必须**只**来自本帧
+	// —— 掺进历史 = 用被审的对象给自己划界，那这条否决票永远投"通过"。
+	const size_t guard = temporal.find("if (mvOk && depthOk && normalOk)");
+	REQUIRE(guard != std::string::npos);
+	CHECK(guard < boxBuild);
+	REQUIRE(boxClamp > boxBuild);
+	const std::string boxSpan = temporal.substr(boxBuild, boxClamp - boxBuild);
+	// ⚠ 复合条件先落 bool 再交给 CHECK_MESSAGE：doctest 的表达式分解只吃**单个**二元比较，
+	//   `a && b` 直接 static_assert "Expression Too Complex"（同文件上面那条注意事项）。
+	const bool spanNoHistory = boxSpan.find("g_history") == std::string::npos;
+	const bool spanNoMoments = boxSpan.find("g_moments") == std::string::npos
+		&& boxSpan.find("g_history2") == std::string::npos;
+	CHECK_MESSAGE(spanNoHistory, "邻域盒读了历史图（界必须只来自本帧）");
+	CHECK_MESSAGE(spanNoMoments,
+		"邻域盒吃了二阶矩（= A/A′ 那两刀已否决的来源，别让它从盒这条路请回来）");
+	// 反向：钳完的历史**不许**再被别处吃（`lerp(cur, h.rgb` 这个旧形态不许以任何形式回来）。
+	CHECK_MESSAGE(temporal.find("lerp(cur, h.rgb") == std::string::npos,
+		"一阶矩又吃**未钳**的 h.rgb（= 盒没接进混合）");
+
+	// ② **历史先转 YCoCg、再 clamp、再转回线性**（顺序在 nrdYccBoxClamp 体内，逐字钉）。
+	//    在线性域逐通道钳会把亮度与色度搅在一起；盒的 lo/hi 本来就是 YCoCg 的 min/max，
+	//    只有同一个色空间里"逐通道 min/max"才真的是包围盒。
+	// 三个动作必须是**一条式子**（正向变换 → 逐通道 clamp → 逆变换），逐字钉这一行：
+	// 拆成两条语句、或谁把 clamp 挪到线性域，这一行就不在了。
+	CHECK_MESSAGE(boxFn.find("nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear), lo, hi))")
+		!= std::string::npos,
+		"历史不是「转 YCoCg → 逐通道 clamp → 转回线性」这一条式子（② 的唯一落点）");
+	CHECK(boxFn.find("nrdLinearToYCoCg(valueLinear)") != std::string::npos);
+	// 反向：盒的钳位不许出现在线性 RGB 上（`clamp(valueLinear` 那一类形态）。
+	CHECK(boxFn.find("clamp(valueLinear") == std::string::npos);
+	// 中心 = 盒自身的中点（**不是 cur**）：gamma 只回答"盒多宽"，锚在 cur 上就变成第二个混权重
+	// 的自由度，与 alpha 分不开（本尾红线：一条刀只留一个自由度）。
+	CHECK(boxFn.find("(box.lo + box.hi) * 0.5") != std::string::npos);
+	CHECK(countAll(boxFn, "center + gamma * ") == 2);  // 两条边各一次（写成一次 = 只钳单边）
+
+	// ③ **邻域坐标带 clamp 到 halfW/halfH**，不是"越界靠 Fetch 兜着"。
+	//    OOB fetch 返回 (0,0,0,1)：`.w` 反而是"有效"，那条凭空的 0 会**并进盒**并把下界拉到 0，
+	//    与下面 ④ 那条恰好对撞（症状 = 屏幕边缘一圈的盒形同虚设）。
+	CHECK_MESSAGE(temporal.find("const int2 boxHiBound = int2(int(push.halfW), int(push.halfH)) - 1;")
+		!= std::string::npos,
+		"邻域的上界不再是 halfW/halfH-1（盒的采样面被改了，③ 失去落点）");
+	CHECK(temporal.find("clamp(px + int2(dx, dy), int2(0, 0), boxHiBound)") != std::string::npos);
+	// 邻居**必须**从 g_radiance 取（与 cur 同一张图、同一分辨率），换图源 = 换一个界来源而读数不变。
+	CHECK(countAll(temporal, "g_radiance.Load(int3(nb, 0)).rgb") == 1);
+	// 反向：这条链上没有采样器，出现任何 `Sample(` 都是拿过滤采样冒充邻域盒（双线性会把盒抹平）。
+	CHECK_MESSAGE(temporal.find("Sample(") == std::string::npos,
+		"邻域盒改用带采样器的 Sample：会把盒抹平，且本 pass 从来没绑采样器（VVL 会响，这里先红）");
+
+	// ④ **天空/无效邻居不并入盒**：判据吃 `g_guides0` 的 `.w`，且只有 merge 那一条路。
+	//    天空格的 radiance 是 pack 写出来的 0，并进来会把下界拉到 0（门洞机位天空占掩膜 21%
+	//    ⟹ 大片像素的盒退化成 [0, max] = 钳位形同虚设）。
+	CHECK(temporal.find("g_guides0.Load(int3(nb, 0)).w") != std::string::npos);
+	CHECK(countAll(temporal, "nrdYccBoxMerge(") == 1);  // 唯一的并盒入口（第二条 = 第二条真值来源）
+	// 排除这件事本身在 shape 里（`valid <= 0.5` 直接原盒返回）——探针 op22 有数值档，这里只钉
+	// "产品侧真的走这条判断"：merge 的函数体里必须有一次 valid 闸门。
+	CHECK(mergeFn.find("if (valid <= 0.5)") != std::string::npos);
+	CHECK(countAll(mergeFn, "return box;") == 2);       // 1 = 被拒时原盒返回；2 = 末尾
+	const bool mergeHasMinMax = mergeFn.find("min(box.lo") != std::string::npos
+		&& mergeFn.find("max(box.hi") != std::string::npos;
+	CHECK_MESSAGE(mergeHasMinMax, "nrdYccBoxMerge 不再逐通道求 min/max（盒不再是包围盒）");
+	// 反向：有效性**不许**从 radiance 自己推（黑表面的真 GI 就是接近 0，那会把该保的邻居踢出盒）。
+	// 结构上钉住这件事 = 整个 pass 只有两处读 `g_radiance`：`cur` 自己 + 那一格邻居，邻居的色值
+	// 直接进 merge 的第二参数，没有第三条路可以给"亮度当有效性"用。
+	CHECK(countAll(temporal, "g_radiance.Load") == 2);
+	const bool noLuminanceGate = temporal.find("length(") == std::string::npos
+		&& temporal.find("luminance(") == std::string::npos;
+	CHECK_MESSAGE(noLuminanceGate,
+		"邻域盒拿 radiance 的长度/亮度当有效性判据（黑表面会被误剔，且这与 pack 写的 guides0.w 打架）");
+
+	// ⑤ **采样半径 > 0**：半径 0 的盒 = 中心格自己 ⟹ 上下界重合 = 每帧把历史钉成本帧 ⟹ 时域
+	//    累积作废，而那与"没接盒"的区别只在画面更噪——正是 A 刀那批读数的形状，判据要拦得住。
+	//    数值经 `slangNum` 从**那一行**读（不是手抄镜像：手抄的副本不承重，见那枚 helper 的头注）。
+	const std::string radiusLine = lineWithToken(temporal, "kAabbRadius");
+	REQUIRE_MESSAGE(radiusLine.find("static const int kAabbRadius") != std::string::npos,
+		"kAabbRadius 不再是具名的 int 常量（改成裸字面量 = 档位判据与邻域循环同时失明）：" << radiusLine);
+	double radius = 0.0;
+	REQUIRE_MESSAGE(slangNum(temporal, "kAabbRadius", radius),
+		"读不出 kAabbRadius 的值（仪器坏了，不是被测物坏了）：" << radiusLine);
+	CHECK_MESSAGE(radius > 0.0, "kAabbRadius = " << radius << "（0 = 盒塌成一点 = 每帧把历史钉成本帧）");
+	// 本刀定的邻域 = 5×5，即半径 **2** 这一档；改半径要连这条与它的读数一起改（不是"越大越好"）。
+	CHECK_MESSAGE(radius == 2.0,
+		"本刀的档是 5×5（半径 2）；读到 " << radius << " = 采样面被换了而读数没重测");
+	// 循环的两个界都吃它（写死任一半 = 半边盒，钳出来的范围不对称而读数看不出来）：
+	// 1 处声明 + 两条循环各 2 处（下界 + 上界）= 5。
+	CHECK(countAll(temporal, "kAabbRadius") == 5);
+	// gamma 那档必须是恒等（本刀只回答"盒在不在"，宽度是另一刀）。
+	const std::string gammaLine = lineWithToken(shape, "kAabbGamma");
+	REQUIRE_MESSAGE(gammaLine.find("static const float kAabbGamma") != std::string::npos,
+		"kAabbGamma 不再是具名 float 常量：" << gammaLine);
+	double gamma = 0.0;
+	REQUIRE_MESSAGE(slangNum(shape, "kAabbGamma", gamma), "读不出 kAabbGamma：" << gammaLine);
+	CHECK_MESSAGE(gamma == 1.0,
+		"kAabbGamma 不是 1.0（本仓第一档 = 不缩放；改它就同时改了盒宽 = 第二个自由度）：" << gammaLine);
+	CHECK(temporal.find("kAabbGamma") != std::string::npos);
+
+	// ⑥ **二阶矩那条不许吃钳位后的历史**：m2 跟着钳 = `var = m2 − m1²` 被自己钳小，
+	//    p99 的读数就掺两件事（A 刀的同一条红线，第六刀起 m2 与 m1 共用递推也是这一条）。
+	const std::string m2Line = lineWithToken(temporal, "accum2 = lerp(");
+	CHECK(m2Line.find("g_history2.Load(int3(prevPx, 0))") != std::string::npos);
+	CHECK_MESSAGE(m2Line.find("hClamped") == std::string::npos,
+		"二阶矩吃了钳位后的历史（m2 被自己钳小 ⟹ 方差口径随盒变，p99 无法归因）：" << m2Line);
+	CHECK(m2Line.find("1.0 - alpha") != std::string::npos);  // 同一个 alpha（不给 m2 单独一个）
+
+	// ⑦ **alpha 那一族式子一字未改**（本刀只改"混进来的历史值"，不改"混多少"）。
+	//    逐字比而不是比结构：这一刀的判据线就是"p99 的差只可能来自盒"，alpha 只要动过一个字符
+	//    这句话就作废。三行 + 四枚常数各钉一条，`kAabb` 之外的新常数不许出现在这几行里。
+	CHECK(temporal.find("const float alphaBase = clamp(kAlphaScale * g0.z, kAlphaMin, kAlphaMax);")
+		!= std::string::npos);
+	CHECK(temporal.find("const float alpha = max(alphaBase, 1.0 / historyLen);") != std::string::npos);
+	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, kMaxHistoryLength);")
+		!= std::string::npos);
+	CHECK(lineWithToken(temporal, "kAlphaScale =").find("0.1;") != std::string::npos);
+	CHECK(lineWithToken(temporal, "kMaxHistoryLength =").find("10.0;") != std::string::npos);
+	CHECK(lineWithToken(temporal, "kDepthRelTol =").find("0.1;") != std::string::npos);
+	CHECK(lineWithToken(temporal, "kNormalThreshold =").find("0.9;") != std::string::npos);
+	// 反向：A2 那批时域 confidence 的名字不许请回来（A/A′ 之后这条是"别把已否决的半套混进本刀"）。
+	for (std::string_view banned : {"kConfK", "nrdTemporalConfidence", "hClamped - cur",
+			 "abs(hClamped - cur)"})
+		CHECK_MESSAGE(temporal.find(banned) == std::string::npos,
+			"已回退的时域 confidence 形态请回来了：" << banned);
+
+	// ⑧（附带）本刀**不碰空间核**：à-trous / upsample 一个字没改 ⟹ 交付链的其余档逐位不变。
+	//     这条钉的是"盒不许顺手长进别的 pass"（那是另一刀的读数面）。
+	//     ⚠ 先落 `std::string` 再交给 readShader（它吃 const std::string&），并把结果落成局部量：
+	//       doctest 的表达式分解只吃**单个**二元比较，`find(...) == npos` 直接套在循环里会
+	//       static_assert "Expression Too Complex"（不是判据红，是宏用错）。
+	for (const std::string& other : {std::string{"rtgi_atrous.comp.slang"},
+			 std::string{"rtgi_upsample.comp.slang"}}) {
+		const std::string body = readShader(other);
+		const bool clean = body.find("nrdYccBox") == std::string::npos;
+		CHECK_MESSAGE(!body.empty(), "读不到 " << other << "（本条会在空串上恒真）");
+		CHECK_MESSAGE(clean, "邻域盒漏进了 " << other << "（本刀只改 temporal 一条 pass）");
+	}
+}
 
 // ── ReSTIR DI 的源树契约（initial/temporal/spatial/final/leaf；不跑 GPU 也要红）──────────────
 TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c-2/3a 既有锚）") {

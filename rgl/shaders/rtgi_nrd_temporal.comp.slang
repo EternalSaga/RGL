@@ -27,8 +27,16 @@
 //     本 pass 的输出 `.a` = 本帧 viewZ，`g_history.a` = 上一帧 viewZ，所以 `mvZ = h.a − viewZ`
 //     今天就算得出来；不接是因为当前两条 disocclusion 判据还没消费它（先接消费者再加通道，
 //     避免又开一个没有判据的自由度）。
-//   · **邻域 clamp / 颜色校正（color space correction / variance clip）未接**：本 pass 直接把历史
-//     混进来，不做"把历史钳进本帧邻域颜色包围盒"那一类防拖影的后处理。
+//   · **邻域 clamp 已接（2026-11-14 B 刀，见下面「B 刀」那节）**：历史在混进来之前会被钳进
+//     **本帧 5×5 空间邻域**在 YCoCg 里的逐通道包围盒。
+//   · **颜色校正（color space correction / history color correction）未接**：钳完之后盒的中心
+//     与 `cur` 的偏差没有拿去做"把整段历史搬一格"的补偿，所以本刀只回答"邻域盒能不能当历史的
+//     否决票"这一件事（判它成立与否的读数 → `docs/nrd_shape_plan.md` §0.5「B」那节）。
+//   · **方差裁剪（variance clip）未接，而且是**试过两次都退掉**的**：A 刀用 `m2 − m1²` 反解 σ、
+//     A′ 刀把 σ 换成 `restir_resolve` 直接写的单一来源方差，两刀的读数都是"代价是实的、目标
+//     （拖影）读不出"。死因不是"clamp 这个概念不行"，是**那个 σ 的定义**：它是「本帧 K 条候选
+//     彼此的散布」，不是「交付值的跨帧散布」⟹ 恰恰在最需要历史的像素上 σ≈0、盒塌成一点。
+//     B 刀的界因此换了来源 = **空间邻域**。逐条读数 → 同一节。
 //
 // ## 已接（第六刀）：history length 爬坡，且**只改爬坡、不改稳态**
 //
@@ -44,6 +52,29 @@
 //   「判据不过就不混」那条透传分支同形）。
 // ⚠ 所以本刀**没有**引入第二个自由度：`kMaxHistoryLength` 取 30 会把稳态 alpha 拉到 0.033
 //   （= 改稳态），那是另一刀的事，不在这一刀里顺手做。
+//
+// ## 已接（B 刀，2026-11-14）：邻域包围盒 = 历史的**否决票**
+//
+// 混历史之前，把重投影回来的那一格历史钳进**本帧 5×5（半径 2）空间邻域**的逐通道包围盒：
+// 邻居取自 `g_radiance`（与 `cur` 同一张图），坐标先 `clamp` 进 `[0, half-1]²`，**天空/无效邻居
+// 不并盒**（`g_guides0.w <= 0.5`），盒与历史都在 **YCoCg** 里逐通道求 min/max 与钳位，转回线性
+// 之后才进那条 `lerp`。盒的**算式**在 `rtgi_nrd_shape.slang`（`nrdYccBoxFrom/Merge/Clamp`），
+// 采样形状在这里（只有本 pass 有纹理和 `push.halfW`）。
+//
+// 🔴 **界为什么必须换来源**：A 刀（`m2 − m1²` 反解 σ）与 A′ 刀（σ 换成 `restir_resolve` 写的
+// 单一来源方差）都退掉了，两笔账都在 `docs/nrd_shape_plan.md` §0.5。共同的病根是**那个量的定义**
+// = 「本帧 K 条候选彼此的散布」，它不是「交付值的跨帧散布」⟹ 在最需要历史的像素上 σ≈0 ⟹ 盒塌成
+// 一点 ⟹ 那格每帧被钉成本帧（读数形状与此吻合：p50 几乎不动、尾部与低频炸）。空间邻域的散布
+// 与本帧候选散布**不同源**，这才是"遮挡边缘拖影"的正主界。
+//
+// 🔴 **这一刀只回答一个问题**："邻域盒能不能当历史否决票"。所以
+//   · **颜色校正不接**（盒中心与 `cur` 的偏差没拿去做历史搬运）；
+//   · **空间核不动**（à-trous / upsample 一个字没改）；
+//   · **`alpha` / `n` / `kAlphaScale` / `kMaxHistoryLength` / 两条 disocclusion 阈值 / 二阶矩那条
+//     `lerp` 一律不动**——盒只改"混进来的那个历史值"，不改"混多少"，也不改 m2 的口径
+//     （m2 若跟着钳，`var = m2 − m1²` 会被自己钳小，p99 的读数就掺两件事，见下面那条红线）。
+// `kAabbGamma`（盒的宽窄档，在 shape 那边）取 **1.0 = 不缩放**，同样是"只留一个自由度"：
+// 那一档先钉在恒等，这一刀的读数才只归因"盒在不在"。（**本仓第一档，不是标准默认**。）
 //
 // ## 为什么 alpha 的**稳态**仍然写死（第六刀之后这条还成立）
 //
@@ -131,6 +162,11 @@
 // （时域方差、边缘保持、拖影长度）；门关（不在图里）时出厂锚仍逐位不变，那条保证来自
 // 「门关 = 装饰器不插这条 pass」的结构性旁路，不来自本文件。
 
+// 邻域包围盒的**算式**（`nrdYccBox*` 三条）+ YCoCg 正反变换的唯一出处。**零绑定**：
+// 这个 import 不给本 pass 添任何描述符（`rtgi_nrd_shape.slang` 里没有纹理/缓冲区声明），
+// 所以绑定面那张 11 条的表不变（`test_compute_bindings` 会盯住它）。
+import rtgi_nrd_shape;
+
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 4 个 4B 槽、零 padding、16B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
@@ -192,6 +228,18 @@ static const float kDepthEps = 1e-3;  // 防 curZAtPrev → 0 时把判据退化
 // **当前帧**法向（见文件头 🔴）——判据本身是近似的，近似判据配松阈值 = 两个方向的误差
 // 叠加到同一个读数上。真接上历史法向之后，这一档要重新对表。
 static const float kNormalThreshold = 0.9;
+
+// ── B 刀（2026-11-14）：邻域包围盒的**采样半径**（半径 2 ⟹ 5×5 = 25 格）──
+// 为什么是 5×5 而不是 3×3：本尾是**半分辨率**，而这条链要压的是低频噪声——3×3 在半分辨率上
+// 只有 1.5 个全分辨率像素的跨度，盒的上下界基本由噪声自己定（= 把单帧噪声当"真散布"读，
+// 与 A/A′ 两刀同一个病）。25 格是本仓第一档，**不是任何标准默认**（标准 RELAX 的邻域盒跟着
+// 变半径走，那是空间核那一刀的东西，不在本刀）。
+// ⚠ 半径与"盒宽窄"是两件事：半径改的是**界从哪些格来**（采样面），宽窄是 `kAabbGamma`
+//   （算式那一档，在 `rtgi_nrd_shape.slang`）。本刀两档都取"最保守的在场档"：25 格 + 不缩放。
+// 🔴 它**必须 > 0**：半径 0 的盒 = 中心那一格自己 ⟹ 上下界重合 = 把历史钉成本帧 ⟹ 时域累积
+//   作废，而那与"没接盒"的区别只在画面更噪——正好是 A 刀那批读数的形状，判据要能拦住它。
+//   判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾邻域盒源树契约」⑤。
+static const int kAabbRadius = 2;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同链上其余 pass）
@@ -296,11 +344,49 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 用 max 而不是标准 RELAX 的 `alphaMin` 那枚独立下限：本刀的"下限"就是那条 confidence
                 // 钳位，再引一枚独立常数就是给同一件事开第二个真相源。
                 const float alpha = max(alphaBase, 1.0 / historyLen);
+
+                // ── B 刀（2026-11-14）：邻域包围盒 = 历史的**否决票**（在混之前，不是混之后）──
+                // 三步：① 5×5 邻域建盒（YCoCg 逐通道 min/max，天空/无效格不并盒）② 历史转 YCoCg
+                // 钳进盒 ③ 转回线性。**混多少**（上面那个 alpha）一个字没动，动的只有"混进来的
+                // 那个历史值"。盒的算式在 `rtgi_nrd_shape.slang`（探针 op22 吃同一份），这里只
+                // 有采样形状。
+                // 🔴 顺序红线：**盒必须在 lerp 之前**。挪到 lerp 之后就变成"钳一个已经混过历史的结果"
+                //   = 第二条递推（每帧被盒拽一次、又被 EMA 拽一次），而本刀只回答"盒能不能否决历史"。
+                //   判据 = 源树锚点 ①②（`tests/test_restir_gi.cppm`）。
+                // 🔴 盒的起点 = `cur` 自己（中心格），于是盒**恒非空**：中心格过了上面的天空早退，
+                //   25 格里至少有一格有效。空盒只能拿 ±inf 或 0 起底，两种都会静默给出一个"看起来
+                //   像钳位"的钳位（前者钳出 inf、后者把历史钉黑）。
+                NrdYccBox box = nrdYccBoxFrom(nrdLinearToYCoCg(cur));
+                // 🔴 越界坐标**夹回图内**，不是防御性写法：`Load` 越界按 SPIR-V 附录返回不存在的
+                //   纹素 = (0,0,0,1) —— 那既不是天空（`.w` 反而是 1 = "有效"）也不是真值，会把一条
+                //   凭空的 0 **并进盒**、把下界拉到 0，与"天空不并盒"这一条恰好对撞（症状 = 屏幕
+                //   边缘一圈的盒形同虚设）。夹回 = 重复采边缘那一格，盒只因此略微变窄，不会变黑。
+                const int2 boxHiBound = int2(int(push.halfW), int(push.halfH)) - 1;
+                for (int dy = -kAabbRadius; dy <= kAabbRadius; ++dy)
+                {
+                    for (int dx = -kAabbRadius; dx <= kAabbRadius; ++dx)
+                    {
+                        const int2 nb = clamp(px + int2(dx, dy), int2(0, 0), boxHiBound);
+                        // `.w` = pack 写的有效位：天空/无效格的 radiance 是**写出来的 0**，并进来
+                        // 会把下界拉到 0（门洞机位天空占掩膜 21% ⟹ 大片像素的盒变成 [0, max]）。
+                        // 判"有效"吃 guides0.w 而不是"radiance 非零"：黑表面的真 GI 就是接近 0，
+                        // 拿亮度当有效性会把该保的邻居踢出盒。
+                        box = nrdYccBoxMerge(box,
+                            nrdLinearToYCoCg(g_radiance.Load(int3(nb, 0)).rgb),
+                            g_guides0.Load(int3(nb, 0)).w);
+                    }
+                }
+                // 历史 → YCoCg → 钳进盒 → 回线性（`nrdYccBoxClamp` 内部就是这三步，见那枚函数）。
+                // 钳完才进 lerp；`.a`（本帧 viewZ）不吃钳位——它不是颜色，被钳等于深度判据作废。
+                const float3 hClamped = nrdYccBoxClamp(box, h.rgb, kAabbGamma);
                 // lerp(cur, hist, 1−alpha) = alpha 的本帧 + (1−alpha) 的历史。写成这个方向而不是
                 // `cur * alpha + hist * (1 − alpha)`：前者在 alpha = 0/1 两端逐位退化。第六刀用得上
                 // 退化到 1 那一端——上一帧那格 n = 0（天空/无效）时本帧 n = 1 ⟹ alpha = 1 ⟹ 逐位
                 // 等于"纯本帧"，与判据不过时走的那条透传分支同形（两种"不用历史"的形态同形）。
-                accum.rgb = lerp(cur, h.rgb, 1.0 - alpha);
+                // 🔴 历史那一路吃的是 `hClamped`（盒钳过的），**二阶矩那条不吃**（下面那行仍是
+                //   `g_history2.Load(...)`）：m2 跟着钳会把 `var = m2 − m1²` 自己钳小，p99 的读数
+                //   就掺两件事。判据 = 源树锚点 ⑥。
+                accum.rgb = lerp(cur, hClamped, 1.0 - alpha);
                 // 二阶矩吃**同一个** alpha：`var = max(0, m2 − m1²)` 要成立，两条矩必须是
                 // **同一条递推**混出来的（各自 alpha 的话，稳态下 m2 与 m1² 的等效窗口长度不同，
                 // 差里就留下一个与窗口比有关的系统偏项）。第六刀的爬坡同样共用，不给 m2 单独的 n。

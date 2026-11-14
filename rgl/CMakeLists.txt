@@ -279,8 +279,7 @@ rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene)
 # **单一来源**）、`scene`（第二刀起要 `worldFromDepth` 重建 viewZ、`octDecode` 解法向、
 # `readSceneEyePos` 取眼位）。🔴 契约必须列 DEP = R1：漏登 = 改契约不触发本 SPV 重编译，而通道/
 # oct 口径一漂只表现为"画面有点糊"，没有可归因判据。
-# temporal **零 DEP**（不是漏登）：它不 import 任何东西——viewZ 由 pack 算好交过来，重投影吃的是
-# pack 已换算成 UV 的位移，所以 SPV 里连 sceneHeader(22) 都没有，节点体的 mapping 表因此少一条。
+# temporal 的 DEP 见下面那行自己的注释（B 刀起有一条 `rtgi_nrd_shape`；它**仍不** import scene）。
 # unpack **不 import 任何东西**（恒等拷贝不需要语义层，列了反而让 R1 去核对一条不存在的边）。
 # ReSTIR DI Stage 4a：三条 pass 共用 `rtgi_di_reservoir.slang`（reservoir 代数 / 通道契约的唯一
 # 来源）与 `rtgi_di_light.slang`（灯采样）。DEP 必须列全（R1：漏登 = 改契约不触发 SPV 重编译，
@@ -296,7 +295,14 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 rgl_shader(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi)
 rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units)
 rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape)
-rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV)
+# temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_nrd_shape` = 邻域包围盒算式与 YCoCg 正反
+# 变换的**单一来源**（`nrdYccBox*` / `nrdLinearToYCoCg` / `nrdYCoCgToLinear`），与探针 op22 吃同一份
+# —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
+# 边缘略糊，没有可归因判据。⚠ 它**仍不 import scene**：viewZ 由 pack 算好交过来，重投影吃的是 pack
+# 已换算成 UV 的位移，所以 SPV 里连 sceneHeader(22) 都没有，节点体的 mapping 表因此少一条。
+# shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
+# `test_compute_bindings` 盯着）。
+rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape)
 rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV)
 # 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：自研 pack 的四张 → NRD 的 viewZ / R10G10B10A2
 # normal+roughness / YCoCg radiance。DEP = scene（worldFromDepth + viewForward）与
