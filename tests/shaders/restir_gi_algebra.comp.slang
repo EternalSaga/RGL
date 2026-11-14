@@ -157,6 +157,12 @@
 //       pairwiseSeq（14）→ [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=age
 //                        [5]=canonicalWeight [6]=1
 //         （canonical=A、neighbor=B；nn=[2] nc=[4] cn=[5] cc=[6] numSpatial=[7]）
+//       temporalSeq（15）→ [0]=lightIndex [1]=weightSum [2]=M [3]=targetPdf [4]=age
+//                        [5]=selectedCur [6]=selectedHist [7]=isValid(held) [8]=hasCandidates(held)
+//                        [9]=pi [10]=piSum [11]=canonicalWeight(必须 0) [13]=kFirstCandidateRandom
+//         （cur=A、hist=B；cur 的首条随机数=A.pos.z、hist 的随机数=[1]、tHist=[2]、
+//          temporalP=[4]、prevM=[5]。A 可以是「只有候选数」那一档 ⟹ 规格 §4.1 的遮挡产物，
+//          本档是它唯一的数值落点）
 //       [15] = 1.0（跑到本分支）
 
 //
@@ -261,6 +267,7 @@ static const uint kDiResShrink = 11u;          // pairwise 的候选数因子
 static const uint kDiResShare = 12u;           // pairwise 的平衡份额
 static const uint kDiResMergeRaw = 13u;        // 流进一条原始候选（规格 §4.1；选中/不选中）
 static const uint kDiResPairwiseSeq = 14u;     // 中心样本 + 0/1 个邻居的 pairwise 序列
+static const uint kDiResTemporalSeq = 15u;      // temporal 的合并序列（含"只有候选数"那一档，§4.1/§4.2）
 // op21 的 B 侧槽位补充（encode 把 B.reserved30 写在 [30]）。
 static const uint kBReserved30 = 30u;
 
@@ -941,6 +948,46 @@ void main(uint3 tid : SV_DispatchThreadID)
                 outAt(caseIdx, 6u, 1.0);
                 for (uint s14b = 7u; s14b < 15u; ++s14b)
                     outAt(caseIdx, s14b, 0.0);
+            }
+            else if (sub == kDiResTemporalSeq)
+            {
+                // temporal 的合并序列（规格 §4.2 的第 ⑤ 步）：空累加器 → 先吃**本帧**那一条
+                // （A = cur）→ 再吃**历史**那一条（B = hist）→ `CloseBiasCorrected`。
+                // 槽位：cur 的首条随机数 = A.pos.z（用来验"任意 u ∈ [0,1) 等价"）、
+                //   hist 的随机数 = [1]、`tHist`（历史样本在**当前**面的 target）= [2]、
+                //   `temporalP`（同一灯在**上一帧**面的 target）= [4]、`prevM`（钳制后的 hist.M）= [5]。
+                // 🔴 A 这一侧**允许**是「只有候选数」那一档（`weightSum`/`targetPdf`/age 全 0、`M` > 0）：
+                //   initial 的遮挡分支（规格 §4.1，2026-11-14）交的就是这种流，而本档是它**唯一**的
+                //   数值落点 —— initial 本体要 TLAS + G-buffer，探针进不去，那边只有源树判据。
+                //   这里能钉住的是它 downstream 的全部后果：不选自己、只把 `M` 交进候选池、
+                //   历史照常接得上、接不上时输出仍然过不了 `diReservoirIsValid`。
+                const float firstRandom = inVec3(caseIdx, kAPosition).z;
+                DiReservoirStream stream = {};
+                const bool selectedCur = stream.MergeUpstream(base, firstRandom, base.targetPdf);
+                const bool selectedHist = stream.MergeUpstream(incoming,
+                    inAt(caseIdx, kRandom), inAt(caseIdx, kTargetPdf));
+                float pi = stream.held.targetPdf;
+                float piSum = stream.held.targetPdf * base.M;
+                if (selectedHist)
+                    pi = inAt(caseIdx, kNumerator);
+                piSum += inAt(caseIdx, kNumerator) * inAt(caseIdx, kDenominator);
+                stream.CloseBiasCorrected(pi, piSum);
+                outAt(caseIdx, 0u, float(stream.held.lightIndex));
+                outAt(caseIdx, 1u, stream.held.weightSum);
+                outAt(caseIdx, 2u, stream.held.M);
+                outAt(caseIdx, 3u, stream.held.targetPdf);
+                outAt(caseIdx, 4u, float(stream.held.age));
+                outAt(caseIdx, 5u, selectedCur ? 1.0 : 0.0);
+                outAt(caseIdx, 6u, selectedHist ? 1.0 : 0.0);
+                // 读端闸门：输出这条流"能不能拿来着色"与"有没有候选数"**必须**各说一件事。
+                outAt(caseIdx, 7u, diReservoirIsValid(stream.held, 0xffffu) ? 1.0 : 0.0);
+                outAt(caseIdx, 8u, diReservoirHasCandidates(stream.held) ? 1.0 : 0.0);
+                outAt(caseIdx, 9u, pi);
+                outAt(caseIdx, 10u, piSum);
+                outAt(caseIdx, 11u, stream.canonicalCredit);   // 与 pairwise 无关 ⟹ 必须仍是 0
+                outAt(caseIdx, 12u, 0.0);
+                outAt(caseIdx, 13u, kFirstCandidateRandom);    // 具名常量的值（期望 0.5）
+                outAt(caseIdx, 14u, 0.0);
             }
             else
             {

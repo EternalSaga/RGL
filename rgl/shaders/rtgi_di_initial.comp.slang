@@ -6,8 +6,11 @@
 // **做**：门 `rtgi.di` 开时，每个全分辨率像素对 DI 灯 buffer 的 16 个槽做一次 RIS（空槽
 // `color` 亮度 = 0 自动跳过），对选中的灯追一根**样本有效性**射线，然后：
 //
-//   · 射线**被遮挡** ⟹ 该像素写空 reservoir（`M = 0`）—— 选中样本不可见，与"没有有效样本"
-//     同形；表面历史上一步已经写好，不受影响；
+//   · 射线**被遮挡** ⟹ 该像素交一条**只有候选数**的 reservoir（`M = stream.held.M`，样本四格
+//     与 `age` 全 0）——"这块面积本帧数过 16 条候选、只是选中的那条看不见"是一件事，
+//     "一条候选都没数过"是另一件事（后者才写全零）。为什么必须保住 `M`：temporal 的
+//     `historyLimit = 窗长 · cur.M` 与 bias correction 的 `t̂·cur.M` 都吃它，连 `M` 一起清零
+//     会让这些像素的历史窗口每帧从 0 重建（规格 §4.1 / §4.2，2026-11-14 改的规定）；
 //   · 射线**未被遮挡** ⟹ 把 RIS 结果**收尾归一化**（`DiReservoirStream::Close`）后存进 DI
 //     reservoir 的两张 full-res RGBA32_UINT（`rtgi_di_res0/1`）。
 //
@@ -42,8 +45,10 @@
 // 长成两套判据。
 //
 // `M` = **全部 maxLights 个候选**（含空槽；选择概率 1/maxLights 的分母），不是有效灯数。
-// 无效/天空/无选中 → reservoir 两张图都写 `uint4(0,0,0,0)`（`M = 0` 即无效）；但**表面历史
-// 仍照写**（表面存在与否与灯是否被选中无关，temporal 的重投影校验要用它）。
+// 天空 / 一条候选都没选中 → reservoir 两张图都写 `uint4(0,0,0,0)`（`M = 0` 即无效）。
+// ⚠ **选中了但被遮挡**不走这一支：那一档保住 `M`、只清样本（见上面「做」那一段与末尾的射线
+// 那一段），因为"数过候选"与"有可用样本"是两件事，而 temporal 只问前一件事。
+// 无论哪一支，**表面历史都照写**（表面存在与否与灯是否被选中无关，temporal 的重投影校验要用它）。
 //
 // ## 表面历史通道（唯一声明点；读端 = `rtgi_di_temporal.comp.slang`）
 //
@@ -211,7 +216,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
 
     // ── 初始样本有效性射线（本 pass 唯一的一条）：点光到灯位置、方向光沿 toLight ──
-    // 命中 = 选中样本被遮挡 ⟹ 写空 reservoir（`M = 0`），与"没有有效样本"同形；不存可见性。
+    // 命中 = 选中样本被遮挡 ⟹ 交一条"只有候选数"的 reservoir（见下面那一支与文件头「做」那一段）；
+    // 结果本身不存进 reservoir（不存可见性），被清掉的是**样本**、不是候选数。
     const float3 L = normalize(selectedSample.position - P);
     float rayTMax = kDiDistantLightDistance;
     if (selectedType == kDiLightTypePoint)
@@ -231,8 +237,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
     if (occluded)
     {
-        g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
-        g_outRes1[p] = uint4(0u, 0u, 0u, 0u);
+        // 只交候选数：`stream.held.M` = 本轮数过的**全部**灯槽（含空槽，见上面 RIS 那段），
+        // 样本四格与 `age` 全 0 ⟹ 读端的 `diReservoirIsValid` 仍然拒它（final 不会拿它着色、
+        // spatial 不会把它当邻居搬），而 temporal 仍能从它身上读到 `M`。
+        // 🔴 走 leaf 那一份编码，不手抄通道：`diReservoirEncode` 是这两张图唯一的通道表。
+        const DiReservoirBits bits = diReservoirEncode(diReservoirCountOnly(stream.held.M));
+        g_outRes0[p] = bits.sample;
+        g_outRes1[p] = bits.evidence;
         return;
     }
 

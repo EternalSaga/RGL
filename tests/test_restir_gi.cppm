@@ -4031,13 +4031,23 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(spatial.find("restirGiNeighborOffset(") == std::string::npos);
 	CHECK(gi.find("restirGiNeighborOffset") == std::string::npos);
 	CHECK(gi.find("int2(-1, 1), int2(1, -1)") == std::string::npos);
-	// 越界从"跳过"改成"反射夹回"（规格 §3.3 的 `ReflectClamp`）。判"反射那两行在"
-	// 而不是判"没有 continue"：`surfaceAt` 的边界判据还在（它是反射一次仍出界时的兜底），
+	// 越界从"跳过"改成"折回"（规格 §3.3 的 `ReflectClamp`）。判"折回那条表达式在"
+	// 而不是判"没有 continue"：`surfaceAt` 的边界判据还在（它是折回一次仍出界时的兜底），
 	// 所以"跳过"这个词今天仍然出现在文件里，只有 `return nb.x >= 0 &&` 那个旧签名会消失。
-	CHECK(spatial.find("if (nb.x < 0) nb.x = -nb.x;") != std::string::npos);
-	CHECK(spatial.find("if (nb.y < 0) nb.y = -nb.y;") != std::string::npos);
-	CHECK(spatial.find("nb.x = 2 * w - nb.x - 1") != std::string::npos);
-	CHECK(spatial.find("nb.y = 2 * h - nb.y - 1") != std::string::npos);
+	// 🔴 2026-11-14 起这条算术只有一个形状：一条辅助函数（怎么折）+ 一条表达式（吃哪两枚
+	//   extent）。旧的四个 `if` 是反向判据（下面三条），它与 DI 链那份**逐字同形**这件事由
+	//   「DI 源树契约」里那条跨文件对账负责（本用例只读 GI 这一份，读不到 DI 的）。
+	CHECK(spatial.find("int mirrorIntoExtent(int v, int extent)") != std::string::npos);
+	CHECK(spatial.find("v = abs(v);") != std::string::npos);
+	CHECK(spatial.find("return (v < extent) ? v : (2 * extent - 1 - v);") != std::string::npos);
+	CHECK(countAll(spatial, "mirrorIntoExtent(") == 3);  // 1 定义 + x/y 各一次
+	CHECK(spatial.find("mirrorIntoExtent(nb.x, int(push.halfW))") != std::string::npos);
+	CHECK(spatial.find("mirrorIntoExtent(nb.y, int(push.halfH))") != std::string::npos);
+	CHECK(spatial.find("return clampNeighborToView(nb);") != std::string::npos);
+	// 反向：四个 `if` 那一串算术不许回来（两条链同一条理由：形状只该有一套）。
+	CHECK(spatial.find("if (nb.x < 0)") == std::string::npos);
+	CHECK(spatial.find("2 * w - nb.x") == std::string::npos);
+	CHECK(spatial.find("2 * h - nb.y") == std::string::npos);
 	// 🔴 两份 mask 声明（shader 的 `kNeighborOffsetMask` 与 C++ 的 `kRestirNeighborOffsetMask`）
 	// 各与字面量比一次。这里判 shader 那一份，C++ 那一份在下面的偏移表用例里判。
 	CHECK(spatial.find("kNeighborOffsetMask = 8191u") != std::string::npos);
@@ -4606,6 +4616,34 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// 有效性四条（规格 §9 第 15 行）：现算，不是位。
 	CHECK(leaf.find("return r.M > 0.0 && r.targetPdf > 0.0 && r.weightSum > 0.0"
 		" && r.lightIndex < maxLights;") != std::string::npos);
+	// 🔴 「数过几条候选」与「这条样本能不能用」是**两条规定**（2026-11-14，规格 §2.4 / §4.1 /
+	//   §4.2）：写端 = `diReservoirCountOnly`（唯一产出点 = initial 的遮挡分支），读端 =
+	//   `diReservoirHasCandidates`（唯一消费者 = temporal 的入口）。上面那四条**一字未动**：
+	//   新加的这一条不是把有效性放宽，是另一格问题。
+	CHECK(leaf.find("bool diReservoirHasCandidates(DiReservoir r)") != std::string::npos);
+	CHECK(leaf.find("DiReservoir diReservoirCountOnly(float candidates)") != std::string::npos);
+	CHECK(leaf.find("r.M = candidates;") != std::string::npos);
+	// 「只有候选数」这一档必须**仍然过不了**有效性四条：它只填 `M`，样本四格与 age 留零 ⟹
+	// `targetPdf > 0` 与 `weightSum > 0` 两条同时为假。这条性质是 spatial / final 敢继续拿
+	// `diReservoirIsValid` 当唯一闸门的根据（构造点只赋一个字段 = 判据不放宽的结构性保证）。
+	CHECK(countAll(leaf, "diReservoirCountOnly") == 1);
+	CHECK(countAll(leaf, "diReservoirHasCandidates") == 1);
+	// 首条候选的占位随机数（规格 §4.2 / §4.3 的 `Combine(state, cur, 0.5, …)`）：2026-11-14 具名化。
+	// 值**必须**还是 0.5（两档实验臂的逐位锚含两处调用点），定义只能有一处。
+	CHECK(countAll(leaf, "kFirstCandidateRandom") == 1);
+	CHECK(leaf.find("static const float kFirstCandidateRandom = 0.5;") != std::string::npos);
+	// 调用面分工（正反各一条）：只有 temporal 问候选数，只有 initial 产这一档。
+	// 谁把这两条混用，谁就让 final 拿 `lightIndex = 0` 去取一条并不存在的灯。
+	CHECK(countAll(tmp, "diReservoirHasCandidates") == 1);
+	CHECK(countAll(sp, "diReservoirHasCandidates") == 0);
+	CHECK(countAll(fin, "diReservoirHasCandidates") == 0);
+	CHECK(countAll(di, "diReservoirCountOnly(") == 1);
+	CHECK(countAll(tmp, "diReservoirCountOnly") == 0);
+	CHECK(countAll(sp, "diReservoirCountOnly") == 0);
+	CHECK(countAll(fin, "diReservoirCountOnly") == 0);
+	// spatial 侧的四条有效性一条都不能少（中心 / 邻居 × Basic 与 pairwise / 第二轮前的 held）。
+	CHECK(countAll(sp, "diReservoirIsValid(") == 4);
+	CHECK(countAll(fin, "diReservoirIsValid(") == 1);
 	// ── age 的语义（2026-11-13：**样本年龄**，不再是可见性年龄）──
 	//   ① 空 = 零初始化（`M` 因此是 0，前三条有效性判据即假）；② 编码/解码按 uint32 原值往返；
 	//   ③ initial 不碰它（恒 0）；④ temporal 每次 +1、超过 `kMaxSampleAge = 32` 丢历史。
@@ -4631,22 +4669,44 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// RIS 的权重算式（target ÷ 源密度）现在住在 leaf 的 `MergeRaw` 里；本文件只交参数。
 	CHECK(di.find("stream.MergeRaw(src, random, target, selectionPdf, 1.0)") != std::string::npos);
 	CHECK(di.find("TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") != std::string::npos);
-	// 🔴 射线仍在（样本有效性验证），但**不再存可见性**：命中 ⟹ 写空 reservoir。
+	// 🔴 射线仍在（样本有效性验证），但**不存可见性**：命中 ⟹ 保候选数、清样本（规格 §4.1）。
 	CHECK(di.find("bool occluded = false;") != std::string::npos);
 	CHECK(di.find("if (occluded)") != std::string::npos);
 	CHECK(di.find("r.visibility") == std::string::npos);
 	CHECK(di.find("visibility") == std::string::npos);
-	// initial 不碰 `age`（empty 的 0 就是"样本年龄 0"）。
+	// initial 不碰 `age`（零初始化给的 0 就是"样本年龄 0"）。
 	CHECK(di.find("r.age =") == std::string::npos);
-	// 命中那一支必须写空 reservoir（M = 0）而不是写一个 0 可见性的样本。
+	// 命中那一支：交一条**只有候选数**的 reservoir（`M` 保留、样本四格与 `age` 全 0），且在
+	// 收尾之前早退。旧口径"两张图全 0"连 `M` 一起抹掉 ⟹ temporal 的 `historyLimit = 窗长·cur.M`
+	// 当场塌成 0（2026-11-14 改掉；反向判据就在下面的 CHECK_MESSAGE）。
 	{
 		const auto occAt = di.find("if (occluded)");
-		const auto zeroAt = di.find("g_outRes0[p] = uint4(0u, 0u, 0u, 0u);", occAt);
-	const auto finalizeAt2 = di.find("stream.Close();", occAt);
+		const auto countOnlyAt = di.find(
+			"diReservoirEncode(diReservoirCountOnly(stream.held.M))", occAt);
+		const auto branchEnd = di.find("return;", countOnlyAt);
+		const auto finalizeAt2 = di.find("stream.Close();", occAt);
+		REQUIRE(occAt != std::string::npos);
+		REQUIRE(countOnlyAt != std::string::npos);
+		REQUIRE(branchEnd != std::string::npos);
+		REQUIRE(finalizeAt2 != std::string::npos);
+		CHECK(countOnlyAt < finalizeAt2);  // 遮挡 ⟹ 早退，不走"收尾 + 存样本"那一段
+		// 反向：这一支之内不许再出现"两张图都写零"。判"这一支之内没有"而不是"整个文件没有"——
+		// 天空与"一条候选都没选中"那两支照旧写全零（那里连候选都没数，M 本来就该是 0）。
+		const auto zeroInBranch = di.find("uint4(0u, 0u, 0u, 0u)", occAt);
+		const bool branchClearsSampleOnly = zeroInBranch == std::string::npos
+			|| zeroInBranch > branchEnd;
+		CHECK_MESSAGE(branchClearsSampleOnly,
+			"initial 的 occluded 分支又写回 uint4(0,0,0,0)：连 M 一起抹掉 = 这些像素的历史窗口每帧塌成 0");
+	}
+	// 天空那一支仍然两图全零（表面都不存在，"没候选"与"没样本"在这里确实是同一件事）。
+	{
+		const auto skyAt = di.find("if (d >= kFarDepth)");
+		const auto occAt = di.find("if (occluded)");
+		const auto zeroAt = di.find("g_outRes0[p] = uint4(0u, 0u, 0u, 0u);", skyAt);
+		REQUIRE(skyAt != std::string::npos);
 		REQUIRE(occAt != std::string::npos);
 		REQUIRE(zeroAt != std::string::npos);
-		REQUIRE(finalizeAt2 != std::string::npos);
-		CHECK(zeroAt < finalizeAt2);  // 遮挡 ⟹ 早退，不走存 reservoir 那一段
+		CHECK(zeroAt < occAt);
 	}
 	// 🔴 finalize 必须在写 reservoir **之前**（Stage 4a 的唯一语义搬家）。
 	const auto finalizeAt = di.find("stream.Close();");
@@ -4682,9 +4742,21 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("import rtgi_di_reservoir;") != std::string::npos);
 	CHECK(tmp.find("readTaaPrevViewProj()") != std::string::npos);
 	CHECK(tmp.find("stream.MergeUpstream(") != std::string::npos);
-	// 🔴 从空 reservoir 起、用 cur.targetPdf 把 cur 合并回来（不是 `out = cur` 直接 combine）。
-	CHECK(tmp.find("stream.MergeUpstream(cur, 0.5, cur.targetPdf)")
+	// 🔴 从空累加器起、用 cur.targetPdf 把 cur 合并回来（不是 `out = cur` 直接 combine）。
+	// 第一条的随机数 = leaf 的具名常量（2026-11-14 具名化；语义 = 首条候选必选中，不是调参，
+	// 值与等价的论证见 `rtgi_di_reservoir.slang::kFirstCandidateRandom`）。
+	CHECK(tmp.find("stream.MergeUpstream(cur, kFirstCandidateRandom, cur.targetPdf)")
 		!= std::string::npos);
+	// 反向：字面量 `0.5` 不许再出现在这两条调用点上（具名化之后又退回字面量 = 第二份写法）。
+	CHECK(countAll(tmp, "MergeUpstream(cur, 0.5") == 0);
+	// 入口判据 = 「有没有候选数」，**不是**「样本能不能用」（规格 §4.2；这一格是 2026-11-14
+	// 改的规定：initial 的遮挡那一档带着 M 与全零样本过来，按有效性早退就把这些像素的历史
+	// 窗口塌成 0）。正向钉新判据，反向钉旧的那句 —— 把它改回去的人必须在这里被拦住。
+	CHECK(countAll(tmp, "diReservoirHasCandidates(cur)") == 1);
+	CHECK(countAll(tmp, "diReservoirIsValid(cur") == 0);
+	// 但 `hist` 那一侧**照旧**是有效性四条（历史来自 final 的写回，那里永远不该有 count-only 档；
+	// 真出现了就是上游漏网，宁可丢一帧历史也不能拿空样本去算 `g_diLights[hist.lightIndex]`）。
+	CHECK(countAll(tmp, "diReservoirIsValid(hist, maxLights)") == 1);
 	// 单像素重投影：重投影像素 = 唯一候选；9 邻域搜索与首匹配停必须**已删除**
 	// （旧的 `kTemporalNeighborCount = 9u` / 抖动 / `foundNeighbor` / `break` 都不许回来）。
 	CHECK(tmp.find("const int2 histPos = prevPos;") != std::string::npos);
@@ -4880,17 +4952,45 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(sp.find("StructuredBuffer<RestirNeighborOffset> g_neighborOffsets")
 		!= std::string::npos);
 	CHECK(sp.find("g_neighborOffsets[idx]") != std::string::npos);
-	// 反射夹回（规格 §4.3 用到、定义在 §3.3）：负向取反 + 越上界镜像回卷。
-	CHECK(sp.find("if (nb.x < 0) nb.x = -nb.x;") != std::string::npos);
-	CHECK(sp.find("if (nb.x >= w) nb.x = 2 * w - nb.x - 1;") != std::string::npos);
-	CHECK(sp.find("if (nb.y >= h) nb.y = 2 * h - nb.y - 1;") != std::string::npos);
+	// 邻居下标折回（规格 §4.3 用到、定义在 §3.3）：绕 0 折一次 + 绕上界那条边再折一次，
+	// 只有一个辅助函数与一条表达式的形状（2026-11-14；旧的四个 `if` 见下面的反向判据）。
+	CHECK(sp.find("int mirrorIntoExtent(int v, int extent)") != std::string::npos);
+	CHECK(sp.find("return (v < extent) ? v : (2 * extent - 1 - v);") != std::string::npos);
+	CHECK(countAll(sp, "mirrorIntoExtent(") == 3);  // 1 定义 + x/y 各一次
+	CHECK(sp.find("mirrorIntoExtent(nb.x, int(push.fullW))") != std::string::npos);
+	CHECK(sp.find("mirrorIntoExtent(nb.y, int(push.fullH))") != std::string::npos);
+	// 反向：四个 `if` 那一串算术不许回来。
+	CHECK(sp.find("if (nb.x < 0)") == std::string::npos);
+	CHECK(sp.find("2 * w - nb.x") == std::string::npos);
+	CHECK(sp.find("2 * h - nb.y") == std::string::npos);
+	// 🔴 两条链的这条算术**逐字同形**（各持一份是结构：extent 从各自的 push 取，本链全分辨率、
+	//   GI 半分辨率；各写一套算术就不是结构而是两份真相）。逐字比函数体 ⟹ 任何一侧单独改就红，
+	//   而"改一边忘了另一边"正是这类复制最稳定的失效方式。
+	{
+		const std::string giSpatial = stripComments(readShader("restir_spatial.comp.slang"));
+		const auto mirrorBody = [](const std::string& text) {
+			const auto at = text.find("int mirrorIntoExtent(int v, int extent)");
+			return at == std::string::npos ? std::string("<读不到 mirrorIntoExtent>")
+				: text.substr(at, text.find('}', at) - at);
+		};
+		const std::string diBody = mirrorBody(sp);
+		CHECK_MESSAGE(diBody.find("abs(v)") != std::string::npos,
+			"rtgi_di_spatial.comp.slang 里读不到 mirrorIntoExtent 的函数体");
+		CHECK_MESSAGE(mirrorBody(giSpatial).find("abs(v)") != std::string::npos,
+			"restir_spatial.comp.slang 里读不到 mirrorIntoExtent 的函数体");
+		CHECK_MESSAGE(diBody == mirrorBody(giSpatial),
+			"两条链的 mirrorIntoExtent 不再逐字同形（同一套折回算术出现第二份写法）");
+	}
 	// 判据 = restir_gi 的真函数（不新写一份）；阈值 = 规格 §5.1 的 DI 默认 0.5 / 0.1。
 	CHECK(sp.find("restirGiSameReceiverSurface(") != std::string::npos);
 	CHECK(sp.find("restirGiSameSurfaceKey(") != std::string::npos);
 	CHECK(sp.find("kNormalThreshold = 0.5") != std::string::npos);
 	CHECK(sp.find("kDepthThreshold = 0.1") != std::string::npos);
 	// 合并代数 = 与 temporal 同一个 leaf 函数，从空 reservoir 起把中心 finalized 权重乘回来。
-		CHECK(sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)") != std::string::npos);
+	// 第一条吃同一个具名常量（规格 §4.3 的 `Combine(state, self, 0.5, …)`；值与理由 → leaf）。
+		CHECK(sp.find("stream.MergeUpstream(self, kFirstCandidateRandom, self.targetPdf)") != std::string::npos);
+		CHECK(countAll(sp, "kFirstCandidateRandom") == 1);   // 只有中心这一条吃它
+		CHECK(countAll(sp, "MergeUpstream(self, 0.5") == 0);  // 反向：字面量不许退回来
 		CHECK(sp.find("stream.Close();") != std::string::npos);
 	// 邻居样本的 target 在**当前**接收面/材质上现算（不是邻居面）。
 	CHECK(sp.find("diLightTargetPdf(nbSample, cur.pos, cur.nrm, V, cur.material)")
@@ -4923,7 +5023,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(sp.find("restirGiJacobian(") == std::string::npos);
 	// ── Stage 4c-3a ③：spatial Basic bias correction（两轮结构；Basic 段内断言）──
 	// ⚠ 源码经 stripComments：不能用注释当锚，用 Basic 段独有的代码行。
-	const auto basicAt = sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)");
+	const auto basicAt = sp.find("stream.MergeUpstream(self, kFirstCandidateRandom, self.targetPdf)");
 	REQUIRE(basicAt != std::string::npos);
 	CHECK(sp.find("uint cachedResult = 0u;", basicAt) != std::string::npos);
 	CHECK(sp.find("int selectedIdx = -1;", basicAt) != std::string::npos);
@@ -4976,7 +5076,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// pairwise 与 Basic **不同时跑**：pairwise 段以 return 收口，Basic 两轮在它之后。
 	const auto pairwiseReturnAt = sp.find("return;", pairwiseAt);
 	const auto basicAfterPairwise =
-		sp.find("stream.MergeUpstream(self, 0.5, self.targetPdf)", pairwiseAt);
+		sp.find("stream.MergeUpstream(self, kFirstCandidateRandom, self.targetPdf)", pairwiseAt);
 	REQUIRE(pairwiseReturnAt != std::string::npos);
 	REQUIRE(basicAfterPairwise != std::string::npos);
 	CHECK(pairwiseReturnAt < basicAfterPairwise);

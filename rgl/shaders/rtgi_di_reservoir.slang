@@ -175,7 +175,52 @@ bool diReservoirIsValid(DiReservoir r, uint maxLights)
     return r.M > 0.0 && r.targetPdf > 0.0 && r.weightSum > 0.0 && r.lightIndex < maxLights;
 }
 
+/// 「这条流里**有多少条候选**」——只问 `M` 一格，样本那四格一个都不看。
+///
+/// 为什么不能就地用 `diReservoirIsValid` 代替：initial 的遮挡那一档（规格 §4.1）产出一条
+/// `M > 0` 而样本四格全 0 的 reservoir，含义是「这块面积本帧数过 16 条候选，只是选中的那条
+/// 看不见」。temporal 要的正是这个数：`historyLimit = 窗长 · cur.M` 与 bias correction 的
+/// `t̂·cur.M` 都吃候选数，若在这里判"无效"就把这些像素的历史窗口整个塌成 0（2026-11-14 之前
+/// 的写法就是这样，见规格 §4.2 那条入口判据）。
+/// 🔴 这条**不是** `diReservoirIsValid` 的宽松版、更不是把后者放宽：`targetPdf` / `weightSum`
+///   / 灯下标三条各自守着一个消费者（收尾的分母、着色乘数、无翻译表的下标越界），摘掉任何一条
+///   都会让 final 拿一条空样本去着色。两条规定的分工由调用面钉死：**temporal 只准问有没有候选
+///   数，spatial / final 只准问样本能不能用**（`tests/test_restir_gi.cppm` 的 DI 源树契约：
+///   后两条 pass 里连 `diReservoirHasCandidates` 这个名字都不许出现）。
+bool diReservoirHasCandidates(DiReservoir r)
+{
+    return r.M > 0.0;
+}
+
+/// 「只有候选数、没有样本」那一档（上面那条规定的**写端**；唯一产出点 = initial 的遮挡分支）。
+///
+/// 六格里只填 `M`：`lightIndex` 留 0（**不是**"第 0 号灯"——读端一律先过 `diReservoirIsValid`，
+/// 那里 `targetPdf > 0` 与 `weightSum > 0` 两条同时为假，这个 0 永远走不到取灯那一步）、
+/// `age` 留 0（没有样本就谈不上样本年龄）。
+/// ⚠ 它**不是**"填零函数"：文件头那条"不提供 `Empty()`"的规定讲的是**空**的定义（空 = 零初始化，
+///   六个字段全 0，`M` 因此为 0）。这一档恰恰是"六个字段不全 0、而样本等于没有"，是一个**有语义
+///   的状态**，所以它有名字；写 `uint4(0,0,0,0)` 会把候选数一起抹掉，那正是这一档要保住的东西。
+DiReservoir diReservoirCountOnly(float candidates)
+{
+    DiReservoir r = {};
+    r.M = candidates;
+    return r;
+}
+
 // ── 代数本体（规格 §4.1–§4.3 的可执行形态）─────────────────────────────────────────────
+
+/// 「累加器还是空的，第一条候选必须被收下」时喂给流入动作的那一格随机数
+/// （规格 §4.2 / §4.3 里 `Combine(state, cur, 0.5, …)` 的第三参；temporal 吃本帧那一条、
+/// spatial 的 Basic 吃中心那一条）。
+///
+/// 🔴 这不是一枚可调参数。空累加器的 `weightSum` 是 0，选中判据 `u·W < w`（`W` 加完之后比）
+/// 当场塌成 `0 < w` ⟹ 只要这条候选的权重增量为正，**任意** `u ∈ [0, 1)` 都判"换它"，
+/// 数值上完全等价；只有 `u = 1` 会翻面（`w < w` 恒假 ⟹ 第一条候选永远选不中，整个 reservoir
+/// 从此没有身份）。所以这一格要的只是"别让它落空"，写 0.5 是把这条意图写成一个字，
+/// 而不是在这里做随机选择 —— 真的随机选择由**后续**那些候选吃（它们吃的是像素/帧哈希流）。
+/// ⚠ 值不许动：本仓的逐位判据（同命令、多进程、同帧逐位相同）吃的就是"每个随机数都是一个字"，
+///   而两档实验臂的锚都含这两处调用点。要改这条规定就先去改规格 §4.2 / §4.3 的伪码。
+static const float kFirstCandidateRandom = 0.5;
 
 /// 收尾分母的下限（规格 §4.1 的 `max(t̂·M, 1e-6)`；`Close` 与 `ClosePairwise` 共用）。
 ///

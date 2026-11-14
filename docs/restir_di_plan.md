@@ -154,7 +154,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 | 点光能量模型 | `flux / dist²`（常见实现，规格 §2.6 的对照面） | `color·intensity·saturate(1−dist/range)`（`pbr.slang:160-172`、`rtgi_di_light.slang` Stage 1） | **刻意不同（本仓灯模型）** | `lights.slang` / `pbr.slang` / `fillLightData`；DI 采样函数与线性衰减同一式 | Stage 1 已有纯函数与测试 |
 | 灯 buffer 容量 | 标准场景 12 盏（bistro） | 前向 `kMaxLights = 8`；DI 独立 `kDiLightMaxLights = 16` | **架构/容量 scope 已处置**（DI 用独立 buffer 16） | `lights_schema.lua` / `frame_draw_list.cppm` / `vkresources_di_lights.cppm` | 已落地（2026-11-12） |
 | 初始采样 | local 8 + infinite 1 + env 1 + BRDF 1，含 MIS（§4.1） | DI 灯 buffer 的 16 槽 Uniform RIS（无 env/BRDF MIS）；GI 仍是 K=4 余弦候选 | **部分对齐（Stage 3a 起，4a 未变）** | `rtgi_di_initial.comp.slang`、`docs/restir_standard_adoption.md` §2 | Stage 4b/后续接 MIS/更多采样类 |
-| 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ 写空 reservoir，不存可见性）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
+| 可见性 | `enableInitialVisibility=true`（样本有效性）+ final 每帧追一根（**无复用窗口**） | DI：initial 追一根**样本有效性**射线（命中 ⟹ **保住候选数 `M`、只清样本**，不存可见性；2026-11-14 之前是"连 `M` 一起写 0"，规格 §4.1）；temporal/spatial 0 射线；final 对选中样本**无条件追恰好一根**。参考实现的可见性复用（reservoir 存可见性/屏幕距离/可见性年龄 + `maxAge 4`/`maxDistance 16` + `enableVisibilityShortcut`）**已删除（2026-11-13，规格 §9 第 31 行）**。**ray-traced bias correction 仍 blocked by previous TLAS** | **论文口径（已删除复用）** | `rtgi_di_initial.comp.slang`、`rtgi_di_final.comp.slang`、`rtgi_di_reservoir.slang`、`rgl/base/runtime_config*.cppm` | ray-traced 受 previous TLAS 约束 |
 | temporal 默认值 | 20 / Basic / 0.1 / 0.5 / permutation on / boiling on（0.2 ⟹ 41×） | 窗长 20、阈值 0.5 / 0.1、**单像素重投影**（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索）、**M 钳制**、**basic bias correction**。**无 boiling filter**（2026-11-13 删除；论文没有这条机制，规格 §9 第 30 行）、**无 permutation sampling**（随单像素重投影删除，规格 §9 第 29 行）、**无 pairwise MIS 于 temporal**（非默认 mode 在 spatial）、无 ray-traced 纠正（previous TLAS 约束）。 | **论文口径（与参考实现的 9 邻域/置换/沸腾不同 = scope cut）** | `rtgi_di_temporal.comp.slang`、`rtgi_di_reservoir.slang` | pairwise MIS 已在 4c-3b 作为 spatial 的非默认 mode 接上；ray-traced 仍 blocked by previous TLAS；要接回 firefly 抑制需先有本仓读数 + 能红的判据 |
 | spatial 默认值 | 1 样本 / 半径 32 / 0.1 / 0.5 / 材质相似 on / **biasCorrectionMode = Basic** | DI 4c-3b：1 样本 / 半径 32 / 0.5 / 0.1 / 完整材质相似；**biasCorrectionMode 默认 Basic**（两轮 `pi/piSum`），**Pairwise 作为可选 mode 已接**（`rtgi.di_pairwise=false` 默认，规格 §4.3 的两步 MIS 流 + 一份 pass 内过权记账）。**disocclusion boost / `discountNaiveSamples` 已删除（2026-11-13）**：邻居数恒 = `numSamples`，邻居只按表面/材质/有效性筛选；**`spatialDistance` 累加也已删除**（随可见性复用，规格 §9 第 31 行）。仍无 Jacobian（DI 不需要测度比）。GI spatial 是另一档 | **论文口径（邻居只按有效性筛选）+ 非默认 mode 可选（4c-3b）** | `rtgi_di_spatial.comp.slang`、`rtgi_di_reservoir.slang` | boost/discount 要接回需先有本仓读数 + 能红的判据 |
 | 历史 buffer 形态 | structured buffer 乒乓（3 个 reservoir buffer） | DI 4c-2：**五对** full-res **`rgba32_uint`** 纹理（initial / tmp / spatial / **shade 写回** / hist；UINT 是格式契约 —— 浮点图的 blit 不承诺位保持）+ 帧末 4 条 commit blit（reservoir 源 = **shade**）；两张图的通道布局 = 规格 §2.4（本仓自定：`res0` = 权重/身份、`res1 = (M, age, 0, 0)`、**无有效位**）。**不是** 3 缓冲下标轮转 | **架构等价，形态不同** | `render_graph_contracts.cppm`、`render_graph.cppm`（`kRtgiDiCommits`） | 保持 |
@@ -289,6 +289,22 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
      `historyLimit = maxHistoryLength · cur.M` 的 **M 钳制**承担。见 Stage 4c-2。
      ⚠ 2026-11-13 起 `age` 改为**样本年龄**，并新增本仓自定的 `kMaxSampleAge = 32` 上限
      （规格 §4.2 / §9 第 31 行）——那与这里当年那条"按 maxHistoryLength 拒绝"不是一回事。
+- **遮挡那一档：保 `M`、清样本（2026-11-14 改，规格 §2.4 / §4.1 / §4.2 / §7 / §10.2）**。
+  上面「做」那一段原来的写法是"选中样本被遮住 ⟹ 两张图写 `uint4(0,0,0,0)`"，也就是把候选数
+  和样本一起清零。这两件事其实不同轴：`M` 说的是"这块面积本帧数过几条候选"，样本说的是
+  "本帧有没有一条可用的"。合并的代价落在 temporal：它的 `historyLimit = 窗长 · cur.M` 与
+  bias correction 的 `t̂·cur.M` 都吃 `M`，于是一个"选中灯被遮住"的像素会把整条历史链每帧从头
+  重建（旧写法下 `historyLimit` 恒 0）。改后：initial 的遮挡分支编码一条"只有 `M`"的 reservoir
+  （`diReservoirCountOnly`，样本四格与 `age` 全 0），temporal 的入口判据相应从四条有效性换成
+  一条候选数判据（`diReservoirHasCandidates`）。**没有**放宽 `diReservoirIsValid`：spatial 与
+  final 仍然按四条拒这一档（拿 `lightIndex = 0` 去取一条不存在的灯 = 错画），而它进合并时权重
+  增量恰为 0、按严格小于的选中判据永远选不中自己 ⟹ 只有候选数流得过去。
+  ⚠ 一条连带后果：spatial Basic 第二轮的 `piSum += ps · 邻居.M` 现在会带上被遮挡邻居的 16
+  （旧口径恒 0）—— 那里"无效邻居也进分母"本来就是规定（规格 §7），变的只是那条邻居的 `M`。
+  判据：`tests/test_restir_gi.cppm` 的 DI 源树契约（initial 遮挡分支不许再写 `uint4(0,0,0,0)`、
+  temporal 只准问候选数、spatial/final 连 `diReservoirHasCandidates` 都不许出现）+
+  `tests/test_restir_gi_algebra.cppm` 的 op21 **sub 15**（"只有候选数"那条流唯一能吃真模块代数
+  的地方：它接到历史 / 首条随机数换值同解 / 两边都没选中时输出仍过不了 `diReservoirIsValid`）。
 - **首帧 / 换代保护**：temporal 每帧读四张历史图的 generation（与 `restir_temporal` 同一机制），
   首帧或任一代变 ⟹ push `historyValid = 0` ⟹ shader 原样写 cur。⚠ 不挡的话新分配 RT 的
   **未定义内容**会被当成合法历史（不崩、不报错，偶发一个垃圾样本）。

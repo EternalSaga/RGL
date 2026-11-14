@@ -335,6 +335,35 @@ SpatialBatch makeSpatialBatch(uint salt)
     return batch;
 }
 
+/// 越界坐标折回 `[0, extent)`：先绕 0 折（负半轴翻正），翻完还在上界之外就绕上界那条边
+/// 再折一次（规格 §3.3 的 `ReflectClamp`，两条链各持一份、逐字同形；同形这条由
+/// `tests/test_restir_gi.cppm` 的源树对账钉住 —— 两条链各写一份是**结构**，不许各写一套算术）。
+///
+/// 🔴 为什么是"折"而不是 `clamp`：`clamp` 会把整条出界带压到边界那一列上，于是一个像素周围
+/// **一圈**出界的邻居全都读**同一条** reservoir —— 同一条样本被 `MergeUpstream` 反复计入，
+/// `M` 和归一化的分母同时虚高，而且虚高多少**取决于半径**（半径越大、边上那列被复用的次数
+/// 越多）。折回把这条带摊到画面里的不同纹素上：每个邻居仍旧只读自己那一条。
+/// 代价说清：折回来的下标指的**不是**那个偏移本来想指的邻居，而是它的镜像位置 ⟹ 边框一圈的
+/// 邻居几何上错位一次反射。这里只保证**下标**落在图内，"那块面是不是同一块面"从来不由
+/// 夹回负责，而由 `surfaceAt` + 表面/材质匹配判据负责 —— 那两条才是"这条邻居能不能用"的判点。
+/// ⚠ 单次反射只在 `半径 < 边长` 时充分（半径 32、半分辨率宽 ≥ 320 ⟹ 余量一个量级）；真不够
+///   （极小窗口 + 手配大半径）时折完仍可能出界，那种下标一律被 `surfaceAt` 的边界判据拒掉。
+/// 逐值等价于"两个负向 `if` + 两个上界 `if`"那一串算术（`abs` = 绕 0 折，`v >= extent` 那支
+/// = 绕 `extent - 1` 折；折完仍为负的情形两边也给出同一个数），所以这条重写只动形状、不动数。
+int mirrorIntoExtent(int v, int extent)
+{
+    v = abs(v);
+    return (v < extent) ? v : (2 * extent - 1 - v);
+}
+
+/// 邻居下标 → 本 pass 那张图的范围内（extent 从 push 取：GI = 半分辨率边长，
+/// 同链的 DI 版 = 全分辨率边长，两条只有这两个字段名不同）。
+int2 clampNeighborToView(int2 nb)
+{
+    return int2(mirrorIntoExtent(nb.x, int(push.halfW)),
+        mirrorIntoExtent(nb.y, int(push.halfH)));
+}
+
 /// 第 i 个邻居的半分辨率像素下标（**永不越界**，见文件头「与规格的差异 ②」）。
 ///
 /// 两个部件各有单一出处（规格 §2.7 给半径、§3.3 给方向）：
@@ -355,18 +384,11 @@ int2 neighborPixel(int2 px, const SpatialBatch batch, uint i)
         + (1.0 - kNeighborSectorJitter) * 0.5 + kNeighborSectorJitter * jitter)
         / float(push.neighborCount));
     const float2 dir = float2(cos(turn * kTwoPi), sin(turn * kTwoPi));
-    int2 nb = px + int2(dir * (unitRadius * push.neighborRadius));
-
-    // 反射夹回（= 规格 §3.3 的 `ReflectClamp`，§7「邻居/历史像素越界」那一行的处置）。
-    // 不用 clamp 的理由就是规格 §2.7 末段那句：夹边会把**边上那一列**的 reservoir 复制给
-    // 一整圈邻居（重复计数），反射把重复打散到不同的面上。
-    if (nb.x < 0) nb.x = -nb.x;
-    if (nb.y < 0) nb.y = -nb.y;
-    const int w = int(push.halfW);
-    const int h = int(push.halfH);
-    if (nb.x >= w) nb.x = 2 * w - nb.x - 1;
-    if (nb.y >= h) nb.y = 2 * h - nb.y - 1;
-    return nb;
+    const int2 nb = px + int2(dir * (unitRadius * push.neighborRadius));
+    // 反射夹回（= 规格 §3.3 的 `ReflectClamp`，§7「邻居/历史像素越界」那一行的处置）：
+    // 为什么折回而不是 clamp、代价是什么，全在 `clampNeighborToView` / `mirrorIntoExtent` 那
+    // 两条的注释里（两条链同一份理由，只写一处）。
+    return clampNeighborToView(nb);
 }
 
 [shader("compute")]

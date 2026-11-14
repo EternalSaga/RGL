@@ -21,6 +21,12 @@
 // （`diReservoirIsValid`，即 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`）。
 // 邻居数恒 = `neighborCount`（默认 1）。
 //
+// ⚠ 「有效」在本 pass 是**着色资格**，不是"有没有候选数"：initial 的遮挡那一档（规格 §4.1 的
+// 保 `M` 清样本）会原样穿过 temporal 到这里，中心与邻居两侧都必须拒掉它（拿 `lightIndex = 0`
+// 去取灯、拿 `targetPdf = 0` 起算 `piSum` 都错）。唯一例外 = Basic 第二轮的 `piSum += ps · M`：
+// 那里的 `M` 就是候选数，无效邻居本来就进分母（规格 §7「DI 邻居 reservoir 无效」那一行），
+// 所以那一档**自 2026-11-14 起**会带上被遮挡邻居的 16（以前恒 0，因为旧 initial 连 `M` 一起清）。
+//
 // 参考实现在观察到画质问题之后补过两条**启发式**，本规格正文与公开论文都没有，已删除
 // （2026-11-13，判决与理由 = 规格 §9 第 26 行）：
 //   · **disocclusion boost**：中心 `M < targetHistoryLength` 时把邻居数提升到
@@ -182,17 +188,30 @@ int2 neighborOffset(uint startIdx, uint i)
     return int2(float2(off.offsetX, off.offsetY) * push.neighborRadius);
 }
 
-/// 把邻居下标反射夹回画面内（规格 §3.3 的 `ReflectClamp`，两条链同一条）。
-/// 单次反射在 `半径 < 画面宽` 时充分；仍出界由 `surfaceAt` 的边界判据兜住。
+/// 越界坐标折回 `[0, extent)`：先绕 0 折（负半轴翻正），翻完还在上界之外就绕上界那条边再折
+/// 一次。GI 链（`restir_spatial.comp.slang`）有一份**逐字同形**的副本，两条链各持一份是因为
+/// extent 从各自的 push 取（本链 = 全分辨率边长，GI = 半分辨率边长）；同形这条由
+/// `tests/test_restir_gi.cppm` 的源树对账钉住 —— 各写一份是结构，各写一套算术不是。
+///
+/// 🔴 为什么是"折"而不是 `clamp`：夹边会把整条出界带压到边界那一列上 ⟹ 一圈邻居读**同一条**
+/// reservoir，同一条样本被反复计入 `M` 与归一化的分母，重复的次数还随半径增长。折回把这条带
+/// 摊到画面里的不同纹素上，每个邻居只读自己那一条。
+/// 代价照说：折回来的下标指的不是那个偏移本来要指的邻居，而是它的镜像位置 ⟹ 边框一圈的邻居
+/// 几何上错位一次反射；折回只保证**下标**在图内，"那块面能不能用"从来由 `surfaceAt` 与
+/// 表面/材质匹配判据决定。
+/// ⚠ 单次反射只在 `半径 < 边长` 时充分；折完仍出界（极小窗口 + 手配大半径）时那种下标一律被
+///   `surfaceAt` 的边界判据拒掉，不会越界读图。
+int mirrorIntoExtent(int v, int extent)
+{
+    v = abs(v);
+    return (v < extent) ? v : (2 * extent - 1 - v);
+}
+
+/// 邻居下标 → 画面内（本 pass 全程全分辨率 ⟹ extent = `push.fullW/fullH`）。
 int2 clampNeighborToView(int2 nb)
 {
-    if (nb.x < 0) nb.x = -nb.x;
-    if (nb.y < 0) nb.y = -nb.y;
-    const int w = int(push.fullW);
-    const int h = int(push.fullH);
-    if (nb.x >= w) nb.x = 2 * w - nb.x - 1;
-    if (nb.y >= h) nb.y = 2 * h - nb.y - 1;
-    return nb;
+    return int2(mirrorIntoExtent(nb.x, int(push.fullW)),
+        mirrorIntoExtent(nb.y, int(push.fullH)));
 }
 
 [shader("compute")]
@@ -218,6 +237,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     g_diLights.GetDimensions(maxLights, stride);
     const DiReservoir self = diReservoirDecode(g_src0.Load(int3(p, 0)),
         g_src1.Load(int3(p, 0)));
+    // 🔴 中心这一条按「样本能不能用」判（**不是** temporal 那句「有没有候选数」）：initial 的
+    // 遮挡那一档（`M = 16`、样本四格全 0，规格 §4.1）会原样穿过 temporal 落到这里，而本 pass
+    // 要拿 `self.lightIndex` 去取灯、要拿 `self.targetPdf` 当 `piSum` 的初值 —— 用一条空样本
+    // 做这两件事都是错的，所以写零退出。邻居那两侧（Basic 的 RIS 与 pairwise）同一条判据。
+    // ⚠ 唯一放行的是 Basic 第二轮的 `piSum += ps · 邻居.M`：那里的 `M` 是本来的语义
+    //   （这块面积数过几条候选），无效邻居本来就进分母（规格 §7 那一行）。
     if (!diReservoirIsValid(self, maxLights))
     {
         g_outRes0[p] = uint4(0u, 0u, 0u, 0u);
@@ -332,11 +357,11 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // ── ① Basic：本像素自己（random = 0.5，规格 §4.3 的 `Combine(state, self, 0.5,
-    //    self.targetPdf)`）：从空累加器起，把 finalized 权重乘回原始权重和（与 temporal
-    //    的写法同一套，理由见 temporal 文件头）。
+    // ── ① Basic：本像素自己（第一条吃 `kFirstCandidateRandom`：累加器从空起，这一格只要求
+    //    "必选中"，规格 §4.3 的 `Combine(state, self, 0.5, self.targetPdf)`；把 finalized 权重
+    //    乘回原始权重和，与 temporal 的写法同一套，理由见 temporal 文件头）。
     DiReservoirStream stream = {};
-    stream.MergeUpstream(self, 0.5, self.targetPdf);
+    stream.MergeUpstream(self, kFirstCandidateRandom, self.targetPdf);
 
     // Basic bias correction 的两轮共享位：第一轮记录"通过表面/材质判据"的邻居（规格 §4.3 的
     // `cached` 掩码），以及 RIS 选中的是哪个邻居（-1 = 中心）。

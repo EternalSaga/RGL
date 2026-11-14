@@ -5,6 +5,11 @@
 //
 // **做**（规格 §4.2 的 `temporal`：时域复用）：
 //
+//   ⓪ 入口只问「本帧这块面**数过候选没有**」（`cur.M > 0`，`diReservoirHasCandidates`），
+//      一条都没数过才写空 reservoir。⚠ 这一格**不问**「样本能不能用」（那是
+//      `diReservoirIsValid`）：initial 的遮挡那一档（规格 §4.1）交来的正是「`M` = 全部灯槽、
+//      样本四格全 0」这条流，而下面 ③ 的窗长与 ④ 的 `piSum` 都吃那个 `M` —— 在入口按有效性
+//      早退就等于让这些像素的历史窗口每帧从 0 重建。逐条理由 = `temporalResample` 的入口注释。
 //   ① 用 `readTaaPrevViewProj()` 把当前世界点重投影到上一帧，得到 `prevPos`；
 //   ② **唯一候选 = `prevPos`**：这就是论文口径 —— backward motion vector 指向上一帧的
 //      **同一个像素**，表面匹配通过就复用它的 reservoir。表面匹配（法向 ≥ 0.5 且线性视深
@@ -76,6 +81,9 @@
 // 理由 = 自证口径：**历史无效那一档必须与 Stage 3b 逐位等价**（同一个 finalized 估计量）。
 // 若这里也跑一遍 combine+bias-corrected finalize，`raw → raw/(t·M) → ·(t·M) → /(t·M)` 会引入
 // 额外舍入，"等价"就只剩"近似"。这几支是唯一的逐位保证点，别顺手统一成一条路。
+// ⚠ 这几支**不筛样本**：initial 交来的"只有候选数"那条流（规格 §4.1）在历史接不上时也照原样
+//   写进 `tmp`。这不是漏判 —— 本 pass 的读者是 spatial，它按 `diReservoirIsValid` 拒这种流；
+//   这里再判一次就是第二个真相源，而"这条样本能不能拿来用"从来不是 temporal 的决定。
 //
 // ## 🔴 两处已知偏离（别读成"已完全对齐"）
 //
@@ -222,7 +230,15 @@ DiReservoir temporalResample(int2 p)
     g_diLights.GetDimensions(maxLights, stride);
     const DiReservoir cur = diReservoirDecode(g_curRes0.Load(int3(p, 0)),
         g_curRes1.Load(int3(p, 0)));
-    if (!diReservoirIsValid(cur, maxLights))
+    // 🔴 入口只问「本帧这块面**数过候选没有**」（`cur.M > 0`），不问「样本能不能用」。
+    // 差别落在 initial 的遮挡那一档（规格 §4.1：保候选数、清样本）：那条 reservoir 样本四格全 0
+    // 而 `M = 16`，按 `diReservoirIsValid` 判就得早退，于是这些像素的 `historyLimit = 窗长·cur.M`
+    // 塌成 0、bias correction 的 `t̂·cur.M` 也塌成 0 —— 历史窗口每帧从空重建，正是这一档要消掉的
+    // 行为（2026-11-14 之前就是那样写的）。这里**不**放宽 `diReservoirIsValid`：它是"样本能不能
+    // 拿来用"的读端契约，那条判据在本 pass 仍然管着 `hist`（下面那支），在 spatial / final 管着
+    // 着色路径。样本四格全 0 的这条流进 `MergeUpstream` 时权重增量恰为 0，而选中判据是严格小于
+    // ⟹ 它**只**把 `M` 交进候选池、永远选不中自己（规格 §1.2 那条判据 + 本仓 op21 sub 15 的数值锚）。
+    if (!diReservoirHasCandidates(cur))
     {
         const DiReservoir empty = {};
         return empty;
@@ -320,9 +336,10 @@ DiReservoir temporalResample(int2 p)
     const float temporalP = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material);
 
     // ── ⑤ 合并 + basic bias correction（规格 §4.2）──
-    // `random = 0.5`（规格 §4.2：`Combine(state, cur, 0.5, cur.targetPdf)`，cur 是"当前帧这一条流"）。
+    // 第一条（本帧这一条）吃 `kFirstCandidateRandom`：累加器还是空的，这一格只要求"必选中"，
+    // 不是随机数（等价性见 leaf 里那条常量的注释；规格 §4.2 的 `Combine(state, cur, 0.5, …)`）。
     DiReservoirStream stream = {};
-    stream.MergeUpstream(cur, 0.5, cur.targetPdf);
+    stream.MergeUpstream(cur, kFirstCandidateRandom, cur.targetPdf);
     const bool selectedPrevious = stream.MergeUpstream(hist, u01(hashU(salt)), tHist);
     // `pi` 的默认 = 被选样本在**当前**面上的 target；历史被选中时换成它在**上一帧**面上的
     // target（`temporalP`）。`piSum` = 当前面贡献（t̂·M_cur）+ 上一帧面贡献（temporalP·prevM）。

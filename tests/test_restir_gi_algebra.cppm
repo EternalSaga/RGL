@@ -178,6 +178,9 @@ constexpr uint32_t kDiResShrink = 11;       // 候选数因子（规格 §4.3 �
 constexpr uint32_t kDiResShare = 12;        // 平衡份额（规格 §4.3 的 balance heuristic）
 constexpr uint32_t kDiResMergeRaw = 13;     // 流进一条原始候选（规格 §4.1）
 constexpr uint32_t kDiResPairwiseSeq = 14;  // 中心样本 + 0/1 个合格邻居的 pairwise 序列（§4.3）
+// temporal 的合并序列（规格 §4.2 第 ⑤ 步）。🔴 2026-11-14 新增：本档的 A 侧允许是
+// 「只有候选数」那一档（规格 §4.1 的 initial 遮挡产物），它是那条状态唯一的数值落点。
+constexpr uint32_t kDiResTemporalSeq = 15;
 
 /// op13/op14/op17 的输出**不是** reservoir 语义（那几条 op 没有 reservoir），按测试 shader
 /// 文件头那张表逐槽摆：[0..3]（或 [0..4]）是各自的量 + "跑过了"标记，其余恒 0，[15] = 1。
@@ -702,6 +705,34 @@ DiResSpec cpuDiClosePairwise(DiResSpec r, uint32_t countedNeighbors) {
     r.weightSum = r.weightSum
         / std::max(r.targetPdf * static_cast<float>(std::max(1u, countedNeighbors)), 1e-6f);
     return r;
+}
+
+/// temporal 的合并序列镜像（规格 §4.2 的第 ⑤ 步；op21 sub 15 的期望值出处）。
+/// 顺序与生产逐字同：空累加器 → 先吃本帧那一条（首条随机数 = `firstRandom`）→ 再吃历史
+/// （随机数 = `histRandom`、在当前面上的 target = `tHist`）→ 组装 `pi` / `piSum` → 收尾。
+/// `prevM` = **钳制后**的历史候选数（生产里由 `historyLimit = 窗长 · cur.M` 算出来，这里当输入；
+/// 本镜像不重算那条 `min`，那是上面 ③ 的事）。
+struct DiTemporalSeqResult {
+    DiResSpec r{};
+    bool selectedCur = false;
+    bool selectedHist = false;
+    float pi = 0.0f;
+    float piSum = 0.0f;
+};
+
+DiTemporalSeqResult cpuDiTemporalSeq(const DiResSpec& cur, const DiResSpec& hist,
+    float firstRandom, float histRandom, float tHist, float temporalP, float prevM) {
+    const auto stepCur = cpuDiMergeUpstream(DiResSpec{}, cur, firstRandom, cur.targetPdf);
+    const auto stepHist = cpuDiMergeUpstream(stepCur.r, hist, histRandom, tHist);
+    DiTemporalSeqResult out;
+    out.selectedCur = stepCur.selected;
+    out.selectedHist = stepHist.selected;
+    // `piSum` = 当前面贡献（被选样本的 t̂ · cur.M）+ 上一帧面贡献（temporalP · prevM）；
+    // 两条各乘完再相加（与生产同一结合顺序）。
+    out.pi = out.selectedHist ? temporalP : stepHist.r.targetPdf;
+    out.piSum = stepHist.r.targetPdf * cur.M + temporalP * prevM;
+    out.r = cpuDiCloseBiasCorrected(stepHist.r, out.pi, out.piSum);
+    return out;
 }
 
 /// `diReservoirEncode` 的观测分量（op21 的 pack 子模式逐个交回；按 §2.4 的通道表手算）。
@@ -2504,6 +2535,107 @@ TEST_CASE("restir gi shader 代数：DI reservoir 按规格 §2.4 的六字段�
         // 阳性锚点 + 可分辨性：canonicalCredit 确实被累加；换 nn 结果必须变。
         REQUIRE(a.canonicalCredit > 0.0f);
         REQUIRE(std::abs(a.weightSum - b.weightSum) > 1e-6f);
+    }
+
+    // ── sub 15：temporal 的合并序列（规格 §4.2 第 ⑤ 步）──
+    // 🔴 这一档是「只有候选数」那条流（initial 的遮挡产物，规格 §4.1）**唯一**的数值落点：
+    //   initial 本体要 TLAS + G-buffer，探针进不去，那边只有源树判据；这里能吃真模块的代数，
+    //   所以下面四档把那条流的全部后果各钉一件事：
+    //     ① 它自己不占选中位（选中判据是严格小于 ⟹ 权重增量 0 永远不比赢），
+    //     ② 它把 `M` 交进候选池（`historyLimit` / `piSum` 因此拿到 16 而不是 0 —— 本刀的目的），
+    //     ③ 首条候选的随机数换值（0 / 0.5 / 0.999）交出**同一张**结果 ⟹ `kFirstCandidateRandom`
+    //       是"必选中"的写法而不是调参（规格 §4.2），
+    //     ④ 两边都没选中时，输出**仍然**过不了 `diReservoirIsValid`、只过 `diReservoirHasCandidates`
+    //       ⟹ spatial / final 照旧拒它（放宽的只有 temporal 的入口，不是有效性本身）。
+    {
+        // 手算全部用二进制可精确表示的数（权重增量 75、piSum 274、分母 411 都是整数），
+        // 这样期望值是**算出来的**而不是拟合出来的。
+        const DiResSpec countOnly{/*lightIndex=*/0u, /*u=*/0.0f, /*v=*/0.0f, /*weightSum=*/0.0f,
+            /*M=*/16.0f, /*targetPdf=*/0.0f, /*age=*/0u};
+        const DiResSpec curValid{/*lightIndex=*/7u, 0.0f, 0.0f, /*weightSum=*/0.2f,
+            /*M=*/16.0f, /*targetPdf=*/0.5f, /*age=*/0u};
+        const DiResSpec hist{/*lightIndex=*/3u, 0.0f, 0.0f, /*weightSum=*/0.25f, /*M=*/200.0f,
+            /*targetPdf=*/2.0f, /*age=*/6u};   // age = 6：生产里 temporal 已把它 +1 过
+        const auto addTemporal = [&](const char* name, const DiResSpec& cur, const DiResSpec& h,
+                                     float firstRandom, float histRandom, float tHist,
+                                     float temporalP, float prevM) {
+            const auto st = cpuDiTemporalSeq(cur, h, firstRandom, histRandom, tHist, temporalP,
+                prevM);
+            Case c;
+            c.name = name;
+            c.op = kOpDiReservoir;
+            c.selectedTargetPdf = static_cast<float>(kDiResTemporalSeq);
+            c.random = histRandom;
+            c.targetPdf = tHist;
+            c.numerator = temporalP;
+            c.denominator = prevM;
+            setBase(c, cur);
+            c.a.pos = {cur.u, cur.v, firstRandom};  // A.pos.z = 首条候选的随机数
+            setIncoming(c, h);
+            const bool valid = st.r.M > 0.0f && st.r.targetPdf > 0.0f && st.r.weightSum > 0.0f
+                && st.r.lightIndex < kDiTestMaxLights;
+            c.expected = {static_cast<float>(st.r.lightIndex), st.r.weightSum, st.r.M,
+                st.r.targetPdf, static_cast<float>(st.r.age), st.selectedCur ? 1.0f : 0.0f,
+                st.selectedHist ? 1.0f : 0.0f, valid ? 1.0f : 0.0f,
+                st.r.M > 0.0f ? 1.0f : 0.0f, st.pi, st.piSum, 0.0f, 0.0f, 0.5f, 0.0f, 1.0f};
+            cases.push_back(c);
+            return st;
+        };
+        // ①② 本帧被遮挡（count-only）而历史可用 ⟹ **接到历史**：身份 = 历史那条灯（3）、
+        //    M = 16 + 200、pi = temporalP（上一帧那个面上的 target）。
+        const auto occluded = addTemporal("temporal 序列（本帧只有候选数 + 历史可用）",
+            countOnly, hist, 0.5f, 0.4f, 1.5f, 1.25f, 200.0f);
+        REQUIRE(occluded.selectedCur == false);            // ① 它自己不占选中位
+        REQUIRE(occluded.selectedHist == true);
+        REQUIRE(occluded.r.lightIndex == 3u);              // 样本身份来自历史
+        REQUIRE(occluded.r.targetPdf == 1.5f);             // 在当前面上现算的那个 t̂
+        REQUIRE(occluded.r.M == 216.0f);                   // ② 本帧的 16 条候选进了池子
+        REQUIRE(occluded.pi == 1.25f);
+        REQUIRE(occluded.piSum == 274.0f);
+        REQUIRE(std::abs(occluded.r.weightSum - 93.75f / 411.0f) <= 1e-6f);
+        // ③ 首条候选的随机数换值 ⟹ 逐槽同值（`kFirstCandidateRandom` 不是旋钮）。
+        const auto first0 = addTemporal("temporal 序列（首条随机数 0）",
+            countOnly, hist, 0.0f, 0.4f, 1.5f, 1.25f, 200.0f);
+        const auto first999 = addTemporal("temporal 序列（首条随机数 0.999）",
+            countOnly, hist, 0.999f, 0.4f, 1.5f, 1.25f, 200.0f);
+        for (const auto& other : {first0, first999}) {
+            REQUIRE(other.selectedCur == occluded.selectedCur);
+            REQUIRE(other.selectedHist == occluded.selectedHist);
+            REQUIRE(other.r.lightIndex == occluded.r.lightIndex);
+            REQUIRE(other.r.weightSum == occluded.r.weightSum);   // 位相同（同一条式子）
+            REQUIRE(other.r.M == occluded.r.M);
+            REQUIRE(other.piSum == occluded.piSum);
+        }
+        // 对照档：本帧**有**样本时首条必选中（selectedCur = true），而权重和里带着它自己那一份
+        // ⟹ 上面那条"不占选中位"不是本档恒真的（真随机数换 0.4 之外也会改结果）。
+        const auto withSample = addTemporal("temporal 序列（本帧有样本 ⟹ 首条选中）",
+            curValid, hist, 0.5f, 0.4f, 1.5f, 1.25f, 200.0f);
+        REQUIRE(withSample.selectedCur == true);
+        REQUIRE(withSample.r.M == occluded.r.M);                  // M 与档无关
+        REQUIRE(std::abs(withSample.r.weightSum - occluded.r.weightSum) > 1e-4f);
+        // ④ 两边都给不出权重（历史的样本在当前面上 target = 0）⟹ 谁都没选中：输出仍是
+        //    "只有候选数"（M = 216），`isValid` 假、`hasCandidates` 真。
+        const auto nothing = addTemporal("temporal 序列（两侧权重都是 0 ⟹ 只留候选数）",
+            countOnly, hist, 0.5f, 0.4f, 0.0f, 1.25f, 200.0f);
+        REQUIRE(nothing.selectedCur == false);
+        REQUIRE(nothing.selectedHist == false);
+        REQUIRE(nothing.r.lightIndex == 0u);
+        REQUIRE(nothing.r.weightSum == 0.0f);   // 收尾的"分母 0 ⟹ 恰为 0"那一支（§9 第 16 行）
+        REQUIRE(nothing.pi == 0.0f);
+        REQUIRE(nothing.piSum == 250.0f);        // 只剩上一帧面那一格（1.25 · 200）
+        REQUIRE(cases[cases.size() - 1].expected[7] == 0.0f);  // diReservoirIsValid ⟹ 假
+        REQUIRE(cases[cases.size() - 1].expected[8] == 1.0f);  // diReservoirHasCandidates ⟹ 真
+        // 本档必须把具名常量的值原样交回（[13] = 0.5）：改 leaf 里那个字 ⟹ 五条期望一起红。
+        // 范围按**本档实际加的条数**取（写死条数 = 加一条用例就把别人家的槽位卷进来判，
+        // 本轮第一次跑就是这么红的：sub 14 的期望向量 [13] 是 0）。
+        const size_t firstTemporalSeq = cases.size() - 5;
+        for (size_t i = firstTemporalSeq; i < cases.size(); ++i) {
+            // 先确认"这几条确实是我这一档"（写死条数会把别人家的期望向量卷进来判 —— 本轮第一次
+            // 跑就是这么红的：sub 14 的 [13] 是 0，多算一条就把它的向量拖进来了）。
+            REQUIRE(cases[i].op == kOpDiReservoir);
+            REQUIRE(cases[i].selectedTargetPdf == static_cast<float>(kDiResTemporalSeq));
+            REQUIRE(cases[i].expected[13] == 0.5f);
+        }
     }
 
     for (const Case& c : cases)
