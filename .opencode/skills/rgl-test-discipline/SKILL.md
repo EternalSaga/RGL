@@ -1,6 +1,6 @@
 ---
 name: rgl-test-discipline
-description: 写/评审单元测试的硬纪律——阳性锚点、反向用例、确定性（Lcg 写死种子）、变异测试与「变异红线」声明、教训「沉淀地址」裁决、断言独立于实现、判据工具自检、modules 环境坑。触发词：写单测、加测试用例、doctest、变异、阳性锚点、沉淀地址、断言、测试红、Lcg、测试有效性。凡在 tests/ 新增或修改用例、给当前任务文档收账教训、给"测试是否有效"下结论前必读。
+description: 写/评审单元测试的硬纪律——阳性锚点、反向用例、确定性（Lcg 写死种子）、变异测试与「变异红线」声明、**变异测试的加载机制（lua_cpp / 只重编 entry SPV / Boost.DLL）**、教训「沉淀地址」裁决、断言独立于实现、判据工具自检、modules 环境坑。触发词：写单测、加测试用例、doctest、变异、变异测试、阳性锚点、沉淀地址、断言、测试红、Lcg、测试有效性、变异重编译、Boost.DLL、dlopen、SPV 重编、编译时间。凡在 tests/ 新增或修改用例、给当前任务文档收账教训、给"测试是否有效"下结论前必读。
 ---
 
 # 写测试的硬纪律
@@ -105,6 +105,62 @@ description: 写/评审单元测试的硬纪律——阳性锚点、反向用例
   断言写不出来的才准留纯文档）。文档只记录不阻止，防线是测试和护栏。
   **DOC 的落点 = 当前任务文档**（全局调试历史已删，2026-10-08）；被实测推翻的旧教训**直接删**，
   不留"旧结论 + 更正注记"双层 → skill `rgl-doc-placement` §教训怎么写。
+
+### 变异测试的加载机制（2026-11-14：别把变异做成重编译）
+
+**先按被测目标选机制；"重建整个测试二进制"是最后手段，不是默认。** 判据 = 这个变异要证明
+"哪条判据能红"；能红的对象不同，加载方式就不同：
+
+| 变异目标 | 默认机制 | 代价 / 边界 |
+|---|---|---|
+| 数据 / 参数 / 判据表 | **lua_cpp**（阶梯 1/3 → skill `rgl-lua-pilot`） | 零编译；只搬数据，不为变异给逻辑加 Lua 消费者 |
+| **shader 函数体 / 常量** | **只重编消费它的那个 entry 的 SPV** | 一次 slangc + 跑测试二进制；不改 C++、不跑 `just reflect` |
+| C++ 纯逻辑 | 单 TU 小测试程序；函数本来就在可加载单元里才用 **Boost.DLL** | 一个小 TU；插件只对"本来就是插件形态"的代码成立 |
+| 契约 / 绑定 / push 布局 / schema | `just reflect` + 全量构建 | 贵，但这是契约变更，不是变异测试 |
+
+**Slang 没有"只编 import 的那一份再链接"**：每个 entry 把 import 的模块**整体编进自己的
+SPIR-V**。`-emit-ir` 只缓存前端，entry 的 codegen 仍然要跑。所以便宜的单元是 **entry**，
+不是被 import 的那个文件。
+
+**shader 变异的快速回路**（确切 flags 从 `build/build.ninja` 的 custom command 抄，别手写；
+下面是 `tests/shaders/restir_gi_algebra.comp.slang` 的实测形状）：
+
+```bash
+cp rgl/shaders/<unit>.slang /tmp/<unit>.bak     # 不带 -p，别保留 mtime
+# <改 shader>
+slangc tests/shaders/<probe>.comp.slang \
+  -target spirv -capability spvDescriptorHeapEXT -profile sm_6_6+spirv_1_6 \
+  -fvk-use-scalar-layout -I tests/shaders -I rgl/shaders \
+  -o build/tests/generated_shaders/<probe>.comp.spv
+sha256sum build/tests/generated_shaders/<probe>.comp.spv   # 必须与变异前不同
+build/tests/rgl_tests --test-suite=gpu -tc="<用例名>*"
+cp /tmp/<unit>.bak rgl/shaders/<unit>.slang
+# <同一条 slangc>；重跑基线断言全绿
+```
+
+- 测试二进制在运行时 `ifstream` 读 `RGL_TEST_SHADER_DIR` 下的 SPV（`tests/test_restir_gi_algebra.cppm`），
+  所以换 SPV 不需要重编 C++。
+- 引擎侧同理：只重编受影响 entry 的 `build/rgl/generated_shaders/*.spv`，再跑 imgqa；
+  它的过期守卫按 mtime 比，重编过就放行。
+- **只对 body/常量成立**：动绑定/push/schema 会让反射与描述符错位，必须 `just reflect` + 全量。
+- 绕过 `just reflect` 时 `rgl/generated/reflection_manifest.txt` 是旧的；测试二进制不读它，所以无害，
+  但工装**必须断言 SPV 的哈希/mtime 真的变了**，否则拿旧 SPV 读出假绿。
+
+**Boost.DLL 的实测结论**（`script_spike` + 2026-11-14 临时根验证）：
+
+- vcpkg port = `boost-dll`（1.91；会顺带把 `boost-headers` 从 1.86 拉到 1.91）。
+- 1.91 默认**不再纯头文件**：加 `-DBOOST_DLL_USE_STD_FS` 才回到头文件模式，否则要链
+  `boost_filesystem`。
+- 宿主 exe 必须 `-Wl,--export-dynamic` 导出模块符号；插件经 BMI `import` API，运行时
+  `boost::dll::shared_library(..., rtld_now | rtld_local).get<T()>` 解析到宿主。
+  最小验证 = `script_spike` 的 Boost.DLL 版，round-trip 133 PASS。
+- **它只替代"C++ 纯逻辑且函数已在可加载单元里"这一档**：对 shader 变异没用（SPV 不是 C++
+  符号），对编进 exe 的 C++20 模块也没用（模块不能 dlopen），除非先把函数抽成带稳定 C ABI
+  的 so、让生产也走它——那是为测试改架构。
+
+**串行独占**：变异工装必须一条链一把锁。两条链同时跑会撞 `just build` 与 `pgrep rgl`，
+读数和构建都会作废（2026-11-14 C2 实测两次）。这与上面 ④「还原后重跑基线」是同一条纪律的
+两个面。
 
 ## 负知识的作用域（登记反模式 / 作废结论）
 
