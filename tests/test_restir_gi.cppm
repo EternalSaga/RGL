@@ -203,6 +203,22 @@ module;
  *   · 盒顺手长进 `rtgi_atrous` / `rtgi_upsample` → ⑧ 红（本刀只改一条 pass）
  *
  * 实测红点数与命令 → `docs/nrd_shape_plan.md` §0.5「B：空间邻域包围盒」那节的变异表。
+ *
+ * ## 「nrd 自研尾历史判据源树契约」那批锚点的变异红线（2026-11-14 相机跳切那一刀）
+ *
+ * 被测那一行住在 `RtgiNrdTemporal::record`（要 VkDevice 才跑得起来 ⟹ `just test` 拿不到函数本体），
+ * 所以判据打在源文本上；**没有**抽纯函数配真值表——真值表测的是 `a && b && c` 的语义（编译器的活），
+ * 而本刀的实际失效形态是**调用点少喂一个操作数**，真值表对它全绿。算子本身用 `countAll("&&") == 2`
+ * 钉住，否则 `&& cameraOk` 写成 `|| cameraOk` 时"三个操作数都在"会全绿。
+ *
+ *   · 把 `.historyValid` 改回 `(frameIndex > 0u && histSameImage)` → ① 的 `cameraOk` 那条红
+ *     **且**反向那条红（旧式的 `histSameImage)` 紧跟闭括号）
+ *   · 把 `&& cameraOk` 换成 `|| cameraOk` → ① 的算子条红（`&&` 只剩一枚 + 出现 `||`）
+ *   · 把 `cameraOk` 写成常量 / 另造一份阈值 → ② 红（取值行不再含 `sceneData` / `nrdCamera()`）
+ *   · 顺手给 temporal 的 bindings 表加 `sceneHeader`（"接相机位"走成"绑描述符"）→ ③ 红，
+ *     外加 `tests/test_compute_bindings.cppm` 那条「temporal 不该 import scene」
+ *   · 端到端跳切的**图像**读数：今天**没有**（`temporal-tail --motion step` 的超阈值跳切被工具守卫
+ *     拒跑）⟹ 这批锚证明的是"接线在、操作数齐、算子对、没多绑描述符"，不证明"跳切画面变好了"。
  */
 export module test_restir_gi;
 
@@ -4656,6 +4672,74 @@ TEST_CASE("nrd 自研尾邻域盒源树契约：界来自空间邻域 / 钳在 l
 		CHECK_MESSAGE(!body.empty(), "读不到 " << other << "（本条会在空串上恒真）");
 		CHECK_MESSAGE(clean, "邻域盒漏进了 " << other << "（本刀只改 temporal 一条 pass）");
 	}
+}
+
+// ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────
+//
+// ## 为什么这条只能是源树对账
+// 被钉的那一行住在 `RtgiNrdTemporal::record`，而这个函数要一个 VkDevice 才跑得起来（绑 shader
+// object、发 dispatch）⟹ `just test` 拿不到它的本体。它在**画面上的失效形态**（相机跳切那一帧把
+// 另一个视图当"同一视图的上一帧"混进 EMA）要有端到端跳切场景才看得见，而 `temporal-tail --motion
+// step` 的超阈值跳切被 imgqa 守卫拒跑（→ docs/nrd_shape_plan.md）⟹ 今天写不出图像级判据。
+// 先例 = 上面 ⑤′/⑤″：没有设备判据时退而钉源树，但**必须能红**（下面逐条标了删掉什么会红）。
+//
+// ## 为什么不抽纯函数配真值表
+// 真值表测的是 `a && b && c` 的语义 = 编译器的活；本刀的实际失效形态是**调用点少喂一个操作数**
+// （把 `cameraOk` 删掉），真值表对它**全绿**。算子本身另用 `countAll("&&") == 2` 钉住：否则
+// `&& cameraOk` 写成 `|| cameraOk` 时"三个操作数都在"照样全绿，而后者是"任一成立就丢历史"——
+// 静止长跑里每帧都可能作废，是反方向的同一个病。
+TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳切三条缺一即红") {
+	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
+	CHECK_MESSAGE(impl.find("void RtgiNrdTemporal::record(") != std::string::npos,
+		"读不到 rtgi_nrd_impl.cppm 的 RtgiNrdTemporal::record（判据会在空串上恒真）");
+	// 只准管 record 的函数体：同文件里 pack / unpack 的 record 与三个构造体都不许污染这条判据
+	// （按签名切体，先例 = 「restir 节点体的输入名单」那条）。
+	const std::string body = functionBody(impl, "void RtgiNrdTemporal::record(");
+	REQUIRE_MESSAGE(!body.empty(), "切不到 RtgiNrdTemporal::record 的函数体");
+
+	// ① 组合那一行：三个操作数**必须同时在**，而且必须是**两个 `&&`**。
+	const std::string combo = lineWithToken(body, ".historyValid =");
+	REQUIRE_MESSAGE(!combo.empty(), "record 里找不到 `.historyValid =` 那一行");
+	CHECK_MESSAGE(combo.find("frameIndex") != std::string::npos,
+		"首帧那半条没了（换代判据在构造期就记了基准，第 0 帧没有上一帧）：" << combo);
+	CHECK_MESSAGE(combo.find("histSameImage") != std::string::npos,
+		"generation 换代那半条没了（resize 后把未定义内容当历史）：" << combo);
+	CHECK_MESSAGE(combo.find("cameraOk") != std::string::npos,
+		"相机跳切那半条没了 = 本刀修的病（跳切帧把另一个视图当历史混进 EMA）：" << combo);
+	// 算子也钉（见上面文件头那条变异红线：`&&` → `||` 时"操作数都在"会全绿）。
+	CHECK_MESSAGE(countAll(combo, "&&") == 2, "组合不再是两枚 `&&`：" << combo);
+	const bool noOr = combo.find("||") == std::string::npos;
+	CHECK_MESSAGE(noOr, "组合里出现了 `||`（那是「任一作废就丢历史」，反方向的同一个病）：" << combo);
+	// 反向半边：两操作数的旧式（`histSameImage` 紧跟闭括号）不许回来。只判"含 cameraOk"的话，
+	// 有人把整行改回旧式、另塞一个没人读的 cameraOk 局部量，① 的三条都还能过。
+	const bool noLegacy = combo.find("histSameImage)") == std::string::npos;
+	CHECK_MESSAGE(noLegacy, "两操作数的旧式历史判据回来了：" << combo);
+
+	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（= 真 NRD 那条路读的同一个位，
+	//    `rtgi_nrd_external_impl.cppm` 的 `resetHistory`），而不是在节点体里另造一份跳切阈值——
+	//    那是同一个算法的第二份真相（两份阈值迟早对"什么算跳切"给出不一致的答复）。
+	const std::string camLine = lineWithToken(body, "cameraOk =");
+	REQUIRE_MESSAGE(!camLine.empty(), "record 里找不到 `cameraOk =` 那一行");
+	const bool fromScene = camLine.find("sceneData") != std::string::npos
+		&& camLine.find("nrdCamera()") != std::string::npos
+		&& camLine.find("historyValid") != std::string::npos;
+	CHECK_MESSAGE(fromScene,
+		"cameraOk 不是 SceneDataService::nrdCamera().historyValid（本尾与真 NRD 必须吃同一个位）："
+		<< camLine);
+
+	// ③ 🔴 这一刀的**边界**：接的是 CPU 侧那一位，**不是**给 temporal 绑 scene data 描述符。
+	//    走错成后者的两种现场：① 多映射一条 SPV 里没声明的描述符 = VVL 报布局不符（响亮，但要
+	//    真设备）；② 顺手把 shader 改成 import scene = `tests/test_compute_bindings.cppm` 那条
+	//    「temporal 不该 import scene」红。这里补第三道：装配体里连"取头区槽"这个动作都不许出现，
+	//    在 `just test`（无设备、毫秒级）就拦住，不必等 VVL。
+	const std::string ctor = functionBody(impl, "RtgiNrdTemporal::RtgiNrdTemporal(");
+	REQUIRE_MESSAGE(!ctor.empty(), "切不到 RtgiNrdTemporal 的构造函数体");
+	const bool noHeaderSlot = ctor.find("headerSlot") == std::string::npos;
+	const bool noSceneHeader = ctor.find("sceneHeader") == std::string::npos;
+	CHECK_MESSAGE(noHeaderSlot,
+		"temporal 的装配体里出现 headerSlot（本 pass 不领 scene data 描述符）");
+	CHECK_MESSAGE(noSceneHeader,
+		"temporal 的装配体里出现 sceneHeader（SPV 里没有这条声明，多映射 = 布局不符）");
 }
 
 // ── ReSTIR DI 的源树契约（initial/temporal/spatial/final/leaf；不跑 GPU 也要红）──────────────

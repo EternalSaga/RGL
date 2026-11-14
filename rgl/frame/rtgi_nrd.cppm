@@ -66,7 +66,8 @@ import rlstd;
 import rlvk;
 import vk_device;            // DeviceContext（raii device）
 import vk_resources;         // Resources（descriptor heap 尺寸 + compute 访问日志）
-import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
+import scene_data;           // SceneDataService：pack 吃 headerSlot（scene.slang 的 binding 22），
+                             // temporal 吃 CPU 侧的 nrdCamera().historyValid（相机跳切判据）
 import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
 import render_graph;         // kRtgiNrd* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
 import compute_registry;     // ComputePassBody（本模块三个类实现的接口）
@@ -160,6 +161,15 @@ private:
  * （真 confidence / 上一帧法向 / mvZ / 邻域 clamp）**全部住在 shader 里**，本类只负责：领槽、
  * 烘 mapping、填那四格 push、每帧判一次历史能不能用。把任何一条判据挪到 C++ 侧 = 同一个
  * 算法两份真相，而 shader 那份还会因为"看起来没人读配置"而被当成活的。
+ * ⚠ 上面那句「判据住在 shader 里」管的是**逐像素**的 disocclusion 与混合权重；「**整条历史这一帧
+ * 还能不能用**」从来就在 C++ 侧（generation 换代判据就是），本类新读的相机跳切位属于后者——
+ * 它不是一个算法的第二份实现，它就是那条判据唯一的那一份（真 NRD 那条路吃的是同一个位，
+ * 见 `rtgi_nrd_external_impl.cppm` 的 `resetHistory`）。
+ * 🔴 **不绑 scene data 描述符**：本 pass 的 SPV 里没有 `sceneHeader`（`rtgi_nrd_temporal.comp.slang`
+ *   文件头那条性质，机器判据 = `tests/test_compute_bindings.cppm` 的「不该 import scene」）。
+ *   相机跳切只以 **CPU 侧**的 `sceneData.nrdCamera().historyValid` 进来（首帧 / resize / 跳切
+ *   三种形态都体现在那一个 bool 里），叠加到 generation 判据上再写进已有的 push `historyValid`
+ *   ——**不新增任何绑定**，也因此门开的画面与"绑了 sceneHeader"是两条不同的路，别混着说。
  * 🔴 本类**不**给二阶矩单独立一个 alpha、一条判据或一个 n（shader 里两条矩共用同一个 `if` 块、
  *   同一个 alpha、同一个 n）：那样「m1 混了几帧」与「m2 混了几帧」变成两个独立自由度，
  *   p99 的读数就说不清是哪条改的。
@@ -172,13 +182,16 @@ public:
 	 * @param rtCache      RT 缓存（pack 四张的采样槽 + `rtgi_fixed2` 的采样槽 +
 	 *                     三条输出 accum / accum2 / len 的存储槽 + **三张**历史
 	 *                     hist / hist2 / hist_len 的采样槽与 generation）
+	 * @param sceneData    scene data 服务，**只用它的 CPU 侧相机快照** `nrdCamera().historyValid`
+	 *                     （首帧 / resize / 相机跳切三种形态合成的一位）；本类不领它的
+	 *                     `headerSlot()`、SPV 里也没有 `sceneHeader`（见类注释那条 🔴）
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		vk::Extent2D renderExtent, bool enabled);
+		SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled);
 
 	/**
 	 * 录一次 dispatch。
@@ -187,6 +200,13 @@ public:
 	 * 判换代：**任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧
 	 * 历史不可用，push 里的 `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支
 	 * 同时把 n 记成 1，于是下一帧的爬坡从头开始）。首帧（frameIndex 0）同理。
+	 * 🔴 第三条**同样置 0** 的形态 = **相机跳切 / 瞬移**（读 `sceneData.nrdCamera().historyValid`，
+	 *   CPU 侧一位，不占描述符）。缺它的现场不是"画面糊一下"：本帧的屏幕系与上一帧根本不是同一个
+	 *   视图，而 temporal 只吃 pack 的 velocity 做重投影，跳切那一帧的 velocity 里没有这个位移量
+	 *   ⟹ 另一个视图的历史被按"同一视图的上一帧"混进来（能量叠加 / 拖影）。真 NRD 那条路一直有
+	 *   这一条（`resetHistory = firstFrame || !cam.historyValid`），本尾是补齐它，不是新语义。
+	 *   ⚠ 这一位**不门控 `aa`**：`nrdHistoryValid` 走 `taaHistoryUsable(enabled=true, …)`
+	 *   （`rgl/frame/ecs_impl.cppm`），aa=off 下照样逐帧算，所以静止机位下它恒 true（除首帧）。
 	 * 为什么三枚必须一起判：shader 里两条矩共用同一个 `if` 块、而第六刀的 n 也在同一个块里读，
 	 * 只判两枚的话第三枚换代那一帧会把 m1 与 m2（同帧）和一个来自已作废旧图的 n 混进同一个 alpha。
 	 * @param cmd     本帧命令缓冲（录制期）
@@ -207,6 +227,13 @@ private:
 	 * 不发任何 Vulkan 调用，「门关 = 零设备调用」这条判据不受影响（逐字同 `RtgiTemporal`）。
 	 */
 	RenderTargetCache& rtCache;
+	/**
+	 * scene data 服务（`record` 每帧只读 `nrdCamera().historyValid` 这一位 CPU 侧布尔）。
+	 * 🔴 **不是**描述符来源：本类不领 `headerSlot()`，SPV 里也没有 `sceneHeader`（类注释那条 🔴）。
+	 * 引用成员在成员初始化列表里绑，早退之前就已绑好——与上面 `rtCache` 同一句理由，
+	 * 「门关 = 零设备调用」这条判据不受影响。
+	 */
+	SceneDataService& sceneData;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/**

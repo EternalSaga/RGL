@@ -194,8 +194,9 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 }
 
 RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
-	RenderTargetCache& rtCache, vk::Extent2D renderExtent, bool enabled)
-	: rtCache(rtCache) {
+	RenderTargetCache& rtCache, SceneDataService& sceneData, vk::Extent2D renderExtent,
+	bool enabled)
+	: rtCache(rtCache), sceneData(sceneData) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上。
 	// ⚠ 引用成员 `rtCache` 在**早退之前**就已绑好——那只是绑引用，不发 Vulkan 调用。
 	if (!enabled)
@@ -284,6 +285,9 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	// 🔴 本 shader **不 import scene**（viewZ 由 pack 算好交过来、重投影吃的是 pack 已换算成 UV
 	//   的位移）⟹ SPV 里没有 sceneHeader(22)，mapping 表就少一条。**多映射一条没声明的描述符 =
 	//   VVL 报布局不符**（先例 = restir_spatial 那条「少见的两条」），所以这里不能照 pack 抄。
+	// ⚠ 本类构造参数里的 `sceneData` **不在这张表里**：它只在 `record` 里被读一个 CPU 侧 bool
+	//   （相机跳切位）。判据 = `tests/test_compute_bindings.cppm` 那条「temporal 不该 import scene」，
+	//   所以"接了相机跳切"与"给 temporal 绑 sceneHeader"是两件事，后者会让这条当场红。
 	// 历史**排在最后**（与图侧那条输入边的顺序同源：跨帧读排在最新写之后，barrier 链才成立）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_radiance", HeapSlot{inSlots[0]}},
@@ -350,13 +354,32 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 		histGenerations[i] = generation;
 	}
 
+	// ── 相机跳切 / 瞬移（CPU 侧一位，**不占描述符**）──
+	// 真 NRD 那条路一直有它（`resetHistory = firstFrame || !cam.historyValid`），本尾此前只判
+	// 换代与首帧 ⟹ 跳切那一帧把**另一个视图**当成"同一视图的上一帧"混进来（能量叠加 / 拖影）：
+	// temporal 的重投影只吃 pack 的 velocity，而 velocity 里从来没有这个跳切位移量。
+	// 这一位的来源含首帧 / resize / 跳切三种形态（判据本体 = `base/taa_jitter.cppm::
+	// taaHistoryUsable`，`enabled` 写死 true ⟹ **不随 aa 开关**，静止机位下除首帧外恒 true）。
+	const bool cameraOk = sceneData.nrdCamera().historyValid;
+	// 🔵 **诊断行**（不是产品日志）：只在「相机位说历史不可用，而 generation 与帧号都说可用」时
+	//   出声。正常静止档**一次都不该出现**；出现到刷屏 = 这一位的来源错了（历史被整条关掉，
+	//   现场正是格式失配那条"换代判据恒失效"的同形病）。resize 那一帧会合法地出一行。
+	if (auto* logger = RLLogger::getInstance(); logger && !cameraOk && frameIndex > 0u)
+		logger->info("rtgi: nrd_shape temporal 历史作废 frame={} histSameImage={} "
+			"cameraHistoryValid={}（换代与首帧之外的作废只能来自相机跳切；静止长跑里这行不该反复出现）",
+			frameIndex, histSameImage, cameraOk);
+
 	const RtgiNrdTemporalPush push{
 		.halfW = halfExtent.width,
 		.halfH = halfExtent.height,
-		// 首帧（frameIndex 0）没有上一帧；换代帧的新图没内容。两者都让 shader 走「只用本帧」那条
-		// 分支（这就是 shader 侧不需要第三态的原因）。⚠ 与 restir 那边不同，本枚 push 里**没有**
-		// frameIndex：temporal 的 shader 里没有随机数、没有邻域起点，帧号不进任何数值路径。
-		.historyValid = (frameIndex > 0u && histSameImage) ? 1u : 0u,
+		// 首帧（frameIndex 0）没有上一帧；换代帧的新图没内容；相机跳切帧的上一帧是**另一个视图**。
+		// 三条任一成立都让 shader 走「只用本帧」那条分支（这就是 shader 侧不需要第三态的原因）。
+		// 🔴 三条必须**同时**在：少了 `cameraOk` 就是本刀修的病；少了 `histSameImage` 会在 resize
+		//   后把未定义内容当历史。机器判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾历史判据」
+		//   那条源树锚（删掉任一个操作数即红，实测）。
+		// ⚠ 与 restir 那边不同，本枚 push 里**没有** frameIndex：temporal 的 shader 里没有随机数、
+		//   没有邻域起点，帧号不进任何数值路径（它只在这里当一次"是不是第 0 帧"）。
+		.historyValid = (frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
 		.pad0 = 0u,  // 保留格，本刀恒 0（⚠ 第六刀的 history length **没**用这一格：它是逐像素量，
 					 // 只能住纹理 `rtgi_nrd_len` / `rtgi_nrd_hist_len`，push 一格装不下一张图）
 	};

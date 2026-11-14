@@ -523,8 +523,33 @@ A1 方差界、A2 时域 confidence、A′ σ 单一来源三次都退回之后�
 目前只有源树文本级；before 只有 1 个样本（after 2 个）。读数明细 → §6.1.0.6。
 
 **下一步**（不在这把刀里）：① 上一帧法向历史（temporal 的去遮挡判据现在用**当前帧**法向在
-`prevPx` 的值，`kNormalThreshold` 因此松到 0.9）；② 相机跳切重置（自研尾的 `historyValid`
-只判 generation，真 NRD 那条路还判 `cameraJumps`）。两条都对着"移动态能量叠加"。
+`prevPx` 的值，`kNormalThreshold` 因此松到 0.9）；② ~~相机跳切重置~~ **已于 2026-11-14 接上**：
+`RtgiNrdTemporal` 的构造多收一个 `SceneDataService&`，`record` 里 push 的 `historyValid` 变成
+`frameIndex > 0 && histSameImage && sceneData.nrdCamera().historyValid` 三条合取（与真 NRD 那条
+`resetHistory = firstFrame || !cam.historyValid` 吃**同一个位**，来源 `ecs_impl.cppm` 的
+`taaHistoryUsable(enabled=true, …)`，**不随 aa 开关**）。**不新增 shader 绑定**：SPV 里仍无
+`sceneHeader`，那一位只走已有的 push。判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾历史判据
+源树契约」（三个操作数 + 两枚 `&&` + 来源那一行 + 装配体里不许出现 `sceneHeader`/`headerSlot`，
+删掉 `cameraOk` 即红，实测读数见本节末）。🔴 **端到端跳切的图像读数仍未验**：量具造不出那条激励
+（`temporal-tail --motion step` 的超阈值跳切被 imgqa 守卫拒跑），所以今天证明的是"接线在、判据齐"，
+不是"跳切画面变好了"。
+
+**这一条的实测读数**（2026-11-14，全部落盘 `/tmp/opencode/nrd_cam/logs/`，机器 = strixhalo-gentoo /
+AMD Radeon 8060S）：
+
+| 项 | 命令 | 读数 |
+|---|---|---|
+| 门关三枚锚 | `just shot --start-frame 64` ×（三档 ×2 独立进程） | `a7f66306a94ffb6e` / `eb35e367f7de1fc7` / `54ce5bd9e64d16ef` **全部逐位复现**（`anchors.txt`，6/6）⟹ 那三档 `nrd_shape` 都是关的，锚不动是结构必然，只证明"门关没被改坏" |
+| 门开静止档 | `just smoke --set rtgi.restir=true --set rtgi.nrd_shape=true` | PASS `errors=0`（`warnings=1` = 既有的天空亮格/美术灯方向不一致）；**新加的诊断行 0 次**（`engine_nrdon.log`）⟹ 这一位**没有**把正常帧的历史关掉 |
+| 门开跳变激励 | 同上 + `--set camera:frame_yaw=1.0`（≈57°/帧 > `cameraJumps` 的 45°） | PASS `errors=0`；诊断行 **14 次**，每条都是 `histSameImage=true` 而 `cameraHistoryValid=false`（`engine_nrdon_yaw.log`）⟹ generation 完全看不出问题的纯跳变激励下，这一位逐帧把历史关掉。**这是日志读数、不是图像读数** |
+| 变异（源树锚只读文本，不必重编） | 删 `&& cameraOk` / 改 `\|\| cameraOk` / `cameraOk = true` | 分别 **3 / 2 / 1** 条断言红（`mut1.log`、`mut2.log`、`mut3.log`）；删操作数那档跑全量 = 1329 例里**只**红本用例（3 断言，`mut1_full.log`）⟹ 判据只咬该咬的地方 |
+| 门禁 | `just test` / `just test-gpu` / `just gates` | 1251 例 / 520265 断言（新增本用例 = +1 例 / +15 断言）· 78 例 / 36157 断言 · 五步全绿（`GATES_EXIT=0`；第五步的门开逐位锚 `a7f66306a94ffb6e` 一并复现） |
+
+🔴 **本刀自己撞到的教训（写不出断言，就近记这里）**：那条诊断日志的格式串我写成 `cameraHistoryValid={{})`
+（多一个 `}`），静止档跑 8 帧**一次都没执行到那一行**所以全绿；换成跳变激励后第一次真格式化就在
+`record` 里抛 `unmatched '}' in format string`，引擎 255 退出。⟹ **加"只在异常分支出声"的日志时，
+必须顺手造一次激励让它真出声**，否则那行日志本身就是没跑过的代码——而它恰恰是唯一会在那个时刻
+执行的路径。修好后的跳变档就是这条的复现命令（上表第三行）。
 
 ### 下一步（按顺序，不跳步）
 
@@ -742,7 +767,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 | material demodulation | specular 用 `DemodulateSpecular`，合成时乘回 albedo/specularF0；diffuse 的 `Lambert` 是去 albedo 的 BRDF 因子 | 两路都在 `restir_resolve` 里用**同一个样本的 BRDF** 拆出：diffuseDemod（不含 albedo）/ specularDemod（除 F0）；unpack 用逐像素 albedo/F0 乘回（`rtgi_nrd_external_unpack.comp.slang`） | **已对齐（2026-11-11；半分辨率 remod 边缘待修）** | 高：原先 NRD 在带 albedo 的域里滤波，颜色被抹灰 |
 | hit distance | `REBLUR_FrontEnd_GetNormHitDist` 用真实 diffuse/spec hitT + viewZ + roughness | `restir_resolve` 用被选中 final 样本到接收面的距离 + `nrdNormHitDist`（`rtgi_nrd_shape.slang`，默认 A=3/B=0.1/C=20）；写 `rtgi_fixed2.a`，两路共用 | **已接（2026-11-11）** | 高：不再用 0.5 占位；specular 的命中距离/跟踪仍需 confidence 才稳 |
 | confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（`nrd_backend_dispatch.cppm:86`）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient）。⚠ 自研尾这边 2026-11-14 也试过一版**时域**梯度 confidence，同样被读数否决并回退（§6.1.0.5）；那与本行的 `IN_DIFF/SPEC_CONFIDENCE` 不是同一个消费者，别混；两版**都已回退**，树里没有 confidence | 中：历史响应性靠 NRD 内部 anti-lag |
-| history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（`rtgi_nrd_external_impl.cppm`） | **已接（第一版）** | 低：跳切不再拖影；判据 = 新增 `rtgi_nrd_external` 的 reset 真值（尚无跳切读数） |
+| history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（`rtgi_nrd_external_impl.cppm`）。**同一个位自 2026-11-14 起也喂自研尾**（`RtgiNrdTemporal::record` 的 `historyValid` 三条合取，只走 push、不绑描述符） | **已接（第一版 + 自研尾 2026-11-14）** | 低：跳切不再拖影；判据 = 两条尾各一条源树锚（`test_restir_gi.cppm`）+ 自研尾那条运行期诊断行（**尚无跳切图像读数**） |
 | hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（`nrd_backend_dispatch.cppm`） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
 | denoising resolution | 标准集成示例的 NRD 输入走渲染分辨率 | pack/adapter/NRD 全部半分辨率；unpack 用全分辨率 albedo remod ⟹ 边缘暗斑。2026-11-12 full-res remod v1/v2（含材质权重）尝试被读数否决（p99.9 3.15→4.78/4.81、暗边缘像素未减少），未落地 | **架构 + scope**（本仓 GI 信号本来就是半分辨率；要全分辨率得改信号链/加 edge-local 判据后重做 full-res NRD） | 高：当前 split/demod 的暗斑即由此而来 |
 | denoising range | `1000.0f`（NRD 官方集成示例） | 固定 `1.0e4f`（`rtgi_nrd_external_impl.cppm:152`） | **参数偏离** | 低：远场景可能提前失效；没有按场景 far 推导 |

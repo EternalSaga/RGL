@@ -236,10 +236,12 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 				"（本构建没有 NRD SDK / 节点体；出厂默认 RGL_NRD=OFF）");
 #endif
 		} else {
-			// temporal 只要 RT 缓存的槽（四张输入 + 一张历史 + 一张输出），不碰 G-buffer、不碰 scene
-			// data——它的 SPV 里连 sceneHeader 都没有（`rtgi_nrd_temporal.comp.slang` 文件头那条）。
+			// temporal 只要 RT 缓存的槽（四张输入 + 三张历史 + 三张输出），不碰 G-buffer；它的 SPV
+			// 里连 sceneHeader 都没有（`rtgi_nrd_temporal.comp.slang` 文件头那条）。给它 sceneData
+			// **只为** CPU 侧的相机跳切位 `nrdCamera().historyValid`（叠加到 push 的 historyValid 上），
+			// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
 			computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
-				swapchain.getRenderExtent(), /*enabled=*/true),
+				sceneData, swapchain.getRenderExtent(), /*enabled=*/true),
 				std::string{kRtgiNrdTemporalPassName});
 			computeRegistry.add(std::make_unique<RtgiNrdUnpack>(device, resources, rtCache,
 				swapchain.getRenderExtent(), /*enabled=*/true),
