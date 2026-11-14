@@ -87,3 +87,7 @@ add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，
 # just build-tools 显式构建；依赖红线 = 不链引擎，见其 CMakeLists 头注释）
 add_subdirectory(meshlet_pack)
+# mutation：Boost.DLL 变异工装（host 探针 + 只链 rlbase 的单 TU 插件；EXCLUDE_FROM_ALL 继承
+# 本目录，`just mutation` 显式构建）。独立子目录的判据 = 依赖方向：它不吃 slang/inja/lua_core，
+# 插件也不许链 rgl_tests（链了就等于把"快"的来源删掉）——见其 CMakeLists.txt 头注释与 README。
+add_subdirectory(mutation)

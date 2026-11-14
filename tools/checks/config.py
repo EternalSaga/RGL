@@ -44,7 +44,7 @@ DEFAULT_IMPL_THRESHOLD = 100
 # 历史包袱，不是范例；工具不进样式面 = 会烂（与"不进 build-tools 就没人发现编译红"同一条教训）。
 # **Doxygen 规则不纳入工具侧**：imgqa 的注释是散文式不是 Doxygen 式，套 doc 规则 =
 # 265 条 d2/d4/d6 噪声（打印 helper 各缺 5 份注释），main.py 的 doc 段跳过工具单元。
-TOOL_UNIT_PREFIXES = ("tools/imgqa/", "tools/meshlet_pack/")
+TOOL_UNIT_PREFIXES = ("tools/imgqa/", "tools/meshlet_pack/", "tools/mutation/")
 TOOL_UNIT_SUFFIXES = (".cpp", ".h")
 
 # 工具侧阈值：起步与 rgl 现值对齐，但**各写一份**（后续单独收紧工具侧时不牵动 rgl，

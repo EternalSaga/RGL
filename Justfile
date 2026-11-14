@@ -281,6 +281,20 @@ build-tools:
     just tools-check
     just checks
 
+# 变异工装（Boost.DLL 插件路径，2026-11-15 从 mut_boost_spike 搬进仓库）：改一处 C++ →
+# 只重编插件那一个 TU → 秒级出「哪条断言为哪个变异变红」。为什么这条回路成立、它快在哪
+# → tools/mutation/README.md（**先读「边界」一节**：红的对象是探针进程，不是 rgl_tests、
+# 不是引擎；所以它不进 gates，也不替代任何 tests/ 文件）。
+#   just mutation                              跑 9 条示例变异整轮（含两道护栏自检）
+#   just mutation -- --list                    列出变异与各自预期红的 (列,断言)
+#   just mutation -- --only M6 --repeat 3      只跑模块体变异，取三把读数
+#   just mutation -- --baseline                只重编 + 跑基线（确认工装自己没坏）
+# 台账（红/绿 + build_ms/host_ms 同一行）→ build/tools/mutation/mutation_ledger.tsv
+# 刻意不并进 just gates / tools-check：它的价值是"随手可跑"，挂进门禁就会有人为了绿而改预期。
+mutation *ARGS="":
+    @cmake --build {{ BUILD }} --target rgl_mutation rgl_mutation_taa
+    @python "{{ WORKSPACE }}/tools/mutation/mutate.py" --build-dir "{{ BUILD }}" {{ ARGS }}
+
 # 分层测试覆盖量具（债-15）：rlbase/rlgfx/rlscene/rlframe 哪些模块有 tests/ 消费者。
 # **只出数不裁决**：没有阈值、永远不会"红"，补谁不补谁是人的裁决（口径 direct/offline 的
 # 唯一真相源 = tools/checks/coverage_layers.py 的模块 docstring，本文不抄）。
