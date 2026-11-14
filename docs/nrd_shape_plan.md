@@ -158,7 +158,9 @@
   第四刀起 motion `.xy` 是 `velocity.frag` 的真 MV（`deriveVelocityField` 的第二来源 =
   `rtgi.nrd_shape`，`aa=off` / `taa` 下也有速度场；只含相机运动 + 场景自旋 + 渲染原点差，
   无逐物体运动），`.z` 仍是假 0（NRD 在 `motionVectorScale.z = 0` 时自算 `mv.z`，不读它）。`rtgi_nrd_temporal` 的 EMA 是 `alpha = max(alphaBase, 1/n)`（第六刀起带逐像素
-  history length 爬坡，`n ≤ 10`；`alphaBase` 今天恒 0.1 ⟹ 稳态 alpha 与爬坡前是**同一个 float**），
+  history length 爬坡，`n ≤ 10`；`alphaBase` 今天恒 0.1 ⟹ 稳态 alpha 与爬坡前是**同一个 float**；
+   2026-11-14 在这条 pass 上试过**方差界**与**时域 confidence** 两刀，两刀都被读数否决、
+   代码已全部回退 ⟹ 今天仍是"历史直接混进来"（负结果与读数 → §6.1.0.5）），
   m1/m2 共用同一条 disocclusion/alpha/n，帧末三条 commit；à-trous 的 m1/m2/round0 prev 都读
   temporal 输出（m2 = rgba32f，len = rgba16f）。
 - 已修：round0 `g_m1` 换成 `nrd_accum` 时 `g_prev` 必须同步，否则中心 tap 的亮度项误杀、
@@ -220,6 +222,69 @@
 - **保留的改动**：`restir_resolve` 的 DEP 补登 `rtgi_nrd_shape`（`e0a5e65`），只修构建依赖
   （改 `rtgi_nrd_shape.slang` 时 resolve SPV 不重编，gate-on smoke 会误报陈旧 SPV）。
 
+### 2026-11-14 自研补齐 A：variance clip + 时域 confidence（**两刀都试过、两刀都已回退**）
+
+只改自研尾、没接厂商库。**现场**：`rgl/` 与 `tests/` 已全部还原到 `349006cf`，树里**不留**
+任何这一刀的代码、常量、纯函数或判据（本仓不许"未使用但已测"的死代码）。留这一节是因为
+**两刀的负读数本身是资产** —— 下一条动这条 pass 的刀必须先读它，别把同两条路再走一遍。
+
+**试过什么**（式子留在这里，重做时不必重新推）：
+
+- **A1 = 邻域 clamp 的第一版（逐像素方差界）**：混历史之前把 `g_history` 那一格钳进
+  `[cur − k·σ, cur + k·σ]`（逐通道），`σ = sqrt(max(m2 − m1², 0))` 吃**本帧**两条矩，`k = 3.0`。
+  接线点在 `rtgi_nrd_temporal` 的 `if (mvOk && depthOk && normalOk)` 块内、两个 `lerp` **之前**；
+  二阶矩那条**不**跟着钳（否则 `var = m2 − m1²` 的口径被自己钳小，p99 的读数掺两件事）。
+- **A2 = 时域 confidence**：`conf = saturate(1 − 2·最坏通道 |hClamped − cur|/(σ + 1e-3))`，
+  `alphaBase = lerp(0.25, 0.1, conf)`（Slang 只认 `lerp`，`mix` 编译不过），并删掉乘 pack 那枚
+  假 1.0 的 `guides0.z`；二阶矩仍共用同一个 alpha。
+
+**读数**（三档、同一批构建；全表 → §6.1.0.5）：
+
+| 轴 | A1 相对改前 | A2 相对 A1 |
+|---|---|---|
+| 静态 p99 / p99.9 / 低频 W8max / 相邻帧 | **全变差** +13% / +42% / ×2.8 / +15% | 继续变差（p50 再 ×2.3、相邻帧再 +63%） |
+| 运动 P1 边缘带残差 / S1 整帧噪声 | **变差** +17% / +11% | 继续变差 |
+| 运动 S2 边宽（防"糊掉的改善"那列） | 3.995 → 3.887 px（更锐 ⟹ 前面的差不是换来"更糊"） | 3.887 → 3.519 px |
+| **拖影（这两刀的目标）** | 阶跃 AUC 1.531 → 1.526（**−0.3%，在对照臂 N0 自己 1.529–1.531 的跨批散布里 = 读不出**） | 1.526 → 1.507（−1%，同一量级） |
+
+**两条死因**（这条是这一节的存在理由；两条都指向"σ 这个量现在不可用"，不是"clamp 这个概念不行"）：
+
+- **A1 死于 σ 的口径**：σ 由 **fp16 的 `cur`**（`rtgi_fixed` = rgba16_sfloat）与 **fp32 的 `m2`**
+  （`rtgi_fixed2` = rgba32_sfloat）相减得到 `m2 − cur²`。收敛像素上 `var·weightSum²` 本来就小，
+  而 fp16 舍入给 `cur²` 带来的误差是 `~2·O²·2⁻¹¹` 量级、**符号随那一格的舍入方向摆** ⟹
+  差的符号是随机的，`max(0,·)` 把一部分真方差直接抹成 0 ⟹ **方差盒塌成一点** ⟹ 那格每帧被改成本帧
+  = 时域累积作废。症状形状与此完全吻合：p50 只 +7%，而尾部与低频炸掉（p99.9 +42%、W8max ×2.8）
+  = "大面积像素不再累积"，不是"少数离群格被裁"。⚠ 同一个差 `à-trous` 也在吃（它的 σ_l），
+  但那里只决定边缘停止权重、不决定"历不混"，所以那边没暴露。
+- **A2 死于分子的尺度**：`|hClamped − cur|` 里历史是 ~10 帧的加权均值、本帧是 1 帧，
+  两者之差的**期望尺度天然 ≈ 1 个本帧 σ**，与"历史对不对"这件事基本无关；`kConfK = 2.0`
+  在 ratio ≥ 0.5 就把 conf 打到 0 ⟹ 静态下**大部分像素 conf 恒 0**，A2 于是约等于
+  "把稳态 alpha 从 0.1 抬到 0.25"（读数证实：p50 0.126 → 0.293、相邻帧 0.072 → 0.116）。
+  这与 2026-11-12 那版**空间**梯度 confidence 是同一个病的两面：分子里混着单帧噪声，
+  空间版混空域噪声、时域版混时域噪声，两者都把"噪"读成"历史不可信"。
+
+**判据的去向**：探针 op22（8 档，直测真模块）与 `test_restir_gi.cppm` 的源树锚点（37 断言）
+随代码一起删了 —— 纯函数不在场，判据留着就是给不存在的契约站岗。**它们当时真红过**，
+变异实测记录留在 §6.1.0.5（`kClipSigma=0` 红 1 / `lerp` 改回吃 `h.rgb` 红 2 / m2 跟着钳红 2 /
+方差盒写成单侧红 1 / 半宽写成 `k·σ²` 只有探针红）。重做时那批用例可以照抄，不必再验一遍判据有效性。
+
+**下一步（两选一，顺序由主 agent 定；不要先扫 `kClipSigma`）**：
+
+1. **先修 σ 的单一来源**（A1 重做的前提）。候选：`restir_resolve` 把**逐像素方差**直接写进
+   `rtgi_fixed2.a`（自研尾那一格今天恒 0），temporal 读它而不是用 fp16 的 m1 反解。
+   `.a` 的消费面已现查：自研尾分支里写者只有 `restir_resolve:454`（`g_out2[px] = float4(O*O + var*varScale, 0.0)`），
+   读者是 `rtgi_nrd_temporal` 的 `g_moments`（整条 float4 lerp 进 accum2，今天 `.a` 两边都是 0）与
+   `rtgi_atrous` 的 `g_m2`（**只取 `.rgb`**）—— 也就是说这条候选**技术上通**；
+   ⚠ 代价是 `rtgi_fixed2` 这张附件在**三档尾**里有三种 `.a` 语义（自研尾 = 方差 / 真 NRD 尾 =
+   normHitDist / 门关对照 = 0），而"尾相关语义"这件事此前只写在 `kRtgiFixed2Name` 的注释里、
+   没有机器判据 —— 要动就得连那条注释与按名断言一起加，否则就是把第三种语义藏进一张看起来
+   只有一种语义的图（`AGENTS §项目哲学` 第 1 条）。
+2. **先做空间核**（§0.5 原第 4 条）：邻域包围盒 clamp + 颜色校正。它的判据**不依赖**上面那个
+   fp16/fp32 之差（邻域统计本来就要在 shader 里现算），所以是更稳的一刀；而且它才是
+   "遮挡边缘拖影"的正主 —— 本轮另一条物证是：**这台阶跃量具对去噪尾几乎不敏感**
+   （N1−N0 只差 0.3%），所以无论走哪条，**先把拖影判据本身做灵敏**（加大阶跃幅度、
+   或换 `--motion camera` 的稳态份额），否则下一刀照样读不出结论。
+
 ### 下一步（按顺序，不跳步）
 
 1. ~~`render_graph.cppm` 契约常量拆分~~ **已完成**：新分区 `render_graph:contracts`，
@@ -230,8 +295,13 @@
    **剩余**：mvZ 接 `nrd_hist.a − viewZ`；逐物体运动（债-35 另一半）未接。
 3. ~~history length~~ **已接（第六刀）**：`alpha = max(alphaBase, 1/n)`、`n ≤ 10`、逐像素 ping-pong
    （`rtgi_nrd_len` / `rtgi_nrd_hist_len` / `rtgi_nrd_commit_len`），稳态那格一字未动。
-   **剩余 = confidence / 邻域 clamp**：confidence 仍假 1（`alphaBase` 恒 0.1）；先量均值偏暗
-   （0.15–0.65 LSB）是否来自历史拒绝/边缘，再决定是否接 clamp。不要先调 alpha 稳态。
+   **confidence / 邻域 clamp 两刀于 2026-11-14 都试过、都被读数否决并全部回退**（今天仍是
+   `alphaBase` 恒 0.1 + 历史不钳）。两条死因与可复用的式子/判据 → §0.5「2026-11-14 自研补齐 A」
+   与 §6.1.0.5；均值偏暗那条已按 §6.1.0.3 收口（别拿 clamp 去修显示域均值）。
+   🔴 下一刀**不是扫阈值**，而是二选一：① 先修 σ 的单一来源（候选 = 把逐像素方差写进
+   `rtgi_fixed2.a`，`.a` 消费面已现查、技术上是通的，代价见那一节）；② 先做空间核
+   （邻域包围盒 + 颜色校正，判据不依赖那个 fp16/fp32 之差）。**两条之前都要先把拖影判据做灵敏**
+   （本轮实测这台阶跃量具对去噪尾只有 0.3% 的分辨率）。
 4. **spatial kernel**：仍是 5×5×3 轮、固定 step；RELAX-like 的 3×3 变半径是后一步。先确认
    temporal+m2 读数稳定，再换核。
 5. **真 NRD 接线（第一版已完成，2026-11-11）**：vendor + descriptor-set 后端 + 资源池/描述符/
@@ -424,7 +494,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 | diffuse/specular 输入 | 两张信号 `IN_DIFF/IN_SPEC_RADIANCE_HITDIST` | `restir_resolve` split 模式写两路 demodulated 信号（`rtgi_fixed` / `rtgi_fixed2.rgb`）；adapter 转两张 YCoCg | **已对齐（2026-11-11）** | 高：原先没有 specular 通道 |
 | material demodulation | specular 用 `DemodulateSpecular`，合成时乘回 albedo/specularF0；diffuse 的 `Lambert` 是去 albedo 的 BRDF 因子 | 两路都在 `restir_resolve` 里用**同一个样本的 BRDF** 拆出：diffuseDemod（不含 albedo）/ specularDemod（除 F0）；unpack 用逐像素 albedo/F0 乘回（`rtgi_nrd_external_unpack.comp.slang`） | **已对齐（2026-11-11；半分辨率 remod 边缘待修）** | 高：原先 NRD 在带 albedo 的域里滤波，颜色被抹灰 |
 | hit distance | `REBLUR_FrontEnd_GetNormHitDist` 用真实 diffuse/spec hitT + viewZ + roughness | `restir_resolve` 用被选中 final 样本到接收面的距离 + `nrdNormHitDist`（`rtgi_nrd_shape.slang`，默认 A=3/B=0.1/C=20）；写 `rtgi_fixed2.a`，两路共用 | **已接（2026-11-11）** | 高：不再用 0.5 占位；specular 的命中距离/跟踪仍需 confidence 才稳 |
-| confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（`nrd_backend_dispatch.cppm:86`）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient） | 中：历史响应性靠 NRD 内部 anti-lag |
+| confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（`nrd_backend_dispatch.cppm:86`）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient）。⚠ 自研尾这边 2026-11-14 也试过一版**时域**梯度 confidence，同样被读数否决并回退（§6.1.0.5）；那与本行的 `IN_DIFF/SPEC_CONFIDENCE` 不是同一个消费者，别混；两版**都已回退**，树里没有 confidence | 中：历史响应性靠 NRD 内部 anti-lag |
 | history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（`rtgi_nrd_external_impl.cppm`） | **已接（第一版）** | 低：跳切不再拖影；判据 = 新增 `rtgi_nrd_external` 的 reset 真值（尚无跳切读数） |
 | hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（`nrd_backend_dispatch.cppm`） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
 | denoising resolution | 标准集成示例的 NRD 输入走渲染分辨率 | pack/adapter/NRD 全部半分辨率；unpack 用全分辨率 albedo remod ⟹ 边缘暗斑。2026-11-12 full-res remod v1/v2（含材质权重）尝试被读数否决（p99.9 3.15→4.78/4.81、暗边缘像素未减少），未落地 | **架构 + scope**（本仓 GI 信号本来就是半分辨率；要全分辨率得改信号链/加 edge-local 判据后重做 full-res NRD） | 高：当前 split/demod 的暗斑即由此而来 |
@@ -541,7 +611,8 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
     射线就拿不到；🔴 也**不许**拿 viewZ 冒充（那是相机到表面的距离，不是表面到命中的距离）。
   - **假 confidence = 1.0**：guides0.z。真 confidence 要「本像素本帧有多少独立样本」这类量
     （trace 的 spp / 方差）。它今天唯一的作用是让 temporal 的 `alpha = clamp(kAlpha·confidence,…)`
-    有格可乘 ⟹ **alpha 今天恒等于 0.1**，那条乘法是接口形状，不是已生效的自适应。
+    有格可乘 ⟹ **alpha 今天恒等于 0.1**，那条乘法是接口形状，不是已生效的自适应
+    （2026-11-14 试过用**时域**梯度替掉它，被读数否决并回退 → §6.1.0.5）。
   - **假 MV = 0**：motion `.xy`。本仓 `velocity` 图只在 `aa=fsr` 时派生存在，把本门绑到 FSR 会
     换掉默认档的验收面 ⟹ 静止机位语义正确、**运动机位会拖影**（已知，不是 bug）。
   - **假 mvZ = 0**：motion `.z`。缺的入参是「上一帧 viewZ」，而那个量就在这条 pass 输出的 `.a`
@@ -552,7 +623,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
     的前 10 帧、换代帧、去遮挡处（那三处 `n` 重置成 1 ⟹ `alpha = 1` ⟹ 纯本帧）。
     ⚠ 本刀的静态读数**待主 agent 复测**（预期逐位不变；若变了就是本刀写错，不是画质变了）。
   - **无邻域 clamp / 颜色校正**：历史直接混进来，不做"把历史钳进本帧邻域颜色包围盒"那一类
-    防拖影后处理。
+    防拖影后处理。（2026-11-14 试过第一版**逐像素**方差界，被读数否决并回退 → §6.1.0.5。）
   - **上一帧法向未接**：disocclusion 的法向判据两侧都取**当前帧** guides1，只挡"重投影落到了
     另一个面上"，挡不住"表面自己转过去了但位置没变"。阈值刻意取严的 0.9（不是 restir_temporal
     那档 0.6），理由就是一条：近似判据不配松阈值。
@@ -585,10 +656,11 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 | ~~viewZ~~ | **已接真数据**（第二刀：`worldFromDepth` + 眼位欧氏距离，写进 guides0.x） | — | — |
 | normal/roughness | **已接真数据**（第二刀：oct 法向 → guides1.xyz；G-buffer `.g` → guides0.y） | — | 开 specular 后金属/玻璃边缘糊（specular 仍未跑） |
 | hitDist | 0.5 | 等价于固定空间半径 | 改 0.05/0.95 输出必须变化；不变说明通道没接上 |
-| confidence | 1.0 | 等价于暂时关自适应 alpha（temporal 的 alpha 今天恒 = 0.1） | 改 0.1 输出必须变化 |
+| confidence | 1.0 | 等价于暂时关自适应 alpha（temporal 的 `alphaBase` 今天恒 = 0.1）。⚠ 2026-11-14 试过让 temporal **不吃这格**、自己算时域梯度，被读数否决并回退（§6.1.0.5）⟹ 这枚假 1.0 今天仍然被乘；通道本身留给真 NRD 的 `IN_*_CONFIDENCE` | 改 0.1 输出必须变化（锚点随 A2 回退一起删了；重做 A2 时要连锚点一起加回来，见 §6.1.0.5 的变异表） |
 | mvZ | 0 | `nrd_hist.a` 里已经有上一帧 viewZ，`mvZ = h.a − viewZ` 今天就算得出来；不接是因为两条 disocclusion 判据还没消费它 | 接消费者时一起换真值 |
 | ~~history length~~ | **已接**（第六刀：`alpha = max(alphaBase, 1/n)`，`n` 逐像素 ping-pong，上限 10） | **steady-state 仍 0.1**（`n` 饱和时 `1/n` 与 `0.1f` 同一个 float），只改前 10 帧与去遮挡处 | 门刚开/刚 resize 的前若干帧收敛不可控；`len` 那条 commit 错位 → 图侧「源/目的同格式」static_assert 红 |
-| 邻域 clamp / 颜色校正 | 未接 | 同上：一次只动一件事 | 遮挡边缘拖影长度不可控 |
+| 邻域 clamp | **未接**（2026-11-14 试过"逐像素方差界"第一版，读数 = 噪声变差、拖影读不出，**已回退** → §6.1.0.5） | 那一版的死因是 σ 的口径（fp16 的 m1 与 fp32 的 m2 相减，`max(0,·)` 把一部分真方差抹成 0 ⟹ 盒子塌成一点），**不是**"clamp 这个概念不行" | 遮挡边缘拖影长度不可控；而本轮另一条物证是这台阶跃量具对去噪尾只有 0.3% 的分辨率（先做灵敏判据，再谈接 clamp） |
+| 颜色校正（color space correction） | 未接 | 与邻域包围盒同一刀做（两者都要邻域统计） | 低频整体漂移挡不住：逐像素的界**结构上**就挡不住"整块区域一起漂" |
 | specular | 不跑 specular 变体 | 没有真 spec 信号，假数据比不喂更坏 | 无（刻意不做） |
 | 历史 | **已接**（第二刀：`rtgi_nrd_hist` + 帧末 commit blit + 一枚 generation 换代判据） | — | resize 帧若仍混历史 = 换代判据失效 |
 
@@ -798,6 +870,120 @@ build/tools/imgqa/imgqa temporal-tail --motion step --nrd \
 本身带鬼影，不是 TAA 的历史。NRD 臂走 `restir=true`，所以不受这条污染，`--nrd` 的退出码只吃
 NRD 自己的两条守卫。**若要重新信任 TAA/FSR 的阶跃读数，需要另开一刀处理 legacy `rtgi_temporal`
 的历史污染**（不在本刀范围）。
+
+### 6.1.0.5 自研补齐 A 的读数台账（2026-11-14；**两刀都已回退**，本节只留负结果）
+
+🔴 **这一节记的不是现场，是一次失败**：A1（逐像素方差界）与 A2（时域 confidence）的代码、
+常量、纯函数与判据**全部还原到 `349006cf`**（`git diff 349006cf --stat` 只剩本文件）。
+两刀的死因与下一步的候选在 §0.5「2026-11-14 自研补齐 A」；这里留**怎么量的 + 量到什么 +
+判据当时红在哪**，让下一刀不必重铺量具、也不必重验一遍判据是不是恒绿。
+
+**三台量具、三档（改前 → A1 → A1+A2），同一批构建、同一份配置副本**（三档**都已不在树里**）
+（`rtgi.restir=true` + `rtgi.restir_spatial=false` + `rtgi.nrd_shape=true`，`aa=off`）。
+**别把下面的数与 §0.5 / §6.1.0 的表横向比**：那几档是 2026-11-10/11 的构建，而净室批 1–2 改过
+ReSTIR 本体（同一份自研尾配置在本轮改前的全图 p99 就是 **2.7998**，不是当年的 0.431）。
+本轮只读**同批改前 vs 改后**。
+
+#### 静态（用户机位 1566×1080，`start_frame=128`，`n=64`；量具 = 构建产物 burst_measure.py，调用式见 §复现命令）
+
+| 臂 | p50 | p90 | p99 | p99.9 | 32×32 块 std **max** | 相邻帧 mean\|Δluma\| | 全帧均值 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 改前 | 0.1174 | 0.4323 | 2.7998 | 9.3006 | 1.2793 | 0.0621 | 125.274 |
+| **A1** | 0.1262 | 0.4362 | **3.1525** | **13.2247** | **3.5995** | 0.0716 | 125.235 |
+| A1+A2 | **0.2926** | 0.5775 | 3.4039 | 10.4094 | 3.3081 | **0.1164** | 125.454 |
+
+**A1 在静态轴上全线变差**（p99 +12.6%、p99.9 +42%、低频 max ×2.8、相邻帧 +15%），均值基本不动。
+A2 更差（p50 再 ×2.3、相邻帧再 +63%）。**这两档当初都回退了**（A2 先、A1 随后由主 agent 按同一批
+读数裁决回退）。形状值得记：p50 只 +7% 而尾部/低频炸掉 = "**大面积像素不再累积**"，
+不是"少数离群格被裁"——它后面那条 σ 口径的死因就是从这里推出来的（§0.5 那一节）。
+落盘：`/tmp/opencode/restir_spike/readings/{a_before_static,a1_static,a2_static}.json`
++ `/tmp/opencode/nrd_a/logs/*_static.log`（含逐帧表），连拍 PNG 在 `build/rgl/doorway_metric/nrd_a/<tag>/`。
+
+#### 运动（`imgqa rtgi-motion --dolly 0.001 --burst 16 --warm 0 --config <nrd 副本>`，六条守卫全绿，A/A 两臂逐字节相同）
+
+| 列 | 改前 | A1 | A1+A2 |
+|---|---:|---:|---:|
+| **P1** 边缘带 temporalResidual 本底 p50 | 4.6540 | 5.4490 | 5.9803 |
+| **P2** 边缘带 max/median | 1.025 | 1.051 | 1.060 |
+| 整帧 tr 本底 p50 ｜ max/median | 0.6585 ｜ 1.040 | 0.7710 ｜ 1.107 | 0.8613 ｜ 1.124 |
+| **S1** 整帧 spatialNoise（16 帧均值） | 1.0763 | 1.1950 | 1.3120 |
+| 边缘带 spatialNoise（16 帧均值） | 11.6115 | 12.9193 | 14.1108 |
+| **S2** 边宽 10–90% 中位｜可测条数 | 3.995 px｜53/560 | 3.887 px｜50/560 | 3.519 px｜54/560 |
+| meanLuma（16 帧均值） | 48.6291 | 47.3797 | 47.5417 |
+
+**两列并排读**（口径 = `docs/restir_cleanroom_plan.md` 的 §10.10：只看尖峰列会奖励「糊掉的改善」）：P1/S1 同向变差、S2 同向**变锐** ⟹ 变差的那部分不是"糊出来的
+改善"被反向抵消，而是**时域累积真的少了**（方差盒把历史拽向本帧）。
+`motion_a1final` 与 `motion_a1` 两次读数逐位相同（后者 = A1+A2 一起在场时跑的，前者 = 只还原 A2
+之后重跑的，落盘 `/tmp/opencode/nrd_a/logs/{a1,a1final}_motion.log`）
+⟹ 本表 A1 那列对应的是"只剩 A1"那份构建，不是三份构建各自的偶然相位。
+
+#### 拖影（`imgqa temporal-tail --motion step --nrd --camera brickfence --burst 32 --warm 64 --tau 0.05 --margin 8`；NRD 两枚守卫全绿）
+
+| 臂 | N0 AUC | N1 AUC | Δ(N1−N0) | N1 max ghost | N1 visAUC | N1 收敛地板 | N1 ghost(n) n=0 / 8 / 24 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 改前 | 1.531 | 1.531 | +0.001 | 0.054019 | 17.609 | 0.001372 | 0.054 / 0.048 / 0.047 |
+| **A1** | 1.529 | 1.526 | −0.003 | 0.053516 | 17.621 | 0.001381 | 0.054 / 0.048 / 0.047 |
+| A1+A2 | 1.530 | 1.507 | −0.023 | 0.052161 | 17.473 | 0.001942 | 0.052 / 0.047 / 0.046 |
+
+🔴 **这一台量具读不出 A1 把拖影变短了**：`Δ(N1−N0)` 从 +0.001 动到 −0.003，而**同一个激励下对照臂
+N0 自己跨批复现**就有 1.529–1.531 的散布；ghost(n) 曲线三档都是"几乎不衰减"（0→24 帧只降
+13%–20%）。A2 的 −1% 也还在同一量级。**"没有变好"与"量具不敏感"这两种解释分不开**，
+这是本轮最该记的一条工具缺口（处置见 §0.5 那一节的"下一步"③）。
+落盘：`/tmp/opencode/nrd_a/logs/{before,a1,a2}_step.log`。
+
+#### 三枚锚的现测对（HEAD 构建 vs A1 那版构建，逐位；A1 现已回退）
+
+| 档（`--start-frame 64`） | 改前（`git stash` 后重编的 HEAD 构建） | 改后（当时那份 A1 构建） |
+|---|---|---|
+| 默认（restir 关 / nrd 关 = 出厂交付档） | `a7f66306a94ffb6e…` | **同一个** `a7f66306a94ffb6e…` |
+| `rtgi.restir=true`（nrd_shape 关） | `eb35e367f7de1fc7…` | **同一个** `eb35e367f7de1fc7…` |
+| `+ rtgi.restir_spatial=true` | `54ce5bd9e64d16ef…` | **同一个** `54ce5bd9e64d16ef…` |
+
+⚠ 这三枚**都不是**当年 §6.1.0 那批的哈希（净室批 1–2 之后 ReSTIR 臂本来就换了一版），
+这里的判据只是"同一台机器、同一批构建、改前 vs 改后逐位相同"。默认档还另外在**四种构建状态 × 六次独立进程**上都复现了同一个哈希
+（HEAD 两次、A1、A1+A2、回退 A2 之后两次；PNG = `build/rgl/screenshots/` 下
+`base_default64` / `head_default64b` / `a1_default64` / `a2_default64` / `a1final_default64` /
+`a1final_default64b` 六张，全部 16 位前缀 `a7f66306a94ffb6e`）。
+门开那三档的启动日志里 temporal 行都真出现（§6.1.0.5 上面那些读数不是跑在旧着色器上：
+`imgqa` 的"SPV 疑似过期"守卫在本轮拦过两次，拦下后都是先 `just build` 再重跑）。
+
+#### 机器判据与变异实测（**这批判据已随代码一起删除**；重做时可直接照抄，不必再验有效性）
+
+- **op22 GPU 探针**（`tests/shaders/restir_gi_algebra.comp.slang`，直测 `rtgi_nrd_shape.slang`）：
+  8 档 / σ 截非负 + 反查格、方差盒两条边、半宽单独交回、σ=0 塌成一点、2 号子模式（回退的
+  confidence）按旧摆位喂进来必须恒 0。当时那份构建 `just test-gpu` = 77 用例 / 35317 断言。
+  变异实测：半宽写成 `k·σ²` ⟹ `case[5] 方差盒档 2 / slot 2 actual=−7 expected=−3` 红
+  → 还原后 529 断言绿（`/tmp/opencode/nrd_a/logs/mutation_probe.log`）。
+- **源树锚点**（`tests/test_restir_gi.cppm` 的「nrd 自研尾时域源树契约」，37 断言）：
+  钳位先于 lerp、m2 不吃钳位后的历史、`kClipSigma > 0`、A2 那三个名字在产品路径里 0 次、
+  `alphaBase` 仍是那条乘假 confidence 的接口式子。变异实测 6 条 →
+  `/tmp/opencode/nrd_a/logs/mutation_anchor.log`：
+  `kClipSigma=0` 红 1｜`lerp` 改回吃 `h.rgb` 红 2｜m2 跟着钳红 2｜把 confidence 请回来红 3｜
+  方差盒写成单侧红 1｜半宽写成 `k·σ²` **不红**（只有探针抓得到 —— 两者互补，缺一个就有洞）。
+- A2 在**落地过程中**的阳性证据：A1 状态下这枚锚点曾**红 11 条**（缺 `conf` / 还乘 `g0.z` /
+  缺 `kConfK`），A2 接上后转绿，A2 回退后改成钉"不许存在" → `logs/anchor_red_at_A1.log`。
+- 变异实测全表（`logs/mutation_anchor.log`，每条变异只跑那一枚用例、不构建，因为锚点读源树文本）：
+
+  | 变异 | 源树锚 | op22 探针 |
+  |---|---|---|
+  | `kClipSigma = 0`（等价没有 clamp） | **红 1** | — |
+  | `lerp` 改回吃未钳的 `h.rgb` | **红 2** | — |
+  | 二阶矩那条也吃钳位后的历史 | **红 2** | — |
+  | 把已回退的 confidence 请回来 | **红 3** | — |
+  | 方差盒写成单侧（只 `min`） | **红 1** | 预期红（当时只跑了源树侧） |
+  | 半宽写成 `k·σ²` | **不红**（结构性失明） | **红**：`case[5] slot 2 actual=−7 expected=−3` |
+
+  ⟹ 两批判据互补，缺一个就有洞：文本锚钉"接线次序"，探针钉"算出来的数"。
+  这是本轮最耐久的一条产出，虽然那两份测试文件本身已经不在树里。
+- **`rtgi_fixed2.a` 的消费面（下一刀的候选要用这个事实）**：写者只有 `restir_resolve`
+  （自研尾分支 `g_out2[px] = float4(O*O + var*varScale, 0.0)` → `.a` 恒 0；真 NRD 尾分支写 normHitDist）；
+  读者 = `rtgi_nrd_temporal::g_moments`（整条 float4 lerp 进 accum2，今天 `.a` 两边都是 0）与
+  `rtgi_atrous::g_m2`（只取 `.rgb`）。把方差塞进 `.a` 技术上通，代价是让这张附件在**三档尾**里
+  有三种 `.a` 语义，而"尾相关语义"目前只有注释、没有机器判据。
+- **计数只对得上"当时那两份构建"**（回退后都不再是现场）：A1 在场时 `just test` = 1250 用例 /
+  520229 断言（比 `349006cf` 多 1 枚源树锚点用例 = 37 条断言），op22 的 8 档在 gpu 套件里。
+  **回退后的现场**（本节写完实测）：`just test` **1249/1249、520192 断言**、
+  `just test-gpu` **76/76、34788 断言**、`just gates` 五绿、三枚锚见上面那张表。
 
 ### 6.1 第二刀（2026-11-10，RELAX-like temporal 接图）
 
