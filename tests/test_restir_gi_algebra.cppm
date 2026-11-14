@@ -109,6 +109,23 @@ module;
  *      （与"断言独立于实现"同一条理由：正反两份都钉，才不会被"一致地错"绕过。）
  *
  * 实测（2026-11-14，设备名与红点数 → `docs/nrd_shape_plan.md` §0.5「B」那节的变异表）。
+ *
+ * ## 半分辨率重投影对齐（op23，2026-11-14 那一刀）的变异红线
+ *
+ * 同样全按**逐位**判（`relTol = absTol = 0`），取值 dyadic（halfSize = 512×256，mv = 整数/2ᵏ）。
+ * 每条红点在用例里都有**自证的阳性锚点**：期望值与"被变异的那份写法"会给出的数**必须不同**
+ * （`REQUIRE` 当场判），否则该条对那个变异天然失明，却会被人读成"已覆盖"。
+ *
+ *   M20 `nrdHalfSampleUv` 的偏移改回块中心（`+ 0.5`，= 本刀修掉的那个错）→ ① 的三条样本点用例
+ *       全红，且 ② 组合档里 mv≠0 的五条落点各差一格（pB/pC/pD/pF/pG）。
+ *   M21 `kNrdHalfDownscale` 从 2.0 改成 1.0（"半分辨率其实就是全分辨率"那种口径漂移）→ 与 M20
+ *       同形红（偏移从 0.25 变 0.5），⑤ 那条"换回全纹素坐标恰为 2·px"的性质断言也红。
+ *   M22 `nrdHalfTexelAt` 的 `floor` 改成 `round` → ② 的 pB/pC/pE 红 + ③ 的两条红（.5 那两格）。
+ *   M23 `floor` 改成裸 `int2(...)` 截断（本地看着"正数一样"）→ ② 的 pG 与 ③ 的 t2 红：画外那格
+ *       本应得到 −1（消费者的 `prevPx >= 0` 守卫据此拒历史），截断给 0 = 把它当屏幕内的历史混进来。
+ *   M24 产品调用点改回手抄式子（不走这两个函数）→ **op23 不红**（它测的是 shape），红的是
+ *       `tests/test_restir_gi.cppm` 的源树锚点 ①。数值在这里、接线在那里，缺一半就有
+ *       "探针绿、产品错"的洞（A/A′ 两刀的实测教训）。
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
@@ -214,6 +231,19 @@ constexpr uint32_t kAabbSubUnknown = 9;        ///< 未知子模式：恒 0（�
 /// op22 里产品常量 `kAabbGamma` 的**测试侧期望值**。🔴 这是刻意的第二份：产品漂档时
 /// `[9..11]`（回显生效的 gamma）与这里的期望不一致 ⟹ 红。（先例 = op18 的三枚阈值。）
 constexpr float kTestAabbGammaDefault = 1.0f;
+
+// 半分辨率重投影的对齐口径（`rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`；
+// 2026-11-14 修掉的那处 0.5 全像素错位）。被测的是**产品真函数**：`rtgi_nrd_temporal` 重投影
+// 那两行吃的就是这两个 ⟹ 探针红的地方就是产品错的方。
+constexpr uint32_t kOpNrdReproject = 23;
+constexpr uint32_t kReprSubSampleUv = 0;    ///< 只算样本点 UV（钉「样本住在全像素 2px」）
+constexpr uint32_t kReprSubTexelAt = 1;     ///< 只算 UV → 下标（钉 floor 而不是 round / 截断）
+constexpr uint32_t kReprSubProduct = 2;     ///< 组合 = 产品那两行的形状（样本点 + mv 再量化）
+constexpr uint32_t kReprSubUnknown = 9;     ///< 未知子模式：恒 0（协议哨兵）
+/// 探针用的半网格尺寸：两枚都是 2 的幂 ⟹ `(px+0.25)/half` 与 `uv*half` 每一步在 fp32 里精确。
+/// 全网格 = 2·half（`kNrdHalfDownscale` 的前提），把 uv 换回全纹素坐标时用它。
+constexpr float kReprHalfX = 512.0f, kReprHalfY = 256.0f;
+constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
 
 /// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
@@ -2839,147 +2869,6 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
 
 // ── op22：邻域包围盒（B 刀 2026-11-14，**真模块** `rtgi_nrd_shape.slang`）─────────────────
 TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心 / 天空邻居不并盒 / YCoCg 逐位往返") {
-    // 被测 = 产品那条 5×5 循环里调的同三个函数（`nrdYccBoxFrom` / `nrdYccBoxMerge` /
-    // `nrdYccBoxClamp`）+ 那对 YCoCg 变换。**取值全取 dyadic**（二进分数、有效位很短）：
-    // 正反变换与 `center ± gamma·(bound−center)` 的每一步在 fp32 里都**精确**，于是本用例
-    // 全程按**逐位**判（relTol = absTol = 0），不给"差不多"留余地 —— 通道交换、符号写反、
-    // 少乘 0.5 这类错都会当场红，而不是被 1e-5 的容差吃掉。
-    // 期望值出处 = 本文件上面的 `cpuYcc` / `cpuLinear` / `aabbExpected`（CPU 侧独立转写，
-    // **不调用**被测函数），不是把被测函数再跑一遍。
-    const std::array<float, 3> cur{0.5f, 0.25f, 0.125f};
-    const std::array<std::array<float, 3>, 4> taps{{
-        {1.0f, 1.0f, 1.0f},       // A：唯一把 hi.Y 抬到 1 的格（下面"天空档"专门排除它）
-        {0.25f, 0.5f, 0.75f},     // B：Co 负方向的本底
-        {0.125f, 0.0f, 0.0f},     // C：唯一把 lo.Y 压到 1/32 的格
-        {0.0f, 1.0f, 0.0f},       // D：Cg 正方向的本底
-    }};
-    const std::array<float, 4> allValid{{1.0f, 1.0f, 1.0f, 1.0f}};
-    // 手推的盒（期望值出处；与 aabbExpected 的算法各写一遍，两者不一致也会红）：
-    //   lo = (1/32, −1/4, −1/32)   hi = (1, 3/16, 1/2)
-    constexpr float kLoY = 0.03125f, kLoCo = -0.25f, kLoCg = -0.03125f;
-    constexpr float kHiY = 1.0f, kHiCo = 0.1875f, kHiCg = 0.5f;
-
-    std::vector<Case> cases;
-    auto add = [&](const char* name, const std::array<float, 3>& hist, float gamma,
-                   uint32_t submode, const std::array<float, 4>& valids, float nTaps) {
-        Case c;
-        c.name = name;
-        c.op = kOpNrdAabb;
-        c.random = gamma;                       // [1]
-        c.targetPdf = nTaps;                    // [2]
-        c.selectedTargetPdf = static_cast<float>(submode);  // [3]
-        c.a.pos = hist;                         // 历史
-        c.a.nrm = cur;                          // 起盒格
-        c.a.rad = taps[0];  c.a.pdf = valids[0];
-        c.b.pos = taps[1];  c.b.pdf = valids[1];
-        c.b.nrm = taps[2];  c.b.weightSum = valids[2];
-        c.b.rad = taps[3];  c.b.reserved30 = valids[3];
-        // 子模式 1 时 shader 吃**产品常量** `kAabbGamma`，期望按测试侧默认档写：两边不等就红
-        // （这就是"把 gamma 写 0"必须红的那条）。其余子模式吃输入的 [1]。
-        const float gammaWanted =
-            submode == kAabbSubGammaProduct ? kTestAabbGammaDefault : gamma;
-        c.expected = aabbExpected(hist, cur, taps, valids, gammaWanted);
-        c.relTol = 0.0;  c.absTol = 0.0;        // 🔴 逐位档（dyadic 取值 ⟹ 没有舍入预算可谈）
-        cases.push_back(c);
-    };
-
-    // ① **盒的下界把太暗的历史抬回来**（三条边里先撞 Y）。
-    //    hist = 全黑 ⟹ YCoCg (0,0,0)：Y 低于 lo.Y ⟹ 钳到 (1/32, 0, 0) ⟹ 线性 = 三格同值 1/32。
-    add("①历史低于下界 ⟹ 钳到 lo（Y 通道）", {0.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[0].expected[0] == 0.03125f);
-    REQUIRE(cases[0].expected[1] == 0.03125f);
-    REQUIRE(cases[0].expected[2] == 0.03125f);
-    // ② **上界与两条色度边同时咬**：hist = (8,0,0) 的 Co 高于 hi.Co、Cg 低于 lo.Cg。
-    add("②历史越过上界 ⟹ 三条边各自钳住", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[1].expected[3] == kLoY);   // 盒本身交回（缩放前原值），C++ 独立复算钳位
-    REQUIRE(cases[1].expected[4] == kLoCo);
-    REQUIRE(cases[1].expected[5] == kLoCg);
-    REQUIRE(cases[1].expected[6] == kHiY);
-    REQUIRE(cases[1].expected[7] == kHiCo);
-    REQUIRE(cases[1].expected[8] == kHiCg);
-    REQUIRE(cases[1].expected[0] == 1.21875f);   // 手推：(1, 3/16, −1/32) → 线性
-    REQUIRE(cases[1].expected[1] == 0.96875f);
-    REQUIRE(cases[1].expected[2] == 0.84375f);
-    // ③ **盒内的历史一字不动**（钳位不改变合法值；这条同时是 YCoCg 往返的逐位判据）。
-    add("③盒内历史逐位不变（= YCoCg 往返精确）", {0.5f, 0.5f, 0.25f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[2].expected[0] == 0.5f);   // 期望 = 输入本身（逐位）
-    REQUIRE(cases[2].expected[1] == 0.5f);
-    REQUIRE(cases[2].expected[2] == 0.25f);
-    // ④ **gamma = 0 ⟹ 盒塌到自身中心**（历史被钉成中点，不是 cur）。
-    //    中心 = (33/64, −1/32, 15/64) → 线性 (1/4, 3/4, 5/16)。这条同时是"中心不是 cur"的判据：
-    //    cur 的 Y = 0.28125 ≠ 33/64 = 0.515625。
-    add("④gamma=0 ⟹ 盒塌到中心", {8.0f, 0.0f, 0.0f}, 0.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[3].expected[0] == 0.25f);
-    REQUIRE(cases[3].expected[1] == 0.75f);
-    REQUIRE(cases[3].expected[2] == 0.3125f);
-    REQUIRE(cases[3].expected[0] != cases[2].expected[0]);  // 与③区分：本档真的动了值
-    // ⑤ **产品取的档 = 不缩放**（子模式 1 吃产品常量 `kAabbGamma`，期望按测试侧的 1.0 写）。
-    //    与②同输入 ⟹ 期望逐格相同；谁把 kAabbGamma 改成 0/2，[0..2] 立刻与②分叉、[9..11] 红。
-    add("⑤产品默认档（kAabbGamma）= 盒不缩放", {8.0f, 0.0f, 0.0f}, 42.0f, kAabbSubGammaProduct, allValid, 4.0f);
-    REQUIRE(cases[4].expected[9] == kTestAabbGammaDefault);
-    for (uint32_t slot = 0; slot < 3; ++slot)
-        REQUIRE(cases[4].expected[slot] == cases[1].expected[slot]);  // 与②同值 = 默认档是恒等
-    // ⑥ **天空/无效邻居不并盒**（A 那格标成天空 ⟹ hi.Y 从 1 掉到 1/2 ⟹ 钳得**更狠**）。
-    //    与②只差一枚 valid；"永不排除"与"永远排除"两种错法各红一条（⑦ 是反向对照）。
-    add("⑥天空邻居被排除 ⟹ 盒变窄", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
-        {0.0f, 1.0f, 1.0f, 1.0f}, 4.0f);
-    REQUIRE(cases[5].expected[6] == 0.5f);            // hi.Y 不再由天空格决定
-    REQUIRE(cases[5].expected[0] != cases[1].expected[0]);
-    // ⑦ 反向对照：同一格算**有效**时盒更宽（⑥ 的 valid 翻回去）。
-    add("⑦同一格算有效 ⟹ 盒更宽（与⑥成对）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[6].expected[6] == 1.0f);
-    REQUIRE(cases[6].expected[0] == cases[1].expected[0]);
-    // ⑧ **盒恒非空**：nTaps=0 时只剩起盒格 ⟹ lo = hi = YCoCg(cur) ⟹ 任何历史都被钉到 `cur`。
-    //    这条钉的是"空盒不拿 ±inf 起底"：起底格就是中心格，钳位退化成交换到 cur，不是 NaN。
-    add("⑧无邻居 ⟹ 盒 = 中心格（历史被钉成 cur）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
-        {0.0f, 0.0f, 0.0f, 0.0f}, 0.0f);
-    REQUIRE(cases[7].expected[0] == cur[0]);
-    REQUIRE(cases[7].expected[1] == cur[1]);
-    REQUIRE(cases[7].expected[2] == cur[2]);
-    // ⑨ **无盒往返**（子模式 2）：只过 YCoCg 这一对正反变换，盒不参与。
-    //    与③合起来才是"色空间只在钳那一句里存在"的正反两半：③ 说盒内不变，本条说**没有盒时
-    //    也逐位不变**（写歪任一变换的符号，这里先红，不会伪装成"盒的问题"）。
-    {
-        Case c;
-        c.name = "⑨无盒：YCoCg 正反变换逐位";
-        c.op = kOpNrdAabb;
-        c.selectedTargetPdf = static_cast<float>(kAabbSubNoBoxRoundtrip);
-        c.a.pos = {0.25f, 0.5f, 0.75f};   // 与③不同的 dyadic 三元组（防"恰好等于 cur"蒙过）
-        c.a.nrm = cur;
-        std::array<float, kOutFloats> e{};
-        const auto rt = cpuLinear(cpuYcc(c.a.pos));
-        e[0] = rt[0];  e[1] = rt[1];  e[2] = rt[2];
-        const Ycc3 h = cpuYcc(c.a.pos);
-        e[12] = h.y;  e[13] = h.co;  e[14] = h.cg;
-        e[15] = 1.0f;
-        c.expected = e;
-        c.relTol = 0.0;  c.absTol = 0.0;
-        cases.push_back(c);
-        REQUIRE(cases[8].expected[0] == 0.25f);   // 逐位回到输入
-        REQUIRE(cases[8].expected[1] == 0.5f);
-        REQUIRE(cases[8].expected[2] == 0.75f);
-        REQUIRE(cases[8].expected[12] == 0.5f);    // (1/2, −1/4, 0)：手推
-        REQUIRE(cases[8].expected[13] == -0.25f);
-        REQUIRE(cases[8].expected[14] == 0.0f);
-    }
-    // ⑩ **未知子模式恒 0**（协议哨兵）：编号不复用 ⟹ 旧号/错号不许悄悄落进任何一条算式。
-    {
-        Case c;
-        c.name = "⑩未知子模式恒 0";
-        c.op = kOpNrdAabb;
-        c.selectedTargetPdf = static_cast<float>(kAabbSubUnknown);
-        c.a.pos = {0.25f, 0.5f, 0.75f};
-        c.a.nrm = cur;
-        c.expected = [] { std::array<float, kOutFloats> e{}; e[15] = 1.0f; return e; }();
-        c.relTol = 0.0;  c.absTol = 0.0;
-        cases.push_back(c);
-        REQUIRE(cases[9].expected[0] == 0.0f);
-    }
-    runCases(cases);
-}
-
-// ── op22：邻域包围盒（B 刀 2026-11-14，**真模块** `rtgi_nrd_shape.slang`）─────────────────
-TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心 / 天空邻居不并盒 / YCoCg 逐位往返") {
     // 被测 = 产品那条 5×5 循环里调的同一组函数（`nrdYccBoxFrom` / `nrdYccBoxMerge` /
     // `nrdYccBoxClamp` + `nrdLinearToYCoCg` / `nrdYCoCgToLinear`）。
     // 🔴 **取值全取 dyadic**（二进分数、有效位极短）：正反变换与 `center ± gamma·(bound−center)`
@@ -3121,6 +3010,204 @@ TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心
         REQUIRE(cases[9].expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
     }
     runCases(cases);
+}
+
+// ── op23：半分辨率重投影的对齐口径（2026-11-14 那一刀，**真模块** `rtgi_nrd_shape.slang`）──────
+//
+// ## 这一档在钉什么
+// 本链的半 texel `i` 的样本**住在**全像素 `2i`（生产侧 `gpix = tid * 2`），其中心在全分辨率里是
+// `2i + 0.5` ⟹ 换成半纹素单位是 `i + 0.25`（= 0.5 ÷ downscale）。消费者若按"块中心"理解
+// （`i + 0.5`），重投影原点就比**自己那份 radiance/guides/velocity 所在的世界点**偏 0.5 个全像素。
+//
+// ## 为什么静态量具抓不到它（所以必须有这条数值判据）
+// mv = 0 时 `(i+0.5)/half*half` 与 `(i+0.25)/half*half` 的 `floor` **都**是 `i` ⟹ 落点逐格相同
+// ⟹ 静态 burst 与三枚逐位锚一条都不会动。动起来才有差：换格阈值从「|mv| > 1.0 全像素」变成
+// 「|mv| > 0.5」（这个阈值的闭式核算 → `/tmp/opencode/nrd_mv/align_calc.py` 的 ②③ 段）。
+//
+// ## 期望值出处
+// 手工推的**二进分数比值**（逐条写成 `整数/2ᵏ`），不是把被测函数再跑一遍；⑤ 另加一档把 uv 换回
+// 全纹素坐标后 REQUIRE「恰为 `2·px`」——那是"样本在全像素 2px 的中心"这条性质的直接表达。
+TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中心 / 取整是 floor 不是 round") {
+    std::vector<Case> cases;
+
+    // ── ① 样本点 UV（只钉「原点在哪」这一件事）──
+    // halfSize 取 512×256（2 的幂）：(px + 0.25)/half 对任何整数 px 都是二进制精确的。
+    // `blockX/Y` = **块中心**写法会给的数（= 被变异掉的那一份）；期望值必须与它不同，否则本条
+    // 对 M20 失明，而"看起来有期望表"会把它读成已覆盖（阳性锚点自证）。
+    const auto addSampleUv = [&](const char* name, float px, float py, float wantUx, float wantUy) {
+        const float blockX = (px + 0.5f) / kReprHalfX;
+        const float blockY = (py + 0.5f) / kReprHalfY;
+        const bool xDiffers = blockX != wantUx;
+        const bool yDiffers = blockY != wantUy;
+        const bool bothDiffer = xDiffers && yDiffers;   // 复合条件先落 bool：doctest 只吃单个二元比较
+        REQUIRE_MESSAGE(bothDiffer,
+            "case「" << name << "」的期望值与块中心写法给的**相同**（x " << blockX
+                     << " y " << blockY << "）⟹ 本条对 M20 失明");
+        Case c;
+        c.name = name;
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubSampleUv);   // [3]
+        c.a.pos = {px, py, kReprHalfX};                               // [6][7][8]
+        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                           // [9]
+        std::array<float, kOutFloats> e{};
+        e[2] = wantUx;  e[3] = wantUy;  e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // px=(0,0) ⟹ 样本在全像素 0 的中心 = 0.25/512 = **1/2048**（块中心会给 0.5/512 = 1/1024）。
+    const size_t i00 = addSampleUv("①px=(0,0) 样本 uv = 1/2048, 1/1024", 0.0f, 0.0f,
+        1.0f / 2048.0f, 1.0f / 1024.0f);
+    // px=(7,5) ⟹ 7.25/512 = 29/2048；5.25/256 = 21/1024。
+    const size_t i75 = addSampleUv("①px=(7,5) 样本 uv = 29/2048, 21/1024", 7.0f, 5.0f,
+        29.0f / 2048.0f, 21.0f / 1024.0f);
+    // px=(100,50) ⟹ 100.25/512 = 401/2048；50.25/256 = 201/1024。
+    const size_t iAB = addSampleUv("①px=(100,50) 样本 uv = 401/2048, 201/1024", 100.0f, 50.0f,
+        401.0f / 2048.0f, 201.0f / 1024.0f);
+
+    // ── ② 组合档：与产品那两行同一条式子（样本点 + mv，再量化）──
+    // px = (100,50)、half = (512,256) ⟹ 样本点的半纹素坐标 = (100.25, 50.25)。
+    // mv 用 **UV** 单位（与产品一致），全像素位移 = mv·full = mv·2·half。
+    // catchesBias/catchesRound = 本条**必须**能区分那两种写法（lambda 里当场验，见上）。
+    const auto addProduct = [&](const char* name, float mvx, float mvy,
+                                float wantX, float wantY, float wantUx, float wantUy,
+                                bool catchesBias, bool catchesRound) {
+        // 两种"错法"各自会给的落点（**测试侧**算，用来验本条真的可区分；不参与期望表）
+        const float biasX = std::floor(100.0f + 0.5f + mvx * kReprHalfX);
+        const float biasY = std::floor(50.0f + 0.5f + mvy * kReprHalfY);
+        const float roundX = std::round(100.0f + 0.25f + mvx * kReprHalfX);
+        const float roundY = std::round(50.0f + 0.25f + mvy * kReprHalfY);
+        const bool biasDiffers = (biasX != wantX) || (biasY != wantY);
+        const bool roundDiffers = (roundX != wantX) || (roundY != wantY);
+        const bool biasCaught = !catchesBias || biasDiffers;
+        const bool roundCaught = !catchesRound || roundDiffers;
+        REQUIRE_MESSAGE(biasCaught,
+            "case「" << name << "」区分不了块中心写法（它也给 (" << biasX << ", " << biasY
+                     << ")）⟹ 本条对 M20 失明");
+        REQUIRE_MESSAGE(roundCaught,
+            "case「" << name << "」区分不了 round（它会给 (" << roundX << ", " << roundY
+                     << ")）⟹ 本条对 M22 失明");
+        Case c;
+        c.name = name;
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubProduct);   // [3]
+        c.a.pos = {100.0f, 50.0f, kReprHalfX};                        // [6][7][8]
+        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // [9]
+        c.a.rad = {mvx, mvy, 0.0f};                                   // [12][13]
+        std::array<float, kOutFloats> e{};
+        e[0] = wantX;  e[1] = wantY;  e[2] = wantUx;  e[3] = wantUy;  e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // (a) mv = 0 ⟹ 落回本格。**故意不标任何 catches**：块中心写法在这一档也给 (100,50) ⟹
+    //     它就是"静态为什么看不见这格错位"的数值证据，同时钉住"改了口径也不许把静止档改坏"。
+    const size_t pA = addProduct("②(a) mv=0 ⟹ 落回本格（静态不动）", 0.0f, 0.0f,
+        100.0f, 50.0f, 401.0f / 2048.0f, 201.0f / 1024.0f, false, false);
+    // (b) 向左 **1 个全**像素：mv.x = −1/1024（UV）⟹ 100.25 − 0.5 = 99.75 ⟹ 落 **99**。
+    const size_t pB = addProduct("②(b) 向左 1 全像素 ⟹ 换到 99", -1.0f / 1024.0f, 0.0f,
+        99.0f, 50.0f, 399.0f / 2048.0f, 201.0f / 1024.0f, true, true);
+    // (c) 向右 1 全像素：100.75 ⟹ **不**换格（本格含住全像素 200..201）。round 会给 101。
+    const size_t pC = addProduct("②(c) 向右 1 全像素 ⟹ 仍在 100（2×2 块内）", 1.0f / 1024.0f, 0.0f,
+        100.0f, 50.0f, 403.0f / 2048.0f, 201.0f / 1024.0f, true, true);
+    // (d) y 轴同款（向下 1 全像素）：49.75 ⟹ 49。🔴 只做 x 不做 y 的写法在这一档红
+    //     （对称判据的每一半边各一条，不然会被后来人读成"整条已验"）。
+    const size_t pD = addProduct("②(d) 向下 1 全像素 ⟹ y 换到 49", 0.0f, -1.0f / 512.0f,
+        100.0f, 49.0f, 401.0f / 2048.0f, 199.0f / 1024.0f, true, true);
+    // (e) 向左 1.5 全像素：99.5 —— **正好压在 .5 上** ⟹ floor 给 99、round 给 100。
+    //     这一档只区分取整口径（块中心写法在这里也给 99 ⟹ 故意不标 catchesBias）。
+    const size_t pE = addProduct("②(e) 向左 1.5 全像素 ⟹ .5 边界上 floor 给 99",
+        -3.0f / 2048.0f, 0.0f, 99.0f, 50.0f, 199.0f / 1024.0f, 201.0f / 1024.0f, false, true);
+    // (f) 向左 3 全像素：100.25 − 1.5 = 98.75 ⟹ 98。
+    const size_t pF = addProduct("②(f) 向左 3 全像素 ⟹ 落到 98", -6.0f / 2048.0f, 0.0f,
+        98.0f, 50.0f, 395.0f / 2048.0f, 201.0f / 1024.0f, true, true);
+    // 手推的字面量逐条 REQUIRE（防止期望表自己写错还自洽地全绿；先例 = op22 用例同一条纪律）：
+    REQUIRE(cases[pC].expected[0] == 100.0f);   // 右移 1 全像素**不该**换格（本格含全像素 200..201）
+    REQUIRE(cases[pD].expected[1] == 49.0f);    // y 轴那一半单独钉（只做 x 的写法在这里红）
+    REQUIRE(cases[pE].expected[0] == 99.0f);    // .5 边界：floor 取下一格（round 会给 100）
+    REQUIRE(cases[pE].expected[2] == 199.0f / 1024.0f);
+    REQUIRE(cases[pF].expected[0] == 98.0f);
+    REQUIRE(cases[pF].expected[2] == 395.0f / 2048.0f);
+    // (g) 投到**画外**：mv.x = −100.5/512 ⟹ −0.25 ⟹ floor 给 **−1**（消费者的 `prevPx >= 0`
+    //     守卫据此拒历史）。块中心给 0.0、裸 `int2()` 截断也给 0 ⟹ 两者都把"上一帧最左那一格"
+    //     当成合法历史混进来。这一条同时是 M20 与 M23 的红点。
+    const size_t pG = addProduct("②(g) 投到画外 ⟹ −1（越界守卫有料）", -100.5f / 512.0f, 0.0f,
+        -1.0f, 50.0f, -1.0f / 2048.0f, 201.0f / 1024.0f, true, true);
+    REQUIRE(cases[pB].expected[0] == 99.0f);    // 阳性锚点：本条的靶就是这一格
+    REQUIRE(cases[pG].expected[0] == -1.0f);
+    REQUIRE(cases[pG].expected[0] != cases[pA].expected[0]);
+
+    // ── ③ 取整口径单独钉（子模式 1：直接喂 uv，与原点无关）──
+    const auto addTexelAt = [&](const char* name, float ux, float uy, float wantX, float wantY,
+                                float truncX, bool catchesTrunc) {
+        const float roundX = std::round(ux * kReprHalfX), roundY = std::round(uy * kReprHalfY);
+        const bool roundDiffers = (roundX != wantX) || (roundY != wantY);
+        const bool truncDiffers = truncX != wantX;
+        const bool roundCaught = roundDiffers;
+        const bool truncCaught = !catchesTrunc || truncDiffers;
+        REQUIRE_MESSAGE(roundCaught,
+            "case「" << name << "」区分不了 round（它会给 (" << roundX << ", " << roundY
+                     << ")）⟹ 本条对 M22 失明");
+        REQUIRE_MESSAGE(truncCaught,
+            "case「" << name << "」区分不了向零截断（它会给 x = " << truncX << "）⟹ 本条对 M23 失明");
+        Case c;
+        c.name = name;
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubTexelAt);   // [3]
+        c.a.pos = {ux, uy, kReprHalfX};                              // [6][7][8]
+        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // [9]
+        std::array<float, kOutFloats> e{};
+        e[0] = wantX;  e[1] = wantY;  e[2] = ux;  e[3] = uy;  e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // (100.5, 49.75)：floor ⟹ (100, 49)；round ⟹ (101, 50)（两轴各反一格）；截断 ⟹ (100, 49)…
+    //     ⚠ 这一档截断**与 floor 相同**（正数），所以它只验 round；把截断也标上会自我矛盾 ⟹
+    //     本条只要求 round 可区分，截断的可区分由下面那条负 UV 承担（各管半边）。
+    const size_t t1 = addTexelAt("③uv·half = (100.5, 49.75) ⟹ (100, 49)",
+        100.5f / 512.0f, 49.75f / 256.0f, 100.0f, 49.0f, 100.0f, false);
+    // (−0.25, 50.5)：floor ⟹ (−1, 50)；round ⟹ (0, 51)；向零截断 ⟹ (0, 50) —— 三档全不同。
+    const size_t t2 = addTexelAt("③uv·half = (−0.25, 50.5) ⟹ (−1, 50)",
+        -0.25f / 512.0f, 50.5f / 256.0f, -1.0f, 50.0f, 0.0f, true);
+    REQUIRE(cases[t2].expected[0] == -1.0f);   // 阳性锚点：画外那一格必须是 −1
+    REQUIRE(cases[t2].expected[1] == 50.0f);
+    REQUIRE(cases[t1].expected[0] != cases[t1].expected[1]);
+
+    // ── ④ 未知子模式恒 0（协议哨兵；op/子模式编号不复用）──
+    {
+        Case c;
+        c.name = "④未知子模式恒 0";
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubUnknown);
+        c.a.pos = {100.0f, 50.0f, kReprHalfX};
+        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};
+        c.expected = [] { std::array<float, kOutFloats> e{}; e[15] = 1.0f; return e; }();
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        REQUIRE(cases.back().expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
+    }
+
+    const auto got = runCases(cases);
+
+    // ── ⑤ 性质断言（与被测算子写法无关的第二判据）：样本点换回**全纹素**坐标后必须恰为 `2·px`。
+    //    这就是"半 texel px 的样本 = 全像素 2px 的中心"的直接数值表达；块中心写法会给 `2px + 0.5`。
+    //    uv·full − 0.5 在 dyadic 输入下每一步精确 ⟹ 仍按逐位判。
+    const auto fullCoord = [&](size_t caseIdx, uint32_t slot, float full) {
+        const float uv = got[caseIdx * kOutFloats + slot];
+        return uv * full - 0.5f;
+    };
+    CHECK_MESSAGE(fullCoord(i00, 2, kReprFullX) == 0.0f,
+        "px=0 的样本不在全像素 0 的中心：" << fullCoord(i00, 2, kReprFullX));
+    CHECK_MESSAGE(fullCoord(i75, 2, kReprFullX) == 14.0f,
+        "px=7 的样本不在全像素 14 的中心：" << fullCoord(i75, 2, kReprFullX));
+    CHECK_MESSAGE(fullCoord(iAB, 2, kReprFullX) == 200.0f,
+        "px=100 的样本不在全像素 200 的中心：" << fullCoord(iAB, 2, kReprFullX));
+    CHECK_MESSAGE(fullCoord(i75, 3, kReprFullY) == 10.0f,   // py=5 ⟹ 全像素 2·5 = 10
+        "py=5 的样本不在全像素 10 的中心：" << fullCoord(i75, 3, kReprFullY));
 }
 
 }  // TEST_SUITE("gpu")

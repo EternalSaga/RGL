@@ -104,6 +104,50 @@ float4 nrdPackMotion(float2 mvUV, float mvZ, float valid)
     return float4(mvUV, mvZ, valid > 0.5 ? 1.0 : 0.0);
 }
 
+// ── 半分辨率信号网格的**对齐口径**（2026-11-14：重投影半像素错位的单一来源）───────────────
+//
+// 本链的半分辨率样本**不住在 2×2 块中心**。生产侧（`rtgi_trace` / `rtgi_skynee` / `restir_init`
+// / `restir_resolve` / `rtgi_nrd_pack`）的口径是 `gpix = tid * 2` = **取块左上纹素**，且 uv 取
+// 那个纹素自己的中心 ⟹ 半 texel `i` 的样本点在全分辨率里是 `2i + 0.5`，换成半纹素单位是
+// `i + 0.5/2 = i + 0.25`。同一条事实本仓已写过两次，两处都得对得上：
+//   · `rtgi_upsample` 文件头「对齐契约」写成"样本位置 = `i`，查询像素 `p` 的位置 =
+//     `p / downscale`"，并明确警告**不要**再退化成 `(p + 0.5) * scale` 那类纹理中心公式；
+//   · `restir_temporal::reprojectToHalf` 写成"floor 而不是 round：半像素 h 的代表纹素是全像素
+//     2h，其 uv 中心 = (h + 0.25)/halfW，floor(uv·halfW) 恰好回到 h"。
+//
+// 🔴 为什么收在这一层、而不是让消费者自己写这两行：`rtgi_nrd_temporal` 此前写的是
+//   `(px + 0.5)/halfSize`（块中心假设）⟹ 重投影的原点比**自己那份 radiance/guides/velocity
+//   所在的世界点**偏 0.25 半纹素（= 0.5 个全像素）。静态下 mv = 0，两种式子的 `floor` 都回到
+//   `px` ⟹ 静态 burst 与三枚逐位锚一条都不会动；只有动起来才表现为"历史沿 +uv 方向系统性偏
+//   一格"。数值判据 = `tests/shaders/restir_gi_algebra.comp.slang` 的 **op23**（import 的就是
+//   这里）；接线判据（消费者真吃这两个函数、生产侧不许跟着挪）= `tests/test_restir_gi.cppm` 的
+//   「nrd 自研尾半像素对齐源树契约」。两半缺一都有洞：只有探针 ⟹ 产品把式子抄回 pass 里照样绿；
+//   只有源树 ⟹ 函数体本身写错没人知道。
+
+/// 半分辨率信号网格的**降采样倍数**（= 1/`kRtgiSignalScale`；生产侧 `gpix = tid * 2` 的那个 2）。
+/// ⚠ 下面两条式子都以「`full == 2 · half`」为前提，与链上其余 2× 假设同一条（`restir_temporal`
+///   的 `floor(uv·halfW)`、`rtgi_upsample` 的整数 `downscale`、`scaleRtExtent` 的 floor）。
+///   奇数渲染网格下 `half = floor(full/2)` ⟹ 最后一列全像素根本没有对应的半纹素，本式与逐格
+///   `(px*2 + 0.5)/full` 在尾部会差到一整个全纹素；真要支持那一档，得把 fullW/fullH 传进消费者
+///   的 push（`rtgi_nrd_temporal` 的 push 今天只有 halfW/halfH）——那是独立的一刀，不在本刀顺手做。
+static const float kNrdHalfDownscale = 2.0;
+
+/// 半 texel `px` 的**样本点** UV。🔴 不是这一格的中心（见上面那段口径）。
+float2 nrdHalfSampleUv(int2 px, float2 halfSize)
+{
+    return (float2(px) + 0.5 / kNrdHalfDownscale) / halfSize;
+}
+
+/// 连续 UV → 半 texel 下标：上面那条口径的**反函数**。
+/// 🔴 是 `floor` 而不是 `round`：半 texel `h` 覆盖全像素 `[2h, 2h+2)`，`floor(uv·halfSize)` 恰好
+///   回到含住查询点的那一格，`round` 会在 `h` 与 `h+1` 的边界上偏一格（理由逐字同
+///   `restir_temporal::reprojectToHalf`）。也不许写成裸 `int2(uv·halfSize)`：那是**向零截断**，
+///   画外那一格（负 UV）会被截成 0 = 当成屏幕内的历史，消费者的 `prevPx >= 0` 守卫随之失效。
+int2 nrdHalfTexelAt(float2 uv, float2 halfSize)
+{
+    return int2(floor(uv * halfSize));
+}
+
 /// 历史置信度钳到 [0,1]（NRD 的 `IN_*_CONFIDENCE` 语义）。
 float nrdPackConfidence(float confidence)
 {

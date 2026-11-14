@@ -4742,6 +4742,80 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		"temporal 的装配体里出现 sceneHeader（SPV 里没有这条声明，多映射 = 布局不符）");
 }
 
+// ── NRD 自研尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────
+//
+// ## 为什么这条要同时钉三处（而不是只钉被改的那一行）
+// 这个对齐是**一个事实、三个消费点**：生产侧写 `gpix = tid * 2`（块左上），消费者要按同一个口径
+// 把 UV 换成半纹素下标。只钉消费者的话，"修法"有两种看起来都算对——把消费者挪到样本点，或者把
+// **生产侧挪到块中心**——而后者会把 radiance 与它的 guides/velocity 拆成两个世界点（四张输出不再
+// 说同一个点），恰好是本刀修的错位的一面镜子。所以 ③ 钉住 pack 仍取左上、④ 钉住两侧的"2"是同一个数。
+// 数值那一半（偏了多少、floor 还是 round）不在这里，在设备探针 op23
+// （`tests/test_restir_gi_algebra.cppm`，M20/M21/M22/M23 各红一档）。两边缺一都有洞。
+TEST_CASE("nrd 自研尾半像素对齐源树契约：样本点 = 块左上全纹素中心 / floor 不是 round") {
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
+	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang（判据会在空串上恒真）");
+	CHECK_MESSAGE(!shape.empty(), "读不到 rtgi_nrd_shape.slang");
+	CHECK_MESSAGE(!pack.empty(), "读不到 rtgi_nrd_pack.comp.slang");
+
+	// ① 消费者的两行都**必须**吃 shape 的函数（不在 pass 里手抄公式）：探针 import 的是 shape，
+	//    pass 自己抄一遍就会「探针绿、产品错」。
+	CHECK_MESSAGE(temporal.find("nrdHalfSampleUv(px, halfSize)") != std::string::npos,
+		"重投影原点不再吃 nrdHalfSampleUv ⟹ 口径回到各写各的（op23 测的是 shape，不是这里）");
+	CHECK_MESSAGE(temporal.find("nrdHalfTexelAt(prevUv, halfSize)") != std::string::npos,
+		"落点量化不再吃 nrdHalfTexelAt（同上）");
+	// 反向半边：旧的块中心式子与旧的裸 `floor(prevUv * halfSize)` 都不许以任何形式回来——只判
+	// "新函数在不在"的话，有人两个都留着（新函数调着、老式子也当第二份真相）就全绿。
+	const bool noBlockCenter = temporal.find("+ 0.5) / halfSize") == std::string::npos;
+	CHECK_MESSAGE(noBlockCenter,
+		"块中心式子还在 temporal（= 本刀修的错位；与 nrdHalfSampleUv 并存 = 两个真相源）");
+	const bool noInlineFloor = temporal.find("floor(prevUv * halfSize)") == std::string::npos;
+	CHECK_MESSAGE(noInlineFloor, "落点量化还在 temporal 里手抄（唯一入口应是 nrdHalfTexelAt）");
+
+	// ② **floor 而不是 round**：整个 temporal 不许出现 `round(`（本 pass 没有别处用它）。
+	//    半 texel `h` 覆盖全像素 `[2h, 2h+2)`，`floor(uv·halfSize)` 恰好回到含住查询点的那一格；
+	//    `round` 在 `h` 与 `h+1` 的边界上偏一格（理由逐字同 restir_temporal::reprojectToHalf）。
+	const bool temporalNoRound = temporal.find("round(") == std::string::npos;
+	CHECK_MESSAGE(temporalNoRound, "temporal 里出现 round(：半分辨率落点的取整口径被换了");
+
+	// ③ 生产侧**不许**跟着挪到块中心（那是把四张输出拆成两个世界点）。钉 pack 现在这一行 +
+	//    四张全分辨率输入都读同一个 gpix（= 四格说的是同一个点；radiance 读 `px` 自己）。
+	const std::string gpixLine = lineWithToken(pack, "const int2 gpix");
+	REQUIRE_MESSAGE(gpixLine.find("min(px * 2,") != std::string::npos,
+		"pack 不再是「取块左上纹素 + 防御性 clamp」的口径，改这一行会把 ①② 一起带错：" << gpixLine);
+	CHECK_MESSAGE(countAll(pack, "int3(gpix, 0)") == 4,
+		"pack 读全分辨率 G-buffer 的格数不再是 4（depth/normal/metalrough/velocity 必须同一个 gpix）");
+
+	// ④ 两侧的"2"必须是**同一个数**：pack 的字面倍数 == shape 的 `kNrdHalfDownscale`。
+	//    生产换档（1/4 分辨率）而消费者不改 ⟹ 错位以 0.5/downscale 的量重新长回来，而且**只在
+	//    运动时**看得见（mv=0 时两种口径都回到 px）⟹ 静态锚一条都不会红，所以这里必须钉住。
+	double span = 0.0;
+	REQUIRE_MESSAGE(slangNum(shape, "kNrdHalfDownscale", span),
+		"读不出 kNrdHalfDownscale（仪器坏了，不是被测物坏了）");
+	CHECK_MESSAGE(span == 2.0,
+		"kNrdHalfDownscale = " << span << "，本链的半分辨率档是 2（= 1/kRtgiSignalScale）");
+	const bool packSaysSame = pack.find("px * " + std::to_string(static_cast<int>(span)))
+		!= std::string::npos;
+	CHECK_MESSAGE(packSaysSame,
+		"pack 的半→全倍数与 kNrdHalfDownscale（" << span << "）不是同一个数 = 两个真相源");
+
+	// ⑤ 两个函数体各自的算式（算式只准住在 shape）。
+	const std::string sampleFn =
+		functionBody(shape, "float2 nrdHalfSampleUv(int2 px, float2 halfSize)");
+	REQUIRE_MESSAGE(!sampleFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdHalfSampleUv 的函数体");
+	CHECK_MESSAGE(sampleFn.find("0.5 / kNrdHalfDownscale") != std::string::npos,
+		"样本偏移不再由 kNrdHalfDownscale 导出（写成字面 0.25 = 生产换档时静默失配）：" << sampleFn);
+	CHECK_MESSAGE(countAll(sampleFn, "kNrdHalfDownscale") == 1,
+		"nrdHalfSampleUv 里 kNrdHalfDownscale 不止一处（= 一条式子里出现两份口径）");
+	const std::string texelFn = functionBody(shape, "int2 nrdHalfTexelAt(float2 uv, float2 halfSize)");
+	REQUIRE_MESSAGE(!texelFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdHalfTexelAt 的函数体");
+	CHECK_MESSAGE(texelFn.find("floor(uv * halfSize)") != std::string::npos,
+		"落点量化不再是 floor（round / 裸 int2 截断会把画外那格当历史）：" << texelFn);
+	const bool texelNoRound = texelFn.find("round(") == std::string::npos;
+	CHECK_MESSAGE(texelNoRound, "nrdHalfTexelAt 里出现 round(（与 ② 同一个口径）");
+}
+
 // ── ReSTIR DI 的源树契约（initial/temporal/spatial/final/leaf；不跑 GPU 也要红）──────────────
 TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c-2/3a 既有锚）") {
 	const std::string di = stripComments(readShader("rtgi_di_initial.comp.slang"));

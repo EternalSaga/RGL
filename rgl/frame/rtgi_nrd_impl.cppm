@@ -174,6 +174,9 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 	vk::Extent2D renderExtent) {
 	// 尺寸逐帧取执行器给的，理由逐字同 `RtgiRealtime::record`（构造期缓存在 resize 后就是两个
 	// 真相源：守卫按旧尺寸放行越界写，或新像素被早退成未初始化 texel）。
+	// 🔴 `half = floor(full/2)`（`scaleRtExtent`）⟹「full == 2·half」只在**偶数**渲染网格下精确，
+	//   而 shader 侧的半↔全换算全按 2 倍写（单一口径 = `rtgi_nrd_shape.slang::kNrdHalfDownscale`）。
+	//   奇数档要真按 full 归一，得把 fullW/fullH 传进本 pass 的 push（temporal 今天只有 halfW/halfH）。
 	halfExtent = sizeExtent;
 	// fullW/fullH = 执行器给的**本帧渲染网格**，与 `rtgi_restir_impl.cppm` 的 `fullExtent` 同一个
 	// 来源、同一个口径（半→全纹素换算、uv 归一化、motion 的分辨率归一都吃它）；同样**不缓存**

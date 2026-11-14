@@ -38,6 +38,8 @@
 //                                finalize；被测 = `rtgi_di_reservoir.slang` 真模块）
 //                             22=NrdAabb（邻域包围盒：逐通道 min/max 的盒钳住历史；被测 =
 //                                `rtgi_nrd_shape.slang` 真模块，详见下面 op22 那一条）
+//                             23=NrdReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
+//                                UV→下标的取整；被测 = 同一份真模块，详见下面 op23 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
 //   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
@@ -181,6 +183,17 @@
 //     🔴 存在的理由 = 这一刀的钳位发生在**色空间**、混合发生在**线性域**，两步在画面上都只
 //        表现为"边缘略不同"，而 `tests/test_restir_gi.cppm` 的 CPU 镜像不会因 shader 改错而红。
 //        逐通道 min/max、天空排除、gamma 缩放三件事各有一档独立红点（见 C++ 侧用例 ①..⑩）。
+//   op23（NrdReproject，2026-11-14：半分辨率重投影的**对齐口径**）
+//     被测 = `rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`（**真模块**：
+//     `rtgi_nrd_temporal` 重投影那两行吃的就是这两个）。
+//     子模式 = `[3]`：0 = 只算样本点 UV（钉「样本住在全像素 `2px` 的中心」）｜1 = 只算 UV → 下标
+//       （钉 `floor` 而不是 `round`/截断）｜2 = 组合（与产品那两行同一条式子：样本点 + mv 再量化）｜
+//       其余 = 恒 0（编号不复用）。
+//     槽位：`[6][7]` = px（子模式 1 = 直接喂的 uv）｜`[8][9]` = halfSize ｜`[12][13]` = mv（UV）。
+//     输出：`[0][1]` = 落点下标（子模式 0 恒 0）｜`[2][3]` = UV｜`[15]` = 1.0（跑到本分支）。
+//     🔴 存在的理由 = 这格错位**静态读不出来**：mv = 0 时块中心与样本点两种写法的 `floor` 都回到
+//        `px` ⟹ 静态 burst / 三枚逐位锚全都不动，而它在运动时的形态是"历史沿 +uv 偏一格"，
+//        画面上只表现为边缘发糊，量具读不出归因。取值全取 dyadic ⟹ 逐位判。
 //
 // ## 输出槽位（每个 case 16 个 float）
 //
@@ -269,6 +282,20 @@ static const uint kOpDiReservoir = 21u;
 // 槽位见文件头 op22 那一条。**被测的是产品真函数**：`rtgi_nrd_temporal` 那条 5×5 循环里跑的
 // 就是这三个函数，本 op 用同一份 ⟹ 探针红的地方就是产品错的方。
 static const uint kOpNrdAabb = 22u;
+// 半分辨率重投影的对齐口径（`nrdHalfSampleUv` / `nrdHalfTexelAt`；2026-11-14 半像素那一刀）。
+// 槽位见文件头 op23 那一条；被测的同样是产品真函数（temporal 的重投影那两行）。
+static const uint kOpNrdReproject = 23u;
+static const uint kReprSubSampleUv = 0u;    // 只算样本点 UV
+static const uint kReprSubTexelAt = 1u;     // 只算 UV → 下标（取整口径）
+static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
+static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
+static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
+static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
+static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
+static const uint kReprHalfX = kAPosition + 2u;       // [8]  halfSize.x
+static const uint kReprHalfY = kANormal;              // [9]  halfSize.y
+static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位）
+static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
 static const uint kAabbSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
 static const uint kAabbSubGammaProduct = 1u;  // 用**产品常量** `kAabbGamma` 钳（钉"产品取哪一档"）
@@ -1115,7 +1142,57 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    default:  // 不可达（C++ 侧只发 0..22）；写成显式分支是为了不让未初始化 r 漏到输出
+    case kOpNrdReproject:  // 23：半分辨率重投影的对齐口径（真模块 nrdHalfSampleUv / nrdHalfTexelAt）
+        {
+            // 🔴 本 op **不重述**任何一条式子：三档都只调产品的两个函数，连"先加位移再量化"的顺序
+            //   也照产品写。探针自己算一遍"样本 = 2px+0.5"就等于把被测物抄一份，那种判据对
+            //   "产品与探针一起错"完全失明（本文件反复强调的一条）。
+            const uint sub = uint(round(inAt(caseIdx, kReprSubmode)));
+            if (sub != kReprSubSampleUv && sub != kReprSubTexelAt && sub != kReprSubProduct)
+            {
+                // 未知子模式：恒写 0（协议编号不复用 ⟹ 旧的/写错的号不许悄悄落进任何算式）。
+                for (uint s0 = 0u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            const float2 halfSize = float2(inAt(caseIdx, kReprHalfX), inAt(caseIdx, kReprHalfY));
+            float2 uv = float2(0.0, 0.0);
+            float2 idx = float2(0.0, 0.0);
+            if (sub == kReprSubSampleUv)
+            {
+                const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
+                    int(round(inAt(caseIdx, kReprSlotY))));
+                uv = nrdHalfSampleUv(px, halfSize);
+            }
+            else if (sub == kReprSubTexelAt)
+            {
+                uv = float2(inAt(caseIdx, kReprSlotX), inAt(caseIdx, kReprSlotY));
+                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                idx = float2(float(got.x), float(got.y));
+            }
+            else
+            {
+                // 与产品同一条式子（**顺序也算被测项**：先加位移、再量化。反过来先量化再加 UV
+                // 位移是另一个数，而它在静态档同样看不出来）。
+                const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
+                    int(round(inAt(caseIdx, kReprSlotY))));
+                const float2 mv = float2(inAt(caseIdx, kReprMvX), inAt(caseIdx, kReprMvY));
+                uv = nrdHalfSampleUv(px, halfSize) + mv;
+                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                idx = float2(float(got.x), float(got.y));
+            }
+            outAt(caseIdx, 0u, idx.x);
+            outAt(caseIdx, 1u, idx.y);
+            outAt(caseIdx, 2u, uv.x);
+            outAt(caseIdx, 3u, uv.y);
+            for (uint s0 = 4u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    default:  // 不可达（C++ 侧只发 0..23）；写成显式分支是为了不让未初始化 r 漏到输出
         r = {};
         flag = 0.0;
         break;

@@ -12,6 +12,10 @@
 // 历史按 motion 重投影到上一帧，再用两条 disocclusion 判据（深度相对差、法向夹角）决定敢不敢混。
 // **两条矩走同一条式子、同一个 alpha、同一个 n、同一组判据**（那是本文件的契约，不是巧合）。
 //
+// 🔴 重投影的**原点 = 样本点，不是半 texel 中心**（`nrdHalfSampleUv` + `nrdHalfTexelAt`；
+// 2026-11-14 修掉的一处 0.5 全像素错位，口径与判据 → `rtgi_nrd_shape.slang`）。这一格错位
+// 静态读不出来（mv=0 时两种写法逐位相同），所以它既不动静态读数也不动三枚锚。
+//
 // ## 🔴 这是**最小** RELAX-like temporal，不是标准 NRD，也不是标准 RELAX
 //
 // 下面每一条都是**今天已知没接**的东西，逐条写清"缺什么、症状是什么"，别把它们读成实现细节：
@@ -298,8 +302,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         const float4 mvSample = g_motion.Load(int3(px, 0));
         const float2 mv = mvSample.xy;
         const bool mvOk = mvSample.w > 0.5;
-        const float2 prevUv = (float2(px) + 0.5) / halfSize + mv;
-        const int2 prevPx = int2(floor(prevUv * halfSize));
+        // 🔴 原点必须是**样本点**的 UV（`nrdHalfSampleUv`），不是半 texel 的中心：本格的 radiance
+        //   / guides / velocity 说的全是「块左上全纹素 `px*2` 的中心」那**一个**世界点（口径与
+        //   来龙去脉 → `rtgi_nrd_shape.slang` 的「半分辨率信号网格的对齐口径」那段）。旧写法
+        //   `(px + 0.5)/halfSize` 是块中心假设 ⟹ 原点比数据所在的位置偏 0.25 半纹素（= 0.5 个
+        //   全像素），`prevPx` 的换格阈值跟着偏（负向从 0.5 全像素推到 1.0）。静态 mv=0 时两条
+        //   都回到 `px` ⟹ 静态读数不动，只有动的时候才有反应。落点量化同理走 `nrdHalfTexelAt`。
+        const float2 prevUv = nrdHalfSampleUv(px, halfSize) + mv;
+        const int2 prevPx = nrdHalfTexelAt(prevUv, halfSize);
 
         // 越界**必须**显式守卫，不是防御性写法：按 SPIR-V 附录（Image OOB access），Fetch 越界返回
         // **不存在的纹素 = (0,0,0,1)** ⟹ `.a = 1` 会被当成"上一帧这格的 viewZ = 1.0"，它**过**

@@ -56,6 +56,13 @@
 // pass 用的同一对 `halfW/halfH`——两端不同口径的话，尾部一列/一行会静默留在上一帧的值里
 // （storage image 不逐帧清）。
 //
+// 🔴 这条口径**同时是消费者的口径**：「半 texel `i` 的样本 = 全像素 `2i` 的中心」的反函数收在
+//   `rtgi_nrd_shape.slang::nrdHalfSampleUv` / `nrdHalfTexelAt`（temporal 的重投影吃它）。
+//   2026-11-14 之前消费者按**块中心**理解（`(i + 0.5)/half`），与本行差 0.5 个全像素。
+//   🔴 修法只能在消费者那侧：把这里的 `px * 2` 挪到块中心（`px*2+1`、或对 2×2 取平均）会把
+//   radiance 与它的 guides/velocity 拆成两个世界点（四张输出不再说同一个点），是同一处错位的
+//   镜像。判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾半像素对齐源树契约」③④。
+//
 // ## 绑定面（0..8 自由；`import scene` 带出的头区在 22，不撞）
 //
 //   0 = `rtgi_fixed`（半分辨率入射 L，RGBA16F，SAMPLED）
