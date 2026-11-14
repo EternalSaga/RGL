@@ -115,7 +115,7 @@ description: 写/评审单元测试的硬纪律——阳性锚点、反向用例
 |---|---|---|
 | 数据 / 参数 / 判据表 | **lua_cpp**（阶梯 1/3 → skill `rgl-lua-pilot`） | 零编译；只搬数据，不为变异给逻辑加 Lua 消费者 |
 | **shader 函数体 / 常量** | **只重编消费它的那个 entry 的 SPV** | 一次 slangc + 跑测试二进制；不改 C++、不跑 `just reflect` |
-| C++ 纯逻辑 | 单 TU 小测试程序；函数本来就在可加载单元里才用 **Boost.DLL** | 一个小 TU；插件只对"本来就是插件形态"的代码成立 |
+| C++ 纯逻辑 / 模块叶子 | **优先 Boost.DLL 插件**（模块 `.o` 静态链进 `.so`）；否则单 TU 小测试程序 | 实测 15–167×；红的对象是探针，不是 `rgl_tests` |
 | 契约 / 绑定 / push 布局 / schema | `just reflect` + 全量构建 | 贵，但这是契约变更，不是变异测试 |
 
 **Slang 没有"只编 import 的那一份再链接"**：每个 entry 把 import 的模块**整体编进自己的
@@ -146,17 +146,31 @@ cp /tmp/<unit>.bak rgl/shaders/<unit>.slang
 - 绕过 `just reflect` 时 `rgl/generated/reflection_manifest.txt` 是旧的；测试二进制不读它，所以无害，
   但工装**必须断言 SPV 的哈希/mtime 真的变了**，否则拿旧 SPV 读出假绿。
 
-**Boost.DLL 的实测结论**（`script_spike` + 2026-11-14 临时根验证）：
+**Boost.DLL 的实测结论**（`script_spike` + 2026-11-15 独立 worktree 的 `mut_boost_spike` 工装）：
 
-- vcpkg port = `boost-dll`（1.91；会顺带把 `boost-headers` 从 1.86 拉到 1.91）。
-- 1.91 默认**不再纯头文件**：加 `-DBOOST_DLL_USE_STD_FS` 才回到头文件模式，否则要链
-  `boost_filesystem`。
-- 宿主 exe 必须 `-Wl,--export-dynamic` 导出模块符号；插件经 BMI `import` API，运行时
-  `boost::dll::shared_library(..., rtld_now | rtld_local).get<T()>` 解析到宿主。
-  最小验证 = `script_spike` 的 Boost.DLL 版，round-trip 133 PASS。
-- **它只替代"C++ 纯逻辑且函数已在可加载单元里"这一档**：对 shader 变异没用（SPV 不是 C++
-  符号），对编进 exe 的 C++20 模块也没用（模块不能 dlopen），除非先把函数抽成带稳定 C ABI
-  的 so、让生产也走它——那是为测试改架构。
+- vcpkg：主树**已经**是 Boost 1.91（安装根里有 `boost-headers_1.91.0` / `boost-program-options_1.91.0`）；
+  加 `boost-dll` 的 patch 实测**净增 9 个 port、不升版本**。1.91 默认要链 `boost_filesystem`，
+  加 `-DBOOST_DLL_USE_STD_FS` 回到头文件模式。
+- 宿主 exe `-Wl,--export-dynamic`；插件经 BMI `import` 模块，导出 `extern "C"` 的 POD 描述符 +
+  函数指针；宿主 `boost::dll::shared_library(..., rtld_now | rtld_local).get<...>()` 取符号。
+  接口面只放 POD（跨 dlopen 传 C++ 类型 = 绑死两侧 BMI/stdlib），并带 `abi_version` + 源码签名
+  （`-DMUT_SIG_STRING`）——防"改了源码但没重编插件"读成假绿。
+- **实测倍率**（同机、主链在跑、单线程插件路径；基线从主树 `.ninja_log` 只读摘取）：
+  - `rlbase` 模块叶子纯函数一行变异：插件重编 BMI+.o+so = **1.05 s**，基线（重建引擎 +
+    `rgl_tests`）= **175.4 s** ⟹ **≈167×**；
+  - 测试镜像 / 纯函数探针一行变异：插件单 TU = **0.47 s**，基线（改一个测试 TU + relink）=
+    **7.0 s** ⟹ **≈15×**；
+  - 宿主加载 + 12 条断言 = **1 ms**。
+- 适用面比"函数本来就在可加载单元里"更宽：**模块叶子纯函数**也能走——插件把模块的 `.o`
+  静态链进 `.so`，改模块只需重编 BMI + 插件，不碰引擎 / `rgl_tests`。
+- **它证明的是"哪条断言抓得住这个变异"，不是"生产里那份代码被改了"**：红的对象是探针进程，
+  不是 `rgl_tests`、不是引擎里的符号；所以它不能替代测试文件进门禁，只能替代"为了看断言会
+  不会红而重建整个测试二进制"。对 shader 函数体走 entry SPV；对契约 / 绑定 / schema 走
+  `just reflect` + 全量。
+- 工装（仓库外）：`/home/robin/program/RGL-mutboost/mut_boost_spike/`（`mut_iface.hpp` /
+  `mutant.cpp` / `host.cpp` / `mutate.py` / `readings.md`）；`vcpkg.json` patch = 同目录
+  `vcpkg_boost_dll.patch`。落地前要在主树空载时 `just config` 一次并核对 vcpkg 计划；再用一条
+  模块变异对 `rgl_tests` 复核归因（探针的 6 组断言与真测试是否同样红）。
 
 **串行独占**：变异工装必须一条链一把锁。两条链同时跑会撞 `just build` 与 `pgrep rgl`，
 读数和构建都会作废（2026-11-14 C2 实测两次）。这与上面 ④「还原后重跑基线」是同一条纪律的
