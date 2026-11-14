@@ -284,7 +284,6 @@
         {"binding": 11, "param": "g_out1", "access": "readWrite"},
         {"binding": 12, "param": "g_out2", "access": "readWrite"},
         {"binding": 13, "param": "g_outMeta", "access": "readWrite"},
-        {"binding": 14, "param": "g_tlas", "access": "read"},
         {"binding": 15, "param": "g_histSurfPos", "access": "read"},
         {"binding": 16, "param": "g_histSurfNrm", "access": "read"},
         {"binding": 17, "param": "g_albedo", "access": "read"},

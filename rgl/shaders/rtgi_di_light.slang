@@ -97,8 +97,14 @@ DiLightSample diSampleDirectionalLight(DiLight light, float3 P)
 
 /// DI 样本在接收面上的 target 密度（规格 §4.1 的 `TargetPdf`）：
 /// `lum(radiance · BRDF·cos) / solidAnglePdf`。
-/// 🔴 必须过 `restirGiBrdfTimesNoL`（与 GI target 同一条 BRDF，含 Lambert + GGX + NdotL）；
-/// 写成 `lum(sample.radiance)` 会同时漏掉 BRDF 与 cos。
+/// 🔴 必须过 `restir_gi.slang::restirGiBrdfTimesNoL`（与 GI target 同一条 BRDF，含 Lambert +
+/// GGX + NdotL）；写成 `lum(sample.radiance)` 会同时漏掉 BRDF 与 cos。
+/// 🔴 **除法已去掉，因为它是恒等的**：本仓 DI 只送 delta 灯（点光 / 方向光），`DiLightSample`
+/// 的**全部**三个构造点（`diSamplePointLight` / `diSampleDirectionalLight` / initial 的
+/// `selectedSample`）都把 `solidAnglePdf` 写成 1.0（规格 §2.6 的 delta 极限口径：1/d²、立体角
+/// 都已折进 `radiance`），于是分母 `max(1.0, 1e-8)` ≡ 1.0，而"除以恰好 1.0"在 IEEE 下逐位不变。
+/// ⚠ 将来接**面光**（`solidAnglePdf` 由灯面立体角给）时必须在这里恢复 `/ max(..., 1e-8)`；
+///   `solidAnglePdf` 字段先留着（它是那条恢复的锚，也是 `diSample*` 契约的一部分）。
 float diLightTargetPdf(DiLightSample sample, float3 P, float3 N, float3 V,
     RestirGiMaterial material)
 {
@@ -106,9 +112,7 @@ float diLightTargetPdf(DiLightSample sample, float3 P, float3 N, float3 V,
     const float cosTheta = max(0.0, dot(N, L));
     if (cosTheta <= 0.0)
         return 0.0;
-    const float reflected = restirGiLuminance(
-        sample.radiance * restirGiBrdfTimesNoL(N, V, L, material));
-    return reflected / max(sample.solidAnglePdf, 1e-8);
+    return restirGiLuminance(sample.radiance * restirGiBrdfTimesNoL(N, V, L, material));
 }
 
 /// 均匀灯选择概率（规格 §4.1「本地灯（均匀选择）」：`1/灯数`，分母按**槽数**算）。

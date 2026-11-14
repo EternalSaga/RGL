@@ -56,8 +56,15 @@ module;
  *      incoming.M > 1，那需要一条“已 Finalize 的邻居”输入路径，属下一刀。
  *   M3 `Close` 的分母改成 `selectedTargetPdf`（漏乘 pooled）→ ③ 的 basic 档用例红。
  *   M4 `Close` 的 `denominator == 0 ? 0 : …` 改成直接除 → ③ 的零分母用例红。
- *   M5 `PushNormalized` 的选中判据 `<=` 改成 `>=`（或把 random 丢掉）→ ② 的
+ *   M5 `PushNormalized` 的选中判据 `<` 改成 `>=`（或把 random 丢掉、**改回 `<=`**）→ ② 的
  *      “选中/不选中”两条必有一条红。
+ *   M5b **改回 `<=`（= 2026-11-14 之前的口径）** → 专抓"边界相等不换样本"这一条规定，实测
+ *      三条用例 27 条断言红（Combine 边界并列 11 条 + Make pdf=0 8 条 + Make pdf<0 8 条；
+ *      读数 2026-11-14，AMD Radeon 8060S / RADV STRIX_HALO，`rgl_tests --test-suite=gpu
+ *      -tc="restir gi shader 代数*"` = 14 例 / 6609 断言 / **27 failed**，还原后 14/14 全绿）。
+ *      后两条是顺带发现的既有锚点：零权重候选**不该**进累加器（`pdf<=0` 的候选权重记 0 =
+ *      不参与选择），`<=` 配 `random = 0` 会让它把身份栏写进去。
+ *      ⚠ 下面那行 "M5 = 22 条红" 是 M5 那条旧变异（改 `>=`）在**这批新用例之前**的读数。
  *   M6 `restirGiPackPoint / PackFacing / PackIncidence` 的任一通道交换
  *      （例如 `hit.point.xyz` 与 `hit.facing.xyz` 对调）→
  *      ⑤ 的 Pack 用例红（12 个字段两两不同）。
@@ -463,7 +470,8 @@ std::array<float, kOutFloats> surfaceMaterialExpected(const SurfaceMaterialExpec
 // 独立第二实现，按 `docs/restir_di_plan.md` §2.1 的本仓灯模型手写：
 //   · 点光：radiance = color·intensity · max(0, 1 − dist/range)，normal = normalize(P − position)；
 //   · 方向光：position = P + (−dir)·1e7，normal = dir，radiance = color·intensity；
-//   · target = lum(radiance ⊙ BRDF·cos) / solidAnglePdf（`solidAnglePdf` = 1）。
+//   · target = lum(radiance ⊙ BRDF·cos)（规格 §4.1 写的是 `… / solidAnglePdf`，而本仓只送
+//     delta 灯 ⟹ 那枚分母恒 1，shader 与本镜像 2026-11-14 同批把恒等除法去掉）。
 // 🔴 点光**不是**常见的 flux/d²（规格 §2.6 刻意不同，见 `docs/restir_di_plan.md` 的偏差表）；这条镜像就是为了防它被抄错。
 
 constexpr float kCpuDiDistantLightDistance = 1.0e7f;
@@ -512,7 +520,9 @@ float cpuDiTarget(const CpuDiSample& s, const Vec3f& p, const Vec3f& n, const Ve
     if (cosTheta <= 0.0f)
         return 0.0f;
     const Vec3f b = cpuBrdfTimesNoL(n, v, L, albedo, metallic, roughness);
-    return lum3(mul3(s.radiance, b)) / std::max(s.solidAnglePdf, 1e-8f);
+    // 除法与 shader 同一处一起去掉：三条构造路径的 `solidAnglePdf` 恒 1（下面两条采样镜像
+    // 各自写死 1.0f），`x / max(1.0f, 1e-8f)` 与 `x` 在 IEEE 下逐位相同。
+    return lum3(mul3(s.radiance, b));
 }
 
 /// op20 的 16 槽期望（槽位见测试 shader 文件头 op20）。
@@ -566,7 +576,8 @@ struct DiStreamResult {
 };
 
 /// `DiReservoirStream::Absorb` 的镜像 = 四个流入动作共用的那一步。
-/// 🔴 选中判据是**严格小于**（DI 的口径，与 GI 链的 `<=` 是两条链的有意差异）。
+/// 🔴 选中判据是**严格小于**（2026-11-14 起两条链同一条规定：边界相等不换样本，GI 的
+/// `RestirGiStream::PushNormalized` 也是 `<`）。
 DiStreamResult cpuDiAbsorb(const DiResSpec& state, const DiResSpec& src, float random, float target,
     float weightDelta, float candidates) {
     DiResSpec r = state;
@@ -1100,7 +1111,21 @@ TEST_CASE("restir gi shader 代数：Make 的 pdf 正/零/负三态") {
         c.op = kOpMake;
         c.a = makeFields(kPosA, kNrmA, kRadA, 0.0f);
         REQUIRE(c.a.weightSum == 0.0f);  // 前提：这条的期望不是“恰好也是 0”的空断言
-        c.expected = packExpected(c.a, true);  // M 恒 1 ⟹ isValid 仍为 true
+        // 🔴 2026-11-14 两条链统一成严格小于（边界相等不换样本）⟹ **零权重的候选不进累加器**：
+        // `risWeight = target · 0 · 1 = 0`，而判据左边 `random · weightSum` 也是 0 ⟹ `<` 不成立
+        // ⟹ 身份栏（pos / nrm / rad）留在零初始化，只有 `est.pooled` 加到 1。本条钉的仍是它
+        // 点名的那件事（weightSum 归 0 而不是 inf/NaN、M 恒 1 ⟹ isValid 为真），不是"零权重
+        // 候选也该留下样本身份"——后者恰恰是这条规定要排除的形态（选中概率 ∝ w，w=0 的候选
+        // 被选中过 = 色度无偏性的漏洞）。"身份随样本走"由上面两档（pdf = 0.25 / 2）钉。
+        Fields notAdopted{};      // 累加器没被这条候选写过 ⟹ 只有 pooled 变
+        notAdopted.M = 1.0f;
+        c.expected = packExpected(notAdopted, true);
+        // 前提自证：期望的身份栏**确实**是零，而 A 的身份栏不是零 ⟹ 本条在钉"没被采纳"，
+        // 不是碰巧两边同值（把判据换回 `<=` 时这几条先红，见文件头 M5）。
+        REQUIRE(c.expected[0] == 0.0f);
+        REQUIRE(c.expected[8] == 0.0f);
+        REQUIRE(c.expected[7] == 1.0f);
+        REQUIRE(kPosA[0] != 0.0f);
         cases.push_back(c);
     }
     {
@@ -1109,7 +1134,11 @@ TEST_CASE("restir gi shader 代数：Make 的 pdf 正/零/负三态") {
         c.op = kOpMake;
         c.a = makeFields(kPosA, kNrmA, kRadA, -1.0f);
         REQUIRE(c.a.weightSum == 0.0f);
-        c.expected = packExpected(c.a, true);
+        Fields notAdopted{};   // 负 pdf 走的是同一条 `pdf > 0 ? 1/pdf : 0` 守卫，理由同上一条
+        notAdopted.M = 1.0f;
+        c.expected = packExpected(notAdopted, true);
+        REQUIRE(c.expected[0] == 0.0f);
+        REQUIRE(c.expected[7] == 1.0f);
         cases.push_back(c);
     }
     {
@@ -1182,6 +1211,37 @@ TEST_CASE("restir gi shader 代数：Combine 的选中/不选中两条路径 + �
         c.expected[15] = 0.0f;  // 未选中也写 0（与 selected 标志对齐）
         REQUIRE(c.expected[15] == 0.0f);
         cases.push_back(c);
+    }
+
+    // 🔴 **边界相等不换样本**（2026-11-14：GI 这一侧从 `<=` 统一成 `<`，与 DI 的
+    // `DiReservoirStream::Absorb` 同一条规定）。并列点是可构造的：`target = 0` ⟹
+    // `risWeight = 0`，取 `random = 0` ⟹ 判据左边 `random · weightSum = 0` **恰等于**右边。
+    // 旧的 `<=` 会让这条"对当前面贡献为零"的候选把已选中的 A 换成 B（色度整个换掉、M 照加）；
+    // `<` 不换，只把权重和与候选数加上去。这一档是本条规定**唯一**可判别的输入。
+    {
+        Case c;
+        c.name = "Combine 边界并列（target=0、random=0）→ **不**换样本（两条链同一条 `<`）";
+        c.op = kOpCombine;
+        c.random = 0.0f;
+        c.targetPdf = 0.0f;
+        c.a = a;
+        c.b = b;
+        Fields merged = a;           // 不换 ⟹ 样本身份/色度/age 都还是 A
+        merged.weightSum = a.weightSum;  // risWeight = 0 ⟹ 累加不改值
+        merged.M = a.M + b.M;
+        c.expected = packExpected(merged, true);
+        c.expected[15] = 0.0f;
+        cases.push_back(c);
+        // 前提自证 ①：A 与 B 的色度不同 ⟹ "换了样本"与"没换"在这一档里数值上可区分
+        // （否则这条用例只钉住了"权重不变"，换样本这件事它看不见）。
+        REQUIRE(cases[2].expected[8] == a.rad[0]);
+        REQUIRE(cases[2].expected[8] != b.rad[0]);
+        // 前提自证 ②：这一档**确实**落在边界上 —— `risWeight` 恰为 0，而判据左边 `random ·
+        // 累加后的权重和` 也恰为 0 ⟹ 两边同值，`<=` 会选、`<` 不选。少了这两条，"并列"这个
+        // 前提只是我说的，不是量出来的。
+        const float tieRisWeight = c.targetPdf * b.weightSum * b.M;
+        REQUIRE(tieRisWeight == 0.0f);
+        REQUIRE(0.0f * (a.weightSum + tieRisWeight) == tieRisWeight);
     }
 
     // 前提自证：两条分支的输出色度必须不同，否则“选中/不选中”在数值上不可区分。
@@ -1321,6 +1381,12 @@ TEST_CASE("restir gi shader 代数：Pack / Unpack 通道映射（两个方向�
     f.M = 8.0f;
     f.rad = {9.0f, 10.0f, 11.0f};
     f.age = 12.0f;
+    // 🔴 `pdf` 必须 > 0：Pack 侧的 reservoir 是 `makeA` = **真** `stream.Push(...)` 建出来的
+    // （见测试 shader 的 op5：`makeA` + `overrideWeightFields`），而 2026-11-14 两条链统一成
+    // 严格小于之后，**零权重候选不进累加器** ⟹ pdf=0 会让身份栏全留在零初始化，本枚要核对的
+    // 12 个字段就退化成 9 个零 + 3 个覆盖值。取 1.0 让权重 = 1/pdf = 1 > 0 ⟹ 身份栏真的写进去。
+    // ⚠ 这一格不进 12 字段的对账（weightSum / M / age 三格由 `overrideWeightFields` 覆盖）。
+    f.pdf = 1.0f;
     // 前提自证：两两不同（否则交换两个同值字段不会被发现）
     const std::array<float, 12> fields{f.pos[0], f.pos[1], f.pos[2], f.weightSum,
         f.nrm[0], f.nrm[1], f.nrm[2], f.M, f.rad[0], f.rad[1], f.rad[2], f.age};

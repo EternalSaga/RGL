@@ -43,7 +43,7 @@
 // 本文件不重述那些，只钉布局。
 
 /// 一项邻居偏移（`g_neighborOffsets` 的元素，8B = 2×float，4B 对齐零 padding）。
-/// 消费点：`restir_spatial.comp.slang::neighborPixel` 把它乘 `push.samplingRadius` 后
+/// 消费点：`restir_spatial.comp.slang::neighborPixel` 把它乘 `push.neighborRadius` 后
 /// **向零截断**成整数像素下标（截断而非四舍五入 = 标准 `int2(float2 * radius)` 的行为）。
 struct RestirNeighborOffset
 {

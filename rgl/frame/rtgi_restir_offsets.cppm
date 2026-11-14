@@ -150,7 +150,7 @@ export inline constexpr uint32_t kRestirNeighborOffsetMask = kRestirNeighborOffs
  *  - 分量**不经过任何整数量化**：直接是 float2，表里存的就是映射算出的值。
  *
  * 🔴 这是**本仓自己的构造**，不再继承任何外部实现的量化口径：表项直接就是单位圆盘坐标，
- *   像素尺度只由 `samplingRadius` 给，两者相乘不夹带别处的常数对或整数量化。
+ *   像素尺度只由 `neighborRadius`（spatial 的 push 字段）给，两者相乘不夹带别处的常数对或整数量化。
  *   （早先那版带整数量化的图案已整段删除，不进本仓的历史叙述。）
  *
  * @param count 项数（默认 = `kRestirNeighborOffsetCount`；参数化只为让测试能跑小表验序列前缀，

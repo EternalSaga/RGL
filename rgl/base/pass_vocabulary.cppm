@@ -265,7 +265,7 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `restir_spatial` = 实验臂生产段第 3 段那条（同帧空间重采样：3×3 邻居 → 表面匹配 →
 // Jacobian → target 现算 → Combine → basic bias correction）。它**没有跨帧状态**，
 // 所以不新增 commit blit；也正因如此，它的存在与否不改变"历史从 temporal 提交"那条契约。
-// `restir_temporal` = 实验臂生产段的第二条（标准 temporal resampling：重投影 → 5 邻域表面匹配
+// `restir_temporal` = 实验臂生产段的第二条（标准 temporal resampling：重投影 → 圆盘候选表面匹配
 // → Jacobian → target PDF 重加权 → 可见性 → Combine → basic bias correction）。登记理由逐字同
 // 上面那两条；它同样**只在门开时**才在图里。
 // ── NRD 形状去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.restir`）三条 ──

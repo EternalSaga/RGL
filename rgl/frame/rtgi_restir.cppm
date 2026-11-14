@@ -302,7 +302,6 @@ public:
 	 * @param rtCache      RT 缓存（init 四张与 temporal 四张的 storage/sampled 槽 + 四张 hist 的采样槽）
 	 * @param sceneData    scene data 服务（binding 22 头区 + **binding 30 TAA 区**：重投影要吃
 	 *                     上一帧的 proj·view，与 `rtgi_temporal` 同一份）
-	 * @param slots        烘焙的 trace 槽（🔴 **按值**收，只拷 TLAS 一枚槽号，见文件头红线）
 	 * @param depthSlot    主深度图的 **SAMPLED_IMAGE** 堆槽（与 init/trace 同一份）
 	 * @param normalSlot   `gbuffer_normal` 的 SAMPLED_IMAGE 堆槽（与 init 同一份）
 	 * @param albedoSlot   `gbuffer_albedo` 的 SAMPLED_IMAGE 堆槽（binding 17）。🔴 2026-11-11
@@ -326,7 +325,7 @@ public:
 	 *        `kMaxHistoryLength` 常量**已删除**，本处是**唯一写入点**（两份真相 = 任务书红线）。
 	 */
 	RtgiRestirTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
+		SceneDataService& sceneData, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow);
 

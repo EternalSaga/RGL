@@ -46,7 +46,7 @@
 | `depthThreshold` | 0.1 |
 | `normalThreshold` | 0.5 |
 | 样本年龄上限 `kMaxSampleAge` | 32（**本仓自定**；参考实现没有这条，它用可见性年龄） |
-| `enablePermutationSampling` | true（**本仓不消费**：置换采样已删除，见 §3 偏差表与规格 §9；push 字段保留只为布局稳定） |
+| `enablePermutationSampling` | true（**本仓不消费**：置换采样已删除，见 §3 偏差表与规格 §9；push 字段也已于 2026-11-14 删除） |
 | `uniformRandomNumber` | 由 `JenkinsHash(frameIndex)` 逐帧给（**本仓不消费**，同上） |
 
 ### 1.3 spatial
@@ -360,7 +360,8 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   **第一条匹配表面就 break**。该机制已删除（理由与判决见 Stage 4c-3c / 规格 §9 第 29 行），
   现在 `prevPos` 是唯一候选，表面不匹配 ⟹ 原样写 cur（与 4a 的"历史无效"同一支，逐位等价
   那一条仍在）。
-- **M 钳制**：`historyLimit = min(0x3fff, uint(maxHistoryLength · cur.M))`；
+- **M 钳制**：`historyLimit = min(0x3fff, uint(maxHistoryLength · cur.M))`
+  （⚠ 那层位宽上限 2026-11-14 已删：`cur.M` 恒 16、窗长 ≤ 20 ⟹ 上限 320，`min` 永不触发；现规格 §4.2 只留 `窗长 · cur.M`）；
   `hist.M = min(hist.M, historyLimit)`；`prevM` 用**钳制后**的值；`age += 1` 后再判
   `age >= maxHistoryLength`（**4c-1 当时的写法；4c-2 已删除这条 age 拒绝**，见 Stage 4c-2）。
 - **basic bias correction**：Combine 从空起（`state = empty; combine(cur,0.5,cur.targetPdf);
@@ -566,8 +567,9 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   · `rtgi_di_reservoir.slang`：删 `diApplyPermutationSampling`。
   · `rtgi_hemi.slang`：删 `jenkinsHash`（唯一消费者就是置换采样）。
   · C++：`kDiEnablePermutationSampling` 删除；push 字段 `enablePermutationSampling`
-    **保留不删**（跨侧布局稳定，offset 20 由 `test_compute_push_layout` 钉着），装配层写 0
-    并注明"本仓不消费"；启动日志改成单像素重投影口径。
+    当时**保留不删**（跨侧布局稳定，offset 20 由 `test_compute_push_layout` 钉着），装配层写 0
+    并注明"本仓不消费"—— 该字段已于 2026-11-14 删除（从来没有消费者），
+    `RtgiDiTemporalPush` 24B → 20B；启动日志改成单像素重投影口径。
 - **不动**（当时的边界）：M 钳制公式、GI 侧、reservoir 位布局；`age` 语义与 final 的可见性
   复用判据当时也不动，**两者已于 2026-11-13 删除/改写**（规格 §9 第 31 行）。
   （当时"不动"清单里还有沸腾过滤；它已在 2026-11-13 的删刀里整条移除。）

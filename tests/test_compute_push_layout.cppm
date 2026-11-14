@@ -308,7 +308,7 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	//   把帧号的下一格当远界用（1000.0f 读成 0 或反之），不报错、只是天空样本的可见性射线
 	//   与 Jacobian 的距离一起错。下面那条"与 temporal 前四格同偏移、第五格之后**必须分家**"
 	//   的交叉断言是它的守卫。
-	//   2026-11-10 起 @24/@28 追加 `numSamples`(uint) / `samplingRadius`(float)（配置
+	//   2026-11-10 起 @24/@28 追加 `neighborCount`(uint) / `neighborRadius`(float)（配置
 	//   `rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认 2 / 32 = 规格 §5.2 的默认档；
 	//   shader 里那两个 `kSpatialSampleCount` / `kSpatialRadius` 常量已删 ⟹ push 是唯一来源）。
 	//   本枚到这里与 temporal **同偏移、不同名、且两对都不同型**（那边 @24 是 `tMax`(float)、
@@ -326,12 +326,13 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	//   offsetof 的用例就是这三把锁。
 	// 第 36 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
 	// 四格全 uint；第 37 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush
-	// （fullW/fullH/frameIndex/maxHistoryLength/historyValid + Stage 4c-3a 追加的
-	// enablePermutationSampling —— @12 与 initial 的 maxLights 同格不同义，@16 是换代判据的
-	// 布尔，@20 是**本仓不消费**的置换字段；⚠ 2026-11-13 删掉沸腾过滤两格后 32B → 24B，
-	// @20 未动，@24/@28 空出来）；第 38 枚 =
+	// （fullW/fullH/frameIndex/maxHistoryLength/historyValid —— @12 与 initial 的 maxLights
+	// 同格不同义，@16 是换代判据的布尔；⚠ 原本末尾还有三格，都已随各自的机制删除：
+	// 沸腾过滤两格（2026-11-13）与 Stage 4c-3a 追加的 `enablePermutationSampling`
+	// （2026-11-14：字段从来没有消费者 ⟹ 反向锚点在 `tests/test_restir_gi.cppm`，
+	// shader / 节点体 / 生成物三处都不许再出现这个名字）。32B → 24B → **20B**）；第 38 枚 =
 	// rtgi_di_spatial.comp.slang 的
-	// RtgiDiSpatialPush（fullW/fullH/frameIndex/numSamples + **float samplingRadius** 在 @16
+	// RtgiDiSpatialPush（fullW/fullH/frameIndex/neighborCount + **float neighborRadius** 在 @16
 	// + **biasCorrectionMode** 在 @20 —— 与 temporal 的 @12/@16 同格不同义，串一位 = 半径恒 0 /
 	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
@@ -545,7 +546,7 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	// 全都在，只是多一个——而 CPU 侧写出的 28B 与 shader 读的 24B 不一致，
 	// `tMax` 会落到 shader 没有的偏移上 ⟹ 天空样本的可见性远界与 Jacobian 的距离一起错，
 	// 画面只是"天空复用得差一点"。所以这里按名字逐格钉，并**显式断言分家**。
-	// 2026-11-10 起末尾追加两格（`numSamples` @24 / `samplingRadius` @28）：追加在**末尾**
+	// 2026-11-10 起末尾追加两格（`neighborCount` @24 / `neighborRadius` @28）：追加在**末尾**
 	// 是"前五格偏移逐字不变"的唯一保证，而这两格自身的新风险见下面那组交叉断言。
 	CHECK(sizeof(RestirSpatialPush) == 32);
 	CHECK(offsetof(RestirSpatialPush, frameIndex) == offsetof(RestirTemporalPush, frameIndex));
@@ -561,24 +562,24 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	//   把样本数 2 当 2.8e-45 的 float 用（半径恒 0 ⟹ 每个邻居都落回本像素自己、同一条
 	//   reservoir 被 `Combine` 两次），或把 32.0f 的位模式当样本数用（天文数字次循环）。
 	//   两种都不报错，只是画面"糊了一点"或"卡了一下"。按名字量 ⟹ 照抄构造体填错编不过。
-	CHECK(offsetof(RestirSpatialPush, numSamples) == 24);
-	CHECK(offsetof(RestirSpatialPush, samplingRadius) == 28);
+	CHECK(offsetof(RestirSpatialPush, neighborCount) == 24);
+	CHECK(offsetof(RestirSpatialPush, neighborRadius) == 28);
 	// 反向半边：这两格**不许**与前面任何一格同偏移（同偏移 = 有一格其实没进布局，
 	// 而 sizeof 仍可能是 32 —— 只钉 sizeof 与逐格偏移的"和"抓不到"两格叠在同一格上"）。
-	CHECK(offsetof(RestirSpatialPush, numSamples) != offsetof(RestirSpatialPush, tMax));
-	CHECK(offsetof(RestirSpatialPush, samplingRadius) != offsetof(RestirSpatialPush, numSamples));
+	CHECK(offsetof(RestirSpatialPush, neighborCount) != offsetof(RestirSpatialPush, tMax));
+	CHECK(offsetof(RestirSpatialPush, neighborRadius) != offsetof(RestirSpatialPush, neighborCount));
 	// 与 temporal 交叉：本枚比它少一格 `historyValid`，所以到这里两枚**同偏移不同名**：
-	// 本枚 @24 = `numSamples`(uint) 对 temporal @24 = `tMax`(float)；本枚 @28 =
-	// `samplingRadius`(float) 对 temporal @28 = `historyWindow`(uint)。两对都是
+	// 本枚 @24 = `neighborCount`(uint) 对 temporal @24 = `tMax`(float)；本枚 @28 =
+	// `neighborRadius`(float) 对 temporal @28 = `historyWindow`(uint)。两对都是
 	// **同偏移、不同类型** ⟹ 照抄 temporal 的构造体填本枚，uint 位会装进 float 槽
 	//（2 变成 2.8e-45），编得过而半径恒 0。按名字 offsetof ⟹ 抄了编不过；这两条交叉断言
 	// 钉的是"两枚到这里已经彻底分家"，而 sizeof 差恰为 8（少一格）。
-	CHECK(offsetof(RestirSpatialPush, numSamples) == offsetof(RestirTemporalPush, tMax));
-	CHECK(offsetof(RestirSpatialPush, samplingRadius) == offsetof(RestirTemporalPush, historyWindow));
-	// ⚠ 这一条原来是"samplingRadius 不与 temporal 的 `boilingStrength` 同偏移"；那格已删除
+	CHECK(offsetof(RestirSpatialPush, neighborCount) == offsetof(RestirTemporalPush, tMax));
+	CHECK(offsetof(RestirSpatialPush, neighborRadius) == offsetof(RestirTemporalPush, historyWindow));
+	// ⚠ 这一条原来是"neighborRadius 不与 temporal 的 `boilingStrength` 同偏移"；那格已删除
 	// （2026-11-13）⟹ 改钉"它只与 temporal 的 `historyWindow` 同偏移，与 `tMax` 不同"——同一件事
 	// 的正面表述（下面那条 `==` 就是它），所以这里不再重复。
-	CHECK(offsetof(RestirSpatialPush, samplingRadius) != offsetof(RestirTemporalPush, tMax));
+	CHECK(offsetof(RestirSpatialPush, neighborRadius) != offsetof(RestirTemporalPush, tMax));
 	// ⚠ 尺寸差原来是 8（temporal 多 `historyWindow` + 沸腾两格、spatial 多末两格）；沸腾两格删除
 	//   之后两枚**同尺寸**（都是 8 格 32B），而"同尺寸"恰恰是最容易互抄构造体的形态 ⟹ 上面那组
 	//   **同偏移不同类型**的交叉断言是这里唯一的守卫，别把它当冗余删掉。

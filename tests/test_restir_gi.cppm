@@ -298,7 +298,11 @@ bool combine(Res& reservoir, const Res& incoming, float random, float targetPdf)
 	const float risWeight = targetPdf * incoming.weightSum * static_cast<float>(incoming.M);
 	reservoir.M += incoming.M;
 	reservoir.weightSum += risWeight;
-	const bool selected = (random * reservoir.weightSum <= risWeight);
+	// 🔴 比较符与 shader 同一位（2026-11-14 两条链统一成 `<` ⟹ 边界相等**不换**样本）。
+	// 镜像与 shader 唯一可辨的差别在 `random == 0` 且 `risWeight == 0` 那一格（零权重候选会把
+	// 已选中的样本换掉）。⚠ 这一格在本文件的闭式用例里**没有专门的读数**（改符后 1249 例全绿
+	// 只说明没有用例踩到它，不等于逐条证明不可达）；专门钉它的是 gpu 套件那条"边界并列"用例。
+	const bool selected = (random * reservoir.weightSum < risWeight);
 	// 🔴 选中时 `age` 必须跟着**样本**走（= incoming 的），不是留旧值：它是"这条历史被连续
 	// 复用了多少帧"的血统计数，第 2 段的 age 上限判的就是它。
 	if (selected)
@@ -2471,7 +2475,7 @@ TEST_CASE("spatial 邻居偏移表：8192 项 Halton(2,3)→同心映射、半�
 }
 
 TEST_CASE("spatial 邻居图案的配置默认档：2 / 32 = 规格 §5.2 的默认档，且 shader 侧 mask 与 C++ 同值") {
-	// 默认值的出处 = 规格 §5.2 的 spatial 组（`numSamples = 2`、`samplingRadius = 32.0f`）。
+	// 默认值的出处 = 规格 §5.2 的 spatial 组（`neighborCount = 2`、`neighborRadius = 32.0f`）。
 	// 这里判的是"出厂配置里那两个数真的是规格那两个"—— 配错不报错，只是所有默认档读数
 	// 都不是默认档的读数。
 	const RuntimeConfig cfg;
@@ -4016,8 +4020,8 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	//      掩码 / 契约类型 / 反射夹回这些既有口径一字未动，所以这组断言也不动。
 	CHECK(spatial.find("g_neighborOffsets") != std::string::npos);
 	CHECK(spatial.find("& kNeighborOffsetMask") != std::string::npos);
-	CHECK(spatial.find("push.samplingRadius") != std::string::npos);
-	CHECK(spatial.find("push.numSamples") != std::string::npos);
+	CHECK(spatial.find("push.neighborRadius") != std::string::npos);
+	CHECK(spatial.find("push.neighborCount") != std::string::npos);
 	// 两枚参数**只准**从 push 来：shader 里再写一份默认值 = 第二份真相（配置写 2、shader 里
 	// 还是 8，谁生效没人说过）。逐字同 temporal 那条 `kMaxHistoryLength` 的反向半边。
 	CHECK(spatial.find("kSpatialSampleCount") == std::string::npos);
@@ -4052,20 +4056,20 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 整体旋转 = `batch.phase`；`frac` 全文件只准出现在那一处（多一处 = 有人又转了一次）。
 	CHECK(countAll(spatial, "frac(") == 1);
 	CHECK(countAll(spatial, "kNeighborSectorJitter") == 3);   // 1 声明 + 2 用（窗起点 / 窗宽度）
-	CHECK(spatial.find("/ float(push.numSamples)") != std::string::npos);
+	CHECK(spatial.find("/ float(push.neighborCount)") != std::string::npos);
 	CHECK(spatial.find("length(float2(item.offsetX, item.offsetY))") != std::string::npos);
 	// 🔴 反向半边一：**表自己的极角**一次都不许吃。它是"连续取 N 项"那条旧规则唯一的方向来源，
 	//    加回扇区上 = 两个随机方向相加 ⟹ 分层被**静默**抵消（画面照动、不报错、VVL 照静默）。
 	CHECK(spatial.find("atan2(") == std::string::npos);
 	// 🔴 反向半边二：旧口径的两种写法都不许回来（表项二维值直接当偏移 / 起点做局部量）。
-	CHECK(spatial.find("int2(float2(off.offsetX, off.offsetY) * push.samplingRadius)")
+	CHECK(spatial.find("int2(float2(off.offsetX, off.offsetY) * push.neighborRadius)")
 		== std::string::npos);
 	CHECK(spatial.find("neighborPixel(px, startIdx, i)") == std::string::npos);
 	// 🔴 记账的第二半：**第三步那一段里没有任何新哈希、也没有第二次扇区计算**。
 	// "重算一遍碰运气"的可表示形态就是这里多一条 `hashU` —— 那条一出现，两轮就可能读到
 	// 不同的一批邻居，而 `piSum` 照加、画面照动、不报错（正是位掩码当年挡的那类失效）。
 	{
-		const std::string needle = "for (uint i = 0u; i < push.numSamples; ++i)";
+		const std::string needle = "for (uint i = 0u; i < push.neighborCount; ++i)";
 		const size_t first = spatial.find(needle);
 		const size_t second = spatial.find(needle, first + needle.size());
 		const size_t close = spatial.find("stream.Close(", second);
@@ -4481,7 +4485,8 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	// 四个流入动作共用同一条选中判据与同一组拷贝语义（"一处随机一处不随机"在这里被结构性堵掉）。
 	CHECK(leaf.find("held.M += candidates;") != std::string::npos);
 	CHECK(leaf.find("held.weightSum += weightDelta;") != std::string::npos);
-	// 🔴 选中判据 = **严格小于**（DI 的口径；GI 链用 `<=`，规格 §1.2 写明两条链有意不同）。
+	// 🔴 选中判据 = **严格小于**（两条链同一条规定：边界相等不换样本；GI 的
+	// `RestirGiStream::PushNormalized` 2026-11-14 起也是 `<`）。
 	// 反向判据在下面（`<=` 的乘完再比形态不许出现在 DI leaf）。
 	CHECK(leaf.find("if (!(random * held.weightSum < weightDelta))") != std::string::npos);
 	CHECK(countOf(leaf, "held.weightSum < weightDelta") == 1);
@@ -4710,7 +4715,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("visibility") == std::string::npos);
 	// M 钳制 / age 顺序：先钳 M、再 age++、再判 age 上限（规格 §4.2 的顺序）。
 	{
-		const auto limitAt = tmp.find("const uint historyLimit = min(kMaxReservoirM");
+		const auto limitAt = tmp.find("const uint historyLimit = uint(float(push.maxHistoryLength) * cur.M)");
 		const auto clampAt = tmp.find("hist.M = min(hist.M, float(historyLimit));");
 		const auto prevMAt = tmp.find("const float prevM = hist.M;");
 		const auto ageIncAt = tmp.find("hist.age += 1u;");
@@ -4731,6 +4736,19 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		// 反向：旧的"可见性年龄 ⟹ 不做 age 拒绝"与 maxHistoryLength 拒绝都不许回来。
 		CHECK(tmp.find("if (hist.age >= push.maxHistoryLength)") == std::string::npos);
 		CHECK(tmp.find("hist.age >= float(push.maxHistoryLength)") == std::string::npos);
+		// 🔴 反向：**那道永不触发的位宽上限护栏**不许回来（`kMaxReservoirM = 0x3fff` 是旧打包
+		// 布局的 14 位痕迹；historyLimit 吃**当帧初始**的 cur.M = 恒 16 槽 ⟹ 上限 20×16 = 320，
+		// 永远够不着 16383）。判据面 = DI 四条 pass，常量名与那个数各出现 **0 次**。
+		{
+			const auto noBitWidthClamp = [](const std::string& src, const char* tag) {
+				CHECK_MESSAGE(countAll(src, "kMaxReservoirM") == 0, tag << ": kMaxReservoirM 回来了");
+				CHECK_MESSAGE(countAll(src, "0x3fff") == 0, tag << ": 0x3fff 回来了");
+			};
+			noBitWidthClamp(di, "rtgi_di_initial");
+			noBitWidthClamp(tmp, "rtgi_di_temporal");
+			noBitWidthClamp(sp, "rtgi_di_spatial");
+			noBitWidthClamp(fin, "rtgi_di_final");
+		}
 	}
 	// basic bias correction：pi / piSum / temporalP / prevM + 新 leaf 函数。
 	CHECK(tmp.find("const bool selectedPrevious = stream.MergeUpstream(hist, u01(hashU(salt)), tHist);")
@@ -4765,8 +4783,21 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(tmp.find("push.enablePermutationSampling") == std::string::npos);
 	CHECK(leaf.find("diApplyPermutationSampling") == std::string::npos);
 	CHECK(leaf.find("p.x ^= 3;") == std::string::npos);
-	// 字段本身**保留**（跨侧布局稳定，offset 20 由 test_compute_push_layout 钉着）。
-	CHECK(tmp.find("uint enablePermutationSampling;") != std::string::npos);
+	// 字段本身**已删除**（2026-11-14）：它在置换采样下线之后就没有过消费者，"保留只为布局
+	// 稳定"那句话随机制一起走。三处都不许留名：shader 的 push struct、CPU 侧的构造体、
+	// **反射生成物**（生成物是从 shader 反射的；这里在文本层先红，直接点名"字段回来了"）。
+	// ⚠ 后两条先把"读到东西"钉住：路径拼空时 ifstream 静默给回空串，而"必须不含"在空串上
+	//   恒真 = 假绿（本文件 `repoPath` 那段注释写明的同一条坑）。
+	{
+		const std::string diImpl = stripComments(readRepoFile("rgl/frame/rtgi_di_impl.cppm"));
+		const std::string diGenerated
+			= readRepoFile("rgl/generated/compute_push_types_generated.cppm");
+		CHECK_MESSAGE(!diImpl.empty(), "读不到 rgl/frame/rtgi_di_impl.cppm");
+		CHECK_MESSAGE(!diGenerated.empty(), "读不到 rgl/generated/compute_push_types_generated.cppm");
+		CHECK(tmp.find("enablePermutationSampling") == std::string::npos);
+		CHECK(diImpl.find("enablePermutationSampling") == std::string::npos);
+		CHECK(diGenerated.find("enablePermutationSampling") == std::string::npos);
+	}
 
 // ── 沸腾过滤（Stage 4c-3a 的 ②）**已删除**（2026-11-13）：这一组是反向锚点 ──
 	// 原来钉的是"判据在 leaf、归约+barrier 在本文件、过滤在 store 之前"。
@@ -4879,8 +4910,8 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(sp.find("NAIVE_SAMPLING_M_THRESHOLD") == std::string::npos);
 	CHECK(sp.find("max(push.numDisocclusionBoostSamples") == std::string::npos);
 	CHECK(sp.find("r.M <= 2.0") == std::string::npos);
-	// 正向：邻居数恒 = push 给的 numSamples，只钳 32（位掩码只有 32 位），不随 self.M 变。
-	CHECK(sp.find("const uint numSpatialSamples = min(push.numSamples, 32u);")
+	// 正向：邻居数恒 = push 给的 neighborCount，只钳 32（位掩码只有 32 位），不随 self.M 变。
+	CHECK(sp.find("const uint numSpatialSamples = min(push.neighborCount, 32u);")
 		!= std::string::npos);
 	CHECK(sp.find("min(numSpatialSamples, 32u)") == std::string::npos);
 	// 🔴 可见性复用已删除（2026-11-13）：spatial 不再累加屏幕距离。

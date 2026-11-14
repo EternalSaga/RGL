@@ -24,8 +24,8 @@ export module rtgi_di;
  * spatial 的 disocclusion boost 与 discountNaiveSamples 两条参考实现启发式**已删除**
  * （2026-11-13：邻居只按有效性筛选，规格 §9 第 26 行）。
  * `rtgi_di_out` 本刀仍**没有消费者**：它不写 `rtgi_fixed` / GI 的任何附件，也不参与成片链。
- * reservoir 是**四对**
- * （initial / tmp / spatial / hist），跨帧历史走渲染图的 `history = true` 附件 + 帧末 commit
+ * reservoir 是**五对**
+ * （initial / tmp / spatial / shade / hist），跨帧历史走渲染图的 `history = true` 附件 + 帧末 commit
  * blit（不是 3 缓冲下标轮转那种复用；两种形态表达同一件事，见 `docs/restir_spec.md` §6.2）。
  * 所以本模块的失效形态是「灯采样/RIS 输出错」
  * 「reservoir 打包/解包错」「temporal 重投影/合并错」「spatial 邻域/材质判据错」四类，与

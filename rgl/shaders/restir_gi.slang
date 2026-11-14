@@ -430,11 +430,13 @@ struct RestirGiStream
         acc.est.pooled += src.est.pooled;
         acc.est.weight += risWeight;
         // 🔴 选中判据必须**随机**：文件头 (★std) 的色度无偏性依赖「选中概率 ∝ risWeight」。
-        // 判据写成 `random * weight <= risWeight`（乘完再比）而不是 `random <= risWeight/weight`：
-        // 后者在 weight 很小时会把比值放大过 1，前者不会 —— 与规格 §1.2 的比较符口径一致
-        // （同一条还写明 GI 用**小于等于**、DI 用严格小于，这一位只影响"权重恰好为 0 的边界
-        // 样本会不会被选中"，不许"统一"）。
-        const bool selected = (random * acc.est.weight <= risWeight);
+        // 判据写成 `random * weight < risWeight`（乘完再比）而不是 `random <= risWeight/weight`：
+        // 后者在 weight 很小时会把比值放大过 1，前者不会 —— 与规格 §1.2 的比较符口径一致。
+        // 🔴 **边界相等不换样本（两条链同一条规定）**：比较符用严格小于，与 DI 的
+        //    `DiReservoirStream::Absorb` 逐字同一位。它只影响"乘出来恰好等于边界"这一格
+        //    （权重为 0 的候选 + `random == 0` 是唯一可达的并列点：`<=` 会让一条零权重候选把
+        //    已选中的样本换成它）。2026-11-14 拍板把 GI 这一侧从 `<=` 统一成 `<`。
+        const bool selected = (random * acc.est.weight < risWeight);
         if (selected)
         {
             acc.hit = src.hit;

@@ -19,7 +19,7 @@
 //
 // 每个邻居的入选条件只有三条：表面匹配（法向/显深）、材质相似、reservoir 有效
 // （`diReservoirIsValid`，即 `M>0 && targetPdf>0 && weightSum>0 && lightIndex<maxLights`）。
-// 邻居数恒 = `numSamples`（默认 1）。
+// 邻居数恒 = `neighborCount`（默认 1）。
 //
 // 参考实现在观察到画质问题之后补过两条**启发式**，本规格正文与公开论文都没有，已删除
 // （2026-11-13，判决与理由 = 规格 §9 第 26 行）：
@@ -48,7 +48,7 @@
 //           算 `ps`；`pi = (selectedIdx == i) ? ps : pi`、`piSum += ps · neighbor.M`；
 //           最后 `stream.CloseBiasCorrected(pi, piSum)`。
 // **不做**：ray-traced 纠正（需要上一帧 BVH，§9 第 6 行）；不做 permutation sampling
-// （那是 temporal 的）、默认档不做多邻居（`numSamples = 1` 就是规格 §5.1 的默认值，不是退化）。
+// （那是 temporal 的）、默认档不做多邻居（`neighborCount = 1` 就是规格 §5.1 的默认值，不是退化）。
 // 本 pass **0 射线**（可见性由 final 对最终被选中的那条无条件追一根）。
 //
 // ## 🔴 与 GI spatial（`restir_spatial.comp.slang`）的两处刻意不同
@@ -105,8 +105,8 @@ struct RtgiDiSpatialPush
     uint  fullW;           // 渲染网格宽（越界守卫 / 邻居下标反射夹回）
     uint  fullH;
     uint  frameIndex;      // 帧号（随机数哈希的时间输入，与 initial/temporal 的乘数分开）
-    uint  numSamples;      // 邻居数（规格 §5.1 的 DI 默认 1）
-    float samplingRadius;  // 邻居半径，**全分辨率像素**（规格 §5.1 的 DI 默认 32）
+    uint  neighborCount;   // 邻居数（规格 §5.1 的 DI 默认 1）
+    float neighborRadius;  // 邻居半径，**全分辨率像素**（规格 §5.1 的 DI 默认 32）
     // bias correction mode（规格 §4.3 的两种档）：
     // 0 = Basic（规格默认档，4c-3a），1 = Pairwise（非默认，配置 `rtgi.di_pairwise`）。
     uint  biasCorrectionMode;
@@ -173,13 +173,13 @@ DiSpatialSurface surfaceAt(int2 p)
     return s;
 }
 
-/// 第 i 个邻居的**偏移**（未夹回）：`int2(表项 * samplingRadius)`，向零截断
+/// 第 i 个邻居的**偏移**（未夹回）：`int2(表项 * neighborRadius)`，向零截断
 /// （规格 §2.7 的取邻居偏移：`offset = int2(table[idx] * samplingRadius)`）。
 int2 neighborOffset(uint startIdx, uint i)
 {
     const uint idx = (startIdx + i) & kNeighborOffsetMask;
     const RestirNeighborOffset off = g_neighborOffsets[idx];
-    return int2(float2(off.offsetX, off.offsetY) * push.samplingRadius);
+    return int2(float2(off.offsetX, off.offsetY) * push.neighborRadius);
 }
 
 /// 把邻居下标反射夹回画面内（规格 §3.3 的 `ReflectClamp`，两条链同一条）。
@@ -228,9 +228,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 V = normalize(readSceneEyePos() - cur.pos);
     const uint pixelIndex = tid.y * push.fullW + tid.x;
 
-    // 邻居数 = push 给的 `numSamples`（规格 §5.1 的 DI 默认 1），钳到 32：位掩码只有 32 位。
+    // 邻居数 = push 给的 `neighborCount`（规格 §5.1 的 DI 默认 1），钳到 32：位掩码只有 32 位。
     // 论文口径：邻居数不随中心 reservoir 的状态变化（参考实现的 disocclusion boost 已删除）。
-    const uint numSpatialSamples = min(push.numSamples, 32u);
+    const uint numSpatialSamples = min(push.neighborCount, 32u);
     // 邻域起点每帧每像素各自随机（整数哈希 ⟹ 逐位确定）；乘数与三条已有流分开。
     const uint startIdx = hashU(pixelIndex * 31u + push.frameIndex * 43u + 4099u)
         & kNeighborOffsetMask;

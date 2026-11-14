@@ -1226,7 +1226,7 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	// `readFloatKey(rtgi, "restir_spatial_radius")`。形态先例逐字 = 上面 `restir_history` 那条
 	//（缺块/缺键 = 保持成员默认，🔴 **不** fail-fast —— 本块的 restir_* 全是这个边界）。
 	// 默认值出处 = 规格 §5.2 的 spatial 组
-	//（`numSamples = 2`、`samplingRadius = 32.0f`），**不是**本仓定的数。
+	//（`neighborCount = 2`、`neighborRadius = 32.0f`），**不是**本仓定的数。
 	// 变异红线声明：
 	//   ① 成员默认翻成 8 / 1（旧的固定 3×3 档）→ 「成员初始化」与「缺块回落」两条红
 	//     （出厂 restir 关，所以这**不**动四枚逐位锚；红的是"标准默认档被换掉了"）。

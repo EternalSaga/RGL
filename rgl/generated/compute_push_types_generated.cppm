@@ -299,8 +299,8 @@ namespace RGL {
         uint32_t fullW;
         uint32_t fullH;
         float tMax;
-        uint32_t numSamples;
-        float samplingRadius;
+        uint32_t neighborCount;
+        float neighborRadius;
     };
     static_assert(sizeof(RestirSpatialPush) == 32, "Size of C++ struct RestirSpatialPush does not match shader reflection!");
     static_assert(offsetof(RestirSpatialPush, halfW) == 4, "Field RestirSpatialPush.halfW offset does not match shader reflection (scalar layout drift!)");
@@ -308,8 +308,8 @@ namespace RGL {
     static_assert(offsetof(RestirSpatialPush, fullW) == 12, "Field RestirSpatialPush.fullW offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirSpatialPush, fullH) == 16, "Field RestirSpatialPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirSpatialPush, tMax) == 20, "Field RestirSpatialPush.tMax offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RestirSpatialPush, numSamples) == 24, "Field RestirSpatialPush.numSamples offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RestirSpatialPush, samplingRadius) == 28, "Field RestirSpatialPush.samplingRadius offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RestirSpatialPush, neighborCount) == 24, "Field RestirSpatialPush.neighborCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RestirSpatialPush, neighborRadius) == 28, "Field RestirSpatialPush.neighborRadius offset does not match shader reflection (scalar layout drift!)");
 
     export struct RestirTemporalPush {
         uint32_t frameIndex;
@@ -432,15 +432,15 @@ namespace RGL {
         uint32_t fullW;
         uint32_t fullH;
         uint32_t frameIndex;
-        uint32_t numSamples;
-        float samplingRadius;
+        uint32_t neighborCount;
+        float neighborRadius;
         uint32_t biasCorrectionMode;
     };
     static_assert(sizeof(RtgiDiSpatialPush) == 24, "Size of C++ struct RtgiDiSpatialPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiSpatialPush, fullH) == 4, "Field RtgiDiSpatialPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiSpatialPush, frameIndex) == 8, "Field RtgiDiSpatialPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, numSamples) == 12, "Field RtgiDiSpatialPush.numSamples offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiSpatialPush, samplingRadius) == 16, "Field RtgiDiSpatialPush.samplingRadius offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiSpatialPush, neighborCount) == 12, "Field RtgiDiSpatialPush.neighborCount offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiDiSpatialPush, neighborRadius) == 16, "Field RtgiDiSpatialPush.neighborRadius offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiSpatialPush, biasCorrectionMode) == 20, "Field RtgiDiSpatialPush.biasCorrectionMode offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiTemporalPush {
@@ -449,14 +449,12 @@ namespace RGL {
         uint32_t frameIndex;
         uint32_t maxHistoryLength;
         uint32_t historyValid;
-        uint32_t enablePermutationSampling;
     };
-    static_assert(sizeof(RtgiDiTemporalPush) == 24, "Size of C++ struct RtgiDiTemporalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiDiTemporalPush) == 20, "Size of C++ struct RtgiDiTemporalPush does not match shader reflection!");
     static_assert(offsetof(RtgiDiTemporalPush, fullH) == 4, "Field RtgiDiTemporalPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, frameIndex) == 8, "Field RtgiDiTemporalPush.frameIndex offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, maxHistoryLength) == 12, "Field RtgiDiTemporalPush.maxHistoryLength offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiDiTemporalPush, historyValid) == 16, "Field RtgiDiTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiDiTemporalPush, enablePermutationSampling) == 20, "Field RtgiDiTemporalPush.enablePermutationSampling offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiHistoryFixPush {
         uint32_t halfW;

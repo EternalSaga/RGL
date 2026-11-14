@@ -80,9 +80,9 @@ constexpr std::array<std::string_view, 2> kDiShadeResNames{kRtgiDiShadeRes0Name,
 	kRtgiDiShadeRes1Name};
 
 // ── DI 链的装配层常量 ──
-// 🔴 旧的 `kDiEnablePermutationSampling` 已删：置换采样随"换回论文口径的单像素重投影"一起
-//    下线（规格 §9 偏离表）。push 里的 `enablePermutationSampling` 字段**保留**（布局稳定），
-//    见 `RtgiDiTemporal::record` 的赋值处。
+// 🔴 旧的 `kDiEnablePermutationSampling` 与 push 里的 `enablePermutationSampling` 字段都已删：
+//    置换采样随"换回论文口径的单像素重投影"一起下线（规格 §9 偏离表），字段在本仓从来没有
+//    消费者（2026-11-14 删字段 ⟹ `RtgiDiTemporalPush` 24B → 20B）。
 // 🔴 旧的 `kDiBoilingEnabled` / `kDiBoilingStrength` 已删：沸腾过滤不在公开论文里，2026-11-13
 //    整条删除（规格 §9 第 30 行）。push 里那两格一并移除 ⟹ `RtgiDiTemporalPush` 32B → 24B。
 constexpr std::array<std::string_view, 2> kDiHistResNames{kRtgiDiHistRes0Name,
@@ -195,7 +195,7 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di temporal full-res {}x{} / workgroup 8x8 / 历史窗长 {} / "
 			"**单像素重投影（论文口径：`prevPos` 是唯一候选，不做 9 邻域搜索、无 permutation）"
-			" + M 钳制（窗长×cur.M，上限 0x3fff）+ basic bias correction + "
+			" + M 钳制（窗长 × 当帧候选数）+ basic bias correction + "
 			"灯身份 hash 兜底 / 样本年龄上限 32**"
 			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
 			"tmp {} {}；论文口径，0 射线）",
@@ -237,7 +237,6 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 		.frameIndex = frameIndex,
 		.maxHistoryLength = maxHistoryLength,
 		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
-		.enablePermutationSampling = 0u,  // 本仓不消费（置换采样已删除）；字段保留只为布局稳定
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -300,14 +299,14 @@ void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 	vk::Extent2D renderExtent) {
 	fullExtent = sizeExtent;
 	// push 的三个值（规格 §5.1 的 spatial 组 + 4c-3b 的 mode）：
-	// numSamples=1 / samplingRadius=32 + bias correction mode。邻居只按有效性筛选
+	// neighborCount=1 / neighborRadius=32 + bias correction mode。邻居只按有效性筛选
 	// （boost / discountNaiveSamples 已删除）。
 	const RtgiDiSpatialPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
 		.frameIndex = frameIndex,
-		.numSamples = 1u,
-		.samplingRadius = 32.0f,
+		.neighborCount = 1u,
+		.neighborRadius = 32.0f,
 		.biasCorrectionMode = biasCorrectionMode,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};

@@ -1111,7 +1111,8 @@ export struct RuntimeConfig {
 	 *
 	 * ## 默认值的出处（本键的默认值不是本仓定的）
 	 *
-	 * 规格（`docs/restir_spec.md`）§5.2 的空间复用组 = `numSamples = 2`（消费点 = 邻居数循环）。
+	 * 规格（`docs/restir_spec.md`）§5.2 的空间复用组 = `numSamples = 2`（消费点 = 邻居数循环；
+	 * 本仓 push 字段名 = `neighborCount`）。
 	 * 机制与"为什么两轮循环必须对同一批邻居求值" → `shaders/restir_spatial.comp.slang` 文件头。
 	 *
 	 * ## 历史：本仓此前跑的是 8（固定 3×3 / 半径 1），不是规格档
@@ -1140,7 +1141,8 @@ export struct RuntimeConfig {
 	 * spatial 的**邻居半径**，单位 = **半分辨率像素**（configs/runtime.lua
 	 * `rtgi.restir_spatial_radius`，默认 **32.0** = 规格 §5.2 的半径档；合法域 > 0）。
 	 *
-	 * 出处同上一键（规格 §5.2 空间复用组里的 `samplingRadius = 32`）。
+	 * 出处同上一键（规格 §5.2 空间复用组里的 `samplingRadius = 32`；本仓 push 字段名 =
+	 * `neighborRadius`）。
 	 *
 	 * ⚠ **32 不是"最远 32 像素"，而是最远 31 像素**：邻居偏移表存的是**归一化**单位圆盘
 	 * 坐标（实测最大半径 0.999898，规格 §2.7），消费端 `int2(offset × radius)` **向零截断**

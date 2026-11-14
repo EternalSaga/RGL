@@ -9,7 +9,7 @@
 //   ② **唯一候选 = `prevPos`**：这就是论文口径 —— backward motion vector 指向上一帧的
 //      **同一个像素**，表面匹配通过就复用它的 reservoir。表面匹配（法向 ≥ 0.5 且线性视深
 //      相对差 ≤ 0.1，`restirGiSameReceiverSurface`）不通过 ⟹ 该处是去遮挡 / 画外，原样写 cur；
-//   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, min(kMaxReservoirM, maxHistoryLength · cur.M))`、
+//   ③ 读上一帧 reservoir，**M 钳制** `min(hist.M, maxHistoryLength · cur.M)`、
 //      `age += 1`（`age` = **样本年龄**），超过 `kMaxSampleAge = 32` 的历史直接丢（原样写 cur）；
 //   ④ 合并 + **basic bias correction**（累加与收尾都走 `rtgi_di_reservoir.slang::DiReservoirStream`，
 //      与 spatial 的 Basic 档同一个落点；规格 §4.2）：
@@ -126,13 +126,9 @@ struct RtgiDiTemporalPush
     // 🔴 与 GI 链的 `restir_temporal` 同一条机制（节点体读 generation 判）：新分配的 RT 内容
     // 是**未定义**的，不挡就会把"随机位模式"当成合法历史（不崩、不报错，只是偶发一个垃圾样本）。
     uint historyValid;
-    // ── Stage 4c-3a 起追加在末尾；前五格偏移一格未动 ──
-    // 🔴 **本仓不消费**：置换采样（原 `i == 0` 起点在 4×4 块内的置换）已随"换回论文口径的
-    // 单像素重投影"删除（规格 §9 偏离表）。字段保留只为**布局稳定**（跨侧偏移 + 单测
-    // `test_compute_push_layout` 钉着 offset 20），不要读它、也不要删它。
-    // ⚠ 它后面的 `boilingEnabled` / `boilingStrength` 两格已随沸腾过滤删除（2026-11-13），
-    //   于是本 struct 从 32B 缩回 24B，而 @20 这一格**没有动**。
-    uint enablePermutationSampling;
+    // ⚠ 原本末尾还有三格，都已随各自的机制删除：`enablePermutationSampling`（置换采样，
+    //   规格 §9 偏离表；字段 2026-11-14 删）与 `boilingEnabled` / `boilingStrength`（沸腾
+    //   过滤，2026-11-13）。本 struct 因此 32B → 24B → **20B**，而前五格一格未动。
 };
 
 [[vk::binding(0, 0)]] Texture2D<uint4> g_curRes0;
@@ -156,10 +152,10 @@ static const float kFarDepth = 0.9999;
 // 表面匹配的 DI 默认档（规格 §5.1：`normalThreshold` 0.5 / `depthThreshold` 0.1）。
 static const float kNormalThreshold = 0.5;
 static const float kDepthThreshold = 0.1;
-// M 钳制的上限。规格 §5.1 的 historyLimit 就是 `maxHistoryLength · cur.M`；这枚常量是它的
-// 溢出护栏（存储早就不按 14 位压了，M 是 uint32 无损），实际窗长 20 × 每帧 16 个候选 ≈ 336
-// 远够不着。**不要**把它读成"打包位宽"——那是旧布局的痕迹。
-static const uint kMaxReservoirM = 0x3fffu;
+// M 钳制的上限**只由窗长 × 当帧候选数决定**（`push.maxHistoryLength · cur.M`，规格 §5.1）：
+// 当帧 initial 恒 16 槽 ⟹ 上限 20 × 16 = 320，`M` 是 uint32 无损字段，没有第二道护栏需要。
+// （原先这里还压一枚位宽上限 `kMaxReservoirM = 0x3fff`：那是旧打包布局的痕迹，320 远够不着它，
+//  永不触发 ⟹ 2026-11-14 随那条 `min` 一起删。）
 // 样本年龄上限（**本仓自定**；参考实现没有这条，它用的是"可见性年龄"）。超过就丢历史、
 // 原样写 cur：限制一条样本被无限期搬运。M 钳制仍在同一支里独立起作用。
 static const uint kMaxSampleAge = 32u;
@@ -284,8 +280,8 @@ DiReservoir temporalResample(int2 p)
     {
         return cur;
     }
-    // 有效候选池上限 = 窗长 × 本帧候选数（规格 §4.2 的 `historyLimit`），并压到位宽上限。
-    const uint historyLimit = min(kMaxReservoirM, uint(float(push.maxHistoryLength) * cur.M));
+    // 有效候选池上限 = 窗长 × 本帧候选数（规格 §4.2 的 `historyLimit`，没有第二道上限）。
+    const uint historyLimit = uint(float(push.maxHistoryLength) * cur.M);
     hist.M = min(hist.M, float(historyLimit));
     const float prevM = hist.M;  // 🔴 bias correction 的 piSum 吃**钳制后**的 M
     // `age` = **样本年龄**（首次被选中起过了几帧）。超过 `kMaxSampleAge` 就丢历史、原样写 cur

@@ -255,8 +255,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// restir_temporal.comp.slang（28 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 28> kComputeBindings_restir_temporal_comp_slang{{
+	// restir_temporal.comp.slang（27 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 27> kComputeBindings_restir_temporal_comp_slang{{
 		{"g_depth", 0, false, true},
 		{"g_normal", 1, false, true},
 		{"g_cur0", 2, false, true},
@@ -271,7 +271,6 @@ namespace RGL {
 		{"g_out1", 11, true, true},
 		{"g_out2", 12, true, true},
 		{"g_outMeta", 13, true, true},
-		{"g_tlas", 14, false, true},
 		{"g_histSurfPos", 15, false, true},
 		{"g_histSurfNrm", 16, false, true},
 		{"g_albedo", 17, false, true},

@@ -313,7 +313,7 @@ fork、依赖具体 SHA。本仓是单人仓库，目的就是删——这种情
 | 3 | `restirGiAreMaterialsSimilar` | 三条判据同序、同阈值 0.5 / 0.25 / 0.25；连"比 `specularF0` 的**亮度**"这个不寻常选择也同 | 表达 + 事实，重写形状、保留数值 |
 | 4 | `restirGiValidateJacobian` | 丢弃 ±10、钳 `[1/3, 3]`，连"先判丢弃再钳"的次序同 | 同 #3 |
 | 5 | GI reservoir 四函数（`restirGiEmpty` / `restirGiMake` / `restirGiCombine` / `restirGiFinalize`） | 函数体逐行同：`pdf > 0 ? 1/pdf : 0`、`random * weightSum <= risWeight`、选中时拷哪四个字段、`denominator == 0 ? 0 : …` | 表达，重写 |
-| 6 | `RestirGiReservoir` | 六字段同集**同序**（position / normal / radiance / weightSum / M / age） | 表达，重排 + 分栏 |
+| 6 | `RestirGiReservoir` | 六字段同集**同序**（position / normal / radiance / weightSum / M / age） | 表达，重排 + 分栏 **→ 分栏已完成；重排未做**（已按"换接收面动不动它"拆成 `RestirGiSampleHit` + `RestirGiEstimate` 两栏，但展平后字段顺序仍与参考实现同序） |
 | 7 | DI reservoir 三函数（`diReservoirStream` / `diReservoirCombine` / `diReservoirFinalizeBiasCorrected`） | 函数体同；形参名 `targetPdf` / `sampleNormalization` / `sampleM` 同 | 表达，重写 **→ W2 已重写（§9.7）** |
 | 8 | `diMFactor` / `diPairwiseMisWeight` | **逐字符同**（含三元式形状与 `balanceDenom` 这个局部名） | 表达，重写 **→ W2 已换名换组织（§9.7）** |
 | 9 | `diReservoirStreamNeighborWithPairwiseMIS` / `diReservoirStreamCanonicalWithPairwiseStep` | 结构同：四个 target 的求值顺序、`w0` / `w1` / `M` 三个中间量、`canonicalWeight += 1 - w1`、最后补流 canonical | 表达，重写 **→ W2 已拆成"乘数结构 + 累加动作"（§9.7）** |
@@ -321,7 +321,7 @@ fork、依赖具体 SHA。本仓是单人仓库，目的就是删——这种情
 | 11 | `restir_temporal.comp.slang` 的候选扫描 | 5 条抖动 + 1 条 fallback 的固定 6 次循环，`i == 5` 切换语义，`i == 0` 不偏移 | 结构，重写 **→ W5 已换成本仓自己的圆盘图案 + 由近及远扫描（§10.6）** |
 | 12 | `restirGiNeighborOffset` | 3×3 环的 8 个偏移同集合（顺序已不同） | 机制，保留（见下）**→ W5 起该 helper 整段删除，3×3 环这个图案在本仓已不存在（§10.6）** |
 | 13 | `DiLightSample` | 四字段同集同序（position / normal / radiance / solidAnglePdf） | 表达，重写 |
-| 14 | 参数名族（`maxHistoryLength` / `samplingRadius` / `normalThreshold` / `depthThreshold` / `biasCorrectionMode` / `maxReservoirAge`） | 与外部实现的参数结构同名同粒度 | 表达，重写 |
+| 14 | 参数名族（`maxHistoryLength` / `samplingRadius` / `normalThreshold` / `depthThreshold` / `biasCorrectionMode` / `maxReservoirAge`） | 与外部实现的参数结构同名同粒度 | 表达，重写 **→ 部分完成（2026-11-14）**：`numSamples` → `neighborCount`、`samplingRadius` → `neighborRadius`（两条链的 spatial push 字段一起改，规格 §5.1 / §5.2 与正文伪码同步）；`maxReservoirAge` / `kNormalThreshold` / `kDepthThreshold` 未改 |
 
 ⚠ 这张表是**动手前的快照**：#7/#8/#9 里点名的那些函数名在 W2 之后已不在源树里（新形态 → §9.7），
 #11/#12 点名的候选扫描与 `restirGiNeighborOffset` 在 W5 之后也不在了（→ §10.6）。
@@ -1458,7 +1458,7 @@ P2 1.136→1.111 / 1.228→1.188；两点地板在这四格里都是 0。**按 �
 4. **DI 链像素盲**（`rtgi_di_out` 无消费者）⟹ 它的设计重选挂起，触发条件 = 接进画面。
 5. **NRD 尾跨进程不确定**（A/A 红，`rtgi_fixed` 一级反而相同 ⟹ 抖动在 NRD 之后）。NRD 读数
    只能当统计用。
-6. **W7 的变异红线只在注释里声明、没实跑**；`kNeighborSectorJitter = 0.5` 没有实机 A/B。
+6. **W7 曾声明「把改动改回去，判据必须红」，但这条只写在注释里、没有实跑**；`kNeighborSectorJitter = 0.5` 没有实机 A/B。
 7. **历史清理未做**：路线 D → A（见 `docs/cleanroom_history_scrub.md`）；那份文档自己最后要删
    （§7）。**这一步没做之前，仓库里的"去 RTXDI"只到工作树层面。**
 

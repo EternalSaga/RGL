@@ -20,7 +20,7 @@
 // ⚠ 编号 ③ 在方案 B′ 之后**不再是差异**（那条字段口径已对齐规格）。编号不重排，
 //   是为了让 ①②④ 在 docs / 任务报告里的既有引用继续指得对。
 //
-//  ① **邻居参数与偏移表 = 已对齐规格**：`numSamples = 2` / `samplingRadius = 32` /
+//  ① **邻居参数与偏移表 = 已对齐规格**：`neighborCount = 2` / `neighborRadius = 32` /
 //     8192 项低差异圆盘偏移表（`g_neighborOffsets`）。两枚参数走 push（配置
 //     `rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认 2 / 32 =
 //     规格 §5.2 的 GI spatial 默认档），表住 CPU 侧生成的 buffer（生成算法 = Halton(2,3)
@@ -67,22 +67,22 @@
 //
 // ## 邻居怎么挑（2026-11-13 第四阶段 W7；规格 §2.7 取半径 + §3.3 定方向）
 //
-// **旧口径**：起点在整张 8192 项表里随机取一个下标，然后**连续**取 `numSamples` 项，
+// **旧口径**：起点在整张 8192 项表里随机取一个下标，然后**连续**取 `neighborCount` 项，
 // 表项的二维值直接当偏移用。也就是"这一批长什么样"完全由那条序列的局部结构决定。
 // **新口径**：半径侧**一字未动**（第 i 个邻居的半径仍是表第 `(startIdx + i) & 8191` 项的长度，
-// 起点仍每帧每像素随机），只把**方向**换成分层：整圈按 `numSamples` 等分成扇区，
+// 起点仍每帧每像素随机），只把**方向**换成分层：整圈按 `neighborCount` 等分成扇区，
 // 第 i 个邻居只在第 i 个扇区里抖，且抖动只占扇区**中间一半**（`kNeighborSectorJitter = 1/2`），
 // 整张扇形再被每像素每帧的 `phase` 转一个随机角度。
 //
 // 为什么这条比"连续取 N 项"说得通（三条可核对的读数；表 = `makeRestirNeighborOffsets` 的
 // 标准库 Python 镜像，起点穷举 8192 × 帧号 3 个；脚本与全部数 → §10.11）：
-//  ① **它给的是硬下界，不是"期望上好一点"。** 一批内最小方向差（`numSamples` = 8 那一档）：
+//  ① **它给的是硬下界，不是"期望上好一点"。** 一批内最小方向差（`neighborCount` = 8 那一档）：
 //     旧口径（表里连续 8 项）min 0.0°、p05 0.6°、**p50 只有 7.7°**；新口径同档
 //     **min 22.6°**、p50 31.3°，而 min 正是闭式下界 360°/8·(1−1/2) = 22.5°。
 //     用「一批里最小方向差 <10° 的批占比」说同一件事：旧口径 **60.718%**、新口径 **0.000%**。
 //     默认档（2 个邻居）旧口径看着还行（p50 135.9°、<10° 占 0%），但那是 Halton 的 base-2
 //     分量逐位翻转把相邻两项甩到**近对径**的副产品 —— 一条**没有任何东西保证**它成立的数，
-//     而它随 `numSamples` 变一下就崩（② 那条对照列就是这件事）。
+//     而它随 `neighborCount` 变一下就崩（② 那条对照列就是这件事）。
 //  ② **收益来自"分层"，不是来自"换了个随机源"。** 对照口径 = 半径照旧吃表、方向换成
 //     独立哈希（只有随机、没有分层）：N=8 时一批内最小方向差 min 0.0°、p50 4.3°、
 //     <10° 占 **82.670%** —— **比旧口径还差**。⟹ 必须拿这条对照当基准，
@@ -110,7 +110,7 @@
 // ## 代数（逐条对到规格 §3.3）
 //
 //   第一步  `stream.PushNormalized(本像素, t̂, random=0.5)`             ← 规格 §3.3 第一行
-//   第二步  `numSamples` 个邻居（下标 = `neighborPixel(px, batch, i)`）：落回本像素 →
+//   第二步  `neighborCount` 个邻居（下标 = `neighborPixel(px, batch, i)`）：落回本像素 →
 //           表面匹配 → 有效性 → Jacobian → `PushNormalized`
 //           （`risWeight = t_new · (weightSum·J) · M`，与规格 `Combine(..., t_new·J)`
 //            实数域同值，只是 J 乘在 weightSum 上还是乘在 target 上）← 规格 §3.3 的邻居循环
@@ -159,7 +159,7 @@ import scene;       // worldFromDepth(22) / octDecode / readSceneEyePos
 /// 布局 = 8 个 4B 槽、零 padding（scalar block layout）；尺寸契约单一落点 = 反射生成物。
 /// ⚠ 比 temporal 少一枚 `historyValid`：本段**没有任何跨帧状态**（这正是它存在的理由）。
 /// ⚠ 末两格是**新增在末尾**的（`tMax` 之后）：前五格与加长之前逐字同偏移，而
-///   `numSamples`(uint) 与 `samplingRadius`(float) **相邻且不同类型** —— 串一位 =
+///   `neighborCount`(uint) 与 `neighborRadius`(float) **相邻且不同类型** —— 串一位 =
 ///   把 2 当 2.8e-45 用（半径恒 0 ⟹ 每个邻居都落回本像素自己、同一条 reservoir 被
 ///   `Combine` 两次），或把 32.0f 的位模式当样本数用（天文数字次循环）。
 ///   守卫 = 生成物自带的逐字段 `offsetof` assert + `tests/test_compute_push_layout.cppm`。
@@ -172,8 +172,8 @@ struct RestirSpatialPush
     uint  fullW;           // 渲染网格宽（半→全纹素换算与 uv 归一化）
     uint  fullH;
     float tMax;            // Basic 不用；ray-traced bias correction 预留（🔴 与 init 同一个值）
-    uint  numSamples;      // 邻居数（配置 `rtgi.restir_spatial_samples`，规格 §5.2 默认 2）
-    float samplingRadius;  // 邻居半径，**半分辨率像素**（配置 `rtgi.restir_spatial_radius`，规格 §5.2 默认 32）
+    uint  neighborCount;   // 邻居数（配置 `rtgi.restir_spatial_samples`，规格 §5.2 默认 2）
+    float neighborRadius;  // 邻居半径，**半分辨率像素**（配置 `rtgi.restir_spatial_radius`，规格 §5.2 默认 32）
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
@@ -237,8 +237,8 @@ static const float kDepthThreshold = 0.1;
 static const uint kNeighborOffsetMask = 8191u;
 
 /// 扇区内抖动占**一个扇区**的宽度比例（0 = 全钉在扇区中心线，1 = 铺满整个扇区）。
-/// 取 1/2 给的是这条硬下界：**同一批里任意两个邻居的方向差 ≥ (1 − 本值) × 360°/numSamples**
-/// = 180°/numSamples（默认档 2 个邻居 ⟹ ≥ 90°；上界档 8 个 ⟹ ≥ 22.5°）。
+/// 取 1/2 给的是这条硬下界：**同一批里任意两个邻居的方向差 ≥ (1 − 本值) × 360°/neighborCount**
+/// = 180°/neighborCount（默认档 2 个邻居 ⟹ ≥ 90°；上界档 8 个 ⟹ ≥ 22.5°）。
 /// 两头各让出 1/4 个扇区就是这条下界的**全部**代价；取 1 下界就归零（退化成"随机方向"，
 /// 实测比旧口径还差 → 文件头那条对照列），取 0 则每个像素的邻居严格等分整圈
 /// = 一张只有"旋转"一个自由度的辐条，单像素看不出来、整幅图的方向不再连续。
@@ -340,7 +340,7 @@ SpatialBatch makeSpatialBatch(uint salt)
 /// 两个部件各有单一出处（规格 §2.7 给半径、§3.3 给方向）：
 ///  · **半径** = 表第 `(startIdx + i) & mask` 项的**长度** ⟹ 面积均匀的低差异半径分布
 ///    一字未动（改的只有方向，见文件头 ③）；
-///  · **方向** = 第 i 个扇区（整圈按 `numSamples` 等分）里、扇区中间 `kNeighborSectorJitter`
+///  · **方向** = 第 i 个扇区（整圈按 `neighborCount` 等分）里、扇区中间 `kNeighborSectorJitter`
 ///    宽度内的一点，再整体转 `phase`。
 /// 🔴 表项自己的极角**一次都不吃**：它正是"连续取 N 项"那条旧规则唯一的方向来源，留着它
 ///    就等于把分层抵消掉（两个随机方向相加 = 只有一个随机方向）。
@@ -353,9 +353,9 @@ int2 neighborPixel(int2 px, const SpatialBatch batch, uint i)
     const float jitter = u01(hashU(batch.jitterBase + i * 9u));
     const float turn = frac(batch.phase + (float(i)
         + (1.0 - kNeighborSectorJitter) * 0.5 + kNeighborSectorJitter * jitter)
-        / float(push.numSamples));
+        / float(push.neighborCount));
     const float2 dir = float2(cos(turn * kTwoPi), sin(turn * kTwoPi));
-    int2 nb = px + int2(dir * (unitRadius * push.samplingRadius));
+    int2 nb = px + int2(dir * (unitRadius * push.neighborRadius));
 
     // 反射夹回（= 规格 §3.3 的 `ReflectClamp`，§7「邻居/历史像素越界」那一行的处置）。
     // 不用 clamp 的理由就是规格 §2.7 末段那句：夹边会把**边上那一列**的 reservoir 复制给
@@ -411,7 +411,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     stream.PushNormalized(self, selectedTargetPdf, 0.5);
     const uint selfM = self.est.pooled;
 
-    // ── 第二步：`numSamples` 个邻居 RIS ───────────────────────────────────────────────────
+    // ── 第二步：`neighborCount` 个邻居 RIS ───────────────────────────────────────────────────
     // 起点与方向全部从这一枚 salt 派生（整数哈希 ⟹ 逐位确定）。乘 5 加 13 是为了不撞 init 的
     // `pixelIndex*K + k`（方向）/ `+k+2`（选中）与 temporal 的 `pixelIndex*3 + 7`（邻域）
     // 那三路（撞流 = 本段的邻居起点与别段的随机数相关，症状是"某些像素的邻居接受率异常高"，
@@ -427,14 +427,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     uint cached = 0u;   // 🔴 第二轮的"照旧跳过"位掩码（判据，不是优化，见文件头）
     int selected = -1;  // 被 RIS 选中的那条是第几个邻居（-1 = 还是本像素自己）
 
-    for (uint i = 0u; i < push.numSamples; ++i)
+    for (uint i = 0u; i < push.neighborCount; ++i)
     {
         const int2 nb = neighborPixel(px, batch, i);
         // 🔴 截断之后落回本像素 = 这条"邻居"就是本像素自己 ⟹ 同一条 reservoir 会被
         //    `Combine` **两次**（`M` 双计、有偏，正是文件头差异 ② 花整条篇幅避免的形态）。
         //    两条路都会到这一步：表里有 13/8192 项的半径 < 1/32（向零截断成 (0,0)），
         //    以及画面边上那一列经反射夹回后可能正好指回自己。默认档实测这类批占
-        //    **0.317%**（numSamples=2）/ 1.270%（=8）——挡掉之后合并进来的邻居**两两不同
+        //    **0.317%**（neighborCount=2）/ 1.270%（=8）——挡掉之后合并进来的邻居**两两不同
         //    纹素、且不含本像素**（同口径实测两条都是 0.000%，见 §10.11 的对照列）。
         // ⚠ 只在这里判、不在第二轮重算：位掩码把结论记下来，两轮因此仍走同一批（见文件头）。
         if (all(nb == px))
@@ -511,7 +511,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   入射贡献"逐位一致。写成显式分支反而会把这条**已经成立**的等式藏起来。
     float pi = selectedTargetPdf;
     float piSum = selectedTargetPdf * float(selfM);
-    for (uint i = 0u; i < push.numSamples; ++i)
+    for (uint i = 0u; i < push.neighborCount; ++i)
     {
         if ((cached & (1u << i)) == 0u)
             continue;  // 🔴 第一轮跳过的这里必须继续跳过（判据，见文件头）

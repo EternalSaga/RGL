@@ -161,13 +161,13 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		/*enabled=*/true, candidates),
 		std::string{kRestirInitPassName});
 	// ── 时域复用（第 2 段）：本帧 init 四张 + 上一帧 hist 四张 → 合并 → temporal 四张 ──
-	// 它仍收 slots（TLAS 绑定保留给 ray-traced bias correction；Basic 不追样本可见性），
-	// 所以构造参数与 init 同形；
+	// 它**不再**收 slots：Basic 档一根射线都不追，原先那枚 TLAS 绑定 2026-11-14 从 shader 与
+	// 节点体一起删掉（接回 ray-traced bias correction 时连参数带绑定一起加回来）。
 	// 它也是本臂**唯一**持有跨帧状态的节点体（四枚 generation 判换代）。
 	// 窗长（`rtgi.restir_history`）在这里进节点体：它是 shader 侧那个 M 上限的**唯一来源**
 	// （shader 里的 `kMaxHistoryLength` 常量已删），合法域 0..20 的判点也在那个构造函数。
 	computeRegistry.add(std::make_unique<RtgiRestirTemporal>(device, resources, rtCache,
-		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
+		sceneData, depthSlot, normalSlot, albedoSlot, metalroughSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true, historyWindow),
 		std::string{kRestirTemporalPassName});
 	// ── 同帧空间重采样（第 3 段）：temporal 本帧刚写的四张 + 同帧邻居 → spatial 四张 ──

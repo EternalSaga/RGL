@@ -412,7 +412,7 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 // 差别只在：那里是「一阶矩 + 二阶矩」两对，这里是「一个 reservoir 的四张面」。
 
 RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resources,
-	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
+	RenderTargetCache& rtCache, SceneDataService& sceneData,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow)
 		: rtCache(rtCache) {
@@ -456,7 +456,9 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		kRestirTemporalImageNames);
 
 	// ── shader object ──
-	// 只映射 SPV 真声明的 22 条（`spirv-dis restir_temporal.comp.spv` 的 Binding 清单）。
+	// 只映射 SPV 真声明的 21 条（`spirv-dis restir_temporal.comp.spv` 的 Binding 清单）。
+	// 🔴 2026-11-14 起这里**没有** `g_tlas`：Basic 档一根射线都不追，那枚 TLAS 在 SPV 里是
+	//   纯死资源（shader 侧的声明也一起删了，见 `restir_temporal.comp.slang` 的绑定面注释）。
 	// 🔴 本 shader **同时**吃 sceneHeader(22) 与 sceneTaa(30)：前者是 `worldFromDepth` 的
 	// skyInvVP（重建当前/重投影处的世界点），后者是 `readTaaPrevViewProj`（重投影本体）。
 	// 与 `RtgiRealtime` 的 temporal 是同一份 TAA 区 ⟹ 两条链吃的 prevViewProj 逐字相同，
@@ -481,7 +483,6 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		{"g_out1", HeapSlot{temporalStorages[1]}},
 		{"g_out2", HeapSlot{temporalStorages[2]}},
 		{"g_outMeta", HeapSlot{temporalStorages[3]}},
-		{"g_tlas", HeapSlot{slots.tlas}},
 		// 标准 target 的两条材质输入（binding 17/18）。恒绑，理由逐字同 init 那两条。
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
@@ -496,10 +497,10 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		// 🔴 第 6 刀：`historyWindow` 必须打进这行。它是"配置里那个默认值真的进了节点体"的
 	// **唯一**现场证据 —— 布局用例钉的是偏移（第 8 格 @28），钉不了"传进去的是 20 还是 0"，
 	// 而这两者差出来的画面差 4 倍（相邻帧 0.157 vs 0.652），症状只是"噪一点"，没有任何东西会红。
-	logger->info("rtgi restir: temporal half-res {}x{} / workgroup 8x8 / 5 邻域 + 可见性射线"
+	logger->info("rtgi restir: temporal half-res {}x{} / workgroup 8x8 / 中心 + 5 条圆盘候选 + 零运动位置（Basic 档不追射线）"
 			" / **窗长 M 上限 = {}**{}"
 			"（init sampled {} {} {} + {} / hist sampled {} {} {} + {}"
-			" + **histSurface** {} {} {} / temporal storage {} {} {} + {} / TLAS slot {}"
+			" + **histSurface** {} {} {} / temporal storage {} {} {} + {}"
 			" / **材质** albedo slot {} + metalrough slot {}）",
 			halfExtent.width, halfExtent.height, historyWindow,
 			historyWindow == 0u ? "（= 0 ⟹ 历史权重归零，本臂退化成 **k4n**）"
@@ -508,7 +509,7 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 			histSampled[0], histSampled[1], histSampled[2], histSampled[3],
 			histSurfSampled[0], histSurfSampled[1], histSurfSampled[2],
 			temporalStorages[0], temporalStorages[1], temporalStorages[2], temporalStorages[3],
-			slots.tlas, albedoSlot, metalroughSlot);
+			albedoSlot, metalroughSlot);
 }
 
 void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -674,8 +675,8 @@ void RtgiRestirSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		// 🔴 邻居图案两枚：构造期校验过合法域，逐帧原样发（shader 里**没有**对应的常量，
 		// 旧的 `kSpatialSampleCount` / `kSpatialRadius` 已删 ⟹ 这里写什么就跑什么）。
 		// 两者都是**启动期常量**（不吃帧号）⟹ 逐帧方差恒 0，这正是它们能当口径用的根据。
-		.numSamples = samples,
-		.samplingRadius = radius,
+		.neighborCount = samples,
+		.neighborRadius = radius,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

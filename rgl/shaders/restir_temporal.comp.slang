@@ -131,8 +131,10 @@
 //
 //  ① **ray-traced bias correction 未做**，本段只开 basic（规格 §5.2 的默认档）。
 //     Basic **不追样本可见性**：最终可见性由 `restir_resolve` 对**被选中**的那一条追一根。
-//     TLAS 绑定保留给 ray-traced 档（未开）。⚠ basic 只改归一化常数，不改"被选中的样本
-//     来自哪个接收面"—— 这条偏置是规格 §8 第 3 行承认的缺陷，不是本实现的额外偏差；
+//     ⚠ Basic 下本段**一根射线都不追**，所以 2026-11-14 起连 TLAS 绑定都没有了（原先那枚
+//     "保留给未开的 ray-traced 档"的绑定在 SPV 里是纯死资源）；接回追射线那一档时要连
+//     绑定一起加回来。⚠ basic 只改归一化常数，不改"被选中的样本来自哪个接收面"——
+//     这条偏置是规格 §8 第 3 行承认的缺陷，不是本实现的额外偏差；
 //     该行同时列了三种档位的取舍（Basic / Pairwise / 追射线）。
 //
 // ⚠ 零运动候选的实测占比照旧是 **0.0%**（静止场景里重投影第一发就中，走不到它），而静止
@@ -183,7 +185,8 @@ struct RestirTemporalPush
 //   2..5  = 本帧 init 的 reservoir 0/1/2 + 元数据
 //   6..9  = **历史** reservoir 0/1/2 + 元数据（帧末 commit blit 写的上一帧 temporal 输出）
 //   10..13 = RW 输出 reservoir 0/1/2 + 元数据
-//   14 = TLAS（Basic 不用，ray-traced bias correction 预留）
+//   （14 号**已空出来**：原先那枚 TLAS 绑定 Basic 档一次都不 trace，2026-11-14 删；
+//     接回 ray-traced bias correction 时再占用它）
 //   15..16 = **历史** primary 接收面 pos/nrm（第 2.5 段）
 //   17..18 = gbuffer_albedo / gbuffer_metalrough（target 的材质，2026-11-11 加）
 //   19 = **历史** primary 接收面的材质（`(albedo.rgb, 12+12 bit packed metallic/roughness)`，
@@ -203,11 +206,6 @@ struct RestirTemporalPush
 [[vk::binding(11, 0)]] RWTexture2D<float4> g_out1;
 [[vk::binding(12, 0)]] RWTexture2D<float4> g_out2;
 [[vk::binding(13, 0)]] RWTexture2D<float4> g_outMeta;
-// 🔴 Basic 模式**不追样本可见性**（规格 §3.2 / §5.2 的 Basic 档）：最终
-//    可见性由 `restir_resolve` 对**被选中**的那一条追一根。本绑定保留给 ray-traced bias
-//    correction（规格 §5.2 的第三种档，未开；§9 第 6 行的架构约束），Basic 下 SPV 会把它当
-//    未用资源。
-[[vk::binding(14, 0)]] RaytracingAccelerationStructure g_tlas;
 // ── 第 2.5 段：**上一帧的 primary 接收面**（init 的第 5/6/7 张输出，帧末三条 blit 提交）──
 // 🔴 有了它，"上一帧那个屏幕位置是什么表面"才是**读**出来的而不是**近似**出来的：
 //   `prevPrimaryPos`（Jacobian 的旧接收面）与相似度判据比的都是真正的上一帧表面。

@@ -437,7 +437,7 @@ return {
         restir_spatial = false,
         -- spatial 的**邻居样本数**（默认 **2** = 规格 §5.2 的默认档；合法域 **1..8**；只在
         -- `restir_spatial = true` 时有意义）。
-        -- 出处：规格 §5.2 的 spatial 组的 `numSamples = 2`
+        -- 出处：规格 §5.2 的 spatial 组的 `neighborCount = 2`
         --   （与下面那枚半径同一组、同一次对齐）。
         -- 🔴 合法域判点在唯一消费点 `RtgiRestirSpatial`（非法 = 拒启动并点名），配置层不校验。
         --   上界 8 的来历 = shader 里那个"两轮必须对同一批邻居求值"的位掩码只有 8 位，
@@ -489,7 +489,9 @@ return {
         nrd_external = false,
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
-        -- 🔴 本键**没有 shader 消费者**（DI initial sampling 是 Stage 3）；它不蕴含 restir / nrd。
+        -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
+        --   `rtgi_di_out`）；**没有消费者的是输出 `rtgi_di_out`**：它不写 `rtgi_fixed`、不进 GI
+        --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 restir / nrd。
         -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
         di = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
