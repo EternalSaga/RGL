@@ -84,6 +84,14 @@ description: 写/评审单元测试的硬纪律——阳性锚点、反向用例
   的构建同样会崩** ⟹ 拿陈旧二进制读基线 = 假红，一整轮变异读数作废。
   🔴 而**在拿到构建 RC=0 之前，任何测试输出都不许读**（本轮主 agent 与两批 worker 各栽一次，
   读到的都是陈旧二进制的假绿）。
+  🔴 **`-tc` / `--test-case` 匹配 0 例 = 假绿**（2026-11-15 实测）：用例名写错、或被改名时，
+  doctest 以 rc=0 退出并打 `test cases: 0`；工装必须断言**至少 1 例命中**，否则"变异红/绿"
+  全是空转。
+  🔴 **`echo "[…] rc=$?"` 里同一条命令的 `$(date)` 会先把 `$?` 改掉**：看起来在取上一条命令的
+  返回码，实际取的是 `date` 的 0 ⟹ 失败读成成功。先把 rc 存变量（`rc=$?`）再 echo。
+  🔴 **同名 `TEST_CASE` 重复 = 用例数静默变多**（2026-11-15 在 `test_restir_gi_algebra.cppm`
+  实测两条同名同 op 的 probe 并存）：doctest 不报错、两条都跑；按名字数，不按文件行数数。
+
   ④ **每条变异还原后必须重跑基线并断言全绿**——①②③ 都是"防"，这条是"测"：未预料到的陈旧产物
   或还原残留，会在还原后的基线重跑里当场现形，而不是把后面一整轮变异读数静默污染。
   （2026-10-12 实测：harness 用 `shutil.copy2` 还原 → 保留旧 mtime → ninja 判定无需重编，
@@ -168,7 +176,8 @@ cp /tmp/<unit>.bak rgl/shaders/<unit>.slang
   不会红而重建整个测试二进制"。对 shader 函数体走 entry SPV；对契约 / 绑定 / schema 走
   `just reflect` + 全量。
 - 工装（仓库外）：`/home/robin/program/RGL-mutboost/mut_boost_spike/`（`mut_iface.hpp` /
-  `mutant.cpp` / `host.cpp` / `mutate.py` / `readings.md`）；`vcpkg.json` patch = 同目录
+  `mutant.cpp` / `host.cpp` / mutate.py / readings.md——后两个不带反引号：它们是**仓库外**文件，
+  裸名进反引号会被反引号指针对账判成悬空指针）；`vcpkg.json` patch = 同目录
   `vcpkg_boost_dll.patch`。落地前要在主树空载时 `just config` 一次并核对 vcpkg 计划；再用一条
   模块变异对 `rgl_tests` 复核归因（探针的 6 组断言与真测试是否同样红）。
 
