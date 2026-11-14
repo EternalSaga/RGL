@@ -1,6 +1,10 @@
 {
   "dependencies": [
     {
+      "name": "boost-dll",
+      "version>=": "1.91.0"
+    },
+    {
       "name": "boost-headers",
       "version>=": "1.86.0"
     },
