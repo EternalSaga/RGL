@@ -37,12 +37,24 @@ import rlstd;
 // 的**唯一**附件名单。引擎侧有 static_assert 把它绑到 `kAoName` / `kGBufferAttachments`，
 // 改名 = 编译不过，而不是留下两份会漂的字面量。
 //
-// 名单是「**三项固定 + 一项条件追加**」：前三项永远按 `kRawReadbackAttachments` 的顺序
-// 落盘，`kRawReadbackDdgiAttachment` 只在编译后的图里真有那枚附件（= DDGI 门开）时才追加到
-// **末尾**。这样「前三项的下标与顺序」在任何配置下都是稳定判据，而门开的产物多一项也无需
-// 客户端猜——`manifest.attachments` 写的就是实际捕获的那几项、同序。
-// 为什么不做成请求参数：`/readback` 的判据靠「顺序 = 名单」这条契约，允许客户端自定义名单
-// 等于允许顺序失去确定含义（`debug_rpc_readback` 头部注释同此）。
+// 名单是「**三项固定 + 一项条件追加 (+ 点名的 debug 附件追加在末尾)**」：前三项永远按
+// `kRawReadbackAttachments` 的顺序落盘，`kRawReadbackDdgiAttachment` 只在编译后的图里真有那枚
+// 附件（= DDGI 门开）时才追加到**末尾**，请求显式点名的 debug 附件（见
+// `kRawReadbackOptionalAttachments`）再追加在它后面。这样「前三项的下标与顺序」在任何配置、
+// 任何请求下都是稳定判据，而多出来的项无需客户端猜——`manifest.attachments` 写的就是实际
+// 捕获的那几项、同序。
+//
+// ## 为什么名单可以做成请求参数（2026-11-15 改口径，旧结论在此写明以免被当新发现重推）
+//
+// 这里原本写着「不做成请求参数，因为允许自定义名单 = 允许顺序失去确定含义」。那句话把两件事
+// 混成了一件：**换掉**前三项的顺序（确实会打死判据）与**在末尾追加**（顺序契约分毫不动）。
+// 现在只做后者：请求能点名的只有 `kRawReadbackOptionalAttachments` 里那几枚 debug 附件，
+// 它们只会追加在末尾，`imgqa readback` 的 J1–J4（按「前三项固定」定位字节）因此一字不改仍成立。
+// 为什么必须限制成白名单而不是"任意图内附件名"（`/shot` 的 `attachment` 就是任意的）：本层
+// 对每种数据档要选一条**可视化 PNG 规则**（见 `capture_sink_impl.cppm` 的 raw 可视化档），
+// 放任意名字进来 = 有人拿到一张按错误规则映射的图而图上没有任何东西说明这一点。
+// 「能不能读到」仍然是运行期的图与门决定（点了名但图里没有 = 回读层 unresolved ⟹ 404，
+// 与 `/shot` 同口径）；白名单管的是「本层认不认识这个名字的语义」，不是能力。
 
 namespace RGL {
 
@@ -92,6 +104,73 @@ export inline constexpr std::string_view kRawReadbackDdgiAttachment = "ddgi_irra
 export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
 	kRawReadbackAttachments[0], kRawReadbackAttachments[1], kRawReadbackAttachments[2],
 	kRawReadbackDdgiAttachment};
+
+/**
+ * `/readback` 的 **debug 附件白名单**（`attachments` 字段只收这里的名字；全部**追加在末尾**）。
+ *
+ * 为什么是 RTGI 链的这六枚：P0 要回答「去噪尾之前的原始信号是可辨认的稀疏噪声，还是已经扭曲
+ * 的一团」（`docs/denoiser_completion_plan.md` §2），而那几枚半分辨率浮点面今天**没有任何读回
+ * 出口**——`/shot` 的 PNG 路对 rgba16f 走 `convRgba16Half` 的 `clamp(0,1)`，稀疏噪点与"整片糊
+ * 成中灰"在那张图上长得一样。
+ *
+ * 🔴 **白名单管的是语义，不是能力**（与 `/shot` 的 `attachment` 没有白名单**不矛盾**，那边
+ * schema 里删静态白名单的理由仍然成立）：「这个名字的附件在不在编译图里」仍由运行期的图与门
+ * 决定（点了名而图里没有 = 回读层 unresolved ⟹ 404）。本名单管的是**落盘侧认不认识这枚附件的
+ * 数据语义**：白名单内的附件走一份**声明了尺度的 log 拉伸**可视化（`capture_sink_impl.cppm`
+ * 的 raw 可视化档，参数与裁顶底计数写进 manifest），白名单外的名字落盘侧只能按"颜色/几何"猜
+ * 一条映射，而猜出来的那张图上没有任何东西说明它是猜的。所以：加一枚 = 同时要说清它的映射。
+ *
+ * 与 `kRawReadbackDdgiAttachment` 同理，这里是**字面量**而不是 `import render_graph` 拿
+ * `kRtgi*Name`（本模块归 rlbase，依赖只向下），改名漂移由 `frame_capture_impl.cppm` 里
+ * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵。
+ */
+export inline constexpr std::array<std::string_view, 6> kRawReadbackOptionalAttachments{
+	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
+	"rtgi_diffuse", "rtgi_diffuse_full"};
+
+/** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
+export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
+	return std::ranges::find(kRawReadbackOptionalAttachments, name)
+		!= kRawReadbackOptionalAttachments.end();
+}
+
+/** 白名单的「a | b | c」拼法（400 文案用：拒一个名字就得把收哪些一起说清）。 */
+export inline std::string rawReadbackWhitelistText() {
+	std::string text;
+	for (const auto allowed : kRawReadbackOptionalAttachments)
+		text += (text.empty() ? "" : " | ") + std::string(allowed);
+	return text;
+}
+
+/**
+ * 把请求点名的 debug 附件并进候选名单（`/readback` 的 `attachments` 字段 → 交给 capture 层那份）。
+ *
+ * 规则只有一条：**只准在末尾追加**，所以「前三项的下标与顺序」这条判据与请求内容无关（见
+ * 文件头那节）。空名单（不传该字段，或传 `[]`）= `kRawReadbackCandidates` 逐字不变。
+ *
+ * 拒绝的两种形态都给可直接进 400 的文案并**点名那一项**：① 不在白名单（含固定三项与
+ * `swapchain` 这类"名字合法但落盘侧不认识"的）；② 同一个名字点两次（两份同名产物会写到
+ * 同一个 `.bin`，后一份悄悄覆盖前一份，而 manifest 里有两条都"存在"）。
+ * @param requested 请求里的名字（顺序 = 追加顺序）
+ * @return 实际候选名单；坏输入 = 一句归因文案
+ */
+export inline std::expected<std::vector<std::string>, std::string>
+mergeRawReadbackCandidates(std::span<const std::string_view> requested) {
+	std::vector<std::string> names;
+	names.reserve(kRawReadbackCandidates.size() + requested.size());
+	for (const auto name : kRawReadbackCandidates)
+		names.emplace_back(name);
+	for (const auto name : requested) {
+		if (!isRawReadbackOptionalAttachment(name))
+			return std::unexpected("raw_image: 'attachments' entry '" + std::string(name)
+				+ "' is not in the debug whitelist（只收 " + rawReadbackWhitelistText() + "）");
+		if (std::ranges::find(names, name) != names.end())
+			return std::unexpected("raw_image: 'attachments' lists '" + std::string(name)
+				+ "' twice（两份同名产物会写到同一个 .bin）");
+		names.emplace_back(name);
+	}
+	return names;
+}
 
 /** 解析后的容器头（payload 不在其中）。 */
 export struct RawImageHeader {

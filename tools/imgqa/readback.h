@@ -26,6 +26,20 @@
 //   J3 `readback-ao-alive`    —— AO 原始字节 distinct ≥ 16、min ≤ 64、max ≥ 192（阳性锚点）
 //   J4 `readback-repeatable`  —— 同进程第二次 /readback 的三份 .bin 与第一次逐字节相同
 //
+// ## 附件名单与「可选追加项」的边界（2026-11-15，`/readback` 加了 attachments 字段之后）
+//
+// `/readback` 现在能点名几枚 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`：
+// rtgi_fixed / rtgi_fixed2 / rtgi_nrd_radiance / rtgi_nrd_accum / rtgi_diffuse /
+// rtgi_diffuse_full），它们**只会追加在固定三项与条件项之后**。本仪器**不发**该字段 ⟹
+// 产物恒为固定三项（工厂配置下 DDGI 不在图里），四条判据的下标定位与条数断言
+// （`requireBundleFiles` / `requireManifestDocument` 都按 `kRawReadbackAttachments.size()` 数）
+// **一字未改仍然成立**。
+//
+// 🔴 若将来要让本仪器也点 debug 附件：**J1–J4 只校验固定三项，新增项不参与判据**
+// （它们没有工具侧的独立投影实现，混进来只会把 J2 的对拍面稀释成"两边同式同源"那种假绿）。
+// 那批附件的口径页在采集侧：PNG 用的是**声明了尺度的 log2 拉伸**（不是交付外观档），
+// 尺度与裁顶底/NaN 计数随图落在 `manifest.attachments[i].pngViz`；判据只准读 `.bin`。
+//
 // **无 flag 是设计**：配置目录、输出目录、帧号、阈值都是量具的组成部分，能调 = 能调绿。
 #include "imgqa.h"
 

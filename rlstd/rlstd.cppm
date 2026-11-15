@@ -50,6 +50,8 @@ export using std::uint8_t;
 
 export using std::int8_t;  // 2026-10-12 补（★0.5-c）：meshlet_hand 逐三角手性输出 ±1 的载体
 
+export using std::int16_t;  // 2026-11-15 补：capture_sink:pixel 的 rg16_snorm 法线解码（oct 编码 (x,y)∈[-1,1]）的载体；此前靠 capture_sink 的 GMF 头传递进来，拆分区才暴露
+
 export using std::uint16_t;
 export using std::uint32_t;
 export using std::uint64_t;
@@ -127,6 +129,7 @@ using std::fabs;
 using std::isfinite;  // 2026-10-08 补（批 14.3）：render_scale 合法性校验用，同 <cmath> 补齐说明
 using std::hypot;     // 2026-10-28 补（RTGI 批 2 刀 4b-0）：色度距离（两两可辨判据）用，同 <cmath> 补齐说明
 using std::log10;     // 2026-10-25 补（债-85 批 1）：coordinate_rebase 的数量级余量用，同 <cmath> 补齐说明
+using std::log2;      // 2026-11-15 补（P0 debug 读回）：原始回读的**固定尺度 log2 拉伸**可视化档用，同 <cmath> 补齐说明
 using std::lround;    // 2026-10-08 补（批 14.3）：render extent 取整用
 using std::acos;
 using std::atan;

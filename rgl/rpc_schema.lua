@@ -191,18 +191,32 @@ return {
         },
         {
             id = "readback", method = "POST", path = "/readback", timeout_ms = 30000,
-            summary = "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）",
+            summary = "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）",
             request = { fields = {
                 { name = "dir", kind = "string", required = true, nonEmpty = true,
                   error = "'dir' must be a non-empty path" },
                 { name = "prefix", kind = "string", error = "'prefix' must be a string" },
+                -- ⚠ **故意省略 kind**：本字段要的是「字符串数组」，而请求侧类型档只有
+                --   string / integer / number / boolean / vec3 / any（本文件头部那张表）。
+                --   为这一条字段去加一档就是 `/pass` 那条止损线要避免的形态（把字段约束语言
+                --   往 OpenAPI 方向做）。⟹ **类型与取值两条检查都在处理函数**
+                --   （`debug_rpc_readback.cppm::rpcHandleReadback`），失效都是 400 且点名是哪
+                --   一项；本表只登记字段名 ⟹ 未知字段闸门认它、处理函数吃
+                --   `rpc_field::readback::attachments`（不这样就是没人读的第二份名单）。
+                -- 取值白名单的唯一来源 = `raw_image::kRawReadbackOptionalAttachments`（rlbase）。
+                -- 🔴 白名单管的是「落盘侧认不认识这枚附件的**数据语义**」（它决定 PNG 用哪条
+                --   可视化映射、manifest 里写什么尺度），**不是能力**：点名的东西合法但不在
+                --   编译图里 = 回读层 unresolved ⟹ **404**（与 `/shot` 的 attachment 同口径）。
+                --   名单只能**追加在末尾**：固定三项的下标与顺序在任何请求下都不动，
+                --   `imgqa readback` 的 J1–J4 因此不必跟着改（对账读数 → docs/denoiser_completion_plan.md §2）。
+                { name = "attachments" },
             } },
             response = { fields = {
                 { name = "ok", kind = "boolean", note = "恒 true" },
                 { name = "frame", kind = "uint32", note = "实际落帧（回显自证）" },
-                { name = "files", kind = "string[]", note = "各附件 .bin 的绝对路径，顺序 = ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance（长度 3 或 4；追加项不在编译图里时不出现，前三项下标恒定）" },
-                { name = "pngs", kind = "string[]", note = "同帧 8-bit PNG 的绝对路径，同序。⚠ ddgi_irradiance 那张经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin" },
-                { name = "manifest", kind = "string", note = "manifest.json 绝对路径（渲染原点 / 相机 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序" },
+                { name = "files", kind = "string[]", note = "各附件 .bin 的绝对路径，顺序 = 固定三项 ao / gbuffer_position / gbuffer_normal →（DDGI 门开时）ddgi_irradiance →（请求给了 attachments 时）按点名顺序的 debug 附件；长度 3..9，**前三项下标恒定**（追加项不在编译图里时不出现）" },
+                { name = "pngs", kind = "string[]", note = "同帧 8-bit PNG 的绝对路径，同序。⚠ ddgi_irradiance 那张经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin。⚠ 白名单内的 debug 附件走另一条**声明了尺度**的 log 拉伸档（不自动曝光、不逐张各自归一），映射参数与裁顶底/NaN 计数在同一份 manifest 里 —— 两张图的规则不同，别拿 PNG 的字节当读数" },
+                { name = "manifest", kind = "string", note = "manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）" },
             } },
         },
         {

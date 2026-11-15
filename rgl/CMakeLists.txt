@@ -692,6 +692,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_decorate.cppm"  # 能力观测批 4：/decorate 探针纯逻辑（refusedAt 词表 + 分类 + 快照差异，零设备可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink.cppm"  # RPC 截图落盘出口（/shot、/shotburst、/readback 的写盘那一半）；2026-11-06 改名——旧名把「谁触发截图」写进「谁落盘」，而配置驱动的一次性自截模式已删，触发方不复存在
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/capture_sink_pixel.cppm"  # 2026-11-15（P0 debug 读回）：`capture_sink:pixel` = 「回读字节 → RGBA8 的映射档」接口分区（主接口不 re-export ⟹ 公开面零增长，形态逐字照 `rtgi_realtime:detail`）。缝 = 职责边界：本分区只回答「这枚附件的原字节画成 8-bit 该是什么样」（输入输出全在内存里，不认磁盘/路径/manifest），`:capture` 只回答「产物写到哪、写成什么文件」（建目录/文件名/容器编码/PNG 写盘/manifest 拼装）；改动原因也不同轴（图里多一种 RT 格式或多一枚数据语义 → 动这里；产物形态变 → 动那里）。分区内**两档映射故意不合并**：交付外观档 `toRgba8` 是 `imgqa readback` J2 工具侧独立投影的对拍对象，数据观察档 `toRgba8Viz` 按写死的 log2 尺度铺浮点辐亮度并把裁顶底/NaN 计数交回 manifest（同一把尺子才能三臂并排看）。触发点 = `:capture` 实测 446/500 代码行（加数据观察档之前 331）。交付外观档那批函数体**纯搬移**（逐字未动）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_registry_fullscreen.cppm"

@@ -100,7 +100,19 @@ consteval bool rawAttachmentNamesBound() {
 	//   任一处改名/换格式 = 编译不过，而不是静默落一份解不出来的 .bin。
 	if (kRawReadbackDdgiAttachment != kDdgiIrradianceName)
 		return false;
-	return kDdgiIrradianceFormat == "rgba16_sfloat";
+	if (kDdgiIrradianceFormat != "rgba16_sfloat")
+		return false;
+	// 🔴 **debug 白名单六枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
+	//   rlbase（本模块的名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的
+	//   `kRtgi*Name`。逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
+	//   顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
+	constexpr std::array<std::string_view, 6> graphNames{
+		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
+		kRtgiDiffuseName, kRtgiDiffuseFullName};
+	for (size_t i = 0; i < graphNames.size(); ++i)
+		if (kRawReadbackOptionalAttachments[i] != graphNames[i])
+			return false;
+	return true;
 }
 
 }  // namespace
@@ -403,19 +415,25 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 	for (size_t i = 0; i < entries.size(); ++i) {
 		const auto& e = entries[i];
 		const auto from = layouts[e.slot];
-		// 源依赖取「颜色附件写 ∪ 着色器读」的并集（同 recordNamedAttachment 的理由：
-		// raw 通路面对任意附件，不能假定它一定被采样过）。
+		// 源依赖取「颜色附件写 ∪ 着色器读 ∪ **计算着色的读写** ∪ 附件写」的并集：raw 通路面对
+		// 任意附件，不能假定它一定被采样过（同 recordNamedAttachment 的理由），**也不能假定它是
+		// 图形管线写的**——P0 读回的六枚 debug 附件（rtgi_fixed / rtgi_nrd_* / rtgi_diffuse*）
+		// 写者全是 compute pass（storage image 以 eGeneral 写，见 render_graph_decorate_rtgi），
+		// 少了 eComputeShader + eShaderWrite 这半边，回读拷贝对那次写就没有执行依赖
+		// ⟹ syncval 报 SYNC-HAZARD 而 .bin 里可能是一次撕裂读。多声明的方向只是过度同步
+		// （只发生在挂了 /readback 的那一帧），不改任何像素。
+		constexpr auto srcStages = vk::PipelineStageFlagBits2::eColorAttachmentOutput
+			| vk::PipelineStageFlagBits2::eFragmentShader
+			| vk::PipelineStageFlagBits2::eComputeShader;
+		constexpr auto srcAccess = vk::AccessFlagBits2::eColorAttachmentWrite
+			| vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite;
 		issueCaptureBarrier(cmd, e.rt->image.image, from, vk::ImageLayout::eTransferSrcOptimal,
-			vk::PipelineStageFlagBits2::eColorAttachmentOutput
-				| vk::PipelineStageFlagBits2::eFragmentShader,
-			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead,
+			srcStages, srcAccess,
 			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
 		issueCopyImageToBuffer(cmd, e.rt->image.image, e.w, e.h, *captureStaging, offsets[i]);
 		issueCaptureBarrier(cmd, e.rt->image.image, vk::ImageLayout::eTransferSrcOptimal, from,
 			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead,
-			vk::PipelineStageFlagBits2::eColorAttachmentOutput
-				| vk::PipelineStageFlagBits2::eFragmentShader,
-			vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
+			srcStages, srcAccess);
 		rawInFlight.push_back(FrameCapture{.width = e.w, .height = e.h, .format = e.format,
 			.gbufChannel = -1, .attachmentName = e.name, .formatName = e.formatName,
 			.bytes = sizes[i], .pixels = {}});

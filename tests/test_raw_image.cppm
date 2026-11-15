@@ -189,3 +189,107 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 	CHECK(findAttachment(RGL::kRawReadbackAttachments[1]) == "rgba32_sfloat");
 	CHECK(findAttachment(RGL::kRawReadbackAttachments[2]) == "rg16_snorm");
 }
+
+// ═════════════════════════════════════════ `/readback` 的 debug 附件名单（P0 读回通路）
+//
+// 被测 = `kRawReadbackOptionalAttachments` + `isRawReadbackOptionalAttachment` +
+// `mergeRawReadbackCandidates`（rgl/base/raw_image.cppm）。为什么这几条必须住在**无设备**子集：
+// 它们决定的是「一份产物里第 i 个 `.bin` 是哪个附件」与「白名单外的名字收不收」，全是纯算术
+// 与纯字符串——而起引擎去点一次 `/readback` 才知道的判据，永远不会成为常驻判据。
+//
+// 三条契约各配正反两半：
+//  1. **缺省 = 候选四项逐字不变**（`imgqa readback` 的 J1–J4 就靠这条活着，它对附件条数写着 3）；
+//     反向半边 = 空名单（`[]`）与不传该字段**必须同解**，否则"给了个空数组"会悄悄改变产物。
+//  2. **点名的只准追加在末尾**，且前三项的下标与顺序与请求内容无关（这是顺序契约的全部内容与
+//     全部代价）；反向 = 请求点名固定三项里的名字必须**被拒**，不是"重复出现两次"。
+//  3. **白名单 = 语义闸，不是能力闸**：名单外（含 `swapchain` 这种图里真有的名字）一律拒并
+//     点名；名单内而图里没有的东西由回读层给 404，不在这条的射程内。
+//     反向 = 白名单与固定名单**必须不相交**（相交 = 同一枚附件两份产物写同一个文件名，后一份
+//     静默覆盖前一份，而 manifest 里两条都"存在"）。
+//
+// ## 变异红线（哪条变异让我红）
+//  - 把 `mergeRawReadbackCandidates` 的白名单分支改成 `if (false && ...)` → 「白名单外必须拒」
+//    那条红（`ao` / `swapchain` 两条各钉一次）；
+//  - 把追加改成插到 `names.begin()` → 「前三项下标恒定」红（而"缺省四项"那条仍绿，所以要两条）；
+//  - 删掉重名检查 → `["rtgi_fixed","rtgi_fixed"]` 那条红；
+//  - 把白名单数组里任一项改名而不同步 `render_graph_contracts.cppm` → 「与图侧常量绑定」红
+//    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
+//    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
+//  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
+TEST_CASE("raw_image: debug 白名单六枚与图侧附件名常量绑定（改名 = 这里红）") {
+	// 前提守卫：对空集合断言 = 假绿
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 6);
+	const std::array<std::string_view, 6> graphNames{RGL::kRtgiFixedName,
+		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
+		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName};
+	for (std::size_t i = 0; i < graphNames.size(); ++i)
+		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
+	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）
+	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
+		CHECK_FALSE(name.empty());
+		CHECK(RGL::isRawReadbackOptionalAttachment(name));
+	}
+	// 反向：白名单外必须认不出来（含固定三项与"图里真有但落盘侧不认识"的名字）
+	for (const std::string_view name : {std::string_view{"ao"},
+		 std::string_view{"gbuffer_position"}, std::string_view{"gbuffer_normal"},
+		 std::string_view{"ddgi_irradiance"}, std::string_view{"swapchain"},
+		 std::string_view{"scene_hdr"}, std::string_view{"rtgi_fixed_full"},
+		 std::string_view{"RTGI_FIXED"}, std::string_view{}}) {
+		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(name));
+	}
+	// 白名单 ∩ 固定/条件名单 = ∅（相交就会有两份产物抢同一个文件名）
+	for (const auto fixed : RGL::kRawReadbackCandidates)
+		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(fixed));
+}
+
+TEST_CASE("raw_image: 不点名 = 候选四项逐字不变（imgqa readback 的顺序契约没被本刀动过）") {
+	const auto merged = RGL::mergeRawReadbackCandidates({});
+	REQUIRE(merged.has_value());
+	REQUIRE(merged->size() == RGL::kRawReadbackCandidates.size());
+	for (std::size_t i = 0; i < merged->size(); ++i)
+		CHECK((*merged)[i] == RGL::kRawReadbackCandidates[i]);
+	// 空数组与不传该字段同解（"给了 [] 但结果变了"是没人会去查的那类漂）
+	const std::vector<std::string_view> none;
+	const auto again = RGL::mergeRawReadbackCandidates(none);
+	REQUIRE(again.has_value());
+	CHECK(*again == *merged);
+}
+
+TEST_CASE("raw_image: 点名的 debug 附件只追加在末尾（前三项下标与请求内容无关）") {
+	const std::array<std::string_view, 2> requested{"rtgi_diffuse_full", "rtgi_fixed"};
+	const auto merged = RGL::mergeRawReadbackCandidates(requested);
+	REQUIRE(merged.has_value());
+	REQUIRE(merged->size() == RGL::kRawReadbackCandidates.size() + 2);
+	// 前三项（含条件追加项）逐字在前，顺序 = 候选名单
+	for (std::size_t i = 0; i < RGL::kRawReadbackCandidates.size(); ++i)
+		CHECK((*merged)[i] == RGL::kRawReadbackCandidates[i]);
+	// 追加段 = 点名顺序（不是字典序、不是图里顺序：客户端按自己点的顺序读回包）
+	CHECK((*merged)[4] == "rtgi_diffuse_full");
+	CHECK((*merged)[5] == "rtgi_fixed");
+	// 反向半边：把同一个名字点两次必须拒，而不是产出两份同名 .bin（后者覆盖前者）
+	const std::array<std::string_view, 2> dup{"rtgi_fixed", "rtgi_fixed"};
+	const auto bad = RGL::mergeRawReadbackCandidates(dup);
+	REQUIRE_FALSE(bad.has_value());
+	CHECK(bad.error().find("rtgi_fixed") != std::string::npos);
+	CHECK(bad.error().find("twice") != std::string::npos);
+}
+
+TEST_CASE("raw_image: 白名单外的名字一律拒，且文案点名那一项并给出白名单") {
+	for (const std::string_view name : {std::string_view{"ao"},
+		 std::string_view{"swapchain"}, std::string_view{"gbuffer_normal"},
+		 std::string_view{"zzz_not_in_graph"}}) {
+		const std::array<std::string_view, 1> requested{name};
+		const auto merged = RGL::mergeRawReadbackCandidates(requested);
+		REQUIRE_FALSE(merged.has_value());
+		CHECK(merged.error().find(std::string(name)) != std::string::npos);  // 点名被拒的那一项
+		CHECK(merged.error().find("rtgi_nrd_accum") != std::string::npos);   // 顺带给出收哪些
+	}
+	// 正向锚（只钉反向 = "什么都拒"的实现也能让上面四条绿）：六枚逐项都能通过
+	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
+		const std::array<std::string_view, 1> requested{name};
+		const auto merged = RGL::mergeRawReadbackCandidates(requested);
+		REQUIRE(merged.has_value());
+		CHECK(merged->size() == RGL::kRawReadbackCandidates.size() + 1);
+		CHECK(merged->back() == name);
+	}
+}

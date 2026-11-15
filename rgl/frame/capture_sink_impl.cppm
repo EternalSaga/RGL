@@ -6,6 +6,7 @@ module;
 module capture_sink:capture;
 
 import capture_sink;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :pixel;  // 回读字节 → RGBA8 的两条映射档（交付外观档 / 数据观察档），拆因见那份文件头
 import rlstd;
 import image_codec;  // PNG 写盘（替代旧 stb_image_write）
 import rlvk;
@@ -16,225 +17,11 @@ import raw_image;  // 原始回读容器 encode + 头字段回读（bpp 进 mani
 
 namespace RGL {
 
-namespace {
-
-/** uint32 位模式 → float（免 std::bit_cast，memcpy 走 rlstd 导出面）。 */
-float u32ToFloat(uint32_t b) {
-	float f;
-	std::memcpy(&f, &b, sizeof(f));
-	return f;
-}
-
-/**
- * IEEE binary16 → float（HDR 后缓冲 R16G16B16A16_SFLOAT 回读转换）。
- * denorm（exp=0）走规格化移位；exp=31 透传 ±Inf/NaN（frac 原样搬入尾数）。
- * @param h 16 位半精度位模式（调用端按小端拼合）
- * @return 对应单精度值
- */
-float halfToFloat(uint16_t h) {
-	const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
-	int32_t exp = (h >> 10) & 0x1F;
-	uint32_t frac = h & 0x3FFu;
-	if (exp == 0) {
-		if (frac == 0)
-			return u32ToFloat(sign);
-		exp = 127 - 15 + 1;  // denorm → 规格化
-		while ((frac & 0x400u) == 0) {
-			frac <<= 1;
-			--exp;
-		}
-		frac &= 0x3FFu;
-		return u32ToFloat(sign | (static_cast<uint32_t>(exp) << 23) | (frac << 13));
-	}
-	if (exp == 31)
-		return u32ToFloat(sign | 0x7F800000u | (frac << 13));
-	exp = exp - 15 + 127;
-	return u32ToFloat(sign | (static_cast<uint32_t>(exp) << 23) | (frac << 13));
-}
-
-/**
- * 线性 [0,1] → sRGB 字节（PNG 惯例存 sRGB 编码值；HDR/线性 UNORM 后缓冲需要编码）。
- * 标准 sRGB 传输函数（0.0031308 分段阈值），先 clamp 再四舍五入取整。
- * @param v 线性值（可越界，clamp 到 [0,1]）
- * @return sRGB 编码字节
- */
-uint8_t toSrgb(float v) {
-	v = std::clamp(v, 0.0f, 1.0f);
-	const float s = v <= 0.0031308f ? v * 12.92f
-	                                : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
-	return static_cast<uint8_t>(s * 255.0f + 0.5f);
-}
-
-/** 诊断直出（GB float 通道：clamp 线性映射，不做 gamma——数据观察优先语义直观）。 */
-uint8_t raw8(float v) {
-	return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
-}
-
-/** B8G8R8A8_SRGB → RGBA8：BGRA 字节序、值已 sRGB 编码，仅换 B/R 通道。 */
-void convBgraSrgb(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		out[i * 4 + 0] = src[i * 4 + 2];
-		out[i * 4 + 1] = src[i * 4 + 1];
-		out[i * 4 + 2] = src[i * 4 + 0];
-	}
-}
-
-/** B8G8R8A8_UNORM → RGBA8：换 B/R 通道 + gamma（线性 UNORM 后缓冲需编码）。 */
-void convBgraUnorm(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		out[i * 4 + 0] = toSrgb(src[i * 4 + 2] / 255.0f);
-		out[i * 4 + 1] = toSrgb(src[i * 4 + 1] / 255.0f);
-		out[i * 4 + 2] = toSrgb(src[i * 4 + 0] / 255.0f);
-	}
-}
-
-/** RGBA8_UNORM → RGBA8：逐通道 gamma；gbufRaw 诊断直出 = 原字节（无 gamma）。 */
-void convRgbaUnorm(const uint8_t* src, uint8_t* out, size_t px, bool gbufRaw) {
-	for (size_t i = 0; i < px; ++i) {
-		for (int c = 0; c < 3; ++c) {
-			const float v = src[i * 4 + c] / 255.0f;
-			out[i * 4 + c] = gbufRaw ? static_cast<uint8_t>(src[i * 4 + c]) : toSrgb(v);
-		}
-	}
-}
-
-/** A2B10G10R10_UNORM_PACK32 → RGBA8：拆 10bit 通道归一（/1023）+ gamma。 */
-void convA2B10G10R10(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		uint32_t p;
-		std::memcpy(&p, src + i * 4, 4);
-		out[i * 4 + 0] = toSrgb(static_cast<float>(p & 0x3FFu) / 1023.0f);
-		out[i * 4 + 1] = toSrgb(static_cast<float>((p >> 10) & 0x3FFu) / 1023.0f);
-		out[i * 4 + 2] = toSrgb(static_cast<float>((p >> 20) & 0x3FFu) / 1023.0f);
-	}
-}
-
-/** R16G16B16A16_SFLOAT（HDR）→ RGBA8：half→float，gbufRaw 直出 raw8 / 否则 sRGB。
- * alpha = **raw8 直出**（数据不是颜色，与 convR32Uint/convR8Unorm 同纪律）：交付路径
- * alpha 恒 1.0 → 255 = 与旧行为（out 预填 255）逐字节相同，PNG 哈希不受影响；
- * taa_out 的拒收诊断码（`taa.diag_reject`）住在 alpha，raw 直出才可精确解码。 */
-void convRgba16Half(const uint8_t* src, uint8_t* out, size_t px, bool gbufRaw) {
-	for (size_t i = 0; i < px; ++i) {
-		for (int c = 0; c < 3; ++c) {
-			const float v = halfToFloat(
-				static_cast<uint16_t>(src[i * 8 + c * 2] | (src[i * 8 + c * 2 + 1] << 8)));
-			out[i * 4 + c] = gbufRaw ? raw8(v) : toSrgb(v);
-		}
-		out[i * 4 + 3] = raw8(halfToFloat(static_cast<uint16_t>(
-			src[i * 8 + 6] | (src[i * 8 + 7] << 8))));
-	}
-}
-
-/** R16G16_SNORM（GB normal）→ RGBA8：oct 编码 (x,y)∈[-1,1] → 中点 0.5 展开。 */
-void convRg16Snorm(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		const auto x = static_cast<int16_t>(src[i * 4] | (src[i * 4 + 1] << 8));
-		const auto y = static_cast<int16_t>(src[i * 4 + 2] | (src[i * 4 + 3] << 8));
-		out[i * 4 + 0] = raw8(static_cast<float>(x) / 32767.0f * 0.5f + 0.5f);
-		out[i * 4 + 1] = raw8(static_cast<float>(y) / 32767.0f * 0.5f + 0.5f);
-	}
-}
-
-/** R32G32B32A32_SFLOAT（GB position）→ RGBA8：世界坐标 clamp 显示。 */
-void convRgba32Sfloat(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		for (int c = 0; c < 3; ++c) {
-			float v;
-			std::memcpy(&v, src + i * 16 + c * 4, 4);
-			out[i * 4 + c] = raw8(v);
-		}
-	}
-}
-
-/**
- * R8_UNORM（ao 附件，Phase 11 批 11.4）→ RGBA8：单通道灰度**原字节**展开到 RGB，A 恒 255。
- *
- * 与颜色格式的根本差别：AO 是**数据不是颜色**——它已是 [0,1] 线性遮蔽量，没有 sRGB 编码
- * 可解（过 `toSrgb` 会把 128 变成 188，读回再解一次又添取整误差），故一律 raw 直出。
- * 观测方（tools/imgqa）要问“这个像素的 AO 字节是多少”，且判据要能分辨 12 样本螺旋的
- * **离散台阶**（相邻台阶只差几个 LSB）⟹ 转换必须逐字节可逆。与 convR32Uint 同理：
- * **数据格式一律 raw，不走 gamma**。
- */
-void convR8Unorm(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i) {
-		const uint8_t v = src[i];  // r8_unorm = 1 字节/像素
-		out[i * 4 + 0] = v;
-		out[i * 4 + 1] = v;
-		out[i * 4 + 2] = v;
-	}
-}
-
-/**
- * R32_UINT（object_id，Phase 12 批 12.2）→ RGBA8：raw u32 像素 id **无损**编进
- * RGB24（小端字节序直接取前 3 字节，alpha 恒 255），不做 gamma / clamp。
- *
- * 为什么要有这个编码而不是让 QA 直接读裸 u32：回读产物唯一的落盘出口是 PNG
- * （`writeCapturePng`），而 QA 层拿到图后要能**逐像素精确解码** id——"这个 primitive
- * 覆盖了多少像素"是图像断言的锚点，容不得有损。
- *
- * **24 位上限**：id ≥ 2²⁴ 会静默回绕（高位丢弃）。当前图最大 objectIndex 来自
- * 场景 primitive 数（bistro 1591），离 1677 万极远；但若将来出现百万级 primitive 的
- * 场景，这条编码就不再有效——届时改走多图分片或 16bit 双图，不要在这里加"截断"分支。
- */
-void convR32Uint(const uint8_t* src, uint8_t* out, size_t px) {
-	for (size_t i = 0; i < px; ++i)
-		std::memcpy(out + i * 4, src + i * 4, 3);  // R=id[7:0] G=[15:8] B=[23:16]
-}
-
-/**
- * 回读原格式 → RGBA8（行紧凑 stride 4；alpha 恒 255，输出初值即 255 白）。
- * gbufRaw = G-buffer 直读（RPC `/shot {"gbuf":N}`，无 gamma）。覆盖 = swapchain 候选格式
- *（sdl3window selectFormat）+ G-buffer 词表 4 格式（albedo/metalRough 与
- * srgb/unorm 用例共用，normal rg16_snorm / position rgba32_sfloat 专用用例）+
- * object_id 的 r32_uint（批 12.2 QA 锚点源；**与 gbufRaw 无关**——id 是编码不是颜色，
- * 既不过 gamma 也不 clamp，见 convR32Uint）+ ao 附件的 r8_unorm（批 11.4 数据面，
- * 同样 raw 直出，见 convR8Unorm）；
- * 表外 = 返回空（调用方报错，不静默出图）。逐格式转换见上方 conv* 辅助。
- * @param cap 本帧捕获产物（width/height/format/pixels 原格式行紧凑）
- * @param gbufRaw true = G-buffer 直读通道（线性 clamp，不做 sRGB 编码）
- * @return RGBA8 字节序列（w×h×4）；空 = 该格式无转换规则
- */
-std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
-	const size_t px = static_cast<size_t>(cap.width) * cap.height;
-	std::vector<uint8_t> out(px * 4, 255);
-	const uint8_t* src = cap.pixels.data();
-	switch (cap.format) {
-		case vk::Format::eB8G8R8A8Srgb:  // BGRA 字节序，值已 sRGB 编码：仅换通道
-			convBgraSrgb(src, out.data(), px);
-			return out;
-		case vk::Format::eB8G8R8A8Unorm:  // BGRA 线性：换通道 + gamma
-			convBgraUnorm(src, out.data(), px);
-			return out;
-		case vk::Format::eR8G8B8A8Srgb:  // 已 sRGB 编码且通道序一致：原样拷贝
-			std::memcpy(out.data(), src, px * 4);
-			return out;
-		case vk::Format::eR8G8B8A8Unorm:
-			convRgbaUnorm(src, out.data(), px, gbufRaw);
-			return out;
-		case vk::Format::eA2B10G10R10UnormPack32:
-			convA2B10G10R10(src, out.data(), px);
-			return out;
-		case vk::Format::eR16G16B16A16Sfloat:  // HDR：half→float，clamp（旧 UNORM RT 同近似）
-			convRgba16Half(src, out.data(), px, gbufRaw);
-			return out;
-		case vk::Format::eR16G16Snorm:  // GB normal：oct 编码 (x,y)∈[-1,1] → 中点 0.5 展开
-			convRg16Snorm(src, out.data(), px);
-			return out;
-		case vk::Format::eR32G32B32A32Sfloat:  // GB position：世界坐标 clamp 显示
-			convRgba32Sfloat(src, out.data(), px);
-			return out;
-		case vk::Format::eR32Uint:  // object_id（批 12.2 QA 锚点源）：raw id 无损编进 RGB24
-			convR32Uint(src, out.data(), px);
-			return out;
-		case vk::Format::eR8Unorm:  // ao 附件（批 11.4）：数据非颜色，raw 灰度展开（见 convR8Unorm）
-			convR8Unorm(src, out.data(), px);
-			return out;
-		default:
-			return {};
-	}
-}
-
-}  // namespace
+// 本分区 = 回读产物的**落盘编排**：目录 / 文件名 / 容器编码 / PNG 写盘 / manifest 拼装。
+// 「这枚附件的原字节该画成 8-bit 什么样」不在这里回答——那是兄弟分区 `capture_sink:pixel`
+// 的两条映射档（交付外观档 `toRgba8` / 数据观察档 `toRgba8Viz`）；为什么必须是两条、以及
+// 为什么这是一条缝，写在 `:pixel` 的文件头（一句话：一个管字节到像素的规则，一个管产物落盘，
+// 改动原因不同轴）。
 
 /** 实现流水（语义/契约见接口声明）：takeFrameCapture（无产物 = Error）→
  * toRgba8（gbufRaw 由 gbufChannel 判定）→ 路径解析（gbuffer_N.png / attach_<名>.png /
@@ -274,6 +61,42 @@ std::string observeWriteFailure(const std::filesystem::path& path) {
 }
 
 /**
+ * RGBA8 → 建目录 → writePng 的**唯一**落盘段（两条映射档共用：交付外观档 `writeCaptureImage`
+ * 与 debug 数据观察档 `writeRawVizPng`）。
+ *
+ * 共用的是**写盘那半**，不是映射：两条映射档故意不共用（一张要还原交付观感，一张要按数据量级
+ * 铺开噪声结构；把它们并成一条 = 其中一条必然在说谎）。分开的是判据口径，共用的是"目录建不了 /
+ * 盘满 / 0 字节"这些与像素无关的故障归因。
+ */
+std::expected<void, Error> writeRgba8Png(uint32_t width, uint32_t height,
+	const std::vector<uint8_t>& rgba, const std::filesystem::path& relPath) {
+	auto logger = RLLogger::getInstance();
+	if (rgba.empty()) {
+		if (logger)
+			logger->error("capture_sink: 可视化档位交回空像素（不该到这里）: {}",
+				relPath.string());
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("capture_sink: empty RGBA8 buffer for {}", relPath.string())});
+	}
+	if (auto why = ensureOutputDir(relPath.parent_path()); !why.empty()) {
+		if (logger)
+			logger->error("capture_sink: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("capture_sink: cannot create output directory {}（根因见引擎日志 error 行）",
+				relPath.parent_path().string())});
+	}
+	if (!writePng(relPath.string(), width, height, rgba.data())) {
+		const auto observed = observeWriteFailure(relPath);
+		if (logger)
+			logger->error("capture_sink: writePng failed: {} —— {}", relPath.string(), observed);
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("capture_sink: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
+				relPath.string(), observed)});
+	}
+	return {};
+}
+
+/**
  * FrameCapture → RGBA8 → PNG 的**唯一**转换/写盘路径（`/shot` 与 `/readback` 共用）。
  *
  * 为什么必须共用：PNG 那一路是数据格式的有损面（AO 台阶 / 法线编码都被压成 8bit），
@@ -286,31 +109,54 @@ std::string observeWriteFailure(const std::filesystem::path& path) {
  */
 std::expected<void, Error> writeCaptureImage(const Renderer::FrameCapture& cap,
 	const std::filesystem::path& relPath, bool gbufRaw) {
-	auto logger = RLLogger::getInstance();
 	auto rgba = toRgba8(cap, gbufRaw);
 	if (rgba.empty()) {
-		if (logger)
+		if (auto logger = RLLogger::getInstance())
 			logger->error("capture_sink: 回读格式 {} 无转换规则", static_cast<int>(cap.format));
 		return std::unexpected(Error{ErrorCode::Unknown,
 			fmt::format("capture_sink: unsupported capture format {}",
 				static_cast<int>(cap.format))});
 	}
-	if (auto why = ensureOutputDir(relPath.parent_path()); !why.empty()) {
-		if (logger)
-			logger->error("capture_sink: 建输出目录失败 {} —— {}", relPath.parent_path().string(), why);
+	return writeRgba8Png(cap.width, cap.height, rgba, relPath);
+}
+
+/**
+ * debug 附件（`kRawReadbackOptionalAttachments`）的**数据观察** PNG + 它的诚实标注。
+ *
+ * 交回的那份 json 要写进 manifest：固定尺度必然裁顶裁底，所以「裁了多少、极值多少、有没有
+ * NaN」必须随图落地，否则读图的人只能猜。**判据只准吃 `.bin`**，这张图只是给人眼的一条通道。
+ * @param cap 捕获产物（rgba16_sfloat / rgba32_sfloat）
+ * @param relPath 目标 PNG 路径
+ * @return manifest 用的 `pngViz` 段；空像素（表外格式）/ 写盘失败 → Error
+ */
+std::expected<nlohmann::json, Error> writeRawVizPng(const Renderer::FrameCapture& cap,
+	const std::filesystem::path& relPath) {
+	RawVizStats stats;
+	auto rgba = toRgba8Viz(cap, stats);
+	if (rgba.empty()) {
+		if (auto logger = RLLogger::getInstance())
+			logger->error("capture_sink: debug 附件 '{}' 的格式 {} 没有数据观察档（白名单加了名字"
+				"却没补映射分支？判据只准读 .bin）",
+				cap.attachmentName, static_cast<int>(cap.format));
 		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("capture_sink: cannot create output directory {}（根因见引擎日志 error 行）",
-				relPath.parent_path().string())});
+			fmt::format("capture_sink: no debug view mapping for attachment '{}' (format {})",
+				cap.attachmentName, static_cast<int>(cap.format))});
 	}
-	if (!writePng(relPath.string(), cap.width, cap.height, rgba.data())) {
-		const auto observed = observeWriteFailure(relPath);
-		if (logger)
-			logger->error("capture_sink: writePng failed: {} —— {}", relPath.string(), observed);
-		return std::unexpected(Error{ErrorCode::Unknown,
-			fmt::format("capture_sink: failed to write PNG: {}（{}；根因见引擎日志 error 行）",
-				relPath.string(), observed)});
-	}
-	return {};
+	if (auto wrote = writeRgba8Png(cap.width, cap.height, rgba, relPath); !wrote)
+		return std::unexpected(wrote.error());
+	return nlohmann::json{
+		{"rule", "per-channel log2 stretch: byte = 255*log2(1+max(v,0)/scale)/log2(1+top/scale)"},
+		{"scale", kRawVizScale},
+		{"top", kRawVizTop},
+		{"alphaDrawn", false},      // 六枚附件的 .a 各存各的（viewZ / 权重 / 恒 0），要看读 .bin
+		{"nonFiniteColor", "#ff00ff"},
+		// 极值只在**有有限像素**时才有意义（整面 NaN 时结构体里是 ±DBL_MAX 初值）。
+		{"minValue", stats.counted ? stats.min : 0.0},
+		{"maxValue", stats.counted ? stats.max : 0.0},
+		{"finitePixels", stats.counted},
+		{"pixelsNegative", stats.negative},
+		{"pixelsSaturated", stats.saturated},
+		{"pixelsNonFinite", stats.nonFinite}};
 }
 
 std::expected<std::string, Error> writeCapturePng(RGL::Renderer& renderer, std::string_view file) {
@@ -369,6 +215,24 @@ std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
 }
 
 /**
+ * 单附件的**同帧 PNG** 那一跳：两条映射档按附件名分岔，分岔点只有这一处。
+ *
+ * `kRawReadbackOptionalAttachments`（P0 的六枚 debug 附件）走数据观察档并交回一份诚实标注
+ * （映射参数 + 裁顶底/NaN 计数，由调用方写进 manifest 的 `pngViz`）；**其余一律走原来那条
+ * 交付外观档**，一个字节都不变——固定三项与条件追加项的 PNG 是 `imgqa readback` J2 的对拍对象，
+ * 换映射 = 拆判据，那要另立一刀并同步工具侧的独立投影实现，不在本刀范围内。
+ * @return manifest 的 `pngViz` 段；**null json** = 这条附件没有可视化标注（走的是交付外观档）
+ */
+std::expected<nlohmann::json, Error> writeRawAttachmentPng(const Renderer::FrameCapture& cap,
+	const std::filesystem::path& pngPath) {
+	if (isRawReadbackOptionalAttachment(cap.attachmentName))
+		return writeRawVizPng(cap, pngPath);
+	if (auto wrote = writeCaptureImage(cap, pngPath, false); !wrote)
+		return std::unexpected(wrote.error());
+	return nlohmann::json{};
+}
+
+/**
  * 单附件落盘：`.bin`（容器编码）+ 同帧 `.png` + manifest 条目。
  * 把「格式名必填 → 编码 → 自解析拿元数据 → 两个文件」收在一处，是为让编排函数
  * （writeRawCapture）只剩顺序与 manifest 拼装——否则嵌套分支会越过认知复杂度红线，
@@ -407,17 +271,23 @@ std::expected<nlohmann::json, Error> writeOneRawAttachment(const Renderer::Frame
 	const std::filesystem::path pngPath = dir / (stem + ".png");
 	if (auto wrote = writeBinaryFile(binPath, encoded, "raw image"); !wrote)
 		return std::unexpected(wrote.error());
-	if (auto wrote = writeCaptureImage(cap, pngPath, false); !wrote)
-		return std::unexpected(wrote.error());
+	auto pngViz = writeRawAttachmentPng(cap, pngPath);
+	if (!pngViz)
+		return std::unexpected(pngViz.error());
 	out.files.push_back(std::filesystem::absolute(binPath).string());
 	out.pngs.push_back(std::filesystem::absolute(pngPath).string());
-	return nlohmann::json{{"name", cap.attachmentName},
+	nlohmann::json entry{{"name", cap.attachmentName},
 		{"file", binPath.filename().string()},
 		{"png", pngPath.filename().string()},
 		{"format", parsed->formatTag},
 		{"width", parsed->width},
 		{"height", parsed->height},
 		{"bytesPerPixel", parsed->bytesPerPixel}};
+	// 只有走数据观察档的附件多这一段（映射参数 + 裁顶底计数）；固定三项与条件追加项的条目
+	// **一个字都不多**——`imgqa readback` 的 J1 直接吃这份 manifest。
+	if (!pngViz->is_null())
+		entry["pngViz"] = std::move(*pngViz);
+	return entry;
 }
 
 std::expected<RawCaptureOutput, Error> writeRawCapture(RGL::Renderer& renderer,

@@ -68,16 +68,51 @@ export bool rpcRejectIfReadbackPending(const ReadbackSession& session,
 }
 
 /**
+ * 把请求体里的 `attachments` 读成名单，并**并进候选名单**（缺省 = 四项逐字不变）。
+ *
+ * 为什么是一条独立函数而不是一行：这里有两次「类型不对」要分开归因——JSON 里不是数组 / 数组里
+ * 某项不是字符串，都是**协议层**的错（400，客户端改请求）；而"名字合法但落盘侧不认识"是
+ * **语义层**的错（也 400，但文案要给白名单）。两类合一条文案 = 客户端按文案改错东西。
+ * schema 侧那条字段**故意不声明 kind**（数组档不在请求约束语言里，见 rpc_schema.lua 的注释），
+ * 所以形状层只保证"这个键被登记过"，逐元素类型必须由这里查——用 `get<std::vector<…>>()`
+ * 让 nlohmann 抛，会把一个客户端拼错的类型报成 500。
+ * @param body 已过未知字段闸门的请求体
+ * @param out 实际要交给 capture 层的名单（固定三项 + 条件项 + 点名项，顺序即落盘顺序）
+ * @return 错误文案（空 = 通过）
+ */
+export std::string rpcParseReadbackAttachments(const nlohmann::json& body,
+	std::vector<std::string>& out) {
+	std::vector<std::string_view> requested;
+	if (body.contains(rpc_field::readback::attachments)) {
+		const auto& value = body.at(rpc_field::readback::attachments);
+		if (!value.is_array())
+			return "rpc: 'attachments' must be an array of attachment names";
+		requested.reserve(value.size());
+		for (std::size_t i = 0; i < value.size(); ++i) {
+			if (!value[i].is_string())
+				return "rpc: 'attachments'[" + std::to_string(i) + "] must be a string";
+			requested.push_back(value[i].get<std::string_view>());
+		}
+	}
+	auto merged = mergeRawReadbackCandidates(requested);
+	if (!merged)
+		return merged.error();
+	out = std::move(merged).value();
+	return {};
+}
+
+/**
  * POST /readback：登记同帧原始多附件回读（应答跨帧兑现）。
  *
- * 名单 = `kRawReadbackCandidates`（固定三项 + 末尾**条件追加**的 DDGI 辐照度），
- * **不接受自定义附件名**：manifest 的 `attachments` 顺序契约要能当判据用，允许自定义名单
- * 就等于允许顺序失去确定含义。追加与否由**编译后的图**决定（工厂 3 项、DDGI 门开 4 项），
- * 客户端不参与 ⟹ 「前三项的下标与顺序」在任何配置下都是稳定判据。
+ * 名单 = `kRawReadbackCandidates`（固定三项 + 末尾**条件追加**的 DDGI 辐照度）；请求给了
+ * `attachments` 时把点名的 debug 附件**再追加在它后面**（`rpcParseReadbackAttachments`）。
+ * 🔴 「追加在末尾、固定三项下标不动」是本端点能被当判据用的前提（`imgqa readback` 的 J1
+ * 按前三项定位字节），所以这里没有"整份名单由客户端给"的口子；能点名的只有
+ * `kRawReadbackOptionalAttachments` 那六枚，理由（白名单管语义不管能力）在 raw_image 头注。
  * @param session 会话（写入 pending/dir/prefix）
  * @param shotPending /shot 在途
  * @param burstPending /shotburst 在途
- * @param body 已过形状校验的请求体（dir 必填非空、prefix? 字符串）
+ * @param body 已过形状校验的请求体（dir 必填非空、prefix? / attachments? 见上）
  * @param responder 跨帧响应句柄
  * @param renderer 执行器（挂 raw 帧捕获请求）
  */
@@ -96,10 +131,22 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 		rpcReject(responder, 409, "another /readback is still pending");
 		return;
 	}
-	// 交**候选**四项：不在图里的那一项（工厂配置下的 `ddgi_irradiance`）由 capture 层按图事实
+	std::vector<std::string> names;
+	if (auto why = rpcParseReadbackAttachments(body, names); !why.empty()) {
+		rpcReject(responder, 400, std::move(why));
+		return;
+	}
+	// ⚠ `views` 只借 `names` 的字节（requestRawFrameCapture 内部拷成 std::string），所以
+	//   两个 vector 都必须活过这一行；把 names 挪进临时作用域就是悬空指针（生命周期红线
+	//   里"CreateInfo 的 pNext 必须是类成员"同一类，只是这里短到一行）。
+	std::vector<std::string_view> views;
+	views.reserve(names.size());
+	for (const auto& name : names)
+		views.push_back(name);
+	// 交**候选**全量：不在图里的那一项（工厂配置下的 `ddgi_irradiance`）由 capture 层按图事实
 	// 过滤掉 ⟹ 工厂仍回 3 项、DDGI 门开回 4 项，本端点不必知道门的状态（门的真相只有一份，
-	// 住编译后的图里）。
-	renderer.requestRawFrameCapture(kRawReadbackCandidates);
+	// 住编译后的图里）。点名的 debug 附件**不放宽**：图里没有 = unresolved ⟹ 404 点名。
+	renderer.requestRawFrameCapture(views);
 	session.dir = body.at(rpc_field::readback::dir).get<std::string>();
 	session.prefix = "raw_";
 	if (body.contains(rpc_field::readback::prefix))

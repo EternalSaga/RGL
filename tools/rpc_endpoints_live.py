@@ -391,6 +391,66 @@ def main() -> int:
                   rpc_status("POST", "/readback", {}), 400)
             check("反向：/readback dir 空串 → 400",
                   rpc_status("POST", "/readback", {"dir": ""}), 400)
+            # ── `attachments`（P0 debug 读回，docs/denoiser_completion_plan.md §2）：
+            # 名单只能**追加在末尾**，所以工厂配置下这三条的期望是「前三项恒定 + 点名项在后」；
+            # 白名单管的是「落盘侧认不认识这枚附件的数据语义」，工厂图里没有那六枚 RTGI 附件
+            # ⟹ 白名单**内**的名字在这里给 404（点名的东西不存在，与 /shot 同口径），
+            # 白名单**外**的给 400（请求本身不合协议）。404 与 400 的这条分界就是本段判据。
+            check("反向：/readback attachments 不是数组 → 400（不是 500 抛出）",
+                  rpc_status("POST", "/readback",
+                             {"dir": "screenshots/rpcverify/readback",
+                              "attachments": "rtgi_fixed"}), 400)
+            check("反向：/readback attachments 元素不是字符串 → 400",
+                  rpc_status("POST", "/readback",
+                             {"dir": "screenshots/rpcverify/readback",
+                              "attachments": [3]}), 400)
+            check("反向：/readback attachments 白名单外 → 400（不是 404：落盘侧不认识这个名字）",
+                  rpc_status("POST", "/readback",
+                             {"dir": "screenshots/rpcverify/readback",
+                              "attachments": ["swapchain"]}), 400)
+            # 正向：工厂图（rtgi.realtime=true）里**真有** `rtgi_fixed` ⟹ 200，且它追加在
+            # 末尾、带 pngViz 段、半分辨率。这条是整条 debug 通路的实机锚（.bin/PNG/manifest
+            # 三件都在场才叫通）。
+            rb_fx = rpc("POST", "/readback",
+                        {"dir": "screenshots/rpcverify/readback",
+                         "attachments": ["rtgi_fixed"]})
+            fx_man = json.loads(Path(rb_fx["manifest"]).read_text(encoding="utf-8"))
+            fx_atts = fx_man.get("attachments", [])
+            check("正向：/readback attachments=[rtgi_fixed] 追加在末尾（前三项恒定）",
+                  [a.get("name") for a in fx_atts],
+                  ["ao", "gbuffer_position", "gbuffer_normal", "rtgi_fixed"])
+            fx = fx_atts[-1] if fx_atts else {}
+            check("正向：追加项自带 pngViz 映射段（尺度 + 裁顶底计数，不许静默裁）",
+                  sorted(k for k in fx.get("pngViz", {})),
+                  sorted(["alphaDrawn", "finitePixels", "maxValue", "minValue",
+                          "nonFiniteColor", "pixelsNegative", "pixelsNonFinite",
+                          "pixelsSaturated", "rule", "scale", "top"]))
+            # ⚠ manifest 的 `file`/`png` 存的是**文件名**（相对 manifest 所在目录），不是绝对
+            # 路径（绝对路径在回包的 files/pngs 里）——拿它直接 is_file() 会因 CWD 不同而假红。
+            rb_dir = Path(rb_fx["manifest"]).parent
+            pos = fx_atts[1] if len(fx_atts) > 1 else {}
+            # 逐项拼成**字符串**清单：check() 的打印会把 want 排序，混合 int/str 会抛 TypeError
+            # （本脚本第一版就在这条上崩过一次，崩在中途 = 后面的端点一条没测）。
+            check("正向：追加项 = 半分辨率 rgba16_sfloat 且 .bin/PNG 都真在场",
+                  [str(fx.get("format")), str(fx.get("width")), str(fx.get("height")),
+                   str((rb_dir / fx.get("file", "")).is_file()),
+                   str((rb_dir / fx.get("png", "")).is_file())],
+                  ["rgba16_sfloat", str((pos.get("width") or 0) // 2),
+                   str((pos.get("height") or 0) // 2), "True", "True"])
+            # 反向：白名单**内**但工厂图里**没有**的那枚（rtgi.realtime.nrd_shape 默认关）
+            # = 404（点名的东西不存在，与 /shot 同口径）；这条与上面那条 400 一起把
+            # 「白名单管语义、图管能力」的分界钉住。
+            check("反向：/readback attachments 点名图里没有的白名单附件 → 404（能力事实）",
+                  rpc_status("POST", "/readback",
+                             {"dir": "screenshots/rpcverify/readback",
+                              "attachments": ["rtgi_nrd_radiance"]}), 404)
+            rb_opt = rpc("POST", "/readback",
+                         {"dir": "screenshots/rpcverify/readback", "attachments": []})
+            rb_opt_names = [a.get("name") for a in
+                            json.loads(Path(rb_opt["manifest"]).read_text(encoding="utf-8"))
+                            .get("attachments", [])]
+            check("attachments=[] 与不传该字段同解（产物一字不差）",
+                  rb_opt_names, rb_names)
             check("反向后 /readback 仍可用（端点没被一次参数错误打死）",
                   rpc_status("POST", "/readback",
                              {"dir": "screenshots/rpcverify/readback"}), 200)

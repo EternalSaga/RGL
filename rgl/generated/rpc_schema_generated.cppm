@@ -125,6 +125,7 @@ export namespace rpc_field::shot {
 export namespace rpc_field::readback {
     inline constexpr std::string_view dir{"dir"};
     inline constexpr std::string_view prefix{"prefix"};
+    inline constexpr std::string_view attachments{"attachments"};
 }  // namespace rpc_field::readback
 
 /** `/shotburst` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
@@ -235,9 +236,10 @@ inline constexpr std::array<RpcFieldDef, 3> kRequestFields_shot{
 };
 
 /** `/readback` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
-inline constexpr std::array<RpcFieldDef, 2> kRequestFields_readback{
+inline constexpr std::array<RpcFieldDef, 3> kRequestFields_readback{
     RpcFieldDef{.name = rpc_field::readback::dir, .kind = RpcFieldKind::string, .required = true, .nonEmpty = true, .error = "'dir' must be a non-empty path", },
     RpcFieldDef{.name = rpc_field::readback::prefix, .kind = RpcFieldKind::string, .error = "'prefix' must be a string", },
+    RpcFieldDef{.name = rpc_field::readback::attachments, },
 };
 
 /** `/gt-direct` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
@@ -296,7 +298,7 @@ export inline constexpr std::array<RpcRouteDef, 12> kRpcRoutes{
     RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::post, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
     RpcRouteDef{RpcRouteId::param, RpcRouteMethod::post, "POST", "/param", "按 label 写一个面板参数（page/material 可选寻址）", 2000u, false, kRequestFields_param},
     RpcRouteDef{RpcRouteId::shot, RpcRouteMethod::post, "POST", "/shot", "帧捕获写盘（帧首收单、本帧回读、下帧结算，故给 10s）", 10000u, false, kRequestFields_shot},
-    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::post, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）", 30000u, false, kRequestFields_readback},
+    RpcRouteDef{RpcRouteId::readback, RpcRouteMethod::post, "POST", "/readback", "同帧原始回读（固定三项 ao / gbuffer_position / gbuffer_normal，DDGI 门开时末尾追加 ddgi_irradiance，给了 attachments 再按点名顺序追加 debug 附件；免 8-bit 转换，供逐像素 AO/GI 对拍与带符号辐照度读数）", 30000u, false, kRequestFields_readback},
     RpcRouteDef{RpcRouteId::gtDirect, RpcRouteMethod::post, "POST", "/gt-direct", "从上一次 /readback 的像素几何跑 GT 逐像素直接辐照度（帧边界同步执行，故给 120s）", 120000u, false, kRequestFields_gtDirect},
     RpcRouteDef{RpcRouteId::shotburst, RpcRouteMethod::post, "POST", "/shotburst", "连续 N 帧采集（整批交齐才应答，N 上限 1024 帧 + 逐张写盘，故给 120s）", 120000u, false, kRequestFields_shotburst},
     RpcRouteDef{RpcRouteId::resize, RpcRouteMethod::post, "POST", "/resize", "headless 改交换链尺寸（冒烟用；窗口模式出声拒）", 2000u, false, kRequestFields_resize},
