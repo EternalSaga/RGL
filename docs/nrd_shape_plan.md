@@ -3633,6 +3633,156 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 `cfgs/motion_{legacy,nrdshape}`、`cfgs/motion_wetground_{legacy,nrdshape}`（两臂只差 `nrd_shape`
 一行，已 `diff` 核对）· `/tmp/opencode/p2_restir_dolly/audit_doc_numbers.py` + `logs/audit.txt`（正文 ↔ `summary.json` 对账）。
 
+#### 6.1.0.14 机制规格的第一刀：**递归历史**（2026-11-15；已实现并全列读数 → **按预登记判据回退**）
+
+规格 = `docs/denoiser_mechanism_spec.md` §2（只授权这一刀）。本刀**只改一件事**：temporal 的
+**颜色历史**从"上一帧 `rtgi_nrd_accum`"改成"上一帧 **à-trous 第 0 轮**的输出"。矩历史仍读
+**未滤波**的 `accum2`，`len` 不变；核形 / 半径 / 轮数 / 四枚权重阈值 / AABB 盒 / alpha / n /
+两条 disocclusion 阈值 / 天空写 0 **一字未动**；legacy 尾与出厂档逐位不变（三枚锚见下）。
+
+**处置先说**：主指标与六列里的大多数列大幅变好，但**两条成对守卫变差**（`lag/signal` ↑9.0%/+26.9%、
+面内中频带 DCR ↓9.9%）⟹ 按 §0 与规格 §0 那句「任何一列变差 = 跷跷板 = 回退」执行
+`git checkout -- rgl tests`。patch 与全部读数保留（复现命令在下面），要不要为重递归改守卫口径
+是主 agent/用户的决定，不是 worker 的授权面。
+
+##### 接线（改了什么，为什么改在这四处）
+
+| 改在哪 | 改动 |
+|---|---|
+| `render_graph.cppm` | 新增单一真相源 `kRtgiNrdRecursionRound = 0u` + `rtgiNrdRecursionOutName()`（从接线表第 k 轮现取 outName）。**"哪一轮"只此一处**，装饰器与节点体各自取它。 |
+| `render_graph_decorate_rtgi_nrd.cppm` | `kRtgiNrdCommits` 第一条的**源**：`rtgi_nrd_accum` → `rtgiNrdRecursionOutName()`。目的端三张都没换 ⟹ `kRtgiNrdHistNames` 与节点体三枚 generation 的**"同生同死"判据一字未改**（没有引进第四张历史）。 |
+| `rtgi_atrous.comp.slang` + `rtgi_realtime_denoise.cppm` | push 的保留格 `pad0` 升成**语义位** `outAlphaViewZ`（布局未变：@20、32B 零 padding），决定点 = `atrousOutCarriesViewZ(round, nrdShape)`（`nrdShape && round == kRtgiNrdRecursionRound`）。**为什么必须动它**：第 0 轮的输出从此跨帧，而 temporal 的深度判据吃 `g_history[prevPx].a` = 上一帧那格的 **viewZ** —— 那张图不再由 temporal 写，通道契约就跟着跨环了。 |
+| `rtgi_nrd_temporal.comp.slang` | **只改注释**（绑定面表 + 「输出格式」+ 新增「已接（第七刀）」那节）。逐像素算式一字未动。 |
+
+三张历史里**只有源变了**，所以"新增/复用一枚半分辨率 rgba16f 持久附件、跨帧 ping-pong"这一条走的是
+**复用**：`rtgi_nrd_hist`（signal / 半分辨率 / `history=true`）不动，换的是喂它的那条 blit。
+给它换名 = 三条 à-trous 的 `outName` 与 round 1 的 `prevName` 全要分叉，而那三条 pass 是两条尾共用
+一份 SPV 的（`denoiser_completion_plan.md` §1 结构事实 1）。
+
+##### 判据（两条源树锚 + 一档设备探针）
+
+源树锚 = `tests/test_restir_gi.cppm` 新增用例「**nrd 自研尾递归历史源树契约**」，共 5 组：
+① 颜色历史的源 = `rtgiNrdRecursionOutName()` 且**不是** accum（反向半边）+ 该名字真的由
+   `kRtgiAtrousStages[kRtgiNrdRecursionRound].outName` 现取 + 节点体的轮次判据吃同一枚常量；
+② `.a` 透传 viewZ（正向式子 + 反向半边：旧的常数 1.0 写回不许回来）；③ 天空分支写全零；
+④ 矩历史 = 未滤波 accum2（commit2 的源里不许出现任何滤过的图 + `g_history2`/`histSlots[1]` 配对 +
+   shader 侧 `accum2 = lerp(m2Cur, g_history2.Load(...))` 不吃钳位）；⑤ 本刀边界：alpha 的稳态式子
+   仍是 `max(alphaBase, 1.0 / historyLen)`（换历史来源 ≠ 调权重）。
+图侧另加两条：`wantCommits` 的第一条按新源钉（+ 源不许是 accum），以及
+`commitIdx > atrous0Idx`（commit 的**源**的写者必须在它之前，否则颜色历史整帧滞后）。
+
+**设备探针（递归开/关两档，绝对帧锚）**——两版，第一版**作废**：
+
+- 🔴 第一版（`frame_dolly = 0.35` 米/帧造"每帧跳切"）判据不成立：两臂在 frame 65 的
+  `rtgi_diffuse_full` 与 `rtgi_fixed` 的 `.bin` 确实逐位相同，但那是**两张全零图**（相机已飞离场景，
+  实测 mean luma = 0.0000 / block std = 0.00000）= 「0 差异」的第二种解释。产物留在
+  `/tmp/opencode/rec_hist/before_nohist/` 与 `.../after_nohist/`，只作为"这条激励不可用"的反例。
+- ✅ 第二版 = `fps` 交付机位 + `frame_yaw = 1.0` rad/帧（朝向每帧变 57° > `cameraJumps` 的 45° 判据
+  ⟹ 引擎日志每帧一行「历史作废」，实测 88 / 89 行），采集走 **`/shotburst` + `start_frame`**
+  （`startFrame` 回显 56/72/88 逐字兑现）：HEAD 二进制与 patch 二进制**三条锚点全部逐位相同**
+  （PNG sha16 `895b71136b27124d` / `2538976d9f4540eb` / `26f752a69add9613`）。画面**有内容**
+  （同配置的 `/readback` 实测 block std max 0.12–0.19、mean luma 0.006–0.04，非全零）。
+  灵敏度对照：历史在场（静止腿）时两臂**不同**（`8abef591912a6483` vs `194a9f45fb0b1f3e`）。
+  ⟹ 两臂的全部差异只来自历史路径，非历史路径没被本刀碰过。
+- ⚠ **口径新记一条**：`/readback` 落的是"请求之后的下一个帧边界"，同 anchor 同配置的两次进程在
+  frame 65 出现过**字节不同而统计列一致**（revert 复跑 `468884d86b4db588` vs before
+  `8abef591912a6483`，而 max/p99/mean 到 5 位小数全同；frame 257 那格两边逐位同）。⟹ **逐位类判据
+  一律走 `/shotburst` 的 `start_frame`，`/readback` 只准用于统计列。**
+
+##### 变异（四条，全部真跑；每条 = 改 → 重编 → `just test` 记红点 → 湿面读数 → 还原 → 再重编）
+
+| # | 变异 | 红点（文件:行） | 湿面 `rtgi_diffuse_full` 块 std |
+|---|---|---|---|
+| M1 | commit 源接回 `accum`（= 关掉递归） | **3 条**：`test_render_graph.cppm:3246`、`test_restir_gi.cppm:4785`（正向）、`:4792`（反向半边"源里不许出现 accum"） | f64 p99 **0.74180**、f256 **0.76876**；`.bin` 与 before **逐位相同**（`8abef591…` / `e29783e9…`）⟹ 本刀的读数差**整份**归因到这一行接线 |
+| M2 | `g_history2` 绑到**滤过的**颜色历史（`histSlots[0]`）= 矩历史跟着滤 | **1 条**：`test_restir_gi.cppm:4852` | f64 p99 0.79153（比 before 0.74180 更差）、p99.9 2.0103（before 1.7387）；f256 p99 0.76849 ⟹ 递归的收益全丢且火点反升 |
+| M3 | à-trous 天空分支 `.a` 写 1.0（不写 0） | **2 条**：`test_restir_gi.cppm:4829` / `:4831` | 静态腿 `.bin` 与未变异**逐位相同** ⟹ 这条判据在**静态**档画面上不可观测（天空那格在 temporal 的天空早退里从不读历史），只有源树锚拦得住；将来若有人把天空早退改成"也读历史"，它就是唯一的网 |
+| M4 | 第 0 轮不再透传 viewZ（`.a` 恒 1.0） | **1 条**：`test_restir_gi.cppm:4817` | **灾难**：f256 块 std max 6.36186 → **60.71650**、mean 0.03814 → 0.25296、p99.9 0.5320 → 3.2635、luma std 0.2447 → 2.4391、over_top 50 → 289 ⟹ 每条历史帧被判死 = 连原有时域累积都没了。这条变异是**必须有的**：没有它，"递归没用"与"`a` 接错"在画面上同形，那批读数根本没法归因 |
+
+另记一条**编译期**红（没跑设备，只到构建）：把 commit2 的源换成 `rtgiNrdRecursionOutName()`
+（矩历史接滤过图的另一种写法）被装饰器那条「每条 commit 源/目的同格式」的 static_assert 当场挡下
+（signal vs moment），构建立红 ⟹ 同一件事的两种错形各有判据（源树锚 ④ 与编译期断言）。
+
+##### 读数（before = HEAD 现测；同批串行、单实例、绝对帧锚；全部落盘）
+
+**主指标** = 湿面 wetground 静态腿 `rtgi_diffuse_full` 的 32×32 块 std（880 块，口径 =
+`/tmp/opencode/p0_raw/analyze.py` 的 `block_std`，**import 不抄**）：
+
+| 帧 | 列 | before（HEAD） | after（patch） | 比值 |
+|---|---|---|---|---|
+| 64 | max | 6.37115 | 6.37177 | 1.00 |
+| 64 | **p99** | 0.74180 | **0.56438** | **0.76×** |
+| 64 | mean | 0.05660 | 0.04276 | 0.76× |
+| 256 | max | 6.36186 | 6.36239 | 1.00 |
+| 256 | **p99** | 0.76876 | **0.19316** | **0.25×** |
+| 256 | mean | 0.05699 | 0.03814 | 0.67× |
+
+`max` 那格两臂都 ≈6.37：它是**结构块**（取景里的高对比边），不是噪声斑块 —— 块 std 的 `max`
+在湿面这一取景下由内容主导，能动的只有 p99/mean。长跑（256 帧）比 64 帧的增益大得多（0.76× → 0.25×）
+= 递归的等效空间支撑在**累积**，这正是机制规格要的那条机制在场证据。
+
+**守卫列**（同一批；⚠ = 变差）：
+
+| 列 | 量具 | before | after |
+|---|---|---|---|
+| 火点 p99.9（f64 / f256） | 同一份 `.bin` | 1.7387 / 1.8039 | **0.5756 / 0.5320** ✓ |
+| 削顶 over_top（>16）f64 / f256 | 同一份 `.bin` | 70 / 70 px | 53 / 50 ✓ |
+| DCR 成品面 `rtgi_diffuse_full` rms / med | `/tmp/opencode/p2_detail/detail.py`（掩膜 = 湿面 gbuffer 几何面内，`frac_screen` 3.72%，两臂同掩膜） | 0.050092 / 0.015279 | **0.045117 / 0.013326** = **−9.9% / −12.8%** ⚠ |
+| DCR 逐级（fixed→accum→diffuse） | 同上 | keep_temporal 0.984 · keep_tail(rms) 0.679 | keep_temporal **0.718** · keep_tail 0.652 ⚠（尾输入 `rtgi_fixed` 两臂 DCR **逐位同** = 差全在尾内） |
+| `lag/signal` 湿面 | `imgqa rtgi-dolly --camera wetground --attachment rtgi_diffuse_full`（A/A 两臂各一次） | 0.2775（p50 0.2768） | **0.3026**（+9.0%）⚠ |
+| `lag/signal` 门洞 | 同上 `--camera doorframe` | 0.0290（p50 0.0287） | **0.0368**（+26.9%）⚠ |
+| 推拉 全屏 / 边缘带 相邻绝对值 Δluma（湿面） | 同一台 dolly | 9.4776 / 22.9954 | 7.6923 / 16.3652 ✓ |
+| 空间噪声 spN 全屏 / 边缘带（湿面） | 同一台 dolly | 3.0270 / 19.1335 | 2.1392 / 13.1875 ✓ |
+| 削顶占比（湿面 dolly 17 行均值） | 同上 | 0.0016 | 0.0001 ✓ |
+| 门洞块 std max / p99（静态） | 本批 `.bin` | 0.36984 / 0.32493 | 0.36256 / 0.31063 ✓ |
+| 门洞块 std max / p99（推拉 0.0003） | 本批 `.bin` | 0.35311 / 0.29635 | 0.35446（+0.4%）/ 0.29165 ✓/≈ |
+| 门洞逐帧残差 p50（边缘带 / 整帧）+ 突出度 | `imgqa rtgi-motion --dolly 0.0003 --warm 0 --burst 16` | 3.7143 / 0.6429；1.112 / 1.203 | 3.6003 / 0.6103；1.098 / 1.180 ✓ |
+| 三枚逐位锚 ×2 | `just shot --start-frame 64`（default / restir / spatial） | `a7f66306a94ffb6e` / `eb35e367f7de1fc7` / `54ce5bd9e64d16ef` | **6/6 逐位复现** ✓（patch 态与回退态各一轮） |
+| 门禁 | `just reflect`（动了 push schema）→ `just build` → `just test` → `just test-gpu` → `just gates` | — | patch 态：`just test` **1257 / 520409** 全绿（+1 例 +47 断言）、`test-gpu` **78 / 36350**、`gates` **五绿**；回退态：`gates` 五绿 + 三枚锚 6/6 + 湿面读数回到 before（f64/f256 三列逐字同） |
+
+**判决与处置**：**回退**。理由不是"收益不够"（块 std p99 在长跑后 0.25×、火点 p99.9 0.30×，
+是这一族里最大的一次单项收益），而是两条**预登记**守卫同时变差：
+
+1. `lag/signal` 湿面 +9.0%、门洞 +26.9% —— **规格 §2 那句"滞后由 alpha/disocclusion 决定、不变"
+   实测为假**。机制上讲得通但当时没算：滤波过的历史本身带着邻居的颜色跨面移动，等效支撑变大的
+   同时**跨面的那条尾巴也变长**（alpha 与 n 一个字没动，滞后仍然升）。
+2. 面内中频带 DCR −9.9%（rms）/ −12.8%（med）—— 变干净的一半是**靠变糊**换来的：
+   `keep_temporal` 从 0.984 掉到 0.718 = 时域那一环从此自己就在抹中频细节（历史已滤过 ⟹
+   EMA 输出继承滤波），而不是"同样的模糊、更少的噪声"。
+
+也就是说：递归没有**消掉**跷跷板，它把跷跷板从"每帧空间核 vs 噪声"挪到了"跨帧支撑 vs 滞后 + 中频
+细节"。规格 §2 预期的"同样降噪量可以用更小的每帧空间足迹"**当时没测**（本刀按规格保持核不变），
+所以还判不了"递归 + 缩核"那一组合能不能同时吃掉这两列——那是第二刀的东西，而它现在排在
+"守卫口径要不要为递归改"这条决定后面。
+
+##### 复现 / 捡回来的路径
+
+- patch：`/tmp/opencode/rec_hist/recursive_history.patch`（14 文件 / +356 −36；含 `just reflect`
+  重出的 `rgl/generated/compute_push_types_generated.cppm` 与 `reflection_manifest.txt`，
+  已在本轮回退态上 `git apply --check` 验过可干净应用）。
+  应用 = `git apply /tmp/opencode/rec_hist/recursive_history.patch && just reflect && just build`。
+- 工装（全部 stdlib，口径 import 现成的、不抄第二份）：`/tmp/opencode/rec_hist/run_arm.py`
+  （`/readback` 统计腿，带 `--frames` / `--dolly` / `--yaw`）、`/tmp/opencode/rec_hist/burst_cap.py`
+  （`/shotburst` 绝对帧锚逐位腿）、`/tmp/opencode/rec_hist/read_metric.py`（块 std + p99.9）、
+  `/tmp/opencode/rec_hist/dcr_metric.py`（DCR + 逐级 keep）、`/tmp/opencode/rec_hist/mut_run.sh`
+  （变异 → 重编 → 记红点 → 读数 → 还原；改 `.slang` 的变异要 `MUT_REFLECT=1`，否则反射 SHA1 护栏
+  直接把构建立掉 —— 这就是"变异工装必须重编产物"那代坑的新形态）。
+- 产物与日志：`/tmp/opencode/rec_hist/` 下 `before_wet/` `after_wet/` `revert_wet/`
+  `mut_M1_wet/`…`mut_M4_wet/`、`before_dolly_wet/`…`after_dolly_door/`（各含 `result.txt`）、
+  `before_motion_door/` `after_motion_door/`、`before_jump_anchor/` `after_jump_anchor/`、
+  `before_nohist/` `after_nohist/`（作废的那版探针）、`mut_M1_reds.txt`…、`logs_*.txt`、
+  `gates_patch.log` `gates_revert.log` `gates_final.log`、`shot_*.log` `shotrev_*.log`。
+
+##### 本刀新记的三条口径（写给下一位，别让判据白立）
+
+1. 🔴 **跨环复用一条通道 = 契约跟着跨环**。本刀没有改 temporal 的读法，但 `g_history.a` 的
+   "上一帧 viewZ"这条约定现在由 **à-trous** 负责兑现。凡是"把 B 的输出当 A 的历史"这类改动，
+   先问：**A 从这份历史里读的每一格，B 还写不写？** M4 的 60.7 vs 6.36 就是漏掉这一问的代价，
+   而它在画面上的表现与"机制不成立"完全同形（没有 M4 这条变异，本刀的读数会被误判成"递归没用"）。
+2. 🔴 **"0 差异"的两种解释在没有内容自证时无法区分**：第一版无历史探针两臂逐位相同，但那是两张
+   全零图。逐位类判据必须**同批带一条画面非退化读数**（本刀补的是 block std / mean luma）。
+3. 🔴 **"不变差"要成对跑同一台量具的同一列**：dolly 的相邻帧差、spN、削顶比 `lag/signal` 更好看，
+   如果只挑变绿的列报，本刀会被读成完胜；而 `lag/signal` 与 DCR 恰好是预登记里最贵的两列。
+
 ### 6.2 第一刀（2026-11-10，pack/unpack 恒等尾）
 
 - GPU 探针 `NRD 形状契约`：7 个 case、456 断言全绿（RADV STRIX_HALO）。
