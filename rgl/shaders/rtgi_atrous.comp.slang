@@ -46,7 +46,8 @@
 //
 // ## 半分辨率对齐口径（逐字照 trace/temporal）
 //
-// 线程 = 半分辨率 texel；读**全分辨率**资源（depth / gbuffer_normal）一律 `px * 2` 取左上纹素，
+// 线程 = 信号网格 texel；读**渲染网格**资源（depth / gbuffer_normal）一律
+// `rtgiSignalFullPix(px)` 取块左上纹素（倍数唯一来源 = `rtgi_signal_grid.slang`），
 // `Load` 直取不引入 sampler。本 pass 不重建世界点（不做重投影），所以只吃纹素对齐、不吃
 // uv 中心口径——但**两边必须同一个 `px*2`**，否则边缘停止采到的深度与 temporal 遮挡校验
 // 判的深度差半个全像素，症状 = 几何边缘一圈滤波半径被深度项悄悄改掉。
@@ -95,6 +96,7 @@
 // compute-access 反射对不上（接口表按 shader 文件建，不按 pass）。
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace 同一份）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
@@ -179,7 +181,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         g_out[px] = g_prev.Load(int3(px, 0));
         return;
     }
-    const int2 gpix = px * 2;  // 半分辨率 → 全分辨率左上纹素（口径与 trace/temporal 逐字同）
+    const int2 gpix = rtgiSignalFullPix(px);  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float dC = g_depth.Load(int3(gpix, 0));
 
     // 天空：与 temporal 的天空分支同值写全零（消费者采到 0 = 无 GI，与上游逐位同判据；
@@ -212,7 +214,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 跳过会让边缘一圈只剩中心 = 不滤波（症状 = 交付图贴屏幕边一条 1-2 texel 的噪带）。
             const int2 q = clamp(px + int2(ox, oy) * stepS, int2(0, 0),
                 int2(int(push.halfW) - 1, int(push.halfH) - 1));
-            const int2 gq = q * 2;
+            const int2 gq = rtgiSignalFullPix(q);  // 同上（tap 自己的格 → 它的渲染纹素）
             const float dQ = g_depth.Load(int3(gq, 0));
             // 深度边缘停止（相对深度域，已知不足见文件头 🔴）。
             const float dd = dQ - dC;

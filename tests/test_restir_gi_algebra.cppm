@@ -135,14 +135,22 @@ module;
  *
  *   M20 `nrdHalfSampleUv` 的偏移改回块中心（`+ 0.5`，= 本刀修掉的那个错）→ ① 的三条样本点用例
  *       全红，且 ② 组合档里 mv≠0 的五条落点各差一格（pB/pC/pD/pF/pG）。
- *   M21 `kNrdHalfDownscale` 从 2.0 改成 1.0（"半分辨率其实就是全分辨率"那种口径漂移）→ 与 M20
- *       同形红（偏移从 0.25 变 0.5），⑤ 那条"换回全纹素坐标恰为 2·px"的性质断言也红。
+ *   M21 倍数档改错（2026-11-16 起这里**不再是**变异：`rtgi_signal_grid.slang` 的 D 从 2 换成 1
+ *       = 满分辨率实验档，是合法档位）。原来那条红点拆成两条：
+ *       · 换算**算式**在别的档上写错 → ⑥ 组按档红（D=1 的两条、D=4 的那条各自红，不牵连 D=2）；
+ *       · 产品**取错档**（shader 的 D ≠ CPU 的 `RGL::kRtgiSignalDownscale`，或某个 pass 自己写死数字）
+ *         → op23 全不红（它按显式入参跑），红的是 `tests/test_restir_gi.cppm` 的源树锚。
  *   M22 `nrdHalfTexelAt` 的 `floor` 改成 `round` → ② 的 pB/pC/pE 红 + ③ 的两条红（.5 那两格）。
  *   M23 `floor` 改成裸 `int2(...)` 截断（本地看着"正数一样"）→ ② 的 pG 与 ③ 的 t2 红：画外那格
  *       本应得到 −1（消费者的 `prevPx >= 0` 守卫据此拒历史），截断给 0 = 把它当屏幕内的历史混进来。
  *   M24 产品调用点改回手抄式子（不走这两个函数）→ **op23 不红**（它测的是 shape），红的是
  *       `tests/test_restir_gi.cppm` 的源树锚点 ①。数值在这里、接线在那里，缺一半就有
  *       "探针绿、产品错"的洞（A/A′ 两刀的实测教训）。
+ *   M25 `rtgiSignalFullPixAt` 写成 `gridPix * int(d) + 1`（"顺手挪到块中心"）→ ⑥ 四条的
+ *       `[0][1]` 与 `[4][5]`（往返恒等）一起红；产品侧 ①..③ 也红（样本点 UV 与落点都跟着偏）。
+ *   M26 `rtgiSignalGridSampleUvAt` 的 `0.5 / downscale` 改成 `0.5`（= 把倍数从式子里摘掉）→
+ *       ① 的三条与 ⑥ 的 D=2/D=4 红，而 **D=1 的两条不红**（那一档两种写法逐位同 = 退化档本来
+ *       就同形，不是失明）；这条括号为什么要写：读表的人会把"D=1 也过"当成"这条没测到"。
  */
 #include <doctest/doctest.h>
 #include <vulkan/vulkan.h>
@@ -163,6 +171,7 @@ import rlstd;
 import rlvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / writeImage / readImage
 import test_support;            // expectNear（实际值/期望值/容差全打出来）
+import render_graph;            // RGL::kRtgiSignalDownscale（⑦ 组的期望值从 **CPU 侧**档位派生）
 
 namespace RGL::testing::restir_gi_algebra {
 
@@ -257,11 +266,18 @@ constexpr uint32_t kOpNrdReproject = 23;
 constexpr uint32_t kReprSubSampleUv = 0;    ///< 只算样本点 UV（钉「样本住在全像素 2px」）
 constexpr uint32_t kReprSubTexelAt = 1;     ///< 只算 UV → 下标（钉 floor 而不是 round / 截断）
 constexpr uint32_t kReprSubProduct = 2;     ///< 组合 = 产品那两行的形状（样本点 + mv 再量化）
+constexpr uint32_t kReprSubTiered = 3;      ///< 显式倍数 D（[10]；2026-11-16 分辨率实验刀的 ⑥ 组）
+constexpr uint32_t kReprSubWrapper = 4;     ///< 产品**无参**包装（档位不变式；2026-11-16 的 ⑦ 组）
 constexpr uint32_t kReprSubUnknown = 9;     ///< 未知子模式：恒 0（协议哨兵）
-/// 探针用的半网格尺寸：两枚都是 2 的幂 ⟹ `(px+0.25)/half` 与 `uv*half` 每一步在 fp32 里精确。
-/// 全网格 = 2·half（`kNrdHalfDownscale` 的前提），把 uv 换回全纹素坐标时用它。
+/// 探针用的信号网格尺寸：两枚都是 2 的幂 ⟹ `(px + 0.5/D)/half` 与 `uv*half` 每一步在 fp32 里精确。
+/// 全网格 = D·half（`rtgi_signal_grid.slang::RGL::kRtgiSignalDownscale` 的前提），把 uv 换回渲染纹素
+/// 坐标时用它。
 constexpr float kReprHalfX = 512.0f, kReprHalfY = 256.0f;
 constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
+/// ①② 两组字面量表的**假定倍数**（401/2048 那一族是按 D=2 手工推的）。2026-11-16 起探针把
+/// 倍数从 [10] 槽**显式**收进去，所以这张表不再随产品常量漂：产品换档时本表照样绿，
+/// 而产品的实际档位由 ⑦（无参包装 + CPU 常量派生的不变式）钉。
+constexpr float kReprTableTier = 2.0f;
 
 /// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
@@ -3090,7 +3106,8 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
 // ── op23：半分辨率重投影的对齐口径（2026-11-14 那一刀，**真模块** `rtgi_nrd_shape.slang`）──────
 //
 // ## 这一档在钉什么
-// 本链的半 texel `i` 的样本**住在**全像素 `2i`（生产侧 `gpix = tid * 2`），其中心在全分辨率里是
+// 本链的信号 texel `i` 的样本**住在**渲染像素 `D·i`（生产侧 `gpix = rtgiSignalFullPix(tid)`，
+// 出厂档 D=2 ⟹ `2i`），其中心在全分辨率里是
 // `2i + 0.5` ⟹ 换成半纹素单位是 `i + 0.25`（= 0.5 ÷ downscale）。消费者若按"块中心"理解
 // （`i + 0.5`），重投影原点就比**自己那份 radiance/guides/velocity 所在的世界点**偏 0.5 个全像素。
 //
@@ -3123,7 +3140,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
         c.op = kOpNrdReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubSampleUv);   // [3]
         c.a.pos = {px, py, kReprHalfX};                               // [6][7][8]
-        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                           // [9]
+        c.a.nrm = {kReprHalfY, kReprTableTier, 0.0f};                 // [9][10]（[10] = 显式 D）
         std::array<float, kOutFloats> e{};
         e[2] = wantUx;  e[3] = wantUy;  e[15] = 1.0f;
         c.expected = e;
@@ -3168,7 +3185,7 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
         c.op = kOpNrdReproject;
         c.selectedTargetPdf = static_cast<float>(kReprSubProduct);   // [3]
         c.a.pos = {100.0f, 50.0f, kReprHalfX};                        // [6][7][8]
-        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // [9]
+        c.a.nrm = {kReprHalfY, kReprTableTier, 0.0f};                // [9][10]（[10] = 显式 D）
         c.a.rad = {mvx, mvy, 0.0f};                                   // [12][13]
         std::array<float, kOutFloats> e{};
         e[0] = wantX;  e[1] = wantY;  e[2] = wantUx;  e[3] = wantUy;  e[15] = 1.0f;
@@ -3266,7 +3283,124 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
         REQUIRE(cases.back().expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
     }
 
+    // ── ⑥ 显式倍数档（2026-11-16 分辨率实验刀）：同一个换算在 D = 1 / 2 / 4 下各自算得对不对 ──
+    //
+    // 为什么要有这一组：本刀的**全部**判据都建立在"格↔格换算只有一个倍数来源"上，而 ①..③ 只
+    // 跑产品那一档（D=2）。换到满渲染网格（D=1）或降级档（D=4）时，链上 13 处换算吃的是同一个
+    // 函数的不同入参——那些入参此前**一格都没被测过**。
+    // 🔴 本组**不**钉"产品实际用哪一档"（产品调的是无 d 参数的包装，探针拿不到那枚常量的值）：
+    //    那一半 = `tests/test_restir_gi.cppm` 的源树锚（shader 字面量 == CPU 常量，
+    //    且换算行必须吃包装）。分工写死在那份文件里。
+    // 期望值仍是手工推的二进分数（halfSize 取 2 的幂 ⟹ 每一步在 fp32 里精确 ⟹ 逐位判）。
+    const auto addTiered = [&](const char* name, float px, float py, float d,
+                               float wantFullX, float wantFullY, float wantUx, float wantUy) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubTiered);   // [3]
+        c.a.pos = {px, py, kReprHalfX};                             // [6][7][8]
+        c.a.nrm = {kReprHalfY, d, 0.0f};                            // [9][10]（[10] = 显式 D）
+        std::array<float, kOutFloats> e{};
+        e[0] = wantFullX;  e[1] = wantFullY;
+        e[2] = wantUx;     e[3] = wantUy;
+        e[4] = px;         e[5] = py;      // 往返恒等：渲染格 → 信号格回到原格
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // D=2 那一档必须与 ① 的 (100,50) **逐位同**（同一个式子的两条入口；不同 = 两条真相源）。
+    const size_t tD2 = addTiered("⑥D=2 px=(100,50) ⟹ full=(200,100) uv=(401/2048, 201/1024)",
+        100.0f, 50.0f, 2.0f, 200.0f, 100.0f, 401.0f / 2048.0f, 201.0f / 1024.0f);
+    // D=1（满渲染网格）：倍数退化 ⟹ 样本回到通常的纹素中心 (px + 0.5)/half，**不需要**第二条式子。
+    const size_t tD1 = addTiered("⑥D=1 px=(100,50) ⟹ full=(100,50) uv=(201/1024, 101/512)",
+        100.0f, 50.0f, 1.0f, 100.0f, 50.0f, 201.0f / 1024.0f, 101.0f / 512.0f);
+    const size_t tD10 = addTiered("⑥D=1 px=(0,0) ⟹ full=(0,0) uv=(1/1024, 1/512)",
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f / 1024.0f, 1.0f / 512.0f);
+    // D=4（§5 的降级档）：偏移 0.5/4 = 1/8。
+    const size_t tD4 = addTiered("⑥D=4 px=(7,5) ⟹ full=(28,20) uv=(57/4096, 41/2048)",
+        7.0f, 5.0f, 4.0f, 28.0f, 20.0f, 57.0f / 4096.0f, 41.0f / 2048.0f);
+    // 阳性锚点（写不成立的读数会被这四条当场抓住）：三档之间必须两两可区分，
+    // 否则"三档用例"只是把同一个数抄三遍（M21 那一轮的同款失明）。
+    REQUIRE(cases[tD2].expected[0] != cases[tD1].expected[0]);           // 200 vs 100
+    REQUIRE(cases[tD2].expected[2] != cases[tD1].expected[2]);           // 401/2048 vs 201/1024
+    REQUIRE(cases[tD4].expected[2] != cases[tD2].expected[2]);           // 57/4096 vs 58/4096
+    REQUIRE(cases[tD4].expected[0] != cases[tD1].expected[0]);           // 28 vs 100
+
+    // ── ⑦ 产品**无参**包装 + 档位不变式（2026-11-16）：产品实际在哪一档，就按哪一档判 ──
+    // 与 ①② 的分工：那两组按 D=2 手推字面量、显式喂倍数（钉"算术写对没有"）；本组喂不进倍数
+    // （产品自己取模块常量），期望值改由 **CPU 侧的** `RGL::kRtgiSignalDownscale` 派生。
+    // ⟹ 两侧各算各的再逐位比：shader 常量与 CPU 常量不一致时本组当场红（跨侧对账的数值形态，
+    //   比只比字面量的源树锚多一层——它连"式子怎么吃这个数"一起比）。
+    // 🔴 为什么这里**不**要求"与块中心写法不同"：D=1 档下两种写法逐位同（`0.5/1 = 0.5`），
+    //   那条对比判据在满分辨率档结构性失明 —— 这是档位的性质，不是覆盖漏洞。
+    //   能要求的是**档位不变式**：样本点换回渲染纹素坐标后必须恰为 `D·px`（对所有 D 成立）。
+    const float cpuTier = static_cast<float>(RGL::kRtgiSignalDownscale);
+    const auto addWrapper = [&](const char* name, float px, float py) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdReproject;
+        c.selectedTargetPdf = static_cast<float>(kReprSubWrapper);   // [3]
+        c.a.pos = {px, py, kReprHalfX};                              // [6][7][8]
+        c.a.nrm = {kReprHalfY, 0.0f, 0.0f};                          // 本档不读 [10]
+        std::array<float, kOutFloats> e{};
+        e[0] = px;   // mv = 0 ⟹ 落点必须回到本格（**每条档位**都得成立；不成立就是取整口径错）
+        e[1] = py;
+        e[2] = (px + 0.5f / cpuTier) / kReprHalfX;
+        e[3] = (py + 0.5f / cpuTier) / kReprHalfY;
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    const size_t w00 = addWrapper("⑦产品包装 px=(0,0)", 0.0f, 0.0f);
+    const size_t wAB = addWrapper("⑦产品包装 px=(100,50)", 100.0f, 50.0f);
+    const size_t w75 = addWrapper("⑦产品包装 px=(7,5)", 7.0f, 5.0f);
+    // 阳性锚点：倍数 ≥2 时 ⑦ 的样本点 UV 必须与"块中心"不同（与 ① 同一把尺子，但按当前档派生）
+    if (RGL::kRtgiSignalDownscale >= 2u) {
+        const bool differs = (100.0f + 0.5f) / kReprHalfX != cases[wAB].expected[2];
+        REQUIRE_MESSAGE(differs, "⑦ 在 D=" << RGL::kRtgiSignalDownscale << " 档下与块中心写法同值 ⟹ 失明");
+    }
+
     const auto got = runCases(cases);
+
+    // 档位不变式（实机值上判，不是判期望表自己）：uv·(D·half) − 0.5 == D·px
+    const auto invariantOff = [&](size_t caseIdx, uint32_t slot, float grid) {
+        const float uv = got[caseIdx * kOutFloats + slot];
+        return uv * (cpuTier * grid) - 0.5f;
+    };
+    CHECK_MESSAGE(invariantOff(wAB, 2, kReprHalfX) == 100.0f * cpuTier,
+        "px=100 的样本不在渲染纹素 " << (100.0f * cpuTier) << " 的中心："
+        << invariantOff(wAB, 2, kReprHalfX));
+    CHECK_MESSAGE(invariantOff(wAB, 3, kReprHalfY) == 50.0f * cpuTier,
+        "py=50 的样本不在渲染纹素 " << (50.0f * cpuTier) << " 的中心："
+        << invariantOff(wAB, 3, kReprHalfY));
+    CHECK_MESSAGE(invariantOff(w75, 2, kReprHalfX) == 7.0f * cpuTier,
+        "px=7 的样本不在渲染纹素 " << (7.0f * cpuTier) << " 的中心："
+        << invariantOff(w75, 2, kReprHalfX));
+    CHECK_MESSAGE(invariantOff(w00, 2, kReprHalfX) == 0.0f,
+        "px=0 的样本不在渲染纹素 0 的中心：" << invariantOff(w00, 2, kReprHalfX));
+
+    const bool tieredMatchesSampleUv
+        = got[tD2 * kOutFloats + 2] == got[iAB * kOutFloats + 2]
+        && got[tD2 * kOutFloats + 3] == got[iAB * kOutFloats + 3];   // doctest 只吃单个二元比较
+    CHECK_MESSAGE(tieredMatchesSampleUv,
+        "⑥ 的 D=2 与 ① 的样本点 UV 不再是同一个数 ⟹ 同一条口径有了两条实现");
+    // D=1 档的往返：full(=px) → grid 必须回到 px（expected[4][5] 已含；这里读实机值再判一次，
+    // 因为"expected 写对、实机算错"才是被测对象，写 expected 时顺手抄对不算证据）。
+    const bool d1RoundTrip
+        = got[tD1 * kOutFloats + 4] == 100.0f && got[tD1 * kOutFloats + 5] == 50.0f;
+    CHECK_MESSAGE(d1RoundTrip,
+        "D=1 的往返不恒等：" << got[tD1 * kOutFloats + 4] << "," << got[tD1 * kOutFloats + 5]);
+    const bool d4RoundTrip = got[tD4 * kOutFloats + 4] == 7.0f && got[tD4 * kOutFloats + 5] == 5.0f;
+    CHECK_MESSAGE(d4RoundTrip,
+        "D=4 的往返不恒等：" << got[tD4 * kOutFloats + 4] << "," << got[tD4 * kOutFloats + 5]);
+    const bool d1Origin = got[tD10 * kOutFloats + 0] == 0.0f
+        && got[tD10 * kOutFloats + 2] == 1.0f / 1024.0f;
+    CHECK_MESSAGE(d1Origin,
+        "D=1 的 (0,0) 样本不在渲染像素 0 的中心：" << got[tD10 * kOutFloats + 2]);
 
     // ── ⑤ 性质断言（与被测算子写法无关的第二判据）：样本点换回**全纹素**坐标后必须恰为 `2·px`。
     //    这就是"半 texel px 的样本 = 全像素 2px 的中心"的直接数值表达；块中心写法会给 `2px + 0.5`。

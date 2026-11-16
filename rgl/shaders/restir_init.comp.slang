@@ -77,6 +77,7 @@ import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ddgi_trace 
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
 import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding。尺寸契约单一落点 = `rgl_reflect_compute_push` 的生成物
@@ -169,7 +170,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (tid.x >= push.halfW || tid.y >= push.halfH)
         return;
 
-    const int2 gpix = int2(tid.xy) * 2;  // 半分辨率 → 全分辨率左上纹素（口径逐字同 trace）
+    const int2 gpix = rtgiSignalFullPix(int2(tid.xy));  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     // 天空：没有接收面就没有"入射辐照度"这个量 ⟹ 写**空 reservoir（M = 0）**。

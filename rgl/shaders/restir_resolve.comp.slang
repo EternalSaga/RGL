@@ -168,6 +168,7 @@ import restir_gi;   // RestirGiReservoir / restirGiUnpack / restirGiShade / rest
 import rtgi_nrd_shape;  // nrdNormHitDist（REBLUR 的命中距离归一化，单一来源）
 import scene;       // worldFromDepth（binding 22 头区）+ octDecode + readSceneEyePos（GGX 的 V）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 13 个 4B 槽、零 padding、52B；尺寸契约单一落点 = 反射生成物。
@@ -248,7 +249,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
-    const int2 gpix = px * 2;  // 半→全口径（取块左上像素，逐字同 trace/temporal/à-trous）
+    const int2 gpix = rtgiSignalFullPix(px);  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     // 判据 ①：天空。两图写全零（没有接收面，GI 量没有定义）。

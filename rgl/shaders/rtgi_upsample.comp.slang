@@ -17,7 +17,8 @@
 //
 // ## 对齐契约（0.5 像素偏移的唯一修法）
 //
-// 半 texel `i` 的样本**实际位于全像素** `i * downscale`（trace 的 `gpix = tid * 2`，`downscale`
+// 信号 texel `i` 的样本**实际位于渲染像素** `i * downscale`（生产侧的 `gpix =
+// rtgiSignalFullPix(tid)`，`downscale`
 // 由 CPU 从 `kRtgiSignalScale` 现算进 push）。于是在「半 texel 下标」坐标系里：
 //   样本位置 = `i`，查询像素 `p` 的位置 = `p / downscale`。
 // `p` 为偶数时恰落在某个样本上（tent 权重 1），`p` 为奇数时落在相邻两样本正中（各 0.5）——
@@ -71,7 +72,8 @@ struct RtgiUpsamplePush
     uint  fullH;      // 渲染网格高
     uint  halfW;      // `rtgi_diffuse` 宽（邻居钳边）
     uint  halfH;      // `rtgi_diffuse` 高
-    uint  downscale;  // 半 → 全的整数倍（= 1/kRtgiSignalScale；trace 的 `gpix = tid * 2` 同一事实）
+    uint  downscale;  // 信号 → 渲染的整数倍（CPU 从 kRtgiSignalScale 派生，= 生产侧换算用的同一个数）
+                  // D=1 时本 pass 退化成**逐字节透传**：q = p、i0 = p、i1 的 tent 权重恰 0
     uint  pad0;       // 保留（32B 布局占位）
     uint  pad1;       // 保留
     uint  pad2;       // 保留

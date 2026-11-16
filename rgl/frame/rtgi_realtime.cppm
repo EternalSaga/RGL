@@ -509,7 +509,8 @@ private:
  *
  * ## 对齐契约 = 与 trace 同一个存储坐标系（0.5 像素偏移的修法）
  *
- * 半 texel `i` 的样本实际位于全像素 `i * downscale`（trace 的 `gpix = tid * 2`）。本节点把
+ * 信号 texel `i` 的样本实际位于渲染像素 `i * downscale`（生产侧的 `gpix = rtgiSignalFullPix(tid)`，
+ * 同一个数从 `kRtgiSignalScale` 派生）。本节点把
  * `downscale` 从 `kRtgiSignalScale` 现算进 push，shader 在**样本自己的坐标系**里做 tent +
  * 深度/法向联合双边——不是把半分辨率图当"块中心"再套纹理中心公式（那条正是上一代消费者
  * 偏半像素的原因）。

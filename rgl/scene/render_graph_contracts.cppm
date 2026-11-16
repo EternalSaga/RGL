@@ -182,14 +182,31 @@ export inline constexpr std::string_view kRtgiSignalName = "rtgi_signal";
 export inline constexpr std::string_view kRtgiSignalFormat = "rgba16_sfloat";
 export inline constexpr float kRtgiSignalScale = 0.5f;
 /**
- * 半分辨率 → 全分辨率的整数倍（`rtgi_upsample` 的 push 吃它，对接 trace 的 `gpix = tid * 2`）。
- * 与 `kRtgiSignalScale` 是同一个事实的两种写法，故用下面的 static_assert 钉死——
- * 改缩放时两处一起错会在编译期响，不会留一个静默半像素偏移。
+ * 信号网格 → 渲染网格的**整数倍**（`rtgi_upsample` 的 push 吃它，对接生产侧的
+ * `gpix = rtgiSignalFullPix(tid)`；shader 侧的对偶常量 = `rtgi_signal_grid.slang`）。
+ * 与 `kRtgiSignalScale` 是同一个事实的两种写法，故由它**派生**（下面那条 assert 钉"派生得干净"）。
  */
 export inline constexpr uint32_t kRtgiSignalDownscale =
 	static_cast<uint32_t>(1.0f / kRtgiSignalScale + 0.5f);
-static_assert(kRtgiSignalDownscale == 2u,
-	"kRtgiSignalDownscale 必须与 kRtgiSignalScale 同步（trace 的半→全换算也依赖它）");
+/**
+ * 「信号档必须是渲染档的**精确整数**分之一」这条链级前提（constexpr 版；判据本体见函数注释）。
+ * 为什么需要它（2026-11-16 分辨率实验刀）：全链的格↔格换算吃的是一个**整数**倍数
+ * （`rtgi_signal_grid.slang::kRtgiSignalDownscale`、`rtgi_upsample` push 的 `downscale`、
+ * `scaleRtExtent` 的 floor），而 `kRtgiSignalScale` 是 float —— 写个 0.6f 进来，
+ * `static_cast<uint32_t>(1/0.6 + 0.5f) = 2` 会**静默**把 0.6 读成 0.5：RT 按 0.6 建、
+ * shader 按 2 换算 ⟹ 尾列读到错的表面，没有一处会红。这条 assert 把那种写法变成编译错误。
+ */
+export constexpr bool isExactIntegerSignalTier(float scale, uint32_t downscale) {
+	return downscale >= 1u && scale > 0.0f && scale <= 1.0f
+		&& 1.0f / scale == static_cast<float>(downscale);
+}
+static_assert(isExactIntegerSignalTier(kRtgiSignalScale, kRtgiSignalDownscale),
+	"kRtgiSignalScale 必须是 1/N（N 为正整数）：否则 kRtgiSignalDownscale 的取整会静默换档，"
+	"RT 尺寸与 shader 的格↔格换算分叉（理由全文见上一段）");
+static_assert(kRtgiSignalDownscale == 2u || kRtgiSignalDownscale == 1u
+		|| kRtgiSignalDownscale == 4u,
+	"信号档只实测过 2（出厂半分辨率）/ 1（满渲染网格，2026-11-16 实验档）/ 4（§5 的降级档），"
+	"写别的值 = 链上其余 13 处换算没被测过，先补判据再改档");
 /** `rtgi_trace` 的 pass / state 名（state 名同时是 `ComputeRegistry` 的条目名，词表 =
  *  `pass_vocabulary::kComputePassStates`；与附件名分开是两个轴：一个附件可以被多个 pass 写）。 */
 export inline constexpr std::string_view kRtgiTracePassName = "rtgi_trace";
@@ -791,10 +808,15 @@ export inline constexpr std::string_view kRestirTemporalPassName = "restir_tempo
 /// 第 3 段新增的 compute pass / state 名（插在 temporal 与 resolve 之间）。
 export inline constexpr std::string_view kRestirSpatialPassName = "restir_spatial";
 
-/// reservoir 三张图的缩放：复用 `kRtgiSignalScale`（半分辨率）——与它们替换的 trace 同档，
-/// 且 à-trous 的输入 `rtgi_fixed` 就是半分辨率，换档会连带改上采样的 downscale 口径。
+/// reservoir 三张图的缩放：复用 `kRtgiSignalScale` —— 与它们替换的 trace 同档，
+/// 且 à-trous 的输入 `rtgi_fixed` 就是信号网格，换档会连带改上采样的 downscale 口径。
+/// 🔴 「同档」由**定义**保证（右边就是那个常量），所以这里不再抄一遍档位数值：本刀之前写的
+///   `static_assert(kRestirScale == 0.5f)` 对定义是一句同义反复，它真正钉的是"出厂档位"，
+///   而那件事归 `tests/test_restir_gi.cppm` 的两侧字面量对账管（改档时那里必须一起改，
+///   否则红）。留一个数值 assert 在这里的效果 = 每次换档都要来删它。
 export inline constexpr float kRestirScale = kRtgiSignalScale;
-static_assert(kRestirScale == 0.5f, "restir 三张图必须与 rtgi_signal 同半分辨率档");
+static_assert(isExactIntegerSignalTier(kRestirScale, kRtgiSignalDownscale),
+	"restir 三张图与 rtgi_signal 共用同一个整数倍换算（档位非 1/N ⟹ 上面的派生会静默换档）");
 
 // ── DDGI（docs/ddgi_plan.md §3/§4，M1-B）的附件 + pass 契约（单一真相源）──────────────────
 //

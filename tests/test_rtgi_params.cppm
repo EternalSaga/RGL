@@ -279,8 +279,14 @@ TEST_CASE("fillRtgiParams：aoParams 三枚独立位 x/y/z + w 恒为缩放常�
 	}
 	CHECK(off.sceneData.rtgiAoParams.z == 0.0f);
 	CHECK(std::signbit(off.sceneData.rtgiAoParams.z) == false);
-	// 缩放常量本身（改了它 = 半分辨率口径变了，消费者与装饰器同时跟着走；这里钉住当前值）
-	CHECK(kRtgiSignalScale == 0.5f);
+	// 缩放常量本身（改了它 = 信号档变了，消费者与装饰器同时跟着走）。
+	// 🔴 2026-11-16 起这里**不再钉档位数值**（原先是 `CHECK(kRtgiSignalScale == 0.5f)`）：
+	//   本文件的其余断言全部吃 `kRtgiSignalScale` 本体（上面那几条 `aoParams == {…, kRtgiSignalScale}`），
+	//   所以"消费者跟着常量走"这件事已经被钉住了；再钉一次数值只会让**合法的换档**（信号分辨率
+	//   实验 / §5 的四分之一降级）必须先来删这条。档位数值的对账在
+	//   `tests/test_restir_gi.cppm` 的「RTGI 信号档单一来源」——那里比的是 CPU 与 shader 两侧
+	//   是不是**同一个数**，而那是真正会静默出错的地方。
+	CHECK(isExactIntegerSignalTier(kRtgiSignalScale, kRtgiSignalDownscale));
 }
 
 TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原点 − RT 原点（double 域，变异⑤c）") {

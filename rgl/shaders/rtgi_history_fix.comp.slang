@@ -71,6 +71,7 @@
 import scene;             // worldFromDepth / octDecode / RtgiParamsBlock
 import rtgi_units;        // toRadiance(E)：E→L 的唯一换算点
 import rtgi_volume_field; // rtgiVolumeFieldReady / rtgiVolumeFieldIrradiance（含 binding 36..45）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 struct RtgiHistoryFixPush
@@ -134,7 +135,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
-    const int2 gpix = px * 2;  // 与 trace/temporal 同一个半→全口径（取块左上像素）
+    const int2 gpix = rtgiSignalFullPix(px);  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     const float4 m1 = g_m1.Load(int3(px, 0));

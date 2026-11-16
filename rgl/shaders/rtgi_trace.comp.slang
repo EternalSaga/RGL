@@ -65,6 +65,7 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（2026-11-08 抽给两条生产链共用的叶子模块）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding。
@@ -143,7 +144,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     // 每个**有效**像素必写（下面三条路径：天空写零 / 命中写颜色 / miss 写天空）——
     // 未初始化 texel 会被下一刀的时域累积当成"上一帧的某个值"读进来。
-    const int2 gpix = int2(tid.xy) * 2;  // 半分辨率 → 全分辨率左上纹素（口径见文件头）
+    const int2 gpix = rtgiSignalFullPix(int2(tid.xy));  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     // 天空：没有表面就没有"入射辐照度"这个量，写零并标 a = 0（消费端按 a 判有效样本）。

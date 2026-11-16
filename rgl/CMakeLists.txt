@@ -196,7 +196,7 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # 与烘焙的差别只有：位置在图内逐帧、每像素一条射线、结果留在显存不读回。
 # 2026-11-08：`cosineHemiDir` 一族抽给 `rtgi_hemi.slang`（两条生产链取同一条低差异序列的必要条件），
 # 本行因此多一份 DEP（R1：漏登 = 改那份采样实现不触发本 SPV 重编译 ⟹ 两条链悄悄用两套方向）。
-rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene)
+rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene rtgi_signal_grid)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
 # 两份新叶子模块不在这里立 target（`.slang` 契约只作为 DEP 名出现在入口单元上，同
 # `rtgi_units` / `rtgi_probe_grid` 的待遇）：
@@ -211,19 +211,19 @@ rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene)
 # rtgi_units（π 的唯一出处：本 pass 的采样密度 `p = cosθ/π` 必须经 `cosToSolidAnglePdf`，
 # 与 `restirGiTargetPdf` / resolve 的 p̂ 同一个测度）、scene（worldFromDepth 的 binding 22 头区
 # + octDecode 法向解码单一来源）。
-rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit restir_gi rtgi_units scene)
+rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit restir_gi rtgi_units scene rtgi_signal_grid)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空
 # 亮格的确定性 NEE（门 `rtgi.sky_nee`），那一项要重建世界点发一根阴影射线、要把辐照度过 π 进链。
 # 🔴 之前"连 scene 都不 import"是刻意的（少一份 import = 少一份绑定面），现在是**有意的扩大**，
 # 不是漂移：判据换成"NEE 必须自己重建 P 且 uv 口径逐字同 trace/skynee"（tests/test_restir_gi.cppm）。
-rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_nrd_shape)
+rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_nrd_shape rtgi_signal_grid)
 # restir_temporal：标准 temporal resampling（重投影 → 5 邻域表面匹配 → Jacobian → target PDF
 # 重加权 → 可见性 → Combine → basic bias correction）。DEP 比 init 少 rtgi_probe_grid/rtgi_hit
 # （它不查天空表、不重建命中法向——历史样本的法向直接吃 reservoir 里存的那一份），
 # 但同样要 rtgi_hemi（确定性随机数）与 scene（重投影要吃 prevViewProj）。
-rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene)
+rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene rtgi_signal_grid)
 # restir_spatial：同帧空间重采样（低差异圆盘邻居 → 表面匹配 → Jacobian → 材质相似
 # → Combine → basic bias correction）。DEP 与 temporal 同三份：rtgi_hemi（确定性随机数）、
 # restir_gi（含本段新提共享的 restirGiSampleRay）、scene（重建当前/邻居 primary 的 worldFromDepth）。
@@ -233,7 +233,7 @@ rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtg
 # 第四份 restir_gi_offsets = 邻居偏移表的**元素契约**（binding 13 的 StructuredBuffer 元素类型）。
 # 它必须是可 import 的契约单元而不是入口单元里的 `float2`：R4 闸门逐处要求元素类型在反射契约
 # 集合内（理由全文 → shaders/restir_gi_offsets.slang 文件头）。
-rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_units scene restir_gi_offsets)
+rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_units scene restir_gi_offsets rtgi_signal_grid)
 # 天空亮格显式采样（门 `rtgi.sky_nee`，插在 rtgi_trace 之后、rtgi_temporal 之前）：读 trace 本帧写的
 # `rtgi_signal` + depth/normal，对启动期挑出的那一格天空发**一根确定性阴影射线**，写 `rtgi_signal_nee`。
 # DEP 只有两份契约：scene（worldFromDepth 的 binding 22 头区 + octDecode 法线解码单一来源）与
@@ -243,7 +243,7 @@ rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_
 # 造成「trace 少算 A 格、这里又按整表算」的双计形态。
 # 🔴 契约必须列 DEP（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，阴影射线就在读另一种
 # 法向编码，画面"能动"只是遮挡判据反了）。
-rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units)
+rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units rtgi_signal_grid)
 # DDGI M1-B 三条 compute pass（docs/ddgi_plan.md §4）。🔴 契约必须列 DEP（R1：漏登 = 改契约
 # 不触发本 SPV 重编译）：三份都 import ddgi_rays（**同一份**射线方向集）+ ddgi_volume /
 # ddgi_octahedral（M1-A 那两份纯函数），trace 另 import rtgi_probe_grid（颜色表 + 天空两级查表
@@ -260,17 +260,17 @@ rgl_shader(ddgi_relocate.comp DDGI_RELOCATE_SPV ddgi_volume ddgi_octahedral ddgi
 # DEP 只列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
 # 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
 # SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
-rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene)
+rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid)
 # 实时链去噪第一刀（§6 刀 5 后半）：方差引导的 à-trous 空间滤波（一份 SPV、图里三条 pass，
 # step 1/2/4 走 push）。DEP 只列 scene（octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**
 # （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
 # 画面"能动"但边缘全糊）。
-rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene)
+rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene rtgi_signal_grid)
 # 实时链全分辨率联合双边上采样（§6 刀 7）：半分辨率 `rtgi_diffuse` + 全分辨率 depth/normal →
 # 全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。DEP 只列 scene（octDecode 法线解码单一来源）。
 # 🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，法向引导项就在
 # 读另一种编码，画面"能动"但几何边缘又开始糊）。
-rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene)
+rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene rtgi_signal_grid)
 # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` + 全分辨率
 # G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），unpack 把 `rtgi_diffuse`
 # 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚，未动）。第二刀新增 `rtgi_nrd_temporal`：最小 RELAX-like
@@ -294,7 +294,7 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 # （确定性哈希）。漏登 = 改判据不触发本 SPV 重编译（shader-dep-check 会拒）。
 rgl_shader(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi)
 rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units)
-rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape)
+rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal_grid)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_nrd_shape` = 邻域包围盒算式与 YCoCg 正反
 # 变换的**单一来源**（`nrdYccBox*` / `nrdLinearToYCoCg` / `nrdYCoCgToLinear`），与探针 op22 吃同一份
 # —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
@@ -302,19 +302,19 @@ rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape)
 # 已换算成 UV 的位移，所以 SPV 里连 sceneHeader(22) 都没有，节点体的 mapping 表因此少一条。
 # shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
 # `test_compute_bindings` 盯着）。
-rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape)
+rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape rtgi_signal_grid)
 rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV)
 # 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：自研 pack 的四张 → NRD 的 viewZ / R10G10B10A2
 # normal+roughness / YCoCg radiance。DEP = scene（worldFromDepth + viewForward）与
 # rtgi_nrd_shape（编码公式唯一来源，不在两个 shader 里各写一份）。
-rgl_shader(rtgi_nrd_adapter.comp RTGI_NRD_ADAPTER_SPV scene rtgi_nrd_shape)
+rgl_shader(rtgi_nrd_adapter.comp RTGI_NRD_ADAPTER_SPV scene rtgi_nrd_shape rtgi_signal_grid)
 # NRD 输出 YCoCg → 线性；DEP = rtgi_nrd_shape（YCoCg 逆变换唯一来源）。
-rgl_shader(rtgi_nrd_external_unpack.comp RTGI_NRD_EXTERNAL_UNPACK_SPV rtgi_nrd_shape)
+rgl_shader(rtgi_nrd_external_unpack.comp RTGI_NRD_EXTERNAL_UNPACK_SPV rtgi_nrd_shape rtgi_signal_grid)
 # 实时链探针先验（§6 刀 6 后半）：读 accum/accum2 + depth/normal + 世界空间探针场（9 张 SH9
 # 3D 图，binding 36..45 由 rtgi_volume_field 声明），对低置信度像素用 E→L 补初值。
 # DEP：scene（worldFromDepth / octDecode / 场门）+ rtgi_units（E→L 的唯一换算点）+
 # rtgi_volume_field（9 图采样与 binding 的单一真相源）。🔴 契约必须列 DEP（R1）。
-rgl_shader(rtgi_history_fix.comp RTGI_HISTORY_FIX_SPV scene rtgi_units rtgi_volume_field)
+rgl_shader(rtgi_history_fix.comp RTGI_HISTORY_FIX_SPV scene rtgi_units rtgi_volume_field rtgi_signal_grid)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。

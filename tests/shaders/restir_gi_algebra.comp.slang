@@ -220,6 +220,7 @@
 import restir_gi;
 import rtgi_units;     // cosToSolidAnglePdf（op14 要独立拿密度，不能只拿 target）
 import rtgi_nrd_shape;  // NRD 形状语义契约（纯函数；本文件是它的 GPU 探针）
+import rtgi_signal_grid;  // 信号格 ↔ 渲染格的换算（op23 的**显式档位档**测的就是这四个函数）
 import rtgi_di_light;   // DI 灯采样纯函数契约（Stage 1；op20 的**被测真模块**）
 import rtgi_di_reservoir;  // DI reservoir 代数（Stage 4a；op21 的**被测真模块**）
 
@@ -294,12 +295,15 @@ static const uint kOpNrdReproject = 23u;
 static const uint kReprSubSampleUv = 0u;    // 只算样本点 UV
 static const uint kReprSubTexelAt = 1u;     // 只算 UV → 下标（取整口径）
 static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
+static const uint kReprSubTiered = 3u;      // 显式倍数档（2026-11-16：D=1/2/4 三档各自算得对不对）
+static const uint kReprSubWrapper = 4u;     // 产品**无参**包装（倍数取模块常量；档位不变式档）
 static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
 static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
 static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
 static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
 static const uint kReprHalfX = kAPosition + 2u;       // [8]  halfSize.x
 static const uint kReprHalfY = kANormal;              // [9]  halfSize.y
+static const uint kReprDownscale = kANormal + 1u;     // [10] 显式倍数 D（**只有子模式 3 读**）
 static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位）
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
@@ -1161,7 +1165,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             //   也照产品写。探针自己算一遍"样本 = 2px+0.5"就等于把被测物抄一份，那种判据对
             //   "产品与探针一起错"完全失明（本文件反复强调的一条）。
             const uint sub = uint(round(inAt(caseIdx, kReprSubmode)));
-            if (sub != kReprSubSampleUv && sub != kReprSubTexelAt && sub != kReprSubProduct)
+            if (sub != kReprSubSampleUv && sub != kReprSubTexelAt && sub != kReprSubProduct
+                && sub != kReprSubTiered && sub != kReprSubWrapper)
             {
                 // 未知子模式：恒写 0（协议编号不复用 ⟹ 旧的/写错的号不许悄悄落进任何算式）。
                 for (uint s0 = 0u; s0 < 15u; ++s0)
@@ -1172,11 +1177,16 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float2 halfSize = float2(inAt(caseIdx, kReprHalfX), inAt(caseIdx, kReprHalfY));
             float2 uv = float2(0.0, 0.0);
             float2 idx = float2(0.0, 0.0);
+            // 🔴 子模式 0 / 2 吃 **[10] 的显式倍数**而不是产品常量：C++ 侧那张字面量表是按
+            //   D = 2 手工推的（401/2048 那一族），产品换档时**那份表本身要重推**才有意义
+            //   （D=1 时"块中心假设"与"样本点假设"逐位同 ⟹ ① 的两条对比判据结构性失明）。
+            //   产品实际取哪一档由子模式 4（无参包装）+ C++ 侧按 CPU 常量派的不变式钉。
+            const float tier = inAt(caseIdx, kReprDownscale);
             if (sub == kReprSubSampleUv)
             {
                 const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
                     int(round(inAt(caseIdx, kReprSlotY))));
-                uv = nrdHalfSampleUv(px, halfSize);
+                uv = rtgiSignalGridSampleUvAt(px, halfSize, tier);
             }
             else if (sub == kReprSubTexelAt)
             {
@@ -1184,14 +1194,52 @@ void main(uint3 tid : SV_DispatchThreadID)
                 const int2 got = nrdHalfTexelAt(uv, halfSize);
                 idx = float2(float(got.x), float(got.y));
             }
-            else
+            else if (sub == kReprSubTiered)
+            {
+                // 显式倍数档（2026-11-16 分辨率实验刀）：同一个换算在 D = 1 / 2 / 4 下**各自**算得
+                // 对不对。🔴 **本档钉不到产品用的是哪一档**——产品调的是无 `d` 参数的包装
+                // （倍数取 `rtgi_signal_grid.slang` 的常量，调用点没有给错的余地），所以"产品声明的
+                // 档 == CPU 的档"那一半住在 `tests/test_restir_gi.cppm` 的源树锚（两侧字面量
+                // 相等 + 换算行必须吃 helper）。两半的分工写在那里，别把这里读成"三档都被产品跑过"。
+                const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
+                    int(round(inAt(caseIdx, kReprSlotY))));
+                const uint d = uint(round(inAt(caseIdx, kReprDownscale)));
+                const int2 full = rtgiSignalFullPixAt(px, d);
+                const float2 sampleUv = rtgiSignalGridSampleUvAt(px, halfSize, float(d));
+                // 往返恒等：渲染格 → 信号格必须回到原格（两条式子在**同一个** d 下互逆）。
+                // 这条对"只改一半"的变异敏感：只改 full→grid 那半 ⟹ [4][5] 当场红。
+                const int2 back = rtgiSignalGridPixAt(full, d);
+                outAt(caseIdx, 0u, float(full.x));
+                outAt(caseIdx, 1u, float(full.y));
+                outAt(caseIdx, 2u, sampleUv.x);
+                outAt(caseIdx, 3u, sampleUv.y);
+                outAt(caseIdx, 4u, float(back.x));
+                outAt(caseIdx, 5u, float(back.y));
+                for (uint s0 = 6u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            else if (sub == kReprSubProduct)   // 显式写出条件：下面还有 wrapper 分支，裸 else 之后不许再有 else if
             {
                 // 与产品同一条式子（**顺序也算被测项**：先加位移、再量化。反过来先量化再加 UV
                 // 位移是另一个数，而它在静态档同样看不出来）。
                 const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
                     int(round(inAt(caseIdx, kReprSlotY))));
                 const float2 mv = float2(inAt(caseIdx, kReprMvX), inAt(caseIdx, kReprMvY));
-                uv = nrdHalfSampleUv(px, halfSize) + mv;
+                uv = rtgiSignalGridSampleUvAt(px, halfSize, tier) + mv;
+                const int2 got = nrdHalfTexelAt(uv, halfSize);
+                idx = float2(float(got.x), float(got.y));
+            }
+            else if (sub == kReprSubWrapper)
+            {
+                // 产品那两行的**原样**（倍数取 `rtgi_signal_grid.slang` 的常量，测试喂不进去）：
+                // mv 恒 0，钉的是"无论产品在哪一档，样本点都在渲染纹素 D·px 的中心"这条不变式。
+                // C++ 侧的期望 uv 与不变式里的 D 都取 **CPU 的** `kRtgiSignalDownscale` —— 两侧
+                // 各派生一份再比，才是真正的跨侧对账（比只比字面量的源树锚多一层：它连算式一起比）。
+                const int2 px = int2(int(round(inAt(caseIdx, kReprSlotX))),
+                    int(round(inAt(caseIdx, kReprSlotY))));
+                uv = nrdHalfSampleUv(px, halfSize);
                 const int2 got = nrdHalfTexelAt(uv, halfSize);
                 idx = float2(float(got.x), float(got.y));
             }

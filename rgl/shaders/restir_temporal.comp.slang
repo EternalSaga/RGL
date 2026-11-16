@@ -159,6 +159,7 @@
 import rtgi_hemi;   // hashU / u01（确定性随机数，与 init 同一个哈希、不同偏移，不撞流）
 import restir_gi;   // reservoir 代数 + 三件时域 helper + 存储/元数据契约
 import scene;       // worldFromDepth(22) / octDecode / readTaaPrevViewProj + mulM(30) / readSceneEyePos
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding（scalar block layout）；尺寸契约单一落点 = 反射生成物。
@@ -314,7 +315,7 @@ TemporalSurface currentSurfaceAt(int2 hp)
 {
     if (!inHalf(hp))
         return emptySurface();
-    const int2 gpix = hp * 2;
+    const int2 gpix = rtgiSignalFullPix(hp);  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
     if (d >= kFarDepth)
         return emptySurface();  // 天空：没有"接收面"这个量

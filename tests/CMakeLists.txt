@@ -358,6 +358,7 @@ compile_slang_imports("${CMAKE_CURRENT_SOURCE_DIR}/shaders/restir_gi_algebra.com
     "${CMAKE_SOURCE_DIR}/rgl/shaders/restir_gi.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_units.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_nrd_shape.slang"
+    "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_signal_grid.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_light.slang"
     "${CMAKE_SOURCE_DIR}/rgl/shaders/rtgi_di_reservoir.slang")
 

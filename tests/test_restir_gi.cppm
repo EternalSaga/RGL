@@ -241,6 +241,8 @@ import runtime_config;  // 第 6 刀：默认档对账要吃 RuntimeConfig{}
 // **编译期**依赖（AGENTS「引擎四库分层」那条：需不需要一个 VkDevice 才是运行期判据），
 // 本用例一个设备调用都不发，仍在 `just test` 的无设备子集里跑。
 import rtgi_restir_offsets;
+import rlvk;        // vk::Extent2D（② 那组尺寸换算要现构渲染网格）
+import render_graph;  // kRtgiSignalScale / kRtgiSignalDownscale / scaleRtExtent（信号档的 CPU 侧真相源）
 import test_support;  // Lcg（固定种子采样器，本文件的确定性来源）
 
 namespace RGL {
@@ -547,6 +549,37 @@ std::string stripComments(const std::string& text) {
 		}
 		out.push_back(text[i++]);
 	}
+	return out;
+}
+
+/// 一行里还有**乘除意义上的字面数字**吗（信号档扫描用）。
+/// 先把 `int2` / `int3` / `int4` 这类向量构造摘掉（它们的数字是**分量个数**，不是倍数），
+/// 再找 `* 数字` / `/ 数字`：`px * 2`、`q / 2` 会被抓，而 `min(rtgiSignalFullPix(px),
+/// int2(int(push.fullW) - 1, ...))`（减法里的 `- 1` 是 clamp 边界）与
+/// `clamp(i * int(push.downscale), ...)`（乘的是运行时值）都不会。
+bool hasAnyLiteralTier(std::string line) {
+	for (const auto* vec : {"int2", "int3", "int4"}) {
+		for (size_t pos = line.find(vec); pos != std::string::npos; pos = line.find(vec, pos))
+			line.replace(pos, 4, "____");
+	}
+	for (size_t i = 0; i + 1 < line.size(); ++i) {
+		const auto nextChar = [&](size_t at) {
+			return at < line.size() && line[at] >= '0' && line[at] <= '9';
+		};
+		if (line[i] != '*' && line[i] != '/')
+			continue;
+		if (nextChar(i + 1) || nextChar(i + 2))
+			return true;
+	}
+	return false;
+}
+
+/// 把源文件按行切开（只用于"逐行找某个变量的声明行"，不做语法分析）。
+std::vector<std::string> splitLines(const std::string& text) {
+	std::vector<std::string> out;
+	std::stringstream ss(text);
+	for (std::string line; std::getline(ss, line);)
+		out.push_back(line);
 	return out;
 }
 
@@ -5060,38 +5093,165 @@ TEST_CASE("nrd 自研尾半像素对齐源树契约：样本点 = 块左上全�
 	// ③ 生产侧**不许**跟着挪到块中心（那是把四张输出拆成两个世界点）。钉 pack 现在这一行 +
 	//    四张全分辨率输入都读同一个 gpix（= 四格说的是同一个点；radiance 读 `px` 自己）。
 	const std::string gpixLine = lineWithToken(pack, "const int2 gpix");
-	REQUIRE_MESSAGE(gpixLine.find("min(px * 2,") != std::string::npos,
-		"pack 不再是「取块左上纹素 + 防御性 clamp」的口径，改这一行会把 ①② 一起带错：" << gpixLine);
+	REQUIRE_MESSAGE(gpixLine.find("min(rtgiSignalFullPix(px),") != std::string::npos,
+		"pack 不再是「取块左上纹素 + 防御性 clamp」的口径，或者倍数不再来自 rtgi_signal_grid"
+		"（改这一行会把 ①② 一起带错）：" << gpixLine);
 	CHECK_MESSAGE(countAll(pack, "int3(gpix, 0)") == 4,
 		"pack 读全分辨率 G-buffer 的格数不再是 4（depth/normal/metalrough/velocity 必须同一个 gpix）");
+	CHECK_MESSAGE(!hasAnyLiteralTier(gpixLine),
+		"pack 的格↔渲染格换算行里还有字面倍数（= 换档时这一处不会跟着改）：" << gpixLine);
 
-	// ④ 两侧的"2"必须是**同一个数**：pack 的字面倍数 == shape 的 `kNrdHalfDownscale`。
-	//    生产换档（1/4 分辨率）而消费者不改 ⟹ 错位以 0.5/downscale 的量重新长回来，而且**只在
-	//    运动时**看得见（mv=0 时两种口径都回到 px）⟹ 静态锚一条都不会红，所以这里必须钉住。
-	double span = 0.0;
-	REQUIRE_MESSAGE(slangNum(shape, "kNrdHalfDownscale", span),
-		"读不出 kNrdHalfDownscale（仪器坏了，不是被测物坏了）");
-	CHECK_MESSAGE(span == 2.0,
-		"kNrdHalfDownscale = " << span << "，本链的半分辨率档是 2（= 1/kRtgiSignalScale）");
-	const bool packSaysSame = pack.find("px * " + std::to_string(static_cast<int>(span)))
-		!= std::string::npos;
-	CHECK_MESSAGE(packSaysSame,
-		"pack 的半→全倍数与 kNrdHalfDownscale（" << span << "）不是同一个数 = 两个真相源");
+	// ④ 两侧的"倍数"必须是**同一个数**，且 shader 侧只声明一次。
+	//    生产换档（1/4 分辨率、或满分辨率实验档）而消费者不改 ⟹ 错位以 0.5/downscale 的量重新
+	//    长回来，而且**只在运动时**看得见（mv=0 时两种口径都回到 px）⟹ 静态锚一条都不会红，
+	//    所以这里必须钉住。⚠ 本刀（2026-11-16）之前这一格比的是「pack 行里的字面 2 ==
+	//    shape 的 `kNrdHalfDownscale`」——那两份现在都没了：倍数唯一的落点是
+	//    `rtgi_signal_grid.slang::kRtgiSignalDownscale`，而它的 CPU 对偶 = `kRtgiSignalDownscale`。
+	double shaderTier = 0.0;
+	const std::string grid = stripComments(readShader("rtgi_signal_grid.slang"));
+	REQUIRE_MESSAGE(!grid.empty(), "读不到 rtgi_signal_grid.slang（判据会在空串上恒真）");
+	REQUIRE_MESSAGE(slangNum(grid, "kRtgiSignalDownscale", shaderTier),
+		"读不出 shader 侧的 kRtgiSignalDownscale（仪器坏了，不是被测物坏了）");
+	CHECK_MESSAGE(shaderTier == static_cast<double>(kRtgiSignalDownscale),
+		"shader 的倍数 = " << shaderTier << "，CPU 的 kRtgiSignalDownscale = "
+		<< kRtgiSignalDownscale << "（= 1/kRtgiSignalScale）⟹ 生产与消费按两个档在换算");
+	CHECK_MESSAGE(countAll(grid, "kRtgiSignalDownscale =") == 1,
+		"rtgi_signal_grid.slang 里倍数被声明了不止一次");
+	CHECK_MESSAGE(shape.find("kNrdHalfDownscale") == std::string::npos,
+		"rtgi_nrd_shape.slang 里还留着第二份倍数（本刀已把它收进 rtgi_signal_grid；留着 = 改档时"
+		"这一处静默不跟）");
+	CHECK_MESSAGE(shape.find("import rtgi_signal_grid;") != std::string::npos,
+		"rtgi_nrd_shape.slang 不再 import 倍数来源（那它用的份从哪来？）");
 
-	// ⑤ 两个函数体各自的算式（算式只准住在 shape）。
+	// ⑤ 两个函数体各自的算式（算式只准住在唯一来源，shape 只许转发）。
 	const std::string sampleFn =
 		functionBody(shape, "float2 nrdHalfSampleUv(int2 px, float2 halfSize)");
 	REQUIRE_MESSAGE(!sampleFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdHalfSampleUv 的函数体");
-	CHECK_MESSAGE(sampleFn.find("0.5 / kNrdHalfDownscale") != std::string::npos,
-		"样本偏移不再由 kNrdHalfDownscale 导出（写成字面 0.25 = 生产换档时静默失配）：" << sampleFn);
-	CHECK_MESSAGE(countAll(sampleFn, "kNrdHalfDownscale") == 1,
-		"nrdHalfSampleUv 里 kNrdHalfDownscale 不止一处（= 一条式子里出现两份口径）");
+	CHECK_MESSAGE(sampleFn.find("rtgiSignalGridSampleUv(px, halfSize)") != std::string::npos,
+		"样本点 UV 不再转发到唯一来源（自带一份 `0.5 / D` 的式子 = 第二条真相源，改档时它不跟）："
+		<< sampleFn);
+	CHECK_MESSAGE(countAll(sampleFn, "0.5") == 0,
+		"nrdHalfSampleUv 里还有偏移常数 ⟹ 它不再是转发：" << sampleFn);
 	const std::string texelFn = functionBody(shape, "int2 nrdHalfTexelAt(float2 uv, float2 halfSize)");
 	REQUIRE_MESSAGE(!texelFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdHalfTexelAt 的函数体");
 	CHECK_MESSAGE(texelFn.find("floor(uv * halfSize)") != std::string::npos,
 		"落点量化不再是 floor（round / 裸 int2 截断会把画外那格当历史）：" << texelFn);
 	const bool texelNoRound = texelFn.find("round(") == std::string::npos;
 	CHECK_MESSAGE(texelNoRound, "nrdHalfTexelAt 里出现 round(（与 ② 同一个口径）");
+}
+
+// ── RTGI **信号档**的单一来源（2026-11-16：把信号分辨率从渲染网格的一半提到满网格）──────────
+//
+// ## 这条判据要能拦住什么
+// 链上有 13 个 pass 要做「信号格 ↔ 渲染格」的换算，之前每个文件各写一份字面量 `* 2`。
+// 换档时漏掉任何一处的表现不是编译错，而是"这个 texel 的 L 配上了另一块表面的深度/法向"
+// （à-trous 的边缘停止半径被悄悄改掉 / 越界 Load 返回 0 被当成贴脸表面 / 上采样取到相邻格）。
+// 所以这里的三条各堵一种"看起来完工"的形态：
+//   ① + ② CPU 侧的档必须是**精确整数分之一**，且两档下 extent 换算都对（`scale=0.5` 与 `1.0`
+//      是同一族代码的两个入参，只测一个 = 另一个是裸奔的）；
+//   ③ shader 侧那个字面量与 CPU 侧的值**相等**（两份真相源的等式只在运行时成立 = 本项目哲学
+//      第 1 条点名的"写得很好的副本"）；
+//   ④ 全链换算行必须吃 helper 且行内**不许有乘除意义上的字面数字**（反向半边：只钉"helper 在不在"
+//      的话，有人 helper 调着、老式子也留着当第二条真相源，两边都绿）。
+// 数值那一半（三档下格坐标 / 样本点 UV / 往返恒等各自算得对不对）在设备探针 op23 的 ⑥ 组
+// （`just test-gpu`）；这里钉的是**接线与两侧一致性**。
+TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 helper、两档 extent 换算都对") {
+	// ── ① 档位本身：必须是 1/N（N 正整数），且 `kRtgiSignalDownscale` 由它派生 ──
+	CHECK(isExactIntegerSignalTier(kRtgiSignalScale, kRtgiSignalDownscale));
+	CHECK(kRtgiSignalDownscale
+		== static_cast<uint32_t>(1.0f / kRtgiSignalScale + 0.5f));
+	// 只有这三档被测过（写别的值 = 链上其余换算没有判据）。⚠ 这条与 contracts 里那条
+	// static_assert 是**同一句**的两个域：那里挡编译期，这里挡"改测试的人没改产品"。
+	const bool tierAdmitted
+		= kRtgiSignalDownscale == 1u || kRtgiSignalDownscale == 2u || kRtgiSignalDownscale == 4u;
+	CHECK_MESSAGE(tierAdmitted, "信号档 = " << kRtgiSignalDownscale << "，链上没被测过这一档");
+
+	// ── ② 两档（+ 降级档）下的尺寸换算：执行器与观测面共用的那一个函数 ──
+	const vk::Extent2D full{1280u, 720u};
+	const auto half = resolvedRtExtent({0u, 0u}, 0.5f, full);
+	CHECK(half.width == 640u);
+	CHECK(half.height == 360u);
+	const auto same = resolvedRtExtent({0u, 0u}, 1.0f, full);
+	CHECK(same.width == 1280u);
+	CHECK(same.height == 720u);
+	const auto quarter = resolvedRtExtent({0u, 0u}, 0.25f, full);
+	CHECK(quarter.width == 320u);
+	CHECK(quarter.height == 180u);
+	// 奇数渲染网格走 **floor**（不是四舍五入）：0.5 档下 1281 → 640（尾列没有对应信号纹素，
+	// 这条边界链上多处都写着；1.0 档下**没有**这条边界 ⟹ 逐位跟随渲染网格，这是本刀换来的
+	// 一条结构性质，不是顺带的好处）。
+	const auto oddHalf = resolvedRtExtent({0u, 0u}, 0.5f, vk::Extent2D{1281u, 721u});
+	CHECK(oddHalf.width == 640u);
+	CHECK(oddHalf.height == 360u);
+	const auto oddSame = resolvedRtExtent({0u, 0u}, 1.0f, vk::Extent2D{1281u, 721u});
+	CHECK(oddSame.width == 1281u);
+	CHECK(oddSame.height == 721u);
+	// 独立 extent 优先于 scale（两档都不改变这条优先级）
+	const auto declared = resolvedRtExtent({300u, 200u}, 1.0f, full);
+	CHECK(declared.width == 300u);
+	CHECK(declared.height == 200u);
+
+	// ── ③ 两侧同一个数 ──
+	double shaderTier = 0.0;
+	const std::string grid = stripComments(readShader("rtgi_signal_grid.slang"));
+	REQUIRE_MESSAGE(!grid.empty(), "读不到 rtgi_signal_grid.slang（仪器坏了）");
+	REQUIRE_MESSAGE(slangNum(grid, "kRtgiSignalDownscale", shaderTier),
+		"读不出 rtgi_signal_grid.slang 的 kRtgiSignalDownscale（仪器坏了）");
+	const double cpuTier = static_cast<double>(kRtgiSignalDownscale);
+	CHECK_MESSAGE(shaderTier == cpuTier,
+		"shader 侧倍数 " << shaderTier << " ≠ CPU 侧 kRtgiSignalDownscale "
+		<< cpuTier << " ⟹ 生产按一个档写、消费按另一个档读（静默整格错位）");
+	// 包装函数必须把常量传给显式档版本（否则"产品用的档"根本没人取）
+	const std::string wrapper = functionBody(grid, "int2 rtgiSignalFullPix(int2 gridPix)");
+	REQUIRE_MESSAGE(!wrapper.empty(), "读不到 rtgiSignalFullPix 的函数体（仪器坏了）");
+	CHECK_MESSAGE(wrapper.find("kRtgiSignalDownscale") != std::string::npos,
+		"产品侧包装没有把倍数取自本模块常量：" << wrapper);
+
+	// ── ④ 全链换算行：吃 helper、行内无字面倍数、且不许有人自己再声明一枚倍数 ──
+	// ⚠ `rtgi_nrd_temporal` **不在**这张表里：它不做格↔渲染格的纹素换算（只按 UV 取历史格），
+	//   它的单一来源判据 = 上面那条「nrd 自研尾半像素对齐源树契约」（钉它吃 nrdHalfSampleUv /
+	//   nrdHalfTexelAt，而那两条已转发/收敛到 rtgi_signal_grid）。
+	for (const auto* file : {"rtgi_trace.comp.slang", "rtgi_skynee.comp.slang",
+		 "rtgi_temporal.comp.slang", "rtgi_atrous.comp.slang", "rtgi_history_fix.comp.slang",
+		 "rtgi_nrd_pack.comp.slang",
+		 "rtgi_nrd_adapter.comp.slang", "rtgi_nrd_external_unpack.comp.slang",
+		 "rtgi_upsample.comp.slang", "restir_init.comp.slang", "restir_resolve.comp.slang",
+		 "restir_spatial.comp.slang", "restir_temporal.comp.slang"}) {
+		const std::string text = stripComments(readShader(file));
+		REQUIRE_MESSAGE(!text.empty(), "读不到 " << file << "（仪器坏了）");
+		CHECK_MESSAGE(countAll(text, "kRtgiSignalDownscale =") == 0,
+			"文件 " << file << " 自己又声明了一枚倍数（链上第二个真相源）");
+		const bool takesImport = text.find("import rtgi_signal_grid;") != std::string::npos;
+		int mappingLines = 0;
+		int helperLines = 0;
+		for (const auto& line : splitLines(text)) {
+			if (line.find("const int2 gpix") == std::string::npos
+				&& line.find("const int2 gq") == std::string::npos)
+				continue;
+			++mappingLines;
+			// 两种合法形态：吃 shader 侧包装，或吃节点体从 `kRtgiSignalScale` 现算进 push 的
+			// `downscale`（= 同一个 CPU 来源的另一条访问路径，upsample 用它因为它的邻居支撑
+			// 要按 D 算，见那份文件头）。
+			const bool viaHelper = line.find("rtgiSignalFullPix") != std::string::npos;
+			if (viaHelper)
+				++helperLines;
+			// 两种合法来源：shader 侧常量（走 import），或节点体从 `kRtgiSignalScale` 现算进 push
+			// 的 `downscale`（`rtgi_upsample` 走这条：它的邻居支撑要按 D 算，见那份文件头）。
+			const bool viaSingleSource = viaHelper || line.find("int(push.downscale)") != std::string::npos;
+			CHECK_MESSAGE(viaSingleSource,
+				"文件 " << file << " 的格↔渲染格换算没有吃任何单一来源：" << line);
+			CHECK_MESSAGE(!hasAnyLiteralTier(line),
+				"文件 " << file << " 的换算行里还有字面倍数（换档时这一处不会跟着改）：" << line);
+		}
+		CHECK_MESSAGE(mappingLines >= 1,
+			"文件 " << file << " 里找不到格↔渲染格的换算行（仪器坏了：判据会在空集合上恒真）");
+		// 用了 helper 就**必须** import 它（否则那行根本编不过，这条是把它写成判据而不是编译器）；
+		// 一次都没用（= 全走 push 那条）就不要求 import，免得逼出一个假的"必须 import"。
+		if (helperLines > 0) {
+			CHECK_MESSAGE(takesImport,
+				"文件 " << file << " 用了 rtgiSignalFullPix 却没有 import rtgi_signal_grid");
+		}
+	}
 }
 
 // ── ReSTIR DI 的源树契约（initial/temporal/spatial/final/leaf；不跑 GPU 也要红）──────────────

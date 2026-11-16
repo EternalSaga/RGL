@@ -337,7 +337,7 @@ std::expected<RtgiStorageTarget, Error> ensureRtgiSignalNeeSlot(
 		std::string{kRtgiSignalFormat}, vk::Format::eUndefined);
 	const std::string name{std::string{kRtgiSignalNeeName}.c_str()};
 	// 半分辨率口径与 signal **同一个函数同一个缩放常量**：temporal 逐 texel 对应地读它，
-	// 两张图差一格 = 整条链的重投影口径偏一个全分辨率纹素（trace 的 gpix = tid*2 那条对齐）。
+	// 两张图差一格 = 整条链的重投影口径偏一个渲染纹素（生产侧取块左上那条对齐）。
 	const vk::Extent2D halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	auto target = ensureRtgiStorageTarget(rtCache, name, halfExtent, format);
 	if (!target)

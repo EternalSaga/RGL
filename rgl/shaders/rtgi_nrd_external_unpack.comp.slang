@@ -18,6 +18,7 @@
 // 4 = `g_out`（RGBA16F，本仓 `rtgi_nrd_diffuse`）
 
 import rtgi_nrd_shape;
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 struct RtgiNrdExternalUnpackPush
 {
@@ -42,7 +43,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (tid.x >= push.halfW || tid.y >= push.halfH)
         return;
     const int2 px = int2(tid.xy);
-    const int2 gpix = min(px * 2, int2(int(push.fullW) - 1, int(push.fullH) - 1));
+    const int2 gpix = min(rtgiSignalFullPix(px), int2(int(push.fullW) - 1, int(push.fullH) - 1));
     const float4 albedo4 = g_albedo.Load(int3(gpix, 0));
     const float4 metalrough = g_metalrough.Load(int3(gpix, 0));
     const float3 albedo = max(albedo4.rgb, float3(0.0, 0.0, 0.0));

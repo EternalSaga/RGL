@@ -56,7 +56,7 @@
 // ## 只在当前帧的半分辨率网格上算
 //
 // dispatch 尺寸来源 = 本 pass 写的 `rtgi_accum`（图侧 `compute.sizeFrom`），线程与
-// `rtgi_trace` 的输出一一对应：`px = tid.xy`、`gpix = px * 2`（取左上全像素，与 trace 的
+// `rtgi_trace` 的输出一一对应：`px = tid.xy`、`gpix = rtgiSignalFullPix(px)`（取块左上渲染像素，与 trace 的
 // 对齐口径**逐字相同**——两边若一个取左上、一个取块中心，重投影就会整体偏半个全分辨率纹素，
 // 那条口径的完整理由在 `rtgi_trace.comp.slang` 文件头「半分辨率对齐口径」）。
 //
@@ -89,6 +89,7 @@
 // 格式常量的唯一真相源 = `render_graph.cppm::kRtgiMomentFormat`（CPU 侧规格与 blit 两端吃它）。
 
 import scene;  // worldFromDepth（22）+ readTaaPrevViewProj / mulM（30）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding。尺寸契约不在这里（slang 没有 `static_assert`），单一落点 =
@@ -204,7 +205,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
-    const int2 gpix = px * 2;  // 半分辨率 → 全分辨率左上纹素（口径与 trace 逐字同）
+    const int2 gpix = rtgiSignalFullPix(px);  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     // 天空：没有表面就没有"入射辐照度"这个量，也没有可累积的历史。写**全零**（含 a = 0 =

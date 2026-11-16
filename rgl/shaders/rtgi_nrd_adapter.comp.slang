@@ -42,6 +42,7 @@
 
 import scene;
 import rtgi_nrd_shape;
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 struct RtgiNrdAdapterPush
 {
@@ -74,7 +75,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
-    const int2 gpix = min(px * 2, int2(int(push.fullW) - 1, int(push.fullH) - 1));
+    const int2 gpix = min(rtgiSignalFullPix(px), int2(int(push.fullW) - 1, int(push.fullH) - 1));
     const float4 g0 = g_guides0.Load(int3(px, 0));
     const float4 g1 = g_guides1.Load(int3(px, 0));
     const bool valid = g0.w > 0.5;

@@ -372,7 +372,7 @@ void RtgiUpsample::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass
 		.fullH = fullExtent.height,
 		.halfW = halfExtent.width,
 		.halfH = halfExtent.height,
-		// 半 texel i 的样本位于全像素 i*downscale（trace 的 gpix = tid*2）。从单一常量现算，
+		// 信号 texel i 的样本位于渲染像素 i*downscale（与生产侧换算同一个数）。从单一常量现算，
 		// 不在这里写第二个 2。
 		.downscale = kRtgiSignalDownscale,
 		.pad0 = 0u,

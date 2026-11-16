@@ -41,7 +41,8 @@
 //
 // ## 半分辨率对齐口径（逐字照 trace，别改）
 //
-// `gpix = tid * 2` 取左上纹素、uv 取**那个纹素自己的中心** `(gpix + 0.5) / full`。本 pass 读 trace
+// `gpix = rtgiSignalFullPix(tid)` 取块左上纹素、uv 取**那个纹素自己的中心** `(gpix + 0.5) / full`。
+// 本 pass 读 trace
 // 本帧写的 `rtgi_signal`（半分辨率，逐 texel 对应）与全分辨率 depth/normal，两套坐标必须与 trace
 // 完全一致，否则「signal 的这个 texel」与「我重建的这个表面点」不是同一个点——那种错不报错，
 // 症状是亮斑贴错表面。
@@ -61,6 +62,7 @@
 
 import scene;       // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点，π 的唯一出处）
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 13 个 4B 槽、零 padding、52B。
@@ -115,7 +117,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (tid.x >= push.halfW || tid.y >= push.halfH)
         return;
 
-    const int2 gpix = int2(tid.xy) * 2;  // 半分辨率 → 全分辨率左上纹素（口径见文件头）
+    const int2 gpix = rtgiSignalFullPix(int2(tid.xy));  // 信号格 → 渲染格：取块左上渲染纹素（倍数的唯一来源 = rtgi_signal_grid.slang）
     const float d = g_depth.Load(int3(gpix, 0));
 
     // 天空：没有表面就没有「入射辐照度」这个量，写**全零**（含 a = 0）——与 trace 的天空分支同值，

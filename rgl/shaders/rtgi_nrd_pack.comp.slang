@@ -51,7 +51,8 @@
 //
 // ## 半分辨率对齐口径（逐字照 trace / skynee / à-trous，别改）
 //
-// `gpix = tid * 2` 取左上纹素、uv 取**那个纹素自己的中心** `(gpix + 0.5) / full`。四张输出与
+// `gpix = rtgiSignalFullPix(tid)` 取块左上纹素、uv 取**那个纹素自己的中心** `(gpix + 0.5) / full`。
+// 四张输出与
 // `rtgi_fixed` 逐格同尺寸（半分辨率 = 渲染网格 / kRtgiSignalScale），越界守卫吃的是 à-trous 那三个
 // pass 用的同一对 `halfW/halfH`——两端不同口径的话，尾部一列/一行会静默留在上一帧的值里
 // （storage image 不逐帧清）。
@@ -59,7 +60,7 @@
 // 🔴 这条口径**同时是消费者的口径**：「半 texel `i` 的样本 = 全像素 `2i` 的中心」的反函数收在
 //   `rtgi_nrd_shape.slang::nrdHalfSampleUv` / `nrdHalfTexelAt`（temporal 的重投影吃它）。
 //   2026-11-14 之前消费者按**块中心**理解（`(i + 0.5)/half`），与本行差 0.5 个全像素。
-//   🔴 修法只能在消费者那侧：把这里的 `px * 2` 挪到块中心（`px*2+1`、或对 2×2 取平均）会把
+//   🔴 修法只能在消费者那侧：把这里的**取块左上**改成取块中心（偏移 +D/2、或对 D×D 取平均）会把
 //   radiance 与它的 guides/velocity 拆成两个世界点（四张输出不再说同一个点），是同一处错位的
 //   镜像。判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾半像素对齐源树契约」③④。
 //
@@ -89,6 +90,7 @@
 
 import scene;          // worldFromDepth（binding 22 头区）/ octDecode（法向解码单一来源）/ readSceneEyePos
 import rtgi_nrd_shape; // nrdPackRadianceHitDist / nrdMotionVectorUV / nrdPackConfidence / nrdPackMotion
+import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 4 个 4B 槽、零 padding、16B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
@@ -141,7 +143,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 但 resolvedRtExtent 的第一分支允许附件声明**独立 extent**（那时 half ≠ floor(full/2)），
     // 尾部线程就会读到 fullW 之外。越界 Load 在 Vulkan 下返回 (0,0,0,1) ⟹ 深度 0 会被当成
     // 「贴脸表面」，比 clamp 到边缘更坏，所以不赌它。
-    const int2 gpix = min(px * 2, int2(int(push.fullW) - 1, int(push.fullH) - 1));
+    const int2 gpix = min(rtgiSignalFullPix(px), int2(int(push.fullW) - 1, int(push.fullH) - 1));
 
     const float d = g_depth.Load(int3(gpix, 0));
     const bool valid = d < kFarDepth;
