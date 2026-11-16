@@ -661,11 +661,22 @@ public:
      *
      * @param dir 输出目录（**相对引擎 CWD = build/rgl**；引擎侧 create_directories）
      * @param prefix 文件名前缀（默认 "raw_"；manifest.json 不带前缀）
-     * @return 帧号 + 三组绝对路径（顺序 = kRawReadbackAttachments）
-     * @throws 非 200 / 回包形状不对 / 条数不是 3
+     * @param attachments 点名的 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`：
+     *   `rtgi_fixed` / `rtgi_fixed2` / `rtgi_nrd_radiance` / `rtgi_nrd_accum` / `rtgi_diffuse` /
+     *   `rtgi_diffuse_full`）。它们只会**追加在固定三项之后** ⟹ 既有仪器（`imgqa readback` 的
+     *   J1–J4 按前三项定位字节）的下标契约分毫不动。空 = 不发该字段 = 现行为逐字不变。
+     *   🔴 名字不在白名单里 = 引擎 400（本函数转抛，带引擎原文）；「图里没有这枚附件」= 404。
+     * @return 帧号 + 三组绝对路径（前 3 项顺序 = kRawReadbackAttachments，其后 = 实际落盘的追加项）
+     * @throws 非 200 / 回包形状不对 / 条数与「固定三项 + 点名数」不符
+     *
+     * ⚠ 条数为什么是 `>=` 而不是 `==`：固定项里有一枚**条件追加**的 `ddgi_irradiance`（在不在
+     * 图里由编译后的图决定，客户端不该知道门的状态）。所以本函数只守「不少」这一半（少 = 采集
+     * 不完整，绝不拿缺附件的结果去出判据）；**名字与条数的严格对账在调用侧**（`regions_capture.cpp`
+     * 按 manifest 的 `attachments[].name` 认附件，不按位置猜）。
      */
     [[nodiscard]] ReadbackBundle readback(const std::string& dir,
-        const std::string& prefix = "raw_");
+        const std::string& prefix = "raw_",
+        const std::vector<std::string>& attachments = {});
 
     /**
      * `POST /gt-direct`：用最近一次 `/readback` 的缓存，在帧边界跑 GPU 逐像素直接辐照度 GT，

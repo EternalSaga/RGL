@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1426
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1547
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -395,5 +395,25 @@ void checkEdgeSharpnessAll(Checker& c);
 // 尾族表），而它与任何一台仪器的采集时序无关。五条自证（阳性锚点 / 不量噪声 / 恒等 / 不可判 /
 // 跨网格）+ 五条前提守卫，全部闭式不启引擎，逐条与变异红线见其 TU 头注。
 void checkRegionsAll(Checker& c);
+
+// —— `regions` 出表链的**量尺层**自检：`raw_view.*`（IEEE half 解码闭式锚 + 与 OpenCV 的
+// 全 65536 个位模式逐位对拍 / Rec.709 权重 / 相机欧氏距离先加 renderOrigin）与 `region_bands.*`
+// （三分位切点与压线归更远档 / 64×64 连续场三档像素数 / 2×2 降采样「≥50%」与末圈截断面积）。
+// 由 `checkRegionsAll` 调用、排在 `checkRegionTableAll` 之前（先钉尺子再钉表）。
+void checkRegionGeomAll(Checker& c);
+
+// —— `regions --capture` / `--labels` 新增的三层：`raw_view.*`（字节→数值：IEEE half 解码 /
+// 线性域 Rec.709 luma / 逐像素相机欧氏距离）、`region_bands.*`（距离带三分位 / 边界归属 / 2×2
+// 掩膜降采样的「≥50%」）、`region_table.*`（材质类 × 距离带 × 三级阶梯的行装配与 JSON 形状）
+// —— 由 `checkRegionsAll` 调用（同族仪器的断言相邻排着；`cmdSelftest` 的 120 代码行上限）。
+// 缝 = 被测层：这三层坏了只脏 `regions` 这条出表链，而都与引擎采集时序无关 ⟹ 全部闭式可测。
+// 十条变异红线与被钉住的口径逐条见其 TU 头注。
+void checkRegionTableAll(Checker& c);
+
+// —— `regions --motion dolly`（往返推拉 × 区域）那条动态腿：阶梯配对、三列算到区域掩膜上、
+// 逐行聚合与 JSON 形状（`region_motion.*`）。由 `checkRegionsAll` 调用、紧跟上一条。
+// 缝 = 口径而非文件位置：静态表的判据长在「档位归属与网格」上，动态表的判据长在「同一档位
+// 出现两次」上，两族断言混在一枚 TU 里时改一条腿要翻另一条腿的 fixture。
+void checkRegionMotionAll(Checker& c);
 
 }  // namespace RGL::imgqa

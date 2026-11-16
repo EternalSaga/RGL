@@ -29,6 +29,9 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+import raw_image;  // kRawReadbackAttachments（回读条数下界的唯一来源；只 import 这一枚契约模块,
+                   // 理由同 `readback.cpp` 头注：不 import `capture_sink`，投影口径不是本层的事）
+
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -70,69 +73,10 @@ struct Engine::Impl {
     }
 };
 
-/**
- * 引擎日志尾部（「配置写出来必须能被引擎接受」这条自检的**取证**部分）。
- *
- * 判据本体在 Engine 构造：RPC 就绪 = 引擎走完了全部配置加载（ConfigLoadFailed 抛在
- * RPC 挂起之前）；RPC 永不就绪 / 进程提前退出 = 配置**没被接受**。此时最贵的失效是
- * 拿着"超时"或 `strerror(status)`（对 wait status 用 strerror = 驴唇不对马嘴）去排查，
- * 而引擎早就把 `[error] ... ConfigLoadFailed ...` 写进了日志——把尾部原样带进异常，
- * 失效当场可读（本轮缺陷 B：REF 组 runtime.lua 被写成嵌套表，报错只有半行截断路径）。
- *
- * 声明在 `imgqa.h`（不在匿名 namespace：selftest 要直接喂合成日志核尾部口径——
- * 债-92 的教训正是「存在理由被静默废掉而无人红过闸门」，这条判据不许只活在注释里）。
- */
-std::string logTail(const std::string& path, int lines)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        return "(日志读不到: " + path + ")";
-    std::vector<std::string> ring(static_cast<size_t>(lines));
-    std::string line;
-    long n = 0;
-    while (std::getline(in, line)) {
-        ring[static_cast<size_t>(n % lines)] = line;
-        ++n;
-    }
-    std::ostringstream out;
-    if (n == 0)
-        return "(日志为空)";
-    const long start = n > lines ? n - lines : 0;  // n 行取尾 lines 行：起点 = n − lines（债-92：
-    // 写成 n 时循环体一次不进 = 恒空串，两个调用点全绿着把取证废掉）
-    for (long i = start; i < n; ++i)
-        out << "\n    | " << ring[static_cast<size_t>(i % lines)];
-    return out.str();
-}
-
-// ── 债-89：连拍锚校验（纯函数，selftest 喂合成值直测，先例 = logTail 的「判据不许只活在
-//    注释里」）──────────────────────────────────────────────────────────────────────
-
-std::string burstAnchorMissError(uint32_t startFrame, uint32_t frameNow)
-{
-    // `==` 还来得及：请求在帧首钩子里 drain，本帧 drawFrame 尚未跑（引擎侧同口径，见
-    // rpcHandleShotBurst）。只有**越过**才算错过。
-    if (frameNow <= startFrame)
-        return {};
-    return "连拍锚点帧 " + std::to_string(startFrame) + " 已过（引擎当前帧 "
-        + std::to_string(frameNow) + "）——锚点 = 绝对帧号，必须高于 RPC 就绪落在的第几帧："
-          "抬高 kBurstAnchorBase，或查引擎是否被上一次 burst/卡死拖慢；**不许静默退回相对锚**"
-          "（债-89：那等于把彩票藏起来）";
-}
-
-std::string burstAnchorEchoError(uint32_t startFrame, bool echoedPresent, uint32_t echoedFrame)
-{
-    // 缺回显 = 旧构建不认识 start_frame 字段（HTTP 层对未知字段静默宽容）⟹ burst 实际按
-    // 相对锚跑了，而读数看起来完全正常 = 债-89 要消灭的正是这种「藏起来的彩票」。
-    if (!echoedPresent)
-        return "/shotburst 应答没有 startFrame 回显（请求锚点 " + std::to_string(startFrame)
-            + "）——引擎构建不认识 start_frame，连拍实际按相对锚在跑（静默退化）。"
-              "确认 rgl 是含债-89 锚点支持的构建后重跑";
-    if (echoedFrame != startFrame)
-        return "连拍首张落帧 " + std::to_string(echoedFrame) + " ≠ 锚点 "
-            + std::to_string(startFrame) + "（锚帧被 acquire 跳帧？）——采集相位不是请求的"
-              "相位，本组数作废，重跑或换锚点";
-    return {};
-}
+// ── 失败归因的纯文本层（logTail / burstAnchorMissError / burstAnchorEchoError）已搬进
+//    `engine_forensics.cpp`：那三枚不碰子进程、不碰 HTTP 会话，且是 selftest 直接喂合成值
+//    的对象 ⟹ 与「会话 + 进程生命周期」不同寿命（拆的判据 = 生命周期，不是行数；同
+//    `engine_spv.cpp` 那次「本文件加东西顶到 500 行」的先例）。
 
 namespace {
 
@@ -330,11 +274,20 @@ std::string Engine::shot(const std::string& tag, const char* attachment, int gbu
     return shotTo("screenshots/imgqa_" + tag + ".png", attachment, gbuf);
 }
 
-ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefix)
+ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefix,
+    const std::vector<std::string>& attachments)
 {
     json body{{"dir", dir}};
     if (!prefix.empty())
         body["prefix"] = prefix;
+    // 只在点名了 debug 附件时才写 `attachments` 字段：不发 = 引擎按默认三项（+ 条件追加）走,
+    // 既有仪器（readback / ao-gt / gi-gt）的请求体与回包**逐字不变**。
+    // 字段名与引擎侧 `rpc_field::readback::attachments`（`rgl/rpc_schema.lua`）同一条；本文件
+    // 按既有做法写字面量（`start_frame` / `attachment` 同理）——imgqa 只 import `raw_image`
+    // 这一枚契约模块（`readback.cpp` 头注写明为什么不 import `capture_sink`），不该为了一个
+    // 键名把引擎侧的 schema 生成物拖进 HTTP 会话层。
+    if (!attachments.empty())
+        body["attachments"] = attachments;
     auto res = impl_->http->Post("/readback", body.dump(), "application/json");
     if (!res)
         throw std::runtime_error("POST /readback 无响应（引擎没起来，或用的是没有该端点的旧构建）");
@@ -349,10 +302,16 @@ ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefi
     b.files = out.at("files").get<std::vector<std::string>>();
     b.pngs = out.at("pngs").get<std::vector<std::string>>();
     b.manifest = out.at("manifest").get<std::string>();
-    // 协议形状在这里钉死：附件名单固有三条（kRawReadbackAttachments），少一条 = 采集不完整，
-    // 绝不拿缺附件的结果去出判据。名字与顺序由 readback.cpp 的 J1 对账。
-    if (b.files.size() != 3 || b.pngs.size() != 3)
-        throw std::runtime_error("/readback 回包 files/pngs 条数不是 3");
+    // 协议形状在这里钉死：附件名单固有三条（kRawReadbackAttachments），**少一条 = 采集不完整**，
+    // 绝不拿缺附件的结果去出判据。点名 debug 附件时追加项在末尾，所以下界 = 3 + 点名数
+    // （为什么不是恰好相等 → `imgqa.h` 的 ⚠：条件追加的 ddgi 枚数由编译后的图决定）。
+    // 名字与顺序由调用侧按 manifest 对账（`readback.cpp` 的 J1 是既有那一条）。
+    const size_t floorCount = RGL::kRawReadbackAttachments.size() + attachments.size();
+    if (b.files.size() < floorCount || b.pngs.size() < floorCount)
+        throw std::runtime_error("/readback 回包 files/pngs 条数 "
+            + std::to_string(b.files.size()) + "/" + std::to_string(b.pngs.size())
+            + " < 应有的 " + std::to_string(floorCount) + "（固定三项 + 点名 "
+            + std::to_string(attachments.size()) + " 枚）");
     return b;
 }
 

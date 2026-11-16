@@ -1,15 +1,18 @@
 //
-// regions.cpp —— `imgqa regions` 仪器层：把「按材质分割」做成**标签图 + 区域清单**。
+// regions.cpp —— `imgqa regions` 仪器层：命令路由 + 「按材质分割」的标签图与区域清单。
 //
-// ## 这台仪器在整条链里的位置
+// ## 本命令族现在有四个动作（路由就在文件尾 `cmdRegions`）
 //
-// `region_metric.{h,cpp}` 能按掩膜量「这一片有多少细节 / 多少斑驳」，但它**不生产掩膜**：
-// 此前每批都要在 /tmp 里现写一份 Python 去圈"湿面那块""门洞那块"（skill `rgl-diag` 点名的病）。
-// 本命令把掩膜的生产收进仓库：objectID 附件 → glb 材质名 → 规则表 → `CV_16UC1` 标签图 +
-// JSON 图例 + 彩色 PNG。本轮**刻意不出任何画质指标**：先把「哪些像素属于哪一类」钉成可复现的
-// 产物，画质数字留给下一轮吃这份产物（先量区域，再在区域上量数）。
+//   · 无 flag        → 只做规则表 ↔ glb 材质的分类审计（便宜两个量级，改表先跑这条）；
+//   · `--build-labels` → 起引擎采 object_id，出**掩膜的来源**（标签图 + 图例 + 彩色 PNG）：
+//     就是本 TU 下面那套（本 TU 只剩这一个动作，另两个动作各住自己的 TU）；
+//   · `--capture`    → 按位姿采六件原始附件，落**臂目录** → `regions_capture.cpp`；
+//   · `--labels`     → 吃标签图 + 臂目录，出**区域画质表**（材质类 × 距离带 × 三级阶梯）
+//                      → `regions_measure.cpp`。
+//   🔴 后两个动作**不解析 glb**（481 MB 的资产，只有材质名需要它）：路由在解析之前分流，
+//   否则每出一张表都要白读一遍 glb。
 //
-// ## 采集口径（三条都承重）
+// ## 掩膜生产的采集口径（三条都承重）
 //
 //   1. **位姿来自 manifest，不来自肉眼**。`--pose-from` 吃已有臂的 `manifest.json`（或它所在
 //      目录），读 `camera.position/target/fovDegrees` 与 `frame` —— 这样标签图与被测的那一跑
@@ -17,6 +20,8 @@
 //      另一条路 `--camera <名>` 走仓库机位预设（`kBistroCams`，同样不是肉眼坐标），二选一。
 //      两条路的坐标都是**绝对层**（manifest 的 `camera.*` 直接来自 `Camera::position`，
 //      不加 `renderOrigin`；预设本来就是绝对坐标），喂 `/camera` 之前不需要任何换算。
+//      ⚠ 这与 `raw_gbuffer_position.bin` 的**渲染相对**空间是两回事（那个要 +renderOrigin，
+//      归 `raw_view.h` 管）——两个数都叫 camera.position，混用 = 距离场整体平移一个常量。
 //   2. **`object_id` 附件要 `diagnostics.picking = true`**，交付配置默认关着它。走的是
 //      `ProfileOpts::overridePicking` 这枚**既有例外门**（`temporal.cpp` / `ao_noise.cpp` 同一
 //      条路），不新造门。配置基底 = 交付配置副本（`--config`，默认仓库 `configs/`）。
@@ -26,6 +31,9 @@
 //      只有光栅化的相机相位（交付 `aa = "off"` ⟹ 无 jitter 相位），把帧号钉成跨进程确定的绝对锚
 //      才是可复现的。manifest 的 frame 仍然回显并写进 JSON，只做溯源。
 //      🔴 「帧号对 object_id 不承重」不是说法，由**两遍逐字节相同**自证（见下）。
+//      ⚠ `--capture` 走的是**另一条**口径（`/readback` 没有绝对帧锚，落帧只能是引擎回显的实况值
+//      + 两条落帧守卫），理由与守卫全文 → `regions_capture.cpp` 头注。两件事不是一条线，别照着
+//      这边改那边。
 //
 // ## 两遍确定性自证（仪器自己的地板）
 //
@@ -42,13 +50,16 @@
 //
 // ## 缝
 //
-// 本 TU = 生命周期（读 manifest → 起引擎 → 读图 → 落盘 → 定退出码）。分类口径 / 色板 /
-// JSON 形状在 `region_labels.{h,cpp}`（纯函数）；**表的列**（区域表与规则审计行的排版与读法）在
-// `regions_report.{h,cpp}`；glb 解析在 `material_attribution.{h,cpp}`（🔴 一份，不在此重写）；
-// 规则表数据在 `tools/imgqa/data/regions.lua`，装载的严格校验在本 TU。
+// 本 TU = `--build-labels` 的生命周期（读 manifest → 起引擎 → 读图 → 落盘 → 定退出码）。
+// 分类口径 / 色板 / JSON 形状在 `region_labels.{h,cpp}`（纯函数）；**区域清单表的列**在
+// `regions_report.{h,cpp}`；**区域画质表的列**在 `region_table.{h,cpp}`；glb 解析在
+// `material_attribution.{h,cpp}`（🔴 一份，不在此重写）；规则表数据在 `tools/imgqa/data/regions.lua`，
+// 装载的严格校验在本 TU；位姿读法在 `regions_pose.cpp`（三个动作共用）。
 //
 #include "region_labels.h"
-#include "regions_report.h"  // 出表面（表 / 规则审计行）：缝 → 该头注
+#include "regions_report.h"  // 出表面（区域清单表 / 规则审计行）：缝 → 该头注
+#include "regions_instrument.h"  // `--capture` / `--labels` 的入口 + 共享路径与帧清单口径
+#include "regions_pose.h"        // 位姿读法与回显对账（三个动作共用一份）
 
 #include "ao_noise_metric.h"  // samePng（object_id 两遍的逐位对账用它，不抄第二份）
 #include "cli.h"
@@ -56,10 +67,8 @@
 #include "imgqa_lua_data.h"
 #include "material_attribution.h"
 #include "sha256.h"
-#include "temporal_residual.h"  // kBistroCams / bistroCamNames（机位预设的唯一来源）
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -70,7 +79,6 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
@@ -78,27 +86,9 @@ namespace fs = std::filesystem;
 namespace RGL::imgqa {
 namespace {
 
-using nlohmann::json;
-
 /// 绝对锚 = 连拍锚基座 + 固定热身（`imgqa.h` 债-89 那一段：基座必须远高于「RPC 就绪落在第几帧」
 /// 的抖动）。warm 不进任何判据，只是让采集点离起跑足够远。
 constexpr uint32_t kRegionsWarmFrames = 64;
-
-/// 机位回显的对账容差（米）。引擎的 Camera 是 float32，回显 = float 的 double 化，本数量级
-/// （~0.3 m）下的舍入 < 1e-7；1e-4 是**放过 float、抓住"根本没写进去"**（那类误差是 0.01 起）。
-constexpr double kPoseEchoTolM = 1e-4;
-
-// ─────────────────────────── 路径解析 ───────────────────────────
-
-/// 相对路径按工程根展开（`--rules` / `--out` 的口径；绝对路径原样用）。
-/// 语义与 `main.cpp::configDirOrRoot` 相同；那枚是 dispatch 私有的匿名实现，这里不复用。
-std::string underRoot(const std::string& path)
-{
-    const fs::path p(path);
-    if (path.empty() || p.is_absolute())
-        return path;
-    return projectRoot() + "/" + path;
-}
 
 /// `--glb` 的解析口径 = **引擎加载的那一份资产**（工具侧既有形：`blend_lit.cpp` /
 /// `shadow_edge_target.cpp` / `transparent_gi_target.cpp` 都按 `projectRoot()/build/rgl/models`
@@ -139,95 +129,6 @@ bool sameFile(const fs::path& a, const fs::path& b)
     }
 }
 
-/// 读一份 JSON 文件（manifest）。读不到 / 不是对象 = 抛，文案点名文件本身。
-json readJsonFile(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("读不到 manifest: " + path);
-    const json j = json::parse(in, nullptr, false);
-    if (j.is_discarded() || !j.is_object())
-        throw std::runtime_error("manifest 不是一份 JSON 对象: " + path);
-    return j;
-}
-
-// ─────────────────────────────── 位姿 ───────────────────────────────
-
-/// 位姿 + 溯源（`--pose-from` 与 `--camera` 两条路的共同出口）。
-struct Pose {
-    std::array<double, 3> position{};
-    std::array<double, 3> target{};
-    double fovDegrees = 45.0;
-    std::string source;   ///< 回显与 JSON 里的"这组数从哪来"
-    std::string tagHint;  ///< 未给 `--tag` 时的产物名
-    int64_t frame = -1;   ///< manifest 的帧号（无 = -1）
-};
-
-/// 三元素向量。缺字段 / 长度不对 / 非数 = 抛并点名键（"读不懂就回落"在这里是禁区）。
-std::array<double, 3> readVec3(const json& obj, const char* key, const std::string& file)
-{
-    if (!obj.contains(key) || !obj.at(key).is_array() || obj.at(key).size() != 3)
-        throw std::runtime_error("manifest 的 `" + std::string(key)
-            + "` 不是三元素数组 —— 位姿不可信，拒绝猜: " + file);
-    std::array<double, 3> out{};
-    for (int i = 0; i < 3; ++i) {
-        const json& v = obj.at(key).at(static_cast<size_t>(i));
-        if (!v.is_number())
-            throw std::runtime_error("manifest 的 `" + std::string(key) + "` 第 "
-                + std::to_string(i + 1) + " 个不是数: " + file);
-        out[i] = v.get<double>();
-    }
-    return out;
-}
-
-/// `manifest.json`（或它所在目录）→ 位姿。字段名 = 引擎 `capture_sink_impl.cppm::writeRawCapture`
-/// 写的那份（version 1）；`camera.position/target` 是**绝对层**（同 `RawCaptureMeta` 的注释）。
-Pose poseFromManifest(const std::string& arg)
-{
-    std::string file = arg;
-    if (fs::is_directory(arg))
-        file = (fs::path(arg) / "manifest.json").string();
-    const json j = readJsonFile(file);
-    if (!j.contains("camera") || !j.at("camera").is_object())
-        throw std::runtime_error("manifest 里没有 `camera` 块，无法按同一位姿重采集 —— "
-                                 "请改用 `--camera <预设名>`，或换一份带 camera 的 manifest: "
-                                 + file);
-    Pose p;
-    p.position = readVec3(j.at("camera"), "position", file);
-    p.target = readVec3(j.at("camera"), "target", file);
-    if (!j.at("camera").contains("fovDegrees") || !j.at("camera").at("fovDegrees").is_number())
-        throw std::runtime_error("manifest 的 `camera.fovDegrees` 缺失或非数 —— 视野不同 = 取景"
-                                 "不同 = 区域清单不可比: " + file);
-    p.fovDegrees = j.at("camera").at("fovDegrees").get<double>();
-    if (j.contains("frame") && j.at("frame").is_number_integer())
-        p.frame = j.at("frame").get<int64_t>();
-    // tag = 机位目录名（`…/A/wet/frame64/manifest.json` → `wet`）：机位比帧号更值得进产物名。
-    const fs::path cam = fs::path(file).parent_path().parent_path();
-    p.source = file;
-    p.tagHint = cam.has_filename() ? cam.filename().string() : "pose";
-    if (p.tagHint.empty())
-        p.tagHint = "pose";
-    return p;
-}
-
-/// 仓库机位预设名 → 位姿。找不到 = 抛用法错误（rc=2）并点名可选名单。
-Pose poseFromPreset(const std::string& name, int64_t frame)
-{
-    for (const auto& c : kBistroCams) {
-        if (name != c.name)
-            continue;
-        Pose p;
-        p.position = c.position;
-        p.target = c.target;
-        p.fovDegrees = c.fov;
-        p.source = std::string("kBistroCams:") + c.name;
-        p.tagHint = c.name;
-        p.frame = frame;
-        return p;
-    }
-    throw UsageError("机位预设不存在: " + name + "（可选 " + bistroCamNames() + "）");
-}
-
 // ────────────────────────────── 规则表 ──────────────────────────────
 
 const LuaValue& needField(const LuaValue& table, const char* key, const std::string& file)
@@ -245,7 +146,7 @@ void rejectUnknownKeys(
     for (const auto& name : table.names)
         if (!std::count(allowed.begin(), allowed.end(), name))
             throw std::runtime_error(file + ": 规则条目有未知键 `" + name
-                + "`（本轮只按材质分，深度带这类键没有消费者）");
+                + "`（本命令族只按材质分 + 按几何分距离带，没有「深度带」这类键的消费者）");
 }
 
 /// `regions.lua` 的根表 → 规则表（表序 = 优先级，原样保留）。
@@ -282,21 +183,14 @@ std::vector<RegionRule> loadRegionRules(const std::string& path)
 
 /// 一次采集 = **一次独立引擎进程**（两遍之间唯一的共同点是位姿与配置，跨进程相同才算复现）。
 struct Capture {
-    cv::Mat ids;  ///< CV_32SC1
+    cv::Mat ids;
     std::string idPng;  ///< object_id PNG（归档后的绝对路径）
     uint32_t frame = 0;  ///< 实际采集所在绝对帧号（`shotBurstAt` 的锚，引擎侧自证）
-    std::array<double, 3> echoedPosition{};
-    std::array<double, 3> echoedTarget{};
 };
-
-double maxAbsDiff(const std::array<double, 3>& a, const std::array<double, 3>& b)
-{
-    return std::max({ std::abs(a[0] - b[0]), std::abs(a[1] - b[1]), std::abs(a[2] - b[2]) });
-}
 
 /// 起一臂：交付配置副本（开 picking 例外门 + 机位写 camera.lua）→ 引擎 → RPC 钉机位并**读回**
 /// → 空转到绝对锚 → `shotBurstAt{1}` 采一张 `object_id` → 解码成 CV_32SC1。
-Capture captureObjectId(const std::string& configDir, const Pose& pose,
+Capture captureObjectId(const std::string& configDir, const RegionPose& pose,
     const std::string& profileDir, const std::string& burstDir, const std::string& tag)
 {
     ProfileOpts o;
@@ -316,15 +210,11 @@ Capture captureObjectId(const std::string& configDir, const Pose& pose,
         Engine eng(profileDir);
         // 🔴 写完 camera.lua 还要 RPC 再钉一次：交付 camera.lua 自己写着「target 仅 trackball
         //   消费」（fps 模式朝向走 yaw/pitch 状态）⟹ lua 那份只钉住了位置。先例与实测后果
-        //   → `rtgi_dolly.cpp::collectArm` 的同名注释。
+        //   → `rtgi_dolly.cpp::collectArm` 的同名注释。对账本体（容差与文案）在
+        //   `regions_pose.cpp::requireEchoedPose`，三个动作共用一份。
         const EngineCamPos echo = eng.setCameraEcho(
             Engine::Camera { pose.position, pose.target, pose.fovDegrees });
-        const double dp = maxAbsDiff(echo.position, pose.position);
-        const double dt = maxAbsDiff(echo.target, pose.target);
-        if (dp > kPoseEchoTolM || dt > kPoseEchoTolM)
-            throw std::runtime_error("引擎回显的机位与请求差 dp=" + std::to_string(dp)
-                + " dt=" + std::to_string(dt) + " m（容差 " + std::to_string(kPoseEchoTolM)
-                + "）：机位没落上去，标签图与 manifest 的取景不是同一幅");
+        requireEchoedPose(echo, pose, "regions --build-labels");
         const uint32_t anchor = kBurstAnchorBase + kRegionsWarmFrames;
         if (eng.frameCount() + kAnchorLead < anchor)
             eng.advanceToFrame(anchor - kAnchorLead);
@@ -333,8 +223,6 @@ Capture captureObjectId(const std::string& configDir, const Pose& pose,
             throw std::runtime_error("shotBurstAt 回显 " + std::to_string(files.size())
                 + " 张，不是 1 张（object_id 的落帧口径不成立）");
         cap.frame = anchor;
-        cap.echoedPosition = echo.position;
-        cap.echoedTarget = echo.target;
         cap.idPng = files.at(0);
         cap.ids = decodeObjectId(readPngBgr(cap.idPng));
     }
@@ -370,7 +258,7 @@ void writeArtifacts(
         throw std::runtime_error("写彩色标签 PNG 失败: " + pngPath);
 }
 
-/// 多遍对账 + 结构线 + 区域表。这里是本命令**唯一**决定非零退出的地方。
+/// 多遍对账 + 结构线 + 区域表。这里是**本动作**唯一决定非零退出的地方。
 int reportAndRc(const std::string& tag, const std::string& outDir,
     const std::vector<Capture>& caps, const std::vector<Labeling>& labs)
 {
@@ -401,8 +289,20 @@ int reportAndRc(const std::string& tag, const std::string& outDir,
     return ok && tallyOk ? 0 : 1;
 }
 
+/// 写图例 JSON（元信息比 `writeArtifacts` 落的多，故由调用侧写）。
+void writeLegendJson(const Labeling& lab, const std::vector<RegionRule>& rules,
+    const std::string& jsonPath, const RegionProvenance& prov)
+{
+    std::ofstream js(jsonPath, std::ios::binary | std::ios::trunc);
+    if (!js)
+        throw std::runtime_error("打不开图例 JSON 输出: " + jsonPath);
+    js << legendJson(lab, rules, prov);
+    if (!js)
+        throw std::runtime_error("写图例 JSON 中途失败: " + jsonPath);
+}
+
 /// 一个机位的全部工作：采集 `--passes` 遍 → 每遍出三件产物 → 对账 + 出表。
-int runOnePose(const Args& P, const Pose& pose, const std::string& configDir,
+int runOnePose(const Args& P, const RegionPose& pose, const std::string& configDir,
     const std::string& glbPath, const std::vector<RegionRule>& rules,
     const std::string& rulesPath)
 {
@@ -416,7 +316,7 @@ int runOnePose(const Args& P, const Pose& pose, const std::string& configDir,
     std::string tag = P.get("--tag");
     if (tag.empty())
         tag = pose.tagHint;
-    const std::string outDir = underRoot(P.get("--out"));
+    const std::string outDir = regionPathUnderRoot(P.get("--out"));
     const int passes = std::max(1, P.integer("--passes"));
     const std::string baseDir = projectRoot() + "/build/imgqa_regions/" + tag;
 
@@ -454,50 +354,80 @@ int runOnePose(const Args& P, const Pose& pose, const std::string& configDir,
         prov.manifestFrame = pose.frame;
         prov.captureFrame = static_cast<int64_t>(c.frame);
         prov.size = { c.ids.cols, c.ids.rows };
-        const std::string jsonPath =
-            (fs::path(outDir) / ("labels_" + tag + suffix + ".json")).string();
-        std::ofstream js(jsonPath, std::ios::binary | std::ios::trunc);
-        if (!js)
-            throw std::runtime_error("打不开图例 JSON 输出: " + jsonPath);
-        js << legendJson(lab, rules, prov);
-        if (!js)
-            throw std::runtime_error("写图例 JSON 中途失败: " + jsonPath);
-        std::printf("    产物 → %s{.bin,.json,.png}\n",
-            (fs::path(outDir) / ("labels_" + tag + suffix)).string().c_str());
+        const std::string stem = (fs::path(outDir) / ("labels_" + tag + suffix)).string();
+        writeLegendJson(lab, rules, stem + ".json", prov);
+        std::printf("    产物 → %s{.bin,.json,.png}\n", stem.c_str());
         caps.push_back(std::move(c));
         labs.push_back(std::move(lab));
     }
     return reportAndRc(tag, outDir, caps, labs);
 }
 
-}  // namespace
-
-int cmdRegions(const Args& P)
+/// 需要位姿的两个动作（`--build-labels` / `--capture`）共用的位姿解析：`--pose-from` 与
+/// `--camera` 二选一（都给 = 不知道按哪个取景；都不给 = 没有位姿）。
+RegionPose poseOrUsage(const Args& P)
 {
-    const std::string rulesPath = underRoot(P.get("--rules"));
-    // ⚠ `--config` 在本命令内展开（`underRoot` 与 `main.cpp` 私有的 `configDirOrRoot` 同语义）：
-    //   那条在 dispatch 的匿名 namespace 里，而本命令按「一句转发」进 kFlagCmd 表，拿不到它。
-    const std::string configDir = underRoot(P.get("--config"));
-    const std::string glbPath = resolveGlb(P.get("--glb"));
-    const std::vector<RegionRule> rules = loadRegionRules(rulesPath);
-    const std::vector<GlbPrim> prims = parseGlbPrimitives(glbPath);
-
-    std::printf("imgqa regions —— 按材质分割的标签图 + 区域清单（本轮**不出画质指标**）\n");
-    auditRulesAgainstGlb(rules, prims, rulesPath);
-    if (!P.has("--build-labels")) {
-        std::printf("  没给 `--build-labels` ⟹ 只做规则表审计（不起引擎）。\n");
-        return 0;
-    }
     const bool hasFrom = !P.get("--pose-from").empty();
     const bool hasCam = !P.get("--camera").empty();
     if (hasFrom == hasCam) {
         std::fprintf(stderr,
-            "--pose-from 与 --camera 必须**二选一**（都给 = 不知道按哪个取景出标签；都不给 = "
-            "没有位姿）。\n");
-        return 2;
+            "--pose-from 与 --camera 必须**二选一**（都给 = 不知道按哪个取景出标签/采集；"
+            "都不给 = 没有位姿）。\n");
+        throw UsageError("--pose-from / --camera 没二选一");
     }
-    const Pose pose = hasFrom ? poseFromManifest(P.get("--pose-from"))
-                              : poseFromPreset(P.get("--camera"), P.integer("--frame"));
+    return hasFrom ? regionPoseFromManifest(P.get("--pose-from"))
+                   : regionPoseFromPreset(P.get("--camera"), P.integer("--frame"));
+}
+
+}  // namespace
+
+int cmdRegions(const Args& P)
+{
+    // ── 路由：四个动作，按「需不需要 glb / 需不需要引擎」分流（顺序 = 便宜在先）──
+    const bool wantsMeasure = !P.get("--labels").empty() || !P.get("--arm").empty();
+    if (wantsMeasure) {
+        if (P.has("--capture") || P.has("--build-labels"))
+            throw UsageError("--labels/--arm（出表，不起引擎）与 --capture/--build-labels"
+                             "（起引擎采集）不能同时给：同一次调用里到底是「量已有产物」还是"
+                             "「产新产物」？");
+        std::printf("imgqa regions —— 区域画质表（材质类 × 距离带 × 三级阶梯；**不起引擎**）\n");
+        return runRegionsMeasure(P);
+    }
+    const bool wantsCapture = P.has("--capture");
+    if (wantsCapture && P.has("--build-labels"))
+        throw UsageError("--capture（采三级阶梯的原始附件）与 --build-labels（采 object_id 出"
+                         "标签图）是两次独立采集，请分两次跑：标签图要 picking 门，附件要 rtgi 两枚门");
+    if (!wantsCapture && !P.has("--build-labels")) {
+        // 无采集 flag：只做规则表审计（不起引擎、不读附件）。
+        const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
+        const std::vector<GlbPrim> prims = parseGlbPrimitives(resolveGlb(P.get("--glb")));
+        std::printf("imgqa regions —— 按材质分割的规则表审计（不起引擎）\n");
+        auditRulesAgainstGlb(loadRegionRules(rulesPath), prims, rulesPath);
+        std::printf("  没给 `--build-labels` / `--capture` / `--labels` ⟹ 只做规则表审计。\n"
+                    "  三种动作：`--build-labels` 采标签图 ｜ `--capture` 采臂附件 ｜"
+                    " `--labels <目录> --arm <臂目录>` 出区域画质表。\n");
+        return 0;
+    }
+
+    // 需要引擎的两个动作：先把规则表与位姿读出来（规则表读坏 = 白起一次引擎）。
+    const std::string configDir = regionPathUnderRoot(P.get("--config"));
+    const RegionPose pose = poseOrUsage(P);
+    if (wantsCapture) {
+        requireMotionKnown(P.get("--motion"));
+        if (P.get("--motion") == "dolly") {
+            std::printf("imgqa regions —— 往返推拉采集（交付档 + rtgi 两枚门；阶梯与滞后比吃 "
+                        "rtgi_dolly_metric 的既有件）\n");
+            return runRegionsMotionCapture(P, pose, configDir);
+        }
+        std::printf("imgqa regions —— 臂目录采集（交付档 + rtgi 两枚门，三级阶梯要的六件附件）\n");
+        return runRegionsCapture(P, pose, configDir);
+    }
+    const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
+    const std::string glbPath = resolveGlb(P.get("--glb"));
+    const std::vector<RegionRule> rules = loadRegionRules(rulesPath);
+    const std::vector<GlbPrim> prims = parseGlbPrimitives(glbPath);
+    std::printf("imgqa regions —— 按材质分割的标签图 + 区域清单（掩膜的来源）\n");
+    auditRulesAgainstGlb(rules, prims, rulesPath);
     return runOnePose(P, pose, configDir, glbPath, rules, rulesPath);
 }
 

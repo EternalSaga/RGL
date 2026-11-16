@@ -143,13 +143,20 @@ struct RtgiSummary {
 /// 分子 = `mean|dyn − refNow|`，分母 = `mean|refPrev − refNow|`。**分母 ≤ `signalFloor` ⟹ ratio = NaN**
 /// （除以「两档看起来一样」的分母 = 把噪声放大成读数；NaN 由打印层出「—」，不是 0）。
 /// 四张图尺寸不齐 = 抛（逐像素差没有定义）。
+///
+/// `mask`（2026-11-16 加，默认空 = **逐位不变**）：非空时分子分母都只在这个 `CV_8UC1` 掩膜内求
+/// 均值（转给 `rtgiTemporalResidual` 的同一枚掩膜参数）。加它的判据 = `imgqa regions --labels
+/// --motion dolly` 要**逐区域**的滞后比，而这条式的分子与分母必须吃**同一批像素**——在本函数外
+/// 各自再实现一遍 masked mean 就是「两份 p99 下标口径」同类的错（AGENTS 哲学第 1 条）。
+/// 🔴 `rtgi-dolly` 自己的调用点一个都没改（不传 mask）⟹ 那台的读数逐位不变，由
+/// `selftest_rtgi_dolly.cpp` 与 `--regress` 的既有锚兜住。
 struct RtgiLagStat {
     double lag = 0.0;      ///< 分子（LSB）
     double signal = 0.0;   ///< 分母（LSB）
     double ratio = 0.0;    ///< lag / signal；分母不足时 NaN
 };
 [[nodiscard]] RtgiLagStat rtgiLagStat(const cv::Mat& dyn, const cv::Mat& refNow,
-    const cv::Mat& refPrev, double signalFloor = 0.05);
+    const cv::Mat& refPrev, double signalFloor = 0.05, const cv::Mat& mask = {});
 
 /**
  * 字节域**削顶 / 压黑**占比（`.first` = ≥254 的占比，`.second` = ==0 的占比）。

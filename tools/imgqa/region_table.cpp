@@ -1,0 +1,378 @@
+//
+// region_table.cpp —— `region_table.h` 的实现（行装配 + 三档调度 + JSON / stdout 表）。
+// 三条承重口径与「数字从哪把尺子来」→ 该头注。本文件**不写任何画质算子**：三个数全部
+// 来自 `region_metric`，掩膜来自 `region_bands`，luma 均值来自 `raw_view`。
+//
+#include "region_table.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+#include <opencv2/core.hpp>
+
+#include "raw_view.h"
+
+namespace RGL::imgqa {
+namespace {
+
+using nlohmann::json;
+
+[[noreturn]] void badInput(const std::string& what)
+{
+    throw std::runtime_error("region_table：" + what);
+}
+
+void requireSingleChannel(const cv::Mat& m, const std::string& what)
+{
+    if (m.empty() || m.channels() != 1)
+        badInput(what + " 必须是单通道图");
+}
+
+/// 档位的下标（`allBands()` 的序 = near/mid/far）。
+size_t bandIndex(Band band)
+{
+    switch (band) {
+    case Band::Near:
+        return 0;
+    case Band::Mid:
+        return 1;
+    case Band::Far:
+        return 2;
+    }
+    std::abort();  // 加了档位没回来补上面三行：当场挂掉，而不是返回一个像 near 的数
+}
+
+/// JSON 里的数：非有限（NaN/Inf）一律写成 `null`，**键恒在场**。
+/// 为什么不用 nlohmann 的默认行为（它遇到 NaN 直接抛 type_error）：表里有 NaN 是**合法的**
+/// 不可判形态（`region_metric` 的「NaN + maskPx 如实」），让整份 JSON 因为一格不可判而写不出来
+/// = 把「这一行样本不够」升级成「这一帧没有表」，而下一帧的表照样能打——读的人会以为换了口径。
+json jnum(double v)
+{
+    return std::isfinite(v) ? json(v) : json(nullptr);
+}
+
+json jrect(const cv::Rect& r)
+{
+    return json { { "x", r.x }, { "y", r.y }, { "w", r.width }, { "h", r.height } };
+}
+
+/// 一格里某一档的读数（JSON 的一个 tier 对象）。列名 = 任务点名的那些列。
+json tierJson(const TierCell& cell)
+{
+    return json {
+        { "mask_px", cell.maskPx },
+        { "mean_luma", jnum(cell.meanLuma) },
+        { "dcr_rms", jnum(cell.dcr.rms) },
+        { "dcr_med", jnum(cell.dcr.med) },
+        { "block32_std_mean", jnum(cell.blockStd.mean) },
+        { "block32_std_p99", jnum(cell.blockStd.p99) },
+        { "block32_std_max", jnum(cell.blockStd.max) },
+        { "block32_blocks", cell.blockStd.blocks },
+        { "firefly_p999", jnum(cell.firefly.p999) },
+        { "firefly_max", jnum(cell.firefly.max) },
+        { "firefly_over1", cell.firefly.over1 },
+        { "firefly_over2", cell.firefly.over2 },
+        { "firefly_over4", cell.firefly.over4 },
+        { "firefly_over_top", cell.firefly.overTop },
+        { "firefly_nonfinite", cell.firefly.nonFinite },
+    };
+}
+
+/// 「%.6g」：表里的数要能一眼看出量级，定宽小数会把 1e-7 打成 0.000000（看起来像「干净」）。
+std::string num6(double v)
+{
+    if (!std::isfinite(v))
+        return "--";
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.6g", v);
+    return buf;
+}
+
+/// 行名 = `<材质类>/<band>`（材质名截断到 14 列，全名在 JSON）。
+std::string rowLabel(const RegionRow& r)
+{
+    std::string name = r.region;
+    if (name.size() > 14)
+        name = name.substr(0, 11) + "...";
+    return name + "/" + bandName(r.band);
+}
+
+/// stdout 表的一列 = 「取哪一格 + 取哪个字段」。用**自由函数指针**而不是成员指针：
+/// 三个字段分属三个结构体（DcrResult / BlockStdResult / FireflyResult），成员指针要三套类型。
+struct Column {
+    const char* title;
+    double (*pick)(const TierCell&);
+};
+
+double pickDcr(const TierCell& c) { return c.dcr.rms; }
+double pickBlockP99(const TierCell& c) { return c.blockStd.p99; }
+double pickFireflyMax(const TierCell& c) { return c.firefly.max; }
+
+}  // namespace
+
+std::string regionTierGridConsistent(const TierInput& tier, const cv::Size& fullSize)
+{
+    if (tier.luma.empty())
+        return "档 `" + tier.name + "` 的 luma 是空的（附件没读到？）";
+    if (!tier.halfGrid) {
+        if (tier.luma.size() != fullSize)
+            return "档 `" + tier.name + "` 说自己是全分辨率，但 luma 尺寸 "
+                 + std::to_string(tier.luma.cols) + "x" + std::to_string(tier.luma.rows)
+                 + " ≠ 标签图 " + std::to_string(fullSize.width) + "x"
+                 + std::to_string(fullSize.height);
+        return {};
+    }
+    const int halfW = (fullSize.width + 1) / 2;
+    const int halfH = (fullSize.height + 1) / 2;
+    if (tier.luma.cols != halfW || tier.luma.rows != halfH)
+        return "档 `" + tier.name + "` 说自己是半分辨率（半径档 " + std::to_string(tier.radiusSmall)
+             + "," + std::to_string(tier.radiusBig) + "），但 luma 尺寸 "
+             + std::to_string(tier.luma.cols) + "x" + std::to_string(tier.luma.rows)
+             + " ≠ 全分辨率 " + std::to_string(fullSize.width) + "x"
+             + std::to_string(fullSize.height) + " 的一半 " + std::to_string(halfW) + "x"
+             + std::to_string(halfH)
+             + "——半径按错网格给 = 读数照样好看，而尺子已经不是那把（`region_metric.h` 变异红线）";
+    return {};
+}
+
+std::vector<TierInput> regionDefaultLadder()
+{
+    // 三枚档 = 「去噪前原始信号 → 时域后 → 交付」。前两级在**半分辨率**网格上（RTGI 链就在那
+    // 里跑），第三级是 upsample 之后的交付面 ⟹ 半径档与掩膜网格都必须跟着换（`region_metric.h`
+    // 「域与网格」：两列绝对值不可比）。
+    TierInput fixed;
+    fixed.name = "rtgi_fixed";
+    fixed.file = "raw_rtgi_fixed.bin";
+    fixed.radiusSmall = 1;
+    fixed.radiusBig = 2;
+    fixed.halfGrid = true;
+    TierInput diffuse;
+    diffuse.name = "rtgi_diffuse";
+    diffuse.file = "raw_rtgi_diffuse.bin";
+    diffuse.radiusSmall = 1;
+    diffuse.radiusBig = 2;
+    diffuse.halfGrid = true;
+    TierInput delivery;
+    delivery.name = "rtgi_diffuse_full";
+    delivery.file = "raw_rtgi_diffuse_full.bin";
+    delivery.radiusSmall = 1;
+    delivery.radiusBig = 4;
+    delivery.halfGrid = false;
+    return { std::move(fixed), std::move(diffuse), std::move(delivery) };
+}
+
+/// 输入契约（一次校验完 ⟹ 主函数里只剩「装配」，读的人不必同时装着两套心智）。
+/// 🔴 每条都是「数字照样好看但整表不可信」的形态，所以是**抛**而不是跳过：
+/// 尺寸不齐 = 掩膜与图像错位；名单为空 = 没读到图例；某档网格不符 = 那两列根本不可比。
+void requireTableInput(const TableInput& in)
+{
+    requireSingleChannel(in.labels, "标签图");
+    if (in.labels.depth() != CV_16U)
+        badInput("标签图必须是 CV_16UC1（region_labels.cpp 的产物）");
+    requireSingleChannel(in.distField, "距离场");
+    if (in.distField.depth() != CV_32F)
+        badInput("距离场必须是 CV_32FC1（raw_view.h 的产物）");
+    if (in.distField.size() != in.labels.size())
+        badInput("距离场 " + std::to_string(in.distField.cols) + "x"
+                 + std::to_string(in.distField.rows) + " 与标签图 "
+                 + std::to_string(in.labels.cols) + "x" + std::to_string(in.labels.rows)
+                 + " 尺寸不同");
+    if (in.tiers.empty())
+        badInput("三级阶梯是空的（没有档位就没有表）");
+    // 空区域名单 = 「没读到图例」，与「这一帧没有区域」是两件事：后者会在名单里有 id 而掩膜
+    // 恒空时表现为**不建行**（正常），前者若放行就是一张空白表 + rc=0。
+    if (in.regions.empty())
+        badInput("区域名单是空的（图例里一个区域都没有？那是没读到图例，不是这一帧没有区域）");
+    if (static_cast<int64_t>(in.labels.total()) <= 0)
+        badInput("标签图没有像素");
+    for (const auto& tier : in.tiers) {
+        requireSingleChannel(tier.luma, "附件 `" + tier.name + "` 的 luma");
+        if (tier.luma.depth() != CV_32F)
+            badInput("附件 `" + tier.name + "` 的 luma 必须是 CV_32FC1");
+        if (const auto why = regionTierGridConsistent(tier, in.labels.size()); !why.empty())
+            badInput(why);
+    }
+}
+
+/// 一行（一个材质类 × 一个距离带）在三档上各算一格。
+/// 掩膜按**该档自己的**网格（半分辨率先过 `downsampleMaskHalf`），半径与 block 同档
+/// （`region_metric.h`「域与网格」：两列绝对值不可比，所以只能各算各的）。
+std::vector<TierCell> measureRowTierCells(const cv::Mat& full, const TableInput& in)
+{
+    std::vector<TierCell> cells;
+    for (const auto& tier : in.tiers) {
+        const cv::Mat mask = tier.halfGrid ? downsampleMaskHalf(full) : full;
+        TierCell cell;
+        cell.maskPx = cv::countNonZero(mask);
+        cell.meanLuma = rawViewMeanLuma(tier.luma, mask);
+        DcrParams p;
+        p.rSmall = tier.radiusSmall;
+        p.rBig = tier.radiusBig;
+        cell.dcr = dcrMetric(tier.luma, mask, p);
+        cell.blockStd = blockStdMetric(tier.luma, mask, tier.block);
+        cell.firefly = fireflyMetric(tier.luma, mask);
+        cells.push_back(cell);
+    }
+    return cells;
+}
+
+std::vector<RegionRow> measureRegionRows(const TableInput& in)
+{
+    requireTableInput(in);
+    const int64_t totalPx = static_cast<int64_t>(in.labels.total());
+
+    // 三个距离档的**全分辨率**掩膜：每帧各算一次、全部材质共用（口径只有一份；逐材质重算除了
+    // 白跑，还会让「哪天有人改了 bandMask 只改到一半行」这种错变得不可见）。
+    std::array<cv::Mat, 3> bandFull;
+    for (const Band band : allBands())
+        bandFull[bandIndex(band)] = bandMask(in.distField, in.cuts, band);
+
+    std::vector<RegionRow> rows;
+    for (const auto& [id, name] : in.regions) {
+        for (const Band band : allBands()) {
+            const cv::Mat full = regionBandMask(in.labels, id, bandFull[bandIndex(band)]);
+            const int64_t px = cv::countNonZero(full);
+            if (px == 0)
+                continue;  // 空区域不建行（与 below_floor 是两件事，见头注第 3 条）
+            RegionRow row;
+            row.id = id;
+            row.region = name;
+            row.band = band;
+            row.maskPx = px;
+            row.share = static_cast<double>(px) / static_cast<double>(totalPx);
+            row.belowFloor = row.share < in.minShare;
+            row.bbox = maskBBox(full);
+            row.tiers = measureRowTierCells(full, in);
+            rows.push_back(std::move(row));
+        }
+    }
+    return rows;
+}
+
+std::string regionTableJson(const std::vector<RegionRow>& rows, const std::vector<TierInput>& tiers,
+    const BandCuts& cuts, const TableProvenance& prov, const TableContext& ctx)
+{
+    json tierArr = json::array();
+    for (const auto& t : tiers) {
+        tierArr.push_back(json {
+            { "name", t.name },
+            { "file", t.file },
+            { "width", t.luma.cols },
+            { "height", t.luma.rows },
+            { "grid", t.halfGrid ? "half" : "full" },
+            { "radius", json { { "small", t.radiusSmall }, { "big", t.radiusBig } } },
+            { "block", t.block },
+        });
+    }
+    // 「≥50% 覆盖」这条降采样规则**必须**写在 grid 段里：半分辨率那一列的样本集不是
+    // 「全分辨率掩膜 ÷4」，而表里那两个数会差出一截 —— 解释只能跟着数走。
+    json grid {
+        { "tiers", tierArr },
+        { "halfMaskRule", ctx.maskRule },
+        { "maskPxColumn", "行级 mask_px = 全分辨率网格；每档 tier 里的是本档网格" },
+        { "shareDenominator", "全帧像素（含天空与未分类），与 region_labels 的 share 同一条" },
+        { "despike", "median3 → 2x2 均值（region_metric 的交付档）" },
+        { "passes", 2 },
+        { "darkFloor", 0.02 },
+        { "nullMeans", "null = 不可判（样本不够 / 全非有限），**不是** 0" },
+    };
+    json bands {
+        { "p33", jnum(cuts.p33) },
+        { "p67", jnum(cuts.p67) },
+        { "source", prov.distanceSource },
+        { "metric", "相机位置到像素世界坐标的欧氏距离；position 已加 renderOrigin 搬回绝对层" },
+        { "cameraPosition", prov.cameraPosition },
+        { "renderOrigin", prov.renderOrigin },
+        { "tertile", "名次线性插值（type-7，h = q(n−1)）" },
+        { "edges", ctx.bandRule },
+        { "validPx", ctx.validPx },
+        { "invalidPx", ctx.invalidPx },
+        { "overridden", cuts.overridden },
+        { "sharedAcrossTiers", true },
+    };
+    json arr = json::array();
+    for (const auto& r : rows) {
+        json t = json::object();
+        for (size_t k = 0; k < r.tiers.size() && k < tiers.size(); ++k)
+            t[tiers[k].name] = tierJson(r.tiers[k]);
+        arr.push_back(json {
+            { "region", r.region },
+            { "region_id", r.id },
+            { "band", bandName(r.band) },
+            { "mask_px", r.maskPx },
+            { "share", r.share },
+            { "below_floor", r.belowFloor },
+            { "bbox", jrect(r.bbox) },
+            { "tiers", t },
+        });
+    }
+    int64_t below = 0;
+    for (const auto& r : rows)
+        below += r.belowFloor ? 1 : 0;
+    json doc {
+        { "version", 1 },
+        { "tag", prov.tag },
+        { "arm", prov.armDir },
+        { "manifestFrame", prov.manifestFrame },
+        { "labels", json { { "bin", prov.labelsPath }, { "legendJson", prov.labelsJson },
+              { "width", prov.fullSize[0] }, { "height", prov.fullSize[1] },
+              { "glbSha256", prov.glbSha256 } } },
+        { "minShare", prov.minShare },
+        { "grid", grid },
+        { "bands", bands },
+        { "rows", arr },
+        { "rowsTotal", static_cast<int64_t>(rows.size()) },
+        { "rowsBelowFloor", below },
+    };
+    return doc.dump(2) + "\n";
+}
+
+void printRegionMetricTable(const std::vector<RegionRow>& rows,
+    const std::vector<TierInput>& tiers, const BandCuts& cuts)
+{
+    std::string cols;
+    for (const auto& t : tiers) {
+        std::string n = t.name;
+        if (n.size() > 14)
+            n = n.substr(0, 11) + "...";
+        cols += " " + n;
+    }
+    std::printf("  ┌ 区域画质表 · 材质类/距离带 × 三级阶梯（只出占屏 ≥%.1f%% 的行；全部行见 JSON）\n",
+        kRegionMinShare * 100.0);
+    std::printf("    距离带切点 p33 = %s ｜ p67 = %s ｜ 有效几何像素 %lld\n",
+        num6(cuts.p33).c_str(), num6(cuts.p67).c_str(),
+        static_cast<long long>(cuts.samples));
+    const std::array<Column, 3> kColumns { {
+        Column { "DCR_rms（大 = 面内细节多）", &pickDcr },
+        Column { "block32_std_p99（大 = 低频斑驳多）", &pickBlockP99 },
+        Column { "firefly_max（线性域，大 = 尾越坏）", &pickFireflyMax },
+    } };
+    for (const auto& col : kColumns) {
+        std::printf("    %s\n      %s%s\n", col.title, "区域/带", cols.c_str());
+        for (const auto& r : rows) {
+            if (r.belowFloor)
+                continue;
+            std::string line = "      " + rowLabel(r);
+            line.resize(22, ' ');
+            for (const auto& cell : r.tiers)
+                line += " " + num6(col.pick(cell));
+            std::printf("%s\n", line.c_str());
+        }
+    }
+    std::printf("    `--` = 该格不可判（样本不够 / 全非有限），**不是** 0。\n");
+    std::printf("    读法：`rtgi_fixed` 差而 `rtgi_diffuse` 好 = 问题在**尾**；两档一起差 = 问题在"
+                "**信号**（`rtgi_diffuse_full` 只把时域后的那张上采样，不修内容）。\n");
+    std::printf("    其余列（DCR_med / block32 mean·max / 火点 p99.9 与四个计数 / 每档网格与掩膜"
+                "口径 / below_floor 行）全在 JSON。\n");
+}
+
+}  // namespace RGL::imgqa

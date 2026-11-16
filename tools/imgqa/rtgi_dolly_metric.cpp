@@ -153,13 +153,18 @@ RtgiSummary rtgiSummarize(const std::vector<double>& xs)
 }
 
 RtgiLagStat rtgiLagStat(const cv::Mat& dyn, const cv::Mat& refNow, const cv::Mat& refPrev,
-    double signalFloor)
+    double signalFloor, const cv::Mat& mask)
 {
     if (dyn.empty() || dyn.size() != refNow.size())
         throw std::runtime_error("rtgi-dolly·滞后：待测帧与同档静态参考尺寸不齐（逐像素差没有定义）");
+    // `mask` 空 = 全屏 ⟹ 两个分子分母与加这个参数之前**逐位相同**（`rtgi-dolly` 的调用点全不传）。
+    // 非空 = 分子与分母都只在这一批像素上求均值（`regions --labels --motion dolly` 的逐区域滞后比：
+    // 掩膜不传下去的话，「这一片区域的滞后」就是「全屏滞后」的副本，而表里它顶着区域的名字）。
+    if (!mask.empty() && mask.size() != dyn.size())
+        throw std::runtime_error("rtgi-dolly·滞后：掩膜尺寸与图不符（分子分母会各自切一块像素）");
     RtgiLagStat st;
-    st.lag = rtgiTemporalResidual(dyn, refNow);
-    st.signal = rtgiTemporalResidual(refPrev, refNow);
+    st.lag = rtgiTemporalResidual(dyn, refNow, mask);
+    st.signal = rtgiTemporalResidual(refPrev, refNow, mask);
     st.ratio = st.signal > signalFloor ? st.lag / st.signal : kNaN;
     return st;
 }

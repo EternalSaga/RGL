@@ -80,6 +80,23 @@ add_executable(imgqa
     # ⚠ 本文件是这套口径在**仓库里的唯一承载**：出处是一次性 Python 脚手架（`/tmp` 下，会被清），
     #   函数体旁标注了各自的出处；改公式必须重跑与 Python 的对拍，只跑自检不算。
     region_metric.cpp
+    # `raw_view.{h,cpp}` = 「`/readback` 的 raw 容器 → **数值视图**」的纯度量层（IEEE half 解码 /
+    # 线性域 Rec.709 luma / 逐像素相机欧氏距离）。缝的判据 = 它既不是容器契约（那是 `readback.cpp`
+    # 的 J1–J4），也不是画质算子（那是 `region_metric.cpp`），而是中间那一步「字节是什么数值语义」；
+    # 此前这一步只活在 /tmp 的 Python 里（`p0_raw/analyze.py: load_bin`）。
+    # 🔴 half 解码是**工具侧独立第二实现**（与引擎编码侧、与 Python `<e` 同式不同源），次正规与
+    # NaN 分支各有闭式锚（自检见 `selftest_region_table.cpp`）。
+    raw_view.cpp
+    # `region_bands.{h,cpp}` = 「区域 = 材质类 × **距离带**」里距离带那一半的纯度量层（三分位
+    # 切点 = type-7 名次线性插值 / 等于阈值归更远那档 / 2×2 掩膜降采样的「≥50%」规则）。
+    # 拆出来的判据 = 它谁都不属于：`region_metric` 吃掩膜不产掩膜，`region_table` 只管行，
+    # 而这三条口径一旦错了，两张臂的「同一行」根本不是同一批像素，而数字照样好看。
+    region_bands.cpp
+    # `region_table.{h,cpp}` = 「材质类 × 距离带 × 三级阶梯」这张**表**的纯度量层（行装配 /
+    # 占比地板与 below_floor / 档位半径调度 / JSON 形状 / stdout 三段）。🔴 本层一个画质算子都
+    # 不重写：三个数全来自 `region_metric`，掩膜来自 `region_bands`，字节→数值来自 `raw_view`；
+    # 它只回答「哪个掩膜配哪套半径、哪一行进表、JSON 有哪些键」。
+    region_table.cpp
     # `region_labels.{h,cpp}` = 「objectID 图 + glb primitive 表 + 规则表 → CV_16UC1 标签图 +
     # 图例」的**纯度量层**（不读盘、不解析 glb、不起引擎；`imgqa regions` 是它的第一个消费者）。
     # 拆出来的判据 = 输入/输出类型与改动原因：这里改的是「分类语义 / 覆盖率口径 / 色板 / JSON
@@ -130,6 +147,11 @@ add_executable(imgqa
     # SPV 新鲜度守卫（从 engine.cpp 拆出的第四层缝：engine.cpp 加 /readback 回包后 514 代码行
     # 顶到 500 上限）。它只比 spv 与它自己的源闭包 mtime，不 fork、不碰 RPC、不认识 profile。
     engine_spv.cpp
+    # 失败归因的纯文本层（**第五层缝**：`logTail` + 债-89 锚点两条校验文案）。判据 = 它们不碰
+    # 子进程、不碰 HTTP 会话，且是 selftest 直喂合成值的对象；拆出时机 = `Engine::readback` 要
+    # 加 `attachments` 参数（`regions --capture` 吃 debug 附件）而 engine.cpp 已 473 代码行、
+    # 贴着 `TOOL_FILE_THRESHOLD = 500`。**逐字节搬移**（前后非注释行多重集差为空）。
+    engine_forensics.cpp
     engine.cpp
     image.cpp
     judge.cpp
@@ -329,6 +351,29 @@ add_executable(imgqa
     # （尾族的读数层跟着尾族排；`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
     # 全部闭式：合成图（三种频率的正弦 + 阶跃 + 已知幅度噪声）直打算子，不读盘、不启引擎。
     selftest_regions.cpp
+    # 「按区域算画质」出表链的**量尺层**自检段（`raw_view` + `region_bands`）：half 位模式解码
+    # （闭式锚 + 与 OpenCV `convertFp16` 全量对拍）· Rec.709 权重与 alpha 不参与 · 距离先加
+    # renderOrigin 的闭式 `sqrt(18)` 与非有限格计数 · 6 像素三分位 0.2666667/0.4333333 逐像素
+    # 归属 · 覆盖档压线归更远档 · 64×64 连续场三档 1344/1344/1408 · 2×2 降采样 ≥50% 三种图案
+    # + 恰 2⁄4 + 5×5 末圈按截断面积。入口 `checkRegionGeomAll`。与下一行分文件的缝 = 被测层
+    # （量尺坏了每个数都假 / 装配坏了行错位），共用夹具在 `selftest_region_geom_fixture.h`
+    # ——**单一出处**，否则表装配层那些手算期望值（`mask_px = 704`、1344/1344/1408）会各漂各的。
+    selftest_region_geom.cpp
+    # 「按区域算画质」出表链的**表装配层**自检段（`region_table` + 三个动作共用的两枚解析件）：
+    # 空区域不建行 · `below_floor` 只是标记不是删行 · `share` 的分母 = 全帧像素 · mask_px = 材质类
+    # ∩ 距离带 · 三级阶梯的网格口径各自正确（`block` 跟档走、窄带行过不了 50% 覆盖门时是 NaN 不是
+    # 0）· JSON 逐字节确定性与 `grid`/`bands` 段的口径原文 · 阶梯档位表与引擎落盘侧的 debug 白名单
+    # 对账 · `--frames` 去重升序与五条非法。入口 `checkRegionTableAll`。
+    selftest_region_table.cpp
+    # `regions --motion dolly`（往返推拉 × 区域）那条**动态腿**的自检段（`region_motion.*`）：
+    # 阶梯配对（哪个出场行吃哪两个进场行 · 档 0 不参与比值 · 阶梯被截断时不配对而不是凑）·
+    # 滞后比的分子分母**都**吃掩膜（两份 fixture 只差 +5 落在掩膜内外，区域内的 lag 必须 0→5）·
+    # 火点逐行取最大而不是相加 · 「回到原位姿 vs 静态收敛」只当分子另一端 · 无可配对行时三列
+    # 全 NaN 而 `lag_rows = 0`（不是「零滞后」那个 0）· JSON 的阶梯账与两个落帧。
+    # 另立一枚 TU 的缝 = **口径**：静态腿的判据长在「档位归属与网格」上，动态腿的长在「同一档位
+    # 出现两次」上；两族断言挤在一枚 TU 里时（实测 740 代码行 > 500），改一条腿要翻另一条腿的
+    # fixture。生产代码侧同一条缝 = `region_table.*` ↔ `region_motion.*`。
+    selftest_region_motion.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -432,6 +477,36 @@ add_executable(imgqa
     #   「口径」那一侧的改动，与采集无关。缝按职责（表的列 vs 引擎生命周期），不是给文件找空位。
     regions.cpp
     regions_report.cpp
+    # `regions` 的三个新切面（本轮加 `--capture` / `--labels` 时切的三刀；触发点照实记：
+    # 拆之前 `regions.cpp` 375 代码行，而两个新动作各要 ~200 行——全塞进去必然撞 500，
+    # 而「塞得下」也不是理由，见下面每条的缝判据）。
+    #   · regions_pose.cpp        = **位姿读法与回显对账**：三个动作（--build-labels / --capture /
+    #     --labels）都要求同一取景，各抄一份「manifest 的 camera 块怎么读、容差多少」的漂移
+    #     表现不是报错，而是三份产物来自三个取景 ⟹ 跨臂对账当场失效。
+    #   · regions_instrument.cpp  = **两个动作必须共用的解析件**：路径展开（同一个 `--out` 必须
+    #     指到同一个目录）、`--frames` 清单（采的与读的是同一批帧号）、帧目录 manifest 的读法
+    #     （附件**按名字认**，不按位置猜）。
+    #   · regions_capture.cpp     = `--capture` 的生命周期（交付副本 + rtgi 两枚门 → 一次引擎进程
+    #     按帧号推进 → `/readback` 点名三枚 debug 附件 → 落帧与六件附件两条守卫 → 臂目录 + 台账）。
+    #     采集路径照抄既有件（`makeProfile` / `Engine` / `Engine::readback`），**没有**另写 RPC。
+    #   · regions_measure.cpp     = `--labels` 的生命周期（标签 `.bin` + 图例 JSON + 臂目录 →
+    #     几何距离场 + 三档 luma → 表 / JSON / 每行一张 2× 裁剪 PNG）。不起引擎、不改任何判据。
+    regions_pose.cpp
+    regions_instrument.cpp
+    regions_capture.cpp
+    regions_measure.cpp
+    # `--motion dolly` 这条腿（往返推拉 × 区域，本轮加的第二个动作对）：
+    #   · region_motion.cpp        = **纯度量层**：阶梯配对（哪个出场行吃哪两个进场行）+ 把三列
+    #     算到区域掩膜上 + 逐行到逐区域的聚合。🔴 本层零公式：滞后比 = `rtgiLagStat`（本轮给它
+    #     加了一枚默认空的 `mask` 参数，`rtgi-dolly` 的调用点一个都没改 ⟹ 它自己的读数逐位不变）、
+    #     相邻差 = `rtgiTemporalResidual`、聚合 = `rtgiSummarize`、DCR/火点 = `region_metric`。
+    #   · regions_motion.cpp       = 采集生命周期（阶梯 + 逐行「RPC 写位姿 → 绝对锚采 PNG →
+    #     同位姿再发 /readback 取线性件」+ `rows.json` 账本；机制照抄 `rtgi_dolly.cpp`）。
+    #   · regions_motion_measure.cpp = 出表生命周期（读账本 + 逐行两件套 + **静态那一跑**的几何当
+    #     区域与距离带 ⟹ 动态表与静态表是同一批区域 id；不起引擎）。
+    region_motion.cpp
+    regions_motion.cpp
+    regions_motion_measure.cpp
     aa_coverage.cpp
     # 批 N6d 步 0：软影滤波轴量具（交付配置五臂 + 太阳角敏感度）。另立 TU 的理由同 aa_coverage：
     # 判据本体（度量口径 + 三条判决线的阈值理由）与 CLI/引擎生命周期不是同一条改动缝。

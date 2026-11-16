@@ -6,59 +6,171 @@
 // `region_labels.h` 的头注释、`material_attribution.h` 的 objectID 语义）里摘，**不许新写事实**。
 #include "cli.h"
 
+#include <iterator>
+#include <utility>
 #include <vector>
 
 namespace RGL::imgqa {
 
+namespace {
+
+/// flags 按**动作**分四段（缝 = 谁读这些值，不是「哪个位置有空」）：
+///   · `Framing` = 机位 / 配置 / 产物落点（三种动作都要）；
+///   · `Table`   = 出表链两条腿共用的「臂目录 + 标签图 + 帧清单」；
+///   · `Dolly`   = 只有 `--motion dolly` 读（阶梯形状与锚点节奏）；
+///   · `Bands`   = 距离带切点覆盖档（两条腿的出表都读，但只有它）。
+/// 拼接序 = 原 `-h` 打印序（一条都没挪，只是分四段写）。先例 = `cli_table_rtgi.cpp` 的
+/// `rtgiMotionFlags()` / `rtgiDollyFlags()`。
+
+/// 机位与产物落点段（`--build-labels` / 采集 / 出表三种动作共用）。
+std::vector<FlagSpec> regionFlagsFraming()
+{
+    return {
+            FlagSpec{ "--build-labels", nullptr,
+                "起引擎采 object_id 并出三件产物（labels_<tag>.bin / .json / .png）；不给 = "
+                "只把规则表与 glb 的 132 条材质做一次分类审计（便宜两个量级，改表先跑这条）",
+                FlagKind::Bool },
+            FlagSpec{ "--pose-from", "",
+                "已有臂的 manifest.json **或它所在目录**：读 camera.position/target/"
+                "fovDegrees 与 frame，用**同一位姿**重采集（与 --camera 二选一；缺 camera 块"
+                "直接抛，不猜位姿）",
+                FlagKind::String },
+            FlagSpec{ "--camera", "",
+                "仓库机位预设名（doorframe / wetground / doorpanel / brickfence / report1 /"
+                " report2，真相源 = temporal_residual.h 的 kBistroCams），与 --pose-from"
+                " 二选一",
+                FlagKind::String },
+            FlagSpec{ "--frame", "64",
+                "只配 --camera 那条路：写进 JSON 溯源的帧号（**不进锚点**，见 notes 的帧号"
+                "口径）",
+                FlagKind::Number },
+            FlagSpec{ "--config", "configs",
+                "配置基底（相对路径按工程根展开）。object_id 附件由 picking 门装饰，走"
+                " ProfileOpts::overridePicking 这枚既有例外门，配置里的其余一切不动",
+                FlagKind::String },
+            FlagSpec{ "--glb", "bistro_exterior.glb",
+                "材质名的唯一真相源（objectID → primitive → materials[].name），按"
+                " build/rgl/models/ 解析；图例 JSON 里带它的路径、字节数与 sha256",
+                FlagKind::String },
+            FlagSpec{ "--rules", "tools/imgqa/data/regions.lua",
+                "区域规则表（条目只有 name + match 两个键，未知键直接点名）",
+                FlagKind::String },
+            FlagSpec{ "--out", "/tmp/opencode/regions",
+                "产物目录（相对路径按工程根展开；跨臂共用同一份标签就放同一个目录）",
+                FlagKind::String },
+            FlagSpec{ "--tag", "",
+                "产物名里的 <tag>；留空 = 取机位名（--pose-from 时取 manifest 上两级的目录名）",
+                FlagKind::String },
+            FlagSpec{ "--clip", "0",
+                "透传 `taa.clip_mode`（scene.lua 的 taa 段是整块重写的，不写键 = 交付值被丢掉 ⟹ "
+                "makeProfile 当场出声提示）。测**交付态**要给交付配置里那一档，现值从提示里读、"
+                "不在这里抄常量；先例 = 主表 `temporal-residual` 的同名透传",
+                FlagKind::Number },
+            FlagSpec{ "--clip-soft", "1",
+                "`taa.clip_soft`（只在 clip_mode 生效时有意义）。默认 1 = 交付配置里该键注释掉时的"
+                "引擎默认值",
+                FlagKind::Number },
+            FlagSpec{ "--passes", "2",
+                "同一位姿起**几次独立引擎进程**做确定性自证（第 1↔2 遍比 object_id 像素、"
+                "labels .bin 字节、非零标签像素数三样；不同就 rc=1）",
+                FlagKind::Number },
+    };
+}
+
+/// 出表链两条腿共用的臂目录 / 标签图 / 帧清单。
+std::vector<FlagSpec> regionFlagsTable()
+{
+    return {
+            FlagSpec{ "--capture", nullptr,
+                "按位姿起**一次**引擎、把三级阶梯要的原始附件按臂目录格式落到 "
+                "`<out>/<tag>/frame<N>/`（manifest.json + raw_*.bin + 同帧可视化 PNG）。"
+                "配置 = 交付副本 + `rtgi.enabled`/`rtgi.realtime` 两枚门，其余一律不动；"
+                "要点名的三枚 debug 附件由 `region_table.h::regionDefaultLadder()` 给"
+                "（采集与出表共用同一张表）。与 --build-labels 互斥",
+                FlagKind::Bool },
+            FlagSpec{ "--labels", "",
+                "**出表模式**（不起引擎）：标签图 `.bin` 的路径，或它所在的目录（那时按 "
+                "`labels_<tag>.bin` 找，tag 取 --tag、没有就取 --arm 的目录名）。与 --arm 成对",
+                FlagKind::String },
+            FlagSpec{ "--arm", "",
+                "出表模式的**臂目录**（含 `frame<N>/`，即 --capture 的产物）。每一帧读 "
+                "gbuffer_position（距离带）+ 三档 luma + 交付可视化 PNG（裁剪图来源）",
+                FlagKind::String },
+            FlagSpec{ "--frames", "64,256",
+                "帧号清单（逗号分隔正整数，升序去重）。--capture 按它落盘、--labels 按它读回；"
+                "`frame<N>` 读作「N 帧时域历史的采样点」，真实落帧在帧目录 manifest 与 capture.txt",
+                FlagKind::String },
+    };
+}
+
+/// `--motion dolly` 专属：阶梯形状（hops / step）+ 锚点节奏（dwell / stride / warm）+ 静态参考帧。
+std::vector<FlagSpec> regionFlagsDolly()
+{
+    return {
+            FlagSpec{ "--motion", "",
+                "阶梯形态：留空 = 静态（三级阶梯）；`dolly` = **往返推拉**（沿相机前向纯平移，"
+                "进场 0..hops 再出场 hops−1..0，同档位两条腿位姿逐位相同 ⟹ 那里的差是纯时域量）。"
+                "机制吃 `rtgi_dolly_metric` 既有件（阶梯/位移乘出来/锚点表/滞后比），一条公式都不另写。"
+                "其它值直接拒（打错的 `doly` 静默当静态 = 用另一条腿的口径出一张表）",
+                FlagKind::String },
+            FlagSpec{ "--hops", "16",
+                "dolly：每腿跳数（默认 16 ⟹ 16 进 + 16 出 = 33 行采集，档 0 与最后一行都回到"
+                "原位姿）。阶梯档位数 = hops + 1，档位序列由 `rtgiDollyLadder` 给",
+                FlagKind::Number },
+            FlagSpec{ "--step", "0",
+                "dolly：每档位移（世界单位）。**0 = 自动** = 「全帧高 1 像素当量的世界距离」×0.5，"
+                "换算复用 `rtgiHopPixels`（取倒数）：帧高问 `GET /state` 的 renderHeight、"
+                "fov 问 manifest 位姿、视线深度 = |target−position|，都不抄常量",
+                FlagKind::Number },
+            FlagSpec{ "--dwell", "8",
+                "dolly：写完机位到采集之间至少渲染几帧（= 这一行有几帧历史）。下界 = "
+                "kRtgiDollyPostMargin(8)：请求要赶在锚点之前被引擎 drain 到",
+                FlagKind::Number },
+            FlagSpec{ "--stride", "32",
+                "dolly：相邻锚点的计划帧距（必须 ≥ --dwell + 2；比 dwell 多出来的那几帧是给"
+                "「写入落帧 + 两次往返」的余量，`rtgiDollySchedule` 对此非法即抛）",
+                FlagKind::Number },
+            FlagSpec{ "--warm", "256",
+                "dolly：起跑前的热身帧数（第一行锚点 = kBurstAnchorBase + warm），与 rtgi-dolly"
+                " 同名同义；时域链要长够历史，否则第 0 档本身还在瞬态里",
+                FlagKind::Number },
+            FlagSpec{ "--static-frame", "256",
+                "dolly 出表：拿**哪一个静态帧目录**当几何与静态收敛参考（距离带 + 区域 id + "
+                "「回到原位姿 vs 静态收敛」那一列都由它给）。区域固定住，运动才是唯一变量",
+                FlagKind::Number },
+    };
+}
+
+/// 距离带切点覆盖档（静态表与动态表都读它）。
+std::vector<FlagSpec> regionFlagsBands()
+{
+    return {
+            FlagSpec{ "--band-thresholds", "",
+                "覆盖距离带切点：`a,b` 两枚**米制**阈值（要求 a < b）。缺省 = 逐帧按本帧有效"
+                "几何像素实算三分位。给了覆盖档时 JSON 的 `bands.overridden` = true —— 跨机位"
+                "比表时那是「同一把尺子」的唯一证据",
+                FlagKind::String },
+    };
+}
+}  // namespace
+
 std::vector<SubcommandSpec> regionSpecs()
 {
+    std::vector<FlagSpec> flags = regionFlagsFraming();
+    const auto append = [&flags](std::vector<FlagSpec> more) {
+        flags.insert(flags.end(), std::make_move_iterator(more.begin()),
+            std::make_move_iterator(more.end()));
+    };
+    append(regionFlagsTable());
+    append(regionFlagsDolly());
+    append(regionFlagsBands());
     return {
         /* regions */
         SubcommandSpec{
             "regions",
-            "按材质分割的标签图 + 区域清单（objectID → glb 材质名 → 规则表；**本轮不出画质指标**，"
-            "只交付掩膜的来源）",
-            {
-                FlagSpec{ "--build-labels", nullptr,
-                    "起引擎采 object_id 并出三件产物（labels_<tag>.bin / .json / .png）；不给 = "
-                    "只把规则表与 glb 的 132 条材质做一次分类审计（便宜两个量级，改表先跑这条）",
-                    FlagKind::Bool },
-                FlagSpec{ "--pose-from", "",
-                    "已有臂的 manifest.json **或它所在目录**：读 camera.position/target/"
-                    "fovDegrees 与 frame，用**同一位姿**重采集（与 --camera 二选一；缺 camera 块"
-                    "直接抛，不猜位姿）",
-                    FlagKind::String },
-                FlagSpec{ "--camera", "",
-                    "仓库机位预设名（doorframe / wetground / doorpanel / brickfence / report1 /"
-                    " report2，真相源 = temporal_residual.h 的 kBistroCams），与 --pose-from"
-                    " 二选一",
-                    FlagKind::String },
-                FlagSpec{ "--frame", "64",
-                    "只配 --camera 那条路：写进 JSON 溯源的帧号（**不进锚点**，见 notes 的帧号"
-                    "口径）",
-                    FlagKind::Number },
-                FlagSpec{ "--config", "configs",
-                    "配置基底（相对路径按工程根展开）。object_id 附件由 picking 门装饰，走"
-                    " ProfileOpts::overridePicking 这枚既有例外门，配置里的其余一切不动",
-                    FlagKind::String },
-                FlagSpec{ "--glb", "bistro_exterior.glb",
-                    "材质名的唯一真相源（objectID → primitive → materials[].name），按"
-                    " build/rgl/models/ 解析；图例 JSON 里带它的路径、字节数与 sha256",
-                    FlagKind::String },
-                FlagSpec{ "--rules", "tools/imgqa/data/regions.lua",
-                    "区域规则表（条目只有 name + match 两个键，未知键直接点名）",
-                    FlagKind::String },
-                FlagSpec{ "--out", "/tmp/opencode/regions",
-                    "产物目录（相对路径按工程根展开；跨臂共用同一份标签就放同一个目录）",
-                    FlagKind::String },
-                FlagSpec{ "--tag", "",
-                    "产物名里的 <tag>；留空 = 取机位名（--pose-from 时取 manifest 上两级的目录名）",
-                    FlagKind::String },
-                FlagSpec{ "--passes", "2",
-                    "同一位姿起**几次独立引擎进程**做确定性自证（第 1↔2 遍比 object_id 像素、"
-                    "labels .bin 字节、非零标签像素数三样；不同就 rc=1）",
-                    FlagKind::Number },
-            },
+            "按材质分割的标签图 + 区域清单（objectID → glb 材质名 → 规则表），并可按臂目录出"
+            "「材质类 × 距离带 × 三级阶梯」的区域画质表（`--capture` 采附件 / `--labels` 出表）",
+            std::move(flags),
             {
                 "补的是哪一格：`region_metric.{h,cpp}` 能按掩膜量面内细节 / 低频斑驳 / 火点，但"
                 "**不生产掩膜**——此前每批都要在 /tmp 里现写一份 Python 去圈「湿面那块」「门洞"
@@ -84,8 +196,25 @@ std::vector<SubcommandSpec> regionSpecs()
                 "（容差 1e-4 m）。理由同 `rtgi-dolly`：交付 camera.lua 自己写着「target 仅"
                 " trackball 消费」，fps 模式下 lua 那份只钉住位置、朝向仍是出厂默认——不读回就会"
                 " 拿一幅错取景的图出一张看起来正常的区域表。",
-                "退出码：2 = 用法（--pose-from 与 --camera 没二选一）；3 = 读不到 manifest / 缺"
-                " camera 块 / 规则表不合法 / 引擎侧失败；1 = 确定性或结构线不成立。",
+                "`--capture` 采的是**臂目录**：`<out>/<tag>/frame<N>/{manifest.json, raw_*.bin, "
+                "raw_*.png}`（六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚 "
+                "rtgi_fixed/rtgi_diffuse/rtgi_diffuse_full）。配置 = 交付副本 + `rtgi.enabled`"
+                "/`rtgi.realtime` 两枚门，其余一律不动（**不是**夜景档，也不是合成 profile）。"
+                "`/readback` 没有 `start_frame` 闸门 ⟹ 落帧是实况值：目录名 `frame<N>` 读作「N 帧"
+                "时域历史的采样点」，真实落帧落在 manifest 的 `frame` 与 `capture.txt`；落帧早于"
+                "或晚于请求帧号超过 64 帧都**抛**，不静默改目录名（口径全文 → `regions_capture.cpp`"
+                " 头注）。",
+                "`--labels` 出的表 = 材质类 × 距离带（near/mid/far）× 三级阶梯：每行给 mask_px、"
+                "share、mean_luma、DCR_rms/med、块 32 std 的 mean/p99/max、火点 p99.9/max/#>1/#>2"
+                "/#>4/over_top，三档并排。距离带按**本帧** gbuffer_position 的有效几何像素取三分位"
+                "（相机到像素世界坐标的欧氏距离，先加 renderOrigin 搬回绝对层），三档共用一份切点，"
+                "阈值写进 JSON 的 `bands` 段；区域行只出占屏 ≥0.5% 的，其余照算照落 JSON 并标 "
+                "`below_floor`。半分辨率那两列的半径是 (1,2)、交付列是 (1,4)——**两列绝对值不可比**，"
+                "跨表衔接要先重采样（`region_metric.h`「域与网格」）。",
+                "退出码：2 = 用法（--pose-from 与 --camera 没二选一 / --labels 与 --arm 缺一 / "
+                "--band-thresholds 或 --frames 写坏）；3 = 读不到 manifest、缺帧目录、六件附件不齐、"
+                "标签图与这一帧的取景或尺寸对不上、引擎侧失败；1 = `--build-labels` 的确定性或"
+                "结构线不成立（出表模式**不裁决画质**，所以没有 1）。",
             },
             false,
             "",

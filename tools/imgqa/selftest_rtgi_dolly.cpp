@@ -227,6 +227,19 @@ void checkDollyRampAndLag(Checker& c)
             std::isnan(floorEdge.ratio) && floorEdge.lag == 4.0 && floorEdge.signal > 0.0);
         c.chk("rtgi-dolly·尺寸不齐 → 抛（逐像素差没有定义，不能静默出数）",
             throwsStd([&] { (void)rtgiLagStat(k, constLuma(8, 6, 1.0), k); }));
+        // 2026-11-16 给本算子加了 `mask` 参数（`regions --labels --motion dolly` 要逐区域的
+        // 滞后比）。加参数的那句「既有调用点没传 ⟹ 读数不变」不许只是说法：满掩膜与不传掩膜
+        // 必须逐位相同，尺寸不符必须抛。
+        cv::Mat allOn = cv::Mat::zeros(12, 16, CV_8UC1);
+        allOn.setTo(255);
+        const RtgiLagStat masked = rtgiLagStat(up, k, constLuma(16, 12, 80.0), 0.05, allOn);
+        const RtgiLagStat plain = rtgiLagStat(up, k, constLuma(16, 12, 80.0));
+        c.chk("rtgi-dolly·掩膜参数：满掩膜与不传掩膜的 lag/signal/ratio 逐位相同（默认空 = 旧行为"
+              "⟹ 没传掩膜的既有调用点读数不变）",
+            masked.lag == plain.lag && masked.signal == plain.signal && masked.ratio == plain.ratio,
+            std::to_string(masked.signal) + "/" + std::to_string(plain.signal));
+        c.chk("rtgi-dolly·掩膜尺寸与图不符 = 抛（分子分母会各自切一块像素而两个数照样好看）",
+            throwsStd([&] { (void)rtgiLagStat(up, k, k, 0.05, cv::Mat::zeros(6, 8, CV_8UC1)); }));
     }
 }
 

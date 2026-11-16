@@ -553,6 +553,13 @@ void checkRegionsAll(Checker& c)
     checkRegionsUnmeasurable(c);
     checkRegionsGridAndParams(c);
     checkRegionsOidMapping(c);
+    // `regions --capture` / `--labels` 新增的三层：`raw_view` / `region_bands` / `region_table`
+    // 的闭式自检（含与 OpenCV half 解码的全量对拍），以及 `--motion dolly` 那条动态腿
+    // （`selftest_region_motion.cpp`）。先例 = 同族的 `checkRtgiDollyAll` 由
+    // `checkRtgiMotionAll` 调用：`cmdSelftest` 已正好 120 代码行上限，再加一条就出界。
+    checkRegionGeomAll(c);
+    checkRegionTableAll(c);
+    checkRegionMotionAll(c);
 }
 
 }  // namespace RGL::imgqa
