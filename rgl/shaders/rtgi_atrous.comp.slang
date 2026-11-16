@@ -120,7 +120,7 @@ import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// 布局 = 9 个 4B 槽、零 padding、36B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
 struct RtgiAtrousPush
 {
@@ -150,9 +150,9 @@ struct RtgiAtrousPush
                             // σ_l 要不要吃**逐像素历史长度** `g_len.r`（尺度档，判点全文见文件头
                             // 「亮度 × 方差」那一条）：
                             //  0 = 尺度恒 **1.0**，且**一次都不 `Load` `g_len`** ⟹ **legacy 尾与
-                            //     出厂档恒在这一档**：σ_l = `kSigmaLumaKLegacy`·sqrt(var) + eps，
+                            //     出厂档恒在这一档**：σ_l = `push.sigmaLumaK`·sqrt(var) + eps，
                             //     与本刀之前逐字节同（三枚门关截图锚的前提）；
-                            //  1 = σ_l = `kSigmaLumaKLegacy`·sqrt(var)·(1/√max(A,1)) + eps，
+                            //  1 = σ_l = `push.sigmaLumaK`·sqrt(var)·(1/√max(A,1)) + eps，
                             //     A = `rtgi_nrd_len.r`（1..12）⟹ nrd 尾（`rtgi.nrd_shape` 开）。
                             // 为什么这一位**必须**留着（2026-11-16 上一批立、本批沿用）：本 pass 三轮
                             // **门关档也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 =
@@ -170,8 +170,20 @@ struct RtgiAtrousPush
                             // ⚠ 本位的语义在 2026-11-16 换过一次：上一批它是"吃 0.25 还是吃 1.0"，
                             //    本批 0.25 被逐像素 `1/√A` 取代并**删除**（同一个物理量不许留两份
                             //    真相）。读数与推导 → `docs/nrd_shape_plan.md` §6.1.0.17 / §6.1.0.18。
-                            // 布局承重：仍是第 8 格、4B、32B 零 padding（与上一格 `copyOnly` 同宽、
+                            // 布局承重：仍是第 8 格、4B、零 padding（与上一格 `copyOnly` 同宽、
                             // 相邻、都是语义位 ⟹ 串一位 = 把"拷贝档"当"σ_l 档"用，画面照动）。
+    float sigmaLumaK;    // σ_l 的**亮度系数** K（配置 `rtgi.denoise.sigma_luma`，出厂 **1.0**）。
+                         // σ_l = `push.sigmaLumaK` · sqrt(亮度加权 var) · 尺度 + `kSigmaLumaEps`，
+                         // 尺度那一支由上面的 `lumaSigmaCalibrated` 选（门关恒 1.0）。
+                         // 🔴 2026-11-17 之前它是本文件的 `static const float kSigmaLumaKLegacy = 1.0`
+                         //   （**两档共用**同一个 K，差别只在乘不乘 `1/√A`）。搬进 push 的理由与另三枚
+                         //   同：它是这个尾上能脱离图拓扑单独商量的数值，留在 shader 里 = 每次扫档都要
+                         //   `just reflect` + 重编译。出厂值 1.0 ⟹ `1.0 * x` 逐位 = `x` ⟹ 三枚门关
+                         //   逐位锚不动（这条是硬验收）。
+                         // ⚠ 它**不是** σ_l 本身，是 σ_l 的**倍率**：真正的 σ_l 还带 sqrt(var) 与尺度，
+                         //   字段名因此带 K 后缀（叫 `sigmaLuma` 会被读成"可以直接给一个绝对数"）。
+                         //   值域（> 0 且有限）在解析期点名拒绝，判点 = `runtime_config:failfast`
+                         //   的 `readRtgiDenoiseBlock`；本文件不夹、不兜底（同一判据两份真相）。
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_m1;
@@ -194,12 +206,15 @@ static const float kSigmaDepth = 0.001;
 // σ_n：法向项，吃 (1 − n·n)。0.05 ≈ 18°（cos 0.95）——GI 是低频量，比 SSR 的法向容差宽一档
 // 是应该的；真正的硬边由深度项兜住。
 static const float kSigmaNormal = 0.05;
-// σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 与尺度按"哪条尾"分两档**（`push.lumaSigmaCalibrated`
-// 选，唯一决定点在节点体 `atrousLumaSigmaCalibrated` + `rtgiAtrousLenName`）：
-//  · 门关（legacy 尾与出厂档）= `kSigmaLumaKLegacy` = 1.0、尺度 **1.0**，**且一次都不读 `g_len`**
+// σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 从 push 来（配置 `rtgi.denoise.sigma_luma`，出厂
+// 1.0，唯一声明处 = `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按
+// "哪条尾"分两档**（`push.lumaSigmaCalibrated` 选，唯一决定点在节点体 `atrousLumaSigmaCalibrated`
+// + `rtgiAtrousLenName`）：
+//  · 门关（legacy 尾与出厂档）= `push.sigmaLumaK`（出厂 1.0）× 尺度 **1.0**，**且一次都不读 `g_len`**
 //    ——这一档与本刀之前逐字节同（SVGF 一脉"按标准差开范围"的整数倍起步，当初的判断是"宁可边缘
 //    欠平滑，不要过平滑把读数读成糊得对"）。
-//  · 门开（nrd 尾）= `kSigmaLumaKLegacy` × 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`（1..12）。
+//  · 门开（nrd 尾）= `push.sigmaLumaK` × 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`（1..12，
+//    上限由配置 `rtgi.denoise.slow_history` 给）。
 // 🔴 **为什么是 1/√A，而不是一个全局常数**（2026-11-16 本刀；上一批那个 0.25 已被本式**取代并删除**）：
 //    σ_l 要量的是"喂进本 pass 的这张图自己还剩多少起伏"。`sqrt(max(0, m2 − m1²))` 量到的是
 //    **单样本**散布 σ_s（一帧一个样本的方差），而 `m1` 自己已经过了 A 帧时域复用 ⟹ 它的残余噪声
@@ -220,7 +235,10 @@ static const float kSigmaNormal = 0.05;
 //    交给实现细节（本 pass 的输出直接进交付图，同文件头「确定性」那节）。
 // eps = 1e-3（L 域，相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，
 // 只挡 NaN 与全零退化）。
-static const float kSigmaLumaKLegacy = 1.0;
+// ⚠ 这里**没有** K：2026-11-17 之前它曾是 `static const float kSigmaLumaKLegacy = 1.0`（两档共用
+//   同一个数），现在它是 push 字段 `sigmaLumaK` ← 配置 `rtgi.denoise.sigma_luma`（出厂 1.0）。
+//   搬走的不是"这一档好不好"的判断，而是"扫它要花一次重编译"的成本；出厂值逐字不变，
+//   三枚门关逐位锚因此不动（`1.0 * x` 逐位 = `x`）。值域判点在解析期，本文件不再兜底。
 static const float kSigmaLumaEps = 0.001;
 
 // Rec.709 亮度系数（与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的
@@ -277,7 +295,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     float lumaSigmaScale = 1.0;
     if (push.lumaSigmaCalibrated != 0u)
         lumaSigmaScale = 1.0 / sqrt(max(g_len.Load(int3(px, 0)).r, 1.0));
-    const float sigmaL = kSigmaLumaKLegacy * lumaSigmaScale * sqrt(dot(varC, kLumaCoef))
+    const float sigmaL = push.sigmaLumaK * lumaSigmaScale * sqrt(dot(varC, kLumaCoef))
         + kSigmaLumaEps;
     const float lumaC = dot(m1C.rgb, kLumaCoef);
 

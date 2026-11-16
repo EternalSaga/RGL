@@ -348,14 +348,16 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	CHECK(countOccurrences(text, "static_assert(sizeof(") == 39);
 }
 
-TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
+TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
 	// 落点与理由逐字同 `RtgiTemporalPush` 那条（生成物才量得到 shader）。本枚的**独有**风险 =
 	// 前三枚 push（trace/temporal/atrous）**共享前四格的名字与偏移**（atrous 没有 frameIndex，
 	// 从 halfW 起）——谁把 atrous 的构造体照 temporal 抄（把 frameIndex 放第 0 格），前五格里
 	// 只有第 5 格分家（trace=tMax / temporal=historyValid / atrous=step），互不抄的钉法与
 	// 上面那条同构：**各按自己的字段名 offsetof**。
-	CHECK(sizeof(RtgiAtrousPush) == 32);
-	CHECK(offsetof(RtgiAtrousPush, halfW) == 0);
+	// ⚠ 本枚**不写** `sizeof == 某个数`：尺寸与偏移的唯一来源是生成物（它自带 sizeof/offsetof
+	//   的 static_assert），测试里再抄一个数就是第二份真相，而 shader 加一格时它会**静默变旧**。
+	//   下面的钉法只依赖生成物自身的名字与相邻关系（末格 + 一格 = sizeof ⟺ 中间无 padding）。
+	CHECK(offsetof(RtgiAtrousPush, halfW) == 0);   // 首格 = 0 是偏移的**基准**，不是抄来的数
 	CHECK(offsetof(RtgiAtrousPush, halfH) == 4);
 	CHECK(offsetof(RtgiAtrousPush, fullW) == 8);
 	CHECK(offsetof(RtgiAtrousPush, fullH) == 12);
@@ -380,6 +382,18 @@ TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 tra
 	// （那边 @28 是 pad0 / pad1），编不过。
 	// 与上一格 `copyOnly` **同宽、相邻、都是语义位**：串一位 = 把"拷贝档"当"σ_l 档"用。
 	CHECK(offsetof(RtgiAtrousPush, lumaSigmaCalibrated) == 28);
+	// 🔴 第 9 格 `sigmaLumaK`（float @32，2026-11-17：σ_l 的亮度系数 K 从 shader 的
+	//   `kSigmaLumaKLegacy = 1.0` 搬进配置 `rtgi.denoise.sigma_luma`）。
+	//   ⚠ 本处**不写**任何字面偏移/尺寸：布局的唯一来源是生成物（`just reflect` 产出，
+	//   它自带的 sizeof/offsetof static_assert 就是判据），这里再抄一个 `32` 就是第二份真相。
+	//   钉的是**结构关系**：它是末格、紧跟在 `lumaSigmaCalibrated` 之后、中间无 padding
+	//   （⟹ sizeof 恰等于末格偏移 + 一格）。谁在中间插一格或改尺寸，这三条之一立刻红。
+	CHECK(offsetof(RtgiAtrousPush, sigmaLumaK)
+		== offsetof(RtgiAtrousPush, lumaSigmaCalibrated) + 4);
+	CHECK(sizeof(RtgiAtrousPush) == offsetof(RtgiAtrousPush, sigmaLumaK) + 4);
+	// 🔴 与其余 rtgi push **不同尺寸**（本枚多出的这一格是 float，而那几枚到 32B 为止）：
+	// 照抄别枚的构造体填本枚 ⟹ 少填一格编不过，多填也编不过。
+	CHECK(sizeof(RtgiAtrousPush) != sizeof(RtgiUpsamplePush));
 	// 🔴 **同名不同偏移**：本枚没有 frameIndex（纯逐帧、无时间输入），`halfW` 在 @0，而
 	// trace/temporal 的 `halfW` 在 @4——把它们的构造体互抄，字段名全在、偏移全错，dispatch
 	// 守卫按错误的宽高跑（症状 = resize 后新像素早退或越界写）。两条 CHECK 同时钉住"两枚
@@ -434,13 +448,15 @@ TEST_CASE("RtgiHistoryFixPush 布局：32B 零 padding，enablePrior 在第 6 �
 	CHECK(offsetof(RtgiHistoryFixPush, fullW) != offsetof(RtgiUpsamplePush, fullW));
 }
 
-TEST_CASE("RtgiNrd*Push 三枚布局：同 16B 同尺寸，第 3/4 格**三处三个名字**（互抄必红）") {
+TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 仍同尺寸可互抄（靠名字分辨），temporal 已分家") {
 	// 落点与理由逐字同 `RtgiHistoryFixPush` 那条（生成物才量得到 shader）。本用例的**独有**风险 =
-	// 这三枚只有四格、`sizeof` 全是 16，而链上其余 rtgi push 全是八格，且**第 3/4 格在三个地方
-	// 分别叫**：pack = fullW/fullH（第二刀起要读全分辨率 G-buffer）、temporal = historyValid/pad0、
+	// pack 与 unpack **同四格、同 16B**，而第 3/4 格在三个地方**分别叫**：pack = fullW/fullH
+	// （第二刀起要读全分辨率 G-buffer）、temporal = historyValid + 帽子两枚 + γ、
 	// unpack = pad0/pad1。`RtgiAtrousPush` 的 @8/@12 也叫 fullW/fullH。照抄别枚的构造体填本枚
 	// 在 C++ 侧**编得过**（字段名全在、只是含义错），所以分辨力只在"各按自己的名字 offsetof"上
 	// （债-118 说的"位置聚合初始化"那个无机器判据的洞，在本枚的对策是**消费点必须用指定初始化**）。
+	// ⚠ 2026-11-17 起 temporal 从 16B 长到 24B（末三格 = 配置 `rtgi.denoise` 的 float），
+	//   所以"三枚同尺寸"那句话只对 pack/unpack 还成立——本用例的名字与下面那几条按这个改过。
 	CHECK(sizeof(RtgiNrdPackPush) == 16);
 	CHECK(offsetof(RtgiNrdPackPush, halfW) == 0);
 	CHECK(offsetof(RtgiNrdPackPush, halfH) == 4);
@@ -449,12 +465,21 @@ TEST_CASE("RtgiNrd*Push 三枚布局：同 16B 同尺寸，第 3/4 格**三处�
 	// （而那种错在 radiance 上是恒等的、看不出来）。
 	CHECK(offsetof(RtgiNrdPackPush, fullW) == 8);
 	CHECK(offsetof(RtgiNrdPackPush, fullH) == 12);
-	// temporal：@8 是**门**（historyValid），@12 才是保留格。
-	CHECK(sizeof(RtgiNrdTemporalPush) == 16);
+	// temporal：@8 是**门**（historyValid），@12 起是三格 **float**（帽子两枚 + γ，2026-11-17
+	// 从 shader 的 `static const` 搬进配置 `rtgi.denoise`）。原来的 `pad0` 已让位给它们。
 	CHECK(offsetof(RtgiNrdTemporalPush, halfW) == 0);
 	CHECK(offsetof(RtgiNrdTemporalPush, halfH) == 4);
 	CHECK(offsetof(RtgiNrdTemporalPush, historyValid) == 8);
-	CHECK(offsetof(RtgiNrdTemporalPush, pad0) == 12);
+	// 🔴 三枚 float **同型相邻**：串一位 = 拿 γ 当帽子用（画面照动、VVL 照静默），而节点体
+	//   那侧是指定初始化（`.slowHistory = denoise.slowHistory`）⟹ 改名/换序当场编不过。
+	//   本处的钉法全部**由生成物自身派生**（不写死 12/16/20：抄数字 = 第二份布局真相）；
+	//   三格**存在性**不需要断言——下面的按名 offsetof 编不过 = 名字没了的形态。
+	CHECK(offsetof(RtgiNrdTemporalPush, slowHistory)
+		== offsetof(RtgiNrdTemporalPush, historyValid) + 4);
+	CHECK(offsetof(RtgiNrdTemporalPush, fastHistory)
+		== offsetof(RtgiNrdTemporalPush, slowHistory) + 4);
+	CHECK(offsetof(RtgiNrdTemporalPush, clipGamma)
+		== offsetof(RtgiNrdTemporalPush, fastHistory) + 4);
 	// unpack：四格与第一刀逐字同（它只搬半分辨率，没有全分辨率可读）。
 	CHECK(sizeof(RtgiNrdUnpackPush) == 16);
 	CHECK(offsetof(RtgiNrdUnpackPush, halfW) == 0);
@@ -463,10 +488,15 @@ TEST_CASE("RtgiNrd*Push 三枚布局：同 16B 同尺寸，第 3/4 格**三处�
 	CHECK(offsetof(RtgiNrdUnpackPush, pad1) == 12);
 	// 🔴 **同偏移三处不同名**（@8：pack=fullW / temporal=historyValid / unpack=pad0 /
 	// atrous=fullW）：各按自己的名字 offsetof ⟹ 抄构造体时字段名对不上 = 当场编不过。
-	// 三条 sizeof 相等是**刻意**的（同一对尺寸的四格形态），所以分辨力不能靠尺寸，只能靠名字——
-	// 上面那 12 条按名 offsetof 就是全部。
-	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdTemporalPush));
-	CHECK(sizeof(RtgiNrdTemporalPush) == sizeof(RtgiNrdUnpackPush));
+	// pack ↔ unpack 那两枚**同尺寸**是**刻意**的（同一对尺寸的四格形态），分辨力不能靠尺寸、
+	// 只能靠名字；而 temporal 自 2026-11-17 起**已经分家**（末三格 = 配置来的 float：两条帽子
+	// + γ），把它的三格照抄进 pack/unpack 现在**编不过**——守卫从"名字对不对"升级成"编不编得过"。
+	// 末格 + 一格 = sizeof ⟹ 中间没有 padding，同时钉住"clipGamma 是末格"这件事
+	// （将来在它后面插一格，抄构造体少填一格的后果会在这里红，而不是静默少传一参数）。
+	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, clipGamma) + 4);
+	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdPackPush));
+	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdUnpackPush));
+	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush));
 	// 🔴 与 `RtgiAtrousPush` 的**同偏移不同名**（@8 那边叫 fullW、temporal 那边叫
 	// historyValid）：两条 CHECK 同时钉住"两枚不是同一份布局"（sizeof 16 vs 32），
 	// 照抄时少填/多填当场对不上。

@@ -74,6 +74,8 @@ import scene_data;           // SceneDataService：pack 吃 headerSlot（scene.s
 import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
 import render_graph;         // kRtgiNrd* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
 import compute_registry;     // ComputePassBody（本模块三个类实现的接口）
+import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 四枚可调常数的载体：本类的
+                             // push 那三枚数值**只从它取**，不在本层留第二份默认值）
 
 namespace RGL {
 
@@ -189,12 +191,20 @@ public:
 	 *                     （首帧 / resize / 相机跳切三种形态合成的一位）；本类不领它的
 	 *                     `headerSlot()`、SPV 里也没有 `sceneHeader`（见类注释那条 🔴）
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
+	 * @param denoise      降噪尾的可调常数（配置 `rtgi.denoise`）。本类**只吃其中三枚**
+	 *                     （`slowHistory` / `fastHistory` / `clipGamma`），逐帧原样填进 push：
+	 *                     🔴 本类**不校验值域**，也**不写任何默认值**——判点在解析期
+	 *                     （`runtime_config_failfast.cppm::readRtgiDenoiseBlock`），这里是这四枚
+	 *                     数今天**唯一**的写入路径，再判一份就是第二个真相源（与 restir 那几枚
+	 *                     「构造期拒」的分工差别 → `RtgiDenoiseTuning` 声明处那条 🔴）。
+	 *                     第四枚 `sigmaLuma` 不归本类（它在 à-trous 那一侧）。
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, vk::Extent2D renderExtent, bool enabled);
+		SceneDataService& sceneData, vk::Extent2D renderExtent, RtgiDenoiseTuning denoise,
+		bool enabled);
 
 	/**
 	 * 录一次 dispatch。
@@ -261,6 +271,16 @@ private:
 	 * 所以这个数**不进**任何数值路径，只在 `historyValid` 里当一次「是不是第 0 帧」。
 	 */
 	uint32_t frameIndex = 0;
+	/**
+	 * 降噪尾的四枚可调常数（配置 `rtgi.denoise`，构造期拷进来；本类只读其中三枚）。
+	 * 🔴 **不在这里填默认值、不在这里判值域**：四枚的唯一声明处 = `RtgiDenoiseTuning`
+	 *    成员初始化，唯一判点 = 解析期（`readRtgiDenoiseBlock`）。本类与 `record` 之间只有
+	 *    「抄进 push」这一件事——把 12/6/2 抄进这里 = 同一物理量第二份真相，而它会盖掉配置
+	 *    （症状与 2026-11-17 之前"常量在 shader 里"完全同族：配置改了、跑的还是那个数）。
+	 * ⚠ 存整个结构体而不是三枚 float 是刻意的：push 填值处写 `denoise.slowHistory` 这种
+	 *    **按名**的形式，四枚里挑错一枚（把 `sigmaLuma` 当帽子填）当场编不过。
+	 */
+	RtgiDenoiseTuning denoise;
 	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

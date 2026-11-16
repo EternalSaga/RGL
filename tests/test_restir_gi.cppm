@@ -202,7 +202,9 @@ module;
  *   · 有效位改吃本帧的 `g0.w` / 用带采样器的 `Sample` 代替邻域 `Load` → ④ 红
  *   · 闸门从 `nrdChanStatsAdd` 内部挪到调用点的 `continue` → ④ 红（删掉判断时探针不会红）
  *   · `kFastClipRadius` 写 0 / 写死循环的一个界 / 改成裸字面量 / 改档不重测 → ⑤ 红
- *   · `kFastClipGamma` 从 2.0 挪档，或从 shape 挪进 temporal → ⑤ 红（后者 = 探针失去被测物）
+ *   · 产品侧的 γ 想变回**编译期常量**（temporal 里出现具名 γ 常量、或 shape 里重新出现
+ *     `kFastClipGamma`）→ ⑤ 红（2026-11-17 起产品的 γ 只有一个来源 = 配置 → push；
+ *     shape 里那份同值的数是第二份真相，而"探针钉住产品档"那句话会跟着变成假话）
  *   · 二阶矩那条 lerp 改吃 `hClamped` → ⑥ 红（m2 被自己钳小 ⟹ p99 掺两件事）
  *   · 只有一条历史在跑（快历史那条递推被删 / `alphaFast` 写成常数）→ ⑦ 红
  *     （删掉递推 ⟹ 快历史每帧 = cur ⟹ 界回到"本帧 3×3 邻域统计"= 精确复发旧盒，而绑定面全绿）
@@ -4597,7 +4599,7 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 
 	// ① **统计与钳位都在 lerp 之前**（钳在混之后 = 第二条递推：每帧被界拽一次又被累积拽一次）。
 	const size_t statsNew = temporal.find("nrdChanStatsNew()");
-	const size_t statsClip = temporal.find("nrdChanStatsClip(fastStats, h.rgb, kFastClipGamma)");
+	const size_t statsClip = temporal.find("nrdChanStatsClip(fastStats, h.rgb, push.clipGamma)");
 	const size_t lerpM1 = temporal.find("accum.rgb = lerp(cur, hClamped, 1.0 - alpha);");
 	REQUIRE(statsNew != std::string::npos);
 	REQUIRE(statsClip != std::string::npos);
@@ -4715,16 +4717,30 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 	// 循环的两个界都吃它（写死任一半 = 半边邻域，σ 变小而读数看不出来）：
 	// 1 处声明 + 两条循环各 2 处（下界 + 上界）= 5。
 	CHECK(countAll(temporal, "kFastClipRadius") == 5);
-	// γ 那档必须是 2.0（§4.1 的"1..3 可调，先 2"），且**住在 shape**（它是 clip 那条算式自带的
-	// 一档，探针要能钉住"产品取的是哪一档"；住在 temporal 里探针就拿不到）。
-	const std::string gammaLine = lineWithToken(shape, "kFastClipGamma");
-	REQUIRE_MESSAGE(gammaLine.find("static const float kFastClipGamma") != std::string::npos,
-		"kFastClipGamma 不再是 shape 里的具名 float 常量（挪进入口单元 = 探针失去被测物）：" << gammaLine);
-	double gamma = 0.0;
-	REQUIRE_MESSAGE(slangNum(shape, "kFastClipGamma", gamma), "读不出 kFastClipGamma：" << gammaLine);
-	CHECK_MESSAGE(gamma == 2.0,
-		"kFastClipGamma 不是 2.0（§4.1 的先取档；改它就同时改了界宽 = 第二个自由度）：" << gammaLine);
-	CHECK(temporal.find("kFastClipGamma") != std::string::npos);
+	// 🔴 **γ 侧的反向半边（2026-11-17 本刀改口径）**：产品的 γ 只能从 push 进来。
+	//    旧的写法是 shape 里一枚 `static const float kFastClipGamma = 2.0`，产品与探针**共用**它；
+	//    搬进配置之后如果那枚常量还留着（或换名留在 temporal 里），就是同一个物理量两个数——
+	//    而且"探针钉住了产品取的档"这句话会静默变成假话（探针钉的是自己那份）。
+	//    三条判据各管一个方向：① 上面那条钉"产品真的读 push.clipGamma"；② 这里钉"两份编译期
+	//    常量都不许在场"；③ 下面钉"探针仍然有一份**具名**档"（写成字面量 = 改期望值不用改代码）。
+	CHECK_MESSAGE(shape.find("kFastClipGamma") == std::string::npos,
+		"shape 里又出现了产品侧的 γ 常量（配置 → push 之外多了一份真相）");
+	CHECK_MESSAGE(temporal.find("kFastClipGamma") == std::string::npos,
+		"temporal 里出现了具名 γ 常量（界宽必须吃 push.clipGamma，探针才能各钉各的档）");
+	CHECK_MESSAGE(temporal.find("clipGamma") != std::string::npos,
+		"temporal 不再读 push.clipGamma（γ 整条退回编译期 ⟹ 扫一档要重编译一次）");
+	const std::string probe = stripComments(readRepoFile("tests/shaders/restir_gi_algebra.comp.slang"));
+	REQUIRE_MESSAGE(!probe.empty(), "读不到探针 shader（下面两条会在空串上恒真）");
+	const std::string probeGammaLine = lineWithToken(probe, "kProbeClipGamma =");
+	REQUIRE_MESSAGE(probeGammaLine.find("static const float kProbeClipGamma") != std::string::npos,
+		"探针的 γ 档不再是具名 float 常量（写成裸字面量 = 改期望值不需要改任何判据）：" << probeGammaLine);
+	double probeGamma = 0.0;
+	REQUIRE_MESSAGE(slangNum(probe, "kProbeClipGamma", probeGamma),
+		"读不出探针的 γ 档（仪器坏了，不是被测物坏了）：" << probeGammaLine);
+	// ⚠ 这里钉的是**探针那份**；出厂配置档与它相等由 `tests/test_restir_gi_algebra.cppm` 的
+	//   `kTestFastClipGammaDefault == RuntimeConfig{}.rtgiDenoise.clipGamma` 对账（两半缺一
+	//   都有洞：只钉探针 ⟹ 出厂档漂了没人响；只钉配置 ⟹ 探针测的档与出厂档不是一回事）。
+	CHECK_MESSAGE(probeGamma == 2.0, "探针的 γ 档不再是 2.0（op22 ⑤ 的期望值要同步）：" << probeGammaLine);
 
 	// ⑥ **二阶矩那条不许吃钳位后的历史**：m2 跟着钳 = `var = m2 − m1²` 被自己钳小，
 	//    p99 的读数就掺两件事（A 刀起就是这一条，M2 换了界的来源，理由一个字没变）。
@@ -4738,14 +4754,22 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 	//    这一组钉的是"快历史真的在跑"，而不只是"那张图被申领导入了"：删掉递推那一行 → 快历史
 	//    每帧等于 cur ⟹ 界 = 本帧 3×3 的邻域统计 ⟹ **精确回到 §1.3 判死的旧盒**，而绑定的 13 条
 	//    全在、图侧全合法、只有这批锚点会红。（这不是假想：⑨ 的反向半边看不到它，因为名字全换了。）
-	// 帽子 = 12（M2b 2026-11-16 实测从 32 收回来：噪声余量只剩 0.12× 而 lag/DCR 都变差）。
-	// ⚠ 这条钉的是**档位本身**，不是"越大越好"：读到 32.0 = 有人把帽子放回去而没重测读数。
-	CHECK(lineWithToken(temporal, "kMaxHistoryLength =").find("12.0;") != std::string::npos);
-	CHECK(lineWithToken(temporal, "kMaxFastHistoryLength =").find("6.0;") != std::string::npos);
-	CHECK(temporal.find("const float fastLen = min(fastPrev.a + 1.0, kMaxFastHistoryLength);")
+	// 帽子 = 12 / 6 两档（M2b 2026-11-16 实测从 32 收回来的那两个数）。2026-11-17 起它们**住在
+	// 配置**（`rtgi.denoise.slow_history` / `fast_history` → push），所以本处只钉两件事：
+	//  ① shader 真的吃 push 那两格（读不到 = 值进不来、扫档无效）；
+	//  ② shader 里**不许**再留一份具名帽子常量：`kMaxHistoryLength` / `kMaxFastHistoryLength`
+	//     必须整条缺席。留着的后果与本仓已记的那条同族（配置写 4、shader 里还是 12，
+	//     而"哪个生效"没有任何地方说过），且它就是"改 shader 才能扫一档"那个成本的本体。
+	// ⚠ **档位本身**（12 与 6 这两个数）不在这里钉：由 `tests/test_scene_config.cppm` 的
+	//   「rtgi.denoise」那条钉成员默认，并与 `configs/runtime.lua` 里**实际写出的**那四行逐字段
+	//   对账。这里再抄一份 12.0 = 第三个副本（本项目哲学第 1 条点名的形态）。
+	for (std::string_view banned : {"kMaxHistoryLength", "kMaxFastHistoryLength"})
+		CHECK_MESSAGE(temporal.find(banned) == std::string::npos,
+			"shader 里还留着帽子常量（配置 → push 之外的第二份真相）：" << banned);
+	CHECK(temporal.find("const float fastLen = min(fastPrev.a + 1.0, push.fastHistory);")
 		!= std::string::npos);
 	CHECK(temporal.find("const float alphaFast = 1.0 / fastLen;") != std::string::npos);
-	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, kMaxHistoryLength);")
+	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, push.slowHistory);")
 		!= std::string::npos);
 	// 🔴 **线性累积**：alpha 就是 `1/帧数`，`max(alphaBase, …)` 那层必须整条退场。
 	//    它回来了就等于稳态又被钳回 0.1（`1/32 < 0.1`），双速只剩"多一张图"的成本。
@@ -4794,6 +4818,100 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 		CHECK_MESSAGE(goneTemporal, "旧邻域盒在 temporal 里回来了：" << banned);
 		CHECK_MESSAGE(goneShape, "旧邻域盒在 shape 里残留（dead code 带着一条绿的探针）：" << banned);
 	}
+}
+
+// ── 降噪尾四枚**可调常数**的接线源树契约（2026-11-17：shader 编译期 → Lua 配置 → push）────────
+//
+// ## 这一族要回答的问题与 M2 那批不同
+//
+// M2 那批钉的是"机制对不对"（界来自谁、钳在 lerp 之前）。本批一个算式都没改，改的是**数从哪来**：
+// 四枚常数（两条帽子 / γ / σ_l 的 K）从 `.slang` 里的 `static const` 搬进
+// `configs/runtime.lua` 的 `rtgi.denoise` 块，经 `RuntimeConfig` → 装配层 → 节点体 → push 进 shader。
+// ⟹ 它的**全部风险都是接线**：任何一格接错，画面照动、VVL 照静默、编译照过，而扫参表里那一列
+// 读的是默认档（"这一档看不出变化"与"旋钮根本没接上"两种事实**同形**）。本文件反复处理的就是
+// 这一族，所以判据的形状也照旧：源树钉接线，运行期钉生效（阳性锚点 → 任务报告里的 raw 读回，
+// 设备级探针钉算式）。
+//
+// ## 四份来源必须各自钉住"只有一份"
+//
+//  ① shader 里不许留第二份常量（`kMaxHistoryLength` / `kMaxFastHistoryLength` /
+//     `kSigmaLumaKLegacy` / `kFastClipGamma` 整条缺席，见 M2 那节的 ⑤⑦ 与本节 ①）
+//  ② 节点体不许填默认数（只准抄成员）⟸ **本用例钉这两件**
+//  ③ 出厂 lua 写出的值 == C++ 成员默认（两份都在，而"哪个生效"从未说过 = 本仓点名的形态）
+//  ④ 键名只登记一处（`kRuntimeKeys`）+ 键表 ⊥ 解析器双向对账
+//     ⟸ ③④ **不在本用例**：③ 在 `tests/test_scene_config.cppm` 的「runtime_config：rtgi.denoise
+//     四枚」，④ 由既有的「债-11 runtime 覆盖率护栏」做（点分名走精确成员，子表在射程内）。
+//     同一根因在这里再喊一遍 = 影子真相源（本仓 `readMeshletBlock` 头注释点过名的形态）。
+//
+// ## 变异红线（逐条都是"改了谁会响"）
+//
+//  · push 填值处把 `denoise.X` 换成字面量 → ② 红
+//  · 节点体多写一份默认数（`denoise.slowHistory <= 1 ? 12 : …` 这类"兜底"）→ ② 红
+//  · 出厂 lua 把某枚改成别的值而 C++ 默认不动（或反之）、或把那一行整行删掉 → 红点在
+//    `test_scene_config.cppm` 的「rtgi.denoise 四枚」（本用例不重复钉，见上面 ③④ 那条分工）
+//  · shader 里把任一数值改回 `static const`（哪怕同时还在读 push）→ ① 红
+//  · 键表少登记一枚 → 既有覆盖率护栏红（不在本用例）
+TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	const std::string dnImpl = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
+	for (const std::pair<std::string_view, const std::string&> f :
+		{std::pair<std::string_view, const std::string&>{"temporal", temporal},
+		 {"atrous", atrous}, {"shape", shape}, {"rtgi_nrd_impl", nrdImpl},
+		 {"rtgi_realtime_denoise", dnImpl}}) {
+		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
+	}
+
+	// ① **shader 侧零第二份常量**：四枚搬走之后，那四个旧常数名在两份 shader 与 shape 里
+	//    都不许再出现（注释由 stripComments 剥掉，所以"已删除"那句解释不会被误判成在场）。
+	//    为什么四条都在三个文件里查而不是"各自的文件"：γ 那枚的旧家就在**另一个**文件（shape），
+	//    而"搬一半留一半"正是这一族最容易发生的样子。
+	for (std::string_view banned : {"kMaxHistoryLength", "kMaxFastHistoryLength",
+		 "kFastClipGamma", "kSigmaLumaKLegacy"}) {
+		CHECK_MESSAGE(temporal.find(banned) == std::string::npos,
+			"rtgi_nrd_temporal 里还留着搬走的常数：" << banned);
+		CHECK_MESSAGE(atrous.find(banned) == std::string::npos,
+			"rtgi_atrous 里还留着搬走的常数：" << banned);
+		CHECK_MESSAGE(shape.find(banned) == std::string::npos,
+			"rtgi_nrd_shape 里还留着搬走的常数（产品在 push，这里留一份同值的数 = 两份真相）：" << banned);
+	}
+	// 正向半边：四枚都**真的被读**（只判"旧常量没了"的话，删干净也全绿，而 push 那一格没人读
+	// = 配置改了画面不动，正是本批唯一的风险）。
+	CHECK_MESSAGE(temporal.find("min(fastPrev.a + 1.0, push.fastHistory)") != std::string::npos,
+		"快历史帽子没吃 push.fastHistory");
+	CHECK_MESSAGE(temporal.find(", push.slowHistory)") != std::string::npos,
+		"慢历史帽子没吃 push.slowHistory");
+	CHECK_MESSAGE(temporal.find("nrdChanStatsClip(fastStats, h.rgb, push.clipGamma)")
+		!= std::string::npos, "界宽没吃 push.clipGamma");
+	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("push.sigmaLumaK")
+		!= std::string::npos, "σ_l 的 K 没吃 push.sigmaLumaK（那一行退回了某个编译期数）");
+
+	// ② **节点体只抄不填**：四枚在两个 impl 分区里各只有**一个**出现点（push 构造体那一行），
+	//    且那一行的右边就是成员本身。数一旦出现在这两份文件里（`denoise.slowHistory <= 1.0f`
+	//    这类"兜底"、或 `RtgiDenoiseTuning{12.0f, …}`），下面两条之一必红。
+	for (std::string_view knob : {"slowHistory", "fastHistory", "clipGamma"}) {
+		const std::string field = "." + std::string{knob} + " = denoise." + std::string{knob};
+		CHECK_MESSAGE(countAll(nrdImpl, field) == 1,
+			"rtgi_nrd_impl 里 `" << field << "` 出现 "
+			<< countAll(nrdImpl, field) << " 次（须恰 1 = push 填值处；多出来 = 第二处写点）");
+	}
+	CHECK_MESSAGE(countAll(dnImpl, ".sigmaLumaK = denoise.sigmaLuma") == 1,
+		"rtgi_realtime_denoise 里 `.sigmaLumaK = denoise.sigmaLuma` 不是恰一处");
+	for (std::string_view file : {std::string_view{"rtgi_nrd_impl"},
+		 std::string_view{"rtgi_realtime_denoise"}}) {
+		const std::string& src = file == "rtgi_nrd_impl" ? nrdImpl : dnImpl;
+		CHECK_MESSAGE(src.find("RtgiDenoiseTuning{") == std::string::npos,
+			file << " 里凭空构造了一份调参（填数 = 第二份默认值真相源）");
+	}
+
+	// ③④ **出厂 lua == 成员默认** 与 **键表登记** 两条**不在这里**钉（用户 2026-11-17 补的硬约束
+	//    已落，但落点是 `tests/test_scene_config.cppm` 的「runtime_config：rtgi.denoise 四枚」：
+	//    那边把出厂 `configs/runtime.lua` 解析出来与空配置（= 成员默认）逐字段比，并顺着
+	//    `runtimeConfigKnownKeys()` 筛出的键名回查那四行是否真在场；键表 ⊥ 解析器的双向对账
+	//    则早已由既有的「债-11 runtime 覆盖率护栏」做掉。同一根因在这里再喊一遍 = 影子真相源
+	//    （本仓 `readMeshletBlock` 头注释点过名的形态），所以本用例只钉**接线**这两件。
 }
 
 
@@ -5076,6 +5194,10 @@ TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / �
 // ④ **legacy 不读 len**：全文只有一处 `g_len.Load`，而它在 push 位的 `if` **之后**、中间不跨 `}`；
 // ⑤ **0.25 不许回来**：`kSigmaLumaKCalib` 与 `0.25` 在剥注释的 shader 全文里都不许在场
 //    （上一批的全局标定值已被 ② 取代，留着 = 同一个物理量两份真相，项目哲学第 1 条）。
+//    ⚠ 2026-11-17 同一处又搬走一样东西：**K 本身**（旧名 `kSigmaLumaKLegacy = 1.0`）进了配置
+//    （`rtgi.denoise.sigma_luma` → push 的 `sigmaLumaK`）。本用例因此只钉「shader 里不许有 K 的
+//    具名常量」加上 ② 的「σ_l 那一行真的吃 push」；**那个数**（出厂 1.0）归
+//    `test_scene_config.cppm` 的成员默认与出厂 lua 对账钉。三处各钉一件，不重不漏。
 // 先例 = 上面「nrd 尾 M3 缩核源树契约」与「递归历史源树契约」；上一批（全局 0.25）的同名锚见
 // git 里的「σ_l 尺度标定源树契约」。
 TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来自 A / A=1 退化 1.0 / 门关不读 len / 0.25 不回来") {
@@ -5146,9 +5268,10 @@ TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来
 		"σ_l 的尺度不再吃 `g_len` 的 `.r`（逐像素历史长度被换成了某个常数/别的图）：" << scale);
 	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("lumaSigmaScale") != std::string::npos,
 		"σ_l 不再乘尺度（上面那行成了死代码，而 SPV 与锚都不会红）");
-	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("kSigmaLumaKLegacy")
+	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("push.sigmaLumaK")
 			!= std::string::npos,
-		"σ_l 丢了基准系数 K（legacy 档 = K·sqrt(var)，K 不在场等于同时改了两档）");
+		"σ_l 丢了基准系数 K（2026-11-17 起 K 只能从 push 来 = 配置 `rtgi.denoise.sigma_luma`；"
+		"这一行退成编译期数 ⟹ 两档一起被改，而门关逐位不变的前提没了）");
 
 	// ③ **A=1 退化成 1.0**：clamp 下界是字面 1.0，且门关档初值 1.0。
 	CHECK_MESSAGE(scale.find(", 1.0)") != std::string::npos,
@@ -5176,8 +5299,13 @@ TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来
 		"全局标定常数 kSigmaLumaKCalib 又回来了（它已被逐像素 1/√A 取代，留两份真相 = 项目哲学第 1 条）");
 	CHECK_MESSAGE(atrous.find("0.25") == std::string::npos,
 		"shader 里又出现了字面 0.25（尺度只能由 A 算出；要改尺度请改决定点与推导，不要在这里抄数）");
-	CHECK_MESSAGE(lineWithToken(atrous, "kSigmaLumaKLegacy =").find("= 1.0") != std::string::npos,
-		"legacy 档不再是 1.0（出厂档/legacy 尾的 σ_l 被改了，三枚门关逐位锚的前提没了）");
+	// ⚠ 本条在 2026-11-17 换过形态：原先钉的是 shader 里那枚 `kSigmaLumaKLegacy = 1.0`，而 K 已
+	//   搬进配置（`rtgi.denoise.sigma_luma` → push 的 `sigmaLumaK`）。在这里再钉一份"K = 1.0"
+	//   就是第三个副本（成员默认 + 出厂 lua 已经两份），所以本条只钉**「shader 里不许再有 K 的
+	//   具名常量」**；那个数本身归 `test_scene_config.cppm` 的「rtgi.denoise 四枚」与上面那条
+	//   接线源树契约管。正向半边（σ_l 那一行真的吃 push）在 ② 里。
+	CHECK_MESSAGE(atrous.find("kSigmaLumaKLegacy") == std::string::npos,
+		"K 的具名常量回到 shader 里了（配置 → push 之外多出一份真相；两档共乘的数不许有第二个家）");
 	CHECK_MESSAGE(lineWithToken(atrous, "g_len;").find("vk::binding(6, 0)") != std::string::npos,
 		"g_len 不再是 binding 6（改号要连节点体的映射表与 test_compute_bindings 的号锚一起改）");
 }

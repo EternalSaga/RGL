@@ -128,6 +128,17 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",
+	// 降噪尾的 **4 枚可调常数**（`rtgi.denoise` 块，2026-11-17）。🔴 表形态块的键口径 =
+	// 表名一条 + `表.子键` 各一条（`rtgi.grid` 确立的那条），少一条 = 该子键在未知键 lint 的
+	// 射程外（下钻只认键表声明过的点分前缀）。四枚的语义/档位来历/值域 → `RtgiDenoiseTuning`
+	// 声明处；解析与拒绝 → `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。
+	// ⚠ 本块**不受 `rtgi.nrd_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹
+	//   三枚门关逐位锚吃的是这四枚的默认值（改默认值 = 动锚）。
+	"rtgi.denoise",
+	"rtgi.denoise.slow_history",
+	"rtgi.denoise.fast_history",
+	"rtgi.denoise.clip_gamma",
+	"rtgi.denoise.sigma_luma",
 	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
 	"rtgi.nrd_external",
 	// ReSTIR DI 门（Stage 2 = 独立灯 buffer，默认 false；本刀无 shader 消费者）。
@@ -188,14 +199,22 @@ constexpr std::string_view kRuntimeKeys[]{
  * 开放 map 段（scene 的 deferred_styles：子键是用户自起的材质名，键表里没有）
  * 键表只有裸表名 ⟹ false ⟹ 不钻——「护栏喊错一次，以后所有 warn 都没人信」，规则
  * 自配置：键表没声明 `deferred_styles.` 就不报 `deferred_styles.xxx`。
- * @param block 顶层键名（候选块名）
+ * @param block 候选块名（**可以是两层的**，如 `rtgi.grid` / `rtgi.denoise`）
+ *
+ * 🔴 **判据是「有没有以 `块.` 打头的键」，不是「第一个点号之前等于块名」**（2026-11-17 修）：
+ * 旧写法对**两层**块名恒假 —— `declaresNestedKeys("rtgi.grid")` 时键表里那条
+ * `rtgi.grid.aabb_min` 的第一个点号前缀是 `rtgi` 而不是 `rtgi.grid` ⟹ 永不返回 true ⟹
+ * `collectPresentLevel` 里"再钻一层记 `块.子键.孙键`"那段（注释里明写着 `rtgi.grid` 是第一个
+ * 孙子级固定字段块）**从未执行过**。现场：把 `rtgi.grid` 里任何一行拼错，lint 一声不响。
+ * 本刀新增 `rtgi.denoise` 时给"块内拼错的键必须出 warn"写了一条阳性锚点，它红出来才抓到这条。
+ * 改成前缀匹配后，一层块的行为逐字不变（`"rtgi"` 对 `rtgi.` 前缀仍命中），只有两层块从
+ * "永不钻"变成"按深度上限钻"——即那条早已写在注释里的口径**真的生效**了。
  */
 bool declaresNestedKeys(std::string_view block) {
-	for (const auto& k : kRuntimeKeys) {
-		const auto dot = k.find('.');
-		if (dot != std::string_view::npos && k.substr(0, dot) == block)
+	const std::string prefix = std::string{block} + '.';
+	for (const auto& k : kRuntimeKeys)
+		if (k.rfind(prefix, 0) == 0)
 			return true;
-	}
 	return false;
 }
 

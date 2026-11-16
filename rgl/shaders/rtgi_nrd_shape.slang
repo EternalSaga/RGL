@@ -270,9 +270,12 @@ float nrdNormHitDist(float hitDist, float viewZ, float roughness)
 //     产品侧与设备探针（op22，被测就是这里）**必须吃同一份**，否则探针测的是测试自己抄的副本。
 //   · **采样形状**（3×3、越界折回 `[0, half-1]`、中心落在重投影点上、哪一格算"没有快历史"）
 //     = 只有那条 pass 知道（它吃 `g_historyFast` 与 `push.halfW`）⟹ 留在 temporal。
-// 🔴 所以半径（`kFastClipRadius`）**不在**这里、γ（`kFastClipGamma`）**在**这里：γ 是
-//   `nrdChanStatsClip` 这条算式自带的一档，探针要能钉住"产品到底取哪一档"；半径是采样面的事，
-//   钉它的判据只能读源文件文本（源树锚点）。
+// 🔴 所以半径（`kFastClipRadius`）**不在**这里；γ 也**不在**这里（2026-11-17 改口径）：它由
+//   **调用点**给 —— 产品侧传 push 的 `clipGamma`（配置 `rtgi.denoise.clip_gamma`，唯一声明处 =
+//   `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::clipGamma`），探针侧传它自己那份档
+//   （`tests/shaders/restir_gi_algebra.comp.slang::kProbeClipGamma`）。两侧**各有一份具名档**、
+//   不许并成一份（并 = 探针失去被测物，或产品的档变成 GPU 里的第二份真相），而把它们对在一起
+//   （"出厂档 = 2"）的判据在 CPU 侧。半径是采样面的事，钉它的判据只能读源文件文本（源树锚点）。
 //
 // ## 为什么仍然在 YCoCg 里钳（色空间的选择跟着"逐通道区间"走，不是沿用旧代码的习惯）
 //
@@ -288,13 +291,6 @@ struct NrdChanStats
     float3 sumSq;
     float  count;
 };
-
-/// 裁剪的**默认宽窄档** γ：界 = μ ± γ·σ。取 **2**（`docs/denoiser_mechanism_spec.md` §4.1
-/// 的"1..3 可调，先 2"）。
-/// 🔴 这一档**只改界的多宽**，不改"混多少"（那是 `alpha`），所以它与时域权重是两个正交的自由度
-///    ——与旧盒那枚 `kAabbGamma` 同一个理由。⚠ §4.5 预登记的处置：若消融显示"裁剪方向对但
-///    太松"，先把 γ 从 2 降到 1 再判，不要去动 alpha。
-static const float kFastClipGamma = 2.0;
 
 /// 空统计（累加的起点）。count = 0 ⟹ `nrdChanStatsClip` **不钳**（见那枚函数的 🔴）。
 NrdChanStats nrdChanStatsNew()
@@ -325,7 +321,11 @@ NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)
 /// 把**线性 RGB** 值钳进「邻域均值 ± gamma×邻域标准差」（在 YCoCg 里逐通道钳，返回线性 RGB）。
 /// @param stats  已按 valid 累加好的邻域矩（YCoCg）
 /// @param valueLinear  要被钳的值（产品侧 = 重投影回来的**慢历史**；线性 RGB）
-/// @param gamma  宽窄档；产品侧传 `kFastClipGamma`，探针另有一档显式传 0 来钉「塌到 μ」
+/// @param gamma  宽窄档；**由调用点给**（本函数不留档）：产品侧传 push 的 `clipGamma`
+///    （配置 `rtgi.denoise.clip_gamma`，出厂 2.0），探针侧传它自己那份 `kProbeClipGamma`，
+///    另有一档显式传 0 来钉「塌到 μ」。2026-11-17 之前产品侧传的是本文件里的
+///    `kFastClipGamma`，那份常量**已删**（配置在 push、这里还留一份同值的数 = 同一物理量
+///    两个数，而且"探针钉住了产品取的档"那句话会变成假话——探针钉的是自己那份）。
 /// 🔴 **空统计（count = 0）原样返回，不钳**。空集的 μ/σ 只能是 0（或 ±inf），那会把历史钳成
 ///    纯黑 = 一种"看着像钳位的钳位"。产品侧 count 恒 ≥ 1（能走到这里说明上一帧那格有表面），
 ///    所以这条不是防御性写法而是**语义**：没有界可说的时候，宁可不钳。

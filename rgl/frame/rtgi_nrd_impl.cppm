@@ -211,8 +211,8 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 
 RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, vk::Extent2D renderExtent,
-	bool enabled)
-	: rtCache(rtCache), sceneData(sceneData) {
+	RtgiDenoiseTuning denoise, bool enabled)
+	: rtCache(rtCache), sceneData(sceneData), denoise(denoise) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上。
 	// ⚠ 引用成员 `rtCache` 在**早退之前**就已绑好——那只是绑引用，不发 Vulkan 调用。
 	if (!enabled)
@@ -355,17 +355,21 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: nrd_shape temporal half-res {}x{} / workgroup 8x8"
 			"（radiance/guides0/guides1/motion sampled {}/{}/{}/{} + {} sampled {} + 四张历史 {}/{}/{}/{}"
 			" sampled {}/{}/{}/{} → 四张输出 {}/{}/{}/{} storage slot {}/{}/{}/{}；"
-			"**双速历史**：慢历史 A≤12（M2b，曾 32）与快历史 A_f≤6 吃同一次重投影与同一组判据，"
-			"alpha = 1/帧数（线性累积 ⟹ 稳态 1/12 与 1/6；confidence 那格今天是假 1.0 且**无人读**）；"
-			"慢历史混入前按**快历史 3×3 的 μ±2σ**（YCoCg 逐通道）裁剪；二阶矩与慢历史同一个 alpha、"
+			"**双速历史**：慢历史 A≤{} 与快历史 A_f≤{} 吃同一次重投影与同一组判据，"
+			"alpha = 1/帧数（线性累积 ⟹ 稳态 1/A 与 1/A_f；confidence 那格今天是假 1.0 且**无人读**）；"
+			"慢历史混入前按**快历史 3×3 的 μ±{}σ**（YCoCg 逐通道）裁剪；二阶矩与慢历史同一个 alpha、"
 			"**不**吃钳位；门关 = 本行不出现）",
+			"🔴 上面那三个数**回声的是配置生效值**（`rtgi.denoise.slow_history` / "
+			"`fast_history` / `clip_gamma` → push），不是文件里的常数：扫档时先核这一行，"
+			"它和请求的档不一致 = 键没落到 push（配置名拼错 / 注入没生效 / 构造体填错格）。",
 			halfExtent.width, halfExtent.height, inSlots[0], inSlots[1], inSlots[2], inSlots[3],
 			kRtgiFixed2Name, momentsSlot->sampled,
 			kRtgiNrdHistNames[0], kRtgiNrdHistNames[1], kRtgiNrdHistNames[2], kRtgiNrdHistNames[3],
 			histSlots[0], histSlots[1], histSlots[2], histSlots[3],
 			kRtgiNrdTemporalOutputNames[0], kRtgiNrdTemporalOutputNames[1],
 			kRtgiNrdTemporalOutputNames[2], kRtgiNrdTemporalOutputNames[3],
-			outSlots[0], outSlots[1], outSlots[2], outSlots[3]);
+			outSlots[0], outSlots[1], outSlots[2], outSlots[3],
+			denoise.slowHistory, denoise.fastHistory, denoise.clipGamma);
 }
 
 void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -420,8 +424,15 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 		// ⚠ 与 restir 那边不同，本枚 push 里**没有** frameIndex：temporal 的 shader 里没有随机数、
 		//   没有邻域起点，帧号不进任何数值路径（它只在这里当一次"是不是第 0 帧"）。
 		.historyValid = (frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
-		.pad0 = 0u,  // 保留格，本刀恒 0（⚠ 第六刀的 history length **没**用这一格：它是逐像素量，
-					 // 只能住纹理 `rtgi_nrd_len` / `rtgi_nrd_hist_len`，push 一格装不下一张图）
+		// ── 三条**数值**字段：逐字抄自配置（`rtgi.denoise`），这里不做任何决定 ──
+		// 🔴 用**指定初始化**（`.slowHistory = …`）而不是位置聚合：债-118 记着「调用点用位置聚合
+		//   初始化时生成物重新失去保护」，而本枚 push 的 @12/@16/@20 三格**同型相邻**（全是 float），
+		//   顺序抄错一格 = 拿 γ 当帽子用（画面照动、VVL 照静默、启动日志那三格回声还会"看着对"）。
+		//   按名填 ⟹ 生成物改名/换序时本处编不过，这条保护才是真的。
+		// ⚠ 填值处**不校验、不夹取、不写默认数**（判点在解析期，理由 → `RtgiDenoiseTuning` 声明处）。
+		.slowHistory = denoise.slowHistory,
+		.fastHistory = denoise.fastHistory,
+		.clipGamma = denoise.clipGamma,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

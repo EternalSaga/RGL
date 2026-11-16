@@ -129,6 +129,82 @@ export struct WetTuning {
 };
 
 /**
+ * NRD 形状去噪尾的 **4 枚可调常数**（configs/runtime.lua `rtgi.denoise` 块，2026-11-17）。
+ *
+ * ## 这一族凭什么是"调参"，而核形状/轮数/step 序列不是（划界就是本结构的存在理由）
+ *
+ * 判据 = **改它要不要连图拓扑一起动**。这四枚不需要：一条 pass 都不增不减、附件表与词表一字
+ * 不动、绑定面一格不多，改的只是"同一条算式吃哪个数"。而 à-trous 的轮数与 step 序列、
+ * `lumaSigmaCalibrated` / `copyOnly` / `outAlphaViewZ` 那三枚**语义位**、半/全分辨率换算
+ * 都不属于本结构：它们决定的是"图长什么样"，动它们的代价是重建附件与重立锚，不是重启一次。
+ *
+ * ## 为什么搬（用户 2026-11-16 拍板，→ `docs/denoiser_completion_plan.md` §10）
+ *
+ * 进入"按材质 × 距离调参"阶段后，瓶颈不再是"想不出机制"而是"一次实验太贵"：这四枚此前住
+ * shader 编译期，改一档 = 改 `.slang` → `just reflect` → 重编译（分钟级）；搬完之后 = 改/覆写
+ * 一个键 → 重启（实测 ~6 s）。**不新建机制**：`step` / `copyOnly` / `lumaSigmaCalibrated`
+ * 早就是 push 字段，本刀只是把数值常数也接上同一条通路。
+ *
+ * ## 🔴 成员初始化值 = 这 4 个默认值的**全项目唯一真相源**（与 `SsrTuning`/`WetTuning` 同律）
+ *
+ * shader 侧**不留 fallback 常量**：`kMaxHistoryLength` / `kMaxFastHistoryLength` /
+ * `kSigmaLumaKLegacy` 三个 `static const` 已随本刀**删除**，`rtgi_nrd_shape.slang` 里那枚
+ * 产品共用的 `kFastClipGamma` 也已删（探针改用自带档 `kProbeClipGamma`，见
+ * `tests/shaders/restir_gi_algebra.comp.slang`）。源树锚 = `tests/test_restir_gi.cppm`。
+ * 默认值逐字等于搬之前的常量（12.0 / 6.0 / 2.0 / 1.0）⟹ **三枚门关逐位锚必须不动**，
+ * 这条是本刀的硬验收（实测 6/6；`sigma_luma` 那一枚之所以安全，是因为 `1.0 * x` 逐位 = `x`）。
+ *
+ * ## 🔴 值域判点在**解析期**，与本仓其余 rtgi 调参**刻意相反**
+ *
+ * `rtgi.restir_candidates` / `restir_spatial_*` / `restir_history` 是"配置层原样透传、
+ * 合法域在唯一消费点（构造函数）拒"（理由写在 `rtgiRestirHistory` 那条：配置层拦不住 RPC/直调）。
+ * 本块反过来：四枚全部在解析期**点名拒绝**（判点 = `runtime_config:failfast` 的
+ * `readRtgiDenoiseBlock`）。两条决定不矛盾，差别在**今天有没有第二条写入路**：
+ *  restir 那几枚的权威判点本来就在构造期（那里还要按它做资源决定），配置层再判一份就是第二处；
+ * 本块四枚的**全部**消费者就是 push 的填值处，构造期没有任何别的判断要做 ⟹ 解析期就是唯一
+ *  那一处，写在这里不是"多拦一层"，而是**只有一层**。将来若真接进 RPC/热载（可选的下一步），
+ *  判点必须跟着搬到那条写入路径的收口处，而不是在这里再加一道钳。
+ */
+export struct RtgiDenoiseTuning {
+	/// **慢历史**帧数帽 `A_s`（`rtgi.denoise.slow_history`，默认 **12.0**；合法域 **≥ 1**）。
+	/// 落点 = `rtgi_nrd_temporal.comp.slang` 的 `push.slowHistory`：慢历史帧数
+	/// `A_s = min(A_s_prev + 1, 本值)`，而 `alpha = 1/A_s`（线性累积）⟹ **本值就是稳态混入比例**
+	/// 的唯一旋钮。默认 12 的来历（不是拍的，是 M2b 2026-11-16 实测收回来的）：帽子放到 32 那一档
+	/// 三列读数一起说明**过长**——块 std p99 只剩 HEAD 的 0.12×（噪声余量根本没用完）、DCR 细节
+	/// 保持度 −15%（鹅卵石纹理被抹平，人眼读图确认）、推拉 lag 湿面 +31% / 门洞 +73%。12 取的是
+	/// "稳态 alpha 回到旧 0.1 的量级"同时保留线性累积的形状（A 小 → 信本帧，去遮挡处仍自动重置）；
+	/// 为什么不取 10（旧稳态档）：10 会让"线性权重"与"常数权重"两种写法在稳态上没法区分，
+	/// 读数失去归因。⚠ 1/12 **不是**二进制精确的 float（1/32 曾经是）⟹ 改档时别拿"两档逐位相等"
+	/// 当判据。全文 → `docs/nrd_shape_plan.md`（M2b 那一节）。
+	float slowHistory = 12.0f;
+	/// **快历史**帧数帽 `A_f`（`rtgi.denoise.fast_history`，默认 **6.0**；合法域 **≥ 1** 且
+	/// **≤ slow_history**）。落点 = 同 pass 的 `push.fastHistory`（`alpha_f = 1/A_f`）。
+	/// 快历史是慢历史裁剪的**界来源**（3×3 邻域的 μ±γσ），它必须明显短于慢历史才当得起
+	/// "最近的真相"——所以 `A_f ≤ A_s` 是**机制**约束而不是笔误面，解析期直接拒。12 : 6 这条比
+	/// 是 §4.1 给的整数值，**不是扫出来的**（扫它 = 把读数的形状调成想要的样子）。
+	float fastHistory = 6.0f;
+	/// clamp-to-fast 的**宽窄档** γ（`rtgi.denoise.clip_gamma`，默认 **2.0**；合法域 **> 0**）。
+	/// 落点 = `rtgi_nrd_temporal` 的 `push.clipGamma` → `rtgi_nrd_shape.slang::nrdChanStatsClip`
+	/// 的 `gamma` 形参：慢历史混入前被钳进「快历史 3×3 邻域的 μ ± γ·σ」（YCoCg 逐通道）。
+	/// 🔴 它**只改界的多宽**，不改"混多少"（那是上面两枚帽子管的）⟹ 与 alpha 是两个正交自由度。
+	/// 取 2 = `docs/denoiser_mechanism_spec.md` §4.1 的"1..3 可调，先 2"；⚠ §4.5 预登记的处置：
+	/// 若消融显示"裁剪方向对但太松"，先把 γ 从 2 降到 1 再判，**不要去动帽子**。
+	/// 探针（op22 子模式 1）不吃本键（GPU 拿不到配置），它钉的是自己那份 `kProbeClipGamma`，
+	/// "出厂档 = 2"这件事由 CPU 侧与本字段对账（`tests/test_restir_gi_algebra.cppm`）。
+	float clipGamma = 2.0f;
+	/// σ_l 的**亮度系数** K（`rtgi.denoise.sigma_luma`，默认 **1.0**；合法域 **> 0**）。
+	/// 落点 = `rtgi_atrous.comp.slang` 的 `push.sigmaLumaK`：亮度边缘停止项
+	/// `exp(-ΔL²/2σ_l²)` 里的 `σ_l = 本值 · sqrt(亮度加权 var) · 尺度 + 1e-3`，
+	/// 尺度那一支由 `push.lumaSigmaCalibrated` 选（门关/出厂档 = 恒 1.0 且**不读** `g_len`；
+	/// 门开/nrd 尾 = 逐像素 `1/√max(A,1)`）。
+	/// 🔴 本值是**两档共用**的那个 K（旧名 `kSigmaLumaKLegacy` 的 "Legacy" 是误导：门开档也乘它，
+	/// 只是再乘一个尺度），所以它是四枚里**唯一直接进交付图**的一枚（à-trous 门关档也在跑）。
+	/// 出厂 1.0 逐位安全（`1.0 * x` = `x`）。⚠ 它不是 σ_l 本身而是 σ_l 的**倍率**：写 2.0 =
+	/// 边缘停止整个放宽一档（该断的边不断 = 前景/背景的 GI 混在一起），不是"亮度阈值翻倍"。
+	float sigmaLuma = 1.0f;
+};
+
+/**
  * 窗口 present 模式偏好（configs/runtime.lua 的 present_mode 键，2026-09-27 批 9.3
  * 用户追加需求：FIFO/eImmediate 双模式对比测量）。仅**窗口路径**生效；headless
  * surface 无 eImmediate、present 为 no-op，恒走 eFifo 回落（忽略此偏好）。
@@ -1239,6 +1315,18 @@ export struct RuntimeConfig {
 	 * **结构性**逐位不变（不是"落了但旁路"，理由逐字同 `rtgiRestir` 那条末尾）。
 	 */
 	bool rtgiNrdShape = false;
+
+	/**
+	 * 降噪尾的 4 枚可调常数（configs/runtime.lua `rtgi.denoise` 块，2026-11-17）。
+	 *
+	 * 四枚各自的语义/档位来历/合法域 → `RtgiDenoiseTuning` 声明处（本行不重述）。
+	 * 🔴 **本块不受 `rtgi.nrd_shape` 门管辖**，这是刻意的：`sigma_luma` 走的是 à-trous 那条
+	 * pass，而它**门关也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 = `appendRtgiAtrousOnly`）
+	 * ⟹ 出厂档与三枚门关逐位锚**吃的就是这四枚的默认值**（门开着才生效的是那三枚帽子/γ，
+	 * 它们在 `nrd_shape=false` 时不进图）。写"门关 = 本块无效"会读出一条假的安全感。
+	 * ⚠ 正因如此，把本块任何一枚的默认值改掉 = **动锚**，不是"改一个实验档"。
+	 */
+	RtgiDenoiseTuning rtgiDenoise;
 
 	/**
 	 * 真 NRD（descriptor-set vendor）门（configs/runtime.lua `rtgi.nrd_external`，默认 **false**）。

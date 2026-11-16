@@ -239,16 +239,24 @@
 import rtgi_nrd_shape;
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 4 个 4B 槽、零 padding、16B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// 布局 = 6 个 4B 槽、零 padding、24B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
+/// 🔴 末三格（两条帽子 + γ）**不是本文件发明的字段**：它们是 `configs/runtime.lua` 的
+///    `rtgi.denoise` 块（`slow_history` / `fast_history` / `clip_gamma`）经
+///    `RuntimeConfig::rtgiDenoise` → `RtgiNrdTemporal::record` 填进来的，出厂值 12 / 6 / 2
+///    与搬进配置之前逐字相同。本文件因此**没有**这三枚常量的第二份（哲学第 1 条：单一份
+///    来源不承重，访问路径必须消费它才算 —— 常量留在文件里 while push 也在场 = 两份真相）。
+/// ⚠ 原来第 4 格是 `pad0`（保留位），本刀升成三条**数值字段**：那一格装不下的说法仍然成立
+///    且只对它自己成立 —— 第六刀的 history length 是逐像素量，只能住纹理
+///    （`g_historyLen`/`g_outLen`），push 是整趟 dispatch 共享的一份，一格装不下一张图。
 struct RtgiNrdTemporalPush
 {
     uint  halfW;         // 输出图宽 = dispatch 覆盖的像素宽（越界守卫、UV 归一化）
     uint  halfH;         // 输出图高
     uint  historyValid;  // 0 = 没有可用历史（首帧 / resize / 门刚开）：退化成"只写本帧"
-    uint  pad0;          // 保留（16B 布局占位）。⚠ 第六刀的 history length **没**用这一格：
-                         // 它是逐像素量，只能住纹理（`g_historyLen`/`g_outLen`），push 是整趟
-                         // dispatch 共享的一份，一格装不下一张图。
+    float slowHistory;   // 慢历史帧数帽 `A_s`（配置 `rtgi.denoise.slow_history`，出厂 12.0）
+    float fastHistory;   // 快历史帧数帽 `A_f`（配置 `rtgi.denoise.fast_history`，出厂 6.0）
+    float clipGamma;     // clamp-to-fast 的宽窄档 γ（配置 `rtgi.denoise.clip_gamma`，出厂 2.0）
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_radiance;
@@ -270,23 +278,25 @@ struct RtgiNrdTemporalPush
 
 [[vk::push_constant]] RtgiNrdTemporalPush push;
 
-// ── M2：两条历史的**帽子**（帧数上限）。alpha 不再是常数，而是 `1/帧数`（线性累积）──
-// 慢历史 A_s ≤ **12** ⟹ 稳态 alpha = 1/12 ≈ 0.0833。
-// 🔴 这一档是 **M2b（2026-11-16）实测收回来的**，不是拍的：帽子 32 那一档的读数（同机器、同量具、
-//   before/after 各一次）三列一起说明帽子过长——块 std p99 只剩 HEAD 的 0.12×（噪声余量根本
-//   没用完）、DCR 细节保持度 −15%（鹅卵石纹理
-//   被抹平，人眼读图确认）、推拉 lag 湿面 +31% / 门洞 +73%。12 取的是"稳态 alpha 回到旧 0.1 的
-//   量级"，同时保留线性累积的形状（A 小 → 信本帧，去遮挡处仍自动重置）。
-//   为什么不是 10（= 旧稳态那一档）：10 会让 M2 的线性累积退化成"和常数 0.1 差不多"，本批读数
-//   就没法把"线性权重"与"常数权重"分开；12 保留差别又落在安全侧。
-//   ⚠ 界（下面的 μ±γσ）管不了相机运动的滞后：推拉时快慢两条历史同一次重投影、同一组判据，
-//   一起滞后 ⟹ 能换回滞后的只有每帧空间足迹（M3 缩核）与这条帽子长度。
-static const float kMaxHistoryLength = 12.0;
-// 快历史 A_f ≤ 6 ⟹ 稳态 alpha_f = 1/6。帽子必须**明显短于**慢历史，它才当得起"最近的真相"：
-// 6 帧 ⟹ 它对新光照的反应比慢历史快一倍（帽子比 M2b 之后 = 12 : 6；曾 32 : 6）。两条帽子的比就是这条机制
-// 唯一的自由度，取的是 §4.1 给的整数值，**不是**扫出来的（扫它 = 把读数的形状调成想要的样子）。
-static const float kMaxFastHistoryLength = 6.0;
-// ── M2：界从**哪些格**来（半径 1 ⟹ 3×3 = 9 格；裁剪的宽窄档 γ 在 `rtgi_nrd_shape`）──
+// ── M2：两条历史的**帽子**（帧数上限）+ 裁剪的**宽窄档** γ —— 三枚都在 push 里，本文件零常数 ──
+// `alpha` 不是常数而是 `1/帧数`（线性累积），所以"混多少"完全由这两顶帽子决定：
+//   · 慢历史 `A_s ≤ push.slowHistory` ⟹ 稳态 alpha = 1/A_s；
+//   · 快历史 `A_f ≤ push.fastHistory` ⟹ 稳态 alpha_f = 1/A_f。
+// 🔴 **为什么这三枚数不住在本文件**（2026-11-17 本刀）：它们是这个尾上仅有的、可以脱离图拓扑
+//   单独商量的数值（核形状 / 轮数 / step 序列 / 绑定布局是**结构**，改它们要连附件表与判据一起
+//   动，不是旋钮）。留在 shader 里 = 每次扫档都要 `just reflect` + 重编译；搬进
+//   `configs/runtime.lua` 的 `rtgi.denoise` 块之后 = 改一个键 + 重启。默认值与搬之前逐字相同
+//   （12 / 6 / 2 ⟹ 三枚门关逐位锚不动，这条是硬验收）。
+// 🔴 **取为什么是这个档**（M2b 把 32 收回 12 的三条读数、γ 先取 2 的理由、以及"界管不了相机
+//   运动滞后"那条已被实测推翻的自信心）的唯一叙述处 = `rgl/base/runtime_config.cppm` 里
+//   `RtgiDenoiseTuning` 那三枚字段的注释。这里不抄第二份：抄了就要负责同步，而同步靠注释
+//   = 本项目哲学第 4 条点名的最后手段。
+// ⚠ 三枚的**值域**（≥1、快 ≤ 慢、γ>0）在解析期点名拒绝（判点 = `runtime_config:failfast` 的
+//   `readRtgiDenoiseBlock`），本文件**不**再夹一遍：夹了 = 同一个判据两份真相，而配置层那份
+//   拦不住的那条路（RPC/直调）今天还不存在，将来出现时它必须撞的是解析期那一条响亮失败。
+//   ⚠ 但 `A_f ≤ A_s` 这条**语义**上快历史才当得起"最近的真相"（文件头红线 ③ 的另一半），
+//   所以它不是笔误面而是机制面：改档时两顶帽子一起想，别只拧一顶。
+// ── M2：界从**哪些格**来（半径 1 ⟹ 3×3 = 9 格；裁剪的宽窄档 γ 在 push）──
 // 为什么是 3×3 而旧盒是 5×5：界的来源换了以后，宽度不再靠"多抓几格邻居"来撑——σ 已经从
 // 时域累积过的快历史里算出来了，5×5 只会把**另一个面**的格子卷进统计（半分辨率上 5×5 = 2.5
 // 个全像素，掠射地面上正好跨得过一条棱）。3×3 是本仓第一档，**不是任何标准默认**。
@@ -419,15 +429,16 @@ void main(uint3 tid : SV_DispatchThreadID)
                 //     它取；但取的是**上一帧**那张图（`g_historyFast`），不是这一步刚算出来的值 ──
                 // 帧数读 `prevPx` 那一格的 `.a`（与两条矩同一次重投影、同一个 prevPx）。
                 const float4 fastPrev = g_historyFast.Load(int3(prevPx, 0));
-                const float fastLen = min(fastPrev.a + 1.0, kMaxFastHistoryLength);
+                const float fastLen = min(fastPrev.a + 1.0, push.fastHistory);
                 // `alpha = 1/A`（A = 含本帧的帧数）= **线性累积**：历史里那 A 格每格权重
                 // 1/A，与"等权平均 A 帧"逐位等价（不是 EMA 那种指数遗忘）。上限那一步
-                // `min(..., 6)` 就是帽子的落点：越界之后权重不再继续变尖 ⟹ 稳态 alpha = 1/6。
+                // `min(..., push.fastHistory)` 就是帽子的落点：越界之后权重不再继续变尖
+                // ⟹ 稳态 alpha = 1/A_f（出厂档 1/6）。
                 const float alphaFast = 1.0 / fastLen;
 
-                // ── M2 第②步：慢历史的帧数与权重（同一把尺子，帽子换成 32）──
+                // ── M2 第②步：慢历史的帧数与权重（同一把尺子，帽子换成 `push.slowHistory`）──
                 // 🔴 计数**只在三条判据全过时才接着涨**（任一条没过就留在上面的默认 1）。
-                historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, kMaxHistoryLength);
+                historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, push.slowHistory);
                 const float alpha = 1.0 / historyLen;
 
                 // ── M2 第③步：clamp-to-fast —— 慢历史混进来**之前**先按快历史的邻域统计裁剪 ──
@@ -460,8 +471,10 @@ void main(uint3 tid : SV_DispatchThreadID)
                     }
                 }
                 // 慢历史 → YCoCg → 钳进 μ ± γσ → 回线性（`nrdChanStatsClip` 内部就是这几步）。
+                // γ 从 push 来（配置 `rtgi.denoise.clip_gamma`）：界**算式**住
+                // `rtgi_nrd_shape.slang`（探针 op22 吃同一份），而**取哪一档**是调参，住配置。
                 // 钳完才进 lerp；`.a`（本帧 viewZ）不吃钳位——它不是颜色，被钳等于深度判据作废。
-                const float3 hClamped = nrdChanStatsClip(fastStats, h.rgb, kFastClipGamma);
+                const float3 hClamped = nrdChanStatsClip(fastStats, h.rgb, push.clipGamma);
                 // lerp(cur, hist, 1−alpha) = alpha 的本帧 + (1−alpha) 的历史。写成这个方向而不是
                 // `cur * alpha + hist * (1 − alpha)`：前者在 alpha = 0/1 两端逐位退化。M2 用得上
                 // 退化到 1 那一端——上一帧那格 n = 0（天空/无效/换代）时本帧 n = 1 ⟹ alpha = 1

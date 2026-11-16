@@ -400,8 +400,9 @@ namespace RGL {
         uint32_t outAlphaViewZ;
         uint32_t copyOnly;
         uint32_t lumaSigmaCalibrated;
+        float sigmaLumaK;
     };
-    static_assert(sizeof(RtgiAtrousPush) == 32, "Size of C++ struct RtgiAtrousPush does not match shader reflection!");
+    static_assert(sizeof(RtgiAtrousPush) == 36, "Size of C++ struct RtgiAtrousPush does not match shader reflection!");
     static_assert(offsetof(RtgiAtrousPush, halfH) == 4, "Field RtgiAtrousPush.halfH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, fullW) == 8, "Field RtgiAtrousPush.fullW offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, fullH) == 12, "Field RtgiAtrousPush.fullH offset does not match shader reflection (scalar layout drift!)");
@@ -409,6 +410,7 @@ namespace RGL {
     static_assert(offsetof(RtgiAtrousPush, outAlphaViewZ) == 20, "Field RtgiAtrousPush.outAlphaViewZ offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, copyOnly) == 24, "Field RtgiAtrousPush.copyOnly offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, lumaSigmaCalibrated) == 28, "Field RtgiAtrousPush.lumaSigmaCalibrated offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, sigmaLumaK) == 32, "Field RtgiAtrousPush.sigmaLumaK offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiFinalPush {
         uint32_t fullW;
@@ -512,12 +514,16 @@ namespace RGL {
         uint32_t halfW;
         uint32_t halfH;
         uint32_t historyValid;
-        uint32_t pad0;
+        float slowHistory;
+        float fastHistory;
+        float clipGamma;
     };
-    static_assert(sizeof(RtgiNrdTemporalPush) == 16, "Size of C++ struct RtgiNrdTemporalPush does not match shader reflection!");
+    static_assert(sizeof(RtgiNrdTemporalPush) == 24, "Size of C++ struct RtgiNrdTemporalPush does not match shader reflection!");
     static_assert(offsetof(RtgiNrdTemporalPush, halfH) == 4, "Field RtgiNrdTemporalPush.halfH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiNrdTemporalPush, historyValid) == 8, "Field RtgiNrdTemporalPush.historyValid offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiNrdTemporalPush, pad0) == 12, "Field RtgiNrdTemporalPush.pad0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiNrdTemporalPush, slowHistory) == 12, "Field RtgiNrdTemporalPush.slowHistory offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiNrdTemporalPush, fastHistory) == 16, "Field RtgiNrdTemporalPush.fastHistory offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiNrdTemporalPush, clipGamma) == 20, "Field RtgiNrdTemporalPush.clipGamma offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiNrdUnpackPush {
         uint32_t halfW;

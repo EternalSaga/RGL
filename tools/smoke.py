@@ -342,27 +342,35 @@ def _split_value_comment(rest: str) -> tuple[str, bool, str]:
     return (value[:-1].rstrip() if has_comma else value), has_comma, comment
 
 
-def _lua_block_span(text: str, block: str) -> tuple[int, int]:
+def _lua_block_span(text: str, block: str,
+                    scope: tuple[int, int] | None = None) -> tuple[int, int]:
     """返回 `block = { … }` 块的 (内容起点, 块尾 `}` 位置)。命中 0 或多处 = 报错。
 
     只数花括号配对，不解析 lua（配置里 `{` 只出现在表构造里；真出现字符串内花括号会算错，
     那种形态由"子键命中次数"护栏兜住——算错区域后子键多半命中 0 次，直接红，不会静默）。
+    @param scope 限定搜索区间 (起, 止)。**多层键的下钻就这么传**：`rtgi.denoise.slow_history`
+        先在整份文件里定位 `rtgi = {`，再把区间传进来、只在那段里找 `denoise = {`。
+        不给 = 全文（= 单层键的既有行为，逐字不变）。区间化之后"命中恰好 1 次"这条护栏
+        查的是**父块之内**的唯一性，比全文唯一性强：两个不同的父块里各有一个 `denoise`
+        不再互相顶掉（那是运气，不是护栏——patch_lua 文档里 `--set enable=true` 的同课）。
     """
+    lo, hi = scope if scope is not None else (0, len(text))
     rx = re.compile(rf"^[ \t]*{re.escape(block)}[ \t]*=[ \t]*\{{", re.M)
-    hits = list(rx.finditer(text))
+    hits = list(rx.finditer(text, lo, hi))
+    where = "" if scope is None else f"（在区间 {lo}..{hi} 之内，即**上一层块里**）"
     if len(hits) != 1:
-        fail(f"配置里块 `{block} = {{` 命中 {len(hits)} 次（须恰好 1 次）"
+        fail(f"配置里块 `{block} = {{` 命中 {len(hits)} 次（须恰好 1 次）{where}"
              f"——配置格式变了？同步改 tools/smoke.py，别让它静默不生效")
     start = hits[0].end()
     depth = 1
-    for i in range(start, len(text)):
+    for i in range(start, hi):
         if text[i] == "{":
             depth += 1
         elif text[i] == "}":
             depth -= 1
             if depth == 0:
                 return start, i
-    fail(f"配置里块 `{block} = {{` 没找到配对的 `}}`")
+    fail(f"配置里块 `{block} = {{` 没找到配对的 `}}`{where}")
     raise SystemExit  # 不可达，fail 已 exit
 
 
@@ -380,23 +388,32 @@ def patch_lua(path: Path, key: str, value: str) -> None:
     `assets` 能不能命中，取决于别的块有没有恰好同名的键——**那是运气不是护栏**
     （2026-10-12 实测：`--set enable=true` 当时唯一命中 meshlet 块，加第二个 `enable`
     就变成"命中 2 次"红，或更坏：静默改到别人的键）。裸键仍可用（旧调用逐字不变）。
+
+    **多层用段段下钻**（`rtgi.denoise.slow_history`，2026-11-17）：`rtgi = {` → 在那段里
+    找 `denoise = {` → 在那段里匹配 `slow_history`。为什么必须有它：`rtgi.denoise` 那四枚
+    是这批要扫的**全部**旋钮，扫参走 `--set` 而 `--set` 走本函数——不支持两层就覆写不到，
+    而"改配置要重编译"这件事刚被本刀消灭，不能再被工具捡回来。
+    🔴 每一层的唯一性都由 `_lua_block_span` 自己守（命中 ≠ 1 即 FAIL），所以"下钻"不放松
+       任何一条既有护栏；`rtgi.denoise` 这种**两层块**在引擎侧的键表里也登记了表名一条
+       （`kRuntimeKeys`），拼错的子键会被未知键 lint 喊出来（`declaresNestedKeys` 2026-11-17
+       修过两层的前缀判据，那边修的是引擎、这里修的是工具，同一件事的两半）。
     """
-    parent, _, child = key.rpartition(".")
-    if parent:
-        text = path.read_text(encoding="utf-8")
-        lo, hi = _lua_block_span(text, parent)
-        scope = text[lo:hi]
-        offset = lo
-    else:
-        scope = text = path.read_text(encoding="utf-8")
-        offset = 0
+    parts = key.split(".")
+    child = parts[-1]
+    chain = parts[:-1]
+    text = path.read_text(encoding="utf-8")
+    lo, hi = 0, len(text)
+    for name in chain:      # 段段下钻；每层各自要求块名在该区间内唯一命中
+        lo, hi = _lua_block_span(text, name, (lo, hi))
+    scope = text[lo:hi]
+    offset = lo
     # 🔴 **单行子表**（`izb = { on = false, grid = 512, dump_frame = 0 }`）必须走另一条式子。
     # 行锚定式子在块作用域里靠 `^` 找行首，而 `re.M` 的 `^` **也匹配 scope 的 0 号位**——
     # 单行块的 scope 起点在行中间 ⟹ 第一个键命中，`.*$` 一路吃到行尾，替换时把
     # **后面的兄弟键连同 `}` 一起吃掉**（实测：`--set shadow:izb.on=true` 把
     # `grid`/`dump_frame` 静默删成 lua 默认值，护栏全绿、量的是默认档）。其余子键则
     # 反过来命中 0 次（`--set shadow:izb.dump_frame=1` 直接红）。
-    inline = bool(parent) and "\n" not in scope
+    inline = bool(chain) and "\n" not in scope
     if inline:
         # 前缀 `[{},]?` 与后缀 `[,}]?` 都是**可选**的：块作用域从 `{` 之后开始、到 `}` 之前
         # 结束 ⟹ 第一个键前面什么都没有、最后一个键后面也没有分隔符。
@@ -408,7 +425,8 @@ def patch_lua(path: Path, key: str, value: str) -> None:
         rx = re.compile(rf"^([ \t]*){re.escape(child)}[ \t]*=[ \t]*+(.*)$", re.M)
     hits = list(rx.finditer(scope))
     if len(hits) != 1:
-        where = f"块 `{parent}` 内的键 `{child}`" if parent else f"键 `{key}`"
+        blockPath = ".".join(chain)
+        where = f"块 `{blockPath}` 内的键 `{child}`" if chain else f"键 `{key}`"
         fail(f"{rel(path)} 里{where}命中 {len(hits)} 次（须恰好 1 次）"
              f"——配置格式变了？同步改 tools/smoke.py，别让它静默不生效")
     m = hits[0]
@@ -1831,6 +1849,28 @@ def selftest(quiet: bool = False) -> list[str]:
     # ③ 多行块与顶层键的旧路径逐字不变
     ok("assets = true" in patched(runtime, ("meshlet.assets", "true")), "多行块子键仍可改")
     ok("{ 800, 600 }" in patched(runtime, ("headless_size", "{ 800, 600 }")), "顶层键仍可改")
+
+    # ③′ **两层下钻**（2026-11-17，`rtgi.denoise.*`）：降噪尾那四枚可调常数是本批扫参的
+    #    全部旋钮，而它们住在 `rtgi = { denoise = { … } }` 里——本工具此前只能下一层，
+    #    结果是**四枚一枚都覆写不到**（"改配置不用重编译"这件事会被工具捡回去）。
+    #    四条各钉一个方向：命中对格 / 兄弟键不受害 / 两层块里拼错要响 / 块名拼错要响。
+    #    🔴 后两条是**负控**：如果下钻实现成"只在全文里找子键"，前两条照样绿而后两条会红
+    #       （全文找 `slow_history` 也能命中一次），所以它们不是装饰。
+    four = patched(runtime, ("rtgi.denoise.slow_history", "4"), ("rtgi.denoise.clip_gamma", "1.5"))
+    ok("slow_history = 4" in four and "clip_gamma = 1.5" in four,
+       f"两层键下钻没改到对格：{line(four, 'slow_history')!r} / {line(four, 'clip_gamma')!r}")
+    ok("fast_history = 6.0" in four and "sigma_luma = 1.0" in four,
+       f"同块另外两枚被吃掉了（本仓 izb 单行子表那课的翻版）：{line(four, 'fast_history')!r}")
+    ok(exits(runtime, "rtgi.denoise.slow_histry", "4"), "两层块里拼错子键必须红")
+    ok(exits(runtime, "rtgi.denoise_nope.slow_history", "4"), "两层块名拼错必须红")
+    # 短拼写 `denoise.slow_history`（= `--set rtgi:denoise.slow_history=4` 那种写法拆完前缀
+    # 之后的形态）**仍然可用**：只下一层时找的是"名为 denoise 的块"，而它在出厂文件里唯一。
+    # 这不是放松——它命中 0 次或 ≥2 次照样红（出厂文件里若有人再加一个 `denoise` 块，短拼写
+    # 立刻红而不是静默改到另一块，那条运气护栏由 `patch_lua` 自己守）。钉这条是为了
+    # **两种拼写都改到同一格**：文档/历史脚本里两种写法都在用，行为不一致比多一层前缀更坏。
+    short = patched(runtime, ("denoise.slow_history", "6"))
+    ok("slow_history = 6" in short and "fast_history = 6.0" in short,
+       f"短拼写与限定拼写改到了不同的格：{line(short, 'slow_history')!r}")
 
     # ④ 两条护栏不能被上面的改动顺手关掉
     ok(exits(shadow, "mode", "pcss"), "漏引号（原值是字符串而给的是裸值）必须红")

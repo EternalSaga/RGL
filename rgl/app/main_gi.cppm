@@ -55,6 +55,8 @@ import ddgi_relocate;        // runDdgiRelocation（启动期一次性，不在�
 import offgraph_sync;        // OffGraphSync（DDGI relocation 那条边的发射账）
 import render_graph;         // 图事实谓词与 pass 名常量
 import diagnostics;          // 诊断门（日志与状态）
+import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 四枚调参：本分区只把它们**原样
+                             // 递给节点体**，不判值域、不挑默认值 → `RtgiDenoiseTuning` 声明处）
 import rllogger;
 
 namespace RGL {
@@ -143,13 +145,18 @@ void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContex
  *        MV；它的门 `velocityField` 由 `deriveVelocityField` 派生（`aa=fsr || rtgi.nrd_shape`），
  *        所以 `nrdShape` 为真时这张图必在图里——取不到槽 = 派生/装饰/装配三者之一漂了，
  *        `assembleRtgiTrace` 在那之前已响亮 throw，本函数只在 `nrdShape` 分支里用这个号。
+ * @param denoise 降噪尾可调常数（`rtgi.denoise`，由 `assembleRtgiTrace` 原样透传）。本函数只用
+ *        它的三枚（帽子两枚 + γ），落点唯一 = `RtgiNrdTemporal` 构造 → 它的 push。
+ *        🔴 与上面 `candidates` / `historyWindow` 那几枚**不同一条纪律**：那几枚的合法域判点在
+ *        各自构造函数（那里还要按值做资源决定），本枚在**解析期**就拒完了（`readRtgiDenoiseBlock`），
+ *        所以本函数与节点体都**不**再判一次——写第二个判点 = 两处可以各自判得不一样。
  */
 void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& device,
 		Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
-		bool nrdShape, bool nrdExternal) {
+		bool nrdShape, bool nrdExternal, RtgiDenoiseTuning denoise) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -241,7 +248,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			// **只为** CPU 侧的相机跳切位 `nrdCamera().historyValid`（叠加到 push 的 historyValid 上），
 			// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
 			computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
-				sceneData, swapchain.getRenderExtent(), /*enabled=*/true),
+				sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true),
 				std::string{kRtgiNrdTemporalPassName});
 			computeRegistry.add(std::make_unique<RtgiNrdUnpack>(device, resources, rtCache,
 				swapchain.getRenderExtent(), /*enabled=*/true),
@@ -353,7 +360,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal) {
+		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
+		RtgiDenoiseTuning rtgiDenoise) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -417,7 +425,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal);
+			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal, rtgiDenoise);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);
@@ -433,7 +441,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		for (uint32_t round = 0u; round < kRtgiAtrousStages.size(); ++round)
 			computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
 				depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), round, /*enabled=*/true,
-				nrdTail),
+				nrdTail, rtgiDenoise),
 				std::string{kRtgiAtrousStages[round].passName});
 	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
 	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。

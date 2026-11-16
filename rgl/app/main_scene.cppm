@@ -33,6 +33,8 @@ import texture_pool;
 import scene_config;
 import scene_context;
 import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）
+import runtime_config;  // RtgiDenoiseTuning（assembleBackEnd 的 `rtgiDenoise` 入参类型；本分区
+                        // 只把它原样递给 assembleRtgiTrace，不判值域、不填默认值）
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
@@ -595,7 +597,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  const DdgiConsumerSlots& ddgiSlots,
 							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
 							  ContactShadowMode contactShadow,
-							  std::optional<uint32_t> contactTlasSlot) {
+							  std::optional<uint32_t> contactTlasSlot,
+							  RtgiDenoiseTuning rtgiDenoise) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -708,7 +711,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
-		rtgiRestirHistory, rtgiNrdShape, rtgiNrdExternal);
+		rtgiRestirHistory, rtgiNrdShape, rtgiNrdExternal, rtgiDenoise);
 	// ReSTIR DI Stage 4b：门 `rtgi.di` 开且图里落了四条 DI pass 才注册节点体。与实时 GI
 	// **独立**（DI 只要求 rtgi.enabled 的 TLAS，不要求 rtgi.realtime），所以它不吃上面那个
 	// `rtgiBake` 门（那个指针兼任实时链门），而吃 `diBake`（= rtgiEnabled ? &rtgiBake : nullptr）。

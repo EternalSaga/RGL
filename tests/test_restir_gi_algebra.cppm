@@ -172,6 +172,7 @@ import rlvk;
 import test_device_primitives;  // Fixture / Image2D / makeImage / writeImage / readImage
 import test_support;            // expectNear（实际值/期望值/容差全打出来）
 import render_graph;            // RGL::kRtgiSignalDownscale（⑦ 组的期望值从 **CPU 侧**档位派生）
+import runtime_config;          // RtgiDenoiseTuning（op22 ⑤ 的 CPU 侧对账：探针档 == 出厂配置档）
 
 namespace RGL::testing::restir_gi_algebra {
 
@@ -251,11 +252,15 @@ constexpr uint32_t kDiResTemporalSeq = 15;
 // 被测的是**产品真函数**：`rtgi_nrd_temporal` 那条 3×3 循环跑的就是这三个 + 那对色空间变换。
 constexpr uint32_t kOpNrdChanStats = 22;   ///< 号留给 B 刀的邻域盒（协议号不复用），语义已换成 M2 的 μ±γσ
 constexpr uint32_t kStatsSubGammaInput = 0;     ///< 用输入 [1] 的 gamma 钳
-constexpr uint32_t kStatsSubGammaProduct = 1;   ///< 用**产品常量** `kFastClipGamma` 钳（钉"产品取哪一档"）
+constexpr uint32_t kStatsSubGammaDefault = 1;   ///< 用探针自带档 `kProbeClipGamma`(=2) 钳
 constexpr uint32_t kStatsSubNoClipRoundtrip = 2;  ///< 无裁剪：只测 YCoCg 正反这一对（逐位档）
 constexpr uint32_t kStatsSubUnknown = 9;        ///< 未知子模式：恒 0（协议哨兵）
-/// op22 里产品常量 `kFastClipGamma` 的**测试侧期望值**（§4.1 的"1..3 可调，先取 2"）。
-/// 🔴 这是刻意的第二份：产品漂档时 `[9..10]`（回显生效的 gamma）与这里的期望不一致 ⟹ 红。
+/// op22 探针档 `kProbeClipGamma` 的**测试侧期望值**（§4.1 的"1..3 可调，先取 2"）。
+/// 🔴 2026-11-17 之前这一档叫"产品常量档"（产品的 γ 与探针的 γ 同住 shape 里那枚
+///    `kFastClipGamma`）；产品的 γ 搬进配置（`rtgi.denoise.clip_gamma` → push）之后，
+///    GPU 侧再也拿不到它 ⟹ 本枚钉的只是「γ=2 这一档算出来是什么」。
+///    **"出厂档就是 2"由下面那条 `kTestFastClipGammaDefault == RuntimeConfig{}.rtgiDenoise
+///    .clipGamma` 的 CPU 侧对账接上**（缺它则探针绿、出厂档被人改成 5 也没人知道）。
 ///    （先例 = op18 的三枚阈值；期望值不抄生成物、也不抄记忆。）
 constexpr float kTestFastClipGammaDefault = 2.0f;
 
@@ -2974,10 +2979,12 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
         c.b.pos = tapSet[1];  c.b.pdf = frames[1];
         c.b.nrm = tapSet[2];  c.b.weightSum = frames[2];
         c.b.rad = tapSet[3];  c.b.reserved30 = frames[3];
-        // 子模式 1 的 shader 吃**产品常量** `kFastClipGamma`，期望按测试侧那一份默认档写：两边
-        // 不等就红 ⟹ 这就是"把 γ 写错"必须红的那条（先例 = op18 的阈值各写一份）。
+        // 子模式 1 的 shader 吃**探针自带档** `kProbeClipGamma`，期望按测试侧那一份写：两边
+        // 不等就红 ⟹ 这就是"把档写错"必须红的那条（先例 = op18 的阈值各写一份）。
+        // ⚠ 它**不再**代表"产品取的档"（2026-11-17 起产品的 γ 是配置键），出厂档与本枚相等由
+        //   下面那条 CPU 侧对账钉（`RuntimeConfig{}.rtgiDenoise.clipGamma`）。
         const float gammaWanted =
-            submode == kStatsSubGammaProduct ? kTestFastClipGammaDefault : gamma;
+            submode == kStatsSubGammaDefault ? kTestFastClipGammaDefault : gamma;
         c.expected = clipExpected(value, tapSet, frames, gammaWanted);
         c.relTol = 0.0;  c.absTol = 0.0;   // 🔴 逐位档：dyadic + 精确 σ ⟹ 没有舍入预算可谈
         cases.push_back(c);
@@ -3019,12 +3026,22 @@ TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数
     REQUIRE(cases[3].expected[1] == 0.5f);
     REQUIRE(cases[3].expected[2] == 0.25f);
     REQUIRE(cases[3].expected[0] != cases[1].expected[0]);  // 本档真的动了值（不是②的重复）
-    // ⑤ **产品取的档 = 2**（子模式 1 吃产品常量 `kFastClipGamma`）。与 ① 同输入、同邻域：
-    //    γ=1 给 (5/4,1/4,1/4)、γ=2 给 (7/4,0,1/4) ⟹ 两档**必须**分得开，否则本档对"γ 写死 1"
-    //    天然失明。谁把常量改掉，[9..10] 的生效档回显与 [0..2] 同时红（M18）。
-    add("⑤产品默认档（kFastClipGamma=2）", hotVal, 42.0f, kStatsSubGammaProduct, allFrames, taps);
+    // ⑤ **探针档 = 2**（子模式 1 吃探针自带 `kProbeClipGamma`）。与 ① 同输入、同邻域：
+    //    γ=1 给 (5/4,1/4,1/4)、γ=2 给 (7/4,0,1/4) ⟹ 两档**必须**分得开，否则本档对"档写死 1"
+    //    天然失明。谁把探针那枚档改掉，[9..10] 的生效档回显与 [0..2] 同时红（M18）。
+    // 🔴 这一档**不再**代表"产品取的档"（2026-11-17 起产品的 γ = 配置 `rtgi.denoise.clip_gamma`
+    //    → push，GPU 拿不到）。所以本档只与下面那条 CPU 侧对账**合起来**才承重：
+    //    「γ=2 算出来是这样」+「出厂配置档就是 2」= 「出厂画面吃的界宽 = 2」。缺任一半都是半吊子。
+    add("⑤探针档 2（kProbeClipGamma=2）", hotVal, 42.0f, kStatsSubGammaDefault, allFrames, taps);
     REQUIRE(cases[4].expected[9] == kTestFastClipGammaDefault);
     REQUIRE(cases[4].expected[10] == kTestFastClipGammaDefault);
+    // 🔴 上面那两条只把**探针自己**钉在 2 上；这一条把探针档与**出厂配置档**对上（两个数来自
+    //    两处：`tests/shaders/…::kProbeClipGamma` 与 `RtgiDenoiseTuning::clipGamma`）。
+    //    反向半边：有人把配置的 clip_gamma 默认改成 3 ⟹ 本条红；只改探针那枚 ⟹ 上面两条红。
+    // ⚠ 先落 bool 再交给 CHECK：doctest 的表达式分解不吃带 `{}` 的聚合量（"Expression Too
+    //   Complex"，本文件上面几处同款注意事项）。
+    const float shippedClipGamma = RGL::RuntimeConfig{}.rtgiDenoise.clipGamma;
+    CHECK(kTestFastClipGammaDefault == shippedClipGamma);
     REQUIRE(cases[4].expected[0] == 1.75f);
     REQUIRE(cases[4].expected[1] == 0.0f);
     // 🔴 "两档分得开"**不许**写成"三条通道逐条不等"——本档的输入恰好踩到一处抵消：Co 的上界与

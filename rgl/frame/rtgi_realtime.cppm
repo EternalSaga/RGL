@@ -71,6 +71,8 @@ import env_sh;               // kSkyTableBaseFaces / kSkyTableCellsPerBase（天
 import shader;               // makeMappedCompute + HeapSlot
 import compute_registry;     // ComputePassBody（本类实现的接口）
 import compute_push_types_generated;  // RtgiTracePush（反射生成物，布局有出处）
+import runtime_config;        // RtgiDenoiseTuning（`rtgi.denoise` 四枚可调常数的载体：à-trous 的
+                              // σ_l 系数**只从它取**，本层不留第二份默认值）
 
 namespace RGL {
 
@@ -455,12 +457,19 @@ public:
 	 *                     bool 选三条输入附件名），本参数只是让节点体绑的槽与图声明的那几条边
 	 *                     **指同一张图**——两处必须同源（一边换一边没换 = 描述符指一张图而 barrier
 	 *                     布局按另一张图转，VVL 报布局不符）。
+	 * @param denoise      降噪尾的可调常数（配置 `rtgi.denoise`）。本类**只吃 `sigmaLuma` 一枚**
+	 *                     （σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：它**不随 `nrdShape` 分档**
+	 *                     （两档共乘同一个 K，门开档只是再乘一个逐像素尺度），所以它不是上面那个
+	 *                     bool 的第四个决定——把它写成 `nrdShape ? … : …` 就是给同一物理量开两档。
+	 *                     🔴 本类不校验值域、不写默认值（判点在解析期 → `RtgiDenoiseTuning` 声明处）。
+	 *                     ⚠ 本参数**出厂档也生效**（门关的三轮 à-trous 照样吃它）⟹ 它的默认值改动
+	 *                     会动三枚门关逐位锚，这与 `nrdShape` 那三枚决定的边界完全不同。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
-		bool enabled, bool nrdShape);
+		bool enabled, bool nrdShape, RtgiDenoiseTuning denoise);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -493,14 +502,26 @@ private:
 	 */
 	uint32_t copyOnly = 0u;
 	/**
-	 * 亮度边缘停止项 σ_l 的 K 档位（0 = `kSigmaLumaKLegacy` = 1.0；1 = `kSigmaLumaKCalib` = 0.25）。
+	 * 亮度边缘停止项 σ_l 的**尺度档**（0 = 尺度恒 1.0 且**不读** `g_len`（legacy 尾/出厂档）；
+	 * 1 = 尺度 = 逐像素 `1/√max(A,1)`，A = `g_len.r`（nrd 尾））。
 	 * 与上面两枚同一条纪律：**构造期**由 `atrousLumaSigmaCalibrated(nrdShape)` 定一次、`record`
-	 * 只抄进 push——决定点只有一处，而"legacy 尾与出厂档恒吃 1.0"这条逐位不变的前提在那条函数的
-	 * **第一行**，不在这里。为什么这是一档**标定**而不是调参 → `rtgi_atrous.comp.slang` 里
-	 * `kSigmaLumaKCalib` 那一段（`sqrt(var)` 当噪声尺度用时**系统性偏长约 4 倍**：量到的是单样本
-	 * σ_s，而该比的是 EMA 自己的残余 ≈0.23σ_s ⟹ K=1/4 按的就是这个倍数）。
+	 * 只抄进 push——决定点只有一处，而"legacy 尾与出厂档尺度恒 1.0"这条逐位不变的前提在那条函数的
+	 * **第一行**，不在这里。
+	 * ⚠ 2026-11-16 之前这枚位选的是**两个全局 K**（1.0 / 0.25）；0.25 已被逐像素 `1/√A` 取代并
+	 *   删除（同一个物理量不许留两份真相），所以本位现在只选"吃不吃那张 len 图"，而 K 本身住在
+	 *   下面的 `denoise.sigmaLuma`（配置）。尺度为什么是 `1/√A` 的推导 →
+	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `docs/nrd_shape_plan.md` §6.1.0.18。
 	 */
 	uint32_t lumaSigmaCalibrated = 0u;
+	/**
+	 * 降噪尾的四枚可调常数（配置 `rtgi.denoise`，构造期拷进来；本类**只读 `sigmaLuma`**）。
+	 * 🔴 它与上面那枚 `lumaSigmaCalibrated` 是**两条不同**的决定链：那枚是"按门选尺度档"（有决定点
+	 *    `atrousLumaSigmaCalibrated`），本枚是"配置给哪个数就用哪个数"（**没有**决定点，填 push
+	 *    那一行就是它的全部逻辑）。两种形态别混：给一枚调参凭空加一个决定点（比如"门关就回落到
+	 *    1.0"）= 配置里写了而引擎不认，正是本刀要消灭的那个病。
+	 * ⚠ 值域判点在解析期，本类不校验、不写默认数 → `RtgiDenoiseTuning` 声明处。
+	 */
+	RtgiDenoiseTuning denoise;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */

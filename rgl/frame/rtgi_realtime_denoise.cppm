@@ -266,7 +266,8 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
-	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape) {
+	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape,
+	RtgiDenoiseTuning denoise) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块另两个类逐字同一条
 	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
 	if (!enabled)
@@ -283,8 +284,13 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
 	// M3：本轮是滤波还是拷贝（同上，构造期定一次，不发任何 Vulkan 调用）。
 	copyOnly = atrousRoundIsCopyOnly(round, nrdShape) ? 1u : 0u;
-	// σ_l 的 K 档位（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 nrd 尾吃标定档 0.25。
+	// σ_l 的尺度档（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 nrd 尾吃逐像素 1/√A。
 	lumaSigmaCalibrated = atrousLumaSigmaCalibrated(nrdShape) ? 1u : 0u;
+	// σ_l 的**亮度系数 K**（配置 `rtgi.denoise.sigma_luma`）：构造期拷一次，`record` 只抄进 push。
+	// 🔴 这里**没有**任何按 `nrdShape` 的分叉：两档共乘同一个 K（门开档只是再乘一个逐像素尺度），
+	//    写成 `nrdShape ? … : 1.0f` 就是给同一个物理量开两份真相，也正是本刀要删掉的那种数。
+	// ⚠ 四枚里只有本枚**门关也进交付图**（à-trous 门关三轮照跑）⟹ 它的默认值改动会动三枚门关锚。
+	this->denoise = denoise;
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
@@ -338,13 +344,15 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"下一帧 temporal 的颜色历史，递归历史见 docs/denoiser_mechanism_spec.md §2）；"
 			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）；"
 			"σ_l 尺度档 lumaSigmaCalibrated={}（0 = 尺度恒 1.0 且**不读** g_len，legacy 尾/出厂档；"
-			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）",
+			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）；"
+			"σ_l 亮度系数 K={}（配置 `rtgi.denoise.sigma_luma` 的**生效值**回声：四枚里只有这一枚"
+			"门关也进交付图，扫档时先核这一格，它与请求的档不一致 = 键没落到 push）",
 			round, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
 			names.len.empty() ? fmt::format(" / g_len 别名 g_m1（{}，门关不读）", names.m1)
 			                  : fmt::format(" / len {}", names.len),
 			stage.outName, outSlot, outAlphaViewZ, copyOnly,
-			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated);
+			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated, denoise.sigmaLuma);
 }
 
 void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -365,8 +373,12 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.outAlphaViewZ = outAlphaViewZ,
 		// M3：拷贝档（legacy 尾与门开档前 kRtgiNrdAtrousRounds 轮恒 0 = 正常滤波）。
 		.copyOnly = copyOnly,
-		// σ_l 的 K 档位（legacy 尾与出厂档恒 0 = shader 里的 1.0；门开档吃标定值 0.25）。
+		// σ_l 的尺度档（legacy 尾与出厂档恒 0 = 尺度 1.0；门开档吃逐像素 1/√A）。
 		.lumaSigmaCalibrated = lumaSigmaCalibrated,
+		// 🔴 σ_l 的**亮度系数 K**：逐字抄自配置（`rtgi.denoise.sigma_luma`），上面那枚位管的是
+		//   **尺度**、这一格管的是**倍率**，两格不同义（把它们填反 = 把"吃不吃 len 图"当"σ_l 大小"
+		//   用，画面照动）。出厂 1.0 ⟹ shader 里 `1.0 * x` 逐位 = `x` ⟹ 三枚门关锚不动（硬验收）。
+		.sigmaLumaK = denoise.sigmaLuma,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

@@ -453,6 +453,153 @@ namespace RGL {
 }
 
 /**
+ * 读一枚**类型必须是数**的浮点键（★ 本文件里第一枚严格**数值**键；`rtgi.denoise` 块专用）。
+ *
+ * 与 `readFloatKey`（`:impl`，宽容侧）的唯一差别 = 类型不对时**报错点名键**，而不是静默当
+ * 键缺失。理由逐字同 `readStrictBoolKey` 那条实测：`LuaValue::as*()` 在值类型不匹配时给
+ * **静默 nullopt**，与"键不存在"不可分 ⟹ 写 `slow_history = "12"` 会跑在默认档上而
+ * errors=0 warnings=0。对调参块这是最坏的失效形态：扫参表里那一档**根本没跑**，而两列读数
+ * 会被写成"这一档不动"。
+ * 缺键仍 = 保持成员默认（`RtgiDenoiseTuning` 声明处 = 唯一真相源，本函数不写 fallback）。
+ * 值先落 `double`：Lua 的 number 全是 double，先按 double 判有限性与值域，**再**收窄成 float
+ * 写进成员——反过来（先 float 再判）会让 `1e39` 这类"double 有限、float 变 inf"的输入
+ * 从判据底下溜走。
+ * @param block   块表（调用方保证在场）
+ * @param key     块内键名
+ * @param dotted  点分全名（只用于错误消息：报错要能直接对着 lua 改）
+ * @param dst     输出（缺键时原样保留传入值 = 成员默认）
+ * @param path    仅用于错误消息（与 aa / present_mode 同口径带配置文件路径）
+ * @return nullopt = 缺键或类型正确；有值 = 错误消息（调用方 fail-fast）
+ */
+[[nodiscard]] static std::optional<std::string> readStrictDoubleKey(const LuaTable& block,
+	const char* key, std::string_view dotted, double& dst, std::string_view path) {
+	const LuaValue value = block[key];
+	const LuaType type = value.get_type();
+	if (type == LuaType::Nil)
+		return std::nullopt;  // 缺键 = 保持成员默认
+	if (type != LuaType::Number)
+		return fmt::format("runtime config ({}): {} must be a number, got {}",
+			path, dotted, luaTypeName(type));
+	dst = value.asDouble().value_or(0.0);
+	return std::nullopt;
+}
+
+/**
+ * 一枚已读出的调参值的**值域**判据（NaN / inf / 不等号方向，全部点名拒绝，不夹取）。
+ *
+ * 🔴 为什么"拒"而不是"钳"（与 `render_scale` 那条"钳制 + warn"的既有处理**刻意相反**）：
+ * 降噪尾的读数是**逐档对比**出来的，钳制 = 静默换档 ⟹ 扫参表里那一列记的是"我请求的档"，
+ * 跑的是另一个数。宁可启动失败让人改配置。（钳制只在"越界仍想要一张能看的图"的偏好量上成立，
+ * 那条理由在 `applyRenderScale` 里，不适用于本块。）
+ * ⚠ 下界用 `inclusive` 分两档是有区别的：帽子 `= 1` 是**合法档**（快历史退化成本帧透传，
+ * 消融要用），而 γ / K 的 `= 0` 是让那条判据整条消失（γ=0 ⟹ 历史被钉到 μ；K=0 ⟹ σ_l = eps
+ * ⟹ 只混几乎等亮的 = 边缘停止退化成硬阈值），两种都不是"该让你悄悄跑出来"的形态。
+ * @param rangeText 合法域的**人话**拼法（只进错误消息，不进判据）
+ */
+[[nodiscard]] static std::optional<std::string> checkTuningRange(std::string_view path,
+	std::string_view dotted, double value, double lower, bool inclusive, std::string_view rangeText) {
+	if (!std::isfinite(value))
+		return fmt::format("runtime config ({}): {} 不是有限数（{}）——本块只收有限值，"
+			"NaN/inf 会一路进 push 污染整张历史", path, dotted, value);
+	// 🔴 两道有限性：`1e39` 这类"double 有限、收窄成 float 变 inf"的输入必须在这里就拦住——
+	//   值最后是以 **float** 进 push 的（shader 侧没有第二次机会），而 inf 的帽子会把
+	//   `min(len+1, inf)` 变成"帽子不存在"，症状与"没接这条机制"同形、不响亮。
+	if (!std::isfinite(static_cast<float>(value)))
+		return fmt::format("runtime config ({}): {} 超出 float 可表示范围（{}）——"
+			"这四枚是以 float 进 push 的，收窄成 inf 之后 shader 侧读不出错", path, dotted, value);
+	if (inclusive ? value < lower : value <= lower)
+		return fmt::format("runtime config ({}): {} 必须 {}（读到 {}）",
+			path, dotted, rangeText, value);
+	return std::nullopt;
+}
+
+/**
+ * `rtgi.denoise` 嵌套块解析（2026-11-17）：降噪尾的 4 枚可调常数 → `RtgiDenoiseTuning`。
+ *
+ * ## 为什么住本分区（契约 = 职责，不是文件余量）
+ *
+ * 本块的契约与 `meshlet` 块逐字同族：**缺块/缺键 = 成员默认；类型不对/越界 = 返回错误消息
+ * 由调用方 fail-fast 并点名键**。而 `:impl` 里的 `readRtgiBlock` 是**相反**的契约（同族其余
+ * rtgi 调参一律原样透传、合法域在唯一消费点拒）。两种相反契约的告示牌在本文件头，
+ * 所以本函数必须在 `:failfast` —— 留在 `:impl` 的读法就是"顺手给 ssr 也补一句 clamp"
+ * 最容易发生的那个现场（那句话在本分区头注释里点过名）。
+ * 为什么本块的判点在解析期而 restir 那几枚在构造期 → `RtgiDenoiseTuning` 声明处那条 🔴
+ * （一句话：本块四枚的**全部**消费者就是 push 填值处，构造期没有别的判断要做，解析期就是
+ * 唯一那一处；不是"多拦一层"，是"只有一层"）。
+ *
+ * ## 五条拒绝 + 一条交叉
+ *
+ * ① `slow_history` ≥ 1 ② `fast_history` ≥ 1 ③ `clip_gamma` > 0 ④ `sigma_luma` > 0
+ * ①–④ 各自先过"是数 / 有限"两道；⑤ **`fast_history ≤ slow_history`**（两枚都读了之后判，
+ * 任一枚缺键时拿成员默认参与判 ⟹ 只写一枚也能拦住越界那一侧）。⑤ 是机制约束不是笔误面：
+ * 快历史是慢历史裁剪的界来源，它必须不更长（→ `RtgiDenoiseTuning::fastHistory`）。
+ * 逐键默认值唯一真相源 = `RtgiDenoiseTuning` 成员初始化，本函数**不写**任何 fallback 数。
+ *
+ * ## 与热重载的边界（可选下一步，本刀**不做**）
+ *
+ * runtime.lua 不在热重载清单里 ⟹ 改本块要重启（实测 ~6 s，仍比"reflect + 重编译"便宜一个量级）。
+ * 真接进 `diagnostics.config_reload` 白名单时，值域判点必须跟着搬到那条写入路径的收口处
+ * （否则"配置层拦过"变成假防线），不是在这里再加一道。
+ * 键轨迹在块入口**无条件**记全五枚（表名 + 四枚子键 = 覆盖率护栏输入；表名一条的口径由
+ * `rtgi.grid` 确立：表形态块 = 表名一条 + `表.子键` 各一条）。
+ * @param root runtime.lua 顶层表
+ * @param cfg  写入目标（只写 `rtgiDenoise` 一个字段）
+ * @param path 仅用于错误消息
+ * @param trace 键轨迹
+ * @return nullopt = 合法；有值 = 首个错误消息（调用方 fail-fast）
+ */
+[[nodiscard]] static std::optional<std::string> readRtgiDenoiseBlock(const LuaTable& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("rtgi.denoise");
+	trace.read.emplace_back("rtgi.denoise.slow_history");
+	trace.read.emplace_back("rtgi.denoise.fast_history");
+	trace.read.emplace_back("rtgi.denoise.clip_gamma");
+	trace.read.emplace_back("rtgi.denoise.sigma_luma");
+	const LuaTable rtgi = root.getTable("rtgi");
+	if (!rtgi.valid())
+		return std::nullopt;  // 缺块 = 全默认（三枚门关锚的构造性前提）
+	const LuaTable block = rtgi.getTable("denoise");
+	if (!block.valid())
+		return std::nullopt;
+	// 每枚一个局部 double（初值 = 成员默认）：读 → 判 → **全四枚都落地之后**再判交叉那一条，
+	// 这样"只写 fast 越界"与"两枚合起来越界"两种现场都能拦住。
+	auto& t = cfg.rtgiDenoise;
+	double slow = t.slowHistory, fast = t.fastHistory, gamma = t.clipGamma, lumaK = t.sigmaLuma;
+	// 逐枚「读 + 判」的一条式子（写成 lambda 而不是四份复制：四枚的**契约**必须一字不差地同，
+	// 复制四份就有"第 3 枚忘了判有限"这种可错面）。错误消息里的点分全名由调用点给，
+	// 不在此拼 `{}` 前缀——报错要能直接对着 lua 那一行改。
+	auto readOne = [&](const char* name, std::string_view dotted, std::string_view range,
+			double lower, bool inclusive, double& dst) -> std::optional<std::string> {
+		if (auto err = readStrictDoubleKey(block, name, dotted, dst, path))
+			return err;
+		return checkTuningRange(path, dotted, dst, lower, inclusive, range);
+	};
+	if (auto err = readOne("slow_history", "rtgi.denoise.slow_history",
+			">= 1（帧数帽，1 = 只用本帧）", 1.0, true, slow))
+		return err;
+	if (auto err = readOne("fast_history", "rtgi.denoise.fast_history",
+			">= 1（同上）", 1.0, true, fast))
+		return err;
+	if (auto err = readOne("clip_gamma", "rtgi.denoise.clip_gamma",
+			"> 0（0 = 每帧把慢历史钉到快历史的均值）", 0.0, false, gamma))
+		return err;
+	if (auto err = readOne("sigma_luma", "rtgi.denoise.sigma_luma",
+			"> 0（0 = 亮度边缘停止整条消失）", 0.0, false, lumaK))
+		return err;
+	t.slowHistory = static_cast<float>(slow);
+	t.fastHistory = static_cast<float>(fast);
+	t.clipGamma = static_cast<float>(gamma);
+	t.sigmaLuma = static_cast<float>(lumaK);
+	// ⑤ 交叉判据（在成员**已落地**的值上判：缺键那一侧吃成员默认）。
+	if (t.fastHistory > t.slowHistory)
+		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "
+			"slow_history ({})——快历史是慢历史裁剪的界来源，它必须不更长（界比被约束的那条历史"
+			"更慢时，界恒等于历史自己 ⟹ 裁剪静默失效，画面上只表现为「更糊一点」）",
+			path, t.fastHistory, t.slowHistory);
+	return std::nullopt;
+}
+
+/**
  * fail-fast 键链（★0.5-b2，认知复杂度预算）：把「解析失败返回错误消息」的键串成一条，
  * `loadRuntimeConfig` 只留一个 if+return（两处各一个曾把认知复杂度顶到 16>15）。
  * 新增 fail-fast 键 = 在此加一行，不再往 loadRuntimeConfig 里添 if。
@@ -474,6 +621,11 @@ export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable
 	// GI 来源选路（rtgi.gi_source 两态，DDGI 移植 M1-A；同为「选路位」，同一条 fail-fast 契约。
 	// 键轨迹由该函数自己记，🔴 **不**在 readRtgiBlock 里重复记——覆盖率护栏要求每枚键恰好读一遍）
 	if (auto err = applyGiSourceKey(root, cfg, path, trace))
+		return err;
+	// 降噪尾的 4 枚可调常数（`rtgi.denoise` 块，2026-11-17）。它与 `rtgi.gi_source` 同属 rtgi
+	// 块、同一条"笔误不静默回落"契约，所以也住本分区；`readRtgiBlock`（`:impl`）读的是同块里
+	// 那些**宽容**的键，两侧各记各的键轨迹、互不重复（覆盖率护栏要求每枚恰好读一遍）。
+	if (auto err = readRtgiDenoiseBlock(root, cfg, path, trace))
 		return err;
 	return readMeshletBlock(root, cfg, path, trace);  // ★0-b1 簇路径资源门（非总门，语义 → readMeshletBlock 头注）+ ★0.5-b2 coplanar 三态键
 }

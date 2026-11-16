@@ -171,8 +171,12 @@
 //   op22（NrdChanStats，2026-11-15 M2：邻域 μ±γσ = 慢历史的界；替掉 B 刀的邻域包围盒）
 //     被测 = `rtgi_nrd_shape.slang` 的 `nrdChanStatsNew` / `nrdChanStatsAdd` / `nrdChanStatsClip`
 //     加 `nrdLinearToYCoCg` / `nrdYCoCgToLinear`（**真模块**：产品那条 3×3 循环吃的就是这五个）。
-//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**产品常量** `kFastClipGamma`、2 = 无裁剪往返、
-//       其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」那一档语义不变）。
+//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**探针自带档** `kProbeClipGamma`(=2)、
+//       2 = 无裁剪往返、其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」
+//       那一档语义不变）。⚠ 子模式 1 在 2026-11-17 之前吃的是**产品常量** `kFastClipGamma`
+//       （那时产品的 γ 与探针的 γ 是同一个符号）；产品的 γ 搬进配置（`rtgi.denoise.clip_gamma`
+//       → push）之后 GPU 侧拿不到它，本档改成钉探针自己那份数，"出厂档 = 2"由 CPU 侧与
+//       `RuntimeConfig{}.rtgiDenoise.clipGamma` 对账（判据在 `tests/test_restir_gi_algebra.cppm`）。
 //     槽位：gamma = `[1]`、并入格数 = `[2]`、待钳值(线性 RGB) = A.pos、A.nrm = 未用（旧起盒格槽，
 //       新算式没有"起点格"了：统计从**空**起底，这本身是被测项），
 //       四格邻居 = (A.rad, A.pdf) (B.pos, B.pdf) (B.nrm, B.weightSum) (B.rad, B.reserved30)
@@ -308,9 +312,17 @@ static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位�
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
 static const uint kStatsSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
-static const uint kStatsSubGammaProduct = 1u;  // 用**产品常量** `kFastClipGamma` 钳（钉"产品取哪一档"）
+static const uint kStatsSubGammaDefault = 1u;  // 用探针自带档 `kProbeClipGamma`(=2) 钳
+//   （原叫 `kStatsSubGammaProduct`：那时它吃的是 shape 里的产品常量。产品的 γ 搬进配置后
+//    GPU 侧取不到，本档钉的是「γ=2 这一档算出来是什么」，与"出厂档就是 2"那条 CPU 侧对账配对）
 static const uint kStatsSubNoClipRoundtrip = 2u;  // 无裁剪：只测 YCoCg 正反变换这一对（逐位档）
 static const uint kStatsSubUnknown = 9u;       // 未知子模式：恒 0（协议哨兵，不许落到任何算式上）
+// op22 子模式 1 的档：界 = μ ± γ·σ，取 **2**（`docs/denoiser_mechanism_spec.md` §4.1 的
+// "1..3 可调，先 2"）。🔴 这一枚住在**探针**而不住在 `rtgi_nrd_shape.slang`：产品的 γ 已经
+// 是配置键 `rtgi.denoise.clip_gamma`（经 push 进 temporal），shape 里再留一份同值的数 = 同一
+// 物理量两份真相，而那份没人读。本枚存在的唯一理由 = 让子模式 1 有一个**不随输入漂**的具名档
+// （写成字面量的话，改那一行就顺带改了期望值 = 判据自己给自己打分）。
+static const float kProbeClipGamma = 2.0;
 // op22 的输入槽复用（协议名按 M2 的语义读；待钳值用 A.pos，四格邻居 = 三条 B 侧 vec3 +
 // A 的 radiance，每格的**帧数**紧跟它自己；A.nrm 是旧"起盒格"槽，本算式用不到，留空）：
 //   [1]=gamma [2]=并入几格 [3]=子模式 [6..8]=待钳值(线性)
@@ -1084,7 +1096,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 探针只负责"算出来的数对不对"；"界只来自快历史 / 钳在 lerp 之前"那类接线次序判据
             // 在 `tests/test_restir_gi.cppm` 的源树锚点——缺一个就有洞（A/A′ 两刀的实测教训）。
             const uint sub = uint(round(inAt(caseIdx, kStatsSubmode)));
-            if (sub != kStatsSubGammaInput && sub != kStatsSubGammaProduct
+            if (sub != kStatsSubGammaInput && sub != kStatsSubGammaDefault
                 && sub != kStatsSubNoClipRoundtrip)
             {
                 // 未知子模式：恒写 0（"没算"在回读里必须与"算出 0"可分——[15] 那格除外，
@@ -1126,8 +1138,9 @@ void main(uint3 tid : SV_DispatchThreadID)
                 stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
                     nTaps > 3u ? inAt(caseIdx, kBReserved30) : 0.0);
                 // gamma 两档：0 = 用输入槽（钉"塔到 μ"与"放大"两个方向），
-                // 1 = 用**产品常量** `kFastClipGamma`（钉"产品到底取哪一档"）。
-                gammaUsed = sub == kStatsSubGammaProduct ? kFastClipGamma
+                // 1 = 用探针自带档 `kProbeClipGamma`（钉"γ=2 这一档算出来是什么"；它与出厂
+                //     配置档相等由 CPU 侧对账，见 tests/test_restir_gi_algebra.cppm）。
+                gammaUsed = sub == kStatsSubGammaDefault ? kProbeClipGamma
                     : inAt(caseIdx, kStatsGammaSlot);
                 clamped = nrdChanStatsClip(stats, value, gammaUsed);
                 // 回显的是 stats 的**原始累加态**（sum / sumSq / count），**不是** μ/σ：

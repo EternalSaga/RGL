@@ -1081,6 +1081,11 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
 // 所以不在此挂号——挂号 = 把它们变成模块对外契约的一部分，而它们不是）。
 /**
  * 实时链（两条臂）的全部节点体登记：生产段按 `rtgiRestir` 二选一 + 去噪尾共享。
+ * @param rtgiDenoise 降噪尾的 4 枚可调常数（`rtgi.denoise`）。🔴 **按值传一份、两条尾共用**：
+ *                 temporal 吃其中三枚（帽子两枚 + γ），à-trous 吃第四枚（σ_l 的 K）。
+ *                 装配层**不拆**也**不判**它们（值域在解析期点名拒绝 → `RtgiDenoiseTuning`），
+ *                 这里再判一份 = 第二个真相源；把结构体拆成四个标量参数 = 把"哪一枚属于哪条尾"
+ *                 这件事从类型里挪进调用点的填序（本仓 push 那边反复钉的就是这种静默错）。
  * @throw std::runtime_error 三条硬失败判据之一（详见定义处的文件头），无静默回落。
  */
 export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
@@ -1089,7 +1094,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal);
+	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
+	RtgiDenoiseTuning rtgiDenoise);
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /
@@ -1214,6 +1220,14 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 与图装饰用的是同一份决策表）。本函数把它与图事实 `contactShadowDecorated`
  *                 做**合取**后再往下传（图事实决定「有没有」，档位决定「哪一份 SPV」）；
  *                 `ss` 档在这里多领两枚与 rtgi 无关的槽（depth 采样槽 + point sampler，都幂等）。
+ * @param rtgiDenoise 降噪尾的 4 枚可调常数（`configs/runtime.lua` 的 `rtgi.denoise` 块，
+ *                 `configs.runtime.rtgiDenoise` 原样透传）。透给 `assembleRtgiTrace`，它再分给
+ *                 `RtgiNrdTemporal`（帽子两枚 + γ）与 `RtgiAtrous`（σ_l 的 K）。
+ *                 🔴 **不是图门**：不新增 pass、不新增附件、不改任何槽号 ⟹ 本函数不为它做任何
+ *                 图侧裁决，也不校验值域（判点在解析期 `readRtgiDenoiseBlock`，写第二个判点 =
+ *                 两处可以各自判得不一样）。语义与档位来历 → `RtgiDenoiseTuning` 声明处。
+ *                 ⚠ 本参数**没有**"省略 = 出厂档"这回事：签名末尾的 `= {}` 只是语法要求
+ *                 （它排在一片默认值之后），唯一调用点必须显式传配置值。
  */
 
 export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resources& resources,
@@ -1244,7 +1258,14 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 const DdgiVolumeDesc& ddgiVolume = {},
 									 bool ddgiDecorated = false,
 									 ContactShadowMode contactShadow = ContactShadowMode::off,
-									 std::optional<uint32_t> contactTlasSlot = {});
+									 std::optional<uint32_t> contactTlasSlot = {},
+									 // 降噪尾可调常数：追加在**默认值尾巴之后**而不是插进 rtgi 那一串
+									 // ——本函数的 30 枚参数是位置传递，中间插一格要求三处同步改序
+									 // （本仓 push 侧反复钉的就是那种"名对不上、位置照过"的静默错）。
+									 // 🔴 `= {}` 只是为了「默认值尾巴之后必须有默认值」这条语法要求，
+									 //    **不是**"可以省略本参数"：唯一调用点必须显式传
+									 //    `configs.runtime.rtgiDenoise`，省略 = 量的是默认档。
+									 RtgiDenoiseTuning rtgiDenoise = {});
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

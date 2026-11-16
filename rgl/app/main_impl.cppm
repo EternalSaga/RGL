@@ -1029,7 +1029,12 @@ int main() {
 			ddgiSlots, ddgiVolume, ddgiDecorated,
 			// 债-178 接触阴影的**档位**与 TLAS 堆槽（门关 = off + nullopt = 不建 `contact_shadow`
 			// 条目）。求值序的理由逐字同上面 `postBakeSlots.rtao` 那一条（读的是先落好的局部量）。
-			postBakeSlots.contactShadow, postBakeSlots.contact);
+			postBakeSlots.contactShadow, postBakeSlots.contact,
+			// 降噪尾的 4 枚可调常数（`rtgi.denoise`，2026-11-17）。**必须显式传**：签名末尾那个
+			// `= {}` 只是"默认值尾巴之后还得有默认值"的语法要求，省略它 = 悄悄跑在默认档上，
+			// 而本刀的存在理由就是"扫参要能落到引擎里"。它不改图形态（不新增 pass/附件），
+			// 与上面那几枚 restir 调参同一条"装配层只透传、不判断"的纪律。
+			configs.runtime.rtgiDenoise);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」
