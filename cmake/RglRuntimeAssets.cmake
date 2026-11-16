@@ -76,6 +76,15 @@ set(PROC_PRESET_DATA_SOURCES
 rgl_copy_files(PROC_PRESET_DATA_OUTPUTS data ${PROC_PRESET_DATA_SOURCES})
 add_custom_target(copy_proc_preset_data ALL DEPENDS ${PROC_PRESET_DATA_OUTPUTS})
 
+# ─── rgl/data/physics_demo.lua → build/data/（物理脚本 system 的示例）────────────
+# 与上面同一条运行期资源惯例（CWD 相对 `data/`）。脚本由 `physics_script` 用
+# lua_cpp 装载；缺文件 = 配置点名要跑脚本却打不开 ⟹ 启动期抛，不静默降级。
+# 新增脚本照此加一行（或把此块扩成目录 copy；第一版只有一份示例）。
+set(PHYSICS_SCRIPT_SOURCES
+    "${PROJECT_SOURCE_DIR}/rgl/data/physics_demo.lua")
+rgl_copy_files(PHYSICS_SCRIPT_OUTPUTS data ${PHYSICS_SCRIPT_SOURCES})
+add_custom_target(copy_physics_script ALL DEPENDS ${PHYSICS_SCRIPT_OUTPUTS})
+
 # ─── assets/<dir>/*.png → build skybox/<dir>/（Phase 5.5）────────────────────
 # 6 面 cubemap 素材（nightSky/rainbow，面顺序定案见 git:phase5_5_plan.md）。
 # 新增素材目录需在此加 dir 名 + just config（GLOB 于 configure 时求值）。

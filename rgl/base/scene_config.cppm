@@ -5,6 +5,7 @@ export module scene_config;
 import rlstd;
 import vkerror;
 import rllogger;
+import physics_types;  // PhysicsMotion / PhysicsShapeKind（entities[].physics 段的枚举值）
 import scene_context;
 import coordinate_rebase;  // wetSceneAnchor（债-152 湿面图案的世界锚，坐标层纯函数）
 export import env_sh;  // ShBandGain（债-175 验收线量具：environment.sh_band_gain 的落点类型）
@@ -68,6 +69,29 @@ export struct EnvironmentConfig {
 };
 
 /**
+ * 一条 entity 的刚体物理声明（`entities[].physics`；缺段 = 不是刚体，**旧配置逐位不变**）。
+ *
+ * ## `shape` 的两级来源
+ * - 显式给 `shape = "box"|"sphere"`：用 `half_extents` / `radius`；两者缺省时按实体类型
+ *   推断（proc_* 读预设几何，cube 读内建单位盒）。
+ * - 省略 `shape`（= auto）：只对 proc_* / cube 有定义；`model` 这种几何不是闭式的类型
+ *   必须显式给 shape，否则启动期点名报错（不猜一个和渲染几何对不上的碰撞体）。
+ *
+ * ## 为什么质量/摩擦/弹性住这里而不是全局
+ * 堆塔能不能站住、球落地弹不弹，是**每类物体**的属性（木箱 vs 铁球），全局一份必然
+ * 要按资产再分叉。第一版只有这三个旋钮，够 demo 用；材料表/碰撞组是下一刀。
+ */
+export struct PhysicsEntityDesc {
+	PhysicsMotion motion = PhysicsMotion::dynamicBody;  ///< static = 地面/墙；dynamic = 可推可丢
+	std::optional<PhysicsShapeKind> shape;              ///< nullopt = 按实体类型推断
+	glm::vec3 halfExtents{0.0f};                        ///< box 显式半轴（0 = 按类型/scale 推断）
+	float radius = 0.0f;                                ///< sphere 显式半径（0 = 按类型/scale 推断）
+	float mass = 1.0f;                                  ///< 动态质量（kg；> 0）
+	float friction = 0.5f;                              ///< 摩擦 [0,1]
+	float restitution = 0.0f;                           ///< 弹性 [0,1]
+};
+
+/**
  * 场景 entity 声明（Phase 6 批次 5，scene.lua entities 段）："场景里有什么"的
  * 数据驱动列表——每项注册为场景实体（画不画 = entity 有无，ECS 规范 3）。
  * type 的**白名单唯一真相源 = `scene_config_impl.cppm::kEntityTypes`**（本行不抄全名单，抄一次
@@ -95,6 +119,8 @@ export struct SceneEntityDesc {
 	/** **实例**均匀缩放（债-161 批 B 归位：资产单位修正不住这里，住 sidecar 的 asset.unitScale，
 	 *  两者经 applyUnitScale 相乘——见 rootTransformOf 头注释）。 */
 	float scale = 1.0f;
+	/** 刚体物理声明（缺省 = 静态场景，旧配置逐位不变；语义见 PhysicsEntityDesc）。 */
+	std::optional<PhysicsEntityDesc> physics;
 };
 
 /**
@@ -104,6 +130,16 @@ export struct SceneEntityDesc {
 export struct SceneConfig {
 	std::string modelPath;                 // 旧单模型字段（entities 缺省时的兼容合成源，空 = 无模型）
 	std::vector<SceneEntityDesc> entities; // Phase 6 批次 5：entity 列表（非空 = 权威场景构成）
+	/**
+	 * 刚体物理脚本路径（`scene.lua` 顶层 `physics.script`；空 = 不跑脚本）。
+	 *
+	 * 脚本由 `physics_script` 模块用 lua_cpp 的 `embed::State` 装载；`on_start()` 在启动期
+	 * 跑一次，`on_frame()` 每帧跑一次（固定步长。脚本通过 FFI 调 C++ 批量 kernel，不逐实体
+	 * 跨界）。路径与其它运行期资源同惯例 = **CWD 相对**（引擎 CWD = build/rgl/），数据档由
+	 * `cmake/RglRuntimeAssets.cmake` 拷到 `build/rgl/data/`。缺文件 = 启动期抛（不静默降级：
+	 * 配置点名了脚本却没跑 = 「配置写了、没人读」的假绿形态）。
+	 */
+	std::string physicsScript;
 	std::vector<PipelineSpec> pipelines;   // pipeline 规格列表
 	// 原 styleMap（Phase 4 批次 3：风格名→forward 管线规格名）已随刀②.2 删除——
 	// forward 规格与 styles 配置键同刀消失（docs/archive/图变体收敛_plan.md §5）。

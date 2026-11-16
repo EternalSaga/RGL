@@ -34,6 +34,7 @@ import shadow_config;
 import vkerror;
 import rllogger;  // LogTailer 逼出 logger 构造（warn 阳性锚点的观测通道，见类注释）
 import procedural_preset_data;  // procPresets()（白名单拼写绊线的另一侧：刀 4b-0 起权威拼写在**数据档**，见那条用例）
+import physics_types;           // entities[].physics 的枚举值（PhysicsMotion / PhysicsShapeKind）
 
 namespace RGL {
 namespace {
@@ -480,6 +481,82 @@ TEST_CASE("scene_config：entities 错误路径三连（未知 type 报错 / mod
 	CHECK(loadSceneConfig(ok.pathStr()).has_value());
 }
 
+TEST_CASE("scene_config：entities[].physics 解析（默认值 / static / 显式形状 + 严格错误七连）") {
+	TempLua ok("sc_physics_ok", R"lua(
+return { entities = {
+  { type = "proc_ground", position = { 0, -12, 0 }, scale = 24, physics = { motion = "static" } },
+  { type = "proc_box", position = { 0, 0.5, 0 }, scale = 1.0,
+    physics = { mass = 2.5, friction = 0.8, restitution = 0.1 } },
+  { type = "cube", physics = { shape = "sphere", radius = 0.75 } },
+} }
+)lua");
+	auto r = loadSceneConfig(ok.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->entities.size() == 3);
+	// 地面：static + auto 形状（shape 不填 = 按 proc_ground 预设推断）
+	REQUIRE(r->entities[0].physics.has_value());
+	CHECK(r->entities[0].physics->motion == PhysicsMotion::staticBody);
+	CHECK_FALSE(r->entities[0].physics->shape.has_value());
+	expectNear(r->entities[0].physics->mass, 1.0, 0.0, 1e-6);
+	// 盒：dynamic + auto；三个数值字段原样透传
+	REQUIRE(r->entities[1].physics.has_value());
+	CHECK(r->entities[1].physics->motion == PhysicsMotion::dynamicBody);
+	CHECK_FALSE(r->entities[1].physics->shape.has_value());
+	expectNear(r->entities[1].physics->mass, 2.5, 0.0, 1e-6);
+	expectNear(r->entities[1].physics->friction, 0.8, 0.0, 1e-6);
+	expectNear(r->entities[1].physics->restitution, 0.1, 0.0, 1e-6);
+	// 显式球：shape 有值 + radius 原样透传
+	REQUIRE(r->entities[2].physics.has_value());
+	REQUIRE(r->entities[2].physics->shape.has_value());
+	CHECK(*r->entities[2].physics->shape == PhysicsShapeKind::sphere);
+	expectNear(r->entities[2].physics->radius, 0.75, 0.0, 1e-6);
+
+	// 反向：没有 physics 段 = nullopt（旧配置逐位不变的门）
+	TempLua legacy("sc_physics_none", R"lua(return { entities = { { type = "cube" } } })lua");
+	auto legacyResult = loadSceneConfig(legacy.pathStr());
+	REQUIRE(legacyResult.has_value());
+	REQUIRE(legacyResult->entities.size() == 1);
+	CHECK_FALSE(legacyResult->entities[0].physics.has_value());
+
+	// 七条错误路径：每条的 needle 都点名**具体子键**（归因成本 = 配置作者看一行日志）
+	struct BadCase {
+		const char* tag;
+		const char* body;
+		const char* needle;
+	};
+	const BadCase bad[] = {
+		{"sc_ph_motion", R"lua(return { entities = { { type = "cube", physics = { motion = "floating" } } } })lua", "physics.motion"},
+		{"sc_ph_shape", R"lua(return { entities = { { type = "cube", physics = { shape = "capsule" } } } })lua", "physics.shape"},
+		{"sc_ph_auto_model", R"lua(return { entities = { { type = "model", file = "x.glb", physics = {} } } })lua", "must be box|sphere"},
+		{"sc_ph_both", R"lua(return { entities = { { type = "cube", physics = { half_extents = {0.5,0.5,0.5}, radius = 0.5 } } } })lua", "both half_extents and radius"},
+		{"sc_ph_mass", R"lua(return { entities = { { type = "cube", physics = { mass = 0 } } } })lua", "physics.mass"},
+		{"sc_ph_half", R"lua(return { entities = { { type = "cube", physics = { half_extents = {0.5,0,0.5} } } } })lua", "half_extents"},
+		{"sc_ph_key", R"lua(return { entities = { { type = "cube", physics = { halfExtent = 0.5 } } } })lua", "unknown key"},
+	};
+	for (const auto& b : bad) {
+		INFO(b.tag);
+		TempLua f(b.tag, b.body);
+		auto badResult = loadSceneConfig(f.pathStr());
+		REQUIRE_FALSE(badResult.has_value());
+		CHECK(badResult.error().message.find(b.needle) != std::string::npos);
+	}
+}
+
+TEST_CASE("scene_config：physics.script 解析（顶层脚本路径 / 缺省空）") {
+	TempLua f("sc_physics_script", R"lua(
+return { physics = { script = "data/physics_demo.lua" } }
+)lua");
+	auto r = loadSceneConfig(f.pathStr());
+	REQUIRE(r.has_value());
+	CHECK(r->physicsScript == "data/physics_demo.lua");
+
+	// 反向：没有 physics 段 = 空路径（不跑脚本；旧场景逐位不变）
+	TempLua none("sc_physics_script_none", "return {}\n");
+	auto n = loadSceneConfig(none.pathStr());
+	REQUIRE(n.has_value());
+	CHECK(n->physicsScript.empty());
+}
+
 TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
 	// `scene_config_impl.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
@@ -491,6 +568,13 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写
 	// 🔴 刀 4b-0 把这条改成**遍历加载表**：期望值取**实际加载进来的 type**（不是 C++ 常量、
 	// 也不是手抄字符串）⟹ 数据档新增一枚 proc_* 而白名单忘了登记，这里**自动**红，
 	// 不再依赖"人记得给第五枚加一条断言"（原形态的缺口就写在旧注释那句"这四条要跟着加"里）。
+	// 内置档寻址：测试 CWD 不是 build/rgl/，必须先把源树绝对路径送进装载器
+	//（幂等；每个用到内置档的用例第一行都要调，否则单跑本用例会报"数据档打不开"）。
+#ifdef RGL_PROCEDURAL_PRESET_DATA
+	setProceduralPresetDataPathForTest(RGL_PROCEDURAL_PRESET_DATA);
+#else
+	FAIL("RGL_PROCEDURAL_PRESET_DATA 编译期宏没传（应由 tests/CMakeLists.txt 指向源树 rgl/data/）");
+#endif
 	const auto& presets = procPresets().presets;
 	REQUIRE(presets.size() >= 4u);  // 前提守卫：对空表的循环恒真 = 假绿
 	std::string allTypes = "return { entities = { ";

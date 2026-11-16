@@ -123,6 +123,7 @@ import procedural_geometry;     // makeBox / makeUVSphere（反向用例与墙�
 import procedural_model;        // makeProceduralModel + diagnoseUploadableModel（上传前对账）
 import procedural_preset_data;  // 刀 4b-0：加载值 + 判据阈值（与启动校验同一组数）
 import procedural_presets;
+import physics_types;           // physicsShapeOfPreset 的产物（PhysicsShape / PhysicsShapeKind）
 
 namespace RGL {
 namespace {
@@ -724,6 +725,40 @@ TEST_CASE("proc_presets：确定性单例（同预设两次取到同一份数据
 			INFO("预设下标 " << i << " vs " << j << "（表序 = 数据档登记序：" << kTableLegend << "）");
 			CHECK(presets[i].model != presets[j].model);
 		}
+}
+
+TEST_CASE("proc_presets：物理形状与渲染几何同源（proc_* → PhysicsShape 的闭式映射）") {
+	builtinDataPath();
+	// 期望值 = 手算闭式（数据档的几何 × 实例 scale）；不取被测函数自己的输出。
+	// 这一条是"碰撞体不许和渲染几何各抄一份数字"的机器判据：改数据档的 halfExtent /
+	// radius / 墙半轴，这里必红，而不是"物理里悄悄用了一个旧箱子"。
+	const auto box = physicsShapeOfPreset("proc_box", 2.0f);
+	REQUIRE(box.has_value());
+	CHECK(box->kind == PhysicsShapeKind::box);
+	expectNear(box->halfExtents.x, 2.0 * kWantHalfExtent, 0.0, 1e-6);
+	expectNear(box->halfExtents.y, 2.0 * kWantHalfExtent, 0.0, 1e-6);
+	expectNear(box->halfExtents.z, 2.0 * kWantHalfExtent, 0.0, 1e-6);
+
+	const auto sphere = physicsShapeOfPreset("proc_sphere", 2.0f);
+	REQUIRE(sphere.has_value());
+	CHECK(sphere->kind == PhysicsShapeKind::sphere);
+	expectNear(sphere->radius, 2.0 * kWantSphereRadius, 0.0, 1e-6);
+
+	const auto wall = physicsShapeOfPreset("proc_wall", 1.0f);
+	REQUIRE(wall.has_value());
+	CHECK(wall->kind == PhysicsShapeKind::box);
+	expectNear(wall->halfExtents.x, kWantWallHalfWidth, 0.0, 1e-6);
+	expectNear(wall->halfExtents.y, kWantWallHalfHeight, 0.0, 1e-6);
+	expectNear(wall->halfExtents.z, kWantWallHalfThickness, 0.0, 1e-6);
+
+	const auto ground = physicsShapeOfPreset("proc_ground", 24.0f);
+	REQUIRE(ground.has_value());
+	CHECK(ground->kind == PhysicsShapeKind::box);
+	expectNear(ground->halfExtents.x, 24.0 * kWantHalfExtent, 0.0, 1e-6);
+
+	// 反向：非 proc_* 不认领（调用方走显式 shape / cube 单位盒分支）
+	CHECK_FALSE(physicsShapeOfPreset("model", 1.0f).has_value());
+	CHECK_FALSE(physicsShapeOfPreset("cube", 1.0f).has_value());
 }
 
 }  // namespace RGL

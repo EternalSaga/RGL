@@ -18,6 +18,7 @@ import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
+import physics_scene;   // 刚体物理的帧首输入 + 每帧步进/位姿回写（rlscene 胶水层）
 import diagnostics;     // texel_canary 诊断单例（configs/diagnostics.lua）
 import input_probe;     // 脚本化输入探针（2026-09-28 输入链回归护栏，帧循环 tick）
 import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，docs/archive/phase9_plan.md）
@@ -560,7 +561,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	FrameStatsTracker stats{diagnostics().frameStats};
 
 	// system 顺序（数据流契约）：
-	//   camera（InputEvents→Camera，消费即清空）
+	//   physics_input（InputEvents→PhysicsActions；必须在 camera 之前，相机消费即清空）
+	//   → camera（InputEvents→Camera）→ physics（固定步推进 + Transform 回写；用本帧相机）
 	//   → animation（SceneSpin）→ bounds（Bounds→SceneBounds）
 	//   → projection（Camera+SceneBounds+WindowExtent→ViewProjection，**并生产 RenderOrigin**：
 	//   相对坐标批 5 第 1 刀起原点是本 system 内部算的（粒度 ← 级联球半径 ← near/far，三者
@@ -575,7 +577,13 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	//   所以它由 tests/test_coordinate_rebase.cppm / test_taa_cross_frame.cppm /
 	//   test_view_light_rebase.cppm / test_render_origin.cppm 的闭式用例守（不是由截图锚守）。
 	std::vector<FrameSystem> systems{
+		// 刚体输入必须在 camera **之前**：cameraSystem 消费 InputEvents 时会清空队列，
+		// 而 physicsSystem（相机之后）要用本帧相机姿态决定投球方向。两段之间经
+		// PhysicsActions 这个一帧请求跨过去（时序 → physics_scene.cppm 文件头）。
+		// 无 PhysicsWorld ctx 时两个 system 各自首行早退（旧场景零行为变化）。
+		{"physics_input", [](entt::registry& rg, float) { physicsInputSystem(rg); }},
 		{"camera",     [](entt::registry& rg, float dt) { cameraSystem(rg, dt); }},
+		{"physics",    [](entt::registry& rg, float dt) { physicsSystem(rg, dt); }},
 		{"animation",  [](entt::registry& rg, float dt) { animationSystem(rg, dt); }},
 		{"bounds",     [](entt::registry& rg, float) { boundsSystem(rg); }},
 		{"projection", [](entt::registry& rg, float) { projectionSystem(rg); }},
