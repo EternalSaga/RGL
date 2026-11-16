@@ -39,6 +39,9 @@ Mesh shader 渲染管线，使用 ShaderObject + DescriptorHeap + DynamicState�
 ## 项目 Skills（按需加载，命中触发词先 skill 工具读取）
 
 - **`rgl-verify`** — 运行环境、headless 冒烟、RPC 截图（`/shot`）、BIT-IDENTICAL 回归、**什么能并行**、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
+- **`rgl-diag`** — 诊断量具该住哪：要量新东西先查 `imgqa`，没有就给 `imgqa` 加子命令（C++ + OpenCV），
+  **不要每批在 /tmp 里重写 Python**；含新指标上线前的五条自证（阳性锚点 / 不量噪声 / 几何掩膜 /
+  确定性 / 地板）与"极性先写下来"（量一个新列、或发现某列读不出问题前必读）
 - **`rgl-shader-contract`** — 反射管线 / `just reflect` / scalar layout / bindless / 关键契约文件位置表（改 `rgl/shaders/`、`*_schema.lua`、`generated/` 前必读）
 - **`rgl-new-module`** — 新建/拆分 `.cppm`、rlstd/GMF 细则、impl partition 分层原则
 - **`rgl-lua-pilot`** — lua_cpp 逐步引入的裁决与试点流程（数据表外置 / 替换手写 Lua 子集 /
