@@ -590,6 +590,54 @@ static_assert(std::ranges::all_of(kRtgiAtrousStages,
 	"（加轮次先登记词表，否则执行器构造期才会 throw）");
 
 /**
+ * NRD 自研尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiNrdRecursionRound` 轮 à-trous 的输出
+ * 除了喂下一轮，**还**是帧末 `rtgi_nrd_commit` 的源 = 下一帧 temporal 的颜色历史
+ * （`docs/denoiser_mechanism_spec.md` §2，SVGF 的递归历史）。
+ *
+ * 🔴 **这条事实有四个消费者，只能有一个落点**：① 装饰器挂那条 commit 的源边（读
+ * `kRtgiAtrousStages[kRtgiNrdRecursionRound].outName`）；② 节点体决定那一轮输出的 `.a` 要不要
+ * 带 viewZ（`rtgi_realtime_denoise.cppm`，因为 temporal 的深度判据吃历史 `.a`）；③④ 两侧各自的
+ * 测试锚。写成两处字面量 `0` 的话，"改轮次"这件事就会只改一半：现场是**颜色历史的 `.a` 变成
+ * 常数 1.0** ⟹ 每帧 disocclusion 全判"历史不可用" ⟹ 递归静默失效，而画面照动、VVL 照静默
+ * （本仓那类不响亮错的标准形态）。判据 = `tests/test_restir_gi.cppm` 的
+ * 「nrd 自研尾递归历史源树契约」，两条变异（源接回 accum / `.a` 不再透传）各自红一条。
+ */
+/**
+ * NRD 自研尾**实际做空间滤波的 à-trous 轮数**（M3 缩核，2026-11-16）：前 `kRtgiNrdAtrousRounds`
+ * 轮正常跑 5×5 孔洞核（step 1、2），其余轮退化成逐字节拷贝（push 位 `copyOnly`，见
+ * `rtgi_atrous.comp.slang` 那枚字段的注释）。`kRtgiAtrousStages` 本身**不变**（仍三轮），
+ * 变的只有"门开档每轮干什么"。
+ *
+ * ## 为什么这枚常量住 render_graph 而不是节点体
+ *
+ * 它和 `kRtgiAtrousStages` 是同一族事实（"第几轮用多大支撑"），而那张表的消费者有三个
+ * （装饰器 / 节点体 / 装配层）。轮数写进节点体 = 加轮次要改两处，漏一处的现场是"最后一轮
+ * 又被滤了一遍"（画面照动，只有读数会发现）。与 step 同一个理由，见上面那段。
+ *
+ * ## 为什么留 2 轮、以及为什么**不是** 1 轮
+ *
+ * `docs/denoiser_mechanism_spec.md` §4.1 M3 给的是"5×5×3 → 5×5×2（step 1,2）"。留 1 轮的话
+ * 等效空间支撑只剩 5×5（step1），而 M1 的递归历史只是把支撑**跨帧**摊开——帧内太弱会直接把
+ * 噪声放回交付面。取 2 = 帧内支撑 5→9、跨帧再摊，两侧都还在。
+ *
+ * 🔴 必须 `>= 1`：轮数为 0 ⟹ 门开档三轮全退化成拷贝 ⟹ `rtgi_nrd_accum` 未经任何空间滤波就
+ *    上屏并**进入颜色历史**（M1 那条递归把模糊的来源换成"没有模糊"），而图上一条断言都不会红。
+ *    下面那条 static_assert 就是这个下界的机器判据。
+ */
+export inline constexpr size_t kRtgiNrdAtrousRounds = 2u;
+static_assert(kRtgiNrdAtrousRounds >= 1u && kRtgiNrdAtrousRounds <= kRtgiAtrousStages.size(),
+	"kRtgiNrdAtrousRounds 必须落在 [1, kRtgiAtrousStages.size()]（0 = 门开档完全不滤波、"
+	"超过表长 = 没有任何一轮被缩，两种都是静默错）");
+
+export inline constexpr size_t kRtgiNrdRecursionRound = 0u;
+/** 上面那一轮在接线表里的**输出附件名**（装饰器挂 commit 源边、节点体定 `.a` 档共用的取值入口；
+ *  写成函数而不是常量，是为了让"它 = 接线表里那一轮的 outName"这件事是个可被源树锚点切体的函数体，
+ *  而不是跨行的初始化式——跨行初始化式数 token 的判据会把换行/缩进当内容，一漂就假红/假绿）。 */
+export inline constexpr std::string_view rtgiNrdRecursionOutName() {
+	return kRtgiAtrousStages[kRtgiNrdRecursionRound].outName;
+}
+
+/**
  * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
  *
  * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道

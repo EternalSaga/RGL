@@ -168,21 +168,26 @@
 //          temporalP=[4]、prevM=[5]。A 可以是「只有候选数」那一档 ⟹ 规格 §4.1 的遮挡产物，
 //          本档是它唯一的数值落点）
 //       [15] = 1.0（跑到本分支）
-//   op22（NrdAabb，2026-11-14 B 刀：邻域包围盒 = 自研尾**历史的否决票**）
-//     被测 = `rtgi_nrd_shape.slang` 的 `nrdYccBoxFrom` / `nrdYccBoxMerge` / `nrdYccBoxClamp`
-//     加 `nrdLinearToYCoCg` / `nrdYCoCgToLinear`（**真模块**：产品那条 5×5 循环吃的就是这五个）。
-//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**产品常量** `kAabbGamma`、2 = 无盒往返、
-//       其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律）。
-//     槽位：gamma = `[1]`、并入格数 = `[2]`、历史(线性 RGB) = A.pos、起盒格 = A.nrm、
+//   op22（NrdChanStats，2026-11-15 M2：邻域 μ±γσ = 慢历史的界；替掉 B 刀的邻域包围盒）
+//     被测 = `rtgi_nrd_shape.slang` 的 `nrdChanStatsNew` / `nrdChanStatsAdd` / `nrdChanStatsClip`
+//     加 `nrdLinearToYCoCg` / `nrdYCoCgToLinear`（**真模块**：产品那条 3×3 循环吃的就是这五个）。
+//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**产品常量** `kFastClipGamma`、2 = 无裁剪往返、
+//       其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」那一档语义不变）。
+//     槽位：gamma = `[1]`、并入格数 = `[2]`、待钳值(线性 RGB) = A.pos、A.nrm = 未用（旧起盒格槽，
+//       新算式没有"起点格"了：统计从**空**起底，这本身是被测项），
 //       四格邻居 = (A.rad, A.pdf) (B.pos, B.pdf) (B.nrm, B.weightSum) (B.rad, B.reserved30)
-//       —— 每格的 rgb 与 valid 成对给，**四格都调 merge**（被拒的格喂 valid=0），排除是
-//       `nrdYccBoxMerge` 内部的判断：测试侧先 `continue` 就等于替产品把逻辑挪走、闸门失去执行者。
-//     输出：[0..2] = 钳后的历史（线性）、[3..5] = 盒下界 lo（YCoCg，**缩放前**原值）、
-//           [6..8] = 上界 hi（同）、[9..11] = 生效 gamma（三格冗余，钉"没人把标量 gamma 写成
-//           分量式"）、[12..14] = 历史的 YCoCg（钳之前）、[15] = 1.0（跑到本分支）。
-//     🔴 存在的理由 = 这一刀的钳位发生在**色空间**、混合发生在**线性域**，两步在画面上都只
-//        表现为"边缘略不同"，而 `tests/test_restir_gi.cppm` 的 CPU 镜像不会因 shader 改错而红。
-//        逐通道 min/max、天空排除、gamma 缩放三件事各有一档独立红点（见 C++ 侧用例 ①..⑩）。
+//       —— 每格的 rgb 与其**帧数**成对给（帧数就是 valid：> 0.5 才参与），**四格都调 add**
+//       （被拒的格喂 0），排除是 `nrdChanStatsAdd` 内部的判断：测试侧先 `continue` 就等于替产品
+//       把逻辑挪走、闸门失去执行者。
+//     输出：[0..2] = 钳后的值（线性）、[3..5] = 累加和 sum（YCoCg）、[6..8] = sumSq（同）、
+//           [9..10] = 生效 gamma（两格冗余）、[11] = 参与统计的格数 count、
+//           [12..14] = 待钳值的 YCoCg（钳之前）、[15] = 1.0（跑到本分支）。
+//     🔴 [3..8]/[11] 交的是被测函数的**原始累加态**，不是 μ/σ：探针一旦自己算 mean 与 sqrt，
+//        就是抄一份被测物，"一起错"失明；C++ 侧从这些原始量独立算出 μ、σ、两条边。
+//     🔴 存在的理由 = 这条钳位发生在**色空间**、混合发生在**线性域**，两步在画面上都只表现为
+//        "边缘略不同"，而 `tests/test_restir_gi.cppm` 的源树锚点钉的是接线、不是数。
+//        逐通道一/二阶矩、天空排除、γ 缩放、**空统计不钳**、**count=1 时 σ=0** 五件事各有一档
+//        独立红点（见 C++ 侧用例 ①..⑩）。后两条是 M2 新算式特有的退化档，旧盒没有对应物。
 //   op23（NrdReproject，2026-11-14：半分辨率重投影的**对齐口径**）
 //     被测 = `rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`（**真模块**：
 //     `rtgi_nrd_temporal` 重投影那两行吃的就是这两个）。
@@ -278,10 +283,11 @@ static const uint kOpSurfaceMaterial = 19u;
 static const uint kOpDiLight = 20u;
 // DI reservoir 代数（`rtgi_di_reservoir.slang`；Stage 4a）。槽位见文件头 op21。
 static const uint kOpDiReservoir = 21u;
-// 邻域包围盒（`rtgi_nrd_shape.slang` 的 `nrdYccBox*` + YCoCg 对；2026-11-14 B 刀）。
-// 槽位见文件头 op22 那一条。**被测的是产品真函数**：`rtgi_nrd_temporal` 那条 5×5 循环里跑的
-// 就是这三个函数，本 op 用同一份 ⟹ 探针红的地方就是产品错的方。
-static const uint kOpNrdAabb = 22u;
+// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_nrd_shape.slang` 的 `nrdChanStats*` + YCoCg 对；M2 2026-11-15）。
+// 槽位见文件头 op22 那一条。**被测的是产品真函数**：`rtgi_nrd_temporal` 那条 3×3 循环里跑的就是
+// 这三个函数，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。
+// ⚠ 编号 22 沿用 B 刀那一条（协议号不复用），但**语义已换**：`nrdYccBox*` 整族已被 M2 删除。
+static const uint kOpNrdChanStats = 22u;
 // 半分辨率重投影的对齐口径（`nrdHalfSampleUv` / `nrdHalfTexelAt`；2026-11-14 半像素那一刀）。
 // 槽位见文件头 op23 那一条；被测的同样是产品真函数（temporal 的重投影那两行）。
 static const uint kOpNrdReproject = 23u;
@@ -297,19 +303,18 @@ static const uint kReprHalfY = kANormal;              // [9]  halfSize.y
 static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位）
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
-static const uint kAabbSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
-static const uint kAabbSubGammaProduct = 1u;  // 用**产品常量** `kAabbGamma` 钳（钉"产品取哪一档"）
-static const uint kAabbSubNoBoxRoundtrip = 2u;  // 无盒：只测 YCoCg 正反变换这一对（逐位档）
-static const uint kAabbSubUnknown = 9u;       // 未知子模式：恒 0（协议哨兵，不许落到任何算式上）
-// op22 的输入槽复用（协议名按邻域盒的语义读；"历史"与"起盒格"用 A 侧的两条 vec3，
-// 四格邻居 = 三条 B 侧 vec3 + A 的 radiance，每格的 valid 紧跟它自己）：
-//   [1]=gamma [2]=并入几格 [3]=子模式 [6..8]=历史(线性) [9..11]=起盒格 cur(线性)
+static const uint kStatsSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
+static const uint kStatsSubGammaProduct = 1u;  // 用**产品常量** `kFastClipGamma` 钳（钉"产品取哪一档"）
+static const uint kStatsSubNoClipRoundtrip = 2u;  // 无裁剪：只测 YCoCg 正反变换这一对（逐位档）
+static const uint kStatsSubUnknown = 9u;       // 未知子模式：恒 0（协议哨兵，不许落到任何算式上）
+// op22 的输入槽复用（协议名按 M2 的语义读；待钳值用 A.pos，四格邻居 = 三条 B 侧 vec3 +
+// A 的 radiance，每格的**帧数**紧跟它自己；A.nrm 是旧"起盒格"槽，本算式用不到，留空）：
+//   [1]=gamma [2]=并入几格 [3]=子模式 [6..8]=待钳值(线性)
 //   tap0 = a.rad + a.pdf ｜ tap1 = b.pos + b.pdf ｜ tap2 = b.nrm + b.weightSum ｜ tap3 = b.rad + b.reserved30
-static const uint kAabbGammaSlot = kRandom;           // [1]
-static const uint kAabbTaps = kTargetPdf;             // [2]
-static const uint kAabbSubmode = kSelectedTargetPdf;  // [3]
-static const uint kAabbHist = kAPosition;             // [6..8]
-static const uint kAabbCur = kANormal;                // [9..11]
+static const uint kStatsGammaSlot = kRandom;           // [1]
+static const uint kStatsTaps = kTargetPdf;             // [2]
+static const uint kStatsSubmode = kSelectedTargetPdf;  // [3]
+static const uint kStatsValue = kAPosition;            // [6..8]
 // op21 的子模式（选择子 = [3] selectedTargetPdf 槽；Stage 4c-2 起编号重排）。
 // 🔴 编号是**协议**：删除的机制留下的号位不复用（下面 5/6/8/9），改名字可以、改号不行。
 static const uint kDiResPack = 0u;             // 打包位布局（输出各分量的整数）
@@ -1069,14 +1074,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    case kOpNrdAabb:  // 22：邻域包围盒（**真模块** = `rtgi_nrd_shape.slang` 的 nrdYccBox* + YCoCg）
+    case kOpNrdChanStats:  // 22：邻域 μ±γσ 裁剪（**真模块** = `rtgi_nrd_shape.slang` 的 nrdChanStats* + YCoCg）
         {
-            // 🔴 本 op 打的三个函数与产品那条 5×5 循环**同一份**（`rgl/shaders/rtgi_nrd_shape.slang`）。
-            // 探针只负责"算出来的数对不对"；"界只来自本帧邻域 / 钳在 lerp 之前"那类接线次序判据
+            // 🔴 本 op 打的三个函数与产品那条 3×3 循环**同一份**（`rgl/shaders/rtgi_nrd_shape.slang`）。
+            // 探针只负责"算出来的数对不对"；"界只来自快历史 / 钳在 lerp 之前"那类接线次序判据
             // 在 `tests/test_restir_gi.cppm` 的源树锚点——缺一个就有洞（A/A′ 两刀的实测教训）。
-            const uint sub = uint(round(inAt(caseIdx, kAabbSubmode)));
-            if (sub != kAabbSubGammaInput && sub != kAabbSubGammaProduct
-                && sub != kAabbSubNoBoxRoundtrip)
+            const uint sub = uint(round(inAt(caseIdx, kStatsSubmode)));
+            if (sub != kStatsSubGammaInput && sub != kStatsSubGammaProduct
+                && sub != kStatsSubNoClipRoundtrip)
             {
                 // 未知子模式：恒写 0（"没算"在回读里必须与"算出 0"可分——[15] 那格除外，
                 // 它只证明跑到本分支）。协议编号不复用，所以旧的号不许悄悄落进任何一条算式。
@@ -1086,58 +1091,66 @@ void main(uint3 tid : SV_DispatchThreadID)
                 return;
             }
 
-            const float3 hist = inVec3(caseIdx, kAabbHist);
-            const float3 histYcc = nrdLinearToYCoCg(hist);   // [12..14]：钳之前的色空间值
+            const float3 value = inVec3(caseIdx, kStatsValue);
+            const float3 valueYcc = nrdLinearToYCoCg(value);   // [12..14]：钳之前的色空间值
             float3 clamped = float3(0.0, 0.0, 0.0);
-            float3 lo = float3(0.0, 0.0, 0.0);
-            float3 hi = float3(0.0, 0.0, 0.0);
+            float3 sum = float3(0.0, 0.0, 0.0);
+            float3 sumSq = float3(0.0, 0.0, 0.0);
+            float count = 0.0;
             float gammaUsed = 0.0;
-            if (sub == kAabbSubNoBoxRoundtrip)
+            if (sub == kStatsSubNoClipRoundtrip)
             {
-                // 无盒往返：只测 YCoCg 这一对正反变换（盒不参与）。取**dyadic** 输入时正反变换
+                // 无裁剪往返：只测 YCoCg 这一对正反变换（界不参与）。取**dyadic** 输入时正反变换
                 // 的每一步都是二进制精确的 ⟹ C++ 侧可以按**逐位**判，而不必给容差。
-                clamped = nrdYCoCgToLinear(histYcc);
+                clamped = nrdYCoCgToLinear(valueYcc);
             }
             else
             {
-                // 建盒：先用起盒格（产品侧 = `cur` 自己，中心格恒有效）起底，再按各自 valid 并
-                // 入前 nTaps 格邻居。**每一格都调 merge**（超出 nTaps 的格喂 valid=0），包括被拒的
-                // 那些——排除是 `nrdYccBoxMerge` 内部的判断，测试侧不许先 `continue`，否则产品里
-                // 那条闸门就没有执行者，删掉它探针不会红（A′ 那轮"σ=0 时干脆不钳"的结构性失明）。
-                NrdYccBox box = nrdYccBoxFrom(nrdLinearToYCoCg(inVec3(caseIdx, kAabbCur)));
-                const uint nTaps = uint(round(inAt(caseIdx, kAabbTaps)));
-                box = nrdYccBoxMerge(box, nrdLinearToYCoCg(inVec3(caseIdx, kARadiance)),
+                // 累加统计：从**空**起底（没有"起盒格"了，这一步本身是被测项：统计起点不是 cur
+                // 就不会有 count = 0 这一档，而「空统计不钳」是 M2 的语义而不是防御性写法）。
+                // 再按各自的帧数并入前 nTaps 格邻居。**每一格都调 add**（超出 nTaps 的格喂 0），
+                // 包括被拒的那些——排除是 `nrdChanStatsAdd` 内部的判断，测试侧不许先 `continue`，
+                // 否则产品里那条闸门就没有执行者，删掉它探针不会红。
+                NrdChanStats stats = nrdChanStatsNew();
+                const uint nTaps = uint(round(inAt(caseIdx, kStatsTaps)));
+                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kARadiance)),
                     nTaps > 0u ? inAt(caseIdx, kAPdf) : 0.0);
-                box = nrdYccBoxMerge(box, nrdLinearToYCoCg(inVec3(caseIdx, kBPosition)),
+                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBPosition)),
                     nTaps > 1u ? inAt(caseIdx, kBPdf) : 0.0);
-                box = nrdYccBoxMerge(box, nrdLinearToYCoCg(inVec3(caseIdx, kBNormal)),
+                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBNormal)),
                     nTaps > 2u ? inAt(caseIdx, kBWeightSum) : 0.0);
-                box = nrdYccBoxMerge(box, nrdLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
+                stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
                     nTaps > 3u ? inAt(caseIdx, kBReserved30) : 0.0);
-                // gamma 两档：0 = 用输入槽（钉"塌到中心"与"放大"两个方向），
-                // 1 = 用**产品常量** `kAabbGamma`（钉"产品到底取哪一档"）。
-                gammaUsed = sub == kAabbSubGammaProduct ? kAabbGamma : inAt(caseIdx, kAabbGammaSlot);
-                clamped = nrdYccBoxClamp(box, hist, gammaUsed);
-                lo = box.lo;   // **缩放前**的原盒：C++ 侧据此独立复算 center±gamma·(bound−center)
-                hi = box.hi;
+                // gamma 两档：0 = 用输入槽（钉"塔到 μ"与"放大"两个方向），
+                // 1 = 用**产品常量** `kFastClipGamma`（钉"产品到底取哪一档"）。
+                gammaUsed = sub == kStatsSubGammaProduct ? kFastClipGamma
+                    : inAt(caseIdx, kStatsGammaSlot);
+                clamped = nrdChanStatsClip(stats, value, gammaUsed);
+                // 回显的是 stats 的**原始累加态**（sum / sumSq / count），**不是** μ/σ：
+                // 探针若自己算一遍 mean 与 sqrt(…)，就等于把被测物抄一份，"两者一起错"它失明
+                // （本文件反复强调的那条）。C++ 侧从 sum/sumSq/count 独立算 μ、σ、两条边。
+                sum = stats.sum;
+                sumSq = stats.sumSq;
+                count = stats.count;
             }
             outAt(caseIdx, 0u, clamped.x);
             outAt(caseIdx, 1u, clamped.y);
             outAt(caseIdx, 2u, clamped.z);
-            outAt(caseIdx, 3u, lo.x);
-            outAt(caseIdx, 4u, lo.y);
-            outAt(caseIdx, 5u, lo.z);
-            outAt(caseIdx, 6u, hi.x);
-            outAt(caseIdx, 7u, hi.y);
-            outAt(caseIdx, 8u, hi.z);
-            // [9..11] = 生效 gamma 的**三格冗余**（写成一行是为了让"某通道的盒被单独改坏"这类
-            // 结构性错在回读里显形：三格不一致 = 有人把标量 gamma 写成了分量式）。
+            outAt(caseIdx, 3u, sum.x);
+            outAt(caseIdx, 4u, sum.y);
+            outAt(caseIdx, 5u, sum.z);
+            outAt(caseIdx, 6u, sumSq.x);
+            outAt(caseIdx, 7u, sumSq.y);
+            outAt(caseIdx, 8u, sumSq.z);
+            // [9..10] = 生效 gamma 的**两格冗余**（不一致 = 有人把标量 gamma 写成了分量式）；
+            // [11] = stats.count（参与统计的**格数**）。⑥⑦ 那对用例的靶就是这一格：
+            // 帧数闸门写坏时 sum 也会变，但"只改闸门不改 count 累加"这种半对写法只有 count 红。
             outAt(caseIdx, 9u, gammaUsed);
             outAt(caseIdx, 10u, gammaUsed);
-            outAt(caseIdx, 11u, gammaUsed);
-            outAt(caseIdx, 12u, histYcc.x);
-            outAt(caseIdx, 13u, histYcc.y);
-            outAt(caseIdx, 14u, histYcc.z);
+            outAt(caseIdx, 11u, count);
+            outAt(caseIdx, 12u, valueYcc.x);
+            outAt(caseIdx, 13u, valueYcc.y);
+            outAt(caseIdx, 14u, valueYcc.z);
             outAt(caseIdx, 15u, 1.0);
         }
         return;

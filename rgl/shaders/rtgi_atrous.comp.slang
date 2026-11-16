@@ -51,10 +51,33 @@
 // uv 中心口径——但**两边必须同一个 `px*2`**，否则边缘停止采到的深度与 temporal 遮挡校验
 // 判的深度差半个全像素，症状 = 几何边缘一圈滤波半径被深度项悄悄改掉。
 //
+// ## 递归历史（门 `rtgi.nrd_shape`，`docs/denoiser_mechanism_spec.md` §2）：第 0 轮的输出**跨帧**
+//
+// 自研尾的第一刀把 temporal 的**颜色历史**从「上一帧的 `rtgi_nrd_accum`」换成「上一帧**本 pass 第 0 轮**
+// 的输出」（SVGF 的递归历史：空间滤波的结果进历史，等效空间支撑才随帧累积，而不是每帧重新付一遍）。
+// 本文件因此多了一个**跨文件的身份**：第 0 轮输出 = 帧末那条 `rtgi_nrd_commit` 的**源**（配对与"哪一轮"
+// 的单一真相源 = `render_graph.cppm::kRtgiNrdRecursionRound`，装饰器与本 pass 的节点体都从它取）。
+//
+// 🔴 **由此得到一条通道契约：第 0 轮输出的 `.a` 必须是本帧 viewZ，而不是常数 1.0**。
+// 那张图跨帧之后就是 temporal 的 `g_history`，而那边**逐字照旧**在用 `prevZ = g_history[prevPx].a`
+// 做 disocclusion 的深度判据（`rtgi_nrd_temporal.comp.slang` 的「输出格式」那节）。第 0 轮的输入
+// `g_m1` = `rtgi_nrd_accum`，它的 `.a` 正是 temporal 写的本帧 viewZ ⟹ 中心格的 `.a` 原样透出 =
+// 历史里那一格的 viewZ 与换历史之前**逐字同一个数**，深度判据一个字都不用改。
+// 若这里仍写 1.0：`prevZ` 恒 1.0 ⟹ `prevZ > 0` 全过、相对深度那条全不过 ⟹ **每帧都判"历史不可用"**
+// ⟹ 递归静默失效而画面照动（正是本仓反复踩的那类不响亮错）。判据 = 源树锚
+// 「nrd 自研尾递归历史源树契约」②（`tests/test_restir_gi.cppm`），反向半边 = 本文件的 push 门。
+//
+// 🔴 **只改第 0 轮、只改门开档**：`push.outAlphaViewZ` 由节点体按「本轮 == `kRtgiNrdRecursionRound`
+// **且** `nrdShape`」给 0/1。门关（legacy 尾与出厂档）恒 0 ⟹ 写回的仍是常数 1.0，`.a` 通道与
+// 第 0/1/2 轮的**每一个字节**与本刀之前逐位相同；第 1/2 轮的输出没人跨帧读，所以它们的 `.a`
+// 也保持 1.0（不给"顺带统一"留机会：多一处不同就多一处要证的东西）。
+//
 // ## 确定性
 //
-// 输入只有 push（尺寸 + step）与纹理内容，不读时钟、不用随机设备（同链上纪律：本 pass 的
-// 输出直接进交付图，任何非确定输入都会破坏门关逐位锚之外的可比性）。
+// 输入只有 push（尺寸 + step + 上面那枚 `.a` 档）与纹理内容，不读时钟、不用随机设备（同链上纪律：
+// 本 pass 的输出直接进交付图，任何非确定输入都会破坏门关逐位锚之外的可比性）。
+// ⚠ 门开档的第 0 轮从此**有跨帧后果**（它的输出进历史），但"确定性"这条不变：同一批输入仍出
+// 同一批字节，跨帧的因果由 temporal 那一环的历史判据负责，不在本文件。
 //
 // ## 绑定面（避让 `scene.slang` 的 22 起整段号）
 //
@@ -83,8 +106,23 @@ struct RtgiAtrousPush
     uint  fullW;           // 渲染网格宽（半→全纹素换算）
     uint  fullH;           // 渲染网格高
     uint  step;            // 本轮 à-trous 步长（1/2/4，逐轮加倍；节点体按 pass.state 给）
-    uint  pad0;            // 保留（32B 布局占位；将来核形状/轮数进 push 时这里是第一格）
-    uint  pad1;            // 保留
+    uint  outAlphaViewZ;   // 输出 `.a` 写什么：0 = 常数 1.0（"有表面样本"，legacy 尾与第 1/2 轮）；
+                           // 1 = 中心格 `g_m1.a`（= 本帧 viewZ）。**只**在门开档的第 0 轮给 1，
+                           // 那一轮的输出 = 下一帧 temporal 的颜色历史，而那边吃 `.a` 做深度判据
+                           // （理由全文 = 文件头「递归历史」那节；单一真相源
+                           // `render_graph.cppm::kRtgiNrdRecursionRound`）
+    uint  copyOnly;        // M3 缩核（2026-11-16）：1 = 本轮**不滤波**，把 `g_prev` 的中心格逐字节
+                           // 抄到 `g_out` 后直接返回。0 = 正常 5×5 孔洞核滤波。
+                           // 🔴 **legacy 尾恒 0**（决定点 = `rtgi_realtime_denoise.cppm::
+                           //    atrousRoundIsCopyOnly`，那条函数第一行就 `if (!nrdShape) return false;`）
+                           //    ⟹ 出厂档与对照臂逐位不变；只有门开档的**最后一轮**给 1。
+                           // 为什么"抄一遍"而不是"少发一轮 dispatch"：三轮 à-trous 是同一条接线表
+                           // (`kRtgiAtrousStages`) 长出来的图拓扑，摘掉一条 pass 会连带改附件表项数、
+                           // 词表、`checkSpec` 对账与逐位锚 —— 那是另一刀的裁决。这一刀只回答
+                           // "nrd 臂的第 3 轮（step 4，等效支撑最宽、最容易抹平鹅卵石）值不值得它的花费"，
+                           // 所以拓扑不动、只让那一轮退化成拷贝：GPU 侧仍然一读一写（`rtgi_diffuse`
+                           // 必须有写者），但 25 抽头的指数权重与 4 张图的采样全省掉。
+                           // ⚠ 仍付一次全屏 copy 的带宽；真要去掉这条 pass 要连图拓扑一起裁决。
     uint  pad2;            // 保留
 };
 
@@ -130,6 +168,17 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
 
     const int2 px = int2(tid.xy);
+    // M3：nrd 臂的最后一轮 = 逐字节拷贝（理由见 push.copyOnly 那一段）。
+    // 🔴 位置承重：必须在**任何一次 Load 之前**。放在天空分支之后 = 还在读 depth（甚至 normal /
+    //   两张矩图），这一轮的"省"就只剩指数与累加，而 4 张图的采样才是大头。
+    // 抄的是 `g_prev` 的中心格 = 本轮输入自己 ⟹ 交付值与"上一轮输出"逐位相同；天空/无效格上一轮
+    // 已写全零 ⟹ 这里连"天空写零"那条分支都不需要（且 `.a` 的口径自动跟着上一轮：有效格 1.0、
+    // 天空 0.0，与 legacy 尾第 2 轮的输出同一套编码）。
+    if (push.copyOnly != 0u)
+    {
+        g_out[px] = g_prev.Load(int3(px, 0));
+        return;
+    }
     const int2 gpix = px * 2;  // 半分辨率 → 全分辨率左上纹素（口径与 trace/temporal 逐字同）
     const float dC = g_depth.Load(int3(gpix, 0));
 
@@ -179,7 +228,14 @@ void main(uint3 tid : SV_DispatchThreadID)
             sum += w * cQ.rgb;
             sumW += w;
         }
-    // sumW 恒 > 0（中心 tap 权重 1），除法不会炸；写 a = 1 表示"有表面样本"（消费者只读 .rgb，
-    // 与 accum 的 a = 历史长度**不同语义**——diffuse 是逐帧滤波产物，没有长度概念）。
-    g_out[tid.xy] = float4(sum / sumW, 1.0);
+    // sumW 恒 > 0（中心 tap 权重 1），除法不会炸。`.a` 那一格有**两档**（见文件头「递归历史」）：
+    //  · `outAlphaViewZ == 0` → 写 1 表示"有表面样本"（消费者只读 `.rgb`，与 accum 的 a = 历史
+    //    长度**不同语义**——diffuse 是逐帧滤波产物，没有长度概念）。legacy 尾与第 1/2 轮恒在这一档
+    //    ⟹ 与递归那一刀之前**逐字节相同**。
+    //  · `outAlphaViewZ == 1` → 透中心格 `g_m1.a`（门开档第 0 轮 = `rtgi_nrd_accum.a` = 本帧
+    //    viewZ）。这一轮的输出跨帧之后就是 temporal 的 `g_history`，而那边 `.a` 一直是 viewZ：
+    //    透传 = 历史那一格的 viewZ 与换历史来源之前**同一个数**，disocclusion 的深度判据一字未改。
+    //    天空分支在上面已写全零（`.a = 0` 同口径 = 下一帧 `prevZ > 0` 自动拒掉那格历史）。
+    const float outA = push.outAlphaViewZ != 0u ? m1C.a : 1.0;
+    g_out[tid.xy] = float4(sum / sumW, outA);
 }

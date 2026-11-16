@@ -38,7 +38,7 @@ namespace {
 /**
  * 把一个**格式名**解析成 `vk::Format`（`kRtgiSignalFormat` / `kRtgiMomentFormat` → 枚举）。
  *
- * 只有三张历史附件需要现成的 `vk::Format`（`ensureRtgiHistoryTarget` 收枚举，而其余八张走
+ * 只有四张历史附件需要现成的 `vk::Format`（`ensureRtgiHistoryTarget` 收枚举，而其余九张走
  * `ensureRtgiAtrousSlot` / `ensureRtgiNrdMomentSlot`，格式解析在 rtslot 内部）。这里不另写
  * 一份格式名——解析的入口仍是 `resolveRgFormat`，名字仍是那两个 `kRtgi*Format` 常量
  * （逐字同 `rtgi_restir_impl` 的 `ensureRestirHistories`，差别只在 restir 那六张恒为 moment、
@@ -64,19 +64,31 @@ vk::Format nrdFormat(std::string_view formatName) {
  *   约束**节点体侧**——写不出跨 TU 的编译期判据（图侧的表住在 `render_graph` 的分区里，
  *   外部模块 import 不到），这是一条已知的、靠测试两侧各自钉住的软约束。
  * ⚠ 第六刀新增的第三张（`rtgi_nrd_hist_len`）走 **signal**（rgba16f）而不是 moment：它存的是
- *   1..10 的整数计数，fp16 精确表示 2048 以内的全部整数 ⟹ 与 moment 档逐位同而省一半带宽。
+ *   1..12 的整数计数（M2 把帽子从 10 放到 32，M2b 实测收回 12），fp16 精确表示 2048 以内的全部整数
+ *   ⟹ 与 moment 档逐位同而省一半带宽。
  *   「len 与 hist_len 同格式」这件事由上面那条**跨 TU 源文本对账**（`tests/test_restir_gi.cppm`
  *   的 ⑤″）与图侧那条「每条 commit 源/目的同格式」的 static_assert 一起钉。
+ * ⚠ M1（递归历史，2026-11-15）**没有**动这张表：三张历史的**名字/格式/顺序**一字未改，
+ *   变的只有"第一张由哪条 blit 写"（源 `rtgi_nrd_accum` → à-trous 第 0 轮的输出）。
+ *   格式不跟着变是因为数据本身没变档：那张图仍是半分辨率 rgba16f 的 L，只是"L 滤过一轮"。
+ *   反过来说，如果哪天要给颜色历史加精度（例如把 viewZ 之外再多塞一个量），**这里就是那张表**，
+ *   而它一旦漂，失效形态就是上面那条"每帧重建 ⟹ 换代判据恒失效"，不是报错。
+ * ⚠ M2（双速历史，同日第二刀）**给这张表加了一行**（`rtgi_nrd_hist_fast`）。它是"新增一条跨帧
+ *   状态"在本文件的**唯一**落点：generation 判据、采样槽、bindings 全都按这张表长，所以下面
+ *   `record` 里那条循环与构造末尾的日志都不需要各写一个字面量 4。
  */
 struct NrdHistSpec {
 	std::string_view name;
 	std::string_view format;  ///< 与图侧附件表的 history 行同值
 };
 
-constexpr std::array<NrdHistSpec, 3> kRtgiNrdHistSpecs{{
+constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecs{{
 	{kRtgiNrdHistName, kRtgiSignalFormat},
 	{kRtgiNrdHist2Name, kRtgiMomentFormat},
-	{kRtgiNrdHistLenName, kRtgiSignalFormat}}};
+	{kRtgiNrdHistLenName, kRtgiSignalFormat},
+	// M2（双速历史）的第四张：快历史。**signal 档**，两条理由都在 `kRtgiNrdFastName` 声明处
+	// （`.rgb` 存的是 L 本身、`.a` 是 1..6 的整数帧数 ⟹ 与 moment 档逐位同而省一半带宽）。
+	{kRtgiNrdHistFastName, kRtgiSignalFormat}}};
 
 /**
  * 节点体侧 `kRtgiNrdHistSpecs` 的名字是否与图侧共用的 `kRtgiNrdHistNames` **同序**（数量由调用它
@@ -234,20 +246,21 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（temporal 的二阶矩输入）：{}",
 			kRtgiFixed2Name, momentsSlot.error().describe()));
 
-	// ── ③ **三**张跨帧历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）：
-	//   采样槽 + 构造期 generation ──
+	// ── ③ **四**张跨帧历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len` /
+	//   `rtgi_nrd_hist_fast`，最后一张是 M2）：采样槽 + 构造期 generation ──
 	// 🔴 规格走 `ensureRtgiHistoryTarget`（与对照臂 `rtgi_hist` / restir 那六张同一个函数）：
 	//   这里多给一个 storageImage=true 就是多一枚描述符，`checkSpec` 的项数对账当场报漂移
-	//   （写者是帧末 `rtgi_nrd_commit` / `rtgi_nrd_commit2` / `rtgi_nrd_commit_len` 三条 blit，
+	//   （写者是帧末 `rtgi_nrd_commit` / `commit2` / `commit_len` / `commit_fast` 四条 blit，
 	//   不是 compute）。
-	// 🔴 三张的**格式分两档**（hist = signal / hist2 = moment / hist_len = signal），配对住在文件
+	// 🔴 四张的**格式分两档**（hist / hist_len / hist_fast = signal，hist2 = moment），配对住在文件
 	//   顶部的 `kRtgiNrdHistSpecs`——那里写清了「与图侧附件表漂了会怎样」（格式失配不报错，
 	//   而是每帧重建 ⟹ generation 每帧变 ⟹ 换代判据恒失效 ⟹ 时域累积静默关闭）。
-	// 🔴 构造期记下的**三**枚 generation 是换代判据的**基准**：`record` 每帧读当前值与它们比，
+	// 🔴 构造期记下的**四**枚 generation 是换代判据的**基准**：`record` 每帧读当前值与它们比，
 	//   **任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径，⚠ 也包括上面那条格式失配），
-	//   新图内容未定义 ⟹ 本帧历史不可用。为什么必须三枚一起判：shader 里两条矩共用同一个 `if` 块、
-	//   而第六刀的 history length 也在同一个块里读，一张新两张旧就是让 m1 / m2 / n 来自不同帧 ——
-	//   正是本刀要消掉的那个病的反向版本。
+	//   新图内容未定义 ⟹ 本帧历史不可用。为什么必须四枚一起判：shader 里两条矩与两条帧数计数
+	//   共用同一个 `if` 块（同一个 prevPx、同一组判据），任何一张新而其余旧 = 让 m1 / m2 / A_s /
+	//   A_f 来自不同帧 —— 正是本尾要消掉的那个病的反向版本。M2 那第四枚不是"顺手多记一个"：
+	//   快历史换代而慢历史不换新时，界会来自一块未定义内容的格子（`.a` 随机非零 ⟹ 被当成有历史）。
 	std::array<uint32_t, kRtgiNrdHistNames.size()> histSlots{};
 	for (size_t i = 0; i < kRtgiNrdHistSpecs.size(); ++i) {
 		auto target = ensureRtgiHistoryTarget(rtCache, kRtgiNrdHistSpecs[i].name, halfExtent,
@@ -259,13 +272,13 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 		histGenerations[i] = target->generation;
 	}
 
-	// ── ④ **三**张输出：storage 槽给 g_out / g_out2 / g_outLen，采样槽给 à-trous 三轮与帧末三条
-	//   commit ──
-	// 🔴 三张**必须全领到**（逐字同 pack 那条）：只领 accum 的话 accum2 那条 mapping 会指到
-	//   0 号槽（恰好是别的图），画面照动、VVL 照静默，而本刀的全部意义就在 accum2 上。
-	// 🔴 三张**各走自己的 ensure**，因为格式不同（accum = signal / accum2 = moment / len = signal）；
-	//   三枚 ensure 内部都是「半分辨率 + 采样项 + storage 项」，只差 `resolveRgFormat` 吃的那
-	//   个格式名。写成三行而不是一个循环 + 一个 bool，是为了让「哪张图什么格式」在代码里
+	// ── ④ **四**张输出：storage 槽给 g_out / g_out2 / g_outLen / g_outFast，采样槽给 à-trous 三轮
+	//   与帧末四条 commit ──
+	// 🔴 四张**必须全领到**（逐字同 pack 那条）：少领一张，那条 mapping 就指到 0 号槽（恰好是别的
+	//   图），画面照动、VVL 照静默，而本刀的全部意义就在少领的那张上。
+	// 🔴 四张**各走自己的 ensure**，因为格式不同（accum / len / fast = signal，accum2 = moment）；
+	//   四枚 ensure 内部都是「半分辨率 + 采样项 + storage 项」，只差 `resolveRgFormat` 吃的那
+	//   个格式名。写成四行而不是一个循环 + 一个 bool，是为了让「哪张图什么格式」在代码里
 	//   一眼可见——这个配对错了不报错（见 ③ 那条重建 ping-pong），所以不给它可参数化的余地。
 	auto accumTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdAccumName);
 	if (!accumTarget)
@@ -275,14 +288,26 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	if (!accum2Target)
 		refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiNrdAccum2Name,
 			accum2Target.error().describe()));
-	// 第六刀：历史长度那张走 **signal**（与 accum 同一条 `ensureRtgiAtrousSlot`，按名领槽）——
-	// 它存 1..10 的整数，fp16 逐个精确，不需要 moment 档（判据见 `kRtgiNrdLenName` 声明处）。
+	// 第六刀：慢历史的帧数那张走 **signal**（与 accum 同一条 `ensureRtgiAtrousSlot`，按名领槽）——
+	// 它存 1..12 的整数（M2b），fp16 逐个精确，不需要 moment 档（判据见 `kRtgiNrdLenName` 声明处）。
 	auto lenTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdLenName);
 	if (!lenTarget)
 		refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiNrdLenName,
 			lenTarget.error().describe()));
+	// M2：快历史那张也走 **signal**（同一条 ensure、同样按名领槽）：`.rgb` 存 L、`.a` 存 1..6 的
+	// 帧数，两半共用一档没有折衷（判据见 `kRtgiNrdFastName` 声明处）。
+	// ⚠ 它**不喂** à-trous、也**不喂** unpack：那张图唯一的读者是下一帧的 temporal 自己。这里领
+	//   采样槽的意义只有一条 = 给帧末 `rtgi_nrd_commit_fast` 那条 blit 当目的端（与 len 同形态）。
+	auto fastTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdFastName);
+	if (!fastTarget)
+		refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiNrdFastName,
+			fastTarget.error().describe()));
+	// 🔴 四条按 `kRtgiNrdTemporalOutputNames` 的**位置**对齐 shader 的 binding 序（accum / accum2 /
+	//   len / fast = 5 / 8 / 10 / 12）。这张聚合初始化少一项会把它默认成 0 号槽（= radiance），
+	//   而 0 号槽是个合法描述符 ⟹ 不抛、不红，只是那条支线悄悄没了。机器判据 =
+	//   `test_compute_bindings` 那张 12 键的 temporal 绑定表。
 	std::array<uint32_t, kRtgiNrdTemporalOutputNames.size()> outSlots{
-		accumTarget->storage, accum2Target->storage, lenTarget->storage};
+		accumTarget->storage, accum2Target->storage, lenTarget->storage, fastTarget->storage};
 
 	// ── ⑤ shader object：binding **变量名** → 堆槽 ──
 	// 🔴 本 shader **不 import scene**（viewZ 由 pack 算好交过来、重投影吃的是 pack 已换算成 UV
@@ -309,9 +334,17 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 		// ── 第六刀新增：history length 那一条（9/10）──
 		// 🔴 与上面两条同构：读的是 hist_len 的**采样**槽、写的是 len 的**存储**槽。这两条指错
 		//   （比如 g_historyLen 指到 hist、g_outLen 指到 accum 的存储槽）**不会**启动期抛——
-		//   名字都在接口表里、号也查得到，只是爬坡吃了一个与 n 无关的数（画面"收敛得不太对"）。
+		//   名字都在接口表里、号也查得到，只是权重吃了一个与帧数无关的数（画面"收敛得不太对"）。
 		{"g_historyLen", HeapSlot{histSlots[2]}},
 		{"g_outLen", HeapSlot{outSlots[2]}},
+		// ── M2 新增：快历史那一条（11/12）──
+		// 🔴 与上面两条同构（读历史用**采样**槽、写输出用**存储**槽），但这两条指错的后果比第六刀
+		//   那两条更隐蔽：`g_historyFast` 若指到 `hist_len` 的槽 ⟹ `.rgb` 读到一个整数、`.a` 读到 0
+		//   ⟹ 3×3 统计恒空 ⟹ `nrdChanStatsClip` 原样返回 ⟹ **clamp-to-fast 静默退化成"没接"**，
+		//   而 alpha（1/帽子）照旧生效 ⟹ 只剩"帽子加长"那一半的坏处（滞后变差），且没有任何一条
+		//   运行期断言会红。这正是本文件上面反复说的那类"画面照动"的错，判据只能在绑定表。
+		{"g_historyFast", HeapSlot{histSlots[3]}},
+		{"g_outFast", HeapSlot{outSlots[3]}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_nrd_temporal.comp.spv", bindings,
@@ -319,19 +352,19 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: nrd_shape temporal half-res {}x{} / workgroup 8x8"
-			"（radiance/guides0/guides1/motion sampled {}/{}/{}/{} + {} sampled {} + 三张历史 {}/{}/{}"
-			" sampled {}/{}/{} 格式 {}/{}/{} → 三张输出 {}/{}/{} storage slot {}/{}/{}；"
-			"一阶矩与二阶矩**共用同一条 EMA 与同一组 disocclusion 判据**（confidence 那格今天是假 1.0）、"
-			"alpha = max(clamp(0.1×confidence, 0.05, 0.25), 1/n)，**history length 爬坡 max=10**"
-			"（n 饱和时 1/n 恰等于 0.1f ⟹ 稳态 alpha 仍 0.1、与爬坡前逐位相同，只有门刚开的前 10 帧"
-			"与去遮挡处变）；无邻域 clamp；门关 = 本行不出现）",
+			"（radiance/guides0/guides1/motion sampled {}/{}/{}/{} + {} sampled {} + 四张历史 {}/{}/{}/{}"
+			" sampled {}/{}/{}/{} → 四张输出 {}/{}/{}/{} storage slot {}/{}/{}/{}；"
+			"**双速历史**：慢历史 A≤12（M2b，曾 32）与快历史 A_f≤6 吃同一次重投影与同一组判据，"
+			"alpha = 1/帧数（线性累积 ⟹ 稳态 1/12 与 1/6；confidence 那格今天是假 1.0 且**无人读**）；"
+			"慢历史混入前按**快历史 3×3 的 μ±2σ**（YCoCg 逐通道）裁剪；二阶矩与慢历史同一个 alpha、"
+			"**不**吃钳位；门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, inSlots[0], inSlots[1], inSlots[2], inSlots[3],
 			kRtgiFixed2Name, momentsSlot->sampled,
-			kRtgiNrdHistNames[0], kRtgiNrdHistNames[1], kRtgiNrdHistNames[2],
-			histSlots[0], histSlots[1], histSlots[2],
-			kRtgiNrdHistSpecs[0].format, kRtgiNrdHistSpecs[1].format, kRtgiNrdHistSpecs[2].format,
+			kRtgiNrdHistNames[0], kRtgiNrdHistNames[1], kRtgiNrdHistNames[2], kRtgiNrdHistNames[3],
+			histSlots[0], histSlots[1], histSlots[2], histSlots[3],
 			kRtgiNrdTemporalOutputNames[0], kRtgiNrdTemporalOutputNames[1],
-			kRtgiNrdTemporalOutputNames[2], outSlots[0], outSlots[1], outSlots[2]);
+			kRtgiNrdTemporalOutputNames[2], kRtgiNrdTemporalOutputNames[3],
+			outSlots[0], outSlots[1], outSlots[2], outSlots[3]);
 }
 
 void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -340,15 +373,18 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 	// 尺寸逐帧取执行器给的，理由逐字同 pack。
 	halfExtent = sizeExtent;
 
-	// ── 历史换代判据（逐字照 `RtgiRestirTemporal::record`，差别只在枚数：那边六张、这边三张）──
+	// ── 历史换代判据（逐字照 `RtgiRestirTemporal::record`，差别只在枚数：那边六张、这边四张）──
 	// generation 变了 = 图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧历史不可用。
-	// 🔴 判据读的是 `find` 而不是构造期那三枚值：`ensure` 每帧由执行器再走一遍，resize 之后
+	// 🔴 判据读的是 `find` 而不是构造期那四枚值：`ensure` 每帧由执行器再走一遍，resize 之后
 	//   generation 就地变了，而本类构造只发生一次。
-	// 🔴 **三枚任一变都算换代**（第三刀起两张历史、第六刀起再加一张 history length）。理由不是
-	//   "三张图恰好一起重建所以可以只看一枚"，而是 shader 里两条矩共用同一个 `if` 块、而 `n`
-	//   也在同一个块里读 ⟹ 只判其中两枚的话，第三枚换代那一帧会把 m1 与 m2（同帧）和一个来自
-	//   已作废旧图的 n 混进同一个 alpha，那正是本刀要修的口径不一致，只是换了个方向再犯一遍。
-	//   判据写成三条独立读数是为了"分叉了会响"，不信任"它们不会分叉"。
+	// 🔴 **四枚任一变都算换代**（第三刀起两张历史、第六刀起第三张 = 慢历史帧数、M2 起第四张 =
+	//   快历史）。理由不是"这几张图恰好一起重建所以可以只看一枚"，而是 shader 里两条矩与两条
+	//   帧数计数共用同一个 `if` 块 ⟹ 少判一枚，那一帧就会把同帧的 m1/m2 与来自已作废旧图的
+	//   A_s/A_f 混进同一个 alpha（A 大了 alpha 就小了 = 该重信本帧的地方反而更信历史 = 拖影）。
+	//   M2 之后这一条的分量还重了一层：`A_f` 与快历史 `.rgb` 同时是**界的来源**，界吃垃圾的时候
+	//   被钳的是整段慢历史。判据写成逐枚独立读数是为了"分叉了会响"，不信任"它们不会分叉"。
+	// ⚠ 循环体按 `kRtgiNrdHistNames` 长，所以新增一张历史**不需要**改这里（改的是构造期那张
+	//   `kRtgiNrdHistSpecs` + 上面 bindings 的两条）。
 	bool histSameImage = true;
 	for (size_t i = 0; i < kRtgiNrdHistNames.size(); ++i) {
 		const auto* rt = rtCache.find(std::string{kRtgiNrdHistNames[i]}.c_str());

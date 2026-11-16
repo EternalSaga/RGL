@@ -4,7 +4,7 @@ import render_graph;  // clang 不给 partition 单元隐式 import 主接口—
                       // + RgGraphDesc / kRtgiNrd* / kRtgiFixedName / kGBufferNormalName …
 import rlstd;
 
-// NRD 形状去噪尾（门 `rtgi.nrd_shape`）的**图声明**：十一张附件 + 三条 compute pass + 三条帧末
+// NRD 形状去噪尾（门 `rtgi.nrd_shape`）的**图声明**：十三张附件 + 三条 compute pass + 四条帧末
 // commit blit。2026-11-10 第二刀自 `render_graph:decorate_rtgi` 拆出（拆前实测该文件 463/500
 // 代码行，本刀要再加 5 附件 + 2 pass + 1 commit ≈ +50 行，混住即超线——上限不是要绕的，是要找缝的）。
 //
@@ -43,32 +43,39 @@ import rlstd;
 // 变成 `(名字, 格式, 是否历史)` 三元组数组，申报循环体里不再出现任何格式常量；并新增
 // 「每条 commit 源/目的同格式」的 static_assert。pass 数、附件数、输入输出边、alpha、阈值
 // **全部不变**（图形态与第三刀逐字同，只有两行的 format 变）。
-// 🔴 **第六刀**（逐像素 history length 爬坡）：temporal 变成**三出八入**（多 `rtgi_nrd_len` 输出 +
+// 🔴 **第六刀**（逐像素历史帧数计数）：temporal 变成**三出八入**（多 `rtgi_nrd_len` 输出 +
 // `rtgi_nrd_hist_len` 输入）、附件从九张涨到十一张（len 是 storage、hist_len 是 history）、commit
 // 从两条涨到三条。缝与第三刀那条**同一条**：本尾每接一条跨帧状态就多一张 storage + 一张 history +
 // 一条 blit，三样都由同一张 `(名字, 格式, 是否历史)` 表与 `kRtgiNrdCommits` 三元组表长出，装饰器
-// 侧不新增任何判点。alpha 的**稳态值**、三条 disocclusion 阈值、mvZ/confidence **一字未动**
-// （爬坡只在 `n < 10` 时抬高本帧权重，稳态 `max` 两侧相等 ⟹ 静态长跑逐位不变）。
+// 侧不新增任何判点。
+// M2（2026-11-15 全机制批次，`docs/denoiser_mechanism_spec.md` §4.1 双速历史）沿同一条缝长：
+// temporal 多一条 g_historyFast 输入与一条 g_outFast 输出、附件从十一张涨到十三张（fast 是
+// storage、hist_fast 是 history）、commit 从三条涨到四条。**又一次零新增判点**——十三张全走那张
+// 表、四条全走那张三元组表，所以本文件在 M2 里改的是**数据行**，不是判据；唯一的例外是那条
+// 「history 行与 `kRtgiNrdHistNames` 同数同序」的 static_assert 自动多比一行。alpha 的**稳态值**、三条 disocclusion 阈值、mvZ/confidence **一字未动**
+// （第六刀当时只在 `n < 10` 时抬高本帧权重，稳态 `max` 两侧相等 ⟹ 静态长跑逐位不变。
+//   ⚠ M2 之后这句只属历史：alpha 已是线性的 `1/A`、帽子 12（M2b，曾 32），稳态**已改**，见上面 M2 那段）。
 
 namespace RGL {
 
 /**
- * NRD 形状尾的**十一张附件表**（接线 = 数据，先例 = `kRestirReservoirNames`；第四刀起**格式进表**）。
+ * NRD 形状尾的**十三张附件表**（接线 = 数据，先例 = `kRestirReservoirNames`；第四刀起**格式进表**）。
  *
- * 顺序 = 链上的先后（pack 的四张输出 = `kRtgiNrdPackOutputNames` → temporal 的 accum、accum2、len →
- * unpack 的 diffuse → 三张跨帧历史）。装饰器按这张表申报附件、节点体按 `kRtgiNrdPackOutputNames`
- * 那半张 + 各自的具名常量 ensure 槽；漏一项的现场不是崩溃，是「装饰器说写四张、节点体只烘三张
- * mapping」——画面照动、compile 照过、VVL 照静默。
+ * 顺序 = 链上的先后（pack 的四张输出 = `kRtgiNrdPackOutputNames` → temporal 的 accum、accum2、
+ * len、fast → unpack 的 diffuse → 四张跨帧历史）。装饰器按这张表申报附件、节点体按
+ * `kRtgiNrdPackOutputNames` 那半张 + 各自的具名常量 ensure 槽；漏一项的现场不是崩溃，是
+ * 「装饰器说写四张、节点体只烘三张 mapping」——画面照动、compile 照过、VVL 照静默。
  *
- * 🔴 **为什么格式是表里的一列，而不是循环体里的一枚常量**：本尾有**两个格式族**——九张
- * `kRtgiSignalFormat`（rgba16f，存 L / guides / 打包后的 diffuse / 历史长度）与两张
- * `kRtgiMomentFormat`（rgba32f，存 **L²+var**）。第三刀第一版九张同走 rgba16f，那时「一个循环 +
- * 一枚常量」是对的；第四刀把两张矩改回 rgba32f（fp16 上限 65504 装不下天空的 L²≈1.6e5），若仍共用
- * 常量就是把两种格式**藏**成一种。格式写进数据后，循环体里没有任何一处还写着格式名，藏不了。
- * 缩放则十一张**全部**同一个 `kRtgiSignalScale`（同一个 texel 网格这条对十一张都成立）。
+ * 🔴 **为什么格式是表里的一列，而不是循环体里的一枚常量**：本尾有**两个格式族**——十一张
+ * `kRtgiSignalFormat`（rgba16f，存 L / guides / 打包后的 diffuse / 两条历史长度（第六刀的 len 与
+ * M2 的 fast））与两张 `kRtgiMomentFormat`（rgba32f，存 **L²+var**）。第三刀第一版九张同走
+ * rgba16f，那时「一个循环 + 一枚常量」是对的；第四刀把两张矩改回 rgba32f（fp16 上限 65504 装不下
+ * 天空的 L²≈1.6e5），若仍共用常量就是把两种格式**藏**成一种。格式写进数据后，循环体里没有任何
+ * 一处还写着格式名，藏不了。缩放则十三张**全部**同一个 `kRtgiSignalScale`（同一个 texel 网格这条
+ * 对十三张都成立）。
  *
  * 🔴 前四项**必须**与 `kRtgiNrdPackOutputNames` 逐字同（下面的 static_assert 是那把锁）；
- *    三张 history 行**必须**与导出的 `kRtgiNrdHistNames` 同序同数（另一条锁，见下）。
+ *    四张 history 行**必须**与导出的 `kRtgiNrdHistNames` 同序同数（另一条锁，见下）。
  */
 struct RtgiNrdAttachmentRow {
 	std::string_view name;    ///< 附件名（吃 `kRtgiNrd*Name`，不写字面量）
@@ -76,7 +83,7 @@ struct RtgiNrdAttachmentRow {
 	bool history;             ///< true = 跨帧历史（写者是帧末 blit，不给 storage 档）
 };
 
-constexpr std::array<RtgiNrdAttachmentRow, 11> kRtgiNrdAttachmentRows{{
+constexpr std::array<RtgiNrdAttachmentRow, 13> kRtgiNrdAttachmentRows{{
 	{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
 	{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
 	{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
@@ -84,13 +91,18 @@ constexpr std::array<RtgiNrdAttachmentRow, 11> kRtgiNrdAttachmentRows{{
 	{kRtgiNrdAccumName, kRtgiSignalFormat, false},
 	// 二阶矩那一档：与它的源 `rtgi_fixed2` 同格式，理由见 `kRtgiNrdAccum2Name` 声明处。
 	{kRtgiNrdAccum2Name, kRtgiMomentFormat, false},
-	// 第六刀：历史长度那一档（`.r` = n，1..10）。signal 档就够——fp16 精确表示 2048 以内的
+	// 第六刀：慢历史的帧数那一档（`.r` = n，1..12；M2 曾 1..32、M2b 收回）。signal 档就够——fp16 精确表示 2048 以内的
 	// 全部整数，判据见 `kRtgiNrdLenName` 声明处（不是"顺手跟大多数"）。
 	{kRtgiNrdLenName, kRtgiSignalFormat, false},
+	// M2：快历史那一档（`.rgb` = C_f、`.a` = 它的帧数 1..6）。同一条"整数逐个精确"的理由，
+	// 而 `.rgb` 本来就是 L ⟹ 两半共用 signal 档没有折衷（判据见 `kRtgiNrdFastName` 声明处）。
+	{kRtgiNrdFastName, kRtgiSignalFormat, false},
 	{kRtgiNrdDiffuseName, kRtgiSignalFormat, false},
 	{kRtgiNrdHistName, kRtgiSignalFormat, true},
 	{kRtgiNrdHist2Name, kRtgiMomentFormat, true},
-	{kRtgiNrdHistLenName, kRtgiSignalFormat, true}}};
+	{kRtgiNrdHistLenName, kRtgiSignalFormat, true},
+	// M2：第四张历史。**排在最后**与 `kRtgiNrdHistNames` 的序一致（那条按名逐个比的对账吃顺序）。
+	{kRtgiNrdHistFastName, kRtgiSignalFormat, true}}};
 
 // （不用 std::equal：rlstd 没导出它，为一个 static_assert 去扩 rlstd 的可用面不划算）
 static_assert(kRtgiNrdAttachmentRows[0].name == kRtgiNrdPackOutputNames[0]
@@ -129,6 +141,14 @@ constexpr std::array<RtgiNrdAttachmentRow, 11> kRtgiNrdExternalRows{{
  * 存在的理由只有一个：让下面那条「每条 commit 的源与目的**同格式**」的 static_assert 吃的是
  * 上面那张表，而不是再抄第三份格式清单。它不参与运行期，也不被节点体用（节点体按名字选
  * `ensureRtgi*Slot`，规格住在 rtslot 那一侧）。
+ *
+ * 🔴 递归那一刀的**源**（`rtgiNrdRecursionOutName` = à-trous 第 0 轮输出）不在本尾的两张表里：
+ * 那张附件由 `:decorate_rtgi` 的 `appendRtgiAttachments` 申报（三条 à-trous 图一个循环、格式写
+ * `kRtgiSignalFormat`），本尾只是**跨尾去读**它。所以这里给它一条**具名**回退，而不是把那张图
+ * 抄进本尾的附件表（抄进来 = 一张图两处申报 = `checkSpec` 项数对账那条漂移）。
+ * ⚠ 这条回退与那边的申报循环之间**没有**编译期判据（跨分区、且那张表不住在能被 import 的位置），
+ *   两边走岔的机器判据在 `tests/test_render_graph.cppm`：那里按**编出来的图**查这两枚附件的实际
+ *   format 并逐条比（`attFormatOf`），而不是比这里的常数——所以它同时挡住"回退写错"与"申报改档"。
  */
 constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
 	for (const auto& row : kRtgiNrdAttachmentRows)
@@ -137,6 +157,9 @@ constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
 	for (const auto& row : kRtgiNrdExternalRows)
 		if (row.name == name)
 			return row.format;
+	// 跨尾那条源（à-trous 第 0 轮输出）：与它要写进的历史同档，理由见上面那段 🔴。
+	if (name == rtgiNrdRecursionOutName())
+		return kRtgiSignalFormat;
 	return {};
 }
 
@@ -172,15 +195,15 @@ static_assert(rtgiNrdHistRowsMatchNames(),
 	"（节点体按那张表领槽与记 generation，两边数量或顺序不同就是换代判据错位）");
 
 /**
- * NRD 形状尾的**十一张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调；
+ * NRD 形状尾的**十三张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调；
  * `rtgi.nrd_external` 再追加四张 ABI aux）。
  *
- * 八张 storage（pack 的四张输出 + temporal 的 accum / accum2 / len + unpack 的 diffuse）+ 三张
- * history（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）。规格三件套（**逐行格式** +
+ * 九张 storage（pack 的四张输出 + temporal 的 accum / accum2 / len / fast + unpack 的 diffuse）
+ * + 四张 history（`rtgi_nrd_hist` / `hist2` / `hist_len` / `hist_fast`，最后那张是 M2）。规格三件套（**逐行格式** +
  * `kRtgiSignalScale` + storage/history 分工）的**逐条理由住在 `kRtgiNrd*Name` 那族常量的声明处**，
  * 本函数只登记，不复述。
  *
- * 🔴 十一张必须**一起**申报：少一张 = 装饰器说 pack 写四张、节点体却按四张烘 mapping，
+ * 🔴 十三张必须**一起**申报：少一张 = 装饰器说 pack 写四张、节点体却按四张烘 mapping，
  * 现场是「那条通道指到隔壁那张图的 storage 槽」——画面照动、compile 照过、VVL 照静默。
  * 一张表 + 一个循环在结构上不给漏的机会（先例 = `kRestirReservoirNames`）。
  *
@@ -192,7 +215,7 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external) {
 	// 一个循环吃完整张表：格式与 history 档都来自行本身，循环体里**不出现任何格式常量**
 	// （出现了就等于回到"两种格式藏成一种"）。写者 = 对应的 compute（storage 档）或帧末 blit
 	// （history 档），SRO ↔ eGeneral 全靠图上的先后序。
-	// 🔴 `storageImage = !history` 这条等式对本尾十一张成立，且被上面那条「history 行与
+	// 🔴 `storageImage = !history` 这条等式对本尾十三张成立，且被上面那条「history 行与
 	//    `kRtgiNrdHistNames` 同数同序」的 static_assert 与整张表一起钉住：本尾没有「既非 storage
 	//    又非 history」的附件（那种形态在 `kRtgiHistName` 那族里存在，在这里不存在）。
 	// ⚠ `rtgi_nrd_diffuse` 与 pack 那四张同三件套是**刻意**的：unpack 是逐字节拷贝，
@@ -206,17 +229,17 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external) {
 				.history = row.history,
 				.storageImage = !row.history});
 	};
-	// 两条尾的附件集合**互斥**：自研尾要 11 张（含三张 history）；真 NRD 尾只要 pack 四张 +
+	// 两条尾的附件集合**互斥**：自研尾要 13 张（含四张 history）；真 NRD 尾只要 pack 四张 +
 	// ABI 四张 + diffuse（没有 accum/accum2/len，也没有 commit 目标）。两条表都是静态数据，
 	// 循环体里没有格式常量（理由逐字同上）。
 	if (external)
 		appendRows(kRtgiNrdExternalRows);
 	else
 		appendRows(kRtgiNrdAttachmentRows);
-	// 🔴 **history=true 而 storageImage=false**（自研尾的三张历史）：本帧第一手读它们的是
+	// 🔴 **history=true 而 storageImage=false**（自研尾的四张历史）：本帧第一手读它们的是
 	// `rtgi_nrd_temporal`，读的是上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到
 	// AllCommands/MemoryWrite，语义 → `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass
-	// 写它」那条编译期校验由帧末三条 commit 分别满足。它们不被任何 compute 写（写者是 blit），
+	// 写它」那条编译期校验由帧末四条 commit 分别满足。它们不被任何 compute 写（写者是 blit），
 	// 所以不给 storage 档——给了就是多要一个 STORAGE usage + 多一枚描述符。
 }
 
@@ -272,18 +295,20 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName) {
 }
 
 /**
- * `rtgi_nrd_temporal` 的图声明：读 pack 的四张 + 本帧二阶矩 + **三张历史**，写 accum / accum2 / len。
+ * `rtgi_nrd_temporal` 的图声明：读 pack 的四张 + 本帧二阶矩 + **四张历史**，写 accum / accum2 /
+ * len / fast（M2 双速历史：慢历史与快历史）。
  *
  * 输入序 = barrier 发射序：pack 本帧刚写的四张（radiance / guides0 / guides1 / motion）→
- * `rtgi_fixed2`（生产段本帧刚写，与 fixed 同一个写者）→ **三张历史排最后**（跨帧读，逐字照
- * `decorateTaaPass` / `insertRestirTemporalPass` 那条；三张相邻排一起，同生同死）。
- * 🔴 `rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len` 这三条边是各自那条 `history = true`
- * 附件的**读前置豁免**的唯一来源：漏一条 = 编译期按「本帧没人写过它就读」报错（响亮失败，不是静默读到垃圾）。
+ * `rtgi_fixed2`（生产段本帧刚写，与 fixed 同一个写者）→ **四张历史排最后**（跨帧读，逐字照
+ * `decorateTaaPass` / `insertRestirTemporalPass` 那条；四张相邻排一起，同生同死）。
+ * 🔴 这四条边是各自那条 `history = true` 附件的**读前置豁免**的唯一来源：漏一条 = 编译期按
+ * 「本帧没人写过它就读」报错（响亮失败，不是静默读到垃圾）。
  *
- * 🔴 **三条输出必须一起接**（accum + accum2 + len）：shader 里两条矩共用同一个 `if` 块、第六刀的
- * `n` 也在同一个块里更新，只接其中一条的现场是「那条通道指到别的图的 storage 槽」，而画面照动、
- * compile 照过、VVL 照静默 —— 本刀的全部意义就在爬坡上，`len` 漏接时读数只会显示"收敛差不多"，
- * 没有任何一条别的断言会红。
+ * 🔴 **四条输出必须一起接**（accum + accum2 + len + fast）：shader 里两条矩共用同一个 `if` 块、
+ * 两条帧数计数也在同一个块里更新，只接其中一条的现场是「那条通道指到别的图的 storage 槽」，而画面
+ * 照动、compile 照过、VVL 照静默。M2 之后这条比第六刀更硬：`fast` 是**唯一**能给慢历史划界的图，
+ * 它漏接（或烘错槽）时快历史每帧被写成别的东西 ⟹ 界每帧重算 ⟹ 症状恰好是 M2 想治的那个滞后，
+ * 而静态读数几乎不动（§6.1.0.14：只有动的时候才有反应）。
  *
  * 本 pass **不读** depth/normal/G-buffer：viewZ 由 pack 算好交过来、重投影吃的是 pack 已换算成
  * UV 的位移（`rtgi_nrd_temporal.comp.slang` 文件头「绑定面」那节）。多声明一条边不红，只是多
@@ -297,11 +322,11 @@ export RgPassDesc rtgiNrdTemporalPassDesc() {
 		.state = std::string{kRtgiNrdTemporalPassName},
 		.compute = RgComputeDesc{
 			.workgroup = {8u, 8u, 1u},  // 与 rtgi_nrd_temporal.comp.slang 的 [numthreads(8,8,1)] 一致
-			// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite；三张同 extent）。
+			// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite；四张同 extent）。
 			.sizeFrom = std::string{kRtgiNrdAccumName},
 		},
-		// 三条输出**一起**接（名单 = `kRtgiNrdTemporalOutputNames`，与节点体烘 mapping 同一份）。
-		// precheck 只要求 sizeFrom 命中其一（三张同 extent）。
+		// 四条输出**一起**接（名单 = `kRtgiNrdTemporalOutputNames`，与节点体烘 mapping 同一份）。
+		// precheck 只要求 sizeFrom 命中其一（四张同 extent）。
 		.outputs = rtgiNrdStorageOutputs(kRtgiNrdTemporalOutputNames),
 		.inputs = {
 			RgPassAttachment{.attachment = std::string{kRtgiNrdRadianceName},
@@ -318,9 +343,14 @@ export RgPassDesc rtgiNrdTemporalPassDesc() {
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kRtgiNrdHist2Name},
 				.usage = RgUsage::sampleRead},
-			// 第六刀：历史长度（上一帧的 n）。**排在三张历史的最后**——它与另两张同为跨帧读，
-			// 顺序与 `kRtgiNrdHistNames` 同序（节点体那侧按那张表领槽）。
+			// 第六刀：慢历史的帧数（上一帧的 A_s）。
 			RgPassAttachment{.attachment = std::string{kRtgiNrdHistLenName},
+				.usage = RgUsage::sampleRead},
+			// M2：快历史（上一帧的 C_f 与 A_f）。**排在四张历史的最后**，顺序与
+			// `kRtgiNrdHistNames` 同序（节点体那侧按那张表领采样槽、记 generation）。
+			// 🔴 它与上面那张 hist_len 不是"两枚计数所以可以省一枚"：hist_fast 的 `.rgb` 是慢历史
+			//   裁剪的**界来源**，漏这条边 = 编译期按「本帧没人写过它就读」当场红（响亮）。
+			RgPassAttachment{.attachment = std::string{kRtgiNrdHistFastName},
 				.usage = RgUsage::sampleRead}}};
 }
 
@@ -442,7 +472,18 @@ export RgPassDesc rtgiNrdUnpackPassDesc() {
 }
 
 /**
- * 帧末**三**条历史提交（`accum → hist`、`accum2 → hist2`、`len → hist_len`，第三条是第六刀）。
+ * 帧末**四**条历史提交（`atrous0 输出 → hist`、`accum2 → hist2`、`len → hist_len`、
+ * `fast → hist_fast`；第三条是第六刀，第四条是 M2）。
+ *
+ * 🔴 **第一条的源在递归那一刀（2026-11-15，`docs/denoiser_mechanism_spec.md` §2）从 `rtgi_nrd_accum`
+ * 换成了 `rtgiNrdRecursionOutName`（= à-trous 第 0 轮的输出）**：temporal 的**颜色历史**从此读
+ * "上一帧已经过一轮空间滤波的那一份"，而**矩历史（第二条）照旧读未滤波的 `rtgi_nrd_accum2`**
+ * （SVGF 的矩历史 = 未滤波积分矩）。三张**目的端**都没换 ⟹ `kRtgiNrdHistNames` 与节点体那三枚
+ * generation 判据**一字未改**（"历史同生同死"这条不变；M2 把它从三枚涨到四枚，见下面那条表）。
+ * 源为什么落在一张**两条尾共用**的附件上：第 0 轮的输出既要喂第 1 轮、又要跨帧，给它换名 =
+ * 三轮 outName 与 round 1 的 prevName 全要跟着分叉，而那三条 pass 是两条尾共用的（一份 SPV，
+ * `denoiser_completion_plan.md` §1 结构事实 1）。"哪一轮"的唯一落点 =
+ * `render_graph.cppm::kRtgiNrdRecursionRound`，装饰器与节点体各自从它取值，两侧不许再各写一个 0。
  *
  * 放图末使本帧所有对三张输出的读（à-trous 三轮读 accum；accum2 今天只有 hist2 读；len 今天只有
  * hist_len 读）先于提交完成；下一帧的跨帧读由 history 的帧首 barrier 建立依赖。两端同格式、
@@ -462,10 +503,14 @@ export RgPassDesc rtgiNrdUnpackPassDesc() {
  * 🔴 **blit 档不进 pass 词表**（与 `rtgi_commit` / `rtgi_commit2` / `restir_commit*` /
  * `ddgi_commit_*` 同一条纪律）：词表管的是 compute/draw 的 state 名，blit 不查它。
  */
-constexpr std::array<RgHistoryCommit, 3> kRtgiNrdCommits{{
-	{kRtgiNrdCommitPassName, kRtgiNrdAccumName, kRtgiNrdHistName},
+constexpr std::array<RgHistoryCommit, 4> kRtgiNrdCommits{{
+	{kRtgiNrdCommitPassName, rtgiNrdRecursionOutName(), kRtgiNrdHistName},
 	{kRtgiNrdCommit2PassName, kRtgiNrdAccum2Name, kRtgiNrdHist2Name},
-	{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName}}};
+	{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName},
+	// M2 的第四条：快历史 → 它自己的跨帧存档。**排在最后**，与 `kRtgiNrdHistNames` 的序一致。
+	// 它存在本身就是「快历史是一条独立支线」的证据：省掉它（让快历史每帧从本帧重起）会让
+	// `rtgi_nrd_hist_fast` 变成「history=true 却本帧没人写」⟹ 编译期那条读前置校验直接红。
+	{kRtgiNrdCommitFastPassName, kRtgiNrdFastName, kRtgiNrdHistFastName}}};
 
 // 🔴 **每条 commit 的源与目的必须同格式**（第四刀起才有这条，因为第四刀才有两种格式）。
 // 1:1 blit 的前提就是两端同格式同 extent：不同格式时 `recordBlitPass` 要么走缩放路径、
@@ -484,12 +529,12 @@ static_assert(std::ranges::all_of(kRtgiNrdCommits, [](const RgHistoryCommit& c) 
 	"kRtgiNrdAttachmentRows 里申报过（否则本判据退化成恒真）");
 
 /**
- * 把**三**条 NRD 历史提交追加到图末（门 `rtgi.nrd_shape` 且 `restir` 时由
+ * 把**四**条 NRD 历史提交追加到图末（门 `rtgi.nrd_shape` 且 `restir` 时由
  * `appendRtgiDenoiseTail` 调，位置在 `restirCommits()` 那七条**之后**）。
  *
  * 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生同死
- * （都是 ReSTIR reservoir 面），而这**三**条由**另一枚门** `rtgi.nrd_shape` 决定、源是去噪尾的
- * accum / accum2 / len。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
+ * （都是 ReSTIR reservoir 面），而这**四**条由**另一枚门** `rtgi.nrd_shape` 决定、源是去噪尾的
+ * accum / accum2 / len / fast。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
  * 而 nrd 尾的 accum 在 spatial 换档时**不该**跟着换。
  */
 export void appendRtgiNrdCommits(RgGraphDesc& desc) {

@@ -21,7 +21,10 @@ export module rtgi_nrd;
  * `0.5` 是**假 hitDist**、guides0 `.z` 的 `1.0` 是**假 confidence**、motion `.z` 的 `0` 是
  * **假 mvZ**（`.xy` 自第四刀起是 `velocity.frag` 的真 MV，但只含相机运动 + 场景自旋，
  * 没有逐物体运动）；temporal 侧还缺真 confidence、上一帧法向、邻域 clamp
- * （history length 爬坡已于第六刀接上，且**只改爬坡、不改稳态** ⟹ 静态长跑读数应当逐位不变，
+ * （逐像素历史帧数于第六刀接上，当时**只改爬坡、不改稳态**；M2 把它换成线性累积 `alpha=1/A`
+ *   并把帽子放到 32 帧 ⟹ **稳态已改**；M2b（2026-11-16）实测把帽子收回 **12**（滞后与细节都
+ *   付太多、噪声余量没用完），见
+ *   `rtgi_nrd_temporal.comp.slang` 文件头「M2」那节。下面那句"静态读数不变"只对第六刀成立，
  * 判据与"为什么取 10"写在 `rtgi_nrd_temporal.comp.slang` 文件头）。NRD 真实 ABI 差的三件事
  * （R10G10B10A2 法向打包、YCoCg radiance、
  * `NRD_MaterialFactors` 的 demodulation）逐条写在 `shaders/rtgi_nrd_shape.slang` 的文件头。
@@ -146,7 +149,7 @@ private:
  * `accum2` = `kRtgiMomentFormat`（**rgba32_sfloat，与它的源 `rtgi_fixed2` 同精度**，第四刀的裁决：
  * 它存的是 `L² + var`，本场景天空 L~400 ⟹ L² ≈ 1.6e5 超过 fp16 上限 65504，存 fp16 直接溢出成
  * inf；第三刀第一版曾按 rgba16f 存，复测前改回——否则 p99 的读数里同时掺着「m2 是否累积」与
- * 「fp16 是否溢出」两件事，无法归因），`len` = `kRtgiSignalFormat`（第六刀，存 1..10 的整数计数，
+ * 「fp16 是否溢出」两件事，无法归因），`len` = `kRtgiSignalFormat`（第六刀，存 1..12 的整数计数，
  * fp16 精确表示 2048 以内的全部整数 ⟹ 不需要 moment 档）。三张历史的格式与各自那张输出同档。
  * ⚠ 格式在**图侧附件表**与本类 `kRtgiNrdHistSpecs` 里各写了一份，而失配在 RT 缓存那一侧是
  *   **重建**（每帧 waitIdle + generation 变 ⟹ 换代判据恒失效 ⟹ 时域静默关闭），**不报错**；
@@ -157,7 +160,7 @@ private:
  * 「同一份输入跑两遍不保证逐位同」的一环 ⟹ 它的验收判据不是逐位锚而是统计读数
  * （时域方差 / 边缘保持 / 拖影长度，→ `rtgi_nrd_temporal.comp.slang` 文件头「确定性」）。
  *
- * 🔴 混合权重、两条 disocclusion 判据、history length 的爬坡式子、四个「今天已知没接」的东西
+ * 🔴 混合权重、两条 disocclusion 判据、历史帧数的递推式子、四个「今天已知没接」的东西
  * （真 confidence / 上一帧法向 / mvZ / 邻域 clamp）**全部住在 shader 里**，本类只负责：领槽、
  * 烘 mapping、填那四格 push、每帧判一次历史能不能用。把任何一条判据挪到 C++ 侧 = 同一个
  * 算法两份真相，而 shader 那份还会因为"看起来没人读配置"而被当成活的。
@@ -199,7 +202,12 @@ public:
 	 * 🔴 每帧读**三张**历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）的 generation
 	 * 判换代：**任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧
 	 * 历史不可用，push 里的 `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支
-	 * 同时把 n 记成 1，于是下一帧的爬坡从头开始）。首帧（frameIndex 0）同理。
+	 * 同时把帧数记成 1，于是下一帧的累积从头开始）。首帧（frameIndex 0）同理。
+	 * ⚠ **第一张的内容自递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**，不再 = 上一帧
+	 *   的 `rtgi_nrd_accum`（理由与判据 → `rtgi_atrous.comp.slang` 文件头「递归历史」那节 +
+	 *   `docs/denoiser_mechanism_spec.md` §2）。本类**一个字没改**：三张历史的名单/格式/换代判据
+	 *   与"那张图由谁写"无关，变的只有帧末哪条 blit 喂它。所以"换代三枚同生同死"这条不变式在本刀
+	 *   之后仍逐字成立（没有引进第四张历史，也没有把任何一张换成两张）。
 	 * 🔴 第三条**同样置 0** 的形态 = **相机跳切 / 瞬移**（读 `sceneData.nrdCamera().historyValid`，
 	 *   CPU 侧一位，不占描述符）。缺它的现场不是"画面糊一下"：本帧的屏幕系与上一帧根本不是同一个
 	 *   视图，而 temporal 只吃 pack 的 velocity 做重投影，跳切那一帧的 velocity 里没有这个位移量
@@ -239,9 +247,11 @@ private:
 	/**
 	 * 构造期领到的**三张**历史图（accum 的、accum2 的、len 的）各自的 generation（`record` 每帧
 	 * 比对后**就地更新**）。下标 = `kRtgiNrdHistNames` 的下标，两边共用那张名单，不另抄一份顺序。
-	 * 🔴 换代判据是**三枚一起判**（任一变都算 `historyValid = 0`）：shader 里两条矩共用同一个
-	 *   `if` 块、第六刀的 n 也在同一个块里读，一张新两张旧就是让 m1 / m2 / n 来自不同帧。本尾只有
-	 *   三张（`RtgiRestirTemporal` 要六枚），但判据的**形态**与那边逐字相同 —— 枚数不是重点，
+	 * 🔴 换代判据是**四枚一起判**（任一变都算 `historyValid = 0`；M2 起四枚，此前三枚）：shader
+	 *   里两条矩与两条帧数计数共用同一个 `if` 块，任何一张新而其余旧 = 让 m1 / m2 / A_s / A_f
+	 *   来自不同帧。M2 之后第四枚比第三枚更要紧：快历史同时是**慢历史裁剪的界来源**，界读到
+	 *   未定义内容时被污染的是整段慢历史，而画面照动、VVL 照静默。本尾只有四张
+	 *   （`RtgiRestirTemporal` 要六枚），但判据的**形态**与那边逐字相同 —— 枚数不是重点，
 	 *   "分叉了会响"才是。
 	 */
 	std::array<uint64_t, kRtgiNrdHistNames.size()> histGenerations{};

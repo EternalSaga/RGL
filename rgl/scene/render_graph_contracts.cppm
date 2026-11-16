@@ -348,14 +348,20 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 //
 //   `restir_resolve` → **`rtgi_nrd_pack`** → **`rtgi_nrd_temporal`** → `rtgi_atrous0/1/2` →
 //   **`rtgi_nrd_unpack`** → `rtgi_upsample` → … → 帧末**三条** blit：`rtgi_nrd_commit`
-//   （accum→hist）、`rtgi_nrd_commit2`（accum2→hist2）、`rtgi_nrd_commit_len`（len→hist_len，第六刀）
+//   （**à-trous 第 0 轮输出**→hist，递归那一刀改的正是这个源）、`rtgi_nrd_commit2`
+//   （accum2→hist2，**未滤波**那条不动）、`rtgi_nrd_commit_len`（len→hist_len，第六刀）
 //
 //  - `rtgi_nrd_radiance` = pack 的入射 L（`.rgb` 与 `rtgi_fixed` 逐位同、`.w` 是**假 hitDist**）；
 //    `rtgi_nrd_guides0/1` / `rtgi_nrd_motion` = pack 的另外三张（viewZ+roughness+confidence+valid /
 //    世界法向 / UV 位移）。四张的唯一读者 = `rtgi_nrd_temporal`。
 //  - `rtgi_nrd_accum` = temporal 的输出（`.rgb` 累积 L、`.a` 本帧 viewZ），唯一读者 = à-trous
 //    三轮的 `g_m1`（三轮都读它，与门关读 `rtgi_fixed` 是同一个位置换了一张图）。
-//  - `rtgi_nrd_hist` = accum 的跨帧历史（`history=true`、`storageImage=false`，写者是帧末那条 blit）。
+//  - `rtgi_nrd_hist` = temporal 的**颜色历史**（`history=true`、`storageImage=false`，写者是帧末那条
+//    blit）。🔴 **它的内容自递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**，不再 =
+//    上一帧的 accum（`docs/denoiser_mechanism_spec.md` §2：空间滤波的结果要进历史）。
+//    ⚠ 名字里那个「hist」从来只说"NRD 尾的历史"，不说"accum 的副本"——今天仍然不是副本，
+//    而是**另一张图的跨帧存档**；`.a` 通道 = 本帧 viewZ（由第 0 轮从 accum 透传过来），
+//    temporal 的深度判据吃的就是它，别在 à-trous 那侧把它写回常数 1.0。
 //  - `rtgi_nrd_diffuse` = unpack 的输出（与 accum 同规格）：把第 3 轮的 `rtgi_diffuse` 逐字节抄一份，
 //    唯一读者 = `rtgi_upsample` 的 `g_diffuse`。
 //
@@ -381,7 +387,8 @@ export inline constexpr std::string_view kRtgiUpsamplePassName = "rtgi_upsample"
 //   所以申报附件时**不许**把十一张塞进一个循环共用一枚格式常量。第三刀第一版九张确实同格式，
 //   一个循环是对的；本刀把两张矩挪进 moment 档之后，「一个循环」会把两种格式**藏**成一种，
 //   表因此改成 `(名字, 格式)` 成对（格式写进数据，不靠循环体记）。
-//   ⚠ 第六刀的 len 走 signal **不是**"顺手跟大多数"：它存的是 1..10 的整数计数，fp16 精确到 2048
+//   ⚠ 第六刀的 len 走 signal **不是**"顺手跟大多数"：它存的是 1..12 的整数计数（M2 改过上限、
+//     M2b 收回 12），fp16 精确到 2048
 //   以内的全部整数 ⟹ 与 moment 档逐位同，而少一半内存带宽。判据写在 `kRtgiNrdLenName` 声明处。
 export inline constexpr std::string_view kRtgiNrdRadianceName = "rtgi_nrd_radiance";
 export inline constexpr std::string_view kRtgiNrdDiffuseName = "rtgi_nrd_diffuse";
@@ -390,8 +397,11 @@ export inline constexpr std::string_view kRtgiNrdDiffuseName = "rtgi_nrd_diffuse
 // 形态与 restir 那族逐字相同：那条通道指到别的图的 storage 槽，画面照动、compile 照过、VVL 照
 // 静默）。通道语义的单一来源 = `shaders/rtgi_nrd_pack.comp.slang` 文件头那张真/假表，本处只登记
 // 名字。`rtgi_nrd_accum` = temporal 的输出（`.rgb` 累积 L、`.a` 本帧 viewZ），à-trous 的 `g_m1`
-// 从这一刀起读它；`rtgi_nrd_hist` = 它的跨帧历史（`history=true` + `storageImage=false`，写者是
-// 帧末 `rtgi_nrd_commit` 那条 blit，逐字照 `kRtgiHistName` 那条纪律）。
+// 从这一刀起读它；`rtgi_nrd_hist` = temporal 的**颜色历史**（`history=true` + `storageImage=false`，
+// 写者是帧末 `rtgi_nrd_commit` 那条 blit，逐字照 `kRtgiHistName` 那条纪律）。🔴 **写进它的内容自
+// 递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**（"哪一轮"的单一真相源 =
+// `render_graph.cppm::kRtgiNrdRecursionRound`），`.a` 仍是本帧 viewZ（第 0 轮从 accum 透传），
+// 全文 → `docs/denoiser_mechanism_spec.md` §2 与 `rtgi_atrous.comp.slang` 的「递归历史」那节。
 export inline constexpr std::string_view kRtgiNrdGuides0Name = "rtgi_nrd_guides0";
 export inline constexpr std::string_view kRtgiNrdGuides1Name = "rtgi_nrd_guides1";
 export inline constexpr std::string_view kRtgiNrdMotionName = "rtgi_nrd_motion";
@@ -417,15 +427,33 @@ export inline constexpr std::string_view kRtgiNrdHistName = "rtgi_nrd_hist";
 // 原来那个 `m2IsMomentFormat` 分叉参数整个消失（→ `rtgi_realtime_denoise.cppm`）。
 export inline constexpr std::string_view kRtgiNrdAccum2Name = "rtgi_nrd_accum2";
 export inline constexpr std::string_view kRtgiNrdHist2Name = "rtgi_nrd_hist2";
-// ── 第六刀（逐像素 history length 爬坡）新增的两张 ──────────────────────────────────────────
+// ── 第六刀（逐像素历史帧数计数）新增的两张（M2 之后：慢历史那一条，alpha=1/A；上限 M2b=12）──
 // `rtgi_nrd_len` = temporal 的**第三条**输出（`.r` = 本帧的历史长度 n、`.gba` = 0），
 // `rtgi_nrd_hist_len` = 它的跨帧历史（`history=true` + `storageImage=false`，写者是帧末
 // `rtgi_nrd_commit_len`）。两者**没有任何图外消费者**：唯一读者是下一帧的 temporal 自己。
-// 🔴 **格式 = `kRtgiSignalFormat`（rgba16_sfloat），不是 moment 档**：这张图存的是 1..10 的整数
+// 🔴 **格式 = `kRtgiSignalFormat`（rgba16_sfloat），不是 moment 档**：这张图存的是 1..12 的整数
 // 计数，而 fp16 能精确表示 2048 以内的全部整数 ⟹ n 逐个精确，不需要 rgba32f 那半档显存。
 // 它与 commit 的「源/目的同格式」判据因此天然成立（两侧都是 signal）。
 export inline constexpr std::string_view kRtgiNrdLenName = "rtgi_nrd_len";
 export inline constexpr std::string_view kRtgiNrdHistLenName = "rtgi_nrd_hist_len";
+// ── M2（2026-11-15 全机制批次：双速历史）新增的两张 ──────────────────────────────────────
+// `rtgi_nrd_fast` = temporal 的**第四条**输出（`.rgb` = 快历史颜色 C_f、`.a` = 它的帧数 A_f），
+// `rtgi_nrd_hist_fast` = 它的跨帧历史（`history=true` + `storageImage=false`，写者是帧末
+// `rtgi_nrd_commit_fast`）。与 len 那两张同一条性质：**没有任何图外消费者**，唯一读者是下一帧
+// 的 temporal 自己。
+// 存在理由 = `docs/denoiser_mechanism_spec.md` §4.1 M2 的"慢历史向快历史裁剪"：界必须来自
+// **另一条**时域估计（短帽子），所以它需要一条与慢历史**互不共用**的跨帧存档。给慢历史加
+// 第二组通道不行（`.a` 已经是 viewZ，那是 M1 的跨环契约），复用 accum2 更不行（那是 L²）。
+// 🔴 **格式 = `kRtgiSignalFormat`（rgba16_sfloat）**，与它自己那张输出同档，理由有两条，
+//    都不是"顺手跟大多数"：
+//   ① `.rgb` 存的是**入射 L 本身**（一条短窗线性累积的 L，与 accum 同一个量、同一个精度档）；
+//   ② `.a` 存的是 1..6 的整数帧数，fp16 精确表示 2048 以内的全部整数 ⟹ 与 moment 档逐位同
+//      而省一半带宽（`kRtgiNrdLenName` 那一条的同一条判据）。
+// 🔴 **`.a` 不是 viewZ**：这一格塞的是帧数，所以"历史图 `.a` = viewZ"那条 M1 契约**不**跨到
+//    这张图上来（那张图既不由 à-trous 写、也没有任何深度判据读它）。两侧不许互换的机器判据 =
+//    `tests/test_compute_bindings.cppm` 的 11/12 两条 + `tests/test_restir_gi.cppm` 的 M2 锚 ④。
+export inline constexpr std::string_view kRtgiNrdFastName = "rtgi_nrd_fast";
+export inline constexpr std::string_view kRtgiNrdHistFastName = "rtgi_nrd_hist_fast";
 // ── 真 NRD（`rtgi.nrd_external`）的 ABI 输入/输出六张 ─────────────────────────────────────
 // adapter 把自研 resolve 的两路出射 radiance（diffuse / specular）转成 NRD 的 ABI：
 // viewZ / normal+roughness / 两路 YCoCg radiance；external unpack 把两路 NRD 输出解回线性、
@@ -451,29 +479,32 @@ export inline constexpr std::string_view kRtgiNrdNormalRoughnessFormat = "r10g10
 export inline constexpr std::array<std::string_view, 4> kRtgiNrdPackOutputNames{{
 	kRtgiNrdRadianceName, kRtgiNrdGuides0Name, kRtgiNrdGuides1Name, kRtgiNrdMotionName}};
 /**
- * temporal 的**三条输出**名单（第三刀起两条矩、第六刀起再加一枚历史计数：accum、accum2、len）。与
- * `kRtgiNrdPackOutputNames` 同一条判据：装饰器按它挂三条 storageImageWrite 输出边、节点体按它
- * ensure 三枚存储槽，**同一份**。
+ * temporal 的**四条输出**名单（第三刀起两条矩、第六刀起加一枚历史计数、M2 起再加一条快历史：
+ * accum、accum2、len、fast）。与 `kRtgiNrdPackOutputNames` 同一条判据：装饰器按它挂四条
+ * storageImageWrite 输出边、节点体按它 ensure 四枚存储槽，**同一份**。
  *
- * 🔴 三条**必须一起接**：shader 里两条矩共用同一个 `if (depthOk && normalOk)` 块、而第六刀的
- * `n` 就在那个块里更新，三条输出每个有效 texel 都写。漏一条的现场分两种：附件表少一行 = 编译期
- * 按「写一张没申报的附件」当场拒（响亮）；而**节点体那侧烘错槽**（`g_outLen` 指到 accum 的 storage
- * 槽）不响亮——画面照动、compile 照过、VVL 照静默，只有爬坡的权重是错的。所以两侧都按这张表取名。
+ * 🔴 四条**必须一起接**：shader 里两条矩共用同一个 `if (mvOk && depthOk && normalOk)` 块，
+ * 两条帧数计数也在同一个块里更新，四条输出每个有效 texel 都写。漏一条的现场分两种：附件表
+ * 少一行 = 编译期按「写一张没申报的附件」当场拒（响亮）；而**节点体那侧烘错槽**（`g_outFast`
+ * 指到 accum 的 storage 槽）不响亮——画面照动、compile 照过、VVL 照静默，只有快历史那条支线
+ * 变成了"每帧重写 accum"。所以两侧都按这张表取名。
+ * ⚠ 顺序 = shader 的 binding 序（5/8/10/12 那四条写侧），节点体的 `outSlots[i]` 按它取。
  */
-export inline constexpr std::array<std::string_view, 3> kRtgiNrdTemporalOutputNames{{
-	kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName}};
+export inline constexpr std::array<std::string_view, 4> kRtgiNrdTemporalOutputNames{{
+	kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName, kRtgiNrdFastName}};
 /**
- * NRD 尾的**三张跨帧历史**名单（accum 的、accum2 的、len 的）。两个消费方、同一条判据：装饰器按它
- * 申报三张 `history=true` 附件，节点体按它领三枚采样槽 + 记三枚 generation。
+ * NRD 尾的**四张跨帧历史**名单（accum 的、accum2 的、len 的、fast 的）。两个消费方、同一条
+ * 判据：装饰器按它申报四张 `history=true` 附件，节点体按它领四枚采样槽 + 记四枚 generation。
  *
- * 🔴 三张必须**同新旧**：shader 侧两条矩共用一个 `if` 块、而 `n` 也在同一个块里读 ⟹ 一张历史新
- *   一张历史旧 = 让 m1 / m2 / n 来自不同帧，正是本刀要修的那个病的反向版本。所以
- *   `RtgiNrdTemporal::record` 的换代判据是**三枚 generation 一起判**（任一变就算
- *   `historyValid = 0`；第六刀之前是两枚），而这张表就是那条判据的名单本体
- *   （先例 = `kRestirAllHistNames`）。
+ * 🔴 四张必须**同新旧**：shader 侧两条矩共用一个 `if` 块、两条帧数也在同一个块里读 ⟹ 一张历史新
+ *   一张历史旧 = 让 m1 / m2 / A_s / A_f 来自不同帧，正是本尾要修的那个口径不一致的反向版本。
+ *   所以 `RtgiNrdTemporal::record` 的换代判据是**四枚 generation 一起判**（任一变就算
+ *   `historyValid = 0`；M2 之前是三枚），而这张表就是那条判据的名单本体
+ *   （先例 = `kRestirAllHistNames`）。M2 的快历史"与现有三张同生同死"这条**就是**靠把它
+ *   加进这张表实现的——不是靠注释，是靠那条按名逐个比的循环与那条 static_assert。
  */
-export inline constexpr std::array<std::string_view, 3> kRtgiNrdHistNames{{
-	kRtgiNrdHistName, kRtgiNrdHist2Name, kRtgiNrdHistLenName}};
+export inline constexpr std::array<std::string_view, 4> kRtgiNrdHistNames{{
+	kRtgiNrdHistName, kRtgiNrdHist2Name, kRtgiNrdHistLenName, kRtgiNrdHistFastName}};
 /** `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的 pass / state 名（state 名 =
  *  `ComputeRegistry` 条目名，词表 = `pass_vocabulary::kComputePassStates`；三条各自登记、不并成
  *  一条的理由在那张表注释里）。`rtgi_nrd_commit` 是 **blit** 档，不进词表（逐字同 `rtgi_commit`）。 */
@@ -486,16 +517,23 @@ export inline constexpr std::string_view kRtgiNrdAdapterPassName = "rtgi_nrd_ada
 export inline constexpr std::string_view kRtgiNrdExternalPassName = "rtgi_nrd_external";
 /** 真 NRD 输出解码（门 `rtgi.nrd_external`）：YCoCg → 线性，写 `rtgi_nrd_diffuse`。 */
 export inline constexpr std::string_view kRtgiNrdExternalUnpackPassName = "rtgi_nrd_external_unpack";
-/** 帧末把 `rtgi_nrd_accum` 提交进 `rtgi_nrd_hist` 的那条 blit（形态逐字照 `kRtgiCommitPassName`）。 */
+/** 帧末把 **à-trous 第 0 轮的输出**（`rtgiNrdRecursionOutName`）提交进 `rtgi_nrd_hist` 的那条 blit
+ *  （形态逐字照 `kRtgiCommitPassName`）。🔴 源自递归那一刀（2026-11-15）起不再是 `rtgi_nrd_accum`：
+ *  下一帧 temporal 的颜色历史要读"已经过一轮空间滤波的那一份"（→ `kRtgiNrdHistName` 那一段）。 */
 export inline constexpr std::string_view kRtgiNrdCommitPassName = "rtgi_nrd_commit";
 /** 帧末把 `rtgi_nrd_accum2` 提交进 `rtgi_nrd_hist2` 的那条 blit（第三刀；逐字照 `kRtgiCommit2PassName`
  *  与上面那条 `rtgi_nrd_commit` 的形态）。两条 commit 各自独立：源/目的不同、换代判据**共用**
  *  （任一代变都算 historyValid=0，见 `RtgiNrdTemporal::record`）。 */
 export inline constexpr std::string_view kRtgiNrdCommit2PassName = "rtgi_nrd_commit2";
 /** 帧末把 `rtgi_nrd_len` 提交进 `rtgi_nrd_hist_len` 的那条 blit（第六刀；形态逐字照上面两条）。
- *  三条 commit 各自独立：源/目的不同，而换代判据**共用**（任一代变都算 historyValid=0，见
- *  `RtgiNrdTemporal::record`）——第六刀起是**三枚** generation 一起判。 */
+ *  M2 起是**四条** commit 里的第三条：各条独立（源/目的不同），而换代判据**共用**（任一代变都算
+ *  historyValid=0，见 `RtgiNrdTemporal::record`）——M2 起是**四枚** generation 一起判。 */
 export inline constexpr std::string_view kRtgiNrdCommitLenPassName = "rtgi_nrd_commit_len";
+/** 帧末把 `rtgi_nrd_fast` 提交进 `rtgi_nrd_hist_fast` 的那条 blit（M2 双速历史；形态逐字照上面
+ *  三条）。它存在的唯一理由 = 快历史是一条**独立**的跨帧支线（界不能来自本帧、也不能与慢历史
+ *  共用一张存档），所以它必须有自己的一条 1:1 提交；两端同 signal 档 ⟹ 那条「每条 commit 源与
+ *  目的同格式」的 static_assert 自动覆盖它。 */
+export inline constexpr std::string_view kRtgiNrdCommitFastPassName = "rtgi_nrd_commit_fast";
 
 // ── 天空亮格显式采样（门 `rtgi.sky_nee`）的一张附件 + 一条 pass 契约（单一真相源）─────────────
 //

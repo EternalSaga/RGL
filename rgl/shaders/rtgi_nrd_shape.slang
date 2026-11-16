@@ -247,80 +247,98 @@ float nrdNormHitDist(float hitDist, float viewZ, float roughness)
     return saturate(hitDist / max(f, 1e-6));
 }
 
-// ── 邻域包围盒（2026-11-14 B 刀：自研尾的「历史否决票」）─────────────────────────────
+// ── 邻域一阶/二阶矩 + μ±γσ 裁剪（2026-11-15 全机制批次 M2：慢历史向**快历史**裁剪）──────
 //
-// ## 为什么盒的算式住这一层、而「采哪 25 格」不住
+// ## 这一节替换掉的是什么（写清楚免得第三个人再改回去）
 //
-// 两件事的边界 = 需不需要纹理与 dispatch 上下文：
-//   · **盒的算式**（逐通道 min/max、按中心缩放、把值钳进盒）= 零绑定的纯代数。产品侧
-//     （`rtgi_nrd_temporal` 的邻域循环）与设备探针（`tests/shaders/restir_gi_algebra.comp.slang`
-//     的 op22）**必须吃同一份**，否则探针测的是测试自己抄的副本 —— 本文件存在的理由就是这条
-//     （见文件头「为什么单独一层」），上面那四个 ABI 编码函数是同一先例。
-//   · **采样形状**（5×5、越界折回 `[0, half-1]`、哪一格算天空）= 只有那条 pass 知道，它吃的是
-//     `g_radiance`/`g_guides0`/`push.halfW` ⟹ 留在 `rtgi_nrd_temporal.comp.slang`。
-// 🔴 所以 `kAabbRadius`（采样半径）**不在**这里、`kAabbGamma`（盒的默认宽窄）**在**这里：
-//   gamma 是 `nrdYccBoxClamp` 这条算式自带的一档，探针要能钉住「产品用的到底是哪一档」；
-//   radius 是采样面的事，钉它的判据只能读源文件文本（源树锚点）。
+// 2026-11-14 的 B 刀在这里放的是「本帧 5×5 邻域的 YCoCg 逐通道包围盒」，产品侧用它当历史的
+// 否决票。**`docs/denoiser_mechanism_spec.md` §1.3 判它是设计性错的**：界取自**当前帧**的邻域
+// ⟹ 每帧把历史钳进"邻居现在长什么样"的盒 ⟹ 邻居的色度互相耦合 ⟹ 成片低频色块（= 本链的主指标）。
+// 所以盒被整条删掉，替换成**同一件事的另一种界**：慢历史向**快历史**（一条短帽的时域累积，
+// 见 `rtgi_nrd_temporal` 文件头「M2」那节）的均值 ± γ×标准差 裁剪。界的来源从"本帧空间邻域"
+// 换成"上一帧的时域估计"，邻居耦合这一条从结构上消失。
+//
+// ## 为什么算式住这一层、而「采哪 9 格」不住（与盒那一刀同一条分界）
+//
+//   · **算式**（逐通道累加 sum/sumSq/count、按 valid 排除、把值钳进 μ±γσ）= 零绑定的纯代数，
+//     产品侧与设备探针（op22，被测就是这里）**必须吃同一份**，否则探针测的是测试自己抄的副本。
+//   · **采样形状**（3×3、越界折回 `[0, half-1]`、中心落在重投影点上、哪一格算"没有快历史"）
+//     = 只有那条 pass 知道（它吃 `g_historyFast` 与 `push.halfW`）⟹ 留在 temporal。
+// 🔴 所以半径（`kFastClipRadius`）**不在**这里、γ（`kFastClipGamma`）**在**这里：γ 是
+//   `nrdChanStatsClip` 这条算式自带的一档，探针要能钉住"产品到底取哪一档"；半径是采样面的事，
+//   钉它的判据只能读源文件文本（源树锚点）。
+//
+// ## 为什么仍然在 YCoCg 里钳（色空间的选择跟着"逐通道区间"走，不是沿用旧代码的习惯）
+//
+// μ±γσ 是**逐通道**的区间，而区间只有在它想约束的那个量所在的色空间里才有意义：本尾要约束的是
+// "历史的亮度/色度偏离局部估计多少"，Y 与 Co/Cg 近似正交 ⟹ 在 YCoCg 里钳 Co 不动 Y。
+// 换成线性 RGB 逐通道钳会把亮度与色度搅在一起（一个亮邻居会同时把三个通道的区间一起撑开），
+// 那与 §1.3 判掉的"邻居色度互相耦合"是同一族病。转回来才交给 lerp ⟹ 混合仍发生在线性域。
 
-/// YCoCg 空间的逐通道包围盒（本尾拿它当「历史允许待的范围」，不是绘制用的量）。
-struct NrdYccBox
+/// 邻域逐通道一阶/二阶矩 + 计数（clamp-to-fast 的界原料；YCoCg 里累加）。
+struct NrdChanStats
 {
-    float3 lo;
-    float3 hi;
+    float3 sum;
+    float3 sumSq;
+    float  count;
 };
 
-/// 盒的**默认宽窄档**：1.0 = 不缩放（盒 = 邻域的原始 min/max）。
-/// 🔴 **本仓第一档，不是任何标准默认**（标准实现的邻域钳位没有这枚自由度，它那边是颜色校正 +
-///    方差裁剪两件事 → `docs/nrd_shape_plan.md` §0.5）。它存在的唯一理由 = 给「盒该多宽」留一个
-///    **不与 alpha 混在一起**的旋钮：gamma 只改盒、不改混多少，所以扫它不会污染时域权重那格读数。
-/// `0` = 盒塌到自身中心（历史被钉成中心值）；`> 1` = 放大。取 `1` 才等于「这一刀只回答
-/// 『邻域盒能不能当历史否决票』」，任何别的值都同时回答了「盒要多宽」= 第二个自由度。
-static const float kAabbGamma = 1.0;
+/// 裁剪的**默认宽窄档** γ：界 = μ ± γ·σ。取 **2**（`docs/denoiser_mechanism_spec.md` §4.1
+/// 的"1..3 可调，先 2"）。
+/// 🔴 这一档**只改界的多宽**，不改"混多少"（那是 `alpha`），所以它与时域权重是两个正交的自由度
+///    ——与旧盒那枚 `kAabbGamma` 同一个理由。⚠ §4.5 预登记的处置：若消融显示"裁剪方向对但
+///    太松"，先把 γ 从 2 降到 1 再判，不要去动 alpha。
+static const float kFastClipGamma = 2.0;
 
-/// 起盒：一格**已知有效**的值。产品侧 = 当前像素自己（它已过 `rtgi_nrd_temporal` 的天空早退），
-/// 于是盒**恒非空** —— 这一条不是防御性写法：空盒的 lo/hi 只能是 ±inf 或 0，两种都会静默给出
-/// 一个「看起来像钳位」的钳位（前者把历史钳成 inf，后者等于把历史钉黑）。
-NrdYccBox nrdYccBoxFrom(float3 valueYCoCg)
+/// 空统计（累加的起点）。count = 0 ⟹ `nrdChanStatsClip` **不钳**（见那枚函数的 🔴）。
+NrdChanStats nrdChanStatsNew()
 {
-    NrdYccBox box;
-    box.lo = valueYCoCg;
-    box.hi = valueYCoCg;
-    return box;
+    NrdChanStats stats;
+    stats.sum = float3(0.0, 0.0, 0.0);
+    stats.sumSq = float3(0.0, 0.0, 0.0);
+    stats.count = 0.0;
+    return stats;
 }
 
-/// 把一格邻居并入盒。
-/// 🔴 `valid <= 0.5` 的邻居**不改变盒**：天空/无效格的 radiance 是写出来的 0，并进来会把盒的
-///    下界拉到 0。门洞机位天空占掩膜的 21%（`imgqa temporal-tail` 的读数），那一大片像素的盒
-///    会退化成 `[0, max]` = 钳位形同虚设，而症状与「盒根本没接」逐字相同 —— 两种错都看不出
-///    是谁的锅，所以这一条既钉在源树（接线在场）也钉在探针（并入真的被跳过）。
-NrdYccBox nrdYccBoxMerge(NrdYccBox box, float3 valueYCoCg, float valid)
+/// 并入一格邻域（YCoCg 值）。
+/// 🔴 调用点传进来的 `valid` 在**这里**判，测试侧与采样侧都不许先 `continue`：闸门一旦没有执行者，
+///    删掉它探针不会红（A′ 那轮"σ=0 时干脆不钳"的结构性失明是同一课）。
+/// 🔴 产品侧的 valid = 快历史那一格**自己**的帧数 `A_f`（天空/无效格写 0 ⟹ 被排除）。**不**读
+///    当前帧的 `guides0.w`：邻域取的是**上一帧屏幕系**里的格子，拿本帧的可见性去判上一帧的格子
+///    = 又开一条"用本帧给历史划界"的路，而那正是 §1.3 判死旧盒的地方。
+NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)
 {
-    // 天空/无效邻居**不并盒**：它们的 radiance 不是这块面的 GI，混进来会把下界拉到 0
-    // （或把上界拉到天空亮度），盒形同虚设。`valid` 来自 `guides0.w`，与 pack 的写者同源。
     if (valid <= 0.5)
-        return box;
-    box.lo = min(box.lo, valueYCoCg);
-    box.hi = max(box.hi, valueYCoCg);
-    return box;
+        return stats;
+    stats.sum += valueYCoCg;
+    stats.sumSq += valueYCoCg * valueYCoCg;
+    stats.count += 1.0;
+    return stats;
 }
 
-/// 把盒按中心缩放到 `gamma` 档，再把**线性 RGB** 值钳进盒内（返回线性 RGB）。
-/// @param box  已用 YCoCg 值建好的盒
-/// @param valueLinear  要被钳的值（产品侧 = 重投影回来的历史；线性 RGB）
-/// @param gamma  宽窄档；产品侧传 `kAabbGamma`，探针另有一档显式传 0 来钉「塌到中心」
-/// 中心取盒**自身**的 `(lo + hi) * 0.5`，不是 `cur`：这枚旋钮要问的是「盒有多宽」。锚在 `cur`
-/// 上的话 `gamma = 0` 就变成「把历史钉成本帧」= 又一个时域权重的自由度，与 `alpha` 分不开
-/// （本尾的红线是一条刀只留一个自由度，见 `rtgi_nrd_temporal` 文件头）。
-float3 nrdYccBoxClamp(NrdYccBox box, float3 valueLinear, float gamma)
+/// 把**线性 RGB** 值钳进「邻域均值 ± gamma×邻域标准差」（在 YCoCg 里逐通道钳，返回线性 RGB）。
+/// @param stats  已按 valid 累加好的邻域矩（YCoCg）
+/// @param valueLinear  要被钳的值（产品侧 = 重投影回来的**慢历史**；线性 RGB）
+/// @param gamma  宽窄档；产品侧传 `kFastClipGamma`，探针另有一档显式传 0 来钉「塌到 μ」
+/// 🔴 **空统计（count = 0）原样返回，不钳**。空集的 μ/σ 只能是 0（或 ±inf），那会把历史钳成
+///    纯黑 = 一种"看着像钳位的钳位"。产品侧 count 恒 ≥ 1（能走到这里说明上一帧那格有表面），
+///    所以这条不是防御性写法而是**语义**：没有界可说的时候，宁可不钳。
+/// 🔴 **总体标准差（÷count），不是 Bessel 修正（÷(count−1)）**：这里要的是「这 9 格彼此差多少」
+///    的经验散布，不是"从样本反推总体"。count = 1 时 σ = 0 ⟹ 慢历史被钉到那一格的快历史值 ——
+///    这是**要的行为**（没有局部散布可判时，信唯一那格短窗估计），探针有独立一档钉它。
+float3 nrdChanStatsClip(NrdChanStats stats, float3 valueLinear, float gamma)
 {
-    const float3 center = (box.lo + box.hi) * 0.5;
-    const float3 lo = center + gamma * (box.lo - center);
-    const float3 hi = center + gamma * (box.hi - center);
-    // 🔴 **在 YCoCg 里钳**：盒的 lo/hi 本来就是逐通道的 YCoCg min/max，只有同一个色空间里
-    //    「逐通道 min/max」才真的是包围盒；线性 RGB 里逐通道钳会把亮度与色度搅在一起
-    //    （Y 与 Co/Cg 近似正交 ⟹ 钳 Co 不动 Y，反之亦然）。转回来才交给 lerp，
-    //    所以本尾的混合仍然发生在线性域，YCoCg 只在钳这一句里存在。
-    return nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear), lo, hi));
+    if (stats.count <= 0.0)
+        return valueLinear;
+    const float3 mean = stats.sum / stats.count;
+    // var = E[x²] − (E[x])²，钳到 0：两条累加各自舍入，常数区能让它差出 ~1e-7 的负值，
+    // 负数开方 = NaN = 一路污染到交付图（与 `rtgi_atrous` 里 `m2 − m1²` 同一条 clamp 到 0 的理由）。
+    const float3 var = max(float3(0.0, 0.0, 0.0), stats.sumSq / stats.count - mean * mean);
+    const float3 sd = sqrt(var);
+    // 🔴 与旧盒同一个"转 YCoCg → 逐通道 clamp → 转回线性"的一条式子（色空间选择的理由见上面
+    //    那节）。拆成两条语句 = 探针失去唯一落点。
+    return nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear), mean - gamma * sd,
+        mean + gamma * sd));
 }
 
 /// NRD 的 2-bit 通道解码（只服务测试/对账；生产路径不读回自己写的图）。

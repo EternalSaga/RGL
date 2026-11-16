@@ -115,6 +115,54 @@ constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool
 }
 
 /**
+ * 本轮输出的 `.a` 要不要**透传中心格 `g_m1.a`（= 本帧 viewZ）**而不是写常数 1.0 ——
+ * `rtgi_atrous.comp.slang` 那枚 push 字段 `outAlphaViewZ` 的**唯一决定点**。
+ *
+ * ## 为什么这也是一条缝（抽函数的判据 = 职责，不是"构造函数又长了"）
+ *
+ * 「读哪三张图」与「输出的 `.a` 写什么」是**同一个跨文件事实的两半**：自研尾的递归历史
+ * （`docs/denoiser_mechanism_spec.md` §2）把 à-trous **第 0 轮**的输出同时变成 ① 第 1 轮的输入
+ * 与 ② 帧末 `rtgi_nrd_commit` 的源 = 下一帧 temporal 的 `g_history`。② 带出一条通道契约：
+ * temporal 的 disocclusion 深度判据吃 `g_history[prevPx].a` = **上一帧那格的 viewZ**，
+ * 所以那张图的 `.a` 不能还是常数 1.0（门开档第 0 轮的 `g_m1` 正是 accum，它的 `.a` 就是 viewZ，
+ * 透传中心格 = 历史那一格的 viewZ 与换历史来源之前**同一个数**，那边一个字都不改）。
+ *
+ * 🔴 两侧都只准吃 `render_graph.cppm::kRtgiNrdRecursionRound` 那一枚常量（装饰器拿它挂 commit 的
+ * 源边、这里拿它定 `.a` 的档）。各写一个字面量 `0` 的现场 = 将来加/换轮次时只改一半 ⟹ 进历史的
+ * 那张图 `.a` 塌成 1.0 ⟹ `prevZ > 0` 全过而相对深度全不过 ⟹ **每帧都判"历史不可用"、递归静默
+ * 失效**，而画面照动、compile 照过、VVL 照静默。判据 = `tests/test_restir_gi.cppm` 的
+ * 「nrd 自研尾递归历史源树契约」②（把它换成写死的 `1u`、或把门写死 `true`，都红）。
+ *
+ * 🔴 两个条件**缺一不可**：
+ *  · `nrdShape` 为假 = legacy 尾与出厂档 ⟹ 那条 commit 根本不在图里、`.a` 无人跨帧读 ⟹ 恒写 1.0，
+ *    三轮的每个字节与本刀之前**逐位相同**（"legacy 尾与出厂档逐位不变"这条验收的实现处）；
+ *  · `round == kRtgiNrdRecursionRound`：第 1/2 轮的输出不跨帧，保持 1.0——"顺手统一"只会让
+ *    `.a` 的语义在链上多一处要证的东西，而收益为零。
+ */
+constexpr bool atrousOutCarriesViewZ(uint32_t round, bool nrdShape) {
+	return nrdShape && round == static_cast<uint32_t>(kRtgiNrdRecursionRound);
+}
+
+/**
+ * `rtgi_atrous.comp.slang` 那枚 push 字段 `copyOnly` 的**唯一决定点**（M3 缩核，2026-11-16）。
+ *
+ * 门开档（nrd 臂）前 `kRtgiNrdAtrousRounds` 轮真滤波，其后的轮退化成逐字节拷贝；
+ * **legacy 尾与出厂档恒 false** ⟹ 那两档的三轮 à-trous 逐位不变（本刀不改它们一个字节）。
+ *
+ * 🔴 判据写成 `round >= 轮数` 而不是 `round == 2`（硬编码最后一轮的下标）：接线表若加一轮，
+ *    硬编码只缩掉原来那三轮里的最后一条，新加的那轮会被当成"照旧滤波"——正是要避免的
+ *    "改一处漏一处"。用轮数比较则新轮自动落在拷贝侧，且上限由 render_graph 那条
+ *    static_assert 管着。
+ * 🔴 `!nrdShape` 这一眼**必须排在最前**（短路的顺序也是判据）：这行就是"legacy 逐位不变"
+ *    唯一的机器可验落点，`tests/test_restir_gi.cppm` 的 M3 锚按源文本钉它。
+ */
+constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
+	if (!nrdShape)
+		return false;
+	return round >= static_cast<uint32_t>(kRtgiNrdAtrousRounds);
+}
+
+/**
  * 上面那三枚名字各自的 **SAMPLED_IMAGE 堆槽**（领槽，不做任何选择）。
  *
  * 🔴 与 `atrousInputNames` 拆成两个函数的判据 = **决定 vs 资源**：前者是纯映射（可 constexpr、
@@ -171,6 +219,11 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"à-trous round={} 越界（接线表只有 {} 轮，加轮次改 kRtgiAtrousStages + 词表 + 装配层的表循环即可）",
 			round, kRtgiAtrousStages.size()));
 	this->round = round;
+	// 输出的 `.a` 写常数 1.0 还是透传 viewZ —— 构造期定一次（决定点与理由 = 上面那枚 constexpr）。
+	// 与本类其余决定一样**不发任何 Vulkan 调用**，所以「门关 = 零设备调用」那条判据不受影响。
+	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
+	// M3：本轮是滤波还是拷贝（同上，构造期定一次，不发任何 Vulkan 调用）。
+	copyOnly = atrousRoundIsCopyOnly(round, nrdShape) ? 1u : 0u;
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
@@ -216,11 +269,15 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime atrous{} half-res {}x{} / workgroup 8x8 / step {}"
-			"（m1 {} / m2 {} / prev {} → out {} storage slot {}；方差引导边缘停止，"
-			"本 pass 自身纯逐帧无历史——历史在 rtgi_nrd_temporal 那一环）",
+			"（m1 {} / m2 {} / prev {} → out {} storage slot {}；方差引导边缘停止；"
+			"本 pass 自身不读历史，但门开档第 0 轮的**输出**跨帧：outAlphaViewZ={} ⟹ 0 = `.a` 写"
+			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_nrd_commit 的源 = "
+			"下一帧 temporal 的颜色历史，递归历史见 docs/denoiser_mechanism_spec.md §2）；"
+			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）",
 			round, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
-			stage.outName, outSlot);
+			stage.outName, outSlot, outAlphaViewZ, copyOnly,
+			static_cast<uint32_t>(kRtgiNrdAtrousRounds));
 }
 
 void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -236,8 +293,11 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.fullH = fullExtent.height,
 		// step 来自接线表（单一真相源；三轮共用一份 SPV 的全部差别就是这个数 + 接哪两张图）。
 		.step = kRtgiAtrousStages[round].step,
-		.pad0 = 0u,
-		.pad1 = 0u,
+		// 输出的 `.a` 写什么（构造期已定，见 `outAlphaViewZ` 成员）：门开档第 0 轮透传 viewZ，
+		// 因为那一轮的输出 = 下一帧 temporal 的颜色历史（递归，机制规格 §2）；其余恒 0 = 常数 1.0。
+		.outAlphaViewZ = outAlphaViewZ,
+		// M3：拷贝档（legacy 尾与门开档前 kRtgiNrdAtrousRounds 轮恒 0 = 正常滤波）。
+		.copyOnly = copyOnly,
 		.pad2 = 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};

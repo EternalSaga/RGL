@@ -534,7 +534,9 @@
         {"binding": 7, "param": "g_history2", "access": "read"},
         {"binding": 8, "param": "g_out2", "access": "readWrite"},
         {"binding": 9, "param": "g_historyLen", "access": "read"},
-        {"binding": 10, "param": "g_outLen", "access": "readWrite"}
+        {"binding": 10, "param": "g_outLen", "access": "readWrite"},
+        {"binding": 11, "param": "g_historyFast", "access": "read"},
+        {"binding": 12, "param": "g_outFast", "access": "readWrite"}
       ]
     },
     {

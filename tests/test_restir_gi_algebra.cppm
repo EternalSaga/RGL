@@ -88,27 +88,44 @@ module;
  * ⚠ M2 刻意**不声明为已测**：本文件第一条用例只有 `M=1` 的 incoming，乘不乘 M 在数值上
  * 不可区分。写出来是为了防止后来人把"Combine 测过了"读成"M 那一项也测过了"。
  *
- * ## 邻域包围盒（op22，2026-11-14 B 刀）的变异红线
+ * ## 邻域 μ±γσ 裁剪（op22，M2 2026-11-15；替换 B 刀的邻域包围盒）的红点预期
  *
- * 全部按**逐位**判（`relTol = absTol = 0`），取值 dyadic ⟹ 下面每条都是"差恰为 0"级别的判据。
+ * 全部按**逐位**判（`relTol = absTol = 0`）。与旧盒那批唯一的区别：新算式里有 `sqrt`，
+ * 所以取值额外要求**每通道的 var 是二进分数的平方**（四格配成"两个不同档、各两次"，
+ * 或全相等、或只剩一格）⟹ σ 也精确 ⟹ 仍不需要容差。
+ * ⚠ 改成不对称的三格取值会让 √2 进来、逐位判据随即失效；用容差把它捂过去 = 把这批锚点养掉。
  *
- *   M12 `nrdYccBoxClamp` 去掉 `clamp(…, lo, hi)`（历史原样往返）→ ①②⑥⑦⑧ 全部红
- *      （盒失去钳位＝这一刀被整条删掉）。
- *   M13 盒的中心从 `(lo+hi)*0.5` 改成锚在 `cur` 上 → ④ 红（gamma=0 塌到"中心"这一档
- *      在两种中心下给出不同的数；这条就是"锚在 cur = 偷开第二个混权重自由度"的红点）。
- *   M14 `gamma` 那一步写成 `gamma * bound`（漏掉 `- center`）→ ④ 红（塌缩值不再是中点）。
- *   M15 只缩上界不缩下界（把 `lo` 那条写回原值）→ ⑥ 红（天空档的下界参与结果）。
- *   M16 `nrdYccBoxMerge` 去掉 `valid <= 0.5` 闸门（天空邻居照样并盒）→ ⑥ 红
- *      （与 ⑦ 成对：那条把这格算有效，两档一起才排掉"恒并/恒不并"两种错法）。
- *   M17 起盒改成 `lo = hi = 0`（即"空盒拿 0 起底"）→ ⑧ 红，且 ⑥ 的下界被拉到 0 一起红。
- *   M18 `kAabbGamma` 从 1.0 改成 0 → ⑤ 红（产品档回显与期望的 `kTestAabbGammaDefault` 不符，
- *      且钳后值与②分叉）。这一条就是任务书要的"把 gamma 写 0 → 探针红"。
- *   M19 `nrdLinearToYCoCg` 的 Co 与 Cg 两条 dot 互换 → ⑨（无盒往返）与 ②③ 红。
- *      ⚠ **单独**互换**逆变换**的 Co/Cg 符号：往返档 ⑨ 会绿（正反一致地对消），红点是
- *      ⑥⑦⑧ 里 lo/hi 那几格——它们由正向算出、又被 C++ 侧的独立转写比着。
- *      （与"断言独立于实现"同一条理由：正反两份都钉，才不会被"一致地错"绕过。）
+ * 用例编号（本文件下方 op22 用例）：① 上界与两条色度边同时咬｜② 只越 Co 下界｜③ 界内不变
+ * ｜④ γ=0 塌到 μ｜⑤ 产品档 γ=2｜⑥ 单格参与（count=1 ⟹ σ=0）｜⑦ 四格同值（count=4 ⟹ σ=0）
+ * ｜⑧ 空统计（count=0）｜⑨ 无裁剪往返｜⑩ 未知子模式哨兵。
  *
- * 实测（2026-11-14，设备名与红点数 → `docs/nrd_shape_plan.md` §0.5「B」那节的变异表）。
+ *   M12 `nrdChanStatsClip` 去掉那条 `clamp(…, mean - gamma*sd, mean + gamma*sd)`（原样往返）
+ *       → ①②④⑤⑥⑦ 全红（③ 界内值本来就钳不住，天然看不见这一手 —— 所以 ③ 不能单独当判据）。
+ *   M13 统计起点从**空**改成"待钳值自己"（把 value 也并进 add）→ ①–⑦ 全红；⑧ 的 [0..2]
+ *       恰好仍是原样（钳到 value 自己），但回显的 count/sum 立刻从 0 变成非 0 ⟹ 红在回显格。
+ *   M14 方差写成 Bessel（除 `(count - 1)`）→ ⑥ 红（1÷0 = inf/NaN，逐位比 NaN 必红）、
+ *       ①②④⑤⑦ 红（σ 变大 ⟹ 两条边外扩）、⑧ 不红（count=0 走早退分支，压根不做除法）。
+ *   M15 去掉 var 的 `max(0, …)` 负方差保护 → **本批取值下不红**（只有常数区的舍入差才触发）。
+ *       ⚠ 这一条的红点在**源树锚点**（`tests/test_restir_gi.cppm` 的 M2 锚 ②），不在本文件。
+ *       把它写成"探针守着"就是给推测盖"实测"的章。
+ *   M16 `nrdChanStatsAdd` 去掉 `valid <= 0.5` 闸门（零帧数格照样参与）→ ⑥⑧ 红
+ *       （⑥ 的四格全并 ⟹ μ 不再等于 P、结果离开"钉到那一格"；⑧ 从"空"变成 count=4）。
+ *       ①–⑤ 用的四格本来就全有效，天然看不见这一手 ⟹ 闸门的判据只能落在 ⑥⑧ 这两档；
+ *       "永远排除"那半边同理由 ⑥ 红（全排除会给 count=0、原样返回，与"钉到 P"逐位不同）。
+ *   M17 下界那条写成 `mean + gamma * sd`（符号写反、两条边重合）→ ①② 红
+ *       （② 的 Co 会被抬到 1/2 而不是 0；① 的 Cg 会被抬到 1/4 而不是 −1/4）。
+ *   M18 `kFastClipGamma` 从 2.0 改成 1.0 → ⑤ 红（生效档回显与 `kTestFastClipGammaDefault`
+ *       不符，且钳后值与 ① 重合）。这就是"γ 写错 → 探针红"。
+ *   M19 `nrdLinearToYCoCg` 的 Co 与 Cg 两条 dot 互换 → ⑨（无裁剪往返）与 ①②③ 红。
+ *       ⚠ **单独**互换**逆变换**的 Co/Cg 符号：往返档 ⑨ 会绿（正反一致地对消），红点是
+ *       sum/sumSq 那几格（[3..8]）—— 它们由正向算出、又被 C++ 侧的独立转写比着。
+ *       （与"断言独立于实现"同一条理由：正反两份都钉，才不会被"一致地错"绕过。）
+ *   M20 两条边只写一条（比如只钳上界）→ ② 红（下界那格不再被牵住，逐位不等）。
+ *
+ * 🔴 上面 M12–M20 是**预登记的红点预期**，本批（M1+M2）**没跑变异测试**（变异被推迟到后续
+ *   批次，见任务书）——目前唯一的实测是"当前用例全绿"。把这段读成"红点已验"就是本仓反复抓到的
+ *   那种半吊子形态；下一批跑变异时逐条对着打勾。
+ *   本仓反复抓到的那种半吊子形态；下一批跑变异时逐条对着打勾。
  *
  * ## 半分辨率重投影对齐（op23，2026-11-14 那一刀）的变异红线
  *
@@ -221,16 +238,17 @@ constexpr uint32_t kDiResPairwiseSeq = 14;  // 中心样本 + 0/1 个合格邻�
 // 「只有候选数」那一档（规格 §4.1 的 initial 遮挡产物），它是那条状态唯一的数值落点。
 constexpr uint32_t kDiResTemporalSeq = 15;
 
-// 邻域包围盒（`rtgi_nrd_shape.slang` 的 `nrdYccBox*` + YCoCg 对；2026-11-14 B 刀）。
-// 被测的是**产品真函数**：`rtgi_nrd_temporal` 那条 5×5 循环跑的就是这三个 + 那对色空间变换。
-constexpr uint32_t kOpNrdAabb = 22;
-constexpr uint32_t kAabbSubGammaInput = 0;     ///< 用输入 [1] 的 gamma 钳
-constexpr uint32_t kAabbSubGammaProduct = 1;   ///< 用**产品常量** `kAabbGamma` 钳（钉"产品取哪一档"）
-constexpr uint32_t kAabbSubNoBoxRoundtrip = 2;  ///< 无盒：只测 YCoCg 正反这一对（逐位档）
-constexpr uint32_t kAabbSubUnknown = 9;        ///< 未知子模式：恒 0（协议哨兵）
-/// op22 里产品常量 `kAabbGamma` 的**测试侧期望值**。🔴 这是刻意的第二份：产品漂档时
-/// `[9..11]`（回显生效的 gamma）与这里的期望不一致 ⟹ 红。（先例 = op18 的三枚阈值。）
-constexpr float kTestAabbGammaDefault = 1.0f;
+// 邻域一/二阶矩 + μ±γσ 裁剪（`rtgi_nrd_shape.slang` 的 `nrdChanStats*` + YCoCg 对；M2 2026-11-15）。
+// 被测的是**产品真函数**：`rtgi_nrd_temporal` 那条 3×3 循环跑的就是这三个 + 那对色空间变换。
+constexpr uint32_t kOpNrdChanStats = 22;   ///< 号留给 B 刀的邻域盒（协议号不复用），语义已换成 M2 的 μ±γσ
+constexpr uint32_t kStatsSubGammaInput = 0;     ///< 用输入 [1] 的 gamma 钳
+constexpr uint32_t kStatsSubGammaProduct = 1;   ///< 用**产品常量** `kFastClipGamma` 钳（钉"产品取哪一档"）
+constexpr uint32_t kStatsSubNoClipRoundtrip = 2;  ///< 无裁剪：只测 YCoCg 正反这一对（逐位档）
+constexpr uint32_t kStatsSubUnknown = 9;        ///< 未知子模式：恒 0（协议哨兵）
+/// op22 里产品常量 `kFastClipGamma` 的**测试侧期望值**（§4.1 的"1..3 可调，先取 2"）。
+/// 🔴 这是刻意的第二份：产品漂档时 `[9..10]`（回显生效的 gamma）与这里的期望不一致 ⟹ 红。
+///    （先例 = op18 的三枚阈值；期望值不抄生成物、也不抄记忆。）
+constexpr float kTestFastClipGammaDefault = 2.0f;
 
 // 半分辨率重投影的对齐口径（`rtgi_nrd_shape.slang` 的 `nrdHalfSampleUv` / `nrdHalfTexelAt`；
 // 2026-11-14 修掉的那处 0.5 全像素错位）。被测的是**产品真函数**：`rtgi_nrd_temporal` 重投影
@@ -262,50 +280,73 @@ std::array<float, 3> cpuLinear(const Ycc3& v) {
 }
 
 /**
- * op22 的期望输出（16 槽），按 `tests/shaders/restir_gi_algebra.comp.slang` 文件头那张表摆：
- *   [0..2] 钳后的历史（线性）｜[3..5] 盒下界 lo（YCoCg，**缩放前**原值）｜[6..8] 上界 hi
- *   [9..11] 生效 gamma（三格冗余）｜[12..14] 历史的 YCoCg（钳之前）｜[15] = 1（跑到本分支）
- * `taps`/`valids` 的顺序 = shader 里四次 merge 的顺序（超出 `nTaps` 的格喂 valid=0）。
+ * op22（M2 双速历史的界）的期望输出（16 槽），按 `tests/shaders/restir_gi_algebra.comp.slang`
+ * 文件头那张表摆：
+ *   [0..2] 钳后的值（线性）｜[3..5] 累加和 sum（YCoCg）｜[6..8] sumSq｜[9..10] 生效 gamma
+ *   [11] 参与统计的格数 count｜[12..14] 待钳值的 YCoCg（钳之前）｜[15] = 1（跑到本分支）
+ * `taps`/`frames` 的顺序 = shader 里四次 `nrdChanStatsAdd` 的顺序。
+ *
+ * 🔴 **[3..8]/[11] 是"原始累加态"的期望，不是 μ/σ**：探针那侧也只交原始态（它若自己算
+ *    mean/sqrt 就是抄一份被测物，"一起错"失明）。μ、σ、两条边只在**这里**算，用来推 [0..2]。
+ *    ⟹ 累加写坏（漏一格、把被拒的格也算进 count、平方漏一次）会在 [3..8]/[11] 直接红，
+ *    而钳位写坏（符号、γ、色空间）在 [0..2] 红 —— 两类错分得开。
+ * 🔴 `frames[t] <= 0.5` 的格**不参与**（这条判断本身就是被测项，M16）。这里再写一遍不是重复：
+ *    期望值必须是独立第二实现，不许调用被测函数。
+ * 🔴 `count == 0` 时**不钳**（原样返回）：这一档是 M2 新算式的**语义**，不是防御性写法；
+ *    它有自己的用例 ⑧，别与 ⑥（count=1 ⟹ σ=0）合并 —— 两者在画面上都是"钉住"，但成因不同。
+ * ⚠ 精度：取值保证每通道的 var 是**二进分数的平方**（格值只取"对称成对 / 全相等 / 单格"三种）
+ *    ⟹ sqrt 精确 ⟹ 全程可按逐位判。改取值前先想清楚这一点（不对称的三格会引入 √2）。
  */
-std::array<float, kOutFloats> aabbExpected(const std::array<float, 3>& hist,
-    const std::array<float, 3>& cur, const std::array<std::array<float, 3>, 4>& taps,
-    const std::array<float, 4>& valids, float gamma) {
-    Ycc3 lo = cpuYcc(cur);
-    Ycc3 hi = lo;
+std::array<float, kOutFloats> clipExpected(const std::array<float, 3>& value,
+    const std::array<std::array<float, 3>, 4>& taps,
+    const std::array<float, 4>& frames, float gamma) {
+    // 累加用**分量逐个**的 float（与 shader 的 float3 逐分量算术同口径；改成 double 会漂最后一位，
+    // 而本用例是逐位判 —— 那种漂会伪装成"产品错了"）。
+    float sum[3] = {0.0f, 0.0f, 0.0f};
+    float sumSq[3] = {0.0f, 0.0f, 0.0f};
+    float count = 0.0f;
     for (int t = 0; t < 4; ++t) {
-        if (valids[static_cast<size_t>(t)] <= 0.5f)
-            continue;  // 🔴 天空/无效格**不并入**（这条判断本身就是被测项之一）
+        if (frames[static_cast<size_t>(t)] <= 0.5f)
+            continue;  // 🔴 零帧数 / 边界值 0.5 的格不参与统计（M16 的红点就在这条线上）
         const Ycc3 v = cpuYcc(taps[static_cast<size_t>(t)]);
-        lo = {std::min(lo.y, v.y), std::min(lo.co, v.co), std::min(lo.cg, v.cg)};
-        hi = {std::max(hi.y, v.y), std::max(hi.co, v.co), std::max(hi.cg, v.cg)};
+        const float c[3] = {v.y, v.co, v.cg};
+        for (int i = 0; i < 3; ++i) {
+            sum[i] = sum[i] + c[i];
+            sumSq[i] = sumSq[i] + c[i] * c[i];
+        }
+        count = count + 1.0f;
     }
-    // 缩放后的两条边：center ± gamma·(bound − center)（gamma = 1 时逐位回到 lo/hi）
-    const Ycc3 center = {(lo.y + hi.y) * 0.5f, (lo.co + hi.co) * 0.5f, (lo.cg + hi.cg) * 0.5f};
-    const Ycc3 effLo = {center.y + gamma * (lo.y - center.y), center.co + gamma * (lo.co - center.co),
-        center.cg + gamma * (lo.cg - center.cg)};
-    const Ycc3 effHi = {center.y + gamma * (hi.y - center.y), center.co + gamma * (hi.co - center.co),
-        center.cg + gamma * (hi.cg - center.cg)};
-    const Ycc3 h = cpuYcc(hist);
-    const Ycc3 clampedYcc = {std::clamp(h.y, effLo.y, effHi.y), std::clamp(h.co, effLo.co, effHi.co),
-        std::clamp(h.cg, effLo.cg, effHi.cg)};
-    const auto outLin = cpuLinear(clampedYcc);
+    const Ycc3 h = cpuYcc(value);
     std::array<float, kOutFloats> e{};
-    e[0] = outLin[0];
-    e[1] = outLin[1];
-    e[2] = outLin[2];
-    e[3] = lo.y;
-    e[4] = lo.co;
-    e[5] = lo.cg;
-    e[6] = hi.y;
-    e[7] = hi.co;
-    e[8] = hi.cg;
-    e[9] = gamma;
-    e[10] = gamma;
-    e[11] = gamma;
-    e[12] = h.y;
-    e[13] = h.co;
-    e[14] = h.cg;
+    e[3] = sum[0];  e[4] = sum[1];  e[5] = sum[2];
+    e[6] = sumSq[0]; e[7] = sumSq[1]; e[8] = sumSq[2];
+    e[9] = gamma;   e[10] = gamma;   e[11] = count;
+    e[12] = h.y;    e[13] = h.co;    e[14] = h.cg;
     e[15] = 1.0f;
+    if (count <= 0.0f) {
+        // 空统计：原样返回（不钳）。[0..2] = 输入本身，一个色空间往返都不做。
+        e[0] = value[0];
+        e[1] = value[1];
+        e[2] = value[2];
+        return e;
+    }
+    float mean[3];
+    float sd[3];
+    for (int i = 0; i < 3; ++i) {
+        mean[i] = sum[i] / count;
+        // 总体方差（÷ count）+ 钳到 0：口径与 `nrdChanStatsClip` 逐字同（写成 Bessel 会让本文件的
+        // 逐位期望与实机分叉，那正是 M14 要红的形态）。
+        const float var = std::max(0.0f, sumSq[i] / count - mean[i] * mean[i]);
+        sd[i] = std::sqrt(var);
+    }
+    const float hv[3] = {h.y, h.co, h.cg};
+    float clampedYcc[3];
+    for (int i = 0; i < 3; ++i)
+        clampedYcc[i] = std::clamp(hv[i], mean[i] - gamma * sd[i], mean[i] + gamma * sd[i]);
+    const auto outLinear = cpuLinear({clampedYcc[0], clampedYcc[1], clampedYcc[2]});
+    e[0] = outLinear[0];
+    e[1] = outLinear[1];
+    e[2] = outLinear[2];
     return e;
 }
 
@@ -2867,119 +2908,157 @@ TEST_CASE("restir gi shader 代数：op15 是保留空槽——旧沸腾判据�
     runCases(cases);
 }
 
-// ── op22：邻域包围盒（B 刀 2026-11-14，**真模块** `rtgi_nrd_shape.slang`）─────────────────
-TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心 / 天空邻居不并盒 / YCoCg 逐位往返") {
-    // 被测 = 产品那条 5×5 循环里调的同一组函数（`nrdYccBoxFrom` / `nrdYccBoxMerge` /
-    // `nrdYccBoxClamp` + `nrdLinearToYCoCg` / `nrdYCoCgToLinear`）。
-    // 🔴 **取值全取 dyadic**（二进分数、有效位极短）：正反变换与 `center ± gamma·(bound−center)`
-    //    的每一步在 fp32 里都**精确**，于是全程按**逐位**判（`relTol = absTol = 0` ⟹
-    //    `expectNear` 退化成"差必须恰为 0"），不给"差不多"留余地。通道交换、符号写反、少乘 0.5
-    //    这类错都会当场红，而不是被 1e-5 的容差吃掉。
-    // 期望值出处 = `cpuYcc` / `cpuLinear` / `aabbExpected`（CPU 侧独立转写，**不调用**被测函数），
+// ── op22：邻域 μ±γσ 裁剪（M2 2026-11-15，**真模块** `rtgi_nrd_shape.slang`）───────────────
+// 替掉的是 B 刀（2026-11-14）的邻域包围盒那组用例：`nrdYccBox*` 整族已随 M2 删除
+// （`docs/denoiser_mechanism_spec.md` §1.3 判"界取自本帧空间邻域"是设计性错：每帧把历史钳进
+// "邻居现在长什么样"的盒 ⟹ 邻居色度互相耦合 ⟹ 成片低频色块，而色块正是本链的主指标）。
+// 被测换成新算式 `nrdChanStatsNew/Add/Clip`，**仍然是产品的真函数** —— `rtgi_nrd_temporal`
+// 那条 3×3 循环调的就是这三个，本 op 用同一份 ⟹ 探针红的地方就是产品错的地方。
+TEST_CASE("NRD 邻域 μ±γσ：三条边各自钳住 / γ=0 塌到 μ / 帧数闸门与格数 / 单格 σ=0 钉住 / 空统计不钳") {
+    // 🔴 **取值全取 dyadic**（二进分数、有效位极短），且四格邻域按"每通道取值只出现两个不同档、
+    //    各两次"来配 ⟹ 每通道的 var 恰为二进分数的平方 ⟹ `sqrt` 也是精确的二进分数 ⟹ 连同色空间
+    //    往返全程在 fp32 里**逐步精确**，于是可按**逐位**判（`relTol = absTol = 0` ⟹ `expectNear`
+    //    退化成"差必须恰为 0"）。通道交换、符号写反、少除一次这类错都会当场红，而不是被 1e-5 吃掉。
+    //    ⚠ 改成不对称的三格取值会把 √2 引进来、逐位判据当场失效 —— 别拿容差去捂它。
+    // 期望值出处 = `cpuYcc` / `cpuLinear` / `clipExpected`（CPU 侧独立转写，**不调用**被测函数），
     // 并在每条 case 后 `REQUIRE` 一次**手推的字面量**（防止镜像自己写错还自洽地全绿）。
-    const std::array<float, 3> cur{0.5f, 0.25f, 0.125f};   // YCoCg = (9/32, 3/16, −1/32)
+    //
+    // 四格邻域（线性 → YCoCg，全部手推可验）：
+    //   P = (1,   1,   0  ) ⟹ (3/4,  1/2,  1/4)     Q = (1/2, 0,   1/2) ⟹ (1/4, 0,   −1/4)
+    //   R = (0,   1/2, 0  ) ⟹ (1/4,  0,    1/4)     S = (3/2, 1/2, 1/2) ⟹ (3/4, 1/2, −1/4)
+    // 四格全参与 ⟹ μ = (1/2, 1/4, 0)、σ = (1/4, 1/4, 1/4)（逐通道 {3/4,1/4} 各两次）。
+    // γ=1 时三条界 = Y∈[1/4,3/4]、Co∈[0,1/2]、Cg∈[−1/4,1/4] —— 三条通道都**有限宽**且中心互不相同，
+    // 所以"通道交换""只钳一条边""色空间写错"这三族错各自会红。
     const std::array<std::array<float, 3>, 4> taps{{
-        {1.0f, 1.0f, 1.0f},     // A：唯一把 hi.Y 抬到 1 的格（"天空档"专门排除它）
-        {0.25f, 0.5f, 0.75f},   // B：Co 的负方向（YCoCg = (1/2, −1/4, 0)）
-        {0.125f, 0.0f, 0.0f},   // C：唯一把 lo.Y 压到 1/32 的格
-        {0.0f, 1.0f, 0.0f},     // D：Cg 的正方向（YCoCg = (1/2, 0, 1/2)）
+        {1.0f, 1.0f, 0.0f}, {0.5f, 0.0f, 0.5f}, {0.0f, 0.5f, 0.0f}, {1.5f, 0.5f, 0.5f},
     }};
-    const std::array<float, 4> allValid{{1.0f, 1.0f, 1.0f, 1.0f}};
-    // 手推的盒（与 aabbExpected 各写一遍，不一致也会红）：lo = (1/32, −1/4, −1/32)、
-    // hi = (1, 3/16, 1/2)。中心 = (33/64, −1/32, 15/64) —— ④ 那档就钉它。
-    constexpr float kLoY = 0.03125f, kLoCo = -0.25f, kLoCg = -0.03125f;
-    constexpr float kHiY = 1.0f, kHiCo = 0.1875f, kHiCg = 0.5f;
+    const std::array<float, 4> allFrames{{1.0f, 1.0f, 1.0f, 1.0f}};
+    const std::array<float, 4> firstOnly{{1.0f, 0.0f, 0.0f, 0.0f}};  // 单格 ⟹ σ=0
+    const std::array<float, 4> noFrames{{0.0f, 0.0f, 0.0f, 0.0f}};   // 空统计 ⟹ 不钳
+    // 待钳值（线性）与其 YCoCg（手推，逐条 REQUIRE 用）：
+    const std::array<float, 3> hotVal{2.0f, 0.0f, 0.0f};   // YCoCg (1/2, 1, −1/2) Co 越上界、Cg 越下界
+    const std::array<float, 3> coolVal{0.0f, 0.5f, 1.0f};  // YCoCg (1/2, −1/2, 0) 只 Co 越下界
+    const std::array<float, 3> midVal{0.5f, 0.5f, 0.5f};   // YCoCg (1/2, 0, 0)    三条界内
 
     std::vector<Case> cases;
-    auto add = [&](const char* name, const std::array<float, 3>& hist, float gamma,
-                   uint32_t submode, const std::array<float, 4>& valids, float nTaps) {
+    // ⚠ `tapSet` 必须**逐条显式传**：lambda 的默认实参不许引用同一函数里的局部量（`taps`），
+    //    那直接编不过（`default argument references local variable`）。这里只有 ⑦ 用别的邻域，
+    //    其余都传 `taps` —— 少传一次会编不过，而不是悄悄用错一份邻域。
+    auto add = [&](const char* name, const std::array<float, 3>& value, float gamma,
+                   uint32_t submode, const std::array<float, 4>& frames,
+                   const std::array<std::array<float, 3>, 4>& tapSet) {
         Case c;
         c.name = name;
-        c.op = kOpNrdAabb;
-        c.random = gamma;                      // [1]
-        c.targetPdf = nTaps;                   // [2]
+        c.op = kOpNrdChanStats;
+        c.random = gamma;                                   // [1]
+        c.targetPdf = 4.0f;                                 // [2] 四格全交给 add（闸门在被测函数里）
         c.selectedTargetPdf = static_cast<float>(submode);  // [3]
-        c.a.pos = hist;                        // 历史（线性 RGB）
-        c.a.nrm = cur;                         // 起盒格 = 产品侧的 `cur`
-        c.a.rad = taps[0];  c.a.pdf = valids[0];
-        c.b.pos = taps[1];  c.b.pdf = valids[1];
-        c.b.nrm = taps[2];  c.b.weightSum = valids[2];
-        c.b.rad = taps[3];  c.b.reserved30 = valids[3];
-        // 子模式 1 的 shader 吃**产品常量** `kAabbGamma`，期望按测试侧那一份默认档写：两边不等
-        // 就红 ⟹ 这就是"把 gamma 写 0"必须红的那条（先例 = op18 的阈值各写一份）。
+        c.a.pos = value;                                    // [6..8] 待钳值（线性）
+        c.a.rad = tapSet[0];  c.a.pdf = frames[0];
+        c.b.pos = tapSet[1];  c.b.pdf = frames[1];
+        c.b.nrm = tapSet[2];  c.b.weightSum = frames[2];
+        c.b.rad = tapSet[3];  c.b.reserved30 = frames[3];
+        // 子模式 1 的 shader 吃**产品常量** `kFastClipGamma`，期望按测试侧那一份默认档写：两边
+        // 不等就红 ⟹ 这就是"把 γ 写错"必须红的那条（先例 = op18 的阈值各写一份）。
         const float gammaWanted =
-            submode == kAabbSubGammaProduct ? kTestAabbGammaDefault : gamma;
-        c.expected = aabbExpected(hist, cur, taps, valids, gammaWanted);
-        c.relTol = 0.0;  c.absTol = 0.0;       // 🔴 逐位档：dyadic 取值 ⟹ 没有舍入预算可谈
+            submode == kStatsSubGammaProduct ? kTestFastClipGammaDefault : gamma;
+        c.expected = clipExpected(value, tapSet, frames, gammaWanted);
+        c.relTol = 0.0;  c.absTol = 0.0;   // 🔴 逐位档：dyadic + 精确 σ ⟹ 没有舍入预算可谈
         cases.push_back(c);
     };
 
-    // ① **下界把太暗的历史抬回来**：hist = 全黑 ⟹ YCoCg (0,0,0)，Y 低于 lo.Y ⟹ 钳到
-    //    (1/32, 0, 0) ⟹ 回到线性 = 三格同值 1/32。
-    add("①历史低于下界 ⟹ 钳到 lo（Y 通道）", {0.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[0].expected[0] == 0.03125f);
-    REQUIRE(cases[0].expected[1] == 0.03125f);
-    REQUIRE(cases[0].expected[2] == 0.03125f);
-    // ② **上界与两条色度边同时咬**：hist = (8,0,0) 的 Y/Co 高于上界、Cg 低于下界
-    //    ⟹ 钳到 (1, 3/16, −1/32) ⟹ 线性 (39/32, 31/32, 27/32)。三条边各钉一次。
-    add("②历史越过上界 ⟹ 三条边各自钳住", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[1].expected[3] == kLoY);    // 盒原样交回（**缩放前**），C++ 独立复算钳位
-    REQUIRE(cases[1].expected[4] == kLoCo);
-    REQUIRE(cases[1].expected[5] == kLoCg);
-    REQUIRE(cases[1].expected[6] == kHiY);
-    REQUIRE(cases[1].expected[7] == kHiCo);
-    REQUIRE(cases[1].expected[8] == kHiCg);
-    REQUIRE(cases[1].expected[0] == 1.21875f);
-    REQUIRE(cases[1].expected[1] == 0.96875f);
-    REQUIRE(cases[1].expected[2] == 0.84375f);
-    // ③ **盒内的历史一字不动**（= YCoCg 往返在本仓取值下逐位精确）。
-    add("③盒内历史逐位不变（= YCoCg 往返精确）", {0.5f, 0.5f, 0.25f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[2].expected[0] == 0.5f);    // 期望 = 输入本身
+    // ① **上界与两条色度边同时咬**：hist = (2,0,0) 的 Co=1 高于 Co 上界 1/2、Cg=−1/2 低于 Cg
+    //    下界 −1/4，而 Y=1/2 在 Y 的区间内不动 ⟹ 钳成 (1/2, 1/2, −1/4) ⟹ 回线性 (5/4,1/4,1/4)。
+    //    三条通道"两钳一不钳"是这一档的形状：它排除了"整体恒等"和"整体全钉"两种假好的写法。
+    add("①Co 越上界、Cg 越下界、Y 不动", hotVal, 1.0f, kStatsSubGammaInput, allFrames, taps);
+    REQUIRE(cases[0].expected[0] == 1.25f);
+    REQUIRE(cases[0].expected[1] == 0.25f);
+    REQUIRE(cases[0].expected[2] == 0.25f);
+    // 累加态回显（[3..8] + [11]）：四格 = P,Q,R,S ⟹ sum = (2, 1, 0)、sumSq = (5/4, 1/2, 1/4)、
+    // count = 4。🔴 这几格是**独立判据**：[0..2] 只反映"有没有越界"，而 sum/sumSq/count 直接
+    // 反映两条矩与计数算得对不对（漏一格、把被拒的格也算进 count、平方漏一次，只在这里红）。
+    REQUIRE(cases[0].expected[3] == 2.0f);
+    REQUIRE(cases[0].expected[8] == 0.25f);
+    REQUIRE(cases[0].expected[11] == 4.0f);
+    // ② **只有 Co 的下界咬**：hist = (0,1/2,1) 的 YCoCg = (1/2,−1/2,0) ⟹ Co 抬到 0，另两条不动
+    //    ⟹ (1/2,0,0) ⟹ 回线性 (1/2,1/2,1/2)。与 ① 合起来把"两条边"分别钉住（M20：只钳一条边
+    //    时本条会原样返回 (0,1/2,1)，逐位不等）。
+    add("②只越过 Co 下界 ⟹ 另两通道逐位不动", coolVal, 1.0f, kStatsSubGammaInput, allFrames, taps);
+    REQUIRE(cases[1].expected[0] == 0.5f);
+    REQUIRE(cases[1].expected[1] == 0.5f);
+    REQUIRE(cases[1].expected[2] == 0.5f);
+    REQUIRE(cases[1].expected[13] == -0.5f);   // 钳之前的 Co 回显：证明"是钳动了它，不是没算它"
+    // ③ **三条界内 ⟹ 逐位不变**（= YCoCg 往返在本仓取值下精确）。这条钉的是"裁剪不伤害正常
+    //    像素"；它与 ⑧（无裁剪往返）合起来才是"色空间只在钳那一句里存在"的正反两半。
+    add("③界内值逐位不变（= YCoCg 往返精确）", midVal, 1.0f, kStatsSubGammaInput, allFrames, taps);
+    REQUIRE(cases[2].expected[0] == 0.5f);     // 期望 = 输入本身
     REQUIRE(cases[2].expected[1] == 0.5f);
-    REQUIRE(cases[2].expected[2] == 0.25f);
-    // ④ **gamma = 0 ⟹ 盒塌到自身中心**（历史被钉成中点）。这条同时钉"中心不是 cur"：
-    //    中心 Y = 33/64 = 0.515625，而 cur 的 Y = 0.28125 —— 锚在 cur 上会给出另一个数。
-    add("④gamma=0 ⟹ 盒塌到中心", {8.0f, 0.0f, 0.0f}, 0.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[3].expected[0] == 0.25f);   // 线性 (1/4, 3/4, 5/16)
-    REQUIRE(cases[3].expected[1] == 0.75f);
-    REQUIRE(cases[3].expected[2] == 0.3125f);
-    REQUIRE(cases[3].expected[0] != cases[2].expected[0]);  // 本档真的动了值（不是③的重复）
-    // ⑤ **产品取的档 = 不缩放**（子模式 1 吃产品常量 `kAabbGamma`）。与②同输入 ⟹ 期望逐格相同；
-    //    谁把 `kAabbGamma` 改成 0 / 2，[0..2] 立刻与②分叉、[9..11] 的生效档回显也跟着红。
-    add("⑤产品默认档（kAabbGamma）= 盒不缩放", {8.0f, 0.0f, 0.0f}, 42.0f, kAabbSubGammaProduct, allValid, 4.0f);
-    REQUIRE(cases[4].expected[9] == kTestAabbGammaDefault);
-    REQUIRE(cases[4].expected[10] == kTestAabbGammaDefault);
-    REQUIRE(cases[4].expected[11] == kTestAabbGammaDefault);
-    for (uint32_t slot = 0; slot < 3; ++slot)
-        REQUIRE(cases[4].expected[slot] == cases[1].expected[slot]);  // 默认档 = 恒等
-    // ⑥ **天空/无效邻居不并盒**：只把 A 那格标成天空 ⟹ hi.Y 从 1 掉到 1/2 ⟹ 钳得**更狠**。
-    //    与⑦只差一枚 valid，"永不排除"与"永远排除"两种错法各红一条。
-    add("⑥天空邻居被排除 ⟹ 盒变窄", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
-        {0.0f, 1.0f, 1.0f, 1.0f}, 4.0f);
-    REQUIRE(cases[5].expected[6] == 0.5f);            // 上界不再由那格天空决定
-    REQUIRE(cases[5].expected[0] != cases[1].expected[0]);
-    // ⑦ 反向对照：同一格算**有效** ⟹ 盒更宽（⑥ 的 valid 翻回去）。
-    add("⑦同一格算有效 ⟹ 盒更宽（与⑥成对）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput, allValid, 4.0f);
-    REQUIRE(cases[6].expected[6] == 1.0f);
-    REQUIRE(cases[6].expected[0] == cases[1].expected[0]);
-    // ⑧ **盒恒非空**：nTaps=0 ⟹ 只剩起盒格 ⟹ lo = hi = YCoCg(cur) ⟹ 任何历史都被钉成 `cur`。
-    //    钉的是"空盒不拿 ±inf 起底"：中心格就是底，钳位退化成交换到 cur，而不是 NaN / 涂黑。
-    add("⑧无邻居 ⟹ 盒 = 中心格（历史被钉成 cur）", {8.0f, 0.0f, 0.0f}, 1.0f, kAabbSubGammaInput,
-        {0.0f, 0.0f, 0.0f, 0.0f}, 0.0f);
-    REQUIRE(cases[7].expected[0] == cur[0]);
-    REQUIRE(cases[7].expected[1] == cur[1]);
-    REQUIRE(cases[7].expected[2] == cur[2]);
-    REQUIRE(cases[7].expected[3] == cases[7].expected[6]);  // lo == hi（盒塌成一点的形态）
-    // ⑨ **无盒往返**（子模式 2）：只过 YCoCg 这一对正反变换，盒不参与。与③合起来才是
-    //    "色空间只在钳那一句里存在"的正反两半：③ 说盒内不变，本条说**没有盒时也逐位不变**
-    //    ⟹ 写歪任一变换的符号会先在这里红，而不是伪装成"盒的问题"。
+    REQUIRE(cases[2].expected[2] == 0.5f);
+    // ④ **γ = 0 ⟹ 三条通道全塌到 μ**（历史被钉成邻域均值 (1/2,1/4,0) ⟹ 线性 (3/4,1/2,1/4)）。
+    //    这一档同时钉"塌缩中心是 μ、不是待钳值自己"：锚在 hist 上会原样返回 (0,1/2,1)。
+    //    也是"下界那条写成 `mean + gamma*sd`（符号写反、两条边重合）"的红点：那种写法在 γ=0
+    //    与正确写法同值，但在 ①② 会给出别的结果 —— 所以 ④ 必须与 ①② **同批**存在。
+    add("④γ=0 ⟹ 塌到 μ", coolVal, 0.0f, kStatsSubGammaInput, allFrames, taps);
+    REQUIRE(cases[3].expected[0] == 0.75f);
+    REQUIRE(cases[3].expected[1] == 0.5f);
+    REQUIRE(cases[3].expected[2] == 0.25f);
+    REQUIRE(cases[3].expected[0] != cases[1].expected[0]);  // 本档真的动了值（不是②的重复）
+    // ⑤ **产品取的档 = 2**（子模式 1 吃产品常量 `kFastClipGamma`）。与 ① 同输入、同邻域：
+    //    γ=1 给 (5/4,1/4,1/4)、γ=2 给 (7/4,0,1/4) ⟹ 两档**必须**分得开，否则本档对"γ 写死 1"
+    //    天然失明。谁把常量改掉，[9..10] 的生效档回显与 [0..2] 同时红（M18）。
+    add("⑤产品默认档（kFastClipGamma=2）", hotVal, 42.0f, kStatsSubGammaProduct, allFrames, taps);
+    REQUIRE(cases[4].expected[9] == kTestFastClipGammaDefault);
+    REQUIRE(cases[4].expected[10] == kTestFastClipGammaDefault);
+    REQUIRE(cases[4].expected[0] == 1.75f);
+    REQUIRE(cases[4].expected[1] == 0.0f);
+    // 🔴 "两档分得开"**不许**写成"三条通道逐条不等"——本档的输入恰好踩到一处抵消：Co 的上界与
+    //   Cg 的下界**同时**被咬，两处位移在 `B = Y − Co − Cg` 上正好对消。手推闭式（μ 与 σ 见 ①）：
+    //     γ=1 → Co 钳到 1/2、Cg 钳到 −1/4 ⟹ B = 1/2 − 1/2 + 1/4 = **1/4**
+    //     γ=2 → Co 钳到 3/4、Cg 钳到 −1/2 ⟹ B = 1/2 − 3/4 + 1/2 = **1/4**  ← 同一个数，不是没钳
+    //   （Y 两档都不动 = μ = 1/2，所以 R、G 两通道照常分开：1.25→1.75、0.25→0）。
+    //   2026-11-16 首次真跑 `just test-gpu` 时这一条就是在这里红的（前两批只编过、没执行过），
+    //   红的是**这条自守卫的断言口径**，不是算式：算式给出的 1/4 与 ①②的闭式解完全一致。
+    REQUIRE(cases[4].expected[2] == 0.25f);   // 上面那条手推
+    const bool gammaTwoSeparable = cases[4].expected[0] != cases[0].expected[0]
+        && cases[4].expected[1] != cases[0].expected[1];
+    REQUIRE(gammaTwoSeparable);   // R 与 G 两条必须分开（"γ 写死 1"靠这两条抓，不靠 B）
+    // ⑥ **只剩一格参与 ⟹ σ = 0 ⟹ 慢历史被钉到那一格**（不是 NaN）。产品侧真会遇到：上一帧邻域
+    //    里只有一格有快历史（其余天空/换代），此时"信唯一那格短窗估计"是**要的行为**。
+    //    回显的 count=1 是闸门真的在执行端的证据；⚠ 写成 Bessel（÷(count−1)）会给 0÷0 = NaN
+    //    并一路污染到交付图（M14）。
+    add("⑥单格参与 ⟹ σ=0 并钉到那一格", hotVal, 1.0f, kStatsSubGammaInput, firstOnly, taps);
+    REQUIRE(cases[5].expected[11] == 1.0f);
+    REQUIRE(cases[5].expected[0] == 1.0f);     // = P 自己（逐位等于那一格）
+    REQUIRE(cases[5].expected[1] == 1.0f);
+    REQUIRE(cases[5].expected[2] == 0.0f);
+    REQUIRE(cases[5].expected[0] != cases[0].expected[0]);   // 与四格参与的结果不同 ⟹ 格数在起作用
+    // ⑦ **四格同值 ⟹ σ=0（与⑥成对）**：把邻域换成 P,P,P,P 后 count 仍是 4、而 σ 仍是 0。
+    //    这一档排掉的是"σ 其实与邻域无关、只是恒 0 的装饰"这种写法：它与 ① 共用 count=4，
+    //    差别全在 sum/sumSq 上（(3,2,1) 与 (9/4,1,1/4)），而 ① 的 σ≠0。
+    add("⑦四格同值 ⟹ σ=0 但 count 仍为 4", hotVal, 1.0f, kStatsSubGammaInput, allFrames,
+        {{taps[0], taps[0], taps[0], taps[0]}});
+    REQUIRE(cases[6].expected[11] == 4.0f);
+    REQUIRE(cases[6].expected[3] == 3.0f);
+    REQUIRE(cases[6].expected[0] == 1.0f);
+    // ⑧ **空统计（count=0）⟹ 原样返回、不钳**（这一档是**语义**不是防御：没有界可说的时候
+    //    宁可不钳）。若有人把统计起点从"空"改成"待钳值自己"（M13），本档 count 变 1、μ 被待钳值
+    //    拉走 ⟹ [0..2] 仍是原样，但 [3..8]/[11] 的回显不再是 0 ⟹ 这里红。
+    add("⑧无一格参与 ⟹ 不钳、累加态回显全零", hotVal, 1.0f, kStatsSubGammaInput, noFrames, taps);
+    REQUIRE(cases[7].expected[0] == hotVal[0]);      // 原样返回
+    REQUIRE(cases[7].expected[1] == hotVal[1]);
+    REQUIRE(cases[7].expected[2] == hotVal[2]);
+    REQUIRE(cases[7].expected[3] == 0.0f);           // 空集不许谎称自己算出了界
+    REQUIRE(cases[7].expected[6] == 0.0f);
+    REQUIRE(cases[7].expected[11] == 0.0f);
+    // ⑨ **无裁剪往返**（子模式 2）：只过 YCoCg 这一对正反变换，裁剪不参与。与 ③ 合起来才是
+    //    "色空间只在钳那一句里存在"的正反两半：③ 说界内不变，本条说**没有界时也逐位不变**
+    //    ⟹ 写歪任一变换的符号会先在这里红，而不是伪装成"界的问题"。
     {
         Case c;
-        c.name = "⑨无盒：YCoCg 正反变换逐位";
-        c.op = kOpNrdAabb;
-        c.selectedTargetPdf = static_cast<float>(kAabbSubNoBoxRoundtrip);
-        c.a.pos = {0.25f, 0.5f, 0.75f};      // 与③不同的一三元组（防"恰好等于 cur"蒙过）
-        c.a.nrm = cur;
+        c.name = "⑨无裁剪：YCoCg 正反变换逐位";
+        c.op = kOpNrdChanStats;
+        c.selectedTargetPdf = static_cast<float>(kStatsSubNoClipRoundtrip);
+        c.a.pos = {0.25f, 0.5f, 0.75f};      // 与③不同的一三元组（防"恰好等于 μ"蒙过）
         std::array<float, kOutFloats> e{};
         const auto rt = cpuLinear(cpuYcc(c.a.pos));
         e[0] = rt[0];  e[1] = rt[1];  e[2] = rt[2];
@@ -2989,25 +3068,21 @@ TEST_CASE("NRD 邻域包围盒：盒夹住历史两条边 / gamma=0 塌到中心
         c.expected = e;
         c.relTol = 0.0;  c.absTol = 0.0;
         cases.push_back(c);
-        REQUIRE(cases[8].expected[0] == 0.25f);   // 逐位回到输入
-        REQUIRE(cases[8].expected[1] == 0.5f);
-        REQUIRE(cases[8].expected[2] == 0.75f);
         REQUIRE(cases[8].expected[12] == 0.5f);
         REQUIRE(cases[8].expected[13] == -0.25f);
-        REQUIRE(cases[8].expected[14] == 0.0f);
     }
-    // ⑩ **未知子模式恒 0**（协议哨兵）：op/子模式编号不复用 ⟹ 旧的或写错的号不许悄悄落进某条算式。
+    // ⑩ **未知子模式 = 协议哨兵**：不许悄悄落到任何一条算式上（编号不复用那条纪律的执行端）。
     {
         Case c;
-        c.name = "⑩未知子模式恒 0";
-        c.op = kOpNrdAabb;
-        c.selectedTargetPdf = static_cast<float>(kAabbSubUnknown);
-        c.a.pos = {0.25f, 0.5f, 0.75f};
-        c.a.nrm = cur;
-        c.expected = [] { std::array<float, kOutFloats> e{}; e[15] = 1.0f; return e; }();
+        c.name = "⑩未知子模式：全零 + 跑到位";
+        c.op = kOpNrdChanStats;
+        c.selectedTargetPdf = static_cast<float>(kStatsSubUnknown);
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;
+        c.expected = e;
         c.relTol = 0.0;  c.absTol = 0.0;
         cases.push_back(c);
-        REQUIRE(cases[9].expected[0] == 0.0f);   // 阳性锚点：本条的靶就是这一格
+        REQUIRE(cases[9].expected[0] == 0.0f);
     }
     runCases(cases);
 }

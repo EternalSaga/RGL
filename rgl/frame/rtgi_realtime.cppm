@@ -472,6 +472,21 @@ public:
 private:
 	/** 轮次 0/1/2（构造期参数；record 现算 step = 1 << round 进 push）。 */
 	uint32_t round = 0;
+	/**
+	 * 输出 `.a` 写什么（0 = 常数 1.0；1 = 透传中心格 `g_m1.a` = 本帧 viewZ），**构造期**由
+	 * `atrousOutCarriesViewZ(round, nrdShape)` 定一次、`record` 只抄进 push。
+	 * 🔴 它是"第 0 轮的输出 = 下一帧 temporal 的颜色历史"这条跨文件事实在节点体这一侧的半边
+	 * （另半边 = 装饰器按 `kRtgiNrdRecursionRound` 挂那条 commit 的源边），理由与判据全文
+	 * 在 `rtgi_realtime_denoise.cppm` 那枚 constexpr 决定点的注释里。
+	 */
+	uint32_t outAlphaViewZ = 0u;
+	/**
+	 * M3 缩核（2026-11-16）：本轮是否退化成逐字节拷贝（1 = 拷贝，0 = 正常 5×5 滤波）。
+	 * 与 `outAlphaViewZ` 同一条纪律：**构造期**由 `atrousRoundIsCopyOnly(round, nrdShape)`
+	 * 定一次，`record` 只抄进 push —— 决定点只有一处，且 legacy 尾恒 0（出厂档逐位不变的
+	 * 根据在那条函数的第一行，不在这里）。理由全文 = `rtgi_atrous.comp.slang` 的 `copyOnly`。
+	 */
+	uint32_t copyOnly = 0u;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */

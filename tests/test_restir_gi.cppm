@@ -182,27 +182,40 @@ module;
  *   `EXCLUDE_FROM_ALL`，测试 SPV 不在 `just build` 里 ⟹ 只 `just build` 会拿**过期代数**跑，
  *   变异全绿（实测踩过一次，差点把"红线不咬"写成"红线已验"）。
  *
- * ## 「nrd 自研尾邻域盒源树契约」那批锚点的变异红线（2026-11-14 B 刀）
+ * ## 「nrd 自研尾双速历史源树契约」那批锚点的变异红线（M2，2026-11-15）
  *
  * 这批只读源文件文本 ⟹ **不需要重新编译**就能看到红（与设备探针 op22 互补：文本锚钉接线次序与
- * 输入来源，探针钉算出来的数；缺一个就有洞 = A/A′ 两刀的实测教训，→ docs/nrd_shape_plan.md §0.5）。
+ * 界的来源，探针钉算出来的数；缺一个就有洞 = A/A′ 两刀的实测教训，→ docs/nrd_shape_plan.md §0.5）。
+ * 锚点编号 ①–⑨ 见那条用例本体（同文件下方）。
  *
- *   · 删掉 `nrdYccBoxClamp(...)` 那一行 / 把 lerp 改回吃未钳的 `h.rgb` → ① 红（盒失去消费点）
- *   · 把盒或钳位挪到 `lerp` **之后** → ① 红（两个下标比较都吃这个次序）
+ *   · 删掉 `nrdChanStatsClip(...)` 那一行 / 把 lerp 改回吃未钳的 `h.rgb` → ① 红（界失去消费点）
+ *   · 把统计或钳位挪到 `lerp` **之后** → ① 红（两个下标比较都吃这个次序）
  *   · 把钳位改在线性域（`clamp(valueLinear…)`）或忘了转回线性 → ② 红
- *   · 把 `(box.lo + box.hi) * 0.5` 改成锚在 `cur` 上 → ② 红（本刀只回答"盒多宽"，不许偷开
- *     第二个混权重的自由度）
+ *   · 方差改 Bessel（÷(count−1)）或去掉 `max(0, …)` → ② 红（前者 count=1 时 0÷0 = NaN，
+ *     后者负方差开方 = NaN；两条都是"一路污染到交付图"的形态）
+ *   · 空统计改成"照钳"（count=0 时把历史钳成 0）→ ② 红（那条早退是**语义**不是防御）
+ *   · 界的邻域中心从 `prevPx` 改成 `px` → ③ 红（= 拿本帧屏幕系的格子给上一帧的历史划界；
+ *     ⚠ 这一手**静态读数读不出来**（mv=0 时两档逐位相同），只有这条源树锚看得见）
+ *   · 统计段里掺进本帧的任何东西（radiance / guides / motion / 二阶矩）→ ③ 红
+ *     （§1.3 判死的邻居耦合复发 —— 旧盒那一族病的来源就是"界取自当前帧"）
  *   · 邻域坐标去掉 `clamp`（越界交给 `Load` 兜）或把上界写成 `halfW` 而不是 `halfW-1` → ③ 红
- *   · 邻居换图源 / 用带采样器的 `Sample` → ③ 红
- *   · 天空邻居不排除（把 merge 的第三参写成 `1.0`）→ ④ 红（`guides0.w` 那次读消失）
- *   · `kAabbRadius` 写 0 / 写死循环的一个界 / 改成裸字面量 → ⑤ 红
- *   · `kAabbGamma` 从 1.0 挪档 → ⑤ 红（本仓第一档 = 不缩放，动了它就同时改了盒宽）
- *   · 二阶矩那条 lerp 改吃 `hClamped` → ⑥ 红
- *   · `alpha` / `n` / 四枚常数任一处动过一个字符 → ⑦ 红（逐字比）
- *   · 已回退的时域 confidence（A2）半套请回来 → ⑦ 的反向那组红
- *   · 盒顺手长进 `rtgi_atrous` / `rtgi_upsample` → ⑧ 红（本刀只改一条 pass）
+ *   · 有效位改吃本帧的 `g0.w` / 用带采样器的 `Sample` 代替邻域 `Load` → ④ 红
+ *   · 闸门从 `nrdChanStatsAdd` 内部挪到调用点的 `continue` → ④ 红（删掉判断时探针不会红）
+ *   · `kFastClipRadius` 写 0 / 写死循环的一个界 / 改成裸字面量 / 改档不重测 → ⑤ 红
+ *   · `kFastClipGamma` 从 2.0 挪档，或从 shape 挪进 temporal → ⑤ 红（后者 = 探针失去被测物）
+ *   · 二阶矩那条 lerp 改吃 `hClamped` → ⑥ 红（m2 被自己钳小 ⟹ p99 掺两件事）
+ *   · 只有一条历史在跑（快历史那条递推被删 / `alphaFast` 写成常数）→ ⑦ 红
+ *     （删掉递推 ⟹ 快历史每帧 = cur ⟹ 界回到"本帧 3×3 邻域统计"= 精确复发旧盒，而绑定面全绿）
+ *   · alpha 回到 `max(alphaBase, 1/n)`，或 `kAlphaScale`/`kAlphaMin`/`kAlphaMax` 任一残留
+ *     → ⑦ 红（稳态被钳回 0.1 ⟹ 32 帧帽子作废，只剩"多一张图"的成本）
+ *   · 界顺手长进 `rtgi_atrous` / `rtgi_upsample` → ⑧ 红（M2 只改 temporal 一条 pass）
+ *   · 旧邻域盒以任何形式回来（`nrdYccBox` / `NrdYccBox` / `kAabbGamma` / `kAabbRadius` 留在
+ *     任一 shader 里）→ ⑨ 红。**这条是本批最承重的反向半边**：留在 shape 里而无人调用时，
+ *     探针 op22 会照旧全绿（它测的就是那三条函数），于是"看起来有数值判据"其实没有。
  *
- * 实测红点数与命令 → `docs/nrd_shape_plan.md` §0.5「B：空间邻域包围盒」那节的变异表。
+ * ⚠ 与 B 刀那批不同：本批（M1+M2）**没跑变异测试**（用户把变异推迟到后续批次），所以上面每条
+ *   都是**预登记的红点预期**，不是实测。目前唯一的实测是"当前 1257 条用例全绿"（`just test`，
+ *   2026-11-16）。下一批跑变异时逐条对着打勾，别把这段读成"红线已验"。
  *
  * ## 「nrd 自研尾历史判据源树契约」那批锚点的变异红线（2026-11-14 相机跳切那一刀）
  *
@@ -4454,8 +4467,11 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// 三张历史（第六刀起多一张 hist_len）：格式在两侧都是显式常量，逐行直接对。
 	// ⚠ 新增一张历史若忘了在这里加一行，本用例**不会**红（它按行名查）——真正兜住"漏登记"的是
 	//   两侧各自的 static_assert（图侧 history 行数 == `kRtgiNrdHistNames`、节点体侧同序同数）。
-	const std::array<std::string_view, 3> histRows{{"{kRtgiNrdHistName,", "{kRtgiNrdHist2Name,",
-		"{kRtgiNrdHistLenName,"}};
+	// M2 起四张（第四张 = 快历史）。这张表按名逐个比，所以加一张就加一行；漏加的那次不是
+	// "少比一行"（那样仍会绿），而是图侧多申报一张、节点体不领它的 generation ⟹ 那张历史换代
+	// 时 historyValid 仍报可用 —— 下面那条数量对账（行数 == 表长度）就是拦这一手的。
+	const std::array<std::string_view, 4> histRows{{"{kRtgiNrdHistName,", "{kRtgiNrdHist2Name,",
+		"{kRtgiNrdHistLenName,", "{kRtgiNrdHistFastName,"}};
 	for (const auto row : histRows) {
 		const auto graphFmt = formatInRow(nrdDeco, row);
 		const auto bodyFmt = formatInRow(nrdImpl, row);
@@ -4510,169 +4526,236 @@ TEST_CASE("DI 灯采样源树契约：本仓线性衰减 / 方向光远处点 / 
 }
 
 
-// ── NRD 自研尾的**邻域包围盒**（B 刀 2026-11-14）源树契约 ────────────────────────────────
-// 为什么这批是源树对账而不是数值对账：本 pass **有跨帧状态**（`g_history`），"钳位有没有真的
-// 生效"在单帧截图里看不出来，而它的三种错法（钳在 lerp 之后 / 钳在线性域 / 天空邻居混进盒）
-// 在画面上的表现与"盒本来就该这样"分不开。数值那一格由设备探针 op22 顶（它吃的是同一份
-// `rtgi_nrd_shape.slang` 纯函数，不是测试副本），这里只钉**接线次序与输入来源**。
-// 分工口径逐字沿用上一节（A/A′ 两刀的教训 → docs/nrd_shape_plan.md §0.5）：文本锚钉接线次序、
-// 探针钉算出来的数，缺一个就有洞。
-TEST_CASE("nrd 自研尾邻域盒源树契约：界来自空间邻域 / 钳在 lerp 之前 / m2 不吃钳位后的历史") {
+// ── NRD 自研尾的**双速历史 + clamp-to-fast**（M2，2026-11-15 全机制批次）源树契约 ──────────
+//
+// ## 为什么这批是源树对账而不是数值对账
+// 被钉的东西**有跨帧状态**（四张历史图），"界有没有真的生效"在单帧截图里看不出来；而它的四种
+// 错法（钳在 lerp 之后 / 钳在线性域 / 界读的是别的表面的格子 / 界来自本帧）在画面上的表现与
+// "界本来就该这样"分不开。数值那一格由设备探针 op22 顶（它吃的是同一份 `rtgi_nrd_shape.slang`
+// 纯函数，不是测试副本），这里只钉**接线次序与界的来源**。分工口径沿用 A/A′/B 三刀的教训
+// （→ docs/nrd_shape_plan.md §0.5）：文本锚钉接线次序、探针钉算出来的数，缺一个就有洞。
+//
+// ## 这批锚点替掉的是「邻域盒」那一组（B 刀 2026-11-14），替的理由在规格里
+// `docs/denoiser_mechanism_spec.md` §1.3 判"界取自**当前帧**的空间邻域"是设计性错：每帧把历史
+// 钳进"邻居现在长什么样"的盒 ⟹ 邻居色度互相耦合 ⟹ 成片低频色块（本链的主指标）。所以本节
+// ①–⑧ 钉的是**新界的来源与次序**，而 ⑨ 是**反向半边**：旧盒子整条不许以任何形式残留。
+// ⚠ ⑨ 不是清理死代码的洁癖：`nrdYccBoxClamp` 若还留在 shape 里而无人调用，探针 op22 会照旧
+//   全绿（它测的是那三条函数），而产品用的是另一条 —— 那是"看起来有判据"的半吊子形态。
+TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 lerp 之前 / 两条帽子与线性 alpha / 旧邻域盒不残留") {
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
 	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!shape.empty(), "读不到 rtgi_nrd_shape.slang");
-	// 盒的算式**必须**住在 shape（零绑定纯函数层），因为设备探针 import 的是它。
+	// 裁剪的**算式**必须住在 shape（零绑定纯函数层），因为设备探针 import 的是它。
 	// 挪进 temporal = 探针失去被测物（它 import 不了入口单元）⟹ 那条数值判据静默消失。
-	const std::string boxFn = functionBody(shape, "float3 nrdYccBoxClamp(NrdYccBox box, float3 valueLinear, float gamma)");
-	REQUIRE_MESSAGE(!boxFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdYccBoxClamp 的函数体");
-	const std::string mergeFn = functionBody(shape, "NrdYccBox nrdYccBoxMerge(NrdYccBox box, float3 valueYCoCg, float valid)");
-	REQUIRE_MESSAGE(!mergeFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdYccBoxMerge 的函数体");
+	const std::string clipFn = functionBody(shape,
+		"float3 nrdChanStatsClip(NrdChanStats stats, float3 valueLinear, float gamma)");
+	REQUIRE_MESSAGE(!clipFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdChanStatsClip 的函数体");
+	const std::string addFn = functionBody(shape,
+		"NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)");
+	REQUIRE_MESSAGE(!addFn.empty(), "rtgi_nrd_shape.slang 里没有 nrdChanStatsAdd 的函数体");
 
-	// ① **盒计算与钳位都在 lerp 之前**（钳在混之后 = 第二条递推：每帧被盒拽一次又被 EMA 拽一次）。
-	const size_t boxBuild = temporal.find("nrdYccBoxFrom(nrdLinearToYCoCg(cur))");
-	const size_t boxClamp = temporal.find("nrdYccBoxClamp(box, h.rgb, kAabbGamma)");
+	// ① **统计与钳位都在 lerp 之前**（钳在混之后 = 第二条递推：每帧被界拽一次又被累积拽一次）。
+	const size_t statsNew = temporal.find("nrdChanStatsNew()");
+	const size_t statsClip = temporal.find("nrdChanStatsClip(fastStats, h.rgb, kFastClipGamma)");
 	const size_t lerpM1 = temporal.find("accum.rgb = lerp(cur, hClamped, 1.0 - alpha);");
-	REQUIRE(boxBuild != std::string::npos);
-	REQUIRE(boxClamp != std::string::npos);
+	REQUIRE(statsNew != std::string::npos);
+	REQUIRE(statsClip != std::string::npos);
 	REQUIRE_MESSAGE(lerpM1 != std::string::npos,
-		"一阶矩那条 lerp 不再吃 hClamped ⟹ 邻域盒失去唯一消费点（盒成了装饰代码）");
-	CHECK(boxBuild < lerpM1);
-	CHECK(boxClamp < lerpM1);
-	// 盒只在历史**被接受**之后才算（三条判据没过本来就不混，白算 25 格）；且界必须**只**来自本帧
-	// —— 掺进历史 = 用被审的对象给自己划界，那这条否决票永远投"通过"。
+		"一阶矩那条 lerp 不再吃 hClamped ⟹ 快历史裁剪失去唯一消费点（钳位成了装饰代码）");
+	CHECK(statsNew < lerpM1);
+	CHECK(statsClip < lerpM1);
+	// 界只在历史**被接受**之后才算（三条判据没过本来就不混，白算 9 格）。
 	const size_t guard = temporal.find("if (mvOk && depthOk && normalOk)");
 	REQUIRE(guard != std::string::npos);
-	CHECK(guard < boxBuild);
-	REQUIRE(boxClamp > boxBuild);
-	const std::string boxSpan = temporal.substr(boxBuild, boxClamp - boxBuild);
+	CHECK(guard < statsNew);
+	REQUIRE(statsClip > statsNew);
+
+	// ② **慢历史先转 YCoCg、再 clamp、再转回线性**（顺序在 nrdChanStatsClip 体内，逐字钉）。
+	//    μ±γσ 是逐通道区间，只有在 YCoCg 里"逐通道区间"才真的近正交于亮度；线性 RGB 里逐通道
+	//    钳会把亮度与色度搅在一起（一个亮邻居同时撑开三个通道的区间）= §1.3 判死的那族耦合。
+	// 三个动作必须是**一条式子**（正向变换 → 逐通道 clamp → 逆变换）：拆成两条语句、或谁把
+	// clamp 挪到线性域，这一行就不在了。
 	// ⚠ 复合条件先落 bool 再交给 CHECK_MESSAGE：doctest 的表达式分解只吃**单个**二元比较，
-	//   `a && b` 直接 static_assert "Expression Too Complex"（同文件上面那条注意事项）。
-	const bool spanNoHistory = boxSpan.find("g_history") == std::string::npos;
-	const bool spanNoMoments = boxSpan.find("g_moments") == std::string::npos
-		&& boxSpan.find("g_history2") == std::string::npos;
-	CHECK_MESSAGE(spanNoHistory, "邻域盒读了历史图（界必须只来自本帧）");
-	CHECK_MESSAGE(spanNoMoments,
-		"邻域盒吃了二阶矩（= A/A′ 那两刀已否决的来源，别让它从盒这条路请回来）");
-	// 反向：钳完的历史**不许**再被别处吃（`lerp(cur, h.rgb` 这个旧形态不许以任何形式回来）。
-	CHECK_MESSAGE(temporal.find("lerp(cur, h.rgb") == std::string::npos,
-		"一阶矩又吃**未钳**的 h.rgb（= 盒没接进混合）");
+	//   `a || b` 直接 static_assert "Expression Too Complex"（同文件上面那条注意事项）。
+	const bool oneExprClip = clipFn.find("nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear)")
+		!= std::string::npos;
+	const bool gammaEdges = clipFn.find("mean - gamma * sd") != std::string::npos
+		&& clipFn.find("mean + gamma * sd") != std::string::npos;
+	CHECK_MESSAGE(oneExprClip,
+		"慢历史不是「转 YCoCg → 逐通道钳进 μ±γσ → 转回线性」这一条式子（② 的唯一落点）");
+	CHECK_MESSAGE(gammaEdges, "两条边不再是 mean ± gamma*sd（② 的另一半：界的中点）");
+	CHECK(clipFn.find("clamp(nrdLinearToYCoCg(valueLinear)") != std::string::npos);
+	// 反向：钳位不许出现在线性 RGB 上（`clamp(valueLinear` 那一类形态）。
+	CHECK(clipFn.find("clamp(valueLinear") == std::string::npos);
+	// 两条边各钳一次（写成一次 = 只钳单边）；界是 **μ ± γσ**，不是 min/max（那是盒，⑨ 盯）。
+	CHECK(countAll(clipFn, "gamma * sd") == 2);
+	CHECK(clipFn.find("mean = stats.sum / stats.count") != std::string::npos);
+	// 🔴 总体标准差（÷count）而不是 Bessel（÷(count−1)）：这一档决定"count=1 时 σ 是不是 0"，
+	//   而 σ=0 在 count=1 时是**要的行为**（没有局部散布可判时，信唯一那格短窗估计）。
+	//   换成 `stats.count - 1.0` 会让单格邻域算出 NaN（0/0）并**一路污染到交付图**。
+	CHECK(clipFn.find("stats.sumSq / stats.count") != std::string::npos);
+	const bool noBessel = clipFn.find("stats.count - 1.0") == std::string::npos
+		&& clipFn.find("stats.count - 1.0f") == std::string::npos;
+	CHECK_MESSAGE(noBessel, "方差改用 Bessel 修正（count=1 时 0÷0 = NaN，界变毒）");
+	// var 必须钳到 0：两条累加各自舍入，常数区能让 E[x²]−μ² 差出 ~1e-7 的负值 ⟹ sqrt = NaN。
+	CHECK_MESSAGE(clipFn.find("max(float3(0.0, 0.0, 0.0), stats.sumSq") != std::string::npos,
+		"var 不再钳到 0（负方差开方 = NaN = 一路到交付图，与 rtgi_atrous 那条同一种坏法）");
+	// 空统计（count=0）**原样返回、不钳**：空集的 μ/σ 只能是 0，那会把历史钳成纯黑 = 一种
+	// "看着像钳位的钳位"。这一条单独有锚点，因为它**同时**是"界没接上"的伪装形态。
+	const bool emptyNoClip = clipFn.find("if (stats.count <= 0.0)") != std::string::npos
+		&& clipFn.find("return valueLinear;") != std::string::npos;
+	CHECK_MESSAGE(emptyNoClip,
+		"空统计不再原样返回（界缺位时会把历史钳成 0，症状与'界生效'无法区分）");
 
-	// ② **历史先转 YCoCg、再 clamp、再转回线性**（顺序在 nrdYccBoxClamp 体内，逐字钉）。
-	//    在线性域逐通道钳会把亮度与色度搅在一起；盒的 lo/hi 本来就是 YCoCg 的 min/max，
-	//    只有同一个色空间里"逐通道 min/max"才真的是包围盒。
-	// 三个动作必须是**一条式子**（正向变换 → 逐通道 clamp → 逆变换），逐字钉这一行：
-	// 拆成两条语句、或谁把 clamp 挪到线性域，这一行就不在了。
-	CHECK_MESSAGE(boxFn.find("nrdYCoCgToLinear(clamp(nrdLinearToYCoCg(valueLinear), lo, hi))")
+	// ③ **界的采样面：中心 = prevPx（上一帧屏幕系），半径内的坐标夹回图内，只从快历史取。**
+	//    🔴 中心不许"顺手"改成 `px`：`px` 是本帧屏幕系，而快历史住在上一个视图里 ⟹ mv 非零时
+	//    等于拿另一个表面位置的估计去划界；静态档（mv=0）两档逐位相同 ⟹ 读数与截图都读不出来，
+	//    只有源树这一处看得见（这是本节唯一一条"设备探针也顶不住"的判据）。
+	CHECK_MESSAGE(temporal.find("const int2 clipHiBound = int2(int(push.halfW), int(push.halfH)) - 1;")
 		!= std::string::npos,
-		"历史不是「转 YCoCg → 逐通道 clamp → 转回线性」这一条式子（② 的唯一落点）");
-	CHECK(boxFn.find("nrdLinearToYCoCg(valueLinear)") != std::string::npos);
-	// 反向：盒的钳位不许出现在线性 RGB 上（`clamp(valueLinear` 那一类形态）。
-	CHECK(boxFn.find("clamp(valueLinear") == std::string::npos);
-	// 中心 = 盒自身的中点（**不是 cur**）：gamma 只回答"盒多宽"，锚在 cur 上就变成第二个混权重
-	// 的自由度，与 alpha 分不开（本尾红线：一条刀只留一个自由度）。
-	CHECK(boxFn.find("(box.lo + box.hi) * 0.5") != std::string::npos);
-	CHECK(countAll(boxFn, "center + gamma * ") == 2);  // 两条边各一次（写成一次 = 只钳单边）
-
-	// ③ **邻域坐标带 clamp 到 halfW/halfH**，不是"越界靠 Fetch 兜着"。
-	//    OOB fetch 返回 (0,0,0,1)：`.w` 反而是"有效"，那条凭空的 0 会**并进盒**并把下界拉到 0，
-	//    与下面 ④ 那条恰好对撞（症状 = 屏幕边缘一圈的盒形同虚设）。
-	CHECK_MESSAGE(temporal.find("const int2 boxHiBound = int2(int(push.halfW), int(push.halfH)) - 1;")
-		!= std::string::npos,
-		"邻域的上界不再是 halfW/halfH-1（盒的采样面被改了，③ 失去落点）");
-	CHECK(temporal.find("clamp(px + int2(dx, dy), int2(0, 0), boxHiBound)") != std::string::npos);
-	// 邻居**必须**从 g_radiance 取（与 cur 同一张图、同一分辨率），换图源 = 换一个界来源而读数不变。
-	CHECK(countAll(temporal, "g_radiance.Load(int3(nb, 0)).rgb") == 1);
-	// 反向：这条链上没有采样器，出现任何 `Sample(` 都是拿过滤采样冒充邻域盒（双线性会把盒抹平）。
+		"邻域的上界不再是 halfW/halfH-1（采样面被改了，③ 失去落点）");
+	CHECK(temporal.find("clamp(prevPx + int2(dx, dy), int2(0, 0), clipHiBound)") != std::string::npos);
+	CHECK_MESSAGE(temporal.find("clamp(px + int2(dx, dy)") == std::string::npos,
+		"界的邻域中心回到了**本帧**屏幕系 px（= 拿另一个表面的快历史划界；静态档读不出）");
+	// 邻居**必须**只从 g_historyFast 取（一张图、一处读点）：换图源 = 换界来源而读数形状不变。
+	CHECK(countAll(temporal, "g_historyFast.Load") == 2);  // 1 = 自己那格、2 = 邻域循环
+	const size_t neighborLoad = temporal.find("g_historyFast.Load(int3(nb, 0))");
+	REQUIRE(neighborLoad != std::string::npos);
+	const std::string statsSpan = temporal.substr(statsNew, statsClip - statsNew);
+	// 🔴 界**不许**掺进本帧的任何东西（radiance / guides0 / guides1 / motion）或二阶矩。
+	//    这正是 §1.3 判死旧盒的那一条：界的来源一旦回到"本帧"，邻居色度耦合就回来了，而
+	//    双速历史那半边还在（读数会同时变好和变差，看不出是谁的锅）。
+	for (std::string_view banned : {"g_radiance", "g_guides0", "g_guides1", "g_moments",
+		 "g_history2", "g_motion"}) {
+		const bool clean = statsSpan.find(banned) == std::string::npos;
+		CHECK_MESSAGE(clean, "快历史裁剪的统计段里出现了 " << banned
+			<< "（界必须只来自上一帧的快历史；掺本帧 = §1.3 判死的邻域耦合复发）");
+	}
+	// 反向：这条链上没有采样器，出现任何 `Sample(` 都是拿过滤采样冒充邻域统计（双线性会把 σ
+	// 抹平 = 界变窄 = 慢历史被钉死，而画面上只表现为"更糊一点"）。
 	CHECK_MESSAGE(temporal.find("Sample(") == std::string::npos,
-		"邻域盒改用带采样器的 Sample：会把盒抹平，且本 pass 从来没绑采样器（VVL 会响，这里先红）");
+		"邻域统计改用带采样器的 Sample：会把 σ 抹平，且本 pass 从来没绑采样器（VVL 会响，这里先红）");
 
-	// ④ **天空/无效邻居不并入盒**：判据吃 `g_guides0` 的 `.w`，且只有 merge 那一条路。
-	//    天空格的 radiance 是 pack 写出来的 0，并进来会把下界拉到 0（门洞机位天空占掩膜 21%
-	//    ⟹ 大片像素的盒退化成 [0, max] = 钳位形同虚设）。
-	CHECK(temporal.find("g_guides0.Load(int3(nb, 0)).w") != std::string::npos);
-	CHECK(countAll(temporal, "nrdYccBoxMerge(") == 1);  // 唯一的并盒入口（第二条 = 第二条真值来源）
-	// 排除这件事本身在 shape 里（`valid <= 0.5` 直接原盒返回）——探针 op22 有数值档，这里只钉
-	// "产品侧真的走这条判断"：merge 的函数体里必须有一次 valid 闸门。
-	CHECK(mergeFn.find("if (valid <= 0.5)") != std::string::npos);
-	CHECK(countAll(mergeFn, "return box;") == 2);       // 1 = 被拒时原盒返回；2 = 末尾
-	const bool mergeHasMinMax = mergeFn.find("min(box.lo") != std::string::npos
-		&& mergeFn.find("max(box.hi") != std::string::npos;
-	CHECK_MESSAGE(mergeHasMinMax, "nrdYccBoxMerge 不再逐通道求 min/max（盒不再是包围盒）");
-	// 反向：有效性**不许**从 radiance 自己推（黑表面的真 GI 就是接近 0，那会把该保的邻居踢出盒）。
-	// 结构上钉住这件事 = 整个 pass 只有两处读 `g_radiance`：`cur` 自己 + 那一格邻居，邻居的色值
-	// 直接进 merge 的第二参数，没有第三条路可以给"亮度当有效性"用。
-	CHECK(countAll(temporal, "g_radiance.Load") == 2);
-	const bool noLuminanceGate = temporal.find("length(") == std::string::npos
-		&& temporal.find("luminance(") == std::string::npos;
-	CHECK_MESSAGE(noLuminanceGate,
-		"邻域盒拿 radiance 的长度/亮度当有效性判据（黑表面会被误剔，且这与 pack 写的 guides0.w 打架）");
+	// ④ **天空/无效邻居不参与统计**，且有效位来自**那一格自己**的帧数（不是本帧的可见性）。
+	//    `A_f = 0` 是天空/无效格在快历史里写出来的编码（temporal 的天空分支写全零），所以
+	//    "那格有没有快历史"能由这张图自己回答。拿本帧的 `guides0.w` 去判上一帧的格子 = 又开
+	//    一条"用本帧给历史划界"的路，而那正是 ①–③ 要堵的方向。
+	CHECK(countAll(temporal, "nrdChanStatsAdd(") == 1);  // 唯一的并入入口（第二条 = 第二条真值来源）
+	CHECK(temporal.find("nrdChanStatsAdd(fastStats, nrdLinearToYCoCg(fs.rgb), fs.a)")
+		!= std::string::npos);
+	CHECK_MESSAGE(temporal.find("nrdChanStatsAdd(fastStats, nrdLinearToYCoCg(fs.rgb), g0.w)")
+		== std::string::npos,
+		"邻居的有效位改吃**本帧**的 guides0.w（= 用当前可见性判上一帧的格子，③/④ 同源复发）");
+	// 排除这件事本身在 shape 里（`valid <= 0.5` 原样返回）——探针 op22 有数值档，这里只钉
+	// "产品侧真的走这条判断"：add 的函数体里必须有一次 valid 闸门，且**没有** continue。
+	CHECK(addFn.find("if (valid <= 0.5)") != std::string::npos);
+	CHECK(countAll(addFn, "return stats;") == 2);       // 1 = 被拒时原样返回；2 = 末尾
+	CHECK_MESSAGE(temporal.find("continue;") == std::string::npos,
+		"邻域循环里出现 continue（闸门挪到调用点 ⟹ 删掉 shape 里那条判断时探针不会红）");
+	const bool addHasMoments = addFn.find("stats.sum +=") != std::string::npos
+		&& addFn.find("stats.sumSq +=") != std::string::npos
+		&& addFn.find("stats.count += 1.0") != std::string::npos;
+	CHECK_MESSAGE(addHasMoments, "nrdChanStatsAdd 不再同时累加一阶/二阶矩与计数（界算不出来了）");
 
-	// ⑤ **采样半径 > 0**：半径 0 的盒 = 中心格自己 ⟹ 上下界重合 = 每帧把历史钉成本帧 ⟹ 时域
-	//    累积作废，而那与"没接盒"的区别只在画面更噪——正是 A 刀那批读数的形状，判据要拦得住。
+	// ⑤ **采样半径 > 0 且是具名 int 常量**：半径 0 ⟹ 只有中心那一格 ⟹ σ = 0 ⟹ 慢历史每帧被钉到
+	//    快历史那一个值 ⟹ 长帽子直接作废（那与"没接 M2"的区别只在画面更糊）。
 	//    数值经 `slangNum` 从**那一行**读（不是手抄镜像：手抄的副本不承重，见那枚 helper 的头注）。
-	const std::string radiusLine = lineWithToken(temporal, "kAabbRadius");
-	REQUIRE_MESSAGE(radiusLine.find("static const int kAabbRadius") != std::string::npos,
-		"kAabbRadius 不再是具名的 int 常量（改成裸字面量 = 档位判据与邻域循环同时失明）：" << radiusLine);
+	const std::string radiusLine = lineWithToken(temporal, "kFastClipRadius");
+	REQUIRE_MESSAGE(radiusLine.find("static const int kFastClipRadius") != std::string::npos,
+		"kFastClipRadius 不再是具名的 int 常量（改成裸字面量 = 档位判据与邻域循环同时失明）：" << radiusLine);
 	double radius = 0.0;
-	REQUIRE_MESSAGE(slangNum(temporal, "kAabbRadius", radius),
-		"读不出 kAabbRadius 的值（仪器坏了，不是被测物坏了）：" << radiusLine);
-	CHECK_MESSAGE(radius > 0.0, "kAabbRadius = " << radius << "（0 = 盒塌成一点 = 每帧把历史钉成本帧）");
-	// 本刀定的邻域 = 5×5，即半径 **2** 这一档；改半径要连这条与它的读数一起改（不是"越大越好"）。
-	CHECK_MESSAGE(radius == 2.0,
-		"本刀的档是 5×5（半径 2）；读到 " << radius << " = 采样面被换了而读数没重测");
-	// 循环的两个界都吃它（写死任一半 = 半边盒，钳出来的范围不对称而读数看不出来）：
+	REQUIRE_MESSAGE(slangNum(temporal, "kFastClipRadius", radius),
+		"读不出 kFastClipRadius 的值（仪器坏了，不是被测物坏了）：" << radiusLine);
+	CHECK_MESSAGE(radius > 0.0, "kFastClipRadius = " << radius
+		<< "（0 = σ 恒 0 = 每帧把慢历史钉到快历史 = 长帽子作废）");
+	// 本刀定的邻域 = 3×3，即半径 **1** 这一档（界的宽度由 σ 撑、不由格数撑，见常量注释）。
+	CHECK_MESSAGE(radius == 1.0,
+		"本刀的档是 3×3（半径 1）；读到 " << radius << " = 采样面被换了而读数没重测");
+	// 循环的两个界都吃它（写死任一半 = 半边邻域，σ 变小而读数看不出来）：
 	// 1 处声明 + 两条循环各 2 处（下界 + 上界）= 5。
-	CHECK(countAll(temporal, "kAabbRadius") == 5);
-	// gamma 那档必须是恒等（本刀只回答"盒在不在"，宽度是另一刀）。
-	const std::string gammaLine = lineWithToken(shape, "kAabbGamma");
-	REQUIRE_MESSAGE(gammaLine.find("static const float kAabbGamma") != std::string::npos,
-		"kAabbGamma 不再是具名 float 常量：" << gammaLine);
+	CHECK(countAll(temporal, "kFastClipRadius") == 5);
+	// γ 那档必须是 2.0（§4.1 的"1..3 可调，先 2"），且**住在 shape**（它是 clip 那条算式自带的
+	// 一档，探针要能钉住"产品取的是哪一档"；住在 temporal 里探针就拿不到）。
+	const std::string gammaLine = lineWithToken(shape, "kFastClipGamma");
+	REQUIRE_MESSAGE(gammaLine.find("static const float kFastClipGamma") != std::string::npos,
+		"kFastClipGamma 不再是 shape 里的具名 float 常量（挪进入口单元 = 探针失去被测物）：" << gammaLine);
 	double gamma = 0.0;
-	REQUIRE_MESSAGE(slangNum(shape, "kAabbGamma", gamma), "读不出 kAabbGamma：" << gammaLine);
-	CHECK_MESSAGE(gamma == 1.0,
-		"kAabbGamma 不是 1.0（本仓第一档 = 不缩放；改它就同时改了盒宽 = 第二个自由度）：" << gammaLine);
-	CHECK(temporal.find("kAabbGamma") != std::string::npos);
+	REQUIRE_MESSAGE(slangNum(shape, "kFastClipGamma", gamma), "读不出 kFastClipGamma：" << gammaLine);
+	CHECK_MESSAGE(gamma == 2.0,
+		"kFastClipGamma 不是 2.0（§4.1 的先取档；改它就同时改了界宽 = 第二个自由度）：" << gammaLine);
+	CHECK(temporal.find("kFastClipGamma") != std::string::npos);
 
 	// ⑥ **二阶矩那条不许吃钳位后的历史**：m2 跟着钳 = `var = m2 − m1²` 被自己钳小，
-	//    p99 的读数就掺两件事（A 刀的同一条红线，第六刀起 m2 与 m1 共用递推也是这一条）。
+	//    p99 的读数就掺两件事（A 刀起就是这一条，M2 换了界的来源，理由一个字没变）。
 	const std::string m2Line = lineWithToken(temporal, "accum2 = lerp(");
 	CHECK(m2Line.find("g_history2.Load(int3(prevPx, 0))") != std::string::npos);
 	CHECK_MESSAGE(m2Line.find("hClamped") == std::string::npos,
-		"二阶矩吃了钳位后的历史（m2 被自己钳小 ⟹ 方差口径随盒变，p99 无法归因）：" << m2Line);
+		"二阶矩吃了钳位后的历史（m2 被自己钳小 ⟹ 方差口径随界变，p99 无法归因）：" << m2Line);
 	CHECK(m2Line.find("1.0 - alpha") != std::string::npos);  // 同一个 alpha（不给 m2 单独一个）
 
-	// ⑦ **alpha 那一族式子一字未改**（本刀只改"混进来的历史值"，不改"混多少"）。
-	//    逐字比而不是比结构：这一刀的判据线就是"p99 的差只可能来自盒"，alpha 只要动过一个字符
-	//    这句话就作废。三行 + 四枚常数各钉一条，`kAabb` 之外的新常数不许出现在这几行里。
-	CHECK(temporal.find("const float alphaBase = clamp(kAlphaScale * g0.z, kAlphaMin, kAlphaMax);")
+	// ⑦ **双速：两条帽子都是具名 float、快历史自己那条递推不吃钳位、alpha 是线性的 `1/帧数`。**
+	//    这一组钉的是"快历史真的在跑"，而不只是"那张图被申领导入了"：删掉递推那一行 → 快历史
+	//    每帧等于 cur ⟹ 界 = 本帧 3×3 的邻域统计 ⟹ **精确回到 §1.3 判死的旧盒**，而绑定的 13 条
+	//    全在、图侧全合法、只有这批锚点会红。（这不是假想：⑨ 的反向半边看不到它，因为名字全换了。）
+	// 帽子 = 12（M2b 2026-11-16 实测从 32 收回来：噪声余量只剩 0.12× 而 lag/DCR 都变差）。
+	// ⚠ 这条钉的是**档位本身**，不是"越大越好"：读到 32.0 = 有人把帽子放回去而没重测读数。
+	CHECK(lineWithToken(temporal, "kMaxHistoryLength =").find("12.0;") != std::string::npos);
+	CHECK(lineWithToken(temporal, "kMaxFastHistoryLength =").find("6.0;") != std::string::npos);
+	CHECK(temporal.find("const float fastLen = min(fastPrev.a + 1.0, kMaxFastHistoryLength);")
 		!= std::string::npos);
-	CHECK(temporal.find("const float alpha = max(alphaBase, 1.0 / historyLen);") != std::string::npos);
+	CHECK(temporal.find("const float alphaFast = 1.0 / fastLen;") != std::string::npos);
 	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, kMaxHistoryLength);")
 		!= std::string::npos);
-	CHECK(lineWithToken(temporal, "kAlphaScale =").find("0.1;") != std::string::npos);
-	CHECK(lineWithToken(temporal, "kMaxHistoryLength =").find("10.0;") != std::string::npos);
-	CHECK(lineWithToken(temporal, "kDepthRelTol =").find("0.1;") != std::string::npos);
-	CHECK(lineWithToken(temporal, "kNormalThreshold =").find("0.9;") != std::string::npos);
-	// 反向：A2 那批时域 confidence 的名字不许请回来（A/A′ 之后这条是"别把已否决的半套混进本刀"）。
-	for (std::string_view banned : {"kConfK", "nrdTemporalConfidence", "hClamped - cur",
-			 "abs(hClamped - cur)"})
+	// 🔴 **线性累积**：alpha 就是 `1/帧数`，`max(alphaBase, …)` 那层必须整条退场。
+	//    它回来了就等于稳态又被钳回 0.1（`1/32 < 0.1`），双速只剩"多一张图"的成本。
+	CHECK(temporal.find("const float alpha = 1.0 / historyLen;") != std::string::npos);
+	CHECK_MESSAGE(temporal.find("max(alphaBase") == std::string::npos,
+		"alpha 又回到 max(alphaBase, 1/n)（confidence 钳位会把稳态拽回 0.1 ⟹ 32 帧帽子作废）");
+	// confidence 那三枚常数是 M2 删掉的死代码（confidence 今天假 1.0、且线性 alpha 不乘它）。
+	// 留着 = "接口形状"骗人：读代码的人会以为 alpha 有自适应，而实际没有。真接 confidence 时
+	// 要连消费者与它自己的判据一起立（`docs/denoiser_mechanism_spec.md` §4.1 M2 的口径）。
+	for (std::string_view banned : {"kAlphaScale", "kAlphaMin", "kAlphaMax", "alphaBase"})
 		CHECK_MESSAGE(temporal.find(banned) == std::string::npos,
-			"已回退的时域 confidence 形态请回来了：" << banned);
+			"M2 删掉的 confidence 钳位残留了：" << banned);
+	// 快历史那条递推：同一条 lerp 形状、同一个 cur、帽子换成 6，**不吃钳位**（它就是那条界，
+	// 钳它等于自己给自己划界），并且 `.a` 记的是整数帧数（不是 lerp 出来的）。
+	const std::string fastLine = lineWithToken(temporal, "accumFast = float4(lerp(");
+	CHECK(fastLine.find("lerp(cur, fastPrev.rgb, 1.0 - alphaFast)") != std::string::npos);
+	CHECK(fastLine.find("hClamped") == std::string::npos);
+	CHECK(fastLine.find("fastLen)") != std::string::npos);
+	// 两条帧数计数与两个 alpha **必须**在同一个 if 块里（`A` 与 `alpha` 是同一个量，
+	// 分成两处判就能对不上：去遮挡处"历史拒了但帧数还在涨"= 该重信本帧的地方继续信历史）。
+	CHECK(statsNew < temporal.find("accumFast = float4(lerp("));
 
-	// ⑧（附带）本刀**不碰空间核**：à-trous / upsample 一个字没改 ⟹ 交付链的其余档逐位不变。
-	//     这条钉的是"盒不许顺手长进别的 pass"（那是另一刀的读数面）。
+	// ⑧ 本批**不碰空间核与重投影**：à-trous / upsample 一个字没改 ⟹ 交付链的其余档逐位不变。
+	//     这条钉的是"界不许顺手长进别的 pass"（那是另一刀的读数面）。
 	//     ⚠ 先落 `std::string` 再交给 readShader（它吃 const std::string&），并把结果落成局部量：
 	//       doctest 的表达式分解只吃**单个**二元比较，`find(...) == npos` 直接套在循环里会
 	//       static_assert "Expression Too Complex"（不是判据红，是宏用错）。
 	for (const std::string& other : {std::string{"rtgi_atrous.comp.slang"},
-			 std::string{"rtgi_upsample.comp.slang"}}) {
+		 std::string{"rtgi_upsample.comp.slang"}}) {
 		const std::string body = readShader(other);
-		const bool clean = body.find("nrdYccBox") == std::string::npos;
+		const bool clean = body.find("nrdChanStats") == std::string::npos;
 		CHECK_MESSAGE(!body.empty(), "读不到 " << other << "（本条会在空串上恒真）");
-		CHECK_MESSAGE(clean, "邻域盒漏进了 " << other << "（本刀只改 temporal 一条 pass）");
+		CHECK_MESSAGE(clean, "快历史裁剪漏进了 " << other << "（M2 只改 temporal 一条 pass）");
+	}
+
+	// ⑨ 🔴 **反向半边（这批里最承重的一条）**：旧邻域盒整条不许残留。
+	//    为什么单独立一条而不是"删了就删了"：
+	//     · `nrdYccBoxClamp` 若还留在 shape 里而**无人调用**，探针 op22 照旧全绿（它测的就是那
+	//       三条函数），而产品走的是另一条 ⟹ 一条"看起来有数值判据"的 dead code；
+	//     · 若有人在 temporal 里把盒与快历史**并存**（"两个界总比一个好"），§1.3 的邻居耦合
+	//       就回来了，而色块那一列会说不清是谁的贡献。
+	//    两种都在这一条红。判的是**整棵源树**（两份 shader 一起看），不是函数体。
+	for (std::string_view banned : {"nrdYccBox", "NrdYccBox", "kAabbGamma", "kAabbRadius"}) {
+		const bool goneTemporal = temporal.find(banned) == std::string::npos;
+		const bool goneShape = shape.find(banned) == std::string::npos;
+		CHECK_MESSAGE(goneTemporal, "旧邻域盒在 temporal 里回来了：" << banned);
+		CHECK_MESSAGE(goneShape, "旧邻域盒在 shape 里残留（dead code 带着一条绿的探针）：" << banned);
 	}
 }
+
 
 // ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────
 //
@@ -4740,6 +4823,201 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		"temporal 的装配体里出现 headerSlot（本 pass 不领 scene data 描述符）");
 	CHECK_MESSAGE(noSceneHeader,
 		"temporal 的装配体里出现 sceneHeader（SPV 里没有这条声明，多映射 = 布局不符）");
+}
+
+// ── 递归历史第一刀（2026-11-15，`docs/denoiser_mechanism_spec.md` §2）的**接线**锚点 ──────────
+//
+// ## 这一刀改的是「哪张图进历史」，所以判据只能钉在接线上
+//
+// 规格的 §2 只授权一件事：temporal 的**颜色历史**改读上一帧 à-trous 第 0 轮的输出。它没有新的
+// 逐像素算式可测（所以这一族**没有**对应的设备探针——探针测的是纯函数，这里没改纯函数），
+// 而它的失效形态恰好全是本仓登记过的那种**不响亮**错：
+//  · 源接回 accum（= 本刀被静默关掉）：图合法、两端同格式同 extent、hist 仍有写者 ⟹ 编译期⑤、
+//    VVL、三枚锚全都不响，只有统计读数回到 before；
+//  · `.a` 忘了透传 viewZ：历史里 `prevZ` 恒 1.0 ⟹ 每帧判"历史不可用" ⟹ **看起来完全没接历史**，
+//    而这条在画面上与"递归没用"同形（分不清是机制不成立还是接错线 ⟹ 那批读数全部作废）；
+//  · 矩历史跟着滤：`var = m2 − m1²` 两条矩不同口径 = §6.1.0.5 那笔账（白墙 p99 0.789→1.598）。
+// ⟹ 三条各钉一半，两侧（图侧数据 + shader/节点体文本）都要有，缺一侧就有一种错形没人管。
+// 数值与图像那一半在 `docs/nrd_shape_plan.md` §6.1.0.14（主指标 + 六列守卫 + 三刀变异）。
+//
+// ## 变异红线（本用例的"红点"清单，逐条真跑过，读数 → 同一节）
+//  · 把 commit 第一条的源改回 `kRtgiNrdAccumName` → ① 的第一条红（反向半边）；
+//  · 把 `atrousOutCarriesViewZ` 的 `round` 比较换成写死的 `1u` → ① 的最后一条红（两侧不同源）；
+//  · 把 à-trous 的 `.a` 改回常数 1.0（或把门写死 `true`）→ ② 红；
+//  · 把天空分支写成 `float4(0,0,0,1)` → ③ 红（历史里那格 `prevZ = 1.0` 冒充有效深度）；
+//  · 把 `g_history2` 换成 `histSlots[0]` 或把 commit2 的源换成滤过的图 → ④ 红。
+TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0 轮输出 / 那一轮的 .a 带 viewZ / 矩历史 = 未滤波 accum2") {
+	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
+	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	// 读空 = 「必须不含」那几条全部假通过（本文件 repoPath 那条注释点名的同一个洞）。
+	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm（判据会在空串上恒真）");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
+	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_nrd_impl.cppm");
+	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang");
+	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang");
+
+	// ── ① 颜色历史 = à-trous **第 0 轮**的输出（图侧那条 commit 三元组是唯一落点）──
+	const std::string commitRow = lineWithToken(deco, "kRtgiNrdCommitPassName,");
+	REQUIRE_MESSAGE(!commitRow.empty(), "切不到 kRtgiNrdCommits 里颜色历史那一条三元组");
+	CHECK_MESSAGE(commitRow.find("rtgiNrdRecursionOutName()") != std::string::npos,
+		"颜色历史的源不再是「递归那一轮的输出」（本刀整体静默失效）：" << commitRow);
+	CHECK_MESSAGE(commitRow.find("kRtgiNrdHistName") != std::string::npos,
+		"颜色历史的目的端不再是 rtgi_nrd_hist（换代判据那张名单就不覆盖了）：" << commitRow);
+	// 🔴 反向半边：源**不许**是 accum。只判"含 RecursionOutName"的话，"两条源都挂上"
+	// 或"换回 accum 又另塞一个没人读的常量"都能过，而那正是本刀被静默关掉的形态。
+	CHECK_MESSAGE(commitRow.find("kRtgiNrdAccumName") == std::string::npos,
+		"颜色历史的源里出现了 accum = 递归被接回原处（= 本刀不存在，而图上没有任何一条会红）："
+			<< commitRow);
+	// 名字与轮次**同一个来源**：装饰器给的源必须真的取自接线表第 kRtgiNrdRecursionRound 轮。
+	const std::string outFn = functionBody(graph, "std::string_view rtgiNrdRecursionOutName()");
+	REQUIRE_MESSAGE(!outFn.empty(), "切不到 rtgiNrdRecursionOutName() 的函数体");
+	CHECK_MESSAGE(outFn.find("kRtgiAtrousStages[kRtgiNrdRecursionRound].outName")
+		!= std::string::npos,
+		"递归的源不再由接线表现取（另写一份附件名 = 加/换轮次时必有一侧漏改）：" << outFn);
+	CHECK_MESSAGE(lineWithToken(graph, "kRtgiNrdRecursionRound =").find("0u")
+		!= std::string::npos,
+		"kRtgiNrdRecursionRound 不再是 0u（规格 §2 授权的是第 0 轮；要换轮次要连规格一起改）");
+
+	// 节点体这一侧的 `.a` 档必须吃**同一枚**常量（两侧各写一个字面量 0 = 改轮次只改一半，
+	// 现场是进历史那张图的 `.a` 塌回 1.0，而画面照动）。
+	const std::string alphaFn = functionBody(dn, "bool atrousOutCarriesViewZ(");
+	REQUIRE_MESSAGE(!alphaFn.empty(), "切不到 atrousOutCarriesViewZ 的函数体");
+	CHECK_MESSAGE(alphaFn.find("kRtgiNrdRecursionRound") != std::string::npos,
+		"节点体的轮次判据不吃 kRtgiNrdRecursionRound = 与装饰器不同源（本刀最隐蔽的一种接错）");
+	CHECK_MESSAGE(alphaFn.find("nrdShape") != std::string::npos,
+		"门没了 = legacy 尾与出厂档的第 0 轮也会改 `.a`（那一档那条 commit 根本不在图里）");
+	CHECK_MESSAGE(lineWithToken(dn, ".outAlphaViewZ =").find("outAlphaViewZ")
+		!= std::string::npos,
+		"record 不再把决定值填进 push（决定点成了没人消费的装饰）");
+
+	// ── ② 那一轮输出的 `.a` 透传 viewZ（否则 temporal 的深度判据读到常数 1.0 ⟺ 历史全判死）──
+	CHECK_MESSAGE(atrous.find("push.outAlphaViewZ != 0u ? m1C.a : 1.0") != std::string::npos,
+		"à-trous 的 `.a` 两档没了：门开档第 0 轮必须透传中心格 g_m1.a（= accum 写的本帧 viewZ）");
+	CHECK_MESSAGE(atrous.find("g_out[tid.xy] = float4(sum / sumW, outA);") != std::string::npos,
+		"滤波结果的写回不再吃那个两档值（上面那行成了没人读的表达式）");
+	// 反向半边：旧的常数 1.0 写回不许回来（包括"新加一条但旧的那条还在最后"这种覆盖形态）。
+	CHECK_MESSAGE(atrous.find("g_out[tid.xy] = float4(sum / sumW, 1.0);") == std::string::npos,
+		"常数 1.0 的写回回来了 = 颜色历史的 `.a` 又变成常数（每帧判死历史，且没有任何断言会响）");
+
+	// ── ③ 天空/无效格仍写全零（`.a = 0` = 下一帧 `prevZ > 0` 自动拒掉那格，与既有历史同口径）──
+	const std::string atrousMain = functionBody(atrous, "void main(uint3 tid : SV_DispatchThreadID)");
+	REQUIRE_MESSAGE(!atrousMain.empty(), "切不到 rtgi_atrous.comp.slang 的 main 体");
+	CHECK_MESSAGE(atrousMain.find("g_out[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);")
+		!= std::string::npos,
+		"天空分支不再写全零（历史里那格会带一个非零 viewZ / 上一帧颜色冒充有效样本）");
+	CHECK_MESSAGE(countAll(atrousMain, "0.0, 0.0, 0.0, 1.0") == 0,
+		"天空分支出现 `.a = 1` 的写回（storage image 不逐帧清，那格会被下一帧当活历史）");
+
+	// ── ④ 矩历史 = **未滤波**的 accum2（本刀不许跟着递归走；SVGF 的矩历史 = 未滤波积分矩）──
+	const std::string commit2Row = lineWithToken(deco, "kRtgiNrdCommit2PassName,");
+	REQUIRE_MESSAGE(!commit2Row.empty(), "切不到 kRtgiNrdCommits 里矩历史那一条三元组");
+	const bool momentPair = commit2Row.find("kRtgiNrdAccum2Name") != std::string::npos
+		&& commit2Row.find("kRtgiNrdHist2Name") != std::string::npos;
+	CHECK_MESSAGE(momentPair, "矩历史的源/目的不再配成 accum2→hist2：" << commit2Row);
+	for (std::string_view filtered : {std::string_view{"rtgiNrdRecursionOutName"},
+			std::string_view{"kRtgiAtrousAName"}, std::string_view{"kRtgiDiffuseName"}})
+		CHECK_MESSAGE(commit2Row.find(filtered) == std::string::npos,
+			"矩历史的源里出现了滤过的那张图 = 把 `var = m2 − m1²` 的两条矩再次分口径"
+			"（§6.1.0.5 那笔账）：" << commit2Row);
+	// shader 侧：二阶矩那条历史**不吃**任何 clamp（B 刀那条红线在递归与 M2 之后都仍然成立；
+	// 界的来源换过一次，"m2 不许被自己钳小"这条理由一个字没变）。
+	CHECK_MESSAGE(temporal.find("accum2 = lerp(m2Cur, g_history2.Load(int3(prevPx, 0)), 1.0 - alpha);")
+		!= std::string::npos,
+		"二阶矩那条不再是「本帧 m2Cur + g_history2 原样混」：矩历史被卷进了 clamp 或递归");
+	// 节点体侧：两枚历史槽不许互换（颜色历史喂矩、矩喂颜色 = 一个 L 的 EMA 去喂 L² 的差）。
+	CHECK_MESSAGE(lineWithToken(impl, "\"g_history\",").find("histSlots[0]") != std::string::npos,
+		"g_history 不再绑第一张历史（= 颜色历史那条 blit 的落点）");
+	CHECK_MESSAGE(lineWithToken(impl, "\"g_history2\",").find("histSlots[1]") != std::string::npos,
+		"g_history2 不再绑第二张历史（两条历史一互换，画面能动而没有任何断言会红）");
+
+	// ── ⑤ 本刀的边界：alpha 只吃**帧数**，不吃历史来源 ──
+	// 这一条在 M2 之后**换了形态但没换语义**：M1 那一刀单独跑时它钉的是"alpha 一字未动"
+	// （`max(alphaBase, 1/n)`），M2 把 alpha 改成线性的 `1/n` 是**授权**的复合（双速 + 裁剪 +
+	// 线性权重是同一条机制的三半，见 `docs/denoiser_mechanism_spec.md` §4.1）——但"alpha 与
+	// 历史由谁写**无关**"这条没变：递归之后不许说"滤过的历史可以更信"而偷偷调权重，
+	// §6.1.0.9/9b/10 那三批"按下葫芦浮起瓢"就是这么来的。
+	// 两条 alpha（慢/快）与两条帽子的逐条锚点在「nrd 自研尾双速历史源树契约」⑦，
+	// 核形/半径/轮数/四枚阈值在 atrous 那批锚，这里只钉"来源与权重解耦"这一条。
+	CHECK_MESSAGE(temporal.find("const float alpha = 1.0 / historyLen;") != std::string::npos,
+		"alpha 不再只吃帧数（回到 max(alphaBase, …) 或乘进 confidence/来源判据 = 递归与权重的读数再次分不开）");
+}
+
+// ── NRD 自研尾的 **M3 缩核**（2026-11-16）源树契约 ──────────────────────────────────────
+//
+// ## 为什么又是源树对账
+// 被测的事实是"**门开档的第 2 轮不滤波、legacy 尾的第 2 轮照旧滤波**"——两档共用同一份 SPV、
+// 同一张接线表，差别只在一枚 push 位与它唯一的决定点。它没有单帧可判的数值特征（拷贝轮的输出
+// 与上一轮逐位相同，画面上只是"少糊了一点"），而设备侧要判"legacy 恒 0"得跑两档对照。
+// 所以这里钉三件事：①决定点的**门在前**（legacy 逐位不变的唯一机器落点）；②拷贝分支的**位置**
+// 在所有采样之前（否则"省"不成立，而画面完全一样）；③轮数常量与接线表的界（0 轮/越界两种
+// 静默错）。先例 = 上面「递归历史源树契约」与「双速历史源树契约」。
+TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / 分支在任何采样之前 / legacy 恒 0") {
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
+	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+
+	// ① **轮数常量在 render_graph**（与 kRtgiAtrousStages / kRtgiNrdRecursionRound 同一族事实），
+	//    且带上下界的 static_assert：0 = 门开档三轮全拷贝（等于把空间滤波整条关掉，还留着
+	//    M1 的递归把"没滤过"的图当历史），> 表长 = 一轮都没缩（本刀不存在）。两种都不报错。
+	const std::string roundsLine = lineWithToken(graph, "kRtgiNrdAtrousRounds =");
+	REQUIRE_MESSAGE(roundsLine.find("kRtgiNrdAtrousRounds = 2u") != std::string::npos,
+		"nrd 臂滤波轮数不再是 2（M3 授权的是 5×5×2 = step 1,2）：" << roundsLine);
+	CHECK_MESSAGE(graph.find("static_assert(kRtgiNrdAtrousRounds >= 1u") != std::string::npos,
+		"轮数下界的 static_assert 没了（0 轮 = 门开档完全不滤波，而图上一条断言都不会红）");
+
+	// ② 决定点：**门必须排在轮数前面**，且只吃上面那枚常量。
+	const std::string copyFn = functionBody(dn, "bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape)");
+	REQUIRE_MESSAGE(!copyFn.empty(), "切不到 atrousRoundIsCopyOnly 的函数体");
+	const bool gateFirst = copyFn.find("if (!nrdShape)") != std::string::npos
+		&& copyFn.find("if (!nrdShape)") < copyFn.find("kRtgiNrdAtrousRounds");
+	CHECK_MESSAGE(gateFirst,
+		"legacy 尾的门不再是第一道（= legacy/出厂档的三轮 à-trous 可能被卷进缩核，逐位锚的前提没了）");
+	CHECK_MESSAGE(copyFn.find("kRtgiNrdAtrousRounds") != std::string::npos,
+		"决定点不吃 kRtgiNrdAtrousRounds（改轮数只改一半）：" << copyFn);
+	// 🔴 反向半边：判据必须是 `round >= 轮数`，不是硬编码最后一轮的下标（加一轮时新轮会漏缩）。
+	CHECK_MESSAGE(copyFn.find("round >=") != std::string::npos,
+		"轮次判据不是 `round >= 轮数`（硬编码下标 = 接线表加一轮时必漏新轮）：" << copyFn);
+
+	// ③ 决定值真的走满两条路：构造期记进成员、record 抄进 push。
+	CHECK_MESSAGE(lineWithToken(dn, "copyOnly = atrousRoundIsCopyOnly(").find("round, nrdShape")
+		!= std::string::npos,
+		"构造期不再由决定点定 copyOnly（成员成了可被随手改写的数）");
+	CHECK_MESSAGE(lineWithToken(dn, ".copyOnly =").find("copyOnly,") != std::string::npos,
+		"record 不再把决定值填进 push（决定点成了没人消费的装饰）");
+
+	// ④ shader 侧：拷贝分支存在、**在任何一次 Load 之前**、且只写中心格那一枚值。
+	const size_t branch = atrous.find("if (push.copyOnly != 0u)");
+	REQUIRE_MESSAGE(branch != std::string::npos, "à-trous 里没有 copyOnly 分支（本刀在 shader 侧不存在）");
+	const size_t firstLoad = atrous.find("g_depth.Load");
+	REQUIRE_MESSAGE(firstLoad != std::string::npos, "读不到 depth 那次 Load（次序判据的锚没了）");
+	CHECK_MESSAGE(branch < firstLoad,
+		"拷贝分支排在采样之后 = 4 张图的 Load 一个都没省（M3 的花费还在、收益没了，而画面一模一样）");
+	// 🔴 `substr(起点, **长度**)`：长度必须是 `终点 - 起点`。写成 `substr(branch, find(...))`
+	//    （把绝对下标当长度）会一路切到文件尾 ⟹ 反向半边「分支里不许出现 exp( / sumW」恒红，
+	//    而正向半边（含 g_prev.Load）照样绿 —— 实测踩过，报出来是"拷贝分支里有 exp("这种假话。
+	const std::string branchBody = atrous.substr(branch, atrous.find("return;", branch) - branch);
+	CHECK_MESSAGE(branchBody.find("g_prev.Load(int3(px, 0))") != std::string::npos,
+		"拷贝分支抄的不是本轮输入自己（= 它不再是逐字节拷贝）：" << branchBody);
+	// 🔴 反向半边：分支里不许出现权重/累加/天空写零——出现任何一种就说明它不是"拷贝"，
+	//    而是"另一种滤波"，那 M3 的读数（帧内足迹 5→9）就不成立。
+	for (std::string_view banned : {"exp(", "sumW", "sum +=", "float4(0.0"})
+		CHECK_MESSAGE(branchBody.find(banned) == std::string::npos,
+			"拷贝分支里出现了 " << banned << "（它必须是一读一写，不是第三种滤波）");
+
+	// ⑤ 三轮的**图拓扑**没动：接线表仍是三条、最后一轮仍是 `rtgi_diffuse` 的写者。
+	//    （摘 pass 是另一刀的裁决，本刀只让那一轮退化；这条钉的是「别顺手把 pass 删了」。）
+	CHECK_MESSAGE(graph.find("std::array<RtgiAtrousStage, 3> kRtgiAtrousStages") != std::string::npos,
+		"à-trous 接线表不再是三轮（M3 只改「每轮干什么」，不改图拓扑）");
+	CHECK_MESSAGE(graph.find(".outName = kRtgiDiffuseName") != std::string::npos,
+		"最后一轮不再是 rtgi_diffuse 的写者（拷贝档也得有人写交付图）");
 }
 
 // ── NRD 自研尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────

@@ -2983,7 +2983,7 @@ TEST_CASE("rtgi.restir 门开时 à-trous 的输入边照指 rtgi_fixed（写者
 	CHECK(writerOf(off, kRtgiFixedName) == std::string{kRtgiHistoryFixPassName});
 }
 
-TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、unpack 在后、帧末三条 commit，"
+TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、unpack 在后、帧末四条 commit，"
 	"m1/m2/upsample 换读 nrd 图；门关（含 restir 关）= 表里每一个 nrd 名字一个都不在") {
 	// ── 本用例钉的是**图声明**（与逐位截图锚独立），量的是门 `rtgi.nrd_shape` 的同进同退 ──
 	// 要挡的静默错按代价排：
@@ -3003,15 +3003,15 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	// 蕴含判点（`nrd_shape` 而 `restir` 关 = 拒启动）住在 `decorateRtgiTraceOrThrow`，本用例
 	// 同时钉**装饰器自己不依赖那个判点没漏判**：`restir=false + nrdShape=true` 时下面两张表里的
 	// 每一个名字也一个都不许在（与 `skyNee && !restir` 那条同一条纪律）。
-	// 🔴 十一张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：九张 signal 存 L / guides /
-	// 打包后的 diffuse / 第六刀的历史长度，两张 moment 存 **L²+var**）。为什么格式必须由测试钉：图侧附件表与节点体
+	// 🔴 十三张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：十一张 signal 存 L / guides /
+	// 打包后的 diffuse / 两条历史计数（第六刀的 len、M2 的 fast），两张 moment 存 **L²+var**）。为什么格式必须由测试钉：图侧附件表与节点体
 	// 的 ensure 是两份代码，而 `RenderTargetCache::ensure` 对同名附件的格式失配是**重建**
 	// （waitIdle + generation+1），**不报错**——漂了之后每帧重建、换代判据恒失效、时域累积
 	// 静默关闭，画面"能动"而没有任何一条运行期判据会响。本用例钉住图侧那一半。
-	// 🔴 反向半边同样承重：只写「accum2 是 moment」的话，"九张全改成 moment"也能过，
-	//    而那是把六张 fp16 够用的图白涨一倍显存。所以格式是**每行一个期望值**，不是一条公共判据。
+	// 🔴 反向半边同样承重：只写「accum2 是 moment」的话，"十一张全改成 moment"也能过，
+	//    而那是把 fp16 够用的图白涨一倍显存。所以格式是**每行一个期望值**，不是一条公共判据。
 	struct NrdAttWant { std::string_view name; std::string_view format; bool history; };
-	const std::array<NrdAttWant, 11> nrdAtts{{
+	const std::array<NrdAttWant, 13> nrdAtts{{
 		{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
 		{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
 		{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
@@ -3019,16 +3019,24 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		{kRtgiNrdAccumName, kRtgiSignalFormat, false},
 		// 二阶矩那一档：与它的**源** `rtgi_fixed2` 同格式（fp16 装不下天空的 L²≈1.6e5）。
 		{kRtgiNrdAccum2Name, kRtgiMomentFormat, false},
-		// 第六刀：逐像素历史长度（`.r` = n，1..10）。signal 档就够——fp16 精确表示 2048 以内的
-		// 全部整数，与 moment 档逐位同而省一半带宽（判据见 `kRtgiNrdLenName` 声明处）。
+		// 第六刀：慢历史的逐像素帧数（`.r` = A_s，1..12；M2 曾 1..32、M2b 收回）。signal 档就够——fp16 精确表示 2048
+		// 以内的全部整数，与 moment 档逐位同而省一半带宽（判据见 `kRtgiNrdLenName` 声明处）。
 		{kRtgiNrdLenName, kRtgiSignalFormat, false},
+		// M2：快历史（`.rgb` = C_f、`.a` = 它的帧数 A_f，1..6）。同一条"整数逐个精确"的理由，
+		// 而 `.rgb` 本来就是 L ⟹ 两半共用 signal 档没有折衷（判据见 `kRtgiNrdFastName` 声明处）。
+		// 🔴 反向半边：这一行若被改成 moment，本用例红在格式；若整行被删，红在"缺附件"。
+		//    两种都响亮 —— 而**节点体那侧**漂了（仍按 signal 领槽）只有这里会红。
+		{kRtgiNrdFastName, kRtgiSignalFormat, false},
 		{kRtgiNrdDiffuseName, kRtgiSignalFormat, false},
 		{kRtgiNrdHistName, kRtgiSignalFormat, true},
 		{kRtgiNrdHist2Name, kRtgiMomentFormat, true},
-		{kRtgiNrdHistLenName, kRtgiSignalFormat, true}}};
+		{kRtgiNrdHistLenName, kRtgiSignalFormat, true},
+		// M2：第四张跨帧历史（写者是帧末 `rtgi_nrd_commit_fast`）。
+		{kRtgiNrdHistFastName, kRtgiSignalFormat, true}}};
 
 	const auto nrdPasses = {kRtgiNrdPackPassName, kRtgiNrdTemporalPassName, kRtgiNrdUnpackPassName,
-		kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName, kRtgiNrdCommitLenPassName};
+		kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName, kRtgiNrdCommitLenPassName,
+		kRtgiNrdCommitFastPassName};
 	const auto hasAttachment = [](const RgGraphDesc& d, std::string_view name) {
 		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name)
 			!= d.attachments.end();
@@ -3072,6 +3080,7 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	const size_t commitIdx = passIndexOf(on, kRtgiNrdCommitPassName);
 	const size_t commit2Idx = passIndexOf(on, kRtgiNrdCommit2PassName);
 	const size_t commitLenIdx = passIndexOf(on, kRtgiNrdCommitLenPassName);
+	const size_t commitFastIdx = passIndexOf(on, kRtgiNrdCommitFastPassName);
 	for (const auto name : nrdPasses)
 		REQUIRE(passIndexOf(on, name) != on.passes.size());
 	// 🔴 velocity 边：pass 必须在 pack **之前**（否则 pack 读上一帧的速度场），且因为本装饰器
@@ -3085,14 +3094,23 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	CHECK(atrous2Idx + 1 == unpackIdx);
 	CHECK(unpackIdx + 1 == upIdx);
 	CHECK(upIdx < litIdx);  // 去噪尾整段仍在 light 之前（判据 ⑨ 的门开版）
-	// 🔴 三条 commit 在整条图**最末**且相邻（本档 spatial=false 所以 restir 那七条不在）；
-	// 第三刀起 commit2 是最后一条、第六刀起 commit_len 是最后一条（commit2 退到倒数第二、commit 到
-	// 倒数第三）。顺序本身不承重（三条互不依赖），承重的是"三条都在 upsample 之后"——那才是
-	// "本帧所有读先于提交"那条纪律。
-	CHECK(commitLenIdx == on.passes.size() - 1);
-	CHECK(commit2Idx == on.passes.size() - 2);
-	CHECK(commitIdx == on.passes.size() - 3);
+	// 🔴 四条 commit 在整条图**最末**且相邻（本档 spatial=false 所以 restir 那七条不在）；
+	// 每加一条，"最后一条"就换人（第三刀 commit2 → 第六刀 commit_len → M2 commit_fast）。
+	// 顺序本身不承重（四条互不依赖），承重的是"四条都在 upsample 之后"——那才是
+	// "本帧所有读先于提交"那条纪律。M2 之后还多一条：**也在 atrous0 之后**（快历史的源是
+	// temporal 的输出，而 temporal 紧贴 atrous0 之前，所以这条被上一条蕴含；钉它是为了
+	// commit 被挪到中段时那条 `> upIdx` 可能仍成立而源边已跑到写者前面）。
+	CHECK(commitFastIdx == on.passes.size() - 1);
+	CHECK(commitLenIdx == on.passes.size() - 2);
+	CHECK(commit2Idx == on.passes.size() - 3);
+	CHECK(commitIdx == on.passes.size() - 4);
+	CHECK(commitFastIdx > temporalIdx);
 	CHECK(commitIdx > upIdx);
+	// 🔴 递归那一刀之后 `commitIdx > atrous0Idx` 才是要守的那条：那条 blit 的**源**是第 0 轮的输出，
+	// 排在 atrous0 之前 = 提交的是上一帧的第 0 轮（颜色历史从此慢一帧，画面照动、compile 照过、
+	// VVL 照静默，只有长跑的滞后会变大）。`> upIdx` 那条本来也蕴含它，这里按**源的写者**再钉一次，
+	// 因为将来 commit 若被挪到中段，`> upIdx` 可能仍然成立而源边已经跑到写者前面。
+	CHECK(commitIdx > atrous0Idx);
 	// 两档差值的对照档：同样跑 restir 臂、只关 nrd_shape，把生产段的差异剔掉。
 	// 速度场两档都装饰（`aa=fsr` 时它恒在；`nrd_shape` 是它的第二来源），否则 +11 那条会被
 	// 「多了一张 velocity」污染成 +12。
@@ -3101,12 +3119,12 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		/*nrdShape=*/false));
 	REQUIRE(decorateVelocityPass(restirOff));
 
-	// 十一张附件齐。缩放十一张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
-	// à-trous 逐 texel 读 accum、三条 commit 是 1:1 blit ⟹ 缩放不同 = "同一个像素"这个前提
+	// 十三张附件齐。缩放十三张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
+	// à-trous 逐 texel 读 accum、四条 commit 是 1:1 blit ⟹ 缩放不同 = "同一个像素"这个前提
 	// 直接不成立）；格式则**按行取期望值**（见上面那张表的注释）。
-	// 🔴 判据 ⑤ 的前半：三张历史必须 history=true 而 storageImage=false（写者是帧末三条 blit，
+	// 🔴 判据 ⑤ 的前半：四张历史必须 history=true 而 storageImage=false（写者是帧末四条 blit，
 	// 不是 compute；给了 storage 档就是多一枚描述符，启动期与逐帧两侧 `checkSpec` 项数对账报
-	// 漂移），而八张 storage 必须反过来。storage/history 的分工与格式是**两个正交自由度**，
+	// 漂移），而九张 storage 必须反过来。storage/history 的分工与格式是**两个正交自由度**，
 	// 所以两者都从同一行取，不给"只改对一半"留空间。
 	for (const auto& w : nrdAtts) {
 		const auto att = std::ranges::find(on.attachments, std::string{w.name},
@@ -3146,20 +3164,20 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		CHECK(pack.compute.sizeFrom == std::string{kRtgiNrdRadianceName});
 		CHECK(pack.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
 	}
-	// ── temporal：读 pack 四张 + 本帧 fixed2 + 三份历史，写 accum / accum2 / len ──
+	// ── temporal：读 pack 四张 + 本帧 fixed2 + **四份**历史，写 accum / accum2 / len / fast ──
 	{
 		const auto& temporal = on.passes[temporalIdx];
 		CHECK(temporal.kind == RgPassKind::compute);
 		CHECK(temporal.state == std::string{kRtgiNrdTemporalPassName});
-		// 🔴 三条输出**逐项、按名、按序**（名单 = 图侧与节点体共用的 `kRtgiNrdTemporalOutputNames`）。
-		// 第三刀的全部意义在 accum2、第六刀的全部意义在 len：漏接时画面照动、compile 照过、VVL 照静默，
+		// 🔴 四条输出**逐项、按名、按序**（名单 = 图侧与节点体共用的 `kRtgiNrdTemporalOutputNames`）。
+		// 第三刀的全部意义在 accum2、第六刀在 len、M2 在 fast：漏接时画面照动、compile 照过、VVL 照静默，
 		// 而读数只显示"p99 没变 / 收敛差不多"——没有任何一条别的断言会红。所以这里按名双向钉。
 		REQUIRE(temporal.outputs.size() == kRtgiNrdTemporalOutputNames.size());
 		for (size_t i = 0; i < kRtgiNrdTemporalOutputNames.size(); ++i) {
 			CHECK(temporal.outputs[i].attachment == std::string{kRtgiNrdTemporalOutputNames[i]});
 			CHECK(temporal.outputs[i].usage == RgUsage::storageImageWrite);
 		}
-		// 🔴 输入序 = pack 的四张（同序）→ 本帧 fixed2 → **三份历史排最后**（跨帧读排在最新写
+		// 🔴 输入序 = pack 的四张（同序）→ 本帧 fixed2 → **四份历史排最后**（跨帧读排在最新写
 		// 之后，barrier 链才成立；逐字同 `insertRestirTemporalPass` 那条纪律）。
 		// ⚠ 条数与"历史排最后"都由 `kRtgiNrdHistNames.size()` 推出来：第六刀那张 hist_len 一加，
 		//   下面那个按名循环自动多钉一条，不需要改这里的字面量（易漂的硬编码只留数量差值那两条）。
@@ -3194,7 +3212,8 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		CHECK(unpack.inputs[0].attachment == std::string{kRtgiDiffuseName});
 		CHECK(unpack.compute.sizeFrom == std::string{kRtgiNrdDiffuseName});
 	}
-	// ── 帧末三条 commit：accum→hist、accum2→hist2、len→hist_len，**配对与方向**双向钉死 ──
+	// ── 帧末四条 commit：atrous0→hist、accum2→hist2、len→hist_len、fast→hist_fast，
+	//    **配对与方向**双向钉死 ──
 	// 🔴 源/目的写反不响亮：accum 变成"本帧无人读"（只是 warning，会被当成噪声忽略），
 	// hist 变成"本帧无人写"（这条才是编译期⑤拒）。所以这里同时钉 output 与 input。
 	// 🔴 第三刀起有**两条**，于是多一类不响亮的错：**交叉错位**（commit 提交 accum→hist 而
@@ -3202,12 +3221,42 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	//   才会被编译期⑤拒，而"accum2 提交进 hist"这种错**两边都有写者**，compile 照过。
 	//   所以按 (pass 名 → 源, 目的) 三元组逐条钉，不给"只钉数量"留空间。
 	struct NrdCommitWant { std::string_view pass; std::string_view source; std::string_view dest; };
-	const std::array<NrdCommitWant, 3> wantCommits{{
-		{kRtgiNrdCommitPassName, kRtgiNrdAccumName, kRtgiNrdHistName},
+	const std::array<NrdCommitWant, 4> wantCommits{{
+		// 🔴 第一条的**源** = à-trous 第 0 轮的输出（递归历史，2026-11-15
+		// `docs/denoiser_mechanism_spec.md` §2）：下一帧 temporal 的颜色历史要读"已经过一轮空间
+		// 滤波的那一份"，而不是上一帧的 `rtgi_nrd_accum`。名字与轮次都从 `rtgiNrdRecursionOutName`
+		// / `kRtgiNrdRecursionRound` 取（装饰器吃的是同一枚常量），所以这里**不**再写 `kRtgiAtrousAName`
+		// 字面量——写死就等于给"两处各数一遍轮次"开第二个真相源。反向半边在下面单独钉。
+		{kRtgiNrdCommitPassName, rtgiNrdRecursionOutName(), kRtgiNrdHistName},
+		// 矩历史那条**不跟着递归**：源仍是 temporal 自己的未滤波二阶矩输出（SVGF 的矩历史 =
+		// 未滤波积分矩；跟着滤就是第四遍踩"两条矩口径不一致"，见 §6.1.0.5/§6.1.0.10）。
 		{kRtgiNrdCommit2PassName, kRtgiNrdAccum2Name, kRtgiNrdHist2Name},
 		// 第六刀：历史长度那条。它同样吃"源/目的同格式"判据（两端都是 signal），而这条正是
 		// `len → hist2`（把整数计数提交进二阶矩历史）那种**不响亮**错位的唯一机器判据。
-		{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName}}};
+		{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName},
+		// M2：快历史那条。**源必须是 temporal 自己的输出**而不是任何一张滤过的图 —— 这条不是
+		// 照抄上面两条的"顺手"：`docs/denoiser_mechanism_spec.md` §4.1 的界要求来自"最近的原样
+		// 估计"，把快历史接成 à-trous 的输出 = 拿模糊当"信号在变"，界永远不响（= 静默退化成
+		// 没接 M2）。下面那个"未滤过"循环吃的就是这一条。
+		{kRtgiNrdCommitFastPassName, kRtgiNrdFastName, kRtgiNrdHistFastName}}};
+	// 🔴 递归那一刀的**反向半边**（正向"源 = 第 0 轮输出"单独不够）：颜色历史的源**不许**再是
+	// `rtgi_nrd_accum`，而矩历史的源**不许**是任何一张滤过的图。两条各挡一种"看着对"的接法：
+	//  · 源接回 accum = 本刀整体被静默关掉（图合法、格式同、hist 有写者 ⟹ 编译期与 VVL 都不响，
+	//    只有读数会回到 before —— 实测见 docs/nrd_shape_plan.md §6.1.0.14 的变异表）；
+	//  · 矩历史跟着滤 = 第四刀那一族病的复发（`var = m2 − m1²` 两条矩不同口径）。
+	CHECK(std::string{rtgiNrdRecursionOutName()} != std::string{kRtgiNrdAccumName});
+	CHECK(wantCommits[0].source != kRtgiNrdAccumName);
+	// 🔴 M2 起这条循环吃**三条**（accum2 / len / fast）：慢历史的源**必须**是滤过的那一张（M1
+	//   递归），而另外三条历史——矩、慢帧数、快历史——都**必须**是 temporal 自己的未滤输出。
+	//   快历史排进这条循环是新判据：它是慢历史裁剪的**界来源**，一旦让它读滤过的图，"界"量的
+	//   就变成模糊本身，clamp-to-fast 静默失效（画面上只剩"帽子加长"的坏处）。
+	for (const auto& want : {wantCommits[1], wantCommits[2], wantCommits[3]}) {
+		const bool momentUnfiltered = want.source != rtgiNrdRecursionOutName()
+			&& want.source != kRtgiAtrousBName && want.source != kRtgiDiffuseName;
+		CHECK_MESSAGE(momentUnfiltered, want.pass << " 的源不该是任何一张滤过的图（矩/慢帧数/快历史"
+			"三条都只吃 temporal 自己的输出；把矩历史接成滤波后 = `var = m2 − m1²` 两条矩再次"
+			"分口径 §6.1.0.5 那笔账；把快历史接成滤波后 = 界读的是模糊本身，clamp-to-fast 静默失效）");
+	}
 	for (const auto& want : wantCommits) {
 		const size_t idx = passIndexOf(on, want.pass);
 		REQUIRE(idx != on.passes.size());
@@ -3258,14 +3307,18 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		REQUIRE(up.outputs.size() == 1);
 		CHECK(up.outputs[0].attachment == std::string{kRtgiDiffuseFullName});
 	}
-	// 两档差值：pass 差 **6**（pack/temporal/unpack/commit/commit2/commit_len）、附件差 **11**
-	// （八张 storage + 三张 history）。这条防的是"门关只是把 pass 摘了、附件还留着"那种半修（与
+	// 两档差值：pass 差 **7**（pack/temporal/unpack + 四条 commit）、附件差 **13**
+	// （九张 storage + 四张 history）。这条防的是"门关只是把 pass 摘了、附件还留着"那种半修（与
 	// `rtgi.restir_spatial` 那条同一条判据方向）。
 	// 🔴 差值历史：第一刀 2/2 → 第二刀 4/7 → 第三刀 5/9（多一条 commit2、一张 accum2、一张 hist2）
-	// → 第六刀 **6/11**（多一条 commit_len、一张 len、一张 hist_len）。写死这两个数本身就是判据：
-	// 门开态的绝对数 = 24 pass / 42 附件（对照档 restir 开、nrd 关 = 18 pass / 31 附件）。
-	CHECK(on.passes.size() == restirOff.passes.size() + 6);
-	CHECK(on.attachments.size() == restirOff.attachments.size() + 11);
+	// → 第六刀 6/11（多一条 commit_len、一张 len、一张 hist_len）
+	// → **M2 7/13**（多一条 commit_fast、一张 fast、一张 hist_fast）。⚠ 这里的 +1/+2 **不是**
+	//   "双速历史一定涨两张附件"的必然：快历史若复用 accum2 的存档就不涨，而那条复用被
+	//   `kRtgiNrdFastName` 声明处与 M2 锚 ③ 判死（一条是 L²、一条是未滤的 L，且换代判据要同张）。
+	//   写死这两个数本身就是判据：门开态的绝对数 = 25 pass / 44 附件
+	//   （对照档 restir 开、nrd 关 = 18 pass / 31 附件）。
+	CHECK(on.passes.size() == restirOff.passes.size() + 7);
+	CHECK(on.attachments.size() == restirOff.attachments.size() + 13);
 	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽、history 有写者）。
 	// 变异红线：把 unpack 插到 upsample **之后** → 本行红（upsample 读一张本帧没人写过的图 =
 	// 读前置编译期拒）；把 commit 的源/目的对调 → 红在 hist 的"history 附件本帧无人写"；

@@ -415,11 +415,11 @@ TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃�
 	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 11 键，四张输出与四张输入**同序**") {
+TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 13 键，四张输出与四张输入**同序**") {
 	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
-	//   2 个变成 10 个（第四刀加 g_velocity）、temporal 是 11 个（第六刀加了 g_historyLen /
-	//   g_outLen），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
+	//   2 个变成 10 个（第四刀加 g_velocity）、temporal 是 13 个（第六刀加 g_historyLen /
+	//   g_outLen，M2 加 g_historyFast / g_outFast），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
 	//   只在门开时启动期抛（要真设备、且默认门关根本走不到）。这里不跑 GPU 就能抓到。
 	// 🔴 本用例的**独有**判据 = pack 的四张输出与 temporal 的四张输入**同序同名位**：
 	//   `kRtgiNrdPackOutputNames` 那张表同时喂 pack 的 storage 槽与 temporal 的 sampled 槽，
@@ -463,17 +463,19 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 11 键，�
 	//   又新加四张，就是两条写者打同一张图（不响亮）。这条钉的是"本刀的声明面只有一种形态"。
 	CHECK(resolveComputeBinding("rtgi_nrd_pack.comp.slang", "g_out").has_value() == false);
 
-	// ── temporal：11 条（第三刀起 6/7/8 = 二阶矩那一条、第六刀起 9/10 = history length 那一条）、
-	//    **不 import scene** ──
+	// ── temporal：13 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
+	//    M2 起 11/12 = 快历史）、**不 import scene** ──
 	const auto tmp = computeBindings("rtgi_nrd_temporal.comp.slang");
-	REQUIRE(tmp.size() == 11);
-	const std::array<std::pair<std::string_view, uint32_t>, 11> wantTemporal{{
+	REQUIRE(tmp.size() == 13);
+	const std::array<std::pair<std::string_view, uint32_t>, 13> wantTemporal{{
 		{"g_radiance", 0}, {"g_guides0", 1}, {"g_guides1", 2}, {"g_motion", 3},
 		{"g_history", 4}, {"g_out", 5},
 		// 第三刀新增三枚：本帧二阶矩 / 上一帧二阶矩 / 二阶矩输出。
 		{"g_moments", 6}, {"g_history2", 7}, {"g_out2", 8},
 		// 第六刀新增两枚：上一帧的历史长度 / 本帧的历史长度。
-		{"g_historyLen", 9}, {"g_outLen", 10}}};
+		{"g_historyLen", 9}, {"g_outLen", 10},
+		// M2 新增两枚：上一帧的快历史（`.rgb`=C_f、`.a`=A_f）/ 本帧的快历史。
+		{"g_historyFast", 11}, {"g_outFast", 12}}};
 	for (const auto& [name, number] : wantTemporal) {
 		const auto it = std::ranges::find(tmp, name, &RgComputeBinding::name);
 		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_nrd_temporal 缺 binding 名：" << name);
@@ -519,8 +521,22 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 11 键，�
 	CHECK(hist2.readable);
 	CHECK_FALSE(hist2.writable);
 	CHECK(accum2.writable);
+	// ── M2：快历史那一条（11/12）──
+	// 🔴 两条**必须成对**且方向与 9/10 一致（读历史 = 采样、写输出 = storage）。
+	//   本对的存在理由不是"多两枚绑定"，而是它**只在这张表里可见**：`g_historyFast` 若被烘到
+	//   `hist_len` 的槽（节点体那侧的下标错位），`.a` 会读到 0 ⟹ 3×3 统计恒空 ⟹ 裁剪原样返回
+	//   ⟹ clamp-to-fast 静默退化成"没接"，而 alpha=1/32 照旧生效（只剩加长帽子的坏处）。
+	//   运行期没有任何一条断言会红，图侧也照编（两张图同格式同 extent）。
+	const auto histFast = *std::ranges::find(tmp, "g_historyFast", &RgComputeBinding::name);
+	const auto outFast = *std::ranges::find(tmp, "g_outFast", &RgComputeBinding::name);
+	CHECK(histFast.readable);
+	CHECK_FALSE(histFast.writable);
+	CHECK(outFast.writable);
+	CHECK(histFast.binding == 11);
+	CHECK(outFast.binding == 12);
+
 	// ── 第六刀：history length 那一条（9/10）──
-	// 🔴 两条**必须成对**：`g_historyLen`（上一帧的 n）是读、`g_outLen`（本帧的 n）是写。
+	// 🔴 两条**必须成对**：`g_historyLen`（上一帧的帧数 A_s）是读、`g_outLen`（本帧的帧数）是写。
 	//   方向错 = 图侧 barrier 发射错 + 帧末 commit_len 写一张没人读的图。
 	const auto histLen = *std::ranges::find(tmp, "g_historyLen", &RgComputeBinding::name);
 	const auto outLen = *std::ranges::find(tmp, "g_outLen", &RgComputeBinding::name);
@@ -532,23 +548,33 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 11 键，�
 	CHECK(histLen.binding == 9);
 	CHECK(outLen.binding == 10);
 
-	// 🔴 **本 pass 恰好三条写者**（accum / accum2 / len）。多一条 = 有人给某张输入加了写档，
-	// 现场是"读前置"编译期拒（响亮）；少一条 = accum2 或 len 漏接，而那条**不响亮**（画面照动、
-	// compile 照过、VVL 照静默，只是本刀什么都没修）。这条按数量钉住"三条输出都接上了"。
+	// 🔴 快历史与慢历史是**两条不同的**图：两张输出若被指到同一个 storage 槽，绑定表看不出来
+	//   （名字都在、号也对），但**号**必须是 12 而不是复用 5/8/10 —— 上面那两条号断言 + 下面
+	//   的 writableCount==4 一起钉住"四条写者四张不同的图"（数量这一层只能钉到"没共用号"）。
+	CHECK(histFast.binding != histLen.binding);
+	CHECK(outFast.binding != outLen.binding);
+
+	// 🔴 **本 pass 恰好四条写者**（accum / accum2 / len / fast）。多一条 = 有人给某张输入加了写档，
+	// 现场是"读前置"编译期拒（响亮）；少一条 = accum2 / len / fast 漏接，而那条**不响亮**（画面照动、
+	// compile 照过、VVL 照静默，只是本刀什么都没修）。这条按数量钉住"四条输出都接上了"；
+	// 它与上面那四条**按名**的断言不重复：名字全在但两张输出共用一个号，只有数量这条会红。
 	size_t writableCount = 0;
 	for (const auto& e : tmp)
 		if (e.writable)
 			++writableCount;
-	CHECK(writableCount == 3);
-	// 🔴 三条历史**成对存在**（hist / hist2 / hist_len）：shader 里两条矩共用同一个 `if` 块、
-	//   第六刀的 n 也在同一个块里读，少一张历史就没有可混的东西。节点体那侧的换代判据按
-	//   `kRtgiNrdHistNames` 三枚一起读，这张表少一条就是启动期"binding 名不在接口表里"（响亮）
-	//   —— 这条钉的是"别只加一条"。
+	CHECK(writableCount == 4);
+	// 🔴 四条历史**成对存在**（hist / hist2 / hist_len / hist_fast）：shader 里两条矩与两条帧数
+	//   计数共用同一个 `if` 块，少一张历史就没有可混的东西。节点体那侧的换代判据按
+	//   `kRtgiNrdHistNames` **四**枚一起读，这张表少一条就是启动期"binding 名不在接口表里"（响亮）
+	//   —— 这条钉的是"别只加一条"（M2 只加一条 = 有界来源但没有跨帧存档，界每帧重算）。
+	// ⚠ 判据吃的是**名字集合**而不是"以 g_history 开头计数"：后者会把 `g_historyFast` 记成一枚
+	//   而漏掉 `g_outFast`，两枚本来就一个读一个写，不是一套。
 	size_t historyCount = 0;
 	for (const auto& e : tmp)
-		if (e.name == "g_history" || e.name == "g_history2" || e.name == "g_historyLen")
+		if (e.name == "g_history" || e.name == "g_history2" || e.name == "g_historyLen"
+			|| e.name == "g_historyFast")
 			++historyCount;
-	CHECK(historyCount == 3);
+	CHECK(historyCount == 4);
 }
 
 TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚非空、按号升序") {
