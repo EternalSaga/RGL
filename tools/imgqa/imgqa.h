@@ -57,6 +57,10 @@
 
 namespace RGL::imgqa {
 
+/// 定义在 `cli.h`（绑定 SubcommandSpec 的解析结果，默认值的唯一真相源）。这里只需要**引用**，
+/// 所以只前向声明，不把 CLI 注册表拉进每个 include `imgqa.h` 的 TU。
+class Args;
+
 /// 工程根目录（编译期注入 RGL_SOURCE_DIR；= 找 build/rgl、configs、rgl 源码的位置）。
 const std::string& projectRoot();
 
@@ -1796,6 +1800,18 @@ int cmdDiffStruct(const std::string& aPath, const std::string& bPath,
  */
 int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius, double tau,
     int top, const std::string& jsonPath);
+
+// ═══════════════════════════════════════ 材质区域标签图（regions）
+//
+// 判据本体 = 「湿面那块」「门洞那块」这类区域**从哪来**：objectID 附件 → glb 材质名 → 规则表
+// （`tools/imgqa/data/regions.lua`）→ CV_16UC1 标签图 + JSON 图例 + 彩色 PNG。本轮**不出画质
+// 指标**（区域量具 `region_metric.{h,cpp}` 是它的下一个消费者）。口径、帧号纪律、结构线与两遍
+// 确定性自证的全文 → `regions.cpp` 头注释；分类口径 → `region_labels.h`。
+//
+// 与其余命令不同：它**直接吃 Args**（10 枚 flag 逐枚转成参数只会让 dispatch 变成第二份默认值
+// 现场，而注册表才是默认值的唯一真相源）。取值全走 `get/has/integer`，读未声明的 flag 由
+// `Args` 自己抛。
+int cmdRegions(const Args& P);
 
 }  // namespace RGL::imgqa
 

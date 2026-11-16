@@ -100,7 +100,7 @@ add_custom_target(copy_skybox ALL DEPENDS ${SKYBOX_OUTPUTS})
 # 来路分两种：`san_giuseppe`（出厂交付图）与 `band_e25_w0.6_i4000`（nm_rig 窄带图——其生成
 # 脚本 `git:tools/env_band_hdr.py` 已随图变体收敛刀②.2 `d117845` 删除，现**不可再生产**，故入库）。
 # `transparent_gi_dim.hdr` 不在本表：它由 `tools/qa_scenes.py` 现生成（可再生 ⟹ 不入库）。
-set(ENV_HDR_FILES san_giuseppe_bridge_4k.hdr band_e25_w0.6_i4000.hdr)
+set(ENV_HDR_FILES san_giuseppe_bridge_4k.hdr band_e25_w0.6_i4000.hdr night_sky_2k.hdr)
 set(ENV_HDR_SOURCES)
 foreach(hdr ${ENV_HDR_FILES})
     set(hdr_src "${PROJECT_SOURCE_DIR}/assets/env/${hdr}")

@@ -254,6 +254,9 @@ int dispatch(const std::string& cmd, const Args& P)
     // ⚠ 进这张表的前提 = 函数体**只有一句转发**；要判分支的（refuse / note 收位置参数）留在 if 里。
     // lambda 无捕获 ⟹ 转函数指针，与 kMeta 同型；`Args` 的取值接口全是 const，故按 const& 传。
     static const std::map<std::string, int (*)(const Args&)> kFlagCmd = {
+        // 唯一「一句转发」之外还要**整枚 Args** 的命令：它 10 枚 flag，逐枚转参数只会让这里
+        // 变成第二份默认值现场（注册表才是默认值的唯一真相源）。实现 → `regions.cpp`。
+        { "regions", cmdRegions },
         { "aa-coverage", +[](const Args& a) {
              return cmdAaCoverage(a.integer("--warm"), a.number("--feedback"),
                  a.has("--base-space"), a.number("--kernel"));

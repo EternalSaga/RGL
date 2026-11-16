@@ -200,8 +200,9 @@ std::map<std::string, MatAcc> mergeByMaterial(
 {
     std::map<std::string, MatAcc> byMat;
     for (const auto& [oid, a]: byOid) {
-        const bool known = static_cast<size_t>(oid) < prims.size();
-        const GlbPrim& g = known ? prims[static_cast<size_t>(oid)] : GlbPrim{};
+        // objectID = objectSlot + 1（见 material_attribution.h 的 oidInRange/oidSlot）。
+        const bool known = oidInRange(oid, prims.size());
+        const GlbPrim& g = known ? prims[oidSlot(oid)] : GlbPrim{};
         const std::string mat = known ? g.material : "unnamed#" + std::to_string(oid);
         MatAcc& m = byMat[mat];
         m.pixels += a.pixels;

@@ -57,6 +57,9 @@ add_executable(imgqa
     # `rtgi-hits` 的 spec 段（RTGI 批 2 刀 4b-1，同各段的拆法：主表 491 代码行撞 500，
     # 缝按仪器切）。
     cli_table_rtgi.cpp
+    # `regions` 的 spec 段（按材质分割的标签图 + 区域清单；同各段的拆法：主表贴着 500 行，
+    # 缝按仪器切）。
+    cli_table_regions.cpp
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
     analytic.cpp
@@ -68,6 +71,27 @@ add_executable(imgqa
     # 各自漂，而两个 p99 数字看着可比、其实不可比，且没有任何一条判据会红（AGENTS 哲学第 1 条）。
     # 泛化边界的全文 → `field_diff_metric.h` 头注「泛化的边界在哪」。
     field_diff_metric.cpp
+    # `region_metric.{h,cpp}` = **按区域**算面内细节（DCR）/ 低频结构噪声（32×32 块 std）/ 火点的
+    # 纯度量层（`temporal-tail` 这一族的判定层，下一轮要加的 `regions` 子命令是它的第一个消费者）。
+    # 拆出来的判据 = **生命周期阶段与输入类型**，不是行数余量：本层只吃「已有网格上的
+    # CV_32FC1/CV_64FC1 luma + CV_8UC1 掩膜」，不读盘、不解析容器、不启引擎、不认识任何一台仪器
+    # 的采集时序 ⟹ 它能被闭式自检直测（`selftest_regions.cpp`）。留在任何一台仪器的 TU 里，
+    # 「按区域」这套口径就只能靠那台仪器的实机跑才能验。
+    # ⚠ 本文件是这套口径在**仓库里的唯一承载**：出处是一次性 Python 脚手架（`/tmp` 下，会被清），
+    #   函数体旁标注了各自的出处；改公式必须重跑与 Python 的对拍，只跑自检不算。
+    region_metric.cpp
+    # `region_labels.{h,cpp}` = 「objectID 图 + glb primitive 表 + 规则表 → CV_16UC1 标签图 +
+    # 图例」的**纯度量层**（不读盘、不解析 glb、不起引擎；`imgqa regions` 是它的第一个消费者）。
+    # 拆出来的判据 = 输入/输出类型与改动原因：这里改的是「分类语义 / 覆盖率口径 / 色板 / JSON
+    # 形状」，与「跑哪台引擎、哪个位姿、产物落哪」是两条缝（后者住 `regions.cpp`）。
+    # 材质名不在这里产生：objectID → 名字只准有 `material_attribution.cpp` 那一份（AGENTS 哲学
+    # 第 1 条：两份 glb 解析 = 给同名不同物开两条访问路径）。
+    region_labels.cpp
+    # 内容指纹工具（不属于任何一台仪器）：`imgqa regions` 的图例 JSON 要写「这份标签是按**哪一份
+    # glb** 算的」，把这步留给 shell 的 `sha256sum` = 工具交出的产物自己不完整。既有判据不需要它
+    #（此前的逐位对账全在图字节层）。已知答案自检不通过时调用方直接拒产产物；常数表按定义生成
+    # 而非手抄，理由与核对锚 → `sha256.h` 头注。
+    sha256.cpp
     # `plane_reconstruct.{h,cpp}` = **「像素 ↔ 一个已知平面上的世界点」重建的唯一口径层**。
     # 拆出来的缝 = 接收面方向：`shadow-swim-flat` 吃水平面 y=0、`shadow-swim-wall` 吃竖直面，
     # 两者要的是同一个算子（重投影 / 局部坐标 / 沿平面挪再投回目标网格 / 像素中心约定）。
@@ -299,6 +323,12 @@ add_executable(imgqa
     # / 第 15 枚配置门（rtgi.nrd_external）/ 挂号，全部闭式不启引擎。入口 `checkRtgiDollyAll`
     # 挂在 `checkRtgiMotionAll` 体内（`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
     selftest_rtgi_dolly.cpp
+    # `region_metric.{h,cpp}` 按区域量具的自检段（五条自证：已知模糊的阳性锚点 / 两档噪声下 DCR
+    # 稳住而噪声列必须看见 / 同图重算逐字节相同 / 空掩膜与「区域太小」不可判（含五条前提守卫各
+    # 一条抛）/ 跨网格与换档参数真的生效）。入口 `checkRegionsAll` 挂在 `testSmearPhiChain` 体内
+    # （尾族的读数层跟着尾族排；`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
+    # 全部闭式：合成图（三种频率的正弦 + 阶跃 + 已知幅度噪声）直打算子，不读盘、不启引擎。
+    selftest_regions.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -393,6 +423,15 @@ add_executable(imgqa
     temporal_homography.cpp
     temporal_yaw_remap.cpp
     material_attribution.cpp
+    # `imgqa regions` 的**仪器层**（交付配置副本 + 开 picking 例外门 + RPC 钉机位并读回 + 绝对锚
+    # 采一张 object_id + 落三件产物 + 两遍确定性对账 + 退出码）。缝 = 生命周期阶段：分类口径在
+    # `region_labels.cpp`、glb 解析在 `material_attribution.cpp`（一份，不在这里重写）、**表的列**
+    # 在 `regions_report.cpp`；本文件只管「起不起得来、读没读到盘、产物落哪、红不红」。
+    # 🔴 拆成两刀的触发点照实记：拆之前本文件 451 代码行（工具侧上限 500 = `tools/checks/config.py`
+    #   的 `TOOL_FILE_THRESHOLD`）已贴墙，而下一轮要往报告面加「按区域出画质指标」的列——那是
+    #   「口径」那一侧的改动，与采集无关。缝按职责（表的列 vs 引擎生命周期），不是给文件找空位。
+    regions.cpp
+    regions_report.cpp
     aa_coverage.cpp
     # 批 N6d 步 0：软影滤波轴量具（交付配置五臂 + 太阳角敏感度）。另立 TU 的理由同 aa_coverage：
     # 判据本体（度量口径 + 三条判决线的阈值理由）与 CLI/引擎生命周期不是同一条改动缝。

@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1369
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1426
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -387,5 +387,13 @@ void checkEdgeProfileAll(Checker& c);
 // Δ **逐位恰 0**；阴性锚 = 已知核再糊一刀 ⟹ 宽度单调变大；再加四格守卫的抛、不可测留 NaN 不补 0、
 // 逐帧再平均不是池化、`-h` 文本与窗口常量逐枚对账。全部闭式不启引擎。
 void checkEdgeSharpnessAll(Checker& c);
+
+// —— `region_metric.*`（**按区域**算面内细节 DCR / 低频噪声 blockStd / 火点的纯度量层）——
+// 名字同样是 `check...`：挂在 `testSmearPhiChain` 体内（`temporal-tail` 那一族的断言排在该族尾部；
+// `cmdSelftest` 已正好 120 代码行上限，先例 = `checkRtgiMotionAll` / `checkGiAbAll`）。
+// 缝 = 被测层：这一层的坏了会影响**所有**按区域量细节的读数（下一轮要加的 `regions` 子命令与将来的
+// 尾族表），而它与任何一台仪器的采集时序无关。五条自证（阳性锚点 / 不量噪声 / 恒等 / 不可判 /
+// 跨网格）+ 五条前提守卫，全部闭式不启引擎，逐条与变异红线见其 TU 头注。
+void checkRegionsAll(Checker& c);
 
 }  // namespace RGL::imgqa
