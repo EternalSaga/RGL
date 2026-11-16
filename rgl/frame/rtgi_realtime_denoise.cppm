@@ -69,20 +69,21 @@ namespace RGL {
 namespace {
 
 /**
- * à-trous 第 `round` 轮的**三枚输入读哪三张图**（纯决定，不发 Vulkan 调用）。
+ * à-trous 第 `round` 轮的**四枚输入读哪四张图**（纯决定，不发 Vulkan 调用）。
  *
  * ## 为什么这是一条缝（抽函数的判据 = 职责，不是"构造函数太长了"）
  *
- * 构造函数的工作是「烘 shader object + 填 push + 发 dispatch」；而「这一轮到底读哪三张图」是
+ * 构造函数的工作是「烘 shader object + 填 push + 发 dispatch」；而「这一轮到底读哪几张图」是
  * **另一个问题**，它有自己的一条不变式与一种独立的失效形态：
- *  ① 不变式 = 三枚**同进同退**（门开就三枚一起换到 nrd 尾的图上，门关就三枚一起留在旧图上）。
- *     第三刀之前这条不变式是**断的**（m1 换、m2 不换），症状不是崩溃而是白墙逐像素 p99
+ *  ① 不变式 = 前三枚**同进同退**（门开就三枚一起换到 nrd 尾的图上，门关就三枚一起留在旧图上），
+ *     第四枚 `len` 只在门开**存在**（门关 = 空串，见下面那条）。第三刀之前这条不变式是**断的**
+ *     （m1 换、m2 不换），症状不是崩溃而是白墙逐像素 p99
  *     0.789→1.598——à-trous 算 `var = max(0, m2 − m1²)`，两条矩来自不同口径。摊在构造函数里
  *     的三个分元算子**表达不了**"必须一起"，收成一个函数的三个返回值才表达得了。
  *  ② 失效形态 = 绑错图。不响亮：描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默。
  *     （第四刀起"绑错规格档"这一类**结构性消失**了，见下面 m2 那一条。）
  *
- * ## 三枚各自的口径
+ * ## 四枚各自的口径
  *
  *  - `m1`：门关 = `rtgi_fixed`（生产段一阶矩，rgba16f）；门开 = `rtgi_nrd_accum`（temporal 的
  *    一阶矩输出）。⚠ 不是 pack 的 radiance——空间滤波要吃**已经过时域复用**的那一份（与
@@ -99,19 +100,26 @@ namespace {
  *    `rtgi_nrd_accum`（**与 m1 同图**）：shader 用 m1 算中心亮度 `lumaC`、用 prev 取中心/邻居
  *    颜色 `cQ`，中心 tap 的亮度项是 `exp(-(luma(cQ)-lumaC)²/2σ²)`；只换 m1 不换 prev 会让中心
  *    tap 被一个本不该存在的亮度差压掉 ⟹ 整图变暗（实测 p50 58.5→33.4）。
+ *  - `len`（2026-11-16 本刀新增）：σ_l 的逐像素历史长度 `A`，**唯一取值入口 =
+ *    `render_graph.cppm::rtgiAtrousLenName`**（门关返回空串）。它不在"三枚同进同退"那条不变式
+ *    里——它**是**那条不变式的第四个成员：门开读 temporal 的第三条输出，门关连那张图都没有
+ *    （`:decorate_rtgi_nrd` 整段不落地）⟹ 节点体只能把描述符**别名**到本轮 `g_m1`（理由与
+ *    自证见 `ensureAtrousInputSlots` 里那条 🔴）。
  */
 struct AtrousInputNames {
 	std::string_view m1;
 	std::string_view m2;
 	std::string_view prev;
+	std::string_view len;   ///< `g_len`（σ_l 的逐像素历史长度）；**空 = 本档不吃这张图**（门关）
 };
 
 /** 上面三条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。 */
 constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape) {
 	if (!nrdShape)
-		return {kRtgiFixedName, kRtgiFixed2Name, stagePrevName};
+		return {kRtgiFixedName, kRtgiFixed2Name, stagePrevName, {}};
 	return {kRtgiNrdAccumName, kRtgiNrdAccum2Name,
-		stagePrevName == kRtgiFixedName ? kRtgiNrdAccumName : stagePrevName};
+		stagePrevName == kRtgiFixedName ? kRtgiNrdAccumName : stagePrevName,
+		rtgiAtrousLenName(nrdShape)};
 }
 
 /**
@@ -163,30 +171,31 @@ constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
 }
 
 /**
- * `rtgi_atrous.comp.slang` 那枚 push 字段 `lumaSigmaCalibrated` 的**唯一决定点**（σ_l 尺度标定，
- * 2026-11-16）。
+ * `rtgi_atrous.comp.slang` 那枚 push 字段 `lumaSigmaCalibrated` 的**唯一决定点**之一
+ * （σ_l 的逐像素尺度档，2026-11-16；另一半 = `render_graph.cppm::rtgiAtrousLenName`）。
  *
- * ## 为什么"吃哪一枚常数"也要抽成函数（判据 = 职责，不是"成员多一个"）
+ * ## 为什么"吃不吃 1/√A"也要抽成函数（判据 = 职责，不是"成员多一个"）
  *
- * 亮度边缘停止项是 `exp(-ΔL² / 2σ_l²)`，`σ_l = K·sqrt(var)`，而 `var = max(0, m2 − m1²)`。
- * 时域链喂给它的那两条矩（ReSTIR 相关样本）算出来的 `sqrt(var)` **系统性偏长约 4 倍**：
- * 量到的是单样本 σ_s，而喂进来的 m1 已过完
- * 时域 EMA、残余只剩 `sqrt(α/(2−α))·σ_s ≈ 0.23σ_s` ⟹ 推导 + 实测 `median(k·σ/grad) ≥ 4`
- * 见 `docs/nrd_shape_plan.md` §6.1.0.9 的逐轮 scale 诊断）。所以"σ_l 该乘多少"跟着的是
- * **矩的口径**，而矩的口径正是上面 `atrousInputNames` 按 `nrdShape` 换掉的三枚输入：
- * 门开读 `rtgi_nrd_accum/accum2`（ReSTIR 那两条矩），门关读 `rtgi_fixed/fixed2`（另一条口径，
- * 这一批量具没量过它）。判点因此**只有门这一个自变量**——写进 shader 就变成"两档共用一个常数"，
- * 拆成配置键就变成"每次跑图都可以商量的调参"，两者都不是这件事的形态。
+ * 亮度边缘停止项是 `exp(-ΔL² / 2σ_l²)`，`σ_l = K·sqrt(var)·尺度`，`var = max(0, m2 − m1²)`。
+ * 该乘的那个**尺度**不是调出来的：`sqrt(var)` 量的是单样本 σ_s，而喂进来的 `m1` 已过完 A 帧时域
+ * 复用、残余只剩 `σ_s/√A` ⟹ 尺度就该是 `1/√A`，A 逐像素读 `rtgi_nrd_len.r`（推导全文在
+ * `rtgi_atrous.comp.slang` 那枚常数处与 `docs/nrd_shape_plan.md` §6.1.0.18）。
+ * 于是"吃不吃它"跟着的是**矩与历史长度的口径**，而这套口径正是上面 `atrousInputNames` 按
+ * `nrdShape` 换掉的那几枚输入：门开读 `rtgi_nrd_accum/accum2/len`（同一条 temporal 的三个输出），
+ * 门关读 `rtgi_fixed/fixed2`（另一条口径，且**没有**逐像素历史长度这张图）。判点因此**只有门
+ * 这一个自变量**——写进 shader 就变成"两档共用一个判据"，拆成配置键就变成"每次跑图都可以商量的
+ * 调参"，两者都不是这件事的形态。
  *
- * 🔴 **门必须排在最前**（`!nrdShape` 直接 return false）：这一行就是"legacy 尾与出厂档恒吃
- *    shader 里的 1.0"唯一的机器可验落点，与 `atrousRoundIsCopyOnly` 同一条纪律；三枚门关逐位锚
- *    在运行时守这件事，源树锚（`tests/test_restir_gi.cppm`）在改代码时守这件事。
- * 🔴 **不许在这里读配置**：0.25 = 1/4 由上面那个偏差算出来（标定），不是调出来的（扫参）。
- *    开成旋钮 = 把"这把尺子准不准"重新变成可选档，而 §6.1.0.16 的四档扫描只用来**确认方向**，
- *    不用来挑数。
- * ⚠ 轮次不是它的自变量：门开档真滤波的那 `kRtgiNrdAtrousRounds` 轮吃的是**同一个** var 口径，
- *    标定要么整条尾一起吃，要么都不吃；按轮分档 = 尺度在轮次之间漂移（画面上只是"某一轮糊一点"，
- *    正是最难归因那一类）。
+ * 🔴 **门必须排在最前**（`!nrdShape` 直接 return false）：这一行与 `rtgiAtrousLenName` 的空串
+ *    合起来是"legacy 尾与出厂档尺度恒 1.0、且一次都不碰 `g_len`"唯一的机器可验落点，与
+ *    `atrousRoundIsCopyOnly` 同一条纪律；三枚门关逐位锚在运行时守这件事，源树锚
+ *    （`tests/test_restir_gi.cppm`）在改代码时守这件事。
+ * 🔴 **不许在这里读配置**：尺度是**推**出来的（`1/√A`），不是扫出来的。开成旋钮 = 把"这把尺子
+ *    准不准"重新变成可选档。上一批那个全局 0.25 已由本式取代并**删除**（留两份真相 = 同一个
+ *    物理量两个数）。
+ * ⚠ 轮次不是它的自变量：门开档真滤波的那 `kRtgiNrdAtrousRounds` 轮吃的是**同一个** var 口径与
+ *    同一张 len 图，尺度要么整条尾一起吃，要么都不吃；按轮分档 = 尺度在轮次之间漂移（画面上只是
+ *    "某一轮糊一点"，正是最难归因那一类）。
  */
 constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
 	if (!nrdShape)
@@ -210,10 +219,10 @@ constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
  * @throw std::runtime_error 任一枚 ensure 失败（消息点名是哪一张图、哪一枚 binding）
  */
 struct AtrousInputSlots {
-	std::array<uint32_t, 3> sampled{};  ///< {g_m1, g_m2, g_prev}
+	std::array<uint32_t, 4> sampled{};  ///< {g_m1, g_m2, g_prev, g_len}
 };
 
-/** 按 `atrousInputNames` 给的三张图领 SAMPLED_IMAGE 堆槽（不做任何选择，选择全在上面那个函数）。 */
+/** 按 `atrousInputNames` 给的几张图领 SAMPLED_IMAGE 堆槽（不做任何选择，选择全在上面那个函数）。 */
 AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D renderExtent,
 		const AtrousInputNames& names) {
 	AtrousInputSlots out;
@@ -232,6 +241,24 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 		refuseRtgiRealtime(fmt::format("{} RT 采样槽失败（à-trous 的 g_m2）：{}", names.m2,
 			m2Target.error().describe()));
 	out.sampled[1] = m2Target->sampled;
+	// g_len（σ_l 的逐像素历史长度，2026-11-16 本刀）。🔴 **门关不领新槽、别名本轮的 g_m1**：
+	// SPV 无条件声明了 binding 6，mapping 就必须覆盖它（少一条 = 采样一枚从未写入的描述符，
+	// VVL 当场红），而门关档那一枚 push 位恒 0 ⟹ shader 根本不会 `Load` 它，"指哪张"不影响
+	// 一个字节。为什么别名到 g_m1 而不是随便挑一张：**同规格**（g_m1 与 `rtgi_nrd_len` 都是
+	// signal 档 rgba16f 半分辨率，见 `:contracts` 的 `kRtgiNrdLenName` 声明处）⟹ 这枚描述符
+	// 在类型、维度、尺寸上都自洽，"顺手挑一张"则会多一个失败自由度（选到 moment 档 =
+	// 视图格式与 shader 的 float4 采样不符，而它只在门关档发生 ⟹ 出厂档当场红，白付一次启动）。
+	// ⚠ 门关档 `rtgi_nrd_len` 这张附件**根本不存在**（`:decorate_rtgi_nrd` 整段不落地），
+	//   所以"按名领槽"这条路在门关走不通——判点 = `rtgiAtrousLenName` 的空串（源树锚 ①）。
+	if (names.len.empty())
+		out.sampled[3] = out.sampled[0];
+	else {
+		auto lenTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, names.len);
+		if (!lenTarget)
+			refuseRtgiRealtime(fmt::format("{} RT 采样槽失败（à-trous 的 g_len）：{}", names.len,
+				lenTarget.error().describe()));
+		out.sampled[3] = lenTarget->sampled;
+	}
 	return out;
 }
 
@@ -262,7 +289,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
 
-	// ── 输入：一阶矩 / 二阶矩 / 上一轮（三枚**一个决定**，见 `ensureAtrousInputSlots`）──
+	// ── 输入：一阶矩 / 二阶矩 / 上一轮 / 历史长度（四枚**一个决定**，见 `ensureAtrousInputSlots`）──
 	// 🔴 绑错的形态是**内容**差一项：门开却读了 fixed ⟹ 整条 NRD 尾白跑，画面与门关逐位相同、
 	//   没有任何一条断言会红。（⚠ 别说"格式不符会被 `checkSpec` 咬住"——`checkSpec` 只比
 	//   **描述符项数**，格式失配在 RT 缓存那一侧是**重建**：每帧 ping-pong + generation 每帧变。
@@ -276,6 +303,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	const uint32_t m1Slot = inputs.sampled[0];
 	const uint32_t m2Slot = inputs.sampled[1];
 	const uint32_t prevSlot = inputs.sampled[2];
+	const uint32_t lenSlot = inputs.sampled[3];   // 门关 = m1Slot 的别名（见 ensureAtrousInputSlots）
 
 	// ── 输出：本轮中间图 / diffuse（storage 槽给 g_out，采样槽留给下一轮/消费者）──
 	// ensure 走与执行器逐帧装配同规格的共享函数（rtgiStorageSpec 那一条纪律），storage 槽
@@ -287,7 +315,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	const uint32_t outSlot = outTarget->storage;
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真声明的 6 条。`import scene` 只用了 octDecode（纯函数），sceneHeader 等
+	// 只映射 SPV 真声明的 7 条。`import scene` 只用了 octDecode（纯函数），sceneHeader 等
 	// ConstantBuffer 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同另两个类的理由）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_m1", HeapSlot{m1Slot}},
@@ -296,6 +324,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_prev", HeapSlot{prevSlot}},
 		{"g_out", HeapSlot{outSlot}},
+		{"g_len", HeapSlot{lenSlot}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_atrous.comp.spv", bindings,
@@ -303,14 +332,17 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: realtime atrous{} half-res {}x{} / workgroup 8x8 / step {}"
-			"（m1 {} / m2 {} / prev {} → out {} storage slot {}；方差引导边缘停止；"
+			"（m1 {} / m2 {} / prev {}{} → out {} storage slot {}；方差引导边缘停止；"
 			"本 pass 自身不读历史，但门开档第 0 轮的**输出**跨帧：outAlphaViewZ={} ⟹ 0 = `.a` 写"
 			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_nrd_commit 的源 = "
 			"下一帧 temporal 的颜色历史，递归历史见 docs/denoiser_mechanism_spec.md §2）；"
 			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）；"
-			"σ_l 标定档 lumaSigmaCalibrated={}（0 = K 1.0，legacy 尾/出厂档；1 = K 0.25，nrd 尾）",
+			"σ_l 尺度档 lumaSigmaCalibrated={}（0 = 尺度恒 1.0 且**不读** g_len，legacy 尾/出厂档；"
+			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）",
 			round, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
+			names.len.empty() ? fmt::format(" / g_len 别名 g_m1（{}，门关不读）", names.m1)
+			                  : fmt::format(" / len {}", names.len),
 			stage.outName, outSlot, outAlphaViewZ, copyOnly,
 			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated);
 }

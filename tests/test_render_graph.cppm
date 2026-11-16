@@ -3294,11 +3294,17 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		CHECK(inputIndexOf(atrous, std::string{kRtgiNrdAccum2Name}) != static_cast<size_t>(-1));
 		CHECK(inputIndexOf(atrous, std::string{kRtgiFixed2Name}) == static_cast<size_t>(-1));
 		CHECK(atrous.outputs[0].attachment == std::string{stage.outName});
-		// 🔴 输入**条数**也不变：round 0 的 `g_prev` 仍是 `rtgi_fixed` 而图侧**不重复声明**它
-		// （pack 已把它转成 SRO，此后无人写它）。这里钉条数而不是钉"fixed 一定不在"——
-		// 多声明一条 fixed 不改变正确性，只多一条 barrier，不值得为它把本用例变脆。
-		CHECK(atrous.inputs.size() ==
-			restirOff.passes[passIndexOf(restirOff, stage.passName)].inputs.size());
+		// 🔴 输入**条数**：门开比门关**恰多一条**，而多出来的那条必须是 `rtgi_nrd_len`
+		// （2026-11-16 σ_l 逐像素尺度那一刀）。这条以前钉的是"两边相等"（门开只换名、不加边），
+		// 本刀之后它恒假 —— 改判"恰多一条 + 多的那条是谁"而不是松成 `>=`：只钉条数会让
+		// "顺手多挂一条别的边"也过，只钉名字会让"每轮挂两条 len"也过。
+		// round 0 的 `g_prev` 仍是 `rtgi_fixed` 而图侧**不重复声明**它（pack 已把它转成 SRO，
+		// 此后无人写它）——那条豁免与本刀无关，仍然成立。
+		const auto& offAtrous = restirOff.passes[passIndexOf(restirOff, stage.passName)];
+		CHECK(atrous.inputs.size() == offAtrous.inputs.size() + 1);
+		CHECK(inputIndexOf(atrous, std::string{kRtgiNrdLenName}) != static_cast<size_t>(-1));
+		// 反向半边：门关**一条都不许有**（那张附件在门关档根本不申报，发边 = 引用未申报附件）。
+		CHECK(inputIndexOf(offAtrous, std::string{kRtgiNrdLenName}) == static_cast<size_t>(-1));
 	}
 	{
 		const auto& up = on.passes[upIdx];

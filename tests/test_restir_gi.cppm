@@ -4421,8 +4421,15 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(graph.find("decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,")
 		!= std::string::npos);
 	// 附件/插 pass 的按臂判据仍是 `skyNee && !restir`（第 5 刀立的），本刀没动它。
+	// ⚠ 2026-11-16 这条判据所在的整段**附件申报**搬进了 `render_graph:decorate_rtgi_attach`
+	//   分区（缝 = "申报资源"与"接线 pass"两条职责，触发点 = 宿主文件 495/500 代码行贴线）；
+	//   判文本的那一行本身一字未改，只是换了个文件——所以这里改的是**读取路径**，不是判据。
+	//   同一份文本里**还有一条**判点（下面 ⑤ 的 `nrdTail` 折点）留在原分区，故分两个变量读，
+	//   别把两条判据挤到同一个文件里读：那会让"搬家搬错文件"这种现场恰好被绿掉。
+	const std::string decoAttach = stripComments(
+		readRepoFile("rgl/render_graph_decorate_rtgi_attach.cppm"));
+	CHECK(decoAttach.find("if (skyNee && !restir)") != std::string::npos);
 	const std::string deco = stripComments(readRepoFile("rgl/render_graph_decorate_rtgi.cppm"));
-	CHECK(deco.find("if (skyNee && !restir)") != std::string::npos);
 
 	// ⑤ NRD 形状尾（门 `rtgi.nrd_shape`）接进图之后的**三处接线**必须同时在：本门的验收判据是
 	// "不接滤波时逐位不变"，而那条锚只有在**蕴含判点 + 图侧折点 + 装配侧折点**三处都成立时
@@ -5053,37 +5060,75 @@ TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / �
 		"最后一轮不再是 rtgi_diffuse 的写者（拷贝档也得有人写交付图）");
 }
 
-// ── NRD 自研尾的 **σ_l 尺度标定**（2026-11-16）源树契约 ─────────────────────────────────
+// ── NRD 自研尾的 **σ_l 逐像素尺度（1/√A）**（2026-11-16）源树契约 ───────────────────────────
 //
 // ## 为什么这也是一条源树对账
-// 被测的事实是「**legacy 尾与出厂档恒吃 K=1.0，只有 nrd 尾吃标定档 0.25**」。它没有单帧可判的
-// 数值特征（门关档那一枚 push 位恒 0，画面上什么都不变，像素锚只会绿——而绿恰恰证明不了"以后
-// 也绿"），而门开那条交付路径**没有逐位锚**（§6.1.0.15 起就记着这条既有缺口）。所以判点只能落在
-// 源树上，钉三件事：①决定点的**门在第一行**（"legacy 恒 1.0"唯一的机器落点，同 M3 那条纪律）；
-// ②shader 侧的 σ_l **必须经 push 选档**、不许直接乘某枚常数（否则决定点成了没人消费的装饰）；
-// ③两档常数**各就各位且值对**（0.25 = 1/4 由 var 偏大 ~4 倍算出来，改它的人必须看见自己在改什么）。
-// 先例 = 上面「nrd 尾 M3 缩核源树契约」与「递归历史源树契约」。
-TEST_CASE("nrd 尾 σ_l 尺度标定源树契约：档位只吃门 / shader 经 push 选档 / 两档常数各就各位") {
+// 被测的事实是「**nrd 尾的 σ_l 尺度 = 逐像素 `1/√max(A,1)`，A 读 `rtgi_nrd_len.r`；legacy 尾与
+// 出厂档尺度恒 1.0 且一次都不碰那张图**」。它没有单帧可判的数值特征（门关那一枚 push 位恒 0，
+// 画面上什么都不变，像素锚只会绿——而绿证明不了"以后也绿"），门开那条交付路径又**没有逐位锚**
+// （§6.1.0.15 起就记着这条既有缺口），所以判点落在源树上，钉五件事：
+// ① 两侧决定点**都只认门**：`rtgiAtrousLenName`（图边 + 领不领槽）与 `atrousLumaSigmaCalibrated`
+//    （push 位）各自第一行就是 `if (!nrdShape)`；节点体在门关把描述符**别名**到本轮 `g_m1`
+//    （SPV 无条件声明 binding 6，mapping 必须覆盖它），装饰器在门关**不发**那条读边；
+// ② 尺度**来自 A**：`g_len` 的 `.r` 进 `1.0 / sqrt(max(…, 1.0))`，且 `sigmaL` 吃这个尺度；
+// ③ **A=1 退化成 1.0**：尺度式里 clamp 的下界是字面 `1.0`（`1/√max(1,1)` 逐位 = 门关档的尺度），
+//    且门关档的尺度变量初值就是 `1.0`；
+// ④ **legacy 不读 len**：全文只有一处 `g_len.Load`，而它在 push 位的 `if` **之后**、中间不跨 `}`；
+// ⑤ **0.25 不许回来**：`kSigmaLumaKCalib` 与 `0.25` 在剥注释的 shader 全文里都不许在场
+//    （上一批的全局标定值已被 ② 取代，留着 = 同一个物理量两份真相，项目哲学第 1 条）。
+// 先例 = 上面「nrd 尾 M3 缩核源树契约」与「递归历史源树契约」；上一批（全局 0.25）的同名锚见
+// git 里的「σ_l 尺度标定源树契约」。
+TEST_CASE("nrd 尾 σ_l 逐像素 1/√A 源树契约：门只认门 / 尺度来自 A / A=1 退化 1.0 / 门关不读 len / 0.25 不回来") {
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
-	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
+	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
 	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
 	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
 
-	// ① 决定点：**门是第一行**，且**不吃轮次、不吃配置**（自变量只有一枚 nrdShape）。
+	// ①a **图边/领槽**那一侧的决定点：门关返回空串，门开只准返回那一枚契约常量。
+	const std::string lenFn = functionBody(graph, "rtgiAtrousLenName(bool nrdShape)");
+	REQUIRE_MESSAGE(!lenFn.empty(), "切不到 rtgiAtrousLenName 的函数体");
+	const size_t lenGate = lenFn.find("if (!nrdShape)");
+	const bool lenGateFirst = lenGate != std::string::npos && lenGate < lenFn.find("return");
+	CHECK_MESSAGE(lenGateFirst,
+		"len 决定点的门不再是第一道（= 门关会去领一张根本不存在的图 / 挂一条没人申报的附件的边）："
+		<< lenFn);
+	CHECK_MESSAGE(lineWithToken(lenFn, "return {};").find("return {};") != std::string::npos,
+		"门关不再返回空串（空串 = 装饰器不发边 + 节点体别名到 g_m1，两边都靠它）");
+	CHECK_MESSAGE(lineWithToken(lenFn, "return kRtgiNrdLenName;").find("kRtgiNrdLenName")
+			!= std::string::npos,
+		"门开不再指 `rtgi_nrd_len` 这枚契约常量（换成别的名字 = 与写者 rtgi_nrd_temporal 脱钩）");
+
+	// ①b **push 位**那一侧的决定点：门在第一行、不吃轮次、不吃配置。
 	const std::string kFn = functionBody(dn, "bool atrousLumaSigmaCalibrated(bool nrdShape)");
 	REQUIRE_MESSAGE(!kFn.empty(), "切不到 atrousLumaSigmaCalibrated 的函数体");
-	// 先收成一个 bool 再断言：doctest 的表达式分解**接不住** `Result && bool`（实测
-	// `static_assert: Expression Too Complex`），与上面 M3 锚同一条写法。
 	const size_t gateAt = kFn.find("if (!nrdShape)");
 	const bool gateFirst = gateAt != std::string::npos && gateAt < kFn.find("return true");
 	CHECK_MESSAGE(gateFirst,
-		"legacy 尾的门不再是第一道（= 出厂档/legacy 尾会被卷进 σ_l 标定，门关逐位不变的前提没了）："
+		"legacy 尾的门不再是第一道（= 出厂档/legacy 尾会被卷进 1/√A，门关逐位不变的前提没了）："
 		<< kFn);
-	// 🔴 反向半边：档位**不许按轮分**（同一枚 var 口径要么整条尾一起标定，要么都不标）。
+	// 🔴 反向半边：尺度**不许按轮分**（同一枚 var/len 口径要么整条尾一起吃，要么都不吃）。
 	CHECK_MESSAGE(kFn.find("round") == std::string::npos,
-		"σ_l 档位判点吃了轮次（= 尺度在轮次之间漂移，而画面上只是「某一轮糊一点」）：" << kFn);
+		"σ_l 尺度判点吃了轮次（= 尺度在轮次之间漂移，而画面上只是「某一轮糊一点」）：" << kFn);
 
-	// ② 决定值真的走满两条路：构造期记进成员、record 抄进 push。
+	// ①c 两侧各自兑现：门关 = 节点体别名、装饰器不发边。
+	const std::string slotsFn = functionBody(dn, "AtrousInputSlots ensureAtrousInputSlots(");
+	REQUIRE_MESSAGE(!slotsFn.empty(), "切不到 ensureAtrousInputSlots 的函数体");
+	const size_t aliasAt = slotsFn.find("names.len.empty()");
+	const size_t aliasTo = slotsFn.find("out.sampled[3] = out.sampled[0]");
+	const bool aliasOk = aliasAt != std::string::npos && aliasTo > aliasAt
+		&& slotsFn.substr(aliasAt, aliasTo - aliasAt).find("else") == std::string::npos;
+	CHECK_MESSAGE(aliasOk,
+		"门关不再把 g_len 别名到本轮 g_m1（SPV 声明了 binding 6，mapping 少一条 = 采样未写入的描述符）");
+	CHECK_MESSAGE(functionBody(dn, "AtrousInputSlots ensureAtrousInputSlots(")
+			.find("ensureRtgiAtrousSlot(rtCache, renderExtent, names.len)") != std::string::npos,
+		"门开不再按名领 `rtgi_nrd_len` 的采样槽（决定点成了没人消费的装饰）");
+	CHECK_MESSAGE(functionBody(deco, "RgPassDesc rtgiAtrousPassDesc(")
+			.find("if (!lenName.empty())") != std::string::npos,
+		"装饰器不再按空串决定发不发那条读边（门关发边 = 引用未申报的附件）");
 	CHECK_MESSAGE(lineWithToken(dn, "lumaSigmaCalibrated = atrousLumaSigmaCalibrated(")
 			.find("nrdShape") != std::string::npos,
 		"构造期不再由决定点定 σ_l 档位（成员成了可被随手改写的数）");
@@ -5091,20 +5136,50 @@ TEST_CASE("nrd 尾 σ_l 尺度标定源树契约：档位只吃门 / shader 经 
 			!= std::string::npos,
 		"record 不再把决定值填进 push（决定点成了没人消费的装饰）");
 
-	// ③ shader 侧：两档常数各就各位、值对；σ_l **经 push 选档**而不是直接乘某枚常数。
+	// ② 尺度**来自 A**：`g_len.r` → `1.0 / sqrt(max(…, 1.0))` → `sigmaL` 吃它。
+	const std::string scale = lineWithToken(atrous, "lumaSigmaScale = 1.0 / sqrt(");
+	REQUIRE_MESSAGE(!scale.empty(),
+		"读不到 σ_l 尺度式那一行（`1.0 / sqrt(max(g_len…))`；判据在空串上恒真，必须点名）");
+	const bool scaleFromLen = scale.find("g_len.Load(") != std::string::npos
+		&& scale.find(".r") != std::string::npos && scale.find("max(") != std::string::npos;
+	CHECK_MESSAGE(scaleFromLen,
+		"σ_l 的尺度不再吃 `g_len` 的 `.r`（逐像素历史长度被换成了某个常数/别的图）：" << scale);
+	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("lumaSigmaScale") != std::string::npos,
+		"σ_l 不再乘尺度（上面那行成了死代码，而 SPV 与锚都不会红）");
+	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("kSigmaLumaKLegacy")
+			!= std::string::npos,
+		"σ_l 丢了基准系数 K（legacy 档 = K·sqrt(var)，K 不在场等于同时改了两档）");
+
+	// ③ **A=1 退化成 1.0**：clamp 下界是字面 1.0，且门关档初值 1.0。
+	CHECK_MESSAGE(scale.find(", 1.0)") != std::string::npos,
+		"尺度不再 clamp 到 1（天空格写者那边写 0 ⟹ 1/√0 = inf ⟹ 权重全塌成 1 = 整幅无差别糊掉）："
+		<< scale);
+	CHECK_MESSAGE(lineWithToken(atrous, "float lumaSigmaScale =").find("= 1.0;")
+			!= std::string::npos,
+		"门关档的尺度初值不再是 1.0（legacy 尾与出厂档的 σ_l 被改了，三枚门关逐位锚的前提没了）");
+
+	// ④ **legacy 不读 len**：全文只有一处 `g_len.Load`，且它被 push 位看着。
+	size_t loads = 0;
+	for (size_t at = atrous.find("g_len.Load"); at != std::string::npos; at = atrous.find("g_len.Load", at + 1))
+		++loads;
+	CHECK_MESSAGE(loads == 1,
+		"`g_len.Load` 在 shader 里出现了 " << loads << " 处（应当恰一处，且被下面那个门看着）");
+	const size_t gateUse = atrous.find("if (push.lumaSigmaCalibrated != 0u)");
+	const size_t loadAt = atrous.find("g_len.Load");
+	const bool gated = gateUse != std::string::npos && loadAt > gateUse
+		&& atrous.substr(gateUse, loadAt - gateUse).find('}') == std::string::npos;
+	CHECK_MESSAGE(gated,
+		"读 `g_len` 不再被那枚 push 位挡在第一行之后（门关档那张图不存在，读它 = 读本轮 g_m1 自己）");
+
+	// ⑤ **0.25 不许回来**（连同那枚全局常数名）。
+	CHECK_MESSAGE(atrous.find("kSigmaLumaKCalib") == std::string::npos,
+		"全局标定常数 kSigmaLumaKCalib 又回来了（它已被逐像素 1/√A 取代，留两份真相 = 项目哲学第 1 条）");
+	CHECK_MESSAGE(atrous.find("0.25") == std::string::npos,
+		"shader 里又出现了字面 0.25（尺度只能由 A 算出；要改尺度请改决定点与推导，不要在这里抄数）");
 	CHECK_MESSAGE(lineWithToken(atrous, "kSigmaLumaKLegacy =").find("= 1.0") != std::string::npos,
 		"legacy 档不再是 1.0（出厂档/legacy 尾的 σ_l 被改了，三枚门关逐位锚的前提没了）");
-	CHECK_MESSAGE(lineWithToken(atrous, "kSigmaLumaKCalib =").find("= 0.25") != std::string::npos,
-		"nrd 档不再是 0.25（这一档 = 1/4 由 var 偏大 ~4 倍标定出来，不是随手改的旋钮）");
-	const std::string sel = lineWithToken(atrous, "float sigmaLumaK =");
-	const bool selComplete = sel.find("push.lumaSigmaCalibrated != 0u") != std::string::npos
-		&& sel.find("kSigmaLumaKCalib") != std::string::npos
-		&& sel.find("kSigmaLumaKLegacy") != std::string::npos;
-	REQUIRE_MESSAGE(selComplete,
-		"σ_l 的 K 不再经 push 在两档之间选（决定点与 shader 脱钩 = 门关会跟着门开的档走）：" << sel);
-	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("sigmaLumaK * sqrt")
-			!= std::string::npos,
-		"σ_l 不再吃选档结果（上面那枚选择成了死代码，而 SPV 与锚都不会红）");
+	CHECK_MESSAGE(lineWithToken(atrous, "g_len;").find("vk::binding(6, 0)") != std::string::npos,
+		"g_len 不再是 binding 6（改号要连节点体的映射表与 test_compute_bindings 的号锚一起改）");
 }
 
 // ── NRD 自研尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────

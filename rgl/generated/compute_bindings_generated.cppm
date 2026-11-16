@@ -286,14 +286,15 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_atrous.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_atrous_comp_slang{{
+	// rtgi_atrous.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_atrous_comp_slang{{
 		{"g_m1", 0, false, true},
 		{"g_m2", 1, false, true},
 		{"g_depth", 2, false, true},
 		{"g_normal", 3, false, true},
 		{"g_prev", 4, false, true},
 		{"g_out", 5, true, true},
+		{"g_len", 6, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},

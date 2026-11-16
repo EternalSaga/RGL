@@ -638,6 +638,37 @@ export inline constexpr std::string_view rtgiNrdRecursionOutName() {
 }
 
 /**
+ * à-trous 的 `g_len`（σ_l 亮度项的**逐像素历史长度**输入，2026-11-16 本刀）读哪张图；
+ * **返回空 = 本档不吃这张图**（门关：legacy 尾与出厂档）。
+ *
+ * ## 为什么这枚决定住 render_graph 而不是两侧各写一份
+ *
+ * 「à-trous 读不读 `rtgi_nrd_len`」是**一个事实、两个消费点**：① 装饰器据此给每条 à-trous pass
+ * 挂不挂那条 `sampleRead` 边（漏挂 = 采样时布局未转换，VVL 红）；② 节点体据此领不领那枚
+ * SAMPLED_IMAGE 堆槽（不领 = `makeMappedCompute` 少一条 mapping，启动期 throw）。
+ * 两侧各写一份 `nrdShape ? kRtgiNrdLenName : ...` 就是两份会漂的真相源，而"只改一边"的现场
+ * 要么响亮（throw / VVL）要么静默（图边指 A 而描述符指 B）——与上面 `rtgiNrdRecursionOutName`
+ * 那条"四个消费者一个落点"是同一条纪律，先例 = 本文件 `restirCommits(bool)` 的按门选表。
+ *
+ * ## 为什么空串而不是 `std::optional` / 一个 bool + 一张名表
+ *
+ * 两个消费点对"没有输入"的处置**不同**（装饰器 = 不发边；节点体 = 把 `g_len` 别名到本轮
+ * `g_m1` 已有的采样槽，因为 SPV 无条件声明了 binding 6，mapping 必须覆盖它），所以这里只回答
+ * "读哪张图"，不回答"怎么处置没有"。空 `string_view` 就是"没有"的最小载体：`std::string_view`
+ * 本来就在两侧手上（`atrousInputNames` 的另外三枚同型），换 optional 会让四个字段变成两种类型。
+ *
+ * 🔴 **门关返回空**这件事本身是"legacy 尾与出厂档逐位不变"的机器落点之一：门关既不发边也不
+ *    领新槽，`rtgi_nrd_len` 那张图在门关档**根本不存在**（`:decorate_rtgi_nrd` 整段不落地），
+ *    所以"别名到 g_m1"在类型上与尺寸上都自洽。判点 = `tests/test_restir_gi.cppm` 的
+ *    「σ_l 逐像素 1/√A 源树契约」①（把这一行的短路删掉 ⟹ 门关去领一张不存在的图）。
+ */
+export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
+	if (!nrdShape)
+		return {};
+	return kRtgiNrdLenName;
+}
+
+/**
  * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
  *
  * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道

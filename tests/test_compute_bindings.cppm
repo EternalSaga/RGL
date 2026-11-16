@@ -311,17 +311,19 @@ TEST_CASE("rtgi_trace 的 binding 名→号：RtgiRealtime 烘映射吃的就是
 	CHECK(resolveComputeBinding("rtgi_trace.comp.slang", "head").has_value() == false);
 }
 
-TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射吃的就是这 6 个键") {
-	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiAtrous` 的那张 bindings 列表（三个实例同一张）。
+TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射吃的就是这 7 个键") {
+	// 判据本体 = `rtgi_realtime_denoise.cppm` 里 `RtgiAtrous` 的那张 bindings 列表（三个实例同一张）。
 	// 🔴 两处独有：
 	//  · `g_out` = 5 且方向 = **写**，且**只有它**是写——三条 pass 各写各的图（A/B/diffuse），
 	//    谁把 g_prev 也标成写，ComputeAccessLog 会派生出"两个写者同槽"的 hazard 而执行器照录
 	//    ⟹ 这里按号+方向钉死，别指望运行期出声；
 	//  · `g_m1` = 0 与 `g_prev` = 4 在 round 0 **同槽不同名**（都指 accum 的采样描述符，节点体
-	//    映射表兑现）——本表只钉"shader 侧声明了 6 枚、号各是什么"，同槽是装配事实不是布局事实。
+	//    映射表兑现）——本表只钉"shader 侧声明了 7 枚、号各是什么"，同槽是装配事实不是布局事实。
+	//    2026-11-16 起 `g_len` = 6 也是同槽事实的另一例：**门关**档它恒与 `g_m1` 同槽（那一档
+	//    根本没有 `rtgi_nrd_len` 这张图），门开档才各指各的（判点见 test_restir_gi 的 σ_l 锚 ①）。
 	// 反向半边：scene 随 import 声明的 22/27/30 等**未被引用**（octDecode 是纯函数）⟹ 不进
 	// SPV、产品侧不烘 mapping（同 trace/temporal 那条纪律；表里有名字 ≠ 必须映射）。
-	for (const std::string name : {"g_m1", "g_m2", "g_depth", "g_normal", "g_prev", "g_out"})
+	for (const std::string name : {"g_m1", "g_m2", "g_depth", "g_normal", "g_prev", "g_out", "g_len"})
 		CHECK_MESSAGE(resolveComputeBinding("rtgi_atrous.comp.slang", name).has_value(),
 			"rtgi_atrous 缺 binding 名：", name);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_m1") == 0);
@@ -330,6 +332,7 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_normal") == 3);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_prev") == 4);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_out") == 5);
+	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_len") == 6);
 	// 跨 shader 不同轴：`g_depth` 在 atrous 里是 2、trace 里是 3、temporal 里是 2（各自声明面）。
 	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_depth") == 3);
 	CHECK(resolveComputeBinding("rtgi_atrous.comp.slang", "g_signal").has_value() == false);
