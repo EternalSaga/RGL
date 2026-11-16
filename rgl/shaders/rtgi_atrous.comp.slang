@@ -39,7 +39,18 @@
 //    距离——与 history-fix 一起还，本刀不修。
 //  · **法向**：`octDecode`（`scene.slang` 单一来源，与 light/ssr/trace 同一份解码）→
 //    `exp(-(1-n·n)² / 2σ_n²)`。
-//  · **亮度 × 方差**：`σ_l = kSigmaLumaK·sqrt(var) + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。
+//  · **亮度 × 方差**：`σ_l = K·sqrt(var) + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。**K 按哪条尾分
+//    两档**（`push.lumaSigmaCalibrated` 选）：nrd 尾 = `kSigmaLumaKCalib` = 0.25，legacy 尾与
+//    出厂档 = `kSigmaLumaKLegacy` = 1.0（后者是本刀之前的那个数，**一个字没改**）。
+//    0.25 是对**这把尺子**的标定，不是画质扫参挑出来的点：σ_l 该比的是"交付到本 pass 的那张
+//    图自己还有多少残余起伏"，而 `sqrt(max(0, m2 − m1²))` 量到的是**单样本**尺度 σ_s —— 同一条
+//    EMA 的残余只有 ≈`sqrt(α/(2−α))·σ_s ≈ 0.23σ_s`（α=0.1）⟹ 这枚 σ **系统性偏大约 4 倍**
+//    （推导 + 实测 `median(k·σ/grad) ≥ 4` 的原文在 `docs/nrd_shape_plan.md` §6.1.0.9 的逐轮
+//    scale 诊断，那节还写着"凡拿这枚 σ 当噪声尺度去除以空间量都会偏大 ~4 倍"）。
+//    K=1.0 就是拿一把 4 倍长的尺子当"1 个标准差"用 ⟹ 边缘本该设防的地方 σ_l 先把它放过了；
+//    **K = 1/4 按的就是这个偏差倍数**，把尺子按回它名义上要量的那个量。四档扫描
+//    （2.0/1.0/0.5/0.25，§6.1.0.16 末）只用来核对这条标定对得上画面（DCR 随 K 变小单调升、
+//    块 std p99 与火点 p99.9 不动），不用来挑数。两臂三机位的实测读数 → 同文 §6.1.0.17。
 //    这是"方差引导"的落点：噪声大的像素 σ_l 大 ⟹ 邻域敢混（该糊的地方糊掉噪声）；已收敛的
 //    像素 σ_l → eps ⟹ 只混几乎等亮的（细节保留）。eps 不是零：var 恰好为 0（全黑像素/常数
 //    面）时 σ_l = 0 会让任何 ΔL > 0 的 tap 权重下溢成 0，除出来的均值反而不稳。
@@ -125,7 +136,23 @@ struct RtgiAtrousPush
                            // 所以拓扑不动、只让那一轮退化成拷贝：GPU 侧仍然一读一写（`rtgi_diffuse`
                            // 必须有写者），但 25 抽头的指数权重与 4 张图的采样全省掉。
                            // ⚠ 仍付一次全屏 copy 的带宽；真要去掉这条 pass 要连图拓扑一起裁决。
-    uint  pad2;            // 保留
+    uint  lumaSigmaCalibrated;
+                            // σ_l 的 K 吃哪一档（**标定档选择位**，不是"要不要标"的开关）：
+                            //  0 = `kSigmaLumaKLegacy` = 1.0 ⟹ **legacy 尾与出厂档恒在这一档**；
+                            //  1 = `kSigmaLumaKCalib`  = 0.25 ⟹ nrd 尾（`rtgi.nrd_shape` 开）。
+                            // 为什么必须分两档、而不是一行改掉常数（2026-11-16 本刀）：本 pass 三轮
+                            // **门关档也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 =
+                            // `appendRtgiAtrousOnly`），所以"把 1.0 改成 0.25"会连出厂档一起改掉；
+                            // 而 0.25 这把尺子的依据只覆盖了 nrd 尾的**矩来源**（门开读
+                            // `rtgi_nrd_accum/accum2`，门关读 `rtgi_fixed/fixed2`，两档不同口径）。
+                            // 🔴 唯一决定点 = `rtgi_realtime_denoise.cppm::atrousLumaSigmaCalibrated`，
+                            //    它的第一行就是 `if (!nrdShape) return false;` —— 那行是"legacy 逐位
+                            //    不变"唯一的机器可验落点（`tests/test_restir_gi.cppm` 的 σ_l 标定档
+                            //    源树锚按源文本钉它，与上面 `copyOnly` 同一条纪律）。
+                            // ⚠ 0.25 的标定理由不在这里：文件头「边缘停止的三项」+
+                            //    `docs/nrd_shape_plan.md` §6.1.0.17（三机位两臂实测读数）。
+                            // 布局承重：仍是第 8 格、4B、32B 零 padding（与上一格 `copyOnly` 同宽、
+                            // 相邻、都是语义位 ⟹ 串一位 = 把"拷贝档"当"σ_l 档"用，画面照动）。
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_m1;
@@ -147,11 +174,23 @@ static const float kSigmaDepth = 0.001;
 // σ_n：法向项，吃 (1 − n·n)。0.05 ≈ 18°（cos 0.95）——GI 是低频量，比 SSR 的法向容差宽一档
 // 是应该的；真正的硬边由深度项兜住。
 static const float kSigmaNormal = 0.05;
-// σ_l = K·sqrt(var) + eps：亮度项。K = 1.0（SVGF 一脉的"按标准差开范围"的整数倍起步，
-// 先不偷减——本刀宁可边缘欠平滑，不要过平滑把读数读成"糊得对"）；eps = 1e-3（L 域，
-// 相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，只挡 NaN 与
-// 全零退化）。
-static const float kSigmaLumaK = 1.0;
+// σ_l = K·sqrt(var) + eps：亮度项。**K 按"哪条尾"分两档**（`push.lumaSigmaCalibrated` 选，
+// 唯一决定点在节点体 `atrousLumaSigmaCalibrated`）：
+//  · `kSigmaLumaKLegacy = 1.0` —— legacy 尾与出厂档，**本刀一个字未改**（SVGF 一脉"按标准差
+//    开范围"的整数倍起步，当初的判断是"宁可边缘欠平滑，不要过平滑把读数读成糊得对"）。
+//  · `kSigmaLumaKCalib = 0.25` —— nrd 尾，2026-11-16 的 **σ 尺度标定档**。
+// 🔴 0.25 是**标定**，不是"扫参扫到的最好看点"。这把尺子的错在量纲上、有名有姓：σ_l 吃的
+//    `sqrt(max(0, m2 − m1²))` 量的是**单样本** σ_s，而喂进本 pass 的 `m1` 自己已经过时域 EMA，
+//    残余只剩 ≈ `sqrt(α/(2−α))·σ_s ≈ 0.23σ_s`（α=0.1）⟹ 这枚 σ **系统性偏大约 4 倍**
+//    （推导与实测 `median(k·σ/grad) ≥ 4` → `docs/nrd_shape_plan.md` §6.1.0.9 的逐轮 scale 诊断）。
+//    K=1.0 就是拿"偏大 4 倍的尺子"当"1 个标准差"用 ⟹ 边缘本该设防的地方 σ_l 先把它放过了；
+//    取 **1/4** = 把这把尺子按回它名义上要量的那个量。比值由**偏差**定，不由读数定；
+//    四档扫描（2.0/1.0/0.5/0.25）只用来核对"这条标定方向对得上画面"（DCR 单调升、块 std p99
+//    与火点不动），不用来挑数。两臂三机位的实测读数 → 同文 §6.1.0.17。
+// eps = 1e-3（L 域，相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，
+// 只挡 NaN 与全零退化）。
+static const float kSigmaLumaKLegacy = 1.0;
+static const float kSigmaLumaKCalib = 0.25;
 static const float kSigmaLumaEps = 0.001;
 
 // Rec.709 亮度系数（与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的
@@ -199,7 +238,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 varC = max(float3(0.0, 0.0, 0.0), m2C.rgb - m1C.rgb * m1C.rgb);
     // 亮度项的 σ 吃**中心**方差（"这块像素自己有多噪"决定它敢不敢混邻居；tap 自己的方差
     // 不参与——那是邻居的噪声水平，不是"能不能混进来"的判据）。
-    const float sigmaL = kSigmaLumaK * sqrt(dot(varC, kLumaCoef)) + kSigmaLumaEps;
+    // K 取哪一档由 push 定（0 = legacy 尾与出厂档 1.0，1 = nrd 尾标定档 0.25；两档的理由与
+    // "为什么这是标定不是扫参"见上面常数那一段，唯一决定点在节点体）。
+    const float sigmaLumaK = push.lumaSigmaCalibrated != 0u ? kSigmaLumaKCalib : kSigmaLumaKLegacy;
+    const float sigmaL = sigmaLumaK * sqrt(dot(varC, kLumaCoef)) + kSigmaLumaEps;
     const float lumaC = dot(m1C.rgb, kLumaCoef);
 
     const int stepS = int(push.step);

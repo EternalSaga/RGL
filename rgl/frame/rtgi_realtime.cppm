@@ -446,6 +446,11 @@ public:
 	 *                     🔴 m1 与 m2 **必须一起换**：à-trous 算的是 `var = max(0, m2 − m1²)`，
 	 *                     两条矩来自不同口径（一条累积、一条瞬时）就是第三刀要修的病（门开白墙
 	 *                     逐像素 p99 0.789→1.598）。
+	 *                     🔴 2026-11-16 起它还**多决定一件事**：σ_l 的 K 档位（同一个 bool 传给
+	 *                     `atrousLumaSigmaCalibrated`）。这不是顺手——σ_l 吃的正是上面那枚 var，
+	 *                     "var 的口径变了 ⟹ 那把尺子的标定跟着变"是同一条事实的两半，两处各判一次
+	 *                     迟早判得不一样（一轮吃 0.25、一轮吃 1.0 = 尺度在轮次间漂移，画面上只是
+	 *                     "某些轮糊一点"，最难归因那一类）。
 	 *                     🔴 这三个决定**图侧已经各做过一次**（`appendRtgiDenoiseTail` 按同一个
 	 *                     bool 选三条输入附件名），本参数只是让节点体绑的槽与图声明的那几条边
 	 *                     **指同一张图**——两处必须同源（一边换一边没换 = 描述符指一张图而 barrier
@@ -487,6 +492,15 @@ private:
 	 * 根据在那条函数的第一行，不在这里）。理由全文 = `rtgi_atrous.comp.slang` 的 `copyOnly`。
 	 */
 	uint32_t copyOnly = 0u;
+	/**
+	 * 亮度边缘停止项 σ_l 的 K 档位（0 = `kSigmaLumaKLegacy` = 1.0；1 = `kSigmaLumaKCalib` = 0.25）。
+	 * 与上面两枚同一条纪律：**构造期**由 `atrousLumaSigmaCalibrated(nrdShape)` 定一次、`record`
+	 * 只抄进 push——决定点只有一处，而"legacy 尾与出厂档恒吃 1.0"这条逐位不变的前提在那条函数的
+	 * **第一行**，不在这里。为什么这是一档**标定**而不是调参 → `rtgi_atrous.comp.slang` 里
+	 * `kSigmaLumaKCalib` 那一段（`sqrt(var)` 当噪声尺度用时**系统性偏长约 4 倍**：量到的是单样本
+	 * σ_s，而该比的是 EMA 自己的残余 ≈0.23σ_s ⟹ K=1/4 按的就是这个倍数）。
+	 */
+	uint32_t lumaSigmaCalibrated = 0u;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */

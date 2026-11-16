@@ -399,7 +399,7 @@ namespace RGL {
         uint32_t step;
         uint32_t outAlphaViewZ;
         uint32_t copyOnly;
-        uint32_t pad2;
+        uint32_t lumaSigmaCalibrated;
     };
     static_assert(sizeof(RtgiAtrousPush) == 32, "Size of C++ struct RtgiAtrousPush does not match shader reflection!");
     static_assert(offsetof(RtgiAtrousPush, halfH) == 4, "Field RtgiAtrousPush.halfH offset does not match shader reflection (scalar layout drift!)");
@@ -408,7 +408,7 @@ namespace RGL {
     static_assert(offsetof(RtgiAtrousPush, step) == 16, "Field RtgiAtrousPush.step offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, outAlphaViewZ) == 20, "Field RtgiAtrousPush.outAlphaViewZ offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiAtrousPush, copyOnly) == 24, "Field RtgiAtrousPush.copyOnly offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiAtrousPush, pad2) == 28, "Field RtgiAtrousPush.pad2 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiAtrousPush, lumaSigmaCalibrated) == 28, "Field RtgiAtrousPush.lumaSigmaCalibrated offset does not match shader reflection (scalar layout drift!)");
 
     export struct RtgiDiFinalPush {
         uint32_t fullW;

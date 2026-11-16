@@ -163,6 +163,38 @@ constexpr bool atrousRoundIsCopyOnly(uint32_t round, bool nrdShape) {
 }
 
 /**
+ * `rtgi_atrous.comp.slang` 那枚 push 字段 `lumaSigmaCalibrated` 的**唯一决定点**（σ_l 尺度标定，
+ * 2026-11-16）。
+ *
+ * ## 为什么"吃哪一枚常数"也要抽成函数（判据 = 职责，不是"成员多一个"）
+ *
+ * 亮度边缘停止项是 `exp(-ΔL² / 2σ_l²)`，`σ_l = K·sqrt(var)`，而 `var = max(0, m2 − m1²)`。
+ * 时域链喂给它的那两条矩（ReSTIR 相关样本）算出来的 `sqrt(var)` **系统性偏长约 4 倍**：
+ * 量到的是单样本 σ_s，而喂进来的 m1 已过完
+ * 时域 EMA、残余只剩 `sqrt(α/(2−α))·σ_s ≈ 0.23σ_s` ⟹ 推导 + 实测 `median(k·σ/grad) ≥ 4`
+ * 见 `docs/nrd_shape_plan.md` §6.1.0.9 的逐轮 scale 诊断）。所以"σ_l 该乘多少"跟着的是
+ * **矩的口径**，而矩的口径正是上面 `atrousInputNames` 按 `nrdShape` 换掉的三枚输入：
+ * 门开读 `rtgi_nrd_accum/accum2`（ReSTIR 那两条矩），门关读 `rtgi_fixed/fixed2`（另一条口径，
+ * 这一批量具没量过它）。判点因此**只有门这一个自变量**——写进 shader 就变成"两档共用一个常数"，
+ * 拆成配置键就变成"每次跑图都可以商量的调参"，两者都不是这件事的形态。
+ *
+ * 🔴 **门必须排在最前**（`!nrdShape` 直接 return false）：这一行就是"legacy 尾与出厂档恒吃
+ *    shader 里的 1.0"唯一的机器可验落点，与 `atrousRoundIsCopyOnly` 同一条纪律；三枚门关逐位锚
+ *    在运行时守这件事，源树锚（`tests/test_restir_gi.cppm`）在改代码时守这件事。
+ * 🔴 **不许在这里读配置**：0.25 = 1/4 由上面那个偏差算出来（标定），不是调出来的（扫参）。
+ *    开成旋钮 = 把"这把尺子准不准"重新变成可选档，而 §6.1.0.16 的四档扫描只用来**确认方向**，
+ *    不用来挑数。
+ * ⚠ 轮次不是它的自变量：门开档真滤波的那 `kRtgiNrdAtrousRounds` 轮吃的是**同一个** var 口径，
+ *    标定要么整条尾一起吃，要么都不吃；按轮分档 = 尺度在轮次之间漂移（画面上只是"某一轮糊一点"，
+ *    正是最难归因那一类）。
+ */
+constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
+	if (!nrdShape)
+		return false;
+	return true;
+}
+
+/**
  * 上面那三枚名字各自的 **SAMPLED_IMAGE 堆槽**（领槽，不做任何选择）。
  *
  * 🔴 与 `atrousInputNames` 拆成两个函数的判据 = **决定 vs 资源**：前者是纯映射（可 constexpr、
@@ -224,6 +256,8 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
 	// M3：本轮是滤波还是拷贝（同上，构造期定一次，不发任何 Vulkan 调用）。
 	copyOnly = atrousRoundIsCopyOnly(round, nrdShape) ? 1u : 0u;
+	// σ_l 的 K 档位（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 nrd 尾吃标定档 0.25。
+	lumaSigmaCalibrated = atrousLumaSigmaCalibrated(nrdShape) ? 1u : 0u;
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
@@ -273,11 +307,12 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"本 pass 自身不读历史，但门开档第 0 轮的**输出**跨帧：outAlphaViewZ={} ⟹ 0 = `.a` 写"
 			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_nrd_commit 的源 = "
 			"下一帧 temporal 的颜色历史，递归历史见 docs/denoiser_mechanism_spec.md §2）；"
-			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）",
+			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）；"
+			"σ_l 标定档 lumaSigmaCalibrated={}（0 = K 1.0，legacy 尾/出厂档；1 = K 0.25，nrd 尾）",
 			round, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
 			stage.outName, outSlot, outAlphaViewZ, copyOnly,
-			static_cast<uint32_t>(kRtgiNrdAtrousRounds));
+			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated);
 }
 
 void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -298,7 +333,8 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.outAlphaViewZ = outAlphaViewZ,
 		// M3：拷贝档（legacy 尾与门开档前 kRtgiNrdAtrousRounds 轮恒 0 = 正常滤波）。
 		.copyOnly = copyOnly,
-		.pad2 = 0u,
+		// σ_l 的 K 档位（legacy 尾与出厂档恒 0 = shader 里的 1.0；门开档吃标定值 0.25）。
+		.lumaSigmaCalibrated = lumaSigmaCalibrated,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

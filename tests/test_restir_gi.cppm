@@ -5053,6 +5053,60 @@ TEST_CASE("nrd 尾 M3 缩核源树契约：拷贝档只吃门与轮数常量 / �
 		"最后一轮不再是 rtgi_diffuse 的写者（拷贝档也得有人写交付图）");
 }
 
+// ── NRD 自研尾的 **σ_l 尺度标定**（2026-11-16）源树契约 ─────────────────────────────────
+//
+// ## 为什么这也是一条源树对账
+// 被测的事实是「**legacy 尾与出厂档恒吃 K=1.0，只有 nrd 尾吃标定档 0.25**」。它没有单帧可判的
+// 数值特征（门关档那一枚 push 位恒 0，画面上什么都不变，像素锚只会绿——而绿恰恰证明不了"以后
+// 也绿"），而门开那条交付路径**没有逐位锚**（§6.1.0.15 起就记着这条既有缺口）。所以判点只能落在
+// 源树上，钉三件事：①决定点的**门在第一行**（"legacy 恒 1.0"唯一的机器落点，同 M3 那条纪律）；
+// ②shader 侧的 σ_l **必须经 push 选档**、不许直接乘某枚常数（否则决定点成了没人消费的装饰）；
+// ③两档常数**各就各位且值对**（0.25 = 1/4 由 var 偏大 ~4 倍算出来，改它的人必须看见自己在改什么）。
+// 先例 = 上面「nrd 尾 M3 缩核源树契约」与「递归历史源树契约」。
+TEST_CASE("nrd 尾 σ_l 尺度标定源树契约：档位只吃门 / shader 经 push 选档 / 两档常数各就各位") {
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
+	CHECK_MESSAGE(!atrous.empty(), "读不到 rtgi_atrous.comp.slang（判据会在空串上恒真）");
+	CHECK_MESSAGE(!dn.empty(), "读不到 rtgi_realtime_denoise.cppm");
+
+	// ① 决定点：**门是第一行**，且**不吃轮次、不吃配置**（自变量只有一枚 nrdShape）。
+	const std::string kFn = functionBody(dn, "bool atrousLumaSigmaCalibrated(bool nrdShape)");
+	REQUIRE_MESSAGE(!kFn.empty(), "切不到 atrousLumaSigmaCalibrated 的函数体");
+	// 先收成一个 bool 再断言：doctest 的表达式分解**接不住** `Result && bool`（实测
+	// `static_assert: Expression Too Complex`），与上面 M3 锚同一条写法。
+	const size_t gateAt = kFn.find("if (!nrdShape)");
+	const bool gateFirst = gateAt != std::string::npos && gateAt < kFn.find("return true");
+	CHECK_MESSAGE(gateFirst,
+		"legacy 尾的门不再是第一道（= 出厂档/legacy 尾会被卷进 σ_l 标定，门关逐位不变的前提没了）："
+		<< kFn);
+	// 🔴 反向半边：档位**不许按轮分**（同一枚 var 口径要么整条尾一起标定，要么都不标）。
+	CHECK_MESSAGE(kFn.find("round") == std::string::npos,
+		"σ_l 档位判点吃了轮次（= 尺度在轮次之间漂移，而画面上只是「某一轮糊一点」）：" << kFn);
+
+	// ② 决定值真的走满两条路：构造期记进成员、record 抄进 push。
+	CHECK_MESSAGE(lineWithToken(dn, "lumaSigmaCalibrated = atrousLumaSigmaCalibrated(")
+			.find("nrdShape") != std::string::npos,
+		"构造期不再由决定点定 σ_l 档位（成员成了可被随手改写的数）");
+	CHECK_MESSAGE(lineWithToken(dn, ".lumaSigmaCalibrated =").find("lumaSigmaCalibrated,")
+			!= std::string::npos,
+		"record 不再把决定值填进 push（决定点成了没人消费的装饰）");
+
+	// ③ shader 侧：两档常数各就各位、值对；σ_l **经 push 选档**而不是直接乘某枚常数。
+	CHECK_MESSAGE(lineWithToken(atrous, "kSigmaLumaKLegacy =").find("= 1.0") != std::string::npos,
+		"legacy 档不再是 1.0（出厂档/legacy 尾的 σ_l 被改了，三枚门关逐位锚的前提没了）");
+	CHECK_MESSAGE(lineWithToken(atrous, "kSigmaLumaKCalib =").find("= 0.25") != std::string::npos,
+		"nrd 档不再是 0.25（这一档 = 1/4 由 var 偏大 ~4 倍标定出来，不是随手改的旋钮）");
+	const std::string sel = lineWithToken(atrous, "float sigmaLumaK =");
+	const bool selComplete = sel.find("push.lumaSigmaCalibrated != 0u") != std::string::npos
+		&& sel.find("kSigmaLumaKCalib") != std::string::npos
+		&& sel.find("kSigmaLumaKLegacy") != std::string::npos;
+	REQUIRE_MESSAGE(selComplete,
+		"σ_l 的 K 不再经 push 在两档之间选（决定点与 shader 脱钩 = 门关会跟着门开的档走）：" << sel);
+	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("sigmaLumaK * sqrt")
+			!= std::string::npos,
+		"σ_l 不再吃选档结果（上面那枚选择成了死代码，而 SPV 与锚都不会红）");
+}
+
 // ── NRD 自研尾的**半分辨率对齐口径**（2026-11-14：修掉重投影的 0.5 全像素错位）────────────────
 //
 // ## 为什么这条要同时钉三处（而不是只钉被改的那一行）

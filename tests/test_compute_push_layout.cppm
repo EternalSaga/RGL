@@ -374,7 +374,12 @@ TEST_CASE("RtgiAtrousPush 布局：32B 零 padding，step 在第 5 格（与 tra
 	// 与上一格 `outAlphaViewZ` 同一条纪律：**同宽、相邻、语义位**，串一位 = 把"拷贝档"当
 	// ".a 档"用（画面照动，只是 nrd 臂静默不滤波）。
 	CHECK(offsetof(RtgiAtrousPush, copyOnly) == 24);
-	CHECK(offsetof(RtgiAtrousPush, pad2) == 28);
+	// 🔴 第 8 格 `lumaSigmaCalibrated` @28（σ_l 尺度标定 2026-11-16 把这格从保留位升成**语义位**：
+	// nrd 尾吃 K=0.25 的标定档，legacy 尾/出厂档恒吃 1.0）。布局没变（同偏移同尺寸、仍是 32B 零
+	// padding），变的只是名字——名字正是本条按名 offsetof 的意义：谁把别的 push 的构造体照抄过来
+	// （那边 @28 是 pad0 / pad1），编不过。
+	// 与上一格 `copyOnly` **同宽、相邻、都是语义位**：串一位 = 把"拷贝档"当"σ_l 档"用。
+	CHECK(offsetof(RtgiAtrousPush, lumaSigmaCalibrated) == 28);
 	// 🔴 **同名不同偏移**：本枚没有 frameIndex（纯逐帧、无时间输入），`halfW` 在 @0，而
 	// trace/temporal 的 `halfW` 在 @4——把它们的构造体互抄，字段名全在、偏移全错，dispatch
 	// 守卫按错误的宽高跑（症状 = resize 后新像素早退或越界写）。两条 CHECK 同时钉住"两枚
