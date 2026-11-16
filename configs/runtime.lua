@@ -487,8 +487,11 @@ return {
         --    `RtgiDenoiseTuning` 声明处，本文件只写"键 / 今天哪一档 / 怎么扫"）──
         -- 为什么要有这一块：进入"按材质 × 距离调参"阶段后，瓶颈是**一次实验的成本**，不是想不出
         -- 机制（→ docs/denoiser_completion_plan.md §10）。这四枚此前是 shader 里的 `static const`
-        -- ⟹ 改一档 = 改 .slang + `just reflect` + 重编译（分钟级）；现在 = 改/覆写一个键 + 重启
-        -- （实测 ~6 s）。通路不是新造的：`step` / `copyOnly` / `lumaSigmaCalibrated` 早就是 push。
+        -- ⟹ 改一档 = 改 .slang + `just reflect` + 重编译（分钟级）；搬进配置那一版 = 改一个键 +
+        -- 重启（实测 ~6 s）；**2026-11-17 起 = 改一个键即可**（本块四枚是 runtime.lua 里唯一走
+        -- 热重载的一族：`diagnostics.config_reload=true` + 改本文件 → 帧边界生效，日志点名四枚
+        -- 生效值；判点仍在解析期，非法档 = 解析失败 = 保留旧值。载体 → `RtgiDenoiseLive`）。
+        -- 通路不是新造的：`step` / `copyOnly` / `lumaSigmaCalibrated` 早就是 push。
         -- 🔴 **不搬**的：核形状（5×5 孔洞核）、轮数、step 序列、绑定布局、半/全分辨率换算、
         --   `copyOnly` / `outAlphaViewZ` 那两枚语义位——它们决定"图长什么样"，不是旋钮。
         -- 🔴 值域（下面逐条写着）在**解析期点名拒绝**，不夹取、不静默回落：钳制 = 静默换档，

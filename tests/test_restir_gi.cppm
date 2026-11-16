@@ -4889,16 +4889,19 @@ TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点�
 		!= std::string::npos, "σ_l 的 K 没吃 push.sigmaLumaK（那一行退回了某个编译期数）");
 
 	// ② **节点体只抄不填**：四枚在两个 impl 分区里各只有**一个**出现点（push 构造体那一行），
-	//    且那一行的右边就是成员本身。数一旦出现在这两份文件里（`denoise.slowHistory <= 1.0f`
-	//    这类"兜底"、或 `RtgiDenoiseTuning{12.0f, …}`），下面两条之一必红。
+	//    且那一行的右边就是活值里的成员本身。数一旦出现在这两份文件里（`denoise->value.slowHistory
+	//    <= 1.0f` 这类"兜底"、或 `RtgiDenoiseTuning{12.0f, …}`），下面两条之一必红。
+	//    ⚠ 右边的写法自 2026-11-17 热载这一刀起是 `denoise->value.X`（`denoise` 是
+	//      `std::shared_ptr<RtgiDenoiseLive>`）——钉的**形状**没变（恰一处、按名、不填数），只是多
+	//      了一层间接；改回不带 `->value` 的写法 = 节点体又拷了一份值 = 热载改不到它，本组当场红。
 	for (std::string_view knob : {"slowHistory", "fastHistory", "clipGamma"}) {
-		const std::string field = "." + std::string{knob} + " = denoise." + std::string{knob};
+		const std::string field = "." + std::string{knob} + " = denoise->value." + std::string{knob};
 		CHECK_MESSAGE(countAll(nrdImpl, field) == 1,
 			"rtgi_nrd_impl 里 `" << field << "` 出现 "
 			<< countAll(nrdImpl, field) << " 次（须恰 1 = push 填值处；多出来 = 第二处写点）");
 	}
-	CHECK_MESSAGE(countAll(dnImpl, ".sigmaLumaK = denoise.sigmaLuma") == 1,
-		"rtgi_realtime_denoise 里 `.sigmaLumaK = denoise.sigmaLuma` 不是恰一处");
+	CHECK_MESSAGE(countAll(dnImpl, ".sigmaLumaK = denoise->value.sigmaLuma") == 1,
+		"rtgi_realtime_denoise 里 `.sigmaLumaK = denoise->value.sigmaLuma` 不是恰一处");
 	for (std::string_view file : {std::string_view{"rtgi_nrd_impl"},
 		 std::string_view{"rtgi_realtime_denoise"}}) {
 		const std::string& src = file == "rtgi_nrd_impl" ? nrdImpl : dnImpl;
@@ -4912,6 +4915,135 @@ TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点�
 	//    `runtimeConfigKnownKeys()` 筛出的键名回查那四行是否真在场；键表 ⊥ 解析器的双向对账
 	//    则早已由既有的「债-11 runtime 覆盖率护栏」做掉。同一根因在这里再喊一遍 = 影子真相源
 	//    （本仓 `readMeshletBlock` 头注释点过名的形态），所以本用例只钉**接线**这两件。
+}
+
+// ── 降噪尾四枚**热载**的接线源树契约（2026-11-17：重启 ~6 s → 帧边界换值）───────────────────
+//
+// ## 这一族钉的还是"接线"，但风险换了形状
+//
+// 上一条用例钉的是「配置 → push 有没有接上」；本条钉的是接上之后**谁持有权威值**。
+// 四枚的形状是「装配层 → 两条尾的节点体 → push」，而热载回调只拿得到 `registry`。于是本批
+// 新长出来的失效形态全在这一层：
+//  · 装配层建了活值、节点体仍收**值**（改了不生效，而日志还在喊"已套用"= 假绿本体）；
+//  · ctx 里 emplace 的是**值**而不是 shared_ptr ⟹ "ctx 一份 / 节点体一份"两份真相，写哪份都对半；
+//  · 回调顺手多搬一枚 runtime 键（`nrd_shape` 那类是图门，热套 = 描述符与 barrier 两张图）；
+//  · 门被摘掉（`config_reload` 出厂 false ⟹ 必须零行为变化，这是三枚门关锚不动的根据）。
+// 这些都发生在 `RtgiNrdTemporal::record` / `RtgiAtrous::record` 里，**要一个 VkDevice 才跑得动**
+// ⟹ `just test` 拿不到本体（同上一条用例与「nrd 尾历史判据」那条的分工），退而钉源树。
+// 画面级的生效证据**不在这里**：热载阳性锚点（同帧改值前后两张 PNG 的 sha 必不同、改回默认必回到
+// 原 sha）+ 门关阴性对照，读数 → 任务报告 / `docs/denoiser_completion_plan.md` §10。
+//
+// ## 变异红线（三条都实测过：注入即红、还原即绿，还原后文件与进场逐字节相同）
+//
+//  · M1 把 `emplace<std::shared_ptr<RtgiDenoiseLive>>` 换成值的形态 → ① 两条一起红
+//  · M2 删掉"第 3 帧起算"那条口径日志 → ⑤ 红
+//  · M3 在回调里多读一枚 `cfg->rtgiNrdShape`（热套图门）→ ④ 的 `cfg->` 恰一处红
+//  · 装配层换回按值传 / 节点体成员换回 `RtgiDenoiseTuning` → ①②③ 红
+//  · 去掉 `diagnostics().configReload` 早退 → ④ 红
+//  · 生效值日志漏掉任一枚键名 → ⑤ 红
+//  · 装配层或回调里凭空构造一份调参（`RtgiDenoiseTuning{12.0f, …}`）→ ⑥ 红
+TEST_CASE("降噪尾四枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬四枚 / 门与日志口径") {
+	const std::string live = stripComments(readRepoFile("rgl/base/runtime_config.cppm"));
+	const std::string scene = stripComments(readRepoFile("rgl/app/main_scene.cppm"));
+	const std::string wiring = stripComments(readRepoFile("rgl/app/main_wiring.cppm"));
+	const std::string nrdIf = stripComments(readRepoFile("rgl/frame/rtgi_nrd.cppm"));
+	const std::string rtIf = stripComments(readRepoFile("rgl/frame/rtgi_realtime.cppm"));
+	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	const std::string dnImpl = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
+	for (const std::pair<std::string_view, const std::string&> f :
+		{std::pair<std::string_view, const std::string&>{"runtime_config", live},
+		 {"main_scene", scene}, {"main_wiring", wiring}, {"rtgi_nrd", nrdIf},
+		 {"rtgi_realtime", rtIf}, {"rtgi_nrd_impl", nrdImpl},
+		 {"rtgi_realtime_denoise", dnImpl}}) {
+		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
+	}
+
+	// ① **全进程一份活值，且 ctx 里存的是指针**。载体声明恰一处；创建点与 emplace 各恰一处
+	//    （两处 = 两条尾读两个不同对象，热载只改得到一半，画面半新半旧）。
+	CHECK_MESSAGE(countAll(live, "export struct RtgiDenoiseLive") == 1,
+		"活值载体的声明不是恰一处：" << countAll(live, "export struct RtgiDenoiseLive"));
+	CHECK_MESSAGE(countAll(scene, "make_shared<RtgiDenoiseLive>") == 1,
+		"main_scene 里活值实例不是恰一个：" << countAll(scene, "make_shared<RtgiDenoiseLive>"));
+	CHECK_MESSAGE(countAll(scene, "emplace<std::shared_ptr<RtgiDenoiseLive>>") == 1,
+		"ctx 里那枚 shared_ptr 不在场或不唯一："
+			<< countAll(scene, "emplace<std::shared_ptr<RtgiDenoiseLive>>"));
+	// 🔴 值的形态**不许**在场：`emplace<RtgiDenoiseLive>` 会往 ctx 存一份**副本**，节点体拿的是
+	//    另一份 ⟹ 回调写 ctx、节点体读自己那份，两边都"看起来接好了"。这条没有别的替代判据。
+	CHECK_MESSAGE(scene.find("emplace<RtgiDenoiseLive>") == std::string::npos,
+		"main_scene 把活值按**值** emplace 进 ctx（= 两份真相，热载只中一半）");
+
+	// ② 两个节点体的成员必须是 shared_ptr（不是值）——按**声明**判（构造参数 + 成员 = 各 2 处）。
+	CHECK_MESSAGE(countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise") == 2,
+		"rtgi_nrd.cppm 里 shared_ptr 形态的 denoise（构造参数 + 成员）不是恰 2 处："
+			<< countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise"));
+	CHECK_MESSAGE(countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise") == 2,
+		"rtgi_realtime.cppm 里 shared_ptr 形态的 denoise（构造参数 + 成员）不是恰 2 处："
+			<< countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise"));
+	// ③ 反向半边：**按值**的旧形态整条不许残留（哪怕只剩一份，那一条尾就退回"改档要重启"）。
+	for (const std::pair<std::string_view, const std::string&> f :
+		{std::pair<std::string_view, const std::string&>{"rtgi_nrd.cppm", nrdIf},
+		 {"rtgi_realtime.cppm", rtIf}, {"rtgi_nrd_impl.cppm", nrdImpl},
+		 {"rtgi_realtime_denoise.cppm", dnImpl}}) {
+		CHECK_MESSAGE(f.second.find("RtgiDenoiseTuning denoise") == std::string::npos,
+			f.first << " 里还有**按值**的 `RtgiDenoiseTuning denoise`（构造期拷值 = 热载改不到它）");
+		// doctest 的表达式分解只吃**单个**二元比较（本文件 ⑧ 那条注释记过的坑），先落成 bool。
+		const bool readsCopy = f.second.find("denoise.slowHistory") != std::string::npos
+			|| f.second.find("denoise.sigmaLuma") != std::string::npos;
+		CHECK_MESSAGE(!readsCopy,
+			f.first << " 里还有读**拷值副本**的写法（`denoise.X` 而非 `denoise->value.X`）");
+	}
+
+	// ④ **回调只搬这一族**：把 `applyRtgiDenoiseHotReload` 的函数体单独截出来数 `cfg->` ——
+	//    必须恰 **1** 次（那次唯一成员读）。多一次 = 又搬了别的 runtime 键（那种键改的是图形态，
+	//    热套不成立：描述符指一张图而 barrier 按另一张转）；0 次 = 根本没接。
+	//    ⚠ 数的是函数体而不是整份文件：scene/camera 两条回调本来就各有若干 `cfg->`，整份文件
+	//      那个数没有含义（"数错分母"正是本仓抓过的假绿形态）。
+	const auto fnBegin = wiring.find("void applyRtgiDenoiseHotReload");
+	const auto fnEnd = wiring.find("void wireHotReload");
+	CHECK(fnBegin != std::string::npos);
+	CHECK(fnEnd != std::string::npos);
+	const std::string applyBody = fnBegin < fnEnd
+		? wiring.substr(fnBegin, fnEnd - fnBegin) : std::string{};
+	CHECK_MESSAGE(!applyBody.empty(), "截不到 applyRtgiDenoiseHotReload 的函数体（判据会恒真）");
+	CHECK_MESSAGE(countAll(applyBody, "cfg->") == 1,
+		"热载回调里有 " << countAll(applyBody, "cfg->")
+		<< " 处成员读（须恰 1 = `cfg->rtgiDenoise`；多一处就是热套了图形态的键）");
+	CHECK_MESSAGE(countAll(wiring, "cfg->rtgiDenoise") == 1,
+		"那次唯一成员读不是 `cfg->rtgiDenoise`：" << countAll(wiring, "cfg->rtgiDenoise"));
+	CHECK_MESSAGE(countAll(wiring, "->value = cfg->rtgiDenoise") == 1,
+		"活值赋值那一行不在场或不止一处（生效值必须是回调搬进去的那份）");
+	CHECK_MESSAGE(countAll(wiring, "loadRuntimeConfig") == 1,
+		"runtime.lua 的解析入口不是恰一处（多处 = 同一个文件两个解析点）");
+	// 门 = `diagnostics.config_reload`（出厂 false ⟹ 零行为变化，是三枚门关锚不动的根据）。
+	CHECK_MESSAGE(countAll(wiring, "diagnostics().configReload") == 1,
+		"热载总开关的早退不在场或不止一处：" << countAll(wiring, "diagnostics().configReload"));
+
+	// ⑤ **日志口径**：成功那行必须逐枚点名四枚生效值，并且必须说"读数从第 3 帧起算"
+	//    （帽子改小时历史长度下一帧被 min(len+1,cap) 自校正 ⟹ 头 1–2 帧是过渡帧）。
+	//    为什么肯为一句措辞立判据：这条链是给扫参的人用的，而扫参的人只看日志——少一枚键名 =
+	//    那一档到底生没生效读不出来（与"注入没生效"同形），少过渡帧那句 = 把过渡帧当稳态记账。
+	for (std::string_view key : {"slow_history=", "fast_history=", "clip_gamma=", "sigma_luma="})
+		CHECK_MESSAGE(wiring.find(std::string{key}) != std::string::npos,
+			"热载成功那行没有点名生效值：" << key);
+	CHECK_MESSAGE(wiring.find("第 3 帧起算") != std::string::npos,
+		"热载日志没有写过渡帧口径（改值后前 1–2 帧历史长度在自校正）");
+	// 同上：先落成 bool（doctest 只吃单个二元比较）。
+	const bool failureWarn = wiring.find("解析失败") != std::string::npos
+		&& wiring.find("保留旧值") != std::string::npos;
+	CHECK_MESSAGE(failureWarn,
+		"runtime.lua 解析失败那条 warn 没了（旧值必须保留、且要出声）");
+
+	// ⑥ **默认值没有被搬到别处**：装配层与回调里不许凭空构造一份调参（填数 = 第二份真相源，
+	//    与上一条用例对节点体立的是同一条红线，只是换了两个文件）。
+	for (const std::pair<std::string_view, const std::string&> f :
+		{std::pair<std::string_view, const std::string&>{"main_scene.cppm", scene},
+		 {"main_wiring.cppm", wiring}}) {
+		CHECK_MESSAGE(f.second.find("RtgiDenoiseTuning{") == std::string::npos,
+			f.first << " 里凭空构造了一份调参（填数 = 第二份默认值真相源）");
+	}
+	// 载体装的是**入参**（`RtgiDenoiseLive{.value = rtgiDenoise}`）：按名填、只这一处。
+	CHECK_MESSAGE(countAll(scene, "RtgiDenoiseLive{.value = rtgiDenoise}") == 1,
+		"活值载体的创建点不是恰一处、或改成了位置聚合初始化（债-118 那个洞的形态）");
 }
 
 

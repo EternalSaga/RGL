@@ -191,23 +191,32 @@ public:
 	 *                     （首帧 / resize / 相机跳切三种形态合成的一位）；本类不领它的
 	 *                     `headerSlot()`、SPV 里也没有 `sceneHeader`（见类注释那条 🔴）
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
-	 * @param denoise      降噪尾的可调常数（配置 `rtgi.denoise`）。本类**只吃其中三枚**
-	 *                     （`slowHistory` / `fastHistory` / `clipGamma`），逐帧原样填进 push：
+	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
+	 *                     **只吃其中三枚**（`slowHistory` / `fastHistory` / `clipGamma`），每帧
+	 *                     `record()` 现取 `denoise->value` 后原样填进 push：
 	 *                     🔴 本类**不校验值域**，也**不写任何默认值**——判点在解析期
-	 *                     （`runtime_config_failfast.cppm::readRtgiDenoiseBlock`），这里是这四枚
-	 *                     数今天**唯一**的写入路径，再判一份就是第二个真相源（与 restir 那几枚
-	 *                     「构造期拒」的分工差别 → `RtgiDenoiseTuning` 声明处那条 🔴）。
-	 *                     第四枚 `sigmaLuma` 不归本类（它在 à-trous 那一侧）。
+	 *                     （`runtime_config_failfast.cppm::readRtgiDenoiseBlock`，热载那条写入路
+	 *                     径吃的也是它），这里是这四枚数今天**唯一**的写入路径，再判一份就是第二个
+	 *                     真相源（与 restir 那几枚「构造期拒」的分工差别 → `RtgiDenoiseTuning`
+	 *                     声明处那条 🔴）。第四枚 `sigmaLuma` 不归本类（它在 à-trous 那一侧）。
+	 *                     🔴 为什么是 shared_ptr 而不是值（2026-11-17 热载这一刀）：构造期拷一份
+	 *                     ⟹ 之后改配置改不到它，扫一档就得重启；载体与"帧边界换值不需要锁"的理由
+	 *                     → `RtgiDenoiseLive` 声明处。nullptr = 装配层漏接，构造期当场点名。
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, vk::Extent2D renderExtent, RtgiDenoiseTuning denoise,
-		bool enabled);
+		SceneDataService& sceneData, vk::Extent2D renderExtent,
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled);
 
 	/**
 	 * 录一次 dispatch。
+	 *
+	 * 🔴 **每帧现取活值**（`denoise->value`，2026-11-17 热载这一刀）：帽子与 γ 可以在两帧之间被
+	 * runtime.lua 的热载回调换掉，而本 pass 不做任何"换代/重建"动作——它们不是图门（不增删 pass、
+	 * 不动附件与槽号），只是同一条算式换吃一个数。换值的物理后果（历史长度下一帧被
+	 * `min(len+1, cap)` 自校正）→ `RtgiDenoiseTuning::slowHistory` 那条。
 	 *
 	 * 🔴 每帧读**三张**历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）的 generation
 	 * 判换代：**任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧
@@ -272,7 +281,10 @@ private:
 	 */
 	uint32_t frameIndex = 0;
 	/**
-	 * 降噪尾的四枚可调常数（配置 `rtgi.denoise`，构造期拷进来；本类只读其中三枚）。
+	 * 降噪尾四枚可调常数的**活值**载体（配置 `rtgi.denoise`；本类只读其中三枚）。
+	 * 🔴 **构造期不拷值**（2026-11-17 之前拷的是一份 `RtgiDenoiseTuning`）：拷值 = 热载改不到它，
+	 *    扫一档就得重启进程。这里只持 shared_ptr ⟹ 唯一那份住在 `registry.ctx()`，`record()`
+	 *    每帧现取（线程与生命周期契约 → `RtgiDenoiseLive` 声明处）。
 	 * 🔴 **不在这里填默认值、不在这里判值域**：四枚的唯一声明处 = `RtgiDenoiseTuning`
 	 *    成员初始化，唯一判点 = 解析期（`readRtgiDenoiseBlock`）。本类与 `record` 之间只有
 	 *    「抄进 push」这一件事——把 12/6/2 抄进这里 = 同一物理量第二份真相，而它会盖掉配置
@@ -280,7 +292,7 @@ private:
 	 * ⚠ 存整个结构体而不是三枚 float 是刻意的：push 填值处写 `denoise.slowHistory` 这种
 	 *    **按名**的形式，四枚里挑错一枚（把 `sigmaLuma` 当帽子填）当场编不过。
 	 */
-	RtgiDenoiseTuning denoise;
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

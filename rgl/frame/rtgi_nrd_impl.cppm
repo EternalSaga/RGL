@@ -211,8 +211,18 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 
 RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, vk::Extent2D renderExtent,
-	RtgiDenoiseTuning denoise, bool enabled)
-	: rtCache(rtCache), sceneData(sceneData), denoise(denoise) {
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled)
+	: rtCache(rtCache), sceneData(sceneData), denoise(std::move(denoiseLive)) {
+	// 🔴 **活值载体不许为空**（2026-11-17 热载这一刀）：本类每帧 `record()` 要解引用它，空指针的
+	// 现场是"第一帧录制期崩"——离真正的错误（装配层没把 ctx 里那份传下来）隔了一整段启动。
+	// 判点读的是**成员**（初始化列表里刚移进来的那份）。形参因此**改名** `denoiseLive`：
+	// 与成员同名 = 函数体内每次写 `denoise` 都吃的是形参（遮蔽），而它已经被移空 ⟹ 本类构造体
+	// 末尾那条启动日志会拿 `denoise->value.*` 去取一个**空 shared_ptr 的字段地址**（实测
+	// SIGSEGV：`movss (%rax)`，rax=0）。判点写在早退之前：nullptr 与门开门关都是装配接线错，
+	// 早退拦不住它（且本检查只读一个指针，不发任何 Vulkan 调用 ⟹「门关 = 零设备调用」不变）。
+	if (!denoise)
+		refuseRtgiNrd("RtgiDenoiseLive 活值载体为空——装配层没把 registry.ctx() 里那一份传给"
+			"节点体（本类每帧要读它填 push，空指针 = 第一帧录制期解引用）");
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上。
 	// ⚠ 引用成员 `rtCache` 在**早退之前**就已绑好——那只是绑引用，不发 Vulkan 调用。
 	if (!enabled)
@@ -358,10 +368,18 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 			"**双速历史**：慢历史 A≤{} 与快历史 A_f≤{} 吃同一次重投影与同一组判据，"
 			"alpha = 1/帧数（线性累积 ⟹ 稳态 1/A 与 1/A_f；confidence 那格今天是假 1.0 且**无人读**）；"
 			"慢历史混入前按**快历史 3×3 的 μ±{}σ**（YCoCg 逐通道）裁剪；二阶矩与慢历史同一个 alpha、"
-			"**不**吃钳位；门关 = 本行不出现）",
+			"**不**吃钳位；门关 = 本行不出现）"
+			// 🔴 上面这行末尾**没有逗号**：这句"🔴 回声的是配置生效值"必须是**格式串的一部分**。
+			// 逗号曾放在上一行行末 ⟹ 这句变成 `info()` 的**第一枚实参**（27 个 `{}` 吃 28 枚实参），
+			// 于是全行数值**错位一格**（half-res 那两格印成了这句中文注记，末位 float 没人吃），
+			// 且这条"多一枚实参"的形态在本文件被踩成**启动期 SIGSEGV**（2026-11-17：给这句加一行
+			// 注释文字之后当场炸在 spdlog::logger::log_，同一条调用在 HEAD 上参数个数就已不匹配）。
+			// 加注释要挑对位置：往格式串里加字是安全的，往实参表里加字 = 又多一枚实参。
 			"🔴 上面那三个数**回声的是配置生效值**（`rtgi.denoise.slow_history` / "
 			"`fast_history` / `clip_gamma` → push），不是文件里的常数：扫档时先核这一行，"
-			"它和请求的档不一致 = 键没落到 push（配置名拼错 / 注入没生效 / 构造体填错格）。",
+			"它和请求的档不一致 = 键没落到 push（配置名拼错 / 注入没生效 / 构造体填错格）。"
+			"⚠ 本行只在**启动期**打一次 = 回声的是起跑那一刻的档；热载改值后的生效值看 "
+			"`hot_reload: runtime.lua` 那一行（2026-11-17 起这三枚可不重启换档）。",
 			halfExtent.width, halfExtent.height, inSlots[0], inSlots[1], inSlots[2], inSlots[3],
 			kRtgiFixed2Name, momentsSlot->sampled,
 			kRtgiNrdHistNames[0], kRtgiNrdHistNames[1], kRtgiNrdHistNames[2], kRtgiNrdHistNames[3],
@@ -369,7 +387,7 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 			kRtgiNrdTemporalOutputNames[0], kRtgiNrdTemporalOutputNames[1],
 			kRtgiNrdTemporalOutputNames[2], kRtgiNrdTemporalOutputNames[3],
 			outSlots[0], outSlots[1], outSlots[2], outSlots[3],
-			denoise.slowHistory, denoise.fastHistory, denoise.clipGamma);
+			denoise->value.slowHistory, denoise->value.fastHistory, denoise->value.clipGamma);
 }
 
 void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -424,15 +442,16 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 		// ⚠ 与 restir 那边不同，本枚 push 里**没有** frameIndex：temporal 的 shader 里没有随机数、
 		//   没有邻域起点，帧号不进任何数值路径（它只在这里当一次"是不是第 0 帧"）。
 		.historyValid = (frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
-		// ── 三条**数值**字段：逐字抄自配置（`rtgi.denoise`），这里不做任何决定 ──
+		// ── 三条**数值**字段：逐字抄自**活值**（`rtgi.denoise`，两帧之间可被热载改掉）──
 		// 🔴 用**指定初始化**（`.slowHistory = …`）而不是位置聚合：债-118 记着「调用点用位置聚合
 		//   初始化时生成物重新失去保护」，而本枚 push 的 @12/@16/@20 三格**同型相邻**（全是 float），
 		//   顺序抄错一格 = 拿 γ 当帽子用（画面照动、VVL 照静默、启动日志那三格回声还会"看着对"）。
 		//   按名填 ⟹ 生成物改名/换序时本处编不过，这条保护才是真的。
-		// ⚠ 填值处**不校验、不夹取、不写默认数**（判点在解析期，理由 → `RtgiDenoiseTuning` 声明处）。
-		.slowHistory = denoise.slowHistory,
-		.fastHistory = denoise.fastHistory,
-		.clipGamma = denoise.clipGamma,
+		// ⚠ 填值处**不校验、不夹取、不写默认数**（判点在解析期，热载那条写入路径也经它，
+		//   理由 → `RtgiDenoiseTuning` 声明处）。
+		.slowHistory = denoise->value.slowHistory,
+		.fastHistory = denoise->value.fastHistory,
+		.clipGamma = denoise->value.clipGamma,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

@@ -1081,8 +1081,11 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
 // 所以不在此挂号——挂号 = 把它们变成模块对外契约的一部分，而它们不是）。
 /**
  * 实时链（两条臂）的全部节点体登记：生产段按 `rtgiRestir` 二选一 + 去噪尾共享。
- * @param rtgiDenoise 降噪尾的 4 枚可调常数（`rtgi.denoise`）。🔴 **按值传一份、两条尾共用**：
- *                 temporal 吃其中三枚（帽子两枚 + γ），à-trous 吃第四枚（σ_l 的 K）。
+ * @param rtgiDenoise 降噪尾 4 枚可调常数的**活值**载体（`rtgi.denoise`）。🔴 **同一个 shared_ptr
+ *                 传给两条尾**（temporal 吃其中三枚 = 帽子两枚 + γ，à-trous 吃第四枚 = σ_l 的 K）：
+ *                 唯一实例由 `assembleBackEnd` 创建并 emplace 进 `registry.ctx()`，本函数只往下
+ *                 **递指针**——任何一处改成拷一份值，那条尾就当场退回"改档要重启"（2026-11-17
+ *                 热载这一刀的全部理由 → `RtgiDenoiseLive` 声明处）。
  *                 装配层**不拆**也**不判**它们（值域在解析期点名拒绝 → `RtgiDenoiseTuning`），
  *                 这里再判一份 = 第二个真相源；把结构体拆成四个标量参数 = 把"哪一枚属于哪条尾"
  *                 这件事从类型里挪进调用点的填序（本仓 push 那边反复钉的就是这种静默错）。
@@ -1095,7 +1098,7 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
-	RtgiDenoiseTuning rtgiDenoise);
+	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /
@@ -1221,8 +1224,11 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 做**合取**后再往下传（图事实决定「有没有」，档位决定「哪一份 SPV」）；
  *                 `ss` 档在这里多领两枚与 rtgi 无关的槽（depth 采样槽 + point sampler，都幂等）。
  * @param rtgiDenoise 降噪尾的 4 枚可调常数（`configs/runtime.lua` 的 `rtgi.denoise` 块，
- *                 `configs.runtime.rtgiDenoise` 原样透传）。透给 `assembleRtgiTrace`，它再分给
- *                 `RtgiNrdTemporal`（帽子两枚 + γ）与 `RtgiAtrous`（σ_l 的 K）。
+ *                 `configs.runtime.rtgiDenoise` 原样透传）= **起跑那一刻的快照**。本函数把它装进
+ *                 `RtgiDenoiseLive` 活值载体（唯一实例）→ emplace 进 `registry.ctx()` → 把那个
+ *                 shared_ptr 透给 `assembleRtgiTrace`，它再分给 `RtgiNrdTemporal`（帽子两枚 + γ）
+ *                 与 `RtgiAtrous`（σ_l 的 K）。此后**权威值是那份活值**（热载写它、两条尾每帧读它），
+ *                 本参数只负责给它的初值 ⟹ ctx 与节点体之间不可能出现两份真相。
  *                 🔴 **不是图门**：不新增 pass、不新增附件、不改任何槽号 ⟹ 本函数不为它做任何
  *                 图侧裁决，也不校验值域（判点在解析期 `readRtgiDenoiseBlock`，写第二个判点 =
  *                 两处可以各自判得不一样）。语义与档位来历 → `RtgiDenoiseTuning` 声明处。
@@ -1278,9 +1284,18 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *   · camera.lua → Camera 调参字段（fov/near/far/fpsSpeed/各灵敏度/键位）；
  *     **姿态与模式不套**（运行中相机已漂移，position/target 覆盖 = 瞬移；mode 切换
  *     涉及 basis 状态语义，重启生效）
+ *   · runtime.lua → **只有 `rtgi.denoise` 那四枚**（2026-11-17 加，扫参不重启）。写的是
+ *     `registry.ctx()` 里那个 `shared_ptr<RtgiDenoiseLive>` 的 `value`，消费者每帧现取。
+ *     🔴 **只此四枚**：runtime.lua 的其余全部键（各道图门、`nrd_shape`、轮数、`ao.mode`、
+ *     `aa`…）改的都是**图形态**，热套 = 描述符与 barrier 按两张不同的图走，只有重启才成立；
+ *     日志的措辞因此必须点名"其余键不热载"，否则"runtime.lua 已热载"会被读成整份都生效了。
+ *     值域判点仍在解析期（本回调先 `loadRuntimeConfig` 再搬）⟹ 非法档 = 解析失败 = warn +
+ *     旧值保留，与 scene/camera 两条回调同一条纪律。
  *   · log_level.json → RLLogger::reloadLevels（只改 sink level）
  * 解析失败 = warn + 保留旧值（不崩）。imgui 面板开关本身 = 启动期（需重建后端）。
- * @param registry 场景 registry（写回调捕获：SceneSpin/SceneEnv/Camera ctx）
+ * @param registry 场景 registry（写回调捕获：SceneSpin/SceneEnv/Camera ctx +
+ *                 `shared_ptr<RtgiDenoiseLive>` ctx；后者由 `assembleBackEnd` emplace，
+ *                 调用序已在前面，取不到 = 装配漂了，回调如实 warn 不静默）
  */
 export void wireHotReload(entt::registry& registry);
 

@@ -1034,6 +1034,9 @@ int main() {
 			// `= {}` 只是"默认值尾巴之后还得有默认值"的语法要求，省略它 = 悄悄跑在默认档上，
 			// 而本刀的存在理由就是"扫参要能落到引擎里"。它不改图形态（不新增 pass/附件），
 			// 与上面那几枚 restir 调参同一条"装配层只透传、不判断"的纪律。
+			// ⚠ 本参数 = **起跑快照**：`assembleBackEnd` 拿它装活值载体（`RtgiDenoiseLive`，
+			//   emplace 进 ctx），此后权威值是那份活值——`wireHotReload` 的 runtime.lua 回调写它、
+			//   两条尾每帧读它 ⟹ 扫一档不必重启（2026-11-17 热载这一刀）。
 			configs.runtime.rtgiDenoise);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。

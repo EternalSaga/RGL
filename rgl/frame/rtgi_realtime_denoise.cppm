@@ -267,7 +267,14 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
 	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape,
-	RtgiDenoiseTuning denoise) {
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive) {
+	// 🔴 **活值载体不许为空**（逐字同 `RtgiNrdTemporal` 那条）：本类每帧 `record()` 要解引用它填
+	// push 的 `sigmaLumaK`，空指针的现场 = 第一帧录制期崩，离真错误（装配层没把 ctx 那份传下来）
+	// 隔了一整段启动。判点放在门关早退**之前**：空载体与图门无关，门关档也不该带着它继续跑；
+	// 而它只读一个指针、不发任何 Vulkan 调用 ⟹「门关 = 零设备调用」那条构造性保证不受影响。
+	if (!denoiseLive)
+		refuseRtgiRealtime("RtgiDenoiseLive 活值载体为空——装配层没把 registry.ctx() 里那一份传给"
+			"à-trous 节点体（每帧要读它填 push，空指针 = 第一帧录制期解引用）");
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），与同模块另两个类逐字同一条
 	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
 	if (!enabled)
@@ -286,11 +293,14 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	copyOnly = atrousRoundIsCopyOnly(round, nrdShape) ? 1u : 0u;
 	// σ_l 的尺度档（同上，构造期定一次）：门关/出厂档恒 0 = 常数 1.0，只有 nrd 尾吃逐像素 1/√A。
 	lumaSigmaCalibrated = atrousLumaSigmaCalibrated(nrdShape) ? 1u : 0u;
-	// σ_l 的**亮度系数 K**（配置 `rtgi.denoise.sigma_luma`）：构造期拷一次，`record` 只抄进 push。
+	// σ_l 的**亮度系数 K**（配置 `rtgi.denoise.sigma_luma`）：这里只**接住活值载体**（不拷值），
+	// `record` 每帧现取。三轮 à-trous 共用同一个载体实例 ⟹ 热载换值当帧三轮同档。
 	// 🔴 这里**没有**任何按 `nrdShape` 的分叉：两档共乘同一个 K（门开档只是再乘一个逐像素尺度），
 	//    写成 `nrdShape ? … : 1.0f` 就是给同一个物理量开两份真相，也正是本刀要删掉的那种数。
 	// ⚠ 四枚里只有本枚**门关也进交付图**（à-trous 门关三轮照跑）⟹ 它的默认值改动会动三枚门关锚。
-	this->denoise = denoise;
+	// 形参改名 `denoiseLive` 的同一条理由（`RtgiNrdTemporal` 那条注释记着实测读数）：与成员同名
+	// ⟹ 本函数后面每次写 `denoise` 都吃**已移空的形参**，而不是成员。
+	this->denoise = std::move(denoiseLive);
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
 	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
@@ -346,13 +356,14 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"σ_l 尺度档 lumaSigmaCalibrated={}（0 = 尺度恒 1.0 且**不读** g_len，legacy 尾/出厂档；"
 			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）；"
 			"σ_l 亮度系数 K={}（配置 `rtgi.denoise.sigma_luma` 的**生效值**回声：四枚里只有这一枚"
-			"门关也进交付图，扫档时先核这一格，它与请求的档不一致 = 键没落到 push）",
+			"门关也进交付图，扫档时先核这一格，它与请求的档不一致 = 键没落到 push。⚠ 本行只打一次"
+			"= 回声的是**起跑那一刻**的档；热载换档后的生效值看 `hot_reload: runtime.lua` 那一行）",
 			round, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
 			names.len.empty() ? fmt::format(" / g_len 别名 g_m1（{}，门关不读）", names.m1)
 			                  : fmt::format(" / len {}", names.len),
 			stage.outName, outSlot, outAlphaViewZ, copyOnly,
-			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated, denoise.sigmaLuma);
+			static_cast<uint32_t>(kRtgiNrdAtrousRounds), lumaSigmaCalibrated, denoise->value.sigmaLuma);
 }
 
 void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -375,10 +386,11 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.copyOnly = copyOnly,
 		// σ_l 的尺度档（legacy 尾与出厂档恒 0 = 尺度 1.0；门开档吃逐像素 1/√A）。
 		.lumaSigmaCalibrated = lumaSigmaCalibrated,
-		// 🔴 σ_l 的**亮度系数 K**：逐字抄自配置（`rtgi.denoise.sigma_luma`），上面那枚位管的是
+		// 🔴 σ_l 的**亮度系数 K**：**每帧现取活值**后逐字抄进 push（`rtgi.denoise.sigma_luma`，
+		//   2026-11-17 起两帧之间可被热载改掉），上面那枚位管的是
 		//   **尺度**、这一格管的是**倍率**，两格不同义（把它们填反 = 把"吃不吃 len 图"当"σ_l 大小"
 		//   用，画面照动）。出厂 1.0 ⟹ shader 里 `1.0 * x` 逐位 = `x` ⟹ 三枚门关锚不动（硬验收）。
-		.sigmaLumaK = denoise.sigmaLuma,
+		.sigmaLumaK = denoise->value.sigmaLuma,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

@@ -457,22 +457,29 @@ public:
 	 *                     bool 选三条输入附件名），本参数只是让节点体绑的槽与图声明的那几条边
 	 *                     **指同一张图**——两处必须同源（一边换一边没换 = 描述符指一张图而 barrier
 	 *                     布局按另一张图转，VVL 报布局不符）。
-	 * @param denoise      降噪尾的可调常数（配置 `rtgi.denoise`）。本类**只吃 `sigmaLuma` 一枚**
-	 *                     （σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：它**不随 `nrdShape` 分档**
+	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
+	 *                     **只吃 `sigmaLuma` 一枚**（σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：
+	 *                     它**不随 `nrdShape` 分档**
 	 *                     （两档共乘同一个 K，门开档只是再乘一个逐像素尺度），所以它不是上面那个
 	 *                     bool 的第四个决定——把它写成 `nrdShape ? … : …` 就是给同一物理量开两档。
 	 *                     🔴 本类不校验值域、不写默认值（判点在解析期 → `RtgiDenoiseTuning` 声明处）。
 	 *                     ⚠ 本参数**出厂档也生效**（门关的三轮 à-trous 照样吃它）⟹ 它的默认值改动
 	 *                     会动三枚门关逐位锚，这与 `nrdShape` 那三枚决定的边界完全不同。
+	 *                     🔴 为什么是 shared_ptr 而不是值（2026-11-17 热载这一刀）：本类构造期恰好
+	 *                     有**三**个实例（三轮 à-trous），拷值 = 三份冻结副本 ⟹ 热载无处可写；
+	 *                     载体与"帧边界换值不需要锁"的理由 → `RtgiDenoiseLive` 声明处。
+	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiNrdTemporal` 同一条）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
-		bool enabled, bool nrdShape, RtgiDenoiseTuning denoise);
+		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * 🔴 **每帧现取活值**（`denoise->value.sigmaLuma`，2026-11-17 热载这一刀）：三轮共用同一个
+	 * 载体实例 ⟹ 换值当帧三轮同档，不会"第一轮新、第三轮旧"。
 	 * @param cmd     本帧命令缓冲（录制期）
 	 * @param pass    编译 pass 计划（本实现不读它——round 在构造期已定，step 不再问图）
 	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
@@ -514,14 +521,16 @@ private:
 	 */
 	uint32_t lumaSigmaCalibrated = 0u;
 	/**
-	 * 降噪尾的四枚可调常数（配置 `rtgi.denoise`，构造期拷进来；本类**只读 `sigmaLuma`**）。
+	 * 降噪尾四枚可调常数的**活值**载体（配置 `rtgi.denoise`；本类**只读 `sigmaLuma`**）。
+	 * 🔴 **构造期不拷值**（2026-11-17 之前拷的是一份 `RtgiDenoiseTuning`，三轮各一份 = 三份冻结
+	 *    副本）：只持 shared_ptr ⟹ 权威值只有一份，住在 `registry.ctx()`，`record()` 每帧现取。
 	 * 🔴 它与上面那枚 `lumaSigmaCalibrated` 是**两条不同**的决定链：那枚是"按门选尺度档"（有决定点
 	 *    `atrousLumaSigmaCalibrated`），本枚是"配置给哪个数就用哪个数"（**没有**决定点，填 push
 	 *    那一行就是它的全部逻辑）。两种形态别混：给一枚调参凭空加一个决定点（比如"门关就回落到
 	 *    1.0"）= 配置里写了而引擎不认，正是本刀要消灭的那个病。
 	 * ⚠ 值域判点在解析期，本类不校验、不写默认数 → `RtgiDenoiseTuning` 声明处。
 	 */
-	RtgiDenoiseTuning denoise;
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */

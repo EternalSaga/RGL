@@ -55,8 +55,9 @@ import ddgi_relocate;        // runDdgiRelocation（启动期一次性，不在�
 import offgraph_sync;        // OffGraphSync（DDGI relocation 那条边的发射账）
 import render_graph;         // 图事实谓词与 pass 名常量
 import diagnostics;          // 诊断门（日志与状态）
-import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 四枚调参：本分区只把它们**原样
-                             // 递给节点体**，不判值域、不挑默认值 → `RtgiDenoiseTuning` 声明处）
+import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 四枚调参的**活值**载体：本分区
+                             // 只把它**原样递给节点体**，不判值域、不挑默认值、不拷值——拷值 =
+                             // 热载改不到 ⟹ `RtgiDenoiseTuning` / `RtgiDenoiseLive` 声明处）
 import rllogger;
 
 namespace RGL {
@@ -145,18 +146,22 @@ void registerRtgiLegacyProduction(ComputeRegistry& computeRegistry, DeviceContex
  *        MV；它的门 `velocityField` 由 `deriveVelocityField` 派生（`aa=fsr || rtgi.nrd_shape`），
  *        所以 `nrdShape` 为真时这张图必在图里——取不到槽 = 派生/装饰/装配三者之一漂了，
  *        `assembleRtgiTrace` 在那之前已响亮 throw，本函数只在 `nrdShape` 分支里用这个号。
- * @param denoise 降噪尾可调常数（`rtgi.denoise`，由 `assembleRtgiTrace` 原样透传）。本函数只用
- *        它的三枚（帽子两枚 + γ），落点唯一 = `RtgiNrdTemporal` 构造 → 它的 push。
+ * @param denoise 降噪尾可调常数的**活值**载体（`rtgi.denoise`，由 `assembleRtgiTrace` 原样透传，
+ *        唯一实例在 `assembleBackEnd` 里创建并 emplace 进 `registry.ctx()`）。本函数只用它的三枚
+ *        （帽子两枚 + γ），落点唯一 = `RtgiNrdTemporal` 构造 → 它每帧填的那个 push。
  *        🔴 与上面 `candidates` / `historyWindow` 那几枚**不同一条纪律**：那几枚的合法域判点在
- *        各自构造函数（那里还要按值做资源决定），本枚在**解析期**就拒完了（`readRtgiDenoiseBlock`），
- *        所以本函数与节点体都**不**再判一次——写第二个判点 = 两处可以各自判得不一样。
+ *        各自构造函数（那里还要按值做资源决定），本枚在**解析期**就拒完了（`readRtgiDenoiseBlock`，
+ *        热载那条写入路径也经它），所以本函数与节点体都**不**再判一次——写第二个判点 = 两处可以
+ *        各自判得不一样。
+ *        🔴 **指针而非值**（2026-11-17 热载这一刀）：本函数往下传的是同一份 shared_ptr，中途
+ *        一处改成"拷一份 `RtgiDenoiseTuning` 再传"= 那条尾当场退回"改档要重启"。
  */
 void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& device,
 		Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
-		bool nrdShape, bool nrdExternal, RtgiDenoiseTuning denoise) {
+		bool nrdShape, bool nrdExternal, std::shared_ptr<RtgiDenoiseLive> denoise) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -361,7 +366,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
-		RtgiDenoiseTuning rtgiDenoise) {
+		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
