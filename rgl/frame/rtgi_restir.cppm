@@ -232,12 +232,20 @@ public:
 	 *        读配置（第二个判定点 = 两处可以各自判得不一样）。
 	 *        `enabled=false`（门关 / 无集中亮源）⟹ push 的 sunEnabled=0 ⟹ shader 整段不进
 	 *        ⟹ 本 pass 的算术与本刀之前**逐位相同**。
+	 * @param nrdTail 门合取 `rtgi.nrd_shape && rtgi.restir`（= 去噪尾在不在）。P1 起它多决定一件事：
+	 *        要不要写 `rtgi_hitdist`。**本类不判门、只换算**——名字一律经
+	 *        `render_graph.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
+	 *        **第三条输出边**同源（各判一次 = 图边指 A 而描述符指 B）。它决定两件事，必须一起决定：
+	 *        领不领那张图的 storage 槽、以及 push 位 `outHitDist`。空名时描述符**别名**到
+	 *        `g_out`（`rtgi_fixed` 的 storage 槽）——SPV 无条件声明 binding 15，mapping 必须覆盖它，
+	 *        手法逐字同 `RtgiAtrous` 的 `g_len` 门关档；此时 `outHitDist=0` 保证一次都不写
+	 *        （三处写点全在 `if (push.outHitDist != 0u)` 内）。
 	 */
 	RtgiRestirResolve(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular);
+		bool splitSpecular, bool nrdTail);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -266,6 +274,18 @@ private:
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** true = `g_out2` 写原始 specular（真 NRD 尾）；false = 写二阶矩（自研 à-trous 尾）。 */
 	bool splitSpecular = false;
+	/**
+	 * true = push 的 `outHitDist` 置 1，⟹ `g_outHitDist` 写 `rtgi_hitdist`（原始米制命中距离）。
+	 * 与 `hitDistSlot` 同生同死（构造期一个决定），见下面那枚槽的注释。
+	 */
+	bool outHitDist = false;
+	/**
+	 * `g_outHitDist`（binding 15）实际指向的 storage 槽。
+	 * 🔴 尾在 = `rtgi_hitdist` 的槽；尾不在 = **别名**到 `g_out`（`rtgi_fixed`）的槽，靠
+	 *    `outHitDist = false` 保证永不写入。别名的唯一理由 = SPV 无条件声明那条 binding，
+	 *    `makeMappedCompute` 要求 mapping 覆盖它（同 `RtgiAtrous` 的 `g_len`）。
+	 */
+	uint32_t hitDistSlot = 0u;
 };
 
 /**

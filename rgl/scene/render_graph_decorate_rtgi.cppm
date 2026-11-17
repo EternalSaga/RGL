@@ -46,7 +46,8 @@ import rlstd;
 //
 // 再去噪尾（门 `rtgi.nrd_shape`，蕴含 `rtgi.restir`；**图声明住在 `:decorate_rtgi_nrd`**，门关时
 // 本文件对它的调用一次都不发生）：
-//  `restir_resolve` → **`rtgi_nrd_pack`**（一入四出：radiance / guides0 / guides1 / motion）→
+//  `restir_resolve`（**尾在时多写一张** `rtgi_hitdist` = 被选中样本的原始米制命中距离，P1）→
+//  **`rtgi_nrd_pack`**（四出：radiance / guides0 / guides1 / motion；输入侧尾在时多读一张 hitdist）→
 //  **`rtgi_nrd_temporal`**（读四张 + 本帧 fixed2 + 两份 hist，写 accum 与 accum2 两张）→
 //  `rtgi_atrous0/1/2`（`g_m1` 换读 accum、`g_m2` 换读 accum2，第三刀起两条矩同口径）→
 //  **`rtgi_nrd_unpack`** → `rtgi_upsample`，帧末再补两条 1:1 blit：
@@ -254,8 +255,8 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 	bool restir, bool spatial, bool nrdShape, bool nrdExternal) {
 	// 🔴 `nrdTail` 是本函数内**唯一**一处把两枚门折成一个量的地方（与 `appendRtgiAttachments`
 	// 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
-	// 🔴 `nrdTail` 是本函数内**唯一**一处把两枚门折成一个量的地方（与 `appendRtgiAttachments`
-	// 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
+	// ⚠ P1 起这个合取的**消费者**从两个变三个（`insertRestirPasses` 的 hitdist 输出边），第三个折点在
+	//   调用点（那里 `restir` 已为真，所以传的是 `nrdShape`）。合取本身仍只在上面那一行折。
 	const bool nrdTail = restir && nrdShape;
 	// 三条换名的输入边读哪张图（**一个决定**，同进同退的理由见 `rtgiDenoiseTailNames`）。
 	const auto tailNames = rtgiDenoiseTailNames(nrdTail);
@@ -665,11 +666,16 @@ void insertRestirSpatialPass(RgGraphDesc& desc, size_t lightIdx, const std::stri
  *
  * @param desc      图声明（原地插入三条 pass）
  * @param lightIdx  锚点 pass 下标（三条依次插在 lightIdx / +1 / +2）
- * @param depthName 按角色反查到的 depth 附件名
+ * @param depthName   按角色反查到的 depth 附件名
+ * @param spatial     门 `rtgi.restir_spatial`（决定 temporal 是否进图）
+ * @param hitDistName 尾在时的命中距离附件名（P1 真 hitDist）；空 = 不挂那条输出边。
+ *        🔴 取值只准来自 `render_graph.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
+ *        push 位 `outHitDist` 吃的是**同一个函数**：两边各判一次就是「图边指 A 而描述符指 B」
+ *        （本仓那条静默错的成因，见本文件 `rtgiResolveImageNames` 那条注释）。
  * @return 去噪段的插入基准下标 = 生产段最后一条之后（= lightIdx + 3）
  */
 size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
-                          bool spatial) {
+                          bool spatial, std::string_view hitDistName) {
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRestirInitPassName}, .kind = RgPassKind::compute,
 		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
@@ -762,6 +768,19 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
 				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
 				.usage = RgUsage::sampleRead}}});
+	// P1（真 hitDist）：**尾在时**才多这一条输出边（`rtgi_hitdist` = 被选中样本的原始米制距离）。
+	// 🔴 空名 = 不发这条边，先例 = `rtgiAtrousPassDesc` 里 `lenName` 那两行：空串是"本档不写这张图"
+	//   的最小载体，节点体 `RtgiRestirResolve` 吃**同一个** `rtgiHitDistName()` 的返回值决定领真槽
+	//   还是把描述符别名到 `g_out`。两边各判一次门 = 本仓那条"图边指 A 而描述符指 B"的静默错。
+	//   （写死在字面量里的形态**实测过**：门关档图编译当场报 `pass 'restir_resolve' references
+	//   unknown attachment ''` —— 响亮，但它响在**所有** `restir && !nrdShape` 的档，那是一档合法形态。）
+	// 🔴 承重的仍是"尾在 ⟺ 这条边在"这**一件事**（节点体按变量名烘 mapping，位序不指错图）。
+	//   边在而描述符指向别名图 = pack 读到没写过的图；描述符是真图而边不在 = pack 与 resolve 之间
+	//   没有 barrier。两边都吃 `rtgiHitDistName` 同一个返回值才是同进同退。
+	if (!hitDistName.empty())
+		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].outputs.push_back(
+			RgPassAttachment{.attachment = std::string{hitDistName},
+				.usage = RgUsage::storageImageWrite});
 	// 四张 reservoir 面按门追加（名单序，元数据在末，保持"最新写在末"的发射序）。
 	// 下标 = 上面刚插进去的那条 resolve（偏移与插入处同一个表达式，改一处必改两处 → 见那条
 	// 偏移注释；这里不重算偏移，直接取刚插入位置）。
@@ -867,7 +886,12 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// **构造性**保证（变成"靠每个分支都写对了"）。两条臂在插 pass 这一步就是分开的两段代码，
 	// 只有附件申报与去噪尾是共享的 —— 那两处各自按 bool 选内容。
 	if (restir) {
-		appendRtgiDenoiseTail(desc, insertRestirPasses(desc, lightIdx, depthName, spatial),
+		// 🔴 尾那个合取在这里折**一次**并喂给生产段（P1 的 hitdist 输出边由它决定）：
+		//   `insertRestirPasses`（本行）、本文件的 `appendRtgiDenoiseTail`、attach 文件里的
+		//   `appendRtgiAttachments` 三处都吃 `restir && nrdShape`，而本函数走到这里 `restir` 已为真，
+		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
+		appendRtgiDenoiseTail(desc,
+			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape)),
 			depthName, /*restir=*/true, spatial, nrdShape, nrdExternal);
 		return true;
 	}

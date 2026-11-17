@@ -23,9 +23,15 @@
 //     🔴 图侧把 `velocity` 声明成本 pass 的输入边、且 velocity pass 排在 pack **之前**
 //     （`decorateVelocityPass` 的插入点 + `rtgiNrdPackPassDesc` 的末尾那条边）：漏掉任一，
 //     pack 读到的是上一帧的速度场，NRD 按旧位移重投影（静态机位看不出来，一动就拖）。
-//   · **假 0.5** —— radiance.w = hitDist。真命中距离住在 `rtgi_trace` 的命中记录里，本 pass 不追射线
-//     就拿不到；🔴 也**不许**拿 viewZ 冒充：那是「相机到表面」的距离，不是「表面到射线命中」的距离，
-//     两者在同一个像素上差的是整个视线段，症状是边缘处历史被错误地判成可信。
+//   · **真** —— radiance.w = hitDist（P1，2026-11-17）。来源 = 输入 9 `rtgi_hitdist`：
+//     `restir_resolve` 交的**原始世界米制**命中距离（被选中的那条 reservoir 样本到接收面的
+//     `length(hit.point − P)`），本 pass 只做归一化（下面「hitDist 的归一化」那节给推导与值域）。
+//     🔴 历史做法是写**假常数 0.5**，而当时的理由（"本 pass 不追射线就拿不到"）今天仍然成立 ——
+//     拿不到的是**本 pass 自己**算不出来，不是链上没有人算。所以这一刀的形态是"接一根输入边"，
+//     而不是"在这里补一段算术"。
+//     🔴 仍然**不许**拿 viewZ 冒充（那是「相机到表面」，不是「表面到命中点」，同一个像素上差的
+//     是整个视线段，症状是边缘处历史被错判成可信）。判据 = `tests/test_restir_gi.cppm` 的
+//     「真 hitDist 源树契约」：占位常数不许回来、`.w` 必须是 `nrdNormHitDist(...)` 的返回值。
 //   · **假 1.0** —— guides0.z = confidence。真 confidence 要「本像素本帧有多少独立样本」这类量
 //     （trace 的 spp / 方差），本 pass 一个都不读。它现在唯一的作用是让 temporal 那侧的
 //     `alpha = clamp(kAlpha · confidence, …)` 有格可乘，而不是逼下一刀去改 temporal 的算式。
@@ -33,7 +39,33 @@
 //     当前帧 G-buffer，而「上一帧 viewZ」是 temporal 的输出图那一格（见 `rtgi_nrd_temporal` 的 `.a`），
 //     不是它的输入。算式已在 `rtgi_nrd_shape.slang::nrdMotionVectorZ`，缺的只是入参。
 //
-// 这四格将来各自被谁替换是**下一刀之后**的事；今天别据它们给「已支持 NRD / 已支持 RELAX」下结论。
+// 剩下那两格（confidence / mvZ）将来被谁替换是**下一刀之后**的事；今天别据它们给
+// 「已支持 NRD / 已支持 RELAX」下结论。
+//
+// ## hitDist 的归一化（P1：为什么是这个式子、值域、miss 取什么）
+//
+// NRD 的合同是「`IN_*_RADIANCE_HITDIST.w` 必须是**归一化**到 [0,1] 的命中距离，不是原始米数」，
+// 而 REBLUR 的默认参数把这把尺定成**随视深与粗糙度变**的长度（抄的是契约、不是代码：本仓那份
+// 式子在 `rtgi_nrd_shape.slang::nrdNormHitDist`，它是单一来源，本 pass 只是调用点）：
+//
+//     f(viewZ, rough) = (3 + |viewZ|·0.1) · lerp(20, 1, specMagic(rough))      // 米
+//     h = saturate(t / max(f, 1e-6))                                            // ∈ [0,1]
+//
+// 为什么**必须**带 f 这个分母（而不是更显然的 `t/(t+viewZ)` 或 `min(t/tMax,1)`）：
+//  · 归一化的作用是"多远算远"要**跟着这一格的置信尺度走**。同一个 30 cm 的命中，在近处粗糙面上
+//    几乎是"打在表面上"（该给历史大权重），在远处光滑面上是"打在隔壁那个物体上"（该给小权重）。
+//    `t/(t+viewZ)` 把这两件事混成一件（它对 f 的依赖只剩一个尺度比），而 `min(t/tMax,1)` 在
+//    出厂 tMax=1000 m 下几乎恒 0（**整个信号被压扁**，比现在那个假 0.5 更坏）。
+//  · 🔴 与 `rtgi_nrd_adapter`（外部尾）用**同一个** `nrdNormHitDist` 才有 P2 对撞的意义：两条尾
+//    各用一把尺，"自研尾 vs 真 NRD"的差里就掺进了归一化之差，那正是本刀要避免的第二真相源。
+// 值域与端点：`h = 0` ⟺ 命中就在接收面上；`h = 1` ⟺ 命中超过 f 米（已被 saturate 夹住）。
+// **线性视深**吃的是 `sceneViewDepth(P)`（= dot(P−eye, 视线前向)），🔴 **不是**上面给 guides0.x 的
+// 那个欧氏 `viewZ = length(P − eye)`：两者差一个 cosθ，斜面上能差 2 倍以上，而 f 里的 0.1 是**按
+// 视深**标定的系数（NRD 的 IN_VIEWZ 同口径）。这是本文件里两个"viewZ"并存的全部理由，别合并。
+// miss / 天空 / 空 reservoir：resolve 写 `push.tMax`（出厂 1000 m）当哨兵，经上式后**在近处**
+// （|viewZ| ≲ 1e4）恒为 1、在**极远**面上会略小于 1（`tMax < f` 时），读数见 op26 的 ⑧⑨。
+// 天空 texel 不走这条路：`valid == false` 时本 pass 直接写 **0**（与 guides 的 `.w = 0` 同一个
+// "这一格没有信息"的表示），不拿哨兵冒充"射线打到了很远"。
 //
 // ## 这不是 NRD 的 ABI
 //
@@ -64,7 +96,7 @@
 //   radiance 与它的 guides/velocity 拆成两个世界点（四张输出不再说同一个点），是同一处错位的
 //   镜像。判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾半像素对齐源树契约」③④。
 //
-// ## 绑定面（0..8 自由；`import scene` 带出的头区在 22，不撞）
+// ## 绑定面（0..9 自由；`import scene` 带出的头区在 22，不撞）
 //
 //   0 = `rtgi_fixed`（半分辨率入射 L，RGBA16F，SAMPLED）
 //   1 = depth（全分辨率 eD32Sfloat，`Load` 直取不占 sampler）
@@ -75,6 +107,8 @@
 //   6 = `RWTexture2D<float4>` 输出 guides0（半分辨率，STORAGE）
 //   7 = `RWTexture2D<float4>` 输出 guides1（半分辨率，STORAGE）
 //   8 = `RWTexture2D<float4>` 输出 motion（半分辨率，STORAGE）
+//   9 = `rtgi_hitdist`（半分辨率 RGBA16F，SAMPLED）= resolve 交的**原始米制**命中距离，`.x` 存值、
+//       `.gba` = 0；miss/天空那一格 resolve 写 `push.tMax`。只有 `.x` 有定义（本 pass 也只读 `.x`）。
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
 //
 // ⚠ `import scene` 会把 scene 的**全部** 8 段（22 / 27 / 28 / 29 / 30 / 31 / 32 / 35）一起写进
@@ -88,8 +122,10 @@
 // 输出的每个 texel 都是**同帧**输入的确定性函数 ⟹ 本 pass 本身不给门关逐位锚引入新数值路径
 // （跨帧状态从 `rtgi_nrd_temporal` 才开始出现）。
 
-import scene;          // worldFromDepth（binding 22 头区）/ octDecode（法向解码单一来源）/ readSceneEyePos
+import scene;          // worldFromDepth（binding 22 头区）/ octDecode（法向解码单一来源）
+                       // + readSceneEyePos / sceneViewDepth（P1：hitDist 归一化吃**线性**视深）
 import rtgi_nrd_shape; // nrdPackRadianceHitDist / nrdMotionVectorUV / nrdPackConfidence / nrdPackMotion
+                       // + nrdNormHitDist（P1 真 hitDist 的归一化**单一来源**，与外部尾同一个函数）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -115,6 +151,11 @@ struct RtgiNrdPackPush
 [[vk::binding(6, 0)]] RWTexture2D<float4> g_outGuides0;
 [[vk::binding(7, 0)]] RWTexture2D<float4> g_outGuides1;
 [[vk::binding(8, 0)]] RWTexture2D<float4> g_outMotion;
+// P1（真 hitDist）：resolve 本帧刚写的原始世界命中距离（米，`.x`）。
+// 🔴 排在四张输出**之后**是登记顺序，不是契约：节点体按**变量名**烘 mapping（见文件头那条
+// `resolveComputeBindings`），位序不指错图。承重的是"这条输入边 + 这条 mapping"同生同死
+// （图侧 = `rtgiNrdPackPassDesc` 的末尾那条读边；同源判点 = `rtgiHitDistName`）。
+[[vk::binding(9, 0)]] Texture2D<float4> g_hitdist;
 
 [[vk::push_constant]] RtgiNrdPackPush push;
 
@@ -123,8 +164,9 @@ struct RtgiNrdPackPush
 // ⚠ `rtgi_nrd_temporal` **不吃**这个数：它读的是本 pass 写进 guides0.w 的有效位，同一判据只留一处）。
 static const float kFarDepth = 0.9999;
 
-// 三枚占位值（含义与"为什么是这个数"见文件头 🔴 那一节）。
-static const float kPlaceholderHitDist = 0.5;    // 不是 0：0 在「hitDist = 没打到」的读法下会被当有效信息
+// 两枚占位值（含义与"为什么是这个数"见文件头 🔴 那一节）。
+// ⚠ 这里原来还有第三枚 `kPlaceholderHitDist = 0.5`：P1（2026-11-17）radiance.w 换成真 hitDist 之后
+//   它**没有任何读者**了。占位常数留在文件里比删掉更坏——下一个人会以为 `.w` 还是它。
 static const float kPlaceholderConfidence = 1.0; // 真 confidence 未接（缺 spp / 方差这类输入）
 static const float kPlaceholderMvZ = 0.0;        // 真 mvZ 未接（缺上一帧 viewZ 这个入参）
 
@@ -179,7 +221,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     // radiance：与第一刀逐位同。天空也照这条式子写（`rtgi_fixed` 在天空 texel 上本来就是 0，
     // trace 的天空分支写全零）——不另立「天空写 0」的第二形态，否则同一张图出现两种天空表示，
     // 下游每处判据都要各写一条。
-    g_outRadiance[px] = nrdPackRadianceHitDist(g_fixed.Load(int3(px, 0)).rgb, kPlaceholderHitDist);
+    // radiance.w（P1 真 hitDist）：`.x` 是米，归一化走单一来源 `nrdNormHitDist`，
+    // 线性视深走 `sceneViewDepth(P)`（🔴 不是 guides0.x 那个欧氏 viewZ，推导与值域见文件头那节）。
+    // `max(..., 0)`：负距离不是本链会产出的值（resolve 写的是 `length(...)`），夹一下是为了
+    // 让"saturate 只夹上界"那类错不会经由这张图混进 NRD（判据 = op26 的 ⑤(d)）。
+    // 天空/无效格**不读**那条输入：写 0，与 guides 的 `.w = 0` 同一个"这一格没有信息"的表示
+    // （哨兵 tMax 是"射线打到了远界"的意思，天空那一格连射线都没有）。
+    const float hitMeters = valid ? max(g_hitdist.Load(int3(px, 0)).x, 0.0) : 0.0;
+    const float normHitDist = valid ? nrdNormHitDist(hitMeters, sceneViewDepth(P), rough) : 0.0;
+    g_outRadiance[px] = nrdPackRadianceHitDist(g_fixed.Load(int3(px, 0)).rgb, normHitDist);
 
     // guides0：viewZ / roughness / confidence / valid。
     // 🔴 天空 texel 上 viewZ 是**远平面反投影**的产物（clip.w → 0，可能非有限），它唯一的契约是

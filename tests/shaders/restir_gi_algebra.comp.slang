@@ -40,6 +40,11 @@
 //                                `rtgi_nrd_shape.slang` 真模块，详见下面 op22 那一条）
 //                             23=NrdReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
 //                                UV→下标的取整；被测 = 同一份真模块，详见下面 op23 那一条）
+//                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
+//                                整件回退，见 `docs/nrd_shape_plan.md` §6.1.0.19；25 = 原 à-trous
+//                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
+//                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，
+//                                详见下面 op26 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
 //   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
@@ -302,6 +307,19 @@ static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
 static const uint kReprSubTiered = 3u;      // 显式倍数档（2026-11-16：D=1/2/4 三档各自算得对不对）
 static const uint kReprSubWrapper = 4u;     // 产品**无参**包装（倍数取模块常量；档位不变式档）
 static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
+// NRD 的命中距离归一化（`rtgi_nrd_shape.slang::nrdNormHitDist`；P1 2026-11-17 真 hitDist）。
+// 槽位：A.pdf = 命中距离（**世界米**）、A.weightSum = 接收面**线性视深**（可负，函数内取 abs）、
+//       B.pdf = 接收面线性粗糙度。输出 [0] = 归一化值、[15] = 1（跑到本分支）。
+// 🔴 **这条 op 补的是一个真空洞**：`nrdNormHitDist` 在本探针之前**一个判据都没有** —— 它的两个
+//   调用点（pack 的 `.w`、resolve 的 external 臂）都在门后进图，`just test` 摸不到设备；而 pack
+//   侧此前写的是假常数 0.5，连"调用"都没有。它的值直接是 NRD `IN_*_RADIANCE_HITDIST.w` 的语义，
+//   写反/忘 abs/量纲错（欧氏距离当线性视深）全都不响亮。
+// 🔴 探针**不重述**式子：只调产品函数，期望值全部由**测试侧手工推的二进制精确值**给出
+//   （t/f 取 dyadic 有理数 ⟹ 逐位判，容差 0）。24/25 两个号位是已回退刀的保留槽，**不复用**。
+static const uint kOpNrdNormHitDist = 26u;
+static const uint kHitMeters = kAPdf;        // [15] 命中距离（米）
+static const uint kHitViewZ = kAWeightSum;   // [16] 线性视深（可负）
+static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
 static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
 static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
 static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
@@ -1266,7 +1284,19 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    default:  // 不可达（C++ 侧只发 0..23）；写成显式分支是为了不让未初始化 r 漏到输出
+    case kOpNrdNormHitDist:  // 26：NRD 命中距离归一化（**真函数** nrdNormHitDist）
+        {
+            // 🔴 本 case 只有"调一次产品函数"这一件事。在这里再写一遍 `saturate(t/f)` 就等于
+            //   把被测物抄一份，对"产品与探针一起错"完全失明（本文件反复强调的那条）。
+            outAt(caseIdx, 0u, nrdNormHitDist(inAt(caseIdx, kHitMeters),
+                inAt(caseIdx, kHitViewZ), inAt(caseIdx, kHitRough)));
+            for (uint s0 = 1u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    default:  // 不可达（C++ 侧只发 0..23 与 26）；写成显式分支是为了不让未初始化 r 漏到输出
         r = {};
         flag = 0.0;
         break;

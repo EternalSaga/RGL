@@ -3011,19 +3011,26 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	// 蕴含判点（`nrd_shape` 而 `restir` 关 = 拒启动）住在 `decorateRtgiTraceOrThrow`，本用例
 	// 同时钉**装饰器自己不依赖那个判点没漏判**：`restir=false + nrdShape=true` 时下面两张表里的
 	// 每一个名字也一个都不许在（与 `skyNee && !restir` 那条同一条纪律）。
-	// 🔴 十三张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：十一张 signal 存 L / guides /
-	// 打包后的 diffuse / 两条历史计数（第六刀的 len、M2 的 fast），两张 moment 存 **L²+var**）。为什么格式必须由测试钉：图侧附件表与节点体
+	// 🔴 十四张附件**逐行连格式一起**钉（第四刀起 nrd 尾有两个格式族：十二张 signal 存 L / guides /
+	// 打包后的 diffuse / 两条历史计数（第六刀的 len、M2 的 fast）/ P1 的原始命中距离，
+	// 两张 moment 存 **L²+var**）。为什么格式必须由测试钉：图侧附件表与节点体
 	// 的 ensure 是两份代码，而 `RenderTargetCache::ensure` 对同名附件的格式失配是**重建**
 	// （waitIdle + generation+1），**不报错**——漂了之后每帧重建、换代判据恒失效、时域累积
 	// 静默关闭，画面"能动"而没有任何一条运行期判据会响。本用例钉住图侧那一半。
 	// 🔴 反向半边同样承重：只写「accum2 是 moment」的话，"十一张全改成 moment"也能过，
 	//    而那是把 fp16 够用的图白涨一倍显存。所以格式是**每行一个期望值**，不是一条公共判据。
 	struct NrdAttWant { std::string_view name; std::string_view format; bool history; };
-	const std::array<NrdAttWant, 13> nrdAtts{{
+	const std::array<NrdAttWant, 14> nrdAtts{{
 		{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
 		{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
 		{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
 		{kRtgiNrdMotionName, kRtgiSignalFormat, false},
+		// P1（真 hitDist）：resolve 写给 pack 的原始米制命中距离。它**不是**尾内产物（写者在隔壁
+		// 分区的 `restir_resolve`），但它与尾同进同退 ⟹ 必须进这张表，否则下面那个"门关 = 表里
+		// 每个名字一个都不在"的反向半边就漏掉它（而多申报一张正是出厂锚会红的东西）。
+		// signal 档（rgba16f）：值域 0..1000 m，fp16 在这个区间的最小相对间隔约 2^-10 ≈ 1 m
+		// 处 0.1 m、100 m 处约 0.06 m（尾数 10 bit，相对精度恒定），而它只被归一化一次。
+		{kRtgiHitDistName, kRtgiSignalFormat, false},
 		{kRtgiNrdAccumName, kRtgiSignalFormat, false},
 		// 二阶矩那一档：与它的**源** `rtgi_fixed2` 同格式（fp16 装不下天空的 L²≈1.6e5）。
 		{kRtgiNrdAccum2Name, kRtgiMomentFormat, false},
@@ -3127,7 +3134,7 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		/*nrdShape=*/false));
 	REQUIRE(decorateVelocityPass(restirOff));
 
-	// 十三张附件齐。缩放十三张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
+	// 十四张附件齐。缩放十四张**全部**同一个 `kRtgiSignalScale`（temporal 逐 texel 读 pack 的四张、
 	// à-trous 逐 texel 读 accum、四条 commit 是 1:1 blit ⟹ 缩放不同 = "同一个像素"这个前提
 	// 直接不成立）；格式则**按行取期望值**（见上面那张表的注释）。
 	// 🔴 判据 ⑤ 的前半：四张历史必须 history=true 而 storageImage=false（写者是帧末四条 blit，
@@ -3146,6 +3153,43 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	}
 
 
+	// 🔴 P1 判据 ⑦：**resolve 的第三条输出 = `rtgi_hitdist`**（图侧与节点体两侧同源的机器落点）。
+	// 少了它 = resolve 写完距离之后与 pack 之间**没有 barrier**，pack 读到上一帧那张图（不响亮：
+	// 画面照动、compile 照过、VVL 照静默，只有相机动起来才看得出来）。多了它（门关档）= 附件不在
+	// 图里，compile 当场报 `unknown attachment`（响亮）——本用例的门关半边由上面那张表接住。
+	{
+		const auto& resolve = on.passes[passIndexOf(on, kRestirResolvePassName)];
+		REQUIRE(resolve.outputs.size() == 3);
+		CHECK(resolve.outputs[0].attachment == std::string{kRtgiFixedName});
+		CHECK(resolve.outputs[1].attachment == std::string{kRtgiFixed2Name});
+		CHECK(resolve.outputs[2].attachment == std::string{kRtgiHitDistName});
+		CHECK(resolve.outputs[2].usage == RgUsage::storageImageWrite);
+		// 写者按名反查（本用例没有 `writerOf` 那个 lambda，就地数一遍）：写者必须是 resolve，
+		// **不是** pack。"pack 自己算自己写"看着最省事，而它的现场是「一张由采样写入、由 storage
+		// 读取的图」+「写者是一条按名取的采样槽」，与本尾所有 signal 附件的口径相反（理由写在
+		// `rtgiHitDistName` 的函数头）。
+		size_t hitWriters = 0;
+		for (const auto& pass : on.passes)
+			if (std::ranges::find(pass.outputs, std::string{kRtgiHitDistName},
+					&RgPassAttachment::attachment) != pass.outputs.end())
+				++hitWriters;
+		CHECK(hitWriters == 1);
+		CHECK(std::ranges::find(resolve.outputs, std::string{kRtgiHitDistName},
+			&RgPassAttachment::attachment) != resolve.outputs.end());
+	}
+	// 🔴 判据 ⑦ 的反向半边（对照档 = `restir && !nrdShape`，一档**合法**形态）：resolve 只两条
+	// 输出、整张图里没有 hitdist 这个名字。只钉正向半边会漏掉"无条件挂边"那种改法——它在门关档
+	// 会让图编译失败（实测过：`unknown attachment 'rtgi_hitdist'`），但"图不申报而节点体照样
+	// ensure 一张"那种改法**编译得过**，只有这里能挡。
+	{
+		const auto& resolveOff = restirOff.passes[passIndexOf(restirOff, kRestirResolvePassName)];
+		REQUIRE(resolveOff.outputs.size() == 2);
+		CHECK(passIndexOf(restirOff, kRtgiNrdPackPassName) == restirOff.passes.size());
+		size_t refs = 0;
+		for (const auto& att : restirOff.attachments)
+			refs += (att.name == std::string{kRtgiHitDistName});
+		CHECK(refs == 0);
+	}
 	// ── pack：一入四出 + 三张全分辨率 G-buffer ──
 	{
 		const auto& pack = on.passes[packIdx];
@@ -3158,9 +3202,11 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 			CHECK(pack.outputs[i].attachment == std::string{kRtgiNrdPackOutputNames[i]});
 			CHECK(pack.outputs[i].usage == RgUsage::storageImageWrite);
 		}
-		// 五条输入：depth（load/store 口径）+ normal + metalrough + fixed + **velocity**。
-		// velocity 排最后 = 本帧最新的一次写（velocity pass 被插在 pack 之前）。
-		REQUIRE(pack.inputs.size() == 5);
+		// 六条输入：depth（load/store 口径）+ normal + metalrough + fixed + velocity + **hitdist**。
+		// ⚠ "velocity 排最后 = 最新的一次写"那句从 P1 起不再字面成立：hitdist 是**最后一条**，
+		//   它的写者（resolve）反而比 velocity 更早。位序在这里不承重（节点体按变量名烘 mapping），
+		//   承重的是**每条读边在不在**，所以下面逐名钉，不钉下标。
+		REQUIRE(pack.inputs.size() == 6);
 		CHECK(pack.inputs[0].usage == RgUsage::sampleRead);
 		CHECK(pack.inputs[0].loadOp == RgLoadOp::load);
 		CHECK(pack.inputs[0].storeOp == RgStoreOp::store);
@@ -3169,6 +3215,9 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		CHECK(pack.inputs[3].attachment == std::string{kRtgiFixedName});
 		CHECK(pack.inputs[4].attachment == std::string{kVelocityName});
 		CHECK(pack.inputs[4].usage == RgUsage::sampleRead);
+		// P1：pack 必须**读**到那张距离图（这条边就是 pack 与 resolve 之间的 barrier 来源）。
+		CHECK(inputIndexOf(pack, std::string{kRtgiHitDistName}) != static_cast<size_t>(-1));
+		CHECK(pack.inputs[5].usage == RgUsage::sampleRead);
 		CHECK(pack.compute.sizeFrom == std::string{kRtgiNrdRadianceName});
 		CHECK(pack.compute.workgroup == std::array<uint32_t, 3>{8u, 8u, 1u});
 	}
@@ -3321,18 +3370,21 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 		REQUIRE(up.outputs.size() == 1);
 		CHECK(up.outputs[0].attachment == std::string{kRtgiDiffuseFullName});
 	}
-	// 两档差值：pass 差 **7**（pack/temporal/unpack + 四条 commit）、附件差 **13**
-	// （九张 storage + 四张 history）。这条防的是"门关只是把 pass 摘了、附件还留着"那种半修（与
+	// 两档差值：pass 差 **7**（pack/temporal/unpack + 四条 commit）、附件差 **14**
+	// （十张 storage + 四张 history）。这条防的是"门关只是把 pass 摘了、附件还留着"那种半修（与
 	// `rtgi.restir_spatial` 那条同一条判据方向）。
 	// 🔴 差值历史：第一刀 2/2 → 第二刀 4/7 → 第三刀 5/9（多一条 commit2、一张 accum2、一张 hist2）
 	// → 第六刀 6/11（多一条 commit_len、一张 len、一张 hist_len）
 	// → **M2 7/13**（多一条 commit_fast、一张 fast、一张 hist_fast）。⚠ 这里的 +1/+2 **不是**
 	//   "双速历史一定涨两张附件"的必然：快历史若复用 accum2 的存档就不涨，而那条复用被
 	//   `kRtgiNrdFastName` 声明处与 M2 锚 ③ 判死（一条是 L²、一条是未滤的 L，且换代判据要同张）。
-	//   写死这两个数本身就是判据：门开态的绝对数 = 25 pass / 44 附件
+	//   写死这两个数本身就是判据：门开态的绝对数 = 25 pass / 45 附件
 	//   （对照档 restir 开、nrd 关 = 18 pass / 31 附件）。
+	// P1 的 `rtgi_hitdist` 让差值 13 → 14、门开绝对数 44 → 45，而对照档**一个数都没动** ——
+	// 这正是要的形状：尾不在时那张图在图上根本不存在（出厂/legacy/`restir && !nrdShape` 三档
+	// 都不多这张附件 = 逐位锚的前提）。
 	CHECK(on.passes.size() == restirOff.passes.size() + 7);
-	CHECK(on.attachments.size() == restirOff.attachments.size() + 13);
+	CHECK(on.attachments.size() == restirOff.attachments.size() + 14);
 	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽、history 有写者）。
 	// 变异红线：把 unpack 插到 upsample **之后** → 本行红（upsample 读一张本帧没人写过的图 =
 	// 读前置编译期拒）；把 commit 的源/目的对调 → 红在 hist 的"history 附件本帧无人写"；
@@ -4088,9 +4140,11 @@ TEST_CASE("rtgi.nrd_external 的门控：门开 = pack/adapter/external/unpack/u
 			kRtgiNrdCommitPassName, kRtgiNrdCommit2PassName, kRtgiNrdCommitLenPassName})
 		CHECK(passIndexOf(on, name) == on.passes.size());
 
-	// 附件：pack 四张 + ABI 四张 + diffuse 在；accum/accum2/len/hist/hist2/hist_len 不在。
+	// 附件：pack 四张 + hitdist + ABI 四张 + diffuse 在；accum/accum2/len/hist/hist2/hist_len 不在。
+	// 🔴 `rtgi_hitdist` **两尾共用**（写者 resolve、读者 pack 都在两条尾里），所以它必须同时进
+	//   装饰器那两张附件表；只进一张的现场 = 外部尾档图编译报 `unknown attachment`（实测过）。
 	for (const auto name : {kRtgiNrdRadianceName, kRtgiNrdGuides0Name, kRtgiNrdGuides1Name,
-			kRtgiNrdMotionName, kRtgiNrdViewZName, kRtgiNrdNormalRoughnessName,
+			kRtgiNrdMotionName, kRtgiHitDistName, kRtgiNrdViewZName, kRtgiNrdNormalRoughnessName,
 			kRtgiNrdYCoCgName, kRtgiNrdSpecularYCoCgName, kRtgiNrdExternalOutName,
 			kRtgiNrdSpecularOutName, kRtgiNrdDiffuseName})
 		CHECK(hasAttachment(on, name));
@@ -4109,6 +4163,15 @@ TEST_CASE("rtgi.nrd_external 的门控：门开 = pack/adapter/external/unpack/u
 
 	// adapter：两路出射 radiance 的来源。combined 在 radiance、specular 在 fixed2
 	// （外部尾 `splitSpecular=1`，resolve 把 fixed2 写成原始 specular），材质走 G-buffer。
+	// P1：外部尾同样要有那两条 hitdist 接线（resolve 的第三条输出 + pack 的读边）——pack 是两条尾
+	// 共用的第一道，而它的 `.w` 从 P1 起对**两条尾**都是真值，P2 与 NRD 对撞时两边才可比。
+	{
+		const auto& resolve = on.passes[passIndexOf(on, kRestirResolvePassName)];
+		CHECK(resolve.outputs.size() == 3);
+		CHECK(resolve.outputs[2].attachment == std::string{kRtgiHitDistName});
+		const auto& pack = on.passes[packIdx];
+		CHECK(inputIndexOf(pack, std::string{kRtgiHitDistName}) != static_cast<size_t>(-1));
+	}
 	const auto& adapter = on.passes[adapterIdx];
 	CHECK(inputIndexOf(adapter, std::string{kRtgiNrdRadianceName}) != static_cast<size_t>(-1));
 	CHECK(inputIndexOf(adapter, std::string{kRtgiFixed2Name}) != static_cast<size_t>(-1));

@@ -471,6 +471,16 @@ export inline constexpr std::string_view kRtgiNrdHistLenName = "rtgi_nrd_hist_le
 //    `tests/test_compute_bindings.cppm` 的 11/12 两条 + `tests/test_restir_gi.cppm` 的 M2 锚 ④。
 export inline constexpr std::string_view kRtgiNrdFastName = "rtgi_nrd_fast";
 export inline constexpr std::string_view kRtgiNrdHistFastName = "rtgi_nrd_hist_fast";
+// ── 真命中距离附件（P1，2026-11-17）──────────────────────────────────────────────────────
+// `rtgi_hitdist` = `restir_resolve` 的**第三条**输出：被选中样本到接收面的**原始世界距离**（米），
+// `.x` 存值、`.gba` = 0。唯一读者 = `rtgi_nrd_pack`（它归一化后进 `rtgi_nrd_radiance.w`）。
+// 为什么存米而不存归一化值：见 `restir_resolve.comp.slang` 文件头那条「跨消费者口径」。
+// 🔴 **只在去噪尾存在时申报**（判点 = `restir && nrdShape`，与尾其余附件同一条合取）：它由 ReSTIR
+//   臂的 resolve 写，所以生产段换臂不影响它「在不在」，但对照臂（`restir=false`）根本没有 resolve
+//   这一条 pass ⟹ 无从申报；门关档多申报一张 = 逐位锚当场红（机器判据 = 那条门控用例的
+//   「两档附件差值恰好等于这张表」断言，见 `:decorate_rtgi_nrd` 头注释第 ② 条）。
+// 存在理由与 miss 哨兵 = `docs/nrd_shape_plan.md` §6.1.0.21。
+export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // ── 真 NRD（`rtgi.nrd_external`）的 ABI 输入/输出六张 ─────────────────────────────────────
 // adapter 把自研 resolve 的两路出射 radiance（diffuse / specular）转成 NRD 的 ABI：
 // viewZ / normal+roughness / 两路 YCoCg radiance；external unpack 把两路 NRD 输出解回线性、

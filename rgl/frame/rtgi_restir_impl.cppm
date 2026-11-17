@@ -276,7 +276,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-	bool splitSpecular_) {
+	bool splitSpecular_, bool nrdTail) {
 	// 🔴 门关 = 首行早退，逐字同上面那条。
 	if (!enabled)
 		return;
@@ -312,6 +312,32 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", kRtgiFixed2Name,
 			fixed2Target.error().describe()));
 
+	// ── P1 真 hitDist：`rtgi_hitdist` 的 storage 槽（resolve 的第三条输出，原始米制）──
+	// 🔴 判据**只有一个主人** = `rtgiHitDistName`（图侧那条输出边吃的是**同一个函数**的返回值）。
+	// 本类只把门合取换算成名字、不自己判 `nrdShape`：那里若与合取漂开，症状就是「图边指 A 而描述符
+	// 指 B」（本文件上面 resolve 那段注释记过它的现场），先例 = `rtgi_realtime_denoise.cppm` 里
+	// `rtgiAtrousLenName(nrdShape)` 那一行。
+	// 规格逐字复用 `ensureRtgiAtrousSlot`（signal 档 rgba16f + 半分辨率 + storage/sampled 双 view）
+	// ——新开一个 ensure 函数 = 第二份规格，与 pack 那四张、à-trous 那三张同一个理由。
+	const auto hitDistName = rtgiHitDistName(nrdTail);
+	if (!hitDistName.empty()) {
+		auto hitTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, hitDistName);
+		if (!hitTarget)
+			refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", hitDistName,
+				hitTarget.error().describe()));
+		outHitDist = true;
+		hitDistSlot = hitTarget->storage;
+	} else {
+		// 尾不在（`restir && !nrdShape`）：图里没有 `rtgi_hitdist`，**不许多领一张**（多申报附件 =
+		// 逐位锚当场红）。SPV 无条件声明 binding 15 ⟹ mapping 必须覆盖它，所以别名到 `g_out` 自己
+		// 的 storage 槽，靠 push 位 `outHitDist = false` 保证一次都不写（三处写点全在
+		// `if (push.outHitDist != 0u)` 内）。手法逐字同 `RtgiAtrous` 的 `g_len` 门关档。
+		// ⚠ 别名目标 = 本 pass 的主输出，所以「门判错」的现场是把距离盖进 `rtgi_fixed`（画面当场
+		//   炸）。响亮，但别指望它成为防线：判点只有 `hitDistName` 一个来源。
+		outHitDist = false;
+		hitDistSlot = fixedTarget->storage;
+	}
+
 	// ── shader object ──
 	// 只映射 SPV 真声明的 7 条。⚠ 本 shader **没有** `sceneHeader`：它不重建世界点、不解法向
 	// （色度已在 reservoir.radiance 里，不需要方向），连 `import scene` 都没有
@@ -330,6 +356,11 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		{"g_reservoir2", HeapSlot{resolveSampled[2]}},
 		{"g_out", HeapSlot{fixedTarget->storage}},
 		{"g_out2", HeapSlot{fixed2Target->storage}},
+		// P1：`g_outHitDist`（binding 15）。号由接口表按**变量名**解析（这张表里位置不承重，
+		// 上面那条"号查构建期接口表，不手抄"就是它）；承重的是**它在不在表里**：SPV 声明了 binding 15
+		// 而这里不给 mapping = `makeMappedCompute` 启动期 throw（响亮）。门关档它别名到 `g_out` 的
+		// 槽（占位不写入），见上面那段。
+		{"g_outHitDist", HeapSlot{hitDistSlot}},
 		{"g_variance", HeapSlot{resolveSampled[3]}},
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_tlas", HeapSlot{slots.tlas}},
@@ -356,12 +387,16 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		logger->info("rtgi restir: resolve half-res {}x{} / workgroup 8x8 / **出射 radiance**"
 			" O = BRDF·radiance·weightSum·vis（吃 **{}** 四张 sampled {} {} {} + meta {} → {}"
 			" storage {} / {} storage {}；二阶矩 = O·O + 候选样本方差【L 域，近似】；"
-			"材质 albedo slot {} + metalrough slot {}）",
+			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {}）",
 			halfExtent.width, halfExtent.height,
 			spatial ? "spatial" : "temporal",
 			resolveSampled[0], resolveSampled[1], resolveSampled[2], resolveSampled[3],
 			kRtgiFixedName, fixedTarget->storage, kRtgiFixed2Name, fixed2Target->storage,
-			albedoSlot, metalroughSlot);
+			albedoSlot, metalroughSlot,
+			// 🔴 命中距离的现场证据：out=1 时 slot 必须是 `rtgi_hitdist` 自己的槽；out=0 时它是
+			// `rtgi_fixed` 的槽（别名，永不写入）—— 与上面 `fixed storage` 那两个数字**相等**才对。
+			// 门开冒烟日志核对这一眼，比回读 GPU 便宜（同 resolve 输入四张那条日志的用途）。
+			outHitDist, hitDistSlot);
 		// 🔴 第 5 刀：NEE 项的现场证据单独一行（不塞进上面那条，那条已被判据当"输入接了谁"的
 		// 读数用）。它报的是**判定结果**而不是配置值 —— 门开而判据说无集中亮源时这里必须说 0，
 		// 否则"配了 sky_nee 而什么都没发生"与"配置没生效"在画面上长得一样。
@@ -397,6 +432,10 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		.sunSolidAngle = sun.solidAngle,
 		.sunEnabled = sun.enabled,
 		.splitSpecular = splitSpecular ? 1u : 0u,
+		// P1：唯一决定点 = 构造期的 `hitDistName` 是否为空（= 图里有没有那张图）。
+		// 🔴 它必须与 `hitDistSlot` 同真同假：位 1 而槽是别名 ⟹ 把距离写进 `rtgi_fixed`；
+		//   位 0 而槽是真图 ⟹ pack 读到的是一张从没写过的图（里面是上一帧垃圾，静默）。
+		.outHitDist = outHitDist ? 1u : 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

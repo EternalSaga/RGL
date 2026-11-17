@@ -418,7 +418,7 @@ TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃�
 	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 13 键，四张输出与四张输入**同序**") {
+TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：11 键 / 13 键，四张输出与四张输入**同序**") {
 	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
 	//   2 个变成 10 个（第四刀加 g_velocity）、temporal 是 13 个（第六刀加 g_historyLen /
@@ -430,15 +430,20 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 13 键，�
 	//   （C++ 侧两张表都照旧、图侧也照旧）⟹ 只有这里会红，而现场是"roughness 通道当法向用"
 	//   这种画面能动、没人说话的错。
 	const auto pack = computeBindings("rtgi_nrd_pack.comp.slang");
-	// 17 条 = 9 条真资源（第四刀加了 g_velocity）+ `import scene` 带出的 8 段 ConstantBuffer
+	// 18 条 = 10 条真资源（第四刀加了 g_velocity、P1 加了 g_hitdist）+ `import scene` 带出的
+	// 8 段 ConstantBuffer
 	// （22/27/28/29/30/31/32/35）。
 	// ⚠ 本 pass 只真吃 sceneHeader(22) 那一段，其余是**声明面**而非存活面（逐字同 restir_spatial
 	//   那条的理由：死代码消除后 SPV 里没有，表里照列，所以不能在这里断言"没有 sceneTaa"）。
-	REQUIRE(pack.size() == 17);
-	const std::array<std::pair<std::string_view, uint32_t>, 10> wantPack{{
+	REQUIRE(pack.size() == 18);
+	const std::array<std::pair<std::string_view, uint32_t>, 11> wantPack{{
 		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
 		{"g_velocity", 4},
 		{"g_outRadiance", 5}, {"g_outGuides0", 6}, {"g_outGuides1", 7}, {"g_outMotion", 8},
+		// P1（真 hitDist）：resolve 交的原始米制命中距离（`.x`）。9 号排在四张输出**之后**，
+		// 与 shader 的声明序一致；本表是**按位**比的（下面那个循环用 `pack` 的查找而不是 b[i]，
+		// 但这里 18 条的整体数与 9 号这一格都在承重）。
+		{"g_hitdist", 9},
 		{"sceneHeader", 22}}};
 	for (const auto& [name, number] : wantPack) {
 		const auto it = std::ranges::find(pack, name, &RgComputeBinding::name);
@@ -455,7 +460,11 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：10 键 / 13 键，�
 		REQUIRE(it != pack.end());
 		CHECK(it->writable);
 	}
-	for (std::string_view r : {"g_fixed", "g_depth", "g_normal", "g_metalrough", "g_velocity"}) {
+	// 🔴 `g_hitdist` 必须是**纯读**：pack 归一化之后写的是 radiance，不回写那张附件。它写回去的
+	//   现场是"同一张图两条写者"（resolve + pack），图侧的 storageImageWrite 边只有一条 ⟹
+	//   barrier 少一次，而画面上看到的是"hitDist 每帧漂"。
+	for (std::string_view r : {"g_fixed", "g_depth", "g_normal", "g_metalrough", "g_velocity",
+	         "g_hitdist"}) {
 		const auto it = std::ranges::find(pack, r, &RgComputeBinding::name);
 		REQUIRE(it != pack.end());
 		CHECK(it->readable);
@@ -722,7 +731,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	}
 }
 
-TEST_CASE("restir_resolve 的绑定面：12 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
+TEST_CASE("restir_resolve 的绑定面：16 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
 	// 第 5 刀：本枚从 7 条长到 10 条（+ g_normal=7 + g_tlas=8 + sceneHeader=22）。
 	// 标准 BRDF final（2026-11-11）：再长到 12 条（+ g_albedo=9 + g_metalrough=10）——
 	// final 侧要按接收点材质把 reservoir 里的入射辐亮度换成出射辐亮度。
@@ -735,8 +744,9 @@ TEST_CASE("restir_resolve 的绑定面：12 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 23);   // 15 条真资源（含 final MIS 的 init 四张）+ 7 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 16> want{{
+	REQUIRE(b.size() == 24);   // 16 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist）
+	                           // + 7 条 scene* ConstantBuffer + rtgiParams
+	const std::array<std::pair<std::string_view, uint32_t>, 17> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -747,6 +757,10 @@ TEST_CASE("restir_resolve 的绑定面：12 条真资源 + scene 声明的 Const
 		{"g_metalrough", 10},  //   消费者乘 albedo/π——两条路都乘 = 双乘 albedo）
 		// 标准 final MIS 的 initial sample reservoir（本仓来源 = restir_init 的四张）。
 		{"g_initial0", 11}, {"g_initial1", 12}, {"g_initial2", 13}, {"g_initialMeta", 14},
+		// P1（真 hitDist）：第三条输出。**无条件声明** ⟹ 门关档它也在表里（节点体那时把它别名到
+		// `rtgi_fixed` 的槽，靠 push 位 `outHitDist` 保证一次都不写）。这条存在的理由 = 它是
+		// "resolve 是 hitDist 的写者"这件事在 shader 侧的唯一声明面（图侧那条边另有测试钉）。
+		{"g_outHitDist", 15},
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -755,7 +769,7 @@ TEST_CASE("restir_resolve 的绑定面：12 条真资源 + scene 声明的 Const
 	}
 	// 读写方向：两条 out 是写，其余是读。🔴 新加的两条**必须是纯读**——NEE 只采样法向、
 	// 只追射线，写 G-buffer 或写 TLAS 都不是这一项该做的事（方向错 = 图侧 barrier 发射错）。
-	for (std::string_view w : {"g_out", "g_out2"}) {
+	for (std::string_view w : {"g_out", "g_out2", "g_outHitDist"}) {
 		const auto it = std::ranges::find(b, w, &RgComputeBinding::name);
 		REQUIRE(it != b.end());
 		CHECK(it->writable);

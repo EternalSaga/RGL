@@ -6324,4 +6324,150 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(fin.find("rtgi_fixed") == std::string::npos);
 }
 
+// ── P1（2026-11-17 真 hitDist）源树契约：写者是 resolve 而**不是** trace / 三处写点全在门内 /
+//    pack 走单一来源归一化 / 占位常数不许回来 / 两侧同一个决定点 ──────────────────────────────
+//
+// ## 这批文本锚各自挡哪一种"看着对"的改法
+//  ① 把写者挪回 `rtgi_trace`（任务单原本就指着它）：尾与对照臂互斥 ⟹ `restir && nrdShape` 时
+//     trace **不在图里**，那张附件永远没人写 —— pack 读到的是"这张图从没写过"（首帧零、之后是
+//     上一帧残值）。图上不红、VVL 不响，只有画面上 hitDist 变成与场景无关的常数。
+//  ② 三处写点里有一处漏掉 `if (push.outHitDist != 0u)`：门关档那枚描述符**别名**到 `g_out`
+//     自己（`rtgi_fixed` 的 storage 槽），漏一处 = 把米制距离盖进一阶矩 ⟹ 出厂/legacy 画面当场
+//     炸。这条改法**是**响亮的，但响的位置离改动点很远（在另一个门上）。
+//  ③ pack 里把归一化换成 `t/(t+viewZ)` 或 `min(t/maxDist,1)` 这类"自己推一份"：同一条链上两把尺
+//     （resolve 的 external 臂已经在用 `nrdNormHitDist`），P2 与真 NRD 对撞时差里掺进归一化之差。
+//     数值判据在设备探针 op26；这条文本锚钉的是"调用点吃的是那个函数"。
+//  ④ pack 拿 guides0.x 那个**欧氏** viewZ 去归一化（两个 viewZ 就在相邻两行，最容易顺手拿错）：
+//     斜面上差一个 cosθ，f 随之偏，症状是边缘处的历史权重错。
+//  ⑤ 把 `kPlaceholderHitDist = 0.5` 请回来（回滚/局部 revert 的典型残留）：图上、VVL 上、画面上
+//     都不响 —— `.w` 只是又变回一个常数，而这正是本刀存在的理由，所以必须有文本判据。
+//  ⑥ 装饰器与节点体**各判一次门**（图边指 A 而描述符指 B）：两侧必须都经 `rtgiHitDistName`。
+TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 / pack 走 nrdNormHitDist+线性视深 / 占位 0.5 不回来 / 两侧同一个决定点") {
+	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
+	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
+	const std::string trace = stripComments(readShader("rtgi_trace.comp.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
+	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string nrdDeco
+		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+	// 🔴 每条都要先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
+	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
+	CHECK_MESSAGE(!pack.empty(), "读不到 rtgi_nrd_pack.comp.slang");
+	CHECK_MESSAGE(!trace.empty(), "读不到 rtgi_trace.comp.slang");
+	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
+	CHECK_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
+	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
+
+	// ① 写者是 resolve：SPV 里那条 binding + 附件名；而 trace **不许**出现它。
+	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(15, 0)]] RWTexture2D<float4> g_outHitDist;")
+			.find("g_outHitDist") != std::string::npos,
+		"resolve 不再声明 binding 15 的 g_outHitDist（hitDist 没有写者了）");
+	// doctest 只吃单个二元比较：两个名字各判一次（同一件事的两半，缺一半就是漏判）。
+	CHECK_MESSAGE(trace.find("g_outHitDist") == std::string::npos,
+		"rtgi_trace 里出现了 g_outHitDist（尾存在时 trace 根本不在图里 = 那张附件永远没人写）");
+	CHECK_MESSAGE(trace.find("rtgi_hitdist") == std::string::npos,
+		"rtgi_trace 里提到了 rtgi_hitdist（同上：写者挪回 trace 是本刀明确否掉的形态）");
+	// ② 三处写点**全部**在 `if (push.outHitDist != 0u)` 之内。计数判据：写点 3 处、门 3 道，
+	//   少一道门就是 ② 那条"盖进 rtgi_fixed"的改法（数一处一处的 find 会被"多加一处写点"绕过，
+	//   所以这里两头都数）。
+	const int writes = countAll(resolve, "g_outHitDist[px] =");
+	const int gates = countAll(resolve, "if (push.outHitDist != 0u)");
+	CHECK_MESSAGE(writes == 3,
+		"resolve 的 hitDist 写点不再是 3 处（天空 / 空 reservoir / 正常出口）：" << writes);
+	CHECK_MESSAGE(gates == 3,
+		"包住写点的门不再是 3 道（有一处无条件写入 = 门关档把距离盖进 rtgi_fixed）：" << gates);
+	// 每处写点**紧跟**在自己的门之后（不是一句门包住全部：那种形态下新增写点会静默落在门外）。
+	{
+		size_t from = 0, paired = 0;
+		while (true) {
+			const size_t w = resolve.find("g_outHitDist[px] =", from);
+			if (w == std::string::npos)
+				break;
+			const size_t g = resolve.rfind("if (push.outHitDist != 0u)", w);
+			if (g != std::string::npos && resolve.substr(g, w - g).find('}') == std::string::npos)
+				++paired;
+			from = w + 1;
+		}
+		CHECK_MESSAGE(paired == 3,
+			"有写点不在自己那道 `if (push.outHitDist != 0u)` 的花括号里：" << paired);
+	}
+	// 哨兵 = `push.tMax`（两处早退），且米制距离只算**一次**（提到 splitSpecular 之外，
+	// 两支共用同一个 length(...) —— 外部尾的归一化值与自研尾的米制值必须来自同一条算式）。
+	CHECK_MESSAGE(countAll(resolve, "sky ? push.tMax : length(reservoir.hit.point - P)") == 1,
+		"hitDist 的算式不再是**唯一**一处（两支各算一份 = 两尾对撞时差里掺进算术之差）");
+	CHECK_MESSAGE(countAll(resolve, "float4(push.tMax, 0.0, 0.0, 0.0)") == 2,
+		"天空 / 空 reservoir 两处早退不再写同一枚哨兵");
+	// ③④ pack 侧：读 `.x`、归一化走单一来源、视深是**线性**的那个（sceneViewDepth）
+	const std::string packCall = lineWithToken(pack, "normHitDist = valid ? nrdNormHitDist(");
+	// 三个操作数各钉一次（doctest 只吃单个二元比较；而且少喂一个操作数正是本项目抓过的形态，
+	// 合在一条里就分不清是哪一个没了）。
+	CHECK_MESSAGE(packCall.find("nrdNormHitDist(") != std::string::npos,
+		"pack 的 .w 不再由 nrdNormHitDist 得出（自己推一份归一化 = 同一条链上两把尺）：" << packCall);
+	CHECK_MESSAGE(packCall.find("sceneViewDepth(P)") != std::string::npos,
+		"归一化不再吃**线性**视深 sceneViewDepth(P)：" << packCall);
+	CHECK_MESSAGE(packCall.find("hitMeters") != std::string::npos,
+		"归一化不再吃那条附件的米制值：" << packCall);
+	CHECK_MESSAGE(packCall.find("viewZ") == std::string::npos,
+		"pack 把归一化的视深换成了 guides0.x 那个**欧氏** viewZ（斜面上差一个 cosθ）：" << packCall);
+	CHECK_MESSAGE(lineWithToken(pack, "hitMeters = valid ? max(g_hitdist.Load(")
+			.find(".x") != std::string::npos,
+		"pack 不再只读 `rtgi_hitdist` 的 `.x`（附件契约里 `.gba` 没有定义）");
+	// 🔴 `.w` 那一格喂给打包函数的必须是归一化值，而不是占位常数或米制值
+	CHECK_MESSAGE(lineWithToken(pack, "g_outRadiance[px] = nrdPackRadianceHitDist(")
+			.find("normHitDist)") != std::string::npos,
+		"radiance.w 不再吃归一化值（.w 又变成常数或米数 = NRD 合同的量纲破掉）");
+	// ⑤ 占位常数不许回来（整份源文件级：出现即红，包括注释里被 stripComments 抹掉的那类笔误）
+	CHECK_MESSAGE(pack.find("kPlaceholderHitDist") == std::string::npos,
+		"`kPlaceholderHitDist` 回到了 pack（.w 又变回假 0.5，而本刀的全部意义就是把它换掉）");
+	// ⚠ 这里**不**再加一条"pack 里不许出现 0.5"：那一格 uv 计算本来就有 `+ 0.5`（纹素中心），
+	//   写出来要么恒假要么被上面那条 || 掉 = 假绿判据（本项目反复抓的形态）。占位常数的回归由
+	//   上面那条 `kPlaceholderHitDist` + 这一条 ".w 必须吃 normHitDist" 两两夹住。
+	// ⑥ 两侧同一个决定点：装饰器与节点体都经 `rtgiHitDistName`，谁都不许自己判门
+	const std::string hitFn = functionBody(graph, "rtgiHitDistName(bool nrdTail)");
+	REQUIRE_MESSAGE(!hitFn.empty(), "切不到 rtgiHitDistName 的函数体");
+	// doctest 只吃单个二元比较（复合条件先落 bool，本文件那条老规矩）
+	const bool gateFirst = hitFn.find("if (!nrdTail)") == hitFn.find("if (");
+	const bool returnsContract = hitFn.find("return kRtgiHitDistName;") != std::string::npos;
+	CHECK_MESSAGE(gateFirst, "hitdist 决定点的门不再是第一道：" << hitFn);
+	CHECK_MESSAGE(returnsContract,
+		"hitdist 决定点不再返回那枚契约常量（换名字 = 与写者/读者两侧脱钩）：" << hitFn);
+	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!hitDistName.empty())")
+			!= std::string::npos,
+		"装饰器不再按空串决定发不发那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
+			.find("rtgiHitDistName(") != std::string::npos,
+		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
+	CHECK_MESSAGE(lineWithToken(impl, "hitDistName = rtgiHitDistName(").find("nrdTail")
+			!= std::string::npos,
+		"节点体不再经同一个函数换算名字（那里再判一次 nrdShape 就是第二条路）");
+	// 门关档的别名：**有**那张图时领真槽，**没有**时别名到 g_out 的 storage 槽。
+	const size_t aliasAt = impl.find("hitDistSlot = fixedTarget->storage;");
+	const size_t trueAt = impl.find("hitDistSlot = hitTarget->storage;");
+	const bool aliasAfterGate = aliasAt != std::string::npos && trueAt != std::string::npos
+		&& aliasAt > impl.rfind("if (!hitDistName.empty())", aliasAt);
+	CHECK_MESSAGE(aliasAfterGate,
+		"门关档不再把 g_outHitDist 别名到 rtgi_fixed 的槽（SPV 声明了 binding 15，mapping 少一条"
+		" = 启动期抛；换成领一张新图 = 门关多一张附件，逐位锚红）");
+	CHECK_MESSAGE(lineWithToken(impl, ".outHitDist = outHitDist ? 1u : 0u,").find("outHitDist")
+			!= std::string::npos,
+		"push 位不再吃构造期那个决定（位与槽各判一次 = 位 1 而槽是别名 ⟹ 把距离写进 rtgi_fixed）");
+	// pack 侧：按名领**采样**槽（不判门：pack 的注册条件与附件申报是同一个合取）
+	CHECK_MESSAGE(lineWithToken(nrdImpl, "ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiHitDistName)")
+			.find("kRtgiHitDistName") != std::string::npos,
+		"pack 不再按名领 `rtgi_hitdist` 的槽");
+	CHECK_MESSAGE(lineWithToken(nrdImpl, "g_hitdist\", HeapSlot{hitTarget->sampled}")
+			.find("sampled") != std::string::npos,
+		"pack 的 g_hitdist 不再拿**采样**视图（拿 storage 槽 = 与写者的布局打架）");
+	// 两条尾各有一行附件申报（`rtgi_hitdist` 是两尾共用图；只进一张 = 外部尾档 compile 拒）
+	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiHitDistName, kRtgiSignalFormat, false}") == 2,
+		"hitdist 不再同时进两张附件表（自研尾 / 外部尾各一张；少一张 = 那一档图编译报 unknown attachment）");
+	CHECK_MESSAGE(countAll(nrdDeco, "RgPassAttachment{.attachment = std::string{kRtgiHitDistName}")
+			== 1,
+		"pack 的读边不再是唯一一条（挂两次 = 同一条 pass 引用同一附件两次）");
+}
+
 }  // namespace RGL

@@ -276,8 +276,9 @@ namespace RGL {
         float sunSolidAngle;
         uint32_t sunEnabled;
         uint32_t splitSpecular;
+        uint32_t outHitDist;
     };
-    static_assert(sizeof(RestirResolvePush) == 56, "Size of C++ struct RestirResolvePush does not match shader reflection!");
+    static_assert(sizeof(RestirResolvePush) == 60, "Size of C++ struct RestirResolvePush does not match shader reflection!");
     static_assert(offsetof(RestirResolvePush, halfH) == 4, "Field RestirResolvePush.halfH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirResolvePush, fullW) == 8, "Field RestirResolvePush.fullW offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirResolvePush, fullH) == 12, "Field RestirResolvePush.fullH offset does not match shader reflection (scalar layout drift!)");
@@ -291,6 +292,7 @@ namespace RGL {
     static_assert(offsetof(RestirResolvePush, sunSolidAngle) == 44, "Field RestirResolvePush.sunSolidAngle offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirResolvePush, sunEnabled) == 48, "Field RestirResolvePush.sunEnabled offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RestirResolvePush, splitSpecular) == 52, "Field RestirResolvePush.splitSpecular offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RestirResolvePush, outHitDist) == 56, "Field RestirResolvePush.outHitDist offset does not match shader reflection (scalar layout drift!)");
 
     export struct RestirSpatialPush {
         uint32_t frameIndex;

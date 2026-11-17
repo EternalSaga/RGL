@@ -669,6 +669,35 @@ export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
 }
 
 /**
+ * 真命中距离附件 `rtgi_hitdist` 的**存在判据**（P1：补 NRD 合同里 hitDist 那一半）。
+ *
+ * 🔴 **尾存在 ⟺ 本附件存在** ⟺ resolve 的 push 位 `outHitDist` 为 1，两处必须同源：装饰器按它
+ * 申报附件 + 挂 resolve 的输出边 + pack 的输入边，装配层按它给 push 位与描述符（判点 =
+ * `appendRtgiAttachments` / `appendRtgiDenoiseTail` 里那条同形合取）。空串 = 不申报、不发边、
+ * 节点体走别名支，取值只准走本函数 —— 各写一份的现场与 `rtgiAtrousLenName` 那条完全同型
+ * （图边指 A 而描述符指 B）。
+ *
+ * ## 为什么这张图不由 pack 自己写（"pack 反正已经算出了 viewZ 和 hitT"这条直觉不成立）
+ *
+ * pack 只在尾存在时进图 ⟹ 写者会变成「一条按名取的**采样**槽」，即「一张由采样写入、由 storage
+ * 读取的图」；而全仓所有 signal 附件都是 **storage 写 + 采样读**（`kRtgiNrdAttachmentRows` 那张
+ * 表的格式列就是这条口径的登记表）。写者换成生产段末条 pass（= resolve，它今天已经是
+ * `rtgi_fixed`/`rtgi_fixed2` 的写者）零风险，且米制距离在链上**只有它**能算（trace 臂在尾存在时
+ * 根本不在图里，见 `:decorate_rtgi` 头注释那两条臂）。
+ *
+ * ## 为什么存**原始米制**而不是归一化值（跨消费者口径）
+ *
+ * 归一化用哪一组参数是**消费者侧**的决定：`nrdNormHitDist` 是形状尾的 REBLUR 默认参数档，而
+ * `restir_resolve` 的 external 臂今天就在用另一组（`rtgi_nrd_adapter` 的 `kNormHitDistScale`）。
+ * 附件里存归一化值 = 第二个人要换参数时得反解回米制（`h·f/(1−h)`，fp16 下在 h→1 处失真）。
+ */
+export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
+	if (!nrdTail)
+		return {};
+	return kRtgiHitDistName;
+}
+
+/**
  * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
  *
  * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道

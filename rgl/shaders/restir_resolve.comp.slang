@@ -141,6 +141,26 @@
 // 片是背景本身，亮度由 light.frag 的 skybox 分支负责，与 GI 是两条路（在这里加 = 双计）。
 // 这一条与 `rtgi_skynee` 的天空分支逐字同意。
 //
+// ## 🔴 hitDist：本 pass 是写者，而任务单原本指着 `rtgi_trace`（P1，2026-11-17）
+//
+// 去噪尾（`rtgi_nrd_pack`）的 `.w` 要真命中距离，而它自己不追射线 ⟹ 得有人把米制距离交到图上。
+// 任务单写的是"`rtgi_trace` 的 RayQuery 已经知道命中 t" —— 这句话在**对照臂**成立，但尾与对照臂
+// **互斥**：`rtgi.nrd_shape` 蕴含 `rtgi.restir`（`decorateRtgiTraceOrThrow` 拒启动），而 restir 臂
+// **替换掉整条生产段**（trace / skynee / temporal / history_fix 四条 pass 根本不在图里，见
+// `:decorate_rtgi` 头注释那两条臂）。所以尾存在时 `rtgi_trace` 不可能当写者。
+//
+// 换成 `restir_resolve` 之后**一个字节都不用多追**：final 那一步为了 final visibility 已经拿着
+// 被选中样本的世界位置，`length(reservoir.hit.point − P)` 就是同一个距离（本刀之前它只在
+// `splitSpecular` 那一支里算过一次，见文件末尾）。语义差异也说清：trace 的 t 是"这条射线打到哪"，
+// 本 pass 交的是"**RIS 选中的那条**候选打到哪"—— 对下游（NRD 把 `.w` 读成"这一格 L 来自多远"）
+// 后者才是对的口径，前者是逐候选的、还要再平均一次才能用。
+//
+// 值域 = [0, tMax]，哨兵 = **`push.tMax`**（天空 / 空 reservoir 两处早退与"射线未命中"同一枚值；
+// `tMax` 是装配层那枚 1000 m 占位远界，与 trace **同一个数**，否则"trace 打不到而 NEE 打到了"
+// 会静默改能量，见 push 那条注释）。唯一读者 = `rtgi_nrd_pack`：它做归一化（`nrdNormHitDist`
+// 单一来源）后写进 `rtgi_nrd_radiance.w`，而天空格由 pack 自己判 valid 写 0（本 pass 的哨兵
+// 只在**有接收面**的格上有意义）。
+//
 // ## 绑定面（避让 `scene.slang` 的 22 起整段号）
 //
 //   0 = depth（全分辨率）        1 = img0   2 = img1   3 = img2
@@ -149,6 +169,13 @@
 //   7 = g_normal（全分辨率 oct 法线；final visibility 与 NEE 共用）
 //   8 = TLAS（final visibility + NEE 的阴影射线，与 trace/烘焙/init/temporal 同一枚，不另建）
 //   9 = gbuffer_albedo          10 = gbuffer_metalrough（final 的 BRDF；2026-11-11 加）
+//  11 = imgInit0  12 = imgInit1  13 = imgInit2  14 = imgInitMeta（规格 final MIS 的 initial
+//      sample reservoir = 本帧 `restir_init` 刚写的四张，与 1..3 同规格）
+//  15 = RW `rtgi_hitdist`（**原始世界米制**命中距离，`.x` 存值、`.gba` = 0；P1 2026-11-17 加）
+//      🔴 只在去噪尾存在时才有这条图：`push.outHitDist == 0` 时本文件**一次都不写**它，而节点体把
+//         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
+//         它，手法逐字同 `rtgi_atrous` 的 `g_len` 门关档）。
+//      为什么这张图**存米制而不是归一化值** → 上面那节「hitDist：本 pass 是写者」。
 //  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
 //
 // 🔴 **9/10 是规格 final 的 BRDF 输入**。为什么本 pass **必须**自己读材质而不能留给消费者：
@@ -197,6 +224,16 @@ struct RestirResolvePush
     // `rtgi.nrd_external` 单点选择；同一张 `rtgi_fixed2` 附件因此是**尾相关语义**，见
     // `render_graph_contracts.cppm` 的 `kRtgiFixed2Name` 注释。
     uint  splitSpecular;
+    /// 1 = 写 `g_outHitDist`（本帧被选中样本到接收面的**原始世界距离**，单位米）；
+    /// 0 = **一次都不写**（那条臂的图里没有 `rtgi_hitdist` 附件，节点体把本枚描述符**别名**到
+    ///   `rtgi_fixed` 的 storage 槽——SPV 无条件声明 binding 15，mapping 就得覆盖它，
+    ///   手法逐字同 `rtgi_atrous` 的 `g_len` 在门关档的别名）。
+    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiHitDistName(nrdTail)`（装饰器按它申报附件与输出边、
+    ///   装配层按它给本位）。它非空 ⟺ 本位 1 ⟺ 附件在图里，三处同一个函数；写成各判一次就是
+    ///   本仓反复撞到的"图边指 A 而描述符指 B"。
+    /// 值 0 时那一支**必须**根本不进写入（三处写点都在 `if` 里）：别名目标就是本 pass 自己的主输出，
+    /// 门一错等于把距离盖进 `rtgi_fixed`（画面当场炸 = 响亮，不是静默）。
+    uint  outHitDist;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
@@ -224,6 +261,10 @@ struct RestirResolvePush
 [[vk::binding(12, 0)]] Texture2D<float4> g_initial1;
 [[vk::binding(13, 0)]] Texture2D<float4> g_initial2;
 [[vk::binding(14, 0)]] Texture2D<float4> g_initialMeta;
+// ── P1（2026-11-17 真 hitDist）：交给去噪尾的**原始世界米制**命中距离 ──
+// 存米而**不**存归一化值（推导、值域、哨兵、唯一读者 → 文件头那节「hitDist：本 pass 是写者」）。
+// 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.outHitDist` 决定 —— 与 `g_len` 同形。
+[[vk::binding(15, 0)]] RWTexture2D<float4> g_outHitDist;
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -257,6 +298,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     {
         g_out[px] = float4(0.0, 0.0, 0.0, 0.0);
         g_out2[px] = float4(0.0, 0.0, 0.0, 0.0);
+        // P1：hitdist 的三处写点之一（另两处 = 空 reservoir / 正常出口）。**每处都在门内**：
+        // 门关档这张描述符别名到 `g_out` 自己，漏一处判据就是把距离盖进 `rtgi_fixed`。
+        // 天空写**哨兵**（= tMax，"射线没有东西可打"与"打到了远界"在下游同一个读数）而不是写 0：
+        // 0 在下游的读法是"命中就在接收面上"，那是把天空说成一个贴脸的面。
+        // ⚠ pack 那侧对天空**另有**一道 valid 判据（它自己读 depth），会写 0 而不读这一格；也就是说
+        //   天空哨兵今天实际无人读。写它仍然对：两处的天空判据不必同一条，而"谁读它"要说清。
+        if (push.outHitDist != 0u)
+            g_outHitDist[px] = float4(push.tMax, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -269,6 +318,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     {
         g_out[px] = float4(0.0, 0.0, 0.0, 0.0);
         g_out2[px] = float4(0.0, 0.0, 0.0, 0.0);
+        // P1：同上空 reservoir 走**同一枚哨兵**（"没有选中任何候选"与"打不到"对下游是同一个读数）。
+        if (push.outHitDist != 0u)
+            g_outHitDist[px] = float4(push.tMax, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -444,9 +496,18 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 真 NRD 的 hitDist：用被选中样本（final reservoir）到接收面的世界距离，按 NRD 的
     // `REBLUR_FrontEnd_GetNormHitDist` 归一化。自研尾不读 `.a`，仍写 0（保持 `.a` 语义不变）。
     float normHitDist = 0.0;
+    // 🔴 这一行从 `if (push.splitSpecular != 0u)` 里**提到外面**（P1：两条臂都要用同一个距离）。
+    // 提出来不是"顺手复用"，是把一份量收敛成一个落点：外部尾要归一化值、自研尾要米制值，两者
+    // **必须**是同一个 `length(...)`，否则两条尾对撞时差里会掺进"两处算术不同"这一项。
+    // 逐位性：`sky ? push.tMax : length(...)` 这个式子本身一字未动，只是求值点从门内移到门外。
+    // 代价 = 门关档多算一次 `length`（每像素一次，无分支），换来的是两臂同一条距离。
+    const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P);
+    // P1 第三处写点：`.x` = 米制、`.gba` = 0（半分辨率 RGBA16F；写四格是为了与另外两张输出同形，
+    // 而不是留两格未定义）。天空/未命中已经在两处早退里写同一枚哨兵。
+    if (push.outHitDist != 0u)
+        g_outHitDist[px] = float4(hitDist, 0.0, 0.0, 0.0);
     if (push.splitSpecular != 0u)
     {
-        const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P);
         normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness);
         g_out2[px] = float4(specularDemod, normHitDist);
     }

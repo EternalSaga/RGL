@@ -422,11 +422,13 @@ split/demod（外部 NRD 走另一条路）。这三样 + 拆分解调就是"没
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| P1 | 真 hit distance（trace 写、pack 归一化） | **进行中** |
+| P1 | 真 hit distance（**`restir_resolve` 写**米制、pack 归一化；`nrd_shape` 蕴含 `restir` ⟹ trace 不在图里） | **已实现、无消费者** |
+| P1.5 | 归一化按本景尺度标定（REBLUR 默认 `a=3 m` 对本景（整景 <1 m）大 100 倍，`h` 被压成 1e-4 级、只剩"是不是天空样本"一个 bit） | **待做** |
 | P2 | split/demod（`splitSpecular=1` 接给自研尾；代码已在，只差接线） | 待做 |
 | P3 | confidence / mvZ | 待做 |
 
 补齐后：如果自研尾接近 NRD ⟹ 问题原本在合同；如果接全了还不行 ⟹ 自研滤波器本身有问题。
+P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21。
 
 ### 14.4 合同补齐后要重放的旧刀
 

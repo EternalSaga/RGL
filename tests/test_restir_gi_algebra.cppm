@@ -284,6 +284,12 @@ constexpr float kReprFullX = 1024.0f, kReprFullY = 512.0f;
 /// 而产品的实际档位由 ⑦（无参包装 + CPU 常量派生的不变式）钉。
 constexpr float kReprTableTier = 2.0f;
 
+// NRD 的命中距离归一化（`rtgi_nrd_shape.slang::nrdNormHitDist`；P1 2026-11-17 真 hitDist）。
+// 被测的是**产品真函数**：pack 的 `radiance.w` 与 resolve 的 external 臂两个调用点吃的就是它
+// ⟹ 探针红的地方就是产品交付面错的地方。24/25 两个 op 号位是已整件回退的那两刀的**保留槽**
+// （§6.1.0.19 / §6.1.0.20），编号不复用，所以这里取 26。
+constexpr uint32_t kOpNrdNormHitDist = 26;
+
 /// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
 struct Ycc3 { float y; float co; float cg; };
@@ -3434,6 +3440,129 @@ TEST_CASE("NRD 半分辨率重投影对齐：样本点 = 块左上全纹素中�
         "px=100 的样本不在全像素 200 的中心：" << fullCoord(iAB, 2, kReprFullX));
     CHECK_MESSAGE(fullCoord(i75, 3, kReprFullY) == 10.0f,   // py=5 ⟹ 全像素 2·5 = 10
         "py=5 的样本不在全像素 10 的中心：" << fullCoord(i75, 3, kReprFullY));
+}
+
+
+// ── op26：NRD 命中距离归一化（P1 真 hitDist，**真函数** `rtgi_nrd_shape.slang::nrdNormHitDist`）──
+//
+// ## 这一档补的是什么空洞
+// 产品式子（`rtgi_nrd_shape.slang`，注释里点明「`IN_DIFF/SPEC_RADIANCE_HITDIST.w` **必须**是这个
+// 归一化值，不是原始世界距离」）：
+//     smc = (1 − exp2(−200·r²)) · pow(saturate(r), 0.5)      // NRD 的 spec magic curve
+//     f   = (3 + |viewZ|·0.1) · lerp(20, 1, smc)             // 归一化长度（米），随视深变长、随粗糙度变短
+//     h   = saturate(t / max(f, 1e-6))                        // 交付值 ∈ [0,1]
+// P1 之前它**一个判据都没有**：两个调用点都在门后进图（`just test` 摸不到设备），而 pack 侧写的是
+// 假常数 0.5 —— 连"调用"都没有。今天它成了 NRD 合同的 `.w`，写反 / 忘 `abs` / 量纲错（把欧氏距离
+// 当线性视深传进来）全都不响亮，只在画面上表现为"远处糊成一片/近处不降噪"。
+//
+// ## 期望值出处（不抄被测函数）
+// 全部挑**闭式可手推**的输入：r ∈ {0,1} 时 `smc` 落在 0 / 1（`exp2(-200)` 在 fp32 下溢到 0），
+// `lerp(20,1,smc)` 因此落在**端点** = 20 / 1；|viewZ| 只取 0/10/370/500 四档，f 相应是
+// 60 / 80 / 800 / 1060；t 取 f 的四分之一 / 二分之一 / 恰等 / 两倍，于是 t/f 是 0.25 / 0.5 / 1 /
+// 1 这类**手推得出**的数（⑧ 那条闭式 = 分数 50/53）。期望值一个都不是从被测函数跑出来的。
+// 判据档 = 相对 1e-6（**不是**逐位），为什么不逐位与实测的 1 ULP 地板 → 下面 `add` 那条注释。
+TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与视深各自缩短与拉长 f / 符号与值域") {
+    std::vector<Case> cases;
+    // 一条 case = (名字, t 米, viewZ, rough, 期望 h)。序号一律**取 add() 的返回值**，
+    // 不手写常量（第一版手写过一次，多加了一条 ⑥(c) 就把 ⑦(a)(b) 的序号顶偏一位，
+    // 交叉判据当场比错人 —— 那种红看起来像"产品的 abs 掉了"，其实是夹具的号）。
+    const auto add = [&](const char* name, float t, float viewZ, float rough, float want) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdNormHitDist;
+        c.a.pdf = t;            // [15] 命中距离（米）
+        c.a.weightSum = viewZ;  // [16] 线性视深
+        c.b.pdf = rough;        // [28] 线性粗糙度
+        std::array<float, kOutFloats> e{};
+        e[0] = want;
+        e[15] = 1.0f;  // 跑到本分支
+        c.expected = e;
+        // 🔴 判据档 = **相对 1e-6 / 绝对 1e-9**，不是逐位。档不许现调，所以把读数摆在这：
+        //   实测（本机 RADV STRIX_HALO，2026-11-17 首跑，日志 `/home/robin/program/nrd_run/log/
+        //   p1_testgpu2.txt`）：期望 0.25 / 0.5 / 1.0 的**五条**（②③⑤(a)⑥(a)⑥(b)）各差
+        //   **相对 5.96e-8 = 2⁻²⁴ = 1 ULP**，而 ①(0)、④(夹到 1)、⑦(a)(40/80)、⑧、⑨ 逐位相同。
+        //   期望值本身没算错（`actual` 打出来仍是 0.25/0.5/1，差在第 24 位）。
+        //   ⟂ 推测（**不是**结论）：`t == f` 也给 `1 − 6e-8` 而不是 1，这个形状与"除法被
+        //     lowering 成 `t·rcp(f)`"一致；本刀不追它，追它是另一件事。
+        //   为什么不能因此改成逐位：逐位在这里量的是**这一台驱动的算术**，不是本刀的契约，
+        //   换驱动就可能翻脸；而 1e-6 与这条地板之间还有 16 倍余量，下面每一条真错
+        //   （abs 掉 / 端点写反 / 欧氏当线性 / tMax 换值）量级都在 **1e-2 ~ 1e0**，判据不失明。
+        c.relTol = 1e-6;  c.absTol = 1e-9;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+
+    // ── ①②③④ 任务书钉的那两极（0 = 命中在表面、1 = 很远），在 r=0 / viewZ=0 这一档 ──
+    // r=0 ⟹ smc = (1−exp2(0))·pow(0,0.5) = 0 ⟹ f = (3+0)·lerp(20,1,0) = 3·20 = **60**。
+    const size_t iZero = add("① t=0 ⟹ 恰 0（命中就在接收面上）", 0.0f, 0.0f, 0.0f, 0.0f);
+    const size_t iQuarter = add("② t=15 = f/4 ⟹ 0.25", 15.0f, 0.0f, 0.0f, 0.25f);
+    const size_t iHalf = add("③ t=30 = f/2 ⟹ 0.5（式子的中点）", 30.0f, 0.0f, 0.0f, 0.5f);
+    const size_t iFar = add("④ t=120 = 2f ⟹ 夹到 1.0（很远）", 120.0f, 0.0f, 0.0f, 1.0f);
+
+    // ── ⑤ 边界与退化输入（都是"值域不许破"的形状，不是"算得对"）──
+    add("⑤(a) t=f 恰等 ⟹ 1.0（60/60）", 60.0f, 0.0f, 0.0f, 1.0f);
+    const size_t iBig = add("⑤(b) t=1e9（哨兵级大数）⟹ 1.0", 1.0e9f, 0.0f, 0.0f, 1.0f);
+    add("⑤(c) t=+∞ ⟹ 1.0 而不是 NaN", std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 1.0f);
+    // 负 t 不是本链会产出的输入（resolve 写的是 `length(...)` ≥ 0），但 `saturate` 的下界在这里
+    // 才有唯一一次被钉到：只夹上界（= `clamp(x,0,1)` 写成 `min(x,1)`）在这一条红，而那种错
+    // 会一路进 NRD 的 `.w`（REBLUR 拿负数当"表面后面的命中"）。
+    add("⑤(d) t=−3 ⟹ 夹到 0（saturate 的下界也承重）", -3.0f, 0.0f, 0.0f, 0.0f);
+
+    // ── ⑥ 粗糙度那一条轴：r=1 ⟹ smc=1 ⟹ f = 3·lerp(20,1,1) = 3·1 = **3** ──
+    // 🔴 与 ② **同一个 t=15** 对比才有意义：r=0 给 0.25、r=1 给 1.0（15/3=5 ⟹ 夹到 1）。
+    //    只钉"它变短"而不钉同一个 t 的两个读数，"把 lerp 的两个端点写反"这种改法照样能过。
+    add("⑥(a) r=1、t=1.5 = f/2 ⟹ 0.5（f 缩到 3）", 1.5f, 0.0f, 1.0f, 0.5f);
+    add("⑥(b) r=1、t=3 = f ⟹ 1.0", 3.0f, 0.0f, 1.0f, 1.0f);
+    add("⑥(c) r=1、t=15（与 ② 同一个 t）⟹ 1.0", 15.0f, 0.0f, 1.0f, 1.0f);
+
+    // ── ⑦ 视深那一条轴：f 随 |viewZ| **拉长**（远处一个面要更长的命中才到同一个 h）──
+    // viewZ=−10 ⟹ |v|·0.1 = 1 ⟹ f = 4·20 = 80 ⟹ t=40 = f/2 ⟹ 0.5。
+    const size_t iNeg = add("⑦(a) viewZ=−10、r=0、t=40 = f/2 ⟹ 0.5（f 拉到 80）",
+        40.0f, -10.0f, 0.0f, 0.5f);
+    const size_t iPos = add("⑦(b) viewZ=+10（与 ⑦(a) 同号对称）⟹ 同一个 0.5",
+        40.0f, 10.0f, 0.0f, 0.5f);
+    // viewZ=−370 ⟹ |v|·0.1 = 37 ⟹ f = 40·20 = 800 ⟹ t=400 = f/2 ⟹ 0.5。
+    // 🔴 这一条**不夹到 1** 才是重点：⑦(a) 的 t=40 在这一档只给 40/800 = 0.05，
+    //    所以"把 viewZ 当常量传/拿欧氏距离冒充"这类改法在两档之间给出的数不同。
+    add("⑦(c) viewZ=−370、t=400 = f/2 ⟹ 0.5（f 拉到 800）", 400.0f, -370.0f, 0.0f, 0.5f);
+
+    // ── ⑧ **出厂 miss 哨兵的实际读数**（本条是"事实"，不是"该如此"）──
+    // resolve 对天空/空 reservoir 写 `push.tMax` = 1000 m（装配层那枚占位远界）。在**远景**接收面
+    // （viewZ=−500）上 f = (3+50)·20 = 1060 > 1000 ⟹ h = 1000/1060 = **50/53 ≈ 0.9434**，
+    // **不是** 1.0。这一条把它钉成读数：将来有人把 tMax 改小、或把哨兵换成别的值，这里会红，
+    // 而"miss 一定是 1"那种想当然的说法当场被自己这张表推翻（写报告时的口径与代码对账全靠它）。
+    add("⑧ miss 哨兵 t=1000 在 viewZ=−500 上 = 50/53 ≈ 0.943（**不是** 1）", 1000.0f, -500.0f,
+        0.0f, 50.0f / 53.0f);
+    // 同一个 t=1000 在近处（viewZ=−10，f=80）⟹ 12.5 ⟹ 夹到 1：miss 只在 |viewZ| ≳ 9970 m 才不满 1。
+    add("⑨ 同 ⑧ 的 t=1000 在近处（f=80）⟹ 夹到 1.0", 1000.0f, -10.0f, 0.0f, 1.0f);
+
+    const auto got = runCases(cases);
+
+    // ── 性质断言（与被测算子写法无关的第二判据）──
+    // 🔴 下面几条**不**再算一遍式子：量的是"值域 / 单调 / 符号对称"这三条与写法无关的性质。
+    const auto at = [&](size_t idx) { return got[idx * kOutFloats + 0]; };
+    // (i) 值域：每一条（含 +∞、1e9、负 t 那三条）都必须落在 [0,1] 且非 NaN。
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const float v = at(i);
+        // doctest 只吃单个二元比较（本文件那条老规矩），值域判据因此拆成上下界两条。
+        CHECK_MESSAGE(v >= 0.0f, "case " << i << "「" << cases[i].name << "」的输出为负：" << v);
+        CHECK_MESSAGE(v <= 1.0f, "case " << i << "「" << cases[i].name << "」的输出大于 1：" << v);
+        CHECK_MESSAGE(v == v, "case " << i << "「" << cases[i].name << "」输出 NaN");
+    }
+    // (ii) 对 t 单调不减（①→②→③→④，同一条 r/viewZ 档）。
+    CHECK(at(iZero) <= at(iQuarter));
+    CHECK(at(iQuarter) <= at(iHalf));
+    CHECK(at(iHalf) <= at(iFar));
+    // (iii) 对 viewZ 的**符号**不变：abs 掉了的话 ±10 两档分家（−10 ⟹ f = (3−1)·20 = 40 ⟹
+    //       40/40 = 1.0，与 +10 的 0.5 差 **2 倍**）。这一条**不**用上面那张表的 1e-6 档：
+    //       两档经 `abs` 之后喂进算式的是**同一个位型** ⟹ 差应当恰为 0，取 1e-9 只是给
+    //       "abs 在两档上走了不同指令"这类病留一点余地；真错（2 倍分家）在这个档之上 8 个数量级。
+    const float asym = std::abs(at(iNeg) - at(iPos));
+    CHECK_MESSAGE(asym <= 1e-9f,
+        "viewZ 的 ± 两档不再同号（abs 掉了？）：" << at(iNeg) << " vs " << at(iPos));
+    // (iv) "很远"那一极必须真的是 1（任务书的 1 = 很远），且与 ⑤(b) 的 1e9 同值。
+    CHECK(at(iFar) == 1.0f);
+    CHECK(at(iBig) == 1.0f);
 }
 
 }  // TEST_SUITE("gpu")

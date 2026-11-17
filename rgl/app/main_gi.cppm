@@ -208,7 +208,10 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	computeRegistry.add(std::make_unique<RtgiRestirResolve>(device, resources, rtCache,
 		sceneData, slots, depthSlot, normalSlot, albedoSlot, metalroughSlot,
 		swapchain.getRenderExtent(), /*enabled=*/true,
-		spatial, slots.skyNee, nrdExternal),
+		// P1 末位 = 尾的合取（resolve 是否写 `rtgi_hitdist`）。本函数只在 `restir` 为真时被调，
+		// 所以这里传 `nrdShape` 与图侧 `restir && nrdShape` 等价；节点体内部经 `rtgiHitDistName`
+		// 换算成名字（与图侧那条输出边同一个函数）。
+		spatial, slots.skyNee, nrdExternal, nrdShape),
 		std::string{kRestirResolvePassName});
 	// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass ──
 	// 🔴 注册条件与图侧 `appendRtgiDenoiseTail` 里插 pass 的条件**同一个合取**（本函数已在

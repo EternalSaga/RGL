@@ -4678,3 +4678,127 @@ h.rgb, …)` 的入参、"全文件一个 `continue` 都不许"、`g_historyFast
 
 **与 NRD 对照**（同一机位/同一阶梯）：真 NRD 的帧间涨落 0.29–0.82×、湿面火点 59→0；代价是
 lag÷自身地板 1.2–3.6×（我们 1.0–1.6×）与快档行间 Δ 2.4×。⟹ 它是**取舍**，不是全面胜出。
+
+### 6.1.0.21 P1 真 hitDist 接进自研尾（2026-11-17；**已实现、门禁全绿、交付面逐位不变**；读数落 `/home/robin/program/hitdist/`）
+
+（上一节 §6.1.0.20 是 à-trous 静态脚印那刀，与本节无关；两节同日、编号相邻纯属撞车——
+主 agent 在我这批干活期间把 §6.1.0.20 用掉了，本节因此从 20 改到 21，代码里的三处指针同步改。）
+
+**做了什么（一句话）**：`rtgi_nrd_pack` 的 `radiance.w` 从假常数 `0.5` 换成真命中距离 —— 新增半分辨率
+附件 `rtgi_hitdist`（`kRtgiSignalFormat` + `kRtgiSignalScale`，`.x` = **原始世界米制**、`.gba` = 0），
+由 `restir_resolve` 写、pack 读并归一化。`.z`（confidence）与 `motion.z`（mvZ）两枚假数据**没动**。
+
+**🔴 任务单说"写者是 `rtgi_trace`"这句在本仓不成立，写者换成了 `restir_resolve`**（这不是美化，是
+下一刀必须知道的事实）：`rtgi.nrd_shape` 蕴含 `rtgi.restir`，而 ReSTIR 臂**替换掉整条生产段**
+（trace / skynee / temporal / history_fix 四条 pass 不在图里，见 `:decorate_rtgi` 头注两条臂）
+⟹ **尾存在时 trace 根本不在场**。换成 resolve 之后零额外追射线：final 那一步为了 final visibility
+已经拿着被选中样本的世界位置，`length(reservoir.hit.point − P)` 就是同一个距离（此前只在
+`splitSpecular` 那一支里算过一次，本刀把它提到门外、两支共用 —— 算式一字未动，只是求值点移动）。
+口径差异也说清：trace 的 t 是"这条射线打到哪"（逐候选，要用还得平均），resolve 交的是"**RIS 选中的
+那条候选**打到哪"—— 下游把 `.w` 读成"这一格 L 来自多远"，后者才是对的口径。
+哨兵 = `push.tMax`（出厂 1000 m，与 trace 同一枚）：天空 / 空 reservoir 两处早退与"选中天空样本"
+（假点在 tMax）同值；pack 侧对天空另有自己的 depth 判据 ⟹ 天空格 `.w` 写 **0**（与 guides 的
+`.w = 0` 同一个"这一格没有信息"的表示），**不**拿哨兵冒充"打到了远界"。
+
+**归一化没有新造**（本刀唯一一条与任务单建议不同的决定）：任务单建议 `h = t/(t+viewZ)` 或
+`min(t/maxDist,1)`。走的是 `rtgi_nrd_shape.slang::nrdNormHitDist`（NRD REBLUR 默认参数档
+`f = (3+|viewZ|·0.1)·lerp(20,1,smc)`、`h = saturate(t/f)`），理由：① 那条文件的注释本来就写着
+「`IN_DIFF/SPEC_RADIANCE_HITDIST.w` **必须**是这个归一化值」；② `restir_resolve` 的 external 臂
+今天就在用它 —— 同一条链上出现第二把尺，P2 与 `nrd_external` 对撞时差里就掺进归一化之差；
+③ `min(t/tMax,1)` 在出厂 tMax=1000 m 下几乎恒 0（信号被压扁，比原来的假 0.5 更坏）。
+线性视深吃 `sceneViewDepth(P)`（= `dot(P−eye, 视线前向)`），🔴 **不是** pack 给 guides0.x 的那个
+欧氏 `length(P−eye)`：两者在斜面上差一个 cosθ，而 f 里那枚 0.1 是按视深标定的。这是本文件里两个
+"viewZ"并存的全部理由，别合并。
+
+**判点只有一个**：`render_graph.cppm::rtgiHitDistName(nrdTail)`（与 σ_l 那刀的 `rtgiAtrousLenName`
+同形，空串 = 不申报 / 不发读边）。装饰器（附件 + resolve 第三条输出边 + pack 第九条输入边）与
+装配层给节点体的 push 位 `outHitDist` 吃的是同一个函数。`restir && !nrdShape` 那一档（**合法**形态）
+SPV 仍声明 binding 15 ⟹ 节点体把描述符**别名**到 `rtgi_fixed` 的 storage 槽、push 位 0 保证一次都不写
+（手法逐字同 à-trous 的 `g_len` 门关档）。写死在输出边字面量里的形态**实测过**：门关档图编译当场报
+`pass 'restir_resolve' references unknown attachment ''`（响亮，但它响在每一档 `restir && !nrdShape`）。
+两张附件表（自研尾 14 行 / 外部尾 12 行）**都要**有它：写者与读者两尾共用；只进一张的现场 = 外部尾档
+`unknown attachment 'rtgi_hitdist'`（也是实测撞出来的）。
+
+**读回（三机位 frame256，配置 = `nrd_run/cfg/N0ref`，尾开；脚本 `/home/robin/program/hitdist/wstats.py`，
+逐位口径 = 半 texel `(i,j)` 的样本 = 全像素 `(2i,2j)` 的中心，`log/wstats_frame256.txt`）**：
+
+| 机位 | `.w` min / p50 / p90 / p99 / max | 唯一值个数 | 恰=1 占比 | `rgb != rtgi_fixed.rgb` | r(`.w`, viewZ) 全样本 / 排除恰=1 |
+|---|---|---|---|---|---|
+| W（用户湿面） | 1.76e-5 / 1.63e-4 / 2.42e-2 / 1 / 1 | 10901 | 6.46% | **0 / 230400** | −0.0850 / −0.1937 |
+| A（doorframe） | 1.78e-5 / 2.32e-3 / 2.22e-2 / 1 / 1 | 10608 | 4.54% | **0 / 230400** | +0.0188 / +0.1202 |
+| B（doorpanel） | 2.00e-5 / 8.38e-4 / 2.99e-2 / 1 / 1 | 10296 | 6.43% | **0 / 230400** | −0.1850 / −0.2747 |
+
+（viewZ 由 `raw_gbuffer_position.bin` + 帧 manifest 的 renderOrigin/相机现算，与 shader 同式。）
+
+**天空分支的阳性锚点**（同一批数据，`log/sky_w_zero.txt`）：把 viewZ 过滤器拒掉的那批纹素（= position 是
+远平面反投影的天空/远平面格）单独捞出来数 `.w` —— W/A 这一帧**一个都没有**（两机位都在室内取景，
+所以这一档在 W/A 上是空集，不许被读成"已验"），B 有 100 格，其 `.w` 取值集合 = **`{0.0}` 恰一个值**
+⟹ pack 那句「天空格写 0、不拿 `tMax` 哨兵冒充」是活的（反过来：那 100 格若写哨兵，取值会是 1.0）。
+
+`.w` 确实不再是常数（每帧一万多个不同取值、std 0.21–0.25），但**两条与任务书预期相反的读数**要记下来：
+
+1. **与 viewZ 的相关性弱、且符号按机位翻**（W/B 负、A 微正）。按 viewZ 五分位看 W：mean(`.w`)
+   从最近带的 0.0997 单调降到最远带的 0.0405（B 更陡：0.122 → 0.0138）。机制：`h = t/f`，
+   而在这个尺度下 f 几乎是常数（见第 2 条），所以 `h` 跟着**样本自己的命中距离 t** 走；
+   近处地面接的是打到远处墙面的长命中、远处那格的半球多半被近处几何挡住 ⟹ 近处反而大。
+   **任务书"近处地面应小、远景墙应大"那句隐含的是 `hitDist ≈ 视深`，而 NRD 的 hitDist 不是视深**
+   （合同里它就是"命中距离"，pack 文件头那条 🔴 早就写过"不许拿 viewZ 冒充"）。
+2. 🔴 **量级失配 = P2 开工前必须先拍的一件事**。bistro 在 `unitScale = 0.01` 下整景不到 1 m：
+   三机位 viewZ 的 p100 = 0.33 / 1.06 / 0.22 m，推算命中距离 t（`.w·f`，取 rough=0 上界）
+   p50 = 0.0098 / 0.140 / 0.050 m、p90 = 1.5 / 1.3 / 1.8 m；而 REBLUR 默认档 f = (3+0.1·|z|)·20
+   ≈ **60–63 m** ⟹ `h` 被压到 1e-4 ~ 3e-2 这一带，**动态范围整整缩掉 2–4 个数量级**。
+   副产物两条：W 有 **11.88%** 的纹素落进 fp16 的**次正规区**（< 6.1e-5；A 0.32%、B 0.12%），
+   那一段的相对精度只有 0.5%~50%；而饱和到恰=1 的那 4.5–6.5% **不是**天空格（其 `rgb` 全零者 = 0），
+   是"**选中了天空候选**"（假点在 tMax=1000 m ≫ f）—— 也就是说：这一格 `h` 目前实际只携带
+   "是不是天空样本"这一个 bit，其余信息几乎全被 f 压平。
+   处置（**本刀不做，留给 P2 前置**）：要么给这三枚参数开配置键并按本景尺度标定（f 需要缩到
+   ~0.1–1 m 量级才用得上那 10 比特），要么把场景米制与 `push.tMax` 对齐；在那之前不许拿
+   "hitDist 已接上"当"NRD 合同已补齐"用。
+
+**有没有消费者：没有，且这是逐位证出来的**（不是推断）：
+
+- 同会话双构建 `just regress ab --start-frame 64 --runs 2 --set 'rtgi.restir=true' --set 'rtgi.nrd_shape=true'`
+  ⟹ A（HEAD）与 B（本刀）**4 跑同一枚哈希 `f8f12747`**、跨构建 0 像素差异、SSIM 1.0000000000
+  （`log/regress_ab_tail.txt`）。同一条命令在出厂档（门关）走的是「SSIM ≥ 标定档」：跨构建
+  0.9999999598 ≥ 0.99999，最差 1 像素 / 6 LSB —— 与 A 侧自己的同构建地板同一形状（债-196）。
+- 结构半边（读的是代码，不是画面）：`rtgi_nrd_temporal` 只吃 `radiance.rgb`；`rtgi_nrd_adapter` 的
+  hitDist 来自 `rtgi_fixed2.a`（外部臂那一路），与本格无关。
+- 中间量侧的旁证：同一帧同一纹素上 `radiance.rgb` 与 `rtgi_fixed.rgb` **逐位相同**（0/230400×3 机位）
+  ⟹ 本刀确实只动了 `.w`。
+- 自研尾的静态阶梯表**没重跑**，改用更强的两条（表就是这几张面的分位数，面既然没动，表就不可能动）：
+  · 同一台机器、同一配置（`cfg/N0ref`）、同一机位 W，本刀构建连采两趟 —— 一趟落帧 **256**、
+    一趟落帧 **257**（`/readback` 没有 `start_frame` 闸门，落帧随墙钟变，见 skill `rgl-verify`）。
+  · **落帧 257 那一趟**的 `raw_rtgi_fixed.bin` = `8d7fadc5d816c4a4…`、`raw_rtgi_diffuse_full.bin`
+    = `d4e884ae1a301c5d…`，与**上一批（pre-P1 构建，今天 20:19）落帧同为 257** 的归档
+    （`nrd_run/st0b/W/frame256/`）**逐位相同**；而落帧 256 那趟与它们**不同**（`b1ddb3fb…` /
+    `f2050dab…`）⟹ 跨构建同落帧逐位不变，而"不同"的那一对只是差一帧。
+  · 顺手把"差一帧到底是多大"量出来了（同构建、同机位、256 vs 257，`imgqa ssim`）：
+    `rtgi_fixed` = **0.8633020035**、`rtgi_diffuse_full` = **0.9990245503**（标定档 0.99999）。
+    这条是给下一位的提醒：**在这条臂上拿不同落帧的哈希当回归判据，一定红**（`log/compare_with_preP1.txt`
+    + `log/ssim_same_build_floor.txt`）。`raw_gbuffer_position.bin` 两趟与归档**都相同**（几何面稳定，
+    漂的只有带时域历史的采样面）——这与债-196 记的"根因疑在 RTGI 时域信息"同形，本刀不另开结论。
+
+**判据与门禁**（全部跑过，日志在 `/home/robin/program/hitdist/log/`）：`just reflect`（`RestirResolvePush`
+56→60 B / 15 格，`outHitDist` 在 56）→ `just build` → `just test` **1264 例全绿** → `just test-gpu`
+**79 例全绿** → `just gates` **五道全绿** → `just rtgi-gate-on` 连跑两次均**命中门开锚
+`a7f66306a94ffb6e`**。两条运行期形态：尾开档启动日志 `hitdist out=true slot 8322` + pack 那行同名
+`sampled slot 8321`；别名档（`restir=true`、`nrd_shape=false`）`hitdist out=false slot 8317` 与
+`rtgi_fixed storage 8317` **同号**（别名成立、`rtgi_hitdist` 整张图不在）。三档 `just smoke` 均
+`errors=0`（唯一 warning 是既有的天空亮格方向那条）：**尾开自研** / **尾开外部 NRD**
+（`nrd_external=true`，本机 RGL_NRD=ON；adapter + REBLUR_DIFFUSE_SPECULAR + unpack 三条都在，附件 44 枚，
+`hitdist out=true slot 8322` ≠ `rtgi_fixed storage 8318` ⟹ 外部表那张 hitdist 也真在图里）/
+**`restir && !nrdShape`**（别名档，`out=false`）。P2 要撞的那条臂本刀已经跑通过一次启动。新判据：设备探针 **op26**（`nrdNormHitDist` 在
+此之前**一个判据都没有**：两个调用点都在门后进图，而 pack 连调用都没有）、`test_compute_bindings`
+（pack 18 条含 `g_hitdist@9`、resolve 24 条含 `g_outHitDist@15`）、`test_compute_push_layout`
+（60 B + 两枚门位相邻各占一格）、`test_render_graph` 门控用例（14 行连格式 + resolve 第三条输出 +
+pack 第 9 条读边 + 两档附件差值 13→14 + 反向半边）、`test_restir_gi` 源树契约（写者不是 trace /
+三处写点各有自己的门 / pack 走 `nrdNormHitDist`+`sceneViewDepth` / 占位常数不回来 / 两侧同一个决定点）。
+op26 的判据档 = 相对 **1e-6** 而不是逐位，实测地板 = **1 ULP（相对 5.96e-8）**：期望 0.25/0.5/1.0 的
+五条各差这同一个 1 ULP，而 0 与夹到 1 的、40/80 那几条逐位相同（`log/p1_testgpu2.txt`）；
+`abs(viewZ)` 掉掉的变异**实测红 4 条**（⑦(a) ⑦(c) ⑧ + ±对称；`log/p1_mutation_abs4.txt`，
+还原后基线全绿 `log/p1_mutation_abs_restore.txt`）。
+
+沉淀地址：`TEST: tests/test_restir_gi_algebra.cppm`（op26，真函数 + 16 条手推闭式 + 三条性质）
+/ `TEST: tests/test_restir_gi.cppm`（源树契约）/ `TEST: tests/test_render_graph.cppm`（14 附件与两条边）
+/ `GUARD: just reflect` 的输入哈希（改 shader 不 reflect 就建不过去）/ `DOC:` 上面第 2 条的**量级失配**
+（写不出断言：它取决于场景尺度与出厂参数，不是代码性质）与"任务单指 trace 当写者不成立"这条事实错位。

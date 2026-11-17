@@ -151,6 +151,18 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		outSlots[i] = target->storage;
 	}
 
+	// ── ②b P1 真 hitDist 的**采样**槽（`rtgi_hitdist`，resolve 本帧刚写的原始米制距离）──
+	// 🔴 本 pass **不需要判门**：`RtgiNrdPack` 的注册条件与 `rtgi_hitdist` 的申报条件是同一个合取
+	//   `restir && nrdShape`（装配层 `main_gi.cppm` 的注册处 + `appendRtgiAttachments`），所以
+	//   「pack 在图里」与「那张图存在」同真同假 —— 与上面四张 pack 输出同一位处的性质。
+	//   判点写在代码里反而是第二个真相源（那里若与合取漂开，症状是 pack 读一张没人写的图）。
+	// 与四张输出**同规格**（signal 档 + 半分辨率 + 双 view），所以同一条 `ensureRtgiAtrousSlot`，
+	// 取的是 `sampled`（本 pass 只读）。
+	auto hitTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiHitDistName);
+	if (!hitTarget)
+		refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiHitDistName,
+			hitTarget.error().describe()));
+
 	// ── ③ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
 	// 只映射 SPV 真声明的 10 条（0..8 + sceneHeader(22)）。`import scene` 把 8 段全写进接口表，
 	// 本 pass 只真吃 22 那一段（`worldFromDepth` 的 skyInvVP）——声明了但没映射的段不报错
@@ -161,6 +173,9 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
 		{"g_velocity", HeapSlot{velocitySlot}},
+		// P1：命中距离（binding 9，图侧那条输入边见 `rtgiNrdPackPassDesc`）。按**变量名**烘 mapping，
+		// 位序不承重；承重的是这条 mapping 与那条读边**同生同死**。
+		{"g_hitdist", HeapSlot{hitTarget->sampled}},
 		{"g_outRadiance", HeapSlot{outSlots[0]}},
 		{"g_outGuides0", HeapSlot{outSlots[1]}},
 		{"g_outGuides1", HeapSlot{outSlots[2]}},
@@ -175,10 +190,12 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: nrd_shape pack half-res {}x{} / workgroup 8x8"
 			"（fixed sampled slot {} + depth {} / normal {} / metalrough {} / velocity {} → "
 			"radiance/guides0/guides1/motion storage slot {}/{}/{}/{}；radiance .rgb 恒等、"
-			".w = 假 hitDist 0.5，guides0 .z = 假 confidence 1.0，motion .xy = 真 MV（相机运动，"
+			".w = **真** hitDist（`rtgi_hitdist` sampled slot {} 的 `.x` 米制 → nrdNormHitDist），"
+			"guides0 .z = 假 confidence 1.0，motion .xy = 真 MV（相机运动，"
 			"无逐物体运动）、.z = 假 mvZ 0——不是 NRD 的 ABI；门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
-			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3]);
+			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
+			hitTarget->sampled);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
