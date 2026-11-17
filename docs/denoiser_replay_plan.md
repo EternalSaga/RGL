@@ -61,11 +61,55 @@
 
 ### P2 split + demod（自研尾也吃）
 
-- `restir_resolve` 已经能输出 **demodulated diffuse + 原始 specular**（`splitSpecular`，外部臂在用）。
-- 自研尾需要：两路时域累积（各自 alpha/裁剪）→ 两路 à-trous（各自法线/粗糙度引导）→
-  **出口按逐像素 albedo / F0 乘回**（只在出口做一次）。
-- 验收：同一信号下与 NRD 的逐区域表 + 规则度 + 目检；特别是**湿面细节**与**纹理污染**两列。
-- 注意：自研尾的 push/附件会多一路，`just reflect` 与固定附件条数的测试同步。
+#### 先对齐口径（这一步最容易做错）
+
+- **自研 ReSTIR 尾是"出射"口径**：`light.frag` 的 `readRtgiFinalBrdf()` 分支把
+  `rtgi_diffuse_full` **直接加**（`restir_resolve` 写的是 `BRDF·radiance·visibility`，
+  diffuse+specular 已合并）；**legacy 臂（`restir=false`）才是入射口径**，走 `rtgiDiffuse`
+  （π 与 albedo/π 在那里乘）。P2 改的是 ReSTIR 臂 ⟹ **出口必须重建"出射"**，
+  消费者不用改；若错误地重建"入射"，会双乘 albedo（金属面直接黑）。
+- 外部臂的公式就是标准分解（`rtgi_nrd_external_unpack.comp.slang`）：
+  `diffuseDemod = (O − S) / max(albedo·(1−metallic), eps)`、`specularDemod = S / max(F0, 0.01)`；
+  重建 = `diffuseDemod · albedo·(1−metallic) + specularDemod · max(F0, 0.01)`。
+  `restir_resolve` 的 `splitSpecular=1` 已经写出的就是 `diffuseDemod` 与 `specularDemod`
+  （`diffuseO = Λ·L`，已除过材质），**不要在 pack 里再除一次**。
+- `restir_resolve` 的 `g_out2` 在 `splitSpecular=0` 时存的是**二阶矩**（à-trous 的 variance
+  来源）。自研尾的 à-trous 吃它 ⟹ **P2 不能只把 `g_out2` 换成 specular**，否则方差没了。
+  需要**第三张输出**（或独立的 moments 附件）：
+  - `g_out` = diffuseDemod，`g_out2` = specularDemod，`g_out3` = 现有二阶矩；
+  - 外部臂不用 `g_out3`，`splitSpecular=0` 时 `g_out3` 不写（或写 0）——逐位不变由门控保证。
+
+#### 两阶段，先做能判据的那一半
+
+- **P2a（共享方差，材料出滤波器）**：resolve 三出；自研尾的 pack 读两路 radiance +
+  moments；temporal/à-trous **各跑两路**（共享 guides 与同一份 variance）；`rtgi_nrd_unpack`
+  改成"重建出射"（用全分辨率 `gbuffer_albedo`/`gbuffer_metalrough`，逐纹素与 adapter 同口径，
+  块左上 `half*2`），再交给现有 `rtgi_upsample`。
+  - 这一阶段的收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列），
+    specular 仍共享 diffuse 的方差，可能不够干净——**先量**。
+- **P2b（逐路方差，只有 P2a 证明共享方差是瓶颈才做）**：init/temporal 按
+  diffuse/specular 各算一份方差；这会把候选集/历史也拆两份，代价大，别默认做。
+
+#### 接线要点（别复制第二套实现）
+
+- `RtgiNrdTemporal` / `RtgiAtrous` / `RtgiUpsample` 已经按名字参数化
+  （`AtrousInputNames` / `kRtgiAtrousStages`）；加一条 **signal 维度**（diffuse/specular）
+  或第二张 stage 表，**不要复制 shader**。
+- 图侧新增的半分辨率附件：`rtgi_nrd_radiance_spec` / `accum_spec` / `hist_spec` /
+  `len_spec` / `hist_len_spec` / `diffuse_spec`；unpack 之后只保留**一张**合并的
+  `rtgi_nrd_diffuse` 给 upsample（与外部臂同形）。
+- 门控：`splitSpecular=0`（legacy 自研臂）与 `nrd_external`（外部臂）都必须**逐位不变**；
+  新增的门只开在"自研尾 + split"这一档。
+- `just reflect`（push 多一格/三出）与固定附件条数的测试同步；`test_render_graph` 要加
+  反向半边（门关档没有 `_spec` 附件、`g_out3` 不写）。
+
+#### 验收
+
+- 同一信号（W 湿面 + SP 方斑 + A/B 门框）× 四臂（N0 / NEW / NRD / 真空参照）：
+  逐区域表 + 规则度 + 目检；重点看**湿面细节**（DCR/块 std 不再被纹理主导）、
+  **材质边缘**（不能出现双乘 albedo 的暗边）、**火点/方差**（共享方差是否变差）。
+- `splitSpecular=0` 与 `nrd_external` 两档改前/改后逐位（或 SSIM 1.0）；
+  `rtgi_diffuse_full` 的 mean 与 N0 同量级（重建口径正确的第一道检查）。
 
 ### P3 confidence / mvZ（替掉假 1.0 / 假 0）
 
