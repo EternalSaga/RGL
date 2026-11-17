@@ -497,16 +497,31 @@ add_executable(imgqa
     regions_measure.cpp
     # `--motion dolly` 这条腿（往返推拉 × 区域，本轮加的第二个动作对）：
     #   · region_motion.cpp        = **纯度量层**：阶梯配对（哪个出场行吃哪两个进场行）+ 把三列
-    #     算到区域掩膜上 + 逐行到逐区域的聚合。🔴 本层零公式：滞后比 = `rtgiLagStat`（本轮给它
+    #     算到区域掩膜上 + 逐行到逐区域的聚合。🔴 本层零公式：滞后比 = `rtgiLagStat`（上一轮给它
     #     加了一枚默认空的 `mask` 参数，`rtgi-dolly` 的调用点一个都没改 ⟹ 它自己的读数逐位不变）、
     #     相邻差 = `rtgiTemporalResidual`、聚合 = `rtgiSummarize`、DCR/火点 = `region_metric`。
-    #   · regions_motion.cpp       = 采集生命周期（阶梯 + 逐行「RPC 写位姿 → 绝对锚采 PNG →
-    #     同位姿再发 /readback 取线性件」+ `rows.json` 账本；机制照抄 `rtgi_dolly.cpp`）。
-    #   · regions_motion_measure.cpp = 出表生命周期（读账本 + 逐行两件套 + **静态那一跑**的几何当
-    #     区域与距离带 ⟹ 动态表与静态表是同一批区域 id；不起引擎）。
+    #     2026-11-17 起三列**同一量纲**（线性辐亮度域的 `.bin`），字节域那条 PNG 路在本仪器上
+    #     没有调用点了（口径 → `region_motion.h`）。
+    #   · region_motion_report.cpp = 同一张表的**出表面**（JSON 形状 + stdout 表）。拆出去的缝 =
+    #     「算子 vs 呈现」（改列名/量纲声明/读法提示不动判据，改配对与聚合才动判据），先例 =
+    #     上面静态那一侧的 `regions_report.cpp` 与同族仪器的 `rtgi_dolly_report.cpp`。
+    #   · regions_motion.cpp       = 采集生命周期（阶梯 + 逐行「RPC 写位姿 → 绝对锚采 PNG（只为
+    #     兑现帧锚）→ 同位姿再发 /readback 取线性件」+ `rows.json` 账本；机制照抄 `rtgi_dolly.cpp`）。
+    #   · regions_motion_measure.cpp = 出表生命周期（读账本 + 逐行线性件 + **静态那一跑**的几何当
+    #     区域与距离带 ⟹ 动态表与静态表是同一批区域 id + `--floor-json` 读地板臂那张同口径表并
+    #     裁决可比性；不起引擎）。
     region_motion.cpp
+    region_motion_report.cpp
     regions_motion.cpp
     regions_motion_measure.cpp
+    # 动态表的**裁剪图**（用户加的口径：指标要能被眼睛复核）：画法本体是纯函数，与 IO 分两刀——
+    #   · region_crops.cpp          = 开窗（bbox+8 外扩并夹到画面内）/ 区域外压暗 25%（**不描边**）/
+    #     2× 最近邻 / 图名 / slot 清单解析。`kCropScale` 的唯一出处也在这里（静态腿
+    #     `regions_measure.cpp` 同吃这一枚，改它 = 两条腿一起改）。
+    #   · regions_motion_crops.cpp  = 只读那几行的 PNG、落盘、出清单 JSON（窗口逐张回显 = 跨臂比图
+    #     时「同窗」的唯一证据）。
+    region_crops.cpp
+    regions_motion_crops.cpp
     aa_coverage.cpp
     # 批 N6d 步 0：软影滤波轴量具（交付配置五臂 + 太阳角敏感度）。另立 TU 的理由同 aa_coverage：
     # 判据本体（度量口径 + 三条判决线的阈值理由）与 CLI/引擎生命周期不是同一条改动缝。

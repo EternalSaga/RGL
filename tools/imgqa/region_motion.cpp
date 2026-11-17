@@ -1,39 +1,40 @@
 //
 // region_motion.cpp —— `region_motion.h` 的实现（阶梯配对 + 三列到区域掩膜上的调度 + 聚合）。
+// **出表面**（JSON 形状与 stdout 表）在 `region_motion_report.cpp`：缝 = 「算子」vs「呈现」，
+// 两种改动的频率不同（换列名/换文案 = 呈现；换配对与聚合 = 口径），先例 = `regions_report.cpp`
+// 与 `rtgi_dolly_report.cpp`。
 // 🔴 本文件**没有一条自己的公式**：滞后比走 `rtgiLagStat`、相邻差走 `rtgiTemporalResidual`、
 // 逐行到逐行的聚合走 `rtgiSummarize`、DCR/火点走 `region_metric`、掩膜与距离带走 `region_bands`。
+//
+// 三列**同一量纲**（线性辐亮度域的 Rec.709 luma，`.bin` 的产物）；域为什么不再是 8-bit 字节域
+// → `region_motion.h` 的「全部三列都在线性辐亮度域」那一节。本文件里唯一与域有关的代码就是
+// `toLagSeries`：`rtgiTemporalResidual` / `rtgiLagStat` 那把尺子只吃 CV_64FC1（它的字节域出身），
+// 而 `.bin` 解出来是 CV_32FC1 ⟹ 逐行**无损**升一次精度（float → double 不引入任何舍入），
+// 升完即与列②③ 吃的是同一批数。
 //
 #include "region_motion.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/core/utility.hpp>  // parallel_for_ / ParallelLoopBody（两阶段并行，见 measureMotionRegions）
 
 #include "rtgi_motion_metric.h"  // rtgiTemporalResidual（滞后比的分子分母都是它）
 
 namespace RGL::imgqa {
 namespace {
 
-using nlohmann::json;
-
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
 [[noreturn]] void badInput(const std::string& what)
 {
     throw std::runtime_error("region_motion：" + what);
-}
-
-json jnum(double v)
-{
-    return std::isfinite(v) ? json(v) : json(nullptr);
 }
 
 /// 交付档的 DCR 半径（全分辨率 `(1,4)`）——与静态表的第三列**同一套**（`regionDefaultLadder`
@@ -46,6 +47,42 @@ DcrParams deliveryDcrParams()
     return p;
 }
 
+/// 一整套逐行 luma 的尺寸 / 类型契约。
+/// 🔴 深度写死 CV_32F 而不是「浮点就行」：`rawViewLuma` 给的就是 float，而列②③ 与静态表那条腿
+/// **同一把尺子**的成立前提是「连输入精度也一样」（`region_metric.h` 实测 32F 进 vs 64F 进，
+/// 同一个数差 2.7e-7 相对量）。哪天要改这一格，两张表一起改，别只改动态表。
+void requireLumaSeries(const std::vector<cv::Mat>& lumas, const cv::Size& size,
+    const std::string& producer)
+{
+    for (const auto& m : lumas)
+        if (m.empty() || m.size() != size || m.depth() != CV_32F)
+            badInput(producer + " 的产物必须是非空 CV_32FC1 且与标签图同尺寸（"
+                     + std::to_string(size.width) + "x" + std::to_string(size.height)
+                     + "）——逐行对不上号就别出表");
+}
+
+/// 列① 的原料：逐行把线性 luma **无损**升到 CV_64FC1（`rtgiTemporalResidual` 的刻度）。
+/// 一次做完（而不是每区域每行做一次）的理由：一行 = 3.7 MB 的读 + 7.4 MB 的写，区域行数 26 ⟹
+/// 逐区域各转一遍就是 26 × 33 次白拷贝。
+std::vector<cv::Mat> toLagSeries(const std::vector<cv::Mat>& lumas)
+{
+    std::vector<cv::Mat> out;
+    out.reserve(lumas.size());
+    for (const auto& m : lumas) {
+        cv::Mat d;
+        m.convertTo(d, CV_64F);
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+
+/// 一格的地板（线性域）。「没有地板」这一态在本层是**如实**的：分母门退化成「只挡恰为 0」，
+/// 而表里 `floor_linear_p50 = null` + `--` 会让读者看见它（不是悄悄按 0 扣）。
+double floorGate(const MotionFloorCell& floor)
+{
+    return std::isfinite(floor.lagP50) ? floor.lagP50 : 0.0;
+}
+
 /// 一行一格的三列原料（先把逐行值收齐，最后一次性聚合：聚合口径只有一处）。
 struct Accum {
     std::vector<double> lag;
@@ -54,6 +91,7 @@ struct Accum {
     std::vector<double> dcrRms;
     std::vector<double> dcrMed;
     std::vector<double> negDcrRms;  ///< 取负喂同一把尺子 ⟹ `min = −max(−x)`（不写第二份描述统计）
+    int64_t gated = 0;    ///< 被本格地板挡下的配对行数（NaN 也是数出来的数）
     int64_t ffOver1Max = 0;
     int64_t ffOver2Max = 0;
     int64_t ffOver4Max = 0;
@@ -74,8 +112,9 @@ void foldSummary(const std::vector<double>& xs, double* p50, double* p99, double
         *mx = s.max;
 }
 
-/// 把一格的所有行值折叠成 `MotionCell`（列①的三个数 + 列②③的聚合）。
-MotionCell foldCell(Accum& acc, double lagReturn, double returnVsStaticLinear)
+/// 把一格的所有行值折叠成 `MotionCell`（列①的三个数 + 地板 + 列②③的聚合）。
+MotionCell foldCell(Accum& acc, double lagReturn, double returnVsStaticLinear,
+    const MotionFloorCell& floor)
 {
     MotionCell cell;
     foldSummary(acc.lag, &cell.lagP50, &cell.lagP99, nullptr);
@@ -85,6 +124,9 @@ MotionCell foldCell(Accum& acc, double lagReturn, double returnVsStaticLinear)
     foldSummary(acc.signal, &cell.signalP50, nullptr, nullptr);
     foldSummary(acc.ratio, &cell.ratioP50, nullptr, &cell.ratioMax);
     cell.ratioRows = static_cast<int64_t>(acc.ratio.size());
+    cell.gatedRows = acc.gated;
+    cell.floorP50 = floor.lagP50;
+    cell.floorP99 = floor.lagP99;
     foldSummary(acc.dcrRms, &cell.dcrRmsP50, nullptr, nullptr);
     // 🔴 DCR 的「最差」是**最小**（越小 = 抹得越平），而 `RtgiSummary` 只给 max ⟹ 把同一列取负
     // 再喂同一把尺子（`min = −max(−x)`）。不另写一份描述统计（两份 min 的 NaN 处理迟早会漂）。
@@ -99,50 +141,20 @@ MotionCell foldCell(Accum& acc, double lagReturn, double returnVsStaticLinear)
     return cell;
 }
 
-json cellJson(const MotionCell& c)
-{
-    return json {
-        { "lag_lsb_p50", jnum(c.lagP50) },
-        { "lag_lsb_p99", jnum(c.lagP99) },
-        { "signal_lsb_p50", jnum(c.signalP50) },
-        { "lag_over_signal_p50", jnum(c.ratioP50) },
-        { "lag_over_signal_max", jnum(c.ratioMax) },
-        { "lag_return_lsb", jnum(c.lagReturn) },
-        { "return_vs_static_linear", jnum(c.returnVsStaticLinear) },
-        { "lag_rows", c.ratioRows },
-        { "dcr_rms_p50", jnum(c.dcrRmsP50) },
-        { "dcr_rms_min", jnum(c.dcrRmsMin) },
-        { "dcr_med_p50", jnum(c.dcrMedP50) },
-        { "firefly_over1_max", c.ffOver1Max },
-        { "firefly_over2_max", c.ffOver2Max },
-        { "firefly_over4_max", c.ffOver4Max },
-        { "firefly_luma_max", jnum(c.ffLumaMax) },
-        { "metric_rows", c.metricRows },
-    };
-}
-
-std::string num6(double v)
-{
-    if (!std::isfinite(v))
-        return "--";
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%.6g", v);
-    return buf;
-}
-
-std::string rowLabel(const MotionRegionRow& r)
-{
-    std::string name = r.region;
-    if (name.size() > 14)
-        name = name.substr(0, 11) + "...";
-    return name + "/" + bandName(r.band);
-}
 
 }  // namespace
 
 std::vector<int> motionLadder(int hops, bool roundtrip)
 {
     return rtgiDollyLadder(hops, roundtrip);
+}
+
+MotionFloorCell findMotionFloor(const std::vector<MotionFloorRow>& floors, uint16_t id, Band band)
+{
+    for (const auto& f : floors)
+        if (f.id == id && f.band == band)
+            return { f.lagP50, f.lagP99 };
+    return { kNaN, kNaN };
 }
 
 std::pair<int, int> motionPair(const std::vector<MotionRow>& rows, size_t k)
@@ -167,21 +179,8 @@ std::pair<int, int> motionPair(const std::vector<MotionRow>& rows, size_t k)
     return { inNow, inPrev };
 }
 
-/// 一整套逐行 luma 的尺寸 / 类型契约（字节域与线性域共用一条式子，只是 depth 不同）。
-/// 分两域写是因为动态表**同时**吃两域（滞后比 = 字节域 LSB；DCR/火点 = 线性辐亮度）：任一套
-/// 条数或尺寸不齐 ⟹ 逐行对不上号，而数字看着仍是「残差 / DCR」那种量级。
-void requireLumaSeries(const std::vector<cv::Mat>& lumas, const cv::Size& size, int depth,
-    const std::string& typeText, const std::string& producer)
-{
-    for (const auto& m : lumas)
-        if (m.empty() || m.size() != size || m.depth() != depth)
-            badInput(producer + " 的产物必须是非空 " + typeText + " 且与标签图同尺寸（"
-                     + std::to_string(size.width) + "x" + std::to_string(size.height)
-                     + "）——逐行对不上号就别出表");
-}
-
 /// 输入契约（与静态表同一族守卫：类型 / 尺寸 / 条数一一对齐）。
-/// 🔴 「行数与两件套 luma 条数不等」必须抛：列①按 `k` 取图、按 `rows[k]` 取档位，
+/// 🔴 「行数与 luma 条数不等」必须抛：列①按 `k` 取图、按 `rows[k]` 取档位，
 /// 装配错位时它减的是**另一个位姿**的图，而数字看着仍然是「残差」那种量级。
 void requireMotionInput(const MotionInput& in)
 {
@@ -192,15 +191,12 @@ void requireMotionInput(const MotionInput& in)
         badInput("距离场必须是与标签图同尺寸的单通道 CV_32FC1");
     if (in.rows.empty())
         badInput("阶梯行是空的（rows.json 没读到？）");
-    if (in.byteLuma.size() != in.rows.size() || in.linearLuma.size() != in.rows.size())
-        badInput("行数（" + std::to_string(in.rows.size()) + "）与两件套 luma 的条数（字节域 "
-                 + std::to_string(in.byteLuma.size()) + " / 线性域 "
+    if (in.linearLuma.size() != in.rows.size())
+        badInput("行数（" + std::to_string(in.rows.size()) + "）与线性 luma 的条数（"
                  + std::to_string(in.linearLuma.size()) + "）不等 ⟹ 逐行对不上号，别出表");
     if (in.regions.empty())
         badInput("区域名单是空的（那是没读到图例，不是这一帧没有区域）");
-    requireLumaSeries(in.byteLuma, in.labels.size(), CV_64F, "CV_64FC1（字节域 luma）", "`byteLuma`");
-    requireLumaSeries(in.linearLuma, in.labels.size(), CV_32F, "CV_32FC1（线性域 luma）",
-        "`rawViewLuma`");
+    requireLumaSeries(in.linearLuma, in.labels.size(), "`rawViewLuma`");
     if (!in.staticLinearLuma.empty()
         && (in.staticLinearLuma.size() != in.labels.size()
                || in.staticLinearLuma.depth() != CV_32F))
@@ -219,69 +215,110 @@ int findMotionRow(const std::vector<MotionRow>& rows, int index, bool out)
     return -1;
 }
 
-/// 列① 的原料（字节域）：可配对的出场行进 `lag/signal/ratio`；「回到原位姿」那一行
+/// 列① 的原料（线性域）：可配对的出场行进 `lag/signal/ratio`；「回到原位姿」那一行
 /// （出场 · 档 0）另外给两枚**单行值**（残差、以及与静态收敛帧的差）。
 /// 🔴 掩膜同时透传给 `rtgiLagStat` 与 `rtgiTemporalResidual`：少传一边就是「全屏的滞后」
 /// 顶着区域的名字进表。
-void foldLagColumn(const MotionInput& in, size_t k, const cv::Mat& mask, Accum& acc,
-    double& lagReturn, double& returnVsStaticLinear, const cv::Mat& returnRowLinear64,
-    const cv::Mat& staticLinear64)
+void foldLagColumn(const MotionInput& in, const std::vector<cv::Mat>& lag, size_t k,
+    const cv::Mat& mask, const MotionFloorCell& floor, Accum& acc, double& lagReturn,
+    double& returnVsStaticLinear, const cv::Mat& staticLinear64, int retIndex)
 {
     const MotionRow& mrow = in.rows[k];
     if (const auto [inNow, inPrev] = motionPair(in.rows, k); inNow >= 0) {
-        const RtgiLagStat st = rtgiLagStat(in.byteLuma[k], in.byteLuma[size_t(inNow)],
-            in.byteLuma[size_t(inPrev)], in.signalFloor, mask);
+        // 分母门 = 本格的地板（线性域实测，见 `MotionFloorCell`）。地板缺席时它退化成 0 =
+        // 「只挡两档逐位相同」，而那一格的 `floor_linear_p50` 会写成 null —— 门在哪儿读者看得见。
+        const RtgiLagStat st
+            = rtgiLagStat(lag[k], lag[size_t(inNow)], lag[size_t(inPrev)], floorGate(floor), mask);
         acc.lag.push_back(st.lag);
         acc.signal.push_back(st.signal);
         acc.ratio.push_back(st.ratio);  // NaN 也推进去：`rtgiSummarize` 自己剔
+        if (std::isnan(st.ratio))
+            ++acc.gated;  // 分母 ≤ 地板 ⟹ 「这一档的变化还没高出噪声」，如实计数而不是当 0
     }
     if (!mrow.out || mrow.index != 0)
         return;  // 「回到原位姿」的对照只在这一行成立（同位姿、历史最长）
     if (const int in0 = findMotionRow(in.rows, 0, /*out = */ false); in0 >= 0)
-        lagReturn = rtgiTemporalResidual(in.byteLuma[k], in.byteLuma[size_t(in0)], mask);
-    // 「vs 静态收敛」走**线性域**（两端同出自 `/readback`）；字节域那两枚只在 dolly 自己的
-    // 两条腿之间比（同端点同映射），跨到静态臂就换域——见 `MotionInput::staticLinearLuma` 的
-    // 那条实跑抓到的 68.32 LSB。
-    if (!staticLinear64.empty() && !returnRowLinear64.empty())
-        returnVsStaticLinear = rtgiTemporalResidual(returnRowLinear64, staticLinear64, mask);
+        lagReturn = rtgiTemporalResidual(lag[k], lag[size_t(in0)], mask);
+    // 「vs 静态收敛」= 回到原位姿那一行 vs 静态帧的同一枚附件（两端同出自 `/readback`、同线性域）。
+    // `retIndex` 由调用侧算一次（`findMotionRow(rows, 0, true)`）：这一格只在**那一行**有定义，
+    // 逐行重新找下标 = 每行白扫一遍账本，而在账本坏掉（同一 (档,腿) 出现两次）时会给出不同答案。
+    if (!staticLinear64.empty() && retIndex >= 0 && k == static_cast<size_t>(retIndex))
+        returnVsStaticLinear = rtgiTemporalResidual(lag[k], staticLinear64, mask);
 }
 
-/// 列②③ 的原料（线性域）：只统计**真在动**的行（档 ≥ 1；档 0 = 静止位姿，那是静态表的活）。
+/// 一行 × 一个区域格的列②③原料（先算好、后聚合）。
+/// `measured = false` = 这一行**不参与**列②③（档 0 = 静止位姿，那是静态表的活），
+/// 与「参与但 DCR 不可测」（`measured = true` 且 `dcr` 全 NaN）是两件事，不能混。
+struct RowQual {
+    bool measured = false;
+    DcrResult dcr;
+    FireflyResult ff;
+};
+
+/// 把一行的列②③原料折进 `Accum`（**只做折**：滤波与块统计在 `RowQual` 里已经算完）。
 /// 火点逐行取**最大**而不是相加：相加把 33 行混成一坨，而「最坏那一行有多坏」才是要问的。
-void foldQualityColumns(const MotionInput& in, size_t k, const cv::Mat& mask, Accum& acc)
+void foldQualityColumns(const RowQual& q, Accum& acc)
 {
-    if (in.rows[k].index == 0)
+    if (!q.measured)
         return;
-    const cv::Mat& linear = in.linearLuma[k];
-    const DcrResult dcr = dcrMetric(linear, mask, deliveryDcrParams());
-    if (dcr.measurable()) {
-        acc.dcrRms.push_back(dcr.rms);
-        acc.negDcrRms.push_back(-dcr.rms);
-        acc.dcrMed.push_back(dcr.med);
+    if (q.dcr.measurable()) {
+        acc.dcrRms.push_back(q.dcr.rms);
+        acc.negDcrRms.push_back(-q.dcr.rms);
+        acc.dcrMed.push_back(q.dcr.med);
     }
-    const FireflyResult ff = fireflyMetric(linear, mask);
     ++acc.metricRows;
-    acc.ffOver1Max = std::max(acc.ffOver1Max, ff.over1);
-    acc.ffOver2Max = std::max(acc.ffOver2Max, ff.over2);
-    acc.ffOver4Max = std::max(acc.ffOver4Max, ff.over4);
-    if (std::isfinite(ff.max))
-        acc.ffLumaMax = std::isnan(acc.ffLumaMax) ? ff.max : std::max(acc.ffLumaMax, ff.max);
+    acc.ffOver1Max = std::max(acc.ffOver1Max, q.ff.over1);
+    acc.ffOver2Max = std::max(acc.ffOver2Max, q.ff.over2);
+    acc.ffOver4Max = std::max(acc.ffOver4Max, q.ff.over4);
+    if (std::isfinite(q.ff.max))
+        acc.ffLumaMax = std::isnan(acc.ffLumaMax) ? q.ff.max : std::max(acc.ffLumaMax, q.ff.max);
 }
 
 /// 一个区域格：把全部 dolly 行折进 `Accum`，再交 `foldCell` 聚合成三列。
-MotionCell measureMotionCell(const MotionInput& in, const cv::Mat& mask,
-    const cv::Mat& returnRowLinear64, const cv::Mat& staticLinear64)
+MotionCell measureMotionCell(const MotionInput& in, const std::vector<cv::Mat>& lag,
+    const cv::Mat& mask, const MotionFloorCell& floor, const cv::Mat& staticLinear64, int retIndex,
+    const RowQual* qualColumn)
 {
     Accum acc;
     double lagReturn = kNaN;
     double returnVsStaticLinear = kNaN;
     for (size_t k = 0; k < in.rows.size(); ++k) {
-        foldLagColumn(in, k, mask, acc, lagReturn, returnVsStaticLinear, returnRowLinear64,
-            staticLinear64);
-        foldQualityColumns(in, k, mask, acc);
+        foldLagColumn(in, lag, k, mask, floor, acc, lagReturn, returnVsStaticLinear, staticLinear64,
+            retIndex);
+        foldQualityColumns(qualColumn[k], acc);  // 列首 = 本格第 0 行（网格按 [格][行] 排布）
     }
-    return foldCell(acc, lagReturn, returnVsStaticLinear);
+    return foldCell(acc, lagReturn, returnVsStaticLinear, floor);
 }
+
+/// 阶段①的体：一行 = 一个任务。行的 `DcrField`（全图中值去脉冲 + 两次盒平滑）与 luma 的
+/// double 副本**各算一次**，全部区域格共享 ⟹ 原来 33 行 × 26 格 = 858 次全图滤波降到 33 次。
+/// 每个任务只读 `in`、只写自己那一列 ⟹ 并行与串行逐位同结果（没有共享累加器）。
+struct QualityRowBody : public cv::ParallelLoopBody {
+    QualityRowBody(const MotionInput& input, std::vector<cv::Mat> masks,
+        std::vector<RowQual*> qualColumns)
+        : input(input), masks(std::move(masks)), qualColumns(std::move(qualColumns))
+    {}
+    void operator()(const cv::Range& range) const override
+    {
+        for (int k = range.start; k < range.end; ++k) {
+            const size_t row = static_cast<size_t>(k);
+            if (input.rows[row].index == 0)
+                continue;  // 档 0 不参与列②③（静止位姿 = 静态表的活）
+            const DcrField field = makeDcrFieldFromLuma(input.linearLuma[row], deliveryDcrParams());
+            const cv::Mat luma64 = toLuma64(input.linearLuma[row]);
+            for (size_t c = 0; c < masks.size(); ++c) {
+                RowQual& q = qualColumns[c][row];
+                q.measured = true;
+                q.dcr = dcrFromField(field, masks[c]);
+                q.ff = fireflyOnLuma64(luma64, masks[c]);
+            }
+        }
+    }
+
+    const MotionInput& input;
+    std::vector<cv::Mat> masks;          ///< 每格一个掩膜（阶段②也读它）
+    std::vector<RowQual*> qualColumns;   ///< 网格的某一列（每线程只写自己那一行）
+};
 
 std::vector<MotionRegionRow> measureMotionRegions(const MotionInput& in)
 {
@@ -292,153 +329,170 @@ std::vector<MotionRegionRow> measureMotionRegions(const MotionInput& in)
         bandFull[b] = bandMask(in.distField, in.cuts, bandOrder[b]);
 
     const int64_t totalPx = static_cast<int64_t>(in.labels.total());
-    // 「vs 静态收敛」只在**出场 · 档 0** 那一行有定义，而 `rtgiTemporalResidual` 吃 CV_64FC1
-    // ⟹ 这两张图在本帧内升一次精度就够了（逐区域各转一遍 = 26 次 3.7 MB 的白拷贝）。
-    cv::Mat returnRowLinear64;
+    const std::vector<cv::Mat> lag = toLagSeries(in.linearLuma);
+    // 「vs 静态收敛」只在**出场 · 档 0** 那一行有定义 ⟹ 那一张与静态参考各升一次精度就够了
+    // （逐区域各转一遍 = 26 次 3.7 MB 的白拷贝）。
+    const int retIndex = findMotionRow(in.rows, 0, /*out = */ true);
     cv::Mat staticLinear64;
-    if (const int kReturn = findMotionRow(in.rows, 0, /*out = */ true);
-        kReturn >= 0 && !in.staticLinearLuma.empty()) {
-        in.linearLuma[size_t(kReturn)].convertTo(returnRowLinear64, CV_64F);
+    if (retIndex >= 0 && !in.staticLinearLuma.empty())
         in.staticLinearLuma.convertTo(staticLinear64, CV_64F);
-    }
-    std::vector<MotionRegionRow> rows;
+    // ① 先串行把「有哪些非空格」与其掩膜定下来（便宜；且阶段①②的任务编号必须与最终行序一致）。
+    struct Task {
+        uint16_t id = 0;
+        std::string name;
+        Band band = Band::Near;
+        int64_t px = 0;
+        cv::Mat mask;
+    };
+    std::vector<Task> tasks;
     for (const auto& [id, name] : in.regions) {
         for (size_t b = 0; b < bandOrder.size(); ++b) {
-            const cv::Mat mask = regionBandMask(in.labels, id, bandFull[b]);
+            cv::Mat mask = regionBandMask(in.labels, id, bandFull[b]);
             const int64_t px = cv::countNonZero(mask);
             if (px == 0)
                 continue;  // 空区域不建行（与静态表同一条）
-            MotionRegionRow row;
-            row.id = id;
-            row.region = name;
-            row.band = bandOrder[b];
-            row.maskPx = px;
-            row.share = static_cast<double>(px) / static_cast<double>(totalPx);
-            row.belowFloor = row.share < in.minShare;
-            row.cell = measureMotionCell(in, mask, returnRowLinear64, staticLinear64);
-            rows.push_back(std::move(row));
+            Task t;
+            t.id = id;
+            t.name = name;
+            t.band = bandOrder[b];
+            t.px = px;
+            t.mask = std::move(mask);
+            tasks.push_back(std::move(t));
         }
+    }
+    // ② 阶段①：每行一次全图滤波，全部格共享（网格 [格][行]：同一列连续，写起来就是本行的那些格）。
+    std::vector<RowQual> grid(tasks.size() * in.rows.size());
+    std::vector<RowQual*> columns(tasks.size(), nullptr);
+    std::vector<cv::Mat> masks;
+    masks.reserve(tasks.size());
+    for (size_t c = 0; c < tasks.size(); ++c) {
+        columns[c] = grid.data() + c * in.rows.size();
+        masks.push_back(tasks[c].mask);
+    }
+    QualityRowBody body(in, masks, columns);
+    cv::parallel_for_(cv::Range(0, static_cast<int>(in.rows.size())), body);
+    // ③ 阶段②：逐格做滞后与聚合（滞后只吃 double luma，很便宜；逐格独立 ⟹ 串行也够快，
+    // 保持单线程是为了让 `rows` 的装配序与静态表那一侧完全同形）。
+    std::vector<MotionRegionRow> rows;
+    rows.reserve(tasks.size());
+    for (size_t c = 0; c < tasks.size(); ++c) {
+        const Task& t = tasks[c];
+        MotionRegionRow row;
+        row.id = t.id;
+        row.region = t.name;
+        row.band = t.band;
+        row.maskPx = t.px;
+        row.share = static_cast<double>(t.px) / static_cast<double>(totalPx);
+        row.belowFloor = row.share < in.minShare;
+        const MotionFloorCell floor = findMotionFloor(in.floors, t.id, t.band);
+        row.cell = measureMotionCell(in, lag, t.mask, floor, staticLinear64, retIndex,
+            columns[c]);
+        rows.push_back(std::move(row));
     }
     return rows;
 }
 
-std::string motionRegionJson(const std::vector<MotionRegionRow>& rows,
-    const std::vector<MotionRow>& ledger, const BandCuts& cuts, const MotionProvenance& prov)
+
+
+std::pair<int, int> farthestRoundTripPair(const std::vector<MotionRow>& rows)
 {
-    json led = json::array();
-    for (const auto& r : ledger) {
-        led.push_back(json {
-            { "slot", r.slot },
-            { "pose_index", r.index },
-            { "leg", r.out ? "out" : "in" },
-            { "dist_m", r.dist },
-            { "anchor_frame", r.anchor },
-            { "dwell_frames", r.dwell },
-            { "gap_frames", r.gap },
-            { "readback_frame", r.readbackFrame },
-            { "position", json { r.position[0], r.position[1], r.position[2] } },
-            { "target", json { r.target[0], r.target[1], r.target[2] } },
-            { "dir", r.dir },
-            { "png", r.png },
-            { "bin", r.bin },
-        });
+    int bestIndex = -1;
+    int inSlot = -1;
+    int outSlot = -1;
+    for (const auto& a : rows) {
+        if (a.out || a.index <= 0 || a.index <= bestIndex)
+            continue;
+        const auto mate = std::find_if(rows.begin(), rows.end(),
+            [&](const MotionRow& b) { return b.out && b.index == a.index; });
+        if (mate == rows.end())
+            continue;
+        bestIndex = a.index;
+        inSlot = a.slot;
+        outSlot = mate->slot;
     }
-    json arr = json::array();
-    for (const auto& r : rows) {
-        arr.push_back(json {
-            { "region", r.region },
-            { "region_id", r.id },
-            { "band", bandName(r.band) },
-            { "mask_px", r.maskPx },
-            { "share", r.share },
-            { "below_floor", r.belowFloor },
-            { "cell", cellJson(r.cell) },
-        });
-    }
-    int64_t below = 0;
-    for (const auto& r : rows)
-        below += r.belowFloor ? 1 : 0;
-    json doc {
-        { "version", 1 },
-        { "tag", prov.tag },
-        { "arm", prov.armDir },
-        { "rowsLedger", prov.rowsLedger },
-        { "ladder", json { { "hops", prov.hops }, { "step_m", prov.step },
-              { "step_auto", prov.stepAuto }, { "frame_height_px", prov.frameHeightPx },
-              { "view_depth_m", prov.viewDepth }, { "dwell_frames", prov.dwell },
-              { "stride_frames", prov.stride }, { "rows", static_cast<int64_t>(ledger.size()) },
-              { "rule", "位移 = 档位下标 × step（乘出来，不累加 ⟹ 同档位两条腿位姿逐位相同）" } } },
-        { "staticRef", json { { "dir", prov.staticRefDir }, { "frame", prov.staticRefFrame },
-              { "used_for", "距离带与区域 id 的几何 + 「回到原位姿 vs 静态收敛」那一列（吃它的 "
-                    "raw_rtgi_diffuse_full.bin = 线性域，与 dolly 行的 .bin 同一端点；**不**吃 PNG："
-                    "静态臂的 PNG 出自 /readback 的可视化映射、dolly 行的 PNG 出自 /shotburst 的"
-                    "交付外观映射，两套映射相减 = 曝光差）" } } },
-        { "grid", json {
-            { "tier", "rtgi_diffuse_full（交付面，全分辨率）" },
-            { "width", prov.fullSize[0] },
-            { "height", prov.fullSize[1] },
-            { "radius", json { { "small", 1 }, { "big", 4 } } },
-            { "block", 32 },
-            { "despike", "median3 → 2x2 均值（region_metric 的交付档）" },
-            { "lagDomain", "8-bit PNG 字节域 luma（LSB）——与 rtgi-dolly 同一个口径" },
-            { "metricDomain", "线性辐亮度域 Rec.709 luma（raw_rtgi_diffuse_full.bin）" },
-            { "rowPairing", "两条帧不是同一帧：PNG 落帧 = anchor（引擎闸门兑现），.bin 落帧 = readback_frame（实况回显，晚几帧）" },
-        } },
-        { "bands", json {
-            { "p33", jnum(cuts.p33) },
-            { "p67", jnum(cuts.p67) },
-            { "source", prov.distanceSource },
-            { "overridden", cuts.overridden },
-            { "edges", "d < p33 → near ｜ p33 ≤ d < p67 → mid ｜ d ≥ p67 → far" },
-            { "note", "距离带取自**静态帧**的几何 ⟹ 动态表与静态表是同一批区域 id" },
-        } },
-        { "signalFloorLsb", prov.signalFloor },
-        { "taa", json { { "clip_mode", prov.taaClipMode }, { "clip_soft", prov.taaClipSoft },
-              { "note", "从 rows.json 回显（0 = 不写键 = 引擎默认 0 = 门关硬盒）：表里的数属于哪一"
-                        " TAA 态由它说，表本身看不出来" } } },
-        { "minShare", prov.minShare },
-        { "rows", arr },
-        { "rowsTotal", static_cast<int64_t>(rows.size()) },
-        { "rowsBelowFloor", below },
-        { "ledger", led },
-    };
-    return doc.dump(2) + "\n";
+    return { inSlot, outSlot };
 }
 
-void printMotionRegionTable(const std::vector<MotionRegionRow>& rows,
-    const std::vector<MotionRow>& ledger, const MotionProvenance& prov)
+namespace {
+
+/// 某个指标的「坏法」怎么读。`key` 取那一列（NaN = 这一行在这一列上无从判，不参与聚合），
+/// `higherIsWorse` = 方向；`skipWhenZero` = 计数列全表为 0 时**不硬凑**这一张图（没有火点就
+/// 没有「最脏的那块」可看）。
+struct WorstRule {
+    double (*key)(const MotionCell&);
+    bool higherIsWorse;
+    bool skipWhenZero = false;
+};
+
+/// 从候选里挑最坏的一行：并列**取先出现的**（严格 `>` / `<` + 线性扫，不排序 ⟹ 稳定可复现，
+/// 而图名单是要进 JSON 的：并列随手挑 = 同一份数据两次跑出两张名单）。
+int worstBy(const std::vector<size_t>& pool, const std::vector<MotionRegionRow>& rows,
+    const WorstRule& rule)
 {
-    int outRows = 0;
-    int movingRows = 0;
-    for (const auto& r : ledger) {
-        outRows += r.out && r.index > 0 ? 1 : 0;
-        movingRows += r.index > 0 ? 1 : 0;
-    }
-    std::printf("  ┌ 动态区域表 · 往返推拉（hops=%d，step=%s m%s，锚点 dwell=%u / stride=%u）\n",
-        prov.hops, num6(prov.step).c_str(), prov.stepAuto ? "＝1px 当量×0.5（自动）" : "（--step）",
-        prov.dwell, prov.stride);
-    std::printf("    可配对的出场行 %d 个（列①吃它）｜运动中的行 %d 个（列②③吃它们）｜静态收敛参考 = %s"
-                "（线性域 .bin；不在本表打印，见 JSON 的 `return_vs_static_linear`）\n",
-        outRows, movingRows, prov.staticRefDir.c_str());
-    // 🔴 逐格用**同一个 printf 的宽度**打（第一版是 `line.resize(line.size() + 11 - len)` 拼串：
-    // 那个 resize 没给填充字符 ⟹ `std::string` 补的是 `'\0'` ⟹ `printf("%s")` 在第一个 NUL 处
-    // 截断，真机第一跑的表**只剩第一列**（而 JSON 是全的，所以只有肉眼看表才发现）。
-    const char* const kRowFormat = "    %-22s %10s %10s %10s %10s %10s %10s %8lld %8lld %8lld\n";
-    std::printf("    %-22s %10s %10s %10s %10s %10s %10s %8s %8s %8s\n", "区域/带", "lag p50",
-        "lag p99", "signal", "lag/sig", "DCR p50", "DCR min", "#>1", "#>2", "#>4");
-    for (const auto& r : rows) {
-        if (r.belowFloor)
+    int best = -1;
+    double bestKey = 0.0;
+    for (const size_t k : pool) {
+        const double v = rule.key(rows[k].cell);
+        if (!std::isfinite(v))
             continue;
-        std::printf(kRowFormat, rowLabel(r).c_str(), num6(r.cell.lagP50).c_str(),
-            num6(r.cell.lagP99).c_str(), num6(r.cell.signalP50).c_str(),
-            num6(r.cell.ratioP50).c_str(), num6(r.cell.dcrRmsP50).c_str(),
-            num6(r.cell.dcrRmsMin).c_str(), static_cast<long long>(r.cell.ffOver1Max),
-            static_cast<long long>(r.cell.ffOver2Max), static_cast<long long>(r.cell.ffOver4Max));
+        if (best < 0 || (rule.higherIsWorse ? v > bestKey : v < bestKey)) {
+            best = static_cast<int>(k);
+            bestKey = v;
+        }
     }
-    std::printf("    `--` = 不可判（没有可配对的行 / 分母 ≤ %.2g LSB / 样本不够），**不是** 0。\n",
-        prov.signalFloor);
-    std::printf("    读法：`lag/sig` > 1 = 历史没跟上（出场比进场还差一整档的量）；`DCR min` 明显低于"
-                "静态表的同区域值 = 运动中被抹平；`#>N` 高于静态 = 运动反而造出火点。\n");
+    if (best >= 0 && rule.skipWhenZero && bestKey == 0.0)
+        return -1;
+    return best;
+}
+
+double keyLag(const MotionCell& c) { return c.lagP50; }
+double keyDcr(const MotionCell& c) { return c.dcrRmsP50; }
+double keyFirefly(const MotionCell& c) { return static_cast<double>(c.ffOver1Max); }
+
+}  // namespace
+
+std::vector<size_t> selectMotionCropRows(
+    const std::vector<MotionRegionRow>& rows, size_t topClasses)
+{
+    std::vector<size_t> pool;
+    for (size_t k = 0; k < rows.size(); ++k)
+        if (!rows[k].belowFloor)
+            pool.push_back(k);
+    if (pool.empty())
+        return {};
+    // ① 前 N 个**材质类**：每类先取它 share 最大的那一行（= 主带；表是「材质类 × 距离带」粒度，
+    // 「前 5 类」落到表上必须先定哪一带，取主带是最少假设的那条），再把类按主带 share 降序、
+    // 并列按区域 id 升序。
+    std::vector<size_t> leaders;
+    for (const size_t cand : pool) {
+        const auto hit = std::find_if(leaders.begin(), leaders.end(),
+            [&](size_t j) { return rows[j].id == rows[cand].id; });
+        if (hit == leaders.end()) {
+            leaders.push_back(cand);
+            continue;
+        }
+        if (rows[cand].share > rows[*hit].share)
+            *hit = cand;
+    }
+    std::sort(leaders.begin(), leaders.end(), [&](size_t a, size_t b) {
+        if (rows[a].share != rows[b].share)
+            return rows[a].share > rows[b].share;
+        return rows[a].id < rows[b].id;
+    });
+    if (leaders.size() > topClasses)
+        leaders.resize(topClasses);
+    // ② 三个指标各一行（在**全部**候选里取，不限于前 N 类：它们是三种不同的坏法）。
+    const WorstRule rules[] = { { keyLag, true, false }, { keyDcr, false, false },
+        { keyFirefly, true, true } };
+    std::vector<size_t> picked = leaders;
+    for (const auto& rule : rules) {
+        const int j = worstBy(pool, rows, rule);
+        if (j >= 0)
+            picked.push_back(static_cast<size_t>(j));
+    }
+    std::sort(picked.begin(), picked.end());
+    picked.erase(std::unique(picked.begin(), picked.end()), picked.end());
+    return picked;
 }
 
 }  // namespace RGL::imgqa

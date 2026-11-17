@@ -111,12 +111,14 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
 /// `--motion dolly` 在场时转发到 `runRegionsMotionMeasure`（同一条 `--labels` 入口，两种阶梯）。
 int runRegionsMeasure(const Args& args);
 
-/// `--capture --motion dolly`：在指定位姿上跑**往返推拉**阶梯，逐行落 PNG（字节域）+
-/// `raw_rtgi_diffuse_full.bin`（线性域）+ `rows.json` 账本（机制照抄 `rtgi_dolly_metric`）。
+/// `--capture --motion dolly`：在指定位姿上跑**往返推拉**阶梯，逐行落
+/// `raw_rtgi_diffuse_full.bin`（线性域，**三列唯一的原料**）+ 一次 `/shotburst` 的 PNG（只兑现
+/// 绝对帧锚，不参与判定）+ `rows.json` 账本（机制照抄 `rtgi_dolly_metric`）。
 int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std::string& configDir);
 
-/// `--labels --motion dolly --arm <臂目录>`：读 `dolly/rows.json` 与逐行两件套，逐区域出三列
-/// （`lag/signal` + 运动中的 DCR + 运动中的火点）。不起引擎。
+/// `--labels --motion dolly --arm <臂目录>`：读 `dolly/rows.json` 与逐行线性附件，逐区域出三列
+/// （线性域的 `lag/signal` + 运动中的 DCR + 运动中的火点）；`--floor-json` 给地板臂同表（分母门
+/// 用它，见 `regions_motion_measure.cpp` 头注口径 4）。不起引擎。
 int runRegionsMotionMeasure(const Args& args);
 
 /// `--motion` 的取值裁决：空 = 静态；`dolly` = 往返推拉；其它 = 抛 `UsageError`（点名可选值）。

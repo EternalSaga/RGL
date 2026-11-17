@@ -120,7 +120,9 @@ std::vector<FlagSpec> regionFlagsDolly()
             FlagSpec{ "--step", "0",
                 "dolly：每档位移（世界单位）。**0 = 自动** = 「全帧高 1 像素当量的世界距离」×0.5，"
                 "换算复用 `rtgiHopPixels`（取倒数）：帧高问 `GET /state` 的 renderHeight、"
-                "fov 问 manifest 位姿、视线深度 = |target−position|，都不抄常量",
+                "fov 问 manifest 位姿、视线深度 = |target−position|，都不抄常量。"
+                "`--step 1e-11` 是**跑地板臂**那一档（机位实际上不动，同阶梯再跑一遍 ⟹ 它的 lag 列"
+                "就是「同位姿、两个不同帧、时域链自己的抖动」= 出表时 `--floor-json` 吃的那张表）",
                 FlagKind::Number },
             FlagSpec{ "--dwell", "8",
                 "dolly：写完机位到采集之间至少渲染几帧（= 这一行有几帧历史）。下界 = "
@@ -136,8 +138,18 @@ std::vector<FlagSpec> regionFlagsDolly()
                 FlagKind::Number },
             FlagSpec{ "--static-frame", "256",
                 "dolly 出表：拿**哪一个静态帧目录**当几何与静态收敛参考（距离带 + 区域 id + "
-                "「回到原位姿 vs 静态收敛」那一列都由它给）。区域固定住，运动才是唯一变量",
+                "「回到原位姿 vs 静态收敛」那一列都由它给）。区域固定住，运动才是唯一变量。"
+                "🔴 跨臂比这张表的**唯一前提**就是它 + 同一套标签：两条任一不同 ⟹ 每一行指的不是"
+                "同一批像素",
                 FlagKind::Number },
+            FlagSpec{ "--floor-json", "",
+                "dolly 出表：**地板臂**的结果 JSON（`frame<N>_motion.json`，由同机位 / 同标签 / 同"
+                "静态帧、`--step 1e-11` 那一跑产出）。逐区域的 `lag_linear_p50` 进表当两件事：① 分母"
+                "门（signal ≤ 本格地板 ⟹ ratio = NaN，不是 0）；② 每行落盘 `floor_linear_p50/p99`。"
+                "**线性域没有天然的 1 LSB 刻度，所以门用实测、不用常数**；不给 = 表照出、门退化成"
+                "只挡「两档逐位相同」并在 stdout 出声。tag / 网格 / 静态帧 / 切点 / 阶梯任一不同 = "
+                "**当场拒跑**（那不是同一把尺子）",
+                FlagKind::String },
     };
 }
 
@@ -145,6 +157,18 @@ std::vector<FlagSpec> regionFlagsDolly()
 std::vector<FlagSpec> regionFlagsBands()
 {
     return {
+            FlagSpec{ "--crop-rows", "",
+                "dolly 出表：**从动态行**出 2× 裁剪图（逗号分隔的阶梯 slot，例 `0,16,24`；slot 0 = "
+                "起点档、16 = 进场最远点、24 = 出场中途）。像素来自**同一行**的 "
+                "raw_rtgi_diffuse_full.png（与 .bin 同一帧，判据仍吃 .bin，图只给肉眼/多模态定位）。"
+                "区域 = 占屏前 5 类 + 三个指标各最差一行（口径 `region_motion.h::selectMotionCropRows`）；"
+                "区域内原亮度、区域外压暗到 25%，**不描边界线**；同一区域跨臂跨行**同一个窗口**"
+                "（bbox 外扩 8 px，窗口逐张进清单 JSON）。不给 = 不出图",
+                FlagKind::String },
+            FlagSpec{ "--crop-shared-start", nullptr,
+                "dolly 出图：起点档（slot 0）**不在本臂重复生成**，清单里写 `startRowReference` 指到"
+                "同机位 N0 那一叠（六臂各画一张同样的起点参考 = 六份重复图，而它们之间没有可比差别）",
+                FlagKind::Bool },
             FlagSpec{ "--band-thresholds", "",
                 "覆盖距离带切点：`a,b` 两枚**米制**阈值（要求 a < b）。缺省 = 逐帧按本帧有效"
                 "几何像素实算三分位。给了覆盖档时 JSON 的 `bands.overridden` = true —— 跨机位"
@@ -211,10 +235,17 @@ std::vector<SubcommandSpec> regionSpecs()
                 "阈值写进 JSON 的 `bands` 段；区域行只出占屏 ≥0.5% 的，其余照算照落 JSON 并标 "
                 "`below_floor`。半分辨率那两列的半径是 (1,2)、交付列是 (1,4)——**两列绝对值不可比**，"
                 "跨表衔接要先重采样（`region_metric.h`「域与网格」）。",
+                "`--motion dolly` 出的**动态**表（`--capture --motion dolly` 采 / `--labels --motion "
+                "dolly` 出）：三列**同一量纲** = 线性辐亮度域的 Rec.709 luma（逐行读 "
+                "`raw_rtgi_diffuse_full.bin`）。旧口径是 8-bit PNG 字节域 LSB，已删——交付面平均亮度"
+                "0.056 那一档下字节域把大部分像素压进 0–14，同位姿两帧之差的地板（实测 0.004–1.18 "
+                "LSB）与滞后本身同量级。`/shotburst` 的 PNG 仍在采集路径上，但它只是绝对帧锚的兑现物"
+                "（`/readback` 没有闸门），**没有一列吃它的像素**。分母门不吃常数：给 `--floor-json`"
+                "（同机位、`--step 1e-11` 再跑一臂所得的 lag 列）才扣地板，没给就在 stdout 出声。",
                 "退出码：2 = 用法（--pose-from 与 --camera 没二选一 / --labels 与 --arm 缺一 / "
                 "--band-thresholds 或 --frames 写坏）；3 = 读不到 manifest、缺帧目录、六件附件不齐、"
-                "标签图与这一帧的取景或尺寸对不上、引擎侧失败；1 = `--build-labels` 的确定性或"
-                "结构线不成立（出表模式**不裁决画质**，所以没有 1）。",
+                "标签图与这一帧的取景或尺寸对不上、地板臂的表与本臂不是同一把尺子、引擎侧失败；"
+                "1 = `--build-labels` 的确定性或结构线不成立（出表模式**不裁决画质**，所以没有 1）。",
             },
             false,
             "",

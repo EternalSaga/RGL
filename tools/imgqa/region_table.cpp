@@ -18,6 +18,7 @@
 
 #include <nlohmann/json.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/core/utility.hpp>  // parallel_for_ / ParallelLoopBody（区域之间彼此独立，见 measureRegionRows）
 
 #include "raw_view.h"
 
@@ -203,27 +204,78 @@ void requireTableInput(const TableInput& in)
     }
 }
 
+/// 一行的三档共用输入（`regionBandMask` + 计数 + 包围盒），并行出图之前先串行走一遍：
+/// 掩膜本身很便宜（每张 ~1 ms），而「哪些行有空掩膜」决定了并行任务的编号，必须先定下来。
+struct RowTask {
+    cv::Mat mask;       ///< 全分辨率区域∩带掩膜
+    RegionRow head;     ///< 行头（id/名/带/像素数/占比/包围盒）
+};
+
+/// 每档一份的派生场（**每帧每档只算一次**）。为什么必须在这一层：`dcrMetric` 内部对整张图做
+/// 中值去脉冲 + 两次可分离盒平滑，`blockStdMetric` 对整张图做块统计，而调用点是**逐区域**的
+/// ⟹ 26 区域 × 3 档 = 156 次同样的全图滤波（本轮实测静态表 7.2 s、动态表 55–67 s 的主因）。
+/// 场与掩膜无关，所以搬出来是**纯搬家**；老入口现在是「建场 + 聚合一次」的薄壳
+/// （`region_metric.h` 里那条「一条实现、两个调用面」），等价性由 `selftest_regions.cpp` 逐区域
+/// 对拍钉住。
+struct TierFields {
+    DcrField dcr;
+    BlockStdField blocks;
+    cv::Mat luma64;
+};
+
+TierFields makeTierFields(const TierInput& tier)
+{
+    DcrParams p;
+    p.rSmall = tier.radiusSmall;
+    p.rBig = tier.radiusBig;
+    TierFields f;
+    f.dcr = makeDcrFieldFromLuma(tier.luma, p);
+    f.blocks = makeBlockStdField(tier.luma, tier.block);
+    f.luma64 = toLuma64(tier.luma);
+    return f;
+}
+
 /// 一行（一个材质类 × 一个距离带）在三档上各算一格。
 /// 掩膜按**该档自己的**网格（半分辨率先过 `downsampleMaskHalf`），半径与 block 同档
 /// （`region_metric.h`「域与网格」：两列绝对值不可比，所以只能各算各的）。
-std::vector<TierCell> measureRowTierCells(const cv::Mat& full, const TableInput& in)
+/// 🔴 只做**掩膜内聚合**：滤波与块统计全在 `TierFields` 里，这里一个像素滤波都不做。
+std::vector<TierCell> measureRowTierCells(
+    const cv::Mat& full, const TableInput& in, const std::vector<TierFields>& fields)
 {
     std::vector<TierCell> cells;
-    for (const auto& tier : in.tiers) {
+    for (size_t t = 0; t < in.tiers.size(); ++t) {
+        const TierInput& tier = in.tiers[t];
         const cv::Mat mask = tier.halfGrid ? downsampleMaskHalf(full) : full;
         TierCell cell;
         cell.maskPx = cv::countNonZero(mask);
         cell.meanLuma = rawViewMeanLuma(tier.luma, mask);
-        DcrParams p;
-        p.rSmall = tier.radiusSmall;
-        p.rBig = tier.radiusBig;
-        cell.dcr = dcrMetric(tier.luma, mask, p);
-        cell.blockStd = blockStdMetric(tier.luma, mask, tier.block);
-        cell.firefly = fireflyMetric(tier.luma, mask);
+        cell.dcr = dcrFromField(fields[t].dcr, mask);
+        cell.blockStd = blockStdFromField(fields[t].blocks, mask);
+        cell.firefly = fireflyOnLuma64(fields[t].luma64, mask);
         cells.push_back(cell);
     }
     return cells;
 }
+
+/// `parallel_for_` 的体：每个区域行独立（读只读的场 + 各写一格），所以并行不改变任何读数。
+/// 场与输入按引用带进来（不拷贝 `TableInput`：里面的 luma 是 3.7 MB/档的图）。
+struct RegionTaskBody : public cv::ParallelLoopBody {
+    RegionTaskBody(const TableInput& input, std::vector<TierFields>& tierFields,
+        std::vector<RowTask>& tasks, std::vector<std::vector<TierCell>>& cellsPerTask)
+        : input(input), tierFields(tierFields), tasks(tasks), cellsPerTask(cellsPerTask)
+    {}
+    void operator()(const cv::Range& range) const override
+    {
+        for (int k = range.start; k < range.end; ++k)
+            cellsPerTask[static_cast<size_t>(k)]
+                = measureRowTierCells(tasks[static_cast<size_t>(k)].mask, input, tierFields);
+    }
+
+    const TableInput& input;
+    std::vector<TierFields>& tierFields;
+    std::vector<RowTask>& tasks;
+    std::vector<std::vector<TierCell>>& cellsPerTask;
+};
 
 std::vector<RegionRow> measureRegionRows(const TableInput& in)
 {
@@ -236,24 +288,43 @@ std::vector<RegionRow> measureRegionRows(const TableInput& in)
     for (const Band band : allBands())
         bandFull[bandIndex(band)] = bandMask(in.distField, in.cuts, band);
 
-    std::vector<RegionRow> rows;
+    // 每档建一次场（3 档 = 3 次全图滤波，而不是 3 × 区域数 次）。
+    std::vector<TierFields> fields;
+    fields.reserve(in.tiers.size());
+    for (const auto& tier : in.tiers)
+        fields.push_back(makeTierFields(tier));
+
+    // 先串行把「有哪些非空行」定下来（掩膜便宜，且并行任务的编号必须与最终行序一致）。
+    std::vector<RowTask> tasks;
     for (const auto& [id, name] : in.regions) {
         for (const Band band : allBands()) {
-            const cv::Mat full = regionBandMask(in.labels, id, bandFull[bandIndex(band)]);
+            cv::Mat full = regionBandMask(in.labels, id, bandFull[bandIndex(band)]);
             const int64_t px = cv::countNonZero(full);
             if (px == 0)
                 continue;  // 空区域不建行（与 below_floor 是两件事，见头注第 3 条）
-            RegionRow row;
-            row.id = id;
-            row.region = name;
-            row.band = band;
-            row.maskPx = px;
-            row.share = static_cast<double>(px) / static_cast<double>(totalPx);
-            row.belowFloor = row.share < in.minShare;
-            row.bbox = maskBBox(full);
-            row.tiers = measureRowTierCells(full, in);
-            rows.push_back(std::move(row));
+            RowTask task;
+            task.mask = std::move(full);
+            task.head.id = id;
+            task.head.region = name;
+            task.head.band = band;
+            task.head.maskPx = px;
+            task.head.share = static_cast<double>(px) / static_cast<double>(totalPx);
+            task.head.belowFloor = task.head.share < in.minShare;
+            task.head.bbox = maskBBox(task.mask);
+            tasks.push_back(std::move(task));
         }
+    }
+    // 再并行出每行的三档格：每个任务只读场、只写自己那一格 ⟹ 并行与串行逐位同结果
+    // （没有共享累加器，`pctRef` 排的是各自那份 vector）。
+    std::vector<std::vector<TierCell>> tierCells(tasks.size());
+    RegionTaskBody body(in, fields, tasks, tierCells);
+    cv::parallel_for_(cv::Range(0, static_cast<int>(tasks.size())), body);
+    std::vector<RegionRow> rows;
+    rows.reserve(tasks.size());
+    for (size_t k = 0; k < tasks.size(); ++k) {
+        RegionRow row = std::move(tasks[k].head);
+        row.tiers = std::move(tierCells[k]);
+        rows.push_back(std::move(row));
     }
     return rows;
 }

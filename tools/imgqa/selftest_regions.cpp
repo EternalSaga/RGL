@@ -545,6 +545,80 @@ void checkRegionsOidMapping(Checker& c)
 
 }  // namespace
 
+// ── 派生场搬到区域循环之外（`makeDcrField` / `makeBlockStdField` / `toLuma64`）──────
+//
+// 出表现在是「每帧每档建一次场 + 逐区域只做掩膜内聚合」。这一族的判据不是「新旧差不多」，
+// 是**逐位相同**：`dcrMetric` 现在就是「建场 + 聚合一次」的薄壳，所以任何一位分开都说明
+// 有人把两条路分成了两份实现（那才是真正的病根，AGENTS 哲学第 1 条）。
+// 另有一条**掩膜无关性**：场既然能搬到区域循环外面，前提就是滤波结果与掩膜无关 ——
+// 这条用「左半 + 右半按像素数加权合并 == 全屏」来钉（浮点累加序不同，故给 1e-12 相对容差；
+// 真表的结论差是 5% 量级，1e-12 足够严）。
+
+void checkRegionsFieldHoist(Checker& c)
+{
+    const cv::Mat img = addNoise(structureImage(96, 64), 0.05, 7);
+    DcrParams p;
+    p.rSmall = 1;
+    p.rBig = 4;
+    cv::Mat left = cv::Mat::zeros(img.size(), CV_8UC1);
+    left(cv::Rect(0, 0, img.cols / 2, img.rows)).setTo(255);
+    cv::Mat right;
+    cv::bitwise_not(left, right);
+    const std::vector<cv::Mat> masks = { cv::Mat(), maskCenter(img.size(), 6),
+        maskWithHole(img.size(), 8), left, right };
+    const DcrField field = makeDcrFieldFromLuma(img, p);
+    const BlockStdField blocks = makeBlockStdField(img, 32);
+    const cv::Mat luma64 = toLuma64(img);
+    bool dcrSame = true;
+    bool blockSame = true;
+    bool ffSame = true;
+    for (const auto& m : masks) {
+        const DcrResult a = dcrFromField(field, m);
+        const DcrResult b = dcrMetric(img, m, p);
+        dcrSame = dcrSame && a.rms == b.rms && a.med == b.med && a.maskPx == b.maskPx;
+        const BlockStdResult x = blockStdFromField(blocks, m);
+        const BlockStdResult y = blockStdMetric(img, m, 32);
+        blockSame = blockSame && x.mean == y.mean && x.p99 == y.p99 && x.max == y.max
+            && x.blocks == y.blocks;
+        const FireflyResult f1 = fireflyOnLuma64(luma64, m);
+        const FireflyResult f2 = fireflyMetric(img, m);
+        ffSame = ffSame && f1.p999 == f2.p999 && f1.max == f2.max && f1.samples == f2.samples
+            && f1.over1 == f2.over1 && f1.over4 == f2.over4 && f1.nonFinite == f2.nonFinite;
+    }
+    c.chk("场路径 == 老入口（DCR 的 rms/med/maskPx 五张掩膜全部逐位相同）", dcrSame);
+    c.chk("场路径 == 老入口（块 std 的 mean/p99/max/blocks 五张掩膜全部逐位相同）", blockSame);
+    c.chk("场路径 == 老入口（火点 p999/max/#>1/#>4/nonFinite 五张掩膜全部逐位相同）", ffSame);
+    // 掩膜无关性：左半 + 右半（不重叠、并起来 = 全屏）**按定义合并**必须落在同一条带通上。
+    // 合并要用 `rms = sqrt(mean band²) / (|mean base| + EPS)` 的两端：分子 `sqrt(mean band²)`
+    // 由各块的 `rms × (|mean base| + EPS)` 还原后按像素数加权，分母同理（两块 mean base 加权）。
+    // 谁要是让滤波吃掩膜（把带通做成「掩膜内自己算一遍」），这条会在**百分位**上分开 ——
+    // 而上面那三条逐位断言照样绿（它们共用同一份实现，抓不到这类错）。
+    const DcrResult all = dcrFromField(field, cv::Mat());
+    const DcrResult l = dcrFromField(field, left);
+    const DcrResult r = dcrFromField(field, right);
+    const double nL = static_cast<double>(l.maskPx);
+    const double nR = static_cast<double>(r.maskPx);
+    const double mL = std::fabs(cv::mean(field.hi, left)[0]);
+    const double mR = std::fabs(cv::mean(field.hi, right)[0]);
+    const double numL = l.rms * (mL + kDcrEps);
+    const double numR = r.rms * (mR + kDcrEps);
+    const double merged = std::sqrt((nL * numL * numL + nR * numR * numR) / (nL + nR))
+        / ((nL * mL + nR * mR) / (nL + nR) + kDcrEps);
+    c.chk("滤波与掩膜无关（左半 + 右半按定义合并的带通 rms == 全屏 rms，≤1e-12 相对）⟹ 场**能**"
+          "搬到区域循环外面；把带通改成「掩膜内自己算一遍」就会在百分位上分开",
+        std::abs(merged - all.rms) <= 1e-12 * std::max(1.0, all.rms),
+        std::to_string(merged) + " vs " + std::to_string(all.rms));
+    c.chk("两条腿的掩膜不重叠且并起来 = 全屏（maskPx 相加 == 全屏 maskPx）——上一条合并算式的前提",
+        l.maskPx + r.maskPx == all.maskPx && all.maskPx == static_cast<int64_t>(img.total()),
+        std::to_string(l.maskPx) + "+" + std::to_string(r.maskPx) + " vs "
+            + std::to_string(all.maskPx));
+    c.chk("非法参数在建场时就响（半径 ≤0 / rSmall > rBig 都不许撑到第一个区域才抛）",
+        throwsStd([&] { DcrParams bad; bad.rSmall = 0; bad.rBig = 4;
+                         (void)makeDcrFieldFromLuma(img, bad); })
+            && throwsStd([&] { DcrParams bad; bad.rSmall = 4; bad.rBig = 1;
+                         (void)makeDcrFieldFromLuma(img, bad); }));
+}
+
 void checkRegionsAll(Checker& c)
 {
     checkRegionsAnchorKnownBlur(c);
@@ -560,6 +634,7 @@ void checkRegionsAll(Checker& c)
     checkRegionGeomAll(c);
     checkRegionTableAll(c);
     checkRegionMotionAll(c);
+    checkRegionsFieldHoist(c);
 }
 
 }  // namespace RGL::imgqa

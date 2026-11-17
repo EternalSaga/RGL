@@ -325,28 +325,16 @@ cv::Mat boxSmooth(const cv::Mat& src, int radius, int passes)
     return cur;
 }
 
-DcrResult dcrOnDespiked(const cv::Mat& d, const cv::Mat& mask, const DcrParams& p)
+/// 带通两端 + 掩膜 → `DcrResult`。**这就是原来 `dcrOnDespiked` 里滤波之后的那半截**（逐字同序：
+/// `maskedIndices` 的序、`sumLike`/`sumSquaresLike` 的 `long double` 累加、ratios 的构造序、
+/// `pctRef` 的分位口径全部不动）。老入口与新场路径共用它 ⟹ 两条调用面之间没有第二个口径。
+DcrResult dcrAggregate(
+    const cv::Mat& lo, const cv::Mat& hi, double darkFloor, const cv::Mat& mask, const char* who)
 {
-    constexpr const char* kWho = "dcrOnDespiked";
-    cv::Mat dd = toDouble(d, kWho, "d");
-    validateMask(mask, kWho);
+    validateMask(mask, who);
     if (!mask.empty())
-        requireSameSize(dd, mask, kWho);
-    if (p.rSmall <= 0 || p.rBig <= 0 || p.passes <= 0)
-        badInput(kWho, "半径与遍数必须 > 0（rSmall=" + std::to_string(p.rSmall)
-                + " rBig=" + std::to_string(p.rBig) + " passes=" + std::to_string(p.passes)
-                + "）：直通档不是带通（`smooth_r` 的 r≤0 只给频响标定当参照），拿它出读数 = 假数");
-    if (p.rSmall > p.rBig)
-        badInput(kWho, "rSmall 必须 ≤ rBig（收到 " + std::to_string(p.rSmall) + " > "
-                + std::to_string(p.rBig) + "）：带通反号会让 band 变负，rms 仍为正 = 无声的错");
-    if (p.darkFloor < 0.0)
-        badInput(kWho, "darkFloor 必须 ≥ 0（收到 " + std::to_string(p.darkFloor)
-                + "）：负值等于**静默关掉地板**（max 永远取 |hi|）⟹ 暗区那片变成除以 ≈0，"
-                  "比值溢出成 inf 被下游当「极大细节」");
-
-    const cv::Mat lo = boxSmooth(dd, p.rSmall, p.passes);
-    const cv::Mat hi = boxSmooth(dd, p.rBig, p.passes);
-    const std::vector<size_t> idx = maskedIndices(mask, dd.total());
+        requireSameSize(lo, mask, who);
+    const std::vector<size_t> idx = maskedIndices(mask, lo.total());
     DcrResult r;
     r.rms = r.med = kNaN;
     r.maskPx = static_cast<int64_t>(idx.size());
@@ -358,7 +346,7 @@ DcrResult dcrOnDespiked(const cv::Mat& d, const cv::Mat& mask, const DcrParams& 
     // 分母先算：`floor = δ·|meanDC|`（**相对**地板），`rms` 的分母再 `+ EPS`（头注「坑 1」）。
     const double meanDc = sumLike(phi, idx) / static_cast<double>(idx.size());
     const double absMeanDc = std::fabs(meanDc);
-    const double floorAbs = p.darkFloor * absMeanDc;
+    const double floorAbs = darkFloor * absMeanDc;
     const double sq = sumSquaresLike(plo, phi, idx);
     std::vector<double> ratios;
     ratios.reserve(idx.size());
@@ -371,32 +359,87 @@ DcrResult dcrOnDespiked(const cv::Mat& d, const cv::Mat& mask, const DcrParams& 
     return r;
 }
 
-DcrResult dcrMetric(const cv::Mat& luma, const cv::Mat& mask, const DcrParams& p,
-    DespikeStage stage)
+/// DCR 参数的合法性（原 `dcrOnDespiked` 里的三条守卫，**文案逐字保留**；搬到场创建这一步的
+/// 理由是：场建一次、区域用 N 次，参数坏了要在建场时就响，而不是第一个区域才响）。
+void requireDcrParams(const char* who, const DcrParams& p)
 {
-    return dcrOnDespiked(despiked(luma, stage), mask, p);
+    if (p.rSmall <= 0 || p.rBig <= 0 || p.passes <= 0)
+        badInput(who, "半径与遍数必须 > 0（rSmall=" + std::to_string(p.rSmall)
+                + " rBig=" + std::to_string(p.rBig) + " passes=" + std::to_string(p.passes)
+                + "）：直通档不是带通（`smooth_r` 的 r≤0 只给频响标定当参照），拿它出读数 = 假数");
+    if (p.rSmall > p.rBig)
+        badInput(who, "rSmall 必须 ≤ rBig（收到 " + std::to_string(p.rSmall) + " > "
+                + std::to_string(p.rBig) + "）：带通反号会让 band 变负，rms 仍为正 = 无声的错");
+    if (p.darkFloor < 0.0)
+        badInput(who, "darkFloor 必须 ≥ 0（收到 " + std::to_string(p.darkFloor)
+                + "）：负值等于**静默关掉地板**（max 永远取 |hi|）⟹ 暗区那片变成除以 ≈0，"
+                  "比值溢出成 inf 被下游当「极大细节」");
 }
 
-BlockStdResult blockStdMetric(const cv::Mat& luma, const cv::Mat& mask, int block)
+DcrField makeDcrField(const cv::Mat& despiked, const DcrParams& p)
+{
+    constexpr const char* kWho = "dcrOnDespiked";
+    requireDcrParams(kWho, p);
+    cv::Mat d = toDouble(despiked, kWho, "d");
+    DcrField f;
+    f.lo = boxSmooth(d, p.rSmall, p.passes);
+    f.hi = boxSmooth(std::move(d), p.rBig, p.passes);
+    f.params = p;
+    return f;
+}
+
+DcrField makeDcrFieldFromLuma(const cv::Mat& luma, const DcrParams& p, DespikeStage stage)
+{
+    return makeDcrField(despiked(luma, stage), p);
+}
+
+DcrResult dcrFromField(const DcrField& f, const cv::Mat& mask)
+{
+    return dcrAggregate(f.lo, f.hi, f.params.darkFloor, mask, "dcrFromField");
+}
+
+BlockStdField makeBlockStdField(const cv::Mat& luma, int block)
 {
     constexpr const char* kWho = "blockStdMetric";
     const cv::Mat d = toDouble(luma, kWho, "luma");
-    validateMask(mask, kWho);
-    if (!mask.empty())
-        requireSameSize(d, mask, kWho);
     if (block <= 0)
         badInput(kWho, "block 必须 > 0");
+    BlockStdField f;
+    f.block = block;
+    f.px = d.size();
+    // 块网格照 `analyze.py: block_std` 的 `range(0, h-bs+1, bs)`：右/下不足一块**丢掉**，不补边。
+    const int rows = d.rows / block;
+    const int cols = d.cols / block;
+    f.grid = cv::Mat(rows, cols, CV_64FC1);
+    for (int r = 0; r < rows; ++r) {
+        double* dst = f.grid.ptr<double>(r);
+        for (int c = 0; c < cols; ++c)
+            dst[c] = blockStdOfBlock(d, r * block, c * block, block);
+    }
+    return f;
+}
+
+BlockStdResult blockStdFromField(const BlockStdField& f, const cv::Mat& mask)
+{
+    constexpr const char* kWho = "blockStdMetric";
+    validateMask(mask, kWho);
+    if (!mask.empty() && (mask.rows != f.px.height || mask.cols != f.px.width))
+        badInput(kWho, "mask 尺寸 " + std::to_string(mask.cols) + "x" + std::to_string(mask.rows)
+                + " 与图 " + std::to_string(f.px.width) + "x" + std::to_string(f.px.height)
+                + " 不符：逐像素掩膜没有定义");
     BlockStdResult r;
     r.mean = r.p99 = r.max = kNaN;
-    // 块网格照 `analyze.py: block_std` 的 `range(0, h-bs+1, bs)`：右/下不足一块**丢掉**，不补边。
     std::vector<double> stds;
-    const int need = block * block;  // 「≥50% 在掩膜内」= 覆盖数*2 ≥ 块面积（整数比，不碰浮点）
-    for (int by = 0; by + block <= d.rows; by += block) {
-        for (int bx = 0; bx + block <= d.cols; bx += block) {
-            if (maskedPixelsInBlock(mask, by, bx, block) * 2 < need)
+    const int need = f.block * f.block;  // 「≥50% 在掩膜内」= 覆盖数*2 ≥ 块面积（整数比，不碰浮点）
+    for (int row = 0; row < f.grid.rows; ++row) {
+        const double* gridRow = f.grid.ptr<double>(row);
+        const int by = row * f.block;
+        for (int col = 0; col < f.grid.cols; ++col) {
+            const int bx = col * f.block;
+            if (maskedPixelsInBlock(mask, by, bx, f.block) * 2 < need)
                 continue;  // 掩膜外的块不进低频噪声列（否则「区域很干净」会被边缘带读脏）
             // 统计口径 = **整块** bs×bs 个像素（参考实现的块里没有掩膜；掩膜只决定计不计入这块）
-            stds.push_back(blockStdOfBlock(d, by, bx, block));
+            stds.push_back(gridRow[col]);
         }
     }
     if (stds.empty())
@@ -409,10 +452,12 @@ BlockStdResult blockStdMetric(const cv::Mat& luma, const cv::Mat& mask, int bloc
     return r;
 }
 
-FireflyResult fireflyMetric(const cv::Mat& luma, const cv::Mat& mask)
+cv::Mat toLuma64(const cv::Mat& luma) { return toDouble(luma, "toLuma64", "luma"); }
+
+FireflyResult fireflyOnLuma64(const cv::Mat& luma64, const cv::Mat& mask)
 {
     constexpr const char* kWho = "fireflyMetric";
-    const cv::Mat d = toDouble(luma, kWho, "luma");
+    const cv::Mat d = luma64;  // 已经是 `toLuma64` 的连续 double 副本（不再拷贝）
     validateMask(mask, kWho);
     if (!mask.empty())
         requireSameSize(d, mask, kWho);
@@ -437,6 +482,28 @@ FireflyResult fireflyMetric(const cv::Mat& luma, const cv::Mat& mask)
     sortForPercentile(finite);
     r.max = finite.back();
     return r;
+}
+
+DcrResult dcrOnDespiked(const cv::Mat& d, const cv::Mat& mask, const DcrParams& p)
+{
+    // 🔴 薄壳，不是第二条实现：建场 + 聚合一次 = 原来那一个函数的两步（顺序也是先滤波后聚合）。
+    return dcrFromField(makeDcrField(d, p), mask);
+}
+
+DcrResult dcrMetric(const cv::Mat& luma, const cv::Mat& mask, const DcrParams& p,
+    DespikeStage stage)
+{
+    return dcrFromField(makeDcrFieldFromLuma(luma, p, stage), mask);
+}
+
+BlockStdResult blockStdMetric(const cv::Mat& luma, const cv::Mat& mask, int block)
+{
+    return blockStdFromField(makeBlockStdField(luma, block), mask);
+}
+
+FireflyResult fireflyMetric(const cv::Mat& luma, const cv::Mat& mask)
+{
+    return fireflyOnLuma64(toLuma64(luma), mask);
 }
 
 }  // namespace RGL::imgqa

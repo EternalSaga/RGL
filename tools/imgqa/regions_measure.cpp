@@ -56,6 +56,7 @@
 #include "raw_view.h"
 #include "readback.h"
 #include "region_bands.h"
+#include "region_crops.h"  // kCropScale（裁剪图放大倍数的唯一出处）
 #include "region_table.h"
 #include "regions_pose.h"  // `runRegionsMotionMeasure` 的声明在 `regions_instrument.h`（同一枚入口）
 
@@ -63,8 +64,10 @@ namespace fs = std::filesystem;
 namespace RGL::imgqa {
 namespace {
 
-/// 裁剪图的放大倍数（任务钦定 2×）与最近邻口径的理由 → 文件头第 2 条。
-constexpr int kCropScale = 2;
+// 裁剪图的放大倍数（任务钦定 2×）与最近邻口径的理由 → 文件头第 2 条。
+// 🔴 常量不住这里：唯一出处 = `region_crops.h::kCropScale`（动态腿的裁剪图也吃它，见该头注）。
+// 两条腿并排看同一区域时倍数必须一样，而两个 2 是会漂的（静态腿的「不插值」口径不变，只是把
+// 出处并掉）。
 
 /// 三元组的人读形式（只进 JSON 做溯源回显，不参与任何计算：距离在 `raw_view` 里就算完了）。
 std::string vec3Text(const std::array<double, 3>& v)

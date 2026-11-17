@@ -1,7 +1,12 @@
 //
 // regions_motion.cpp —— `imgqa regions --capture --motion dolly`：在指定位姿上跑**往返推拉**
-// 阶梯，逐行同时取两件东西：交付面的 PNG（字节域，滞后比吃它）与 `raw_rtgi_diffuse_full.bin`
-// （线性域，运动中的 DCR / 火点吃它）。
+// 阶梯，逐行取 `raw_rtgi_diffuse_full.bin`（线性辐亮度域）——**三列唯一的原料**（滞后比 / 运动中的
+// DCR / 运动中的火点同一量纲，口径 → `region_motion.h`）。
+//
+// 每行仍然另外发一次 `/shotburst` 拿 PNG，但它**不参与任何判定**：这条阶梯的 dwell（「这一行有几帧
+// 历史」）只有 `/shotburst` 的 `start_frame` 闸门会兑现，`/readback` 没有闸门 ⟹ 没有这次调用，
+// 「同档位两条腿各有 8 帧历史」这件事就只能靠注释说。所以它留在采集路径上、路径记进 `rows.json`
+// （`png_role` 写明它是锚点兑现物），而字节域那把尺子在这台量具上**已经没有调用点**。
 //
 // ## 机制照抄谁（一条都不自立）
 //
@@ -25,19 +30,25 @@
 //   2. **每行的两个落帧不是同一帧**，且都逐行落盘：PNG 的落帧 = 请求的绝对锚（引擎闸门兑现，
 //      锚被吃掉就**当场抛**，不后移）；`.bin` 的落帧 = `/readback` 的实况回显（那端点没有
 //      `start_frame` 闸门，见 `regions_capture.cpp` 头注口径 2）。同一档位、同一位姿、同一条
-//      时域链，只是多累积几帧 ⟹ 滞后比只吃 PNG 不受影响，而 DCR/火点要按「同一位姿、历史略长」
-//      读。两个帧号都进 `rows.json`，不假装它们是一件事。
+//      时域链，只是多累积几帧。两个帧号都进 `rows.json`，不假装它们是一件事。
+//      🔴 换到线性域之后，**判据全部吃 `.bin`**（列①的滞后比也一样，见 `region_motion.h`）⟹
+//      三列读的是「同一位姿、历史比锚点多几帧」那一组帧，而不是 PNG 那一组。这件事表里看得见：
+//      JSON 逐行给 `anchor_frame` 与 `readback_frame`。
 //   3. **`/readback` 的固定三项 `.bin` 在 dolly 行里是纯冗余**（距离带与区域 id 的几何一律取自
 //      静态那一跑，见 `regions_motion_measure.cpp` 头注口径 3），而它们是 19 MB/行 × 33 行
 //      × 两臂 ≈ 1.3 GB——全落在 tmpfs（= RAM）上。所以每行落盘后**删掉这三枚 `.bin`**，并把
-//      删了什么、多少字节、为什么写进 `rows.json` 的 `pruned` 字段（PNG 全部保留）。
+//      删了什么、多少字节、为什么写进 `rows.json` 的 `pruned` 字段。
 //      🔴 这不是「产物不完整」：`manifest.json` 原样保留（它描述的是**捕获时**在场的一切），
 //      盘上现状以 `rows.json` 为权威。哪天 dolly 要按行量几何，先别删它。
+//      同理 PNG：出表**不读它**（只读 `rows.json` 里记的两个帧号），所以跑完出表就可以连 PNG 与
+//      逐行 `.bin` 一起清掉，留 `rows.json` + 结果 JSON 即可复现口径。
 //
 // ## 退出码
 //   2 = 用法（hops/step 等参数非法）；3 = 跑挂（引擎失败 / 锚点被越过 / 附件不齐 / 落盘失败）。
 //
 #include "regions_instrument.h"
+
+#include <sys/statvfs.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -63,12 +74,16 @@ namespace {
 
 using nlohmann::json;
 
-/// dolly 行要的附件 = 交付面一枚（滞后比吃 PNG、DCR/火点吃 .bin，两个域同一时刻）。
+/// dolly 行要的附件 = 交付面一枚（三列**全部**吃它的线性像素）。
 constexpr const char* kMotionAttachment = "rtgi_diffuse_full";
 
-/// `/readback` 固定三项里那三枚 `.bin`（dolly 行里删掉它们，见文件头口径 3）。
-const char* const kPrunableBins[] = { "raw_ao.bin", "raw_gbuffer_position.bin",
-    "raw_gbuffer_normal.bin" };
+/// `/readback` 固定三项的 `.bin` 与它们的可视化 PNG（dolly 行里全部删掉，见文件头口径 3）。
+/// 🔴 PNG 也删：本命令**没有一列**吃几何（距离带与区域 id 一律取静态那一跑），而这六件是
+/// 每行几 MB 的 tmpfs 占用——实跑撞到过一次「跑到 row30 磁盘写满 ⟹ 引擎 500」，剩下的 30 行
+/// 白采。交付面那一枚（`raw_rtgi_diffuse_full.bin` 与同名 PNG）**保留**：前者是三列的原料、
+/// 后者是裁剪图的原料。
+const char* const kPrunableFiles[] = { "raw_ao.bin", "raw_gbuffer_position.bin",
+    "raw_gbuffer_normal.bin", "raw_ao.png", "raw_gbuffer_position.png", "raw_gbuffer_normal.png" };
 
 /// 自动步长里的那枚系数（任务钦定「1 像素当量 × 0.5」）。
 constexpr double kMotionStepFactor = 0.5;
@@ -112,7 +127,8 @@ struct RowPlan {
     uint32_t dwell = 0;     ///< 请求的最小历史帧数
 };
 
-/// 采一行：写位姿（回显对账）→ 绝对锚采一张 PNG → 同位姿再发一次 `/readback` 取线性附件。
+/// 采一行：写位姿（回显对账）→ 绝对锚采一张 PNG（**只为兑现锚点**：`/shotburst` 是本阶梯唯一的
+/// `start_frame` 闸门，没有它 dwell 就是注释）→ 同位姿再发一次 `/readback` 取线性附件（判据吃它）。
 /// `prunedBytes` 累加本行删掉的固定三项 `.bin` 的**删除前**字节数（删完再问 = 恒 0，
 /// 而 `rows.json` 里那一格是「这批省了多少 tmpfs」的唯一读数）。
 MotionRow captureMotionRow(Engine& eng, const fs::path& root, const BistroCam& base,
@@ -161,7 +177,7 @@ MotionRow captureMotionRow(Engine& eng, const fs::path& root, const BistroCam& b
     const FrameManifest manifest = readFrameManifest(row.dir);
     row.bin = frameAttachment(row.dir, manifest, kMotionAttachment);
     // 删掉本命令不消费的固定三项 `.bin`（口径 3：几何一律取静态那一跑；19 MB/行落在 tmpfs 上）。
-    for (const char* name : kPrunableBins) {
+    for (const char* name : kPrunableFiles) {
         std::error_code sz;
         const fs::path p = fs::path(row.dir) / name;
         if (const auto bytes = fs::file_size(p, sz); !sz)
@@ -188,11 +204,15 @@ void writeLedger(const fs::path& path, const std::vector<MotionRow>& rows,
         { "dwell_frames", prov.dwell },
         { "stride_frames", prov.stride },
         { "attachment", kMotionAttachment },
+        { "png_role", "`png` 那一列只是绝对帧锚的兑现物（/shotburst 的 start_frame 闸门；/readback "
+              "没有闸门 ⟹ 没有它「这一行有几帧历史」没人兑现）。出表**不读**它，跑完出表可连行目录"
+              "一起清盘" },
         { "taa", json { { "clip_mode", prov.taaClipMode }, { "clip_soft", prov.taaClipSoft },
               { "note", "0 = 不写键 ⟹ 引擎默认 0（门关硬盒）；交付态要把交付配置里那一档传进来，"
                         "否则表里的数属于哪一态没人说得出" } } },
         { "pruned", json { { "files_per_row",
-                      json { kPrunableBins[0], kPrunableBins[1], kPrunableBins[2] } },
+                      json { kPrunableFiles[0], kPrunableFiles[1], kPrunableFiles[2],
+                          kPrunableFiles[3], kPrunableFiles[4], kPrunableFiles[5] } },
               { "bytes_total", prunedBytes },
               { "why", "dolly 行的判据不吃几何（距离带与区域 id 一律取静态那一跑），而这三枚 .bin"
                        " 是 19 MB/行 × 行数 × 两臂的 tmpfs 占用；PNG 全部保留，manifest 原样保留" } } },
@@ -240,6 +260,24 @@ std::string motionArgsError(int hops, int dwell, int stride, int warm, double st
         kMotionMinHops, kRtgiDollyPostMargin, hops, dwell, stride, warm, stepArg);
     return buf;
 }
+
+/// 落盘产物的文件系统还有多少可用字节（读不了 = 0，让调用侧按「不够」处理：宁可拒跑也别跑一半
+/// 撞 ENOSPC —— 实跑撞到过一次：跑到 row30 写满 ⟹ 引擎 500，前面 29 行的机位与帧锚全部作废）。
+[[nodiscard]] int64_t freeBytesUnder(const std::string& path)
+{
+    std::error_code ec;
+    fs::path probe = fs::path(path);
+    while (!fs::exists(probe, ec) && probe.has_parent_path() && probe != probe.parent_path())
+        probe = probe.parent_path();
+    struct statvfs vfs {};
+    if (statvfs(probe.string().c_str(), &vfs) != 0)
+        return 0;
+    return static_cast<int64_t>(vfs.f_bavail) * static_cast<int64_t>(vfs.f_frsize);
+}
+
+/// 每行的落盘量级（`.bin` 交付面 + 两张 PNG，减去剪掉的固定三项）× 余量系数。
+/// 只用来做**起跑前**的门，不进任何读数；写宽一点（20 MB/行）是因为同一 tmpfs 上还住着别的批次。
+constexpr int64_t kMotionRowBytesBudget = 20LL << 20;
 
 /// 每档位移：`--step` 给了就用；0 或负 ⟹ 自动档「全帧高 1 像素当量的世界距离 × 0.5」。
 /// 「1 像素当量」不重新推导针孔公式，而是问既有件 `rtgiHopPixels`：它给「1 世界单位在帧高方向
@@ -303,7 +341,6 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
     prov.hops = hops;
     prov.dwell = static_cast<uint32_t>(dwell);
     prov.stride = static_cast<uint32_t>(stride);
-    prov.signalFloor = kMotionSignalFloor;
     prov.taaClipMode = args.number("--clip");
     prov.taaClipSoft = args.number("--clip-soft");
     std::vector<MotionRow> rows;
@@ -318,7 +355,17 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
         base.position = pose.position;
         base.target = pose.target;
         base.fov = pose.fovDegrees;
+        const int64_t need = static_cast<int64_t>(ladder.size()) * kMotionRowBytesBudget;
+        const int64_t freeBytes = freeBytesUnder(armDir.string());
+        if (freeBytes < need)
+            fail("磁盘余量不够：产物目录所在文件系统只剩 "
+                 + std::to_string(freeBytes / (1 << 20)) + " MiB，" + std::to_string(ladder.size())
+                 + " 行按 20 MiB/行的预算要 " + std::to_string(need / (1 << 20))
+                 + " MiB。跑一半写满 = 前面几十行的机位与帧锚全部作废（tmpfs 上还住着别的批次，"
+                   "先清盘或换 `--out`）");
         const double step = resolveMotionStep(eng, pose, stepArg, prov);
+        std::printf("  落盘余量 %lld MiB（%zu 行 × 20 MiB/行的预算）\n",
+            static_cast<long long>(freeBytes / (1 << 20)), ladder.size());
         std::printf("  阶梯 %zu 行（进场 %d 档 + 出场 %d 档）｜step = %.6g m%s｜帧高 %.0f px"
                     "｜视线深度 %.4f m｜dwell %d｜stride %d｜warm %d\n",
             ladder.size(), hops, hops, step,

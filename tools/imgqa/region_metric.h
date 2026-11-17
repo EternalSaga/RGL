@@ -205,6 +205,65 @@ struct FireflyResult {
 [[nodiscard]] DcrResult dcrMetric(const cv::Mat& luma, const cv::Mat& mask, const DcrParams& p,
     DespikeStage stage = DespikeStage::Median3Then2x2);
 
+// ─────────────── 每帧一次的派生场（把全图滤波从区域循环里搬出来）───────────────
+//
+// 为什么要这一层（**不是**性能口味，是「同一张图的同一组滤波被重算多少遍」）：本层的三个算子
+// 内部都要对**整张图**做中值去脉冲 + 两次可分离盒平滑（或整张图的块统计），而 `regions` 那两张表
+// 是**逐区域**调它们的：静态 26 区域 × 3 阶梯 = 156 次全图滤波，动态 33 行 × 15 区域 = 495 次。
+// 滤波结果与掩膜无关 ⟹ 那些重复是纯粹的浪费，而它同时是「口径有几份」的隐患（同一张图的带通
+// 在场 N 份，只是碰巧逐位相同）。
+//
+// 🔴 所以这条缝的定义性约束：**下面每个 `*From*` 就是原算子去掉滤波之后的那半截**，
+// 原来的公共入口（`dcrMetric` / `dcrOnDespiked` / `blockStdMetric` / `fireflyMetric`）现在是
+// 「建场 + 聚合一次」的薄壳。**一条实现，两个调用面**——不许出现「另一条快路径」。
+// 位级等价的判据不在这里写数字，在 `selftest_regions.cpp`（逐区域对拍老入口 vs 新场路径）
+// 与两张表的 JSON 逐字节比对里。
+//
+// ⚠ 场**不存** `band`（只存 `lo`/`hi`）：`rms` 的分子在 `long double` 里做 `a−b` 再平方，
+// 而 `double` 的 `a−b` 是**舍入过**的（Sterbenz 只覆盖相近的两个数）。先算成 `band` 图再平方
+// 会在最后一位上分开，那不是「差不多」，那是换口径。
+//
+/// 一帧在给定 DCR 参数下的带通两端（**每帧每阶梯各一份**，区域只做掩膜内聚合）。
+/// 两张图都是 `CV_64FC1`、连续、与输入同尺寸。
+struct DcrField {
+    cv::Mat lo;       ///< `S(d, rSmall)`（`boxSmooth` 的产物）
+    cv::Mat hi;       ///< `S(d, rBig)` = 归一分母那一支
+    DcrParams params; ///< 聚合时要的 `darkFloor`（半径/遍数已经吃进图里了）
+};
+
+/// 从**去脉冲后**的图建场（= `dcrOnDespiked` 里滤波那半截；参数非法在这里就抛，与原入口同一条
+/// 守卫同一句文案 ⟹ 老用例照样红）。
+[[nodiscard]] DcrField makeDcrField(const cv::Mat& despiked, const DcrParams& p);
+
+/// 从原始 luma 建场（`despiked(luma, stage)` + `makeDcrField`）。
+[[nodiscard]] DcrField makeDcrFieldFromLuma(
+    const cv::Mat& luma, const DcrParams& p, DespikeStage stage = DespikeStage::Median3Then2x2);
+
+/// 场 + 掩膜 → `DcrResult`（`dcrOnDespiked` 去掉滤波之后的那半截，逐字同序）。
+[[nodiscard]] DcrResult dcrFromField(const DcrField& f, const cv::Mat& mask);
+
+/// 一帧的 32×32（`block`×`block`）块标准差网格：**整张图**一次算完，与掩膜无关。
+/// 网格只含**完整**块（右/下不足一块丢掉，`analyze.py: block_std` 的 `range(0, h−bs+1, bs)`），
+/// 所以尺寸是 `floor(rows/block) × floor(cols/block)`；`px` 存原图尺寸，聚合时用它把掩膜
+/// 与网格对上（覆盖门仍是「块内 ≥50% 像素在掩膜内」，逐块扫像素的口径不变）。
+struct BlockStdField {
+    cv::Mat grid;      ///< `CV_64FC1`，行优先的块 std
+    int block = 32;    ///< 块边长（原图像素）
+    cv::Size px { 0, 0 }; ///< 建场那张图的尺寸（覆盖门要用掩膜在同一位置扫一遍）
+};
+
+[[nodiscard]] BlockStdField makeBlockStdField(const cv::Mat& luma, int block = 32);
+
+/// 场 + 掩膜 → `BlockStdResult`（覆盖门与 mean/p99/max 的口径与 `blockStdMetric` 同一条）。
+[[nodiscard]] BlockStdResult blockStdFromField(const BlockStdField& f, const cv::Mat& mask);
+
+/// luma 的 `CV_64FC1` 连续副本（= 三个算子各自开头那句 `toDouble`）。火点那一族只吃它，
+/// 所以「每帧一次」在这里省掉的是**每区域一次 7 MB 的升精度拷贝**。
+[[nodiscard]] cv::Mat toLuma64(const cv::Mat& luma);
+
+/// `toLuma64` 的产物 + 掩膜 → `FireflyResult`（与 `fireflyMetric` 同一条遍历）。
+[[nodiscard]] FireflyResult fireflyOnLuma64(const cv::Mat& luma64, const cv::Mat& mask);
+
 /**
  * 低频结构噪声（= `analyze.py: block_std` + 本层的**区域**门）。块网格 = 32 步进的整块，
  * **右/下不足一块的直接丢掉**（照 `range(0, h-bs+1, bs)`，不补边）。
