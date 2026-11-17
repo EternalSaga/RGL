@@ -132,7 +132,21 @@ void projectionSystem(entt::registry& rg) {
 	if (sceneBounds.radius > 0.0f) {
 		const double dist = glm::length(
 			camera.position - glm::dvec3(sceneBounds.center));
-		nearPlane = std::max(0.05f, static_cast<float>(dist - sceneBounds.radius));
+		// 🔴 **下限 = 5 m，是旧世界物理值的 ×100**（2026-11-17 世界归一到米 + 实测修正，
+		//    `docs/world_units_plan.md` §6.3）。旧 1:100 微缩世界里 `0.05 单位` 的实际近平面
+		//    就是 **5 m**，而那一档的深度精度是整条 GI 链的调参基准；归一后先按"5 cm 本意"留
+		//    0.05，实测**深度精度掉 100 倍**：W 机位交付面 GI 的 dcr 0.0182→0.0021（−88%），
+		//    单变量把近平面回 5 m 后回到 0.0088，再把 tMin 回 10 cm 才逐项到 0.0183 ⟹ 5 cm
+		//    在本景不可用。近平面 5 m 对 174 m 外景是合理值（相机高 4–6 m；<5 m 的近处道具被裁，
+		//    这是与旧图一致的取舍）。
+		//    ⚠ 想真正打开近平面（<5 m）需要**换深度约定**（reversed-Z），不是调这枚数；那是另一批，
+		//      不在世界单位归一里做。
+		//    ⚠ 不许为了"看起来更物理"把它改回 0.05：实测那份的 GI 是坏的（见上面读数）。
+		//    5 m 是**本景物理值**，不是普适常数：按场景半径比例表达（0.05 单位 / 1.1626 = 0.043），
+		//    否则半径 <5 m 的合成场景会 near>far（test_render_origin 当场红）。
+		constexpr float kNearFloorRadii = 0.043f;  // 5 m / 116.26 m（旧世界 0.05 单位 / 1.1626）
+		nearPlane = std::max(kNearFloorRadii * sceneBounds.radius,
+			static_cast<float>(dist - sceneBounds.radius));
 		farPlane = static_cast<float>(dist + sceneBounds.radius);
 	}
 	// ── ② 投影矩阵 + 实际生效深度界写回（级联切分用；自适应值不等于 camera.nearPlane/farPlane，

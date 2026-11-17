@@ -42,7 +42,9 @@ struct RtgiProbeGridPush
     uint  maskRejectIndex;   // M1b：MASK alpha-test 拒绝计数落在 g_hitCounter 的下标（CPU 传 3）
 };
 
-static const float kGridTMin = 0.001;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（出处在那边）
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
+static const float kGridTMin = 0.1;  // 同 rtgi_probe.comp.slang 的 kProbeTMin（10cm 口径，出处在那边）
 
 [[vk::binding(0)]] RaytracingAccelerationStructure g_tlas;
 [[vk::binding(1)]] StructuredBuffer<RtgiProbeRay> g_rays;

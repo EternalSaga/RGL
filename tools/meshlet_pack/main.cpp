@@ -48,7 +48,9 @@ void usage()
     std::fprintf(stderr,
         "usage: meshlet_pack <in.glb> [--out <bin>] [--verify] [--stats] [--must-l0-diag <源单位>]\n"
         "  --must-l0-diag  must_L0 门槛 = 分量包围对角线下限（**源 glb 单位**，非米；\n"
-        "                  bistro 的 100 = 世界 1m，因 scene.lua scale=0.01）。0 = 关闭：\n"
+        "                  bistro 的 100 × glb 根节点 scale 0.016 = 物理 1.6m。本工具只读\n"
+        "                  POSITION、不套 node transform，也不认 sidecar 的 asset.unitScale，\n"
+        "                  所以这一枚与引擎世界尺度无关——改 unitScale 不必重打包）。0 = 关闭：\n"
         "                  不排序、MustL0 段为空、簇序与 v1 逐位相同。默认 0。\n");
 }
 

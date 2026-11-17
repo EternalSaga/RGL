@@ -87,6 +87,15 @@ static const int kRayCount = 4;
 // （接触带 / 开阔地面 / 立面板非接触区，判据见 build/rgl/rtao_ab/readback_ab.py）：
 //   r=0.0015 → 0.724 / 0.953 / 0.874   r=0.003 → 0.644 / 0.942 / 0.807   r=0.006 → 0.584 / 0.923 / 0.697
 // 取 0.0015：接触↔开阔的分离最大，且立面板不额外渗色（SSAO 同区 0.8825，两臂持平）。
+// 🔴 **尺度裁决（本文件三枚 `*Radii` + `kAoTMinFraction` 的权威位；2026-11-17 世界单位归一到米，
+//    `docs/world_units_plan.md` §3）**：判定 = **场景半径比例（无量纲），值全部不动**。
+//    三枚都写作 `系数 × readSsrParams().x`（= `SceneBounds.radius`，CPU 每帧按世界几何聚合），
+//    而 `kAoTMinFraction` 是「远界的比例」= 二阶比例 ⟹ **世界 ×100 时半径 ×100、系数不动
+//    ⟹ 物理抬升量与远界自动 ×100 ⟹ 屏幕上的 AO 形态不变**。这是它当初按半径设计的**目的**
+//    （不是巧合），所以这一枚是整批里唯一"改世界尺度而视觉应当逐位不变"的绝对候选。
+//    ⚠ 但"应当不变"不等于"已验证不变"：验收要求给对账读数（`rtao` 档的可见度附件逐区域 +
+//      交付面 SSIM ≥ 1−1e−6）→ `docs/world_units_plan.md` §6「RTAO 对账」条。
+//    ⚠ 唯一的**非**比例项：下面的 `kFarDepth`（NDC 深度，无量纲）与 `kR2Alpha/kR2Beta`（常量）。
 static const float kAoTRangeRadii = 0.0015;
 // 自交抬升 = **本值 × 场景半径**，沿法向把射线原点抬起。
 // 🔴 这一枚是**实测逼出来的**，不是风格选择：本刀原设计「靠 TMin 地板、不抬原点」（以为抬
@@ -96,8 +105,8 @@ static const float kAoTRangeRadii = 0.0015;
 // 的铺地），而真正的接触遮挡留得住。抬升量 > 远界是**有意的**：它是自遮挡偏置，不是距离。
 static const float kAoLiftRadii = 0.003;
 // 自交地板 = **本值 × 远界**（在抬升之后仍留一道缝，防 P 恰好落在三角形上时的零距离命中）。
-// 绝对米数版（rtgi_trace 的 kTraceTMin = 0.001）在这里不能照抄：那条的 tMax 是本 pass 的
-// 4 倍以上，同一个地板在这里占比就变成 8.6%。
+// 绝对米数版（`rtgi_trace` 的 `kTraceTMin = 0.1 m`）在这里**不能照抄**：本 pass 的远界是
+// 0.0015R（bistro ≈ 0.17 m），10 cm 已经吃掉整个远界；短射线 AO 的地板只能是远界的比例。
 static const float kAoTMinFraction = 0.05;
 // VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序），同 rtgi_trace / 烘焙那条约定（权威位图只有一份，
 // 在 rtgi_probe_impl 的 kProbeRayFlagsNone 注释）。

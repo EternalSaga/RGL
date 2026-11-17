@@ -797,8 +797,11 @@ TEST_CASE("M1-B 调参常量：与参考实现默认值逐条对照（M26 红点
 	CHECK(kIrradianceEncodingGamma == doctest::Approx(5.0f).epsilon(1e-6));
 	CHECK(kDistanceExponent == doctest::Approx(50.0f).epsilon(1e-6));
 	CHECK(kDistanceTruncationScale == doctest::Approx(1.5f).epsilon(1e-6));
-	CHECK(kNormalBias == doctest::Approx(0.1f).epsilon(1e-6));
-	CHECK(kSurfaceBias == doctest::Approx(0.1f).epsilon(1e-6));
+	// 2026-11-17 世界单位归一到米：这两枚是**世界长度**（`biasedP = P + N·normalBias + ...`），
+	// 旧世界 0.1 单位的物理值 = 10 m；按 ×100 保留旧物理行为（DDGI 出厂关，本批无判据臂，
+	// 不借机改数 → `docs/world_units_plan.md` §6.3）。
+	CHECK(kNormalBias == doctest::Approx(10.0f).epsilon(1e-6));
+	CHECK(kSurfaceBias == doctest::Approx(10.0f).epsilon(1e-6));
 	// 辐照度累加跳过固定射线（任务书 §2 第 2 条），距离累加不跳（第 3 条）——
 	// 两条起点**不同名不同值**，被并成一个数就是其中一条静默失效。
 	CHECK(kIrradianceBlendStartRay == kFixedRays);
@@ -854,15 +857,15 @@ TEST_CASE("M1-C 命中着色三常数：能量上限必须严格小于 1、两�
 	CHECK(kAlbedoEnergyCap > 0.0f);
 	CHECK(kAlbedoEnergyCap < 1.0f);  // M28：改成 1.0（取消上限）在这里红
 
-	// 阴影射线的自交地板与烘焙 `kGridTMin` / 实时链 `kTraceTMin` 同一个 1mm 口径（三处同值
+	// 阴影射线的自交地板与烘焙 `kGridTMin` / 实时链 `kTraceTMin` 同一个 10cm 口径（三处同值
 	// 是**约定**，权威位图在 rtgi_probe.comp.slang 文件头；这里钉住数值本身）。
-	CHECK(kShadowRayTMin == doctest::Approx(0.001f).epsilon(1e-6));
+	CHECK(kShadowRayTMin == doctest::Approx(0.1f).epsilon(1e-6));
 	CHECK(kShadowRayTMin > 0.0f);  // 0 = 命中点自己就是地板，射线会打到自己出发的面
 
 	// 相对量级（M29/M30）：抬升必须**严格大于**地板（等于地板 = 抬了等于没抬 ⟹ 自阴影条纹），
 	// 又必须**小于**采样面的 normalBias（那枚治的是另一种病；反过来说明选错了数量级，
 	// 后果是薄几何不再挡光 = 阴影漏，而画面只是"阴影短了一点"）。
-	// 🔴 设计点是「地板的 10 倍」（0.01 = 10 × 0.001），但**没有**把这条写成断言：
+	// 🔴 设计点是「地板的 10 倍」（1.0 = 10 × 0.1），但**没有**把这条写成断言：
 	//    `kShadowNormalBias >= 10.0f * kShadowRayTMin` 在现值下**是假的**——float 的 0.001
 	//    是 0.001000000047…，乘 10 得 0.01000000047 > 0.01f（本刀实测红在这里）。
 	//    恰好落在设计点上的等式断言会被舍入判红，而"改断言让它绿"又是人人都做得到的事 ⟹

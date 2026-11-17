@@ -34,10 +34,16 @@ import scene;  // 头区 UBO（binding 22）：readSceneEyePos / readAoStrength 
 // 采样数：GPU 预算硬约束（Phase 9：≤3 ms/帧余量）下 12 是 1280×720 的甜点，再加收益
 // 递减而 pass 时长线性增长。
 static const int kSampleCount = 12;
-// 世界空间 AO 半径（米）。Bistro = 真实米（人行道宽约 3 m）；0.5 m 覆盖石缝 / 墙脚 /
+// 世界空间 AO 半径（米）。🔴 尺度裁决 = **米，值不动**（2026-11-17 世界单位归一到米，
+// `docs/world_units_plan.md` §3）：这一枚一直按米写，但在旧微缩世界里它**根本不是米**——
+// 0.5 个单位 = 50 m，把整条街压成一块阴影（没炸只是因为 SSAO 在出厂档本就不生效：
+// `ao.mode = "rtao"`，施加点在 GI 上，见 runtime.lua 的 ao 块）。归一之后 0.5 = 0.5 m，
+// 注释与画面第一次对上 ⟹ **不需要改数，改的是"这数是按谁标的"这句谎**。
+// 人行道宽约 3 m（真米，与 plan §1 的 bistro 174×184 m 同尺度）；0.5 m 覆盖石缝 / 墙脚 /
 // 花坛边这类"接触遮蔽"尺度，再大就吃到建筑尺度而把整条街压脏。
 static const float kRadius = 0.5;
 // 沿视线方向的深度偏置（米）：压掉自遮挡（否则平面自遮蔽成暗斑）+ 轮廓光晕。
+// 🔴 尺度裁决 = **米，值不动**（0.03 = 3 cm；旧世界里同一个数 = 3 m，与上面 kRadius 同一条谎）。
 static const float kDepthBias = 0.03;
 // 半球约束余量：dot(dir, N) 需大于该值才算"在表面正半球内"的遮挡候选。
 static const float kHemisphereCut = 0.1;

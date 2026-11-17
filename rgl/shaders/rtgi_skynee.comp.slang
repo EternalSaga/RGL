@@ -102,7 +102,9 @@ struct RtgiSkyNeePush
 // texel 是不是天空」。两个阈值不同 = 中间那条深度带里 trace 写了值而本 pass 当天空清零（或反之），
 // 症状是「某些距离的平面突然少了一块光」，极难归因（temporal 那侧的同一对常数已有先例注释）。
 static const float kFarDepth = 0.9999;
-static const float kNeeTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
+static const float kNeeTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 
 // VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序）。权威位图与出处只有一份 → rtgi_probe_impl 的
 // kProbeRayFlagsNone 注释；trace/烘焙/本 pass 三家吃同一个约定，此处引用不重述。

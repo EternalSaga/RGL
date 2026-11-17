@@ -278,11 +278,15 @@ struct RestirResolvePush
 // kNeeRayFlagsNone（1mm 与 RAY_FLAG_NONE + 判 `!= COMMITTED_TRIANGLE_HIT`）。
 // 🔴 两条臂的"这一格被挡住了吗"必须是同一个判据，否则同一根射线下 legacy 收到 A 格的光而
 //   restir 收不到（或反之），两条臂的能量读数就不可比 —— 而画面照动、VVL 照静默。
-static const float kNeeTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm 本意；归一前实际 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin`（本族 10 枚 tMin 的权威位）。
+static const float kNeeTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 static const uint kNeeRayFlagsNone = 0u;
 
 // final visibility 的自交地板：同 NEE / temporal / spatial 的 1mm。
-static const float kFinalVisTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm 本意；归一前实际 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin`（本族 10 枚 tMin 的权威位）。
+static const float kFinalVisTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 
 // 天空判据：逐字同链上其余 pass 的 kFarDepth（两边必须同一个数，理由在 rtgi_temporal 那条注释里）。
 static const float kFarDepth = 0.9999;

@@ -149,9 +149,9 @@ export inline constexpr float kDistanceExponent = 50.0f;
 /// 它同时是 miss 哨兵（1e27）的吸收器——没有它，一根朝天射线会把该方向的 mean 拉到 1e27。
 export inline constexpr float kDistanceTruncationScale = 1.5f;
 /// 采样时沿法向的偏移（避免可见性判据在贴面处抖动）。参考实现 `probeNormalBias` 同值。
-export inline constexpr float kNormalBias = 0.1f;
+export inline constexpr float kNormalBias = 10.0f;   // 世界 ×100 后保留旧物理值（旧 0.1 单位 = 10 m；DDGI 出厂关）
 /// 采样时沿「相机→表面」方向的偏移（同上，治的是自遮挡）。参考实现 `probeViewBias` 同值。
-export inline constexpr float kSurfaceBias = 0.1f;
+export inline constexpr float kSurfaceBias = 10.0f;  // 同上（旧 0.1 单位 = 10 m）
 /// 探针旋转的**固定种子**。判据是「不读时钟」：同一次构建、同一帧号必须给出同一个四元数，
 /// 否则 `just regress` 的逐位口径当场失效。换种子 = 换一整套噪声图案，画质不变。
 export inline constexpr uint32_t kRayRotationSeed = 0x9E3779B9u;
@@ -163,19 +163,29 @@ export inline constexpr uint32_t kRayRotationSeed = 0x9E3779B9u;
 // 这三枚数值的判据，开旋钮 = 让下一次读数多三个可以自由移动的自由度（→ docs/ddgi_plan.md §7 M2）。
 
 /**
- * 阴影射线起点沿命中面法向的抬升（米制无关，本场景单位）。
+ * 阴影射线起点沿命中面法向的抬升（米）。
  *
  * 两头都不能靠：太小 ⟹ 命中点**就在**几何表面上，射线打到自己（自阴影条纹，acne）；
  * 太大 ⟹ 薄几何（桌面、栏杆、树叶冠）不再挡光（peter-panning，阴影漏）。
- * 取 0.01 = 主射线自交地板（`kTraceTMin` 同值 0.001）的 10 倍——「显著大于地板」保证抬得开，
- * 而它是探针间距（出厂 0.155）的 1/15，远小于场景里任何一块板的厚度。
+ * 取 **1.0 m = 主射线自交地板 `kShadowRayTMin`（0.1 m）的 10 倍**——「显著大于地板」保证抬得开。
+ * 🔴 **尺度裁决 = 米，值 = 旧世界物理值的 ×100**（2026-11-17 世界归一到米，
+ *    `docs/world_units_plan.md` §6.3）。旧 1:100 微缩世界里 `0.01 单位` 的实际长度就是 **1 m**，
+ *    与当时 10 cm 的 tMin 恰好 10×；归一后若把本值留 0.01 m，它会**小于** tMin（0.1 m）⟹
+ *    抬升被 tMin 完全吞掉，这一枚变成死参数（原本的关系不成立）。
+ *    ⚠ DDGI 不在出厂路径（`gi_source = "sh9"`），本批没有 ddgi 判据臂；这次改的是**关系**
+ *      （bias > tMin 的 10×），不是画质调参。接 ddgi 时按米制重标，判据 = 探针命中点的
+ *      自阴影条纹（acne）与薄几何漏光。
  * 🔴 它与采样面的 `kNormalBias`（0.1）**不是同一个数、也不该是**：那枚治的是「成片像素贴面
  * 自遮挡」，本枚治的是「射线贴面自交」，两者量纲相同但病因不同（复用一枚 = 改一个病动另一个）。
  */
-export inline constexpr float kShadowNormalBias = 0.01f;
+export inline constexpr float kShadowNormalBias = 1.0f;
 
-/** 阴影射线的自交地板（与烘焙 `kGridTMin`、实时链 `kTraceTMin` 同一个 1mm 口径）。 */
-export inline constexpr float kShadowRayTMin = 0.001f;
+/** 阴影射线的自交地板（与烘焙 `kGridTMin`、实时链 `kTraceTMin` 同一个 **10 cm** 口径）。
+ *  🔴 尺度裁决 = **米，0.1 m**（旧 1:100 微缩世界里 0.001 单位的实际物理长度就是 10 cm；
+ *  归一后按 1 mm 留 0.001 实测自交、GI 细节 −76% ⟹ 必须按物理值恢复）。判定全文与
+ *  「为什么这族地板不改成 sceneRadius 比例」→ `rgl/shaders/rtgi_probe.comp.slang::kProbeTMin`
+ *  （本族 10 枚 tMin 的权威位）。 */
+export inline constexpr float kShadowRayTMin = 0.1f;
 
 /**
  * 递归项的反照率能量上限（逐通道夹）。参考实现 `RtgiShading` 对探针入射反照率夹的就是 0.9。

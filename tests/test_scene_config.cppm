@@ -1325,10 +1325,13 @@ TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader �
 		CHECK(def.rtgiDenoise.fastHistory == 6.0f);
 		CHECK(def.rtgiDenoise.clipGamma == 2.0f);
 		CHECK(def.rtgiDenoise.sigmaLuma == 1.0f);
-		// P1.5 第五枚：出厂默认 0.01（本景标定值，语义 → `RtgiDenoiseTuning::hitdistMeterScale`）。
-		// ⚠ 它**不是**"搬走之前的 shader 常数"那一族——那四枚的默认值等于旧常量，本枚的默认值是
-		// **新标定值**；它的"旧档"是 1.0（= NRD 标准档），旧行为由 op26 的 s=1 那批钉，不由默认值钉。
-		CHECK(def.rtgiDenoise.hitdistMeterScale == 0.01f);
+		// P1.5 第五枚：**出厂默认 1.0 = 恒等**（语义 → `RtgiDenoiseTuning::hitdistMeterScale`）。
+		// 2026-11-17 世界单位归一到米（`docs/world_units_plan.md`）之后 s 的定义「引擎单位/真实米」
+		// 自己就是 1 ⟹ 标准档逐字回来。**旧默认 0.01 是"1 单位 ≈ 100 m"那把微缩尺的抵消项，
+		// 尺子换了就必须撤**——留着 = 抵消叠两次、分母小 100 倍（比压扁更糟）。
+		// ⚠ 本枚仍**不属于**"默认值 == 搬走前的 shader 常数"那一族（那四枚是）：它的默认值就是
+		// 标准档恒等值，判点另在 op26 的 s=1 那批期望值 + 下面那条「出厂 lua == 空配置」。
+		CHECK(def.rtgiDenoise.hitdistMeterScale == 1.0f);
 	}
 	{  // 缺块 / 缺 rtgi 整块 = 成员默认（门关档的三枚逐位锚吃的就是这四个数）
 		TempLua f("rt_denoise_default", "return {}\n");
@@ -1338,7 +1341,7 @@ TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader �
 		CHECK(r->rtgiDenoise.fastHistory == 6.0f);
 		CHECK(r->rtgiDenoise.clipGamma == 2.0f);
 		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
-		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.01f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 1.0f);  // 归一到米后 = 恒等（旧 0.01 已作废）
 	}
 	{  // 只有块、块里空 = 同样全默认（"写了 denoise = {}"不该把任何一枚变成 0）
 		TempLua f("rt_denoise_emptyblock", "return { rtgi = { denoise = {} } }\n");
@@ -1346,7 +1349,7 @@ TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader �
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDenoise.slowHistory == 12.0f);
 		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
-		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.01f);   // 空块也不许把它变成 0（0 = 整屏判成命中无穷远）
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 1.0f);    // 空块也不许把它变成 0（0 = 整屏判成命中无穷远）
 	}
 	{  // 逐枚命中（四枚值**互不相同**且都与默认不同 ⟹ 键名↔字段的接错当场红）
 		TempLua f("rt_denoise_hit",
@@ -1358,7 +1361,7 @@ TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader �
 		CHECK(r->rtgiDenoise.fastHistory == 3.0f);
 		CHECK(r->rtgiDenoise.clipGamma == 1.5f);     // 🔴 小数读得出来 ⟹ 没被当整数截断
 		CHECK(r->rtgiDenoise.sigmaLuma == 0.5f);
-		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.25f);   // 与默认 0.01 不同 ⟹ 接错字段当场红
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.25f);   // 与默认 1.0 不同 ⟹ 接错字段当场红
 	}
 	{  // 合法边界**不误拒**：帽子 = 1（快历史退化成本帧透传 = 消融档）、快 == 慢
 		TempLua f("rt_denoise_edges",
@@ -1460,12 +1463,21 @@ TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader �
 		auto r4 = loadRuntimeConfig(m1.pathStr());
 		REQUIRE_FALSE(r4.has_value());
 		CHECK(r4.error().message.find("rtgi.denoise.hitdist_meter_scale") != std::string::npos);
-		// 合法档要能读进来（1.0 = NRD 标准档，P1.5 的"复现旧行为"就靠这一档，扫档工具会点它）
-		TempLua m2("rt_denoise_meterstd",
+		// 🔴 合法档**必须读一个与默认不同的数**才算证明"读得进"。
+		//    2026-11-17 世界归一到米（docs/world_units_plan.md）之后**默认就是 1.0**，原来这条
+		//    写 1.0 已退化成**恒真**（写与不写都读出 1.0 ⟹ 键名接错、字段漏赋值都测不出来）
+		//    ⟹ 读取通路改由 0.25 那档证（与默认 1.0、被拒的 0 与 −0.01 全都不同）。
+		TempLua m2b("rt_denoise_meterread",
+			"return { rtgi = { denoise = { hitdist_meter_scale = 0.25 } } }\n");
+		auto r5b = loadRuntimeConfig(m2b.pathStr());
+		REQUIRE(r5b.has_value());
+		CHECK(r5b->rtgiDenoise.hitdistMeterScale == 0.25f);
+		// 1.0 = 恒等档（= 现在的默认）：只钉"解析器不拒它"，**不**当读取通路的证据。
+		TempLua m2c("rt_denoise_meterident",
 			"return { rtgi = { denoise = { hitdist_meter_scale = 1.0 } } }\n");
-		auto r5 = loadRuntimeConfig(m2.pathStr());
-		REQUIRE(r5.has_value());
-		CHECK(r5->rtgiDenoise.hitdistMeterScale == 1.0f);
+		auto r5c = loadRuntimeConfig(m2c.pathStr());
+		REQUIRE(r5c.has_value());
+		CHECK(r5c->rtgiDenoise.hitdistMeterScale == 1.0f);
 	}
 	{  // NaN / inf → 拒（这两路都是"一路进 push 污染整张历史"，比笔误更坏）
 		TempLua f("rt_denoise_nan", "return { rtgi = { denoise = { slow_history = 0/0 } } }\n");

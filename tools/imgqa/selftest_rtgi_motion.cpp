@@ -390,7 +390,7 @@ void checkRtgiMotionCameraInject(Checker& c)
         dlines.size() == 1 && dlines[0].find("= 0.002") != std::string::npos,
         dlines.empty() ? "无" : dlines[0]);
     c.chk("相机注入：frame_dolly 的注释示例行原样留着（subLuaLine 只改未注释的同名行）",
-        dcam.find("-- frame_dolly = 0.002,") != std::string::npos);
+        dcam.find("-- frame_dolly = 0.2,") != std::string::npos);
     // 🔴 门关的那一枚**不被牵连**：只注入推拉时 `frame_yaw` 必须仍是出厂 0.0（未写键 = 不动）。
     // 这条钉的是「两枚门各自独立」在注入面上的形态——它一旦坏，推拉档会顺带把相机转起来，
     // 而表里只有位移列好看，旋转那部分没人报（G1 推拉档的 yaw 不变判据反倒会因此恒红/恒绿漂）。

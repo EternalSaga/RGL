@@ -258,7 +258,32 @@ static_assert(sizeof(IrradianceBlock) == kSceneDataIrradianceBytes,
  *   剩余常数的含义见 shadow.slang 采样函数注释。
  */
 export inline constexpr float kShadowDepthBiasRefSpan = 3.90290284f;   // 米，出厂交付场景级 0 跨度
-export inline constexpr float kShadowDepthBiasWorld = 0.0058543543f;   // 米，世界光深域
+/**
+ * 🔴 **尺度裁决 = 米（真 5.854 mm），值不动**（2026-11-17 世界单位归一到米，
+ *    `docs/world_units_plan.md` §3/§6）。这一枚**不需要跟着世界 ×100**，理由在它自己的消费点：
+ *    `render_list.cppm::shadowDepthBiasNdc(volumes)` 拿它**除以本帧级 0 光空间盒的实际跨度**
+ *    （不是下面那枚 RefSpan，RefSpan 只服务下面那条 `static_assert` 的历史标定）⟹
+ *    NDC 偏置 = `5.854 mm / 本帧跨度`，跨度 ×100 时分子分母同尺度自动跟上。这正是债-150
+ *    把它从 NDC 域搬到世界域的**目的**（旧形态「钉 NDC 常数」才会被跨度撑爆，见上）。
+ * ⚠ 但**画面会变**，而且变的方向就是这批要归因的那一条：在世界还是 1:100 微缩时，
+ *    `0.005854` 个单位 = **58.5 cm** 的世界光深偏置（注释写着"米"但根本不是米）；归一之后
+ *    同一个数 = 真 5.854 mm ⟹ **偏置物理量小 100 倍，影子更贴地**。归因读数与痤疮重测
+ *    → `docs/world_units_plan.md` §6「痤疮」条（判据 = `imgqa shadow-grain` 的 J1 + 影边位移）。
+ * ⚠ 若重测出痤疮：抬本值（按米给，例如 0.005 → 0.05 = 5 cm）或收紧级联，**别改回 NDC 常数**
+ *    （那是债-150 本体，且会把偏置的物理含义重新绑到 `shadowFar` 上）。
+ */
+export inline constexpr float kShadowDepthBiasWorld = 0.0058543543f;   // 米，世界光深域（真 5.854 mm）
+/**
+ * 🔴 尺度裁决 = **图集纹素数（无量纲），不动**（同批判定）。消费点
+ *    `shadow.slang:330` = `worldPos + N * (texelSizes[cascade] * params.y)`，而
+ *    `texelSizes[c]` 是 CPU 每帧按「本块光空间盒尺寸 / 图集边长」现算的**世界米每纹素**
+ *    ⟹ 级联盒 ×100 ⟹ texel 自动 ×100 ⟹ 法线外推的物理距离自动跟着世界走。
+ *    ⚠ 所以这一枚在归一前后**给出的物理偏移随世界一起 ×100**（`texelSizes` 由本帧级联盒尺寸
+ *    现算，级联盒来自 `computeCascadeSpheres` 的世界几何）——方向与上面
+ *    `kShadowDepthBiasWorld` 的"物理量小 100 倍"**相反**：一个贴地、一个回撤。归因时
+ *    这两条要合起来看，不许当成两笔独立差异（逐级纹素与物理偏移的实测读数
+ *    → `docs/world_units_plan.md` §6「痤疮」条）。
+ */
 export inline constexpr float kShadowNormalOffsetScale = 1.5f;         // texel 数
 
 // 🔴 **标定关系的机器判据**（不是注释里的"必须同步"）：这两枚常数是**一对**，按生产那条
