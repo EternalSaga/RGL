@@ -6,7 +6,7 @@
 //   · 无 flag        → 只做规则表 ↔ glb 材质的分类审计（便宜两个量级，改表先跑这条）；
 //   · `--build-labels` → 起引擎采 object_id，出**掩膜的来源**（标签图 + 图例 + 彩色 PNG）：
 //     就是本 TU 下面那套（本 TU 只剩这一个动作，另两个动作各住自己的 TU）；
-//   · `--capture`    → 按位姿采六件原始附件，落**臂目录** → `regions_capture.cpp`；
+//   · `--capture`    → 按位姿采原始附件（默认六件，`--attachments` 可点名追加），落**臂目录** → `regions_capture.cpp`；
 //   · `--labels`     → 吃标签图 + 臂目录，出**区域画质表**（材质类 × 距离带 × 三级阶梯）
 //                      → `regions_measure.cpp`。
 //   🔴 后两个动作**不解析 glb**（481 MB 的资产，只有材质名需要它）：路由在解析之前分流，
@@ -419,7 +419,7 @@ int cmdRegions(const Args& P)
                         "rtgi_dolly_metric 的既有件）\n");
             return runRegionsMotionCapture(P, pose, configDir);
         }
-        std::printf("imgqa regions —— 臂目录采集（交付档 + rtgi 两枚门，三级阶梯要的六件附件）\n");
+        std::printf("imgqa regions —— 臂目录采集（交付档 + rtgi 两枚门，三级阶梯要的默认六件附件；`--attachments` 可点名追加）\n");
         return runRegionsCapture(P, pose, configDir);
     }
     const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));

@@ -108,7 +108,7 @@ export std::string rpcParseReadbackAttachments(const nlohmann::json& body,
  * `attachments` 时把点名的 debug 附件**再追加在它后面**（`rpcParseReadbackAttachments`）。
  * 🔴 「追加在末尾、固定三项下标不动」是本端点能被当判据用的前提（`imgqa readback` 的 J1
  * 按前三项定位字节），所以这里没有"整份名单由客户端给"的口子；能点名的只有
- * `kRawReadbackOptionalAttachments` 那六枚，理由（白名单管语义不管能力）在 raw_image 头注。
+ * `kRawReadbackOptionalAttachments` 那几枚，理由（白名单管语义不管能力）在 raw_image 头注。
  * @param session 会话（写入 pending/dir/prefix）
  * @param shotPending /shot 在途
  * @param burstPending /shotburst 在途

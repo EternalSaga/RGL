@@ -216,12 +216,12 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单六枚与图侧附件名常量绑定（改名 = 这里红）") {
-	// 前提守卫：对空集合断言 = 假绿
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 6);
-	const std::array<std::string_view, 6> graphNames{RGL::kRtgiFixedName,
+TEST_CASE("raw_image: debug 白名单七枚与图侧附件名常量绑定（改名 = 这里红）") {
+	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 7);
+	const std::array<std::string_view, 7> graphNames{RGL::kRtgiFixedName,
 		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
-		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName};
+		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiSignalName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）

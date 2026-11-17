@@ -145,30 +145,75 @@ std::string regionTierGridConsistent(const TierInput& tier, const cv::Size& full
     return {};
 }
 
+namespace {
+
+/// `TierSpec` → `TierInput`（block 一律 32：块 std 的块边长在两档网格里都按**本图**像素给，
+/// 这正是「同网格才能比绝对值」的那条约束，所以不给它进登记表的机会）。
+TierInput makeTier(const TierSpec& spec)
+{
+    TierInput tier;
+    tier.name = std::string(spec.name);
+    tier.file = std::string(spec.file);
+    tier.radiusSmall = spec.radiusSmall;
+    tier.radiusBig = spec.radiusBig;
+    tier.halfGrid = spec.halfGrid;
+    return tier;
+}
+
+}  // namespace
+
+const std::vector<TierSpec>& regionTierRegistry()
+{
+    // 默认阶梯三枚 = 「去噪前信号 → 时域后 → 交付」，**顺序就是这张表的前三行**（`regionDefaultLadder`
+    // 从这里取，不再各自字面量一份）。前两级在半分辨率网格上跑（RTGI 链就在那），第三级是 upsample
+    // 之后的交付面 ⟹ 半径档与掩膜网格都跟着换（`region_metric.h`「域与网格」：两列绝对值不可比）。
+    //
+    // 后面四枚是「纹理到底是哪一级加进来的」那条隔离实验要的：`rtgi_signal` = trace 写的原始入射 L
+    // （**只有对照臂 `rtgi.restir=false` 在图里**）；`rtgi_fixed2` = 二阶矩；`rtgi_nrd_radiance` =
+    // 尾的 pack/适配器输出；`rtgi_nrd_accum` = 尾的时域之后、空间三轮之前。全是半分辨率 rgba16f，
+    // 所以尺子与 `rtgi_fixed` 一字相同（可比）。名字必须在引擎落盘侧白名单里，否则 `/readback` 400
+    // ——这条由 `selftest_region_table` 逐项钉住，不靠注释。
+    static const std::vector<TierSpec> kRegistry {
+        { "rtgi_fixed", "raw_rtgi_fixed.bin", 1, 2, true },
+        { "rtgi_diffuse", "raw_rtgi_diffuse.bin", 1, 2, true },
+        { "rtgi_diffuse_full", "raw_rtgi_diffuse_full.bin", 1, 4, false },
+        { "rtgi_signal", "raw_rtgi_signal.bin", 1, 2, true },
+        { "rtgi_fixed2", "raw_rtgi_fixed2.bin", 1, 2, true },
+        { "rtgi_nrd_radiance", "raw_rtgi_nrd_radiance.bin", 1, 2, true },
+        { "rtgi_nrd_accum", "raw_rtgi_nrd_accum.bin", 1, 2, true },
+    };
+    return kRegistry;
+}
+
+std::vector<TierInput> regionTiersFromNames(const std::vector<std::string>& names)
+{
+    std::vector<TierInput> out;
+    for (const auto& name : names) {
+        const auto found = std::find_if(regionTierRegistry().begin(), regionTierRegistry().end(),
+            [&](const TierSpec& s) { return s.name == name; });
+        if (found == regionTierRegistry().end()) {
+            std::string known;
+            for (const auto& s : regionTierRegistry())
+                known += (known.empty() ? "" : " | ") + std::string(s.name);
+            badInput("档位 `" + name + "` 不在阶梯登记表里（认识的只有 " + known
+                + "）。不认识的档不静默跳过：少一档的表**看起来仍是完整的**，只是那一列没了");
+        }
+        if (std::any_of(out.begin(), out.end(),
+                [&](const TierInput& t) { return t.name == name; }))
+            badInput("档位 `" + name + "` 点了两次：同一列出现两遍会被读成两种口径");
+        out.push_back(makeTier(*found));
+    }
+    return out;
+}
+
 std::vector<TierInput> regionDefaultLadder()
 {
-    // 三枚档 = 「去噪前原始信号 → 时域后 → 交付」。前两级在**半分辨率**网格上（RTGI 链就在那
-    // 里跑），第三级是 upsample 之后的交付面 ⟹ 半径档与掩膜网格都必须跟着换（`region_metric.h`
-    // 「域与网格」：两列绝对值不可比）。
-    TierInput fixed;
-    fixed.name = "rtgi_fixed";
-    fixed.file = "raw_rtgi_fixed.bin";
-    fixed.radiusSmall = 1;
-    fixed.radiusBig = 2;
-    fixed.halfGrid = true;
-    TierInput diffuse;
-    diffuse.name = "rtgi_diffuse";
-    diffuse.file = "raw_rtgi_diffuse.bin";
-    diffuse.radiusSmall = 1;
-    diffuse.radiusBig = 2;
-    diffuse.halfGrid = true;
-    TierInput delivery;
-    delivery.name = "rtgi_diffuse_full";
-    delivery.file = "raw_rtgi_diffuse_full.bin";
-    delivery.radiusSmall = 1;
-    delivery.radiusBig = 4;
-    delivery.halfGrid = false;
-    return { std::move(fixed), std::move(diffuse), std::move(delivery) };
+    const auto& reg = regionTierRegistry();
+    std::vector<TierInput> out;
+    out.reserve(3);
+    for (size_t i = 0; i < 3 && i < reg.size(); ++i)
+        out.push_back(makeTier(reg[i]));
+    return out;
 }
 
 /// 输入契约（一次校验完 ⟹ 主函数里只剩「装配」，读的人不必同时装着两套心智）。

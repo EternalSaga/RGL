@@ -102,13 +102,15 @@ consteval bool rawAttachmentNamesBound() {
 		return false;
 	if (kDdgiIrradianceFormat != "rgba16_sfloat")
 		return false;
-	// 🔴 **debug 白名单六枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
+	// 🔴 **debug 白名单七枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
 	//   rlbase（本模块的名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的
 	//   `kRtgi*Name`。逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
 	//   顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
-	constexpr std::array<std::string_view, 6> graphNames{
+	//   ⚠ 最后一枚 `kRtgiSignalName` 是**对照臂独有**的附件（ReSTIR 臂不申报它）——绑的是"名字与
+	//   图侧常量同出一源"，不代表它在每条臂的编译图里都存在（存在性归运行期的回读层判，404 出声）。
+	constexpr std::array<std::string_view, 7> graphNames{
 		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
-		kRtgiDiffuseName, kRtgiDiffuseFullName};
+		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i])
 			return false;
@@ -417,7 +419,7 @@ void FrameCapturer::recordRawAttachments(vk::raii::CommandBuffer& cmd,
 		const auto from = layouts[e.slot];
 		// 源依赖取「颜色附件写 ∪ 着色器读 ∪ **计算着色的读写** ∪ 附件写」的并集：raw 通路面对
 		// 任意附件，不能假定它一定被采样过（同 recordNamedAttachment 的理由），**也不能假定它是
-		// 图形管线写的**——P0 读回的六枚 debug 附件（rtgi_fixed / rtgi_nrd_* / rtgi_diffuse*）
+		// 图形管线写的**——P0 读回的 debug 附件（rtgi_fixed / rtgi_nrd_* / rtgi_diffuse* / signal）
 		// 写者全是 compute pass（storage image 以 eGeneral 写，见 render_graph_decorate_rtgi），
 		// 少了 eComputeShader + eShaderWrite 这半边，回读拷贝对那次写就没有执行依赖
 		// ⟹ syncval 报 SYNC-HAZARD 而 .bin 里可能是一次撕裂读。多声明的方向只是过度同步

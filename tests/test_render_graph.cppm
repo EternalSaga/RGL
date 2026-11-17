@@ -2559,6 +2559,14 @@ TEST_CASE("rtgi.restir + restir_spatial 的图声明：门开时四条 pass 替�
 	CHECK(passIndexOf(off, kRtgiTracePassName) != off.passes.size());
 	CHECK(passIndexOf(off, kRtgiTemporalPassName) != off.passes.size());
 	CHECK(passIndexOf(off, kRtgiHistoryFixPassName) != off.passes.size());
+	// 🔴 阳性半边（与下面那条"门开不申报"配对，缺一条就是半边判据）：对照臂**五张都在**。
+	// 为什么现在要钉这条：`/readback` 的 debug 白名单收了 `rtgi_signal`（原始入射 L 的读回出口，
+	// 理由见 `raw_image.cppm` 白名单头注），而"它到底在不在图里"就是那条臂的语义前提 ——
+	// 只钉反向半边时，"对照臂哪天也不申报了"会让那枚白名单条目静默变成永远 404 的死名字。
+	for (const auto name : {kRtgiSignalName, kRtgiAccumName, kRtgiAccum2Name, kRtgiHistName,
+			 kRtgiHist2Name})
+		CHECK(std::ranges::find(off.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= off.attachments.end());
 
 	// ── 门开：生产段换成三条，对照臂那三条一条都不在 ──
 	auto on = deferredRenderGraphDesc();

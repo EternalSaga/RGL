@@ -307,22 +307,23 @@ push 字段——通路是通的，本刀只是把"数值常数"补进去，不�
 ## 11. 参考实现：Kajiya（抄作业对账，2026-11-17）
 
 **许可证**：`LICENSE-APACHE` + `LICENSE-MIT` 双许可（Embark Studios），本仓取 Apache-2.0 口径：代码可用，
-须保留版权与许可全文、带 NOTICE、注意专利/商标条款。**版本**：`/home/robin/program/kajiya` @ `9fdec0f`。
-**它有什么**：ReSTIR **DI / 反射**（`assets/shaders/rtr/`）+ SSGI + 阴影降噪（FFX）；**没有** ReSTIR GI，
+须保留版权与许可全文、带 NOTICE、注意专利/商标条款。**版本**：`/home/robin/program/kajiya` @ `9fdec0f`（`git -C ... rev-parse --short=7 HEAD` 现核）。⚠ 本节凡引参考实现的出处，一律写成**该克隆内的绝对路径**——写仓库相对路径会被
+`doc_pointer_checks` 报悬空，而"改指针"才是它的处置口径（不是去基线登记额度）。
+**它有什么**：ReSTIR **DI / 反射**（`/home/robin/program/kajiya/assets/shaders/rtr/`）+ SSGI + 阴影降噪（FFX）；**没有** ReSTIR GI，
 也没有通用 GI 降噪器 ⟹ 对"GI 尾"参考价值有限，对**重投影 / 反射时域 / 核尺寸**参考价值大。
 
 ### 可接的四条契约（事实，不是代码表达）
 
 | 事实 | 出处 | 对我们的意义 |
 |---|---|---|
-| **逐像素 ray-length 历史**：把命中距离做时域累积（指数压缩），再拿它定空间核尺寸：`kernel_size_vs = ray_len_avg / (ray_len_avg + eye_to_surf_dist)` | `assets/shaders/rtr/resolve.hlsl:150-196` | 我们的 `hitDist` 是假 0.5、核半径只能按 viewZ —— 正确的自变量是**反射命中距离**，这解释了"按距离缩半径"为什么无效 |
-| **粗糙度门控复用/PDF**：`smoothstep(0.4, 0.7, sqrt(roughness))` 决定是否走邻居复用 | `rtr/resolve.hlsl:583` | 与 M4 重审的结论同向：加权取格该按粗糙度/镜面权关掉；不是按距离 |
-| **共享重投影图 + 平面距离有效性**（self-stabilizing recurrent blur），`uv_diff` 量化到 R16G16B16A16_SNORM 后再算有效性 | `assets/shaders/calculate_reprojection_map.hlsl:60-90` | 我们的有效性判据散在各 pass；统一成一张图可让"判据"与"实际采样数据"同量化 |
-| 反射邻居复用的**射线原点偏置** `RTR_NEIGHBOR_RAY_ORIGIN_CENTER_BIAS 0.5`（=0 时可见线状伪影） | `assets/shaders/rtr/rtr_settings.hlsl:20,36` | 反射侧邻居复用不是免费午餐，偏置是必要项，且作者记了失效形态 |
+| **逐像素 ray-length 历史**：把命中距离做时域累积（指数压缩），再拿它定空间核尺寸：`kernel_size_vs = ray_len_avg / (ray_len_avg + eye_to_surf_dist)` | `/home/robin/program/kajiya/assets/shaders/rtr/resolve.hlsl:150-196` | 我们的 `hitDist` 是假 0.5、核半径只能按 viewZ —— 正确的自变量是**反射命中距离**，这解释了"按距离缩半径"为什么无效 |
+| **粗糙度门控复用/PDF**：`smoothstep(0.4, 0.7, sqrt(roughness))` 决定是否走邻居复用 | `/home/robin/program/kajiya/assets/shaders/rtr/resolve.hlsl:583` | 与 M4 重审的结论同向：加权取格该按粗糙度/镜面权关掉；不是按距离 |
+| **共享重投影图 + 平面距离有效性**（self-stabilizing recurrent blur），`uv_diff` 量化到 R16G16B16A16_SNORM 后再算有效性 | `/home/robin/program/kajiya/assets/shaders/calculate_reprojection_map.hlsl:60-90` | 我们的有效性判据散在各 pass；统一成一张图可让"判据"与"实际采样数据"同量化 |
+| 反射邻居复用的**射线原点偏置** `RTR_NEIGHBOR_RAY_ORIGIN_CENTER_BIAS 0.5`（=0 时可见线状伪影） | `/home/robin/program/kajiya/assets/shaders/rtr/rtr_settings.hlsl:20,36` | 反射侧邻居复用不是免费午餐，偏置是必要项，且作者记了失效形态 |
 
 ### 它自己承认的缺陷（验收基线，不是待办）
 
-`docs/gi-overview.md`：粗糙面更难降噪、显式偏置会扭曲反射形状/强度、细线特征消失来自 **BRDF 采样偏置**
+`/home/robin/program/kajiya/docs/gi-overview.md`：粗糙面更难降噪、显式偏置会扭曲反射形状/强度、细线特征消失来自 **BRDF 采样偏置**
 而非过滤波、间接阴影偏糊、反射不递归、**尺度以下的复杂几何会漏光 + 时域不稳**。
 ⟹ 以后若有人拿"我们比 Kajiya 好"当结论，先按 skill `rgl-copy-homework` §3 怀疑测试条件退化。
 

@@ -328,6 +328,62 @@ void checkLadderAndArgs(Checker& c)
             }
             return true;
         }());
+    // ── 档位登记表（`--tiers` 的唯一合法值来源）──
+    const auto& reg = regionTierRegistry();
+    c.chk("登记表：认识 >=7 档，且**前三行就是默认阶梯**（默认名单不另抄一份）",
+        reg.size() >= 7 && reg[0].name == "rtgi_fixed" && reg[1].name == "rtgi_diffuse"
+            && reg[2].name == "rtgi_diffuse_full" && ladder.size() == 3
+            && ladder[0].name == std::string(reg[0].name)
+            && ladder[2].file == std::string(reg[2].file));
+    c.chk("登记表：每一档的名字都在引擎落盘侧 debug 白名单里（否则 /readback 直接 400，表永远出不来）",
+        [&] {
+            for (const auto& spec : reg) {
+                const auto& whitelist = RGL::kRawReadbackOptionalAttachments;
+                if (std::find(whitelist.begin(), whitelist.end(), spec.name) == whitelist.end())
+                    return false;
+            }
+            return true;
+        }());
+    c.chk("登记表：链上游那四档都按半分辨率 (1,2) 记（与 rtgi_fixed 同尺子 ⟹ 绝对值才可比）",
+        [&] {
+            for (const auto& spec : reg) {
+                if (spec.name == "rtgi_diffuse_full")
+                    continue;
+                if (!spec.halfGrid || spec.radiusSmall != 1 || spec.radiusBig != 2)
+                    return false;
+            }
+            return true;
+        }());
+    const std::vector<TierInput> picked = regionTiersFromNames({ "rtgi_signal", "rtgi_fixed" });
+    c.chk("`--tiers` 按给定顺序装配（rtgi_signal 在前就在前，不重排成字典序/登记表序）",
+        picked.size() == 2 && picked[0].name == "rtgi_signal" && picked[1].name == "rtgi_fixed"
+            && picked[0].file == "raw_rtgi_signal.bin" && picked[0].halfGrid
+            && picked[0].radiusBig == 2 && picked[0].block == 32);
+    c.chk("`--tiers`：不认识的名字抛、重名抛、空清单是**空**（默认三档是调用方的事，本层不猜）",
+        throwsStd([] { (void)regionTiersFromNames({ "rtgi_nope" }); })
+            && throwsStd([] { (void)regionTiersFromNames({ "rtgi_fixed", "rtgi_fixed" }); })
+            && regionTiersFromNames({}).empty());
+    c.chk("`--tiers` 的报错文案列出认识的名字（只说「不认识」= 逼人去翻源码）",
+        [&] {
+            try {
+                (void)regionTiersFromNames({ "rtgi_nope" });
+            } catch (const std::exception& e) {
+                const std::string msg = e.what();
+                return msg.find("rtgi_signal") != std::string::npos
+                    && msg.find("rtgi_diffuse_full") != std::string::npos;
+            }
+            return false;
+        }());
+    // ── 名字清单解析（--attachments / --tiers 共用一份拼法）──
+    c.chk("`parseNameList`：剥首尾空白、空段抛、allowEmpty 决定空串是空列表还是用法错",
+        [&] {
+            const auto got = parseNameList(" a , b ", "--tiers", true);
+            const bool trimmed = got.size() == 2 && got[0] == "a" && got[1] == "b";
+            const bool emptyOk = parseNameList("  ", "--tiers", true).empty();
+            const bool emptyBad = throwsStd([] { (void)parseNameList("", "--tiers", false); });
+            const bool hole = throwsStd([] { (void)parseNameList("a,,b", "--tiers", true); });
+            return trimmed && emptyOk && emptyBad && hole;
+        }());
     const std::vector<uint32_t> frames = parseFrameList("256,64,64");
     c.chk("`--frames 256,64,64` → 升序去重 {64,256}（采的与读的是同一批帧目录）",
         frames.size() == 2 && frames[0] == 64 && frames[1] == 256);

@@ -88,7 +88,8 @@ struct FrameData {
 };
 
 /// 组装一帧：几何 → 距离场；三档附件 → luma（每档先过 `regionTierGridConsistent`）。
-FrameData loadFrame(const fs::path& dir, const cv::Size& fullSize)
+FrameData loadFrame(const fs::path& dir, const cv::Size& fullSize,
+    const std::vector<std::string>& tierNames)
 {
     FrameData data;
     data.manifest = readFrameManifest(dir.string());
@@ -106,13 +107,31 @@ FrameData loadFrame(const fs::path& dir, const cv::Size& fullSize)
         throw std::runtime_error("帧目录 " + dir.string() + " 的距离场一个有效像素都没有"
                                  "（invalidPx = " + std::to_string(data.invalidPx)
                                  + "）：距离带无从定义，表出不来");
-    data.tiers = regionDefaultLadder();
+    // `--tiers` 空 = 默认阶梯三枚（今天的表一字不变）；给了名字就按它排（登记表外的名字抛）。
+    data.tiers = tierNames.empty() ? regionDefaultLadder() : regionTiersFromNames(tierNames);
     for (auto& tier : data.tiers) {
         tier.luma = rawViewLuma(loadFrameLayer(dir.string(), data.manifest, tier.name));
         if (const auto why = regionTierGridConsistent(tier, fullSize); !why.empty())
             throw std::runtime_error(why);
     }
     return data;
+}
+
+/// `--tiers` 的解析结果：档位名单 + 给人看的那一行回显。
+/// 为什么单拎出来（而不是继续写在 `runRegionsMeasure` 里）：它把「解析清单 → 校验 → 拼回显文本」
+/// 三件事收在一处，留在编排函数里就是把认知复杂度全记在它头上（本文件那条 15 的红线正是这样被
+/// 顶穿的）。空名单 → 空回显 = 今天的一字不变（默认阶梯由调用方决定，本层不猜）。
+struct TierSelection {
+    std::vector<std::string> names;
+    std::string echo;
+};
+
+TierSelection resolveTierSelection(const std::string& text)
+{
+    TierSelection sel { parseNameList(text, "--tiers", true), {} };
+    for (const auto& name : sel.names)
+        sel.echo += (sel.echo.empty() ? "" : " ") + name;
+    return sel;
 }
 
 /// 一行的裁剪图名（`<材质类>_<band>.png`；材质类名是规则表里的 ASCII 小写）。
@@ -140,9 +159,10 @@ bool writeCrop(const cv::Mat& src, const fs::path& cropDir, const RegionRow& row
 
 /// 一帧的全部输出：表（stdout）+ JSON + 每行一张裁剪 PNG。
 void runOneFrame(const fs::path& dir, const fs::path& outDir, const RegionLabels& labels,
-    const BandCuts& overrideCuts, uint32_t requestedFrame)
+    const BandCuts& overrideCuts, uint32_t requestedFrame,
+    const std::vector<std::string>& tierNames)
 {
-    FrameData data = loadFrame(dir, labels.size);
+    FrameData data = loadFrame(dir, labels.size, tierNames);
     requireSameFraming(labels, data.manifest, dir.string());
     // 覆盖档在场就用它，否则逐帧实算（`overridden` 一字段说清是哪一种）。
     const BandCuts cuts = overrideCuts.overridden
@@ -219,6 +239,10 @@ int runRegionsMeasure(const Args& args)
         return 2;
     }
     const std::vector<uint32_t> frames = parseFrameList(args.get("--frames"));
+    // `--tiers`：想给「链上更上游的那一手」（`rtgi_signal` / `rtgi_nrd_radiance` / …）出同一把
+    // 尺子的表，就在这里点名。⚠ 只有**采过**的档才读得到（`--capture --attachments` 先点名），
+    // 没采 = 这里抛并点名那枚附件，而不是那一列空着。
+    const TierSelection tiers = resolveTierSelection(args.get("--tiers"));
     const RegionLabels labels = loadRegionLabels(labelsArg, args.get("--tag"), armRoot);
 
     BandCuts overrideCuts;
@@ -241,6 +265,8 @@ int runRegionsMeasure(const Args& args)
     std::printf("  臂 %s ｜ 帧 %zu 个 ｜ %s\n", armRoot.c_str(), frames.size(),
         overrideCuts.overridden ? ("距离带 = **覆盖档** " + bandArg).c_str()
                                 : "距离带 = 逐帧按几何实算三分位");
+    if (!tiers.echo.empty())
+        std::printf("  档位（--tiers 覆盖默认阶梯）：%s\n", tiers.echo.c_str());
     int rc = 0;
     for (const uint32_t f : frames) {
         const fs::path dir = fs::path(armRoot) / ("frame" + std::to_string(f));
@@ -251,7 +277,7 @@ int runRegionsMeasure(const Args& args)
             continue;
         }
         try {
-            runOneFrame(dir, outDir, labels, overrideCuts, f);
+            runOneFrame(dir, outDir, labels, overrideCuts, f, tiers.names);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "  [出表失败] %s\n", e.what());
             rc = 3;

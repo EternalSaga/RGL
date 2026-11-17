@@ -41,6 +41,12 @@ namespace RGL::imgqa {
 /// 语义与 `main.cpp::configDirOrRoot` 相同；那枚住在 dispatch 的匿名 namespace 里，拿不到。
 [[nodiscard]] std::string regionPathUnderRoot(const std::string& path);
 
+/// `--attachments` / `--tiers` 这类**名字清单**的解析：逗号分隔、只剥首尾空白、**空段抛**。
+/// 与 `parseFrameList` 同一条纪律：静默丢掉一段 = 用户以为自己点上了、而产物里根本没有那样东西。
+/// @param allowEmpty true = 空串/全空白 → 空列表（这两个 flag 的默认语义就是「不追加 / 不覆盖」）
+[[nodiscard]] std::vector<std::string> parseNameList(const std::string& text,
+    const std::string& flag, bool allowEmpty);
+
 /// `--frames 64,256` → `{64,256}`（**升序去重**，全部 > 0）。
 /// 非法（空、非数、≤0、有第三段之后的残留）= 抛 `UsageError` 并点名收到的原文：
 /// 静默丢掉一个帧号 = 采出来的臂少一格，而表里那一格会**空缺而不是报错**。

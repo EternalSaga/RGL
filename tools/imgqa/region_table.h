@@ -153,6 +153,29 @@ void printRegionMetricTable(const std::vector<RegionRow>& rows,
  * （半径 `(1,2)`）、`rtgi_diffuse_full` 是**全分辨率**（半径 `(1,4)`）。
  * 半径的出处 = `region_metric.h` 头注「域与网格」（两列绝对值不可比，跨表衔接必须重采样）。
  */
+/**
+ * 一档的**规格**（名字 → 落盘文件名 + 带通半径档 + 网格）。`--tiers` 的合法值只有登记表里的名字。
+ *
+ * 为什么不让 CLI 直接写「文件 + 半径 + 是否半网格」：那三样决定的是**尺子本身**
+ * （`region_metric.h`「域与网格」：半分辨率档与全分辨率档的绝对值不可比，半径档错了同一张图
+ * 会读出差一倍的 DCR）。把选择面收成「名字」= 填错尺子这件事在语法上就不存在；
+ * 名字不认识 = 抛并列出认识的名字（不是跳过那一档，跳过的表看着仍是完整的）。
+ */
+struct TierSpec {
+    std::string_view name;   ///< 附件名 = manifest 里的名字（`loadFrameLayer` 按它取）
+    std::string_view file;   ///< `raw_<name>.bin`（只进 JSON 溯源）
+    int radiusSmall = 1;     ///< 带通下沿半径（本图像素）
+    int radiusBig = 2;       ///< 带通上沿 / 归一分母半径
+    bool halfGrid = true;    ///< true = 半分辨率网格（掩膜先 2×2 ≥50% 降采样）
+};
+
+/// 认识的全部档位（**前三枚 = 默认阶梯**，其余是同一条链上更上游 / 中段的面，须先用
+/// `--attachments` 点名采过才进得了表）。顺序有含义：JSON 里的 `tiers` 就按它排。
+[[nodiscard]] const std::vector<TierSpec>& regionTierRegistry();
+
+/// 按名字装配阶梯（保持给定顺序；重名抛、不认识抛）。
+[[nodiscard]] std::vector<TierInput> regionTiersFromNames(const std::vector<std::string>& names);
+
 [[nodiscard]] std::vector<TierInput> regionDefaultLadder();
 
 }  // namespace RGL::imgqa

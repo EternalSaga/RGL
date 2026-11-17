@@ -48,6 +48,31 @@ std::string regionPathUnderRoot(const std::string& path)
     return projectRoot() + "/" + path;
 }
 
+std::vector<std::string> parseNameList(const std::string& text, const std::string& flag,
+    bool allowEmpty)
+{
+    std::vector<std::string> out;
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        if (allowEmpty)
+            return out;
+        throw UsageError("`" + flag + "` 是空的：要名字清单，别把这个 flag 整个交上来");
+    }
+    std::istringstream parts(text);
+    std::string item;
+    while (std::getline(parts, item, ',')) {
+        const auto head = std::find_if_not(item.begin(), item.end(), [](char ch) {
+            return ch == ' ' || ch == '\t';
+        });
+        const auto tail = std::find_if_not(item.rbegin(), item.rend(), [](char ch) {
+            return ch == ' ' || ch == '\t';
+        });
+        if (head == item.end() || head > tail.base())
+            throw UsageError("`" + flag + "` 有空段（原文 `" + text + "`）：逗号之间要有名字");
+        out.emplace_back(head, tail.base());
+    }
+    return out;
+}
+
 std::vector<uint32_t> parseFrameList(const std::string& text)
 {
     std::vector<uint32_t> out;

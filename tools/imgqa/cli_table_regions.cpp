@@ -110,6 +110,28 @@ std::vector<FlagSpec> regionFlagsTable()
                 "帧号清单（逗号分隔正整数，升序去重）。--capture 按它落盘、--labels 按它读回；"
                 "`frame<N>` 读作「N 帧时域历史的采样点」，真实落帧在帧目录 manifest 与 capture.txt",
                 FlagKind::String },
+            FlagSpec{ "--tiers", "",
+                "**出表**侧覆盖阶梯（逗号分隔，默认空 = 现行三档 `rtgi_fixed rtgi_diffuse "
+                "rtgi_diffuse_full`，一字不变）。合法名字只有一个来源 = "
+                "`region_table.h::regionTierRegistry()`（另含 `rtgi_signal` / `rtgi_fixed2` / "
+                "`rtgi_nrd_radiance` / `rtgi_nrd_accum`）；不在表里的名字**抛并列出认识的**，"
+                "而不是跳过那一档——少一列的表看起来仍然完整。为什么半径不开放给命令行：半径档 + "
+                "半/全网格决定的是尺子（`region_metric.h`「域与网格」），能填 = 能填出一把不可比的尺子。"
+                "⚠ 只有先用 `--attachments` 采过的档才读得到（没采 = 抛，不空列）。JSON 的 `tiers` "
+                "顺序 = 这里给的顺序。",
+                FlagKind::String },
+            FlagSpec{ "--attachments", "",
+                "**在阶梯三枚之外点名追加**的 debug 附件（逗号分隔；默认空 = 产物与今天一字不差）。"
+                "为什么必须是「追加 + 默认空」而不是把名单全点齐：`/readback` 对点名的附件**不放宽** "
+                "—— 白名单里的名字若在编译图里没有 = 整次请求 unresolved ⟹ **404 点名**"
+                "（`debug_rpc_readback.cppm:148`）。例：`rtgi_signal` 只在**对照臂**"
+                "（`rtgi.restir=false`）申报，ReSTIR/nrd 臂没有这个中间量（`restir_init` 自己追射线，"
+                "见 `render_graph_decorate_rtgi.cppm` 文件头），在 nrd 臂点它 = 采集直接失败 —— 那正是"
+                "要的出声，而不是落一份没人写的图。阶梯三枚（`rtgi_fixed` / `rtgi_diffuse` / "
+                "`rtgi_diffuse_full`）不在这里管：它们是出表自己的输入，缺了表就是 NaN，"
+                "允许覆盖 = 允许出一张看着完整的空表。名字不在引擎白名单里 = 引擎 400 并点名那一项，"
+                "本命令不复述名单（避免第二份真相）。",
+                FlagKind::String },
     };
 }
 
@@ -237,7 +259,7 @@ std::vector<SubcommandSpec> regionSpecs()
                 " trackball 消费」，fps 模式下 lua 那份只钉住位置、朝向仍是出厂默认——不读回就会"
                 " 拿一幅错取景的图出一张看起来正常的区域表。",
                 "`--capture` 采的是**臂目录**：`<out>/<tag>/frame<N>/{manifest.json, raw_*.bin, "
-                "raw_*.png}`（六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚 "
+                "raw_*.png}`（默认六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚；`--attachments` 可再点名追加 "
                 "rtgi_fixed/rtgi_diffuse/rtgi_diffuse_full）。配置 = 交付副本 + `rtgi.enabled`"
                 "/`rtgi.realtime` 两枚门，其余一律不动（**不是**夜景档，也不是合成 profile）。"
                 "`/readback` 没有 `start_frame` 闸门 ⟹ 落帧是实况值：目录名 `frame<N>` 读作「N 帧"
@@ -266,7 +288,7 @@ std::vector<SubcommandSpec> regionSpecs()
                 "（`/readback` 没有闸门），**没有一列吃它的像素**。分母门不吃常数：给 `--floor-json`"
                 "（同机位、`--step 1e-11` 再跑一臂所得的 lag 列）才扣地板，没给就在 stdout 出声。",
                 "退出码：2 = 用法（--pose-from 与 --camera 没二选一 / --labels 与 --arm 缺一 / "
-                "--band-thresholds 或 --frames 写坏）；3 = 读不到 manifest、缺帧目录、六件附件不齐、"
+                "--band-thresholds / --frames / --attachments 写坏）；3 = 读不到 manifest、缺帧目录、点名的附件不齐、"
                 "标签图与这一帧的取景或尺寸对不上、地板臂的表与本臂不是同一把尺子、引擎侧失败；"
                 "1 = `--build-labels` 的确定性或结构线不成立（出表模式**不裁决画质**，所以没有 1）。",
             },
