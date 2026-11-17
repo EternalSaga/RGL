@@ -96,6 +96,16 @@ std::vector<FlagSpec> regionFlagsTable()
                 "出表模式的**臂目录**（含 `frame<N>/`，即 --capture 的产物）。每一帧读 "
                 "gbuffer_position（距离带）+ 三档 luma + 交付可视化 PNG（裁剪图来源）",
                 FlagKind::String },
+            FlagSpec{ "--delivery-shot", "0",
+                "在**同一个引擎进程**里，于该绝对帧号补采一张交付外观 PNG（`/shotburst` 无附件 = "
+                "用户真正看到的那一帧，落到 `<out>/<tag>/delivery/` + `delivery.json`）。0 = 不采。"
+                "给某个已在 --frames 里的帧号（推荐 256 = 静态收敛档）：该帧的采集顺序变成"
+                "「先钉死锚点出交付图 → 再发 /readback」，于是判据附件与交付图属于**同一次收敛**、"
+                "同一机位；⚠ 但 /readback 没有锚点闸门，burst 自己又要烧 ~10 帧 ⟹ 附件的实况落帧"
+                "会比交付图晚 10 余帧（两个帧号各自进 delivery.json 与帧目录 manifest，不混谈）。"
+                "🔴 为什么 dolly 行不出交付图：每行多发一次 burst 会把后续所有行的落帧整体推走 "
+                "⟹ 与基准臂不再是同一批像素（宁可少出图，不静默换口径）",
+                FlagKind::Number },
             FlagSpec{ "--frames", "64,256",
                 "帧号清单（逗号分隔正整数，升序去重）。--capture 按它落盘、--labels 按它读回；"
                 "`frame<N>` 读作「N 帧时域历史的采样点」，真实落帧在帧目录 manifest 与 capture.txt",
@@ -157,6 +167,12 @@ std::vector<FlagSpec> regionFlagsDolly()
 std::vector<FlagSpec> regionFlagsBands()
 {
     return {
+            FlagSpec{ "--crop-dir", "",
+                "配合 `--crop-rows`：图与清单落盘的目录（默认 `<arm>/dollycrops`）。给**地板臂**"
+                "（`--step 1e-11` 那一跑）出同一套差分图时**必须**换目录 —— 两侧图名逐字相同，"
+                "同目录就互相覆盖；而「地板臂的 lagdiff 与主阶梯的 lagdiff 并排」正是把差分图从"
+                "「变没变」读成「变化比自身抖动大几倍」的唯一办法",
+                FlagKind::String },
             FlagSpec{ "--crop-rows", "",
                 "dolly 出表：**从动态行**出 2× 裁剪图（逗号分隔的阶梯 slot，例 `0,16,24`；slot 0 = "
                 "起点档、16 = 进场最远点、24 = 出场中途）。像素来自**同一行**的 "
@@ -228,6 +244,13 @@ std::vector<SubcommandSpec> regionSpecs()
                 "时域历史的采样点」，真实落帧落在 manifest 的 `frame` 与 `capture.txt`；落帧早于"
                 "或晚于请求帧号超过 64 帧都**抛**，不静默改目录名（口径全文 → `regions_capture.cpp`"
                 " 头注）。",
+                "`--crop-rows` 出四类图（清单 = `frame<N>_motion_crops.json`，逐张带窗口与量程）："
+                "`dollyNN_*` 单帧 = GI 附件的 log2 可视化（判「糊不糊」的中间面）；`beauty_*` = "
+                "交付外观（判「糊不糊 / 噪不噪」的最终画面，要 `--capture --delivery-shot` 先采）；"
+                "`lagdiff_p99_*` / `lagdiff_p50_*` = 同位姿 |出场 − 进场| 的 viridis 色带图（满量程 = "
+                "该区域该带的分位，数值画在图上的色标里）；`lagtriplet_*` = [进场 | 出场 | |Δ|] 三联。"
+                "🔴 差分图只回答「哪里变了」，不回答「好不好」，也不区分滞后与噪声抖动——分开读要靠"
+                "地板（`--floor-json` 那一列 floor_linear_p50）。",
                 "`--labels` 出的表 = 材质类 × 距离带（near/mid/far）× 三级阶梯：每行给 mask_px、"
                 "share、mean_luma、DCR_rms/med、块 32 std 的 mean/p99/max、火点 p99.9/max/#>1/#>2"
                 "/#>4/over_top，三档并排。距离带按**本帧** gbuffer_position 的有效几何像素取三分位"

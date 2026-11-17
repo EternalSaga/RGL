@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1587
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1605
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -415,5 +415,11 @@ void checkRegionTableAll(Checker& c);
 // 缝 = 口径而非文件位置：静态表的判据长在「档位归属与网格」上，动态表的判据长在「同一档位
 // 出现两次」上，两族断言混在一枚 TU 里时改一条腿要翻另一条腿的 fixture。
 void checkRegionMotionAll(Checker& c);
+
+// —— 上面那台仪器的**画法本体**（`region_crops.{h,cpp}`）：窗口 / 压暗 / 放大 / 差分与量程 /
+// 色带与色标 / 三联拼图 / 图名 / `--crop-rows` 解析。由 `checkRegionsAll` 调用、紧跟上一条。
+// 缝 = 被测对象：读数改了只有 `selftest_region_motion.cpp` 该红，换一档量程或换一条色带只有本
+// TU 该红（两族挤在一枚 TU 时实测 589 代码行 > 500，改一条腿要翻另一条腿的 fixture）。
+void checkRegionCropsAll(Checker& c);
 
 }  // namespace RGL::imgqa

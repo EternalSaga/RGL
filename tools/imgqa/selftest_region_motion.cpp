@@ -32,7 +32,6 @@
 #include "selftest.h"
 
 #include "region_bands.h"
-#include "region_crops.h"
 #include "region_motion.h"
 
 #include <algorithm>
@@ -43,6 +42,7 @@
 #include <vector>
 
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>  // applyColorMap（只给色带对拍当参照物，产品路径不调）
 
 namespace RGL::imgqa {
 namespace {
@@ -424,55 +424,6 @@ void checkMotionJson(Checker& c)
 // 留亮；窗口不固定 = 跨臂比图没有意义；选行不可复现 = 同一份数据两次跑出两张名单。这几条全部
 // 闭式可算（合成小图 + 合成表行），所以必须在这里钉住，而不是等真机跑完肉眼发现。
 
-void checkCropDrawing(Checker& c)
-{
-    // 窗口 = bbox 外扩 8（两侧都扩：(10,10,4,4) → (2,2,20,20)）。写成只扩右下也会「看着像」，
-    // 而跨臂比图时左右两块上下文不一样 = 两张图不同窗，而 JSON 里的 window 会跟着一起骗人。
-    cv::Mat mask = cv::Mat::zeros(64, 64, CV_8UC1);
-    mask(cv::Rect(10, 10, 4, 4)).setTo(255);
-    const cv::Rect win = cropWindow(mask, cv::Size(64, 64));
-    c.chk("裁剪窗口 = 掩膜 bbox 两侧各外扩 8 px（(10,10,4,4) → (2,2,20,20)）",
-        win == cv::Rect(2, 2, 20, 20), std::to_string(win.x) + "," + std::to_string(win.y) + ","
-            + std::to_string(win.width) + "x" + std::to_string(win.height));
-    // 掩膜贴左边界：x0 夹到 0（不许越界：OpenCV 的 ROI 越界是崩，不是补黑）
-    cv::Mat edge = cv::Mat::zeros(16, 16, CV_8UC1);
-    edge(cv::Rect(0, 0, 2, 2)).setTo(255);
-    c.chk("裁剪窗口：掩膜贴画面边界时夹回来（(0,0,2,2) → (0,0,10,10)，不是 (−8,−8,…)）",
-        cropWindow(edge, cv::Size(16, 16)) == cv::Rect(0, 0, 10, 10));
-    c.chk("空掩膜出图 = 抛（没有掩膜就没有「这块是区域」，压暗整幅是冒充判据图的灰图）",
-        throwsStd([&] { (void)cropWindow(cv::Mat(), cv::Size(16, 16)); }));
-    // 压暗方向（🔴 阳性锚点：反了就变成「把要看的那块压暗」，图上看着更像噪声而指标没意见）
-    cv::Mat bgr(64, 64, CV_8UC3, cv::Scalar(200, 200, 200));
-    const cv::Mat dimmed = dimOutsideMask(bgr, mask, kCropOutsideFactor);
-    c.chk("压暗：区域内原亮度不动（200），区域外压到 25%（200→50）",
-        dimmed.at<cv::Vec3b>(11, 11)[0] == 200 && dimmed.at<cv::Vec3b>(0, 0)[0] == 50,
-        std::to_string(dimmed.at<cv::Vec3b>(0, 0)[0]));
-    cv::Mat flipped;
-    cv::bitwise_not(mask, flipped);
-    const cv::Mat dimmedFlip = dimOutsideMask(bgr, flipped, kCropOutsideFactor);
-    c.chk("同一张图给**反掩膜** ⟹ 区域内变 50、区域外仍 200（方向反了会红，而不是看着都像噪声）",
-        dimmedFlip.at<cv::Vec3b>(11, 11)[0] == 50 && dimmedFlip.at<cv::Vec3b>(0, 0)[0] == 200);
-    c.chk("区域外系数 >1 = 抛（那是把区域外**提亮**，另一种图）",
-        throwsStd([&] { (void)dimOutsideMask(bgr, mask, 1.5); }));
-    const cv::Mat big = upscaleNearest(dimmed(cv::Rect(0, 0, 4, 4)));
-    c.chk("放大 = 2× 最近邻（4×4 → 8×8 且值原样，不插值 = 不造出图里没有的过渡）",
-        big.rows == 8 && big.cols == 8 && big.at<cv::Vec3b>(7, 7)[0] == 50);
-    c.chk("图名 = <arm>_<cam>_dolly<slot 两位>_<region>_<band>_x2.png",
-        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far))
-            == "N2_A_dolly16_pavement_wet_far_x2.png",
-        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far)));
-    std::string why;
-    const std::vector<int> slots = parseCropSlots("24,0,16,0", why);
-    c.chk("--crop-rows 解析：乱序 + 重复 → 升序去重（24,0,16,0 → 0,16,24）且不出声",
-        why.empty() && slots == std::vector<int> { 0, 16, 24 }, why);
-    c.chk("--crop-rows 空串 = 「不出图」这个合法状态（空清单 + 不出声），不是非法",
-        parseCropSlots("", why).empty() && why.empty());
-    c.chk("--crop-rows 写坏（空段 / 负号）= 拒跑并出声（静默少一个位置 = 图名单进 JSON 却是缺的）",
-        parseCropSlots("0,,16", why).empty() && !why.empty()
-            && parseCropSlots("0,-1", why).empty() && !why.empty(),
-        why);
-}
-
 /// 造一行（只填选行要吃的字段）。
 MotionRegionRow cropRow(uint16_t id, const char* name, Band band, double share, bool below,
     double lag, double dcr, int64_t ff)
@@ -506,6 +457,31 @@ std::vector<MotionRegionRow> cropTable(int64_t ffId6)
     };
 }
 
+
+// ── 位姿对 = 滞后那一族图的原料来源。`farthestRoundTripPair` 住在 `region_motion.cpp`，
+// 所以这条钉在**表**这一侧；画法那一侧（相减 / 量程 / 色带 / 命名）在 `selftest_region_crops.cpp`。
+void checkRoundTripPair(Checker& c)
+{
+    // 位姿对 = 两条腿都出现过的**最大**档位（hops=2 的阶梯 {0,1,2,1,0} ⟹ 档 1 = slot 1 与 3；
+    // 峰值档 2 只在进场出现一次，没有对家）
+    const std::vector<MotionRow> r2 = motionRows(2);
+    const auto pair2 = farthestRoundTripPair(r2);
+    c.chk("滞后图位姿对 = 两条腿都出现过的最大档位（hops=2 ⟹ 档 1 = slot 1(进) 与 3(出)，不是峰值档 2）",
+        pair2.first == 1 && pair2.second == 3,
+        std::to_string(pair2.first) + "/" + std::to_string(pair2.second));
+    const auto pair16 = farthestRoundTripPair(motionRows(16));
+    c.chk("同一规则在 hops=16（本批实跑的阶梯）上给出档 15 = slot 15(进) 与 17(出) ⟹ 图与表的"
+          "「同位姿」定义逐字一致",
+        pair16.first == 15 && pair16.second == 17,
+        std::to_string(pair16.first) + "/" + std::to_string(pair16.second));
+    std::vector<MotionRow> onlyIn;
+    for (int i = 0; i <= 3; ++i)
+        onlyIn.push_back(motionRow(i, i, false));
+    const auto none = farthestRoundTripPair(onlyIn);
+    c.chk("只跑了进场（没有出场腿）⟹ 位姿对无从定义（−1/−1），而不是拿两个进场行凑一对",
+        none.first == -1 && none.second == -1);
+}
+
 void checkCropSelection(Checker& c)
 {
     const std::vector<MotionRegionRow> t = cropTable(999);
@@ -533,72 +509,6 @@ void checkCropSelection(Checker& c)
 }
 
 
-// ── 滞后差值图（`lag` 唯一能被肉眼核对的形态）：位姿对 + 线性域相减 + 固定量程 ──
-//
-// 为什么要有这类图：`lag` 的定义是「同一位姿、进场那张 vs 出场那张」的差，**单帧图里不存在**
-// 这个东西。所以肉眼能核对的只有噪点（火点列）与糊（DCR 列），滞后列此前只能靠读数。
-
-void checkLagDiffOps(Checker& c)
-{
-    // 位姿对 = 两条腿都出现过的**最大**档位（hops=2 的阶梯 {0,1,2,1,0} ⟹ 档 1 = slot 1 与 3；
-    // 峰值档 2 只在进场出现一次，没有对家）
-    const std::vector<MotionRow> r2 = motionRows(2);
-    const auto pair2 = farthestRoundTripPair(r2);
-    c.chk("滞后图位姿对 = 两条腿都出现过的最大档位（hops=2 ⟹ 档 1 = slot 1(进) 与 3(出)，不是峰值档 2）",
-        pair2.first == 1 && pair2.second == 3,
-        std::to_string(pair2.first) + "/" + std::to_string(pair2.second));
-    const auto pair16 = farthestRoundTripPair(motionRows(16));
-    c.chk("同一规则在 hops=16（本批实跑的阶梯）上给出档 15 = slot 15(进) 与 17(出) ⟹ 图与表的"
-          "「同位姿」定义逐字一致",
-        pair16.first == 15 && pair16.second == 17,
-        std::to_string(pair16.first) + "/" + std::to_string(pair16.second));
-    std::vector<MotionRow> onlyIn;
-    for (int i = 0; i <= 3; ++i)
-        onlyIn.push_back(motionRow(i, i, false));
-    const auto none = farthestRoundTripPair(onlyIn);
-    c.chk("只跑了进场（没有出场腿）⟹ 位姿对无从定义（−1/−1），而不是拿两个进场行凑一对",
-        none.first == -1 && none.second == -1);
-    // 线性域相减（🔴 不许用 PNG：两套映射之差实测 68 LSB，而同位姿往返残差 0.12 LSB）
-    cv::Mat a(4, 4, CV_32FC1, cv::Scalar(0.1f));
-    cv::Mat b(4, 4, CV_32FC1, cv::Scalar(0.075f));
-    const cv::Mat d = absDiffLinear(a, b);
-    c.chk("|出场 − 进场| 在线性域算（0.1 − 0.075 = 0.025，CV_32FC1），尺寸对不上 = 抛",
-        d.depth() == CV_32F && std::abs(d.at<float>(2, 2) - 0.025f) < 1e-8f
-            && throwsStd([&] { (void)absDiffLinear(a, cv::Mat(5, 4, CV_32FC1, cv::Scalar(0.f))); }),
-        std::to_string(d.at<float>(0, 0)));
-    c.chk("差值图喂字节域（CV_64FC1）= 抛：那说明相减的两端不是同一个来源",
-        throwsStd([&] {
-            (void)absDiffLinear(cv::Mat(4, 4, CV_64FC1), cv::Mat(4, 4, CV_64FC1));
-        }));
-    // 固定量程（自适应 = 每张图一把尺子，跨图比亮暗就没意义）
-    cv::Mat v(2, 2, CV_32FC1);
-    v.at<float>(0, 0) = 0.0f;
-    v.at<float>(0, 1) = static_cast<float>(kLagDiffFullScaleLinear);
-    v.at<float>(1, 0) = static_cast<float>(kLagDiffFullScaleLinear / kLagDiffAmplify);
-    v.at<float>(1, 1) = static_cast<float>(kLagDiffFullScaleLinear * 100.0);
-    const cv::Mat gray = grayFromLinear(v, kLagDiffFullScaleLinear);
-    c.chk("灰度映射 = 固定满量程（0 → 0、满量程 → 255、超量程 → 削到 255、量程的 1/10 → 25）",
-        gray.type() == CV_8UC1 && gray.at<uint8_t>(0, 0) == 0 && gray.at<uint8_t>(0, 1) == 255
-            && gray.at<uint8_t>(1, 1) == 255 && gray.at<uint8_t>(1, 0) == 26,
-        std::to_string(gray.at<uint8_t>(1, 0)));
-    c.chk("满量程非正数 = 抛（自适应量程就是本层禁止的那件事）",
-        throwsStd([&] { (void)grayFromLinear(v, 0.0); })
-            && throwsStd([&] { (void)grayFromLinear(v, -1.0); }));
-    // 掩膜内的 |Δ| 统计（喂给表用的同一把描述统计）
-    cv::Mat src(4, 4, CV_32FC1, cv::Scalar(0.02f));
-    src.at<float>(0, 0) = std::numeric_limits<float>::quiet_NaN();
-    cv::Mat mask = cv::Mat::zeros(4, 4, CV_8UC1);
-    mask(cv::Rect(0, 0, 2, 2)).setTo(255);
-    const std::vector<double> vals = maskedFiniteValues(src, mask);
-    c.chk("掩膜内取值只收掩膜内、且非有限剔除并如实（4 格里 1 格是 NaN ⟹ 3 个样本）",
-        vals.size() == 3, std::to_string(vals.size()));
-    c.chk("滞后图命名（不带 slot：它属于位姿对而不是一行）与 ×10 变体只差 `_x10`",
-        motionLagDiffName("N0", "A", "pavement_wet", bandName(Band::Near), false)
-                == "N0_A_lagdiff_pavement_wet_near_x2.png"
-            && motionLagDiffName("N0", "A", "pavement_wet", bandName(Band::Near), true)
-                == "N0_A_lagdiff_pavement_wet_near_x10_x2.png",
-        motionLagDiffName("N0", "A", "pavement_wet", bandName(Band::Near), true));
-}
 
 }  // namespace
 
@@ -610,9 +520,8 @@ void checkRegionMotionAll(Checker& c)
     checkMotionCellsQuality(c);
     checkMotionCellsGuards(c);
     checkMotionJson(c);
-    checkCropDrawing(c);
     checkCropSelection(c);
-    checkLagDiffOps(c);
+    checkRoundTripPair(c);
 }
 
 }  // namespace RGL::imgqa

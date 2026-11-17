@@ -396,6 +396,41 @@ std::vector<MotionFloorRow> readFloorRows(const json& j, const std::string& who)
  * 版本必须是 2：version 1 = **旧口径**（滞后比在 8-bit 字节域）出的表，它的 lag 与现在的线性域
  * lag 不是同一个量纲，拿它当门 = 用一个别的单位的数去挡分母。
  */
+/**
+ * 读 `--capture --delivery-shot` 落的 `<arm>/delivery/delivery.json`（交付外观那一帧的回执）。
+ * 不在场 = 返回空路径（出图侧据此在清单里写 `whyNot`，而不是静默少一族图）。
+ * 帧号读的是 `anchor_frame` = `/shotburst` 的**绝对锚点**（闸门兑现 ⟹ 落帧就是它），
+ * 🔴 不是 `frame<N>/manifest.json` 里那个落帧：判据附件要等这次 burst 烧掉的十来帧才结算，
+ * 两个帧号说的是两件事，混谈就等于给交付图编了一个它没有的帧号。
+ */
+struct DeliveryShot {
+    fs::path file;
+    int64_t frame = -1;
+    std::string note;
+};
+
+DeliveryShot loadDeliveryShot(const fs::path& armRoot)
+{
+    DeliveryShot shot;
+    const fs::path rec = armRoot / "delivery" / "delivery.json";
+    std::ifstream in(rec, std::ios::binary);
+    if (!in)
+        return shot;
+    json j;
+    try {
+        j = json::parse(in);
+    } catch (const std::exception& e) {
+        fail("读 " + rec.string() + " 失败（" + e.what()
+             + "）：交付外观的回执坏了就出不了 beauty 图，别拿别的帧凑");
+    }
+    shot.file = j.value("file", std::string());
+    shot.frame = j.value("anchor_frame", -1);
+    shot.note = j.value("note", std::string());
+    if (shot.file.empty() || !fs::exists(shot.file))
+        fail(rec.string() + " 记着交付外观在 " + shot.file.string() + "，而它不在");
+    return shot;
+}
+
 FloorTable loadFloorTable(const fs::path& path, const Caliber& cal)
 {
     std::ifstream in(path, std::ios::binary);
@@ -537,7 +572,11 @@ int runRegionsMotionMeasure(const Args& args)
             cs.rows = rows;
             cs.ledger = ledger.rows;
             cs.slots = cropSlots;
-            cs.cropDir = fs::path(armRoot) / "dollycrops";
+            // 图落哪：默认 `<arm>/dollycrops`。**地板臂要出同一套图时必须换目录**
+            // （`--crop-dir`）：地板臂的差分图与主阶梯的差分图同名（同区域同带同量程档），
+            // 落进同一目录就互相覆盖 —— 而这两张并排看正是「变化比自身抖动大几倍」的唯一读法。
+            const std::string cropDirArg = regionPathUnderRoot(args.get("--crop-dir"));
+            cs.cropDir = cropDirArg.empty() ? fs::path(armRoot) / "dollycrops" : fs::path(cropDirArg);
             cs.listPath = jsonPath.parent_path()
                 / ("frame" + std::to_string(staticFrame) + "_motion_crops.json");
             // 图名里的臂名 = 臂目录的**上一级**目录名（`<sweep>/N0/A` → `N0`），机位 = 标签 tag。
@@ -553,8 +592,13 @@ int runRegionsMotionMeasure(const Args& args)
                     / labels.tag / "dollycrops";
                 cs.startRowReference = ref.string() + "/（同机位 N0 臂的 dolly00_* 那一批）";
             }
+            const DeliveryShot delivery = loadDeliveryShot(armRoot);
+            cs.beautyPng = delivery.file;
+            cs.beautyFrame = delivery.frame;
+            cs.beautyNote = delivery.note;
             const std::vector<MotionCropFile> crops = writeMotionCrops(cs);
-            std::printf("    裁剪图 %zu 张 → %s ｜ 清单（含每区域窗口）→ %s\n",
+            std::printf("    裁剪图 %zu 张（单帧）+ 差分/三联/交付外观（见清单 lagDiff / beauty 段）"
+                        " → %s ｜ 清单（含每区域窗口与逐张量程）→ %s\n",
                 crops.size(), cs.cropDir.string().c_str(), cs.listPath.string().c_str());
         }
     } catch (const UsageError& e) {

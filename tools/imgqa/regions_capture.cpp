@@ -29,7 +29,15 @@
 //      ⚠ 为什么值得较真：`rtgi_trace` 的样本序列 = `frameIndex * kRaysPerPixel + slot` 的纯函数
 //      （帧号 = 采样相位），而 `frame64` vs `frame256` 这两格要的是**历史深度**之差；落帧漂到
 //      几百帧以外就把「短历史 vs 长历史」读成「长历史 vs 更长历史」。
-//   3. **附件按 manifest 的名字认，不按位置猜**（`readFrameManifest` / `frameAttachment`，与
+//   3. **`--delivery-shot <帧号>`：在同一个进程里、同一个锚点上补采一张交付外观 PNG**（`/shotburst`
+//      无附件 = 用户真正看到的画面，而不是任何一枚 debug 附件）。判「糊不糊 / 噪不噪」需要它：
+//      区域裁剪图此前只吃 `raw_rtgi_diffuse_full.png`（GI 附件的 log2 可视化），那是一张**去噪中间
+//      面**，拿它判最终画面的观感，用户实跑的反馈就是「看不出好不好」。
+//      时序：该帧的采集顺序 = 「先 `shotBurstAt` 钉死锚点出交付图 → 再发 `/readback`」，两者同属
+//      这一次静态收敛。⚠ 但交付图落在**锚点帧**（闸门兑现），附件落在 manifest 的实况帧（burst
+//      自己要烧 ~10 帧）⟹ 两个帧号分别进 `delivery/delivery.json` 与 `frame<N>/manifest.json`，
+//      本文件不许把它们说成同一帧。
+//   4. **附件按 manifest 的名字认，不按位置猜**（`readFrameManifest` / `frameAttachment`，与
 //      `--labels` 共用同一份读法）。六件**必须齐**：缺哪一枚就点名它，并说清它依赖哪枚门。
 //
 // ## 缝
@@ -48,6 +56,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "imgqa.h"
 #include "readback.h"  // ReadbackBundle（imgqa.h 只前置声明；回包类型住定义处）
@@ -100,6 +110,28 @@ void waitNearFrame(Engine& eng, uint32_t target)
         eng.advanceToFrame(waitTo);
 }
 
+/**
+ * `--delivery-shot`：在**绝对帧号** `anchor` 上出一张交付外观 PNG（无附件 = 走引擎正常的
+ * `/shotburst` 截图路）。返回落盘路径；`anchor == 0` = 没要这一张（返回空路径，不发请求）。
+ * 锚点的三道闸门全在 `Engine::shotBurstAt` 里（预检 / 409 / 回显自证），本函数不绕过。
+ */
+fs::path captureDeliveryShot(Engine& eng, const fs::path& dir, uint32_t anchor)
+{
+    if (anchor == 0u)
+        return {};
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec)
+        throw std::runtime_error("建交付外观目录失败: " + dir.string() + "（" + ec.message() + "）");
+    const auto files = eng.shotBurstAt(dir.string(), 1, anchor, "bt_", "");
+    if (files.size() != 1)
+        throw std::runtime_error("--delivery-shot：/shotburst 没交回交付帧（请求锚点 "
+            + std::to_string(anchor) + "）");
+    std::printf("    delivery  → 锚点第 %llu 帧（无附件 = 交付外观）→ %s\n",
+        static_cast<unsigned long long>(anchor), files.at(0).c_str());
+    return files.at(0);
+}
+
 /// 采一帧：反复发 `/readback` 直到结算帧 ≥ 目标，再做落帧守卫与六件附件对账。
 /// @return 引擎回显的落帧
 uint32_t captureOneFrame(Engine& eng, const fs::path& dir, uint32_t target)
@@ -142,11 +174,69 @@ uint32_t captureOneFrame(Engine& eng, const fs::path& dir, uint32_t target)
     return bundle.frame;
 }
 
+/**
+ * 交付外观那一格的**回执**（`<arm>/delivery/delivery.json`）：帧号、文件、以及"两个帧号不是一回事"
+ * 的那句提醒。为什么单拎出来：它与附件目录是两个产物（附件没了 = 没有数；回执没了 = 数还在、
+ * 只是没有那张给人看的图），而且出表侧读的就是它 —— 没有这个文件，`--labels` 那一条腿就只能写
+ * `beauty.whyNot`，写不出图。
+ */
+void writeDeliveryReceipt(const fs::path& poseDir, const std::string& tag, uint32_t deliveryFrame,
+    const fs::path& file, const std::vector<uint32_t>& frames)
+{
+    nlohmann::json rec { { "version", 1 }, { "kind", "regions-delivery-shot" }, { "tag", tag },
+        { "anchor_frame", deliveryFrame }, { "file", file.string() },
+        { "attachmentFrames", nlohmann::json::array() } };
+    for (const uint32_t f : frames)
+        rec["attachmentFrames"].push_back(f);
+    rec["note"] = "交付外观落在 anchor_frame（/shotburst 的绝对锚 = 闸门兑现），"
+        "而判据附件落在 frame<N>/manifest.json 的 frame（/readback 没有闸门，落帧是实况值、"
+        "且要等这次 burst 烧掉的 ~10 帧）—— 两个帧号各说各的，读图时别当同一帧";
+    const fs::path path = poseDir / "delivery" / "delivery.json";
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out)
+        throw std::runtime_error("写交付外观回执失败: " + path.string());
+    out << rec.dump(2) << "\n";
+    if (!out)
+        throw std::runtime_error("写交付外观回执行中途失败: " + path.string());
+}
+
+/// 一个引擎进程里的全部采集：逐帧（必要时先钉交付锚点）→ 附件 → 回执。
+/// 拆出来是为了让 `runRegionsCapture` 只管「profile + 台账 + 退出码」这一层（认知复杂度护栏）。
+void captureArmFrames(Engine& eng, const fs::path& poseDir, const std::string& tag,
+    const std::vector<uint32_t>& frames, uint32_t deliveryFrame, std::string& log)
+{
+    fs::path deliveryFile;
+    for (const uint32_t f : frames) {
+        // 同一帧上先钉锚点出交付图、再发 /readback（顺序反了锚点就已被 readback 的等待推过）
+        if (deliveryFrame == f && deliveryFile.empty())
+            deliveryFile = captureDeliveryShot(eng, poseDir / "delivery", f);
+        const uint32_t landed = captureOneFrame(eng, poseDir / ("frame" + std::to_string(f)), f);
+        log += "  frame" + std::to_string(f) + " -> landed " + std::to_string(landed) + "\n";
+    }
+    if (deliveryFrame == 0u)
+        return;
+    if (deliveryFile.empty()) {
+        std::string want;
+        for (const uint32_t f : frames)
+            want += (want.empty() ? "" : ",") + std::to_string(f);
+        throw std::runtime_error("--delivery-shot 给了帧号 " + std::to_string(deliveryFrame)
+            + "，但它不在 --frames（" + want
+            + "）里 ⟹ 没有那一次收敛可以挂这张交付图。要么把帧号加进 --frames，要么别要这张图");
+    }
+    writeDeliveryReceipt(poseDir, tag, deliveryFrame, deliveryFile, frames);
+    log += "  delivery shot -> anchor " + std::to_string(deliveryFrame) + " "
+        + deliveryFile.string() + "\n";
+}
+
 }  // namespace
 
 int runRegionsCapture(const Args& args, const RegionPose& pose, const std::string& configDir)
 {
     const std::vector<uint32_t> frames = parseFrameList(args.get("--frames"));
+    const double deliveryWant = args.number("--delivery-shot");
+    if (deliveryWant < 0.0 || deliveryWant > 1e9)
+        throw std::runtime_error("--delivery-shot 得是 ≥0 的帧号（0 = 不采）");
+    const uint32_t deliveryFrame = static_cast<uint32_t>(deliveryWant);
     std::string tag = args.get("--tag");
     if (tag.empty())
         tag = pose.tagHint;
@@ -196,11 +286,7 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
         requireEchoedPose(eng.setCameraEcho(
             Engine::Camera { pose.position, pose.target, pose.fovDegrees }), pose,
             "regions --capture");
-        for (const uint32_t f : frames) {
-            const fs::path dir = poseDir / ("frame" + std::to_string(f));
-            const uint32_t landed = captureOneFrame(eng, dir, f);
-            log += "  frame" + std::to_string(f) + " -> landed " + std::to_string(landed) + "\n";
-        }
+        captureArmFrames(eng, poseDir, tag, frames, deliveryFrame, log);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "  [采集失败] %s\n", e.what());
         log += std::string("  FAILED: ") + e.what() + "\n";

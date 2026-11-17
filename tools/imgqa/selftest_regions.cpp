@@ -634,6 +634,7 @@ void checkRegionsAll(Checker& c)
     checkRegionGeomAll(c);
     checkRegionTableAll(c);
     checkRegionMotionAll(c);
+    checkRegionCropsAll(c);  // 画法本体（上一批的差分图被用户否掉，此后画法也要有机器判据）
     checkRegionsFieldHoist(c);
 }
 

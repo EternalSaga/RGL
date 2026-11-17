@@ -70,6 +70,12 @@ struct MotionCropSpec {
     /// 指针而不是值：出表侧已经为算表读好了这 33 张，这里再读一遍就是白拷 250 MB，
     /// 而且「两份 luma」正是要避免的第二个来源。null = 不出 lagdiff（并如实写进清单）。
     const std::vector<cv::Mat>* linear = nullptr;
+    /// 交付外观图（`/shotburst` **无附件**那张 = 用户真正看到的画面）。空路径 = 不出这一族，
+    /// 并在清单里写 `whyNot`（不静默少出）。来源 = `--capture --delivery-shot` 落的
+    /// `<arm>/delivery/delivery.json`；帧号是引擎回显的**实况值**，不是请求值。
+    std::filesystem::path beautyPng;
+    int64_t beautyFrame = -1;
+    std::string beautyNote;  ///< 这一张的帧号口径（进清单，读图的人据此知道它是哪一帧）
 };
 
 /// 出图 + 落清单。@return 落盘的图清单（顺序 = slot 升序 → 表行序）。

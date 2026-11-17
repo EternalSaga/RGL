@@ -374,6 +374,13 @@ add_executable(imgqa
     # 出现两次」上；两族断言挤在一枚 TU 里时（实测 740 代码行 > 500），改一条腿要翻另一条腿的
     # fixture。生产代码侧同一条缝 = `region_table.*` ↔ `region_motion.*`。
     selftest_region_motion.cpp
+    # `regions` 动态腿的**画法本体**（`region_crops.*`：窗口 / 压暗 / 差分与量程 / 色带与色标 /
+    # 三联拼图 / 图名）。另立一枚 TU 的缝 = **被测对象**：读数改了只有 `selftest_region_motion.cpp`
+    # 该红，换一档量程（分位 vs max）或换一条色带只有这里该红；两族挤在一枚 TU 里时实测 589 代码行
+    # > 500，改一条腿要翻另一条腿的 fixture。生产代码侧同一条缝 = `region_crops.*` ↔
+    # `region_motion.*`（图名单 `selectMotionCropRows` 与位姿对 `farthestRoundTripPair` 都住在后者，
+    # 所以那两条判据留在原 TU，没跟过来）。
+    selftest_region_crops.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
