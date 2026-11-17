@@ -1996,9 +1996,6 @@ TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、�
 		// 选本键是因为默认是 **true**：默认 false 的键上「回落」与「读成 false」不可分，测不出东西。
 		struct { const char* tag; const char* value; } bad[] = {
 			{"str", R"("yes")"}, {"one", "1"}, {"zero", "0"}, {"tab", "{ true }"},
-			// 值写成一个**拼错的标识符**：Lua 里那是未定义全局 = nil ⟹ 键在但值是 nil。
-			// 这条最贴近真实笔误（`rebase = flase`），而未知键护栏看不见它（键名是对的）。
-			{"nilglobal", "flase"},
 		};
 		for (const auto& b : bad) {
 			INFO("tag = " << b.tag);
@@ -2008,6 +2005,16 @@ TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、�
 			REQUIRE(r.has_value());                     // 不报错 = 本条的一半
 			CHECK(r->coordinateRebase == true);         // 保默认 = 另一半
 		}
+	}
+	{  // 🔴 拼错的标识符 = **装载错误**（lua_cpp 严格全局，ADR-0011 的 embedding 侧）。
+		// 旧行为：`flase` 读成未定义全局 = nil ⟹ 键在但值是 nil ⟹ 保默认，笔误静默通过。
+		// 现在 embedding 与 CLI 同档严格：未声明全局的**读**也是解析错误，消息带文件:行。
+		// 这比"值类型不符"更好：`rebase = flase` 是笔误，不是刻意给一个非布尔值。
+		TempLua f("rt_coord_typo_global", "return { coordinate = { rebase = flase } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(!r.has_value());
+		CHECK(r.error().message.find("flase") != std::string::npos);
+		CHECK(r.error().message.find("not declared") != std::string::npos);
 	}
 	// 🔴 未知键仍被拦（任务点名的那条）：coordinate 块被键表声明了点分前缀 ⟹ collectPresentKeys
 	// 下钻一层，块内拼错的子键以 `coordinate.子键` 精确成员判据出声（债-129 第三刀口径）。

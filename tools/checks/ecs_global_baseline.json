@@ -1,8 +1,7 @@
 {
-  "_comment": "ECS 全局可变状态棘轮基线（§9 R-EC4：rgl/*.cppm 列 0 的 namespace 作用域可变变量条数，按文件记）。存量 = profiler 帧累加器（非场景状态）+ physics_script 的 FFI 宿主上下文（lua_cpp 的 extern 是裸函数指针、没有 userdata；该指针只指向 physics_script 的宿主对象，不是场景构成/状态，单线程；等 lua_cpp 支持 extern context 后连同这条基线一起删，需求见 third_party/lua_cpp/docs/需求-宿主回调与-extern-context.md）。只准降不准升：新增一条 = 有人在拿全局变量携带状态，处置是搬进 registry context/函数参数/类成员，不是来这里登记额度。确实清掉一批后用 `python3 tools/checks/main.py --update-ecs-global-baseline` 收账。判据与盲区 → docs/风格检查规则.md §9。",
-  "total": 2,
+  "_comment": "ECS 全局可变状态棘轮基线（§9 R-EC4：rgl/*.cppm 列 0 的 namespace 作用域可变变量条数，按文件记）。存量 = profiler 帧累加器（非场景状态）。只准降不准升：新增一条 = 有人在拿全局变量携带状态，处置是搬进 registry context/函数参数/类成员，不是来这里登记额度。确实清掉一批后用 `python3 tools/checks/main.py --update-ecs-global-baseline` 收账。判据与盲区 → docs/风格检查规则.md §9。",
+  "total": 1,
   "files": {
-    "rgl/base/profiler.cppm": 1,
-    "rgl/scene/physics_script_impl.cppm": 1
+    "rgl/base/profiler.cppm": 1
   }
 }

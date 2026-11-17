@@ -288,10 +288,10 @@ void physicsInputSystem(entt::registry& rg) {
 }
 
 /**
- * 有脚本时的一帧：脚本编排（读 action 全局、调 FFI 批量 kernel）→ step → 位姿回写。
+ * 有脚本时的一帧：脚本编排（吃 action 实参、调 FFI 批量 kernel）→ step → 位姿回写。
  *
- * 脚本在 step **之前**跑（冲量/传送作用于本帧求解）；action 标志由 C++ 传进脚本全局，
- * 脚本消费后由本函数清空（无论脚本成功与否——避免失败帧把按键状态粘到下一帧）。
+ * 脚本在 step **之前**跑（冲量/传送作用于本帧求解）；action 标志作为**类型化实参**传给
+ * `on_frame`，脚本消费后由本函数清空（无论脚本成功与否——避免失败帧把按键状态粘到下一帧）。
  * @return true = 本帧由脚本接管；false = 没有脚本（调用方走 C++ 内置 F/G/R 路径）
  */
 bool runPhysicsScript(entt::registry& rg, PhysicsWorld& world, float dtSeconds) {

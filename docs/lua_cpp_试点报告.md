@@ -32,7 +32,7 @@
 | **imgqa CLI 表** | 21 个 TU、2308 行，纯数据（子命令/flag/默认值/help） | 高，但 `-h`/`args` 输出要逐字节对账 | 下一候选（预计再省 ~14.5 秒 CPU） |
 | **imgqa 判据阈值** | 散在各命令的 `constexpr`，与实测读数绑定 | 中：能外置，但「阈值 + 理由 + 变异判据」要一起搬，不能只搬数 | 暂缓，先定 schema |
 | **单元测试** | 124 个 TU、517587 断言，运行仅 ~2 秒 | 纯数学/数据表类可迁；entt/JSON/设备类要 C++ 场景适配器 | `tests/test_ddgi_volume.cppm` 是干净的首发候选（24 例、纯 CPU、~2 秒 TU） |
-| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/lua_config.cppm`）；procedural preset 已是 Lua 数据 | 配置读取已就位；脚本 system 还缺「C++→Lua 回调/事件」 | **不硬上**；先做数据档，再等脚本层需求 |
+| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/lua_config.cppm`）；procedural preset 已是 Lua 数据；`physics_script` 是首个 typed FFI + 宿主回调消费者 | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位 | 阶梯 5（热重载 / 指令预算）仍未做；不要为「测 FFI」硬造消费者 |
 | **gate lint 规则表** | `rgl/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
 | **imgqa selftest** | 1234 条断言、多个 TU | 中：适合把**数据表**外置，不适合把 `cv::Mat` 合成场景搬进 Lua | 与 CLI 表同批评估 |
 
@@ -136,8 +136,11 @@
    适配器本身可测，再谈迁移。
 4. **imgqa 阈值数据化**：等 schema 定案；不要把「实测读数」和「判据阈值」混成一份可以随手改的
    配置——那会把变异判据的推导变成注释。
-5. **rgl 核心动态面**：配置层已经吃 lua_cpp；脚本 system 的缺口是「C++→Lua 回调/事件」，
-   lua_cpp 当前明确不做事件通道（ADR-0015），所以这不是「搬个数据档」能解决的，等真实消费者。
+5. **rgl 核心动态面**：配置层已经吃 lua_cpp；脚本 system 的「C++→Lua 回调/事件」缺口
+   **已于 2026-11-17 补齐**（lua_cpp 的 `LuaFunction` / `State::call` / extern context，第一消费者
+   = `physics_script`：装载期取入口函数句柄、每帧类型化实参调用、`g_context` 删除、脚本改成
+   严格全局 + `return { … }` 形态）。剩下的阶梯 5 缺口不是回调，而是**热重载（帧边界换入 +
+   旧句柄作废）+ 每帧指令预算**——需求见 `docs/脚本长期规划.md` §1 第 3 条。
 
 ## 6. 复现
 

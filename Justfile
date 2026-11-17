@@ -275,11 +275,34 @@ tools-check:
     @cmake --build {{ BUILD }} --target imgqa
     @{{ BUILD }}/tools/imgqa/imgqa selftest
     @cmake --build {{ BUILD }} --target meshlet_pack
+    @just lua-stub-check
 
 # 工具层全套 = 上面的自检 + 一遍非严格 checks（改完 tools/ 用这条；收尾验收用 just gates）
 build-tools:
     just tools-check
     just checks
+
+# ── Lua 骨架生成（lua_cpp `third_party/lua_cpp/tools/ffi/apigen.py`）──────────────────────────────
+# 两个来源、职责不重叠（lua_cpp 的 apigen 设计）：
+#   * 语义（脚本名/arity/返回值/可失败/所有权/has_context）= **运行时契约清单**
+#     （`build/tools/ffi_contract_dump --dump-contract`；注册表是唯一真相源）；
+#   * 参数名 = C++ AST（`tools/physics_script_api.hpp`；函数指针类型里没有名字）。
+# 生成物 `tools/lua/physics_demo_api.lua` 是 `---@meta` stub（编辑器补全 / 人读；
+# 引擎不加载它）。`sig_dump` 由 lua_cpp 子目录在 libclang 可见时构建；拷到
+# `build/` 是让生成物 banner 里的路径保持机器无关（apigen 原样打印 --producer）。
+#   just lua-stub         重新生成（改了 FFI 注册点或 api 头之后）
+#   just lua-stub-check   重新生成并逐字节比对（进 tools-check = 进 gates）
+lua-stub:
+    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out tools/lua/physics_demo_api.lua
+
+lua-stub-check:
+    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out {{ BUILD }}/physics_demo_api.gen.lua
+    @diff -u tools/lua/physics_demo_api.lua {{ BUILD }}/physics_demo_api.gen.lua || { echo "🔴 Lua stub 与运行时契约/AST 不一致（跑 just lua-stub 重新生成）"; exit 1; }
+    @echo "[lua-stub] 生成物与运行时契约清单 + C++ AST 一致"
 
 # 变异工装（Boost.DLL 插件路径，2026-11-15 从 mut_boost_spike 搬进仓库）：改一处 C++ →
 # 只重编插件那一个 TU → 秒级出「哪条断言为哪个变异变红」。为什么这条回路成立、它快在哪

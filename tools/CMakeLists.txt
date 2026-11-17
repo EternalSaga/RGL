@@ -82,6 +82,13 @@ if(RGL_NRD)
     target_compile_options(nrd_probe PRIVATE -w)
 endif()
 
+# ffi_contract_dump：脚本 FFI 契约清单导出器（lua_cpp apigen 的 producer）。
+# 只被 `just lua-stub` 调用（EXCLUDE_FROM_ALL 继承本目录）；需要 rlscene 的
+# `physics_script` 模块。顺序说明：本目录在 rgl/ 之前 add_subdirectory，CMake 在
+# generate 期解析普通名字的目标引用，所以这里写 `rlscene` 能连上后定义的目标。
+add_executable(ffi_contract_dump ffi_contract_dump.cpp)
+target_link_libraries(ffi_contract_dump PRIVATE rlscene rlstd)
+
 # imgqa：区域归因图像判据工具箱（EXCLUDE_FROM_ALL 继承本目录；just imgqa 显式构建）
 add_subdirectory(imgqa)
 # meshlet_pack：离线簇化打包器（簇化轴 ★0-a；EXCLUDE_FROM_ALL 继承本目录，

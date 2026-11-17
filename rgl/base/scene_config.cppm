@@ -133,9 +133,11 @@ export struct SceneConfig {
 	/**
 	 * 刚体物理脚本路径（`scene.lua` 顶层 `physics.script`；空 = 不跑脚本）。
 	 *
-	 * 脚本由 `physics_script` 模块用 lua_cpp 的 `embed::State` 装载；`on_start()` 在启动期
-	 * 跑一次，`on_frame()` 每帧跑一次（固定步长。脚本通过 FFI 调 C++ 批量 kernel，不逐实体
-	 * 跨界）。路径与其它运行期资源同惯例 = **CWD 相对**（引擎 CWD = build/rgl/），数据档由
+	 * 脚本由 `physics_script` 模块用 lua_cpp 的 `embed::State` 装载：入口表里的
+	 * `on_start` / `on_frame` 各取一个 `LuaFunction` 句柄，启动期调一次 `on_start`，
+	 * 每帧调 `on_frame(action_throw, action_push, action_reset, frame, dt)`（固定步长，
+	 * 类型化实参）。脚本通过 FFI 调 C++ 批量 kernel，不逐实体跨界。路径与其它运行期资源
+	 * 同惯例 = **CWD 相对**（引擎 CWD = build/rgl/），数据档由
 	 * `cmake/RglRuntimeAssets.cmake` 拷到 `build/rgl/data/`。缺文件 = 启动期抛（不静默降级：
 	 * 配置点名了脚本却没跑 = 「配置写了、没人读」的假绿形态）。
 	 */

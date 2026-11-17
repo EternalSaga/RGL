@@ -6,9 +6,10 @@ module;
  *
  * ## 它做什么
  *
- * - **装载**一份 Lua 脚本（`scene.lua` 的 `physics.script`），`on_start()` 启动期跑一次；
- * - **每帧**跑 `on_frame()`（固定步长；C++ 把 `action_throw/push/reset`、`frame`、`dt`
- *   写进脚本全局，脚本按自己的逻辑调用 FFI）；
+ * - **装载**一份 Lua 脚本（`scene.lua` 的 `physics.script`），取入口表里的
+ *   `on_start` / `on_frame` 两个 `LuaFunction` 句柄，启动期调一次 `on_start`；
+ * - **每帧**调 `on_frame(action_throw, action_push, action_reset, frame, dt)`
+ *   （固定步长；类型化实参，**不写脚本全局**，也不重新解析）；
  * - **FFI 面**只暴露批量 kernel + 实体 spawn：`spawn_box` / `spawn_sphere` /
  *   `apply_impulse` / `teleport` / `set_velocity` / `camera_position` /
  *   `physics_throw` / `physics_push` / `physics_reset` 等。逐实体循环仍在 C++
@@ -22,9 +23,10 @@ module;
  *
  * ## 已知边界（lua_cpp 当前形态）
  *
- * - `embed::State` 只有 `run` / `run_values` 值通道，**没有 C++→Lua 回调句柄**；
- *   每帧走一次 `run("on_frame()")`（重解析一个小 chunk）。这是 ADR-0015 §11c 的
- *   "引擎发事件名 + Lua 自己派发"形态，不是遗漏；
+ * - `embed::State` 是值通道 + `LuaFunction` 句柄：装载期取一次函数，每帧 `call`
+ *   （不再 `run("on_frame()")` 重解析）；宿主不能拿 VM，也不能从 extern 里重入 `call`；
+ * - embedding 与 CLI 同一档**严格全局**（ADR-0011）：脚本触碰未声明的全局是解析错误。
+ *   入口函数一律 `local function` + `return { … }`，宿主侧 `Extern` 注册的名字免声明；
  * - 表永不跨界：脚本里的数组/表只活在 Lua 侧，C++ 只收标量/聚合/借用；
  * - 每帧脚本只应做 O(动作数) 次 FFI 调用；逐实体循环会掉进解释器 10× 慢的坑。
  */
@@ -61,22 +63,23 @@ export class PhysicsScript {
 	 * 装载脚本并执行 `on_start()`。
 	 *
 	 * 前置：`registry` 已完成场景实体注册，`world` 已由 `registerPhysicsBodies` 建好
-	 * （球池与网格模板就位）。脚本里的 `on_start` 可以 spawn 实体/刚体。
+	 * （球池与网格模板就位）。脚本 `return` 的入口表必须含 `on_start` / `on_frame`
+	 * 两个函数；`on_start` 可以 spawn 实体/刚体。
 	 * @param path 脚本路径（CWD 相对，运行期资源惯例）
 	 * @param rg 场景 registry（FFI spawn 的落点）
 	 * @param world 刚体世界（FFI 操作的落点）
-	 * @param error 失败消息（文件读不到 / Lua 语法错误 / `on_start` 运行期错误 / FFI 注册失败）
+	 * @param error 失败消息（文件读不到 / 入口表缺函数 / Lua 语法或运行期错误 / FFI 注册失败）
 	 * @return true = 装载并跑完 `on_start`；false = 失败（调用方点名抛，不静默降级）
 	 */
 	[[nodiscard]] bool load(std::string_view path, entt::registry& rg, PhysicsWorld& world,
 		std::string& error);
 
 	/**
-	 * 每帧执行 `on_frame()`（在 `PhysicsWorld::step` **之前**调用；脚本里的冲量/传送
-	 * 因此作用于本帧的物理求解）。
+	 * 每帧调用 `on_frame(action_throw, action_push, action_reset, frame, dt)`（在
+	 * `PhysicsWorld::step` **之前**；脚本里的冲量/传送因此作用于本帧的物理求解）。
 	 *
-	 * C++ 先把输入与帧号写进脚本全局：`action_throw` / `action_push` / `action_reset`
-	 * / `frame` / `dt`。脚本读这些全局决定做什么；动作的逐刚体执行走 FFI 批量 kernel。
+	 * 实参是**类型化**的（`bool/bool/bool/int64/double`），不再写脚本全局；动作的
+	 * 逐刚体执行走 FFI 批量 kernel。
 	 * @param rg 场景 registry（FFI spawn 的落点）
 	 * @param world 刚体世界
 	 * @param actions 本帧输入请求（脚本消费；调用方随后清空）
@@ -88,6 +91,17 @@ export class PhysicsScript {
 
 	/** @return `load` 是否成功过（false = `frame` no-op）。 */
 	[[nodiscard]] bool loaded() const;
+
+	/**
+	 * 脚本可见 FFI 契约清单（JSON；`State::dump_contract` 的现量输出）。
+	 *
+	 * **注册表是唯一真相源**：这里不维护第二份名单，只是把「不需要 registry/world
+	 * 就能构造的注册」暴露给离线工具（`third_party/lua_cpp/tools/ffi/apigen.py` 的
+	 * Lua stub 生成与契约对账）。注册只保存函数指针与 context 指针，不解引用。
+	 * 判据：`tests/test_physics_script.cppm` 钉「清单里的名字/arity 与脚本调用点一致」。
+	 * @return JSON 文本（契约版本号见 `contract` 字段）
+	 */
+	[[nodiscard]] static std::string ffiContractJson();
 
   private:
 	struct Impl;
