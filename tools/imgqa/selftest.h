@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 115 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 119 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1605
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1643
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
@@ -167,7 +167,7 @@ std::string captureStdout(F fn)
     return out;
 }
 
-// ── 115 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 119 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testSrgb(Checker& c);
 void testObjectId(Checker& c);
@@ -277,6 +277,14 @@ void testDiffBlockRadiusSemantics(Checker& c);
 void testDiffBlockErodeEquivalence(Checker& c);
 void testDiffBlockErodeLaw(Checker& c);
 void testDiffBlockReportSurface(Checker& c);
+
+// `ssim` 段（2026-11-17「门关逐位锚 → 相似度」那一批）：口径层 `ssim_metric.cpp` 的四条锚点组
+// （恒等**逐位** 1.0 / 模糊与加噪单调降 + 灵敏度 + 一条自曝短板 / 前提守卫与剔除 / 最近邻对齐），
+// 全部喂合成 cv::Mat，不读盘不启引擎。定义住 `selftest_ssim.cpp`；缝按被测仪器切，同 diffblock 段。
+void testSsimWindowAndIdentity(Checker& c);
+void testSsimMonotonicAnchors(Checker& c);
+void testSsimMaskAndGuards(Checker& c);
+void testSsimAlignSurface(Checker& c);
 void testCliRegistryShape(Checker& c);
 void testCliArgsBehavior(Checker& c);
 void testEngineLogTail(Checker& c);

@@ -274,6 +274,12 @@ int dispatch(const std::string& cmd, const Args& P)
          } },
         // 同上：一个 flag（--config = 冻结配置目录，相对路径按工程根展开，同 `probe` 的
         // `--config` 惯例）。容差/界全部是推导量，**刻意不做成 flag**（可调 = 可被调绿）。
+        // 场景无关的两图判据（同 diffblock 一族：不启引擎、PASS=0/FAIL=1）。阈值默认 1.0，
+        // 放宽必须显式给 --min，依据只有 judgments.lua 里那两个实测锚（地板 + 灵敏度）。
+        { "ssim", +[](const Args& a) {
+             return cmdSsim(a.get("--a"), a.get("--b"), a.number("--min"), a.get("--align"),
+                 a.get("--range"), a.get("--json"), a.has("--allow-domain-mismatch"));
+         } },
         { "rtgi-hits", +[](const Args& a) {
              return cmdRtgiHits(configDirOrRoot(a.get("--config")));
          } },

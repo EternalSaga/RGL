@@ -1006,6 +1006,10 @@ enum class AntiScope {
     Stimulus,  ///< 否的是「怎么激励 / 怎么采集」
     Domain,    ///< 否的是「在哪些像素 / 几何上断言」（论域选择）
     Baseline,  ///< 否的是「拿什么当参考」（跨日 golden 之类）
+    /// 否的是「拿它当**画质**判据」——同一个算子在「**变化检测**」那一半可以是合法的
+    /// （2026-11-17 用户裁决给 `ssim` 条目改的作用域：时域链自身逐位不可复现后，截图回归
+    /// 的比对算子换成 SSIM ≥ 阈值，而「说不出哪块错、错在亮度还是几何」这条反对**一字未撤**）。
+    QualityJudge,
 };
 
 /// 一条反模式的结构化登记。`stillOpen` 与 `why` **同权重**：只写"否了什么"会被读成
@@ -1811,6 +1815,15 @@ int cmdDiffStruct(const std::string& aPath, const std::string& bPath,
  */
 int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius, double tau,
     int top, const std::string& jsonPath);
+
+/// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
+/// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与
+/// `data/judgments.lua` 的 `ssim-similarity`。退出码 PASS=0 / FAIL=1（要能进 just 脚本当闸门）。
+/// @param align  off（默认，尺寸不同就抛）| nearest（最近邻把 B 采到 A 的网格，落 JSON）
+/// @param rangeArg  auto（PNG=1.0；线性域=并集 p99.9）| 数字
+int cmdSsim(const std::string& aPath, const std::string& bPath, double minSsim,
+    const std::string& align, const std::string& rangeArg, const std::string& jsonPath,
+    bool allowDomainMismatch);
 
 // ═══════════════════════════════════════ 材质区域标签图（regions）
 //

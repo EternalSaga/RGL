@@ -514,6 +514,10 @@ std::vector<SubcommandSpec> allSpecs()
     // 不插进既有条目之间。它紧挨 gi-ab 是顺带的：两台都不判画质，一个出「人眼二选一」的题，
     // 一个出「按材质的区域掩膜」，都是给下游量具备料的前置工序。
     append(regionSpecs());
+    // `ssim` 追加在表尾（正文住 `cli_table_ssim.cpp`）：同各段的理由——-h 顺序只是打印序，不插进
+    // 既有条目之间。它排在最后也是有意的：这台仪器**不是**画质判据（`imgqa refuse ssim` 写着它的
+    // 边界），放在表尾而不是放在 diffblock 旁边，免得 -h 的邻接关系被读成「两个判据可以互换」。
+    append(ssimSpecs());
     return table;
 }
 

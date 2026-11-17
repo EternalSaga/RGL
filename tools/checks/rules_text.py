@@ -39,6 +39,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     IMGQA_SELFTEST_CALL_RE, IMGQA_SELFTEST_CHK_TOKEN,
                     IMGQA_SELFTEST_DECL_COUNT_RE, IMGQA_SELFTEST_EXPECT_RE,
                     IMGQA_SELFTEST_HEADER, IMGQA_SELFTEST_ROUTINE,
+                    IMGQA_SELFTEST_ROUTINE_CALL_RE, IMGQA_SELFTEST_ROUTINES,
                     IMGQA_SELFTEST_TEST_RE, IMGQA_SELFTEST_TU_GLOB,
                     JARGON_BASELINE_COMMENT, JARGON_BASELINE_FILE,
                     JARGON_DISPOSITIONS, JARGON_DISPOSITION_REPLACE,
@@ -1931,20 +1932,37 @@ def imgqa_selftest_checks() -> list[Warning]:
                              for m in re.finditer(IMGQA_SELFTEST_TEST_RE, hdr_stripped)}
     defs: dict[str, tuple[str, int]] = {}
     calls: dict[str, tuple[str, int]] = {}
+    routed: set[str] = set()  # 入口实际调用的分段路由名
     for rel, src in stripped.items():
         for m in re.finditer(IMGQA_SELFTEST_TEST_RE, src):
             defs[m.group(1)] = (rel, src[:m.start()].count("\n") + 1)
-        rm = re.search(rf"\b{IMGQA_SELFTEST_ROUTINE}\s*\([^)]*\)\s*\{{", src)
-        if rm is None:
-            continue
-        body = _brace_body(src, rm.end() - 1)
-        brace_line = src[:rm.end() - 1].count("\n") + 1
-        for cm in re.finditer(IMGQA_SELFTEST_CALL_RE, body):
-            calls[cm.group(1)] = (rel, brace_line + body[:cm.start()].count("\n"))
+        for routine in IMGQA_SELFTEST_ROUTINES:
+            rm = re.search(rf"\b{routine}\s*\([^)]*\)\s*\{{", src)
+            if rm is None:
+                continue
+            body = _brace_body(src, rm.end() - 1)
+            brace_line = src[:rm.end() - 1].count("\n") + 1
+            for cm in re.finditer(IMGQA_SELFTEST_CALL_RE, body):
+                calls[cm.group(1)] = (rel, brace_line + body[:cm.start()].count("\n"))
+            # 记下调用的**分段路由**（入口体内出现 runXxx(c); 才算那一段真的会跑）
+            for cm in re.finditer(IMGQA_SELFTEST_ROUTINE_CALL_RE, body):
+                if routine == IMGQA_SELFTEST_ROUTINE:
+                    routed.add(cm.group(1))
     if not calls:
         return fail(f"在 `{IMGQA_SELFTEST_TU_GLOB}` 里找不到 {IMGQA_SELFTEST_ROUTINE} 的"
                     f"函数体或体内解析出 0 条 `testXxx(c);` 调用（汇总路由改名 / 调用形态变了？"
-                    "同步改 tools/checks/config.py 的 IMGQA_SELFTEST_ROUTINE / _CALL_RE）")
+                    "同步改 tools/checks/config.py 的 IMGQA_SELFTEST_ROUTINES / _CALL_RE）")
+    # 分段路由（config 里列出的、入口以外的那些）**必须**被入口调用。漏一行的后果 = 那一段所有
+    # 断言静默不跑，而声明/定义/调用三方对账只看 testXxx，看不见这种缺（比丢一条更隐蔽：
+    # 丢的是几十条，且「调用 119」这类汇总数也会跟着变小，但没人对比过预期值）。
+    for routine in IMGQA_SELFTEST_ROUTINES:
+        if routine == IMGQA_SELFTEST_ROUTINE:
+            continue
+        if routine not in routed:
+            return fail(f"分段路由 `{routine}` 在 config 的 IMGQA_SELFTEST_ROUTINES 里挂号了，"
+                        f"但入口 `{IMGQA_SELFTEST_ROUTINE}` 没有调用它 ⟹ 那一段的测试**全部静默"
+                        "不跑**（自检仍然「0 条失败」）。处置：在 "
+                        f"{IMGQA_SELFTEST_ROUTINE} 里补 `{routine}(c);`，或把它从名单里删掉")
     if not decls:
         return fail(f"{IMGQA_SELFTEST_HEADER} 里解析出 0 条 `void testXxx(Checker` 声明"
                     "（声明形态变了？同步改 tools/checks/config.py 的 IMGQA_SELFTEST_TEST_RE）")
@@ -1988,11 +2006,13 @@ def imgqa_selftest_checks() -> list[Warning]:
             found.append(f"调用 {calls[name][0]}:{calls[name][1]}")
         why: list[str] = []
         if "调用" in missing:
-            why.append(f"但 {IMGQA_SELFTEST_ROUTINE} 没调用它 = **这条测试静默不跑**，而 "
+            why.append(f"但自检的路由（{IMGQA_SELFTEST_ROUTINE} 及其分段 "
+                       f"{'/'.join(r for r in IMGQA_SELFTEST_ROUTINES if r != IMGQA_SELFTEST_ROUTINE)}）"
+                       "没调用它 = **这条测试静默不跑**，而 "
                        "`imgqa selftest` 仍然「0 条失败」（债-123「丢一条断言什么都不红」"
                        f"的同类缺口，只是发生在整条测试的粒度上；编译链接都正常，**调用缺"
-                       "只有本条能抓**）。处置：在 selftest.cpp 的 "
-                       f"{IMGQA_SELFTEST_ROUTINE} 里补 `{name}(c);`（调用顺序 = 打印顺序）")
+                       "只有本条能抓**）。处置：在 selftest.cpp 里按仪器族归入对应分段补 "
+                       f"`{name}(c);`（调用顺序 = 打印顺序；分段判据见各函数头注释）")
         if "定义" in missing:
             why.append(f"但 `{IMGQA_SELFTEST_TU_GLOB}` 里没有它的定义 = 链接期才红"
                        "（本条提前到构建期）。处置：补定义，或确认定义被搬出了扫描面并同步 "

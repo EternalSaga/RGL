@@ -360,6 +360,17 @@ pre-push:
 #    不存在的口径。现由 `smoke.py --start-frame` 实现。
 # ③ 新增两条 grep 把「实时链在图里」与「AO 走的是 rtao 那条通道」变成机器判据：转正后这两件事
 #    从可选门变成了交付路径，此前没有任何东西守它们（缺了只会让画面变样，不会让任何门变红）。
+# 🔴 ④ 2026-11-17（用户裁决）：第 373 行那枚**逐位哈希**从 FAIL 降级为 **WARN + 落盘实际哈希**。
+#    被推翻的是「逐位不同就红」这半句，不是这枚锚的存在意义。两条事实按实测分开记，别混：
+#      · 降级理由落在 `regress ab` 那条路上——出厂档（`--frames` 轮询采集）的同构建地板实测
+#        SSIM 0.9957～0.9974（落帧随墙钟漂），逐位判据在那里**每次都可能红**，与改动无关。
+#      · 本 recipe 这枚锚走的是 `--start-frame 64`（精确帧号），2026-11-17 当天连采 5 次（floor
+#        3 次 + ab 两侧各 2 次）**全部命中 a7f66306a94ffb6e…** ⟹ 钉住帧号的门开档仍逐位可复现。
+#        今天它不是红的；WARN 是给"以后不必每次都为末位漂解释一遍"留的余量。
+#    因此：① 上面五条 grep（门开 / 烘焙 / realtime trace / realtime temporal / rtao / MASK 两条）
+#    **仍然硬判**，一条没松；② 逐位面仍打印并进 `build/rgl/.regress/rtgi_gate_on_anchor.tsv`，
+#    漂移要留痕而不是消失；③ 「画面到底变没变」交给 `just regress ab --start-frame N`（同会话
+#    双构建、SSIM ≥ 档判定、不存 golden）——那才是这批改出来的判定通路。
 rtgi-gate-on:
     @if pgrep -cx rgl >/dev/null; then echo "🔴 有残留 rgl 进程（先 pkill）"; exit 1; fi
     @just smoke
@@ -371,7 +382,14 @@ rtgi-gate-on:
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
     @just shot --name rtgi_gate_on --start-frame 64 >/dev/null
-    @test "$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16)" = "a7f66306a94ffb6e" || { echo "🔴 门开逐位锚变了（期望 a7f66306a94ffb6e…，= 出厂实时 RTGI + RTAO（8 ray/pixel + α 地板 0.03）在第 64 帧的落点）：三枚门关锚对门开路径结构性失明，这一枚就是补那个洞的；若是有意的画质改动，改这里并同步 还债总账 的红线块；若是无意，查 GI 消费/烘焙/实时链；⚠ 别改回不带 --start-frame 的采法——那样帧号随墙钟漂，这一行永远钉不住"; exit 1; }
+    @h=$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16); \
+    if [ "$h" = "a7f66306a94ffb6e" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
+    else mkdir -p build/rgl/.regress; \
+      printf "%s\t%s\texpect=a7f66306a94ffb6e\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
+      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 `imgqa refuse ssim`，账 → 债-196）"; \
+      echo "[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv（旁证要落盘，别只在终端滚过去）"; \
+      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：`just regress ab --start-frame 64`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
+    fi
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
@@ -486,13 +504,18 @@ smoke *ARGS="":
 shot *ARGS="":
     @python tools/smoke.py shot {{ ARGS }}
 
-# BIT-IDENTICAL 逐位回归（债-09 + 债-46）。判据口径与归因三态 → `tools/regress.py` docstring：
+# 回归工具（债-09 + 债-46）。🔴 比对算子 2026-11-17 换过一次：判定 = **SSIM ≥ 标定档**，逐位哈希
+# 照旧打印但只作旁证（门关档同构建同落帧能出 3–5 种 `.bin` 哈希而 PNG 的 SSIM 恰 1.0 ⟹ 逐位在
+# 那条臂上是随机红）。裁决原文与边界 → `imgqa refuse ssim` / 债-196。判据口径与归因四态 →
+# `tools/regress.py` docstring：
 #   just regress selftest                量具自检（任何判定前也会自动先跑）
 #   just regress floor                   同一构建连跑 N 次 = 本机 run-to-run 噪声地板
 #   just regress ab                      同会话双构建（工作树 vs --ref，默认 HEAD）+ 归因
 #   just regress burst --lag 16          连拍量最小同相位周期（时域位级出口）
-# 三条不可谈：零容差（差异大小只归因不放行）· 不存 golden · 不存基线哈希（--expect 只
-# 接受你从文档抄来的前缀）。配置旗标与 just smoke 同源（--aa/--size/--clip/--render-scale/…）。
+# 三条不可谈：标定档不许现调（要改只能重做「本机地板 + 灵敏度锚点」两个实测）· 不存 golden ·
+# 不存基线哈希（--expect 只接受你从文档抄来的前缀）。配置旗标与 just smoke 同源
+# （--aa/--size/--clip/--render-scale/…）。需要**分辨得出改动**的档加 `--start-frame N`：
+# 不带它 = 落帧随墙钟漂（实测出厂档地板低到 SSIM 0.9974，那种臂本来就量不出小改动）。
 regress *ARGS="":
     @python tools/regress.py {{ ARGS }}
 

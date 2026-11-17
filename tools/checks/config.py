@@ -605,7 +605,14 @@ IMGQA_SELFTEST_EXPECT_RE = r"grep -cE.*#\s*=\s*(\d+)"
 IMGQA_SELFTEST_TEST_RE = r"void\s+(test\w+)\s*\(\s*Checker"
 # 调用 = cmdSelftest 函数体内的 `testXxx(c);`（体外用不算路由——本仓实测调用只写在体内）
 IMGQA_SELFTEST_CALL_RE = r"\b(test\w+)\s*\(\s*c\s*\)\s*;"
+# 自检的路由函数：**入口 + 分段**。分段是护栏逼出来的（cmdSelftest 加到 119 条调用 = 124 代码行
+# > 120 的函数上限），缝 = 输入形态（`runCoreChecks` 全吃进程内合成的输入；`runSurfaceChecks`
+# 看的是工具对外接口的东西：CLI 表 / stdout / 台账 / 解析面 / 场景与 RTGI 表），
+# 定义在 tools/imgqa/selftest.cpp，顺序与调用关系由下面那条 ROUTINE_CALL_RE 守。
 IMGQA_SELFTEST_ROUTINE = "cmdSelftest"
+IMGQA_SELFTEST_ROUTINES = ("cmdSelftest", "runCoreChecks", "runSurfaceChecks")
+# 分段路由必须被入口调用，否则那一段**静默不跑**（正是要防的那类假绿，债-123 同族）。
+IMGQA_SELFTEST_ROUTINE_CALL_RE = r"\b(run\w+)\s*\(\s*c\s*\)\s*;";
 # 头注释里「N 条…声明」的计数标记（跨行形态：第 3 行「46 条」+ 第 4 行「testXxx 声明」，
 # 所以 `条` 与「声明」之间允许 ≤24 个任意字符含换行；判据 C 逐处与实数对账）
 IMGQA_SELFTEST_DECL_COUNT_RE = r"(\d+)\s*条[\s\S]{0,24}?(?:testXxx 声明|测试的声明)"

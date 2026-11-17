@@ -60,6 +60,8 @@ add_executable(imgqa
     # `regions` 的 spec 段（按材质分割的标签图 + 区域清单；同各段的拆法：主表贴着 500 行，
     # 缝按仪器切）。
     cli_table_regions.cpp
+    cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
+                        # 行护栏，缝按仪器切；同 `cli_table_regions.cpp` 等各段的拆法）
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
     analytic.cpp
@@ -381,6 +383,10 @@ add_executable(imgqa
     # `region_motion.*`（图名单 `selectMotionCropRows` 与位姿对 `farthestRoundTripPair` 都住在后者，
     # 所以那两条判据留在原 TU，没跟过来）。
     selftest_region_crops.cpp
+    # `ssim` 口径层的闭式自检（2026-11-17「门关逐位锚 → 相似度」那一批）：恒等必须**逐位** =1.0、
+    # 盒式模糊 r=1>r=2 单调降、加噪单调降、非有限与薄窗的剔除各一条、参数守卫各一条抛。全部喂
+    # 合成 cv::Mat，一个文件都不碰（`ssim_metric.cpp` 是纯算子，读图/判决在 `ssim.cpp`，本 TU 不测）。
+    selftest_ssim.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -776,6 +782,14 @@ add_executable(imgqa
     # 是读图 + 距离变换 + 三样输出（厚度分位 / U(r) 曲线 / 连通域）+ 判决 + JSON。selftest 直接打
     # 口径层（合成亮度图 → 读数），等价性自检钉住 distanceTransform 与字面 erode 的同语义。
     diff_block.cpp
+    # `ssim` 仪器（同 diff_struct / diff_block 那条「口径 vs 仪器」的缝，两半各一个文件）：
+    # `ssim_metric.cpp` = 口径层（高斯窗 / 最近邻对齐 / 掩膜与薄窗剔除 / 逐格图与最差块定位），
+    # 输入输出都是内存里的 CV_64FC1 ⟹ 能被合成靶闭式直测（`selftest_ssim.cpp`），不读盘不启引擎；
+    # `ssim.cpp` = 仪器层（PNG / raw `.bin` 两种装载、两侧同域守卫、L 的 auto 定义、判决 + JSON +
+    # 台账）。为什么这一台值得进工具而不是留在 /tmp 的 Python：判据要能常驻，而 SSIM 现在背着
+    # 一条门禁（`just regress ab` 的比对算子），一次性脚本 = 门禁只在有人记得跑时才存在。
+    ssim_metric.cpp
+    ssim.cpp
     # main.cpp 拆 TU（护栏逼的：main.cpp 726 代码行 > 500，cmdSwim 认知 38 > 30 ERROR）。
     # 缝按**仪器**切、不按行数切：一个判据命令族一个 TU（既有先例 aa_coverage.cpp /
     # shadow_softness.cpp）；main.cpp 只留路由（main + 三条分派链 + fmt6）。
