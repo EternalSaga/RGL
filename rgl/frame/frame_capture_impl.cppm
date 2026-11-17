@@ -102,15 +102,15 @@ consteval bool rawAttachmentNamesBound() {
 		return false;
 	if (kDdgiIrradianceFormat != "rgba16_sfloat")
 		return false;
-	// 🔴 **debug 白名单七枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
+	// 🔴 **debug 白名单八枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
 	//   rlbase（本模块的名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的
 	//   `kRtgi*Name`。逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
 	//   顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
 	//   ⚠ 最后一枚 `kRtgiSignalName` 是**对照臂独有**的附件（ReSTIR 臂不申报它）——绑的是"名字与
 	//   图侧常量同出一源"，不代表它在每条臂的编译图里都存在（存在性归运行期的回读层判，404 出声）。
-	constexpr std::array<std::string_view, 7> graphNames{
+	constexpr std::array<std::string_view, 8> graphNames{
 		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
-		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName};
+		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName, kRtgiHitDistName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i])
 			return false;

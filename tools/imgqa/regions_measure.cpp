@@ -110,7 +110,12 @@ FrameData loadFrame(const fs::path& dir, const cv::Size& fullSize,
     // `--tiers` 空 = 默认阶梯三枚（今天的表一字不变）；给了名字就按它排（登记表外的名字抛）。
     data.tiers = tierNames.empty() ? regionDefaultLadder() : regionTiersFromNames(tierNames);
     for (auto& tier : data.tiers) {
-        tier.luma = rawViewLuma(loadFrameLayer(dir.string(), data.manifest, tier.name));
+        // 先按登记表的声明对账容器格式，再解像素（`rawViewLuma` 只认"是浮点档"，认不出
+        // "这个名字本该是哪一档"——那是登记表的事实，见 `TierSpec::format`）。
+        ReadbackLayer layer = loadFrameLayer(dir.string(), data.manifest, tier.name);
+        if (const std::string why = regionTierFormatError(tier.name, layer.formatTag); !why.empty())
+            throw std::runtime_error(why);
+        tier.luma = rawViewLuma(layer);
         if (const auto why = regionTierGridConsistent(tier, fullSize); !why.empty())
             throw std::runtime_error(why);
     }
@@ -228,7 +233,8 @@ void runOneFrame(const fs::path& dir, const fs::path& outDir, const RegionLabels
 int runRegionsMeasure(const Args& args)
 {
     requireMotionKnown(args.get("--motion"));
-    if (args.get("--motion") == "dolly")
+    // 两种往返腿（dolly / truck）走同一条出表路（区别只在账本目录与图名前缀）
+    if (!args.get("--motion").empty())
         return runRegionsMotionMeasure(args);
     const std::string labelsArg = regionPathUnderRoot(args.get("--labels"));
     const std::string armRoot = regionPathUnderRoot(args.get("--arm"));

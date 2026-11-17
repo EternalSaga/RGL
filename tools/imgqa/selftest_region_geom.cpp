@@ -102,8 +102,14 @@ void checkLumaAndDistance(Checker& c)
     c.chk("luma：单色按权重（R 0.2126 / G 0.7152 / B 0.0722；通道序反了会差 3 倍）",
         std::abs(red - 0.2126f) < 1e-6f && std::abs(green - 0.7152f) < 1e-6f
             && std::abs(blue - 0.0722f) < 1e-6f);
-    c.chk("luma：格式不是 rgba16_sfloat = 抛（把 ao 当 GI 链尾是最省事的错法）",
+    c.chk("luma：格式不是两种浮点档之一 = 抛（把 ao 当 GI 链尾是最省事的错法）",
         throwsStd([] { (void)rawViewLuma(makeLayer("ao", "r8_unorm", 1, 1, 1, { 255 })); }));
+    // 🔴 `gbuffer_normal` 是 rg16_snorm：4 字节、看着像两个 half，**只有格式串能把它挡住**。
+    //   这条不是凑数：`rawViewLuma` 现在吃两种格式，「字节数对得上就解」是它最容易被顺手写坏的方向。
+    c.chk("luma：rg16_snorm（法线图）= 抛，哪怕字节数看着像",
+        throwsStd([] {
+            (void)rawViewLuma(makeLayer("gbuffer_normal", "rg16_snorm", 1, 1, 4, { 0, 0, 0, 0 }));
+        }));
     c.chk("luma：payload 比 w*h*bpp 短 = 抛（不拿半张图出数）",
         throwsStd([] { (void)rawViewLuma(makeLayer("x", "rgba16_sfloat", 2, 1, 8, { 0 })); }));
 
@@ -147,6 +153,118 @@ void checkLumaAndDistance(Checker& c)
 }
 
 // ── ③ 距离带：三分位 / 边界 / 覆盖档 ─────────────────────────────────────────────
+
+// ── ②b 浮点附件的两条格式档 + R 通道统计（读回通路批，2026-11-18）──────────────────
+//
+// 加这一组的理由不是「多测几个函数」：`rtgi_fixed2`（rgba32_sfloat）在登记表里躺了很久，而
+// `rawViewLuma` 只吃 rgba16f ⟹ **那一站从没跑通过**（旧注释还写着「其余四枚全是 rgba16f」）。
+// 所以这里既钉「32f 能解」，也钉「32f 与 16f 读出来是同一个数」（跨格式可比 = 阶梯能把
+// `rtgi_fixed` → `rtgi_fixed2` → `rtgi_diffuse_full` 串成一条链的前提）。
+
+/// 单像素 rgba32_sfloat 附件（4 个 float，小端）。
+inline ReadbackLayer makeRgba32Pixel(float r, float g, float b, float a)
+{
+    std::vector<uint8_t> bytes;
+    pushFloat(bytes, r);
+    pushFloat(bytes, g);
+    pushFloat(bytes, b);
+    pushFloat(bytes, a);
+    return makeLayer("rtgi_fixed2", "rgba32_sfloat", 1, 1, 16, bytes);
+}
+
+void checkFloatFormatsAndFieldStats(Checker& c)
+{
+    const cv::Mat white = rawViewLuma(makeRgba32Pixel(1.0f, 1.0f, 1.0f, 0.0f));
+    c.chk("luma32：RGB 全 1.0 → 恰 1.0（同一套 Rec.709 权重、alpha 不参与）",
+        std::abs(white.at<float>(0, 0) - 1.0f) < 1e-7f);
+    const float red32 = rawViewLuma(makeRgba32Pixel(1.0f, 0.0f, 0.0f, 0.0f)).at<float>(0, 0);
+    const float red16 = rawViewLuma(makeRgba16Pixel(0x3C00, 0, 0, 0)).at<float>(0, 0);
+    c.chk("luma32/16：同一个数在两种容器里逐位同解（阶梯跨格式可比的前提）",
+        std::abs(red32 - red16) < 1e-7f && std::abs(red32 - 0.2126f) < 1e-6f);
+    c.chk("luma32：payload 与 w*h*16 不符 = 抛（半张图不出数）",
+        throwsStd([] { (void)rawViewLuma(makeLayer("x", "rgba32_sfloat", 2, 1, 16, { 0 })); }));
+
+    // R = {0, 0.5, 2.0, NaN}：nonZero 含 NaN（写过就算），distinct 只数有限值
+    std::vector<uint8_t> bytes;
+    for (const float v : {0.0f, 0.5f, 2.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        pushFloat(bytes, v);   // R
+        pushFloat(bytes, 0.0f);
+        pushFloat(bytes, 0.0f);
+        pushFloat(bytes, 0.0f);
+    }
+    const RawFieldStats st = rawViewFieldStats(makeLayer("rtgi_hitdist", "rgba32_sfloat",
+        4, 1, 16, bytes));
+    // ⚠ 口径写死在这里（第一版我把期望写成「distinct 只数非零」，被自检当场抓到）：
+    //   `distinct` / `mean` / `p50` 吃的是**全部有限样本**（0 是一个合法值，不是「没有样本」），
+    //   只有 `nonZero` 单独数「写过没写过」。这两件事必须分开数：`nonZero=0` 说「没人写这张图」，
+    //   `distinct=1` 说「写了但写的是常数」——把 0 从 distinct 里剔掉，第二种形态就读不出来了。
+    c.chk("R 场统计：pixels=4 / nonZero=3（NaN 算写过了）/ distinct=3（0 也是一个值）/ nonFinite=1",
+        st.pixels == 4 && st.nonZero == 3 && st.distinct == 3 && st.nonFinite == 1,
+        "pixels=" + std::to_string(st.pixels) + " nonZero=" + std::to_string(st.nonZero)
+            + " distinct=" + std::to_string(st.distinct)
+            + " nonFinite=" + std::to_string(st.nonFinite));
+    c.chk("R 场统计：mean=(0+0.5+2)/3、p50=0.5、maxAbs=2（NaN 不进统计，也不被当 0）",
+        std::abs(st.mean - 2.5 / 3.0) < 1e-6 && std::abs(st.p50 - 0.5) < 1e-12
+            && std::abs(st.maxAbs - 2.0) < 1e-12,
+        "mean=" + std::to_string(st.mean) + " p50=" + std::to_string(st.p50));
+
+    // 全零 = 「这张图没人写」 的形状（阳性锚点的反向半边，实跑用它判附件到底有没有被写）
+    std::vector<uint8_t> zeros(16 * 8u, 0u);
+    const RawFieldStats z = rawViewFieldStats(
+        makeLayer("rtgi_hitdist", "rgba32_sfloat", 8, 1, 16, zeros));
+    c.chk("R 场统计：整张全零 → nonZero=0、distinct=1、p50=0（『没写』与『写常数』要能分开）",
+        z.nonZero == 0 && z.distinct == 1 && z.p50 == 0.0);
+
+    // 闭式分位：1..100 的 R 场（下标口径与 percentileOf 同一条：p50=50、p99=99）
+    std::vector<uint8_t> many;
+    for (int i = 1; i <= 100; ++i) {
+        pushFloat(many, static_cast<float>(i));
+        pushFloat(many, 0.0f);
+        pushFloat(many, 0.0f);
+        pushFloat(many, 0.0f);
+    }
+    const RawFieldStats h = rawViewFieldStats(
+        makeLayer("rtgi_hitdist", "rgba32_sfloat", 100, 1, 16, many));
+    c.chk("R 场统计：1..100 → p50=50 p99=99 maxAbs=100 distinct=100（分位下标闭式）",
+        h.p50 == 50.0 && h.p99 == 99.0 && h.maxAbs == 100.0 && h.distinct == 100,
+        "p50=" + std::to_string(h.p50) + " p99=" + std::to_string(h.p99)
+            + " distinct=" + std::to_string(h.distinct));
+
+    // 🔴 半分辨率 hitdist 是 rgba16f：次正规与最大有限值都**不许**被吞（文件头承重口径 1）
+    std::vector<uint8_t> hb;
+    for (const uint16_t bits : {0x0001u, 0x7BFFu, 0x0000u}) {   // 2^-24 / 65504 / 0
+        pushHalf(hb, bits);
+        pushHalf(hb, 0u);
+        pushHalf(hb, 0u);
+        pushHalf(hb, 0u);
+    }
+    const RawFieldStats hs = rawViewFieldStats(
+        makeLayer("rtgi_hitdist", "rgba16_sfloat", 3, 1, 8, hb));
+    c.chk("R 场统计（16f）：2^-24 的次正规与 65504 都算 nonZero、distinct=3、maxAbs=65504",
+        hs.nonZero == 2 && hs.distinct == 3 && hs.maxAbs == 65504.0,
+        "nonZero=" + std::to_string(hs.nonZero) + " distinct=" + std::to_string(hs.distinct)
+            + " maxAbs=" + std::to_string(hs.maxAbs));
+    c.chk("R 场统计：非浮点格式 = 抛（拿 ao 当距离场读没有意义）",
+        throwsStd([] { (void)rawViewFieldStats(makeLayer("ao", "r8_unorm", 1, 1, 1, { 7 })); }));
+    // 🔴 通道是**参数**不是两个函数：`rtgi_hitdist` 的米制在 `.x`、`rtgi_fixed2` 的归一化
+    //   hitDist 在 `.a`，「这两枚是不是同一件事」必须用同一族统计去对。合成一张 R≠A 的图，
+    //   读 A 却拿到 R 的值当场就红（写死通道 0 的实现通不过这条）。
+    std::vector<uint8_t> ra;
+    for (const float v : {1.0f, 2.0f}) {
+        pushFloat(ra, 7.0f);   // R 恒 7（若实现忽略通道，读 A 会得到 7 而不是下面这组数）
+        pushFloat(ra, 0.0f);
+        pushFloat(ra, 0.0f);
+        pushFloat(ra, v);      // A = {1, 2}
+    }
+    const RawFieldStats chA = rawViewFieldStats(makeLayer("rtgi_fixed2", "rgba32_sfloat", 2, 1, 16, ra), 3);
+    const RawFieldStats chR = rawViewFieldStats(makeLayer("rtgi_fixed2", "rgba32_sfloat", 2, 1, 16, ra), 0);
+    c.chk("通道参数被吃：读 A 得 p50=1 / maxAbs=2，读 R 得 distinct=1 / maxAbs=7（不是同一个通道）",
+        chA.p50 == 1.0 && chA.maxAbs == 2.0 && chR.distinct == 1 && chR.maxAbs == 7.0,
+        "A p50=" + std::to_string(chA.p50) + " R maxAbs=" + std::to_string(chR.maxAbs));
+    c.chk("通道越界 = 抛（-1 与 4 都不是 rgba 的通道号）",
+        throwsStd([&] { (void)rawViewFieldStats(makeRgba32Pixel(1, 2, 3, 4), -1); })
+            && throwsStd([&] { (void)rawViewFieldStats(makeRgba32Pixel(1, 2, 3, 4), 4); }));
+}
 
 void checkBandTertiles(Checker& c)
 {
@@ -278,6 +396,7 @@ void checkRegionGeomAll(Checker& c)
 {
     checkHalfDecode(c);
     checkLumaAndDistance(c);
+    checkFloatFormatsAndFieldStats(c);
     checkBandTertiles(c);
     checkBandBoundary(c);
     checkBandCounts(c);

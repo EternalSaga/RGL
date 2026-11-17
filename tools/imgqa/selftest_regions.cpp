@@ -635,6 +635,9 @@ void checkRegionsAll(Checker& c)
     checkRegionTableAll(c);
     checkRegionMotionAll(c);
     checkRegionCropsAll(c);  // 画法本体（上一批的差分图被用户否掉，此后画法也要有机器判据）
+    // 采集名单装配（静态腿与 motion 腿共用那一层）：洞 1 / 洞 2 的判据全在这里，
+    // 不靠起引擎撞 404（那种判据永远成不了常驻判据）。
+    checkCaptureAttachmentsAll(c);
     checkRegionsFieldHoist(c);
 }
 

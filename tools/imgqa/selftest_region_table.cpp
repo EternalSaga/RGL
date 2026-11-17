@@ -344,6 +344,34 @@ void checkLadderAndArgs(Checker& c)
             }
             return true;
         }());
+    // 🔴 每档声明的容器格式（读回时与容器头对账的那个主人）。`rtgi_fixed2` = rgba32_sfloat
+    //   是这组判据要的**修正**：旧注释写「后面四枚全是半分辨率 rgba16f」，而 `ensureRtgiFixed2Slot`
+    //   吃 `kRtgiMomentFormat`（= rgba32f）⟹ 那一站在旧实现里从没跑通过（`rawViewLuma` 当时只吃 16f）。
+    c.chk("登记表：`rtgi_fixed2` 声明 rgba32_sfloat、其余六档声明 rgba16_sfloat",
+        [&] {
+            for (const auto& spec : reg) {
+                const std::string_view want
+                    = spec.name == "rtgi_fixed2" ? "rgba32_sfloat" : "rgba16_sfloat";
+                if (spec.format != want)
+                    return false;
+            }
+            return true;
+        }());
+    c.chk("格式对账：与声明一致 = 通过；差一档 = 抛且文案同时点名实际与声明",
+        regionTierFormatError("rtgi_fixed", "rgba16_sfloat").empty()
+            && regionTierFormatError("rtgi_fixed2", "rgba32_sfloat").empty()
+            && !regionTierFormatError("rtgi_fixed2", "rgba16_sfloat").empty());
+    c.chk("格式对账（反向）：不认识的档名 = 不判（它不归登记表管，调用侧自己说清）",
+        regionTierFormatError("rtgi_hitdist", "rgba16_sfloat").empty());
+    // `rtgi_hitdist` **故意不进登记表**：区域的 DCR / 带通 / 火点三族算子的阈值语义是**线性辐亮度**
+    // 的数（火点阈值 1/2/4/16），而它存的是米制距离（`.x` = m）——16 m 不是火点。给它出一列
+    // 假数比不给它出列更坏，所以它只走「采集 + 单通道统计」那条路（`rawViewFieldStats`）。
+    c.chk("`rtgi_hitdist` 在白名单里，但**不在**阶梯登记表里（不给距离场出辐亮度语义的假表）",
+        RGL::isRawReadbackOptionalAttachment("rtgi_hitdist")
+            && std::find_if(reg.begin(), reg.end(), [](const TierSpec& x) {
+                   return x.name == "rtgi_hitdist";
+               })
+                == reg.end());
     c.chk("登记表：链上游那四档都按半分辨率 (1,2) 记（与 rtgi_fixed 同尺子 ⟹ 绝对值才可比）",
         [&] {
             for (const auto& spec : reg) {

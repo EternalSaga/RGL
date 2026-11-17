@@ -57,7 +57,9 @@ struct MotionCropSpec {
     BandCuts cuts;
     std::vector<MotionRegionRow> rows;  ///< 表行（选行 + 区域名）
     std::vector<MotionRow> ledger;      ///< 阶梯行（取行目录 / 位移 / 两个落帧）
-    std::vector<int> slots;             ///< 要出图的 slot（图名里的 dollyNN）
+    /// 腿名（`dolly` / `truck`）= 图名里行号那一格的前缀。空 = 按 `dolly`（旧调用方不变）。
+    std::string motion;
+    std::vector<int> slots;             ///< 要出图的 slot（图名里的 <腿><slot>，如 dolly07 / truck07）
     std::filesystem::path cropDir;      ///< 落盘目录（`<arm>/dollycrops/`）
     std::filesystem::path listPath;     ///< 清单 JSON 路径
     std::string arm;                    ///< 图名前缀的臂名（N0 / N2 / N3）

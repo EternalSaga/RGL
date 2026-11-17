@@ -432,7 +432,8 @@ std::vector<MotionCropFile> writeMotionCrops(const MotionCropSpec& spec)
             f.distM = row.dist;
             f.poseIndex = row.index;
             f.outLeg = row.out;
-            f.file = motionCropName(spec.arm, spec.cam, slot, t.region, bandName(t.band));
+            f.file = motionCropName(
+                spec.arm, spec.cam, slot, t.region, bandName(t.band), spec.motion);
             const cv::Mat dimmed = dimOutsideMask(png(t.window), t.winMask, kCropOutsideFactor);
             if (!cv::imwrite((spec.cropDir / f.file).string(), upscaleNearest(dimmed)))
                 fail("写裁剪图失败: " + (spec.cropDir / f.file).string());

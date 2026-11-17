@@ -55,8 +55,16 @@ namespace RGL::imgqa {
 /// 位模式 = 符号 1 | 指数 5（偏置 15）| 尾数 10；`e==31` 是 Inf/NaN；`e==0` 走次正规。
 [[nodiscard]] float halfBitsToFloat(uint16_t bits);
 
-/// 一个 rgba16_sfloat 层 → 单通道 `CV_32FC1` 线性域 Rec.709 luma（口径见文件头第 2 条）。
-/// 附件格式不符 = **抛**并点名格式（把 `ao` 当 `rtgi_diffuse_full` 读是最省事的错法）。
+/// 一个**浮点**附件层（`rgba16_sfloat` 或 `rgba32_sfloat`）→ 单通道 `CV_32FC1` 线性域
+/// Rec.709 luma（口径见文件头第 2 条）。两种格式各解自己的 payload（half 位模式 / 原生 float），
+/// **权重与域完全同一条** ⟹ 同一批数在两种容器里读出来可比。
+/// 🔴 2026-11-18 前这一支只吃 rgba16f，而登记表里的 `rtgi_fixed2` 是 **rgba32_sfloat**
+///   （`ensureRtgiFixed2Slot` 吃 `kRtgiMomentFormat`）⟹ 那一站在表上**必然抛**，是一处
+///   从没跑通过的路径（登记表当时的注释写「其余四枚全是半分辨率 rgba16f」，那句是错的）。
+/// 格式不符（`r8_unorm` / `rg16_snorm` / `rg16_sfloat`）= **抛**并点名格式（把 `ao` 当
+/// `rtgi_diffuse_full` 读是最省事的错法）。⚠ 但**别把这条当「读对附件」的证据**：
+/// `gbuffer_position` 也是 rgba32f，真正按名字钉格式的是 `region_table` 的登记表 +
+/// `requireLayerFormat`（每档声明自己的格式，读错名字当场红）。
 /// 非有限颜色分量**原样进 luma**（NaN 传染 → 该格 NaN），由 `rawViewCountNonFinite` 单独计数：
 /// 「这张图到底有多少非有限」本身就是判据要报的事，`region_metric::fireflyMetric` 也各数各的。
 [[nodiscard]] cv::Mat rawViewLuma(const ReadbackLayer& layer);
@@ -64,6 +72,34 @@ namespace RGL::imgqa {
 /// 掩膜内的 luma 均值（**不含**非有限格：它们既不进分子也不进分母）。
 /// `mask` 空 = 全屏；尺寸不符 = 抛。`hits == 0` → NaN（不是 0）。
 [[nodiscard]] double rawViewMeanLuma(const cv::Mat& luma, const cv::Mat& mask);
+
+/**
+ * 浮附件**某一通道**的描述统计（读回通路批）。存在理由：`rtgi_hitdist` 存的是
+ * 「被选中样本到接收面的**原始米制**距离」（`.x` 存值、`.gba` = 0），它不是辐亮度 ⟹
+ * 区域的 DCR / 火点 / 带通那三族算子的阈值语义对它**不成立**（火点阈值 1/2/4/16 是线性
+ * 辐亮度域的数，16 m 不是火点）。所以它不进阶梯登记表（不给它出假表），只走这条统计：
+ * 「这一帧的命中距离有没有真的写进去、是不是常数、量级对不对」三问各对应一格读数。
+ *
+ * `distinct` = 去重后的 R 值个数（`0x0000` 与 `+0.0` 同值；NaN 不进集合而进 `nonFinite`）。
+ * 🔴 它的用途是把「全零」与「非常数」这两条**分开**：`nonZero = 0` = 没人写这张图（附件在图里
+ *   但这条臂不写它，或写点被门关掉）；`distinct = 1` 而 nonZero > 0 = 写的是常数（那是"接上了
+ *   但算错"，比全零更难发现）。两条都是阳性锚点的反向半边。
+ * 🔴 **通道是参数而不是两个函数**：同一族统计既要吃 `rtgi_hitdist` 的 `.x`（原始米制距离）
+ *   也要吃 `rtgi_fixed2` 的 `.a`（送进 NRD 的那份归一化 hitDist）——「这两枚说的是不是同一件
+ *   事」是本批要的阳性锚点，为每枚各写一个算子就是两份会各自漂的真相（分位口径尤其）。
+ * 非浮点格式 = 抛（同 `rawViewLuma` 那条纪律）。
+ */
+struct RawFieldStats {
+    int64_t pixels = 0;      ///< 样本总数（w·h）
+    int64_t nonZero = 0;     ///< R != 0 的格数（含非有限：非有限也算"写过了"）
+    int64_t distinct = 0;    ///< 有限 R 值去重后的个数
+    int64_t nonFinite = 0;   ///< NaN / ±Inf 的格数（原样计数，不吞成 0）
+    double mean = 0.0;       ///< 有限 R 的均值（无样本 = NaN）
+    double p50 = 0.0;        ///< 有限 R 的中位数（同上）
+    double p99 = 0.0;        ///< 有限 R 的 p99（同上）
+    double maxAbs = 0.0;     ///< 有限 R 的 |x| 上界（同上）
+};
+[[nodiscard]] RawFieldStats rawViewFieldStats(const ReadbackLayer& layer, int channel = 0);
 
 /// 逐像素相机距离场（`CV_32FC1`，行紧凑，与附件同尺寸）。口径见文件头第 3 条。
 /// `camPos` = manifest 的 `camera.position`（**绝对层**）；`renderOrigin` = manifest 的

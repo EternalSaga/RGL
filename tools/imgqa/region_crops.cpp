@@ -348,10 +348,12 @@ std::vector<double> maskedFiniteValues(const cv::Mat& src, const cv::Mat& mask)
 
 std::string motionCropName(
     const std::string& arm, const std::string& cam, int slot, const std::string& region,
-    const char* bandText)
+    const char* bandText, const std::string& motion)
 {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "dolly%02d", slot);
+    char buf[40];
+    // 空 = 旧调用方（本字段之前采的批）：仍按 `dolly` 命名，逐位不变。新路径一律传明确的腿。
+    const std::string leg = motion.empty() ? std::string("dolly") : motion;
+    std::snprintf(buf, sizeof buf, "%s%02d", leg.c_str(), slot);
     return arm + "_" + cam + "_" + buf + "_" + region + "_" + bandText + "_x2.png";
 }
 

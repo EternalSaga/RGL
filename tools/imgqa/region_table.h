@@ -167,11 +167,23 @@ struct TierSpec {
     int radiusSmall = 1;     ///< 带通下沿半径（本图像素）
     int radiusBig = 2;       ///< 带通上沿 / 归一分母半径
     bool halfGrid = true;    ///< true = 半分辨率网格（掩膜先 2×2 ≥50% 降采样）
+    /// 这档**声明**的容器格式（`rgba16_sfloat` / `rgba32_sfloat`）。加它的判据不是「顺手多一格」：
+    /// `rawViewLuma` 以前只吃 rgba16f，而登记表把 `rtgi_fixed2`（引擎侧 `kRtgiMomentFormat`
+    /// = **rgba32_sfloat**）当「全是半分辨率 rgba16f」收着 ⟹ 那一站在表上**从没跑通过**（必抛）。
+    /// 现在格式是登记表的**声明**，读回时与容器头逐字对账（`requireLayerFormat`）：读错名字、
+    /// 引擎换格式而工具没跟，两处都红，而不是「字节数不符」那种看着像文件坏了的错。
+    std::string_view format = "rgba16_sfloat";
 };
 
 /// 认识的全部档位（**前三枚 = 默认阶梯**，其余是同一条链上更上游 / 中段的面，须先用
 /// `--attachments` 点名采过才进得了表）。顺序有含义：JSON 里的 `tiers` 就按它排。
 [[nodiscard]] const std::vector<TierSpec>& regionTierRegistry();
+
+/// 容器头的格式与这一档**声明**的格式不符 = 返回一句归因（空串 = 通过）。
+/// 为什么住在登记表这一侧而不是调用方：名字→格式这条事实只有一个主人 = `regionTierRegistry()`
+/// （调用方各写一份 `== 「rgba16_sfloat」` 就是第二份真相，而且正是这次抓到的错法）。
+[[nodiscard]] std::string regionTierFormatError(
+    const std::string& name, const std::string& actualFormat);
 
 /// 按名字装配阶梯（保持给定顺序；重名抛、不认识抛）。
 [[nodiscard]] std::vector<TierInput> regionTiersFromNames(const std::vector<std::string>& names);

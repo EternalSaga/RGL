@@ -96,6 +96,20 @@ std::vector<FlagSpec> regionFlagsTable()
                 "出表模式的**臂目录**（含 `frame<N>/`，即 --capture 的产物）。每一帧读 "
                 "gbuffer_position（距离带）+ 三档 luma + 交付可视化 PNG（裁剪图来源）",
                 FlagKind::String },
+            FlagSpec{ "--fields", nullptr,
+                "**第五个动作**：只读 `--arm` 指到的产物，把 `--tiers`/`--attachments` 点名的浮点"
+                "附件**逐枚逐通道**出描述统计（px / 非零 / distinct / 非有限 / mean / p50 / p99 / |max|）。"
+                "不起引擎、**不裁决画质**。\n"
+                "    为什么要有它：`rtgi_hitdist`（原始米制距离）**故意不在**阶梯登记表里 —— "
+                "DCR / 带通 / 火点的阈值是线性辐亮度域的数，对距离场不成立（16 m 不是火点），"
+                "给它出一列假数比不出更坏。于是它此前没有任何出口能回答三问：这张图**有没有被写**"
+                "（非零=0）、写的是不是**常数**（distinct=1 而非零>0）、**量级**是不是米。"
+                "这三问是「仪器有效」层面的，不是画质层面的。\n"
+                "    `--arm` 可给到帧目录本身（`row00` / `frame256`）也可给上层（递归两层找 "
+                "`manifest.json`）。**点名的附件一次都没采到 = 抛 rc=3**（逐目录打「未采」但"
+                "整体出一份空统计，就是本批一直在修的那个病）。算子全在 `raw_view.h`"
+                "（`rawViewFieldStats`），本命令一个算子都不写。",
+                FlagKind::Bool },
             FlagSpec{ "--delivery-shot", "0",
                 "在**同一个引擎进程**里，于该绝对帧号补采一张交付外观 PNG（`/shotburst` 无附件 = "
                 "用户真正看到的那一帧，落到 `<out>/<tag>/delivery/` + `delivery.json`）。0 = 不采。"
@@ -111,26 +125,36 @@ std::vector<FlagSpec> regionFlagsTable()
                 "`frame<N>` 读作「N 帧时域历史的采样点」，真实落帧在帧目录 manifest 与 capture.txt",
                 FlagKind::String },
             FlagSpec{ "--tiers", "",
-                "**出表**侧覆盖阶梯（逗号分隔，默认空 = 现行三档 `rtgi_fixed rtgi_diffuse "
-                "rtgi_diffuse_full`，一字不变）。合法名字只有一个来源 = "
+                "覆盖阶梯（逗号分隔，默认空 = 现行三档 `rtgi_fixed rtgi_diffuse "
+                "rtgi_diffuse_full`，一字不变）。🔴 **采集侧与出表侧都吃它**（2026-11-18 读回通路批）："
+                "采集侧拿它当**必请求集**（此前那三枚不可覆盖），出表侧拿它当档位名单 —— 两处同源，"
+                "才不会出现「采了三枚、表要四枚」那种缺口。\n"
+                "    为什么必须让采集侧也吃：`nrd_external` 臂的图里**没有** `rtgi_diffuse`，"
+                "旧的必请求三项不可覆盖 ⟹ 这台仪器量不了外部臂（整次 `/readback` 被 404）。"
+                "现在：**默认档**缺 = 在 stdout 与账本里响亮点名后跳过；**你点过名**的缺 = 当场抛"
+                "并说清它依赖哪枚门。\n"
+                "    合法名字只有一个来源 = "
                 "`region_table.h::regionTierRegistry()`（另含 `rtgi_signal` / `rtgi_fixed2` / "
                 "`rtgi_nrd_radiance` / `rtgi_nrd_accum`）；不在表里的名字**抛并列出认识的**，"
                 "而不是跳过那一档——少一列的表看起来仍然完整。为什么半径不开放给命令行：半径档 + "
                 "半/全网格决定的是尺子（`region_metric.h`「域与网格」），能填 = 能填出一把不可比的尺子。"
-                "⚠ 只有先用 `--attachments` 采过的档才读得到（没采 = 抛，不空列）。JSON 的 `tiers` "
-                "顺序 = 这里给的顺序。",
+                "⚠ 只有**采过**的档才读得到（没采 = 抛，不空列）。JSON 的 `tiers` 顺序 = 这里给的顺序。"
+                "登记表还多声明一格**格式**（`rtgi_fixed2` = rgba32_sfloat）：读回时与容器头逐字对账，"
+                "引擎换格式或读错名字都会红，而不是到解码那步报「字节数不符」。",
                 FlagKind::String },
             FlagSpec{ "--attachments", "",
-                "**在阶梯三枚之外点名追加**的 debug 附件（逗号分隔；默认空 = 产物与今天一字不差）。"
-                "为什么必须是「追加 + 默认空」而不是把名单全点齐：`/readback` 对点名的附件**不放宽** "
-                "—— 白名单里的名字若在编译图里没有 = 整次请求 unresolved ⟹ **404 点名**"
-                "（`debug_rpc_readback.cppm:148`）。例：`rtgi_signal` 只在**对照臂**"
-                "（`rtgi.restir=false`）申报，ReSTIR/nrd 臂没有这个中间量（`restir_init` 自己追射线，"
-                "见 `render_graph_decorate_rtgi.cppm` 文件头），在 nrd 臂点它 = 采集直接失败 —— 那正是"
-                "要的出声，而不是落一份没人写的图。阶梯三枚（`rtgi_fixed` / `rtgi_diffuse` / "
-                "`rtgi_diffuse_full`）不在这里管：它们是出表自己的输入，缺了表就是 NaN，"
-                "允许覆盖 = 允许出一张看着完整的空表。名字不在引擎白名单里 = 引擎 400 并点名那一项，"
-                "本命令不复述名单（避免第二份真相）。",
+                "**在阶梯之外点名追加**的 debug 附件（逗号分隔；默认空 = 产物与今天一字不差）。"
+                "🔴 静态采集**与 motion 每一行**都吃它（此前只喂静态 ⟹ 运动档永远搭不出 ①②③"
+                "四级阶梯，问「方斑在哪一级出现」没有原料）。不多发一次 RPC：同一根 `/readback` "
+                "线，多几枚只是多几个落盘 ⟹ 落帧口径一字不变。\n"
+                "    例：外部 NRD 臂点 `rtgi_fixed2`（= 送进 NRD 的那份归一化 hitDist，rgba32f）、"
+                "自研臂点 `rtgi_hitdist`（= 原始米制距离，rgba16f；它**故意不在**阶梯登记表里 —— "
+                "区域的 DCR/带通/火点阈值是线性辐亮度域的数，对距离场不成立，只走"
+                "`rawViewFieldStats` 那条统计）。\n"
+                "    名单缺档的两种处置（装配在 `regions_instrument.cpp::planCaptureAttachments`）："
+                "默认档而图里没有 = 响亮跳过后继续（那是该臂的正常形态）；点过名的而图里没有 = "
+                "**抛**（`rtgi_signal` 只在对照臂在场就是这一类）。名字不在引擎白名单里 = 引擎 400 "
+                "并点名那一项，本命令不复述名单（避免第二份真相）。",
                 FlagKind::String },
     };
 }
@@ -259,8 +283,10 @@ std::vector<SubcommandSpec> regionSpecs()
                 " trackball 消费」，fps 模式下 lua 那份只钉住位置、朝向仍是出厂默认——不读回就会"
                 " 拿一幅错取景的图出一张看起来正常的区域表。",
                 "`--capture` 采的是**臂目录**：`<out>/<tag>/frame<N>/{manifest.json, raw_*.bin, "
-                "raw_*.png}`（默认六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚；`--attachments` 可再点名追加 "
-                "rtgi_fixed/rtgi_diffuse/rtgi_diffuse_full）。配置 = 交付副本 + `rtgi.enabled`"
+                "raw_*.png}`（默认六件 = 固定三项 ao/gbuffer_position/gbuffer_normal + 阶梯三枚；"
+                "`--tiers` 换档位名单、`--attachments` 再点名追加，例：外部臂 `rtgi_fixed2` / "
+                "自研臂 `rtgi_hitdist`）。实际请求集与跳过项都打在 stdout 与 `capture.txt` 上。"
+                "配置 = 交付副本 + `rtgi.enabled`"
                 "/`rtgi.realtime` 两枚门，其余一律不动（**不是**夜景档，也不是合成 profile）。"
                 "`/readback` 没有 `start_frame` 闸门 ⟹ 落帧是实况值：目录名 `frame<N>` 读作「N 帧"
                 "时域历史的采样点」，真实落帧落在 manifest 的 `frame` 与 `capture.txt`；落帧早于"
@@ -280,8 +306,9 @@ std::vector<SubcommandSpec> regionSpecs()
                 "阈值写进 JSON 的 `bands` 段；区域行只出占屏 ≥0.5% 的，其余照算照落 JSON 并标 "
                 "`below_floor`。半分辨率那两列的半径是 (1,2)、交付列是 (1,4)——**两列绝对值不可比**，"
                 "跨表衔接要先重采样（`region_metric.h`「域与网格」）。",
-                "`--motion dolly` 出的**动态**表（`--capture --motion dolly` 采 / `--labels --motion "
-                "dolly` 出）：三列**同一量纲** = 线性辐亮度域的 Rec.709 luma（逐行读 "
+                "`--motion dolly|truck` 出的**动态**表（`--capture --motion truck` 采 / "
+                "`--labels --motion truck` 出；两本的产物在 `<tag>/dolly/` 与 `<tag>/truck/`，"
+                "账本里的 `motion` 与请求核对不上就抛）：三列**同一量纲** = 线性辐亮度域的 Rec.709 luma（逐行读 "
                 "`raw_rtgi_diffuse_full.bin`）。旧口径是 8-bit PNG 字节域 LSB，已删——交付面平均亮度"
                 "0.056 那一档下字节域把大部分像素压进 0–14，同位姿两帧之差的地板（实测 0.004–1.18 "
                 "LSB）与滞后本身同量级。`/shotburst` 的 PNG 仍在采集路径上，但它只是绝对帧锚的兑现物"

@@ -152,7 +152,7 @@ namespace {
 TierInput makeTier(const TierSpec& spec)
 {
     TierInput tier;
-    tier.name = std::string(spec.name);
+    tier.name = std::string(spec.name);   // 格式不进 TierInput：它只在"读回时与容器头对账"那一跳用
     tier.file = std::string(spec.file);
     tier.radiusSmall = spec.radiusSmall;
     tier.radiusBig = spec.radiusBig;
@@ -173,16 +173,33 @@ const std::vector<TierSpec>& regionTierRegistry()
     // 尾的 pack/适配器输出；`rtgi_nrd_accum` = 尾的时域之后、空间三轮之前。全是半分辨率 rgba16f，
     // 所以尺子与 `rtgi_fixed` 一字相同（可比）。名字必须在引擎落盘侧白名单里，否则 `/readback` 400
     // ——这条由 `selftest_region_table` 逐项钉住，不靠注释。
+    // 格式列 = 引擎侧那张表的抄本（`kRtgiSignalFormat` = rgba16f、`kRtgiMomentFormat` = rgba32f）。
+    // 🔴 `rtgi_fixed2` 是 **rgba32_sfloat**（`ensureRtgiFixed2Slot` 吃 `kRtgiMomentFormat`，实机
+    //   `/state` 的 `capabilities.attachments` 也报 RGBA32F）——旧注释"后面四枚全是半分辨率
+    //   rgba16f"是错的，那一站从没跑通过。对账点 = `requireLayerFormat`（读回时逐字比容器头）。
     static const std::vector<TierSpec> kRegistry {
-        { "rtgi_fixed", "raw_rtgi_fixed.bin", 1, 2, true },
-        { "rtgi_diffuse", "raw_rtgi_diffuse.bin", 1, 2, true },
-        { "rtgi_diffuse_full", "raw_rtgi_diffuse_full.bin", 1, 4, false },
-        { "rtgi_signal", "raw_rtgi_signal.bin", 1, 2, true },
-        { "rtgi_fixed2", "raw_rtgi_fixed2.bin", 1, 2, true },
-        { "rtgi_nrd_radiance", "raw_rtgi_nrd_radiance.bin", 1, 2, true },
-        { "rtgi_nrd_accum", "raw_rtgi_nrd_accum.bin", 1, 2, true },
+        { "rtgi_fixed", "raw_rtgi_fixed.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_diffuse", "raw_rtgi_diffuse.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_diffuse_full", "raw_rtgi_diffuse_full.bin", 1, 4, false, "rgba16_sfloat" },
+        { "rtgi_signal", "raw_rtgi_signal.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_fixed2", "raw_rtgi_fixed2.bin", 1, 2, true, "rgba32_sfloat" },
+        { "rtgi_nrd_radiance", "raw_rtgi_nrd_radiance.bin", 1, 2, true, "rgba16_sfloat" },
+        { "rtgi_nrd_accum", "raw_rtgi_nrd_accum.bin", 1, 2, true, "rgba16_sfloat" },
     };
     return kRegistry;
+}
+
+std::string regionTierFormatError(const std::string& name, const std::string& actualFormat)
+{
+    const auto found = std::find_if(regionTierRegistry().begin(), regionTierRegistry().end(),
+        [&](const TierSpec& s) { return s.name == name; });
+    if (found == regionTierRegistry().end())
+        return {};   // 不在登记表的档（例如只采不表的 `rtgi_hitdist`）：这里不判，调用侧自己说清
+    if (actualFormat == found->format)
+        return {};
+    return "附件 `" + name + "` 的容器格式是 `" + actualFormat + "`，而阶梯登记表声明它是 `"
+        + std::string(found->format) + "` —— 引擎侧换了格式（或读错了附件名）。尺子与像素的"
+          "字节宽度都跟着格式走，不许按「看着也是浮点」就继续算";
 }
 
 std::vector<TierInput> regionTiersFromNames(const std::vector<std::string>& names)

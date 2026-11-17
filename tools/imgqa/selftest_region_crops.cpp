@@ -70,10 +70,19 @@ void checkCropDrawing(Checker& c)
     const cv::Mat big = upscaleNearest(dimmed(cv::Rect(0, 0, 4, 4)));
     c.chk("放大 = 2× 最近邻（4×4 → 8×8 且值原样，不插值 = 不造出图里没有的过渡）",
         big.rows == 8 && big.cols == 8 && big.at<cv::Vec3b>(7, 7)[0] == 50);
-    c.chk("图名 = <arm>_<cam>_dolly<slot 两位>_<region>_<band>_x2.png",
-        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far))
+    // 图名里的**腿**（dolly / truck）不是装饰：两本的行号、区域名、band 全一样，只有位移方向
+    // 不同。truck 批的图挂着 `dollyNN` 的名字，事后按文件名拼读数就会把横移当推拉。
+    c.chk("图名（dolly 腿）= <arm>_<cam>_dolly<slot 两位>_<region>_<band>_x2.png",
+        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far), "dolly")
             == "N2_A_dolly16_pavement_wet_far_x2.png",
-        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far)));
+        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far), "dolly"));
+    c.chk("图名（truck 腿）= 同一处但行号前缀是 truck（两条腿的图不会互相冒充）",
+        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far), "truck")
+            == "N2_A_truck16_pavement_wet_far_x2.png",
+        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far), "truck"));
+    c.chk("图名（反向）：腿名空 = 回落 dolly（旧调用方逐位不变），不是拼出 `_16_` 那种缺前缀的名",
+        motionCropName("N2", "A", 16, "pavement_wet", bandName(Band::Far), "")
+            == "N2_A_dolly16_pavement_wet_far_x2.png");
     std::string why;
     const std::vector<int> slots = parseCropSlots("24,0,16,0", why);
     c.chk("--crop-rows 解析：乱序 + 重复 → 升序去重（24,0,16,0 → 0,16,24）且不出声",

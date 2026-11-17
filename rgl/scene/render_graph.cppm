@@ -687,8 +687,9 @@ export constexpr auto rtgiAtrousLenName(bool nrdShape) -> std::string_view {
  *
  * ## 为什么存**原始米制**而不是归一化值（跨消费者口径）
  *
- * 归一化用哪一组参数是**消费者侧**的决定：`nrdNormHitDist` 是形状尾的 REBLUR 默认参数档，而
- * `restir_resolve` 的 external 臂今天就在用另一组（`rtgi_nrd_adapter` 的 `kNormHitDistScale`）。
+ * 归一化用哪一组参数是**消费者侧**的决定：P1.5 起两条消费路（pack 的 `radiance.w` 与 external 臂
+ * 的 `rtgi_fixed2.a`）共用 `nrdNormHitDist` + **同一枚**米刻度 `rtgi.denoise.hitdist_meter_scale`，
+ * 但那是**消费者侧**的两个调用点；附件里存的仍是米制原件，换一个消费者换参数不必反解。
  * 附件里存归一化值 = 第二个人要换参数时得反解回米制（`h·f/(1−h)`，fp16 下在 h→1 处失真）。
  */
 export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {

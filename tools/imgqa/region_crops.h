@@ -167,9 +167,12 @@ struct MotionCropFile {
 };
 
 /// 动态图名：`<arm>_<cam>_dolly<slot>_<region>_<band>_x2.png`（slot 零填充两位 = 与行目录同名）。
+/// 动态腿的行裁剪图名：`<臂>_<机位>_<腿><slot>_<区域>_<band>_x2.png`。
+/// 🔴 图名里带**腿**（`dolly` / `truck`）而不是写死 `dolly`：truck 批的图上挂着 `dolly07` 的名字，
+/// 事后按文件名拼读数就会把横移当推拉（两本的行号与区域名一模一样）。
 [[nodiscard]] std::string motionCropName(
     const std::string& arm, const std::string& cam, int slot, const std::string& region,
-    const char* bandText);
+    const char* bandText, const std::string& motion);
 
 /**
  * 滞后差值图名：`<arm>_<cam>_lagdiff_<quantile>_<region>_<band>_x2.png`（`quantile` = `p99` / `p50`）。

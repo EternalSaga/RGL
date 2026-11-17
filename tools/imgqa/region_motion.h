@@ -79,6 +79,12 @@
 
 namespace RGL::imgqa {
 
+/// 「这一格量不了 / 没有数」的唯一表示。**不许**用 0 代替：0 在滞后比里读成「地板完美」，
+/// 于是分母门全开；NaN 在表与 JSON 里显形成 `null`，读者看得见「这里没数」。
+/// 住共享层（而不是各 TU 各 `const double kNaN`）的理由：动态出表侧现在有两个 TU 要表示它
+/// （measure 本体 + 它拆出去的地板臂裁决层 `regions_motion_floor`），两处必须同一个约定。
+inline constexpr double kMotionNaN = std::numeric_limits<double>::quiet_NaN();
+
 /// 阶梯的档位序列（= 采集序）。这里只是 `rtgiDollyLadder` 的**转发**——写这一行的理由是
 /// 「本层的配对判据要求 in 腿恰为 0..hops、out 腿恰为 hops−1..0」，配对函数据此校验；
 /// 🔴 不在本层另写一份阶梯生成（那才会漂）。
@@ -238,6 +244,12 @@ struct MotionProvenance {
     std::array<int, 2> fullSize{0, 0};
     std::string distanceSource = "静态帧的 raw_gbuffer_position.bin";
     std::string glbSha256;
+    /// 这一本账是哪条腿的（`dolly` / `truck`）。采集侧写进 `rows.json`，出表侧**逐字核对**它
+    /// 与自己收到的 `--motion` —— 两本的阶梯参数长得一模一样、只有位移方向不同，拿错账本出的
+    /// 表数字照样好看（`lag` / DCR / 火点都不认识相机往哪儿动）。空 = 旧账本（本字段之前采的），
+    /// 出表时按 `dolly` 读并在表头出声。
+    std::string motion;
+    std::string axisText;            ///< 给人看的那一句（"truck（沿相机右向量横移）"）
     double step = 0.0;               ///< 每档位移（世界单位）
     int hops = 0;
     uint32_t dwell = 0;

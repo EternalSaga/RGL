@@ -1,5 +1,6 @@
 //
-// regions_motion_measure.cpp —— `imgqa regions --labels --motion dolly --arm <臂目录>`：
+// regions_motion_measure.cpp —— `imgqa regions --labels --motion dolly|truck --arm <臂目录>`：
+// 账本里的 `motion` 与本次 `--motion` 逐字核对（拿错腿的目录 = 三列数字照样出、量的是另一个运动）。
 // 读往返推拉的逐行产物，**逐区域**出三列。不起引擎。
 //
 // ## 三列各自的原料与口径（公式一律不在本 TU）
@@ -71,6 +72,7 @@
 #include "region_crops.h"
 #include "region_motion.h"
 #include "region_table.h"
+#include "regions_motion_floor.h"  // 地板臂表：读入 + 可比性裁决
 #include "regions_motion_crops.h"
 #include "regions_instrument.h"
 #include "regions_pose.h"
@@ -81,11 +83,11 @@ namespace {
 
 using nlohmann::json;
 
-const double kNaN = std::numeric_limits<double>::quiet_NaN();
-
 /// 读 `dolly/rows.json` 的账本（阶梯参数 + 每一行的位姿/位移/两个落帧）。
 struct Ledger {
     std::vector<MotionRow> rows;
+    std::string motion;   ///< 账本记的腿（`dolly` / `truck`）；空 = 本字段之前的旧账本
+    std::string axisText;
     int hops = 0;
     double step = 0.0;
     bool stepAuto = false;
@@ -106,10 +108,9 @@ std::vector<uint8_t> readBytes(const fs::path& p, const std::string& who)
         std::istreambuf_iterator<char> {} };
 }
 
-[[noreturn]] void fail(const std::string& what)
-{
-    throw std::runtime_error("regions --labels --motion dolly：" + what);
-}
+/// 本 TU 各刀的失败出口 = 共享层那一个（前缀的唯一出处在 `regions_instrument.cpp`；短名
+/// `fail` 只为本文件已有的调用点保留，不在这里重复一份文案）。
+[[noreturn]] void fail(const std::string& what) { motionMeasureFail(what); }
 
 Ledger readLedger(const fs::path& path)
 {
@@ -120,6 +121,8 @@ Ledger readLedger(const fs::path& path)
     if (j.is_discarded() || !j.is_object() || !j.contains("rows") || !j["rows"].is_array())
         fail("阶梯账本不是合法对象或缺 `rows` 数组: " + path.string());
     Ledger out;
+    out.motion = j.value("motion", std::string());
+    out.axisText = j.value("axis", std::string());
     out.hops = j.value("hops", 0);
     out.step = j.value("step_m", 0.0);
     out.stepAuto = j.value("step_auto", false);
@@ -174,7 +177,12 @@ void loadRowLinear(const Ledger& ledger, const cv::Size& fullSize, std::vector<c
                  + "（账本说它在，而它不在——dolly 行只删固定三项与出表后的 PNG，交付面那一枚"
                    "在出表时必须还在）");
         const auto bytes = readBytes(row.bin, "线性附件");
-        outLinear.push_back(rawViewLuma(parseReadbackLayer(bytes, "rtgi_diffuse_full")));
+        ReadbackLayer layer = parseReadbackLayer(bytes, "rtgi_diffuse_full");
+        // 与静态腿同一条格式对账（阶梯登记表是名字→格式的唯一主人，不在这里另抄一份）
+        if (const std::string why = regionTierFormatError("rtgi_diffuse_full", layer.formatTag);
+            !why.empty())
+            fail(why);
+        outLinear.push_back(rawViewLuma(layer));
         if (outLinear.back().size() != fullSize)
             fail("行 " + std::to_string(row.slot) + " 的线性附件是 "
                  + std::to_string(outLinear.back().cols) + "x"
@@ -263,139 +271,9 @@ StaticRef loadStaticRef(
     return sr;
 }
 
-// ─────────────────────────── 地板臂那张表（口径 4）───────────────────────────
+// 地板臂那张表（口径 4）的读入与可比性裁决 → `regions_motion_floor.{h,cpp}`：另一臂的产物
+// 要与本臂的尺子指纹逐格对账，改动原因与「本臂产物 → 三列」不同轴，理由在那边的文件头。
 
-/// 本臂的「尺子指纹」：地板臂必须每一格都对得上，否则它的 lag 不是同一批像素的同一件事。
-struct Caliber {
-    std::string tag;
-    cv::Size size { 0, 0 };
-    int64_t staticFrame = -1;
-    int hops = 0;
-    uint32_t dwell = 0;
-    uint32_t stride = 0;
-    int64_t ladderRows = 0;
-    BandCuts cuts;
-};
-
-/// 地板臂 JSON 里读回来的东西（逐区域 lag + 它是哪一臂、用的什么 step）。
-struct FloorTable {
-    std::vector<MotionFloorRow> rows;
-    std::string arm;
-    double step = kNaN;
-    int64_t staticFrame = -1;
-};
-
-/// 两个切点是否同一把尺子（同静态帧同几何 ⟹ 本应逐位相同，这里只放 1e-9 的相对容差给
-/// JSON 的十进制往返；再大就是「不同一帧」，而那必须红）。
-bool sameCut(double a, double b)
-{
-    if (!std::isfinite(a) || !std::isfinite(b))
-        return std::isnan(a) && std::isnan(b);
-    const double scale = std::max(1.0, std::max(std::abs(a), std::abs(b)));
-    return std::abs(a - b) <= 1e-9 * scale;
-}
-
-/// JSON 里的带名 → `Band`（三枚字面量的唯一出处仍是 `bandName`，本函数不抄第二份）。
-bool bandFromJson(const std::string& text, Band& out)
-{
-    for (const Band b : allBands())
-        if (text == bandName(b)) {
-            out = b;
-            return true;
-        }
-    return false;
-}
-
-/// 距离带切点必须逐位相同（同一静态帧 ⟹ 同一个几何分布）。不同 = 地板臂与本臂量的
-/// 「同一行」根本不是同一批像素（near/mid/far 的边界挪了，整列的归因就换了）。
-void requireSameBands(const json& bands, const Caliber& cal, const std::string& who)
-{
-    const double p33 = bands.value("p33", kNaN);
-    const double p67 = bands.value("p67", kNaN);
-    if (sameCut(p33, cal.cuts.p33) && sameCut(p67, cal.cuts.p67))
-        return;
-    fail(who + " 的距离带切点是 " + std::to_string(p33) + " / " + std::to_string(p67) + "，本臂是 "
-         + std::to_string(cal.cuts.p33) + " / " + std::to_string(cal.cuts.p67)
-         + "（同一静态帧本该逐位相同）");
-}
-
-/// 阶梯形状必须相同：hops / dwell / stride / 行数任一条不同 ⟹ 两条阶梯的「同位姿残差」不是
-/// 同一件事（每行的历史帧数与档位数都换了）。`step_m` **必须不同**（地板臂就是靠 step ≈ 0 造
-/// 地板），所以只回显、不比对。
-void requireSameLadder(const json& lad, const Caliber& cal, const std::string& who)
-{
-    const int hops = lad.value("hops", -1);
-    const auto dwell = static_cast<uint32_t>(lad.value("dwell_frames", 0));
-    const auto stride = static_cast<uint32_t>(lad.value("stride_frames", 0));
-    const int64_t rows = lad.value("rows", -1);
-    if (hops == cal.hops && dwell == cal.dwell && stride == cal.stride && rows == cal.ladderRows)
-        return;
-    fail(who + " 的阶梯是 hops=" + std::to_string(hops) + " dwell=" + std::to_string(dwell)
-         + " stride=" + std::to_string(stride) + " rows=" + std::to_string(rows) + "，本臂是 hops="
-         + std::to_string(cal.hops) + " dwell=" + std::to_string(cal.dwell) + " stride="
-         + std::to_string(cal.stride) + " rows=" + std::to_string(cal.ladderRows)
-         + "（每行的历史帧数不同 ⟹ 两条阶梯的「同位姿残差」不是同一件事）");
-}
-
-/// 五件事必须一致（头注口径 4 的理由）：标签 `tag`、网格尺寸、`--static-frame`、距离带切点、
-/// 阶梯形状。缺段 = 那压根不是本命令出的表（手改过的 / 别的子命令的），也拒。
-void requireFloorCaliber(const json& j, const Caliber& cal, const std::string& who)
-{
-    if (j.value("tag", std::string()) != cal.tag)
-        fail(who + " 的 tag 是 `" + j.value("tag", std::string()) + "`，本臂是 `" + cal.tag
-             + "`（标签不同 ⟹ 每一行不是同一批像素）");
-    if (!j.contains("grid") || !j.contains("ladder") || !j.contains("staticRef")
-        || !j.contains("bands") || !j["rows"].is_array())
-        fail(who + " 缺 `grid` / `ladder` / `staticRef` / `bands` / `rows` 之一（不是本命令出的表）");
-    const auto& grid = j["grid"];
-    if (grid.value("width", 0) != cal.size.width || grid.value("height", 0) != cal.size.height)
-        fail(who + " 的网格是 " + std::to_string(grid.value("width", 0)) + "x"
-             + std::to_string(grid.value("height", 0)) + "，本臂是 " + std::to_string(cal.size.width)
-             + "x" + std::to_string(cal.size.height));
-    const int64_t floorFrame = j["staticRef"].value("frame", -1);
-    if (floorFrame != cal.staticFrame)
-        fail(who + " 的 --static-frame 是 " + std::to_string(floorFrame) + "，本臂是 "
-             + std::to_string(cal.staticFrame) + "（距离带与区域 id 的几何都由它给）");
-    requireSameBands(j["bands"], cal, who);
-    requireSameLadder(j["ladder"], cal, who);
-}
-
-/// 逐区域行读 lag 两枚（p50 当分母门、p99 供落盘）。缺键 / null = **NaN 而不是 0**：
-/// 「地板臂那一格量不了」与「地板是 0（= 完美）」是两件事，后者会让下一行的 ratio 全开。
-void readFloorRow(const json& r, const std::string& who, std::vector<MotionFloorRow>& out)
-{
-    MotionFloorRow f;
-    f.id = static_cast<uint16_t>(r.value("region_id", 0));
-    const std::string bandText = r.value("band", std::string());
-    if (!bandFromJson(bandText, f.band))
-        fail(who + " 里有一条行的 band 是 `" + bandText + "`（不认识的名 ⟹ 对不上号）");
-    const auto& cell = r["cell"];
-    const auto pick = [&cell](const char* key) {
-        return cell.contains(key) && cell[key].is_number() ? cell[key].get<double>() : kNaN;
-    };
-    f.lagP50 = pick("lag_linear_p50");
-    f.lagP99 = pick("lag_linear_p99");
-    out.push_back(f);
-}
-
-std::vector<MotionFloorRow> readFloorRows(const json& j, const std::string& who)
-{
-    std::vector<MotionFloorRow> out;
-    for (const auto& r : j["rows"]) {
-        if (!r.contains("cell") || !r["cell"].is_object())
-            continue;  // 本命令的每一行都带 cell；不带 = 别处手改过的表，那格当「没有地板」
-        readFloorRow(r, who, out);
-    }
-    if (out.empty())
-        fail(who + " 里一行区域都没有（那张表本身就没出数，不能当门）");
-    return out;
-}
-
-/**
- * 读地板臂的结果 JSON（同一台量具上一次 `--labels --motion dolly` 的产物）。
- * 版本必须是 2：version 1 = **旧口径**（滞后比在 8-bit 字节域）出的表，它的 lag 与现在的线性域
- * lag 不是同一个量纲，拿它当门 = 用一个别的单位的数去挡分母。
- */
 /**
  * 读 `--capture --delivery-shot` 落的 `<arm>/delivery/delivery.json`（交付外观那一帧的回执）。
  * 不在场 = 返回空路径（出图侧据此在清单里写 `whyNot`，而不是静默少一族图）。
@@ -431,31 +309,6 @@ DeliveryShot loadDeliveryShot(const fs::path& armRoot)
     return shot;
 }
 
-FloorTable loadFloorTable(const fs::path& path, const Caliber& cal)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        fail("读不到地板臂的结果 JSON " + path.string()
-             + "（地板臂 = 同机位再跑一次 `--capture --motion dolly --step 1e-11`，"
-               "它出的 `frame<N>_motion.json` 就是本列的来源）");
-    const json j = json::parse(in, nullptr, false);
-    if (j.is_discarded() || !j.is_object())
-        fail("地板 JSON 不是合法对象: " + path.string());
-    const int version = j.value("version", 0);
-    if (version != 2)
-        fail("地板 JSON 的 version = " + std::to_string(version)
-             + "，本工具写的是 2 ⟹ 那是**旧口径**（滞后比在 8-bit 字节域）出的表，它的 lag 与现在的"
-               "线性域 lag 不是同一个量纲，不能当门。重跑地板臂。");
-    const std::string who = "地板臂 " + path.string();
-    requireFloorCaliber(j, cal, who);
-    FloorTable out;
-    out.arm = j.value("arm", std::string());
-    out.staticFrame = j["staticRef"].value("frame", -1);
-    out.step = j["ladder"].value("step_m", kNaN);
-    out.rows = readFloorRows(j, who);
-    return out;
-}
-
 // ─────────────────────────────── 落盘 ───────────────────────────────
 
 /// 结果 JSON 的落点 = `<--out>/<tag>/frame<静态帧>_motion.json`。
@@ -477,6 +330,74 @@ fs::path writeMotionJson(const std::string& outArg, const std::string& tag, uint
     return jsonPath;
 }
 
+/**
+ * 出图那一步的全部输入（`--crop-rows` 非空才用）。引用而不是值：这些全是编排函数已经拿在手里的
+ * 东西，拷一遍就是 250 MB 的 luma 白拷一次（`linear` 那条尤其承重 —— 滞后差值图必须吃
+ * 算表时读好的同一批 luma，读第二遍就是第二个来源）。
+ */
+struct CropRequest {
+    const Args& args;
+    const std::string& armRoot;
+    const std::string& motion;
+    const RegionLabels& labels;
+    const StaticRef& sr;
+    const std::vector<MotionRegionRow>& rows;
+    const std::vector<MotionRow>& ledger;
+    const std::vector<cv::Mat>& linear;
+    const fs::path& jsonPath;
+    const std::vector<int>& slots;   ///< 已在编排侧解析过（slot 写坏 = 用法错，rc 2 那一类）
+    uint32_t staticFrame;            ///< 几何与区域 id 的来源帧（进清单）
+};
+
+/**
+ * 装配 `MotionCropSpec` 并出图（+ 一行回显）。
+ *
+ * 为什么从编排函数里拆出来（不是为了让函数短）：spec 有 14 个字段，其中「图落哪个目录」与
+ * 「起点档引用谁」两条各带一个分支，全记在编排函数头上时它**同时**顶穿 120 代码行与认知
+ * 复杂度 15（2026-11-18 实测 135 / 17）；而这两条分支改起来跟「三列怎么算」毫无关系。
+ */
+void emitMotionCrops(const CropRequest& req)
+{
+            MotionCropSpec cs;
+    cs.motion = req.motion;   // 图名里的行号前缀 = 腿名（truck 批不许挂 dollyNN 的名字）
+    cs.labels = req.labels.labels;
+    cs.distField = req.sr.distField;
+    cs.cuts = req.sr.cuts;
+    cs.rows = req.rows;
+    cs.ledger = req.ledger;
+    cs.slots = req.slots;
+            // 图名里的臂名 = 臂目录的**上一级**目录名（`<sweep>/N0/A` → `N0`），机位 = 标签 tag。
+    cs.arm = fs::path(req.armRoot).parent_path().filename().string();
+    cs.cam = req.labels.tag;
+    cs.tag = req.labels.tag;
+    cs.staticFrame = static_cast<int64_t>(req.staticFrame);
+    cs.linear = &req.linear;  // 出表已经读好的 33 张线性 luma（滞后差值图不再读第二遍）
+    // 图落哪：默认 `<arm>/dollycrops`。**地板臂要出同一套图时必须换目录**（`--crop-dir`）：
+    // 地板臂的差分图与主阶梯的差分图同名（同区域同带同量程档），落进同一目录就互相覆盖 ——
+    // 而这两张并排看正是「变化比自身抖动大几倍」的唯一读法。
+    const std::string cropDirArg = regionPathUnderRoot(req.args.get("--crop-dir"));
+    cs.cropDir
+        = cropDirArg.empty() ? fs::path(req.armRoot) / "dollycrops" : fs::path(cropDirArg);
+    cs.listPath = req.jsonPath.parent_path()
+        / ("frame" + std::to_string(cs.staticFrame) + "_motion_crops.json");
+            // 起点档（slot 0）只出一份：`--crop-shared-start` 时本臂不重复画，清单里指到 N0 那一叠。
+    cs.wantStartRow = !req.args.has("--crop-shared-start");
+            if (!cs.wantStartRow) {
+        const fs::path ref
+            = fs::path(req.armRoot).parent_path().parent_path() / "N0" / req.labels.tag
+            / "dollycrops";
+                cs.startRowReference = ref.string() + "/（同机位 N0 臂的 dolly00_* 那一批）";
+    }
+    const DeliveryShot delivery = loadDeliveryShot(req.armRoot);
+            cs.beautyPng = delivery.file;
+            cs.beautyFrame = delivery.frame;
+            cs.beautyNote = delivery.note;
+            const std::vector<MotionCropFile> crops = writeMotionCrops(cs);
+            std::printf("    裁剪图 %zu 张（单帧）+ 差分/三联/交付外观（见清单 lagDiff / beauty 段）"
+                        " → %s ｜ 清单（含每区域窗口与逐张量程）→ %s\n",
+                crops.size(), cs.cropDir.string().c_str(), cs.listPath.string().c_str());
+}
+
 }  // namespace
 
 int runRegionsMotionMeasure(const Args& args)
@@ -485,13 +406,20 @@ int runRegionsMotionMeasure(const Args& args)
     const std::string labelsArg = regionPathUnderRoot(args.get("--labels"));
     if (armRoot.empty() || labelsArg.empty()) {
         std::fprintf(stderr,
-            "--arm 与 --labels 都要给（臂目录里有 `dolly/rows.json` 与逐行产物；标签图给区域 id"
-            "与尺寸）。本命令**不起引擎**。\n");
+            "--arm 与 --labels 都要给（臂目录里有 `<motion>/rows.json` 与逐行产物，`<motion>` = "
+            "`dolly` 或 `truck`；标签图给区域 id 与尺寸）。本命令**不起引擎**。\n");
         return 2;
     }
+    requireMotionKnown(args.get("--motion"));
+    const std::string motion = args.get("--motion");
     int rc = 0;
     try {
-        const Ledger ledger = readLedger(fs::path(armRoot) / "dolly" / "rows.json");
+        const Ledger ledger
+            = readLedger(fs::path(armRoot) / motionSubdir(motion) / "rows.json");
+        // 🔴 账本自己说是哪条腿 ⟹ 与本次 `--motion` 核对（判决住在 `requireLedgerLeg`，
+        // 那里有闭式锚；本行只负责把路径递过去）
+        requireLedgerLeg(ledger.motion, motion,
+            (fs::path(armRoot) / motionSubdir(motion) / "rows.json").string());
         requirePairedLadder(ledger.rows);
         const RegionLabels labels = loadRegionLabels(labelsArg, args.get("--tag"), armRoot);
         // `--crop-rows` 先解析：slot 写坏是**用法**错误（rc 2），不该在读完 33 张共几百 MB 附件
@@ -508,9 +436,9 @@ int runRegionsMotionMeasure(const Args& args)
         // 🔴 顺序承重：**先**裁地板臂是不是一把尺子，**再**去读 33 张共 ~250 MB 的附件。反过来
         // 排的话，一个打错的 `--floor-json`（别的机位 / 别的静态帧）要先把整幅读进内存才红。
         const std::string floorArg = regionPathUnderRoot(args.get("--floor-json"));
-        FloorTable floor;
+        MotionFloorTable floor;
         if (!floorArg.empty()) {
-            Caliber cal;
+            MotionCaliber cal;
             cal.tag = labels.tag;
             cal.size = labels.size;
             cal.staticFrame = staticFrame;
@@ -518,8 +446,9 @@ int runRegionsMotionMeasure(const Args& args)
             cal.dwell = ledger.dwell;
             cal.stride = ledger.stride;
             cal.ladderRows = static_cast<int64_t>(ledger.rows.size());
+            cal.motion = motion;
             cal.cuts = sr.cuts;
-            floor = loadFloorTable(floorArg, cal);
+            floor = loadMotionFloorTable(floorArg, cal);
         }
 
         std::vector<cv::Mat> rowLinear;
@@ -539,7 +468,7 @@ int runRegionsMotionMeasure(const Args& args)
         MotionProvenance prov;
         prov.tag = labels.tag;
         prov.armDir = armRoot;
-        prov.rowsLedger = (fs::path(armRoot) / "dolly" / "rows.json").string();
+        prov.rowsLedger = (fs::path(armRoot) / motionSubdir(motion) / "rows.json").string();
         prov.staticRefDir = sr.dir.string();
         prov.staticRefFrame = staticFrame;
         prov.fullSize = { labels.size.width, labels.size.height };
@@ -557,49 +486,22 @@ int runRegionsMotionMeasure(const Args& args)
         prov.floorArm = floor.arm;
         prov.floorStep = floor.step;
         prov.floorStaticFrame = floor.staticFrame;
+        prov.motion = motion;
+        prov.axisText = ledger.axisText.empty()
+            ? std::string(motion == "truck" ? "truck（沿相机右向量横移）" : "dolly（沿视线推拉）")
+            : ledger.axisText;
 
-        std::printf("\n── 动态区域表 · 机位 %s（往返推拉）────────\n", labels.tag.c_str());
+        std::printf("\n── 动态区域表 · 机位 %s（%s）────────\n", labels.tag.c_str(),
+            prov.axisText.c_str());
         printMotionRegionTable(rows, ledger.rows, prov);
         const fs::path jsonPath = writeMotionJson(
             args.get("--out"), labels.tag, staticFrame, motionRegionJson(rows, ledger.rows, sr.cuts, prov));
         std::printf("    JSON → %s（含逐行阶梯账本的回显：位姿 / 位移 / 两个落帧 + 每行的地板）\n",
             jsonPath.string().c_str());
         if (!cropSlots.empty()) {
-            MotionCropSpec cs;
-            cs.labels = labels.labels;
-            cs.distField = sr.distField;
-            cs.cuts = sr.cuts;
-            cs.rows = rows;
-            cs.ledger = ledger.rows;
-            cs.slots = cropSlots;
-            // 图落哪：默认 `<arm>/dollycrops`。**地板臂要出同一套图时必须换目录**
-            // （`--crop-dir`）：地板臂的差分图与主阶梯的差分图同名（同区域同带同量程档），
-            // 落进同一目录就互相覆盖 —— 而这两张并排看正是「变化比自身抖动大几倍」的唯一读法。
-            const std::string cropDirArg = regionPathUnderRoot(args.get("--crop-dir"));
-            cs.cropDir = cropDirArg.empty() ? fs::path(armRoot) / "dollycrops" : fs::path(cropDirArg);
-            cs.listPath = jsonPath.parent_path()
-                / ("frame" + std::to_string(staticFrame) + "_motion_crops.json");
-            // 图名里的臂名 = 臂目录的**上一级**目录名（`<sweep>/N0/A` → `N0`），机位 = 标签 tag。
-            cs.arm = fs::path(armRoot).parent_path().filename().string();
-            cs.cam = labels.tag;
-            cs.tag = labels.tag;
-            cs.staticFrame = staticFrame;
-            cs.linear = &rowLinear;  // 出表已经读好的 33 张线性 luma（滞后差值图不再读第二遍）
-            // 起点档（slot 0）只出一份：`--crop-shared-start` 时本臂不重复画，清单里指到 N0 那一叠。
-            cs.wantStartRow = !args.has("--crop-shared-start");
-            if (!cs.wantStartRow) {
-                const fs::path ref = fs::path(armRoot).parent_path().parent_path() / "N0"
-                    / labels.tag / "dollycrops";
-                cs.startRowReference = ref.string() + "/（同机位 N0 臂的 dolly00_* 那一批）";
-            }
-            const DeliveryShot delivery = loadDeliveryShot(armRoot);
-            cs.beautyPng = delivery.file;
-            cs.beautyFrame = delivery.frame;
-            cs.beautyNote = delivery.note;
-            const std::vector<MotionCropFile> crops = writeMotionCrops(cs);
-            std::printf("    裁剪图 %zu 张（单帧）+ 差分/三联/交付外观（见清单 lagDiff / beauty 段）"
-                        " → %s ｜ 清单（含每区域窗口与逐张量程）→ %s\n",
-                crops.size(), cs.cropDir.string().c_str(), cs.listPath.string().c_str());
+            emitMotionCrops(
+                { args, armRoot, motion, labels, sr, rows, ledger.rows, rowLinear, jsonPath,
+                    cropSlots, staticFrame });
         }
     } catch (const UsageError& e) {
         std::fprintf(stderr, "  [用法] %s\n", e.what());

@@ -184,4 +184,139 @@
 
 ## 8. 执行记录
 
-（执行时追加：每个工具洞的落地 commit、每臂读数、每把刀的合同档与结论。）
+本批 = §3 的四个工具洞（**只改量具，不改渲染**），2026-11-18。执行者 = worker 会话。
+产物与日志根 = `/home/robin/program/toolfix/`（`out/` 读数落盘 · `log/` 每臂 stdout ·
+`cfg_tools/nrd_ext/` = `cfg_after/tail` 的副本 + `rtgi.nrd_external = true`，归档目录没动）。
+机位 = `worldunits/poses/A_x100/manifest.json`（米制）。**未提交**（主 agent 复核后入账）。
+
+### 8.0 一句结论
+
+四级阶梯与左右移动**现在都能量**：`--capture --motion dolly|truck` 每行落**整份档位名单**
+（实跑每行 5 枚），`nrd_external` 臂的静态采集不再 404，`--motion truck` 从采集到出表到裁图
+整条通，`rtgi_hitdist` / `rtgi_fixed2` 有读回出口且有量具。画面没动（§8.6）。
+
+### 8.1 洞 1+2：名单装配收成一份逻辑，静态腿与 motion 腿共用
+
+新增 `tools/imgqa/regions_instrument.{h,cpp}` 的三个件：`parseStateAttachments`（`GET /state` 的
+`capabilities.attachments[]` → 清单，**附件在场与否 / extent / 格式的权威就是它**，不是工具里
+任何一份名单）、`planCaptureAttachments`（我要的档 ∩ 图里实际有的）、`rowBytesEstimate`
+（每行落盘量按 `/state` 的 w·h·bpp 算，替掉写死的「20 MiB/行」）。
+
+三条判据（`selftest_capture_attachments.cpp` 逐条闭式钉住，不启引擎）：
+
+| 形态 | 处置 | 为什么 |
+|---|---|---|
+| **默认档**而图里没有 | 跳过 + stdout 与账本点名列出 | 外部臂没有 à-trous 的 `rtgi_diffuse`、对照臂没有 ReSTIR 的 `rtgi_fixed`，**那是该臂的正常形态**，拒跑 = 这台仪器永远量不了它 |
+| **点过名**的（`--tiers` / `--attachments`）而图里没有 | **抛**，并说清它依赖哪枚门 | 静默少采一枚 = 出一张看着完整的表 |
+| 在登记表里的档，容器格式与声明不符 | **抛** | 「注释说是 16f 其实是 32f」那类错当场红，而不是到解码那步报「字节数不符」 |
+
+用法与实测（`log/run1a_ext_default_tiers.txt` / `run1b_ext_named_missing.txt` / `run2_dolly_A_tail.txt`）：
+
+```bash
+# 外部 NRD 臂静态采集：默认档缺 rtgi_diffuse 被响亮点名，其余照采（rc=0）
+imgqa regions --capture --frames 256 --delivery-shot 256 --config <cfg_tools/nrd_ext> \
+  --pose-from poses/A_x100/manifest.json --attachments rtgi_fixed2,rtgi_hitdist --clip 13 --out ... --tag A
+  编译图里有 44 枚附件｜实际请求 debug 附件 4 枚：rtgi_fixed rtgi_diffuse_full rtgi_fixed2 rtgi_hitdist
+  ⚠ 默认档里有 1 枚**不在本臂的编译图里**，已跳过：rtgi_diffuse
+# 反向：点名要图里没有的那枚 = rc=3 且点名它 + 指向权威清单
+  [采集失败] 采集名单装配：点名的附件 `rtgi_diffuse` 不在编译图里。它依赖 `rtgi.nrd_shape`…
+  要问「这条臂到底有哪些」：`GET /state` → capabilities.attachments
+# 运动档每行落整份名单（rc=0；`rows.json` 的 attachments_per_row 就是它）
+imgqa regions --capture --motion dolly --hops 4 --attachments rtgi_fixed2,rtgi_hitdist ...
+  运动档 dolly（沿视线推拉）｜图里有 49 枚附件｜每行落 5 枚 debug 附件：rtgi_fixed rtgi_diffuse
+  rtgi_diffuse_full rtgi_fixed2 rtgi_hitdist
+```
+
+### 8.2 洞 3：两枚新附件的读回通路 + 一条被抓到的潜伏错
+
+引擎侧 `kRawReadbackOptionalAttachments` 7 → **8 枚**（`rtgi_hitdist` **追加在末尾**，保住
+「前三项下标恒定」那条顺序契约）；`frame_capture_impl.cppm` 的 `graphNames` 同步 8 枚并绑
+`kRtgiHitDistName`（改名 = 编译不过）。PNG 映射的分岔点只有 `writeRawAttachmentPng` 一处，
+新名字自动走**数据观察档**，不新立映射。
+
+🔴 **顺带抓到一处从没跑通过的路径**：`region_table.h` 的注释写着「后面四枚全是半分辨率
+rgba16f」，而 `rtgi_fixed2` = `ensureRtgiFixed2Slot` 吃 `kRtgiMomentFormat` = **rgba32_sfloat**
+（实机 `/state` 与帧目录 manifest 都报 RGBA32F），而 `rawViewLuma` 当时只吃 16f ⟹
+`--tiers rtgi_fixed2` 那一站**必然抛**。修法不是「顺手放开解码」就完：格式现在是登记表的
+**声明**（`TierSpec.format`），读回时与容器头逐字对账（`regionTierFormatError`），两侧任何
+一侧漂了都红。`rawViewLuma` 同时放开到两种浮点档，权重与域一字不变（跨格式可比的前提，
+`selftest_region_geom` 钉「同一个数在两种容器里逐位同解」）。
+
+`rtgi_hitdist` **故意不进**阶梯登记表：区域的 DCR / 带通 / 火点三族阈值是**线性辐亮度**域的数
+（火点阈值 1/2/4/16），对一张存米制距离的图不成立（16 m 不是火点）——给它出一列假数比不出
+更坏。它走新算子 `rawViewFieldStats(layer, channel)` + 新命令 `--fields`（下节）。
+
+### 8.3 两枚新附件的读数（`imgqa regions --fields`，report-only）
+
+新命令把「这枚附件里到底有没有数」变成一条仓库里的命令（此前只能 /tmp 里 `struct unpack`）。
+判据族 = 三问：**没写**（非零=0）／**写常数**（distinct=1 而非零>0）／**量级对不对**。
+
+| 臂（同帧同机位 A_x100） | 附件·通道 | 读数 | 判读 |
+|---|---|---|---|
+| 自研尾 `cfg_after/tail` frame259 | `rtgi_fixed2` **A** | 非零=**0** distinct=1 | **没人写它**——与 `splitSpecular == nrdExternal` 一致（那条写点只在外部臂） |
+| 外部臂 `nrd_ext` frame257 | `rtgi_fixed2` **A** | 非零=230400 distinct=197253 mean=0.1875 p50=0.0129 p99=1.0 | 写的是**归一化 hitDist**，[0,1] 且天空/miss 饱和在 1 |
+| 外部臂 frame257 | `rtgi_hitdist` **R** | 非零=230400 distinct=9954 mean=48.4 **p50=0.186 m** p99=max=**1000** | 米制原件：中位 18.6 cm；1000 = miss 哨兵（`nrd_shape_plan` §6.1.0.21） |
+| 自研尾 9 个 dolly 行 | `rtgi_hitdist` R p50 | 0.185913 → 0.184814 m（进场）→ 0.185181 m（出场） | 随 0.062 m 推拉单调变近再回，`distinct≈9.9k` 非常数 |
+
+两枚的**对账**（`nrdNormHitDist`，`hitdist_meter_scale = 1.0`）：归一化分母
+`f = (3·s + |viewZ|·0.1)·lerp(20,1,smc)`，`smc` 由 roughness 给、只能取 `smc ∈ [0,1]`
+（⟹ `lerp ∈ [1,20]`），而 `|viewZ|` 这里用两个实测数当区间端点 —— 静态表实算的距离带切点
+p33 = 10.04 m / p67 = 11.14 m 与账本回显的视线深度 27.13 m ⟹ `f ∈ [4.0, 114]`。
+对 `hitdist` 的 p50 = 0.186279 m 求未饱和支 `a = h/f` ⟹ `a ∈ [0.0016, 0.046]`；
+实测 `fixed2.a` 的 p50 = 0.0129 **落在这个区间里**。另外两侧同时到顶：`hitdist` 的
+p99 = max = 1000（miss 哨兵）与 `fixed2.a` 的 p99 = max = 1.0（`saturate` 顶），也与该式一致。
+⚠ 这是**分布级**对账（把 p50 塞进闭式区间），不是逐像素恒等式：逐像素版还缺两样 ——
+`metalrough` 的读回出口（`smc` 吃 roughness）与逐像素 `|viewZ|`（现在只有相机欧氏距离）。
+补法与 `rtgi_hitdist` 同一条路（追加白名单即可，数据观察档的映射按成员身份自动生效）——已记 §8.7。
+
+日志：`log/run4_fields_ext_tiers.txt`（外部臂）、`run11_fields_tail_static.txt`（自研尾静态）、
+`run12_fields_dolly_rows.txt`（自研尾 9 个运动行）、`run14_fields_never_collected.txt`
+（反向：点名的附件在全部目录里一次都没采到 = rc=3，不出「看着完整」的空统计）。
+
+### 8.4 洞 4：truck 与 dolly 共用一台仪器
+
+轴住在 `rtgi_dolly_metric`：`RtgiMotionAxis{Forward,Right}` + `rtgiDollyRight`
+（`normalize(cross(forward, worldUp=+Y))`，视线 ∥ up 时**退化抛**）+ `rtgiTranslatePose`；
+`rtgiDollyPose` 变成它的薄壳 ⟹ **`rtgi-dolly` 那台仪器的读数逐位不变**。
+分岔只有「沿哪个单位向量平移」一处，其余（阶梯 / `i × step` / 锚点表 / dwell / 裁图 / 账本 /
+出表）一条都不分岔。产物分目录 `<tag>/dolly/` 与 `<tag>/truck/`；裁图名带腿（`truck16_*`）；
+账本 `kind` → `regions-motion-ledger` 并新增 `motion` / `axis` / `attachments_per_row` /
+`skipped_default` / `attachments_note`（名单没装配过就说「失败发生在装配之前」，不留空名单冒充
+「这批没采附件」）。
+
+出表侧核对账本的 `motion` 与本次 `--motion`（抽成纯函数 `requireLedgerLeg`，闭式锚在
+`selftest_capture_attachments.cpp`）：不一致抛；账本缺该字段只允许按 dolly 读并**出声**。
+实测：`log/run6_truck_tail_A.txt`（采，9 行 × 5 枚）、`run7_table_truck_A.txt`（出表，
+表头写「往返阶梯 truck（沿相机右向量横移）」、`ladder.motion="truck"`、裁图
+`truck_tail_A_truck00_*`）、`run8_table_truck_as_dolly.txt`（truck 产物按 dolly 出表 = rc=3）、
+`run13_wrongleg_guard.txt`（把 truck 的账本塞进 `dolly/` 目录 = rc=3 并点名两边）。
+
+闭式锚（不启引擎）：合成机位 `pos=(1,2,3) tgt=(4,2,-1)` ⟹ `right=(0.8,0,0.6)` 逐位对；
+`target − position` **逐位不变**（纯平移，没有旋转混进来）；同档两次求值逐位相同（往返
+「同位姿对比」的前提）；退化机位（视线 ∥ up）truck 抛而 dolly 照算（两条腿退化条件不同）。
+
+### 8.5 四级阶梯实测
+
+`--tiers` 现在**两侧同源**（采集侧当必请求集、出表侧当档位名单）。静态臂出四档表：
+
+```bash
+imgqa regions --labels <lab> --arm out/static_tail/A --frames 256 \
+  --tiers rtgi_fixed,rtgi_diffuse,rtgi_diffuse_full,rtgi_fixed2
+  档位（--tiers 覆盖默认阶梯）：rtgi_fixed rtgi_diffuse rtgi_diffuse_full rtgi_fixed2   # rc=0
+```
+（旧实现里这一条必抛 —— 第 4 档是 rgba32f，见 §8.2。）日志 `log/run9_table_static_4tiers.txt`。
+
+### 8.6 工具没改画面的证明
+
+`just regress ab --start-frame 64`（同会话双构建：A = 工作树、B = 基线）
+**判定 = 逐位相同** ✅：A 三跑与 B 三跑**同一个文件哈希** `20438743003f`，跨构建 0 像素差异、
+SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一致。设备 = AMD Radeon 8060S（核显）。
+日志 `toolfix/log/regress_ab_start64.txt`。
+⚠ 这一跑发生在文档改动**之前**（文档不影响画面），代码侧与工作树提交态一致。
+
+### 8.7 本批留下的两处工具缺口
+
+1. **逐像素的 hitDist 归一化对账做不了**：`smc` 吃 roughness，而 `metalrough` 不在读回白名单里。
+   补法与 `rtgi_hitdist` 同一条路（追加白名单 + 数据观察档映射已经自动生效）。
+2. `--fields` 只出统计不裁决；`rtgi_fixed2` 在自研尾臂 `.a` 恒 0 这件事，目前靠读那行
+   「非零=0」的人眼——如果下一批要把它当判据，就该落成一条断言（阳性/反向各一条）。

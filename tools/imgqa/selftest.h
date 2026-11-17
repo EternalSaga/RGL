@@ -79,8 +79,16 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1650
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1705
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
+//   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
+//   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
+//   `toolfix/log/mutate_newgroups{,2,3,4}.txt`：`selftest_region_geom`（两种浮点档 + 单通道
+//   统计 + 通道越界）、`selftest_region_table`（登记表声明格式 / 对账 / `rtgi_hitdist` 不在表里）、
+//   `selftest_region_crops`（图名带腿）、`selftest_rtgi_dolly`（truck 轴闭式）、
+//   新 TU `selftest_capture_attachments`（`/state` 解析 / 名单装配 / `--motion` 词汇 / 账本腿核对）。
+//   ⚠ 一处未由变异覆盖：`/state 解析：条目数…` 那条是**夹具写坏**（宽 1280 误写成 128）时自己
+//   抓出来的（当场红），与变异等价但不是变异；留名免得后来者以为它也进过变异表。
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
 //   （数字怎么从 362 一路涨到今天的流水账不在这里维护，见 git log -p 与各 testXxx 的注释。）
@@ -429,5 +437,11 @@ void checkRegionMotionAll(Checker& c);
 // 缝 = 被测对象：读数改了只有 `selftest_region_motion.cpp` 该红，换一档量程或换一条色带只有本
 // TU 该红（两族挤在一枚 TU 时实测 589 代码行 > 500，改一条腿要翻另一条腿的 fixture）。
 void checkRegionCropsAll(Checker& c);
+
+// —— `regions` 两条腿**共用的采集名单装配**（`regions_instrument.cpp`：`/state` 的 capabilities
+// 解析 + 「我要的档 ∩ 图里实际有的」+ 缺档该跳/该抛 + `--motion` 词汇表）。由 `checkRegionsAll`
+// 调用。缝 = 被测层：这一层坏了不做任何算术，只决定「产物里到底有没有那样东西」——
+// 那两个洞（motion 只落交付面 / 外部臂静态采集 404）都住在这里，只能在这里钉住。
+void checkCaptureAttachmentsAll(Checker& c);
 
 }  // namespace RGL::imgqa

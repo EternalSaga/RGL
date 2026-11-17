@@ -379,11 +379,70 @@ RegionPose poseOrUsage(const Args& P)
                    : regionPoseFromPreset(P.get("--camera"), P.integer("--frame"));
 }
 
+/**
+ * 「规则表审计」那个动作（五个动作里唯一不读附件、也不起引擎的那个）。
+ * 抽出来是因为 `cmdRegions` 里混着它时，路由函数同时拿着「动作裁决」与「某条动作的实现」
+ * 两件事，加到第五个动作（`--fields`）就顶穿认知复杂度 15（2026-11-18 实测 19）。
+ */
+int runRegionsAudit(const Args& P)
+{
+    const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
+    const std::vector<GlbPrim> prims = parseGlbPrimitives(resolveGlb(P.get("--glb")));
+    std::printf("imgqa regions —— 按材质分割的规则表审计（不起引擎）\n");
+    auditRulesAgainstGlb(loadRegionRules(rulesPath), prims, rulesPath);
+    std::printf("  没给 `--build-labels` / `--capture` / `--labels` / `--fields` ⟹ 只做规则表审计。\n"
+                "  四种动作：`--build-labels` 采标签图 ｜ `--capture` 采臂附件 ｜"
+                " `--labels <目录> --arm <臂目录>` 出区域画质表 ｜"
+                " `--fields --arm <目录>` 出附件通道统计。\n");
+    return 0;
+}
+
+/**
+ * 需要引擎的两个动作（`--capture` 与 `--build-labels`）：先把位姿读出来，再按 `--motion`
+ * 分三条腿（静态臂 / dolly / truck）。抽出来的理由与 `runRegionsAudit` 同一条：路由函数
+ * 不该同时持有「互斥裁决」与「引擎侧动作的参数装配」。
+ */
+int runRegionsEngineAction(const Args& P, bool wantsCapture)
+{
+    const std::string configDir = regionPathUnderRoot(P.get("--config"));
+    const RegionPose pose = poseOrUsage(P);
+    if (!wantsCapture) {   // --build-labels：采 object_id 出标签图（掩膜的来源）
+        const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
+        const std::string glbPath = resolveGlb(P.get("--glb"));
+        const std::vector<RegionRule> rules = loadRegionRules(rulesPath);
+        const std::vector<GlbPrim> prims = parseGlbPrimitives(glbPath);
+        std::printf("imgqa regions —— 按材质分割的标签图 + 区域清单（掩膜的来源）\n");
+        auditRulesAgainstGlb(rules, prims, rulesPath);
+        return runOnePose(P, pose, configDir, glbPath, rules, rulesPath);
+    }
+    requireMotionKnown(P.get("--motion"));
+    if (!P.get("--motion").empty()) {   // dolly / truck（requireMotionKnown 已判过取值）
+        std::printf("imgqa regions —— 往返阶梯采集（%s；交付档 + rtgi 两枚门；阶梯与锚点表吃 "
+                    "rtgi_dolly_metric 的既有件，两条腿只差一个单位向量）\n",
+            P.get("--motion") == "truck" ? "truck = 沿相机右向量横移"
+                                         : "dolly = 沿视线推拉");
+        return runRegionsMotionCapture(P, pose, configDir);
+    }
+    std::printf("imgqa regions —— 臂目录采集（交付档 + rtgi 两枚门，三级阶梯要的默认六件附件；"
+                "`--attachments` 可点名追加）\n");
+    return runRegionsCapture(P, pose, configDir);
+}
+
 }  // namespace
 
 int cmdRegions(const Args& P)
 {
-    // ── 路由：四个动作，按「需不需要 glb / 需不需要引擎」分流（顺序 = 便宜在先）──
+    // ── 路由：五个动作，按「需不需要 glb / 需不需要引擎」分流（顺序 = 便宜在先）──
+    // 🔴 `--fields` 必须比 `wantsMeasure` 先判：它也吃 `--arm`，而它是「只读产物、不起引擎、
+    //    不裁决画质」的另一件事（区域表要标签图与阶梯档位，这里只要通道统计）。
+    if (P.has("--fields")) {
+        if (P.has("--capture") || P.has("--build-labels"))
+            throw UsageError("--fields（只读已有产物出通道统计）与 --capture/--build-labels"
+                             "（起引擎采集）不能同时给");
+        std::printf("imgqa regions —— 附件通道统计（**不起引擎**；只答「这枚附件里有没有数、"
+                    "是不是常数、量级对不对」，不裁决画质）\n");
+        return runRegionsFields(P);
+    }
     const bool wantsMeasure = !P.get("--labels").empty() || !P.get("--arm").empty();
     if (wantsMeasure) {
         if (P.has("--capture") || P.has("--build-labels"))
@@ -397,38 +456,9 @@ int cmdRegions(const Args& P)
     if (wantsCapture && P.has("--build-labels"))
         throw UsageError("--capture（采三级阶梯的原始附件）与 --build-labels（采 object_id 出"
                          "标签图）是两次独立采集，请分两次跑：标签图要 picking 门，附件要 rtgi 两枚门");
-    if (!wantsCapture && !P.has("--build-labels")) {
-        // 无采集 flag：只做规则表审计（不起引擎、不读附件）。
-        const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
-        const std::vector<GlbPrim> prims = parseGlbPrimitives(resolveGlb(P.get("--glb")));
-        std::printf("imgqa regions —— 按材质分割的规则表审计（不起引擎）\n");
-        auditRulesAgainstGlb(loadRegionRules(rulesPath), prims, rulesPath);
-        std::printf("  没给 `--build-labels` / `--capture` / `--labels` ⟹ 只做规则表审计。\n"
-                    "  三种动作：`--build-labels` 采标签图 ｜ `--capture` 采臂附件 ｜"
-                    " `--labels <目录> --arm <臂目录>` 出区域画质表。\n");
-        return 0;
-    }
-
-    // 需要引擎的两个动作：先把规则表与位姿读出来（规则表读坏 = 白起一次引擎）。
-    const std::string configDir = regionPathUnderRoot(P.get("--config"));
-    const RegionPose pose = poseOrUsage(P);
-    if (wantsCapture) {
-        requireMotionKnown(P.get("--motion"));
-        if (P.get("--motion") == "dolly") {
-            std::printf("imgqa regions —— 往返推拉采集（交付档 + rtgi 两枚门；阶梯与滞后比吃 "
-                        "rtgi_dolly_metric 的既有件）\n");
-            return runRegionsMotionCapture(P, pose, configDir);
-        }
-        std::printf("imgqa regions —— 臂目录采集（交付档 + rtgi 两枚门，三级阶梯要的默认六件附件；`--attachments` 可点名追加）\n");
-        return runRegionsCapture(P, pose, configDir);
-    }
-    const std::string rulesPath = regionPathUnderRoot(P.get("--rules"));
-    const std::string glbPath = resolveGlb(P.get("--glb"));
-    const std::vector<RegionRule> rules = loadRegionRules(rulesPath);
-    const std::vector<GlbPrim> prims = parseGlbPrimitives(glbPath);
-    std::printf("imgqa regions —— 按材质分割的标签图 + 区域清单（掩膜的来源）\n");
-    auditRulesAgainstGlb(rules, prims, rulesPath);
-    return runOnePose(P, pose, configDir, glbPath, rules, rulesPath);
+    if (!wantsCapture && !P.has("--build-labels"))
+        return runRegionsAudit(P);
+    return runRegionsEngineAction(P, wantsCapture);
 }
 
 }  // namespace RGL::imgqa

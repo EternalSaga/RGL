@@ -443,19 +443,25 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
 见 §13 的表（半径按 hitDist / M4 按粗糙度门控 / Catmull 在 demod 信号上 / varm 用 confidence /
 火点定位源像素 / K-M 用 confidence 驱动复用）。每刀必须标注当次的合同档（P1/P2/P3 哪一版）。
 
-### 14.5 两个已知工具洞
+### 14.5 两个已知工具洞（**已关**，2026-11-18 量具批）
 
-1. **dolly 每行只采交付面 ④**：`--attachments` 只喂静态采集，运动档搭不出 ①②③ 四级阶梯
-   （量"运动方斑在哪一级"要用）。
-2. `nrd_external` 图里没有 `rtgi_diffuse`，而采集侧的三枚必请求项不可覆盖 ⟹ 该臂静态采集 404；
-   出表侧已有 `--tiers`，采集侧还没吃。
-   🔴 **P1.5 实测这条洞关不掉外部臂那份 hitdist**：三条事实叠成死结——dolly 行只落
-   `kMotionAttachment` 一枚（`--attachments` 不喂运动档）＋ 静态采集阶梯三枚不可覆盖（404）
-   ＋ resolve 写 `rtgi_fixed2.a` 的门 `splitSpecular` **就是** `nrdExternal`
-   （`rgl/app/main_gi.cppm:215` 传的是同一枚）⟹ 没有任何配置组合能既写 `.a` 又让 `rtgi_diffuse`
-   在场。补法二选一：`--attachments` 也喂 dolly 行（同一根 `/readback` 线、不多一次往返 ⟹ 不动
-   落帧），或采集侧允许把阶梯减到该臂实际有的那两枚。**没补之前**，验收"s 接进了外部臂"只能靠
-   源树锚 + 带地板的画面差（P1.5 就是这么交的，口径见 §6.1.0.22 末段）。
+两条都关了，落地与判据 → `docs/denoiser_replay_plan.md` §8.1–§8.3。要点重记三条，因为它们
+决定后面还能不能拿这套量具问同类问题：
+
+1. **采集名单不再是硬编码**：`--capture` 与 `--capture --motion` 两条腿共用一份装配
+   （`regions_instrument.cpp::planCaptureAttachments`），实际请求集 = 我要的档 ∩
+   `GET /state` 报的编译图；默认档缺 = 在 stdout 与账本里点名列出后跳过，**点过名**的缺 = 抛。
+   ⟹ 外部 NRD 臂（`rtgi.nrd_external=true`，图里没有 à-trous 的 `rtgi_diffuse`）现在能采，
+   而「静默少采一枚」这条路被堵在装配层。
+2. **运动档每行落整份档位名单**（`--attachments` 也喂 motion 行；同一根 `/readback` 线，
+   不多一次往返 ⟹ 落帧口径一字不变）。旧文里那条「死结」（dolly 行只落一枚 + 静态必请求项
+   不可覆盖 + `splitSpecular` 就是 `nrdExternal`）之所以是死结，全部由前两条造成，
+   与 `splitSpecular` 那枚门无关 —— 那枚门的语义没动。
+3. 🔴 **旧注释错过一次**：本节与 `region_table.h` 都写着阶梯上游「四枚全是半分辨率
+   rgba16f」，而 `rtgi_fixed2` 走 `kRtgiMomentFormat` = **rgba32_sfloat**，`rawViewLuma` 当时
+   只吃 16f ⟹ `--tiers rtgi_fixed2` 那一站**从没跑通过**。现在格式是登记表的声明
+   （`TierSpec.format`）并在读回时与容器头逐字对账；`rtgi_hitdist` 则**故意不进**登记表
+   （它的 DCR / 火点阈值语义对距离场不成立），走 `imgqa regions --fields` 的单通道统计。
 
 ### 14.6 债
 

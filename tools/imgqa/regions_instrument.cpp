@@ -16,6 +16,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include "region_table.h"  // regionDefaultLadder / regionTierFormatError（名字→格式的主人）
+
+import raw_image;  // rawImageFormatBytes（格式→字节数：容器的表，不在这里抄第二份）
+
 namespace fs = std::filesystem;
 namespace RGL::imgqa {
 namespace {
@@ -296,10 +300,167 @@ void requireSameFraming(
 
 void requireMotionKnown(const std::string& motion)
 {
-    if (motion.empty() || motion == "dolly")
+    if (motion.empty() || motion == "dolly" || motion == "truck")
         return;
-    throw UsageError("`--motion` 只认 `dolly`（往返推拉）或留空（静态），收到 `" + motion
+    throw UsageError("`--motion` 只认 `dolly`（往返推拉，沿视线）、`truck`（往返左右横移，沿相机"
+        "右向量）或留空（静态），收到 `" + motion
         + "`：打错的值静默当成静态跑 = 用另一条腿的口径出一张表，而表上没有任何东西说明这一点");
+}
+
+// 前置声明：定义在本函数下方（保持「先读账本、再报错」的阅读顺序；编译器不认顺序，只认声明）。
+void motionMeasureFail(const std::string& what);
+
+void requireLedgerLeg(const std::string& ledgerMotion, const std::string& requestedMotion,
+    const std::string& pathText)
+{
+    if (ledgerMotion.empty()) {
+        // 没有该字段的账本**只可能**是旧代码写的，而旧代码只会写进 `<tag>/dolly/` ⟹ 请求
+        // truck 时它必然是别处挪来的文件。那种「冒充」比拿错腿更难发现，所以直接拒。
+        if (requestedMotion != "dolly")
+            motionMeasureFail("账本 " + pathText + " 没有 `motion` 字段（早于 truck 档的产物）"
+                "⟹ 它只可能是 dolly 批，而本次请求是 `" + requestedMotion
+                + "`：别拿旧产物冒充新腿，重采。");
+        std::printf("  ⚠ 这份账本没有 `motion` 字段（早于 truck 档的产物）⟹ 按 `dolly` 读。"
+                    "要复现这条阶梯请重新采集（账本里没有方向这一格，表上也就没有）。\n");
+        return;
+    }
+    if (ledgerMotion == requestedMotion)
+        return;
+    motionMeasureFail("账本 " + pathText + " 记的是 `motion = " + ledgerMotion + "`，而本次 `--motion "
+        + requestedMotion + "`。两条腿的阶梯参数一模一样、只有位移方向不同 ⟹ 拿错目录出的表"
+          "数字照样好看，但量的是另一个运动。");
+}
+
+void motionMeasureFail(const std::string& what)
+{
+    throw std::runtime_error("regions --labels --motion：" + what);
+}
+
+std::string joinNames(const std::vector<std::string>& names, char sep)
+{
+    std::string text;
+    for (const auto& name : names) {
+        if (!text.empty())
+            text += sep;
+        text += name;
+    }
+    return text;
+}
+
+std::string motionSubdir(const std::string& motion)
+{
+    // 空串**不给默认目录**：调用点在 motion 分支里（那里已经过 `requireMotionKnown`），
+    // 真到了这里说明有人把静态腿也接进来了 —— 那正是「表上没有任何东西说明它是哪条腿」的形态。
+    requireMotionKnown(motion);
+    if (motion.empty())
+        throw UsageError("motionSubdir 只在 `--motion` 非空时调用（静态腿的产物在 `<tag>/frame<N>`，"
+            "没有运动子目录）");
+    return motion;
+}
+
+namespace {
+
+[[noreturn]] void planFail(const std::string& what)
+{
+    throw std::runtime_error("采集名单装配：" + what);
+}
+
+/// 名字在清单里吗（planner 的去重与归属判定都吃它；O(n²) 无所谓，清单长度是个位数）。
+bool holds(const std::vector<std::string>& xs, const std::string& x)
+{
+    return std::find(xs.begin(), xs.end(), x) != xs.end();
+}
+
+/// 图里有没有这枚附件 + 它报的格式（`format` 空串 = 图里没有）。
+std::string graphFormat(const std::vector<GraphAttachmentInfo>& graph, const std::string& name)
+{
+    for (const auto& att : graph)
+        if (att.name == name)
+            return att.format;
+    return {};
+}
+
+/// 这枚附件「该由哪枚门保证在场」的一句话（抛时用；不给死表，只给**该看哪里**的指向）。
+const char* gateHint(const std::string& name)
+{
+    if (name == "rtgi_diffuse" || name == "rtgi_diffuse_full" || name == "rtgi_nrd_accum")
+        return "它依赖 `rtgi.nrd_shape`（自研去噪尾）——外部 NRD 臂（`rtgi.nrd_external=true`）"
+               "本来就没有这几枚";
+    if (name == "rtgi_signal")
+        return "它只在**对照臂**（`rtgi.restir=false`）的图里（ReSTIR 臂没有 signal 这个中间量）";
+    if (name == "rtgi_hitdist")
+        return "它依赖去噪尾在场（`rtgi.restir && rtgi.nrd_shape`，判点 = `rtgiHitDistName`）";
+    if (name == "rtgi_fixed" || name == "rtgi_fixed2")
+        return "它依赖 `rtgi.restir`（resolve 的输出；`rtgi_fixed2` 是二阶矩那一路）";
+    return "它依赖产生这枚附件的那条 pass 的门（`/state` 的 capabilities.attachments 是权威清单）";
+}
+
+}  // namespace
+
+std::vector<GraphAttachmentInfo> parseStateAttachments(const std::string& stateJson)
+{
+    const nlohmann::json state = nlohmann::json::parse(stateJson, nullptr, false);
+    const bool hasCap = !state.is_discarded() && state.is_object() && state.contains("capabilities")
+        && state["capabilities"].is_object()
+        && state["capabilities"].contains("attachments")
+        && state["capabilities"]["attachments"].is_array();
+    if (!hasCap)
+        planFail("`GET /state` 里没有 `capabilities.attachments`（引擎版本与工具不匹配，或 RPC "
+                 "回包被截）。**不返回空清单**：空清单会让 planner 把每一档都判成\"图里没有\"，"
+                 "于是采出一份空臂而 stdout 上全是解释");
+    std::vector<GraphAttachmentInfo> out;
+    for (const auto& att : state["capabilities"]["attachments"]) {
+        GraphAttachmentInfo info;
+        info.name = att.value("name", std::string());
+        info.kind = att.value("kind", std::string());
+        info.format = att.value("format", std::string());
+        info.width = att.value("width", 0u);
+        info.height = att.value("height", 0u);
+        info.bpp = RGL::rawImageFormatBytes(info.format);
+        if (info.name.empty())
+            planFail("capabilities.attachments 里有一项没有 `name`（回包形状不符，别猜它是谁）");
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+AttachmentPlan planCaptureAttachments(const std::vector<std::string>& tierNames,
+    const std::vector<std::string>& extras, const std::vector<GraphAttachmentInfo>& graph)
+{
+    if (graph.empty())
+        planFail("编译图的附件清单是**空的**（`parseStateAttachments` 拿到空数组）。没有清单就"
+                 "没有\"哪档该跳过\"的依据，宁可不采也不出空产物");
+    // 默认档 = 登记表前三枚；用户点过名的 = `--tiers`（整张表换掉）∪ `--attachments`（追加）。
+    const std::vector<std::string> defaults = [&] {
+        if (!tierNames.empty())
+            return tierNames;
+        std::vector<std::string> names;
+        for (const auto& tier : regionDefaultLadder())
+            names.push_back(tier.name);
+        return names;
+    }();
+    AttachmentPlan plan;
+    const auto consider = [&](const std::string& name, bool explicitName) {
+        if (holds(plan.requested, name) || holds(plan.skippedDefault, name))
+            return;   // 只留一次：两份同名产物会写同一个 .bin（引擎侧也会 400 点名）
+        const std::string format = graphFormat(graph, name);
+        if (format.empty()) {
+            if (explicitName)
+                planFail("点名的附件 `" + name + "` 不在编译图里。" + std::string(gateHint(name))
+                         + "。要问\"这条臂到底有哪些\"：`GET /state` → capabilities.attachments"
+                           "（本命令起跑时已经打过一份）");
+            plan.skippedDefault.push_back(name);
+            return;
+        }
+        if (const std::string why = regionTierFormatError(name, format); !why.empty())
+            planFail("图里 `" + name + "` 报的格式与阶梯登记表不符 ⟹ " + why);
+        plan.requested.push_back(name);
+    };
+    for (const auto& name : defaults)
+        consider(name, /*explicitName = */ !tierNames.empty());
+    for (const auto& name : extras)
+        consider(name, /*explicitName = */ true);
+    return plan;
 }
 
 }  // namespace RGL::imgqa

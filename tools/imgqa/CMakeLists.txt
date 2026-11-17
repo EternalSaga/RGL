@@ -367,6 +367,12 @@ add_executable(imgqa
     # 0）· JSON 逐字节确定性与 `grid`/`bands` 段的口径原文 · 阶梯档位表与引擎落盘侧的 debug 白名单
     # 对账 · `--frames` 去重升序与五条非法。入口 `checkRegionTableAll`。
     selftest_region_table.cpp
+    # `regions` 两条腿共用的**采集名单装配**的自检段（2026-11-18 读回通路批）：`/state` 的
+    # capabilities 解析（缺段不许退化成空清单）、我要的档 ∩ 图里实际有的、缺档该跳（外部臂
+    # 没有 à-trous 的 `rtgi_diffuse` = 正常形态）还是该抛（用户点过名的）、格式与登记表对账、
+    # 去重与顺序、`--motion` 词汇表与产物子目录。全部闭式：字符串进、名单出，不启引擎
+    # （判据 = `selftest_capture_attachments.cpp` 头注的六条变异红线）。
+    selftest_capture_attachments.cpp
     # `regions --motion dolly`（往返推拉 × 区域）那条**动态腿**的自检段（`region_motion.*`）：
     # 阶梯配对（哪个出场行吃哪两个进场行 · 档 0 不参与比值 · 阶梯被截断时不配对而不是凑）·
     # 滞后比的分子分母**都**吃掩膜（两份 fixture 只差 +5 落在掩膜内外，区域内的 lag 必须 0→5）·
@@ -523,10 +529,23 @@ add_executable(imgqa
     #   · regions_motion_measure.cpp = 出表生命周期（读账本 + 逐行线性件 + **静态那一跑**的几何当
     #     区域与距离带 ⟹ 动态表与静态表是同一批区域 id + `--floor-json` 读地板臂那张同口径表并
     #     裁决可比性；不起引擎）。
+    #   · regions_motion_floor.cpp   = 上条里「**另一臂**的结果表能不能当本臂的分母」那一族判据
+    #     拆出来（2026-11-18 读回通路批）。缝 = 改动原因不同轴：本层只判跨产物可比性（另一个目录
+    #     里另一次运行的 JSON 与本臂尺子指纹逐格对账，零像素运算），measure 那台判「本臂产物 →
+    #     三列」（列的口径变了才动它）。拆的触发点也是硬的：measure 拆前 499 代码行贴着工具侧
+    #     500 上限，而它的编排函数 135 行 / 认知复杂度 17 已同时顶穿两条线。纯搬移核对 =
+    #     非注释行多重集差只含改名规则与本批新加的「腿必须一致」那条守卫。
     region_motion.cpp
     region_motion_report.cpp
     regions_motion.cpp
     regions_motion_measure.cpp
+    regions_motion_floor.cpp
+    # `regions --fields`（读回通路批）：把已采到的浮点附件逐枚逐通道出描述统计。
+    # 单独一个 TU 的理由：它**不属于采集也不属于出表**那条腿（不起引擎、不读 glb、不裁决画质），
+    # 判的是「仪器有效」（附件有没有被写 / 是不是常数 / 量级对不对）；混进 `regions_capture.cpp`
+    # 或 `regions_measure.cpp` 就是把两种改动原因捆在一个文件里。算子全在 `raw_view.h`，
+    # 本 TU 只有「找产物目录 + 打印」—— 所以它也不进 selftest（阳性锚 = 实跑读数落盘）。
+    regions_fields.cpp
     # 动态表的**裁剪图**（用户加的口径：指标要能被眼睛复核）：画法本体是纯函数，与 IO 分两刀——
     #   · region_crops.cpp          = 开窗（bbox+8 外扩并夹到画面内）/ 区域外压暗 25%（**不描边**）/
     #     2× 最近邻 / 图名 / slot 清单解析。`kCropScale` 的唯一出处也在这里（静态腿

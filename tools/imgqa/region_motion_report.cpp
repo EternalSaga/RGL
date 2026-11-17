@@ -131,6 +131,10 @@ std::string motionRegionJson(const std::vector<MotionRegionRow>& rows,
         { "arm", prov.armDir },
         { "rowsLedger", prov.rowsLedger },
         { "ladder", json { { "hops", prov.hops }, { "step_m", prov.step },
+              // 🔴 `motion` = 这张表是哪条腿出的（dolly / truck）。地板臂的表要与它**逐字相同**
+              //   才允许当分母（`requireSameLadder`）：dolly 的地板配 truck 的表，数字照样出，
+              //   而分母量的是另一个方向的位移。
+              { "motion", prov.motion }, { "axis", prov.axisText },
               { "step_auto", prov.stepAuto }, { "frame_height_px", prov.frameHeightPx },
               { "view_depth_m", prov.viewDepth }, { "dwell_frames", prov.dwell },
               { "stride_frames", prov.stride }, { "rows", static_cast<int64_t>(ledger.size()) },
@@ -202,9 +206,10 @@ void printMotionRegionTable(const std::vector<MotionRegionRow>& rows,
         outRows += r.out && r.index > 0 ? 1 : 0;
         movingRows += r.index > 0 ? 1 : 0;
     }
-    std::printf("  ┌ 动态区域表 · 往返推拉（hops=%d，step=%s m%s，锚点 dwell=%u / stride=%u）\n",
-        prov.hops, num6(prov.step).c_str(), prov.stepAuto ? "＝1px 当量×0.5（自动）" : "（--step）",
-        prov.dwell, prov.stride);
+    std::printf("  ┌ 动态区域表 · 往返阶梯 %s（hops=%d，step=%s m%s，锚点 dwell=%u / stride=%u）\n",
+        prov.axisText.empty() ? "dolly（沿视线推拉）" : prov.axisText.c_str(), prov.hops,
+        num6(prov.step).c_str(), prov.stepAuto ? "＝1px 当量×0.5（自动）" : "（--step）", prov.dwell,
+        prov.stride);
     std::printf("    🔴 量纲 = **线性辐亮度域**的 Rec.709 luma（raw_rtgi_diffuse_full.bin / "
                 "rawViewLuma）。lag / signal / 地板 同一量纲，lag/signal 无量纲。"
                 "跨臂可比的前提：同一 --static-frame（%lld）与同一套标签（%s）\n",

@@ -37,19 +37,50 @@ std::array<double, 3> rtgiDollyForward(const BistroCam& base)
     return f;
 }
 
-RtgiDollyPose rtgiDollyPose(const BistroCam& base, double distance)
+std::array<double, 3> rtgiDollyRight(const BistroCam& base)
+{
+    const std::array<double, 3> f = rtgiDollyForward(base);
+    // cross(f, up)（不是 cross(up, f)：那给出屏幕**左**，两腿的位移符号会反，而阶梯看着仍对称）
+    const std::array<double, 3> r = { f[1] * kRtgiMotionUp[2] - f[2] * kRtgiMotionUp[1],
+        f[2] * kRtgiMotionUp[0] - f[0] * kRtgiMotionUp[2],
+        f[0] * kRtgiMotionUp[1] - f[1] * kRtgiMotionUp[0] };
+    const double n = std::sqrt(dot3(r, r));
+    // 退化门用**相对**判据而不是绝对 eps：`cross` 的模 = sin(夹角)，视线与 up 的夹角接近 0/180°
+    // 时才小；给一个 1e-9 会让「接近但还能算」的机位算出一条放大 1e9 的噪声轴。
+    if (!(n > 1e-6))
+        throw std::runtime_error(std::string("机位 ") + base.name
+            + "：视线与世界 up 接近平行（正俯仰）⟹ 相机右向量退化，truck 轴无从定义。"
+              "换 dolly 档，或先把机位俯仰改离 90°");
+    std::array<double, 3> out = r;
+    for (double& v : out)
+        v /= n;
+    return out;
+}
+
+RtgiDollyPose rtgiTranslatePose(const BistroCam& base, double distance, RtgiMotionAxis axis)
 {
     if (!std::isfinite(distance))
-        throw std::runtime_error("rtgi-dolly：位移不是有限数（NaN/Inf 进不了 RPC 报文）");
-    const std::array<double, 3> f = rtgiDollyForward(base);
+        throw std::runtime_error("阶梯机位：位移不是有限数（NaN/Inf 进不了 RPC 报文）");
+    const std::array<double, 3> axisVec
+        = axis == RtgiMotionAxis::Forward ? rtgiDollyForward(base) : rtgiDollyRight(base);
     RtgiDollyPose p;
     p.fov = base.fov;  // 逐字透传：fov 不是本工具的旋钮，写死一枚 45 就是第二份真相
     for (int i = 0; i < 3; ++i) {
-        const double d = distance * f[i];
+        const double d = distance * axisVec[i];
         p.position[i] = base.position[i] + d;
         p.target[i] = base.target[i] + d;
     }
     return p;
+}
+
+RtgiDollyPose rtgiDollyPose(const BistroCam& base, double distance)
+{
+    return rtgiTranslatePose(base, distance, RtgiMotionAxis::Forward);
+}
+
+const char* rtgiMotionAxisName(RtgiMotionAxis axis)
+{
+    return axis == RtgiMotionAxis::Forward ? "dolly（沿视线推拉）" : "truck（沿相机右向量横移）";
 }
 
 double rtgiDollyDistance(int i, double step)

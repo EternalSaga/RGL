@@ -105,6 +105,10 @@ struct RegionLabels {
 void requireSameFraming(const RegionLabels& labels, const FrameManifest& manifest,
     const std::string& dir);
 
+/// `--fields`：把一份**已采到的**产物里点名的浮点附件逐枚逐通道出描述统计（不起引擎、
+/// 不裁决画质）。存在的理由与三条口径 → `regions_fields.cpp` 文件头。
+int runRegionsFields(const Args& args);
+
 /// `--capture`：按位姿起一次引擎，把 `regionDefaultLadder()` 点名的 debug 附件 + 固定三项
 /// 落到 `<out>/<tag>/frame<N>/`（manifest.json + `raw_*.bin`，= 既有臂目录的格式）。
 /// 引擎只起**一次**跑完全部帧号（同一次进程内推进帧号 = 同一份时域历史的两个点，这正是要量的
@@ -127,8 +131,81 @@ int runRegionsMotionCapture(const Args& args, const RegionPose& pose, const std:
 /// 用它，见 `regions_motion_measure.cpp` 头注口径 4）。不起引擎。
 int runRegionsMotionMeasure(const Args& args);
 
-/// `--motion` 的取值裁决：空 = 静态；`dolly` = 往返推拉；其它 = 抛 `UsageError`（点名可选值）。
-/// 为什么不许「未知值就当静态」：那会让打错的 `--motion doly` 静默跑成另一条腿的口径。
+/// 名字列表拼成一行（stdout 与台账共用**同一份拼法**）。空列表 → 空串。
+[[nodiscard]] std::string joinNames(const std::vector<std::string>& names, char sep);
+
+/// 动态**出表**那条命令（`--labels --motion dolly|truck`，含它拆出去的地板臂裁决层）的失败出口：
+/// 抛 `std::runtime_error` 并带上命令前缀。为什么收到共享层：出表侧现在有两个 TU 会拒跑，
+/// 前缀文案各写一份 ⟹ 用户看到的「regions --labels --motion dolly：」与实际腿无关，
+/// 而「是哪个子命令在拒」恰恰是排查时唯一想知道的事。
+[[noreturn]] void motionMeasureFail(const std::string& what);
+
+/// 账本自报的腿（`rows.json` 的 `motion` 字段）与本次 `--motion` 的核对。**纯函数**：
+/// 名字进、判决出，不碰盘（读 JSON 那一步留在调用侧，判据才能闭式跑）。
+/// · 一致 → 什么都不做
+/// · 账本没写该字段（早于 truck 档的产物）→ **出声**并按 `dolly` 读；请求的不是 dolly 就抛
+/// · 不一致 → **抛**：两条腿的阶梯参数一模一样、只有位移方向不同 ⟹ 拿错目录出的表
+///   三列数字全部「看着合理」，而量的是另一个运动。
+void requireLedgerLeg(const std::string& ledgerMotion, const std::string& requestedMotion,
+    const std::string& pathText);
+
+/// `--motion` 的取值裁决：空 = 静态；`dolly` / `truck` = 往返阶梯；其它 = 抛 `UsageError`
+/// （点名可选值）。为什么不许「未知值就当静态」：那会让打错的 `--motion doly` 静默跑成另一条腿
+/// 的口径。`dolly` = 沿视线推拉；`truck` = 沿**相机右向量**横移（朝向不变，用户报的主症状）。
 void requireMotionKnown(const std::string& motion);
+
+/// `--motion` 的两种往返阶梯 → 产物子目录名（`dolly/` 与 `truck/`；采集与出表**共用这一支笔**，
+/// 两处各拼一次字面量 = 一条腿写 `truck` 另一条腿找 `dolly` 时只会报「读不到账本」那种含糊错）。
+/// 🔴 空串 = 抛（静态腿没有运动子目录；给个默认值就是把「哪条腿」这个事实藏起来）。
+[[nodiscard]] std::string motionSubdir(const std::string& motion);
+
+// ── 采集侧的附件名单装配（读回通路批，2026-11-18）─────────────────────────────────────
+//
+// **为什么需要这一层**（两条洞叠出来的，不是「顺手抽象」）：
+//   · 静态采集把阶梯三枚当**不可覆盖的必请求项**，而 `nrd_external` 臂的图里根本没有
+//     `rtgi_diffuse` ⟹ 整次 `/readback` 被回读层 404（工具洞 2）；
+//   · motion 每行只发 `{kMotionAttachment}` 一枚，`--attachments` 只喂静态那条路 ⟹ 运动档
+//     搭不出 ①②③ 四级阶梯（工具洞 1）。
+//   两边的正确形态是**同一份逻辑**：「我要的档」∩「图里实际有的」，且**默认档可以缺、点名的
+//   不行**。两份各写一遍迟早一份先漂，所以收在这里，由 selftest 闭式直测（不启引擎）。
+
+/// `GET /state` 的 `capabilities.attachments[]` 一项（编译图的事实，不是声明想要什么）。
+struct GraphAttachmentInfo {
+    std::string name;
+    std::string kind;     ///< offscreen / swapchain / depth / depthOffscreen / buffer
+    std::string format;   ///< 声明拼写（"inherit" 或具名，如 "rgba16_sfloat"）
+    uint32_t width = 0;   ///< 图属 RT 的 extent（跟随档已由执行器算过）
+    uint32_t height = 0;
+    uint32_t bpp = 0;     ///< 由 format 推（`rawBytesPerPixel` 那一份真相，不另抄）
+};
+
+/**
+ * `GET /state` 的原文 → 编译图的附件清单（**纯函数**：字符串进、清单出，不碰引擎）。
+ * 缺 `capabilities.attachments` = **抛**并说清「工具与引擎版本不匹配」——返回空清单是最坏的
+ * 处置：planner 会把每一档都判成"图里没有"，默认档全跳过 ⟹ 采出一份空臂而stdout上全是解释。
+ */
+[[nodiscard]] std::vector<GraphAttachmentInfo> parseStateAttachments(const std::string& stateJson);
+
+/// 一次采集实际要发 `/readback` 的 debug 附件名单，以及「默认档里被跳过的那几枚」（必须出声）。
+struct AttachmentPlan {
+    std::vector<std::string> requested;       ///< 顺序 = 档位顺序，然后是指名追加的顺序
+    std::vector<std::string> skippedDefault;  ///< 图里没有、且**不是**用户点名的 → 跳过并打印
+};
+
+/**
+ * 装配实际请求集（`tierNames` 空 = 用 `regionDefaultLadder()` 那三枚）。
+ *
+ * 三条判据，逐条有闭式自检：
+ *   1. **用户点过名的**（`--tiers` 给了的、`--attachments` 给了的）图里没有 = **抛**并点名它
+ *      与"它依赖哪枚门"。静默少采一枚 = 出一张看着完整的表（本仓反复点名的形态）。
+ *   2. **默认档**图里没有 = 收进 `skippedDefault`，调用侧必须打一行响的（不静默），然后继续。
+ *      这一条是洞 2 的正面处置：`nrd_external` 臂没有 `rtgi_diffuse` 是**该臂的正常形态**，
+ *      拒跑等于让那台仪器永远量不了外部臂。
+ *   3. 在登记表里的档，其**声明格式**与图里报的格式不符 = **抛**（`rtgi_fixed2` 那种"注释说
+ *      是 16f 其实是 32f"的错法当场红，而不是到解码那一步报"字节数不符"）。
+ * 重名只留一次（两份同名产物会写同一个 `.bin`，引擎侧也会 400 点名）。
+ */
+[[nodiscard]] AttachmentPlan planCaptureAttachments(const std::vector<std::string>& tierNames,
+    const std::vector<std::string>& extras, const std::vector<GraphAttachmentInfo>& graph);
 
 }  // namespace RGL::imgqa

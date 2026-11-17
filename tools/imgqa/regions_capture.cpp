@@ -81,25 +81,19 @@ constexpr uint32_t kReadbackLandingSlackFrames = 64;
 /// 「结算帧早于请求帧号」时最多重采几次（每次至少推进 1 帧 ⟹ 这枚就是 lead 余量的下界）。
 constexpr int kReadbackAttempts = 12;
 
-/// `--capture` 要点名的 debug 附件 = 阶梯表的三枚 + `--attachments` 点名追加的（默认无）。
-/// ⚠ 阶梯三枚不许被覆盖（它们是出表自己的输入），所以这里是**追加**语义，见 `--attachments` 的说明。
-std::vector<std::string> requestedAttachments(const std::vector<std::string>& extra)
-{
-    std::vector<std::string> names;
-    for (const auto& tier : regionDefaultLadder())
-        names.push_back(tier.name);
-    for (const auto& name : extra)
-        names.push_back(name);
-    return names;
-}
+// 名单装配本身在 `regions_instrument.cpp`（`planCaptureAttachments`）——静态腿与 motion 腿**共用
+// 同一份逻辑**，理由与三条判据（点名的缺 = 抛 / 默认档缺 = 响亮跳过 / 格式与登记表对账）在那边
+// 的文件头。本 TU 只负责「什么时候问引擎」与「把结果说给人看」。
 
-/// 必产物的全清单 = 固定三项（`kRawReadbackAttachments`）+ 请求点名的每一枚（缺哪枚抛哪枚）。
-std::vector<std::string> requiredAttachmentNames(const std::vector<std::string>& extra)
+/// 必产物的全清单 = 固定三项（`kRawReadbackAttachments`）+ **实际请求**的每一枚（缺哪枚抛哪枚）。
+/// 🔴 吃的是 plan 而不是「意图」：默认档里被跳过的那枚（该臂图里没有）不该要求它落盘，而点名过
+/// 的早在 planner 里抛了 —— 这两件事分开，才会有「缺一枚就在这里抛」仍然是句硬话。
+std::vector<std::string> requiredAttachmentNames(const AttachmentPlan& plan)
 {
     std::vector<std::string> names;
     for (const auto name : RGL::kRawReadbackAttachments)
         names.push_back(std::string(name));
-    for (const auto& name : requestedAttachments(extra))
+    for (const auto& name : plan.requested)
         names.push_back(name);
     return names;
 }
@@ -136,11 +130,11 @@ fs::path captureDeliveryShot(Engine& eng, const fs::path& dir, uint32_t anchor)
 }
 
 /// 采一帧：反复发 `/readback` 直到结算帧 ≥ 目标，再做落帧守卫与「请求点名的附件全齐」对账。
-/// @param extra `--attachments` 点名追加的 debug 附件（默认空）；图里没有 = 引擎 404，
-///              到不了这里，所以这里的"缺一枚"只可能是引擎写盘侧出了问题。
+/// @param plan 实际要发 `/readback` 的 debug 附件名单（图里没有的已被 planner 处理掉：
+///             点名的抛、默认档响亮跳过）。到得了这里就说明它们都该在产物里，缺 = 引擎写盘坏。
 /// @return 引擎回显的落帧
 uint32_t captureOneFrame(Engine& eng, const fs::path& dir, uint32_t target,
-    const std::vector<std::string>& extra)
+    const AttachmentPlan& plan)
 {
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -150,7 +144,7 @@ uint32_t captureOneFrame(Engine& eng, const fs::path& dir, uint32_t target,
     ReadbackBundle bundle;
     const std::string dirText = dir.string();
     for (int attempt = 0; attempt < kReadbackAttempts; ++attempt) {
-        bundle = eng.readback(dirText, "raw_", requestedAttachments(extra));
+        bundle = eng.readback(dirText, "raw_", plan.requested);
         if (bundle.frame >= target)
             break;
     }
@@ -165,7 +159,7 @@ uint32_t captureOneFrame(Engine& eng, const fs::path& dir, uint32_t target,
             + std::to_string(kReadbackLandingSlackFrames) + " 帧余量 —— 目录名与实际帧号差到这个"
               "程度，`frame<N>` 就不再是它自己了（宁可不采，见文件头口径 2）");
     const FrameManifest m = readFrameManifest(dirText);
-    for (const auto& name : requiredAttachmentNames(extra))
+    for (const auto& name : requiredAttachmentNames(plan))
         (void)frameAttachment(dirText, m, name);  // 缺一枚就在这里抛，文案点名门与实到清单
     if (m.frame != static_cast<int64_t>(bundle.frame))
         throw std::runtime_error("帧目录 " + dirText + "：回包 frame "
@@ -206,25 +200,14 @@ void writeDeliveryReceipt(const fs::path& poseDir, const std::string& tag, uint3
         throw std::runtime_error("写交付外观回执行中途失败: " + path.string());
 }
 
-/// 名字列表拼成一行（stdout 与台账共用**同一份拼法**，别让两处各自漂）。空列表 → 空串。
-std::string joinNames(const std::vector<std::string>& names, char sep)
-{
-    std::string text;
-    for (const auto& name : names) {
-        if (!text.empty())
-            text += sep;
-        text += name;
-    }
-    return text;
-}
-
 /// 「这次跑的是什么」打给人看：机位 / 配置 / 帧号 / 点名的 debug 附件 / 产物落点。
 /// 为什么单拎出来（而不是继续往编排函数里加行）：它与下面的台账头**读者不同**（人眼扫一眼 vs
 /// 后回复盘时逐行比对）、排版也不同（全角对齐 vs 键值行）。两块文本都留在 `runRegionsCapture`
 /// 里 = 复杂度全记在编排函数头上——`--attachments` 那一档本来就把认知复杂度顶过 15 的线了。
 void printCaptureHeader(const std::string& tag, const RegionPose& pose,
     const std::string& configDir, const std::vector<uint32_t>& frames,
-    const std::vector<std::string>& extra, const fs::path& poseDir)
+    const std::vector<std::string>& tiers, const std::vector<std::string>& extra,
+    const fs::path& poseDir)
 {
     std::printf("\n── 采集 · 机位 %s（位姿来源 %s｜manifest 帧号 %lld）────────\n", tag.c_str(),
         pose.source.c_str(), static_cast<long long>(pose.frame));
@@ -236,23 +219,43 @@ void printCaptureHeader(const std::string& tag, const RegionPose& pose,
     std::printf("  帧号 %zu 个：", frames.size());
     for (size_t i = 0; i < frames.size(); ++i)
         std::printf("%s%u", i == 0 ? "" : ", ", frames[i]);
-    std::printf("  ｜点名的 debug 附件：%s\n", joinNames(requestedAttachments(extra), ' ').c_str());
-    if (!extra.empty())
-        std::printf("  其中 --attachments 点名追加 %zu 枚（图里没有 = 整次 /readback 404，不静默跳过）：%s\n",
-            extra.size(), joinNames(extra, ' ').c_str());
+    // 名单在这里**只报意图**（此刻还没问引擎，「图里到底有什么」是下一段的事）；实际请求集与
+    // 跳过项由 printAttachmentPlan 在拿到 /state 之后打，两处都在 stdout 上，读者拿得到全貌。
+    std::printf("  ｜档位名单：%s ｜ --attachments 点名追加：%s\n",
+        tiers.empty() ? "默认阶梯三枚（rtgi_fixed rtgi_diffuse rtgi_diffuse_full）"
+                      : joinNames(tiers, ' ').c_str(),
+        extra.empty() ? "（无）" : joinNames(extra, ' ').c_str());
     std::printf("  产物 → %s/frame<N>/{manifest.json, raw_*.bin, raw_*.png}\n",
         poseDir.string().c_str());
 }
 
+/// 把 plan 说给人看：实际请求集 + **被跳过的默认档**（缺档必须响，不许静默少采）。
+/// 为什么单独一个函数：静态腿与 motion 腿都要打，而两处各写一遍文案迟早一处只打「打了什么」
+/// 不打「跳过了什么」——那正是本批要修的洞的另一种形态。
+void printAttachmentPlan(const AttachmentPlan& plan, const std::vector<GraphAttachmentInfo>& graph)
+{
+    std::printf("  编译图里有 %zu 枚附件｜实际请求 debug 附件 %zu 枚：%s\n", graph.size(),
+        plan.requested.size(), joinNames(plan.requested, ' ').c_str());
+    if (plan.skippedDefault.empty())
+        return;
+    std::printf("  ⚠ 默认档里有 %zu 枚**不在本臂的编译图里**，已跳过：%s\n",
+        plan.skippedDefault.size(), joinNames(plan.skippedDefault, ' ').c_str());
+    std::printf("     ⟹ 这一臂的阶梯比默认少这些级（出表时 `--tiers` 要给同一份名单，否则那一档"
+                "在表侧会点名「没采过」）。这是该臂的正常形态，不是故障：`nrd_external` 没有"
+                "à-trous 的 `rtgi_diffuse`，对照臂没有 ReSTIR 的 `rtgi_fixed`。\n");
+}
+
 /// `capture.txt` 的键值头。台账是「这批读数属于哪一态」的唯一凭据：`--clip 0` 时 scene.lua 里
 /// **没有** `taa.clip_mode` 这个键（= 引擎默认 0 = 门关硬盒），表本身看不出来，只能靠这行说清。
+/// ⚠ 名单这一格写的是**实际请求集**与**被跳过的默认档**（不是「用户敲了什么」）：跨臂复现时
+/// 「这条臂少采了一枚」必须能从台账读出来，而 stdout 是会滚过去的。
 std::string captureLedgerHeader(const std::string& tag, const RegionPose& pose,
-    const std::string& configDir, double clipMode, double clipSoft,
-    const std::vector<std::string>& extra)
+    const std::string& configDir, double clipMode, double clipSoft, const AttachmentPlan& plan)
 {
-    const std::string attached = extra.empty()
-        ? std::string("（默认：固定三项 + 阶梯三枚）")
-        : "固定三项 + 阶梯三枚 + 点名追加 " + joinNames(extra, ',');
+    const std::string attached = "固定三项 + " + joinNames(plan.requested, ',')
+        + (plan.skippedDefault.empty()
+               ? std::string()
+               : "（跳过：图里没有 " + joinNames(plan.skippedDefault, ',') + "）");
     return "imgqa regions --capture\n  tag = " + tag + "\n  pose = " + pose.source
         + "\n  config = " + configDir + " (+rtgi.enabled,+rtgi.realtime)"
         + "\n  attachments = " + attached
@@ -264,15 +267,15 @@ std::string captureLedgerHeader(const std::string& tag, const RegionPose& pose,
 /// 一个引擎进程里的全部采集：逐帧（必要时先钉交付锚点）→ 附件 → 回执。
 /// 拆出来是为了让 `runRegionsCapture` 只管「profile + 台账 + 退出码」这一层（认知复杂度护栏）。
 void captureArmFrames(Engine& eng, const fs::path& poseDir, const std::string& tag,
-    const std::vector<uint32_t>& frames, uint32_t deliveryFrame,
-    const std::vector<std::string>& extra, std::string& log)
+    const std::vector<uint32_t>& frames, uint32_t deliveryFrame, const AttachmentPlan& plan,
+    std::string& log)
 {
     fs::path deliveryFile;
     for (const uint32_t f : frames) {
         // 同一帧上先钉锚点出交付图、再发 /readback（顺序反了锚点就已被 readback 的等待推过）
         if (deliveryFrame == f && deliveryFile.empty())
             deliveryFile = captureDeliveryShot(eng, poseDir / "delivery", f);
-        const uint32_t landed = captureOneFrame(eng, poseDir / ("frame" + std::to_string(f)), f, extra);
+        const uint32_t landed = captureOneFrame(eng, poseDir / ("frame" + std::to_string(f)), f, plan);
         log += "  frame" + std::to_string(f) + " -> landed " + std::to_string(landed) + "\n";
     }
     if (deliveryFrame == 0u)
@@ -299,6 +302,10 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
     // 引擎侧 400 已点名那一项，在这边再写一份判据 = 第二份真相。
     const std::vector<std::string> extra =
         parseNameList(args.get("--attachments"), "--attachments", true);
+    // `--tiers` 在采集侧也吃：必请求集 = 这份名单（空 = 默认阶梯三枚）。这不是「多开一个旋钮」，
+    // 是让采集的必请求集与出表的档位名单**同源**——否则外部臂永远采不出来（工具洞 2）。
+    const std::vector<std::string> tierNames =
+        parseNameList(args.get("--tiers"), "--tiers", true);
     const double deliveryWant = args.number("--delivery-shot");
     if (deliveryWant < 0.0 || deliveryWant > 1e9)
         throw std::runtime_error("--delivery-shot 得是 ≥0 的帧号（0 = 不采）");
@@ -310,7 +317,7 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
     const fs::path poseDir = fs::path(outRoot) / tag;
     const std::string profileDir = projectRoot() + "/build/imgqa_regions_capture/" + tag;
 
-    printCaptureHeader(tag, pose, configDir, frames, extra, poseDir);
+    printCaptureHeader(tag, pose, configDir, frames, tierNames, extra, poseDir);
 
     ProfileOpts o;
     o.deliveryConfigDir = configDir;  // 红线：产物长在交付配置上，不是合成绿
@@ -324,14 +331,20 @@ int runRegionsCapture(const Args& args, const RegionPose& pose, const std::strin
     o.cameraFov = pose.fovDegrees;
     makeProfile(profileDir, o);
 
-    std::string log = captureLedgerHeader(tag, pose, configDir, o.taaClipMode, o.taaClipSoft, extra);
+    std::string log;  // 台账头在下面按 plan 现拼（plan 要问引擎，引擎在 try 里才起得来）
     int rc = 0;
     try {
         Engine eng(profileDir);  // 端口 8788；构造内的 pgrep 单实例守卫 = 「起跑前查残留」
         requireEchoedPose(eng.setCameraEcho(
             Engine::Camera { pose.position, pose.target, pose.fovDegrees }), pose,
             "regions --capture");
-        captureArmFrames(eng, poseDir, tag, frames, deliveryFrame, extra, log);
+        // 名单装配 = 问过引擎再定（「图里到底有哪些附件」的权威是 `/state` 的 capabilities 段，
+        // 不是本文件里的任何一份名单）。它失败要**在采之前**响，不要采一半才说少一枚。
+        const std::vector<GraphAttachmentInfo> graph = parseStateAttachments(eng.stateRaw());
+        const AttachmentPlan plan = planCaptureAttachments(tierNames, extra, graph);
+        printAttachmentPlan(plan, graph);
+        log = captureLedgerHeader(tag, pose, configDir, o.taaClipMode, o.taaClipSoft, plan);
+        captureArmFrames(eng, poseDir, tag, frames, deliveryFrame, plan, log);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "  [采集失败] %s\n", e.what());
         log += std::string("  FAILED: ") + e.what() + "\n";

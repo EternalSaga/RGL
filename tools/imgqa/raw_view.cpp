@@ -4,14 +4,18 @@
 //
 #include "raw_view.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include <opencv2/core.hpp>
+
+#include "imgqa.h"  // percentile100（全仓唯一的 0–100 分位刻度；不在这里手写第二份下标式）
 
 namespace RGL::imgqa {
 namespace {
@@ -30,6 +34,30 @@ void requireFormat(const ReadbackLayer& layer, const char* want)
     if (layer.formatTag != want)
         badInput("附件 `" + layer.name + "` 的格式是 `" + layer.formatTag + "`，本算子只吃 `"
                  + want + "`（读错附件时数字照样好看，但已经不是被测的那个量）");
+}
+
+/// 浮点附件档（rgba16f / rgba32f）之一，否则抛并列出认识的两枚。理由与逐条点名同 `requireFormat`。
+void requireFloatFormat(const ReadbackLayer& layer)
+{
+    if (layer.formatTag != "rgba16_sfloat" && layer.formatTag != "rgba32_sfloat")
+        badInput("附件 `" + layer.name + "` 的格式是 `" + layer.formatTag
+                 + "`，本算子只吃 `rgba16_sfloat` 或 `rgba32_sfloat`（读错附件时数字照样好看，"
+                   "但已经不是被测的那个量）");
+}
+
+/// 第 `channel` 通道 → float（两种浮点档各解自己的 payload；行紧凑，不做整图转换）。
+float channelAt(const ReadbackLayer& layer, size_t pixel, int channel)
+{
+    if (layer.formatTag == "rgba16_sfloat") {
+        uint16_t bits = 0;
+        std::memcpy(&bits, layer.payload.data() + pixel * 8u + static_cast<size_t>(channel) * 2u,
+            sizeof(bits));
+        return halfBitsToFloat(bits);
+    }
+    float value = 0.0f;
+    std::memcpy(&value, layer.payload.data() + pixel * 16u + static_cast<size_t>(channel) * 4u,
+        sizeof(value));
+    return value;
 }
 
 /// 容器自身的完整性（`parseReadbackLayer` 已经校验过头里的 payloadBytes，这里只兜住
@@ -92,20 +120,71 @@ float halfBitsToFloat(uint16_t bits)
 
 cv::Mat rawViewLuma(const ReadbackLayer& layer)
 {
-    requireFormat(layer, "rgba16_sfloat");
-    requireGeometry(layer, 8u);
+    requireFloatFormat(layer);
+    // bpp 跟着格式走（8 = 4×half、16 = 4×float）：这一格写死 8u 会让 rgba32f 整批被
+    // `requireGeometry` 拒掉，而报的是「字节数不符」那种看着像文件坏了的错。
+    const size_t bpp = layer.formatTag == "rgba16_sfloat" ? 8u : 16u;
+    requireGeometry(layer, bpp);
     cv::Mat luma(static_cast<int>(layer.height), static_cast<int>(layer.width), CV_32FC1);
     const size_t pixels = static_cast<size_t>(layer.width) * layer.height;
     for (size_t i = 0; i < pixels; ++i) {
-        const uint8_t* p = layer.payload.data() + i * 8u;
-        uint16_t c[4] = {0, 0, 0, 0};
-        std::memcpy(c, p, sizeof(c));
         // 权重与域 = 文件头第 2 条（线性 Rec.709；alpha 不参与，与引擎 PNG 那一条链一致）。
-        const float sum = 0.2126f * halfBitsToFloat(c[0]) + 0.7152f * halfBitsToFloat(c[1])
-            + 0.0722f * halfBitsToFloat(c[2]);
+        const float sum = 0.2126f * channelAt(layer, i, 0) + 0.7152f * channelAt(layer, i, 1)
+            + 0.0722f * channelAt(layer, i, 2);
         luma.at<float>(static_cast<int>(i / layer.width), static_cast<int>(i % layer.width)) = sum;
     }
     return luma;
+}
+
+RawFieldStats rawViewFieldStats(const ReadbackLayer& layer, int channel)
+{
+    requireFloatFormat(layer);
+    if (channel < 0 || channel > 3)
+        badInput("通道号 " + std::to_string(channel) + " 越界（rgba 只有 0..3）");
+    const size_t bpp = layer.formatTag == "rgba16_sfloat" ? 8u : 16u;
+    requireGeometry(layer, bpp);
+    RawFieldStats st;
+    const size_t pixels = static_cast<size_t>(layer.width) * layer.height;
+    st.pixels = static_cast<int64_t>(pixels);
+    std::vector<float> finite;
+    finite.reserve(pixels);
+    for (size_t i = 0; i < pixels; ++i) {
+        const float v = channelAt(layer, i, channel);
+        if (!std::isfinite(v)) {
+            ++st.nonFinite;
+            if (v != 0.0f)   // NaN != 0 为真 ⟹ NaN 也算"这一格被写过"
+                ++st.nonZero;
+            continue;
+        }
+        if (v != 0.0f)
+            ++st.nonZero;
+        finite.push_back(v);
+    }
+    if (finite.empty()) {
+        st.mean = st.p50 = st.p99 = st.maxAbs = std::numeric_limits<double>::quiet_NaN();
+        return st;
+    }
+    std::sort(finite.begin(), finite.end());
+    std::vector<double> samples;
+    samples.reserve(finite.size());
+    for (const float v : finite)
+        samples.push_back(static_cast<double>(v));
+    st.distinct = static_cast<int64_t>(
+        std::unique(finite.begin(), finite.end()) - finite.begin());
+    double sum = 0.0;
+    double maxAbs = 0.0;
+    for (const double v : samples) {
+        sum += v;
+        maxAbs = std::max(maxAbs, std::abs(v));
+    }
+    st.mean = sum / static_cast<double>(samples.size());
+    // 分位**不吃本文件自写的下标式**：`percentile100` 是全仓唯一的 0–100 刻度口径（它那句
+    // 「与 temporal_residual.h::percentileOf 的 0–1 刻度刻意不叫同一个名」就是为这件事写的）。
+    // 这里再手写一份 `(n-1)*99/100`，两台仪器的「p99」看着可比、其实可能差一格。
+    st.p50 = percentile100(samples, 50.0);
+    st.p99 = percentile100(samples, 99.0);
+    st.maxAbs = maxAbs;
+    return st;
 }
 
 double rawViewMeanLuma(const cv::Mat& luma, const cv::Mat& mask)
