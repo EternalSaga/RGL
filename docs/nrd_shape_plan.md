@@ -4802,3 +4802,227 @@ op26 的判据档 = 相对 **1e-6** 而不是逐位，实测地板 = **1 ULP（�
 / `TEST: tests/test_restir_gi.cppm`（源树契约）/ `TEST: tests/test_render_graph.cppm`（14 附件与两条边）
 / `GUARD: just reflect` 的输入哈希（改 shader 不 reflect 就建不过去）/ `DOC:` 上面第 2 条的**量级失配**
 （写不出断言：它取决于场景尺度与出厂参数，不是代码性质）与"任务单指 trace 当写者不成立"这条事实错位。
+
+### 6.1.0.22 P1.5 命中距离归一化的米刻度 s（2026-11-17；**已实现、门禁全绿、门关与尾开两档锚逐位不变**；**实验结论：真 NRD 的湿面方斑 ≠ hitDist 退化**；读数落 `/home/robin/program/hitdist/`）
+
+**做了什么（一句话）**：`rtgi_nrd_shape.slang::nrdNormHitDist` 多收一枚**米刻度 s**（第 4 形参，
+不改结构体），新增配置键 `rtgi.denoise.hitdist_meter_scale`（出厂 **0.01**，合法域 `> 0`），
+两条命中距离消费路（`rtgi_nrd_pack` 的 `radiance.w` = 自研尾 / `restir_resolve` 的
+`rtgi_fixed2.a` = 外部 NRD 臂）**吃同一个活值**，走已有的那条 `RtgiDenoiseLive` 热载通路。
+
+**公式**（`A=3` 带长度量纲，所以只有它乘 s；`B=0.1` 无量纲、`C=20` 在 lerp 里）：
+
+```
+f_e = (A·s + B·|viewZ_e|) · lerp(C, 1, specMagic(rough))        // 引擎单位
+h   = saturate(t_e / max(f_e, 1e-6))
+```
+
+推导 = 把标准档写在米上的 `h = t_m / ((A + B·z_m)·L)` 用 `t_m = t_e/s`、`z_m = z_e/s` 换元、
+把分母的 `1/s` 吸进分子。**`s = 1` 逐字回到 P1 那个式子**，且 `3.0 * 1.0` 在 IEEE 下逐位是 3.0
+⟹ "s=1 档与加这枚参数之前的构建逐位相同"是构造性的（判据 = op26 里 s=1 那批期望值一条没改）。
+
+**🔴 s 的语义本刀写错过一次，就地更正（数值对、推导反）**：初稿在三处注释里写"出厂 0.01
+**不是**从 `asset.unitScale = 0.01` 推来的，那枚做的是 cm→m、换算完 1 引擎单位 ≈ 1 真实米、
+照那条读法 s 该是 1" —— 那是跟着 `assets/bistro_exterior.rgl.lua` 里"厘米单位修正被写成了实例变换"
+那条注释的旧解释走的。主 agent 的世界单位立项批（`docs/world_units_plan.md`，HEAD `6a50c1ef`）实测：
+glb 节点缩放后自身 extent **174×184（按米读）**，`unitScale = 0.01` 把它缩成 1.74×1.84 个单位
+⟹ **1 引擎单位 ≈ 100 真实米** ⟹ **`s = 0.01` 恰恰就是"引擎单位 / 真实米"的字面值**（不是
+"经验标定值撞上了同一个数"）。三处注释（`rgl/shaders/rtgi_nrd_shape.slang` /
+`rgl/base/runtime_config.cppm` / `configs/runtime.lua`）已按正确读法改写，并写死一条硬约束：
+**world_units 那一批把 `unitScale` 改 1.0 时必须同时把本键改回 1.0** —— 否则同一件事抵消两次，
+分母反而小 100 倍、`h` 大面积顶到 1（饱和占比在 s=0.01 下已经是 16~24%，见下面读数 2）。
+"注释里的推导"没有机器判据（债-118 同族），本刀能做的只有把**两种读法各自的实测来源**都留在注释里。
+
+**实现面**：`rgl/shaders/rtgi_nrd_shape.slang`（形参 + 推导全文）；`rtgi_nrd_pack.comp.slang`
+push 16→**20 B**（末格 `hitDistMeterScale`）、`restir_resolve.comp.slang` push 60→**64 B**（末格同名）
+⟹ `just reflect` 生成物：`RtgiNrdPackPush` 20 B / 5 字段、`RestirResolvePush` 64 B / 16 字段。
+两枚新格都**追加在末尾**（前段一格不许动 = 门关逐位不变的构造性依据）。`RtgiNrdPack` 与
+`RtgiRestirResolve` 各持 `std::shared_ptr<RtgiDenoiseLive>`、`record()` 里**逐帧现取活值**（不构造期
+拷档），nullptr 在门关早退**之前** refuse（照搬 `RtgiNrdTemporal` 那条：那里记着一次同名形参遮蔽
+导致的实测 SIGSEGV，所以形参叫 `denoiseLive`）；`main_gi` 两处传的是**同一个** shared_ptr
+（`rgl/app/main_gi.cppm:215` 与 pack 那处）⟹ 两条路同档是机器保证，不是约定。
+值域判点在解析期（`> 0`；**0 与负同效**：`3·s` 塌成 ≤0 后被 `max(f,1e-6)` 兜住 ⟹ 整屏判成
+"命中无穷远"，与"忘了接 s"在画面上长得一样，所以两种都得拒，不是凑数的两条）。
+启动回声两处（pack 那行 `米刻度 hitdist_meter_scale=` / resolve 那行 `米刻度=`），热载回声点名**五枚**生效值。
+
+**判据面**：
+- 设备探针 **op26**：**s=1 那批期望值一条没改、原样保留**（比"另写一条 s=1 对照"强：量的就是
+  原来那批期望本身，公式若被改动——例如把 s 错乘到 0.1 或 20 上——原批当场红）。新增 **⑩** s=0.01
+  七条（`0.15 = f/4 ⟹ 0.25` 这类手推值随 s 一起缩 100 倍；⑩(g) 专门钉"viewZ 那一项不乘 s"；
+  ⑩(h) 记 s=0 的后果 = 每格判成远界，作为"为什么必须在解析期拒"的实测话）与 **⑪** 关系判据
+  （同一个 (t=0.3, viewZ=0, rough=0)：s=0.01 / s=1 的 h 之比 = **100 ± 0.1%**；另加一条
+  "t=10.3、viewZ=−10 时两档之比 = 3.88 而不是 100"——把 s 连 B 一起乘就会得到 100，当场红）。
+  case 数 20→**25**（`log/p15_testgpu2.txt`）。
+- `test_compute_push_layout.cppm`：20 B / 64 B + 两枚新格各按**自己的名字** offsetof（@16 / @60）+
+  pack 与 unpack 从"等长"改成"多一格"——这条从等长改不等长不是放松，它现在同时挡"照抄构造体"
+  （少填一格 = 编不过）与"顺手也给 unpack 加一格"（等长回来 = 这里红，而后者画面上看不出来）。
+- `test_restir_gi.cppm` 源树锚：两处 `push.hitDistMeterScale` **各恰一次**（少一处 = 那一臂悄悄用
+  旧档，而 P2 对撞正废在这点）、shape 里公式形状 `(3.0 * meterScale + abs(viewZ) * 0.1) *
+  lerp(20.0, 1.0, smc)`、`0.1 * meterScale` 与 `20.0 * meterScale` 不许出现、两处
+  `.hitDistMeterScale = denoise->value.hitdistMeterScale` 各恰一次。⚠ **行级锚改成片段级**：pack 那条
+  归一化调用 P1.5 起是**三行**（三元 + 多一个实参 ⟹ 超 100 列必折行），"取整行再找名字"会随折行漂。
+- 热载契约用例的持有者计数从"构造参数 + 成员 = 各 2 处"改成**只数成员声明** `... denoise;`：
+  旧写法前缀匹配到形参 `denoiseLive`，**加一家消费者就把数顶歪**（本次实测 2→4）。现在
+  holders == 4（temporal / pack / à-trous / resolve），且 rtgi_restir 两家文件进了扫描面。
+- `test_scene_config.cppm`：成员默认 0.01、缺块/空块 = 0.01、逐枚命中 0.25、**拒 0 与 −0.01**、
+  合法档 1.0 读得进、出厂 lua == 空配置、键表 children == 5。
+
+**读数 1 — s=1 逐位不变**（终构建；`log/s1_vs_p1_build.txt`）：W 机位落帧 **257** 的
+`raw_rtgi_nrd_radiance.bin` = `4bf130dd504c1000`，与 **P1 构建**（这枚参数还不存在）同落帧归档
+**逐位相同**；同帧 `raw_rtgi_fixed.bin` = `8d7fadc5d816c4a4` 亦逐位相同；s=0.01 档同位置 =
+`96bdcb7720cbdc28`（不同，符合预期）。
+
+**读数 2 — s=0.01 的 `.w` 三机位分布**（`log/wdist_p15.txt`；量具 /home/robin/program/hitdist/wstats.py，
+采集日志 `log/capS001_{W,A,B}.log` / `log/capS1_{W,A,B}.log` / `log/capS1_final_W.log`）：
+
+| 机位 | p50（s=0.01） | min | 恰=1 | 唯一值 | **次正规（s=0.01）** | p50（s=1） | 次正规（s=1） |
+|---|---|---|---|---|---|---|---|
+| W | 9.81e-3 | 9.02e-4 | 15.7%（rgb 全零 0） | 10205 | **0 / 230400** | 1.62e-4 | 27302（11.8498%） |
+| A | **1.57e-1** | 6.90e-4 | 16.4%（rgb 全零 0） | 9086 | **0 / 230400** | 2.32e-3 | 735（0.3190%） |
+| B | 6.43e-2 | 1.46e-3 | 24.1%（rgb 全零 0） | 7896 | **0 / 230400** | 8.38e-4 | 266（0.1155%） |
+
+- 次正规是**按 fp16 位模式**数的（指数位全 0、尾数非 0 ⟹ |x| ∈ (0, 2⁻¹⁴)），不是十进制阈值近似
+  （`/home/robin/program/hitdist/wstats.py` 里的 `w_bits`）。验收要的"≈0"达成：三机位**恰 0 个**；s=1 那档 W 有 11.85%。
+  ⚠ 与 §6.1.0.21 报的 **11.88% 差 61 个纹素**（同一处 `w==1` 也对不上：W 14889 vs 14898，而 A/B
+  两机位两边**完全一致** 10460 / 14822）—— 底层文件已证逐位相同（读数 1），所以差的不是数据，
+  是**上一批 W 那一行的统计对象**不是这份文件（另一次落帧或机位微差）。本批这把尺可对拍，以本批为准。
+- **越界披露**：A 机位 p50 = 0.157 略高于任务书给的 1e-3~1e-1 上界。原因 = A 机位视野更远
+  （viewZ 上界 1.055 vs W 的 0.329），不是 s 标错方向（同机位两档之比 67 倍）。这条顺带说明
+  **"一枚出厂 s 让三机位都落进同一个带"本来就不成立**——出厂 0.01 是按 W（用户报方斑那台机位）标的。
+- `rgb != rtgi_fixed.rgb` 的纹素数 = **0**（三机位两档都是），即本刀只动了 `.w`、没动能量。
+- **饱和那一堆的归属（对任务书那条验收的修正）**：恰=1 从 6.5/4.5/6.4% 升到 15.7/16.4/24.1%。
+  两条硬事实先钉住：**六趟的 `.w` 恰=0 的纹素数全为 0**（pack 的天空档 = 写 0，一次都没触发）
+  ⟹ 顶到 1 的**不是天空格**（与任务书预期一致）；`rgb` 全零者也仍是 0。但**不能**顺势说它们
+  "主要是天空候选（哨兵 tMax）"：s=1 那档要 `h=1` 得 `t ≥ f ≈ 60` 引擎单位，确实基本只剩哨兵；
+  **s=0.01 档的门限降到 `f ≈ 0.6~1.26` 引擎单位**（= 60~126 真实米），真远命中同样会顶到 1。
+  两堆无法用现有附件拆开——`rtgi_hitdist`（原始米制那枚）不在 `kRawReadbackOptionalAttachments`
+  白名单里（加一枚要连带可视化映射，本刀没做）。所以这一项的诚实读法 = "s=0.01 的饱和占比涨了
+  一个量级（6.5%→15.7%），构成待 `rtgi_hitdist` 可读之后再归因"，**不是**"仍是天空候选"。
+  这也是把 f 拉到场景量级的必然代价之一，归一米那批要重看这个数。
+
+**读数 3 — 门禁与锚**（终构建）：`just reflect` → `just build` 0 error → `just test` **1264 例 0 失败**
+（`log/p15_test6.txt`）→ `just test-gpu` **79 例 0 失败**（`log/p15_testgpu2.txt`）→ `just gates`
+**五道全绿 rc=0**（`log/gates_p15_final.txt`）。同会话双构建（B 侧解析到 `1f6726cbbd31` = P1 构建，
+HEAD 是纯文档提交）：出厂档 `just regress ab --start-frame 64 --runs 2` → A/B 4 跑**同一枚哈希
+`a7f66306`**、跨构建 0 像素差异（`log/regress_ab_factory_p15.txt`）；尾开档
+`--set 'rtgi.restir=true' --set 'rtgi.nrd_shape=true'` → A/B 4 跑**同一枚 `f8f12747`**，与 §6.1.0.21
+那批同值（`log/regress_ab_tail_p15.txt`）；`just rtgi-gate-on` **三次**均命中门开锚
+`a7f66306a94ffb6e`（改注释前两次 `log/gateon_p15_1.txt` / `log/gateon_p15_2.txt`、终构建一次
+`log/gateon_p15_final.txt`；台账 `build/rgl/.regress/rtgi_gate_on_anchor.tsv` 没被创建 = 没有一次 WARN）。
+
+**实验 — 真 NRD 的湿面方斑是不是"吃了一把被压扁的尺"**
+
+设计：机位 W、快档 dolly（`--hops 16 --step 0.00132262582162 --warm 256`），两臂只差一个数
+（`cfg_NRD_s1` = `hitdist_meter_scale 1.0` / `cfg_NRD_s001` = `0.01`，均 `nrd_external = true`）。
+**逐行位姿 + 锚帧 + 读回帧两臂全同**（33 行逐行比过），并与上一批归档臂 `nrd_run/m1/W` 的锚帧序列
+与位姿全同 ⟹ 上一批那句"方斑在"可以直接当对照。每臂启动回声实测：`log/imgqa_NRDs1_dolly.log` =
+`米刻度 hitdist_meter_scale=1`、`log/imgqa_NRDs001_dolly.log` = `=0.01`。
+⚠ 口径披露：沿用上一批的采集形态、**没给 `--clip 13`** ⟹ imgqa 自己出声"读数不是交付态"（归档臂
+同样没给，跨批可比）；dolly 行只落 `raw_rtgi_diffuse_full.bin`，判据都在这枚附件与 `dy_000.png` 上。
+
+判据读数（湿面盒 (540,545)-(800,725)，行 00/13/15；全文 `log/radial_p15.txt`，量具 /home/robin/program/hitdist/radial_p15.py）：
+
+| 尺子 | NRD-s1 | NRD-s001 | 上一批 m1（同语义对照） |
+|---|---|---|---|
+| 规则度 lag8/16/24/32（GI 附件） | 0.320/0.412/0.272/0.319 ｜ 0.337/0.424/0.278/0.305 ｜ 0.326/0.403/0.277/0.292 | 0.323/0.409/0.273/0.318 ｜ 0.335/… ｜ 0.324/… | 0.319/0.412/0.272/0.319 ｜ 0.337/0.425/0.278/0.305 ｜ 0.326/0.403/0.277/0.292 |
+| 块 std/mean（8 全分辨率 px 方块） | 0.1538 ｜ 0.1727 ｜ 0.1612 | 0.1530 ｜ 0.1733 ｜ 0.1619 | 0.1538 ｜ 0.1727 ｜ 0.1612 |
+| 方斑基频（近带 y=650..718 / 远带 y=500..560，行 00） | 16 px r=0.467 ｜ 13 px r=0.472 | 16 px r=0.461 ｜ 13 px r=0.472 | 16 px r=0.468 ｜ 13 px r=0.472 |
+
+**尺子的连续性是对账出来的，不是声明的**：同一份代码量归档臂 m1，复现 `nrd_run/log/radial.txt`
+B2 段的 0.319/0.337/0.326 与 §D 的 `16 px (r=0.468) / 13 px (r=0.472)` **逐位对上** ⟹ 抄的这份定义
+没抄歪（对不上就该查抄的尺，不许说"新口径不同"）。
+
+逐区域表（imgqa 官方口径，七行 0,12..17；`log/mtabW_S1.log` / `log/mtabW_S001.log` +
+`mtabW_{S1,S001}/W/frame256_motion.json`；两臂逐指标差的全表 = `log/region_table_diff_p15.txt`，
+356 行；裁剪图含 `lagDiff` 那一组，清单在 `mtabW_*/W/frame256_motion_crops.json`）。
+**逐条读数**（`pavement_wet`，near/mid/far）：
+`dcr_rms_p50` = 0.11487→0.11413 / 0.14376→0.14362 / 0.07121→0.07317（−0.6% / −0.1% / **+2.7%**）；
+`lag_linear_p50` = 0.00243→0.00229 / 0.00118→0.00104 / 0.00481→0.00582（−5.8% / −12.2% / **+21.2%**）；
+`lag_return_linear` = −3.6% / −7.7% / **−24.4%**；火点 `over1/2/4` 两臂**同值**（湿面 0/0/0、
+dry near 5/0/0）；`firefly_luma_max` far +13.5%。
+⚠ 这里要撤回我草稿里写过的一句"DCR 两臂差 ≤0.5%"——那是只看了 near/mid 两行，far 是 **+2.7%**。
+🔴 而这些百分比**一条都不能读成"变好/变坏"**：本批没给 `--floor-json`（表里 floor 全 null）⟹ 工具在
+表头自己点名"ratio 不能声称高于噪声"；加上 `lag` 在 mid 与 far 符号相反、`lag_return` 三带全负，
+形态就是"两臂不是同一批像素"，不是方向性变化。
+
+**"两臂确实不同"是带地板的**（`log/noisefloor_p15.txt`，量具 /home/robin/program/hitdist/noisefloor_p15.py；这是本实验的
+承重墙——没有它，"99.9% 的纹素不同"这种话在 fp16 线性附件上毫无意义）：
+
+| 对比 | 湿面盒 mean\|Δ\|/meanL | p99 | 不同纹素占比 |
+|---|---|---|---|
+| **信号** s1 ↔ s001（同构建，唯一变量 = s） | 7.1e-3 ~ 1.3e-2 | 3.5e-2 ~ 7.5e-2 | 99.95~99.99% |
+| **地板** s1 ↔ 上一批 m1（同语义，跨构建跨进程） | 2.9e-4 ~ 6.9e-4 | 2.1e-3 ~ 7.6e-3 | 25~64% |
+
+⟹ 信号比地板高 **15~25 倍**。这一条同时是**"s 真的接进了外部臂"的运行期证据**：外部臂里自研
+temporal / à-trous 都不在图里，pack 的 `.w` 唯一读者就是 NRD ⟹ 画面会随 s 动 = NRD 吃进去的那一格动了。
+
+contact sheet（同盒同倍率 = 与 `nrd_run/log/vis_W4_zoom.png` 的 BOX 与 2× 一致）：
+`log/vis_P15_zoom3.png`（行 00/13/15，3 列 = s1 / s001 / 上一批 m1）与 `log/vis_P15_zoom7.png`
+（行 0,12..17）；`log/vis_P15_diff3.png` = 同盒的两臂差放大图（差集中在石块边缘与高光点，
+另有若干水平长条，**没有** 16 px 方格脚印）——量具 /home/robin/program/hitdist/sheet_p15.py。
+
+**判据结论：那批方斑不是 hitDist 退化造成的。** 按公式，喂给 NRD 的那一格在两档下该差 100 倍
+（自研臂实测：p50 1.62e-4 → 9.81e-3、次正规 11.85% → 0）；画面也确实随 s 变了（比地板高一个量级）；
+而方斑的三条尺子（规则度、块 std、基频的**间距与相关高度**）全在第三位小数以下不动，逐区域 DCR 也在 3% 以内（far 档 +2.7%）。
+⟹ 从嫌疑名单划掉。下一刀按主 agent 预登记的走：**查 NRD 的空间滤波对湿面法线的响应**——方斑间距
+16 px（r≈0.47）是 tile 级指纹，且它不随 s 动，这两点合起来指向滤波器本身而不是输入合同。
+
+**P2 能不能开工：能。** hitDist 这一维现在是"已归一化到本景尺度 + 有判据 + **暂无画质战果**"：
+自研尾那条臂仍然没有消费者（§6.1.0.21 证过），外部臂那条臂证明"改了也不动方斑"。所以 P2 的
+split/demod 不必等 hitDist；但 P2 对撞时两臂必须吃同一个 `hitdist_meter_scale`（同一个 shared_ptr
+已是机器保证，见上）。
+
+**s=0.01 该不该当默认**：在"世界仍是 1:100 微缩"这一档 = **该**（次正规 11.85%→0、`.w` 从只剩一个
+bit 变成跨 3~4 个数量级的动态范围）；但它是**抵消**，不是修复——真修是 `docs/world_units_plan.md`
+那一批。三条结论：① 出厂 0.01 只在当前 `unitScale = 0.01` 下成立；② 那批落地时**必须把本键改回
+1.0**（三处注释 + `docs/world_units_plan.md` 的受害者表都写了这条）；③ 若 P2/P3 期间给 hitDist
+找到消费者，把 s 的扫描档（1.0 / 0.03 / 0.01）排进调参表——s=0.01 的饱和占比已到 16~24%，中间档
+很可能更平衡，但**今天没有消费者就没有判据**，所以现在不动出厂值（不动 = 出厂锚不动）。
+
+**🔴 口径洞（本批实测撞上，写清楚别当成"我没量"）——外部臂那份归一化 hitdist 任何配置都读不出来**，
+三条事实叠成，前两条例在 `docs/denoiser_completion_plan.md` §14.5：
+1. dolly 每行只落 `kMotionAttachment` 一枚（`--attachments` 不喂运动档：`tools/imgqa/regions_motion.cpp`
+   的 `eng.readback(dir, "raw_", { kMotionAttachment })`）；
+2. 静态采集的阶梯三枚不可覆盖，而外部臂图里没有 `rtgi_diffuse` ⟹ 整次 `/readback` 404（本批两臂的
+   静态采集实测失败，日志留着当证据：`log/st_NRDs1_W.log` / `log/st_NRDs001_W.log`）；
+3. resolve 写 `rtgi_fixed2.a` 的门 `splitSpecular` **就是** `nrdExternal`（`rgl/app/main_gi.cppm:215`
+   传的是同一枚）⟹ 与 à-trous 互斥，**不存在**"既写 `.a`、又让 `rtgi_diffuse` 在场"的组合。
+补法（本批没做，属工具改动）：要么让 `--attachments` 也喂 dolly 行（同一根 `/readback` 线、不多一次
+往返 ⟹ 不动落帧），要么让采集侧能把阶梯减到外部臂实际有的那两枚。**洞补上之前，"s 接进了外部臂"
+只有两条腿**：源树锚（两处调用点各恰一次吃 push）+ 本批这条带地板的画面差。
+
+另记一笔量具自检：`nrd_run/blobs2.py` 那把"网格对齐率"尺子的**阳性锚点在归档那一批就没读出**
+（注入 32×32@+8% 方块 → 读到 0 个包得住它的团块，`nrd_run/log/blobs2.txt` 末段）⟹ 本批**没拿它**
+当判据，只用了自相关那把（它对账通过）。
+
+**重放（单引擎串行；`R=/home/robin/program/nrd_run`，`H=/home/robin/program/hitdist`，
+`Q=/home/robin/program/RGL/build/tools/imgqa/imgqa`；目录名就是本批实际落盘的名字，别改）**：
+
+```bash
+# 两臂只差 hitdist_meter_scale（1.0 / 0.01），均 nrd_external = true
+$Q regions --capture --motion dolly --hops 16 --step 0.00132262582162 --warm 256 \
+   --pose-from $R/poseW/manifest.json --config $H/cfg_NRD_s1   --out $H/dS1   --tag W
+$Q regions --capture --motion dolly --hops 16 --step 0.00132262582162 --warm 256 \
+   --pose-from $R/poseW/manifest.json --config $H/cfg_NRD_s001 --out $H/ds001 --tag W
+for a in "S1:dS1" "S001:ds001"; do        # 出表（不起引擎）；frame256 先 cp -r $R/st0/W/frame256
+  n=${a%%:*}; d=${a##*:}
+  $Q regions --labels $R/lab --arm $H/$d/W --motion dolly --static-frame 256 \
+     --crop-rows 0,12,13,14,15,16,17 --crop-dir $H/$d/W/dollycrops --out $H/mtabW_$n
+done
+python3 $H/radial_p15.py       # 规则度 / 块 std / 基频 + 尺子对账（会先把归档臂 m1 复现一遍）
+python3 $H/noisefloor_p15.py   # 信号对 vs 同语义地板对
+python3 $H/sheet_p15.py        # 两张 contact sheet + 两臂差放大图
+python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w 分布，四参数 = 臂 机位 帧 s
+```
+
+⚠ 重放前必读的两条口径：① `--static-frame 256` 指向的是**跨臂复制**的静态参考帧目录
+（`$R/st0/W/frame256` = N0 臂自己采的那一份）—— 距离带与区域 id 只吃几何，而"回到原位姿 vs
+静态收敛"那一列因此变成跨臂比，本批**一律没读它**；② `rows.json` 里存的是**绝对路径**，臂目录
+改名 = 出表立刻读不到行（本批踩过一次：`ds001` 改名 `dS001` 之后表红，改回去才通）。
+
+沉淀地址：`TEST: tests/test_restir_gi_algebra.cppm`（op26 ⑩⑪：s=1 原批不动 + 比值 100 + viewZ 项比值 3.88）
+/ `TEST: tests/test_restir_gi.cppm`（两处 push 实参各恰一次、公式形状、两处活值现取、holders==4）
+/ `TEST: tests/test_compute_push_layout.cppm`（20 B / 64 B / 末格）/ `TEST: tests/test_scene_config.cppm`
+（五枚：默认 0.01、拒 0 与负、出厂==默认、键表 5 条）/ `GUARD: just reflect` 的输入哈希
+/ `DOC:` 上面"口径洞"三条与"出厂 0.01 只在该 unitScale 下成立、归一米那批必须回 1.0"
+（两条都写不出断言：前者是工具形态，后者取决于资产元数据）与"s 的语义两种读法"这次的**推导反了**。

@@ -128,17 +128,21 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",
-	// 降噪尾的 **4 枚可调常数**（`rtgi.denoise` 块，2026-11-17）。🔴 表形态块的键口径 =
+	// 降噪尾的 **5 枚可调常数**（`rtgi.denoise` 块，2026-11-17 四枚；P1.5 起第五枚
+	// `hitdist_meter_scale` = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个活值）。
+	// 🔴 表形态块的键口径 =
 	// 表名一条 + `表.子键` 各一条（`rtgi.grid` 确立的那条），少一条 = 该子键在未知键 lint 的
 	// 射程外（下钻只认键表声明过的点分前缀）。四枚的语义/档位来历/值域 → `RtgiDenoiseTuning`
 	// 声明处；解析与拒绝 → `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。
 	// ⚠ 本块**不受 `rtgi.nrd_shape` 管辖**：`sigma_luma` 走 à-trous，而它门关也在跑 ⟹
-	//   三枚门关逐位锚吃的是这四枚的默认值（改默认值 = 动锚）。
+	//   三枚门关逐位锚吃的是这五枚的默认值（改默认值 = 动锚；`hitdist_meter_scale` 与
+	//   `sigma_luma` 两枚例外——前者只在两条命中距离消费路上，后者走 à-trous 但出厂 1.0 逐位安全）。
 	"rtgi.denoise",
 	"rtgi.denoise.slow_history",
 	"rtgi.denoise.fast_history",
 	"rtgi.denoise.clip_gamma",
 	"rtgi.denoise.sigma_luma",
+	"rtgi.denoise.hitdist_meter_scale",
 	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
 	"rtgi.nrd_external",
 	// ReSTIR DI 门（Stage 2 = 独立灯 buffer，默认 false；本刀无 shader 消费者）。

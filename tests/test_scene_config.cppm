@@ -1299,7 +1299,7 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	}
 }
 
-TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader 里的常数；类型错/越界/NaN 逐条点名拒）") {
+TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader 里的常数；类型错/越界/NaN 逐条点名拒）") {
 	// 被测 = `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。它与本文件上面那组 rtgi 调参
 	// 用例（`restir_spatial_*` / `restir_history`）的**边界刻意相反**：那边钉"越界照样解析成功、
 	// 由唯一消费点拒"，这边钉"越界必须解析失败并点名"。两条决定为什么不矛盾 →
@@ -1325,6 +1325,10 @@ TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader �
 		CHECK(def.rtgiDenoise.fastHistory == 6.0f);
 		CHECK(def.rtgiDenoise.clipGamma == 2.0f);
 		CHECK(def.rtgiDenoise.sigmaLuma == 1.0f);
+		// P1.5 第五枚：出厂默认 0.01（本景标定值，语义 → `RtgiDenoiseTuning::hitdistMeterScale`）。
+		// ⚠ 它**不是**"搬走之前的 shader 常数"那一族——那四枚的默认值等于旧常量，本枚的默认值是
+		// **新标定值**；它的"旧档"是 1.0（= NRD 标准档），旧行为由 op26 的 s=1 那批钉，不由默认值钉。
+		CHECK(def.rtgiDenoise.hitdistMeterScale == 0.01f);
 	}
 	{  // 缺块 / 缺 rtgi 整块 = 成员默认（门关档的三枚逐位锚吃的就是这四个数）
 		TempLua f("rt_denoise_default", "return {}\n");
@@ -1334,6 +1338,7 @@ TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader �
 		CHECK(r->rtgiDenoise.fastHistory == 6.0f);
 		CHECK(r->rtgiDenoise.clipGamma == 2.0f);
 		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.01f);
 	}
 	{  // 只有块、块里空 = 同样全默认（"写了 denoise = {}"不该把任何一枚变成 0）
 		TempLua f("rt_denoise_emptyblock", "return { rtgi = { denoise = {} } }\n");
@@ -1341,17 +1346,19 @@ TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader �
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDenoise.slowHistory == 12.0f);
 		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.01f);   // 空块也不许把它变成 0（0 = 整屏判成命中无穷远）
 	}
 	{  // 逐枚命中（四枚值**互不相同**且都与默认不同 ⟹ 键名↔字段的接错当场红）
 		TempLua f("rt_denoise_hit",
 			"return { rtgi = { denoise = { slow_history = 20, fast_history = 3, "
-			"clip_gamma = 1.5, sigma_luma = 0.5 } } }\n");
+			"clip_gamma = 1.5, sigma_luma = 0.5, hitdist_meter_scale = 0.25 } } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDenoise.slowHistory == 20.0f);
 		CHECK(r->rtgiDenoise.fastHistory == 3.0f);
 		CHECK(r->rtgiDenoise.clipGamma == 1.5f);     // 🔴 小数读得出来 ⟹ 没被当整数截断
 		CHECK(r->rtgiDenoise.sigmaLuma == 0.5f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.25f);   // 与默认 0.01 不同 ⟹ 接错字段当场红
 	}
 	{  // 合法边界**不误拒**：帽子 = 1（快历史退化成本帧透传 = 消融档）、快 == 慢
 		TempLua f("rt_denoise_edges",
@@ -1386,13 +1393,14 @@ TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader �
 		CHECK(a->rtgiDenoise.fastHistory == blank->rtgiDenoise.fastHistory);
 		CHECK(a->rtgiDenoise.clipGamma == blank->rtgiDenoise.clipGamma);
 		CHECK(a->rtgiDenoise.sigmaLuma == blank->rtgiDenoise.sigmaLuma);
+		CHECK(a->rtgiDenoise.hitdistMeterScale == blank->rtgiDenoise.hitdistMeterScale);
 		// 键名从**键表**筛（本用例不另抄一份名单）；筛出的条数 = 4 就是"四枚都登记了"的判据。
 		const auto known = runtimeConfigKnownKeys();
 		std::vector<std::string> children;
 		for (const auto& k : known)
 			if (k.rfind("rtgi.denoise.", 0) == 0)
 				children.push_back(k.substr(std::string_view{"rtgi.denoise."}.size()));
-		CHECK_MESSAGE(children.size() == 4u,
+		CHECK_MESSAGE(children.size() == 5u,
 			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 4）");
 		for (const auto& child : children) {
 			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
@@ -1440,6 +1448,24 @@ TEST_CASE("runtime_config：rtgi.denoise 四枚（默认 = 搬走之前 shader �
 		auto r2 = loadRuntimeConfig(g.pathStr());
 		REQUIRE_FALSE(r2.has_value());
 		CHECK(r2.error().message.find("rtgi.denoise.sigma_luma") != std::string::npos);
+		// P1.5 第五枚：0 与负**都**拒。这不是凑数的两条——f 里 3·s 塌成 0 之后，`abs(viewZ)`
+		// 那一项在近处也接近 0 ⟹ 分母被 `max(f, 1e-6)` 兜住 ⟹ 整屏判成"命中无穷远"，与"忘了接
+		// 米刻度"在画面上长得一样（负数还会先过一遍 max 才落到同一个 1e-6）。后果读数见 op26 ⑩(h)。
+		TempLua m0("rt_denoise_meter0", "return { rtgi = { denoise = { hitdist_meter_scale = 0 } } }\n");
+		auto r3 = loadRuntimeConfig(m0.pathStr());
+		REQUIRE_FALSE(r3.has_value());
+		CHECK(r3.error().message.find("rtgi.denoise.hitdist_meter_scale") != std::string::npos);
+		TempLua m1("rt_denoise_meterneg",
+			"return { rtgi = { denoise = { hitdist_meter_scale = -0.01 } } }\n");
+		auto r4 = loadRuntimeConfig(m1.pathStr());
+		REQUIRE_FALSE(r4.has_value());
+		CHECK(r4.error().message.find("rtgi.denoise.hitdist_meter_scale") != std::string::npos);
+		// 合法档要能读进来（1.0 = NRD 标准档，P1.5 的"复现旧行为"就靠这一档，扫档工具会点它）
+		TempLua m2("rt_denoise_meterstd",
+			"return { rtgi = { denoise = { hitdist_meter_scale = 1.0 } } }\n");
+		auto r5 = loadRuntimeConfig(m2.pathStr());
+		REQUIRE(r5.has_value());
+		CHECK(r5->rtgiDenoise.hitdistMeterScale == 1.0f);
 	}
 	{  // NaN / inf → 拒（这两路都是"一路进 push 污染整张历史"，比笔误更坏）
 		TempLua f("rt_denoise_nan", "return { rtgi = { denoise = { slow_history = 0/0 } } }\n");

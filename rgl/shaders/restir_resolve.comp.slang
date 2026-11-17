@@ -234,6 +234,12 @@ struct RestirResolvePush
     /// 值 0 时那一支**必须**根本不进写入（三处写点都在 `if` 里）：别名目标就是本 pass 自己的主输出，
     /// 门一错等于把距离盖进 `rtgi_fixed`（画面当场炸 = 响亮，不是静默）。
     uint  outHitDist;
+    // P1.5（2026-11-17）：命中距离归一化的**米刻度** s（引擎单位 / 真实米），只在
+    // `splitSpecular != 0`（外部 NRD 臂把 norm hitDist 写进 `rtgi_fixed2.a`）那一支被用到。
+    // 🔴 与 `rtgi_nrd_pack` 的同名格**同一个活值**（`rtgi.denoise.hitdist_meter_scale`），
+    //   两条消费路不一致 = 自研尾与外部臂对"多远算远"给出两个答案，P2 对撞失去可比性。
+    //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
+    float hitDistMeterScale;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
@@ -508,7 +514,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         g_outHitDist[px] = float4(hitDist, 0.0, 0.0, 0.0);
     if (push.splitSpecular != 0u)
     {
-        normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness);
+        normHitDist = nrdNormHitDist(hitDist, sceneViewDepth(P), material.roughness,
+            push.hitDistMeterScale);
         g_out2[px] = float4(specularDemod, normHitDist);
     }
     else

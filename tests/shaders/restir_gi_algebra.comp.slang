@@ -43,7 +43,7 @@
 //                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
 //                                整件回退，见 `docs/nrd_shape_plan.md` §6.1.0.19；25 = 原 à-trous
 //                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
-//                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，
+//                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
 //                                详见下面 op26 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
@@ -317,9 +317,14 @@ static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议�
 // 🔴 探针**不重述**式子：只调产品函数，期望值全部由**测试侧手工推的二进制精确值**给出
 //   （t/f 取 dyadic 有理数 ⟹ 逐位判，容差 0）。24/25 两个号位是已回退刀的保留槽，**不复用**。
 static const uint kOpNrdNormHitDist = 26u;
-static const uint kHitMeters = kAPdf;        // [15] 命中距离（米）
+static const uint kHitMeters = kAPdf;        // [15] 命中距离（引擎单位）
 static const uint kHitViewZ = kAWeightSum;   // [16] 线性视深（可负）
 static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
+// P1.5（2026-11-17）：米刻度 s（引擎单位 / 真实米）。**默认喂 1.0** ⟹ s=1 那批期望值与加这枚
+// 参数之前**逐字同一条**（这就是"公式没变、只多了一个乘子"的机器形态：`3.0 * 1.0` 在 IEEE 下
+// 逐位是 3.0）。s=0.01 那一组与它的大小关系另做性质判据（见 C++ 侧 ⑩⑪）。
+static const uint kHitMeterScale = kBWeightSum;  // [29] 米刻度 s
+static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = NRD 标准档（旧行为）
 static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
 static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
 static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
@@ -1289,7 +1294,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 🔴 本 case 只有"调一次产品函数"这一件事。在这里再写一遍 `saturate(t/f)` 就等于
             //   把被测物抄一份，对"产品与探针一起错"完全失明（本文件反复强调的那条）。
             outAt(caseIdx, 0u, nrdNormHitDist(inAt(caseIdx, kHitMeters),
-                inAt(caseIdx, kHitViewZ), inAt(caseIdx, kHitRough)));
+                inAt(caseIdx, kHitViewZ), inAt(caseIdx, kHitRough),
+                inAt(caseIdx, kHitMeterScale)));
             for (uint s0 = 1u; s0 < 15u; ++s0)
                 outAt(caseIdx, s0, 0.0);
             outAt(caseIdx, 15u, 1.0);

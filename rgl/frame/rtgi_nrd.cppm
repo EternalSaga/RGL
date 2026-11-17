@@ -108,6 +108,14 @@ public:
 	 *                       本类**不** ensure 它——槽由 `assembleHdrAoChain` 领，本函数只收号。
 	 * @param renderExtent   **渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸——
 	 *                       传两个尺寸 = 两个真相源，缩放公式就有两份）
+	 * @param denoiseLive    `rtgi.denoise` 五枚调参的**活值**载体（P1.5 起本类要用它第五枚
+	 *                       `hitdistMeterScale` = 命中距离归一化的米刻度）。🔴 **nullptr = 装配
+	 *                       接线错**，与门开门关一样都在早退之前拒启动（本类每帧 record 要读它
+	 *                       填 push，空指针 = 第一帧录制期解引用；理由与判点逐字同
+	 *                       `RtgiNrdTemporal` 那条，那里还记着一次实测 SIGSEGV）。
+	 *                       走活值而**不是**按值拷一份，为的是与 `restir_resolve` 那一路拿到
+	 *                       **同一个数**：两条消费路各自拷档 = 自研尾与外部 NRD 臂对"多远算远"
+	 *                       给出两个答案，P2 对撞当场失去可比性。
 	 * @param enabled        门位（= 图事实：装饰器按 `restir && nrdShape` 插了这条 pass）。
 	 *                       false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
@@ -116,7 +124,7 @@ public:
 	RtgiNrdPack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t metalroughSlot, uint32_t velocitySlot, vk::Extent2D renderExtent,
-		bool enabled);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -136,6 +144,11 @@ private:
 	vk::Extent2D halfExtent{};
 	/** rtgi_nrd_pack.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
+	/**
+	 * `rtgi.denoise` 的活值载体（P1.5：`hitdistMeterScale` 每帧现取）。构造期非空已判，
+	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。
+	 */
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 };
 
 /**

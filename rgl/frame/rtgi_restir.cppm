@@ -75,6 +75,7 @@ import render_graph;         // kRestir* / kRtgiFixed* 契约常量 + resolvedRt
 import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
 import rtgi_bake;            // RtgiTraceSlots（TLAS / 颜色表 / 两张天空表 / 实例几何表）
 import compute_registry;     // ComputePassBody（本模块两个类实现的接口）
+import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_nrd 同一条路）
 // 邻居偏移表（图案 + 自有 buffer + 堆槽）——本模块**唯一**自有 GPU 资源的定义处。
 // `export import` 而不是 `import`：`RtgiRestirSpatial` 的成员类型与它的构造参数都来自这里，
 // 消费者（impl 分区与 tests/）一句 import 拿全。先例 = gpu_cull.cppm 的
@@ -240,12 +241,17 @@ public:
 	 *        `g_out`（`rtgi_fixed` 的 storage 槽）——SPV 无条件声明 binding 15，mapping 必须覆盖它，
 	 *        手法逐字同 `RtgiAtrous` 的 `g_len` 门关档；此时 `outHitDist=0` 保证一次都不写
 	 *        （三处写点全在 `if (push.outHitDist != 0u)` 内）。
+	 * @param denoiseLive `rtgi.denoise` 五枚调参的**活值**载体（P1.5 起本类要用第五枚
+	 *        `hitdistMeterScale`：外部 NRD 臂把归一化 hitDist 写进 `rtgi_fixed2.a`，那一格必须与
+	 *        `rtgi_nrd_pack` 用**同一个数**——两条路各拷一份档 = 自研尾与外部臂对「多远算远」给出
+	 *        两个答案，P2 对撞当场失去可比性）。🔴 nullptr = 装配接线错，判点在门关早退**之前**
+	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
 	 */
 	RtgiRestirResolve(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular, bool nrdTail);
+		bool splitSpecular, bool nrdTail, std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -286,6 +292,11 @@ private:
 	 *    `makeMappedCompute` 要求 mapping 覆盖它（同 `RtgiAtrous` 的 `g_len`）。
 	 */
 	uint32_t hitDistSlot = 0u;
+	/**
+	 * `rtgi.denoise` 的活值载体（P1.5：`hitdistMeterScale` 每帧现取）。构造期非空已判，
+	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。
+	 */
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 };
 
 /**

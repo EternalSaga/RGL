@@ -555,6 +555,7 @@ namespace RGL {
 	trace.read.emplace_back("rtgi.denoise.fast_history");
 	trace.read.emplace_back("rtgi.denoise.clip_gamma");
 	trace.read.emplace_back("rtgi.denoise.sigma_luma");
+	trace.read.emplace_back("rtgi.denoise.hitdist_meter_scale");
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
 		return std::nullopt;  // 缺块 = 全默认（三枚门关锚的构造性前提）
@@ -564,7 +565,8 @@ namespace RGL {
 	// 每枚一个局部 double（初值 = 成员默认）：读 → 判 → **全四枚都落地之后**再判交叉那一条，
 	// 这样"只写 fast 越界"与"两枚合起来越界"两种现场都能拦住。
 	auto& t = cfg.rtgiDenoise;
-	double slow = t.slowHistory, fast = t.fastHistory, gamma = t.clipGamma, lumaK = t.sigmaLuma;
+	double slow = t.slowHistory, fast = t.fastHistory, gamma = t.clipGamma, lumaK = t.sigmaLuma,
+	       meter = t.hitdistMeterScale;
 	// 逐枚「读 + 判」的一条式子（写成 lambda 而不是四份复制：四枚的**契约**必须一字不差地同，
 	// 复制四份就有"第 3 枚忘了判有限"这种可错面）。错误消息里的点分全名由调用点给，
 	// 不在此拼 `{}` 前缀——报错要能直接对着 lua 那一行改。
@@ -586,10 +588,18 @@ namespace RGL {
 	if (auto err = readOne("sigma_luma", "rtgi.denoise.sigma_luma",
 			"> 0（0 = 亮度边缘停止整条消失）", 0.0, false, lumaK))
 		return err;
+	// P1.5 第五枚。语义/出厂值来历 → `RtgiDenoiseTuning::hitdistMeterScale` 声明处
+	// （那里写了"它标的是本景深度量级，不是资产元数据"）。0 拒的是"分母塌到 1e-6"
+	// 那种整屏判成命中无穷远的档；负值更不用说（f < 0 会被 max() 夹成同一个 1e-6，
+	// 与 0 同效 ⟹ 两种写法画面上长得一样，所以两种都得在解析期拒掉）。
+	if (auto err = readOne("hitdist_meter_scale", "rtgi.denoise.hitdist_meter_scale",
+			"> 0（引擎单位 / 真实米；0 或负 = 每格都判成「命中无穷远」）", 0.0, false, meter))
+		return err;
 	t.slowHistory = static_cast<float>(slow);
 	t.fastHistory = static_cast<float>(fast);
 	t.clipGamma = static_cast<float>(gamma);
 	t.sigmaLuma = static_cast<float>(lumaK);
+	t.hitdistMeterScale = static_cast<float>(meter);
 	// ⑤ 交叉判据（在成员**已落地**的值上判：缺键那一侧吃成员默认）。
 	if (t.fastHistory > t.slowHistory)
 		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "

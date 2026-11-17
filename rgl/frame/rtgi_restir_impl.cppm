@@ -276,7 +276,13 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-	bool splitSpecular_, bool nrdTail) {
+	bool splitSpecular_, bool nrdTail, std::shared_ptr<RtgiDenoiseLive> denoiseLive)
+		: denoise(std::move(denoiseLive)) {
+	// 🔴 活值载体的空指针判点**在早退之前**（nullptr 与门开门关一样都是装配接线错；只读一个指针、
+	// 不发 Vulkan 调用 ⟹「门关 = 零设备调用」不变，理由逐字同本文件其余几家与 `RtgiNrdPack`）。
+	if (!denoise)
+		refuseRtgiRestir("RtgiDenoiseLive 活值载体为空——装配层没把 registry.ctx() 里那一份传给"
+			" RtgiRestirResolve（外部臂每帧要读 hitdistMeterScale 填 push，空指针 = 录制期解引用）");
 	// 🔴 门关 = 首行早退，逐字同上面那条。
 	if (!enabled)
 		return;
@@ -387,7 +393,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		logger->info("rtgi restir: resolve half-res {}x{} / workgroup 8x8 / **出射 radiance**"
 			" O = BRDF·radiance·weightSum·vis（吃 **{}** 四张 sampled {} {} {} + meta {} → {}"
 			" storage {} / {} storage {}；二阶矩 = O·O + 候选样本方差【L 域，近似】；"
-			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {}）",
+			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {} 米刻度={}）",
 			halfExtent.width, halfExtent.height,
 			spatial ? "spatial" : "temporal",
 			resolveSampled[0], resolveSampled[1], resolveSampled[2], resolveSampled[3],
@@ -396,7 +402,9 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			// 🔴 命中距离的现场证据：out=1 时 slot 必须是 `rtgi_hitdist` 自己的槽；out=0 时它是
 			// `rtgi_fixed` 的槽（别名，永不写入）—— 与上面 `fixed storage` 那两个数字**相等**才对。
 			// 门开冒烟日志核对这一眼，比回读 GPU 便宜（同 resolve 输入四张那条日志的用途）。
-			outHitDist, hitDistSlot);
+			// 米刻度回声 = **构造期取到的那一份活值**（每帧 push 现取，所以热载后这行不会跟着变；
+			// 生效值的权威回声在 hot_reload 那一行，两处口径 → `RtgiDenoiseLive` 声明处）。
+			outHitDist, hitDistSlot, denoise->value.hitdistMeterScale);
 		// 🔴 第 5 刀：NEE 项的现场证据单独一行（不塞进上面那条，那条已被判据当"输入接了谁"的
 		// 读数用）。它报的是**判定结果**而不是配置值 —— 门开而判据说无集中亮源时这里必须说 0，
 		// 否则"配了 sky_nee 而什么都没发生"与"配置没生效"在画面上长得一样。
@@ -436,6 +444,9 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		// 🔴 它必须与 `hitDistSlot` 同真同假：位 1 而槽是别名 ⟹ 把距离写进 `rtgi_fixed`；
 		//   位 0 而槽是真图 ⟹ pack 读到的是一张从没写过的图（里面是上一帧垃圾，静默）。
 		.outHitDist = outHitDist ? 1u : 0u,
+		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`）。与 `rtgi_nrd_pack` 的同名格
+		// 是同一个对象的同一个字段 ⟹ 两条消费路天然同档（各按值拷一份的话，热载只改到一边）。
+		.hitDistMeterScale = denoise->value.hitdistMeterScale,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

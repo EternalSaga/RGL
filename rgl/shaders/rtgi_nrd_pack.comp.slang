@@ -48,7 +48,7 @@
 // 而 REBLUR 的默认参数把这把尺定成**随视深与粗糙度变**的长度（抄的是契约、不是代码：本仓那份
 // 式子在 `rtgi_nrd_shape.slang::nrdNormHitDist`，它是单一来源，本 pass 只是调用点）：
 //
-//     f(viewZ, rough) = (3 + |viewZ|·0.1) · lerp(20, 1, specMagic(rough))      // 米
+//     f(viewZ, rough) = (3·s + |viewZ|·0.1) · lerp(20, 1, specMagic(rough))   // 引擎单位，s=米刻度
 //     h = saturate(t / max(f, 1e-6))                                            // ∈ [0,1]
 //
 // 为什么**必须**带 f 这个分母（而不是更显然的 `t/(t+viewZ)` 或 `min(t/tMax,1)`）：
@@ -140,6 +140,12 @@ struct RtgiNrdPackPush
     uint  halfH;  // 输出图高
     uint  fullW;  // 渲染网格宽（半→全纹素换算、uv 归一化、motion 的分辨率归一）
     uint  fullH;  // 渲染网格高
+    // P1.5（2026-11-17）：命中距离归一化的**米刻度** s（引擎单位 / 真实米）。
+    // 🔴 与 `restir_resolve` 的 `hitDistMeterScale` **同一个活值**（`rtgi.denoise
+    //   .hitdist_meter_scale` → `RtgiDenoiseLive`），两条消费路各填一份就必须同源；
+    //   两档不一致的现场 = 自研尾与外部 NRD 臂对"多远算远"给出两个答案，P2 对撞失去可比性。
+    //   值 1.0 逐字回到 NRD 标准档（`3·1 + 0.1|z|`，IEEE 下 3.0*1.0 逐位是 3.0）。
+    float hitDistMeterScale;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_fixed;
@@ -228,7 +234,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 天空/无效格**不读**那条输入：写 0，与 guides 的 `.w = 0` 同一个"这一格没有信息"的表示
     // （哨兵 tMax 是"射线打到了远界"的意思，天空那一格连射线都没有）。
     const float hitMeters = valid ? max(g_hitdist.Load(int3(px, 0)).x, 0.0) : 0.0;
-    const float normHitDist = valid ? nrdNormHitDist(hitMeters, sceneViewDepth(P), rough) : 0.0;
+    const float normHitDist = valid
+        ? nrdNormHitDist(hitMeters, sceneViewDepth(P), rough, push.hitDistMeterScale)
+        : 0.0;
     g_outRadiance[px] = nrdPackRadianceHitDist(g_fixed.Load(int3(px, 0)).rgb, normHitDist);
 
     // guides0：viewZ / roughness / confidence / valid。

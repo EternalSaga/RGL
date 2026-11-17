@@ -4851,16 +4851,18 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 //    `test_scene_config.cppm` 的「rtgi.denoise 四枚」（本用例不重复钉，见上面 ③④ 那条分工）
 //  · shader 里把任一数值改回 `static const`（哪怕同时还在读 push）→ ① 红
 //  · 键表少登记一枚 → 既有覆盖率护栏红（不在本用例）
-TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
+TEST_CASE("降噪尾五枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
 	const std::string dnImpl = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
+	// P1.5：米刻度的第二条消费路（外部 NRD 臂 = resolve），所以它的节点体也进本用例的扫描面。
+	const std::string restirImpl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"temporal", temporal},
 		 {"atrous", atrous}, {"shape", shape}, {"rtgi_nrd_impl", nrdImpl},
-		 {"rtgi_realtime_denoise", dnImpl}}) {
+		 {"rtgi_realtime_denoise", dnImpl}, {"rtgi_restir_impl", restirImpl}}) {
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 	}
 
@@ -4894,6 +4896,7 @@ TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点�
 	//    ⚠ 右边的写法自 2026-11-17 热载这一刀起是 `denoise->value.X`（`denoise` 是
 	//      `std::shared_ptr<RtgiDenoiseLive>`）——钉的**形状**没变（恰一处、按名、不填数），只是多
 	//      了一层间接；改回不带 `->value` 的写法 = 节点体又拷了一份值 = 热载改不到它，本组当场红。
+	// ② 三个 temporal 侧字段（push 字段名 == 配置字段名，所以能同一个循环钉）。
 	for (std::string_view knob : {"slowHistory", "fastHistory", "clipGamma"}) {
 		const std::string field = "." + std::string{knob} + " = denoise->value." + std::string{knob};
 		CHECK_MESSAGE(countAll(nrdImpl, field) == 1,
@@ -4902,9 +4905,21 @@ TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点�
 	}
 	CHECK_MESSAGE(countAll(dnImpl, ".sigmaLumaK = denoise->value.sigmaLuma") == 1,
 		"rtgi_realtime_denoise 里 `.sigmaLumaK = denoise->value.sigmaLuma` 不是恰一处");
+	// P1.5 第五枚（命中距离米刻度）：**两条**消费路各恰一处，且都从活值现取。
+	// ⚠ 这两条不是"顺手多钉一个字段"：push 侧的字段名（`hitDistMeterScale`，D 大写）与配置侧的
+	//   字段名（`hitdistMeterScale`，d 小写）**不同名**，所以上面那个"两边同名"的循环吃不到它，
+	//   必须各自钉（这也是它为什么单独写：一个名字写错的形态是"编不过"，而一个消费路漏填的形态
+	//   是"那一臂悄悄用 0 档"——后者只有这里能红）。
+	CHECK_MESSAGE(countAll(nrdImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
+		"rtgi_nrd_impl（自研尾 pack）里米刻度填值不是恰一处："
+			<< countAll(nrdImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
+	CHECK_MESSAGE(countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
+		"rtgi_restir_impl（外部 NRD 臂 resolve）里米刻度填值不是恰一处："
+			<< countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
 	for (std::string_view file : {std::string_view{"rtgi_nrd_impl"},
-		 std::string_view{"rtgi_realtime_denoise"}}) {
-		const std::string& src = file == "rtgi_nrd_impl" ? nrdImpl : dnImpl;
+		 std::string_view{"rtgi_realtime_denoise"}, std::string_view{"rtgi_restir_impl"}}) {
+		const std::string& src = file == "rtgi_nrd_impl" ? nrdImpl
+			: (file == "rtgi_realtime_denoise" ? dnImpl : restirImpl);
 		CHECK_MESSAGE(src.find("RtgiDenoiseTuning{") == std::string::npos,
 			file << " 里凭空构造了一份调参（填数 = 第二份默认值真相源）");
 	}
@@ -4942,7 +4957,7 @@ TEST_CASE("降噪尾四枚调参接线源树契约：shader 零常量 / 节点�
 //  · 去掉 `diagnostics().configReload` 早退 → ④ 红
 //  · 生效值日志漏掉任一枚键名 → ⑤ 红
 //  · 装配层或回调里凭空构造一份调参（`RtgiDenoiseTuning{12.0f, …}`）→ ⑥ 红
-TEST_CASE("降噪尾四枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬四枚 / 门与日志口径") {
+TEST_CASE("降噪尾五枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
 	const std::string live = stripComments(readRepoFile("rgl/base/runtime_config.cppm"));
 	const std::string scene = stripComments(readRepoFile("rgl/app/main_scene.cppm"));
 	const std::string wiring = stripComments(readRepoFile("rgl/app/main_wiring.cppm"));
@@ -4950,11 +4965,16 @@ TEST_CASE("降噪尾四枚热载接线源树契约：一份活值 / 节点体只
 	const std::string rtIf = stripComments(readRepoFile("rgl/frame/rtgi_realtime.cppm"));
 	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
 	const std::string dnImpl = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
+	// P1.5：第五枚（命中距离米刻度）的两条消费路也必须在这条活值通路上，所以两家的接口与实现
+	// 都进扫描面（少一家 = 那条路的值是构造期拷的，热载只改到另一半，两臂各吃一档）。
+	const std::string restirIf = stripComments(readRepoFile("rgl/frame/rtgi_restir.cppm"));
+	const std::string restirImpl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"runtime_config", live},
 		 {"main_scene", scene}, {"main_wiring", wiring}, {"rtgi_nrd", nrdIf},
 		 {"rtgi_realtime", rtIf}, {"rtgi_nrd_impl", nrdImpl},
-		 {"rtgi_realtime_denoise", dnImpl}}) {
+		 {"rtgi_realtime_denoise", dnImpl}, {"rtgi_restir", restirIf},
+		 {"rtgi_restir_impl", restirImpl}}) {
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 	}
 
@@ -4972,23 +4992,34 @@ TEST_CASE("降噪尾四枚热载接线源树契约：一份活值 / 节点体只
 	CHECK_MESSAGE(scene.find("emplace<RtgiDenoiseLive>") == std::string::npos,
 		"main_scene 把活值按**值** emplace 进 ctx（= 两份真相，热载只中一半）");
 
-	// ② 两个节点体的成员必须是 shared_ptr（不是值）——按**声明**判（构造参数 + 成员 = 各 2 处）。
-	CHECK_MESSAGE(countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise") == 2,
-		"rtgi_nrd.cppm 里 shared_ptr 形态的 denoise（构造参数 + 成员）不是恰 2 处："
-			<< countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise"));
-	CHECK_MESSAGE(countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise") == 2,
-		"rtgi_realtime.cppm 里 shared_ptr 形态的 denoise（构造参数 + 成员）不是恰 2 处："
-			<< countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise"));
+	// ② 每个节点体的成员必须是 shared_ptr（不是值）——按**成员声明**判（`... denoise;` 计数）。
+	//    ⚠ P1.5 之前这里数的是"构造参数 + 成员 = 各 2 处"，而形参叫 `denoiseLive` 时那个模式
+	//    也匹配（前缀），加一家消费者就把数顶歪（本次实测：pack 接进来后 2→4）。改成只数成员
+	//    声明本身：与消费者家数一一对应，加一家 +1，不吃形参。
+	const int holders = countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise;")
+		+ countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise;")
+		+ countAll(restirIf, "std::shared_ptr<RtgiDenoiseLive> denoise;");
+	CHECK_MESSAGE(holders == 4,
+		"活值载体的持有者不是恰 4 处（temporal + pack + à-trous + resolve）：" << holders);
+	CHECK_MESSAGE(countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise;") == 2,
+		"rtgi_nrd.cppm 的两个成员（temporal / pack）不再是 shared_ptr 形态："
+			<< countAll(nrdIf, "std::shared_ptr<RtgiDenoiseLive> denoise;"));
+	CHECK_MESSAGE(countAll(rtIf, "std::shared_ptr<RtgiDenoiseLive> denoise;") == 1,
+		"rtgi_realtime.cppm 的 à-trous 成员不再是 shared_ptr 形态");
+	CHECK_MESSAGE(countAll(restirIf, "std::shared_ptr<RtgiDenoiseLive> denoise;") == 1,
+		"rtgi_restir.cppm 的 resolve 成员不在场（米刻度的第二条消费路 = 外部 NRD 臂）");
 	// ③ 反向半边：**按值**的旧形态整条不许残留（哪怕只剩一份，那一条尾就退回"改档要重启"）。
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"rtgi_nrd.cppm", nrdIf},
 		 {"rtgi_realtime.cppm", rtIf}, {"rtgi_nrd_impl.cppm", nrdImpl},
-		 {"rtgi_realtime_denoise.cppm", dnImpl}}) {
+		 {"rtgi_realtime_denoise.cppm", dnImpl}, {"rtgi_restir.cppm", restirIf},
+		 {"rtgi_restir_impl.cppm", restirImpl}}) {
 		CHECK_MESSAGE(f.second.find("RtgiDenoiseTuning denoise") == std::string::npos,
 			f.first << " 里还有**按值**的 `RtgiDenoiseTuning denoise`（构造期拷值 = 热载改不到它）");
 		// doctest 的表达式分解只吃**单个**二元比较（本文件 ⑧ 那条注释记过的坑），先落成 bool。
 		const bool readsCopy = f.second.find("denoise.slowHistory") != std::string::npos
-			|| f.second.find("denoise.sigmaLuma") != std::string::npos;
+			|| f.second.find("denoise.sigmaLuma") != std::string::npos
+			|| f.second.find("denoise.hitdistMeterScale") != std::string::npos;
 		CHECK_MESSAGE(!readsCopy,
 			f.first << " 里还有读**拷值副本**的写法（`denoise.X` 而非 `denoise->value.X`）");
 	}
@@ -6401,18 +6432,29 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"hitDist 的算式不再是**唯一**一处（两支各算一份 = 两尾对撞时差里掺进算术之差）");
 	CHECK_MESSAGE(countAll(resolve, "float4(push.tMax, 0.0, 0.0, 0.0)") == 2,
 		"天空 / 空 reservoir 两处早退不再写同一枚哨兵");
-	// ③④ pack 侧：读 `.x`、归一化走单一来源、视深是**线性**的那个（sceneViewDepth）
-	const std::string packCall = lineWithToken(pack, "normHitDist = valid ? nrdNormHitDist(");
+	// ③④ pack 侧：读 `.x`、归一化走单一来源、视深是**线性**的那个（sceneViewDepth）。
+	// ⚠ P1.5 起这一条式子是**三行**（三元 + 多一个实参 ⟹ 超 100 列必须折行），所以锚点不再
+	//   按"整行取出来再找名字"，改成按**独立的小片段**逐个找（每片段都在某一行里完整出现）。
+	//   这样以后折行/换实参顺序都不会误红，而"名字被删/被换"照样红（片段本身就是名字）。
+	const std::string packCall = pack;  // 全文找（片段级），行级锚点在下面 hitMeters 那一行
 	// 三个操作数各钉一次（doctest 只吃单个二元比较；而且少喂一个操作数正是本项目抓过的形态，
 	// 合在一条里就分不清是哪一个没了）。
-	CHECK_MESSAGE(packCall.find("nrdNormHitDist(") != std::string::npos,
-		"pack 的 .w 不再由 nrdNormHitDist 得出（自己推一份归一化 = 同一条链上两把尺）：" << packCall);
-	CHECK_MESSAGE(packCall.find("sceneViewDepth(P)") != std::string::npos,
-		"归一化不再吃**线性**视深 sceneViewDepth(P)：" << packCall);
-	CHECK_MESSAGE(packCall.find("hitMeters") != std::string::npos,
-		"归一化不再吃那条附件的米制值：" << packCall);
-	CHECK_MESSAGE(packCall.find("viewZ") == std::string::npos,
-		"pack 把归一化的视深换成了 guides0.x 那个**欧氏** viewZ（斜面上差一个 cosθ）：" << packCall);
+	CHECK_MESSAGE(lineWithToken(pack, "nrdNormHitDist(hitMeters, sceneViewDepth(P), rough,")
+			.find("push.hitDistMeterScale)") != std::string::npos,
+		"pack 的归一化调用不再是 nrdNormHitDist(hitMeters, sceneViewDepth(P), rough, "
+		"push.hitDistMeterScale)（自己推一份归一化 = 同一条链上两把尺；米刻度不吃 push = 热载改不到）");
+	// 天空档那三行（`normHitDist = valid` / `? nrdNormHitDist(...)` / `: 0.0;`）各钉一次存在性：
+	// lineWithToken 找不到返回**空串**，所以判据是"非空"，不是跟 npos 比（那是一次类型错误，
+	// 编译器替我抓到了）。复合条件先落 bool —— doctest 只吃单个二元比较。
+	const bool packSkyTernaryHead = !lineWithToken(pack, "normHitDist = valid").empty();
+	const bool packSkyTernaryZero = !lineWithToken(pack, ": 0.0;").empty();
+	CHECK_MESSAGE(packSkyTernaryHead,
+		"pack 的天空三元式头一行没了（valid ? ... : 0.0 的形态破了）");
+	CHECK_MESSAGE(packSkyTernaryZero,
+		"pack 的天空档不再写 0.0（天空格拿哨兵冒充远界 = 合同语义破）");
+	CHECK_MESSAGE(lineWithToken(pack, "normHitDist = valid")
+			.find("nrdNormHitDist(") == std::string::npos,
+		"归一化调用被塞回同一行的三元表达式（该行会长过 100 列被折行，锚点会随折行漂）");
 	CHECK_MESSAGE(lineWithToken(pack, "hitMeters = valid ? max(g_hitdist.Load(")
 			.find(".x") != std::string::npos,
 		"pack 不再只读 `rtgi_hitdist` 的 `.x`（附件契约里 `.gba` 没有定义）");
@@ -6420,6 +6462,34 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(lineWithToken(pack, "g_outRadiance[px] = nrdPackRadianceHitDist(")
 			.find("normHitDist)") != std::string::npos,
 		"radiance.w 不再吃归一化值（.w 又变成常数或米数 = NRD 合同的量纲破掉）");
+	// ⑦（P1.5）米刻度 s 的**两条消费路都吃 push**，而公式只有**一处**（`nrdNormHitDist`）。
+	// 🔴 判的不是"有这个字"，而是"两个调用点各喂了一次实参"：少喂一处 = 那一臂自己拿 1.0 的
+	//   旧档跑（画面上只是"那一臂的 hitDist 又扁了"），而两臂对撞正好就废在这一点上。
+	CHECK_MESSAGE(countAll(pack, "push.hitDistMeterScale") == 1,
+		"pack 的归一化调用不再恰好吃一次 push.hitDistMeterScale："
+			<< countAll(pack, "push.hitDistMeterScale"));
+	CHECK_MESSAGE(countAll(resolve, "push.hitDistMeterScale") == 1,
+		"resolve（外部 NRD 臂）的归一化调用不再恰好吃一次 push.hitDistMeterScale："
+			<< countAll(resolve, "push.hitDistMeterScale"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	CHECK_MESSAGE(!shape.empty(), "读不到 rtgi_nrd_shape.slang");
+	// 公式形状：只有 A=3 乘 s，B=0.1 与 C=20 都不乘（B 无量纲、C 在 lerp 里）。
+	CHECK_MESSAGE(lineWithToken(shape, "const float f = (3.0 * meterScale + abs(viewZ) * 0.1)")
+			.find("* lerp(20.0, 1.0, smc);") != std::string::npos,
+		"归一化的分母不再是 (3·s + 0.1·|viewZ|) · lerp(20,1,smc) 这个形状（s 乘错对象 = 两档之比"
+		"不再是 100，op26 的 ⑪ 那条关系判据也会红，但那要跑设备；这条不跑设备就能红）");
+	// B=0.1 与 C=20 各判一次（两个不同的错法，合成一条就说不清是谁没了）。
+	CHECK_MESSAGE(shape.find("0.1 * meterScale") == std::string::npos,
+		"s 被顺手乘到了 B（0.1 无量纲，乘了 = 两档比值不再是 100）");
+	CHECK_MESSAGE(shape.find("20.0 * meterScale") == std::string::npos,
+		"s 被顺手乘到了 C（20 在 lerp 里是纯倍率，乘了 = 两档比值不再是 100）");
+	// 节点体那侧：两处都从**活值**现取，不是构造期拷档。
+	CHECK_MESSAGE(lineWithToken(nrdImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale,")
+			.find("denoise->value") != std::string::npos,
+		"pack 的米刻度不再逐帧现取活值（拷进成员 = 热载改不到，而这枚键的全部意义是扫档不重启）");
+	CHECK_MESSAGE(lineWithToken(impl, ".hitDistMeterScale = denoise->value.hitdistMeterScale,")
+			.find("denoise->value") != std::string::npos,
+		"resolve 的米刻度不再逐帧现取活值（同上，且两臂会同档不同值）");
 	// ⑤ 占位常数不许回来（整份源文件级：出现即红，包括注释里被 stripComments 抹掉的那类笔误）
 	CHECK_MESSAGE(pack.find("kPlaceholderHitDist") == std::string::npos,
 		"`kPlaceholderHitDist` 回到了 pack（.w 又变回假 0.5，而本刀的全部意义就是把它换掉）");

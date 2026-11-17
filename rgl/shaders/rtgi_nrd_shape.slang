@@ -240,16 +240,50 @@ uint nrdPackNormalRoughness101010(float3 n, float roughness, uint materialId)
 /// NRD REBLUR 的命中距离归一化（`NRD.hlsli::_REBLUR_GetHitDistanceNormalization` +
 /// `REBLUR_FrontEnd_GetNormHitDist`，默认 `ReblurHitDistanceParameters {A=3, B=0.1, C=20}`）。
 /// `IN_DIFF/SPEC_RADIANCE_HITDIST.w` 必须是这个归一化值，不是原始世界距离。
-/// @param hitDist 世界单位命中距离（天空/未命中 = tMax）
+///
+/// ## 🔴 那三枚常数假设「1 单位 = 1 米、场景几十米深」，所以本函数多收一枚米刻度 s
+///
+/// 标准档是在**米**上写的：`h = t_m / ((A + B·z_m) · L(smc))`，`L = lerp(C, 1, smc)`。
+/// 本链交给它的 `hitDist` 与 `viewZ` 都是**引擎单位**（= `length(...)` / `dot(...)` 的直接结果），
+/// 两者之间只差一个常数 `s = 引擎单位 / 真实米`：`t_m = t_e / s`、`z_m = z_e / s`，代入并把分母的
+/// `1/s` 吸进分子：
+///
+///     f_e = s · f_m = (A·s + B·z_e) · L(smc)          // A=3 被 s 缩放；B=0.1 **无量纲**，不乘 s
+///     h   = saturate(t_e / max(f_e, 1e-6))            // C=20 在 L 里，同样不乘 s
+///
+/// `s = 1` 逐字回到旧式（`3·1 + 0.1·|z|`），而且 `3.0 * 1.0` 在 IEEE 下**逐位**是 3.0
+/// ⟹ 「s=1 档与加这枚参数之前的构建逐位相同」是构造性的，不是又一次"应该差不多"。
+/// 判点 = `tests/test_restir_gi_algebra.cppm` 的 op26：s=1 那批期望值**一条没改**、原样保留。
+///
+/// 出厂默认 `s = 0.01`（键 `rtgi.denoise.hitdist_meter_scale`）= 把本景深度换算到标准档那把
+/// "米"尺的**实测标定值**，它标的就是"这个世界的引擎单位有多长"：bistro 的 glb 自身 extent
+/// 174×184（按米读），`asset.unitScale = 0.01` 把它缩成 1.74×1.84 个单位 ⟹ **1 引擎单位 ≈ 100
+/// 真实米**（读数与推导 → `docs/world_units_plan.md`）⟹ `s = 0.01` 就是"引擎单位 / 真实米"的字面值。
+/// 被它抵消的失配另有两条独立实测：包围球半径 116.26 × 0.01 = **1.16 引擎单位**，而标准档假设
+/// 几十米深 ⟹ 分母比整景还大 ~50 倍，`h` 压到 1e-4 级、只剩"是不是天空候选"一个 bit（三机位
+/// p50 = 1.6e-4 ~ 2.3e-3、W 有 11.85% 落进 fp16 次正规区 → `docs/nrd_shape_plan.md` §6.1.0.21/22）。
+/// 取 0.01 把 f 从 ~60 引擎单位拉回 ~1 引擎单位 = 场景量级，那 10 比特 fp16 才有用武之地。
+/// ⚠ 本刀初稿在这里写的是"0.01 不是从 unitScale 推来的、1 单位 ≈ 1 米"——那句**错了**（它把
+/// unitScale 读成 cm→m 修正，`assets/bistro_exterior.rgl.lua` 那行注释的旧解释），数值对、推导反。
+/// 🔴 **换资产 / 改 unitScale / 改实例 scale 都要重标这一枚**。最要紧的一条：世界归一到米
+/// （1 单位 = 1 m，`docs/world_units_plan.md` 那一批）落地时**必须同时把本键改回 1.0** ——
+/// 那时"引擎单位/真实米"自己就是 1，留着 0.01 = 同一件事抵消两次，分母反而小 100 倍，
+/// `h` 大面积顶到 1（饱和那一堆现在已经是 16~24%，见 §6.1.0.22），比压扁更糟。
+/// 合法域 `> 0`，在解析期点名拒绝
+/// （`runtime_config:failfast::readRtgiDenoiseBlock`；0 = 每格都判成"命中无穷远"）。
+///
+/// @param hitDist 引擎单位命中距离（天空候选 / 空 reservoir 的哨兵 = tMax）
 /// @param viewZ 接收面**线性视深**（不是欧氏距离；与 adapter 的 IN_VIEWZ 同口径）
 /// @param roughness 接收面线性粗糙度
-float nrdNormHitDist(float hitDist, float viewZ, float roughness)
+/// @param meterScale 米刻度 s（引擎单位 / 真实米），见上面那段推导
+float nrdNormHitDist(float hitDist, float viewZ, float roughness, float meterScale)
 {
     // _NRD_GetSpecMagicCurve(roughness, 0.5)
     float smc = 1.0 - exp2(-200.0 * roughness * roughness);
     smc *= pow(saturate(roughness), 0.5);
-    // (A + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = NRD ReblurHitDistanceParameters 默认值。
-    const float f = (3.0 + abs(viewZ) * 0.1) * lerp(20.0, 1.0, smc);
+    // (A·s + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = NRD ReblurHitDistanceParameters 默认值，
+    // s = meterScale（A 是唯一带长度量纲的那一项，所以只有它乘 s）。
+    const float f = (3.0 * meterScale + abs(viewZ) * 0.1) * lerp(20.0, 1.0, smc);
     return saturate(hitDist / max(f, 1e-6));
 }
 

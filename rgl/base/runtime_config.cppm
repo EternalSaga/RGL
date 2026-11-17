@@ -212,10 +212,33 @@ export struct RtgiDenoiseTuning {
 	/// 出厂 1.0 逐位安全（`1.0 * x` = `x`）。⚠ 它不是 σ_l 本身而是 σ_l 的**倍率**：写 2.0 =
 	/// 边缘停止整个放宽一档（该断的边不断 = 前景/背景的 GI 混在一起），不是"亮度阈值翻倍"。
 	float sigmaLuma = 1.0f;
+	/// 命中距离归一化的**米刻度** s（`rtgi.denoise.hitdist_meter_scale`，默认 **0.01**；
+	/// 合法域 **> 0**）。落点 = **两条**消费路同一个数：`rtgi_nrd_pack` 的
+	/// `push.hitDistMeterScale`（自研尾 `radiance.w`）与 `restir_resolve` 的同名格
+	/// （外部 NRD 臂写进 `rtgi_fixed2.a`）。语义与推导全文 =
+	/// `rgl/shaders/rtgi_nrd_shape.slang::nrdNormHitDist` 的文件头，一句话：
+	/// `f = (3·s + 0.1·|viewZ|) · lerp(20, 1, smc)`，s 是「引擎单位 / 真实米」。
+	/// 🔴 出厂 0.01 = **本景实测标定值**，标的就是"这个世界的引擎单位有多长"：bistro 的 glb 自身
+	/// extent 174×184（按米读），`asset.unitScale = 0.01` 缩成 1.74×1.84 个单位 ⟹ **1 引擎单位
+	/// ≈ 100 真实米**（`docs/world_units_plan.md`）⟹ 0.01 正是"引擎单位/真实米"的字面值。
+	/// 被它抵消的失配：包围球半径 116.26 × 0.01 = 1.16 引擎单位，而标准档假设几十米深
+	/// ⟹ 分母比整景还大 ~50 倍，实测 `h` 全压到 1e-4 级（p50 = 1.6e-4 ~ 2.3e-3，W 有 11.85%
+	/// 落进 fp16 次正规区）⟹ 那一格只剩「是不是天空候选」一个 bit；取 0.01 把 f 从 60 引擎
+	/// 单位拉回 ~1 引擎单位 = 场景量级。
+	/// ⚠ **换资产 / 改 unitScale / 改实例 scale 都要重标它**。硬约束：**世界归一到米那一批
+	///   （`docs/world_units_plan.md`）落地时必须把本键改回 1.0**，否则抵消叠两次、分母小 100 倍。
+	/// `s = 1.0` 逐字回到 NRD 标准档（IEEE 下 `3.0 * 1.0` = 3.0 精确）⟹ 本键的**旧档**
+	/// 与加这枚参数之前的构建逐位相同，判点 = op26 里 s=1 那批期望值（一条没改）。
+	/// 值域判点在解析期（`> 0`；0 = 每格都判成"命中无穷远"），与同块另四枚同一条纪律。
+	float hitdistMeterScale = 0.01f;
 };
 
 /**
- * 上面那四枚的**活值**载体（热载通路，2026-11-17）。它不改任何一个数，只改"数住在谁身上"。
+ * 上面那五枚的**活值**载体（热载通路，2026-11-17 四枚；P1.5 起第五枚
+ * `hitdistMeterScale` 走**同一条**通路——不是"顺手也挂上去"：它天然需要跨 pass 同值，
+ * 而本载体就是"跨 pass 同值"在本仓的唯一形态，两个节点体各自按值拷一份的话，
+ * resize/热载时两臂就会吃不同档，正是本键要防的那条错）。
+ * 它不改任何一个数，只改"数住在谁身上"。
  *
  * ## 为什么要有这一层间接（一句话：构造期拷走的那一份吃不到后来的改值）
  *
@@ -243,15 +266,17 @@ export struct RtgiDenoiseTuning {
  *
  * ## 热载的语义边界（日志措辞必须与此一致）
  *
- * 只热载这四枚。它们**不是图门**（不增删 pass、不动附件与槽号）⟹ 换值不需要重建任何东西。
+ * 只热载这五枚。它们**不是图门**（不增删 pass、不动附件与槽号）⟹ 换值不需要重建任何东西。
  * `rtgi.*` 的**其它**键（各道门、轮数、step 序列、`nrd_shape` 等）一律不热载——它们改的是图形态。
  * 时域侧的物理后果：帽子**改小**之后，已累积像素的历史长度在**下一帧**被 shader 的
  * `min(len + 1, cap)` 自校正（不需要显式重置历史，也不需要换代）；**改大**则是逐帧爬坡。
  * 两种方向都 ⟹ 改值后的前 1–2 帧还在自校正途中，扫参读数从第 3 帧起算。
  */
 export struct RtgiDenoiseLive {
-	/// 当前生效的四枚。写侧 = `main:wiring` 的 runtime.lua 回调（只写 `cfg.rtgiDenoise`）；
-	/// 读侧 = `RtgiNrdTemporal::record`（三枚）与 `RtgiAtrous::record`（`sigmaLuma` 一枚）。
+	/// 当前生效的五枚。写侧 = `main:wiring` 的 runtime.lua 回调（只写 `cfg.rtgiDenoise`）；
+	/// 读侧 = `RtgiNrdTemporal::record`（三枚）、`RtgiAtrous::record`（`sigmaLuma` 一枚）、
+	/// `RtgiNrdPack::record` 与 `RtgiRestirResolve::record`（`hitdistMeterScale` 各一枚，
+	/// P1.5 起：两条命中距离消费路**同一个活值**）。
 	RtgiDenoiseTuning value;
 };
 

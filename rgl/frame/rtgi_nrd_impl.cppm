@@ -113,7 +113,15 @@ static_assert(kRtgiNrdHistSpecs.size() == kRtgiNrdHistNames.size() && nrdHistSpe
 RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
 	uint32_t normalSlot, uint32_t metalroughSlot, uint32_t velocitySlot,
-	vk::Extent2D renderExtent, bool enabled) {
+	vk::Extent2D renderExtent, std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled)
+		: denoise(std::move(denoiseLive)) {
+	// 🔴 活值载体的空指针判点**在早退之前**（逐字同 `RtgiNrdTemporal` 那条：nullptr 与门开门关
+	// 都是装配接线错，早退拦不住它；本检查只读一个指针、不发任何 Vulkan 调用 ⟹「门关 = 零设备
+	// 调用」这条构造性保证不变。那一条还记着同名形参遮蔽导致的实测 SIGSEGV，本类的形参因此
+	// 叫 `denoiseLive` 而不是 `denoise`。
+	if (!denoise)
+		refuseRtgiNrd("RtgiDenoiseLive 活值载体为空——装配层没把 registry.ctx() 里那一份传给"
+			" RtgiNrdPack（本类每帧要读 hitdistMeterScale 填 push，空指针 = 第一帧录制期解引用）");
 	// 🔴 门关 = 首行早退（**零分配、零 shader object、零日志**）。出厂四枚截图锚逐位不变由这条
 	// 构造性保证，与同链其余节点体逐字同一条纪律（不是"建了但每帧不录"）。
 	if (!enabled)
@@ -190,12 +198,13 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: nrd_shape pack half-res {}x{} / workgroup 8x8"
 			"（fixed sampled slot {} + depth {} / normal {} / metalrough {} / velocity {} → "
 			"radiance/guides0/guides1/motion storage slot {}/{}/{}/{}；radiance .rgb 恒等、"
-			".w = **真** hitDist（`rtgi_hitdist` sampled slot {} 的 `.x` 米制 → nrdNormHitDist），"
+			".w = **真** hitDist（`rtgi_hitdist` sampled slot {} 的 `.x` 米制 → nrdNormHitDist，"
+			"米刻度 hitdist_meter_scale={} ← 活值，与 resolve 那一路同一个数），"
 			"guides0 .z = 假 confidence 1.0，motion .xy = 真 MV（相机运动，"
 			"无逐物体运动）、.z = 假 mvZ 0——不是 NRD 的 ABI；门关 = 本行不出现）",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
 			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
-			hitTarget->sampled);
+			hitTarget->sampled, denoise->value.hitdistMeterScale);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -216,6 +225,9 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		.halfH = halfExtent.height,
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
+		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`，两帧之间可被热载改掉）；
+		// 抄一份进成员 = 热载改不到，而这枚键的存在理由就是"扫档不重启"（另四枚同一条纪律）。
+		.hitDistMeterScale = denoise->value.hitdistMeterScale,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

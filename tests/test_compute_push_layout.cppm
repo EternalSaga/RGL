@@ -450,14 +450,16 @@ TEST_CASE("RtgiHistoryFixPush 布局：32B 零 padding，enablePrior 在第 6 �
 
 TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 仍同尺寸可互抄（靠名字分辨），temporal 已分家") {
 	// 落点与理由逐字同 `RtgiHistoryFixPush` 那条（生成物才量得到 shader）。本用例的**独有**风险 =
-	// pack 与 unpack **同四格、同 16B**，而第 3/4 格在三个地方**分别叫**：pack = fullW/fullH
+	// pack 与 unpack 前四格**同偏移不同名**，而第 3/4 格在三个地方**分别叫**：pack = fullW/fullH
 	// （第二刀起要读全分辨率 G-buffer）、temporal = historyValid + 帽子两枚 + γ、
 	// unpack = pad0/pad1。`RtgiAtrousPush` 的 @8/@12 也叫 fullW/fullH。照抄别枚的构造体填本枚
 	// 在 C++ 侧**编得过**（字段名全在、只是含义错），所以分辨力只在"各按自己的名字 offsetof"上
 	// （债-118 说的"位置聚合初始化"那个无机器判据的洞，在本枚的对策是**消费点必须用指定初始化**）。
-	// ⚠ 2026-11-17 起 temporal 从 16B 长到 24B（末三格 = 配置 `rtgi.denoise` 的 float），
-	//   所以"三枚同尺寸"那句话只对 pack/unpack 还成立——本用例的名字与下面那几条按这个改过。
-	CHECK(sizeof(RtgiNrdPackPush) == 16);
+	// ⚠ 2026-11-17 起 temporal 从 16B 长到 24B（末三格 = 配置 `rtgi.denoise` 的 float）；同日
+	//   P1.5 起 pack 从 16B 长到 **20B**（末格 = 同一族的第五枚 `hitdist_meter_scale`），unpack
+	//   仍是 16B ⟹ "同尺寸"那句话现在**一句都不剩**，三枚各自 20/24/16。守卫因此从"名字对不对"
+	//   升级成"名字 + 尺寸一起对"（下面那条 pack↔unpack 等长 CHECK 改成了不等长，不是放松）。
+	CHECK(sizeof(RtgiNrdPackPush) == 20);
 	CHECK(offsetof(RtgiNrdPackPush, halfW) == 0);
 	CHECK(offsetof(RtgiNrdPackPush, halfH) == 4);
 	// 🔴 pack 的 @8/@12 是**真字段** fullW/fullH（第一刀那两枚 pad 已换名）：本 pass 现在读
@@ -465,6 +467,12 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 仍同尺寸可互抄（靠�
 	// （而那种错在 radiance 上是恒等的、看不出来）。
 	CHECK(offsetof(RtgiNrdPackPush, fullW) == 8);
 	CHECK(offsetof(RtgiNrdPackPush, fullH) == 12);
+	// 🔴 P1.5 末格 = 命中距离米刻度，**追加在末尾**（前四格一格不许动 = 门关逐位不变的构造性
+	// 依据，同 `RestirResolvePush` 那条）。它是 float 而前四格全是 uint：串一位 = 把 1280 的位
+	// 模式当 0.01 用（≈1.8e-42 的次正规数 ⟹ f 塌到 max(·,1e-6) ⟹ 整屏判成"命中无穷远"），
+	// 画面上只是"降噪弱了一点"。末格 + 一格 = sizeof 那条同时钉住"它是末格"。
+	CHECK(offsetof(RtgiNrdPackPush, hitDistMeterScale) == 16);
+	CHECK(sizeof(RtgiNrdPackPush) == offsetof(RtgiNrdPackPush, hitDistMeterScale) + 4);
 	// temporal：@8 是**门**（historyValid），@12 起是三格 **float**（帽子两枚 + γ，2026-11-17
 	// 从 shader 的 `static const` 搬进配置 `rtgi.denoise`）。原来的 `pad0` 已让位给它们。
 	CHECK(offsetof(RtgiNrdTemporalPush, halfW) == 0);
@@ -496,7 +504,10 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 仍同尺寸可互抄（靠�
 	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, clipGamma) + 4);
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdPackPush));
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdUnpackPush));
-	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush));
+	// P1.5 起 pack 比 unpack **多一格**（米刻度）。这条从等长改成长短差一格不是放松：它现在同时
+	// 挡"把 pack 的构造体照抄进 unpack"（少填一格 = 编不过）与"顺手也给 unpack 加一格同名的数"
+	// （等长回来 = 这里红；而后者在画面上完全看不出来）。
+	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush) + 4);
 	// 🔴 与 `RtgiAtrousPush` 的**同偏移不同名**（@8 那边叫 fullW、temporal 那边叫
 	// historyValid）：两条 CHECK 同时钉住"两枚不是同一份布局"（sizeof 16 vs 32），
 	// 照抄时少填/多填当场对不上。
@@ -630,7 +641,7 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	CHECK(sizeof(RestirSpatialPush) == sizeof(RestirTemporalPush));
 }
 
-TEST_CASE("RestirResolvePush 布局：60B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {
+TEST_CASE("RestirResolvePush 布局：64B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {
 	// 第 5 刀：本枚从 4 格长到 13 格（+ tMax + A 格的七格）。此前它**没有**专属用例
 	//（只有上面枚数清单里那一行 + 生成物自带的 static_assert），加长之后风险变了性质：
 	//  ① 前四格（四枚尺寸）一格不许动 —— `halfW` 与 `fullW` 串位 = 半→全纹素换算整体偏一格
@@ -642,11 +653,11 @@ TEST_CASE("RestirResolvePush 布局：60B 零 padding，且 sun 段与 RtgiSkyNe
 	//  ③ 与 `RtgiSkyNeePush` 的 sun 段**逐格同偏移**：两个消费者吃同一个 `skyNeeSunPayload`，
 	//    字段序分家不算编译错，但它意味着"两边填的是不是同一个东西"没有机器保证 ——
 	//    而两边不一致时的症状正是本刀红线要抓的双计/漏计。
-	// P1（真 hitDist）：60B / 15 格。⚠ 新格 `outHitDist` 追加在**末尾**（同 ① 那条依据：前 14 格
+	// P1（真 hitDist）：60B / 15 格；P1.5（米刻度）：64B / 16 格。⚠ 两枚新格都追加在**末尾**（同 ① 那条依据：前 14 格
 	// 一格不许动，否则"门关时算术逐位不变"失去构造性保证）。它与 `splitSpecular` 是**相邻同宽的
 	// 两枚门位**（都是 uint）——串一位 = 自研尾拿到"把 fixed2 当 specular 写"而外部尾拿到"不写
 	// hitdist"，两臂同时错、而两臂都还有画面。这条风险与上面 ② 是同一条，只是换了两位。
-	CHECK(sizeof(RestirResolvePush) == 60);
+	CHECK(sizeof(RestirResolvePush) == 64);
 	CHECK(offsetof(RestirResolvePush, halfW) == 0);
 	CHECK(offsetof(RestirResolvePush, halfH) == 4);
 	CHECK(offsetof(RestirResolvePush, fullW) == 8);
@@ -663,6 +674,11 @@ TEST_CASE("RestirResolvePush 布局：60B 零 padding，且 sun 段与 RtgiSkyNe
 	CHECK(offsetof(RestirResolvePush, splitSpecular) == 52);
 	// P1：两枚门位相邻且各占一格（串位 = 两臂的门同时错，见上面那条 ⚠）。
 	CHECK(offsetof(RestirResolvePush, outHitDist) == 56);
+	// P1.5：米刻度是 float、紧跟在两枚 uint 门位之后 —— 与上面那条"两枚门位相邻同宽"是同一条
+	// 风险的另一半：串一位 = 把 0.01 的位模式当门用（非零 ⟹ 恒真 = 外部臂无条件归一化 /
+	// 无条件写 hitdist），或反过来把门位当米刻度用（f 塌掉，整屏判成命中无穷远）。
+	CHECK(offsetof(RestirResolvePush, hitDistMeterScale) == 60);
+	CHECK(sizeof(RestirResolvePush) == offsetof(RestirResolvePush, hitDistMeterScale) + 4);
 	CHECK(offsetof(RestirResolvePush, outHitDist) == offsetof(RestirResolvePush, splitSpecular) + 4);
 	CHECK(offsetof(RestirResolvePush, tMax) == offsetof(RtgiSkyNeePush, tMax));
 	CHECK(offsetof(RestirResolvePush, sunDirX) == offsetof(RtgiSkyNeePush, sunDirX));
