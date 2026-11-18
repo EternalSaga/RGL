@@ -349,6 +349,7 @@ rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_
 # main.cppm（主接口：启动流 helper 声明 + 轻量 struct）+ main_scene.cppm（module
 # main:scene; 场景实体注册 + 后端装配）+ main_assets.cppm（module main:assets; 资产上传与
 # 管线条目烘焙）+ main_gi.cppm（module main:gi; GI 两条臂 + DDGI 的节点体登记与装配）
+# + main_physics.cppm（module main:physics; 刚体世界 + 脚本 system 的启动期装配）
 # + main_wiring.cppm（module main:wiring; 诊断/热重载挂点装配）
 # + main_impl.cppm（module main:impl; 轻函数 + main()）
 # ——2026-09-14 由 main.cpp 转来：CMake FILE_SET 不收**无 module 声明的裸实现文件**
@@ -742,6 +743,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条 / DDGI 三条 + 启动期 relocation 发射账），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
