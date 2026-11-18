@@ -248,12 +248,15 @@ public:
 	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
 	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`
 	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
-	 *        领不领 `rtgi_fixed_variance` 的 storage 槽、以及 push 位 `splitTail`。
-	 *        🔴 **本类不判门、只换算**——名字一律经 `render_graph.cppm::rtgiFixedVarianceName(splitTail)`
-	 *        （空串 = 本档不在），与图侧 resolve 那条**第四条输出边**同源（各判一次 = 图边指 A
-	 *        而描述符指 B）。空名时描述符**别名**到 `g_out2`（`rtgi_fixed2` 的 storage 槽）——
-	 *        SPV 无条件声明 binding 16，mapping 必须覆盖它，手法逐字同上面 `nrdTail` 那枚的
-	 *        binding 15；此时 push 位 0 保证一次都不写（三处写点全在 `if (push.splitTail != 0u)` 内）。
+	 *        领不领**两张**方差图的 storage 槽（`rtgi_fixed_variance` = diffuse 路 /
+	 *        `rtgi_fixed_variance_spec` = spec 路，P2b）、以及 push 位 `splitTail`。
+	 *        🔴 **本类不判门、只换算**——两个名字一律经
+	 *        `render_graph.cppm::rtgiFixedVarianceName(splitTail)` 与 `rtgiFixedVarianceSpecName(splitTail)`
+	 *        （空串 = 本档不在），与图侧 resolve 那**两条**输出边同源（各判一次 = 图边指 A
+	 *        而描述符指 B）。空名时两枚描述符都**别名**到 `g_out2`（`rtgi_fixed2` 的 storage 槽）——
+	 *        SPV 无条件声明 binding 16/17，mapping 必须覆盖它们，手法逐字同上面 `nrdTail` 那枚的
+	 *        binding 15；此时 push 位 0 保证一次都不写（三处写点里 `g_out3`/`g_out4` 全在**同一个**
+	 *        `if (push.splitTail != 0u) { … }` 花括号内，成对写）。
 	 *        ⚠ 别名目标是 `rtgi_fixed2`，而门关档那张图里装的是**二阶矩**：门判错的现场是把
 	 *        同一份矩盖两遍（无害）到 specular 顶掉它之后（第 2 步）变成"矩覆盖 specular"。
 	 *        所以第 2 步的写点判据必须一格不改地留在这个 if 里。
@@ -310,12 +313,20 @@ private:
 	 */
 	bool splitTail = false;
 	/**
-	 * `g_out3`（binding 16）实际指向的 storage 槽。
+	 * `g_out3`（binding 16）实际指向的 storage 槽 = **diffuse 路**的方差落点。
 	 * 🔴 分通道档在 = `rtgi_fixed_variance` 的槽；不在 = **别名**到 `g_out2`（`rtgi_fixed2`）的
 	 *    槽，靠 `splitTail = false` 保证永不写入。逐字同上面 `hitDistSlot` 那条（同一条静默错、
 	 *    同一个别名手法的第二个实例）。
 	 */
 	uint32_t momentsSlot = 0u;
+	/**
+	 * `g_out4`（binding 17）实际指向的 storage 槽 = **spec 路**的方差落点（P2b，2026-11-18）。
+	 * 🔴 与 `momentsSlot` **同生同死**（同一个折好的合取、同一个 push 位 `splitTail`），所以这里
+	 *    **不**再存一枚 bool：两张图各有一枚 bool = 多一个"一枚开一枚关"的不可达状态要写语义。
+	 *    不在 = 同样**别名**到 `g_out2` 的槽（两枚描述符指向同一个 view 是合法的，关键是两者
+	 *    都永不写入）。为什么 spec 要单独一张图 → `kRtgiFixedVarianceSpecName` 声明处。
+	 */
+	uint32_t momentsSpecSlot = 0u;
 	/**
 	 * `rtgi.denoise` 的活值载体（P1.5：`hitdistMeterScale` 每帧现取）。构造期非空已判，
 	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。

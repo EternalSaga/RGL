@@ -5143,19 +5143,37 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		"generation 换代那半条没了（resize 后把未定义内容当历史）：" << combo);
 	CHECK_MESSAGE(combo.find("cameraOk") != std::string::npos,
 		"相机跳切那半条没了 = 本刀修的病（跳切帧把另一个视图当历史混进 EMA）：" << combo);
-	// 🔴 第四枚（P2a 第 2 步）= **这一路**到底有没有历史（specular 那一路今天没有 `_spec` 历史
-	//   附件，四张历史描述符是 diffuse 路那四张的借用）。它不在的现场最坏：specular 把 diffuse
-	//   的时域累积当自己的上一帧混进来 = specular 拖影，而换代与相机两位照报"正常"。
-	CHECK_MESSAGE(combo.find("withHistory") != std::string::npos,
-		"按路的那半条没了 = specular 那一路会去读 diffuse 的历史：" << combo);
+	// 🔴 P2b（2026-11-18）：原来这里的**第四枚** `withHistory`（"这一路到底有没有历史"）连同它的
+	//   形参一起删了——spec 那一路现在有自己的四张 `_spec` 历史，两路都有历史 ⟹ 那枚 bool 恒真。
+	//   留一枚恒真的门位 = 给一个不可达状态写静默语义，比删掉它更坏。
+	//   "本路读的是哪四张"从此住在 `record` 的换代循环里（读成员 `histNames`），判据挪到下面 ①′。
+	CHECK_MESSAGE(combo.find("withHistory") == std::string::npos,
+		"`withHistory` 回来了：两条路都有历史，这枚门位恒真（不可达状态的静默语义）：" << combo);
 	// 算子也钉（见上面文件头那条变异红线：`&&` → `||` 时"操作数都在"会全绿）。
-	CHECK_MESSAGE(countAll(combo, "&&") == 3, "组合不再是三枚 `&&`：" << combo);
+	CHECK_MESSAGE(countAll(combo, "&&") == 2, "组合不再是两枚 `&&`：" << combo);
 	const bool noOr = combo.find("||") == std::string::npos;
 	CHECK_MESSAGE(noOr, "组合里出现了 `||`（那是「任一作废就丢历史」，反方向的同一个病）：" << combo);
 	// 反向半边：两操作数的旧式（`histSameImage` 紧跟闭括号）不许回来。只判"含 cameraOk"的话，
 	// 有人把整行改回旧式、另塞一个没人读的 cameraOk 局部量，① 的三条都还能过。
 	const bool noLegacy = combo.find("histSameImage)") == std::string::npos;
 	CHECK_MESSAGE(noLegacy, "两操作数的旧式历史判据回来了：" << combo);
+
+	// ①′ **按路读历史**（P2b 替代原来那枚 `withHistory` 的判据）：`record` 的换代循环必须读
+	//    成员 `histNames`（构造期由 `nrdHistSpecs(specPath)` 填），而不是那张**只有 diffuse 一族**
+	//    的全局名单。为什么这条必须存在：两条链现在各有四张历史，读错一族 = spec 那一路拿
+	//    diffuse 的 generation 判换代 ⟹ spec 重建那一帧它照旧认为"有历史"，而读到的是另一条链
+	//    的内容 —— 正是原来那枚 `withHistory` 要防的那个病的新形态。
+	CHECK_MESSAGE(body.find("histNames[i]") != std::string::npos,
+		"record 的换代循环不再按成员 `histNames` 读（= 两条路都会去比同一族的 generation）");
+	CHECK_MESSAGE(body.find("kRtgiNrdHistNames[") == std::string::npos,
+		"record 里直接写了全局那张 diffuse 名单（spec 那一路会读到别人的 generation）");
+	// 构造期那张表也必须**按路**选（`nrdHistSpecs(specPath)`），否则成员填的就是 diffuse 一族。
+	const std::string ctorBody = functionBody(impl, "RtgiNrdTemporal::RtgiNrdTemporal(");
+	REQUIRE_MESSAGE(!ctorBody.empty(), "切不到 RtgiNrdTemporal 的构造体");
+	CHECK_MESSAGE(ctorBody.find("nrdHistSpecs(specPath)") != std::string::npos,
+		"构造期没按 `specPath` 选历史规格表（两条路会领同一族四张图）");
+	CHECK_MESSAGE(countAll(impl, "nrdHistSpecs(specPath)") == 1,
+		"`nrdHistSpecs(specPath)` 的调用点不再是恰一处（第二处就是第二份选表逻辑）");
 
 	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（= 真 NRD 那条路读的同一个位，
 	//    `rtgi_nrd_external_impl.cppm` 的 `resetHistory`），而不是在节点体里另造一份跳切阈值——
@@ -6543,16 +6561,33 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(gateFirst, "hitdist 决定点的门不再是第一道：" << hitFn);
 	CHECK_MESSAGE(returnsContract,
 		"hitdist 决定点不再返回那枚契约常量（换名字 = 与写者/读者两侧脱钩）：" << hitFn);
-	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!hitDistName.empty())")
-			!= std::string::npos,
-		"装饰器不再按空串决定发不发那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	// ⚠ 2026-11-18 P2b：resolve 的**图声明**整块从 `insertRestirPasses` 搬进
+	//   `restirResolvePassDesc`（那条函数原来认知复杂度贴线，而"插在哪"与"这条 pass 读哪写哪"
+	//   是两件事；同文件早就是"一条 pass 一个函数"的形态）。**判据没变**，只是切体换了签名：
+	//   「装饰器按空串决定发不发边」现在住在 helper 的那个挂载循环里。
+	const std::string resolveFn = functionBody(deco, "RgPassDesc restirResolvePassDesc(");
+	REQUIRE_MESSAGE(!resolveFn.empty(), "切不到 restirResolvePassDesc 的函数体（判据会在空串上恒真）");
+	CHECK_MESSAGE(resolveFn.find("if (!name.empty())") != std::string::npos,
+		"装饰器不再按空串决定发不发那几条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	// 🔴 三条可选边（hitdist / 两路方差）共用同一个挂载循环 ⟹ 循环头**必须三条都在**：
+	//   循环体只写 `name`，少喂一条名字不会有任何别的判据变红（那条边就静默消失了）。
+	const std::string optLoop = lineWithToken(resolveFn, "for (const auto name :");
+	REQUIRE_MESSAGE(!optLoop.empty(), "找不到那条可选输出边的挂载循环");
+	CHECK_MESSAGE(optLoop.find("hitDistName") != std::string::npos,
+		"挂载循环里少了 hitDistName（P1 那条边静默消失）：" << optLoop);
+	CHECK_MESSAGE(optLoop.find("momentsName") != std::string::npos,
+		"挂载循环里少了 momentsName（diffuse 那张方差图没人写）：" << optLoop);
+	CHECK_MESSAGE(optLoop.find("momentsSpecName") != std::string::npos,
+		"挂载循环里少了 momentsSpecName（spec 那张方差图没人写 = P2b 第 1 步白做）：" << optLoop);
 	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
-	// （下面那段是这一条的现形：换算与别名一起在 `ensureResolveAuxSlot` 的调用点里判）
-	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!momentsName.empty())")
-			!= std::string::npos,
-		"装饰器不再按空串决定发不发矩那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	// 那条调用已长到两行，按**片段**找（整行锚会随折行漂，理由逐字同上面 pack 那三条片段锚）。
+	const bool bothVarianceArgs = !lineWithToken(deco,
+		"rtgiFixedVarianceName(splitTailArm), rtgiFixedVarianceSpecName(splitTailArm)),").empty();
+	CHECK_MESSAGE(bothVarianceArgs,
+		"两张方差图的判点不再是那**两个**决定点的返回值（自己判门 = 与节点体各判一次；"
+		"只给一张 = 另一路 temporal 的矩输入落回 rtgi_fixed2，而两路照动）");
 	// ⚠ 2026-11-18 P2a：节点体那两段（换算 + 领槽/别名）合成了一个 helper
 	//   `ensureResolveAuxSlot`（hitdist 与 moments 是同一条契约的两个实例，各写一份迟早漂；
 	//   合完 ctor 的认知复杂度也从贴线 15 落到有余量）。**判据没变**，只是形状变了：
@@ -6606,8 +6641,8 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 // 三种静默错法在 just test 里全都量不出来（写点漏一道门 = 别名槽被无条件写；两侧各判一次门 =
 // 图边指 A 而描述符指 B；把矩的算式"顺手重写一遍"= 两档之间混进一个没登记的方差定义差）。
 // 判据形状逐字照上面那条 hitDist 源树契约，不另立第二套。
-TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内 / 三档通道语义各只有一行 /"
-	" 两侧同一个决定点 / 附件只进自研尾那张表") {
+TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两路各三处写点全在同一道门内 /"
+	" 三档通道语义各只有一行 / 两侧同一个决定点 / 附件只进自研尾那张表") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
@@ -6623,25 +6658,33 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
 	CHECK_MESSAGE(!gi.empty(), "读不到 main_gi.cppm");
 
-	// ① 写者 = resolve：SPV 里那条 binding 在（号与 tests/test_compute_bindings 那条一致）。
+	// ① 写者 = resolve：SPV 里那两条 binding 在（号与 tests/test_compute_bindings 那条一致）。
 	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;")
 			.find("g_out3") != std::string::npos,
-		"resolve 不再声明 binding 16 的 g_out3（分通道档的矩没有落点了）");
+		"resolve 不再声明 binding 16 的 g_out3（分通道档 diffuse 那一路的方差没有落点了）");
+	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(17, 0)]] RWTexture2D<float4> g_out4;")
+			.find("g_out4") != std::string::npos,
+		"resolve 不再声明 binding 17 的 g_out4（P2b 白做：spec 那一路的方差没有落点，"
+		"它的 temporal 只能回读 diffuse 那一张）");
 
-	// ② 三处写点**全部**在 `if (push.splitTail != 0u)` 之内（写点 3 / 门 3，两头都数）。
+	// ② **六处**写点（两路各三处：天空 / 空 reservoir / 正常出口）**全部**在
+	//   `if (push.splitTail != 0u)` 之内，且**同一个花括号块里成对**出现。
 	// ⚠ 第 2 步起**门**的总数是 4 而不是 3：多出来的那一处是 `g_out2` 那条 `else if (push.splitTail
 	//   != 0u)`（分通道档把 fixed2 让给 specularDemod），它**不是**包写点的门。所以这里把两个数
-	//   分开数：按子串数到的门 = 4，而**配对成功**的（写点落在自己那道门的花括号里）必须仍是 3。
+	//   分开数：按子串数到的门 = 4，而**配对成功**的每路必须仍是 3。
 	//   少数的形态各有含义：门掉到 3 = 有人把 g_out2 那条 else-if 改成无条件（门关档的矩被 specular
-	//   顶掉）；配对掉到 <3 = 有一处 g_out3 写点跑到门外（门关档把方差盖进 fixed2 那张图）。
-	const int writes = countAll(resolve, "g_out3[px] =");
+	//   顶掉）；某一路配对掉到 <3 = 那一处写点跑到门外（门关档把纯方差盖进 fixed2 那张图）；
+	//   某一路总数掉到 <3 = 那个格从未被写过（半分辨率附件的残值直接进 à-trous，而画面"看着还行"）。
 	const int gates = countAll(resolve, "if (push.splitTail != 0u)");
-	CHECK_MESSAGE(writes == 3, "resolve 的矩写点不再是 3 处（天空 / 空 reservoir / 正常出口）：" << writes);
 	CHECK_MESSAGE(gates == 4, "包写点的门 + `g_out2` 的档位分岔不再是 4 道：" << gates);
-	{
+	for (const std::string_view token : {"g_out3[px] =", "g_out4[px] ="}) {
+		const std::string needle{token};
+		const int writes = countAll(resolve, needle);
+		CHECK_MESSAGE(writes == 3, needle << " 的写点不再是 3 处（天空 / 空 reservoir / 正常出口）："
+			<< writes);
 		size_t from = 0, paired = 0;
 		while (true) {
-			const size_t w = resolve.find("g_out3[px] =", from);
+			const size_t w = resolve.find(needle, from);
 			if (w == std::string::npos)
 				break;
 			const size_t g = resolve.rfind("if (push.splitTail != 0u)", w);
@@ -6649,8 +6692,8 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 				++paired;
 			from = w + 1;
 		}
-		CHECK_MESSAGE(paired == 3, "有写点不在自己那道 `if (push.splitTail != 0u)` 的花括号里："
-			<< paired);
+		CHECK_MESSAGE(paired == 3, needle
+			<< " 有写点不在自己那道 `if (push.splitTail != 0u)` 的花括号里：" << paired);
 	}
 
 	// ③ 🔴 三档的通道语义各只有一行算式，且**两档的矩口径不许互相抄**（第 2 步改的就是这件事）。
@@ -6669,8 +6712,35 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 		"分通道档的 `g_out2` 写点不再是唯一一行（外部臂那条写的是 `float4(specularDemod, "
 		"normHitDist)`，两档互不抄）：" << countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);"));
 	CHECK_MESSAGE(countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)") == 1,
-		"纯方差的三格同标量写法不再是唯一一行（改成逐通道 = 与 init 那个亮度方差的定义脱钩）："
+		"组合方差 `varO` 的三格同标量写法不再是唯一一行（写第二处 = 两份 varO 定义；改成逐通道 = "
+		"与 init 那个亮度方差的定义脱钩）："
 		<< countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)"));
+	// 🔴 P2b：两路各自的方差 = **同一条换算式**只差分子（`varO · (本路交付 / O)²`）。
+	//   为什么这条要钉到字面量：这张图的值没有别的判据能反推——数值错一个乘子（比如忘了除
+	//   diffuseScale 的平方）不崩不报错，只是那条链的 σ_l 偏一个常数倍，画面上表现为
+	//   "该糊的地方糊、该锐的地方锐"。三条各判一次 = 分子两个 + 分母一个同源。
+	CHECK_MESSAGE(countAll(resolve, "const float3 shareDiffuse = diffuseO / varShareDenom;") == 1,
+		"diffuse 那一路的份额不再是 `(diffuseO / O)` 这一个形状（乘回 diffuseScale = 双乘 albedo "
+		"的那个病换个地方复发）：" << countAll(resolve, "const float3 shareDiffuse ="));
+	CHECK_MESSAGE(countAll(resolve, "const float3 shareSpec = specularDemod / varShareDenom;") == 1,
+		"spec 那一路的份额不再吃 `specularDemod`（= 与 `g_out2` 写的信号不同源，var 与 m1 会"
+		"各自放大一套）：" << countAll(resolve, "const float3 shareSpec ="));
+	CHECK_MESSAGE(countAll(resolve, "const float3 varShareDenom = max(O, float3(1e-6, 1e-6, 1e-6));")
+			== 1,
+		"两路不再是**同一个**分母（各写一份 = 两路的域换算可以悄悄分叉，而两路用同一条注释解释）："
+		<< countAll(resolve, "varShareDenom"));
+	const int writeD = countAll(resolve, "float4(varDiffuseDemod, 0.0)");
+	const int writeS = countAll(resolve, "float4(varSpecDemod, 0.0)");
+	CHECK_MESSAGE(writeD == 1, "diffuse 那一路的方差写点不再是唯一一行：" << writeD);
+	CHECK_MESSAGE(writeS == 1, "spec 那一路的方差写点不再是唯一一行：" << writeS);
+	// 🔴 反向半边：P2a 那种"两路同一个数"的写法不许回来（它就是 1242/292 那个读数的来源）。
+	CHECK_MESSAGE(resolve.find("g_out3[px] = float4(sharedVar") == std::string::npos,
+		"`g_out3` 又写回两路共享的那份标量方差了（P2b 白做）");
+	// 🔴 `O ≈ 0` 的守卫必须**逐通道**存在（少它 = 纯金属且交付为零那一格拿到 1e12 倍方差，
+	//   fp16 存成 inf，而 inf 在 à-trous 的 range 判据里是"这块屏全部不可信"）。
+	CHECK_MESSAGE(countAll(resolve, "select(deliveredIsZero, zero3,") == 2,
+		"两路的 O≈0 守卫不再是各一条（0 或 1 条 = 有一路会在暗金属上炸出 inf）："
+		<< countAll(resolve, "select(deliveredIsZero, zero3,"));
 	const std::string temporal
 		= stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang");
@@ -6691,15 +6761,27 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 	CHECK_MESSAGE(gateFirst, "矩附件的存在判点不再是那道门：" << momentsFn);
 	CHECK_MESSAGE(momentsFn.find("return kRtgiFixedVarianceName;") != std::string::npos,
 		"存在判点不再返回那枚契约常量（换名字 = 与写者/申报表两侧脱钩）");
-	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!momentsName.empty())")
+	CHECK_MESSAGE(functionBody(deco, "RgPassDesc restirResolvePassDesc(").find("if (!name.empty())")
 			!= std::string::npos,
-		"装饰器不再按空串决定发不发那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+		"装饰器不再按空串决定发不发方差那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
 	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
-	// 矩那条在**下一行**（那条调用已长到两行，锚点按片段找，理由逐字同上面 pack 那三条片段锚）。
+	// 两张方差那条在**下一行**（那条调用已长到两行，锚点按片段找，理由逐字同上面 pack 那三条片段锚）。
 	CHECK_MESSAGE(!lineWithToken(deco, "rtgiFixedVarianceName(splitTailArm)").empty(),
-		"矩那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
+		"diffuse 那张方差图不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
+	// 🔴 P2b：spec 那一张有**自己的**决定点（另一个常量、同一个合取）。只判上面那一条的话，
+	//   "把 spec 那张的名字写死成 `rtgi_fixed_variance`"或"根本没申报这条边"都还能全绿。
+	const std::string momentsSpecFn
+		= functionBody(graph, "rtgiFixedVarianceSpecName(bool splitTail)");
+	REQUIRE_MESSAGE(!momentsSpecFn.empty(), "切不到 rtgiFixedVarianceSpecName 的函数体");
+	const bool specGateFirst = momentsSpecFn.find("if (!splitTail)") == momentsSpecFn.find("if (");
+	CHECK_MESSAGE(specGateFirst, "spec 方差附件的存在判点不再是那道门：" << momentsSpecFn);
+	CHECK_MESSAGE(momentsSpecFn.find("return kRtgiFixedVarianceSpecName;") != std::string::npos,
+		"spec 的存在判点不再返回那枚契约常量（换名字 = 与写者/申报表/读者三侧脱钩）");
+	CHECK_MESSAGE(countAll(graph, "rtgiFixedVarianceSpecName(splitTail)") == 1,
+		"spec 决定点的**函数体**里自己调了自己（真调用点应在装饰器与节点体那两侧）："
+		<< countAll(graph, "rtgiFixedVarianceSpecName(splitTail)"));
 	// 节点体那侧：同一个函数 + 门关别名到 fixed2 的 storage 槽。
 	// ⚠ 这条按**窗口**找而不是按行找：调用点折成两行（超 100 列必须折行），`lineWithToken`
 	//   只回一行会随折行漂。窗口的判据仍是"这两个事实挨在同一次调用里"。
@@ -6715,6 +6797,19 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 	CHECK_MESSAGE(lineWithToken(impl, ".splitTail = splitTail ? 1u : 0u,").find("splitTail")
 			!= std::string::npos,
 		"push 位不再吃构造期那个决定（位与槽各判一次 = 位 1 而槽是别名 ⟹ 把矩写两遍）");
+	// 🔴 P2b：spec 那一张在节点体侧同样必须**只经决定点换算**、且门关档别名到同一个 fixed2 槽。
+	//   为什么单独判一条：漏了它 = spec 那一路的 `g_out4` 永远指向 `rtgi_fixed2` 的槽，而 push 位
+	//   为 1 ⟹ **每帧把 spec 方差盖进二阶矩**（门关锚不红，因为门关不发这一位；门开档的画面则
+	//   整体暗一档，正是本仓"图边指 A 而描述符指 B"的第三种现形）。
+	const size_t specCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedVarianceSpecName(");
+	REQUIRE_MESSAGE(specCallAt != std::string::npos,
+		"节点体不再经 rtgiFixedVarianceSpecName 换算 spec 那张方差图（自己判门 = 第二条路）");
+	CHECK_MESSAGE(impl.substr(specCallAt, 220).find("splitTail_") != std::string::npos,
+		"spec 方差图的换算不再吃装配侧折好的合取（自己判 nrd_split_tail = 第二条路）");
+	CHECK_MESSAGE(impl.substr(specCallAt, 220).find("fixed2Target->storage") != std::string::npos,
+		"spec 那张的门关别名目标不再是 rtgi_fixed2 的 storage 槽（领新图 = 门关多一张附件）");
+	CHECK_MESSAGE(countAll(impl, "{\"g_out4\", HeapSlot{momentsSpecSlot}}") == 1,
+		"binding 17 的 mapping 不再是恰一条（缺 = 启动期 throw；两条 = 两份真相）");
 
 	// ⑤ 合取只折一次，且两侧**同形**（图侧四个裸 bool、装配侧 nrdTail 已含 restir）。
 	CHECK_MESSAGE(deco.find("const bool splitTailArm = restir && nrdShape && !nrdExternal"
@@ -6728,8 +6823,50 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}") == 1,
 		"矩附件不再只进一张表（进两张 = 外部尾档也多一张无人读的图）："
 		<< countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}"));
+	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}") == 1,
+		"spec 那张方差图不再只进**档内**那张表（进错表 = 门关/外部档多申报一张，逐位锚当场红）："
+		<< countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}"));
 	CHECK_MESSAGE(nrdDeco.find("if (!external && splitTail)") != std::string::npos,
 		"申报不再按档内分支发生（无条件申报 = 外部尾与门关尾各多一张图）");
+
+	// ⑦ 🔴 P2b 第 2 步：spec 那一路的**四张历史 + 四条提交**接的是自己那一族。
+	//   为什么这一组只能钉源树：接错一族不崩、不报错、compile 照过（两族四张同格式同 extent），
+	//   现场是"spec 的颜色历史里装的是 diffuse"，只有动起来才看得出来 —— 本文件反复点名的形态。
+	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	REQUIRE_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
+	// (a) 图侧的四条历史输入边**按路**取（`rtgiNrdHistNames(specPath)`），不再写死 diffuse 那一族。
+	CHECK_MESSAGE(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc(")
+			.find("rtgiNrdHistNames(specPath)") != std::string::npos,
+		"temporal 的四条历史边不再按路选表（两条链会共用 diffuse 那四张 = 互相覆盖历史）");
+	CHECK_MESSAGE(countAll(nrdDeco, "RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},")
+			== 0,
+		"temporal 的历史边里又出现了写死的 diffuse 那族名字（选表逻辑出现第二份）");
+	// (b) spec 那四条 commit 的**表**在、且只有一条 append 判点。
+	CHECK_MESSAGE(countAll(nrdDeco, "kRtgiNrdCommitSpecPassName") == 1,
+		"spec 那四条 commit 的表项不再是恰一条（0 条 = 那四张 history 本帧无人写，compile 当场拒）："
+		<< countAll(nrdDeco, "kRtgiNrdCommitSpecPassName"));
+	CHECK_MESSAGE(nrdDeco.find("constexpr std::array<RgHistoryCommit, 4> kRtgiNrdCommitsSpec")
+			!= std::string::npos,
+		"spec 那四条不再是独立一张表（并进 diffuse 那张 = 循环体里得判门，本文件头第 ① 条要避开的）");
+	CHECK_MESSAGE(functionBody(nrdDeco, "void appendRtgiNrdCommits(").find("if (splitTail)")
+			!= std::string::npos,
+		"四条 spec 提交不再按档发（无条件 = 门关/外部档各多四条 blit，逐位锚红）");
+	CHECK_MESSAGE(lineWithToken(deco, "appendRtgiNrdCommits(desc, splitTail)")
+			.find("appendRtgiNrdCommits") != std::string::npos,
+		"装饰器不再把同一个档内合取喂给提交表（自己另判一次 = 附件与 blit 可以分叉）");
+	// (c) spec 的递归源与 diffuse 取**同一个轮次**（两路同一个 SPV，一路取第 0 轮另一路取第 1 轮
+	//     = 两条链的历史来自不同强度的滤波）。
+	const std::string specRec
+		= functionBody(graph, "rtgiNrdRecursionOutSpecName()");
+	REQUIRE_MESSAGE(!specRec.empty(), "切不到 rtgiNrdRecursionOutSpecName 的函数体");
+	CHECK_MESSAGE(specRec.find("kRtgiAtrousStagesSpec[kRtgiNrdRecursionRound]")
+			!= std::string::npos,
+		"spec 的递归源不再从 `kRtgiNrdRecursionRound` 取（写字面量轮次 = 两路可以各取一轮）");
+	// (d) 装配层不再有"这一路有没有历史"那枚门位（P2b 删掉了 `withHistory`）。
+	CHECK_MESSAGE(gi.find("withHistory") == std::string::npos,
+		"装配层又出现 `withHistory`（两条路现在都有历史，这枚门位恒真 = 不可达状态的静默语义）");
+	CHECK_MESSAGE(countAll(gi, "RtgiNrdTemporal>") == 2,
+		"自研尾的 temporal 实例不再是两条（diffuse + spec）：" << countAll(gi, "RtgiNrdTemporal>"));
 }
 
 }  // namespace RGL

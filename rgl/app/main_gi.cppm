@@ -265,7 +265,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 				"（本构建没有 NRD SDK / 节点体；出厂默认 RGL_NRD=OFF）");
 #endif
 		} else {
-			// temporal 只要 RT 缓存的槽（四张输入 + 三张历史 + 三张输出），不碰 G-buffer；它的 SPV
+			// temporal 只要 RT 缓存的槽（五张输入 + 四张历史 + 四张输出），不碰 G-buffer；它的 SPV
 			// 里连 sceneHeader 都没有（`rtgi_nrd_temporal.comp.slang` 文件头那条）。给它 sceneData
 			// **只为** CPU 侧的相机跳切位 `nrdCamera().historyValid`（叠加到 push 的 historyValid 上），
 			// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
@@ -275,18 +275,20 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			//   矩源的名字、unpack 用它决定"重建出射"那一支与那三条读边。本函数**不再自己判**。
 			computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
 				sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true, nrdSplitTail,
-				/*specPath=*/false, /*withHistory=*/true),
+				/*specPath=*/false),
 				std::string{kRtgiNrdTemporalPassName});
 			// ── P2a 第 2 步：specular 那一路的 temporal（**同一个类、同一份 SPV**，只换名字）──
 			// 🔴 注册条件 = 图侧 `appendRtgiNrdSelfPasses` 插那条 pass 的条件（同一个 `nrdSplitTail`）：
 			//   少注册 = `Renderer` 构造期 throw「图里有 pass 而 ComputeRegistry 无条目」（响亮），
 			//   多注册 = 白建一份 shader object（静默）——所以两边吃同一个 bool。
-			// ⚠ `withHistory=false` 是这一路的**已知射程**：它没有 `_spec` 历史附件，只有空间滤波
-			//   （后果写在 `RtgiNrdTemporal` 的参数注释里：那一路的 len 恒 1 ⟹ σ_l 更宽）。
+			// 🔴 P2b（2026-11-18）：这一路**现在有自己的四张历史**（`rtgi_nrd_hist*_spec` + 帧末
+			//   四条 commit，申报条件与它同一条合取），所以原来那枚 `withHistory=false` 连同它的
+			//   形参一起删了。"这一路读哪四张"由节点体按 `specPath` 选表，装配层不再表态 ——
+			//   在这里再留一枚恒真的门位 = 给不可达状态写静默语义。
 			if (nrdSplitTail)
 				computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
 					sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true,
-					nrdSplitTail, /*specPath=*/true, /*withHistory=*/false),
+					nrdSplitTail, /*specPath=*/true),
 					std::string{kRtgiNrdTemporalSpecPassName});
 			// unpack 的两枚材质槽与 pack / resolve 吃的是**同一对**（契约表序 [0]/[3]），
 			// 各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。

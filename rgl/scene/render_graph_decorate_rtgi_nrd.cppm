@@ -8,6 +8,12 @@ import rlstd;
 // commit blit。2026-11-10 第二刀自 `render_graph:decorate_rtgi` 拆出（拆前实测该文件 463/500
 // 代码行，本刀要再加 5 附件 + 2 pass + 1 commit ≈ +50 行，混住即超线——上限不是要绕的，是要找缝的）。
 //
+// ⚠ 上面那三个数随刀长在变，别拿它当现状读（现状 = 本文件里那三张表各自的条数）：
+//   P2a 起附件表分两张（尾自身十四张 + 分通道档专有的若干张），commit 表分两张（diffuse 四条
+//   + spec 四条），compute 从三条涨到六条（spec 那一路的 pass 名在隔壁 `:decorate_rtgi` 插）。
+//   🔴 本文件再加一档若逼近 500 代码行，**先按"哪一路"拆**（`_spec` 的表与循环自成一份），
+//      别靠挪注释压数——那正是本仓登记的"把结构问题藏起来"。
+//
 // ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
 //
 // 三条边界叠在这里，任一条单独都够：
@@ -155,6 +161,54 @@ constexpr std::array<RtgiNrdAttachmentRow, 12> kRtgiNrdExternalRows{{
 	// external_unpack 的输出（upsample 的输入）
 	{kRtgiNrdDiffuseName, kRtgiSignalFormat, false}}};
 
+// ── P2a 第 1/2 步 + P2b 第 1/2 步（门 `rtgi.nrd_split_tail`，自研尾**内**再分档）多申报的十四张 ──
+// 第 0..1 行 = `restir_resolve` 的第四、第五条输出（**两路各自的**方差，P2b 起不共享）；
+// 第 2..9 行 = **specular 那一路**的整条逐帧链（P2a 第 2 步）：pack 的本路 radiance → temporal 的
+// accum/accum2/len/fast → à-trous 两张中间图 → 末轮输出（unpack 的 `g_specular`）；
+// 第 10..13 行 = specular 那一路的**四张跨帧历史**（P2b 第 2 步，本表里唯一的 history 行）。
+//
+// **单独一张表**而不并进 `kRtgiNrdAttachmentRows`：那张表的条数被两处判据钉着（「两档附件差值
+// 恰好等于这张表」的门控用例、以及下面那条 history 行与 `kRtgiNrdHistNames` 同数同序的
+// static_assert），而本表**只在尾内部再分档**时存在——并进那张表 = 让「尾在不在」与「尾内哪个
+// 档」两个问题共用一个计数，门关档的锚就没法用「差值等于表长」这条判据了。
+//
+// 格式与它顶掉/配套的图同档：两张方差与 accum2 走 `kRtgiMomentFormat`（rgba32f，天空的 L²≈1.6e5
+// 装不进 fp16 → `kRtgiNrdAccum2Name` 那条），其余走 `kRtgiSignalFormat`（rgba16f，与 diffuse 那
+// 一路的对应图**逐张同档**——两路走同一个 SPV，视图格式不同 = 同一个 shader 两种读法）。
+// 🔴 本表**有** history 行（P2b 起四张），所以申报循环那条 `storageImage = !history` 与
+//    「history 行必须与 `kRtgiNrdHistSpecNames` 同数同序」那条锁一起覆盖它（下面两条）。
+constexpr std::array<RtgiNrdAttachmentRow, 14> kRtgiNrdSplitTailRows{{
+	{kRtgiFixedVarianceName, kRtgiMomentFormat, false},
+	// P2b 第 1 步：spec 那一路的方差（同格式、同缩放，只差一张图；理由 → contracts 声明处 1️⃣）
+	{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false},
+	{kRtgiNrdRadianceSpecName, kRtgiSignalFormat, false},
+	{kRtgiNrdAccumSpecName, kRtgiSignalFormat, false},
+	{kRtgiNrdAccum2SpecName, kRtgiMomentFormat, false},
+	{kRtgiNrdLenSpecName, kRtgiSignalFormat, false},
+	{kRtgiNrdFastSpecName, kRtgiSignalFormat, false},
+	{kRtgiAtrousASpecName, kRtgiSignalFormat, false},
+	{kRtgiAtrousBSpecName, kRtgiSignalFormat, false},
+	{kRtgiDiffuseSpecName, kRtgiSignalFormat, false},
+	// P2b 第 2 步：四张跨帧历史。**排在最后**、顺序与 `kRtgiNrdHistSpecNames` 逐字对齐（下面那条
+	// 按名逐个比的对账吃顺序），格式与 diffuse 那四张**逐张同档**（同一份 temporal SPV）。
+	{kRtgiNrdHistSpecName, kRtgiSignalFormat, true},
+	{kRtgiNrdHist2SpecName, kRtgiMomentFormat, true},
+	{kRtgiNrdHistLenSpecName, kRtgiSignalFormat, true},
+	{kRtgiNrdHistFastSpecName, kRtgiSignalFormat, true}}};
+
+// 🔴 存在判据与申报表**必须同名**，且门关档必须返回空串（否则门关也申报 = 逐位锚红）。
+// 这条锁在编译期：装饰器按 A 申报附件、按 B 挂输出边那类漂移，图编译只会报"unknown
+// attachment"（响在运行期启动时），而这里让它**编不过**（AGENTS 项目哲学第 4 条）。
+static_assert(rtgiFixedVarianceName(true) == kRtgiNrdSplitTailRows[0].name
+	&& rtgiFixedVarianceName(false).empty(),
+	"rtgiFixedVarianceName 的返回值必须与 kRtgiNrdSplitTailRows 那一张同名、且门关档为空串"
+	"（判点与申报表分家 = 附件按一个名字申报、输出边按另一个名字挂）");
+// 🔴 同一条锁的第二半（P2b）：spec 那张方差由**同一个** bool 决定在不在，而名字是另一个常量。
+static_assert(rtgiFixedVarianceSpecName(true) == kRtgiNrdSplitTailRows[1].name
+	&& rtgiFixedVarianceSpecName(false).empty(),
+	"rtgiFixedVarianceSpecName 的返回值必须与 kRtgiNrdSplitTailRows 那一张同名、且门关档为空串"
+	"（两张方差图共用一个判点，但名字各一处；漂了就是 spec 的 temporal 读到 diffuse 的方差）");
+
 /**
  * 按名查本尾附件的格式（**唯一**的「名字 → 格式」映射，查不到返回空串）。
  *
@@ -162,6 +216,10 @@ constexpr std::array<RtgiNrdAttachmentRow, 12> kRtgiNrdExternalRows{{
  * 上面那张表，而不是再抄第三份格式清单。它不参与运行期，也不被节点体用（节点体按名字选
  * `ensureRtgi*Slot`，规格住在 rtslot 那一侧）。
  *
+ * 🔴 三张表都要扫（P2b 起）：spec 那一路的四条 commit 的源/目的**全部**住在第三张表里
+ *   （`rtgi_atrous_a_spec` 这张 à-trous 中间图由本表申报，不像 diffuse 那张那样跨尾），
+ *   少扫一张 = 那条同格式判据对 spec 四条**恒真**（查不到 → 两个空串相等），也就是这条
+ *   判据在新增的那一半上静默失效——上面那条注释里"退化成恒真"的反向半边就在这。
  * 🔴 递归那一刀的**源**（`rtgiNrdRecursionOutName` = à-trous 第 0 轮输出）不在本尾的两张表里：
  * 那张附件由 `:decorate_rtgi` 的 `appendRtgiAttachments` 申报（三条 à-trous 图一个循环、格式写
  * `kRtgiSignalFormat`），本尾只是**跨尾去读**它。所以这里给它一条**具名**回退，而不是把那张图
@@ -177,6 +235,9 @@ constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
 	for (const auto& row : kRtgiNrdExternalRows)
 		if (row.name == name)
 			return row.format;
+	for (const auto& row : kRtgiNrdSplitTailRows)
+		if (row.name == name)
+			return row.format;
 	// 跨尾那条源（à-trous 第 0 轮输出）：与它要写进的历史同档，理由见上面那段 🔴。
 	if (name == rtgiNrdRecursionOutName())
 		return kRtgiSignalFormat;
@@ -184,78 +245,50 @@ constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
 }
 
 /**
- * 附件表里 `history=true` 的行是否**按序**等于导出的 `kRtgiNrdHistNames`（数量与顺序一起判）。
+ * 某张附件表里 `history=true` 的行是否**按序**等于那张路的历史名单（数量与顺序一起判）。
  *
- * 🔴 三张 history 行必须与那张表同数、同序：那张表是节点体 `RtgiNrdTemporal` 领采样槽、记
- *    generation 的名单，而本表是装饰器申报附件的名单。两边各抄一份 = 可以漂（多一张少一张、或
- *    顺序换一下），而漂了之后**换代判据会去比错的那枚 generation**——不崩、不报错，只是某一张
- *    历史的失效被记到了另一张头上。
+ * 🔴 history 行必须与名单同数、同序：那张表是节点体 `RtgiNrdTemporal` 领采样槽、记 generation
+ *    的名单，而本表是装饰器申报附件的名单。两边各抄一份 = 可以漂（多一张少一张、或顺序换一下），
+ *    而漂了之后**换代判据会去比错的那枚 generation**——不崩、不报错，只是某一张历史的失效被记
+ *    到了另一张头上。
+ * 🔴 P2b 起这条判据**两条路各判一次**（入参 = 表 + 那张表对应的名单）：写死一张表 = spec 那四张
+ *    历史行完全在判据之外，而它恰好是新增的、最容易漏登记的那一半。
  * ⚠ 判据刻意写成「按名逐个比 + 计数」而不是 `[7]/[8]/[9] 必须是 hist/hist2/hist_len`：第六刀把行
  *   从九涨到十一，硬编码下标每加一张就要跟着改（而**忘了改**的那次，断言仍然绿——它只是换了一批
- *   行去比）。按名比则新增一张历史时若忘了登记进 `kRtgiNrdHistNames`，当场红。
+ *   行去比）。按名比则新增一张历史时若忘了登记进名单，当场红。
  *
- * 只用于下面那条 static_assert，不参与运行期，也不被节点体用。返回 false 的三种形态：
+ * 只用于下面两条 static_assert，不参与运行期，也不被节点体用。返回 false 的三种形态：
  * 多出一行未登记的 history、名字对不上、少一行（`seen != size`）。
  */
-constexpr bool rtgiNrdHistRowsMatchNames() {
+template <size_t kRows, size_t kNames>
+constexpr bool rtgiNrdHistRowsMatchNames(
+	const std::array<RtgiNrdAttachmentRow, kRows>& rows,
+	const std::array<std::string_view, kNames>& names) {
 	size_t seen = 0;
-	for (const auto& row : kRtgiNrdAttachmentRows) {
+	for (const auto& row : rows) {
 		if (!row.history)
 			continue;
 		// 多出来的 history 行（表里没有对应的名字）与名字对不上，两种都算漂。
-		if (seen >= kRtgiNrdHistNames.size() || row.name != kRtgiNrdHistNames[seen])
+		if (seen >= names.size() || row.name != names[seen])
 			return false;
 		++seen;
 	}
-	return seen == kRtgiNrdHistNames.size();  // 少一行的形态在这里红
+	return seen == names.size();  // 少一行的形态在这里红
 }
 
-// ── P2a（2026-11-18 自研尾分通道档，门 `rtgi.nrd_split_tail`）多申报的九张 ────────────────
-// 第 0 行 `rtgi_fixed_variance` = resolve 的第四条输出（两路**共享**的那份方差）；第 1..8 行是
-// **specular 那一路**的整条链（第 2 步，2026-11-18）：pack 的本路 radiance → temporal 的
-// accum/accum2/len/fast → à-trous 两张中间图 → 末轮输出（unpack 的 `g_specular`）。
-//
-// **单独一张表**而不并进 `kRtgiNrdAttachmentRows`：那张表的条数被两处判据钉着（「两档附件差值
-// 恰好等于这张表」的门控用例、以及上面那条 history 行与 `kRtgiNrdHistNames` 同数同序的
-// static_assert），而本表**只在尾内部再分档**时存在——并进那张表 = 让「尾在不在」与「尾内哪个
-// 档」两个问题共用一个计数，门关档的锚就没法用「差值等于表长」这条判据了。
-//
-// 格式与它顶掉/配套的图同档：方差与 accum2 走 `kRtgiMomentFormat`（rgba32f，天空的 L²≈1.6e5
-// 装不进 fp16 → `kRtgiNrdAccum2Name` 那条），其余七张走 `kRtgiSignalFormat`（rgba16f，与
-// diffuse 那一路的对应图**逐张同档**——两路走同一个 SPV，视图格式不同 = 同一个 shader 两种读法）。
-// ⚠ **本表里没有 history 行**：specular 那一路今天**没有跨帧历史**（它的 temporal 恒 `historyValid=0`，
-//   只有空间滤波）。少这一族不是遗漏而是这一刀的射程：加历史要连带加四张 `hist_spec` + 四条
-//   帧末 commit + 换代判据的第二份 generation 表，而那一条链在"两路都进滤波器"被量出来之前
-//   无法判收益。落点与代价 → `contracts::kRtgiNrdRadianceSpecName` 那族声明处。
-constexpr std::array<RtgiNrdAttachmentRow, 9> kRtgiNrdSplitTailRows{{
-	{kRtgiFixedVarianceName, kRtgiMomentFormat, false},
-	{kRtgiNrdRadianceSpecName, kRtgiSignalFormat, false},
-	{kRtgiNrdAccumSpecName, kRtgiSignalFormat, false},
-	{kRtgiNrdAccum2SpecName, kRtgiMomentFormat, false},
-	{kRtgiNrdLenSpecName, kRtgiSignalFormat, false},
-	{kRtgiNrdFastSpecName, kRtgiSignalFormat, false},
-	{kRtgiAtrousASpecName, kRtgiSignalFormat, false},
-	{kRtgiAtrousBSpecName, kRtgiSignalFormat, false},
-	{kRtgiDiffuseSpecName, kRtgiSignalFormat, false}}};
-
-// 🔴 存在判据与申报表**必须同名**，且门关档必须返回空串（否则门关也申报 = 逐位锚红）。
-// 这条锁在编译期：装饰器按 A 申报附件、按 B 挂输出边那类漂移，图编译只会报"unknown
-// attachment"（响在运行期启动时），而这里让它**编不过**（AGENTS 项目哲学第 4 条）。
-static_assert(rtgiFixedVarianceName(true) == kRtgiNrdSplitTailRows[0].name
-	&& rtgiFixedVarianceName(false).empty(),
-	"rtgiFixedVarianceName 的返回值必须与 kRtgiNrdSplitTailRows 那一张同名、且门关档为空串"
-	"（判点与申报表分家 = 附件按一个名字申报、输出边按另一个名字挂）");
-
-static_assert(rtgiNrdHistRowsMatchNames(),
+static_assert(rtgiNrdHistRowsMatchNames(kRtgiNrdAttachmentRows, kRtgiNrdHistNames),
 	"kRtgiNrdAttachmentRows 里 history=true 的行必须与 kRtgiNrdHistNames **同数同序**"
 	"（节点体按那张表领槽与记 generation，两边数量或顺序不同就是换代判据错位）");
+static_assert(rtgiNrdHistRowsMatchNames(kRtgiNrdSplitTailRows, kRtgiNrdHistSpecNames),
+	"kRtgiNrdSplitTailRows 里 history=true 的行必须与 kRtgiNrdHistSpecNames **同数同序**"
+	"（spec 那一路的四张历史与 diffuse 那四张共用同一套下标，顺序错 = 两条链互比 generation）");
 
 /**
  * NRD 形状尾的**十四张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调；
  * `rtgi.nrd_external` 再追加四张 ABI aux）。
- * ⚠ P2a 起本函数还有一条**档内**分支：`!external && splitTail` 时多申报**九张**
- *   （第 1 步 = 那张 `rtgi_fixed_variance`；第 2 步 = specular 那一路的八张。表 =
- *   `kRtgiNrdSplitTailRows`，存在理由与格式判据在它的声明处）。
+ * ⚠ P2a 起本函数还有一条**档内**分支：`!external && splitTail` 时多申报**十四张**
+ *   （表 = `kRtgiNrdSplitTailRows`：两张方差 + specular 那一路的七张逐帧图 + 四张跨帧历史，
+ *   存在理由与格式判据在它的声明处）。
  *   条数因此不再是"表长"一个数：门关（默认）档 = 表长，与 P2a 之前逐字同。
  *
  * 九张 storage（pack 的四张输出 + temporal 的 accum / accum2 / len / fast + unpack 的 diffuse）
@@ -275,9 +308,9 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool spli
 	// 一个循环吃完整张表：格式与 history 档都来自行本身，循环体里**不出现任何格式常量**
 	// （出现了就等于回到"两种格式藏成一种"）。写者 = 对应的 compute（storage 档）或帧末 blit
 	// （history 档），SRO ↔ eGeneral 全靠图上的先后序。
-	// 🔴 `storageImage = !history` 这条等式对本尾十四张成立，且被上面那条「history 行与
-	//    `kRtgiNrdHistNames` 同数同序」的 static_assert 与整张表一起钉住：本尾没有「既非 storage
-	//    又非 history」的附件（那种形态在 `kRtgiHistName` 那族里存在，在这里不存在）。
+	// 🔴 `storageImage = !history` 这条等式对本尾两张表成立，且被上面那两条「history 行与各自
+	//    的名单同数同序」的 static_assert 与整张表一起钉住：本尾没有「既非 storage 又非 history」
+	//    的附件（那种形态在 `kRtgiHistName` 那族里存在，在这里不存在）。
 	// ⚠ `rtgi_nrd_diffuse` 与 pack 那四张同三件套是**刻意**的：unpack 是逐字节拷贝，
 	//    缩放/格式不同 = 恒等这个前提直接不成立。
 	auto appendRows = [&](const auto& rows) {
@@ -411,24 +444,26 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
  * 一条 barrier，而「temporal 不认识 G-buffer」这条边界本身就是它的契约——别顺手加。
  * ⚠ `rtgi_fixed2` 是**例外**：它是生产段的产物而不是 G-buffer 通道，本 pass 读它读的是「本帧的
  *   二阶矩」这个数据产品，与读 pack 的四张同类。
- * @param momentsName 本帧矩源读哪张（门关 = `rtgi_fixed2` / 分通道档 = `rtgi_fixed_variance`）。
- *        🔴 取值只准来自 `render_graph.cppm::rtgiNrdMomentsName(splitTail)`：节点体按**同一个**
- *        返回值领采样槽、shader 按同一档的 push 位解释它（三者各写一份 = 把方差当二阶矩减，
- *        σ_l 塌成 eps 而画面照动）。本函数内**不判门**，先例 = 上面 `rtgiAtrousPassDesc` 那三条参数。
+ * @param momentsName 本帧矩源读哪张（门关 = `rtgi_fixed2` / 分通道档 diffuse 路 =
+ *        `rtgi_fixed_variance` / spec 路 = `rtgi_fixed_variance_spec`）。
+ *        🔴 取值只准来自 `render_graph.cppm::rtgiNrdMomentsName(splitTail, specPath)`：节点体按
+ *        **同一个**返回值领采样槽、shader 按同一档的 push 位解释它（三者各写一份 = 把方差当
+ *        二阶矩减，σ_l 塌成 eps 而画面照动）。本函数内**不判门**，先例 = 上面 `rtgiAtrousPassDesc`
+ *        那三条参数。
  * @param specPath P2a 第 2 步：true = **specular 那一路**的那一条（pass/state 名 = `rtgi_nrd_temporal_spec`，
  *        读写 `rtgiNrdSignalNames(true)` 那四张 `_spec` 图）。false = diffuse 路（既有形态逐字不变）。
  *        🔴 **同一份 SPV、同一次 shader**：两路只差"接的附件不同"，这是 §4 接线要点里"不许复制
- *        shader"的落地；也因此两路共用 guides0/guides1/motion 与 `momentsName`（= **共享** guides
- *        与**同一份** variance，P2a 的近似就在这两处，不是遗漏）。
- *        ⚠ 四张 `hist*` 输入边在 `specPath` 档**照挂**，但那一档的 `push.historyValid` 恒 0
- *        ⟹ shader 一次都不读它们（节点体把描述符指到同一批历史图，只为让 mapping 闭合、布局
- *        与 diffuse 路那一次读同档）。这里不给它开第二条判点：`specPath` 只回答"哪一路"，
- *        "有没有历史"由节点体的 `withHistory` 单点决定（两者由同一个 bool 推出，见 `main_gi`）。
+ *        shader"的落地；也因此两路共用 guides0/guides1/motion。
+ *        ⚠ P2b 起两路**不再共用矩源**（`momentsName` 按路取），四张历史也按路取
+ *        （`rtgiNrdHistNames(specPath)`）：P2a 那两处"共享"都是近似，而 spec 那一路的
+ *        交付除过 `F0`，共享方差 = σ_l 被压低 1/F0 倍不敢混邻居（实测 = 阳性锚两格 1242/292）。
+ *        两路的 `historyValid` 判式**同一条**（本仓没有 spec 专用的 confidence，所以也不许给它
+ *        单独一套 alpha，见 `RtgiNrdTemporal` 的 `withHistory`）。
  */
 export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool specPath) {
 	const auto names = rtgiNrdSignalNames(specPath);
 	const auto passName = specPath ? kRtgiNrdTemporalSpecPassName : kRtgiNrdTemporalPassName;
-	return RgPassDesc{
+	RgPassDesc pass{
 		.name = std::string{passName}, .kind = RgPassKind::compute,
 		.state = std::string{passName},
 		.compute = RgComputeDesc{
@@ -446,6 +481,9 @@ export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool spe
 				.usage = RgUsage::storageImageWrite},
 			RgPassAttachment{.attachment = std::string{names.fast},
 				.usage = RgUsage::storageImageWrite}},
+		// 五条"本帧"输入在前（pack 刚写的四张 + 矩源），**四条历史边排最后**（跨帧读，逐字照
+		// `decorateTaaPass` / `insertRestirTemporalPass` 那条），顺序 = `rtgiNrdHistNames` 的序
+		// （= 节点体领采样槽与记 generation 的序）。
 		.inputs = {
 			RgPassAttachment{.attachment = std::string{names.radiance},
 				.usage = RgUsage::sampleRead},
@@ -455,23 +493,21 @@ export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool spe
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kRtgiNrdMotionName},
 				.usage = RgUsage::sampleRead},
-			// 本帧矩源（门关 = rtgi_fixed2 / 分通道档 = rtgi_fixed_variance，判点在参数上）。
-			// 🔴 两路吃**同一张**：这就是"共享 variance"的唯一落点，别给它加 `_spec`。
+			// 本帧矩源（门关 = rtgi_fixed2 / 分通道档 = 本路那张方差，判点在参数上）。
 			RgPassAttachment{.attachment = std::string{momentsName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdHist2Name},
-				.usage = RgUsage::sampleRead},
-			// 第六刀：慢历史的帧数（上一帧的 A_s）。
-			RgPassAttachment{.attachment = std::string{kRtgiNrdHistLenName},
-				.usage = RgUsage::sampleRead},
-			// M2：快历史（上一帧的 C_f 与 A_f）。**排在四张历史的最后**，顺序与
-			// `kRtgiNrdHistNames` 同序（节点体那侧按那张表领采样槽、记 generation）。
-			// 🔴 它与上面那张 hist_len 不是"两枚计数所以可以省一枚"：hist_fast 的 `.rgb` 是慢历史
-			//   裁剪的**界来源**，漏这条边 = 编译期按「本帧没人写过它就读」当场红（响亮）。
-			RgPassAttachment{.attachment = std::string{kRtgiNrdHistFastName},
 				.usage = RgUsage::sampleRead}}};
+	// 🔴 **四张历史按路领**（P2b，2026-11-18）：spec 那一路读自己的四张 `_spec` 历史，
+	//   与 diffuse 那四张**不同名、不共用图**（共用 = 两条链互相覆盖历史，动起来的拖影会串味，
+	//   而 compile 照过、VVL 照静默）。名单只有一个来源 = `rtgiNrdHistNames(specPath)`；
+	//   这里循环而不是写四条字面量，是因为**顺序**也要同源（节点体按同一个下标记 generation）。
+	// 🔴 这四条边是各自那条 `history = true` 附件的**读前置豁免**的唯一来源：漏一条 = 编译期按
+	//   「本帧没人写过它就读」报错（响亮失败，不是静默读到垃圾）。
+	// ⚠ `hist_fast` 与 `hist_len` 不是"两枚计数所以可以省一枚"：hist_fast 的 `.rgb` 是慢历史
+	//   裁剪的**界来源**，漏这条边同样当场红。
+	for (const auto histName : rtgiNrdHistNames(specPath))
+		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{histName},
+			.usage = RgUsage::sampleRead});
+	return pass;
 }
 
 /**
@@ -671,22 +707,64 @@ static_assert(std::ranges::all_of(kRtgiNrdCommits, [](const RgHistoryCommit& c) 
 	"kRtgiNrdAttachmentRows 里申报过（否则本判据退化成恒真）");
 
 /**
- * 把**四**条 NRD 历史提交追加到图末（门 `rtgi.nrd_shape` 且 `restir` 时由
- * `appendRtgiDenoiseTail` 调，位置在 `restirCommits()` 那七条**之后**）。
+ * specular 那一路的**四**条历史提交（P2b 第 2 步，门 `rtgi.nrd_split_tail`）。
+ *
+ * 与上面那张表**同型、同序、不同名**（四对源/目的各自成三元组，判据同一条：错位不崩不报错，
+ * 只会让 spec 的颜色历史里装 diffuse 的滤波结果）。第一条的源同样从 `kRtgiNrdRecursionRound`
+ * 那一轮取（两路同一个轮次，理由见 `rtgiNrdRecursionOutSpecName`）。
+ *
+ * 🔴 **分成第二张表**而不并进 `kRtgiNrdCommits`：那张表四条恒发（只要尾在），本表四条只在
+ *    分通道档发——并进一张就得让循环体判门，而"循环体里判门"正是 `:decorate_rtgi_nrd` 头注释
+ *    第 ① 条要避开的形态（判「门关逐位不变」要逐行读 if）。条数与源/目的的名字都由
+ *    `kRtgiNrdSplitTailRows` 那四张 history 行推出来，两侧不许各写一份。
+ * ⚠ 本表**不共用** diffuse 那四条的目的端：共用 = diffuse 的历史每帧被 spec 写两次。
+ */
+constexpr std::array<RgHistoryCommit, 4> kRtgiNrdCommitsSpec{{
+	{kRtgiNrdCommitSpecPassName, rtgiNrdRecursionOutSpecName(), kRtgiNrdHistSpecName},
+	{kRtgiNrdCommit2SpecPassName, kRtgiNrdAccum2SpecName, kRtgiNrdHist2SpecName},
+	{kRtgiNrdCommitLenSpecPassName, kRtgiNrdLenSpecName, kRtgiNrdHistLenSpecName},
+	{kRtgiNrdCommitFastSpecPassName, kRtgiNrdFastSpecName, kRtgiNrdHistFastSpecName}}};
+
+// 🔴 同一条「源与目的同格式 + 两个名字都查得到」的判据，本表**单独判一次**（上面那条只覆盖
+//    diffuse 四条）。反向半边尤其承重：本表的名字全部住在第三张附件表里，那条判据若在
+//    `rtgiNrdFormatOf` 少扫一张表时静默退化，这里就是它唯一的落点。
+static_assert(std::ranges::all_of(kRtgiNrdCommitsSpec, [](const RgHistoryCommit& c) {
+	const auto src = rtgiNrdFormatOf(c.source);
+	const auto dst = rtgiNrdFormatOf(c.destination);
+	return !src.empty() && !dst.empty() && src == dst;
+}),
+	"kRtgiNrdCommitsSpec 每条的源与目的必须**同格式**，且两个名字都必须在 "
+	"kRtgiNrdSplitTailRows 里申报过（否则本判据退化成恒真）");
+
+/**
+ * 把 NRD 历史提交追加到图末（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiDenoiseTail` 调，
+ * 位置在 `restirCommits()` 那七条**之后**）。
  *
  * 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生同死
  * （都是 ReSTIR reservoir 面），而这**四**条由**另一枚门** `rtgi.nrd_shape` 决定、源是去噪尾的
  * accum / accum2 / len / fast。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
  * 而 nrd 尾的 accum 在 spatial 换档时**不该**跟着换。
+ * @param splitTail P2b 第 2 步：true = 再追加 specular 那一路的**四**条（同一条 1:1 形态、
+ *        源与目的都换 `_spec` 那张）。false = 一条都不加（门关/外部/出厂三档的图末与 P2a 逐字同）。
+ *        🔴 判点与 `appendRtgiNrdAttachments` 的 `splitTail` **同一个值**（同一个折好的合取）：
+ *        附件申报了而 commit 没发 = 「history=true 本帧没写者」⟹ compile 当场拒（响亮）；
+ *        反过来 commit 发了而附件没申报 = 图编译报 unknown attachment（也响亮）。两种都堵得住，
+ *        所以这里真正要防的是第三种：**目的端接错路**（spec 的 commit 写进 diffuse 的 hist），
+ *        那个由上面那条 static_assert + 表本身的三元组形态堵。
  */
-export void appendRtgiNrdCommits(RgGraphDesc& desc) {
-	for (const auto& c : kRtgiNrdCommits)
-		desc.passes.push_back(RgPassDesc{
-			.name = std::string{c.passName}, .kind = RgPassKind::blit,
-			.outputs = {RgPassAttachment{.attachment = std::string{c.destination},
-				.usage = RgUsage::transferWrite}},
-			.inputs = {RgPassAttachment{.attachment = std::string{c.source},
-				.usage = RgUsage::transferRead}}});
+export void appendRtgiNrdCommits(RgGraphDesc& desc, bool splitTail) {
+	auto appendAll = [&](const auto& commits) {
+		for (const auto& c : commits)
+			desc.passes.push_back(RgPassDesc{
+				.name = std::string{c.passName}, .kind = RgPassKind::blit,
+				.outputs = {RgPassAttachment{.attachment = std::string{c.destination},
+					.usage = RgUsage::transferWrite}},
+				.inputs = {RgPassAttachment{.attachment = std::string{c.source},
+					.usage = RgUsage::transferRead}}});
+	};
+	appendAll(kRtgiNrdCommits);
+	if (splitTail)
+		appendAll(kRtgiNrdCommitsSpec);
 }
 
 }  // namespace RGL

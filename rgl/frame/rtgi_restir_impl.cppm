@@ -372,7 +372,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	outHitDist = hitAux.active;
 	hitDistSlot = hitAux.storage;
 
-	// ── P2a 分通道档：`rtgi_fixed_variance` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
+ 	// ── P2a 分通道档：`rtgi_fixed_variance` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
 	// 同一条契约的第二个实例（判据函数 = `rtgiFixedVarianceName`）。规格 = moment 档
 	// `ensureRtgiNrdMomentSlot`（与它顶掉的 `rtgi_fixed2` 同格式同缩放，第三个实例）。
 	// ⚠ 别名目标 = 门关档的**矩**落点，所以门判错的现场不是"少一张图"，而是同一份矩被盖两遍
@@ -382,6 +382,19 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiNrdMomentSlot);
 	splitTail = momentsAux.active;
 	momentsSlot = momentsAux.storage;
+
+	// ── P2b 分通道档：`rtgi_fixed_variance_spec` 的 storage 槽（resolve 的**第五条**输出）──
+	// 同一条契约的第三个实例（判据函数 = `rtgiFixedVarianceSpecName`，与上一条**同一个**折好的
+	// 合取 ⟹ push 位仍由上面的 `momentsAux.active` 单点决定，这里只领槽；两张图同生同死）。
+	// 🔴 两路**不共用一张**的理由不是省描述符：`var` 是组合出射 `O` 的方差，spec 那一路的交付
+	//    还要除 `F0`，共用 = spec 的 σ_l 被压低 1/F0 倍、不敢混邻居（阳性锚两格实测 1242/292，
+	//    读数 → `kRtgiFixedVarianceSpecName` 声明处）。
+	// ⚠ 门关档这张描述符**同样**别名到 `rtgi_fixed2` 的槽（与上一条同一个目标），所以它俩
+	//    在日志里都应当与 `fixed2 storage` 相等；`g_out4` 的写点在 shader 里与 `g_out3` **同一
+	//    个花括号门**，漏一层就是把纯方差盖进二阶矩（门关逐位锚当场红，实测过同型形态）。
+	const auto momentsSpecAux = ensureResolveAuxSlot(rtgiFixedVarianceSpecName(splitTail_),
+		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiNrdMomentSlot);
+	momentsSpecSlot = momentsSpecAux.storage;
 
 	// ── shader object ──
 	// 只映射 SPV 真声明的 7 条。⚠ 本 shader **没有** `sceneHeader`：它不重建世界点、不解法向
@@ -409,6 +422,9 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		// P2a：`g_out3`（binding 16）。同上一条：位置不承重、**在不在表里**承重；门关档别名到
 		// `g_out2` 的槽（占位不写入），见上面那段。
 		{"g_out3", HeapSlot{momentsSlot}},
+		// P2b：`g_out4`（binding 17）= **spec 路**的方差。与上一条同一条契约、同一条纪律
+		// （门关档别名到 `g_out2` 的槽、一次都不写；缺 mapping = 启动期 throw）。
+		{"g_out4", HeapSlot{momentsSpecSlot}},
 		{"g_variance", HeapSlot{resolveSampled[3]}},
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_tlas", HeapSlot{slots.tlas}},
@@ -436,7 +452,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			" O = BRDF·radiance·weightSum·vis（吃 **{}** 四张 sampled {} {} {} + meta {} → {}"
 			" storage {} / {} storage {}；二阶矩 = O·O + 候选样本方差【L 域，近似】；"
 			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {} 米刻度={}"
-			" / moments out={} slot {}）",
+			" / moments out={} slot {} / spec moments slot {}）",
 			halfExtent.width, halfExtent.height,
 			spatial ? "spatial" : "temporal",
 			resolveSampled[0], resolveSampled[1], resolveSampled[2], resolveSampled[3],
@@ -450,7 +466,12 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			outHitDist, hitDistSlot, denoise->value.hitdistMeterScale,
 			// 🔴 P2a 同一条读法：out=1 时 slot 必须是 `rtgi_fixed_variance` 自己的槽；out=0 时它是
 			// `rtgi_fixed2` 的槽（别名，永不写入）—— 与上面 `fixed2 storage` 那个数字**相等**才对。
-			splitTail, momentsSlot);
+			splitTail, momentsSlot,
+			// 🔴 P2b：spec 那张**不另报 out 位**——它与上面那枚共用同一个 push 位（两张图同生
+			//   同死，判点是同一个折好的合取）。要核对的是 slot 数字：门开时它必须**既不等于**
+			//   `moments slot`（两路各有自己的图）、**也不等于** `fixed2 storage`（否则图没申报、
+			//   正走别名）；门关时它必须等于 `fixed2 storage`。
+			momentsSpecSlot);
 		// 🔴 第 5 刀：NEE 项的现场证据单独一行（不塞进上面那条，那条已被判据当"输入接了谁"的
 		// 读数用）。它报的是**判定结果**而不是配置值 —— 门开而判据说无集中亮源时这里必须说 0，
 		// 否则"配了 sky_nee 而什么都没发生"与"配置没生效"在画面上长得一样。

@@ -430,7 +430,7 @@ split/demod（外部 NRD 走另一条路）。这三样 + 拆分解调就是"没
 |---|---|---|
 | P1 | 真 hit distance（**`restir_resolve` 写**米制、pack 归一化；`nrd_shape` 蕴含 `restir` ⟹ trace 不在图里） | **已实现、无消费者** |
 | P1.5 | 归一化按本景尺度标定：新键 `rtgi.denoise.hitdist_meter_scale`（出厂 0.01 = 本景"引擎单位/真实米"），两条消费路（pack `.w` / resolve `.a`）吃同一个活值 | **已实现、门禁全绿、门关与尾开锚逐位不变**；方斑结论见 §14.1 第 5 条 |
-| P2 | split/demod（`splitSpecular=1` 接给自研尾；代码已在，只差接线） | 待做 |
+| P2 | split/demod：P2a（两路 + 出口重建）+ P2b（逐路方差 + spec 跨帧历史） | **已落地**（门默认关） |
 | P3 | confidence / mvZ | 待做 |
 
 补齐后：如果自研尾接近 NRD ⟹ 问题原本在合同；如果接全了还不行 ⟹ 自研滤波器本身有问题。

@@ -237,7 +237,8 @@ size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string&
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 		rtgiNrdPackPassDesc(depthName, splitTail));
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail), /*specPath=*/false));
+		rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/false),
+			/*specPath=*/false));
 	for (const auto& stage : kRtgiAtrousStages)
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 			rtgiAtrousPassDesc(stage, depthName, m1Name, m2Name, lenName));
@@ -252,7 +253,8 @@ size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string&
 	if (splitTail) {
 		const auto spec = rtgiNrdSignalNames(/*specPath=*/true);
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-			rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail), /*specPath=*/true));
+			rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/true),
+				/*specPath=*/true));
 		for (const auto& stage : kRtgiAtrousStagesSpec)
 			desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 				rtgiAtrousPassDesc(stage, depthName, spec.accum, spec.accum2, spec.len));
@@ -389,7 +391,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 		// 两条之后，"commit 把 accum2 提交进 hist" 这种错位在类型上表达不出来（先例 =
 		// `kRestirCommits`），本处因此只留一个调用而不写两段字面量。
 		if (nrdTail && !nrdExternal)
-			appendRtgiNrdCommits(desc);
+			appendRtgiNrdCommits(desc, splitTail);
 		return;
 	}
 	desc.passes.push_back(RgPassDesc{
@@ -676,6 +678,98 @@ void insertRestirSpatialPass(RgGraphDesc& desc, size_t lightIdx, const std::stri
 }
 
 /**
+ * `restir_resolve`（第 3 段 final shading）的图声明：读 temporal/spatial 刚写的四张 + init 的
+ * 四张 + depth/normal，写既有的 `rtgi_fixed` / `rtgi_fixed2`，外加三条**按名可选**的输出边
+ * （`rtgi_hitdist` + 两路方差）。从 `insertRestirPasses` 里整块搬出（P2b，2026-11-18）。
+ *
+ * ## 为什么这是一条缝（判据 = 职责边界，不是"上面那个函数长了"）
+ *
+ *  ① **两件事**：`insertRestirPasses` 管的是**次序**（四条 pass 插在哪、`light` 被推后几格、
+ *     返回值 = 去噪尾基准），本函数管的是一条 pass **内部**读哪张写哪张。原判据 ⑨ 之所以要
+ *     钉"下标全序"，就是因为这两件事混在一处时，"给 resolve 多挂一条边"与"生产段多一条 pass"
+ *     会在同一个函数体里抢同一个 `lightIdx`。
+ *  ② **失效形态不同**：次序错的现场是 `light` 读到本帧没人写过的图（去噪整段落到 light 之后）；
+ *     本函数内错一条边的现场是"图边指 A 而描述符指 B"。前者响在图编译或画面整体，后者静默。
+ *  ③ 搬出后那个"本文件最脆的一行"（`desc.passes[lightIdx + (spatial ? 3 : 2)]`，原来抄了
+ *     **四**遍）**只剩一处**，且就在插入语句里；本函数体内不再有任何下标算术。
+ * 先例 = 同文件的 `rtgiAtrousPassDesc` / `insertRestirTemporalPass` / `insertRestirSpatialPass`
+ * ——一条 pass 一个函数是本模块既有的形态，本文件只是最后一条还写在外面的补齐。
+ *
+ * @param hitDistName / momentsName / momentsSpecName 三条**按名可选**输出（空串 = 本档不发这条
+ *        边）。🔴 三条共用同一个挂载循环：它们的契约逐字相同（名字由 `render_graph.cppm` 的
+ *        `rtgiHitDistName` / `rtgiFixedVarianceName` / `rtgiFixedVarianceSpecName` 决定，节点体
+ *        `ensureResolveAuxSlot` 吃**同一批返回值**决定领真槽还是别名），分三段写 = 同一个契约
+ *        三份字面量，加第四张时必然漏抄那个下标表达式。
+ */
+RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
+	std::string_view hitDistName, std::string_view momentsName,
+	std::string_view momentsSpecName) {
+	RgPassDesc pass{
+		.name = std::string{kRestirResolvePassName}, .kind = RgPassKind::compute,
+		.state = std::string{kRestirResolvePassName},
+		// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite）。
+		.compute = RgComputeDesc{
+			.workgroup = {8u, 8u, 1u},  // 与 restir_resolve.comp.slang 的 [numthreads(8,8,1)] 一致
+			.sizeFrom = std::string{kRtgiFixedName},
+		},
+		.outputs = {
+			RgPassAttachment{.attachment = std::string{kRtgiFixedName},
+				.usage = RgUsage::storageImageWrite},
+			RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
+				.usage = RgUsage::storageImageWrite}},
+		// 输入序 = barrier 发射序：depth（geometry 刚写）+ 四张 reservoir 面（下面按门追加）。
+		// 🔴 那四张的名字**只有一个主人** = `restirResolveImageNames(spatial)`：门开吃 spatial
+		//   的输出，门关吃 temporal 的四张。节点体 `RtgiRestirResolve` 吃**同一个函数**取同下标
+		//   的堆槽 —— 图边与描述符是两条独立的路，各写一份迟早漂（本仓实测过只改一边的静默错，
+		//   理由写在 `restirResolveImageNames` 上）。判据 = tests/test_render_graph.cppm 的
+		//   正反双向（读该读的四张 + **不读**另一批四张），两档门各测一遍。
+		// ⚠ 第 5 刀起本 pass **要读** gbuffer_normal：天空亮格的 NEE 项要 cosθ（门
+		//   `rtgi.sky_nee`）。🔴 这条边**不按门分叉** —— 节点体 `RtgiRestirResolve` 恒绑
+		//   g_normal/g_tlas/sceneHeader，图边也恒在。两边同进同退，否则就是本仓实测过的那条
+		//   "图边指 A 而描述符指 B"的静默错（那条注释就在下面两行之上，不重述）。
+		//   门关时的代价 = 一条 sampleRead barrier，而 gbuffer_normal 本来就被 à-trous 与
+		//   upsample 读，布局转换不额外发生。
+		// ⚠ 本 pass 仍**不读** init/temporal 之外的色附件：色度已在 reservoir.radiance 里。
+		.inputs = {
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
+				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead}}};
+	// 三条**按名可选**的输出边（`rtgi_hitdist` + 两路方差），空名 = 本档不发这条边。
+	// 🔴 三条同一条契约、一个落点：名字各自只准来自 `render_graph.cppm` 的那三个具名函数
+	//   （`rtgiHitDistName` / `rtgiFixedVarianceName` / `rtgiFixedVarianceSpecName`），节点体
+	//   `RtgiRestirResolve` 吃**同一批返回值**决定领真槽还是别名（两边各判一次门 = 本仓那条
+	//   "图边指 A 而描述符指 B"的静默错；写死字面量的形态实测过：门关档图编译报
+	//   `pass 'restir_resolve' references unknown attachment ''` —— 响亮，但它响在所有
+	//   `restir && !nrdShape` 的档，而那是合法形态）。
+	// 三条都由**同一次** resolve dispatch 写 ⟹ 不另开 pass：方差与距离都要在候选还在线上的时候
+	//   算（另开一条 pass 重建 = 第二个 `O` 的定义，而 à-trous 那侧只认 `var = max(0, m2 − m1²)`，
+	//   它分辨不出"另一种方差"）。
+	// 🔴 承重的从来是"这条边在不在"这**一件事**（节点体按变量名烘 mapping，位序不指错图）：
+	//   边在而描述符指向别名图 = 读者读到没写过的图；描述符是真图而边不在 = 写者与读者之间
+	//   没有 barrier。两种都静默。
+	for (const auto name : {hitDistName, momentsName, momentsSpecName})
+		if (!name.empty())
+			pass.outputs.push_back(
+				RgPassAttachment{.attachment = std::string{name},
+					.usage = RgUsage::storageImageWrite});
+	// 四张 reservoir 面按门追加（名单序，元数据在末，保持"最新写在末"的发射序）。
+	// 🔴 名字只有一个主人 = `restirResolveImageNames(spatial)`，节点体 `RtgiRestirResolve` 吃
+	//   **同一个函数**取同下标的堆槽（判据与"只改一边的静默错"实测记录见本文件那处调用与
+	//   `tests/test_render_graph.cppm` 的正反双向）。
+	for (const auto name : restirResolveImageNames(spatial))
+		pass.inputs.push_back(
+			RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::sampleRead});
+	// 标准 final MIS 的 initial sample reservoir：本帧 init 的四张。它们已在图里（init 写、
+	// temporal 读），这里只补 resolve 的读边；漏掉 = resolve 采样时布局未转换（VVL 响），
+	// 而节点体按名取槽、图边按名发射，两条路必须同名单。
+	for (const auto name : kRestirInitImageNames)
+		pass.inputs.push_back(
+			RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::sampleRead});
+	return pass;
+}
+
+/**
  * **实验臂**（门 `rtgi.restir`）的生产段：`restir_init` → `restir_temporal` → `restir_resolve`，
  * 三条 pass。
  *
@@ -694,16 +788,23 @@ void insertRestirSpatialPass(RgGraphDesc& desc, size_t lightIdx, const std::stri
  *        🔴 取值只准来自 `render_graph.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
  *        push 位 `outHitDist` 吃的是**同一个函数**：两边各判一次就是「图边指 A 而描述符指 B」
  *        （本仓那条静默错的成因，见本文件 `rtgiResolveImageNames` 那条注释）。
- * @param momentsName 分通道档（P2a）时的二阶矩附件名；空 = 不挂那条输出边。
+ * @param momentsName 分通道档（P2a）时 diffuse 那一路的方差附件名；空 = 不挂那条输出边。
  *        🔴 取值与别名判点**逐字同上一条**（唯一来源 = `rtgiFixedVarianceName(splitTailArm)`，
  *        节点体给 push 位 `splitTail` 与描述符走同一个返回值）。形状与 P1 那枚完全同型，
  *        因此**不**合并成一个参数：两枚的合取不同（那个只看尾，这个还要看 `!nrdExternal` 与
  *        新门），合并 = 把两条独立判据伪装成一条。
+ * @param momentsSpecName P2b（2026-11-18）：spec 那一路的方差附件名；空 = 不挂那条输出边。
+ *        🔴 与上一条**同一个折好的合取**决定在不在（`rtgiFixedVarianceSpecName(splitTailArm)`），
+ *        但名字是另一个常量 —— 两路各一张图的理由在 `kRtgiFixedVarianceSpecName` 声明处
+ *        （一句话：`var` 属于组合出射 `O`，而 spec 的交付除过 `F0`）。
+ *        ⚠ 刻意**不**改成"传一个 `std::span` 一张表"：三个入参**分开**写，是为了让"哪一路读哪张"
+ *        这条判据在**参数表**上就能读出来（挂载那三条边的循环体是同一份契约，见
+ *        `restirResolvePassDesc`；但那里只吃名字，判点仍在这三个入参上）。
  * @return 去噪段的插入基准下标 = 生产段最后一条之后（= lightIdx + 3）
  */
 size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
                           bool spatial, std::string_view hitDistName,
-                          std::string_view momentsName) {
+                          std::string_view momentsName, std::string_view momentsSpecName) {
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRestirInitPassName}, .kind = RgPassKind::compute,
 		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
@@ -765,74 +866,7 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
 	// 本帧还没人写过的 `rtgi_diffuse_full`（去噪尾整段落到 light 之后）。机器判据 =
 	// tests/test_render_graph.cppm 判据 ⑨（下标全序，含 `upsample < light`），两档门各跑一遍。
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + (spatial ? 3 : 2),
-		RgPassDesc{
-		.name = std::string{kRestirResolvePassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRestirResolvePassName},
-		// sizeFrom = 自己的一阶矩输出（precheck 只要求命中一条 storageImageWrite）。
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 restir_resolve.comp.slang 的 [numthreads(8,8,1)] 一致
-			.sizeFrom = std::string{kRtgiFixedName},
-		},
-		.outputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiFixedName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
-				.usage = RgUsage::storageImageWrite}},
-		// 输入序 = barrier 发射序：depth（geometry 刚写）+ 四张 reservoir 面（下面按门追加）。
-		// 🔴 那四张的名字**只有一个主人** = `restirResolveImageNames(spatial)`：门开吃 spatial
-		//   的输出，门关吃 temporal 的四张。节点体 `RtgiRestirResolve` 吃**同一个函数**取同下标
-		//   的堆槽 —— 图边与描述符是两条独立的路，各写一份迟早漂（本仓实测过只改一边的静默错，
-		//   理由写在 `restirResolveImageNames` 上）。判据 = tests/test_render_graph.cppm 的
-		//   正反双向（读该读的四张 + **不读**另一批四张），两档门各测一遍。
-		// ⚠ 第 5 刀起本 pass **要读** gbuffer_normal：天空亮格的 NEE 项要 cosθ（门
-		//   `rtgi.sky_nee`）。🔴 这条边**不按门分叉** —— 节点体 `RtgiRestirResolve` 恒绑
-		//   g_normal/g_tlas/sceneHeader，图边也恒在。两边同进同退，否则就是本仓实测过的那条
-		//   "图边指 A 而描述符指 B"的静默错（那条注释就在下面两行之上，不重述）。
-		//   门关时的代价 = 一条 sampleRead barrier，而 gbuffer_normal 本来就被 à-trous 与
-		//   upsample 读，布局转换不额外发生。
-		// ⚠ 本 pass 仍**不读** init/temporal 之外的色附件：色度已在 reservoir.radiance 里。
-		.inputs = {
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
-			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
-				.usage = RgUsage::sampleRead}}});
-	// P1（真 hitDist）：**尾在时**才多这一条输出边（`rtgi_hitdist` = 被选中样本的原始米制距离）。
-	// 🔴 空名 = 不发这条边，先例 = `rtgiAtrousPassDesc` 里 `lenName` 那两行：空串是"本档不写这张图"
-	//   的最小载体，节点体 `RtgiRestirResolve` 吃**同一个** `rtgiHitDistName()` 的返回值决定领真槽
-	//   还是把描述符别名到 `g_out`。两边各判一次门 = 本仓那条"图边指 A 而描述符指 B"的静默错。
-	//   （写死在字面量里的形态**实测过**：门关档图编译当场报 `pass 'restir_resolve' references
-	//   unknown attachment ''` —— 响亮，但它响在**所有** `restir && !nrdShape` 的档，那是一档合法形态。）
-	// 🔴 承重的仍是"尾在 ⟺ 这条边在"这**一件事**（节点体按变量名烘 mapping，位序不指错图）。
-	//   边在而描述符指向别名图 = pack 读到没写过的图；描述符是真图而边不在 = pack 与 resolve 之间
-	//   没有 barrier。两边都吃 `rtgiHitDistName` 同一个返回值才是同进同退。
-	if (!hitDistName.empty())
-		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].outputs.push_back(
-			RgPassAttachment{.attachment = std::string{hitDistName},
-				.usage = RgUsage::storageImageWrite});
-	// P2a（2026-11-18 分通道档）：**第四条**输出边 = 二阶矩的独立落点（`rtgi_fixed_variance`）。
-	// 逐字同上面那条（空名 = 不发边；先例注释就在那三行之上，不重述）。同一次 dispatch 写，
-	// **不另开 pass**：矩要在 `O` 还在线上的时候算（另开一条 pass 重建它 = 第二个 `O` 的定义，
-	// 而 à-trous 那侧只认 `var = max(0, m2 − m1²)`，它分辨不出"另一种 m2"）。
-	// ⚠ 本刀（第 1 步）这条边的**读者为零**（第 2 步才把 pack/temporal 的矩输入改指它）。
-	//   申报了不读 = 通常要响的"never used by any pass"警告；本档不是出厂档，且门默认关，
-	//   所以这条已知状态就近记在两处：`kRtgiFixedVarianceName` 声明处 + 计划文档
-	//   `docs/denoiser_replay_plan.md` §4「P2a 第 1 步」（第 2 步接上读者时一并改掉），不留悬空。
-	if (!momentsName.empty())
-		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].outputs.push_back(
-			RgPassAttachment{.attachment = std::string{momentsName},
-				.usage = RgUsage::storageImageWrite});
-	// 四张 reservoir 面按门追加（名单序，元数据在末，保持"最新写在末"的发射序）。
-	// 下标 = 上面刚插进去的那条 resolve（偏移与插入处同一个表达式，改一处必改两处 → 见那条
-	// 偏移注释；这里不重算偏移，直接取刚插入位置）。
-	for (const auto name : restirResolveImageNames(spatial))
-		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].inputs.push_back(
-			RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::sampleRead});
-	// 标准 final MIS 的 initial sample reservoir：本帧 init 的四张。它们已在图里（init 写、
-	// temporal 读），这里只补 resolve 的读边；漏掉 = resolve 采样时布局未转换（VVL 响），
-	// 而节点体按名取槽、图边按名发射，两条路必须同名单。
-	for (const auto name : kRestirInitImageNames)
-		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].inputs.push_back(
-			RgPassAttachment{.attachment = std::string{name}, .usage = RgUsage::sampleRead});
+		restirResolvePassDesc(depthName, spatial, hitDistName, momentsName, momentsSpecName));
 	// 🔴 返回值 = **去噪尾的插入基准**，必须等于「生产段条数」= light 此刻的下标
 	// （init + temporal [+ spatial] = 3 或 4）。判据不是"最后一条 pass 之后一格"那种直觉，
 	// 理由逐字同上那条偏移注释。机器判据 = 判据 ⑨。
@@ -943,7 +977,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
 		appendRtgiDenoiseTail(desc,
 			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
-				rtgiFixedVarianceName(splitTailArm)),
+				rtgiFixedVarianceName(splitTailArm), rtgiFixedVarianceSpecName(splitTailArm)),
 			depthName, /*restir=*/true, spatial, nrdShape, nrdExternal, splitTailArm);
 		return true;
 	}

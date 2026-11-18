@@ -252,27 +252,15 @@ public:
 	 *        🔴 **同一份 SPV、同一次 dispatch 形态**：两路的全部差别就是这张表领的槽不同，
 	 *        复制第二份 shader = 同一个滤波器两份数值定义（§4 接线要点）。`splitTail` 与
 	 *        `specPath` 是两件事：前者管**载荷解释**（方差 vs 二阶矩，两路同一个值），后者只管
-	 *        **名字**。
-	 * @param withHistory 本实例吃不吃跨帧历史。false ⟹ `push.historyValid` **恒** 0（四张历史
-	 *        描述符照样烘，SPV 无条件声明 binding 4/6/9/11，mapping 必须覆盖；靠门位保证一次
-	 *        都不读，手法逐字同上面 `splitTail` 那三枚的别名）。
-	 *        🔴 今天的取值 = `!specPath`（spec 那一路**只在门开时存在**，所以不必再与 `splitTail`
-	 *        合取；写 `splitTail && !specPath` 会把门关档的 diffuse 路也变成没历史 = 出厂逐位锚红）
-	 *        ⟹ **specular 那一路没有时域复用**，它只
-	 *        过 à-trous 的空间滤波（P2a 的最简形态：先量"滤波器里没有 albedo"这一列的收益，不
-	 *        先把历史/换代判据拆两份）。代价说清：spec 那一路的 `len` 恒 1 ⟹ à-trous 的
-	 *        σ_l 尺度 `1/√A` 取到最大 ⟹ 那一路**更敢糊**（少一帧的置信度就多信空间一点），
-	 *        这是这条最简形态的**已知数值后果**，不是 bug。
-	 *        ⚠ 为什么这里要两枚 bool 而不是把 `withHistory` 在函数体里按 `specPath` 推导：
-	 *        显式参数是为了让"spec 路没历史"这件事在**调用点**可见（装配层那侧写一次
-	 *        `withHistory = !specPath`），而将来给 spec 路加历史时，编译器会逼着两处一起改。
-	 *        🔴 两枚都**没有默认值**（本仓的门位一律显式传）：给门位留默认值 = 新增调用点时
-	 *        忘记传也能编过，而默认值猜错的那一档恰好是"多一条静默支线"那种最难查的形态。
+	 *        **名字**（六张 signal 图 + 四张历史图，两路各一份）。
+	 *        ⚠ P2b（2026-11-18）起本参数**同时**决定四张跨帧历史读哪一族
+	 *        （`render_graph.cppm::rtgiNrdHistNames(specPath)`）：P2a 那一档 spec 是"借用"
+	 *        diffuse 那四张的描述符而从不读它们，现在两条链各有自己的四张。
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, vk::Extent2D renderExtent,
 		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail,
-		bool specPath, bool withHistory);
+		bool specPath);
 
 	/**
 	 * 录一次 dispatch。
@@ -282,10 +270,11 @@ public:
 	 * 不动附件与槽号），只是同一条算式换吃一个数。换值的物理后果（历史长度下一帧被
 	 * `min(len+1, cap)` 自校正）→ `RtgiDenoiseTuning::slowHistory` 那条。
 	 *
-	 * 🔴 每帧读**三张**历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len`）的 generation
-	 * 判换代：**任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧
-	 * 历史不可用，push 里的 `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支
-	 * 同时把帧数记成 1，于是下一帧的累积从头开始）。首帧（frameIndex 0）同理。
+	 * 🔴 每帧读**四张**历史（本路那四张：`hist` / `hist2` / `hist_len` / `hist_fast`，名字来自
+	 *   成员 `histNames` = `rtgiNrdHistNames(specPath)`）的 generation 判换代：**任一枚**变了 =
+	 *   那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧历史不可用，push 里的
+	 *   `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支同时把帧数记成 1，
+	 *   于是下一帧的累积从头开始）。首帧（frameIndex 0）同理。
 	 * ⚠ **第一张的内容自递归那一刀（2026-11-15）起 = 上一帧 à-trous 第 0 轮的输出**，不再 = 上一帧
 	 *   的 `rtgi_nrd_accum`（理由与判据 → `rtgi_atrous.comp.slang` 文件头「递归历史」那节 +
 	 *   `docs/denoiser_mechanism_spec.md` §2）。本类**一个字没改**：三张历史的名单/格式/换代判据
@@ -366,20 +355,26 @@ private:
 	 */
 	bool splitTail = false;
 	/**
-	 * P2a 第 2 步：本实例是哪一路（true = specular）。它**只**决定领哪一批槽（名字全部经
-	 * `rtgiNrdSignalNames`），不参与任何数值判点 —— 两路共用同一份 SPV 与同一份 push 解释方式，
-	 * 所以这个 bool 不进 push。图侧 `rtgiNrdTemporalPassDesc` 的 `specPath` 吃的是**同一个值**。
+	 * P2a 第 2 步：本实例是哪一路（true = specular）。它决定领哪一批**图**（六张 signal 图经
+	 * `rtgiNrdSignalNames`、四张历史图经 `rtgiNrdHistNames`），不参与任何数值判点 —— 两路共用
+	 * 同一份 SPV 与同一份 push 解释方式，所以这个 bool 不进 push。图侧
+	 * `rtgiNrdTemporalPassDesc` 的 `specPath` 吃的是**同一个值**。
 	 * ⚠ 声明位置排在 `splitTail` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
 	 */
 	bool specPath = false;
 	/**
-	 * P2a 第 2 步：本实例吃不吃跨帧历史（false ⟹ `record` 把 push 位 `historyValid` **恒**置 0）。
-	 * 🔴 它与 `specPath` 同真同假（今天的取值 = `!specPath`，由装配层一次算好传两遍）：
-	 *    说"我有历史"而读到的是**另一路**的历史图 = 把 diffuse 的时域累积混进 specular 那一路
-	 *    （画面上是 specular 拖影，而换代判据照打、启动日志照打，一条断言都不红）。
-	 *    四张历史描述符因此**照烘**（SPV 无条件声明，mapping 必须覆盖），靠本位保证一次都不读。
+	 * 本实例那一路的**四张**跨帧历史名（P2b，2026-11-18；构造期由 `rtgiNrdHistNames(specPath)`
+	 * 一次定死，`record` 每帧读 generation 时吃的就是这份）。
+	 * 🔴 为什么存成员、而 `record` 里不直接写 `kRtgiNrdHistNames`：P2b 起两条链**各有**四张历史，
+	 *    读错一族 = spec 那一路的换代判据去比 diffuse 的图 ⟹ spec 的历史被重建那一帧它照旧认为
+	 *    "有历史"，而读到的内容是另一条链的（同一组 alpha 混两个来源）。这类"比错对象"不崩、
+	 *    不报错，正是本文件反复点名的形态，所以名字与 generation 必须同源同序。
+	 * ⚠ 下标与 `histGenerations` 同一个序（两侧都由那张表推出来，不各写一份顺序）。
+	 * ⚠ P2a 那一档这里存的是"借用"的 diffuse 四张而从不读它们（`withHistory` 恒 0）；
+	 *    那枚 bool 随 P2b 一起删掉了 —— 两条路现在**都**有历史，留一枚恒真的门位 =
+	 *    给一个不可达状态写静默语义。
 	 */
-	bool withHistory = true;
+	std::array<std::string_view, kRtgiNrdHistNames.size()> histNames{kRtgiNrdHistNames};
 	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

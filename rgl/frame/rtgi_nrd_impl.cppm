@@ -91,22 +91,73 @@ constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecs{{
 	{kRtgiNrdHistFastName, kRtgiSignalFormat}}};
 
 /**
- * 节点体侧 `kRtgiNrdHistSpecs` 的名字是否与图侧共用的 `kRtgiNrdHistNames` **同序**（数量由调用它
- * 那条 static_assert 先比，`&&` 短路 ⟹ 数量不同时不会越界读）。只用于编译期，不参与运行期。
+ * specular 那一路的**四张**历史规格（P2b，2026-11-18）：与上面那张**同序、逐张同格式**。
+ *
+ * 🔴 逐张同格式不是"顺手照抄"：读它们的仍是同一份 SPV、同一组 binding（4/7/9/11），而
+ *    格式失配的失效形态就是上面那段写的哪一种——两侧各按自己的规格建/查同一张图 ⟹
+ *    generation 每帧变 ⟹ 换代判据恒失效 ⟹ 那条链的时域累积静默关闭（画面照动、VVL 静默）。
+ *    两条链共用同一套判据，所以任何一条漂了都会以"那条链没有历史"的形态出现，读数上表现为
+ *    该链的火点极值压不下来 —— 本批验收正好要判这件事，格式对账因此不能只靠注释。
+ */
+constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecsSpec{{
+	{kRtgiNrdHistSpecName, kRtgiSignalFormat},
+	{kRtgiNrdHist2SpecName, kRtgiMomentFormat},
+	{kRtgiNrdHistLenSpecName, kRtgiSignalFormat},
+	{kRtgiNrdHistFastSpecName, kRtgiSignalFormat}}};
+
+/**
+ * 「本实例是哪一路」→「四张历史的 (名字, 格式)」的**唯一**映射点（P2b）。
+ *
+ * 与 `rtgiNrdSignalNames(bool)` 同一条纪律：图侧（temporal 的四条输入边、四条 commit 的目的端）
+ * 与节点体侧（四枚采样槽 + 四枚 generation）吃的是同一个决定，两侧各写一份 `specPath ? … : …`
+ * 迟早漂，而漂了的现场是换代判据比错对象（不响）。
+ */
+constexpr auto nrdHistSpecs(bool specPath) -> std::span<const NrdHistSpec> {
+	return specPath ? std::span<const NrdHistSpec>{kRtgiNrdHistSpecsSpec}
+	                : std::span<const NrdHistSpec>{kRtgiNrdHistSpecs};
+}
+
+/**
+ * 节点体侧某张规格表的**名字**是否与图侧那张历史名单**同序**（数量由调用它那条 static_assert
+ * 先比，`&&` 短路 ⟹ 数量不同时不会越界读）。只用于编译期，不参与运行期。
  *
  * 🔴 判据写成 constexpr 循环而不是 `[0]==…[1]==…[2]==…` 的逐条硬编码：第六刀把两张涨到三张，
  *    硬编码每加一张就要跟着改，而**忘了改**的那次断言仍然绿（它只是少比了一张）。
+ * 🔴 P2b 起**两条路各判一次**（本函数收两张表当参数）：只判 diffuse 那一对 = 新增的 spec 那
+ *    一族完全在判据之外，而它恰好是最容易漏登记、且漏了不响的那一半。
  */
-constexpr bool nrdHistSpecsMatchNames() {
-	for (size_t i = 0; i < kRtgiNrdHistSpecs.size(); ++i)
-		if (kRtgiNrdHistSpecs[i].name != kRtgiNrdHistNames[i])
+template <size_t kSpecs, size_t kNames>
+constexpr bool nrdHistSpecsMatchNames(const std::array<NrdHistSpec, kSpecs>& specs,
+	const std::array<std::string_view, kNames>& names) {
+	for (size_t i = 0; i < specs.size(); ++i)
+		if (specs[i].name != names[i])
 			return false;
 	return true;
 }
 
-static_assert(kRtgiNrdHistSpecs.size() == kRtgiNrdHistNames.size() && nrdHistSpecsMatchNames(),
+static_assert(kRtgiNrdHistSpecs.size() == kRtgiNrdHistNames.size()
+		&& nrdHistSpecsMatchNames(kRtgiNrdHistSpecs, kRtgiNrdHistNames),
 	"kRtgiNrdHistSpecs 的名字必须与 kRtgiNrdHistNames 同序同数（换代判据按那张表读 generation，"
 	"两边漂了就是把某一张历史的失效记到了另一张头上）");
+static_assert(kRtgiNrdHistSpecsSpec.size() == kRtgiNrdHistSpecNames.size()
+		&& nrdHistSpecsMatchNames(kRtgiNrdHistSpecsSpec, kRtgiNrdHistSpecNames),
+	"kRtgiNrdHistSpecsSpec 的名字必须与 kRtgiNrdHistSpecNames 同序同数（spec 那一路的四张历史，"
+	"与图侧附件表的四条 history 行同一份名单）");
+/** 两条路的规格表**逐张同格式**（同一份 SPV 跑两遍的前提；名字必须不同名）。 */
+constexpr bool nrdHistSpecsTwoPathsAligned() {
+	if (kRtgiNrdHistSpecs.size() != kRtgiNrdHistSpecsSpec.size())
+		return false;
+	for (size_t i = 0; i < kRtgiNrdHistSpecs.size(); ++i) {
+		if (kRtgiNrdHistSpecs[i].format != kRtgiNrdHistSpecsSpec[i].format)
+			return false;
+		if (kRtgiNrdHistSpecs[i].name == kRtgiNrdHistSpecsSpec[i].name)
+			return false;  // 同名 = 两条链互相覆盖同一张历史
+	}
+	return true;
+}
+static_assert(nrdHistSpecsTwoPathsAligned(),
+	"两条路的四张历史必须**逐张同格式**（同一个 SPV、同一组 binding）、且**逐张不同名**"
+	"（同名 = specular 的时域累积写进 diffuse 的存档）");
 
 /**
  * `RtgiNrdPack` 那两枚「只在分通道档存在」的 specular 路描述符（P2a 第 2 步）。
@@ -310,10 +361,9 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 
 RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, vk::Extent2D renderExtent,
-	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail, bool specPath,
-	bool withHistory)
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail, bool specPath)
 	: rtCache(rtCache), sceneData(sceneData), denoise(std::move(denoiseLive)),
-	  splitTail(splitTail), specPath(specPath), withHistory(withHistory) {
+	  splitTail(splitTail), specPath(specPath) {
 	// 🔴 **活值载体不许为空**（2026-11-17 热载这一刀）：本类每帧 `record()` 要解引用它，空指针的
 	// 现场是"第一帧录制期崩"——离真正的错误（装配层没把 ctx 里那份传下来）隔了一整段启动。
 	// 判点读的是**成员**（初始化列表里刚移进来的那份）。形参因此**改名** `denoiseLive`：
@@ -366,26 +416,27 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	// 已随格式改回消失 —— 保留 rgba16f 会让 L²（天空 L~400 ⟹ 1.6e5）超过 fp16 上限 65504。
 	// ⚠ 第六刀的第三条输出 `rtgi_nrd_len` **没有源图**（它是本 pass 自己算出来的整数计数），
 	//   所以"跟着源走"那条判据对它不适用，格式由量本身决定 = signal（见 `kRtgiNrdLenName`）。
-	// 🔴 P2a 第 2 步：本帧矩源**按名领**，名字只有一个来源 = `rtgiNrdMomentsName(splitTail)`
+	// 🔴 P2a 第 2 步：本帧矩源**按名领**，名字只有一个来源 = `rtgiNrdMomentsName(splitTail, specPath)`
 	//   （图侧那条输入边吃的是**同一个函数**的返回值；图边指一张、描述符指另一张 = 本仓那条
 	//   静默错，而且这次连数值口径一起错：把方差当二阶矩减下去，σ_l 会塌成 eps）。
 	//   门关档拿到的还是 `rtgi_fixed2`，且 `ensureRtgiNrdMomentSlot` 与
 	//   `ensureRtgiFixed2Slot` 在 rtslot 里是**同一个内部 ensure** 的两个薄壳（同格式同缩放）
 	//   ⟹ 本行对门关档不是"换成另一份规格"，而是同一个规格的第二个入口。
-	const auto momentsName = rtgiNrdMomentsName(splitTail);
+	//   P2b 起第三枚取值 = spec 路自己的 `rtgi_fixed_variance_spec`（两路**不再共用**一张方差图；
+	//   共用的代价 = spec 的 σ_l 少乘一个 1/F0，实测 1242/292 → `kRtgiFixedVarianceSpecName` 声明处）。
+	const auto momentsName = rtgiNrdMomentsName(splitTail, specPath);
 	auto momentsSlot = ensureRtgiNrdMomentSlot(rtCache, renderExtent, momentsName);
 	if (!momentsSlot)
 		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（temporal 的矩输入）：{}",
 			momentsName, momentsSlot.error().describe()));
 
-	// ── ③ **四**张跨帧历史（`rtgi_nrd_hist` / `rtgi_nrd_hist2` / `rtgi_nrd_hist_len` /
-	//   `rtgi_nrd_hist_fast`，最后一张是 M2）：采样槽 + 构造期 generation ──
+	// ── ③ **四**张跨帧历史（**按路**选族：diffuse = `rtgi_nrd_hist*`，spec = `rtgi_nrd_hist*_spec`）
+	//   ：采样槽 + 构造期 generation + 把名字留成成员 ──
 	// 🔴 规格走 `ensureRtgiHistoryTarget`（与对照臂 `rtgi_hist` / restir 那六张同一个函数）：
 	//   这里多给一个 storageImage=true 就是多一枚描述符，`checkSpec` 的项数对账当场报漂移
-	//   （写者是帧末 `rtgi_nrd_commit` / `commit2` / `commit_len` / `commit_fast` 四条 blit，
-	//   不是 compute）。
+	//   （写者是帧末 `rtgi_nrd_commit*` 那**八**条 blit 里属于本路的四条，不是 compute）。
 	// 🔴 四张的**格式分两档**（hist / hist_len / hist_fast = signal，hist2 = moment），配对住在文件
-	//   顶部的 `kRtgiNrdHistSpecs`——那里写清了「与图侧附件表漂了会怎样」（格式失配不报错，
+	//   顶部的 `nrdHistSpecs(specPath)`——那里写清了「与图侧附件表漂了会怎样」（格式失配不报错，
 	//   而是每帧重建 ⟹ generation 每帧变 ⟹ 换代判据恒失效 ⟹ 时域累积静默关闭）。
 	// 🔴 构造期记下的**四**枚 generation 是换代判据的**基准**：`record` 每帧读当前值与它们比，
 	//   **任一枚**变了 = 那张图被重建（resize 的 extent 漂移路径，⚠ 也包括上面那条格式失配），
@@ -393,15 +444,19 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	//   共用同一个 `if` 块（同一个 prevPx、同一组判据），任何一张新而其余旧 = 让 m1 / m2 / A_s /
 	//   A_f 来自不同帧 —— 正是本尾要消掉的那个病的反向版本。M2 那第四枚不是"顺手多记一个"：
 	//   快历史换代而慢历史不换新时，界会来自一块未定义内容的格子（`.a` 随机非零 ⟹ 被当成有历史）。
+	// 🔴 名字**同时留成成员**（`histNames`）：`record` 每帧要比的就是这四个，而不是全局那张
+	//   diffuse 名单 —— P2b 起两条链各有四张，读错一族 = 比错对象（不响）。
+	const auto histSpecs = nrdHistSpecs(specPath);
 	std::array<uint32_t, kRtgiNrdHistNames.size()> histSlots{};
-	for (size_t i = 0; i < kRtgiNrdHistSpecs.size(); ++i) {
-		auto target = ensureRtgiHistoryTarget(rtCache, kRtgiNrdHistSpecs[i].name, halfExtent,
-			nrdFormat(kRtgiNrdHistSpecs[i].format));
+	for (size_t i = 0; i < histSpecs.size(); ++i) {
+		auto target = ensureRtgiHistoryTarget(rtCache, histSpecs[i].name, halfExtent,
+			nrdFormat(histSpecs[i].format));
 		if (!target)
-			refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiNrdHistSpecs[i].name,
+			refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", histSpecs[i].name,
 				target.error().describe()));
 		histSlots[i] = target->sampled;
 		histGenerations[i] = target->generation;
+		histNames[i] = histSpecs[i].name;
 	}
 
 	// ── ④ **四**张输出：storage 槽给 g_out / g_out2 / g_outLen / g_outFast，采样槽给 à-trous 三轮
@@ -505,7 +560,10 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 			"`hot_reload: runtime.lua` 那一行（2026-11-17 起这三枚可不重启换档）。",
 			halfExtent.width, halfExtent.height, inSlots[0], inSlots[1], inSlots[2], inSlots[3],
 			momentsName, momentsSlot->sampled,
-			kRtgiNrdHistNames[0], kRtgiNrdHistNames[1], kRtgiNrdHistNames[2], kRtgiNrdHistNames[3],
+			// 🔴 P2b：四张历史的名字**按路打**（原来是常量 `kRtgiNrdHistNames` ⟹ spec 那一路的
+			//   启动行会说"我读 rtgi_nrd_hist"，而它读的是 `_spec` 那一族 —— 日志在此处就成了
+			//   第二份（错的）真相，与本文件上面那条"日志回声的是槽号而不是解释方式"同一个病）。
+			histNames[0], histNames[1], histNames[2], histNames[3],
 			histSlots[0], histSlots[1], histSlots[2], histSlots[3],
 			// 🔴 四张输出的**名字**也必须按档打（原来打的是 `kRtgiNrdTemporalOutputNames` 那枚常量
 			//   ⟹ specular 那一路的启动行会说"我写 rtgi_nrd_accum"，而槽号是另一张图的：正是本文件
@@ -531,11 +589,11 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 	//   A_s/A_f 混进同一个 alpha（A 大了 alpha 就小了 = 该重信本帧的地方反而更信历史 = 拖影）。
 	//   M2 之后这一条的分量还重了一层：`A_f` 与快历史 `.rgb` 同时是**界的来源**，界吃垃圾的时候
 	//   被钳的是整段慢历史。判据写成逐枚独立读数是为了"分叉了会响"，不信任"它们不会分叉"。
-	// ⚠ 循环体按 `kRtgiNrdHistNames` 长，所以新增一张历史**不需要**改这里（改的是构造期那张
-	//   `kRtgiNrdHistSpecs` + 上面 bindings 的两条）。
+	// ⚠ 循环体按 `histNames` 长（构造期由 `nrdHistSpecs(specPath)` 填的本路四张），所以新增一张
+	//   历史**不需要**改这里（改的是构造期那张规格表 + 上面 bindings 的两条）。
 	bool histSameImage = true;
-	for (size_t i = 0; i < kRtgiNrdHistNames.size(); ++i) {
-		const auto* rt = rtCache.find(std::string{kRtgiNrdHistNames[i]}.c_str());
+	for (size_t i = 0; i < histNames.size(); ++i) {
+		const auto* rt = rtCache.find(std::string{histNames[i]}.c_str());
 		const uint64_t generation = rt == nullptr ? 0u : rt->generation;
 		histSameImage = histSameImage && (generation == histGenerations[i]);
 		histGenerations[i] = generation;
@@ -564,14 +622,15 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 		// 🔴 三条必须**同时**在：少了 `cameraOk` 就是本刀修的病；少了 `histSameImage` 会在 resize
 		//   后把未定义内容当历史。机器判据 = `tests/test_restir_gi.cppm` 的「nrd 自研尾历史判据」
 		//   那条源树锚（删掉任一个操作数即红，实测）。
-		// 🔴 第四枚 `withHistory`（P2a 第 2 步）= "本实例**这一路**有没有历史"，不是"这一帧能不能用"：
-		//   specular 那一路今天没有 `_spec` 历史附件（四张历史描述符是 diffuse 路那四张的**借用**），
-		//   本位恒 0 ⟹ shader 一次都不读它们。把它写成恒真是本刀最坏的一种错：specular 会把
-		//   diffuse 的时域累积当成自己的上一帧混进来（画面上 = specular 拖影，而换代判据照打、
-		//   启动日志照打，没有任何一条既有断言会红）。
+		// 🔴 P2b（2026-11-18）：这里**不再有**第四枚 `withHistory`。P2a 那一档它是必需的（spec 那
+		//   一路没有 `_spec` 历史附件，四张历史描述符是从 diffuse 那四张**借**来的，必须有一位保证
+		//   shader 一次都不读）。现在两条链各有自己的四张 ⟹ 两路都该有历史 ⟹ 那枚 bool 恒真，
+		//   留着 = 给一个不可达状态写静默语义（本仓对"多一档不可能的开关"的一贯处置：删）。
+		//   "本路读的是哪四张"从此由 `histNames` 承重（构造期由 `nrdHistSpecs(specPath)` 定死），
+		//   不再由 push 位承重 —— 换错一族仍然会让两条链互混历史，而那条判据在绑定表与 static_assert。
 		// ⚠ 与 restir 那边不同，本枚 push 里**没有** frameIndex：temporal 的 shader 里没有随机数、
 		//   没有邻域起点，帧号不进任何数值路径（它只在这里当一次"是不是第 0 帧"）。
-		.historyValid = (withHistory && frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
+		.historyValid = (frameIndex > 0u && histSameImage && cameraOk) ? 1u : 0u,
 		// ── 三条**数值**字段：逐字抄自**活值**（`rtgi.denoise`，两帧之间可被热载改掉）──
 		// 🔴 用**指定初始化**（`.slowHistory = …`）而不是位置聚合：债-118 记着「调用点用位置聚合
 		//   初始化时生成物重新失去保护」，而本枚 push 的 @12/@16/@20 三格**同型相邻**（全是 float），
@@ -670,8 +729,8 @@ RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 			" → nrd_diffuse storage slot {}；出口档={} —— 0 是逐字节拷贝四格全带，1 是"
 			"「两路 demod 按块左上材质重建出射」，两档的判据不同：前者判逐位，后者判"
 			"mean_luma 与材质边缘；⚠ 分通道档的 specular 走的是 `rtgi_diffuse_spec`（本路"
-			"à-trous 末轮输出）但**没有跨帧历史**（temporal 那次 historyValid 恒 0），所以它"
-			"只能判口径，不能判 specular 的去噪质量）",
+			"à-trous 末轮输出）——P2b 起那一路**有自己的四张历史**（见 temporal 那两行启动日志"
+			"里各自的 `rtgi_nrd_hist*_spec`），所以 specular 的去噪质量在本档**可以**判）",
 			halfExtent.width, halfExtent.height, diffuseSlot->sampled, specularSlot->sampled,
 			splitTail ? albedoSlot : diffuseSlot->sampled,
 			splitTail ? metalroughSlot : diffuseSlot->sampled, outTarget->storage,

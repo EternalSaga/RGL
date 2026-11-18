@@ -228,6 +228,7 @@
         {"binding": 14, "param": "g_initialMeta", "access": "read"},
         {"binding": 15, "param": "g_outHitDist", "access": "readWrite"},
         {"binding": 16, "param": "g_out3", "access": "readWrite"},
+        {"binding": 17, "param": "g_out4", "access": "readWrite"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
         {"binding": 27, "param": "sceneIrradiance", "access": "none"},
         {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},

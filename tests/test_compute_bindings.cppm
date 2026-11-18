@@ -762,9 +762,9 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 25);   // 17 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist + P2a 的矩）
-	                           // + 7 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
+	REQUIRE(b.size() == 26);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	                           // + P2a/P2b 的两张方差）+ 7 条 scene* ConstantBuffer + rtgiParams
+	const std::array<std::pair<std::string_view, uint32_t>, 19> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -779,10 +779,14 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		// `rtgi_fixed` 的槽，靠 push 位 `outHitDist` 保证一次都不写）。这条存在的理由 = 它是
 		// "resolve 是 hitDist 的写者"这件事在 shader 侧的唯一声明面（图侧那条边另有测试钉）。
 		{"g_outHitDist", 15},
-		// P2a（分通道档）：第四条输出 = 搬出 `g_out2` 的二阶矩。**同上一条完全同形**（无条件声明
+		// P2a（分通道档）：第四条输出 = 搬出 `g_out2` 的矩。**同上一条完全同形**（无条件声明
 		// + 门关档别名到 `rtgi_fixed2` 的槽 + 靠 push 位 `splitTail` 一次都不写），所以这里也
 		// **不**按门分叉：SPV 恒声明，mapping 恒覆盖。
 		{"g_out3", 16},
+		// P2b（逐路方差）：第五条输出 = **spec 那一路**的方差。与 16 同形同门（同一个 push 位），
+		// 差别只在载荷是 `varO·(specularDemod/O)²` 而不是 `varO·(diffuseO/O)²`。两枚分开声明的
+		// 理由（为什么不打成一格的两个通道）→ `kRtgiFixedVarianceSpecName` 声明处。
+		{"g_out4", 17},
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);

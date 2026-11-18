@@ -257,12 +257,16 @@ struct RtgiNrdTemporalPush
     float slowHistory;   // 慢历史帧数帽 `A_s`（配置 `rtgi.denoise.slow_history`，出厂 12.0）
     float fastHistory;   // 快历史帧数帽 `A_f`（配置 `rtgi.denoise.fast_history`，出厂 6.0）
     float clipGamma;     // clamp-to-fast 的宽窄档 γ（配置 `rtgi.denoise.clip_gamma`，出厂 2.0）
-    /// P2a（门 `rtgi.nrd_split_tail`）：1 = **本档 `g_moments` 装的是纯方差**（`var·weightSum²`），
-    /// 二阶矩要在这里现拼 `m2 = m1² + var`；0 = `g_moments` 已是二阶矩（门关档的 `rtgi_fixed2`），
-    /// 本位**不参与任何算式**（那一条 `else` 与本步之前逐字同）。
-    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（图侧那条输入边与节点体
-    ///   领哪枚槽都吃它的返回值）。**读哪张图**与**怎么解释它**必须是同一个决定：只改一侧的现场是
-    ///   "图边指方差图、算式按二阶矩减"（σ_l 直接失真，而画面照动、VVL 照静默）。
+    /// P2a（门 `rtgi.nrd_split_tail`）：1 = **本档 `g_moments` 装的是纯方差**，二阶矩要在这里现拼
+    /// `m2 = m1² + var`；0 = `g_moments` 已是二阶矩（门关档的 `rtgi_fixed2`），本位**不参与任何
+    /// 算式**（那一条 `else` 与本步之前逐字同）。
+    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiNrdMomentsName(splitTail, specPath)`（图侧那条输入边
+    ///   与节点体领哪枚槽都吃它的返回值）。**读哪张图**与**怎么解释它**必须是同一个决定：只改一侧
+    ///   的现场是"图边指方差图、算式按二阶矩减"（σ_l 直接失真，而画面照动、VVL 照静默）。
+    /// 🔴 P2b 起本位对**两条路同值**，而两路吃的**不是同一张图**（diffuse = `rtgi_fixed_variance`
+    ///   / spec = `rtgi_fixed_variance_spec`，两路都是"本路交付域的纯方差"）⟹ 本位只解释载荷，
+    ///   不解释路径；路径由**接的附件名**决定，shader 里没有、也不该有第二枚路径旗标
+    ///   （有一份 = 两路的解释可以分叉，而它们用的是同一个 SPV）。
     /// 追加在**末尾**：前六格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     uint  splitTail;
 };
@@ -275,7 +279,8 @@ struct RtgiNrdTemporalPush
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
 // ── 第三刀新增：二阶矩那一条（6/7/8 与 0/4/5 一一对应，走同一条 if）──
 [[vk::binding(6, 0)]] Texture2D<float4> g_moments;    // 门关 = `rtgi_fixed2`（.rgb = O²+var）；
-                                                        // 分通道档 = `rtgi_fixed_variance`（.rgb = **var**）
+    // 分通道档 = **本路**的方差图（.rgb = 本路交付域的 var）：diffuse 路 = `rtgi_fixed_variance`、
+    // spec 路 = `rtgi_fixed_variance_spec`（P2b 起两路各一张，选哪张 = `rtgiNrdMomentsName`）
 [[vk::binding(7, 0)]] Texture2D<float4> g_history2;   // 上一帧的 g_out2
 [[vk::binding(8, 0)]] RWTexture2D<float4> g_out2;     // rtgi_nrd_accum2
 // ── 第六刀新增：逐像素 history length 那一条（9/10 与 4/5 走同一条 if，见文件头绑定面那节）──

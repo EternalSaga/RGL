@@ -725,6 +725,18 @@ export inline constexpr size_t kRtgiNrdRecursionRound = 0u;
 export inline constexpr std::string_view rtgiNrdRecursionOutName() {
 	return kRtgiAtrousStages[kRtgiNrdRecursionRound].outName;
 }
+/**
+ * **spec 那一路**的递归轮输出名（P2b 第 2 步：spec 的历史提交要吃自己那一路的第 0 轮输出）。
+ *
+ * 🔴 轮次**必须**与 diffuse 那一路同一个值（都取 `kRtgiNrdRecursionRound`，两表逐轮同 step 已由
+ *    `rtgiAtrousSpecTablesWellFormed` 那条 static_assert 钉住）：两路走同一个 SPV，一路取第 0 轮、
+ *    另一路取第 1 轮 = 两条链的颜色历史来自不同强度的滤波，而画面照动。
+ * ⚠ 与上面那条刻意分成两个函数、不写成带默认值的参数：源树锚点比的是**函数体字面量**，
+ *    合并会让 diffuse 那条锚跟着改形（而那条锚是既有的回归网）。
+ */
+export inline constexpr std::string_view rtgiNrdRecursionOutSpecName() {
+	return kRtgiAtrousStagesSpec[kRtgiNrdRecursionRound].outName;
+}
 
 /**
  * à-trous 的 `g_len`（σ_l 亮度项的**逐像素历史长度**输入，2026-11-16 本刀）读哪张图；
@@ -812,22 +824,66 @@ export constexpr auto rtgiFixedVarianceName(bool splitTail) -> std::string_view 
 }
 
 /**
- * temporal 的 `g_moments` 输入**读哪张图**（P2a 第 2 步）——一个决定，两半共用。
+ * spec 那一路的方差附件 `rtgi_fixed_variance_spec` 的**存在判据**（P2b，2026-11-18）。
  *
- * 🔴 门关档 = `rtgi_fixed2`（本帧的二阶矩 `O² + var·weightSum²`，与 `m1 = O` 同域）；
- *   分通道档 = `rtgi_fixed_variance`（**纯方差**，因为那一档的 `m1` 换成了 demod 信号，
- *   `var = max(0, m2 − m1²)` 只能在消费侧现拼 `m2 = m1² + var`）。两侧各自的现场：
+ * 🔴 与上一条**同一个入参、同一个折好的合取**（`restir && nrdShape && !nrdExternal &&
+ *   nrd_split_tail`），刻意**不新开一枚配置位**：两张方差图的"在不在"是同一个决定的两半
+ *   —— 少一张的现场是那条 à-trous 输入链断掉（本仓的白墙），多一张的现场是门关档逐位锚红。
+ *   判点分家 = 允许两者单独漂，那正是这两种现场共同的前提。
+ * 空串时同样三件事不发生：不申报附件、resolve 不挂那条输出边、节点体把 `g_out4` **别名**到
+ *   `rtgi_fixed2` 的 storage 槽并保证一次都不写（SPV 无条件声明 binding 17）。
+ */
+export constexpr auto rtgiFixedVarianceSpecName(bool splitTail) -> std::string_view {
+	if (!splitTail)
+		return {};
+	return kRtgiFixedVarianceSpecName;
+}
+
+/**
+ * temporal 的 `g_moments` 输入**读哪张图**（P2a 第 2 步建、P2b 起按路）——一个决定，三处共用。
+ *
+ * 🔴 三个取值：
+ *   - 门关档（两路都问这个）= `rtgi_fixed2`：本帧的二阶矩 `O² + var·weightSum²`，与 `m1 = O` 同域；
+ *   - 分通道档 diffuse 路 = `rtgi_fixed_variance`：**diffuse 交付域**的方差；
+ *   - 分通道档 spec 路 = `rtgi_fixed_variance_spec`：**spec 交付域**的方差。
+ *   后两个是**纯方差**（不是二阶矩），因为那一档的 `m1` 换成了 demod 信号，`var = max(0, m2 − m1²)`
+ *   只能在消费侧现拼 `m2 = m1² + var`。三侧各自的现场：
  *   - 图侧：本函数的返回值就是那条输入边的附件名（`rtgiNrdTemporalPassDesc`）；
  *   - 节点体：同一个返回值决定领哪枚采样槽；
  *   - shader：`push.splitTail` 决定"按方差拼"还是"直接当 m2"。
  *   三者不同源 = 本仓那条"图边指 A 而描述符指 B"的静默错，而且这次连数值口径都一起错
  *   （把方差当二阶矩减 = σ_l 塌成 eps，画面糊成一片而一条断言都不红）。
- * ⚠ 与上面 `rtgiFixedVarianceName` 的区别只在"空串时给谁"：那张附件**不存在**的档，
+ * 🔴 P2b 起**两路不再共用一张**：P2a 的"共享 variance"是近似（`var` 属于组合出射 `O`，而 spec
+ *   的交付要再除 `F0`），实测的代价 = 阳性锚两格 spec 极值 1242 / 292。换算式 →
+ *   `restir_resolve.comp.slang` 那对写点；名字的两处登记 = 上面两条 `rtgiFixedVariance*Name`。
+ * ⚠ 与上面两条 `rtgiFixedVariance*Name` 的区别只在"空串时给谁"：那两张附件**不存在**的档，
  *   这条输入边仍然要在（temporal 恒读一张矩源），所以这里回落到 `rtgi_fixed2`。
  */
-export constexpr std::string_view rtgiNrdMomentsName(bool splitTail) {
-	const auto varianceName = rtgiFixedVarianceName(splitTail);
+export constexpr std::string_view rtgiNrdMomentsName(bool splitTail, bool specPath) {
+	const auto varianceName = specPath ? rtgiFixedVarianceSpecName(splitTail)
+	                                   : rtgiFixedVarianceName(splitTail);
 	return varianceName.empty() ? kRtgiFixed2Name : varianceName;
+}
+
+/**
+ * 一条 signal 路**读哪四张跨帧历史**（P2b，2026-11-18）：按路选表，唯一实现点。
+ *
+ * ## 为什么这是一条缝（判据 = "一个决定、六个消费点"）
+ *
+ * 与 `rtgiNrdSignalNames(bool specPath)` 同一条理由：这四张被图侧（temporal 的四条输入边、
+ * 四条 commit 的目的端）与节点体侧（四枚采样槽、四枚 generation）**共用**，两路各抄一份
+ * 字面量 = 十六处可以互相判得不一样，而这类错法的现场是"换代判据去比另一条链的 generation"
+ * ——不崩、不报错，只是那条链的历史静默失效。
+ *
+ * 🔴 顺序**必须**与两张 contracts 表逐字对齐（`kRtgiNrdHistNames` / `kRtgiNrdHistSpecNames`）：
+ *    下标承重（节点体 `histGenerations[i]` 与 `kRtgiNrdHistSpecs[i]` 按同一个 i 走）。判据 =
+ *    `rtgi_nrd_impl.cppm` 那条「同序同数」的 static_assert + `:decorate_rtgi_nrd` 那条按名逐个比。
+ * ⚠ `specPath = true` 的四张只在分通道档存在（门关/外部三档根本不在图里），而本函数**不判门**：
+ *    `specPath` 只回答"哪一路"，与 `rtgiNrdSignalNames` 同一条纪律（门的合取住在折点）。
+ */
+export constexpr auto rtgiNrdHistNames(bool specPath) -> std::span<const std::string_view> {
+	return specPath ? std::span<const std::string_view>{kRtgiNrdHistSpecNames}
+	                : std::span<const std::string_view>{kRtgiNrdHistNames};
 }
 
 /**

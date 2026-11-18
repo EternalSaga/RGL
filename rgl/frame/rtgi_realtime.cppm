@@ -479,9 +479,10 @@ public:
 	 *        🔴 **step / workgroup / guides（depth+normal）/ σ_l 尺度档 / copyOnly 一律不变**：
 	 *        两路共用同一份 SPV 与同一个核形状，这是"两路对撞"能归因到**信号**而不是归因到
 	 *        滤波器的前提（复制第二份 shader 或给 spec 路单开一档 step = 同一批读数里掺两件事）。
-	 *        ⚠ 两路的差异里只有一处进数值：spec 那一路的 `len` 恒 1（它的 temporal 没有历史），
-	 *        于是 σ_l 的 `1/√A` 尺度取到最大 = 那一路更敢糊。后果写在 `RtgiNrdTemporal` 的
-	 *        `withHistory` 参数注释里，不在这里重复。
+	 *        ⚠ 两路的差异里**没有**一处进数值（P2b，2026-11-18 起）：P2a 那一档 spec 那一路的
+	 *        `len` 恒 1（它的 temporal 没有历史），σ_l 的 `1/√A` 尺度因此取到最大 = 那一路更敢糊；
+	 *        现在两条链各有四张跨帧历史 ⟹ 同一个 texel 在两路里的 `A` 同分布。残留的不对称
+	 *        只剩**信号本身**（spec 是 demod 后除过 F0 的量，方差也按各自的域算）。
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
