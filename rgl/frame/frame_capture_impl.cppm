@@ -79,8 +79,31 @@ void issueCopyImageToBuffer(vk::raii::CommandBuffer& cmd, VkImage image, uint32_
 		buffer, 1, &region);
 }
 
-/** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
-consteval bool rawAttachmentNamesBound() {
+/**
+ * 按名在 G-buffer 契约表里取那一行的**格式串**（表里没有这个名字 = 返回空）。
+ *
+ * 为什么要有它：G-buffer 通道的**名字**有独立常量（`kGBufferAlbedoName` 等，图侧装饰器就吃它们），
+ * 但**格式只存在于 `kGBufferAttachments` 这张表里**（表本身是单一真相源，`RgGBufferDesc::format`）。
+ * 所以白名单那两枚的格式对账只能按名去表里取行 —— 表里没这一行 = 取到空 = 判死，
+ * 而表序变化不影响（不按下标取）。
+ */
+consteval std::string_view gbufferFormatOf(std::string_view name) {
+	for (const auto& gb : kGBufferAttachments)
+		if (gb.name == name)
+			return gb.format;
+	return {};
+}
+
+// ── 编译期对账拆成四道，一道钉一份名单的一类事实 ──────────────────────────────────────────
+//
+// 拆的判据 = **名单不同 + 事实种类不同**（不是"函数太长"）：回读通路上一共三份名单
+// （固定三项 / DDGI 条件追加项 / debug 白名单），而白名单自己还要对两类事实（名字同源、
+// 格式被容器认识）。原来挤在一个函数里，加一枚白名单成员就得往中间插一段，
+// 认知复杂度到 22（红线 15）；拆开之后每道只回答一个问题，红的时候也直接点名是哪份名单漂了。
+// 四道由 `rawAttachmentNamesBound()` 合取，`static_assert` 仍是**一条**（消费方口径不变）。
+
+/** ① 固定三项：`ao` + G-buffer 的 position / normal（前三项下标是消费方的顺序契约）。 */
+consteval bool fixedAttachmentsBound() {
 	if (kRawReadbackAttachments[0] != kAoName)
 		return false;
 	bool position = false;
@@ -91,38 +114,89 @@ consteval bool rawAttachmentNamesBound() {
 		if (gb.format == "rg16_snorm" && gb.name == kRawReadbackAttachments[2])
 			normal = true;
 	}
-	if (!position || !normal)
-		return false;
-	// 🔴 **条件追加第四项的绑定**（债-74 收口）。`raw_image` 归 rlbase、`kDdgiIrradianceName`
-	//   住 rlscene，依赖只向下 ⟹ rlbase 里那份字面量**没法靠 import 对账**，只能做在
-	//   rlframe 这一层（本文件两个模块都 import 得到）。绑两条：名字 == 图里的附件名，
-	//   且它的格式串正是容器认识的那个（`rawBytesPerPixel` 里 `rgba16_sfloat → 8u`）。
-	//   任一处改名/换格式 = 编译不过，而不是静默落一份解不出来的 .bin。
+	return position && normal;
+}
+
+/**
+ * ② 条件追加第四项（债-74 收口）。`raw_image` 归 rlbase、`kDdgiIrradianceName` 住 rlscene，
+ * 依赖只向下 ⟹ rlbase 里那份字面量**没法靠 import 对账**，只能做在 rlframe 这一层
+ * （本文件两个模块都 import 得到）。绑两条：名字 == 图里的附件名，且它的格式串正是容器
+ * 认识的那个（`rawImageFormatBytes` 里 `rgba16_sfloat → 8u`）。任一处改名/换格式 = 编译不过，
+ * 而不是静默落一份解不出来的 .bin。
+ */
+consteval bool ddgiCandidateBound() {
 	if (kRawReadbackDdgiAttachment != kDdgiIrradianceName)
 		return false;
-	if (kDdgiIrradianceFormat != "rgba16_sfloat")
-		return false;
-	// 🔴 **debug 白名单八枚的绑定**（P0 读回通路，docs/denoiser_completion_plan.md §2）：白名单住
-	//   rlbase（本模块的名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的
-	//   `kRtgi*Name`。逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
-	//   顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
-	//   ⚠ 最后一枚 `kRtgiSignalName` 是**对照臂独有**的附件（ReSTIR 臂不申报它）——绑的是"名字与
-	//   图侧常量同出一源"，不代表它在每条臂的编译图里都存在（存在性归运行期的回读层判，404 出声）。
-	constexpr std::array<std::string_view, 8> graphNames{
+	return kDdgiIrradianceFormat == "rgba16_sfloat";
+}
+
+/**
+ * ③ debug 白名单十四枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行，
+ * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5）。白名单住
+ * rlbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
+ * 逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
+ * 顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
+ * ⚠ `kRtgiSignalName` 是**对照臂独有**的附件（ReSTIR 臂不申报它）——绑的是"名字与图侧常量
+ *   同出一源"，不代表它在每条臂的编译图里都存在（存在性归运行期的回读层判，404 出声）。
+ */
+consteval bool debugWhitelistNamesBound() {
+	constexpr std::array<std::string_view, kRawReadbackOptionalAttachments.size()> graphNames{
 		kRtgiFixedName, kRtgiFixed2Name, kRtgiNrdRadianceName, kRtgiNrdAccumName,
-		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName, kRtgiHitDistName};
+		kRtgiDiffuseName, kRtgiDiffuseFullName, kRtgiSignalName, kRtgiHitDistName,
+		// ── P4 驱动量预飞行（第九~十四枚）──
+		// G-buffer 两枚走 `kGBufferAlbedoName` / `kGBufferMetalRoughName`（rlbase 的独立名字常量，
+		// 图侧装饰器申报附件时吃的就是它们，见 `render_graph_decorate_rtgi_nrd.cppm`），**不是**
+		// 拿白名单自身占位——那样等于两边各抄一遍字面量互比（改名时一起改、判据照样绿）。
+		// 格式那一半在第 ④ 道，由 `gbufferFormatOf()` 去契约表里按名取行。
+		kGBufferMetalRoughName, kGBufferAlbedoName,
+		kRtgiDiffuseSpecName, kRtgiNrdGuides0Name, kRtgiNrdLenName, kRtgiNrdLenSpecName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
-		if (kRawReadbackOptionalAttachments[i] != graphNames[i])
+		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
 	return true;
+}
+
+/**
+ * ④ 白名单**新增六枚**的格式对账（P4 这一刀加的）。名字对账全绿而容器不认这格式的附件，
+ * 会一路走到落盘 `encodeRawImage` 才抛 —— 那是"跑到第 N 帧才知道采不了"的形态，编译期能堵
+ * 就必须在编译期堵。六枚分两种真相源：G-buffer 两枚的格式只在 `kGBufferAttachments` 表里
+ * （表里没有这一行 = `gbufferFormatOf` 给空 = 直接判死），半分辨率那四枚共用
+ * `kRtgiSignalFormat`（与图侧申报附件时用的是同一个常量）。
+ * ⚠ 顺带把 P4 分析脚本吃的**通道语义**钉成机器判据：`gbuffer_metalrough` 必须是
+ *   `rgba8_unorm`（`.r/.g` 除以 255 = 线性 metallic/roughness）、`gbuffer_albedo` 必须是
+ *   `rgba8_srgb`（显示编码，解成线性要 sRGB 解码）。哪天有人把 albedo 换成 unorm，
+ *   脚本那边"除以 255 当线性量"就成了系统性偏暗，而这里当场红。
+ */
+consteval bool debugWhitelistFormatsBound() {
+	const std::string_view metalroughFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[8]);
+	const std::string_view albedoFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[9]);
+	if (metalroughFormat != "rgba8_unorm" || albedoFormat != "rgba8_srgb")
+		return false;
+	// 8-bit RGBA 两枚各 4B；signal 档四枚各 8B。`rawImageFormatBytes` 是容器格式表的**导出**
+	// 读数口（`detail::rawBytesPerPixel` 没导出，也不该为这条断言开导出面）：未知格式返回 0，
+	// 与本文件上面 `captureBpp` 那条"不猜 bpp"同源。
+	if (rawImageFormatBytes(metalroughFormat) != 4u || rawImageFormatBytes(albedoFormat) != 4u)
+		return false;
+	if (kRtgiSignalFormat != "rgba16_sfloat" || rawImageFormatBytes(kRtgiSignalFormat) != 8u)
+		return false;
+	return true;
+}
+
+/** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
+consteval bool rawAttachmentNamesBound() {
+	return fixedAttachmentsBound() && ddgiCandidateBound()
+		&& debugWhitelistNamesBound() && debugWhitelistFormatsBound();
 }
 
 }  // namespace
 
 static_assert(rawAttachmentNamesBound(),
 	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定，"
-	"且 kRawReadbackDdgiAttachment 必须与 kDdgiIrradianceName / kDdgiIrradianceFormat 绑定"
-	"（改任一处的名字或格式 = 编译不过，而不是留下会漂的第二份名单）");
+	"kRawReadbackDdgiAttachment 必须与 kDdgiIrradianceName / kDdgiIrradianceFormat 绑定，"
+	"而 kRawReadbackOptionalAttachments 的每一枚都必须能在图侧常量（kRtgi*Name）或"
+	"kGBufferAttachments 表里找到同一行、且它声明的格式被容器认识"
+	"（改任一处的名字或格式 = 编译不过，而不是留下会漂的第二份名单，"
+	"也不是留到落盘那一步才抛『容器不认这格式』）");
 
 std::vector<uint64_t> rawSliceOffsets(std::span<const uint64_t> sizes, uint64_t align) {
 	if (align == 0)

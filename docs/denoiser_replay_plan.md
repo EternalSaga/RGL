@@ -449,10 +449,54 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
 
 ### 8.7 本批留下的两处工具缺口
 
-1. **逐像素的 hitDist 归一化对账做不了**：`smc` 吃 roughness，而 `metalrough` 不在读回白名单里。
-   补法与 `rtgi_hitdist` 同一条路（追加白名单 + 数据观察档映射已经自动生效）。
+1. ~~**逐像素的 hitDist 归一化对账做不了**：`smc` 吃 roughness，而 `metalrough` 不在读回白名单里。~~
+   **已关闭**（2026-11-18 P4 预飞行）：`gbuffer_metalrough` / `gbuffer_albedo` 与 `_spec` 那三枚
+   一起进了白名单（枚数不抄，唯一名单 = `rgl/base/raw_image.cppm` 那个数组）。
+   ⚠ 8-bit 的 G-buffer 两枚**不能**走原来那档 log2 拉伸（`v` 已经是量化到 [0,1] 的字节），
+   PNG 映射因此改成三档、由 `raw_image::rawReadbackPngMapping` 显式声明 —— 第一版把"白名单外"
+   当成"落到数据档"，固定三项里的 `ao`（`r8_unorm`）当场被送进数据观察档，实机 `/readback` 500
+   （留档 `/home/robin/program/p4/log/cap_static_W.log`）；锚在 `tests/test_raw_image.cppm`
+   的「白名单外那一档」（无设备，`just test` 里就拦得住）。
 2. `--fields` 只出统计不裁决；`rtgi_fixed2` 在自研尾臂 `.a` 恒 0 这件事，目前靠读那行
    「非零=0」的人眼——如果下一批要把它当判据，就该落成一条断言（阳性/反向各一条）。
+
+### 8.8 P4 第一步「驱动量预飞行」（2026-11-18，只加读回 + 离线分析，不改渲染）
+
+**问的是 §9.4 那句话**：现有契约量能不能把 `pavement_wet` 从干面/金属/墙/植被里分出来。
+产物与日志根 = /home/robin/program/p4/（`out/` 落 14 枚附件的 `.bin`、tables 下一份
+p4_readings.json 装全部读数、读数摘要.md 是人读版、log 下每臂 stdout 与启动日志）。
+采集档 = P3 出厂副本 /home/robin/program/p3/cfg/E0；口径逐字复用 §8（{W,SP}_x100、静态 256、
+`--clip 13`、同一份标签）。引擎侧编译图 64 枚附件、`[error]` 0 行、点名附件 404 0 行。
+
+**结论（通过线写在跑之前：recall ≥ 0.9 且非湿误报 ≤ 0.05，内部格与边界带都要满足）**：
+
+- **过线了，但过的不是"测量"，是"资产"**：唯一有用的量 = 去噪尾已经在读的 `gbuffer_metalrough.g`
+  （roughness），单通道判式 `roughness ≤ 0.349` 在 W/SP 两机位、内部格与边界带**四处全过**
+  （recall ≥ 0.9999 / 非湿误报 ≤ 0.0065 / IoU ≥ 0.9989，W 的 IoU 0.9989）。
+  原因在字节上：非湿面（dry/foliage/wood/other/metal/wall）的 roughness **恒等字节 188**
+  （p05=p50=p95=0.737），湿面 13…89 ⟹ AUC(roughness) = 0.0001（0.5 = 完全分不出）。
+  ⚠ 但 W 的湿面有 **34.9% 正压在字节 89**，而 glass 的 91/105 格也是 89 ⟹ 那条 0.0008 的误报
+  **全部来自 glass**，它过线只因 glass 只占非湿内部格的 0.09% —— **不是余量，是靠面积小**。
+  本轮采集里**不存在**"同 roughness、外观不同"的湿/干对 ⟹ "泛化能力"这件事**测不到**，只登记为缺口。
+- **不需要补 `specularFraction` / `detailNeed` 来分湿面**，也不需要「材质 × 子图」（§9.4 的第一条
+  判断被这条读数支持）。confidence 那条也**没有**材质区分度：AUC 0.5125/0.5062、内部格 1%/99%
+  分位 = 0.9663/0.9995 ⟹ P3 从间接读数推的"门控无区分度"（E8 ≡ G8）**第一次被直接量到**。
+- **该测的对象要换**：真正"现有量看不出来"的在两两表里 = `foliage|wood_fabric`、`foliage|other`、
+  `wood_fabric|other`（|AUC−0.5| ≤ 0.14，三对全在 roughness/metallic 同值那一堆里；
+  13 个量没有任何一条能推到 recall 0.90 / 误报 0.05）。要不要补 `detailNeed`，先决条件是能
+  给这三对造出"同 roughness 不同外观"的阳性对照，否则补了也判不出来。
+- **`len` 通了但静态帧读不出东西**：`rtgi_nrd_len` / `rtgi_nrd_len_spec` 在两机位**恒等于 12.0**
+  （distinct=1）= E0 的 `slow_history` 帽，静态机位下慢历史全部顶到帽、`confidence_extra=0` 时
+  conf 不进公式 ⟹ 它能证明通路是活的，**不能**用来证明门控有效（`nrd_shape_plan` 那条"读不到"
+  的缺口就此关闭，同时留下一条新口径：要读 len 的动态范围必须配 motion 档）。
+- **按路噪点**（16px 高通残差 std，同一半分辨率网格；⚠ 两路量纲不同：spec 的输入是
+  `specularDemod`，已除 F0 ≈ ×25，只有"同路输出/输入之比"可比）：W 的湿面输入 std 是非湿的
+  3.4×（diffuse 0.914 vs 0.267）/ 173×（spec 108.5 vs 0.63），而两路降噪比在湿面更低
+  （0.110 / 0.087）⟹ 去噪尾现在主要在替湿面还债（与 P2/P3"湿面是火点主战场"一致）。
+  `rtgi_hitdist` 内部格里 21.5%（W）/20.2%（SP）落在 1000 m 的 miss 哨兵 ⟹ 它的 p95=1000 不是
+  "命中很远"，按米归因时要先切掉这一堆。
+- **对齐自证**：`guides0.y` 是 pack 从 `metalrough.g` 抄的，两者逐格差 max = 0.000484 ≈ fp16
+  一个 ULP ⟹ 全分辨率 G-buffer 采到半分辨率用块左上 `2*px` 这条对齐与 shader 侧一致。
 
 ## 9. 当前状态（2026-11-18，压缩上下文入口）
 

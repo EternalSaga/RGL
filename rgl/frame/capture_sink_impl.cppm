@@ -215,21 +215,64 @@ std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
 }
 
 /**
- * 单附件的**同帧 PNG** 那一跳：两条映射档按附件名分岔，分岔点只有这一处。
+ * 单附件的**同帧 PNG** 那一跳：三档映射按附件名分岔，分岔点只有这一处。
  *
- * `kRawReadbackOptionalAttachments`（P0 的 debug 附件，枚数只有一个来源 = 那个数组）走数据观察档并交回一份诚实标注
- * （映射参数 + 裁顶底/NaN 计数，由调用方写进 manifest 的 `pngViz`）；**其余一律走原来那条
- * 交付外观档**，一个字节都不变——固定三项与条件追加项的 PNG 是 `imgqa readback` J2 的对拍对象，
- * 换映射 = 拆判据，那要另立一刀并同步工具侧的独立投影实现，不在本刀范围内。
+ * 档位只有一个来源 = `raw_image::rawReadbackPngMapping`（返回**枚举**而不是 bool「在白名单里」，
+ * 理由见那儿的注释：这个函数要答完「这张 PNG 怎么画」，白名单外也是答案的一种）：
+ *   · `kDeliveryAppearance` = 白名单外（固定三项 + 条件追加项）→ **原来那条交付外观档**，一个字节
+ *     都不变——它们的 PNG 是 `imgqa readback` J2 的对拍对象，换映射 = 拆判据，那要另立一刀并
+ *     同步工具侧的独立投影实现，不在本刀范围内；manifest 的 `pngViz` 给 null（= 无标注）；
+ *   · `kFloatRadianceLog` = P0 的七枚半分辨率浮点面 + P4 新加的四枚 → 数据观察档 + 诚实标注；
+ *   · `kChannelBytes` = P4 新加的 G-buffer 材质两枚（8-bit）→ 字节直存 + 诚实标注。
+ *
+ * 🔴 为什么白名单**内部还要再分一档**（P4 这一刀补的）：判据 = "这枚附件的数值域是什么"，不是
+ *   "它在不在名单里"。只看名单 membership 的话，8-bit 的 `gbuffer_albedo` / `gbuffer_metalrough`
+ *   会被喂进 `255·log2(1+v/scale)/…` 那条给跨数量级辐亮度设计的映射，而 `v` 已经是量化到 [0,1]
+ *   的字节 ⟹ 一张既不是原值也不是辐亮度、且图上什么都没说明的拉伸图（正是本层反复写"不许猜映射"
+ *   的那件事）。所以 `kChannelBytes` 档走字节直存（无 gamma、无 log），并同样交回一份标注，
+ *   让 manifest 说清这张图是怎么来的。
  * @return manifest 的 `pngViz` 段；**null json** = 这条附件没有可视化标注（走的是交付外观档）
  */
 std::expected<nlohmann::json, Error> writeRawAttachmentPng(const Renderer::FrameCapture& cap,
 	const std::filesystem::path& pngPath) {
-	if (isRawReadbackOptionalAttachment(cap.attachmentName))
-		return writeRawVizPng(cap, pngPath);
-	if (auto wrote = writeCaptureImage(cap, pngPath, false); !wrote)
-		return std::unexpected(wrote.error());
-	return nlohmann::json{};
+	switch (rawReadbackPngMapping(cap.attachmentName)) {
+		case RawPngMapping::kChannelBytes: {
+			// G-buffer 材质两通道：已经是 8-bit 量化值，`gbufRaw = true` 那条通道 = 线性直出
+			// （不加 gamma、不 clamp 到别处），与 `/shot {"gbuf":N}` 的既有语义同一条路。
+			if (auto wrote = writeCaptureImage(cap, pngPath, true); !wrote)
+				return std::unexpected(wrote.error());
+			// 通道语义按**格式串**说，不按附件名再抄一遍字面量：名字只在
+			// `kRawReadbackOptionalAttachments` 里有一份，而"字节该怎么解释"本来就随格式变。
+			std::string_view semantics = "8-bit RGBA bytes as drawn";
+			if (cap.formatName == "rgba8_unorm")
+				semantics = ".r = metallic, .g = roughness (linear, byte/255)";
+			else if (cap.formatName == "rgba8_srgb")
+				semantics = ".rgb = base color (sRGB-encoded; decode to linear before comparing to radiance)";
+			return nlohmann::json{
+				{"rule", "8-bit channel bytes drawn as-is (no gamma, no log stretch)"},
+				{"format", cap.formatName},
+				{"semantics", semantics},
+				{"alphaDrawn", false}};  // `.a` 不参与（metalrough 的 .a 未定义、albedo 的 .a=1）
+		}
+		case RawPngMapping::kFloatRadianceLog:
+			return writeRawVizPng(cap, pngPath);
+		case RawPngMapping::kDeliveryAppearance:
+			// 白名单外（固定三项 `ao`/`gbuffer_position`/`gbuffer_normal` + 条件追加的
+			// `ddgi_irradiance`）：**原来那条路**，一个字节都不变。
+			// ⚠ 第一版没写这一档，把"白名单外"当成了"落到数据档"，实机 `/readback` 立刻 500
+			//   （`no debug view mapping for attachment 'ao' (format 9)`）—— `ao` 是 `r8_unorm`，
+			//   数据档的映射表里从来没有它。枚举里没有这个值，函数签名就答不完"这张 PNG 怎么画"。
+			if (auto wrote = writeCaptureImage(cap, pngPath, false); !wrote)
+				return std::unexpected(wrote.error());
+			return nlohmann::json{};
+	}
+	// 枚举已穷尽 ⟹ 这里不可达；真走到这里只能是有人加了档位却没补分支
+	// （`-Wcovered-switch-default` + 不写 `default` 就是为了让"漏一档"编不过，这里只是兜底）。
+	// **不**在这里"退化成数据档"：那正是本层反复写"不许猜映射"要拦的那件事。
+	return std::unexpected(Error{ErrorCode::Unknown,
+		fmt::format("capture_sink: 附件 '{}' 的 PNG 映射档未知（rawReadbackPngMapping 加了档位"
+			"却没补分支？）",
+			cap.attachmentName)});
 }
 
 /**

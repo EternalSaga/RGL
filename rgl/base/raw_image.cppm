@@ -108,7 +108,8 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
 /**
  * `/readback` 的 **debug 附件白名单**（`attachments` 字段只收这里的名字；全部**追加在末尾**）。
  *
- * 为什么是 RTGI 链的这七枚：P0 要回答「去噪尾之前的原始信号是可辨认的稀疏噪声，还是已经扭曲
+ * 为什么先收 RTGI 链的这几枚（P4 起末尾还多两枚 G-buffer 材质通道，见下面第九~十四枚）：
+ * P0 要回答「去噪尾之前的原始信号是可辨认的稀疏噪声，还是已经扭曲
  * 的一团」（`docs/denoiser_completion_plan.md` §2），而那几枚半分辨率浮点面今天**没有任何读回
  * 出口**——`/shot` 的 PNG 路对 rgba16f 走 `convRgba16Half` 的 `clamp(0,1)`，稀疏噪点与"整片糊
  * 成中灰"在那张图上长得一样。
@@ -128,8 +129,8 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
  * **归一化结果**，而"饱和那一堆到底是天空候选还是真远命中""外部臂喂给 NRD 的那一格到底是不是
  * 米制的 100 倍"这两问**只有米制原件能答**（`docs/nrd_shape_plan.md` §6.1.0.22 的"口径洞"）。
- * 可视化映射 = 白名单成员身份决定的**数据观察档**（`capture_sink_impl.cppm::writeRawAttachmentPng`
- * 按 `isRawReadbackOptionalAttachment` 分岔，唯一分岔点），读图口径：R 通道 = 米，G/B/A 恒 0；
+ * 可视化映射 = 白名单成员身份 + `rawReadbackPngMapping` 的**数据观察档**（`capture_sink_impl.cppm
+ * ::writeRawAttachmentPng` 按那两档分岔，唯一分岔点），读图口径：R 通道 = 米，G/B/A 恒 0；
  * log 拉伸的参数与裁顶底计数进 manifest 的 `pngViz`（与另七枚同一档，不新立映射）。
  *
  * 🔴 **白名单管的是语义，不是能力**（与 `/shot` 的 `attachment` 没有白名单**不矛盾**，那边
@@ -139,18 +140,76 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * 的 raw 可视化档，参数与裁顶底计数写进 manifest），白名单外的名字落盘侧只能按"颜色/几何"猜
  * 一条映射，而猜出来的那张图上没有任何东西说明它是猜的。所以：加一枚 = 同时要说清它的映射。
  *
+ * 🔴 **第九~十四枚（P4 驱动量预飞行，2026-11-18，`docs/denoiser_replay_plan.md` §5.5/§9.4）**：
+ * 定案是「`nrd_shape` 产生 5 个正交驱动量、由选择器映射成每像素策略参数」，而第一步要回答的
+ * 问题很朴素 —— **现有契约量能不能把湿面从干面/金属/墙/植被里分出来**。分不出来才补
+ * `specularFraction` / `detailNeed`，而不是硬上"材质 × 子图"。这六枚就是为了离线答它：
+ *   · `gbuffer_metalrough`（全分辨率 `rgba8_unorm`）= `.r` metallic、`.g` roughness，**与
+ *     `rtgi_nrd_pack` 读的是同一枚纹理的同一个通道**（口径同源，不是我另找的一条 roughness）；
+ *   · `gbuffer_albedo`（全分辨率 `rgba8_srgb`）= 基色，`F0 = lerp(0.04, albedo, metallic)` 的
+ *     被插值项；
+ *   · `rtgi_diffuse_spec`（半分辨率 `rgba16_sfloat`）= specular 那一路 à-trous 末轮输出
+ *     （= `rtgi_nrd_unpack` 的 `g_specular`），按路算噪点必需；
+ *   · `rtgi_nrd_guides0`（半分辨率 `rgba16_sfloat`）= `.y` roughness、**`.z` confidence**
+ *     （P3 写进那格的纯几何置信度；本批判据里"门控有没有区分度"第一次能被直接量到）；
+ *   · `rtgi_nrd_len` / `rtgi_nrd_len_spec`（半分辨率 `rgba16_sfloat`，`.r` = 慢历史帧数）
+ *     = 帽子到底生效没有的正着读数，不必再从 lag/火点反推。
+ * ⚠ 这六枚的存在性**不在本层判**：`gbuffer_*` 只有 deferred 图才有、`_spec` 那两枚只在
+ *   `rtgi.nrd_split_tail` 开时申报，点了名而图里没有 = 回读层 unresolved ⟹ 404 点名（要的行为）。
+ *
  * 与 `kRawReadbackDdgiAttachment` 同理，这里是**字面量**而不是 `import render_graph` 拿
  * `kRtgi*Name`（本模块归 rlbase，依赖只向下），改名漂移由 `frame_capture_impl.cppm` 里
- * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵。
+ * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵（那里还把每一枚声明的**格式**与
+ * `rawBytesPerPixel` 的认识表对账 ⟹ "加了名字但容器不认这格式、跑到落盘才抛"也被堵在编译期）。
  */
-export inline constexpr std::array<std::string_view, 8> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
-	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist"};
+	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
+	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_diffuse_spec", "rtgi_nrd_guides0",
+	"rtgi_nrd_len", "rtgi_nrd_len_spec"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
 	return std::ranges::find(kRawReadbackOptionalAttachments, name)
 		!= kRawReadbackOptionalAttachments.end();
+}
+
+/**
+ * debug 附件的同帧 PNG **映射档**（白名单成员身份只说明"落盘侧认识它的语义"，
+ * 怎么把它画成 8-bit 是第二个问题 —— 原来这两件事都由"在白名单里"一个判断决定，
+ * 于是 P4 加进来的 8-bit 通道会被 log2 拉伸二次量化：`byte = 255·log2(1+v/scale)/…`
+ * 里的 `v` 本该是辐亮度，喂进去的却是已经量化成 [0,1] 的 unorm/sRGB 字节）。
+ *
+ * 🔴 这个函数回答的是**完整**问题（"这张 PNG 走哪条画法"），不是只回答白名单内部怎么分档。
+ *   第一版只写了后一半、把"白名单外"留给调用方判 —— 结果固定三项（`ao` 的 `r8_unorm`）被
+ *   当"名单成员"送进数据观察档，实机 `/readback` 直接 500（`no debug view mapping for
+ *   attachment 'ao' (format 9)`）。所以"不在名单"必须也是**枚举里的一个值**：调用方那个
+ *   switch 于是穷尽三档、少写一档 `-Wswitch` + `-Werror` 当场编不过（本仓不写 `default`）。
+ *
+ * 三档判据 = **这枚附件的数值域是什么**，与它属于哪条链无关：
+ *   · `kDeliveryAppearance` = 白名单外（固定三项 + 条件追加项）→ 交付外观档，字节口径与
+ *     P4 之前**逐字不变**（那是 `imgqa readback` J2 对拍的对象）；
+ *   · `kFloatRadianceLog` = 线性浮点辐亮度/距离场族（值域跨多个数量级、可能 NaN）
+ *     → 逐通道 log2 定尺度拉伸，并把裁顶底/NaN 计数写进 manifest 的 `pngViz`；
+ *   · `kChannelBytes` = 已经是 8-bit 量化通道的 G-buffer 数据/颜色
+ *     → 字节直存（`srgb` 那枚原样、`unorm` 那枚线性直出，都不加 gamma、不做 log）。
+ * 名单里每一枚都必须落进后两档（`tests/test_raw_image.cppm` 逐枚点名 + 覆盖性判据），
+ * 新增一枚而忘了归档 = 那里红，不是拿到一张猜出来的图。
+ */
+export enum class RawPngMapping {
+	kDeliveryAppearance,  ///< 交付外观档（白名单外：固定三项 + 条件追加项，口径与 P4 之前逐字不变）
+	kFloatRadianceLog,    ///< log2 定尺度拉伸 + 诚实标注（辐亮度/距离场族）
+	kChannelBytes,        ///< 8-bit 通道字节直存（G-buffer 材质两枚；无 gamma、无 log）
+};
+
+/** 这枚附件走哪档 PNG 映射（白名单外的名字 = 交付外观档，**不是**"默认落数据档"）。 */
+export constexpr RawPngMapping rawReadbackPngMapping(std::string_view name) {
+	if (!isRawReadbackOptionalAttachment(name))
+		return RawPngMapping::kDeliveryAppearance;
+	// 名单内只有 G-buffer 那两枚是 8-bit 量化通道；其余全是半分辨率浮点面（含米制的 hitdist）。
+	if (name == "gbuffer_metalrough" || name == "gbuffer_albedo")
+		return RawPngMapping::kChannelBytes;
+	return RawPngMapping::kFloatRadianceLog;
 }
 
 /** 白名单的「a | b | c」拼法（400 文案用：拒一个名字就得把收哪些一起说清）。 */
@@ -202,8 +261,14 @@ export struct RawImageHeader {
 
 namespace detail {
 
-/** 格式 tag → 每像素字节数（容器支持的全部格式；未知 = nullopt，调用方决定抛/拒）。 */
-inline std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
+/**
+ * 格式 tag → 每像素字节数（容器支持的全部格式；未知 = nullopt，调用方决定抛/拒）。
+ *
+ * `constexpr` 不是为了运行期快：`frame_capture_impl.cppm::rawAttachmentNamesBound()` 要在
+ * **编译期**拿它核对「白名单里每枚附件声明的格式，容器到底认不认」。它不是 constexpr 的话，
+ * 那条对账就只能挪到运行期（= 得起了引擎、点到 `/readback` 那一枚才发现"容器不认这格式"）。
+ */
+constexpr std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 	if (tag == "r8_unorm")
 		return 1u;
 	if (tag == "rg16_snorm")
@@ -217,6 +282,16 @@ inline std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 		return 16u;
 	if (tag == "rgba16_sfloat")
 		return 8u;
+	// ⚠ 这两行**字节数相同、语义不同**（P4 驱动量预飞行读回 G-buffer 材质两通道时加）：
+	//   `rgba8_srgb` = G-buffer albedo，**显示编码**的颜色（消费方要 sRGB→线性才能和辐亮度比）；
+	//   `rgba8_unorm` = G-buffer metalrough，**线性量化数据**（`.r` = metallic、`.g` = roughness，
+	//   除以 255 就是 [0,1] 的物理量，不做任何 gamma）。合并成 `tag.starts_with("rgba8")` 不会
+	//   编不过也不会报错，只会让读 albedo 的那一侧把 sRGB 值当线性量用 —— 与上面 snorm/sfloat
+	//   那条同一种错，所以各自点名。
+	if (tag == "rgba8_srgb")
+		return 4u;
+	if (tag == "rgba8_unorm")
+		return 4u;
 	return std::nullopt;
 }
 
@@ -249,7 +324,7 @@ inline uint64_t alignUp(uint64_t value, uint64_t align) {
  * 写满 ⟹ 引擎 500"）。那张表若在工具侧再抄一份，就是"两份各自漂的真相"里最容易漂的一份
  * （加格式时最容易只改容器、忘了改抄本，而抄本漂了只会让预算算少，不会算错数）。
  */
-export inline uint32_t rawImageFormatBytes(std::string_view tag) {
+export inline constexpr uint32_t rawImageFormatBytes(std::string_view tag) {
 	const auto bytes = detail::rawBytesPerPixel(tag);
 	return bytes.has_value() ? *bytes : 0u;
 }

@@ -216,15 +216,39 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单八枚与图侧附件名常量绑定（改名 = 这里红）") {
+TEST_CASE("raw_image: debug 白名单十四枚与图侧附件名常量/契约表绑定（改名 = 这里红）") {
 	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 8);
-	const std::array<std::string_view, 8> graphNames{RGL::kRtgiFixedName,
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 14);
+	const std::array<std::string_view, 14> graphNames{RGL::kRtgiFixedName,
 		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
 		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiSignalName,
-		RGL::kRtgiHitDistName};
+		RGL::kRtgiHitDistName,
+		// ── P4 驱动量预飞行（第九~十四枚）──
+		// G-buffer 两枚走 rlbase 的独立名字常量（图侧装饰器申报附件时吃的就是它们），
+		// 四枚半分辨率面走 `kRtgi*Name`。**不按下标取 `kGBufferAttachments`**（表序一改就指到
+		// 别的通道，而名字比对照样绿——两边都跟着漂）。
+		RGL::kGBufferMetalRoughName, RGL::kGBufferAlbedoName,
+		RGL::kRtgiDiffuseSpecName, RGL::kRtgiNrdGuides0Name,
+		RGL::kRtgiNrdLenName, RGL::kRtgiNrdLenSpecName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
+	// 🔴 上面两枚 G-buffer 名字常量只保证"名字同源"，**通道语义靠格式**：
+	//   `metalrough` 必须是 `rgba8_unorm`（`.r/.g` 除以 255 = 线性 metallic/roughness）、
+	//   `albedo` 必须是 `rgba8_srgb`（显示编码，解成线性要 sRGB 解码）。格式只存在于
+	//   `kGBufferAttachments` 那张表里，所以按名取行来钉（与 `frame_capture_impl.cppm`
+	//   里 `gbufferFormatOf()` 那条编译期判据同一件事的运行期版本）。
+	for (const auto& gb : RGL::kGBufferAttachments) {
+		if (gb.name == RGL::kGBufferMetalRoughName)
+			CHECK_MESSAGE(gb.format == "rgba8_unorm", "metalrough 换了格式，脚本那边的 /255 口径失效");
+		if (gb.name == RGL::kGBufferAlbedoName)
+			CHECK_MESSAGE(gb.format == "rgba8_srgb", "albedo 换成非 sRGB 后脚本会系统性偏暗");
+	}
+	CHECK(RGL::kRawReadbackOptionalAttachments[8] == "gbuffer_metalrough");
+	CHECK(RGL::kRawReadbackOptionalAttachments[9] == "gbuffer_albedo");
+	// 六枚新名字逐枚按名点名（同 `rtgi_hitdist` 那条的理由：size 不变而名字拼错，只有点名红）
+	for (std::string_view name : {"gbuffer_metalrough", "gbuffer_albedo", "rtgi_diffuse_spec",
+		 "rtgi_nrd_guides0", "rtgi_nrd_len", "rtgi_nrd_len_spec"})
+		CHECK_MESSAGE(RGL::isRawReadbackOptionalAttachment(name), "白名单里没有它：" << name);
 	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）
 	for (const auto name : RGL::kRawReadbackOptionalAttachments) {
 		CHECK_FALSE(name.empty());
@@ -257,9 +281,71 @@ TEST_CASE("raw_image: rawImageFormatBytes 认容器认识的全部格式，未�
 	CHECK(RGL::rawImageFormatBytes("rg16_sfloat") == 4u);   // 与上一行一字之差、同字节数（不是笔误）
 	CHECK(RGL::rawImageFormatBytes("rgba16_sfloat") == 8u);
 	CHECK(RGL::rawImageFormatBytes("rgba32_sfloat") == 16u);
-	// 反向：未知格式 = 0（不是"猜一个"），调用侧据此拒；空串同样给 0
+	// 🔴 P4 加的两枚 G-buffer 材质通道：字节数相同、**语义不同**（一条 sRGB 颜色、一条线性数据），
+	//   所以各自点名；容器只回答"几字节"，语义由 `rawReadbackPngMapping` 与 manifest 的标注回答。
+	CHECK(RGL::rawImageFormatBytes("rgba8_srgb") == 4u);
+	CHECK(RGL::rawImageFormatBytes("rgba8_unorm") == 4u);
+	// 反向：未知格式 = 0（不是"猜一个"），调用侧据此拒；空串同样给 0。
+	// ⚠ `rgb8_srgb`（无 alpha）与 `rgba8`（少后缀）都**不**在表里：它们与上面那条
+	//   `rgba8_srgb` 只差一两个字符，正是"看着认识其实是猜"的形态，留在这里当哨兵。
 	CHECK(RGL::rawImageFormatBytes("rgb8_srgb") == 0u);
+	CHECK(RGL::rawImageFormatBytes("rgba8") == 0u);
 	CHECK(RGL::rawImageFormatBytes({}) == 0u);
+}
+
+// ── debug 附件的 PNG 映射档（P4 这一刀新立的判据）────────────────────────────────────────────
+//
+// 为什么单独一条用例：白名单成员身份原来**同时**决定两件事（"落盘侧认识它" + "按辐亮度 log 拉伸
+// 画它"）。P4 把 8-bit 的 G-buffer 材质通道加进名单，第二条就跟不上了 —— 喂给
+// `255·log2(1+v/scale)/…` 的 `v` 已经是量化到 [0,1] 的字节，那张图既不是原值也不是辐亮度，
+// 而图上没有任何东西说明它是猜的。于是档位改由 `rawReadbackPngMapping` 显式声明。
+//
+// 🔴 这条用例的**由来不是推演**：P4 第一版把映射档做成了两值枚举、"白名单外"留给调用方判，
+//   于是固定三项（`ao` 的 `r8_unorm`）被送进数据观察档，实机 `/readback` 立刻 500
+//   （`capture_sink: no debug view mapping for attachment 'ao' (format 9)`，
+//   留档 `/home/robin/program/p4/log/cap_static_W.log`）。下面"白名单外必须走交付外观档"
+//   那一段就是为那次故障补的锚——它不需要 GPU，`just test` 里就能拦住。
+//
+// 变异红线（前三条已实测：改坏 `rawReadbackPngMapping` 后 `just test` 变红，见
+//   `/home/robin/program/p4/log/mut/M1_test.log`：1274 passed / 1 failed，红的正是这条用例）：
+//   · 把 `kChannelBytes` 那两枚改回浮点档 → 「材质两枚必须走字节档」红；
+//   · 新加一枚白名单成员却不归档 → 「名单里每一枚都被显式归过档」红（覆盖性那条吃条数相等）；
+//   · 把 `ao` 这类白名单外的名字归进任何一档 debug 映射 → 「固定三项 + 条件追加项走交付外观档」红；
+//   · 把 `rtgi_hitdist`（米制、跨数量级）误归成字节档 → 它那条点名红。
+TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单外那一档）") {
+	using RGL::RawPngMapping;
+	// 只有 G-buffer 那两枚是 8-bit 量化通道。
+	CHECK(RGL::rawReadbackPngMapping("gbuffer_metalrough") == RawPngMapping::kChannelBytes);
+	CHECK(RGL::rawReadbackPngMapping("gbuffer_albedo") == RawPngMapping::kChannelBytes);
+	// 浮点族逐枚点名（含米制的 hitdist 与 P4 新加的四枚半分辨率面）：它们才吃 log 拉伸。
+	for (std::string_view name : {"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance",
+		 "rtgi_nrd_accum", "rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
+		 "rtgi_diffuse_spec", "rtgi_nrd_guides0", "rtgi_nrd_len", "rtgi_nrd_len_spec"})
+		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
+			"这枚是浮点面，不该走字节直存档：" << name);
+	// 🔴 白名单**外**也是答案的一种：固定三项 + 条件追加项必须走那条从没变过的交付外观档。
+	//   （`ao` = `r8_unorm`、`gbuffer_position`/`gbuffer_normal` 是 G-buffer 几何两枚：
+	//    它们的 PNG 是 `imgqa readback` J2 的对拍对象，落进任何一档 debug 映射都是拆判据。）
+	for (const auto name : RGL::kRawReadbackAttachments)
+		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
+			"固定三项被送进 debug 映射档了（这就是实机 500 的那条路）：" << name);
+	CHECK(RGL::rawReadbackPngMapping(RGL::kRawReadbackDdgiAttachment)
+		== RawPngMapping::kDeliveryAppearance);
+	// 🔴 覆盖性（不写死枚数比对，写"名单里每一枚都出现在上面两组的并集里"）：
+	//   加了成员忘了归档 = 它会落到函数末尾的默认档，而默认档也在这两组里 ⟹ 这条要吃的
+	//   是"点名清单与名单**条数相等**"，否则默认值把漏档藏起来。
+	std::size_t accounted = 0;
+	for (const auto name : RGL::kRawReadbackOptionalAttachments)
+		accounted += (name == "gbuffer_metalrough" || name == "gbuffer_albedo"
+			|| std::string_view{name}.starts_with("rtgi_")) ? 1u : 0u;
+	CHECK_MESSAGE(accounted == RGL::kRawReadbackOptionalAttachments.size(),
+		"白名单里有附件没被显式归过 PNG 档（accounted " << accounted << " / 名单 "
+			<< RGL::kRawReadbackOptionalAttachments.size() << "）");
+	// 反向：名单外的东西不该享受任何一档 debug 映射（白名单是语义闸，档位不能反过来当名单用）。
+	for (std::string_view name : {"gbuffer_emissive", "gbuffer_position", "gbuffer_normal",
+		 "swapchain", "object_id"})
+		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
+			"白名单外的名字落进了 debug 档：" << name);
 }
 
 TEST_CASE("raw_image: 不点名 = 候选四项逐字不变（imgqa readback 的顺序契约没被本刀动过）") {
