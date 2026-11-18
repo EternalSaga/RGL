@@ -108,10 +108,29 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
 /**
  * `/readback` 的 **debug 附件白名单**（`attachments` 字段只收这里的名字；全部**追加在末尾**）。
  *
- * 为什么是 RTGI 链的这六枚：P0 要回答「去噪尾之前的原始信号是可辨认的稀疏噪声，还是已经扭曲
+ * 为什么是 RTGI 链的这七枚：P0 要回答「去噪尾之前的原始信号是可辨认的稀疏噪声，还是已经扭曲
  * 的一团」（`docs/denoiser_completion_plan.md` §2），而那几枚半分辨率浮点面今天**没有任何读回
  * 出口**——`/shot` 的 PNG 路对 rgba16f 走 `convRgba16Half` 的 `clamp(0,1)`，稀疏噪点与"整片糊
  * 成中灰"在那张图上长得一样。
+ *
+ * 🔴 **第七枚 `rtgi_signal` 只在对照臂（`rtgi.restir = false`）的图里存在**：它 = `rtgi_trace`
+ * 写的**原始入射辐亮度 L**（`rgb = L`、`a` = 有效样本标志），是"进任何去噪环节之前"的那一手。
+ * ReSTIR 臂里 `restir_init` 自己沿半球追射线、**没有 signal 这个中间量**，而且那五张连申报都没有
+ * （判点与理由 → `render_graph_decorate_rtgi_attach.cppm` 的 `appendRtgiLegacyAttachments`）
+ * ⟹ 在 nrd/ReSTIR 臂点名它 = 整次 `/readback` 被回读层 unresolved **404 点名**。这是要的行为：
+ * 读不到就出声，不落一份"图里没人写它"的产物冒充读数（白名单管语义，见下一条）。
+ * 要问"ReSTIR 臂进尾之前长什么样"，吃的是 `rtgi_fixed`（= `restir_resolve` 的输出，两条臂共用的
+ * 那条接缝）与 `rtgi_nrd_radiance`（尾的 pack/适配器输出），两枚都已在名单里。
+ *
+ * 🔴 **第八枚 `rtgi_hitdist`（读回通路批，2026-11-18）** = `restir_resolve` 交的**原始世界米制**
+ * 命中距离（`.x` 存值、`.gba` = 0；`kRtgiSignalFormat` = `rgba16_sfloat`），**只在去噪尾存在时**
+ * 申报（判点 = `render_graph.cppm::rtgiHitDistName(nrdTail)`，与 resolve 的 push 位 `outHitDist`
+ * 同一个函数）。加它的理由不是"顺手多一枚"：P1.5 之后 `radiance.w` 与 `rtgi_fixed2.a` 都是它的
+ * **归一化结果**，而"饱和那一堆到底是天空候选还是真远命中""外部臂喂给 NRD 的那一格到底是不是
+ * 米制的 100 倍"这两问**只有米制原件能答**（`docs/nrd_shape_plan.md` §6.1.0.22 的"口径洞"）。
+ * 可视化映射 = 白名单成员身份决定的**数据观察档**（`capture_sink_impl.cppm::writeRawAttachmentPng`
+ * 按 `isRawReadbackOptionalAttachment` 分岔，唯一分岔点），读图口径：R 通道 = 米，G/B/A 恒 0；
+ * log 拉伸的参数与裁顶底计数进 manifest 的 `pngViz`（与另七枚同一档，不新立映射）。
  *
  * 🔴 **白名单管的是语义，不是能力**（与 `/shot` 的 `attachment` 没有白名单**不矛盾**，那边
  * schema 里删静态白名单的理由仍然成立）：「这个名字的附件在不在编译图里」仍由运行期的图与门
@@ -124,9 +143,9 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * `kRtgi*Name`（本模块归 rlbase，依赖只向下），改名漂移由 `frame_capture_impl.cppm` 里
  * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵。
  */
-export inline constexpr std::array<std::string_view, 6> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 8> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
-	"rtgi_diffuse", "rtgi_diffuse_full"};
+	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
@@ -221,6 +240,19 @@ inline uint64_t alignUp(uint64_t value, uint64_t align) {
 }
 
 }  // namespace detail
+
+/**
+ * 格式 tag → 每像素字节数（容器认识的格式；未知 = 0，调用方决定拒什么）。
+ *
+ * 导出理由（不是"detail 里顺手露一手"）：imgqa 的采集侧要在**发请求之前**按 `/state` 报的
+ * 格式估算落盘量（motion 每行多采几枚附件时，磁盘门用的是这个数 —— 实跑撞到过"跑到 row30
+ * 写满 ⟹ 引擎 500"）。那张表若在工具侧再抄一份，就是"两份各自漂的真相"里最容易漂的一份
+ * （加格式时最容易只改容器、忘了改抄本，而抄本漂了只会让预算算少，不会算错数）。
+ */
+export inline uint32_t rawImageFormatBytes(std::string_view tag) {
+	const auto bytes = detail::rawBytesPerPixel(tag);
+	return bytes.has_value() ? *bytes : 0u;
+}
 
 /**
  * 编码一张原始图（头 + 行紧凑 payload）。

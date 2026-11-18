@@ -38,7 +38,7 @@ Mesh shader 渲染管线，使用 ShaderObject + DescriptorHeap + DynamicState�
 
 ## 项目 Skills（按需加载，命中触发词先 skill 工具读取）
 
-- **`rgl-verify`** — 运行环境、headless 冒烟、RPC 截图（`/shot`）、BIT-IDENTICAL 回归、**什么能并行**、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
+- **`rgl-verify`** — 运行环境、headless 冒烟、RPC 截图（`/shot`）、截图回归比对（`imgqa ssim`）、材质定位（加法闪色）、imgqa 判据（改渲染后验证必用）
 - **`rgl-diag`** — 诊断量具该住哪：要量新东西先查 `imgqa`，没有就给 `imgqa` 加子命令（C++ + OpenCV），
   **不要每批在 /tmp 里重写 Python**；含新指标上线前的五条自证（阳性锚点 / 不量噪声 / 几何掩膜 /
   确定性 / 地板）与"极性先写下来"（量一个新列、或发现某列读不出问题前必读）
@@ -67,7 +67,9 @@ just lua-stub            # 重新生成 `tools/lua/physics_demo_api.lua`（apige
                        # 参数名取 C++ AST）；改 FFI 注册点或 `tools/physics_script_api.hpp` 后必跑
 just run                 # 运行
 just smoke / just shot   # agent 一次性 headless 冒烟 / 截图（配置走 RGL_CONFIG_DIR，**不碰 configs 副本**）
-just regress ab|floor|burst|selftest  # 逐位回归 + 同构建地板归因（改渲染后验收的默认起手；口径红线 → skill rgl-verify）
+just regress ab|floor|burst|selftest  # 截图回归：判定 = SSIM ≥ 标定档（2026-11-17 换的算子，
+                       # 逐位哈希只作旁证；档不许现调）+ 同构建地板归因。改渲染后验收的默认起手；
+                       # 需要分辨得出改动就加 --start-frame 钉帧号；口径 → skill rgl-verify）
 just cpu [--arms default,no-vvl --json f.json --compare f.json --list-arms]  # CPU 分布账重测（债-02/20/30 读数；
                        # **单实例串行**，主口径 p50；**CPU 读数必须带 VVL 档**；cull 三档对照 =
                        # `cull-gpu-sync` / `cull-gpu-lagged` 两臂 → tools/cpu_baseline.py 口径五条）

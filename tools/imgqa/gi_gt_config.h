@@ -46,14 +46,14 @@ inline constexpr GiGtConfigExpect kGiGtProcConfigExpect{.label = "qa/configs/gi_
     .aabbMin = {-3.5, 3.5, -4.5}, .aabbMax = {2.5, 5.5, 1.5}};
 
 /// bistro 段（`qa/configs/gi_gt_bistro`）的期望。网格 = 仓库 `configs/runtime.lua` 的
-/// 交付网格（16×8×16 / rays 256）；y 上界 1.1626，高于它的立面在采样时 clamp 到顶层。
+/// 交付网格（16×8×16 / rays 256）；y 上界 116.26 m，高于它的立面在采样时 clamp 到顶层。
 /// 🔴 `rtgiSurfaceProbes = true`：表面档 direct（`rt_gt_probe_direct_surface.bin`）与表面 cells
 /// 是「表面位置上的纯 SH9 截断」那条读数的输入，门必须显式开（键缺省 = false = 语义自检红，
 /// 而不是读数静默少一条）。
 inline constexpr GiGtConfigExpect kGiGtBistroConfigExpect{.label = "qa/configs/gi_gt_bistro",
     .rtgiEnabled = true, .rtgiReference = true, .rtgiSurfaceProbes = true, .headless = true,
     .rpc = true, .aoZero = true, .res = {16, 8, 16}, .raysPerProbe = 256,
-    .aabbMin = {-1.1626, -0.1, -1.1626}, .aabbMax = {1.1626, 1.1626, 1.1626}};
+    .aabbMin = {-116.26, -10.0, -116.26}, .aabbMax = {116.26, 116.26, 116.26}};
 
 /// 逐项比较。失败时写 `why`（点名哪一枚键/哪个值）并返回 false。
 [[nodiscard]] bool checkGiGtConfigSemantics(const RtgiSceneFacts& facts,

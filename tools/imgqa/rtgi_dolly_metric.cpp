@@ -37,19 +37,50 @@ std::array<double, 3> rtgiDollyForward(const BistroCam& base)
     return f;
 }
 
-RtgiDollyPose rtgiDollyPose(const BistroCam& base, double distance)
+std::array<double, 3> rtgiDollyRight(const BistroCam& base)
+{
+    const std::array<double, 3> f = rtgiDollyForward(base);
+    // cross(f, up)（不是 cross(up, f)：那给出屏幕**左**，两腿的位移符号会反，而阶梯看着仍对称）
+    const std::array<double, 3> r = { f[1] * kRtgiMotionUp[2] - f[2] * kRtgiMotionUp[1],
+        f[2] * kRtgiMotionUp[0] - f[0] * kRtgiMotionUp[2],
+        f[0] * kRtgiMotionUp[1] - f[1] * kRtgiMotionUp[0] };
+    const double n = std::sqrt(dot3(r, r));
+    // 退化门用**相对**判据而不是绝对 eps：`cross` 的模 = sin(夹角)，视线与 up 的夹角接近 0/180°
+    // 时才小；给一个 1e-9 会让「接近但还能算」的机位算出一条放大 1e9 的噪声轴。
+    if (!(n > 1e-6))
+        throw std::runtime_error(std::string("机位 ") + base.name
+            + "：视线与世界 up 接近平行（正俯仰）⟹ 相机右向量退化，truck 轴无从定义。"
+              "换 dolly 档，或先把机位俯仰改离 90°");
+    std::array<double, 3> out = r;
+    for (double& v : out)
+        v /= n;
+    return out;
+}
+
+RtgiDollyPose rtgiTranslatePose(const BistroCam& base, double distance, RtgiMotionAxis axis)
 {
     if (!std::isfinite(distance))
-        throw std::runtime_error("rtgi-dolly：位移不是有限数（NaN/Inf 进不了 RPC 报文）");
-    const std::array<double, 3> f = rtgiDollyForward(base);
+        throw std::runtime_error("阶梯机位：位移不是有限数（NaN/Inf 进不了 RPC 报文）");
+    const std::array<double, 3> axisVec
+        = axis == RtgiMotionAxis::Forward ? rtgiDollyForward(base) : rtgiDollyRight(base);
     RtgiDollyPose p;
     p.fov = base.fov;  // 逐字透传：fov 不是本工具的旋钮，写死一枚 45 就是第二份真相
     for (int i = 0; i < 3; ++i) {
-        const double d = distance * f[i];
+        const double d = distance * axisVec[i];
         p.position[i] = base.position[i] + d;
         p.target[i] = base.target[i] + d;
     }
     return p;
+}
+
+RtgiDollyPose rtgiDollyPose(const BistroCam& base, double distance)
+{
+    return rtgiTranslatePose(base, distance, RtgiMotionAxis::Forward);
+}
+
+const char* rtgiMotionAxisName(RtgiMotionAxis axis)
+{
+    return axis == RtgiMotionAxis::Forward ? "dolly（沿视线推拉）" : "truck（沿相机右向量横移）";
 }
 
 double rtgiDollyDistance(int i, double step)
@@ -153,13 +184,18 @@ RtgiSummary rtgiSummarize(const std::vector<double>& xs)
 }
 
 RtgiLagStat rtgiLagStat(const cv::Mat& dyn, const cv::Mat& refNow, const cv::Mat& refPrev,
-    double signalFloor)
+    double signalFloor, const cv::Mat& mask)
 {
     if (dyn.empty() || dyn.size() != refNow.size())
         throw std::runtime_error("rtgi-dolly·滞后：待测帧与同档静态参考尺寸不齐（逐像素差没有定义）");
+    // `mask` 空 = 全屏 ⟹ 两个分子分母与加这个参数之前**逐位相同**（`rtgi-dolly` 的调用点全不传）。
+    // 非空 = 分子与分母都只在这一批像素上求均值（`regions --labels --motion dolly` 的逐区域滞后比：
+    // 掩膜不传下去的话，「这一片区域的滞后」就是「全屏滞后」的副本，而表里它顶着区域的名字）。
+    if (!mask.empty() && mask.size() != dyn.size())
+        throw std::runtime_error("rtgi-dolly·滞后：掩膜尺寸与图不符（分子分母会各自切一块像素）");
     RtgiLagStat st;
-    st.lag = rtgiTemporalResidual(dyn, refNow);
-    st.signal = rtgiTemporalResidual(refPrev, refNow);
+    st.lag = rtgiTemporalResidual(dyn, refNow, mask);
+    st.signal = rtgiTemporalResidual(refPrev, refNow, mask);
     st.ratio = st.signal > signalFloor ? st.lag / st.signal : kNaN;
     return st;
 }

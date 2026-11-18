@@ -80,8 +80,37 @@ struct RtgiDollyPose {
 /// 相机前向单位向量 = `normalize(target − position)`（`position == target` = 抛：无从定朝向）。
 [[nodiscard]] std::array<double, 3> rtgiDollyForward(const BistroCam& base);
 
-/// `base` 沿前向平移 `distance`（带符号：>0 推进、<0 拉远）。**不**改 fov。
+/**
+ * 世界 up（与 `rgl/base/camera.cppm::CameraState::up` 的初值同一枚约定 = +Y）。
+ * 🔴 它是**引擎的**约定，不是本工具可选的旋钮：右向量算错一根轴 ⟹ 「左右横移」量成"上下飘"，
+ *   而表上三列照样出数（`lag` / DCR / 火点都不认识相机往哪儿动）。闭式锚 =
+ *   `selftest_rtgi_dolly.cpp` 里那组「right ⟂ forward ⟂ up、且朝向逐位不变」。
+ */
+inline constexpr std::array<double, 3> kRtgiMotionUp{0.0, 1.0, 0.0};
+
+/// 往返阶梯的运动轴（两种都是**纯平移**：position 与 target 同步 ⟹ 朝向逐位不变）。
+enum class RtgiMotionAxis {
+    Forward,  ///< `dolly`：沿视线推拉（有视差、有去遮挡）
+    Right,    ///< `truck`：沿相机右向量横移（用户报的主症状「左右移动下最明显」）
+};
+
+/// 相机右向量 = `normalize(cross(forward, worldUp))`（右手系、up=+Y 下 = 屏幕右）。
+/// 🔴 视线与世界 up 接近平行（正俯仰 90°）= **退化** ⟹ 抛并点名机位：此时「左右」在屏幕上
+///   没有唯一方向，硬给一个数会静默变成沿某条随机轴平移。dolly 轴不受这条影响。
+[[nodiscard]] std::array<double, 3> rtgiDollyRight(const BistroCam& base);
+
+/// `base` 沿给定轴平移 `distance`（带符号）。两种轴共用同一份加法 ⟹ 除了轴向量本身，
+/// 阶梯、锚点表、落帧口径**没有任何一处**按运动种类分岔（这是「truck 不复制一台仪器」的机器形态）。
+[[nodiscard]] RtgiDollyPose rtgiTranslatePose(
+    const BistroCam& base, double distance, RtgiMotionAxis axis);
+
+/// `base` 沿前向平移 `distance`（>0 推进、<0 拉远）。**不**改 fov。
+/// = `rtgiTranslatePose(base, distance, Forward)` 的薄壳：既有调用点（`rtgi-dolly` 那台）一个不改，
+/// 因此它的读数逐位不变；新代码请直接用 `rtgiTranslatePose`，别再按名字猜轴。
 [[nodiscard]] RtgiDollyPose rtgiDollyPose(const BistroCam& base, double distance);
+
+/// 运动轴 → 人话名（表头与 `rows.json` 用；两份文案同源，不各写一遍）。
+[[nodiscard]] const char* rtgiMotionAxisName(RtgiMotionAxis axis);
 
 /// 第 `i` 档的位移 = `i * step`（**由下标乘**，理由见头注 ①）。`i < 0` 或 step 非有限 = 抛。
 [[nodiscard]] double rtgiDollyDistance(int i, double step);
@@ -143,13 +172,20 @@ struct RtgiSummary {
 /// 分子 = `mean|dyn − refNow|`，分母 = `mean|refPrev − refNow|`。**分母 ≤ `signalFloor` ⟹ ratio = NaN**
 /// （除以「两档看起来一样」的分母 = 把噪声放大成读数；NaN 由打印层出「—」，不是 0）。
 /// 四张图尺寸不齐 = 抛（逐像素差没有定义）。
+///
+/// `mask`（2026-11-16 加，默认空 = **逐位不变**）：非空时分子分母都只在这个 `CV_8UC1` 掩膜内求
+/// 均值（转给 `rtgiTemporalResidual` 的同一枚掩膜参数）。加它的判据 = `imgqa regions --labels
+/// --motion dolly` 要**逐区域**的滞后比，而这条式的分子与分母必须吃**同一批像素**——在本函数外
+/// 各自再实现一遍 masked mean 就是「两份 p99 下标口径」同类的错（AGENTS 哲学第 1 条）。
+/// 🔴 `rtgi-dolly` 自己的调用点一个都没改（不传 mask）⟹ 那台的读数逐位不变，由
+/// `selftest_rtgi_dolly.cpp` 与 `--regress` 的既有锚兜住。
 struct RtgiLagStat {
     double lag = 0.0;      ///< 分子（LSB）
     double signal = 0.0;   ///< 分母（LSB）
     double ratio = 0.0;    ///< lag / signal；分母不足时 NaN
 };
 [[nodiscard]] RtgiLagStat rtgiLagStat(const cv::Mat& dyn, const cv::Mat& refNow,
-    const cv::Mat& refPrev, double signalFloor = 0.05);
+    const cv::Mat& refPrev, double signalFloor = 0.05, const cv::Mat& mask = {});
 
 /**
  * 字节域**削顶 / 压黑**占比（`.first` = ≥254 的占比，`.second` = ==0 的占比）。

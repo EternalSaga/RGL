@@ -142,7 +142,9 @@ struct RestirInitPush
 // 天空判据与射线地板：`kFarDepth` 逐字同 trace/temporal/à-trous/upsample（0.9999）——
 // 两个阈值不同 = 中间那条深度带一边写值一边清零。`kTraceTMin` 逐字同 trace（1mm 防自交地板）。
 static const float kFarDepth = 0.9999;
-static const float kTraceTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
+static const float kTraceTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 
 // VkRayFlagsKHR 的 NONE 位（恒 0，同 trace/烘焙/探针那一条约定，权威位图在 rtgi_probe_impl）。
 static const uint kTraceRayFlagsNone = 0u;

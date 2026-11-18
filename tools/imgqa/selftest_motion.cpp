@@ -441,6 +441,12 @@ void testSmearPhiChain(Checker& c)
         = cv::mean(cv::abs(cur(roi) - remapWith(prev, buildYawMap(H.inv(), sz))(roi)))[0];
     c.chk("同图喂 H⁻¹ 必须不塌（防空洞绿）", wrong > 3.0 * res,
         "H⁻¹ 残差 " + std::to_string(wrong) + " vs 正确 H 残差 " + std::to_string(res));
+
+    // `region_metric.{h,cpp}`（按区域算面内细节 DCR / 低频噪声 / 火点的纯度量层）的自检挂在本
+    // 测试体内 = **尾族**的读数层跟着尾族排（`temporal-tail` 是本层第一个消费者）。不占
+    // `cmdSelftest` 路由位：该函数已正好 120 代码行上限（先例 = `checkGiAbAll` /
+    // `checkRtgiMotionAll`，理由全文 → `selftest.h` 声明处）。缝说明 → `selftest_regions.cpp` 头注。
+    checkRegionsAll(c);
 }
 
 }  // namespace RGL::imgqa

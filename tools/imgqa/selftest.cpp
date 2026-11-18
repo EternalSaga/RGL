@@ -300,7 +300,9 @@ void testJudgmentFamilies(Checker& c)
     // 159 → 161：表面探针臂（阶段 3：表面位置上的纯 SH9 截断）两条 = `gi-gt-surface-probe-inputs`
     // （三方 count 互推 + 两份头守卫）+ `gi-gt-surface-probe-both-alive`（阳性锚，阈值与体探针臂
     // 同源），正文在 `tools/imgqa/data/judgments.lua`。两条都不是画质判据。
-    c.chk("判据总数 == 163（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --nrd 加地板/激励两条）", all.size() == 163,
+    // 163 → 164：`ssim-similarity`（2026-11-17 用户裁决「门关逐位锚 → 相似度」那一批新增的唯一
+    // 一条判据；阈值标定的两个实测数挂在它自己的正文里，代码与文档都不再抄一份）。
+    c.chk("判据总数 == 164（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --nrd 加地板/激励两条；ssim 相似度加一条）", all.size() == 164,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
@@ -483,9 +485,17 @@ int finishSelftest(const Checker& c)
 
 // 调用顺序 = 失败时的打印顺序，**一字不许换**（排查记录与台账按这个顺序引用失败行）；
 // 汇总行文案与退出码语义（非 0 → 1）同样不许动。
-int cmdSelftest()
+namespace {
+
+/// 自检路由的**前半**：从 SRGB/区域/聚类这些**口径层**算子，到判据表与反模式表的结构面，
+/// 再到时域/阴影/降噪族——共同点 = 断言吃的是**进程内造好的输入**（合成数组、合成 `cv::Mat`、
+/// 内存里的配置文本与容器字节），不启引擎、不碰引擎产物。
+/// （2026-11-17 从 `cmdSelftest` 里切出来：加上 ssim 四条后那个函数 124 代码行 > 120。
+/// 拆的判据是**输入形态**这条缝，不是"哪里有空位"——见下面 `runSurfaceChecks` 的分工说明。）
+/// ⚠ 调用顺序 = 失败时的打印顺序，**一字不许换**（排查记录与台账按这个顺序引用失败行）；
+///   两段之间的先后也不许换：`cmdSelftest` 先跑本函数再跑 `runSurfaceChecks`。
+void runCoreChecks(Checker& c)
 {
-    Checker c;
     testSrgb(c);
     testObjectId(c);
     testRegion(c);
@@ -558,6 +568,18 @@ int cmdSelftest()
     testDiffBlockErodeEquivalence(c);
     testDiffBlockErodeLaw(c);
     testDiffBlockReportSurface(c);
+    // ssim 口径层（2026-11-17 门关逐位锚 → 相似度那一批；恒等逐位 1.0 / 单调降 / 剔除 / 对齐）。
+    testSsimWindowAndIdentity(c);
+    testSsimMonotonicAnchors(c);
+    testSsimMaskAndGuards(c);
+    testSsimAlignSurface(c);
+}  // （runCoreChecks 前半到此）
+
+/// 自检路由的**后半**：从 CLI 注册表开始的一切 —— 工具的**对外接口与数据表**：CLI 注册表与
+/// 参数行为、stdout 打印面、调用台账、引擎日志尾、配置/容器/GLB 的解析面，以及场景事实与
+/// RTGI 烘焙表。缝 = 前半"喂进来的输入"↔ 后半"工具自己摊在外面的东西"。
+void runSurfaceChecks(Checker& c)
+{
     testCliRegistryShape(c);
     testCliArgsBehavior(c);
     testEngineLogTail(c);
@@ -616,6 +638,15 @@ int cmdSelftest()
     testRtgiGridTolerance(c);
     testRtgiGridInject(c);
     testRtgiGridWeak(c);
+}  // （runSurfaceChecks 后半到此）
+
+}  // namespace
+
+int cmdSelftest()
+{
+    Checker c;
+    runCoreChecks(c);
+    runSurfaceChecks(c);
     return finishSelftest(c);
 }
 

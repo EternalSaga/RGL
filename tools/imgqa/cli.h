@@ -154,6 +154,18 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// -h 位置 = rtgi-motion 之后（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> rtgiDollySpecs();
 
+/// `regions` 段的正文在 `cli_table_regions.cpp`（按材质分割的标签图 + 区域清单；同各段的拆法：
+/// 主表贴着「单文件 < 500 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp` 的
+/// allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> regionSpecs();
+
+/// `ssim` 段的正文在 `cli_table_ssim.cpp`（2026-11-17「门关逐位锚 → 相似度」那一批；同各段的
+/// 拆法：主表贴着「单文件 < 500 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp`
+/// 的 allSpecs() 注）。它与 `diffblock` 是同族（两台都「场景无关、吃磁盘两图、PASS/FAIL 进
+/// just 脚本」），但**不相邻**：diffblock 的判据是形态（有没有整块），ssim 的判据是相似度阈值，
+/// 相邻会让人以为二者可以互相替代。
+[[nodiscard]] std::vector<SubcommandSpec> ssimSpecs();
+
 /// 绑定到某个 spec 的解析结果。**默认值只能来自 spec**——旧的三参数
 /// `get(args, key, def)` 已删除：留着它，字面量默认值就还有地方活。
 /// 读未声明的 flag 直接抛（不抛 = 校验是摆设）。

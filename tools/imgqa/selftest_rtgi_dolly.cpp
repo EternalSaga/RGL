@@ -227,6 +227,19 @@ void checkDollyRampAndLag(Checker& c)
             std::isnan(floorEdge.ratio) && floorEdge.lag == 4.0 && floorEdge.signal > 0.0);
         c.chk("rtgi-dolly·尺寸不齐 → 抛（逐像素差没有定义，不能静默出数）",
             throwsStd([&] { (void)rtgiLagStat(k, constLuma(8, 6, 1.0), k); }));
+        // 2026-11-16 给本算子加了 `mask` 参数（`regions --labels --motion dolly` 要逐区域的
+        // 滞后比）。加参数的那句「既有调用点没传 ⟹ 读数不变」不许只是说法：满掩膜与不传掩膜
+        // 必须逐位相同，尺寸不符必须抛。
+        cv::Mat allOn = cv::Mat::zeros(12, 16, CV_8UC1);
+        allOn.setTo(255);
+        const RtgiLagStat masked = rtgiLagStat(up, k, constLuma(16, 12, 80.0), 0.05, allOn);
+        const RtgiLagStat plain = rtgiLagStat(up, k, constLuma(16, 12, 80.0));
+        c.chk("rtgi-dolly·掩膜参数：满掩膜与不传掩膜的 lag/signal/ratio 逐位相同（默认空 = 旧行为"
+              "⟹ 没传掩膜的既有调用点读数不变）",
+            masked.lag == plain.lag && masked.signal == plain.signal && masked.ratio == plain.ratio,
+            std::to_string(masked.signal) + "/" + std::to_string(plain.signal));
+        c.chk("rtgi-dolly·掩膜尺寸与图不符 = 抛（分子分母会各自切一块像素而两个数照样好看）",
+            throwsStd([&] { (void)rtgiLagStat(up, k, k, 0.05, cv::Mat::zeros(6, 8, CV_8UC1)); }));
     }
 }
 
@@ -297,6 +310,56 @@ void checkDollyLadder(Checker& c)
 }
 
 /// ⑥ 时序表：锚点是帧号的纯函数。
+// ── truck 轴（读回通路批 / 工具洞 4）：左右横移的机位算子 ────────────────────────────
+//
+// 为什么必须单独一组：`regions --motion truck` 与 dolly **共用**阶梯、位移、锚点表、出表，
+// 唯一分岔就是这一枚单位向量。它错一根轴 ⟹ 表上三列（lag / DCR / 火点）照样出数，而量的
+// 是「上下飘」而不是「左右移动」——这类错只有闭式几何能挡。
+void checkTruckAxis(Checker& c)
+{
+    // 合成机位：f = normalize((3,0,-4)) = (0.6, 0, -0.8)；up = (0,1,0)
+    //   ⟹ right = cross(f, up) = (-fz, 0, fx) = (0.8, 0, 0.6)（闭式，不是「跑出来看着像」）
+    const BistroCam base { "t2", { 1.0, 2.0, 3.0 }, { 4.0, 2.0, -1.0 }, 47.0 };
+    const auto r = rtgiDollyRight(base);
+    c.chk("truck：right = cross(forward, worldUp) 的闭式 (0.8, 0, 0.6)",
+        std::abs(r[0] - 0.8) < 1e-12 && std::abs(r[1]) < 1e-12 && std::abs(r[2] - 0.6) < 1e-12,
+        "(" + std::to_string(r[0]) + ", " + std::to_string(r[1]) + ", " + std::to_string(r[2]) + ")");
+    const auto f = rtgiDollyForward(base);
+    const double dotRU = r[0] * kRtgiMotionUp[0] + r[1] * kRtgiMotionUp[1] + r[2] * kRtgiMotionUp[2];
+    const double dotRF = r[0] * f[0] + r[1] * f[1] + r[2] * f[2];
+    const double norm = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+    c.chk("truck：right 是**单位**向量且 ⟂ forward、⟂ worldUp（不是单位 = 步长被缩；不垂直 = 混进推拉）",
+        std::abs(norm - 1.0) < 1e-12 && std::abs(dotRF) < 1e-12 && std::abs(dotRU) < 1e-12);
+    // 横移 2.5 单位：position 与 target **同步**平移同一个向量
+    const RtgiDollyPose p25 = rtgiTranslatePose(base, 2.5, RtgiMotionAxis::Right);
+    c.chk("truck：位移 2.5 ⟹ position=(3.0,2.0,4.5)、target=(6.0,2.0,0.5)（闭式）",
+        std::abs(p25.position[0] - 3.0) < 1e-12 && std::abs(p25.position[2] - 4.5) < 1e-12
+            && std::abs(p25.target[0] - 6.0) < 1e-12 && std::abs(p25.target[2] - 0.5) < 1e-12,
+        "(" + std::to_string(p25.position[0]) + ", " + std::to_string(p25.position[1]) + ", "
+            + std::to_string(p25.position[2]) + ")");
+    c.chk("truck：fov 逐字透传 47（工具不自带一枚 45 = 第二份真相）", p25.fov == 47.0);
+    // 朝向不变（= `rtgi-dolly` 守卫 G1 那条事实的闭式版）：target − position 与基座**逐位**相同
+    const bool aimSame = p25.target[0] - p25.position[0] == base.target[0] - base.position[0]
+        && p25.target[1] - p25.position[1] == base.target[1] - base.position[1]
+        && p25.target[2] - p25.position[2] == base.target[2] - base.position[2];
+    c.chk("truck：target − position **逐位**不变（纯平移，没有任何旋转混进来）", aimSame);
+    // 往返两腿在同一档上逐位相同（`i × step` 的性质对两条腿都成立）
+    const RtgiDollyPose a = rtgiTranslatePose(base, rtgiDollyDistance(7, 0.25), RtgiMotionAxis::Right);
+    const RtgiDollyPose b = rtgiTranslatePose(base, rtgiDollyDistance(7, 0.25), RtgiMotionAxis::Right);
+    c.chk("truck：同一档位两次求值逐位相同（往返「同位姿对比」的前提）",
+        a.position == b.position && a.target == b.target);
+    // 退化：正俯仰（视线 ∥ worldUp）⟹ 屏幕右方向不唯一。dolly 不受这条影响，所以两条一起钉。
+    const BistroCam down { "noseedown", { 0.0, 0.0, 0.0 }, { 0.0, 5.0, 0.0 }, 45.0 };
+    c.chk("truck（反向）：视线 ∥ worldUp = 抛并点名机位（硬给一个数会静默沿随机轴飘）",
+        throwsStd([&] { (void)rtgiDollyRight(down); }));
+    c.chk("truck（反向）：同一个退化机位上 dolly **照算**（两条腿的退化条件不同，别一起拒）",
+        !throwsStd([&] { (void)rtgiTranslatePose(down, 1.0, RtgiMotionAxis::Forward); }));
+    c.chk("轴名文案一份（表头与 rows.json 同源；truck 那句不许在另一处被写成「推拉」）",
+        std::string(rtgiMotionAxisName(RtgiMotionAxis::Right)).find("truck") != std::string::npos
+            && std::string(rtgiMotionAxisName(RtgiMotionAxis::Forward)).find("dolly")
+                != std::string::npos);
+}
+
 void checkDollySchedule(Checker& c)
 {
     const std::vector<int> ladder = rtgiDollyLadder(2, true);  // {0,1,2,1,0}
@@ -435,6 +498,7 @@ void checkRtgiDollyAll(Checker& c)
     checkDollyZeroScaleAndSummary(c);
     checkDollyRampAndLag(c);
     checkDollyLadder(c);
+    checkTruckAxis(c);
     checkDollySchedule(c);
     checkDollyHopPixels(c);
     checkDollyHistoryState(c);

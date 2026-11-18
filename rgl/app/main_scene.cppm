@@ -35,6 +35,10 @@ import procedural_presets;  // physicsShapeOfPreset（proc_* 的碰撞形状与�
 import scene_config;
 import scene_context;
 import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）
+import runtime_config;  // RtgiDenoiseTuning / RtgiDenoiseLive（assembleBackEnd 的 `rtgiDenoise`
+                        // 入参 = 启动期快照；本分区**在这里**把它装进活值载体、emplace 进
+                        // registry.ctx()，再把 shared_ptr 递给 assembleRtgiTrace。不判值域、
+                        // 不填默认值、不拷进节点体 → `RtgiDenoiseLive` 声明处）
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
@@ -760,7 +764,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  const DdgiConsumerSlots& ddgiSlots,
 							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
 							  ContactShadowMode contactShadow,
-							  std::optional<uint32_t> contactTlasSlot) {
+							  std::optional<uint32_t> contactTlasSlot,
+							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -864,6 +869,16 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 指针捕获，聚合元素按声明序求值：computeRegistry 先 move、Renderer 后构造）。
 	auto computeRegistry = std::make_unique<ComputeRegistry>();
 	auto* computeRegistryRaw = computeRegistry.get();
+	// ── 降噪尾四枚的**活值**载体：唯一实例在**这一处**创建 ──────────────────────────────
+	// 为什么住在装配层而不是节点体（判据 = 谁能在运行期写它）：节点体构造期拷一份 ⟹ 之后
+	// runtime.lua 改档改不到那份（要重启 ~6 s），而热载回调只拿得到 registry。所以这里建一份、
+	// emplace 进 ctx（存的是 **shared_ptr 本身**，不是值的副本 ⟹ 全进程只那一个对象），
+	// 再把同一个 shared_ptr 交给两条尾的节点体。四枚的默认值来源**没有**因此多一处：
+	// 装进去的就是调用点从配置取的那份，本行不填任何数 → `RtgiDenoiseLive` 声明处。
+	// ⚠ 门关（`rtgi.realtime=false`）时本载体照样在场：à-trous 不在实时链的门内
+	//   （`appendRtgiAtrousOnly` 那条尾），`sigma_luma` 出厂图也吃它。
+	auto denoiseLive = std::make_shared<RtgiDenoiseLive>(RtgiDenoiseLive{.value = rtgiDenoise});
+	registry.ctx().emplace<std::shared_ptr<RtgiDenoiseLive>>(denoiseLive);
 	// 实时链 compute pass 档第三刀：门开（= 调用方给了非空 rtgiBake）就构造 `rtgi_trace` 的节点体
 	// 并登记。抽成 helper 而不是内联：本函数的认知复杂度已压线（`resolveFsrTemporal` 的头注释
 	// 记的就是"内联版加两行即超 15 被点名"），而这段有三条独立失败判据。
@@ -873,7 +888,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
-		rtgiRestirHistory, rtgiNrdShape, rtgiNrdExternal);
+		rtgiRestirHistory, rtgiNrdShape, rtgiNrdExternal, rtgiNrdSplitTail, denoiseLive);
 	// ReSTIR DI Stage 4b：门 `rtgi.di` 开且图里落了四条 DI pass 才注册节点体。与实时 GI
 	// **独立**（DI 只要求 rtgi.enabled 的 TLAS，不要求 rtgi.realtime），所以它不吃上面那个
 	// `rtgiBake` 门（那个指针兼任实时链门），而吃 `diBake`（= rtgiEnabled ? &rtgiBake : nullptr）。

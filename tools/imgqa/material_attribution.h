@@ -53,6 +53,26 @@ struct GlbPrim {
 };
 
 /**
+ * objectID → `prims` 下标。🔴 **必须减 1**：`picking.frag.slang` 的 id 值域是
+ * **`objectSlot + 1`**（0 保留给"未命中/天空"，因为 objectSlot 0 是合法槽位）。
+ *
+ * 这条曾经漏过（2026-11-16）：`prims[oid]` 把每个像素归到了**下一个** primitive 的材质上。
+ * 它不报错、也不越界——相邻 primitive 多半同材质，所以表面数字照样好看；唯一露馅的地方是
+ * **最后一个 primitive**（oid = prims.size() 时越界，被记成 `unnamed#<oid>`）。当时是
+ * `imgqa regions` 的覆盖率对账把那个 `idOutOfRange=676` 抓出来的。**别再直接下标。**
+ */
+[[nodiscard]] inline bool oidInRange(int32_t oid, size_t primCount)
+{
+    return oid >= 1 && static_cast<size_t>(oid) <= primCount;
+}
+
+/// 前置条件：`oidInRange(oid, primCount)`。
+[[nodiscard]] inline size_t oidSlot(int32_t oid)
+{
+    return static_cast<size_t>(oid - 1);
+}
+
+/**
  * 解析 glb 的 JSON chunk，按 **mesh-major / primitive-minor** 摊平成全局 primitive 序。
  *
  * 读的是 `build/rgl/models/<stem>.glb`（引擎加载的同一个文件）。解析不了 = 抛（调用方

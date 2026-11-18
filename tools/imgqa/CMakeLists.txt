@@ -57,6 +57,11 @@ add_executable(imgqa
     # `rtgi-hits` 的 spec 段（RTGI 批 2 刀 4b-1，同各段的拆法：主表 491 代码行撞 500，
     # 缝按仪器切）。
     cli_table_rtgi.cpp
+    # `regions` 的 spec 段（按材质分割的标签图 + 区域清单；同各段的拆法：主表贴着 500 行，
+    # 缝按仪器切）。
+    cli_table_regions.cpp
+    cli_table_ssim.cpp  # 2026-11-17 门关逐位锚 → 相似度：`ssim` 段的 spec 正文（主表贴着 500 代码
+                        # 行护栏，缝按仪器切；同 `cli_table_regions.cpp` 等各段的拆法）
     # `rtgi-grid` 的 spec 段（RTGI 批 2 刀 5，同各段的拆法：主表贴着 500 行，缝按仪器切）。
     cli_table_rtgi_grid.cpp
     analytic.cpp
@@ -68,6 +73,44 @@ add_executable(imgqa
     # 各自漂，而两个 p99 数字看着可比、其实不可比，且没有任何一条判据会红（AGENTS 哲学第 1 条）。
     # 泛化边界的全文 → `field_diff_metric.h` 头注「泛化的边界在哪」。
     field_diff_metric.cpp
+    # `region_metric.{h,cpp}` = **按区域**算面内细节（DCR）/ 低频结构噪声（32×32 块 std）/ 火点的
+    # 纯度量层（`temporal-tail` 这一族的判定层，下一轮要加的 `regions` 子命令是它的第一个消费者）。
+    # 拆出来的判据 = **生命周期阶段与输入类型**，不是行数余量：本层只吃「已有网格上的
+    # CV_32FC1/CV_64FC1 luma + CV_8UC1 掩膜」，不读盘、不解析容器、不启引擎、不认识任何一台仪器
+    # 的采集时序 ⟹ 它能被闭式自检直测（`selftest_regions.cpp`）。留在任何一台仪器的 TU 里，
+    # 「按区域」这套口径就只能靠那台仪器的实机跑才能验。
+    # ⚠ 本文件是这套口径在**仓库里的唯一承载**：出处是一次性 Python 脚手架（`/tmp` 下，会被清），
+    #   函数体旁标注了各自的出处；改公式必须重跑与 Python 的对拍，只跑自检不算。
+    region_metric.cpp
+    # `raw_view.{h,cpp}` = 「`/readback` 的 raw 容器 → **数值视图**」的纯度量层（IEEE half 解码 /
+    # 线性域 Rec.709 luma / 逐像素相机欧氏距离）。缝的判据 = 它既不是容器契约（那是 `readback.cpp`
+    # 的 J1–J4），也不是画质算子（那是 `region_metric.cpp`），而是中间那一步「字节是什么数值语义」；
+    # 此前这一步只活在 /tmp 的 Python 里（`p0_raw/analyze.py: load_bin`）。
+    # 🔴 half 解码是**工具侧独立第二实现**（与引擎编码侧、与 Python `<e` 同式不同源），次正规与
+    # NaN 分支各有闭式锚（自检见 `selftest_region_table.cpp`）。
+    raw_view.cpp
+    # `region_bands.{h,cpp}` = 「区域 = 材质类 × **距离带**」里距离带那一半的纯度量层（三分位
+    # 切点 = type-7 名次线性插值 / 等于阈值归更远那档 / 2×2 掩膜降采样的「≥50%」规则）。
+    # 拆出来的判据 = 它谁都不属于：`region_metric` 吃掩膜不产掩膜，`region_table` 只管行，
+    # 而这三条口径一旦错了，两张臂的「同一行」根本不是同一批像素，而数字照样好看。
+    region_bands.cpp
+    # `region_table.{h,cpp}` = 「材质类 × 距离带 × 三级阶梯」这张**表**的纯度量层（行装配 /
+    # 占比地板与 below_floor / 档位半径调度 / JSON 形状 / stdout 三段）。🔴 本层一个画质算子都
+    # 不重写：三个数全来自 `region_metric`，掩膜来自 `region_bands`，字节→数值来自 `raw_view`；
+    # 它只回答「哪个掩膜配哪套半径、哪一行进表、JSON 有哪些键」。
+    region_table.cpp
+    # `region_labels.{h,cpp}` = 「objectID 图 + glb primitive 表 + 规则表 → CV_16UC1 标签图 +
+    # 图例」的**纯度量层**（不读盘、不解析 glb、不起引擎；`imgqa regions` 是它的第一个消费者）。
+    # 拆出来的判据 = 输入/输出类型与改动原因：这里改的是「分类语义 / 覆盖率口径 / 色板 / JSON
+    # 形状」，与「跑哪台引擎、哪个位姿、产物落哪」是两条缝（后者住 `regions.cpp`）。
+    # 材质名不在这里产生：objectID → 名字只准有 `material_attribution.cpp` 那一份（AGENTS 哲学
+    # 第 1 条：两份 glb 解析 = 给同名不同物开两条访问路径）。
+    region_labels.cpp
+    # 内容指纹工具（不属于任何一台仪器）：`imgqa regions` 的图例 JSON 要写「这份标签是按**哪一份
+    # glb** 算的」，把这步留给 shell 的 `sha256sum` = 工具交出的产物自己不完整。既有判据不需要它
+    #（此前的逐位对账全在图字节层）。已知答案自检不通过时调用方直接拒产产物；常数表按定义生成
+    # 而非手抄，理由与核对锚 → `sha256.h` 头注。
+    sha256.cpp
     # `plane_reconstruct.{h,cpp}` = **「像素 ↔ 一个已知平面上的世界点」重建的唯一口径层**。
     # 拆出来的缝 = 接收面方向：`shadow-swim-flat` 吃水平面 y=0、`shadow-swim-wall` 吃竖直面，
     # 两者要的是同一个算子（重投影 / 局部坐标 / 沿平面挪再投回目标网格 / 像素中心约定）。
@@ -106,6 +149,11 @@ add_executable(imgqa
     # SPV 新鲜度守卫（从 engine.cpp 拆出的第四层缝：engine.cpp 加 /readback 回包后 514 代码行
     # 顶到 500 上限）。它只比 spv 与它自己的源闭包 mtime，不 fork、不碰 RPC、不认识 profile。
     engine_spv.cpp
+    # 失败归因的纯文本层（**第五层缝**：`logTail` + 债-89 锚点两条校验文案）。判据 = 它们不碰
+    # 子进程、不碰 HTTP 会话，且是 selftest 直喂合成值的对象；拆出时机 = `Engine::readback` 要
+    # 加 `attachments` 参数（`regions --capture` 吃 debug 附件）而 engine.cpp 已 473 代码行、
+    # 贴着 `TOOL_FILE_THRESHOLD = 500`。**逐字节搬移**（前后非注释行多重集差为空）。
+    engine_forensics.cpp
     engine.cpp
     image.cpp
     judge.cpp
@@ -299,6 +347,52 @@ add_executable(imgqa
     # / 第 15 枚配置门（rtgi.nrd_external）/ 挂号，全部闭式不启引擎。入口 `checkRtgiDollyAll`
     # 挂在 `checkRtgiMotionAll` 体内（`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
     selftest_rtgi_dolly.cpp
+    # `region_metric.{h,cpp}` 按区域量具的自检段（五条自证：已知模糊的阳性锚点 / 两档噪声下 DCR
+    # 稳住而噪声列必须看见 / 同图重算逐字节相同 / 空掩膜与「区域太小」不可判（含五条前提守卫各
+    # 一条抛）/ 跨网格与换档参数真的生效）。入口 `checkRegionsAll` 挂在 `testSmearPhiChain` 体内
+    # （尾族的读数层跟着尾族排；`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
+    # 全部闭式：合成图（三种频率的正弦 + 阶跃 + 已知幅度噪声）直打算子，不读盘、不启引擎。
+    selftest_regions.cpp
+    # 「按区域算画质」出表链的**量尺层**自检段（`raw_view` + `region_bands`）：half 位模式解码
+    # （闭式锚 + 与 OpenCV `convertFp16` 全量对拍）· Rec.709 权重与 alpha 不参与 · 距离先加
+    # renderOrigin 的闭式 `sqrt(18)` 与非有限格计数 · 6 像素三分位 0.2666667/0.4333333 逐像素
+    # 归属 · 覆盖档压线归更远档 · 64×64 连续场三档 1344/1344/1408 · 2×2 降采样 ≥50% 三种图案
+    # + 恰 2⁄4 + 5×5 末圈按截断面积。入口 `checkRegionGeomAll`。与下一行分文件的缝 = 被测层
+    # （量尺坏了每个数都假 / 装配坏了行错位），共用夹具在 `selftest_region_geom_fixture.h`
+    # ——**单一出处**，否则表装配层那些手算期望值（`mask_px = 704`、1344/1344/1408）会各漂各的。
+    selftest_region_geom.cpp
+    # 「按区域算画质」出表链的**表装配层**自检段（`region_table` + 三个动作共用的两枚解析件）：
+    # 空区域不建行 · `below_floor` 只是标记不是删行 · `share` 的分母 = 全帧像素 · mask_px = 材质类
+    # ∩ 距离带 · 三级阶梯的网格口径各自正确（`block` 跟档走、窄带行过不了 50% 覆盖门时是 NaN 不是
+    # 0）· JSON 逐字节确定性与 `grid`/`bands` 段的口径原文 · 阶梯档位表与引擎落盘侧的 debug 白名单
+    # 对账 · `--frames` 去重升序与五条非法。入口 `checkRegionTableAll`。
+    selftest_region_table.cpp
+    # `regions` 两条腿共用的**采集名单装配**的自检段（2026-11-18 读回通路批）：`/state` 的
+    # capabilities 解析（缺段不许退化成空清单）、我要的档 ∩ 图里实际有的、缺档该跳（外部臂
+    # 没有 à-trous 的 `rtgi_diffuse` = 正常形态）还是该抛（用户点过名的）、格式与登记表对账、
+    # 去重与顺序、`--motion` 词汇表与产物子目录。全部闭式：字符串进、名单出，不启引擎
+    # （判据 = `selftest_capture_attachments.cpp` 头注的六条变异红线）。
+    selftest_capture_attachments.cpp
+    # `regions --motion dolly`（往返推拉 × 区域）那条**动态腿**的自检段（`region_motion.*`）：
+    # 阶梯配对（哪个出场行吃哪两个进场行 · 档 0 不参与比值 · 阶梯被截断时不配对而不是凑）·
+    # 滞后比的分子分母**都**吃掩膜（两份 fixture 只差 +5 落在掩膜内外，区域内的 lag 必须 0→5）·
+    # 火点逐行取最大而不是相加 · 「回到原位姿 vs 静态收敛」只当分子另一端 · 无可配对行时三列
+    # 全 NaN 而 `lag_rows = 0`（不是「零滞后」那个 0）· JSON 的阶梯账与两个落帧。
+    # 另立一枚 TU 的缝 = **口径**：静态腿的判据长在「档位归属与网格」上，动态腿的长在「同一档位
+    # 出现两次」上；两族断言挤在一枚 TU 里时（实测 740 代码行 > 500），改一条腿要翻另一条腿的
+    # fixture。生产代码侧同一条缝 = `region_table.*` ↔ `region_motion.*`。
+    selftest_region_motion.cpp
+    # `regions` 动态腿的**画法本体**（`region_crops.*`：窗口 / 压暗 / 差分与量程 / 色带与色标 /
+    # 三联拼图 / 图名）。另立一枚 TU 的缝 = **被测对象**：读数改了只有 `selftest_region_motion.cpp`
+    # 该红，换一档量程（分位 vs max）或换一条色带只有这里该红；两族挤在一枚 TU 里时实测 589 代码行
+    # > 500，改一条腿要翻另一条腿的 fixture。生产代码侧同一条缝 = `region_crops.*` ↔
+    # `region_motion.*`（图名单 `selectMotionCropRows` 与位姿对 `farthestRoundTripPair` 都住在后者，
+    # 所以那两条判据留在原 TU，没跟过来）。
+    selftest_region_crops.cpp
+    # `ssim` 口径层的闭式自检（2026-11-17「门关逐位锚 → 相似度」那一批）：恒等必须**逐位** =1.0、
+    # 盒式模糊 r=1>r=2 单调降、加噪单调降、非有限与薄窗的剔除各一条、参数守卫各一条抛。全部喂
+    # 合成 cv::Mat，一个文件都不碰（`ssim_metric.cpp` 是纯算子，读图/判决在 `ssim.cpp`，本 TU 不测）。
+    selftest_ssim.cpp
     # `temporal` / `taa-swim`（护栏逼的两刀：temporal.cpp 926 代码行 > 500，里面住着**两台
     # 仪器**），缝按仪器切、缝说明全文见 `temporal_swim.h` 头注释。`temporal.cpp` = **锚点线**
     # （静止机位 + jitter 的抑制比：yawCam / runSequence / temporalDiffStat / cmdTemporal）；
@@ -393,6 +487,73 @@ add_executable(imgqa
     temporal_homography.cpp
     temporal_yaw_remap.cpp
     material_attribution.cpp
+    # `imgqa regions` 的**仪器层**（交付配置副本 + 开 picking 例外门 + RPC 钉机位并读回 + 绝对锚
+    # 采一张 object_id + 落三件产物 + 两遍确定性对账 + 退出码）。缝 = 生命周期阶段：分类口径在
+    # `region_labels.cpp`、glb 解析在 `material_attribution.cpp`（一份，不在这里重写）、**表的列**
+    # 在 `regions_report.cpp`；本文件只管「起不起得来、读没读到盘、产物落哪、红不红」。
+    # 🔴 拆成两刀的触发点照实记：拆之前本文件 451 代码行（工具侧上限 500 = `tools/checks/config.py`
+    #   的 `TOOL_FILE_THRESHOLD`）已贴墙，而下一轮要往报告面加「按区域出画质指标」的列——那是
+    #   「口径」那一侧的改动，与采集无关。缝按职责（表的列 vs 引擎生命周期），不是给文件找空位。
+    regions.cpp
+    regions_report.cpp
+    # `regions` 的三个新切面（本轮加 `--capture` / `--labels` 时切的三刀；触发点照实记：
+    # 拆之前 `regions.cpp` 375 代码行，而两个新动作各要 ~200 行——全塞进去必然撞 500，
+    # 而「塞得下」也不是理由，见下面每条的缝判据）。
+    #   · regions_pose.cpp        = **位姿读法与回显对账**：三个动作（--build-labels / --capture /
+    #     --labels）都要求同一取景，各抄一份「manifest 的 camera 块怎么读、容差多少」的漂移
+    #     表现不是报错，而是三份产物来自三个取景 ⟹ 跨臂对账当场失效。
+    #   · regions_instrument.cpp  = **两个动作必须共用的解析件**：路径展开（同一个 `--out` 必须
+    #     指到同一个目录）、`--frames` 清单（采的与读的是同一批帧号）、帧目录 manifest 的读法
+    #     （附件**按名字认**，不按位置猜）。
+    #   · regions_capture.cpp     = `--capture` 的生命周期（交付副本 + rtgi 两枚门 → 一次引擎进程
+    #     按帧号推进 → `/readback` 点名三枚 debug 附件 → 落帧与六件附件两条守卫 → 臂目录 + 台账）。
+    #     采集路径照抄既有件（`makeProfile` / `Engine` / `Engine::readback`），**没有**另写 RPC。
+    #   · regions_measure.cpp     = `--labels` 的生命周期（标签 `.bin` + 图例 JSON + 臂目录 →
+    #     几何距离场 + 三档 luma → 表 / JSON / 每行一张 2× 裁剪 PNG）。不起引擎、不改任何判据。
+    regions_pose.cpp
+    regions_instrument.cpp
+    regions_capture.cpp
+    regions_measure.cpp
+    # `--motion dolly` 这条腿（往返推拉 × 区域，本轮加的第二个动作对）：
+    #   · region_motion.cpp        = **纯度量层**：阶梯配对（哪个出场行吃哪两个进场行）+ 把三列
+    #     算到区域掩膜上 + 逐行到逐区域的聚合。🔴 本层零公式：滞后比 = `rtgiLagStat`（上一轮给它
+    #     加了一枚默认空的 `mask` 参数，`rtgi-dolly` 的调用点一个都没改 ⟹ 它自己的读数逐位不变）、
+    #     相邻差 = `rtgiTemporalResidual`、聚合 = `rtgiSummarize`、DCR/火点 = `region_metric`。
+    #     2026-11-17 起三列**同一量纲**（线性辐亮度域的 `.bin`），字节域那条 PNG 路在本仪器上
+    #     没有调用点了（口径 → `region_motion.h`）。
+    #   · region_motion_report.cpp = 同一张表的**出表面**（JSON 形状 + stdout 表）。拆出去的缝 =
+    #     「算子 vs 呈现」（改列名/量纲声明/读法提示不动判据，改配对与聚合才动判据），先例 =
+    #     上面静态那一侧的 `regions_report.cpp` 与同族仪器的 `rtgi_dolly_report.cpp`。
+    #   · regions_motion.cpp       = 采集生命周期（阶梯 + 逐行「RPC 写位姿 → 绝对锚采 PNG（只为
+    #     兑现帧锚）→ 同位姿再发 /readback 取线性件」+ `rows.json` 账本；机制照抄 `rtgi_dolly.cpp`）。
+    #   · regions_motion_measure.cpp = 出表生命周期（读账本 + 逐行线性件 + **静态那一跑**的几何当
+    #     区域与距离带 ⟹ 动态表与静态表是同一批区域 id + `--floor-json` 读地板臂那张同口径表并
+    #     裁决可比性；不起引擎）。
+    #   · regions_motion_floor.cpp   = 上条里「**另一臂**的结果表能不能当本臂的分母」那一族判据
+    #     拆出来（2026-11-18 读回通路批）。缝 = 改动原因不同轴：本层只判跨产物可比性（另一个目录
+    #     里另一次运行的 JSON 与本臂尺子指纹逐格对账，零像素运算），measure 那台判「本臂产物 →
+    #     三列」（列的口径变了才动它）。拆的触发点也是硬的：measure 拆前 499 代码行贴着工具侧
+    #     500 上限，而它的编排函数 135 行 / 认知复杂度 17 已同时顶穿两条线。纯搬移核对 =
+    #     非注释行多重集差只含改名规则与本批新加的「腿必须一致」那条守卫。
+    region_motion.cpp
+    region_motion_report.cpp
+    regions_motion.cpp
+    regions_motion_measure.cpp
+    regions_motion_floor.cpp
+    # `regions --fields`（读回通路批）：把已采到的浮点附件逐枚逐通道出描述统计。
+    # 单独一个 TU 的理由：它**不属于采集也不属于出表**那条腿（不起引擎、不读 glb、不裁决画质），
+    # 判的是「仪器有效」（附件有没有被写 / 是不是常数 / 量级对不对）；混进 `regions_capture.cpp`
+    # 或 `regions_measure.cpp` 就是把两种改动原因捆在一个文件里。算子全在 `raw_view.h`，
+    # 本 TU 只有「找产物目录 + 打印」—— 所以它也不进 selftest（阳性锚 = 实跑读数落盘）。
+    regions_fields.cpp
+    # 动态表的**裁剪图**（用户加的口径：指标要能被眼睛复核）：画法本体是纯函数，与 IO 分两刀——
+    #   · region_crops.cpp          = 开窗（bbox+8 外扩并夹到画面内）/ 区域外压暗 25%（**不描边**）/
+    #     2× 最近邻 / 图名 / slot 清单解析。`kCropScale` 的唯一出处也在这里（静态腿
+    #     `regions_measure.cpp` 同吃这一枚，改它 = 两条腿一起改）。
+    #   · regions_motion_crops.cpp  = 只读那几行的 PNG、落盘、出清单 JSON（窗口逐张回显 = 跨臂比图
+    #     时「同窗」的唯一证据）。
+    region_crops.cpp
+    regions_motion_crops.cpp
     aa_coverage.cpp
     # 批 N6d 步 0：软影滤波轴量具（交付配置五臂 + 太阳角敏感度）。另立 TU 的理由同 aa_coverage：
     # 判据本体（度量口径 + 三条判决线的阈值理由）与 CLI/引擎生命周期不是同一条改动缝。
@@ -640,6 +801,14 @@ add_executable(imgqa
     # 是读图 + 距离变换 + 三样输出（厚度分位 / U(r) 曲线 / 连通域）+ 判决 + JSON。selftest 直接打
     # 口径层（合成亮度图 → 读数），等价性自检钉住 distanceTransform 与字面 erode 的同语义。
     diff_block.cpp
+    # `ssim` 仪器（同 diff_struct / diff_block 那条「口径 vs 仪器」的缝，两半各一个文件）：
+    # `ssim_metric.cpp` = 口径层（高斯窗 / 最近邻对齐 / 掩膜与薄窗剔除 / 逐格图与最差块定位），
+    # 输入输出都是内存里的 CV_64FC1 ⟹ 能被合成靶闭式直测（`selftest_ssim.cpp`），不读盘不启引擎；
+    # `ssim.cpp` = 仪器层（PNG / raw `.bin` 两种装载、两侧同域守卫、L 的 auto 定义、判决 + JSON +
+    # 台账）。为什么这一台值得进工具而不是留在 /tmp 的 Python：判据要能常驻，而 SSIM 现在背着
+    # 一条门禁（`just regress ab` 的比对算子），一次性脚本 = 门禁只在有人记得跑时才存在。
+    ssim_metric.cpp
+    ssim.cpp
     # main.cpp 拆 TU（护栏逼的：main.cpp 726 代码行 > 500，cmdSwim 认知 38 > 30 ERROR）。
     # 缝按**仪器**切、不按行数切：一个判据命令族一个 TU（既有先例 aa_coverage.cpp /
     # shadow_softness.cpp）；main.cpp 只留路由（main + 三条分派链 + fmt6）。

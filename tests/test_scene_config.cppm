@@ -1383,6 +1383,250 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	}
 }
 
+TEST_CASE("runtime_config：rtgi.denoise 五枚（默认 = 搬走之前 shader 里的常数；类型错/越界/NaN 逐条点名拒）") {
+	// 被测 = `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。它与本文件上面那组 rtgi 调参
+	// 用例（`restir_spatial_*` / `restir_history`）的**边界刻意相反**：那边钉"越界照样解析成功、
+	// 由唯一消费点拒"，这边钉"越界必须解析失败并点名"。两条决定为什么不矛盾 →
+	// `RtgiDenoiseTuning` 声明处那条 🔴（一句话：那几枚的构造期本来还要按值做资源决定，本块
+	// 四枚的全部消费者就是 push 填值处 ⟹ 解析期就是唯一那一层）。
+	// 变异红线（逐条都是"改了谁会响"）：
+	//   ① 成员默认被改（任何一枚）→ 「成员初始化」「缺块回落」「出厂 lua == 成员默认」三条红
+	//   ② 解析器漏读某枚键，或键名↔字段接错 → 「四枚各自命中」红（探针值**逐枚不同**，
+	//      并且都取与默认不同的一侧，否则"键被忽略"与"键被读到"给同一个数 = 假绿）
+	//   ③ 值域判据被删或被改成夹取 → 五条"必须拒"的用例红
+	//   ④ 交叉判据（fast ≤ slow）删掉 → 「交叉越界」那条红
+	//   ⑤ 出厂 lua 少写一行，或写了个与成员默认不同的值 → 「出厂 == 默认」那条红
+	//      （🔴 这条是本刀唯一的"两份真相"钉子：四枚**必须**写在出厂配置里，否则
+	//        `tools/smoke.py --set` 的"键命中恰好 1 次"护栏直接 FAIL = 覆写不了 = 扫不了档）
+	//   ⑥ 加了扁平键双读（顶层 slow_history）→ 「扁平键不算」那条红
+	//   ⑦ 键名只登记一处（`kRuntimeKeys`）：本用例**不抄一份键名清单**，"在场"判据的键名
+	//      是从 `runtimeConfigKnownKeys()` 里按前缀筛出来的（筛出的**条数** = 4 也是判据）。
+	//      解析器 ↔ 键表的双向对账由既有的「债-11 runtime 覆盖率护栏」做（点分名走精确成员，
+	//      子表在射程内），本用例不重造那条。
+	{  // 成员初始化默认路径（不看任何 lua 文件）= 搬进配置之前 shader 里那四个数
+		const RuntimeConfig def{};
+		CHECK(def.rtgiDenoise.slowHistory == 12.0f);
+		CHECK(def.rtgiDenoise.fastHistory == 6.0f);
+		CHECK(def.rtgiDenoise.clipGamma == 2.0f);
+		CHECK(def.rtgiDenoise.sigmaLuma == 1.0f);
+		// P1.5 第五枚：**出厂默认 1.0 = 恒等**（语义 → `RtgiDenoiseTuning::hitdistMeterScale`）。
+		// 2026-11-17 世界单位归一到米（`docs/world_units_plan.md`）之后 s 的定义「引擎单位/真实米」
+		// 自己就是 1 ⟹ 标准档逐字回来。**旧默认 0.01 是"1 单位 ≈ 100 m"那把微缩尺的抵消项，
+		// 尺子换了就必须撤**——留着 = 抵消叠两次、分母小 100 倍（比压扁更糟）。
+		// ⚠ 本枚仍**不属于**"默认值 == 搬走前的 shader 常数"那一族（那四枚是）：它的默认值就是
+		// 标准档恒等值，判点另在 op26 的 s=1 那批期望值 + 下面那条「出厂 lua == 空配置」。
+		CHECK(def.rtgiDenoise.hitdistMeterScale == 1.0f);
+	}
+	{  // 缺块 / 缺 rtgi 整块 = 成员默认（门关档的三枚逐位锚吃的就是这四个数）
+		TempLua f("rt_denoise_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDenoise.slowHistory == 12.0f);
+		CHECK(r->rtgiDenoise.fastHistory == 6.0f);
+		CHECK(r->rtgiDenoise.clipGamma == 2.0f);
+		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 1.0f);  // 归一到米后 = 恒等（旧 0.01 已作废）
+	}
+	{  // 只有块、块里空 = 同样全默认（"写了 denoise = {}"不该把任何一枚变成 0）
+		TempLua f("rt_denoise_emptyblock", "return { rtgi = { denoise = {} } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDenoise.slowHistory == 12.0f);
+		CHECK(r->rtgiDenoise.sigmaLuma == 1.0f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 1.0f);    // 空块也不许把它变成 0（0 = 整屏判成命中无穷远）
+	}
+	{  // 逐枚命中（四枚值**互不相同**且都与默认不同 ⟹ 键名↔字段的接错当场红）
+		TempLua f("rt_denoise_hit",
+			"return { rtgi = { denoise = { slow_history = 20, fast_history = 3, "
+			"clip_gamma = 1.5, sigma_luma = 0.5, hitdist_meter_scale = 0.25 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDenoise.slowHistory == 20.0f);
+		CHECK(r->rtgiDenoise.fastHistory == 3.0f);
+		CHECK(r->rtgiDenoise.clipGamma == 1.5f);     // 🔴 小数读得出来 ⟹ 没被当整数截断
+		CHECK(r->rtgiDenoise.sigmaLuma == 0.5f);
+		CHECK(r->rtgiDenoise.hitdistMeterScale == 0.25f);   // 与默认 1.0 不同 ⟹ 接错字段当场红
+	}
+	{  // 合法边界**不误拒**：帽子 = 1（快历史退化成本帧透传 = 消融档）、快 == 慢
+		TempLua f("rt_denoise_edges",
+			"return { rtgi = { denoise = { slow_history = 1, fast_history = 1 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDenoise.slowHistory == 1.0f);
+		CHECK(r->rtgiDenoise.fastHistory == 1.0f);
+		TempLua g("rt_denoise_equal",
+			"return { rtgi = { denoise = { slow_history = 4, fast_history = 4 } } }\n");
+		auto r2 = loadRuntimeConfig(g.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK(r2->rtgiDenoise.fastHistory == 4.0f);
+	}
+	{  // 🔴 **出厂 lua 写出的四枚 == C++ 成员默认**（用户 2026-11-17 补的硬约束）
+	  // 为什么必然有两份：`--set` 走 `patch_lua`，判据是"键命中恰好 1 次"，键不在场就覆写不了
+	  // ⟹ 四枚**必须**写进出厂配置才扫得动档。一写出来就是两份数，所以必须钉相等。
+	  // 判据形态：不抄字面量——"出厂文件解析出来的"与"空配置解析出来的（= 成员默认）"逐字段比；
+	  // 反向半边（"四行都真的在场"）由下面的 present 计数钉住，否则两条相等是**空对空**的假绿。
+	  // CWD 依赖与本文件 LogTailer 同一条既有事实（`just test` 在仓库根跑，能读到 configs/）。
+		std::ifstream in{"configs/runtime.lua"};
+		REQUIRE_MESSAGE(in.is_open(), "读不到 configs/runtime.lua（CWD 不是仓库根？）");
+		std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		in.close();
+		TempLua shipped("rt_denoise_shipped", text);   // 换到临时路径 = 走同一条 loader
+		auto a = loadRuntimeConfig(shipped.pathStr());
+		REQUIRE(a.has_value());
+		TempLua b("rt_denoise_blank", "return {}\n");
+		auto blank = loadRuntimeConfig(b.pathStr());
+		REQUIRE(blank.has_value());
+		CHECK(a->rtgiDenoise.slowHistory == blank->rtgiDenoise.slowHistory);
+		CHECK(a->rtgiDenoise.fastHistory == blank->rtgiDenoise.fastHistory);
+		CHECK(a->rtgiDenoise.clipGamma == blank->rtgiDenoise.clipGamma);
+		CHECK(a->rtgiDenoise.sigmaLuma == blank->rtgiDenoise.sigmaLuma);
+		CHECK(a->rtgiDenoise.hitdistMeterScale == blank->rtgiDenoise.hitdistMeterScale);
+		// 键名从**键表**筛（本用例不另抄一份名单）；筛出的条数 = 4 就是"四枚都登记了"的判据。
+		const auto known = runtimeConfigKnownKeys();
+		std::vector<std::string> children;
+		for (const auto& k : known)
+			if (k.rfind("rtgi.denoise.", 0) == 0)
+				children.push_back(k.substr(std::string_view{"rtgi.denoise."}.size()));
+		CHECK_MESSAGE(children.size() == 5u,
+			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 4）");
+		for (const auto& child : children) {
+			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
+			// 数注释行会把"那行被注释掉了"读成"键在场"（`luaValue` 的同一条教训）。
+			// 逐行扫描自己写（不引 <sstream>）：本文件的 GMF 里没有它，而为一条测试判据
+			// 加 STL 头 = 往 AGENTS 那条"缺名去补 rlstd"的纪律里插例外。
+			bool present = false;
+			for (size_t at = 0; at < text.size() && !present;) {
+				size_t eol = text.find('\n', at);
+				if (eol == std::string::npos)
+					eol = text.size();
+				const std::string_view line = std::string_view{text}.substr(at, eol - at);
+				at = eol + 1;
+				const size_t b2 = line.find_first_not_of(" \t");
+				if (b2 == std::string_view::npos || line.compare(b2, 2, "--") == 0)
+					continue;
+				if (line.compare(b2, child.size(), child) != 0)
+					continue;
+				size_t c = b2 + child.size();
+				while (c < line.size() && (line[c] == ' ' || line[c] == '\t'))
+					++c;
+				present = c < line.size() && line[c] == '=';
+			}
+			CHECK_MESSAGE(present, "configs/runtime.lua 的 rtgi.denoise 里没有 `" << child
+				<< "` 这一行（缺行 = 键表登记了但出厂不写 ⟹ `--set` 覆写不了它，"
+				          "而上面那四条相等是空对空）");
+		}
+	}
+	{  // 越界：帽子 < 1（含 0 与负值）→ 拒，并点名键
+		TempLua f("rt_denoise_slow0", "return { rtgi = { denoise = { slow_history = 0 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("rtgi.denoise.slow_history") != std::string::npos);
+		TempLua g("rt_denoise_fastneg", "return { rtgi = { denoise = { fast_history = -3 } } }\n");
+		auto r2 = loadRuntimeConfig(g.pathStr());
+		REQUIRE_FALSE(r2.has_value());
+		CHECK(r2.error().message.find("rtgi.denoise.fast_history") != std::string::npos);
+	}
+	{  // 越界：γ / K = 0 或负（这两枚的 0 是"让那条判据整条消失"，不是消融档）→ 拒
+		TempLua f("rt_denoise_gamma0", "return { rtgi = { denoise = { clip_gamma = 0 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("rtgi.denoise.clip_gamma") != std::string::npos);
+		TempLua g("rt_denoise_kneg", "return { rtgi = { denoise = { sigma_luma = -0.5 } } }\n");
+		auto r2 = loadRuntimeConfig(g.pathStr());
+		REQUIRE_FALSE(r2.has_value());
+		CHECK(r2.error().message.find("rtgi.denoise.sigma_luma") != std::string::npos);
+		// P1.5 第五枚：0 与负**都**拒。这不是凑数的两条——f 里 3·s 塌成 0 之后，`abs(viewZ)`
+		// 那一项在近处也接近 0 ⟹ 分母被 `max(f, 1e-6)` 兜住 ⟹ 整屏判成"命中无穷远"，与"忘了接
+		// 米刻度"在画面上长得一样（负数还会先过一遍 max 才落到同一个 1e-6）。后果读数见 op26 ⑩(h)。
+		TempLua m0("rt_denoise_meter0", "return { rtgi = { denoise = { hitdist_meter_scale = 0 } } }\n");
+		auto r3 = loadRuntimeConfig(m0.pathStr());
+		REQUIRE_FALSE(r3.has_value());
+		CHECK(r3.error().message.find("rtgi.denoise.hitdist_meter_scale") != std::string::npos);
+		TempLua m1("rt_denoise_meterneg",
+			"return { rtgi = { denoise = { hitdist_meter_scale = -0.01 } } }\n");
+		auto r4 = loadRuntimeConfig(m1.pathStr());
+		REQUIRE_FALSE(r4.has_value());
+		CHECK(r4.error().message.find("rtgi.denoise.hitdist_meter_scale") != std::string::npos);
+		// 🔴 合法档**必须读一个与默认不同的数**才算证明"读得进"。
+		//    2026-11-17 世界归一到米（docs/world_units_plan.md）之后**默认就是 1.0**，原来这条
+		//    写 1.0 已退化成**恒真**（写与不写都读出 1.0 ⟹ 键名接错、字段漏赋值都测不出来）
+		//    ⟹ 读取通路改由 0.25 那档证（与默认 1.0、被拒的 0 与 −0.01 全都不同）。
+		TempLua m2b("rt_denoise_meterread",
+			"return { rtgi = { denoise = { hitdist_meter_scale = 0.25 } } }\n");
+		auto r5b = loadRuntimeConfig(m2b.pathStr());
+		REQUIRE(r5b.has_value());
+		CHECK(r5b->rtgiDenoise.hitdistMeterScale == 0.25f);
+		// 1.0 = 恒等档（= 现在的默认）：只钉"解析器不拒它"，**不**当读取通路的证据。
+		TempLua m2c("rt_denoise_meterident",
+			"return { rtgi = { denoise = { hitdist_meter_scale = 1.0 } } }\n");
+		auto r5c = loadRuntimeConfig(m2c.pathStr());
+		REQUIRE(r5c.has_value());
+		CHECK(r5c->rtgiDenoise.hitdistMeterScale == 1.0f);
+	}
+	{  // NaN / inf → 拒（这两路都是"一路进 push 污染整张历史"，比笔误更坏）
+		TempLua f("rt_denoise_nan", "return { rtgi = { denoise = { slow_history = 0/0 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("rtgi.denoise.slow_history") != std::string::npos);
+		TempLua g("rt_denoise_inf", "return { rtgi = { denoise = { clip_gamma = 1e400 } } }\n");
+		auto r2 = loadRuntimeConfig(g.pathStr());
+		REQUIRE_FALSE(r2.has_value());
+		CHECK(r2.error().message.find("rtgi.denoise.clip_gamma") != std::string::npos);
+		// double 有限但**收窄成 float 会 inf**的那一档：判点必须在解析期（shader 侧没第二次机会）
+		TempLua h("rt_denoise_floatinf", "return { rtgi = { denoise = { sigma_luma = 1e39 } } }\n");
+		auto r3 = loadRuntimeConfig(h.pathStr());
+		REQUIRE_FALSE(r3.has_value());
+		CHECK(r3.error().message.find("rtgi.denoise.sigma_luma") != std::string::npos);
+	}
+	{  // 交叉判据：快历史帽子 > 慢历史 → 拒，且消息**同时点名两枚**（只写一枚会让人去改错的那一枚）
+		TempLua f("rt_denoise_cross",
+			"return { rtgi = { denoise = { fast_history = 30 } } }\n");  // 慢侧走成员默认 12
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("fast_history") != std::string::npos);
+		CHECK(r.error().message.find("slow_history") != std::string::npos);
+	}
+	{  // 类型错 = 启动失败点名键（🔴 与 `readFloatKey` 那条"静默当键缺失"的宽容边界**相反**）
+	  // 实测过的失效形态：`asDouble()` 在值是字符串时给 nullopt，与"键不存在"不可分 ⟹
+	  // `slow_history = "12"` 会跑在默认档上而 errors=0 —— 扫参表里那一档**根本没跑**。
+		TempLua f("rt_denoise_badtype",
+			"return { rtgi = { denoise = { slow_history = \"12\" } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("rtgi.denoise.slow_history") != std::string::npos);
+		CHECK(r.error().message.find("number") != std::string::npos);
+	}
+	{  // 反向半边（常炸的 fail-fast = 被静音的 fail-fast）：合法文件不误拒 + 块外其余键照旧生效
+		TempLua f("rt_denoise_okmixed",
+			"return { headless = true, rtgi = { nrd_shape = true, denoise = { slow_history = 8 } } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->headless == true);
+		CHECK(r->rtgiNrdShape == true);
+		CHECK(r->rtgiDenoise.slowHistory == 8.0f);
+		CHECK(r->rtgiDenoise.fastHistory == 6.0f);   // 没写的那枚原样停在默认
+	}
+	{  // **没有**扁平键的兼容双读（两个真相源 = 本仓反复登记的反模式）
+		TempLua f("rt_denoise_flat", "return { slow_history = 4 }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDenoise.slowHistory == 12.0f);
+	}
+	{  // 块内拼错的键**真的打出 warn**（下钻两层在此生效；`rtgi.denoise` 是键表声明过前缀的块）
+		LogTailer log;
+		TempLua f("rt_denoise_typo",
+			"return { rtgi = { denoise = { slow_histry = 4, slow_history = 9 } } }\n");
+		RuntimeKeyTrace trace;
+		auto r = loadRuntimeConfig(f.pathStr(), &trace);
+		REQUIRE(r.has_value());
+		const std::string delta = log.delta();
+		CHECK(hasUnknownKeyWarn(delta, "runtime", "rtgi.denoise.slow_histry"));
+		CHECK(r->rtgiDenoise.slowHistory == 9.0f);   // 拼错的那条不生效，正确那条生效
+		// 反向：正确键不被喊（带闭引号精确匹配，不被 slow_histry 那行的前缀命中）
+		CHECK(delta.find("未知键 'rtgi.denoise.slow_history'") == std::string::npos);
+	}
+}
+
 TEST_CASE("runtime_config：fsr 嵌套块（缺块 = true/true 设计点；显式命中；无扁平键双读）") {
 	// 缺块默认 = true/true = FSR 设计点。变异红线：默认翻成 false/false → 本条红（出厂态
 	// 静默从「vendor 累积历史 + 抖动」换成「纯空间放大」= 换了一档，而配置里一个字都没改）。

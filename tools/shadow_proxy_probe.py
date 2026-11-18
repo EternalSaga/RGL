@@ -120,9 +120,17 @@ THRESHOLDS = (1, 4, 16, 64, 256, 1024, 4096)
 # 下本级纹素）。两者会分家：一片 30 三角的大遮阳篷在阴影图里比一块 3,000 三角的浮雕墙更该保。
 # 所以 P1 的判据必须长在尺寸上，本表就是给那条判据定档用的。
 # 🔴 门槛用**世界米**定义、内部除以 `--glb-scale` 换成源单位。首版直接把源单位当分档，
-# 于是 bistro（scale=0.01）的"1.00m"档实际是源单位 100 = 1m 侥幸对上了，而换一个 scale
-# 不同的资产，同一张表的门槛含义就整体平移——分档本身变成资产相关的隐式参数。
-# 分档范围按 bistro 实测的消失分量尺寸分布定（对角线 204~1624 源单位 = 2~16m）。
+# 于是 bistro 的"1.00m"档实际落在源单位 100 上**侥幸对上了**，而换一个尺度不同的资产，
+# 同一张表的门槛含义就整体平移——分档本身变成资产相关的隐式参数。
+# 🔴 `--glb-scale` 的正确取值（2026-11-17 实测核对，别再抄 0.01）：pack 只读 POSITION accessor、
+#    **不套 node transform** ⟹ 源单位 → 世界米只过 glb 根节点 `BistroExterior` 自带的
+#    **scale = 0.016**（glb JSON chunk 实测；POSITION 聚合 extent 10860×11526×3193 源单位
+#    × 0.016 = **173.8×184.4×51.1 m**，与 `docs/world_units_plan.md` §1 的 174×184×51 对上）。
+#    旧文档写的 0.01 是 sidecar 的 `asset.unitScale`，pack 从来不看它；而且当时"1 世界单位"
+#    本身 ≈100 m，两个错叠起来刚好把源单位 100 蒙成"1 m"——正是那批要杀的口径矛盾之一。
+#    ⟹ 换算修正后，`pack.mustL0Diag = 100` 的物理口径是 **1.6 m**（不是 1 m）；值不动
+#      （代价曲线是按这个值量的，改数 = 重生成 184MB 产物并改钉段表，见 cmake 那条注释）。
+# 分档范围按 bistro 实测的消失分量尺寸分布定（对角线 204~1624 源单位 = 3.3~26 m @0.016）。
 SIZE_BINS_M = (0.1, 0.3, 1.0, 3.0, 10.0, 30.0)
 
 
@@ -501,7 +509,12 @@ def main() -> int:
                     help="**变异开关**：关掉位置焊接。判据有效性的阳性锚点（文件头对账 ②）——"
                          "拿它跑 shadow_edge_rig 配 --expect max-comps-per-prim=1 必须红")
     ap.add_argument("--glb-scale", type=float, default=1.0, metavar="S",
-                    help="源 glb 单位 → 世界米的换算（bistro 的 scene.lua scale=0.01）。"
+                    help="源 glb 单位 → 世界米的换算。🔴 **bistro 的正确值是 0.016，不是 0.01**"
+                         "（2026-11-17 世界单位归一到米时核对出来的）：pack 只读 POSITION accessor、"
+                         "**不套 node transform**（meshlet_pack/format.h「坐标系」），所以源单位 → "
+                         "世界米只经过 glb 根节点自带的 scale 0.016 这一道 ⟹ 0.016。旧文档写的 "
+                         "0.01 是当年 sidecar 的 asset.unitScale —— pack 从来不看它，而且那时"
+                         "「1 世界单位」本身≈100 m，两个错叠在一起刚好把源单位 100 蒙成\"1m\"。"
                          "只影响打印的世界米列，不影响任何判据——门槛本身住在源单位里")
     ap.add_argument("--list-affected", type=int, default=0, metavar="T",
                     help="列出「出厂 D=5 会丢独立遮挡」且分量三角数 ≥ T 的 prim——门槛要看内容"

@@ -57,6 +57,10 @@
 
 namespace RGL::imgqa {
 
+/// 定义在 `cli.h`（绑定 SubcommandSpec 的解析结果，默认值的唯一真相源）。这里只需要**引用**，
+/// 所以只前向声明，不把 CLI 注册表拉进每个 include `imgqa.h` 的 TU。
+class Args;
+
 /// 工程根目录（编译期注入 RGL_SOURCE_DIR；= 找 build/rgl、configs、rgl 源码的位置）。
 const std::string& projectRoot();
 
@@ -657,11 +661,22 @@ public:
      *
      * @param dir 输出目录（**相对引擎 CWD = build/rgl**；引擎侧 create_directories）
      * @param prefix 文件名前缀（默认 "raw_"；manifest.json 不带前缀）
-     * @return 帧号 + 三组绝对路径（顺序 = kRawReadbackAttachments）
-     * @throws 非 200 / 回包形状不对 / 条数不是 3
+     * @param attachments 点名的 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`：
+     *   `rtgi_fixed` / `rtgi_fixed2` / `rtgi_nrd_radiance` / `rtgi_nrd_accum` / `rtgi_diffuse` /
+     *   `rtgi_diffuse_full`）。它们只会**追加在固定三项之后** ⟹ 既有仪器（`imgqa readback` 的
+     *   J1–J4 按前三项定位字节）的下标契约分毫不动。空 = 不发该字段 = 现行为逐字不变。
+     *   🔴 名字不在白名单里 = 引擎 400（本函数转抛，带引擎原文）；「图里没有这枚附件」= 404。
+     * @return 帧号 + 三组绝对路径（前 3 项顺序 = kRawReadbackAttachments，其后 = 实际落盘的追加项）
+     * @throws 非 200 / 回包形状不对 / 条数与「固定三项 + 点名数」不符
+     *
+     * ⚠ 条数为什么是 `>=` 而不是 `==`：固定项里有一枚**条件追加**的 `ddgi_irradiance`（在不在
+     * 图里由编译后的图决定，客户端不该知道门的状态）。所以本函数只守「不少」这一半（少 = 采集
+     * 不完整，绝不拿缺附件的结果去出判据）；**名字与条数的严格对账在调用侧**（`regions_capture.cpp`
+     * 按 manifest 的 `attachments[].name` 认附件，不按位置猜）。
      */
     [[nodiscard]] ReadbackBundle readback(const std::string& dir,
-        const std::string& prefix = "raw_");
+        const std::string& prefix = "raw_",
+        const std::vector<std::string>& attachments = {});
 
     /**
      * `POST /gt-direct`：用最近一次 `/readback` 的缓存，在帧边界跑 GPU 逐像素直接辐照度 GT，
@@ -991,6 +1006,10 @@ enum class AntiScope {
     Stimulus,  ///< 否的是「怎么激励 / 怎么采集」
     Domain,    ///< 否的是「在哪些像素 / 几何上断言」（论域选择）
     Baseline,  ///< 否的是「拿什么当参考」（跨日 golden 之类）
+    /// 否的是「拿它当**画质**判据」——同一个算子在「**变化检测**」那一半可以是合法的
+    /// （2026-11-17 用户裁决给 `ssim` 条目改的作用域：时域链自身逐位不可复现后，截图回归
+    /// 的比对算子换成 SSIM ≥ 阈值，而「说不出哪块错、错在亮度还是几何」这条反对**一字未撤**）。
+    QualityJudge,
 };
 
 /// 一条反模式的结构化登记。`stillOpen` 与 `why` **同权重**：只写"否了什么"会被读成
@@ -1796,6 +1815,27 @@ int cmdDiffStruct(const std::string& aPath, const std::string& bPath,
  */
 int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius, double tau,
     int top, const std::string& jsonPath);
+
+/// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
+/// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与
+/// `data/judgments.lua` 的 `ssim-similarity`。退出码 PASS=0 / FAIL=1（要能进 just 脚本当闸门）。
+/// @param align  off（默认，尺寸不同就抛）| nearest（最近邻把 B 采到 A 的网格，落 JSON）
+/// @param rangeArg  auto（PNG=1.0；线性域=并集 p99.9）| 数字
+int cmdSsim(const std::string& aPath, const std::string& bPath, double minSsim,
+    const std::string& align, const std::string& rangeArg, const std::string& jsonPath,
+    bool allowDomainMismatch);
+
+// ═══════════════════════════════════════ 材质区域标签图（regions）
+//
+// 判据本体 = 「湿面那块」「门洞那块」这类区域**从哪来**：objectID 附件 → glb 材质名 → 规则表
+// （`tools/imgqa/data/regions.lua`）→ CV_16UC1 标签图 + JSON 图例 + 彩色 PNG。本轮**不出画质
+// 指标**（区域量具 `region_metric.{h,cpp}` 是它的下一个消费者）。口径、帧号纪律、结构线与两遍
+// 确定性自证的全文 → `regions.cpp` 头注释；分类口径 → `region_labels.h`。
+//
+// 与其余命令不同：它**直接吃 Args**（10 枚 flag 逐枚转成参数只会让 dispatch 变成第二份默认值
+// 现场，而注册表才是默认值的唯一真相源）。取值全走 `get/has/integer`，读未声明的 flag 由
+// `Args` 自己抛。
+int cmdRegions(const Args& P);
 
 }  // namespace RGL::imgqa
 

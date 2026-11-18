@@ -40,6 +40,11 @@
 //                                `rtgi_nrd_shape.slang` 真模块，详见下面 op22 那一条）
 //                             23=NrdReproject（半分辨率重投影的**对齐口径**：样本点 UV 与
 //                                UV→下标的取整；被测 = 同一份真模块，详见下面 op23 那一条）
+//                             24/25 = **保留空槽**（24 = 原 Catmull-Rom 重采样那一刀的探针，刀已
+//                                整件回退，见 `docs/nrd_shape_plan.md` §6.1.0.19；25 = 原 à-trous
+//                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
+//                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
+//                                详见下面 op26 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
 //   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
@@ -171,8 +176,12 @@
 //   op22（NrdChanStats，2026-11-15 M2：邻域 μ±γσ = 慢历史的界；替掉 B 刀的邻域包围盒）
 //     被测 = `rtgi_nrd_shape.slang` 的 `nrdChanStatsNew` / `nrdChanStatsAdd` / `nrdChanStatsClip`
 //     加 `nrdLinearToYCoCg` / `nrdYCoCgToLinear`（**真模块**：产品那条 3×3 循环吃的就是这五个）。
-//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**产品常量** `kFastClipGamma`、2 = 无裁剪往返、
-//       其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」那一档语义不变）。
+//     子模式 = `[3]`：0 = 吃输入的 gamma 档、1 = 吃**探针自带档** `kProbeClipGamma`(=2)、
+//       2 = 无裁剪往返、其余 = 恒 0（编号不复用，与 op15/21 的退役槽同一条纪律；原「无盒往返」
+//       那一档语义不变）。⚠ 子模式 1 在 2026-11-17 之前吃的是**产品常量** `kFastClipGamma`
+//       （那时产品的 γ 与探针的 γ 是同一个符号）；产品的 γ 搬进配置（`rtgi.denoise.clip_gamma`
+//       → push）之后 GPU 侧拿不到它，本档改成钉探针自己那份数，"出厂档 = 2"由 CPU 侧与
+//       `RuntimeConfig{}.rtgiDenoise.clipGamma` 对账（判据在 `tests/test_restir_gi_algebra.cppm`）。
 //     槽位：gamma = `[1]`、并入格数 = `[2]`、待钳值(线性 RGB) = A.pos、A.nrm = 未用（旧起盒格槽，
 //       新算式没有"起点格"了：统计从**空**起底，这本身是被测项），
 //       四格邻居 = (A.rad, A.pdf) (B.pos, B.pdf) (B.nrm, B.weightSum) (B.rad, B.reserved30)
@@ -298,6 +307,24 @@ static const uint kReprSubProduct = 2u;     // 组合 = 产品那两行的形状
 static const uint kReprSubTiered = 3u;      // 显式倍数档（2026-11-16：D=1/2/4 三档各自算得对不对）
 static const uint kReprSubWrapper = 4u;     // 产品**无参**包装（倍数取模块常量；档位不变式档）
 static const uint kReprSubUnknown = 9u;     // 未知子模式：恒 0（协议哨兵）
+// NRD 的命中距离归一化（`rtgi_nrd_shape.slang::nrdNormHitDist`；P1 2026-11-17 真 hitDist）。
+// 槽位：A.pdf = 命中距离（**世界米**）、A.weightSum = 接收面**线性视深**（可负，函数内取 abs）、
+//       B.pdf = 接收面线性粗糙度。输出 [0] = 归一化值、[15] = 1（跑到本分支）。
+// 🔴 **这条 op 补的是一个真空洞**：`nrdNormHitDist` 在本探针之前**一个判据都没有** —— 它的两个
+//   调用点（pack 的 `.w`、resolve 的 external 臂）都在门后进图，`just test` 摸不到设备；而 pack
+//   侧此前写的是假常数 0.5，连"调用"都没有。它的值直接是 NRD `IN_*_RADIANCE_HITDIST.w` 的语义，
+//   写反/忘 abs/量纲错（欧氏距离当线性视深）全都不响亮。
+// 🔴 探针**不重述**式子：只调产品函数，期望值全部由**测试侧手工推的二进制精确值**给出
+//   （t/f 取 dyadic 有理数 ⟹ 逐位判，容差 0）。24/25 两个号位是已回退刀的保留槽，**不复用**。
+static const uint kOpNrdNormHitDist = 26u;
+static const uint kHitMeters = kAPdf;        // [15] 命中距离（引擎单位）
+static const uint kHitViewZ = kAWeightSum;   // [16] 线性视深（可负）
+static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
+// P1.5（2026-11-17）：米刻度 s（引擎单位 / 真实米）。**默认喂 1.0** ⟹ s=1 那批期望值与加这枚
+// 参数之前**逐字同一条**（这就是"公式没变、只多了一个乘子"的机器形态：`3.0 * 1.0` 在 IEEE 下
+// 逐位是 3.0）。s=0.01 那一组与它的大小关系另做性质判据（见 C++ 侧 ⑩⑪）。
+static const uint kHitMeterScale = kBWeightSum;  // [29] 米刻度 s
+static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = NRD 标准档（旧行为）
 static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
 static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
 static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
@@ -308,9 +335,17 @@ static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位�
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
 static const uint kStatsSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
-static const uint kStatsSubGammaProduct = 1u;  // 用**产品常量** `kFastClipGamma` 钳（钉"产品取哪一档"）
+static const uint kStatsSubGammaDefault = 1u;  // 用探针自带档 `kProbeClipGamma`(=2) 钳
+//   （原叫 `kStatsSubGammaProduct`：那时它吃的是 shape 里的产品常量。产品的 γ 搬进配置后
+//    GPU 侧取不到，本档钉的是「γ=2 这一档算出来是什么」，与"出厂档就是 2"那条 CPU 侧对账配对）
 static const uint kStatsSubNoClipRoundtrip = 2u;  // 无裁剪：只测 YCoCg 正反变换这一对（逐位档）
 static const uint kStatsSubUnknown = 9u;       // 未知子模式：恒 0（协议哨兵，不许落到任何算式上）
+// op22 子模式 1 的档：界 = μ ± γ·σ，取 **2**（`docs/denoiser_mechanism_spec.md` §4.1 的
+// "1..3 可调，先 2"）。🔴 这一枚住在**探针**而不住在 `rtgi_nrd_shape.slang`：产品的 γ 已经
+// 是配置键 `rtgi.denoise.clip_gamma`（经 push 进 temporal），shape 里再留一份同值的数 = 同一
+// 物理量两份真相，而那份没人读。本枚存在的唯一理由 = 让子模式 1 有一个**不随输入漂**的具名档
+// （写成字面量的话，改那一行就顺带改了期望值 = 判据自己给自己打分）。
+static const float kProbeClipGamma = 2.0;
 // op22 的输入槽复用（协议名按 M2 的语义读；待钳值用 A.pos，四格邻居 = 三条 B 侧 vec3 +
 // A 的 radiance，每格的**帧数**紧跟它自己；A.nrm 是旧"起盒格"槽，本算式用不到，留空）：
 //   [1]=gamma [2]=并入几格 [3]=子模式 [6..8]=待钳值(线性)
@@ -1084,7 +1119,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 探针只负责"算出来的数对不对"；"界只来自快历史 / 钳在 lerp 之前"那类接线次序判据
             // 在 `tests/test_restir_gi.cppm` 的源树锚点——缺一个就有洞（A/A′ 两刀的实测教训）。
             const uint sub = uint(round(inAt(caseIdx, kStatsSubmode)));
-            if (sub != kStatsSubGammaInput && sub != kStatsSubGammaProduct
+            if (sub != kStatsSubGammaInput && sub != kStatsSubGammaDefault
                 && sub != kStatsSubNoClipRoundtrip)
             {
                 // 未知子模式：恒写 0（"没算"在回读里必须与"算出 0"可分——[15] 那格除外，
@@ -1126,8 +1161,9 @@ void main(uint3 tid : SV_DispatchThreadID)
                 stats = nrdChanStatsAdd(stats, nrdLinearToYCoCg(inVec3(caseIdx, kBRadiance)),
                     nTaps > 3u ? inAt(caseIdx, kBReserved30) : 0.0);
                 // gamma 两档：0 = 用输入槽（钉"塔到 μ"与"放大"两个方向），
-                // 1 = 用**产品常量** `kFastClipGamma`（钉"产品到底取哪一档"）。
-                gammaUsed = sub == kStatsSubGammaProduct ? kFastClipGamma
+                // 1 = 用探针自带档 `kProbeClipGamma`（钉"γ=2 这一档算出来是什么"；它与出厂
+                //     配置档相等由 CPU 侧对账，见 tests/test_restir_gi_algebra.cppm）。
+                gammaUsed = sub == kStatsSubGammaDefault ? kProbeClipGamma
                     : inAt(caseIdx, kStatsGammaSlot);
                 clamped = nrdChanStatsClip(stats, value, gammaUsed);
                 // 回显的是 stats 的**原始累加态**（sum / sumSq / count），**不是** μ/σ：
@@ -1253,7 +1289,20 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    default:  // 不可达（C++ 侧只发 0..23）；写成显式分支是为了不让未初始化 r 漏到输出
+    case kOpNrdNormHitDist:  // 26：NRD 命中距离归一化（**真函数** nrdNormHitDist）
+        {
+            // 🔴 本 case 只有"调一次产品函数"这一件事。在这里再写一遍 `saturate(t/f)` 就等于
+            //   把被测物抄一份，对"产品与探针一起错"完全失明（本文件反复强调的那条）。
+            outAt(caseIdx, 0u, nrdNormHitDist(inAt(caseIdx, kHitMeters),
+                inAt(caseIdx, kHitViewZ), inAt(caseIdx, kHitRough),
+                inAt(caseIdx, kHitMeterScale)));
+            for (uint s0 = 1u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    default:  // 不可达（C++ 侧只发 0..23 与 26）；写成显式分支是为了不让未初始化 r 漏到输出
         r = {};
         flag = 0.0;
         break;

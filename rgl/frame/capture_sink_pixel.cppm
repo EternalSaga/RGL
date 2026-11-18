@@ -26,7 +26,7 @@ import vk_renderer;  // Renderer::FrameCapture（回读产物的载体）
 //    编码展开；`gbufRaw` = G-buffer 通道直读，无 gamma）。RPC `/shot` 与 `/readback` 的默认四项
 //    PNG 全走这里，而它的输出**是判据的对拍对象**：`imgqa readback` 的 J2 在工具侧另写一份独立
 //    投影逐像素比它（同式不同源）。⟹ 改这条 = 同时改判据，必须去那边同步。
-//  - **数据观察档** `toRgba8Viz()`：只给 `/readback` 白名单里那六枚 debug 附件（唯一名单 =
+//  - **数据观察档** `toRgba8Viz()`：只给 `/readback` debug 白名单里的附件（枚数不抄，唯一名单 =
 //    `raw_image::kRawReadbackOptionalAttachments`）。它按**写死的 log2 尺度**把浮点辐亮度铺进
 //    0..255，裁顶 / 裁底 / 非有限一律**计数**并随图落进 manifest 的 `pngViz` 段；判据只准读
 //    `.bin`，这张图给人眼。
@@ -224,8 +224,8 @@ void convR32Uint(const uint8_t* src, uint8_t* out, size_t px) {
 
 /**
  * `log2(1 + T/S)` 的**现算**（写成函数而不是常数：`std::log2` 在本机 libm 里不 constexpr）。
- * 由调用方每次转换算一次传进逐像素循环，别在循环里现算——六枚 debug 附件都是半分辨率，
- * 一次调用约 50 万个像素 × 3 个通道。
+ * 由调用方每次转换算一次传进逐像素循环，别在循环里现算——白名单里的 debug 附件除交付档
+ * `rtgi_diffuse_full` 外都是半分辨率，一次调用约 50 万个像素 × 3 个通道。
  */
 double rawVizSpan() {
 	return std::log2(1.0 + kRawVizTop / kRawVizScale);
@@ -319,7 +319,7 @@ std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
  * 返回空 = 调用方报错，而不是"退化成按颜色猜一条映射"：本档只对白名单里的名字生效，而白名单的
  * 含义就是「落盘侧认识这枚附件的数据语义」（见 `raw_image.cppm`）。哪天有人往白名单里加一枚
  * `rg16_sfloat` 的附件却没补这里的分支，他会立刻撞上一条 error，而不是拿到一张看着像图的噪声。
- * alpha 通道**不进这张图**（六枚附件的 `.a` 各存各的：viewZ / 权重 / 恒 0），要它读 `.bin`。
+ * alpha 通道**不进这张图**（各附件的 `.a` 各存各的：viewZ / 权重 / 恒 0 / 有效样本位），要它读 `.bin`。
  * @param cap 本帧捕获产物
  * @param stats 累计的裁顶底/极值读数（调用方原样写进 manifest，"不静默裁"靠它兑现）
  * @return RGBA8 字节序列（w×h×4）；空 = 该格式没有数据观察档

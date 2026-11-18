@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BIT-IDENTICAL 逐位回归工具（`just regress`，stdlib-only）。
+"""逐位/相似度回归工具（`just regress`，stdlib-only；比对算子 2026-11-17 换成 SSIM）。
 
 **还债 债-09**（`docs/还债总账.md` §1 已结案索引），并顺带把时域线的**位比可用面**实测划清（债-46 因此否决下线）：
 
@@ -22,8 +22,16 @@
 
 **判据口径（不许讨价还价的部分）**
 
-1. **零容差**：判据 = 逐位相同。没有 PSNR/SSIM，没有「≤2 LSB 算通过」。差异大小只用于
-   **归因**，绝不用于放行（红线方法学全文 → skill `rgl-verify`）。
+1. **比对算子 = SSIM ≥ 标定档**（2026-11-17 用户裁决；此前这一条写的是"判据 = 逐位相同，没有
+   PSNR/SSIM"）。**逐位哈希照旧打印，只作旁证不参与判定**——换掉它的不是口径偏好，是实测：
+   门关（legacy 尾）档**同一构建、同一落帧**连采出过 3–5 种 `.bin` 哈希（HEAD 构建自己就复现，
+   与被测改动无关），而同批 8-bit PNG 的 SSIM = 1.0000000000 ⟹ 漂移只在浮点末位；逐位算子在那条
+   臂上不是"零容差"而是**随机红**。判定用的数由 `imgqa ssim` 给（**本工具不重写第二份 SSIM**）。
+   🔴 **档位不许现调**：`SSIM_GATE_MIN`（本文件是它唯一的可执行出处）由两个实测锚夹出来——
+   本机地板（同配置两跑）与灵敏度锚点（已知可见变化那一对），数字与复现命令见该常量注释与
+   `tools/imgqa/data/judgments.lua` 的 `ssim-similarity`。
+   ⚠ 放宽的只有**比对算子**：钳位自检（判据 5）与「差异 ⊆ 地板」的归因一个字没松——"红得起来"这件事现在
+   全靠它们，所以 `selftest` 里给 SSIM 加了三条阳性锚点（判据工具会往**绿**的方向坏）。
 2. **不存 golden**：本工具不在仓库里存任何参考图或参考哈希。`--expect` 只接受**你**从
    文档抄来的哈希前缀（红线 A 全文在 `docs/archive/phase13_plan.md` §1.20），工具不替你记基线
    ——记了就会过期，过期就会被讨价还价。
@@ -43,13 +51,23 @@
    本工具的三条子命令**两侧都判**（它没有靶配置入口，`--set` 只开门不改构图）；
    smoke 侧黑/白的不对称射程（合成靶与 gbuf 直读图的大片纯黑是设计态）见 `clamp_state`。
 
-**归因三态**（`ab` 的结论；注意第三态**仍然 FAIL**）
+6. **先问这两个数比的是不是同一帧**（2026-11-17 实测，换 SSIM 时顺带量出来的）：`--frames N`
+   的采集口径是"轮询到 frame ≥ N 之后的**下一次收单**"= 墙钟决定帧号。默认出厂档同构建连跑 5 次
+   落帧为 **8/9/10**（3 种文件哈希），于是"同构建地板"比的是**不同帧**，实测 SSIM 只有
+   **0.9974**；而把落帧钉住（同一 frame=8 的三次）是 **3/3 逐位相同**。地板烂到那个程度时，
+   任何阈值都无法"既放行漂移、又拦住真改动"（本机真改动档 = 0.9989）。
+   ⟹ 需要**分辨得出改动**的档请用 `--start-frame N`（精确帧号，债-89；`/shotburst` 的
+   `start_frame`，实测时域档钉住帧号后逐位可复现）。不带它 = 本臂只能拦粗改动，工具会在结论里
+   把这句话打印出来，不静默当"验过了"。
+
+**归因四态**（`ab` 的结论；2026-11-17 起第四态才是 FAIL）
 
 | 结论 | 含义 |
 |---|---|
-| 逐位相同 | 两侧各次运行同一哈希，且跨构建同一哈希 |
-| 差异 ⊆ 既有地板 | 跨构建差异不超过同构建 run-to-run 地板 ⟹ 不是本批引入，**但红线零容差仍判 FAIL**，只是别去 git bisect 本批 |
-| 差异 ⊄ 地板 | 本批引入。报告形态：几像素 / 最大 LSB / 位置 |
+| 逐位相同 | 两侧同一哈希（SSIM 恒为 1.0，不必测） |
+| SSIM ≥ 标定档 | 有逐位漂移但**仍是同一张图** ⟹ PASS（旁证照报：哈希种类、最大 LSB、bbox） |
+| 差异 ⊆ 地板 | 跨构建 SSIM 低于档，但不差于同构建地板 ⟹ 本臂**地板自己**就跌破档（多半是判据 6 的落帧不确定）⟹ **PASS 但出声**，并点名怎么恢复分辨率 |
+| SSIM < 地板 | 跨构建比同构建还不像 ⟹ **本批引入**，FAIL |
 
 **采集层不另起炉灶**：staging 配置、跑引擎（RPC `/shot` 出图 + `/quit` 退出）、error 行计数、
 旗标守卫全部 `import smoke` 复用（债-64 登记的就是"采集实现五份副本"，本工具是第六份的风险由
@@ -59,12 +77,14 @@
 
 用法:
     just regress selftest                     量具自检（任何判定前也会自动先跑一遍）
-    just regress floor [--runs 5]             同一构建跑 N 次 = 噪声地板
-    just regress ab    [--ref HEAD] [--runs 3]  同会话双构建（工作树 vs ref）+ 归因
+    just regress floor [--runs 5]             同一构建跑 N 次 = 噪声地板（逐位 + SSIM 两种口径）
+    just regress ab    [--ref HEAD] [--runs 3]  同会话双构建 + 归因（判定 = SSIM ≥ 标定档）
     just regress burst [--n 32] [--lag 16]    连拍 N 帧，量最小同相位周期
-    配置旗标与 just smoke 同源：--aa --size --frames --clip --render-scale …
+    配置旗标与 just smoke 同源：--aa --size --frames --clip --render-scale --start-frame …
+                          （--start-frame N = 精确帧号采集，需要"分辨得出改动"的档用它，判据 6）
 
-退出码: 0 = 逐位相同（且自检过）· 1 = 有差异 / 自检不过 / 前置不满足。
+退出码: 0 = 通过（逐位相同，或 SSIM ≥ 标定档 / 差异 ⊆ 地板）且自检过 ·
+        1 = SSIM 低于地板（本批引入）/ 零分辨力（钳位）/ 自检不过 / 前置不满足。
 """
 
 from __future__ import annotations
@@ -94,6 +114,23 @@ import smoke  # 采集层复用（见模块 docstring 末段）
 ROOT = smoke.ROOT
 BUILD_RGL = smoke.BUILD_RGL
 OUT = BUILD_RGL / ".regress"  # 本工具的产物目录（build/ 已 gitignore）
+
+# 判定用的比对算子（2026-11-17 起 = SSIM，见模块 docstring 判据 1）。**Python 侧不重写第二份
+# SSIM**：两份实现迟早漂成两个判据，而这条判据现在背着门禁。它由 `just tools-check` 产出
+# （imgqa 是 EXCLUDE_FROM_ALL，不进 just build），不在场 ⟹ 本工具**硬失败**，绝不"回落到逐位"。
+IMGQA = ROOT / "build" / "tools" / "imgqa" / ("imgqa.exe" if os.name == "nt" else "imgqa")
+
+# 判定档 = **1 − 5e-5**。标定 = 两个实测锚的几何中点（2026-11-17，主机 strixhalo-gentoo /
+# Radeon 8060S + RADV STRIX_HALO；逐条读数与复现命令 → `tools/imgqa/data/judgments.lua` 的
+# `ssim-similarity` + `docs/还债总账.md` 债-196）：
+#   · 地板（同构建、**同落帧**）：交付 PNG 3/3 逐位相同（SSIM 恰 1.0）；门关档 raw 的浮点末位漂移
+#     最差 = `.bin` 线性域 0.9999999924、同批 PNG 可视化 0.9999999938 ⟹ 距 1 约 8e-9
+#   · 灵敏度（已知真改动）：varm 补丁交付图 vs HEAD 交付图 = **0.9988773386**（距 1 约 1.1e-3；
+#     区域表实测"湿面近景有实感变化"那一对）；门开 vs 门关的 raw diffuse = **0.5676026759**
+#   ⟹ 1−5e-5 距地板 6.6e3 倍、距灵敏度 22 倍：两侧各留一个数量级以上，不贴任何一边。
+# 🔴 这个数字**不许为了让某次运行变绿而改**；要改只能重做上面两个实测（判据 1 末句）。
+# ⚠ 它只在"同落帧"的前提下有意义：默认轮询采集（`--frames`）的地板实测低到 0.9974（判据 6）。
+SSIM_GATE_MIN = 0.99999
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # color type → **每像素字节数**（PNG 里灰度+alpha 是 2 字节/像素，别按"1 个灰度通道"
@@ -288,7 +325,7 @@ def png_encode(w: int, h: int, nch: int, pixels: bytes, filt: int) -> bytes:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. 差异度量（只用于归因，不用于放行）
+# 2. 差异度量（**逐位面：只报不判**；放行 2026-11-17 起归 §2a 的 SSIM）
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -365,6 +402,79 @@ def rel(path: Path) -> str:
         return str(path.relative_to(ROOT))
     except ValueError:
         return str(path)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2a. 比对算子 = `imgqa ssim`（**放行判据**；2026-11-17 起）
+#
+# 缝：逐位面（上面 §2：几像素 / 多少 LSB / 差在哪）只用于**归因与旁证**；放行与拦截由这里的
+# SSIM 决定。SSIM 本体住在 `tools/imgqa/ssim_metric.cpp`（C++ + OpenCV，可被合成靶闭式自检），
+# Python 这里只做**装载与判决**——不在脚本里重写第二份实现：两份实现迟早漂成两个判据，而这条
+# 判据现在背着门禁（口径 → `tools/imgqa/ssim.cpp` 头注释与 `data/judgments.lua`）。
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def ssim_pair(a: Path, b: Path, tag: str, bar: float = SSIM_GATE_MIN) -> float:
+    """一对图 → SSIM（判定用的数**只**从这里来）。读数与判决落 `OUT/ssim_<tag>.json` + imgqa 台账。
+
+    `imgqa ssim` 的退出码：0 = PASS、1 = FAIL（两者**都带一个合法的数**）、其余 = 工具报错
+    （两侧域不同 / extent 不同 / 参数非法）。报错一律转成 RegressError 的干净 FAIL：那既不是
+    「通过」也不是「差异大」，把它读成任何一个都是谎（同 imgqa「量不出既不是 0.0 也不是 1.0」）。
+    """
+    if not IMGQA.exists():
+        raise RegressError(f"比对算子不在场：{rel(IMGQA)} 不存在 ⟹ 先 `just tools-check`；"
+                           "没有量具时判据不许自称通过（把 SKIP 当绿是这个项目反复抓的病）")
+    OUT.mkdir(parents=True, exist_ok=True)
+    js = OUT / f"ssim_{tag}.json"
+    r = subprocess.run([str(IMGQA), "ssim", "--a", str(a), "--b", str(b),
+                        "--min", f"{bar:.10f}", "--json", str(js)],
+                       capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise RegressError(f"imgqa ssim 报错（rc={r.returncode}）："
+                           f"{(r.stderr or r.stdout).strip()[:240]}")
+    try:
+        v = json.loads(js.read_text(encoding="utf-8"))["ssim"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise RegressError(f"读不到 {rel(js)} 里的 SSIM：{exc}") from None
+    if v is None:
+        raise RegressError(f"{rel(a)} ↔ {rel(b)}：SSIM **无定义**（没有合格格子 = 没有读数；它既"
+                           "不是「相同」也不是「不同」）——剔除计数见 " + rel(js) + " 的 coverage")
+    return float(v)
+
+
+def _sha_reps(shots: list[Shot]) -> dict[str, Shot]:
+    """每个文件哈希留一个代表（同哈希 = 同文件 = 同像素，见判据 4，不必重复解码）。"""
+    reps: dict[str, Shot] = {}
+    for s in shots:
+        reps.setdefault(s.sha, s)
+    return reps
+
+
+def ssim_worst(a: list[Shot], b: list[Shot] | None, tag: str,
+               bar: float = SSIM_GATE_MIN) -> tuple[float, int]:
+    """不同哈希的代表两两求 SSIM，取**最小**（最不像的那一对 = 判据读的那个数）。
+
+    `b is None` = 同侧内部两两 = **同构建地板**。没有可比对（该侧只有一种哈希）时返回
+    「1.0 / 0 对」：那是「同一张文件」的平凡 1.0（判据 4），调用方要按「地板没采到样本」解读，
+    不许读成「地板很好」。
+    """
+    ra = _sha_reps(a)
+    rb = ra if b is None else _sha_reps(b)
+    pairs: list[tuple[Shot, Shot]] = []
+    ia, ib = list(ra.values()), list(rb.values())
+    for i, x in enumerate(ia):
+        for j, y in enumerate(ib):
+            if b is None and j <= i:
+                continue  # 同侧只取 i<j（单哈希时不给自反对）
+            if x.sha == y.sha:
+                continue  # 同一张文件 ⟹ SSIM 恒 1.0，测它是白付解码开销
+            pairs.append((x, y))
+    if not pairs:
+        return 1.0, 0
+    worst = 1.0
+    for k, (x, y) in enumerate(pairs):
+        worst = min(worst, ssim_pair(x.path, y.path, f"{tag}_{k}", bar))
+    return worst, len(pairs)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -725,6 +835,72 @@ def selftest(quiet: bool = False) -> None:
     except RuntimeError as err:
         raise RegressError(str(err)) from err
 
+    # ⑧ **比对算子自己**要有锚点（2026-11-17 把红线从"逐位"换成"SSIM ≥ 档"之后，这条就是红线的
+    #    承重墙）。方向性很要紧：SSIM 量具是往**绿**的方向坏的——恒等算出 0.99 也照样 PASS、
+    #    NaN 会被读成"通过"、算子不在场只要"跳过"就全绿。逐位时代这三条都不需要，现在都需要。
+    #    三条各钉一个失效形态，全合成图（不启引擎、不要设备，imgqa 只读盘）：
+    #      · 恒等必须**逐位** 1.0（钉"地板自己漂移"：写成 ≥0.999999 就等于地板可调）
+    #      · 12×12 反色的真改动必须掉到档**以下**（钉"档形同虚设"：档一旦被放宽到 0.9 这条红）
+    #      · 2×2 图 ⟹ 窗永远不足半数 ⟹ `ssim` = null ⟹ 必须抛（钉"量不出被读成一个数"）
+    #    变异红线：IMGQA 不在场改成"跳过" → ⑧ 第一条之前就红；`ssim_pair` 把 null 当 0 返回 →
+    #    第三条红；档放宽到 >灵敏度 → 第二条红。
+    with tempfile.TemporaryDirectory() as d:
+        w8, h8 = 64, 64
+        pat = bytes(v for y in range(h8) for x in range(w8)
+                    for v in ((x // 8) * 31 % 256, (y // 8) * 17 % 256, 128, 255))
+        pa = Path(d) / "a.png"
+        pa.write_bytes(png_encode(w8, h8, 4, pat, 0))
+        flipped = bytearray(pat)
+        for y in range(20, 32):
+            for x in range(16, 28):
+                i = (y * w8 + x) * 4
+                flipped[i:i + 3] = bytes(255 - c for c in flipped[i:i + 3])
+        pb = Path(d) / "b.png"
+        pb.write_bytes(png_encode(w8, h8, 4, bytes(flipped), 0))
+        pt = Path(d) / "tiny.png"
+        pt.write_bytes(png_encode(2, 2, 4, bytes([128]) * 16, 0))
+        ident = ssim_pair(pa, pa, "st_id")
+        ok(ident == 1.0, f"比对算子恒等必须**逐位** 1.0（实得 {ident!r}）")
+        sblk = ssim_pair(pa, pb, "st_block")
+        ok(sblk < SSIM_GATE_MIN,
+           f"12×12 反色（真改动）必须掉到标定档 {SSIM_GATE_MIN} 以下（实得 {sblk:.6f}）")
+        try:
+            ssim_pair(pt, pt, "st_tiny")
+        except RegressError:
+            checks.append("2×2 图的「量不出」被拒绝（不读成 0 也不读成 1）")
+        else:
+            raise RegressError("自检失败：2×2 图（窗永远不足半数）竟然给了一个 SSIM 数")
+        checks.append(f"比对算子锚点：恒等 {ident!r} / 真改动 {sblk:.6f} < 档 {SSIM_GATE_MIN}")
+
+    # ⑨ 判定函数 `ssim_verdict` 的四个出口（纯函数，无引擎）。为什么单独立一组：换算是**算子**
+    #    的事，判定是**分支**的事，而分支坏掉的方向同样是往绿——「SSIM < 地板」那条若写成
+    #    「SSIM < 1」就会把本批引入的真改动放行；「⊆ 地板」若少了警告行就会被读成"验过了"。
+    #    变异红线：`cross_s >= bar` 改成 `>= 0.9` → 第二条红；删掉地板分支的警告行 → 第三条红；
+    #    把最后的 `return 1` 改 0 → 第四条红；`cross_pixels == 0` 的短路删掉 → 第一条红。
+    bar = SSIM_GATE_MIN
+    rc, ln = ssim_verdict(0, 0.5, bar)  # 逐位相同：SSIM 传荒谬值也不影响结论（平凡 1.0）
+    ok(rc == 0 and "逐位相同" in ln[0], f"出口①：逐位相同短路（rc={rc} {ln[0][:24]}）")
+    rc, ln = ssim_verdict(7, 0.99999999, bar)
+    ok(rc == 0 and "SSIM ≥ 标定档" in ln[0] and len(ln) == 1,
+       f"出口②：末位漂移放行、且地板完好时**不**多嘴（rc={rc} 行数 {len(ln)}）")
+    rc, ln = ssim_verdict(7, 0.99999999, 0.9974)
+    ok(rc == 0 and any("地板自己" in x for x in ln), "出口②附带：地板低于档时必须声明分辨率受限")
+    rc, ln = ssim_verdict(7, 0.9990, 0.9974)
+    ok(rc == 0 and "⊆ 既有 run-to-run 地板" in ln[0] and any("start-frame" in x for x in ln),
+       f"出口③：差异 ⊆ 地板放行且给出恢复分辨率的下一步（rc={rc}）")
+    rc, ln = ssim_verdict(7, 0.90, 0.99999999)
+    ok(rc == 1 and "SSIM < 地板" in ln[0], f"出口④：跨构建比同构建还不像必须红（rc={rc}）")
+    # 反向用例两条，方向相反，各钉一个"免死牌"形态：
+    #   · 地板**完好**（≥档）时跨构建低于档 ⟹ 必须红。写成"低于档就找地板"会永远找不到地板
+    #     （地板 ≥ 档 > 跨构建 ⟹ `cross >= floor` 不成立），但删掉这个前提的钝刀写法能。
+    #   · 地板**烂到 0.50** 时 0.90 是放行——但必须**带着**"本臂分辨不出 + 下一步"两行出声；
+    #     少了那两行，"差异 ⊆ 地板"就变成万能免死牌（这正是逐位时代它被判 FAIL 的原因）。
+    rc, ln = ssim_verdict(7, 0.9990, 0.99999999)
+    ok(rc == 1, "反向用例：地板完好（≥档）时，跨构建 0.9990 必须红，不许走「⊆ 地板」放行")
+    rc, ln = ssim_verdict(7, 0.90, 0.50)
+    ok(rc == 0 and any("采集口径要修" in x for x in ln) and any("--start-frame" in x for x in ln),
+       "地板烂到 0.50 时的放行必须点名「本臂分辨不出」与下一步（否则「⊆ 地板」= 免死牌）")
+
     if not quiet:
         print(f"[regress] 自检 {len(checks)} 项通过")
         for c in checks:
@@ -748,6 +924,11 @@ class Cfg:
     fsr_temporal: bool = False
     fsr_jitter: bool = False
     timeout: int = 120
+    # 精确帧号采集（债-89 的 `/shotburst start_frame`，同 `just smoke --start-frame`）。
+    # 🔴 为什么回归工具需要它：`frames` 的口径是「轮询到 frame ≥ N 的下一次收单」= 帧号随墙钟变，
+    #    实测默认出厂档 5 次落帧 8/9/10 ⟹ 地板比的是**不同帧**（SSIM 0.9974），判据失去分辨率
+    #    （模块 docstring 判据 6）。给了它 `frames` 不参与采集口径。
+    start_frame: int | None = None
     # 与 just smoke --set 同源的通用配置注入（两侧必须同源：配置不同 = 比的不是同一件事）。
     # 为什么要有它：门控特性（EVSSM / IZB / meshlet-cull）的 A/B 只能在对开的档上做，
     # 而"门关逐位不变"单独构成假绿——B1b 迁移 barrier 时门开侧才是被测路径。
@@ -759,6 +940,8 @@ class Cfg:
                 + f" frames={self.frames}"
                 + f" render_scale={self.render_scale if self.render_scale is not None else '(随配置)'}"
                 + (f" clip={self.clip}" if self.clip is not None else "")
+                + (f" start_frame={self.start_frame}" if self.start_frame is not None else
+                   "（落帧随墙钟）")
                 + (f" set={list(self.overrides)}" if self.overrides else ""))
 
 
@@ -820,7 +1003,7 @@ def capture(tag: str, cfg: Cfg, runs: int, quiet: bool = False) -> list[Shot]:
         smoke.single_instance_or_die()
         code, log, secs, _state, _reply = smoke.run_engine(
             exe, cfg.timeout, syncval=False, port=port, frames=cfg.frames,
-            shot_file=shot_file)
+            shot_file=shot_file, start_frame=cfg.start_frame)
         (OUT / f"{tag}_{i}.log").write_text(log, encoding="utf-8")
         err_lines, warn_lines = smoke.count_severities(log)
         errors, warnings = len(err_lines), len(warn_lines)
@@ -1040,17 +1223,31 @@ def cmd_floor(args: argparse.Namespace) -> int:
     clamped: list[str] = []
     clamp_gate(shots, clamped)
     floor, kinds = floor_diff(shots)
+    ssim_floor, spairs = ssim_worst(shots, None, "floor")
     print(f"\n[regress] 同构建地板（{args.runs} 次）：{kinds} 种文件哈希 "
           f"{ {k[:8]: v for k, v in summarize('floor', shots).items()} }")
     print(f"[regress]   最大差异 = {floor}")
+    print(f"[regress]   SSIM 地板 = {ssim_floor:.10f}（{spairs} 对不同哈希，取最不像的一对；"
+          f"标定档 {SSIM_GATE_MIN}）"
+          + ("  ⟹ 0 对 = 各次同一哈希，地板没采到样本，这个 1.0 是平凡值" if spairs == 0 else ""))
     errs = sum(s.errors for s in shots)
     if errs:
         print(f"[regress]   error 行合计 {errs}（逐次见 {rel(OUT)}/floor_*.log）")
     if args.expect:
         _check_expect(shots, args.expect)
     if kinds > 1:
-        print("[regress] 结论：**本机存在 run-to-run 逐位漂移**。任何位比判据的 FAIL 都要先"
-              "与这个地板对照再归因（ab 子命令自动做这件事）")
+        # 2026-11-17 的口径：逐位漂移本身**不再是缺陷**，只要图仍是同一张（SSIM ≥ 档）。地板
+        # 低于档才是问题——那意味着本臂连"像不像"都量不出来（实测主因 = 落帧不确定，判据 6）。
+        if ssim_floor >= SSIM_GATE_MIN:
+            print(f"[regress] 结论：存在 run-to-run **逐位**漂移，但折算到图仍是同一张图"
+                  f"（SSIM {ssim_floor:.10f} ≥ 档 {SSIM_GATE_MIN}）⟹ 不是缺陷；"
+                  "任何位比读数都要先与这个地板对照再归因（ab 自动做）")
+            return clamp_finish(clamped, 0 if not errs else 1)
+        print(f"[regress] 🔴 结论：**同构建 SSIM 地板（{ssim_floor:.10f}）低于标定档**"
+              f"（{SSIM_GATE_MIN}）⟹ 本臂量不出这个量级的改动")
+        print("[regress]   先判是不是**落帧不确定**（本工具 docstring 判据 6）：看上面每次的"
+              "落帧是否同一帧；不是 → 加 `--start-frame N` 重跑（精确帧号，债-89）")
+        print("[regress]   确实是同帧还差这么多 → 这才是本机 nondeterminism，登记成债再回来收")
         return clamp_finish(clamped, 1)
     print("[regress] 结论：本机构建在此配置下逐位稳定")
     return clamp_finish(clamped, 0 if not errs else 1)
@@ -1066,6 +1263,42 @@ def _check_expect(shots: list[Shot], expect: str) -> None:
     print(f"[regress] --expect {expect}… → 文件哈希 {sha[:16]}… {'命中' if hit else '不命中'}")
     if not hit:
         print("[regress]   先确认这条红线是哪台机器/哪个配置（红线绑机），再怀疑代码")
+
+
+def ssim_verdict(cross_pixels: int, cross_s: float, floor_s: float,
+                 bar: float = SSIM_GATE_MIN) -> tuple[int, list[str]]:
+    """`ab` 的**判定本体**（纯函数：不跑引擎、不解码 ⟹ selftest 能把四个出口逐个钉死，
+    包括"什么该红"与"什么不该红"两个方向）。返回 (退出码, 打印行)。
+
+    四态口径见模块 docstring 的「归因四态」表。两条不显然的：
+      · `cross_pixels == 0`（逐位相同）时 `cross_s` 传什么**都不影响**结论——SSIM 是文件相同的
+        平凡 1.0，没必要为它解码（所以调用方可以在那之前短路）。
+      · 「差异 ⊆ 地板」只在**地板自己低于档**时可达（见那个分支的注释）；它放行但必须带
+        "本臂分辨不出"的警告行——没有那行就会被人读成"验过了"。
+    """
+    if cross_pixels == 0:
+        return 0, ["[regress] 判定：**逐位相同** ✅（SSIM 恒为 1.0，不必测；"
+                   "同构建若有漂移见上面地板）"]
+    if cross_s >= bar:
+        out = [f"[regress] 判定：**SSIM ≥ 标定档** ✅ 仍是同一张图（{cross_s:.10f} ≥ {bar}）"]
+        if floor_s < bar:
+            out.append(f"[regress]   ⚠ 但本臂**地板自己**也只有 {floor_s:.10f} < 档 ⟹ 这一臂的"
+                       "分辨率只有「1−地板」那么大，别把这条绿读成「改动小」"
+                       "（判据 6：`--start-frame`）")
+        return 0, out
+    if cross_s >= floor_s:
+        # 可达性守卫（不是装饰）：cross < bar 且 cross ≥ floor 只在 floor < bar 时可能成立。
+        # 若哪天有人把这里改成"地板也算 PASS"而忘了这个前提，下面这条断言会红（selftest ⑨）。
+        assert floor_s < bar, "此分支只在地板低于档时可达"
+        return 0, [
+            f"[regress] 判定：**差异 ⊆ 既有 run-to-run 地板** ⟹ 不是本批引入"
+            f"（跨构建 {cross_s:.10f} ≥ 地板 {floor_s:.10f}，档 {bar}）",
+            "[regress]   ⚠ 这条放行是**有条件**的：本臂地板已低于标定档，所以它本来就分辨不出"
+            "这个量级的改动。把它当成一次「采集口径要修」的出声，不是「验过了」：",
+            "[regress]   下一步 = 带 `--start-frame N` 重跑（精确帧号，债-89）；同帧仍这样才是"
+            "本机 nondeterminism，登记成债"]
+    return 1, [f"[regress] 判定：**SSIM < 地板** ❌ 跨构建比同构建还不像 ⟹ 本批引入"
+               f"（跨构建 {cross_s:.10f} < 地板 {floor_s:.10f}，档 {bar}）"]
 
 
 def cmd_ab(args: argparse.Namespace) -> int:
@@ -1121,24 +1354,25 @@ def cmd_ab(args: argparse.Namespace) -> int:
         print(f"[regress] A 像素哈希  : { {k[:8]: 1 for k in pa} }")
         print(f"[regress] B 像素哈希  : { {k[:8]: 1 for k in pb} }")
         if pa == pb:
-            print("[regress]   ⚠ 文件哈希不同但**像素逐位相同** ⟹ PNG 编码本身变了"
-                  "（libpng 版本 / chunk 集合），画面没变")
-            return clamp_finish(clamped, 1)
+            print("[regress]   文件哈希不同但**像素逐位相同** ⟹ PNG 编码本身变了"
+                  "（libpng 版本 / chunk 集合），画面没变 ⟹ 判定 PASS"
+                  "（编码变了要单独查，但它不是「画面变了」）")
+            return clamp_finish(clamped, 0)
 
-    if cross.pixels == 0:
-        print("[regress] 判定：**逐位相同** ✅（同构建内部若有漂移见上面地板）")
-        return clamp_finish(clamped, 0)
+    # ── 判定：SSIM ≥ 标定档（2026-11-17 裁决）。逐位面只在这里当**旁证**打印 ──
+    fa, npa = ssim_worst(a, None, "ab_floorA")
+    fb, npb = ssim_worst(b, None, "ab_floorB")
+    floor_s = min(fa, fb)
+    cross_s, npc = ssim_worst(a, b, "ab_cross")
+    print(f"[regress] A 侧 SSIM 地板: {fa:.10f}（{npa} 对） ｜ B 侧: {fb:.10f}（{npb} 对）")
+    print(f"[regress] A×B 跨构建 SSIM: {cross_s:.10f}（{npc} 对，取最不像的一对）"
+          f" ｜ 标定档 {SSIM_GATE_MIN}")
     floor = max(floor_a, floor_b, key=lambda d: (d.pixels, d.max_lsb))
-    if within(cross, floor):
-        print(f"[regress] 判定：**差异 ⊆ 既有 run-to-run 地板** ⟹ 不是本批引入"
-              f"（地板 {floor}）")
-        print("[regress]   红线是零容差 ⟹ **仍判 FAIL**。别去 git bisect 本批，"
-              "但要把这条漂移本身登记成债（本机 nondeterminism）")
-        return clamp_finish(clamped, 1)
-    print("[regress] 判定：**差异 ⊄ 地板** ⟹ 本批引入，逐位回归破了 ❌")
-    print(f"[regress]   跨构建 {cross}")
-    print(f"[regress]   地板     {floor}")
-    return clamp_finish(clamped, 1)
+    rc, lines = ssim_verdict(cross.pixels, cross_s, floor_s)
+    for line in lines:
+        print(line)
+    print(f"[regress]   逐位面（旁证，不参与判定）：跨构建 {cross}；地板 {floor}")
+    return clamp_finish(clamped, rc)
 
 
 def cmd_burst(args: argparse.Namespace) -> int:
@@ -1358,7 +1592,8 @@ def cfg_from(args: argparse.Namespace) -> Cfg:
                frames=args.frames, render_scale=args.render_scale,
                clip=args.clip,
                fsr_temporal=args.fsr_temporal, fsr_jitter=args.fsr_jitter,
-               timeout=args.timeout, overrides=tuple(args.overrides or ()))
+               timeout=args.timeout, start_frame=args.start_frame,
+               overrides=tuple(args.overrides or ()))
 
 
 def add_cfg_args(p: argparse.ArgumentParser) -> None:
@@ -1374,6 +1609,11 @@ def add_cfg_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--set", dest="overrides", action="append", default=None,
                    metavar="[FILE:]KEY=VALUE",
                    help="通用配置注入（可重复），作用在具名旗标之后；门控特性的 A/B 靠它开档")
+    p.add_argument("--start-frame", dest="start_frame", type=int,
+                   help="**精确帧号**采集（同 just smoke --start-frame，走 /shotburst "
+                        "start_frame）：落帧不再随墙钟变，于是「地板」与「跨构建」比的都是"
+                        "同一帧。不带它时地板含落帧不确定（实测出厂档 SSIM 低到 0.9974），"
+                        "判据只能拦粗改动——需要分辨得出改动的档请加它，理由见模块 docstring 判据 6")
     p.add_argument("--timeout", type=int, default=120)
 
 
@@ -1409,6 +1649,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = ap.parse_args(argv)
     if args.mode != "selftest":
         smoke.guard_flags(args.clip, args.aa, args.fsr_temporal, args.fsr_jitter)
+        if args.start_frame is not None and args.start_frame < 1:
+            raise RegressError(f"--start-frame 要 ≥ 1 的绝对帧号（引擎侧同口径：锚 = [1, 2^32)），"
+                               f"收到 {args.start_frame}")
     return args
 
 

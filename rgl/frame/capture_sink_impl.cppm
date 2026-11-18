@@ -148,7 +148,7 @@ std::expected<nlohmann::json, Error> writeRawVizPng(const Renderer::FrameCapture
 		{"rule", "per-channel log2 stretch: byte = 255*log2(1+max(v,0)/scale)/log2(1+top/scale)"},
 		{"scale", kRawVizScale},
 		{"top", kRawVizTop},
-		{"alphaDrawn", false},      // 六枚附件的 .a 各存各的（viewZ / 权重 / 恒 0），要看读 .bin
+		{"alphaDrawn", false},      // 七枚附件的 .a 各存各的（viewZ / 权重 / 恒 0 / 有效样本位），要看读 .bin
 		{"nonFiniteColor", "#ff00ff"},
 		// 极值只在**有有限像素**时才有意义（整面 NaN 时结构体里是 ±DBL_MAX 初值）。
 		{"minValue", stats.counted ? stats.min : 0.0},
@@ -217,7 +217,7 @@ std::expected<void, Error> writeJsonFile(const std::filesystem::path& path,
 /**
  * 单附件的**同帧 PNG** 那一跳：两条映射档按附件名分岔，分岔点只有这一处。
  *
- * `kRawReadbackOptionalAttachments`（P0 的六枚 debug 附件）走数据观察档并交回一份诚实标注
+ * `kRawReadbackOptionalAttachments`（P0 的 debug 附件，枚数只有一个来源 = 那个数组）走数据观察档并交回一份诚实标注
  * （映射参数 + 裁顶底/NaN 计数，由调用方写进 manifest 的 `pngViz`）；**其余一律走原来那条
  * 交付外观档**，一个字节都不变——固定三项与条件追加项的 PNG 是 `imgqa readback` J2 的对拍对象，
  * 换映射 = 拆判据，那要另立一刀并同步工具侧的独立投影实现，不在本刀范围内。

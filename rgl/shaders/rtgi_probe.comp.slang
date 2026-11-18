@@ -29,10 +29,21 @@ struct RtgiProbePush
     uint  rayFlags;     // VkRayFlagsKHR 位图（权威值见文件头；首版恒 0 = NONE）
 };
 
-// TMin 是本文件私有的数值地板（防自相交用的 1mm）：CPU 侧不消费它（闭式判据从 t=0 起算，
-// 差异只在命中距离 < 1mm 时才可能出现，而探针的射线从空气里出发），所以它**不是**两侧契约
-// 常数——与夹具把 kTMin 做成两侧共享常数的形态不同，这里是刻意的。
-static const float kProbeTMin = 0.001;
+// TMin 是本文件私有的数值地板（防自相交）。CPU 侧不消费它（闭式判据从 t=0 起算），所以它
+// **不是**两侧契约常数。
+// 🔴 **尺度裁决（本族 10 枚 tMin 的权威位，其余 9 处各带一行指回这里；2026-11-17 世界单位归一
+//    到米 + 实测修正，`docs/world_units_plan.md` §6.3）**：判定 = **米（绝对世界长度），取 0.1 m**。
+//    这个值不是新拍的：旧 1:100 微缩世界里 `0.001 单位` 的实际物理长度就是 **10 cm**，而那一档的
+//    GI 读数（W 机位进尾前 dcr 0.020236 / 交付面 0.018198、beauty 差 0.6%）是本链的调参基准。
+//    归一后先按"1 mm 本意"留 0.001，实测**自交**：`rtgi_fixed` dcr 掉到 0.004809（−76%）、
+//    面均值 −19%；单变量回 1 cm 只回一半（0.008666），回 10 cm 才逐项回到基线（0.020058 /
+//    0.018334，均值 −2.3%）⟹ 1 mm 在 174 m 场景的 float32 顶点/重建精度下挡不住自交，
+//    不是"更严格"，是**失效**。
+//    ⚠ 为什么不绑 sceneRadius：自交的病因是「射线原点与出发三角共面」，尺度由浮点精度/顶点
+//      量化决定（本景 174 m 下约 10 cm 量级）；绑 sceneRadius 会让同精度的大场景地板虚高。
+//      对照组 = `rtao.frag` 的 `kAoTMinFraction = 0.05`（防的是远界哨兵，病因不同，别互抄）。
+//    🔴 换场景量级（>10×）要重测：判据 = 进尾前 dcr / beauty 与基线一致 + 无贴面黑点/漏光。
+static const float kProbeTMin = 0.1;
 
 [[vk::binding(0)]] RaytracingAccelerationStructure g_tlas;
 [[vk::binding(1)]] StructuredBuffer<RtgiProbeRay> g_rays;

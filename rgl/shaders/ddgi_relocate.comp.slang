@@ -81,7 +81,9 @@ struct DdgiRelocatePush
 /// 自交地板：与 trace `kTraceTMin`、烘焙 `kGridTMin` 同一个 1mm 口径。relocation 面对的正是
 /// 「探针在几何体内」这种位置，没有地板会立刻命中自己出发的那个面 ⟹ 每轮都判「背面就在 0.0001」
 /// ⟹ 挪不动 + 永远 INACTIVE。
-static const float kRelocateTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
+static const float kRelocateTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 /// 「本轮没有任何一支射线命中」的哨兵（照参考的 1e27，不用 FLT_MAX：后面要参与加法与比较）。
 static const float kRelocateSentinel = 1e27f;
 

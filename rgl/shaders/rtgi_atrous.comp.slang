@@ -39,7 +39,19 @@
 //    距离——与 history-fix 一起还，本刀不修。
 //  · **法向**：`octDecode`（`scene.slang` 单一来源，与 light/ssr/trace 同一份解码）→
 //    `exp(-(1-n·n)² / 2σ_n²)`。
-//  · **亮度 × 方差**：`σ_l = kSigmaLumaK·sqrt(var) + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。
+//  · **亮度 × 方差**：`σ_l = K·sqrt(var)·尺度 + kSigmaLumaEps`，`exp(-ΔL² / 2σ_l²)`。**尺度按哪条
+//    尾分两档**（`push.lumaSigmaCalibrated` 选）：nrd 尾 = 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`
+//    （本格历史帧数，1..12）；legacy 尾与出厂档 = **恒 1.0 且不读那张图**（后者是本刀之前的那个形态，
+//    **一个字没改**）。
+//    为什么尺度是 `1/√A`：`sqrt(max(0, m2 − m1²))` 量到的是**单样本**散布 σ_s，而喂进本 pass 的
+//    `m1` 自己已经过了 A 帧时域复用 ⟹ 它的残余起伏 ≈ `σ_s/√A`（EMA 的等价窗长 = 那条历史长度，
+//    写者 `rtgi_nrd_temporal` 的 `historyLen = min(prev+1, 12)` 与 α = 1/n 爬坡是同一事实的两个
+//    通道）。所以"该乘多少"由**每个像素自己的历史**给，而不是由一枚全局常数给：A=1（去遮挡/新露出）
+//    拿 1.0 = 尺子最松（那里噪声确实最大），A=12 拿 0.289。上一批的全局 0.25 是"稳态那一档"替
+//    整条曲线打工，且比**任何**像素该有的尺度都紧（0.25 ↔ 等效窗长 ~19，而本链上限 12），本批
+//    **删掉**那个常数、不留第二份真相。逐条推导 + 为什么必须 clamp 到 1 + 为什么不用 `rsqrt`
+//    → 上面那枚常数的注释；两臂三机位的实测读数 → `docs/nrd_shape_plan.md` §6.1.0.17（全局 0.25）
+//    与 §6.1.0.18（逐像素 1/√A，含"远景糊是核足迹还是半分辨率网格"的那条诊断腿）。
 //    这是"方差引导"的落点：噪声大的像素 σ_l 大 ⟹ 邻域敢混（该糊的地方糊掉噪声）；已收敛的
 //    像素 σ_l → eps ⟹ 只混几乎等亮的（细节保留）。eps 不是零：var 恰好为 0（全黑像素/常数
 //    面）时 σ_l = 0 会让任何 ΔL > 0 的 tap 权重下溢成 0，除出来的均值反而不稳。
@@ -89,17 +101,26 @@
 //   4 = `g_prev`（上一轮输出：round 0 = `rtgi_accum` / round 1 = `rtgi_atrous_a` /
 //       round 2 = `rtgi_atrous_b`，全 SAMPLED_IMAGE）
 //   5 = `RWTexture2D<float4>` 输出（round 0/1 = 中间图 A/B，round 2 = `rtgi_diffuse`）
+//   6 = `rtgi_nrd_len`（**只用 `.r`** = 本格历史帧数 A，1..12；SAMPLED_IMAGE 半分辨率，
+//       写者 = 同尾的 `rtgi_nrd_temporal` 的第三条输出。**只**在 `push.lumaSigmaCalibrated != 0`
+//       时被 `Load` 一次；门关档那张图在图上**不存在**，节点体把本枚描述符**别名**到本轮
+//       `g_m1` 的采样槽 —— 见下面那条 🔴 的同一手法）
 //
 // 🔴 **round 0 的 0 与 4 是同一枚堆槽**（都指 `rtgi_accum` 的采样描述符）：round 0 没有
 // "上一轮"，输入就是时域均值本身。两枚描述符指向同一张图**只读**，合法且免费——比给 shader
 // 加一个"round 0 走不同分支"的运行时判据便宜，而那个分支会让三条 pass 的 SPV 活性不同、
 // compute-access 反射对不上（接口表按 shader 文件建，不按 pass）。
+// ⚠ **门关档的 6 与 0 也是同一枚堆槽**，理由同上一条的另一半：SPV 无条件声明 binding 6，
+//   mapping 就得覆盖它（少一条 = 采样一枚从未写入的描述符，VVL 当场红），而门关那一档既没有
+//   这张图也永远不读它 ⟹ 别名到同规格（signal 档）的 `g_m1` 是**唯一**自洽的处置。
+//   判点 = `render_graph.cppm::rtgiAtrousLenName`（门关返回空串）+ 节点体
+//   `ensureAtrousInputSlots` 的那条 `if (names.len.empty())`；源树锚 ①④ 各钉一边。
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace 同一份）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// 布局 = 9 个 4B 槽、零 padding、36B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
 struct RtgiAtrousPush
 {
@@ -125,7 +146,44 @@ struct RtgiAtrousPush
                            // 所以拓扑不动、只让那一轮退化成拷贝：GPU 侧仍然一读一写（`rtgi_diffuse`
                            // 必须有写者），但 25 抽头的指数权重与 4 张图的采样全省掉。
                            // ⚠ 仍付一次全屏 copy 的带宽；真要去掉这条 pass 要连图拓扑一起裁决。
-    uint  pad2;            // 保留
+    uint  lumaSigmaCalibrated;
+                            // σ_l 要不要吃**逐像素历史长度** `g_len.r`（尺度档，判点全文见文件头
+                            // 「亮度 × 方差」那一条）：
+                            //  0 = 尺度恒 **1.0**，且**一次都不 `Load` `g_len`** ⟹ **legacy 尾与
+                            //     出厂档恒在这一档**：σ_l = `push.sigmaLumaK`·sqrt(var) + eps，
+                            //     与本刀之前逐字节同（三枚门关截图锚的前提）；
+                            //  1 = σ_l = `push.sigmaLumaK`·sqrt(var)·(1/√max(A,1)) + eps，
+                            //     A = `rtgi_nrd_len.r`（1..12）⟹ nrd 尾（`rtgi.nrd_shape` 开）。
+                            // 为什么这一位**必须**留着（2026-11-16 上一批立、本批沿用）：本 pass 三轮
+                            // **门关档也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 =
+                            // `appendRtgiAtrousOnly`），而门关档连 `rtgi_nrd_len` 这张图都不存在
+                            // （`:decorate_rtgi_nrd` 整段不落地）⟹ 没有"顺手统一"这条路，
+                            // 也没有"让门关也读 len"这条路（读一张不存在的图）。
+                            // 🔴 两侧各有一枚唯一决定点，缺一即漂：
+                            //    · `rtgi_realtime_denoise.cppm::atrousLumaSigmaCalibrated`（本位的值，
+                            //      第一行 `if (!nrdShape) return false;`）；
+                            //    · `render_graph.cppm::rtgiAtrousLenName`（门关返回**空串** = 不发
+                            //      图边、不领新槽，节点体把 `g_len` **别名**到本轮 `g_m1` 已有的
+                            //      采样槽 —— mapping 必须覆盖 SPV 声明的每一条 binding）。
+                            //    两行合起来是"legacy 尾逐位不变"唯一的机器可验落点；
+                            //    `tests/test_restir_gi.cppm` 的 σ_l 源树锚按源文本钉它们。
+                            // ⚠ 本位的语义在 2026-11-16 换过一次：上一批它是"吃 0.25 还是吃 1.0"，
+                            //    本批 0.25 被逐像素 `1/√A` 取代并**删除**（同一个物理量不许留两份
+                            //    真相）。读数与推导 → `docs/nrd_shape_plan.md` §6.1.0.17 / §6.1.0.18。
+                            // 布局承重：仍是第 8 格、4B、零 padding（与上一格 `copyOnly` 同宽、
+                            // 相邻、都是语义位 ⟹ 串一位 = 把"拷贝档"当"σ_l 档"用，画面照动）。
+    float sigmaLumaK;    // σ_l 的**亮度系数** K（配置 `rtgi.denoise.sigma_luma`，出厂 **1.0**）。
+                         // σ_l = `push.sigmaLumaK` · sqrt(亮度加权 var) · 尺度 + `kSigmaLumaEps`，
+                         // 尺度那一支由上面的 `lumaSigmaCalibrated` 选（门关恒 1.0）。
+                         // 🔴 2026-11-17 之前它是本文件的 `static const float kSigmaLumaKLegacy = 1.0`
+                         //   （**两档共用**同一个 K，差别只在乘不乘 `1/√A`）。搬进 push 的理由与另三枚
+                         //   同：它是这个尾上能脱离图拓扑单独商量的数值，留在 shader 里 = 每次扫档都要
+                         //   `just reflect` + 重编译。出厂值 1.0 ⟹ `1.0 * x` 逐位 = `x` ⟹ 三枚门关
+                         //   逐位锚不动（这条是硬验收）。
+                         // ⚠ 它**不是** σ_l 本身，是 σ_l 的**倍率**：真正的 σ_l 还带 sqrt(var) 与尺度，
+                         //   字段名因此带 K 后缀（叫 `sigmaLuma` 会被读成"可以直接给一个绝对数"）。
+                         //   值域（> 0 且有限）在解析期点名拒绝，判点 = `runtime_config:failfast`
+                         //   的 `readRtgiDenoiseBlock`；本文件不夹、不兜底（同一判据两份真相）。
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_m1;
@@ -134,6 +192,7 @@ struct RtgiAtrousPush
 [[vk::binding(3, 0)]] Texture2D<float2> g_normal;
 [[vk::binding(4, 0)]] Texture2D<float4> g_prev;
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
+[[vk::binding(6, 0)]] Texture2D<float4> g_len;   // `rtgi_nrd_len`（**只用 `.r`** = 本格历史帧数 A）
 
 [[vk::push_constant]] RtgiAtrousPush push;
 
@@ -147,11 +206,39 @@ static const float kSigmaDepth = 0.001;
 // σ_n：法向项，吃 (1 − n·n)。0.05 ≈ 18°（cos 0.95）——GI 是低频量，比 SSR 的法向容差宽一档
 // 是应该的；真正的硬边由深度项兜住。
 static const float kSigmaNormal = 0.05;
-// σ_l = K·sqrt(var) + eps：亮度项。K = 1.0（SVGF 一脉的"按标准差开范围"的整数倍起步，
-// 先不偷减——本刀宁可边缘欠平滑，不要过平滑把读数读成"糊得对"）；eps = 1e-3（L 域，
-// 相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，只挡 NaN 与
-// 全零退化）。
-static const float kSigmaLumaK = 1.0;
+// σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 从 push 来（配置 `rtgi.denoise.sigma_luma`，出厂
+// 1.0，唯一声明处 = `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按
+// "哪条尾"分两档**（`push.lumaSigmaCalibrated` 选，唯一决定点在节点体 `atrousLumaSigmaCalibrated`
+// + `rtgiAtrousLenName`）：
+//  · 门关（legacy 尾与出厂档）= `push.sigmaLumaK`（出厂 1.0）× 尺度 **1.0**，**且一次都不读 `g_len`**
+//    ——这一档与本刀之前逐字节同（SVGF 一脉"按标准差开范围"的整数倍起步，当初的判断是"宁可边缘
+//    欠平滑，不要过平滑把读数读成糊得对"）。
+//  · 门开（nrd 尾）= `push.sigmaLumaK` × 逐像素 `1/√max(A,1)`，A = `rtgi_nrd_len.r`（1..12，
+//    上限由配置 `rtgi.denoise.slow_history` 给）。
+// 🔴 **为什么是 1/√A，而不是一个全局常数**（2026-11-16 本刀；上一批那个 0.25 已被本式**取代并删除**）：
+//    σ_l 要量的是"喂进本 pass 的这张图自己还剩多少起伏"。`sqrt(max(0, m2 − m1²))` 量到的是
+//    **单样本**散布 σ_s（一帧一个样本的方差），而 `m1` 自己已经过了 A 帧时域复用 ⟹ 它的残余噪声
+//    ≈ `σ_s/√A`（EMA 的等价窗长就是 A，写者 `rtgi_nrd_temporal` 的 `historyLen = min(prev+1, 12)`
+//    与 α = 1/n 那条爬坡是同一个事实的两个通道）。所以"该乘多少"不是标定出来的常数，而是**每个像素
+//    自己的历史长度**：A=1（去遮挡/刚露出）尺度 = 1.0 = 尺子最松，那里噪声确实最大；A=12 → 0.289。
+//    ⚠ 上一批的全局 0.25 就是在拿"稳态那一档"替整条曲线打工，而且偏得太狠：0.25 = 1/4 对应
+//    等效窗长 ~19 帧（α=0.1 的 EMA 残余比 ≈0.23），而本链的历史**上限是 12**（1/√12 ≈ 0.289）
+//    ⟹ 全局值比**任何**像素该有的尺度都紧，A=1 的格尤其被错待（该糊的没糊）。逐像素式既给得
+//    出 A=1 处该有的宽松，也给得出稳态处该有的收紧，所以那个全局数**不留在**这里当兜底 ——
+//    同一个物理量有两个数就是第二份真相。
+//    两臂三机位的实测读数 → 同文 §6.1.0.17（全局 0.25）/ §6.1.0.18（逐像素 1/√A）。
+// 尺度式的两个细节都是判点（源树锚 ②③ 各钉一条）：
+//  · `max(A, 1.0)`：天空/无效格写者那边写 **0**（`rtgi_nrd_temporal` 的 `.r` 语义），而 `1/√0` =
+//    inf 会把 σ_l 抬成 inf ⟹ 权重全塌成 1 = 整幅**无差别糊掉**（不响亮，画面照动）。clamp 到 1
+//    同时给出"A=1 退化成尺度 1.0"这条退化：`1/√max(1,1)` = 1.0 **逐位**等于门关那一档的尺度。
+//  · `1.0 / sqrt(...)` 而不是 `rsqrt(...)`：后者在驱动里是近似指令，会把"逐位可复现"这条底线
+//    交给实现细节（本 pass 的输出直接进交付图，同文件头「确定性」那节）。
+// eps = 1e-3（L 域，相对天空 ~400 / 表面 ~1 的工作区间是 3~4 个数量级以下，不会把该混的挡掉，
+// 只挡 NaN 与全零退化）。
+// ⚠ 这里**没有** K：2026-11-17 之前它曾是 `static const float kSigmaLumaKLegacy = 1.0`（两档共用
+//   同一个数），现在它是 push 字段 `sigmaLumaK` ← 配置 `rtgi.denoise.sigma_luma`（出厂 1.0）。
+//   搬走的不是"这一档好不好"的判断，而是"扫它要花一次重编译"的成本；出厂值逐字不变，
+//   三枚门关逐位锚因此不动（`1.0 * x` 逐位 = `x`）。值域判点在解析期，本文件不再兜底。
 static const float kSigmaLumaEps = 0.001;
 
 // Rec.709 亮度系数（与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的
@@ -199,7 +286,17 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 varC = max(float3(0.0, 0.0, 0.0), m2C.rgb - m1C.rgb * m1C.rgb);
     // 亮度项的 σ 吃**中心**方差（"这块像素自己有多噪"决定它敢不敢混邻居；tap 自己的方差
     // 不参与——那是邻居的噪声水平，不是"能不能混进来"的判据）。
-    const float sigmaL = kSigmaLumaK * sqrt(dot(varC, kLumaCoef)) + kSigmaLumaEps;
+    // 尺度分两档，由 push 选（0 = 门关/出厂档：恒 1.0 且**不读** `g_len`；1 = 门开/nrd 尾：
+    // `1/√max(A,1)`，A = 本格历史帧数）。为什么是 1/√A、为什么 clamp 到 1、为什么用 `1.0/sqrt`
+    // 而不是 `rsqrt` ⟹ 上面那枚常数的注释；两侧的唯一决定点 = 节点体
+    // `atrousLumaSigmaCalibrated` 与 `render_graph.cppm::rtgiAtrousLenName`。
+    // 🔴 这条 `if` 的**存在**本身也是判点（源树锚 ④）：门关不许碰 `g_len`——那一档这张图根本
+    //   没有（节点体把描述符别名到本轮 `g_m1`），读它 = 读一阶矩自己，画面照动而尺度错得看不见。
+    float lumaSigmaScale = 1.0;
+    if (push.lumaSigmaCalibrated != 0u)
+        lumaSigmaScale = 1.0 / sqrt(max(g_len.Load(int3(px, 0)).r, 1.0));
+    const float sigmaL = push.sigmaLumaK * lumaSigmaScale * sqrt(dot(varC, kLumaCoef))
+        + kSigmaLumaEps;
     const float lumaC = dot(m1C.rgb, kLumaCoef);
 
     const int stepS = int(push.step);

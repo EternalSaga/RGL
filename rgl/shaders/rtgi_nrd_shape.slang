@@ -240,16 +240,55 @@ uint nrdPackNormalRoughness101010(float3 n, float roughness, uint materialId)
 /// NRD REBLUR 的命中距离归一化（`NRD.hlsli::_REBLUR_GetHitDistanceNormalization` +
 /// `REBLUR_FrontEnd_GetNormHitDist`，默认 `ReblurHitDistanceParameters {A=3, B=0.1, C=20}`）。
 /// `IN_DIFF/SPEC_RADIANCE_HITDIST.w` 必须是这个归一化值，不是原始世界距离。
-/// @param hitDist 世界单位命中距离（天空/未命中 = tMax）
+///
+/// ## 🔴 那三枚常数假设「1 单位 = 1 米、场景几十米深」，所以本函数多收一枚米刻度 s
+///
+/// 标准档是在**米**上写的：`h = t_m / ((A + B·z_m) · L(smc))`，`L = lerp(C, 1, smc)`。
+/// 本链交给它的 `hitDist` 与 `viewZ` 都是**引擎单位**（= `length(...)` / `dot(...)` 的直接结果），
+/// 两者之间只差一个常数 `s = 引擎单位 / 真实米`：`t_m = t_e / s`、`z_m = z_e / s`，代入并把分母的
+/// `1/s` 吸进分子：
+///
+///     f_e = s · f_m = (A·s + B·z_e) · L(smc)          // A=3 被 s 缩放；B=0.1 **无量纲**，不乘 s
+///     h   = saturate(t_e / max(f_e, 1e-6))            // C=20 在 L 里，同样不乘 s
+///
+/// `s = 1` 逐字回到旧式（`3·1 + 0.1·|z|`），而且 `3.0 * 1.0` 在 IEEE 下**逐位**是 3.0
+/// ⟹ 「s=1 档与加这枚参数之前的构建逐位相同」是构造性的，不是又一次"应该差不多"。
+/// 判点 = `tests/test_restir_gi_algebra.cppm` 的 op26：s=1 那批期望值**一条没改**、原样保留。
+///
+/// 出厂默认 `s = 1.0`（键 `rtgi.denoise.hitdist_meter_scale`）= **恒等**，因为**世界单位已经
+/// 归一到米**（2026-11-17 落地，`docs/world_units_plan.md` §2/§6）：1 引擎单位 = 1 真实米
+/// ⟹ s 的定义「引擎单位 / 真实米」自己就是 1 ⟹ `f` 逐字就是 NRD 标准档那把米尺，上面那条
+/// "s=1 与加这枚参数之前的构建逐位相同"从此**就是出厂态**，不再是实验档。
+/// 历史（**已作废的旧标定**，保留是为了防止有人把 1.0 当"没标定"改回 0.01）：世界还是 1:100
+/// 微缩时（`asset.unitScale = 0.01` ⟹ glb 的 174×184 m 被缩成 1.74×1.84 个单位 ⟹ 1 单位 ≈
+/// 100 真实米），默认取 **0.01** 去抵消那把被压扁的尺。当时 s=1 的实测后果：`h` 的 p50 只有
+/// 1.6e-4 ~ 2.3e-3、W 机位 11.85% 落进 fp16 次正规区、f ≈ 60 引擎单位 = 整景（半径 1.16 单位）
+/// 的 ~50 倍（三机位读数 → `docs/nrd_shape_plan.md` §6.1.0.21/22）。**那是世界被压扁的产物，
+/// 不是 s=1 的毛病** ⟹ 压扁一撤，抵消项也必须撤：留着 0.01 = 同一件事抵消**两次**，分母反而
+/// 小 100 倍、`h` 大面积顶到 1（饱和在旧档下已是 16~24%，再叠一次只会更糟）。
+/// ⚠ 本文件对 `s` 语义的读法历史上写反过一次（初稿："0.01 不是从 unitScale 推来的、1 单位 ≈
+///   1 米" —— 把 unitScale 读成 cm→m 修正，跟着 sidecar 那行旧注释走；数值对、推导反）。
+///   如今两处的旧注释都已按实测改写，`unitScale` 的语义 = **每模型的逃生口**，不是全局比例。
+/// 🔴 **耦合义务（当前状态 = 已履行）**：本键与 sidecar `asset.unitScale` 是**同一个事实的两次
+///   声明**，不是两个独立旋钮。出厂 bistro 两者同为一（`unitScale = 1.0` ↔ `s = 1.0`）。
+///   换**厘米资产**（`unitScale = 0.01`）时本键必须跟着 0.01，否则 `h` 又错 100 倍。
+///   这条**没有机器判据**（一侧是资产元数据、一侧是运行配置，跨文件跨代次，债-118 同族）
+///   ⟹ 已开债登记，见 `docs/world_units_plan.md` §6「未闭环」条。
+/// 合法域 `> 0`，在解析期点名拒绝
+/// （`runtime_config:failfast::readRtgiDenoiseBlock`；0 = 每格都判成"命中无穷远"）。
+///
+/// @param hitDist 引擎单位命中距离（天空候选 / 空 reservoir 的哨兵 = tMax）
 /// @param viewZ 接收面**线性视深**（不是欧氏距离；与 adapter 的 IN_VIEWZ 同口径）
 /// @param roughness 接收面线性粗糙度
-float nrdNormHitDist(float hitDist, float viewZ, float roughness)
+/// @param meterScale 米刻度 s（引擎单位 / 真实米），见上面那段推导
+float nrdNormHitDist(float hitDist, float viewZ, float roughness, float meterScale)
 {
     // _NRD_GetSpecMagicCurve(roughness, 0.5)
     float smc = 1.0 - exp2(-200.0 * roughness * roughness);
     smc *= pow(saturate(roughness), 0.5);
-    // (A + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = NRD ReblurHitDistanceParameters 默认值。
-    const float f = (3.0 + abs(viewZ) * 0.1) * lerp(20.0, 1.0, smc);
+    // (A·s + |viewZ|·B) · lerp(C, 1, smc)，A/B/C = NRD ReblurHitDistanceParameters 默认值，
+    // s = meterScale（A 是唯一带长度量纲的那一项，所以只有它乘 s）。
+    const float f = (3.0 * meterScale + abs(viewZ) * 0.1) * lerp(20.0, 1.0, smc);
     return saturate(hitDist / max(f, 1e-6));
 }
 
@@ -270,9 +309,12 @@ float nrdNormHitDist(float hitDist, float viewZ, float roughness)
 //     产品侧与设备探针（op22，被测就是这里）**必须吃同一份**，否则探针测的是测试自己抄的副本。
 //   · **采样形状**（3×3、越界折回 `[0, half-1]`、中心落在重投影点上、哪一格算"没有快历史"）
 //     = 只有那条 pass 知道（它吃 `g_historyFast` 与 `push.halfW`）⟹ 留在 temporal。
-// 🔴 所以半径（`kFastClipRadius`）**不在**这里、γ（`kFastClipGamma`）**在**这里：γ 是
-//   `nrdChanStatsClip` 这条算式自带的一档，探针要能钉住"产品到底取哪一档"；半径是采样面的事，
-//   钉它的判据只能读源文件文本（源树锚点）。
+// 🔴 所以半径（`kFastClipRadius`）**不在**这里；γ 也**不在**这里（2026-11-17 改口径）：它由
+//   **调用点**给 —— 产品侧传 push 的 `clipGamma`（配置 `rtgi.denoise.clip_gamma`，唯一声明处 =
+//   `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::clipGamma`），探针侧传它自己那份档
+//   （`tests/shaders/restir_gi_algebra.comp.slang::kProbeClipGamma`）。两侧**各有一份具名档**、
+//   不许并成一份（并 = 探针失去被测物，或产品的档变成 GPU 里的第二份真相），而把它们对在一起
+//   （"出厂档 = 2"）的判据在 CPU 侧。半径是采样面的事，钉它的判据只能读源文件文本（源树锚点）。
 //
 // ## 为什么仍然在 YCoCg 里钳（色空间的选择跟着"逐通道区间"走，不是沿用旧代码的习惯）
 //
@@ -288,13 +330,6 @@ struct NrdChanStats
     float3 sumSq;
     float  count;
 };
-
-/// 裁剪的**默认宽窄档** γ：界 = μ ± γ·σ。取 **2**（`docs/denoiser_mechanism_spec.md` §4.1
-/// 的"1..3 可调，先 2"）。
-/// 🔴 这一档**只改界的多宽**，不改"混多少"（那是 `alpha`），所以它与时域权重是两个正交的自由度
-///    ——与旧盒那枚 `kAabbGamma` 同一个理由。⚠ §4.5 预登记的处置：若消融显示"裁剪方向对但
-///    太松"，先把 γ 从 2 降到 1 再判，不要去动 alpha。
-static const float kFastClipGamma = 2.0;
 
 /// 空统计（累加的起点）。count = 0 ⟹ `nrdChanStatsClip` **不钳**（见那枚函数的 🔴）。
 NrdChanStats nrdChanStatsNew()
@@ -325,7 +360,11 @@ NrdChanStats nrdChanStatsAdd(NrdChanStats stats, float3 valueYCoCg, float valid)
 /// 把**线性 RGB** 值钳进「邻域均值 ± gamma×邻域标准差」（在 YCoCg 里逐通道钳，返回线性 RGB）。
 /// @param stats  已按 valid 累加好的邻域矩（YCoCg）
 /// @param valueLinear  要被钳的值（产品侧 = 重投影回来的**慢历史**；线性 RGB）
-/// @param gamma  宽窄档；产品侧传 `kFastClipGamma`，探针另有一档显式传 0 来钉「塌到 μ」
+/// @param gamma  宽窄档；**由调用点给**（本函数不留档）：产品侧传 push 的 `clipGamma`
+///    （配置 `rtgi.denoise.clip_gamma`，出厂 2.0），探针侧传它自己那份 `kProbeClipGamma`，
+///    另有一档显式传 0 来钉「塌到 μ」。2026-11-17 之前产品侧传的是本文件里的
+///    `kFastClipGamma`，那份常量**已删**（配置在 push、这里还留一份同值的数 = 同一物理量
+///    两个数，而且"探针钉住了产品取的档"那句话会变成假话——探针钉的是自己那份）。
 /// 🔴 **空统计（count = 0）原样返回，不钳**。空集的 μ/σ 只能是 0（或 ±inf），那会把历史钳成
 ///    纯黑 = 一种"看着像钳位的钳位"。产品侧 count 恒 ≥ 1（能走到这里说明上一帧那格有表面），
 ///    所以这条不是防御性写法而是**语义**：没有界可说的时候，宁可不钳。

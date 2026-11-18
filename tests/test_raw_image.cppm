@@ -216,12 +216,13 @@ TEST_CASE("raw_image 名单与引擎常量绑定（改名 = 这里红）") {
 //    （同一条绑定的编译期版本在 `frame_capture_impl.cppm` 的 `rawAttachmentNamesBound`，
 //    那一版红的是构建，这一版红的是"测试读到的名单与图侧名单是不是同一批东西"）；
 //  - 把候选四项的拼法换成"就地重抄字面量" → 本文件上面那条既有常量绑定用例先红。
-TEST_CASE("raw_image: debug 白名单六枚与图侧附件名常量绑定（改名 = 这里红）") {
-	// 前提守卫：对空集合断言 = 假绿
-	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 6);
-	const std::array<std::string_view, 6> graphNames{RGL::kRtgiFixedName,
+TEST_CASE("raw_image: debug 白名单八枚与图侧附件名常量绑定（改名 = 这里红）") {
+	// 前提守卫：对空集合断言 = 假绿。⚠ 枚数只在这里钉一份（数组本身是真相源，这条钉"别偷偷少一项"）。
+	REQUIRE(RGL::kRawReadbackOptionalAttachments.size() == 8);
+	const std::array<std::string_view, 8> graphNames{RGL::kRtgiFixedName,
 		RGL::kRtgiFixed2Name, RGL::kRtgiNrdRadianceName, RGL::kRtgiNrdAccumName,
-		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName};
+		RGL::kRtgiDiffuseName, RGL::kRtgiDiffuseFullName, RGL::kRtgiSignalName,
+		RGL::kRtgiHitDistName};
 	for (std::size_t i = 0; i < graphNames.size(); ++i)
 		CHECK(RGL::kRawReadbackOptionalAttachments[i] == graphNames[i]);
 	// 逐项非空 + 互不相同（重名 = 名单里有两项其实是一枚附件，逐条查白名单时后一条永不可达）
@@ -229,6 +230,12 @@ TEST_CASE("raw_image: debug 白名单六枚与图侧附件名常量绑定（改�
 		CHECK_FALSE(name.empty());
 		CHECK(RGL::isRawReadbackOptionalAttachment(name));
 	}
+	// 🔴 第八枚（读回通路批）单独钉一次**在名单内**：上面那个循环吃的是数组自身，删掉一项它
+	//    只会因 size 那条红；而"名字拼错一个字母（rtgi_hit_distance）"的形态是 size 不变、
+	//    而这条附件永远读不到 —— 只有按名字点名才红。
+	CHECK(RGL::isRawReadbackOptionalAttachment("rtgi_hitdist"));
+	CHECK(RGL::kRawReadbackOptionalAttachments[7] == "rtgi_hitdist");
+
 	// 反向：白名单外必须认不出来（含固定三项与"图里真有但落盘侧不认识"的名字）
 	for (const std::string_view name : {std::string_view{"ao"},
 		 std::string_view{"gbuffer_position"}, std::string_view{"gbuffer_normal"},
@@ -240,6 +247,19 @@ TEST_CASE("raw_image: debug 白名单六枚与图侧附件名常量绑定（改�
 	// 白名单 ∩ 固定/条件名单 = ∅（相交就会有两份产物抢同一个文件名）
 	for (const auto fixed : RGL::kRawReadbackCandidates)
 		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(fixed));
+}
+
+TEST_CASE("raw_image: rawImageFormatBytes 认容器认识的全部格式，未知给 0（imgqa 的采集预算吃它）") {
+	// 为什么钉在**无设备**子集：这张表的第二个消费方是工具侧（`/state` 的 format → 每像素字节数
+	// ⟹ 采前的磁盘量估算）。它抄一份不会算错数，只会把预算算少 —— 那种错只在跑一半时炸。
+	CHECK(RGL::rawImageFormatBytes("r8_unorm") == 1u);
+	CHECK(RGL::rawImageFormatBytes("rg16_snorm") == 4u);
+	CHECK(RGL::rawImageFormatBytes("rg16_sfloat") == 4u);   // 与上一行一字之差、同字节数（不是笔误）
+	CHECK(RGL::rawImageFormatBytes("rgba16_sfloat") == 8u);
+	CHECK(RGL::rawImageFormatBytes("rgba32_sfloat") == 16u);
+	// 反向：未知格式 = 0（不是"猜一个"），调用侧据此拒；空串同样给 0
+	CHECK(RGL::rawImageFormatBytes("rgb8_srgb") == 0u);
+	CHECK(RGL::rawImageFormatBytes({}) == 0u);
 }
 
 TEST_CASE("raw_image: 不点名 = 候选四项逐字不变（imgqa readback 的顺序契约没被本刀动过）") {

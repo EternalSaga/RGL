@@ -71,6 +71,8 @@ import env_sh;               // kSkyTableBaseFaces / kSkyTableCellsPerBase（天
 import shader;               // makeMappedCompute + HeapSlot
 import compute_registry;     // ComputePassBody（本类实现的接口）
 import compute_push_types_generated;  // RtgiTracePush（反射生成物，布局有出处）
+import runtime_config;        // RtgiDenoiseTuning（`rtgi.denoise` 四枚可调常数的载体：à-trous 的
+                              // σ_l 系数**只从它取**，本层不留第二份默认值）
 
 namespace RGL {
 
@@ -446,19 +448,50 @@ public:
 	 *                     🔴 m1 与 m2 **必须一起换**：à-trous 算的是 `var = max(0, m2 − m1²)`，
 	 *                     两条矩来自不同口径（一条累积、一条瞬时）就是第三刀要修的病（门开白墙
 	 *                     逐像素 p99 0.789→1.598）。
+	 *                     🔴 2026-11-16 起它还**多决定一件事**：σ_l 的 K 档位（同一个 bool 传给
+	 *                     `atrousLumaSigmaCalibrated`）。这不是顺手——σ_l 吃的正是上面那枚 var，
+	 *                     "var 的口径变了 ⟹ 那把尺子的标定跟着变"是同一条事实的两半，两处各判一次
+	 *                     迟早判得不一样（一轮吃 0.25、一轮吃 1.0 = 尺度在轮次间漂移，画面上只是
+	 *                     "某些轮糊一点"，最难归因那一类）。
 	 *                     🔴 这三个决定**图侧已经各做过一次**（`appendRtgiDenoiseTail` 按同一个
 	 *                     bool 选三条输入附件名），本参数只是让节点体绑的槽与图声明的那几条边
 	 *                     **指同一张图**——两处必须同源（一边换一边没换 = 描述符指一张图而 barrier
 	 *                     布局按另一张图转，VVL 报布局不符）。
+	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
+	 *                     **只吃 `sigmaLuma` 一枚**（σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：
+	 *                     它**不随 `nrdShape` 分档**
+	 *                     （两档共乘同一个 K，门开档只是再乘一个逐像素尺度），所以它不是上面那个
+	 *                     bool 的第四个决定——把它写成 `nrdShape ? … : …` 就是给同一物理量开两档。
+	 *                     🔴 本类不校验值域、不写默认值（判点在解析期 → `RtgiDenoiseTuning` 声明处）。
+	 *                     ⚠ 本参数**出厂档也生效**（门关的三轮 à-trous 照样吃它）⟹ 它的默认值改动
+	 *                     会动三枚门关逐位锚，这与 `nrdShape` 那三枚决定的边界完全不同。
+	 *                     🔴 为什么是 shared_ptr 而不是值（2026-11-17 热载这一刀）：本类构造期恰好
+	 *                     有**三**个实例（三轮 à-trous），拷值 = 三份冻结副本 ⟹ 热载无处可写；
+	 *                     载体与"帧边界换值不需要锁"的理由 → `RtgiDenoiseLive` 声明处。
+	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiNrdTemporal` 同一条）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
+	 * @param specPath P2a 第 2 步：true = 本实例是 **specular 那一路**的那一轮（门
+	 *        `rtgi.nrd_split_tail`，只在门开时为真）。它**只换名字**：接线表从
+	 *        `kRtgiAtrousStages` 换成 `kRtgiAtrousStagesSpec`（pass/state 名与本轮输出、上一轮
+	 *        输出都是 `_spec` 那一族），`g_m1`/`g_m2`/`g_len` 从
+	 *        `render_graph.cppm::rtgiNrdSignalNames(true)` 取（与装饰器挂的那三条边同源）。
+	 *        🔴 **step / workgroup / guides（depth+normal）/ σ_l 尺度档 / copyOnly 一律不变**：
+	 *        两路共用同一份 SPV 与同一个核形状，这是"两路对撞"能归因到**信号**而不是归因到
+	 *        滤波器的前提（复制第二份 shader 或给 spec 路单开一档 step = 同一批读数里掺两件事）。
+	 *        ⚠ 两路的差异里只有一处进数值：spec 那一路的 `len` 恒 1（它的 temporal 没有历史），
+	 *        于是 σ_l 的 `1/√A` 尺度取到最大 = 那一路更敢糊。后果写在 `RtgiNrdTemporal` 的
+	 *        `withHistory` 参数注释里，不在这里重复。
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
-		bool enabled, bool nrdShape);
+		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
+		bool specPath);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
+	 * 🔴 **每帧现取活值**（`denoise->value.sigmaLuma`，2026-11-17 热载这一刀）：三轮共用同一个
+	 * 载体实例 ⟹ 换值当帧三轮同档，不会"第一轮新、第三轮旧"。
 	 * @param cmd     本帧命令缓冲（录制期）
 	 * @param pass    编译 pass 计划（本实现不读它——round 在构造期已定，step 不再问图）
 	 * @param groups  逐轴组数（口径 = `computeDispatchGroups`）
@@ -470,8 +503,22 @@ public:
 		vk::Extent2D renderExtent) override;
 
 private:
-	/** 轮次 0/1/2（构造期参数；record 现算 step = 1 << round 进 push）。 */
+	/** 轮次 0/1/2（构造期参数；step 从接线表取，见下面那枚）。 */
 	uint32_t round = 0;
+	/**
+	 * 本轮步长（1/2/4），构造期从**选中的那张接线表**取（`rtgiAtrousStages(specPath)[round].step`）。
+	 * 🔴 不在 `record` 里现取：那张表按档分两张，`record` 手上只有 `round` 一个数；把"选哪张表"
+	 *    的判点从构造期挪到每帧 = 多一处可能选错表的地方（两路 step 不同的现场就是两路核不同）。
+	 *    编译期另有判据钉住"两表逐轮 step 相同"（`render_graph.cppm` 的
+	 *    `rtgiAtrousSpecTablesWellFormed`），所以这枚成员只是取值的搬运，不是第二份决定。
+	 */
+	uint32_t step = 1u;
+	/**
+	 * P2a 第 2 步：本实例是哪一路（true = specular）。构造期定，**不进 push**（两路共用同一份
+	 * SPV、同一次 dispatch 形态，档只体现在"领哪批槽"上）。与图侧 `rtgiAtrousPassDesc` 用的
+	 * `kRtgiAtrousStagesSpec` 同源（装配层把同一个 bool 传两边）。
+	 */
+	bool specPath = false;
 	/**
 	 * 输出 `.a` 写什么（0 = 常数 1.0；1 = 透传中心格 `g_m1.a` = 本帧 viewZ），**构造期**由
 	 * `atrousOutCarriesViewZ(round, nrdShape)` 定一次、`record` 只抄进 push。
@@ -487,6 +534,29 @@ private:
 	 * 根据在那条函数的第一行，不在这里）。理由全文 = `rtgi_atrous.comp.slang` 的 `copyOnly`。
 	 */
 	uint32_t copyOnly = 0u;
+	/**
+	 * 亮度边缘停止项 σ_l 的**尺度档**（0 = 尺度恒 1.0 且**不读** `g_len`（legacy 尾/出厂档）；
+	 * 1 = 尺度 = 逐像素 `1/√max(A,1)`，A = `g_len.r`（nrd 尾））。
+	 * 与上面两枚同一条纪律：**构造期**由 `atrousLumaSigmaCalibrated(nrdShape)` 定一次、`record`
+	 * 只抄进 push——决定点只有一处，而"legacy 尾与出厂档尺度恒 1.0"这条逐位不变的前提在那条函数的
+	 * **第一行**，不在这里。
+	 * ⚠ 2026-11-16 之前这枚位选的是**两个全局 K**（1.0 / 0.25）；0.25 已被逐像素 `1/√A` 取代并
+	 *   删除（同一个物理量不许留两份真相），所以本位现在只选"吃不吃那张 len 图"，而 K 本身住在
+	 *   下面的 `denoise.sigmaLuma`（配置）。尺度为什么是 `1/√A` 的推导 →
+	 *   `rtgi_atrous.comp.slang` 文件头「亮度 × 方差」那节 + `docs/nrd_shape_plan.md` §6.1.0.18。
+	 */
+	uint32_t lumaSigmaCalibrated = 0u;
+	/**
+	 * 降噪尾四枚可调常数的**活值**载体（配置 `rtgi.denoise`；本类**只读 `sigmaLuma`**）。
+	 * 🔴 **构造期不拷值**（2026-11-17 之前拷的是一份 `RtgiDenoiseTuning`，三轮各一份 = 三份冻结
+	 *    副本）：只持 shared_ptr ⟹ 权威值只有一份，住在 `registry.ctx()`，`record()` 每帧现取。
+	 * 🔴 它与上面那枚 `lumaSigmaCalibrated` 是**两条不同**的决定链：那枚是"按门选尺度档"（有决定点
+	 *    `atrousLumaSigmaCalibrated`），本枚是"配置给哪个数就用哪个数"（**没有**决定点，填 push
+	 *    那一行就是它的全部逻辑）。两种形态别混：给一枚调参凭空加一个决定点（比如"门关就回落到
+	 *    1.0"）= 配置里写了而引擎不认，正是本刀要消灭的那个病。
+	 * ⚠ 值域判点在解析期，本类不校验、不写默认数 → `RtgiDenoiseTuning` 声明处。
+	 */
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
 	/** 渲染网格（push 里 fullW/fullH：半→全纹素换算，与 trace/temporal 同口径）。 */

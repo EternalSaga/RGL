@@ -105,7 +105,9 @@ struct RtgiTracePush
 // 几何）；`kTraceTMin` 逐字同 `rtgi_probe_grid.comp.slang` 的 kGridTMin（1mm 防自交地板，权威
 // 位图与出处在 rtgi_probe.comp.slang 文件头）。
 static const float kFarDepth = 0.9999;
-static const float kTraceTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm，本意如此；归一前实际是 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin` 那条（本族 10 枚 tMin 的权威位）。
+static const float kTraceTMin = 0.1;   // 本族 tMin = 0.1 m（权威位与实测推导 → rtgi_probe.comp.slang::kProbeTMin）
 
 // VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序，与烘焙/探针同一条；权威位图 → rtgi_probe_impl 的
 // kProbeRayFlagsNone 注释，唯一一份，此处引用同一个约定不重述）。

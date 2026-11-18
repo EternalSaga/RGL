@@ -146,6 +146,7 @@ static const uint kContactSteps = 16u;
 // 天空判据阈值（G-buffer position 清 0 = 无几何）。形态与 rt 档同款，阈值取 1e-12 的理由
 // 逐字同那边（位置清的是精确 0；渲染相对空间里 |P| 小 = 表面离相机近，取 1e-10 那一档会把
 // 「真的贴在相机前」的表面误判成天空 = 漏，比反过来好）。
+// 🔴 尺度裁决 = **无量纲数值零判据，不动**（判定全文 → `contact_shadow_rt.frag.slang::kSkySqEps`）。
 static const float kSkySqEps = 1e-12;
 
 // 远平面判据：深度 = 远平面清值 ⟹ 该屏幕位置无几何 ⟹ 谈不上遮挡。0.9999 而非 ==1.0

@@ -289,13 +289,21 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 材质，写 spatial）；`rtgi_di_final` = 从 spatial reservoir 重建直出 + 一根 final visibility。
 // 登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期 throw）；只在门开时在图里，门关时
 // 这四个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 25> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 29> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
 	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee", "ddgi_trace", "ddgi_blend_irradiance",
 	"ddgi_blend_distance", "restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack", "rtgi_nrd_adapter",
 	"rtgi_nrd_external", "rtgi_nrd_external_unpack", "rtgi_di_initial", "rtgi_di_temporal",
-	"rtgi_di_spatial", "rtgi_di_final"}};
+	"rtgi_di_spatial", "rtgi_di_final",
+	// ── P2a 第 2 步（门 `rtgi.nrd_split_tail`）specular 那一路的四条 ──
+	// 🔴 **登记的是 state 名，不是新的 shader**：这四条各与上面同名的那条共用一份 SPV
+	// （`rtgi_atrous*.comp.spv` / `rtgi_nrd_temporal.comp.spv`），差别只在接的 `_spec` 附件。
+	// 各登记一份的理由 = `ComputeRegistry` 按 `pass.state` 查**唯一**条目（两条图 pass 指同一个
+	// 条目 = 第二条查不到条目、或两条烘同一份 push 与同一批 storage 槽）。逐字同上面
+	// rtgi_atrous0/1/2「三条各自登记（不并成一条 state）」那条判据。
+	// ⚠ 四个名字只在门开档在图里（门关 = 装饰器不插、装配层不注册），出厂档无人查它们。
+	"rtgi_atrous0_spec", "rtgi_atrous1_spec", "rtgi_atrous2_spec", "rtgi_nrd_temporal_spec"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

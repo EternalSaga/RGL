@@ -596,8 +596,14 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	REQUIRE(r.has_value());  // 草稿本体不许触发启动错误
 	REQUIRE(r->has_value());
 	const AssetProfile& p = **r;
-	// 数值 = 实测（python stdlib 解析 glb JSON chunk + loader 日志，2026-10-27）：
-	CHECK(std::bit_cast<uint32_t>(p.asset.unitScale) == std::bit_cast<uint32_t>(0.01f));
+	// 数值 = 实测（python stdlib 解析 glb JSON chunk + loader 日志，2026-10-27）；
+	// unitScale 一行随**世界单位归一到米**改 1.0（2026-11-17，`docs/world_units_plan.md` §2）。
+	// 🔴 **这枚 1.0 是本批的尺度正锚**（验收 5）：出厂 sidecar 一旦被写回 0.01（= 偷偷把世界
+	//    缩成 1:100 微缩），这条当场红 —— 而不是又一次靠人肉发现"三处口径互相矛盾"。
+	//    为什么钉在 sidecar 而不是只钉运行时半径：sidecar 是**因**（1 行的数据档），
+	//    `SceneBounds.radius` 是**果**（要 GPU + 全量装配才读得到，见 test_scene_bounds_metric）。
+	//    两枚一起钉 = 因果两侧都有锚，任何一侧单独漂都出数。
+	CHECK(std::bit_cast<uint32_t>(p.asset.unitScale) == std::bit_cast<uint32_t>(1.0f));
 	REQUIRE(p.asset.primCount.has_value());
 	CHECK(*p.asset.primCount == 1591u);
 	REQUIRE(p.asset.materialCount.has_value());

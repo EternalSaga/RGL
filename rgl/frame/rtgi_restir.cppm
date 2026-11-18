@@ -75,6 +75,7 @@ import render_graph;         // kRestir* / kRtgiFixed* 契约常量 + resolvedRt
 import scene_data;           // SceneDataService::headerSlot（scene.slang 的 binding 22）
 import rtgi_bake;            // RtgiTraceSlots（TLAS / 颜色表 / 两张天空表 / 实例几何表）
 import compute_registry;     // ComputePassBody（本模块两个类实现的接口）
+import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_nrd 同一条路）
 // 邻居偏移表（图案 + 自有 buffer + 堆槽）——本模块**唯一**自有 GPU 资源的定义处。
 // `export import` 而不是 `import`：`RtgiRestirSpatial` 的成员类型与它的构造参数都来自这里，
 // 消费者（impl 分区与 tests/）一句 import 拿全。先例 = gpu_cull.cppm 的
@@ -232,12 +233,37 @@ public:
 	 *        读配置（第二个判定点 = 两处可以各自判得不一样）。
 	 *        `enabled=false`（门关 / 无集中亮源）⟹ push 的 sunEnabled=0 ⟹ shader 整段不进
 	 *        ⟹ 本 pass 的算术与本刀之前**逐位相同**。
+	 * @param nrdTail 门合取 `rtgi.nrd_shape && rtgi.restir`（= 去噪尾在不在）。P1 起它多决定一件事：
+	 *        要不要写 `rtgi_hitdist`。**本类不判门、只换算**——名字一律经
+	 *        `render_graph.cppm::rtgiHitDistName(nrdTail)`（空串 = 尾不在），与图侧 resolve 那条
+	 *        **第三条输出边**同源（各判一次 = 图边指 A 而描述符指 B）。它决定两件事，必须一起决定：
+	 *        领不领那张图的 storage 槽、以及 push 位 `outHitDist`。空名时描述符**别名**到
+	 *        `g_out`（`rtgi_fixed` 的 storage 槽）——SPV 无条件声明 binding 15，mapping 必须覆盖它，
+	 *        手法逐字同 `RtgiAtrous` 的 `g_len` 门关档；此时 `outHitDist=0` 保证一次都不写
+	 *        （三处写点全在 `if (push.outHitDist != 0u)` 内）。
+	 * @param denoiseLive `rtgi.denoise` 五枚调参的**活值**载体（P1.5 起本类要用第五枚
+	 *        `hitdistMeterScale`：外部 NRD 臂把归一化 hitDist 写进 `rtgi_fixed2.a`，那一格必须与
+	 *        `rtgi_nrd_pack` 用**同一个数**——两条路各拷一份档 = 自研尾与外部臂对「多远算远」给出
+	 *        两个答案，P2 对撞当场失去可比性）。🔴 nullptr = 装配接线错，判点在门关早退**之前**
+	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
+	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`
+	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
+	 *        领不领 `rtgi_fixed_variance` 的 storage 槽、以及 push 位 `splitTail`。
+	 *        🔴 **本类不判门、只换算**——名字一律经 `render_graph.cppm::rtgiFixedVarianceName(splitTail)`
+	 *        （空串 = 本档不在），与图侧 resolve 那条**第四条输出边**同源（各判一次 = 图边指 A
+	 *        而描述符指 B）。空名时描述符**别名**到 `g_out2`（`rtgi_fixed2` 的 storage 槽）——
+	 *        SPV 无条件声明 binding 16，mapping 必须覆盖它，手法逐字同上面 `nrdTail` 那枚的
+	 *        binding 15；此时 push 位 0 保证一次都不写（三处写点全在 `if (push.splitTail != 0u)` 内）。
+	 *        ⚠ 别名目标是 `rtgi_fixed2`，而门关档那张图里装的是**二阶矩**：门判错的现场是把
+	 *        同一份矩盖两遍（无害）到 specular 顶掉它之后（第 2 步）变成"矩覆盖 specular"。
+	 *        所以第 2 步的写点判据必须一格不改地留在这个 if 里。
 	 */
 	RtgiRestirResolve(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular);
+		bool splitSpecular, bool nrdTail, bool splitTail,
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -266,6 +292,35 @@ private:
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** true = `g_out2` 写原始 specular（真 NRD 尾）；false = 写二阶矩（自研 à-trous 尾）。 */
 	bool splitSpecular = false;
+	/**
+	 * true = push 的 `outHitDist` 置 1，⟹ `g_outHitDist` 写 `rtgi_hitdist`（原始米制命中距离）。
+	 * 与 `hitDistSlot` 同生同死（构造期一个决定），见下面那枚槽的注释。
+	 */
+	bool outHitDist = false;
+	/**
+	 * `g_outHitDist`（binding 15）实际指向的 storage 槽。
+	 * 🔴 尾在 = `rtgi_hitdist` 的槽；尾不在 = **别名**到 `g_out`（`rtgi_fixed`）的槽，靠
+	 *    `outHitDist = false` 保证永不写入。别名的唯一理由 = SPV 无条件声明那条 binding，
+	 *    `makeMappedCompute` 要求 mapping 覆盖它（同 `RtgiAtrous` 的 `g_len`）。
+	 */
+	uint32_t hitDistSlot = 0u;
+	/**
+	 * true = push 的 `splitTail` 置 1，⟹ `g_out3` 写 `rtgi_fixed_variance`（搬出 `g_out2` 的矩）。
+	 * 与 `momentsSlot` 同生同死（构造期一个决定），见下面那枚槽的注释。
+	 */
+	bool splitTail = false;
+	/**
+	 * `g_out3`（binding 16）实际指向的 storage 槽。
+	 * 🔴 分通道档在 = `rtgi_fixed_variance` 的槽；不在 = **别名**到 `g_out2`（`rtgi_fixed2`）的
+	 *    槽，靠 `splitTail = false` 保证永不写入。逐字同上面 `hitDistSlot` 那条（同一条静默错、
+	 *    同一个别名手法的第二个实例）。
+	 */
+	uint32_t momentsSlot = 0u;
+	/**
+	 * `rtgi.denoise` 的活值载体（P1.5：`hitdistMeterScale` 每帧现取）。构造期非空已判，
+	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。
+	 */
+	std::shared_ptr<RtgiDenoiseLive> denoise;
 };
 
 /**

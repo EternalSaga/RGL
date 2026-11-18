@@ -303,7 +303,10 @@ rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal
 # shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
 # `test_compute_bindings` 盯着）。
 rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape rtgi_signal_grid)
-rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV)
+# P2a 第 2 步：unpack 的重建式要**块左上**材质 ⟹ 需要 `rtgiSignalFullPix`（倍数唯一主人 =
+# rtgi_signal_grid.slang，与 external_unpack 同一个 import；漏登 DEP 的后果是改那个文件不触发
+# 本 SPV 重编译 = 反射/SPV 与源码不同代，判据 = check_shader_deps.py 的 DEP 闭包对账）。
+rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
 # 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：自研 pack 的四张 → NRD 的 viewZ / R10G10B10A2
 # normal+roughness / YCoCg radiance。DEP = scene（worldFromDepth + viewForward）与
 # rtgi_nrd_shape（编码公式唯一来源，不在两个 shader 里各写一份）。
@@ -625,6 +628,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_helpers.cppm"  # 2026-11-05 去噪链开工：priorDepthWriter / borrowDepthFromPriorWriter 这对「按角色借 depth」原语抽成**接口分区** :decorate_helpers（先例 :usage/:compute——只被兄弟分区消费、主接口不 re-export ⟹ 公开面零增长）。缝 = 职责边界：这对函数答「插入点前最后的 depth 写者是谁、storeOp 能不能借」，被 :decorate（taa/ssr/velocity/highlight）与 :decorate_rtgi **两类**装饰器共用，留在 :decorate 里 :decorate_rtgi 就得 import 六个无关装饰器。纯搬移（函数体逐字不动，非注释行多重集差 0）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_rtgi.cppm"  # 2026-11-05 去噪链开工：decorateRtgiTracePass 抽成**接口分区** :decorate_rtgi（声明仍住主接口 = 对外入口不变，本分区只带定义）。缝 = 职责边界：本函数锚 **deferred light** 而非成片消费者链（不调 swapchainColorConsumerIndex、与 taa/ao_apply 无次序关系），与住 :decorate 的六个链装饰器失效形态不同轴。触发点 = 去噪刀要往它加 3 附件 + 3 compute pass + 1 commit blit，而 :decorate 实测 425/500 代码行贴线——按职责拆，不压行数不找空位。纯搬移（函数体逐字不动，非注释行多重集差 0）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_rtgi_attach.cppm"  # 2026-11-16 σ_l 逐像素 1/√A 开工前置：把 `:decorate_rtgi` 的**附件申报**整段抽成接口分区 `:decorate_rtgi_attach`（三个函数 + 全部注释逐字搬，非注释行多重集差 0，证明见该文件头与 `/tmp/opencode/sqrtA/`）。缝 = 职责边界：本分区只往 `desc.attachments` push（这张图存在吗、什么规格、storage/history 哪一档），一条 pass 都不发；`:decorate_rtgi` 只往 `desc.passes` insert 与追加输入边（谁读谁写、插在第几格）。失效形态也不同轴：前者 = `checkSpec` 项数对账红 / VVL usage 红 / 白分配一张图加一条 `never used by any pass` 警告，后者 = 读前置编译期拒 / 消费者采错图——这条分家**本来就写在** `appendRtgiAttachments` 的原头注释里，本刀只是把它从函数级抬到文件级。触发点 = `:decorate_rtgi` 实测 495/500 代码行，本刀要往 `rtgiAtrousPassDesc`（à-trous 多一条 `rtgi_nrd_len` 读边）与 `RtgiDenoiseTailNames` 各加一条，混住即超线。先例 = `:decorate_di` 那次拆分的触发理由正是"本文件 495/500 贴线"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_di.cppm"  # ReSTIR DI Stage 4b 的图装饰分区 :decorate_di（`decorateRtgiDiPass`：在 light 之前插 full-res `initial → temporal → spatial → final` 四条 pass + 13 张附件 + 4 条历史提交）。缝 = 职责边界：DI 不读写 GI 的任何附件，失效形态（灯采样/RIS 输出）与 :decorate_rtgi 的（reservoir/去噪链/插入下标）不重叠；:decorate_rtgi 已 495/500 代码行贴线，按职责拆而不是压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_rtgi_nrd.cppm"  # 2026-11-10 RELAX-like 去噪尾第二刀：NRD 形状尾（门 `rtgi.nrd_shape`）的**图声明**抽成**接口分区** :decorate_rtgi_nrd（七个契约常量仍住主接口，本分区只带「怎么落图」）。缝 = 三条职责边界：① 整分区住在同一个合取 `restir && nrdShape` 之下（门关 = 两个调用点一次都不发生），而 :decorate_rtgi 剩下的是无条件图骨架；② 它是一条**有自己历史闭环**的自洽子链（rtgi_nrd_hist 的写者/读者都在本分区内），与两条臂各自的历史闭环并列（每条链的历史闭环各占一处 = 本模块既有形态）；③ 失效形态只有「接错图」与「历史闭环断了」两类，与 :decorate_rtgi 的「插入下标漂了 / 臂选错」不同轴。触发点 = 本刀要再加 5 附件 + 2 pass + 1 commit（≈ +50 代码行），而 :decorate_rtgi 实测 463/500 贴线。**非纯搬移**（pack 从一入一出变一入四出 + 三张 G-buffer，并新增 temporal 与 commit），搬移部分在分区头点名
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_ddgi.cppm"  # DDGI M1-B：decorateDdgiPasses 的**接口分区** :decorate_ddgi（声明住主接口，本分区只带定义，公开面一个名字都没多）。为什么不并进 :decorate_rtgi：那条链每条 pass 都锚 depth/gbuffer_normal 且历史是逐像素重投影，本链一条 G-buffer 输入都没有、历史是逐 texel hysteresis，失效形态不同轴（拖影/鬼影 vs GI 平移/相邻探针互相污染）。先例 = :decorate / :decorate_rtgi 那次拆分

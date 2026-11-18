@@ -176,7 +176,9 @@ struct DdgiTracePush
 
 // 自交地板：与烘焙 `kGridTMin`、实时链 `kTraceTMin` 同一个 1mm 口径（权威位图在
 // rtgi_probe.comp.slang 文件头）。探针常常**就在几何体内**，没有地板会立刻命中自己出发的面。
-static const float kTraceTMin = 0.001;
+// 🔴 尺度裁决 = **米**（0.001 = 1 mm 本意；归一前实际 10 cm）。判定全文与「为什么不改成 sceneRadius 比例」
+//    → `rtgi_probe.comp.slang::kProbeTMin`（本族 10 枚 tMin 的权威位）。
+static const float kTraceTMin = 0.1;   // 本族 tMin = 0.1 m（权威位 rtgi_probe.comp.slang::kProbeTMin）
 // VkRayFlagsKHR 的 NONE 位（恒 0 = 不赌绕序，同实时链那条）。
 static const uint kTraceRayFlagsNone = 0u;
 // miss 的距离哨兵（结构常数，含义见文件头「数据产品」那条）。

@@ -230,6 +230,9 @@ const char* antiScopeName(AntiScope scope)
         case AntiScope::Stimulus:  return "激励（否的是「怎么激励 / 怎么采集」）";
         case AntiScope::Domain:    return "论域（否的是「在哪些像素 / 几何上断言」）";
         case AntiScope::Baseline:  return "参考（否的是「拿什么当参考」）";
+        case AntiScope::QualityJudge:
+            return "画质判据（否的是「拿它给画质打分 / 用它代替区域归因」；"
+                   "**变化检测那一半没被否**，见下一格）";
     }
     return "?";
 }
@@ -248,15 +251,30 @@ namespace {
 /// 一样是 error。两条都**编译失败**，不是自检红。**selftest 管"是不是空话"** —— stillOpen
 /// 非空、够长、且必须含反引号包裹的具体命令/判据名（`testAntiPatterns`）。
 constexpr std::array<AntiPatternInfo, 8> kAntiAll = {{
-        {"ssim", AntiScope::Operator,
-            "结构相似度不作主门（Filament 调研推翻原计划：其全库无 SSIM/PSNR/FLIP）。"
+        {"ssim", AntiScope::QualityJudge,
+            "结构相似度不作**画质**判据（Filament 调研推翻原计划：其全库无 SSIM/PSNR/FLIP）。"
             "理由是判据性质：SSIM 把「整幅」当一个样本，失败时既说不出**哪块**错、也说不出"
             "错在亮度还是几何；且它有告警饱和——错得越多分母越稳。替代 = 闭式解锚点 + "
             "归属区域统计（本工具）+ 开关影响域。"
-            "2026-10-03 再裁决（用户提议「红线回归改 PSNR/SSIM」后否决）：截图回归的比对"
-            "算子同样固定为**逐位相同**——逐位是零容差 A/B 算子，红线防的正是「泄漏一点点」；"
-            "且现机制从不存 golden（同会话双构建），PSNR 那条拒绝理由在现机制里并不存在。",
-            "被否的是「拿 SSIM 当比对算子」，**不是「不许比较」**：截图回归的比对算子固定为**逐位相同**（本条 2026-10-03 再裁决原文），替代算子全在用 = `probe` 的闭式解锚点、`attribution` / `faces` 的归属区域统计、`switch` 的开关影响域。"},
+            "2026-10-03 再裁决曾把范围扩到「截图回归的比对算子也固定为逐位相同」；"
+            "**该后半句已于 2026-11-17 作废**（用户裁决：「这玩意大概率不用再遵守了，单纯这点，"
+            "用 SSIM 保证相似度」）。作废它的是实测而非论证：门关（legacy 尾）档**同一构建、"
+            "同一落帧（256）**连采 6 次：`raw_rtgi_diffuse.bin` 与 `raw_rtgi_diffuse_full.bin` 各出 "
+            "**4 种**哈希、`raw_rtgi_fixed.bin` 2 种（HEAD 构建自己就复现，与被测改动无关；台账 "
+            "`/tmp/opencode/varm_run/log/gateoff_determinism.txt`）。另三跑独立进程（"
+            "`/tmp/opencode/gateoff_chk_{1,2,3}`）里两跑逐位相同、第三跑 `.bin` 与 PNG **都**不同，"
+            "而 PNG 可视化两两的 "
+            "两两 SSIM = 1.0000000000 / 0.9999999938 ⟹ 漂移只在浮点末位。逐位算子在那条臂上**不是**「零容差」，"
+            "而是「随机红」；根因判断 = RTGI 引入的时域信息（**未定因**，另记债）。"
+            "⚠ 上面那三条反对理由**一条都没撤**：它们只说明 SSIM 不能当画质分，不说明它不能"
+            "回答「这两张是不是同一张图」。",
+            "分开两半：**画质**仍然否（要问「哪块错、错在亮度还是几何」只用 `attribution` / "
+            "`faces` / `probe` / `switch`，SSIM 在这些位置一律不许出现）。**变化检测**已开：同会话"
+            "双构建、不存 golden，比对算子 = `imgqa ssim` 的 SSIM ≥ 阈值，**逐位哈希仍照常打印，"
+            "只作旁证不参与判定**（`just regress ab` 已改成这个形态）；阈值不许现调，标定依据 = "
+            "「本机地板（同配置两跑）」与「灵敏度锚点（已知可见变化那一对）」两个实测数"
+            "（读数记在 `data/judgments.lua` 的 `ssim-similarity`）；可执行的那个档**只**住在 "
+            "`tools/regress.py` 的 `SSIM_GATE_MIN`——别处再抄一份数就是第二个真相源。"},
         {"psnr", AntiScope::Operator,
             "PSNR 需要一张参考图，而本项目**跨日 ±1 LSB 噪声**使 golden 存不过一天"
             "（git:调试历史 2026-09-08）。它把「多少像素差了多少」压成一个数，方向信息全丢。",
