@@ -1,6 +1,6 @@
 # 去噪尾补齐计划（只做 ReSTIR：让自研尾在推拉下可用）
 
-> 状态：**现行**（2026-11-15 第三次收窄）。本文**不是**实验台账——读数、patch、变异都在
+> 状态：**现行**（2026-11-15 第三次收窄；2026-11-18 更新：P2a/P2b 已落地，P3 待做）。本文**不是**实验台账——读数、patch、变异都在
 > `docs/nrd_shape_plan.md` §6.1.0.x 与仓库外 `/tmp/opencode/`。本文只回答三件事：
 > 现在真正坏在哪、按什么顺序修、什么时候承认补不回来。
 >
@@ -484,3 +484,13 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
 🔴 本批的连带义务（漏了就是叠两次抵消）：`unitScale` 改 1.0 时把 `rtgi.denoise.hitdist_meter_scale`
 **一并改回 1.0**，并同步 `tests/test_scene_config.cppm` 的五枚默认值用例与
 `rgl/shaders/rtgi_nrd_shape.slang` / `rgl/base/runtime_config.cppm` / `configs/runtime.lua` 三处注释。
+
+## 15. 当前状态（2026-11-18，压缩上下文入口）
+
+- **P2a/P2b 已落地**（门 `rtgi.nrd_split_tail` 默认关；提交 `6b2fb2b1`/`d20e1150`）；**P3 待做**。
+- 用户现场 `nrd_split_tail=true`：清晰度好、模糊消失、无闪烁/斑块、**噪点略多**；与读数一致
+  （逐条对照 → `docs/denoiser_replay_plan.md` §9.2）。
+- 下一步：**P3（confidence/mvZ）**，重点是 spec 路自己的置信度/alpha（NRD 同格 0.087 vs 我们 5.7）；
+  然后四臂矩阵**从零采**（P2a 的旧门开读数作废）。
+- 债/锚：债-197（A/B 竖直面 GI）· 世界单位锚待换代 · 外部 NRD 臂只走 SSIM 档（其自身多哈希）。
+- §13 的旧刀重放清单不变，但每刀必须标注**合同档**（P1 / P1.5 / P2a / P2b / P3）。

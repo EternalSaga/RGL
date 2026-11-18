@@ -5026,3 +5026,22 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
 （五枚：默认 0.01、拒 0 与负、出厂==默认、键表 5 条）/ `GUARD: just reflect` 的输入哈希
 / `DOC:` 上面"口径洞"三条与"出厂 0.01 只在该 unitScale 下成立、归一米那批必须回 1.0"
 （两条都写不出断言：前者是工具形态，后者取决于资产元数据）与"s 的语义两种读法"这次的**推导反了**。
+
+### 6.1.0.23 P2b：逐路方差 + spec 跨帧历史（2026-11-18；门默认关；读数落 `/home/robin/program/p2b/`）
+
+- **逐路方差**：`var_路 = varO · (本路交付信号 / max(O,1e-6))²`；`g_out3` = diffuse 路、
+  `g_out4` = spec 路（`rtgi_fixed_variance_spec`，binding 17）；两路 temporal 的 `g_moments`
+  各读自己那张。没有新 push 位（两张图同生同死，复用 `splitTail`）。
+- **spec 跨帧历史**：四张 `rtgi_nrd_hist{,2,_len,_fast}_spec` + 四条帧末 commit
+  （`kRtgiNrdCommitsSpec`）；`withHistory` 形参删除，由 `histNames` 承重（同序同数/同格式/不同名
+  三条 static_assert）；同一份 temporal SPV。
+- **实机**（frame256，三臂同尺）：W 锚格（半分辨率 (201,190) 的 2×2）N0 `[5.712 2.891 2.891 1.480]`
+  / **P2b `[5.727 2.906 2.902 1.494]`** / P2a `[1242 621 621 310]` / NRD `0.087`；SP N0 0.221 /
+  **P2b 0.235** / P2a 292 / NRD 0.053。W near dcr 0.0699(N0) / **0.1069** / 0.2724(P2a) / 0.1327(NRD)；
+  火点 12/2(N0) / **12/2** / 220/15(P2a) / 0/0(NRD)；8px 印子 ρ8 **−0.008**（N0 +0.217）。
+- **锚口径更正**：P2a 任务书的「W ≲1」按 NRD 标定；P2b 到 **N0 同值**即白方块已除，NRD 的 0.087
+  差距 = spec 的 confidence/alpha（P3）。SP 0.235 已进 NRD 档。
+- **预飞行 vs 实机**：离线镜像预测 W 0.900、实机 5.727（**偏乐观 6.4×**，缺 depth/normal 拒邻）；
+  SP 预测 0.221、实机 0.235（+6%）。同类预测要么算拒邻率，要么把“邻居全可用”当**上界**报。
+- 逐位：门关 `93be0118`、出厂 `20438743`；外部臂跨构建 SSIM 0.9999967（该臂自身 5 跑多哈希）。
+  全文/接线/测试 → `docs/denoiser_replay_plan.md` §4 P2b。
