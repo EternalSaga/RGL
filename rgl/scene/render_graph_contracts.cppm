@@ -334,6 +334,18 @@ export inline constexpr std::string_view kRtgiDiffuseFullFallbackName = "rtgi_di
 export inline constexpr std::string_view kRtgiAtrous0PassName = "rtgi_atrous0";
 export inline constexpr std::string_view kRtgiAtrous1PassName = "rtgi_atrous1";
 export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
+// ── P2a 第 2 步：specular 那一路的**四条** pass（门 `rtgi.nrd_split_tail`，与上面三枚同 SPV）──
+// 🔴 **只有 state/pass 名是分开的，shader 不是**：`rtgi_atrous{0,1,2}_spec` 用的还是
+// `rtgi_atrous.comp.spv`、`rtgi_nrd_temporal_spec` 用的还是 `rtgi_nrd_temporal.comp.spv`，
+// 差别只在节点体领的那批 `_spec` 附件槽。名字必须各登记一份的理由 = `ComputeRegistry` 按
+// `pass.state` **查唯一条目**（两条图 pass 指同一个条目 = 第二条查不到、或两条共用一份 push），
+// 与上面 rtgi_atrous0/1/2「三条各自登记（不并成一条 state）」同一条判据。
+// ⚠ 这四个名字**只在门开时**在图里（门关 = 既不插 pass 也不注册节点体），所以词表里有它们、
+//   出厂档没人查（逐字同 `rtgi_nrd_*` 那六枚的处置）。
+export inline constexpr std::string_view kRtgiAtrous0SpecPassName = "rtgi_atrous0_spec";
+export inline constexpr std::string_view kRtgiAtrous1SpecPassName = "rtgi_atrous1_spec";
+export inline constexpr std::string_view kRtgiAtrous2SpecPassName = "rtgi_atrous2_spec";
+export inline constexpr std::string_view kRtgiNrdTemporalSpecPassName = "rtgi_nrd_temporal_spec";
 /**
  * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_realtime_plan.md §6 刀 7）的附件 + pass 契约
  * （单一真相源，消费方与上面三族完全同列）。
@@ -481,12 +493,26 @@ export inline constexpr std::string_view kRtgiNrdHistFastName = "rtgi_nrd_hist_f
 //   「两档附件差值恰好等于这张表」断言，见 `:decorate_rtgi_nrd` 头注释第 ② 条）。
 // 存在理由与 miss 哨兵 = `docs/nrd_shape_plan.md` §6.1.0.21。
 export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
-// ── 二阶矩的独立落点（P2a，2026-11-18）──────────────────────────────────────────────────
-// `rtgi_fixed_moments` = `restir_resolve` 的**第四条**输出：`(O² + var·weightSum², 0)`，
-// 与 `splitTail=0` 档的 `rtgi_fixed2` **逐字同一行算式**（搬走 ≠ 换口径）。
-// ⚠ **本刀（P2a 第 1 步）它还没有读者**：读矩的两处（pack 的 moments 输入、temporal 的
-//   `g_moments`）今天仍指 `rtgi_fixed2`，在第 2 步按同一个判点改指本格。第 1 步只落"矩有独立
-//   落点"这块地基（`just smoke` 门开档能跑到、图里条数与判据对得上），画面不改一个像素。
+// ── 逐样本方差的独立落点（P2a，2026-11-18 第 1 步落地、第 2 步改载荷并改名）────────────────
+// `rtgi_fixed_variance` = `restir_resolve` 的**第四条**输出：`(var·weightSum², 0)` =
+// **纯方差**（`.a` = 0），不是二阶矩。第 1 步这格叫 `rtgi_fixed_variance`、装的是
+// `O² + var·weightSum²`（与门关档的 `rtgi_fixed2` 同一行算式）；第 2 步接上读者时发现那个载荷
+// 在分通道档**根本不成立**，改载荷 + 改名的理由就是下面第 2 条。
+//
+// 1️⃣ **存在理由只有一个**：分通道档（`rtgi.nrd_split_tail`）要把 `g_out`/`g_out2` 让给两路
+//   demod radiance（diffuse / specular），而"本格有多不确定"这个量不能被顶掉——à-trous 的
+//   `var = max(0, m2 − m1²)` 三条输入边必须**同进同退**（顶掉 m2 的现场在本仓是白墙，逐像素
+//   p99 0.789→1.598，读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames`
+//   头注释）。这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」的落地。
+// 2️⃣ 🔴 **为什么载荷是方差、不是二阶矩**（第 2 步的实测推论，不是设计偏好）：à-trous 只认
+//   `var = max(0, m2 − m1²)`，而分通道档的 `m1` 是**demod** 信号（不含 albedo/F0），二阶矩若仍
+//   按**调制后**的 `O` 算，减出来的不是方差而是 `(O² − demod²)` = 调制本身那个乘子的平方 —— 金属面
+//   与暗漫反射面上它是一个巨大的正偏项，σ_l 当场失真（症状 = 该糊的地方糊、该锐的地方锐，
+//   而**没有任何一条既有判据会红**）。改成存"纯方差"之后，两条路各自在 temporal 里拼
+//   `m2 = m1² + var`（同一个 shader 的一个分支），两条路的 σ_l 拿到的就是同一份方差 ——
+//   这正是 §4 说的"共享 variance"能成立的唯一形态。
+// 3️⃣ 门关档（`splitTail=0`）这张图**根本不存在**：那条路的二阶矩仍在 `rtgi_fixed2` 里，
+//   与 `m1 = O` 同域，`var = m2 − m1²` 成立 ⟹ 出厂/自研尾出厂档逐位不变。
 //
 // 🔴 **存在理由只有一个**：分通道档（`rtgi.nrd_split_tail`）要把 `g_out`/`g_out2` 让给两路
 //   demod radiance（diffuse / specular），而矩不能被顶掉——à-trous 的 `var = max(0, m2 − m1²)`
@@ -494,12 +520,38 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 //   读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames` 头注释）。
 //   这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」那条的落地。
 // 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && !nrdExternal && nrd_split_tail`，唯一
-//   实现点 `render_graph.cppm::rtgiFixedMomentsName`）：门关档多申报一张 = 逐位锚当场红，
+//   实现点 `render_graph.cppm::rtgiFixedVarianceName`）：门关档多申报一张 = 逐位锚当场红，
 //   反向判据 = `tests/test_render_graph.cppm` 的「两档附件差值恰好等于这张表」+ 门关档点名
 //   「这张图不在」。
 // 🔴 格式 `kRtgiMomentFormat`（rgba32_sfloat）而**不是** signal 档：天空的 `L²≈1.6e5` 装不进
 //   fp16 上限 65504（第四刀把两张矩改回 rgba32f 的同一条理由 → `kRtgiNrdAccum2Name` 声明处）。
-export inline constexpr std::string_view kRtgiFixedMomentsName = "rtgi_fixed_moments";
+export inline constexpr std::string_view kRtgiFixedVarianceName = "rtgi_fixed_variance";
+// ── P2a 第 2 步（2026-11-18）：specular 那一路的**六张**同网格图 + à-trous 的两张中间图 ──────
+// 分通道档（门 `rtgi.nrd_split_tail`）把 `g_out`/`g_out2` 让给两路 demod 之后，自研尾要**跑两遍**
+// 才叫"两路都进了滤波器"：diffuse 那一路走的是既有的 `rtgi_nrd_radiance` → `rtgi_nrd_temporal` →
+// à-trous 三轮 → `rtgi_diffuse`；specular 那一路走的是下面这一族同名加 `_spec` 的图，末端
+// `rtgi_diffuse_spec` 由 `rtgi_nrd_unpack` 与 `rtgi_diffuse` 一起乘回材质。
+// 🔴 **两条链共用一份 SPV**（`rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_atrous` 各一份 shader，
+//   两路只是**接的附件不同**）：复制第二份 shader = 同一个滤波器两份数值定义，两路的差里会掺进
+//   "两份代码不同"这一项，而那正是 P2a 对撞要消掉的东西（`docs/denoiser_replay_plan.md` §4
+//   接线要点）。名字的单一来源 = `render_graph.cppm::rtgiNrdSignalNames(bool specPath)`。
+// 🔴 **这一族里四张是临时的**：`len_spec` / `fast_spec` 与两张 à-trous 中间图只服务本档的
+//   specular 那一路，出厂/门关/外部三档根本不申报（申报条件 = `!external && splitTail`，
+//   唯一实现点 `kRtgiNrdSplitTailRows`）。
+// ⚠ **本档没有 `_spec` 历史**（`hist_spec` / `hist2_spec` / …一张都没有）：specular 那一路的
+//   temporal 每次都是"无历史"形态（`push.historyValid` 恒 0），所以它只有**空间**滤波、没有时域
+//   复用。这是 P2a 明说的最简形态（先量"滤波器里没有 albedo 纹理"这一列的收益，不先把候选集/
+//   历史/换代判据拆两份）。代价与读数 → 同文件 `RtgiNrdTemporal` 构造参数 `withHistory` 那条。
+export inline constexpr std::string_view kRtgiNrdRadianceSpecName = "rtgi_nrd_radiance_spec";
+export inline constexpr std::string_view kRtgiNrdAccumSpecName = "rtgi_nrd_accum_spec";
+export inline constexpr std::string_view kRtgiNrdAccum2SpecName = "rtgi_nrd_accum2_spec";
+export inline constexpr std::string_view kRtgiNrdLenSpecName = "rtgi_nrd_len_spec";
+export inline constexpr std::string_view kRtgiNrdFastSpecName = "rtgi_nrd_fast_spec";
+export inline constexpr std::string_view kRtgiAtrousASpecName = "rtgi_atrous_a_spec";
+export inline constexpr std::string_view kRtgiAtrousBSpecName = "rtgi_atrous_b_spec";
+/// specular 那一路 à-trous 末轮的输出 = `rtgi_nrd_unpack` 的 `g_specular`（**不**再是未滤波的
+/// `rtgi_fixed2`；`rtgi_fixed2` 在本档的读者只剩 pack）。
+export inline constexpr std::string_view kRtgiDiffuseSpecName = "rtgi_diffuse_spec";
 // ── 真 NRD（`rtgi.nrd_external`）的 ABI 输入/输出六张 ─────────────────────────────────────
 // adapter 把自研 resolve 的两路出射 radiance（diffuse / specular）转成 NRD 的 ABI：
 // viewZ / normal+roughness / 两路 YCoCg radiance；external unpack 把两路 NRD 输出解回线性、

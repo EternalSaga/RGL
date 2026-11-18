@@ -257,6 +257,14 @@ struct RtgiNrdTemporalPush
     float slowHistory;   // 慢历史帧数帽 `A_s`（配置 `rtgi.denoise.slow_history`，出厂 12.0）
     float fastHistory;   // 快历史帧数帽 `A_f`（配置 `rtgi.denoise.fast_history`，出厂 6.0）
     float clipGamma;     // clamp-to-fast 的宽窄档 γ（配置 `rtgi.denoise.clip_gamma`，出厂 2.0）
+    /// P2a（门 `rtgi.nrd_split_tail`）：1 = **本档 `g_moments` 装的是纯方差**（`var·weightSum²`），
+    /// 二阶矩要在这里现拼 `m2 = m1² + var`；0 = `g_moments` 已是二阶矩（门关档的 `rtgi_fixed2`），
+    /// 本位**不参与任何算式**（那一条 `else` 与本步之前逐字同）。
+    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（图侧那条输入边与节点体
+    ///   领哪枚槽都吃它的返回值）。**读哪张图**与**怎么解释它**必须是同一个决定：只改一侧的现场是
+    ///   "图边指方差图、算式按二阶矩减"（σ_l 直接失真，而画面照动、VVL 照静默）。
+    /// 追加在**末尾**：前六格一格不许动（逐位判据，见 `test_compute_push_layout`）。
+    uint  splitTail;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_radiance;
@@ -266,7 +274,8 @@ struct RtgiNrdTemporalPush
 [[vk::binding(4, 0)]] Texture2D<float4> g_history;
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
 // ── 第三刀新增：二阶矩那一条（6/7/8 与 0/4/5 一一对应，走同一条 if）──
-[[vk::binding(6, 0)]] Texture2D<float4> g_moments;    // 本帧 rtgi_fixed2（.rgb = L²+var）
+[[vk::binding(6, 0)]] Texture2D<float4> g_moments;    // 门关 = `rtgi_fixed2`（.rgb = O²+var）；
+                                                        // 分通道档 = `rtgi_fixed_variance`（.rgb = **var**）
 [[vk::binding(7, 0)]] Texture2D<float4> g_history2;   // 上一帧的 g_out2
 [[vk::binding(8, 0)]] RWTexture2D<float4> g_out2;     // rtgi_nrd_accum2
 // ── 第六刀新增：逐像素 history length 那一条（9/10 与 4/5 走同一条 if，见文件头绑定面那节）──
@@ -352,10 +361,20 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
 
     const float3 cur = g_radiance.Load(int3(px, 0)).rgb;
-    // 二阶矩（本帧）：`.rgb` = 逐通道的 L²+var、`.a` = 0（写者 `restir_resolve` 就写 0）。
+    // 二阶矩（本帧）：门关档 `.rgb` = 逐通道的 `O²+var`、`.a` = 0（写者 `restir_resolve` 就写 0）。
     // 整条 float4 一起 lerp 而不是只 lerp `.rgb`：`.a` 两边都是 0，lerp 之后仍是 0，
     // 少写一个分量选择器就少一处可错（而 `.a` 今天无人读，见文件头「输出格式」那节）。
-    const float4 m2Cur = g_moments.Load(int3(px, 0));
+    // 🔴 P2a 分通道档这一格换成了**纯方差**（写者换图 ⟹ 载荷也换，两边同一个判点
+    //   `rtgiNrdMomentsName`），所以二阶矩在这里现拼：`m2 = m1² + var`，`m1` = 本路 radiance。
+    //   为什么必须拼而不是直接把方差当 m2 往下传：下游 à-trous 只认 `var = max(0, m2 − m1²)`
+    //   （`rtgi_atrous.comp.slang` 中心帧那三行），本 pass 的 `accum2` 是**被时域混过的二阶矩**，
+    //   两条矩混的是同一条 alpha 递推（第三刀那条红线），混完再由 à-trous 减回方差；
+    //   若这里传方差，à-trous 会把 `方差 − m1²` clamp 成 0 ⟹ σ_l 塌到 eps，画面糊成一片而无人红。
+    //   两路各拼各的（`cur` 来自本路的 radiance）⟹ **方差共享、二阶矩不共享**，正是 §4 的近似。
+    const float4 momentsSrc = g_moments.Load(int3(px, 0));
+    const float4 m2Cur = push.splitTail != 0u
+        ? float4(cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0)), 0.0)
+        : momentsSrc;
     const float viewZ = g0.x;
     // 默认形态 = 本帧原样透传（无历史 / 越界 / 判据不过，三种情况都落在这里）。
     // 🔴 两条矩的默认形态**必须同生同死**：一新一旧会让 var = m2 − m1² 混进"两条矩来自不同帧"

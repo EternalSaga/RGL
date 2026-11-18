@@ -471,10 +471,22 @@ public:
 	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiNrdTemporal` 同一条）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
+	 * @param specPath P2a 第 2 步：true = 本实例是 **specular 那一路**的那一轮（门
+	 *        `rtgi.nrd_split_tail`，只在门开时为真）。它**只换名字**：接线表从
+	 *        `kRtgiAtrousStages` 换成 `kRtgiAtrousStagesSpec`（pass/state 名与本轮输出、上一轮
+	 *        输出都是 `_spec` 那一族），`g_m1`/`g_m2`/`g_len` 从
+	 *        `render_graph.cppm::rtgiNrdSignalNames(true)` 取（与装饰器挂的那三条边同源）。
+	 *        🔴 **step / workgroup / guides（depth+normal）/ σ_l 尺度档 / copyOnly 一律不变**：
+	 *        两路共用同一份 SPV 与同一个核形状，这是"两路对撞"能归因到**信号**而不是归因到
+	 *        滤波器的前提（复制第二份 shader 或给 spec 路单开一档 step = 同一批读数里掺两件事）。
+	 *        ⚠ 两路的差异里只有一处进数值：spec 那一路的 `len` 恒 1（它的 temporal 没有历史），
+	 *        于是 σ_l 的 `1/√A` 尺度取到最大 = 那一路更敢糊。后果写在 `RtgiNrdTemporal` 的
+	 *        `withHistory` 参数注释里，不在这里重复。
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
-		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive);
+		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
+		bool specPath);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -491,8 +503,22 @@ public:
 		vk::Extent2D renderExtent) override;
 
 private:
-	/** 轮次 0/1/2（构造期参数；record 现算 step = 1 << round 进 push）。 */
+	/** 轮次 0/1/2（构造期参数；step 从接线表取，见下面那枚）。 */
 	uint32_t round = 0;
+	/**
+	 * 本轮步长（1/2/4），构造期从**选中的那张接线表**取（`rtgiAtrousStages(specPath)[round].step`）。
+	 * 🔴 不在 `record` 里现取：那张表按档分两张，`record` 手上只有 `round` 一个数；把"选哪张表"
+	 *    的判点从构造期挪到每帧 = 多一处可能选错表的地方（两路 step 不同的现场就是两路核不同）。
+	 *    编译期另有判据钉住"两表逐轮 step 相同"（`render_graph.cppm` 的
+	 *    `rtgiAtrousSpecTablesWellFormed`），所以这枚成员只是取值的搬运，不是第二份决定。
+	 */
+	uint32_t step = 1u;
+	/**
+	 * P2a 第 2 步：本实例是哪一路（true = specular）。构造期定，**不进 push**（两路共用同一份
+	 * SPV、同一次 dispatch 形态，档只体现在"领哪批槽"上）。与图侧 `rtgiAtrousPassDesc` 用的
+	 * `kRtgiAtrousStagesSpec` 同源（装配层把同一个 bool 传两边）。
+	 */
+	bool specPath = false;
 	/**
 	 * 输出 `.a` 写什么（0 = 常数 1.0；1 = 透传中心格 `g_m1.a` = 本帧 viewZ），**构造期**由
 	 * `atrousOutCarriesViewZ(round, nrdShape)` 定一次、`record` 只抄进 push。

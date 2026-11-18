@@ -141,12 +141,12 @@ struct RtgiResolveAuxSlot {
 
 /**
  * resolve 那两条「按名可选输出」的领槽 / 门关别名，一次判完（P1 的 `rtgi_hitdist`
- * 与 P2a 的 `rtgi_fixed_moments` **同一条契约的两个实例**，所以抽成一个函数）。
+ * 与 P2a 的 `rtgi_fixed_variance` **同一条契约的两个实例**，所以抽成一个函数）。
  *
  * ## 为什么这是一条缝（判据 = 契约相同，不是"两处代码长得像"）
  *
  * 两处的失效形态、判据来源、别名手法逐字同一条：
- *  ① 附件**存不存在**由一个具名函数的返回值决定（`rtgiHitDistName` / `rtgiFixedMomentsName`），
+ *  ① 附件**存不存在**由一个具名函数的返回值决定（`rtgiHitDistName` / `rtgiFixedVarianceName`），
  *     图侧那条输出边吃的是**同一个函数**的返回值。这里只把门合取换算成名字、不自己判门：
  *     两边各判一次就是本仓实测过的「图边指 A 而描述符指 B」（现场：spatial 每帧白跑、
  *     VVL 零错、交付面与"根本没有 spatial"逐位相同）。
@@ -372,13 +372,13 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	outHitDist = hitAux.active;
 	hitDistSlot = hitAux.storage;
 
-	// ── P2a 分通道档：`rtgi_fixed_moments` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
-	// 同一条契约的第二个实例（判据函数 = `rtgiFixedMomentsName`）。规格 = moment 档
+	// ── P2a 分通道档：`rtgi_fixed_variance` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
+	// 同一条契约的第二个实例（判据函数 = `rtgiFixedVarianceName`）。规格 = moment 档
 	// `ensureRtgiNrdMomentSlot`（与它顶掉的 `rtgi_fixed2` 同格式同缩放，第三个实例）。
 	// ⚠ 别名目标 = 门关档的**矩**落点，所以门判错的现场不是"少一张图"，而是同一份矩被盖两遍
 	//   （P2a 第 1 步无害）；第 2 步 `g_out2` 换成 specular 之后，同一个漏判会变成
 	//   "矩顶掉 specular"（画面当场暗一个 specular 倍 = 响亮，但仍不是防线）。
-	const auto momentsAux = ensureResolveAuxSlot(rtgiFixedMomentsName(splitTail_),
+	const auto momentsAux = ensureResolveAuxSlot(rtgiFixedVarianceName(splitTail_),
 		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiNrdMomentSlot);
 	splitTail = momentsAux.active;
 	momentsSlot = momentsAux.storage;
@@ -448,7 +448,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			// 米刻度回声 = **构造期取到的那一份活值**（每帧 push 现取，所以热载后这行不会跟着变；
 			// 生效值的权威回声在 hot_reload 那一行，两处口径 → `RtgiDenoiseLive` 声明处）。
 			outHitDist, hitDistSlot, denoise->value.hitdistMeterScale,
-			// 🔴 P2a 同一条读法：out=1 时 slot 必须是 `rtgi_fixed_moments` 自己的槽；out=0 时它是
+			// 🔴 P2a 同一条读法：out=1 时 slot 必须是 `rtgi_fixed_variance` 自己的槽；out=0 时它是
 			// `rtgi_fixed2` 的槽（别名，永不写入）—— 与上面 `fixed2 storage` 那个数字**相等**才对。
 			splitTail, momentsSlot);
 		// 🔴 第 5 刀：NEE 项的现场证据单独一行（不塞进上面那条，那条已被判据当"输入接了谁"的

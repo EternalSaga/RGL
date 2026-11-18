@@ -590,6 +590,95 @@ static_assert(std::ranges::all_of(kRtgiAtrousStages,
 	"（加轮次先登记词表，否则执行器构造期才会 throw）");
 
 /**
+ * specular 那一路的三轮 à-trous 接线表（P2a 第 2 步，门 `rtgi.nrd_split_tail`）。
+ *
+ * ## 为什么这是一张**独立的表**而不是给上面那张加一列
+ *
+ * 两路的差别**只有名字**：step / 轮数 / workgroup / SPV / guides（depth+normal）/ σ_l 的尺度档
+ * 全部共用。加一列（`outNameSpec` / `prevNameSpec` …）会让"struct 里哪一列属于哪一路"变成运行期
+ * 才看得出的事，而本仓对"两条路共用一份接线"的一贯表达 = **两张同型表 + 一个按档选表的函数**
+ * （先例 = `kRestirCommits` / `kRestirCommitsSpatial` 那一对，判据同一条：选表点只有一处）。
+ *
+ * 🔴 两路的 step **必须逐字相同**（1/2/4）：两路走的是同一个 SPV、同一个滤波核形状，step 不同
+ *    = 两条链的支撑半径不同，对撞读数里会掺进"核不一样"这一项。这条不靠注释：下面那条
+ *    `static_assert` 逐轮比两表的 step，漂了编不过。
+ * 🔴 round 0 的 `prevName` 仍是 `kRtgiFixedName` 这枚**哨兵**（不是 `_spec` 图）：装饰器
+ *    `rtgiAtrousPassDesc` 里那条「round 0 不重复声明 prev 输入边」的判据吃的就是它（同一张
+ *    附件在同一条 pass 里引用两次会被图编译拒），而节点体 `atrousInputNames` 在门开时把它换算成
+ *    "本路的 accum"。改这枚哨兵 = round 0 多一条引用未申报图的边。
+ */
+export inline constexpr std::array<RtgiAtrousStage, 3> kRtgiAtrousStagesSpec{{
+	{.passName = kRtgiAtrous0SpecPassName, .outName = kRtgiAtrousASpecName,
+		.prevName = kRtgiFixedName, .step = 1u},
+	{.passName = kRtgiAtrous1SpecPassName, .outName = kRtgiAtrousBSpecName,
+		.prevName = kRtgiAtrousASpecName, .step = 2u},
+	{.passName = kRtgiAtrous2SpecPassName, .outName = kRtgiDiffuseSpecName,
+		.prevName = kRtgiAtrousBSpecName, .step = 4u},
+}};
+static_assert(std::ranges::all_of(kRtgiAtrousStagesSpec,
+	[](const RtgiAtrousStage& s) { return isComputePassState(s.passName); }),
+	"kRtgiAtrousStagesSpec 里的每个 passName 都必须登记进词表（与上面那张表同一条护栏）");
+/** 两表的逐轮 step 相同、且**没有任何一轮的输出同名**（两路各写各的图）。仅用于编译期。 */
+constexpr bool rtgiAtrousSpecTablesWellFormed() {
+	if (kRtgiAtrousStages.size() != kRtgiAtrousStagesSpec.size())
+		return false;
+	for (size_t i = 0; i < kRtgiAtrousStages.size(); ++i) {
+		if (kRtgiAtrousStages[i].step != kRtgiAtrousStagesSpec[i].step)
+			return false;
+		if (kRtgiAtrousStages[i].outName == kRtgiAtrousStagesSpec[i].outName)
+			return false;
+	}
+	return true;
+}
+static_assert(rtgiAtrousSpecTablesWellFormed(),
+	"两路的轮数与逐轮 step 必须相同（同一个 SPV、同一个核形状；step 不同 = 对撞读数里掺进核之差），"
+	"且同一轮的两路输出不许同名（同名 = specular 那一路把 diffuse 的中间结果盖掉）");
+
+/**
+ * **一条 signal 路**用到的六张图的名字（P2a 第 2 步：diffuse 路 / specular 路各一份）。
+ *
+ * ## 为什么这是一条缝（判据 = "一个决定、六个消费点"）
+ *
+ * 「这一路读哪张写哪张」被两侧各吃三次：装饰器挂边（pack 的输出边、temporal 的三入三出、
+ * à-trous 的 m1/m2/len）、节点体领槽（同名各领一次）。两路各写一份 = 六处 × 两路 × 两侧 =
+ * 二十四处可以互相判得不一样，而这类"图边指 A 而描述符指 B"在本仓是**实测过的静默错**
+ * （画面向、compile 过、VVL 静默）。收成一枚 struct 之后，档 → 名字只有一次映射，
+ * 两侧吃的是**同一个返回值**。
+ *
+ * 🔴 `specPath` 的入参**不是**配置位，而是"这一路是谁"：它由装配层折好的 `splitTailArm` 决定
+ *    specular 那一路**存不存在**（`rtgiNrdSplitTailNames` 那一侧），本函数不知道也不该知道门。
+ * ⚠ `filtered` 这一枚在两条路上不对称是**刻意**的：diffuse 路的 `filtered` = `rtgi_diffuse`
+ *    之后**还**要过 `rtgi_nrd_unpack` 的出口（并在那里与 specular 合成），specular 路的
+ *    `filtered` = `rtgi_diffuse_spec` **就是** unpack 的 `g_specular` 输入，没有下一站。
+ */
+export struct RtgiNrdSignalNames {
+	std::string_view radiance;  ///< pack 的本路输出（temporal 的 `g_radiance`）
+	std::string_view accum;     ///< temporal 的本路一阶矩（à-trous 的 `g_m1`）
+	std::string_view accum2;    ///< temporal 的本路二阶矩（à-trous 的 `g_m2`）
+	std::string_view len;       ///< temporal 的本路帧数（à-trous 的 `g_len`）
+	std::string_view fast;      ///< temporal 的本路快历史（今天只有下一帧的自己读）
+	std::string_view filtered;  ///< 本路 à-trous 末轮的输出
+};
+
+/** 上面那条映射的**唯一实现点**（纯映射、constexpr、不发任何调用）。 */
+export constexpr RtgiNrdSignalNames rtgiNrdSignalNames(bool specPath) {
+	if (!specPath)
+		return {kRtgiNrdRadianceName, kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName,
+			kRtgiNrdFastName, kRtgiDiffuseName};
+	return {kRtgiNrdRadianceSpecName, kRtgiNrdAccumSpecName, kRtgiNrdAccum2SpecName,
+		kRtgiNrdLenSpecName, kRtgiNrdFastSpecName, kRtgiDiffuseSpecName};
+}
+
+/**
+ * 一条 signal 路的**接线表**按档选表（装饰器 / 节点体 / 装配层三处共用，判据同 `kRestirCommits`）。
+ * @param specPath true = specular 那一路（只有分通道档存在；门关档装配层根本不会问它）
+ */
+export constexpr auto rtgiAtrousStages(bool specPath) -> std::span<const RtgiAtrousStage> {
+	return specPath ? std::span<const RtgiAtrousStage>{kRtgiAtrousStagesSpec}
+	                : std::span<const RtgiAtrousStage>{kRtgiAtrousStages};
+}
+
+/**
  * NRD 自研尾的**递归历史**住在哪一轮（表下标）：第 `kRtgiNrdRecursionRound` 轮 à-trous 的输出
  * 除了喂下一轮，**还**是帧末 `rtgi_nrd_commit` 的源 = 下一帧 temporal 的颜色历史
  * （`docs/denoiser_mechanism_spec.md` §2，SVGF 的递归历史）。
@@ -699,7 +788,7 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
 }
 
 /**
- * 二阶矩附件 `rtgi_fixed_moments` 的**存在判据**（P2a：分通道档下矩不被 specular 顶掉）。
+ * 二阶矩附件 `rtgi_fixed_variance` 的**存在判据**（P2a：分通道档下矩不被 specular 顶掉）。
  *
  * 🔴 形状逐字同上面 `rtgiHitDistName`（同一类静默错只有一个来源才堵得住）：入参是**已经折好**
  * 的合取「自研尾的分通道档」= `restir && nrdShape && !nrdExternal && nrd_split_tail`。图侧折**一**
@@ -715,10 +804,30 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
  * 与 `rtgiAtrousLenName(bool nrdShape)` / `rtgiHitDistName(bool nrdTail)` 同形（参数名 = 那条
  * 合取的名字，不是配置键的名字）。
  */
-export constexpr auto rtgiFixedMomentsName(bool splitTail) -> std::string_view {
+
+export constexpr auto rtgiFixedVarianceName(bool splitTail) -> std::string_view {
 	if (!splitTail)
 		return {};
-	return kRtgiFixedMomentsName;
+	return kRtgiFixedVarianceName;
+}
+
+/**
+ * temporal 的 `g_moments` 输入**读哪张图**（P2a 第 2 步）——一个决定，两半共用。
+ *
+ * 🔴 门关档 = `rtgi_fixed2`（本帧的二阶矩 `O² + var·weightSum²`，与 `m1 = O` 同域）；
+ *   分通道档 = `rtgi_fixed_variance`（**纯方差**，因为那一档的 `m1` 换成了 demod 信号，
+ *   `var = max(0, m2 − m1²)` 只能在消费侧现拼 `m2 = m1² + var`）。两侧各自的现场：
+ *   - 图侧：本函数的返回值就是那条输入边的附件名（`rtgiNrdTemporalPassDesc`）；
+ *   - 节点体：同一个返回值决定领哪枚采样槽；
+ *   - shader：`push.splitTail` 决定"按方差拼"还是"直接当 m2"。
+ *   三者不同源 = 本仓那条"图边指 A 而描述符指 B"的静默错，而且这次连数值口径都一起错
+ *   （把方差当二阶矩减 = σ_l 塌成 eps，画面糊成一片而一条断言都不红）。
+ * ⚠ 与上面 `rtgiFixedVarianceName` 的区别只在"空串时给谁"：那张附件**不存在**的档，
+ *   这条输入边仍然要在（temporal 恒读一张矩源），所以这里回落到 `rtgi_fixed2`。
+ */
+export constexpr std::string_view rtgiNrdMomentsName(bool splitTail) {
+	const auto varianceName = rtgiFixedVarianceName(splitTail);
+	return varianceName.empty() ? kRtgiFixed2Name : varianceName;
 }
 
 /**
@@ -1542,7 +1651,7 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**，2026-11-18）。
  *        只在 `restir && nrdShape && !nrdExternal` 时被读（真 NRD 尾自己做分解与重建，与本档
  *        互斥；两枚同时 true = 装配前置拒启动）。它为真时决定两件事，两件同进同退：
- *        ① 附件 `rtgi_fixed_moments` 申报与否（判点 = `rtgiFixedMomentsName`，唯一实现点）；
+ *        ① 附件 `rtgi_fixed_variance` 申报与否（判点 = `rtgiFixedVarianceName`，唯一实现点）；
  *        ② `restir_resolve` 的**第三条**输出边（同一次 dispatch 写，不另开 pass）。
  *        ⚠ 本刀（P2a 第 1 步）**没有任何 pass 读它**：`g_out`/`g_out2` 的通道语义仍是旧的，
  *        门开档画面与门关逐位相同（这条是第 1 步的验收，不是遗漏）。
@@ -2065,7 +2174,7 @@ export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  *  ① `rtgi_nrd_accum2`（temporal 的第二条输出，storageImage=true）；
  *  ② à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_nrd_accum2`）——两档同格式
  *    正是本刀把 accum2 从 rgba16f 改回 rgba32f 的**推论**，节点体因此只需按名领一次槽。
- *  ③ `rtgi_fixed_moments`（P2a 分通道档里 resolve 的第四条输出，同格式同缩放）——它顶掉的
+ *  ③ `rtgi_fixed_variance`（P2a 分通道档里 resolve 的第四条输出，同格式同缩放）——它顶掉的
  *    正是 ② 门关档那张 `rtgi_fixed2`，所以复用同一个规格是**构造性**的而不是顺手。
  * @param rtCache      RT 缓存（ensure / heapSlot / storageSlot）
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）

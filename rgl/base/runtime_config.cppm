@@ -1427,7 +1427,7 @@ export struct RuntimeConfig {
 	 * 自研尾的**分通道档**门（configs/runtime.lua `rtgi.nrd_split_tail`，默认 **false** = 门关）。
 	 *
 	 * 开 = `restir_resolve` 把 `g_out`/`g_out2` 让给两路 **demod radiance**（`diffuseDemod` =
-	 * `Λ·L`，不含 albedo；`specularDemod` = `S/F0`），二阶矩搬到第三张附件 `rtgi_fixed_moments`；
+	 * `Λ·L`，不含 albedo；`specularDemod` = `S/F0`），二阶矩搬到第三张附件 `rtgi_fixed_variance`；
 	 * 去噪尾的两路各自滤波，
 	 * `rtgi_nrd_unpack` 出口按块左上材质**重建出射**（`docs/denoiser_replay_plan.md` §4 P2a）。
 	 * 收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列）。
@@ -1436,7 +1436,7 @@ export struct RuntimeConfig {
 	 *   自己完成分解与重建，两条共用 `rtgi_fixed2` 的语义）。判点 = `main_graph.cppm` 的
 	 *   `requireNrdSplitTailRelations`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
-	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedMomentsName`）。
+	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
 	 * ⚠ **P2a 第 1 步（本刀）的实际射程**：只落"矩有独立落点"——附件 + resolve 的第三条输出边 +
 	 *   `g_out3` 写点。两路 demod 的接线与 unpack 重建在第 2 步，所以**本刀门开档画面与门关
 	 *   逐位相同**（多一张无人读的附件）。这条不是遗漏，是这一刀的验收项。

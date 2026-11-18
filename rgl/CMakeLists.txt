@@ -303,7 +303,10 @@ rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal
 # shape 是零绑定纯函数层 ⟹ 加这条 DEP **不**给 temporal 添描述符（绑定面那 11 条不变，
 # `test_compute_bindings` 盯着）。
 rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape rtgi_signal_grid)
-rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV)
+# P2a 第 2 步：unpack 的重建式要**块左上**材质 ⟹ 需要 `rtgiSignalFullPix`（倍数唯一主人 =
+# rtgi_signal_grid.slang，与 external_unpack 同一个 import；漏登 DEP 的后果是改那个文件不触发
+# 本 SPV 重编译 = 反射/SPV 与源码不同代，判据 = check_shader_deps.py 的 DEP 闭包对账）。
+rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
 # 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：自研 pack 的四张 → NRD 的 viewZ / R10G10B10A2
 # normal+roughness / YCoCg radiance。DEP = scene（worldFromDepth + viewForward）与
 # rtgi_nrd_shape（编码公式唯一来源，不在两个 shader 里各写一份）。

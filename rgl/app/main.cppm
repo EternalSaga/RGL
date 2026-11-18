@@ -1193,7 +1193,7 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
 	 *                 门开时注册 adapter / external / external_unpack 三条，替代自研 temporal /
 	 *                 unpack（à-trous 三轮整段不注册）。蕴含 nrd_shape + restir（图侧判点）。
 	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
-	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_moments`
+	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
 	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
 	 *                 蕴含 `restir && nrd_shape`、与 `nrd_external` 互斥，判点在 `main_graph.cppm`
 	 *                 的 `requireNrdSplitTailRelations`（跑在本函数之前），本函数不重复判。

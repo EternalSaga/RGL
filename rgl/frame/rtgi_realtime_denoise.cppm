@@ -113,14 +113,32 @@ struct AtrousInputNames {
 	std::string_view len;   ///< `g_len`（σ_l 的逐像素历史长度）；**空 = 本档不吃这张图**（门关）
 };
 
-/** 上面三条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。 */
-constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape) {
+/** 上面三条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。
+ *  🔴 P2a 第 2 步多出来的末位 `specPath`（门 `rtgi.nrd_split_tail`）**只在门开时被读**：门关档
+ *  根本没有 specular 那一路，第一道 `if (!nrdShape)` 就把它挡住了 ⟹ 出厂/legacy 三个字节不变。
+ *  它把三枚名字换成 `render_graph.cppm::rtgiNrdSignalNames(true)` 那一族 `_spec` 图，其余口径
+ *  **逐字同一条**：round 0 的 prev 哨兵换算、两枚矩同进同退、`len` 的存在性都不另开分叉。
+ *  两路走同一个 SPV，这里任何"顺手给 spec 路加一条特殊判据"都会让两路的差里掺进滤波器之差，
+ *  对撞就失去意义（§4 接线要点）。取值与图侧 `rtgiAtrousPassDesc(stage, depth, m1, m2, len)`
+ *  那三条参数**同源**：装配层把同一个 bool 传两边，先例 = 下面 `rtgiAtrousLenName` 那条
+ *  「一个事实、两个消费点」。 */
+constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape,
+	bool specPath) {
 	if (!nrdShape)
 		return {kRtgiFixedName, kRtgiFixed2Name, stagePrevName, {}};
-	return {kRtgiNrdAccumName, kRtgiNrdAccum2Name,
-		stagePrevName == kRtgiFixedName ? kRtgiNrdAccumName : stagePrevName,
-		rtgiAtrousLenName(nrdShape)};
+	const auto names = rtgiNrdSignalNames(specPath);
+	return {names.accum, names.accum2,
+		stagePrevName == kRtgiFixedName ? names.accum : stagePrevName,
+		names.len};
 }
+
+// 🔴 两条"len 读哪张"的决定点必须同值：`rtgiAtrousLenName`（图侧发不发边 + 节点体关不关别名，
+//   有源树锚钉着它那句 `return kRtgiNrdLenName;`）与上面本函数吃的 `rtgiNrdSignalNames(false).len`。
+//   两处**没有**谁调用谁，所以这条一致性只能靠编译期比：漂了的现场 = 图侧按 A 发边而描述符按 B
+//   领槽（本仓那条"图边指 A 而描述符指 B"），而那两条锚各自都还是绿的。
+static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames(false).len
+	&& rtgiAtrousLenName(false).empty(),
+	"rtgiAtrousLenName 与 rtgiNrdSignalNames(false).len 不同值（门关那侧必须仍是空串）");
 
 /**
  * 本轮输出的 `.a` 要不要**透传中心格 `g_m1.a`（= 本帧 viewZ）**而不是写常数 1.0 ——
@@ -267,7 +285,7 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
 	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape,
-	std::shared_ptr<RtgiDenoiseLive> denoiseLive) {
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool specPath) {
 	// 🔴 **活值载体不许为空**（逐字同 `RtgiNrdTemporal` 那条）：本类每帧 `record()` 要解引用它填
 	// push 的 `sigmaLumaK`，空指针的现场 = 第一帧录制期崩，离真错误（装配层没把 ctx 那份传下来）
 	// 隔了一整段启动。判点放在门关早退**之前**：空载体与图门无关，门关档也不该带着它继续跑；
@@ -279,13 +297,15 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
 	if (!enabled)
 		return;
-	// 接线表 = `render_graph.cppm` 的 `kRtgiAtrousStages`（**唯一真相源**，装饰器 / 本节 /
-	// 装配层三处消费同一份）。越界 = 装配层与表不同步，硬失败并点名。
+	// 接线表 = `render_graph.cppm` 的 `kRtgiAtrousStages` / `kRtgiAtrousStagesSpec`（**唯一真相源**，
+	// 装饰器 / 本节 / 装配层三处消费同一份；按档选表只在这里做一次，`rtgiAtrousStages(specPath)`）。
+	// 越界 = 装配层与表不同步，硬失败并点名。
 	if (round >= kRtgiAtrousStages.size())
 		refuseRtgiRealtime(fmt::format(
 			"à-trous round={} 越界（接线表只有 {} 轮，加轮次改 kRtgiAtrousStages + 词表 + 装配层的表循环即可）",
 			round, kRtgiAtrousStages.size()));
 	this->round = round;
+	this->specPath = specPath;
 	// 输出的 `.a` 写常数 1.0 还是透传 viewZ —— 构造期定一次（决定点与理由 = 上面那枚 constexpr）。
 	// 与本类其余决定一样**不发任何 Vulkan 调用**，所以「门关 = 零设备调用」那条判据不受影响。
 	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
@@ -303,7 +323,8 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	this->denoise = std::move(denoiseLive);
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	const RtgiAtrousStage& stage = kRtgiAtrousStages[round];
+	const RtgiAtrousStage& stage = rtgiAtrousStages(specPath)[round];
+	this->step = stage.step;
 
 	// ── 输入：一阶矩 / 二阶矩 / 上一轮 / 历史长度（四枚**一个决定**，见 `ensureAtrousInputSlots`）──
 	// 🔴 绑错的形态是**内容**差一项：门开却读了 fixed ⟹ 整条 NRD 尾白跑，画面与门关逐位相同、
@@ -314,7 +335,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 与图侧 `rtgiAtrousPassDesc` 挂的那三条输入边**同源**（装配层把同一个 bool 传两边，
 	//   不在这里读配置第二次）。
 	// 三枚输入：先做**决定**（读哪三张图），再**领槽**。两个函数拆开的理由见各自注释。
-	const auto names = atrousInputNames(stage.prevName, nrdShape);
+	const auto names = atrousInputNames(stage.prevName, nrdShape, specPath);
 	const auto inputs = ensureAtrousInputSlots(rtCache, renderExtent, names);
 	const uint32_t m1Slot = inputs.sampled[0];
 	const uint32_t m2Slot = inputs.sampled[1];
@@ -347,7 +368,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 
 	if (auto* logger = RLLogger::getInstance())
-		logger->info("rtgi: realtime atrous{} half-res {}x{} / workgroup 8x8 / step {}"
+		logger->info("rtgi: realtime atrous{} pass={} half-res {}x{} / workgroup 8x8 / step {}"
 			"（m1 {} / m2 {} / prev {}{} → out {} storage slot {}；方差引导边缘停止；"
 			"本 pass 自身不读历史，但门开档第 0 轮的**输出**跨帧：outAlphaViewZ={} ⟹ 0 = `.a` 写"
 			"常数 1.0（legacy 尾/第 1/2 轮），1 = 透传 viewZ（该输出 = 帧末 rtgi_nrd_commit 的源 = "
@@ -358,7 +379,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"σ_l 亮度系数 K={}（配置 `rtgi.denoise.sigma_luma` 的**生效值**回声：四枚里只有这一枚"
 			"门关也进交付图，扫档时先核这一格，它与请求的档不一致 = 键没落到 push。⚠ 本行只打一次"
 			"= 回声的是**起跑那一刻**的档；热载换档后的生效值看 `hot_reload: runtime.lua` 那一行）",
-			round, halfExtent.width, halfExtent.height, stage.step,
+			round, stage.passName, halfExtent.width, halfExtent.height, stage.step,
 			names.m1, names.m2, names.prev,
 			names.len.empty() ? fmt::format(" / g_len 别名 g_m1（{}，门关不读）", names.m1)
 			                  : fmt::format(" / len {}", names.len),
@@ -378,7 +399,9 @@ void RtgiAtrous::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/
 		.fullW = fullExtent.width,
 		.fullH = fullExtent.height,
 		// step 来自接线表（单一真相源；三轮共用一份 SPV 的全部差别就是这个数 + 接哪两张图）。
-		.step = kRtgiAtrousStages[round].step,
+		// 🔴 取**构造期存下来的那枚**，不在这里再按 round 查一次表：表按档有两张，而 `record`
+		//    手上只有 `round`——在这里重查 = 把"选哪张表"的判点复制成第二处（可能选错表）。
+		.step = step,
 		// 输出的 `.a` 写什么（构造期已定，见 `outAlphaViewZ` 成员）：门开档第 0 轮透传 viewZ，
 		// 因为那一轮的输出 = 下一帧 temporal 的颜色历史（递归，机制规格 §2）；其余恒 0 = 常数 1.0。
 		.outAlphaViewZ = outAlphaViewZ,

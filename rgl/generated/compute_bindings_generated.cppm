@@ -461,8 +461,8 @@ namespace RGL {
 		{"g_out", 4, true, true},
 	}};
 
-	// rtgi_nrd_pack.comp.slang（18 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 18> kComputeBindings_rtgi_nrd_pack_comp_slang{{
+	// rtgi_nrd_pack.comp.slang（20 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_nrd_pack_comp_slang{{
 		{"g_fixed", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_normal", 2, false, true},
@@ -473,6 +473,8 @@ namespace RGL {
 		{"g_outGuides1", 7, true, true},
 		{"g_outMotion", 8, true, true},
 		{"g_hitdist", 9, false, true},
+		{"g_specular", 10, false, true},
+		{"g_outRadianceSpec", 11, true, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -500,10 +502,13 @@ namespace RGL {
 		{"g_outFast", 12, true, true},
 	}};
 
-	// rtgi_nrd_unpack.comp.slang（2 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_rtgi_nrd_unpack_comp_slang{{
+	// rtgi_nrd_unpack.comp.slang（5 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 5> kComputeBindings_rtgi_nrd_unpack_comp_slang{{
 		{"g_diffuse", 0, false, true},
 		{"g_out", 1, true, true},
+		{"g_specular", 2, false, true},
+		{"g_albedo", 3, false, true},
+		{"g_metalrough", 4, false, true},
 	}};
 
 	// rtgi_probe.comp.slang（3 个 descriptor-table-slot 参数）

@@ -4462,7 +4462,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// 源文本判据：同样是"没有设备就没有机器判据"的东西退而求其次钉源树）。
 	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
 	// 取 `atrousInputNames` 的函数体（大括号配对；只准管代码，注释已在上面剥掉）。
-	const size_t fn = dn.find("atrousInputNames(std::string_view stagePrevName, bool nrdShape)");
+	const size_t fn = dn.find("atrousInputNames(std::string_view stagePrevName, bool nrdShape,");
 	REQUIRE(fn != std::string::npos);
 	const size_t body = dn.find('{', fn);
 	REQUIRE(body != std::string::npos);
@@ -4476,12 +4476,40 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	}
 	const std::string fnBody = dn.substr(body, end - body + 1);
 	// 门开分支必须把 m2 指到 temporal 的**二阶矩输出**（本刀的全部意义）。
-	CHECK(fnBody.find("kRtgiNrdAccum2Name") != std::string::npos);
+	// 🔴 P2a 第 2 步起这枚名字**不再写死在这里**：两路（diffuse / specular）共用这一份映射，
+	//   名字全部来自 `render_graph.cppm::rtgiNrdSignalNames(specPath)`（图侧挂边吃的是同一个
+	//   返回值）。所以本条从"找那枚常量"改成"找那次换算 + 那份映射表本身"（表在下面 ⑤‴ 钉）。
+	CHECK(fnBody.find("rtgiNrdSignalNames(specPath)") != std::string::npos);
+	CHECK(fnBody.find("names.accum2") != std::string::npos);
 	// 🔴 反向半边：门关那一档**必须**仍是 `rtgi_fixed2`（旧尾逐字不变的前提）。少了这一条，
 	// "两档都指 accum2"也能过正向断言，而那是门关路径上的悬空引用（附件根本没申报）。
 	CHECK(fnBody.find("kRtgiFixed2Name") != std::string::npos);
 	// 两条矩必须来自**同一个** nrdShape 决定（拆成两个 if = 可以判得不一样，正是本刀修的病）。
 	CHECK(fnBody.find("nrdShape") != std::string::npos);
+
+	// ⑤‴ 🔴 那份「哪一路读哪张」的映射表本身（P2a 第 2 步新增的唯一真相源）。
+	// 它一旦漂（例如 false 与 true 两支都回 accum2），两路就会**写同一张 accum2**：specular 那
+	// 一路把 diffuse 的矩盖掉，画面上是"漫反射忽明忽暗"，而两路各自的 pass 都还在、VVL 不响。
+	// 所以这里把六枚名字按档逐个钉（两路同名 = 立刻红）。
+	const std::string sigGraph = stripComments(readRepoFile("rgl/render_graph.cppm"));
+	CHECK_MESSAGE(!sigGraph.empty(), "读不到 render_graph.cppm（判据会在空串上恒真）");
+	const std::string sigFn = functionBody(sigGraph,
+		"RtgiNrdSignalNames rtgiNrdSignalNames(bool specPath)");
+	REQUIRE_MESSAGE(!sigFn.empty(), "切不到 rtgiNrdSignalNames 的函数体");
+	// 🔴 注意本处比的是**标识符文本**（`kRtgiNrdAccumName` 那 17 个字符），不是常量的**值**
+	//   （"rtgi_nrd_accum"）—— 被读的是 C++ 源，函数体里出现的是名字。写错这一格的形式 = 断言
+	//   永远红（第一次跑就抓到了，所以这条留在这里当地雷说明）。
+	for (const auto* name : {"kRtgiNrdRadianceName", "kRtgiNrdAccumName", "kRtgiNrdAccum2Name",
+	         "kRtgiNrdLenName", "kRtgiNrdFastName", "kRtgiDiffuseName"})
+		CHECK_MESSAGE(sigFn.find(name) != std::string::npos,
+			"diffuse 那一支不再指这枚契约常量：" << name);
+	for (const auto* name : {"kRtgiNrdRadianceSpecName", "kRtgiNrdAccumSpecName",
+	         "kRtgiNrdAccum2SpecName", "kRtgiNrdLenSpecName", "kRtgiNrdFastSpecName",
+	         "kRtgiDiffuseSpecName"})
+		CHECK_MESSAGE(sigFn.find(name) != std::string::npos,
+			"specular 那一支不再指这枚 `_spec` 常量：" << name);
+	CHECK_MESSAGE(fnBody.find("rtgiNrdSignalNames(specPath)") != std::string::npos,
+		"à-trous 的三枚输入名不再吃 specPath（两路会读到同一条链的图）");
 
 	// ⑤″ 🔴 **(名字 → 格式) 的配对必须在图侧与节点体侧逐行一致**（第四刀）。
 	// 本条防的失效形态**没有任何别的判据**：`RenderTargetCache::ensure` 对同名附件的格式失配是
@@ -4528,7 +4556,9 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 			<< bodyFmt << "（格式失配 = 每帧重建 + 换代判据恒失效 + 时域累积静默关闭）");
 	}
 	// accum2 的存储槽：格式藏在**函数名**里（moment 档的 ensure），不在常量里，所以单独钉。
-	CHECK(nrdImpl.find("ensureRtgiNrdMomentSlot(rtCache, renderExtent, kRtgiNrdAccum2Name)")
+	// 🔴 P2a 第 2 步起这张表按 `names` 领槽（两路各一张同格式的图），所以钉的是"moment 档的
+	// ensure + 那份名字的 accessor"成对出现，而不是某枚具体常量（常量那部分交给上面的 ⑤‴）。
+	CHECK(nrdImpl.find("ensureRtgiNrdMomentSlot(rtCache, renderExtent, names.accum2)")
 		!= std::string::npos);
 	// 🔴 而图侧那一行必须**真的**是 moment 档。少了这条，上面那条就只钉了"节点体用 moment"，
 	//    图侧若写成 signal 依然没人响——两侧必须各钉一次，等式才成立。
@@ -5095,7 +5125,7 @@ TEST_CASE("降噪尾五枚热载接线源树契约：一份活值 / 节点体只
 // （把 `cameraOk` 删掉），真值表对它**全绿**。算子本身另用 `countAll("&&") == 2` 钉住：否则
 // `&& cameraOk` 写成 `|| cameraOk` 时"三个操作数都在"照样全绿，而后者是"任一成立就丢历史"——
 // 静止长跑里每帧都可能作废，是反方向的同一个病。
-TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳切三条缺一即红") {
+TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳切 / 按路四条缺一即红") {
 	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
 	CHECK_MESSAGE(impl.find("void RtgiNrdTemporal::record(") != std::string::npos,
 		"读不到 rtgi_nrd_impl.cppm 的 RtgiNrdTemporal::record（判据会在空串上恒真）");
@@ -5104,7 +5134,7 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 	const std::string body = functionBody(impl, "void RtgiNrdTemporal::record(");
 	REQUIRE_MESSAGE(!body.empty(), "切不到 RtgiNrdTemporal::record 的函数体");
 
-	// ① 组合那一行：三个操作数**必须同时在**，而且必须是**两个 `&&`**。
+	// ① 组合那一行：四个操作数**必须同时在**，而且必须是**三枚 `&&`**。
 	const std::string combo = lineWithToken(body, ".historyValid =");
 	REQUIRE_MESSAGE(!combo.empty(), "record 里找不到 `.historyValid =` 那一行");
 	CHECK_MESSAGE(combo.find("frameIndex") != std::string::npos,
@@ -5113,8 +5143,13 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		"generation 换代那半条没了（resize 后把未定义内容当历史）：" << combo);
 	CHECK_MESSAGE(combo.find("cameraOk") != std::string::npos,
 		"相机跳切那半条没了 = 本刀修的病（跳切帧把另一个视图当历史混进 EMA）：" << combo);
+	// 🔴 第四枚（P2a 第 2 步）= **这一路**到底有没有历史（specular 那一路今天没有 `_spec` 历史
+	//   附件，四张历史描述符是 diffuse 路那四张的借用）。它不在的现场最坏：specular 把 diffuse
+	//   的时域累积当自己的上一帧混进来 = specular 拖影，而换代与相机两位照报"正常"。
+	CHECK_MESSAGE(combo.find("withHistory") != std::string::npos,
+		"按路的那半条没了 = specular 那一路会去读 diffuse 的历史：" << combo);
 	// 算子也钉（见上面文件头那条变异红线：`&&` → `||` 时"操作数都在"会全绿）。
-	CHECK_MESSAGE(countAll(combo, "&&") == 2, "组合不再是两枚 `&&`：" << combo);
+	CHECK_MESSAGE(countAll(combo, "&&") == 3, "组合不再是三枚 `&&`：" << combo);
 	const bool noOr = combo.find("||") == std::string::npos;
 	CHECK_MESSAGE(noOr, "组合里出现了 `||`（那是「任一作废就丢历史」，反方向的同一个病）：" << combo);
 	// 反向半边：两操作数的旧式（`histSameImage` 紧跟闭括号）不许回来。只判"含 cameraOk"的话，
@@ -6564,13 +6599,14 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"pack 的读边不再是唯一一条（挂两次 = 同一条 pass 引用同一附件两次）");
 }
 
-// ── P2a（2026-11-18 自研尾分通道档，第 1 步「矩搬家」）的源树契约 ─────────────────────────
-// 🔴 本条判的是**接线**，不是效果（第 1 步没有任何 pass 读那张图，画面逐位不变是设备级读数）。
+// ── P2a（2026-11-18 自研尾分通道档）的源树契约：第 1 步「矩搬家」+ 第 2 步「换载荷 + 接读者」──
+// 🔴 本条判的是**接线与口径**，不是效果（效果 = 设备级读数：门开档的 mean_luma 与材质边缘，
+// 见 `docs/denoiser_replay_plan.md` §4 验收那节）。
 // 为什么无设备就必须有这条文本锚：这一刀的形态与 P1 的 hitdist **完全同型**，而那条形态的
 // 三种静默错法在 just test 里全都量不出来（写点漏一道门 = 别名槽被无条件写；两侧各判一次门 =
 // 图边指 A 而描述符指 B；把矩的算式"顺手重写一遍"= 两档之间混进一个没登记的方差定义差）。
 // 判据形状逐字照上面那条 hitDist 源树契约，不另立第二套。
-TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内 / 算式与 g_out2 同一行 /"
+TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内 / 三档通道语义各只有一行 /"
 	" 两侧同一个决定点 / 附件只进自研尾那张表") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
@@ -6593,11 +6629,15 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 		"resolve 不再声明 binding 16 的 g_out3（分通道档的矩没有落点了）");
 
 	// ② 三处写点**全部**在 `if (push.splitTail != 0u)` 之内（写点 3 / 门 3，两头都数）。
+	// ⚠ 第 2 步起**门**的总数是 4 而不是 3：多出来的那一处是 `g_out2` 那条 `else if (push.splitTail
+	//   != 0u)`（分通道档把 fixed2 让给 specularDemod），它**不是**包写点的门。所以这里把两个数
+	//   分开数：按子串数到的门 = 4，而**配对成功**的（写点落在自己那道门的花括号里）必须仍是 3。
+	//   少数的形态各有含义：门掉到 3 = 有人把 g_out2 那条 else-if 改成无条件（门关档的矩被 specular
+	//   顶掉）；配对掉到 <3 = 有一处 g_out3 写点跑到门外（门关档把方差盖进 fixed2 那张图）。
 	const int writes = countAll(resolve, "g_out3[px] =");
 	const int gates = countAll(resolve, "if (push.splitTail != 0u)");
 	CHECK_MESSAGE(writes == 3, "resolve 的矩写点不再是 3 处（天空 / 空 reservoir / 正常出口）：" << writes);
-	CHECK_MESSAGE(gates == 3, "包住写点的门不再是 3 道（有一处无条件写入 = 门关档把矩盖进 fixed2）："
-		<< gates);
+	CHECK_MESSAGE(gates == 4, "包写点的门 + `g_out2` 的档位分岔不再是 4 道：" << gates);
 	{
 		size_t from = 0, paired = 0;
 		while (true) {
@@ -6613,20 +6653,43 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 			<< paired);
 	}
 
-	// ③ 🔴 搬走 ≠ 换口径：`g_out3` 写的必须是 `g_out2` 门关那一支的**同一行算式**（两处）。
-	// 只写 `O·O` 会让 à-trous 解出 var=0（第一版那个病），只写 var 会让它解出负数（同一个病），
-	// 而自己"顺手重写一遍"（比如漏掉 varScale）在画面上只是"降噪弱了一点"，没有别的判据抓得到。
-	CHECK_MESSAGE(countAll(resolve, "float4(O * O + var * varScale, 0.0)") == 2,
-		"矩的算式不再是**唯一**一行的两份拷贝（g_out2 门关支 + g_out3）：搬走时改了算式 = 两档之间"
-		"混进一个没登记过的方差定义：" << countAll(resolve, "float4(O * O + var * varScale, 0.0)"));
+	// ③ 🔴 三档的通道语义各只有一行算式，且**两档的矩口径不许互相抄**（第 2 步改的就是这件事）。
+	// 门关档：`g_out2` = 二阶矩 `O·O + var·varScale`（与第 1 步之前**逐字同一行**，出厂/自研尾出厂
+	//   档逐位不变的落点）⟹ 全文件只准出现 **1 次**（第 1 步时是 2 次：门关支 + g_out3 抄一份。
+	//   第 2 步接上读者后发现那份拷贝在分通道档**根本不成立**：那一档的 m1 是 demod，按调制后的 O
+	//   算二阶矩，à-trous 减出来的是 albedo/F0 那个乘子自己的平方）。
+	// 分通道档：`g_out2` = `specularDemod`、`g_out3` = **纯方差** `var·varScale`（三格同一个标量，
+	//   因为 à-trous 那侧 `dot(var, lumaCoef)` 的权值和为 1，少填一格 = 那个通道的 σ_l 少一项）；
+	//   二阶矩在**消费者**（`rtgi_nrd_temporal`）里按本路 radiance 现拼 `m2 = m1² + var`。
+	//   这四行各自只出现 1 次 = "没有第二份方差定义"的机器判据。
+	CHECK_MESSAGE(countAll(resolve, "float4(O * O + var * varScale, 0.0)") == 1,
+		"门关档的二阶矩算式不再是**唯一**一行（多一处 = 有人把旧口径抄回分通道档；少一处 = 门关档"
+		"的矩被换掉，出厂逐位锚红）：" << countAll(resolve, "float4(O * O + var * varScale, 0.0)"));
+	CHECK_MESSAGE(countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);") == 1,
+		"分通道档的 `g_out2` 写点不再是唯一一行（外部臂那条写的是 `float4(specularDemod, "
+		"normHitDist)`，两档互不抄）：" << countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);"));
+	CHECK_MESSAGE(countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)") == 1,
+		"纯方差的三格同标量写法不再是唯一一行（改成逐通道 = 与 init 那个亮度方差的定义脱钩）："
+		<< countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)"));
+	const std::string temporal
+		= stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang");
+	CHECK_MESSAGE(countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))")
+			== 1,
+		"temporal 现拼二阶矩 `m2 = m1² + var` 不再是唯一一行（两处 = 两份 m2 定义；零处 = 分通道档"
+		"把方差当二阶矩往下发给 à-trous，σ_l 塌成 eps 而画面照动）："
+		<< countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))"));
+	CHECK_MESSAGE(countAll(temporal, "push.splitTail != 0u") == 1,
+		"现拼那一支的门不再是唯一一处（无门 = 门关档也拼，等于把 fixed2 的二阶矩再加一次 m1²）："
+		<< countAll(temporal, "push.splitTail != 0u"));
 
-	// ④ 两侧同一个决定点：装饰器与节点体都经 `rtgiFixedMomentsName`，谁都不许自己判门。
+	// ④ 两侧同一个决定点：装饰器与节点体都经 `rtgiFixedVarianceName`，谁都不许自己判门。
 	const std::string momentsFn
-		= functionBody(graph, "rtgiFixedMomentsName(bool splitTail)");
-	REQUIRE_MESSAGE(!momentsFn.empty(), "切不到 rtgiFixedMomentsName 的函数体");
+		= functionBody(graph, "rtgiFixedVarianceName(bool splitTail)");
+	REQUIRE_MESSAGE(!momentsFn.empty(), "切不到 rtgiFixedVarianceName 的函数体");
 	const bool gateFirst = momentsFn.find("if (!splitTail)") == momentsFn.find("if (");
 	CHECK_MESSAGE(gateFirst, "矩附件的存在判点不再是那道门：" << momentsFn);
-	CHECK_MESSAGE(momentsFn.find("return kRtgiFixedMomentsName;") != std::string::npos,
+	CHECK_MESSAGE(momentsFn.find("return kRtgiFixedVarianceName;") != std::string::npos,
 		"存在判点不再返回那枚契约常量（换名字 = 与写者/申报表两侧脱钩）");
 	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!momentsName.empty())")
 			!= std::string::npos,
@@ -6635,14 +6698,14 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
 	// 矩那条在**下一行**（那条调用已长到两行，锚点按片段找，理由逐字同上面 pack 那三条片段锚）。
-	CHECK_MESSAGE(!lineWithToken(deco, "rtgiFixedMomentsName(splitTailArm)").empty(),
+	CHECK_MESSAGE(!lineWithToken(deco, "rtgiFixedVarianceName(splitTailArm)").empty(),
 		"矩那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
 	// 节点体那侧：同一个函数 + 门关别名到 fixed2 的 storage 槽。
 	// ⚠ 这条按**窗口**找而不是按行找：调用点折成两行（超 100 列必须折行），`lineWithToken`
 	//   只回一行会随折行漂。窗口的判据仍是"这两个事实挨在同一次调用里"。
-	const size_t momentsCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedMomentsName(");
+	const size_t momentsCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedVarianceName(");
 	REQUIRE_MESSAGE(momentsCallAt != std::string::npos,
-		"节点体不再经 rtgiFixedMomentsName 换算矩附件的名字（那里再判一次门就是第二条路）");
+		"节点体不再经 rtgiFixedVarianceName 换算矩附件的名字（那里再判一次门就是第二条路）");
 	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("splitTail_") != std::string::npos,
 		"矩附件的换算不再吃装配侧折好的合取（自己判 nrdShape / nrd_split_tail = 第二条路）");
 	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("fixed2Target->storage")
@@ -6662,9 +6725,9 @@ TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内
 		"装配侧的分通道档合取变了形（与图侧不同形 = 图边指 A 而描述符指 B）");
 
 	// ⑥ 附件只进**自研尾**那张档内表，且只进一次（外部尾共用 fixed2 的语义，不该有这张图）。
-	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedMomentsName, kRtgiMomentFormat, false}") == 1,
+	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}") == 1,
 		"矩附件不再只进一张表（进两张 = 外部尾档也多一张无人读的图）："
-		<< countAll(nrdDeco, "{kRtgiFixedMomentsName, kRtgiMomentFormat, false}"));
+		<< countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}"));
 	CHECK_MESSAGE(nrdDeco.find("if (!external && splitTail)") != std::string::npos,
 		"申报不再按档内分支发生（无条件申报 = 外部尾与门关尾各多一张图）");
 }

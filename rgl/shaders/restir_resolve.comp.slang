@@ -176,10 +176,10 @@
 //         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
 //         它，手法逐字同 `rtgi_atrous` 的 `g_len` 门关档）。
 //      为什么这张图**存米制而不是归一化值** → 上面那节「hitDist：本 pass 是写者」。
-//  16 = RW `rtgi_fixed_moments`（二阶矩的独立落点；P2a 2026-11-18 加，门 `rtgi.nrd_split_tail`）
+//  16 = RW `rtgi_fixed_variance`（逐样本**方差**的独立落点；P2a 加，门 `rtgi.nrd_split_tail`）
 //      🔴 与 15 同形：SPV 无条件声明，`push.splitTail == 0` 时**一次都不写**，节点体把描述符
 //         **别名**到 `rtgi_fixed2` 的 storage 槽。存在理由（为什么不能让 `g_out2` 继续装矩）
-//         → `kRtgiFixedMomentsName` 声明处与 `docs/denoiser_replay_plan.md` §4。
+//         → `kRtgiFixedVarianceName` 声明处与 `docs/denoiser_replay_plan.md` §4。
 //  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
 //
 // 🔴 **9/10 是规格 final 的 BRDF 输入**。为什么本 pass **必须**自己读材质而不能留给消费者：
@@ -245,15 +245,15 @@ struct RestirResolvePush
     //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     float hitDistMeterScale;
     /// 1 = **自研尾的分通道档**（门 `rtgi.nrd_split_tail`，P2a）：`g_out` 写 `diffuseDemod`、
-    /// `g_out2` 写 `specularDemod`、既有的二阶矩**搬到** `g_out3`（内容与 `splitTail == 0` 时的
-    /// `g_out2` 一字不差）。0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_moments`
+    /// `g_out2` 写 `specularDemod`（`.a` = 0）、`g_out3` 写**纯方差** `var·weightSum²`。
+    /// 0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_variance`
     /// 附件，节点体把本枚描述符**别名**到 `g_out2` 的 storage 槽 —— 手法逐字同上面 `outHitDist`
     /// 与 `rtgi_atrous` 的 `g_len` 门关档）。
     /// 🔴 与 `splitSpecular` **互斥**：后者 = 外部 NRD 臂（`g_out2.a` 装归一化 hitDist、下游没有
     ///   二阶矩消费者）。本格刻意**不复用** `splitSpecular`：那一枚的语义已经是"外部臂"，把它
     ///   同时当两条臂的旗标 = 两条臂从此共用一个开关，而它们要写的东西不同。两枚同时配 true
     ///   = 装配前置**拒启动**（判点 `main_gi.cppm`，钳制 = 静默换档）。
-    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiFixedMomentsName(splitTail)`（装饰器按它申报附件与
+    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiFixedVarianceName(splitTail)`（装饰器按它申报附件与
     ///   输出边、装配层按它给本位），三处同一个函数，理由逐字同 `outHitDist` 那条。
     uint  splitTail;
 };
@@ -287,11 +287,11 @@ struct RestirResolvePush
 // 存米而**不**存归一化值（推导、值域、哨兵、唯一读者 → 文件头那节「hitDist：本 pass 是写者」）。
 // 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.outHitDist` 决定 —— 与 `g_len` 同形。
 [[vk::binding(15, 0)]] RWTexture2D<float4> g_outHitDist;
-// ── P2a（2026-11-18 自研尾分通道档）：搬出 `g_out2` 的那张二阶矩 ──
-// 存在理由（`g_out`/`g_out2` 被两路 radiance 占用 ⟹ 矩没有落点，而 à-trous 的
-// `var = max(0, m2 − m1²)` 三条输入边**同进同退**，少一路矩就是那条白墙）→
-// `docs/denoiser_replay_plan.md` §4 与 `kRtgiFixedMomentsName` 声明处。内容与 `splitTail == 0`
-// 时的 `g_out2` **逐字同一行算式**（搬走 ≠ 换口径，否则两档之间混进一个没登记的方差定义差）。
+// ── P2a（2026-11-18 自研尾分通道档）：搬出 `g_out2` 的那张**方差**图 ──
+// 存在理由（`g_out`/`g_out2` 被两路 demod radiance 占用 ⟹ 不确定度没有落点，而 à-trous 的
+// `var = max(0, m2 − m1²)` 三条输入边**同进同退**，少一路就是那条白墙）→
+// `docs/denoiser_replay_plan.md` §4 与 `kRtgiFixedVarianceName` 声明处。载荷不是二阶矩而是
+// `var·weightSum²`（比门关档的 `g_out2` 少一个 `O·O`），少了什么、为什么少 → 文件末尾那条。
 // 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.splitTail` 决定 —— 与 15 同形。
 [[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;
 
@@ -358,7 +358,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         // P1：同上空 reservoir 走**同一枚哨兵**（"没有选中任何候选"与"打不到"对下游是同一个读数）。
         if (push.outHitDist != 0u)
             g_outHitDist[px] = float4(push.tMax, 0.0, 0.0, 0.0);
-        if (push.splitTail != 0u)   // P2a：同上空矩写零（理由见上面那处）
+        if (push.splitTail != 0u)   // P2a：同上，空格的**方差**也写零（无信号 = 无不确定度）
             g_out3[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
@@ -447,7 +447,11 @@ void main(uint3 tid : SV_DispatchThreadID)
     }
     else
     {
-        if (push.splitSpecular != 0u)
+        // 🔴 P2a 第 2 步：本支的条件从 `splitSpecular != 0` 放宽成"任一拆档"。只放宽外部臂那条
+        //   的话，分通道档在 initial 无效的像素上会拿到 `diffuseO = specularO = 0` ⟹ `g_out` 写零
+        //   （症状 = 画面上一片与材质无关的黑斑，而 `O` 那一支仍然算完、无人读它）。
+        //   `else` 支（自研出厂档）**一字未动** ⟹ 它的 `O` 与本步之前逐位相同。
+        if (push.splitSpecular != 0u || push.splitTail != 0u)
         {
             const RestirGiBrdfSplit split = restirGiFinalReflectedSplit(
                 reservoir, visibility, sky, P, N, V, material);
@@ -508,16 +512,22 @@ void main(uint3 tid : SV_DispatchThreadID)
     // a 通道：对照臂在这里存**历史长度**（`rtgi_history_fix` 拿它算置信度），而本臂没有历史
     // ⟹ 写 0 明确"这里没有第二个真相"。唯一读者 `rtgi_history_fix` 在本臂**不在图里**，
     // 所以这个 0 今天无人读；写 0 而不是写 M 是为了不让它被误读成"历史长度 = 4"。
-    // ── 自研尾 vs 真 NRD 尾的通道语义（`push.splitSpecular` 单点选择）──
-    //   自研：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`（à-trous 的一阶/二阶矩）。
-    //   真 NRD：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, normHitDist)`。
+    // ── 三档通道语义（两枚旗标 `splitSpecular` / `splitTail`，互斥由装配前置保证）──
+    //   自研出厂：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`、`g_out3` 不写。
+    //   真 NRD：  `g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, normHitDist)`。
+    //   自研分通道：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, 0)`、
+    //              `g_out3 = (var·weightSum², 0)`（**纯方差**，理由见文件末尾那条）。
     //   `diffuseDemod` 是**不含 albedo** 的 `Λ·L`，`specularDemod` 已除 `F0`；adapter 直接
     //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
-     //   P2a 的第三档（`push.splitTail`）今天只多写一张 `g_out3`（= 自研那一行的矩），`g_out`/
-     //   `g_out2` 的通道语义仍是"自研"那一行；第 2 步才把两路 demod 接进来 → 文件末尾那条。
+     //   ⚠ `splitTail` 这一档下面另有两条写点（`g_out2` 的 else-if 与 `g_out3`），别把这两行
+     //   当成"第三档只多一张图"读 —— 那是 P2a 第 1 步的形态，第 2 步已经把两路 demod 接进来了。
     const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
-    g_out[px] = push.splitSpecular != 0u ? float4(diffuseO, 0.0) : float4(O, 0.0);
+    // 🔴 三档而不是两档（P2a 第 2 步）：外部臂（`splitSpecular`）与自研分通道档（`splitTail`）
+    //   都要 `g_out = diffuseDemod`，但 `g_out2` / `g_out3` 的语义不同（见下面那两段）。两枚门
+    //   同时为 1 的形态在装配前置就被拒启动（`main_graph.cppm::requireNrdSplitTailRelations`）。
+    g_out[px] = (push.splitSpecular != 0u || push.splitTail != 0u)
+        ? float4(diffuseO, 0.0) : float4(O, 0.0);
     // ── 二阶矩 = O² + var·weightSum² ──
     // à-trous 那侧算的是 `var = max(0, m2 − m1²)`（逐通道），所以这里**必须**把方差加进 m2
     // 而不是只写 `O·O`：只写 `O·O` 会让它解出 0（第一版那个病），只写 var 会让它解出负数
@@ -553,18 +563,41 @@ void main(uint3 tid : SV_DispatchThreadID)
             push.hitDistMeterScale);
         g_out2[px] = float4(specularDemod, normHitDist);
     }
+    else if (push.splitTail != 0u)
+    {
+        // 自研分通道档：`g_out2` 让给 specularDemod（与外部臂同一个量，但 `.a` **不**装
+        // normHitDist —— 自研尾的 hitDist 走 `rtgi_hitdist` 原件 + pack，这张图的 `.a` 无人读，
+        // 写 0 明确"这里没有第二个真相"。除法仍在本 pass 做（同一个样本的 F0，不在半分辨率
+        // 材质上重算，理由逐字同外部臂那两条）。
+        g_out2[px] = float4(specularDemod, 0.0);
+    }
     else
     {
         g_out2[px] = float4(O * O + var * varScale, 0.0);
     }
-    // ── P2a（门 `rtgi.nrd_split_tail`）：把同一份二阶矩**另存**到 `g_out3` ──
-    // 🔴 与上面 else 支**逐字同一行算式**：搬走 ≠ 换口径，否则两档之间会掺进一个没登记过的
-    //   方差定义差（à-trous 那侧只认 `var = max(0, m2 − m1²)`，它分辨不出"另一种 m2"）。
-    // 本刀（P2a 第 1 步）只落"矩有独立落点"这一件事：`g_out`/`g_out2` 的通道语义仍是旧的，
-    // 所以门开档此格与 `g_out2` 内容重复（无人读，无害）；第 2 步把两路 demod 接进
-    // `g_out`/`g_out2` 后，本格就是唯一的矩来源。
+    // ── P2a 分通道档：`g_out3` = **纯方差** `var·weightSum²`（不是二阶矩）──
+    // 🔴 为什么不沿用上面 else 支那一行 `O·O + var·varScale`（第 1 步就是这么写的，第 2 步接上
+    //   读者时发现必须改）：à-trous 只认 `var = max(0, m2 − m1²)`，而本档的 `m1` 是 **demod**
+    //   信号（`g_out` 已是 `diffuseDemod`）。二阶矩若仍按**调制后**的 `O` 算，减出来的是
+    //   `(O² − demod²)` = 那个 albedo/F0 乘子自己的平方 —— 金属面与暗漫反射面上是个巨大正偏项，
+    //   σ_l 当场失真，而既有判据一条都不会红。存"纯方差"之后，两条路各自在 temporal 里拼
+    //   `m2 = m1² + var`（同一个 shader 的一个分支），两路拿到的就是**同一份**方差 ——
+    //   §4 那句"共享 variance"只有这个形态才成立。载荷与名字的落点 → `kRtgiFixedVarianceName`。
+    // 刻度与域不变：仍是 init 在**出射域**算出的逐通道样本方差乘 `weightSum²`（`visibility`
+    //   刻意不进这个乘子，见上面「二阶矩」那节），只有"要不要再加 `O·O`"这一件事随档位变。
     // 为什么这里不写 `else if (splitSpecular == 0)`：两枚门同时为 1 的形态在装配前置就被拒启动，
     //   写成互斥分支 = 把"两枚同时开"当成可达状态给它一条静默语义（钳制的一种）。
+    // 🔴 花括号承重：本行整个**写点**都在门内。无花括号时 `const float3 sharedVar` 单独当
+    //   `if` 的体、下一行 `g_out3[px] = …` 变成**无条件**写 —— 而门关档 `g_out3` 别名到
+    //   `rtgi_fixed2` 的 storage 槽（`ensureResolveAuxSlot` 那条契约），于是门关档的逐位锚当场
+    //   红（指纹：`rtgi_fixed2` 只剩标量 `var·weightSum²`，三通道 mean 相同；实测 2026-11-18）。
+    //   Slang 对此**不报错**（声明的作用域按外层块算），所以这条只能靠花括号本身。
     if (push.splitTail != 0u)
-        g_out3[px] = float4(O * O + var * varScale, 0.0);
+    {
+        // 三格同一个标量（`var` 是候选集的**亮度**方差，与门关档那行 `O·O + var·varScale` 里
+        // 加进每个通道的正是同一个数）：à-trous 那边 `dot(var, lumaCoef)` 的权值和为 1，
+        // 逐格填同一个标量才能还原出原值（少填一格 = 那个通道的 σ_l 少一项，逐位判据抓不到）。
+        const float3 sharedVar = float3(var * varScale, var * varScale, var * varScale);
+        g_out3[px] = float4(sharedVar, 0.0);
+    }
 }

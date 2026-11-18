@@ -248,8 +248,8 @@ public:
 	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
 	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`
 	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
-	 *        领不领 `rtgi_fixed_moments` 的 storage 槽、以及 push 位 `splitTail`。
-	 *        🔴 **本类不判门、只换算**——名字一律经 `render_graph.cppm::rtgiFixedMomentsName(splitTail)`
+	 *        领不领 `rtgi_fixed_variance` 的 storage 槽、以及 push 位 `splitTail`。
+	 *        🔴 **本类不判门、只换算**——名字一律经 `render_graph.cppm::rtgiFixedVarianceName(splitTail)`
 	 *        （空串 = 本档不在），与图侧 resolve 那条**第四条输出边**同源（各判一次 = 图边指 A
 	 *        而描述符指 B）。空名时描述符**别名**到 `g_out2`（`rtgi_fixed2` 的 storage 槽）——
 	 *        SPV 无条件声明 binding 16，mapping 必须覆盖它，手法逐字同上面 `nrdTail` 那枚的
@@ -305,13 +305,13 @@ private:
 	 */
 	uint32_t hitDistSlot = 0u;
 	/**
-	 * true = push 的 `splitTail` 置 1，⟹ `g_out3` 写 `rtgi_fixed_moments`（搬出 `g_out2` 的矩）。
+	 * true = push 的 `splitTail` 置 1，⟹ `g_out3` 写 `rtgi_fixed_variance`（搬出 `g_out2` 的矩）。
 	 * 与 `momentsSlot` 同生同死（构造期一个决定），见下面那枚槽的注释。
 	 */
 	bool splitTail = false;
 	/**
 	 * `g_out3`（binding 16）实际指向的 storage 槽。
-	 * 🔴 分通道档在 = `rtgi_fixed_moments` 的槽；不在 = **别名**到 `g_out2`（`rtgi_fixed2`）的
+	 * 🔴 分通道档在 = `rtgi_fixed_variance` 的槽；不在 = **别名**到 `g_out2`（`rtgi_fixed2`）的
 	 *    槽，靠 `splitTail = false` 保证永不写入。逐字同上面 `hitDistSlot` 那条（同一条静默错、
 	 *    同一个别名手法的第二个实例）。
 	 */

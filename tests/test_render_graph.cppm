@@ -4210,8 +4210,9 @@ TEST_CASE("rtgi.nrd_external 的门控：门开 = pack/adapter/external/unpack/u
 }
 
 // ── P2a（2026-11-18）：自研尾**分通道档**门 `rtgi.nrd_split_tail` 的图声明 ────────────────
-TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张 rtgi_fixed_moments +"
-	" resolve 的第四条输出边；三个反向半边各判一次") {
+// 第 1 步只多一张附件；第 2 步把 specular 那一路整条链接进来（九张附件 + 四条 pass）。
+TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 2 步）：门开多九张附件 + 四条 pass（两路各半）；"
+	"三个反向半边各判一次") {
 	// 量的是**图声明**（`just test` 无设备这一层能问的全部）。要挡的三条静默错按失效形态分：
 	//   ① 门关却申报了那张附件 = 多一张半分辨率 RGBA32F（逐位锚红，但只有跑过才知道）；
 	//   ② 附件在而 resolve 的输出边不在 = 那张图一帧都没被写过，第 2 步接上读者后读到的就是
@@ -4231,6 +4232,10 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 		return std::ranges::find(p.outputs, std::string{name}, &RgPassAttachment::attachment)
 			!= p.outputs.end();
 	};
+	const auto hasInput = [](const RgPassDesc& p, std::string_view name) {
+		return std::ranges::find(p.inputs, std::string{name}, &RgPassAttachment::attachment)
+			!= p.inputs.end();
+	};
 
 	// ── 档 A：分通道档关（其余两枚 nrd 门开 = 自研尾出厂态）──
 	auto off = deferredRenderGraphDesc();
@@ -4240,12 +4245,12 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 	// 两档都有那张附件，否则下面的"差集恰好一张"会被「多了一张 velocity」污染成两张
 	// （逐字同上面 nrd_shape 那条用例里"两档都装饰"那条注释）。
 	REQUIRE(decorateVelocityPass(off));
-	CHECK_FALSE(hasAttachment(off, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasAttachment(off, kRtgiFixedVarianceName));
 	const auto& resolveOff = off.passes[passIndexOf(off, kRestirResolvePassName)];
 	// 三条输出 = fixed / fixed2 / hitdist（P1 那条还在，本刀没动它）。
 	CHECK(resolveOff.outputs.size() == 3);
 	CHECK(hasOutput(resolveOff, kRtgiHitDistName));
-	CHECK_FALSE(hasOutput(resolveOff, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasOutput(resolveOff, kRtgiFixedVarianceName));
 
 	// ── 档 B：门开（restir + nrd_shape + !nrd_external + split_tail）──
 	auto on = deferredRenderGraphDesc();
@@ -4255,44 +4260,105 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 	// 先装饰速度场，否则 compile 报 `pass 'rtgi_nrd_pack' references unknown attachment
 	// 'velocity'`（响亮，但那是本刀无关的缺件）。逐字同上面 nrd_shape / nrd_external 两条用例。
 	REQUIRE(decorateVelocityPass(on));
-	REQUIRE(hasAttachment(on, kRtgiFixedMomentsName));
-	// 规格三件套：moment 档（rgba32_sfloat，天空的 L² 装不进 fp16）+ 半分辨率（与它顶掉的
+	REQUIRE(hasAttachment(on, kRtgiFixedVarianceName));
+	// 🔴 差集**恰好**九张（判据 ①）：门开比门关恰好多出这九张，而多出的每张都必须在这张名单里。
+	// 第 1 步这里只有一张（`rtgi_fixed_variance`）；第 2 步把 specular 那一路整条链接进来，
+	// 差集因此是九张而不是"随便几张"——**按名字逐个点名**而不是只数条数，因为"多对一张少对一张"
+	// 数条数抓不到（而那张少对的图正是某条 pass 的唯一读者／写者）。
+	// 不用 `<algorithm>` 的 set_difference：本 TU 的 GMF 没有那个头（`<ranges>` 里也没有
+	// range 版），而两条循环 + 一个计数是**等价**判据，还少一个依赖。
+	static constexpr std::array<std::string_view, 9> kExpectedExtra{{
+		kRtgiFixedVarianceName, kRtgiNrdRadianceSpecName, kRtgiNrdAccumSpecName,
+		kRtgiNrdAccum2SpecName, kRtgiNrdLenSpecName, kRtgiNrdFastSpecName,
+		kRtgiAtrousASpecName, kRtgiAtrousBSpecName, kRtgiDiffuseSpecName}};
+	int extra = 0;
+	for (const auto& a : on.attachments) {
+		if (hasAttachment(off, a.name))
+			continue;
+		++extra;
+		const bool known = std::ranges::find(kExpectedExtra, std::string_view{a.name})
+			!= kExpectedExtra.end();
+		CHECK_MESSAGE(known, "分通道档多出一张**不在名单里**的附件：" << a.name);
+	}
+	CHECK_MESSAGE(extra == 9, "分通道档多出的附件条数不是 9：" << extra);
+	for (const auto name : kExpectedExtra)
+		CHECK_MESSAGE(hasAttachment(on, name), "分通道档少了那张应有的附件：" << name);
+	for (const auto& a : off.attachments)
+		CHECK_MESSAGE(hasAttachment(on, a.name), "门开档少了一张门关有的附件：" << a.name);
+	// 🔴 反向半边（门关档一条 `_spec` 都不许在）：门关 = 出厂态，多一张 `_spec` 就是逐位锚红。
+	//   这条不是重复：上面"差集恰好九张"在门关也申报了 `_spec` 时会算出 extra=0 而**照样绿**。
+	int specOffGate = 0;
+	for (const auto& a : off.attachments)
+		specOffGate += a.name.find("_spec") != std::string::npos ? 1 : 0;
+	CHECK_MESSAGE(specOffGate == 0, "门关档出现了 `_spec` 附件（出厂逐位锚当场红）：" << specOffGate);
+	// 规格三件套（方差那张）：moment 档（rgba32_sfloat，天空的 L² 装不进 fp16）+ 半分辨率（与它顶掉的
 	// `rtgi_fixed2` 同一个 texel 网格）+ storage 档（compute 写）+ 不 history（纯逐帧）。
-	const auto* moments = attOf(on, kRtgiFixedMomentsName);
+	const auto* moments = attOf(on, kRtgiFixedVarianceName);
 	REQUIRE(moments != nullptr);
 	CHECK(moments->format == std::string{kRtgiMomentFormat});
 	CHECK(moments->extentScale == kRtgiSignalScale);
 	CHECK(moments->storageImage);
 	CHECK_FALSE(moments->history);
-	// 🔴 差集**恰好**一张（判据 ①）：门开比门关恰好多一张，而多出的那张只能叫这个名字；
-	//   反向再判一次"门关有的门开全有"（门开顺手顶掉别的附件 = 也红）。
-	// 不用 `<algorithm>` 的 set_difference：本 TU 的 GMF 没有那个头（`<ranges>` 里也没有
-	// range 版），而两条循环 + 一个计数是**等价**判据，还少一个依赖。
-	int extra = 0;
-	std::string extraName;
-	for (const auto& a : on.attachments) {
-		if (hasAttachment(off, a.name))
-			continue;
-		++extra;
-		extraName = a.name;
+	// 🔴 两路**同规格**：spec 那一路的 accum2 与 diffuse 那一路的 accum2 同格式（两路同一个 SPV，
+	//   视图格式不同 = 同一个 shader 两种读法）；len 同理走 signal 档。
+	for (const auto [name, want] : {std::pair{std::string_view{kRtgiNrdAccum2SpecName},
+			std::string_view{kRtgiMomentFormat}},
+		{std::string_view{kRtgiNrdLenSpecName}, std::string_view{kRtgiSignalFormat}},
+		{std::string_view{kRtgiDiffuseSpecName}, std::string_view{kRtgiSignalFormat}}}) {
+		const auto* row = attOf(on, name);
+		REQUIRE_MESSAGE(row != nullptr, "分通道档少了这张：" << name);
+		CHECK(row->format == want);
+		CHECK(row->extentScale == kRtgiSignalScale);
+		CHECK(row->storageImage);
+		CHECK_FALSE(row->history);   // ⚠ 本档**没有** `_spec` 历史，见那族常量的声明处
 	}
-	CHECK_MESSAGE(extra == 1, "分通道档多出的附件条数不是 1：" << extra);
-	CHECK_MESSAGE(extraName == std::string{kRtgiFixedMomentsName},
-		"分通道档多出的那张不是 rtgi_fixed_moments：" << extraName);
-	for (const auto& a : off.attachments)
-		CHECK_MESSAGE(hasAttachment(on, a.name), "门开档少了一张门关有的附件：" << a.name);
 	// 判据 ②：第四条输出边挂在 resolve 上，且是 storageImageWrite（与另外三条同 usage）。
 	const auto& resolveOn = on.passes[passIndexOf(on, kRestirResolvePassName)];
 	CHECK(resolveOn.outputs.size() == 4);
-	REQUIRE(hasOutput(resolveOn, kRtgiFixedMomentsName));
+	REQUIRE(hasOutput(resolveOn, kRtgiFixedVarianceName));
 	const auto& edge = resolveOn.outputs[3];
-	CHECK(edge.attachment == std::string{kRtgiFixedMomentsName});
+	CHECK(edge.attachment == std::string{kRtgiFixedVarianceName});
 	CHECK(edge.usage == RgUsage::storageImageWrite);
 	// 位置不承重（承重的是"在不在"），但前三条的下标一格不许动：它们被 P1 与本文件其余判据
 	// 按位置钉着，新边只能追加在末位。
 	CHECK(resolveOn.outputs[0].attachment == std::string{kRtgiFixedName});
 	CHECK(resolveOn.outputs[1].attachment == std::string{kRtgiFixed2Name});
 	CHECK(resolveOn.outputs[2].attachment == std::string{kRtgiHitDistName});
+	// ── 判据 ④（第 2 步新增）：两路各条 pass 的**边数**差，以及 specular 那条链在不在图里 ──
+	// pack 门开 = 多一条读边（`rtgi_fixed2`）+ 多一条写边（本路 radiance）。门关那两条**不许**在：
+	// 「边在而没人读」在本仓是登记的假绿形态，而多一条 barrier 之外还会让采集侧按 usage 找读者时
+	// 把 pack 算成 fixed2 的读者。
+	const auto& packOn = on.passes[passIndexOf(on, kRtgiNrdPackPassName)];
+	const auto& packOff = off.passes[passIndexOf(off, kRtgiNrdPackPassName)];
+	CHECK(packOn.outputs.size() == packOff.outputs.size() + 1);
+	CHECK(packOn.inputs.size() == packOff.inputs.size() + 1);
+	CHECK(hasOutput(packOn, kRtgiNrdRadianceSpecName));
+	CHECK_FALSE(hasOutput(packOff, kRtgiNrdRadianceSpecName));
+	// specular 那一路的四条 pass 在门开档**都在**（temporal + 三轮 à-trous），门关档一条都不在。
+	for (const auto name : {std::string_view{kRtgiNrdTemporalSpecPassName},
+			std::string_view{kRtgiAtrous0SpecPassName}, std::string_view{kRtgiAtrous1SpecPassName},
+			std::string_view{kRtgiAtrous2SpecPassName}}) {
+		CHECK_MESSAGE(passIndexOf(on, name) != on.passes.size(), "门开档少了这条 pass：" << name);
+		CHECK_MESSAGE(passIndexOf(off, name) == off.passes.size(),
+			"门关档多了这条 pass（出厂逐位锚当场红）：" << name);
+	}
+	CHECK_MESSAGE(on.passes.size() == off.passes.size() + 4,
+		"分通道档多出的 pass 条数不是 4：" << on.passes.size() - off.passes.size());
+	// 两路**共用一份 SPV**这件事在图声明层的形状：两轮 à-trous 的 m1/m2/len 三条读边各指自己那一路，
+	// 而 depth / normal 两条引导边**同名同一条**（共享 guides 的机器可验形态）。
+	const auto& atrousD = on.passes[passIndexOf(on, kRtgiAtrous0PassName)];
+	const auto& atrousS = on.passes[passIndexOf(on, kRtgiAtrous0SpecPassName)];
+	CHECK(atrousD.inputs.size() == atrousS.inputs.size());
+	CHECK_FALSE(hasInput(atrousD, kRtgiNrdAccumSpecName));
+	CHECK(hasInput(atrousS, kRtgiNrdAccumSpecName));
+	CHECK(hasInput(atrousS, kRtgiNrdAccum2SpecName));
+	CHECK(hasInput(atrousS, kRtgiNrdLenSpecName));
+	CHECK(hasInput(atrousS, kGBufferNormalName));   // 引导项两路同一条边
+	CHECK(hasOutput(atrousS, kRtgiAtrousASpecName));
+	// unpack 的 specular 输入 = 本路 à-trous 末轮输出（**不**再是未滤波的 `rtgi_fixed2`）。
+	const auto& unpackOn = on.passes[passIndexOf(on, kRtgiNrdUnpackPassName)];
+	CHECK(hasInput(unpackOn, kRtgiDiffuseSpecName));
+	CHECK_FALSE(hasInput(unpackOn, kRtgiFixed2Name));
 	// 整图可编译（布局链自洽、读前置过；"多一条输出边"最常见的失败就在这一步响）。
 	expectCompileOk(on);
 
@@ -4303,9 +4369,9 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 	auto noShape = deferredRenderGraphDesc();
 	REQUIRE(decorateRtgiTracePass(noShape, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
 		/*nrdShape=*/false, /*nrdExternal=*/false, /*nrdSplitTail=*/true));
-	CHECK_FALSE(hasAttachment(noShape, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasAttachment(noShape, kRtgiFixedVarianceName));
 	CHECK_FALSE(hasOutput(noShape.passes[passIndexOf(noShape, kRestirResolvePassName)],
-		kRtgiFixedMomentsName));
+		kRtgiFixedVarianceName));
 	expectCompileOk(noShape);
 
 	// ── 反向半边 ②：与 `nrd_external` **同时开** ⟹ 也不在（两条臂共用 fixed2 的语义）──
@@ -4317,10 +4383,10 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 	REQUIRE(decorateRtgiTracePass(bothArms, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
 		/*nrdShape=*/true, /*nrdExternal=*/true, /*nrdSplitTail=*/true));
 	REQUIRE(decorateVelocityPass(bothArms));  // 同上：pack 在两条尾里都在，都要读速度场
-	CHECK_FALSE(hasAttachment(bothArms, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasAttachment(bothArms, kRtgiFixedVarianceName));
 	const auto& resolveExt = bothArms.passes[passIndexOf(bothArms, kRestirResolvePassName)];
 	CHECK(resolveExt.outputs.size() == 3);  // 外部尾仍是 fixed / fixed2 / hitdist
-	CHECK_FALSE(hasOutput(resolveExt, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasOutput(resolveExt, kRtgiFixedVarianceName));
 	expectCompileOk(bothArms);
 
 	// ── 反向半边 ③：对照臂（`restir` 关）⟹ 连 resolve 这条 pass 都不在 ──
@@ -4329,7 +4395,7 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张
 	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
 		/*nrdShape=*/false, /*nrdExternal=*/false, /*nrdSplitTail=*/true));
 	CHECK(passIndexOf(legacy, kRestirResolvePassName) == legacy.passes.size());
-	CHECK_FALSE(hasAttachment(legacy, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasAttachment(legacy, kRtgiFixedVarianceName));
 	expectCompileOk(legacy);
 }
 

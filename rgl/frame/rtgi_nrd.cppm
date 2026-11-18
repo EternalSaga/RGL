@@ -118,13 +118,26 @@ public:
 	 *                       给出两个答案，P2 对撞当场失去可比性。
 	 * @param enabled        门位（= 图事实：装饰器按 `restir && nrdShape` 插了这条 pass）。
 	 *                       false = 首行早退，零分配
+	 * @param splitTail      P2a 第 2 步的门合取 `restir && nrd_shape && !nrd_external &&
+	 *                       nrd_split_tail`（由 `assembleRtgiTrace` 折好传进来）。它一次决定**三件**
+	 *                       必须同真同假的事：领不领 `rtgi_fixed2` 的采样槽、领不领
+	 *                       `rtgi_nrd_radiance_spec` 的 storage 槽、push 位 `splitTail`。
+	 *                       🔴 门关档那两枚描述符**别名**到本 pass 已有的同网格槽（`g_fixed` 的
+	 *                       采样槽 / `g_outRadiance` 的存储槽）并保证一次都不读写：SPV 无条件声明
+	 *                       binding 10/11，mapping 必须覆盖它（手法逐字同 `RtgiRestirResolve` 的
+	 *                       binding 15/16 与 `RtgiAtrous` 的 `g_len`）。图侧那两条边由
+	 *                       `rtgiNrdPackPassDesc` 吃**同一个** bool，两侧各判一次就是本仓那条
+	 *                       "图边指 A 而描述符指 B"。
+	 *                       ⚠ 别名的采样槽是 signal 档（rgba16f）而真图是 moment 档（rgba32f）：
+	 *                       这个不一致只在门关档发生、而那一档这条描述符**一次都不读**，所以
+	 *                       不会有人按错的精度读到一个数；换来的是"不越界指到与本 pass 无关的图"。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiNrdPack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t metalroughSlot, uint32_t velocitySlot, vk::Extent2D renderExtent,
-		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -149,6 +162,14 @@ private:
 	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。
 	 */
 	std::shared_ptr<RtgiDenoiseLive> denoise;
+	/**
+	 * P2a 第 2 步的档位（构造期定，逐帧原样进 push 的 `splitTail`）。
+	 * 🔴 与那两枚 `_spec` **描述符**同生同死（两侧都来自装配层折好的同一个 bool）：位说"写第五张"
+	 *    而槽是 `g_outRadiance` 的别名 = 门关档把 diffuse 那一路刚写的 radiance 盖成 specular，
+	 *    而启动日志那行照打。图侧 `rtgiNrdPackPassDesc` 的那两条边吃的是同一个值。
+	 * ⚠ 声明位置排在 `denoise` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
+	 */
+	bool splitTail = false;
 };
 
 /**
@@ -218,10 +239,40 @@ public:
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
+	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`（P2a
+	 *        第 2 步，由 `assembleRtgiTrace` 折好传进来）。它只决定**一件事**：`g_moments` 读哪张
+	 *        图、以及那一格里装的是二阶矩还是纯方差。
+	 *        🔴 名字一律经 `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（门关 = `rtgi_fixed2`
+	 *        的二阶矩，门开 = `rtgi_fixed_variance` 的纯方差），图侧那条输入边吃的是**同一个函数**
+	 *        的返回值；本类把同一个 bool 再填进 push 位 `splitTail`，让 shader 用对解释方式。
+	 *        三者（边 / 槽 / 位）不同源 = 把方差当二阶矩减，σ_l 塌成 eps、画面糊成一片而
+	 *        一条断言都不红（本仓"图边指 A 而描述符指 B"那一类的数值版）。
+	 * @param specPath P2a 第 2 步：true = 本实例是 **specular 那一路**的那一次（radiance 输入与
+	 *        四张输出全部换成 `render_graph.cppm::rtgiNrdSignalNames(true)` 那一族 `_spec` 图）。
+	 *        🔴 **同一份 SPV、同一次 dispatch 形态**：两路的全部差别就是这张表领的槽不同，
+	 *        复制第二份 shader = 同一个滤波器两份数值定义（§4 接线要点）。`splitTail` 与
+	 *        `specPath` 是两件事：前者管**载荷解释**（方差 vs 二阶矩，两路同一个值），后者只管
+	 *        **名字**。
+	 * @param withHistory 本实例吃不吃跨帧历史。false ⟹ `push.historyValid` **恒** 0（四张历史
+	 *        描述符照样烘，SPV 无条件声明 binding 4/6/9/11，mapping 必须覆盖；靠门位保证一次
+	 *        都不读，手法逐字同上面 `splitTail` 那三枚的别名）。
+	 *        🔴 今天的取值 = `!specPath`（spec 那一路**只在门开时存在**，所以不必再与 `splitTail`
+	 *        合取；写 `splitTail && !specPath` 会把门关档的 diffuse 路也变成没历史 = 出厂逐位锚红）
+	 *        ⟹ **specular 那一路没有时域复用**，它只
+	 *        过 à-trous 的空间滤波（P2a 的最简形态：先量"滤波器里没有 albedo"这一列的收益，不
+	 *        先把历史/换代判据拆两份）。代价说清：spec 那一路的 `len` 恒 1 ⟹ à-trous 的
+	 *        σ_l 尺度 `1/√A` 取到最大 ⟹ 那一路**更敢糊**（少一帧的置信度就多信空间一点），
+	 *        这是这条最简形态的**已知数值后果**，不是 bug。
+	 *        ⚠ 为什么这里要两枚 bool 而不是把 `withHistory` 在函数体里按 `specPath` 推导：
+	 *        显式参数是为了让"spec 路没历史"这件事在**调用点**可见（装配层那侧写一次
+	 *        `withHistory = !specPath`），而将来给 spec 路加历史时，编译器会逼着两处一起改。
+	 *        🔴 两枚都**没有默认值**（本仓的门位一律显式传）：给门位留默认值 = 新增调用点时
+	 *        忘记传也能编过，而默认值猜错的那一档恰好是"多一条静默支线"那种最难查的形态。
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, vk::Extent2D renderExtent,
-		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail,
+		bool specPath, bool withHistory);
 
 	/**
 	 * 录一次 dispatch。
@@ -306,6 +357,29 @@ private:
 	 *    **按名**的形式，四枚里挑错一枚（把 `sigmaLuma` 当帽子填）当场编不过。
 	 */
 	std::shared_ptr<RtgiDenoiseLive> denoise;
+	/**
+	 * P2a 第 2 步的档位（构造期定，逐帧原样进 push）。
+	 * 🔴 它与 `g_moments` 那枚**槽**同生同死（两侧都来自同一个 bool，判点 =
+	 * `rtgiNrdMomentsName`）：位说"这格是方差"而槽里是二阶矩（或反之）= 拼出来的 m2 差一个
+	 * `m1²`，σ_l 当场失真，而启动日志那行照打（它回声的是槽号，不是解释方式）。
+	 * ⚠ 声明位置排在 `denoise` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
+	 */
+	bool splitTail = false;
+	/**
+	 * P2a 第 2 步：本实例是哪一路（true = specular）。它**只**决定领哪一批槽（名字全部经
+	 * `rtgiNrdSignalNames`），不参与任何数值判点 —— 两路共用同一份 SPV 与同一份 push 解释方式，
+	 * 所以这个 bool 不进 push。图侧 `rtgiNrdTemporalPassDesc` 的 `specPath` 吃的是**同一个值**。
+	 * ⚠ 声明位置排在 `splitTail` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
+	 */
+	bool specPath = false;
+	/**
+	 * P2a 第 2 步：本实例吃不吃跨帧历史（false ⟹ `record` 把 push 位 `historyValid` **恒**置 0）。
+	 * 🔴 它与 `specPath` 同真同假（今天的取值 = `!specPath`，由装配层一次算好传两遍）：
+	 *    说"我有历史"而读到的是**另一路**的历史图 = 把 diffuse 的时域累积混进 specular 那一路
+	 *    （画面上是 specular 拖影，而换代判据照打、启动日志照打，一条断言都不红）。
+	 *    四张历史描述符因此**照烘**（SPV 无条件声明，mapping 必须覆盖），靠本位保证一次都不读。
+	 */
+	bool withHistory = true;
 	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };
@@ -324,14 +398,26 @@ public:
 	/**
 	 * @param device       设备层（raii device）
 	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
-	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_nrd_diffuse` 的 ensure/存储槽）
+	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_nrd_diffuse` 的 ensure/存储槽
+	 *                     + 分通道档多取的 `rtgi_diffuse_spec` 采样槽）
+	 * @param albedoSlot   `gbuffer_albedo` 的 SAMPLED_IMAGE 堆槽（分通道档的重建式要它）。
+	 *                     🔴 与 pack 吃的是**同一对**槽（装配层按契约表序 `[0]`/`[3]` 领），
+	 *                     各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。
+	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（`.r = metallic`）。
 	 * @param renderExtent **渲染**网格（半分辨率由 `resolvedRtExtent` 现算）
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
+	 * @param splitTail    门合取（同上，由 `assembleRtgiTrace` 折好）。它同时决定三件事，
+	 *                     必须一起决定：取不取那三枚输入槽、`g_out` 写恒等拷贝还是重建出射、
+	 *                     push 位 `splitTail`。门关档那三枚描述符**别名**到 `g_diffuse` 自己的
+	 *                     采样槽（SPV 无条件声明 binding 2/3/4 ⟹ mapping 必须覆盖它，手法逐字同
+	 *                     `RtgiAtrous` 的 `g_len` 与 `RtgiRestirResolve` 的 binding 15/16），
+	 *                     靠 push 位 0 保证 shader 那一支根本不进。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiNrdUnpack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		vk::Extent2D renderExtent, bool enabled);
+		uint32_t albedoSlot, uint32_t metalroughSlot, vk::Extent2D renderExtent, bool enabled,
+		bool splitTail);
 
 	/**
 	 * 录一次 dispatch（逐字同 `RtgiNrdPack::record`，只是不读 renderExtent）。
@@ -348,8 +434,12 @@ public:
 private:
 	/** 半分辨率输出尺寸（= dispatch 覆盖的像素数，进 push 的越界守卫）。 */
 	vk::Extent2D halfExtent{};
+	/** 渲染网格（push 里 fullW/fullH：重建式的块左上材质取点与夹边，逐字同 pack 那两格）。 */
+	vk::Extent2D fullExtent{};
 	/** rtgi_nrd_unpack.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
+	/** P2a 第 2 步的档位（构造期定，逐帧原样进 push；与那三枚输入槽同生同死）。 */
+	bool splitTail = false;
 };
 
 }  // namespace RGL

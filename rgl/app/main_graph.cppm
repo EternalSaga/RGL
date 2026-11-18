@@ -236,12 +236,12 @@ void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 	if (!runtime.rtgiRestir || !runtime.rtgiNrdShape)
 		throw decorationRefused("rtgi.nrd_split_tail = true",
 			"本门蕴含 rtgi.restir 与 rtgi.nrd_shape：它改的是 restir_resolve 的第四条输出与去噪尾"
-			"的矩落点（rtgi_fixed_moments），这两处只在 ReSTIR 臂的 NRD 形状尾里存在",
+			"的矩落点（rtgi_fixed_variance），这两处只在 ReSTIR 臂的 NRD 形状尾里存在",
 			"rtgi.restir = true 且 rtgi.nrd_shape = true（这才是本门要跑的尾），或 rtgi.nrd_split_tail = false");
 	if (runtime.rtgiNrdExternal)
 		throw decorationRefused("rtgi.nrd_split_tail = true 且 rtgi.nrd_external = true",
 			"两条臂互斥：真 NRD 尾自己完成分解与重建，与本档共用 rtgi_fixed2 的语义"
-			"（那边 = specular + 归一化 hitDist，这边 = specular 且矩已搬到 rtgi_fixed_moments）。"
+			"（那边 = specular + 归一化 hitDist，这边 = specular 且矩已搬到 rtgi_fixed_variance）。"
 			"同时开 = 同一张附件两种写法，adapter 与 temporal 各拿到错的那一份",
 			"关掉其中一枚：跑真 NRD 就 rtgi.nrd_external = true，跑自研分通道就 rtgi.nrd_split_tail = true");
 }

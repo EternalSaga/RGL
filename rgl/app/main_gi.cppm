@@ -216,7 +216,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		// P2a 的末实参 = 调用方（`assembleRtgiTrace`）**已经折好**的合取 `splitTailArm`
 		// （`restir && nrd_shape && !nrd_external && nrd_split_tail`）。本函数不再自己判一遍：
 		// 与图侧 `decorateRtgiTracePass` 的 `splitTailArm` 同形（那边多一条裸 `restir`，本函数
-		// 已在 restir 为真时被调）。节点体内部经 `rtgiFixedMomentsName` 换算成名字，与图侧那条
+		// 已在 restir 为真时被调）。节点体内部经 `rtgiFixedVarianceName` 换算成名字，与图侧那条
 		// **第四条输出边**同一个函数。互斥判据（与 nrd_external 同时开）在
 		// `main_graph.cppm::requireNrdSplitTailRelations` 已拒启动。
 		spatial, slots.skyNee, nrdExternal, nrdShape, nrdSplitTail, denoise),
@@ -236,7 +236,11 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			depthSlot, normalSlot, metalroughSlot, velocitySlot, swapchain.getRenderExtent(),
 			// P1.5：与上面 resolve 传的是**同一个** shared_ptr（ctx 里那一份）——两条命中距离
 			// 消费路同档的唯一机器保证；nullptr 会被两边构造期当场拒（见各自那条 refuse）。
-			denoise, /*enabled=*/true),
+			denoise, /*enabled=*/true,
+			// P2a 第 2 步：分通道档合取（与上面 resolve 那枚**同一个** bool，也与图侧
+			// `rtgiNrdPackPassDesc` 挂不挂那两条 `_spec` 边同一个决定）。它在这里只决定"第五张
+			// 输出到底存不存在"，不决定前四张的任何字节。
+			nrdSplitTail),
 			std::string{kRtgiNrdPackPassName});
 		if (nrdExternal) {
 #if defined(RGL_NRD)
@@ -265,11 +269,30 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			// 里连 sceneHeader 都没有（`rtgi_nrd_temporal.comp.slang` 文件头那条）。给它 sceneData
 			// **只为** CPU 侧的相机跳切位 `nrdCamera().historyValid`（叠加到 push 的 historyValid 上），
 			// 不领任何描述符——"接了相机历史作废判据"≠"绑了 scene data"。
+			// P2a 第 2 步：这两条节点体吃的档位与上面 resolve 那个是**同一个 bool**
+			//   （形参 `nrdSplitTail` = 调用方 `assembleRtgiTrace` 折好的 `splitTailArm`），
+			//   也即与图侧 `appendRtgiNrdSelfPasses` 挂边时吃的是同一个决定：temporal 用它换
+			//   矩源的名字、unpack 用它决定"重建出射"那一支与那三条读边。本函数**不再自己判**。
 			computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
-				sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true),
+				sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true, nrdSplitTail,
+				/*specPath=*/false, /*withHistory=*/true),
 				std::string{kRtgiNrdTemporalPassName});
+			// ── P2a 第 2 步：specular 那一路的 temporal（**同一个类、同一份 SPV**，只换名字）──
+			// 🔴 注册条件 = 图侧 `appendRtgiNrdSelfPasses` 插那条 pass 的条件（同一个 `nrdSplitTail`）：
+			//   少注册 = `Renderer` 构造期 throw「图里有 pass 而 ComputeRegistry 无条目」（响亮），
+			//   多注册 = 白建一份 shader object（静默）——所以两边吃同一个 bool。
+			// ⚠ `withHistory=false` 是这一路的**已知射程**：它没有 `_spec` 历史附件，只有空间滤波
+			//   （后果写在 `RtgiNrdTemporal` 的参数注释里：那一路的 len 恒 1 ⟹ σ_l 更宽）。
+			if (nrdSplitTail)
+				computeRegistry.add(std::make_unique<RtgiNrdTemporal>(device, resources, rtCache,
+					sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true,
+					nrdSplitTail, /*specPath=*/true, /*withHistory=*/false),
+					std::string{kRtgiNrdTemporalSpecPassName});
+			// unpack 的两枚材质槽与 pack / resolve 吃的是**同一对**（契约表序 [0]/[3]），
+			// 各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。
 			computeRegistry.add(std::make_unique<RtgiNrdUnpack>(device, resources, rtCache,
-				swapchain.getRenderExtent(), /*enabled=*/true),
+				albedoSlot, metalroughSlot, swapchain.getRenderExtent(), /*enabled=*/true,
+				nrdSplitTail),
 				std::string{kRtgiNrdUnpackPassName});
 		}
 	}
@@ -315,6 +338,39 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
 		renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiFinalPassName});
+}
+
+/**
+ * 按**路**登记三轮 à-trous 的节点体（P2a 第 2 步：门 `rtgi.nrd_split_tail` 开时多一条 specular
+ * 那一路 = 同一张接线表的 `_spec` 版，**同一个类、同一份 SPV、同样的三轮**）。
+ *
+ * ## 为什么这是一条缝（判据 = 职责，不是"调用方又长了"）
+ *
+ * `assembleRtgiTrace` 的职责是「按门决定哪些支线存在、按什么顺序装配」；「一轮 à-trous 到底
+ * 怎么登记」（查哪张接线表、round 从哪来、state 名取哪一格）是另一件事。两件事混住时认知
+ * 复杂度当场超线（实测 20 > 15，2026-11-18 本刀），而那正是"两件事挤在一个函数里"的机器读数
+ * ——拆的判据是数据流方向（这里 = 表→条目 vs 门→支线），不是行数。
+ *
+ * 🔴 门关档只跑**一遍**内层循环（`specPath && !splitTail` 直接跳过），所以出厂 / legacy /
+ *   外部三档的注册**条数与顺序逐字不变**；`splitTail` 与图侧 `appendRtgiNrdSelfPasses` 插
+ *   那三条 pass 的条件是**同一个 bool**（少注册 = `Renderer` 构造期 throw 点名缺的 state，
+ *   响亮；多注册 = 白建三份 shader object，静默 —— 所以两边必须同源，不在这里再判一次门）。
+ * @param splitTail 装配层折好的分通道档合取（`assembleRtgiTrace` 里那枚局部量）。
+ */
+void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
+	vk::Extent2D renderExtent, bool nrdTail, bool splitTail,
+	std::shared_ptr<RtgiDenoiseLive> denoise) {
+	for (const bool specPath : {false, true}) {
+		if (specPath && !splitTail)
+			continue;
+		const auto& stages = rtgiAtrousStages(specPath);
+		for (uint32_t round = 0u; round < stages.size(); ++round)
+			computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
+				depthSlot, normalSlot, renderExtent, round, /*enabled=*/true, nrdTail, denoise,
+				specPath),
+				std::string{stages[round].passName});
+	}
 }
 
 /**
@@ -405,7 +461,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 nrdTail 一次」。
 	const bool nrdTail = rtgiRestir && rtgiNrdShape;
 	// 🔴 P2a 分通道档的合取：与图侧 `decorateRtgiTracePass` 里的 `splitTailArm` **同形**（那边
-	// 多一条裸 `restir`，本行的 `nrdTail` 已含它）。两枚都只喂 `rtgiFixedMomentsName` 一个换算，
+	// 多一条裸 `restir`，本行的 `nrdTail` 已含它）。两枚都只喂 `rtgiFixedVarianceName` 一个换算，
 	// 判据本体不住在这里。与 `nrd_external` 同时为真的配置在 `main_graph.cppm` 的
 	// `requireNrdSplitTailRelations` 就被拒启动（跑在本函数之前），所以这里不必重复判；
 	// 合取里仍带 `!rtgiNrdExternal` 是为了让"哪两枚互斥"这件事在两侧都写在同一行里。
@@ -462,12 +518,16 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 🔴 末尾那个 `nrdTail` 与图侧给三轮挂的那条 m1 输入边**同一个局部量**：它决定 `g_m1` 绑
 	// `rtgi_fixed` 还是 `rtgi_nrd_accum`（temporal 的输出，第二刀起），两处不同源 = 描述符指一张
 	// 图而 barrier 按另一张转。
+	// 🔴 P2a 第 2 步：分通道档时**两张表各注册一轮**（`rtgiAtrousStages(specPath)`，同一份 SPV、
+	//   同一份 round 循环，只有 pass 名与接线表不同）。这里不另写一段三轮的复制体：加一轮 / 改
+	//   workgroup 时"改一处漏另一路"正是这条写法要消掉的东西（图侧 `appendRtgiNrdSelfPasses`
+	//   里那两条 for 同一条理由）。`specPath` 与 `splitTailArm` 同真同假 ⟹ 门关档这个内层循环
+	//   只跑一次，出厂/legacy/外部三档的注册序与条数**逐字不变**。
+	// 🔴 P2a 第 2 步：两轮注册（diffuse 路恒在；specular 那一路只在分通道档存在）收进
+	// `registerAtrousStages`，本函数只留"这条支线在不在"这一个决定（拆的判据与逐字理由见那个函数）。
 	if (!rtgiNrdExternal)
-		for (uint32_t round = 0u; round < kRtgiAtrousStages.size(); ++round)
-			computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
-				depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), round, /*enabled=*/true,
-				nrdTail, rtgiDenoise),
-				std::string{kRtgiAtrousStages[round].passName});
+		registerAtrousStages(computeRegistry, device, resources, rtCache, depthSlot,
+			(*gbSlots)[1], swapchain.getRenderExtent(), nrdTail, splitTailArm, rtgiDenoise);
 	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
 	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。
 	// 🔴 `nrdTail` 同上：它决定 `g_diffuse` 绑 `rtgi_diffuse` 还是 `rtgi_nrd_diffuse`。

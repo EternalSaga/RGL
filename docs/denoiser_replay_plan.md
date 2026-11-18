@@ -88,7 +88,7 @@
   - 这一阶段的收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列），
     specular 仍共享 diffuse 的方差，可能不够干净——**先量**。
 - **P2a 第 1 步（2026-11-18 落地，只接线不改变画面）**：门 `rtgi.nrd_split_tail`（默认 **false**）
-  + 附件 `rtgi_fixed_moments`（`kRtgiMomentFormat` + 半分辨率 + storage）+ `restir_resolve` 的
+  + 附件 `rtgi_fixed_moments`（第 2 步改名 `rtgi_fixed_variance`；`kRtgiMomentFormat` + 半分辨率 + storage）+ `restir_resolve` 的
   **第四条**输出边 + push 末格 `splitTail` + shader 的 `g_out3`（binding 16，门关档别名到
   `rtgi_fixed2` 的槽且一次都不写）。合取折点：图侧 `decorateRtgiTracePass::splitTailArm`、
   装配侧 `main_gi.cppm::splitTailArm`，两边同形；蕴含/互斥判点 = `requireNrdSplitTailRelations`
@@ -101,6 +101,25 @@
   逐位相同（A/B 各三跑同一哈希，跨构建 0 像素差异）。判据 = `tests/test_render_graph.cppm`
   的 `rtgi.nrd_split_tail 的门控`（含三个反向半边）+ `tests/test_restir_gi.cppm` 的
   `P2a 矩搬家源树契约`（写点/门/算式/折点/表各钉一次，六条变异逐条验过有牙）。
+- **P2a 第 2 步（2026-11-18 落地，门默认关）**：门开档把两路 demod 真正接进滤波器 ——
+  pack 写第五张 `rtgi_nrd_radiance_spec`（读 `rtgi_fixed2` 的 specularDemod），矩源按同一判点
+  改指 `rtgi_fixed_variance`（第 1 步叫 `rtgi_fixed_moments`；载荷必须是**纯方差** `var·weightSum²`，
+  不是二阶矩：本档 `m1` 是 demod 信号，`O² − demod²` 会把 albedo/F0 乘子的平方当成方差）；
+  temporal/à-trous 各多一条 **specular 实例**（共享 guides 与同一份方差；spec **无跨帧历史**，
+  `withHistory=false`，只走空间滤波）；unpack 门开档读 `rtgi_diffuse_spec` + 块左上全分辨率材质，
+  按 `diffuseDemod·albedo·(1−metallic) + specularDemod·max(F0,0.01)` 重建**出射**；门关档仍是
+  逐字节恒等拷贝。新门/新附件只在 `restir && nrd_shape && !nrd_external && nrd_split_tail` 申报。
+  🔴 **修掉的两个接线错（都是回归网抓到的，不是设计改动）**：
+  ① `restir_resolve` 正常出口的 `g_out3` 写点 `if` **缺花括号** ⟹ `g_out3` 无条件写，而门关档它
+  别名到 `rtgi_fixed2` 的 storage ⟹ 二阶矩被覆盖成纯方差（指纹：`rtgi_fixed2` 三通道 mean 相同）；
+  ② `RtgiNrdUnpack` 构造体**漏 `this->splitTail = splitTail;`** ⟹ 门开档 push 位恒 0、shader 一直走
+  恒等拷贝（旧“门开 sanity”实际是 demod 直通，交付图 +89.8%；那批读数已作废）。
+  读数（本机 AMD 8060S）：自研尾门关 `just regress ab --set restir=true --set nrd_shape=true` →
+  A/B 各 3 跑同一枚 `93be0118…`、跨构建 0 像素差；出厂 `20438743…`；`just test` 1273/521859、
+  `test-gpu` 79/38503、`just gates` 五步绿；W 机位门开 sanity 交付图 mean **106.554 vs 105.787**
+  （N0，−0.72%，判据 ±10%），湿面/材质边两张 2× 裁图无暗边（`/home/robin/program/p2a2/debug/Wsanity*`）。
+  ⚠ **已知边界**：specular 只做了空间滤波、**没有跨帧历史** ⟹ 它在矩阵里的读数只能当“spec 噪声上界”，
+  不能拿它的噪声判“滤波器无效”。门开档的全部读数必须**从零采**（旧的作废）。
 - **P2b（逐路方差，只有 P2a 证明共享方差是瓶颈才做）**：init/temporal 按
   diffuse/specular 各算一份方差；这会把候选集/历史也拆两份，代价大，别默认做。
 

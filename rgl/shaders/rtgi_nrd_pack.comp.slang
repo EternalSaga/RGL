@@ -109,6 +109,11 @@
 //   8 = `RWTexture2D<float4>` 输出 motion（半分辨率，STORAGE）
 //   9 = `rtgi_hitdist`（半分辨率 RGBA16F，SAMPLED）= resolve 交的**原始米制**命中距离，`.x` 存值、
 //       `.gba` = 0；miss/天空那一格 resolve 写 `push.tMax`。只有 `.x` 有定义（本 pass 也只读 `.x`）。
+//  10 = `rtgi_fixed2`（半分辨率 RGBA32F，SAMPLED）= P2a 第 2 步 specular 那一路的入口，
+//       分通道档那一格里是 resolve 写的 `specularDemod`（已除 F0）。门关档**别名**到 binding 0 那张
+//       `rtgi_fixed` 的采样槽并一次都不读（`push.splitTail = 0`）。
+//  11 = `RWTexture2D<float4>` 输出 specular 那一路的 radiance（半分辨率 RGBA16F，STORAGE）。
+//       门关档**别名**到 binding 5 的存储槽并一次都不写。唯一读者 = `rtgi_nrd_temporal_spec`。
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
 //
 // ⚠ `import scene` 会把 scene 的**全部** 8 段（22 / 27 / 28 / 29 / 30 / 31 / 32 / 35）一起写进
@@ -146,6 +151,16 @@ struct RtgiNrdPackPush
     //   两档不一致的现场 = 自研尾与外部 NRD 臂对"多远算远"给出两个答案，P2 对撞失去可比性。
     //   值 1.0 逐字回到 NRD 标准档（`3·1 + 0.1|z|`，IEEE 下 3.0*1.0 逐位是 3.0）。
     float hitDistMeterScale;
+    /// P2a 第 2 步（门 `rtgi.nrd_split_tail`）：1 = 本 pass 还写**第五张**输出（specular 那一路的
+    /// radiance，binding 11），来源是 binding 10 那张 `rtgi_fixed2`（= resolve 分通道档写的
+    /// `specularDemod`）；0 = 一次都不读 binding 10、一次都不写 binding 11。
+    /// 🔴 唯一决定点 = 装配层折好的那条合取（图侧 `rtgiNrdPackPassDesc` 的 `splitTail` 决定挂不挂
+    ///   那两条边、节点体决定领哪两枚槽、本格决定读不读它们）：三处各判一次就是本仓那条"图边指 A
+    ///   而描述符指 B"。门关档那两枚描述符**别名**到 `g_fixed` / `g_outRadiance`（同规格），
+    ///   靠本格为 0 保证零读零写 —— 与 `restir_resolve` 的 binding 15/16 同一手法。
+    /// ⚠ 本格**不改变**前四张输出的一个字节（radiance 那条式子与本刀之前逐字同），所以门关/出厂/
+    ///   外部三档的逐位锚不受它影响。
+    uint  splitTail;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_fixed;
@@ -162,6 +177,17 @@ struct RtgiNrdPackPush
 // `resolveComputeBindings`），位序不指错图。承重的是"这条输入边 + 这条 mapping"同生同死
 // （图侧 = `rtgiNrdPackPassDesc` 的末尾那条读边；同源判点 = `rtgiHitDistName`）。
 [[vk::binding(9, 0)]] Texture2D<float4> g_hitdist;
+// ── P2a 第 2 步（门 `rtgi.nrd_split_tail`）的两条：specular 那一路进滤波器的入口 ──
+// 🔴 **无条件声明**（SPV 里恒有这两条 binding，节点体的 mapping 必须覆盖它们），读不读 / 写不写由
+//   `push.splitTail` 决定 —— 与 `restir_resolve` 的 binding 15/16、à-trous 的 `g_len` 同一手法。
+//   门关档那两枚描述符由节点体**别名**到 `g_fixed` 的采样槽 / `g_outRadiance` 的存储槽（同规格：
+//   都是半分辨率 RGBA16F），靠门位 0 保证零读零写。
+// ⚠ `g_specular` 读的是 `rtgi_fixed2`，而这一格在**三种档**里是三个不同的量（门关自研尾 = 二阶矩、
+//   外部臂 = specular + 归一化 hitDist、分通道档 = specularDemod）。别名只在门关发生，而门关档
+//   本条一次都不读 ⟹ 没有"读到二阶矩当 specular 用"这条路；真读它的那一档，写者就是同一个
+//   resolve 的 `splitTail` 分支（同源，不给它第二种可能）。
+[[vk::binding(10, 0)]] Texture2D<float4> g_specular;
+[[vk::binding(11, 0)]] RWTexture2D<float4> g_outRadianceSpec;
 
 [[vk::push_constant]] RtgiNrdPackPush push;
 
@@ -256,4 +282,18 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 分支都写 float4(0,0,0,0)，即 `.z = 0` 时 `.xy` 本来就是 0 ⟹ 两种写法逐位相同，而带 `.w` 的
     // 形态让下游想改成"拒绝混合"时不必先猜位移是不是垃圾。
     g_outMotion[px] = nrdPackMotion(mvUV, kPlaceholderMvZ, mvValid ? 1.0 : 0.0);
+
+    // ── P2a 第 2 步：specular 那一路的本路 radiance（门 `rtgi.nrd_split_tail`）──
+    // 🔴 **与上面那条 radiance 同一个算子、同一个 `normHitDist`**：两路共用一份 guides / motion /
+    //   hitDist（`docs/denoiser_replay_plan.md` §4「两路共享 guides 与同一份 variance」），
+    //   差别只在 radiance 那一格来自哪张图。给 specular 另算一份 hitDist 归一化 = 同一个表面
+    //   两个置信尺度，两路的时域复用会判得不一样，而对撞时那份差**不是**"两路信号不同"。
+    // 天空/无效格与 diffuse 路同形：`rtgi_fixed2` 在那些 texel 上本来就是 resolve 写的全零，
+    //   所以这里不另立第二条天空分支（同一张图两种天空表示 = 下游每处判据都要各写一条，
+    //   逐字同上面 radiance 那节的理由）。
+    // ⚠ 门判错的现场不是"少一张图"：门关档 `g_outRadianceSpec` 别名到 `g_outRadiance`，
+    //   漏判 = 把 diffuse 那一路的本帧 radiance 盖成 specular（画面当场差一大截，响亮）。
+    if (push.splitTail != 0u)
+        g_outRadianceSpec[px] = nrdPackRadianceHitDist(
+            g_specular.Load(int3(px, 0)).rgb, normHitDist);
 }

@@ -513,6 +513,8 @@
         {"binding": 7, "param": "g_outGuides1", "access": "readWrite"},
         {"binding": 8, "param": "g_outMotion", "access": "readWrite"},
         {"binding": 9, "param": "g_hitdist", "access": "read"},
+        {"binding": 10, "param": "g_specular", "access": "read"},
+        {"binding": 11, "param": "g_outRadianceSpec", "access": "readWrite"},
         {"binding": 22, "param": "sceneHeader", "access": "none"},
         {"binding": 27, "param": "sceneIrradiance", "access": "none"},
         {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
@@ -549,7 +551,10 @@
       "params": [
         {"binding": 0, "param": "g_diffuse", "access": "read"},
         {"binding": 0, "param": "push", "access": "none"},
-        {"binding": 1, "param": "g_out", "access": "readWrite"}
+        {"binding": 1, "param": "g_out", "access": "readWrite"},
+        {"binding": 2, "param": "g_specular", "access": "read"},
+        {"binding": 3, "param": "g_albedo", "access": "read"},
+        {"binding": 4, "param": "g_metalrough", "access": "read"}
       ]
     },
     {
