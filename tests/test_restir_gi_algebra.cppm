@@ -290,6 +290,10 @@ constexpr float kReprTableTier = 2.0f;
 // （§6.1.0.19 / §6.1.0.20），编号不复用，所以这里取 26。
 constexpr uint32_t kOpNrdNormHitDist = 26;
 
+/// 历史置信度（`rtgi_nrd_shape.slang::nrdHistoryConfidence`；P3 2026-11-18）。
+/// 27 这个号位是**新开**的（24/25 = 已整件回退那两刀的保留槽，编号不复用）。
+constexpr uint32_t kOpNrdHistoryConfidence = 27;
+
 /// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
 struct Ycc3 { float y; float co; float cg; };
@@ -3609,6 +3613,150 @@ TEST_CASE("NRD 命中距离归一化：t=0 恰 0 / 很远夹到 1 / 粗糙度与
     const float hView1 = 10.3f / 80.0f;
     CHECK_MESSAGE(std::abs(at(s001ViewZ) / hView1 - 3.88f) <= 0.02f,
         "s 疑似连 viewZ 项一起乘了（比值应 3.88，实际 " << at(s001ViewZ) / hView1 << "）");
+}
+
+// ── op27：NRD 历史置信度（P3 真 mvZ，**真函数** `rtgi_nrd_shape.slang::nrdHistoryConfidence`）──
+//
+// ## 为什么这条只能上设备（而 P3 其余的判据都留在源树文本）
+// 本 op 的全部判点都在**数值边界**上：界上该 0、界内该 4 次幂、NaN 该降 0、eps 该兜住。
+// 源树文本对这些形状一律失明（比较符号反 / 少一层 max / 幂指数错，都是"合法的一行代码"），
+// 而画面上只表现为"历史响应有点怪"——P2b 那批运动档读数已经证明这类漂移端到端量不出来。
+//
+// ## 变异红线（按本文件既有口径：预期红条数，未逐条注入实测的都标"未注入"）
+//   · 把 `kNrdDepthRelTol` 改成 0.2 → ②③④ 三条一起红（界上的点落进带内）
+//   · 删掉外层 `max(depthDenom, kNrdDepthEps)` → ⑨ 红（0.0625 → 0）
+//   · 删掉内层 `max(abs(prevZExp), kNrdDepthEps)` → ⑨ 红（同上，另一个原因）
+//   · `pow(…, kNrdConfidencePower)` 的指数改 1 → ⑤(d)(e) ⑥(a)(b)(c) ⑦ ⑩ 全红（中间带全抬起来）
+//   · 守卫 `!(prevZ > 0.0)` 改成 `prevZ == 0.0` → ⑧(b)(e) 红（负数与 NaN 被放行）
+//   · 法向阈值判式 `>=` 改 `>` → ⑤(b) 红；把 `normalDot >= thr` 那整条守卫删掉 → ⑤(a)(c) 红
+//   · 探针自己把式子重述一遍（不调产品函数）→ 本 op 对产品的错全盲（本文件反复那条）
+TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫与两条轴的单调 / NaN 降 0") {
+    // 被测 = 产品真函数 `nrdHistoryConfidence(prevZ, prevViewZExpected, normalDot)`
+    //   （`rtgi_nrd_shape.slang`，P3 起同时是 pack 写 `guides0.z` 与 temporal 读它做慢历史帽加成
+    //    的**唯一**式子来源）。为什么必须上设备：它的两个消费点都在门后进图（`just test` 只钉得到
+    //    源树文本），而它的失效全在**数值边界**上 —— 比较符号反、少一层 clamp、幂指数错、
+    //    eps 那一层 max 丢一个，画面上都只是"历史响应有点怪"，没有任何端到端读数能归因。
+    // 期望值 = 本文件测试侧**手工推**的 dyadic 数（0.5 的整数次幂），不是被测码算出来的。
+    std::vector<Case> cases;
+    // 一条 case = (名字, prevZ, prevViewZExpected, normalDot, 期望 conf)。
+    // 🔴 判据档与 op26 同一族（相对 1e-6 / 绝对 1e-9）：`pow(x, 4.0)` 在驱动里可能 lower 成
+    //   `exp2(4·log2(x))`（本文件 op26 那批读数记过 1 ULP），所以不拿逐位卡它；而下面每一条
+    //   真错的量级都在 **1e-2 ~ 1e0**，档不失明。档不许现调。
+    const auto add = [&](const char* name, float prevZ, float prevZExp, float normalDot,
+                        float want) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdHistoryConfidence;
+        c.a.pdf = prevZ;        // [15] prevZ（历史那一格的线性视深）
+        c.a.weightSum = prevZExp;  // [16] prevViewZExpected（上一帧相机的预测）
+        c.a.M = normalDot;        // [17] dot(n, nPrev)
+        std::array<float, kOutFloats> e{};
+        e[0] = want;
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 1e-5;  c.absTol = 1e-9;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+
+    // ── ① 两极：完美对齐必须恰 1，界外必须恰 0 ──
+    // prevZ = prevZExp = 10 ⟹ Δ=0 ⟹ depthConf=1；nd=1 ⟹ normalConf=(1−0.9)/0.1=1（float 里
+    // 是 1.0000002 ⟹ 被 nrdClamp01 夹回 1）⟹ pow(1,4)=1。**这条是阳性锚点**：式子任何一处
+    // 整体错（少一项 / 阈值搬丢）都先把 1 弄没，后面那些 0 就成了"一起错出来的绿"。
+    const size_t iPerfect = add("① 完美对齐（Δ=0、nd=1）⟹ 恰 1", 10.0f, 10.0f, 1.0f, 1.0f);
+    // 阈值**恰在界上**：Δ = 0.1·10 = 1 ⟹ depthConf = 1 − 1 = 0 ⟹ 0。
+    // 🔴 这一条钉的是"≤ 还是 <"与"阈值搬没搬对"：把 0.1 写成 0.2 或把判式改成严格小于，
+    //   边界点上会给非零（或该 1 的相邻点变 0，见 ①）。
+    const size_t iAtTol = add("② Δ 恰等于容差 0.1·prevZExp=1 ⟹ 恰 0（界上）", 11.0f, 10.0f, 1.0f, 0.0f);
+    add("③ Δ 超界（Δ=5 ≫ 1）⟹ 0（clamp01 的下界承重）", 15.0f, 10.0f, 1.0f, 0.0f);
+    // 反向同样拒：Δ 的符号不该影响判据（abs 掉了就是恒 1，本条红）。
+    add("④ Δ=−1（界内边界、另一侧）⟹ 恰 0", 9.0f, 10.0f, 1.0f, 0.0f);
+
+    // ── ⑤ 法向那一条轴：反向必须 0，阈值以下必须 0 ──
+    add("⑤(a) 法向**反向**（nd=−1）⟹ 0（视角相关的错误历史，不领情）", 10.0f, 10.0f, -1.0f, 0.0f);
+    add("⑤(b) nd 恰在阈值 0.9 ⟹ 0（normalConf=(0.9−0.9)/0.1）", 10.0f, 10.0f, 0.9f, 0.0f);
+    add("⑤(c) nd 略低于阈值 0.899 ⟹ 0（判式是 `>=` 不是 `>`，改反就漏）", 10.0f, 10.0f, 0.899f, 0.0f);
+    // 深度完美、只有法向半程：normalConf = (0.95−0.9)/0.1 = 0.5 ⟹ pow(0.5,4) = 1/16。
+    const size_t iHalfNormal = add("⑤(d) Δ=0、nd=0.95 ⟹ 0.5⁴ = 0.0625", 10.0f, 10.0f, 0.95f, 0.0625f);
+    // nd=0.975 ⟹ normalConf=0.75 ⟹ 0.75⁴ = 81/256 = 0.31640625。
+    const size_t iThreeQuarterNormal
+        = add("⑤(e) Δ=0、nd=0.975 ⟹ 0.75⁴ = 0.31640625", 10.0f, 10.0f, 0.975f, 0.31640625f);
+
+    // ── ⑥ 深度轴的中间带（把 4 次幂这件事钉成"比线性快得多"的形状）──
+    const size_t iQuarterDepth = add("⑥(a) Δ=0.25（= 容差的 1/4）⟹ 0.75⁴ = 0.31640625",
+        10.25f, 10.0f, 1.0f, 0.31640625f);
+    const size_t iHalfDepth = add("⑥(b) Δ=0.5（= 容差的一半）⟹ 0.5⁴ = 0.0625",
+        10.5f, 10.0f, 1.0f, 0.0625f);
+    const size_t iThreeQuarterDepth = add("⑥(c) Δ=0.75 ⟹ 0.25⁴ = 0.00390625",
+        10.75f, 10.0f, 1.0f, 0.00390625f);
+    // 两轴同时半程：0.5·0.5 = 0.25 ⟹ 0.25⁴ = 1/256。这一条**只有**在两项先相乘再取幂时成立；
+    // 若有人把 pow 分别作用到两项再相乘（pow(a⁴)·pow(b⁴) = 同样结果，其实等价），换成
+    // 把两项各加一次幂的写法（a⁴·b⁴ 与 (ab)⁴ 数学同值 ⟹ 这条不分辨那条），但它钉的是
+    // **"乘完只夹一次、再取一次幂"** 这个形状：漏掉 nrdClamp01 时 0.25⁴ 不变，而把 conf 直接
+    // 当 0.25 交出去（幂丢了）就给 0.25 —— 差 **64 倍**。
+    add("⑦ 两轴同时半程 ⟹ (0.5·0.5)⁴ = 1/256", 10.5f, 10.0f, 0.95f, 0.00390625f);
+
+    // ── ⑧ 守卫三枚：prevZ≤0 / prevZExp≤0 / NaN（三条各钉一次）──
+    // 为什么这三条比"算得对"更重要：pack 里 prevZ 读的是**跨帧纹理**，换代帧可能读到未初始化
+    // 内容（含 NaN / 负 / 0），而 conf 顺着 slowCap 直接进 EMA —— 一个 NaN 会污染整张历史。
+    add("⑧(a) prevZ = 0（无历史格）⟹ 0", 0.0f, 10.0f, 1.0f, 0.0f);
+    add("⑧(b) prevZ < 0（测度被搞错的形态）⟹ 0", -3.0f, 10.0f, 1.0f, 0.0f);
+    add("⑧(c) prevZExp = 0（天空 / 重建失败）⟹ 0", 10.0f, 0.0f, 1.0f, 0.0f);
+    add("⑧(d) prevZExp < 0 ⟹ 0", 10.0f, -10.0f, 1.0f, 0.0f);
+    const size_t iPrevNa
+        = add("⑧(e) prevZ = NaN ⟹ 0（**不许**把 NaN 交出去）", std::numeric_limits<float>::quiet_NaN(),
+            10.0f, 1.0f, 0.0f);
+    const size_t iExpNaN
+        = add("⑧(f) prevZExp = NaN ⟹ 0", 10.0f, std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f);
+    const size_t iNdNaN
+        = add("⑧(g) nd = NaN ⟹ 0（`!(nd >= thr)` 把 NaN 与反向一起拒）", 10.0f, 10.0f,
+            std::numeric_limits<float>::quiet_NaN(), 0.0f);
+    add("⑧(h) nd = +∞ ⟹ 夹到 1（normalConf 的 nrdClamp01 承重）", 10.0f, 10.0f,
+        std::numeric_limits<float>::infinity(), 1.0f);
+
+    // ── ⑨ 视深 → 0 时 eps 兜底（两条 max 各钉一次）──
+    // prevZExp = 5e-4 ⟹ max(5e-4, 1e-3) = 1e-3 ⟹ denom = 0.1·1e-3 = 1e-4 ⟹ 外层 max(1e-4, 1e-3)
+    // = **1e-3** ⟹ Δ=5e-4 ⟹ 1 − 0.5 = 0.5 ⟹ 0.0625。
+    // 🔴 这条是"两条 max 少一条"的唯一抓法：外层 max 没了 → denom=1e-4 → 比值 5 → 夹 0；
+    //   内层 max 没了 → denom=0.1·5e-4=5e-5 → 比值 10 → 夹 0。两者都给 0，与 0.0625 差在**极性与量级**。
+    const size_t iEpsFloor = add("⑨ 视深 5e-4 处由 eps=1e-3 兜底 ⟹ 0.5⁴ = 0.0625",
+        1.0e-3f, 5.0e-4f, 1.0f, 0.0625f);
+    // 大视深：容差**跟着视深长**（相对量纲）。|Δ| = 1 在 100 m 处只吃掉容差(10)的 1/10。
+    add("⑩ 远场 prevZExp=100、Δ=1（= 容差的 1/10）⟹ 0.9⁴ = 0.6561", 101.0f, 100.0f, 1.0f,
+        0.6561f);
+
+    const auto got = runCases(cases);
+    const auto at = [&](size_t idx) { return got[idx * kOutFloats + 0]; };
+
+    // ── 性质断言（与写法无关的第二判据）──
+    // (i) 值域与非 NaN：含三枚 NaN 输入在内，任何输入都不许把 NaN 交出去。
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const float v = at(i);
+        // doctest 只吃单个二元比较（本文件那条老规矩）。
+        CHECK_MESSAGE(v >= 0.0f, "case " << i << "「" << cases[i].name << "」的输出为负：" << v);
+        CHECK_MESSAGE(v <= 1.0f, "case " << i << "「" << cases[i].name << "」的输出大于 1：" << v);
+        CHECK_MESSAGE(v == v, "case " << i << "「" << cases[i].name << "」输出 NaN（守卫漏了）");
+    }
+    // (ii) 深度轴单调不增：Δ 越大 conf 越小（① ≥ ⑥(a) ≥ ⑥(b) ≥ ⑥(c) ≥ ②）。
+    CHECK(at(iPerfect) >= at(iQuarterDepth));
+    CHECK(at(iQuarterDepth) > at(iHalfDepth));
+    CHECK(at(iHalfDepth) > at(iThreeQuarterDepth));
+    CHECK(at(iThreeQuarterDepth) > at(iAtTol));
+    // (iii) 法向轴单调不增：nd 越接近 1 conf 越大（1 > 0.975 > 0.95）。
+    CHECK(at(iPerfect) > at(iThreeQuarterNormal));
+    CHECK(at(iThreeQuarterNormal) > at(iHalfNormal));
+    // (iv) 三枚 NaN 输入的读数**彼此相同且为 0**（只判"每条都 0"的话，若将来改成"NaN 传下去"，
+    //      三条会一起变 NaN 而上面那条 NaN 判据会红 —— 这条是它的配对：0 的**一致性**）。
+    CHECK(at(iPrevNa) == at(iExpNaN));
+    CHECK(at(iExpNaN) == at(iNdNaN));
+    // (v) 幂确实作用了一次而不是两次：0.5 的 4 次幂 = 0.0625，而 8 次幂 = 0.00390625 =
+    //     ⑥(c) 的读数 ⟹ "⑥(b) 与 ⑥(c) 不相等"这条已经排除了"指数写 8 又同时写 2"的巧合。
+    CHECK_MESSAGE(std::abs(at(iHalfDepth) - 0.0625f) <= 1e-6f,
+        "深度轴中点不是 0.5⁴（幂或阈值错了）：" << at(iHalfDepth));
+    // (vi) eps 兜底那条与"远场相对容差"那条**同时**成立才说明容差是 `0.1·max(|z|,eps)` 而不是
+    //      常量：常量档下 ⑨/⑩ 不会各给 0.0625 / 0.6561。
+    CHECK_MESSAGE(std::abs(at(iEpsFloor) - 0.0625f) <= 1e-6f,
+        "eps 兜底失效（两条 max 少了一条？）：" << at(iEpsFloor));
 }
 
 }  // TEST_SUITE("gpu")

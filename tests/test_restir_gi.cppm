@@ -4802,8 +4802,26 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 	CHECK(temporal.find("const float fastLen = min(fastPrev.a + 1.0, push.fastHistory);")
 		!= std::string::npos);
 	CHECK(temporal.find("const float alphaFast = 1.0 / fastLen;") != std::string::npos);
-	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, push.slowHistory);")
+	// 🔴 P3（2026-11-18）：慢历史的帧数上界从"`push.slowHistory` 一个数"换成**帽子变量** `slowCap`
+	//   （= `slow_history + confidence_extra · conf`，逐实例）。这条锚点因此钉三件事：
+	//   ① 递推的**形状**没变（仍是 `min(上一帧那一格的帧数 + 1, 帽)`，与 M2/M2b 逐字同）；
+	//   ② 帽子的**基数**仍是 `push.slowHistory`（conf 那一项只加不减）；
+	//   ③ 加的那一项**只**是 `push.confidenceExtra * confidence`（没有第二处乘子、不读别的通道）。
+	//   ⚠ 旧版这条钉的是整行 `…, push.slowHistory);`，P3 之后它变成"帽子不许含 conf"的假判据
+	//     （当场红）；改成下面三条按名钉，**没有放松**：`extra=0` 时逐位等于 slowHistory 这件事
+	//     由设备级读数（分通道档 E0 与 P2b 归档逐位相同）判，不由本锚点判。
+	CHECK(temporal.find("historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, slowCap);")
 		!= std::string::npos);
+	CHECK_MESSAGE(temporal.find("push.slowHistory + push.confidenceExtra * confidence")
+		!= std::string::npos,
+		"慢历史帽子不再是 `slowHistory + confidenceExtra · confidence` 这个形状（多一项 = conf 之外"
+		"还乘了别的东西；少一项 = 置信度整条没接上，而日志那行照打）");
+	// 🔴 快历史那顶帽子**不许**跟着 conf 变（它是慢历史裁剪的**界来源**，红线 ③ 的另一半）：
+	//    全文件里 `push.confidenceExtra` 只准出现**一次**（上面那条慢历史帽），而 `fastLen`
+	//    那条递推只吃 `push.fastHistory`。
+	CHECK_MESSAGE(countAll(temporal, "push.confidenceExtra") == 1,
+		"push.confidenceExtra 出现了 " << countAll(temporal, "push.confidenceExtra")
+		<< " 次（须恰 1 = 慢历史帽那一处；快历史帽子跟着 conf 变 = 界与被约束的历史共用自由度）");
 	// 🔴 **线性累积**：alpha 就是 `1/帧数`，`max(alphaBase, …)` 那层必须整条退场。
 	//    它回来了就等于稳态又被钳回 0.1（`1/32 < 0.1`），双速只剩"多一张图"的成本。
 	CHECK(temporal.find("const float alpha = 1.0 / historyLen;") != std::string::npos);
@@ -4884,7 +4902,7 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 //    `test_scene_config.cppm` 的「rtgi.denoise 四枚」（本用例不重复钉，见上面 ③④ 那条分工）
 //  · shader 里把任一数值改回 `static const`（哪怕同时还在读 push）→ ① 红
 //  · 键表少登记一枚 → 既有覆盖率护栏红（不在本用例）
-TEST_CASE("降噪尾五枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
+TEST_CASE("降噪尾七枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
@@ -4916,12 +4934,26 @@ TEST_CASE("降噪尾五枚调参接线源树契约：shader 零常量 / 节点�
 	// = 配置改了画面不动，正是本批唯一的风险）。
 	CHECK_MESSAGE(temporal.find("min(fastPrev.a + 1.0, push.fastHistory)") != std::string::npos,
 		"快历史帽子没吃 push.fastHistory");
-	CHECK_MESSAGE(temporal.find(", push.slowHistory)") != std::string::npos,
-		"慢历史帽子没吃 push.slowHistory");
+	// 慢历史那顶帽子自 P3 起经过**变量** `slowCap`（= `push.slowHistory + push.confidenceExtra ·
+	// confidence`，门关那一支仍是裸 `push.slowHistory`），所以这条正向半边改成钉"帽子那两行里
+	// 有 `push.slowHistory` 这个基数"——不是放松：基数没了 ⟹ 两条分支都拿不到配置值，当场红。
+	CHECK_MESSAGE(lineWithToken(temporal, "? push.slowHistory + push.confidenceExtra").empty() == false,
+		"慢历史帽子的分通道档那一支不再以 `push.slowHistory` 为基数（丢了基数 = conf 单独决定帽子；"
+		"丢了 `+ confidenceExtra · confidence` = 置信度整条没接上，而启动日志那行照打）");
+	CHECK_MESSAGE(lineWithToken(temporal, ": push.slowHistory;").empty() == false,
+		"慢历史帽子的**门关档**那一支不再是裸的 `push.slowHistory`（门关那一档多了一项 = 出厂逐位锚"
+		"的根据当场没）");
 	CHECK_MESSAGE(temporal.find("nrdChanStatsClip(fastStats, h.rgb, push.clipGamma)")
 		!= std::string::npos, "界宽没吃 push.clipGamma");
 	CHECK_MESSAGE(lineWithToken(atrous, "float sigmaL =").find("push.sigmaLumaK")
 		!= std::string::npos, "σ_l 的 K 没吃 push.sigmaLumaK（那一行退回了某个编译期数）");
+	// 🔴 P3 第六枚（慢历史帽的置信度加成）**真的被读**：只在分通道档那一支，且只出现一次。
+	//   它与上面几枚的区别 = 它**不在门关档**（门关那一支是裸 slowHistory），所以"配置改了画面
+	//   不动"这个风险在门关档永远测不出来；正向半边只能钉"push 那一格有读者"。
+	CHECK_MESSAGE(temporal.find("push.confidenceExtra * confidence") != std::string::npos,
+		"push.confidenceExtra 没有读者（那一格填了值而 shader 里没人读 = 扫档时画面不动）");
+	// 第七枚 `push.specPath` 是**身份位**不是旋钮（值来自构造期那个 bool），它的正向半边在
+	// 「P3 真 mvZ 与历史置信度源树契约」④；这里不重复钉（两处钉同一件事 = 改合同时要改两处）。
 
 	// ② **节点体只抄不填**：四枚在两个 impl 分区里各只有**一个**出现点（push 构造体那一行），
 	//    且那一行的右边就是活值里的成员本身。数一旦出现在这两份文件里（`denoise->value.slowHistory
@@ -4956,6 +4988,23 @@ TEST_CASE("降噪尾五枚调参接线源树契约：shader 零常量 / 节点�
 		CHECK_MESSAGE(src.find("RtgiDenoiseTuning{") == std::string::npos,
 			file << " 里凭空构造了一份调参（填数 = 第二份默认值真相源）");
 	}
+	// 🔴 P3 两枚（`confidence_extra` / `confidence_extra_spec`）的填值**只准走** `nrdConfidenceExtra`
+	//   这一处选路：那两枚成员**同名不同路**，直接写 `denoise->value.confidenceExtra` 的地方一旦
+	//   出现在 helper 之外，就有第二份"哪一路吃哪一枚"的逻辑（spec 的复用按 diffuse 的档加 = 画面
+	//   上只是那条链糊一点）。helper 内部允许读成员（它就是那一处），所以判式是"带 `denoise->value.`
+	//   前缀的直接取用恰 0 处"。
+	CHECK_MESSAGE(countAll(nrdImpl, "denoise->value.confidenceExtra") == 0,
+		"rtgi_nrd_impl 里有 " << countAll(nrdImpl, "denoise->value.confidenceExtra")
+		<< " 处**绕过** nrdConfidenceExtra 直接取那枚成员（选路逻辑出现第二份）");
+	// helper 本体恰一处声明 + 两处调用（push 填值 + 启动日志回声），且两条分支各取一枚成员。
+	CHECK_MESSAGE(countAll(nrdImpl, "constexpr float nrdConfidenceExtra(") == 1,
+		"nrdConfidenceExtra 的定义不是恰一处");
+	CHECK_MESSAGE(countAll(nrdImpl, "nrdConfidenceExtra(denoise->value") == 2,
+		"它的调用点不再是 2 处（push 填值 + 启动日志回声；少一处 = 日志与 push 可以各说一套）："
+		<< countAll(nrdImpl, "nrdConfidenceExtra(denoise->value"));
+	CHECK_MESSAGE(lineWithToken(nrdImpl, "return specPath ? tuning.confidenceExtraSpec")
+		.find("tuning.confidenceExtra;") != std::string::npos,
+		"选路那行不再是一枚走 spec 一枚走 diffuse（两枚互换编得过、跑起来只是帽子不对）");
 
 	// ③④ **出厂 lua == 成员默认** 与 **键表登记** 两条**不在这里**钉（用户 2026-11-17 补的硬约束
 	//    已落，但落点是 `tests/test_scene_config.cppm` 的「runtime_config：rtgi.denoise 四枚」：
@@ -4990,7 +5039,7 @@ TEST_CASE("降噪尾五枚调参接线源树契约：shader 零常量 / 节点�
 //  · 去掉 `diagnostics().configReload` 早退 → ④ 红
 //  · 生效值日志漏掉任一枚键名 → ⑤ 红
 //  · 装配层或回调里凭空构造一份调参（`RtgiDenoiseTuning{12.0f, …}`）→ ⑥ 红
-TEST_CASE("降噪尾五枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
+TEST_CASE("降噪尾七枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
 	const std::string live = stripComments(readRepoFile("rgl/base/runtime_config.cppm"));
 	const std::string scene = stripComments(readRepoFile("rgl/app/main_scene.cppm"));
 	const std::string wiring = stripComments(readRepoFile("rgl/app/main_wiring.cppm"));
@@ -5086,7 +5135,10 @@ TEST_CASE("降噪尾五枚热载接线源树契约：一份活值 / 节点体只
 	//    （帽子改小时历史长度下一帧被 min(len+1,cap) 自校正 ⟹ 头 1–2 帧是过渡帧）。
 	//    为什么肯为一句措辞立判据：这条链是给扫参的人用的，而扫参的人只看日志——少一枚键名 =
 	//    那一档到底生没生效读不出来（与"注入没生效"同形），少过渡帧那句 = 把过渡帧当稳态记账。
-	for (std::string_view key : {"slow_history=", "fast_history=", "clip_gamma=", "sigma_luma="})
+	// 🔴 P3 起是**七枚**：少点名一枚 = 扫那一个档的人只能靠画面判断注入生没生效，而这两枚
+	//   在 extra=0（出厂）与"没读进去"给出**完全相同**的画面（帽子不加）——日志是唯一的分界。
+	for (std::string_view key : {"slow_history=", "fast_history=", "clip_gamma=", "sigma_luma=",
+		"hitdist_meter_scale=", "confidence_extra=", "confidence_extra_spec="})
 		CHECK_MESSAGE(wiring.find(std::string{key}) != std::string::npos,
 			"热载成功那行没有点名生效值：" << key);
 	CHECK_MESSAGE(wiring.find("第 3 帧起算") != std::string::npos,
@@ -5110,6 +5162,159 @@ TEST_CASE("降噪尾五枚热载接线源树契约：一份活值 / 节点体只
 		"活值载体的创建点不是恰一处、或改成了位置聚合初始化（债-118 那个洞的形态）");
 }
 
+
+// ── P3（2026-11-18）真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：**源树**契约 ──────────────────
+//
+// ## 为什么这一族只能钉文本（与 op27 的分工）
+// 被钉的六件事实分别住在 `rtgi_nrd_pack` 的 mvZ/confidence 那两段、`rtgi_nrd_temporal` 的三条
+// 深度式与 `slowCap`、`RtgiNrd*` 三个节点体的 mapping 与 push 构造体、图侧两条 pass desc。
+// 它们**全部在门后进图**（门 `rtgi.restir` + `rtgi.nrd_shape` + `rtgi.nrd_split_tail`），
+// `just test` 拿不到运行体；而"式子算得对不对"这件事已经由 **op27**（`nrdHistoryConfidence`
+// 的设备端探针，`tests/test_restir_gi_algebra.cppm`）在纯函数层钉了。
+// 本用例因此**只钉接线与唯一来源**，不复述算式：钉的是
+//   ① mvZ 的来源是**矩阵**给的预测，不是"历史减现值"（后者用历史判历史 = 循环定义）；
+//   ② 四枚阈值只在 `rtgi_nrd_shape.slang` 定义一次，temporal 吃符号名；
+//   ③ pack 的 mapping 真的覆盖了 `sceneTaa`（binding 30，mvZ 的来源），且只有 pack 一家要它；
+//   ④ `specPath` 是**身份位**（构造期那个 bool），不是第二枚旋钮；
+//   ⑤ 两路 temporal **共读同一张** `rtgi_nrd_viewz`（几何量与"哪一路"无关，两张 = 两份真相）；
+//   ⑥ 出厂 `extra = 0` 那一档的帽子逐位是 `slowHistory`（机制在场而画面不变，是逐位锚的根据）；
+//   ⑦ confidence **不读辐射**（只吃 prevZ / 预测 / 法向点积）。
+// 这七条每一条都对应"编得过、跑起来画面能动、而没有任何端到端读数能归因"的形态。
+TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / 阈值单一来源 / 两路共读一张 viewz") {
+	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+	// 装配层那份**不剥注释**：`/*specPath=*/false` 这个写法本身就是判据的一部分（指定初始化
+	// + 行内注明是哪一路），剥掉注释就只剩一串位置实参（债-118 那个洞的形态）。
+	std::string giApp = readRepoFile("rgl/app/main_gi.cppm");
+	for (const std::pair<std::string_view, const std::string&> f :
+		{std::pair<std::string_view, const std::string&>{"pack", pack},
+		 {"temporal", temporal}, {"shape", shape}, {"atrous", atrous},
+		 {"rtgi_nrd_impl", impl}, {"decorate_rtgi_nrd", nrdDeco}, {"main_gi", giApp}})
+		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
+
+	// ── ① mvZ 的来源 = `prevViewProj`（矩阵），🔴 **不是** `h.a − curZ` ──
+	// 为什么这是本刀最要紧的一条：用历史去判历史，任何"历史错了"的形态都被它自己抹平
+	// （prevZ 与 curZ 来自同一条累积链，差恒小 ⟹ 深度判据恒过 ⟹ 拖影被"合法化"）。
+	CHECK_MESSAGE(countAll(pack, "readTaaPrevViewProj") == 1,
+		"pack 里 prevViewProj 的取用不是恰一处（0 处 = mvZ 又回到假值或历史差；2 处 = 两份预测）："
+		<< countAll(pack, "readTaaPrevViewProj"));
+	CHECK_MESSAGE(pack.find("mulM(readTaaPrevViewProj(), float4(P, 1.0)).w") != std::string::npos,
+		"prevViewZExpected 不再是「对**本帧**重建出的世界点 P 乘 prevViewProj 取 .w」（口径/对象错 = "
+		"预测的不是同一个点，或拿 clip.z 冒充线性视深）");
+	const std::string mvSrcLine = lineWithToken(pack, "const float prevViewZExpected = valid");
+	REQUIRE_MESSAGE(!mvSrcLine.empty(), "切不到 prevViewZExpected 那一行（判据会恒真）");
+	CHECK_MESSAGE(mvSrcLine.find("g_history") == std::string::npos,
+		"prevViewZExpected 那一行读了历史图（= 用历史判历史的循环定义）：" << mvSrcLine);
+	// 唯一一处读历史 = confidence 的 `prevZ`，且它只准装进 `prevZ`（不准参与 mvZ）。
+	const std::string histLine = lineWithToken(pack, "g_history.Load");
+	REQUIRE_MESSAGE(!histLine.empty(), "pack 里没有 g_history 的读点（confidence 整条没接）");
+	CHECK_MESSAGE(countAll(pack, "g_history.Load") == 1,
+		"pack 读上一帧历史不是恰一处：" << countAll(pack, "g_history.Load"));
+	CHECK_MESSAGE(histLine.find("prevZ") != std::string::npos,
+		"那一处历史读点不再赋给 `prevZ`（换对象 = 上面那条反向判据的对象也没了）：" << histLine);
+	// mvZ 的算式走 shape 的单一来源，两个实参**就是**那两枚具名量（各算一份 = 同一条链两把尺）。
+	CHECK_MESSAGE(countAll(pack, "nrdMotionVectorZ(prevViewZExpected, viewZLinear)") == 1,
+		"pack 的 mvZ 不再是 `nrdMotionVectorZ(prevViewZExpected, viewZLinear)` 这一处（换成手推差 = "
+		"pack 与 temporal 两侧对 mvZ 的符号约定可以分家，而 temporal 那边是加法）");
+	CHECK_MESSAGE(countAll(temporal, "viewZCur + mvSample.z") == 1,
+		"temporal 的 mvZ 消费点不再是唯一一处加法（0 处 = 没接；2 处 = 第二处不受 pack 那侧符号约定约束）");
+	CHECK_MESSAGE(countAll(temporal, "mvSample.z") == 1,
+		"motion 的 `.z` 在 temporal 里不再只被那一处加法读（多一处读者 = 第二个 mvZ 解释）");
+
+	// ── ② 四枚阈值只在 shape 定义一次；temporal 吃符号名，不留同值副本 ──
+	for (std::string_view def : {"static const float kNrdDepthRelTol = 0.1;",
+		 "static const float kNrdDepthEps = 1e-3;", "static const float kNrdNormalThreshold = 0.9;",
+		 "static const float kNrdConfidencePower = 4.0;"})
+		CHECK_MESSAGE(countAll(shape, std::string{def}) == 1,
+			"阈值不在 shape 里恰定义一次（两份真相 = 改一处只生效一半）：" << def);
+	// 🔴 temporal 里**不许**有旧名（`kDepthRelTol` 那族）副本：搬走之后留同值副本 = "看起来同步"，
+	//   而换档时只改 shape 的人会看到画面只变一半。注意 `kNrdDepthRelTol` 不含子串 `kDepthRelTol`。
+	for (std::string_view banned : {"kDepthRelTol", "kDepthEps", "kNormalThreshold",
+		 "kConfidencePower"}) {
+		CHECK_MESSAGE(temporal.find(banned) == std::string::npos,
+			"temporal 里还留着旧阈值名（搬走后不许留副本）：" << banned);
+		CHECK_MESSAGE(pack.find(banned) == std::string::npos,
+			"pack 里还留着旧阈值名：" << banned);
+	}
+	// 正向半边：三条深度式各吃一次 `kNrdDepthRelTol` / `kNrdDepthEps`，法向那条两路共用一次。
+	CHECK_MESSAGE(countAll(temporal, "kNrdDepthRelTol") == 3,
+		"temporal 里 `kNrdDepthRelTol` 的使用次数不是 3（三条深度式各一次）："
+			<< countAll(temporal, "kNrdDepthRelTol"));
+	CHECK_MESSAGE(countAll(temporal, "kNrdDepthEps") == 3,
+		"temporal 里 `kNrdDepthEps` 的使用次数不是 3（与上面同一组三条式子；少一处 = 某条丢了"
+		"近场兜底，掠射/近相机面上整条判据退化）：" << countAll(temporal, "kNrdDepthEps"));
+	CHECK_MESSAGE(countAll(temporal, "kNrdNormalThreshold") == 1,
+		"法向阈值不再是**两路共用**的一条（按路分叉 = 同一个几何量两套接受率）："
+			<< countAll(temporal, "kNrdNormalThreshold"));
+	// 别的 pass 不判深度（à-trous 只吃 σ_l 那两枚）。
+	CHECK_MESSAGE(atrous.find("kNrdDepthRelTol") == std::string::npos,
+		"à-trous 里出现了深度阈值（空间滤波不该判重投影）");
+
+	// ── ③ pack 的 mapping 覆盖 `sceneTaa`，且只有 pack 一家要它 ──
+	CHECK_MESSAGE(countAll(impl, "{\"sceneTaa\", HeapSlot{sceneData.taaSlot()}}") == 1,
+		"sceneTaa 的 mapping 不是恰一处（0 处 = shader import 了 scene 而 mapping 没有这个名字 ⟹ "
+		"烘映射时抛；2 处 = 第二份真相）：" << countAll(impl, "{\"sceneTaa\", HeapSlot{sceneData.taaSlot()}}"));
+	CHECK_MESSAGE(countAll(impl, "sceneTaa") == 1,
+		"impl 里 `sceneTaa` 的总出现数不再是 1（temporal **不 import scene**，它只读 pack 交的 viewz 图）");
+
+	// ── ④ `specPath` 是身份位（构造期那个 bool），不是第二枚旋钮 ──
+	CHECK_MESSAGE(countAll(impl, ".specPath = this->specPath ? 1u : 0u") == 1,
+		"push 的 specPath 不再是成员那一个 bool（读配置 = 把它当旋钮，而领哪一族 `_spec` 图、"
+		"pass 名、图侧形参都吃同一个 bool：一处换 = 位与图分家）");
+	CHECK_MESSAGE(countAll(giApp, "/*specPath=*/false") == 1,
+		"装配层 diffuse 那一条实例不再带**注明**的 `/*specPath=*/false`（位置实参 = 债-118 那个洞）");
+	CHECK_MESSAGE(countAll(giApp, "/*specPath=*/true") == 1,
+		"装配层 spec 那一条实例不再带**注明**的 `/*specPath=*/true`");
+	// 启动日志回声与 push 填值同走一处选路（两处的实参各点名一次，合起来 = 上一条用例的"恰 2 处"）。
+	CHECK_MESSAGE(countAll(impl, "nrdConfidenceExtra(denoise->value, this->specPath)") == 1,
+		"启动日志那一处不再经 nrdConfidenceExtra（日志与 push 各判一次 = 回声的数可以不是填进去的数）");
+	CHECK_MESSAGE(countAll(impl, ".confidenceExtra = nrdConfidenceExtra(denoise->value, specPath)") == 1,
+		"push 填值那一处不再经 nrdConfidenceExtra");
+
+	// ── ⑤ 两路共读**同一张** viewz（不存在 spec 专用那张）──
+	CHECK_MESSAGE(nrdDeco.find("kRtgiNrdViewZSpecName") == std::string::npos,
+		"图侧出现了 spec 专用的 viewz 附件名（同一份几何两张图 = 两路的深度判据各信各的）");
+	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc("),
+		"std::string{kRtgiNrdViewZName}") == 1,
+		"temporal 那侧的 viewz 读边不是恰一条（两路共用同一个 desc 构造函数，所以**每路一条**、"
+		"函数体内恰一处）");
+	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiNrdPackPassDesc("),
+		"std::string{kRtgiNrdViewZName}") == 1,
+		"pack 那侧的 viewz 写边不是恰一条");
+	CHECK_MESSAGE(countAll(impl, "resolveTemporalViewZSlot(") == 2,
+		"viewz 描述符的领槽点不再是「定义 + 唯一调用」两处（第二处 = 第二份档位/别名逻辑）："
+			<< countAll(impl, "resolveTemporalViewZSlot("));
+
+	// ── ⑥ 出厂 extra=0 那一档：帽子逐位 = slowHistory（机制在场而画面不变）──
+	// 这一组是"三档逐位锚 + 分通道档 E0 静态锚"在源树侧的根据：加成只准出现在分通道那一支、
+	// 且乘子只有一处（快历史帽子跟着 conf 变 = 界与被约束的历史共用自由度）。
+	CHECK_MESSAGE(countAll(temporal, "* confidence") == 1,
+		"confidence 的乘子不再是恰一处（慢历史帽那一处）：" << countAll(temporal, "* confidence"));
+	CHECK_MESSAGE(countAll(temporal, "nrdConfidenceOrZero") == 1,
+		"conf 的钳制不再是恰一处（多处 = 有第二处把 NaN 放行）：" << countAll(temporal, "nrdConfidenceOrZero"));
+	CHECK_MESSAGE(countAll(temporal, "fastCap") == 0,
+		"快历史也长出了自己的置信度帽子（红线 ③：界必须比被约束的历史快，跟着 conf 走就断了）");
+	// 门关/外部档的 conf 是**常数 1.0**（不是 0，也不是未初始化）：extra 出厂 0 ⟹ 那一支整条无效，
+	// 但形状必须仍是"有值且有限"，否则将来有人把 extra 打开时门关档直接 NaN。
+	CHECK_MESSAGE(lineWithToken(temporal, ": 1.0;").empty() == false,
+		"门关/外部档的 confidence 不再是常数 1.0（那一支丢了 = conf 变量在未定义分支上）");
+
+	// ── ⑦ confidence 不读辐射（三个实参全是几何量）──
+	const std::string confCall = lineWithToken(pack, "confidence = nrdHistoryConfidence(");
+	REQUIRE_MESSAGE(!confCall.empty(), "切不到 confidence 那一行调用（判据会恒真）");
+	CHECK_MESSAGE(countAll(pack, "nrdHistoryConfidence(") == 1,
+		"pack 里 nrdHistoryConfidence 的调用不是恰一处：" << countAll(pack, "nrdHistoryConfidence("));
+	CHECK_MESSAGE(confCall.find("prevZ, prevViewZExpected, dot(n, nPrev)") != std::string::npos,
+		"三个实参不再是「历史线性视深、矩阵预测、法向点积」：" << confCall);
+	for (std::string_view lum : {"cur", "g_fixed", "g_specular", "radiance"})
+		CHECK_MESSAGE(confCall.find(std::string{lum}) == std::string::npos,
+			"confidence 那一行读了辐射量「" << lum << "」（🔴 它必须**纯几何**：噪声进去 = 帽子跟着"
+			"噪声抖 = 闪烁，而 `pow(…,4)` 会把这份抖动放大成时域走样）");
+}
 
 // ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────
 //
@@ -5167,11 +5372,19 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		"record 的换代循环不再按成员 `histNames` 读（= 两条路都会去比同一族的 generation）");
 	CHECK_MESSAGE(body.find("kRtgiNrdHistNames[") == std::string::npos,
 		"record 里直接写了全局那张 diffuse 名单（spec 那一路会读到别人的 generation）");
-	// 构造期那张表也必须**按路**选（`nrdHistSpecs(specPath)`），否则成员填的就是 diffuse 一族。
+	// 构造期那张表也必须**按路**选，否则成员填的就是 diffuse 一族。P3（2026-11-18）起选表本体
+	// 挪进了 `ensureTemporalHistories`（四张历史的"领槽 + generation + 名字"三样成对交出，
+	// 与构造体的线性装配不同轴 —— 判据**没变**，只是切体换了签名）：构造体只准把 `specPath`
+	// 传进那条 helper，选表逻辑仍然**只有一处**。
 	const std::string ctorBody = functionBody(impl, "RtgiNrdTemporal::RtgiNrdTemporal(");
 	REQUIRE_MESSAGE(!ctorBody.empty(), "切不到 RtgiNrdTemporal 的构造体");
-	CHECK_MESSAGE(ctorBody.find("nrdHistSpecs(specPath)") != std::string::npos,
-		"构造期没按 `specPath` 选历史规格表（两条路会领同一族四张图）");
+	const std::string histFnBody = functionBody(impl, "TemporalHistTargets ensureTemporalHistories(");
+	REQUIRE_MESSAGE(!histFnBody.empty(), "切不到 ensureTemporalHistories 的函数体（判据会恒真）");
+	CHECK_MESSAGE(histFnBody.find("nrdHistSpecs(specPath)") != std::string::npos,
+		"领历史那张表不再按 `specPath` 选（两条路会领同一族四张图）");
+	CHECK_MESSAGE(ctorBody.find("ensureTemporalHistories(rtCache, halfExtent, specPath)")
+			!= std::string::npos,
+		"构造体不再把 `specPath` 传给领历史那条 helper（自己在构造体里再选一次表 = 第二份选表逻辑）");
 	CHECK_MESSAGE(countAll(impl, "nrdHistSpecs(specPath)") == 1,
 		"`nrdHistSpecs(specPath)` 的调用点不再是恰一处（第二处就是第二份选表逻辑）");
 
@@ -5307,7 +5520,10 @@ TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0
 		!= std::string::npos,
 		"二阶矩那条不再是「本帧 m2Cur + g_history2 原样混」：矩历史被卷进了 clamp 或递归");
 	// 节点体侧：两枚历史槽不许互换（颜色历史喂矩、矩喂颜色 = 一个 L 的 EMA 去喂 L² 的差）。
-	CHECK_MESSAGE(lineWithToken(impl, "\"g_history\",").find("histSlots[0]") != std::string::npos,
+	// ⚠ P3 起 pack 里也有一条 `"g_history",`（读上一帧历史算 confidence），所以锚点必须带上
+	//   temporal 那一侧的**取值**（`histSlots[0]`），不能只按变量名找行——只按名字找的话，
+	//   lineWithToken 会先撞上 pack 那条，判据当场失真（本项目抓过的"数错分母"同型形态）。
+	CHECK_MESSAGE(lineWithToken(impl, "\"g_history\", HeapSlot{histSlots[0]}").empty() == false,
 		"g_history 不再绑第一张历史（= 颜色历史那条 blit 的落点）");
 	CHECK_MESSAGE(lineWithToken(impl, "\"g_history2\",").find("histSlots[1]") != std::string::npos,
 		"g_history2 不再绑第二张历史（两条历史一互换，画面能动而没有任何断言会红）");
@@ -6495,10 +6711,22 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	const std::string packCall = pack;  // 全文找（片段级），行级锚点在下面 hitMeters 那一行
 	// 三个操作数各钉一次（doctest 只吃单个二元比较；而且少喂一个操作数正是本项目抓过的形态，
 	// 合在一条里就分不清是哪一个没了）。
-	CHECK_MESSAGE(lineWithToken(pack, "nrdNormHitDist(hitMeters, sceneViewDepth(P), rough,")
+	CHECK_MESSAGE(lineWithToken(pack, "nrdNormHitDist(hitMeters, viewZLinear, rough,")
 			.find("push.hitDistMeterScale)") != std::string::npos,
-		"pack 的归一化调用不再是 nrdNormHitDist(hitMeters, sceneViewDepth(P), rough, "
-		"push.hitDistMeterScale)（自己推一份归一化 = 同一条链上两把尺；米刻度不吃 push = 热载改不到）");
+		"pack 的归一化调用不再是 nrdNormHitDist(hitMeters, viewZLinear, rough, "
+		"push.hitDistMeterScale)（自己推一份归一化 = 同一条链上两把尺；米刻度不吃 push = 热载改不到）。"
+		"⚠ 第二实参 P3 起是**具名局部量** `viewZLinear`（同一个值被 mvZ 与视深附件共用），"
+		"所以「线性口径」这条判据挪到下面那条钉 `viewZLinear` 定义的地方，本条不再内联找名字");
+	// 🔴 P3 起线性视深只算**一次**并起名：`viewZLinear = valid ? sceneViewDepth(P) : 0.0`。
+	//   这条同时钉三件事：① 线性口径的唯一来源仍是 `sceneViewDepth`（不是欧氏 `viewZ`，两者差
+	//   一个 cosθ，掠射面上差 2 倍以上）；② 归一化 / mvZ / 视深附件**共用同一个值**（各算一份
+	//   = 同一格三个"多深"，两档对撞时那份差不是信号之差）；③ 天空格写 0 而不是非有限数。
+	CHECK_MESSAGE(lineWithToken(pack, "viewZLinear = valid ? sceneViewDepth(P) : 0.0;").empty() == false,
+		"`viewZLinear` 不再是「valid ? sceneViewDepth(P) : 0.0」这唯一一行（换成欧氏 viewZ、"
+		"或各消费点各算一次 = 同一条链上两把深度尺）");
+	CHECK_MESSAGE(countAll(pack, "sceneViewDepth(") == 1,
+		"pack 里 `sceneViewDepth(` 出现 " << countAll(pack, "sceneViewDepth(")
+		<< " 次（须恰 1 = 那一行定义；多一处 = 第二份线性视深）");
 	// 天空档那三行（`normHitDist = valid` / `? nrdNormHitDist(...)` / `: 0.0;`）各钉一次存在性：
 	// lineWithToken 找不到返回**空串**，所以判据是"非空"，不是跟 npos 比（那是一次类型错误，
 	// 编译器替我抓到了）。复合条件先落 bool —— doctest 只吃单个二元比较。
@@ -6749,9 +6977,30 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 		"temporal 现拼二阶矩 `m2 = m1² + var` 不再是唯一一行（两处 = 两份 m2 定义；零处 = 分通道档"
 		"把方差当二阶矩往下发给 à-trous，σ_l 塌成 eps 而画面照动）："
 		<< countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))"));
-	CHECK_MESSAGE(countAll(temporal, "push.splitTail != 0u") == 1,
-		"现拼那一支的门不再是唯一一处（无门 = 门关档也拼，等于把 fixed2 的二阶矩再加一次 m1²）："
-		<< countAll(temporal, "push.splitTail != 0u"));
+	// ⚠ 这条**原来是** `countAll(temporal, "push.splitTail != 0u") == 1`（当时全文件只有拼二阶矩
+	//   那一处吃档位）。P3 起档位合法地多了四处读者（线性视深、两条深度判据、confidence、慢历史
+	//   帽子），"全文件恰一处"这个数因此失效 —— 改成**逐处按名钉唯一**，判力比数数更强：
+	//   少一处（某条 P3 判据丢了门 ⟹ 门关档也读 viewz 附件 = 描述符别名没配好时直接采错图）红，
+	//   多一处（拼二阶矩那一支的门被删 = 门关档把 fixed2 的二阶矩再加一次 m1²）也红。
+	for (const char* gate : {
+		     "const float4 m2Cur = push.splitTail != 0u",
+		     "const float viewZCur = push.splitTail != 0u",
+		     "if (push.splitTail != 0u && push.specPath == 0u)",
+		     "else if (push.splitTail != 0u)",
+		     "const float confidence = push.splitTail != 0u",
+		     "const float slowCap = push.splitTail != 0u"})
+		CHECK_MESSAGE(countAll(temporal, gate) == 1,
+			"分通道档的这道门不再是恰一处（形状 `" << gate << "`）："
+			<< countAll(temporal, gate));
+	// 🔴 拼二阶矩那一支的**假支**必须仍读 `momentsSrc`（门关档走的就是它）：丢了它 = 门关档没有矩源。
+	CHECK_MESSAGE(temporal.find(": momentsSrc;") != std::string::npos,
+		"门关档的二阶矩不再是 `momentsSrc`（三元的假支被改 = 出厂那一档的矩源换了地方）");
+	// 🔴 深度判据的两条分通道支**必须**都排在 `historyValid` 那一大段里，且 spec 那一支必须与
+	//   diffuse 那一支互斥（`if … == 0u` / `else if`）：两条并列都执行 = 后一条覆盖前一条的
+	//   `historyOk`，diffuse 就悄悄用上 spec 的判据（两路同一个 alpha 却不同接受率，正是 §15.4 说的形态）。
+	CHECK_MESSAGE(countAll(temporal, "push.specPath") == 1,
+		"push.specPath 在 shader 里出现 " << countAll(temporal, "push.specPath")
+		<< " 次（须恰 1 = 深度判据选路那一处；第二处 = 有人拿它当旋钮，而它是身份位）");
 
 	// ④ 两侧同一个决定点：装饰器与节点体都经 `rtgiFixedVarianceName`，谁都不许自己判门。
 	const std::string momentsFn
@@ -6838,9 +7087,19 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 	CHECK_MESSAGE(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc(")
 			.find("rtgiNrdHistNames(specPath)") != std::string::npos,
 		"temporal 的四条历史边不再按路选表（两条链会共用 diffuse 那四张 = 互相覆盖历史）");
-	CHECK_MESSAGE(countAll(nrdDeco, "RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},")
-			== 0,
+	//   ⚠ 这条**原来是**在整个 `nrdDeco` 里数 `kRtgiNrdHistName` 的硬写次数 == 0。P3 起 pack 为了
+	//   算 confidence **合法地**硬读 diffuse 族的第一张历史（`rtgi_nrd_hist` 的 `.z` = prevZ），
+	//   全文件数就会误红。改成**按函数体分别钉**，判力更强：
+	//   · temporal 那八条边（两路 × 四张）里硬写 diffuse 族名 = 0（选表逻辑只准有一处）；
+	//   · pack 那一处 = 恰 1（confidence 的 prevZ 只准**一个**读者；涨到 2 = 第二份 prevZ 来源，
+	//     而 pack 只有一条实例、两路共用它，所以这一处本来就不可能按路分）。
+	CHECK_MESSAGE(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc(")
+			.find("RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},") == std::string::npos,
 		"temporal 的历史边里又出现了写死的 diffuse 那族名字（选表逻辑出现第二份）");
+	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiNrdPackPassDesc("),
+			"RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},") == 1,
+		"pack 读 confidence 用的 prevZ 那条边不再是恰一条（0 条 = 描述符在而图边不在 = 采到未声明读者；"
+		"2 条 = 同一条边写两遍，barrier 与 usage 都会重复登记）");
 	// (b) spec 那四条 commit 的**表**在、且只有一条 append 判点。
 	CHECK_MESSAGE(countAll(nrdDeco, "kRtgiNrdCommitSpecPassName") == 1,
 		"spec 那四条 commit 的表项不再是恰一条（0 条 = 那四张 history 本帧无人写，compile 当场拒）："

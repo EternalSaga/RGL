@@ -1,7 +1,8 @@
 # 去噪尾对撞与旧刀重放（第二阶段计划）
 
-> 状态：**现行**（2026-11-18：P2a/P2b 已落地，P3 待做）。前置 = 世界单位归一到米（`docs/world_units_plan.md`）
-> 已就绪；P2 split/demod 已落地（`6b2fb2b1`/`d20e1150`），剩 P3 confidence/mvZ。上阶段（P1/P1.5、方斑归因、K/M）→
+> 状态：**现行**（2026-11-18：P2a/P2b/P3 已落地；P3 默认关、矩阵裁决 `extra=0`，下一步 = spec 空间滤波）。
+> 前置 = 世界单位归一到米（`docs/world_units_plan.md`）已就绪；P2 split/demod 已落地
+> （`6b2fb2b1`/`d20e1150`），P3 confidence/mvZ 已落地（本提交，默认关）。上阶段（P1/P1.5、方斑归因、K/M）→
 > `docs/denoiser_completion_plan.md` §13/§14 与 `docs/nrd_shape_plan.md` §6.1.0.20–22。
 >
 > 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
@@ -170,11 +171,39 @@
 - `splitSpecular=0` 与 `nrd_external` 两档改前/改后逐位（或 SSIM 1.0）；
   `rtgi_diffuse_full` 的 mean 与 N0 同量级（重建口径正确的第一道检查）。
 
-### P3 confidence / mvZ（替掉假 1.0 / 假 0）
+### P3 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽（2026-11-18 落地，门默认关）
 
-- confidence = 可见性/历史置信度（trace 已有可见性信息）；mvZ = 运动矢量的 Z；
-- 先用它们做**拒绝/加速**（低置信度 = 更快遗忘），不要一上来改全局 K/M；
-- 验收：运动火点、鬼影、lag 三列；与 NRD 对照。
+- **真 mvZ（替掉假 0）**：`rtgi_nrd_pack` 用 `readTaaPrevViewProj()` 把当前世界点投回上一帧，
+  `prevViewZExpected = (prevViewProj·P).w`；`mvZ = prevViewZExpected − sceneViewDepth(P)`。
+  这是**独立于历史**的预测量（相机矩阵给），不是 `h.a − viewZ` 的循环定义。三档都写
+  `motion.z`；门关/外部档不读它。
+- **历史置信度（替掉假 1.0）**：`rtgi_nrd_shape.slang::nrdHistoryConfidence(prevZ, prevViewZExpected,
+  normalDot)` = `((1 − |prevZ−prev|/(tol·max(|prev|,eps))) · (dot−0.9)/0.1)^4`，只吃几何量
+  （历史 `.a` 线性视深 + 矩阵预测 + 本帧法向），**不读辐射**（空间梯度 / `|h−cur|` 两族已被
+  读数否决，见 §6.1.0.5，别重做）。pack 写 `guides0.z`（分通道档真值；门关/外部档仍 1.0）。
+  四枚阈值搬进 shape 层作唯一来源。
+- **per-path 深度判据**（物理口径，不是"更保守"）：门关档旧欧氏式逐字冻结；分通道 **diffuse**
+  走 mvZ 预测（Lambertian 视角无关，允许跨相机运动复用历史）；分通道 **specular** 走旧式形状的
+  **线性测度**（GGX 视角相关，不把旧视角的反射拖到新视角）。spec 的拖影风险另由
+  `confidence_extra_spec` 默认 0 守。
+- **置信度只改帽，不改 alpha**：`slowCap = slow_history + confidence_extra·conf`，
+  `historyLen = min(prevLen+1, slowCap)`；`alpha = 1/historyLen` 一字未动。两枚配置键
+  （`confidence_extra` / `confidence_extra_spec`，单位 = 帧）默认 0；`extra=0` 时帽逐位等于
+  `slow_history`，分通道档静态与 P2b 归档 **18/18 件逐位相同**。
+- **矩阵（2026-11-18，七臂 × W/SP，读数 → `/home/robin/program/p3/读数摘要.md`）**：
+  W 湿面 near 的块 std / 高通残差只降 **1.1–2.2%**，`dcr_rms` 掉 **3.5%(E4) / 5.2%(E8) /
+  7.3%(E16)**；mid 噪声升 ~3%、far 火点 204→294（+44%）；**E8 ≡ G8（全局 `slow_history=20`）**
+  静态与三腿运动逐项相等 ⟹ 当前机位（视深 30.5 m、fast 总位移 0.35 m ≈ 10 px）下置信度几乎
+  恒 1，门控没有区分度。⟹ **出厂两枚键保持 0；要开先换更强激励（truck ×4 / 近处掠射）并重测。**
+- **diffuse 新判据的代价/收益**：E0（新代码 extra=0）vs P2b 旧代码在 truck/dolly 上改变
+  0.06–2.9% 纹素的累积结果（可归因给代码，同代码两跑逐位相同），但 lag/dcr/火点区域表在四位
+  小数上全等 ⟹ 本批激励下测不出。它是正确性改动，不是画质收益。
+- **外部臂**：pack 现在三档都写真 mvZ（`IN_MV.z`），外部 NRD 臂的交付图因此有真变化
+  （W 交付 PNG SSIM 0.9999893，略低于档；上游 `rtgi_fixed/fixed2/hitdist` 逐位相同）。
+  矩阵里 NRD 参照用新构建重采。
+- 判据：`tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」①–⑦ +
+  `nrdHistoryConfidence` 的 op27 数值锚（完美=1 / 阈值=0 / 反向=0 / 单调）+ push/绑定/附件
+  条数与门关反向半边。
 
 ## 5. 旧刀按症状请回来（不按刀名）
 
@@ -390,6 +419,8 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
   `--motion truck`）。
 - `6b2fb2b1` P2a 第 2 步（两路 split/demod 接进自研尾；门 `rtgi.nrd_split_tail` 默认关）。
 - `d20e1150` P2b（逐路方差 + spec 跨帧历史；P2a 的白方块火点根治）。
+- **P3（本提交，2026-11-18）** 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：两枚配置键
+  `confidence_extra` / `confidence_extra_spec` 默认 **0**；矩阵结论是**不开**（见 §4 P3）。
 
 ### 9.2 用户现场（2026-11-18，`nrd_split_tail = true`）
 
@@ -405,14 +436,18 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
 噪点的来源分两半：① 清晰度回来的必然代价（N0 看起来“干净”有一部分是 8px 方核抹平）；
 ② spec 的 confidence/alpha 差距（NRD 同格 0.087 vs 我们 5.7）——后者是 P3。
 
-### 9.3 下一步 = P3（confidence / mvZ）
+### 9.3 下一步 = spec 空间滤波（不是继续加时域）
 
-- 给 **spec 路自己的置信度/alpha**（大概率就是 NRD 那 0.087 的差距），同时补运动档的时域判断；
-  不要把“给它加 clamp/放宽 σ_l”当解法（会重新糊掉湿面细节）。
-- 之后四臂矩阵**从零采**（P2a 那批门开读数作废）：W/SP 优先，静态 + 慢/快 dolly + truck；
-  新工具（`--tiers`/`--attachments`/`--motion truck`/`--fields`）已就绪。
+- P3 矩阵的裁决：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉 3.5–7.3%，**E8 ≡ G8** ⟹
+  时域累积不是噪点的主杠杆；NRD 的优势在**空间**（W 湿面 near 的 dcr +24%、高通残差 −12%）。
+  下一步打 **specular 的空间滤波**：按真 hitDist/roughness 变半径（替掉固定 step），或在
+  demod 信号上做 Catmull-Rom；diffuse/specular 分开，别再把两路塞回同一个核。
+- 先量后改（P3 矩阵 §6 的排序）：① 把 `rtgi_nrd_guides0.z`（conf 直方图）与 `rtgi_nrd_len`
+  （历史帧数）加进读回白名单，把“conf≈1”从推论变成读数；② 补 SP 的 E8D 一臂，定“哪一路该有
+  extra”（W 说 spec、SP 说 diffuse，方向不一致）；③ 换激励（truck ×4 / 近处掠射）再判 diffuse
+  新深度判据值不值。
 - 已知残留：SP near dcr 0.1354 比 NRD 0.1240 高 9%；W 快腿 lag÷地板 1.06–1.19（P2a 1.02–1.06，
-  分母降 8.5× 后比值对噪声更敏感）；spec 历史与 diffuse 共享 alpha。
+  分母降 8.5× 后比值对噪声更敏感）；spec 与 diffuse 共享几何置信度（帽加成已分两枚）。
 - **债/锚**：债-197（A/B 竖直面 GI 暗 20–39%，未归因）；世界单位锚**待换代**（门开 `a7f66306` 旧值 vs
   实际 `20438743`，`docs/还债总账.md` 顶部有「待换代」注记）；外部 NRD 臂自身 5 跑多哈希 ⟹ 该臂只走
   SSIM 档（0.99999），逐位差几千像素不许当改动入账。

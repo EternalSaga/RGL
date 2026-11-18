@@ -177,7 +177,7 @@ constexpr std::array<RtgiNrdAttachmentRow, 12> kRtgiNrdExternalRows{{
 // 一路的对应图**逐张同档**——两路走同一个 SPV，视图格式不同 = 同一个 shader 两种读法）。
 // 🔴 本表**有** history 行（P2b 起四张），所以申报循环那条 `storageImage = !history` 与
 //    「history 行必须与 `kRtgiNrdHistSpecNames` 同数同序」那条锁一起覆盖它（下面两条）。
-constexpr std::array<RtgiNrdAttachmentRow, 14> kRtgiNrdSplitTailRows{{
+constexpr std::array<RtgiNrdAttachmentRow, 15> kRtgiNrdSplitTailRows{{
 	{kRtgiFixedVarianceName, kRtgiMomentFormat, false},
 	// P2b 第 1 步：spec 那一路的方差（同格式、同缩放，只差一张图；理由 → contracts 声明处 1️⃣）
 	{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false},
@@ -189,6 +189,13 @@ constexpr std::array<RtgiNrdAttachmentRow, 14> kRtgiNrdSplitTailRows{{
 	{kRtgiAtrousASpecName, kRtgiSignalFormat, false},
 	{kRtgiAtrousBSpecName, kRtgiSignalFormat, false},
 	{kRtgiDiffuseSpecName, kRtgiSignalFormat, false},
+	// P3（2026-11-18）：**本帧线性视深**。写者 = `rtgi_nrd_pack`（binding 12），读者 = 两路
+	// temporal（binding 13，共读这一张 —— 它是几何量，与"哪一路"无关，第二张 = 两份真相）。
+	// 🔴 与外部臂那张 `kRtgiNrdViewZName` **同名同格式、不同写者**：两档互斥（`nrd_external` 与
+	//    `nrd_split_tail` 同时开 = 拒启动），所以这张图任何时刻只有一个写者；名字只有一个常量。
+	//    为什么不用 `rtgi_nrd_radiance` 的 `.a` 之类"顺手挤一格"：那张图的 `.a` 没有定义，
+	//    而"同一张图两种语义"正是本仓反复登记的悬空指针形态。
+	{kRtgiNrdViewZName, kRtgiSignalFormat, false},
 	// P2b 第 2 步：四张跨帧历史。**排在最后**、顺序与 `kRtgiNrdHistSpecNames` 逐字对齐（下面那条
 	// 按名逐个比的对账吃顺序），格式与 diffuse 那四张**逐张同档**（同一份 temporal SPV）。
 	{kRtgiNrdHistSpecName, kRtgiSignalFormat, true},
@@ -371,12 +378,16 @@ std::vector<RgPassAttachment> rtgiNrdStorageOutputs(std::span<const std::string_
  * 图边也恒在。图边与描述符各写一份 = 本仓实测过的那条静默错（描述符指 A 而 barrier 按 B 转）。
  * @param depthName 按角色反查到的 depth 附件名（「认角色不认名字」纪律，同 trace/temporal）
  * @param splitTail P2a 第 2 步（门 `rtgi.nrd_split_tail` 的合取，由 `decorateRtgiTracePass` 折好）。
- *        true = 多挂**两条**边：读 `rtgi_fixed2`（= resolve 本帧写的 `specularDemod`）、写
- *        `rtgi_nrd_radiance_spec`（specular 那一路进滤波器的入口）；false = 一条都不挂。
- *        🔴 与节点体那侧**同一个 bool** 决定领不领这两枚描述符：SPV 无条件声明 binding 10/11，
+ *        true = 多挂**四条**边：读 `rtgi_fixed2`（= resolve 本帧写的 `specularDemod`）、写
+ *        `rtgi_nrd_radiance_spec`（specular 那一路进滤波器的入口）、读 `rtgi_nrd_hist`（P3：
+ *        confidence 要的上一帧线性视深）、写 `rtgi_nrd_viewz`（P3：本帧线性视深，两路 temporal
+ *        共读）；false = 一条都不挂。
+ *        🔴 与节点体那侧**同一个 bool** 决定领不领这四枚描述符：SPV 无条件声明 binding 10/11/12/13，
  *        门关档把描述符**别名**到已有的两张同规格图（`g_fixed` / `g_outRadiance`）并保证一次
  *        都不读写它们 —— 「边在而没人读」与「描述符在而图边不在」都是本仓登记的假绿形态，
  *        所以两边同进同退（判据 = 附件条数 + 绑定面计数的门控用例，各含反向半边）。
+ *        ⚠ P3 那条**读** `rtgi_nrd_hist` 的边是跨帧读：历史附件的"本帧没人写过就读"豁免只能由
+ *        这条边给（漏它 = 图编译期当场拒，响亮）。它的写者仍是帧末那条 commit，与本 pass 无关。
  */
 export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTail) {
 	RgPassDesc pass{
@@ -413,12 +424,25 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
 			RgPassAttachment{.attachment = std::string{kRtgiHitDistName},
 				.usage = RgUsage::sampleRead}}};
 	if (splitTail) {
-		// 分通道档多挂的两条（读 specularDemod / 写本路 radiance）。写者 `restir_resolve` 与
-		// 另一条 `rtgi_fixed` 是同一次 dispatch，所以布局链靠既有的先后序成立，不需要额外声明。
+		// 分通道档多挂的四条（读 specularDemod / 写本路 radiance / 读上一帧历史 / 写本帧视深）。
+		// 写者 `restir_resolve` 与另一条 `rtgi_fixed` 是同一次 dispatch，所以布局链靠既有的先后序
+		// 成立，不需要额外声明。
 		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
 			.usage = RgUsage::sampleRead});
 		pass.outputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiNrdRadianceSpecName},
 			.usage = RgUsage::storageImageWrite});
+		// ── P3（2026-11-18）两条 ──
+		// 🔴 `rtgi_nrd_viewz` 的写者与读者都在本档内（pack 写、两路 temporal 读）；**外部臂那张
+		//    同名附件与本档无关**（写者是 adapter，两档互斥）。声明成 storageImageWrite：漏这条
+		//    边 = 图不知道有人写它 ⟹ 读者拿到的是上一帧那张图（与 pack 读 velocity 漏边同一种错，
+		//    静态读不出来，一动就慢一帧）。
+		pass.outputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiNrdViewZName},
+			.usage = RgUsage::storageImageWrite});
+		// 🔴 这条**读**边同时是那张 `history=true` 附件的读前置豁免：本 pass 排在帧末 commit 之前，
+		//    没有这条边时图编译按"本帧没人写过它就读"当场拒（响亮，不是静默读到垃圾）。
+		// ⚠ 排在 specularDemod 那条**之后**不承重（节点体按变量名烘 mapping），承重的只有"在不在"。
+		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},
+			.usage = RgUsage::sampleRead});
 	}
 	return pass;
 }
@@ -457,10 +481,19 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
  *        ⚠ P2b 起两路**不再共用矩源**（`momentsName` 按路取），四张历史也按路取
  *        （`rtgiNrdHistNames(specPath)`）：P2a 那两处"共享"都是近似，而 spec 那一路的
  *        交付除过 `F0`，共享方差 = σ_l 被压低 1/F0 倍不敢混邻居（实测 = 阳性锚两格 1242/292）。
- *        两路的 `historyValid` 判式**同一条**（本仓没有 spec 专用的 confidence，所以也不许给它
- *        单独一套 alpha，见 `RtgiNrdTemporal` 的 `withHistory`）。
+ *        两路的 `historyValid` 判式**同一条**（换代 / 首帧 / 相机跳切与"哪一路"无关），
+ *        两路读的 confidence 也**是同一个几何量**（pack 写一次进 `rtgi_nrd_guides0.z`，两路共读；
+ *        🔴 **不是**"spec 有自己的一张 confidence 图"）。P3 起两路**确实各自成套**的是两件：
+ *        ① 慢历史帽的加成键（`rtgi.denoise.confidence_extra` vs `confidence_extra_spec`，
+ *           经 push 的 `confidenceExtra` 逐实例填）；② 深度判据用哪条式子（push 的 `specPath`
+ *           位：diffuse 吃 mvZ 预测=视角无关可跨视角复用，spec 吃"跨帧同屏幕格"的线性视差检验
+ *           =视角相关不领那份情）。`alpha = 1/historyLen` 两路同一条，谁都没有第二套权重式。
+ * @param splitTail P3（2026-11-18）：true = 多挂**一条**读 `rtgi_nrd_viewz` 的边（pack 写的本帧
+ *        线性视深；两路**共读同一张**，几何量与路无关）。false = 不挂（门关档那张附件不在图里，
+ *        挂了 = 图编译报 unknown attachment）。🔴 与节点体那侧领不领那枚描述符**同一个** bool。
  */
-export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool specPath) {
+export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool specPath,
+	bool splitTail) {
 	const auto names = rtgiNrdSignalNames(specPath);
 	const auto passName = specPath ? kRtgiNrdTemporalSpecPassName : kRtgiNrdTemporalPassName;
 	RgPassDesc pass{
@@ -496,6 +529,15 @@ export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool spe
 			// 本帧矩源（门关 = rtgi_fixed2 / 分通道档 = 本路那张方差，判点在参数上）。
 			RgPassAttachment{.attachment = std::string{momentsName},
 				.usage = RgUsage::sampleRead}}};
+	// ── P3（2026-11-18）：本帧线性视深那条读边（`rtgi_nrd_viewz`，写者 = pack）──
+	// 🔴 **只在分通道档挂**（判点 = 参数 `splitTail`，与节点体领不领那枚描述符**同一个** bool）：
+	//   门关档那张附件**根本不存在**（它只进 `kRtgiNrdSplitTailRows`），多挂 = 图编译报
+	//   unknown attachment（响亮）；反过来"节点体领了真槽而图边不在"= 布局不转换（要设备才看见）。
+	// 🔴 两路 temporal **共读这一张**（几何量与"哪一路"无关）：给 spec 另来一张 = 同一份几何
+	//   两份真相，两路的深度判据会各信各的。
+	if (splitTail)
+		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiNrdViewZName},
+			.usage = RgUsage::sampleRead});
 	// 🔴 **四张历史按路领**（P2b，2026-11-18）：spec 那一路读自己的四张 `_spec` 历史，
 	//   与 diffuse 那四张**不同名、不共用图**（共用 = 两条链互相覆盖历史，动起来的拖影会串味，
 	//   而 compile 照过、VVL 照静默）。名单只有一个来源 = `rtgiNrdHistNames(specPath)`；

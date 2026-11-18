@@ -234,6 +234,34 @@ export struct RtgiDenoiseTuning {
 	///   债-118 同族，只能靠注释 + `unitScale` 那枚 sidecar 锚兜着）。
 	/// 值域判点在解析期（`> 0`；0 = 每格都判成"命中无穷远"），与同块另四枚同一条纪律。
 	float hitdistMeterScale = 1.0f;
+	/// **慢历史帽子的置信度加成**（P3，2026-11-18；`rtgi.denoise.confidence_extra`，默认 **0.0**；
+	/// 合法域 **≥ 0**）。落点 = `rtgi_nrd_temporal` 的 `push.confidenceExtra`：
+	/// `slowCap = slow_history + 本值 · conf`、`A_s = min(A_s_prev + 1, slowCap)`。
+	/// `conf` ∈ [0,1] 是 pack 交的**几何**历史置信度（`rtgi_nrd_shape.slang::nrdHistoryConfidence`
+	/// = 线性视深残差 + 法向点积、幂 4；🔴 **不读辐射**），所以本值 = "conf=1 那一格最多还能再
+	/// 多记几帧"。为什么不"全局把 slow_history 调大"：M2b 实测 12→32 那一档三列一起变差
+	/// （块 std p99 0.12× / DCR −15% / 推拉 lag +31%~+73%）⟹ 本值要的是**逐像素**复用，
+	/// 全文 → `docs/denoiser_replay_plan.md` §4 P3。
+	/// 🔴 **默认 0.0 = 帽子逐位等于 `slow_history`**（`x + 0.0·f` 在 IEEE 下逐位是 `x`，前提 `f`
+	///   有限，而 conf 由 `nrdConfidenceOrZero` 保证 ∈ [0,1]）⟹ P3 的机制落地而画面一格不变，
+	///   本刀的逐位判据（分通道档 extra=0 与 P2b 归档相同）就是这条。
+	/// 🔴 它**不是**"把 confidence 乘进 alpha"：A2 那一刀（`alphaBase = lerp(0.25,0.1,conf)`）与
+	///   第六刀那一族（`max(alphaBase, 1/n)`）都被读数否决过（`docs/nrd_shape_plan.md` §6.1.0.5
+	///   / §0.5「2026-11-14 自研补齐 A」），**不许重做**；改的是**帽**（帧数上界），
+	///   `alpha = 1/historyLen` 那条式子一字未动。
+	/// ⚠ 改档的物理后果与 `slow_history` 同一条：递推 `A = min(A_prev+1, cap)` ⟹ conf 掉下去的
+	///   格子下一帧就被压回 `slow_history`，conf 升上来的格子逐帧爬坡（扫参读数从第 3 帧起算）。
+	float confidenceExtra = 0.0f;
+	/// specular 那一路**自己的**置信度加成（P3；`rtgi.denoise.confidence_extra_spec`，默认 **0.0**；
+	/// 合法域 **≥ 0**）。与上一枚同一条式子，只是喂给 `rtgi_nrd_temporal_spec` 那一次实例。
+	/// 🔴 为什么分两枚而不是两路共用一份：spec 那一路从 P2b 起有**自己的**四张跨帧历史
+	/// （`rtgi_nrd_hist_spec` / `len_spec` / …），而两路交给滤波器的信号除过**不同**的材质项
+	/// （diffuse 除 `albedo·(1−metallic)`、spec 除 `F0`；共享方差的代价实测 = 锚格 1242/292，
+	/// 见 `kRtgiFixedVarianceSpecName` 声明处）⟹ 同一份加成换算到两条链上**不是**同一个时域响应。
+	/// docs §9.3 那句"spec 历史与 diffuse 共享 alpha"点名的就是这一件，本枚是它的出口。
+	/// ⚠ 取值路径唯一 = `rtgi_nrd_impl.cppm::nrdConfidenceExtra(tuning, specPath)`（填 push 与
+	///   启动日志两处共用它）；两侧各写一份三元的现场 = 日志回声一个数而 push 里是另一个数。
+	float confidenceExtraSpec = 0.0f;
 };
 
 /**

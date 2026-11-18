@@ -5045,3 +5045,34 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
   SP 预测 0.221、实机 0.235（+6%）。同类预测要么算拒邻率，要么把“邻居全可用”当**上界**报。
 - 逐位：门关 `93be0118`、出厂 `20438743`；外部臂跨构建 SSIM 0.9999967（该臂自身 5 跑多哈希）。
   全文/接线/测试 → `docs/denoiser_replay_plan.md` §4 P2b。
+
+### 6.1.0.24 P3：真 mvZ + 历史置信度 + 置信度驱动的慢历史帽（2026-11-18；门默认关；**矩阵裁决 extra=0**；读数落 `/home/robin/program/p3/`）
+
+- **真 mvZ（替掉假 0）**：pack 用 `readTaaPrevViewProj()` 把当前世界点投回上一帧，
+  `prevViewZExpected = (prevViewProj·P).w`、`mvZ = prevViewZExpected − sceneViewDepth(P)`。
+  独立于历史（相机矩阵给），不是 `h.a − viewZ` 的循环定义；三档都写 `motion.z`。
+- **历史置信度（替掉假 1.0）**：`nrdHistoryConfidence(prevZ, prevViewZExpected, normalDot)` =
+  `((1 − |prevZ−prev|/(tol·max(|prev|,eps))) · (dot−0.9)/0.1)^4`，只吃几何量，不读辐射
+  （空间梯度 / `|h−cur|` 两族已被读数否决，见 §6.1.0.5）。四枚阈值搬进 `rtgi_nrd_shape.slang`
+  作唯一来源；pack 写 `guides0.z`（门关/外部档仍 1.0）。
+- **per-path 深度判据**：门关档旧欧氏式逐字冻结；diffuse 走 mvZ 预测（Lambertian 视角无关）；
+  specular 走旧式形状的**线性测度**（GGX 视角相关，不把旧视角反射拖到新视角）。spec 的拖影
+  风险另由 `confidence_extra_spec` 默认 0 守。
+- **帽**：`slowCap = slow_history + confidence_extra·conf`，`historyLen = min(prevLen+1, slowCap)`；
+  `alpha = 1/historyLen` 未动。两枚配置键默认 0，单位 = 帧；`extra=0` 时帽逐位等于 `slow_history`。
+- **逐位**：门关 `93be0118c4c7dadf`（A/B 各 3 跑、跨构建 0 像素差）、出厂 `20438743003f38ac`；
+  分通道档 `extra=0` 静态 W/SP 与 P2b 归档 **18/18 件逐位相同**；六道门禁全绿
+  （`test` 1274 例 / `test-gpu` 80 例含 op27 / `checks --strict` 0 警告 / `smoke` errors=0）。
+- **矩阵（七臂 × W/SP，`/home/robin/program/p3/读数摘要.md`）**：W 湿面 near 的块 std / 高通残差
+  只降 **1.1–2.2%**，`dcr_rms` 掉 **3.5%(E4) / 5.2%(E8) / 7.3%(E16)**；mid 噪声升 ~3%、
+  far 火点 204→294（+44%）；**E8 ≡ G8（全局 `slow_history=20`）** 静态与三腿运动逐项相等
+  ⟹ 当前机位（视深 30.5 m、fast 总位移 0.35 m ≈ 10 px）置信度几乎恒 1，门控没有区分度。
+  W 上唯一有可见效果的是只给 spec（E8S；≥8/255 差 3196 px），而它恰是拖影风险那一路。
+- **diffuse 新判据**：E0（新代码 extra=0）vs P2b 旧代码改变 0.06–2.9% 纹素的累积结果（可归因给
+  代码，同代码两跑逐位相同），但 lag/dcr/火点区域表四位小数全等 ⟹ 本批激励下测不出收益/代价。
+- **裁决**：两枚 `confidence_extra*` 出厂保持 **0**；时域累积不是噪点主杠杆（NRD 的优势在空间：
+  W near dcr +24%、高通残差 −12%）⟹ 下一刀 = **specular 空间滤波**（真 hitDist/roughness 变半径
+  或 demod 上的 Catmull-Rom），先补 `rtgi_nrd_guides0.z` / `rtgi_nrd_len` 读回与 SP 的 E8D 一臂。
+- 判据：`tests/test_restir_gi.cppm`「P3 真 mvZ 与历史置信度源树契约」①–⑦；op27 数值锚
+  （完美=1 / 阈值=0 / 反向=0 / 单调）；push 36B / pack 22 绑定 / temporal 14 绑定；图侧
+  `rtgi_nrd_viewz` 的附件与边只在 `!external && splitTail`（含门关反向半边）。

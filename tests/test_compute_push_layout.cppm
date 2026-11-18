@@ -457,7 +457,8 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	// （债-118 说的"位置聚合初始化"那个无机器判据的洞，在本枚的对策是**消费点必须用指定初始化**）。
 	//   P1.5 起 pack 从 16B 长到 20B（末格 = 同一族的第五枚 `hitdist_meter_scale`），
 	//   ⚠ 2026-11-18 P2a 第 2 步再长到 **24B**（末格 = 分通道档档位），unpack 也从 16B 长到 20B
-	//   （两枚保留格升成真字段 + 同一枚档位）⟹ 三枚现在各自 24 / 28 / 20。守卫因此从
+	//   （两枚保留格升成真字段 + 同一枚档位）⟹ 那两枚一度是 24 / 20；P3（2026-11-18）起
+	//   temporal 是 **36**（末两格 = 置信度加成 + 哪一路的身份位），pack/unpack 没动。守卫因此从
 	//   "名字对不对"升级成"名字 + 尺寸一起对"（下面那条 pack↔unpack 的关系钉的是**差一格**）。
 	CHECK(sizeof(RtgiNrdPackPush) == 24);
 	CHECK(offsetof(RtgiNrdPackPush, halfW) == 0);
@@ -494,13 +495,26 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 		== offsetof(RtgiNrdTemporalPush, slowHistory) + 4);
 	CHECK(offsetof(RtgiNrdTemporalPush, clipGamma)
 		== offsetof(RtgiNrdTemporalPush, fastHistory) + 4);
-	// P2a 第 2 步：末格 = 分通道档档位（前六格一格不许动，同 resolve / pack 那两条依据）。
+	// P2a 第 2 步：分通道档档位（前六格一格不许动，同 resolve / pack 那两条依据）。
 	// ⚠ 它与上面那枚 `clipGamma` **相邻且不同型**（float 之后紧跟 uint）：串一位 = 把 2.0 的
 	//   位模式当门用（非零 ⟹ 恒真 = 无条件按方差解释矩），或把档位当 γ 用（γ 变成一个巨大的
-	//   非规格化数 ⟹ 快历史裁剪的界塌掉）。末格 + 一格 = sizeof 那条同时钉住"它是末格"。
+	//   非规格化数 ⟹ 快历史裁剪的界塌掉）。
 	CHECK(offsetof(RtgiNrdTemporalPush, splitTail)
 		== offsetof(RtgiNrdTemporalPush, clipGamma) + 4);
-	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, splitTail) + 4);
+	// 🔴 P3（2026-11-18）起 `splitTail` **不再是末格**（后面追加了 `confidenceExtra` 与
+	//   `specPath` 两格）。原来那条 `sizeof == offsetof(splitTail) + 4` 因此**必须改掉**——
+	//   留着它就变成"末格必须是 splitTail"的假判据（P2a 那次红过同型形态，见下面那条 ⚠）。
+	//   末格判据交给下面 `specPath` 那两条（按名 + 相邻 + 末格 = sizeof）。
+	// P3 第七格 `confidenceExtra`（float）紧跟 `splitTail`（uint）：两格**不同型相邻**，
+	// 串一位 = 把帽子加成的数当门用（非零 ⟹ 恒真 = 门关档也无条件按新式解释深度判据），
+	// 或把档位加成当 float 用。
+	CHECK(offsetof(RtgiNrdTemporalPush, confidenceExtra)
+		== offsetof(RtgiNrdTemporalPush, splitTail) + 4);
+	// P3 第八格 `specPath`（uint，**末格**）：它决定深度判据走 diffuse 那条 mvZ 式还是 spec
+	// 那条线性旧式，与上一格也不同型（float 之后紧跟 uint）⟹ 同一族串位风险，同一族钉法。
+	CHECK(offsetof(RtgiNrdTemporalPush, specPath)
+		== offsetof(RtgiNrdTemporalPush, confidenceExtra) + 4);
+	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, specPath) + 4);
 	// unpack：P2a 第 2 步起 20B。原来那两枚保留格（pad0/pad1）升成了**真字段**
 	// （fullW/fullH + splitTail）—— 依据就是文件里那句"接 demodulation 时这里是第一格"。
 	// 🔴 前四格仍是同一对尺寸（半在前、全在后），第五格才是档位：把 splitTail 与 fullW 串位
@@ -519,11 +533,14 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	// temporal 自 2026-11-17 起**已经分家**（末三格 = 配置来的 float：两条帽子
 	// + γ），把它的三格照抄进 pack/unpack 现在**编不过**——守卫从"名字对不对"升级成"编不编得过"。
 	// 末格 + 一格 = sizeof ⟹ 中间没有 padding。P2a 第 2 步起 `clipGamma` **不再是末格**
-	// （它后面多了 `splitTail`），所以这里钉的是"γ 之后隔一格就是 sizeof"：将来在 splitTail
-	// 后面再插一格，这里红；把 splitTail 挪到 γ **前面**，上面那条按名相邻断言红。
+	// （它后面依次多了 `splitTail` / `confidenceExtra` / `specPath` 三格），所以这里钉的是
+	// "γ 之后隔**三格**就是 sizeof"：将来再插一格，这里红；把 `splitTail` 挪到 γ **前面**，
+	// 上面那条按名相邻断言红。
 	// ⚠ 旧版本这条写的是 `sizeof == offsetof(clipGamma) + 4`，P2a 之后它变成"末格必须是 γ"
-	//   的假判据（当场红，见 2026-11-18 第 2 步未收尾时的那次红），别再抄回去。
-	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, clipGamma) + 8);
+	//   的假判据（当场红，见 2026-11-18 第 2 步未收尾时的那次红），别再抄回去。同理 P3 之前
+	//   那条 `+ 8`（"γ 之后隔一格"）在本刀之后也当场红 —— 它是**有意**跟着合同改的，
+	//   不是把断言改松：新的"末格是谁"由上面 `specPath` 那三条按名断言承重。
+	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, clipGamma) + 16);
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdPackPush));
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdUnpackPush));
 	// 🔴 P1.5 起 pack 比 unpack **多一格**（米刻度）；P2a 第 2 步两枚**各加了一格档位**，所以那

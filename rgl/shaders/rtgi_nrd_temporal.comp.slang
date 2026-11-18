@@ -25,17 +25,19 @@
 //
 // 下面每一条都是**今天已知没接**的东西，逐条写清"缺什么、症状是什么"，别把它们读成实现细节：
 //
-//   · **真 confidence 未接，而且 M2 之后它连消费者都没有**：pack 在 guides0 `.z` 写的是**假 1.0**
-//     （见 `rtgi_nrd_pack.comp.slang` 文件头那张真/假表）。M2 的 alpha 是纯线性的 `1/(1+A)`，
-//     **不乘 confidence** ⟹ 那一格今天没人读。要接自适应权重得先把消费者与它自己的判据立起来，
-//     不要顺手乘进 alpha（那会把"线性累积"这一刀的读数搅浑，也是 §4.2「不许动」的范围）。
+//   · **真 confidence 已接（P3，2026-11-18，**只在分通道档**）**：pack 在分通道档往 guides0 `.z`
+//     写的是 `nrdHistoryConfidence` 的真值（纯几何：历史那一格的线性视深 vs 上一帧相机的预测 +
+//     法向点积），门关/外部档仍是常数 1.0。M2 的 alpha 仍然**不乘** confidence（`alpha = 1/A`
+//     这条一字未动，乘进 alpha 是被源树锚点禁掉的形态）；confidence 今天唯一的消费者是
+//     **慢历史帽子的加成**（`slowCap = slowHistory + confidenceExtra · conf`，见「P3」那节）。
 //   · **上一帧法向未接**：`nPrev` 取的是**当前帧** guides1 在 `prevPx` 处的法向，不是上一帧的法向。
 //     标准做法要一张历史法向图（或从历史深度图重建）。本刀这条只用来**防重投影落到明显不同的
 //     表面上**（同一条边的两侧、前后两个面），它**挡不住**"表面自己转过去了但位置没变"。
-//   · **mvZ 未接**：`g_motion.z` 是假 0，本 pass 也**没读**它。缺的那个量其实已经在手边——
-//     本 pass 的输出 `.a` = 本帧 viewZ，`g_history.a` = 上一帧 viewZ，所以 `mvZ = h.a − viewZ`
-//     今天就算得出来；不接是因为当前两条 disocclusion 判据还没消费它（先接消费者再加通道，
-//     避免又开一个没有判据的自由度）。
+//     ⚠ pack 那边算 confidence 用的 `nPrev` 是同一条边界（本帧 gbuffer 在 `prevPx` 的法向），
+//     两边共享这张"还没有的图"，将来接历史法向要**一起**换，不许只换一侧。
+//   · **mvZ 已接（P3，同上）**：`g_motion.z` 现在是 `prevViewProj` 给的预测量，**分通道档的
+//     diffuse 那一路**的深度判据吃的就是它；spec 那一路与门关档**都不读**它（spec 走"跨帧同
+//     屏幕格"的线性视差检验，因为镜面反射视角相关 —— 见下面「P3」那节的三条判据）。
 //   · **历史的界已接，来源换过两次**（2026-11-14 B 刀 = 本帧空间邻域盒 → 2026-11-15 M2 =
 //     快历史的邻域统计）。为什么换、换掉的是哪条病，见下面「M2」那一节（那里也记着 A/A′ 两刀
 //     拿矩方差去划界**两次都退掉**的账）。
@@ -93,6 +95,59 @@
 //    留给 viewZ（慢历史的 `.a` = viewZ 是 M1 那条跨环通道契约，别照抄到快历史上来）。
 //    反过来，正因为"这一格有没有快历史"这件事只能从那张图自己读，`A_f = 0` 就是天空/无效格的
 //    编码，而 3×3 统计的**有效位**吃的正是它——一格两处用途，改任何一处都要连另一处一起改。
+//
+// ## 已接（P3，2026-11-18）：真 mvZ 的深度判据 + **置信度驱动**的慢历史帽（门 `rtgi.nrd_split_tail`）
+//
+// ### 这一节改的是什么、为什么是这两件
+//
+// P2b 之后自研分通道尾的读数是「清晰/不糊、无斑块、无闪烁，静态噪点比 N0/NRD 略高」。M2b 已经量过
+// **全局**把慢帽从 12 放到 32 的后果：块 std p99 只剩 0.12×（噪声余量根本没用完）、DCR −15%
+// （纹理被抹平）、推拉 lag 湿面 +31% / 门洞 +73% ⟹ **全局抬帽这条已判死**（`runtime_config.cppm`
+// 里 `slowHistory` 那条注释记的就是这笔账）。本刀要的是**逐像素**决定"这一格的历史能复用多少"，
+// 所以两件事缺一不可：
+//
+//  ① **深度判据按档按路分三条**（分通道档 diffuse 换成 mvZ 预测；spec 只换测度不换形状）。
+//     旧式（门关/外部档，**逐字保留**）`|prevZ − curZAtPrev| ≤ 0.1·max(curZAtPrev, eps)` 是
+//     "上一帧那格的深度 vs **本帧**在同一屏幕格上的深度"——相机一动，同一个屏幕格说的就是两个
+//     表面，这条判据**把相机自运动的正常视差当成遮挡**（这正是运动档 lag 的来源之一）。
+//     新式（分通道档 diffuse）吃 pack 的真 mvZ：`prevViewZExpected = viewZCur + mvZ`（= 上一帧
+//     相机看**本帧这个点**的深度），判的是"历史那一格的深度 vs 它**该**有的深度"，与相机怎么动无关。
+//     🔴 mvZ 的来源必须是 `prevViewProj`（`rtgi_nrd_pack` 那一侧），**不是** `h.a − curZ`：
+//     后者用历史去判历史 = 循环定义，任何"历史错了"的形态都被它自己抹平。
+//     🔴 **spec 那一路不走新式**，走"①的形状 + 线性测度"（`prevZ` vs 本帧线性视深在 `prevPx`
+//     那一格）。依据是**物理口径不是保守**：Lambertian 的 `diffuseDemod` = Λ·L **视角无关**
+//     ⟹ 重投影对了历史就是同一个量，跨视角复用是对的；GGX 的 `specularDemod` **随 V 变**
+//     ⟹ 同一个表面点的镜面反射本来就该随视角变，历史是"另一个视角的反射"，mvZ 预测把它接受
+//     下来 = 把旧反射留在新视角上（湿润石面的白高光会拖）。P2b 之前那条"正常视差被读成遮挡"
+//     的判据，在 spec 这一路上恰好在替我们拒掉这部分。
+//     ⚠ 换测度是**必须**的而不是顺手：分通道档的历史 `.a` 已经是线性视深，再与欧氏 `curZAtPrev`
+//       相减 = 两条测度互比（见下面「历史 `.a` 的测度按档分开」）。
+//     ⚠ 这**不等于**"spec 的拖影被判据解决了"：spec 的拖影风险主要由 `confidence_extra_spec`
+//       的默认 **0**（帽子仍是 slow_history）守着。若测量显示 spec 那条判据在 truck 下仍保住
+//       历史（平地视差小），那是**已知残留**，别反过来去放宽 diffuse 那条。
+//  ② **慢历史帽子加一项置信度加成**：`slowCap = push.slowHistory + push.confidenceExtra · conf`。
+//     conf 是 pack 交的**几何**置信度（`nrdHistoryConfidence`，不读辐射）。`extra = 0` 时这一项
+//     逐位为 0 ⟹ 帽 == `push.slowHistory`，与 P2b 逐字同（这一条就是本刀的**逐位判据**）。
+//
+// 🔴 **不改 alpha 的式子**：`alpha = 1/historyLen` 一个字没动（本文件那条红线），`max(alphaBase, …)`
+//   与常数 0.1 那一族**不许回来**（源树锚点钉着）。本刀改的是**帽**——historyLen 的上界，
+//   不是混进来的比例本身。为什么帽而不是 alpha：M2 之后"混多少"与"记了几帧"是同一个数
+//   （`alpha = 1/A`），所以只有从**上界**这一侧改，才不会把 confidence 同时乘进两处。
+// 🔴 **快历史帽子不动**（恒 `push.fastHistory`）：快历史是慢历史裁剪的**界来源**（红线 ③），
+//   让它跟着置信度变长 = 界与被约束的那条历史共用一个自由度，"界管不住滞后"那条病会换个形态回来。
+//
+// ### 历史 `.a` 的**测度按档分开**（读这张图之前必须知道的事）
+//
+//   · **门关档 / 外部臂** = 欧氏 `length(P − eye)`（pack 的 guides0 `.x`）。这条**冻结**：
+//     门关逐位锚 `93be0118` 与旧那批读数吃的都是它，本刀一个字不动（"清理成一种测度"= 锚红）。
+//   · **分通道档** = **线性视深**（pack 写进 `rtgi_nrd_viewz`、本 pass 原样写进 `g_out .a`，
+//     与 NRD 的 `IN_VIEWZ` 同测度）。mvZ 也是线性口径，两者相减才有意义。
+//
+// 结构门（`nrd_split_tail`）不会在运行中切换，图在启动时按档建好 ⟹ **不存在**"同一张图里两种
+// 测度混在一起"的帧；但**换代**（resize / 相机跳切）那一帧历史作废 ⟹ 也不会跨档读到旧测度。
+// 🔴 别把这段读成"一张图有两种语义所以随便读"：判据是**档**，跨档读只在"图没换代"时才有内容，
+// 而那正是上面那条作废判据保证不会发生的。（源树锚点 = 两档各自的深度式各钉一次，见
+// `tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」④。）
 //
 // ## 已接（M1，2026-11-15 第一刀）：递归历史 = 颜色历史读**上一帧 à-trous 第 0 轮的输出**
 //
@@ -191,7 +246,7 @@
 //     不必拿本帧的可见性去判上一帧的格子（那是 §1.3 判死旧盒的那条路）。
 //   · 精度：`A_f ≤ 6` 在 rgba16f 里逐个整数精确 ⟹ 与 `g_outLen` 同一条"不需要 moment 档"的理由。
 //
-// ## 绑定面（本 pass 不 import scene，0..10 全自由）
+// ## 绑定面（本 pass 不 import scene，0..13 全自由）
 //
 //   0 = radiance（pack 的半分辨率输出，`.rgb` = 入射 L）
 //   1 = guides0（pack；`.x` = viewZ、`.y` = roughness、`.z` = confidence、`.w` = valid）
@@ -211,6 +266,14 @@
 //   11 = historyFast（上一帧的 `g_outFast`，半分辨率；`.rgb` = 快历史 C_f、`.a` = 它的帧数 A_f；
 //        M2 新增。**它同时是慢历史裁剪的界来源**）
 //   12 = `RWTexture2D<float4>` 输出快历史（`rtgi_nrd_fast`；M2 新增）
+//   13 = viewZ（P3；pack 交的**本帧线性视深**，半分辨率，附件 `rtgi_nrd_viewz`）。
+//        🔴 **只在分通道档读**：本 pass 不 import scene（不重建世界点），而分通道档的两条深度
+//        判据都要"本帧这一族测度下的视深"——只能由 pack 换算好交过来。读**两处**：
+//        `px`（写进 `g_out .a` 的历史载荷 + diffuse 那条 mvZ 式的一侧）与 `prevPx`
+//        （spec 那条"跨帧同屏幕格"的式子的一侧）。门关/外部档这一枚描述符由节点体
+//        **别名**到 `g_guides0` 的采样槽并一次都不读（与 `g_out3` / pack binding 10/11 同一手法）。
+//        为什么不用 guides0 `.x`：那是**欧氏** `length(P − eye)`，与 mvZ（线性口径）相减没有意义，
+//        而分通道档的历史 `.a` 已经是线性（见「历史 `.a` 的测度按档分开」那节）。
 //
 // 🔴 6/7/8 三枚**必须与 0/4/5 走同一条 if**（同一个 prevPx、同一组判据、同一个 alpha）；
 //    9/10 与 11/12 四枚也走同一条 if——`A` 与 `alpha` 是**同一个判据算出来的同一个量**，把 9 或 11
@@ -234,12 +297,12 @@
 
 // 邻域一/二阶矩 + μ±γσ 裁剪的**算式**（`nrdChanStats*` 三条）+ YCoCg 正反变换与半分辨率对齐
 // 口径的唯一出处。**零绑定**：这个 import 不给本 pass 添任何描述符（`rtgi_nrd_shape.slang`
-// 里没有纹理/缓冲区声明），所以绑定面那张表不因它变长（`test_compute_bindings` 盯的是 0..12
-// 那 13 条自己声明的）。
+// 里没有纹理/缓冲区声明），所以绑定面那张表不因它变长（`test_compute_bindings` 盯的是 0..13
+// 那 14 条自己声明的）。
 import rtgi_nrd_shape;
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 6 个 4B 槽、零 padding、24B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// 布局 = 9 个 4B 槽、零 padding、36B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
 /// 🔴 末三格（两条帽子 + γ）**不是本文件发明的字段**：它们是 `configs/runtime.lua` 的
 ///    `rtgi.denoise` 块（`slow_history` / `fast_history` / `clip_gamma`）经
@@ -269,6 +332,35 @@ struct RtgiNrdTemporalPush
     ///   （有一份 = 两路的解释可以分叉，而它们用的是同一个 SPV）。
     /// 追加在**末尾**：前六格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     uint  splitTail;
+    /// P3（门 `rtgi.nrd_split_tail`）：**慢历史帽子的置信度加成**（帧数）。
+    /// `slowCap = push.slowHistory + 本值 · conf`（`conf` = pack 交的几何置信度，∈ [0,1]），
+    /// `historyLen = min(上一帧那一格的帧数 + 1, slowCap)`。
+    /// 🔴 逐实例取值：diffuse 那一路吃配置 `rtgi.denoise.confidence_extra`、specular 那一路吃
+    ///   `confidence_extra_spec`（spec 有自己的 `hist_len_spec`，所以这一格**就是**"spec 自己的
+    ///   alpha"）。两枚的落点唯一 = `RtgiNrdTemporal::record`，本文件不留第二份默认数。
+    /// 出厂 **0.0** = `slowCap` 逐位等于 `push.slowHistory`（`x + 0.0 · f` 在 IEEE 下逐位是 `x`，
+    /// 只要 `f` 有限；`conf` 由 `nrdConfidenceOrZero` 保证落在 [0,1]）⟹ 本刀机制在场而画面不改，
+    /// 逐位锚与 P2b 相同；测量臂用配置副本改这一格。
+    /// ⚠ **不是**"把 confidence 乘进 alpha"：alpha 仍是 `1/historyLen`。那条形态（A2 / 第六刀
+    ///   的 `max(alphaBase, 1/n)`）被读数否决过并被源树锚点禁着。
+    float confidenceExtra;
+    /// P3（2026-11-18）：**本实例是哪一路**（0 = diffuse，1 = specular）。它只决定**深度判据用哪条
+    /// 式子**（三分支里的第二/第三条），不参与 confidence、不参与帽子、不参与 alpha。
+    /// 🔴 为什么 spec 要单独一条判据（**物理口径**，不是"更保守"）：
+    ///   · **diffuse GI 视角无关**（Lambertian，`diffuseDemod` = Λ·L）⟹ 相机横移时只要重投影对，
+    ///     历史说的就是同一个表面点的同一个量，用 mvZ 预测（`prevViewZExpected = viewZ + mvZ`）
+    ///     接受它是**对的**，还省掉"正常视差被读成遮挡"那笔噪声；
+    ///   · **specular 视角相关**（GGX，`specularDemod` 仍随 V 变）⟹ 同一个表面点的镜面反射**本来
+    ///     就该随视角变**，历史是"另一个视角的反射"。mvZ 预测会把这段历史**接受**下来 = 把旧反射
+    ///     留在新视角上（湿润石面的白高光会拖）。所以 spec 这一路**沿用跨帧同屏幕格的视差检验**
+    ///     （旧式那条的形状），只是测度换成线性（历史 `.a` 在分通道档已是线性，不能再与欧氏
+    ///     `curZAtPrev` 混着比）。
+    /// ⚠ 这条不是"spec 的拖影全靠判据治"：spec 的 `confidence_extra_spec` 默认 **0** ⟹ 帽子仍是
+    ///   `slow_history`，拖影风险主要由那枚默认值守；判据只保证"不额外把视角相关的历史放进来"。
+    /// 🔴 本格与 `specPath` **成员 / 图侧 pass 名 / 领哪一族 `_spec` 图**四处同源
+    ///   （`RtgiNrdTemporal` 的构造期那一个 bool）；`splitTail` 管载荷解释、本格管判据分支，
+    ///   两者不是一件事（两路同一个 SPV，靠这两格分别解释"载荷"与"哪一路"）。
+    uint  specPath;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_radiance;
@@ -289,6 +381,8 @@ struct RtgiNrdTemporalPush
 // ── M2 新增：快历史那一条（11/12 与 4/5 走同一条 if、同一组判据；`.a` = 它的帧数）──
 [[vk::binding(11, 0)]] Texture2D<float4> g_historyFast;  // 上一帧的 g_outFast（.rgb=C_f、.a=A_f）
 [[vk::binding(12, 0)]] RWTexture2D<float4> g_outFast;    // rtgi_nrd_fast
+// ── P3 新增：本帧线性视深（分通道档专用；门关/外部档由节点体别名到 guides0 的采样槽）──
+[[vk::binding(13, 0)]] Texture2D<float4> g_viewZ;       // rtgi_nrd_viewz（pack 写的 `.x`）
 
 [[vk::push_constant]] RtgiNrdTemporalPush push;
 
@@ -319,19 +413,14 @@ struct RtgiNrdTemporalPush
 //   ⚠ 与"空统计（count = 0）不钳"是两件事：见 `nrdChanStatsClip` 那两条 🔴。
 static const int kFastClipRadius = 1;
 
-// ── disocclusion 两判据的阈值（M2 **不动**它们；M4 才改重投影那一格）──
-// 深度相对容差：`|prevZ − curZAtPrev| ≤ 0.1 · max(curZAtPrev, kDepthEps)`。用相对量纲（不是绝对米数）
-// 是因为 viewZ 的工作区间跨三个数量级（0.1m 桌面到 100m 远景），绝对阈值只能在其中一档成立。
-// ⚠ 数值与 `restir_temporal` 的 `kDepthThreshold = 0.1`（规格 §5.2 的默认值）相同，但**两条链
-// 不共用判据**：ReSTIR 那条吃规格 §3.2 的 `ValidNeighbor`（线性视深相对差），本文件吃
-// 自己的 disocclusion 近似式；两处接受率不可直接对比，改一处不要顺手改另一处。
-static const float kDepthRelTol = 0.1;
-static const float kDepthEps = 1e-3;  // 防 curZAtPrev → 0 时把判据退化成"prevZ 必须为 0"
-// 法向夹角阈值 0.9（≈ 25.8°）。⚠ ReSTIR 两段已对齐规格默认 0.6（§5.2 的 `restir_temporal` /
-// `restir_spatial`），本文件仍取 0.9，理由不是"更保守更好"，而是这条 `nPrev` 取的是
-// **当前帧**法向（见文件头 🔴）——判据本身是近似的，近似判据配松阈值 = 两个方向的误差
-// 叠加到同一个读数上。真接上历史法向之后，这一档要重新对表。
-static const float kNormalThreshold = 0.9;
+// ── P3：深度判据与置信度的**阈值/幂**全部住在 `rtgi_nrd_shape.slang`（`kNrd*` 那四枚），
+//   本文件零副本。理由与"为什么搬到那一层"→ 那里那段注释（一句话：pack 与 temporal 在分通道档
+//   问的是**同一个问题**「这一格的历史能不能信」，两个阈值 = 两条判据可以在中间带上分叉，
+//   而那种分叉画面上只表现为"历史响应得有点怪"，没有读数能归因）。
+// ⚠ 数值与搬之前**逐字相同**（0.1 / 1e-3 / 0.9），因为门关档那条深度判据要逐字保留 ⟹ 门关
+//   逐位锚（`93be0118` 一族）的前提就是"这一档一个数都没动"。
+// ⚠ 与 `restir_temporal` 的 `kDepthThreshold = 0.1` / `kNormalThreshold = 0.6`（规格 §5.2 默认值）
+//   **不共用判据**：两条链各自的接受率不可直接对比，改一处不要顺手改另一处。
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同链上其余 pass）
@@ -381,10 +470,19 @@ void main(uint3 tid : SV_DispatchThreadID)
         ? float4(cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0)), 0.0)
         : momentsSrc;
     const float viewZ = g0.x;
+    // ── P3：本档"这一格的本帧视深"用哪一个**测度**（深度判据与历史 `.a` 必须同一个）──
+    // 分通道档 = pack 交的**线性**视深（binding 13；与 mvZ 同口径，也与 NRD 的 IN_VIEWZ 同口径）；
+    // 门关/外部档 = guides0 `.x` 那个欧氏 `length(P − eye)`（**冻结**：门关逐位锚吃的就是它，
+    // 而那一档的历史判据本来也是欧氏 vs 欧氏）。
+    // 🔴 这一枚**同时**是深度判据的一侧与写进 `g_out .a` 的那个数 —— 分成两处各判一次门，
+    //   现场是"按线性判、按欧氏存"，下一帧两条测度互相去比，接受率静默漂（不崩、不报错）。
+    // ⚠ 门关档这一枚别名到 guides0 的采样槽且**一次都不读**（`push.splitTail == 0` ⟹ 三元取
+    //   的是 `viewZ`；三元的另一支不执行 = 没有那次 Load）。
+    const float viewZCur = push.splitTail != 0u ? g_viewZ.Load(int3(px, 0)).x : viewZ;
     // 默认形态 = 本帧原样透传（无历史 / 越界 / 判据不过，三种情况都落在这里）。
     // 🔴 两条矩的默认形态**必须同生同死**：一新一旧会让 var = m2 − m1² 混进"两条矩来自不同帧"
     //   这一项，那正是本刀要消掉的东西，只是换了个方向再犯一遍。
-    float4 accum = float4(cur, viewZ);
+    float4 accum = float4(cur, viewZCur);
     float4 accum2 = m2Cur;
     // 第六刀：历史计数 `n` 的默认值 = **1**（本帧从头开始，无历史 / 越界 / 判据不过三种情况都落在这里）。
     // 🔴 它与上面两条透传默认形态**同生同死**：判据没过却把 n 记成"接着涨"，症状是去遮挡处
@@ -429,18 +527,63 @@ void main(uint3 tid : SV_DispatchThreadID)
         {
             const float4 h = g_history.Load(int3(prevPx, 0));
             const float prevZ = h.a;
-            // curZAtPrev = **当前帧**在 prevPx 这格的 viewZ。两条相减问的是"上一帧存在这格的那个
-            // 表面，现在还在不在同一个深度上"——这正是 disocclusion 的定义，也是本刀唯一一条
-            // 真正有效的遮挡判据（法向那条只能算近似，见文件头）。
-            const float curZAtPrev = g_guides0.Load(int3(prevPx, 0)).x;
-            const bool depthOk = prevZ > 0.0
-                && abs(prevZ - curZAtPrev) <= kDepthRelTol * max(curZAtPrev, kDepthEps);
+            // ── 深度判据：**三条式子按档分叉**（门关 / 分通道-diffuse / 分通道-spec）──
+            // 🔴 三条**并存**、不是"新旧实现待清理"：门关档那条逐位锚（`93be0118` 一族）的前提
+            //   就是那一档一个数、一次运算都没动；清理成一条式子 = 当场红。三条共用同一组阈值
+            //   （`kNrd*` 住在 `rtgi_nrd_shape.slang`）⟹ 换阈值时三条一起换，不会一条改了另两条没改。
+            //
+            // ① 门关 / 外部档（**逐字保留**的旧欧氏式）：`curZAtPrev` = **当前帧**在 prevPx 那格的
+            //    viewZ（欧氏）。两条相减问的是"上一帧存在这格的那个表面，现在还在不在同一个深度
+            //    上"——disocclusion 的定义。
+            //    ⚠ 它的已知代价：相机自运动时**同一个屏幕格**说的就是两个表面，正常视差被它读成
+            //    遮挡 ⟹ 运动处历史整片作废（lag 的来源之一）。门关档继续付这笔账（冻结）。
+            //
+            // ② 分通道档 **diffuse**（mvZ 预测）：`prevViewZExpected = viewZCur + mvSample.z`，问的是
+            //    "上一帧相机看**本帧这个点**该看到多深 vs 历史那一格实际存的深度"——与相机怎么动
+            //    无关，因为 mvZ 正是 pack 用 `prevViewProj` 算出来的那部分视差。
+            //    🔴 依据 = **Lambertian 的视角无关性**：`diffuseDemod` = Λ·L 不随 V 变，重投影对
+            //      了历史就是同一个量 ⟹ 接受它是物理正确的，不是"松一档"。
+            //    🔴 mvZ 不许换成 `prevZ − viewZCur`（那是用历史判历史，循环定义，任何"历史错了"
+            //      的形态都被它自己抹平）。
+            //
+            // ③ 分通道档 **specular**（= ①的形状，测度换成线性）：`curLinearAtPrev` = **本帧**线性
+            //    视深在 prevPx 那一格（binding 13 那张图），判据仍是"跨帧同一个屏幕格"的视差检验。
+            //    🔴 依据 = **GGX 的视角相关性**：`specularDemod` 仍随 V 变，同一个表面点的镜面反射
+            //      **本来就该随视角变**，历史是"另一个视角的反射"。②那种"把视差扣掉再接受"的做法
+            //      在 spec 这一路上会把旧反射留在新视角上（湿润石面的白高光会拖）⟹ spec 不领 ②
+            //      的情。测度必须换线性是因为**历史 `.a` 在分通道档已经是线性视深**，再与欧氏
+            //      `curZAtPrev` 相减 = 两条测度互比（本文件头「历史 `.a` 的测度按档分开」那条）。
+            //    ⚠ 这条判据**不是**"spec 拖影的解药"：spec 的拖影风险主要由配置
+            //      `confidence_extra_spec` 的默认 **0**（帽子仍是 slow_history）守着。若测量显示
+            //      ③ 在 truck 下仍然保住历史（平地视差小），那是**已知残留**，不要反过来放宽 ②。
+            bool depthOk = false;
+            if (push.splitTail != 0u && push.specPath == 0u)
+            {
+                const float prevViewZExpected = viewZCur + mvSample.z;
+                depthOk = prevZ > 0.0 && prevViewZExpected > 0.0
+                    && abs(prevZ - prevViewZExpected)
+                        <= kNrdDepthRelTol * max(abs(prevViewZExpected), kNrdDepthEps);
+            }
+            else if (push.splitTail != 0u)
+            {
+                const float curLinearAtPrev = g_viewZ.Load(int3(prevPx, 0)).x;
+                depthOk = prevZ > 0.0
+                    && abs(prevZ - curLinearAtPrev)
+                        <= kNrdDepthRelTol * max(abs(curLinearAtPrev), kNrdDepthEps);
+            }
+            else
+            {
+                const float curZAtPrev = g_guides0.Load(int3(prevPx, 0)).x;
+                depthOk = prevZ > 0.0
+                    && abs(prevZ - curZAtPrev) <= kNrdDepthRelTol * max(curZAtPrev, kNrdDepthEps);
+            }
 
-            // 法向近似校验：两侧都取**当前帧**的 guides1（`nPrev` 不是上一帧法向，缺的是历史法向图，
+            // 法向近似校验：**三条深度式子共用这一条**（同一组 `kNrd*` 阈值，按路不分支）。
+            // 两侧都取**当前帧**的 guides1（`nPrev` 不是上一帧法向，缺的是历史法向图，
             // 见文件头 🔴 那一节）。它挡不住"表面自己转过去"，只挡"重投影落到了另一个面上"。
             const float3 nCur = g_guides1.Load(int3(px, 0)).xyz;
             const float3 nPrev = g_guides1.Load(int3(prevPx, 0)).xyz;
-            const bool normalOk = dot(nCur, nPrev) >= kNormalThreshold;
+            const bool normalOk = dot(nCur, nPrev) >= kNrdNormalThreshold;
 
             // 🔴 这一个 if 块**同时**混两条矩、同时更新两条历史的帧数。别把它拆成两个（哪怕只是
             //   把 m2 那条挪出去配一个自己的判据）：拆了之后「m1 混了几帧」与「m2 混了几帧」变成
@@ -460,9 +603,26 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // ⟹ 稳态 alpha = 1/A_f（出厂档 1/6）。
                 const float alphaFast = 1.0 / fastLen;
 
-                // ── M2 第②步：慢历史的帧数与权重（同一把尺子，帽子换成 `push.slowHistory`）──
+                // ── M2 第②步：慢历史的帧数与权重（同一把尺子，帽子换成 `slowCap`）──
                 // 🔴 计数**只在三条判据全过时才接着涨**（任一条没过就留在上面的默认 1）。
-                historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, push.slowHistory);
+                // ── P3：帽子的**上界**按逐像素置信度抬高（只在分通道档；门关档那条 `min(…, push
+                //    .slowHistory)` 逐字保留在原处，见下面三元的第一支之外）──
+                // 为什么是"帽"而不是"alpha"：M2 之后 alpha 就是 1/帧数，所以能从**上界**这一侧
+                // 改的只有帧数；把 conf 乘进 alpha（A2 那版 `alphaBase = lerp(0.25, 0.1, conf)`）
+                // 已经被读数否决，并被 `tests/test_restir_gi.cppm` 的源树锚点禁着。
+                // 🔴 `extra = 0` 时 `push.confidenceExtra * conf` 逐位是 `0.0`（`conf` 由
+                //   `nrdConfidenceOrZero` 保证有限且 ∈ [0,1]），而 `x + 0.0` 逐位是 `x`
+                //   ⟹ 帽 == `push.slowHistory`，本刀的机制在场但画面逐位不变 = 验收第 3 条的根据。
+                // ⚠ 逐实例：这一格由配置 `rtgi.denoise.confidence_extra`（diffuse）或
+                //   `confidence_extra_spec`（spec）填，两路各一份 ⟹ spec 有**自己的**时域响应
+                //   （它有独立的 `rtgi_nrd_len_spec`，所以不需要第二枚门位）。
+                const float confidence = push.splitTail != 0u
+                    ? nrdConfidenceOrZero(g0.z)
+                    : 1.0;
+                const float slowCap = push.splitTail != 0u
+                    ? push.slowHistory + push.confidenceExtra * confidence
+                    : push.slowHistory;
+                historyLen = min(g_historyLen.Load(int3(prevPx, 0)).r + 1.0, slowCap);
                 const float alpha = 1.0 / historyLen;
 
                 // ── M2 第③步：clamp-to-fast —— 慢历史混进来**之前**先按快历史的邻域统计裁剪 ──

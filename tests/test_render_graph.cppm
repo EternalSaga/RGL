@@ -4271,11 +4271,15 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 2 步）：门开多九张附
 	// 数条数抓不到（而那张少对的图正是某条 pass 的唯一读者／写者）。
 	// 不用 `<algorithm>` 的 set_difference：本 TU 的 GMF 没有那个头（`<ranges>` 里也没有
 	// range 版），而两条循环 + 一个计数是**等价**判据，还少一个依赖。
-	static constexpr std::array<std::string_view, 14> kExpectedExtra{{
+	static constexpr std::array<std::string_view, 15> kExpectedExtra{{
 		kRtgiFixedVarianceName, kRtgiFixedVarianceSpecName,
 		kRtgiNrdRadianceSpecName, kRtgiNrdAccumSpecName,
 		kRtgiNrdAccum2SpecName, kRtgiNrdLenSpecName, kRtgiNrdFastSpecName,
 		kRtgiAtrousASpecName, kRtgiAtrousBSpecName, kRtgiDiffuseSpecName,
+		// P3（2026-11-18）：本帧线性视深（写者 = pack、读者 = 两路 temporal）。
+		// 🔴 门关档**没有**这张（它只进分通道档那张表）——而外部臂也有同名一张，所以这条
+		//    "门关没有"判据只在本用例的对照档（`nrd_external=false`）里成立。
+		kRtgiNrdViewZName,
 		// P2b 第 2 步：spec 那一路的四张跨帧历史（本档**有**历史了，P2a 那句"没有"已改掉）
 		kRtgiNrdHistSpecName, kRtgiNrdHist2SpecName, kRtgiNrdHistLenSpecName,
 		kRtgiNrdHistFastSpecName}};
@@ -4288,7 +4292,7 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 2 步）：门开多九张附
 			!= kExpectedExtra.end();
 		CHECK_MESSAGE(known, "分通道档多出一张**不在名单里**的附件：" << a.name);
 	}
-	CHECK_MESSAGE(extra == 14, "分通道档多出的附件条数不是 14：" << extra);
+	CHECK_MESSAGE(extra == 15, "分通道档多出的附件条数不是 15：" << extra);
 	for (const auto name : kExpectedExtra)
 		CHECK_MESSAGE(hasAttachment(on, name), "分通道档少了那张应有的附件：" << name);
 	for (const auto& a : off.attachments)
@@ -4414,15 +4418,49 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 2 步）：门开多九张附
 			"门关档多了这条历史提交（出厂逐位锚当场红）：" << want.pass);
 	}
 	// ── 判据 ④（第 2 步新增）：两路各条 pass 的**边数**差，以及 specular 那条链在不在图里 ──
-	// pack 门开 = 多一条读边（`rtgi_fixed2`）+ 多一条写边（本路 radiance）。门关那两条**不许**在：
+	// pack 门开 = 多两条读边（`rtgi_fixed2` + P3 的 `rtgi_nrd_hist`）+ 多两条写边
+	// （本路 radiance + P3 的 `rtgi_nrd_viewz`）。门关那四条**不许**在：
 	// 「边在而没人读」在本仓是登记的假绿形态，而多一条 barrier 之外还会让采集侧按 usage 找读者时
 	// 把 pack 算成 fixed2 的读者。
 	const auto& packOn = on.passes[passIndexOf(on, kRtgiNrdPackPassName)];
 	const auto& packOff = off.passes[passIndexOf(off, kRtgiNrdPackPassName)];
-	CHECK(packOn.outputs.size() == packOff.outputs.size() + 1);
-	CHECK(packOn.inputs.size() == packOff.inputs.size() + 1);
+	CHECK(packOn.outputs.size() == packOff.outputs.size() + 2);
+	CHECK(packOn.inputs.size() == packOff.inputs.size() + 2);
 	CHECK(hasOutput(packOn, kRtgiNrdRadianceSpecName));
 	CHECK_FALSE(hasOutput(packOff, kRtgiNrdRadianceSpecName));
+	// 🔴 P3 两条：写 `rtgi_nrd_viewz` / 读 `rtgi_nrd_hist`（confidence 的 prevZ）。
+	// 反向半边各判一次：门关档这两条都不在（多一条 = 多一次 barrier 且引用未申报的附件，
+	// 少一条 = 描述符在而图边不在 = 本仓那条静默错）。
+	CHECK(hasOutput(packOn, kRtgiNrdViewZName));
+	CHECK_FALSE(hasOutput(packOff, kRtgiNrdViewZName));
+	CHECK(hasInput(packOn, kRtgiNrdHistName));
+	CHECK_FALSE(hasInput(packOff, kRtgiNrdHistName));
+	// P3：两路 temporal **各多一条**读 viewz 的边（共读同一张；spec 那条的深度判据也要它）。
+	// 反向半边：门关档两路都没有那条边（门关只有一条 temporal，且它的深度判据不吃 viewz）。
+	const auto& temporalOff = off.passes[passIndexOf(off, kRtgiNrdTemporalPassName)];
+	CHECK(hasInput(temporalD, kRtgiNrdViewZName));
+	CHECK(hasInput(temporalS, kRtgiNrdViewZName));
+	CHECK_FALSE(hasInput(temporalOff, kRtgiNrdViewZName));
+	// viewz 那条边的 usage：pack 端写（storageImageWrite）、两路 temporal 端读（sampleRead）。
+	// 写侧标成读 = 布局不转换，读者采到未转换的图（VVL 会响，但要设备；这里先红）。
+	const auto packViewZ = std::ranges::find(packOn.outputs, std::string{kRtgiNrdViewZName},
+		&RgPassAttachment::attachment);
+	REQUIRE(packViewZ != packOn.outputs.end());
+	CHECK(packViewZ->usage == RgUsage::storageImageWrite);
+	const auto temporalViewZ = std::ranges::find(temporalD.inputs, std::string{kRtgiNrdViewZName},
+		&RgPassAttachment::attachment);
+	REQUIRE(temporalViewZ != temporalD.inputs.end());
+	CHECK(temporalViewZ->usage == RgUsage::sampleRead);
+	// 🔴 viewz 那张的规格三件套与它配套的 signal 图同档（rgba16f + 半分辨率 + storage + 不
+	//   history）：漂了不报错，而是 `RenderTargetCache` 每帧重建 ⟹ 换代判据恒失效。
+	const auto* viewZRow = attOf(on, kRtgiNrdViewZName);
+	REQUIRE(viewZRow != nullptr);
+	CHECK(viewZRow->format == std::string{kRtgiSignalFormat});
+	CHECK(viewZRow->extentScale == kRtgiSignalScale);
+	CHECK(viewZRow->storageImage);
+	CHECK_FALSE(viewZRow->history);
+	// 🔴 反向半边：门关档**没有**这张（多一张 = 逐位锚红的那条形态）。
+	CHECK_FALSE(hasAttachment(off, kRtgiNrdViewZName));
 	// specular 那一路的四条 pass 在门开档**都在**（temporal + 三轮 à-trous），门关档一条都不在。
 	for (const auto name : {std::string_view{kRtgiNrdTemporalSpecPassName},
 			std::string_view{kRtgiAtrous0SpecPassName}, std::string_view{kRtgiAtrous1SpecPassName},

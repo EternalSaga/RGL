@@ -92,11 +92,14 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	(*live)->value = cfg->rtgiDenoise;
 	const RtgiDenoiseTuning& t = (*live)->value;
 	if (logger)
-		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 五枚 **生效值** "
+		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 七枚 **生效值** "
 			"slow_history={} fast_history={} clip_gamma={} sigma_luma={}"
-			" hitdist_meter_scale={}（后者 = 命中距离归一化的米刻度，两条消费路 pack/resolve"
-			" 同一个值；1.0 = NRD 标准档）（其余 runtime 键一律不热载 = 图形态，重启才生效）",
-			t.slowHistory, t.fastHistory, t.clipGamma, t.sigmaLuma, t.hitdistMeterScale);
+			" hitdist_meter_scale={} confidence_extra={} confidence_extra_spec={}"
+			"（第五枚 = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个值，1.0 = NRD 标准档；"
+			"第六/七枚 = 慢历史帽的置信度加成，diffuse / specular **各一枚**，0 = 帽子逐位等于"
+			" slow_history = 出厂档）（其余 runtime 键一律不热载 = 图形态，重启才生效）",
+			t.slowHistory, t.fastHistory, t.clipGamma, t.sigmaLuma, t.hitdistMeterScale,
+			t.confidenceExtra, t.confidenceExtraSpec);
 	if (logger)
 		// 稳态口径单独一行：量的人多半只 grep 生效值那行，过渡帧这条会在读图时被漏掉。
 		logger->info("hot_reload: 改值后前 1–2 帧历史长度在自校正，扫参读数从第 3 帧起算"

@@ -418,11 +418,12 @@ TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃�
 	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，四张输出与四张输入**同序**") {
+TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，四张输出与四张输入**同序**") {
 	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
-	//   2 个变成 10 个（第四刀加 g_velocity）、temporal 是 13 个（第六刀加 g_historyLen /
-	//   g_outLen，M2 加 g_historyFast / g_outFast），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
+	//   2 个涨到 16 个（第四刀 g_velocity、P1 g_hitdist、P2a 两枚、**P3 两枚 + sceneTaa**），
+	//   temporal 涨到 14 个（第六刀 g_historyLen / g_outLen，M2 加 g_historyFast / g_outFast，
+	//   **P3 加 g_viewZ**），而**节点体是按名字查接口表烘 mapping 的**——名字漂了
 	//   只在门开时启动期抛（要真设备、且默认门关根本走不到）。这里不跑 GPU 就能抓到。
 	// 🔴 本用例的**独有**判据 = pack 的四张输出与 temporal 的四张输入**同序同名位**：
 	//   `kRtgiNrdPackOutputNames` 那张表同时喂 pack 的 storage 槽与 temporal 的 sampled 槽，
@@ -430,25 +431,30 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，�
 	//   （C++ 侧两张表都照旧、图侧也照旧）⟹ 只有这里会红，而现场是"roughness 通道当法向用"
 	//   这种画面能动、没人说话的错。
 	const auto pack = computeBindings("rtgi_nrd_pack.comp.slang");
-	// 18 条 = 12 条真资源（第四刀加了 g_velocity、P1 加了 g_hitdist、P2a 第 2 步加了 g_specular /
-	// g_outRadianceSpec）+ `import scene` 带出的
+	// 22 条 = 14 条真资源（第四刀加了 g_velocity、P1 加了 g_hitdist、P2a 第 2 步加了
+	// g_specular / g_outRadianceSpec、**P3 加了 g_outViewZ / g_history**）+ `import scene` 带出的
 	// 8 段 ConstantBuffer
 	// （22/27/28/29/30/31/32/35）。
-	// ⚠ 本 pass 只真吃 sceneHeader(22) 那一段，其余是**声明面**而非存活面（逐字同 restir_spatial
-	//   那条的理由：死代码消除后 SPV 里没有，表里照列，所以不能在这里断言"没有 sceneTaa"）。
-	REQUIRE(pack.size() == 20);
-	const std::array<std::pair<std::string_view, uint32_t>, 13> wantPack{{
+	// ⚠ 本 pass 真吃 sceneHeader(22) 与 **sceneTaa(30)**（P3 起 `readTaaPrevViewProj` 有读者），
+	//   其余是**声明面**而非存活面（逐字同 restir_spatial 那条的理由：死代码消除后 SPV 里没有，
+	//   表里照列，所以不能在这里断言"没有 sceneTaa"）。"sceneTaa 真的被映射了"那条判据在
+	//   `tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」③（本表看不得出映射）。
+	REQUIRE(pack.size() == 22);
+	const std::array<std::pair<std::string_view, uint32_t>, 15> wantPack{{
 		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
 		{"g_velocity", 4},
 		{"g_outRadiance", 5}, {"g_outGuides0", 6}, {"g_outGuides1", 7}, {"g_outMotion", 8},
 		// P1（真 hitDist）：resolve 交的原始米制命中距离（`.x`）。9 号排在四张输出**之后**，
 		// 与 shader 的声明序一致；本表是**按位**比的（下面那个循环用 `pack` 的查找而不是 b[i]，
-		// 但这里 20 条的整体数与 9 号这一格都在承重）。
+		// 但这里 22 条的整体数与 9 号这一格都在承重）。
 		{"g_hitdist", 9},
 		// P2a 第 2 步（门 `rtgi.nrd_split_tail`）：specular 那一路的一入一出，排在既有十条**之后**
 		// = 门关档那两枚别名不改变任何已有号位（改旧号 = 门关档的图边与描述符要跟着重排，
 		// 而三档逐位锚的前提就是"门关那一路形状一个字没动"）。
 		{"g_specular", 10}, {"g_outRadianceSpec", 11},
+		// P3（同门）：本帧线性视深的**输出** + 上一帧历史的**输入**。同样排在既有条目**之后**，
+		// 且 12 是写、13 是读（下面两组方向判据各点名一次）。
+		{"g_outViewZ", 12}, {"g_history", 13},
 		{"sceneHeader", 22}}};
 	for (const auto& [name, number] : wantPack) {
 		const auto it = std::ranges::find(pack, name, &RgComputeBinding::name);
@@ -464,7 +470,9 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，�
 	         // P2a 第 2 步：specular 那一路的本路 radiance 输出（门关档那一枚描述符别名到
 	         // `g_outRadiance` 的存储槽，但**声明面**仍是独立的 writable —— 这里钉的是 SPV 的形状，
 	         // 不是某一档的实际写入）。
-	         "g_outRadianceSpec"}) {
+	         "g_outRadianceSpec",
+	         // P3：本帧线性视深（门关/外部档同样别名到 radiance 的存储槽、一次都不写）。
+	         "g_outViewZ"}) {
 		const auto it = std::ranges::find(pack, w, &RgComputeBinding::name);
 		REQUIRE(it != pack.end());
 		CHECK(it->writable);
@@ -475,7 +483,10 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，�
 	// 🔴 `g_specular` 同理必须**纯读**（P2a 第 2 步）：specularDemod 的写者是 `restir_resolve`，
 	//   pack 只把它抄进本路 radiance。它要是变成可写，本档就有第二条 specular 的定义。
 	for (std::string_view r : {"g_fixed", "g_depth", "g_normal", "g_metalrough", "g_velocity",
-	         "g_hitdist", "g_specular"}) {
+	         "g_hitdist", "g_specular",
+	         // P3：上一帧历史必须**纯读**（写者是帧末那条 commit blit；pack 写回去 = 同一张图两条
+	         // 写者，与上面 g_hitdist 那条同一种错）。
+	         "g_history"}) {
 		const auto it = std::ranges::find(pack, r, &RgComputeBinding::name);
 		REQUIRE(it != pack.end());
 		CHECK(it->readable);
@@ -486,11 +497,11 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，�
 	//   又新加四张，就是两条写者打同一张图（不响亮）。这条钉的是"本刀的声明面只有一种形态"。
 	CHECK(resolveComputeBinding("rtgi_nrd_pack.comp.slang", "g_out").has_value() == false);
 
-	// ── temporal：13 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
-	//    M2 起 11/12 = 快历史）、**不 import scene** ──
+	// ── temporal：14 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
+	//    M2 起 11/12 = 快历史、**P3 起 13 = 本帧线性视深**）、**不 import scene** ──
 	const auto tmp = computeBindings("rtgi_nrd_temporal.comp.slang");
-	REQUIRE(tmp.size() == 13);
-	const std::array<std::pair<std::string_view, uint32_t>, 13> wantTemporal{{
+	REQUIRE(tmp.size() == 14);
+	const std::array<std::pair<std::string_view, uint32_t>, 14> wantTemporal{{
 		{"g_radiance", 0}, {"g_guides0", 1}, {"g_guides1", 2}, {"g_motion", 3},
 		{"g_history", 4}, {"g_out", 5},
 		// 第三刀新增三枚：本帧二阶矩 / 上一帧二阶矩 / 二阶矩输出。
@@ -498,7 +509,10 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：13 键 / 13 键，�
 		// 第六刀新增两枚：上一帧的历史长度 / 本帧的历史长度。
 		{"g_historyLen", 9}, {"g_outLen", 10},
 		// M2 新增两枚：上一帧的快历史（`.rgb`=C_f、`.a`=A_f）/ 本帧的快历史。
-		{"g_historyFast", 11}, {"g_outFast", 12}}};
+		{"g_historyFast", 11}, {"g_outFast", 12},
+		// P3 新增一枚：pack 交过来的**本帧线性视深**（分通道档的两条深度判据 + 历史 `.a` 的载荷）。
+		// 号排在全部既有条目**之后**，同 pack 那两条的依据：旧号位一格不许动。
+		{"g_viewZ", 13}}};
 	for (const auto& [name, number] : wantTemporal) {
 		const auto it = std::ranges::find(tmp, name, &RgComputeBinding::name);
 		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_nrd_temporal 缺 binding 名：" << name);

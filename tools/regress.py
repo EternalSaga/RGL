@@ -901,6 +901,16 @@ def selftest(quiet: bool = False) -> None:
     ok(rc == 0 and any("采集口径要修" in x for x in ln) and any("--start-frame" in x for x in ln),
        "地板烂到 0.50 时的放行必须点名「本臂分辨不出」与下一步（否则「⊆ 地板」= 免死牌）")
 
+    # ⑨ `--expect` 必须**影响退出码**（2026-11-18：`ab` 路径此前根本不调 `_check_expect`，
+    #    `floor` 调了但忽略返回值 ⟹ 传错锚/传一个不存在的哈希，命令照样 rc=0。这是"看起来
+    #    已完工"的典型形态：日志里没有那行，谁也不会怀疑锚没核）。三条出口各钉一次。
+    s_hit = Shot("selftest", 0, Path("unused.png"), "abcdef0123456789", 0, 0, 0.0)
+    ok(_check_expect([s_hit], "abcdef", quiet=True), "--expect 命中必须返回 True")
+    ok(not _check_expect([s_hit], "000000", quiet=True), "--expect 不命中必须返回 False")
+    ok(not _check_expect(
+        [s_hit, Shot("selftest", 1, Path("unused.png"), "ffff", 0, 0, 0.0)],
+        "abcdef", quiet=True), "--expect 在同构建多哈希时必须不作数（False）")
+
     if not quiet:
         print(f"[regress] 自检 {len(checks)} 项通过")
         for c in checks:
@@ -1233,8 +1243,9 @@ def cmd_floor(args: argparse.Namespace) -> int:
     errs = sum(s.errors for s in shots)
     if errs:
         print(f"[regress]   error 行合计 {errs}（逐次见 {rel(OUT)}/floor_*.log）")
-    if args.expect:
-        _check_expect(shots, args.expect)
+    if args.expect and not _check_expect(shots, args.expect):
+        print("[regress] 🔴 --expect 不命中 ⟹ 本跑不能当红线证据（退出码 1）")
+        return clamp_finish(clamped, 1)
     if kinds > 1:
         # 2026-11-17 的口径：逐位漂移本身**不再是缺陷**，只要图仍是同一张（SSIM ≥ 档）。地板
         # 低于档才是问题——那意味着本臂连"像不像"都量不出来（实测主因 = 落帧不确定，判据 6）。
@@ -1253,16 +1264,25 @@ def cmd_floor(args: argparse.Namespace) -> int:
     return clamp_finish(clamped, 0 if not errs else 1)
 
 
-def _check_expect(shots: list[Shot], expect: str) -> None:
+def _check_expect(shots: list[Shot], expect: str, quiet: bool = False) -> bool:
+    """`--expect` 的唯一判点：返回是否命中；**同构建多哈希 = 不作数 = False**。
+
+    🔴 2026-11-18 修复：本函数原来只打印、不返回，且 `cmd_ab` 根本没调它（`floor` 调了也忽略
+    返回值）⟹ 传错红线、甚至传一个不存在的哈希，整条命令照样 rc=0。两个调用点现在都把 False
+    折进退出码，selftest ⑨ 钉住三条出口（命中 / 不命中 / 多哈希不作数）。
+    """
     shas = {s.sha for s in shots}
     if len(shas) > 1:
-        print(f"[regress] --expect 不作数：多次运行本身就有 {len(shas)} 种哈希")
-        return
+        if not quiet:
+            print(f"[regress] --expect 不作数：多次运行本身就有 {len(shas)} 种哈希")
+        return False
     sha = shas.pop()
     hit = sha.startswith(expect.lower())
-    print(f"[regress] --expect {expect}… → 文件哈希 {sha[:16]}… {'命中' if hit else '不命中'}")
-    if not hit:
-        print("[regress]   先确认这条红线是哪台机器/哪个配置（红线绑机），再怀疑代码")
+    if not quiet:
+        print(f"[regress] --expect {expect}… → 文件哈希 {sha[:16]}… {'命中' if hit else '不命中'}")
+        if not hit:
+            print("[regress]   先确认这条红线是哪台机器/哪个配置（红线绑机），再怀疑代码")
+    return hit
 
 
 def ssim_verdict(cross_pixels: int, cross_s: float, floor_s: float,
@@ -1345,6 +1365,12 @@ def cmd_ab(args: argparse.Namespace) -> int:
     print(f"[regress] A 同构建地板: {na} 种哈希，最大 {floor_a}")
     print(f"[regress] B 同构建地板: {nb} 种哈希，最大 {floor_b}")
     print(f"[regress] A×B 跨构建  : {pairs} 对不同哈希，最大 {cross}")
+
+    # `--expect` 对 **A 侧**核对（argparse 的 help 原文）。2026-11-18 之前这条分支根本没调
+    # `_check_expect` ⟹ 传了锚也静默不作数；现在 False 直接折进退出码。
+    if args.expect and not _check_expect(a, args.expect):
+        print("[regress] 🔴 --expect 不命中 ⟹ 本跑不能当红线证据（退出码 1）")
+        return clamp_finish(clamped, 1)
 
     # 像素哈希（只在文件哈希已经不同时才有信息量，但这里给出来是为了能一眼看出
     # "PNG 编码变了而画面没变"这种罕见但会误导人的情形）

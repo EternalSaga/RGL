@@ -128,8 +128,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",
-	// 降噪尾的 **5 枚可调常数**（`rtgi.denoise` 块，2026-11-17 四枚；P1.5 起第五枚
-	// `hitdist_meter_scale` = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个活值）。
+	// 降噪尾的 **7 枚可调常数**（`rtgi.denoise` 块，2026-11-17 四枚；P1.5 起第五枚
+	// `hitdist_meter_scale` = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个活值；
+	// **P3（2026-11-18）起第六/七枚** `confidence_extra` / `confidence_extra_spec` = 慢历史帽的
+	// 置信度加成，diffuse / specular 各一枚，出厂 **0.0** = 帽子逐位等于 `slow_history`）。
 	// 🔴 表形态块的键口径 =
 	// 表名一条 + `表.子键` 各一条（`rtgi.grid` 确立的那条），少一条 = 该子键在未知键 lint 的
 	// 射程外（下钻只认键表声明过的点分前缀）。四枚的语义/档位来历/值域 → `RtgiDenoiseTuning`
@@ -143,6 +145,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.denoise.clip_gamma",
 	"rtgi.denoise.sigma_luma",
 	"rtgi.denoise.hitdist_meter_scale",
+	"rtgi.denoise.confidence_extra",
+	"rtgi.denoise.confidence_extra_spec",
 	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
 	"rtgi.nrd_external",
 	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir、与 nrd_external 互斥。

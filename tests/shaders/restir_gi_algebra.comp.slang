@@ -45,6 +45,8 @@
 //                                径向圆盘核探针，同刀回退，归因见 §6.1.0.20。编号**不复用**）
 //                             26=NrdNormHitDist（NRD 命中距离归一化 `nrdNormHitDist`；P1 真 hitDist，P1.5 加米刻度 s，
 //                                详见下面 op26 那一条）
+//                             27=NrdHistoryConfidence（历史置信度 `nrdHistoryConfidence`；P3 真 mvZ
+//                                与慢历史帽加成，详见下面 op27 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
 //   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
@@ -325,6 +327,19 @@ static const uint kHitRough = kBPdf;         // [28] 线性粗糙度
 // 逐位是 3.0）。s=0.01 那一组与它的大小关系另做性质判据（见 C++ 侧 ⑩⑪）。
 static const uint kHitMeterScale = kBWeightSum;  // [29] 米刻度 s
 static const float kHitMeterScaleDefault = 1.0;  // 探针默认档 = NRD 标准档（旧行为）
+// 历史置信度（`rtgi_nrd_shape.slang::nrdHistoryConfidence`；P3 2026-11-18 真 mvZ + 慢历史帽）。
+// 槽位：A.pdf = `prevZ`（历史那一格的线性视深）、A.weightSum = `prevViewZExpected`（上一帧相机
+//       对**本帧这个点**的预测视深 = mvZ 的另一侧）、A.M = `normalDot`（本帧法向 · 历史格法向）。
+// 输出 [0] = conf、[15] = 1（跑到本分支）。
+// 🔴 与本文件反复同一条纪律：**探针不重述式子**，只调产品函数，期望值全部是测试侧手工推的
+//   dyadic 有理数（0.5 / 0.0625 / 1.0 这些）。为什么这条必须有设备判据：`nrdHistoryConfidence`
+//   的两个消费点（pack 写 `guides0.z`、temporal 读它做帽子加成）**都在门后进图**，`just test`
+//   只钉得到源树文本；而它的错全在数值边界上（阈值处该 0、完美处该 1、中间带单调），
+//   文本锚点对"比较符号写反""少一次 clamp""幂指数错"这类改法完全失明。
+static const uint kOpNrdHistoryConfidence = 27u;
+static const uint kConfPrevZ = kAPdf;           // [15] prevZ
+static const uint kConfPrevZExp = kAWeightSum;  // [16] prevViewZExpected
+static const uint kConfNormalDot = kAM;         // [17] dot(n, nPrev)
 static const uint kReprSubmode = kSelectedTargetPdf;  // [3]
 static const uint kReprSlotX = kAPosition;            // [6]  px.x ／ uv.x
 static const uint kReprSlotY = kAPosition + 1u;       // [7]  px.y ／ uv.y
@@ -1302,7 +1317,18 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    default:  // 不可达（C++ 侧只发 0..23 与 26）；写成显式分支是为了不让未初始化 r 漏到输出
+    case kOpNrdHistoryConfidence:  // 27：历史置信度（**真函数** nrdHistoryConfidence）
+        {
+            // 同 op26：这里只做一次调用，绝不在探针里再写一遍 `1 − |Δ|/denom` 那套。
+            outAt(caseIdx, 0u, nrdHistoryConfidence(inAt(caseIdx, kConfPrevZ),
+                inAt(caseIdx, kConfPrevZExp), inAt(caseIdx, kConfNormalDot)));
+            for (uint s0 = 1u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    default:  // 不可达（C++ 侧只发 0..23、26 与 27）；写成显式分支是为了不让未初始化 r 漏到输出
         r = {};
         flag = 0.0;
         break;

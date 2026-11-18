@@ -238,7 +238,7 @@ size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string&
 		rtgiNrdPackPassDesc(depthName, splitTail));
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 		rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/false),
-			/*specPath=*/false));
+			/*specPath=*/false, splitTail));
 	for (const auto& stage : kRtgiAtrousStages)
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 			rtgiAtrousPassDesc(stage, depthName, m1Name, m2Name, lenName));
@@ -254,7 +254,7 @@ size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string&
 		const auto spec = rtgiNrdSignalNames(/*specPath=*/true);
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 			rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/true),
-				/*specPath=*/true));
+				/*specPath=*/true, splitTail));
 		for (const auto& stage : kRtgiAtrousStagesSpec)
 			desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 				rtgiAtrousPassDesc(stage, depthName, spec.accum, spec.accum2, spec.len));

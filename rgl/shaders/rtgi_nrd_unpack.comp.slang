@@ -35,10 +35,12 @@
 //
 // ## 分通道档的 specular 输入 = à-trous 第二路末轮输出（`rtgi_diffuse_spec`）
 //
-// 已接（P2a 第 2 步）：`g_specular` 读的是 specular 那一路走完 **à-trous 空间滤波**的输出，
-// 不再是 `rtgi_fixed2` 原件。**它没有跨帧历史**（temporal 的 `withHistory=false`）⟹ 本档
-// specular 的读数只能当**噪声上界**，不能判"specular 去噪质量"；要判质量先给 spec 路补历史
-// （P2b/下一刀，不是本档的口径验收）。两路共享 guides 与同一份方差，滤波核/step 逐轮相同。
+// 已接（P2a 第 2 步 + P2b）：`g_specular` 读的是 specular 那一路走完 **à-trous 空间滤波**的
+// 输出，不再是 `rtgi_fixed2` 原件。P2b 起 spec 那一路有**自己的四张跨帧历史**
+// （`rtgi_nrd_hist*_spec`）；P3 起它的慢历史帽有**自己的** `confidence_extra_spec`（默认 0）与
+// **自己的深度判据**（视角相关，见 `rtgi_nrd_temporal` 的三分支）——P2a 那条"spec 没有跨帧历史、
+// 读数只能当噪声上界"的已知边界**已作废**。两路共享 guides 与同一份几何置信度，滤波核/step
+// 逐轮相同；方差在 P2b 起也按路各一张（`rtgi_fixed_variance_spec`），不再是"同一份"。
 //
 // ## 数据产品：门关档 = 入射 L；分通道档 = 出射 radiance
 //

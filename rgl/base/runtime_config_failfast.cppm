@@ -514,7 +514,7 @@ namespace RGL {
 }
 
 /**
- * `rtgi.denoise` 嵌套块解析（2026-11-17）：降噪尾的 4 枚可调常数 → `RtgiDenoiseTuning`。
+ * `rtgi.denoise` 嵌套块解析（2026-11-17）：降噪尾的 7 枚可调常数 → `RtgiDenoiseTuning`。
  *
  * ## 为什么住本分区（契约 = 职责，不是文件余量）
  *
@@ -527,20 +527,23 @@ namespace RGL {
  * （一句话：本块四枚的**全部**消费者就是 push 填值处，构造期没有别的判断要做，解析期就是
  * 唯一那一处；不是"多拦一层"，是"只有一层"）。
  *
- * ## 五条拒绝 + 一条交叉
+ * ## 七条拒绝 + 一条交叉
  *
  * ① `slow_history` ≥ 1 ② `fast_history` ≥ 1 ③ `clip_gamma` > 0 ④ `sigma_luma` > 0
- * ①–④ 各自先过"是数 / 有限"两道；⑤ **`fast_history ≤ slow_history`**（两枚都读了之后判，
- * 任一枚缺键时拿成员默认参与判 ⟹ 只写一枚也能拦住越界那一侧）。⑤ 是机制约束不是笔误面：
+ * ⑤ `hitdist_meter_scale` > 0 ⑥ `confidence_extra` ≥ 0 ⑦ `confidence_extra_spec` ≥ 0
+ * —— 七枚各自先过"是数 / 有限"两道；⑧ **`fast_history ≤ slow_history`**（两枚都读了之后判，
+ * 任一枚缺键时拿成员默认参与判 ⟹ 只写一枚也能拦住越界那一侧）。⑧ 是机制约束不是笔误面：
  * 快历史是慢历史裁剪的界来源，它必须不更长（→ `RtgiDenoiseTuning::fastHistory`）。
+ * ⚠ ⑥⑦ 的**下界含 0** 与 ③④⑤ 的**不含 0** 是两套语义，不是笔误：③④⑤ 的 0 = "让那条判据
+ * 整条消失"（要拒），而 ⑥⑦ 的 0 = "帽子不加成"= **出厂档**（要收，逐位判据就落在它上面）。
  * 逐键默认值唯一真相源 = `RtgiDenoiseTuning` 成员初始化，本函数**不写**任何 fallback 数。
  *
- * ## 与热重载的边界（可选下一步，本刀**不做**）
+ * ## 与热重载的边界
  *
- * runtime.lua 不在热重载清单里 ⟹ 改本块要重启（实测 ~6 s，仍比"reflect + 重编译"便宜一个量级）。
- * 真接进 `diagnostics.config_reload` 白名单时，值域判点必须跟着搬到那条写入路径的收口处
- * （否则"配置层拦过"变成假防线），不是在这里再加一道。
- * 键轨迹在块入口**无条件**记全五枚（表名 + 四枚子键 = 覆盖率护栏输入；表名一条的口径由
+ * 本块七枚都在 `diagnostics.config_reload` 的白名单里（2026-11-17 起，写侧收口 =
+ * `main_wiring.cppm::applyRtgiDenoiseHotReload`）⟹ 它走的仍是**本函数**这条判点：热载那条
+ * 写入路径收口处重跑一次 `loadRuntimeConfig`，非法档 = 解析失败 = 保留旧值并 warn。
+ * 键轨迹在块入口**无条件**记全（表名一条 + 七枚子键 = 覆盖率护栏输入；表名一条的口径由
  * `rtgi.grid` 确立：表形态块 = 表名一条 + `表.子键` 各一条）。
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标（只写 `rtgiDenoise` 一个字段）
@@ -556,6 +559,8 @@ namespace RGL {
 	trace.read.emplace_back("rtgi.denoise.clip_gamma");
 	trace.read.emplace_back("rtgi.denoise.sigma_luma");
 	trace.read.emplace_back("rtgi.denoise.hitdist_meter_scale");
+	trace.read.emplace_back("rtgi.denoise.confidence_extra");
+	trace.read.emplace_back("rtgi.denoise.confidence_extra_spec");
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
 		return std::nullopt;  // 缺块 = 全默认（三枚门关锚的构造性前提）
@@ -566,7 +571,8 @@ namespace RGL {
 	// 这样"只写 fast 越界"与"两枚合起来越界"两种现场都能拦住。
 	auto& t = cfg.rtgiDenoise;
 	double slow = t.slowHistory, fast = t.fastHistory, gamma = t.clipGamma, lumaK = t.sigmaLuma,
-	       meter = t.hitdistMeterScale;
+	       meter = t.hitdistMeterScale, extra = t.confidenceExtra,
+	       extraSpec = t.confidenceExtraSpec;
 	// 逐枚「读 + 判」的一条式子（写成 lambda 而不是四份复制：四枚的**契约**必须一字不差地同，
 	// 复制四份就有"第 3 枚忘了判有限"这种可错面）。错误消息里的点分全名由调用点给，
 	// 不在此拼 `{}` 前缀——报错要能直接对着 lua 那一行改。
@@ -595,11 +601,26 @@ namespace RGL {
 	if (auto err = readOne("hitdist_meter_scale", "rtgi.denoise.hitdist_meter_scale",
 			"> 0（引擎单位 / 真实米；0 或负 = 每格都判成「命中无穷远」）", 0.0, false, meter))
 		return err;
+	// P3 第六/七枚（2026-11-18）：慢历史帽的置信度加成，diffuse 与 spec **各一枚**。
+	// 合法域 **≥ 0**（含 0）：0 是**出厂默认**，语义 = "帽子不加成"，而不是"这条机制没接"——
+	// 与上面四枚"0 = 让那条判据整条消失，所以拒"的口径**刻意不同**，理由写在这里而不是错误消息里：
+	// 本刀的全部逐位判据（分通道档 extra=0 与 P2b 归档相同）就落在"0 是合法档"上。
+	// 负值必须拒：`slowCap = slow + extra·conf` 的 extra < 0 会让帽子**低于** slow_history，
+	// 而 `historyLen` 的上界由它管 ⟹ 现场是"conf 越高越不信历史"，与本机制的方向相反，
+	// 症状与"帽子本来就短"无法区分（不是钳制能救的形态）。
+	if (auto err = readOne("confidence_extra", "rtgi.denoise.confidence_extra",
+			">= 0（慢历史帽在 conf=1 时多出的帧数；0 = 不加成 = 出厂档）", 0.0, true, extra))
+		return err;
+	if (auto err = readOne("confidence_extra_spec", "rtgi.denoise.confidence_extra_spec",
+			">= 0（specular 那一路的同名量；0 = 不加成 = 出厂档）", 0.0, true, extraSpec))
+		return err;
 	t.slowHistory = static_cast<float>(slow);
 	t.fastHistory = static_cast<float>(fast);
 	t.clipGamma = static_cast<float>(gamma);
 	t.sigmaLuma = static_cast<float>(lumaK);
 	t.hitdistMeterScale = static_cast<float>(meter);
+	t.confidenceExtra = static_cast<float>(extra);
+	t.confidenceExtraSpec = static_cast<float>(extraSpec);
 	// ⑤ 交叉判据（在成员**已落地**的值上判：缺键那一侧吃成员默认）。
 	if (t.fastHistory > t.slowHistory)
 		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "

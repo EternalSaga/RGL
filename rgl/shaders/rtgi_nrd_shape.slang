@@ -160,6 +160,75 @@ float nrdPackConfidence(float confidence)
     return nrdClamp01(confidence);
 }
 
+// ── P3（2026-11-18）：disocclusion 判据的阈值 + 历史置信度（**唯一来源**，pack 与 temporal 都吃它）──
+//
+// 🔴 **为什么这四枚数搬到这一层**（而不是留在 `rtgi_nrd_temporal` 里、pack 再抄一份）：
+//   分通道档下"这一格的历史能不能信"这件事由**两处**各问一遍——`rtgi_nrd_pack` 要它算 confidence
+//   （帽子的加成），`rtgi_nrd_temporal` 要它算 `depthOk`（混不混）。同一个问题两个阈值 = 两条
+//   判据可以在中间带上分叉（conf 说"信"而 depthOk 说"拒"，或反之），而那种分叉在画面上只表现为
+//   "历史响应得有点怪"，没有读数能归因。搬到本层之后它们用的是**同一个符号**，换档只需改一处。
+//   搬走之后 temporal 里**不许**再留同名或同值的副本（源树锚点 = `tests/test_restir_gi.cppm` 的
+//   「P3 真 mvZ 与历史置信度源树契约」②）。
+//
+// ⚠ 数值与原 `rtgi_nrd_temporal` 的 `kDepthRelTol = 0.1` / `kDepthEps = 1e-3` /
+//   `kNormalThreshold = 0.9` **逐字相同**（P3 只搬不改），因为门关档那条深度判据要**逐字**保留，
+//   三枚门关逐位锚（`93be0118` 一族）的前提就是"这一档一个数都没动"。
+//   深度相对容差：`|prevZ − prevViewZExpected| ≤ 0.1 · max(prevViewZExpected, kNrdDepthEps)`。
+//   用相对量纲（不是绝对米数）是因为 viewZ 的工作区间跨三个数量级（0.1m 桌面到 100m 远景），
+//   绝对阈值只能在其中一档成立。
+static const float kNrdDepthRelTol = 0.1;
+static const float kNrdDepthEps = 1e-3;  // 防视深 → 0 时把判据退化成"prevZ 必须为 0"
+// 法向夹角阈值 0.9（≈ 25.8°）。⚠ ReSTIR 两段已对齐规格默认 0.6（`restir_temporal` / `restir_spatial`），
+// 本尾仍取 0.9，理由不是"更保守更好"，而是 `nPrev` 取的是**当前帧**法向（缺历史法向图）——
+// 判据本身是近似的，近似判据配松阈值 = 两个方向的误差叠加到同一个读数上。
+static const float kNrdNormalThreshold = 0.9;
+/// 置信度的**硬度**（P3 新档，本仓第一档，不是任何标准默认）。`conf = (depthConf · normalConf)^本值`：
+/// 幂 4 的效果是把"擦边通过"压到接近 0（半阈值 → 1/16），只有**几何上真对得上**的格子才拿到接近 1
+/// 的加成。取 1 = 线性（那会奖励一切"没被拒"的格子，而"没被拒"与"完全对齐"差着一个数量级）。
+static const float kNrdConfidencePower = 4.0;
+
+/// 历史置信度（**几何量**，逐像素；P3）。语义 = 「上一帧那一格的历史，有多像同一个表面」。
+///
+/// 🔴 **它一个辐射量都不读**（这是这条链上被读数否决过两次的分界线，全文 →
+///   `docs/nrd_shape_plan.md` §0.5「2026-11-14 自研补齐 A」与 §6.1.0.5）：
+///   · 2026-11-12 那版吃**空间**辐射梯度 ⟹ 把"噪"读成"历史不可信"；
+///   · 2026-11-14 A2 那版吃 `|hClamped − cur|`（时域梯度）⟹ 分子尺度天然 ≈ 1 个本帧 σ，与"历史对不对"
+///     基本无关，静态下大部分格子 conf 恒 0。
+///   本函数只吃三个几何量：两个线性视深 + 一个法向点积。静态且相机静止时它**恒 1**（这正是
+///   `extra=0` 静态逐位锚能过的原因），动起来才掉下去。
+/// @param prevZ            上一帧那一格的**线性视深**（分通道档历史 `.a` 的载荷）
+/// @param prevViewZExpected 上一帧相机看**本帧这个世界点**的线性视深（`prevViewProj` 给的预测量）
+/// @param normalDot        本帧法向与「本帧 gbuffer 在上一帧落点上的法向」的点积（不是历史法向，
+///                         缺的那张图与 temporal 的已知边界同一条，别假装是上一帧法向）
+/// 越界 / 非有限 / `prevZ ≤ 0` / `prevViewZExpected ≤ 0` 一律 **0**：这些形态都由
+/// 「与 0 的大小比较」表达，而 NaN 参与比较恒 false ⟹ 走拒支，**不需要** `isfinite`，
+/// 也不会出现 `saturate(NaN) = NaN` 一路污染到帽子（`slowCap = slow + extra·conf`，NaN 的 conf
+/// 会让 `min(len+1, NaN)` 变成实现定义的值，进而把整个 accum 变成 NaN）。
+float nrdHistoryConfidence(float prevZ, float prevViewZExpected, float normalDot)
+{
+    if (!(prevZ > 0.0) || !(prevViewZExpected > 0.0))
+        return 0.0;
+    if (!(normalDot >= kNrdNormalThreshold))
+        return 0.0;  // NaN 在这里也一起拒掉（比较恒 false）
+    const float depthDenom = kNrdDepthRelTol * max(abs(prevViewZExpected), kNrdDepthEps);
+    const float depthConf = nrdClamp01(1.0 - abs(prevZ - prevViewZExpected) / max(depthDenom, kNrdDepthEps));
+    const float normalConf = nrdClamp01(
+        (normalDot - kNrdNormalThreshold) / (1.0 - kNrdNormalThreshold));
+    return pow(nrdClamp01(depthConf * normalConf), kNrdConfidencePower);
+}
+
+/// 把读回来的置信度钳进 `[0,1]`，**NaN 一律降 0**（消费点 = temporal 的慢历史帽加成）。
+/// 为什么不直接用 `nrdPackConfidence`（那是 `clamp(x,0,1)`）：`clamp` 对 NaN 的结果是实现定义的，
+/// 而这里传进来的那一格来自**纹理**（分通道档 `guides0.z`），未初始化 / 越界读 / 上游任何一处
+/// 出 NaN 都会顺着 `slowCap` 把整条累积变成 NaN。`!(conf > 0.0)` 这一条把 NaN 与负数一起拒掉，
+/// 剩下的 `min(conf, 1.0)` 只夹上界，两条合起来 = "NaN→0 的 saturate"。
+float nrdConfidenceOrZero(float conf)
+{
+    if (!(conf > 0.0))
+        return 0.0;
+    return min(conf, 1.0);
+}
+
 /// 入射 L → 去噪器要的出射量（语义占位，见文件头）。
 float3 nrdToOutgoing(float3 incidentL, float3 diffFactor)
 {

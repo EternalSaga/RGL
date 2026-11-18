@@ -32,15 +32,27 @@
 //     🔴 仍然**不许**拿 viewZ 冒充（那是「相机到表面」，不是「表面到命中点」，同一个像素上差的
 //     是整个视线段，症状是边缘处历史被错判成可信）。判据 = `tests/test_restir_gi.cppm` 的
 //     「真 hitDist 源树契约」：占位常数不许回来、`.w` 必须是 `nrdNormHitDist(...)` 的返回值。
-//   · **假 1.0** —— guides0.z = confidence。真 confidence 要「本像素本帧有多少独立样本」这类量
-//     （trace 的 spp / 方差），本 pass 一个都不读。它现在唯一的作用是让 temporal 那侧的
-//     `alpha = clamp(kAlpha · confidence, …)` 有格可乘，而不是逼下一刀去改 temporal 的算式。
-//   · **假 0** —— motion.z = mvZ（`viewZprev − viewZcur`）。**没有上一帧的 viewZ 可减**：本 pass 只吃
-//     当前帧 G-buffer，而「上一帧 viewZ」是 temporal 的输出图那一格（见 `rtgi_nrd_temporal` 的 `.a`），
-//     不是它的输入。算式已在 `rtgi_nrd_shape.slang::nrdMotionVectorZ`，缺的只是入参。
+//   · **真（分通道档）/ 常数 1.0（门关 + 外部臂）** —— guides0.z = 历史置信度（P3，2026-11-18）。
+//     分通道档吃 `rtgi_nrd_shape.slang::nrdHistoryConfidence`（式子与阈值的**唯一来源**在那层），
+//     入参是三件几何量：上一帧那一格的线性视深、上一帧相机看**本帧这个点**的线性视深预测、
+//     法向点积。🔴 它**不读**任何辐射量（本帧 L / 历史颜色 / 空间梯度 / 方差 / M 全都不读）——
+//     「拿单帧噪声当历史可信度」这条在 2026-11-12（空间梯度版）与 2026-11-14（时域梯度版 A2）
+//     被读数否决**两次**，负读数 → `docs/nrd_shape_plan.md` §6.1.0.5，**不许重做**。
+//     门关档与外部臂写**常数 1.0**（逐字同 P3 之前：外部尾的 confidence 走它自己的
+//     `IN_*_CONFIDENCE` 通路，与这一格无关；门关档的 confidence 今天**没有消费者**）。
+//   · **真** —— motion.z = mvZ（`viewZprev − viewZcur`，P3 起三档都写**真值**）。算式在
+//     `rtgi_nrd_shape.slang::nrdMotionVectorZ`，缺的那个入参"上一帧的线性视深"由
+//     `readTaaPrevViewProj()`（binding 30，TAA 区）给：对**本帧**重建出的世界点 `P` 乘一遍
+//     上一帧的 proj·view，拿到的就是"上一帧相机看同一个 P 的线性视深"。
+//     🔴 这条来源**不是** `h.a − viewZ`（那是 temporal 的输出图，pack 读不到，而且那是**循环定义**：
+//     用历史去判历史）。mvZ 于是成为独立于历史的**预测量**，temporal 的深度判据才第一次有了
+//     一个非历史的一侧（见 `rtgi_nrd_temporal` 文件头「P3」那节）。
+//     ⚠ 三档都写：门关档与外部臂今天都不读 `.z`（自研尾门关的深度判据是旧的欧氏式，外部 NRD 的
+//     REBLUR 也不用 MV.z）——写它不是为了有人读，是为了**别让这一格继续当假 0**（假 0 与真 0
+//     在图上不可分辨，下一刀接 2.5D 判据时没法归因）。
 //
-// 剩下那两格（confidence / mvZ）将来被谁替换是**下一刀之后**的事；今天别据它们给
-// 「已支持 NRD / 已支持 RELAX」下结论。
+// 上面这张表到 P3 为止**全部是真值**（分通道档），只剩门关/外部两档的 guides0.z 是常数 1.0。
+// 别据"形状对了三档"给「已支持 NRD ABI」下结论（那是文件末尾「这不是 NRD 的 ABI」那一节）。
 //
 // ## hitDist 的归一化（P1：为什么是这个式子、值域、miss 取什么）
 //
@@ -114,23 +126,45 @@
 //       `rtgi_fixed` 的采样槽并一次都不读（`push.splitTail = 0`）。
 //  11 = `RWTexture2D<float4>` 输出 specular 那一路的 radiance（半分辨率 RGBA16F，STORAGE）。
 //       门关档**别名**到 binding 5 的存储槽并一次都不写。唯一读者 = `rtgi_nrd_temporal_spec`。
+//  12 = `RWTexture2D<float4>` 输出**线性视深**（P3，半分辨率 RGBA16F，STORAGE）= 自研尾分通道档里
+//       附件 `rtgi_nrd_viewz` 的唯一写者（读者 = `rtgi_nrd_temporal` 的两条实例，两路共享同一张）。
+//       ⚠ 外部臂那张同名附件的写者是 `rtgi_nrd_adapter`（NRD 的 `IN_VIEWZ`），**两档互斥**
+//       （`nrd_external` 与 `nrd_split_tail` 同时开 = 拒启动），所以这张图恒只有一个写者。
+//       门关/外部档**别名**到 binding 5 的存储槽并一次都不写。
+//  13 = `rtgi_nrd_hist`（半分辨率 RGBA16F，SAMPLED）= **上一帧**的慢历史，P3 只读它的 `.a`
+//       （= 上一帧那一格的线性视深）当 confidence 的 `prevZ`。
+//       🔴 这是本 pass **唯一**一处跨帧读（P3 起）。门关/外部档**别名**到 binding 0 那张 `rtgi_fixed`
+//       的采样槽（同规格：半分辨率 RGBA16F）并一次都不读 —— 外部臂的图里**没有** `rtgi_nrd_hist`
+//       这张附件，真去领槽会当场失败，所以别名不是可选的写法。
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
+//  30 = `scene.slang` 的 `sceneTaa`（P3：`readTaaPrevViewProj()` 的 prevViewProj = mvZ 那个
+//       **独立于历史**的来源）。三档都映射（mvZ 三档都写，见文件头那张真/假表）。
 //
 // ⚠ `import scene` 会把 scene 的**全部** 8 段（22 / 27 / 28 / 29 / 30 / 31 / 32 / 35）一起写进
-// compute binding 接口表（`compute_bindings_generated.cppm`），而本 pass 只真吃 22 那一段——与
-// `rtgi_atrous` / `rtgi_upsample` 完全同形，不是本文件多带了东西。节点体按**名字**映射，
-// 声明了但没映射的段不报错（`resolveComputeBindings` 只咬"映射了表里没有的名字"）。
+// compute binding 接口表（`compute_bindings_generated.cppm`），而本 pass 今天真吃 22 与 30 两段
+// （P3 之前只有 22）——与 `rtgi_atrous` / `rtgi_upsample` 完全同形，不是本文件多带了东西。
+// 节点体按**名字**映射，声明了但没映射的段不报错（`resolveComputeBindings` 只咬
+// "映射了表里没有的名字"）⟹ 反向的洞只能由源树锚点堵：`readTaaPrevViewProj` 在场而 mapping 里
+// 没有 `sceneTaa` = 读到别的图的内容，VVL 不响、画面照动（判据 = `tests/test_restir_gi.cppm`
+// 的「P3 真 mvZ 与历史置信度源树契约」③）。
 //
-// ## 确定性
+// ## 确定性（P3 起本节的原话**只对门关/外部两档成立**，写清楚）
 //
-// 输入只有 push（两对尺寸）与纹理内容：不读时钟、不用随机设备、不引入 sampler、不做跨帧读取。
-// 输出的每个 texel 都是**同帧**输入的确定性函数 ⟹ 本 pass 本身不给门关逐位锚引入新数值路径
+// 输入只有 push（两对尺寸）与纹理内容：不读时钟、不用随机设备、不引入 sampler。
+// **门关/外部档**：不做跨帧读取（binding 13 那枚描述符是别名、一次都不读），输出的每个 texel
+// 都是**同帧**输入的确定性函数 ⟹ 本 pass 本身不给门关逐位锚引入新数值路径
 // （跨帧状态从 `rtgi_nrd_temporal` 才开始出现）。
+// **分通道档**（P3）：多一条跨帧读（binding 13 的 `.a`），所以这一档的 pack 与 temporal 一样
+// 「同输入跑两遍不保证逐位同」——它的验收判据因此也不是逐位锚，而是 temporal 那侧的统计读数。
+// ⚠ 这条跨帧读**只在 `push.splitTail != 0` 那一支发生**，而门关档连描述符都是别名 ⟹ 门关
+// 逐位锚（`93be0118` 一族）的"pack 无跨帧路径"这条前提在本刀之后仍然逐字成立。
 
 import scene;          // worldFromDepth（binding 22 头区）/ octDecode（法向解码单一来源）
                        // + readSceneEyePos / sceneViewDepth（P1：hitDist 归一化吃**线性**视深）
+                       // + P3：readTaaPrevViewProj / mulM（binding 30 的 TAA 区 = mvZ 的来源）
 import rtgi_nrd_shape; // nrdPackRadianceHitDist / nrdMotionVectorUV / nrdPackConfidence / nrdPackMotion
                        // + nrdNormHitDist（P1 真 hitDist 的归一化**单一来源**，与外部尾同一个函数）
+                       // + P3：nrdMotionVectorZ / nrdHistoryConfidence / nrdHalfSampleUv / nrdHalfTexelAt
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -160,6 +194,9 @@ struct RtgiNrdPackPush
     ///   靠本格为 0 保证零读零写 —— 与 `restir_resolve` 的 binding 15/16 同一手法。
     /// ⚠ 本格**不改变**前四张输出的一个字节（radiance 那条式子与本刀之前逐字同），所以门关/出厂/
     ///   外部三档的逐位锚不受它影响。
+    /// 🔴 P3（2026-11-18）起本格**还多管两件事**（同一道门，不新增位）：读 binding 13 那张历史算
+    ///   confidence（写进 guides0 `.z`）、写 binding 12 那张线性视深附件。判点仍只有这一个 bool，
+    ///   两侧（图侧挂边 / 节点体领槽 / shader 读不读）同源。
     uint  splitTail;
 };
 
@@ -188,6 +225,16 @@ struct RtgiNrdPackPush
 //   resolve 的 `splitTail` 分支（同源，不给它第二种可能）。
 [[vk::binding(10, 0)]] Texture2D<float4> g_specular;
 [[vk::binding(11, 0)]] RWTexture2D<float4> g_outRadianceSpec;
+// ── P3（2026-11-18）的两条：真 mvZ / confidence 的落点与来源 ──
+// 🔴 与上面两条同一手法：**无条件声明**（SPV 恒有这两条 binding，mapping 必须覆盖），读不读 /
+//   写不写由 `push.splitTail` 决定；门关/外部档由节点体**别名**到已有的同规格槽
+//   （`g_outViewZ` → `g_outRadiance` 的存储槽；`g_history` → `g_fixed` 的采样槽）。
+// ⚠ `g_history` 这一枚**必须**是别名而不是"门关档不映射"：外部臂的图里没有 `rtgi_nrd_hist`
+//   这张附件（它属于自研尾那 14 张），真去领槽会当场失败；而 SPV 声明了它，mapping 少一条
+//   = 启动期抛（响亮，但那是无关的缺件）。
+// 🔴 本 pass 从 P3 起**有**一处跨帧读（就是这一枚的 `.a`），见文件头「确定性」那节。
+[[vk::binding(12, 0)]] RWTexture2D<float4> g_outViewZ;
+[[vk::binding(13, 0)]] Texture2D<float4> g_history;
 
 [[vk::push_constant]] RtgiNrdPackPush push;
 
@@ -196,11 +243,11 @@ struct RtgiNrdPackPush
 // ⚠ `rtgi_nrd_temporal` **不吃**这个数：它读的是本 pass 写进 guides0.w 的有效位，同一判据只留一处）。
 static const float kFarDepth = 0.9999;
 
-// 两枚占位值（含义与"为什么是这个数"见文件头 🔴 那一节）。
-// ⚠ 这里原来还有第三枚 `kPlaceholderHitDist = 0.5`：P1（2026-11-17）radiance.w 换成真 hitDist 之后
-//   它**没有任何读者**了。占位常数留在文件里比删掉更坏——下一个人会以为 `.w` 还是它。
-static const float kPlaceholderConfidence = 1.0; // 真 confidence 未接（缺 spp / 方差这类输入）
-static const float kPlaceholderMvZ = 0.0;        // 真 mvZ 未接（缺上一帧 viewZ 这个入参）
+// 门关/外部档的 confidence 占位值（分通道档 P3 起换成 `nrdHistoryConfidence` 的真值）。
+// ⚠ 这里原来还有另两枚占位：`kPlaceholderHitDist = 0.5`（P1 换真 hitDist 后无读者）与
+//   `kPlaceholderMvZ = 0.0`（**P3 换真 mvZ 之后无读者**，故删 —— 占位常数留在文件里比删掉更坏，
+//   下一个人会以为 `.z` 还是它）。
+static const float kPlaceholderConfidence = 1.0; // guides0 .z 在门关/外部档的取值（无消费者）
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同链上其余 pass）
@@ -231,6 +278,17 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 让 temporal 早退，但相邻格仍会读到 .x 做拒绝比较；写 0 让那条比较也保持在有限域。
     const float3 P = valid ? worldFromDepth(uv, d) : float3(0.0, 0.0, 0.0);
     const float viewZ = valid ? length(P - readSceneEyePos()) : 0.0;
+    // 🔴 与上面那枚**并存、不许合并**（本文件里两个"viewZ"的全部理由）：这一枚是**线性视深**
+    // （= `clip.w`，`sceneViewDepth` 的口径），P1 拿来喂 `nrdNormHitDist` 的分母、P3 拿来算 mvZ
+    // 与写 `rtgi_nrd_viewz`；上面那枚欧氏距离是 guides0 `.x` 的载荷（门关档那条冻结的深度判据
+    // 吃的就是它）。两者差一个 cosθ，斜面上能差 2 倍以上。
+    const float viewZLinear = valid ? sceneViewDepth(P) : 0.0;
+    // P3：上一帧相机看**同一个世界点**的线性视深（🔴 独立于历史的预测量，矩阵给的）。
+    // `mulM` + `readTaaPrevViewProj` 逐字同 `rtgi_temporal` / `velocity.frag` 那一族消费点，
+    // 口径 = **抖动后**的 prev proj·view（列组合惯例）。天空格不反投影 ⟹ P 是原点，直接写 0。
+    const float prevViewZExpected = valid
+        ? mulM(readTaaPrevViewProj(), float4(P, 1.0)).w
+        : 0.0;
 
     // 法向走 `scene.slang::octDecode` **单一来源**（light / ssr_trace / rtgi_trace / à-trous 同一份）。
     const float3 n = octDecode(g_normal.Load(int3(gpix, 0)).xy);
@@ -261,15 +319,50 @@ void main(uint3 tid : SV_DispatchThreadID)
     // （哨兵 tMax 是"射线打到了远界"的意思，天空那一格连射线都没有）。
     const float hitMeters = valid ? max(g_hitdist.Load(int3(px, 0)).x, 0.0) : 0.0;
     const float normHitDist = valid
-        ? nrdNormHitDist(hitMeters, sceneViewDepth(P), rough, push.hitDistMeterScale)
+        ? nrdNormHitDist(hitMeters, viewZLinear, rough, push.hitDistMeterScale)
         : 0.0;
     g_outRadiance[px] = nrdPackRadianceHitDist(g_fixed.Load(int3(px, 0)).rgb, normHitDist);
 
-    // guides0：viewZ / roughness / confidence / valid。
+    // ── P3：历史置信度（**只在分通道档**算，门关/外部档连 binding 13 都不读）──
+    // 落点 = 上一帧历史那一格（`prevPx`），口径与 temporal 的重投影**逐字同一套**：
+    //   样本点 UV（`nrdHalfSampleUv`，不是块中心）+ 已经按全分辨率归一的 UV 位移 → `floor` 量化
+    //   （`nrdHalfTexelAt`）。两处各写一份的话，两档的 `prevPx` 会差一格，而那一格同时决定
+    //   conf 与"混不混历史"—— 差一格的形态是"conf 说信、判据说拒"，画面上没有读数能归因。
+    // 🔴 读的每一样都是**几何量**：历史的 `.a`（线性视深）、矩阵给的预测、本帧 gbuffer 的法向。
+    //   **没有**辐射量（见文件头那张真/假表那条 🔴）。
+    float confidence = kPlaceholderConfidence;
+    if (push.splitTail != 0u)
+    {
+        const float2 halfSize = float2(float(push.halfW), float(push.halfH));
+        const int2 prevPx = nrdHalfTexelAt(nrdHalfSampleUv(px, halfSize) + mvUV, halfSize);
+        // 越界 / 速度无效 / 天空格 → conf = 0（`nrdHistoryConfidence` 内部还各自挡 prevZ≤0、
+        // 预测≤0、非有限三态，这里只挡"根本不该去 Load"的那两种：越界读会拿到 (0,0,0,1)）。
+        const bool prevInside = all(prevPx >= int2(0, 0))
+            && prevPx.x < int(push.halfW) && prevPx.y < int(push.halfH);
+        if (mvValid && prevInside)
+        {
+            const float prevZ = g_history.Load(int3(prevPx, 0)).a;
+            // `nPrev` = **本帧** gbuffer 在 `prevPx` 上的法向（不是上一帧法向 —— 缺那张历史法向图，
+            // 与 `rtgi_nrd_temporal` 那条已知边界同一条；别在注释里把它说成上一帧的）。
+            const int2 gpixPrev = min(rtgiSignalFullPix(prevPx),
+                int2(int(push.fullW) - 1, int(push.fullH) - 1));
+            const float3 nPrev = octDecode(g_normal.Load(int3(gpixPrev, 0)).xy);
+            confidence = nrdHistoryConfidence(prevZ, prevViewZExpected, dot(n, nPrev));
+        }
+        else
+        {
+            confidence = 0.0;
+        }
+    }
+
+    // guides0：viewZ（欧氏）/ roughness / confidence / valid。
     // 🔴 天空 texel 上 viewZ 是**远平面反投影**的产物（clip.w → 0，可能非有限），它唯一的契约是
     // `.w = 0`：读 `.x` 之前必须先查 `.w`。`rtgi_nrd_temporal` 正是这么用的——无效像素直接早退，
     // 而邻居格只拿 `.x` 做**拒绝**比较（NaN 参与 `<=` 恒 false = 保守拒混，不会把天空的值混进陆地）。
-    g_outGuides0[px] = float4(viewZ, rough, nrdPackConfidence(kPlaceholderConfidence),
+    // `.z`（P3）：分通道档 = `nrdHistoryConfidence` 的真值，门关/外部档 = 上面那枚常数 1.0。
+    // ⚠ 门关档这一格今天**没有消费者**（那一条 temporal 走旧式、帽子不含 conf），写 1.0 是
+    //   保持与 P3 之前逐字同，不是为了给谁乘。
+    g_outGuides0[px] = float4(viewZ, rough, nrdPackConfidence(confidence),
         valid ? 1.0 : 0.0);
 
     // guides1：世界法向，`.w` 写 0 而**不是** roughness（roughness 在 guides0.y，见文件头「不是 ABI」）。
@@ -277,11 +370,27 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 而不是"把天空那格的垃圾法向当成一个朝上的面混进来"。
     g_outGuides1[px] = valid ? float4(n, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
 
-    // motion：`.xy` = UV 位移、`.z` = 假 mvZ、`.w` = 有效位（1 = 有表面**且**有有效速度）。
+    // motion：`.xy` = UV 位移、`.z` = **真** mvZ（P3：`prevViewZExpected − viewZLinear`，两者都是
+    // **线性**视深）、`.w` = 有效位（1 = 有表面**且**有有效速度）。
     // ⚠ 本刀**不**在这里把无效位移清成 0：`velocity.frag` 在「上一帧相机背后」与「非有限兜底」两条
     // 分支都写 float4(0,0,0,0)，即 `.z = 0` 时 `.xy` 本来就是 0 ⟹ 两种写法逐位相同，而带 `.w` 的
     // 形态让下游想改成"拒绝混合"时不必先猜位移是不是垃圾。
-    g_outMotion[px] = nrdPackMotion(mvUV, kPlaceholderMvZ, mvValid ? 1.0 : 0.0);
+    // 🔴 mvZ 与 mvValid **不同门**：三档都写（门关/外部档今天没人读它，见文件头那张真/假表）。
+    // 天空格 `prevViewZExpected` 与 `viewZLinear` 都是 0 ⟹ mvZ 逐位 0，与旧那条假 0 同值，
+    // 所以"天空那一格"不会因为本刀多带一个非有限数。
+    g_outMotion[px] = nrdPackMotion(mvUV, nrdMotionVectorZ(prevViewZExpected, viewZLinear),
+        mvValid ? 1.0 : 0.0);
+
+    // ── P3：线性视深那张图（`rtgi_nrd_viewz`，分通道档专用；两路 temporal 共读同一张）──
+    // 存在的理由：`rtgi_nrd_temporal` **不 import scene**（不重建世界点，绑定面因此少 8 段，
+    // 这条性质由 `tests/test_compute_bindings.cppm` 钉着），所以"上一帧该在哪条视深上"这件事
+    // 只能由 pack 换算好交过来。写的是**线性**视深（与 NRD 的 `IN_VIEWZ`、与上面 mvZ 的两侧
+    // 同一个测度）；🔴 不是 guides0 `.x` 那个欧氏距离。
+    // 天空/无效格写 0：与 guides0 `.w`、radiance `.w` 同一个"这一格没有信息"的表示，而
+    // temporal 那侧 `prevViewZExpected > 0` 那条守卫正好把它拒掉。
+    // ⚠ 门关/外部档这一枚描述符别名到 radiance 的存储槽，漏判 = 把 radiance 盖成视深（响亮）。
+    if (push.splitTail != 0u)
+        g_outViewZ[px] = float4(viewZLinear, 0.0, 0.0, 0.0);
 
     // ── P2a 第 2 步：specular 那一路的本路 radiance（门 `rtgi.nrd_split_tail`）──
     // 🔴 **与上面那条 radiance 同一个算子、同一个 `normHitDist`**：两路共用一份 guides / motion /

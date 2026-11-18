@@ -560,6 +560,35 @@ return {
             --    而是"这个世界的引擎单位有多长"。逃生口 `unitScale` 填 0.01（厘米资产）的模型，
             --    本键就得跟着填 0.01 —— 两枚是**同一个事实的两次声明**，不是两个旋钮。
             hitdist_meter_scale = 1.0,
+            -- **慢历史帽的置信度加成**（默认 **0.0**；合法域 **≥ 0**；P3 立，2026-11-18）。
+            -- 落点 = `rtgi_nrd_temporal` 的 `push.confidenceExtra`：
+            --    `slowCap = slow_history + 本值 · conf` → `A_s = min(A_s_prev+1, slowCap)` → `alpha = 1/A_s`。
+            -- `conf` ∈ [0,1] 由 pack 现算（`rtgi_nrd_shape.slang::nrdHistoryConfidence`：上一帧历史的
+            --    线性视深 vs `prevViewProj` 的预测 + 法向点积，幂 4）。🔴 **不读辐射**——把单帧噪声
+            --    读成"历史不可信"那条已在 2026-11-12（空间梯度）与 2026-11-14（时域梯度 A2）各被
+            --    否决一次，负读数 → `docs/nrd_shape_plan.md` §6.1.0.5，不许重做。
+            -- 🔴 **0 = 出厂档，语义是"帽子不加成"，不是"这条机制没接"**：本刀的全部逐位判据
+            --    （分通道档 extra=0 与 P2b 归档逐位相同）就落在"0 合法且是默认"上。
+            -- 为什么不直接把 `slow_history` 调大（M2b 已实测判死全局抬帽）：帽子 12→32 那一档
+            --    块 std p99 只剩 0.12×、DCR −15%（纹理被抹平）、推拉 lag 湿面 +31% / 门洞 +73%。
+            --    本枚要的是**逐像素**：几何对得上的格子多记几帧，遮挡边缘/新露出的格子照旧快遗忘。
+            -- ⚠ 它改的是**帽**（帧数上界），不是 alpha 的式子；把 conf 乘进 alpha 那一族
+            --    （`max(alphaBase, 1/n)` / 常数 0.1）被源树锚点禁着。
+            -- 🔴 **2026-11-18 七臂矩阵裁决：出厂保持 0.0，别开。** W/SP 静态上
+            --    `block32_std` / 高通残差只降 **1.1–1.7%**，而 `dcr_rms`（细节保持）掉
+            --    **3.5%(4) / 5.2%(8) / 7.3%(16)**；mid 的噪声反而升 2.7–3.0%、far 火点
+            --    204→294（+44%）。`E8` 与 `G8`（全局 `slow_history=20`）逐项相等 ⟹ 当前
+            --    机位/位移下置信度门控**没有区分度**（视线深 30.5 m、fast 总位移 0.35 m ≈ 10 px）。
+            --    要开必须先换激励（更大 truck 幅度 / 近处掠射机位）并重测；不要把这份读数
+            --    读成"再调大一点就好了"。全文 → `docs/denoiser_replay_plan.md` §4 P3。
+            confidence_extra = 0.0,
+            -- specular 那一路**自己的**同名加成（默认 **0.0**；合法域 **≥ 0**；P3）。
+            -- 为什么要分两枚：spec 从 P2b 起有**自己的**四张跨帧历史（`rtgi_nrd_hist_spec` 等），
+            --    而两路交给滤波器的信号除过不同的材质项（diffuse 除 albedo·(1−metallic)、spec 除 F0）
+            --    ⟹ 同一份加成换算到两条链上不是同一个时域响应。docs §9.3「spec 历史与 diffuse
+            --    共享 alpha」那条残留的出口就在这里。取值唯一入口 =
+            --    `rtgi_nrd_impl.cppm::nrdConfidenceExtra(tuning, specPath)`。
+            confidence_extra_spec = 0.0,
         },
         -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
         -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。
