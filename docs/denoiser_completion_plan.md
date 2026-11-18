@@ -493,7 +493,9 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
 - **P3 矩阵裁决（2026-11-18，七臂 × W/SP）**：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉
   3.5–7.3%，`E8 ≡ G8`（全局帽 20）⟹ **时域累积不是噪点主杠杆**；两枚键出厂保持 **0**。
   全文读数 → `/home/robin/program/p3/读数摘要.md`；设计/结论 → `docs/denoiser_replay_plan.md` §4 P3。
-- 下一步：**specular 空间滤波**（按真 hitDist/roughness 变半径 / demod 上的 Catmull-Rom），
-  不是继续加慢历史帽；先补 `rtgi_nrd_guides0.z` / `rtgi_nrd_len` 读回与 SP 的 E8D 一臂。
+- 下一步：**P4 驱动量选择器**（`docs/denoiser_replay_plan.md` §5.5/§9.4）——`nrd_shape` 产生
+  `specularFraction` / `spatialNeed` / `temporalTrust` / `outlierRisk` / `detailNeed` 五个正交
+  驱动量，选择器映射成每像素策略参数；不做「材质 × 子图」的笛卡尔积。先做驱动量预飞行
+  （读回 `gbuffer_metalrough` / `rtgi_diffuse_spec` / `rtgi_nrd_guides0.z` / `rtgi_nrd_len`）。
 - 债/锚：债-197（A/B 竖直面 GI）· 世界单位锚待换代 · 外部 NRD 臂只走 SSIM 档（其自身多哈希）。
 - §13 的旧刀重放清单不变，但每刀必须标注**合同档**（P1 / P1.5 / P2a / P2b / P3）。

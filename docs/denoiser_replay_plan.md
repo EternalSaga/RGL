@@ -220,6 +220,51 @@
 
 每把刀必须标注：**合同档 + 改前/改后逐区域表 + 规则度 + 目检**。禁止用"不同合同档的读数"互比。
 
+## 5.5 P4 定案形态：驱动量选择器（2026-11-18 用户拍板）
+
+**不做「材质 × 子图」的笛卡尔积。** 湿面、干面、金属、植被各来一条子图，最后图会变成没人说得清
+哪条路径在哪个像素上生效的组合矩阵。正确形态：
+
+> **一个参数化的尾 + 少数几个正交驱动量。`nrd_shape` 只负责产生驱动量；选择器把驱动量映射成
+> 每个像素 / 每个 tile 的策略参数；只有「pass 拓扑不同」的能力组才动态插入。**
+
+「湿面」因此不是一条专属子图，而是驱动量空间里的一个区域（specular 占比高、roughness 低、
+metallic 低、spatialNeed 大、temporalTrust 低）——它自动落到「spec 空间核 + 短历史 + 强 outlier
+抑制」这组参数上，不需要 `if (wet)`。
+
+**驱动量（5 个，全部来自现有 nrd_shape 信号）**：
+
+| 驱动量 | 来源 | 决定 |
+|---|---|---|
+| `specularFraction` | specular 能量占比 / F0 / metallic / roughness | diffuse/spec 权重、视角依赖性 |
+| `spatialNeed` | roughness、hitDist、逐路方差、法线方差 | 空间核半径/权重 |
+| `temporalTrust` | confidence、运动、历史长度、disocclusion、视角依赖 | 慢/快历史帽与 alpha |
+| `outlierRisk` | 方差、confidence、hitDist | 火点/极值抑制强度 |
+| `detailNeed` | 法线方差/曲率/半分辨率损失 | 是否启用全分辨率重法线求值（SH/SG） |
+
+**策略 = 参数向量 + 少量能力位**：空间核半径 ← `spatialNeed`；慢/快帽、alpha ← `temporalTrust`；
+火点策略 ← `outlierRisk`；全分辨率 remod / 额外一轮 ← `detailNeed`（只有这类拓扑不同的才需要
+真正的「能力组」）；diffuse/spec 分流 ← `specularFraction`（P2b 已有）。
+
+**自动激活**：`strategy_classify` 读 nrd_shape 的 guides（roughness/metallic/hitDist/variance/
+confidence/len/normal），写每像素策略权重，并把超过阈值的 tile 追加到能力列表。参数化的尾一直跑、
+按权重改行为；拓扑能力组在场景可能存在这种表面时插入（场景级预检），每帧由 tile list 决定是否
+dispatch / 早退，再进一步才做 indirect dispatch。动态图因此只有少数几个能力位，不是每个材质一条分支。
+
+**可维护性与验收**：驱动量本身要可观测（debug 附件），并在 imgqa 各材质 mask
+（`pavement_wet` / `pavement_dry` / `wall_mineral` / `metal` / `foliage`）上出分布；mask 是**评测
+真值**，不是运行时输入。消融按**驱动量**做，不按材质做：每次只动一个驱动量的映射，看所有 mask 的
+dcr / 噪声 / 火点 / lag；「非目标表面不变差」是硬反向判据。回归矩阵 = 「驱动量 × mask」，不组合爆炸。
+
+**与 P3 的关系**：P3 的 per-path 历史、逐路方差、confidence、按像素帽都是这个参数化尾的零件；
+P3 失败是因为只用了 `confidence` 一个驱动量当全局门。选择器把 confidence 降级成 `temporalTrust`
+的一项，和 roughness/hitDist/视角依赖一起决定策略——这才是它该待的位置。
+
+**第一步 = 驱动量预飞行**（不改渲染）：把 `gbuffer_metalrough`、`rtgi_diffuse_spec`、
+`rtgi_nrd_guides0.z`、`rtgi_nrd_len` 加进读回，采 W/SP，算 5 个驱动量在各 imgqa mask 上的分布，
+选阈值/映射并报 precision/recall/IoU。驱动量圈不住湿面就不往下走；圈得住再参数化尾，拓扑能力组
+等驱动量证明需要再上。
+
 ## 6. 判据边界
 
 - **静态差异不敏感，运动是主判据**；静态只用来证明"没引入新噪声"。
@@ -436,18 +481,24 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
 噪点的来源分两半：① 清晰度回来的必然代价（N0 看起来“干净”有一部分是 8px 方核抹平）；
 ② spec 的 confidence/alpha 差距（NRD 同格 0.087 vs 我们 5.7）——后者是 P3。
 
-### 9.3 下一步 = spec 空间滤波（不是继续加时域）
+### 9.3 P3 之后的状态（2026-11-18）
 
-- P3 矩阵的裁决：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉 3.5–7.3%，**E8 ≡ G8** ⟹
-  时域累积不是噪点的主杠杆；NRD 的优势在**空间**（W 湿面 near 的 dcr +24%、高通残差 −12%）。
-  下一步打 **specular 的空间滤波**：按真 hitDist/roughness 变半径（替掉固定 step），或在
-  demod 信号上做 Catmull-Rom；diffuse/specular 分开，别再把两路塞回同一个核。
-- 先量后改（P3 矩阵 §6 的排序）：① 把 `rtgi_nrd_guides0.z`（conf 直方图）与 `rtgi_nrd_len`
-  （历史帧数）加进读回白名单，把“conf≈1”从推论变成读数；② 补 SP 的 E8D 一臂，定“哪一路该有
-  extra”（W 说 spec、SP 说 diffuse，方向不一致）；③ 换激励（truck ×4 / 近处掠射）再判 diffuse
-  新深度判据值不值。
-- 已知残留：SP near dcr 0.1354 比 NRD 0.1240 高 9%；W 快腿 lag÷地板 1.06–1.19（P2a 1.02–1.06，
-  分母降 8.5× 后比值对噪声更敏感）；spec 与 diffuse 共享几何置信度（帽加成已分两枚）。
-- **债/锚**：债-197（A/B 竖直面 GI 暗 20–39%，未归因）；世界单位锚**待换代**（门开 `a7f66306` 旧值 vs
-  实际 `20438743`，`docs/还债总账.md` 顶部有「待换代」注记）；外部 NRD 臂自身 5 跑多哈希 ⟹ 该臂只走
-  SSIM 档（0.99999），逐位差几千像素不许当改动入账。
+- P3 已提交 `d1a1f2d1`，默认关；矩阵裁决 `confidence_extra=0`（见 §4 P3）。
+- 用户现场仍是**湿面噪点**；P3 矩阵说明时域累积不是主杠杆，主路是 specular 的空间/视角问题。
+- 下一步 = §9.4 的驱动量选择器；「spec 空间滤波」只是其中一块策略，不是独立的全图方案。
+
+### 9.4 P4 定案：驱动量选择器（2026-11-18 用户拍板）
+
+- **不做「材质 × 子图」的笛卡尔积。** `nrd_shape` 产生 5 个正交驱动量
+  （`specularFraction` / `spatialNeed` / `temporalTrust` / `outlierRisk` / `detailNeed`），
+  选择器映射成每像素/每 tile 的策略参数；只有拓扑不同的能力组（全分辨率 remod / 额外一轮）
+  才动态插入。全文 → §5.5。
+- **为什么**：P3 的 `confidence` 单驱动量当全局门失败；湿面专属子图会组合爆炸；imgqa 的材质
+  mask 只做评测真值，运行时只用契约量。
+- **第一步（不改渲染）= 驱动量预飞行**：`gbuffer_metalrough` / `rtgi_diffuse_spec` /
+  `rtgi_nrd_guides0.z` / `rtgi_nrd_len` 进读回；W/SP 静态；在 `pavement_wet` / `pavement_dry` /
+  `wall_mineral` / `metal` / `foliage` 上出分布 + precision/recall/IoU。
+- **通过判据（预飞行前先写下来，别调到过）**：湿面召回 ≥ 0.9、非湿面误报 ≤ 0.05；先看分布再定
+  阈值。驱动量圈不住就补 `specularFraction`（resolve 的 specular 占比）或 `detailNeed`，不是
+  硬上子图。
+- **验收**：非目标 mask 不变差是硬反向判据；消融按驱动量做，不按材质做；运行时禁止读材质名。

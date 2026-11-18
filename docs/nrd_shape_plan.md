@@ -5071,8 +5071,10 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
 - **diffuse 新判据**：E0（新代码 extra=0）vs P2b 旧代码改变 0.06–2.9% 纹素的累积结果（可归因给
   代码，同代码两跑逐位相同），但 lag/dcr/火点区域表四位小数全等 ⟹ 本批激励下测不出收益/代价。
 - **裁决**：两枚 `confidence_extra*` 出厂保持 **0**；时域累积不是噪点主杠杆（NRD 的优势在空间：
-  W near dcr +24%、高通残差 −12%）⟹ 下一刀 = **specular 空间滤波**（真 hitDist/roughness 变半径
-  或 demod 上的 Catmull-Rom），先补 `rtgi_nrd_guides0.z` / `rtgi_nrd_len` 读回与 SP 的 E8D 一臂。
+  W near dcr +24%、高通残差 −12%）⟹ 下一刀 = **P4 驱动量选择器**（`docs/denoiser_replay_plan.md`
+  §5.5/§9.4）：`nrd_shape` 产生五个正交驱动量，选择器映射成每像素策略参数；不做「材质 × 子图」
+  的笛卡尔积。先做驱动量预飞行（读回 `gbuffer_metalrough` / `rtgi_diffuse_spec` /
+  `rtgi_nrd_guides0.z` / `rtgi_nrd_len`）。
 - 判据：`tests/test_restir_gi.cppm`「P3 真 mvZ 与历史置信度源树契约」①–⑦；op27 数值锚
   （完美=1 / 阈值=0 / 反向=0 / 单调）；push 36B / pack 22 绑定 / temporal 14 绑定；图侧
   `rtgi_nrd_viewz` 的附件与边只在 `!external && splitTail`（含门关反向半边）。
