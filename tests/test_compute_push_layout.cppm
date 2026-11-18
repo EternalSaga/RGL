@@ -342,10 +342,10 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	// `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 39);
+	CHECK(countOccurrences(text, "export struct ") == 40);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 39);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 40);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {
@@ -458,9 +458,11 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	//   P1.5 起 pack 从 16B 长到 20B（末格 = 同一族的第五枚 `hitdist_meter_scale`），
 	//   ⚠ 2026-11-18 P2a 第 2 步再长到 **24B**（末格 = 分通道档档位），unpack 也从 16B 长到 20B
 	//   （两枚保留格升成真字段 + 同一枚档位）⟹ 那两枚一度是 24 / 20；P3（2026-11-18）起
-	//   temporal 是 **36**（末两格 = 置信度加成 + 哪一路的身份位），pack/unpack 没动。守卫因此从
-	//   "名字对不对"升级成"名字 + 尺寸一起对"（下面那条 pack↔unpack 的关系钉的是**差一格**）。
-	CHECK(sizeof(RtgiNrdPackPush) == 24);
+	//   temporal 是 **36**（末两格 = 置信度加成 + 哪一路的身份位），pack/unpack 没动；
+	//   **P4a（2026-11-19）pack 再长到 28B**（末格 = 湿面能力组门位），unpack 仍 20B ⟹
+	//   pack 比 unpack 多**两格**（米刻度 + 湿面门）。守卫因此从"名字对不对"升级成
+	//   "名字 + 尺寸一起对"（下面那条 pack↔unpack 的关系钉的是**差两格**）。
+	CHECK(sizeof(RtgiNrdPackPush) == 28);
 	CHECK(offsetof(RtgiNrdPackPush, halfW) == 0);
 	CHECK(offsetof(RtgiNrdPackPush, halfH) == 4);
 	// 🔴 pack 的 @8/@12 是**真字段** fullW/fullH（第一刀那两枚 pad 已换名）：本 pass 现在读
@@ -479,7 +481,11 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	// "命中无穷远"）。末格 + 一格 = sizeof，同时钉住"它是末格"。
 	CHECK(offsetof(RtgiNrdPackPush, splitTail)
 		== offsetof(RtgiNrdPackPush, hitDistMeterScale) + 4);
-	CHECK(sizeof(RtgiNrdPackPush) == offsetof(RtgiNrdPackPush, splitTail) + 4);
+	// P4a 能力组门位：新的**末格**（uint，紧跟 splitTail）。旧偏移一格未动；
+	// 「末格 = sizeof - 4」由这条按名断言承重，不再写"splitTail 是末格"那句已过时的判据。
+	CHECK(offsetof(RtgiNrdPackPush, wetSpecFilter)
+		== offsetof(RtgiNrdPackPush, splitTail) + 4);
+	CHECK(sizeof(RtgiNrdPackPush) == offsetof(RtgiNrdPackPush, wetSpecFilter) + 4);
 	// temporal：@8 是**门**（historyValid），@12 起是三格 **float**（帽子两枚 + γ，2026-11-17
 	// 从 shader 的 `static const` 搬进配置 `rtgi.denoise`）。原来的 `pad0` 已让位给它们。
 	CHECK(offsetof(RtgiNrdTemporalPush, halfW) == 0);
@@ -543,13 +549,14 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	CHECK(sizeof(RtgiNrdTemporalPush) == offsetof(RtgiNrdTemporalPush, clipGamma) + 16);
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdPackPush));
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdUnpackPush));
-	// 🔴 P1.5 起 pack 比 unpack **多一格**（米刻度）；P2a 第 2 步两枚**各加了一格档位**，所以那
-	// 条长短差又回到"差一格"（pack 24 / unpack 20）。这格差**不是**"可以互抄"：pack 的 @16 是
-	// float 米刻度、@20 是 uint 门位，而 unpack 的 @16 就是那枚 uint 门位 —— **同一个偏移在两边
-	// 两种解释**。把 pack 的构造体照抄进 unpack = 把 `1.0f` 的位模式（0x3F800000 ≠ 0）当门用
-	// ⟹ **恒真** ⟹ 门关档也走重建分支（出厂画面当场长出双乘 albedo 的暗边，而那正是本档要抓的
-	// 反面）。抓它的手段只剩"各按自己的字段名填"：上面两条按名 offsetof 编不过 = 唯一机器判据。
-	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush) + 4);
+	// 🔴 P1.5 起 pack 比 unpack **多一格**（米刻度）；P2a 第 2 步两枚**各加了一格档位**；P4a 起
+	// pack 再**多一格**（湿面能力组门位）⟹ 现在是 **28 / 20 = 差两格**。这格差**不是**"可以互抄"：
+	// pack 的 @16 是 float 米刻度、@20 是 uint 档位、@24 是 uint 湿面门，而 unpack 的 @16 就是
+	// 那枚 uint 档位 —— **同一个偏移在两边两种解释**。把 pack 的构造体照抄进 unpack = 把
+	// `1.0f` 的位模式（0x3F800000 ≠ 0）当门用 ⟹ **恒真** ⟹ 门关档也走重建分支（出厂画面当场
+	// 长出双乘 albedo 的暗边，而那正是本档要抓的反面）。抓它的手段只剩"各按自己的字段名填"：
+	// 上面两条按名 offsetof 编不过 = 唯一机器判据。
+	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush) + 8);
 	// 🔴 与 `RtgiAtrousPush` 的**同偏移不同名**（@8 那边叫 fullW、temporal 那边叫
 	// historyValid）：两条 CHECK 同时钉住"两枚不是同一份布局"（sizeof 16 vs 32），
 	// 照抄时少填/多填当场对不上。
@@ -559,6 +566,23 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	// 同一个偏移上放的是**门**——这条 CHECK 钉的是"同偏移不等于同含义"，别拿它当"可以互抄"的依据。
 	CHECK(offsetof(RtgiNrdPackPush, fullW) == offsetof(RtgiAtrousPush, fullW));
 	CHECK(offsetof(RtgiNrdTemporalPush, historyValid) == offsetof(RtgiNrdPackPush, fullW));
+
+	// ── P4a 能力组自己的 push（`rtgi_wet_spec_filter.comp.slang`）──
+	// 5 格全是 uint、零 padding、20B；`step` 是**末格**（配置 `rtgi.denoise.wet_spec_step`）。
+	// 独有风险 = 它与 `RtgiAtrousPush` 的前四格同名同偏移（halfW/halfH/fullW/fullH），而第 5 格
+	// 分家：à-trous 是 `step`（uint，逐轮 1/2/4）、本枚也是 `step`（uint，湿面后置的 8）——
+	// 同名的巧合**不能**读成"两枚可互抄"：本枚没有 `outAlphaViewZ` / `copyOnly`，照抄构造体会
+	// 多填两格、`sizeof` 当场对不上。这里按名钉死 5 格。
+	CHECK(sizeof(RtgiWetSpecFilterPush) == 20);
+	CHECK(offsetof(RtgiWetSpecFilterPush, halfW) == 0);
+	CHECK(offsetof(RtgiWetSpecFilterPush, halfH) == 4);
+	CHECK(offsetof(RtgiWetSpecFilterPush, fullW) == 8);
+	CHECK(offsetof(RtgiWetSpecFilterPush, fullH) == 12);
+	CHECK(offsetof(RtgiWetSpecFilterPush, step) == 16);
+	CHECK(sizeof(RtgiWetSpecFilterPush) == offsetof(RtgiWetSpecFilterPush, step) + 4);
+	// 与 à-trous 的前四格同偏移（半→全换算的尺寸口径同源），但**不是**同一枚 push。
+	CHECK(offsetof(RtgiWetSpecFilterPush, fullW) == offsetof(RtgiAtrousPush, fullW));
+	CHECK(sizeof(RtgiWetSpecFilterPush) != sizeof(RtgiAtrousPush));
 }
 
 TEST_CASE("RtgiTemporalPush 布局：32B 零 padding，且与逐字同前缀的 RtgiTracePush 互不抄") {

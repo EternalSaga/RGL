@@ -4444,9 +4444,13 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
 	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal,")
 		!= std::string::npos);
-	// P2a 起末实参是 `rtgiNrdSplitTail`（图侧与装配侧同一个配置源的最后一枚）。锚点按"这一枚
-	// 有没有被传下去"判，不按"行尾有没有 ))"判：后者会随折行漂，而前者才是本条要判的事实。
-	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail))") != std::string::npos);
+	// P2a 起倒数第二枚是 `rtgiNrdSplitTail`；P4a 起末枚是 `rtgiDenoiseWetSpecFilter`（能力组的
+	// 原始配置位，折点在 `decorateRtgiTracePass` 入口）。锚点按"这两枚有没有被传下去"判，
+	// 不按"行尾有没有 ))"判：后者会随折行漂，而前者才是本条要判的事实。
+	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail, runtime.rtgiDenoiseWetSpecFilter))")
+		!= std::string::npos);
+	// P4a 的蕴含判据必须真的被调用（配了能力而 nrd_split_tail 关 = 静默什么都不发生）。
+	CHECK(graphNrd.find("requireWetSpecFilterRelations(runtime);") != std::string::npos);
 	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
 	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
 	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
@@ -5314,6 +5318,58 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 		CHECK_MESSAGE(confCall.find(std::string{lum}) == std::string::npos,
 			"confidence 那一行读了辐射量「" << lum << "」（🔴 它必须**纯几何**：噪声进去 = 帽子跟着"
 			"噪声抖 = 闪烁，而 `pow(…,4)` 会把这份抖动放大成时域走样）");
+}
+
+// ── P4a（2026-11-19）：湿面 spec 后置滤波的源树契约 ─────────────────────────────────────────
+TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / 权重公式单一来源 / spec 输入名一处") {
+	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
+	const std::string wet = stripComments(readShader("rtgi_wet_spec_filter.comp.slang"));
+	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
+	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
+	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
+	const std::string wetImpl = stripComments(readRepoFile("rgl/frame/rtgi_wet_spec_filter_impl.cppm"));
+	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/app/main_graph.cppm"));
+
+	// ① 共享核：两个消费者各调用一次；本地再写一份 exp(-(dd*dd) 的那条式子 = 红。
+	CHECK_MESSAGE(countAll(atrous, "rtgiAtrousEdgeWeight(") == 1,
+		"à-trous 没调用共享边缘停止核（或调了多次）：" << countAll(atrous, "rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(") == 1,
+		"湿面后置滤波没调用共享边缘停止核（或调了多次）：" << countAll(wet, "rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiAtrousEdgeWeight(") == 1,
+		"共享核的定义不是恰一处：" << countAll(kernel, "float rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(atrous.find("exp(-(dd * dd)") == std::string::npos,
+		"à-trous 本地又写了一份深度项 exp（共享核被绕开 = 两条链的边缘停止各信各的）");
+	CHECK_MESSAGE(wet.find("exp(-(dd * dd)") == std::string::npos,
+		"湿面后置滤波本地又写了一份深度项 exp（共享核被绕开）");
+
+	// ② 权重公式只有 shape 一处；pack 只调用、只写一张输出；非湿/天空逐位透传 + 混合各一处。
+	CHECK_MESSAGE(countAll(shape, "float nrdWetSpecWeight(") == 1,
+		"湿面权重公式不是恰一处：" << countAll(shape, "float nrdWetSpecWeight("));
+	CHECK_MESSAGE(countAll(pack, "nrdWetSpecWeight(") == 1,
+		"pack 里湿面权重的调用不是恰一处：" << countAll(pack, "nrdWetSpecWeight("));
+	CHECK_MESSAGE(countAll(pack, "g_outWetWeight[px]") == 1,
+		"pack 里 `rtgi_wet_weight` 的写点不是恰一处：" << countAll(pack, "g_outWetWeight[px]"));
+	CHECK_MESSAGE(countAll(wet, "!(wet > 0.0)") == 1,
+		"非湿/天空的逐位透传不是恰一处（NaN 必须并进透传支）：" << countAll(wet, "!(wet > 0.0)"));
+	CHECK_MESSAGE(countAll(wet, "lerp(center.rgb, filtered, wet)") == 1,
+		"湿面混合式不是恰一处：" << countAll(wet, "lerp(center.rgb, filtered, wet)"));
+
+	// ③ spec 输入名只准经选择函数：节点体 / 新 pass 各一处，图侧六处（申报表锁 + pass 输出 +
+	//    unpack 输入 + 静态断言 + 两处 sizeFrom/选择）。数量变了 = 有人又写了一份三元，先看
+	//    `rtgiNrdSpecFilteredName` 的声明处再改数，别把判据改成数数。
+	CHECK_MESSAGE(countAll(impl, "rtgiNrdSpecFilteredName(") == 1,
+		"unpack 节点体的 spec 输入名不是恰一处选择：" << countAll(impl, "rtgiNrdSpecFilteredName("));
+	CHECK_MESSAGE(countAll(wetImpl, "rtgiNrdSpecFilteredName(") == 1,
+		"湿面后置滤波节点体的输出名不是恰一处选择：" << countAll(wetImpl, "rtgiNrdSpecFilteredName("));
+	CHECK_MESSAGE(countAll(nrdDeco, "rtgiNrdSpecFilteredName(") == 5,
+		"图侧选择函数的使用点不是五处（静态断言 2 + pass 输出/sizeFrom 2 + unpack 输入 1）："
+			<< countAll(nrdDeco, "rtgiNrdSpecFilteredName("));
+
+	// ④ 图侧前置判据真的被调用（配了能力而 split_tail 关 = 静默什么都不发生）。
+	CHECK_MESSAGE(graph.find("requireWetSpecFilterRelations(runtime);") != std::string::npos,
+		"main_graph 没调用 requireWetSpecFilterRelations（能力组开而分通道档关会静默失踪）");
 }
 
 // ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────

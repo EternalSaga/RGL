@@ -45,6 +45,8 @@ import rtgi_realtime;        // RtgiRealtime / RtgiHistoryFix（对照臂生产�
 import rtgi_di;              // RtgiDiInitial/Temporal/Spatial/Final（Stage 4b：DI 四条 pass）
 import rtgi_restir;          // RtgiRestirInit / Temporal / Resolve（实验臂生产段节点体）
 import rtgi_nrd;             // RtgiNrdPack / RtgiNrdTemporal / RtgiNrdUnpack（门 `rtgi.nrd_shape` 的三条节点体）
+import rtgi_wet_spec_filter;  // RtgiWetSpecFilter（P4a 能力组 `rtgi.denoise.wet_spec_filter` 一条节点体；
+                             // 独立模块的理由 → 那个文件头，一句话：注册条件与失效形态都不同轴）
 #if defined(RGL_NRD)
 import rtgi_nrd_external;    // 真 NRD 的 adapter / external / external_unpack（门 `rtgi.nrd_external`）
 #endif
@@ -162,7 +164,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
 		bool nrdShape, bool nrdExternal, bool nrdSplitTail,
-		std::shared_ptr<RtgiDenoiseLive> denoise) {
+		bool wetSpecFilter, uint32_t wetSpecStep, std::shared_ptr<RtgiDenoiseLive> denoise) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -240,7 +242,11 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			// P2a 第 2 步：分通道档合取（与上面 resolve 那枚**同一个** bool，也与图侧
 			// `rtgiNrdPackPassDesc` 挂不挂那两条 `_spec` 边同一个决定）。它在这里只决定"第五张
 			// 输出到底存不存在"，不决定前四张的任何字节。
-			nrdSplitTail),
+			nrdSplitTail,
+			// P4a 能力组（合取 `splitTail && wet_spec_filter`，与图侧 `rtgiNrdPackPassDesc` 挂
+			// 那条 `rtgi_wet_weight` 输出边**同一个折法**）。它只决定"第六张输出存不存在"，
+			// 不改前五张的一个字节。
+			wetSpecFilter),
 			std::string{kRtgiNrdPackPassName});
 		if (nrdExternal) {
 #if defined(RGL_NRD)
@@ -290,11 +296,27 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 					sceneData, swapchain.getRenderExtent(), denoise, /*enabled=*/true,
 					nrdSplitTail, /*specPath=*/true),
 					std::string{kRtgiNrdTemporalSpecPassName});
+			// ── P4a 能力组（合取 `splitTail && rtgi.denoise.wet_spec_filter`）的节点体 ──
+			// 🔴 注册条件 = 图侧 `appendRtgiNrdSelfPasses` 插那条 pass 的条件（**同一个**折好的
+			//   合取，由 `assembleRtgiTrace` 传下来）。少注册 = `Renderer` 构造期 throw
+			//   「图里有 pass 而 ComputeRegistry 无条目」（响亮，与上面几条同一条核对）；
+			//   多注册 = 白建 shader object（静默）⟹ 两边必须吃同一个 bool，不各自判。
+			// depth/normal 用的是**本函数已有的那两枚**槽（与 pack / à-trous / upsample 同一对，
+			// 各自 ensure = 第二个规格）。step 是结构档：构造期定一次，不热载（`RtgiDenoiseLive`
+			// 里没有它，也不该有）。
+			if (wetSpecFilter)
+				computeRegistry.add(std::make_unique<RtgiWetSpecFilter>(device, resources, rtCache,
+					depthSlot, normalSlot, swapchain.getRenderExtent(), wetSpecStep,
+					/*enabled=*/true),
+					std::string{kRtgiWetSpecFilterPassName});
 			// unpack 的两枚材质槽与 pack / resolve 吃的是**同一对**（契约表序 [0]/[3]），
 			// 各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。
 			computeRegistry.add(std::make_unique<RtgiNrdUnpack>(device, resources, rtCache,
 				albedoSlot, metalroughSlot, swapchain.getRenderExtent(), /*enabled=*/true,
-				nrdSplitTail),
+				nrdSplitTail,
+				// 🔴 P4a：unpack 的 `g_specular` 读哪一张 = 与图侧那条输入边同一个选择函数的返回值；
+				//   这里传的 bool 与上面 pack / 新 pass 的是**同一个局部量**。
+				wetSpecFilter),
 				std::string{kRtgiNrdUnpackPassName});
 		}
 	}
@@ -437,7 +459,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
-		bool rtgiNrdSplitTail, std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
+		bool rtgiNrdSplitTail, RtgiWetSpecFilterGate rtgiWetSpecFilter,
+		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -468,6 +491,14 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// `requireNrdSplitTailRelations` 就被拒启动（跑在本函数之前），所以这里不必重复判；
 	// 合取里仍带 `!rtgiNrdExternal` 是为了让"哪两枚互斥"这件事在两侧都写在同一行里。
 	const bool splitTailArm = nrdTail && !rtgiNrdExternal && rtgiNrdSplitTail;
+	// 🔴 P4a 能力组的合取：与图侧 `decorateRtgiTracePass` 里的 `wetSpecFilterArm` **同形**
+	//   （那边是 `splitTailArm && 配置位`，本行的 `splitTailArm` 已含 `nrdTail && !nrdExternal`）。
+	//   两侧各折一次就是本仓那条"图边指 A 而描述符指 B"的入口，所以这里只折**一次**、
+	//   往下三处消费点（pack / 新 pass / unpack）全吃这同一个局部量。
+	// ⚠ 配置里单开 `wet_spec_filter` 而没开 `nrd_split_tail` 的组合同样在这里被折掉，
+	//   而**拒启动**的判点在 `main_graph.cppm::requireWetSpecFilterRelations`（跑在本函数之前）——
+	//   两边都做不是重复：那边给人看（"你配了个跑不起来的东西"），这边保证图与节点体同真同假。
+	const bool wetSpecFilterArm = splitTailArm && rtgiWetSpecFilter.enabled;
 #if !defined(RGL_NRD)
 	if (nrdTail && rtgiNrdExternal)
 		throw std::runtime_error("rtgi.nrd_external = true 需要 RGL_NRD=ON 的构建"
@@ -508,7 +539,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
 			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal, splitTailArm,
-			rtgiDenoise);
+			wetSpecFilterArm, rtgiWetSpecFilter.step, rtgiDenoise);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);

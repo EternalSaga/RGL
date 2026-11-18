@@ -618,6 +618,23 @@ export inline RenderSize computeRenderSize(uint32_t baseWidth, uint32_t baseHeig
  * 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——
  * 由 Justfile run-* 配方注入，非应用配置。Mesa ≥26.2.3 起 RADV 无需 RADV_EXPERIMENTAL。
  */
+export struct RtgiWetSpecFilterGate {
+	/// 能力组开关（`rtgi.denoise.wet_spec_filter`，出厂 false = 关）。
+	bool enabled = false;
+	/// 抽头步长（`rtgi.denoise.wet_spec_step`，出厂 4；合法域 ≥ 1 的整数，判点在解析期）。
+	uint32_t step = 4u;
+};
+
+/**
+ * P4a 能力组那两枚的**搬运载体**（为什么要有它，而不是往 `assembleBackEnd` 那串 30 枚位置参数
+ * 尾巴上再加两枚裸量）：那两枚**必须一起到**——只带 bool 不带 step = 能力组开了而 push 里是
+ * 另一个数——而"两枚一组"在类型上表达出来，比在注释里叮嘱可靠。
+ *
+ * 🔴 本 struct 装的是**原始配置**，不是"能不能跑"：与 `rtgi.nrd_split_tail` 的蕴含合取
+ *   唯一折点 = `main_gi.cppm::assembleRtgiTrace`（图侧的对应折点在 `decorateRtgiTracePass`
+ *   的 `wetSpecFilterArm`，两侧同形），非法组合的拒启动判点在 `main_graph.cppm::
+ *   requireWetSpecFilterRelations`。装配层**只透传**（与上面那串 `rtgiRestir*` 调参同一条纪律）。
+ */
 export struct RuntimeConfig {
 	bool headless = false;            // VK_EXT_headless_surface 脱 SDL/compositor（CI/agent 冒烟）
 	uint32_t headlessWidth = 1280;
@@ -1341,7 +1358,7 @@ export struct RuntimeConfig {
 	float rtgiRestirSpatialRadius = 32.0f;
 
 	/**
-	 * ReSTIR **时域窗长**（configs/runtime.lua `rtgi.restir_history`，默认 **8** = 规格 §5.2 的时域窗长档；合法域 **0..20**）。
+	 * ReSTIR **时域窗长**（configs/runtime.lua `rtgi.restir_history`，默认 **4** = 规格 §5.2 的时域窗长档；合法域 **0..20**）。
 	 *
 	 * ## 它是什么
 	 *
@@ -1470,6 +1487,42 @@ export struct RuntimeConfig {
 	 *   逐位相同**（多一张无人读的附件）。这条不是遗漏，是这一刀的验收项。
 	 */
 	bool rtgiNrdSplitTail = false;
+
+	/**
+	 * P4a 能力组门（configs/runtime.lua `rtgi.denoise.wet_spec_filter`，默认 **false** = 关）。
+	 *
+	 * 开 = spec 那一路三轮 à-trous 之后多一条 `rtgi_wet_spec_filter`（读 `rtgi_diffuse_spec` +
+	 * pack 写的 `rtgi_wet_weight`，写 `rtgi_diffuse_spec_wet`），而 `rtgi_nrd_unpack` 的
+	 * `g_specular` 改读后者。关 = 这两张附件、这条 pass、pack 那条输出边**全部不存在**
+	 * （不申报而不是"申报了没人读"，逐字同 `rtgiNrdSplitTail` 那条纪律）。
+	 *
+	 * 🔴 **它不是 `RtgiDenoiseTuning` 的成员**，虽然键住在 `rtgi.denoise` 下面：那七枚全在
+	 *   热重载白名单里（写侧收口整份拷进活值载体），而本门改的是**图形态**。热套它的两种落场
+	 *   都是假绿（只写活值 = 配置说开了而图没变；真改图 = 越过"回调只碰 ctx 值字段"的契约），
+	 *   所以本门与 `rtgi.nrd_split_tail` 同族 = **重启才生效**。解析/拒绝仍走同一条路
+	 *   （`readRtgiDenoiseBlock`），那里也写了这条分工的理由。
+	 * ⚠ **蕴含** `rtgi.nrd_split_tail`（权重乘的是 spec 那一路的滤波强度，而那条链只在分通道档
+	 *   存在）。判点两处同源：装配前置 `main_graph.cppm::requireWetSpecFilterRelations`（拒启动
+	 *   并点名），图侧 `decorateRtgiTracePass` 折的 `splitTailArm && 本位`（漏判的现场是插一条
+	 *   读不到输入的 pass）。节点体侧同一个合取在 `main_gi.cppm` 折。
+	 * 🔴 权重阈值（0.20 / 0.45）**不是配置键**（用户明确要求不再加旋钮）：它是 Bistro 资产的
+	 *   标定，唯一声明处 = `rgl/shaders/rtgi_nrd_shape.slang::nrdWetSpecWeight`（那里写了
+	 *   "换资产要重测"与预飞行的分布读数）。本门只回答"这条能力组挂不挂"。
+	 * 设计 → `docs/denoiser_replay_plan.md` §5.5；预飞行读数 → 同文 §8.8。
+	 */
+	bool rtgiDenoiseWetSpecFilter = false;
+
+	/**
+	 * 湿面后置滤波的**抽头步长**（configs/runtime.lua `rtgi.denoise.wet_spec_step`，默认 **4**；
+	 * 合法域 **≥ 1 的整数**，判点在解析期 `readRtgiDenoiseBlock`）。
+	 *
+	 * 单位 = 半分辨率像素 ⟹ 8 = 5×5 的最外抽头跨 16 个全分辨率像素（≈ Bistro 石块尺度）。
+	 * 它与 à-trous 的逐轮 step（1/2/4，来自 `kRtgiAtrousStages` 那张表）**无关**：本 pass 只有一轮。
+	 * 🔴 与上面那枚同样是**结构档**（不进 `RtgiDenoiseTuning`、不热载）：它只在能力组开时进 push，
+	 *   单独换它不改图形态，但"半档"（能力组关着改步长）会让启动日志回声一个没人读的数 ——
+	 *   与那七枚"每帧生效"的调参分开，热载语义才只有一条。
+	 */
+	uint32_t rtgiDenoiseWetSpecStep = 4u;
 
 	/**
 	 * ReSTIR DI 子系统的门（configs/runtime.lua `rtgi.di`，默认 **false** = 门关）。

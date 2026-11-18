@@ -498,6 +498,37 @@ p4_readings.json 装全部读数、读数摘要.md 是人读版、log 下每臂 
 - **对齐自证**：`guides0.y` 是 pack 从 `metalrough.g` 抄的，两者逐格差 max = 0.000484 ≈ fp16
   一个 ULP ⟹ 全分辨率 G-buffer 采到半分辨率用块左上 `2*px` 这条对齐与 shader 侧一致。
 
+### 8.9 P4a 湿面 spec 后置滤波（2026-11-19，能力组默认关；读数 → `/home/robin/program/p4/p4a/`）
+
+**问的是**：只在湿面那一族格子上给 spec 路再加一次空间滤波，能不能把用户说的"湿面噪点"压下去
+而不把别处弄糊。
+
+**形态**：`rtgi_wet_spec_filter` 独立 pass（**不是** à-trous 第 4 轮），读 `rtgi_diffuse_spec` +
+pack 写的 `rtgi_wet_weight`，5×5 抽头，`lerp(center, filtered, wet)`；`wet=0` 原样透传。权重 =
+roughness 权重（0.20/0.45）× 距离门（欧氏 viewZ 5/12 m）。两枚配置键 `wet_spec_filter`
+（默认 false）/ `wet_spec_step`（默认 4）；gate off 时附件/pass 全不在图里，E0 静态与 P2b
+**逐位相同**。
+
+**第 1 档（step 8、无距离门）否决**：W wet near 块 std −10.0% / dcr −7.1%；mid −26.6% / −48.5%；
+far −33.1% / −43.3% ⟹ 远处发软；103 高光被压到 52（#>4 2→0），但 5×5 均值把它摊成 4 个 >1 邻点；
+非湿面 dry 0.17% 变、glass 68% 但 max 0.0047。
+
+**第 2 档（step 4 + viewZ 5–12 m 距离门）当前默认**：
+- W wet near：块 std **−6.9%** / dcr **−5.4%** / 火点 #>1 12→14、#>4 2→1 / mean +0.1%；
+- mid：−6.2% / −5.7%；far **0.0%**（距离门 = 0）；
+- 非湿面：metal / wall / foliage / glass / wood / other **逐像素 0**；dry 仅 266 px（max 0.0035）；
+- SP：全 0（方斑机位在距离门外）；
+- raw `rtgi_diffuse_full` 最大差 3.285（E0 7.38 → W4 4.09；不是火点）。
+
+**裁决**：**轻度降噪换轻度软化**，没有到"一眼干净"；出厂 `wet_spec_filter=false`，等用户目检
+再决定默认。远处 103 高光在第 2 档未被处理 ⟹ 下一步是**全距离的火点抑制（中值/截尾）**，不是把
+空间滤波铺回远处。
+
+**接线/判据**：pass/附件只在 `splitTail && wet_spec_filter`；`rtgiNrdSpecFilteredName` 唯一选名；
+`rtgiAtrousEdgeWeight` 与 à-trous 共享；`tests/test_render_graph.cppm` 的 wet 门控（差集恰好 2 附件
++ 1 pass + 3 条反向半边）、`test_restir_gi` 的 P4a 源树契约、`test_compute_*` 的 23/14 绑定与 20B
+push。锚：门关 `93be0118`、出厂 `20438743`、E0 静态与 P2b 逐位、外部臂 SSIM 地板。
+
 ## 9. 当前状态（2026-11-18，压缩上下文入口）
 
 ### 9.1 提交链（自世界单位起）

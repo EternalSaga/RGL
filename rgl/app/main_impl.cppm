@@ -1082,7 +1082,12 @@ int main() {
 			// 自研尾分通道档门（`rtgi.nrd_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
 			// bool：那串全是 bool，中间插一格而漏改一处调用点 = 编译器不响、`rtgiDi` 拿到本门的值
 			// （理由 → 声明处那条 ⚠）。与图侧 decorateRtgiTracePass 的末实参同一个配置源。
-			configs.runtime.rtgiNrdSplitTail);
+			configs.runtime.rtgiNrdSplitTail,
+			// P4a 能力组的原始配置对（`rtgi.denoise.wet_spec_filter` / `_step`）。🔴 这里**只透传**：
+			// 与 `rtgi.nrd_split_tail` 的蕴含在 `main_gi.cppm::assembleRtgiTrace` 折、
+			// 非法组合的拒启动在 `main_graph.cppm::requireWetSpecFilterRelations`。
+			RtgiWetSpecFilterGate{
+				configs.runtime.rtgiDenoiseWetSpecFilter, configs.runtime.rtgiDenoiseWetSpecStep});
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

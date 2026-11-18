@@ -5081,3 +5081,18 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
 - 判据：`tests/test_restir_gi.cppm`「P3 真 mvZ 与历史置信度源树契约」①–⑦；op27 数值锚
   （完美=1 / 阈值=0 / 反向=0 / 单调）；push 36B / pack 22 绑定 / temporal 14 绑定；图侧
   `rtgi_nrd_viewz` 的附件与边只在 `!external && splitTail`（含门关反向半边）。
+
+### 6.1.0.25 P4a：湿面 spec 后置滤波（2026-11-19；能力组默认关；读数 → `/home/robin/program/p4/p4a/`）
+
+- 形态 = 独立 pass `rtgi_wet_spec_filter`（不是 à-trous 第 4 轮）：读三轮 spec 输出 +
+  `rtgi_wet_weight`，5×5、`lerp(center, filtered, wet)`；`wet=0` 原样透传。权重 =
+  `nrdWetSpecWeight(roughness, viewZ)` = roughness smoothstep(0.20,0.45) ×
+  viewZ smoothstep(5,12)（欧氏距离；Bistro 标定，换资产重测）。
+- 第 1 档（step 8、无距离门）否决：W wet mid/far 的 `dcr_rms` 掉 **43–48%**，远处发软。
+- 第 2 档（step 4 + 距离门）：W wet near 块 std **−6.9%** / dcr **−5.4%**；mid −6.2% / −5.7%；
+  far **0.0%**；非湿面 metal/wall/foliage/glass/wood/other **逐像素 0**，dry 仅 266 px
+  （max 0.0035）；SP 全 0。**轻度降噪换轻度软化**，未到"一眼干净"；出厂 false，用户目检后决定。
+- 远处 103 高光在第 2 档未被处理 ⟹ 下一步 = 全距离的火点抑制（中值/截尾），不是把空间滤波
+  铺回远处。
+- 逐位/锚：门关 `93be0118`、出厂 `20438743`；分通道档 wet=false 静态 W/SP 与 P2b 全件逐位；
+  六道门禁绿。全文/接线/测试 → `docs/denoiser_replay_plan.md` §8.9。

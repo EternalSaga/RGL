@@ -203,6 +203,32 @@ constexpr std::array<RtgiNrdAttachmentRow, 15> kRtgiNrdSplitTailRows{{
 	{kRtgiNrdHistLenSpecName, kRtgiSignalFormat, true},
 	{kRtgiNrdHistFastSpecName, kRtgiSignalFormat, true}}};
 
+// ── P4a 能力组（合取 `splitTail && rtgi.denoise.wet_spec_filter`）多申报的两张 ─────────────────
+// **第三张独立表**的理由与上面那张同一条（`docs/§8.2` 那段的原话）：把"能力组建不建"并进
+// "分通道档在不在"那张表 = 让两个问题共用一个计数，门关档的「差值恰好等于表长」那条判据就废了。
+// 两张都是 signal 档（rgba16f + 半分辨率 + storage 写/采样读）：
+//   · `rtgi_wet_weight` = pack 写的权重（`.x`），唯一读者 = 下面那条 pass；
+//   · `rtgi_diffuse_spec_wet` = 那条 pass 的输出，唯一读者 = `rtgi_nrd_unpack`。
+// ⚠ 两张**同生同死**：只申报一张的现场 = 那条 pass 有一条边指向不存在的附件（compile 期响亮拒），
+//   或者 unpack 读一张没人写的图（静默）。一条表 + 一个循环不给漏的机会。
+constexpr std::array<RtgiNrdAttachmentRow, 2> kRtgiNrdWetSpecRows{{
+	{kRtgiWetWeightName, kRtgiSignalFormat, false},
+	{kRtgiDiffuseSpecWetName, kRtgiSignalFormat, false}}};
+
+// 🔴 与上面两张表同一条编译期锁：附件的**存在判据**（`rtgiWetWeightName`）与本表的行必须同名，
+//   且关档必须返回空串。判点与申报表分家 = "附件按 A 申报、输出边按 B 挂"那类漂移的入口。
+//   ⚠ 第二张（`rtgi_diffuse_spec_wet`）**故意没有**同型的 `...Name(bool)` 判点：它的"在不在"
+//   由 `rtgiNrdSpecFilteredName(wet)` 的返回值表达（那张函数两档都返回**非空**名字，语义是
+//   "unpack 读哪张"，不是"这张在不在"），所以这里钉的是它与该函数开档分支同名。
+static_assert(rtgiWetWeightName(true) == kRtgiNrdWetSpecRows[0].name
+		&& rtgiWetWeightName(false).empty(),
+	"rtgiWetWeightName 的返回值必须与 kRtgiNrdWetSpecRows 那张同名、且关档为空串"
+	"（判点与申报表分家 = 附件按一个名字申报、pack 的输出边按另一个名字挂）");
+static_assert(rtgiNrdSpecFilteredName(true) == kRtgiNrdWetSpecRows[1].name
+		&& rtgiNrdSpecFilteredName(false) == kRtgiDiffuseSpecName,
+	"rtgiNrdSpecFilteredName 开档必须指向申报出来的那张 `_wet`、关档必须指回 `rtgi_diffuse_spec`"
+	"（这两支任何一支漂了 = unpack 的图边与节点体描述符指两张不同的图，或读一张没人写的图）");
+
 // 🔴 存在判据与申报表**必须同名**，且门关档必须返回空串（否则门关也申报 = 逐位锚红）。
 // 这条锁在编译期：装饰器按 A 申报附件、按 B 挂输出边那类漂移，图编译只会报"unknown
 // attachment"（响在运行期启动时），而这里让它**编不过**（AGENTS 项目哲学第 4 条）。
@@ -236,6 +262,9 @@ static_assert(rtgiFixedVarianceSpecName(true) == kRtgiNrdSplitTailRows[1].name
  *   format 并逐条比（`attFormatOf`），而不是比这里的常数——所以它同时挡住"回退写错"与"申报改档"。
  */
 constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
+	for (const auto& row : kRtgiNrdWetSpecRows)
+		if (row.name == name)
+			return row.format;
 	for (const auto& row : kRtgiNrdAttachmentRows)
 		if (row.name == name)
 			return row.format;
@@ -311,7 +340,8 @@ static_assert(rtgiNrdHistRowsMatchNames(kRtgiNrdSplitTailRows, kRtgiNrdHistSpecN
  * （`checkSpec` 的项数对账与逐位锚共同守着这条）。不申报而不是「申报了没人读」：后者只会在
  * checks 里响一条 never-used 警告，而警告会被当成门关噪声忽略掉（spatial 那四张实测过同型形态）。
  */
-export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool splitTail) {
+export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool splitTail,
+	bool wetSpecFilter) {
 	// 一个循环吃完整张表：格式与 history 档都来自行本身，循环体里**不出现任何格式常量**
 	// （出现了就等于回到"两种格式藏成一种"）。写者 = 对应的 compute（storage 档）或帧末 blit
 	// （history 档），SRO ↔ eGeneral 全靠图上的先后序。
@@ -347,6 +377,12 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool spli
 	//   `decorateRtgiTracePass` 进，而那条路已被折点挡住）。
 	if (!external && splitTail)
 		appendRows(kRtgiNrdSplitTailRows);
+	// 🔴 P4a 能力组那两张**只在合取为真时**追加（`!external && splitTail && wetSpecFilter`）：
+	//   `wetSpecFilter` 已由折点折成 `splitTailArm && 配置位`，所以这里的三段合取在正常路径上
+	//   前两段恒真——**照写不省**，理由逐字同上面那行 `!external` 的防御（函数体的正确性不依赖
+	//   "上游永远折得对"）。关档 = 两张都不在图里 = 四档逐位锚与出厂态一个字节都不差。
+	if (!external && splitTail && wetSpecFilter)
+		appendRows(kRtgiNrdWetSpecRows);
 	// 🔴 **history=true 而 storageImage=false**（自研尾的四张历史）：本帧第一手读它们的是
 	// `rtgi_nrd_temporal`，读的是上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到
 	// AllCommands/MemoryWrite，语义 → `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass
@@ -389,7 +425,8 @@ std::vector<RgPassAttachment> rtgiNrdStorageOutputs(std::span<const std::string_
  *        ⚠ P3 那条**读** `rtgi_nrd_hist` 的边是跨帧读：历史附件的"本帧没人写过就读"豁免只能由
  *        这条边给（漏它 = 图编译期当场拒，响亮）。它的写者仍是帧末那条 commit，与本 pass 无关。
  */
-export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTail) {
+export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTail,
+	bool wetSpecFilter) {
 	RgPassDesc pass{
 		.name = std::string{kRtgiNrdPackPassName}, .kind = RgPassKind::compute,
 		.state = std::string{kRtgiNrdPackPassName},
@@ -444,7 +481,50 @@ export RgPassDesc rtgiNrdPackPassDesc(const std::string& depthName, bool splitTa
 		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},
 			.usage = RgUsage::sampleRead});
 	}
+	// ── P4a 能力组（合取 `splitTail && wet_spec_filter`）：多一条**输出**边 ──
+	// pack 在同一次 dispatch 里多写一张 `rtgi_wet_weight`（`.x` = 权重）。漏这条边的现场不是
+	// "少一张图"而是布局链断：图不知道 pack 写它 ⟹ 读者 `rtgi_wet_spec_filter` 与它之间没有
+	// barrier，读到的是上一帧那张（静态读不出来，动起来才偏一帧）。
+	if (wetSpecFilter)
+		pass.outputs.push_back(
+			RgPassAttachment{.attachment = std::string{kRtgiWetWeightName},
+				.usage = RgUsage::storageImageWrite});
 	return pass;
+}
+
+/**
+ * `rtgi_wet_spec_filter` 的图声明（P4a 能力组，合取 `splitTail && wet_spec_filter`）。
+ *
+ * 四条读边 + 一条写边，尺寸来源 = 自己的输出（与 à-trous / pack 同一条 `sizeFrom` 口径），
+ * workgroup 与 SPV 的 `[numthreads(8,8,1)]` 逐字一致。
+ *
+ * 🔴 输入 `g_spec` 的名字**不写在这里**，走 `rtgiNrdSpecFilteredName(wetSpecFilter)`——但注意
+ *   方向：那条函数答的是"**unpack** 读哪张"，本 pass 读的**恒**是三轮的输出 `rtgi_diffuse_spec`
+ *   （它就是那条 pass 的上游），写出的才是 `_wet`。所以这里用 `kRtgiDiffuseSpecName` 常量，
+ *   而 `_wet` 这个名字只从选择函数来（下面那条输出边）。
+ * ⚠ 深度/法向是**幂等声明**的 sampleRead（geometry 刚写、链上多个读者），与 à-trous 同一手法；
+ *   `sampleRead` 不带 load/store（那是 depth 作为"本帧最后一个动它的人"时才需要，见 pack 那条）。
+ */
+export RgPassDesc rtgiWetSpecFilterPassDesc(const std::string& depthName) {
+	return RgPassDesc{
+		.name = std::string{kRtgiWetSpecFilterPassName}, .kind = RgPassKind::compute,
+		.state = std::string{kRtgiWetSpecFilterPassName},
+		.compute = RgComputeDesc{
+			.workgroup = {8u, 8u, 1u},  // 与 SPV 的 [numthreads(8,8,1)] 逐字一致
+			.sizeFrom = std::string{rtgiNrdSpecFilteredName(/*wetSpecFilter=*/true)},
+		},
+		.outputs = {RgPassAttachment{
+			.attachment = std::string{rtgiNrdSpecFilteredName(/*wetSpecFilter=*/true)},
+			.usage = RgUsage::storageImageWrite}},
+		.inputs = {
+			// 三轮 à-trous 的输出 = 本 pass 的"中心"，也是它唯一允许读的 spec 图。
+			RgPassAttachment{.attachment = std::string{kRtgiDiffuseSpecName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kRtgiWetWeightName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead}}};
 }
 
 /**
@@ -665,7 +745,7 @@ export RgPassDesc rtgiNrdExternalUnpackPassDesc() {
  *        🔴 三条的写者都在本 pass 之前（`rtgi_diffuse_spec` 由 `rtgi_atrous2_spec` 写、G-buffer 由
  *        geometry 写），所以布局链靠图上的先后序成立，不需要额外声明。
  */
-export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
+export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail, bool wetSpecFilter) {
 	RgPassDesc out{
 		.name = std::string{kRtgiNrdUnpackPassName}, .kind = RgPassKind::compute,
 		.state = std::string{kRtgiNrdUnpackPassName},
@@ -683,7 +763,10 @@ export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
 		// 🔴 第 2 步之前这一枚指的是 `rtgi_fixed2`（= resolve 本帧写的、**未过滤**的 specularDemod），
 		// 那时两路滤波还没接上，出口先把口径做对（能判"有没有双乘 albedo 的暗边"）。现在两路都过了
 		// à-trous，读的是**本路末轮的输出** `rtgi_diffuse_spec`；`rtgi_fixed2` 在本档的读者只剩 pack。
-		for (const auto name : {std::string_view{kRtgiDiffuseSpecName},
+		// 🔴 specular 那一路读哪张 = `rtgiNrdSpecFilteredName(wetSpecFilter)`（**唯一**选名点，
+		//   节点体 `RtgiNrdUnpack` 领槽吃同一个返回值）。能力组开 = 读后置滤波的输出，
+		//   关 = 读三轮的输出。这里再写一份 `wetSpecFilter ? ... : ...` 就是第二个真相源。
+		for (const auto name : {rtgiNrdSpecFilteredName(wetSpecFilter),
 				std::string_view{kGBufferAlbedoName}, std::string_view{kGBufferMetalRoughName}})
 			out.inputs.push_back(RgPassAttachment{.attachment = std::string{name},
 				.usage = RgUsage::sampleRead});

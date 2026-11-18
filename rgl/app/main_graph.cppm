@@ -246,6 +246,25 @@ void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 			"关掉其中一枚：跑真 NRD 就 rtgi.nrd_external = true，跑自研分通道就 rtgi.nrd_split_tail = true");
 }
 
+/**
+ * P4a 能力组（`rtgi.denoise.wet_spec_filter`）的**蕴含**判据。
+ *
+ * 它读的是 spec 那一路三轮 à-trous 的输出、写 `rtgi_diffuse_spec_wet`，而那条链只在
+ * `nrd_split_tail` 档存在。`nrd_split_tail` 自己的 helper 已经保证了 `restir && nrd_shape &&
+ * !nrd_external`，所以本处只再判一次它——判点写在最靠前的位置，与其余蕴含判据同一条纪律
+ * （否则「配了能力而什么都没发生」会走成静默的 return false）。
+ */
+void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {
+	if (!runtime.rtgiDenoiseWetSpecFilter)
+		return;
+	if (!runtime.rtgiNrdSplitTail)
+		throw decorationRefused("rtgi.denoise.wet_spec_filter = true",
+			"本门蕴含 rtgi.nrd_split_tail：它读的是 spec 那一路三轮 à-trous 的输出"
+			"（rtgi_diffuse_spec），而那条链只在自研分通道档存在；关着分通道档开它 = "
+			"一条没有输入也没有输出的能力组，图里不会出现任何东西",
+			"rtgi.nrd_split_tail = true（这才是本门要跑的尾），或 rtgi.denoise.wet_spec_filter = false");
+}
+
 /** RTGI 图装饰包装（判据全文见上一段；`nrd_external` 前置抽到上一个 helper）。 */
 bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	const bool rtgiRealtime = runtime.rtgiRealtime;
@@ -321,6 +340,7 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	// 是"静默多跑两条 pass"而不是报错，判点只能放在这里，不能指望图侧或 compile。
 	requireNrdExternalRelations(runtime);
 	requireNrdSplitTailRelations(runtime);
+	requireWetSpecFilterRelations(runtime);
 	if (runtime.rtgiNrdShape && !runtime.rtgiRestir)
 		throw decorationRefused("rtgi.nrd_shape = true",
 			"本门蕴含 rtgi.restir：两条恒等 pass 夹的是 **ReSTIR 臂**的去噪尾（pack 读的 rtgi_fixed "
@@ -332,7 +352,7 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 		return false;
 	if (decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,
 			runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal,
-			runtime.rtgiNrdSplitTail))
+			runtime.rtgiNrdSplitTail, runtime.rtgiDenoiseWetSpecFilter))
 		return true;
 	throw decorationRefused("rtgi.realtime = true", "decorateRtgiTracePass 两条判据之一未过：① 图里没有 kind=drawLight 且 "
 		"state=\"light\" 的 pass（rtgi_trace 锚在它之前——它读的 depth/gbuffer_normal 由 geometry 写，"

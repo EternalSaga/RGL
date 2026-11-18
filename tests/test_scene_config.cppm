@@ -1299,7 +1299,7 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	}
 }
 
-TEST_CASE("runtime_config：rtgi.denoise 七枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0；类型错/越界/NaN 逐条点名拒）") {
+TEST_CASE("runtime_config：rtgi.denoise 九枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0 + P4a 两枚结构键；类型错/越界/NaN 逐条点名拒）") {
 	// 被测 = `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。它与本文件上面那组 rtgi 调参
 	// 用例（`restir_spatial_*` / `restir_history`）的**边界刻意相反**：那边钉"越界照样解析成功、
 	// 由唯一消费点拒"，这边钉"越界必须解析失败并点名"。两条决定为什么不矛盾 →
@@ -1417,15 +1417,19 @@ TEST_CASE("runtime_config：rtgi.denoise 七枚（默认 = 搬走之前 shader �
 		CHECK(a->rtgiDenoise.hitdistMeterScale == blank->rtgiDenoise.hitdistMeterScale);
 		CHECK(a->rtgiDenoise.confidenceExtra == blank->rtgiDenoise.confidenceExtra);
 		CHECK(a->rtgiDenoise.confidenceExtraSpec == blank->rtgiDenoise.confidenceExtraSpec);
+		// P4a 的两枚是 `RuntimeConfig` 上的结构键（不在 `rtgiDenoise` 那个热载块里），
+		// 但同住 `rtgi.denoise` 这个 Lua 块 ⟹ 出厂 lua 与成员默认同样必须相等。
+		CHECK(a->rtgiDenoiseWetSpecFilter == blank->rtgiDenoiseWetSpecFilter);
+		CHECK(a->rtgiDenoiseWetSpecStep == blank->rtgiDenoiseWetSpecStep);
 		// 键名从**键表**筛（本用例不另抄一份名单）；筛出的条数 = 4 就是"四枚都登记了"的判据。
 		const auto known = runtimeConfigKnownKeys();
 		std::vector<std::string> children;
 		for (const auto& k : known)
 			if (k.rfind("rtgi.denoise.", 0) == 0)
 				children.push_back(k.substr(std::string_view{"rtgi.denoise."}.size()));
-		CHECK_MESSAGE(children.size() == 7u,
-			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 7 = "
-			"原五枚 + P3 两枚 confidence_extra*）");
+		CHECK_MESSAGE(children.size() == 9u,
+			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 9 = "
+			"原五枚 + P3 两枚 confidence_extra* + P4a 两枚 wet_spec_*）");
 		for (const auto& child : children) {
 			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
 			// 数注释行会把"那行被注释掉了"读成"键在场"（`luaValue` 的同一条教训）。
@@ -1536,6 +1540,31 @@ TEST_CASE("runtime_config：rtgi.denoise 七枚（默认 = 搬走之前 shader �
 		auto r5 = loadRuntimeConfig(a5.pathStr());
 		REQUIRE_FALSE(r5.has_value());
 		CHECK(r5.error().message.find("rtgi.denoise.confidence_extra_spec") != std::string::npos);
+	}
+	{  // P4a 两枚结构键：`wet_spec_filter`（bool，默认 false）与 `wet_spec_step`（uint ≥1，默认 8）。
+	  // 它们不是热载块里的浮点旋钮：能力组改档要重建图，所以解析期就要把非法档拒掉，
+	  // 而不是把它夹成"看起来合法"的数。
+		TempLua w0("rt_denoise_wet_on",
+			"return { rtgi = { denoise = { wet_spec_filter = true, wet_spec_step = 12 } } }\n");
+		auto rw0 = loadRuntimeConfig(w0.pathStr());
+		REQUIRE(rw0.has_value());
+		CHECK(rw0->rtgiDenoiseWetSpecFilter == true);
+		CHECK(rw0->rtgiDenoiseWetSpecStep == 12u);
+		TempLua w1("rt_denoise_wet_step0",
+			"return { rtgi = { denoise = { wet_spec_step = 0 } } }\n");
+		auto rw1 = loadRuntimeConfig(w1.pathStr());
+		REQUIRE_FALSE(rw1.has_value());
+		CHECK(rw1.error().message.find("rtgi.denoise.wet_spec_step") != std::string::npos);
+		TempLua w2("rt_denoise_wet_stepfloat",
+			"return { rtgi = { denoise = { wet_spec_step = 1.5 } } }\n");
+		auto rw2 = loadRuntimeConfig(w2.pathStr());
+		REQUIRE_FALSE(rw2.has_value());
+		CHECK(rw2.error().message.find("rtgi.denoise.wet_spec_step") != std::string::npos);
+		TempLua w3("rt_denoise_wet_intbool",
+			"return { rtgi = { denoise = { wet_spec_filter = 1 } } }\n");
+		auto rw3 = loadRuntimeConfig(w3.pathStr());
+		REQUIRE_FALSE(rw3.has_value());
+		CHECK(rw3.error().message.find("rtgi.denoise.wet_spec_filter") != std::string::npos);
 	}
 	{  // NaN / inf → 拒（这两路都是"一路进 push 污染整张历史"，比笔误更坏）
 		TempLua f("rt_denoise_nan", "return { rtgi = { denoise = { slow_history = 0/0 } } }\n");

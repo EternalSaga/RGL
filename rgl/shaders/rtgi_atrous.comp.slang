@@ -118,6 +118,7 @@
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace 同一份）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import rtgi_atrous_kernel;  // 深度 + 法向两相边缘停止（**与湿面后置滤波 pass 同一份判式**，抽的理由在那份文件头）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 9 个 4B 槽、零 padding、36B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
@@ -199,13 +200,13 @@ struct RtgiAtrousPush
 // 天空判据：逐字同 trace/temporal 的 kFarDepth（三方必须同一个数，理由在 temporal 那边）。
 static const float kFarDepth = 0.9999;
 
-// ── 边缘停止的三枚 σ / 系数（本刀的调定值；调参判据 = 去噪臂 vs GT + 边缘目视）──
-// σ_d：深度项（[0,1] 相对深度域）。0.001 = 与 temporal 遮挡校验 kDepthTol 同量级——两条判据
-// 若差一个量级，会出现"历史被拒的像素边缘却不设防"（或反之）的中间带，归因极难。
-static const float kSigmaDepth = 0.001;
-// σ_n：法向项，吃 (1 − n·n)。0.05 ≈ 18°（cos 0.95）——GI 是低频量，比 SSR 的法向容差宽一档
-// 是应该的；真正的硬边由深度项兜住。
-static const float kSigmaNormal = 0.05;
+// ── 边缘停止的三项（深度 / 法向两项已抽到 `rtgi_atrous_kernel.slang`，那里写了抽的理由与逐位
+//    不变的前提；本文件只留**亮度项**，因为它吃本 pass 独有的 m1/m2/σ_l 尺度档）──
+// σ_d / σ_n 的取值与来历（为什么 0.001、为什么 0.05 ≈ 18°）→ `rtgi_atrous_kernel.slang`。
+// 🔴 本文件**不许**再出现第二份 `exp(-Δd²/…)`：那是 P4a 之后第二个写这条判式的地方，
+//    而开/关档的对撞读数里会掺进"核不一样"这一项（同一条纪律在 `kRtgiAtrousStagesSpec` 的
+//    step 判据上写作 static_assert，在这里只能靠源树锚 + 本行）。
+
 // σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 从 push 来（配置 `rtgi.denoise.sigma_luma`，出厂
 // 1.0，唯一声明处 = `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按
 // "哪条尾"分两档**（`push.lumaSigmaCalibrated` 选，唯一决定点在节点体 `atrousLumaSigmaCalibrated`
@@ -313,13 +314,11 @@ void main(uint3 tid : SV_DispatchThreadID)
                 int2(int(push.halfW) - 1, int(push.halfH) - 1));
             const int2 gq = rtgiSignalFullPix(q);  // 同上（tap 自己的格 → 它的渲染纹素）
             const float dQ = g_depth.Load(int3(gq, 0));
-            // 深度边缘停止（相对深度域，已知不足见文件头 🔴）。
-            const float dd = dQ - dC;
-            float w = exp(-(dd * dd) / (2.0 * kSigmaDepth * kSigmaDepth));
-            // 法向边缘停止（octDecode 单一来源）。
+            // 深度 + 法向两相边缘停止 = **共享纯函数**（`rtgi_atrous_kernel.slang`）。
+            // 🔴 不在这里重写一遍：P4a 的湿面后置滤波 pass 用的是**同一条**判式，两份式子的差
+            //   会混进"开档 vs 关档"的对撞读数里（与两路 à-trous 不许有不同的 step 同一条理由）。
             const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)));
-            const float nd = 1.0 - max(dot(nQ, nC), 0.0);
-            w *= exp(-(nd * nd) / (2.0 * kSigmaNormal * kSigmaNormal));
+            float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
             // 亮度 × 方差边缘停止（比较的是**上一轮输出**的亮度，round 0 = 时域均值）。
             const float4 cQ = g_prev.Load(int3(q, 0));
             const float dl = dot(cQ.rgb, kLumaCoef) - lumaC;

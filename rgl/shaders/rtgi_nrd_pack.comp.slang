@@ -168,7 +168,9 @@ import rtgi_nrd_shape; // nrdPackRadianceHitDist / nrdMotionVectorUV / nrdPackCo
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 4 个 4B 槽、零 padding、16B；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
+/// 布局 = 7 个 4B 槽、零 padding、28B（P1.5 加米刻度 → 5 格；P2a 加 `splitTail` → 6 格；
+/// P4a 加 `wetSpecFilter` → 7 格。全部**追加在末尾**，前面的偏移一格都不动）；
+/// 尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
 /// 🔴 后两格从第一刀的 `pad0/pad1` **换名成 fullW/fullH**：本 pass 现在要读全分辨率 G-buffer，
 /// 「按哪张图的 extent dispatch」与「G-buffer 有多大」是两件事，只给一对尺寸的话，尾部一列会
@@ -197,7 +199,19 @@ struct RtgiNrdPackPush
     /// 🔴 P3（2026-11-18）起本格**还多管两件事**（同一道门，不新增位）：读 binding 13 那张历史算
     ///   confidence（写进 guides0 `.z`）、写 binding 12 那张线性视深附件。判点仍只有这一个 bool，
     ///   两侧（图侧挂边 / 节点体领槽 / shader 读不读）同源。
+    /// P4a（2026-11-19）另加一枚 `wetSpecFilter`（下面那格）——**不要**把它并进本格：
+    /// `splitTail` 是"图形态"（两路链在不在），`wetSpecFilter` 是"能力组"（湿面后置滤波挂不挂），
+    /// 两枚各自与自己的合取同源。并成一枚的现场 = 关掉能力组会连带把整条 spec 链关掉。
     uint  splitTail;
+    /// P4a（门 `rtgi.denoise.wet_spec_filter` 与 `rtgi.nrd_split_tail` 的**合取**，装配层折好）：
+    /// 1 = 本 pass 还写**第六张**输出 `rtgi_wet_weight`（binding 14，`.x` = 湿面权重、其余三格 0），
+    /// 值 = `nrdWetSpecWeight(g_metalrough.g)`（阈值与标定来历在那条纯函数处，**Bistro 标定**）；
+    /// 0 = 一次都不写 binding 14。
+    /// 🔴 与图侧"挂不挂那条输出边"、节点体"领不领那枚存储槽"同源于**同一个** bool。门关/其它档
+    ///   该描述符**别名**到 `g_outRadiance` 的存储槽（SPV 无条件声明 binding 14，mapping 必须覆盖），
+    ///   靠本格为 0 保证一次都不写 —— 漏判 = 把 radiance 盖成权重（画面当场全黑/全白，响亮）。
+    /// ⚠ 本格**不改变**前五张输出的一个字节 ⟹ 三枚门关/出厂逐位锚不受它影响。
+    uint  wetSpecFilter;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_fixed;
@@ -235,6 +249,13 @@ struct RtgiNrdPackPush
 // 🔴 本 pass 从 P3 起**有**一处跨帧读（就是这一枚的 `.a`），见文件头「确定性」那节。
 [[vk::binding(12, 0)]] RWTexture2D<float4> g_outViewZ;
 [[vk::binding(13, 0)]] Texture2D<float4> g_history;
+// ── P4a（2026-11-19，门 `rtgi.denoise.wet_spec_filter`）的一条：湿面权重的落点 ──
+// 🔴 与上面四条同一手法：**无条件声明**（SPV 恒有这条 binding，mapping 必须覆盖），写不写由
+//   `push.wetSpecFilter` 决定；关档由节点体**别名**到 `g_outRadiance` 的存储槽（同规格：半分辨率
+//   RGBA16F storage），门位 0 保证一次都不写。
+// ⚠ 为什么单独一张图而不是"挤进 guides0 的某格"：guides0 的四格有契约载荷（viewZ/rough/conf/valid，
+//   见 `rtgi_nrd_temporal` 的读法），借一格 = 下一刀想改 guides 时两个消费者互相解释。
+[[vk::binding(14, 0)]] RWTexture2D<float4> g_outWetWeight;
 
 [[vk::push_constant]] RtgiNrdPackPush push;
 
@@ -405,4 +426,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (push.splitTail != 0u)
         g_outRadianceSpec[px] = nrdPackRadianceHitDist(
             g_specular.Load(int3(px, 0)).rgb, normHitDist);
+
+    // ── P4a：湿面权重（门 `rtgi.denoise.wet_spec_filter`；读者 = `rtgi_wet_spec_filter`）──
+    // 只在能力组合取为真时写（关档那枚描述符是 radiance 存储槽的别名，多写一次 = 盖掉 radiance）。
+    // 阈值/式子 = `rtgi_nrd_shape.slang::nrdWetSpecWeight` 的唯一落点（那里写了"Bistro 标定、
+    // 换资产要重测"与为什么用 smoothstep）。天空/无效格写 **0**：与 guides `.w = 0`、
+    // radiance.w、viewz 同一套"这一格没有信息"的表示，而读者那侧 `!(wet > 0)` 的早退正好把它
+    // 并进"原样透传"那一支 ⟹ 本 pass 不需要第二条天空判据。
+    if (push.wetSpecFilter != 0u)
+        g_outWetWeight[px] = float4(valid ? nrdWetSpecWeight(rough, viewZ) : 0.0, 0.0, 0.0, 0.0);
 }

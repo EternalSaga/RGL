@@ -455,6 +455,55 @@ float3 nrdChanStatsClip(NrdChanStats stats, float3 valueLinear, float gamma)
         mean + gamma * sd));
 }
 
+// ── P4a（2026-11-19，能力组 `rtgi.denoise.wet_spec_filter`）：湿面权重 ──────────────────────
+//
+/// 🔴 **这是 Bistro 资产的标定，不是物理常数**（预飞行读数 → `docs/denoiser_replay_plan.md` §8.8）：
+/// 那一步量到「湿面与非湿面在 roughness 上分开」的原因是**作者给的材质常数**——非湿面
+/// （dry / foliage / wood / wall / other / metal）的 roughness 恒等字节 188（= 0.737），
+/// 而湿面在字节 13…89（0.051…0.349，p50 = 0.322）。两个阈值就是照这条分布取的一条带：
+///   · 0.20 = 湿面分布里"明显是湿地表"的那一段上沿（p05 = 0.051）；
+///   · 0.45 = 湿面 p95（0.349）之上、非湿面最小值之下的留白。
+/// ⚠ **换资产必须重测**：阈值一旦落在两种材质共用的 roughness 区间里，这一族格子的权重就与
+///   "湿不湿"无关了。预飞行里已经有一例：`glass` 的 roughness 与湿面同格（字节 89 → 权重 ~0.2），
+///   它会被这条判式当湿面处理 —— 本轮的评测口径是把 glass 单列成 imgqa 的一条 mask 报出来，
+///   不是把权重公式改成"看起来更物理"的样子。
+/// ⚠ 本文件**不留配置旋钮**（用户明确要求不要再加参数）：两个阈值是 shader 侧的标定常数，
+///   配置里只有"这条能力组开不开"与"后置滤波的步长"两枚。
+static const float kWetRoughnessLo = 0.20;   // smoothstep 下沿（≤ 此值 → 权重 1）
+static const float kWetRoughnessHi = 0.45;   // smoothstep 上沿（≥ 此值 → 权重 0）
+// P4a 第 2 档（2026-11-19）：**距离门控**。第 1 档（step 8、无距离门）量到 mid/far 的
+// `dcr_rms` 掉 43–48%：步长 8 在远处覆盖的世界尺度太大，湿面被抹平。用户主视线是 W 的
+// wet/near 带（相机欧氏距离 < 8.33 m，p33 切点），所以把权重按 `viewZ` 收到近处：
+//   · ≤ 5 m → 1（近景全量）
+//   · 8.3 m（near 带上沿）→ ~0.55
+//   · ≥ 12 m（mid 带中部）→ 0（mid/far 不再被这条能力组碰）
+// 两个端点是 Bistro W 机位的带切点标定，不是物理常数；换机位/资产要重看这两枚。
+//   ⚠ 为什么用 `viewZ` 而不是 hitDist：本能力组要问的是"这块湿面在屏幕上的投影尺度"，
+//     自变量的正确来源是**相机到表面的距离**；hitDist 量的是反射打到多远，它是"湿面反射源"
+//     的距离，不是"这一格在屏幕上有多大"。P1.5 那条"radius-by-viewZ 换成真 hitDist"针对的是
+//     **镜面反射核**（源的距离决定核半径），与这里的屏幕尺度不是同一件事，别混。
+static const float kWetDistanceNear = 5.0;
+static const float kWetDistanceFar = 12.0;
+
+/// 湿面权重 ∈ [0,1]（P4a 能力组的唯一驱动量；写者 = `rtgi_nrd_pack`，读者 = `rtgi_wet_spec_filter`）。
+///
+/// 式子 = `(1 − smoothstep(lo, hi, roughness)) · (1 − smoothstep(distNear, distFar, viewZ))`：
+/// 低 roughness 的湿面拿粗糙度权重，近处再拿满、远处衰减到 0。两个乘子都用 `smoothstep`
+/// 而不是硬阈值，因为**权重会直接当 lerp 系数**——硬阈值在材质/距离边界上留 0↔1 的跳变，
+/// 那条跳变在交付图上就是可见的接缝。
+///
+/// 🔴 `roughness` 必须是**线性 roughness**（`gbuffer_metalrough.g`，字节/255，不做 gamma），
+/// 即 `rtgi_nrd_pack` 已经抄进 `guides0.y` 的同一枚数（同源，不另取一份材质）。
+/// 🔴 `viewZ` 必须是**欧氏距离** `length(P − eye)`（本仓 guides0.x 的口径），不是线性视深
+/// `dot(P−eye, forward)`；两者差一个 cosθ，斜面上能差 2 倍，而上面的 5/12 m 是按欧氏距离
+/// 对着 W 机位的带切点标的。天空 / 无效格由**调用方**写 0（本函数不知道有效位）。
+float nrdWetSpecWeight(float roughness, float viewZ)
+{
+    const float roughWeight = 1.0 - smoothstep(kWetRoughnessLo, kWetRoughnessHi, roughness);
+    const float distWeight = 1.0 - smoothstep(kWetDistanceNear, kWetDistanceFar, viewZ);
+    return roughWeight * distWeight;
+}
+
 /// NRD 的 2-bit 通道解码（只服务测试/对账；生产路径不读回自己写的图）。
 void nrdUnpackNormalRoughness101010(uint packed, out float3 n, out float roughness)
 {

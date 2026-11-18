@@ -137,7 +137,8 @@ public:
 	RtgiNrdPack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t metalroughSlot, uint32_t velocitySlot, vk::Extent2D renderExtent,
-		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail,
+		bool wetSpecFilter);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -170,6 +171,13 @@ private:
 	 * ⚠ 声明位置排在 `denoise` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
 	 */
 	bool splitTail = false;
+	/**
+	 * P4a 能力组档（构造期定，逐帧原样进 push 的 `wetSpecFilter`）。
+	 * 🔴 与 `rtgi_wet_weight` 那枚**描述符**同生同死（同一个合取，图侧那条输出边也吃它）：
+	 *   位说"写第六张"而描述符别名到 radiance 的存储槽 = 把 radiance 盖成权重（响亮）；
+	 *   位说"不写"而图侧挂了那条边 = 那张图没人写（`never used by any pass` + 读者拿旧帧）。
+	 */
+	bool wetSpecFilter = false;
 };
 
 /**
@@ -412,7 +420,7 @@ public:
 	 */
 	RtgiNrdUnpack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t albedoSlot, uint32_t metalroughSlot, vk::Extent2D renderExtent, bool enabled,
-		bool splitTail);
+		bool splitTail, bool wetSpecFilter);
 
 	/**
 	 * 录一次 dispatch（逐字同 `RtgiNrdPack::record`，只是不读 renderExtent）。

@@ -147,6 +147,13 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.denoise.hitdist_meter_scale",
 	"rtgi.denoise.confidence_extra",
 	"rtgi.denoise.confidence_extra_spec",
+	// P4a（2026-11-19）能力组两枚：键在本块下（"降噪尾的参数"都归这一块），但**不是**那七枚
+	// 可调常数的一部分 —— 它们改图形态，不在热重载白名单里（重启才生效）。
+	// 🔴 湿面权重的**阈值**不在这里（它不是旋钮，唯一声明处 = shader 侧的
+	//   `rtgi_nrd_shape.slang::nrdWetSpecWeight`）。语义 → `RuntimeConfig::rtgiDenoiseWetSpecFilter`
+	//   / `rtgiDenoiseWetSpecStep` 声明处；解析与拒绝 → `readRtgiDenoiseBlock`。
+	"rtgi.denoise.wet_spec_filter",
+	"rtgi.denoise.wet_spec_step",
 	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
 	"rtgi.nrd_external",
 	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir、与 nrd_external 互斥。

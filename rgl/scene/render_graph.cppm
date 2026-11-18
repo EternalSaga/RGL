@@ -866,6 +866,43 @@ export constexpr std::string_view rtgiNrdMomentsName(bool splitTail, bool specPa
 }
 
 /**
+ * 湿面权重附件 `rtgi_wet_weight` 的**存在判据**（P4a，2026-11-19，能力组
+ * `rtgi.denoise.wet_spec_filter`）。形状逐字同上面 `rtgiFixedVarianceName`：入参是**已经折好**的
+ * 合取「分通道档 且 湿面能力组开」，本函数不读配置（第二个读配置的地方 = 两条路径各自决定）。
+ *
+ * 空串 = 三件事同时不发生：装饰器不申报这张附件、pack 不挂那条输出边、节点体把 binding 14
+ * **别名**到 `g_outRadiance` 的存储槽并保证一次都不写（SPV 无条件声明它）。
+ *
+ * 🔴 为什么这张图**不挤进** `guides0` 的空闲格：guides0 的四格是有契约载荷的（viewZ / roughness /
+ *   confidence / valid，读者 = `rtgi_nrd_temporal`），借一格 = 下一刀动 guides 时两个消费者互相
+ *   解释对方的语义 —— 本仓登记过的"同一张图两种语义"就是这个形态。
+ * ⚠ 权重只在**分通道档**有意义（它乘的是 spec 那一路的滤波强度），所以合取里的 `splitTail`
+ *   不是冗余：门关/外部档根本没有那条 pass 与那条读边。
+ */
+export constexpr auto rtgiWetWeightName(bool wetSpecFilter) -> std::string_view {
+	if (!wetSpecFilter)
+		return {};
+	return kRtgiWetWeightName;
+}
+
+/**
+ * **spec 那一路交给 unpack 的是哪张图**（P4a 的唯一名字选择点，形如 `rtgiNrdMomentsName`）。
+ *
+ * 一个决定、三处共用，三处必须同一个返回值：
+ *   - 图侧：`rtgiNrdUnpackPassDesc` 挂的那条 `g_specular` 输入边的附件名；
+ *   - 节点体：`RtgiNrdUnpack` 按同一个返回值领那枚采样槽（领错 = 描述符指 A 而图边指 B，
+ *     本仓实测过的静默错）；
+ *   - 新 pass：它的**输入**恒是 `rtgi_diffuse_spec`（三轮的输出），输出才是本函数的返回值。
+ *
+ * ⚠ 关档返回 `rtgi_diffuse_spec`（不是空串、也不是"回落"）：那张图在**两档都在**，差别只是
+ *   有没有被再压一次。与 `rtgiNrdMomentsName` 那条"空串时回落"的形态不同，别照抄。
+ * @param wetSpecFilter 折好的合取（`splitTail && wet_spec_filter`）；调用方不许在这里再判一次门
+ */
+export constexpr std::string_view rtgiNrdSpecFilteredName(bool wetSpecFilter) {
+	return wetSpecFilter ? kRtgiDiffuseSpecWetName : kRtgiDiffuseSpecName;
+}
+
+/**
  * 一条 signal 路**读哪四张跨帧历史**（P2b，2026-11-18）：按路选表，唯一实现点。
  *
  * ## 为什么这是一条缝（判据 = "一个决定、六个消费点"）
@@ -1713,9 +1750,13 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *        门开档画面与门关逐位相同（这条是第 1 步的验收，不是遗漏）。
  *        节点体侧的同一个合取在 `main_gi.cppm` 折（两边各折一次 = 与 `nrdTail` 同形），
  *        反向锚点 = `tests/test_restir_gi.cppm` 的源树用例。
+ * @param wetSpecFilter P4a 能力组（`rtgi.denoise.wet_spec_filter`）的原始配置位。与
+ *        `nrdSplitTail` 在函数入口折成 `splitTailArm && wetSpecFilter`；只在分通道档那一支
+ *        被读（能力组读的是 `_spec` 那一路的输出，那条链只在分通道档存在）。
  */
 export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal = false, bool nrdSplitTail = false);
+	bool nrdShape, bool nrdExternal = false, bool nrdSplitTail = false,
+	bool wetSpecFilter = false);
 
 /**
  * ReSTIR DI Stage 4c-2 的图装饰：在 deferred `light` pass **之前**插四条 full-res compute pass

@@ -233,6 +233,9 @@ rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/rtgi_nrd_pack.comp.slang
     shaders/rtgi_nrd_temporal.comp.slang
     shaders/rtgi_nrd_unpack.comp.slang
+    # P4a（门 `rtgi.denoise.wet_spec_filter`）：spec 那一路的湿面加权空间后置滤波。它也进渲染图
+    # （只在合取为真的那一档）⟹ 同样两份产物都要（access 表 = 节点体烘 mapping；push = 步长/尺寸）。
+    shaders/rtgi_wet_spec_filter.comp.slang
     shaders/rtgi_nrd_adapter.comp.slang
     shaders/rtgi_nrd_external_unpack.comp.slang
     # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。
@@ -317,6 +320,9 @@ rgl_reflect_compute_push(compute_push_types_generated
     shaders/rtgi_nrd_pack.comp.slang
     shaders/rtgi_nrd_temporal.comp.slang
     shaders/rtgi_nrd_unpack.comp.slang
+    # P4a（门 `rtgi.denoise.wet_spec_filter`）：spec 那一路的湿面加权空间后置滤波。它也进渲染图
+    # （只在合取为真的那一档）⟹ 同样两份产物都要（access 表 = 节点体烘 mapping；push = 步长/尺寸）。
+    shaders/rtgi_wet_spec_filter.comp.slang
     shaders/rtgi_nrd_adapter.comp.slang
     shaders/rtgi_nrd_external_unpack.comp.slang
     # ReSTIR GI 第 1 段（门 `rtgi.restir`）：init 建 reservoir、resolve 做 final shading。

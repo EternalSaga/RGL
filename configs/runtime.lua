@@ -589,6 +589,26 @@ return {
             --    共享 alpha」那条残留的出口就在这里。取值唯一入口 =
             --    `rtgi_nrd_impl.cppm::nrdConfidenceExtra(tuning, specPath)`。
             confidence_extra_spec = 0.0,
+            -- ── P4a 能力组两枚（默认关 = 出厂逐位不变；**改这两枚要重启**，它们不在热重载白名单里）──
+            -- 开 = spec 那一路三轮 à-trous 之后多一条 `rtgi_wet_spec_filter`（只对湿面那一族格子
+            --    再压一次空间噪声，非湿面**逐位不变**），而 unpack 的 specular 输入改读它的输出。
+            -- 蕴含 rtgi.nrd_split_tail（不满足 = 拒启动并点名）。
+            -- ⚠ 权重阈值（0.20 / 0.45）与距离门（5 / 12 m）**不在这里**：那是 Bistro 资产的标定，
+            --   唯一声明处 = `rgl/shaders/rtgi_nrd_shape.slang::nrdWetSpecWeight`（不是旋钮）。
+            -- 🔴 **第 2 档读数（2026-11-19，W/SP，step=4 + 5–12 m 距离门；读数 → /home/robin/program/p4/p4a/）**：
+            --   W wet near 块 std −6.9% / dcr −5.4% / 火点 #>4 2→1；mid −6.2% / −5.7%；
+            --   **far 0.0%**（距离门 = 0，远处一块没动）；非湿面 metal/wall/foliage/glass/wood/other
+            --   **逐像素 0**，dry 仅 266 px 变（max 0.0035）；SP 全 0（方斑机位在距离门之外）。
+            --   第 1 档（step=8、无距离门）mid/far 的 dcr 掉 **43–48%**、交付图肉眼发软 ⟹ 已否决。
+            --   ⚠ 第 2 档仍是**轻度降噪换轻度软化**（near/mid 各 −5~7%），没有到"一眼干净"；
+            --   远处那颗 103 的湿面高光在第 1 档被压到 52，第 2 档的距离门把它放过了 —— 若用户觉得
+            --   远处仍刺眼，下一步是**全距离的火点抑制（中值/截尾）**，不是把空间滤波铺回远处。
+            --   出厂保持 false：先让用户开一档目检，眼睛说值再谈默认。
+            wet_spec_filter = false,
+            -- 抽头步长（**半分辨率像素**；5×5 最外抽头 = 跨 `4·step` 个全分辨率像素）。
+            -- 与 à-trous 的逐轮 step（1/2/4）无关，本 pass 只有一轮。合法域 ≥ 1 的整数。
+            -- 第 1 档 8 实测 mid/far dcr −43–48%（远处覆盖的世界尺度太大）⟹ 第 2 档收回 **4**。
+            wet_spec_step = 4,
         },
         -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
         -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。

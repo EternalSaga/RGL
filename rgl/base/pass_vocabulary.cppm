@@ -289,7 +289,7 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 材质，写 spatial）；`rtgi_di_final` = 从 spatial reservoir 重建直出 + 一根 final visibility。
 // 登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期 throw）；只在门开时在图里，门关时
 // 这四个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 29> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 30> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
 	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee", "ddgi_trace", "ddgi_blend_irradiance",
 	"ddgi_blend_distance", "restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
@@ -303,7 +303,12 @@ export inline constexpr std::array<std::string_view, 29> kComputePassStates{{
 	// 条目 = 第二条查不到条目、或两条烘同一份 push 与同一批 storage 槽）。逐字同上面
 	// rtgi_atrous0/1/2「三条各自登记（不并成一条 state）」那条判据。
 	// ⚠ 四个名字只在门开档在图里（门关 = 装饰器不插、装配层不注册），出厂档无人查它们。
-	"rtgi_atrous0_spec", "rtgi_atrous1_spec", "rtgi_atrous2_spec", "rtgi_nrd_temporal_spec"}};
+	"rtgi_atrous0_spec", "rtgi_atrous1_spec", "rtgi_atrous2_spec", "rtgi_nrd_temporal_spec",
+	// ── P4a 能力组（门 `rtgi.denoise.wet_spec_filter`，合取 splitTail 才有）一条 ──
+	// 🔴 登记的是 state 名，同时**确实有一份自己的 SPV**（`rtgi_wet_spec_filter.comp.slang`）：
+	//   它不是 à-trous 的第 4 轮（那张表的 static_assert 钉着两路轮数/step 必须逐字相同），
+	//   所以词表与 ComputeRegistry 各多一条。门关 = 装饰器不插、装配层不注册，无人查这个名字。
+	"rtgi_wet_spec_filter"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，

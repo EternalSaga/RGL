@@ -495,7 +495,8 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
   全文读数 → `/home/robin/program/p3/读数摘要.md`；设计/结论 → `docs/denoiser_replay_plan.md` §4 P3。
 - 下一步：**P4 驱动量选择器**（`docs/denoiser_replay_plan.md` §5.5/§9.4）——`nrd_shape` 产生
   `specularFraction` / `spatialNeed` / `temporalTrust` / `outlierRisk` / `detailNeed` 五个正交
-  驱动量，选择器映射成每像素策略参数；不做「材质 × 子图」的笛卡尔积。先做驱动量预飞行
-  （读回 `gbuffer_metalrough` / `rtgi_diffuse_spec` / `rtgi_nrd_guides0.z` / `rtgi_nrd_len`）。
+  驱动量，选择器映射成每像素策略参数；不做「材质 × 子图」的笛卡尔积。驱动量预飞行已完成
+  （§8.8）；P4a 湿面 spec 后置滤波已落地（能力组默认关，第 2 档 near/mid 块 std −6~7% /
+  dcr −5~6%、far 0、非湿面逐位 0；§8.9），下一步 = 全距离火点抑制（中值/截尾）或用户目检。
 - 债/锚：债-197（A/B 竖直面 GI）· 世界单位锚待换代 · 外部 NRD 臂只走 SSIM 档（其自身多哈希）。
 - §13 的旧刀重放清单不变，但每刀必须标注**合同档**（P1 / P1.5 / P2a / P2b / P3）。

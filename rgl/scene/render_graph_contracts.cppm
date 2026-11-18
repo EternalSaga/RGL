@@ -347,6 +347,17 @@ export inline constexpr std::string_view kRtgiAtrous1SpecPassName = "rtgi_atrous
 export inline constexpr std::string_view kRtgiAtrous2SpecPassName = "rtgi_atrous2_spec";
 export inline constexpr std::string_view kRtgiNrdTemporalSpecPassName = "rtgi_nrd_temporal_spec";
 /**
+ * P4a 能力组（2026-11-19，门 `rtgi.denoise.wet_spec_filter`）的 pass 名：spec 那一路的
+ * **湿面加权空间后置滤波**（`rtgi_wet_spec_filter.comp.slang`，一份专属 SPV）。
+ *
+ * 🔴 它**不是** à-trous 的第 4 轮，也不占 `kRtgiAtrousStagesSpec` 那张表：那张表的
+ *   `static_assert` 要求两路轮数与逐轮 step 逐字相同（对撞读数里不许掺进"核不一样"）。
+ *   一条只对一条路、且只对一部分像素生效的滤波 ⟹ 形态只能是能力组：自己的 pass、自己的附件、
+ *   自己的门。设计全文 → `docs/denoiser_replay_plan.md` §5.5。
+ * ⚠ 与上面四枚同一条处置：只在合取 `splitTail && wetSpecFilter` 为真的那一档在图里。
+ */
+export inline constexpr std::string_view kRtgiWetSpecFilterPassName = "rtgi_wet_spec_filter";
+/**
  * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_realtime_plan.md §6 刀 7）的附件 + pass 契约
  * （单一真相源，消费方与上面三族完全同列）。
  *
@@ -569,7 +580,22 @@ export inline constexpr std::string_view kRtgiAtrousASpecName = "rtgi_atrous_a_s
 export inline constexpr std::string_view kRtgiAtrousBSpecName = "rtgi_atrous_b_spec";
 /// specular 那一路 à-trous 末轮的输出 = `rtgi_nrd_unpack` 的 `g_specular`（**不**再是未滤波的
 /// `rtgi_fixed2`；`rtgi_fixed2` 在本档的读者只剩 pack）。
+/// 🔴 P4a 起这一格**只在能力组关时**是 unpack 的输入；开时 unpack 读 `rtgi_diffuse_spec_wet`
+///   （见下面那条）。选哪张**只准**走 `render_graph.cppm::rtgiNrdSpecFilteredName(wetSpecFilter)`
+///   一处（图侧输入边与节点体领槽吃同一个返回值）——本常量本身不当判点用。
 export inline constexpr std::string_view kRtgiDiffuseSpecName = "rtgi_diffuse_spec";
+// ── P4a 能力组（2026-11-19，合取 `splitTail && wet_spec_filter`）新增的两张 ──────────────────
+// 申报条件唯一实现点 = `:decorate_rtgi_nrd` 的 `kRtgiNrdWetSpecRows`（只在合取为真时 append），
+// 存在判点 = `render_graph.cppm::rtgiWetWeightName(wet)` / `rtgiNrdSpecFilteredName(wet)`。
+/// pack 写的**湿面权重**（`.x` ∈ [0,1]，其余三格 0）。写者 = `rtgi_nrd_pack`（binding 14，
+/// 只在 `push.wetSpecFilter` 为真时写），读者 = `rtgi_wet_spec_filter`（binding 1）。
+/// ⚠ 今天**没有别的读者**：它是这条能力组的内部件，不进 debug 读回白名单（评测直接读
+///   两张 spec 输出的差，见 `/home/robin/program/p4/p4a/`）。
+export inline constexpr std::string_view kRtgiWetWeightName = "rtgi_wet_weight";
+/// 湿面后置滤波的输出 = 能力组开时 `rtgi_nrd_unpack` 的 `g_specular`。
+/// 🔴 与 `rtgi_diffuse_spec` 同规格（`kRtgiSignalFormat` + 半分辨率），差别只在"有没有被再压一次"；
+///   两路对撞时它是开档、`rtgi_diffuse_spec` 是关档，**同一帧两张都在**（关档时它不申报）。
+export inline constexpr std::string_view kRtgiDiffuseSpecWetName = "rtgi_diffuse_spec_wet";
 // ── P2b 第 2 步（2026-11-18）：specular 那一路的**四张**跨帧历史 ─────────────────────────────
 // 上面那句"本档没有 `_spec` 历史"到此为止（那是 P2a 的最简形态：spec 那一路只做空间滤波）。
 // 加它的理由不是一个"看着不太好"的读数，是一条**上界**：纯空间滤波能给的压比封顶 69×，而

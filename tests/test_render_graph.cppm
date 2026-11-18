@@ -4527,6 +4527,116 @@ TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 2 步）：门开多九张附
 	expectCompileOk(legacy);
 }
 
+// ── P4a（2026-11-19）：能力组 `rtgi.denoise.wet_spec_filter` 的图声明 ─────────────────────
+TEST_CASE("rtgi.denoise.wet_spec_filter 的门控（P4a）：门开多两张附件 + 一条 pass；"
+	"三个反向半边各判一次") {
+	const auto hasAttachment = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= d.attachments.end();
+	};
+	const auto attOf = [](const RgGraphDesc& d, std::string_view name) -> const RgAttachmentDesc* {
+		const auto it = std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
+		return it == d.attachments.end() ? nullptr : &*it;
+	};
+	const auto hasPass = [](const RgGraphDesc& d, std::string_view name) {
+		return passIndexOf(d, name) != d.passes.size();
+	};
+	const auto hasInput = [](const RgPassDesc& p, std::string_view name) {
+		return std::ranges::find(p.inputs, std::string{name}, &RgPassAttachment::attachment)
+			!= p.inputs.end();
+	};
+	const auto hasOutput = [](const RgPassDesc& p, std::string_view name) {
+		return std::ranges::find(p.outputs, std::string{name}, &RgPassAttachment::attachment)
+			!= p.outputs.end();
+	};
+
+	// 对照档 = 分通道档开、能力组关（P2b 形态）。两档都要装饰速度场（pack 读它）。
+	auto base = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(base, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/false, /*nrdSplitTail=*/true,
+		/*wetSpecFilter=*/false));
+	REQUIRE(decorateVelocityPass(base));
+	// 能力组档 = 分通道档 + wet_spec_filter。
+	auto wet = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(wet, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/false, /*nrdSplitTail=*/true,
+		/*wetSpecFilter=*/true));
+	REQUIRE(decorateVelocityPass(wet));
+
+	// ① 附件差集**恰好两张**，按名字点名；对照档一张都不在。
+	CHECK_FALSE(hasAttachment(base, kRtgiWetWeightName));
+	CHECK_FALSE(hasAttachment(base, kRtgiDiffuseSpecWetName));
+	REQUIRE(hasAttachment(wet, kRtgiWetWeightName));
+	REQUIRE(hasAttachment(wet, kRtgiDiffuseSpecWetName));
+	int extra = 0;
+	for (const auto& a : wet.attachments) {
+		if (hasAttachment(base, a.name))
+			continue;
+		++extra;
+		// doctest 的 CHECK_MESSAGE 不接受 `||`（宏把表达式拆成 `<=` 那一套二分比较），
+		// 先折成一个 bool 再交给它 —— 判据本身不变。
+		const bool known = a.name == std::string{kRtgiWetWeightName}
+			|| a.name == std::string{kRtgiDiffuseSpecWetName};
+		CHECK_MESSAGE(known, "能力组多出一张不在名单里的附件：" << a.name);
+	}
+	CHECK_MESSAGE(extra == 2, "能力组多出的附件条数不是 2：" << extra);
+	for (const auto name : {std::string_view{kRtgiWetWeightName},
+	         std::string_view{kRtgiDiffuseSpecWetName}}) {
+		const auto* row = attOf(wet, name);
+		REQUIRE(row != nullptr);
+		CHECK(row->format == std::string{kRtgiSignalFormat});
+		CHECK(row->extentScale == kRtgiSignalScale);
+		CHECK(row->storageImage);
+		CHECK_FALSE(row->history);
+	}
+
+	// ② pass 只有一条，位置在 spec 三轮之后、unpack 之前；四条输入一条输出。
+	CHECK_FALSE(hasPass(base, kRtgiWetSpecFilterPassName));
+	REQUIRE(hasPass(wet, kRtgiWetSpecFilterPassName));
+	const auto& wetPass = wet.passes[passIndexOf(wet, kRtgiWetSpecFilterPassName)];
+	CHECK(wetPass.kind == RgPassKind::compute);
+	CHECK(wetPass.inputs.size() == 4);
+	CHECK(hasInput(wetPass, kRtgiDiffuseSpecName));
+	CHECK(hasInput(wetPass, kRtgiWetWeightName));
+	CHECK(wetPass.outputs.size() == 1);
+	CHECK(hasOutput(wetPass, kRtgiDiffuseSpecWetName));
+	CHECK(wetPass.outputs[0].usage == RgUsage::storageImageWrite);
+	CHECK(passIndexOf(wet, kRtgiAtrous2SpecPassName)
+		< passIndexOf(wet, kRtgiWetSpecFilterPassName));
+	CHECK(passIndexOf(wet, kRtgiWetSpecFilterPassName)
+		< passIndexOf(wet, kRtgiNrdUnpackPassName));
+
+	// ③ pack 的第六条输出边：对照档没有，能力组档有。
+	const auto& packBase = base.passes[passIndexOf(base, kRtgiNrdPackPassName)];
+	const auto& packWet = wet.passes[passIndexOf(wet, kRtgiNrdPackPassName)];
+	CHECK_FALSE(hasOutput(packBase, kRtgiWetWeightName));
+	CHECK(hasOutput(packWet, kRtgiWetWeightName));
+
+	// ④ unpack 的 spec 输入**按档选名**：对照档读三轮输出、能力组档读后置滤波输出。
+	const auto& unpackBase = base.passes[passIndexOf(base, kRtgiNrdUnpackPassName)];
+	const auto& unpackWet = wet.passes[passIndexOf(wet, kRtgiNrdUnpackPassName)];
+	CHECK(hasInput(unpackBase, kRtgiDiffuseSpecName));
+	CHECK_FALSE(hasInput(unpackBase, kRtgiDiffuseSpecWetName));
+	CHECK(hasInput(unpackWet, kRtgiDiffuseSpecWetName));
+	CHECK_FALSE(hasInput(unpackWet, kRtgiDiffuseSpecName));
+
+	// ⑤ 反向半边：能力组位为真而分通道档为假 ⟹ 装饰器折点把它折掉，一张附件/一条 pass 都不加
+	//    （配置层的拒启动在 `main_graph.cppm::requireWetSpecFilterRelations`；图侧这里判的是
+	//    "即使漏了那条前置，也不会插一条没有输入的 pass"）。
+	auto noSplit = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(noSplit, /*skyNee=*/false, /*restir=*/true,
+		/*spatial=*/false, /*nrdShape=*/true, /*nrdExternal=*/false,
+		/*nrdSplitTail=*/false, /*wetSpecFilter=*/true));
+	REQUIRE(decorateVelocityPass(noSplit));
+	CHECK_FALSE(hasAttachment(noSplit, kRtgiWetWeightName));
+	CHECK_FALSE(hasAttachment(noSplit, kRtgiDiffuseSpecWetName));
+	CHECK_FALSE(hasPass(noSplit, kRtgiWetSpecFilterPassName));
+
+	expectCompileOk(base);
+	expectCompileOk(wet);
+	expectCompileOk(noSplit);
+}
+
 // ── ReSTIR DI Stage 3a：门 `rtgi.di` 的图声明（一条 full-res 直出 pass）──────────────────
 TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 附件）+ 四条历史提交") {
 	const auto attachOf = [](const RgGraphDesc& d, std::string_view name) {

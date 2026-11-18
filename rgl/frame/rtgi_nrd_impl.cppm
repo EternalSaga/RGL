@@ -202,6 +202,29 @@ uint32_t resolveTemporalViewZSlot(RenderTargetCache& rtCache, vk::Extent2D rende
 }
 
 /**
+ * `RtgiNrdUnpack` 的 specular 路输入槽（P4a，2026-11-19）。
+ *
+ * 分通道档关 = 别名到 `rtgi_diffuse` 自己的采样槽（那条支线一次都不读 spec 图）；
+ * 分通道档开 = 按 `rtgiNrdSpecFilteredName(wetSpecFilter)` 领**同一张**图：
+ * 能力组开读湿面后置滤波的输出 `rtgi_diffuse_spec_wet`，关读三轮的输出 `rtgi_diffuse_spec`。
+ *
+ * 🔴 图侧 `rtgiNrdUnpackPassDesc` 挂那条输入边时吃的是**同一个函数**的返回值；两边各写一份
+ *   `wetSpecFilter ? ... : ...` 的现场就是本仓那条"图边指 A 而描述符指 B"（画面照动、compile
+ *   照过、VVL 照静默）。拆出构造体是职责边界（别名/选名有自己的失效形态），不是为行数。
+ */
+RtgiStorageTarget resolveUnpackSpecSlot(RenderTargetCache& rtCache, vk::Extent2D renderExtent,
+	bool splitTail, bool wetSpecFilter, const RtgiStorageTarget& diffuseFallback) {
+	if (!splitTail)
+		return diffuseFallback;
+	const auto name = rtgiNrdSpecFilteredName(wetSpecFilter);
+	auto target = ensureRtgiAtrousSlot(rtCache, renderExtent, name);
+	if (!target)
+		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（unpack 的 specular 路输入）：{}",
+			name, target.error().describe()));
+	return *target;
+}
+
+/**
  * `RtgiNrdTemporal` 那**四张**跨帧历史的取值结果（P2b 的名单，2026-11-18 本刀从构造体里拆出来）。
  *
  * 三样**必须成对交出去**（采样槽 / 构造期 generation / 名字），这正是本类型的设计：
@@ -365,8 +388,9 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
 	uint32_t normalSlot, uint32_t metalroughSlot, uint32_t velocitySlot,
 	vk::Extent2D renderExtent, std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled,
-	bool splitTail)
-		: denoise(std::move(denoiseLive)), splitTail(splitTail) {
+	bool splitTail, bool wetSpecFilter)
+		: denoise(std::move(denoiseLive)), splitTail(splitTail),
+		  wetSpecFilter(wetSpecFilter) {
 	// 🔴 活值载体的空指针判点**在早退之前**（逐字同 `RtgiNrdTemporal` 那条：nullptr 与门开门关
 	// 都是装配接线错，早退拦不住它；本检查只读一个指针、不发任何 Vulkan 调用 ⟹「门关 = 零设备
 	// 调用」这条构造性保证不变。那一条还记着同名形参遮蔽导致的实测 SIGSEGV，本类的形参因此
@@ -426,6 +450,20 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 	const auto p3Slots = ensurePackViewZHistorySlots(rtCache, renderExtent, halfExtent, splitTail,
 		outSlots[0], fixedSlot->sampled);
 
+	// ── ②e P4a（2026-11-19）能力组：湿面权重的**存储**槽（`rtgi_wet_weight`，binding 14）──
+	// 判点 = 装配层折好的那个 bool（与图侧"挂不挂那条输出边"、与 push 位是同一个决定）。
+	// 它与 ②b/②d 两对**不并表**：那两对是"一入一出"成对出现，本枚是**单独一条输出边**，
+	// 而它的别名对象只有 radiance 的存储槽这一种可能（权重与 radiance 同规格），读法也不同
+	// ——本 pass 对它**只写不读**。规格逐字同其余输出：signal 档 + 半分辨率，走 `ensureRtgiAtrousSlot`。
+	uint32_t wetWeightStorage = outSlots[0];  // 关档 = radiance 存储槽的**别名**（下面 push 位保证一次都不写）
+	if (wetSpecFilter) {
+		auto wetTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiWetWeightName);
+		if (!wetTarget)
+			refuseRtgiNrd(fmt::format("{} RT 创建失败（pack 的湿面权重输出，P4a 能力组）：{}",
+				kRtgiWetWeightName, wetTarget.error().describe()));
+		wetWeightStorage = wetTarget->storage;
+	}
+
 	// ── ②c P1 真 hitDist 的**采样**槽（`rtgi_hitdist`，resolve 本帧刚写的原始米制距离）──
 	// 🔴 本 pass **不需要判门**：`RtgiNrdPack` 的注册条件与 `rtgi_hitdist` 的申报条件是同一个合取
 	//   `restir && nrdShape`（装配层 `main_gi.cppm` 的注册处 + `appendRtgiAttachments`），所以
@@ -462,6 +500,9 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		// 是上面两枚已有槽的**别名**（见 ②d），门位 0 保证零读零写。
 		{"g_outViewZ", HeapSlot{p3Slots.viewZStorage}},
 		{"g_history", HeapSlot{p3Slots.historySampled}},
+		// P4a（2026-11-19）：湿面权重的存储槽。门关/外部档这一枚是 radiance 存储槽的**别名**
+		// （见 ②e），push 位 `wetSpecFilter` 恒 0 保证一次都不写。
+		{"g_outWetWeight", HeapSlot{wetWeightStorage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		// 🔴 P3 起本 pass **真的**读 TAA 区（`readTaaPrevViewProj` = mvZ 的来源），所以这枚 mapping
 		// 承重：少了它，SPV 里声明的 binding 30 没有描述符 —— 而 `resolveComputeBindings` **只咬**
@@ -489,12 +530,17 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 			"P3（2026-11-18）：分通道档另写 `rtgi_nrd_viewz`（storage slot {}，本帧**线性**视深，"
 			"两路 temporal 共读）并读 `rtgi_nrd_hist`（sampled slot {}）的 `.a` 当 prevZ；"
 			"门关/外部档这两枚同样是别名。⚠ confidence 与视深**只在分通道档**算/写，"
-			"门关档的 guides0 .z 仍是常数 1.0（无人读）",
+			"门关档的 guides0 .z 仍是常数 1.0（无人读）。"
+			"P4a（2026-11-19）：能力组开时另写 `rtgi_wet_weight`（storage slot {}，`.x` = 湿面权重"
+			"= `nrdWetSpecWeight(g_metalrough.g)`，阈值是 **Bistro 标定**、不是旋钮；唯一读者 = "
+			"`rtgi_wet_spec_filter`）；能力组关档这一枚是 radiance 存储槽的**别名**且一次都不写，"
+			"出口档={}（与 `splitTail` 是**两个** bool：关掉能力组不许连带关掉整条 spec 链）",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
 			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
 			hitTarget->sampled, denoise->value.hitdistMeterScale,
 			specSlots.radianceStorage, specSlots.specularSampled, splitTail ? 1 : 0,
-			p3Slots.viewZStorage, p3Slots.historySampled);
+			p3Slots.viewZStorage, p3Slots.historySampled, wetWeightStorage,
+			wetSpecFilter ? 1 : 0);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -520,6 +566,8 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		.hitDistMeterScale = denoise->value.hitdistMeterScale,
 		// 🔴 与构造期"领不领那两枚 `_spec` 描述符"、与图侧"挂不挂那两条边"同源于**同一个** bool。
 		.splitTail = splitTail ? 1u : 0u,
+		// 🔴 P4a 能力组：与 ②e 那枚槽、与图侧那条输出边同源于**同一个** bool（装配层折一次）。
+		.wetSpecFilter = wetSpecFilter ? 1u : 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -855,7 +903,7 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 
 RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, bool splitTail) {
+	vk::Extent2D renderExtent, bool enabled, bool splitTail, bool wetSpecFilter) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上。
 	if (!enabled)
 		return;
@@ -898,20 +946,18 @@ RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 	//   第 2 步之前这里读的是**未滤波**的 `rtgi_fixed2` 原件，那一档只能判"重建口径对不对"，
 	//   判不了 specular 的去噪质量。规格 = signal 档（rgba16f 半分辨率），与 diffuse 那一路的
 	//   `rtgi_diffuse` 同一条 `ensureRtgiAtrousSlot`（两路同一个 SPV，规格不许分叉）。
-	auto specularSlot = diffuseSlot;
-	if (splitTail) {
-		auto specTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiDiffuseSpecName);
-		if (!specTarget)
-			refuseRtgiNrd(fmt::format("{} RT 采样槽失败（unpack 的 specular 路输入）：{}",
-				kRtgiDiffuseSpecName, specTarget.error().describe()));
-		specularSlot = specTarget;
-	}
+	// 🔴 读**哪一张** = `rtgiNrdSpecFilteredName(wetSpecFilter)`（唯一选名点，`render_graph.cppm`
+	//   里；图侧 `rtgiNrdUnpackPassDesc` 挂那条输入边时吃的是**同一个**返回值）。领槽/别名与失败
+	//   出口住在 `resolveUnpackSpecSlot`（职责边界：它有自己的失效形态，混在构造体里时构造体
+	//   认知复杂度实测 17 > 15）。
+	const RtgiStorageTarget specularSlot = resolveUnpackSpecSlot(
+		rtCache, renderExtent, splitTail, wetSpecFilter, *diffuseSlot);
 
 	// ── ④ shader object：binding **变量名** → 堆槽 ──
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_diffuse", HeapSlot{diffuseSlot->sampled}},
 		{"g_out", HeapSlot{outTarget->storage}},
-		{"g_specular", HeapSlot{specularSlot->sampled}},
+		{"g_specular", HeapSlot{specularSlot.sampled}},
 		// 全分辨率材质两路（门关档不读，见上面那条；槽由装配层按契约表序给，本类不 ensure）。
 		{"g_albedo", HeapSlot{splitTail ? albedoSlot : diffuseSlot->sampled}},
 		{"g_metalrough", HeapSlot{splitTail ? metalroughSlot : diffuseSlot->sampled}},
@@ -923,15 +969,18 @@ RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: nrd_shape unpack half-res {}x{} / workgroup 8x8"
 			"（diffuse sampled slot {} + specular sampled {} + albedo {} / metalrough {}"
-			" → nrd_diffuse storage slot {}；出口档={} —— 0 是逐字节拷贝四格全带，1 是"
+			" → nrd_diffuse storage slot {}；出口档见末 —— 0 是逐字节拷贝四格全带，1 是"
 			"「两路 demod 按块左上材质重建出射」，两档的判据不同：前者判逐位，后者判"
 			"mean_luma 与材质边缘；⚠ 分通道档的 specular 走的是 `rtgi_diffuse_spec`（本路"
 			"à-trous 末轮输出）——P2b 起那一路**有自己的四张历史**（见 temporal 那两行启动日志"
-			"里各自的 `rtgi_nrd_hist*_spec`），所以 specular 的去噪质量在本档**可以**判）",
-			halfExtent.width, halfExtent.height, diffuseSlot->sampled, specularSlot->sampled,
+			"里各自的 `rtgi_nrd_hist*_spec`），所以 specular 的去噪质量在本档**可以**判。"
+			"P4a（2026-11-19）：能力组开时这里读的是 `rtgi_wet_spec_filter` 的输出"
+			"（`rtgi_diffuse_spec_wet`），关时读三轮的输出；名字两侧同一个来源 = "
+			"`rtgiNrdSpecFilteredName`，出口档={}/能力组档={}",
+			halfExtent.width, halfExtent.height, diffuseSlot->sampled, specularSlot.sampled,
 			splitTail ? albedoSlot : diffuseSlot->sampled,
 			splitTail ? metalroughSlot : diffuseSlot->sampled, outTarget->storage,
-			splitTail ? 1 : 0);
+			splitTail ? 1 : 0, wetSpecFilter ? 1 : 0);
 }
 
 void RtgiNrdUnpack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

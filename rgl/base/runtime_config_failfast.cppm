@@ -200,14 +200,14 @@ namespace RGL {
  * @return nullopt = 缺键或类型正确；有值 = 错误消息（调用方 fail-fast）
  */
 [[nodiscard]] static std::optional<std::string> readStrictBoolKey(const LuaTable& root,
-	const char* key, bool& dst, std::string_view path) {
+	const char* key, std::string_view dotted, bool& dst, std::string_view path) {
 	const LuaValue value = root[key];
 	const LuaType type = value.get_type();
 	if (type == LuaType::Nil)
 		return std::nullopt;  // 缺键 = 出厂默认（门关护栏）
 	if (type != LuaType::Boolean)
-		return fmt::format("runtime config ({}): meshlet.{} must be a boolean, got {}",
-			path, key, luaTypeName(type));
+		return fmt::format("runtime config ({}): {} must be a boolean, got {}",
+			path, dotted, luaTypeName(type));
 	dst = value.asBool().value_or(false);
 	return std::nullopt;
 }
@@ -225,14 +225,14 @@ namespace RGL {
  * @return nullopt = 缺键或类型正确；有值 = 错误消息（调用方 fail-fast）
  */
 [[nodiscard]] static std::optional<std::string> readStrictIntKey(const LuaTable& root,
-	const char* key, int32_t& dst, std::string_view path) {
+	const char* key, std::string_view dotted, int32_t& dst, std::string_view path) {
 	const LuaValue value = root[key];
 	const LuaType type = value.get_type();
 	if (type == LuaType::Nil)
 		return std::nullopt;  // 缺键 = 保持结构体默认（-1 = 本档关）
 	if (type != LuaType::Number)
-		return fmt::format("runtime config ({}): meshlet.{} must be an integer, got {}",
-			path, key, luaTypeName(type));
+		return fmt::format("runtime config ({}): {} must be an integer, got {}",
+			path, dotted, luaTypeName(type));
 	const double raw = value.asDouble().value_or(0.0);
 	// 整数判据 = 无小数部分；范围判据 = int32_t 可表示（越界不截断，报错——截断出来的
 	// 是个语义完全不同的数，比"启动失败"难查得多）。
@@ -240,7 +240,7 @@ namespace RGL {
 	constexpr double hi = static_cast<double>(std::numeric_limits<int32_t>::max());
 	if (raw != std::floor(raw) || raw < lo || raw > hi)
 		return fmt::format(
-			"runtime config ({}): meshlet.{} must be an integer (got {})", path, key, raw);
+			"runtime config ({}): {} must be an integer (got {})", path, dotted, raw);
 	dst = static_cast<int32_t>(raw);
 	return std::nullopt;
 }
@@ -422,7 +422,7 @@ namespace RGL {
 	if (!meshlet.valid())
 		return std::nullopt;
 	// 顺序 = 键在 configs/runtime.lua 里的出现序；任一失败即返回（fail-fast，不收集后合并）
-	if (auto err = readStrictBoolKey(meshlet, "assets", cfg.meshletAssets, path))
+	if (auto err = readStrictBoolKey(meshlet, "assets", "meshlet.assets", cfg.meshletAssets, path))
 		return err;
 	// 债-129 S2 选路三态键（off/overlay/switch = 原 overlay/switch 两布尔合并，互斥态写不出来；
 	// 债-105 α 影子叠加段 = "overlay" 档，出厂 "off" ⟹ 出厂不再白付 +1.59ms）
@@ -432,22 +432,22 @@ namespace RGL {
 	if (auto err = applyMeshletInstrumentKey(meshlet, cfg, path))
 		return err;
 	// ★1-a2-i 逐簇视锥剔除
-	if (auto err = readStrictBoolKey(meshlet, "cull", cfg.meshletCull, path))
+	if (auto err = readStrictBoolKey(meshlet, "cull", "meshlet.cull", cfg.meshletCull, path))
 		return err;
 	// ★18-B1 阴影段簇路径选级（-1 = 关 / 0 = 阳性对照 L0 臂 / N≥1 = uniform 选级 D=N）
-	if (auto err = readStrictIntKey(meshlet, "shadow_lod", cfg.meshletShadowLod, path))
+	if (auto err = readStrictIntKey(meshlet, "shadow_lod", "meshlet.shadow_lod", cfg.meshletShadowLod, path))
 		return err;
 	// ★18-B1 回落策略（三态字符串键，未知值 fail-fast）
 	if (auto err = applyMeshletShadowLodFallbackKey(meshlet, cfg, path))
 		return err;
 	// ★M-0（§19.2 D2）真 MDI 阴影段档（本批零消费者 = 读到也不改变任何一帧行为）
-	if (auto err = readStrictBoolKey(meshlet, "mdi_shadow", cfg.meshletMdiShadow, path))
+	if (auto err = readStrictBoolKey(meshlet, "mdi_shadow", "meshlet.mdi_shadow", cfg.meshletMdiShadow, path))
 		return err;
 	// 债-140 §27 直派模拟三态键（gfx1151 workaround，宿主 = mdi_shadow 的宿主；语义 → 字段注释）
 	if (auto err = applyMdiShadowDirectEmuKey(meshlet, cfg, path))
 		return err;
 	// N10 P2 阴影代理钉段表档（🔴 P2 本批零消费者：建表 + 打日志，接消费点 = P3）
-	if (auto err = readStrictBoolKey(meshlet, "shadow_proxy", cfg.meshletShadowProxy, path))
+	if (auto err = readStrictBoolKey(meshlet, "shadow_proxy", "meshlet.shadow_proxy", cfg.meshletShadowProxy, path))
 		return err;
 	return applyMeshletCoplanarKey(meshlet, cfg, path);
 }
@@ -532,6 +532,9 @@ namespace RGL {
  * ① `slow_history` ≥ 1 ② `fast_history` ≥ 1 ③ `clip_gamma` > 0 ④ `sigma_luma` > 0
  * ⑤ `hitdist_meter_scale` > 0 ⑥ `confidence_extra` ≥ 0 ⑦ `confidence_extra_spec` ≥ 0
  * —— 七枚各自先过"是数 / 有限"两道；⑧ **`fast_history ≤ slow_history`**（两枚都读了之后判，
+ * ⚠ P4a 起本块还多**两枚结构键**（`wet_spec_filter` / `wet_spec_step`）：同在本块下解析、
+ *   同样 fail-fast，但**不写进** `RtgiDenoiseTuning`（那七枚全在热重载白名单里，而这两枚改图形态
+ *   ——热套 = 配置说开了而图没变）。所以下面"本块七枚都在白名单里"那句话只对那七枚成立。
  * 任一枚缺键时拿成员默认参与判 ⟹ 只写一枚也能拦住越界那一侧）。⑧ 是机制约束不是笔误面：
  * 快历史是慢历史裁剪的界来源，它必须不更长（→ `RtgiDenoiseTuning::fastHistory`）。
  * ⚠ ⑥⑦ 的**下界含 0** 与 ③④⑤ 的**不含 0** 是两套语义，不是笔误：③④⑤ 的 0 = "让那条判据
@@ -561,6 +564,9 @@ namespace RGL {
 	trace.read.emplace_back("rtgi.denoise.hitdist_meter_scale");
 	trace.read.emplace_back("rtgi.denoise.confidence_extra");
 	trace.read.emplace_back("rtgi.denoise.confidence_extra_spec");
+	// P4a 两枚（同在本块下、**不**进 RtgiDenoiseTuning，理由见下面读点那条 🔴）。
+	trace.read.emplace_back("rtgi.denoise.wet_spec_filter");
+	trace.read.emplace_back("rtgi.denoise.wet_spec_step");
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
 		return std::nullopt;  // 缺块 = 全默认（三枚门关锚的构造性前提）
@@ -621,6 +627,31 @@ namespace RGL {
 	t.hitdistMeterScale = static_cast<float>(meter);
 	t.confidenceExtra = static_cast<float>(extra);
 	t.confidenceExtraSpec = static_cast<float>(extraSpec);
+	// ── P4a（2026-11-19）的两枚：**同在本块下，但不进 `RtgiDenoiseTuning`** ──────────────────
+	// 🔴 为什么在本块解析、却不住在本结构里：`RtgiDenoiseTuning` 的**每一个**成员都在热重载白名单
+	//   里（写侧收口 = `main_wiring.cppm::applyRtgiDenoiseHotReload`，整份结构拷进活值载体）。
+	//   而这两枚改的是**图形态**（多两张附件、多一条 pass、pack 多一条输出边、unpack 换一条输入边）。
+	//   热套它只有两种落场，两种都是本仓登记过的假绿形态：只写活值不改图 = 配置写着"开了"而画面
+	//   一格没变（下一个人读配置会以为在跑）；真去改图 = 帧中重建渲染图，越过热重载那条
+	//   "回调只碰 ctx 值字段"的契约。⟹ 它们与 `rtgi.nrd_split_tail` 同族（**重启才生效**），
+	//   放在 `rtgi.denoise` 下面只是键的命名空间（"降噪尾的参数"都归这一块），不代表同一套契约。
+	//   判点与语义 → `RuntimeConfig::rtgiDenoiseWetSpecFilter` 声明处。
+	if (auto err = readStrictBoolKey(block, "wet_spec_filter", "rtgi.denoise.wet_spec_filter",
+			cfg.rtgiDenoiseWetSpecFilter, path))
+		return err;
+	// 步长的合法域 **≥ 1 的整数**。0 不是"没调好"而是**能力整条消失**：5×5 的 25 个抽头会全落在
+	// 中心格（`px + offset*0`），输出 = 输入 × 权重 + 输入 × (1−权重) ⟹ 配置写着"能力组开了"
+	// 而一个邻居都没混 —— 与"钳制 + warn"在这里**刻意相反**（同上面七枚那条：本块的读数是逐档
+	// 对比出来的，静默换档 = 扫参表里那一列记的是"我请求的档"、跑的是另一个数）。
+	int32_t wetStep = static_cast<int32_t>(cfg.rtgiDenoiseWetSpecStep);
+	if (auto err = readStrictIntKey(block, "wet_spec_step", "rtgi.denoise.wet_spec_step",
+			wetStep, path))
+		return err;
+	if (wetStep < 1)
+		return fmt::format("runtime config ({}): rtgi.denoise.wet_spec_step 必须 >= 1（读到 {}）"
+			"——0 会让 5×5 的 25 个抽头全落在中心格，等于配置写着开了能力组而实际一格邻居都没混",
+			path, wetStep);
+	cfg.rtgiDenoiseWetSpecStep = static_cast<uint32_t>(wetStep);
 	// ⑤ 交叉判据（在成员**已落地**的值上判：缺键那一侧吃成员默认）。
 	if (t.fastHistory > t.slowHistory)
 		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "
