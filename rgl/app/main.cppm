@@ -1098,7 +1098,7 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
-	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
+	bool rtgiNrdSplitTail, std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /
@@ -1192,6 +1192,11 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
 	 * @param rtgiNrdExternal 真 NRD（descriptor-set vendor）门（`rtgi.nrd_external`，默认 false）。
 	 *                 门开时注册 adapter / external / external_unpack 三条，替代自研 temporal /
 	 *                 unpack（à-trous 三轮整段不注册）。蕴含 nrd_shape + restir（图侧判点）。
+	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
+	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_moments`
+	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
+	 *                 蕴含 `restir && nrd_shape`、与 `nrd_external` 互斥，判点在 `main_graph.cppm`
+	 *                 的 `requireNrdSplitTailRelations`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
  *                 （`nrd_shape` 而 `restir` 关）在 `decorateRtgiTraceOrThrow` 已拒过，本函数不重复判。
  * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
@@ -1271,7 +1276,8 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 // 🔴 `= {}` 只是为了「默认值尾巴之后必须有默认值」这条语法要求，
 									 //    **不是**"可以省略本参数"：唯一调用点必须显式传
 									 //    `configs.runtime.rtgiDenoise`，省略 = 量的是默认档。
-									 RtgiDenoiseTuning rtgiDenoise = {});
+									 RtgiDenoiseTuning rtgiDenoise = {},
+									 bool rtgiNrdSplitTail = false);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

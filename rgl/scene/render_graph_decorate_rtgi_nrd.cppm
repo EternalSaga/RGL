@@ -210,6 +210,24 @@ constexpr bool rtgiNrdHistRowsMatchNames() {
 	return seen == kRtgiNrdHistNames.size();  // 少一行的形态在这里红
 }
 
+// ── P2a（2026-11-18 自研尾分通道档，门 `rtgi.nrd_split_tail`）多申报的一张 ────────────────
+// `rtgi_fixed_moments`（resolve 的第四条输出 = 二阶矩的独立落点）。**单独一张表**而不并进
+// `kRtgiNrdAttachmentRows`：那张表的条数被两处判据钉着（「两档附件差值恰好等于这张表」的门控
+// 用例、以及上面那条 history 行与 `kRtgiNrdHistNames` 同数同序的 static_assert），而本行**只在
+// 尾内部再分档**时存在——并进那张表 = 让「尾在不在」与「尾内哪个档」两个问题共用一个计数，
+// 门关档的锚就没法用「差值等于表长」这条判据了。格式与它顶掉的 `rtgi_fixed2` 同档
+// （`kRtgiMomentFormat`，天空的 L²≈1.6e5 装不进 fp16 → `kRtgiNrdAccum2Name` 那条）。
+constexpr std::array<RtgiNrdAttachmentRow, 1> kRtgiNrdSplitTailRows{{
+	{kRtgiFixedMomentsName, kRtgiMomentFormat, false}}};
+
+// 🔴 存在判据与申报表**必须同名**，且门关档必须返回空串（否则门关也申报 = 逐位锚红）。
+// 这条锁在编译期：装饰器按 A 申报附件、按 B 挂输出边那类漂移，图编译只会报"unknown
+// attachment"（响在运行期启动时），而这里让它**编不过**（AGENTS 项目哲学第 4 条）。
+static_assert(rtgiFixedMomentsName(true) == kRtgiNrdSplitTailRows[0].name
+	&& rtgiFixedMomentsName(false).empty(),
+	"rtgiFixedMomentsName 的返回值必须与 kRtgiNrdSplitTailRows 那一张同名、且门关档为空串"
+	"（判点与申报表分家 = 附件按一个名字申报、输出边按另一个名字挂）");
+
 static_assert(rtgiNrdHistRowsMatchNames(),
 	"kRtgiNrdAttachmentRows 里 history=true 的行必须与 kRtgiNrdHistNames **同数同序**"
 	"（节点体按那张表领槽与记 generation，两边数量或顺序不同就是换代判据错位）");
@@ -217,6 +235,9 @@ static_assert(rtgiNrdHistRowsMatchNames(),
 /**
  * NRD 形状尾的**十四张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调；
  * `rtgi.nrd_external` 再追加四张 ABI aux）。
+ * ⚠ P2a 起本函数还有一条**档内**分支：`!external && splitTail` 时多申报一张
+ *   `rtgi_fixed_moments`（表 = `kRtgiNrdSplitTailRows`，存在理由与格式判据在它的声明处）。
+ *   条数因此不再是"表长"一个数：门关（默认）档 = 表长，与 P2a 之前逐字同。
  *
  * 九张 storage（pack 的四张输出 + temporal 的 accum / accum2 / len / fast + unpack 的 diffuse）
  * + 四张 history（`rtgi_nrd_hist` / `hist2` / `hist_len` / `hist_fast`，最后那张是 M2）。规格三件套（**逐行格式** +
@@ -231,7 +252,7 @@ static_assert(rtgiNrdHistRowsMatchNames(),
  * （`checkSpec` 的项数对账与逐位锚共同守着这条）。不申报而不是「申报了没人读」：后者只会在
  * checks 里响一条 never-used 警告，而警告会被当成门关噪声忽略掉（spatial 那四张实测过同型形态）。
  */
-export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external) {
+export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool splitTail) {
 	// 一个循环吃完整张表：格式与 history 档都来自行本身，循环体里**不出现任何格式常量**
 	// （出现了就等于回到"两种格式藏成一种"）。写者 = 对应的 compute（storage 档）或帧末 blit
 	// （history 档），SRO ↔ eGeneral 全靠图上的先后序。
@@ -256,6 +277,17 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external) {
 		appendRows(kRtgiNrdExternalRows);
 	else
 		appendRows(kRtgiNrdAttachmentRows);
+	// 🔴 P2a 分通道档那一张**只在自研尾追加**（`!external && splitTail`）：真 NRD 尾里
+	//   `rtgi_fixed2` 是 specular + normHitDist、`.a` 的读者在 adapter 那侧，没有"把矩搬走"这件
+	//   事。调用方传进来的 `splitTail` 已含 `!nrdExternal`（折点 `decorateRtgiTracePass`），所以
+	//   本行的 `!external` 在正常调用路径上**不可达** —— 它是刻意留的防御，不是漏删的重复：
+	//   本函数的两个入参是两个**独立**的档，函数体的正确性不该依赖"上游永远折得对"
+	//   （`appendRtgiAttachments` 里 `skyNee && !restir` 同一条纪律）。机器护栏 = 源树锚点
+	//   （tests/test_restir_gi.cppm 的 P2a 那条 ⑥：这句判据被删/被改成 `if (splitTail)` 即红），
+	//   行为级判据够不着本函数（它不住在 render_graph 的对外接口上，测试只能从
+	//   `decorateRtgiTracePass` 进，而那条路已被折点挡住）。
+	if (!external && splitTail)
+		appendRows(kRtgiNrdSplitTailRows);
 	// 🔴 **history=true 而 storageImage=false**（自研尾的四张历史）：本帧第一手读它们的是
 	// `rtgi_nrd_temporal`，读的是上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到
 	// AllCommands/MemoryWrite，语义 → `RgAttachmentDesc::history`）；而「帧内必须至少有一个 pass

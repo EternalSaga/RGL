@@ -672,10 +672,16 @@ void insertRestirSpatialPass(RgGraphDesc& desc, size_t lightIdx, const std::stri
  *        🔴 取值只准来自 `render_graph.cppm::rtgiHitDistName(nrdTail)`，装配层给 resolve 节点体的
  *        push 位 `outHitDist` 吃的是**同一个函数**：两边各判一次就是「图边指 A 而描述符指 B」
  *        （本仓那条静默错的成因，见本文件 `rtgiResolveImageNames` 那条注释）。
+ * @param momentsName 分通道档（P2a）时的二阶矩附件名；空 = 不挂那条输出边。
+ *        🔴 取值与别名判点**逐字同上一条**（唯一来源 = `rtgiFixedMomentsName(splitTailArm)`，
+ *        节点体给 push 位 `splitTail` 与描述符走同一个返回值）。形状与 P1 那枚完全同型，
+ *        因此**不**合并成一个参数：两枚的合取不同（那个只看尾，这个还要看 `!nrdExternal` 与
+ *        新门），合并 = 把两条独立判据伪装成一条。
  * @return 去噪段的插入基准下标 = 生产段最后一条之后（= lightIdx + 3）
  */
 size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
-                          bool spatial, std::string_view hitDistName) {
+                          bool spatial, std::string_view hitDistName,
+                          std::string_view momentsName) {
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRestirInitPassName}, .kind = RgPassKind::compute,
 		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
@@ -781,6 +787,18 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
 		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].outputs.push_back(
 			RgPassAttachment{.attachment = std::string{hitDistName},
 				.usage = RgUsage::storageImageWrite});
+	// P2a（2026-11-18 分通道档）：**第四条**输出边 = 二阶矩的独立落点（`rtgi_fixed_moments`）。
+	// 逐字同上面那条（空名 = 不发边；先例注释就在那三行之上，不重述）。同一次 dispatch 写，
+	// **不另开 pass**：矩要在 `O` 还在线上的时候算（另开一条 pass 重建它 = 第二个 `O` 的定义，
+	// 而 à-trous 那侧只认 `var = max(0, m2 − m1²)`，它分辨不出"另一种 m2"）。
+	// ⚠ 本刀（第 1 步）这条边的**读者为零**（第 2 步才把 pack/temporal 的矩输入改指它）。
+	//   申报了不读 = 通常要响的"never used by any pass"警告；本档不是出厂档，且门默认关，
+	//   所以这条已知状态就近记在两处：`kRtgiFixedMomentsName` 声明处 + 计划文档
+	//   `docs/denoiser_replay_plan.md` §4「P2a 第 1 步」（第 2 步接上读者时一并改掉），不留悬空。
+	if (!momentsName.empty())
+		desc.passes[static_cast<long>(lightIdx) + (spatial ? 3 : 2)].outputs.push_back(
+			RgPassAttachment{.attachment = std::string{momentsName},
+				.usage = RgUsage::storageImageWrite});
 	// 四张 reservoir 面按门追加（名单序，元数据在末，保持"最新写在末"的发射序）。
 	// 下标 = 上面刚插进去的那条 resolve（偏移与插入处同一个表达式，改一处必改两处 → 见那条
 	// 偏移注释；这里不重算偏移，直接取刚插入位置）。
@@ -854,9 +872,12 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  *               🔴 第二刀起本门**不再**是「换图不换数值」：temporal 有跨帧状态，门开的画面与门关
  *               **不**逐位相同（那条锚随 pack 换成四张输出而失效，判据改走统计读数
  *               → `shaders/rtgi_nrd_temporal.comp.slang` 文件头「确定性」那节）。
+ * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，契约全文 → 主接口声明处）。
+ *               只在 `restir` 分支被读，且与 `nrdShape`/`nrdExternal` 折成 `splitTailArm`
+ *               一次（折点与本文件那条 🔴）；对照臂那条调用**根本不传**（默认 false）。
  */
 bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal) {
+	bool nrdShape, bool nrdExternal, bool nrdSplitTail) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
 	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
 	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
@@ -878,7 +899,15 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
 
 	// 全部附件的申报（规格/分工的逐条理由住在 helper 与常量族注释里；门开的 signal_nee 在这一份里）。
-	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, nrdExternal);
+	// 🔴 P2a 的分通道档合取在这里折**一次**（四个裸 bool 只在这里同时在手上），同真同退的两件
+	//   事 = 附件申报（下面那行的末实参）与 resolve 的第三条输出边（`insertRestirPasses`）。
+	//   判据本体 = `rtgiFixedMomentsName`（本文件与节点体共用它的返回值）。
+	//   为什么本档要多一条 `!nrdExternal`（尾那枚合取不需要）：真 NRD 尾自己完成"分通道 + 重建"，
+	//   它与本档**共用** `rtgi_fixed2` 的语义（那边装 specular + normHitDist），两条同时开 =
+	//   同一张图两种写法。装配前置另有同名互斥判据（`main_gi.cppm` 拒启动），这里不靠它：
+	//   漏判的现场是图上有两张无人能正确读的附件，而不是崩溃。
+	const bool splitTailArm = restir && nrdShape && !nrdExternal && nrdSplitTail;
+	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, nrdExternal, splitTailArm);
 
 	// ── 实验臂：两条 pass 接完就走，生产段的对照臂那三条一条都不插 ──
 	// 🔴 早退而不是把 `if (restir)` 塞进下面每一段：对照臂的四段（trace / skynee / temporal /
@@ -891,7 +920,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		//   `appendRtgiAttachments` 三处都吃 `restir && nrdShape`，而本函数走到这里 `restir` 已为真，
 		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
 		appendRtgiDenoiseTail(desc,
-			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape)),
+			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
+				rtgiFixedMomentsName(splitTailArm)),
 			depthName, /*restir=*/true, spatial, nrdShape, nrdExternal);
 		return true;
 	}

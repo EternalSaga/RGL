@@ -699,6 +699,29 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
 }
 
 /**
+ * 二阶矩附件 `rtgi_fixed_moments` 的**存在判据**（P2a：分通道档下矩不被 specular 顶掉）。
+ *
+ * 🔴 形状逐字同上面 `rtgiHitDistName`（同一类静默错只有一个来源才堵得住）：入参是**已经折好**
+ * 的合取「自研尾的分通道档」= `restir && nrdShape && !nrdExternal && nrd_split_tail`。图侧折**一**
+ * 次（`decorateRtgiTracePass` 定义处，四个裸 bool 只在那里同时在手上），折好的值同时给
+ * `appendRtgiAttachments` 与 `insertRestirPasses`；节点体侧折一次（`main_gi.cppm`）。
+ * 本函数**不**自己读配置：装饰器不读配置是 `:decorate_rtgi` 头注释里那条纪律（第二个读配置的
+ * 地方 = 两条路径可以各自认为该自己上）。
+ *
+ * 空串 = 三件事同时不发生：装饰器不申报附件、resolve 不挂那条输出边、节点体把 `g_out3`
+ * **别名**到 `rtgi_fixed2` 的 storage 槽并保证一次都不写（SPV 无条件声明 binding 16）。
+ *
+ * 入参叫 `splitTail` 而不叫 `nrdSplitTail`：本函数只回答"这张附件在不在"，门名住在调用点；
+ * 与 `rtgiAtrousLenName(bool nrdShape)` / `rtgiHitDistName(bool nrdTail)` 同形（参数名 = 那条
+ * 合取的名字，不是配置键的名字）。
+ */
+export constexpr auto rtgiFixedMomentsName(bool splitTail) -> std::string_view {
+	if (!splitTail)
+		return {};
+	return kRtgiFixedMomentsName;
+}
+
+/**
  * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
  *
  * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道
@@ -1516,9 +1539,18 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *        ③ à-trous 三轮的 `g_m1` 输入名（`rtgi_nrd_radiance` ↔ `rtgi_fixed`）与 upsample 的
  *           `g_diffuse` 输入名（`rtgi_nrd_diffuse` ↔ `rtgi_diffuse`）。
  *        节点体吃**同一个 bool** 选同一枚堆槽（`RtgiAtrous` / `RtgiUpsample` 的构造参数）。
+ * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**，2026-11-18）。
+ *        只在 `restir && nrdShape && !nrdExternal` 时被读（真 NRD 尾自己做分解与重建，与本档
+ *        互斥；两枚同时 true = 装配前置拒启动）。它为真时决定两件事，两件同进同退：
+ *        ① 附件 `rtgi_fixed_moments` 申报与否（判点 = `rtgiFixedMomentsName`，唯一实现点）；
+ *        ② `restir_resolve` 的**第三条**输出边（同一次 dispatch 写，不另开 pass）。
+ *        ⚠ 本刀（P2a 第 1 步）**没有任何 pass 读它**：`g_out`/`g_out2` 的通道语义仍是旧的，
+ *        门开档画面与门关逐位相同（这条是第 1 步的验收，不是遗漏）。
+ *        节点体侧的同一个合取在 `main_gi.cppm` 折（两边各折一次 = 与 `nrdTail` 同形），
+ *        反向锚点 = `tests/test_restir_gi.cppm` 的源树用例。
  */
 export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal = false);
+	bool nrdShape, bool nrdExternal = false, bool nrdSplitTail = false);
 
 /**
  * ReSTIR DI Stage 4c-2 的图装饰：在 deferred `light` pass **之前**插四条 full-res compute pass
@@ -2028,11 +2060,13 @@ export std::expected<RtgiStorageTarget, Error> ensureRestirStorageSlot(
  * `ensureRestir*` 的函数，会让"这张 RT 属于哪条链"在代码里说不清，而排查 RT 漂移时那正是
  * 第一个要问的问题。多一个三行薄壳换一条清楚的归属，比省三行值。
  *
- * 🔴 用途只有两处，且都必须与图声明**同格式**（执行器 `ensureOffscreenAttachments` 的规格
+ * 🔴 用途只有三处，且都必须与图声明**同格式**（执行器 `ensureOffscreenAttachments` 的规格
  * 是从图上的 `att.format` 派生的，两侧不一致 `checkSpec` 的项数/规格对账当场报漂移）：
  *  ① `rtgi_nrd_accum2`（temporal 的第二条输出，storageImage=true）；
  *  ② à-trous 的 `g_m2` 两档（门关 `rtgi_fixed2` / 门开 `rtgi_nrd_accum2`）——两档同格式
  *    正是本刀把 accum2 从 rgba16f 改回 rgba32f 的**推论**，节点体因此只需按名领一次槽。
+ *  ③ `rtgi_fixed_moments`（P2a 分通道档里 resolve 的第四条输出，同格式同缩放）——它顶掉的
+ *    正是 ② 门关档那张 `rtgi_fixed2`，所以复用同一个规格是**构造性**的而不是顺手。
  * @param rtCache      RT 缓存（ensure / heapSlot / storageSlot）
  * @param renderExtent 当前**渲染**网格（半分辨率由 `resolvedRtExtent` 现算，不传半尺寸）
  * @param attName      附件名（吃 `kRtgiNrdAccum2Name` / `kRtgiFixed2Name`，不写字面量）

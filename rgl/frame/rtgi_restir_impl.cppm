@@ -131,6 +131,50 @@ std::pair<std::array<uint32_t, N>, std::array<uint64_t, N>> ensureRestirHistorie
 	return {sampled, generations};
 }
 
+/**
+ * resolve 的**按名可选输出**领完之后的两枚读数（`ensureResolveAuxSlot` 的返回载体）。
+ */
+struct RtgiResolveAuxSlot {
+	bool active;    ///< push 位（true = 图里有那张附件，本 pass 会写它）
+	uint32_t storage; ///< `g_out*` 实际指向的 storage 槽（可能是别名的那张）
+};
+
+/**
+ * resolve 那两条「按名可选输出」的领槽 / 门关别名，一次判完（P1 的 `rtgi_hitdist`
+ * 与 P2a 的 `rtgi_fixed_moments` **同一条契约的两个实例**，所以抽成一个函数）。
+ *
+ * ## 为什么这是一条缝（判据 = 契约相同，不是"两处代码长得像"）
+ *
+ * 两处的失效形态、判据来源、别名手法逐字同一条：
+ *  ① 附件**存不存在**由一个具名函数的返回值决定（`rtgiHitDistName` / `rtgiFixedMomentsName`），
+ *     图侧那条输出边吃的是**同一个函数**的返回值。这里只把门合取换算成名字、不自己判门：
+ *     两边各判一次就是本仓实测过的「图边指 A 而描述符指 B」（现场：spatial 每帧白跑、
+ *     VVL 零错、交付面与"根本没有 spatial"逐位相同）。
+ *  ② 名空 = **不许多领一张**（多申报附件 = 逐位锚当场红），而 SPV 无条件声明那条 binding
+ *     ⟹ mapping 必须覆盖它 ⟹ 只能**别名**到本 pass 已有的某个 storage 槽，靠 push 位保证
+ *     一次都不写。手法先例 = `RtgiAtrous` 的 `g_len` 门关档。
+ *  ③ 别名目标都是**本 pass 自己的另一条输出**，所以"门判错"的现场是把 A 写进 B（画面当场
+ *     炸 = 响亮），响亮但不是防线：判据只有 ① 那一个来源。
+ * 三条都在同一个函数里讲一遍，两个调用点各自只留一行 + 各自那条输出特有的口径注释。
+ *
+ * @param name       存在判据的返回值（空串 = 本档不在）
+ * @param fallback   名空时的**别名目标**槽（调用方本 pass 的另一条输出的 storage 槽）
+ * @param ensure     实际领槽的函数（两个规格各一个：signal 档 `ensureRtgiAtrousSlot` /
+ *                   moment 档 `ensureRtgiNrdMomentSlot`）；**不另立规格**是硬要求，
+ *                   新开一个 ensure 函数 = 第二份规格（`checkSpec` 项数对账那条红线）
+ * @throw std::runtime_error 名非空而 ensure 失败（消息与搬移前逐字同：点名附件名 + Error 原文）
+ */
+template <typename Ensure>
+RtgiResolveAuxSlot ensureResolveAuxSlot(std::string_view name, uint32_t fallback,
+	RenderTargetCache& rtCache, vk::Extent2D renderExtent, Ensure&& ensure) {
+	if (name.empty())
+		return RtgiResolveAuxSlot{.active = false, .storage = fallback};
+	auto target = ensure(rtCache, renderExtent, name);
+	if (!target)
+		refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", name, target.error().describe()));
+	return RtgiResolveAuxSlot{.active = true, .storage = target->storage};
+}
+
 /// 七张跨帧历史图的名字（四张 reservoir + 三张 primary 接收面）。
 /// 🔴 这张表**只服务换代判据**：那七张图必须同新旧，任一代变都算换代。
 /// 领槽仍按上面两批分别 ensure（规格相同但语义不同：reservoir 历史与接收面历史
@@ -276,7 +320,8 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	RenderTargetCache& rtCache, SceneDataService& sceneData, const RtgiTraceSlots& slots,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-	bool splitSpecular_, bool nrdTail, std::shared_ptr<RtgiDenoiseLive> denoiseLive)
+	bool splitSpecular_, bool nrdTail, bool splitTail_,
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive)
 		: denoise(std::move(denoiseLive)) {
 	// 🔴 活值载体的空指针判点**在早退之前**（nullptr 与门开门关一样都是装配接线错；只读一个指针、
 	// 不发 Vulkan 调用 ⟹「门关 = 零设备调用」不变，理由逐字同本文件其余几家与 `RtgiNrdPack`）。
@@ -319,30 +364,24 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			fixed2Target.error().describe()));
 
 	// ── P1 真 hitDist：`rtgi_hitdist` 的 storage 槽（resolve 的第三条输出，原始米制）──
-	// 🔴 判据**只有一个主人** = `rtgiHitDistName`（图侧那条输出边吃的是**同一个函数**的返回值）。
-	// 本类只把门合取换算成名字、不自己判 `nrdShape`：那里若与合取漂开，症状就是「图边指 A 而描述符
-	// 指 B」（本文件上面 resolve 那段注释记过它的现场），先例 = `rtgi_realtime_denoise.cppm` 里
-	// `rtgiAtrousLenName(nrdShape)` 那一行。
-	// 规格逐字复用 `ensureRtgiAtrousSlot`（signal 档 rgba16f + 半分辨率 + storage/sampled 双 view）
-	// ——新开一个 ensure 函数 = 第二份规格，与 pack 那四张、à-trous 那三张同一个理由。
-	const auto hitDistName = rtgiHitDistName(nrdTail);
-	if (!hitDistName.empty()) {
-		auto hitTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, hitDistName);
-		if (!hitTarget)
-			refuseRtgiRestir(fmt::format("{} RT 创建失败：{}", hitDistName,
-				hitTarget.error().describe()));
-		outHitDist = true;
-		hitDistSlot = hitTarget->storage;
-	} else {
-		// 尾不在（`restir && !nrdShape`）：图里没有 `rtgi_hitdist`，**不许多领一张**（多申报附件 =
-		// 逐位锚当场红）。SPV 无条件声明 binding 15 ⟹ mapping 必须覆盖它，所以别名到 `g_out` 自己
-		// 的 storage 槽，靠 push 位 `outHitDist = false` 保证一次都不写（三处写点全在
-		// `if (push.outHitDist != 0u)` 内）。手法逐字同 `RtgiAtrous` 的 `g_len` 门关档。
-		// ⚠ 别名目标 = 本 pass 的主输出，所以「门判错」的现场是把距离盖进 `rtgi_fixed`（画面当场
-		//   炸）。响亮，但别指望它成为防线：判点只有 `hitDistName` 一个来源。
-		outHitDist = false;
-		hitDistSlot = fixedTarget->storage;
-	}
+	// 判据与别名契约 → `ensureResolveAuxSlot` 文件头（两条可选输出共用那三条）。规格 = signal 档
+	// `ensureRtgiAtrousSlot`（rgba16f + 半分辨率 + storage/sampled 双 view），与 pack 那四张、
+	// à-trous 那三张同一个实例。存的是**原始米制**而非归一化值的理由 → `rtgiHitDistName` 函数头。
+	const auto hitAux = ensureResolveAuxSlot(rtgiHitDistName(nrdTail), fixedTarget->storage,
+		rtCache, renderExtent, &ensureRtgiAtrousSlot);
+	outHitDist = hitAux.active;
+	hitDistSlot = hitAux.storage;
+
+	// ── P2a 分通道档：`rtgi_fixed_moments` 的 storage 槽（resolve 的第四条输出 = 搬出来的矩）──
+	// 同一条契约的第二个实例（判据函数 = `rtgiFixedMomentsName`）。规格 = moment 档
+	// `ensureRtgiNrdMomentSlot`（与它顶掉的 `rtgi_fixed2` 同格式同缩放，第三个实例）。
+	// ⚠ 别名目标 = 门关档的**矩**落点，所以门判错的现场不是"少一张图"，而是同一份矩被盖两遍
+	//   （P2a 第 1 步无害）；第 2 步 `g_out2` 换成 specular 之后，同一个漏判会变成
+	//   "矩顶掉 specular"（画面当场暗一个 specular 倍 = 响亮，但仍不是防线）。
+	const auto momentsAux = ensureResolveAuxSlot(rtgiFixedMomentsName(splitTail_),
+		fixed2Target->storage, rtCache, renderExtent, &ensureRtgiNrdMomentSlot);
+	splitTail = momentsAux.active;
+	momentsSlot = momentsAux.storage;
 
 	// ── shader object ──
 	// 只映射 SPV 真声明的 7 条。⚠ 本 shader **没有** `sceneHeader`：它不重建世界点、不解法向
@@ -367,6 +406,9 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		// 而这里不给 mapping = `makeMappedCompute` 启动期 throw（响亮）。门关档它别名到 `g_out` 的
 		// 槽（占位不写入），见上面那段。
 		{"g_outHitDist", HeapSlot{hitDistSlot}},
+		// P2a：`g_out3`（binding 16）。同上一条：位置不承重、**在不在表里**承重；门关档别名到
+		// `g_out2` 的槽（占位不写入），见上面那段。
+		{"g_out3", HeapSlot{momentsSlot}},
 		{"g_variance", HeapSlot{resolveSampled[3]}},
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_tlas", HeapSlot{slots.tlas}},
@@ -393,7 +435,8 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		logger->info("rtgi restir: resolve half-res {}x{} / workgroup 8x8 / **出射 radiance**"
 			" O = BRDF·radiance·weightSum·vis（吃 **{}** 四张 sampled {} {} {} + meta {} → {}"
 			" storage {} / {} storage {}；二阶矩 = O·O + 候选样本方差【L 域，近似】；"
-			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {} 米刻度={}）",
+			"材质 albedo slot {} + metalrough slot {} / hitdist out={} slot {} 米刻度={}"
+			" / moments out={} slot {}）",
 			halfExtent.width, halfExtent.height,
 			spatial ? "spatial" : "temporal",
 			resolveSampled[0], resolveSampled[1], resolveSampled[2], resolveSampled[3],
@@ -404,7 +447,10 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 			// 门开冒烟日志核对这一眼，比回读 GPU 便宜（同 resolve 输入四张那条日志的用途）。
 			// 米刻度回声 = **构造期取到的那一份活值**（每帧 push 现取，所以热载后这行不会跟着变；
 			// 生效值的权威回声在 hot_reload 那一行，两处口径 → `RtgiDenoiseLive` 声明处）。
-			outHitDist, hitDistSlot, denoise->value.hitdistMeterScale);
+			outHitDist, hitDistSlot, denoise->value.hitdistMeterScale,
+			// 🔴 P2a 同一条读法：out=1 时 slot 必须是 `rtgi_fixed_moments` 自己的槽；out=0 时它是
+			// `rtgi_fixed2` 的槽（别名，永不写入）—— 与上面 `fixed2 storage` 那个数字**相等**才对。
+			splitTail, momentsSlot);
 		// 🔴 第 5 刀：NEE 项的现场证据单独一行（不塞进上面那条，那条已被判据当"输入接了谁"的
 		// 读数用）。它报的是**判定结果**而不是配置值 —— 门开而判据说无集中亮源时这里必须说 0，
 		// 否则"配了 sky_nee 而什么都没发生"与"配置没生效"在画面上长得一样。
@@ -447,6 +493,10 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`）。与 `rtgi_nrd_pack` 的同名格
 		// 是同一个对象的同一个字段 ⟹ 两条消费路天然同档（各按值拷一份的话，热载只改到一边）。
 		.hitDistMeterScale = denoise->value.hitdistMeterScale,
+		// P2a：唯一决定点 = 构造期的 `momentsName` 是否为空（= 图里有没有那张图），与
+		// `momentsSlot` 同生同死。位 1 而槽是别名 ⟹ 把矩盖进 `rtgi_fixed2`（第 1 步是同一份值、
+		// 第 2 步之后是顶掉 specular）；位 0 而槽是真图 ⟹ 那张图一帧都没被写过。
+		.splitTail = splitTail ? 1u : 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

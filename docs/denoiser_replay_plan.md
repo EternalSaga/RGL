@@ -87,6 +87,20 @@
   块左上 `half*2`），再交给现有 `rtgi_upsample`。
   - 这一阶段的收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列），
     specular 仍共享 diffuse 的方差，可能不够干净——**先量**。
+- **P2a 第 1 步（2026-11-18 落地，只接线不改变画面）**：门 `rtgi.nrd_split_tail`（默认 **false**）
+  + 附件 `rtgi_fixed_moments`（`kRtgiMomentFormat` + 半分辨率 + storage）+ `restir_resolve` 的
+  **第四条**输出边 + push 末格 `splitTail` + shader 的 `g_out3`（binding 16，门关档别名到
+  `rtgi_fixed2` 的槽且一次都不写）。合取折点：图侧 `decorateRtgiTracePass::splitTailArm`、
+  装配侧 `main_gi.cppm::splitTailArm`，两边同形；蕴含/互斥判点 = `requireNrdSplitTailRelations`
+  （`nrd_external` 同时开 = 拒启动，实测两条消息各点名自己那一半）。
+  ⚠ **本步的已知状态：那张图当前没有任何读者**（`g_out`/`g_out2` 的通道语义仍是旧的，
+  门开档 `g_out3` 与 `g_out2` 内容重复）。第 2 步把 pack 的矩输入与 temporal 的 `g_moments`
+  按同一个判点改指它，并把两路 demod 接进 `g_out`/`g_out2`、unpack 改建成重建出射。
+  逐位读数（2026-11-18 本机 AMD 8060S）：自研尾臂（`restir` + `nrd_shape`）第 64 帧
+  门开 vs 门关 = PNG sha256 `93be0118…` 同一张（各两跑，四种组合全等）；`regress ab` 对 HEAD
+  逐位相同（A/B 各三跑同一哈希，跨构建 0 像素差异）。判据 = `tests/test_render_graph.cppm`
+  的 `rtgi.nrd_split_tail 的门控`（含三个反向半边）+ `tests/test_restir_gi.cppm` 的
+  `P2a 矩搬家源树契约`（写点/门/算式/折点/表各钉一次，六条变异逐条验过有牙）。
 - **P2b（逐路方差，只有 P2a 证明共享方差是瓶颈才做）**：init/temporal 按
   diffuse/specular 各算一份方差；这会把候选集/历史也拆两份，代价大，别默认做。
 

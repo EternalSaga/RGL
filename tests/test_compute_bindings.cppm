@@ -731,7 +731,7 @@ TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给
 	}
 }
 
-TEST_CASE("restir_resolve 的绑定面：16 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
+TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 ConstantBuffer，normal/tlas/albedo/metalrough 是读") {
 	// 第 5 刀：本枚从 7 条长到 10 条（+ g_normal=7 + g_tlas=8 + sceneHeader=22）。
 	// 标准 BRDF final（2026-11-11）：再长到 12 条（+ g_albedo=9 + g_metalrough=10）——
 	// final 侧要按接收点材质把 reservoir 里的入射辐亮度换成出射辐亮度。
@@ -744,9 +744,9 @@ TEST_CASE("restir_resolve 的绑定面：16 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 24);   // 16 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist）
+	REQUIRE(b.size() == 25);   // 17 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist + P2a 的矩）
 	                           // + 7 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 17> want{{
+	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -761,6 +761,10 @@ TEST_CASE("restir_resolve 的绑定面：16 条真资源 + scene 声明的 Const
 		// `rtgi_fixed` 的槽，靠 push 位 `outHitDist` 保证一次都不写）。这条存在的理由 = 它是
 		// "resolve 是 hitDist 的写者"这件事在 shader 侧的唯一声明面（图侧那条边另有测试钉）。
 		{"g_outHitDist", 15},
+		// P2a（分通道档）：第四条输出 = 搬出 `g_out2` 的二阶矩。**同上一条完全同形**（无条件声明
+		// + 门关档别名到 `rtgi_fixed2` 的槽 + 靠 push 位 `splitTail` 一次都不写），所以这里也
+		// **不**按门分叉：SPV 恒声明，mapping 恒覆盖。
+		{"g_out3", 16},
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -769,7 +773,7 @@ TEST_CASE("restir_resolve 的绑定面：16 条真资源 + scene 声明的 Const
 	}
 	// 读写方向：两条 out 是写，其余是读。🔴 新加的两条**必须是纯读**——NEE 只采样法向、
 	// 只追射线，写 G-buffer 或写 TLAS 都不是这一项该做的事（方向错 = 图侧 barrier 发射错）。
-	for (std::string_view w : {"g_out", "g_out2", "g_outHitDist"}) {
+	for (std::string_view w : {"g_out", "g_out2", "g_outHitDist", "g_out3"}) {
 		const auto it = std::ranges::find(b, w, &RgComputeBinding::name);
 		REQUIRE(it != b.end());
 		CHECK(it->writable);

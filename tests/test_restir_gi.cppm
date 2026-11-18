@@ -4442,8 +4442,11 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw（响亮，但要真设备才看见）。
 	const std::string& graphNrd = graph;  // 上面 ④ 已把 main_graph.cppm 剥好注释读进来了
 	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
-	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal))")
+	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal,")
 		!= std::string::npos);
+	// P2a 起末实参是 `rtgiNrdSplitTail`（图侧与装配侧同一个配置源的最后一枚）。锚点按"这一枚
+	// 有没有被传下去"判，不按"行尾有没有 ))"判：后者会随折行漂，而前者才是本条要判的事实。
+	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail))") != std::string::npos);
 	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
 	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
 	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
@@ -6511,14 +6514,35 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
-	CHECK_MESSAGE(lineWithToken(impl, "hitDistName = rtgiHitDistName(").find("nrdTail")
+	// （下面那段是这一条的现形：换算与别名一起在 `ensureResolveAuxSlot` 的调用点里判）
+	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!momentsName.empty())")
 			!= std::string::npos,
-		"节点体不再经同一个函数换算名字（那里再判一次 nrdShape 就是第二条路）");
+		"装饰器不再按空串决定发不发矩那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	// ⚠ 2026-11-18 P2a：节点体那两段（换算 + 领槽/别名）合成了一个 helper
+	//   `ensureResolveAuxSlot`（hitdist 与 moments 是同一条契约的两个实例，各写一份迟早漂；
+	//   合完 ctor 的认知复杂度也从贴线 15 落到有余量）。**判据没变**，只是形状变了：
+	//   「换算只准经决定点那个函数」= 调用点的第一个实参必须是 `rtgiHitDistName(...)`；
+	//   「门关档别名到本 pass 的另一条输出」= 调用点给的 fallback 是 fixed 的 storage，
+	//   而 helper 体内"名空 ⟹ 不领新图、直接用 fallback"那一条仍然单独钉（见下面两条）。
+	CHECK_MESSAGE(lineWithToken(impl, "ensureResolveAuxSlot(rtgiHitDistName(nrdTail)")
+			.find("fixedTarget->storage") != std::string::npos,
+		"节点体不再经同一个函数换算名字、或门关档的别名目标不再是 rtgi_fixed 的 storage 槽"
+		"（那里再判一次 nrdShape = 第二条路；换成领一张新图 = 门关多一张附件，逐位锚红）");
+	const std::string auxFn = functionBody(impl, "RtgiResolveAuxSlot ensureResolveAuxSlot(");
+	REQUIRE_MESSAGE(!auxFn.empty(), "切不到 ensureResolveAuxSlot 的函数体");
+	// 名空 = 不领图（`ensure(` 根本不调）+ 用调用方给的别名槽；名非空 = 领真槽。
+	const bool aliasBranch = auxFn.find("if (name.empty())") != std::string::npos
+		&& auxFn.find(".storage = fallback}") != std::string::npos;
+	const bool trueBranch = auxFn.find(".storage = target->storage}") != std::string::npos;
+	CHECK_MESSAGE(aliasBranch,
+		"门关档不再把可选输出别名到调用方给的槽（SPV 声明了那条 binding，mapping 少一条"
+		" = 启动期抛；换成领一张新图 = 门关多一张附件，逐位锚红）");
+	CHECK_MESSAGE(trueBranch, "尾在档不再领真槽（可选输出被无条件别名 = 写进别人的图）");
 	// 门关档的别名：**有**那张图时领真槽，**没有**时别名到 g_out 的 storage 槽。
-	const size_t aliasAt = impl.find("hitDistSlot = fixedTarget->storage;");
-	const size_t trueAt = impl.find("hitDistSlot = hitTarget->storage;");
+	const size_t aliasAt = impl.find("hitDistSlot = hitAux.storage;");
+	const size_t trueAt = impl.find("outHitDist = hitAux.active;");
 	const bool aliasAfterGate = aliasAt != std::string::npos && trueAt != std::string::npos
-		&& aliasAt > impl.rfind("if (!hitDistName.empty())", aliasAt);
+		&& aliasAt > impl.rfind("ensureResolveAuxSlot(rtgiHitDistName(", aliasAt);
 	CHECK_MESSAGE(aliasAfterGate,
 		"门关档不再把 g_outHitDist 别名到 rtgi_fixed 的槽（SPV 声明了 binding 15，mapping 少一条"
 		" = 启动期抛；换成领一张新图 = 门关多一张附件，逐位锚红）");
@@ -6538,6 +6562,111 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(countAll(nrdDeco, "RgPassAttachment{.attachment = std::string{kRtgiHitDistName}")
 			== 1,
 		"pack 的读边不再是唯一一条（挂两次 = 同一条 pass 引用同一附件两次）");
+}
+
+// ── P2a（2026-11-18 自研尾分通道档，第 1 步「矩搬家」）的源树契约 ─────────────────────────
+// 🔴 本条判的是**接线**，不是效果（第 1 步没有任何 pass 读那张图，画面逐位不变是设备级读数）。
+// 为什么无设备就必须有这条文本锚：这一刀的形态与 P1 的 hitdist **完全同型**，而那条形态的
+// 三种静默错法在 just test 里全都量不出来（写点漏一道门 = 别名槽被无条件写；两侧各判一次门 =
+// 图边指 A 而描述符指 B；把矩的算式"顺手重写一遍"= 两档之间混进一个没登记的方差定义差）。
+// 判据形状逐字照上面那条 hitDist 源树契约，不另立第二套。
+TEST_CASE("P2a 矩搬家源树契约：写者=resolve / 三处写点全在门内 / 算式与 g_out2 同一行 /"
+	" 两侧同一个决定点 / 附件只进自研尾那张表") {
+	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
+	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
+	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
+	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
+	const std::string nrdDeco
+		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
+	const std::string gi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
+	// 🔴 每条先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
+	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
+	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
+	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
+	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
+	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
+	CHECK_MESSAGE(!gi.empty(), "读不到 main_gi.cppm");
+
+	// ① 写者 = resolve：SPV 里那条 binding 在（号与 tests/test_compute_bindings 那条一致）。
+	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;")
+			.find("g_out3") != std::string::npos,
+		"resolve 不再声明 binding 16 的 g_out3（分通道档的矩没有落点了）");
+
+	// ② 三处写点**全部**在 `if (push.splitTail != 0u)` 之内（写点 3 / 门 3，两头都数）。
+	const int writes = countAll(resolve, "g_out3[px] =");
+	const int gates = countAll(resolve, "if (push.splitTail != 0u)");
+	CHECK_MESSAGE(writes == 3, "resolve 的矩写点不再是 3 处（天空 / 空 reservoir / 正常出口）：" << writes);
+	CHECK_MESSAGE(gates == 3, "包住写点的门不再是 3 道（有一处无条件写入 = 门关档把矩盖进 fixed2）："
+		<< gates);
+	{
+		size_t from = 0, paired = 0;
+		while (true) {
+			const size_t w = resolve.find("g_out3[px] =", from);
+			if (w == std::string::npos)
+				break;
+			const size_t g = resolve.rfind("if (push.splitTail != 0u)", w);
+			if (g != std::string::npos && resolve.substr(g, w - g).find('}') == std::string::npos)
+				++paired;
+			from = w + 1;
+		}
+		CHECK_MESSAGE(paired == 3, "有写点不在自己那道 `if (push.splitTail != 0u)` 的花括号里："
+			<< paired);
+	}
+
+	// ③ 🔴 搬走 ≠ 换口径：`g_out3` 写的必须是 `g_out2` 门关那一支的**同一行算式**（两处）。
+	// 只写 `O·O` 会让 à-trous 解出 var=0（第一版那个病），只写 var 会让它解出负数（同一个病），
+	// 而自己"顺手重写一遍"（比如漏掉 varScale）在画面上只是"降噪弱了一点"，没有别的判据抓得到。
+	CHECK_MESSAGE(countAll(resolve, "float4(O * O + var * varScale, 0.0)") == 2,
+		"矩的算式不再是**唯一**一行的两份拷贝（g_out2 门关支 + g_out3）：搬走时改了算式 = 两档之间"
+		"混进一个没登记过的方差定义：" << countAll(resolve, "float4(O * O + var * varScale, 0.0)"));
+
+	// ④ 两侧同一个决定点：装饰器与节点体都经 `rtgiFixedMomentsName`，谁都不许自己判门。
+	const std::string momentsFn
+		= functionBody(graph, "rtgiFixedMomentsName(bool splitTail)");
+	REQUIRE_MESSAGE(!momentsFn.empty(), "切不到 rtgiFixedMomentsName 的函数体");
+	const bool gateFirst = momentsFn.find("if (!splitTail)") == momentsFn.find("if (");
+	CHECK_MESSAGE(gateFirst, "矩附件的存在判点不再是那道门：" << momentsFn);
+	CHECK_MESSAGE(momentsFn.find("return kRtgiFixedMomentsName;") != std::string::npos,
+		"存在判点不再返回那枚契约常量（换名字 = 与写者/申报表两侧脱钩）");
+	CHECK_MESSAGE(functionBody(deco, "size_t insertRestirPasses(").find("if (!momentsName.empty())")
+			!= std::string::npos,
+		"装饰器不再按空串决定发不发那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
+	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
+			.find("rtgiHitDistName(") != std::string::npos,
+		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
+	// 矩那条在**下一行**（那条调用已长到两行，锚点按片段找，理由逐字同上面 pack 那三条片段锚）。
+	CHECK_MESSAGE(!lineWithToken(deco, "rtgiFixedMomentsName(splitTailArm)").empty(),
+		"矩那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
+	// 节点体那侧：同一个函数 + 门关别名到 fixed2 的 storage 槽。
+	// ⚠ 这条按**窗口**找而不是按行找：调用点折成两行（超 100 列必须折行），`lineWithToken`
+	//   只回一行会随折行漂。窗口的判据仍是"这两个事实挨在同一次调用里"。
+	const size_t momentsCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedMomentsName(");
+	REQUIRE_MESSAGE(momentsCallAt != std::string::npos,
+		"节点体不再经 rtgiFixedMomentsName 换算矩附件的名字（那里再判一次门就是第二条路）");
+	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("splitTail_") != std::string::npos,
+		"矩附件的换算不再吃装配侧折好的合取（自己判 nrdShape / nrd_split_tail = 第二条路）");
+	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("fixed2Target->storage")
+			!= std::string::npos,
+		"门关档的别名目标不再是 rtgi_fixed2 的 storage 槽（换成领一张新图 = 门关多一张附件，"
+		"逐位锚红；换成别的槽 = 写进别人的图）");
+	CHECK_MESSAGE(lineWithToken(impl, ".splitTail = splitTail ? 1u : 0u,").find("splitTail")
+			!= std::string::npos,
+		"push 位不再吃构造期那个决定（位与槽各判一次 = 位 1 而槽是别名 ⟹ 把矩写两遍）");
+
+	// ⑤ 合取只折一次，且两侧**同形**（图侧四个裸 bool、装配侧 nrdTail 已含 restir）。
+	CHECK_MESSAGE(deco.find("const bool splitTailArm = restir && nrdShape && !nrdExternal"
+			" && nrdSplitTail;") != std::string::npos,
+		"图侧的分通道档合取变了形（少一条 = 那条臂上多申报附件）");
+	CHECK_MESSAGE(gi.find("const bool splitTailArm = nrdTail && !rtgiNrdExternal"
+			" && rtgiNrdSplitTail;") != std::string::npos,
+		"装配侧的分通道档合取变了形（与图侧不同形 = 图边指 A 而描述符指 B）");
+
+	// ⑥ 附件只进**自研尾**那张档内表，且只进一次（外部尾共用 fixed2 的语义，不该有这张图）。
+	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedMomentsName, kRtgiMomentFormat, false}") == 1,
+		"矩附件不再只进一张表（进两张 = 外部尾档也多一张无人读的图）："
+		<< countAll(nrdDeco, "{kRtgiFixedMomentsName, kRtgiMomentFormat, false}"));
+	CHECK_MESSAGE(nrdDeco.find("if (!external && splitTail)") != std::string::npos,
+		"申报不再按档内分支发生（无条件申报 = 外部尾与门关尾各多一张图）");
 }
 
 }  // namespace RGL

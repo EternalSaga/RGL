@@ -246,12 +246,24 @@ public:
 	 *        `rtgi_nrd_pack` 用**同一个数**——两条路各拷一份档 = 自研尾与外部臂对「多远算远」给出
 	 *        两个答案，P2 对撞当场失去可比性）。🔴 nullptr = 装配接线错，判点在门关早退**之前**
 	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
+	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`
+	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
+	 *        领不领 `rtgi_fixed_moments` 的 storage 槽、以及 push 位 `splitTail`。
+	 *        🔴 **本类不判门、只换算**——名字一律经 `render_graph.cppm::rtgiFixedMomentsName(splitTail)`
+	 *        （空串 = 本档不在），与图侧 resolve 那条**第四条输出边**同源（各判一次 = 图边指 A
+	 *        而描述符指 B）。空名时描述符**别名**到 `g_out2`（`rtgi_fixed2` 的 storage 槽）——
+	 *        SPV 无条件声明 binding 16，mapping 必须覆盖它，手法逐字同上面 `nrdTail` 那枚的
+	 *        binding 15；此时 push 位 0 保证一次都不写（三处写点全在 `if (push.splitTail != 0u)` 内）。
+	 *        ⚠ 别名目标是 `rtgi_fixed2`，而门关档那张图里装的是**二阶矩**：门判错的现场是把
+	 *        同一份矩盖两遍（无害）到 specular 顶掉它之后（第 2 步）变成"矩覆盖 specular"。
+	 *        所以第 2 步的写点判据必须一格不改地留在这个 if 里。
 	 */
 	RtgiRestirResolve(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, const RtgiTraceSlots& slots, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, bool enabled, bool spatial, RtgiSkyNeeSelection skyNee,
-		bool splitSpecular, bool nrdTail, std::shared_ptr<RtgiDenoiseLive> denoiseLive);
+		bool splitSpecular, bool nrdTail, bool splitTail,
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -292,6 +304,18 @@ private:
 	 *    `makeMappedCompute` 要求 mapping 覆盖它（同 `RtgiAtrous` 的 `g_len`）。
 	 */
 	uint32_t hitDistSlot = 0u;
+	/**
+	 * true = push 的 `splitTail` 置 1，⟹ `g_out3` 写 `rtgi_fixed_moments`（搬出 `g_out2` 的矩）。
+	 * 与 `momentsSlot` 同生同死（构造期一个决定），见下面那枚槽的注释。
+	 */
+	bool splitTail = false;
+	/**
+	 * `g_out3`（binding 16）实际指向的 storage 槽。
+	 * 🔴 分通道档在 = `rtgi_fixed_moments` 的槽；不在 = **别名**到 `g_out2`（`rtgi_fixed2`）的
+	 *    槽，靠 `splitTail = false` 保证永不写入。逐字同上面 `hitDistSlot` 那条（同一条静默错、
+	 *    同一个别名手法的第二个实例）。
+	 */
+	uint32_t momentsSlot = 0u;
 	/**
 	 * `rtgi.denoise` 的活值载体（P1.5：`hitdistMeterScale` 每帧现取）。构造期非空已判，
 	 * 所以 `record()` 里直接 `denoise->value.*` 不用再判。

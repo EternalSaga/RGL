@@ -641,7 +641,7 @@ TEST_CASE("RestirSpatialPush 布局：32B 零 padding，末两格是邻居图案
 	CHECK(sizeof(RestirSpatialPush) == sizeof(RestirTemporalPush));
 }
 
-TEST_CASE("RestirResolvePush 布局：64B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {
+TEST_CASE("RestirResolvePush 布局：68B 零 padding，且 sun 段与 RtgiSkyNeePush 逐格同偏移") {
 	// 第 5 刀：本枚从 4 格长到 13 格（+ tMax + A 格的七格）。此前它**没有**专属用例
 	//（只有上面枚数清单里那一行 + 生成物自带的 static_assert），加长之后风险变了性质：
 	//  ① 前四格（四枚尺寸）一格不许动 —— `halfW` 与 `fullW` 串位 = 半→全纹素换算整体偏一格
@@ -657,7 +657,7 @@ TEST_CASE("RestirResolvePush 布局：64B 零 padding，且 sun 段与 RtgiSkyNe
 	// 一格不许动，否则"门关时算术逐位不变"失去构造性保证）。它与 `splitSpecular` 是**相邻同宽的
 	// 两枚门位**（都是 uint）——串一位 = 自研尾拿到"把 fixed2 当 specular 写"而外部尾拿到"不写
 	// hitdist"，两臂同时错、而两臂都还有画面。这条风险与上面 ② 是同一条，只是换了两位。
-	CHECK(sizeof(RestirResolvePush) == 64);
+	CHECK(sizeof(RestirResolvePush) == 68);
 	CHECK(offsetof(RestirResolvePush, halfW) == 0);
 	CHECK(offsetof(RestirResolvePush, halfH) == 4);
 	CHECK(offsetof(RestirResolvePush, fullW) == 8);
@@ -678,7 +678,12 @@ TEST_CASE("RestirResolvePush 布局：64B 零 padding，且 sun 段与 RtgiSkyNe
 	// 风险的另一半：串一位 = 把 0.01 的位模式当门用（非零 ⟹ 恒真 = 外部臂无条件归一化 /
 	// 无条件写 hitdist），或反过来把门位当米刻度用（f 塌掉，整屏判成命中无穷远）。
 	CHECK(offsetof(RestirResolvePush, hitDistMeterScale) == 60);
-	CHECK(sizeof(RestirResolvePush) == offsetof(RestirResolvePush, hitDistMeterScale) + 4);
+	// P2a（分通道档）：第三枚门位 `splitTail` 追加在**最末**（同 ① 那条依据），sizeof 跟着 +4。
+	// 🔴 它与 `splitSpecular`/`outHitDist` 是**三枚同宽相邻的门位**（@52/@56/@64，中间隔着
+	//   一格 float）：串一位 = 自研尾拿到"把 fixed2 当 specular 写"、外部臂拿到"无条件写矩"，
+	//   两条臂同时错而两条臂都还有画面 —— 与上面那条 ⚠ 同一条风险，只是又加了一位。
+	CHECK(offsetof(RestirResolvePush, splitTail) == 64);
+	CHECK(sizeof(RestirResolvePush) == offsetof(RestirResolvePush, splitTail) + 4);
 	CHECK(offsetof(RestirResolvePush, outHitDist) == offsetof(RestirResolvePush, splitSpecular) + 4);
 	CHECK(offsetof(RestirResolvePush, tMax) == offsetof(RtgiSkyNeePush, tMax));
 	CHECK(offsetof(RestirResolvePush, sunDirX) == offsetof(RtgiSkyNeePush, sunDirX));

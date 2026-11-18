@@ -481,6 +481,25 @@ export inline constexpr std::string_view kRtgiNrdHistFastName = "rtgi_nrd_hist_f
 //   「两档附件差值恰好等于这张表」断言，见 `:decorate_rtgi_nrd` 头注释第 ② 条）。
 // 存在理由与 miss 哨兵 = `docs/nrd_shape_plan.md` §6.1.0.21。
 export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
+// ── 二阶矩的独立落点（P2a，2026-11-18）──────────────────────────────────────────────────
+// `rtgi_fixed_moments` = `restir_resolve` 的**第四条**输出：`(O² + var·weightSum², 0)`，
+// 与 `splitTail=0` 档的 `rtgi_fixed2` **逐字同一行算式**（搬走 ≠ 换口径）。
+// ⚠ **本刀（P2a 第 1 步）它还没有读者**：读矩的两处（pack 的 moments 输入、temporal 的
+//   `g_moments`）今天仍指 `rtgi_fixed2`，在第 2 步按同一个判点改指本格。第 1 步只落"矩有独立
+//   落点"这块地基（`just smoke` 门开档能跑到、图里条数与判据对得上），画面不改一个像素。
+//
+// 🔴 **存在理由只有一个**：分通道档（`rtgi.nrd_split_tail`）要把 `g_out`/`g_out2` 让给两路
+//   demod radiance（diffuse / specular），而矩不能被顶掉——à-trous 的 `var = max(0, m2 − m1²)`
+//   三条输入边必须**同进同退**（顶掉 m2 的现场在本仓是白墙，逐像素 p99 0.789→1.598，
+//   读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames` 头注释）。
+//   这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」那条的落地。
+// 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && !nrdExternal && nrd_split_tail`，唯一
+//   实现点 `render_graph.cppm::rtgiFixedMomentsName`）：门关档多申报一张 = 逐位锚当场红，
+//   反向判据 = `tests/test_render_graph.cppm` 的「两档附件差值恰好等于这张表」+ 门关档点名
+//   「这张图不在」。
+// 🔴 格式 `kRtgiMomentFormat`（rgba32_sfloat）而**不是** signal 档：天空的 `L²≈1.6e5` 装不进
+//   fp16 上限 65504（第四刀把两张矩改回 rgba32f 的同一条理由 → `kRtgiNrdAccum2Name` 声明处）。
+export inline constexpr std::string_view kRtgiFixedMomentsName = "rtgi_fixed_moments";
 // ── 真 NRD（`rtgi.nrd_external`）的 ABI 输入/输出六张 ─────────────────────────────────────
 // adapter 把自研 resolve 的两路出射 radiance（diffuse / specular）转成 NRD 的 ABI：
 // viewZ / normal+roughness / 两路 YCoCg radiance；external unpack 把两路 NRD 输出解回线性、

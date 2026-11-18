@@ -4209,6 +4209,130 @@ TEST_CASE("rtgi.nrd_external 的门控：门开 = pack/adapter/external/unpack/u
 	CHECK_FALSE(hasAttachment(off, kRtgiNrdNormalRoughnessName));
 }
 
+// ── P2a（2026-11-18）：自研尾**分通道档**门 `rtgi.nrd_split_tail` 的图声明 ────────────────
+TEST_CASE("rtgi.nrd_split_tail 的门控（P2a 第 1 步）：门开只多一张 rtgi_fixed_moments +"
+	" resolve 的第四条输出边；三个反向半边各判一次") {
+	// 量的是**图声明**（`just test` 无设备这一层能问的全部）。要挡的三条静默错按失效形态分：
+	//   ① 门关却申报了那张附件 = 多一张半分辨率 RGBA32F（逐位锚红，但只有跑过才知道）；
+	//   ② 附件在而 resolve 的输出边不在 = 那张图一帧都没被写过，第 2 步接上读者后读到的就是
+	//      没写过的图（布局不转换，VVL 会响，**但要设备**才看见）；
+	//   ③ 输出边在而附件不在 = 图编译报 unknown attachment（响亮，但响在启动期而不是这里）。
+	// ⚠ 本刀（第 1 步）**没有任何 pass 读它**，所以"门开画面不变"不靠图声明判（那是设备级
+	//   读数，见本刀报告的逐位读数）；这里只判形状。
+	const auto hasAttachment = [](const RgGraphDesc& d, std::string_view name) {
+		return std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name)
+			!= d.attachments.end();
+	};
+	const auto attOf = [](const RgGraphDesc& d, std::string_view name) -> const RgAttachmentDesc* {
+		const auto it = std::ranges::find(d.attachments, std::string{name}, &RgAttachmentDesc::name);
+		return it == d.attachments.end() ? nullptr : &*it;
+	};
+	const auto hasOutput = [](const RgPassDesc& p, std::string_view name) {
+		return std::ranges::find(p.outputs, std::string{name}, &RgPassAttachment::attachment)
+			!= p.outputs.end();
+	};
+
+	// ── 档 A：分通道档关（其余两枚 nrd 门开 = 自研尾出厂态）──
+	auto off = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(off, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/false, /*nrdSplitTail=*/false));
+	// 🔴 对照档**也要**装饰速度场：`nrd_shape` 是 velocity 的第二来源，两档都开 nrd_shape ⟹
+	// 两档都有那张附件，否则下面的"差集恰好一张"会被「多了一张 velocity」污染成两张
+	// （逐字同上面 nrd_shape 那条用例里"两档都装饰"那条注释）。
+	REQUIRE(decorateVelocityPass(off));
+	CHECK_FALSE(hasAttachment(off, kRtgiFixedMomentsName));
+	const auto& resolveOff = off.passes[passIndexOf(off, kRestirResolvePassName)];
+	// 三条输出 = fixed / fixed2 / hitdist（P1 那条还在，本刀没动它）。
+	CHECK(resolveOff.outputs.size() == 3);
+	CHECK(hasOutput(resolveOff, kRtgiHitDistName));
+	CHECK_FALSE(hasOutput(resolveOff, kRtgiFixedMomentsName));
+
+	// ── 档 B：门开（restir + nrd_shape + !nrd_external + split_tail）──
+	auto on = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(on, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/false, /*nrdSplitTail=*/true));
+	// pack 读本帧速度场（生产路径 `deriveVelocityField` 在 nrd_shape 下恒真），所以两条尾档都要
+	// 先装饰速度场，否则 compile 报 `pass 'rtgi_nrd_pack' references unknown attachment
+	// 'velocity'`（响亮，但那是本刀无关的缺件）。逐字同上面 nrd_shape / nrd_external 两条用例。
+	REQUIRE(decorateVelocityPass(on));
+	REQUIRE(hasAttachment(on, kRtgiFixedMomentsName));
+	// 规格三件套：moment 档（rgba32_sfloat，天空的 L² 装不进 fp16）+ 半分辨率（与它顶掉的
+	// `rtgi_fixed2` 同一个 texel 网格）+ storage 档（compute 写）+ 不 history（纯逐帧）。
+	const auto* moments = attOf(on, kRtgiFixedMomentsName);
+	REQUIRE(moments != nullptr);
+	CHECK(moments->format == std::string{kRtgiMomentFormat});
+	CHECK(moments->extentScale == kRtgiSignalScale);
+	CHECK(moments->storageImage);
+	CHECK_FALSE(moments->history);
+	// 🔴 差集**恰好**一张（判据 ①）：门开比门关恰好多一张，而多出的那张只能叫这个名字；
+	//   反向再判一次"门关有的门开全有"（门开顺手顶掉别的附件 = 也红）。
+	// 不用 `<algorithm>` 的 set_difference：本 TU 的 GMF 没有那个头（`<ranges>` 里也没有
+	// range 版），而两条循环 + 一个计数是**等价**判据，还少一个依赖。
+	int extra = 0;
+	std::string extraName;
+	for (const auto& a : on.attachments) {
+		if (hasAttachment(off, a.name))
+			continue;
+		++extra;
+		extraName = a.name;
+	}
+	CHECK_MESSAGE(extra == 1, "分通道档多出的附件条数不是 1：" << extra);
+	CHECK_MESSAGE(extraName == std::string{kRtgiFixedMomentsName},
+		"分通道档多出的那张不是 rtgi_fixed_moments：" << extraName);
+	for (const auto& a : off.attachments)
+		CHECK_MESSAGE(hasAttachment(on, a.name), "门开档少了一张门关有的附件：" << a.name);
+	// 判据 ②：第四条输出边挂在 resolve 上，且是 storageImageWrite（与另外三条同 usage）。
+	const auto& resolveOn = on.passes[passIndexOf(on, kRestirResolvePassName)];
+	CHECK(resolveOn.outputs.size() == 4);
+	REQUIRE(hasOutput(resolveOn, kRtgiFixedMomentsName));
+	const auto& edge = resolveOn.outputs[3];
+	CHECK(edge.attachment == std::string{kRtgiFixedMomentsName});
+	CHECK(edge.usage == RgUsage::storageImageWrite);
+	// 位置不承重（承重的是"在不在"），但前三条的下标一格不许动：它们被 P1 与本文件其余判据
+	// 按位置钉着，新边只能追加在末位。
+	CHECK(resolveOn.outputs[0].attachment == std::string{kRtgiFixedName});
+	CHECK(resolveOn.outputs[1].attachment == std::string{kRtgiFixed2Name});
+	CHECK(resolveOn.outputs[2].attachment == std::string{kRtgiHitDistName});
+	// 整图可编译（布局链自洽、读前置过；"多一条输出边"最常见的失败就在这一步响）。
+	expectCompileOk(on);
+
+	// ── 反向半边 ①：`nrd_shape` 关而 split_tail 开 ⟹ 附件与边都**不在** ──
+	// 本档在配置层就被 `requireNrdSplitTailRelations` 拒启动（蕴含判点），但**装饰器不许依赖
+	// 它没漏判**：合取 `restir && nrdShape && !nrdExternal && splitTail` 里少一条 `nrdShape`
+	// 的现场 = 门关尾上多一张附件，正是判据 ① 要抓的那条。
+	auto noShape = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(noShape, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/false, /*nrdExternal=*/false, /*nrdSplitTail=*/true));
+	CHECK_FALSE(hasAttachment(noShape, kRtgiFixedMomentsName));
+	CHECK_FALSE(hasOutput(noShape.passes[passIndexOf(noShape, kRestirResolvePassName)],
+		kRtgiFixedMomentsName));
+	expectCompileOk(noShape);
+
+	// ── 反向半边 ②：与 `nrd_external` **同时开** ⟹ 也不在（两条臂共用 fixed2 的语义）──
+	// 配置层同样拒启动（`requireNrdSplitTailRelations`）；本条判的是**图侧折点**
+	// （`splitTailArm` 里那条 `!nrdExternal`）真的挡住了 —— 漏掉它的现场是外部尾档多一张
+	// 无人读的矩图。`appendRtgiNrdAttachments` 里那道档内 `!external` 在此路径上不可达
+	// （折点先挡），它的护栏是源树锚点 → tests/test_restir_gi.cppm 的 P2a 契约 ⑥。
+	auto bothArms = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(bothArms, /*skyNee=*/false, /*restir=*/true, /*spatial=*/false,
+		/*nrdShape=*/true, /*nrdExternal=*/true, /*nrdSplitTail=*/true));
+	REQUIRE(decorateVelocityPass(bothArms));  // 同上：pack 在两条尾里都在，都要读速度场
+	CHECK_FALSE(hasAttachment(bothArms, kRtgiFixedMomentsName));
+	const auto& resolveExt = bothArms.passes[passIndexOf(bothArms, kRestirResolvePassName)];
+	CHECK(resolveExt.outputs.size() == 3);  // 外部尾仍是 fixed / fixed2 / hitdist
+	CHECK_FALSE(hasOutput(resolveExt, kRtgiFixedMomentsName));
+	expectCompileOk(bothArms);
+
+	// ── 反向半边 ③：对照臂（`restir` 关）⟹ 连 resolve 这条 pass 都不在 ──
+	// 写者不在图里 ⟹ 那张附件无从申报（与 `rtgi_hitdist` 同一条边界，理由在它的声明处）。
+	auto legacy = deferredRenderGraphDesc();
+	REQUIRE(decorateRtgiTracePass(legacy, /*skyNee=*/false, /*restir=*/false, /*spatial=*/false,
+		/*nrdShape=*/false, /*nrdExternal=*/false, /*nrdSplitTail=*/true));
+	CHECK(passIndexOf(legacy, kRestirResolvePassName) == legacy.passes.size());
+	CHECK_FALSE(hasAttachment(legacy, kRtgiFixedMomentsName));
+	expectCompileOk(legacy);
+}
+
 // ── ReSTIR DI Stage 3a：门 `rtgi.di` 的图声明（一条 full-res 直出 pass）──────────────────
 TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final（15 附件）+ 四条历史提交") {
 	const auto attachOf = [](const RgGraphDesc& d, std::string_view name) {

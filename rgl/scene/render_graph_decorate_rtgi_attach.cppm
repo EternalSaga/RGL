@@ -218,9 +218,14 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
  *                 **不依赖它没漏判**——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条
  *                 分支根本不读 skyNee）。规格与「门关不申报」的理由 → `:decorate_rtgi_nrd` 的
  *                 `appendRtgiNrdAttachments`。
+ * @param splitTail **已折好**的合取「自研尾的分通道档」（`restir && nrdShape && !nrdExternal &&
+ *                 rtgi.nrd_split_tail`）。🔴 折点在 `decorateRtgiTracePass` 入口（四个裸 bool
+ *                 只在那里同时在手上），本函数**不**自己再判一遍：它与 `insertRestirPasses` 的
+ *                 第四条输出边必须同真同假，各折一次迟早漂（本仓那条"图边指 A 而描述符指 B"）。
+ *                 只在 `restir && nrdShape && !nrdExternal` 支被读（真 NRD 尾与本档互斥）。
  */
 void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal) {
+	bool nrdShape, bool nrdExternal, bool splitTail) {
 	if (restir)
 		appendRestirAttachments(desc, spatial);
 	else
@@ -284,7 +289,7 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// （判点在 `decorateRtgiTraceOrThrow`，不满足即拒启动），但装饰器**不依赖它没漏判**
 	// ——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条分支根本不读 skyNee）。
 	if (restir && nrdShape)
-		appendRtgiNrdAttachments(desc, nrdExternal);
+		appendRtgiNrdAttachments(desc, nrdExternal, splitTail);
 }
 
 }  // namespace RGL

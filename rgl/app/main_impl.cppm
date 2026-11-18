@@ -545,6 +545,65 @@ PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
 }
 
 /**
+ * 管线烘焙（C1）之前必须领完的**三组消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
+ * 六枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
+ */
+struct PreBakeConsumerSlots {
+	/** 图事实「实时链是否落图」（🔴 必须在调用方 move 走 graphResult **之前**读，见契约 ②）。 */
+	bool rtgiTraceDecorated = false;
+	/** 实时 RTGI 的 binding 52 采样槽（门关 = 1×1 fallback 的槽号，仍然有值）。 */
+	uint32_t rtgiDiffuseSlot = 0u;
+	/** DDGI 体积描述（`rtgi.grid` 的**唯一**一次解析，尺寸往下与消费者槽共用同一份）。 */
+	DdgiVolumeDesc ddgiVolume;
+	/** 图事实「DDGI 是否落图」（同契约 ②）。 */
+	bool ddgiDecorated = false;
+	/** DDGI 消费者三枚堆槽（binding 53/54/55）。 */
+	DdgiConsumerSlots ddgiSlots;
+	/** AO 可见度槽（binding 46）。 */
+	uint32_t aoSlot = 0u;
+};
+
+/**
+ * C1（`bakePipelineEntries`）之前的三组消费者堆槽（一次领完）。
+ *
+ * ## 为什么这六枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
+ *
+ * 三段代码在搬之前各自带一条注释，而三条说的是**同一句话**（原文在两处出现：
+ * 「🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约」）：
+ *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/53/54/55 是在 C1 由
+ *    `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹ 槽号必须先于 C1 落定；
+ *    领晚了不报错，只是条目里指的是另一张图（`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，
+ *    所以"漂"的现场是拿到**不同规格**的那张，静默）。
+ *  ② 两枚**图事实**（`rtgiTraceDecorated` / `ddgiDecorated`）必须在这里落成局部量：
+ *    `assembleBackEnd` 的实参里有 `std::move(graphResult)`，同一个调用里再读它的成员
+ *    = 吃「实参求值序未指定」（那条红线的原文在下面的调用点）。
+ *  ③ `ddgiVolume` 全进程只解析**一次**（两处各调 `ddgiVolumeFromRuntime` = 两个 `rtgi.grid`
+ *    的解析点，尺寸漂移不响，装配出的图集与消费者槽就会差一档）。
+ * 收进一个函数体 = 这三条从"三段必须同时读对的注释"变成"一个调用点的位置"：后来人挪其中
+ * 一枚而漏另一枚的机会没了（要挪就得整段一起挪）。形态先例 = 上面 `wirePostBakeTlasSlots`
+ * （同一条「main() 贴 120 代码行上限 + 这几行是同一个生命周期阶段」的裁决）。
+ *
+ * @param graph 编译图产物（🔴 必须在调用方 move 走它**之前**调，见契约 ②）
+ * @throw std::runtime_error `ao` RT 创建失败（逐字同搬移之前的 `orThrow`，消息一字未改）
+ */
+PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache, Resources& resources,
+	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph,
+	const RuntimeConfig& runtime) {
+	// 顺序逐字照搬搬移之前的三段（rtgi → ddgi → ao）：三段之间无数据依赖，但 `ddgiSlots` 要读
+	// 本函数刚算出的 `ddgiVolume`（契约 ③），而 ao 那枚在最末（它在日志里排在两组之后）。
+	PreBakeConsumerSlots out;
+	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
+	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
+		out.rtgiTraceDecorated, runtime.rtgiRestir);
+	out.ddgiVolume = ddgiVolumeFromRuntime(runtime);
+	out.ddgiDecorated = graph.ddgiDecorated;
+	out.ddgiSlots = wireDdgiConsume(rtCache, resources, registry, out.ddgiVolume,
+		out.ddgiDecorated);
+	out.aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
+	return out;
+}
+
+/**
  * 门组合自检（gate_lint 批 §3-C，docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
  * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
  * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
@@ -900,33 +959,15 @@ int main() {
 		// 透明混合管线刀2：BLEND 图元的装配期对账（两条不过即拒启动）。🔴 **必须在 C1 之前**：
 		// env 缺失时的真实崩溃点就是 C1 的 vkCreateShadersEXT（实测放在 C3 的对账根本没跑到）。
 		validateBlendSupport(assets, env, graphResult.graph);
-		// 实时 RTGI 消费：图事实 → ctx 的实时门 + binding 52 的采样槽（本刀起 = rtgi_accum）。
-		// （transparent 条目要烘 binding 52，mapping 烘后不能换槽）；门关 = 只多一枚 1×1 fallback。
-		// 🔴 图事实先落局部：`assembleBackEnd` 的实参里有 `std::move(graphResult)`，同一调用里再读
-		// 它的成员 = 吃"实参求值序未指定"，读到的可能是已 move 的对象。本局部同时供消费门、
-		// 领槽与「要不要构造 RtgiRealtime」三处使用（构造判据也吃图事实，不吃配置意图）。
-		const bool rtgiTraceDecorated = graphResult.rtgiTraceDecorated;
-		const uint32_t rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, vkSwapchain, registry,
-			rtgiTraceDecorated, configs.runtime.rtgiRestir);
-		// DDGI（M1-B）：体积描述 + 消费者三枚槽（binding 53/54/55）。与上面 binding 52 同一条
-		// 时序契约（🔴 必须早于 C1，mapping 烘后不能换槽）。门关（出厂 `gi_source = "sh9"`）
-		// = 两枚 1×1 占位图 + 一枚 16B 零 buffer，shader 门位 0 一次都不读。
-		// 🔴 体积描述在这里造**一次**，往下（装配节点体）与往这里（消费者槽尺寸）共用同一份——
-		// 两处各调 `ddgiVolumeFromRuntime` 就是两个 `rtgi.grid` 的解析点，尺寸漂移不会响。
-		const DdgiVolumeDesc ddgiVolume = ddgiVolumeFromRuntime(configs.runtime);
-		const bool ddgiDecorated = graphResult.ddgiDecorated;
-		const DdgiConsumerSlots ddgiSlots = wireDdgiConsume(rtCache, vkResources, registry,
-			ddgiVolume, ddgiDecorated);
-		// AO 可见度槽（binding 46）：🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约
-		//（`transparent.frag` 自 2026-11-06 起采 AO，而透明条目就是在 C1 由 `addModelEntry` 烘的
-		// ——mapping 烘后不能换槽）。`ensureAoSlot` 幂等（按名缓存，同尺寸/格式 → 同槽），
-		// 后面 `gBufferSlotsAndLightEntry`（light 条目 binding 46）与 `assembleHdrAoChain`
-		//（ao/tonemap/taa/ao_apply 条目）再 ensure 拿到的就是**同一枚**号。
-		// ⚠ 为什么不是「把 assembleHdrAoChain 整段前移」：那会把 scene_hdr / ssr / taa 那一串
-		//   依赖图事实的装配也搬到 C1 之前，而它们吃的 `graphResult` 在下面才被 move 进
-		//   Renderer——前移整段 = 把一条已验证的装配序拆成两处维护。领一枚幂等的 RT 槽是
-		//   本文件既有的最小切法（binding 47 direct-GT、binding 52 都是这么解同一类问题的）。
-		const uint32_t aoSlot = orThrow(ensureAoSlot(rtCache, vkSwapchain), "ao RT 创建失败");
+		// C1 之前必须领完的三组**消费者堆槽**（实时 RTGI binding 52 / DDGI binding 53-54-55 /
+		// AO binding 46）+ 两枚图事实 + DDGI 体积描述。三条时序契约（① 早于 C1 的 mapping 烘焙、
+		// ② 图事实必须先于 `std::move(graphResult)` 落局部、③ `rtgi.grid` 全进程只解析一次）
+		// 的完整论述在 `wirePreBakeConsumerSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
+		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 下面 `wirePostBakeTlasSlots`
+		// 那条同一条理由）。门关档各枚的回落形态（1×1 占位图 / 零 buffer）也在那边。
+		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, ddgiVolume, ddgiDecorated, ddgiSlots,
+			aoSlot] = wirePreBakeConsumerSlots(rtCache, vkResources, vkSwapchain, registry,
+				graphResult, configs.runtime);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
@@ -1037,7 +1078,11 @@ int main() {
 			// ⚠ 本参数 = **起跑快照**：`assembleBackEnd` 拿它装活值载体（`RtgiDenoiseLive`，
 			//   emplace 进 ctx），此后权威值是那份活值——`wireHotReload` 的 runtime.lua 回调写它、
 			//   两条尾每帧读它 ⟹ 扫一档不必重启（2026-11-17 热载这一刀）。
-			configs.runtime.rtgiDenoise);
+			configs.runtime.rtgiDenoise,
+			// 自研尾分通道档门（`rtgi.nrd_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
+			// bool：那串全是 bool，中间插一格而漏改一处调用点 = 编译器不响、`rtgiDi` 拿到本门的值
+			// （理由 → 声明处那条 ⚠）。与图侧 decorateRtgiTracePass 的末实参同一个配置源。
+			configs.runtime.rtgiNrdSplitTail);
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。
 		// 🔴 必须在 assembleBackEnd 之后（Renderer 已构造，与 wireMeshletOverlay 的「之前」

@@ -176,6 +176,10 @@
 //         描述符**别名**到 `rtgi_fixed` 的 storage 槽（SPV 无条件声明 binding 15，mapping 必须覆盖
 //         它，手法逐字同 `rtgi_atrous` 的 `g_len` 门关档）。
 //      为什么这张图**存米制而不是归一化值** → 上面那节「hitDist：本 pass 是写者」。
+//  16 = RW `rtgi_fixed_moments`（二阶矩的独立落点；P2a 2026-11-18 加，门 `rtgi.nrd_split_tail`）
+//      🔴 与 15 同形：SPV 无条件声明，`push.splitTail == 0` 时**一次都不写**，节点体把描述符
+//         **别名**到 `rtgi_fixed2` 的 storage 槽。存在理由（为什么不能让 `g_out2` 继续装矩）
+//         → `kRtgiFixedMomentsName` 声明处与 `docs/denoiser_replay_plan.md` §4。
 //  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
 //
 // 🔴 **9/10 是规格 final 的 BRDF 输入**。为什么本 pass **必须**自己读材质而不能留给消费者：
@@ -240,6 +244,18 @@ struct RestirResolvePush
     //   两条消费路不一致 = 自研尾与外部臂对"多远算远"给出两个答案，P2 对撞失去可比性。
     //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     float hitDistMeterScale;
+    /// 1 = **自研尾的分通道档**（门 `rtgi.nrd_split_tail`，P2a）：`g_out` 写 `diffuseDemod`、
+    /// `g_out2` 写 `specularDemod`、既有的二阶矩**搬到** `g_out3`（内容与 `splitTail == 0` 时的
+    /// `g_out2` 一字不差）。0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_moments`
+    /// 附件，节点体把本枚描述符**别名**到 `g_out2` 的 storage 槽 —— 手法逐字同上面 `outHitDist`
+    /// 与 `rtgi_atrous` 的 `g_len` 门关档）。
+    /// 🔴 与 `splitSpecular` **互斥**：后者 = 外部 NRD 臂（`g_out2.a` 装归一化 hitDist、下游没有
+    ///   二阶矩消费者）。本格刻意**不复用** `splitSpecular`：那一枚的语义已经是"外部臂"，把它
+    ///   同时当两条臂的旗标 = 两条臂从此共用一个开关，而它们要写的东西不同。两枚同时配 true
+    ///   = 装配前置**拒启动**（判点 `main_gi.cppm`，钳制 = 静默换档）。
+    /// 🔴 唯一决定点 = `render_graph.cppm::rtgiFixedMomentsName(splitTail)`（装饰器按它申报附件与
+    ///   输出边、装配层按它给本位），三处同一个函数，理由逐字同 `outHitDist` 那条。
+    uint  splitTail;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
@@ -271,6 +287,13 @@ struct RestirResolvePush
 // 存米而**不**存归一化值（推导、值域、哨兵、唯一读者 → 文件头那节「hitDist：本 pass 是写者」）。
 // 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.outHitDist` 决定 —— 与 `g_len` 同形。
 [[vk::binding(15, 0)]] RWTexture2D<float4> g_outHitDist;
+// ── P2a（2026-11-18 自研尾分通道档）：搬出 `g_out2` 的那张二阶矩 ──
+// 存在理由（`g_out`/`g_out2` 被两路 radiance 占用 ⟹ 矩没有落点，而 à-trous 的
+// `var = max(0, m2 − m1²)` 三条输入边**同进同退**，少一路矩就是那条白墙）→
+// `docs/denoiser_replay_plan.md` §4 与 `kRtgiFixedMomentsName` 声明处。内容与 `splitTail == 0`
+// 时的 `g_out2` **逐字同一行算式**（搬走 ≠ 换口径，否则两档之间混进一个没登记的方差定义差）。
+// 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.splitTail` 决定 —— 与 15 同形。
+[[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -316,6 +339,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   天空哨兵今天实际无人读。写它仍然对：两处的天空判据不必同一条，而"谁读它"要说清。
         if (push.outHitDist != 0u)
             g_outHitDist[px] = float4(push.tMax, 0.0, 0.0, 0.0);
+        // P2a：搬走后的矩在这里写**零**，与同两支早退里 `g_out2` 的零逐字同值（天空 / 空 reservoir
+        // 没有不确定度可传）。判据同 hitdist：**每处都在门内**。
+        if (push.splitTail != 0u)
+            g_out3[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -331,6 +358,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         // P1：同上空 reservoir 走**同一枚哨兵**（"没有选中任何候选"与"打不到"对下游是同一个读数）。
         if (push.outHitDist != 0u)
             g_outHitDist[px] = float4(push.tMax, 0.0, 0.0, 0.0);
+        if (push.splitTail != 0u)   // P2a：同上空矩写零（理由见上面那处）
+            g_out3[px] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -484,6 +513,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   真 NRD：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, normHitDist)`。
     //   `diffuseDemod` 是**不含 albedo** 的 `Λ·L`，`specularDemod` 已除 `F0`；adapter 直接
     //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
+     //   P2a 的第三档（`push.splitTail`）今天只多写一张 `g_out3`（= 自研那一行的矩），`g_out`/
+     //   `g_out2` 的通道语义仍是"自研"那一行；第 2 步才把两路 demod 接进来 → 文件末尾那条。
     const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
     g_out[px] = push.splitSpecular != 0u ? float4(diffuseO, 0.0) : float4(O, 0.0);
@@ -526,4 +557,14 @@ void main(uint3 tid : SV_DispatchThreadID)
     {
         g_out2[px] = float4(O * O + var * varScale, 0.0);
     }
+    // ── P2a（门 `rtgi.nrd_split_tail`）：把同一份二阶矩**另存**到 `g_out3` ──
+    // 🔴 与上面 else 支**逐字同一行算式**：搬走 ≠ 换口径，否则两档之间会掺进一个没登记过的
+    //   方差定义差（à-trous 那侧只认 `var = max(0, m2 − m1²)`，它分辨不出"另一种 m2"）。
+    // 本刀（P2a 第 1 步）只落"矩有独立落点"这一件事：`g_out`/`g_out2` 的通道语义仍是旧的，
+    // 所以门开档此格与 `g_out2` 内容重复（无人读，无害）；第 2 步把两路 demod 接进
+    // `g_out`/`g_out2` 后，本格就是唯一的矩来源。
+    // 为什么这里不写 `else if (splitSpecular == 0)`：两枚门同时为 1 的形态在装配前置就被拒启动，
+    //   写成互斥分支 = 把"两枚同时开"当成可达状态给它一条静默语义（钳制的一种）。
+    if (push.splitTail != 0u)
+        g_out3[px] = float4(O * O + var * varScale, 0.0);
 }

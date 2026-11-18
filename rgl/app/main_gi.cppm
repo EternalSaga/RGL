@@ -161,7 +161,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		Swapchain& swapchain, const RtgiTraceSlots& slots, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
-		bool nrdShape, bool nrdExternal, std::shared_ptr<RtgiDenoiseLive> denoise) {
+		bool nrdShape, bool nrdExternal, bool nrdSplitTail,
+		std::shared_ptr<RtgiDenoiseLive> denoise) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -212,7 +213,13 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		// 所以这里传 `nrdShape` 与图侧 `restir && nrdShape` 等价；节点体内部经 `rtgiHitDistName`
 		// 换算成名字（与图侧那条输出边同一个函数）。
 		// P1.5 末位 = 活值载体（命中距离米刻度，与下面 pack 传的是**同一个 shared_ptr**）。
-		spatial, slots.skyNee, nrdExternal, nrdShape, denoise),
+		// P2a 的末实参 = 调用方（`assembleRtgiTrace`）**已经折好**的合取 `splitTailArm`
+		// （`restir && nrd_shape && !nrd_external && nrd_split_tail`）。本函数不再自己判一遍：
+		// 与图侧 `decorateRtgiTracePass` 的 `splitTailArm` 同形（那边多一条裸 `restir`，本函数
+		// 已在 restir 为真时被调）。节点体内部经 `rtgiFixedMomentsName` 换算成名字，与图侧那条
+		// **第四条输出边**同一个函数。互斥判据（与 nrd_external 同时开）在
+		// `main_graph.cppm::requireNrdSplitTailRelations` 已拒启动。
+		spatial, slots.skyNee, nrdExternal, nrdShape, nrdSplitTail, denoise),
 		std::string{kRestirResolvePassName});
 	// ── NRD 形状去噪尾（门 `rtgi.nrd_shape`）的三条 pass ──
 	// 🔴 注册条件与图侧 `appendRtgiDenoiseTail` 里插 pass 的条件**同一个合取**（本函数已在
@@ -372,7 +379,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 		uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
-		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
+		bool rtgiNrdSplitTail, std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -397,6 +404,12 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	// 的装配侧对应物，同一个合取）。下面三处消费它：NRD 尾三条 pass 的注册、à-trous 的 `g_m1`、
 	// upsample 的 `g_diffuse`。逐字理由见函数头那条「折成 nrdTail 一次」。
 	const bool nrdTail = rtgiRestir && rtgiNrdShape;
+	// 🔴 P2a 分通道档的合取：与图侧 `decorateRtgiTracePass` 里的 `splitTailArm` **同形**（那边
+	// 多一条裸 `restir`，本行的 `nrdTail` 已含它）。两枚都只喂 `rtgiFixedMomentsName` 一个换算，
+	// 判据本体不住在这里。与 `nrd_external` 同时为真的配置在 `main_graph.cppm` 的
+	// `requireNrdSplitTailRelations` 就被拒启动（跑在本函数之前），所以这里不必重复判；
+	// 合取里仍带 `!rtgiNrdExternal` 是为了让"哪两枚互斥"这件事在两侧都写在同一行里。
+	const bool splitTailArm = nrdTail && !rtgiNrdExternal && rtgiNrdSplitTail;
 #if !defined(RGL_NRD)
 	if (nrdTail && rtgiNrdExternal)
 		throw std::runtime_error("rtgi.nrd_external = true 需要 RGL_NRD=ON 的构建"
@@ -436,7 +449,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal, rtgiDenoise);
+			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal, splitTailArm,
+			rtgiDenoise);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);

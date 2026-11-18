@@ -565,6 +565,14 @@ return {
         -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。
         -- 蕴含 rtgi.restir 与 rtgi.nrd_shape（不满足 = 拒启动并点名）。
         nrd_external = false,
+        -- **自研尾的分通道档**（P2a，默认 false = 门关）：`restir_resolve` 三出 ——
+        -- `g_out` = diffuseDemod、`g_out2` = specularDemod、二阶矩搬到新附件 `rtgi_fixed_moments`；
+        -- 去噪尾两路各自滤波，unpack 出口按块左上材质重建出射（滤波器里不再有 albedo 纹理）。
+        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape，且与 rtgi.nrd_external **互斥**（两条臂共用
+        -- rtgi_fixed2 的语义）；不满足 = 拒启动并点名，不静默回落。
+        -- ⚠ **P2a 第 1 步（当前代码）门开档画面与门关逐位相同**：本刀只落"矩有独立落点"
+        --   （附件 + resolve 的第三条输出边 + `g_out3` 写点），两路 demod 与 unpack 重建在第 2 步。
+        nrd_split_tail = false,
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
