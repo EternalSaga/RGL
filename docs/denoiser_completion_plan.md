@@ -487,7 +487,7 @@ P1 的读数与量级失配推导 → `nrd_shape_plan.md` §6.1.0.21；P1.5（�
 
 ## 15. 当前状态（2026-11-18，压缩上下文入口）
 
-- **P2a/P2b/P3 已落地**（门 `rtgi.nrd_split_tail` 默认关；提交 `6b2fb2b1`/`d20e1150` + P3 本提交）。
+- **P2a/P2b/P3 已落地**（门 `rtgi.nrd_split_tail` 默认关；提交 `6b2fb2b1`/`d20e1150` + P3 `d1a1f2d1`）。
 - 用户现场 `nrd_split_tail=true`：清晰度好、模糊消失、无闪烁/斑块、**噪点略多**；与读数一致
   （逐条对照 → `docs/denoiser_replay_plan.md` §9.2）。
 - **P3 矩阵裁决（2026-11-18，七臂 × W/SP）**：`confidence_extra` 静态噪声只降 1–2%，`dcr_rms` 掉

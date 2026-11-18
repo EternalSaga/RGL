@@ -2,7 +2,7 @@
 
 > 状态：**现行**（2026-11-18：P2a/P2b/P3 已落地；P3 默认关、矩阵裁决 `extra=0`，下一步 = spec 空间滤波）。
 > 前置 = 世界单位归一到米（`docs/world_units_plan.md`）已就绪；P2 split/demod 已落地
-> （`6b2fb2b1`/`d20e1150`），P3 confidence/mvZ 已落地（本提交，默认关）。上阶段（P1/P1.5、方斑归因、K/M）→
+> （`6b2fb2b1`/`d20e1150`），P3 confidence/mvZ 已落地（`d1a1f2d1`，默认关）。上阶段（P1/P1.5、方斑归因、K/M）→
 > `docs/denoiser_completion_plan.md` §13/§14 与 `docs/nrd_shape_plan.md` §6.1.0.20–22。
 >
 > 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
@@ -419,7 +419,7 @@ SSIM 恒 1.0（同构建地板也是 0 像素差异），钳位自检两侧一�
   `--motion truck`）。
 - `6b2fb2b1` P2a 第 2 步（两路 split/demod 接进自研尾；门 `rtgi.nrd_split_tail` 默认关）。
 - `d20e1150` P2b（逐路方差 + spec 跨帧历史；P2a 的白方块火点根治）。
-- **P3（本提交，2026-11-18）** 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：两枚配置键
+- **`d1a1f2d1` P3（2026-11-18）** 真 mvZ + 历史置信度 + 置信度驱动的慢历史帽：两枚配置键
   `confidence_extra` / `confidence_extra_spec` 默认 **0**；矩阵结论是**不开**（见 §4 P3）。
 
 ### 9.2 用户现场（2026-11-18，`nrd_split_tail = true`）
