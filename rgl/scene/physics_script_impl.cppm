@@ -69,6 +69,12 @@ using BodyResult = lua::ffi::Result<ScriptBodyId, ScriptError>;
 using VoidResult = lua::ffi::Result<void, ScriptError>;
 using VecResult = lua::ffi::Result<ScriptVec3, ScriptError>;
 
+/** 脚本 spawn 的一枚实体 + 它占的对象矩阵槽（热重载回卷用）。 */
+struct ScriptSpawned {
+	entt::entity entity;
+	uint32_t objectSlot = 0;
+};
+
 /**
  * 脚本 extern 的宿主上下文。lua_cpp 的 `Extern(name, C&, R(*)(C&, A...))` 把它装进
  * 闭包的一个 upvalue，**脚本可见签名里没有它**（契约清单只多一个 `has_context`）。
@@ -80,6 +86,9 @@ struct ScriptContext {
 	entt::registry* rg = nullptr;
 	PhysicsWorld* world = nullptr;
 	PhysicsMeshTemplates* templates = nullptr;
+	/// 本脚本 spawn 的全部实体（跨 Lua State 存活；重载前先销毁、再跑新 `on_start`）。
+	/// 只记本脚本创建的那些——球池/场景实体由 C++ 建，重载不动它们。
+	std::vector<ScriptSpawned> spawned;
 };
 
 namespace {
@@ -163,6 +172,8 @@ namespace {
 		ctx.rg->destroy(e);
 		return BodyResult::fail(ScriptError::createFailed);
 	}
+	// 只有真正活下来的实体才进重载清单（上面失败分支已经销毁并回卷了槽）。
+	ctx.spawned.push_back(ScriptSpawned{e, mesh.objectSlot});
 	return bodyOk(rb.body);
 }
 
@@ -335,25 +346,120 @@ void registerFfi(lua::embed::State& state, ScriptContext& context) {
 	state.Extern("err_at", &ffiErrAt);
 }
 
+/**
+ * 读整份脚本。只做 IO，不猜路径、不回落——读不到就是装载/重载失败。
+ */
+bool readScriptFile(std::string_view path, std::string& source, std::string& error) {
+	std::ifstream in{std::string(path)};
+	if (!in.is_open()) {
+		error = "cannot open script file";
+		return false;
+	}
+	source.clear();
+	char buffer[4096];
+	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
+		source.append(buffer, static_cast<size_t>(in.gcount()));
+	return true;
+}
+
+/**
+ * 解析脚本并取入口表（**不执行 `on_start`**）。
+ *
+ * 顶层契约 = 只定义函数 + `return { on_start, on_frame }`；热重载的两阶段靠这一点：
+ * 解析期没有副作用，所以候选 State 失败时可以原样保留旧脚本。
+ */
+bool extractEntry(lua::embed::State& state, std::string_view path, const std::string& source,
+	lua::embed::LuaFunction& onStart, lua::embed::LuaFunction& onFrame, std::string& error) {
+	const std::string chunk = "@" + std::string(path);
+	auto entryResult = state.run_values(source, chunk);
+	if (!entryResult.outcome.ok) {
+		error = entryResult.outcome.message;
+		return false;
+	}
+	if (entryResult.values.empty() || !entryResult.values.front().is_table()) {
+		error = "script must `return { on_start = …, on_frame = … }`";
+		return false;
+	}
+	const auto entry = *entryResult.values.front().as_table();
+	const auto startValue = entry.get("on_start");
+	const auto frameValue = entry.get("on_frame");
+	if (const auto start = startValue.as_function())
+		onStart = *start;
+	else {
+		error = "script entry table is missing function 'on_start'";
+		return false;
+	}
+	if (const auto frame = frameValue.as_function())
+		onFrame = *frame;
+	else {
+		error = "script entry table is missing function 'on_frame'";
+		return false;
+	}
+	return true;
+}
+
 } // namespace
 
 struct PhysicsScript::Impl {
-	// `state` 必须先声明：析构反序 ⟹ 入口句柄（LuaFunction）先于 VM 销毁。
-	Impl() : state{lua::embed::Lib::External} {}
+	// 成员序承重：context 先于 state 构造（makeState 要注册 FFI 到 context），
+	// 而析构反序 ⟹ state 先于 context 销毁（__gc 终结器仍能读到宿主指针）。
+	// 两个入口句柄排在 state 之后 ⟹ 先于 State 释放。
+	Impl() : state{makeState()} {}
 
-	/** 装载期注册一次（重复 register 会让短名重复而 abort）。 */
-	void registerOnce() {
-		if (registered)
-			return;
-		registerFfi(state, context);
-		registered = true;
+	/**
+	 * 新建一台**已注册 FFI** 的 State。
+	 *
+	 * 每台 State 各注册一次（同一台重复 register 会让短名重复而 abort）；首次装载与
+	 * 每次热重载都换新 State，所以注册跟着 State 走，不再需要一个 `registered` 标志。
+	 */
+	[[nodiscard]] std::unique_ptr<lua::embed::State> makeState() {
+		auto fresh = std::make_unique<lua::embed::State>(lua::embed::Lib::External);
+		registerFfi(*fresh, context);
+		return fresh;
 	}
 
-	lua::embed::State state;
+	/**
+	 * 销毁本脚本 spawn 的全部实体/刚体，并在槽是**连续尾段**时回卷 `NextObjectSlot`。
+	 *
+	 * 为什么敢回卷：脚本 spawn 只发生在启动期基线（`objectSlotBase`）之后，且每条都
+	 * 追加一个槽；只要这批槽恰好把 `[base, slots.next)` 占满，回卷就不会碰到别人的槽。
+	 * 不满足就只销毁、不回卷，并 warn 点名泄漏——静默回卷会撞掉非脚本实体的槽。
+	 */
+	void destroySpawned(entt::registry& rg, PhysicsWorld& world) {
+		std::vector<uint32_t> freed;
+		freed.reserve(context.spawned.size());
+		for (const ScriptSpawned& s : context.spawned) {
+			if (!rg.valid(s.entity))
+				continue;
+			if (auto* rb = rg.try_get<RigidBody>(s.entity); rb != nullptr && rb->body != 0)
+				world.removeBody(rb->body);
+			freed.push_back(s.objectSlot);
+			rg.destroy(s.entity);
+		}
+		context.spawned.clear();
+		if (freed.empty())
+			return;
+		std::sort(freed.begin(), freed.end());
+		auto* slots = rg.ctx().find<NextObjectSlot>();
+		bool contiguous = slots != nullptr && slots->next >= objectSlotBase
+			&& freed.size() == static_cast<size_t>(slots->next - objectSlotBase);
+		for (size_t i = 0; contiguous && i < freed.size(); ++i)
+			contiguous = freed[i] == objectSlotBase + static_cast<uint32_t>(i);
+		if (contiguous) {
+			slots->next = objectSlotBase;
+			return;
+		}
+		if (auto* logger = RLLogger::getInstance())
+			logger->warn("physics script: {} 个对象槽不是启动期尾段，重载不回卷（槽会泄漏）",
+				freed.size());
+	}
+
+	ScriptContext context;
+	std::unique_ptr<lua::embed::State> state;
 	lua::embed::LuaFunction onStart;
 	lua::embed::LuaFunction onFrame;
-	ScriptContext context;
-	bool registered = false;
+	std::string scriptPath;
+	uint32_t objectSlotBase = 0;
 	bool loaded = false;
 	int64_t frameIndex = 0;
 };
@@ -377,52 +483,85 @@ bool PhysicsScript::load(std::string_view path, entt::registry& rg, PhysicsWorld
 	impl->context.rg = &rg;
 	impl->context.world = &world;
 	impl->context.templates = rg.ctx().find<PhysicsMeshTemplates>();
-	impl->registerOnce();
 
-	std::ifstream in{std::string(path)};
-	if (!in.is_open()) {
-		error = "cannot open script file";
-		return false;
-	}
 	std::string source;
-	char buffer[4096];
-	while (in.read(buffer, sizeof buffer) || in.gcount() > 0)
-		source.append(buffer, static_cast<size_t>(in.gcount()));
+	if (!readScriptFile(path, source, error))
+		return false;
+	auto candidate = impl->makeState();
+	lua::embed::LuaFunction onStart;
+	lua::embed::LuaFunction onFrame;
+	if (!extractEntry(*candidate, path, source, onStart, onFrame, error))
+		return false;
 
-	const std::string chunk = "@" + std::string(path);
-	auto entryResult = impl->state.run_values(source, chunk);
-	if (!entryResult.outcome.ok) {
-		error = entryResult.outcome.message;
-		return false;
-	}
-	if (entryResult.values.empty() || !entryResult.values.front().is_table()) {
-		error = "script must `return { on_start = …, on_frame = … }`";
-		return false;
-	}
-	const auto entry = *entryResult.values.front().as_table();
-	const auto startValue = entry.get("on_start");
-	const auto frameValue = entry.get("on_frame");
-	if (const auto start = startValue.as_function())
-		impl->onStart = *start;
-	else {
-		error = "script entry table is missing function 'on_start'";
-		return false;
-	}
-	if (const auto frame = frameValue.as_function())
-		impl->onFrame = *frame;
-	else {
-		error = "script entry table is missing function 'on_frame'";
-		return false;
-	}
+	impl->state = std::move(candidate);
+	impl->onStart = std::move(onStart);
+	impl->onFrame = std::move(onFrame);
+	impl->scriptPath = std::string(path);
+	impl->objectSlotBase = rg.ctx().find<NextObjectSlot>() != nullptr
+		? rg.ctx().get<NextObjectSlot>().next
+		: 0u;
 
 	// `on_start()`：启动期跑一次（spawn 塔/球）。失败 = 装载失败，不静默降级。
-	const auto startResult = impl->state.call(impl->onStart);
+	const auto startResult = impl->state->call(impl->onStart);
 	if (!startResult.outcome.ok) {
 		error = startResult.outcome.message;
+		impl->destroySpawned(rg, world); // 半成品不留：允许修好后再次 load
 		return false;
 	}
 	impl->loaded = true;
 	return true;
+}
+
+bool PhysicsScript::reload(std::string_view path, entt::registry& rg, PhysicsWorld& world,
+	std::string& error) {
+	if (!impl)
+		return false;
+	if (!impl->loaded)
+		return load(path, rg, world, error); // 上次 on_start 失败后，重载即重试
+
+	impl->context.rg = &rg;
+	impl->context.world = &world;
+	impl->context.templates = rg.ctx().find<PhysicsMeshTemplates>();
+
+	// 阶段 1：候选 State 先解析并取入口表。顶层契约（只定义函数 + return）没有副作用
+	// ⟹ 语法/入口错误时旧脚本原样继续跑，编辑器里的半写文件不会打空场景。
+	std::string source;
+	if (!readScriptFile(path, source, error))
+		return false;
+	auto candidate = impl->makeState();
+	lua::embed::LuaFunction onStart;
+	lua::embed::LuaFunction onFrame;
+	if (!extractEntry(*candidate, path, source, onStart, onFrame, error))
+		return false;
+
+	// 阶段 2：换入。旧脚本 spawn 的实体/刚体先拆（槽是连续尾段就回卷），再跑新 on_start。
+	// 先丢旧入口句柄再换 State：句柄的根属于旧 State，释放顺序在代码里写死，不靠"句柄不悬垂"
+	// 这条外部保证（虽然 lua_cpp 保证 State 析构后 valid()=false）。
+	impl->destroySpawned(rg, world);
+	impl->onStart = {};
+	impl->onFrame = {};
+	impl->state = std::move(candidate);
+	impl->onStart = std::move(onStart);
+	impl->onFrame = std::move(onFrame);
+	impl->scriptPath = std::string(path);
+	impl->frameIndex = 0;
+	impl->objectSlotBase = rg.ctx().find<NextObjectSlot>() != nullptr
+		? rg.ctx().get<NextObjectSlot>().next
+		: 0u;
+
+	const auto startResult = impl->state->call(impl->onStart);
+	if (!startResult.outcome.ok) {
+		error = startResult.outcome.message;
+		impl->destroySpawned(rg, world);
+		impl->loaded = false;
+		return false;
+	}
+	impl->loaded = true;
+	return true;
+}
+
+std::string_view PhysicsScript::path() const {
+	return impl ? std::string_view{impl->scriptPath} : std::string_view{};
 }
 
 bool PhysicsScript::frame(entt::registry& rg, PhysicsWorld& world, PhysicsActions& actions,
@@ -435,7 +574,7 @@ bool PhysicsScript::frame(entt::registry& rg, PhysicsWorld& world, PhysicsAction
 	// 类型化实参：`(action_throw, action_push, action_reset, frame, dt)`。
 	// `bool` / `int64_t` / `double` 是 CallArg 的白名单类型（`int` 会 int64/double 两义，
 	// 编译期就失败——这是刻意的摩擦）。
-	const auto result = impl->state.call(impl->onFrame, actions.throwBall, actions.pushTower,
+	const auto result = impl->state->call(impl->onFrame, actions.throwBall, actions.pushTower,
 		actions.reset, impl->frameIndex, 1.0 / 60.0);
 	if (!result.outcome.ok) {
 		error = result.outcome.message;

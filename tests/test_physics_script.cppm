@@ -203,3 +203,71 @@ TEST_CASE("physics_script：FFI 契约清单是注册表现量（名字 / arity 
 	CHECK(hasErr);
 	CHECK(hasVec3);
 }
+
+TEST_CASE("physics_script：热重载先拆旧脚本的实体/刚体再跑新 on_start（槽回卷 + 失败保留旧脚本）") {
+	// 阳性锚点：脚本能真的 spawn（模板 valid + 对象槽 ctx 就位）；否则本用例测不到
+	// 「拆旧」——实体数永远是 0，会把「没接上」读成「重载干净」。
+	entt::registry rg;
+	rg.ctx().emplace<Camera>();
+	PhysicsMeshTemplates templates;
+	templates.box.valid = true;
+	templates.sphere.valid = true;
+	rg.ctx().emplace<PhysicsMeshTemplates>(templates);
+	rg.ctx().emplace<NextObjectSlot>();
+	// 非脚本实体先占一个槽：回卷只准回卷脚本自己的尾段，不许碰它。
+	const entt::entity placeholder = rg.create();
+	rg.emplace<MeshRef>(placeholder).objectSlot = rg.ctx().get<NextObjectSlot>().next++;
+	PhysicsWorld world{16};
+
+	constexpr std::string_view kFrame =
+		"local function on_frame(action_throw, action_push, action_reset, frame, dt) end\n"
+		"return { on_start = on_start, on_frame = on_frame }\n";
+	TempScript one("reload_one",
+		"local function on_start()\n"
+		"  spawn_box(0.0, 0.5, 0.0, 0.5, 1.0, 0.5)\n"
+		"end\n" + std::string(kFrame));
+	TempScript two("reload_two",
+		"local function on_start()\n"
+		"  spawn_box(0.0, 0.5, 0.0, 0.5, 1.0, 0.5)\n"
+		"  spawn_box(2.0, 0.5, 0.0, 0.5, 1.0, 0.5)\n"
+		"end\n" + std::string(kFrame));
+	TempScript broken("reload_broken",
+		"local function on_start()\n  this is not lua\nend\n" + std::string(kFrame));
+
+	PhysicsScript script;
+	std::string error;
+	REQUIRE(script.load(one.pathStr(), rg, world, error));
+	CHECK(script.path().find("reload_one") != std::string_view::npos);
+	CHECK(rg.view<RigidBody>().size() == 1);
+	CHECK(world.bodyCount() == 1);
+	CHECK(rg.ctx().get<NextObjectSlot>().next == 2); // placeholder 1 + 脚本 1
+
+	// 失败重载：解析错误必须保留旧脚本（实体/刚体数不变、frame 仍能跑）。
+	CHECK_FALSE(script.reload(broken.pathStr(), rg, world, error));
+	CHECK_FALSE(error.empty()); // 文案随 lua_cpp 变化，只判「有错」，机制判据在下面
+	CHECK(rg.view<RigidBody>().size() == 1);
+	CHECK(world.bodyCount() == 1);
+	PhysicsActions none;
+	CHECK(script.frame(rg, world, none, error));
+
+	// 成功重载：旧塔拆掉、新塔两枚，槽从基线（placeholder 之后）重新分配。
+	REQUIRE(script.reload(two.pathStr(), rg, world, error));
+	CHECK(rg.view<RigidBody>().size() == 2);
+	CHECK(world.bodyCount() == 2);
+	CHECK(rg.ctx().get<NextObjectSlot>().next == 3); // 2 + 脚本 2
+	CHECK(rg.valid(placeholder));
+	CHECK(rg.get<MeshRef>(placeholder).objectSlot == 0);
+
+	// 再换回一枚：滚动重载不累积实体/刚体/槽（幂等）。
+	REQUIRE(script.reload(one.pathStr(), rg, world, error));
+	CHECK(rg.view<RigidBody>().size() == 1);
+	CHECK(world.bodyCount() == 1);
+	CHECK(rg.ctx().get<NextObjectSlot>().next == 2);
+
+	// 同一份脚本连重载两次 = 同形状（on_start 幂等；槽不涨）。
+	REQUIRE(script.reload(one.pathStr(), rg, world, error));
+	REQUIRE(script.reload(one.pathStr(), rg, world, error));
+	CHECK(rg.view<RigidBody>().size() == 1);
+	CHECK(world.bodyCount() == 1);
+	CHECK(rg.ctx().get<NextObjectSlot>().next == 2);
+}

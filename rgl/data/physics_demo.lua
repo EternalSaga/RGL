@@ -7,6 +7,12 @@
 --   * `on_frame(action_throw, action_push, action_reset, frame, dt)`：每帧在
 --     `PhysicsWorld::step` **之前**调用。实参是类型化值，**不写全局表**。
 --
+-- ## 热重载（监视源树路径；`qa/configs/proc_physics` 默认开）
+--
+-- 保存本文件 → 下一帧换入新脚本：宿主先拆掉**上次脚本 spawn 的塔/球**，再跑新
+-- `on_start()`。所以顶层只准定义函数 + `return`（顶层 spawn 会在换入时被清掉）；
+-- 需要跨帧记住的句柄一律在 `on_start` 里重新建立。解析失败（语法/入口表）保留旧脚本。
+--
 -- ## 方言与严格全局
 --
 -- lua_cpp 是 **0-based** 方言；embedding 与 CLI 同一档**严格全局**（ADR-0011）：

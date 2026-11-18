@@ -41,8 +41,9 @@ namespace RGL {
 /**
  * 刚体物理脚本（拥有一个 lua_cpp `embed::State`；pimpl 把 Lua 类型挡在接口外）。
  *
- * 生命周期：构造 → `load`（跑 `on_start`）→ 每帧 `frame` → 析构。一个场景一个实例；
- * 脚本内部状态（帧号、塔的句柄表）由 Lua 自己持有，C++ 不镜像。
+ * 生命周期：构造 → `load`（跑 `on_start`）→ 每帧 `frame` →（可选）`reload` → 析构。
+ * 一个场景一个实例；脚本内部状态（帧号、塔的句柄表）由 Lua 自己持有，C++ 不镜像。
+ * 热重载换入新 State 并重跑 `on_start`——脚本顶层必须零副作用（只定义函数 + `return`）。
  */
 export class PhysicsScript {
   public:
@@ -73,6 +74,34 @@ export class PhysicsScript {
 	 */
 	[[nodiscard]] bool load(std::string_view path, entt::registry& rg, PhysicsWorld& world,
 		std::string& error);
+
+	/**
+	 * 热重载：换入一份新脚本，先清掉**上次脚本 spawn 出来的实体/刚体**，再跑新脚本的
+	 * `on_start()`。
+	 *
+	 * 两阶段保证"改错了不清空场景"：新脚本先在一台**独立 State** 里解析并取入口表
+	 * （顶层只允许定义函数 + `return`，所以这一步没有副作用）；解析/入口检查失败 =
+	 * 保留旧脚本继续跑，只有**成功**才拆旧脚本的实体并换入新 State。换入后
+	 * `on_start()` 失败则把本脚本标记为未装载（帧循环里 no-op），下一次保存再试。
+	 *
+	 * 对象矩阵槽：脚本 spawn 的实体都在启动期统一基线上追加（`objectSlotBase`），
+	 * 重载时若这批槽仍是**连续尾段**就整体回卷 `NextObjectSlot`，否则只销毁实体并
+	 * 记一条 warn（槽泄漏可观测，绝不把别人的槽回卷掉）。
+	 *
+	 * 换入后脚本帧号从 0 重新计（`on_frame` 的 `frame` 实参）；靠帧号触发的脚本动作
+	 * 会在重载后重新计到那一帧，不会立刻补发。
+	 *
+	 * @param path 新脚本路径（热重载传**源树**路径；运行期装载读的是 CWD 副本）
+	 * @param rg 场景 registry
+	 * @param world 刚体世界
+	 * @param error 失败消息（解析/入口表/on_start 失败；失败时旧脚本仍在跑）
+	 * @return true = 新脚本已换入并跑完 `on_start`
+	 */
+	[[nodiscard]] bool reload(std::string_view path, entt::registry& rg, PhysicsWorld& world,
+		std::string& error);
+
+	/** @return 最近一次成功装载/重载的脚本路径（空 = 从未装载；热重载据此定位源树文件）。 */
+	[[nodiscard]] std::string_view path() const;
 
 	/**
 	 * 每帧调用 `on_frame(action_throw, action_push, action_reset, frame, dt)`（在

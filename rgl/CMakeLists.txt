@@ -1074,6 +1074,11 @@ target_compile_definitions(rgl PRIVATE ${RGL_GLM_DEFINES})  # 清单唯一来源
 # Phase 10 批 10.3 配置热重载：监视**源树** configs/（D7——build 副本会被 just build
 # 内容比对静默覆盖复原，监听它无意义）；运行期路径不存在 = warn + 关（优雅降级）
 target_compile_definitions(rgl PRIVATE "RGL_SOURCE_CONFIG_DIR=\"${PROJECT_SOURCE_DIR}/configs\"")
+# 物理脚本热重载（2026-11-18）：`scene.lua` 的 physics.script 是 **CWD（build/rgl）相对路径**，
+# 源树镜像 = PROJECT_SOURCE_DIR/rgl/<path>（例：data/physics_demo.lua → rgl/data/physics_demo.lua）。
+# 用 CMAKE_CURRENT_SOURCE_DIR（= 仓库的 rgl/）而不是 PROJECT_SOURCE_DIR：build/rgl 镜像的是 rgl/，
+# 不是仓库根（2026-11-18 实测：用仓库根会去 repo/data 找一个不存在的文件）。
+target_compile_definitions(rgl PRIVATE "RGL_SOURCE_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 # Phase 10 批 10.4 shader 热重载（L1）：fork slangc 重编源树 shaders/ 所需的三件套
 # （D11：flags = SLANG_FLAGS_STR 同源派生串，与构建期 SPV 编译 flag 恒一致；
 #  路径/flags 缺失 = wireShaderHotReload 降级关并日志）

@@ -495,6 +495,21 @@ run-procedural:
         os.chdir(b); \
         sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
 
+# 开**物理演示**窗口（qa/configs/proc_physics）：塔/球/地面 + 脚本 system。
+# 🔴 本目录的 diagnostics.lua 开了 config_reload ⟹ 改 `rgl/data/physics_demo.lua` 下一帧生效
+#    （脚本热重载：先拆上次脚本 spawn 的塔/球，再跑新 on_start；实例见 physics_script::reload）。
+#    改脚本不需要 `just build`（热载读源树），但下次冷启动仍读 build/rgl/data 的副本——
+#    所以长时间改完记得 build 一次。F=投球 / G=推塔 / R=重置（脚本里另有帧号驱动的自动演示）。
+run-physics:
+    just check-run-ready
+    @python -c "import os,sys,subprocess; \
+        b='{{ BUILD }}/rgl'; \
+        cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_physics'); \
+        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
+        os.chdir(b); \
+        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+
 # agent 冒烟 / 截图（一次性配置，**不碰 build/rgl/configs 副本**）：配置铺到
 # build/rgl/.smoke/ 经 RGL_CONFIG_DIR 注入，跑完没有"需要复原"的状态；开头回显
 # 主机 / GPU / DGC 选路 / 二进制与 SPV 新鲜度 / 副本是否脏（三机轮换先认设备）。
