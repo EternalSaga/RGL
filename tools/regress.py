@@ -1106,6 +1106,8 @@ def _disk_snapshot() -> str:
 
     口径：`git status --porcelain -uall`（未跟踪目录展开到文件）逐行取路径——rename/copy
     行（`R `/`C `）取 `-> ` 右侧（磁盘上存在的是新路径）；磁盘不存在（删除）记哨兵。
+    目录（= 子模块 gitlink）记 `<gitlink:HEAD:子仓脏状态摘要>`——父仓库 stash 只搬指针，
+    子仓工作区不归它管；「目录当文件读」会直接 IsADirectoryError（2026-11-18 实测）。
     两遍 stash-pop 之间「形态可漂、内容不许丢」的核对只需要这一个视图。
     """
     entries = []
@@ -1114,7 +1116,21 @@ def _disk_snapshot() -> str:
         if "R" in xy or "C" in xy:
             path = path.split(" -> ", 1)[-1]
         p = ROOT / path
-        digest = "<deleted>" if not p.exists() else hashlib.sha256(p.read_bytes()).hexdigest()
+        if not p.exists():
+            digest = "<deleted>"
+        elif p.is_dir():
+            # 子模块（gitlink）在 `status --porcelain` 里只给一个目录路径；对父仓库而言它的
+            # "内容" = 记录的指针 + 子仓工作区是否脏。直接 read_bytes 会 IsADirectoryError
+            # （2026-11-18 实测：升 lua_cpp 指针后 `just regress ab` 在这里崩在 stash 之前）。
+            try:
+                head = git("-C", path, "rev-parse", "HEAD").strip()
+                inner = git("-C", path, "status", "--porcelain", "-uall")
+                digest = "<gitlink:{}:{}>".format(
+                    head, hashlib.sha256(inner.encode()).hexdigest()[:16])
+            except RegressError:
+                digest = "<dir>"
+        else:
+            digest = hashlib.sha256(p.read_bytes()).hexdigest()
         entries.append(f"{path}\t{digest}")
     return "\n".join(sorted(entries))
 

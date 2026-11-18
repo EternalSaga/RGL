@@ -409,9 +409,9 @@ rtgi-gate-on:
     if [ "$h" = "a7f66306a94ffb6e" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
     else mkdir -p build/rgl/.regress; \
       printf "%s\t%s\texpect=a7f66306a94ffb6e\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
-      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 `imgqa refuse ssim`，账 → 债-196）"; \
+      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
       echo "[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv（旁证要落盘，别只在终端滚过去）"; \
-      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：`just regress ab --start-frame 64`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
+      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：\`just regress ab --start-frame 64\`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
     fi
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
