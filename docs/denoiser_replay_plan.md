@@ -653,6 +653,26 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
 或结束。`slow_history`（S 档）与空间核（cv_kernel）此前已判死。HEAD `f6d804df` 的 `债-200`
 按本批更正。
 
+### 8.15 P5c 输入钳制 + 全像素 anti-firefly（2026-11-19，负；读数 → `p4/p4d/input_clamp/`、`p4/p4d/firefly_all/`）
+
+- **输入钳制**：`restirGiShade` 的 `weightSum`（公开语义的能量增长倍数，唯一落点）。**I30（公开上沿）
+  从未开火**：36/36 附件逐位同；本场景 `|incidence·weightSum|` p50=1.002 / p99=1.818 /
+  p99.9=3.684 / max=9.32，放大≈1，离 30 一个数量级。I20（下沿）开火，交付只 **−0.3…−2.0%**、
+  亮度 −0.4…−0.8%，判据 10% 差一个数量级。`hitT` 的 lobe 概率过滤/in-lobe 回退/disocclusion
+  忽略本链不存在，只有米制 `hitDist` 当 pack 导引；最小改动清单未做（按“接线太深就停”）。
+- **全像素 anti-firefly**：AF0/AF1 同构建只差一常量，前两档逐位同；交付干石 **+1.4%**、植被
+  +0.1%、墙/木 0。**湿带 +9.2% 作废**：分支早退把 P4a 的湿面 5×5 截尾均值一起旁路了，那格是
+  “关掉原有滤波”，不是新门。闭式否证 AF2：diffuse 5×5 median ratio p50=1.00/p99=1.07/
+  max 1.9–2.4、`ratio≥3`=0；spec `ratio≥3` 0.06–0.40%、过“背景可信”只剩 11.3/23.1% ⟹ 门
+  真能动的面积 **≤0.09%**，动 0.09% 压不动 32×32 块 std。⟹ **交付颗粒是满场噪声地板，不是
+  孤立尖峰；firefly/outlier 这一族按定义无效。**
+- 判据 0/4；连同前四批 = **五条独立干预在交付面全平**。剩余 = 半分辨率去噪尾自身的输出方差
+  （`slow_history`、`cv_kernel` 各判过一次），或收口/外部 NRD。
+- **灰蒙不是本批**：C0/I20/AF1/I+AF 四档同视图同帧 p1/p50/p99/Mich/低频/被摊平全同
+  （`tab_43/44`）；窗口模式 HDR surface（`R16G16B16A16_SFLOAT+eExtendedSrgbLinearEXT`）与
+  `/shot` 的 SDR surface（`B8G8R8A8_SRGB+eSrgbNonlinear`）分叉、HDR 侧无输出变换 → 债-201。
+  `configs/diagnostics.lua no_hdr=false → true` 可强制 SDR。
+
 ## 9. 当前状态（2026-11-18，压缩上下文入口）
 
 ### 9.1 提交链（自世界单位起）

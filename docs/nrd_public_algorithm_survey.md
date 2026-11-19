@@ -186,6 +186,15 @@ diffuse 干石（redbox 交付面主路是 diffuse，corr +0.633）与 spec 植�
   RESTIR hitT）或全像素 anti-firefly（P4b 只湿面），或结束。`
 - 详细读数 → `p4/p4d/fullres_kernel/读数摘要_全分辨率核.md`。
 
+### 6.7 1+2 结果（2026-11-19，负）
+
+- 输入钳制：I30 从未开火（本场景放大≈1，max |inc·ws|=9.32）；I20 交付 −0.3…−2.0%。
+- 全像素 anti-firefly：AF0/AF1 干石 +1.4 / 植被 +0.1 / 墙木 0；湿带 +9.2 作废（旁路 P4a）。
+  闭式：diffuse ratio≥3=0、spec 过背景可信 ≤0.09% ⟹ **交付颗粒是满场噪声地板，不是孤立尖峰；
+  firefly/outlier 族按定义无效。**
+- 五条独立干预交付面全平；灰蒙不是本批（四档同电平），窗口 HDR surface 与 /shot SDR 分叉
+  → 债-201。下一刀只剩半分辨率尾自身或外部 NRD/停。
+
 ## 7. 参考
 
 - `https://github.com/NVIDIA-RTX/NRD` README（v4.18.0）与 `LICENSE.txt`（NVIDIA RTX SDKs

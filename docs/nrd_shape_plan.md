@@ -5144,3 +5144,11 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
   不产生交付颗粒，插值是唯一轻微压制；σ 不是旋钮。
 - 修正 6.1.0.29 / 债-200：颗粒在**半分辨率图**里；下一刀只剩输入侧钳制（能量 20–30×、
   min prob、RESTIR hitT）或全像素 anti-firefly，或结束。
+
+### 6.1.0.31 P5c：输入钳制 + 全像素 anti-firefly（2026-11-19，负；读数 → `p4/p4d/input_clamp/`、`p4/p4d/firefly_all/`）
+
+- 输入钳制 `weightSum`：I30 从未开火（本场景放大≈1，max |inc·ws|=9.32）；I20 交付 −0.3…−2.0%。
+- 全像素 anti-firefly：AF0/AF1 干石 +1.4/植被 +0.1/墙木 0；湿带 +9.2 因旁路 P4a 作废；闭式
+  ratio≥3 在 diffuse=0、spec 过背景可信 ≤0.09% ⟹ 交付颗粒是满场噪声地板，firefly 族无效。
+- 五条独立干预交付面全平；灰蒙=C0 四档同电平，窗口 HDR surface 与 /shot SDR 分叉 → 债-201；
+  下一刀只剩半分辨率尾自身或外部 NRD/停。
