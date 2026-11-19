@@ -423,7 +423,7 @@ return {
         --   属正确性项而非去噪档。`sky_nee` 此后只管 `restir = false` 那条 legacy pass。
         -- 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂四枚锚逐位不变。
         -- 全文 → runtime_config.cppm `rtgiRestir` 声明处；单位契约与闭式解推导 → shaders/restir_gi.slang。
-        restir = false,
+        restir = true,
         -- ReSTIR **初始候选数 K**（默认 4，合法域 1..8；只在 `restir = true` 时有意义）。
         -- 为什么做成配置：第 2 段（temporal）的公平对照是「K=8 无复用 vs K=4 有复用」，
         -- 钉死在 shader 里的基线跑不了第二次，就不成其为对照。
@@ -493,7 +493,7 @@ return {
         --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
         -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
-        nrd_shape = false,
+        nrd_shape = true,
         -- ── 降噪尾的 4 枚**可调常数**（2026-11-17；语义全文 → runtime_config.cppm
         --    `RtgiDenoiseTuning` 声明处，本文件只写"键 / 今天哪一档 / 怎么扫"）──
         -- 为什么要有这一块：进入"按材质 × 距离调参"阶段后，瓶颈是**一次实验的成本**，不是想不出
@@ -604,7 +604,7 @@ return {
             --   远处那颗 103 的湿面高光在第 1 档被压到 52，第 2 档的距离门把它放过了 —— 若用户觉得
             --   远处仍刺眼，下一步是**全距离的火点抑制（中值/截尾）**，不是把空间滤波铺回远处。
             --   出厂保持 false：先让用户开一档目检，眼睛说值再谈默认。
-            wet_spec_filter = false,
+            wet_spec_filter = true,
             -- 抽头步长（**半分辨率像素**；5×5 最外抽头 = 跨 `4·step` 个全分辨率像素）。
             -- 与 à-trous 的逐轮 step（1/2/4）无关，本 pass 只有一轮。合法域 ≥ 1 的整数。
             -- 第 1 档 8 实测 mid/far dcr −43–48%（远处覆盖的世界尺度太大）⟹ 第 2 档收回 **4**。
@@ -624,7 +624,7 @@ return {
         -- 🔴 **门关档逐位不变**是硬判据（`just regress ab --set restir=true --set nrd_shape=true`
         --   → `93be0118…`）；门开档是**真实画质改动**（W 机位交付图 −0.72% vs N0，2026-11-18），
         --   它的全部读数必须从零采。设计/读数 → `docs/denoiser_replay_plan.md` §4。
-        nrd_split_tail = false,
+        nrd_split_tail = true,
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写

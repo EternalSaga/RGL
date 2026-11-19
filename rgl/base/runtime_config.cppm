@@ -1247,7 +1247,7 @@ export struct RuntimeConfig {
 	 *
 	 * 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂锚**结构性**逐位不变（不是"落了但旁路"）。
 	 */
-	bool rtgiRestir = false;
+	bool rtgiRestir = true;
 
 	/**
 	 * ReSTIR 初始候选数 K（configs/runtime.lua `rtgi.restir_candidates`，默认 **4**，合法域 1..8）。
@@ -1438,7 +1438,7 @@ export struct RuntimeConfig {
 	 * `nrdTail = rtgiRestir && rtgiNrdShape` 折一次，三处消费同一个局部量）⟹ 出厂四枚截图锚
 	 * **结构性**逐位不变（不是"落了但旁路"，理由逐字同 `rtgiRestir` 那条末尾）。
 	 */
-	bool rtgiNrdShape = false;
+	bool rtgiNrdShape = true;
 
 	/**
 	 * 降噪尾的 4 枚可调常数（configs/runtime.lua `rtgi.denoise` 块，2026-11-17）。
@@ -1486,7 +1486,7 @@ export struct RuntimeConfig {
 	 *   `g_out3` 写点。两路 demod 的接线与 unpack 重建在第 2 步，所以**本刀门开档画面与门关
 	 *   逐位相同**（多一张无人读的附件）。这条不是遗漏，是这一刀的验收项。
 	 */
-	bool rtgiNrdSplitTail = false;
+	bool rtgiNrdSplitTail = true;
 
 	/**
 	 * P4a 能力组门（configs/runtime.lua `rtgi.denoise.wet_spec_filter`，默认 **false** = 关）。
@@ -1510,7 +1510,7 @@ export struct RuntimeConfig {
 	 *   "换资产要重测"与预飞行的分布读数）。本门只回答"这条能力组挂不挂"。
 	 * 设计 → `docs/denoiser_replay_plan.md` §5.5；预飞行读数 → 同文 §8.8。
 	 */
-	bool rtgiDenoiseWetSpecFilter = false;
+	bool rtgiDenoiseWetSpecFilter = true;
 
 	/**
 	 * 湿面后置滤波的**抽头步长**（configs/runtime.lua `rtgi.denoise.wet_spec_step`，默认 **4**；
