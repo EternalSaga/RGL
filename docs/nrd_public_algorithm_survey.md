@@ -16,6 +16,17 @@
   函数分解、默认值、连一个 bug 都接过来）。本文件因此把**许可证本体**放在最前，版本/commit
   钉在这里，不写进 skill 或 AGENTS。
 
+## 0.1 公开论文的边界（2026-11-19）
+
+- 公开论文/技术报告覆盖的是**算法**：SVGF（Schied et al., HPG 2017）、A-SVGF / Gradient
+  Estimation（Schied et al., 2018）、à-trous/bilateral、recurrent blur、variance/firefly、
+  SH/SG、ReSTIR 的集成；NRD 的 GTC 演讲/README 给**部分**工程描述。
+- **完整的 NRD 结构**（pass 顺序、pre-pass 必须非 0、anti-firefly 默认全像素、history fix/
+  anti-lag、SH resolve、settings 分层）**没有一篇公开论文完整写**；它在 **SDK 源码 + README**
+  （source-available，NVIDIA RTX SDKs License，非开源）里。
+- ⟹ **结构 = 表达**，不是可抄的算法；clean-room 只能按 README 的**行为**重写。本文 §6 的
+  pre-pass 即按行为自研，不复刻 SDK 的 pass 分解/函数/常量。
+
 ## 1. NRD 是什么 / 组件
 
 - API-agnostic、spatio-temporal、面向 1 path/pixel 的实时去噪库；用逐像素 G-buffer guides
