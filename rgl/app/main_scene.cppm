@@ -30,6 +30,8 @@ import gltf_loader;
 // main.cppm::modelDedupKeyOf + procedural_presets 提供（定义在姊妹分区 main:assets）
 import model_importer;
 import texture_pool;
+import physics_types;      // PhysicsShape / PhysicsMotion（entities[].physics → RigidBody）
+import procedural_presets;  // physicsShapeOfPreset（proc_* 的碰撞形状与渲染几何同源）
 import scene_config;
 import scene_context;
 import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）
@@ -87,6 +89,191 @@ void wireFsrJitter(entt::registry& registry, Swapchain& swapchain, bool fsrUsabl
 			swapchain.getExtent().width);
 }
 
+/** 按实体类型推断碰撞形状（cube 单位盒 / proc_* 预设数据档；其他类型 = nullopt）。 */
+std::optional<PhysicsShape> inferPhysicsShape(const SceneEntityDesc& ent) {
+	if (ent.type == "cube") {
+		PhysicsShape cube;
+		cube.kind = PhysicsShapeKind::box;
+		cube.halfExtents = glm::vec3(0.5f * ent.scale); // 内建 cube 几何在原点 ±0.5
+		return cube;
+	}
+	return physicsShapeOfPreset(ent.type, ent.scale);
+}
+
+/** 解析盒形状：显式 half_extents 优先，否则继承推断值；都没有 = 抛。 */
+PhysicsShape boxPhysicsShape(const SceneEntityDesc& ent, const PhysicsEntityDesc& phys,
+	const std::optional<PhysicsShape>& inferred) {
+	PhysicsShape shape;
+	shape.kind = PhysicsShapeKind::box;
+	if (phys.halfExtents.x > 0.0f) {
+		shape.halfExtents = phys.halfExtents;
+	} else if (inferred && inferred->kind == PhysicsShapeKind::box) {
+		shape.halfExtents = inferred->halfExtents;
+	} else {
+		throw std::runtime_error(fmt::format(
+			"scene: entity type '{}' physics box needs half_extents (no preset box geometry)",
+			ent.type));
+	}
+	return shape;
+}
+
+/** 解析球形状：显式 radius 优先，否则继承推断值；都没有 = 抛。 */
+PhysicsShape spherePhysicsShape(const SceneEntityDesc& ent, const PhysicsEntityDesc& phys,
+	const std::optional<PhysicsShape>& inferred) {
+	PhysicsShape shape;
+	shape.kind = PhysicsShapeKind::sphere;
+	if (phys.radius > 0.0f) {
+		shape.radius = phys.radius;
+	} else if (inferred && inferred->kind == PhysicsShapeKind::sphere) {
+		shape.radius = inferred->radius;
+	} else {
+		throw std::runtime_error(fmt::format(
+			"scene: entity type '{}' physics sphere needs radius (no preset sphere geometry)",
+			ent.type));
+	}
+	return shape;
+}
+
+/**
+ * 把一条 `entities[].physics` 解析成碰撞形状（注册期一次；渲染几何与碰撞体同源）。
+ *
+ * 优先级：显式 `shape` → 显式几何（half_extents / radius）→ 类型推断（proc_* 数据档 /
+ * cube 单位盒）。任何"既没有显式几何、也推断不出"的组合都**抛**（启动期点名实体类型），
+ * 不猜一个和渲染几何对不上的碰撞体——那会让画面有箱子、物理里是个更小/更大的箱子，
+ * 而两者都不报错（本项目最忌的形态）。
+ * @param ent 场景 entity 声明（`physics` 必非空；调用方保证）
+ * @return 局部空间碰撞形状（scale 已折入半轴/半径）
+ * @throw std::runtime_error 类型不支持 auto 且未给显式几何
+ */
+PhysicsShape resolvePhysicsShape(const SceneEntityDesc& ent) {
+	const PhysicsEntityDesc& phys = *ent.physics;
+	const std::optional<PhysicsShape> inferred = inferPhysicsShape(ent);
+	if (phys.shape && *phys.shape == PhysicsShapeKind::box)
+		return boxPhysicsShape(ent, phys, inferred);
+	if (phys.shape && *phys.shape == PhysicsShapeKind::sphere)
+		return spherePhysicsShape(ent, phys, inferred);
+	if (phys.halfExtents.x > 0.0f)
+		return boxPhysicsShape(ent, phys, inferred);
+	if (phys.radius > 0.0f)
+		return spherePhysicsShape(ent, phys, inferred);
+	if (inferred)
+		return *inferred;
+	throw std::runtime_error(fmt::format(
+		"scene: entity type '{}' has physics but no inferable shape; set physics.shape "
+		"and half_extents/radius", ent.type));
+}
+
+/**
+ * 给一枚 primitive entity 挂刚体（注册期；`body` 句柄留 0 由 `registerPhysicsBodies` 填）。
+ * @param rg 场景 registry
+ * @param target 承载 Transform + MeshRef + CullSphere 的 primitive entity
+ * @param ent 场景 entity 声明（`physics` 必非空）
+ */
+void attachRigidBody(entt::registry& rg, entt::entity target, const SceneEntityDesc& ent) {
+	if (!ent.physics)
+		return;
+	auto& rb = rg.emplace<RigidBody>(target);
+	rb.shape = resolvePhysicsShape(ent);
+	rb.motion = ent.physics->motion;
+	rb.mass = ent.physics->mass;
+	rb.friction = ent.physics->friction;
+	rb.restitution = ent.physics->restitution;
+	rb.initialAbsolute = rg.get<Transform>(target).absolute;
+}
+
+/**
+ * 模型/preset entity → 它唯一的 primitive child（第一版物理/脚本模板只支持单 primitive）。
+ *
+ * 为什么先找 child 而不是挂在场景根：现行 ECS 无层级求值，根 Transform 不会传给子节点
+ * （见 scene_context::RigidBody 说明）。多 primitive 模型要物理时另开一刀，**不在这里
+ * 静默只动第一个 child**——那会让另外几个 primitive 留在原地，看起来像"模型裂开"。
+ * @param rg 场景 registry
+ * @param root `registerScene` 返回的场景根
+ * @param ent 场景 entity 声明（错误消息用）
+ * @return 唯一 primitive entity
+ * @throw std::runtime_error primitive 数 != 1
+ */
+entt::entity findSinglePrimitive(entt::registry& rg, entt::entity root,
+	const SceneEntityDesc& ent) {
+	entt::entity only = entt::null;
+	uint32_t count = 0;
+	rg.view<Relationship, Transform, MeshRef, CullSphere>().each(
+		[&](entt::entity e, const Relationship& rel, const Transform&, const MeshRef&,
+			const CullSphere&) {
+			if (rel.parent != root)
+				return;
+			only = e;
+			++count;
+		});
+	if (count != 1)
+		throw std::runtime_error(fmt::format(
+			"scene: entity type '{}' has {} primitives ({}); physics / script templates "
+			"need single-primitive models", ent.type, count, ent.file));
+	return only;
+}
+
+/** 记录 proc_box / proc_sphere 的渲染资产模板（供 physics_script 用 FFI spawn 实体）。 */
+void capturePhysicsTemplate(entt::registry& rg, entt::entity primitive, std::string_view type) {
+	PhysicsMeshTemplates* templates = rg.ctx().find<PhysicsMeshTemplates>();
+	if (!templates)
+		templates = &rg.ctx().emplace<PhysicsMeshTemplates>();
+	PhysicsMeshTemplate tmpl;
+	tmpl.meshAsset = rg.get<MeshRef>(primitive).asset;
+	tmpl.materialAsset = rg.get<MaterialRef>(primitive).material;
+	const auto& cull = rg.get<CullSphere>(primitive);
+	tmpl.cullCenter = cull.center;
+	tmpl.cullRadius = cull.radius;
+	tmpl.valid = true;
+	if (type == "proc_box")
+		templates->box = tmpl;
+	else if (type == "proc_sphere")
+		templates->sphere = tmpl;
+}
+
+/** 模型 / 合成 preset entity 注册（含 physics 挂载与脚本模板捕获；非 model/preset = 跳过）。 */
+void registerModelEntities(entt::registry& registry, const UploadedAssets& assets,
+	const SceneConfig& scene, Resources& resources, AssetTable& table) {
+	for (const auto& ent : scene.entities) {
+		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
+		if (ent.type != "model" && !synthKey)
+			continue;
+		auto& um = assets.models[assets.modelOf.at(synthKey ? *synthKey : ent.file)];
+		// unitScale = 该模型 sidecar 的资产单位修正（债-161 批 B；无 sidecar = 1.0f = 逐位不变，
+		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
+		const entt::entity root = registerScene(registry, *um.model,
+			std::span<const uint32_t>(um.assetIds),
+			std::span<const uint32_t>(um.textureIds.base), resources, table,
+			rootTransformOf(ent, um.unitScale()));
+		const bool templateType = ent.type == "proc_box" || ent.type == "proc_sphere";
+		if (!ent.physics && !templateType)
+			continue; // 旧场景（bistro 等）连 child 都不找，逐位不变
+		const entt::entity only = findSinglePrimitive(registry, root, ent);
+		attachRigidBody(registry, only, ent); // 缺省 physics = 首行早退
+		if (templateType)
+			capturePhysicsTemplate(registry, only, ent.type);
+	}
+}
+
+/** 内建 cube entity 注册（含 physics 挂载；非 cube = 跳过）。 */
+void registerCubeEntities(entt::registry& registry, const UploadedAssets& assets,
+	const SceneConfig& scene, AssetTable& table, ShaderRegistry& pipelines) {
+	for (const auto& ent : scene.entities) {
+		if (ent.type != "cube")
+			continue;
+		const uint32_t cubeMat = table.addMaterial(
+			MaterialAsset{glm::vec4{1.0f}, kInvalidTextureId, false});
+		const entt::entity cubeEntity = registerBuiltinCube(registry, *assets.cubeAsset, cubeMat,
+			rootTransformOf(ent));
+		attachRigidBody(registry, cubeEntity, ent); // 缺省 physics = 首行早退
+		const uint32_t cubeEntry = pipelines.addCubeEntry(*assets.cubeAsset);
+		pipelines.bindPipelineToAsset("cube", *assets.cubeAsset);
+		if (auto logger = RLLogger::getInstance())
+			logger->info("cube entity: 资产 {} / 材质 {} / 管线下标 {}",
+				*assets.cubeAsset, cubeMat, table.get(*assets.cubeAsset).pipelineIndex);
+		(void)cubeEntry;
+	}
+}
+
 }  // namespace
 
 /** C2/C2b：模型/cube/灯 entity 注册 + 实例矩阵槽容量契约。 */
@@ -106,17 +293,7 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 	// RTGI 批 2：全部 proc_* 预设同理（清单 = procedural_presets.cppm）。键**必须**与 main:assets
 	// 的上传循环算出同一个值，故两边都调 modelDedupKeyOf（各写一份 type == 链 = 两份真相，
 	// 漏改一处即 modelOf.at() 抛）
-	for (const auto& ent : scene.entities) {
-		const std::optional<std::string> synthKey = modelDedupKeyOf(ent);
-		if (ent.type != "model" && !synthKey)
-			continue;
-		auto& um = assets.models[assets.modelOf.at(synthKey ? *synthKey : ent.file)];
-		// unitScale = 该模型 sidecar 的资产单位修正（债-161 批 B；无 sidecar = 1.0f = 逐位不变，
-		// 恒等由 applyUnitScale 的早退保证，见 scene_config::rootTransformOf 头注释）
-		registerScene(registry, *um.model, std::span<const uint32_t>(um.assetIds),
-			std::span<const uint32_t>(um.textureIds.base), resources, table,
-			rootTransformOf(ent, um.unitScale()));
-	}
+	registerModelEntities(registry, assets, scene, resources, table);
 	// scene data 容量契约（Phase 5 批次 2，Phase 6 instancing 改**实例矩阵槽**计数
 	//——资产共享后 meshSize < 槽数才是常态）：对象矩阵表按实例槽索引，超容量 =
 	// 矩阵表越界写（staging 上传处有防御报错，此处启动期先拦截）
@@ -133,19 +310,7 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 	// 注册 entity（画不画 = 实体有无）+ 管线条目（按资产 slot 烘焙，cube 无纹理/无 scene
 	// data）+ 下标写回（启动期一次，幂等）。cube 着色 = 每顶点色，MaterialRef 指向默认
 	// 材质（baseColor 不被 cube 管线消费，见 registerBuiltinCube 注释）
-	for (const auto& ent : scene.entities) {
-		if (ent.type != "cube")
-			continue;
-		const uint32_t cubeMat = table.addMaterial(
-			MaterialAsset{glm::vec4{1.0f}, kInvalidTextureId, false});
-		registerBuiltinCube(registry, *assets.cubeAsset, cubeMat, rootTransformOf(ent));
-		const uint32_t cubeEntry = pipelines.addCubeEntry(*assets.cubeAsset);
-		pipelines.bindPipelineToAsset("cube", *assets.cubeAsset);
-		if (auto logger = RLLogger::getInstance())
-			logger->info("cube entity: 资产 {} / 材质 {} / 管线下标 {}",
-				*assets.cubeAsset, cubeMat, table.get(*assets.cubeAsset).pipelineIndex);
-		(void)cubeEntry;
-	}
+	registerCubeEntities(registry, assets, scene, table, pipelines);
 
 	// C2b：灯 entity 注册（Phase 7 灯 entity 化，ECS 规范 3：画不画 = 实体有无）。
 	// 数据源 = scene.lights（scene_config 保证非空：lights 段缺 → 回落 [light]）。

@@ -33,6 +33,8 @@ import camera;  // Camera ctx 类型（hot_reload 调参字段套用，10.3）
 import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
 import picking;  // PickingService（wirePicking 桥接，10.5）
+import physics;  // PhysicsWorld（物理脚本热重载要拿世界）
+import physics_script;  // PhysicsScript::reload / path（场景加载了脚本才登记监视链）
 import ecs;  // ConfigReloadHook / PickingHook ctx（帧边界挂点类型，10.3）
 import diagnostics;
 import shutdown_ledger;  // ShutdownLedger（registerDiagnosticReporters 形参，债-140 第四击 ③）
@@ -104,6 +106,46 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 		// 稳态口径单独一行：量的人多半只 grep 生效值那行，过渡帧这条会在读图时被漏掉。
 		logger->info("hot_reload: 改值后前 1–2 帧历史长度在自校正，扫参读数从第 3 帧起算"
 			"（帽子递推 = min(len+1, cap)，不重置历史、不触发换代）");
+}
+
+/**
+ * 物理脚本热重载接线（`wireHotReload` 的一格）：只登记监视链，重载语义全在
+ * `PhysicsScript::reload`（两阶段 + 槽回卷）。
+ *
+ * 监视**源树**脚本（`RGL_SOURCE_ROOT/<scene.physicsScript>`）；运行期首次装载仍读
+ * CWD 副本，热载换入源树最新版。场景没有脚本 / 源文件不存在 = 零登记（零开销）。
+ */
+void wirePhysicsScriptHotReload(HotReloader& reloader, entt::registry& registry) {
+#ifdef RGL_SOURCE_ROOT
+	auto* script = registry.ctx().find<PhysicsScript>();
+	if (script == nullptr || script->path().empty())
+		return;
+	const std::filesystem::path source =
+		std::filesystem::path{RGL_SOURCE_ROOT} / script->path();
+	std::error_code ec;
+	if (!std::filesystem::is_regular_file(source, ec)) {
+		if (auto* log = RLLogger::getInstance())
+			log->warn("hot_reload: 物理脚本源文件不存在，脚本热重载关闭: {}", source.string());
+		return;
+	}
+	reloader.watch(source, [&registry](const std::string& changed) {
+		auto* live = registry.ctx().find<PhysicsScript>();
+		auto* world = registry.ctx().find<PhysicsWorld>();
+		if (live == nullptr || world == nullptr)
+			return;
+		std::string error;
+		if (!live->reload(changed, registry, *world, error)) {
+			if (auto* log = RLLogger::getInstance())
+				log->warn("hot_reload: 物理脚本重载失败（保留旧脚本）: {}", error);
+			return;
+		}
+		if (auto* log = RLLogger::getInstance())
+			log->info("hot_reload: 物理脚本已换入 {}（on_start 已重跑）", changed);
+	});
+#else
+	(void)reloader;
+	(void)registry;
+#endif
 }
 
 /**
@@ -202,11 +244,15 @@ void wireHotReload(entt::registry& registry) {
 		applyRtgiDenoiseHotReload(registry, path);
 	});
 
+	// 物理脚本：改一版看一版，不重启（2026-11-18）。语义 → PhysicsScript::reload。
+	wirePhysicsScriptHotReload(*reloader, registry);
+
 	registry.ctx().emplace<ConfigReloadHook>(ConfigReloadHook{
 		.poll = [r = std::move(reloader)] { r->poll(); }});
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
-			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 五枚）",
+			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 五枚 /"
+			" 物理脚本源文件）",
 			sourceDir.string());
 }
 

@@ -60,8 +60,11 @@ just config              # CMake 配置（默认 clang, Release）；just config
 just build               # 增量编译（需先 config）；just build-release / build-debug = 一键配置+编译
 just reflect             # 重跑反射管线（条数不在这里抄，清单 = `cmake/RglReflection.cmake` 里的 `rgl_reflect_*` 调用；改动 shader 契约/schema/模板后必须，见 skill rgl-shader-contract）
 just checks / doc-check / style-check [--strict]  # 源码检查统一入口（每次 just build 已随 source_checks 跑、只警告）
-just tools-check         # 编 imgqa + 跑 imgqa selftest + 编 meshlet_pack（无引擎无设备；**已并进 just gates**）
+just tools-check         # 编 imgqa + 跑 imgqa selftest + 编 meshlet_pack + `lua-stub-check`
+                       # （无设备；**已并进 just gates**。lua-stub-check = 重新生成脚本 Lua stub 并逐字节比对）
 just build-tools         # tools-check + 一遍非严格 checks（改完 tools/ 想立刻知道编不编得过）
+just lua-stub            # 重新生成 `tools/lua/physics_demo_api.lua`（apigen：语义取运行时契约清单、
+                       # 参数名取 C++ AST）；改 FFI 注册点或 `tools/physics_script_api.hpp` 后必跑
 just run                 # 运行
 just smoke / just shot   # agent 一次性 headless 冒烟 / 截图（配置走 RGL_CONFIG_DIR，**不碰 configs 副本**）
 just regress ab|floor|burst|selftest  # 截图回归：判定 = SSIM ≥ 标定档（2026-11-17 换的算子，

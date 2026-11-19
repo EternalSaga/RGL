@@ -275,11 +275,34 @@ tools-check:
     @cmake --build {{ BUILD }} --target imgqa
     @{{ BUILD }}/tools/imgqa/imgqa selftest
     @cmake --build {{ BUILD }} --target meshlet_pack
+    @just lua-stub-check
 
 # 工具层全套 = 上面的自检 + 一遍非严格 checks（改完 tools/ 用这条；收尾验收用 just gates）
 build-tools:
     just tools-check
     just checks
+
+# ── Lua 骨架生成（lua_cpp `third_party/lua_cpp/tools/ffi/apigen.py`）──────────────────────────────
+# 两个来源、职责不重叠（lua_cpp 的 apigen 设计）：
+#   * 语义（脚本名/arity/返回值/可失败/所有权/has_context）= **运行时契约清单**
+#     （`build/tools/ffi_contract_dump --dump-contract`；注册表是唯一真相源）；
+#   * 参数名 = C++ AST（`tools/physics_script_api.hpp`；函数指针类型里没有名字）。
+# 生成物 `tools/lua/physics_demo_api.lua` 是 `---@meta` stub（编辑器补全 / 人读；
+# 引擎不加载它）。`sig_dump` 由 lua_cpp 子目录在 libclang 可见时构建；拷到
+# `build/` 是让生成物 banner 里的路径保持机器无关（apigen 原样打印 --producer）。
+#   just lua-stub         重新生成（改了 FFI 注册点或 api 头之后）
+#   just lua-stub-check   重新生成并逐字节比对（进 tools-check = 进 gates）
+lua-stub:
+    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out tools/lua/physics_demo_api.lua
+
+lua-stub-check:
+    @cmake --build {{ BUILD }} --target ffi_contract_dump sig_dump --parallel {{ NPROC }}
+    @cp {{ BUILD }}/third_party/lua_cpp/sig_dump {{ BUILD }}/sig_dump
+    @LUACPP_BUILD={{ BUILD }} python3 third_party/lua_cpp/tools/ffi/apigen.py stub --header tools/physics_script_api.hpp --stub tools/lua/physics_demo_api.lua --producer tools/ffi_contract_dump --out {{ BUILD }}/physics_demo_api.gen.lua
+    @diff -u tools/lua/physics_demo_api.lua {{ BUILD }}/physics_demo_api.gen.lua || { echo "🔴 Lua stub 与运行时契约/AST 不一致（跑 just lua-stub 重新生成）"; exit 1; }
+    @echo "[lua-stub] 生成物与运行时契约清单 + C++ AST 一致"
 
 # 变异工装（Boost.DLL 插件路径，2026-11-15 从 mut_boost_spike 搬进仓库）：改一处 C++ →
 # 只重编插件那一个 TU → 秒级出「哪条断言为哪个变异变红」。为什么这条回路成立、它快在哪
@@ -386,9 +409,9 @@ rtgi-gate-on:
     if [ "$h" = "a7f66306a94ffb6e" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
     else mkdir -p build/rgl/.regress; \
       printf "%s\t%s\texpect=a7f66306a94ffb6e\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
-      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 `imgqa refuse ssim`，账 → 债-196）"; \
+      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
       echo "[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv（旁证要落盘，别只在终端滚过去）"; \
-      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：`just regress ab --start-frame 64`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
+      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：\`just regress ab --start-frame 64\`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
     fi
     @rm -f build/rgl/rt_gt_cells.bin
     @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
@@ -467,6 +490,21 @@ run-procedural:
     @python -c "import os,sys,subprocess; \
         b='{{ BUILD }}/rgl'; \
         cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_scene'); \
+        exe='rgl.exe' if os.name=='nt' else 'rgl'; \
+        os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
+        os.chdir(b); \
+        sys.exit(subprocess.call([os.path.join('.', exe)], env=dict(os.environ, RGL_CONFIG_DIR=cfg)))"
+
+# 开**物理演示**窗口（qa/configs/proc_physics）：塔/球/地面 + 脚本 system。
+# 🔴 本目录的 diagnostics.lua 开了 config_reload ⟹ 改 `rgl/data/physics_demo.lua` 下一帧生效
+#    （脚本热重载：先拆上次脚本 spawn 的塔/球，再跑新 on_start；实例见 physics_script::reload）。
+#    改脚本不需要 `just build`（热载读源树），但下次冷启动仍读 build/rgl/data 的副本——
+#    所以长时间改完记得 build 一次。F=投球 / G=推塔 / R=重置（脚本里另有帧号驱动的自动演示）。
+run-physics:
+    just check-run-ready
+    @python -c "import os,sys,subprocess; \
+        b='{{ BUILD }}/rgl'; \
+        cfg=os.path.join('{{ WORKSPACE }}', 'qa', 'configs', 'proc_physics'); \
         exe='rgl.exe' if os.name=='nt' else 'rgl'; \
         os.path.isdir(cfg) or (print('Error: config dir not found: %s' % cfg), sys.exit(1)); \
         os.chdir(b); \

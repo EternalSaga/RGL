@@ -984,6 +984,11 @@ int main() {
 			configs.scene, shaderRegistry, assetTable, samplers, rtCache, configs.runtime, sceneData);
 		// C2/C2b：场景实体注册（模型/cube/灯）+ 实例矩阵槽容量契约
 		registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable, shaderRegistry);
+		// 刚体物理（scene.lua 有 entities[].physics 段才建）：世界住 registry ctx，
+		// 生命周期随 registry（无 GPU 资源）。时序三条 → wirePhysicsScene 头注释。
+		// 旧场景（无 physics 段）连 PhysicsWorld 都不 emplace ⟹ 帧循环里的两个 physics
+		// system 首行早退，零行为变化。
+		wirePhysicsScene(registry, configs.scene);
 		// 簇化轴 ★1-a1i + ★1-a1ii-β-1：簇区间表装配 + 原位取代开关落地（**必须在实体注册之后**——
 		// 两步都读 MeshRef，且开关的逐资产对账要读区间表；顺序契约内聚在 helper）。门关 = 两步
 		// 各自首行返回，ctx 不建条目 ⟹ scene data 尾区 @724224 全 0（逐位不变）。

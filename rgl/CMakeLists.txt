@@ -355,6 +355,7 @@ rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_
 # main.cppm（主接口：启动流 helper 声明 + 轻量 struct）+ main_scene.cppm（module
 # main:scene; 场景实体注册 + 后端装配）+ main_assets.cppm（module main:assets; 资产上传与
 # 管线条目烘焙）+ main_gi.cppm（module main:gi; GI 两条臂 + DDGI 的节点体登记与装配）
+# + main_physics.cppm（module main:physics; 刚体世界 + 脚本 system 的启动期装配）
 # + main_wiring.cppm（module main:wiring; 诊断/热重载挂点装配）
 # + main_impl.cppm（module main:impl; 轻函数 + main()）
 # ——2026-09-14 由 main.cpp 转来：CMake FILE_SET 不收**无 module 声明的裸实现文件**
@@ -468,10 +469,14 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_context.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_types.cppm"  # 刚体物理纯值层：位姿/形状/描述 + absolute ↔ PhysicsPose 唯一换算点。零 Jolt、零 entt、零设备 ⟹ rlbase（Jolt 头只进 physics:impl）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics.cppm"        # 刚体物理世界（Jolt pimpl；固定步长 + 句柄表）。零设备，`just test` 可跑
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_impl.cppm"   # 同上（实现分区单元；Jolt 头的唯一 include 面）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_config.cppm"  # 配置层 Lua 的唯一入口：luacpp（third_party/lua_cpp）的宿主侧薄壳 + 自有值树；sol2 已整体退役
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_read.cppm"   # 批 0（相对坐标计划）：配置层公共 Lua 三元表读取，scene_config_impl 与 camera_config_impl 共用那一份
     "${CMAKE_CURRENT_SOURCE_DIR}/base/asset_profile.cppm"  # 债-161 Phase 1：每模型资产 sidecar（models/<name>.rgl.lua）装载器 + 对账/风格/单位纯函数——判据零 VkDevice（Lua 解析 + 查表 + 一次乘法）⟹ rlbase。消费者两面：main:assets 的装载点（解析模型后、上传前）+ scene_config:impl 的 rootTransformOf（applyUnitScale）；它 import gltf_loader 是因为**判据的输入形态就是 loader 产物**（primCount/materialCount/style 三条都吃 GltfModel），写在 main 里就进不了 `just test`（同 resolvePipelineSpecName 当年从 main 抬进 scene_config 的理由）。判据 = tests/test_asset_profile.cppm
@@ -652,6 +657,10 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/builtin_geometry.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/builtin_geometry_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene.cppm"       # ECS ↔ 刚体世界胶水（启动注册 + F/G/R 输入 + 每帧步进/位姿回写）。需 entt/registry + camera，但不需 VkDevice ⟹ rlscene（同 render_list 的「要场景上下文、不要设备」先例）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene_impl.cppm"  # 同上（实现分区单元）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script_impl.cppm" # 同上（实现分区单元；Lua 类型只在本分区，接口侧零 lua.embed）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_mdi.cppm"    # ★M-1b（§19.2 D4）：真 MDI 阴影段采集机械室（partition render_list:mdi）
@@ -742,6 +751,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条 / DDGI 三条 + 启动期 relocation 发射账），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
@@ -860,6 +870,8 @@ find_package(libpng CONFIG REQUIRED)
 find_package(libjpeg-turbo CONFIG REQUIRED)
 find_package(freeimage CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
+# Jolt Physics（刚体物理，纯 CPU；rlbase 的 physics 模块私有链接，头只进实现分区 GMF）
+find_package(Jolt CONFIG REQUIRED)
 # tinygltf 是 header-only 且该 vcpkg port 不导出 CMake target：find_path 取头文件目录。
 # SYSTEM = -isystem——第三方头内警告不进本项目 -Werror 面。
 find_path(TINYGLTF_INCLUDE_DIRS tiny_gltf.h REQUIRED)
@@ -916,6 +928,23 @@ target_link_libraries(rgl_basisu_bridge PUBLIC basisu::basisu_encoder)
 # 第三方头（basisu 自身）与它带进来的 zstd 依赖不该吃本项目的 -Werror 面。
 target_compile_options(rgl_basisu_bridge PRIVATE -w)
 
+# ── rgl_physics_jolt_bridge：Jolt 的 C ABI 隔离层（刚体物理）──────────────
+# 🔴 为什么不直接把 `Jolt::Jolt` 链到 rlbase：Jolt 的 CMake target 往消费者接口挂
+# `-mavx2 / -mfma / -pthread / JPH_USE_*`。这些选项落到 rlbase 的全部模块 TU 上会
+#   ① 与 rlstd 的 PCM 编译配置不一致 → clang `module-file-config-mismatch`（实测）；
+#   ② `-mfma` 改整层浮点收缩行为 → 本仓大量逐位锚点不允许。
+# 所以 Jolt 的 include / 编译选项只活在这一个非模块 TU 里，对外 = `physics_jolt_bridge.h`
+# 的 C ABI（POD + extern "C"），由 physics:impl 消费。先例 = 上面 basisu 桥接。
+add_library(rgl_physics_jolt_bridge STATIC "${CMAKE_CURRENT_SOURCE_DIR}/physics_jolt_bridge.cpp")
+target_include_directories(rgl_physics_jolt_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(rgl_physics_jolt_bridge PROPERTIES
+    CXX_STANDARD 23
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
+target_link_libraries(rgl_physics_jolt_bridge PRIVATE Jolt::Jolt)
+# Jolt 头是第三方；它的警告不进本项目 -Werror 面（与 basisu 同口径）。
+target_compile_options(rgl_physics_jolt_bridge PRIVATE -w)
+
 # ── rlbase：整层无设备依赖（闭包不含 rlvk / VmaRaii / QueueFamilyManager）────
 add_library(rlbase STATIC tinygltf_impl.cpp)
 target_sources(rlbase PUBLIC
@@ -948,6 +977,11 @@ target_link_libraries(rlbase
     PRIVATE
         httplib::httplib
         nlohmann_json::nlohmann_json
+        # 刚体物理（Jolt 5.6；纯 CPU）的 C ABI 隔离层。**不是** Jolt::Jolt：后者的
+        # 接口编译选项会撞模块 PCM / 改浮点收缩（理由 → rgl_physics_jolt_bridge 定义处）。
+        # 静态库的 PRIVATE 依赖会以 LINK_ONLY 传给最终可执行/测试，所以 tests 不需要
+        # 再 find_package 一次。
+        rgl_physics_jolt_bridge
         PNG::PNG
         libjpeg-turbo::jpeg-static
         freeimage::FreeImage
@@ -1048,6 +1082,11 @@ target_compile_definitions(rgl PRIVATE ${RGL_GLM_DEFINES})  # 清单唯一来源
 # Phase 10 批 10.3 配置热重载：监视**源树** configs/（D7——build 副本会被 just build
 # 内容比对静默覆盖复原，监听它无意义）；运行期路径不存在 = warn + 关（优雅降级）
 target_compile_definitions(rgl PRIVATE "RGL_SOURCE_CONFIG_DIR=\"${PROJECT_SOURCE_DIR}/configs\"")
+# 物理脚本热重载（2026-11-18）：`scene.lua` 的 physics.script 是 **CWD（build/rgl）相对路径**，
+# 源树镜像 = PROJECT_SOURCE_DIR/rgl/<path>（例：data/physics_demo.lua → rgl/data/physics_demo.lua）。
+# 用 CMAKE_CURRENT_SOURCE_DIR（= 仓库的 rgl/）而不是 PROJECT_SOURCE_DIR：build/rgl 镜像的是 rgl/，
+# 不是仓库根（2026-11-18 实测：用仓库根会去 repo/data 找一个不存在的文件）。
+target_compile_definitions(rgl PRIVATE "RGL_SOURCE_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 # Phase 10 批 10.4 shader 热重载（L1）：fork slangc 重编源树 shaders/ 所需的三件套
 # （D11：flags = SLANG_FLAGS_STR 同源派生串，与构建期 SPV 编译 flag 恒一致；
 #  路径/flags 缺失 = wireShaderHotReload 降级关并日志）

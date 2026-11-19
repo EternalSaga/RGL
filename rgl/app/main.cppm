@@ -725,6 +725,20 @@ export void registerSceneEntities(entt::registry& registry, const UploadedAssets
 								  ShaderRegistry& pipelines);
 
 /**
+ * 刚体物理装配（启动期一格；`scene.lua` 的 `entities[].physics` 或 `physics.script` 才建）。
+ *
+ * 时序契约三条（理由与失效形态 → `main:physics` 文件头）：
+ * ① `registerSceneEntities` **之后**（`RigidBody` 组件那时才挂上）；
+ * ② `assembleBackEnd` **之前**（脚本 `on_start` spawn 的实体要进 GpuCull 候选表快照）；
+ * ③ 全部刚体创建失败 = 擦掉 `PhysicsWorld`（不留"有 ctx 但没刚体"的空世界）。
+ *
+ * @param registry 场景 registry（写 PhysicsWorld / 球池 / PhysicsActions / PhysicsScript ctx）
+ * @param scene    场景配置（只读 `entities[].physics` 与 `physics.script` 判门）
+ * @note 脚本点名了却装载/执行失败 → 抛 std::runtime_error（启动期 fail-fast，不静默少一座塔）
+ */
+export void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene);
+
+/**
  * 簇化轴 ★1-a1ii-α：4 个簇 buffer 的 descriptor heap 槽号（装配层启动期领号一次，
  * 烘进 meshlet 管线条目的固定 binding 17-20；docs/mdi_plan.md §10.2「全局单例进固定
  * binding」）。字段序 = binding 升序（17/18/19/20）。
