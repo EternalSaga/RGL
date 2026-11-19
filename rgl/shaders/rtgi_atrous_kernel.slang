@@ -42,6 +42,47 @@ static const float kSigmaDepth = 0.001;
 // 法向项的 σ_n（`nd = 1 − max(dot(nQ,nC),0)` 的域上）。
 static const float kSigmaNormal = 0.05;
 
+// Rec.709 亮度系数。**P4b（2026-11-19）从 `rtgi_atrous.comp.slang` 搬进来**（纯搬移、同一个数），
+// 理由与 `rtgiAtrousEdgeWeight` 同一条：现在有两个消费者要在**同一个"亮度"定义**上比数——
+// à-trous 的亮度边缘停止，与湿面后置滤波的**火点判式**（中心 luma ÷ 邻域 luma 中值）。两份系数
+// 一旦不同，"这颗是火点"与"这轮该断边"就在两种亮度下各说各话。
+// ⚠ `rgl/shaders/ddgi_blend_irradiance.comp.slang` 里还有一份同名系数（`kLuma`，DDGI 那条链
+//   自己用）；本层不去"统一全仓"（那是另一刀的射程），只保证**本链**两个消费者同源。
+static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
+
+/// Rec.709 亮度（与量具脚本 `rtgi_tools/rtgi_temporal_arm.py`（build 目录，未入库）的
+/// `luma_bytes` 同一组数——方差、边缘停止、火点判式、验收读数四者必须在同一个亮度定义上）。
+float rtgiLuma(float3 rgb)
+{
+    return dot(rgb, kLumaCoef);
+}
+
+/// 25 个标量里第 `k` 小（k 从 0 起）的**下标**，并列时取下标最小者。
+///
+/// 为什么用「数比我小的个数」而不是排序：① 排序要交换两份数组（luma 与它的 rgb 载荷），
+/// 两份的并列顺序必须一致，而那正是"看起来对、实际会漂"的地方；② 计数法**不改数组**，
+/// 调用方拿到的下标直接对应原始格子（中值要取那一格的 rgb，不能只取值）；
+/// ③ 并列时按"同值者取最小下标"定序 ⟹ 与线程/加载顺序无关，仍是确定的（本 pass 的
+///   逐位可比前提）。O(25²)=625 次比较，纯标量、无动态内存。
+/// ⚠ NaN：所有比较都为 false ⟹ NaN 的 rank = 0 且没有任何格子判成"比它小"，因此
+///   `k > 0` 的选择永远选不到 NaN 格（火点判式与截尾都因此不会把 NaN 当中值/成员）。
+int rtgiKthSmallestIndex(float v[25], int k)
+{
+    for (int i = 0; i < 25; ++i)
+    {
+        int rank = 0;
+        for (int j = 0; j < 25; ++j)
+            if (v[j] < v[i])
+                ++rank;
+        for (int j = 0; j < i; ++j)
+            if (v[j] == v[i])
+                ++rank;
+        if (rank == k)
+            return i;
+    }
+    return 0;  // 不可达：25 个格子的 rank 恰好覆盖 0..24
+}
+
 /// 一项邻居的**深度 + 法向**边缘停止权重（乘性组合，未含亮度项）。
 ///
 /// @param depthC   中心格深度（相对深度，`worldFromDepth` 那一套口径）

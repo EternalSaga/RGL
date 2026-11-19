@@ -41,7 +41,12 @@ namespace RGL {
 
 /**
  * `rtgi_wet_spec_filter` 的节点体：读 `rtgi_diffuse_spec`（spec 三轮 à-trous 的输出）+
- * `rtgi_wet_weight`（pack 写的 `.x`），写 `rtgi_diffuse_spec_wet`（= 开档时 unpack 的 specular 输入）。
+ * `rtgi_wet_weight`（pack 写的 `.x` = 近/中景空间滤波强度、`.y` = 全距离火点强度），写
+ * `rtgi_diffuse_spec_wet`（= 开档时 unpack 的 specular 输入）。
+ *
+ * P4b（2026-11-19）：本类只多**一格 push**（`firefly`）。图形态（附件/pass/绑定）与 P4a 逐字
+ * 相同 ⟹ 图侧的装饰器、`test_render_graph` 的计数、`test_compute_bindings` 的 13 键**都不动**；
+ * 改的只有 shader 里那两条分支。这是刻意的最小面：火点抑制的消融读数要求"只差一个 bit"。
  *
  * 三张图**同规格**（signal 档 rgba16f + 半分辨率 + storage/采样双 view），全部走
  * `ensureRtgiAtrousSlot`（与 pack 那几张、à-trous 那三张同一个薄壳）——新开一条 ensure =
@@ -65,12 +70,17 @@ public:
 	 * @param step         抽头步长（配置 `rtgi.denoise.wet_spec_step`，出厂 4）。
 	 *                     🔴 **构造期定一次**、逐帧原样进 push：它与 `wet_spec_filter` 同族
 	 *                     （都是结构档，不热载）。热套它会出现"能力组关着而日志回声一个没人读的数"。
+	 * @param firefly      火点抑制门位（配置 `rtgi.denoise.wet_spec_firefly`，出厂 false = 关）。
+	 *                     🔴 与 `step` 同族（结构档、构造期定一次、逐帧原样进 push），但它**不改图
+	 *                     形态**：附件与 pass 一条都不多，只改 shader 读不读 `rtgi_wet_weight.y`。
+	 *                     蕴含 `wet_spec_filter`（拒启动判点 = `main_graph.cppm::
+	 *                     requireWetSpecFilterRelations`），所以这里收到 true 时本类必然已在图里。
 	 * @param enabled      门位（= 图事实：装饰器按合取插了这条 pass）。false = 首行早退，零分配
 	 * @throw std::runtime_error 任一张图 ensure 失败、或 `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiWetSpecFilter(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t step,
-		bool enabled);
+		bool firefly, bool enabled);
 
 	/**
 	 * 录一次 dispatch（逐字同 `RtgiNrdUnpack::record`：不重绑 descriptor heap、尺寸逐帧取
@@ -92,6 +102,8 @@ private:
 	std::optional<vk::raii::ShaderEXT> shader;
 	/** 抽头步长（构造期定，见 ctor 那条 @param step；逐帧原样进 push）。 */
 	uint32_t step = 4u;
+	/** 火点抑制门位（构造期定，见 ctor 那条 @param firefly；逐帧原样进 push 的第 6 格）。 */
+	bool firefly = false;
 };
 
 }  // namespace RGL

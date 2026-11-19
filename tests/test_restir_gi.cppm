@@ -5339,8 +5339,12 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 	// ① 共享核：两个消费者各调用一次；本地再写一份 exp(-(dd*dd) 的那条式子 = 红。
 	CHECK_MESSAGE(countAll(atrous, "rtgiAtrousEdgeWeight(") == 1,
 		"à-trous 没调用共享边缘停止核（或调了多次）：" << countAll(atrous, "rtgiAtrousEdgeWeight("));
-	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(") == 1,
-		"湿面后置滤波没调用共享边缘停止核（或调了多次）：" << countAll(wet, "rtgiAtrousEdgeWeight("));
+	// P4b 起本文件**按门位分两条完整路径**（门关那条逐字 = P4a），所以共享核被调用两次：
+	// 门关的 5×5 均值 + 门开的截尾统计。⚠ 这不是"两份核"：调的是同一个函数，式子只有一处定义；
+	// 真正不许发生的是本地重写 exp（下面那条判据）。**分路径本身**由下面 ②d 那组判据承重。
+	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(") == 2,
+		"湿面后置滤波调用共享边缘停止核不是两次（门关均值 + 门开截尾）："
+			<< countAll(wet, "rtgiAtrousEdgeWeight("));
 	CHECK_MESSAGE(countAll(kernel, "float rtgiAtrousEdgeWeight(") == 1,
 		"共享核的定义不是恰一处：" << countAll(kernel, "float rtgiAtrousEdgeWeight("));
 	CHECK_MESSAGE(atrous.find("exp(-(dd * dd)") == std::string::npos,
@@ -5349,16 +5353,104 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 		"湿面后置滤波本地又写了一份深度项 exp（共享核被绕开）");
 
 	// ② 权重公式只有 shape 一处；pack 只调用、只写一张输出；非湿/天空逐位透传 + 混合各一处。
+	// P4b 起这条**拆成两枚因子**（`.x` = 乘积、`.y` = 只含粗糙度那枚），所以三个函数名各钉一处
+	// —— 乘积式**必须**由两枚因子相乘得到，否则"同一个阈值有两份写法"照样编得过。
 	CHECK_MESSAGE(countAll(shape, "float nrdWetSpecWeight(") == 1,
-		"湿面权重公式不是恰一处：" << countAll(shape, "float nrdWetSpecWeight("));
+		"湿面权重组合式不是恰一处：" << countAll(shape, "float nrdWetSpecWeight("));
+	CHECK_MESSAGE(countAll(shape, "float nrdWetRoughnessWeight(") == 1,
+		"粗糙度因子不是恰一处：" << countAll(shape, "float nrdWetRoughnessWeight("));
+	CHECK_MESSAGE(countAll(shape, "float nrdWetDistanceWeight(") == 1,
+		"距离因子不是恰一处：" << countAll(shape, "float nrdWetDistanceWeight("));
+	// doctest 不吃 `&&`（Expression Too Complex），两枚阈值各钉一条。
+	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetRoughnessLo") == 1,
+		"粗糙度阈值被 smoothstep 之外的次数消费（多处消费 = 改一处漏一处）："
+			<< countAll(shape, "smoothstep(kWetRoughnessLo"));
+	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceNear") == 1,
+		"距离阈值被多处消费：" << countAll(shape, "smoothstep(kWetDistanceNear"));
+	CHECK_MESSAGE(shape.find("return nrdWetRoughnessWeight(roughness) * nrdWetDistanceWeight(viewZ);")
+		!= std::string::npos,
+		"组合式不再是『两枚因子相乘』（有人另写了一份 smoothstep = 第二份阈值真相）");
 	CHECK_MESSAGE(countAll(pack, "nrdWetSpecWeight(") == 1,
-		"pack 里湿面权重的调用不是恰一处：" << countAll(pack, "nrdWetSpecWeight("));
+		"pack 里湿面组合权重的调用不是恰一处：" << countAll(pack, "nrdWetSpecWeight("));
+	// P4b 的 `.y`（只含粗糙度因子）：调用一处 + 写点**仍只有一处**（两格挤在同一条 float4 里）。
+	CHECK_MESSAGE(countAll(pack, "nrdWetRoughnessWeight(") == 1,
+		"pack 里粗糙度因子的调用不是恰一处（`.y` 的第二份写法会与此处漂）："
+			<< countAll(pack, "nrdWetRoughnessWeight("));
 	CHECK_MESSAGE(countAll(pack, "g_outWetWeight[px]") == 1,
 		"pack 里 `rtgi_wet_weight` 的写点不是恰一处：" << countAll(pack, "g_outWetWeight[px]"));
-	CHECK_MESSAGE(countAll(wet, "!(wet > 0.0)") == 1,
-		"非湿/天空的逐位透传不是恰一处（NaN 必须并进透传支）：" << countAll(wet, "!(wet > 0.0)"));
+	CHECK_MESSAGE(pack.find("float4(nearWeight, roughWeight, 0.0, 0.0)") != std::string::npos,
+		"pack 的写点不再显式交『`.x` = 近/中乘积、`.y` = 粗糙度、`.z/.w` = 0』（改成位置含糊的写法 = "
+		"通道语义失去按名可查的落点，而这两个通道的读者在两条不同的分支上）");
+	// NaN 守卫：三处 `!(wet > 0.0)`（门关透传 / 门开合并透传 / 门开远处只 clamp 不滤波），
+	// 一处 `!(roughWet > 0.0)`。判**次数**而不是"存在"：有人把某条守卫写成 `<= 0.0` 时 NaN
+	// 会当滤波系数用（那时这两条计数都会掉）。
+	CHECK_MESSAGE(countAll(wet, "!(wet > 0.0)") == 3,
+		"`!(wet > 0.0)` 的守卫不是恰三处（门关透传 / 门开合并透传 / 门开远处分支）："
+			<< countAll(wet, "!(wet > 0.0)"));
+	CHECK_MESSAGE(countAll(wet, "!(roughWet > 0.0)") == 1,
+		"火点那一枚权重的 NaN 守卫不是恰一处：" << countAll(wet, "!(roughWet > 0.0)"));
+	// 🔴 混合式：门关那条路径**必须**还是 P4a 的 `lerp(center.rgb, filtered, wet)`（交付锚的落点），
+	//   门开那条路径**必须**以 clamp 过的中心为插值起点（顺序判据，见 shader 文件头）。
 	CHECK_MESSAGE(countAll(wet, "lerp(center.rgb, filtered, wet)") == 1,
-		"湿面混合式不是恰一处：" << countAll(wet, "lerp(center.rgb, filtered, wet)"));
+		"门关路径的 P4a 混合式不在场或不止一处（门关档的 raw 逐位锚就落在这句上）："
+			<< countAll(wet, "lerp(center.rgb, filtered, wet)"));
+	CHECK_MESSAGE(countAll(wet, "lerp(centerClamped, filtered, wet)") == 1,
+		"门开路径的混合式（吃 clamp 后的中心）不是恰一处："
+			<< countAll(wet, "lerp(centerClamped, filtered, wet)"));
+	CHECK_MESSAGE(wet.find("centerOut") == std::string::npos,
+		"`centerOut`（两条路径共用一份中心变量）回来了：那正是实测让门关档差出 15 格 × 1 ULP 的写法");
+	// ②b P4b 火点抑制的接线：`.y` **只准在门开路径上加载一次**（门关路径连那一格都不读）。
+	CHECK_MESSAGE(countAll(wet, "g_wet.Load(int3(px, 0)).y") == 1,
+		"`.y` 的加载点不是恰一处（门关路径读到它 = pack 写的 `.y` 参与门关行为）："
+			<< countAll(wet, "g_wet.Load(int3(px, 0)).y"));
+	CHECK_MESSAGE(countAll(wet, "g_wet.Load(int3(px, 0)).x") == 1,
+		"`.x` 的加载点不是恰一处：" << countAll(wet, "g_wet.Load(int3(px, 0)).x"));
+	CHECK_MESSAGE(countAll(wet, "rtgiKthSmallestIndex(") == 3,
+		"分位数选择在本 pass 里不是恰三处（中值 1 + 截尾上下界 2）：" << countAll(wet, "rtgiKthSmallestIndex("));
+	CHECK_MESSAGE(countAll(kernel, "int rtgiKthSmallestIndex(") == 1,
+		"分位数选择的定义不是恰一处：" << countAll(kernel, "int rtgiKthSmallestIndex("));
+	// 火点阈值 = 「声明 + 使用」各一次；配置里**不该**有它们（条数判据在 test_scene_config）。
+	// 下沿 = 声明 1 + 使用 2（`saturate((ratio − Lo) / (Hi − Lo))` 那条式子里它在分子、分母各一次）
+	CHECK_MESSAGE(countAll(wet, "kFireflyRatioLo") == 3,
+		"火点比值下沿的出现次数漂了（声明 1 + 那条式子里 2）：" << countAll(wet, "kFireflyRatioLo"));
+	CHECK_MESSAGE(countAll(wet, "kFireflyRatioHi") == 2,
+		"火点比值上沿的出现次数漂了（声明 1 + 那条式子里 1）：" << countAll(wet, "kFireflyRatioHi"));
+	CHECK_MESSAGE(countAll(wet, "kWetWindowTaps") == 6,
+		"窗口格数在本文件里的出现次数漂了（声明 1 + 三个数组各 1 + 两处取分位各 1 = 6；"
+		"两个窗口必须同一个格数，否则『中值鲁棒于 2×2 的团』那条理由不再成立）："
+			<< countAll(wet, "kWetWindowTaps"));
+	// 亮度系数单一来源（P4b 把 `kLumaCoef` 从 à-trous 搬进 kernel，两个消费者都经 `rtgiLuma`）。
+	CHECK_MESSAGE(atrous.find("kLumaCoef") == std::string::npos,
+		"à-trous 里还留着一份亮度系数（搬移没做完 = 第三份真相，火点判式与 σ_l 各说各话）");
+	CHECK_MESSAGE(countAll(kernel, "static const float3 kLumaCoef") == 1,
+		"亮度系数在共享层里不是恰一处：" << countAll(kernel, "static const float3 kLumaCoef"));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiLuma(") == 1,
+		"亮度函数不是恰一处：" << countAll(kernel, "float rtgiLuma("));
+	CHECK_MESSAGE(countAll(atrous, "rtgiLuma(") == 3,
+		"à-trous 经共享层取亮度的次数不是三处（σ_l / 中心 luma / 邻居 luma）："
+			<< countAll(atrous, "rtgiLuma("));
+	CHECK_MESSAGE(countAll(wet, "rtgiLuma(") == 3,
+		"本 pass 经共享层取亮度的次数不是三处（中值窗口 / 中心 / 截尾窗口）："
+			<< countAll(wet, "rtgiLuma("));
+	// ②d 🔴 门关/门开**分两条完整路径**（P4b 的实测结论，代价 = 共享核被调用两次）：
+	//   合并成一条路径 + 分支的写法实测让 `firefly=0` 与 P4a 归档差 15 格 × 1 float16 ULP，
+	//   而两张 PNG 锚全绿 ⟹ 这条结构判据是"raw 面逐位"唯一的源树防线（真正的判据是 F0 与
+	//   P4a W4 归档的逐位比对，见 `p4b/读数摘要.md`）。
+	CHECK_MESSAGE(countAll(wet, "if (push.firefly == 0u)") == 1,
+		"门关路径的入口不是恰一处 `if (push.firefly == 0u)`：" << countAll(wet, "if (push.firefly == 0u)"));
+	CHECK_MESSAGE(countAll(wet, "push.firefly != 0u") == 0,
+		"`push.firefly != 0u` 的散分支回来了（把门开逻辑塞回门关路径 = 实测那 15 格的来源）："
+			<< countAll(wet, "push.firefly != 0u"));
+	// 火点 clamp 的判式 = 一处定义 + 一处消费（它的结果同时喂给远处与近/中两条出口）。
+	// 判"定义一处 + 调用一处"的意义：把 clamp 内联回 `main` 也能编过，但那会让门开路径的主干
+	// 与门关路径的"逐位责任"混在一起 —— 而那正是本刀实测付过学费的地方（见上面 ②d）。
+	CHECK_MESSAGE(countAll(wet, "float3 rtgiWetFireflyClamp(") == 1,
+		"火点 clamp 的定义不是恰一处：" << countAll(wet, "float3 rtgiWetFireflyClamp("));
+	CHECK_MESSAGE(countAll(wet, "rtgiWetFireflyClamp(center.rgb") == 1,
+		"火点 clamp 的消费不是恰一处：" << countAll(wet, "rtgiWetFireflyClamp(center.rgb"));
+	// ②c 节点体只多一格 push（`firefly`），且只在**一处**写。
+	CHECK_MESSAGE(countAll(wetImpl, ".firefly = firefly ? 1u : 0u") == 1,
+		"节点体里 push 的火点门位写点不是恰一处：" << countAll(wetImpl, ".firefly = firefly ? 1u : 0u"));
 
 	// ③ spec 输入名只准经选择函数：节点体 / 新 pass 各一处，图侧六处（申报表锁 + pass 输出 +
 	//    unpack 输入 + 静态断言 + 两处 sizeFrom/选择）。数量变了 = 有人又写了一份三元，先看
@@ -5374,6 +5466,24 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 	// ④ 图侧前置判据真的被调用（配了能力而 split_tail 关 = 静默什么都不发生）。
 	CHECK_MESSAGE(graph.find("requireWetSpecFilterRelations(runtime);") != std::string::npos,
 		"main_graph 没调用 requireWetSpecFilterRelations（能力组开而分通道档关会静默失踪）");
+	// ④b P4b 的蕴含（`wet_spec_firefly` 需要 `wet_spec_filter`）判点**也只在这一处**：
+	//   它必须排在 `!wetSpecFilter` 的早退**之前**，否则"只开火点档"这条非法组合会走成一次
+	//   静默的无事发生（配了能力而什么都没变 = 本仓反复登记的假绿形态）。
+	CHECK_MESSAGE(graph.find("if (runtime.rtgiDenoiseWetSpecFirefly && !runtime.rtgiDenoiseWetSpecFilter)")
+		!= std::string::npos,
+		"main_graph 里没有 firefly→filter 的蕴含判点");
+	const size_t relFn = graph.find("void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {");
+	REQUIRE_MESSAGE(relFn != std::string::npos, "切不到 requireWetSpecFilterRelations 的定义");
+	const std::string relBody = graph.substr(relFn, graph.find("\n}", relFn) - relFn);
+	// 顺序判据：firefly 那半条必须排在 `!wetSpecFilter` 的早退**之前**（排后面 = 永不执行）。
+	// doctest 不吃 `&&` ⟹ 三个下标各自落变量再比。
+	const size_t fireflyAt = relBody.find("rtgiDenoiseWetSpecFirefly");
+	const size_t filterGateAt = relBody.find("if (!runtime.rtgiDenoiseWetSpecFilter)");
+	REQUIRE_MESSAGE(filterGateAt != std::string::npos, "函数体里找不到 `!wetSpecFilter` 的早退");
+	// doctest 不吃表达式里的 `&&` ⟹ 先落 bool 再 CHECK。
+	const bool orderedBeforeGate = fireflyAt != std::string::npos && fireflyAt < filterGateAt;
+	CHECK_MESSAGE(orderedBeforeGate,
+		"蕴含判定的顺序漂了（firefly@" << fireflyAt << " 应在早退@" << filterGateAt << " 之前）");
 }
 
 // ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────

@@ -623,6 +623,12 @@ export struct RtgiWetSpecFilterGate {
 	bool enabled = false;
 	/// 抽头步长（`rtgi.denoise.wet_spec_step`，出厂 4；合法域 ≥ 1 的整数，判点在解析期）。
 	uint32_t step = 4u;
+	/// 火点抑制档（`rtgi.denoise.wet_spec_firefly`，出厂 false = 关；P4b）。
+	/// 🔴 蕴含 `enabled`（判点 = `main_graph.cppm::requireWetSpecFilterRelations`）：它是挂在
+	///   同一条 pass 里的一个分支，能力组整条关着时**没有**读者，单开它 = 静默无事发生。
+	/// ⚠ 与上面两枚不同：它**不改图形态**（附件/pass/绑定一条都不多），只改 shader 读不读
+	///   `rtgi_wet_weight.y` ⟹ 消融它时两侧的画面差里不掺任何接线变化。
+	bool firefly = false;
 };
 
 /**
@@ -1527,6 +1533,31 @@ export struct RuntimeConfig {
 	uint32_t rtgiDenoiseWetSpecStep = 4u;
 
 	/**
+	 * P4b 火点抑制门（configs/runtime.lua `rtgi.denoise.wet_spec_firefly`，默认 **false** = 关）。
+	 *
+	 * 开 = `rtgi_wet_spec_filter` 那条 pass 里多做两件事（阈值全在 shader，本键只回答开不开）：
+	 *   ① **全距离**把中心格换成它 5×5 邻域的 **luma 中值**（按 `中心 luma ÷ 邻域中值` 的比值
+	 *      过渡，带 [4,8]；正常镜面高光只有 2–4 倍 ⟹ 不被判成火点）；
+	 *   ② 近/中景那一步 5×5 **均值**改成**截尾均值**（丢 luma 最大/最小各 3 个）。
+	 * 关 = 与 P4a **逐位**同（`rtgi_wet_weight.y` 一次都不读，两条分支一次都不进）。
+	 *
+	 * 实测动机（W4 臂，2026-11-19 → `/home/robin/program/p4/读数摘要.md`）：P4a 的距离门让远处
+	 * 那颗湿面 spec 火点**完全没被碰**（全图最亮格 W 全分辨率 (566,168)，交付面 103.31，输入
+	 * `rtgi_fixed2` = 31064.2），而近/中的 5×5 均值把它摊成邻域 >1 的晕（W near `#>1` 12→14）。
+	 * ⟹ "再加点空间滤波"这条路已有读数，火点要的是**替换**它，不是平均它。
+	 *
+	 * 🔴 **蕴含** `rtgi.denoise.wet_spec_filter`（它是那条 pass 里的分支，没有 pass 就没有读者）。
+	 *   判点 = `main_graph.cppm::requireWetSpecFilterRelations`（拒启动并点名两条键），与
+	 *   `wet_spec_filter → nrd_split_tail` 同一条链、同一处。
+	 * 🔴 与上面两枚同族 = **结构档**，不进 `RtgiDenoiseTuning`、不热载（理由逐字同
+	 *   `rtgiDenoiseWetSpecStep` 那条：热套它 = 配置说开了而 shader 分支没变）。
+	 * 🔴 阈值 `4.0 / 8.0` 与中值窗口 `5×5`、截尾 `3+3` **都不是配置键**（用户明确要求不再加
+	 *   旋钮）：唯一声明处 = `rgl/shaders/rtgi_wet_spec_filter.comp.slang` 的 `kFireflyRatioLo`
+	 *   / `kFireflyRatioHi` / `kWetWindowTaps`，那里写了"Bistro 标定、换资产要重测"。
+	 */
+	bool rtgiDenoiseWetSpecFirefly = false;
+
+	/**
 	 * ReSTIR DI 子系统的门（configs/runtime.lua `rtgi.di`，默认 **false** = 门关）。
 	 *
 	 * Stage 2 起它只控制**独立 DI 灯 buffer** 是否分配/每帧更新（容量
@@ -1673,6 +1704,21 @@ export struct RuntimeKeyTrace {
  * @return 键名列表（顺序 = 键表顺序）
  */
 export std::vector<std::string> runtimeConfigKnownKeys();
+
+/**
+ * P4a/P4b 那三枚结构键 → 装配层搬运载体的**唯一取值点**（`main()` 只调这一个函数）。
+ *
+ * 为什么住在这里而不是在调用点摊开写：①「哪三枚字段喂给这个 gate」是**配置层**的知识，
+ * 与 gate struct 同居一处才不会出现"gate 加了第四枚而装配点还在传三枚"；② 调用点是 `main()`，
+ * 它的代码行数已经贴着函数上限（拆分的唯一正确理由是按职责搬走，不是把语句写短）。
+ * 🔴 这里**不**判蕴含（`firefly` 需要 `filter`、`filter` 需要 `nrd_split_tail`）：那是启动前置
+ *   `main_graph.cppm::requireWetSpecFilterRelations` 的活，两处都判 = 两处可以判得不一样。
+ */
+export inline RtgiWetSpecFilterGate wetSpecFilterGateOf(const RuntimeConfig& runtime) {
+	return {.enabled = runtime.rtgiDenoiseWetSpecFilter,
+		.step = runtime.rtgiDenoiseWetSpecStep,
+		.firefly = runtime.rtgiDenoiseWetSpecFirefly};
+}
 
 /**
  * 从 Lua 加载运行配置。文件缺失 → 默认 + warn；脚本/类型错误 → unexpected。

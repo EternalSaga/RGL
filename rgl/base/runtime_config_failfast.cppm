@@ -532,7 +532,8 @@ namespace RGL {
  * ① `slow_history` ≥ 1 ② `fast_history` ≥ 1 ③ `clip_gamma` > 0 ④ `sigma_luma` > 0
  * ⑤ `hitdist_meter_scale` > 0 ⑥ `confidence_extra` ≥ 0 ⑦ `confidence_extra_spec` ≥ 0
  * —— 七枚各自先过"是数 / 有限"两道；⑧ **`fast_history ≤ slow_history`**（两枚都读了之后判，
- * ⚠ P4a 起本块还多**两枚结构键**（`wet_spec_filter` / `wet_spec_step`）：同在本块下解析、
+ * ⚠ P4a 起本块还多**三枚结构键**（`wet_spec_filter` / `wet_spec_step` / P4b 的
+ *   `wet_spec_firefly`）：同在本块下解析、
  *   同样 fail-fast，但**不写进** `RtgiDenoiseTuning`（那七枚全在热重载白名单里，而这两枚改图形态
  *   ——热套 = 配置说开了而图没变）。所以下面"本块七枚都在白名单里"那句话只对那七枚成立。
  * 任一枚缺键时拿成员默认参与判 ⟹ 只写一枚也能拦住越界那一侧）。⑧ 是机制约束不是笔误面：
@@ -567,6 +568,7 @@ namespace RGL {
 	// P4a 两枚（同在本块下、**不**进 RtgiDenoiseTuning，理由见下面读点那条 🔴）。
 	trace.read.emplace_back("rtgi.denoise.wet_spec_filter");
 	trace.read.emplace_back("rtgi.denoise.wet_spec_step");
+	trace.read.emplace_back("rtgi.denoise.wet_spec_firefly");
 	const LuaTable rtgi = root.getTable("rtgi");
 	if (!rtgi.valid())
 		return std::nullopt;  // 缺块 = 全默认（三枚门关锚的构造性前提）
@@ -652,6 +654,13 @@ namespace RGL {
 			"——0 会让 5×5 的 25 个抽头全落在中心格，等于配置写着开了能力组而实际一格邻居都没混",
 			path, wetStep);
 	cfg.rtgiDenoiseWetSpecStep = static_cast<uint32_t>(wetStep);
+	// P4b（2026-11-19）火点抑制档：bool 结构键，出厂 **false**。
+	// 🔴 本处**不**判"它需要 wet_spec_filter"：蕴含要跨两枚键，而本块里判会与装配前置那处形成
+	//   两个判点（两处可以各自判得不一样）。唯一判点 = `main_graph.cppm::requireWetSpecFilterRelations`
+	//   （那里同时管 `wet_spec_filter → nrd_split_tail`），与其余 rtgi 蕴含同一条纪律。
+	if (auto err = readStrictBoolKey(block, "wet_spec_firefly", "rtgi.denoise.wet_spec_firefly",
+			cfg.rtgiDenoiseWetSpecFirefly, path))
+		return err;
 	// ⑤ 交叉判据（在成员**已落地**的值上判：缺键那一侧吃成员默认）。
 	if (t.fastHistory > t.slowHistory)
 		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "

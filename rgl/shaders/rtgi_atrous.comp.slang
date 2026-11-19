@@ -242,11 +242,12 @@ static const float kFarDepth = 0.9999;
 //   三枚门关逐位锚因此不动（`1.0 * x` 逐位 = `x`）。值域判点在解析期，本文件不再兜底。
 static const float kSigmaLumaEps = 0.001;
 
-// Rec.709 亮度系数（与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的
-// luma_bytes 同一组数——方差、
-// 边缘停止、验收读数三者必须在同一个"亮度"定义上，否则"亮度比 ≈ 1"判据与 shader 的 σ_l
-// 各说各话）。
-static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
+// Rec.709 亮度系数：P4b（2026-11-19）搬进 `rtgi_atrous_kernel.slang`（纯搬移、同一个数、
+// 同一条 `dot`），因为湿面后置滤波的火点判式（中心 luma ÷ 邻域 luma 中值）现在也要在**同一个
+// "亮度"定义**上比数。本文件从此经 `rtgiLuma()` 取，不再留第二份系数。
+// ⚠ 系数与量具脚本 rtgi_tools/rtgi_temporal_arm.py（build 目录，未入库）的 luma_bytes 同一组数：
+//   方差、边缘停止、火点判式、验收读数四者必须在同一个亮度定义上，否则"亮度比 ≈ 1"判据与
+//   shader 的 σ_l 各说各话。
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
@@ -296,9 +297,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     float lumaSigmaScale = 1.0;
     if (push.lumaSigmaCalibrated != 0u)
         lumaSigmaScale = 1.0 / sqrt(max(g_len.Load(int3(px, 0)).r, 1.0));
-    const float sigmaL = push.sigmaLumaK * lumaSigmaScale * sqrt(dot(varC, kLumaCoef))
+    const float sigmaL = push.sigmaLumaK * lumaSigmaScale * sqrt(rtgiLuma(varC))
         + kSigmaLumaEps;
-    const float lumaC = dot(m1C.rgb, kLumaCoef);
+    const float lumaC = rtgiLuma(m1C.rgb);
 
     const int stepS = int(push.step);
     float3 sum = float3(0.0, 0.0, 0.0);
@@ -321,7 +322,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
             // 亮度 × 方差边缘停止（比较的是**上一轮输出**的亮度，round 0 = 时域均值）。
             const float4 cQ = g_prev.Load(int3(q, 0));
-            const float dl = dot(cQ.rgb, kLumaCoef) - lumaC;
+            const float dl = rtgiLuma(cQ.rgb) - lumaC;
             w *= exp(-(dl * dl) / (2.0 * sigmaL * sigmaL));
             sum += w * cQ.rgb;
             sumW += w;

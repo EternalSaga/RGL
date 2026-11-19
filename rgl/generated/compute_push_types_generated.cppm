@@ -695,12 +695,14 @@ namespace RGL {
         uint32_t fullW;
         uint32_t fullH;
         uint32_t step;
+        uint32_t firefly;
     };
-    static_assert(sizeof(RtgiWetSpecFilterPush) == 20, "Size of C++ struct RtgiWetSpecFilterPush does not match shader reflection!");
+    static_assert(sizeof(RtgiWetSpecFilterPush) == 24, "Size of C++ struct RtgiWetSpecFilterPush does not match shader reflection!");
     static_assert(offsetof(RtgiWetSpecFilterPush, halfH) == 4, "Field RtgiWetSpecFilterPush.halfH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiWetSpecFilterPush, fullW) == 8, "Field RtgiWetSpecFilterPush.fullW offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiWetSpecFilterPush, fullH) == 12, "Field RtgiWetSpecFilterPush.fullH offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiWetSpecFilterPush, step) == 16, "Field RtgiWetSpecFilterPush.step offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiWetSpecFilterPush, firefly) == 20, "Field RtgiWetSpecFilterPush.firefly offset does not match shader reflection (scalar layout drift!)");
 
 
 

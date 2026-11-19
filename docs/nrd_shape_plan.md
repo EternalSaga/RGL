@@ -5098,3 +5098,15 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
   铺回远处。
 - 逐位/锚：门关 `93be0118`、出厂 `20438743`；分通道档 wet=false 静态 W/SP 与 P2b 全件逐位；
   六道门禁绿。全文/接线/测试 → `docs/denoiser_replay_plan.md` §8.9。
+
+### 6.1.0.26 P4b：全距离湿面火点抑制（2026-11-19；门默认关；读数 → `/home/robin/program/p4/p4b/`）
+
+- 新门 `rtgi.denoise.wet_spec_firefly`（默认 false，蕴含 `wet_spec_filter`）。pack 的
+  `rtgi_wet_weight.y` = roughness-only；pass 门开 = 5×5 step1 luma 中值 clamp（比值 4–8，全距离）
+  + near/mid 截尾均值（25 丢 3+3）；门关 = 逐字 P4a。
+- 读数：W (566,168) **103.312 → 0.0336**；三带 `#>4` 全零；near `dcr −6.4%` / 块 std −10.9%；
+  mid/far 的大百分比大部分是 34 个尖峰被移除（F0 峰值 12/103 拉高全掩膜 rms）；非湿面
+  metal/wall/foliage/wood/other/glass/emissive 逐格 0，dry 189 px（0.046%，max 136 字节）来自
+  半分辨率块/边界传导。
+- **默认 false**；下一步 = 单变量消融（只留中值 clamp）再决定默认。锚：默认 `d540764a`、门关
+  `93be0118`；F0 与 P4a W4 归档逐位同。量具缺口 → 债-199。

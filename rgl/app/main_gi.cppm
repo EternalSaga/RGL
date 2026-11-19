@@ -164,7 +164,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
 		bool nrdShape, bool nrdExternal, bool nrdSplitTail,
-		bool wetSpecFilter, uint32_t wetSpecStep, std::shared_ptr<RtgiDenoiseLive> denoise) {
+		bool wetSpecFilter, uint32_t wetSpecStep, bool wetSpecFirefly,
+		std::shared_ptr<RtgiDenoiseLive> denoise) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -307,6 +308,9 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			if (wetSpecFilter)
 				computeRegistry.add(std::make_unique<RtgiWetSpecFilter>(device, resources, rtCache,
 					depthSlot, normalSlot, swapchain.getRenderExtent(), wetSpecStep,
+					// P4b 火点档：只在**本条 pass 已经在图里**时才有意义（上面那个 if）。它不改图
+					// 形态 ⟹ 这里不需要再折一次合取，原样透传配置位。
+					wetSpecFirefly,
 					/*enabled=*/true),
 					std::string{kRtgiWetSpecFilterPassName});
 			// unpack 的两枚材质槽与 pack / resolve 吃的是**同一对**（契约表序 [0]/[3]），
@@ -539,7 +543,7 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
 			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, rtgiNrdExternal, splitTailArm,
-			wetSpecFilterArm, rtgiWetSpecFilter.step, rtgiDenoise);
+			wetSpecFilterArm, rtgiWetSpecFilter.step, rtgiWetSpecFilter.firefly, rtgiDenoise);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);

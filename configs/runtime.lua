@@ -616,6 +616,22 @@ return {
             -- 与 à-trous 的逐轮 step（1/2/4）无关，本 pass 只有一轮。合法域 ≥ 1 的整数。
             -- 第 1 档 8 实测 mid/far dcr −43–48%（远处覆盖的世界尺度太大）⟹ 第 2 档收回 **4**。
             wet_spec_step = 4,
+            -- ── P4b 火点抑制档（2026-11-19，默认 **false** = 与 P4a 逐位同）──────────────────
+            -- 开 = 上面那条 `rtgi_wet_spec_filter` 里多两条分支：
+            --   ① **全距离**把中心格换成它 5×5 邻域的 luma **中值**（按 中心/中值 的比值在 [4,8]
+            --      过渡），强度乘 `rtgi_wet_weight.y`（= 只含 roughness 因子、**不**乘距离门）；
+            --   ② 近/中的 5×5 **均值**改成**截尾均值**（丢 luma 最大/最小各 3 个，其余按原
+            --      深度/法向权重）——目的不是"更聪明地摊平"，是**不让均值把火点摊到邻域**。
+            -- 实测动机（P4a 第 2 档遗留）：远处那颗湿面 spec 火点完全没被碰（W 全分辨率 (566,168)
+            --   交付 103.31，输入 rtgi_fixed2 = 31064.2），而 5×5 均值把它摊成邻域 >1 的晕
+            --   （W near `#>1` 12→14）⟹ 火点要的是**替换**，不是再平均一次。
+            -- 🔴 蕴含 rtgi.denoise.wet_spec_filter（不满足 = 拒启动并点名：它是那条 pass 里的
+            --   分支，能力组整条关着时没有读者）。**不改图形态**（附件/pass/绑定一条都不多），
+            --   所以消融它时两侧的画面差里不掺任何接线变化。
+            -- ⚠ 阈值 4/8、窗口 5×5、截尾 3+3 **都不是旋钮**：唯一声明处 =
+            --   `rgl/shaders/rtgi_wet_spec_filter.comp.slang` 的 kFireflyRatioLo / kFireflyRatioHi
+            --   / kWetWindowTaps（Bistro 标定、换资产要重测）。出厂保持 false，等读数与目检。
+            wet_spec_firefly = false,
         },
         -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
         -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。

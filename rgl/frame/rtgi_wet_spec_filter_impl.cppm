@@ -34,7 +34,7 @@ namespace {
 
 RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
-	vk::Extent2D renderExtent, uint32_t step, bool enabled) {
+	vk::Extent2D renderExtent, uint32_t step, bool firefly, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同链上其余节点体
 	// （"出厂逐位不变"的构造性保证，不是"建了但旁路"）。
 	if (!enabled)
@@ -43,6 +43,10 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 	// （`runtime_config_failfast.cppm::readRtgiDenoiseBlock`），本层再夹一次就是第二份判点，
 	// 而且会把"配置写着 0 而实际跑 1"这种错吞掉（扫参表里那一列记的就不再是请求的档）。
 	this->step = step;
+	// 火点门位同样**只落地、不解释**：蕴含（`wet_spec_firefly` 需要 `wet_spec_filter`）在解析后的
+	// 装配前置里点名拒（`main_graph.cppm::requireWetSpecFilterRelations`），阈值与窗口住 shader。
+	// 本类不判"能不能跑"——它被构造出来就已经在图里了。
+	this->firefly = firefly;
 	// 半分辨率口径 = **与执行器逐帧装配同一个函数**（`resolvedRtExtent`），且与 pack / temporal /
 	// à-trous / unpack **同一对** halfW/halfH：不同口径的话，尾部一列/一行会静默留在上一帧的值里
 	// （storage image 不逐帧清），而那条"非湿面逐位不变"的反向判据会红在错误的位置。
@@ -94,9 +98,14 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 			"不变这条反向判据的落点就在 shader 那个早退分支；权重 = pack 写的 `.x`"
 			"（阈值 = `rtgi_nrd_shape.slang::nrdWetSpecWeight`，Bistro 标定，换资产要重测）；"
 			"step={} 来自配置 `rtgi.denoise.wet_spec_step`（结构档，不热载；与 à-trous 的逐轮 step "
-			"无关）；本 pass 无跨帧状态 ⟹ 同输入跑两遍逐位同",
+			"无关）；本 pass 无跨帧状态 ⟹ 同输入跑两遍逐位同。"
+			"P4b（2026-11-19）火点抑制档={}（配置 `rtgi.denoise.wet_spec_firefly`；开 = shader 读 "
+			"`rtgi_wet_weight.y`（= 只含 roughness 因子、**不**乘距离门）做全距离 5×5 luma 中值 clamp "
+			"中心 + 近/中改截尾均值（丢 luma 最大/最小各 3 个）；关 = 与 P4a 逐位同，`.y` 一次都不读。"
+			"⚠ 本档**不改图形态**（附件/pass/绑定一条都不多），所以它只在 shader 里生效",
 			halfExtent.width, halfExtent.height, this->step, specTarget->sampled,
-			wetTarget->sampled, depthSlot, normalSlot, outName, outTarget->storage, this->step);
+			wetTarget->sampled, depthSlot, normalSlot, outName, outTarget->storage, this->step,
+			firefly ? 1 : 0);
 }
 
 void RtgiWetSpecFilter::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -111,6 +120,9 @@ void RtgiWetSpecFilter::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 		.fullH = renderExtent.height,
 		// 🔴 与构造期领的那三枚槽同一个值（装配层折一次，本类不再读配置第二次）。
 		.step = step,
+		// 🔴 P4b 第 6 格：0 = shader 里 `roughWet` 恒 0 ⟹ 中值/截尾两条分支一次都不进
+		//   （= P4a 的逐位行为）。它与 `step` 同源于装配层折好的那**一个** gate。
+		.firefly = firefly ? 1u : 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

@@ -1385,7 +1385,8 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	}
 }
 
-TEST_CASE("runtime_config：rtgi.denoise 九枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0 + P4a 两枚结构键；类型错/越界/NaN 逐条点名拒）") {
+TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0 + "
+	"P4a 两枚结构键 + P4b 一枚火点档；类型错/越界/NaN 逐条点名拒）") {
 	// 被测 = `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。它与本文件上面那组 rtgi 调参
 	// 用例（`restir_spatial_*` / `restir_history`）的**边界刻意相反**：那边钉"越界照样解析成功、
 	// 由唯一消费点拒"，这边钉"越界必须解析失败并点名"。两条决定为什么不矛盾 →
@@ -1507,15 +1508,22 @@ TEST_CASE("runtime_config：rtgi.denoise 九枚（默认 = 搬走之前 shader �
 		// 但同住 `rtgi.denoise` 这个 Lua 块 ⟹ 出厂 lua 与成员默认同样必须相等。
 		CHECK(a->rtgiDenoiseWetSpecFilter == blank->rtgiDenoiseWetSpecFilter);
 		CHECK(a->rtgiDenoiseWetSpecStep == blank->rtgiDenoiseWetSpecStep);
+		// P4b 火点档：出厂 lua 写 **false**，而成员默认也是 false ⟹ 两条相等同时钉住
+		// "出厂画面 = 默认档 = P4a 的 W4 锚"（火点开着的话这一条就守不住交付锚了）。
+		CHECK(a->rtgiDenoiseWetSpecFirefly == blank->rtgiDenoiseWetSpecFirefly);
+		CHECK_MESSAGE(blank->rtgiDenoiseWetSpecFirefly == false,
+			"P4b 火点档的成员默认漂成了 true（出厂必须关：它是待读数的能力组，不是既成交付）");
 		// 键名从**键表**筛（本用例不另抄一份名单）；筛出的条数 = 4 就是"四枚都登记了"的判据。
 		const auto known = runtimeConfigKnownKeys();
 		std::vector<std::string> children;
 		for (const auto& k : known)
 			if (k.rfind("rtgi.denoise.", 0) == 0)
 				children.push_back(k.substr(std::string_view{"rtgi.denoise."}.size()));
-		CHECK_MESSAGE(children.size() == 9u,
-			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 9 = "
-			"原五枚 + P3 两枚 confidence_extra* + P4a 两枚 wet_spec_*）");
+		// 🔴 这条**条数**判据同时是"用户要求不再加旋钮"的机器守卫：本块每多一枚键都要在这里
+			// 明写一次并说明它是什么（P4b 的火点**阈值/窗口**就没进来 —— 它们住 shader）。
+		CHECK_MESSAGE(children.size() == 10u,
+			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 10 = "
+			"原五枚 + P3 两枚 confidence_extra* + P4a 两枚 wet_spec_* + P4b 一枚 wet_spec_firefly）");
 		for (const auto& child : children) {
 			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
 			// 数注释行会把"那行被注释掉了"读成"键在场"（`luaValue` 的同一条教训）。
@@ -1651,6 +1659,29 @@ TEST_CASE("runtime_config：rtgi.denoise 九枚（默认 = 搬走之前 shader �
 		auto rw3 = loadRuntimeConfig(w3.pathStr());
 		REQUIRE_FALSE(rw3.has_value());
 		CHECK(rw3.error().message.find("rtgi.denoise.wet_spec_filter") != std::string::npos);
+	}
+	{  // P4b 火点档 `wet_spec_firefly`（bool，默认 **false**）。
+	  // 🔴 本块只判"键在不在、类型对不对"；**蕴含** `wet_spec_filter` 不在解析期判（判点唯一 =
+	  //   `main_graph.cppm::requireWetSpecFilterRelations`，那里同时管 filter→nrd_split_tail；
+	  //   两处都判 = 两处可以判得不一样），所以这里 firefly=true 而 filter 缺省**照过**。
+		TempLua f0("rt_denoise_firefly_on",
+			"return { rtgi = { denoise = { wet_spec_firefly = true } } }\n");
+		auto rf0 = loadRuntimeConfig(f0.pathStr());
+		REQUIRE(rf0.has_value());
+		CHECK(rf0->rtgiDenoiseWetSpecFirefly == true);
+		// 缺键 = 默认 false（不写 = 与 P4a 逐位同，这条是出厂锚的前提）
+		TempLua f1("rt_denoise_firefly_absent", "return { rtgi = { denoise = { } } }\n");
+		auto rf1 = loadRuntimeConfig(f1.pathStr());
+		REQUIRE(rf1.has_value());
+		CHECK(rf1->rtgiDenoiseWetSpecFirefly == false);
+		// 类型错点名到**本键**（`1` 不是 bool：静默当"没写"= 扫参表里那一档根本没跑）
+		for (const char* bad : {"1", "\"true\"", "0.0"}) {
+			TempLua f2("rt_denoise_firefly_bad",
+				"return { rtgi = { denoise = { wet_spec_firefly = " + std::string{bad} + " } } }\n");
+			auto rf2 = loadRuntimeConfig(f2.pathStr());
+			REQUIRE_FALSE(rf2.has_value());  // 非 bool（1 / "true" / 0.0）一律拒
+			CHECK(rf2.error().message.find("rtgi.denoise.wet_spec_firefly") != std::string::npos);
+		}
 	}
 	{  // NaN / inf → 拒（这两路都是"一路进 push 污染整张历史"，比笔误更坏）
 		TempLua f("rt_denoise_nan", "return { rtgi = { denoise = { slow_history = 0/0 } } }\n");

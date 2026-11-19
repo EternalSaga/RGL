@@ -429,10 +429,22 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     // ── P4a：湿面权重（门 `rtgi.denoise.wet_spec_filter`；读者 = `rtgi_wet_spec_filter`）──
     // 只在能力组合取为真时写（关档那枚描述符是 radiance 存储槽的别名，多写一次 = 盖掉 radiance）。
-    // 阈值/式子 = `rtgi_nrd_shape.slang::nrdWetSpecWeight` 的唯一落点（那里写了"Bistro 标定、
-    // 换资产要重测"与为什么用 smoothstep）。天空/无效格写 **0**：与 guides `.w = 0`、
-    // radiance.w、viewz 同一套"这一格没有信息"的表示，而读者那侧 `!(wet > 0)` 的早退正好把它
-    // 并进"原样透传"那一支 ⟹ 本 pass 不需要第二条天空判据。
+    // 阈值/式子 = `rtgi_nrd_shape.slang` 的 `nrdWetSpecWeight` / `nrdWetRoughnessWeight` 唯一落点
+    // （那里写了"Bistro 标定、换资产要重测"与为什么用 smoothstep）。天空/无效格写 **0**：与 guides
+    // `.w = 0`、radiance.w、viewz 同一套"这一格没有信息"的表示，而读者那侧 `!(wet > 0)` 的早退正好
+    // 把它并进"原样透传"那一支 ⟹ 本 pass 不需要第二条天空判据。
+    //
+    // 通道语义（P4b 起两格有人读，其余两格恒 0）：
+    //   · `.x` = roughness 因子 × 距离因子 → 近/中景**空间滤波**的 lerp 系数（P4a 原样）；
+    //   · `.y` = **只** roughness 因子（不乘距离门）→ 全距离**火点抑制**的强度（门
+    //     `rtgi.denoise.wet_spec_firefly`）。这里**不**按 firefly 分支：pack 多写一格零成本，
+    //     而"门开不开"只改读者；因此 `firefly=false` 时 `.y` 与 P4a 归档的**交付画面**无关
+    //     （没人读它，而它也不参与 `.x` 的算法）。⚠ 它确实改变了 `rtgi_wet_weight` 这张图的
+    //     内容——该图不在 debug 读回白名单里，没有任何锚钉它的字节。
     if (push.wetSpecFilter != 0u)
-        g_outWetWeight[px] = float4(valid ? nrdWetSpecWeight(rough, viewZ) : 0.0, 0.0, 0.0, 0.0);
+    {
+        const float roughWeight = valid ? nrdWetRoughnessWeight(rough) : 0.0;
+        const float nearWeight = valid ? nrdWetSpecWeight(rough, viewZ) : 0.0;
+        g_outWetWeight[px] = float4(nearWeight, roughWeight, 0.0, 0.0);
+    }
 }

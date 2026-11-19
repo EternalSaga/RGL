@@ -485,23 +485,40 @@ static const float kWetRoughnessHi = 0.45;   // smoothstep 上沿（≥ 此值 �
 static const float kWetDistanceNear = 5.0;
 static const float kWetDistanceFar = 12.0;
 
-/// 湿面权重 ∈ [0,1]（P4a 能力组的唯一驱动量；写者 = `rtgi_nrd_pack`，读者 = `rtgi_wet_spec_filter`）。
-///
-/// 式子 = `(1 − smoothstep(lo, hi, roughness)) · (1 − smoothstep(distNear, distFar, viewZ))`：
-/// 低 roughness 的湿面拿粗糙度权重，近处再拿满、远处衰减到 0。两个乘子都用 `smoothstep`
-/// 而不是硬阈值，因为**权重会直接当 lerp 系数**——硬阈值在材质/距离边界上留 0↔1 的跳变，
-/// 那条跳变在交付图上就是可见的接缝。
+/// 粗糙度因子 ∈ [0,1]：低 roughness（湿滑表面）拿 1，高 roughness 拿 0。
 ///
 /// 🔴 `roughness` 必须是**线性 roughness**（`gbuffer_metalrough.g`，字节/255，不做 gamma），
 /// 即 `rtgi_nrd_pack` 已经抄进 `guides0.y` 的同一枚数（同源，不另取一份材质）。
+/// P4b 起它**单独**被消费一次（火点抑制，落 `rtgi_wet_weight.y`）：那颗亮点是不是火点与它在
+/// 多远无关，所以这一路不许乘距离门。
+float nrdWetRoughnessWeight(float roughness)
+{
+    return 1.0 - smoothstep(kWetRoughnessLo, kWetRoughnessHi, roughness);
+}
+
+/// 距离因子 ∈ [0,1]：近处拿满、`≥ kWetDistanceFar` 归 0（远处不挨空间滤波）。
+///
 /// 🔴 `viewZ` 必须是**欧氏距离** `length(P − eye)`（本仓 guides0.x 的口径），不是线性视深
-/// `dot(P−eye, forward)`；两者差一个 cosθ，斜面上能差 2 倍，而上面的 5/12 m 是按欧氏距离
-/// 对着 W 机位的带切点标的。天空 / 无效格由**调用方**写 0（本函数不知道有效位）。
+/// `dot(P−eye, forward)`；两者差一个 cosθ，斜面上能差 2 倍，而 5/12 m 是按欧氏距离对着
+/// W 机位的带切点标的。
+float nrdWetDistanceWeight(float viewZ)
+{
+    return 1.0 - smoothstep(kWetDistanceNear, kWetDistanceFar, viewZ);
+}
+
+/// 湿面权重 ∈ [0,1]（P4a 能力组的近/中景驱动量；写者 = `rtgi_nrd_pack`，读者 =
+/// `rtgi_wet_spec_filter`，落 `rtgi_wet_weight.x`）。
+///
+/// 式子 = 上面两枚之积。两个乘子都用 `smoothstep` 而不是硬阈值，因为**权重会直接当 lerp
+/// 系数**——硬阈值在材质/距离边界上留 0↔1 的跳变，那条跳变在交付图上就是可见的接缝。
+/// 天空 / 无效格由**调用方**写 0（本函数不知道有效位）。
+///
+/// P4b（2026-11-19）：两个因子各自可单取（火点抑制只吃 roughness 那枚，落 `.y`），因为"这颗
+/// 亮点是不是火点"与它在远处还是近处无关。两个因子与四条阈值都只有本文件这一处声明
+/// ⟹ 组合式与拆式不会各自漂。
 float nrdWetSpecWeight(float roughness, float viewZ)
 {
-    const float roughWeight = 1.0 - smoothstep(kWetRoughnessLo, kWetRoughnessHi, roughness);
-    const float distWeight = 1.0 - smoothstep(kWetDistanceNear, kWetDistanceFar, viewZ);
-    return roughWeight * distWeight;
+    return nrdWetRoughnessWeight(roughness) * nrdWetDistanceWeight(viewZ);
 }
 
 /// NRD 的 2-bit 通道解码（只服务测试/对账；生产路径不读回自己写的图）。

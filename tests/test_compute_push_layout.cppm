@@ -568,18 +568,27 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	CHECK(offsetof(RtgiNrdTemporalPush, historyValid) == offsetof(RtgiNrdPackPush, fullW));
 
 	// ── P4a 能力组自己的 push（`rtgi_wet_spec_filter.comp.slang`）──
-	// 5 格全是 uint、零 padding、20B；`step` 是**末格**（配置 `rtgi.denoise.wet_spec_step`）。
-	// 独有风险 = 它与 `RtgiAtrousPush` 的前四格同名同偏移（halfW/halfH/fullW/fullH），而第 5 格
-	// 分家：à-trous 是 `step`（uint，逐轮 1/2/4）、本枚也是 `step`（uint，湿面后置的 8）——
-	// 同名的巧合**不能**读成"两枚可互抄"：本枚没有 `outAlphaViewZ` / `copyOnly`，照抄构造体会
-	// 多填两格、`sizeof` 当场对不上。这里按名钉死 5 格。
-	CHECK(sizeof(RtgiWetSpecFilterPush) == 20);
+	// P4a 是 5 格 uint / 20B；**P4b（2026-11-19）追加第 6 格 `firefly` ⟹ 24B**，`step` 不再是
+	// 末格（原来那条"末格 = step + 4"因此**必须**改掉，留着它就是"末格必须是 step"的假判据——
+	// 同上面 temporal 那条 ⚠ 记的同型教训）。全格 uint、零 padding。
+	// 独有风险 = 它与 `RtgiAtrousPush` 的前四格同名同偏移（halfW/halfH/fullW/fullH），第 5 格
+	// 两边都叫 `step` 而含义不同（à-trous 逐轮 1/2/4、本枚湿面后置的 4），第 6 格才是本枚独有
+	// 的门。同名的巧合**不能**读成"两枚可互抄"：本枚没有 `outAlphaViewZ` / `copyOnly`，照抄
+	// 构造体会多填/少填、`sizeof` 当场对不上。这里按名钉死 6 格。
+	CHECK(sizeof(RtgiWetSpecFilterPush) == 24);
 	CHECK(offsetof(RtgiWetSpecFilterPush, halfW) == 0);
 	CHECK(offsetof(RtgiWetSpecFilterPush, halfH) == 4);
 	CHECK(offsetof(RtgiWetSpecFilterPush, fullW) == 8);
 	CHECK(offsetof(RtgiWetSpecFilterPush, fullH) == 12);
 	CHECK(offsetof(RtgiWetSpecFilterPush, step) == 16);
-	CHECK(sizeof(RtgiWetSpecFilterPush) == offsetof(RtgiWetSpecFilterPush, step) + 4);
+	// 🔴 `firefly` 与 `step` **同型相邻**（两格都是 uint）：串一位 = 把步长 4 当门用（非零 ⟹
+	//   恒真 = 出厂关档实际在跑火点抑制），或把门 0/1 当步长用（5×5 抽头全落中心格 = 配置写着
+	//   开了滤波而一格邻居都没混）。节点体那侧是指定初始化（`.step` / `.firefly`）⟹ 改名/换序
+	//   当场编不过，本处再钉"两格相邻且 firefly 是末格"。
+	CHECK(offsetof(RtgiWetSpecFilterPush, firefly)
+		== offsetof(RtgiWetSpecFilterPush, step) + 4);
+	CHECK(offsetof(RtgiWetSpecFilterPush, firefly) == 20);
+	CHECK(sizeof(RtgiWetSpecFilterPush) == offsetof(RtgiWetSpecFilterPush, firefly) + 4);
 	// 与 à-trous 的前四格同偏移（半→全换算的尺寸口径同源），但**不是**同一枚 push。
 	CHECK(offsetof(RtgiWetSpecFilterPush, fullW) == offsetof(RtgiAtrousPush, fullW));
 	CHECK(sizeof(RtgiWetSpecFilterPush) != sizeof(RtgiAtrousPush));

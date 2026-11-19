@@ -154,6 +154,10 @@ constexpr std::string_view kRuntimeKeys[]{
 	//   / `rtgiDenoiseWetSpecStep` 声明处；解析与拒绝 → `readRtgiDenoiseBlock`。
 	"rtgi.denoise.wet_spec_filter",
 	"rtgi.denoise.wet_spec_step",
+	// P4b（2026-11-19）火点抑制档：同样**不是**那七枚可调常数的一部分（结构档、不热载），
+	// 且蕴含 `wet_spec_filter`。阈值/窗口不住在配置里（shader 侧常数）。
+	// 语义 → `RuntimeConfig::rtgiDenoiseWetSpecFirefly` 声明处；解析 → `readRtgiDenoiseBlock`。
+	"rtgi.denoise.wet_spec_firefly",
 	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
 	"rtgi.nrd_external",
 	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir、与 nrd_external 互斥。

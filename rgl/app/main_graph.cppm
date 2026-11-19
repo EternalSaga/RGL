@@ -255,6 +255,17 @@ void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
  * （否则「配了能力而什么都没发生」会走成静默的 return false）。
  */
 void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {
+	// 🔴 P4b（2026-11-19）起本函数管**整条能力组链**的两级蕴含，且**不**在 `!wetSpecFilter` 时
+	//   早退——否则「只开 wet_spec_firefly」这条非法组合会走成一次静默的无事发生（配了能力而
+	//   什么都没变，正是本仓反复登记的假绿形态）。判点仍然**只有这一处**（解析期不判跨键蕴含，
+	//   免得两处可以各自判得不一样）。
+	if (runtime.rtgiDenoiseWetSpecFirefly && !runtime.rtgiDenoiseWetSpecFilter)
+		throw decorationRefused("rtgi.denoise.wet_spec_firefly = true",
+			"本门蕴含 rtgi.denoise.wet_spec_filter：火点抑制是 `rtgi_wet_spec_filter` 那条 pass "
+			"**里面**的分支（它读 rtgi_wet_weight.y，而那张图只在能力组开时才存在），能力组关着"
+			"开它 = 一条没有读者的配置位，图与画面都不会有任何变化",
+			"rtgi.denoise.wet_spec_filter = true（这才是本档要挂的 pass），"
+			"或 rtgi.denoise.wet_spec_firefly = false");
 	if (!runtime.rtgiDenoiseWetSpecFilter)
 		return;
 	if (!runtime.rtgiNrdSplitTail)
