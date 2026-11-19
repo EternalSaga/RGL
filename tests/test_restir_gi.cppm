@@ -4910,7 +4910,7 @@ TEST_CASE("nrd 自研尾双速历史源树契约：界来自快历史 / 钳在 l
 //    `test_scene_config.cppm` 的「rtgi.denoise 四枚」（本用例不重复钉，见上面 ③④ 那条分工）
 //  · shader 里把任一数值改回 `static const`（哪怕同时还在读 push）→ ① 红
 //  · 键表少登记一枚 → 既有覆盖率护栏红（不在本用例）
-TEST_CASE("降噪尾八枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
+TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点体不填默认数 / 出厂 lua == C++ 默认") {
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
@@ -4992,6 +4992,11 @@ TEST_CASE("降噪尾八枚调参接线源树契约：shader 零常量 / 节点�
 	CHECK_MESSAGE(countAll(nrdImpl, ".wetFarWeight = denoise->value.wetFarWeight") == 1,
 		"rtgi_nrd_impl 里 `.wetFarWeight = denoise->value.wetFarWeight` 不是恰一处："
 			<< countAll(nrdImpl, ".wetFarWeight = denoise->value.wetFarWeight"));
+	// P4d 第九枚：同一条判据（恰一处 + 必须从活值现取）。少 `->value` = 节点体抄了一份配置快照
+	//   ⟹ 热重载改不到端点，而本刀的立身理由就是"用户在现场能推到 100 m 看看"。
+	CHECK_MESSAGE(countAll(nrdImpl, ".wetFarEnd = denoise->value.wetFarEnd") == 1,
+		"rtgi_nrd_impl 里 `.wetFarEnd = denoise->value.wetFarEnd` 不是恰一处："
+			<< countAll(nrdImpl, ".wetFarEnd = denoise->value.wetFarEnd"));
 	CHECK_MESSAGE(countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
 		"rtgi_restir_impl（外部 NRD 臂 resolve）里米刻度填值不是恰一处："
 			<< countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
@@ -5053,7 +5058,7 @@ TEST_CASE("降噪尾八枚调参接线源树契约：shader 零常量 / 节点�
 //  · 去掉 `diagnostics().configReload` 早退 → ④ 红
 //  · 生效值日志漏掉任一枚键名 → ⑤ 红
 //  · 装配层或回调里凭空构造一份调参（`RtgiDenoiseTuning{12.0f, …}`）→ ⑥ 红
-TEST_CASE("降噪尾八枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
+TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只持指针 / 回调只搬这一族 / 门与日志口径") {
 	const std::string live = stripComments(readRepoFile("rgl/base/runtime_config.cppm"));
 	const std::string scene = stripComments(readRepoFile("rgl/app/main_scene.cppm"));
 	const std::string wiring = stripComments(readRepoFile("rgl/app/main_wiring.cppm"));
@@ -5149,12 +5154,14 @@ TEST_CASE("降噪尾八枚热载接线源树契约：一份活值 / 节点体只
 	//    （帽子改小时历史长度下一帧被 min(len+1,cap) 自校正 ⟹ 头 1–2 帧是过渡帧）。
 	//    为什么肯为一句措辞立判据：这条链是给扫参的人用的，而扫参的人只看日志——少一枚键名 =
 	//    那一档到底生没生效读不出来（与"注入没生效"同形），少过渡帧那句 = 把过渡帧当稳态记账。
-	// 🔴 P3 起是七枚、**P4c 起是八枚**：少点名一枚 = 扫那一个档的人只能靠画面判断注入生没生效，
-	//   而 extra=0 / far=0（出厂档）与"没读进去"给出**完全相同**的画面（帽子不加 / 远处不滤）——
-	//   日志是唯一的分界。
+	// 🔴 P3 起是七枚、P4c 起是八枚、**P4d 起是九枚**：少点名一枚 = 扫那一个档的人只能靠画面判断
+	//   注入生没生效，而 extra=0 / far=0（出厂档）与"没读进去"给出**完全相同**的画面（帽子不加 /
+	//   远处不滤）—— 日志是唯一的分界。P4d 的 `wet_far_end` 同样吃这条：它**没有**"关掉"的取值
+	//   （> 12 才合法）⟹ "端点到底推到了哪一档"只能从这行读；p4d 的测量台账要点名这枚键，靠的
+	//   就是它在引擎日志里可 grep（`keep_engine_log` 抄走的正是这份）。
 	for (std::string_view key : {"slow_history=", "fast_history=", "clip_gamma=", "sigma_luma=",
 		"hitdist_meter_scale=", "confidence_extra=", "confidence_extra_spec=",
-		"wet_far_weight="})
+		"wet_far_weight=", "wet_far_end="})
 		CHECK_MESSAGE(wiring.find(std::string{key}) != std::string::npos,
 			"热载成功那行没有点名生效值：" << key);
 	CHECK_MESSAGE(wiring.find("第 3 帧起算") != std::string::npos,
@@ -5376,36 +5383,60 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceNear") == 1,
 		"距离阈值被多处消费：" << countAll(shape, "smoothstep(kWetDistanceNear"));
 	CHECK_MESSAGE(shape.find("return nrdWetRoughnessWeight(roughness)"
-		" * nrdWetDistanceWeight(viewZ, farWeight);") != std::string::npos,
-		"组合式不再是『两枚因子相乘』（有人另写了一份 smoothstep = 第二份阈值真相）");
+		" * nrdWetDistanceWeight(viewZ, farWeight, farEnd);") != std::string::npos,
+		"组合式不再是『两枚因子相乘、且距离因子吃到两枚 far 形参』（有人另写了一份 smoothstep ="
+		" 第二份阈值真相；或把 farEnd 在组合式里就地写死 = 端点重新变成 shader 的常数）");
 	// 🔴 P4c（2026-11-19）距离因子里的**远处平台**：三行式子各钉一句（写法钉死 = 有人把 `max`
 	//   换成相加、或把 far 端点接成 near 端点时，这两条会红；相加那版实测在 farWeight>0.5 时
 	//   叫距离因子越过 1 = lerp 系数越界，而画面只是"远处更软"，没有任何别的读数能抓到）。
+	//   P4d（2026-11-19）：上端点从常量 `kWetDistanceFarEdge` 换成**形参** `farEnd`（配置
+	//   `rtgi.denoise.wet_far_end`）。式子形状一个字没动 —— 变的只是那个数的**来源**。
 	CHECK_MESSAGE(shape.find("const float farFloor = farWeight * (1.0 -"
-		" smoothstep(kWetDistanceFar, kWetDistanceFarEdge, viewZ));") != std::string::npos,
-		"远处平台那半条式子不在场或改了形（端点必须吃 kWetDistanceFar / kWetDistanceFarEdge，"
-		"不写数字 = 12/30 m 只有 shape 一处真相）");
+		" smoothstep(kWetDistanceFar, farEnd, viewZ));") != std::string::npos,
+		"远处平台那半条式子不在场或改了形（下界必须吃 kWetDistanceFar、上界必须吃形参 farEnd，"
+		"两处都不写数字 = 12 m 只住 shader、端点只住配置）");
 	CHECK_MESSAGE(shape.find("return max(nearWeight, farFloor);") != std::string::npos,
 		"距离因子不再取 max（改成相加 = 因子可越过 1，而 `.x` 直接当 lerp 系数用；改成只取 farFloor"
 		" = 近处被远处覆盖 = P4a 已定的近/中读数全漂）");
-	// far 端点两枚常量的消费次数：`kWetDistanceFar` 被两条 smoothstep 各吃一次（近段的终点 = 远段
-	// 的起点，同一个 12 m 数**只准有一枚常量**），`kWetDistanceFarEdge` 只被远段吃一次。
-	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceFar, kWetDistanceFarEdge") == 1,
-		"far 段的 smoothstep 不在场或不止一处：" << countAll(shape, "smoothstep(kWetDistanceFar, kWetDistanceFarEdge"));
+	// 常量的消费次数：`kWetDistanceFar`(12) 被**两条** smoothstep 各吃一次（近段的终点 = 远段的起点，
+	// 同一个 12 m 数**只准有一枚常量**）。⚠ P4d 起远段的上端点**不再是常量** ⟹ 判式换成两条：
+	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceFar, farEnd") == 1,
+		"far 段的 smoothstep 不在场或不止一处：" << countAll(shape, "smoothstep(kWetDistanceFar, farEnd"));
+	// 🔴 P4d 的反向半边（本刀最该红的一条）：端点自 P4d 起**只有配置一份真相**（成员默认 30.0
+	//   + 出厂 lua 那行，由 test_scene_config 的"出厂 == 成员默认"钉成同一语义）。shader 里只要
+	//   重新长出 `kWetDistanceFarEdge` 或任何 `30.0`，就是"两处可变"的现场：配置改了而画面按
+	//   那枚常数走，用户在现场调 `wet_far_end` 一格不动 —— 与 P3 那枚 `push.confidenceExtra`
+	//   填了值没人读是同一类失效，只是方向相反（那边缺读者，这边多了一份没人喂的副本）。
+	// ⚠ 判 `"30.0"` 而不是 `"30"`：本文件另有一处**无关**的位打包 `(a2 << 30)`（整数字面量）。
+	CHECK_MESSAGE(countAll(shape, "kWetDistanceFarEdge") == 0,
+		"shader 里又长出了 far 端点常量（`kWetDistanceFarEdge`）："
+			<< countAll(shape, "kWetDistanceFarEdge") << " 处 —— P4d 起端点住配置");
+	CHECK_MESSAGE(countAll(shape, "30.0") == 0,
+		"shader 里出现了字面量 30.0（端点的第二份副本？）：" << countAll(shape, "30.0"));
+	CHECK_MESSAGE(countAll(pack, "30.0") == 0,
+		"pack 里出现了字面量 30.0（端点没走 push？）：" << countAll(pack, "30.0"));
 	CHECK_MESSAGE(countAll(pack, "nrdWetSpecWeight(") == 1,
 		"pack 里湿面组合权重的调用不是恰一处：" << countAll(pack, "nrdWetSpecWeight("));
 	// 🔴 P4c 第八枚 push 格**真的有读者**（`push.wetFarWeight` 只在这一条式子里进 `.x`）：
 	//   填了值而 shader 没人读 = 用户在现场调 `wet_far_weight` 而画面一格不动（与 P3 那枚
 	//   `push.confidenceExtra` 立的是同一条判据）。⚠ 它**只准**进 `.x`：`.y`（火点强度）多乘
 	//   一枚距离因子 = 远处火点没人治，而那条路的读数在 P4b 已归档。
-	CHECK_MESSAGE(countAll(pack, "nrdWetSpecWeight(rough, viewZ, push.wetFarWeight)") == 1,
-		"pack 里 `push.wetFarWeight` 的读者不是恰一处："
-			<< countAll(pack, "nrdWetSpecWeight(rough, viewZ, push.wetFarWeight)"));
+	CHECK_MESSAGE(countAll(pack,
+			"nrdWetSpecWeight(rough, viewZ, push.wetFarWeight, push.wetFarEnd)") == 1,
+		"pack 里那两枚 push 格的读者不是恰一处："
+			<< countAll(pack, "nrdWetSpecWeight(rough, viewZ, push.wetFarWeight"));
+	// 🔴 P4d 第九枚同样"填了值必须有读者"（同 P4c 那条判据）；而它**只准**有一个读者：
+	//   两处消费 = 有人拿端点去判了别的东西（例如火点那一路），端点的语义就分家了。
+	CHECK_MESSAGE(countAll(pack, "push.wetFarEnd") == 1,
+		"pack 里 `push.wetFarEnd` 的读者不是恰一处：" << countAll(pack, "push.wetFarEnd"));
 	// doctest 不吃 `&&`（Expression Too Complex），两种渗法各钉一条。
 	CHECK_MESSAGE(countAll(pack, "nrdWetRoughnessWeight(rough) * push.wetFarWeight") == 0,
 		"`push.wetFarWeight` 渗进了 `.y`（粗糙度那一枚因子）：火点抑制被重新装上距离门 = P4b 归档失效");
 	CHECK_MESSAGE(countAll(pack, "roughWeight * push.wetFarWeight") == 0,
 		"`roughWeight` 又被乘了一次距离平台（`.y` 的语义 = 全距离的火点强度，见 ② 那条 float4 写点）");
+	// P4d：端点同样**只进 `.x`** —— 火点那条路（`.y`）一条距离因子都不乘，与端点推到多远无关。
+	CHECK_MESSAGE(countAll(pack, "roughWeight * push.wetFarEnd") == 0,
+		"`push.wetFarEnd` 渗进了 `.y`（粗糙度那一枚因子）：火点抑制被装上距离门 = P4b 归档失效");
 	// P4b 的 `.y`（只含粗糙度因子）：调用一处 + 写点**仍只有一处**（两格挤在同一条 float4 里）。
 	CHECK_MESSAGE(countAll(pack, "nrdWetRoughnessWeight(") == 1,
 		"pack 里粗糙度因子的调用不是恰一处（`.y` 的第二份写法会与此处漂）："

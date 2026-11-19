@@ -158,14 +158,19 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 语义/值域来历 → `RtgiDenoiseTuning::wetFarWeight` 声明处；解析与拒绝 →
 	// `readRtgiDenoiseTuning`。⚠ 它与下面三枚 `wet_spec_*` **不同族**：那三枚改图形态、不热载。
 	"rtgi.denoise.wet_far_weight",
-	// P4a（2026-11-19）能力组两枚：键在本块下（"降噪尾的参数"都归这一块），但**不是**那八枚
+	// P4d（2026-11-19）第九枚，**可热载**：上面那条地板的**衰减终点**（米，出厂 **30.0**）。
+	// 它管**覆盖距离**、`wet_far_weight` 管**平台高度** ⟹ 两枚正交（抬高度会把地板伸到更近，买不到
+	// 覆盖；要治 15–30 m 的中景颗粒得推这枚端点）。合法域 **> 12**（= 12 会让 smoothstep 分母为 0），
+	// 本块唯一严格下沿；不封顶、不钳制。语义与实测 → `RtgiDenoiseTuning::wetFarEnd`。
+	"rtgi.denoise.wet_far_end",
+	// P4a（2026-11-19）能力组两枚：键在本块下（"降噪尾的参数"都归这一块），但**不是**那九枚
 	// 可热载常数的一部分 —— 它们改图形态，不在热重载白名单里（重启才生效）。
 	// 🔴 湿面权重的**阈值**不在这里（它不是旋钮，唯一声明处 = shader 侧的
 	//   `rtgi_nrd_shape.slang::nrdWetSpecWeight`）。语义 → `RuntimeConfig::rtgiDenoiseWetSpecFilter`
 	//   / `rtgiDenoiseWetSpecStep` 声明处；解析与拒绝 → `readRtgiDenoiseBlock`。
 	"rtgi.denoise.wet_spec_filter",
 	"rtgi.denoise.wet_spec_step",
-	// P4b（2026-11-19）火点抑制档：同样**不是**那八枚可热载常数的一部分（结构档、不热载），
+	// P4b（2026-11-19）火点抑制档：同样**不是**那九枚可热载常数的一部分（结构档、不热载），
 	// 且蕴含 `wet_spec_filter`。阈值/窗口不住在配置里（shader 侧常数）。
 	// 语义 → `RuntimeConfig::rtgiDenoiseWetSpecFirefly` 声明处；解析 → `readRtgiDenoiseBlock`。
 	"rtgi.denoise.wet_spec_firefly",

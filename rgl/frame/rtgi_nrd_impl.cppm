@@ -537,14 +537,19 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 			"出口档={}（与 `splitTail` 是**两个** bool：关掉能力组不许连带关掉整条 spec 链）。"
 			"P4c（2026-11-19）：`.x` 的距离因子多一个**热载**地板 `wet_far_weight={}`（0 = 出厂档 = "
 			"完全不加）。⚠ 本值**同时**决定生效距离：实测 0.25 档从 9.72 m 起、0.5 档从 8.50 m 起把"
-			"权重抬到本值（12→30 m 降到 0，终点住 shader、不是旋钮），而 ≤8.33 m 的近景两档都逐格"
-			"不变。`.y` = 火点强度**不乘**距离因子 ⟹ 本枚不动火点那条路）",
+			"权重抬到本值，而 ≤8.33 m 的近景两档都逐格不变。`.y` = 火点强度**不乘**距离因子 ⟹ 本枚不动"
+			"火点那条路）。"
+			"P4d（2026-11-19）：那条地板的**衰减终点**也热载了 `wet_far_end={}` m（出厂 30 = 与 P4c 逐字"
+			"同；合法域 > 12，= 12 会让 smoothstep 分母为 0；P4c 时代它还是 shader 里的常数）。它与上一枚"
+			"**正交**：本枚管覆盖到哪一米、`wet_far_weight` 管平台多高 ⟹ 用户机位那种「路面铺在 10–30 m」"
+			"的中景颗粒要靠推本枚（抬 `wet_far_weight` 只会把地板伸到更近，买不到覆盖：30 终点下 20 m 只剩"
+			"0.09、25 m 只剩 0.03）。⚠ d ≤ 12 m 的权重与本枚无关 ⟹ 拉远端点不动近处。",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
 			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
 			hitTarget->sampled, denoise->value.hitdistMeterScale,
 			specSlots.radianceStorage, specSlots.specularSampled, splitTail ? 1 : 0,
 			p3Slots.viewZStorage, p3Slots.historySampled, wetWeightStorage,
-			wetSpecFilter ? 1 : 0, denoise->value.wetFarWeight);
+			wetSpecFilter ? 1 : 0, denoise->value.wetFarWeight, denoise->value.wetFarEnd);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -581,6 +586,10 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		//   从 9.72 m 起接管、0.5 档从 8.50 m 起（近景 ≤8.33 m 逐格不变）。现场调它的预期读法 =
 		//   **调强度 = 同时调射程**。公式与逐段读数 → `nrdWetDistanceWeight` 的 🔴 / p4c 距离剖面。
 		.wetFarWeight = denoise->value.wetFarWeight,
+		// 🔴 P4d 第九枚：**逐帧现取活值**（与上面几枚同一条纪律）。它是那条地板的**衰减终点**（米），
+		//   与 `wetFarWeight` **正交**：一枚管覆盖距离、一枚管平台高度。出厂 30.0 = 与 P4c 逐字同形
+		//   （P4c 的 A25 归档就是本枚 30 档的对照物）。合法域 > 12 的判点在解析期，本层不夹不判。
+		.wetFarEnd = denoise->value.wetFarEnd,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

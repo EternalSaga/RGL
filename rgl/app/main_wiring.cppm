@@ -28,8 +28,8 @@ import scene_config;  // loadSceneConfig（scene.lua 热套用）
 import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
 import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning
-                        //（hot_reload runtime.lua 只套 `rtgi.denoise` 那八枚，2026-11-17 起四枚 → P1.5 五枚 →
-//  P3 七枚 → P4c 八枚；块里另外三枚 `wet_spec_*` 是结构键，**不**在这条链上）
+                        //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
+//  P3 七枚 → P4c 八枚 → P4d 九枚；块里另外三枚 `wet_spec_*` 是结构键，**不**在这条链上）
 import camera;  // Camera ctx 类型（hot_reload 调参字段套用，10.3）
 import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
@@ -46,7 +46,7 @@ import rllogger;
 namespace RGL {
 
 /**
- * runtime.lua 的热套用 = **只**把解析结果里的 `rtgi.denoise` 那八枚搬进 ctx 那份活值。
+ * runtime.lua 的热套用 = **只**把解析结果里的 `rtgi.denoise` 那九枚搬进 ctx 那份活值。
  *
  * ## 为什么这是一条缝（不是"wireHotReload 太长所以挪一段"）
  *
@@ -76,7 +76,7 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	auto* logger = RLLogger::getInstance();
 	if (!cfg) {
 		if (logger)
-			logger->warn("hot_reload: runtime.lua 解析失败（rtgi.denoise 那八枚调参保留旧值）: {}",
+			logger->warn("hot_reload: runtime.lua 解析失败（rtgi.denoise 那九枚调参保留旧值）: {}",
 				cfg.error().message);
 		return;
 	}
@@ -87,7 +87,7 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	if (!live || !*live) {
 		if (logger)
 			logger->warn("hot_reload: runtime.lua 改了但降噪活值载体不在 registry.ctx() 里"
-				"（八枚未套用，本进程仍跑旧档）——查 assembleBackEnd 的 RtgiDenoiseLive emplace");
+				"（九枚未套用，本进程仍跑旧档）——查 assembleBackEnd 的 RtgiDenoiseLive emplace");
 		return;
 	}
 	// 只搬这一族：整份 RuntimeConfig 的其余成员一律不碰（写多了 = 把图门当调参热套）。
@@ -95,18 +95,21 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	(*live)->value = cfg->rtgiDenoise;
 	const RtgiDenoiseTuning& t = (*live)->value;
 	if (logger)
-		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 八枚 **生效值** "
+		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 九枚 **生效值** "
 			"slow_history={} fast_history={} clip_gamma={} sigma_luma={}"
 			" hitdist_meter_scale={} confidence_extra={} confidence_extra_spec={}"
-			" wet_far_weight={}"
+			" wet_far_weight={} wet_far_end={}"
 			"（第五枚 = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个值，1.0 = NRD 标准档；"
 			"第六/七枚 = 慢历史帽的置信度加成，diffuse / specular **各一枚**，0 = 帽子逐位等于"
 			" slow_history = 出厂档；第八枚 = P4c 湿面空间滤波的**距离地板高度** ∈ [0,1]，"
 			"0 = 出厂档 = 完全不加；⚠ 它同时决定生效距离（实测 0.25→9.72 m 起、0.5→8.50 m 起，"
-			"近景 ≤8.33 m 不动）。它只写进 rtgi_wet_weight.x，火点那一路（.y）不受它影响）"
+			"近景 ≤8.33 m 不动）；第九枚 = P4d 那条地板的**衰减终点** `wet_far_end`（米，出厂 30 = "
+			"与 P4c 逐字同，合法域 > 12）= **覆盖距离**，与第八枚**正交**（一枚管强度、一枚管范围；"
+			"拉远端点不动 d ≤ 12 m 的权重）。两枚都只写进 rtgi_wet_weight.x，"
+			"火点那一路（.y）不受它们影响）"
 			"（其余 runtime 键一律不热载 = 图形态，重启才生效）",
 			t.slowHistory, t.fastHistory, t.clipGamma, t.sigmaLuma, t.hitdistMeterScale,
-			t.confidenceExtra, t.confidenceExtraSpec, t.wetFarWeight);
+			t.confidenceExtra, t.confidenceExtraSpec, t.wetFarWeight, t.wetFarEnd);
 	if (logger)
 		// 稳态口径单独一行：量的人多半只 grep 生效值那行，过渡帧这条会在读图时被漏掉。
 		logger->info("hot_reload: 改值后前 1–2 帧历史长度在自校正，扫参读数从第 3 帧起算"
@@ -157,7 +160,7 @@ void wirePhysicsScriptHotReload(HotReloader& reloader, entt::registry& registry)
  * wireHotReload 定义（契约见 main.cppm 接口注释）。四条监视链 = 帧边界
  * HotReloader::poll 触发；回调只碰 ctx 值字段（不触碰 GPU 资源/资产表/registry 结构），
  * 解析失败 warn + 保留旧值。reloader 所有权在 hook 闭包内（ctx 活多久它活多久）。
- * 🔴 runtime.lua 那条链**只搬 `rtgi.denoise` 那八枚**（写 ctx 里的活值载体，2026-11-17 起），
+ * 🔴 runtime.lua 那条链**只搬 `rtgi.denoise` 那九枚**（写 ctx 里的活值载体，2026-11-17 起），
  *    裁决与口径在 `applyRtgiDenoiseHotReload`（本函数只登记它，不在这里判哪些键准进）。
  */
 void wireHotReload(entt::registry& registry) {
@@ -241,7 +244,7 @@ void wireHotReload(entt::registry& registry) {
 	reloader->watch(sourceDir / "log_level.json", [](const std::string& path) {
 		RLLogger::reloadLevels(path);
 	});
-	// ── runtime.lua：**只有** `rtgi.denoise` 那八枚走这条路（2026-11-17 起，扫参不重启）──────
+	// ── runtime.lua：**只有** `rtgi.denoise` 那九枚走这条路（2026-11-17 起，扫参不重启）──────
 	// 为什么值得热载（判据 = 一次实验的成本）：那几枚都是同一条算式吃的数（不新增 pass、不动附件
 	// 与槽号 ⟹ 不是图门），而扫参要跑几十档；不热载 ⟹ 每档付一次重启（实测 ~6 s）。
 	// 🔴 "哪些键准进活值"这条裁决不在这里，在 `applyRtgiDenoiseHotReload`（本函数只登记监视链）。
@@ -256,7 +259,7 @@ void wireHotReload(entt::registry& registry) {
 		.poll = [r = std::move(reloader)] { r->poll(); }});
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("hot_reload: 已启动，监视源树 {}"
-			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 那八枚 /"
+			"（scene.lua / camera.lua / log_level.json / runtime.lua 的 rtgi.denoise 那九枚 /"
 			" 物理脚本源文件）",
 			sourceDir.string());
 }

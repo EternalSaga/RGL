@@ -214,14 +214,24 @@ struct RtgiNrdPackPush
     uint  wetSpecFilter;
     /// P4c（2026-11-19，**热载**）：湿面距离权重的远处平台高度 ∈ [0,1]（配置
     /// `rtgi.denoise.wet_far_weight`，出厂 **0.0**）。唯一消费点 = 下面 `g_outWetWeight` 那条写式
-    /// 里的 `nrdWetSpecWeight(…, push.wetFarWeight)`（公式与 30 m 端点住
-    /// `rtgi_nrd_shape.slang::nrdWetDistanceWeight`，那里写了为什么用 `max` 而不是相加）。
+    /// 里的 `nrdWetSpecWeight(…, push.wetFarWeight, push.wetFarEnd)`（式子住
+    /// `rtgi_nrd_shape.slang::nrdWetDistanceWeight`，那里写了为什么用 `max` 而不是相加；
+    /// P4d 起**衰减终点也不再是本文件的常数**，它 = 下面那枚 `wetFarEnd`）。
     /// 🔴 **逐帧现取活值**（与 `hitDistMeterScale` 同一条纪律）：抄进成员 = 热载改不到，而这枚键的
     ///   存在理由就是"用户在现场边看边调"。
     /// 🔴 0 = **出厂档** ⟹ 前五张一格不动、第六张的 `.x` 也逐位同（`.y` 与本格无关）⟹ 出厂/门关/
-    ///   P4b 的 F1 三枚逐位锚都不受它影响。值域 [0,1] 的判点在解析期（`readRtgiDenoiseBlock`），
+    ///   P4b 的 F1 三枚逐位锚都不受它影响。值域 [0,1] 的判点在解析期（`readRtgiDenoiseTuning`），
     ///   本层不再夹一次（两处判 = 两处可以判得不一样）。
     float wetFarWeight;
+    /// P4d（2026-11-19，**热载**）：上面那条 `farFloor` 的**衰减终点**（米，出厂 **30.0**）。
+    /// 唯一消费点 = 下面 `g_outWetWeight` 那条写式里的 `nrdWetSpecWeight(…, push.wetFarEnd)`
+    /// （式子住 `rtgi_nrd_shape.slang::nrdWetDistanceWeight`；**shader 里没有 30 的副本**，
+    /// 默认只在 `RtgiDenoiseTuning::wetFarEnd` + `configs/runtime.lua`）。
+    /// 🔴 它与 `wetFarWeight` 是**正交**的两件事：本枚管**覆盖到哪一米**，那枚管**平台多高**。
+    ///   出厂 30 = 与 P4c 逐位同的那一档 ⟹ P4c 的 A25 归档就是本枚 30 档的对照物。
+    /// 🔴 合法域 `> 12`（`smoothstep(12,12,·)` 是退化式）；判点在解析期，本层不夹不判。
+    /// 🔴 与 `hitDistMeterScale` / `wetFarWeight` 同一条纪律：**逐帧现取活值**，抄进成员 = 热载改不到。
+    float wetFarEnd;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_fixed;
@@ -454,8 +464,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (push.wetSpecFilter != 0u)
     {
         const float roughWeight = valid ? nrdWetRoughnessWeight(rough) : 0.0;
-        // P4c：第三枚实参 = 远处平台高度（热载）。⚠ `.y` **不乘**任何距离因子（火点抑制仍全距离）。
-        const float nearWeight = valid ? nrdWetSpecWeight(rough, viewZ, push.wetFarWeight) : 0.0;
+        // P4c：第三枚实参 = 平台高度；P4d：第四枚 = 衰减终点（两枚都热载）。
+        // ⚠ `.y` **不乘**任何距离因子（火点抑制仍全距离）⟹ 这两枚都不会动火点那条路。
+        const float nearWeight = valid
+            ? nrdWetSpecWeight(rough, viewZ, push.wetFarWeight, push.wetFarEnd) : 0.0;
         g_outWetWeight[px] = float4(nearWeight, roughWeight, 0.0, 0.0);
     }
 }

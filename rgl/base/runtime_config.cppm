@@ -41,7 +41,7 @@ namespace RGL {
  *
  * `enabled` 是**创建期量**（决定渲染图里有没有 ssr pass、要不要领 ssr_applied RT，改它
  * 要走重启）；本结构的 6 枚是**每帧量**（每帧写进 scene data 尾区 @723776/@723792，
- * 改它不改图形态、不重建任何 RT）。⚠ 但 runtime.lua 的热载清单里**只有** `rtgi.denoise` 那八枚
+ * 改它不改图形态、不重建任何 RT）。⚠ 但 runtime.lua 的热载清单里**只有** `rtgi.denoise` 那九枚
  * （`RtgiDenoiseLive`，2026-11-17）⟹ 本结构的六枚**仍需重启进程**才生效；"每帧量"说的是
  * **机制**（引擎每帧现取），不是"热载已接"。接法现成（ctx 里那份值 + 一条 watcher 回调），
  * 只是还没有它的判据，不在本批。
@@ -131,7 +131,7 @@ export struct WetTuning {
 
 /**
  * NRD 形状去噪尾的 **8 枚可热载调参**（configs/runtime.lua `rtgi.denoise` 块，2026-11-17 四枚 →
- * P1.5 五枚 → P3 七枚 → P4c 八枚；同块下另有三枚**结构键**不在这份结构里，见下）。
+ * P1.5 五枚 → P3 七枚 → P4c 八枚 → P4d 九枚；同块下另有三枚**结构键**不在这份结构里，见下）。
  *
  * ## 这一族凭什么是"调参"，而核形状/轮数/step 序列不是（划界就是本结构的存在理由）
  *
@@ -266,7 +266,7 @@ export struct RtgiDenoiseTuning {
 	/// 湿面空间滤波的**距离地板高度**（P4c，2026-11-19；`rtgi.denoise.wet_far_weight`，默认
 	/// **0.0**；合法域 **[0,1]**）。落点 = `rtgi_nrd_pack` 的 `push.wetFarWeight` → 
 	/// `rtgi_nrd_shape.slang::nrdWetDistanceWeight` 的 `farFloor` 那一支：
-	/// `distW = max(1 − sm(5,12,viewZ), 本值 · (1 − sm(12,30,viewZ)))`，再乘粗糙度因子进
+	/// `distW = max(1 − sm(5,12,viewZ), 本值 · (1 − sm(12, wet_far_end, viewZ)))`，再乘粗糙度因子进
 	/// `rtgi_wet_weight.x`（= `rtgi_wet_spec_filter` 那条 pass 的截尾均值 lerp 系数）。
 	///
 	/// 为什么需要它（**已定的诊断，不重推**）：P4a 的距离门把远处整条掐掉，远处只剩 P4b 的中值
@@ -292,10 +292,35 @@ export struct RtgiDenoiseTuning {
 	/// ⚠ 衰减终点 30 m 与 12 m 起点都住 shader（`kWetDistanceFar` / `kWetDistanceFarEdge`，
 	///   Bistro/这台机位标定），**不是旋钮**（用户明确要求远处强度只留这一枚）。
 	float wetFarWeight = 0.0f;
+	/// 湿面空间滤波那条地板的**衰减终点**（P4d，2026-11-19；`rtgi.denoise.wet_far_end`，默认
+	/// **30.0** 米；合法域 **> 12.0**，严格拒 12 本身）。落点 = `rtgi_nrd_pack` 的
+	/// `push.wetFarEnd` → `rtgi_nrd_shape.slang::nrdWetDistanceWeight` 里
+	/// `farFloor = wetFarWeight · (1 − sm(12, 本值, viewZ))` 的那个上端点。
+	///
+	/// 为什么要单独一枚（**已定的诊断，不重推**）：P4c 之后用户换了机位（Bistro
+	/// `position = (55.921017, 5.857336, 33.894738)`，`fov 45°`，路面在 **10–30 m**，屏幕中景
+	/// ≈15–25 m），报"中距离颗粒比较多、yaw 一下就很明显"。而 30 m 这个端点是按 W/SP 机位
+	/// （湿面 6–20 m）标的 ⟹ 该机位的**中景正好压在衰减段末端**：
+	/// `farWeight=0.25` 时 d=20 m 只剩 0.09、d=25 m 只剩 0.03、d=30 m = 0；把 `farWeight`
+	/// 抬到 0.5 也只到 0.18/0.06（实测两档画面差 max 8 字节，肉眼几乎不变）。
+	/// ⟹ **抬高度买不到覆盖距离**：`wet_far_weight` 抬高只会把地板伸到更近（P4c §2 那条实测语义），
+	///   要治 15–30 m 得推端点。两枚因此正交：一枚管**强度**，一枚管**范围**。
+	/// 🔴 默认 30 是**交付锚**：30 档与 P4c 逐字同式 ⟹ 出厂图与 P4c 的 A25 归档都逐位不变
+	///   （判据 = `/home/robin/program/p4/p4d/tools/check_bitwise.sh`，E30 臂 vs `p4c/out/A25_*`）。
+	///   翻默认等用户拍，本刀不翻。
+	/// 🔴 值域 **> 12**（判点 `readRtgiDenoiseTuning`，`inclusive=false` 那条严格下沿）：
+	///   `smoothstep(12,12,·)` 分母为 0 = 退化式（Slang 侧给什么不算契约）；下沿**不含** 12，
+	///   与同块那几枚"0 是合法出厂档"的含界语义**刻意不同**。上界**不封顶**也不钳制：
+	///   端点越远 = 覆盖越远，代价是远处纹理被拉进滤波（读数在 p4d），没有"越界就错"的闭式界。
+	/// ⚠ 端点**不是强度**：d ≤ 12 m 处 `farFloor` 恒 = `wetFarWeight`，与 `farEnd` 无关
+	///   ⟹ 拉远端点**不会**动近处与 12 m 以内的权重（这条是 p4d 的 W/SP near 带反向判据）。
+	/// 🔴 与同块那三枚 `wet_spec_*` **不同族**（那三枚改图形态、重启才生效）；与
+	///   `wet_far_weight` 同族：只是一个乘进 `.x` 的数 ⟹ 走热重载白名单。
+	float wetFarEnd = 30.0f;
 };
 
 /**
- * 上面那八枚的**活值**载体（热载通路，2026-11-17 四枚；P1.5 起第五枚
+ * 上面那九枚的**活值**载体（热载通路，2026-11-17 四枚；P1.5 起第五枚
  * `hitdistMeterScale` 走**同一条**通路——不是"顺手也挂上去"：它天然需要跨 pass 同值，
  * 而本载体就是"跨 pass 同值"在本仓的唯一形态，两个节点体各自按值拷一份的话，
  * resize/热载时两臂就会吃不同档，正是本键要防的那条错）。
@@ -322,7 +347,7 @@ export struct RtgiDenoiseTuning {
  *
  * ## 🔴 默认值的唯一来源**没有**搬动
  *
- * 本结构的成员就是 `RtgiDenoiseTuning` ⟹ 这八枚的默认值只住在那八个字段的成员初始化里。
+ * 本结构的成员就是 `RtgiDenoiseTuning` ⟹ 这九枚的默认值只住在那九个字段（P4d 起）的成员初始化里。
  * 创建点写的是"把解析出来的那份装进去"，**不填任何数**（同上批那条 🔴）。
  *
  * ## 热载的语义边界（日志措辞必须与此一致）
@@ -334,7 +359,7 @@ export struct RtgiDenoiseTuning {
  * 两种方向都 ⟹ 改值后的前 1–2 帧还在自校正途中，扫参读数从第 3 帧起算。
  */
 export struct RtgiDenoiseLive {
-	/// 当前生效的八枚。写侧 = `main:wiring` 的 runtime.lua 回调（只写 `cfg.rtgiDenoise`）；
+	/// 当前生效的九枚。写侧 = `main:wiring` 的 runtime.lua 回调（只写 `cfg.rtgiDenoise`）；
 	/// 读侧 = `RtgiNrdTemporal::record`（三枚 + P3 两枚 extra）、`RtgiAtrous::record`
 	/// （`sigmaLuma` 一枚）、`RtgiNrdPack::record` 与 `RtgiRestirResolve::record`
 	/// （`hitdistMeterScale` 各一枚，P1.5 起：两条命中距离消费路**同一个活值**）、
@@ -1484,10 +1509,10 @@ export struct RuntimeConfig {
 	/**
 	 * 降噪尾的 8 枚可热载调参（configs/runtime.lua `rtgi.denoise` 块；逐枚语义 → `RtgiDenoiseTuning`）。
 	 *
-	 * 八枚各自的语义/档位来历/合法域 → `RtgiDenoiseTuning` 声明处（本行不重述）。
+	 * 九枚各自的语义/档位来历/合法域 → `RtgiDenoiseTuning` 声明处（本行不重述）。
 	 * 🔴 **本块不受 `rtgi.nrd_shape` 门管辖**，这是刻意的：`sigma_luma` 走的是 à-trous 那条
 	 * pass，而它**门关也在跑**（`appendRtgiDenoiseTail` 的 `else` 分支 = `appendRtgiAtrousOnly`）
-	 * ⟹ 出厂档与三枚门关逐位锚**吃的就是这八枚的默认值**（门开着才生效的是那三枚帽子/γ，
+	 * ⟹ 出厂档与三枚门关逐位锚**吃的就是这九枚的默认值**（门开着才生效的是那三枚帽子/γ，
 	 * 它们在 `nrd_shape=false` 时不进图）。写"门关 = 本块无效"会读出一条假的安全感。
 	 * ⚠ 正因如此，把本块任何一枚的默认值改掉 = **动锚**，不是"改一个实验档"。
 	 */
@@ -1537,7 +1562,7 @@ export struct RuntimeConfig {
 	 * `g_specular` 改读后者。关 = 这两张附件、这条 pass、pack 那条输出边**全部不存在**
 	 * （不申报而不是"申报了没人读"，逐字同 `rtgiNrdSplitTail` 那条纪律）。
 	 *
-	 * 🔴 **它不是 `RtgiDenoiseTuning` 的成员**，虽然键住在 `rtgi.denoise` 下面：那八枚全在
+	 * 🔴 **它不是 `RtgiDenoiseTuning` 的成员**，虽然键住在 `rtgi.denoise` 下面：那九枚全在
 	 *   热重载白名单里（写侧收口整份拷进活值载体），而本门改的是**图形态**。热套它的两种落场
 	 *   都是假绿（只写活值 = 配置说开了而图没变；真改图 = 越过"回调只碰 ctx 值字段"的契约），
 	 *   所以本门与 `rtgi.nrd_split_tail` 同族 = **重启才生效**。解析/拒绝仍走同一条路
@@ -1561,7 +1586,7 @@ export struct RuntimeConfig {
 	 * 它与 à-trous 的逐轮 step（1/2/4，来自 `kRtgiAtrousStages` 那张表）**无关**：本 pass 只有一轮。
 	 * 🔴 与上面那枚同样是**结构档**（不进 `RtgiDenoiseTuning`、不热载）：它只在能力组开时进 push，
 	 *   单独换它不改图形态，但"半档"（能力组关着改步长）会让启动日志回声一个没人读的数 ——
-	 *   与那八枚"每帧生效"的调参分开，热载语义才只有一条。
+	 *   与那九枚"每帧生效"的调参分开，热载语义才只有一条。
 	 */
 	uint32_t rtgiDenoiseWetSpecStep = 4u;
 

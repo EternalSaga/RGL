@@ -1095,7 +1095,7 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
 // 所以不在此挂号——挂号 = 把它们变成模块对外契约的一部分，而它们不是）。
 /**
  * 实时链（两条臂）的全部节点体登记：生产段按 `rtgiRestir` 二选一 + 去噪尾共享。
- * @param rtgiDenoise 降噪尾八枚可热载调参的**活值**载体（`rtgi.denoise`）。🔴 **同一个 shared_ptr
+ * @param rtgiDenoise 降噪尾九枚可热载调参的**活值**载体（`rtgi.denoise`）。🔴 **同一个 shared_ptr
  *                 传给两条尾**（temporal 吃其中三枚 = 帽子两枚 + γ，à-trous 吃第四枚 = σ_l 的 K）：
  *                 唯一实例由 `assembleBackEnd` 创建并 emplace 进 `registry.ctx()`，本函数只往下
  *                 **递指针**——任何一处改成拷一份值，那条尾就当场退回"改档要重启"（2026-11-17
@@ -1243,7 +1243,7 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 与图装饰用的是同一份决策表）。本函数把它与图事实 `contactShadowDecorated`
  *                 做**合取**后再往下传（图事实决定「有没有」，档位决定「哪一份 SPV」）；
  *                 `ss` 档在这里多领两枚与 rtgi 无关的槽（depth 采样槽 + point sampler，都幂等）。
- * @param rtgiDenoise 降噪尾的八枚可热载调参（`configs/runtime.lua` 的 `rtgi.denoise` 块，
+ * @param rtgiDenoise 降噪尾的九枚可热载调参（`configs/runtime.lua` 的 `rtgi.denoise` 块，
  *                 `configs.runtime.rtgiDenoise` 原样透传）= **起跑那一刻的快照**。本函数把它装进
  *                 `RtgiDenoiseLive` 活值载体（唯一实例）→ emplace 进 `registry.ctx()` → 把那个
  *                 shared_ptr 透给 `assembleRtgiTrace`，它再分给 `RtgiNrdTemporal`（帽子两枚 + γ）
@@ -1309,9 +1309,9 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
  *   · camera.lua → Camera 调参字段（fov/near/far/fpsSpeed/各灵敏度/键位）；
  *     **姿态与模式不套**（运行中相机已漂移，position/target 覆盖 = 瞬移；mode 切换
  *     涉及 basis 状态语义，重启生效）
- *   · runtime.lua → **只有 `rtgi.denoise` 那八枚**（2026-11-17 加，扫参不重启）。写的是
+ *   · runtime.lua → **只有 `rtgi.denoise` 那九枚**（2026-11-17 加，扫参不重启）。写的是
  *     `registry.ctx()` 里那个 `shared_ptr<RtgiDenoiseLive>` 的 `value`，消费者每帧现取。
- *     🔴 **只此八枚**：runtime.lua 的其余全部键（各道图门、`nrd_shape`、轮数、`ao.mode`、
+ *     🔴 **只此九枚**：runtime.lua 的其余全部键（各道图门、`nrd_shape`、轮数、`ao.mode`、
  *     `aa`…）改的都是**图形态**，热套 = 描述符与 barrier 按两张不同的图走，只有重启才成立；
  *     日志的措辞因此必须点名"其余键不热载"，否则"runtime.lua 已热载"会被读成整份都生效了。
  *     值域判点仍在解析期（本回调先 `loadRuntimeConfig` 再搬）⟹ 非法档 = 解析失败 = warn +

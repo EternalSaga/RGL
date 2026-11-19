@@ -74,7 +74,7 @@ import scene_data;           // SceneDataService：pack 吃 headerSlot（scene.s
 import render_target_cache;  // RenderTargetCache（各枚槽的 ensure 入口 + record 期读 generation）
 import render_graph;         // kRtgiNrd* / kRtgiFixedName / kRtgiDiffuseName + resolvedRtExtent
 import compute_registry;     // ComputePassBody（本模块三个类实现的接口）
-import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 八枚可热载调参的载体：本类的
+import runtime_config;       // RtgiDenoiseTuning（`rtgi.denoise` 九枚可热载调参的载体：本类的
                              // push 那三枚数值**只从它取**，不在本层留第二份默认值）
 
 namespace RGL {
@@ -342,16 +342,16 @@ private:
 	 */
 	uint32_t frameIndex = 0;
 	/**
-	 * 降噪尾八枚调参的**活值**载体（配置 `rtgi.denoise`；本类只读其中三枚 + P4c 那一枚 push 填值）。
+	 * 降噪尾九枚调参的**活值**载体（配置 `rtgi.denoise`；本类只读其中三枚 + P4c 那一枚 push 填值）。
 	 * 🔴 **构造期不拷值**（2026-11-17 之前拷的是一份 `RtgiDenoiseTuning`）：拷值 = 热载改不到它，
 	 *    扫一档就得重启进程。这里只持 shared_ptr ⟹ 唯一那份住在 `registry.ctx()`，`record()`
 	 *    每帧现取（线程与生命周期契约 → `RtgiDenoiseLive` 声明处）。
-	 * 🔴 **不在这里填默认值、不在这里判值域**：这八枚的唯一声明处 = `RtgiDenoiseTuning`
+	 * 🔴 **不在这里填默认值、不在这里判值域**：这九枚的唯一声明处 = `RtgiDenoiseTuning`
 	 *    成员初始化，唯一判点 = 解析期（`readRtgiDenoiseBlock`）。本类与 `record` 之间只有
 	 *    「抄进 push」这一件事——把 12/6/2 抄进这里 = 同一物理量第二份真相，而它会盖掉配置
 	 *    （症状与 2026-11-17 之前"常量在 shader 里"完全同族：配置改了、跑的还是那个数）。
 	 * ⚠ 存整个结构体而不是三枚 float 是刻意的：push 填值处写 `denoise.slowHistory` 这种
-	 *    **按名**的形式，八枚里挑错一枚（把 `sigmaLuma` 当帽子填）当场编不过。
+	 *    **按名**的形式，九枚里挑错一枚（把 `sigmaLuma` 当帽子填）当场编不过。
 	 */
 	std::shared_ptr<RtgiDenoiseLive> denoise;
 	/**

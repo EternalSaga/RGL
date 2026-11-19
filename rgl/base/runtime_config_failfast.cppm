@@ -510,7 +510,7 @@ namespace RGL {
 			"这四枚是以 float 进 push 的，收窄成 inf 之后 shader 侧读不出错", path, dotted, value);
 	// 上界默认 +inf（= 只管下沿，历史那七枚的写法一字不动）。P4c 的 `wet_far_weight` 是本块里
 	// 唯一**双边**域的一枚，它走**同一条**判式与**同一条**消息（rangeText 写的就是完整合法域）——
-	// 不另开一个专属 `if`：`readOne` 这个 lambda 的立身之本就是"八枚的契约一字不差地同"，
+	// 不另开一个专属 `if`：`readOne` 这个 lambda 的立身之本就是"九枚的契约一字不差地同"，
 	// 一枚有专属判式而另一枚没有 = 下一枚加进来时没人知道该照哪一份抄。
 	const bool below = inclusive ? value < lower : value <= lower;
 	if (below || value > upper)
@@ -520,11 +520,11 @@ namespace RGL {
 }
 
 /**
- * `rtgi.denoise` 里**热载那八枚**（= `RtgiDenoiseTuning` 的全部成员）的读 + 值域 + 落地 + 交叉。
+ * `rtgi.denoise` 里**热载那九枚**（= `RtgiDenoiseTuning` 的全部成员）的读 + 值域 + 落地 + 交叉。
  *
  * ## 为什么这是一条缝（P4c 2026-11-19 拆的；判据 = 目标结构与契约，不是"哪里有余量"）
  * 调用点 `readRtgiDenoiseBlock` 从此只管两件事：键轨迹 + 三枚**结构键**。这两族的区别不是风格：
- *   · 本函数那八枚写进 `RtgiDenoiseTuning`，**全在** `diagnostics.config_reload` 白名单里
+ *   · 本函数那九枚写进 `RtgiDenoiseTuning`，**全在** `diagnostics.config_reload` 白名单里
  *     （写侧收口整份拷进活值载体，下一帧生效）；
  *   · 那三枚改图形态或分支存在性，**重启才生效**，热套 = 假绿。
  * 混在一个函数里时"新键该进哪一份"没有代码边界可依，只能读注释；而实测本函数在 P4c 加到
@@ -540,12 +540,12 @@ namespace RGL {
  */
 [[nodiscard]] static std::optional<std::string> readRtgiDenoiseTuning(const LuaTable& block,
 	RtgiDenoiseTuning& t, std::string_view path) {
-	// 每枚一个局部 double（初值 = 成员默认）：读 → 判 → **八枚都落地之后**再判交叉那一条，
+	// 每枚一个局部 double（初值 = 成员默认）：读 → 判 → **九枚都落地之后**再判交叉那一条，
 	// 这样"只写 fast 越界"与"两枚合起来越界"两种现场都能拦住。
 	double slow = t.slowHistory, fast = t.fastHistory, gamma = t.clipGamma, lumaK = t.sigmaLuma,
 	       meter = t.hitdistMeterScale, extra = t.confidenceExtra,
-	       extraSpec = t.confidenceExtraSpec, farW = t.wetFarWeight;
-	// 逐枚「读 + 判」的一条式子（写成 lambda 而不是八份复制：八枚的**契约**必须一字不差地同，
+	       extraSpec = t.confidenceExtraSpec, farW = t.wetFarWeight, farEnd = t.wetFarEnd;
+	// 逐枚「读 + 判」的一条式子（写成 lambda 而不是九份复制：九枚的**契约**必须一字不差地同，
 	// 复制八份就有"第 3 枚忘了判有限"这种可错面）。错误消息里的点分全名由调用点给，不在此拼
 	// `{}` 前缀——报错要能直接对着 lua 那一行改。`upper` 只有一枚用得到（`wet_far_weight` 的 1.0），
 	// 但它走的是同一条判式，所以"合法域"这件事在代码里仍只有一种写法。
@@ -601,10 +601,22 @@ namespace RGL {
 			"∈ [0,1]（远处空间滤波的强度：0 = 出厂档 = 远处不滤；1 = 远处与近处同强度）",
 			0.0, true, farW, 1.0))
 		return err;
+	// P4d 第九枚（2026-11-19）：上面那条地板的**衰减终点**（米），本块里唯一**严格下沿**的一枚。
+	// 🔴 下沿**不含** 12：`smoothstep(12, 12, ·)` 分母为 0 = 退化式（shader 侧没有任何"合理"的
+	//   第二义可读）。这与同块 ⑥⑦⑧ 的"0 是合法出厂档（含界）"**刻意相反**，不是笔误。
+	//   `inclusive=false` 走的就是 `checkTuningRange` 里 `value <= lower` 那条严格判式 ——
+	//   不另开专属 `if`（判式在代码里仍只有一种写法）。
+	// 上界**不封顶、不钳制**：端点越远 = 覆盖越远，代价落在远处纹理上（p4d 的表就是给这个取舍
+	//   看的），没有"越界即错"的闭式界；钳了会把用户请求的那一档记成另一个数。
+	if (auto err = readOne("wet_far_end", "rtgi.denoise.wet_far_end",
+			"> 12（farFloor 的衰减终点，米；= 12 会让 smoothstep 分母为 0；越远覆盖越远）",
+			12.0, false, farEnd))
+		return err;
 	t.confidenceExtra = static_cast<float>(extra);
 	t.confidenceExtraSpec = static_cast<float>(extraSpec);
 	t.wetFarWeight = static_cast<float>(farW);
-	// ⑨ 交叉判据（八枚**都落地**之后判：缺键那一侧吃成员默认）。
+	t.wetFarEnd = static_cast<float>(farEnd);
+	// ⑩ 交叉判据（九枚**都落地**之后判：缺键那一侧吃成员默认）。
 	if (t.fastHistory > t.slowHistory)
 		return fmt::format("runtime config ({}): rtgi.denoise.fast_history ({}) 不能大于 "
 			"slow_history ({})——快历史是慢历史裁剪的界来源，它必须不更长（界比被约束的那条历史"
@@ -615,7 +627,7 @@ namespace RGL {
 
 /**
  * `rtgi.denoise` 嵌套块解析（2026-11-17）：**只做两件事** —— 记键轨迹 + 读那三枚**结构键**；
- * 八枚可热载调参（→ `RtgiDenoiseTuning`）在 `readRtgiDenoiseTuning`，拆的理由写在那儿。
+ * 九枚可热载调参（→ `RtgiDenoiseTuning`）在 `readRtgiDenoiseTuning`，拆的理由写在那儿。
  *
  * ## 为什么住本分区（契约 = 职责，不是文件余量）
  *
@@ -628,31 +640,35 @@ namespace RGL {
  * （一句话：本块这些键的**全部**消费者就是 push 填值处，构造期没有别的判断要做，解析期就是
  * 唯一那一处；不是"多拦一层"，是"只有一层"）。
  *
- * ## 八条值域拒绝 + 一条交叉 + 三枚结构键
+ * ## 九条值域拒绝 + 一条交叉 + 三枚结构键
  *
- * **热载那八枚**（写进 `RtgiDenoiseTuning`）：① `slow_history` ≥ 1 ② `fast_history` ≥ 1
+ * **热载那九枚**（写进 `RtgiDenoiseTuning`）：① `slow_history` ≥ 1 ② `fast_history` ≥ 1
  * ③ `clip_gamma` > 0 ④ `sigma_luma` > 0 ⑤ `hitdist_meter_scale` > 0 ⑥ `confidence_extra` ≥ 0
  * ⑦ `confidence_extra_spec` ≥ 0 ⑧ **`wet_far_weight` ∈ [0,1]**（P4c 2026-11-19 新增；下沿含 0 =
- * 出厂档，上沿含 1，>1 = 远处过度混合而且没有任何一处会报错）
- * —— 八枚各自先过"是数 / 有限 / float 可表示"三道，再过各自的下沿；⑨
+ * 出厂档，上沿含 1，>1 = 远处过度混合而且没有任何一处会报错）⑨ **`wet_far_end` > 12**
+ * （P4d 2026-11-19 新增；本块唯一**严格**下沿：= 12 会让 `smoothstep(12,12,·)` 分母为 0；
+ * 不封顶也不钳制）
+ * —— 九枚各自先过"是数 / 有限 / float 可表示"三道，再过各自的下沿；⑩
  * **`fast_history ≤ slow_history`**（两枚都读了之后判，任一枚缺键时拿成员默认参与判
- * ⟹ 只写一枚也能拦住越界那一侧）。⑨ 是机制约束不是笔误面：快历史是慢历史裁剪的界来源，
+ * ⟹ 只写一枚也能拦住越界那一侧）。⑩ 是机制约束不是笔误面：快历史是慢历史裁剪的界来源，
  * 它必须不更长（→ `RtgiDenoiseTuning::fastHistory`）。
  * ⚠ ⑥⑦⑧ 的**下界含 0** 与 ③④⑤ 的**不含 0** 是两套语义，不是笔误：③④⑤ 的 0 = "让那条判据
  * 整条消失"（要拒），而 ⑥⑦ 的 0 = "帽子不加成"、⑧ 的 0 = "远处不滤波"= **出厂档**
- * （要收，本刀的逐位判据就落在它上面）。
+ * （要收，本刀的逐位判据就落在它上面）。⑨ 是第三套：**下沿 12 不含** —— 那个端点本身就是退化式，
+ * 没有任何"含进来也对"的读法。⟹ **含界/严格是按每个端点的语义定的**，不是"这一族统一怎么判"；
+ * 新增键先问"这个边界值有没有合法语义"再选 `inclusive`，别照抄邻居那一行。
  * ⚠ P4a 起本块还多**三枚结构键**（`wet_spec_filter` / `wet_spec_step` / P4b 的
  *   `wet_spec_firefly`）：同在本块下解析、同样 fail-fast，但**不写进** `RtgiDenoiseTuning`
- *   （那八枚全在热重载白名单里，而这三枚改图形态或改分支存在性 —— 热套 = 配置说开了而图没变）。
- *   所以下面"本块八枚都在白名单里"那句话只对那八枚成立。
+ *   （那九枚全在热重载白名单里，而这三枚改图形态或改分支存在性 —— 热套 = 配置说开了而图没变）。
+ *   所以下面"本块九枚都在白名单里"那句话只对那九枚成立。
  * 逐键默认值唯一真相源 = `RtgiDenoiseTuning` 成员初始化，本函数**不写**任何 fallback 数。
  *
  * ## 与热重载的边界
  *
- * 本块的**热载那八枚**（①–⑧）都在 `diagnostics.config_reload` 的白名单里（2026-11-17 起，写侧收口 =
+ * 本块的**热载那九枚**（①–⑨）都在 `diagnostics.config_reload` 的白名单里（2026-11-17 起，写侧收口 =
  * `main_wiring.cppm::applyRtgiDenoiseHotReload`）⟹ 它走的仍是**本函数**这条判点：热载那条
  * 写入路径收口处重跑一次 `loadRuntimeConfig`，非法档 = 解析失败 = 保留旧值并 warn。
- * 键轨迹在块入口**无条件**记全（表名一条 + 十一枚子键 = 覆盖率护栏输入；表名一条的口径由
+ * 键轨迹在块入口**无条件**记全（表名一条 + 十二枚子键 = 覆盖率护栏输入；表名一条的口径由
  * `rtgi.grid` 确立：表形态块 = 表名一条 + `表.子键` 各一条）。
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标（只写 `rtgiDenoise` 一个字段）
@@ -671,6 +687,7 @@ namespace RGL {
 	trace.read.emplace_back("rtgi.denoise.confidence_extra");
 	trace.read.emplace_back("rtgi.denoise.confidence_extra_spec");
 	trace.read.emplace_back("rtgi.denoise.wet_far_weight");
+	trace.read.emplace_back("rtgi.denoise.wet_far_end");
 	// P4a 两枚（同在本块下、**不**进 RtgiDenoiseTuning，理由见下面读点那条 🔴）。
 	trace.read.emplace_back("rtgi.denoise.wet_spec_filter");
 	trace.read.emplace_back("rtgi.denoise.wet_spec_step");
@@ -681,8 +698,8 @@ namespace RGL {
 	const LuaTable block = rtgi.getTable("denoise");
 	if (!block.valid())
 		return std::nullopt;
-	// 热载那八枚（写进 `RtgiDenoiseTuning`）单独一个函数：契约与下面三枚**结构键**不同族，
-	// 拆的理由写在 `readRtgiDenoiseTuning` 的头注释里（一句话：那八枚可热载、这三枚改图形态）。
+	// 热载那九枚（写进 `RtgiDenoiseTuning`）单独一个函数：契约与下面三枚**结构键**不同族，
+	// 拆的理由写在 `readRtgiDenoiseTuning` 的头注释里（一句话：那九枚可热载、这三枚改图形态）。
 	if (auto err = readRtgiDenoiseTuning(block, cfg.rtgiDenoise, path))
 		return err;
 	// ── P4a/P4b 的三枚**结构键**：同在本块下，但**不进** `RtgiDenoiseTuning` ──────────────────
@@ -700,7 +717,7 @@ namespace RGL {
 		return err;
 	// 步长的合法域 **≥ 1 的整数**。0 不是"没调好"而是**能力整条消失**：5×5 的 25 个抽头会全落在
 	// 中心格（`px + offset*0`），输出 = 输入 × 权重 + 输入 × (1−权重) ⟹ 配置写着"能力组开了"
-	// 而一个邻居都没混 —— 与"钳制 + warn"在这里**刻意相反**（同上面那八枚那条：本块的读数是逐档
+	// 而一个邻居都没混 —— 与"钳制 + warn"在这里**刻意相反**（同上面那九枚那条：本块的读数是逐档
 	// 对比出来的，静默换档 = 扫参表里那一列记的是"我请求的档"、跑的是另一个数）。
 	int32_t wetStep = static_cast<int32_t>(cfg.rtgiDenoiseWetSpecStep);
 	if (auto err = readStrictIntKey(block, "wet_spec_step", "rtgi.denoise.wet_spec_step",

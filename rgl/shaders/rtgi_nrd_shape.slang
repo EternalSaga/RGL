@@ -484,13 +484,14 @@ static const float kWetRoughnessHi = 0.45;   // smoothstep 上沿（≥ 此值 �
 //     **镜面反射核**（源的距离决定核半径），与这里的屏幕尺度不是同一件事，别混。
 static const float kWetDistanceNear = 5.0;
 static const float kWetDistanceFar = 12.0;
-/// P4c（2026-11-19）**far 段的衰减终点**：`farFloor` 从 `kWetDistanceFar`(12 m) 起向本值平滑降到
-/// 0（本值之外恒 0）。⚠ 本值**不是**地板的起点 —— 地板在 12 m 之内也是满高，见
-/// `nrdWetDistanceWeight` 那条 🔴（实测语义，别照字面读成"12 m 之外才有"）。为什么是 30 m：W 机位的湿面掩膜在相机欧氏距离上铺到 ~14–20 m（13.9 m 那颗是用户
-/// 点名的远景格），再远湿路面已经退化成一条亚像素带，空间滤波在那儿只会把路缘糊掉 ⟹ 本值是
-/// "Bistro 这台机位上远处湿面的实际范围"，**不是旋钮**（远处强度只留一枚配置键 =
-/// `rtgi.denoise.wet_far_weight`，用户拍板）。换机位/换场景要重看这一条。
-static const float kWetDistanceFarEdge = 30.0;
+// 🔴 P4d（2026-11-19）**far 段的衰减终点从本文件收掉了**：它原先是 `kWetDistanceFarEdge = 30.0`，
+// 现在是**配置键** `rtgi.denoise.wet_far_end`（热载），经 `rtgi_nrd_pack` 的 push 走形参进来。
+// 为什么收：30 m 是按 W/SP 机位湿面 6–20 m 的范围标的，而用户机位（`poses/U`，路面铺到 ~30 m）
+// 证明它对更远的取景**太短**（20 m 处 farFloor 只剩 0.09、25 m 剩 0.03）⟹ 它是"覆盖距离"，
+// 不是画质常数，也不是强度（强度 = `wet_far_weight`，两枚正交）。默认值现在只有两处，且由
+// `tests/test_scene_config.cppm` 的「出厂 lua == 成员默认」钉成一处语义：
+// `RtgiDenoiseTuning::wetFarEnd = 30.0f` + `configs/runtime.lua` 的 `wet_far_end = 30.0`。
+// ⚠ 本文件**不留**任何 30 的副本（留了就有两处可漂），下面的式子一律吃形参 `farEnd`。
 
 /// 粗糙度因子 ∈ [0,1]：低 roughness（湿滑表面）拿 1，高 roughness 拿 0。
 ///
@@ -504,7 +505,8 @@ float nrdWetRoughnessWeight(float roughness)
 }
 
 /// 距离因子 ∈ [0,1] = `max(nearWeight, farFloor)`：近/中那条仍走 P4a 的 `1 − smoothstep(5,12,·)`，
-/// `farFloor` 是一条**带衰减终点的地板**（`farWeight` 高，12→30 m 降到 0）。
+/// `farFloor` 是一条**带衰减终点的地板**（高 `farWeight`，从 `kWetDistanceFar`(12 m) 向 `farEnd`
+/// 平滑降到 0，`farEnd` 之外恒 0）。
 ///
 /// 🔴 `viewZ` 必须是**欧氏距离** `length(P − eye)`（本仓 guides0.x 的口径），不是线性视深
 /// `dot(P−eye, forward)`；两者差一个 cosθ，斜面上能差 2 倍，而 5/12 m 是按欧氏距离对着
@@ -525,14 +527,30 @@ float nrdWetRoughnessWeight(float roughness)
 ///     而那会在 12 m 留下**真正的**台阶。未拍板，本刀不做。
 ///   · `farWeight ≤ 0.5` 时 near 带（≤ p33 = 8.33 m，nearW ≥ 0.55）**逐格不动**：实测 0/166303
 ///     格变化，`dcr_rms` 与 `block32_std` 到第四位全同（= 这条能力组对近景零代价的证据）；
-///   · 13.9 m → `farWeight·(1 − smoothstep(12,30,13.9)) ≈ 0.93·farWeight`；≥ 30 m → 0（SP 机位
-///     30–40 m 段那 13973 个湿面格里只有 5/9 格变 = 半分辨率块粒度那条传导路，不是本式漏出来）。
+///   · 13.9 m → `farWeight·(1 − smoothstep(12,farEnd,13.9))`；≥ `farEnd` → 0（默认 30 m 时
+///     SP 机位 30–40 m 段那 13973 个湿面格里只有 5/9 格变 = 半分辨率块粒度那条传导路，不是本式漏出来）。
+/// 🔴 P4d（2026-11-19）新增形参 `farEnd` = 上面那条衰减段的**终点**（配置
+///   `rtgi.denoise.wet_far_end`，出厂 **30.0 m** = 与 P4c 逐位同的那一档）。为什么加它：
+///   30 m 是按 W/SP 机位（湿面铺到 ~20 m）标的；更远的取景（湿面铺到 30–60 m）在 30 m 外拿不到
+///   任何权重，需要一个范围旋钮。两枚键**正交**：`wet_far_weight` = 平台**高度**（强度）、
+///   `wet_far_end` = 衰减**终点**（覆盖距离）。
+/// ⚠ **它不是用户机位中景颗粒的出口**（P4d 实测，读数 → `/home/robin/program/p4/p4d/`）：
+///   用户机位 U 的湿面 viewZ p10/p50/p67/p90 = 9.4/11.7/13.6/19.9 m，**79.5% ≤16 m**，
+///   那里权重早就是 0.22–0.27；E100 相对 E30 只买到静态 mid −0.4% / yaw mid −2.0%
+///   （16–30 m 只占 17.5%；40–60 m 的权重从 0 抬到 0.12）。那一档该动的是 `wet_far_weight`
+///   或核，不是端点。
+///   合法域 `farEnd > kWetDistanceFar`(12)：`smoothstep(12,12,·)` 是退化式
+///   （分母 0），判点在解析期（`readRtgiDenoiseTuning`），本层不夹、不判（两处判 = 两处可判得不同）。
+///   ⚠ 端点**不是强度**：把 `farEnd` 拉到 100 m 不会叫近处权重变大（d ≤ 12 处 farFloor 恒 =
+///     `farWeight`，与 `farEnd` 无关 —— 这条由 P4d 的 W/SP 逐位判据钉住：`farEnd=30` 之外任何档
+///     都不许动 W/SP 的 near 带），它只把衰减段拉长，代价落在**远处**那一段的纹理上。
 /// 🔴 `farWeight = 0` = **出厂档**：`max(nearW, 0.0·x) == nearW`（farW 有限且非负 ⟹ 不涉 NaN，
-///   也不会出 −0）⟹ "出厂逐位不变"由本式子保证，而 p4c 的逐位比对钉住它（codegen 级别的事不能只信这条式子）。
-float nrdWetDistanceWeight(float viewZ, float farWeight)
+///   也不会出 −0）⟹ "出厂逐位不变"由本式子保证，而 p4c/p4d 的逐位比对钉住它（codegen 级别的事
+///   不能只信这条式子）。`farEnd` 出厂 30 时整个式子与 P4c 逐字同形 ⟹ P4c 的全部归档仍是 E30 的对照。
+float nrdWetDistanceWeight(float viewZ, float farWeight, float farEnd)
 {
     const float nearWeight = 1.0 - smoothstep(kWetDistanceNear, kWetDistanceFar, viewZ);
-    const float farFloor = farWeight * (1.0 - smoothstep(kWetDistanceFar, kWetDistanceFarEdge, viewZ));
+    const float farFloor = farWeight * (1.0 - smoothstep(kWetDistanceFar, farEnd, viewZ));
     return max(nearWeight, farFloor);
 }
 
@@ -545,11 +563,13 @@ float nrdWetDistanceWeight(float viewZ, float farWeight)
 ///
 /// P4b（2026-11-19）：两个因子各自可单取（火点抑制只吃 roughness 那枚，落 `.y`），因为"这颗
 /// 亮点是不是火点"与它在远处还是近处无关。P4c（2026-11-19）：距离因子多一个形参 `farWeight`
-/// = 远处平台高度（配置 `rtgi.denoise.wet_far_weight`，出厂 0）。两个因子、四条阈值与 far 端点
-/// 都只有本文件这一处声明 ⟹ 组合式与拆式不会各自漂。
-float nrdWetSpecWeight(float roughness, float viewZ, float farWeight)
+/// = 平台高度（配置 `rtgi.denoise.wet_far_weight`，出厂 0）。P4d（2026-11-19）：再多一枚
+/// `farEnd` = 衰减终点（配置 `rtgi.denoise.wet_far_end`，出厂 30.0 m）。🔴 两枚都**只进 `.x`**：
+/// `.y`（火点强度）一条距离因子都不乘，所以调它们都不会动火点那条路。
+/// 两个因子、四条阈值只有本文件这一处声明；far 端点自 P4d 起**不在**本文件（它住配置，见上）。
+float nrdWetSpecWeight(float roughness, float viewZ, float farWeight, float farEnd)
 {
-    return nrdWetRoughnessWeight(roughness) * nrdWetDistanceWeight(viewZ, farWeight);
+    return nrdWetRoughnessWeight(roughness) * nrdWetDistanceWeight(viewZ, farWeight, farEnd);
 }
 
 /// NRD 的 2-bit 通道解码（只服务测试/对账；生产路径不读回自己写的图）。
