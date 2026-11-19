@@ -5128,3 +5128,11 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
   −0.4% 静态 mid / −2.0% yaw mid；40–60 m 权重 0→0.12。**不是 U 中景颗粒的出口**。
 - W50（0.5+100）：yaw mid **−8.7%**（`>8` −16.2%）、mid dcr −2.2%、干面 128→226；近 8–12 m
   时域 +0.2%。0.5 只当试验档；下一刀核/时域。默认/门关锚不变；E30 与 P4c A25 逐位。
+
+### 6.1.0.29 P5a pre-pass（2026-11-19，负；读数 → `/home/robin/program/p4/p4d/prepass/`）
+
+- 公开 NRD 的 pre-pass（temporal 前空间复用）在自研尾的 pack 内试过；默认 0，净室。
+- 输入 `rtgi_nrd_radiance` −7.5…−14.8%，时域后 −3.6…−11.4%，**交付 `rtgi_diffuse_full` 0**
+  （+0.14…+0.34%）；判据① 0/4；反向未破线（湿带偏航 +2.69% 接近 3%）。
+- 与 full-res 信号同形 ⟹ 交付颗粒在全分辨率几步；代码未保留（diff `p4/p4d/prepass/`）；
+  下一刀 = full-res 核宽/remod/湿核。

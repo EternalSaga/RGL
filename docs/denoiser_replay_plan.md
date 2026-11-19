@@ -621,6 +621,22 @@ yaw（Um，帧对 256/257）：wet_mid E30 4.843 → E100 4.746（**−2.0%**）
 权重 0.25（8–16 m 早已在平台上），0.5 买到 −8.7% yaw 但付出中景纹理；下一步动核
 （`wet_spec_step`/抽头数）或时域，不是继续抬端点。读数 → `/home/robin/program/p4/p4d/读数摘要.md`。
 
+### 8.13 P5a pre-pass（2026-11-19，负；读数 → `/home/robin/program/p4/p4d/prepass/`）
+
+**问的是**：在 temporal 之前加一次空间复用（公开 NRD 的 pre-pass 位置），能否压红框干石/灌木的颗粒。
+
+**形态**：pack 内半分辨率 gather（depth/normal/roughness/hitDist 权重），两枚热载半径
+（diffuse/spec），默认 0；不新增 pass/附件；净室按公开 README 的行为。
+
+**读数**：`rtgi_nrd_radiance` 干石 −7.53% / 植被 −14.78% / 墙 −11.74% / 木 −10.05%；
+时域后 `rtgi_diffuse` −3.59/−11.36/−7.68/−7.84；**交付 `rtgi_diffuse_full` +0.34/+0.30/
++0.19/+0.14**。判据① 0/4；反向未破线，湿带偏航 +2.69%（R2）接近 3% 界。
+
+**结论**：pre-pass 降输入熵有效，但交付面 0；与 full-res 信号实验（信号层 −9–31%、交付
+±1.3%）同形 ⟹ 交付颗粒住在**全分辨率几步**（upsample 核/remod/湿核），不在半分辨率输入。
+代码未保留（diff `p4/p4d/prepass/prepass_impl.diff`）；锚命中；树干净。下一刀 = 全分辨率
+核宽/权重/remod（(a)）。
+
 ## 9. 当前状态（2026-11-18，压缩上下文入口）
 
 ### 9.1 提交链（自世界单位起）

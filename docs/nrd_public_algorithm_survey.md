@@ -166,6 +166,24 @@ diffuse 干石（redbox 交付面主路是 diffuse，corr +0.633）与 spec 植�
   全部过不了反向判据，则 pre-pass 这条也判死，转输入侧钳制（能量/min prob/hitT）或 spp。
 - 4× full-res 已证明不是出口；pre-pass 不改变信号分辨率。
 
+### 6.5 pre-pass 结果（2026-11-19，负）
+
+- 形态：pack 内半分辨率 gather（depth/normal/roughness/hitDist 权重），两枚热载半径
+  （diffuse/spec），默认 0；不新增 pass/附件；净室。
+- 输入 `rtgi_nrd_radiance`：干石 **−7.53** / 植被 **−14.78** / 墙 −11.74 / 木 −10.05（%）；
+  时域后 `rtgi_diffuse`：−3.59 / −11.36 / −7.68 / −7.84；**交付 `rtgi_diffuse_full`：
+  +0.34 / +0.30 / +0.19 / +0.14**。判据① 0/4；反向未破线，湿带偏航 +2.69%（R2）接近 3% 界。
+- 结论：输入熵降有效，但交付面 0；与 full-res 信号实验（信号层 −9–31%、交付 ±1.3%）同形
+  ⟹ 交付颗粒在**全分辨率几步**（upsample 核/remod/湿核），不在半分辨率输入。代码未保留；
+  diff `p4/p4d/prepass/prepass_impl.diff`。
+
+### 6.6 下一刀（a）：全分辨率核/remod
+
+- 量 `rtgi_upsample` 的 σ/核半径、remod（albedo/F0 乘回）、湿核 step/半径；
+- R2 pre-pass 给了一个已知输入差，叠核/remod 改动；定位交付颗粒具体在哪一步；
+- 通过 = 交付面目标噪声 ≥10% 降、墙/木/湿带不破线；否则转输入侧钳制（能量 20–30× /
+  min prob / RESTIR hitT）或结束。
+
 ## 7. 参考
 
 - `https://github.com/NVIDIA-RTX/NRD` README（v4.18.0）与 `LICENSE.txt`（NVIDIA RTX SDKs
