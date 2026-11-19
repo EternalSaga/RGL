@@ -310,6 +310,13 @@ return {
     -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
+        -- ⚠ **2026-11-19 交付默认（用户拍板）**：`restir` / `nrd_shape` / `nrd_split_tail` /
+        --   `denoise.wet_spec_filter` 四枚转 true（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
+        --   本块下面各条注释里写的"默认 false / 门关"是**历史**（那几刀落地时的事实）；
+        --   当前交付 = 这四枚全开。legacy 尾回退 = `--set rtgi.restir=false --set
+        --   rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`（湿面随 split 自动关掉）；
+        --   门关锚 `93be0118` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
+        --   rtgi.nrd_split_tail=false`；门开/出厂锚 = `d540764a…`（`just shot --start-frame 64`）。
         -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
         -- 三件都已接线并有判据（`imgqa rtgi-grid` / `shadow-cutout` / `rtgi-gate-on` 的门开锚），
         -- 出厂交付图从此含 GI。上一版（滚回关闭）= `enabled = false`，两枚旧锚随之改叫

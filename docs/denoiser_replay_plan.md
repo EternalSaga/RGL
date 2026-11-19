@@ -7,6 +7,13 @@
 >
 > 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
 > 读数与批次账写在执行时的 §执行记录。
+>
+> ⚠ **2026-11-19 交付默认（用户拍板）**：`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` /
+> `rtgi.denoise.wet_spec_filter` 四枚转出厂 **true**（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
+> 本文 §4/§8 里各刀的"门默认关"是**历史**（那几刀落地时的事实）；legacy 尾回退 = 三枚
+> `--set` false；门关锚 `93be0118` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
+> rtgi.nrd_split_tail=false`；门开/出厂锚 = `d540764a…`（`just shot --start-frame 64`）。
+> 物理分支 `feat/physics-jolt` 已并入（merge `49e3976c`）。
 
 ## 1. 已定的判断（不要再翻案）
 

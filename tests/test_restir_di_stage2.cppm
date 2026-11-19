@@ -98,10 +98,13 @@ TEST_CASE("rtgi.di 键：显式 true 生效，且不蕴含 restir / nrd_shape / 
 	auto r = loadRuntimeConfig(f.pathStr());
 	REQUIRE(r.has_value());
 	CHECK(r->rtgiDi == true);
-	// 独立门：开 DI 不能把别的门一起带开（M4 的红点）。
-	CHECK(r->rtgiRestir == false);
-	CHECK(r->rtgiNrdShape == false);
-	CHECK(r->rtgiNrdExternal == false);
+	// 独立门：开 DI 不能把别的门一起带开（M4 的红点）。2026-11-19 起 restir/nrd_shape
+	// 出厂默认已是 true，所以这里与**空配置基线**比，不写死 false（写死 = 把"默认值"与
+	// "DI 键的副作用"两件事混成一件）。
+	const RuntimeConfig base{};
+	CHECK(r->rtgiRestir == base.rtgiRestir);
+	CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
+	CHECK(r->rtgiNrdExternal == base.rtgiNrdExternal);
 }
 
 TEST_CASE("rtgi.di 键：显式 false / 缺块 / 空 rtgi 块 = false（保默认）") {
@@ -221,10 +224,12 @@ TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.d
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDiPairwise == true);
-		// 🔴 键只选 mode，不把 DI 子系统门带开。
+		// 🔴 键只选 mode，不把 DI 子系统门带开（restir/nrd_shape 的出厂默认 2026-11-19 起 = true，
+		// 所以与空配置基线比，不写死 false）。
 		CHECK(r->rtgiDi == false);
-		CHECK(r->rtgiRestir == false);
-		CHECK(r->rtgiNrdShape == false);
+		const RuntimeConfig base{};
+		CHECK(r->rtgiRestir == base.rtgiRestir);
+		CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
 	}
 	{
 		TempLua f("di_only", "return { rtgi = { di = true } }\n");

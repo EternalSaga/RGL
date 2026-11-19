@@ -1292,7 +1292,9 @@ TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 
 	REQUIRE(r.has_value());   // 不 fail-fast：它就是两个没人读的键
 	// ② 没有字段可读 ⟹ 钉"别的字段没被这两个键带偏"（默认值仍是 8，见上面那条默认档用例）。
 	CHECK(r->rtgiRestirHistory == 8u);
-	CHECK(r->rtgiRestir == false);
+	// 2026-11-19 起 restir 出厂默认 = true；本用例判"boiling 两个废键不改变别的字段"，
+	// 因此与空配置基线比，不写死 false。
+	CHECK(r->rtgiRestir == RuntimeConfig{}.rtgiRestir);
 	// ③ 解析器**没有问**这两个键（问过就会进 read），但文件里确实有（进 present）。
 	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter") == trace.read.end());
 	CHECK(std::ranges::find(trace.read, "rtgi.boiling_filter_strength") == trace.read.end());

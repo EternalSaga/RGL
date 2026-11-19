@@ -1247,6 +1247,8 @@ export struct RuntimeConfig {
 	 *
 	 * 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂锚**结构性**逐位不变（不是"落了但旁路"）。
 	 */
+	/// ⚠ 2026-11-19 交付默认 true（与 nrd_shape / nrd_split_tail / wet_spec_filter 一起转）；
+	/// 本字段上方注释里的"门关/默认 false"是历史。legacy 回退见 `configs/runtime.lua` 的交付默认条。
 	bool rtgiRestir = true;
 
 	/**

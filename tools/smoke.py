@@ -510,6 +510,22 @@ def set_value(overrides: list[str] | None, target: str, key: str) -> str | None:
     return found
 
 
+def lua_bool(path: Path, key: str) -> bool:
+    """读一份 lua 配置里**非注释**的 `key = true/false`（键缺省 = False）。
+
+    与 `set_switch_on` 的分工：那一枚问 **`--set` 覆写**，本函数问**配置基准**（staging 副本）。
+    两者都算"请求了这扇门"——2026-11-19 出厂把 `rtgi.nrd_shape` 转默认 true 后，只问覆写
+    会把默认配置的 velocity 附件读成"门关不拢"（smoke 实测红在 velocity 反向判据）。
+    `key` 只用于顶层/唯一键（`nrd_shape`）；嵌套键请先用 `patch_lua` 的路径规则定位。
+    """
+    for line in path.read_text(encoding="utf-8").splitlines():
+        code = line.split("--", 1)[0]
+        name, sep, value = code.partition("=")
+        if sep and name.strip() == key:
+            return value.strip().rstrip(",").lower() in {"true", "1"}
+    return False
+
+
 def set_switch_on(overrides: list[str] | None, target: str, key: str) -> bool:
     """`--set` 有没有把某个布尔开关打开（VALUE ∈ {true, 1}，大小写不敏感）。
 
@@ -1184,7 +1200,8 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # `aa=fsr || (rtgi.enabled && nrd_shape)`，只读 nrd_shape 会在「显式关掉 rtgi」的 profile 上
     # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
     # 所以这里只需要处理**显式覆盖成 false** 的那一档。
-    nrdShapeRequested = set_switch_on(cfg.overrides, "runtime", "rtgi.nrd_shape")
+    nrdShapeRequested = (set_switch_on(cfg.overrides, "runtime", "rtgi.nrd_shape")
+        or lua_bool(STAGING / "runtime.lua", "nrd_shape"))
     rtgiDisabled = (set_value(cfg.overrides, "runtime", "rtgi.enabled") or "").lower() in {"false", "0"}
     velRequested = fsrRequested or (nrdShapeRequested and not rtgiDisabled)
     # velocity（旧数据源 = `velocity (RGBA16F…): WxH slot N` 行；新 = attachments 里名为

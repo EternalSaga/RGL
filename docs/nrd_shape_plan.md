@@ -5082,8 +5082,10 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
   （完美=1 / 阈值=0 / 反向=0 / 单调）；push 36B / pack 22 绑定 / temporal 14 绑定；图侧
   `rtgi_nrd_viewz` 的附件与边只在 `!external && splitTail`（含门关反向半边）。
 
-### 6.1.0.25 P4a：湿面 spec 后置滤波（2026-11-19；能力组默认关；读数 → `/home/robin/program/p4/p4a/`）
+### 6.1.0.25 P4a：湿面 spec 后置滤波（2026-11-19；**同日转出厂默认 true**；读数 → `/home/robin/program/p4/p4a/`）
 
+- **交付默认**：2026-11-19 用户拍板，`restir / nrd_shape / nrd_split_tail / wet_spec_filter`
+  四枚一起转 true（W4 臂）；legacy 尾回退 = 三枚 `--set` false。
 - 形态 = 独立 pass `rtgi_wet_spec_filter`（不是 à-trous 第 4 轮）：读三轮 spec 输出 +
   `rtgi_wet_weight`，5×5、`lerp(center, filtered, wet)`；`wet=0` 原样透传。权重 =
   `nrdWetSpecWeight(roughness, viewZ)` = roughness smoothstep(0.20,0.45) ×

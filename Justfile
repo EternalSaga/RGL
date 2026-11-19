@@ -375,7 +375,8 @@ pre-push:
 #    由下面那条 `Device rtgi gate: … -> enabled=true` 的 grep 守着，不靠 --set 表决心。
 # ② 逐位锚改走 `--start-frame 64`（精确帧号）。实时链带时域历史，样本随绝对帧号变，而 `--frames`
 #    的口径是「轮询到 frame ≥ N 的下一次收单」= 墙钟决定帧号 ⟹ 出厂图**连跑 6 次出 4 种哈希**。
-#    钉住帧号后逐位可复现（当代锚 `a7f66306a94ffb6e…` 两次独立进程逐位相同，2026-11-06 噪声修复后；
+#    钉住帧号后逐位可复现（当代锚 `d540764a96b384c2…`，2026-11-19 ReSTIR 尾 + 湿面后置滤波转出厂默认；
+#    上一代 `a7f66306a94ffb6e…` 是 legacy 尾 + 实时链噪声修复那一版，两次独立进程逐位相同；
 #    4 ray 中间档另有读数。转正那一代 `40fc6a8d96c18496…` 曾五次独立进程相同，含 just shot 通路两次）
 #    ⟹ 时域档不需要放弃逐位红线，放弃的是「用 /shot 采时域档」这件事。
 #    口径缺口已就地补掉：`tools/smoke.py` 的模块 docstring 与 `--frames` help 早就写着「时域档走
@@ -390,7 +391,7 @@ pre-push:
 #      · 本 recipe 这枚锚走的是 `--start-frame 64`（精确帧号），2026-11-17 当天连采 5 次（floor
 #        3 次 + ab 两侧各 2 次）**全部命中 a7f66306a94ffb6e…** ⟹ 钉住帧号的门开档仍逐位可复现。
 #        今天它不是红的；WARN 是给"以后不必每次都为末位漂解释一遍"留的余量。
-#    因此：① 上面五条 grep（门开 / 烘焙 / realtime trace / realtime temporal / rtao / MASK 两条）
+#    因此：① 上面那组 grep（门开 / 烘焙 / restir init+temporal / nrd pack+temporal / wet_spec_filter / rtao / MASK 两条）
 #    **仍然硬判**，一条没松；② 逐位面仍打印并进 `build/rgl/.regress/rtgi_gate_on_anchor.tsv`，
 #    漂移要留痕而不是消失；③ 「画面到底变没变」交给 `just regress ab --start-frame N`（同会话
 #    双构建、SSIM ≥ 档判定、不存 golden）——那才是这批改出来的判定通路。
@@ -399,22 +400,30 @@ rtgi-gate-on:
     @just smoke
     @grep -q "Device rtgi gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没启用 RTGI（出厂 rtgi.enabled 被翻了？）"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 门开冒烟没跑烘焙（errors=0 是假绿）"; exit 1; }
-    @grep -q "rtgi: realtime trace" build/rgl/smoke_run.log || { echo "🔴 出厂实时链没进图（rtgi.realtime 被翻回 false？画面会静默变回静态探针档）"; exit 1; }
-    @grep -q "rtgi: realtime temporal" build/rgl/smoke_run.log || { echo "🔴 实时链缺 temporal pass（时域累积没跑 ⟹ 交付图是 1spp 裸噪声）"; exit 1; }
+    @grep -q "rtgi restir: init" build/rgl/smoke_run.log || { echo "🔴 出厂 ReSTIR 生产段没进图（rtgi.restir 被翻回 false？）"; exit 1; }
+    @grep -q "rtgi restir: temporal" build/rgl/smoke_run.log || { echo "🔴 ReSTIR temporal 没跑（M 窗复用没接）"; exit 1; }
+    @grep -q "rtgi: nrd_shape pack" build/rgl/smoke_run.log || { echo "🔴 NRD 形状尾没进图（rtgi.nrd_shape 被翻回 false？）"; exit 1; }
+    @grep -q "rtgi: nrd_shape temporal" build/rgl/smoke_run.log || { echo "🔴 NRD temporal 没跑（尾的时域累积没接）"; exit 1; }
+    @grep -q "rtgi: wet_spec_filter" build/rgl/smoke_run.log || { echo "🔴 湿面 spec 后置滤波没进图（wet_spec_filter 被翻回 false？）"; exit 1; }
     @grep -q "pipeline entry: rtao" build/rgl/smoke_run.log || { echo "🔴 出厂 AO 通道不是 rtao（ao.mode 被翻回 ssao？那档在出厂 GI 下按设计无贡献 = AO 静默消失）"; exit 1; }
     @grep -q "MASK 拒绝 [1-9]" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：bistro 有 10 个 MASK 材质却一次没拒绝（alpha-test 没生效）"; exit 1; }
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
     @just shot --name rtgi_gate_on --start-frame 64 >/dev/null
     @h=$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16); \
-    if [ "$h" = "a7f66306a94ffb6e" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
+    if [ "$h" = "d540764a96b384c2" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
     else mkdir -p build/rgl/.regress; \
-      printf "%s\t%s\texpect=a7f66306a94ffb6e\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
-      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 a7f66306a94ffb6e… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
+      printf "%s\t%s\texpect=d540764a96b384c2\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
+      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 d540764a96b384c2… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
       echo "[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv（旁证要落盘，别只在终端滚过去）"; \
-      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面五条 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：\`just regress ab --start-frame 64\`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
+      echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面那组 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：\`just regress ab --start-frame 64\`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
     fi
     @rm -f build/rgl/rt_gt_cells.bin
-    @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true
+    # proc 场景是 RT pipeline/GT 的最小 harness，**不是**交付臂：2026-11-19 出厂把 ReSTIR 尾
+    # （restir/nrd_shape/nrd_split_tail/wet_spec_filter）转默认后，这里必须显式关回 legacy 尾
+    # ——proc 配置的 rtgi.realtime=false，而 restir 蕴含 realtime，不关会被蕴含判据拒启动。
+    @just smoke --config-base qa/configs/proc_scene --set rtgi.enabled=true --set rtgi.reference=true \
+        --set rtgi.restir=false --set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false \
+        --set rtgi.denoise.wet_spec_filter=false
     @grep -q "Device rt_pipeline gate: .* -> enabled=true" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没启用 RT pipeline"; exit 1; }
     @grep -q "rtgi: grid bake" build/rgl/smoke_run.log || { echo "🔴 proc 冒烟没跑烘焙"; exit 1; }
     @grep -q "MASK 拒绝 0）" build/rgl/smoke_run.log || { echo "🔴 M1b 反向锚：proc 无 MASK 材质，拒绝次数必须是 0（判 isMask 写错/纹理索引越界）"; exit 1; }

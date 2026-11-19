@@ -4372,15 +4372,17 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const std::string lua = readRepoFile("configs/runtime.lua");
 	CHECK_MESSAGE(!lua.empty(), "读不到 configs/runtime.lua（RGL_MODULE_SRC_DIR 漂了？）");
 
-	// ① 出厂 lua 的五个键。`restir = false` 这一条守的是"默认体验修复"的**边界**：
-	// 本刀换的是 ReSTIR 臂内部的默认档，不是把 ReSTIR 变成出厂默认（那会动出厂锚）。
-	// `nrd_shape = false` 守的是同一条边界的另一头：NRD 形状尾接进了图，但它**不**跟着
-	// restir 一起默认开（开了就会多两条 pass 与两张附件，出厂四枚逐位锚当场红）。
+	// ① 出厂 lua 的键。2026-11-19 用户拍板：整条 ReSTIR 尾（restir / nrd_shape /
+	// nrd_split_tail）+ 湿面 spec 后置滤波（wet_spec_filter）转出厂默认；legacy 尾回退 =
+	// `--set rtgi.restir=false --set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`。
+	// `restir_spatial` 仍 false（它是另一条空间复用臂，不在这次转默认的范围内）。
 	CHECK(luaValue(lua, "restir_history") == "8");
-	CHECK(luaValue(lua, "restir") == "false");
+	CHECK(luaValue(lua, "restir") == "true");
 	CHECK(luaValue(lua, "restir_spatial") == "false");
 	CHECK(luaValue(lua, "sky_nee") == "false");
-	CHECK(luaValue(lua, "nrd_shape") == "false");
+	CHECK(luaValue(lua, "nrd_shape") == "true");
+	CHECK(luaValue(lua, "nrd_split_tail") == "true");
+	CHECK(luaValue(lua, "wet_spec_filter") == "true");
 	// 沸腾过滤已删除（2026-11-13）：这两个键**不在**出厂 lua 里，也不在键表里。
 	// 🔴 这条钉的是"删除真的落到了配置面"，不是"数值改了个值"——`luaValue` 只读非注释行，
 	// 所以注释里提到旧键不算数（`test_scene_config.cppm` 另有一条读得出/读不出的可执行判据）。
@@ -4392,10 +4394,12 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const RuntimeConfig def{};
 	CHECK(def.rtgiRestirHistory == 8u);
 	CHECK(std::to_string(def.rtgiRestirHistory) == luaValue(lua, "restir_history"));
-	CHECK(def.rtgiRestir == false);
+	CHECK(def.rtgiRestir == true);
 	CHECK(def.rtgiRestirSpatial == false);
 	CHECK(def.rtgiSkyNee == false);
-	CHECK(def.rtgiNrdShape == false);
+	CHECK(def.rtgiNrdShape == true);
+	CHECK(def.rtgiNrdSplitTail == true);
+	CHECK(def.rtgiDenoiseWetSpecFilter == true);
 	// ReSTIR DI Stage 2 门（`rtgi.di`）：出厂 false；本刀只控制独立灯 buffer，无 shader 消费者。
 	CHECK(def.rtgiDi == false);
 	CHECK(luaValue(lua, "di") == "false");
