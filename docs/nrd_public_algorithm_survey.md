@@ -177,12 +177,14 @@ diffuse 干石（redbox 交付面主路是 diffuse，corr +0.633）与 spec 植�
   ⟹ 交付颗粒在**全分辨率几步**（upsample 核/remod/湿核），不在半分辨率输入。代码未保留；
   diff `p4/p4d/prepass/prepass_impl.diff`。
 
-### 6.6 下一刀（a）：全分辨率核/remod
+### 6.6 下一刀（a）的结果（2026-11-19，负）
 
-- 量 `rtgi_upsample` 的 σ/核半径、remod（albedo/F0 乘回）、湿核 step/半径；
-- R2 pre-pass 给了一个已知输入差，叠核/remod 改动；定位交付颗粒具体在哪一步；
-- 通过 = 交付面目标噪声 ≥10% 降、墙/木/湿带不破线；否则转输入侧钳制（能量 20–30× /
-  min prob / RESTIR hitT）或结束。
+- US05/US2（`rtgi_upsample` σ ±一档）±2…−3%；**UNN（4 抽头插值→最近）五区颗粒全涨
+  +3.2…+13.0%**；remod 关掉反向区动得更多（墙 −61.6/木 −79.4 vs 干石 −59.7/植被 −64.3，
+  整图亮度 ×12.6）⟹ **全分辨率几步不产生交付颗粒**，插值是唯一轻微压制；σ 不是旋钮。
+- 颗粒在**交给上采样的半分辨率图**里；下一刀只剩输入侧钳制（能量 20–30× / min prob /
+  RESTIR hitT）或全像素 anti-firefly（P4b 只湿面），或结束。`
+- 详细读数 → `p4/p4d/fullres_kernel/读数摘要_全分辨率核.md`。
 
 ## 7. 参考
 
