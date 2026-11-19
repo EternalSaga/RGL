@@ -534,13 +534,17 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 			"P4a（2026-11-19）：能力组开时另写 `rtgi_wet_weight`（storage slot {}，`.x` = 湿面权重"
 			"= `nrdWetSpecWeight(g_metalrough.g)`，阈值是 **Bistro 标定**、不是旋钮；唯一读者 = "
 			"`rtgi_wet_spec_filter`）；能力组关档这一枚是 radiance 存储槽的**别名**且一次都不写，"
-			"出口档={}（与 `splitTail` 是**两个** bool：关掉能力组不许连带关掉整条 spec 链）",
+			"出口档={}（与 `splitTail` 是**两个** bool：关掉能力组不许连带关掉整条 spec 链）。"
+			"P4c（2026-11-19）：`.x` 的距离因子多一个**热载**地板 `wet_far_weight={}`（0 = 出厂档 = "
+			"完全不加）。⚠ 本值**同时**决定生效距离：实测 0.25 档从 9.72 m 起、0.5 档从 8.50 m 起把"
+			"权重抬到本值（12→30 m 降到 0，终点住 shader、不是旋钮），而 ≤8.33 m 的近景两档都逐格"
+			"不变。`.y` = 火点强度**不乘**距离因子 ⟹ 本枚不动火点那条路）",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
 			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
 			hitTarget->sampled, denoise->value.hitdistMeterScale,
 			specSlots.radianceStorage, specSlots.specularSampled, splitTail ? 1 : 0,
 			p3Slots.viewZStorage, p3Slots.historySampled, wetWeightStorage,
-			wetSpecFilter ? 1 : 0);
+			wetSpecFilter ? 1 : 0, denoise->value.wetFarWeight);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -562,12 +566,21 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
 		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`，两帧之间可被热载改掉）；
-		// 抄一份进成员 = 热载改不到，而这枚键的存在理由就是"扫档不重启"（另四枚同一条纪律）。
+		// 抄一份进成员 = 热载改不到，而这枚键的存在理由就是"扫档不重启"（本块其余七枚同一条纪律）。
 		.hitDistMeterScale = denoise->value.hitdistMeterScale,
 		// 🔴 与构造期"领不领那两枚 `_spec` 描述符"、与图侧"挂不挂那两条边"同源于**同一个** bool。
 		.splitTail = splitTail ? 1u : 0u,
 		// 🔴 P4a 能力组：与 ②e 那枚槽、与图侧那条输出边同源于**同一个** bool（装配层折一次）。
 		.wetSpecFilter = wetSpecFilter ? 1u : 0u,
+		// 🔴 P4c 第八枚：**逐帧现取活值**（与上面 `hitDistMeterScale` 同一条纪律）。它只影响
+		//   `rtgi_wet_weight.x`（= 湿面空间滤波的 lerp 系数）里距离因子那条地板；
+		//   0 = 出厂档（`max(nearW, 0·x) == nearW`）。抄进成员 = 热载改不到，而这枚键的存在理由就是
+		//   "用户在现场边看远景边调"（它与 pack 的 push 位、与 shader 里那个乘式之间只隔一张图，
+		//   所以热载生效延迟一帧 —— 与其余七枚同一口径）。
+		// ⚠ 别把它读成"只管 12 m 之外"：地板在 12 m 之内同样是满高（sm 左端 clamp），实测 0.25 档
+		//   从 9.72 m 起接管、0.5 档从 8.50 m 起（近景 ≤8.33 m 逐格不变）。现场调它的预期读法 =
+		//   **调强度 = 同时调射程**。公式与逐段读数 → `nrdWetDistanceWeight` 的 🔴 / p4c 距离剖面。
+		.wetFarWeight = denoise->value.wetFarWeight,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

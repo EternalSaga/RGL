@@ -57,7 +57,7 @@ import ddgi_relocate;        // runDdgiRelocation（启动期一次性，不在�
 import offgraph_sync;        // OffGraphSync（DDGI relocation 那条边的发射账）
 import render_graph;         // 图事实谓词与 pass 名常量
 import diagnostics;          // 诊断门（日志与状态）
-import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 四枚调参的**活值**载体：本分区
+import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 八枚调参的**活值**载体：本分区
                              // 只把它**原样递给节点体**，不判值域、不挑默认值、不拷值——拷值 =
                              // 热载改不到 ⟹ `RtgiDenoiseTuning` / `RtgiDenoiseLive` 声明处）
 import rllogger;

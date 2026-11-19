@@ -376,7 +376,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 			"M3 缩核 copyOnly={}（1 = 本轮退化为逐字节拷贝；legacy 尾恒 0，门开档只保留前 {} 轮真滤波）；"
 			"σ_l 尺度档 lumaSigmaCalibrated={}（0 = 尺度恒 1.0 且**不读** g_len，legacy 尾/出厂档；"
 			"1 = 尺度 = 1/√max(A,1)，A = g_len.r = 本格历史帧数，nrd 尾）；"
-			"σ_l 亮度系数 K={}（配置 `rtgi.denoise.sigma_luma` 的**生效值**回声：四枚里只有这一枚"
+			"σ_l 亮度系数 K={}（配置 `rtgi.denoise.sigma_luma` 的**生效值**回声：这族里只有这一枚"
 			"门关也进交付图，扫档时先核这一格，它与请求的档不一致 = 键没落到 push。⚠ 本行只打一次"
 			"= 回声的是**起跑那一刻**的档；热载换档后的生效值看 `hot_reload: runtime.lua` 那一行）",
 			round, stage.passName, halfExtent.width, halfExtent.height, stage.step,

@@ -1385,8 +1385,8 @@ TEST_CASE("runtime_config：spatial 邻居图案两枚键（默认 2/32 = 规格
 	}
 }
 
-TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0 + "
-	"P4a 两枚结构键 + P4b 一枚火点档；类型错/越界/NaN 逐条点名拒）") {
+TEST_CASE("runtime_config：rtgi.denoise 十一枚（默认 = 搬走之前 shader 里的常数 + P3 两枚出厂 0 + "
+	"P4a 两枚结构键 + P4b 一枚火点档 + P4c 一枚热载远处平台；类型错/越界/NaN 逐条点名拒）") {
 	// 被测 = `runtime_config_failfast.cppm::readRtgiDenoiseBlock`。它与本文件上面那组 rtgi 调参
 	// 用例（`restir_spatial_*` / `restir_history`）的**边界刻意相反**：那边钉"越界照样解析成功、
 	// 由唯一消费点拒"，这边钉"越界必须解析失败并点名"。两条决定为什么不矛盾 →
@@ -1394,7 +1394,7 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 	// 四枚的全部消费者就是 push 填值处 ⟹ 解析期就是唯一那一层）。
 	// 变异红线（逐条都是"改了谁会响"）：
 	//   ① 成员默认被改（任何一枚）→ 「成员初始化」「缺块回落」「出厂 lua == 成员默认」三条红
-	//   ② 解析器漏读某枚键，或键名↔字段接错 → 「七枚各自命中」红（探针值**逐枚不同**，
+	//   ② 解析器漏读某枚键，或键名↔字段接错 → 「逐枚命中」红（探针值**逐枚不同**，
 	//      并且都取与默认不同的一侧，否则"键被忽略"与"键被读到"给同一个数 = 假绿）
 	//   ③ 值域判据被删或被改成夹取 → 五条"必须拒"的用例红
 	//   ④ 交叉判据（fast ≤ slow）删掉 → 「交叉越界」那条红
@@ -1426,6 +1426,11 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		// 所以读取通路**不能**由这两枚证（下面用非 0 探针值证），本条只证"出厂态 = 帽子不加"。
 		CHECK(def.rtgiDenoise.confidenceExtra == 0.0f);
 		CHECK(def.rtgiDenoise.confidenceExtraSpec == 0.0f);
+		// 🔴 P4c 第八枚的出厂默认必须是 **0.0**，理由与上面两枚同一条（0 = 远处不做空间滤波
+		//   ⟹ 出厂画面与"这枚键整条没接"给出**同一个数**）：所以读取通路不能由它证（下面用非 0
+		//   探针证），本条只证"出厂态 = 远处不滤"，而 p4c 的逐位锚（出厂 `d540764a…` 与 P4b 的
+		//   F1 档）全部落在这个数上。
+		CHECK(def.rtgiDenoise.wetFarWeight == 0.0f);
 	}
 	{  // 缺块 / 缺 rtgi 整块 = 成员默认（门关档的三枚逐位锚吃的就是这四个数）
 		TempLua f("rt_denoise_default", "return {}\n");
@@ -1438,6 +1443,7 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		CHECK(r->rtgiDenoise.hitdistMeterScale == 1.0f);  // 归一到米后 = 恒等（旧 0.01 已作废）
 		CHECK(r->rtgiDenoise.confidenceExtra == 0.0f);
 		CHECK(r->rtgiDenoise.confidenceExtraSpec == 0.0f);
+		CHECK(r->rtgiDenoise.wetFarWeight == 0.0f);   // P4c：缺块也必须是不滤
 	}
 	{  // 只有块、块里空 = 同样全默认（"写了 denoise = {}"不该把任何一枚变成 0）
 		TempLua f("rt_denoise_emptyblock", "return { rtgi = { denoise = {} } }\n");
@@ -1449,12 +1455,14 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		// 这两枚**恰好相反**：空块必须让它们保持 0（写成非 0 = 出厂就多拖影，而分通道档之外没人读）
 		CHECK(r->rtgiDenoise.confidenceExtra == 0.0f);
 		CHECK(r->rtgiDenoise.confidenceExtraSpec == 0.0f);
+		CHECK(r->rtgiDenoise.wetFarWeight == 0.0f);
 	}
-	{  // 逐枚命中（四枚值**互不相同**且都与默认不同 ⟹ 键名↔字段的接错当场红）
+	{  // 逐枚命中（各枚值**互不相同**且都与默认不同 ⟹ 键名↔字段的接错当场红）
 		TempLua f("rt_denoise_hit",
 			"return { rtgi = { denoise = { slow_history = 20, fast_history = 3, "
 			"clip_gamma = 1.5, sigma_luma = 0.5, hitdist_meter_scale = 0.25, "
-			"confidence_extra = 0.75, confidence_extra_spec = 1.25 } } }\n");
+			"confidence_extra = 0.75, confidence_extra_spec = 1.25, "
+			"wet_far_weight = 0.4 } } }\n");
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->rtgiDenoise.slowHistory == 20.0f);
@@ -1467,6 +1475,9 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		//   ——两路同一个 alpha 却各自不同的帽子，正是 §15.4 那条要避的形态。
 		CHECK(r->rtgiDenoise.confidenceExtra == 0.75f);
 		CHECK(r->rtgiDenoise.confidenceExtraSpec == 1.25f);
+		// P4c 第八枚的探针值 = 0.4（与上面七枚的探针都不同、也与默认 0 不同 ⟹ 接到别的字段
+		// 当场红）。它同时是"这枚键真的走 readStrictDoubleKey"的证据：在值域 [0,1] 之内、又是小数。
+		CHECK(r->rtgiDenoise.wetFarWeight == 0.4f);
 	}
 	{  // 合法边界**不误拒**：帽子 = 1（快历史退化成本帧透传 = 消融档）、快 == 慢
 		TempLua f("rt_denoise_edges",
@@ -1511,6 +1522,8 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		// P4b 火点档：出厂 lua 写 **false**，而成员默认也是 false ⟹ 两条相等同时钉住
 		// "出厂画面 = 默认档 = P4a 的 W4 锚"（火点开着的话这一条就守不住交付锚了）。
 		CHECK(a->rtgiDenoiseWetSpecFirefly == blank->rtgiDenoiseWetSpecFirefly);
+		// P4c 的远处平台：出厂 lua 写 0.0、成员默认也是 0.0（这条相等 = "出厂 = 不滤"的第二个证据）
+		CHECK(a->rtgiDenoise.wetFarWeight == blank->rtgiDenoise.wetFarWeight);
 		CHECK_MESSAGE(blank->rtgiDenoiseWetSpecFirefly == false,
 			"P4b 火点档的成员默认漂成了 true（出厂必须关：它是待读数的能力组，不是既成交付）");
 		// 键名从**键表**筛（本用例不另抄一份名单）；筛出的条数 = 4 就是"四枚都登记了"的判据。
@@ -1521,9 +1534,12 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 				children.push_back(k.substr(std::string_view{"rtgi.denoise."}.size()));
 		// 🔴 这条**条数**判据同时是"用户要求不再加旋钮"的机器守卫：本块每多一枚键都要在这里
 			// 明写一次并说明它是什么（P4b 的火点**阈值/窗口**就没进来 —— 它们住 shader）。
-		CHECK_MESSAGE(children.size() == 10u,
-			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 10 = "
-			"原五枚 + P3 两枚 confidence_extra* + P4a 两枚 wet_spec_* + P4b 一枚 wet_spec_firefly）");
+		// 🔴 这条**条数**判据同时是"用户要求远处强度只留一枚旋钮"的机器守卫：本块每多一枚键都得
+		//   在这里明写它是什么（P4c 的 `wet_far_weight` 进来了，而 12/30 m 两枚端点**没有**进来）。
+		CHECK_MESSAGE(children.size() == 11u,
+			"已知键表里 `rtgi.denoise.` 前缀的子键有 " << children.size() << " 条（须 11 = "
+			"原五枚 + P3 两枚 confidence_extra* + P4c 一枚 wet_far_weight = 热载八枚；"
+			"+ P4a 两枚 wet_spec_* + P4b 一枚 wet_spec_firefly = 结构三枚）");
 		for (const auto& child : children) {
 			// 只认**非注释行**行首的 `child =`：本仓注释里满是键名与**旧值**，
 			// 数注释行会把"那行被注释掉了"读成"键在场"（`luaValue` 的同一条教训）。
@@ -1697,6 +1713,39 @@ TEST_CASE("runtime_config：rtgi.denoise 十枚（默认 = 搬走之前 shader �
 		auto r3 = loadRuntimeConfig(h.pathStr());
 		REQUIRE_FALSE(r3.has_value());
 		CHECK(r3.error().message.find("rtgi.denoise.sigma_luma") != std::string::npos);
+	}
+	{  // P4c 第八枚 `wet_far_weight`：合法域 **[0,1]**，两端都收、越界都点名拒。
+	  // 为什么 0.0 与 1.0 都算合法档（不是边界凑数）：0 = 出厂档（本刀的逐位判据落在它上面），
+	  // 1 = "远处与近处同强度"的上界参考档（消融用）。拒的是**之外**：>1 会叫距离因子越过 1，而
+	  // `.x` 直接当 lerp 系数用 ⟹ 现场是"远处过度混合"、没有任何一处会报错；<0 是负 lerp 系数
+	  // （把滤波反成放大噪声）。两种都必须在解析期停住（钳制 + warn 会把扫参表里那一档记成
+	  // 另一个数，所以拒而不夹）。
+		TempLua g0("rt_denoise_far0", "return { rtgi = { denoise = { wet_far_weight = 0 } } }\n");
+		auto rg0 = loadRuntimeConfig(g0.pathStr());
+		REQUIRE(rg0.has_value());
+		CHECK(rg0->rtgiDenoise.wetFarWeight == 0.0f);
+		TempLua g1("rt_denoise_far1", "return { rtgi = { denoise = { wet_far_weight = 1 } } }\n");
+		auto rg1 = loadRuntimeConfig(g1.pathStr());
+		REQUIRE(rg1.has_value());
+		CHECK(rg1->rtgiDenoise.wetFarWeight == 1.0f);
+		for (const char* bad : {"-0.1", "1.1", "-1", "2"}) {
+			TempLua g2("rt_denoise_far_bad",
+				"return { rtgi = { denoise = { wet_far_weight = " + std::string{bad}
+				+ " } } }\n");
+			auto rg2 = loadRuntimeConfig(g2.pathStr());
+			REQUIRE_FALSE(rg2.has_value());
+			CHECK(rg2.error().message.find("rtgi.denoise.wet_far_weight") != std::string::npos);
+		}
+		// 类型错 / 非有限同样拒（与同块其余七枚一字不差的三道）。
+		// ⚠ `1/0`、`0/0` 在 lua 里是 inf/nan（不是语法错），走的是"不是有限数"那条。
+		for (const char* bad : {"\"0.5\"", "1/0", "0/0"}) {
+			TempLua g3("rt_denoise_far_type",
+				"return { rtgi = { denoise = { wet_far_weight = " + std::string{bad}
+				+ " } } }\n");
+			auto rg3 = loadRuntimeConfig(g3.pathStr());
+			REQUIRE_FALSE(rg3.has_value());
+			CHECK(rg3.error().message.find("rtgi.denoise.wet_far_weight") != std::string::npos);
+		}
 	}
 	{  // 交叉判据：快历史帽子 > 慢历史 → 拒，且消息**同时点名两枚**（只写一枚会让人去改错的那一枚）
 		TempLua f("rt_denoise_cross",

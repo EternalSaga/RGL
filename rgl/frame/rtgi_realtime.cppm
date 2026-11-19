@@ -71,7 +71,7 @@ import env_sh;               // kSkyTableBaseFaces / kSkyTableCellsPerBase（天
 import shader;               // makeMappedCompute + HeapSlot
 import compute_registry;     // ComputePassBody（本类实现的接口）
 import compute_push_types_generated;  // RtgiTracePush（反射生成物，布局有出处）
-import runtime_config;        // RtgiDenoiseTuning（`rtgi.denoise` 四枚可调常数的载体：à-trous 的
+import runtime_config;        // RtgiDenoiseTuning（`rtgi.denoise` 八枚可热载调参的载体：à-trous 的
                               // σ_l 系数**只从它取**，本层不留第二份默认值）
 
 namespace RGL {
@@ -548,7 +548,7 @@ private:
 	 */
 	uint32_t lumaSigmaCalibrated = 0u;
 	/**
-	 * 降噪尾四枚可调常数的**活值**载体（配置 `rtgi.denoise`；本类**只读 `sigmaLuma`**）。
+	 * 降噪尾八枚调参的**活值**载体（配置 `rtgi.denoise`；本类**只读 `sigmaLuma`**）。
 	 * 🔴 **构造期不拷值**（2026-11-17 之前拷的是一份 `RtgiDenoiseTuning`，三轮各一份 = 三份冻结
 	 *    副本）：只持 shared_ptr ⟹ 权威值只有一份，住在 `registry.ctx()`，`record()` 每帧现取。
 	 * 🔴 它与上面那枚 `lumaSigmaCalibrated` 是**两条不同**的决定链：那枚是"按门选尺度档"（有决定点

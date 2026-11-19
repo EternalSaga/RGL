@@ -462,7 +462,8 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	//   **P4a（2026-11-19）pack 再长到 28B**（末格 = 湿面能力组门位），unpack 仍 20B ⟹
 	//   pack 比 unpack 多**两格**（米刻度 + 湿面门）。守卫因此从"名字对不对"升级成
 	//   "名字 + 尺寸一起对"（下面那条 pack↔unpack 的关系钉的是**差两格**）。
-	CHECK(sizeof(RtgiNrdPackPush) == 28);
+	// P4c（2026-11-19）起 8 格 / 32B（第七格 wetSpecFilter 是 P4a、第八格 wetFarWeight 是 P4c）。
+	CHECK(sizeof(RtgiNrdPackPush) == 32);
 	CHECK(offsetof(RtgiNrdPackPush, halfW) == 0);
 	CHECK(offsetof(RtgiNrdPackPush, halfH) == 4);
 	// 🔴 pack 的 @8/@12 是**真字段** fullW/fullH（第一刀那两枚 pad 已换名）：本 pass 现在读
@@ -485,7 +486,16 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	// 「末格 = sizeof - 4」由这条按名断言承重，不再写"splitTail 是末格"那句已过时的判据。
 	CHECK(offsetof(RtgiNrdPackPush, wetSpecFilter)
 		== offsetof(RtgiNrdPackPush, splitTail) + 4);
-	CHECK(sizeof(RtgiNrdPackPush) == offsetof(RtgiNrdPackPush, wetSpecFilter) + 4);
+	// P4c（2026-11-19）：末格易主 —— `wetFarWeight`（**float**）紧跟 `wetSpecFilter`（uint）。
+	// 🔴 这两格**相邻且不同型**（uint 之后紧跟 float），与上面 splitTail/hitDistMeterScale 那对
+	//   是同一个可错面：位置聚合初始化时串一位 = 把 0.25 的位模式当门（非零 ⟹ 恒真 ⟹ 门关档
+	//   也去写湿面权重那张别名槽，把 P4a 门关逐位锚炸掉），或把门位当平台高度（0/1 当强度 =
+	//   远处突然满强度滤波，而 mid/far 的 dcr 掉 40%+ 那条已知代价又恰好"看起来有效"）。
+	//   节点体那侧是指定初始化（`.wetSpecFilter` / `.wetFarWeight`）⟹ 改名/换序编不过；本处再钉
+	//   "两格相邻、且 farWeight 是末格"。
+	CHECK(offsetof(RtgiNrdPackPush, wetFarWeight)
+		== offsetof(RtgiNrdPackPush, wetSpecFilter) + 4);
+	CHECK(sizeof(RtgiNrdPackPush) == offsetof(RtgiNrdPackPush, wetFarWeight) + 4);
 	// temporal：@8 是**门**（historyValid），@12 起是三格 **float**（帽子两枚 + γ，2026-11-17
 	// 从 shader 的 `static const` 搬进配置 `rtgi.denoise`）。原来的 `pad0` 已让位给它们。
 	CHECK(offsetof(RtgiNrdTemporalPush, halfW) == 0);
@@ -550,13 +560,15 @@ TEST_CASE("RtgiNrd*Push 三枚布局：pack/unpack 同尺寸**不**可互抄（�
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdPackPush));
 	CHECK(sizeof(RtgiNrdTemporalPush) != sizeof(RtgiNrdUnpackPush));
 	// 🔴 P1.5 起 pack 比 unpack **多一格**（米刻度）；P2a 第 2 步两枚**各加了一格档位**；P4a 起
-	// pack 再**多一格**（湿面能力组门位）⟹ 现在是 **28 / 20 = 差两格**。这格差**不是**"可以互抄"：
-	// pack 的 @16 是 float 米刻度、@20 是 uint 档位、@24 是 uint 湿面门，而 unpack 的 @16 就是
+	// pack 再**多一格**（湿面能力组门位）；P4c 起再多**一格**（湿面远处平台，float）
+	// ⟹ 现在是 **32 / 20 = 差三格**。这格差**不是**"可以互抄"：
+	// pack 的 @16 是 float 米刻度、@20 是 uint 档位、@24 是 uint 湿面门、@28 是 float 平台，
+	// 而 unpack 的 @16 就是
 	// 那枚 uint 档位 —— **同一个偏移在两边两种解释**。把 pack 的构造体照抄进 unpack = 把
 	// `1.0f` 的位模式（0x3F800000 ≠ 0）当门用 ⟹ **恒真** ⟹ 门关档也走重建分支（出厂画面当场
 	// 长出双乘 albedo 的暗边，而那正是本档要抓的反面）。抓它的手段只剩"各按自己的字段名填"：
 	// 上面两条按名 offsetof 编不过 = 唯一机器判据。
-	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush) + 8);
+	CHECK(sizeof(RtgiNrdPackPush) == sizeof(RtgiNrdUnpackPush) + 12);
 	// 🔴 与 `RtgiAtrousPush` 的**同偏移不同名**（@8 那边叫 fullW、temporal 那边叫
 	// historyValid）：两条 CHECK 同时钉住"两枚不是同一份布局"（sizeof 16 vs 32），
 	// 照抄时少填/多填当场对不上。
