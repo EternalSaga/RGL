@@ -579,8 +579,9 @@ NrdTemporalMixed nrdTemporalBilinear(int2 px, float3 cur, float4 m2Cur, float vi
     // ── ④ 帽与折减后的权重（α 的式子**一字未改**，只在最后乘一次支撑）──
     // 🔴 三条递推共用**同一次取格**与**同一次折减**：慢历史与二阶矩共用同一个 `alphaEff`
     //    （"两条矩同 alpha"这条红线不变），快历史按**自己**的帽子算 α（红线 ③：界必须比被约束的
-    //    慢历史快），但同样吃这一个 `sumW`。支撑不足时三条一起变保守，不会出现"颜色少信历史、
-    //    方差还在长"的第三种状态。
+    //    慢历史快），但同样吃这一个 `sumW`。实际语义 = 部分支撑时三条递推**一起更新更慢、
+    //    更信历史**（α 变小 ⟹ 历史权重 1−α 变大）；不要读成"少信历史"
+    //    （复核 → `docs/nrd_shape_math_review.md` F2）。
     const float confidence = nrdConfidenceOrZero(confRaw);
     const float slowCap = push.slowHistory + push.confidenceExtra * confidence;
     o.historyLen = min(slowLenSrc + 1.0, slowCap);
@@ -592,8 +593,11 @@ NrdTemporalMixed nrdTemporalBilinear(int2 px, float3 cur, float4 m2Cur, float vi
     //    在这条路径里恰两次，且 `1.0 / o.historyLen` 只出现一次）。
     const float alphaEff = nrdSupportFoldedAlpha(1.0 / o.historyLen, sumW);
     // 快历史按**自己**的帽子算 α（红线 ③：界必须比被约束的慢历史快；让它跟慢历史同 α = 界与
-    // 被约束者共用一个自由度，M2 那套"快历史先动"的机制当场作废），但**同样**吃这一个 Σw 折减
-    // ——支撑不足时三条递推一起保守，不会出现"颜色少信历史而方差还在长"的第三种状态。
+    // 被约束者共用一个自由度，M2 那套"快历史先动"的机制当场作废），但**同样**吃这一个 Σw 折减。
+    // ⚠ 语义按实际式子写清（`docs/nrd_shape_math_review.md` F2）：`α_eff=α·Σw` 变小 ⟹ **历史权重
+    //    `1−α_eff` 变大**，即部分支撑的像素**更新更慢、更信历史**（不是"少信历史"）；`Σw→0` 与
+    //    默认支（A=1、纯本帧）之间因此有一条不连续缝。快历史同吃折减 ⟹ 作为钳位界的它也一起变慢，
+    //    与红线 ③ 存在张力（本批实测 lag 聚合口径变好，未单独量去遮挡边界；待测项）。
     const float alphaFastEff = nrdSupportFoldedAlpha(1.0 / fastLen, sumW);
 
     // ── ⑤ clamp-to-fast：界的 3×3 盒中心**仍 = `prevPx`**（floor 单格），不跟着插值 ──
@@ -811,10 +815,11 @@ void main(uint3 tid : SV_DispatchThreadID)
                 // 帧数读 `prevPx` 那一格的 `.a`（与两条矩同一次重投影、同一个 prevPx）。
                 const float4 fastPrev = g_historyFast.Load(int3(prevPx, 0));
                 const float fastLen = min(fastPrev.a + 1.0, push.fastHistory);
-                // `alpha = 1/A`（A = 含本帧的帧数）= **线性累积**：历史里那 A 格每格权重
-                // 1/A，与"等权平均 A 帧"逐位等价（不是 EMA 那种指数遗忘）。上限那一步
-                // `min(..., push.fastHistory)` 就是帽子的落点：越界之后权重不再继续变尖
-                // ⟹ 稳态 alpha = 1/A_f（出厂档 1/6）。
+                // `alpha = 1/A`（A = 含本帧的帧数）。🔴 **爬坡段**（A 每帧 +1）展开后才是"等权平均 A 帧"；
+                // 帽子一旦饱和（A ≡ cap），递推变成 **α=1/cap 的真 EMA**，不是有限窗平均：
+                // 平均滞后 = cap−1 帧、iid 等效噪声窗 = 2·cap−1、阶跃到 90% ≈ 2.3·cap 帧
+                // （推导与数值复核 → `docs/nrd_shape_math_review.md` F1）。别把"帽 12"读成"12 帧窗"：
+                // 它对应 ~23 帧等效窗与 11 帧平均滞后，M2b/P3 的窗长推理都按此重读。
                 const float alphaFast = 1.0 / fastLen;
 
                 // ── M2 第②步：慢历史的帧数与权重（同一把尺子，帽子换成 `slowCap`）──
