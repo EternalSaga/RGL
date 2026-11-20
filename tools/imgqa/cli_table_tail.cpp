@@ -44,7 +44,7 @@ std::vector<SubcommandSpec> tailAndMotionSpecs()
                     "（F75 收敛态是固定点；末 16 帧是 **TAA 的**抖动周期，FSR 的实测是 14）。"
                     "⚠ 只出**鬼影单轴**，不许据此下「谁更好」——闪烁轴在 temporal-flicker",
                     FlagKind::Bool},
-                FlagSpec{"--nrd", nullptr, "仅 --motion step：追加 NRD 两臂（N0=restir / N1=+nrd_shape，aa=off）；只出数、无阈值", FlagKind::Bool},
+                FlagSpec{"--nrd", nullptr, "仅 --motion step：追加 NRD 两臂（N0=restir，显式关 nrd_shape/nrd_split_tail / N1=restir+nrd_shape；两臂关 wet_spec_filter，aa=off）；只出数、无阈值", FlagKind::Bool},
             },
             {
                 "`--motion camera` 的四条判决线（跑前写死）：① **配对零锚** = 主角度的 `Z`（α=1 + 无抖动）frac ≤ 0.02；② **灵敏度 + 单位** = 主指标"

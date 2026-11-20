@@ -123,9 +123,16 @@ StepRun captureStepRun(const std::string& dir, const std::string& name, const st
     o.renderScale = sp.renderScale;
     o.fsrTemporal = sp.fsrTemporal;
     o.fsrJitter = sp.fsrJitter;
-    // NRD 臂（`--nrd`）：只写 true；N0 的 nrd_shape 保持交付原值 false。
+    // NRD 臂（`--nrd`）：N1 显式写 true；N0 显式写 false（交付默认自 2026-11-19 起已翻 true，
+    // 不能再靠"不写键 = 交付原值 false"——那样 N0 也带 NRD 尾，N0/N1 对比变成同一条臂）。
+    // ⚠ `nrd_split_tail` 蕴含 `nrd_shape`：N0 两扇门一起关，只关 shape = 启动期硬失败。
+    // ⚠ P4 的 `wet_spec_filter` / `wet_spec_firefly` 也蕴含 `nrd_split_tail`：--nrd 两臂都关掉，
+    //   隔离 NRD 尾，不让 P4 后置滤波混进 A/B（交付配置自 2026-11-19 起该组默认 true）。
     o.overrideRtgiRestir = sp.rtgiRestir;
     o.overrideRtgiNrdShape = sp.rtgiNrdShape;
+    o.overrideRtgiNrdShapeOff = sp.rtgiRestir && !sp.rtgiNrdShape;
+    o.overrideRtgiNrdSplitTailOff = sp.rtgiRestir && !sp.rtgiNrdShape;
+    o.overrideRtgiWetSpecPostFilterOff = sp.rtgiRestir;
     makeProfile(dir, o);
 
     Engine eng(dir);

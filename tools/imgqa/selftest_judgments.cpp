@@ -201,6 +201,46 @@ void testKeyValidation(Checker& c)
         }
         c.chk("shadow.lua：evssm × 无图集 = 拒绝生成（不静默猜档）", threw);
     }
+    // ── `--nrd` 的 N0/N1：nrd_shape / nrd_split_tail 必须显式写 ─────────────────────
+    // 交付配置自 2026-11-19 起两键默认 true；靠"不写键 = 交付原值 false"的 N0 会和 N1
+    // 变成同一条臂（2026-11-20 F2 批：九个数逐位全同）。split 蕴含 shape，两扇门一起关。
+    {
+        const std::string nrdTmp = "/tmp/imgqa_selftest_nrd_profile";
+        const std::string nrdTmpN0 = nrdTmp + "_n0";
+        const std::string nrdTmpN1 = nrdTmp + "_n1";
+        std::error_code ec;
+        std::filesystem::remove_all(nrdTmpN0, ec);
+        std::filesystem::remove_all(nrdTmpN1, ec);
+        ProfileOpts n0;
+        n0.deliveryConfigDir = projectRoot() + "/configs";
+        n0.overrideRtgiRestir = true;
+        n0.overrideRtgiNrdShapeOff = true;
+        n0.overrideRtgiNrdSplitTailOff = true;
+        n0.overrideRtgiWetSpecPostFilterOff = true;
+        makeProfile(nrdTmpN0, n0);
+        std::ifstream nrd0(nrdTmpN0 + "/runtime.lua");
+        const std::string t0{std::istreambuf_iterator<char>{nrd0}, {}};
+        c.chk("--nrd N0 profile 显式写 rtgi.nrd_shape=false（交付默认已翻 true）",
+            t0.find("nrd_shape = false") != std::string::npos);
+        c.chk("--nrd N0 profile 显式写 rtgi.nrd_split_tail=false（split 蕴含 shape）",
+            t0.find("nrd_split_tail = false") != std::string::npos);
+        c.chk("--nrd N0 profile 显式关 wet_spec_filter / wet_spec_firefly（P4 后置滤波隔离）",
+            t0.find("wet_spec_filter = false") != std::string::npos
+                && t0.find("wet_spec_firefly = false") != std::string::npos);
+        ProfileOpts n1 = n0;
+        n1.overrideRtgiNrdShapeOff = false;
+        n1.overrideRtgiNrdShape = true;
+        n1.overrideRtgiNrdSplitTailOff = false;
+        makeProfile(nrdTmpN1, n1);
+        std::ifstream nrd1(nrdTmpN1 + "/runtime.lua");
+        const std::string t1{std::istreambuf_iterator<char>{nrd1}, {}};
+        c.chk("--nrd N1 profile 显式写 rtgi.nrd_shape=true",
+            t1.find("nrd_shape = true") != std::string::npos);
+        c.chk("--nrd N1 profile 保留 rtgi.nrd_split_tail=true（交付默认）",
+            t1.find("nrd_split_tail = true") != std::string::npos);
+        c.chk("--nrd N1 profile 也关 wet_spec_filter（两臂同一隔离口径）",
+            t1.find("wet_spec_filter = false") != std::string::npos);
+    }
 }
 
 void testAnalytic(Checker& c)

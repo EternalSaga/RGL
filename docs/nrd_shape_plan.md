@@ -1443,14 +1443,23 @@ FSR 接入时已用 `--fsr` 扩过六臂（`temporal_step_fsr.cpp`）。本刀�
 `--nrd` 两臂（`temporal_step_nrd.cpp`），不另写量具。
 
 **两臂**：
-- `N0` = `aa=off` + `rtgi.restir=true` + NRD 关（参考臂，共享 ReSTIR 时域历史）；
+- `N0` = `aa=off` + `rtgi.restir=true` + **显式 `rtgi.nrd_shape=false` 与
+  `rtgi.nrd_split_tail=false`**（参考臂，共享 ReSTIR 时域历史；⚠ 交付配置自 2026-11-19 起
+  `nrd_shape` / `nrd_split_tail` 默认 true，不能再靠"不写键 = 交付原值 false"——那样 N0/N1
+  会变成同一条臂，2026-11-20 F2 批实测九个数逐位全同；split 蕴含 shape，两扇门必须一起关）；
 - `N1` = 同上 + `rtgi.nrd_shape=true`。
+- **两臂都显式关 `rtgi.denoise.wet_spec_filter` / `wet_spec_firefly`**（P4 后置滤波也蕴含
+  `nrd_split_tail`；隔离 NRD 尾，不让它混进 A/B）。
 两臂唯一差别 = NRD 尾 ⟹ AUC 之差归因 NRD。NRD **没有** TAA 的 `ghost(n)=(1−α)ⁿ` 闭式锚
 （整条尾叠了空间滤波与 clamp-to-fast；只有慢历史分量在均匀无钳位 patch 上按 `(1−1/N)^n`
 衰减，不能当整条尾的锚；推导 → `docs/nrd_shape_math_review.md` F1），
 所以本臂**只出数**，只保留两条量具守卫（不进“谁更好”的判决）。
 
 **首跑（brickfence / 阶跃 0.02 世界单位 / burst 32 / 阶跃后 32 帧；2026-11-10）**：
+
+> ⚠ **2026-11-20 单位口径**：2026-11-18 的相机 ×100 单位归一后，`--step 0.02` 只剩 **1 px**
+> 位移、τ/margin 腐蚀后掩膜为空。复现块改用 `--step 0.24`（按 0.02→1 px 线性折算回单位归一前
+> ≈12 px，不是扫出来的）。上表是 2026-11-10 的旧单位读数，不能与当前默认混读。
 
 | 臂 | 掩膜 | 分母 | AUC | 可见 AUC | max ghost | 地板 | 收敛态 max 偏离 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -1464,10 +1473,15 @@ FSR 接入时已用 `--fsr` 扩过六臂（`temporal_step_fsr.cpp`）。本刀�
   `temporal-tail-step-nrd-stimulus` PASS（N0 max ghost 0.2107 ≥ 0.02，掩膜/分母非零）。
   两条已登记进 `tools/imgqa/data/judgments.lua`（判据总数 161→163，selftest 同步）。
 
+> ⚠ **2026-11-20 当前工具态**：修好 N0 显式关门后，`--step 0.24` 的 N0/N1 两臂能起跑且
+> 确实不同（AUC 0.605 vs 0.540、max ghost 0.0265 vs 0.0229），但 **N0 地板守卫红**
+> （0.0088 > 0.0053）⟹ 按仪器纪律**本组 N0/N1 数字不许读**，要换更干净的 N0 参考/更大激励
+> 再量。F2 的 A0/A1 用的是 **N1 臂**（N1 地板 PASS），不受这条影响。
+
 **复现**：
 ```bash
 build/tools/imgqa/imgqa temporal-tail --motion step --nrd \
-  --camera brickfence --burst 32 --warm 64 --tau 0.05 --margin 8
+  --camera brickfence --step 0.24 --burst 32 --warm 64 --tau 0.05 --margin 8
 ```
 
 ⚠ **已知仪器边界**：这次 TAA/FSR 臂的 `temporal-tail-step-zero` 红了（α=1 零锚 0.065 > 0.02）。
