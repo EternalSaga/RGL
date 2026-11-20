@@ -218,17 +218,16 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
  *                 **不依赖它没漏判**——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条
  *                 分支根本不读 skyNee）。规格与「门关不申报」的理由 → `:decorate_rtgi_nrd` 的
  *                 `appendRtgiNrdAttachments`。
- * @param splitTail **已折好**的合取「自研尾的分通道档」（`restir && nrdShape && !nrdExternal &&
- *                 rtgi.nrd_split_tail`）。🔴 折点在 `decorateRtgiTracePass` 入口（四个裸 bool
+ * @param splitTail **已折好**的合取「自研尾的分通道档」（`restir && nrdShape &&
+ *                 rtgi.nrd_split_tail`）。🔴 折点在 `decorateRtgiTracePass` 入口（裸 bool
  *                 只在那里同时在手上），本函数**不**自己再判一遍：它与 `insertRestirPasses` 的
  *                 第四条输出边必须同真同假，各折一次迟早漂（本仓那条"图边指 A 而描述符指 B"）。
- *                 只在 `restir && nrdShape && !nrdExternal` 支被读（真 NRD 尾与本档互斥）。
  * @param wetSpecFilter **已折好**的合取「P4a 湿面 spec 后置滤波」（`splitTail && 配置位`）。
  *                 🔴 折点在 `decorateRtgiTracePass` 入口，本函数不再与配置单独判一次；它只在
- *                 `restir && nrdShape && !nrdExternal` 支被读，传给 `appendRtgiNrdAttachments`。
+ *                 `restir && nrdShape` 支被读，传给 `appendRtgiNrdAttachments`。
  */
 void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal, bool splitTail, bool wetSpecFilter) {
+	bool nrdShape, bool splitTail, bool wetSpecFilter) {
 	if (restir)
 		appendRestirAttachments(desc, spatial);
 	else
@@ -246,18 +245,14 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		.extentScale = kRtgiSignalScale,
 		.storageImage = true});
 	// ── 去噪第一刀：à-trous 三张图（A/B/diffuse，同 signal 的 storage 档；纯逐帧不 history）──
-	// 🔴 真 NRD 尾不插 à-trous，也不写 `rtgi_diffuse`（external_unpack 直接写
-	// `rtgi_nrd_diffuse`）。门开时仍申报这三张 = 三条 `never used by any pass` 警告，实测抓到。
-	if (!nrdExternal) {
-		for (const auto& stage : kRtgiAtrousStages)
-			desc.attachments.push_back(RgAttachmentDesc{
-				.name = std::string{stage.outName}, .kind = RgAttachmentKind::offscreen,
-				.format = std::string{kRtgiSignalFormat},
-				.extentScale = kRtgiSignalScale,
-				// 写者 = 本轮 compute（eGeneral），读者 = 下一轮 compute / 消费者 light/transparent
-				//（SRO）。diffuse 从本刀起是链内部数据，只有 upsample 读它。
-				.storageImage = true});
-	}
+	for (const auto& stage : kRtgiAtrousStages)
+		desc.attachments.push_back(RgAttachmentDesc{
+			.name = std::string{stage.outName}, .kind = RgAttachmentKind::offscreen,
+			.format = std::string{kRtgiSignalFormat},
+			.extentScale = kRtgiSignalScale,
+			// 写者 = 本轮 compute（eGeneral），读者 = 下一轮 compute / 消费者 light/transparent
+			//（SRO）。diffuse 从本刀起是链内部数据，只有 upsample 读它。
+			.storageImage = true});
 	// ── 全分辨率上采样（§6 刀 7）：`rtgi_diffuse_full` ──
 	// 🔴 **不给 extentScale**（= 跟随渲染网格 = 全分辨率）：本图就是半分辨率链的上采样结果，
 	// 消费者按全分辨率像素中心采它。规格与半分辨率档的差别只有 extent。
@@ -292,7 +287,7 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// （判点在 `decorateRtgiTraceOrThrow`，不满足即拒启动），但装饰器**不依赖它没漏判**
 	// ——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条分支根本不读 skyNee）。
 	if (restir && nrdShape)
-		appendRtgiNrdAttachments(desc, nrdExternal, splitTail, wetSpecFilter);
+		appendRtgiNrdAttachments(desc, splitTail, wetSpecFilter);
 }
 
 }  // namespace RGL

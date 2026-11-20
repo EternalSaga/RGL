@@ -465,42 +465,6 @@
       ]
     },
     {
-      "shader": "rtgi_nrd_adapter.comp.slang",
-      "entry": "main",
-      "params": [
-        {"binding": 0, "param": "g_radiance", "access": "read"},
-        {"binding": 0, "param": "push", "access": "none"},
-        {"binding": 1, "param": "g_guides0", "access": "read"},
-        {"binding": 2, "param": "g_guides1", "access": "read"},
-        {"binding": 3, "param": "g_depth", "access": "read"},
-        {"binding": 4, "param": "g_outViewZ", "access": "readWrite"},
-        {"binding": 5, "param": "g_outNormalRoughness", "access": "readWrite"},
-        {"binding": 6, "param": "g_outDiffuseYCoCg", "access": "readWrite"},
-        {"binding": 7, "param": "g_specular", "access": "read"},
-        {"binding": 10, "param": "g_outSpecularYCoCg", "access": "readWrite"},
-        {"binding": 22, "param": "sceneHeader", "access": "none"},
-        {"binding": 27, "param": "sceneIrradiance", "access": "none"},
-        {"binding": 28, "param": "sceneShadowViewProj", "access": "none"},
-        {"binding": 29, "param": "sceneShadowParams", "access": "none"},
-        {"binding": 30, "param": "sceneTaa", "access": "none"},
-        {"binding": 31, "param": "sceneSsr", "access": "none"},
-        {"binding": 32, "param": "sceneWet", "access": "none"},
-        {"binding": 35, "param": "rtgiParams", "access": "none"}
-      ]
-    },
-    {
-      "shader": "rtgi_nrd_external_unpack.comp.slang",
-      "entry": "main",
-      "params": [
-        {"binding": 0, "param": "g_nrdDiffuse", "access": "read"},
-        {"binding": 0, "param": "push", "access": "none"},
-        {"binding": 1, "param": "g_nrdSpecular", "access": "read"},
-        {"binding": 2, "param": "g_albedo", "access": "read"},
-        {"binding": 3, "param": "g_metalrough", "access": "read"},
-        {"binding": 4, "param": "g_out", "access": "readWrite"}
-      ]
-    },
-    {
       "shader": "rtgi_nrd_pack.comp.slang",
       "entry": "main",
       "params": [

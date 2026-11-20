@@ -1111,7 +1111,7 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	RGL::RtgiBake* rtgiBake, bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
-	uint32_t rtgiRestirHistory, bool rtgiNrdShape, bool rtgiNrdExternal,
+	uint32_t rtgiRestirHistory, bool rtgiNrdShape,
 	bool rtgiNrdSplitTail, RtgiWetSpecFilterGate rtgiWetSpecFilter,
 	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
 
@@ -1204,13 +1204,10 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 `g_diffuse` 绑旧图还是绑那两张 nrd 新图（m1 从第二刀起绑 **`rtgi_nrd_accum`**
  *                 = temporal 的输出）。🔴 与图侧 `decorateRtgiTracePass` 的第五个入参同源（配置
  *                 一处取）：注册与插 pass 不同源 = 图里有 pass 而注册表空 = 执行器构造期 throw；
-	 * @param rtgiNrdExternal 真 NRD（descriptor-set vendor）门（`rtgi.nrd_external`，默认 false）。
-	 *                 门开时注册 adapter / external / external_unpack 三条，替代自研 temporal /
-	 *                 unpack（à-trous 三轮整段不注册）。蕴含 nrd_shape + restir（图侧判点）。
 	 * @param rtgiNrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，默认 false）。透给
 	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
 	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
-	 *                 蕴含 `restir && nrd_shape`、与 `nrd_external` 互斥，判点在 `main_graph.cppm`
+	 *                 蕴含 `restir && nrd_shape`，判点在 `main_graph.cppm`
 	 *                 的 `requireNrdSplitTailRelations`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
  *                 （`nrd_shape` 而 `restir` 关）在 `decorateRtgiTraceOrThrow` 已拒过，本函数不重复判。
@@ -1275,7 +1272,6 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 float rtgiRestirSpatialRadius = 32.0f,
 									 uint32_t rtgiRestirHistory = 0u,
 									 bool rtgiNrdShape = false,
-									 bool rtgiNrdExternal = false,
 									 bool rtgiDi = false,
 									 bool rtgiDiPairwise = false,
 									 std::optional<uint32_t> rtaoTlasSlot = {},

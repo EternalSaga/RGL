@@ -241,7 +241,7 @@ void printAttachmentPlan(const AttachmentPlan& plan, const std::vector<GraphAtta
     std::printf("  ⚠ 默认档里有 %zu 枚**不在本臂的编译图里**，已跳过：%s\n",
         plan.skippedDefault.size(), joinNames(plan.skippedDefault, ' ').c_str());
     std::printf("     ⟹ 这一臂的阶梯比默认少这些级（出表时 `--tiers` 要给同一份名单，否则那一档"
-                "在表侧会点名「没采过」）。这是该臂的正常形态，不是故障：`nrd_external` 没有"
+                "在表侧会点名「没采过」）。这是该图的正常形态，不是故障：有的臂没有"
                 "à-trous 的 `rtgi_diffuse`，对照臂没有 ReSTIR 的 `rtgi_fixed`。\n");
 }
 

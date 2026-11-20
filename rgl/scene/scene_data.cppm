@@ -887,12 +887,12 @@ export [[nodiscard]] inline bool writeClusterRangeRegion(
  * Renderer）之前。
  */
 /**
- * 真 NRD 的相机快照（CPU 侧，**不进 scene data buffer**）。
+ * 去噪尾的相机快照（CPU 侧，**不进 scene data buffer**）。
  *
  * 由 `renderListSystem` 从 `ViewProjection` / `TaaState` 填进 `FrameDrawList`，Renderer 在
- * pass 循环前以本结构交给 `SceneDataService`；`RtgiNrdExternal` 在 record 里读。
- * 全部是**未抖**矩阵 + 独立 jitter：NRD `CommonSettings` 的契约就是这样，别把 TAA/SSR 的
- * 抖动后矩阵直接搬过来。
+ * pass 循环前以本结构交给 `SceneDataService`；自研 NRD 形状尾的 temporal 在 record 里读它的
+ * `historyValid`（相机跳切 = 历史作废）。矩阵与 jitter 字段是 vendor 真 NRD 尾
+ * （2026-11-20 已删除）留下的共用点：全部是**未抖**矩阵 + 独立 jitter 的口径保留。
  */
 export struct NrdCameraSnapshot {
 	glm::mat4 viewToClip{1.0f};      ///< 本帧未抖**投影**（view→clip）
@@ -1073,7 +1073,7 @@ export class SceneDataService {
 	RGL::Resources& kernel;  // 资源内核引用（领 allocator/heap/槽）
 	RGL::DeviceContext& device;  // 设备层引用（writeResourceDescriptorsEXT）
 	RGL::VmaBuffer sceneDataBuffer;  // 设备端 scene data buffer（BDA + eTransferDst；未创建 = 空句柄）
-	NrdCameraSnapshot nrdCameraSnapshot;  // 真 NRD 的 CPU 侧相机快照（不进 buffer）
+	NrdCameraSnapshot nrdCameraSnapshot;  // 去噪尾的 CPU 侧相机快照（不进 buffer）
 	// 批 N+1：原 `sceneDataSlot`（全区 binding 3 的 heap 槽）已删——全区读取面归零后
 	// 没有任何 mapping 指向它。buffer 本体保留（下面 12 个子范围描述符全部指进它的各区）。
 	uint32_t sceneHeaderSlot = 0;  // 头区 UBO 子范围槽号（迁移批 S-5，binding 22）

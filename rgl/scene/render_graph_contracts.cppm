@@ -530,7 +530,7 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 //   三条输入边必须**同进同退**（顶掉 m2 的现场在本仓是白墙，逐像素 p99 0.789→1.598，
 //   读数在 `render_graph_decorate_rtgi.cppm` 的 `RtgiDenoiseTailNames` 头注释）。
 //   这是 `docs/denoiser_replay_plan.md` §4「P2 不能只把 `g_out2` 换成 specular」那条的落地。
-// 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && !nrdExternal && nrd_split_tail`，唯一
+// 🔴 **只在分通道档申报**（判点 = `restir && nrdShape && nrd_split_tail`，唯一
 //   实现点 `render_graph.cppm::rtgiFixedVarianceName`）：门关档多申报一张 = 逐位锚当场红，
 //   反向判据 = `tests/test_render_graph.cppm` 的「两档附件差值恰好等于这张表」+ 门关档点名
 //   「这张图不在」。
@@ -624,19 +624,11 @@ export inline constexpr std::string_view kRtgiNrdHistFastSpecName = "rtgi_nrd_hi
 export inline constexpr std::array<std::string_view, 4> kRtgiNrdHistSpecNames{{
 	kRtgiNrdHistSpecName, kRtgiNrdHist2SpecName, kRtgiNrdHistLenSpecName,
 	kRtgiNrdHistFastSpecName}};
-// ── 真 NRD（`rtgi.nrd_external`）的 ABI 输入/输出六张 ─────────────────────────────────────
-// adapter 把自研 resolve 的两路出射 radiance（diffuse / specular）转成 NRD 的 ABI：
-// viewZ / normal+roughness / 两路 YCoCg radiance；external unpack 把两路 NRD 输出解回线性、
-// 乘回 albedo / F0 再合并成本仓的单一出射 radiance。viewZ 走 signal 档、normal+roughness 走
-// R10G10B10A2，四张 radiance 走 signal 档。
+// ── `rtgi_nrd_viewz`：自研尾分通道档的**线性视深**附件 ────────────────────────────────────
+// pack（binding 12）在 `nrd_split_tail` 档写它，temporal 的两条实例共享读它（confidence 的
+// prevZ 一路）。历史注：vendor 真 NRD 尾（门已于 2026-11-20 删除）的
+// adapter 曾写过一张**同名同格式、不同写者**的图，两档当时互斥，这张图恒只有一个写者。
 export inline constexpr std::string_view kRtgiNrdViewZName = "rtgi_nrd_viewz";
-export inline constexpr std::string_view kRtgiNrdNormalRoughnessName = "rtgi_nrd_normalrough";
-export inline constexpr std::string_view kRtgiNrdYCoCgName = "rtgi_nrd_ycocg";
-export inline constexpr std::string_view kRtgiNrdSpecularYCoCgName = "rtgi_nrd_spec_ycocg";
-export inline constexpr std::string_view kRtgiNrdExternalOutName = "rtgi_nrd_out";
-export inline constexpr std::string_view kRtgiNrdSpecularOutName = "rtgi_nrd_spec_out";
-/** R10G10B10A2_UNORM（NRD `IN_NORMAL_ROUGHNESS` 的打包格式；Vulkan 侧位型 = A2B10G10R10）。 */
-export inline constexpr std::string_view kRtgiNrdNormalRoughnessFormat = "r10g10b10a2_unorm";
 /**
  * pack 的**四张输出**名单（接线 = 数据，先例 = `kRestirReservoirNames`）：装饰器按它给 pack 挂
  * 四条 storageImageWrite 输出边，节点体 `RtgiNrdPack` 按它 ensure 四枚存储槽、
@@ -681,12 +673,6 @@ export inline constexpr std::array<std::string_view, 4> kRtgiNrdHistNames{{
 export inline constexpr std::string_view kRtgiNrdPackPassName = "rtgi_nrd_pack";
 export inline constexpr std::string_view kRtgiNrdTemporalPassName = "rtgi_nrd_temporal";
 export inline constexpr std::string_view kRtgiNrdUnpackPassName = "rtgi_nrd_unpack";
-/** 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：pack 四张 → viewZ / normalrough / YCoCg。 */
-export inline constexpr std::string_view kRtgiNrdAdapterPassName = "rtgi_nrd_adapter";
-/** 真 NRD 本体（门 `rtgi.nrd_external`）：一条图 pass 内部发 NRD 的多条 dispatch。 */
-export inline constexpr std::string_view kRtgiNrdExternalPassName = "rtgi_nrd_external";
-/** 真 NRD 输出解码（门 `rtgi.nrd_external`）：YCoCg → 线性，写 `rtgi_nrd_diffuse`。 */
-export inline constexpr std::string_view kRtgiNrdExternalUnpackPassName = "rtgi_nrd_external_unpack";
 /** 帧末把 **à-trous 第 0 轮的输出**（`rtgiNrdRecursionOutName`）提交进 `rtgi_nrd_hist` 的那条 blit
  *  （形态逐字照 `kRtgiCommitPassName`）。🔴 源自递归那一刀（2026-11-15）起不再是 `rtgi_nrd_accum`：
  *  下一帧 temporal 的颜色历史要读"已经过一轮空间滤波的那一份"（→ `kRtgiNrdHistName` 那一段）。 */

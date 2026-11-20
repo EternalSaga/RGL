@@ -27,9 +27,8 @@
 //   ⑧ 历史在场性三态：分开时贴静态端 = Alive、贴大跳端 = Cut、中间 = Indeterminate；
 //      两端没分开 = Indeterminate（**不绿**）；`static = 0` 的平坦图必须靠**绝对**地板兜住
 //      （只用相对判据会让 0.5 的抖动被 100% 比值判成「分开了」）；NaN 输入 = Indeterminate。
-//   ⑨ 第 15 枚配置门（`rtgi.nrd_external`）：无 deliveryConfigDir 开门被拒；开门后未注释的
-//      `nrd_external = true` 恰好 1 行（>1 = Lua 后者覆盖前者 = 注入静默失效，先例 = 相机注入
-//      那条回归测试）；门关 = 那一行仍是出厂值。
+//   ⑨ （原「第 15 枚配置门」判据钉的是 vendor 真 NRD 尾的注入；那条路径 2026-11-20 已删除，
+//      这一格退场。「未注释键恰 1 行」的算子教训见 git 历史。）
 //   ⑩ 挂号：CLI 有 rtgi-dolly，且**默认值过 `rtgiDollySchedule` 的守卫**（stride ≥ dwell + 2）。
 //      这不是形式主义：默认参数抛 = 用户第一次敲 `just imgqa rtgi-dolly` 就撞墙，而 -h 上
 //      写的默认值与代码里的前置条件分家是这类事故的标准成因。
@@ -47,10 +46,6 @@
 #include "temporal_residual.h"  // BistroCam（位姿阶梯的输入）
 
 #include <cmath>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -59,60 +54,10 @@
 namespace RGL::imgqa {
 namespace {
 
-namespace fs = std::filesystem;
-
 /// 常数 luma 图。
 cv::Mat constLuma(int w, int h, double v)
 {
     return cv::Mat(h, w, CV_64FC1, cv::Scalar(v));
-}
-
-/// 读一份文本文件（⑨ 的 runtime.lua 回读）。
-std::string readAll(const fs::path& p)
-{
-    std::ifstream in(p, std::ios::binary);
-    if (!in)
-        throw std::runtime_error("selftest：读不到 " + p.string());
-    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-}
-
-/**
- * 未注释的 `key = …` 行（⑨ 的判据本体）。
- *
- * 为什么不是「全文 find」：交付 runtime.lua 的注释里到处写着别枚键的旧值示例，裸 find 会把
- * 「改注释」读成「改真键」。为什么不是照抄 `selftest_rtgi_motion.cpp` 的 `blockText`：那枚是
- * **按表定位 + 花括号配对**，本条要问的是「这一枚键在整份文件里有几条未注释的真键」——问的
- * 东西不同，不是同一算子的第二份副本（rtgi 表内同名键的块定位已由 rtgi-motion 的 ⑧ 钉住）。
- */
-std::vector<std::string> uncommentedLines(const std::string& text, const std::string& key)
-{
-    std::vector<std::string> out;
-    std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        const auto first = line.find_first_not_of(" \t");
-        if (first == std::string::npos || line.compare(first, 2, "--") == 0)
-            continue;
-        if (line.compare(first, key.size(), key) == 0)
-            out.push_back(line.substr(first));
-    }
-    return out;
-}
-
-/// 生成一份交付 profile 并回读 runtime.lua（⑨；tmp 目录固定名，重复跑覆盖）。
-std::string genRuntime(const std::string& tmp, bool nrdExternal)
-{
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    ProfileOpts o;
-    o.deliveryConfigDir = projectRoot() + "/configs";
-    if (nrdExternal) {
-        o.overrideRtgiRestir = true;
-        o.overrideRtgiNrdShape = true;
-        o.overrideRtgiNrdExternal = true;
-    }
-    makeProfile(tmp, o);
-    return readAll(fs::path(tmp) / "runtime.lua");
 }
 
 /// 位姿差向量的模（⑤ 钉「视线向量不变」用）。
@@ -435,31 +380,10 @@ void checkDollyHistoryState(Checker& c)
             && *rtgiHistoryStateName(RtgiHistoryState::Indeterminate) != '\0');
 }
 
-/// ⑨⑩ 第 15 枚配置门与挂号（写盘与 CLI 面，与上面「字节进、数字出」的断言不是一类东西）。
+/// ⑩ 挂号（CLI 面，与上面「字节进、数字出」的断言不是一类东西）。
+/// （原 ⑨「第 15 枚配置门」三条随 vendor 真 NRD 尾删除而退场。）
 void checkDollyConfigGateAndRegistration(Checker& c)
 {
-    const std::string tmp = "/tmp/imgqa_selftest_rtgi_dolly";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    ProfileOpts o;
-    o.overrideRtgiNrdExternal = true;  // 无 deliveryConfigDir：合成路径没有 rtgi 块可改
-    c.chk("NRD 门：没有 deliveryConfigDir 时开门被拒（合成 profile 无实现 = 静默不生效，开着门"
-          "量「真 NRD 尾的运动态」= 在自研尾的图上出 NRD 的数）",
-        throwsStd([&] { makeProfile(tmp + "_synth", o); }));
-
-    const std::string on = genRuntime(tmp + "_on", true);
-    const auto onLines = uncommentedLines(on, "nrd_external");
-    c.chk("NRD 门：开门后未注释的 `nrd_external = true` 恰好 1 行（>1 = Lua 表构造器后者覆盖"
-          "前者 = 注入静默失效，与相机注入那次同一机制）",
-        onLines.size() == 1 && onLines[0].find("= true") != std::string::npos,
-        onLines.empty() ? "无" : onLines[0]);
-    const std::string off = genRuntime(tmp + "_off", false);
-    const auto offLines = uncommentedLines(off, "nrd_external");
-    c.chk("NRD 门：门关 = 那一行仍是出厂值（不写死哪一值，只问「门关路径没碰过它」；出厂翻"
-          "真值时这条不会假红）",
-        offLines.size() == 1 && offLines[0] == uncommentedLines(
-            readAll(fs::path(projectRoot()) / "configs" / "runtime.lua"), "nrd_external")[0]);
-
     const SubcommandSpec* spec = findSubcommand("rtgi-dolly");
     c.chk("挂号：CLI 注册表里有 rtgi-dolly", spec != nullptr);
     if (spec != nullptr) {
@@ -490,7 +414,6 @@ void checkDollyConfigGateAndRegistration(Checker& c)
         c.chk("挂号：--config-b 默认空 = A/A 自检模式（缺省必须是「B 不存在」而不是某个目录）",
             empty.get("--config-b").empty(), empty.get("--config-b"));
     }
-    fs::remove_all(tmp, ec);
 }
 
 void checkRtgiDollyAll(Checker& c)

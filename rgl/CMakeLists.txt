@@ -327,7 +327,7 @@ rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal
 # `test_compute_bindings` 盯着）。
 rgl_shader(rtgi_nrd_temporal.comp RTGI_NRD_TEMPORAL_SPV rtgi_nrd_shape rtgi_signal_grid)
 # P2a 第 2 步：unpack 的重建式要**块左上**材质 ⟹ 需要 `rtgiSignalFullPix`（倍数唯一主人 =
-# rtgi_signal_grid.slang，与 external_unpack 同一个 import；漏登 DEP 的后果是改那个文件不触发
+# rtgi_signal_grid.slang（同一个 import）；漏登 DEP 的后果是改那个文件不触发
 # 本 SPV 重编译 = 反射/SPV 与源码不同代，判据 = check_shader_deps.py 的 DEP 闭包对账）。
 rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
 # P4a（2026-11-19）：spec 那一路的**湿面加权空间后置滤波**（门 `rtgi.denoise.wet_spec_filter`）。
@@ -336,12 +336,6 @@ rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
 # `rtgi_atrous_kernel`（🔴 深度/法向边停止**与 à-trous 同一个函数**，不是同一份式子——抽的理由
 # 与逐位不变的前提在那份文件头，判点 = tests/test_restir_gi.cppm 的「共享边缘停止核源树契约」）。
 rgl_shader(rtgi_wet_spec_filter.comp RTGI_WET_SPEC_FILTER_SPV scene rtgi_signal_grid rtgi_atrous_kernel)
-# 真 NRD ABI 适配器（门 `rtgi.nrd_external`）：自研 pack 的四张 → NRD 的 viewZ / R10G10B10A2
-# normal+roughness / YCoCg radiance。DEP = scene（worldFromDepth + viewForward）与
-# rtgi_nrd_shape（编码公式唯一来源，不在两个 shader 里各写一份）。
-rgl_shader(rtgi_nrd_adapter.comp RTGI_NRD_ADAPTER_SPV scene rtgi_nrd_shape rtgi_signal_grid)
-# NRD 输出 YCoCg → 线性；DEP = rtgi_nrd_shape（YCoCg 逆变换唯一来源）。
-rgl_shader(rtgi_nrd_external_unpack.comp RTGI_NRD_EXTERNAL_UNPACK_SPV rtgi_nrd_shape rtgi_signal_grid)
 # 实时链探针先验（§6 刀 6 后半）：读 accum/accum2 + depth/normal + 世界空间探针场（9 张 SH9
 # 3D 图，binding 36..45 由 rtgi_volume_field 声明），对低置信度像素用 E→L 补初值。
 # DEP：scene（worldFromDepth / octDecode / 场门）+ rtgi_units（E→L 的唯一换算点）+
@@ -751,8 +745,8 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_restir_offsets.cppm"  # 同上：ReSTIR GI spatial 的**邻居偏移表**（图案定义 + 本模块唯一一枚自有 GPU 资源）自 `rtgi_restir` 拆出。拆的判据 = 所有权方向 + 生命周期阶段，不是文件余量（虽然 `rtgi_restir_impl` 拆前 487/500 代码行也是事实）：① 其余四条 pass 节点体只**借**槽号（烘焙 traceSlots / RT 缓存 / 装配层采样槽），析构各只毁一枚 shader object，而本单元**创建并持有** VmaBuffer —— 那份文件头原本写的「零自有 GPU 资源」被规格 §2.7 邻居图案那一刀打破了，"借"和"有"混在一个文件头里，那条生命周期红线就只能对一半读者说话；② 本单元全部工作在构造期一次做完（生成 → memcpy → 写描述符），之后逐帧只读，节点体是每帧 record 的执行体，失效形态不同轴（图案/地址错 vs 合并代数错）；③ `makeRestirNeighborOffsets` 是纯函数（按 AGENTS 那条唯一判据今天就能在 `just test` 里测），`createRestirNeighborOffsetTable` 必须吃 device + resources —— 拆开之后"哪一半可测"由 import 面说，不再靠注释说。元素契约不在这里定义（住 `shaders/restir_gi_offsets.slang` → 生成物），本模块只消费
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd.cppm"        # NRD 形状去噪尾（门 `rtgi.nrd_shape`）三条 pass 的节点体：`rtgi_nrd_pack`（一入四出）+ `rtgi_nrd_temporal`（两出七入，第三刀起一阶矩与二阶矩共用同一条 EMA）+ `rtgi_nrd_unpack`（恒等出口）。为什么不并进 rtgi_realtime（拆的判据 = 门 + 失效形态，不是文件余量）：① 本模块**不引用 RtgiBake**，那个文件头承载的「必须先于 RtgiBake 析构」红线在这里根本不存在，抄进来就是让一条不适用的红线去解释这三个类；② 失效形态不同轴——其余节点错 = 画面糊/噪/拖影/平移半像素，本模块的错法是**接错图**（描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默）与**历史闭环断了**（换代帧把已作废的旧图混进来）；③ 触发拆分的实测读数 = rtgi_realtime_impl.cppm 拆前 449/500 代码行，两条节点体约 80 行，混住即超线（先例 = 上面 rtgi_restir 那次按「臂」拆）。资源全是借来的槽号（fixed/fixed2 采样槽、nrd 各图的存储槽、两张历史都归 RT 缓存）⟹ 零自有 GPU 资源、无生命周期红线
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd_impl.cppm"    # 同上：装配体（各 2 条 binding 映射 + 两条 record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。🔴 两枚 push 只吃 `resolvedRtExtent(..., kRtgiSignalScale, ...)` 这一对尺寸，与 à-trous / upsample **同一个口径**——不同口径的话尾部一列/一行静默留在上一帧值里，而本门的恒等锚不会红在正确的位置
-     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_wet_spec_filter.cppm"        # P4a（2026-11-19）能力组 `rtgi.denoise.wet_spec_filter` 的节点体（一条 pass）。为什么不并进 rtgi_nrd（拆的判据 = **门 + 失效形态**，不是文件余量）：① 注册条件不同——`rtgi_nrd` 那六条节点体全住在合取 `restir && nrd_shape` 之下，本条多一条自己的门（`… && nrd_split_tail && wet_spec_filter`），装配层要按另一条合取决定注册；② 失效形态不同轴——那六条的错法是"图边指 A 而描述符指 B"（同一条链内换名换错），本条的错法是"权重那张图与 spec 那张图不是同一批格子"（两张图、两个写者、一条 lerp），且它错在**交付路径**上（spec 直接进画面）；③ 它带自己的失败前缀 `"rtgi wet_spec_filter: "`（每条门一条前缀是 `rtgi nrd_shape` / `rtgi nrd_external` 已经立着的纪律；并进 nrd_shape 那条反而会让"能力组挂了"被读成"整条尾挂了"）。先例 = 下面 `rtgi_nrd_external` 那一对（同一条尾上的另一种形态，同样是独立模块 + 独立前缀）。资源全是借来的槽号（三张 signal 档图归 RT 缓存、depth/normal 归装配层）⟹ 零自有 GPU 资源、无生命周期红线
-     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_wet_spec_filter_impl.cppm"    # 同上：装配体（三条 ensureRtgiAtrousSlot + 5 条 binding 映射 + record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。逐字照 `rtgi_nrd:impl` / `rtgi_nrd_external:impl` 的分工
+     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_wet_spec_filter.cppm"        # P4a（2026-11-19）能力组 `rtgi.denoise.wet_spec_filter` 的节点体（一条 pass）。为什么不并进 rtgi_nrd（拆的判据 = **门 + 失效形态**，不是文件余量）：① 注册条件不同——`rtgi_nrd` 那六条节点体全住在合取 `restir && nrd_shape` 之下，本条多一条自己的门（`… && nrd_split_tail && wet_spec_filter`），装配层要按另一条合取决定注册；② 失效形态不同轴——那六条的错法是"图边指 A 而描述符指 B"（同一条链内换名换错），本条的错法是"权重那张图与 spec 那张图不是同一批格子"（两张图、两个写者、一条 lerp），且它错在**交付路径**上（spec 直接进画面）；③ 它带自己的失败前缀 `"rtgi wet_spec_filter: "`（每条门一条前缀是 `rtgi nrd_shape` 已经立着的纪律；并进 nrd_shape 那条反而会让"能力组挂了"被读成"整条尾挂了"）。资源全是借来的槽号（三张 signal 档图归 RT 缓存、depth/normal 归装配层）⟹ 零自有 GPU 资源、无生命周期红线
+     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_wet_spec_filter_impl.cppm"    # 同上：装配体（三条 ensureRtgiAtrousSlot + 5 条 binding 映射 + record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。逐字照 `rtgi_nrd:impl` 的分工
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ddgi_passes.cppm"        # DDGI M1-B：三条 compute pass（trace / blend_irradiance / blend_distance）的**节点体**。为什么不并进 rtgi_realtime：两条链的失效形态不同轴（屏幕空间重投影 vs 世界空间探针定位），而那个文件已住到接口+实现两个 unit。资源全是借来的槽号（TLAS/颜色表/天空表归烘焙、五张图归 RT 缓存、探针数据归 Resources）⟹ 零自有 GPU 资源；DdgiTrace 有一条「必须先于 RtgiBake 析构」红线（逐字同 RtgiRealtime）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ddgi_passes_impl.cppm"    # 同上：装配体（makeMappedCompute + 按 binding 变量名烘堆槽 + 每帧 push 打包）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload.cppm"
@@ -784,20 +778,6 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_proxy.cppm"    # N10 P2：阴影代理钉段表装配分区（读 MustL0 段 + texel 门读数表），自 main:meshlet_tables 拆出（同款 500 行红线）
 )
 
-# NRD descriptor-set 后端（临时 vendor；proprietary license，后续重写移除）。
-# **归属登记与是否编译分开**：归属闸门要求磁盘上每个 .cppm 恰好被某份清单认领，
-# 若把登记也塞进 `if(RGL_NRD)`，默认 OFF 的出厂构建会因这两个文件「未登记」而
-# configure FATAL。所以清单常驻、只在开关 ON 时追加进 rlframe 的编译面。
-set(RGL_NRD_MODULE_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/nrd_backend.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/nrd_backend_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/nrd_backend_resources.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/nrd_backend_dispatch.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd_external.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd_external_impl.cppm")
-if(RGL_NRD)
-    list(APPEND RGL_FRAME_MODULE_SOURCES ${RGL_NRD_MODULE_SOURCES})
-endif()
 
 # ── 归属完整性闸门（configure 期，违反即 FATAL_ERROR）────────────────────
 # 新增 .cppm 后若忘了登记到某个库，这里**点名报错**。刻意不用「GLOB 后减掉已登记」
@@ -814,8 +794,7 @@ file(GLOB_RECURSE RGL_ALL_MODULE_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cppm")
 set(RGL_REGISTERED_MODULE_FILES
     ${RGL_BASE_MODULE_SOURCES} ${RGL_GFX_MODULE_SOURCES}
-    ${RGL_SCENE_MODULE_SOURCES} ${RGL_FRAME_MODULE_SOURCES} ${RGL_APP_MODULE_SOURCES}
-    ${RGL_NRD_MODULE_SOURCES})
+    ${RGL_SCENE_MODULE_SOURCES} ${RGL_FRAME_MODULE_SOURCES} ${RGL_APP_MODULE_SOURCES})
 list(REMOVE_DUPLICATES RGL_REGISTERED_MODULE_FILES)
 set(_unregistered "")
 foreach(_f IN LISTS RGL_ALL_MODULE_FILES)
@@ -852,7 +831,6 @@ set(RGL_DIR_LIST_PAIRS
     "RGL_GFX_MODULE_SOURCES=gfx"
     "RGL_SCENE_MODULE_SOURCES=scene"
     "RGL_FRAME_MODULE_SOURCES=frame"
-    "RGL_NRD_MODULE_SOURCES=frame"
     "RGL_APP_MODULE_SOURCES=app")
 set(_misplaced "")
 foreach(_pair IN LISTS RGL_DIR_LIST_PAIRS)
@@ -1064,12 +1042,6 @@ target_compile_definitions(rlframe PRIVATE
 	"RGL_SLANGC_PATH=\"${SLANGC_EXECUTABLE}\""
 	"RGL_SLANG_FLAGS=\"${SLANG_FLAGS_STR}\""
 	"RGL_SOURCE_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/shaders\"")
-if(RGL_NRD)
-    target_link_libraries(rlframe PRIVATE NRD)
-    target_include_directories(rlframe SYSTEM PRIVATE
-        "${PROJECT_SOURCE_DIR}/third_party/nrd/Include")
-    target_compile_definitions(rlframe PRIVATE RGL_NRD=1)
-endif()
 add_dependencies(rlframe reflection_check)
 
 
@@ -1083,10 +1055,6 @@ target_sources(rgl PUBLIC
     FILES ${RGL_APP_MODULE_SOURCES}
 )
 target_link_libraries(rgl PRIVATE rlframe)
-if(RGL_NRD)
-    target_link_libraries(rgl PRIVATE NRD)
-    target_compile_definitions(rgl PRIVATE RGL_NRD=1)
-endif()
 target_compile_features(rgl PRIVATE cxx_std_23)
 
 add_dependencies(rgl reflection_check)

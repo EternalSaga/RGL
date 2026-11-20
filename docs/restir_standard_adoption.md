@@ -39,8 +39,8 @@
 - 验证基线（2026-11-12 DI Stage 4c-3b 之后重测）：`just test` **1242/1242、519418 断言**；
   `just test-gpu` **76/76、36467 断言**；`just gates` 五绿；`just checks --strict` 与
   `just doc-check` 各 0 警告。`just rtgi-gate-on` 仍是门关逐位锚；DI 全链由默认 false 的
-  `rtgi.di` 门控，门关不落图、不分配，不改出厂 `rtgi.restir_spatial=false` /
-  `rtgi.nrd_external=false` 路径。
+  `rtgi.di` 门控，门关不落图、不分配，不改出厂 `rtgi.restir_spatial=false` 路径
+  （原文还列了 vendor 外部尾门，该门 2026-11-20 已删）。
 - ✅ clang 编译崩溃（llvm/llvm-project#170099）已修：2026-11-12 安装 binhost 的
   `clang-22.1.8` **build 3**（`BUILD_ID=3`，user patch）后，旧 20/20 必崩的最小复现变为
   **20/20 通过**；全量测试 TU 强制重编两轮均 **0 重试 / 0 崩溃**（其中一轮
@@ -138,7 +138,8 @@
    文档与判据 → §2「final shading」、§6。
 
 10. **真 NRD 接线第一版**（2026-11-11，`9bd046d` + `fcfa716` + `0567299` + `b91c5b5`）：
-   门 `rtgi.nrd_external`（默认 false，蕴含 `restir` + `nrd_shape`）把去噪尾换成
+   门 ~~`rtgi.nrd_external`~~（当时的键，vendor 路径 **2026-11-20 已删除**，以下整段为历史记录）
+   曾把去噪尾换成
    `pack → adapter → external → external_unpack → upsample`；NRD 后端 `REBLUR_DIFFUSE_SPECULAR`，
    两路 demodulated 信号 + `REBLUR_FrontEnd_GetNormHitDist` 归一化 hitDist + `AREA_3X3`；
    unpack 用逐像素 albedo/F0 乘回。自研尾在 `splitSpecular=0` 时逐像素不变。
@@ -272,8 +273,8 @@
 - 🔴 **尾域债仍未结（权重域）**：本刀把方差搬到出射域后 nospatial 12.25→**6.40**、
   spatial 42.77→**26.46**，但 nospatial 6.40 仍比门关 2.11 高 ~3×；legacy 尾的**权重**
   仍按入射 L 调（σ_l 已同域）。修法仍是让尾按出射 radiance 重定权重，或接 NRD；
-  不要把 final MIS 当成这个剩余差距的解药。真 NRD 尾仍在实验门 `rtgi.nrd_external`，
-  默认走自研尾。读数与隔离表 → §6「本刀读数的归因状态」。
+  不要把 final MIS 当成这个剩余差距的解药。当时的对照选项 vendor 真 NRD 尾实验门已于
+  2026-11-20 全删，现只有自研尾一条路。读数与隔离表 → §6「本刀读数的归因状态」。
 - **下一步（标准件）**：
   1. ~~标准 target：补 albedo + specular（GGX）~~ ✅ 2026-11-11（第 8 条）。
   2. ~~final MIS（标准默认开）~~ ✅ 2026-11-11（第 9 条）；initial 来源是 init reservoir，

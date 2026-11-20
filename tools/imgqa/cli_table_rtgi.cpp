@@ -93,13 +93,6 @@ std::vector<FlagSpec> rtgiMotionFlags()
                     " 640×360（不是 1280×720），空间噪声类读数跨级不可比，亮度分布类可以。"
                     "🔴 **同名附件在两臂里不一定是同一个量**（见 notes 的「两臂不同域」那条）",
                     FlagKind::String, true},
-                FlagSpec{"--nrd", nullptr,
-                    "注入 `rtgi.nrd_external = true`（蕴含 `rtgi.restir` + `rtgi.nrd_shape`）跑**真"
-                    " NRD** 尾，与默认的自研 à-trous 尾对照。需 `RGL_NRD=ON` 的构建：起跑前读"
-                    " `build/CMakeCache.txt` 确认，不满足就**当场报错**、**不静默回落到自研尾**"
-                    "（回落 = 拿自研尾的数去报「NRD 的运动态」）。守卫 G2 随之改查 `rtgi: nrd_external`"
-                    " + `rtgi restir:` 两行。可与 `--dolly` / `--attachment` 同时用",
-                    FlagKind::Bool},
                 FlagSpec{"--ladder", "",
                     "**逐级采集**：逗号分隔的采集面清单（例 `rtgi_fixed,rtgi_atrous_a,rtgi_atrous_b,"
                     "rtgi_diffuse_full,delivery`）。每一面各起一次引擎，但**共用同一张锚点/激励表**"
@@ -116,7 +109,7 @@ std::vector<FlagSpec> rtgiMotionFlags()
 }
 
 /// `rtgi-motion` 的长帮助段（同上：口径正文与 flag 表分开，两个函数各自可读；
-/// `--attachment` / `--nrd` / `--ladder` 三枚旋钮的口径全文都在这里）。
+/// `--attachment` / `--ladder` 两枚旋钮的口径全文都在这里）。
 std::vector<const char*> rtgiMotionHelp()
 {
     return {
@@ -129,8 +122,8 @@ std::vector<const char*> rtgiMotionHelp()
                 "该出现哪几行引擎日志」的清单（纯函数、selftest 闭式直测），本条只判「清单里每一条都"
                 "真出现过」并逐条打印命中行数与首行原文。缺一条即红。默认档要求三行：`rtgi: realtime "
                 "upsample`（实时链在图里）+ `rtgi: realtime atrous`（自研尾装了）+ "
-                "`\"rtgi_diffuse_full (\"`（**这一面的槽行**）。`--nrd` 时第二行换成 "
-                "`rtgi: nrd_external` + `rtgi restir:`。🔴 这一条是**收紧**不是放松：旧版认的是"
+                "`\"rtgi_diffuse_full (\"`（**这一面的槽行**）。"
+                "🔴 这一条是**收紧**不是放松：旧版认的是"
                 "**裸附件名**，而门关时那条 `rtgi_diffuse_full fallback: 1x1 …` 也含它（全靠另一条"
                 "兜住）；新版按面查「`<附件名> (`」这个槽行形态，fallback 行喂不饱。G3 两臂对齐："
                 "中点帧 yaw 差 < 0.01°（**两档都判**），推拉档**再加**一条中点位置对齐（≤ 2 帧的推拉"
@@ -305,11 +298,6 @@ std::vector<FlagSpec> rtgiDollyFlags()
                 "不掺材质与 tonemap）。默认换成交付面的理由：首跑实测 GI 链尾在门洞机位上整幅"
                 "贴 254（G5 的削顶比会红），那张图不代表交付形态",
                 FlagKind::String},
-            FlagSpec{"--nrd", nullptr,
-                "覆写 rtgi.restir / rtgi.nrd_shape / rtgi.nrd_external = true，跑**真 NRD** 尾"
-                "（需 RGL_NRD=ON 的构建；不满足则起跑前报错，**不静默回落到自研尾**）。"
-                "默认 = 普通实时 GI 臂",
-                FlagKind::Bool},
             FlagSpec{"--no-roundtrip", nullptr,
                 "只跑进场腿（省一半动态行采集），代价 = 口径 (b) 的往返差没数。**默认跑往返**"
                 "——同档位两腿位姿逐位相同，那是本命令唯一不含几何成分的时域读数",
@@ -329,7 +317,7 @@ std::vector<const char*> rtgiDollyHelp()
                 "前后 yaw/pitch/fov 差 < 1e-3 度 = 证明全程只平移；G2 被测链在场：日志必须有"
                 " `rtgi: realtime upsample` 与 `rtgi_diffuse_full`（两枚都是**链在场**指纹，与"
                 " --attachment 采哪面无关：门关时的 fallback 行也含附件名，所以两枚都要在）；"
-                "--nrd 时还要 `rtgi: nrd_external` 与 `rtgi restir:`；G3 帧时序兑现：落帧**逐行等于**"
+                "G3 帧时序兑现：落帧**逐行等于**"
                 "计划锚点 firstAnchor + k·stride（失配即红：两臂的帧号表必须同源）且 dwell ≥"
                 " --dwell；G4 两臂日志 [error]=0 且 VVL=0；G5 画面非退化（含整幅削顶/压黑比超阈）；"
                 "G6 历史在场性；G7 两臂同源）。",

@@ -33,7 +33,7 @@
 #include "imgqa.h"
 #include "rtgi_dolly.h"
 #include "rtgi_dolly_metric.h"
-#include "rtgi_gates.h"  // 共用词汇：日志指纹名 / nrdBuildNotice / 采集面 → RPC 字段的映射
+#include "rtgi_gates.h"  // 共用词汇：日志指纹名 / 采集面 → RPC 字段的映射
 #include "temporal_residual.h"  // kBistroCams / BistroCam（doorframe 坐标的唯一来源）
 
 #include <algorithm>
@@ -60,8 +60,6 @@ namespace {
 // 自己的守卫头注里；把它们合并 = 拿一台仪器的口径改另一台的判据。
 constexpr const char* kLogUpsample = kRtgiLogUpsample;
 constexpr const char* kLogDiffuseFull = kRtgiAttachment;
-constexpr const char* kLogRestir = kRtgiLogRestir;
-constexpr const char* kLogNrdExternal = kRtgiLogNrdExternal;
 
 /// 一条腿结束到下一条腿开始之间的锚点余量（帧）：写完新位姿后 `POST /camera` 要 drain，
 /// 写入本身要落一帧，`/shotburst` 请求也要在锚点之前被 drain 到（口径见文件头）。
@@ -104,10 +102,6 @@ RtgiDollyLogScan scanEngineLog()
             s.realtime = true;
         if (line.find(kLogDiffuseFull) != std::string::npos)
             s.diffuseFull = true;
-        if (line.find(kLogRestir) != std::string::npos)
-            s.restir = true;
-        if (line.find(kLogNrdExternal) != std::string::npos)
-            s.nrdExternal = true;
     }
     return s;
 }
@@ -244,11 +238,6 @@ RtgiDollyArm collectArm(const RtgiDollyPlan& plan, const BistroCam& base,
     o.deliveryConfigDir = configDir;   // 红线：判据不跑在合成绿上（ProfileOpts 该字段注释）
     o.overrideRtgiEnabled = true;      // 第 11 枚例外门：这次跑的就是实时 GI
     o.overrideRtgiRealtime = true;     // 第 12 枚：采的是实时链尾，不是探针 bake
-    if (plan.nrd) {
-        o.overrideRtgiRestir = true;       // 第 13 枚（nrd_external 蕴含 restir）
-        o.overrideRtgiNrdShape = true;     // 第 14 枚（nrd_external 蕴含 nrd_shape）
-        o.overrideRtgiNrdExternal = true;  // 第 15 枚：真 NRD 尾（本命令新增的门）
-    }
     // 起点机位写进 camera.lua（从第 1 帧生效，避开「RPC 落帧之前那几帧已经进了历史」那条实测
     // 污染）；frame_yaw 不注入 ⟹ 全程只有平移，G1 才分得开谁在动。
     o.hasCamera = true;
@@ -358,7 +347,7 @@ const BistroCam* findBistroCam(const std::string& name)
 
 int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     const std::string& cameraName, double step, int stride, int frames, int warm, int dwell,
-    int refWarm, double probe, double edgePct, const std::string& attachment, bool nrd,
+    int refWarm, double probe, double edgePct, const std::string& attachment,
     bool noRoundtrip, const std::string& outDir)
 {
     const BistroCam* base = findBistroCam(cameraName);
@@ -369,8 +358,6 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     }
     if (!rtgiDollyArgsValid(step, stride, frames, warm, dwell, refWarm, probe, edgePct))
         return 2;
-
-    const std::string notice = nrdBuildNotice();
 
     RtgiDollyPlan plan;
     plan.warm = static_cast<uint32_t>(warm);
@@ -385,7 +372,6 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     plan.probeDist = probe;
     plan.roundtrip = !noRoundtrip;
     plan.edgePct = edgePct;
-    plan.nrd = nrd;
     plan.attachment = attachment.empty() ? "swapchain" : attachment;
 
     fs::path out(outDir);
@@ -398,8 +384,6 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     RtgiDollyReport r;
     r.print("imgqa rtgi-dolly —— 门洞机位沿视线推拉 + 逐帧全屏亮度变化（**只出数不设画质阈值**）\n");
     r.print("  口径与全部已知局限见源码头注释 + `imgqa -h rtgi-dolly`；退出码只反映下面的仪器守卫。\n");
-    if (!notice.empty())
-        r.print("%s", notice.c_str());
     const double depth = camDepth(*base);
     r.print("  机位 %s = pos(%.3f,%.3f,%.3f) target(%.3f,%.3f,%.3f) fov %.1f°｜视线深度 %.3f\n",
         base->name, base->position[0], base->position[1], base->position[2], base->target[0],
@@ -412,7 +396,7 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
             .c_str(),
         plan.edgePct,
         (plan.attachment == "swapchain" ? "交付面后缓冲（tonemap 后）" : plan.attachment.c_str()),
-        (nrd ? "--nrd（真 NRD 尾）" : "默认（自研 EMA 尾）"));
+        "默认（自研 EMA 尾）");
     r.print("  每跳 |位移| = %g 世界单位 ≈ %s px@720p（按目标深度换算，只作量级说明）；"
             "探针 = %g ≈ %s px\n",
         plan.step, rtgiDollyNum(rtgiHopPixels(plan.step, depth, 720.0, base->fov), 1).c_str(),

@@ -14,11 +14,10 @@ export module rtgi_wet_spec_filter;
  *     的"图里有 pass 而 ComputeRegistry 无条目"当场点名）；
  *   · 它的**失效形态**也不同轴——那六条的错法是"图边指 A 而描述符指 B"（同一条链内换名换错），
  *     本条的错法是"权重那张图与 spec 那张图不是同一批格子"（两张图、两个写者、一条 lerp）；
- *   · 它带自己的失败前缀 `"rtgi wet_spec_filter: "`，与 `"rtgi nrd_shape: "` /
- *     `"rtgi nrd_external: "` 各带一条同一条纪律（每条门一条前缀，排查看板能按门筛。
- *     `rtgi_realtime_detail.cppm` 那条"共用前缀为一网打尽"的理由在这里不成立：本门不是同一条
- *     失败域，把它并进 `"rtgi nrd_shape"` 反而会让"能力组挂了"被读成"整条尾挂了"）。
- * 先例 = `rtgi_nrd_external`（同一条尾上的另一种形态，同样是独立模块 + 独立前缀 + 接口/实现两 unit）。
+ *   · 它带自己的失败前缀 `"rtgi wet_spec_filter: "`，与 `"rtgi nrd_shape: "` 各带一条同一条
+ *     纪律（每条门一条前缀，排查看板能按门筛。`rtgi_realtime_detail.cppm` 那条"共用前缀为一网
+ *     打尽"的理由在这里不成立：本门不是同一条失败域，把它并进 `"rtgi nrd_shape"` 反而会让
+ *     "能力组挂了"被读成"整条尾挂了"）。
  *
  * ## 它只负责接线，不负责判式
  *

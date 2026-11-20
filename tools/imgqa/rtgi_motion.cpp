@@ -156,7 +156,7 @@ void readEcho(Engine& eng, RtgiMotionPose& pose)
     pose.target = c.target;
 }
 
-/// 跑一臂：交付配置副本（强制 headless / rtgi 双门 + rpc + **一枚激励键** + 可选 NRD 三门）→
+/// 跑一臂：交付配置副本（强制 headless / rtgi 双门 + rpc + **一枚激励键**）→
 /// 起引擎 → 空转到绝对锚点 → `shotBurstAt` 连拍**采集面** → 逐帧读成字节域 luma → 扫日志。
 /// `Engine` 析构（/quit 干净退出、日志落盘）在函数体内完成，日志扫描必须在它之后。
 RtgiMotionArm collectArm(const std::string& configDir, const std::string& profileDir,
@@ -167,14 +167,6 @@ RtgiMotionArm collectArm(const std::string& configDir, const std::string& profil
     o.deliveryConfigDir = configDir;  // 红线：判据不跑在合成绿上（ProfileOpts::deliveryConfigDir 注释）
     o.overrideRtgiEnabled = true;     // 第 11 枚例外门：这次跑的就是实时 GI
     o.overrideRtgiRealtime = true;    // 第 12 枚：采的是实时链尾，不是探针 bake
-    // 第 13/14/15 枚（`--nrd` = 真 NRD 尾）：`nrd_external` 蕴含 restir + nrd_shape
-    //（判点 = `rgl/app/main_graph.cppm`，不满足直接拒启动），所以三门一起写。形态逐字同
-    // `rtgi-dolly --nrd`；构建没带 RGL_NRD 的拦截在起跑前（`nrdBuildNotice`），**不静默回落**。
-    if (capture.nrd) {
-        o.overrideRtgiRestir = true;
-        o.overrideRtgiNrdShape = true;
-        o.overrideRtgiNrdExternal = true;
-    }
     // 激励键（两档互斥，所以只写被选中的那一枚；另一枚不写 = 引擎默认 0 = 门关）
     o.cameraFrameYaw = stim.kind == RtgiMotionStimulus::Yaw ? stim.yawRadPerFrame : 0.0;
     o.cameraFrameDolly = stim.kind == RtgiMotionStimulus::Dolly ? stim.dollyMeterPerFrame : 0.0;
@@ -197,7 +189,7 @@ RtgiMotionArm collectArm(const std::string& configDir, const std::string& profil
         for (const auto& f : arm.files)
             arm.lumas.push_back(byteLuma(readPngBgr(f)));
     }  // Engine 析构 = /quit + 等退出；日志随进程收尾落盘
-    arm.log = scanEngineLog(rtgiRequiredLogNeedles(capture.attachment, capture.nrd));
+    arm.log = scanEngineLog(rtgiRequiredLogNeedles(capture.attachment));
     return arm;
 }
 
@@ -530,15 +522,14 @@ void printMotionUsage()
 {
     std::printf("用法: imgqa rtgi-motion [--config <dir>] [--config-b <dir>] [--warm N] [--burst N]\n"
                 "      [--yaw <rad/frame> | --dolly <meter/frame>] [--edge-pct P] [--out <dir>]\n"
-                "      [--attachment <面名|delivery>] [--nrd] [--ladder <a,b,c>]\n"
+                "      [--attachment <面名|delivery>] [--ladder <a,b,c>]\n"
                 "  --burst ≥ 2（temporalResidual 要相邻帧对）；--edge-pct ∈ (0,1]（0.90 = 梯度最高的 10%）\n"
                 "  激励两档互斥：缺省 = --yaw 0.00349066（0.2°/帧，原地偏航，无视差）；给了 --dolly\n"
                 "  （米/帧，沿视线推拉，**有**视差 = 有去遮挡）就用推拉档，此时 --yaw 不再被消费。\n"
                 "  两档都非零 = 拒绝（同一台仪器不跑两套时序前提）；推拉档请**同时调小 --warm**\n"
                 "  （位移不周期：锚点帧 × 每帧量 = 累计推进，默认 1800 帧 × 2 mm = 3.6 m 会穿墙）。\n"
                 "  --attachment 缺省 = rtgi_diffuse_full（= 加这个旋钮之前的唯一形态）；delivery /\n"
-                "  swapchain / 空值 = 交付面后缓冲。--nrd = 注入 rtgi.nrd_external（蕴含 restir +\n"
-                "  nrd_shape），需 RGL_NRD=ON 的构建，不满足**起跑前**报错、不静默回落自研尾。\n");
+                "  swapchain / 空值 = 交付面后缓冲。\n");
 }
 
 }  // namespace
@@ -571,7 +562,7 @@ double rtgiMotionFoldDeg(double d)
 
 int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
     int burst, double yawRadPerFrame, double dollyMeterPerFrame, bool yawSupplied, double edgePct,
-    const std::string& attachment, bool attachmentSupplied, bool nrd,
+    const std::string& attachment, bool attachmentSupplied,
     const std::string& ladderSpec, const std::string& outDir)
 {
     if (const auto bad = validateArgs(warm, burst, yawRadPerFrame, dollyMeterPerFrame, yawSupplied,
@@ -581,11 +572,6 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
         std::printf("  🔴 %s\n", bad->c_str());
         return 2;
     }
-    // `--nrd` 的构建前置在**起跑前**读 `build/CMakeCache.txt`（门关构建里引擎装配期会 throw，
-    // 但那要白付一次进程启动 + BLAS 装配，而文案还得读者自己判是配置写坏了还是门没开）。
-    // 不满足当场抛 → 台账里的 rc=3 + 直指旋钮的一句话；**不静默回落到自研尾**。
-    const std::string notice = nrd ? nrdBuildNotice() : std::string{};
-
     RtgiMotionStimulusSpec stim;
     stim.kind = dollyMeterPerFrame != 0.0 ? RtgiMotionStimulus::Dolly : RtgiMotionStimulus::Yaw;
     stim.yawRadPerFrame = stim.kind == RtgiMotionStimulus::Dolly ? 0.0 : yawRadPerFrame;
@@ -618,8 +604,6 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
 
     std::vector<RtgiMotionLevelResult> results;
     RtgiMotionReport r;
-    if (!notice.empty())
-        r.print("%s", notice.c_str());
     bool allOk = true;
     for (size_t i = 0; i < levels.size(); ++i) {
         if (ladderMode)  // 逐级模式：每面一个目录 + 一段醒目的分隔，读者不会把上一面的图当这一面
@@ -627,7 +611,6 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
                 levels[i].c_str());
         RtgiMotionCapture capture;
         capture.attachment = levels[i];
-        capture.nrd = nrd;
         results.push_back(RtgiMotionLevelResult{});
         const std::string dir = ladderMode ? rtgiMotionLevelDir(i, levels[i]) : std::string{};
         allOk = runRtgiMotionLevel(r, run, capture, dir, results.back()) && allOk;

@@ -2,6 +2,12 @@
 > 偏差分类与抄作业判决仍以 `docs/restir_standard_adoption.md` 为准，本文件只记 NRD 这一层的
 > 契约、改造顺序和读数，不复制标准默认值表。
 >
+> 🔴 **vendor NV NRD 路径（third_party/nrd 子模块 + `RGL_NRD` 开关 + nrd_backend* 模块 +
+> `rtgi.nrd_external` 门 + adapter / external / external_unpack shader 与三条图 pass）已于
+> 2026-11-20 用户拍板全删。** 本文凡是记「真 NRD / vendor / `rtgi.nrd_external`」的检查点、
+> 契约对照表与读数都是**删除前的历史记录**（保留作归因参考，不可复跑、不构成现行指令）；
+> 自研 `rtgi.nrd_shape` / `rtgi.nrd_split_tail` 尾不受影响，仍是唯一现行路径。
+>
 > 🔴 **剩余语义怎么补、按什么顺序、什么时候止损** → `docs/denoiser_completion_plan.md`
 > （2026-11-15 起）。本文件继续记实验读数；那份文档只记路线与决策门，不复制读数。
 
@@ -13,13 +19,13 @@
   **RELAX-like** 作为第一版形态（3×3、多轮、history/confidence；和现有 à-trous 最近）。
 - **2026-11-11 用户拍板**：直接开始接真 NRD，**先以 descriptor set 模式 vendor**，确保
   标准 ReSTIR 链路无误；**许可证重写是后续独立阶段**（不阻塞本轮接线）。
-- **vendor 形态**（独立 vendor 路径，不借用任何外部工程里随附的副本）：`third_party/nrd`
+- **vendor 形态**（独立 vendor 路径，不借用任何外部工程里随附的副本）：third_party/nrd
   git submodule 钉 `c862a54`（v4.18.0，§1 的契约表按这个版本复核）；CMake 开关 `RGL_NRD`
   （默认 **OFF**，出厂构建不拉网络依赖）；`=ON` 时用 NRD 内嵌 SPIR-V + ShaderMake/DXC/MathLib
   （由 NRD CMake 拉取）。
 - **出厂默认**：新尾必须门控，门关 = 旧 à-trous 尾**逐位不变**；默认仍是旧尾。
-- NRD 版本：`third_party/nrd` 的 `Include/NRD.h` = **4.18.0**（`c862a54`）。
-- NRD 许可：**NVIDIA RTX SDKs proprietary license**（`third_party/nrd/LICENSE.txt`）。
+- NRD 版本：third_party/nrd 的 `Include/NRD.h` = **4.18.0**（`c862a54`）。
+- NRD 许可：**NVIDIA RTX SDKs proprietary license**（third_party/nrd/LICENSE.txt）。
   本轮只把 SDK 作为**本地 vendor 依赖**；后续按拍板重写成自己的 denoiser 后移除。
 
 ## 0.5 接续点（2026-11-11；新会话先读这一节）
@@ -39,11 +45,11 @@
   ⚠ 附件/ pass 数以启动日志 `RenderGraph:` 行为准；下面第二/第三检查点里的
   `7/5`、`21/7`、`REBLUR_DIFFUSE` 是**历史形态**，当前是 `13/8`、`31/7`、
   `REBLUR_DIFFUSE_SPECULAR`（第四检查点）。
-- **2026-11-11 真 NRD vendor 检查点**：`third_party/nrd` submodule + CMake `RGL_NRD`；
-  `NrdBackend`（`rgl/nrd_backend.cppm` / `:impl`）从 NRD `InstanceDesc` 建
+- **2026-11-11 真 NRD vendor 检查点**：third_party/nrd submodule + CMake `RGL_NRD`；
+  `NrdBackend`（rgl/nrd_backend.cppm / `:impl`）从 NRD `InstanceDesc` 建
   set0（资源）/ set1（CB+samplers）descriptor set layout，并用 `VK_EXT_shader_object`
   的 **descriptor set 模式**（不带 heap 标志）创建 `REBLUR_DIFFUSE` 的 14 条 pipeline。
-  设备测试 `tests/test_nrd_backend.cppm`（`TEST_SUITE("gpu")`）：14 pipeline / 2 samplers /
+  设备测试 tests/test_nrd_backend.cppm（`TEST_SUITE("gpu")`）：14 pipeline / 2 samplers /
   spaces 0/1 / 三个 binding offset 全过；`just test-gpu` **71/71、31111 断言**
   （RGL_NRD=ON 的构建）。
   - **binding offset 是布局的一部分**：NRD 构建用 `--sRegShift 0 --bRegShift 2
@@ -55,9 +61,9 @@
     binding 20/21/…；descriptor set layout 必须一个描述符一个 binding，写成「一个 binding +
     count=N」的数组形态同样是「建得出、dispatch 才红」。
   - **默认 OFF 已验证**：`-DRGL_NRD=OFF` 配置 / `just build` / `just gates` 全绿，
-    `rgl` 与 `rgl_tests` 里 `NrdBackend` 符号数为 0；`nrd_backend*.cppm` 仍登记在归属清单里
+    `rgl` 与 `rgl_tests` 里 `NrdBackend` 符号数为 0；nrd_backend*.cppm 仍登记在归属清单里
     （否则归属闸门会把默认 OFF 变成 configure FATAL），只是不进编译面。
-- **2026-11-11 第二检查点：资源池 + dispatch 全链路已通**（`rgl/nrd_backend_*.cppm` 三个
+- **2026-11-11 第二检查点：资源池 + dispatch 全链路已通**（rgl/nrd_backend_*.cppm 三个
   分区：主接口 / `:resources` / `:dispatch`）：
   - 按 `InstanceDesc` 分配 permanent pool **7** 张、transient pool **5** 张（格式/下采样因子
     全部走 `nrd::Format → vk::Format` 的逐个枚举映射，缺一档编译期 `-Wswitch` 红）；
@@ -67,7 +73,7 @@
   - 池纹理一次性从 Undefined 转到 **General** 并长期保持（NRD 同一张历史图在不同 pass 里
     既当 SRV 又当 UAV；逐 pass 跟踪布局会成为第二份真相源）；
   - 双帧槽（描述符池 + constants UBO）；调用方必须保证同一槽上一次提交已完成；
-  - 设备测试 `tests/test_nrd_backend.cppm`：14 pipeline / 2 samplers / 7 permanent / 5 transient，
+  - 设备测试 tests/test_nrd_backend.cppm：14 pipeline / 2 samplers / 7 permanent / 5 transient，
     以及两帧完整 dispatch（首帧 **21** 条含 clear、第二帧 **7** 条），输出有限且非零；
     `just test-gpu` **72/72、31120 断言**（第二检查点当时）。
   🔴 **第二检查点当时尚未做**（第三/第四检查点已完成）：把 NRD 接到图里替换自研 tail、
@@ -75,8 +81,8 @@
     读数。当时测试喂的是人工构造输入，不是 RGL 渲染链的产物；当时不能据此说“NRD 已替换”。
 
 - **2026-11-11 第三检查点：真 NRD 已进图（门 `rtgi.nrd_external`，默认 false）**：
-  - 图形态：`rtgi_nrd_pack → rtgi_nrd_adapter → rtgi_nrd_external → rtgi_nrd_external_unpack
-    → rtgi_upsample`。adapter 把自研 pack 的线性 L / guides0 / guides1 转成 NRD ABI
+  - 图形态：rtgi_nrd_pack → rtgi_nrd_adapter → rtgi_nrd_external → rtgi_nrd_external_unpack
+    → rtgi_upsample。adapter 把自研 pack 的线性 L / guides0 / guides1 转成 NRD ABI
     （RGBA16F viewZ / R10G10B10A2 normal+roughness / YCoCg radiance；第四检查点起改为
     两路 demodulated 信号）；external 在一条图
     pass 内发 NRD 的多条 dispatch；external_unpack 把 YCoCg 解回线性 L 写
@@ -131,7 +137,7 @@
     下把两路写成 **demodulated** 信号（`rtgi_fixed` = diffuseDemod，`rtgi_fixed2` =
     specularDemod + `.a` normalized hitDist）；adapter 只转 YCoCg，**不再做除 albedo**；
     NRD 用 `REBLUR_DIFFUSE_SPECULAR`，`hitDistanceReconstructionMode = AREA_3X3`；
-    `rtgi_nrd_external_unpack` 用逐像素 albedo / F0 乘回再合并。hitDist 走
+    rtgi_nrd_external_unpack 用逐像素 albedo / F0 乘回再合并。hitDist 走
     `REBLUR_FrontEnd_GetNormHitDist`（`rtgi_nrd_shape.slang::nrdNormHitDist`，默认 A=3/B=0.1/C=20），
     不再是 0.5 占位。
     | 指标 | 自研尾 | 真 NRD 尾（split/demod） |
@@ -908,9 +914,9 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
    `docs/restir_di_plan.md` 的 DI 4c/Stage 5 把灯索引样本接进 GI 消费面之后再谈（路由 →
    `docs/restir_standard_adoption.md` §0.5）。
    移动读数已由 `imgqa rtgi-dolly` 补上（见第四检查点）。
-   - **descriptor set 模式**：NRD shader 用 set0 资源 / set1 CB+samplers；本仓 `nrd_backend`
+   - **descriptor set 模式**：NRD shader 用 set0 资源 / set1 CB+samplers；本仓 nrd_backend
      走 `pSetLayouts`（不带 `VK_SHADER_CREATE_DESCRIPTOR_HEAP_BIT_EXT`），与主路径的
-     descriptor heap 分离。检查器对 `nrd_backend` 模块给窄豁免（钥匙 = 代码里出现
+     descriptor heap 分离。检查器对 nrd_backend 模块给窄豁免（钥匙 = 代码里出现
      `nrd::CreateInstance`，不是注释）。
    - **许可**：本轮保留 NVIDIA license；重写去 license 是后续独立阶段，不阻塞接线。
    - **quad intrinsics**：第一版 `NRD_SUPPORTS_QUAD_INTRINSICS=OFF`，先不依赖
@@ -921,7 +927,7 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
 - 本文件 §2.5（FSR/velocity）、§4（假数据）、§5（风险）、§6.1.0/§6.1.0.0（读数）。
 - `rgl/shaders/rtgi_nrd_pack.comp.slang` / `rtgi_nrd_temporal.comp.slang`（真/假数据边界在文件头）。
 - `rgl/rtgi_nrd.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/rtgi_realtime_denoise.cppm`
-  （à-trous/upsample 选槽）、`rgl/rtgi_nrd_external.cppm` / `_impl.cppm`（adapter/external/unpack）、
+  （à-trous/upsample 选槽）、rgl/rtgi_nrd_external.cppm / `_impl.cppm`（adapter/external/unpack）、
   `rgl/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
 - `rgl/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
 - `rgl/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
@@ -1093,25 +1099,25 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 
 | 特性 | 标准行为 | 本仓当前（文件:行） | 判决 | 状态 / 影响 |
 |---|---|---|---|---|
-| denoiser 类型 | `REBLUR_DIFFUSE_SPECULAR` | `REBLUR_DIFFUSE_SPECULAR`（`nrd_backend_impl.cppm`）；两路信号见下 | **已对齐（2026-11-11）** | 高：原先镜面被当漫反射去噪 |
+| denoiser 类型 | `REBLUR_DIFFUSE_SPECULAR` | `REBLUR_DIFFUSE_SPECULAR`（nrd_backend_impl.cppm）；两路信号见下 | **已对齐（2026-11-11）** | 高：原先镜面被当漫反射去噪 |
 | diffuse/specular 输入 | 两张信号 `IN_DIFF/IN_SPEC_RADIANCE_HITDIST` | `restir_resolve` split 模式写两路 demodulated 信号（`rtgi_fixed` / `rtgi_fixed2.rgb`）；adapter 转两张 YCoCg | **已对齐（2026-11-11）** | 高：原先没有 specular 通道 |
-| material demodulation | specular 用 `DemodulateSpecular`，合成时乘回 albedo/specularF0；diffuse 的 `Lambert` 是去 albedo 的 BRDF 因子 | 两路都在 `restir_resolve` 里用**同一个样本的 BRDF** 拆出：diffuseDemod（不含 albedo）/ specularDemod（除 F0）；unpack 用逐像素 albedo/F0 乘回（`rtgi_nrd_external_unpack.comp.slang`） | **已对齐（2026-11-11；半分辨率 remod 边缘待修）** | 高：原先 NRD 在带 albedo 的域里滤波，颜色被抹灰 |
+| material demodulation | specular 用 `DemodulateSpecular`，合成时乘回 albedo/specularF0；diffuse 的 `Lambert` 是去 albedo 的 BRDF 因子 | 两路都在 `restir_resolve` 里用**同一个样本的 BRDF** 拆出：diffuseDemod（不含 albedo）/ specularDemod（除 F0）；unpack 用逐像素 albedo/F0 乘回（rtgi_nrd_external_unpack.comp.slang） | **已对齐（2026-11-11；半分辨率 remod 边缘待修）** | 高：原先 NRD 在带 albedo 的域里滤波，颜色被抹灰 |
 | hit distance | `REBLUR_FrontEnd_GetNormHitDist` 用真实 diffuse/spec hitT + viewZ + roughness | `restir_resolve` 用被选中 final 样本到接收面的距离 + `nrdNormHitDist`（`rtgi_nrd_shape.slang`，默认 A=3/B=0.1/C=20）；写 `rtgi_fixed2.a`，两路共用 | **已接（2026-11-11）** | 高：不再用 0.5 占位；specular 的命中距离/跟踪仍需 confidence 才稳 |
-| confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（`nrd_backend_dispatch.cppm:86`）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient）。⚠ 自研尾这边 2026-11-14 也试过一版**时域**梯度 confidence，同样被读数否决并回退（§6.1.0.5）；那与本行的 `IN_DIFF/SPEC_CONFIDENCE` 不是同一个消费者，别混；两版**都已回退**，树里没有 confidence | 中：历史响应性靠 NRD 内部 anti-lag |
-| history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（`rtgi_nrd_external_impl.cppm`）。**同一个位自 2026-11-14 起也喂自研尾**（`RtgiNrdTemporal::record` 的 `historyValid` 三条合取，只走 push、不绑描述符） | **已接（第一版 + 自研尾 2026-11-14）** | 低：跳切不再拖影；判据 = 两条尾各一条源树锚（`test_restir_gi.cppm`）+ 自研尾那条运行期诊断行（**尚无跳切图像读数**） |
-| hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（`nrd_backend_dispatch.cppm`） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
+| confidence | `enableConfidenceInputs` + `IN_DIFF/SPEC_CONFIDENCE` | `isHistoryConfidenceAvailable=false`（nrd_backend_dispatch.cppm:86）；2026-11-12 空间梯度 v1 尝试被静态读数否决（p99 0.47→2.49、W8 0.55→2.55），未落地 | **scope cut**（需要标准实现的梯度管线——按灯索引跨帧梯度 → 梯度滤波 → confidence pass——或 temporal gradient）。⚠ 自研尾这边 2026-11-14 也试过一版**时域**梯度 confidence，同样被读数否决并回退（§6.1.0.5）；那与本行的 `IN_DIFF/SPEC_CONFIDENCE` 不是同一个消费者，别混；两版**都已回退**，树里没有 confidence | 中：历史响应性靠 NRD 内部 anti-lag |
+| history reset | 标准集成示例每帧 `CONTINUE`，由场景/相机/TAA 状态管理历史 | `taaSystem` 每帧算 `nrdHistoryValid`（首帧 / resize / 相机跳切；**不看 aa 开关**），经 `NrdCameraSnapshot` 传给 `RtgiNrdExternal`；`resetHistory = firstFrame || !historyValid`（rtgi_nrd_external_impl.cppm）。**同一个位自 2026-11-14 起也喂自研尾**（`RtgiNrdTemporal::record` 的 `historyValid` 三条合取，只走 push、不绑描述符） | **已接（第一版 + 自研尾 2026-11-14）** | 低：跳切不再拖影；判据 = 两条尾各一条源树锚（`test_restir_gi.cppm`）+ 自研尾那条运行期诊断行（**尚无跳切图像读数**） |
+| hitDist reconstruction | `hitDistanceReconstructionMode = AREA_3X3` | `AREA_3X3`（nrd_backend_dispatch.cppm） | **已对齐（2026-11-11）** | 中：对当前占位/归一化 hitDist 的读数见 §0.5；不改变边缘暗斑 |
 | denoising resolution | 标准集成示例的 NRD 输入走渲染分辨率 | pack/adapter/NRD 全部半分辨率；unpack 用全分辨率 albedo remod ⟹ 边缘暗斑。2026-11-12 full-res remod v1/v2（含材质权重）尝试被读数否决（p99.9 3.15→4.78/4.81、暗边缘像素未减少），未落地 | **架构 + scope**（本仓 GI 信号本来就是半分辨率；要全分辨率得改信号链/加 edge-local 判据后重做 full-res NRD） | 高：当前 split/demod 的暗斑即由此而来 |
-| denoising range | `1000.0f`（NRD 官方集成示例） | 固定 `1.0e4f`（`rtgi_nrd_external_impl.cppm:152`） | **参数偏离** | 低：远场景可能提前失效；没有按场景 far 推导 |
+| denoising range | `1000.0f`（NRD 官方集成示例） | 固定 `1.0e4f`（rtgi_nrd_external_impl.cppm:152） | **参数偏离** | 低：远场景可能提前失效；没有按场景 far 推导 |
 | **MV 同帧性 / 图边** | 同一 G-buffer pass 产出 MV | `rtgi_nrd_pack` 的 `velocity` 输入边 + `decorateVelocityPass` 插在 pack **之前**（`render_graph_decorate.cppm`）；此前无图边、pack 读上一帧速度场 | **已修（2026-11-11）** | 高：相机一动即按旧位移重投影 |
 | motion vector 内容 | gbuffer 的逐像素 MV（含动态物体） | `velocity.frag` 的相机运动 + 场景自旋 + 渲染原点差，**无逐物体运动**（`rtgi_nrd_pack.comp.slang` 文件头）；自旋补偿原先被 `historyValid` 门掉，2026-11-11 已修 | **架构/既有债**（债-35 的另一半） | 中：动态物体历史会被错误复用；静态/自旋场景已正确 |
 | mvZ | 标准实现的 2D/2.5D 约定 | `kPlaceholderMvZ = 0`（`rtgi_nrd_pack.comp.slang`）；NRD 在 `motionVectorScale.z = 0` 时用 `worldToViewPrev` **自算** `mv.z`，不读 pack 的 `.z` | **等价（当前 2D MV）** | 低：切 2.5D / 世界空间 MV 时才需要真 `mvZ` |
-| normal/roughness encoding | `normal*0.5+0.5` + roughness | R10G10B10A2/OCT + LINEAR（`rtgi_nrd_adapter.comp.slang:92`，`nrd_backend_impl.cppm` 构造期复核） | **已对齐（build 档不同，语义一致）** | 低；materialID 固定 0（`nrdPackNormalRoughness101010(...,0u)`），无材质分离 |
-| viewZ | `primarySurface.viewDepth`（线性视深） | adapter 用 `dot(P − eye, viewForward)`（`rtgi_nrd_adapter.comp.slang:71-78`） | **已对齐** | — |
-| motionVectorScale | 标准集成示例用像素 MV + `1/size` | 本仓 pack 已转 UV，scale = 1（`nrd_backend_dispatch.cppm` 的 `motionVectorScale`） | **等价（数据域不同）** | — |
+| normal/roughness encoding | `normal*0.5+0.5` + roughness | R10G10B10A2/OCT + LINEAR（rtgi_nrd_adapter.comp.slang:92，nrd_backend_impl.cppm 构造期复核） | **已对齐（build 档不同，语义一致）** | 低；materialID 固定 0（`nrdPackNormalRoughness101010(...,0u)`），无材质分离 |
+| viewZ | `primarySurface.viewDepth`（线性视深） | adapter 用 `dot(P − eye, viewForward)`（rtgi_nrd_adapter.comp.slang:71-78） | **已对齐** | — |
+| motionVectorScale | 标准集成示例用像素 MV + `1/size` | 本仓 pack 已转 UV，scale = 1（nrd_backend_dispatch.cppm 的 `motionVectorScale`） | **等价（数据域不同）** | — |
 | CommonSettings 矩阵语义 | `viewToClipMatrix` = **投影**（view→clip，NRD 官方集成示例）；`worldToViewMatrixPrev` = 上一帧 view | 第一版误传 `proj·view` 到 `viewToClipMatrix`、只传 `prevView` 到 `worldToViewPrev`；2026-11-11 改为 `projUnjittered` 与 `prevView · payloadMotion` | **已修（2026-11-11）** | 高：NRD 的 `gFrustumPrev` / `mv.z` / `Xprev` 重建都吃这两条 |
 | camera jitter | `view.GetPixelOffset()`（NRD 官方集成示例） | `ViewProjection::jitterPx`（`fillNrdCamera`），单位 = 像素；NRD 的 `gJitter` 也是像素 | **已对齐（符号/单位未实机验）** | 低：aa=off 恒 0；TAA/FSR 档要专门对 |
 | quad intrinsics | NRD 默认 `NRD_SUPPORTS_QUAD_INTRINSICS=ON`（NRD `CMakeLists.txt:14`） | 本仓 ON 构建显式设 `OFF`（`CMakeLists.txt` 的 `RGL_NRD` 段） | **设备/构建约束 + scope** | 中：RADV 的 `VK_KHR_compute_shader_derivatives` 未验；影响质量/性能 |
-| NRD validation / debug | `enableValidation` 可开（NRD 官方集成示例） | 固定 false（`nrd_backend_dispatch.cppm:88`） | 诊断缺口 | 低：不判画质，但排查少一层 |
+| NRD validation / debug | `enableValidation` 可开（NRD 官方集成示例） | 固定 false（nrd_backend_dispatch.cppm:88） | 诊断缺口 | 低：不判画质，但排查少一层 |
 
 **这张表怎么用**：逐行「scope cut」才是可以按顺序接回来的；「架构」行要先解决它点名的子系统，
 不能靠调参。2026-11-11 已把 MV / specular 分离 / demodulation / 归一化 hitDist / AREA_3X3
@@ -1243,14 +1249,14 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 
 - 用 Slang 编一个 NRD pass（如 `REBLUR_ClassifyTiles`）成 SPIR-V，在 tests gpu 套件 1×1
   dispatch 回读；同时检查 RADV `VK_KHR_compute_shader_derivatives`。
-- 检查本仓 `makeMappedCompute` 的 `descriptorSet=0` 能否通过 NRD 自定义宏映射到两个 space，
+- 检查本仓 `makeMappedCompute` 的 `descriptorSet=0 能否通过 NRD 自定义宏映射到两个 space，
   或需要新增 blob/space 入口。
 - 通过才谈 third_party/nrd（尚未入库）与许可；不通过就停在自研 NRD-like。
 
 ## 4. 假数据清单（只用于接线/形状验证，不用于画质验收）
 
 > 第二刀（2026-11-10）后的状态列已就地改过一遍——**被实测推翻的旧结论直接删**，不留"旧值 + 更正"
-> 双层误导后来者（`AGENTS §其他文档` 那条「教训写哪」的纪律）。逐格的机制与"为什么是这个数"
+> 双层误导后来者（AGENTS §其他文档` 那条「教训写哪」的纪律）。逐格的机制与"为什么是这个数"
 > 以 `rgl/shaders/rtgi_nrd_pack.comp.slang` 文件头那张真/假表为权威，本表只是台账。
 
 | 缺什么 | 假值 | 能接受的原因 | 什么测试会暴露 |
@@ -3365,7 +3371,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 | # | 候选 | 读数依据 | 修法（一句话） | 代价 | 会不会把噪声换回来 |
 |---|---|---|---|---|---|
 | **1** | **à-trous 的引导判点（σ / 三门松紧）重扫**——**不是**缩半径 | 占总损失 **87.5%**；同复合支撑纯盒只留 **0.106**、引擎留 **0.818** ⟹ **判点决定混多少**；掩膜三档下这一级都是最狠的一级 | 把深度/法向/亮度×方差三门阈值在**新判据**下重扫，验收线「`DCR`↑ **且** 块 std ≤ 现档 1.2×」 | **最小**：四枚阈值现在是 `rtgi_atrous.comp.slang:106–115` 的 `static const`（`kSigmaDepth=0.001` / `kSigmaNormal=0.05` / `kSigmaLumaK=1.0` / `kSigmaLumaEps=0.001`，**不在 push 也不在配置**）⟹ 改常量 + reflect + build 即可扫（先例 = §6.1.0.11 的换档循环）；不动数据面、不加附件 | 🔴 **会**——这一级就是噪声底的主要来源（0.3113→0.1740，−44%）。必须与噪声列**同批**读 |
-| **2** | **specular 分离（diffuse/spec 各自带通）** | 本刀量的是 **combined**：spec 细节与 diffuse 噪声**共用一把尺子**，所以 87.5% 里有多少是「spec 被 diffuse 的核拖走」**测不出**——这是**量具的边界**，不是结论 | 按外部 NRD 的 split + `demod`→`remod` 形状把两路分开滤 | 中—大：`rtgi_resolve` 的 split 与 `rtgi_nrd_adapter/external_unpack` 已有形状可借，但要 2 枚附件 + 2 条 pass | 🔴 **会**（每路样本数减半）⟹ 先做 #1 再谈 |
+| **2** | **specular 分离（diffuse/spec 各自带通）** | 本刀量的是 **combined**：spec 细节与 diffuse 噪声**共用一把尺子**，所以 87.5% 里有多少是「spec 被 diffuse 的核拖走」**测不出**——这是**量具的边界**，不是结论 | 按外部 NRD 的 split + `demod`→`remod` 形状把两路分开滤 | 中—大：`rtgi_resolve` 的 split 与 rtgi_nrd_adapter/external_unpack 已有形状可借，但要 2 枚附件 + 2 条 pass | 🔴 **会**（每路样本数减半）⟹ 先做 #1 再谈 |
 | **3** | **full-res 尾（换网格、核不变）** | 链上 à-trous 那一级 = 支撑**与**半分辨率网格的**合并**账（87.5%）；网格**单独**份额只探到边际 **0.9888**（A 0.9783 / B 0.9824）= 下界 | 尾在全分辨率跑，半径按**等物理面积**折成 28 格（或按等抽头数 = 14 格） | 大：全分辨率 5×5×3 抽头量 ×4 + 附件代际。**但**引导不必新建：à-trous 现在就读**全分辨率** `g_depth`/`g_normal`（`q*2` 采样）⟹「需要全分辨率引导」这条常见理由是**错的** | **等面积版不换、等抽头数版换** |
 | **4** | **上采样权重（联双边 → 更保边）** | keep **1.0013**（掩膜三档 1.001–1.023、伴生带 1.0174）——**这一级没有可拿的细节** | **不做** | — | — |
 | **5** | **时域窗长 / alpha** | keep **0.9705**，频段账显示只吃 λ≤8、λ≥12 逐字不动；**D 臂（history=0）同处掉到 0.8420** ⟹ 那 3% 不是时域在动结构，是它在**吃噪声** | **不动** | — | 🔴 **减窗必换**（脉冲占比 0.01525 → 0.03918 = 2.56×） |
@@ -4779,7 +4785,7 @@ SPV 仍声明 binding 15 ⟹ 节点体把描述符**别名**到 `rtgi_fixed` 的
   ⟹ A（HEAD）与 B（本刀）**4 跑同一枚哈希 `f8f12747`**、跨构建 0 像素差异、SSIM 1.0000000000
   （`log/regress_ab_tail.txt`）。同一条命令在出厂档（门关）走的是「SSIM ≥ 标定档」：跨构建
   0.9999999598 ≥ 0.99999，最差 1 像素 / 6 LSB —— 与 A 侧自己的同构建地板同一形状（债-196）。
-- 结构半边（读的是代码，不是画面）：`rtgi_nrd_temporal` 只吃 `radiance.rgb`；`rtgi_nrd_adapter` 的
+- 结构半边（读的是代码，不是画面）：`rtgi_nrd_temporal` 只吃 `radiance.rgb`；rtgi_nrd_adapter 的
   hitDist 来自 `rtgi_fixed2.a`（外部臂那一路），与本格无关。
 - 中间量侧的旁证：同一帧同一纹素上 `radiance.rgb` 与 `rtgi_fixed.rgb` **逐位相同**（0/230400×3 机位）
   ⟹ 本刀确实只动了 `.w`。

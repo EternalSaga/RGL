@@ -313,13 +313,12 @@ float3 nrdToIncident(float3 outgoing, float3 diffFactor)
 }
 
 
-// ── 真 NRD ABI 的编码层（2026-11-11，descriptor-set 后端接线用）──────────────────────────
-// 下面四个函数把 NRD v4.18 的 front-end/back-end 公式搬进本仓的单一来源。它们**不是**
-// `rtgi_nrd_shape` 之前那套「语义原型」的替代：语义原型仍服务自研尾；这四个只服务
-// `rtgi_nrd_adapter` / `rtgi_nrd_external_unpack` 与 NRD 后端。
-// 🔴 编码档必须与 NRD 的 CMake 档一致：`NRD_NORMAL_ENCODING=R10_G10_B10_A2_UNORM`、
-//    `NRD_ROUGHNESS_ENCODING=LINEAR`。C++ 侧 `NrdBackend` 构造时会复核 `LibraryDesc`，
-//    不一致直接拒启动（别把这里当成可以单独改的常量）。
+// ── NRD 公式的编码层（2026-11-11 为 descriptor-set 后端接线搬入；vendor NRD 路径
+// 2026-11-20 已删除，留下的函数由**自研尾**消费：temporal 的色空间钳位与 pack/resolve 的
+// 归一化 hitDist 吃的就是这里）──────────────────────────────────────────────────────────
+// 下面这些函数把 NRD v4.18 的 front-end/back-end 公式搬进本仓的单一来源。它们与
+// `rtgi_nrd_shape` 之前那套「语义原型」并存：语义原型服务通道统计，这里服务色空间与
+// hitDist 口径。
 
 /// 线性 RGB → YCoCg（REBLUR 的 `IN_DIFF_RADIANCE_HITDIST` 色空间）。
 float3 nrdLinearToYCoCg(float3 color)
@@ -339,42 +338,6 @@ float3 nrdYCoCgToLinear(float3 color)
     r.x = t + color.y;
     r.z = t - color.y;
     return max(r, float3(0.0, 0.0, 0.0));
-}
-
-/// NRD 的 R10G10B10A2/OCT normal+roughness 编码（0..1 三通道，未量化）。
-/// 逐字照 `NRD.hlsli::_NRD_EncodeNormalRoughness101010`；roughness 下限 = 1.5/512。
-float3 nrdEncodeNormalRoughness101010(float3 n, float roughness)
-{
-    float s = abs(n.x) + abs(n.y) + abs(n.z);
-    n /= max(s, 1e-6);
-    float3 r;
-    r.y = n.y * 0.5 + 0.5;
-    r.x = n.x * 0.5 + r.y;
-    r.y -= n.x * 0.5;
-    roughness = max(roughness, 1.5 / 512.0);
-    r.z = (n.z < 0.0 ? -roughness : roughness) * 0.5 + 0.5;
-    return r;
-}
-
-/// 写进 `R10G10B10A2_UNORM` 存储图的**归一化 float4**（typed UAV 的正确类型）。
-/// 🔴 不要用 `uint` 打包后写：UNORM 存储图的 typed UAV 是 float，写 uint 会让驱动按
-/// integer 图像解释，NRD 采到的 r/g/b 全错（画面表现 = 法向/粗糙度判据把所有历史都拒掉）。
-float4 nrdNormalRoughness101010(float3 n, float roughness, uint materialId)
-{
-    const float3 r = saturate(nrdEncodeNormalRoughness101010(n, roughness));
-    return float4(r, saturate(float(min(materialId, 3u)) / 3.0));
-}
-
-/// 把 normal+roughness 量化进一个 `R10G10B10A2_UNORM` 纹素的位型（CPU/测试对账用）。
-/// @param materialId 0..3（NRD 的 2-bit material ID；0 = 不区分材质）
-uint nrdPackNormalRoughness101010(float3 n, float roughness, uint materialId)
-{
-    const float3 r = saturate(nrdEncodeNormalRoughness101010(n, roughness));
-    const uint r10 = uint(round(r.x * 1023.0));
-    const uint g10 = uint(round(r.y * 1023.0));
-    const uint b10 = uint(round(r.z * 1023.0));
-    const uint a2 = min(materialId, 3u);
-    return r10 | (g10 << 10) | (b10 << 20) | (a2 << 30);
 }
 
 /// NRD REBLUR 的命中距离归一化（`NRD.hlsli::_REBLUR_GetHitDistanceNormalization` +
@@ -641,18 +604,4 @@ float nrdWetDistanceWeight(float viewZ, float farWeight, float farEnd)
 float nrdWetSpecWeight(float roughness, float viewZ, float farWeight, float farEnd)
 {
     return nrdWetRoughnessWeight(roughness) * nrdWetDistanceWeight(viewZ, farWeight, farEnd);
-}
-
-/// NRD 的 2-bit 通道解码（只服务测试/对账；生产路径不读回自己写的图）。
-void nrdUnpackNormalRoughness101010(uint packed, out float3 n, out float roughness)
-{
-    const float3 p = float3(float(packed & 1023u) / 1023.0,
-        float((packed >> 10) & 1023u) / 1023.0,
-        float((packed >> 20) & 1023u) / 1023.0);
-    float t = p.z * 2.0 - 1.0;
-    n.x = p.x - p.y;
-    n.y = p.x + p.y - 1.0;
-    n.z = (t < 0.0 ? -1.0 : 1.0) * (1.0 - abs(n.x) - abs(n.y));
-    n = normalize(n);
-    roughness = abs(t);
 }

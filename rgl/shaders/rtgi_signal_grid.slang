@@ -6,8 +6,8 @@
 // 十三张）住在**信号网格**上，而它们逐格读的 G-buffer（depth / normal / metalrough / velocity）
 // 住在**渲染网格**上。于是链上每一个 pass 都要做一次"格坐标 ↔ 格坐标"的换算。本刀之前它被写成
 // **字面量 `* 2`**，散在 13 个文件里（trace / skynee / temporal / à-trous / history-fix /
-// upsample / nrd_pack / nrd_temporal / nrd_adapter / nrd_external_unpack / restir_init /
-// restir_resolve / restir_spatial / restir_temporal）。字面量的后果不是"不好看"，是**换档时只能
+// upsample / nrd_pack / nrd_temporal / restir_init /
+// restir_resolve / restir_spatial / restir_temporal 等）。字面量的后果不是"不好看"，是**换档时只能
 // 全链一起改对**：CPU 的 `kRtgiSignalScale` 一改，任何漏掉的那一处都表现为"读错一格的表面"，
 // 而它不报错、不出 VVL、静态截图照样看着正常（症状 = 边缘一圈的滤波半径被深度项悄悄改掉 /
 // 越界 Load 返回 0 被当成贴脸表面）。这正是本项目"单一来源不承重、**访问路径必须消费那个来源**

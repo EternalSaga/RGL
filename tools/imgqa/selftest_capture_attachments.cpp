@@ -14,8 +14,10 @@
 //
 //   洞 1：motion 每行只落交付面一枚，`--attachments` 只喂静态那条路 ⟹ 运动档永远搭不出
 //         ①②③ 四级阶梯（问「方斑在哪一级出现」没有原料）。
-//   洞 2：`nrd_external` 臂的图里**没有** `rtgi_diffuse`，而采集侧把阶梯三枚当不可覆盖的
-//         必请求项 ⟹ 整次 `/readback` 被回读层 404，这台仪器量不了外部臂。
+//   洞 2（历史成因）：vendor 外部尾臂（2026-11-20 已删除）的图里**没有** `rtgi_diffuse`，
+//         而采集侧把阶梯三枚当不可覆盖的必请求项 ⟹ 整次 `/readback` 被回读层 404。
+//         旋钮删了，**机制与判据留着**：任何"默认档在某编译图里缺席"的形态（自定义图 /
+//         无 rtgi 的图）都走同一条处置，这条网不能跟着一起拆。
 //   两条的正确处置是**同一条逻辑**（默认档缺 = 响亮跳过；点过名的缺 = 抛），所以它俩共用
 //   planner，也就共用这一组判据。这里钉不住，就只能靠起引擎去撞 404 —— 那种判据永远
 //   不会成为常驻判据。
@@ -25,7 +27,7 @@
 // 名单出，**不读盘、不启引擎**。
 //
 // ## 变异红线（哪条变异让我红）
-//   · planner 把「默认档缺」也改成抛 → `外部臂形态` 红（那台仪器又量不了外部臂了）；
+//   · planner 把「默认档缺」也改成抛 → `缺档图形态` 红（仪器又量不了任何缺档图了）；
 //   · planner 把「点名的缺」也改成跳过 → `点名缺 = 抛` 两条各红一次；
 //   · planner 去掉格式对账 → `格式与登记表不符 = 抛` 红；
 //   · `parseStateAttachments` 缺段时改成返回空清单 → `缺 capabilities = 抛` 红
@@ -75,8 +77,9 @@ std::vector<GraphAttachmentInfo> tailGraph()
             "rgba16_sfloat", "rgba16_sfloat", "rgba16_sfloat" }));
 }
 
-/// 编译图 = 外部 NRD 臂：**没有** à-trous 的 `rtgi_diffuse`（洞 2 的成因）。
-std::vector<GraphAttachmentInfo> externalGraph()
+/// 编译图 = **缺一档**的形态：图里没有 à-trous 的 `rtgi_diffuse`（洞 2 的成因；该形状
+/// 取自 vendor 外部臂删除前的实机 `/state`，机制不绑那台旋钮）。
+std::vector<GraphAttachmentInfo> partialGraph()
 {
     return parseStateAttachments(stateJson({ "ao", "gbuffer_position", "gbuffer_normal",
                                                  "rtgi_fixed", "rtgi_fixed2", "rtgi_diffuse_full",
@@ -128,10 +131,10 @@ void checkPlanDefaultTiers(Checker& c)
                                                 "rtgi_diffuse_full" }
             && full.skippedDefault.empty(),
         joinNames(full.requested, ' '));
-    // 🔴 洞 2 的正面处置：外部臂没有 rtgi_diffuse = 该臂的**正常形态**，不许因此拒跑，
+    // 🔴 洞 2 的正面处置：图里没有那一档 = 该图的**正常形态**，不许因此拒跑，
     //    也不许静默少采 —— 它必须落在 skippedDefault 里（调用侧据此打一行响的 + 写进台账）。
-    const AttachmentPlan ext = planCaptureAttachments({}, {}, externalGraph());
-    c.chk("外部臂（图里没有 `rtgi_diffuse`）：跳过而不是拒跑，且**记进 skippedDefault**（可出声可回溯）",
+    const AttachmentPlan ext = planCaptureAttachments({}, {}, partialGraph());
+    c.chk("缺档图（图里没有 `rtgi_diffuse`）：跳过而不是拒跑，且**记进 skippedDefault**（可出声可回溯）",
         ext.requested == std::vector<std::string> { "rtgi_fixed", "rtgi_diffuse_full" }
             && ext.skippedDefault == std::vector<std::string> { "rtgi_diffuse" },
         joinNames(ext.requested, ' ') + " / skip " + joinNames(ext.skippedDefault, ' '));
@@ -152,7 +155,7 @@ void checkPlanExplicitFailures(Checker& c)
     //    的 `rtgi_signal`、`--attachments` 追加 —— 静默少采一枚 = 出一张看着完整的表。
     c.chk("`--tiers` 点名的档图里没有 = 抛（给了名单 = 每一枚都算点过名，少一枚就不出表）",
         throwsStd([&] { (void)planCaptureAttachments(
-                            { "rtgi_fixed", "rtgi_diffuse" }, {}, externalGraph()); }));
+                            { "rtgi_fixed", "rtgi_diffuse" }, {}, partialGraph()); }));
     c.chk("`--attachments` 点名对照臂独有的 `rtgi_signal` = 抛（ReSTIR 臂没这个中间量）",
         throwsStd([&] {
             (void)planCaptureAttachments({}, { "rtgi_signal" }, tailGraph());

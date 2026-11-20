@@ -133,34 +133,6 @@ static_assert(kRtgiNrdAttachmentRows[0].name == kRtgiNrdPackOutputNames[0]
 	"kRtgiNrdAttachmentRows 的前四项必须与 kRtgiNrdPackOutputNames 逐字同"
 	"（前者申报附件、后者挂输出边与烘 mapping，两份名单漂一处就是那条静默错）");
 
-/**
- * 真 NRD（门 `rtgi.nrd_external`）额外申报的**四张半分辨率 aux 图**。
- *
- * 只在 `nrdTail && nrdExternal` 时追加；门关 = 这四行不发生（图里附件项数与自研尾逐字同）。
- * 格式：viewZ / YCoCg / NRD 输出走 signal 档；normal+roughness 是 NRD ABI 的
- * R10G10B10A2（词表 `r10g10b10a2_unorm`，由 adapter 写、NRD 采）。
- */
-constexpr std::array<RtgiNrdAttachmentRow, 12> kRtgiNrdExternalRows{{
-	// pack 的四张（adapter 的输入；motion 也是 NRD 的 IN_MV）
-	{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
-	{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
-	{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
-	{kRtgiNrdMotionName, kRtgiSignalFormat, false},
-	// P1：`rtgi_hitdist`。**两张表都要有它**（上面那张表在 `!external` 支、这张在 `external` 支，
-	// 二者互斥），因为**写者与读者两条尾共用**：写者 = `restir_resolve`（与尾无关，只要尾在），
-	// 读者 = `rtgi_nrd_pack`（也在两条尾里都注册）。只加一张的现场 = 外部尾档图编译报
-	// `pass 'restir_resolve' references unknown attachment 'rtgi_hitdist'`（实测过，响亮）。
-	{kRtgiHitDistName, kRtgiSignalFormat, false},
-	// adapter 的 NRD ABI 四张 + NRD 两路输出
-	{kRtgiNrdViewZName, kRtgiSignalFormat, false},
-	{kRtgiNrdNormalRoughnessName, kRtgiNrdNormalRoughnessFormat, false},
-	{kRtgiNrdYCoCgName, kRtgiSignalFormat, false},
-	{kRtgiNrdSpecularYCoCgName, kRtgiSignalFormat, false},
-	{kRtgiNrdExternalOutName, kRtgiSignalFormat, false},
-	{kRtgiNrdSpecularOutName, kRtgiSignalFormat, false},
-	// external_unpack 的输出（upsample 的输入）
-	{kRtgiNrdDiffuseName, kRtgiSignalFormat, false}}};
-
 // ── P2a 第 1/2 步 + P2b 第 1/2 步（门 `rtgi.nrd_split_tail`，自研尾**内**再分档）多申报的十四张 ──
 // 第 0..1 行 = `restir_resolve` 的第四、第五条输出（**两路各自的**方差，P2b 起不共享）；
 // 第 2..9 行 = **specular 那一路**的整条逐帧链（P2a 第 2 步）：pack 的本路 radiance → temporal 的
@@ -191,8 +163,7 @@ constexpr std::array<RtgiNrdAttachmentRow, 15> kRtgiNrdSplitTailRows{{
 	{kRtgiDiffuseSpecName, kRtgiSignalFormat, false},
 	// P3（2026-11-18）：**本帧线性视深**。写者 = `rtgi_nrd_pack`（binding 12），读者 = 两路
 	// temporal（binding 13，共读这一张 —— 它是几何量，与"哪一路"无关，第二张 = 两份真相）。
-	// 🔴 与外部臂那张 `kRtgiNrdViewZName` **同名同格式、不同写者**：两档互斥（`nrd_external` 与
-	//    `nrd_split_tail` 同时开 = 拒启动），所以这张图任何时刻只有一个写者；名字只有一个常量。
+	// 🔴 这张图任何时刻只有一个写者（分通道档专属）。名字只有一个常量。
 	//    为什么不用 `rtgi_nrd_radiance` 的 `.a` 之类"顺手挤一格"：那张图的 `.a` 没有定义，
 	//    而"同一张图两种语义"正是本仓反复登记的悬空指针形态。
 	{kRtgiNrdViewZName, kRtgiSignalFormat, false},
@@ -268,9 +239,6 @@ constexpr std::string_view rtgiNrdFormatOf(std::string_view name) {
 	for (const auto& row : kRtgiNrdAttachmentRows)
 		if (row.name == name)
 			return row.format;
-	for (const auto& row : kRtgiNrdExternalRows)
-		if (row.name == name)
-			return row.format;
 	for (const auto& row : kRtgiNrdSplitTailRows)
 		if (row.name == name)
 			return row.format;
@@ -320,9 +288,8 @@ static_assert(rtgiNrdHistRowsMatchNames(kRtgiNrdSplitTailRows, kRtgiNrdHistSpecN
 	"（spec 那一路的四张历史与 diffuse 那四张共用同一套下标，顺序错 = 两条链互比 generation）");
 
 /**
- * NRD 形状尾的**十四张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调；
- * `rtgi.nrd_external` 再追加四张 ABI aux）。
- * ⚠ P2a 起本函数还有一条**档内**分支：`!external && splitTail` 时多申报**十四张**
+ * NRD 形状尾的**十四张附件**（门 `rtgi.nrd_shape` 且 `restir` 时由 `appendRtgiAttachments` 调）。
+ * ⚠ P2a 起本函数还有一条**档内**分支：`splitTail` 时多申报**十五张**
  *   （表 = `kRtgiNrdSplitTailRows`：两张方差 + specular 那一路的七张逐帧图 + 四张跨帧历史，
  *   存在理由与格式判据在它的声明处）。
  *   条数因此不再是"表长"一个数：门关（默认）档 = 表长，与 P2a 之前逐字同。
@@ -340,7 +307,7 @@ static_assert(rtgiNrdHistRowsMatchNames(kRtgiNrdSplitTailRows, kRtgiNrdHistSpecN
  * （`checkSpec` 的项数对账与逐位锚共同守着这条）。不申报而不是「申报了没人读」：后者只会在
  * checks 里响一条 never-used 警告，而警告会被当成门关噪声忽略掉（spatial 那四张实测过同型形态）。
  */
-export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool splitTail,
+export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool splitTail,
 	bool wetSpecFilter) {
 	// 一个循环吃完整张表：格式与 history 档都来自行本身，循环体里**不出现任何格式常量**
 	// （出现了就等于回到"两种格式藏成一种"）。写者 = 对应的 compute（storage 档）或帧末 blit
@@ -359,29 +326,17 @@ export void appendRtgiNrdAttachments(RgGraphDesc& desc, bool external, bool spli
 				.history = row.history,
 				.storageImage = !row.history});
 	};
-	// 两条尾的附件集合**互斥**：自研尾要 14 张（含四张 history）；真 NRD 尾只要 pack 四张 +
-	// hitdist + ABI 四张 + diffuse（没有 accum/accum2/len，也没有 commit 目标）。两条表都是静态数据，
-	// 循环体里没有格式常量（理由逐字同上）。
-	if (external)
-		appendRows(kRtgiNrdExternalRows);
-	else
-		appendRows(kRtgiNrdAttachmentRows);
-	// 🔴 P2a 分通道档那一张**只在自研尾追加**（`!external && splitTail`）：真 NRD 尾里
-	//   `rtgi_fixed2` 是 specular + normHitDist、`.a` 的读者在 adapter 那侧，没有"把矩搬走"这件
-	//   事。调用方传进来的 `splitTail` 已含 `!nrdExternal`（折点 `decorateRtgiTracePass`），所以
-	//   本行的 `!external` 在正常调用路径上**不可达** —— 它是刻意留的防御，不是漏删的重复：
-	//   本函数的两个入参是两个**独立**的档，函数体的正确性不该依赖"上游永远折得对"
-	//   （`appendRtgiAttachments` 里 `skyNee && !restir` 同一条纪律）。机器护栏 = 源树锚点
-	//   （tests/test_restir_gi.cppm 的 P2a 那条 ⑥：这句判据被删/被改成 `if (splitTail)` 即红），
-	//   行为级判据够不着本函数（它不住在 render_graph 的对外接口上，测试只能从
-	//   `decorateRtgiTracePass` 进，而那条路已被折点挡住）。
-	if (!external && splitTail)
+	// 自研尾附件表（14 张，含四张 history）。表是静态数据，循环体里没有格式常量（理由逐字同上）。
+	appendRows(kRtgiNrdAttachmentRows);
+	// 🔴 P2a 分通道档那张表**只在 splitTail 为真时**追加。机器护栏 = 源树锚点
+	//   （tests/test_restir_gi.cppm 的 P2a 那条 ⑥：这句判据被删/被改成无条件即红），
+	//   行为级判据 = 门关档「两档附件差值恰好等于表长」的用例。
+	if (splitTail)
 		appendRows(kRtgiNrdSplitTailRows);
-	// 🔴 P4a 能力组那两张**只在合取为真时**追加（`!external && splitTail && wetSpecFilter`）：
-	//   `wetSpecFilter` 已由折点折成 `splitTailArm && 配置位`，所以这里的三段合取在正常路径上
-	//   前两段恒真——**照写不省**，理由逐字同上面那行 `!external` 的防御（函数体的正确性不依赖
-	//   "上游永远折得对"）。关档 = 两张都不在图里 = 四档逐位锚与出厂态一个字节都不差。
-	if (!external && splitTail && wetSpecFilter)
+	// 🔴 P4a 能力组那两张**只在合取为真时**追加（`splitTail && wetSpecFilter`）：
+	//   `wetSpecFilter` 已由折点折成 `splitTailArm && 配置位`。关档 = 两张都不在图里
+	//   = 四档逐位锚与出厂态一个字节都不差。
+	if (splitTail && wetSpecFilter)
 		appendRows(kRtgiNrdWetSpecRows);
 	// 🔴 **history=true 而 storageImage=false**（自研尾的四张历史）：本帧第一手读它们的是
 	// `rtgi_nrd_temporal`，读的是上一帧留下的内容（读前置豁免 + 帧首 barrier 的 src 提到
@@ -635,102 +590,6 @@ export RgPassDesc rtgiNrdTemporalPassDesc(std::string_view momentsName, bool spe
 		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{histName},
 			.usage = RgUsage::sampleRead});
 	return pass;
-}
-
-/**
- * `rtgi_nrd_adapter` 的图声明（门 `rtgi.nrd_external`）：pack 的三张 + depth → NRD ABI 三张。
- *
- * 输入 `rtgi_nrd_radiance` / `guides0` / `guides1` 是 pack 本帧刚写的 (eGeneral)，adapter 用
- * 标准 sampled descriptor（SRO）读 ⟹ 图侧声明 `sampleRead`。三张输出是 storage（eGeneral）。
- * depth 是 geometry 刚写的全分辨率深度，按角色反查名传入（同 pack/trace 的纪律）。
- */
-export RgPassDesc rtgiNrdAdapterPassDesc(const std::string& depthName) {
-	return RgPassDesc{
-		.name = std::string{kRtgiNrdAdapterPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiNrdAdapterPassName},
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 与 rtgi_nrd_adapter.comp.slang 的 [numthreads(8,8,1)] 一致
-			.sizeFrom = std::string{kRtgiNrdViewZName},
-		},
-		.outputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiNrdViewZName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdNormalRoughnessName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdYCoCgName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdSpecularYCoCgName},
-				.usage = RgUsage::storageImageWrite}},
-		.inputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiNrdRadianceName},
-				.usage = RgUsage::sampleRead},
-			// 两路出射 radiance：combined（O）在 radiance，specular 在 fixed2（外部尾把
-			// `splitSpecular` 置 1，fixed2 写原始 specular 而不是二阶矩）。
-			RgPassAttachment{.attachment = std::string{kRtgiFixed2Name},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdGuides0Name},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdGuides1Name},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
-				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store}}};
-}
-
-/**
- * `rtgi_nrd_external` 的图声明（门 `rtgi.nrd_external`）：一条图 pass 内部发 NRD 的多条
- * dispatch。输入用 `storageImageRead`（= eGeneral）而不是 `sampleRead`：NRD 的 descriptor-set
- * 后端按 GENERAL 声明 sampled/storage 两种绑定，图侧必须与它同布局；motion 是 NRD 会写回的
- * 可写输入，声明成 storageImageWrite（图只需保证 pack 的写先于本 pass）。
- */
-export RgPassDesc rtgiNrdExternalPassDesc() {
-	return RgPassDesc{
-		.name = std::string{kRtgiNrdExternalPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiNrdExternalPassName},
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},  // 节点体忽略 groups（NRD 自己的 grid 由 DispatchDesc 给）
-			.sizeFrom = std::string{kRtgiNrdExternalOutName},
-		},
-		.outputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiNrdExternalOutName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdSpecularOutName},
-				.usage = RgUsage::storageImageWrite},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdMotionName},
-				.usage = RgUsage::storageImageWrite}},
-		.inputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiNrdViewZName},
-				.usage = RgUsage::storageImageRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdNormalRoughnessName},
-				.usage = RgUsage::storageImageRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdYCoCgName},
-				.usage = RgUsage::storageImageRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdSpecularYCoCgName},
-				.usage = RgUsage::storageImageRead}}};
-}
-
-/**
- * `rtgi_nrd_external_unpack` 的图声明（门 `rtgi.nrd_external`）：NRD 的 YCoCg 输出 → 线性 L，
- * 写 `rtgi_nrd_diffuse` 给 upsample。形态与自研 unpack 同（一入一出、半分辨率）。
- */
-export RgPassDesc rtgiNrdExternalUnpackPassDesc() {
-	return RgPassDesc{
-		.name = std::string{kRtgiNrdExternalUnpackPassName}, .kind = RgPassKind::compute,
-		.state = std::string{kRtgiNrdExternalUnpackPassName},
-		.compute = RgComputeDesc{
-			.workgroup = {8u, 8u, 1u},
-			.sizeFrom = std::string{kRtgiNrdDiffuseName},
-		},
-		.outputs = {RgPassAttachment{.attachment = std::string{kRtgiNrdDiffuseName},
-			.usage = RgUsage::storageImageWrite}},
-		.inputs = {
-			RgPassAttachment{.attachment = std::string{kRtgiNrdExternalOutName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kRtgiNrdSpecularOutName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kGBufferAlbedoName},
-				.usage = RgUsage::sampleRead},
-			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
-				.usage = RgUsage::sampleRead}}};
 }
 
 /**

@@ -673,12 +673,12 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 	// `restir && nrdShape` 把三条插进渲染图并查这三个键），门默认关时它们是"登记了但没人调"，
 	// 与 rtgi_skynee 同侧。为什么登记要先进：节点体 `makeMappedCompute` 是按**文件名**查接口表
 	// 的，接线那一刀若发现表里没有就得回来补登记 + 重跑 reflect，把两刀能分开验的东西搅在一起。
-	// rtgi_nrd_adapter / rtgi_nrd_external_unpack = 真 NRD ABI 的适配器与输出解码
-	// （门 `rtgi.nrd_external`），第 30/31 枚；登记与门无关的理由逐字同上。
+	// （历史注：vendor 真 NRD 尾的 adapter / external_unpack 两条登记已随该路径删除，
+	//   2026-11-20；后面的序号相应前移。）
 	// rtgi_di_initial / rtgi_di_temporal / rtgi_di_spatial / rtgi_di_final = ReSTIR DI Stage 4b
-	// 的四条 pass（门 `rtgi.di`），第 32/33/34/35 枚；同样要 access 表（节点体按变量名烘 mapping）。
+	// 的四条 pass（门 `rtgi.di`），第 30/31/32/33 枚；同样要 access 表（节点体按变量名烘 mapping）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 36);
+	CHECK(shaders.size() == 34);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

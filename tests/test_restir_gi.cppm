@@ -4596,7 +4596,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw（响亮，但要真设备才看见）。
 	const std::string& graphNrd = graph;  // 上面 ④ 已把 main_graph.cppm 剥好注释读进来了
 	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
-	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal,")
+	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape,")
 		!= std::string::npos);
 	// P2a 起倒数第二枚是 `rtgiNrdSplitTail`；P4a 起末枚是 `rtgiDenoiseWetSpecFilter`（能力组的
 	// 原始配置位，折点在 `decorateRtgiTracePass` 入口）。锚点按"这两枚有没有被传下去"判，
@@ -5879,8 +5879,8 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 	CHECK_MESSAGE(countAll(impl, "nrdHistSpecs(specPath)") == 1,
 		"`nrdHistSpecs(specPath)` 的调用点不再是恰一处（第二处就是第二份选表逻辑）");
 
-	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（= 真 NRD 那条路读的同一个位，
-	//    `rtgi_nrd_external_impl.cppm` 的 `resetHistory`），而不是在节点体里另造一份跳切阈值——
+	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（帧首 taaSystem 写的那一位），
+	//    而不是在节点体里另造一份跳切阈值——
 	//    那是同一个算法的第二份真相（两份阈值迟早对"什么算跳切"给出不一致的答复）。
 	const std::string camLine = lineWithToken(body, "cameraOk =");
 	REQUIRE_MESSAGE(!camLine.empty(), "record 里找不到 `cameraOk =` 那一行");
@@ -5888,7 +5888,7 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 		&& camLine.find("nrdCamera()") != std::string::npos
 		&& camLine.find("historyValid") != std::string::npos;
 	CHECK_MESSAGE(fromScene,
-		"cameraOk 不是 SceneDataService::nrdCamera().historyValid（本尾与真 NRD 必须吃同一个位）："
+		"cameraOk 不是 SceneDataService::nrdCamera().historyValid（跳切判据只准有一份）："
 		<< camLine);
 
 	// ③ 🔴 这一刀的**边界**：接的是 CPU 侧那一位，**不是**给 temporal 绑 scene data 描述符。
@@ -6397,7 +6397,6 @@ TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 
 	for (const auto* file : {"rtgi_trace.comp.slang", "rtgi_skynee.comp.slang",
 		 "rtgi_temporal.comp.slang", "rtgi_atrous.comp.slang", "rtgi_history_fix.comp.slang",
 		 "rtgi_nrd_pack.comp.slang",
-		 "rtgi_nrd_adapter.comp.slang", "rtgi_nrd_external_unpack.comp.slang",
 		 "rtgi_upsample.comp.slang", "restir_init.comp.slang", "restir_resolve.comp.slang",
 		 "restir_spatial.comp.slang", "restir_temporal.comp.slang"}) {
 		const std::string text = stripComments(readShader(file));
@@ -7789,9 +7788,10 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	CHECK_MESSAGE(lineWithToken(nrdImpl, "g_hitdist\", HeapSlot{hitTarget->sampled}")
 			.find("sampled") != std::string::npos,
 		"pack 的 g_hitdist 不再拿**采样**视图（拿 storage 槽 = 与写者的布局打架）");
-	// 两条尾各有一行附件申报（`rtgi_hitdist` 是两尾共用图；只进一张 = 外部尾档 compile 拒）
-	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiHitDistName, kRtgiSignalFormat, false}") == 2,
-		"hitdist 不再同时进两张附件表（自研尾 / 外部尾各一张；少一张 = 那一档图编译报 unknown attachment）");
+	// 附件表只有一张（历史注：原先自研尾 / vendor 外部尾各一张、hitdist 两张都要进；外部臂
+	// 2026-11-20 删除后只剩一张）
+	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiHitDistName, kRtgiSignalFormat, false}") == 1,
+		"hitdist 的申报行不再是恰一张（0 张 = 图编译报 unknown attachment；2 张 = 两处申报同一图）");
 	CHECK_MESSAGE(countAll(nrdDeco, "RgPassAttachment{.attachment = std::string{kRtgiHitDistName}")
 			== 1,
 		"pack 的读边不再是唯一一条（挂两次 = 同一条 pass 引用同一附件两次）");
@@ -8036,22 +8036,22 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 		"binding 17 的 mapping 不再是恰一条（缺 = 启动期 throw；两条 = 两份真相）");
 
 	// ⑤ 合取只折一次，且两侧**同形**（图侧四个裸 bool、装配侧 nrdTail 已含 restir）。
-	CHECK_MESSAGE(deco.find("const bool splitTailArm = restir && nrdShape && !nrdExternal"
-			" && nrdSplitTail;") != std::string::npos,
-		"图侧的分通道档合取变了形（少一条 = 那条臂上多申报附件）");
-	CHECK_MESSAGE(gi.find("const bool splitTailArm = nrdTail && !rtgiNrdExternal"
-			" && rtgiNrdSplitTail;") != std::string::npos,
+	CHECK_MESSAGE(deco.find("const bool splitTailArm = restir && nrdShape && nrdSplitTail;")
+			!= std::string::npos,
+		"图侧的分通道档合取变了形（少一条 = 门关尾上多申报附件）");
+	CHECK_MESSAGE(gi.find("const bool splitTailArm = nrdTail && rtgiNrdSplitTail;")
+			!= std::string::npos,
 		"装配侧的分通道档合取变了形（与图侧不同形 = 图边指 A 而描述符指 B）");
 
-	// ⑥ 附件只进**自研尾**那张档内表，且只进一次（外部尾共用 fixed2 的语义，不该有这张图）。
+	// ⑥ 附件只进**分通道档**那张表，且只进一次。
 	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}") == 1,
-		"矩附件不再只进一张表（进两张 = 外部尾档也多一张无人读的图）："
+		"矩附件不再只进一张表（进两张 = 门关尾也多一张无人读的图）："
 		<< countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}"));
 	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}") == 1,
-		"spec 那张方差图不再只进**档内**那张表（进错表 = 门关/外部档多申报一张，逐位锚当场红）："
+		"spec 那张方差图不再只进**档内**那张表（进错表 = 门关档多申报一张，逐位锚当场红）："
 		<< countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}"));
-	CHECK_MESSAGE(nrdDeco.find("if (!external && splitTail)") != std::string::npos,
-		"申报不再按档内分支发生（无条件申报 = 外部尾与门关尾各多一张图）");
+	CHECK_MESSAGE(nrdDeco.find("if (splitTail)") != std::string::npos,
+		"申报不再按档内分支发生（无条件申报 = 门关尾多一张图，逐位锚红）");
 
 	// ⑦ 🔴 P2b 第 2 步：spec 那一路的**四张历史 + 四条提交**接的是自己那一族。
 	//   为什么这一组只能钉源树：接错一族不崩、不报错、compile 照过（两族四张同格式同 extent），
@@ -8123,8 +8123,8 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 //  ④ **顺手把 binding 2 的声明删掉**（"既然没人读就删干净"）。声明面一动 = 接口表从 5 条变 4 条
 //     = 图侧那条 `rtgi_diffuse_spec` 输入边与烘出来的 mapping 对不上（启动期抛，响亮，但那不是
 //     本刀该付的代价：摘链要连 spec 那条链与三枚锚的对应关系一起单独收账）。
-//  ⑤ **切错臂**。外部尾 `rtgi_nrd_external_unpack` 重建的是 NRD 的 YCoCg 输出，是**另一条臂**，
-//     本刀不许碰 ⟹ 反向钉它**仍**带镜面项；否则"两臂一起删"这种改动下本用例照样全绿。
+//  ⑤ （原"切错臂"半边判的是 vendor 外部尾的 unpack shader，那条路径已于
+//     2026-11-20 删除，这一半随之退场。）
 //
 // ## 🔴 变异红线（M1–M5 逐条真跑过，读数落盘 → `/home/robin/program/noisefix/grey/after_fix/`）
 //   M1 把镜面项加回交付支（连 `g_specular` 的 Load 与 `F0` 一起加回）→ ① 的计数当场红；
@@ -8133,12 +8133,10 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 //      + 门关逐位截图锚 `93be0118…` 红（源树与像素两个落点，缺一个都算摆设）。
 //   M3 删掉 `[[vk::binding(2, 0)]] … g_specular;` 这一行 → ④ 的声明面计数红（5 → 4）。
 //   M4 把 diffuse 项一起删空（交付支只剩 `.w`）→ ② 的正判据红。
-//   M5 把外部臂的镜面项一起删 → ⑤ 红。
+//   （M5 原本判外部臂，那条臂已删，退场。）
 TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（一个光瓣一个估计器）/ 门关支逐字不动") {
 	const std::string unpack = stripComments(readShader("rtgi_nrd_unpack.comp.slang"));
-	const std::string ext = stripComments(readShader("rtgi_nrd_external_unpack.comp.slang"));
 	CHECK_MESSAGE(!unpack.empty(), "读不到 rtgi_nrd_unpack.comp.slang（全部判据会在空串上恒真）");
-	CHECK_MESSAGE(!ext.empty(), "读不到 rtgi_nrd_external_unpack.comp.slang（⑤ 会恒真）");
 
 	// ── 切片：main 体 → 门关支（含 `if` 那一行）+ 交付支 ──
 	const std::string mainBody = functionBody(unpack, "void main(uint3 tid : SV_DispatchThreadID)");
@@ -8208,12 +8206,6 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(2, 0)]] Texture2D<float4> g_specular;") == 1,
 		"binding 2 的声明不再是原来那一行（号位与名字都不许动）");
 
-	// ── ⑤ 反向半边：外部臂仍然带镜面项（本刀只切自研交付臂）──
-	CHECK_MESSAGE(countToken(ext, "specularO") == 2,
-		"外部臂的镜面项不再是「一处声明 + 一处相加」（切错臂 / 顺手一起删 ⟹ 这条红）："
-		<< countToken(ext, "specularO"));
-	CHECK_MESSAGE(countAll(ext, "max(F0, float3(0.01, 0.01, 0.01))") >= 1,
-		"外部臂不再乘 `max(F0, 0.01)`（它与本臂已经**不是**同一条式子，别再把它当旁证抄过来）");
 }
 
 }  // namespace RGL

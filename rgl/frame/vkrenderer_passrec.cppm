@@ -572,8 +572,8 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 批 9.5：zone "drawFrame.staging" 在 writeSceneStaging 首行
 	if (auto r = writeSceneStaging(list, frameSlot); !r)
 		return std::unexpected(std::move(r).error());
-	// 真 NRD 的相机快照是 CPU 侧字段（不进 scene data buffer）：在这里交给服务，pass 循环里的
-	// `rtgi_nrd_external` 节点体在 record 时读。门关时也写（纯 CPU 拷贝，零 GPU 调用）。
+	// 去噪尾的相机快照是 CPU 侧字段（不进 scene data buffer）：在这里交给服务，pass 循环里的
+	// 自研 temporal 节点体在 record 时读 `historyValid`。门关时也写（纯 CPU 拷贝，零 GPU 调用）。
 	sceneData->setNrdCamera(NrdCameraSnapshot{
 		.viewToClip = list.sceneData.nrdViewToClip,
 		.viewToClipPrev = list.sceneData.nrdPrevViewToClip,

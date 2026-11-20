@@ -330,10 +330,10 @@ PackViewZHistorySlots ensurePackViewZHistorySlots(RenderTargetCache& rtCache,
 	uint32_t fixedAlias) {
 	PackViewZHistorySlots out{radianceAlias, fixedAlias};
 	if (!splitTail)
-		return out;  // 门关/外部 = 两枚别名 + 一次都不读写（push 位 splitTail 恒 0 兜住）
+		return out;  // 门关 = 两枚别名 + 一次都不读写（push 位 splitTail 恒 0 兜住）
 	// 视深那张与 pack 其余输出**同规格**（signal 档 + 半分辨率 + storage+sampled 双 view），
-	// 所以走同一条 `ensureRtgiAtrousSlot`；外部臂里同名附件由 `rtgi_nrd_external_impl` 按
-	// `ensureRtgiNrdAuxSlot(signal)` 领 —— 两档互斥，同一个规格两个入口不会同时发生。
+	// 所以走同一条 `ensureRtgiAtrousSlot`（历史注：已删除的 vendor 外部臂曾用另一个入口
+	// 领同名附件，两档当年互斥）。
 	auto viewZTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdViewZName);
 	if (!viewZTarget)
 		refuseRtgiNrd(fmt::format("{} RT 创建失败（pack 的线性视深输出）：{}",

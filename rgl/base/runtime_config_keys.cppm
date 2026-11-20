@@ -174,9 +174,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 且蕴含 `wet_spec_filter`。阈值/窗口不住在配置里（shader 侧常数）。
 	// 语义 → `RuntimeConfig::rtgiDenoiseWetSpecFirefly` 声明处；解析 → `readRtgiDenoiseBlock`。
 	"rtgi.denoise.wet_spec_firefly",
-	// 真 NRD（descriptor-set vendor）门（默认 false）；蕴含 nrd_shape + restir。
-	"rtgi.nrd_external",
-	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir、与 nrd_external 互斥。
+	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir。
 	// 语义 → `RuntimeConfig::rtgiNrdSplitTail` 声明处；设计 → docs/denoiser_replay_plan.md §4。
 	"rtgi.nrd_split_tail",
 	// ReSTIR DI 门（Stage 2 = 独立灯 buffer，默认 false；本刀无 shader 消费者）。

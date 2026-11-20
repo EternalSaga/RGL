@@ -1050,10 +1050,6 @@ int main() {
 			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 decorateRtgiTraceOrThrow /
 			// decorateRtgiTracePass 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
 			configs.runtime.rtgiNrdShape,
-			// 真 NRD 门（`rtgi.nrd_external`）：图侧与装配侧同一个配置源。门开时用 adapter /
-			// external / external_unpack 替换自研 tail；RGL_NRD=OFF 的构建里节点体不存在，
-			// 门开会被 `assembleRtgiTrace` 的编译期条件挡下（见该处注释）。
-			configs.runtime.rtgiNrdExternal,
 			// ReSTIR DI Stage 2 门（`rtgi.di`）：只控制独立灯 buffer 的分配/每帧更新；本刀
 			// 无 shader 消费者。门关 = 零分配。与图侧没有关系（不新增 pass/附件）。
 			configs.runtime.rtgiDi,

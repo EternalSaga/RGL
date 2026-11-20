@@ -70,8 +70,6 @@ struct RtgiDollyLogScan {
     int vvlLines = 0;
     bool realtime = false;     ///< 日志有 `rtgi: realtime upsample`（实时链在图里）
     bool diffuseFull = false;  ///< 日志有 `rtgi_diffuse_full`（采的那条附件存在）
-    bool restir = false;       ///< 日志有 `rtgi restir:`（--nrd 臂的蕴含前置）
-    bool nrdExternal = false;  ///< 日志有 `rtgi: nrd_external`（真 NRD 尾真的装了）
 };
 
 /// 一臂（= 一次引擎进程）的全部产物。
@@ -97,7 +95,6 @@ struct RtgiDollyPlan {
     double probeDist = 0.0;  ///< 探针大跳的位移（世界单位，**带符号**；负 = 沿视线拉远）
     double edgePct = 0.90;   ///< 边缘带分位
     bool roundtrip = true;   ///< 是否跑出场腿（口径 (b)）
-    bool nrd = false;        ///< 是否开真 NRD 尾
     uint32_t firstAnchor = 0;///< 第一行的绝对帧锚（= kBurstAnchorBase + warm）
     /// 采集目标：`"swapchain"` = 交付面后缓冲（默认，全屏亮度就是用户看到的那张）；
     /// 其它值 = 具名附件（如 `rtgi_diffuse_full` = GI 链尾）。空串按 swapchain 处理。

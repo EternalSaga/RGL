@@ -26,7 +26,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOCS_STATUS_MAX_LINES, EXCLUDE_FILES,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
                     FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOBS,
-                    RT_BOUND_TOKENS, RT_PIPELINE_MARKER, NRD_BOUND_TOKENS, NRD_MARKER,
+                    RT_BOUND_TOKENS, RT_PIPELINE_MARKER,
                     GENERATED_INIT_BASELINE_COMMENT, GENERATED_INIT_BASELINE_FILE,
                     HOT_RELOAD_BASELINE_COMMENT, HOT_RELOAD_BASELINE_FILE,
                     HOT_RELOAD_CTX_FILE, HOT_RELOAD_CTX_STRUCT,
@@ -932,17 +932,13 @@ def _scan_forbidden(files: dict[str, str]) -> list[Warning]:
         codes[rel] = code
         bases[rel] = _module_base(code)
     rt_modules = {b for rel, b in bases.items() if b and RT_PIPELINE_MARKER in codes[rel]}
-    nrd_modules = {b for rel, b in bases.items() if b and NRD_MARKER in codes[rel]}
     # 第二遍：按行匹配。
     warnings: list[Warning] = []
     for rel, code in codes.items():
         exempt = bases[rel] in rt_modules
-        nrd_exempt = bases[rel] in nrd_modules
         for lineno, line in enumerate(code.splitlines(), 1):
             for tok, rx in FORBIDDEN_REGEXES:
                 if exempt and tok in RT_BOUND_TOKENS:
-                    continue
-                if nrd_exempt and tok in NRD_BOUND_TOKENS:
                     continue
                 if rx.search(line):
                     warnings.append(Warning(rel, lineno, f"{tok}——{FORBIDDEN_VULKAN_MSG}"))
@@ -982,14 +978,6 @@ _RT_EXEMPTION_CASES: tuple[tuple[str, dict[str, str], str | None, str | None], .
      {"rgl/probe_f1.cppm": "module;\nexport module probe_f:pipeline;\nvoid f() { " + _RT_MARKER_LINE + " }\n",
       "rgl/probe_f2.cppm": "module;\nmodule probe_f:impl;\nvoid g() { cmd.bindDescriptorSets(a); }\n"},
      None, "bindDescriptorSets"),
-    ("NRD 模块用 DescriptorSetLayout 必须放行（descriptor-set vendor 的窄豁免）",
-     {"rgl/probe_nrd.cppm": "module;\nexport module probe_nrd;\nvoid f() { nrd::CreateInstance(); "
-                            "vk::DescriptorSetLayout l; }\n"},
-     None, "vk::DescriptorSetLayout"),
-    ("非 NRD 模块用 DescriptorSetLayout 必须报（阳性对照）",
-     {"rgl/probe_plain.cppm": "module;\nexport module probe_plain;\nvoid f() { "
-                               "vk::DescriptorSetLayout l; }\n"},
-     "vk::DescriptorSetLayout", None),
 )
 
 

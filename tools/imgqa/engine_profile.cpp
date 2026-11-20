@@ -488,9 +488,6 @@ void applyDeliveryRuntimeLua(const std::string& outDir, const ProfileOpts& o)
         overrideValueInTable(rt, "runtime.lua", "rtgi", "wet_spec_filter", "false");
         overrideValueInTable(rt, "runtime.lua", "rtgi", "wet_spec_firefly", "false");
     }
-    // 第 15 例外门（`rtgi-dolly --nrd`）：真 NRD vendor 尾。同上一条只写 true。
-    if (o.overrideRtgiNrdExternal)
-        overrideValueInTable(rt, "runtime.lua", "rtgi", "nrd_external", "true");
     writeFile(outDir + "/runtime.lua", rt);
 }
 
@@ -734,12 +731,11 @@ std::string makeProfile(const std::string& outDir, const ProfileOpts& o)
     // 的 runtime.lua 是从零写的、没有 rtgi 块（写了 = 静默不生效 = 采的是探针 GI 或门关图）。
     if (o.deliveryConfigDir.empty() && (o.overrideRtgiEnabled || o.overrideRtgiRealtime
             || o.overrideRtgiRestir || o.overrideRtgiNrdShape || o.overrideRtgiNrdShapeOff
-            || o.overrideRtgiNrdSplitTailOff || o.overrideRtgiWetSpecPostFilterOff
-            || o.overrideRtgiNrdExternal))
+            || o.overrideRtgiNrdSplitTailOff || o.overrideRtgiWetSpecPostFilterOff))
         throw std::runtime_error(
             "overrideRtgiEnabled / overrideRtgiRealtime / overrideRtgiRestir / "
             "overrideRtgiNrdShape / overrideRtgiNrdShapeOff / overrideRtgiNrdSplitTailOff / "
-            "overrideRtgiWetSpecPostFilterOff / overrideRtgiNrdExternal "
+            "overrideRtgiWetSpecPostFilterOff "
             "是交付配置模式的例外门（覆写**交付** runtime.lua 的 rtgi 块），而本 opts 没给 "
             "deliveryConfigDir ⟹ 没有实现路径（合成 profile 的 runtime.lua 里根本没有 rtgi 块）。"
             "开着门却静默不生效 = 在门关态上量「实时链 / ReSTIR / NRD 的运动态」，拒绝生成");

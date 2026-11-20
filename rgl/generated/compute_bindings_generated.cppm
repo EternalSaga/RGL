@@ -433,36 +433,6 @@ namespace RGL {
 		{"rtgiGridSampler", 45, false, false},
 	}};
 
-	// rtgi_nrd_adapter.comp.slang（17 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 17> kComputeBindings_rtgi_nrd_adapter_comp_slang{{
-		{"g_radiance", 0, false, true},
-		{"g_guides0", 1, false, true},
-		{"g_guides1", 2, false, true},
-		{"g_depth", 3, false, true},
-		{"g_outViewZ", 4, true, true},
-		{"g_outNormalRoughness", 5, true, true},
-		{"g_outDiffuseYCoCg", 6, true, true},
-		{"g_specular", 7, false, true},
-		{"g_outSpecularYCoCg", 10, true, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
-	// rtgi_nrd_external_unpack.comp.slang（5 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 5> kComputeBindings_rtgi_nrd_external_unpack_comp_slang{{
-		{"g_nrdDiffuse", 0, false, true},
-		{"g_nrdSpecular", 1, false, true},
-		{"g_albedo", 2, false, true},
-		{"g_metalrough", 3, false, true},
-		{"g_out", 4, true, true},
-	}};
-
 	// rtgi_nrd_pack.comp.slang（23 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 23> kComputeBindings_rtgi_nrd_pack_comp_slang{{
 		{"g_fixed", 0, false, true},
@@ -656,7 +626,7 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 36> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 34> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
 		{"ddgi_blend_distance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_distance_comp_slang)},
 		{"ddgi_blend_irradiance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_irradiance_comp_slang)},
@@ -679,8 +649,6 @@ namespace RGL {
 		{"rtgi_di_spatial.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_spatial_comp_slang)},
 		{"rtgi_di_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_di_temporal_comp_slang)},
 		{"rtgi_history_fix.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_history_fix_comp_slang)},
-		{"rtgi_nrd_adapter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_adapter_comp_slang)},
-		{"rtgi_nrd_external_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_external_unpack_comp_slang)},
 		{"rtgi_nrd_pack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_pack_comp_slang)},
 		{"rtgi_nrd_temporal.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_temporal_comp_slang)},
 		{"rtgi_nrd_unpack.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_rtgi_nrd_unpack_comp_slang)},

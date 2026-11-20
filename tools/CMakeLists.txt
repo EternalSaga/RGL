@@ -73,15 +73,6 @@ add_custom_command(
     COMMENT "Copying inja templates to build directory..."
 )
 
-# NRD vendor spike：只创建 CPU 侧 nrd::Instance 并打印 InstanceDesc（无 Vulkan/无设备）。
-# 用途 = 在接 descriptor-set 后端之前，把 pipeline/资源池/常量缓冲契约钉成可读读数。
-if(RGL_NRD)
-    add_executable(nrd_probe nrd_probe.cpp)
-    target_link_libraries(nrd_probe PRIVATE NRD)
-    target_compile_features(nrd_probe PRIVATE cxx_std_17)
-    target_compile_options(nrd_probe PRIVATE -w)
-endif()
-
 # ffi_contract_dump：脚本 FFI 契约清单导出器（lua_cpp apigen 的 producer）。
 # 只被 `just lua-stub` 调用（EXCLUDE_FROM_ALL 继承本目录）；需要 rlscene 的
 # `physics_script` 模块。顺序说明：本目录在 rgl/ 之前 add_subdirectory，CMake 在

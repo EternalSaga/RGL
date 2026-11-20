@@ -93,7 +93,7 @@ TEST_CASE("rtgi.di：C++ 成员默认 false（门关 = 零分配的地基）") {
 	CHECK(RuntimeConfig{}.rtgiDi == false);
 }
 
-TEST_CASE("rtgi.di 键：显式 true 生效，且不蕴含 restir / nrd_shape / nrd_external") {
+TEST_CASE("rtgi.di 键：显式 true 生效，且不蕴含 restir / nrd_shape") {
 	TempLua f("di_true", "return { rtgi = { di = true } }\n");
 	auto r = loadRuntimeConfig(f.pathStr());
 	REQUIRE(r.has_value());
@@ -104,7 +104,7 @@ TEST_CASE("rtgi.di 键：显式 true 生效，且不蕴含 restir / nrd_shape / 
 	const RuntimeConfig base{};
 	CHECK(r->rtgiRestir == base.rtgiRestir);
 	CHECK(r->rtgiNrdShape == base.rtgiNrdShape);
-	CHECK(r->rtgiNrdExternal == base.rtgiNrdExternal);
+	CHECK(r->rtgiNrdSplitTail == base.rtgiNrdSplitTail);
 }
 
 TEST_CASE("rtgi.di 键：显式 false / 缺块 / 空 rtgi 块 = false（保默认）") {

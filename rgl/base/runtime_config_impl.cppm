@@ -320,7 +320,6 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.restir_history");  // ReSTIR 时域窗长（push 进 temporal），键表必须有它
 	// `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13），键表同步移除。
 	trace.read.emplace_back("rtgi.nrd_shape");  // NRD 形状去噪尾门（两条恒等 pass），键表必须有它
-	trace.read.emplace_back("rtgi.nrd_external");  // 真 NRD 门（adapter + 后端 + unpack），键表必须有它
 	trace.read.emplace_back("rtgi.nrd_split_tail");  // 自研尾分通道档门（P2a：三出 + 矩搬家），键表必须有它
 	trace.read.emplace_back("rtgi.di");  // ReSTIR DI 门（Stage 2 = 独立灯 buffer），键表必须有它
 	trace.read.emplace_back("rtgi.di_pairwise");  // DI spatial 的 pairwise MIS 档（非默认 mode）
@@ -399,9 +398,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 语义与"为什么承载形状而不是 NRD 库 / 为什么蕴含 restir / 门关为什么逐位不变"→
 	// runtime_config.cppm `rtgiNrdShape` 声明处。
 	readBoolKey(rtgi, "nrd_shape", cfg.rtgiNrdShape);
-	// 真 NRD（descriptor-set vendor）门：默认 false；蕴含 nrd_shape + restir，判点在图侧。
-	readBoolKey(rtgi, "nrd_external", cfg.rtgiNrdExternal);
-	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + nrd_shape、与 nrd_external 互斥，
+	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + nrd_shape，
 	// 判点在装配前置（`main_gi.cppm` 拒启动）。语义 → runtime_config.cppm `rtgiNrdSplitTail`。
 	readBoolKey(rtgi, "nrd_split_tail", cfg.rtgiNrdSplitTail);
 	// ReSTIR DI 门（Stage 2 = 独立灯 buffer 的分配/每帧更新；本刀无 shader 消费者）。

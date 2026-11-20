@@ -384,8 +384,7 @@ std::string graphFormat(const std::vector<GraphAttachmentInfo>& graph, const std
 const char* gateHint(const std::string& name)
 {
     if (name == "rtgi_diffuse" || name == "rtgi_diffuse_full" || name == "rtgi_nrd_accum")
-        return "它依赖 `rtgi.nrd_shape`（自研去噪尾）——外部 NRD 臂（`rtgi.nrd_external=true`）"
-               "本来就没有这几枚";
+        return "它依赖 `rtgi.nrd_shape`（去噪尾在场才有这几枚）";
     if (name == "rtgi_signal")
         return "它只在**对照臂**（`rtgi.restir=false`）的图里（ReSTIR 臂没有 signal 这个中间量）";
     if (name == "rtgi_hitdist")

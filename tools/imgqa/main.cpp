@@ -302,7 +302,7 @@ int dispatch(const std::string& cmd, const Args& P)
                  b.empty() ? std::string{} : configDirOrRoot(b), a.integer("--warm"),
                  a.integer("--burst"), a.number("--yaw"), a.number("--dolly"), a.has("--yaw"),
                  a.number("--edge-pct"), a.get("--attachment"), a.has("--attachment"),
-                 a.has("--nrd"), a.get("--ladder"), a.get("--out"));
+                 a.get("--ladder"), a.get("--out"));
          } },
         // 同上：吃交付配置副本（`--config` 相对路径按工程根展开）。参数全是**激励与采集**量
         // （step / stride / dwell / frames / warm / ref-warm / probe / edge-pct），没有
@@ -314,7 +314,7 @@ int dispatch(const std::string& cmd, const Args& P)
                  a.number("--step"), a.integer("--stride"), a.integer("--frames"),
                  a.integer("--warm"), a.integer("--dwell"), a.integer("--ref-warm"),
                  a.number("--probe"), a.number("--edge-pct"), a.get("--attachment"),
-                 a.has("--nrd"), a.has("--no-roundtrip"), a.get("--out"));
+                 a.has("--no-roundtrip"), a.get("--out"));
          } },
     };
     if (const auto fn = kFlagCmd.find(cmd); fn != kFlagCmd.end())

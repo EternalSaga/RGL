@@ -118,8 +118,8 @@ public:
 	 *                       给出两个答案，P2 对撞当场失去可比性。
 	 * @param enabled        门位（= 图事实：装饰器按 `restir && nrdShape` 插了这条 pass）。
 	 *                       false = 首行早退，零分配
-	 * @param splitTail      P2a 第 2 步的门合取 `restir && nrd_shape && !nrd_external &&
-	 *                       nrd_split_tail`（由 `assembleRtgiTrace` 折好传进来）。它一次决定**三件**
+	 * @param splitTail      P2a 第 2 步的门合取 `restir && nrd_shape && nrd_split_tail`
+	 *                       （由 `assembleRtgiTrace` 折好传进来）。它一次决定**三件**
 	 *                       必须同真同假的事：领不领 `rtgi_fixed2` 的采样槽、领不领
 	 *                       `rtgi_nrd_radiance_spec` 的 storage 槽、push 位 `splitTail`。
 	 *                       🔴 门关档那两枚描述符**别名**到本 pass 已有的同网格槽（`g_fixed` 的
@@ -210,8 +210,7 @@ private:
  * 算法两份真相，而 shader 那份还会因为"看起来没人读配置"而被当成活的。
  * ⚠ 上面那句「判据住在 shader 里」管的是**逐像素**的 disocclusion 与混合权重；「**整条历史这一帧
  * 还能不能用**」从来就在 C++ 侧（generation 换代判据就是），本类新读的相机跳切位属于后者——
- * 它不是一个算法的第二份实现，它就是那条判据唯一的那一份（真 NRD 那条路吃的是同一个位，
- * 见 `rtgi_nrd_external_impl.cppm` 的 `resetHistory`）。
+ * 它不是一个算法的第二份实现，它就是那条判据唯一的那一份。
  * 🔴 **不绑 scene data 描述符**：本 pass 的 SPV 里没有 `sceneHeader`（`rtgi_nrd_temporal.comp.slang`
  *   文件头那条性质，机器判据 = `tests/test_compute_bindings.cppm` 的「不该 import scene」）。
  *   相机跳切只以 **CPU 侧**的 `sceneData.nrdCamera().historyValid` 进来（首帧 / resize / 跳切
@@ -247,8 +246,8 @@ public:
 	 * @param enabled      门位（= 图事实，同 `RtgiNrdPack`）。false = 首行早退，零分配
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、历史无采样槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
-	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`（P2a
-	 *        第 2 步，由 `assembleRtgiTrace` 折好传进来）。它只决定**一件事**：`g_moments` 读哪张
+	 * @param splitTail 门合取 `restir && nrd_shape && nrd_split_tail`（P2a 第 2 步，
+	 *        由 `assembleRtgiTrace` 折好传进来）。它只决定**一件事**：`g_moments` 读哪张
 	 *        图、以及那一格里装的是二阶矩还是纯方差。
 	 *        🔴 名字一律经 `render_graph.cppm::rtgiNrdMomentsName(splitTail)`（门关 = `rtgi_fixed2`
 	 *        的二阶矩，门开 = `rtgi_fixed_variance` 的纯方差），图侧那条输入边吃的是**同一个函数**

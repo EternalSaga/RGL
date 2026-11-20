@@ -4,7 +4,7 @@ module rtgi_wet_spec_filter:impl;
 
 /**
  * `RtgiWetSpecFilter` 的实现分区（接口 unit 因此不含 raii 成员之外的装配细节；
- * 先例逐字 = `rtgi_nrd:impl` / `rtgi_nrd_external:impl` / `rtgi_realtime:denoise`）。
+ * 先例逐字 = `rtgi_nrd:impl` / `rtgi_realtime:denoise`）。
  *
  * 拆成接口 + 实现两个 unit 的实际收益与它们同一条：接口 unit 被 `main:gi` import，把
  * `makeMappedCompute` 的装配体（要拉进 shader 工厂的全套声明）留在实现 unit 里。

@@ -307,16 +307,6 @@ struct ProfileOpts {
     bool overrideRtgiNrdShapeOff = false;      ///< true = 显式写 `rtgi.nrd_shape = false`（N0 臂）
     bool overrideRtgiNrdSplitTailOff = false;  ///< true = 显式写 `rtgi.nrd_split_tail = false`（N0 臂）
     bool overrideRtgiWetSpecPostFilterOff = false;  ///< true = 写 `wet_spec_filter=false` + `wet_spec_firefly=false`
-    /// **第 15 个例外门**（`rtgi-dolly --nrd`）：true = 覆写交付配置 `runtime.lua` 的
-    /// `rtgi.nrd_external` 成 true（真 NRD 的 descriptor-set vendor 尾）。
-    ///
-    /// 判据同第 11..14 枚：交付配置默认 false ⟹ 不覆写就没有被测对象。
-    /// 🔴 **只有 `RGL_NRD=ON` 的构建能开它**：门关构建里引擎在装配期直接 throw
-    /// （`rgl/main_gi.cppm`「rtgi.nrd_external = true 需要 RGL_NRD=ON 的构建」），本量具把它
-    /// 转成起跑前的可读错误（读 `build/CMakeCache.txt` 的那一枚 BOOL），**不静默回落**到自研尾
-    /// ——回落 = 拿着自研尾的数报「NRD 的运动态」，正是本仓反复要的响亮失败反面。
-    /// 🔴 只在交付配置路径有实现（同第 6..14 枚）；门开而无 `deliveryConfigDir` 一律抛。
-    bool overrideRtgiNrdExternal = false;
     /// 可选机位（**写进 profile 的 camera.lua**，从第 1 帧生效）。false = 不动 camera.lua。
     ///
     /// 为什么不能只靠 `Engine::setCamera`（RPC）：RPC 落在引擎已经跑了几帧之后，而那些帧是用
@@ -1176,8 +1166,6 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
  *                         唯一形态 ⟹ 缺省档逐位兼容）
  * @param attachmentSupplied 命令行**显式**给了 `--attachment`（与 `--ladder` 互斥的判据：两者都
  *                         给就有两种「这一跑采哪一面」的说法）
- * @param nrd              `--nrd` = 注入 `rtgi.nrd_external`（蕴含 restir + nrd_shape）跑真 NRD 尾。
- *                         构建没带 `RGL_NRD=ON` ⟹ **起跑前**抛，不静默回落到自研尾
  * @param ladderSpec       `--ladder` 的采集面清单（逗号分隔）。非空 = 逐级模式：同一张锚点/激励
  *                         表下逐面各起一次引擎，末尾多一张逐级汇总表（回答「差异从哪一级开始
  *                         出现」）。空 = 单面跑（`--attachment` 那一面）
@@ -1185,7 +1173,7 @@ int cmdRtgiGrid(const std::string& configDir, bool weak);
  */
 int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, int warm,
     int burst, double yawRadPerFrame, double dollyMeterPerFrame, bool yawSupplied,
-    double edgePct, const std::string& attachment, bool attachmentSupplied, bool nrd,
+    double edgePct, const std::string& attachment, bool attachmentSupplied,
     const std::string& ladderSpec, const std::string& outDir);
 
 /**
@@ -1209,12 +1197,10 @@ int cmdRtgiMotion(const std::string& configDir, const std::string& configBDir, i
  * 采集面由 `--attachment` 选：默认 `swapchain`（**交付面后缓冲** = 用户实际看到的 tonemap 后
  * 8-bit 图，首跑实测发现 GI 链尾在门洞机位上整幅削顶，那张图不能代表交付形态）；
  * `--attachment rtgi_diffuse_full` 留作「只看 GI 链尾、不掺材质/tonemap」的可选视角。
- * @param nrd true = 覆写 `rtgi.restir/nrd_shape/nrd_external` 走真 NRD 尾（需 `RGL_NRD=ON` 构建；
- *            不满足则起跑前报错，🔴 不静默回落到自研尾）；false = 普通实时 GI 臂
  */
 int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     const std::string& cameraName, double step, int stride, int frames, int warm, int dwell,
-    int refWarm, double probe, double edgePct, const std::string& attachment, bool nrd,
+    int refWarm, double probe, double edgePct, const std::string& attachment,
     bool noRoundtrip, const std::string& outDir);
 
 /// 时域阳性锚点（批 12.6 T4，docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，

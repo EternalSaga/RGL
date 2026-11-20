@@ -483,28 +483,6 @@ namespace RGL {
     static_assert(offsetof(RtgiHistoryFixPush, pad1) == 24, "Field RtgiHistoryFixPush.pad1 offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiHistoryFixPush, pad2) == 28, "Field RtgiHistoryFixPush.pad2 offset does not match shader reflection (scalar layout drift!)");
 
-    export struct RtgiNrdAdapterPush {
-        uint32_t halfW;
-        uint32_t halfH;
-        uint32_t fullW;
-        uint32_t fullH;
-    };
-    static_assert(sizeof(RtgiNrdAdapterPush) == 16, "Size of C++ struct RtgiNrdAdapterPush does not match shader reflection!");
-    static_assert(offsetof(RtgiNrdAdapterPush, halfH) == 4, "Field RtgiNrdAdapterPush.halfH offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiNrdAdapterPush, fullW) == 8, "Field RtgiNrdAdapterPush.fullW offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiNrdAdapterPush, fullH) == 12, "Field RtgiNrdAdapterPush.fullH offset does not match shader reflection (scalar layout drift!)");
-
-    export struct RtgiNrdExternalUnpackPush {
-        uint32_t halfW;
-        uint32_t halfH;
-        uint32_t fullW;
-        uint32_t fullH;
-    };
-    static_assert(sizeof(RtgiNrdExternalUnpackPush) == 16, "Size of C++ struct RtgiNrdExternalUnpackPush does not match shader reflection!");
-    static_assert(offsetof(RtgiNrdExternalUnpackPush, halfH) == 4, "Field RtgiNrdExternalUnpackPush.halfH offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiNrdExternalUnpackPush, fullW) == 8, "Field RtgiNrdExternalUnpackPush.fullW offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiNrdExternalUnpackPush, fullH) == 12, "Field RtgiNrdExternalUnpackPush.fullH offset does not match shader reflection (scalar layout drift!)");
-
     export struct RtgiNrdPackPush {
         uint32_t halfW;
         uint32_t halfH;

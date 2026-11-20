@@ -11,9 +11,9 @@
 //
 //         out = diffuseDemod · albedo·(1 − metallic)      // 2026-11-20 灰蒙刀起：只有这一项
 //
-//     这一项的乘子与 `rtgi_nrd_external_unpack.comp.slang` 逐字同口径（同一个 `diffuseScale`、
-//     同一处**块左上**全分辨率材质取点）。那条外部臂**仍然**带镜面项（它重建的是 NRD 的 YCoCg
-//     输出，是另一条臂，本刀不碰）；本臂两路曾经在这里相加，为什么不再相加 →
+//     这一项的乘子口径（同一个 `diffuseScale`、同一处**块左上**全分辨率材质取点）沿用自那条
+//     已删除的 vendor 外部臂（它带镜面项，重建的是 NRD 的 YCoCg 输出）；本臂两路曾经在这里
+//     相加，为什么不再相加 →
 //     下面「一个光瓣一个估计器」那节。
 //
 // 🔴 **为什么出口必须重建"出射"**：自研 ReSTIR 尾是出射口径 —— 消费者 `light.frag` 的
@@ -164,12 +164,12 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     // ── 分通道档：把 diffuse 那一路的 demod 乘回材质，得一条出射 radiance ──
     // 材质取**块左上**全分辨率纹素（`rtgiSignalFullPix`，倍数唯一主人 = rtgi_signal_grid.slang），
-    // 取点与夹边逐字同 `rtgi_nrd_external_unpack`；**式子不再相同**（那边两路相加，本臂只剩 diffuse
+    // 取点与夹边沿用原外部臂的口径；**式子不同**（那边两路相加，本臂只剩 diffuse
     // 一项，理由见文件头「一个光瓣一个估计器」那节）。
     // 🔴 为什么在**这里**乘材质而不是留给消费者：消费者那条路（`readRtgiFinalBrdf`）不乘任何
     //   材质，而透传分支（`rtgiDiffuse`）乘的是 `albedo/π` 的**入射**口径 —— 两条路都在场时
     //   "谁来乘"必须有唯一答案，否则就是双乘（本 pass 要抓的那条暗边）。
-    // 🔴 与 external_unpack 逐字同一条夹边：`min(块左上, full-1)`。半分辨率是 ceil(full/2)，
+    // 🔴 夹边 `min(块左上, full-1)`（沿用原 external_unpack 的同一条）。半分辨率是 ceil(full/2)，
     //   所以最后一格理论上可能指到 full 之外（奇数尺寸那一侧）；越界 `Load` 不报错而回一个
     //   不存在的纹素 = 材质凭空变成 0 ⟹ 那一格重建出一个"黑边"，正是本档要抓的反面。
     const int2 gpix = min(rtgiSignalFullPix(int2(tid.xy)),

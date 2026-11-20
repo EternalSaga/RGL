@@ -28,8 +28,8 @@
 //       · 旧版认两条固定字面量，其中第二条是**裸附件名** —— 门关时那条 1×1 fallback 行也含它
 //         （旧注释自己写了这件事，全靠第一条兜住）。新版面指纹取「`<附件名> (`」这个槽行形态，
 //         fallback 行（`rtgi_diffuse_full fallback: 1x1 …`）喂不饱它。
-//       · 换面/换尾时清单**整套换掉**而不是摘几条：自研尾查 `rtgi: realtime atrous`，`--nrd` 查
-//         `rtgi: nrd_external` + `rtgi restir:`（后者是蕴含前置，NRD 臂里没有它就是装配没成）。
+//       · 换面时清单**整套换掉**而不是摘几条：去噪尾查 `rtgi: realtime atrous`
+//         （历史注：原先 `--nrd` 臂另查两枚 vendor 尾指纹，那条臂 2026-11-20 已删除）。
 //       · 清单与扫描条目数不同 = 当场红（采集与守卫用的不是同一份采集口径时，逐条判定会拿错条目）。
 //   G3 两臂对齐：burst 中点 yaw 两臂差 < 0.01°（各臂 yawPre + 实测每帧角外推到中点帧）——**两档都判**。
 //     推拉档那里 yaw 恒定，所以这条量的是「两臂启动朝向同不同」，**再追加**一条同形式的中点
@@ -196,7 +196,7 @@ bool guardStimulus(RtgiMotionReport& r, const char* name, const RtgiMotionArm& a
 
 /// G2：被测链 + 采集面 + 去噪尾 三者都在场（每臂）。
 ///
-/// 判据原料**不在本 TU**：那张「这一跑该出现哪几行」的清单由 `rtgiRequiredLogNeedles(采集面, 尾)`
+/// 判据原料**不在本 TU**：那张「这一跑该出现哪几行」的清单由 `rtgiRequiredLogNeedles(采集面)`
 /// 现算（唯一出处 = `rtgi_gates.h/.cpp`，被 selftest 闭式直测）。本 TU 只判「清单里每一条都
 /// 真出现过」，缺一条即红。
 /// 🔴 与旧版的差别是**收紧**，不是放松：
@@ -204,13 +204,13 @@ bool guardStimulus(RtgiMotionReport& r, const char* name, const RtgiMotionArm& a
 ///     **裸附件名** —— 门关时那条 1×1 fallback 行也含它（旧注释自己就写了这件事，靠第一条兜住）。
 ///     新版面指纹取「`<附件名> (`」这个**槽行形态**，fallback 行喂不饱它（它写的是
 ///     `rtgi_diffuse_full fallback: 1x1 …`，没有紧跟的左括号）。
-///   · 换采集面/换去噪尾之后清单**随之换一套**（自研尾查 `rtgi: realtime atrous`；`--nrd` 查
-///     `rtgi: nrd_external` + `rtgi restir:`），而不是把判据摘掉几条让它绿。
+///   · 换采集面之后清单**随之换一套**（去噪尾查 `rtgi: realtime atrous`），而不是把判据摘掉
+///     几条让它绿（历史注：原 `--nrd` 臂的第二套清单随该路径删除而退场）。
 ///   · 每一条都打印「命中几行 + 首行原文」，绿的那声「在」因此带着物证，不是一句断言。
 bool guardChainPresent(RtgiMotionReport& r, const char* name, const RtgiMotionArm& arm,
     const RtgiMotionCapture& capture)
 {
-    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(capture.attachment, capture.nrd);
+    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(capture.attachment);
     // 扫描产物与清单**必须同序同数**（`scanEngineLog` 按清单逐条扫）。不同数 = 采集与守卫用的
     // 不是同一份清单（例如日志是在换面之前扫的），那时逐条判定会拿错条目 ⟹ 直接红并点名。
     if (arm.log.hits.size() != need.size()) {

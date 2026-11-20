@@ -87,26 +87,6 @@ add_subdirectory("./logger")
 set(LUACPP_LTO OFF CACHE BOOL "luacpp ThinLTO（RGL 侧关闭：避免 bitcode 与宿主链接面混用）" FORCE)
 add_subdirectory(third_party/lua_cpp EXCLUDE_FROM_ALL)
 
-# ── NVIDIA NRD（临时 vendor；后续按用户拍板“重写去 license”替换）──────────────
-# 先以**descriptor set 模式**接入：NRD 的 shader 使用 set=0（资源）/ set=1（CB+samplers），
-# 与 RGL 的 descriptor heap 是两套绑定模型；本选项只负责把库和 SPIR-V 编出来，接线在
-# `nrd_backend` / `rtgi_nrd`。默认 OFF：出厂构建不拉 NRD 的网络依赖（ShaderMake/MathLib/DXC）。
-# 开启：`cmake -B build-nrd -DRGL_NRD=ON ...`（或 `just config` 传 `-DRGL_NRD=ON`）。
-option(RGL_NRD "Vendor NVIDIA NRD (descriptor-set backend spike; proprietary license)" OFF)
-if(RGL_NRD)
-    message(STATUS "RGL_NRD=ON: vendoring NRD @ third_party/nrd（proprietary; 后续重写去 license）")
-    set(NRD_STATIC_LIBRARY ON CACHE BOOL "" FORCE)
-    set(NRD_EMBEDS_SPIRV_SHADERS ON CACHE BOOL "" FORCE)
-    set(NRD_EMBEDS_DXIL_SHADERS OFF CACHE BOOL "" FORCE)
-    set(NRD_EMBEDS_DXBC_SHADERS OFF CACHE BOOL "" FORCE)
-    set(NRD_NRI OFF CACHE BOOL "" FORCE)
-    # 第一版不吃 VK_KHR_compute_shader_derivatives；RADV 的 quad 支持后续单独验。
-    set(NRD_SUPPORTS_QUAD_INTRINSICS OFF CACHE BOOL "" FORCE)
-    set(NRD_SHADERS_PATH "${CMAKE_BINARY_DIR}/nrd_shaders" CACHE STRING "" FORCE)
-    add_subdirectory(third_party/nrd "${CMAKE_BINARY_DIR}/nrd" EXCLUDE_FROM_ALL)
-    # 第三方源码不参与本仓 -Werror 面（同 lua_core / basisu 桥）。
-    target_compile_options(NRD PRIVATE -w)
-endif()
 target_compile_options(lua_core PRIVATE -w)
 # 关掉 luacpp 的 glibc fortify：发行版 clang 在 -O2 默认 `_FORTIFY_SOURCE=2`，
 # `<bits/stdio2.h>` 的 fread 是带 pass_object_size 的 inline 包装。它的调用点被

@@ -1,6 +1,10 @@
 # 去噪尾对撞与旧刀重放（第二阶段计划）
 
 > 状态：**现行**（2026-11-18：P2a/P2b/P3 已落地；P3 默认关、矩阵裁决 `extra=0`，下一步 = spec 空间滤波）。
+> 🔴 **vendor NV NRD 路径（原 `rtgi.nrd_external` 门 + `RGL_NRD` 构建 + adapter / external /
+> external_unpack 三条 pass 与 nrd_backend* 模块）已于 2026-11-20 用户拍板全删。** 本文里
+> 提到「外部臂 / `nrd_external`」的段落全部是**删除前采集的历史读数与历史验收记录**，
+> 不可复跑、不构成现行指令；现行合取里已无 `!nrd_external` 一项。
 > 前置 = 世界单位归一到米（`docs/world_units_plan.md`）已就绪；P2 split/demod 已落地
 > （`6b2fb2b1`/`d20e1150`），P3 confidence/mvZ 已落地（`d1a1f2d1`，默认关）。上阶段（P1/P1.5、方斑归因、K/M）→
 > `docs/denoiser_completion_plan.md` §13/§14 与 `docs/nrd_shape_plan.md` §6.1.0.20–22。
@@ -31,7 +35,7 @@
 | 臂 | 内容 | 用途 |
 |---|---|---|
 | N0 | 现自研尾（12/6、γ=2、`nrd_shape`） | 基线 |
-| NRD | `nrd_external`（真 NRD） | 上界参照 |
+| NRD | ~~`nrd_external`（真 NRD）~~ **vendor 路径 2026-11-20 已删除** | 上界参照（历史档） |
 | NEW | P2+P3 接全后的自研尾 | 本阶段主角 |
 | REF | NRD 的干净档（同 NRD，仅作目检/量级参照） | 不当"必须超过"的数值目标 |
 
@@ -77,7 +81,7 @@
   diffuse+specular 已合并）；**legacy 臂（`restir=false`）才是入射口径**，走 `rtgiDiffuse`
   （π 与 albedo/π 在那里乘）。P2 改的是 ReSTIR 臂 ⟹ **出口必须重建"出射"**，
   消费者不用改；若错误地重建"入射"，会双乘 albedo（金属面直接黑）。
-- 外部臂的公式就是标准分解（`rtgi_nrd_external_unpack.comp.slang`）：
+- 外部臂的公式就是标准分解（rtgi_nrd_external_unpack.comp.slang）：
   `diffuseDemod = (O − S) / max(albedo·(1−metallic), eps)`、`specularDemod = S / max(F0, 0.01)`；
   重建 = `diffuseDemod · albedo·(1−metallic) + specularDemod · max(F0, 0.01)`。
   `restir_resolve` 的 `splitSpecular=1` 已经写出的就是 `diffuseDemod` 与 `specularDemod`
@@ -117,7 +121,8 @@
   temporal/à-trous 各多一条 **specular 实例**（共享 guides 与同一份方差；spec **无跨帧历史**，
   `withHistory=false`，只走空间滤波）；unpack 门开档读 `rtgi_diffuse_spec` + 块左上全分辨率材质，
   按 `diffuseDemod·albedo·(1−metallic) + specularDemod·max(F0,0.01)` 重建**出射**；门关档仍是
-  逐字节恒等拷贝。新门/新附件只在 `restir && nrd_shape && !nrd_external && nrd_split_tail` 申报。
+  逐字节恒等拷贝。新门/新附件只在 `restir && nrd_shape && nrd_split_tail` 申报
+  （原文多一条 `&& !nrd_external`，随 vendor 外部臂 2026-11-20 删除一并去掉）。
   🔴 **修掉的两个接线错（都是回归网抓到的，不是设计改动）**：
   ① `restir_resolve` 正常出口的 `g_out3` 写点 `if` **缺花括号** ⟹ `g_out3` 无条件写，而门关档它
   别名到 `rtgi_fixed2` 的 storage ⟹ 二阶矩被覆盖成纯方差（指纹：`rtgi_fixed2` 三通道 mean 相同）；

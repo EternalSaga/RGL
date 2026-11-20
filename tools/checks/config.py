@@ -264,25 +264,6 @@ RT_BOUND_TOKENS = frozenset({
     "vkCmdPushConstants", "pushConstants(",
 })
 
-# ─── NRD descriptor-set 后端的**窄豁免**（2026-11-11，用户拍板“先 descriptor set vendor”）──
-# NRD 的 shader 是外部 SDK 的 SPIR-V，绑定模型固定为 set 0 资源 / set 1 CB+samplers，
-# 没有 descriptor heap 形态；我们按用户拍板先在 `nrd_backend` 模块里用经典 descriptor set。
-# 豁免钥匙 = 代码里真的出现 `nrd::CreateInstance`（剥注释后），单位 = 模块（同 RT 那条）。
-# 🔴 它**不**放宽 descriptor heap 主路径：其余模块出现这些 token 照旧红；且只放行
-# “descriptor set”这一族，不含 render pass / graphics pipeline / 经典输入装配。
-NRD_MARKER = "nrd::CreateInstance"
-NRD_BOUND_TOKENS = frozenset({
-    "VkDescriptorPool", "vk::DescriptorPool",
-    "vkCreateDescriptorPool", "vkDestroyDescriptorPool", "vkResetDescriptorPool",
-    "vkAllocateDescriptorSets", "vkFreeDescriptorSets", "allocateDescriptorSet",
-    "vkUpdateDescriptorSets", "updateDescriptorSet",
-    "vkCmdBindDescriptorSets", "bindDescriptorSets",
-    "VkDescriptorSetLayout", "vk::DescriptorSetLayout", "vkCreateDescriptorSetLayout",
-    "VkWriteDescriptorSet", "VkCopyDescriptorSet",
-})
-
-# ─── 风格检查两轮扩展（docs/风格检查规则.md，2026-09-24）──────────────────────
-
 # C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）
 VULKAN_HPP_INCLUDE_FILES = {"rgl/gfx/rlvk.cppm"}
 

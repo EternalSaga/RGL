@@ -1519,22 +1519,6 @@ export struct RuntimeConfig {
 	RtgiDenoiseTuning rtgiDenoise;
 
 	/**
-	 * 真 NRD（descriptor-set vendor）门（configs/runtime.lua `rtgi.nrd_external`，默认 **false**）。
-	 *
-	 * 门开 = 去噪尾换成 `rtgi_nrd_pack → rtgi_nrd_adapter → rtgi_nrd_external →
-	 * rtgi_nrd_external_unpack → rtgi_upsample`：adapter 把自研 pack 的四张转成 NRD ABI，
-	 * external 在一条图 pass 内发 NRD `REBLUR_DIFFUSE` 的多条 dispatch，最后一个 pass 把
-	 * YCoCg 输出解回线性 L。它**蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`（判点在
-	 * `decorateRtgiTraceOrThrow`；不满足 = 启动期硬失败并点名）。
-	 *
-	 * 🔴 这是**过渡形态**：NRD 以 descriptor set 模式 vendor（`third_party/nrd`，proprietary
-	 * license），先验通 ReSTIR 接线；后续重写去 license 是独立阶段。门关 = 自研
-	 * RELAX-like 尾逐位不变（出厂默认）。`RGL_NRD=OFF` 的构建里本门即使配 true 也不会注册
-	 * 真 NRD 节点体——那条组合应由判据拒，而不是静默回落（见 `main` 的装配前置）。
-	 */
-	bool rtgiNrdExternal = false;
-
-	/**
 	 * 自研尾的**分通道档**门（configs/runtime.lua `rtgi.nrd_split_tail`，默认 **false** = 门关）。
 	 *
 	 * 开 = `restir_resolve` 把 `g_out`/`g_out2` 让给两路 **demod radiance**（`diffuseDemod` =
@@ -1543,8 +1527,7 @@ export struct RuntimeConfig {
 	 * `rtgi_nrd_unpack` 出口按块左上材质**重建出射**（`docs/denoiser_replay_plan.md` §4 P2a）。
 	 * 收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列）。
 	 *
-	 * 🔴 **蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`，且与 `rtgi.nrd_external` **互斥**（真 NRD 尾
-	 *   自己完成分解与重建，两条共用 `rtgi_fixed2` 的语义）。判点 = `main_graph.cppm` 的
+	 * 🔴 **蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
 	 *   `requireNrdSplitTailRelations`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
 	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
@@ -1621,7 +1604,7 @@ export struct RuntimeConfig {
 	 * Stage 2 起它只控制**独立 DI 灯 buffer** 是否分配/每帧更新（容量
 	 * `kDiLightMaxLights = 16`，覆盖 bistro 12 盏；前向 `kMaxLights = 8` 与 scene data 布局
 	 * 一个字节都不改）。门关 = `Resources::ensureDiLightSlot` 根本不调 ⟹ **零分配、零槽、
-	 * 零 descriptor 写**（构造性保证，同 `rtgi.nrd_external` 门关）。
+	 * 零 descriptor 写**（构造性保证，同其余 rtgi 门关档）。
 	 *
 	 * 🔴 本刀**没有 shader 消费者**：DI initial sampling / temporal / spatial 是后续阶段；
 	 * 不要因为门开而期待任何像素变化。它**不蕴含** `rtgi.restir` 或 `rtgi.nrd_*`。

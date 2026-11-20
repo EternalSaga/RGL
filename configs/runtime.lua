@@ -670,17 +670,12 @@ return {
             --   / kWetWindowTaps（Bistro 标定、换资产要重测）。出厂保持 false，等读数与目检。
             wet_spec_firefly = false,
         },
-        -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
-        -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。
-        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape（不满足 = 拒启动并点名）。
-        nrd_external = false,
         -- **自研尾的分通道档**（P2a，默认 false = 门关）：`restir_resolve` 三出 ——
         -- `g_out` = diffuseDemod、`g_out2` = specularDemod、`g_out3` = **纯方差**
         -- `var·weightSum²`（附件 `rtgi_fixed_variance`，第 1 步叫 `rtgi_fixed_moments`）；去噪尾
         -- 两路各自滤波（共享 guides 与同一份方差；specular **没有跨帧历史**，只走空间滤波），
         -- unpack 出口按块左上材质重建**出射**（滤波器里不再有 albedo 纹理）。
-        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape，且与 rtgi.nrd_external **互斥**（两条臂共用
-        -- rtgi_fixed2 的语义）；不满足 = 拒启动并点名，不静默回落。
+        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape；不满足 = 拒启动并点名，不静默回落。
         -- 🔴 **门关档逐位不变**是硬判据（`just regress ab --set restir=true --set nrd_shape=true`
         --   → `93be0118…`）；门开档是**真实画质改动**（W 机位交付图 −0.72% vs N0，2026-11-18），
         --   它的全部读数必须从零采。设计/读数 → `docs/denoiser_replay_plan.md` §4。

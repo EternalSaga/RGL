@@ -10,10 +10,8 @@
 //      + 1e-9 绝对项），且动态腿前后 yaw/pitch/fov 差 < 1e-3 度。「回显」不是装饰：吃命令行值
 //      就是「用被测量证明被测量」——写入被静默忽略时，表里的位移列照样好看。朝向不变是 dolly
 //      口径的前提：一旦有别的 system 把平移改成转镜头，Δ(a)/Δ(b) 的「几何同构」前提当场失效。
-//   G2 被测链在场：日志必须有 `rtgi: realtime upsample` 与 `rtgi_diffuse_full`。`--nrd` 时再多
-//      两枚指纹（`rtgi: nrd_external`、`rtgi restir:`）。门关构建里引擎本来就在装配期硬失败
-//      （`rgl/main_gi.cppm`「rtgi.nrd_external = true 需要 RGL_NRD=ON 的构建」），本条兜的是
-//      **另一半**：配置写下去了而门没生效（键名漂了 / 蕴含门没一起开）。
+//   G2 被测链在场：日志必须有 `rtgi: realtime upsample` 与 `rtgi_diffuse_full`。
+//      （历史注：原先 `--nrd` 臂还多两枚 vendor 尾的日志指纹，那条臂 2026-11-20 已删除。）
 //   G3 帧时序兑现：每行 `dwell ≥ --dwell` 且**落帧逐行等于计划锚点**。
 //      dwell 是本命令的**口径参数**（这一行有几帧历史），它被压缩 ⟹ 行与行不可比，而表格长得
 //      一模一样。锚点被后移也**红**（不是只数着报）：`rtgi_trace` 的样本序号是绝对帧号的函数，
@@ -61,8 +59,6 @@ namespace {
 /// 日志指纹文案（匹配用的同一批字面量在 `rtgi_dolly.cpp`；这里只用于打印）。
 constexpr const char* kUpsampleTxt = "rtgi: realtime upsample";
 constexpr const char* kDiffuseTxt = "rtgi_diffuse_full";
-constexpr const char* kRestirTxt = "rtgi restir:";
-constexpr const char* kNrdTxt = "rtgi: nrd_external";
 
 /// G7：跨进程静态差 ≤ `kAaFactor × 本批动态相邻差中位数`，且不低于绝对地板 `kAaFloorAbsLsb`。
 /// 绝对地板兜的是「动态相邻差恰为 0 ⟹ 线为 0 ⟹ 任何差都红 / 或除法恒真」这一格。
@@ -121,26 +117,16 @@ bool guardMotion(RtgiDollyReport& r, const char* name, const RtgiDollyArm& arm,
 }
 
 /// G2：被测链在场（每臂）。
-bool guardChain(RtgiDollyReport& r, const char* name, const RtgiDollyArm& arm,
-    const RtgiDollyPlan& plan)
+bool guardChain(RtgiDollyReport& r, const char* name, const RtgiDollyArm& arm)
 {
     const bool baseOk = arm.log.realtime && arm.log.diffuseFull;
-    const bool nrdOk = !plan.nrd || (arm.log.nrdExternal && arm.log.restir);
-    std::string extra;
-    if (plan.nrd)
-        extra = std::string("｜\"") + kNrdTxt + "\"=" + (arm.log.nrdExternal ? "在" : "**缺**")
-            + "｜\"" + kRestirTxt + "\"=" + (arm.log.restir ? "在" : "**缺**");
-    r.print("  G2 被测链在场（臂 %s）：\"%s\"=%s｜\"%s\"=%s%s… %s\n", name, kUpsampleTxt,
+    r.print("  G2 被测链在场（臂 %s）：\"%s\"=%s｜\"%s\"=%s… %s\n", name, kUpsampleTxt,
         arm.log.realtime ? "在" : "**缺**", kDiffuseTxt, arm.log.diffuseFull ? "在" : "**缺**",
-        extra.c_str(), okText(baseOk && nrdOk));
-    if (plan.nrd && !nrdOk)
-        r.print("      红的意思是：写了 `rtgi.nrd_external = true` 而日志里没有 NRD 的行 ⟹ 这批图采的"
-                "**不是**真 NRD 尾（本构建 RGL_NRD=OFF？蕴含门 restir / nrd_shape 没一起开？）。"
-                "🔴 不静默回落：回落形态下的读数会被下游读成「NRD 的运动态」\n");
-    else if (!baseOk)
+        okText(baseOk));
+    if (!baseOk)
         r.print("      红的意思是：采的不是实时 GI 链尾（探针 GI / 图里没这条链 / 实时门没开）。"
                 "门关的 fallback 行同样含 `rtgi_diffuse_full` 字样，所以两枚指纹都要在\n");
-    return baseOk && nrdOk;
+    return baseOk;
 }
 
 /**
@@ -237,8 +223,7 @@ bool guardNonDegenerate(RtgiDollyReport& r, const char* name, const RtgiDollySta
 }
 
 /// G6：历史在场性（每臂，同一次运行内两点标定）。
-bool guardHistory(RtgiDollyReport& r, const char* name, const RtgiDollyStats& s,
-    const RtgiDollyPlan& plan)
+bool guardHistory(RtgiDollyReport& r, const char* name, const RtgiDollyStats& s)
 {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double statS = rtgiSummarize(field(s.ref, &RtgiDollyRowStat::noise)).p50;
@@ -257,8 +242,7 @@ bool guardHistory(RtgiDollyReport& r, const char* name, const RtgiDollyStats& s,
                 "`--probe -1` 与 `-40` 都判不了——大跳首帧的 spN 与同位姿沉降只差 <0.07，"
                 "spN 被「探针换了位姿」的内容差异主导，不随历史被切而抬。**别把「加大 --probe」"
                 "当处置**：它不产生动态范围。G6 因此只是顾问（不红）；本命令的硬证据是 G1/G3"
-                "（激励真的只平移、锚点逐行兑现），不是这一条%s\n",
-            plan.nrd ? "（--nrd 臂的历史确实由 cameraJumps 管，但本条量不到它）" : "");
+                "（激励真的只平移、锚点逐行兑现），不是这一条\n");
     if (red)
         r.print("      红的意思是：本 --step 下的动态行与大跳首帧落在同一端 ⟹ 每一帧都在从头累积。"
                 "先降 --step（引擎跳切判据吃的就是「每跳位移 = step」这一枚），别改这条线\n");
@@ -330,15 +314,15 @@ bool runRtgiDollyGuards(RtgiDollyReport& r, const RtgiDollyArm& a, const RtgiDol
     bool ok = true;
     ok = guardMotion(r, "A", a, plan) && ok;
     ok = guardMotion(r, "B", b, plan) && ok;
-    ok = guardChain(r, "A", a, plan) && ok;
-    ok = guardChain(r, "B", b, plan) && ok;
+    ok = guardChain(r, "A", a) && ok;
+    ok = guardChain(r, "B", b) && ok;
     ok = guardTiming(r, "A", a, plan) && ok;
     ok = guardTiming(r, "B", b, plan) && ok;
     ok = guardClean(r, a, b) && ok;
     ok = guardNonDegenerate(r, "A", sa) && ok;
     ok = guardNonDegenerate(r, "B", sb) && ok;
-    ok = guardHistory(r, "A", sa, plan) && ok;
-    ok = guardHistory(r, "B", sb, plan) && ok;
+    ok = guardHistory(r, "A", sa) && ok;
+    ok = guardHistory(r, "B", sb) && ok;
     if (aaMode)
         ok = guardDeterminism(r, a, b, sa, sb) && ok;
     else

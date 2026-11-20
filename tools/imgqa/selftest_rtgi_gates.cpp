@@ -5,9 +5,9 @@
 // （`cmdSelftest` 已正好 120 代码行上限；先例 = `checkRtgiDollyAll` / `checkGiAbAll`）。
 //
 // ## 断言与立命点
-//   ① G2 清单按**采集口径整套分岔**，不是把条目摘几条：
-//      · 默认档（链尾 + 自研尾）三条 = upsample + atrous 尾 + 「`rtgi_diffuse_full (`」；
-//      · `--nrd` 把「自研尾」那条**换成** nrd_external + restir 两条（不是追加、也不是留着）；
+//   ① G2 清单按**采集口径**成套给出，不是把条目摘几条：
+//      · 缺省档（链尾 + 去噪尾）三条 = upsample + atrous 尾 + 「`rtgi_diffuse_full (`」；
+//        （历史注：原先还有第二套「`--nrd` 真 NRD 尾」清单，那条 vendor 路径 2026-11-20 已删除）
 //      · 交付面没有自己的槽行 ⟹ 查它**消费**的那张 GI 面（少这一条，「交付面两臂差 2 倍」就可以
 //        是「GI 整个是门关 1×1 占位」造出来的）。
 //   ② 🔴 **收紧本身要有反向用例**（这是本轮最容易只写半边的一格）：门关那条 fallback 行
@@ -21,20 +21,16 @@
 //      同名面去重（跑两遍 = 白付两次引擎进程，还会在逐级表里冒充两级）。
 //   ⑤ 挂号：CLI 注册表里 `--attachment` 的默认值**必须**仍是 `rtgi_diffuse_full` —— 这条是
 //      「缺省档逐位兼容」的机器形态（翻成别的 = 所有历史读数换口径，而命令名一个字没改）。
-//   ⑥ `--nrd` 的构建门前置：三态各自处置 —— `=ON` 不产出文案 / 那一行存在但非 ON = **硬失败**
-//      （不许回落到自研尾）/ 缓存里没这项 = ⚠ 继续跑。🔴 这块原来是**没网**的：判据本体住在带
-//      `ifstream` 的 `nrdBuildNotice()` 里，selftest 碰不到磁盘 ⟹ 实测「把文案改坏、把映射改成
-//      只认 delivery」全绿。修法是把判据拆成纯函数 `nrdCacheVerdict(缓存全文, 路径)`，I/O 留在外层。
-//      含一条只认**行首**的反向用例（`//RGL_NRD:BOOL=OFF` 是注释行，判成 OFF = 假红）。
+//   ⑥ （原先这里是 `--nrd` 的构建门前置三态 + 纯函数判据；vendor NRD 路径 2026-11-20 删除，
+//      这一格断言随之退场。教训本身留档：判据本体若住在带 IO 的函数里，selftest 就碰不到它。）
 //
 // ## 变异红线（哪个变异让我红；主 agent 复核按这条验红才入账）
-//   · `rtgiRequiredLogNeedles` 里删掉尾那一支（或把 `nrdTail` 的分支反过来）→ ① 红。
+//   · `rtgiRequiredLogNeedles` 里删掉尾那一条 → ① 红。
 //   · 面指纹从「`<附件名> (`」改回裸附件名 → ② 红（fallback 行喂得饱了）。
 //   · `rtgiRpcAttachment` 把交付面映射成 "swapchain" → ③ 红。
 //   · `rtgiMotionSplitFaces` 不再跳空段 / `rtgiMotionLadderLevels` 不去重不归一 → ④ 红。
 //   · CLI 表里 `--attachment` 默认值被改 → ⑤ 红。
-//   · `nrdCacheVerdict` 把 Off 那一支改成返回 ⚠ 继续跑（= 静默回落）→ ⑥ 两条红（态数 + 「不是
-//     ⚠ 形态」）；把行首匹配换成 `find()` → ⑥ 末条红。
+//   · （原 ⑥ 的两条变异红线随 vendor NRD 路径删除而退场。）
 #include "selftest.h"
 
 #include "cli.h"
@@ -57,40 +53,24 @@ namespace {
     return false;
 }
 
-/// ① 默认档：三条各是什么、为什么是这三条。
+/// ① 缺省档：三条各是什么、为什么是这三条。
 void checkGatesDefaultFace(Checker& c)
 {
-    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(kRtgiAttachment, false);
+    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(kRtgiAttachment);
     c.chk("G2 清单·默认档 = 三条（链在场 + 自研尾在场 + 那一面的槽行）",
         need.size() == 3, "条数 = " + std::to_string(need.size()));
     c.chk("G2 清单·默认档含实时链指纹（rtgi.realtime 没开时只有 1x1 fallback，不打这行）",
         hasNeedle(need, kRtgiLogUpsample));
-    c.chk("G2 清单·默认档含自研 à-trous 尾（真 NRD 尾不插 à-trous ⟹ 那一档改查另两条）",
+    c.chk("G2 清单·默认档含去噪 à-trous 尾（三轮不在场 = 采的图根本没过去噪）",
         hasNeedle(need, kRtgiLogAtrousTail));
     c.chk("G2 清单·默认档含采集面本身的槽行形态（不是裸附件名）",
         hasNeedle(need, std::string(kRtgiAttachment) + " ("));
-    c.chk("G2 清单·默认档**不**含 nrd_external（自研尾的跑里不该要求它，否则缺省档永远假红）",
-        !hasNeedle(need, kRtgiLogNrdExternal) && !hasNeedle(need, kRtgiLogRestir));
-}
-
-/// ① 的另一边：换尾 = 换清单。
-void checkGatesNrdTail(Checker& c)
-{
-    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(kRtgiAttachment, true);
-    c.chk("G2 清单·--nrd = 四条（链 + nrd_external + restir 蕴含前置 + 面）",
-        need.size() == 4, "条数 = " + std::to_string(need.size()));
-    c.chk("G2 清单·--nrd 要求真 NRD 尾装配行（缺它 = 拿自研尾的数报「NRD 的运动态」）",
-        hasNeedle(need, kRtgiLogNrdExternal));
-    c.chk("G2 清单·--nrd 要求 ReSTIR 生产段行（nrd_external 蕴含 rtgi.restir，没它 = 蕴含没成立）",
-        hasNeedle(need, kRtgiLogRestir));
-    c.chk("G2 清单·--nrd **不**要求 à-trous 行（真 NRD 尾的图里没有那三轮；留着 = 恒红的假判据）",
-        !hasNeedle(need, kRtgiLogAtrousTail));
 }
 
 /// ② 收紧的反向半边 + ① 的交付面分支。
 void checkGatesFaceNeedleRejectsFallback(Checker& c)
 {
-    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(kRtgiAttachment, false);
+    const std::vector<RtgiLogNeedle> need = rtgiRequiredLogNeedles(kRtgiAttachment);
     std::string face;
     for (const auto& n : need)
         if (n.needle.rfind(kRtgiAttachment, 0) == 0)
@@ -103,7 +83,7 @@ void checkGatesFaceNeedleRejectsFallback(Checker& c)
     c.chk("G2 面指纹喂不饱门关的 fallback 行（收紧的**理由**本体；删掉左括号这条就废了）",
         fallbackLine.find(face) == std::string::npos, "fallback 行里找不到 = 判据收紧成立");
     // 交付面没有自己的槽行 ⟹ 查它消费的那张 GI 面（binding 52）。
-    const std::vector<RtgiLogNeedle> dlv = rtgiRequiredLogNeedles(kRtgiDeliveryFaceCli, false);
+    const std::vector<RtgiLogNeedle> dlv = rtgiRequiredLogNeedles(kRtgiDeliveryFaceCli);
     c.chk("G2 清单·交付面也要求 GI 链尾的槽行（少它，「交付面两臂亮度差 2 倍」可以全是门关占位）",
         hasNeedle(dlv, std::string(kRtgiAttachment) + " ("));
     c.chk("G2 清单·交付面不查一个不存在的「delivery (」槽行（面名归一在清单这一侧也要成立）",
@@ -162,31 +142,7 @@ void checkGatesRegistration(Checker& c)
         empty.get("--attachment") == kRtgiAttachment, empty.get("--attachment"));
     c.chk("挂号：--ladder 默认**空** = 单面跑（默认给清单 = 每条既有命令都变成 N 倍引擎进程）",
         empty.get("--ladder").empty(), empty.get("--ladder"));
-    c.chk("挂号：--nrd 默认不存在（Bool 形态 = `has` 为假；默认开 = 所有既有跑法换去噪尾）",
-        !empty.has("--nrd"));
-}
-
-/// ⑥ `--nrd` 的构建门前置（判据本体，纯函数不碰磁盘）。
-void checkGatesNrdCacheVerdict(Checker& c)
-{
-    const NrdCacheVerdict on = nrdCacheVerdict("# comment\nRGL_NRD:BOOL=ON\n", "/b/CMakeCache.txt");
-    c.chk("构建门·=ON ⟹ ConfirmedOn 且**不产出任何文案**（NRD 臂的报告里多一行噪音也会被读成警告）",
-        on.read == NrdCacheRead::ConfirmedOn && on.text.empty());
-    const NrdCacheVerdict off = nrdCacheVerdict("RGL_NRD:BOOL=OFF\nRGL_TORREY:BOOL=ON\n", "/b/CMakeCache.txt");
-    c.chk("构建门·那一行不是 =ON ⟹ Off（**不**是 Absent：读到了缓存却不知道带没带 NRD，不能当没这回事）",
-        off.read == NrdCacheRead::Off, std::to_string(static_cast<int>(off.read)));
-    c.chk("构建门·Off 的处置建议点名重配命令（红的时候读者要能一步照着做）",
-        off.text.find("-DRGL_NRD=ON") != std::string::npos
-            && off.text.find("just config") != std::string::npos, off.text);
-    c.chk("构建门·Off 的文案里带着缓存原文那一行（不带上机就查不出是哪一枚开关漂了）",
-        off.text.find("RGL_NRD:BOOL=OFF") != std::string::npos);
-    c.chk("构建门·Off **不**是「⚠ + 继续跑」那条形态（继续跑 = 拿自研尾的数报「NRD 臂」）",
-        !off.text.empty() && off.text.find("⚠") == std::string::npos);
-    const NrdCacheVerdict absent = nrdCacheVerdict("RGL_TORREY:BOOL=ON\n//RGL_NRD:BOOL=OFF\n", "/b/C");
-    c.chk("构建门·缓存里没这一项 ⟹ Absent + 继续跑（搬运的构建目录本来就没这行，判红 = 假红）；"
-          "🔴 只认**行首**：`//RGL_NRD:BOOL=OFF` 是注释行，拿它判 OFF 就是假红",
-        absent.read == NrdCacheRead::Absent && absent.text.find("RGL_NRD") != std::string::npos,
-        absent.text);
+    // （原「挂号：--nrd 默认不存在」这条随 `--nrd` 旋钮删除而退场。）
 }
 
 }  // namespace
@@ -194,12 +150,10 @@ void checkGatesNrdCacheVerdict(Checker& c)
 void checkRtgiGatesAll(Checker& c)
 {
     checkGatesDefaultFace(c);
-    checkGatesNrdTail(c);
     checkGatesFaceNeedleRejectsFallback(c);
     checkGatesRpcAttachment(c);
     checkGatesLadderParsing(c);
     checkGatesRegistration(c);
-    checkGatesNrdCacheVerdict(c);
 }
 
 }  // namespace RGL::imgqa

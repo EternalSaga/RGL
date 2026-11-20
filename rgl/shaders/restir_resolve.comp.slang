@@ -229,8 +229,8 @@ struct RestirResolvePush
     float sunSolidAngle;   // A 格立体角（sr）。E_A = L·cosθ·Ω 里的那个 Ω
     uint  sunEnabled;      // 0 = 门关或无集中亮源 ⟹ 整段不进，输出与本刀之前**逐位相同**
     // 0 = `g_out2` 写「O² + var·weightSum²」（自研 à-trous 的二阶矩）；1 = `g_out2` 写**原始 specular
-    // 出射 radiance**（真 NRD 的 `IN_SPEC_RADIANCE_HITDIST` 来源）。两种形态由节点体按
-    // `rtgi.nrd_external` 单点选择；同一张 `rtgi_fixed2` 附件因此是**尾相关语义**，见
+    // 出射 radiance**。两种形态由节点体单点选择（位 1 原先只由已删除的 vendor 真 NRD 尾驱动，
+    // 自研装配恒传 0）；同一张 `rtgi_fixed2` 附件因此是**尾相关语义**，见
     // `render_graph_contracts.cppm` 的 `kRtgiFixed2Name` 注释。
     uint  splitSpecular;
     /// 1 = 写 `g_outHitDist`（本帧被选中样本到接收面的**原始世界距离**，单位米）；

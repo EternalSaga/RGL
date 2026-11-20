@@ -282,7 +282,7 @@ export inline constexpr std::array<uint32_t, 3> computeDispatchGroups(vk::Extent
  * "inherit" = 随 swapchain 格式（执行器解析 fallback）；具名覆盖 Phase 7 G-buffer 类
  * 显式 RT 需求（rgba8_srgb/rgba8_unorm/b8g8r8a8_srgb/rgb8_srgb/rg16_snorm/rg16_unorm/
  * rgba16_sfloat/rgb16_sfloat/r32g32b32_sfloat/rgba32_sfloat/r32_sfloat/rg32_sfloat/
- * r32_uint/r8_unorm/r10g10b10a2_unorm）。
+ * r32_uint/r8_unorm）。
  * @param name 格式名（小写下划线）
  * @return true = 词表内（含 "inherit"）
  */
@@ -803,8 +803,8 @@ export constexpr auto rtgiHitDistName(bool nrdTail) -> std::string_view {
  * 二阶矩附件 `rtgi_fixed_variance` 的**存在判据**（P2a：分通道档下矩不被 specular 顶掉）。
  *
  * 🔴 形状逐字同上面 `rtgiHitDistName`（同一类静默错只有一个来源才堵得住）：入参是**已经折好**
- * 的合取「自研尾的分通道档」= `restir && nrdShape && !nrdExternal && nrd_split_tail`。图侧折**一**
- * 次（`decorateRtgiTracePass` 定义处，四个裸 bool 只在那里同时在手上），折好的值同时给
+ * 的合取「自研尾的分通道档」= `restir && nrdShape && nrd_split_tail`。图侧折**一**
+ * 次（`decorateRtgiTracePass` 定义处，裸 bool 只在那里同时在手上），折好的值同时给
  * `appendRtgiAttachments` 与 `insertRestirPasses`；节点体侧折一次（`main_gi.cppm`）。
  * 本函数**不**自己读配置：装饰器不读配置是 `:decorate_rtgi` 头注释里那条纪律（第二个读配置的
  * 地方 = 两条路径可以各自认为该自己上）。
@@ -826,8 +826,7 @@ export constexpr auto rtgiFixedVarianceName(bool splitTail) -> std::string_view 
 /**
  * spec 那一路的方差附件 `rtgi_fixed_variance_spec` 的**存在判据**（P2b，2026-11-18）。
  *
- * 🔴 与上一条**同一个入参、同一个折好的合取**（`restir && nrdShape && !nrdExternal &&
- *   nrd_split_tail`），刻意**不新开一枚配置位**：两张方差图的"在不在"是同一个决定的两半
+ * 🔴 与上一条**同一个入参、同一个折好的合取**（`restir && nrdShape && nrd_split_tail`），刻意**不新开一枚配置位**：两张方差图的"在不在"是同一个决定的两半
  *   —— 少一张的现场是那条 à-trous 输入链断掉（本仓的白墙），多一张的现场是门关档逐位锚红。
  *   判点分家 = 允许两者单独漂，那正是这两种现场共同的前提。
  * 空串时同样三件事不发生：不申报附件、resolve 不挂那条输出边、节点体把 `g_out4` **别名**到
@@ -1742,8 +1741,7 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *           `g_diffuse` 输入名（`rtgi_nrd_diffuse` ↔ `rtgi_diffuse`）。
  *        节点体吃**同一个 bool** 选同一枚堆槽（`RtgiAtrous` / `RtgiUpsample` 的构造参数）。
  * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（**P2a：自研尾的分通道档**，2026-11-18）。
- *        只在 `restir && nrdShape && !nrdExternal` 时被读（真 NRD 尾自己做分解与重建，与本档
- *        互斥；两枚同时 true = 装配前置拒启动）。它为真时决定两件事，两件同进同退：
+ *        只在 `restir && nrdShape` 时被读。它为真时决定两件事，两件同进同退：
  *        ① 附件 `rtgi_fixed_variance` 申报与否（判点 = `rtgiFixedVarianceName`，唯一实现点）；
  *        ② `restir_resolve` 的**第三条**输出边（同一次 dispatch 写，不另开 pass）。
  *        ⚠ 本刀（P2a 第 1 步）**没有任何 pass 读它**：`g_out`/`g_out2` 的通道语义仍是旧的，
@@ -1755,8 +1753,7 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *        被读（能力组读的是 `_spec` 那一路的输出，那条链只在分通道档存在）。
  */
 export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal = false, bool nrdSplitTail = false,
-	bool wetSpecFilter = false);
+	bool nrdShape, bool nrdSplitTail = false, bool wetSpecFilter = false);
 
 /**
  * ReSTIR DI Stage 4c-2 的图装饰：在 deferred `light` pass **之前**插四条 full-res compute pass

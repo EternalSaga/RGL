@@ -483,10 +483,6 @@ return {
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
         -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
         nrd_shape = false,
-        -- 真 NRD（descriptor-set vendor，RGL_NRD=ON 构建才可用）：去噪尾换成
-        -- adapter → NRD REBLUR_DIFFUSE → external_unpack。默认 false = 自研尾。
-        -- 蕴含 rtgi.restir 与 rtgi.nrd_shape（不满足 = 拒启动并点名）。
-        nrd_external = false,
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写

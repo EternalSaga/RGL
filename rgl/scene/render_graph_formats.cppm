@@ -44,10 +44,6 @@ const std::array<std::pair<std::string_view, vk::Format>, 17>& rgFormatTable() {
 		// Phase 11 批 11.4：SSAO 遮蔽量（ao pass 写、tonemap 采；单通道 8bit 足够——
 		// 强度曲线已在 shader 端 pow(·,2) 压过，8bit 量化误差 <0.4%）
 		std::pair{"r8_unorm", vk::Format::eR8Unorm},
-		// NRD REBLUR 的 `IN_NORMAL_ROUGHNESS` 位型（R10G10B10A2/OCT）；由
-		// `rtgi_nrd_adapter` 写、真 NRD 采样。Vulkan 的 A2B10G10R10 与 D3D 的
-		// R10G10B10A2 是同一个内存位型（R 在低 10 位、A 在高 2 位）。
-		std::pair{"r10g10b10a2_unorm", vk::Format::eA2B10G10R10UnormPack32},
 	};
 	return table;
 }

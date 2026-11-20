@@ -344,7 +344,7 @@ add_executable(imgqa
     # `rtgi-dolly` 纯度量层（`rtgi_dolly_metric.cpp`）的自检段：阶梯位姿「只平移不转」/ 位移由
     # 下标乘出来（往返两腿逐位相同，用 == 钉）/ 锚点时序表单调与非法抛 / 描述统计的 NaN 剔除与
     # 常数·单帧跳变·线性趋势三组闭式 / 滞后比的分母不足出声 / 历史在场性三态两端 / 像移换算闭式
-    # / 第 15 枚配置门（rtgi.nrd_external）/ 挂号，全部闭式不启引擎。入口 `checkRtgiDollyAll`
+    # / 挂号，全部闭式不启引擎。入口 `checkRtgiDollyAll`
     # 挂在 `checkRtgiMotionAll` 体内（`cmdSelftest` 已正好 120 代码行上限，先例 = `checkGiAbAll`）。
     selftest_rtgi_dolly.cpp
     # `region_metric.{h,cpp}` 按区域量具的自检段（五条自证：已知模糊的阳性锚点 / 两档噪声下 DCR
@@ -897,9 +897,8 @@ add_executable(imgqa
     # 改——这一批正是「激励多一档、只有 G1/G3 跟着分岔」，两种改动的 diff 挤在一个文件里会互相淹掉。
     # 同一条缝的先例 = `rtgi_dolly.cpp` / `rtgi_dolly_report.cpp` / `rtgi_dolly_guards.cpp`。
     # 跨 TU 类型与口径常量唯一出处 = `rtgi_motion.h`（词汇）/ `rtgi_motion_metric.h`（度量）。
-    # `rtgi_gates.{h,cpp}` = **两台 RTGI 仪器共用**的起跑前构建门确认（`nrdBuildNotice`，从
-    # `rtgi_dolly.cpp` 逐字搬入，搬移无损性 = 函数体 23 行逐行相同）+ 「这一跑该出现哪几行引擎
-    # 日志」的指纹表（`rtgiRequiredLogNeedles`，G2 的判据原料，被 selftest 闭式直测）。
+    # `rtgi_gates.{h,cpp}` = **两台 RTGI 仪器共用**的「这一跑该出现哪几行引擎日志」的指纹表
+    # （`rtgiRequiredLogNeedles`，G2 的判据原料，被 selftest 闭式直测）。
     # 拆出来的判据 = 输入/输出与生命周期阶段：它读的是构建产物与引擎日志，不认识任何一台仪器的
     # 采集时序；抄两份 = 一台改了文案另一台静默不跟。
     rtgi_gates.cpp
@@ -925,7 +924,7 @@ add_executable(imgqa
     # 阈值）。缝按**职责**切四刀（每一刀的判据都不是行数）：
     #   · rtgi_dolly_metric.cpp  = **纯度量层**（阶梯位姿 / 锚点时序表 / 描述统计 / 滞后比 /
     #     历史在场性判据），不读文件、不启引擎，被 `selftest_rtgi_dolly.cpp` 闭式直测；
-    #   · rtgi_dolly.cpp         = **采集编排**（交付副本 rtgi 双门 + 可选 NRD 三门 → 三条腿逐行
+    #   · rtgi_dolly.cpp         = **采集编排**（交付副本 rtgi 双门 → 三条腿逐行
     #     「写位姿取回显 → 等绝对帧锚 → /shotburst{n:1}」→ 读图 → 扫日志）+ 命令入口；
     #   · rtgi_dolly_report.cpp  = **算数 + 出表 + summary**（不判任何东西）；
     #   · rtgi_dolly_guards.cpp  = **七道仪器守卫**（本命令唯一能决定退出码的地方）。

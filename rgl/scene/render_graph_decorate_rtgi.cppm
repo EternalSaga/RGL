@@ -226,23 +226,6 @@ constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
  *                   插入下标也不漂：`nrdTail` 为假时三处 insert 与那三条 commit 都不发生，
  *                   `atrousIdx` 的推进与改之前逐字相同。
  */
-/** 真 NRD 尾：pack → adapter → external → external_unpack；返回下一个插入下标。 */
-size_t appendRtgiNrdExternalPasses(RgGraphDesc& desc, size_t idx, const std::string& depthName) {
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		// 🔴 外部尾**恒**不带分通道档那两条边（读 specularDemod / 写 `_spec` radiance）：两条臂
-		//   互斥（判点 = `decorateRtgiTracePass` 里那条合取 + `main_graph.cppm` 的拒启动），
-		//   而真 NRD 尾自己完成"分通道 + 重建"。这里传常量 `false` 而不是把 splitTail 透传进来：
-		//   透传 = 让"两枚互斥的门"在这条支线上还有可能同时为真，而那条形态没有定义。
-		rtgiNrdPackPassDesc(depthName, /*splitTail=*/false, /*wetSpecFilter=*/false));
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdAdapterPassDesc(depthName));
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdExternalPassDesc());
-	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdExternalUnpackPassDesc());
-	return idx;
-}
-
 /** 自研尾：pack → temporal → à-trous×3 →（分通道档再走一遍 specular 那一路）→ unpack；返回下一个插入下标。 */
 size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string& depthName,
 	std::string_view m1Name, std::string_view m2Name, std::string_view lenName,
@@ -297,8 +280,7 @@ size_t appendRtgiAtrousOnly(RgGraphDesc& desc, size_t idx, const std::string& de
 
 /** 按臂插入去噪段 + upsample + 消费者边 + 帧末 commit；三条形态互斥见函数体。 */
 void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::string& depthName,
-	bool restir, bool spatial, bool nrdShape, bool nrdExternal, bool splitTail,
-	bool wetSpecFilter) {
+	bool restir, bool spatial, bool nrdShape, bool splitTail, bool wetSpecFilter) {
 	// 🔴 `nrdTail` 是本函数内**唯一**一处把两枚门折成一个量的地方（与 `appendRtgiAttachments`
 	// 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
 	// ⚠ P1 起这个合取的**消费者**从两个变三个（`insertRestirPasses` 的 hitdist 输出边），第三个折点在
@@ -316,14 +298,12 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 	// pack(SRO)，反过来插 = 读前置编译期拒），写四张半分辨率图；temporal 读那四张 + 跨帧历史，
 	// 写 `rtgi_nrd_accum` 给三轮 à-trous 的 `g_m1` 读。两条的先后**不能换**：temporal 的输入
 	// 由 pack 本帧刚写，换序 = 读前置当场拒（响亮，不是静默）。
-	// 三条形态互斥：真 NRD 尾 / 自研 NRD 形状尾 / 原 à-trous 尾。分支收在这里，下面只有
+	// 两条形态互斥：自研 NRD 形状尾 / 原 à-trous 尾。分支收在这里，下面只有
 	// 共用的 upsample + 消费者 + 帧末 commit。
 	size_t atrousIdx = denoiseIdx;
 	if (nrdTail)
-		atrousIdx = nrdExternal
-			? appendRtgiNrdExternalPasses(desc, denoiseIdx, depthName)
-			: appendRtgiNrdSelfPasses(desc, denoiseIdx, depthName, m1Name, m2Name, lenName,
-				splitTail, wetSpecFilter);
+		atrousIdx = appendRtgiNrdSelfPasses(desc, denoiseIdx, depthName, m1Name, m2Name, lenName,
+			splitTail, wetSpecFilter);
 	else
 		atrousIdx = appendRtgiAtrousOnly(desc, denoiseIdx, depthName, m1Name, m2Name, lenName);
 
@@ -420,7 +400,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 		// 两条由 `appendRtgiNrdCommits` 内部的一张 `RgHistoryCommit` 三元组表发出——第三刀涨到
 		// 两条之后，"commit 把 accum2 提交进 hist" 这种错位在类型上表达不出来（先例 =
 		// `kRestirCommits`），本处因此只留一个调用而不写两段字面量。
-		if (nrdTail && !nrdExternal)
+		if (nrdTail)
 			appendRtgiNrdCommits(desc, splitTail);
 		return;
 	}
@@ -821,8 +801,8 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
  * @param momentsName 分通道档（P2a）时 diffuse 那一路的方差附件名；空 = 不挂那条输出边。
  *        🔴 取值与别名判点**逐字同上一条**（唯一来源 = `rtgiFixedVarianceName(splitTailArm)`，
  *        节点体给 push 位 `splitTail` 与描述符走同一个返回值）。形状与 P1 那枚完全同型，
- *        因此**不**合并成一个参数：两枚的合取不同（那个只看尾，这个还要看 `!nrdExternal` 与
- *        新门），合并 = 把两条独立判据伪装成一条。
+ *        因此**不**合并成一个参数：两枚的合取不同（那个只看尾，这个还要看新门），
+ *        合并 = 把两条独立判据伪装成一条。
  * @param momentsSpecName P2b（2026-11-18）：spec 那一路的方差附件名；空 = 不挂那条输出边。
  *        🔴 与上一条**同一个折好的合取**决定在不在（`rtgiFixedVarianceSpecName(splitTailArm)`），
  *        但名字是另一个常量 —— 两路各一张图的理由在 `kRtgiFixedVarianceSpecName` 声明处
@@ -959,11 +939,11 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  *               **不**逐位相同（那条锚随 pack 换成四张输出而失效，判据改走统计读数
  *               → `shaders/rtgi_nrd_temporal.comp.slang` 文件头「确定性」那节）。
  * @param nrdSplitTail 门 `rtgi.nrd_split_tail`（P2a 自研尾分通道档，契约全文 → 主接口声明处）。
- *               只在 `restir` 分支被读，且与 `nrdShape`/`nrdExternal` 折成 `splitTailArm`
+ *               只在 `restir` 分支被读，且与 `nrdShape` 折成 `splitTailArm`
  *               一次（折点与本文件那条 🔴）；对照臂那条调用**根本不传**（默认 false）。
  */
 bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdExternal, bool nrdSplitTail, bool wetSpecFilter) {
+	bool nrdShape, bool nrdSplitTail, bool wetSpecFilter) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
 	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
 	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
@@ -988,17 +968,13 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 🔴 P2a 的分通道档合取在这里折**一次**（四个裸 bool 只在这里同时在手上），同真同退的两件
 	//   事 = 附件申报（下面那行的末实参）与 resolve 的第三条输出边（`insertRestirPasses`）。
 	//   判据本体 = `rtgiFixedVarianceName`（本文件与节点体共用它的返回值）。
-	//   为什么本档要多一条 `!nrdExternal`（尾那枚合取不需要）：真 NRD 尾自己完成"分通道 + 重建"，
-	//   它与本档**共用** `rtgi_fixed2` 的语义（那边装 specular + normHitDist），两条同时开 =
-	//   同一张图两种写法。装配前置另有同名互斥判据（`main_gi.cppm` 拒启动），这里不靠它：
-	//   漏判的现场是图上有两张无人能正确读的附件，而不是崩溃。
-	const bool splitTailArm = restir && nrdShape && !nrdExternal && nrdSplitTail;
+	const bool splitTailArm = restir && nrdShape && nrdSplitTail;
 	// 🔴 P4a 能力组的合取在这里折**第二次**（同一个位置上），且**再与一次** splitTailArm：
 	//   `wet_spec_filter` 是一枚调参块里的门，单独看它"能开"，但那条 pass 要读 `_spec` 那一路的
 	//   图、而那条链只在分通道档存在。与上面那条同处折 = 两个"这条能力组在不在"的读数写不出来。
 	//   装配层（`main_gi.cppm` 注册节点体 / 填 push）吃的是**同一个**折法（那边也有这两枚 bool）。
 	const bool wetSpecFilterArm = splitTailArm && wetSpecFilter;
-	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, nrdExternal, splitTailArm,
+	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, splitTailArm,
 		wetSpecFilterArm);
 
 	// ── 实验臂：两条 pass 接完就走，生产段的对照臂那三条一条都不插 ──
@@ -1014,8 +990,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		appendRtgiDenoiseTail(desc,
 			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
 				rtgiFixedVarianceName(splitTailArm), rtgiFixedVarianceSpecName(splitTailArm)),
-			depthName, /*restir=*/true, spatial, nrdShape, nrdExternal, splitTailArm,
-			wetSpecFilterArm);
+			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm, wetSpecFilterArm);
 		return true;
 	}
 
@@ -1027,7 +1002,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 不在对照臂图里（与出厂逐位同），而不是在一条没有 pack 读者的链上插两条 pass。
 	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, lightIdx, depthName, skyNee),
 		depthName, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false,
-		/*nrdExternal=*/false, /*splitTail=*/false, /*wetSpecFilter=*/false);
+		/*splitTail=*/false, /*wetSpecFilter=*/false);
 	return true;
 }
 

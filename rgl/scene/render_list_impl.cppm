@@ -910,7 +910,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillFsrCameraInput(fresh, viewProj);  // 批 14.5：FSR 相机输入
 	// 批 12.6 TAA 载荷（三矩阵/参数，细节见 fillTaaData）
 	fillTaaData(fresh, viewProj, env, taa);
-	fillNrdCamera(fresh, viewProj, taa);  // 真 NRD 的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
+	fillNrdCamera(fresh, viewProj, taa);  // 去噪尾的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
 	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
 		shadowFormPlan(shadowConfig()).drawAtlas,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变

@@ -2,7 +2,7 @@
 
 > 状态：**现行**（2026-11-15）。本文是给**实现 worker** 的唯一算法输入。
 > 🔴 **来源纪律**：本文全部算法来自公开论文/讲义（SVGF、A-SVGF、ReLAX、ReBLUR、Salvi 方差裁剪、
-> TRMV），用我们自己的记号重述。**实现 worker 不许打开 `third_party/nrd`、NRD-Sample、任何
+> TRMV），用我们自己的记号重述。**实现 worker 不许打开 third_party/nrd、NRD-Sample、任何
 > fork/port/mirror、deepwiki 的 NRD 页、或 paraphrase NRD 代码的博客**。本文不贴任何 NRD 代码。
 > 论文出处见文末。读数台账在 `docs/nrd_shape_plan.md`，路线在 `docs/denoiser_completion_plan.md`。
 

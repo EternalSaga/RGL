@@ -324,28 +324,30 @@ TEST_CASE("数量锚点：生成物里恰好 39 个 struct（漏登记一枚 sha
 	//   pad0 ——照抄别枚的构造体填本枚，全分辨率尺寸会被当 pad 丢掉、越界守卫拿到 0
 	//   （`tid.x >= 0u` 恒假 ⟹ 整张图静默不写），或把尺寸数当布尔用（恒真）。下面那三条按名字
 	//   offsetof 的用例就是这三把锁。
-	// 第 36 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
+	// ⚠ 序号注：原第 34/35 枚是 vendor 真 NRD 尾的 adapter / external_unpack 两枚 push，
+	//   该路径 2026-11-20 已删除（`just reflect` 后生成物少两枚），下面序号相应前移两格。
+	// 第 34 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
 	// 四格全 uint；第 37 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush
 	// （fullW/fullH/frameIndex/maxHistoryLength/historyValid —— @12 与 initial 的 maxLights
 	// 同格不同义，@16 是换代判据的布尔；⚠ 原本末尾还有三格，都已随各自的机制删除：
 	// 沸腾过滤两格（2026-11-13）与 Stage 4c-3a 追加的 `enablePermutationSampling`
 	// （2026-11-14：字段从来没有消费者 ⟹ 反向锚点在 `tests/test_restir_gi.cppm`，
-	// shader / 节点体 / 生成物三处都不许再出现这个名字）。32B → 24B → **20B**）；第 38 枚 =
+	// shader / 节点体 / 生成物三处都不许再出现这个名字）。32B → 24B → **20B**）；第 36 枚 =
 	// rtgi_di_spatial.comp.slang 的
 	// RtgiDiSpatialPush（fullW/fullH/frameIndex/neighborCount + **float neighborRadius** 在 @16
 	// + **biasCorrectionMode** 在 @20 —— 与 temporal 的 @12/@16 同格不同义，串一位 = 半径恒 0 /
 	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
-	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 39 枚 =
+	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 37 枚 =
 	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH 两格；8B）。⚠ 2026-11-13
 	// 删掉 `enableVisibilityShortcut` 一格后 12B → 8B（生成物的 static_assert 跟着
 	// `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 40);
+	CHECK(countOccurrences(text, "export struct ") == 38);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 40);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 38);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

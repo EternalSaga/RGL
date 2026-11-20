@@ -289,12 +289,12 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 材质，写 spatial）；`rtgi_di_final` = 从 spatial reservoir 重建直出 + 一根 final visibility。
 // 登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期 throw）；只在门开时在图里，门关时
 // 这四个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 30> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 27> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
 	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee", "ddgi_trace", "ddgi_blend_irradiance",
 	"ddgi_blend_distance", "restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
-	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack", "rtgi_nrd_adapter",
-	"rtgi_nrd_external", "rtgi_nrd_external_unpack", "rtgi_di_initial", "rtgi_di_temporal",
+	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack",
+	"rtgi_di_initial", "rtgi_di_temporal",
 	"rtgi_di_spatial", "rtgi_di_final",
 	// ── P2a 第 2 步（门 `rtgi.nrd_split_tail`）specular 那一路的四条 ──
 	// 🔴 **登记的是 state 名，不是新的 shader**：这四条各与上面同名的那条共用一份 SPV

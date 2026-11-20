@@ -242,11 +242,11 @@ public:
 	 *        手法逐字同 `RtgiAtrous` 的 `g_len` 门关档；此时 `outHitDist=0` 保证一次都不写
 	 *        （三处写点全在 `if (push.outHitDist != 0u)` 内）。
 	 * @param denoiseLive `rtgi.denoise` 五枚调参的**活值**载体（P1.5 起本类要用第五枚
-	 *        `hitdistMeterScale`：外部 NRD 臂把归一化 hitDist 写进 `rtgi_fixed2.a`，那一格必须与
-	 *        `rtgi_nrd_pack` 用**同一个数**——两条路各拷一份档 = 自研尾与外部臂对「多远算远」给出
-	 *        两个答案，P2 对撞当场失去可比性）。🔴 nullptr = 装配接线错，判点在门关早退**之前**
+	 *        `hitdistMeterScale`：归一化 hitDist 的那一格必须与 `rtgi_nrd_pack` 用**同一个数**——
+	 *        两条路各拷一份档 = 对「多远算远」给出两个答案，P2 对撞当场失去可比性）。
+	 *        🔴 nullptr = 装配接线错，判点在门关早退**之前**
 	 *        （理由逐字同 `RtgiNrdPack` / `RtgiNrdTemporal` 那两条，后者还记着一次实测 SIGSEGV）。
-	 * @param splitTail 门合取 `restir && nrd_shape && !nrd_external && nrd_split_tail`
+	 * @param splitTail 门合取 `restir && nrd_shape && nrd_split_tail`
 	 *        （P2a：自研尾的分通道档，由 `assembleRtgiTrace` 折好后传进来）。它决定两件事，必须一起决定：
 	 *        领不领**两张**方差图的 storage 槽（`rtgi_fixed_variance` = diffuse 路 /
 	 *        `rtgi_fixed_variance_spec` = spec 路，P2b）、以及 push 位 `splitTail`。

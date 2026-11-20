@@ -68,8 +68,8 @@
 //    几乎是"打在表面上"（该给历史大权重），在远处光滑面上是"打在隔壁那个物体上"（该给小权重）。
 //    `t/(t+viewZ)` 把这两件事混成一件（它对 f 的依赖只剩一个尺度比），而 `min(t/tMax,1)` 在
 //    出厂 tMax=1000 m 下几乎恒 0（**整个信号被压扁**，比现在那个假 0.5 更坏）。
-//  · 🔴 与 `rtgi_nrd_adapter`（外部尾）用**同一个** `nrdNormHitDist` 才有 P2 对撞的意义：两条尾
-//    各用一把尺，"自研尾 vs 真 NRD"的差里就掺进了归一化之差，那正是本刀要避免的第二真相源。
+//  · 🔴 归一化 hitDist 只有一个公式（`nrdNormHitDist`，单一来源在本尾共用的 shape 层）；
+//    历史上与外部尾对撞时也靠"两条尾用同一个函数"堵住第二真相源。
 // 值域与端点：`h = 0` ⟺ 命中就在接收面上；`h = 1` ⟺ 命中超过 f 米（已被 saturate 夹住）。
 // **线性视深**吃的是 `sceneViewDepth(P)`（= dot(P−eye, 视线前向)），🔴 **不是**上面给 guides0.x 的
 // 那个欧氏 `viewZ = length(P − eye)`：两者差一个 cosθ，斜面上能差 2 倍以上，而 f 里的 0.1 是**按
@@ -128,9 +128,8 @@
 //       门关档**别名**到 binding 5 的存储槽并一次都不写。唯一读者 = `rtgi_nrd_temporal_spec`。
 //  12 = `RWTexture2D<float4>` 输出**线性视深**（P3，半分辨率 RGBA16F，STORAGE）= 自研尾分通道档里
 //       附件 `rtgi_nrd_viewz` 的唯一写者（读者 = `rtgi_nrd_temporal` 的两条实例，两路共享同一张）。
-//       ⚠ 外部臂那张同名附件的写者是 `rtgi_nrd_adapter`（NRD 的 `IN_VIEWZ`），**两档互斥**
-//       （`nrd_external` 与 `nrd_split_tail` 同时开 = 拒启动），所以这张图恒只有一个写者。
-//       门关/外部档**别名**到 binding 5 的存储槽并一次都不写。
+//       ⚠ 历史注：已删除的 vendor 外部臂曾有一张同名附件（写者 = adapter），两档当年互斥，
+//       所以这张图恒只有一个写者。门关档**别名**到 binding 5 的存储槽并一次都不写。
 //  13 = `rtgi_nrd_hist`（半分辨率 RGBA16F，SAMPLED）= **上一帧**的慢历史，P3 只读它的 `.a`
 //       （= 上一帧那一格的线性视深）当 confidence 的 `prevZ`。
 //       🔴 这是本 pass **唯一**一处跨帧读（P3 起）。门关/外部档**别名**到 binding 0 那张 `rtgi_fixed`

@@ -271,12 +271,6 @@ set(RGL_TEST_SOURCES
     test_descriptor_heap_ubo.cppm    # gpu 套件能力 spike：resource heap 能否放 eUniformBuffer 并被 ConstantBuffer<T> 读（+ binding→槽机制证伪）；dheap 4/5 = StructuredBuffer 元素 stride 8/44 设备端往返（R3 撤销条件第 2 条）
     test_render_target_cache.cppm    # gpu 套件 RT 缓存多描述符：跨重建槽复用（EVSSM 矩图迁入的结构性收益）+ 逐项独立领号 + 预发号不重复领 + 规格漂移报错不动已有附件
 )
-# NRD 测试与引擎模块同款：归属登记常驻（闸门要求磁盘上每个 test_*.cppm 都被认领），
-# 只在 RGL_NRD=ON 时真正编译。
-set(RGL_NRD_TEST_SOURCES test_nrd_backend.cppm)
-if(RGL_NRD)
-    list(APPEND RGL_TEST_SOURCES ${RGL_NRD_TEST_SOURCES})
-endif()
 
 # ── 测试归属完整性闸门（与 rgl/CMakeLists.txt 的引擎模块闸门同款理由）────────────
 # 磁盘上每个 `test_*.cppm` 必须**恰好登记一次**。漏登记**不会有人红**：那个文件只是不再
@@ -291,7 +285,7 @@ set(RGL_TEST_NON_CASE_FILES test_support.cppm)
 set(RGL_TEST_REGISTERED_ABS "")
 # 🔴 `IN LISTS` 后面接的是**变量名**而不是值：写成 ${RGL_TEST_NON_CASE_FILES} 会去找一个
 # 名叫 `test_support.cppm` 的变量（恒空）⟹ 闸门反过来误报（本批实测踩过）。
-foreach(_t IN LISTS RGL_TEST_SOURCES RGL_TEST_NON_CASE_FILES RGL_NRD_TEST_SOURCES)
+foreach(_t IN LISTS RGL_TEST_SOURCES RGL_TEST_NON_CASE_FILES)
     list(APPEND RGL_TEST_REGISTERED_ABS "${CMAKE_CURRENT_SOURCE_DIR}/${_t}")
 endforeach()
 set(_test_unregistered "")
@@ -424,12 +418,6 @@ target_link_libraries(rgl_tests
     PUBLIC rgl_test_support rlbase rlgfx rlscene rlframe
     PRIVATE Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator SDL3::SDL3 imgui::imgui
             nlohmann_json::nlohmann_json)  # test_burst_protocol 的入参类型（rlbase 里是 PRIVATE，不传递）
-if(RGL_NRD)
-    target_link_libraries(rgl_tests PRIVATE NRD)
-    target_include_directories(rgl_tests SYSTEM PRIVATE
-        "${PROJECT_SOURCE_DIR}/third_party/nrd/Include")
-    target_compile_definitions(rgl_tests PRIVATE RGL_NRD=1)
-endif()
 # 图像编解码/tinygltf 随 rlbase 传递（静态库 PRIVATE 链接经 $<LINK_ONLY:…> 保序），
 # 这里不重复列出。
 

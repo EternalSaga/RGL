@@ -222,8 +222,9 @@ export struct SceneFrameData {
 	///   为什么要有：`clipToAabb` 在 blend 之前替换历史 ⟹ 一次裁剪 = 一次历史重置，而 1px 高对比
 	///   细线的 box5 随抖动相位双峰 ⟹ 静止机位残余 97.8% 住在这条路上（`git:调试历史` 2026-10-06）。
 	glm::vec4 taaClipControl{0.0f};
-	// ── 真 NRD（`rtgi.nrd_external`）的相机快照（**不进 scene data buffer**：NRD 的
-	//    CommonSettings 由 CPU 侧 NrdBackend 直接吃，没有 shader 消费者）──
+	// ── 去噪尾的相机快照（**不进 scene data buffer**：无 shader 消费者，纯 CPU 侧）。
+	//    现状唯一被读的字段 = `nrdHistoryValid`（自研 NRD 形状尾的 temporal 读它判相机跳切）；
+	//    矩阵与 jitter 字段是 vendor 真 NRD 尾（2026-11-20 已删除）留下的共用点，保留不改结构。
 	/// 本帧 world→view（非抖动）。
 	glm::mat4 nrdView{1.0f};
 	/// 上一帧 world→view。
@@ -240,7 +241,7 @@ export struct SceneFrameData {
 	glm::vec2 nrdJitter{0.0f};
 	/// 上一帧相机抖动。
 	glm::vec2 nrdPrevJitter{0.0f};
-	/// 真 NRD 的历史可用性（首帧 / resize / 相机跳切 = false ⟹ NRD 走 CLEAR_AND_RESTART）。
+	/// 去噪历史可用性（首帧 / resize / 相机跳切 = false ⟹ 尾走"清历史重启"）。
 	/// 与 TAA 的 `historyValid` 同源但**不看 `aa` 开关**（判据在 `taaSystem`）。
 	bool nrdHistoryValid = false;
 	// ── Phase 15 批 15.1 SSR（屏幕空间反射）帧载荷，scene data 尾区 SSR 区（迁移批 S-3 起

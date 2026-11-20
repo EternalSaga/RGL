@@ -37,7 +37,7 @@
 
 #include <opencv2/core.hpp>
 
-#include "rtgi_gates.h"  // 采集面/去噪尾的共用词汇（kRtgiAttachment + 日志指纹表 + nrdBuildNotice）
+#include "rtgi_gates.h"  // 采集面/去噪尾的共用词汇（kRtgiAttachment + 日志指纹表）
 #include "rtgi_motion_metric.h"  // 逐级结果表要吃的两族读数（亮度分布 / 尖峰突出度）
 #include "rtgi_motion_sharpness.h"  // 边宽列（10–90% 上升宽度）的窗口口径与逐帧/配对读数
 
@@ -93,11 +93,12 @@ struct RtgiMotionLogScan {
 
 /// 这一跑采**哪一面**、装**哪条尾**（两臂同一份 ⟹ 表与守卫吃的是同一把尺）。
 /// 默认值 = 加这两个旋钮之前的唯一形态（GI 链尾 + 自研尾），缺省档逐位兼容靠它。
+/// 历史注：原先这里还有第二档「vendor 真 NRD 尾」（`--nrd`），那条路径 2026-11-20 已删除，
+/// 尾档只剩一种，档位名退化为固定回显。
 struct RtgiMotionCapture {
     std::string attachment = kRtgiAttachment;  ///< CLI 原文（`delivery`/`swapchain`/空 = 交付面）
-    bool nrd = false;                          ///< 真 NRD 尾（蕴含 restir + nrd_shape）
-    /// 去噪尾的档位名（表与 -h 都按这一句回显；两档之外没有第三档）。
-    [[nodiscard]] const char* tailName() const { return nrd ? "真 NRD 尾" : "自研尾"; }
+    /// 去噪尾的档位名（表与 -h 都按这一句回显；只剩这一档）。
+    [[nodiscard]] const char* tailName() const { return "自研尾"; }
 };
 
 /**

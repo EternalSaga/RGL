@@ -50,8 +50,8 @@
 
 - configure 期有两道闸门：磁盘上每个 `.cppm` 必须恰好登记一次；登记目录必须等于所在层目录。
   所以**不能**把物理模块从五份清单里简单删掉，否则闸门当场 FATAL。
-- `RGL_NRD_MODULE_SOURCES` 是既有先例：清单常驻（闸门看得见），只有 `RGL_NRD=ON` 时才追加进
-  `RGL_FRAME_MODULE_SOURCES` 的编译面。物理照这个模式做。
+- 既有先例 `RGL_NRD_MODULE_SOURCES`（清单常驻、开关 ON 才追加编译面）已随 vendor 路径
+  2026-11-20 删除；模式本身仍成立，物理需要同款时**重建该形态**即可，不必找回旧清单。
 - `tools/checks/rules_layers.py` 从五份清单抽「源文件 → 层」；`coverage_layers` 与它共用。
   保持物理模块在原来的 base/scene/app 清单里，工具侧零改动。
 - 登记清单 ≠ 编译清单：前者是唯一真相源，后者按开关过滤。这个区别要写进 CMake 注释，

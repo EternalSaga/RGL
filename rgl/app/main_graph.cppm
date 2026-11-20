@@ -199,36 +199,19 @@ bool decorateSsrOrThrow(RgGraphDesc& desc, bool ssrEnabled) {
  *                           ⑤ `restir_spatial` 而 `restir` 假（第 3 段的蕴含）
  *                           ⑥ `nrd_shape` 而 `restir` 假（NRD 形状尾的蕴含）
  *                           ⑦ `nrd_split_tail` 而 `restir`/`nrd_shape` 假（P2a 分通道档的蕴含）
- *                           ⑧ `nrd_split_tail` 与 `nrd_external` 同时开（两条臂共用 fixed2）
- *                           ⑨ 门开而装饰器两条图判据之一未过
+ *                           ⑧ 门开而装饰器两条图判据之一未过
  *                           ⚠ 第 5 刀删掉了原来那条「`restir` 而 `sky_nee`」的互斥 —— 两门现在
  *                           可以共存（各自臂内各接各的 NEE 落点），判据见函数体那段注释。
  * @return 是否真正装饰落图（false 只可能是「没请求」）
  */
 /**
- * `rtgi.nrd_external` 的蕴含前置（从主函数抽出：主函数认知复杂度已贴 15 红线）。
- * @param runtime 配置
- * @throw std::runtime_error 外部门开而 nrd_shape 关（= 没有 pack 输入）
- */
-void requireNrdExternalRelations(const RuntimeConfig& runtime) {
-	if (runtime.rtgiNrdExternal && !runtime.rtgiNrdShape)
-		throw decorationRefused("rtgi.nrd_external = true",
-			"本门蕴含 rtgi.nrd_shape：真 NRD 尾复用 pack 的四张图与 velocity，只是把 temporal / "
-			"à-trous / unpack 换成 adapter + NRD 后端；nrd_shape 关时 pack 不在图里，adapter 没有输入",
-			"rtgi.nrd_shape = true（并 rtgi.restir = true），或 rtgi.nrd_external = false");
-}
-
-/**
- * 自研尾**分通道档**（门 `rtgi.nrd_split_tail`，P2a）的蕴含与互斥判据（装配前置，默认门关）。
+ * 自研尾**分通道档**（门 `rtgi.nrd_split_tail`，P2a）的蕴含判据（装配前置，默认门关）。
  *
- * 🔴 两条都必须排在 `!rtgiRealtime` 早退**之前**（逐字同 `requireNrdExternalRelations` 与
+ * 🔴 必须排在 `!rtgiRealtime` 早退**之前**（逐字同
  *   sky_nee 那几条的理由）：漏判的现场不是崩溃，是"配了能力而什么都没发生"的静默 return false。
  * · 蕴含 `restir && nrd_shape`：本档改的是 `restir_resolve` 的输出与**去噪尾**的矩落点，
  *   两条都不在对照臂 / 门关尾里；开在对照臂上 = 多一张无人读的附件，且第 2 步之后会是
  *   两路 demod 写进 `rtgi_fixed`/`rtgi_fixed2` 而下游按旧口径读（那是"画面暗一个 albedo 倍"）。
- * · 与 `nrd_external` **互斥**：两条臂**共用** `rtgi_fixed2` 的语义（外部臂装 specular +
- *   normHitDist，本档装 specular 且把矩搬走），同时开 = 同一张图两种写法，而 `.a` 的读者
- *   （adapter）与矩的读者（temporal）会各拿到错的那一份。判"谁赢"没有正确答案，只能拒。
  */
 void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 	if (!runtime.rtgiNrdSplitTail)
@@ -238,20 +221,14 @@ void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 			"本门蕴含 rtgi.restir 与 rtgi.nrd_shape：它改的是 restir_resolve 的第四条输出与去噪尾"
 			"的矩落点（rtgi_fixed_variance），这两处只在 ReSTIR 臂的 NRD 形状尾里存在",
 			"rtgi.restir = true 且 rtgi.nrd_shape = true（这才是本门要跑的尾），或 rtgi.nrd_split_tail = false");
-	if (runtime.rtgiNrdExternal)
-		throw decorationRefused("rtgi.nrd_split_tail = true 且 rtgi.nrd_external = true",
-			"两条臂互斥：真 NRD 尾自己完成分解与重建，与本档共用 rtgi_fixed2 的语义"
-			"（那边 = specular + 归一化 hitDist，这边 = specular 且矩已搬到 rtgi_fixed_variance）。"
-			"同时开 = 同一张附件两种写法，adapter 与 temporal 各拿到错的那一份",
-			"关掉其中一枚：跑真 NRD 就 rtgi.nrd_external = true，跑自研分通道就 rtgi.nrd_split_tail = true");
 }
 
 /**
  * P4a 能力组（`rtgi.denoise.wet_spec_filter`）的**蕴含**判据。
  *
  * 它读的是 spec 那一路三轮 à-trous 的输出、写 `rtgi_diffuse_spec_wet`，而那条链只在
- * `nrd_split_tail` 档存在。`nrd_split_tail` 自己的 helper 已经保证了 `restir && nrd_shape &&
- * !nrd_external`，所以本处只再判一次它——判点写在最靠前的位置，与其余蕴含判据同一条纪律
+ * `nrd_split_tail` 档存在。`nrd_split_tail` 自己的 helper 已经保证了 `restir && nrd_shape`，
+ * 所以本处只再判一次它——判点写在最靠前的位置，与其余蕴含判据同一条纪律
  * （否则「配了能力而什么都没发生」会走成静默的 return false）。
  */
 void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {
@@ -276,7 +253,7 @@ void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {
 			"rtgi.nrd_split_tail = true（这才是本门要跑的尾），或 rtgi.denoise.wet_spec_filter = false");
 }
 
-/** RTGI 图装饰包装（判据全文见上一段；`nrd_external` 前置抽到上一个 helper）。 */
+/** RTGI 图装饰包装（判据全文见上一段）。 */
 bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	const bool rtgiRealtime = runtime.rtgiRealtime;
 	// 🔴 蕴含判据必须排在 `!rtgiRealtime` 早退**之前**：否则「sky_nee=true 而 realtime=false」会
@@ -349,7 +326,6 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	// pack 读的 `rtgi_fixed` 在两条臂里都有写者，所以 restir 关时接上去**也编得过、也不崩**——
 	// 只是那条恒等锚判的不再是本线要判的东西（对照臂的 à-trous 输入另有其门）。正因为漏判的现场
 	// 是"静默多跑两条 pass"而不是报错，判点只能放在这里，不能指望图侧或 compile。
-	requireNrdExternalRelations(runtime);
 	requireNrdSplitTailRelations(runtime);
 	requireWetSpecFilterRelations(runtime);
 	if (runtime.rtgiNrdShape && !runtime.rtgiRestir)
@@ -362,7 +338,7 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	if (!rtgiRealtime)
 		return false;
 	if (decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,
-			runtime.rtgiRestirSpatial, runtime.rtgiNrdShape, runtime.rtgiNrdExternal,
+			runtime.rtgiRestirSpatial, runtime.rtgiNrdShape,
 			runtime.rtgiNrdSplitTail, runtime.rtgiDenoiseWetSpecFilter))
 		return true;
 	throw decorationRefused("rtgi.realtime = true", "decorateRtgiTracePass 两条判据之一未过：① 图里没有 kind=drawLight 且 "
