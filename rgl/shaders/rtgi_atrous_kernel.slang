@@ -229,5 +229,76 @@ float rtgiAtrousEdgeWeight(float depthC, float depthQ, float3 normalC, float3 no
     return w;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// **F10（2026-11-20，用户动态目检通过）**：交付态 à-trous 深度项接 upsample 的
+// **世界距离相对差**口径。
+//
+// 上面那条 `exp(-Δd² / 2σ_d²)` 吃的是 `g_depth` 的 **raw 非线性深度绝对差**，同一个 σ_d
+// 近处严远处松：10 cm 台阶降到 w=0.5 只在 ~20.8 m 内成立、1 m 台阶要到 ~65 m，更远处的
+// 几何边"漏光"（闭式读数 → `docs/nrd_shape_math_review.md` §2 F10 与
+// `review/nrd_math/e4_spatial_kernel.py` E7c）。同一条链的 upsample 早已用与投影压缩无关的
+// 口径：`viewDistanceProxy(d) = 1/max(1−d,1e-4)`、`rel = |proxy(dQ) − proxy(dC)| / proxy(dC)`、
+// `exp(-rel² / 2σ_rel²)`，σ_rel = 0.02 —— 由 `1 − d ≈ near/视距`（near 同帧常量）⟹ 相对差
+// 就是**世界距离的相对差**，且不需要把相机 near/far push 进 shader。
+// 本刀只把 à-trous 这一侧接到那条现役口径上；upsample 一个字不动、不新开 σ、不加阈值。
+// ═══════════════════════════════════════════════════════════════════════════
+
+// 世界距离相对差的 σ（= 2% 世界距离），取值 = upsample 的 `kSigmaRelDepth` **同一个数**。
+// 🔴 名字必须带 `Atrous` 后缀：upsample 有一枚同名 `static const float kSigmaRelDepth = 0.02`
+//   而**它 import 本层** ⟹ 这里再建一枚同名的是 slang 的 ambiguous reference（编不过，响亮）。
+//   同一条坑的先例与措辞 = 那边那枚 `kSigmaNormal` / `kSigmaNormalUpsample`。
+// ⚠ 已知债（债-207）：`1/max(1−d,1e-4)` 这个代理与 σ_rel=0.02 此刻各有**两份声明**
+//   （本层 / upsample）= 第二份真相。本层是叶子模块（文件头「生命周期」：不 import 任何其它
+//   shader 模块），拿不到那边那份；正确收口 = 把 `viewDistanceProxy` + σ_rel 一起**搬进本层**、
+//   让 upsample 反过来吃本层（它已经 import 本层取 `rtgiNormalEdgeSigma`，方向现成）。
+//   本刀不做：那会动 upsample 的 OFF/legacy 逐位产物，需单独一次锚裁决。
+static const float kSigmaRelDepthAtrous = 0.02;
+
+/// 一项邻居的**深度**边缘停止权重（世界距离相对差口径；F10 落地）。
+///
+/// 与 `rtgi_upsample.comp.slang` 的 `viewDistanceProxy` + `exp(-rel² / 2σ_rel²)` **同一个式子**：
+/// 除法与 `exp` 的写法照那边，**不手写近似**、不"顺手优化"（本层救浮点折叠救不回来的两次实测
+/// → 上面那段「编译期两态」①b）。
+/// @param dC 中心格 raw 窗口深度（与 4/5 参版同一份输入；本函数不做任何域换算）
+/// @param dQ 邻居格 raw 窗口深度
+/// @return ∈ (0,1]；中心格自己（dQ == dC ⟹ rel = 0）时 `exp(0)` 逐位 = 1
+float rtgiDepthWeightRel(float dC, float dQ)
+{
+    const float pC = 1.0 / max(1.0 - dC, 1e-4);
+    const float pQ = 1.0 / max(1.0 - dQ, 1e-4);
+    const float rel = abs(pQ - pC) / max(pC, 1e-6);
+    return exp(-(rel * rel) / (2.0 * kSigmaRelDepthAtrous * kSigmaRelDepthAtrous));
+}
+
+/// 5 参交付态版的**同一条**边缘停止，只有**深度项**按 `relDepth` 选口径（F10 落地重载）。
+///
+/// 法向那一项（`nd` 的算法、`rtgiNormalEdgeSigma`、以及两个 `exp` 的**相乘顺序**）自 5 参版
+/// **逐字复制**，一个字符没改 ⟹ 本刀在产物面上的唯一差别 = 深度项那一次乘法的来源。
+/// @param relDepth `true` = 吃 `rtgiDepthWeightRel`（世界距离相对差）；`false` = 逐字同 5 参版
+///                 那条 `exp(-Δd² / 2σ_d²)`。**唯一调用点传字面 `true`**
+///                 （`rtgi_atrous.comp.slang` 的交付态分支）；`false` 那一支在本仓不可达，留着
+///                 只为让这条重载的语义闭合（"不选相对口径 = 原式"），**不是**第二档可调参数。
+///                 OFF / legacy 两档根本不走本重载（它们调 4 参版，产物逐字节不变）。
+float rtgiAtrousEdgeWeight(float depthC, float depthQ, float3 normalC, float3 normalQ,
+                           float roughness, bool relDepth)
+{
+    float w = 1.0;
+    if (relDepth)
+    {
+        w = rtgiDepthWeightRel(depthC, depthQ);
+    }
+    else
+    {
+        // 与 5 参版的深度行**逐字相同**（同一份表达式文本，不是第三份"另一种写法"）
+        const float dd = depthQ - depthC;
+        w = exp(-(dd * dd) / (2.0 * kSigmaDepth * kSigmaDepth));
+    }
+    // ↓↓ 以下三行 = 5 参交付态版逐字复制（法向项；本刀不动它，也不动调用方的亮度项）
+    const float nd = 1.0 - max(dot(normalQ, normalC), 0.0);
+    const float sigmaN = rtgiNormalEdgeSigma(kSigmaNormal, roughness);
+    w *= exp(-(nd * nd) / (2.0 * sigmaN * sigmaN));
+    return w;
+}
+
 #endif  // RGL_NORMAL_ROUGH_OFF
 

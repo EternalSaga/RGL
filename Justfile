@@ -375,7 +375,7 @@ pre-push:
 #    由下面那条 `Device rtgi gate: … -> enabled=true` 的 grep 守着，不靠 --set 表决心。
 # ② 逐位锚改走 `--start-frame 64`（精确帧号）。实时链带时域历史，样本随绝对帧号变，而 `--frames`
 #    的口径是「轮询到 frame ≥ N 的下一次收单」= 墙钟决定帧号 ⟹ 出厂图**连跑 6 次出 4 种哈希**。
-#    钉住帧号后逐位可复现（当代锚 `d540764a96b384c2…`，2026-11-19 ReSTIR 尾 + 湿面后置滤波转出厂默认；
+#    钉住帧号后逐位可复现（当代锚 `d4e53613d4622252…`，2026-11-20 F10 相对深度门；上一代 `4ec90dc1…`；
 #    上一代 `a7f66306a94ffb6e…` 是 legacy 尾 + 实时链噪声修复那一版，两次独立进程逐位相同；
 #    4 ray 中间档另有读数。转正那一代 `40fc6a8d96c18496…` 曾五次独立进程相同，含 just shot 通路两次）
 #    ⟹ 时域档不需要放弃逐位红线，放弃的是「用 /shot 采时域档」这件事。
@@ -410,10 +410,10 @@ rtgi-gate-on:
     @grep -q "MASK alpha 自检 0 违例" build/rgl/smoke_run.log || { echo "🔴 M1b 阳性锚：自检没跑（或没通过）——它判「被接受的表面必须不透明」，实测抓到过 NonUniform 索引缺失（9% 射线读错纹理）"; exit 1; }
     @just shot --name rtgi_gate_on --start-frame 64 >/dev/null
     @h=$(sha256sum build/rgl/screenshots/rtgi_gate_on.png | cut -c1-16); \
-    if [ "$h" = "d540764a96b384c2" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
+    if [ "$h" = "d4e53613d4622252" ]; then echo "[rtgi-gate-on] 门开逐位锚命中 $h…（出厂实时 RTGI + RTAO 在第 64 帧的落点）"; \
     else mkdir -p build/rgl/.regress; \
-      printf "%s\t%s\texpect=d540764a96b384c2\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
-      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 d540764a96b384c2… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
+      printf "%s\t%s\texpect=d4e53613d4622252\tWARN\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$h" >> build/rgl/.regress/rtgi_gate_on_anchor.tsv; \
+      echo "[rtgi-gate-on] ⚠ 门开逐位锚**不命中**：实际 $h…，期望 d4e53613d4622252… ⟹ **只 WARN 不 FAIL**（2026-11-17 用户裁决：逐位哈希降级为旁证，判定改「SSIM ≥ 标定档」；边界原文见 \`imgqa refuse ssim\`，账 → 债-196）"; \
       echo "[rtgi-gate-on]   实际哈希已记入 build/rgl/.regress/rtgi_gate_on_anchor.tsv（旁证要落盘，别只在终端滚过去）"; \
       echo "[rtgi-gate-on]   🔴 WARN 不等于「锚不用管」：这枚锚守的是「门开路径画出来的是这一版」，上面那组 grep 只证明链跑了。要判「画面变了还是末位漂」→ 同会话双构建加 SSIM：\`just regress ab --start-frame 64\`；确认是有意的画质改动就连同三枚门关锚一起换代，并同步 还债总账 的红线块"; \
     fi

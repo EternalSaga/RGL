@@ -1098,12 +1098,13 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 	struct PassRow {
 		std::string_view stem;
 		uint32_t extraBinding;  // 交付态多声明的 binding = g_metalrough
+		uint32_t extraFDiv;     // 交付态比 OFF 多几次 OpFDiv（atrous: σ_eff 1 + 相对深度 3；upsample: σ_eff 1）
 		uint64_t offBytesFnv;   // 门关臂那枚 SPV 的字节指纹
 	};
 	const PassRow passes[] = {
-		{"rtgi_atrous", 7u, 0xec7e2b3b9fb8d203ull},
-		{"rtgi_upsample", 4u, 0xeae52503ba36050dull}};
-	for (const auto& [stem, extraBinding, offBytesFnv] : passes) {
+		{"rtgi_atrous", 7u, 4u, 0xec7e2b3b9fb8d203ull},
+		{"rtgi_upsample", 4u, 1u, 0xeae52503ba36050dull}};
+	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv] : passes) {
 		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
 		const std::string offArm = dir + "/" + std::string{stem}
 			+ ".comp_RGL_NORMAL_ROUGH_OFF.spv";
@@ -1131,10 +1132,11 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 		for (const uint32_t b : *off)
 			CHECK_MESSAGE(on->contains(b), stem << " 的 OFF 态声明了交付态没有的 binding " << b
 				<< "（两臂的声明面必须同向，否则 mapping 表要按臂分叉的就不止一条）");
-		// ── ② 除法数：交付态**恰多一次**真除法 = σ_eff 那一处 ──
-		// 实测（2026-11-20，本机 RADV STRIX_HALO，slangc 2026.16 产物）：atrous 3 ↔ 4、
-		// upsample 5 ↔ 6。钉的是**关系**而不是绝对数（改 σ 的数值不动关系；只有"σ 变成运行时值"
-		// 渗进 OFF 支才会动它）。
+		// ── ② 除法数：交付态比 OFF 多 `extraFDiv` 次真除法 ──
+		// 实测（2026-11-20，本机 RADV STRIX_HALO，slangc 2026.16 产物）：atrous 3 ↔ 7
+		// （σ_eff 1 + 相对深度 3）、upsample 5 ↔ 6（σ_eff 1；它不吃本核的相对深度）。
+		// 钉的是**关系**而不是绝对数（改 σ / σ_rel 的数值不动关系；只有"运行时值"渗进 OFF 支
+		// 或相对深度代理没接上才会动它）。
 		const int onDiv = countSpvFDiv(onSpv);
 		const int offDiv = countSpvFDiv(offSpv);
 		// 🔴 两条分开写：doctest 对 `a && b` 直接静态断言"Expression Too Complex"（本文件
@@ -1143,11 +1145,12 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 			<< "）：计数坏在**判据自己身上**，下面的关系断言会在假数上恒真");
 		REQUIRE_MESSAGE(offDiv > 0, stem << " 的 OFF 态 OpFDiv 计数 ≤ 0（=" << offDiv
 			<< "）：同上，阳性锚点先过");
-		CHECK_MESSAGE(offDiv == onDiv - 1, stem << " 的两态除法数不是『交付态恰多一次』："
-			<< "OFF=" << offDiv << " / 交付=" << onDiv
-			<< " —— 一次差 = σ_eff 那一处的 `/(2σ²)` 只在交付态是真除法。**OFF 变多 = 运行时 σ 渗进"
-		       "了逐位档**（门关 38 / legacy 43 个 1-LSB 像素那笔账的原点）；变少 = 交付态的粗糙度"
-		       "感知没接上，画质判据那半白做");
+		CHECK_MESSAGE(offDiv + int(extraFDiv) == onDiv, stem << " 的两态除法数不是『交付态恰多 "
+			<< extraFDiv << " 次』：OFF=" << offDiv << " / 交付=" << onDiv
+			<< " —— 差 = σ_eff 那一处 `/(2σ²)`"
+			<< (std::string_view{stem} == "rtgi_atrous" ? " + 相对深度代理 3 次（两个 1/max + 一个 /max）" : "（upsample 不吃相对深度核）")
+			<< "。**OFF 变多 = 运行时值渗进逐位档**（门关 38 / legacy 43 个 1-LSB 像素那笔账的原点）；"
+		       "变少 = 交付态的粗糙度感知或相对深度代理没接上，画质判据那半白做");
 	}
 }
 

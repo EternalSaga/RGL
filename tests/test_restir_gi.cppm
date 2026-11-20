@@ -5602,9 +5602,22 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 	CHECK_MESSAGE(countAll(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight(") == 1,
 		"门关臂的共享核定义不是恰一处："
 			<< countAll(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight("));
-	CHECK_MESSAGE(countAll(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight(") == 1,
-		"交付臂的共享核定义不是恰一处："
+	// F10（2026-11-20）起交付臂有**两个重载**：5 参（绝对深度）与 6 参（`relDepth=true` =
+	// 世界距离相对差）。门关臂仍只有 4 参那一份；"同一臂里两份同签名定义"由下一条钉。
+	CHECK_MESSAGE(countAll(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight(") == 2,
+		"交付臂的共享核定义不是恰两处（5 参 + 6 参）："
 			<< countAll(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF").find("float rtgiDepthWeightRel(")
+			!= std::string::npos,
+		"交付臂缺世界距离相对差的深度项 rtgiDepthWeightRel");
+	CHECK_MESSAGE(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF").find("rtgiDepthWeightRel(")
+			== std::string::npos,
+		"门关臂不该出现 rtgiDepthWeightRel（OFF 产物必须与基线逐字节同）");
+	CHECK_MESSAGE(atrousDeliv.find("rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)")
+			!= std::string::npos,
+		"交付臂没走 6 参相对深度重载（或字面 true 被改成了运行时值）");
+	CHECK_MESSAGE(atrousGate.find("rtgiDepthWeightRel(") == std::string::npos,
+		"门关臂不该出现 rtgiDepthWeightRel（OFF 产物必须与基线逐字节同）");
 	CHECK_MESSAGE(atrous.find("exp(-(dd * dd)") == std::string::npos,
 		"à-trous 本地又写了一份深度项 exp（共享核被绕开 = 两条链的边缘停止各信各的）");
 	CHECK_MESSAGE(wet.find("exp(-(dd * dd)") == std::string::npos,
@@ -6557,8 +6570,8 @@ TEST_CASE("2026-11-20 B′ 编译期变体源树契约：OFF 态 == 基线原文
 		"交付态的 upsample 不再吃运行时 σ_eff：" << countAll(uOn, "2.0 * sigmaNormal * sigmaNormal"));
 	CHECK_MESSAGE(countAll(aOff, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);") == 1,
 		"OFF 态的调用行不是基线那行 4 参写法（分叉做在签名上 ⟹ 这一行必须回到 4 参）");
-	CHECK_MESSAGE(countAll(aOn, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);") == 1,
-		"交付态的调用行不传中心格粗糙度");
+	CHECK_MESSAGE(countAll(aOn, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true);") == 1,
+		"交付态的调用行不是 6 参相对深度重载（或字面 true 被改成了运行时值）");
 	CHECK_MESSAGE(countAll(aOff, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);") == 0,
 		"OFF 态还在把粗糙度喂进核（那一档的产物就该没有这条边）");
 
@@ -6722,8 +6735,11 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	//   "逐位档与交付档换了两种核"，而那种差在截图上只是"边缘软硬不同"，最难归因。
 	CHECK_MESSAGE(countAll(kernelOff, "2.0 * kSigmaDepth * kSigmaDepth") == 1,
 		"OFF 态的深度项处数不是 1：" << countAll(kernelOff, "2.0 * kSigmaDepth * kSigmaDepth"));
-	CHECK_MESSAGE(countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth") == 1,
-		"ON 态的深度项处数不是 1：" << countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth"));
+	// F10 起 ON 态有**两处**：5 参绝对式（保留给语义闭合/参考）+ 6 参重载的 `relDepth=false`
+	// 参考支；产品唯一调用点传字面 `true`，相对代理在 `rtgiDepthWeightRel` 里。处数 2 = 这两份
+	// 参考文本，不是"两档核"。
+	CHECK_MESSAGE(countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth") == 2,
+		"ON 态的深度项参考处数不是 2：" << countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth"));
 	CHECK_MESSAGE(lineWithToken(kernelOff, "exp(-(dd * dd)") == lineWithToken(kernelOn, "exp(-(dd * dd)"),
 		"两支的深度边缘停止行不再逐字相同（改 σ_d 必须同时改两支；只改一支 = 两档换核）："
 		<< lineWithToken(kernelOff, "exp(-(dd * dd)") << " / " << lineWithToken(kernelOn, "exp(-(dd * dd)"));
@@ -6733,9 +6749,10 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 			"消费者 " << name << " 自己写了一份 r⁴（σ_eff 的第二处真相 = 两路核会分叉）");
 
 	// ── ①b 三个调用点都传**中心格**粗糙度（按调用形状数，不按函数名数）──
-	CHECK_MESSAGE(countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)") == 1,
-		"à-trous 传给共享核的不是中心格 rC："
-		<< countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)"));
+	// F10 起 à-trous 交付态多一个字面 `true`（相对深度口径）；湿面后置滤波仍走 4/5 参。
+	CHECK_MESSAGE(countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)") == 1,
+		"à-trous 传给共享核的不是中心格 rC + 相对深度字面 true："
+		<< countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)"));
 	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)") == 2,
 		"湿面后置滤波两条路径传 rC 的次数不是 2（门关均值 + 门开截尾）："
 		<< countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)"));

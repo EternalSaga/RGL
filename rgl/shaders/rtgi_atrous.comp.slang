@@ -354,7 +354,10 @@ void main(uint3 tid : SV_DispatchThreadID)
             //   `/tmp/opencode/noisefix/bprime/README.md`）。多一个实参都不许写在这里。
             float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
 #else
-            float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);
+            // F10（2026-11-20，用户动态目检通过）：交付态深度项走 upsample 那条
+            // 世界距离相对差代理（法向 / 亮度两项一字未动）。OFF 态仍走上面那行
+            // 4 参基线调用 ⟹ 那枚产物逐字节不变（门关 / legacy 两枚逐位锚的前提）。
+            float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true);
 #endif
             // 亮度 × 方差边缘停止（比较的是**上一轮输出**的亮度，round 0 = 时域均值）。
             const float4 cQ = g_prev.Load(int3(q, 0));

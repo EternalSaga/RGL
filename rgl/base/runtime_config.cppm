@@ -275,7 +275,7 @@ export struct RtgiDenoiseTuning {
 	/// far 的块 std 0.162 是 near 0.0248 的 6.5 倍）。而"把空间滤波直接铺回远处"= P4a 第 1 档
 	/// 那条**已被否决**的路（mid/far 的 `dcr_rms` 掉 43–48%）⟹ 中间那一档 = 远处**部分强度**。
 	///
-	/// 🔴 **0.0 = 出厂档**：`max(nearW, 0.0·x) == nearW` ⟹ 出厂画面逐位不变（`d540764a96b384c2`），
+	/// 🔴 **0.0 = 出厂档**：`max(nearW, 0.0·x) == nearW` ⟹ 出厂画面逐位不变（`d4e53613d4622252`），
 	///   而 firefly 开着的那一臂也与 P4b 归档逐位同。式子层面成立，**codegen 层面要靠实测钉**
 	///   （P4b 就是在那里翻过车：分支插错位置让门关档差出 15 格 × 1 个 float16 ULP，两张 PNG 锚
 	///   照样绿）⟹ 判据 = `/home/robin/program/p4/p4c/tools/check_bitwise.sh`。
