@@ -1445,7 +1445,9 @@ FSR 接入时已用 `--fsr` 扩过六臂（`temporal_step_fsr.cpp`）。本刀�
 **两臂**：
 - `N0` = `aa=off` + `rtgi.restir=true` + NRD 关（参考臂，共享 ReSTIR 时域历史）；
 - `N1` = 同上 + `rtgi.nrd_shape=true`。
-两臂唯一差别 = NRD 尾 ⟹ AUC 之差归因 NRD。NRD **没有** TAA 的 `ghost(n)=(1−α)ⁿ` 闭式锚，
+两臂唯一差别 = NRD 尾 ⟹ AUC 之差归因 NRD。NRD **没有** TAA 的 `ghost(n)=(1−α)ⁿ` 闭式锚
+（整条尾叠了空间滤波与 clamp-to-fast；只有慢历史分量在均匀无钳位 patch 上按 `(1−1/N)^n`
+衰减，不能当整条尾的锚；推导 → `docs/nrd_shape_math_review.md` F1），
 所以本臂**只出数**，只保留两条量具守卫（不进“谁更好”的判决）。
 
 **首跑（brickfence / 阶跃 0.02 世界单位 / burst 32 / 阶跃后 32 帧；2026-11-10）**：
