@@ -332,11 +332,14 @@ return {
         --   `denoise.wet_spec_filter` 四枚转 true（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
         --   本块下面各条注释里写的"默认 false / 门关"是**历史**（那几刀落地时的事实）；
         --   当前交付 = 这四枚全开。legacy 尾回退 = `--set rtgi.restir=false --set
-        --   rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`（湿面随 split 自动关掉）；
-        --   门关锚 `93be0118` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
+        --   rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false --set
+        --   rtgi.denoise.wet_spec_filter=false`（湿面门蕴含 split：不显式关 = 启动期拒启动）；
+        --   门关锚 `a8b65653` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
         --   rtgi.nrd_split_tail=false --set rtgi.denoise.wet_spec_filter=false`
         --   （wet_spec_filter 出厂 true 且蕴含 split；不显式关 = 启动期蕴含判据拒启动）；
-        --   门开/出厂锚 = `d4e53613…`（`just shot --start-frame 64`；F10 后）。
+        --   legacy 锚 `68a09034` = `--set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false
+        --   --set rtgi.denoise.wet_spec_filter=false`（都与出厂锚同帧 64）；
+        --   门开/出厂锚 = `649ede97…`（`just shot --start-frame 64`；近级 shadow_lod_near=6 后）。
         -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
         -- 三件都已接线并有判据（`imgqa rtgi-grid` / `shadow-cutout` / `rtgi-gate-on` 的门开锚），
         -- 出厂交付图从此含 GI。上一版（滚回关闭）= `enabled = false`，两枚旧锚随之改叫

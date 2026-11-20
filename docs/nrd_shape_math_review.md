@@ -502,8 +502,10 @@ python3 -m venv .venv && .venv/bin/pip install numpy scipy   # 已建则跳过
 | F12 | 待判 | hitDist 无消费者（结构缺口）；摘/接随 债-204 与后续空间核 | 无 |
 | §4 次要 | 部分修完 | kernel 两处算术已修；YCoCg 正交性表述待改；其余（BRDF 能量、fp16 地板、法向两侧当前帧、双线性共用中心预测）只记录不改 | `0609df90` |
 
-**当前硬事实（跨会话入口）**：锚以本条为准（HEAD 随提交变，不抄）；出厂锚 `d4e53613d4622252`（F10 后）、门关 `93be0118c4c7dadf`、
-legacy `7dc038e721eb22d0`（各 ≥2 次独立进程一致）。未结债：债-199/200/202/203/204/205/206/207。
+**当前硬事实（跨会话入口）**：锚以本条为准（HEAD 随提交变，不抄）；出厂锚 `649ede97e5f6d2f7`（2026-11-20 近级
+`shadow_lod_near=6` 翻默认后；上一版 `d4e53613d4622252`）、门关 `a8b65653fb989b9c`、legacy
+`68a0903431f7dc55`（各 ≥2 次独立进程一致；上一版 `93be0118c4c7dadf` / `7dc038e721eb22d0`）。未结债：
+债-199/200/202/203/204/205/206/207。
 方差链读数通道（`rtgi_nrd_accum2` / `rtgi_fixed_variance`）已进 debug 白名单（`d758a978`）；
 F3/F4 判负的完整读数在 `/home/robin/program/noisefix/varfix/report.md`，F11 判负（尾部修正）
 在 `/home/robin/program/noisefix/f11/report_v2b.md`，F2 判负（不改）在
