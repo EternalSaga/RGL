@@ -9,10 +9,11 @@ module;
 export module scene_context;
 
 import rlstd;
-import physics_types;  // 刚体物理纯值层（physics 模块的对外半）：RigidBody 组件与三个 physics ctx
 import env_sh;  // ShBandGain（债-175 验收线量具）：SceneEnv 要带它，因为三带增益是**可热重载**
                 // 的 env 值，与 intensity/exposure/aoStrength 同路同归属地。同层（都在 rlbase）
                 // ⟹ 不是新层边；env_sh 不 import 本模块，无反向依赖。
+                // 🔴 本模块**不 import 任何 physics* 模块**（2026-11-20 第 1 段切掉的边）：
+                // 渲染的场景契约不该看见物理，物理契约住 physics_types / physics_scene_types。
 
 namespace RGL {
 
@@ -165,97 +166,11 @@ export struct CullSphere {
 	float radius = 0.0f;
 };
 
-/**
- * 刚体组件（挂在**单个 primitive entity**上；物理把它当刚体，渲染照旧读 `Transform`）。
- *
- * ## 为什么挂 primitive 而不是场景根
- * 现行 ECS 无层级求值（"Phase 2 无层级嵌套"），根上的 `Transform` 不会自动传给子节点。
- * 第一版物理只支持**单 primitive 实体**（proc_box / proc_sphere / proc_ground / cube），
- * 物理直接移动该 primitive 的 `Transform.absolute`，渲染侧零改动。多 primitive 模型
- * 要物理时另开一刀（要么做层级求值，要么一个 primitive 一个刚体）。
- *
- * ## 字段口径
- * - `body` = `PhysicsWorld::addBody` 的句柄（0 = 尚未注册 / 注册失败）；
- * - `initialAbsolute` = 注册时的绝对层位姿，`R` 键重置回它（**双精度**，不是矩阵影子）；
- * - `poolBall` = 运行时球池成员（R 键时休眠而不是唤醒；池球在场景外待命）。
- *
- * `Math` 口径：`shape` 是**局部空间**（刚体原点 = 实体原点），与 `CullSphere` 的
- * node-local 同空间；`Transform` 的均匀缩放已经折进 shape（注册期乘进半轴/半径）。
- */
-export struct RigidBody {
-	uint32_t body = 0;                               ///< PhysicsWorld 句柄（0 = 无）
-	PhysicsShape shape;                              ///< 局部空间碰撞形状（scale 已折入）
-	PhysicsMotion motion = PhysicsMotion::dynamicBody; ///< 静态 / 动态
-	float mass = 1.0f;                               ///< 动态质量（kg；静态忽略）
-	float friction = 0.5f;                           ///< 摩擦 [0,1]
-	float restitution = 0.0f;                        ///< 弹性 [0,1]
-	glm::dmat4 initialAbsolute{1.0};                 ///< 注册时绝对层位姿（R 键重置目标）
-	bool poolBall = false;                           ///< 运行时球池成员（R 键休眠，不参与重置）
-};
-
-/**
- * 物理交互请求（registry context，`physicsInputSystem` 写、`physicsSystem` 消费并清零）。
- *
- * 为什么用"一帧请求"而不是直接调物理：输入系统排在 camera **之前**（camera 会清空
- * `InputEvents`），而投球方向要用**本帧**相机姿态 ⟹ 两段分开，请求跨一帧的那个 context
- * 就是这枚结构。三个布尔都是"按一下触发一次"，不做按住连发。
- */
-export struct PhysicsActions {
-	bool throwBall = false;  ///< F：从相机位置沿视线投一枚球
-	bool pushTower = false;  ///< G：对动态刚体沿视线水平方向施加冲量（顶部更强）
-	bool reset = false;      ///< R：全部动态刚体回 `initialAbsolute`，球池休眠
-};
-
-/**
- * 投球模板（registry context，`registerPhysicsBodies` 装配）：场景里第一枚动态球体
- * 的渲染资产 + 碰撞参数。运行时球池的每个球都复用它（同 asset / 同材质 / 同形状）。
- *
- * 没有模板 = 场景里没有动态 `proc_sphere` 实体 ⟹ F 键不投球（不静默造一个没有资产的球）。
- */
-export struct PhysicsBallTemplate {
-	uint32_t meshAsset = 0;        ///< `MeshRef.asset`（模板球的网格资产）
-	uint32_t materialAsset = 0;    ///< `MaterialRef.material`（模板球的材质）
-	glm::vec3 cullCenter{0.0f};    ///< 模板球的 node-local 剔除球心
-	float cullRadius = 0.5f;       ///< 模板球的 node-local 剔除球半径
-	PhysicsShape shape;            ///< 球形状（scale 已折入）
-	float mass = 1.0f;             ///< 单球质量
-	float friction = 0.5f;         ///< 摩擦
-	float restitution = 0.0f;      ///< 弹性
-};
-
-/**
- * 一个"可被脚本 spawn"的网格模板（registry context，`main:scene` 注册 proc_box /
- * proc_sphere 时捕获）：渲染资产 + 材质 + node-local 剔除球。
- *
- * 为什么需要它：脚本系统（`physics_script`）用 FFI 创建 ECS 实体，而实体必须引用
- * **已经上传的**网格/材质资产；资产身份只在 `MeshRef` / `MaterialRef` 里。模板把
- * "用哪份资产"从资产管线带到脚本层，脚本只写位置/尺寸，不碰资产 id。
- */
-export struct PhysicsMeshTemplate {
-	uint32_t meshAsset = 0;     ///< 单位网格资产（proc_box/proc_sphere 的网格）
-	uint32_t materialAsset = 0; ///< 材质资产
-	glm::vec3 cullCenter{0.0f}; ///< node-local 剔除球心（单位网格）
-	float cullRadius = 0.5f;    ///< node-local 剔除球半径（单位网格）
-	bool valid = false;         ///< false = 场景没有这类预设实体，脚本 spawn 会失败
-};
-
-/** 脚本可用的两类网格模板（`main:scene` 在注册 proc_box / proc_sphere 时填）。 */
-export struct PhysicsMeshTemplates {
-	PhysicsMeshTemplate box;    ///< proc_box（单位盒）
-	PhysicsMeshTemplate sphere; ///< proc_sphere（单位球）
-};
-
-/**
- * 运行时球池（registry context；`registerPhysicsBodies` 建，`physicsSystem` 消费）。
- *
- * 池球在场景外（y = -50 起）休眠待命；F 键轮流唤醒一枚、传送到相机前并给初速度。
- * 为什么不每次投球新建 entity/刚体：`NextObjectSlot` 只增不减，运行时无限新建会把
- * 对象矩阵表（4096）慢慢吃穿；池化把最坏情况钉在启动期。
- */
-export struct PhysicsBallPool {
-	std::vector<entt::entity> entities;  ///< 池球实体（每枚都带 RigidBody{poolBall=true}）
-	uint32_t next = 0;                    ///< 轮转下标（F 键从 0 开始循环）
-};
+// 🔴 **物理契约不住这里**（2026-11-20 物理模块化第 1 段）：刚体组件 `RigidBody` 住
+// `physics_types`，带 entt 的那几枚（PhysicsActions / 球池 / 网格模板）住
+// `physics_scene_types`。本模块只剩**渲染**侧场景契约（Transform / MeshRef / 视锥…）
+// 且**不 import 物理**——原先「渲染 import 场景契约就看见物理」这条边就是被切掉的那条
+//（docs/物理模块化_plan.md §1.1 第一行）。
 
 /**
  * 视锥体（Gribb-Harman 6 平面提取，Vulkan clip z∈[0,1]——GLM_FORCE_DEPTH_ZERO_TO_ONE）。

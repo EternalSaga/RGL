@@ -453,9 +453,15 @@ REFLECTION_CONSTANTS_SHADER_EXEMPT = ("rgl/shaders/meshlet_cull_schema.lua",)
 # 五条规范里静态可判的片段与**不可判**的裁决全部写在 rules_ecs.py 模块 docstring
 # （规范 1 与 3 的 config 腿、5 的「下标 vs ID」区分静态判不了——别在这里加规则凑数）。
 
-# 组件唯一定义位（契约模块，叶子值类型层）。R-EC1 的扫描面 = 本文件的 export struct；
-# R-EC2 把「被当组件用的类型」钉回本文件，否则纯度检查对新组件静默漏检。
-ECS_COMPONENT_MODULE = "rgl/base/scene_context.cppm"
+# 组件定义位 = **契约模块集合**（叶子值类型层）。R-EC1 的扫描面 = 这些文件的 export struct；
+# R-EC2 把「被当组件用的类型」钉回这些文件，否则纯度检查对新组件静默漏检。
+# 🔴 集合里每个文件都必须**至少解析出一个 export struct**，读不到/解析空的模块一律 error 出声
+# （扫描面缩水 = 假绿）。加一格的唯一正当理由 = 那里确实住了组件：
+#  · scene_context.cppm = 渲染场景契约（Transform / MeshRef / Bounds / …）
+#  · physics_types.cppm = 刚体组件 RigidBody（2026-11-20 物理模块化第 1 段搬过去；它零 entt
+#    依赖，而 scene_context 不该再 import 物理 —— 不把它加进扫描面，R-EC1 就对 RigidBody 失明）
+ECS_COMPONENT_MODULES = ("rgl/base/scene_context.cppm", "rgl/base/physics_types.cppm",
+                         "rgl/base/physics_scene_types.cppm")
 
 # 规范 2 括号里的拍板：显式 system 列表，不用 entt::scheduler（process 调度器执行顺序
 # 无保证，ecs_compliance_review 处置记录 2026-08-24）。名单为空 = 规则被掏空 ⟹ error。

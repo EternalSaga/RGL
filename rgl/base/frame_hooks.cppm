@@ -1,0 +1,147 @@
+module;
+#include <entt/entt.hpp>  // registry context（ensureFrameHooks 存取 FrameHooks）
+/**
+ * frame_hooks —— 帧内两个**通用**扩展槽 + 帧相顺序的唯一真相源（rlbase：零设备、零物理）。
+ *
+ * ## 这条缝是什么
+ *
+ * 帧循环里唯一的「模块级扩展点」有两个位置：`cameraSystem` **之前**、`cameraSystem` **之后**。
+ * 在阶段 2 之前，这两个位置由 `ecs_impl` 用**名字**写死（`physics_input` / `physics`），于是
+ * rlframe 的 import 闭包直接认识 `physics_scene`——渲染侧最外层想不带物理编译时，那条边无处可切
+ * （`docs/物理模块化_plan.md` §1.1「帧循环 import 物理胶水」）。本模块把「位置」与「谁占这个位置」
+ * 切开：`ecs_impl` 只认识两个通用槽，组合根（`main:physics`）决定槽里放什么。
+ *
+ * ## 为什么顺序住在这里，而不是留在 ecs_impl
+ *
+ * 顺序本身就是契约（相机消费 `InputEvents` 时会清空队列 ⟹ 输入翻译必须在相机前；投球方向要用
+ * **本帧**相机姿态 ⟹ 步进必须在相机后）。既然两侧都有人需要它——插槽的人要知道自己插在哪个相位、
+ * 帧循环要按它生成 system 表——它就必须有第三个地方住。**留在 `ecs` 里 = 组合根得反过来问渲染侧
+ * 顺序**，那正是本模块要拆掉的边；放进 `rlframe` = 物理侧（rlscene）要 import 渲染侧才能注册，
+ * 方向反了。rlbase 是唯一两边都能向下够到的层（AGENTS 分层判据：需要的是 registry 的类型，不是
+ * 一个 VkDevice）。
+ *
+ * ## 为什么只有两个具名槽，而不是一张 system 列表
+ *
+ * 当前唯一的帧内扩展点就这两个（`docs/物理模块化_plan.md` §7「通用插件系统：先不做」）。
+ * 一张可排序的通用列表要回答「谁和谁谁先」，那是第二个真相源的雏形；两个槽 + 一个 `FramePhase`
+ * 枚举把答案钉成**函数返回值**，判据就能写成逐序列断言（tests/test_frame_hooks.cppm）。
+ * 等第二个模块（音频/动画）真的需要时再抽象。
+ */
+export module frame_hooks;
+
+import rlstd;
+
+namespace RGL {
+
+/**
+ * 帧相（`framePhaseOrder` 的元素）。
+ *
+ * 🔴 **枚举声明序 = 出厂帧内顺序**，但顺序的真相源是 `framePhaseOrder` 返回的那个向量，
+ * 不是本枚举的底层值（帧循环从不按值排序，只按返回序执行）。带问号的两相是**可选**的：
+ * 对应槽没填时那个相位整个不出现在返回序列里。
+ */
+export enum class FramePhase {
+	preCamera,   ///< 可选槽：`cameraSystem` 之前（物理输入翻译是它的第一个消费者）
+	camera,      ///< `cameraSystem`（消费 InputEvents 时会清空队列）
+	postCamera,  ///< 可选槽：`cameraSystem` 之后、`animation` 之前（物理步进）
+	animation,   ///< `animationSystem`（SceneSpin）
+	bounds,      ///< `boundsSystem`（Bounds → SceneBounds）
+	projection,  ///< `projectionSystem`（并生产 RenderOrigin）
+	taa,         ///< `taaSystem`（抖动注入 + 帧间簿记）
+	renderlist,  ///< `renderListSystem`（→ FrameDrawList）
+};
+
+/**
+ * 相机前的帧槽（registry context 的 `FrameHooks::preCamera`，由组合根填写）。
+ *
+ * `name` 同时是 profiler zone 标签，契约 = **指向静态存储期字符串**（调用方写字面量，
+ * 帧循环每帧拿它构造 `Zone`，不许在此处分配）。
+ */
+export struct PreCameraHook {
+	std::string_view name;                    ///< 标签（出厂唯一用法 = "physics_input"）
+	std::function<void(entt::registry&)> fn;  ///< 本帧动作（可空 = 视同槽未填）
+};
+
+/**
+ * 相机后的帧槽（registry context 的 `FrameHooks::postCamera`，由组合根填写）。
+ *
+ * @see PreCameraHook（`name` 的静态存储期契约同一条）
+ */
+export struct PostCameraHook {
+	std::string_view name;                            ///< 标签（出厂唯一用法 = "physics"）
+	std::function<void(entt::registry&, float)> fn;   ///< 本帧动作（dt = 已限幅的帧间隔；可空 = 视同槽未填）
+};
+
+/**
+ * 两个帧槽的容器（registry context；不存在 = 帧循环不插任何可选 system = 旧场景零行为变化）。
+ *
+ * 填写方 = 组合根（出厂唯一填写方 = `main:physics`）；消费方 = `ecs_impl` 的 system 表构造。
+ * 两个槽各自独立：只填一个 = 只插一个 system。
+ */
+export struct FrameHooks {
+	std::optional<PreCameraHook> preCamera;    ///< 相机前（未填 = 该相位不进帧序）
+	std::optional<PostCameraHook> postCamera;  ///< 相机后（未填 = 该相位不进帧序）
+
+	/**
+	 * 「相机前槽本帧到底有没有活」的判据 = 帧循环决定插不插那条 system 时吃的**同一份**。
+	 *
+	 * 🔴 填了槽但 `fn` 是空的 = **视同没填**：宁可整条 system 不进帧序，也不要在帧中途
+	 * 抛 `std::bad_function_call`（那是「装配漏了一步」的形态，与本仓一贯的「配置开了没
+	 * 生效必须出声」相反方向——但帧内抛异常会连累整帧与退出收口，且这里没有任何读者会
+	 * 因此读到错误画面，出声的位置应该是装配点而不是帧循环）。
+	 * @return 槽已填且动作可调用
+	 */
+	bool hasPreCamera() const {
+		return preCamera.has_value() && static_cast<bool>(preCamera->fn);
+	}
+
+	/**
+	 * 「相机后槽本帧到底有没有活」的判据（口径与 `hasPreCamera()` 逐字同，含"空动作 = 没填"）。
+	 * @return 槽已填且动作可调用
+	 */
+	bool hasPostCamera() const {
+		return postCamera.has_value() && static_cast<bool>(postCamera->fn);
+	}
+};
+
+/**
+ * 取（或首次建）本 registry 的帧槽容器。
+ *
+ * 幂等：同一个 registry 两次调用拿到**同一个对象**，因此多个模块可以各自填自己的槽而互不覆盖。
+ * @param rg 场景 registry（首次调用时 emplace FrameHooks ctx）
+ * @return registry context 里的 FrameHooks 引用（生命周期随 registry）
+ */
+export inline FrameHooks& ensureFrameHooks(entt::registry& rg) {
+	if (auto* existing = rg.ctx().find<FrameHooks>())
+		return *existing;
+	return rg.ctx().emplace<FrameHooks>();
+}
+
+/**
+ * 帧相顺序的**唯一真相源**：按两个槽在不在场，返回本帧要执行的相位序列。
+ *
+ * 固定顺序 = `preCamera? → camera → postCamera? → animation → bounds → projection → taa →
+ * renderlist`。两个问号位由入参决定，其余六相恒在、恒在这个相对位置。
+ * 🔴 承重的是 `preCamera` 在 `camera` **前**、`postCamera` 在 `camera` **后**（相机清空输入队列 /
+ * 步进要用本帧相机），交换两者必须让 tests/test_frame_hooks.cppm 红。
+ * @param hasPreCamera `FrameHooks::preCamera` 有可用动作
+ * @param hasPostCamera `FrameHooks::postCamera` 有可用动作
+ * @return 相位序列（调用方按序执行，不重排）
+ */
+export inline std::vector<FramePhase> framePhaseOrder(bool hasPreCamera, bool hasPostCamera) {
+	std::vector<FramePhase> phases;
+	phases.reserve(8u);
+	if (hasPreCamera)
+		phases.push_back(FramePhase::preCamera);
+	phases.push_back(FramePhase::camera);
+	if (hasPostCamera)
+		phases.push_back(FramePhase::postCamera);
+	phases.push_back(FramePhase::animation);
+	phases.push_back(FramePhase::bounds);
+	phases.push_back(FramePhase::projection);
+	phases.push_back(FramePhase::taa);
+	phases.push_back(FramePhase::renderlist);
+	return phases;
+}
+
+}  // namespace RGL

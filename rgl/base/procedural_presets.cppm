@@ -66,7 +66,6 @@ module;
 export module procedural_presets;
 
 import rlstd;
-import physics_types;         // 刚体形状（physicsShapeOfPreset 的产物；与渲染几何同源的碰撞体）
 import procedural_preset_data;  // 刀 4b-0：参数本体（数据档装载 + 值域 + 可用性判据）
 import procedural_geometry;   // makeBox / makeUVSphere / ProceduralMesh
 import procedural_model;      // makeProceduralModel（ProceduralMesh → GltfModel）
@@ -190,41 +189,8 @@ export inline std::optional<ProceduralPresetRef> proceduralPresetOf(std::string_
 	return {};
 }
 
-/**
- * 程序化预设 → **碰撞形状**（`entities[].physics.shape` 缺省时的 auto 推算）。
- *
- * 为什么必须从**同一份数据档**推算而不是在物理侧再写一遍半轴：碰撞体和渲染几何是
- * "同一个物体的两个面"，两边各抄一份数字 = 迟早一个动一个不动（画面有箱子、物理里
- * 是个更小/更大的箱子，而两者都不报错）。本函数只读 `procPresets()`，不碰模型合成。
- *
- * @param type `SceneEntityDesc::type`（仅 `proc_*`；非预设 = nullopt）
- * @param scale entity 的均匀实例缩放（半轴/半径按它放大；与 `rootTransformOf` 同口径）
- * @return 碰撞形状；nullopt = 不是程序化预设
- */
-export inline std::optional<PhysicsShape> physicsShapeOfPreset(std::string_view type, float scale) {
-	if (!procPresetTypeMaybe(type))
-		return {};
-	const auto& table = procPresets();
-	for (const auto& p : table.presets) {
-		if (p.type != type)
-			continue;
-		PhysicsShape shape;
-		switch (p.shape) {
-			case ProcShapeKind::box:
-				shape.kind = PhysicsShapeKind::box;
-				shape.halfExtents = glm::vec3(p.halfExtent * scale);
-				return shape;
-			case ProcShapeKind::box3:
-				shape.kind = PhysicsShapeKind::box;
-				shape.halfExtents = glm::vec3(p.halfWidth, p.halfHeight, p.halfThickness) * scale;
-				return shape;
-			case ProcShapeKind::uvSphere:
-				shape.kind = PhysicsShapeKind::sphere;
-				shape.radius = p.radius * scale;
-				return shape;
-		}
-	}
-	return {};
-}
+// 🔴 预设 → **碰撞形状** 那一半（physicsShapeOfPreset）搬进了 `physics_presets`
+//（2026-11-20 物理模块化第 1 段）：本模块 = 渲染侧预设清单，不再 import physics_types
+//（两边仍吃同一个 procPresets() 加载值，没有第二个真相源）。
 
 }  // namespace RGL

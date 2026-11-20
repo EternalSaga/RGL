@@ -31,7 +31,9 @@ import gltf_loader;
 import model_importer;
 import texture_pool;
 import physics_types;      // PhysicsShape / PhysicsMotion（entities[].physics → RigidBody）
-import procedural_presets;  // physicsShapeOfPreset（proc_* 的碰撞形状与渲染几何同源）
+import physics_scene_types;  // PhysicsMeshTemplates / PhysicsMeshTemplate（脚本 spawn 的网格模板）
+import physics_presets;    // physicsShapeOfPreset（proc_* 的碰撞形状与渲染几何同源）
+import procedural_presets;  // proceduralPresetOf（proc_* 的渲染几何与去重键）
 import scene_config;
 import scene_context;
 import shadow_config;  // ContactShadowMode（接触阴影档位与图事实的合取，债-178）

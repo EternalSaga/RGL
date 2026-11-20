@@ -11,7 +11,9 @@ import scene_data;  // SceneDataService（架构债务续账步骤 1：scene dat
 import environment;  // Environment（架构债务续账步骤 3：env 单例/sky sampler 移出内核）
 import asset_table;  // AssetTable（F 拆出：不再经内核透传）
 import shader;
-import scene_config;
+import scene_render_config;  // PipelineSpec（SPV 路径）。**不 import scene_config**：那份模块
+                             // 带着 entities[].physics 与整份场景配置，rlframe 只要这一枚
+                             //（docs/物理模块化_plan.md §1.2 第一条易漏边）
 import runtime_config;  // RuntimeConfig（pickMeshletMeshVariant 入参：overlay 门 + instrument 三态位）
 import shadow_config;   // ContactShadowMode（addContactShadowEntry 按档选 spec：_ss / _rt）
 import material_types_generated;

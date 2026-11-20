@@ -9,7 +9,7 @@ import rllogger;
 import vk_device;
 import vk_resources;
 import shader;
-import scene_config;
+import scene_render_config;  // PipelineSpec（主接口同一枚，经 :impl 也要显式）
 import material_types_generated;
 import vkerror;
 import shadow_config;  // 批 11.3-1e / N6b：light 管线条目与软影 frag 变体按形态决策表选 spec

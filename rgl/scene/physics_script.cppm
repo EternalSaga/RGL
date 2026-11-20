@@ -34,7 +34,8 @@ export module physics_script;
 
 import rlstd;
 import physics;
-import scene_context;
+import physics_scene_types;  // PhysicsActions（frame 的实参）。接口原本经 scene_context 拿它——
+                              // 那条边让脚本层顺带 import 整个渲染场景契约，第 1 段切掉
 
 namespace RGL {
 

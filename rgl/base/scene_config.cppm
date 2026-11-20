@@ -4,6 +4,9 @@ export module scene_config;
 
 import rlstd;
 import vkerror;
+export import scene_render_config;  // PipelineSpec（管线规格）。**重新导出** ⟹ 既有写一句
+                                    // import scene_config 的消费者（main:* / tests / :impl）零改动；
+                                    // 抽出去的动机 → scene_render_config.cppm 文件头
 import rllogger;
 import physics_types;  // PhysicsMotion / PhysicsShapeKind（entities[].physics 段的枚举值）
 import scene_context;
@@ -20,21 +23,9 @@ namespace RGL {
 // Lua vec3 读取（可选字段回落默认值，同 camera.cppm loadCameraConfig 惯例）：{x,y,z} → glm::vec3
 // readVec3 + 配置加载定义随 scene_config_impl.cppm 迁出（本接口只留类型与声明）
 
-/**
- * 一条 pipeline 规格：shader 风格的 SPV 路径（由 configs/scene.lua 传入，
- * 取代原 vkrenderer.cppm 里写死的 SPV 文件名）。
- */
-export struct PipelineSpec {
-	std::string name;    // "cube" / "model"
-	std::string meshSpv; // mesh shader SPV 相对路径
-	std::string fragSpv; // fragment shader SPV 相对路径
-	/** task stage 的 SPV 相对路径（★M-3T-a，docs/mdi_plan.md §19.16）。
-	 *  🔴 **空 = 无 task stage**（= 改前形态：两条 createInfo + `NO_TASK_SHADER_BIT`）。
-	 *  本字段是聚合**末尾**追加 + 带默认成员初始化器 ⟹ 既有全部三元素 brace-init 点不到它。
-	 *  🔴 `= {}` 不是可选写法：本构建开 `-Werror,-Wmissing-field-initializers`，不带 DMI 则
-	 *  20 处三元素 brace-init 当场编不过（实测；带 DMI 后该规则不对"有默认值的成员"出声）。 */
-	std::string taskSpv = {};
-};
+// 🔴 `PipelineSpec` 搬进了 `scene_render_config`（2026-11-20 物理模块化第 1 段），本模块
+// 用 `export import` 重新导出它 ⟹ 既有消费者零改动。动机 = rlframe 的 shader_registry
+// 只要这一枚，不该顺带吃进整份场景配置（含 entities[].physics）→ 新模块文件头。
 
 /**
  * 环境贴图（Phase 5.5：scene.lua environment 段，可选缺省 = 不启用）。faces 按

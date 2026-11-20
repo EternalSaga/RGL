@@ -486,11 +486,15 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh_impl.cppm"  # env_sh 的实现分区（均匀多面体天空表的几何/分箱；接口瘦身，先例 rtgi_bake:impl）  # 债-141 工作包 1：env SH 投影纯数学（自 texture_pool 匿名 namespace 逐字搬出 ⟹ 单测可达；判据 = sRGB 口径同源 + faces/HDR 同尺度，tests/test_env_sh.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_context.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_types.cppm"  # 刚体物理纯值层：位姿/形状/描述 + absolute ↔ PhysicsPose 唯一换算点。零 Jolt、零 entt、零设备 ⟹ rlbase（Jolt 头只进 physics:impl）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/frame_hooks.cppm"  # 帧内两个**通用**扩展槽（preCamera / postCamera）+ 帧相顺序的唯一真相源（`framePhaseOrder`）。零设备、零物理类型、只有 entt 的类型（不需 VkDevice ⟹ rlbase）。拆的判据 = **谁需要知道顺序**：阶段 2 之前 `ecs_impl` 用名字写死 `physics_input` / `physics` 两个 system ⟹ rlframe 的 import 闭包直接认识 `physics_scene`（docs/物理模块化_plan.md §1.1 的「帧循环 import 物理胶水」）。顺序同时被两侧需要——插槽方要知道自己插哪个相位、帧循环要按它生成 system 表 ⟹ 必须住第三处：留 `ecs` = 组合根反过来问渲染侧顺序（正是要拆的边），放 `rlframe` = 物理侧（rlscene）得 import 渲染侧才能注册（方向反了）。判据 = tests/test_frame_hooks.cppm（逐序列钉四种组合）；机器护栏 = rules_layers.render_closure_checks
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_types.cppm"  # 刚体物理纯值层：位姿/形状/描述 + 刚体组件 `RigidBody` + absolute ↔ PhysicsPose 唯一换算点。零 Jolt、零 entt、零设备 ⟹ rlbase（Jolt 头只进 physics:impl）。`RigidBody` 2026-11-20 从 scene_context 搬入（它一个 entt 类型都不用；原先住渲染契约里 ⟹ 渲染侧 import 场景契约就看见物理）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_scene_types.cppm"  # 物理的**场景契约层**：PhysicsActions / PhysicsBallTemplate / PhysicsMeshTemplate(s) / PhysicsBallPool。缝 = **需不需要 entt 类型才能表达**：需要 ⟹ 不能留在 physics_types（那层一个 entt 名字都没有），又不该留在 scene_context（那是渲染契约）。有 entt、零 Jolt、零设备 ⟹ rlbase。同批从 scene_context 搬入（docs/物理模块化_plan.md §4 第 1 段）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_presets.cppm"  # 程序化预设 → **碰撞形状**（physicsShapeOfPreset）。同层同档的两个出口按产物分家：procedural_presets 吐 GltfModel（渲染几何+外观），本模块吐 PhysicsShape；两者仍吃同一个 procPresets() 加载值 ⟹ 没有第二个真相源。拆的动机 = 让渲染侧的预设清单不再 import physics_types（物理可选化的前置）。零设备 ⟹ rlbase
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics.cppm"        # 刚体物理世界（Jolt pimpl；固定步长 + 句柄表）。零设备，`just test` 可跑
     "${CMAKE_CURRENT_SOURCE_DIR}/base/physics_impl.cppm"   # 同上（实现分区单元；Jolt 头的唯一 include 面）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_render_config.cppm"  # 「渲染该用哪份 SPV」那一小撮配置（PipelineSpec：规格名 + mesh/frag/task 路径）。拆的判据 = **消费者与失效形态**：rlframe 的 shader_registry 只吃这一枚（失效 = 选错 SPV 对），而 scene_config 是「场景里有什么/长什么样」且 import 物理（entities[].physics）。原先 shader_registry 顺带 import 整份 scene_config ⟹ rlframe 的 import 闭包看得见物理（docs/物理模块化_plan.md §1.2 第一条易漏边）。scene_config 用 `export import` 重新导出 ⟹ 既有消费者零改动。零设备 ⟹ rlbase
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）

@@ -23,11 +23,17 @@ module;
  * 物理只写 `Transform::absolute` / `Transform::world`（以及重置时的 `local`），不碰
  * `MeshRef` / `MaterialRef` / 管线 / scene data。渲染侧因此**零改动**：`renderListSystem`
  * 本来每帧就从 `Transform::absolute` 取世界矩阵，物理只是换了一个写者。
+ *
+ * 后两行的**挂点**也不在渲染侧：组合根（`main:physics`）把这两个入口填进 `frame_hooks` 的
+ * `preCamera` / `postCamera` 两个通用槽，`ecs_impl` 因此不需要 import 本模块（阶段 2 的刀，
+ * `docs/物理模块化_plan.md` §4 第 2 段）。谁在相机前、谁在相机后由 `framePhaseOrder` 定，
+ * 判据 = `tests/test_frame_hooks.cppm`。
  */
 export module physics_scene;
 
 import rlstd;
 import physics;
+import physics_scene_types;  // PhysicsActions / PhysicsBallPool / PhysicsBallTemplate（物理自己的场景契约）
 import scene_context;
 import camera;  // Camera（三个批量 kernel 的入参；脚本 FFI 也复用同一批 kernel）
 

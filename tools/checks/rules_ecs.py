@@ -22,8 +22,10 @@
   ⚠ **诚实边界**：`MeshRef.asset`（资产表下标，合法）与旧 `primitiveIndex`（侧数组下标，违规）
   都是 uint32_t——**下标 vs ID 的区分静态不可判**（区别在被索引的容器，是语义）。
   本规则判的是它的必要条件：组件字段必须纯数据（无指针/引用/智能指针/std::function/Vulkan 句柄）
-  ——组件直接持资源正是"实例与资产融合"的形态。R-EC2 把"组件集合"钉死在契约模块
-  scene_context.cppm，**没有它 R-EC1 的扫描面是漏的**（新组件定义在别处 = 纯度检查静默漏检）。
+  ——组件直接持资源正是"实例与资产融合"的形态。R-EC2 把"组件集合"钉回**契约模块集合**
+  （`config.ECS_COMPONENT_MODULES`，现三格：scene_context + physics_types +
+  physics_scene_types），**没有它 R-EC1
+  的扫描面是漏的**（新组件定义在别处 = 纯度检查静默漏检）。
 
 ## 失效必须出声（同 rules_layers / rules_reflection / doc_pointer 的纪律）
 
@@ -44,7 +46,7 @@ import json
 import re
 from pathlib import Path
 
-from config import (ECS_BANNED_TOKENS, ECS_COMPONENT_MODULE,
+from config import (ECS_BANNED_TOKENS, ECS_COMPONENT_MODULES,
                     ECS_GLOBAL_BASELINE_COMMENT, ECS_GLOBAL_BASELINE_FILE,
                     ECS_GLOBAL_UPDATE_CMD, ROOT)
 from fs import rgl_cppm_files, read_text
@@ -92,6 +94,34 @@ def _component_structs(rel: str) -> tuple[dict[str, list[tuple[int, str]]], str 
     return structs, None
 
 
+def _contract_structs() -> tuple[dict[str, tuple[str, list[tuple[int, str]]]], list[str]]:
+    """全部契约模块的 struct 合集 → ({名: (所在文件, 字段行)}, [失效原因…])。
+
+    为什么是**集合**而不是一个文件（2026-11-20 物理模块化第 1 段）：`RigidBody` 搬进了
+    `physics_types`，若扫描面仍只有 scene_context，R-EC1 对这个组件**静默失明**——正是本
+    文件 docstring 点名的病形态（"组件定义位漂移会让纯度护栏静默漏检"）。集合里每个模块
+    都必须解析出至少一个 struct，否则收进原因串（失效必须出声，绝不把"读不到"当"干净"）。
+    """
+    found: dict[str, tuple[str, list[tuple[int, str]]]] = {}
+    reasons: list[str] = []
+    for rel in ECS_COMPONENT_MODULES:
+        structs, bad = _component_structs(rel)
+        if bad:
+            reasons.append(bad)
+            continue
+        if not structs:
+            reasons.append(f"契约模块 {rel} 里一个 `export struct` 都没解析到"
+                           "（改名了？排版变了？）")
+            continue
+        for name, fields in structs.items():
+            if name in found:
+                reasons.append(f"组件名 {name} 在 {found[name][0]} 与 {rel} 里各定义一次"
+                               "（扫描面自身重叠 = 判据有两个真相源）")
+                continue
+            found[name] = (rel, fields)
+    return found, reasons
+
+
 # ─── R-EC1 组件纯数据（规范 5 + 规范 2「component 是纯数据」）───────────────────
 
 # 字段行里的非纯数据形态（名字 → 判据说明）。`*`/`&` 成员 = 组件直接指资源/外部状态；
@@ -109,29 +139,25 @@ _PTRREF = re.compile(r"[\w\)\]]\s*[*&]+\s*\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)")
 
 
 def ecs_component_purity_checks() -> list[Warning]:
-    """R-EC1：契约模块全部 export struct 的字段必须纯数据（规范 5/2）。
+    """R-EC1：**契约模块集合**全部 export struct 的字段必须纯数据（规范 5/2）。
 
-    扫描面 = ECS_COMPONENT_MODULE 的 struct 体字段行；扫描面为空（模块改名/struct 全没）
-    = error——"零警告"不许被读成"组件都纯"。
+    扫描面 = config.ECS_COMPONENT_MODULES 每个文件的 struct 体字段行；某个模块读不到 /
+    一个 struct 都没解析到 = error——"零警告"不许被读成"组件都纯"。
     """
-    structs, bad = _component_structs(ECS_COMPONENT_MODULE)
+    structs, bad = _contract_structs()
     if bad:
-        return [Warning(ECS_COMPONENT_MODULE, 0,
-            f"ECS 组件纯度护栏（R-EC1）**本次未做任何对账**：{bad}"
+        return [Warning(ECS_COMPONENT_MODULES[0], 0,
+            "ECS 组件纯度护栏（R-EC1）**本次未做任何对账**：" + "；".join(bad) +
             "——先修规则，别把「零警告」读成「组件都纯」", "error")]
-    if not structs:
-        return [Warning(ECS_COMPONENT_MODULE, 0,
-            f"ECS 组件纯度护栏（R-EC1）**本次未做任何对账**：{ECS_COMPONENT_MODULE} 里"
-            "一个 `export struct` 都没解析到（改名了？排版变了？）", "error")]
     SCAN_ECS_RULES["struct"] = len(structs)
     warnings: list[Warning] = []
-    for name, fields in sorted(structs.items()):
+    for name, (home, fields) in sorted(structs.items()):
         for line, s in fields:
             why = next((msg for rx, msg in _PURITY_BANS if rx.search(s)), None)
             if why is None and _PTRREF.search(s):
                 why = "指针/引用成员——组件只存值与资产 ID（ECS 规范 5：资源经资产表，不直连）"
             if why:
-                warnings.append(Warning(ECS_COMPONENT_MODULE, line,
+                warnings.append(Warning(home, line,
                     f"组件 {name} 非纯数据（ECS 规范 2/5）：{why}", "error"))
     return warnings
 
@@ -172,7 +198,7 @@ def _collect_component_names() -> tuple[dict[str, set[str]], str | None]:
 
 
 def ecs_component_home_checks() -> list[Warning]:
-    """R-EC2：被当组件用的类型必须定义在契约模块（规范 5 扫描面闭合）。
+    """R-EC2：被当组件用的类型必须定义在**契约模块集合**（规范 5 扫描面闭合）。
 
     动机：R-EC1 的扫描面 = 契约模块。新组件若定义在别处（ecs.cppm / render_list.cppm），
     纯度检查**静默漏检**——本条把"组件集合"与"契约模块"钉成同一个集合，让 R-EC1 的
@@ -180,24 +206,25 @@ def ecs_component_home_checks() -> list[Warning]:
     """
     users, bad = _collect_component_names()
     if bad:
-        return [Warning(ECS_COMPONENT_MODULE, 0,
+        return [Warning(ECS_COMPONENT_MODULES[0], 0,
             f"ECS 组件定义位护栏（R-EC2）**本次未做任何对账**：{bad}", "error")]
     if not users:
-        return [Warning(ECS_COMPONENT_MODULE, 0,
+        return [Warning(ECS_COMPONENT_MODULES[0], 0,
             "ECS 组件定义位护栏（R-EC2）**本次未做任何对账**：全仓一个实体级 "
             "emplace<>/view<>/get<> 都没收到（entt 调用形态改了？正则与代码已脱钩）", "error")]
-    structs, bad2 = _component_structs(ECS_COMPONENT_MODULE)
+    structs, bad2 = _contract_structs()
     if bad2:
-        return [Warning(ECS_COMPONENT_MODULE, 0,
-            f"ECS 组件定义位护栏（R-EC2）**本次未做任何对账**：{bad2}", "error")]
+        return [Warning(ECS_COMPONENT_MODULES[0], 0,
+            "ECS 组件定义位护栏（R-EC2）**本次未做任何对账**：" + "；".join(bad2), "error")]
     SCAN_ECS_RULES["组件"] = len(users)
+    homes = "、".join(ECS_COMPONENT_MODULES)
     warnings: list[Warning] = []
     for name, rels in sorted(users.items()):
         if name in structs:
             continue
         where = "、".join(sorted(rels)[:3])
-        warnings.append(Warning(ECS_COMPONENT_MODULE, 0,
-            f"组件 {name}（{where} 当组件用）不在 {ECS_COMPONENT_MODULE}——"
+        warnings.append(Warning(ECS_COMPONENT_MODULES[0], 0,
+            f"组件 {name}（{where} 当组件用）不在契约模块集合 {homes}——"
             "组件定义位漂移会让纯度护栏（R-EC1）静默漏检；组件是纯数据契约，"
             "住进契约模块，或改走 ctx() context / 资产表", "error"))
     return warnings

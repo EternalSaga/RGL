@@ -218,8 +218,10 @@ float32 逐帧累加。同一文件里 `frameDrivenCameraYaw` 与 `scene_context
 
 必须遵守的机器约束（**不是建议，是会被点名的**）：
 
-- **R-EC2**：新组件/新字段宿主必须在 `rgl/scene_context.cppm` 有 `export struct`
-  （`tools/checks/config.py` 的 `ECS_COMPONENT_MODULE`）。R-EC1 不拦 `glm::dvec3`。
+- **R-EC2**：新组件/新字段宿主必须在契约模块集合（`rgl/base/scene_context.cppm`、
+  `rgl/base/physics_types.cppm` 或 `rgl/base/physics_scene_types.cppm`，名单 =
+  `tools/checks/config.py` 的 `ECS_COMPONENT_MODULES`）有 `export struct`。R-EC1 不拦
+  `glm::dvec3`。
 - **`generated_init_checks`（债-118）棘轮只准降不准升**：跨侧布局 struct 一律**指定初始化**，
   改类型时不许把 `{a,b,c}` 位置聚合初始化写回去。
 - **反射管线不加 double 档**：`tools/checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 与

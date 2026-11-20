@@ -31,9 +31,29 @@
 
 分区实现单元（`module X:impl;`）按主模块 `X` 的层归属；纯实现单元同样要扫，
 因为上面那条逆向边正是从分区实现单元发出来的。
+
+## 同一文件的第二条规则：渲染闭包（`render_closure_checks`）
+
+`docs/物理模块化_plan.md` §3 第一行：`rlgfx` / `rlframe` 的**传递** import 闭包里不许出现
+`physics*` 模块。它住这里而不是新开一个文件，理由与上面那条同源——**归属解析只有这一套**
+（`parse_layer_of_file` + 五份清单 + `parse_module_file`）；另起一套「哪些模块算渲染侧」
+就是开第二个真相源，而第二个真相源一定漂。两条规则的问法不同：那条看「一条边的方向跨没跨层」，
+这条看「从渲染层出发够不够得着物理」。
+
+口径里最容易错、也真的错过的一条：**分区实现单元的 import 并入主模块**
+（`module ecs:impl;` 里的 `import physics_scene;` 就是 `ecs` 的依赖）。阶段 1 的第一版手工
+核对脚本只从主模块名出发，于是把当时唯一那条承重边读成"渲染侧 0 处物理依赖"——**假绿**，
+且是"看起来已完工"那一类。本规则的两条阳性锚点（写进 §8）就是为了让这个洞不能再自己长回来：
+一条给 rlgfx 主模块加物理 import，一条给 **rlframe 的分区实现单元**加。
+
+🔴 已知盲区（本刀不修，已交付报告点名）：上面那条 `lib_layering_checks` 吃的是
+`parse_module_file().imps`，而它不认 `export import`（全仓 28 处，含 `physics.cppm:31`
+的 `export import physics_types;`）⟹ 逆向边若写成 `export import` 就看不见。本规则自己
+补扫了 `export import`（`_import_edges_of`），那条规则没有。
 """
 
 import re
+from collections import deque
 
 from config import LIB_LAYER_LIST_VARS, LIB_LAYER_ORDER, ROOT
 from fs import rgl_cppm_files, read_text
@@ -128,3 +148,200 @@ def lib_layering_checks() -> list[Warning]:
                     f"（{tfile}）。依赖只能同层或向下——把逻辑挪到职责归属正确的那一层，"
                     f"或把被依赖的部分下沉；不要为了让分层好看而扭曲逻辑归属", "error"))
     return warnings
+
+
+# ─── 渲染闭包（docs/物理模块化_plan.md §3 第一行 → §4 第 4 段）─────────────────────
+# 「`rlgfx` / `rlframe` 的**传递** import 闭包里不许出现 `physics*` 模块」= 物理模块化三条
+# 不变量里唯一静态可判的那条（另两条要真设备/真链接，属 `just gates` 与第 3 段）。
+
+# LIB_LAYER_ORDER 的下标：rlgfx(1) 与 rlframe(3)。写死下标而不是名字，是因为本文件的
+# 层序号唯一真相源就是 config.LIB_LAYER_LIST_VARS 的**清单顺序**（与 module_names 同源）。
+RENDER_CLOSURE_LAYERS = (1, 3)
+# 物理模块按**前缀**认。阶段 1 特意把 `procedural_presets_physics` 改名成 `physics_presets`
+# 就是为了让这条规则不需要维护「哪些模块算物理」的名单（名单 = 第二个真相源，必漂）。
+PHYSICS_MODULE_PREFIX = "physics"
+
+# `export import X;` 也是一条真 import 边，而 parse_module_file 的 IMPORT_RE 只认行首
+# `import`、**不收 export 前缀**。实测全仓 28 处 `export import`，其中就有
+# `rgl/base/physics.cppm:31` 的 `export import physics_types;` ⟹ 本规则若只吃 scan.imps，
+# 「某渲染模块 export import 了一个物理模块」这种越界会**结构性看不见** = 假绿。
+# （上面那条分层规则今天也有同一个盲区；那是另一笔账，本刀不动它，见交付报告。）
+_EXPORT_IMPORT_RE = re.compile(r"^\s*export\s+import\s+([\w:]+)\s*;")
+
+# 覆盖面读数（main.py 每次构建印一行）：没跑过 = 空 dict → 打印「**本次未执行**」
+SCAN_RENDER_CLOSURE: dict[str, str] = {}
+
+
+def _import_edges_of(src: str) -> dict[str, int]:
+    """一个 .cppm 的全部 import 边 → {模块基名: 首次出现的行号}（含 `export import`）。
+
+    分区写法 `import X:part;` 与匿名分区 `import :part;` 都取基名；后者基名为空串，
+    由调用方按「指向自己」处理（不算跨模块边）。
+    """
+    scan = parse_module_file(src)
+    edges: dict[str, int] = {}
+    for imp, line in scan.imps.items():
+        edges.setdefault(imp.split(":")[0], line)
+    for i, ln in enumerate(src.splitlines(), 1):
+        m = _EXPORT_IMPORT_RE.match(ln)
+        if m:
+            edges.setdefault(m.group(1).split(":")[0], i)
+    return edges
+
+
+def build_module_graph(layer_of_file: dict[str, int]) -> tuple[
+        dict[str, dict[str, tuple[str, int]]], dict[str, tuple[int, str]], list[str]]:
+    """五份清单 → 「模块基名 → import 边」图（**分区实现单元并入主模块**）。
+
+    🔴 口径就是一条：`module ecs:impl;` 里的 import 也是 `ecs` 的依赖。阶段 1 的第一版手工
+    脚本只从主模块名出发、漏了分区边，于是把仍然存在的 `ecs:impl → physics_scene` 读成"0 处"
+    （假绿）。本函数按基名合并，分区与主接口谁写的边都算在主模块头上。
+
+    @return (邻接表 {基名: {目标基名: (声明这条边的文件, 行号)}},
+             {基名: (层序号, 首次声明它的文件)}, 失效原因列表)
+    """
+    adj: dict[str, dict[str, tuple[str, int]]] = {}
+    where: dict[str, tuple[int, str]] = {}
+    broken: list[str] = []
+    for rel, layer in sorted(layer_of_file.items()):
+        src = read_text(f"{ROOT}/{rel}")
+        if src is None:
+            broken.append(f"{rel} 读不到")
+            continue
+        scan = parse_module_file(src)
+        if scan.name is None:
+            broken.append(f"{rel} 没有具名 module 声明（解析不出模块名）")
+            continue
+        # module X:part; → 主模块名 X（层与边都记在 X 头上）
+        base = scan.name.split(":")[0]
+        where.setdefault(base, (layer, rel))
+        edges = adj.setdefault(base, {})
+        for target, line in _import_edges_of(src).items():
+            if not target or target == base:
+                continue  # 匿名分区 import（`import :impl;`）= 自己，不是跨模块边
+            edges.setdefault(target, (rel, line))  # 同名边取字典序最小的文件
+    return adj, where, broken
+
+
+def render_closure_checks() -> list[Warning]:
+    """从 `rlgfx` / `rlframe` 的全部模块出发做传递闭包，命中 `physics*` 即 error。
+
+    去重口径 = **每条坏边报一条**（源模块 → 物理模块），不是每个渲染起点报一条：阶段 1 实测
+    基线有 25 个渲染模块经同一条 `ecs:impl → physics_scene` 吃到物理，按起点报就是 25 条同文
+    警告，而修的人只需要看一条。
+
+    失效必须出声（同本文件 lib_layering_checks 的纪律）：清单读不到 / 图里一个模块都没有 /
+    两个渲染层各自找不到模块 / 有文件解析不出模块名 / 一条边都没有 ⟹ 都报 error，
+    不许静默返回 0 条（"零警告"会被读成"闭包干净"）。
+
+    @return 每条越界边一个 error 级 Warning（文件:行号 = 那条 import 语句本身）
+    """
+    warnings: list[Warning] = []
+    SCAN_RENDER_CLOSURE.clear()
+    layer_of_file = parse_layer_of_file()
+    if not layer_of_file:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            "render_closure: 读不到库分层清单（LIB_LAYER_LIST_VARS 与 CMakeLists 的 set() "
+            "名不匹配？），渲染闭包规则本次**未执行**——这条 error 的含义是护栏没跑，"
+            "不是闭包干净", "error"))
+        return warnings
+
+    adj, where, broken = build_module_graph(layer_of_file)
+    if broken:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"render_closure: {len(broken)} 个已登记模块解析失败 ⟹ 闭包**不完整**"
+            f"（前 3 条：{'；'.join(broken[:3])}）", "error"))
+    if not where:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            "render_closure: 五份清单里一个模块名都没解析出来（模块声明形态改了？），"
+            "渲染闭包规则本次未执行", "error"))
+        SCAN_RENDER_CLOSURE.clear()
+        return warnings
+
+    roots = sorted(base for base, (layer, _f) in where.items()
+                   if layer in RENDER_CLOSURE_LAYERS)
+    if not roots:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"render_closure: 找不到任何渲染层模块（rlgfx / rlframe 的清单为空或层序号对不上 "
+            f"LIB_LAYER_ORDER={LIB_LAYER_ORDER}），规则未执行", "error"))
+        SCAN_RENDER_CLOSURE.clear()
+        return warnings
+    # 逐层各自要有着落：某一层整体找不到（清单变量改名 / set() 块解析失败）时，
+    # 「另一层还有一堆模块」会让上面的 `if not roots` 骗过去 ⟹ 半个扫描面静默失明。
+    missing_layers = [LIB_LAYER_ORDER[layer] for layer in RENDER_CLOSURE_LAYERS
+                      if not any(l == layer for _b, (l, _f) in where.items())]
+    if missing_layers:
+        warnings.append(Warning("rgl/CMakeLists.txt", 0,
+            f"render_closure: 渲染层 {'、'.join(missing_layers)} 在本仓一个模块都没找到"
+            "（清单变量或层序号与 CMakeLists 脱钩？），那一层的闭包本次**没查**", "error"))
+
+    # 起点自身就是物理模块（层登记错了）⟹ 当场点名，别让它混进 BFS 变成"可达集里有物理"
+    for base in roots:
+        if base.startswith(PHYSICS_MODULE_PREFIX):
+            warnings.append(Warning(where[base][1], 0,
+                f"render_closure: 渲染层 {LIB_LAYER_ORDER[where[base][0]]} 里登记着物理模块 "
+                f"'{base}'——起点集合本身含物理，闭包判据失去意义（层归属按职责改回物理那侧）",
+                "error"))
+
+    # 多源 BFS（每个渲染起点深度 0）。🔴 **不进物理模块的邻接表**：一旦落进第一个物理模块就停，
+    # 于是每条报告的最后一跳一定是「非物理模块 → 物理模块」，报出来的行号才有修的价值
+    # （`physics_scene → physics_types` 那种物理内部边不该由渲染闭包规则管）。
+    parent: dict[str, str | None] = {base: None for base in roots}
+    queue = deque(roots)
+    while queue:
+        cur = queue.popleft()
+        for target in sorted(adj.get(cur, {})):
+            if target in parent:
+                continue
+            parent[target] = cur
+            if not target.startswith(PHYSICS_MODULE_PREFIX):
+                queue.append(target)
+
+    # 越界边：可达集内每条「非物理 → 物理」的直接边，按 (源, 目标) 去重
+    bad_edges: list[tuple[str, str, str, int]] = []
+    for src in sorted(parent):
+        if src.startswith(PHYSICS_MODULE_PREFIX):
+            continue
+        for dst, (rel, line) in sorted(adj.get(src, {}).items()):
+            if dst.startswith(PHYSICS_MODULE_PREFIX):
+                bad_edges.append((src, dst, rel, line))
+    for src, dst, rel, line in bad_edges:
+        chain = [src]
+        node = parent.get(src)
+        while node is not None:
+            chain.append(node)
+            node = parent.get(node)
+        chain.reverse()
+        root = chain[0]
+        warnings.append(Warning(rel, line,
+            f"渲染闭包越界：{LIB_LAYER_ORDER[where[root][0]]} 的 '{root}'（{where[root][1]}）"
+            f"的传递 import 闭包含物理模块 '{dst}'"
+            f"{'（' + where[dst][1] + '）' if dst in where else ''}。"
+            f"直接边 = {' → '.join(chain)} → {dst}，语句在 {rel}:{line}。"
+            f"渲染侧不许认识物理（docs/物理模块化_plan.md §3）：帧内时序走 "
+            f"`frame_hooks` 的两个通用槽（组合根注册），契约类型走 `physics*_types` 下沉",
+            "error"))
+
+    SCAN_RENDER_CLOSURE.clear()
+    SCAN_RENDER_CLOSURE.update({
+        "模块": str(len(where)),
+        "边": str(sum(len(v) for v in adj.values())),
+        "渲染起点": str(len(roots)),
+        "闭包内物理模块": str(len({dst for _s, dst, _r, _l in bad_edges})),
+        "越界边": str(len(bad_edges)),
+    })
+    return warnings
+
+
+def render_closure_readout() -> str:
+    """扫描面读数；没跑过 = 空串（main.py 据此打「未执行」）。
+
+    留这一行的理由同反射/RPC 那几条：**「闭包干净」与「闭包根本没查」的输出必须一眼可分**。
+    """
+    if not SCAN_RENDER_CLOSURE:
+        return ""
+    return (f"模块 {SCAN_RENDER_CLOSURE['模块']} 个基名 / import 边 "
+            f"{SCAN_RENDER_CLOSURE['边']} 条（含分区与 export import）/ 渲染起点 "
+            f"{SCAN_RENDER_CLOSURE['渲染起点']} 个（rlgfx+rlframe，分区并入主模块）/ "
+            f"闭包内物理模块 {SCAN_RENDER_CLOSURE['闭包内物理模块']} 个 / 越界边 "
+            f"{SCAN_RENDER_CLOSURE['越界边']} 条")

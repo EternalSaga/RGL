@@ -191,8 +191,9 @@ export void taaSystem(entt::registry& rg);
 
 /**
  * 帧循环（main 启动流末站，运行到 AppExit 为止）：每帧 = eventSystem（事件/窗口状态）
- * → resizeSystem（尺寸变化重建）→ 显式 system 链（camera→origin→animation→bounds→
- * projection→taa→renderlist，顺序即数据流契约）→ drawFrame 盲执行 FrameDrawList。
+ * → resizeSystem（尺寸变化重建）→ 显式 system 链（顺序由 `frame_hooks::framePhaseOrder` 给出：
+ * preCamera?→camera→postCamera?→animation→bounds→projection→taa→renderlist，两个问号位是
+ * 组合根填的通用帧槽，没填就不插对应 system）→ drawFrame 盲执行 FrameDrawList。
  * @param rg registry（读写全部每帧 context：WindowExtent/AppExit/InputEvents/Camera/
  *   SceneSpin/SceneBounds/ViewProjection/FrameDrawList）
  * @param renderer 执行器（resize/drawFrame；swapchain/resources 引用经它取）

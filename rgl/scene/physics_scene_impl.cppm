@@ -13,7 +13,9 @@ module physics_scene:impl;
 import physics_scene; // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import rlstd;
 import physics;
+import physics_types;  // RigidBody（遍历 Transform+RigidBody 的那一步）
 import physics_script; // PhysicsScript（脚本 system；有脚本时由它编排本帧动作）
+import physics_scene_types;  // PhysicsActions / 球池 / 投球模板（物理自己的场景契约）
 import scene_context;
 import scene_data; // kSceneMatrixCapacity（球池的对象矩阵槽预算）
 import camera;    // InputEvents / Camera / cameraForward

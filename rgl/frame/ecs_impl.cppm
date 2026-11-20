@@ -18,7 +18,7 @@ import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
-import physics_scene;   // 刚体物理的帧首输入 + 每帧步进/位姿回写（rlscene 胶水层）
+import frame_hooks;     // 两个通用帧槽（preCamera / postCamera）+ 帧相顺序唯一真相源（本分区不认识物理）
 import diagnostics;     // texel_canary 诊断单例（configs/diagnostics.lua）
 import input_probe;     // 脚本化输入探针（2026-09-28 输入链回归护栏，帧循环 tick）
 import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，docs/archive/phase9_plan.md）
@@ -35,6 +35,9 @@ namespace RGL {
 
 // 帧循环各 system + renderSystem 定义（2026-09-02 编译提速 A 方案）：system 体移出
 // 接口 TU——BMI 只含 renderSystem 声明与 context struct；本单元是叶子边。
+// 🔴 本单元只认识 `frame_hooks` 的**两个通用槽**（preCamera / postCamera），不认识物理
+// （阶段 2 前这里是硬编码的 `physics_input` / `physics` 两条 + `import physics_scene;`，
+//  那条边就是 docs/物理模块化_plan.md §3 第一行闭包规则要守的东西）。谁占槽由组合根决定。
 
 /**
  * 场景整体时间旋转（SceneSpin）：angle += dt * speed；matrix = rotate(axis, angle)。
@@ -356,10 +359,14 @@ void taaSystem(entt::registry& rg) {
 
 
 /**
- * 每帧 system（执行顺序 = 注册顺序，即数据流契约；新增 system = 此处 push_back）。
+ * 每帧一条 system（执行顺序 = 本向量序，即数据流契约）。
+ *
+ * 表**不是**手写的：条目由 `framePhaseOrder(...)` 返回的相位逐个映射而来（顺序的唯一真相源
+ * 在 `frame_hooks`，见下面 renderSystem 里的构造点），新增一个相位 = 改 frame_hooks +
+ * 本文件的 switch 各加一处，两者都是显式改动，漏一个都编不过 / 立刻少一条 system。
  */
 struct FrameSystem {
-	const char* name;  // system 名（文档/日志标识，执行路径不读取）
+	std::string_view name;  // profiler zone 标签（可选 system 的名字取自 hook 的 name，不写死在本文件）
 	std::function<void(entt::registry&, float dt)> fn;
 };
 
@@ -545,10 +552,95 @@ std::optional<Error> drawFrameChecked(RGL::Renderer& renderer, entt::registry& r
 
 // FrameStatsTracker（帧时间统计旁路）已拆至 ecs_frame_diag.cppm（批 14.3 文件长度红线；职责边界 = system 语义 vs 观测旁路）
 
+/**
+ * 按 `framePhaseOrder` 构建本帧 system 表——**顺序的唯一真相源在 `frame_hooks`**，本函数只做
+ * 「相位 → 实现」的映射。出厂帧内数据流：
+ *   preCamera?（组合根填的「相机前」槽）
+ *   → camera（InputEvents→Camera；消费事件时会清空队列）
+ *   → postCamera?（组合根填的「相机后」槽）
+ *   → animation（SceneSpin）→ bounds（Bounds→SceneBounds）
+ *   → projection（Camera+SceneBounds+WindowExtent→ViewProjection，**并生产 RenderOrigin**：
+ *   相对坐标批 5 第 1 刀起原点是本 system 内部算的（粒度 ← 级联球半径 ← near/far，三者
+ *   唯一同在处），批 4 第二刀那份「view 减原点」现在吃的是它自己刚写的值）
+ *   → taa（抖动注入 + 帧间簿记，批 12.6）→ renderlist（→FrameDrawList，实例矩阵
+ *   批 3 起、灯数据 eyePos/position 批 4 第二刀起、阴影盒心回减批 5 第 1 刀起吃原点）
+ * 🔴 批 4 第一刀新增、批 5 第 1 刀改写的次序约束：**projection 必须排在 taa 与 renderlist
+ *   之前** —— 那两者读的都是 projection **本帧**写的原点（taa 还要拿它跟自己记的上一帧原点
+ *   算跨帧差）。原来这条由「origin 排在 taa 之前」保证，而 origin 又必须排在 camera 之后；
+ *   搬进 projection 之后两个约束合成一个，少一个可错点。
+ *   把这几条的相对位置改错的后果不是「图变」而是「图在门关态也不变、门开态静默错位」，
+ *   所以它由 tests/test_render_origin.cppm / test_coordinate_rebase.cppm /
+ *   test_taa_cross_frame.cppm / test_view_light_rebase.cppm 的闭式用例守（不是由截图锚守）。
+ * 🔴 本分区**不认识物理**（阶段 2 的刀）：两个可选槽里放谁由组合根决定（出厂唯一填写方 =
+ *   `main:physics`），profiler 标签也跟着取 hook 自带的 `name`（"physics_input" / "physics"
+ *   不写死在这里）。没有 FrameHooks ctx / 槽为空 = 不插对应 system（旧场景零行为变化）。
+ *   「为什么相机前必须是输入翻译、相机后必须是步进」的时序理由在 `physics_scene` 的文件头，
+ *   而**槽位顺序本身**由 tests/test_frame_hooks.cppm 逐序列钉（交换两个槽必须让它红）。
+ *
+ * @param rg 场景 registry（读 FrameHooks ctx；system 执行时读写其余 ctx）
+ * @param resources 资源内核（renderListSystem 的 GPU 槽来源）
+ * @param renderer 渲染器（renderListSystem 的 env/帧槽来源）
+ * @param assets 资产表（renderListSystem 消费）
+ * @param renderListState 帧局部存储（renderListSystem 每帧填）
+ * @return 按执行顺序排列的 system 表（构造期一次；槽可用性在调用时再次判定）
+ */
+std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& resources,
+	RGL::Renderer& renderer, const RGL::AssetTable& assets, RenderListState& renderListState) {
+	FrameHooks* hooks = rg.ctx().find<FrameHooks>();
+	// 槽可用性判据用 FrameHooks 自己的成员（不在这里另写一份"has_value 就算有"）
+	const bool hasPreCamera = hooks != nullptr && hooks->hasPreCamera();
+	const bool hasPostCamera = hooks != nullptr && hooks->hasPostCamera();
+	std::vector<FrameSystem> systems;
+	systems.reserve(8u);
+	for (const auto phase : framePhaseOrder(hasPreCamera, hasPostCamera)) {
+		switch (phase) {
+		case FramePhase::preCamera:
+			// 每次调用现读槽（不快照）：组合根在帧循环期间换掉 fn，下一帧即生效。
+			// 调之前再判一次 hasPreCamera（槽被清空 = no-op，不解引用空 optional）。
+			systems.push_back({hooks->preCamera->name,
+				[hooks](entt::registry& rg, float) {
+					if (hooks->hasPreCamera())
+						hooks->preCamera->fn(rg);
+				}});
+			break;
+		case FramePhase::camera:
+			systems.push_back({"camera", [](entt::registry& rg, float dt) { cameraSystem(rg, dt); }});
+			break;
+		case FramePhase::postCamera:
+			systems.push_back({hooks->postCamera->name,
+				[hooks](entt::registry& rg, float dt) {
+					if (hooks->hasPostCamera())
+						hooks->postCamera->fn(rg, dt);
+				}});
+			break;
+		case FramePhase::animation:
+			systems.push_back({"animation", [](entt::registry& rg, float dt) { animationSystem(rg, dt); }});
+			break;
+		case FramePhase::bounds:
+			systems.push_back({"bounds", [](entt::registry& rg, float) { boundsSystem(rg); }});
+			break;
+		case FramePhase::projection:
+			systems.push_back({"projection", [](entt::registry& rg, float) { projectionSystem(rg); }});
+			break;
+		case FramePhase::taa:
+			systems.push_back({"taa", [](entt::registry& rg, float) { taaSystem(rg); }});
+			break;
+		case FramePhase::renderlist:
+			systems.push_back({"renderlist", [&](entt::registry& rg, float) { renderListSystem(rg, resources, renderer.getEnvironmentRef(), assets, renderListState,
+				// ★M-1b：本帧录制槽（drawFrame **之前**取；slot 只在 drawFrame 末尾 advance ⟹
+				// 采集期与录制期同值，执行器 prepareMdiShadowRows 有机器核对，失配 = 抛）
+				renderer.currentFrameSlot()); }});
+			break;
+		}
+	}
+	return systems;
+}
+
 }  // namespace
 
-/** 实现流水（语义/契约见接口声明）：构建显式 system 列表（camera→origin→animation→bounds→
- * projection→renderlist）→ 主循环：eventSystem → AppExit 判定 → dt clamp [0, 0.1s]
+/** 实现流水（语义/契约见接口声明）：按 `framePhaseOrder` 构建显式 system 列表
+ * （preCamera?→camera→postCamera?→animation→bounds→projection→taa→renderlist）→
+ * 主循环：eventSystem → AppExit 判定 → dt clamp [0, 0.1s]
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
  * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）
  * → onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
@@ -574,39 +666,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// 帧时间统计（状态与打印见 FrameStatsTracker；tick 挂在帧尾）
 	FrameStatsTracker stats{diagnostics().frameStats};
 
-	// system 顺序（数据流契约）：
-	//   physics_input（InputEvents→PhysicsActions；必须在 camera 之前，相机消费即清空）
-	//   → camera（InputEvents→Camera）→ physics（固定步推进 + Transform 回写；用本帧相机）
-	//   → animation（SceneSpin）→ bounds（Bounds→SceneBounds）
-	//   → projection（Camera+SceneBounds+WindowExtent→ViewProjection，**并生产 RenderOrigin**：
-	//   相对坐标批 5 第 1 刀起原点是本 system 内部算的（粒度 ← 级联球半径 ← near/far，三者
-	//   唯一同在处），批 4 第二刀那份「view 减原点」现在吃的是它自己刚写的值）
-	//   → taa（抖动注入 + 帧间簿记，批 12.6）→ renderlist（→FrameDrawList，实例矩阵
-	//   批 3 起、灯数据 eyePos/position 批 4 第二刀起、阴影盒心回减批 5 第 1 刀起吃原点）
-	// 🔴 批 4 第一刀新增、批 5 第 1 刀改写的次序约束：**projection 必须排在 taa 与 renderlist
-	//   之前** —— 那两者读的都是 projection **本帧**写的原点（taa 还要拿它跟自己记的上一帧原点
-	//   算跨帧差）。原来这条由「origin 排在 taa 之前」保证，而 origin 又必须排在 camera 之后；
-	//   搬进 projection 之后两个约束合成一个，少一个可错点。
-	//   把这几条的相对位置改错的后果不是「图变」而是「图在门关态也不变、门开态静默错位」，
-	//   所以它由 tests/test_coordinate_rebase.cppm / test_taa_cross_frame.cppm /
-	//   test_view_light_rebase.cppm / test_render_origin.cppm 的闭式用例守（不是由截图锚守）。
-	std::vector<FrameSystem> systems{
-		// 刚体输入必须在 camera **之前**：cameraSystem 消费 InputEvents 时会清空队列，
-		// 而 physicsSystem（相机之后）要用本帧相机姿态决定投球方向。两段之间经
-		// PhysicsActions 这个一帧请求跨过去（时序 → physics_scene.cppm 文件头）。
-		// 无 PhysicsWorld ctx 时两个 system 各自首行早退（旧场景零行为变化）。
-		{"physics_input", [](entt::registry& rg, float) { physicsInputSystem(rg); }},
-		{"camera",     [](entt::registry& rg, float dt) { cameraSystem(rg, dt); }},
-		{"physics",    [](entt::registry& rg, float dt) { physicsSystem(rg, dt); }},
-		{"animation",  [](entt::registry& rg, float dt) { animationSystem(rg, dt); }},
-		{"bounds",     [](entt::registry& rg, float) { boundsSystem(rg); }},
-		{"projection", [](entt::registry& rg, float) { projectionSystem(rg); }},
-		{"taa",        [](entt::registry& rg, float) { taaSystem(rg); }},
-		{"renderlist", [&](entt::registry& rg, float) { renderListSystem(rg, resources, renderer.getEnvironmentRef(), assets, renderListState,
-			// ★M-1b：本帧录制槽（drawFrame **之前**取；slot 只在 drawFrame 末尾 advance ⟹
-			// 采集期与录制期同值，执行器 prepareMdiShadowRows 有机器核对，失配 = 抛）
-			renderer.currentFrameSlot()); }},
-	};
+	// system 表由 `buildFrameSystems` 按 `framePhaseOrder` 生成（顺序真相源与注释 → 该函数）
+	std::vector<FrameSystem> systems = buildFrameSystems(rg, resources, renderer, assets, renderListState);
 
 	float prevTicks = static_cast<float>(SDL_GetTicks());
 

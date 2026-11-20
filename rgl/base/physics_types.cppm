@@ -21,6 +21,14 @@ module;
  *
  * `staticBody` / `dynamicBody` 与 `box` / `sphere` 都是**闭集合**，新形态要编译器点名
  * （`-Wcovered-switch-default` 的既有纪律）；用两个布尔会造出表达不了的组合。
+ *
+ * ## 为什么 `RigidBody`（ECS 组件）也住在这一层
+ *
+ * 它的字段只有 `uint32_t` / 本模块的两个值类型 / `float` / `glm::dmat4` —— **一个 entt 类型都
+ * 没有**（组件挂在哪枚 entity 上是 `physics_scene` 的事，不是组件自己的事）。原先它住
+ * `scene_context`（渲染的场景契约模块），于是"渲染侧 import 场景契约就能看见物理"这条边一直
+ * 存在（docs/物理模块化_plan.md §1.1 第一行）。判据只有一条：需不需要 entt / registry ——
+ * 不需要就留在本层，需要的那几枚（`PhysicsActions` / 球池 / 网格模板）在 `physics_scene_types`。
  */
 export module physics_types;
 
@@ -78,6 +86,34 @@ export struct PhysicsBodyDesc {
 	float mass = 1.0f;                                 ///< 动态刚体质量（kg；> 0）
 	float friction = 0.5f;                             ///< 摩擦系数 [0,1]
 	float restitution = 0.0f;                          ///< 弹性系数 [0,1]
+};
+
+/**
+ * 刚体组件（挂在**单个 primitive entity**上；物理把它当刚体，渲染照旧读 `Transform`）。
+ *
+ * ## 为什么挂 primitive 而不是场景根
+ * 现行 ECS 无层级求值（"Phase 2 无层级嵌套"），根上的 `Transform` 不会自动传给子节点。
+ * 第一版物理只支持**单 primitive 实体**（proc_box / proc_sphere / proc_ground / cube），
+ * 物理直接移动该 primitive 的 `Transform.absolute`，渲染侧零改动。多 primitive 模型
+ * 要物理时另开一刀（要么做层级求值，要么一个 primitive 一个刚体）。
+ *
+ * ## 字段口径
+ * - `body` = `PhysicsWorld::addBody` 的句柄（0 = 尚未注册 / 注册失败）；
+ * - `initialAbsolute` = 注册时的绝对层位姿，`R` 键重置回它（**双精度**，不是矩阵影子）；
+ * - `poolBall` = 运行时球池成员（R 键时休眠而不是唤醒；池球在场景外待命）。
+ *
+ * `Math` 口径：`shape` 是**局部空间**（刚体原点 = 实体原点），与 `CullSphere` 的
+ * node-local 同空间；`Transform` 的均匀缩放已经折进 shape（注册期乘进半轴/半径）。
+ */
+export struct RigidBody {
+	uint32_t body = 0;                               ///< PhysicsWorld 句柄（0 = 无）
+	PhysicsShape shape;                              ///< 局部空间碰撞形状（scale 已折入）
+	PhysicsMotion motion = PhysicsMotion::dynamicBody; ///< 静态 / 动态
+	float mass = 1.0f;                               ///< 动态质量（kg；静态忽略）
+	float friction = 0.5f;                           ///< 摩擦 [0,1]
+	float restitution = 0.0f;                        ///< 弹性 [0,1]
+	glm::dmat4 initialAbsolute{1.0};                 ///< 注册时绝对层位姿（R 键重置目标）
+	bool poolBall = false;                           ///< 运行时球池成员（R 键休眠，不参与重置）
 };
 
 /**

@@ -37,6 +37,8 @@ import rlstd;
 import lua.embed;
 import physics;
 import physics_scene;  // 三个批量 kernel（throw/push/reset）——脚本与 C++ 输入复用同一批
+import physics_types;       // RigidBody（脚本 spawn 出来的实体要挂它；2026-11-20 起住纯值层）
+import physics_scene_types;  // PhysicsActions / PhysicsMeshTemplates（spawn 用的网格模板）
 import scene_context;
 import scene_data;    // kSceneMatrixCapacity（脚本 spawn 的对象矩阵槽预算）
 import camera;        // Camera / cameraForward

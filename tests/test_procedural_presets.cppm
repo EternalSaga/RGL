@@ -123,6 +123,7 @@ import procedural_geometry;     // makeBox / makeUVSphere（反向用例与墙�
 import procedural_model;        // makeProceduralModel + diagnoseUploadableModel（上传前对账）
 import procedural_preset_data;  // 刀 4b-0：加载值 + 判据阈值（与启动校验同一组数）
 import procedural_presets;
+import physics_presets;       // physicsShapeOfPreset（2026-11-20 起住物理侧；与渲染几何同一份加载值）
 import physics_types;           // physicsShapeOfPreset 的产物（PhysicsShape / PhysicsShapeKind）
 
 namespace RGL {

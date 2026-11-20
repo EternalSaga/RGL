@@ -48,7 +48,9 @@ import rlstd;
 import physics;
 import physics_script;
 import camera;         // Camera（FFI 的投球/推塔 kernel 要吃它）
-import scene_context; // PhysicsActions
+import physics_types;       // RigidBody（刚体组件；2026-11-20 起住物理的纯值层）
+import physics_scene_types; // PhysicsActions / PhysicsMeshTemplates
+import scene_context; // Transform / MeshRef / MaterialRef / CullSphere / NextObjectSlot
 
 using namespace RGL;
 
