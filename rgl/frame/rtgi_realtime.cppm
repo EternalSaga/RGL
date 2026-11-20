@@ -457,6 +457,25 @@ public:
 	 *                     bool 选三条输入附件名），本参数只是让节点体绑的槽与图声明的那几条边
 	 *                     **指同一张图**——两处必须同源（一边换一边没换 = 描述符指一张图而 barrier
 	 *                     布局按另一张图转，VVL 报布局不符）。
+	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（= `(*gbSlots)[3]`，
+	 *        契约表序；与 `RtgiRestirInit` 那族吃的是**同一枚**槽，装配层领，本类不 ensure）。
+	 *        2026-11-19 噪点批：交付态的编译产物读**中心格**的 `.g`（perceptual roughness）喂给
+	 *        共享核的法向门 σ_eff = σ_n + r⁴（推导 → `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`）。
+	 *        🔴 **只有交付臂烘这条 mapping**（2026-11-20 B′）：门关 / legacy 两档吃的 SPV 里连
+	 *        binding 7 都没有（OFF 态编译单元），所以那一臂的 mapping 表少一条——与 `g_len`
+	 *        （门关图里没有、但 SPV 声明了 ⟹ 必须别名）方向相反，别照搬那条手法。
+	 * @param splitTail 装配层折好的**分通道档合取**（`main_gi.cppm` 那枚 `splitTailArm`）：本类
+	 *        只用它选**哪一枚编译产物**（唯一决定点
+	 *        `rtgi_realtime_denoise.cppm::atrousNormalRoughAware` + `atrousSpvPath`）。
+	 *        🔴 **不是一枚 push 位**：2026-11-19 第一版就是走 push 位，门关 / legacy 两枚逐位锚
+	 *        各漂 38 / 43 个像素（σ 从编译期常量变运行时值 ⟹ `/(2σ²)` 折不成倒数），运行时门
+	 *        挡不住浮点重排（同 `light.frag` 的 IZB_CONSUME 教训）⟹ 改成按臂出变体。
+	 *        🔴 它与上面的 `nrdShape` **不是一件事**，也不许并成一个：`nrdShape` 管"读哪三张图 +
+	 *        σ_l 吃不吃 1/√A"（门关臂也在跑三轮滤波，那两件事按 nrdShape 分），本位管"法向 σ
+	 *        吃不吃粗糙度"（本批只允许交付臂变）。自变量搞错 = 门关臂换核 = 锚 `93be0118` 红。
+	 *        ⚠ 与 `specPath` 也不同源：那枚是身份位（这一路是 diffuse 还是 spec），本枚是档位
+	 *        （这一档吃哪枚产物）；两路 à-trous **同一个变体**（同一臂内两路仍共用同一枚 SPV，
+	 *        P2a 那条"两路不许有核之差"的约束没动，理由逐字同 `kRtgiAtrousStagesSpec` 的 step 判据）。
 	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
 	 *                     **只吃 `sigmaLuma` 一枚**（σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：
 	 *                     它**不随 `nrdShape` 分档**
@@ -485,9 +504,10 @@ public:
 	 *        只剩**信号本身**（spec 是 demod 后除过 F0 的量，方差也按各自的域算）。
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t round,
+		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
+		vk::Extent2D renderExtent, uint32_t round,
 		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
-		bool specPath);
+		bool specPath, bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -608,12 +628,24 @@ public:
 	 *                     （出厂态，逐字不变）。🔴 与图侧 `appendRtgiDenoiseTail` 给本 pass 挂的那条
 	 *                     输入边**同一个 bool**，理由逐字同 `RtgiAtrous` 那条（两条独立的路各写一份
 	 *                     迟早漂）。输出 `rtgi_diffuse_full` **不随它变**（消费者 binding 52 指它）。
+	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（= `(*gbSlots)[3]`，装配层
+	 *        领，本类不 ensure）。2026-11-19 噪点批：交付态的编译产物读**查询像素自己**的 `.g` 喂
+	 *        法向门 σ_eff = σ_n + r⁴。🔴 **只有交付臂烘这条 mapping**（2026-11-20 B′）：OFF 态那枚
+	 *        产物里没有 binding 4。图侧那条读边**恒发**（附件在每一档的图里都在）。
+	 * @param splitTail 装配层折好的分通道档合取，与三轮 à-trous 吃的是**同一个局部量**：本类只用
+	 *        它选**哪一枚编译产物**（决定点 `upsampleNormalRoughAware` + `upsampleSpvPath`）。
+	 *        🔴 **不是一枚 push 位**（2026-11-19 第一版是，两枚逐位锚各漂 38 / 43 个像素；理由与
+	 *        先例 → `rtgi_realtime_denoise.cppm::atrousNormalRoughAware` 那条，不重述）。
+	 *        🔴 两路不同源的现场 = 上采样与 à-trous 的边缘停止强度分叉，交付读数里那部分差会被
+	 *        归因到"核"（与两路 à-trous 不许有不同 step 同一条理由）；而门关/legacy 两档必须逐位
+	 *        不变（`93be0118` / `7dc038e7` 两枚锚，**legacy 那一枚只吃本 pass 这一条**）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、
 	 *                           `makeMappedCompute` 的三类构造期抛
 	 */
 	RtgiUpsample(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, bool enabled,
-		bool nrdShape);
+		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
+		vk::Extent2D renderExtent, bool enabled,
+		bool nrdShape, bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同链上另三个类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。

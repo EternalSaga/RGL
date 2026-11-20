@@ -294,6 +294,24 @@ constexpr uint32_t kOpNrdNormHitDist = 26;
 /// 27 这个号位是**新开**的（24/25 = 已整件回退那两刀的保留槽，编号不复用）。
 constexpr uint32_t kOpNrdHistoryConfidence = 27;
 
+// ── 2026-11-19 噪点批：交付臂的 2×2 双线性取格 + 支撑折减（op28）与粗糙度感知法向门（op29）──
+// 28/29 都是**新开**号位（24/25 仍是已整件回退那两刀的保留槽，编号不复用）。
+// 被测的是**产品真函数**：`rtgi_nrd_temporal` 交付臂那条路径调的就是 `nrdBilinearTaps` /
+// `nrdSupportFoldedAlpha`，三轮 à-trous / 湿面后置滤波 / 上采样调的就是
+// `rtgiAtrousEdgeWeight` / `rtgiNormalEdgeSigma` ⟹ 探针红的地方就是交付面错的地方。
+constexpr uint32_t kOpNrdBilinearFold = 28;
+constexpr uint32_t kFoldSubTapsTiered = 0;   ///< 取格 + 显式倍数 D（[8]）
+constexpr uint32_t kFoldSubTapsProduct = 1;  ///< 取格 + 产品**无参**包装（倍数取模块常量）
+constexpr uint32_t kFoldSubAlpha = 2;        ///< 支撑折减 alphaEff = alpha · Σw
+constexpr uint32_t kFoldSubUnknown = 9;      ///< 未知子模式：恒 0（协议哨兵）
+constexpr uint32_t kOpAtrousEdgeWeight = 29;
+constexpr uint32_t kEdgeSubSigma = 0;        ///< σ_eff 的 r⁴ 律（[6]=base σ、[7]=roughness）
+constexpr uint32_t kEdgeSubWeight = 1;       ///< 核权重（[6]=cosθ、[7]=roughness）
+/// 探针侧**假定**的共享核 σ_n（光滑面那一端）。⚠ 它只是期望值算式里的一个数，真正的对账在
+/// `tests/test_restir_gi.cppm` 的源树锚（`slangNum(kernel,"kSigmaNormal") == 0.05`）：少了那条，
+/// 本文件改常数会绿、产品换档会静默分叉（先例 = op22 的 `kTestFastClipGammaDefault` 与配置档对账）。
+constexpr float kProbeSigmaNormal = 0.05f;
+
 /// CPU 侧独立转写（**不调用**被测函数）：线性 RGB → YCoCg。公式出处 = `rtgi_nrd_shape.slang`
 /// 那三条 dot；期望值的独立第二实现。
 struct Ycc3 { float y; float co; float cg; };
@@ -3757,6 +3775,314 @@ TEST_CASE("NRD 历史置信度：完美=1 / 阈值=0 / 法向反向=0 / 守卫�
     //      常量：常量档下 ⑨/⑩ 不会各给 0.0625 / 0.6561。
     CHECK_MESSAGE(std::abs(at(iEpsFloor) - 0.0625f) <= 1e-6f,
         "eps 兜底失效（两条 max 少了一条？）：" << at(iEpsFloor));
+}
+
+// ── 2026-11-19 噪点批（交付臂时域取格 + 粗糙度感知法向门）的两条设备判据 ──────────────────
+//
+// 与源树锚的分工：`tests/test_restir_gi.cppm` 的「2026-11-19 噪点批源树契约」钉**接线与门**
+// （谁调了谁、门关那条腿里一个新符号都不许有、两侧门位吃同一个 bool）；这里钉**数值**：
+// 双线性坐标/权重的对齐口径、折减式只在 α 上、σ_eff 的 r⁴ 律、以及"粗糙面不再下溢成 0"。
+//
+// ## 为什么数值这半只能上设备
+// 三个被测函数都在入口单元之外（`rtgi_nrd_shape.slang` / `rtgi_atrous_kernel.slang`），
+// `just test` 那层拿不到它们；而本批改的恰恰是**只在动的时候才有后果**的东西
+// （2026-11-14 那条"静态 mv=0 时两种写法逐位相同"的教训在这里同形：对齐错了静止档读不出来）。
+//
+// ## 变异红线（读数 → `/tmp/opencode/noisefix/impl/README.md`，全部真跑验红）
+//   M1 核里去掉 r⁴ 项（σ_eff = σ_n）        → op29 的 σ 组 [2]/[0] 红 + 权重组 0.169 那条红
+//   M2 双线性换回 floor 单格（不减 0.5/D）  → op28 ①/② 的权重与落点红（w0 从 1 变 0.5625）
+//   M3 折减换成归一化满权重（alphaEff=alpha）→ op28 ③ 的 fold 组三条全红
+//   M7 对齐项写成 `s - 0.5`（漏除 D）        → op28 ① 的 ①(D=2) 与 ⑤(D=1) 各红一边
+TEST_CASE("NRD 交付臂 2×2 双线性取格与支撑折减：样本点对齐 / 权和恒 1 / D=1 退化 / floor 不是截断 / α 按 Σw 打折") {
+    std::vector<Case> cases;
+    // 取值全取 dyadic（1/4、1/8、1/16、1/32）⟹ `f` 与四个乘积在 fp32 里**逐步精确** ⟹
+    // 逐位判（relTol = absTol = 0）。这不是洁癖：`0.5625` 这类数一旦进容差，
+    // "少减 0.25"这种整档错位就会被 1e-6 的相对容差吃掉一半的分辨力。
+    const auto addTaps = [&](const char* name, float sx, float sy, float downscale,
+                             float wI0x, float wI0y, float w0, float w1, float w2, float w3) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdBilinearFold;
+        c.selectedTargetPdf = static_cast<float>(kFoldSubTapsTiered);   // [3]
+        c.a.pos = {sx, sy, downscale};                                  // [6][7][8]
+        std::array<float, kOutFloats> e{};
+        e[0] = wI0x;  e[1] = wI0y;
+        e[2] = w0;    e[3] = w1;    e[4] = w2;    e[5] = w3;
+        e[6] = 1.0f;                        // 🔴 四格权重和恒 = 1（纯几何事实，与有效性无关）
+        e[7] = downscale;
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // ① **对齐锚（本刀最要紧的一格）**：样本点在 `i + 0.5/D` ⟹ D=2 时 `s = i + 0.25` 必须
+    //    回到 tap `i` 且权恰 1。少减那 0.25 会给 `f = (0.25, 0.25)` ⟹ `w0 = 0.5625`，
+    //    而静止档（mv=0）里 `s` **正是** `px + 0.25` ⟹ 每帧都把历史与右/下邻格混起来。
+    const size_t tAligned = addTaps("①D=2 s=(10.25,20.25) ⟹ i0=(10,20) 权 (1,0,0,0)",
+        10.25f, 20.25f, 2.0f, 10.0f, 20.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+    // 自证本条**确实**能区分"不减 0.5/D"（否则"看起来有期望表"会把它读成已覆盖）：
+    {
+        const float fxNoAlign = 10.25f - std::floor(10.25f);   // 不减 ⟹ f = 0.25
+        const float w0NoAlign = (1.0f - fxNoAlign) * (1.0f - fxNoAlign);
+        const bool differs = w0NoAlign != cases[tAligned].expected[2];
+        REQUIRE_MESSAGE(differs,
+            "① 与『不减 0.5/D』的写法同值（" << w0NoAlign << "）⟹ 本条对 M7 失明");
+    }
+    // ② 单轴跨格：`s = i + 0.75` ⟹ `t = i + 0.5` ⟹ `i` 与 `i+1` 各 0.5（任务书那条锚点）。
+    const size_t tHalf = addTaps("②D=2 s=(10.75,20.25) ⟹ x 轴两格各 0.5",
+        10.75f, 20.25f, 2.0f, 10.0f, 20.0f, 0.5f, 0.5f, 0.0f, 0.0f);
+    REQUIRE(cases[tHalf].expected[3] == 0.5f);
+    // ③ 双轴都不对齐 ⟹ 四格乘积（逐位精确），同时验 y 轴那一半（只做 x 的写法在这里红）。
+    const size_t tBoth = addTaps("③D=2 s=(7.875,3.625) ⟹ 四格 (0.234375,0.390625,0.140625,0.234375)",
+        7.875f, 3.625f, 2.0f, 7.0f, 3.0f, 0.234375f, 0.390625f, 0.140625f, 0.234375f);
+    REQUIRE(cases[tBoth].expected[4] == 0.140625f);   // y 那一半单独钉（对称判据的每一半边）
+    // ④ D=1 **退化档**：样本点回到通常的纹素中心 `i + 0.5` ⟹ `s = i + 0.5` 权恰 1。
+    //    这一条与 ① 合起来才排除"M7 的另一半"：把偏移写成常量 `0.5`（不除 D）在 D=2 时
+    //    给 t=(9.75,19.75)、在 D=1 时**恰好正确** ⟹ 只有两档都在表里才红得了一边。
+    const size_t tOne = addTaps("④D=1 s=(10.5,20.5) ⟹ 退化回中心（权 1）",
+        10.5f, 20.5f, 1.0f, 10.0f, 20.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+    REQUIRE(cases[tOne].expected[2] == 1.0f);   // 手推：D=1 时 0.5/1 = 0.5 ⟹ 样本点仍是纹素中心
+    {
+        // 先自证 **D=1 这一档本身区分不了**"偏移写成常量 0.5"（两种写法在 D=1 上逐位同值）：
+        // 它不是失明，是退化档本来同形（与 op23/M26 那条同一口径）。真正把它救回来的是 ①。
+        const float tWrongX = 10.5f - 0.5f;                      // 写成常量 0.5（漏除 D）
+        const float i0Wrong = std::floor(tWrongX);                // = 10（与正确写法同值）
+        const float fWrong = tWrongX - i0Wrong;                   // = 0
+        REQUIRE_MESSAGE(fWrong == 0.0f,
+            "④ 的构造变了（本条要靠『与 ① 合看』排除 M7 的另一半）");
+        // D=2 时"常量 0.5"那版会把 t 推到**前一格**：s=(10.25) ⟹ t=9.75 ⟹ i0=9 ≠ 10。
+        const float i0AtD2 = std::floor(10.25f - 0.5f);
+        const bool wrongTierRed = i0AtD2 != cases[tAligned].expected[0];
+        REQUIRE_MESSAGE(wrongTierRed,
+            "①/④ 两档合看仍区分不了『偏移写成常量 0.5』（它在 D=2 会给 i0="
+            << i0AtD2 << "，正确值 " << cases[tAligned].expected[0] << "）⟹ 对齐锚对 M7 失明");
+    }
+    // ⑤ 负侧（画外）：`floor` 而不是向零截断。截断会把 t=-0.125 读成 i0=0（**画内**），
+    //    而消费者的 `tap >= 0` 守卫正是靠 i0=-1 才拒掉那一格的支撑（少这一格 = 屏幕边缘白借一格）。
+    const size_t tNeg = addTaps("⑤D=2 s=(0.125,0.25) ⟹ i0=(-1,0)（floor 不是截断）",
+        0.125f, 0.25f, 2.0f, -1.0f, 0.0f, 0.125f, 0.875f, 0.0f, 0.0f);
+    REQUIRE_MESSAGE(cases[tNeg].expected[0] == -1.0f, "⑤ 的期望本身必须把画外那格算成 -1");
+    // ⑥ D=4（降级档）：偏移 = 0.5/4 = 0.125；y 轴单独跨格。
+    addTaps("⑥D=4 s=(3.125,7.625) ⟹ i0=(3,7) 权 (0.5,0,0.5,0)",
+        3.125f, 7.625f, 4.0f, 3.0f, 7.0f, 0.5f, 0.0f, 0.5f, 0.0f);
+
+    // ⑦ 产品**无参**包装：倍数由 `rtgi_signal_grid.slang` 的常量给，测试喂不进去 ⟹ 期望值
+    //    改由 **CPU 侧的** `RGL::kRtgiSignalDownscale` 派生（两侧各派一份再比 = 跨侧对账）。
+    //    s 取"样本点那一格"（`i + 0.5/D_cpu`）⟹ 无论产品在哪一档，落点都该是 `i`、权恰 1。
+    {
+        const float tier = static_cast<float>(RGL::kRtgiSignalDownscale);
+        Case c;
+        c.name = "⑦无参包装：s = i + 0.5/D(cpu) ⟹ 落回 i（档位不变式）";
+        c.op = kOpNrdBilinearFold;
+        c.selectedTargetPdf = static_cast<float>(kFoldSubTapsProduct);   // [3]
+        c.a.pos = {100.0f + 0.5f / tier, 50.0f + 0.5f / tier, 0.0f};     // [8] 不被本档读
+        std::array<float, kOutFloats> e{};
+        e[0] = 100.0f;  e[1] = 50.0f;
+        e[2] = 1.0f;    e[3] = 0.0f;  e[4] = 0.0f;  e[5] = 0.0f;
+        e[6] = 1.0f;    e[7] = tier;   // [7] 回显生效倍数：与 CPU 那份对上才是"产品取对了档"
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+    }
+    // ⑧ 支撑折减 `alphaEff = alpha · Σw`：满支撑**逐位不折减**、半支撑打对折、零支撑归零。
+    const auto addFold = [&](const char* name, float alpha, float sumW, float want) {
+        Case c;
+        c.name = name;
+        c.op = kOpNrdBilinearFold;
+        c.selectedTargetPdf = static_cast<float>(kFoldSubAlpha);        // [3]
+        c.a.pos = {alpha, sumW, 0.0f};                                  // [6]=alpha [7]=sumW
+        std::array<float, kOutFloats> e{};
+        e[0] = want;  e[1] = sumW;  e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    const size_t fFull = addFold("⑧(a) α=1/4、Σw=1 ⟹ 1/4（满支撑逐位不折减）", 0.25f, 1.0f, 0.25f);
+    const size_t fHalf = addFold("⑧(b) α=1/4、Σw=1/2 ⟹ 1/8（打对折）", 0.25f, 0.5f, 0.125f);
+    const size_t fZero = addFold("⑧(c) α=1/4、Σw=0 ⟹ 0（调用点须另走默认支）", 0.25f, 0.0f, 0.0f);
+    const size_t fThreeQuarter = addFold("⑧(d) α=1/2、Σw=3/4 ⟹ 3/8", 0.5f, 0.75f, 0.375f);
+    // 🔴 阳性锚点自证：⑧(b)/(d) 与"α 原样返回"（M3 那版）必须不同值，否则整个 fold 组对 M3 失明。
+    const bool foldReducesHalf = cases[fHalf].expected[0] != 0.25f;
+    const bool foldReducesThreeQuarter = cases[fThreeQuarter].expected[0] != 0.5f;
+    REQUIRE_MESSAGE(foldReducesHalf,
+        "⑧(b) 的期望等于『不折减』那版（半支撑仍给满 α）⟹ 折减组对 M3 失明");
+    REQUIRE_MESSAGE(foldReducesThreeQuarter,
+        "⑧(d) 的期望等于『不折减』那版 ⟹ 同上（3/4 支撑必须把 α 打折）");
+    REQUIRE_MESSAGE(cases[fFull].expected[0] == 0.25f, "⑧(a) 的满支撑退化必须逐位等于 α 本身");
+    REQUIRE_MESSAGE(cases[fZero].expected[0] == 0.0f, "⑧(c) 零支撑必须给 0");
+    // ⑨ 未知子模式：恒 0（协议编号不复用；与 op23 的 kReprSubUnknown 同一条纪律）。
+    {
+        Case c;
+        c.name = "⑨未知子模式 ⟹ 恒 0";
+        c.op = kOpNrdBilinearFold;
+        c.selectedTargetPdf = static_cast<float>(kFoldSubUnknown);
+        c.a.pos = {10.25f, 20.25f, 2.0f};
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+    }
+
+    const auto out = runCases(cases);
+    const auto at = [&](size_t i, uint32_t slot) {
+        return out[static_cast<size_t>(i) * kOutFloats + slot];
+    };
+    // ⑩ 性质判据（不重述式子，只判形状）：**同一 α 之下** α_eff 随 Σw 严格单调增，
+    //    且满支撑那一端逐位等于 α 本身。🔴 单调性只能在同 α 的族里判（⑧ 四条里 Σw 与 α 同时变，
+    //    跨族比大小比的是 α 而不是支撑 —— 这条一开始写错过一次，读数当场替我纠了回来）。
+    CHECK(at(fZero, 0u) < at(fHalf, 0u));          // α=1/4：Σw 0 → 1/2
+    CHECK(at(fHalf, 0u) < at(fFull, 0u));          // α=1/4：Σw 1/2 → 1（满支撑逐位回 α）
+    CHECK(at(fFull, 0u) == 0.25f);
+    // 跨族只判"两端夹住"这一条弱形状：α=1/2、Σw=3/4 落在 (α=1/4 满支撑, α=1/2 满支撑) 之间。
+    CHECK(at(fFull, 0u) < at(fThreeQuarter, 0u));
+    CHECK(at(fThreeQuarter, 0u) < 0.5f);
+    // ⑪ 四组取格的权重和**逐位** = 1（"Σw ≤ 1 只在折减之后出现"这条契约的正面：几何权本身和为 1）。
+    for (size_t i = 0; i + 1 < cases.size(); ++i) {
+        if (cases[i].op != kOpNrdBilinearFold)
+            continue;
+        const float sub = cases[i].selectedTargetPdf;
+        if (sub != static_cast<float>(kFoldSubTapsTiered)
+			&& sub != static_cast<float>(kFoldSubTapsProduct))
+            continue;
+        CHECK_MESSAGE(at(i, 6u) == 1.0f, "case " << i << "「" << cases[i].name
+            << "」的四格权重和不是 1：" << at(i, 6u));
+    }
+}
+
+TEST_CASE("à-trous 共享核的粗糙度感知法向门：r=0 逐位回旧式 / 加项恰为 r⁴ / 干石邻域不再下溢为 0 / w 随 r 单调") {
+    std::vector<Case> cases;
+    const auto addSigma = [&](const char* name, float base, float rough,
+                              float wantEff, float wantAtZero, float wantTerm,
+                              double relTol = 0.0, double absTol = 0.0) {
+        Case c;
+        c.name = name;
+        c.op = kOpAtrousEdgeWeight;
+        c.selectedTargetPdf = static_cast<float>(kEdgeSubSigma);        // [3]
+        c.a.pos = {base, rough, 0.0f};                                  // [6]=base [7]=r
+        std::array<float, kOutFloats> e{};
+        e[0] = wantEff;      // σ_eff(base, r)
+        e[1] = wantAtZero;   // σ_eff(base, 0) —— 🔴 必须逐位等于 base（门关/legacy 的退化契约）
+        e[2] = wantTerm;     // σ_eff(0, r) —— 把**加项本身**孤立出来（= r⁴）
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = relTol;  c.absTol = absTol;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // ① **退化契约**：r=0 ⟹ σ_eff 逐位回 base。两个下界各钉一次（共享核 0.05、上采样 0.1）：
+    //    两枚位为 0 的档走的就是这两条 ⟹ 门关/legacy 逐位锚的数值根据在它们身上。
+    const size_t sZeroA = addSigma("①(a) base=0.05、r=0 ⟹ 逐位 = 0.05", kProbeSigmaNormal, 0.0f,
+        kProbeSigmaNormal, kProbeSigmaNormal, 0.0f);
+    const size_t sZeroB = addSigma("①(b) base=0.1、r=0 ⟹ 逐位 = 0.1（上采样那一端）", 0.1f, 0.0f,
+        0.1f, 0.1f, 0.0f);
+    REQUIRE(cases[sZeroB].expected[0] == 0.1f);
+    // ② **加项 = r⁴（逐位）**：取 dyadic 的 r 与 base ⟹ 连加法都是精确的。
+    //    r=0.5 ⟹ r⁴=1/16；r=0.75 ⟹ (3/4)⁴=81/256；r=0.25 ⟹ 1/256。
+    const size_t sHalf = addSigma("②(a) base=0.125、r=0.5 ⟹ 0.1875（加项 1/16）",
+        0.125f, 0.5f, 0.1875f, 0.125f, 0.0625f);
+    addSigma("②(b) base=0.0、r=0.75 ⟹ 81/256", 0.0f, 0.75f, 0.31640625f, 0.0f, 0.31640625f);
+    addSigma("②(c) base=0.125、r=0.25 ⟹ 0.12890625（加项 1/256）",
+        0.125f, 0.25f, 0.12890625f, 0.125f, 0.00390625f);
+    // ③ **实测那一档**（干鹅卵石 roughness 中位 0.737）：加项 ≈ 0.295（期望值出处 = 数学契约
+    //    `pow(r,4)` 的 double 计算，不是抄被测式子），容差给 fp32 的舍入预算。
+    const double r737 = 0.737;
+    const double r4 = r737 * r737 * r737 * r737;
+    const size_t sReal = addSigma("③ base=0、r=0.737 ⟹ r⁴ ≈ 0.295",
+        0.0f, 0.737f, static_cast<float>(r4), 0.0f, static_cast<float>(r4), 1e-6, 1e-9);
+    // 🔴 阳性锚点：加项必须落在 0.29~0.30（= σ_n 的 ~5.9 倍，正是"干石邻域不再断边"的量级）。
+    //    若有人把加项写成 r²（≈0.543）或 r（0.737），本条与 ② 的 dyadic 组一起红。
+    REQUIRE_MESSAGE(std::abs(r4 - 0.295030) < 1e-4,
+        "r⁴ 的期望本身算错了（" << r4 << "）⟹ ③ 是一条会骗人的期望表");
+    REQUIRE_MESSAGE(r4 > 5.0 * kProbeSigmaNormal,
+        "③ 的加项与 σ_n 之比过小 ⟹ 对『门没打开』这种失败不敏感");
+
+    const auto addWeight = [&](const char* name, float cosT, float rough,
+                              float wantRough, float wantZero, double relTol, double absTol) {
+        Case c;
+        c.name = name;
+        c.op = kOpAtrousEdgeWeight;
+        c.selectedTargetPdf = static_cast<float>(kEdgeSubWeight);       // [3]
+        c.a.pos = {cosT, rough, 0.0f};                                  // [6]=cosθ [7]=r
+        std::array<float, kOutFloats> e{};
+        e[0] = wantRough;   // w(σ_eff(base, r))
+        e[1] = wantZero;    // 同一格在 r=0 下的 w（= 本批之前的旧式，同一个被测函数取的对照）
+        e[2] = cosT;        // dot 回显（探针自己的输入摆位自证）
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = relTol;  c.absTol = absTol;
+        cases.push_back(c);
+        return cases.size() - 1;
+    };
+    // ④ **反向用例**：dd=0 且 nd=0（中心格自己 / 等法向邻居）⟹ w 恒恰 1，与 σ 开多大**无关**。
+    //    这条守的是"打开门不等于把边缘停止整条关掉"：若有人把法向项整条删掉，本条仍绿，
+    //    但 ⑤ 与 σ 组会红 —— 两条合起来才封住两个方向。
+    const size_t wSame = addWeight("④ cos=1（nd=0）、r=0.737 ⟹ w 逐位 = 1", 1.0f, 0.737f,
+        1.0f, 1.0f, 0.0, 0.0);
+    REQUIRE(cases[wSame].expected[0] == 1.0f);
+    // ⑤ **阳性锚点（本刀的效果本身）**：干石邻域 nd=0.65（cos=0.35）
+    //    · r=0        ⟹ w = exp(-0.4225/0.005) ≈ 2e-37 ⟹ 实际"邻居下溢成 0"（旧症状）
+    //    · r=0.737    ⟹ σ_eff ≈ 0.345 ⟹ w ≈ 0.169    ⟹ 邻居成为一条真权重
+    //    期望值出处 = 闭式 `exp(-nd²/(2σ²))` 的 double 计算（独立第二实现，不调被测码）。
+    const double nd = 1.0 - 0.35;
+    const double sigOld = kProbeSigmaNormal;
+    const double sigNew = kProbeSigmaNormal + r4;
+    const double wOld = std::exp(-(nd * nd) / (2.0 * sigOld * sigOld));
+    const double wNew = std::exp(-(nd * nd) / (2.0 * sigNew * sigNew));
+    const bool oldUnderflows = wOld < 1e-6;    // 旧式在这一档实际就是"邻居下溢成 0"
+    const bool newAdmits = wNew > 0.1;          // 新式把同一格抬成一条真权重
+    REQUIRE_MESSAGE(oldUnderflows,
+        "⑤ 的旧式期望不再接近 0（" << wOld << "）⟹ 本条对『门没打开』不敏感，对 M1 失明");
+    REQUIRE_MESSAGE(newAdmits,
+        "⑤ 的新式期望过小（" << wNew << "）⟹ 同上（期望表自己失去区分力）");
+    const size_t wDry = addWeight("⑤ cos=0.35（nd=0.65）：r=0 ⟹ ~0，r=0.737 ⟹ ~0.169",
+        0.35f, 0.737f, static_cast<float>(wNew), static_cast<float>(wOld), 1e-4, 1e-9);
+    // ⑥ **单调性**（弱化变异的判据：把 r⁴ 换成 r²/系数减半这类"本地正确的另一半"只会让 w 变小）：
+    //    同一 nd 下 r 递增 ⟹ w 严格递增。逐位期望没法写（exp 的 fp32 误差），改为跑完后判形状。
+    const size_t wR0 = addWeight("⑥(a) cos=0.35、r=0", 0.35f, 0.0f,
+        static_cast<float>(wOld), static_cast<float>(wOld), 1e-4, 1e-9);
+    const size_t wR25 = addWeight("⑥(b) cos=0.35、r=0.25", 0.35f, 0.25f,
+        static_cast<float>(std::exp(-(nd * nd) / (2.0 * std::pow(kProbeSigmaNormal + std::pow(0.25, 4), 2.0)))),
+        static_cast<float>(wOld), 1e-4, 1e-9);
+    const size_t wR50 = addWeight("⑥(c) cos=0.35、r=0.5", 0.35f, 0.5f,
+        static_cast<float>(std::exp(-(nd * nd) / (2.0 * std::pow(kProbeSigmaNormal + 0.0625, 2.0)))),
+        static_cast<float>(wOld), 1e-4, 1e-9);
+    // ⑦ 未知子模式：恒 0。
+    {
+        Case c;
+        c.name = "⑦未知子模式 ⟹ 恒 0";
+        c.op = kOpAtrousEdgeWeight;
+        c.selectedTargetPdf = 9.0f;
+        c.a.pos = {0.35f, 0.737f, 0.0f};
+        std::array<float, kOutFloats> e{};
+        e[15] = 1.0f;
+        c.expected = e;
+        c.relTol = 0.0;  c.absTol = 0.0;
+        cases.push_back(c);
+    }
+
+    const auto out = runCases(cases);
+    const auto at = [&](size_t i, uint32_t slot) {
+        return out[static_cast<size_t>(i) * kOutFloats + slot];
+    };
+    // ⑧ 形状判据：σ_eff 随 r 严格增、且 r=0 那端逐位回 base；权重同理。
+    CHECK(at(sZeroA, 1u) == kProbeSigmaNormal);          // 逐位（容差 0 已由期望表判过，这里再取实机值）
+    CHECK(at(sZeroB, 1u) == 0.1f);
+    CHECK(at(sZeroA, 2u) == 0.0f);                       // 加项在 r=0 端恰 0
+    CHECK(at(sHalf, 2u) == 0.0625f);                     // 加项 = r⁴（dyadic 档逐位）
+    CHECK(at(sZeroA, 0u) < at(sHalf, 0u));
+    CHECK(at(sHalf, 0u) < at(sReal, 0u));
+    CHECK(at(wR0, 0u) <= at(wR25, 0u));                  // 端点上 r=0 与 r=0.25 都可能贴 0，用 ≤
+    CHECK(at(wR25, 0u) < at(wR50, 0u));
+    CHECK(at(wR50, 0u) < at(wDry, 0u));
+    // ⑨ 对照臂自证：[1]（同一格在 r=0 下的读数，同一个被测函数）与 [0] 在 ⑤ 上差出十几个量级，
+    //    而在 ④ 上两者都是 1（打开 σ 不影响 nd=0）——两条同时成立才说明改的是 σ 而不是权重结构。
+    CHECK(at(wDry, 1u) < 1e-6f);
+    CHECK(at(wDry, 0u) > 0.1f);
+    CHECK(at(wSame, 0u) == at(wSame, 1u));
 }
 
 }  // TEST_SUITE("gpu")

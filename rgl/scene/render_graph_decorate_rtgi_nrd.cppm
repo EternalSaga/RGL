@@ -524,6 +524,11 @@ export RgPassDesc rtgiWetSpecFilterPassDesc(const std::string& depthName) {
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead},
+			// 中心格粗糙度 → 共享核的法向门 σ_eff = σ_n + r⁴（2026-11-19 噪点批）。本 pass 的门是
+			// 合取 `splitTail && wet_spec_filter`，**只在交付臂存在** ⟹ 这条边不需要按门分叉，
+			// shader 侧也没有第二枚 push 位（没有档需要逐位保护 → 那份文件的 binding 5 注释）。
+			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
 				.usage = RgUsage::sampleRead}}};
 }
 

@@ -1,5 +1,7 @@
 module;
 #include <doctest/doctest.h>
+#include <cstdint>
+#include <fstream>
 #include <initializer_list>  // 花括号初始化列表（import 不带进来，GMF 自己 include）
 #include <stdexcept>
 #include <string>
@@ -311,7 +313,7 @@ TEST_CASE("rtgi_trace 的 binding 名→号：RtgiRealtime 烘映射吃的就是
 	CHECK(resolveComputeBinding("rtgi_trace.comp.slang", "head").has_value() == false);
 }
 
-TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射吃的就是这 7 个键") {
+TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射吃的就是这 8 个键") {
 	// 判据本体 = `rtgi_realtime_denoise.cppm` 里 `RtgiAtrous` 的那张 bindings 列表（三个实例同一张）。
 	// 🔴 两处独有：
 	//  · `g_out` = 5 且方向 = **写**，且**只有它**是写——三条 pass 各写各的图（A/B/diffuse），
@@ -323,7 +325,11 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	//    根本没有 `rtgi_nrd_len` 这张图），门开档才各指各的（判点见 test_restir_gi 的 σ_l 锚 ①）。
 	// 反向半边：scene 随 import 声明的 22/27/30 等**未被引用**（octDecode 是纯函数）⟹ 不进
 	// SPV、产品侧不烘 mapping（同 trace/temporal 那条纪律；表里有名字 ≠ 必须映射）。
-	for (const std::string name : {"g_m1", "g_m2", "g_depth", "g_normal", "g_prev", "g_out", "g_len"})
+	// 2026-11-19 噪点批多第 8 键 `g_metalrough` = 7（中心格粗糙度 → 共享核法向门 σ_eff）。
+	// 🔴 它在**所有臂**都进 mapping（节点体那侧），而读不读由 push 位 `normalRoughAware` 决定
+	// ——与 `g_len`（门关档图根本不在、只能别名到 `g_m1`）不同，所以这里**没有**"门关少一条"的形态。
+	for (const std::string name : {"g_m1", "g_m2", "g_depth", "g_normal", "g_prev", "g_out", "g_len",
+		"g_metalrough"})
 		CHECK_MESSAGE(resolveComputeBinding("rtgi_atrous.comp.slang", name).has_value(),
 			"rtgi_atrous 缺 binding 名：", name);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_m1") == 0);
@@ -333,6 +339,7 @@ TEST_CASE("rtgi_atrous 的 binding 名→号：RtgiAtrous 三个实例烘映射�
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_prev") == 4);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_out") == 5);
 	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_len") == 6);
+	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_metalrough") == 7);
 	// 跨 shader 不同轴：`g_depth` 在 atrous 里是 2、trace 里是 3、temporal 里是 2（各自声明面）。
 	CHECK(*resolveComputeBinding("rtgi_trace.comp.slang", "g_depth") == 3);
 	CHECK(resolveComputeBinding("rtgi_atrous.comp.slang", "g_signal").has_value() == false);
@@ -367,20 +374,24 @@ TEST_CASE("rtgi_skynee 的 binding 名→号：RtgiSkyNee 烘映射吃的就是�
 	CHECK(resolveComputeBinding("rtgi_skynee.comp.slang", "g_skyCells").has_value() == false);
 }
 
-TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就是这 4 个键") {
+TEST_CASE("rtgi_upsample 的 binding 名→号：RtgiUpsample 烘映射吃的就是这 5 个键") {
 	// 判据本体 = `rtgi_realtime_impl.cppm` 里 `RtgiUpsample` 的那张 bindings 列表。
 	// 🔴 独有风险 = 输入输出的**方向**：`g_out` = 3 且是写，前三枚是读；把 `g_diffuse` 标成写
 	// （或把 g_out 标成读）⟹ ComputeAccessLog 派生错 hazard，执行器照录、画面静默不对。
 	// 另一条 = `g_diffuse`（半分辨率输入）与 `rtgi.slang` 的 binding 52（全分辨率输出）是
 	// **两张图**：本 pass 读前者写后者，消费者读后者；弄反 = 半分辨率图像直接被放大两次
 	// （柔化叠加）或全分辨率图没人写（GI 恒黑）。本表钉住"本 pass 的输入叫 g_diffuse"。
-	for (const std::string name : {"g_diffuse", "g_depth", "g_normal", "g_out"})
+	// 第 5 键 `g_metalrough` = 4（2026-11-19 噪点批：法向门 σ_eff 吃查询像素自己的粗糙度）。
+	// 与 à-trous 那枚同源同名，但**号不同**（4 vs 7）—— 各按自己 shader 的声明面，互抄必红。
+	for (const std::string name : {"g_diffuse", "g_depth", "g_normal", "g_out", "g_metalrough"})
 		CHECK_MESSAGE(resolveComputeBinding("rtgi_upsample.comp.slang", name).has_value(),
 			"rtgi_upsample 缺 binding 名：", name);
 	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_diffuse") == 0);
 	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_depth") == 1);
 	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_normal") == 2);
 	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_out") == 3);
+	CHECK(*resolveComputeBinding("rtgi_upsample.comp.slang", "g_metalrough") == 4);
+	CHECK(*resolveComputeBinding("rtgi_atrous.comp.slang", "g_metalrough") == 7);
 	// 反向半边：链上别的图不在这条 pass 的声明面里（错接成 accum/accum2 会在启动期抛
 	// "shader 不在接口表里"，但那条消息不点名"接错了哪张图"——这条钉的是本 pass 只要 diffuse）。
 	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_accum").has_value() == false);
@@ -716,12 +727,14 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 	         "rtgi_di_final.comp.slang", "rtgi_wet_spec_filter.comp.slang"})
 		CHECK(contains(joined, need));
 
-	// P4a 能力组：13 条 = 5 条真资源 + `import scene` 的 8 段声明面。`g_out` 是写，
+	// P4a 能力组：14 条 = 6 条真资源 + `import scene` 的 8 段声明面。`g_out` 是写，
 	// `g_spec` / `g_wet` 是读（两张输入的写者分别是 spec à-trous 与 pack）。
+	// 第 6 条真资源 = `g_metalrough`(5)（2026-11-19 噪点批，法向门吃中心格粗糙度）。
 	const auto wet = computeBindings("rtgi_wet_spec_filter.comp.slang");
-	REQUIRE(wet.size() == 13);
-	const std::array<std::pair<std::string_view, uint32_t>, 5> wantWet{{
-		{"g_spec", 0}, {"g_wet", 1}, {"g_depth", 2}, {"g_normal", 3}, {"g_out", 4}}};
+	REQUIRE(wet.size() == 14);
+	const std::array<std::pair<std::string_view, uint32_t>, 6> wantWet{{
+		{"g_spec", 0}, {"g_wet", 1}, {"g_depth", 2}, {"g_normal", 3}, {"g_out", 4},
+		{"g_metalrough", 5}}};
 	for (const auto& [name, number] : wantWet) {
 		const auto it = std::ranges::find(wet, name, &RgComputeBinding::name);
 		REQUIRE_MESSAGE(it != wet.end(), "rtgi_wet_spec_filter 缺 binding 名：" << name);
@@ -899,7 +912,6 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 	CHECK(contains(msg2, "depthTex(2)"));
 	// 反向的一半：别的 shader 的合法名不该出现在本 shader 的清单里
 	CHECK_FALSE(contains(msg2, "primed(3)"));
-
 	// ── ③ 同一个名字传两次：点名 shader + 名字 + 两个堆槽 ──
 	const std::vector<std::pair<std::string_view, HeapSlot>> twice{
 		{"head", HeapSlot{5}}, {"head", HeapSlot{9}}};
@@ -914,6 +926,229 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 	CHECK(msg1 != msg2);
 	CHECK(msg2 != msg3);
 	CHECK(msg1 != msg3);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 2026-11-20 B′（RTGI 去噪尾的粗糙度感知法向门 = **按臂出编译期变体**）在本文件里的三组判点。
+//
+// ## 背景（一句话）
+// `rtgi_atrous` / `rtgi_upsample` 各有**两枚 SPV**（同一份 `.slang`，`rgl_shader_defined` 带
+// `-DRGL_NORMAL_ROUGH_OFF` 的那枚 = 门关 / legacy 两枚逐位截图锚吃的产物）。节点体按
+// `splitTail` 选一枚，mapping 只烘**那枚真声明的**binding。为什么不能用运行时门（第一版的形态，
+// 实测漏出 38 / 43 个 1-LSB 像素）→ `rgl/frame/rtgi_realtime_denoise.cppm::atrousNormalRoughAware`。
+//
+// ## 本文件测哪三面（都不碰设备 ⟹ `just test` 里跑）
+//  ① **键**：变体名必须落回主源的表项（否则启动即抛"shader 不在接口表里"）。
+//  ② **少映射**：`resolveComputeBindings` 只咬"映射了表里没有的名字"，**反向不响**——
+//     这是"OFF 臂少烘一条 metalrough"合法的机器前提。不钉这条，将来有人"顺手"加一条
+//     "表里有而未映射就报错"的校验，就会把 B′ 的形态判成 bug（而那条校验本身没有真判据：
+//     SPV 声明了却不映射 = VVL 在启动时炸，比表侧断言更近）。
+//  ③ **产物面**：两枚产物的**声明集**与**除法数**关系成立。这一组读的是 `just build` 的产物
+//     （`RGL_ENGINE_SHADER_DIR`），所以缺文件 = **FAIL 不 SKIP**（跳过会被读成"产物对过账"）。
+//
+// ## 🔴 变异红线声明（哪个变异让我红）
+//   · 节点体选路写死交付枚（M5′）→ ③ 的存在性 REQUIRE 不红，红的是截图锚 + `test_restir_gi`
+//     的源树锚；本文件的 ③ 钉的是"两枚产物各长什么样"，写死选路不改变产物。
+//   · 把 OFF 支的 σ 换成运行时表达式（= 把 B′ 退回第一版）→ **③ 的除法数关系当场红**
+//     （OFF 的 OpFDiv 从 3 变 4，与交付枚相等）。这是本组用例的主要靶。
+//   · 交付臂的 `g_metalrough` 声明改名/挪号 → ①②与上面「rtgi_atrous 的 binding 名→号」一起红。
+//   · 拿掉 `rgl_shader_defined` 那两行（不再产 OFF 枚）→ ③ 的存在性 REQUIRE 红（文件没了）。
+//   · 变体后缀规则坏掉（`_<DEFINE>` 不再被切）→ ① 红 + 门关/legacy 两档启动即抛。
+// ═══════════════════════════════════════════════════════════════════════════
+
+namespace {
+
+/**
+ * 读一枚 SPV 产物（整读成 word 流）。**不**复用 `loadShaderSpv`：那条走的是**运行期相对 CWD**
+ * 的路径口径（引擎在 build/rgl 下跑），本用例要的是"构建目录里那枚文件"，用测试侧的绝对路径
+ * 宏拼出来最直白；复用会把"读哪份产物"这件事藏进被测机制里。
+ */
+std::vector<uint32_t> readSpvWords(const std::string& path) {
+	std::ifstream in(path, std::ios::ate | std::ios::binary);
+	if (!in)
+		return {};
+	const auto bytes = static_cast<std::size_t>(in.tellg());
+	std::vector<uint32_t> words(bytes / sizeof(uint32_t));
+	in.seekg(0);
+	in.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(bytes));
+	return words;
+}
+
+/** SPIR-V 逐指令走一遍，对每条指令调用 f(opcode, 指令首字指针)；f 返回 false = 提前停。魔数不对/截断 = false。 */
+template <class F>
+bool forEachSpvInstruction(const std::vector<uint32_t>& spv, F&& f) {
+	if (spv.size() < 5 || spv[0] != 0x07230203u)
+		return false;
+	std::size_t i = 5;  // 头 = magic / version / generator / bound / schema
+	while (i < spv.size()) {
+		const uint32_t word = spv[i];
+		const auto wc = static_cast<std::size_t>(word >> 16);
+		if (wc == 0 || i + wc > spv.size())
+			return false;  // 截断 / 坏字流：宁可可归因地失败，不许半路读出假数
+		if (!f(static_cast<uint16_t>(word & 0xFFFFu), &spv[i]))
+			return false;
+		i += wc;
+	}
+	return true;
+}
+
+/// 对一枚 SPV 的**全部字节**算 FNV-1a 64（offset basis 0xcbf29ce484222325、prime 1099511628211）。
+/// 读入不重排字序 ⟹ 与直接扫文件原始字节等价；口径脚本 = 本批工作目录
+/// `/tmp/opencode/noisefix/impl/p_mut/fnv_off.py`（要重录常量就跑它，别手改）。
+/// 只当"哪怕动了一个字节"的**探测器**，不当密码学主张。
+/// 🔴 为什么要有它（原判据的洞，2026-11-20 变异 M11 实测）：本用例原本只判"声明集 ⊆"与
+///   "除法数差一枚"这两件**关系**性质。把门关臂里 `rtgiAtrousEdgeWeight` 那条常量式的 `2.0`
+///   改成 `2.0001` ⟹ 声明集不变、除法数不变 ⟹ 原判据**全绿**，而那枚 OFF 产物的 sha256 从
+///   `63c6092080fe` 漂到 `7e3ed4834694`（门关 / legacy 两枚逐位截图锚当场红）。也就是说
+///   同一件事原来只能靠 5 分钟一轮的 GPU 截图发现，钉住字节之后在 `just test` 里毫秒级红。
+uint64_t fnv1a64Bytes(const std::vector<uint32_t>& words) {
+	uint64_t h = 14695981039346656037ull;
+	for (const uint32_t w : words) {
+		for (int byte = 0; byte < 4; ++byte) {
+			h ^= (w >> (byte * 8)) & 0xFFu;
+			h *= 1099511628211ull;
+		}
+	}
+	return h;
+}
+
+/// OpFDiv 的 opcode = **136**。数一条指令流里的**真除法**。
+/// 🔴 号不是抄注释抄来的：2026-11-20 实测这一版判据**原本是坏的** —— 它写的是 42，而 42 =
+///   `OpConstantFalse`（本仓产物里 0 条），于是 `countSpvFDiv` 恒 0、下面的
+///   `REQUIRE(onDiv > 0)` 直接红（跑法：`./build/tests/rgl_tests -tc="B′ 产物面*"`）。
+///   136 这个数取自 `<spirv/unified1/spirv.hpp>`（本机 /usr/include），并且**用 `spirv-dis`
+///   对同一枚产物反查过指令名与条数**（atrous OFF 3 条 / ON 4 条、upsample OFF 5 条 / ON 6 条）。
+///   ⚠ 判据工具自己不核数，就会把"读不出来"当成"没有"——本仓「判据工具自检」那条纪律的又一例。
+int countSpvFDiv(const std::vector<uint32_t>& spv) {
+	int n = 0;
+	const bool ok = forEachSpvInstruction(spv, [&](uint16_t op, const uint32_t*) {
+		if (op == 136)
+			++n;
+		return true;
+	});
+	return ok ? n : -1;
+}
+
+}  // namespace
+
+TEST_CASE("computeShaderKey 认得 rgl_shader_defined 的变体后缀（B′ 两臂共用同一份源文件表项）") {
+	// 正向：B′ 的两枚 OFF 产物名 → 主源键（表只按源文件建，反射那趟不带任何 -D）。
+	CHECK(computeShaderKey("generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv")
+		== "rtgi_atrous.comp.slang");
+	CHECK(computeShaderKey("build/rgl/generated_shaders/rtgi_upsample.comp_RGL_NORMAL_ROUGH_OFF.spv")
+		== "rtgi_upsample.comp.slang");
+	// 别的既有变体命名同源（light.frag 的 IZB / meshlet 的 DEBUG_OFFSET）：图形管线侧不查这张表，
+	// 但**命名约定是同一套**，规则必须一起吃下它们（否则将来谁给 compute 出变体就踩坑）。
+	CHECK(computeShaderKey("generated_shaders/light.frag_IZB_CONSUME.spv") == "light.frag.slang");
+	CHECK(computeShaderKey("generated_shaders/meshlet.mesh_MESHLET_DEBUG_OFFSET.spv")
+		== "meshlet.mesh.slang");
+	// 🔴 反向半边（规则的边界）：**stem 里的下划线不许被切**——它们在最后一个 `.` 之前。
+	//   这条不钉住的话，"切后缀"很容易被人写成"切第一个 `_`"，那会把
+	//   `rtgi_nrd_temporal` 切成 `rtgi`（查不到表 = 启动炸）而 `shadow_meshlet.mesh` 切错方向。
+	CHECK(computeShaderKey("generated_shaders/rtgi_nrd_temporal.comp.spv")
+		== "rtgi_nrd_temporal.comp.slang");
+	CHECK(computeShaderKey("generated_shaders/shadow_meshlet.mesh.spv")
+		== "shadow_meshlet.mesh.slang");
+	CHECK(computeShaderKey("generated_shaders/rtgi_wet_spec_filter.comp.spv")
+		== "rtgi_wet_spec_filter.comp.slang");
+	// 段首就是 `_` = stage 被切空 ⟹ **不切**，照原样交给"不在表里"那条报错去点名（可归因）。
+	// 🔴 2026-11-20 实测这条原本写错了形态：它给的是 `rtgi_atrous.comp_.spv`（`_` 在**串尾**、
+	//   stage 段整个不存在），那不是"段首就是 `_`"，实现把它折回主源名 `rtgi_atrous.comp.slang`
+	//   （`under > dot + 1` 为真 → 切掉空 stage）。真形态是 `_` **紧跟点号**：
+	CHECK(computeShaderKey("generated_shaders/rtgi_atrous._OFF.spv") == "rtgi_atrous._OFF.slang");
+	// 顺手把上面那个"串尾空 stage"的实际行为也钉住（它不在生产路径上：登记名总是带 DEFINE 段；
+	// 但它是 `resize(under)` 的边界，将来改这段规则时得知道自己动了它）。
+	CHECK(computeShaderKey("generated_shaders/rtgi_atrous.comp_.spv") == "rtgi_atrous.comp.slang");
+	// 表里真的有这两枚主源（变体名查的就是这两枚）：键对了但表里没有 = 依然启动炸，先钉住表。
+	CHECK(resolveComputeBinding("rtgi_atrous.comp.slang", "g_metalrough").has_value());
+	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_metalrough").has_value());
+}
+
+TEST_CASE("少映射不咬：OFF 臂只烘本枚 SPV 声明的那几条（B′ 的 mapping 前提）") {
+	// 同一份接口表（交付态反射，含 g_metalrough）下，烘一个**不含** g_metalrough 的子集必须
+	// 正常返回——这正是门关 / legacy 两档那张 mapping 的形状。反过来（名字不在表里）仍要抛。
+	const std::vector<std::pair<std::string_view, HeapSlot>> offArmAtrous{
+		{"g_m1", HeapSlot{1}}, {"g_m2", HeapSlot{2}}, {"g_depth", HeapSlot{3}},
+		{"g_normal", HeapSlot{4}}, {"g_prev", HeapSlot{5}}, {"g_out", HeapSlot{6}},
+		{"g_len", HeapSlot{7}}};
+	// 键 = OFF 变体名（走的是上一条那条规则）
+	const auto resolved = resolveComputeBindings(
+		"generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv", offArmAtrous);
+	REQUIRE(resolved.size() == 7);
+	CHECK(resolved[6].first == 6);  // g_len → 号 6（查的是表，不是手抄）
+	// 交付臂多烘一条也必须解析得到 7（同一张表、同一个名字）
+	const std::vector<std::pair<std::string_view, HeapSlot>> deliveryArm{
+		{"g_metalrough", HeapSlot{8}}};
+	const auto extra = resolveComputeBindings("generated_shaders/rtgi_atrous.comp.spv", deliveryArm);
+	REQUIRE(extra.size() == 1);
+	CHECK(extra[0].first == 7);
+	// 对照：烘一个表里没有的名字仍然抛（"少烘安全 / 多烘可归因"这条纪律没被放宽）
+	const std::vector<std::pair<std::string_view, HeapSlot>> bogus{
+		{"g_metalrough2", HeapSlot{9}}};
+	CHECK_FALSE(throwMessage("generated_shaders/rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv", bogus)
+		.empty());
+}
+
+TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just build 的产物，无设备）") {
+	// 🔴 缺产物 = FAIL，不 SKIP（本文件其余用例不需要产物，所以这里必须自己说清楚前置）。
+	const std::string dir = RGL_ENGINE_SHADER_DIR;
+	// 第三列 = 门关臂产物的字节指纹（2026-11-20 本机 slangc 2026.16 实测；重录口径见
+	// `fnv1a64Bytes` 的注释）。**换值的前提**：先证明新的门关臂文本仍与基线逐行零差
+	// （`tests/test_restir_gi.cppm` 的 B′ 源树契约 ①），再复核两枚逐位截图锚。
+	struct PassRow {
+		std::string_view stem;
+		uint32_t extraBinding;  // 交付态多声明的 binding = g_metalrough
+		uint64_t offBytesFnv;   // 门关臂那枚 SPV 的字节指纹
+	};
+	const PassRow passes[] = {
+		{"rtgi_atrous", 7u, 0xec7e2b3b9fb8d203ull},
+		{"rtgi_upsample", 4u, 0xeae52503ba36050dull}};
+	for (const auto& [stem, extraBinding, offBytesFnv] : passes) {
+		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
+		const std::string offArm = dir + "/" + std::string{stem}
+			+ ".comp_RGL_NORMAL_ROUGH_OFF.spv";
+		const auto onSpv = readSpvWords(delivery);
+		const auto offSpv = readSpvWords(offArm);
+		REQUIRE_MESSAGE(!onSpv.empty(), "读不到交付态产物 " << delivery << "（先 just build）");
+		REQUIRE_MESSAGE(!offSpv.empty(), "读不到 OFF 态产物 " << offArm
+			<< "（先 just build；这枚是门关 / legacy 两枚逐位锚吃的那份，没了它们就没有逐位保证）");
+		// ── ⓪ 门关臂产物的字节指纹：逐位那一档**就是基线产物本身**，所以字节必须钉死 ──
+		CHECK_MESSAGE(fnv1a64Bytes(offSpv) == offBytesFnv, stem
+			<< " 的门关臂产物字节变了（实际 0x" << std::hex << fnv1a64Bytes(offSpv) << std::dec
+			<< "，期望 0x" << std::hex << offBytesFnv << std::dec
+			<< "）。这一枚是门关 / legacy 两枚逐位截图锚吃的产物，动一个字节那两枚锚就红；"
+			   "先查是不是有人往 `#ifdef RGL_NORMAL_ROUGH_OFF` 那一支里改了东西（数值也算）");
+		// ── ① 声明面：OFF ⊆ 交付，且差集恰是那条粗糙度图 ──
+		const auto on = spvDeclaredBindings(onSpv);
+		const auto off = spvDeclaredBindings(offSpv);
+		REQUIRE(on.has_value());
+		REQUIRE(off.has_value());
+		CHECK_MESSAGE(on->contains(extraBinding),
+			stem << " 的交付态没声明 binding " << extraBinding << "（g_metalrough 被删 = 粗糙度感知失效）");
+		CHECK_MESSAGE(!off->contains(extraBinding),
+			stem << " 的 OFF 态声明了 binding " << extraBinding
+			<< "（= 门关/legacy 那档的产物里出现了粗糙度图，节点体那一臂不烘 mapping ⟹ 声明了却没映射 = VUID-11292 启动炸）");
+		for (const uint32_t b : *off)
+			CHECK_MESSAGE(on->contains(b), stem << " 的 OFF 态声明了交付态没有的 binding " << b
+				<< "（两臂的声明面必须同向，否则 mapping 表要按臂分叉的就不止一条）");
+		// ── ② 除法数：交付态**恰多一次**真除法 = σ_eff 那一处 ──
+		// 实测（2026-11-20，本机 RADV STRIX_HALO，slangc 2026.16 产物）：atrous 3 ↔ 4、
+		// upsample 5 ↔ 6。钉的是**关系**而不是绝对数（改 σ 的数值不动关系；只有"σ 变成运行时值"
+		// 渗进 OFF 支才会动它）。
+		const int onDiv = countSpvFDiv(onSpv);
+		const int offDiv = countSpvFDiv(offSpv);
+		// 🔴 两条分开写：doctest 对 `a && b` 直接静态断言"Expression Too Complex"（本文件
+		//   另一处也写过这条坑），而这条本身就是"判据工具自检"的阳性锚点。
+		REQUIRE_MESSAGE(onDiv > 0, stem << " 的交付态 OpFDiv 计数 ≤ 0（=" << onDiv
+			<< "）：计数坏在**判据自己身上**，下面的关系断言会在假数上恒真");
+		REQUIRE_MESSAGE(offDiv > 0, stem << " 的 OFF 态 OpFDiv 计数 ≤ 0（=" << offDiv
+			<< "）：同上，阳性锚点先过");
+		CHECK_MESSAGE(offDiv == onDiv - 1, stem << " 的两态除法数不是『交付态恰多一次』："
+			<< "OFF=" << offDiv << " / 交付=" << onDiv
+			<< " —— 一次差 = σ_eff 那一处的 `/(2σ²)` 只在交付态是真除法。**OFF 变多 = 运行时 σ 渗进"
+		       "了逐位档**（门关 38 / legacy 43 个 1-LSB 像素那笔账的原点）；变少 = 交付态的粗糙度"
+		       "感知没接上，画质判据那半白做");
+	}
 }
 
 }  // namespace RGL

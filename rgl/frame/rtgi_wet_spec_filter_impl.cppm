@@ -33,7 +33,7 @@ namespace {
 }  // namespace
 
 RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources,
-	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
+	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, uint32_t step, bool firefly, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同链上其余节点体
 	// （"出厂逐位不变"的构造性保证，不是"建了但旁路"）。
@@ -76,7 +76,8 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 			outName, outTarget.error().describe()));
 
 	// ── ③ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真声明的 5 条。`import scene` 只用了 octDecode（纯函数），sceneHeader 等
+	// 只映射 SPV 真声明的 6 条（P4d 之后第五是 `g_out`，2026-11-19 噪点批多第六 = `g_metalrough`）。
+	// `import scene` 只用了 octDecode（纯函数），sceneHeader 等
 	// ConstantBuffer 未被引用即被死代码消除 ⟹ 不给它们烘 mapping（逐字同 `RtgiAtrous` 的理由；
 	// `resolveComputeBindings` 只咬"映射了表里没有的名字"，反向不响，所以多写才是危险的那一侧）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -85,6 +86,11 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 		{"g_depth", HeapSlot{depthSlot}},
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_out", HeapSlot{outTarget->storage}},
+		// 中心格粗糙度（法向门 σ_eff = σ_n + r⁴，2026-11-19 噪点批）。SPV 无条件声明了 binding 5
+		// ⟹ mapping 必须覆盖它（少一条 = 采样一枚从未写入的描述符，VVL 当场红）。本 pass 只在
+		// 交付臂存在，所以这一枚**不需要**按门别名，也没有第二枚 push 位（理由 → 接口 unit 那条
+		// 构造参数注释）。
+		{"g_metalrough", HeapSlot{metalroughSlot}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_wet_spec_filter.comp.spv", bindings,
@@ -92,7 +98,8 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: wet_spec_filter half-res {}x{} / workgroup 8x8 / step {}"
-			"（spec sampled slot {} + wet sampled {} + depth {} / normal {} → out {} storage slot {}；"
+			"（spec sampled slot {} + wet sampled {} + depth {} / normal {} + metalrough {}"
+			" → out {} storage slot {}；"
 			"邻居权重 = `rtgi_atrous_kernel.slang::rtgiAtrousEdgeWeight`（🔴 与 à-trous **同一个函数**，"
 			"不是同一份式子）；权重 0 的格子**原样搬输入**四格全带、不进任何乘式 ⟹ 非湿面/天空逐位"
 			"不变这条反向判据的落点就在 shader 那个早退分支；权重 = pack 写的 `.x`"
@@ -104,7 +111,8 @@ RtgiWetSpecFilter::RtgiWetSpecFilter(DeviceContext& device, Resources& resources
 			"中心 + 近/中改截尾均值（丢 luma 最大/最小各 3 个）；关 = 与 P4a 逐位同，`.y` 一次都不读。"
 			"⚠ 本档**不改图形态**（附件/pass/绑定一条都不多），所以它只在 shader 里生效",
 			halfExtent.width, halfExtent.height, this->step, specTarget->sampled,
-			wetTarget->sampled, depthSlot, normalSlot, outName, outTarget->storage, this->step,
+			wetTarget->sampled, depthSlot, normalSlot, metalroughSlot, outName,
+			outTarget->storage, this->step,
 			firefly ? 1 : 0);
 }
 

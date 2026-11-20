@@ -307,7 +307,10 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 			// 里没有它，也不该有）。
 			if (wetSpecFilter)
 				computeRegistry.add(std::make_unique<RtgiWetSpecFilter>(device, resources, rtCache,
-					depthSlot, normalSlot, swapchain.getRenderExtent(), wetSpecStep,
+					depthSlot, normalSlot,
+					// 中心格粗糙度 → 共享核的法向门（2026-11-19 噪点批）。与 pack / unpack /
+					// restir 那族吃的是**同一枚** metalrough 槽（契约表序 [3]，装配层领一次）。
+					metalroughSlot, swapchain.getRenderExtent(), wetSpecStep,
 					// P4b 火点档：只在**本条 pass 已经在图里**时才有意义（上面那个 if）。它不改图
 					// 形态 ⟹ 这里不需要再折一次合取，原样透传配置位。
 					wetSpecFirefly,
@@ -387,7 +390,7 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
  */
 void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot,
-	vk::Extent2D renderExtent, bool nrdTail, bool splitTail,
+	uint32_t metalroughSlot, vk::Extent2D renderExtent, bool nrdTail, bool splitTail,
 	std::shared_ptr<RtgiDenoiseLive> denoise) {
 	for (const bool specPath : {false, true}) {
 		if (specPath && !splitTail)
@@ -395,8 +398,8 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
 		const auto& stages = rtgiAtrousStages(specPath);
 		for (uint32_t round = 0u; round < stages.size(); ++round)
 			computeRegistry.add(std::make_unique<RtgiAtrous>(device, resources, rtCache,
-				depthSlot, normalSlot, renderExtent, round, /*enabled=*/true, nrdTail, denoise,
-				specPath),
+				depthSlot, normalSlot, metalroughSlot, renderExtent, round, /*enabled=*/true,
+				nrdTail, denoise, specPath, splitTail),
 				std::string{stages[round].passName});
 	}
 }
@@ -562,14 +565,19 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 	//   只跑一次，出厂/legacy/外部三档的注册序与条数**逐字不变**。
 	// 🔴 P2a 第 2 步：两轮注册（diffuse 路恒在；specular 那一路只在分通道档存在）收进
 	// `registerAtrousStages`，本函数只留"这条支线在不在"这一个决定（拆的判据与逐字理由见那个函数）。
+	// 🔴 2026-11-19 噪点批：多传 `(*gbSlots)[3]` = `gbuffer_metalrough`（契约表序，装配层已经在
+	//   `registerRestirProduction` 那里吃过同一枚；这里**不**另 ensure，同一条"第二份规格 =
+	//   `checkSpec` 报漂移"的纪律）。门关/legacy 档它也被映射但不被读（门在 push 位上）。
 	if (!rtgiNrdExternal)
 		registerAtrousStages(computeRegistry, device, resources, rtCache, depthSlot,
-			(*gbSlots)[1], swapchain.getRenderExtent(), nrdTail, splitTailArm, rtgiDenoise);
+			(*gbSlots)[1], (*gbSlots)[3], swapchain.getRenderExtent(), nrdTail, splitTailArm,
+			rtgiDenoise);
 	// ── 全分辨率联合双边上采样（§6 刀 7）：一条 pass，消费者 binding 52 指它写的
 	// `rtgi_diffuse_full`。少注册 = `Renderer` 构造期 throw 点名缺的 state（同上一条核对）。
 	// 🔴 `nrdTail` 同上：它决定 `g_diffuse` 绑 `rtgi_diffuse` 还是 `rtgi_nrd_diffuse`。
 	computeRegistry.add(std::make_unique<RtgiUpsample>(device, resources, rtCache,
-		depthSlot, (*gbSlots)[1], swapchain.getRenderExtent(), /*enabled=*/true, nrdTail),
+		depthSlot, (*gbSlots)[1], (*gbSlots)[3], swapchain.getRenderExtent(), /*enabled=*/true,
+		nrdTail, splitTailArm),
 		std::string{kRtgiUpsamplePassName});
 }
 

@@ -47,6 +47,10 @@
 //                                详见下面 op26 那一条）
 //                             27=NrdHistoryConfidence（历史置信度 `nrdHistoryConfidence`；P3 真 mvZ
 //                                与慢历史帽加成，详见下面 op27 那一条）
+//                             28=NrdBilinearFold（2×2 双线性取格的坐标/权重 + 支撑折减 α；
+//                                2026-11-19 噪点批，详见下面 op28 那一条）
+//                             29=AtrousEdgeWeight（粗糙度感知法向门 σ_eff = σ_n + r⁴ 与共享核的
+//                                权重；2026-11-19 噪点批，详见下面 op29 那一条）
 //   [1] random                合并（`PushNormalized`）的随机数
 //   [2] targetPdf             合并的 incoming 目标 PDF
 //   [3] selectedTargetPdf     收尾 basic 档的被选中样本目标 PDF
@@ -234,6 +238,7 @@ import rtgi_nrd_shape;  // NRD 形状语义契约（纯函数；本文件是它�
 import rtgi_signal_grid;  // 信号格 ↔ 渲染格的换算（op23 的**显式档位档**测的就是这四个函数）
 import rtgi_di_light;   // DI 灯采样纯函数契约（Stage 1；op20 的**被测真模块**）
 import rtgi_di_reservoir;  // DI reservoir 代数（Stage 4a；op21 的**被测真模块**）
+import rtgi_atrous_kernel;  // à-trous / 上采样**共用**的边缘停止核（op29 的**被测真模块**）
 
 [[vk::binding(0, 0)]] RWTexture2D<float> g_in;
 [[vk::binding(1, 0)]] RWTexture2D<float> g_out;
@@ -348,6 +353,41 @@ static const uint kReprHalfY = kANormal;              // [9]  halfSize.y
 static const uint kReprDownscale = kANormal + 1u;     // [10] 显式倍数 D（**只有子模式 3 读**）
 static const uint kReprMvX = kARadiance;              // [12] mv.x（UV 单位）
 static const uint kReprMvY = kARadiance + 1u;         // [13] mv.y
+// 2×2 双线性取格 + 支撑折减（`rtgi_nrd_shape.slang` 的 `nrdBilinearTapsAt` / `nrdBilinearTaps` /
+// `nrdSupportFoldedAlpha`；2026-11-19 噪点批）。**被测的是产品真函数**：交付臂 temporal 的取格
+// 与折减跑的就是这三个函数（`rtgi_nrd_temporal.comp.slang::nrdTemporalBilinear` 里只调它们）。
+// 槽位：[3] = 子模式；[6][7] = s.xy（取格）或 alpha/sumW（折减）；[10] = 显式倍数 D（**只有子
+//       模式 0 读**，子模式 1 走无参包装）。
+// 输出：取格 = [0][1] = i0.xy、[2..5] = 四格双线性权、[6] = 四格权和、[7] = 生效倍数、[15] = 1；
+//       折减 = [0] = alphaEff、[1] = sumW 回显、[15] = 1。
+// 🔴 纪律同全文件：**探针不重述式子**，只调产品函数；期望值是测试侧手工推的 dyadic 有理数
+//   （s 取 i+0.25 / i+0.5 / i+0.75 ⟹ f 精确、乘积精确）⟹ 逐位判、容差 0。
+//   为什么这条必须有设备判据：对齐错位（少减一次 `0.5/D`）在**静止档读不出来**（2026-11-14 那
+//   处 0.5 全像素错位的原话），而它是本刀最可能写错的一格（变异 M7 的靶）。
+static const uint kOpNrdBilinearFold = 28u;
+static const uint kFoldSubTapsTiered = 0u;    // 取格 + 显式 D
+static const uint kFoldSubTapsProduct = 1u;   // 取格 + 产品无参包装（倍数取模块常量）
+static const uint kFoldSubAlpha = 2u;         // 支撑折减 alphaEff = alpha · Σw
+static const uint kFoldSubmode = kSelectedTargetPdf;  // [3]
+static const uint kFoldAX = kAPosition;               // [6] s.x ／ alpha
+static const uint kFoldAY = kAPosition + 1u;          // [7] s.y ／ sumW
+static const uint kFoldDownscale = kAPosition + 2u;   // [8] 显式倍数 D（只有子模式 0 读）
+// 粗糙度感知法向门（`rtgi_atrous_kernel.slang` 的 `rtgiNormalEdgeSigma` + `rtgiAtrousEdgeWeight`；
+// 2026-11-19 噪点批）。**被测的是产品真函数**：三轮 à-trous、湿面后置滤波与上采样三条路共用它。
+// 槽位：[3] = 子模式；[6] = base σ（子模式 0）／ dot(nQ,nC)（子模式 1）；[7] = roughness。
+// 输出：子模式 0 = [0] σ_eff(base,r)、[1] σ_eff(base,0)、[2] σ_eff(0,r)（= 加项本身）、[15] = 1；
+//       子模式 1 = [0] 核权重 w(base=σ_n, r)、[1] 同一格在 **r=0** 下的权重（= 本批之前的旧式，
+//                  对照臂）、[2] 探针自己算的 dot（阳性锚点：证明喂进去的法向对确实是那个夹角）、
+//                  [15] = 1。
+// 🔴 子模式 1 的 [1] 是**用同一个被测函数**在 r=0 上取的（不是探针另写一份 exp）：
+//   那条"r=0 逐位回旧式"的退化契约与"r>0 打开了门"的阳性锚点因此共享同一处实现，
+//   而两者的差（0.65 处 ≈ 3e-37 vs ≈ 0.17）就是本刀要的效果。
+static const uint kOpAtrousEdgeWeight = 29u;
+static const uint kEdgeSubSigma = 0u;
+static const uint kEdgeSubWeight = 1u;
+static const uint kEdgeSubmode = kSelectedTargetPdf;   // [3]
+static const uint kEdgeBase = kAPosition;              // [6] base σ ／ dot
+static const uint kEdgeRough = kAPosition + 1u;        // [7] roughness
 // op22 的子模式（选择子 = [3]）。🔴 编号是协议，删掉的不复用。
 static const uint kStatsSubGammaInput = 0u;    // 用输入 [1] 的 gamma 钳
 static const uint kStatsSubGammaDefault = 1u;  // 用探针自带档 `kProbeClipGamma`(=2) 钳
@@ -1328,7 +1368,102 @@ void main(uint3 tid : SV_DispatchThreadID)
         }
         return;
 
-    default:  // 不可达（C++ 侧只发 0..23、26 与 27）；写成显式分支是为了不让未初始化 r 漏到输出
+    case kOpNrdBilinearFold:  // 28：2×2 双线性取格 + 支撑折减（真模块 nrdBilinearTaps* / nrdSupportFoldedAlpha）
+        {
+            const uint sub = uint(round(inAt(caseIdx, kFoldSubmode)));
+            if (sub == kFoldSubAlpha)
+            {
+                // 🔴 只调一次产品函数。**不许**在这里写 `alpha * sumW`：那等于探针自己实现一份，
+                //    对"产品把折减写成归一化（alpha / sumW）或写成 max(alpha, sumW)"这类改法失明。
+                const float alpha = inAt(caseIdx, kFoldAX);
+                const float sumW = inAt(caseIdx, kFoldAY);
+                outAt(caseIdx, 0u, nrdSupportFoldedAlpha(alpha, sumW));
+                outAt(caseIdx, 1u, sumW);
+                for (uint s0 = 2u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            int2 i0 = int2(0, 0);
+            float4 w = float4(0.0, 0.0, 0.0, 0.0);
+            const float2 s = float2(inAt(caseIdx, kFoldAX), inAt(caseIdx, kFoldAY));
+            float tier = float(kRtgiSignalDownscale);
+            if (sub == kFoldSubTapsTiered)
+            {
+                // 显式倍数档（D=1/2/4 各自算得对不对）。⚠ 它**钉不到产品用哪一档**（那一半由子
+                // 模式 1 的无参包装 + C++ 侧按 CPU 常量派的期望钉），逐字同 op23 的分工。
+                tier = inAt(caseIdx, kFoldDownscale);
+                nrdBilinearTapsAt(s, tier, i0, w);
+            }
+            else if (sub == kFoldSubTapsProduct)
+            {
+                nrdBilinearTaps(s, i0, w);
+            }
+            else
+            {
+                // 未知子模式：恒写 0（协议编号不复用 ⟹ 旧的/写错的号不许悄悄落进任何算式）。
+                for (uint s0 = 0u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            outAt(caseIdx, 0u, float(i0.x));
+            outAt(caseIdx, 1u, float(i0.y));
+            outAt(caseIdx, 2u, w[0]);
+            outAt(caseIdx, 3u, w[1]);
+            outAt(caseIdx, 4u, w[2]);
+            outAt(caseIdx, 5u, w[3]);
+            outAt(caseIdx, 6u, w.x + w.y + w.z + w.w);
+            outAt(caseIdx, 7u, tier);
+            for (uint s0 = 8u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    case kOpAtrousEdgeWeight:  // 29：粗糙度感知法向门（真模块 rtgiNormalEdgeSigma / rtgiAtrousEdgeWeight）
+        {
+            const uint sub = uint(round(inAt(caseIdx, kEdgeSubmode)));
+            const float rough = inAt(caseIdx, kEdgeRough);
+            if (sub == kEdgeSubSigma)
+            {
+                // 🔴 三个读数都走产品函数：σ_eff(base, r) / σ_eff(base, 0) / σ_eff(0, r)。
+                //    第三条把**加项本身**孤立出来（base=0 ⟹ 结果就是 r⁴），这样"加项写成 r² 或
+                //    r"这类改法会直接红在 [2]，而不用测试侧知道 σ_n 是多少（那枚数是 shader 的常数，
+                //    测试抄一份 = 第二份真相）。
+                const float base = inAt(caseIdx, kEdgeBase);
+                outAt(caseIdx, 0u, rtgiNormalEdgeSigma(base, rough));
+                outAt(caseIdx, 1u, rtgiNormalEdgeSigma(base, 0.0));
+                outAt(caseIdx, 2u, rtgiNormalEdgeSigma(0.0, rough));
+                for (uint s0 = 3u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            if (sub == kEdgeSubWeight)
+            {
+                // 喂一组**深度完全相同**（dd=0 ⟹ 深度项逐位 = 1）、夹角余弦 = [6] 的法向，于是输出
+                // 只剩法向那一项。nC = (1,0,0)、nQ = (cos,0,0) ⟹ dot 恰等于喂进去的那个数。
+                // [1] 是同一格在 r=0 下的权重（旧式对照，同一个被测函数）；[2] 回显 dot 供阳性自证。
+                const float cosT = inAt(caseIdx, kEdgeBase);
+                const float3 nC = float3(1.0, 0.0, 0.0);
+                const float3 nQ = float3(cosT, 0.0, 0.0);
+                outAt(caseIdx, 0u, rtgiAtrousEdgeWeight(0.0, 0.0, nC, nQ, rough));
+                outAt(caseIdx, 1u, rtgiAtrousEdgeWeight(0.0, 0.0, nC, nQ, 0.0));
+                outAt(caseIdx, 2u, dot(nQ, nC));
+                for (uint s0 = 3u; s0 < 15u; ++s0)
+                    outAt(caseIdx, s0, 0.0);
+                outAt(caseIdx, 15u, 1.0);
+                return;
+            }
+            // 未知子模式：恒 0。
+            for (uint s0 = 0u; s0 < 15u; ++s0)
+                outAt(caseIdx, s0, 0.0);
+            outAt(caseIdx, 15u, 1.0);
+        }
+        return;
+
+    default:  // 不可达（C++ 侧只发 0..23、26..29）；写成显式分支是为了不让未初始化 r 漏到输出
         r = {};
         flag = 0.0;
         break;

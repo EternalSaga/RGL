@@ -78,8 +78,20 @@ public:
 	 * @param enabled      门位（= 图事实：装饰器按合取插了这条 pass）。false = 首行早退，零分配
 	 * @throw std::runtime_error 任一张图 ensure 失败、或 `makeMappedCompute` 的三类构造期抛
 	 */
+	/**
+	 * @param metalroughSlot `gbuffer_metalrough` 的 SAMPLED_IMAGE 堆槽（装配层领，本类不 ensure）。
+	 *        2026-11-19 噪点批：本 pass 读**中心格**的 `.g`（perceptual roughness）喂给共享核的
+	 *        法向门 σ_eff = σ_n + r⁴（与三轮 à-trous **同一个函数**，推导 →
+	 *        `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`）。
+	 *        🔴 本类**没有**门位（à-trous / upsample 各按臂选一枚编译产物，见
+	 *        `rtgi_realtime_denoise.cppm::atrousSpvPath`；这里连那种档都不需要）：
+	 *        这条 pass 只存在于交付臂（图侧门 = 合取 `splitTail && rtgi.denoise.wet_spec_filter`），
+	 *        门关 / legacy 两档里它根本不在图里 ⟹ 没有档需要逐位保护，凭空多一枚只会恒 1 的位
+	 *        = 多一个可错的自由度。
+	 */
 	RtgiWetSpecFilter(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		uint32_t depthSlot, uint32_t normalSlot, vk::Extent2D renderExtent, uint32_t step,
+		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
+		vk::Extent2D renderExtent, uint32_t step,
 		bool firefly, bool enabled);
 
 	/**

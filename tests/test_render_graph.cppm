@@ -4590,14 +4590,18 @@ TEST_CASE("rtgi.denoise.wet_spec_filter 的门控（P4a）：门开多两张附�
 		CHECK_FALSE(row->history);
 	}
 
-	// ② pass 只有一条，位置在 spec 三轮之后、unpack 之前；四条输入一条输出。
+	// ② pass 只有一条，位置在 spec 三轮之后、unpack 之前；**五条**输入一条输出。
+	//    （2026-11-19 噪点批起第五条 = `gbuffer_metalrough`：共享核的法向门吃中心格粗糙度。
+	//    它**不按门发**，因为本 pass 只存在于交付臂；也不像 à-trous 那样要 push 位 —— 理由在
+	//    shader 的 binding 5 注释里。）
 	CHECK_FALSE(hasPass(base, kRtgiWetSpecFilterPassName));
 	REQUIRE(hasPass(wet, kRtgiWetSpecFilterPassName));
 	const auto& wetPass = wet.passes[passIndexOf(wet, kRtgiWetSpecFilterPassName)];
 	CHECK(wetPass.kind == RgPassKind::compute);
-	CHECK(wetPass.inputs.size() == 4);
+	CHECK(wetPass.inputs.size() == 5);
 	CHECK(hasInput(wetPass, kRtgiDiffuseSpecName));
 	CHECK(hasInput(wetPass, kRtgiWetWeightName));
+	CHECK(hasInput(wetPass, kGBufferMetalRoughName));
 	CHECK(wetPass.outputs.size() == 1);
 	CHECK(hasOutput(wetPass, kRtgiDiffuseSpecWetName));
 	CHECK(wetPass.outputs[0].usage == RgUsage::storageImageWrite);

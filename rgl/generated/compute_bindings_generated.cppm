@@ -289,8 +289,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_atrous.comp.slang（15 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_atrous_comp_slang{{
+	// rtgi_atrous.comp.slang（16 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 16> kComputeBindings_rtgi_atrous_comp_slang{{
 		{"g_m1", 0, false, true},
 		{"g_m2", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -298,6 +298,7 @@ namespace RGL {
 		{"g_prev", 4, false, true},
 		{"g_out", 5, true, true},
 		{"g_len", 6, false, true},
+		{"g_metalrough", 7, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -605,12 +606,13 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_upsample.comp.slang（12 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 12> kComputeBindings_rtgi_upsample_comp_slang{{
+	// rtgi_upsample.comp.slang（13 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_rtgi_upsample_comp_slang{{
 		{"g_diffuse", 0, false, true},
 		{"g_depth", 1, false, true},
 		{"g_normal", 2, false, true},
 		{"g_out", 3, true, true},
+		{"g_metalrough", 4, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},
@@ -621,13 +623,14 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_wet_spec_filter.comp.slang（13 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 13> kComputeBindings_rtgi_wet_spec_filter_comp_slang{{
+	// rtgi_wet_spec_filter.comp.slang（14 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_wet_spec_filter_comp_slang{{
 		{"g_spec", 0, false, true},
 		{"g_wet", 1, false, true},
 		{"g_depth", 2, false, true},
 		{"g_normal", 3, false, true},
 		{"g_out", 4, true, true},
+		{"g_metalrough", 5, false, true},
 		{"sceneHeader", 22, false, false},
 		{"sceneIrradiance", 27, false, false},
 		{"sceneShadowViewProj", 28, false, false},

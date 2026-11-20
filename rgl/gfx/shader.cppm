@@ -64,11 +64,28 @@ export [[nodiscard]] std::optional<uint32_t>
 resolveComputeBinding(std::string_view shader, std::string_view bindingName);
 
 /**
- * spvPath → 接口表的 shader 键：取 basename、`.spv` 换成 `.slang`。
+ * spvPath → 接口表的 shader 键：取 basename、`.spv` 换成 `.slang`，并切掉 `rgl_shader_defined`
+ * 那类**变体后缀**（见下面第二条）。
  *
  * `generated_shaders/izb_create.comp.spv` → `izb_create.comp.slang`。路径不以 `.spv` 结尾时
  * **不猜**：派生出的键查不到 ⟹ 调用方抛"shader 不在表里"并原样点名这个键（比静默兜底成
  * 别的名字可归因）。
+ *
+ * ## 变体后缀（2026-11-20 B′）
+ *
+ * `cmake/RglSlang.cmake::rgl_shader_defined` 的产物名 = `<主源>_<DEFINE>.spv`，例如
+ * `rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv`（同一份 `.slang` 的第二枚编译产物，按**臂**出变体：
+ * 门关 / legacy 两档吃带 `-DRGL_NORMAL_ROUGH_OFF` 的那枚，交付臂吃不带的默认枚）。
+ * 接口表是**按源文件**反射的（一条源文件一个表项，见 `cmake/RglReflection.cmake`），而反射那趟
+ * **不带任何 `-D`** ⟹ 表项只有主源名。所以键也必须回到主源名，否则两臂共用的这张表会认不出
+ * 变体（现场 = 启动即抛"shader 不在接口表里"，loud 但不该发生）。
+ *
+ * 规则（刻意窄，只认那条命名约定）：basename 去掉 `.spv` 后，看**最后一个 `.`** 起的那一段
+ * （= `<stage>` 或 `<stage>_<DEFINE>`）；该段里有 `_` 就从第一个 `_` 处截断。于是
+ * `rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF` → `rtgi_atrous.comp`，而主源名里 stem 的下划线
+ * （`rtgi_nrd_temporal.comp`、`shadow_meshlet.mesh`）**不受影响**——它们在最后一个 `.` 之前。
+ * ⚠ 真出现"扩展名段带 `_`"的源名（本仓今天没有）会被切出一个查不到的键 ⟹ 报的是错误 ①，
+ *   消息里同时给出 spvPath 原名与派生出的键 ⟹ 可归因，不是静默指错表。
  */
 export [[nodiscard]] std::string computeShaderKey(const std::string& spvPath);
 

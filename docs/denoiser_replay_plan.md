@@ -12,7 +12,8 @@
 > `rtgi.denoise.wet_spec_filter` 四枚转出厂 **true**（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
 > 本文 §4/§8 里各刀的"门默认关"是**历史**（那几刀落地时的事实）；legacy 尾回退 = 三枚
 > `--set` false；门关锚 `93be0118` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
-> rtgi.nrd_split_tail=false`；门开/出厂锚 = `d540764a…`（`just shot --start-frame 64`）。
+> rtgi.nrd_split_tail=false`；门开/出厂锚 = **`4ec90dc1…`**（2026-11-20，B′ 噪点修复 +
+> 单镜面估计器两批有意改动；上一版 `4f2c694c…` / `d540764a…`，见 §9.7 与台账红线声明块）。
 > 物理分支 `feat/physics-jolt` 已并入（merge `49e3976c`）。
 
 ## 1. 已定的判断（不要再翻案）
@@ -655,7 +656,7 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
 
 ### 8.15 P5c 输入钳制 + 全像素 anti-firefly（2026-11-19，负；读数 → `p4/p4d/input_clamp/`、`p4/p4d/firefly_all/`）
 
-- **输入钳制**：`restirGiShade` 的 `weightSum`（公开语义的能量增长倍数，唯一落点）。**I30（公开上沿）
+- **输入钳制**：`restirGiShade` 的 `weightSum`（公开语义的能量增长倍数，唯一消费点）。**I30（公开上沿）
   从未开火**：36/36 附件逐位同；本场景 `|incidence·weightSum|` p50=1.002 / p99=1.818 /
   p99.9=3.684 / max=9.32，放大≈1，离 30 一个数量级。I20（下沿）开火，交付只 **−0.3…−2.0%**、
   亮度 −0.4…−0.8%，判据 10% 差一个数量级。`hitT` 的 lobe 概率过滤/in-lobe 回退/disocclusion
@@ -737,3 +738,54 @@ remod 关掉反向区动得比目标区多（墙 −61.6%、木 −79.4% vs 干�
   UNN 五区反涨 +3.2…+13.0%、remod 无选择性 ⟹ **交付颗粒在交给上采样的半分辨率图里**。
 - 下一刀：输入侧钳制（能量 20–30× / min prob 0.05 / RESTIR hitT 过滤）或全像素 anti-firefly
   （P4b 只湿面），或结束；`slow_history`（S 档）与空间核（cv_kernel）已判死。
+
+### 9.7 干面灰蒙：一个光瓣一个估计器（2026-11-20，用户拍板"先修干面灰蒙"；读数 → `/home/robin/program/noisefix/grey/`）
+
+**归因（五臂单变量，U 机位、`pavement_dry` mid 14–26 m，Δ 相对 E0 交付面）**：GI 镜面重建路
+（P2，交付臂 unpack 出口去掉镜面项）**亮度 −14.0% / hp +24.4% / 块 std +8.4%**；IBL 环境镜面
+（P1）−9.8% / +14.5%；`restir_gi` 的粗糙度 Fresnel 衰减（P5）−2.8% / +3.4%（弱一个数量级，
+不做）；贴图 AO（P4）**不可用**——本资产 `orm.r` 是黑图（921600 像元仅 126 非零），不是实现问题。
+
+**裁决**：同一份天空的镜面被算了两遍（ReSTIR 半球采样一次 + IBL 环境镜面一次），而 GI 命中面
+用纯白 `baseColorFactor`（债-169）⟹ 反射成灰白纱。植被侧更早有定案（`pbr.slang` 把植被环境镜面
+显式置 0，"掠射天空镜像 = 油亮湿感"），ReSTIR 又把这份高光加了回来 ⟹ **一个光瓣只留一个估计器**：
+交付臂 GI 只出漫反射，镜面由 IBL 提供（SSR 打开后由 IBL+SSR 提供）。
+
+**实现**：`rgl/shaders/rtgi_nrd_unpack.comp.slang` 的 `splitTail != 0` 支只合成
+`diffuseDemod · diffuseScale`，镜面项不参与；`splitTail == 0` 支逐字不动。
+
+**读数**：dry_mid mean **−13.99%** / hp5 **+24.37%** / 块 std **+8.43%**（与归因批 P2 行 36 格全等，
+且修后重采的 15 枚附件 + 交付 PNG 与 P2 臂**逐字节相同**）；湿带 mean **−0.75%** / hp +1.08%
+（湿面反射仍在 IBL 那条路上）；墙 −3.87%；灌木 **−30.17%**（p1 17.2→6.0，与"植被不算环境镜面"
+的定案一致，**观感待用户**）。yaw 交付面：dry_redring `mean|Δ|` **−14.3%**、foliage **−27.1%**、
+wet_near **−82.7%**（`>8` 占比 −23.4% / −28.4% / −96.1%）——去掉的是噪声主导的 GI 镜面路。
+同构建地板：FIX 重采六区主判据逐位相同、交付面 4/921600 像素差 1 LSB。
+
+**锚**：门关 `93be0118c4c7dadf`、legacy `7dc038e721eb22d0` 各 ×3 命中（本刀不碰这两条路径）；
+出厂默认锚换代 **`4ec90dc1073fe308`**（×5 独立进程一致；上一版 `4f2c694c…` = B′ 噪点修复批，
+再上一版 `d540764a…`）。
+
+**遗留**：交付臂 spec 链成纯死开销（0.1–0.2 ms 量级，**未实测**，先 `just cpu` 再摘）→ 债-204；
+灌木变暗与 wet_near yaw −82.7%（以及 债-202 的湿面方斑是否随之消失）**未目检**，等用户看。
+**失效条件**：若将来关掉 SSR 且要求"GI 镜面提供本地（非环境）反射"成为硬需求，本裁决要重估。
+
+### 9.8 OIDN 替换可行性（2026-11-20 调研，**未开工**；用户拍板"降噪待重开思路"，本节只存事实）
+
+本地源 `/home/robin/program/oidn/`（v2.5.1，Apache-2.0，weights 48 MB 同为 Apache-2.0）。
+**本机（Radeon 8060S + RADV，无 N 卡）的后端现实**：
+
+| 后端 | 可用性 | 代价 |
+|---|---|---|
+| CPU（默认） | ✅ | 只缺构建依赖（ISPC 1.30 + TBB；vcpkg 有 `tbb`，**无 `ispc`/`openimagedenoise` port** ⟹ vendored 预编译或自建 ISPC 工具链） |
+| SYCL | ❌ 只认 Intel GPU | — |
+| CUDA | ❌ 本机无 NVIDIA | 仅目标机有 N 卡时可选 |
+| HIP | ⚠️ 内核表含 **gfx1151**（本机 GPU），但需 **ROCm ≥ 6.4.2**；**Linux + HIP 不支持外部 semaphore 导入**（2.5.0 changelog；仅 CUDA Linux / HIP Windows 有）⟹ 与 Vulkan 只能 dmabuf/FD 手工同步 | 整条 ROCm 用户态 + 每架构 kernel + 跨 API 同步 R&D |
+
+**代价要点**（详见 2026-11-20 会话记录，落盘 `/home/robin/program/noisefix/`）：
+- 现有自研空间尾全 GPU：à-trous 三轮 0.154 ms + upsample 0.038 ms（加 wet/pack/unpack < 0.3 ms，`docs/还债实测数据.md`）。OIDN CPU = 读回 0.5–1.5 ms + 推理（未测）+ 上传 + **同步点**（同步做 = 每帧等一次 GPU 排空，`cull_replay=gpu_sync` 已被这条判死；异步 = 给 GI 加一帧延迟）。**性能差 10–50× 量级，且质量未知**。
+- OIDN **纯空间、不保证时域稳定** ⟹ ReSTIR temporal 不能省；输入需重建出射 radiance + clean albedo/normal/depth，解调/重调制桥接与湿面/火点能力要么重建要么失去。
+- RT 模型按"独立采样 path-tracing beauty"训练，本链输入是时空复用后的相关样本且只有 GI ⟹ 收益未知。
+- 自写 Vulkan compute 推理后端 = 权重资产管线 + 通用卷积内核 + 与官方实现的 golden 对拍 + 模型版本绑定，**几周起步**，且同时维护模型与内核，与"少养一套尾"的初衷相反。
+
+**唯一便宜的否证实验（未跑）**：离线用现有 `raw` 采集跑 OIDN CPU，量质量（hp/t2f/块 std/dcr，与现有表同尺）与时间（640×360 / 1280×720，FAST/BALANCED），看能否跨过 债-200 的地板。若跨不过 ⟹ OIDN 整线关掉。
+**失效条件**：设备换成有 CUDA 的 N 卡机器、或本机装 ROCm 并支持 semaphore 导入、或官方推出 Vulkan 后端时，本节的"不可行"结论要重估。

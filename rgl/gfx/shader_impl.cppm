@@ -380,12 +380,20 @@ resolveComputeBinding(std::string_view shader, std::string_view bindingName) {
 	return std::nullopt;
 }
 
-/** computeShaderKey 定义（契约见接口注释）。不引 <filesystem>：只要 basename，两个斜杠字符够了。 */
+/** computeShaderKey 定义（契约与变体后缀规则见接口注释）。不引 <filesystem>：只要 basename，两个斜杠字符够了。 */
 std::string computeShaderKey(const std::string& spvPath) {
 	const auto slash = spvPath.find_last_of("/\\");
 	std::string key = slash == std::string::npos ? spvPath : spvPath.substr(slash + 1);
 	if (std::string_view(key).ends_with(".spv"))
 		key.resize(key.size() - 4);
+	// 变体后缀 `<主源>.<stage>_<DEFINE>` → 主源名（规则与"为什么"见接口注释；判点 =
+	// tests/test_compute_bindings.cppm 的「computeShaderKey 认得变体后缀」）。
+	const auto dot = key.find_last_of('.');
+	if (dot != std::string::npos) {
+		const auto under = key.find('_', dot);
+		if (under != std::string::npos && under > dot + 1)  // 段首就是 `_` = 切完 stage 空了，不切
+			key.resize(under);
+	}
 	key += ".slang";
 	return key;
 }

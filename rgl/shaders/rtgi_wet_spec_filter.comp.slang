@@ -117,6 +117,16 @@ struct RtgiWetSpecFilterPush
 [[vk::binding(2, 0)]] Texture2D<float>  g_depth;   // 全分辨率深度（边停止用）
 [[vk::binding(3, 0)]] Texture2D<float2> g_normal;  // 全分辨率法向（oct 编码）
 [[vk::binding(4, 0)]] RWTexture2D<float4> g_out;   // `rtgi_diffuse_spec_wet`
+[[vk::binding(5, 0)]] Texture2D<float4> g_metalrough;  // `gbuffer_metalrough`（全分辨率 RGBA8，
+    // **只用 `.g`** = 中心格 perceptual roughness；2026-11-19 噪点批，法向门的 σ_eff 吃它）
+    // 🔴 为什么本 pass **不**按臂分叉（à-trous / upsample 各出两枚编译产物，见
+    //   `rtgi_realtime_denoise.cppm::atrousSpvPath`；这里只有一枚）：
+    //   这条 pass 只存在于**交付臂**（图侧门 = 合取 `splitTail && rtgi.denoise.wet_spec_filter`），
+    //   门关臂与 legacy 臂里它根本不在图里 ⟹ 没有档需要逐位保护；凭空加一枚只会恒 1 的位 =
+    //   多一个可错的自由度（"填了值没人读"与本仓禁的另一半是同一族）。
+    // ⚠ 与文件头「为什么权重住在 pack」**不冲突**：那一条说的是**湿面权重**（要吃天空兜底，
+    //   pack 已判过一次，重算 = 抄第二份判式）。本枚吃的是**中心格自己**的 roughness，只进共享核
+    //   的 σ_eff，不参与"这格算不算湿面"，也不需要判天空（中心天空格在 `!(wet > 0.0)` 那步已早退）。
 
 [[vk::push_constant]] RtgiWetSpecFilterPush push;
 
@@ -217,6 +227,9 @@ void main(uint3 tid : SV_DispatchThreadID)
             int2(int(push.fullW) - 1, int(push.fullH) - 1));
         const float dC = g_depth.Load(int3(gpix, 0));
         const float3 nC = octDecode(g_normal.Load(int3(gpix, 0)).xy);
+        // 中心格 perceptual roughness：共享核的法向项 σ_eff = σ_n + r⁴ 吃它（推导 →
+        // `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`）。与 dC / nC 同一个 gpix = 同一个世界点。
+        const float rC = g_metalrough.Load(int3(gpix, 0)).g;
 
         const int stepS = int(push.step);
         float3 sum = float3(0.0, 0.0, 0.0);
@@ -234,7 +247,7 @@ void main(uint3 tid : SV_DispatchThreadID)
                 //   必须与三轮滤波一致，否则"湿面变干净"里掺进"换了一种核"。
                 // ⚠ 本 pass **不**吃亮度项：spec 那一路的方差住在另一张图上
                 //   （`rtgi_fixed_variance_spec`），接它 = 本刀多做一项裁决（下一步的可选项）。
-                const float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
+                const float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);
                 sum += w * g_spec.Load(int3(q, 0)).rgb;
                 sumW += w;
             }
@@ -286,6 +299,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         int2(int(push.fullW) - 1, int(push.fullH) - 1));
     const float dC = g_depth.Load(int3(gpix, 0));
     const float3 nC = octDecode(g_normal.Load(int3(gpix, 0)).xy);
+    const float rC = g_metalrough.Load(int3(gpix, 0)).g;  // 同上（中心格粗糙度进共享核的 σ_eff）
     const int stepS = int(push.step);
 
     float tapW[kWetWindowTaps];
@@ -300,7 +314,7 @@ void main(uint3 tid : SV_DispatchThreadID)
             const int2 gq = rtgiSignalFullPix(q);
             const float dQ = g_depth.Load(int3(gq, 0));
             const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)).xy);
-            tapW[tap] = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
+            tapW[tap] = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);
             const float4 val = g_spec.Load(int3(q, 0));
             tapLuma[tap] = rtgiLuma(val.rgb);
             allSum += tapW[tap] * val.rgb;

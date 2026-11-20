@@ -96,6 +96,44 @@
 //    反过来，正因为"这一格有没有快历史"这件事只能从那张图自己读，`A_f = 0` 就是天空/无效格的
 //    编码，而 3×3 统计的**有效位**吃的正是它——一格两处用途，改任何一处都要连另一处一起改。
 //
+// ## 已接（2026-11-19 噪点批）：**交付臂**的历史取格 = 2×2 双线性 + **支撑折减 α**
+//
+// ### 这一刀回答的问题（诊断来自用户机位的实测，不是猜想）
+//
+// yaw 旋转时每帧的屏幕位移约 **1–2 个半分辨率纹素**，而本 pass 的历史取格是 `nrdHalfTexelAt`
+// （floor 单格最近邻）：量化落格 `prevPx` 的**代表点**与当前点在世界里最多差**一整格**，而
+// `dot(nCur, nPrev)`（`nPrev` = 当前帧 guides1 在 `prevPx` 的法向）在鹅卵石法线贴图/灌木碎叶上
+// 中位只有 **0.35 / 0.55**，判据阈值 0.9 ⟹ **频繁判死** ⟹ `historyLen` 每帧回到 1 ⟹ 本帧 4-spp
+// 裸噪声全露（实测 yaw 下历史长度中位 = 8，静止饱和档 = 12）。也就是"一格都没混进来"。
+//
+// ### 为什么是双线性 + 折减，而不是"把阈值放宽"
+//
+// 放宽 `kNrdNormalThreshold` 是拿**接受率**换**取格误差**：跨面的历史会被接受进来（拖影），而
+// 那正是 0.9 这个档守的东西。本刀不动任何阈值，只把"取哪一格"从**一个代表点**换成**样本点周围
+// 的四格插值**（误差被摊开而不是消失），再按"四格里有多少格真能用"给信任打折。两条各治半边：
+//   · 取格：`nrdBilinearTaps`（`rtgi_nrd_shape.slang`，对齐契约 `t = s − 0.5/D` 写在那一节）；
+//   · 信任：`nrdSupportFoldedAlpha` = `alpha · Σw`，α = `1/historyLen` **一字未改**。
+//
+// 🔴 **`Σw` 只准折减 α，不准把历史值放大回满权重**（`docs/denoiser_mechanism_spec.md` §4.6 =
+//    本刀的药方，也是 M4 那把刀的验尸报告）：M4 当年判死的根因是主档用 `1/Σw` 把幸存邻格放大成
+//    满权重 ⟹ "支撑不足"被归一化读成"这就是我的历史" ⟹ lag 湿面 +14.4% / 门洞 +15.9%。本刀
+//    走的是同一条处方的合法那支：**值**取幸存格的加权平均（`Σ w·h/Σw`，无偏），**信任**按支撑
+//    打折（`alphaEff = alpha·Σw`）。把它们并成一个除法 = M4 原地复活，而画面上只表现为"拖一点"。
+// 🔴 **只改交付臂**（`splitTail != 0` 一条完整路径，门关/legacy 那条从取格到 lerp **逐字保留**）：
+//    与 `rtgi_wet_spec_filter.comp.slang` 文件头那条实测教训同一条纪律 —— 同一条路径上插门会让
+//    门关档差出若干 ULP 而截图锚读不出来。门关 `93be0118` / legacy `7dc038e7` 两枚逐位锚的前提
+//    就是**这一道分叉在取格之前**（变异 M4：把门拆掉 ⟹ 门关锚当场红）。
+// 🔴 **clamp-to-fast 的 3×3 盒中心仍 = `prevPx`（floor 单格）**，不跟着双线性化：界是"上一帧快
+//    历史在**那一块**的邻域统计"，取加权中心会把它再平滑一次（界变窄 = 慢历史被钉死，与半径 0
+//    同一族病）；钳位仍在 lerp **之前**、二阶矩仍不吃钳（红线 ①③ 逐字保持）。
+// ⚠ 真**历史法向**仍未接（本批只把"取格"变准，`nPrev` 仍是**当前帧**在 tap 格的法向）：
+//    它挡不住"表面自己转过去了"，只挡"落点跑到另一个面上"。缺的那张图与 pack 的 confidence
+//    共享，接的时候要**一起**换（上面那条 🔴「上一帧法向未接」一字未改，本刀不谎称已还）。
+// ⚠ 帧数计数**不插值**（取权重最大的有效 tap 的计数）：`historyLen` 是"这一格混了几帧"的整数
+//    语义，插值出来的 8.4 帧既进不了 fp16 精确整数的老账（`g_outLen` 那条精度契约），也让
+//    `alpha = 1/A` 与"帽"的比较变成浮点对浮点。计数与信任的分离正是本刀的设计：插值给**值**，
+//    折减给**信任**，计数保持**格**的身份。
+//
 // ## 已接（P3，2026-11-18）：真 mvZ 的深度判据 + **置信度驱动**的慢历史帽（门 `rtgi.nrd_split_tail`）
 //
 // ### 这一节改的是什么、为什么是这两件
@@ -422,6 +460,166 @@ static const int kFastClipRadius = 1;
 // ⚠ 与 `restir_temporal` 的 `kDepthThreshold = 0.1` / `kNormalThreshold = 0.6`（规格 §5.2 默认值）
 //   **不共用判据**：两条链各自的接受率不可直接对比，改一处不要顺手改另一处。
 
+// ── 2026-11-19 噪点批：**交付臂**那条完整路径（2×2 双线性取格 + 支撑折减）──────────────────
+// 为什么单独一个函数（判据 = 职责，不是行数）：`main` 管"哪四张输出要写 / 天空怎么写零 /
+// 两条臂各走哪条路径"；本函数只管"给定重投影点，混出四条结果"。它自带一条不变式（三条递推
+// 共用同一次取格、同一组权、同一次折减），而这条不变式的**数值**半边住在 shape 的两个纯函数里
+// （探针 op28 跑的就是那份），**形状**半边由源树锚 + 两枚逐位截图锚守。
+
+/// 交付臂一次混合的四条输出（与 `main` 里那四条同名同形，调用点逐条搬回去）。
+struct NrdTemporalMixed
+{
+    float4 accum;       ///< `.rgb` = 混完的颜色、`.a` = **本帧 viewZ**（不插值、不吃钳位）
+    float4 accum2;      ///< 二阶矩：同一条 lerp、**同一个** alphaEff、不吃钳位（红线 ①）
+    float  historyLen;  ///< 慢历史帧数（不插值：权重最大的有效 tap 的计数 +1，再上帽）
+    float4 accumFast;   ///< 快历史 `.rgb` + `.a` = 它的帧数（**同**一枚 tap 的计数）
+};
+
+/// 交付臂的时域混合。语义与门关那条路径**逐条对得上**（默认支、三条判据、帽、钳位、lerp 方向），
+/// 唯一的差别 = 历史值来自 `prevPx` 周围**四格**的双线性插值，且混合权重按"四格里有多少格真能
+/// 用"折减。推导与红线 → 文件头「2026-11-19 噪点批」那一节与 `rtgi_nrd_shape.slang` 的
+/// `nrdBilinearTaps` / `nrdSupportFoldedAlpha`（药方出处 = `docs/denoiser_mechanism_spec.md` §4.6）。
+/// @param confRaw `g_guides0.z`（pack 的几何置信度**原始**值；钳制只准发生在唯一那处
+///                `nrdConfidenceOrZero`，所以这里传未钳的值）
+/// @param mvZ     `g_motion.z`（= `prevViewProj` 给的预测量。🔴 不许在调用点改成 `prevZ − viewZ`
+///                现算：那是用历史判历史，本文件头点名的循环定义）
+/// @param prevPx  floor 单格落点 —— **只**当 clamp-to-fast 那个 3×3 盒的中心用，不参与取格
+NrdTemporalMixed nrdTemporalBilinear(int2 px, float3 cur, float4 m2Cur, float viewZCur,
+    float confRaw, float mvZ, bool mvOk, float2 prevUv, int2 prevPx, float2 halfSize)
+{
+    // 默认形态 = 四条输出**同生同死**（与 main 里那四条逐字同形：纯本帧 + 帧数 1）。
+    // 三种"用不上历史"（mv 无效 / 四格全画外 / 四格全被判据拒）都落在这里，与门关档的判死支
+    // **同形**（`historyLen = 1` ⟹ `alpha = 1` ⟹ 逐位 = 纯本帧）。
+    NrdTemporalMixed o;
+    o.accum = float4(cur, viewZCur);
+    o.accum2 = m2Cur;
+    o.historyLen = 1.0;
+    o.accumFast = float4(cur, 1.0);
+    if (!mvOk)
+        return o;
+
+    // ── ① 取格：四格下标 + 双线性权（算式在 shape，`s` 已经吃过样本点口径的 `nrdHalfSampleUv`）──
+    int2 i0;
+    float4 tapW;
+    nrdBilinearTaps(prevUv * halfSize, i0, tapW);
+
+    // ── ② 逐格判有效：屏内 / 深度 / 法向，三条都是**否决票**（与门关档同一组阈值）──
+    const float3 nCur = g_guides1.Load(int3(px, 0)).xyz;
+    const int2 hiBound = int2(int(push.halfW), int(push.halfH));
+    float sumW = 0.0;
+    float3 hSum = float3(0.0, 0.0, 0.0);
+    float4 m2Sum = float4(0.0, 0.0, 0.0, 0.0);
+    float3 fastSum = float3(0.0, 0.0, 0.0);
+    // 两条帧数计数**不插值**：记"权重最大的那枚有效格"的计数（并列取 k 最小者 ⟹ 与循环顺序无关，
+    // 保持本 pass 的确定性；`bestW` 初值 −1 保证任何有效权 0<w 都能当选第一枚）。
+    float bestW = -1.0;
+    float slowLenSrc = 0.0;
+    float fastLenSrc = 0.0;
+    for (int k = 0; k < 4; ++k)
+    {
+        const int2 tap = i0 + int2(k & 1, k >> 1);  // 分量 k ↔ 偏移 (k&1, k>>1)，约定见 nrdBilinearTaps
+        // 越界 = 这一格给不了任何支撑，**不钳边**（钳边 = 把画外那格当成边缘那一格的历史，凭空
+        // 补一份满权重的支撑；症状 = 屏幕边缘一圈"历史比中间厚"）。
+        if (!(all(tap >= int2(0, 0)) && all(tap < hiBound)))
+            continue;
+        const float4 hTap = g_history.Load(int3(tap, 0));
+        const float prevZ = hTap.a;
+        // 深度判据：**与门关档同一张三分支表**（`kNrd*` 阈值单一来源在 shape），只是"那一格"
+        // 从 `prevPx` 换成当前 tap。🔴 三条**并存**、不是"新旧实现待清理"，也不是"新档只留两条"：
+        //   ① 分通道档 **diffuse**（mvZ 预测）—— 本路径的默认支；
+        //   ② 分通道档 **specular**（跨帧同屏幕格的视差检验，测度线性）；
+        //   ③ 门关 / 外部档（欧氏 `guides0.x`）—— 在本路径**不可达**（调用点在 `splitTail != 0`
+        //      的分支里），保留它的形状是为了"三条式子是一张表"：各写一半的话，改阈值/改测度时
+        //      必然只改到一条（画面上只是"历史响应有点怪"，没有读数能归因）。
+        bool depthOk = false;
+        if (push.splitTail != 0u && push.specPath == 0u)
+        {
+            const float prevViewZExpected = viewZCur + mvZ;
+            depthOk = prevZ > 0.0 && prevViewZExpected > 0.0
+                && abs(prevZ - prevViewZExpected)
+                    <= kNrdDepthRelTol * max(abs(prevViewZExpected), kNrdDepthEps);
+        }
+        else if (push.splitTail != 0u)
+        {
+            const float curLinearAtTap = g_viewZ.Load(int3(tap, 0)).x;
+            depthOk = prevZ > 0.0
+                && abs(prevZ - curLinearAtTap)
+                    <= kNrdDepthRelTol * max(abs(curLinearAtTap), kNrdDepthEps);
+        }
+        else
+        {
+            // 不可达分支（见上面那条 ③）：形状与门关档逐字同，读的也是 tap 那一格。
+            const float curZAtTap = g_guides0.Load(int3(tap, 0)).x;
+            depthOk = prevZ > 0.0
+                && abs(prevZ - curZAtTap) <= kNrdDepthRelTol * max(curZAtTap, kNrdDepthEps);
+        }
+        // 法向判据：两侧都是**当前帧**的 guides1（`nTap` 在 tap 格；真历史法向仍未接 → 文件头 ⚠）。
+        const float3 nTap = g_guides1.Load(int3(tap, 0)).xyz;
+        if (!depthOk || !(dot(nCur, nTap) >= kNrdNormalThreshold))
+            continue;
+
+        const float w = tapW[k];
+        sumW += w;
+        hSum += w * hTap.rgb;
+        m2Sum += w * g_history2.Load(int3(tap, 0));
+        const float4 fastTap = g_historyFast.Load(int3(tap, 0));
+        fastSum += w * fastTap.rgb;
+        if (w > bestW)
+        {
+            bestW = w;
+            slowLenSrc = g_historyLen.Load(int3(tap, 0)).r;
+            fastLenSrc = fastTap.a;
+        }
+    }
+    // ── ③ 支撑为空 ⟹ 原样返回默认支。🔴 这里**不许**换成"alpha = 0 的 lerp"：那条会把二阶矩与
+    //    两条帧数计数留在默认支之外（本文件头那两条"同生同死"红线），而画面照动、没有断言会红。
+    if (sumW <= 0.0)
+        return o;
+
+    // ── ④ 帽与折减后的权重（α 的式子**一字未改**，只在最后乘一次支撑）──
+    // 🔴 三条递推共用**同一次取格**与**同一次折减**：慢历史与二阶矩共用同一个 `alphaEff`
+    //    （"两条矩同 alpha"这条红线不变），快历史按**自己**的帽子算 α（红线 ③：界必须比被约束的
+    //    慢历史快），但同样吃这一个 `sumW`。支撑不足时三条一起变保守，不会出现"颜色少信历史、
+    //    方差还在长"的第三种状态。
+    const float confidence = nrdConfidenceOrZero(confRaw);
+    const float slowCap = push.slowHistory + push.confidenceExtra * confidence;
+    o.historyLen = min(slowLenSrc + 1.0, slowCap);
+    const float fastLen = min(fastLenSrc + 1.0, push.fastHistory);
+    // 🔴 **两条矩共用这一个** `alphaEff`（下面那两条 lerp 的第三个实参逐字同一个变量）：
+    //    `var = max(0, m2 − m1²)` 要成立，两条矩必须是同一条递推混出来的（各自 α 的话，稳态下
+    //    m2 与 m1² 的等效窗口长度不同，差里留下一个与窗口比有关的系统偏项 —— 第三刀那条红线，
+    //    旧读数是白墙逐像素 p99 0.789→1.598）。判点 = 源树锚「噪点批」②b（数 `1.0 - alphaEff`
+    //    在这条路径里恰两次，且 `1.0 / o.historyLen` 只出现一次）。
+    const float alphaEff = nrdSupportFoldedAlpha(1.0 / o.historyLen, sumW);
+    // 快历史按**自己**的帽子算 α（红线 ③：界必须比被约束的慢历史快；让它跟慢历史同 α = 界与
+    // 被约束者共用一个自由度，M2 那套"快历史先动"的机制当场作废），但**同样**吃这一个 Σw 折减
+    // ——支撑不足时三条递推一起保守，不会出现"颜色少信历史而方差还在长"的第三种状态。
+    const float alphaFastEff = nrdSupportFoldedAlpha(1.0 / fastLen, sumW);
+
+    // ── ⑤ clamp-to-fast：界的 3×3 盒中心**仍 = `prevPx`**（floor 单格），不跟着插值 ──
+    // 界是"上一帧快历史在那一块的邻域散布"；再插值一次 = 把界自己抹平（界变窄 ⟹ 慢历史被钉到
+    // 快历史上，与半径 0 同一族病）。坐标夹回图内、`nrdChanStatsAdd` 内部判有效位、钳在 lerp
+    // **之前**、二阶矩不吃钳：四条与门关档逐字同一条（红线 ①②③④ 全在）。
+    NrdChanStats fastStats = nrdChanStatsNew();
+    const int2 clipHiBound = int2(int(push.halfW), int(push.halfH)) - 1;
+    for (int dy = -kFastClipRadius; dy <= kFastClipRadius; ++dy)
+    {
+        for (int dx = -kFastClipRadius; dx <= kFastClipRadius; ++dx)
+        {
+            const int2 nb = clamp(prevPx + int2(dx, dy), int2(0, 0), clipHiBound);
+            const float4 fs = g_historyFast.Load(int3(nb, 0));
+            fastStats = nrdChanStatsAdd(fastStats, nrdLinearToYCoCg(fs.rgb), fs.a);
+        }
+    }
+    // 历史值 = 幸存格的加权平均（**值**归一化），信任 = `alphaEff`（**α** 按 Σw 打折）。
+    // 🔴 这两步分开是 §4.6 那条处方的本体：并成一个除法（`1/Σw` 之后再当满权重混）就是 M4。
+    const float3 hClamped = nrdChanStatsClip(fastStats, hSum / sumW, push.clipGamma);
+    o.accum.rgb = lerp(cur, hClamped, 1.0 - alphaEff);
+    o.accum2 = lerp(m2Cur, m2Sum / sumW, 1.0 - alphaEff);
+    o.accumFast = float4(lerp(cur, fastSum / sumW, 1.0 - alphaFastEff), fastLen);
+    return o;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同链上其余 pass）
 void main(uint3 tid : SV_DispatchThreadID)
@@ -523,7 +721,23 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   它们同 extent、同 prevPx，所以不需要第二条守卫——但也就此**绑死**了「四张历史必须
         //   同 extent、同换代」，节点体那侧的 generation 判据因此是**四枚一起判**（任一代变都算
         //   换代；M2 加的这张快历史就是第四枚，见 `RtgiNrdTemporal::record`）。
-        if (all(prevPx >= int2(0, 0)) && prevPx.x < int(push.halfW) && prevPx.y < int(push.halfH))
+        // ══ 两条**完整**路径（2026-11-19 噪点批）：交付臂走双线性 + 支撑折减，门关/legacy 臂
+        //    下面那段从取格到 lerp **逐字未动**。为什么宁可复制一段也不在同一条路径上插门：
+        //    `rtgi_wet_spec_filter.comp.slang` 文件头那条实测教训（合并路径让门关档与归档差出
+        //    15 格 × 1 ULP，而两张 PNG 锚全绿）。变异 M4（把这道门拆掉）的红点 = 门关锚
+        //    `93be0118`。两枚锚的口径 → `/tmp/opencode/noisefix/base/README.md` §3。
+        if (push.splitTail != 0u)
+        {
+            const NrdTemporalMixed mixed = nrdTemporalBilinear(px, cur, m2Cur, viewZCur,
+                g0.z, mvSample.z, mvOk, prevUv, prevPx, halfSize);
+            // 四条输出**一起**搬回（同生同死：只搬两条 = 颜色混了新历史而帧数还停在 1，
+            // 下一帧的 α 与钳位就对不上，而画面照动）。
+            accum = mixed.accum;
+            accum2 = mixed.accum2;
+            historyLen = mixed.historyLen;
+            accumFast = mixed.accumFast;
+        }
+        else if (all(prevPx >= int2(0, 0)) && prevPx.x < int(push.halfW) && prevPx.y < int(push.halfH))
         {
             const float4 h = g_history.Load(int3(prevPx, 0));
             const float prevZ = h.a;

@@ -36,7 +36,18 @@
 //    尺度、相机远近无关。这是任务单里「世界空间距离」在只拿到深度缓冲时的闭式等价物；
 //    temporal / à-trous 那两处同源的相对深度判据（`kDepthTol` / `kSigmaDepth`）之后可照这个
 //    换过来，本刀只负责上采样这一处。
-//  · **法向**：`octDecode`（`scene.slang` 单一来源）→ `exp(-(1-n·n)² / 2σ_n²)`。
+//  · **法向**：`octDecode`（`scene.slang` 单一来源）→ `exp(-(1-n·n)² / 2σ_eff²)`。
+//    这一项**按编译期分两态**（2026-11-20 B′，宏 `RGL_NORMAL_ROUGH_OFF`，理由与判点 →
+//    `rtgi_atrous_kernel.slang` 那段「编译期两态」）：
+//     · 交付态（默认编译）`σ_eff = kSigmaNormalUpsample + r⁴`，r = **中心查询像素**的
+//       perceptual roughness（binding 4 的 `.g`）。为什么加项是 r⁴、为什么它与共享核是**同一个
+//       式子** → `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`（推导 + 两个消费者的分工写在那份
+//       文件头；两边只差下界：本 pass 用 0.1，共享核用 0.05）。
+//     · OFF 态（门关 / legacy 两枚逐位截图锚所在的档）= 本 pass 接进链以来到 2026-11-19 为止的
+//       原文：`σ = kSigmaNormal`（编译期常数 0.1，无 binding 4、不 import 共享核）。
+//       🔴 那一档**没有**粗糙度感知，是刻意的：σ 变成运行时值会让 `/(2σ²)` 从"乘折叠倒数"变成
+//         真除法，1-LSB 级差被时域累积放大（本 pass 是那两枚锚的**唯一**泄漏源：只把本 pass 的
+//         产物换回基线，legacy 锚就命中）。
 //
 // 三项都是乘性；中心 tap 空间权重为 1，所以 `sumW > 0` 除非**屏幕最右/最下**那一列/行的
 // 奇数像素恰好落在半分辨率网格最后一格之外（`fullW = 2·halfW + 1` 的尾部）。那条路径用
@@ -54,6 +65,11 @@
 //   1 = depth（全分辨率 eD32Sfloat，eDepth aspect，`Load` 直取不占 sampler）
 //   2 = gbuffer_normal（全分辨率 RG16_SNORM oct，`Load` 直取）
 //   3 = `RWTexture2D<float4>` 输出 `rtgi_diffuse_full`（全分辨率 RGBA16F，STORAGE usage）
+//   4 = `gbuffer_metalrough`（全分辨率 RGBA8_UNORM，**只用 `.g`** = perceptual roughness；
+//       2026-11-19 噪点批，法向门吃粗糙度）。🔴 **只在交付态编译单元里声明**（上面那条分叉；
+//       OFF 态那枚产物里没有这条 binding，节点体的 mapping 也因此按臂分叉——少映射一条不响，
+//       `resolveComputeBindings` 只咬"映射了表里没有的名字"那一侧）。附件在每一档的图里都在
+//       （deferred G-buffer 契约表），所以不需要 `g_len` 那种描述符别名手法，图读边恒发。
 //
 // ## 确定性
 //
@@ -62,6 +78,15 @@
 // 采样路径影响。
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace/atrous 同一份）
+#ifndef RGL_NORMAL_ROUGH_OFF
+import rtgi_atrous_kernel;  // **只**取 `rtgiNormalEdgeSigma`（法向门的 σ_eff 与共享核同一个式子；
+                            // 本 pass 的三项与共享核的两项不同轴，所以不调 `rtgiAtrousEdgeWeight`，
+                            // 抽的理由与边界 → 那份文件头。零绑定叶子模块：不引入新描述符）
+                            // 🔴 这一行**只在交付态存在**（2026-11-20 B′）：OFF 态不 import 它，
+                            //   于是那枚编译单元里连 `rtgiNormalEdgeSigma` 这个符号都没有，
+                            //   基线原文里的常数名 `kSigmaNormal` 也不会与核里的同名常数撞
+                            //   slang 的 ambiguous reference（撞名的实测见下面那枚常数）。
+#endif
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding；尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
@@ -75,6 +100,14 @@ struct RtgiUpsamplePush
     uint  downscale;  // 信号 → 渲染的整数倍（CPU 从 kRtgiSignalScale 派生，= 生产侧换算用的同一个数）
                   // D=1 时本 pass 退化成**逐字节透传**：q = p、i0 = p、i1 的 tent 权重恰 0
     uint  pad0;       // 保留（32B 布局占位）
+                          // ⚠ 2026-11-19 噪点批的第一版把这一格升成语义位 `normalRoughAware`
+                          //   （法向门吃不吃粗糙度），**已撤**（2026-11-20 B′）：那枚位门不住浮点
+                          //   重排——σ 从编译期常量变成运行时值就把门关 / legacy 两枚逐位截图锚
+                          //   各推离 38 / 43 个像素（1 LSB）。现在这件事由**选哪枚 SPV** 决定
+                          //   （宏 `RGL_NORMAL_ROUGH_OFF`，见 `rtgi_atrous_kernel.slang` 那段
+                          //   「编译期两态」+ 节点体 `atrousSpvPath` / `upsampleSpvPath`），
+                          //   push 布局两臂逐字相同 ⟹ 本枚 push 的反射产物与基线相同。
+                          //   ⚠ 保留位仍剩 pad0/pad1/pad2 三格，别把它们当门用。
     uint  pad1;       // 保留
     uint  pad2;       // 保留
 };
@@ -83,6 +116,11 @@ struct RtgiUpsamplePush
 [[vk::binding(1, 0)]] Texture2D<float> g_depth;
 [[vk::binding(2, 0)]] Texture2D<float2> g_normal;
 [[vk::binding(3, 0)]] RWTexture2D<float4> g_out;
+#ifndef RGL_NORMAL_ROUGH_OFF
+[[vk::binding(4, 0)]] Texture2D<float4> g_metalrough;  // `gbuffer_metalrough`（**只用 `.g`** =
+    // 中心查询像素的 perceptual roughness；`.r` = metallic，本 pass 不读）。只在交付态编译单元里
+    // 声明（2026-11-20 B′）；OFF 态那枚产物里没有它 ⟹ 节点体那一臂的 mapping 也少一条。
+#endif
 
 [[vk::push_constant]] RtgiUpsamplePush push;
 
@@ -92,9 +130,28 @@ static const float kFarDepth = 0.9999;
 // 世界距离项的 σ（**相对差**，不是深度缓冲域的绝对差）：0.02 = 2% 世界距离。
 // 2×2 tent 的空间支撑只有 2 个全像素，同表面邻居的相对距离差通常 <1%；跨轮廓的差远大于它。
 static const float kSigmaRelDepth = 0.02;
+#ifdef RGL_NORMAL_ROUGH_OFF
 // 法向项 σ：吃 `1 - n·n`。0.1 与 `rtgi_atrous.comp.slang` 的 kSigmaNormal 同量级（GI 是低频项，
 // 法向容差比 SSR 宽一档），真正的几何硬边由世界距离项兜住。
+// 🔴 这一整支（常数名 + 下面循环里那一行）= 基线原文，**承重的是它是编译期常量**：`/(2σ²)` 因此
+//   折成 `× (-49.9999962)`（一次舍入）。本 pass 是门关 / legacy 两枚逐位截图锚的**唯一**泄漏源
+//   （实测：只把本 pass 的产物换回基线，legacy 锚就命中基线哈希），所以这一行改不得。
+//   判点 = `tests/test_compute_bindings.cppm` 的「B′ 产物面」（扫产物的 float 常量表）
+//   + `tests/test_restir_gi.cppm` 的 B′ 源树锚（OFF 态预处理文本不含任何新符号）。
 static const float kSigmaNormal = 0.1;
+#else
+// 法向项 σ 的**下界**（光滑面那一端）：吃 `1 - n·n`。0.1 与共享核
+// `rtgi_atrous_kernel.slang::kSigmaNormal = 0.05` 同量级（GI 是低频项，法向容差比 SSR 宽一档），
+// 真正的几何硬边由世界距离项兜住。
+// 🔴 粗糙面那一端由 `rtgiNormalEdgeSigma(kSigmaNormalUpsample, r)` 抬上去（与共享核**同一个式子**、
+//    不同的下界：本 pass 的空间支撑只有 2 个全像素，容差本就宽一档）。r 取中心查询像素自己。
+// 🔴 名字带 `Upsample` 后缀**不是**风格：本态 import 了 `rtgi_atrous_kernel`（取 `rtgiNormalEdgeSigma`），
+//    而那边有一枚同名 `kSigmaNormal = 0.05` ⟹ 不留后缀就是 slang 的 ambiguous reference（编不过，
+//    响亮）。两枚数**不合并**：它们量的不是同一件事（见上面那句"容差本就宽一档"），
+//    合并 = 上采样的 2×2 tent 支撑被 à-trous 的 9×9 等效支撑的阈值管着。
+//    ⚠ OFF 态不 import 核 ⟹ 那一态仍叫 `kSigmaNormal`（= 基线名），两态各按各的可见面取名。
+static const float kSigmaNormalUpsample = 0.1;
+#endif
 
 /// 深度缓冲值 → 正比于世界距离的量（`1 - d ≈ near / distance`，near 同帧常量 ⟹ 相对差即世界
 /// 距离的相对差）。`1 - d` 的地板由 kFarDepth 那个分支保证（d < 0.9999 ⟹ 分母 ≥ 1e-4）。
@@ -124,6 +181,19 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     const float3 nC = octDecode(g_normal.Load(int3(p, 0)));
     const float wC = viewDistanceProxy(dC);
+#ifndef RGL_NORMAL_ROUGH_OFF
+    // 中心查询像素的 perceptual roughness（唯一决定点 = 节点体 `upsampleNormalRoughAware`，
+    // 自变量 = 交付分通道臂 `splitTail`；它选的是**本文件的哪一枚编译产物**，不是一位 push 值）。
+    // 取的是**查询像素 p**（= 本 texel 判据的中心），与 nC / wC 同一个点；四个样本各自的粗糙度
+    // 不参与（与共享核"邻居不参与判据"同一条口径）。
+    const float rC = g_metalrough.Load(int3(p, 0)).g;
+    // σ_eff 与共享核同一个式子（下界不同：本 pass 的空间支撑只有 2 个全像素）。
+    // 🔴 σ_eff 是**运行时值** ⟹ 本态的 `/(2σ²)` 是真除法（两次舍入）。这是本批的代价，
+    //   由"逐位两档走 OFF 态"兜住：本 pass 正是门关 / legacy 两枚锚的**唯一**泄漏源
+    //   （实测：只把本 pass 的产物换回基线，legacy 锚就命中基线哈希）。
+    //   为什么不能用 push 位分档（第一版就是这么做的）→ `rtgi_atrous_kernel.slang`「编译期两态」①。
+    const float sigmaNormal = rtgiNormalEdgeSigma(kSigmaNormalUpsample, rC);
+#endif
 
     // 查询位置 = **半 texel 下标坐标系**里的 `p / downscale`（对齐契约见文件头）。
     const float2 q = float2(p) / float(push.downscale);
@@ -155,7 +225,11 @@ void main(uint3 tid : SV_DispatchThreadID)
             float w = wt * exp(-(rel * rel) / (2.0 * kSigmaRelDepth * kSigmaRelDepth));
             const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)));
             const float nd = 1.0 - max(dot(nQ, nC), 0.0);
+#ifdef RGL_NORMAL_ROUGH_OFF
             w *= exp(-(nd * nd) / (2.0 * kSigmaNormal * kSigmaNormal));
+#else
+            w *= exp(-(nd * nd) / (2.0 * sigmaNormal * sigmaNormal));
+#endif
             if (w <= 0.0)
                 continue;
             sum += w * g_diffuse.Load(int3(i, 0)).rgb;

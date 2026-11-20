@@ -94,6 +94,12 @@ namespace {
  *                   `var = max(0, m2 − m1²)` 要求两条矩同口径，两条边各判一次门 = 可以判得一边
  *                   新一旧，而那正是本刀要修的病的**反向版本**（m1 累积、m2 瞬时 → p99 反升）。
  *                   所以它是**参数**而不是在本函数里 `if (nrdShape)`——三轮各判一次 = 三处真相。
+ * 另有一条**恒发**的 `gbuffer_metalrough` 读边（2026-11-19 噪点批：法向边缘停止的 σ 吃中心格
+ * 粗糙度）。它不随门变 —— 与 `lenName` 那条「门关连附件都没有」不同，metalrough 在 deferred 图
+ * 里每一档都在。🔴 2026-11-20 B′ 起**读不读 = 这一臂吃哪枚编译产物**（门关 / legacy 档那枚里
+ * 连 binding 声明都没有，见 `rtgi_realtime_denoise.cppm::atrousSpvPath`），**边照发**：
+ * 附件在不在图里与谁读它是两件事，按门分叉边只会让图形态多出一种档去证明它是空的。
+ *
  * @param lenName    `g_len`（σ_l 的逐像素历史长度）读哪张图，**空 = 本档不吃这张图**。
  *                   🔴 取值只准来自 `render_graph.cppm::rtgiAtrousLenName(nrdTail)`（门关返回空），
  *                   本函数内不判门，理由逐字同上面那两条；节点体吃同一个函数的返回值决定领不领
@@ -115,6 +121,13 @@ RgPassDesc rtgiAtrousPassDesc(const RtgiAtrousStage& stage, const std::string& d
 			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
 				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead},
+			// 中心格粗糙度（法向门的 σ_eff = σ_n + r⁴；2026-11-19 噪点批）。🔴 **所有臂都发这条
+			// 边**（不像 `lenName` 那样按门发 / 别名）：`gbuffer_metalrough` 是 deferred G-buffer
+			// 契约表的成员，每一档的图里都在 ⟹ 读不读由"这一臂吃哪枚编译产物"决定（唯一决定点
+			// = 节点体 `atrousNormalRoughAware` + `atrousSpvPath`；OFF 态那枚 SPV 里连 binding 7
+			// 都没有，那一臂的 mapping 也就少烘一条——少烘是安全方向，多烘才是 VVL 那一条）。
+			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
 				.usage = RgUsage::sampleRead},
 			RgPassAttachment{.attachment = std::string{m1Name},
 				.usage = RgUsage::sampleRead},
@@ -332,6 +345,13 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead,
 				.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
 			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead},
+			// 中心查询像素的粗糙度（法向门 σ_eff = σ_n + r⁴，2026-11-19 噪点批；推导 →
+			// `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`）。🔴 **所有臂都发**这条边，理由逐字
+			// 同上面 `rtgiAtrousPassDesc` 里那一条：附件恒在，读不读由 push 位决定，而 mapping
+			// 必须覆盖 SPV 声明的每条 binding。两路的门位同源（同一个 `splitTailArm`），否则
+			// 边缘停止强度在 à-trous 与上采样之间分叉 = 交付读数里掺进「两种核」。
+			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
 				.usage = RgUsage::sampleRead},
 			// 🔴 读哪张 = `upsampleInName` 单点决定（门关 = `rtgi_diffuse` 逐字不变；
 			// nrd_shape 开 = `rtgi_nrd_diffuse`）。节点体 `RtgiUpsample` 吃**同一个 bool** 选同

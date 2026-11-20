@@ -391,6 +391,12 @@ TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格�
 	CHECK(offsetof(RtgiAtrousPush, sigmaLumaK)
 		== offsetof(RtgiAtrousPush, lumaSigmaCalibrated) + 4);
 	CHECK(sizeof(RtgiAtrousPush) == offsetof(RtgiAtrousPush, sigmaLumaK) + 4);
+	// ⚠ 2026-11-19 噪点批曾在**末槽**追加过第 10 格 `normalRoughAware`（法向门吃不吃粗糙度），
+	//   2026-11-20 B′ **已撤**：那枚位门不住浮点重排（σ 一旦成运行时值，`/(2σ²)` 折不成倒数，
+	//   门关 / legacy 两枚逐位截图锚各漂 38 / 43 个 1-LSB 像素），粗糙度感知改成**按臂出编译期
+	//   变体**（`rgl_shader_defined` + 节点体 `atrousSpvPath`）。所以"末格 = `sigmaLumaK`、36B"
+	//   是 B′ 的现场，不是忘了改：想在这里加门位 = 把 B′ 退回第一版，先读
+	//   `rtgi_realtime_denoise.cppm::atrousNormalRoughAware` 那条。
 	// 🔴 与其余 rtgi push **不同尺寸**（本枚多出的这一格是 float，而那几枚到 32B 为止）：
 	// 照抄别枚的构造体填本枚 ⟹ 少填一格编不过，多填也编不过。
 	CHECK(sizeof(RtgiAtrousPush) != sizeof(RtgiUpsamplePush));
