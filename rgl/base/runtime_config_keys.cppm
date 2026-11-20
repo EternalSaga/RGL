@@ -87,6 +87,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"meshlet.instrument",
 	"meshlet.cull",
 	"meshlet.shadow_lod",
+	"meshlet.shadow_lod_near",
 	"meshlet.shadow_lod_fallback",
 	"meshlet.mdi_shadow",
 	"meshlet.mdi_shadow_direct",

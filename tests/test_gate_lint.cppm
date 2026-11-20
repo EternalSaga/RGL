@@ -172,9 +172,11 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 53u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 54u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
 	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
+	                                  // +1 = ★18-B2 meshlet.shadow_lod_near 跨键宿主残留行（宿主第二脚
+	                                  //        = shadow_lod ≥ 0，与 shadow_proxy / mdi_shadow 同形态）
 	                                  // （三档化后规则数不变：一条规则换了谓词，不是加一条）
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
 	                                  // meshlet.debug/tint 三条 → meshlet.instrument 一条，
@@ -182,14 +184,15 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // csm.slope_bias 批：预留空块的 `{"csm",…,nullptr}` 挂号行
 	                                  // 随该块填入第一枚键删除，改由 kGateBlocks 的 csm 块覆盖）
 	CHECK(blocks.size() == 7u);       // csm / pcss / evssm / 三探针 / meshlet
-	CHECK(blockKeys.size() == 23u);   // 2 + 3 + 4 + 2 + 2 + 2 + 8（csm 两块键：slope_bias + force_cascade；
-	                                  // meshlet 块 8 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct）
+	CHECK(blockKeys.size() == 24u);   // 2 + 3 + 4 + 2 + 2 + 2 + 9（csm 两块键：slope_bias + force_cascade；
+	                                  // meshlet 块 9 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct
+	                                  // + ★18-B2 shadow_lod_near）
 	CHECK(echo.size() == 37u);
 	CHECK(shadowEcho.size() == 15u);  // 14 → 15：债-178 加顶层 contact_shadow 一枚门（2026-11-07 由布尔换成三档枚举，键数不变）
-	CHECK(meshletKeys.size() == 10u); // 整块 10 枚（债-106 红线：接管整块 = 一枚都不能少；
+	CHECK(meshletKeys.size() == 11u); // 整块 11 枚（债-106 红线：接管整块 = 一枚都不能少；
 	                                  // 债-129 S2 起 debug+tint 合并为 instrument、
 	                                  // overlay+switch 合并为 mode；N10 P2 加 shadow_proxy；
-	                                  // 债-140 §27 加 mdi_shadow_direct）
+	                                  // 债-140 §27 加 mdi_shadow_direct；★18-B2 加 shadow_lod_near）
 	// 正向：每一枚来源键必须被「块条目」或「独立行」至少一个覆盖，两者都没有 = 红并点名。
 	auto coveredBy = [&](std::string_view k) {
 		return hasGate(rules, k) ? "独立行" : (hasGate(blockKeys, k) ? "块条目" : "");
@@ -203,7 +206,8 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 62u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	CHECK(distinctGateCount(unionGates) == 63u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	                                              // +1 = meshlet.shadow_lod_near（★18-B2；块条目与残留行同名，去重后只 +1）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
 		return hasGate(echo, k) || hasGate(shadowEcho, k) || hasGate(meshletKeys, k);
@@ -619,7 +623,7 @@ TEST_CASE("gate_lint meshlet 红线 A：门关态（assets=false + shadow_lod=-1
 	// 变异红线：任何 meshlet 规则改成「与 assets / 偏离态无关的恒真」→ 本用例红。
 	const auto fs = lintRt(redlineA());
 	for (const char* k : {"meshlet.assets", "meshlet.mode", "meshlet.instrument",
-		 "meshlet.coplanar", "meshlet.cull", "meshlet.shadow_lod",
+		 "meshlet.coplanar", "meshlet.cull", "meshlet.shadow_lod", "meshlet.shadow_lod_near",
 		 "meshlet.shadow_lod_fallback", "meshlet.mdi_shadow"})
 		CHECK(find(fs, k) == nullptr);
 	// 「门关 grep -ci meshlet = 0」护栏的 lint 侧对等物：meshlet.* 前缀的 finding 一条都不许有
@@ -643,6 +647,59 @@ TEST_CASE("gate_lint meshlet.shadow_lod：≥ 0 而 assets 关 = warn（★18-C 
 	}
 	{  // 反向②：门关档（assets = false + shadow_lod = -1）不喊——本档关不是孤立组合
 		CHECK(find(lintRt(redlineA()), "meshlet.shadow_lod") == nullptr);
+	}
+}
+
+TEST_CASE("gate_lint meshlet.shadow_lod_near：两脚宿主（shadow_lod ≥ 0 + assets）各一条腿红都要喊，-1 继承不喊") {
+	// ★18-B2 近级（c0）分立 D 的申报。宿主是**两脚**（与 shadow_proxy / mdi_shadow 同形态）：
+	//   · assets 那一脚在 **块条目**（present = shadow_lod ≥ 0 && near ≥ 0，块 owner = assets）；
+	//   · shadow_lod 那一脚在 **残留行**（assets 开着而整条簇路径的门关着）。
+	// 两条腿各钉一条正例，缺一条 = 那个根因读不出来。
+	// 变异红线：
+	//   ① 残留行谓词的 `meshletShadowLodNear >= 0` 写成 `!= 0`（把默认 -1 也当"配了"）→
+	//      反向①/红线 A 两条红（出厂态多喊一条 = 「门关 grep meshlet = 0」护栏破防）。
+	//   ② 块条目的 present 漏掉 `shadow_lod >= 0`（只判 near）→ 正例②的**条数**断言红
+	//      （assets 关 + lod 关时本键确实无消费者，但那件事由 shadow_lod 那条喊，双报 = 影子真相源）。
+	//   ③ 两条腿的 present/violated 任一改成恒真 → 「全默认零 findings」总锚红。
+	{  // 正例①（残留行 = 第二脚）：assets 开着、整条簇路径的门关着、近级却给了档
+		RuntimeConfig r;
+		r.meshletShadowLod = -1;
+		r.meshletShadowLodNear = 3;
+		const auto fs = lintRt(r);
+		REQUIRE(find(fs, "meshlet.shadow_lod_near") != nullptr);
+		CHECK(find(fs, "meshlet.shadow_lod_near")->severity == GateSeverity::warn);
+	}
+	{  // 正例②（块条目 = 第一脚）：shadow_lod 开着、近级也给了档，而 assets 关 ⟹ 只喊一条
+		RuntimeConfig r;
+		r.meshletAssets = false;
+		r.meshletShadowLod = 5;
+		r.meshletShadowLodNear = 3;
+		const auto fs = lintRt(r);
+		REQUIRE(find(fs, "meshlet.shadow_lod_near") != nullptr);
+		CHECK(std::ranges::count(fs, "meshlet.shadow_lod_near", &GateFinding::gate) == 1);
+		// 两条腿共享同一条消息常量（单一来源，与 kMsgMeshletShadowProxy 同先例）：
+		// 消息里必须同时点名两脚宿主，否则读者只看见 assets 那一半。
+		CHECK(std::string_view{find(fs, "meshlet.shadow_lod_near")->message}
+			.find("shadow_lod ≥ 0") != std::string_view::npos);
+	}
+	{  // 反向①：**显式 -1（继承）** 不喊 = 「-1 = 继承」不是孤立组合（别把回退档报成死值）
+		RuntimeConfig r;
+		r.meshletShadowLodNear = -1;
+		CHECK(find(lintRt(r), "meshlet.shadow_lod_near") == nullptr);
+	}
+	{  // 反向①b：出厂默认（near = 6、shadow_lod = 7）也不喊 = 两脚宿主都成立
+		CHECK(find(lintRt(RuntimeConfig{}), "meshlet.shadow_lod_near") == nullptr);
+	}
+	{  // 反向②：出厂簇路径开着（lod = 7）而近级缺省 ⟹ 同档，不喊
+		RuntimeConfig r;
+		r.meshletShadowLod = 7;
+		r.meshletShadowLodNear = -1;
+		CHECK(find(lintRt(r), "meshlet.shadow_lod_near") == nullptr);
+	}
+	{  // 反向③：其余负数（-3）解析层不解释语义，消费侧按「不是 ≥ 0」= 继承 ⟹ 同样不喊
+		RuntimeConfig r;
+		r.meshletShadowLodNear = -3;
+		CHECK(find(lintRt(r), "meshlet.shadow_lod_near") == nullptr);
 	}
 }
 

@@ -2331,6 +2331,75 @@ TEST_CASE("runtime_config：meshlet.shadow_lod（★18-B1 阴影段选级）—�
 	}
 }
 
+TEST_CASE("runtime_config：meshlet.shadow_lod_near（★18-B2 近级 c0 分立 D）——默认 6、-1=继承、严格整数面") {
+	// 判据来源 = 实读 readMeshletBlock 的第二枚 readStrictIntKey + RuntimeConfig::meshletShadowLodNear。
+	// 🔴 默认 **6** = 出厂档（2026-11-20 拍板：c0 用 D=7 时街面路缘成片假自遮挡；6 把假条纹能量
+	// 降到 7 的 9.5%、c0 成本 +0.009 ms）；显式 **-1** 的语义是**继承 shadow_lod**（装配层落地点 =
+	// main:shadow_lod 的 ShadowLodLevels::fromConfig）。「键缺省 = 6」与「键写 -1 = 继承」是两件事，
+	// 别把 -1 写成缺省语义（那会让出厂回到有梳齿的 D=7）。
+	// 0 / N≥1 是与 shadow_lod 同形的三态（0 = c0 用 L0 前缀、N = c0 用 D=N），解析层原样透传。
+	// 🔴 探针一律避开默认 6（取 3）：默认 = 探针 ⟹ 「读到」与「静默忽略」不可区分。
+	// 变异红线声明：
+	//   ① 默认值翻成 -1（回退到继承）→ 「成员初始化」「缺块」「缺键」三条红（出厂退回 D=7 = 梳齿回来）。
+	//   ② 解析层把 0 当「继承」（写成 `if (v <= 0)` 而非 `< 0`）→ 「0 = c0 用 L0」红。
+	//      🔴 这条与先例 shadow_lod 的第②条同权重：0 被吞掉 ⟹ 「c0 用 L0 前缀」这臂根本跑不出来，
+	//      而截图与缺省逐位同 = 假绿。
+	//   ③ 退回宽容读法（类型错静默当缺键）→ 「非整数即失败」四条红（字符串/布尔/小数/越界）。
+	//   ④ 加扁平键双读兼容 → 「顶层 meshlet_shadow_lod_near = 3 什么都不发生」红。
+	//   ⑤ 键只登记进 `kRuntimeKeys` 而解析器不读（或反之）→ 「债-11 runtime 覆盖率护栏」红。
+	{  // 成员初始化默认路径（= 出厂档 6 的机器说法）
+		CHECK(RuntimeConfig{}.meshletShadowLodNear == 6);
+	}
+	{  // 缺块 / 缺键 = 保持 6（出厂档）
+		TempLua f("rt_mlnear_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->meshletShadowLodNear == 6);
+		TempLua g("rt_mlnear_nokey", R"lua(return { meshlet = { shadow_lod = 5 } })lua");
+		auto r2 = loadRuntimeConfig(g.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK(r2->meshletShadowLodNear == 6);
+		CHECK(r2->meshletShadowLod == 5);  // 另一枚键照常读到（两块 readStrictIntKey 互不串台）
+	}
+	{  // 三态取值原样透传（探针 3 / 0 / -4 互不相同且 ≠ 默认 6，漏读或错并即红）
+		TempLua a("rt_mlnear_three", R"lua(return { meshlet = { shadow_lod_near = 3 } })lua");
+		auto r = loadRuntimeConfig(a.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->meshletShadowLodNear == 3);
+		TempLua b("rt_mlnear_zero", R"lua(return { meshlet = { shadow_lod_near = 0 } })lua");
+		auto r0 = loadRuntimeConfig(b.pathStr());
+		REQUIRE(r0.has_value());
+		CHECK(r0->meshletShadowLodNear == 0);  // 🔴 0 是合法档（c0 用 L0 前缀），不是"继承"也不是"关"
+		TempLua c("rt_mlnear_neg4", R"lua(return { meshlet = { shadow_lod_near = -4 } })lua");
+		auto r3 = loadRuntimeConfig(c.pathStr());
+		REQUIRE(r3.has_value());
+		CHECK(r3->meshletShadowLodNear == -4);  // 解析层不解释语义：只有「< 0 = 继承」由消费方读
+	}
+	{  // 与 shadow_lod 同时给 = 两枚互不覆盖（装配层据此出 D_far / D_near）
+		TempLua f("rt_mlnear_pair", R"lua(return { meshlet = { shadow_lod = 7, shadow_lod_near = 0 } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->meshletShadowLod == 7);
+		CHECK(r->meshletShadowLodNear == 0);
+	}
+	{  // 非整数 = **启动失败**并点名键（严格面，同 readStrictBoolKey / shadow_lod 的实测纪律）
+		for (const char* bad : {R"lua(return { meshlet = { shadow_lod_near = "5" } })lua",
+		                        "return { meshlet = { shadow_lod_near = true } }\n",
+		                        "return { meshlet = { shadow_lod_near = 5.5 } }\n",
+		                        "return { meshlet = { shadow_lod_near = 3000000000 } }\n"}) {
+			TempLua f("rt_mlnear_bad", bad);
+			auto r = loadRuntimeConfig(f.pathStr());
+			CHECK_FALSE(r.has_value());
+		}
+	}
+	{  // **没有**扁平键的兼容双读（探针 3 ≠ 默认 6，否则「忽略」与「读到」不可区分）
+		TempLua f("rt_mlnear_flat", "return { meshlet_shadow_lod_near = 3 }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->meshletShadowLodNear == 6);
+	}
+}
+
 TEST_CASE("runtime_config：meshlet.shadow_proxy（N10 钉段表门）——默认 true、严格布尔面、显式 false 生效") {
 	// N10 P3 后转默认开（2026-10-20 用户拍板，依据 → shadow_proxy_plan.md 数 8）。严格布尔面
 	// 纪律同 meshlet 块全部键（写成字符串/数字 = 启动失败点名键，readStrictBoolKey）。

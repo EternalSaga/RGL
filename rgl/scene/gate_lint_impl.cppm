@@ -146,6 +146,17 @@ constexpr std::string_view kMsgMeshletShadowProxy{
 	"钉段无处可发）⟹ 本组合下一条钉段 draw 都不会发，画面与门关逐位相同"};
 
 /**
+ * shadow_lod_near（★18-B2 近级 c0 分立 D）的宿主两脚 = `shadow_lod ≥ 0`（整条阴影簇路径的门）
+ * + `meshlet.assets`（簇四段 buffer 的描述符槽）。与 shadow_proxy 同形态：块只报 assets 那一脚
+ * （present 已把 shadow_lod 那一脚吃进「配了」的口径），跨键那一脚留独立残留行。
+ * 🔴 默认 -1（= 继承 shadow_lod）**不申报**：它不是孤立组合，而是「本键没配」的写法。
+ */
+constexpr std::string_view kMsgMeshletShadowLodNear{
+	"shadow_lod_near ≥ 0 的宿主两脚 = shadow_lod ≥ 0（整条阴影簇路径的门：= -1 时一条阴影簇 draw "
+	"都不发，近级区间没有消费者）+ meshlet.assets（簇四段 buffer 的描述符槽由 "
+	"wireMeshletBindings 提供）⟹ 本组合下 c0 与 c1..c3 继续同一个 D，画面与本键缺省时逐位相同"};
+
+/**
  * 独立申报行（按来源分三段：diagnostics / shadow / runtime.lua **meshlet 块**）。
  * 🔴 行数与门数不在本注释抄写（抄一次漂一次）——覆盖率护栏 = `tests/test_gate_lint.cppm`，
  * 它钉「本表行 ∪ 块条目 == 三方来源键表」+ 逐表计数，本表动而护栏不红 = 判据失效。
@@ -407,6 +418,11 @@ const GateRule kGateRules[]{
 		// 「assets 开着而 shadow_lod = -1」——钉段 draw 是簇 draw，旧管线没有能画它的条目。
 		[](const Ctx& c) { return c.runtime.meshletShadowProxy
 			&& c.runtime.meshletAssets && c.runtime.meshletShadowLod < 0; }},
+	{"meshlet.shadow_lod_near", GateSeverity::warn, kMsgMeshletShadowLodNear,
+		// ★18-B2 跨键残留行（shadow_proxy / mdi_shadow 同形态）：assets 那一脚由块出声
+		// （present 已含 shadow_lod ≥ 0），本行只报「assets 开着而整条簇路径的门关着」。
+		[](const Ctx& c) { return c.runtime.meshletShadowLodNear >= 0
+			&& c.runtime.meshletAssets && c.runtime.meshletShadowLod < 0; }},
 	{"meshlet.mdi_shadow_direct", GateSeverity::warn,
 		"mdi_shadow_direct = \"true\" 但 meshlet.mdi_shadow 关着 ⟹ MDI 条目根本不烘，直派模拟与"
 		"间接命令**两者都不存在**，本键无消费者（债-140 §27 的 workaround 键只换派发指令，"
@@ -474,13 +490,14 @@ const BlockKey kCameraProbeKeys[]{
 };
 
 /**
- * meshlet 块 6 枚键（宿主 = meshlet.assets）。present 口径 = 「本键配了」：
+ * meshlet 块各枚键（宿主 = meshlet.assets）。present 口径 = 「本键配了」：
  * 布尔键 = 为真；coplanar / instrument = **偏离默认**（off / none；🔴 不是「偏离出厂档」
- * 的歧义——两枚都是三态字符串键，deviated 即「配了仪器/双臂」）；shadow_lod = **≥ 0**
+ * 的歧义——两枚都是三态字符串键，deviated 即「配了仪器/双臂」）；shadow_lod / shadow_lod_near =
+ * **≥ 0**
  * （🔴 不是「偏离默认」——门关档 -1 也偏离默认（5 → N10 起 7），写成 deviated 会打破「门关 grep
  * meshlet = 0」
  * 护栏，tests 红线 A 用例钉住这条）。
- * 🔴 6 枚键**全部**自带消息（块消息只是新键缺省）：逐键归因不是重复项——cull 的「真实宿主 =
+ * 🔴 各枚键**全部**自带消息（块消息只是新键缺省）：逐键归因不是重复项——cull 的「真实宿主 =
  * assets && mode="switch"（比块 owner 强）」这类微妙区别块消息表达不出来，塌成一条 =
  * 抹掉拍板 A 要消费的语义。与残留行共享的文本走 kMsgMeshlet* 常量（单一来源）。
  * 🔴 债-129 S2 按档分立（拍板 D 约束②「owner 不只有布尔」③「块吞不得」的落地处）：
@@ -508,6 +525,13 @@ const BlockKey kMeshletKeys[]{
 		"shadow_lod ≥ 0 但 assets = false：簇四段 buffer 的描述符槽由 wireMeshletBindings 提供（宿主 = "
 		"assets）⟹ 槽没人给，阴影段 LOD 整体无效（债-106 把 ★18-C 的就近 WARNING 迁到此处）。"
 		"门关档 shadow_lod = -1 不满足「≥ 0」⟹ 不喊 = 「门关 grep meshlet = 0」护栏保留"},
+	{"meshlet.shadow_lod_near",
+		// ★18-B2 近级（c0）分立 D。present 口径与 shadow_lod 同族 = **≥ 0**（🔴 不是「偏离默认」：
+		// 默认 -1 也偏离默认，写成 deviated 会把「近级 = 远级」这个出厂态报出来，红线 A 当场红）。
+		// 两脚宿主里 shadow_lod 那一脚写进 present（块 owner 只有 assets），跨键那一脚在残留行。
+		[](const Ctx& c) { return c.runtime.meshletShadowLod >= 0
+			&& c.runtime.meshletShadowLodNear >= 0; },
+		kMsgMeshletShadowLodNear},
 	{"meshlet.mdi_shadow", [](const Ctx& c) { return c.runtime.meshletMdiShadow; }, kMsgMeshletMdiShadow},
 	// 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：present = **偏离默认 "auto"**
 	// （显式 true/false 才是申报；auto = 出厂默认不产 finding，同 cull_replay 口径）。

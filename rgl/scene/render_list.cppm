@@ -218,6 +218,15 @@ export struct ShadowCandidate {
 	 *  render_list_impl 的 meshletTaskCount（emitShadowCasters 消费点执行）。 */
 	uint32_t meshletGroups = 0;
 	uint32_t clusterStart = 0;  ///< 相对 ObjectClusterRange::base 的偏移（原样进 12B push）
+	// ── ★18-B2 近级（级联 c0）分立选级：emitShadowCasters 只在 **c0** 读这两个字段 ──
+	/** 🔴 **c0 用**的近级选级簇数（由 `MeshletShadowLodTable::Entry::nearCount` 搬运）。
+	 *  与上面 `meshletGroups`（= 远级 c1..c3 用）的差别只在**数值可以不同**，口径逐字同：
+	 *  存**簇数**而不是 task 数（×2 唯一真相源仍是 `meshletTaskCount`）。
+	 *  ⚠ 表里 `nearCount == 0` 是「未填 = 跟随远级」，那层回落**只在 `collectShadowCasters` 做一
+	 *  次**（填成远级值）⟹ 走到本结构的候选，凡 `meshletGroups > 0` 必有 `nearMeshletGroups > 0`；
+	 *  手搭候选的测试要自己填（否则 c0 发一条 task=0 的空 draw，那是测试的形态错、不是生产漏）。 */
+	uint32_t nearMeshletGroups = 0;
+	uint32_t nearClusterStart = 0;  ///< c0 用的 clusterStart（同 `clusterStart` 口径）
 	// ── N10 P3 阴影代理**钉段**（`ShadowProxyTable` 的搬运，四字段全 0 = 本候选没有钉段）──
 	// 🔴 表不存在（门关）= 装配层根本不建 = 这里全 0 = **一条 draw 都不多发**（"存在即生效"，
 	// 与上面 meshletPipeline 的 kInvalid 同构）。判据本体不在这里（`pinActive`，rlbase 纯函数），
@@ -358,6 +367,9 @@ export std::array<ShadowVolume, kActiveShadowCascades> buildShadowVolumes(
  * 实体迭代序；**draw 条数与切不切无关**（原位换管线形状：只换 draw 内容，不增减）。
  * 候选**可切就逐级都切**（含 c0，2026-11-01 起）→ 簇管线 + meshletTaskCount(簇数) + 12B push；
  * 不可切（无簇产物 / doubleSided / 门关）→ 旧 mesh 管线 + 8B push。级号**不参与**判据。
+ * ⚠ ★18-B2 近级分立后「级号不参与」只指**切不切**这件事仍与级号无关（否则同一块表面在两级
+ * 得到「有影/没影」两个答案 = 级间硬缝）；**取哪一套区间**按级号分：c0 取 `nearMeshletGroups`
+ * / `nearClusterStart`，c1..c3 取 `meshletGroups` / `clusterStart`（两套同值时逐位不变）。
  * @param shadowMeshletArgs 出参：填 ShadowMeshletDrawArgs（帧局部存储，生命周期同 pushData；
  *        调用方**必须在实体循环之前** resize 到位——循环内 realloc = 先前 span 悬空）
  * @param shadowMeshletPinnedArgs 出参：N10 P3 钉段 draw 的 12B push（🔴 **必须是另一块存储**：

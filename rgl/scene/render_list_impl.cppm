@@ -326,6 +326,13 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
         cand.meshletMdiPipeline = asset.shadowMeshletMdiPipelineIndex;
         cand.meshletGroups = lod.count;  // 簇数；×2 换算在 emitShadowCasters（唯一真相源）
         cand.clusterStart = lod.start;
+        // ★18-B2 近级（c0）分立选级的**唯一回落点**：表里 `nearCount == 0` 的语义是「未填 =
+        // 跟随远级」（→ MeshletShadowLodTable::Entry 注释），在这里落成**值**，下游
+        // （emit / 行表 / 测试）就只有一套口径可读。生产路径的装配层永远两边都填
+        // （fillShadowLodSlot），所以本分支只服务「表由别处建」的形态。
+        // 🔴 回落只做一次、且在这里：emit 侧再判一次 nearCount==0 = 第二个真相源。
+        cand.nearMeshletGroups = lod.nearCount > 0 ? lod.nearCount : lod.count;
+        cand.nearClusterStart = lod.nearCount > 0 ? lod.nearStart : lod.start;
         // N10 P3 钉段（🔴 嵌在本 `if` **内部**是结构性的，不是省事）：钉段 draw 是一条**簇**
         // draw，宿主 = 上面四条判据成立后的 `meshletPipeline`。可切不成立（门关 / doubleSided /
         // 无产物）时根本没有能画簇的条目，钉段无处可发 —— 与其发一条画不出来的 draw，

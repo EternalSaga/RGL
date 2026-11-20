@@ -776,6 +776,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_tables.cppm"  # ★18-B2：簇轴「建表半区」分区（区间表 + 阴影 LOD 表），自 main_meshlets 拆出（500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_proxy.cppm"    # N10 P2：阴影代理钉段表装配分区（读 MustL0 段 + texel 门读数表），自 main:meshlet_tables 拆出（同款 500 行红线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_lod.cppm"      # ★18-B2：阴影簇路径**选级表**（MeshletShadowLodTable）的逐模型扫描 / 成本表 / 逐资产对账 / 生效分区，自 main:meshlet_tables 拆出（拆前实测该文件 441/500 代码行，而近级 c0 分立 D 这一步还要往里加第二遍扫描 + 第二张成本表 + 第二套反查表；缝 = **输入面不同**：选级表按选级 D 重复扫同一份产物、区间表根本不认识 D，两类失败无一条重合 → main_shadow_lod.cppm 文件头。拆后本单元实测 223/500）
 )
 
 

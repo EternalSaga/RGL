@@ -149,15 +149,31 @@ export struct MeshletLodScan {
  * 合法形态上误杀整张表——对账（装配层 auditShadowLod）钉的是**另一件事**：资产**有**
  * `shadowMeshletPipelineIndex`（烘焙期按产物写回）却 `count == 0` = 表与烘焙分家 = 半切，
  * 那才是错误。
+ *
+ * ## 每条目两套区间（近级 c0 / 远级 c1..c3）
+ * 选级 D 按级联分立 ⟹ 同一个 objectSlot 要有两个答案，这张表就是那两个答案的载体
+ * （`meshlet.shadow_lod` = 远级、`meshlet.shadow_lod_near` = 近级；后者缺省 = 继承前者，
+ *  此时两套同值 = 与只有 `start/count` 的时代逐位同）。字段语义与回落点 → `Entry`。
  */
 export struct MeshletShadowLodTable {
-	/** 一个 objectSlot 的选级结果（阴影段 c1..c3 的簇路径 draw 用它定区间）。 */
+	/** 一个 objectSlot 的选级结果（阴影段簇路径 draw 用它定区间；🔴 **近/远两套**，见下）。 */
 	struct Entry {
 		/** 🔴 **相对 `ObjectClusterRange::base` 的偏移**（批 A `MeshletLodPrimRange::start`
-		 *  口径，原样进 push；shader 侧 `cluster = base + clusterStart + (groupID.x >> 1)`）。 */
+		 *  口径，原样进 push；shader 侧 `cluster = base + clusterStart + (groupID.x >> 1)`）。
+		 *  🔴 本对字段 = **远级 c1..c3** 用的那套（★18-B2 原语义，一个字节没改）。 */
 		uint32_t start = 0;
 		/** 本 draw 要画的簇数（0 = 不切，走旧路径；task 数换算唯一真相源 = meshletTaskCount）。 */
 		uint32_t count = 0;
+		/** 🔴 **近级 c0** 用的区间起点（口径与 `start` 逐字同 = 相对 `ObjectClusterRange::base`）。
+		 *  存在的理由：近级纹素最细，粗 LOD 的投射体与它要落到的那个真实面**不是同一个面**，
+		 *  差出来的缝在屏幕上是大面积假自遮挡（shadow acne 梳齿）；远级纹素粗，同一差值看不见，
+		 *  所以只有近级需要更细的 D。 */
+		uint32_t nearStart = 0;
+		/** 近级 c0 的簇数。🔴 **0 = 「未填 = 跟随远级」**（合法的缺省形态，不是错误）——
+		 *  唯一的回落点在 `collectShadowCasters`（把 `start/count` 搬进候选的近级字段），
+		 *  生产路径的装配层 `fillShadowLodSlot` 永远两边都填。回落只此一处：再在别处判
+		 *  `nearCount == 0` = 第二个真相源，两处口径迟早分家。 */
+		uint32_t nearCount = 0;
 	};
 	/** 按 objectSlot 索引（下标 = `MeshRef.objectSlot` = shader objectIndex），容量 = 实例矩阵槽数。 */
 	std::vector<Entry> bySlot;

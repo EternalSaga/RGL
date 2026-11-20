@@ -149,6 +149,9 @@ std::optional<std::string> mdiGateMessage(MdiGateFail fail, const MdiShadowGate&
  * N10 P3：有钉段的候选**贡献两行**（主行 + 钉段行，见函数体内注释）；钉段行的可见性额外过
  * `pinActive`（与逐条形态 `emitPinnedShadowDraw` **同一个门、同一个 texel 口径**）。
  * @param texel 本级联纹素尺寸（世界米，`shadowTexelSize` 接缝的第三个消费者）
+ * ⚠ ★18-B2 近级分立与行表**无交集**：行表只覆盖 c1..c3（`mdiShadowCascades` = 级联数 − 1、
+ * 建行循环从 c=1 起），这里搬的 `cd.meshletGroups/clusterStart` 恒是**远级**那一套；c0 走
+ * 逐条支路（`emitLegacyShadowDraw` 里按 `c == 0` 换近级区间）。
  */
 std::vector<MdiShadowCandidate> mdiCascadeInputs(std::span<const ShadowCandidate> cands,
 	const ShadowVolume& volume, float texel) {
@@ -350,6 +353,8 @@ void emitPinnedShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
  * 在**每一级**都多一条 draw（上限 = 被钉 prim 数 × 级数，bistro = 13×4 = 52 条）。
  * 钉段那条排在常规条**之后**：depth-only 图集 + eLess 下先后无关（同 P1 重排不换锚的理由），
  * 放在后面是为了让"门关 = 那一行根本不执行 = 逐位不变"在 diff 里一眼可见。
+ * ⚠ ★18-B2 起常规那条簇 draw 的**区间**按级号取：c0 = 近级（`nearClusterStart` /
+ * `nearMeshletGroups`）、c1..c3 = 远级。🔴 钉段那条不动（它的簇区间本身就是 L0 前缀，与 D 无关）。
  */
 void emitLegacyShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
 	uint32_t objectSlotCount,
@@ -370,13 +375,17 @@ void emitLegacyShadowDraw(const ShadowCandidate& cd, uint32_t c, float texel,
 	// ⚠ 代价：c0 不再享有「全量几何」（改吃选级 D + 钉段补细遮体），近级影边因此略粗、
 	//   但补回了旧路径**根本没有**的那批细遮体影子（同一机位实测新增影）。
 	if (cd.meshletPipeline != kInvalidPipelineIndex) {
+		// ★18-B2 近级分立：c0 吃**近级**区间，c1..c3 吃远级。🔴 按级号分的只有「取哪一套区间」，
+		// 切不切的判据仍与级号无关（上面那段 c0 也走簇路径的理由不变）；两套区间同值时（出厂
+		// `meshlet.shadow_lod_near` 缺省 = 继承）本行选出来的四个数与改前逐位相同。
+		const bool nearCascade = c == 0u;
 		auto& margs = shadowMeshletArgs[idx];
 		margs.objectIndex = cd.objectSlot;
 		margs.cascadeIndex = c;
-		margs.clusterStart = cd.clusterStart;
+		margs.clusterStart = nearCascade ? cd.nearClusterStart : cd.clusterStart;
 		out[c].push_back(RGL::DrawCall{cd.meshletPipeline,
 			std::as_bytes(std::span<const RGL::ShadowMeshletDrawArgs>{&margs, 1}),
-			meshletTaskCount(cd.meshletGroups)});
+			meshletTaskCount(nearCascade ? cd.nearMeshletGroups : cd.meshletGroups)});
 		emitPinnedShadowDraw(cd, c, texel, objectSlotCount, shadowMeshletPinnedArgs, out);
 		return;
 	}

@@ -6,9 +6,16 @@ module;
 // 为什么从 main:meshlets 拆出（★18-B2）：阴影远级联 LOD 的选级表必须与簇区间表**同一份扫描、
 // 同一个 MeshRef 落表循环**建出（LOD start 是相对区间表 base 的偏移，一致性是构造出来的，
 // 不是两处各算再对账），而 main_meshlets.cppm 已在 500 行代码红线。职责边界：
-//   本单元 = ★1-a1i 簇区间表（ClusterRangeTable）+ ★18-B2 阴影 LOD 选级表（MeshletShadowLodTable）
-//            + N10 P2 阴影代理钉段表（ShadowProxyTable）+ 设备发射规格核对（两条簇路径共用的闸门）；
+//   本单元 = ★1-a1i 簇区间表（ClusterRangeTable）+ 那个落表循环本身 + ★1-a2-i 剔除项表
+//            + 设备发射规格核对（两条簇路径共用的闸门）；
+//   main:shadow_lod = ★18-B2 阴影选级表（MeshletShadowLodTable）的逐模型扫描 / 成本表日志 /
+//            逐资产对账 / 生效（★18-B2 近级分立这一步自本单元拆出：近/远两档 D 让选级表要
+//            逐产物扫两遍、成本表打两张、落表多一套反查表，而区间表那半区一行都不改；
+//            拆后实测本单元 223/500 代码行，判据 → main_shadow_lod.cppm 文件头）；
+//   main:shadow_proxy = N10 P2 阴影代理钉段表（ShadowProxyTable）+ texel 门读数表；
 //   main:meshlets = 簇 buffer 描述符 / 管线条目烘焙 / switch 原位取代 / cull 生效。
+// 🔴 落表循环**不留给 main:shadow_lod**（那边只暴露「扫描 / 落一个槽 / 对账生效」三个入口）：
+// 循环在这里 ⟹ 两张表由同一次 MeshRef 遍历、同一份 scans 派生，一致性由构造成立。
 module main:meshlet_tables;
 
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
@@ -19,11 +26,11 @@ import vk_device;     // DeviceContext（只读物理设备属性）
 import scene_context;  // MeshRef（asset / objectSlot）+ NextObjectSlot（实例矩阵槽计数）
 import meshlet_asset;  // MeshletAsset（只读视图：prims 身份字段）
 import meshlet_ranges;  // scanClusterRanges / MeshletRangeScan / ClusterRangeTable / MeshletCullItemTable
-import meshlet_lod;  // scanMeshletLod / MeshletLodScan / MeshletShadowLodTable（★18-B2）
+import meshlet_lod;  // MeshletShadowLodTable（★18-B2；扫描/对账本体在 main:shadow_lod）
 import meshlet_cull_types_generated;  // kSlotsPerCluster / kTaskTris / kMeshletMax*（规格常量，反射生成）
 import meshlet_hand;  // traverseClusterHandedness（★0.5-c 真产物统计锚：UV 手性 CPU 参考）
 import scene_forward_types_generated;  // ObjectClusterRange（scene data 表条目，反射生成）
-import asset_table;    // AssetTable（auditShadowLod 读 shadowPipelineIndex / shadowMeshletPipelineIndex / doubleSided）
+import asset_table;    // AssetTable（转交给 activateShadowLodTable 的入参；逐资产对账本体在 main:shadow_lod）
 import runtime_config;  // RuntimeConfig（meshletShadowLod / meshletShadowLodFallback / meshletCull）
 import meshlet_cull_service;  // MeshletCullService（★1-a2-i 剔除项就地上传）
 import gltf_loader;    // GltfModel/GltfPrimitive（逐 primitive 风格派生 + 身份对账）
@@ -171,222 +178,37 @@ void scanModelRanges(const UploadedAssets& assets, const MeshletAssetStore& mesh
 	}
 }
 
-/**
- * 配置枚举 → 选级模块枚举（★18-B2；映射住在装配层的**唯一一处**——配置层不 import
- * meshlet_lod 的契约 → MeshletLodFallbackMode 注释；显式 switch，加第三档编译期即点名）。
- */
-MeshletLodFallback toLodFallback(MeshletLodFallbackMode mode) {
-	switch (mode) {
-	case MeshletLodFallbackMode::l0:
-		return MeshletLodFallback::l0;
-	case MeshletLodFallbackMode::deepest:
-		break;
-	}
-	return MeshletLodFallback::deepest;
-}
-
-/** 逐模型选级扫描的结果（★18-B2）：asset→选级 查表 + 打日志/对账要的聚合量（模型视图）。 */
-struct ShadowLodScans {
-	/** 稳定存储（std::map 节点不搬家 ⟹ perPrim 指针在装配后仍然有效，同 scans 的做法）。 */
-	std::map<std::string, MeshletLodScan> byFile;
-	/** mesh 资产 id → 该 prim 的选级（与 rangeOfAsset 同一条 asset 反查路径，实例无关）。 */
-	std::unordered_map<uint32_t, const MeshletLodPrimRange*> lodOfAsset;
-	uint64_t drawnClusters = 0;  ///< Σ scan.drawnClusters（模型视图；单实例场景 == 实例视图）
-	uint64_t l0Clusters = 0;     ///< Σ scan.l0Clusters（对账锚：bistro = 27,487）
-	uint64_t l0Triangles = 0;    ///< Σ scan.l0Triangles（对账锚：bistro = 2,832,120）
-	uint64_t fallbackPrims = 0;  ///< Σ scan.fallbackPrimCount（D 超自身最深级而回落的 prim 数）
-};
-
-/** 落表循环的实例视图聚合量（★18-B2；与模型视图 ShadowLodScans 对账 = §18.6 判据 6）。 */
-struct ShadowLodFill {
-	uint32_t filled = 0;       ///< 落了非零条目的 objectSlot 数
-	uint64_t sumClusters = 0;  ///< Σ bySlot.count（实例视图；Σtask = kSlotsPerCluster × 本值）
-	uint32_t maxClusters = 0;  ///< max bySlot.count（单 draw task 上限对账用）
+/** ★18-B2 阴影 LOD 前置三步的产出（判据 → wireShadowLodPrelude）。 */
+struct ShadowLodPrelude {
+	bool alive = false;       ///< 这张表还活不活（门关 / 设备规格不够 / 扫描失败 = 只关这一张）
+	uint32_t maxGroupsX = 0;  ///< 设备 `maxMeshWorkGroupCount[0]`（交给 main:shadow_lod 对账的读数）
 };
 
 /**
- * 把 §18.2 成本表打成常驻日志（★18-B2；§18.6 判据 6：一次性读数变启动输出，真产物锚
- * D=5 deepest = 2,566 簇 / 144,448 三角 / 5.100%）。独立成函数只为把嵌套层级从
- * scanShadowLodModels 里挪出去（认知复杂度红线），不做缓存、不产生副作用。
+ * 阴影 LOD 前置三步（★18-B2 步骤①②③：门关早退 → 设备发射规格闸门 → 同一份 scans 逐模型选级，
+ * 近/远两档 D 时逐模型扫两遍）。
+ *
+ * 独立成函数的唯一理由 = 把一层嵌套从 `wireClusterRangeTable` 里挪出去（认知复杂度红线 15，
+ * 实测内联形态 16；先例 = 同文件 `warnIfMeshletDeviceUnfit` 那条注释写的同款处置）。
+ * 🔴 不产生新判据：三道早退与拆前逐条同形；`alive` 为假只关 LOD 这一张表，ClusterRangeTable
+ * 照建（β-1 自己的设备闸门在 wireMeshletSwitch，两条路径互不连坐）。
+ * `maxGroupsX` 在这里取一次、当**读数**交给对账 ⟹ `main:shadow_lod` 那半区不认识设备，
+ * 也就不必把 rlvk / vk_device 拖进那条缝下面。
  */
-void reportShadowLodCostTable(const std::string& file, const MeshletLodScan& scan,
-	uint32_t levelD, const RuntimeConfig& cfg) {
-	auto* logger = RLLogger::getInstance();
-	if (!logger)
-		return;
-	logger->info("meshlet: 阴影 LOD 成本表（★18-B2，§18.2 常驻机器版）← {} D={} fallback={} "
-				 "maxLevelInProduct={} l0Clusters={} l0Triangles={}",
-		file, levelD,
-		cfg.meshletShadowLodFallback == MeshletLodFallbackMode::l0 ? "l0" : "deepest",
-		scan.maxLevelInProduct, scan.l0Clusters, scan.l0Triangles);
-	for (const auto& row : scan.costTable) {
-		const double pct = scan.l0Triangles != 0
-		                       ? 100.0 * static_cast<double>(row.triangles)
-		                             / static_cast<double>(scan.l0Triangles)
-		                       : 0.0;
-		logger->info("meshlet:   D={} clusters={} triangles={} 占L0={:.3f}%{}", row.level,
-			row.clusters, row.triangles, pct, row.level == levelD ? "  ← 当前生效" : "");
-	}
-}
-
-/**
- * 逐模型跑 scanMeshletLod（★18-B2 步骤③）——与 scanModelRanges **同一份** MeshletRangeScan
- * 输入（一致性构造性成立），成本表逐 D 常驻输出见 reportShadowLodCostTable。
- * 任一模型选级扫描失败 = WARNING + 返回 false（**整表不建** = 阴影全走旧路径；
- * 「半切」挡在生效之前，同 auditMeshletSwitch 纪律）。
- */
-bool scanShadowLodModels(const UploadedAssets& assets, const MeshletAssetStore& meshlets,
+ShadowLodPrelude wireShadowLodPrelude(const UploadedAssets& assets, const MeshletAssetStore& meshlets,
 	const std::map<std::string, MeshletRangeScan>& scans, const RuntimeConfig& cfg,
-	ShadowLodScans& out) {
-	auto* logger = RLLogger::getInstance();
-	const uint32_t levelD = static_cast<uint32_t>(cfg.meshletShadowLod);
-	const MeshletLodFallback fallback = toLodFallback(cfg.meshletShadowLodFallback);
-	for (const auto& um : assets.models) {
-		auto product = meshlets.byFile.find(um.file);
-		if (product == meshlets.byFile.end())
-			continue;  // 该模型旁没有簇产物（区间扫描同样跳过，不重复出声）
-		auto range = scans.find(um.file);
-		if (range == scans.end())
-			continue;  // 该模型在区间扫描阶段已回落（scanOneModel 已打过 WARNING）
-		auto lod = scanMeshletLod(product->second, range->second, levelD, fallback);
-		if (!lod) {
-			if (logger)
-				logger->warn("meshlet: 阴影 LOD 选级扫描失败 {}：{} —— 阴影 LOD 停用（c1..c3 保持旧路径）",
-					um.file, lod.error());
-			return false;
-		}
-		const auto [stored, inserted] = out.byFile.emplace(um.file, std::move(*lod));
-		(void)inserted;  // 每个 file 只出现一次（assets.models 已按 file 去重）
-		for (size_t p = 0; p < stored->second.perPrim.size(); ++p)
-			out.lodOfAsset.emplace(um.assetIds[p], &stored->second.perPrim[p]);
-		out.drawnClusters += stored->second.drawnClusters;
-		out.l0Clusters += stored->second.l0Clusters;
-		out.l0Triangles += stored->second.l0Triangles;
-		out.fallbackPrims += stored->second.fallbackPrimCount;
-		reportShadowLodCostTable(um.file, stored->second, levelD, cfg);
+	const DeviceContext& device, ShadowLodScans& lodScans) {
+	ShadowLodPrelude out;
+	if (cfg.meshletShadowLod < 0)
+		return out;  // 步骤①门关 = 零 ctx 零日志（近级键 meshlet.shadow_lod_near 在这道门外无消费者）
+	const auto fit = checkMeshletDeviceFit(device.getPhysicalDevice());
+	out.maxGroupsX = fit.maxMeshWorkGroupCountX;
+	if (!fit.ok) {
+		warnIfMeshletDeviceUnfit(device);  // 出声只在这一处（它自带完整规格读数）
+		return out;
 	}
-	return true;
-}
-
-/** 阴影 LOD 逐资产对账的四个计数（口径 → auditShadowLod）。 */
-struct ShadowLodCoverage {
-	uint32_t gated = 0;        ///< 会切的（旧路径出阴影 draw 且四条判据全满足）
-	uint32_t doubleSided = 0;  ///< 因 doubleSided 不切的（产物无背面副本，§16.2）
-	uint32_t noProduct = 0;    ///< 因无簇产物不切的（shadowMeshletPipelineIndex = kInvalid）
-	/// 🔴 有 shadowMeshletPipelineIndex 却 count == 0 / 表缺位 / 槽越界 = 烘焙侧与表侧分家
-	uint32_t mismatch = 0;
-};
-
-/**
- * 阴影 LOD 的**逐资产对账**（★18-B2 步骤④，形态 = auditMeshletSwitch：把「半切」挡在生效
- * 之前，而不是靠人读日志）。对账范围只含「旧路径真的会出阴影 draw」的图元——守卫取
- * collectShadowCasters 的前两条（shadowPipelineIndex 有效 + 非 blend）。第四个计数非 0 =
- * 烘焙侧（bakeShadowMeshletEntries 按产物逐 prim 写回）与表侧（scanMeshletLod）分家 ⟹
- * 那几条 draw 静默走旧管线，画面可能逐位不变而「LOD 生效」的结论是假的。
- * 🔴 doubleSided 判据与 collectShadowCasters / makeOpaqueCall / auditMeshletSwitch **同一条、
- * 四处必须同步改**（§16.2：产物里没有 loader 复制的背面副本）。
- */
-ShadowLodCoverage auditShadowLod(entt::registry& registry, const AssetTable& assets,
-	const MeshletShadowLodTable* table) {
-	ShadowLodCoverage cov;
-	registry.view<MeshRef, MaterialRef>().each([&](const MeshRef& meshRef,
-		const MaterialRef& matRef) {
-		const auto& asset = assets.get(meshRef.asset);
-		const auto& mat = assets.getMaterial(matRef.material);
-		if (asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.alphaModeBlend)
-			return;  // 旧路径本就不出阴影 draw（同 collectShadowCasters 守卫，算进 mismatch = 误杀）
-		if (asset.shadowMeshletPipelineIndex == kInvalidPipelineIndex) {
-			++cov.noProduct;
-			return;  // 无簇产物 / 本档关 / 多产物回落 = 不切
-		}
-		if (mat.doubleSided) {
-			++cov.doubleSided;
-			return;  // 🔴 正确性闸门（与 collectShadowCasters 同一条判据）
-		}
-		const bool switchable = table != nullptr && meshRef.objectSlot < table->bySlot.size()
-		                        && table->bySlot[meshRef.objectSlot].count > 0;
-		if (switchable)
-			++cov.gated;
-		else
-			++cov.mismatch;
-	});
-	return cov;
-}
-
-/** 单实例的选级条目落表（★18-B2；与 ClusterRangeTable 同一个 MeshRef 循环调用，一致性构造性成立）。 */
-void fillShadowLodSlot(const ShadowLodScans& scans, const MeshRef& meshRef,
-	MeshletShadowLodTable& table, ShadowLodFill& fill) {
-	auto lod = scans.lodOfAsset.find(meshRef.asset);
-	if (lod == scans.lodOfAsset.end())
-		return;  // 该资产无选级条目（无产物 / 扫描回落）= 全 0 条目 = 不切（合法形态，不是错误）
-	auto& e = table.bySlot[meshRef.objectSlot];
-	e = MeshletShadowLodTable::Entry{lod->second->start, lod->second->count};
-	fill.sumClusters += e.count;
-	fill.maxClusters = std::max(fill.maxClusters, e.count);
-	if (e.count > 0)
-		++fill.filled;
-}
-
-/**
- * 阴影 LOD 表生效（★18-B2 步骤④⑤）：逐资产对账 → Σtask 机器对账 → 单 draw task 上限 →
- * emplace + INFO。**对账失败 / task 上限超 / 全零表 = 不 emplace 并出声**（阴影全走旧路径，
- * 与门关逐位相同——「存在即生效」的构造性保证，不靠「建了但没人用」）。
- */
-void activateShadowLodTable(entt::registry& registry, MeshletShadowLodTable&& table,
-	const ShadowLodScans& scans, const ShadowLodFill& fill, const AssetTable& assetTable,
-	const RuntimeConfig& cfg, const DeviceContext& device) {
-	auto* logger = RLLogger::getInstance();
-	const auto cov = auditShadowLod(registry, assetTable, &table);
-	if (cov.mismatch != 0) {
-		if (logger)
-			logger->warn("meshlet: 阴影 LOD 停用 —— {}/{} 个阴影图元有阴影簇管线条目却选级簇数 = 0（选级表缺位 "
-						 "/ 槽越界）：切了会退化成「半切」（那几条 draw 静默走旧管线），画面可能逐位不变而结论是"
-						 "假的 —— 本跑保持旧阴影路径",
-				cov.mismatch, cov.gated + cov.mismatch);
-		return;
-	}
-	// Σtask == 2 × Σ簇数 的机器对账（§18.6 判据 6）：实例视图（落表循环）vs 扫描视图（逐模型
-	// 合计）。×2 取反射规格常量（与 meshletTaskCount 同源），不写字面量。
-	const uint64_t sumTasks = static_cast<uint64_t>(kSlotsPerCluster) * fill.sumClusters;
-	if (fill.sumClusters != scans.drawnClusters && logger)
-		logger->warn("meshlet: 阴影 LOD Σ簇数对账不符 —— 实例视图 {} vs 扫描视图 {}（Σtask = {} = {} × 实例视图）"
-					 "—— 落表循环与扫描分家（漏落 / 重落；场景若有 multi-instance，差值属预期，先核实例数）",
-			fill.sumClusters, scans.drawnClusters, sumTasks, kSlotsPerCluster);
-	// 单 draw task 上限（§18.6 判据 6：per-object 最大 task < 派发上限）。超了 = **停用**而不是
-	// 降级：drawMeshTasksEXT 的 X 越 maxMeshWorkGroupCount.x 不是「少画」，是无效调用/UB。
-	const uint64_t maxTasks = static_cast<uint64_t>(kSlotsPerCluster) * fill.maxClusters;
-	const uint32_t maxGroupsX = checkMeshletDeviceFit(device.getPhysicalDevice()).maxMeshWorkGroupCountX;
-	if (maxTasks > maxGroupsX) {
-		if (logger)
-			logger->warn("meshlet: 阴影 LOD 停用 —— 单 draw 最大簇数 {} × {} = task {} 超设备派发上限 "
-						 "maxMeshWorkGroupCount.x = {} —— 本跑保持旧阴影路径",
-				fill.maxClusters, kSlotsPerCluster, maxTasks, maxGroupsX);
-		return;
-	}
-	if (fill.filled == 0) {
-		// 门开了、产物也在，却零槽可切 = 本档与门关逐位相同（静默空开关是本项目反复踩的形态）。
-		if (logger)
-			logger->warn("meshlet: 阴影 LOD 生效但**零槽可切**（选级表全零）—— 本档与门关逐位相同，"
-						 "阳性对照必须另外跑");
-		return;
-	}
-	registry.ctx().emplace<MeshletShadowLodTable>(std::move(table));
-	if (logger)
-		logger->info("meshlet: 阴影远级联 LOD 生效（★18-B2，消费者 = shadow_meshlet.mesh.slang，选级偏移走 "
-					 "push，零 scene data 变更）—— 四级同源（可切即切，**含 c0**）：每 object 画 "
-					 "min(D={}, 自身最深级) 连续子区间；可切图元 {} doubleSided 不切 {} 无簇产物 {}"
-					 "（blend 图元不投影，不计入）",
-			cfg.meshletShadowLod, cov.gated, cov.doubleSided, cov.noProduct);
-	if (logger)
-		logger->info("meshlet: 阴影 LOD 启动对账 —— Σ簇数(实例视图)={} Σ簇数(扫描视图)={} Σtask={} "
-					 "(= {} × 实例视图，×2 唯一真相源 = meshletTaskCount)；单 draw 最大簇数={} 最大task={} "
-					 "vs maxMeshWorkGroupCount.x={}；l0Clusters={} l0Triangles={}（锚 27487 / 2832120）；"
-					 "回落 prims={}（D 超自身最深级）",
-			fill.sumClusters, scans.drawnClusters, sumTasks, kSlotsPerCluster, fill.maxClusters,
-			maxTasks, maxGroupsX, scans.l0Clusters, scans.l0Triangles, scans.fallbackPrims);
-	if (logger && cov.gated == 0)
-		logger->warn("meshlet: 阴影 LOD 生效但**零图元可切**（可切槽全部撞上 doubleSided？）—— 本档与门关"
-					 "逐位相同，阳性对照必须另外跑");
+	out.alive = wireShadowLodScans(assets, meshlets, scans, cfg, lodScans);  // 失败已出声
+	return out;
 }
 
 }  // namespace
@@ -488,11 +310,8 @@ void wireClusterRangeTable(entt::registry& registry, const UploadedAssets& asset
 	// lodAlive 为假只关 LOD 这一张表，ClusterRangeTable 照建（β-1 自己的设备闸门在
 	// wireMeshletSwitch，两条路径互不连坐）。
 	ShadowLodScans lodScans;
-	bool lodAlive = cfg.meshletShadowLod >= 0;
-	if (lodAlive && !warnIfMeshletDeviceUnfit(device))
-		lodAlive = false;  // 已出声（保持旧路径）
-	if (lodAlive)
-		lodAlive = scanShadowLodModels(assets, meshlets, scans, cfg, lodScans);  // 失败已出声
+	const ShadowLodPrelude lod = wireShadowLodPrelude(assets, meshlets, scans, cfg, device, lodScans);
+	const bool lodAlive = lod.alive;  // 只关 LOD 这一张表，ClusterRangeTable 照建（判据 → prelude）
 
 	const uint32_t slotCount = registry.ctx().get<NextObjectSlot>().next;
 	auto& table = registry.ctx().emplace<ClusterRangeTable>();
@@ -516,7 +335,7 @@ void wireClusterRangeTable(entt::registry& registry, const UploadedAssets& asset
 		};
 		++filled;
 		if (lodAlive)
-			fillShadowLodSlot(lodScans, meshRef, lodTable, lodFill);
+			fillShadowLodSlot(lodScans, meshRef.asset, meshRef.objectSlot, lodTable, lodFill);
 	});
 	// ★1-a2-i 逐簇剔除：建剔除项表 + 就地写 cullBase。门 `meshlet.cull` 关 = **根本不调**，
 	// 于是 scene data 该区与 β-1 逐位同（cullBase 保持 0，mesh shader 也不读标志）——
@@ -542,10 +361,10 @@ void wireClusterRangeTable(entt::registry& registry, const UploadedAssets& asset
 					 "meshlet.mesh.slang）—— prims={} clusters={} l0Clusters={} / objectSlot 填充 {}/{}",
 			totals.primRanges, totals.clusters, totals.l0Clusters, filled, slotCount);
 	// ★18-B2 步骤④⑤：逐资产对账 → Σtask 机器对账 → 单 draw task 上限 → emplace + INFO
-	//（任一不过 = 不 emplace = 阴影全走旧路径，与门关逐位相同）。
+	//（任一不过 = 不 emplace = 阴影全走旧路径，与门关逐位相同。对账与日志本体 → main:shadow_lod）
 	if (lodAlive)
 		activateShadowLodTable(registry, std::move(lodTable), lodScans, lodFill, assetTable, cfg,
-			device);
+			lod.maxGroupsX);
 	// N10 P2 步骤⑥：阴影代理钉段表（独立档 `meshlet.shadow_proxy`，🔴 本批零消费者）。
 	// 门关 = 连表都不建；门开也只建表 + 打日志（接消费点 = P3）⟹ 门开态截图 == 出厂态，
 	// 那张截图就是「P2 真的没接画面」的自证。与 LOD 表共用**同一份** scans（不重扫 = 不造

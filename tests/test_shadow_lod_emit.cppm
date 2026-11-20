@@ -66,6 +66,10 @@ module;
  *   ⑫ 不可切候选在 c>=1 被 `continue` 丢掉（忘回退旧路径）→ 红 3 条（切与不切条数逐条相等）
  *   ⑬ `margs.cascadeIndex = c` 写死 0 → 红 3 条（push 内容里的逐级递增 + 切与不切 + Lcg）
  *   ⑭ collect 不搬 `maskPipeline`（`cand.maskPipeline = ...` 删掉）→ 红 1 条（MASK 用例）
+ * ★18-B2 新增的 ⑰–㉓ 写在各用例头上，它们是**声明**（本批没逐条跑变异脚本）。可用的实测证据
+ * 只有一条、而且是反向的：先把生产代码（c0 改吃近级字段）落下去而**不**同步改测试 ⟹ 4 条断言
+ * 按预测转红（emit 主用例的 c0 两条 + Lcg 属性 + 钉段用例），给 helper 补上近级字段后转绿。
+ * 它钉住的是「c0 真的在读近级字段」这一件事，不等于逐条变异过。
  *
  * ## 已知覆盖缺口（写出来，别让「全绿」被读成「全验过」）
  *   · `collectShadowCasters` 的 `drawAtlas` 门读 `shadowConfig()` 单例（形态决策表在实现内），
@@ -147,14 +151,29 @@ const T& peek(std::span<const std::byte> bytes) {
 	return *reinterpret_cast<const T*>(bytes.data());
 }
 
-/** 把一条候选的期望形态摆成表（emit 之后逐条比对，避免期望值散在断言里）。 */
+/**
+ * 把一条候选的期望形态摆成表（emit 之后逐条比对，避免期望值散在断言里）。
+ * 🔴 近级两字段留 0 = 「与远级同值」（= 出厂 `meshlet.shadow_lod_near` 缺省 = 继承 的形态）；
+ * 分立形态的用例显式给 `nearClusters`（连带 `nearStart`），断言侧一律走 `groupsAt(c)` /
+ * `startAt(c)` 取数（**不**在断言里重抄数值，也不在断言里重写「c0 取近级」这条规则的第二遍）。
+ */
 struct Expectation {
 	uint32_t slot;
 	uint32_t oldPipeline;
 	uint32_t oldGroups;
 	uint32_t newPipeline;  ///< kInvalidPipelineIndex = 不可切
-	uint32_t clusters;     ///< 选级簇数（= ShadowCandidate::meshletGroups）
-	uint32_t start;        ///< clusterStart
+	uint32_t clusters;     ///< 远级（c1..c3）选级簇数（= ShadowCandidate::meshletGroups）
+	uint32_t start;        ///< 远级 clusterStart
+	uint32_t nearClusters = 0;  ///< 近级（c0）簇数；0 = 与远级同值（同档形态）
+	uint32_t nearStart = 0;     ///< 近级 clusterStart；仅 nearClusters != 0 时有意义
+	/** 第 c 级该用的簇数（c0 = 近级，其余 = 远级）。 */
+	uint32_t groupsAt(uint32_t c) const {
+		return c == 0u && nearClusters != 0u ? nearClusters : clusters;
+	}
+	/** 第 c 级该用的 clusterStart（同上）。 */
+	uint32_t startAt(uint32_t c) const {
+		return c == 0u && nearClusters != 0u ? nearStart : start;
+	}
 };
 
 /** 表 → 候选向量（x 由调用方给的数组按序取，r 恒 0.5）。 */
@@ -171,6 +190,11 @@ std::vector<ShadowCandidate> makeCands(const std::vector<Expectation>& exp,
 		c.meshletPipeline = exp[i].newPipeline;
 		c.meshletGroups = exp[i].clusters;
 		c.clusterStart = exp[i].start;
+		// ★18-B2 近级两字段：emit 的 c0 **只读这两个**。生产侧由 collectShadowCasters 保证
+		// 「meshletGroups > 0 ⟹ nearMeshletGroups > 0」，手搭候选必须自己履约（否则 c0 发 task=0
+		// 的空 draw —— 那是测试造出的不可达形态，不是生产回落）。
+		c.nearMeshletGroups = exp[i].groupsAt(0u);
+		c.nearClusterStart = exp[i].startAt(0u);
 		cands.push_back(c);
 	}
 	return cands;
@@ -271,6 +295,10 @@ TEST_CASE("collectShadowCasters：可切四条判据逐条反向 + 正例钉「�
 	CHECK(good.meshletPipeline == 42u);
 	CHECK(good.meshletGroups == 5u);
 	CHECK(good.clusterStart == 11u);
+	// ★18-B2 近级两字段：这张表的条目**没填**近级（nearCount == 0）⟹ collect 必须把它落成
+	// **远级那套值**（唯一做这套判定的地方；分立形态由下面两条用例钉）
+	CHECK(good.nearMeshletGroups == 5u);
+	CHECK(good.nearClusterStart == 11u);
 
 	// 判据 1：lodTable == nullptr（门关 / 设备规格不够 / 对账失败 = 装配层根本不建）
 	CHECK(collectOne(switchableAsset, mat, 0u, nullptr).meshletPipeline == kInvalidPipelineIndex);
@@ -302,6 +330,113 @@ TEST_CASE("collectShadowCasters：可切四条判据逐条反向 + 正例钉「�
 	// 都换管线，见 emit 用例）
 	CHECK(collectOne(switchableAsset, mask, 2u, &table).maskPipeline == kInvalidPipelineIndex);
 
+	setShadowConfig(ShadowConfig{});
+}
+
+TEST_CASE("★18-B2 近级分立 D：表条目两套区间 → collect 原样搬运 → c0 发近级、c1..c3 发远级") {
+	// 这条是「按级联分立 D」这件事的**唯一 CPU 侧证据**：像素上它表现为路缘/排水沟那条假自遮挡
+	// 梳齿消失，而「梳齿消失」在任何单测里都读不出来。所以这里钉的是**取数**：同一个 objectSlot
+	// 的两套区间，一条 draw 用哪套，只由级号决定。
+	// 变异红线（编号接文件头那份表；这些是**声明**，理由 → 头部那条说明）：
+	//   ⑰ `emitLegacyShadowDraw` 的 `nearCascade` 写死 false（= c0 退回远级）→ 本用例 c0 两条红
+	//      （clusterStart 11≠31、task 10≠18）。
+	//   ⑱ 反过来写死 true（= 四级都用近级）→ c1..c3 三条红。
+	//   ⑲ collect 的近级两行搬错字段（把 nearStart 搬进 cand.clusterStart）→ 前半段红。
+	//   ⑳ emit 的 task 数忘了换成 near（仍乘 cd.meshletGroups）→ c0 的 groupCount 红（10≠18），
+	//      而 push 内容仍对 = 「近级少画了一半几何」这种截图上最难归因的形态。
+	enableShadowAtlas();
+	MeshletShadowLodTable table;
+	table.bySlot.resize(2u);
+	table.bySlot[0] = MeshletShadowLodTable::Entry{
+		.start = 11u, .count = 5u, .nearStart = 31u, .nearCount = 9u};
+	const auto asset = makeAsset(7u, 13u, /*shadowMeshletPipeline=*/42u);
+
+	std::vector<ShadowCandidate> out;
+	collectShadowCasters(asset, MaterialAsset{}, glm::vec3{0.0f}, 0.5f, 0u, &table, nullptr, 0.0f, out);
+	REQUIRE(out.size() == 1u);
+	// collect = **原样搬运**四字段（远级两字段口径不变，近级两字段各归各的）
+	CHECK(out[0].meshletGroups == 5u);
+	CHECK(out[0].clusterStart == 11u);
+	CHECK(out[0].nearMeshletGroups == 9u);
+	CHECK(out[0].nearClusterStart == 31u);
+
+	const auto vols = makeVolumes();
+	const uint32_t slots = 2u;
+	std::vector<ShadowDrawArgs> oldArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelOld());
+	std::vector<ShadowMeshletDrawArgs> newArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelNew());
+	std::vector<ShadowMeshletDrawArgs> pinnedArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelNew());
+	std::array<std::vector<DrawCall>, kActiveShadowCascades> draws;
+	emitShadowCasters(out, std::span<const ShadowVolume>{vols.data(), vols.size()}, slots, oldArgs,
+		newArgs, pinnedArgs, draws);
+
+	// 候选在原点、r=0.5 ⟹ 四级全可见（闭式 |0| ≤ 1+c+0.5），每级恰一条 draw（本候选无钉段）
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		INFO("c" << c);
+		REQUIRE(draws[c].size() == 1u);  // 🔴 分立 D **不换条数**，只换区间（原位换内容）
+		const DrawCall& dc = draws[c][0];
+		const auto& a = peek<ShadowMeshletDrawArgs>(dc.pushData);
+		CHECK(dc.pipeline == 42u);   // 四级同一条簇管线（切不切仍与级号无关）
+		CHECK(a.objectIndex == 0u);
+		CHECK(a.cascadeIndex == c);
+		if (c == 0u) {  // 近级 c0：D_near 那一套
+			CHECK(a.clusterStart == 31u);
+			CHECK(dc.groupCount == 18u);  // 字面 2 × 9（不取被测函数 meshletTaskCount）
+		}
+		else {  // 远级 c1..c3：D_far 那一套（★18-B2 的原语义，一个字节没改）
+			CHECK(a.clusterStart == 11u);
+			CHECK(dc.groupCount == 10u);
+		}
+	}
+	setShadowConfig(ShadowConfig{});
+}
+
+TEST_CASE("★18-B2 近级「未填 = 跟随远级」的唯一判定在 collect：nearCount==0 ⟹ 四级与今天逐位同") {
+	// 为什么这条必须存在：表里 `nearCount == 0` 是合法的「未填」（→ MeshletShadowLodTable::Entry
+	// 注释），而下游只认「near 字段就是 c0 该用的区间」。如果 emit 也去判 `nearCount == 0`，这条
+	// 规则就有两处口径，任何一处改口径都会让 c0 静默发一条 task=0 的空 draw（阴影少一级，画面上
+	// 是「某些东西不投影」，最难归因的那种）。本用例钉的就是「判定只此一处 + 未填 = 整套跟远级」。
+	// 变异红线（声明）：
+	//   ㉑ collect 的三元判定删掉（near 直接搬 lod.nearCount/nearStart）→ 「搬运后等于远级」红，
+	//      并连带 emit 段 c0 的 task 断言红（0 ≠ 10）。
+	//   ㉒ 三元判定写反（`nearCount == 0 ? nearStart : start`）→ 两条红（读到全 0 那套）。
+	//   ㉓ 只跟簇数不跟起点（`nearClusterStart = lod.nearStart` 不判 nearCount）→ 红在
+	//      「也不是 99」那条（表里那个刺眼的 99 就是为这条准备的探针）。
+	enableShadowAtlas();
+	MeshletShadowLodTable table;
+	table.bySlot.resize(2u);
+	table.bySlot[0] = MeshletShadowLodTable::Entry{
+		.start = 11u, .count = 5u, .nearStart = 99u, .nearCount = 0u};  // 未填：起点是个刺眼的哨兵值
+	const auto asset = makeAsset(7u, 13u, 42u);
+
+	std::vector<ShadowCandidate> out;
+	collectShadowCasters(asset, MaterialAsset{}, glm::vec3{0.0f}, 0.5f, 0u, &table, nullptr, 0.0f, out);
+	REQUIRE(out.size() == 1u);
+	CHECK(out[0].meshletGroups == 5u);
+	CHECK(out[0].clusterStart == 11u);
+	CHECK(out[0].nearMeshletGroups == 5u);    // 🔴 整套跟远级，不是 0
+	CHECK(out[0].nearClusterStart == 11u);    // 也不是 99（未填 ⟹ 近级两个字段整体无效）
+
+	const auto vols = makeVolumes();
+	const uint32_t slots = 2u;
+	std::vector<ShadowDrawArgs> oldArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelOld());
+	std::vector<ShadowMeshletDrawArgs> newArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelNew());
+	std::vector<ShadowMeshletDrawArgs> pinnedArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
+		sentinelNew());
+	std::array<std::vector<DrawCall>, kActiveShadowCascades> draws;
+	emitShadowCasters(out, std::span<const ShadowVolume>{vols.data(), vols.size()}, slots, oldArgs,
+		newArgs, pinnedArgs, draws);
+	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
+		INFO("c" << c);
+		REQUIRE(draws[c].size() == 1u);
+		const auto& a = peek<ShadowMeshletDrawArgs>(draws[c][0].pushData);
+		CHECK(a.clusterStart == 11u);          // 四级同区间 = 与「表只有 start/count 两字段」的时代同形
+		CHECK(draws[c][0].groupCount == 10u);  // 四级同 task 数
+	}
 	setShadowConfig(ShadowConfig{});
 }
 
@@ -356,11 +491,11 @@ TEST_CASE("emitShadowCasters：四级同源（可切即切，含 c0）+ 逐级�
 				// 12B push + 簇管线 + task 数 = **字面 2** × 簇数（不取 meshletTaskCount；
 				// 变异红线 ⑦：少乘一半在此红）
 				CHECK(dc.pipeline == e.newPipeline);
-				CHECK(dc.groupCount == 2u * e.clusters);
+				CHECK(dc.groupCount == 2u * e.groupsAt(c));  // ★18-B2：c0 取近级簇数（同档时同值）
 				const auto& a = peek<ShadowMeshletDrawArgs>(dc.pushData);
 				CHECK(a.objectIndex == e.slot);
 				CHECK(a.cascadeIndex == c);      // 变异红线 ⑬
-				CHECK(a.clusterStart == e.start);  // 变异红线 ⑪
+				CHECK(a.clusterStart == e.startAt(c));  // 变异红线 ⑪（★18-B2：c0 = 近级 start）
 				// 🔴 索引公式 = 分块号 × objectSlotCount + slot（变异红线 ⑩：丢分块 → 跨级同槽
 				// 互相覆盖，本断言红）
 				CHECK(dc.pushData.data() == reinterpret_cast<const std::byte*>(&newArgs[idx]));
@@ -472,7 +607,11 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 	std::vector<uint32_t> newPipelines;
 	std::vector<uint32_t> clusters;
 	std::vector<uint32_t> starts;
+	std::vector<uint32_t> nearClusters;  // ★18-B2 近级（c0）簇数期望值
+	std::vector<uint32_t> nearStarts;    // ★18-B2 近级（c0）clusterStart 期望值
 	std::vector<uint32_t> slotOf;
+	uint32_t splitCands = 0;  // 近/远**不同值**的候选数（分立臂的扫描面非空守卫）
+	uint32_t sameCands = 0;   // 近/远**同值**的候选数（同档臂 = 出厂形态的扫描面非空守卫）
 	for (int i = 0; i < 24; ++i) {
 		ShadowCandidate c;
 		const float x = static_cast<float>(i % 9) - 4.0f;  // [-4, 4]，跨各级边界
@@ -485,13 +624,28 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 		c.meshletPipeline = switchable ? 500u + static_cast<uint32_t>(i) : kInvalidPipelineIndex;
 		c.meshletGroups = switchable ? 1u + static_cast<uint32_t>(i % 5) : 0u;
 		c.clusterStart = switchable ? 7u * static_cast<uint32_t>(i) : 0u;
+		// ★18-B2 近级两字段：三分之一的候选取「同档」（与远级同值 = 出厂缺省），其余**分立**
+		// （簇数与起点都换个值）⟹ 两臂在同一批随机候选里都被走到。🔴 不可切候选也必须让 near
+		// 保持 0（与 far 同为 0），别造出「far=0 而 near>0」这种生产不可达的形态。
+		const bool split = switchable && i % 3 != 0;
+		c.nearMeshletGroups = !switchable ? 0u : (split ? 1u + static_cast<uint32_t>((i + 2) % 5)
+		                                                : c.meshletGroups);
+		c.nearClusterStart = !switchable ? 0u : (split ? 7u * static_cast<uint32_t>(i) + 3u
+		                                               : c.clusterStart);
+		if (switchable)
+			(split ? ++splitCands : ++sameCands);
 		cands.push_back(c);
 		xs.push_back(x);
 		newPipelines.push_back(c.meshletPipeline);
 		clusters.push_back(c.meshletGroups);
 		starts.push_back(c.clusterStart);
+		nearClusters.push_back(c.nearMeshletGroups);
+		nearStarts.push_back(c.nearClusterStart);
 		slotOf.push_back(c.objectSlot);
 	}
+	// 前置守卫：两臂各至少一条（否则「c0 取近级」或「同档逐位不变」有一臂整段空转）
+	REQUIRE(splitCands > 0u);
+	REQUIRE(sameCands > 0u);
 
 	std::vector<ShadowDrawArgs> oldArgs(static_cast<size_t>(kActiveShadowCascades) * slots,
 		sentinelOld());
@@ -516,13 +670,17 @@ TEST_CASE("collect+emit 属性（Lcg 写死种子）：随机槽位/簇数/可�
 			const size_t idx = static_cast<size_t>(c) * slots + slotOf[i];
 			if (useNew) {
 				++newDraws;
+				// ★18-B2：期望值按级号取（c0 = 近级那一套，c1..c3 = 远级）。同档候选两套同值
+				// ⟹ 这条同时也钉着「出厂缺省 = 逐位不变」。task 数仍写字面 2（不取被测函数）。
+				const uint32_t wantGroups = c == 0u ? nearClusters[i] : clusters[i];
+				const uint32_t wantStart = c == 0u ? nearStarts[i] : starts[i];
 				CHECK(dc.pipeline == newPipelines[i]);
-				CHECK(dc.groupCount == 2u * clusters[i]);  // 字面 2（不取被测函数）
-				CHECK(dc.groupCount > 0u);                 // 可切 ⟹ 至少 2 个 task
+				CHECK(dc.groupCount == 2u * wantGroups);
+				CHECK(dc.groupCount > 0u);  // 可切 ⟹ 至少 2 个 task（近级也一样，回落保证 near > 0）
 				const auto& a = peek<ShadowMeshletDrawArgs>(dc.pushData);
 				CHECK(a.objectIndex == slotOf[i]);
 				CHECK(a.cascadeIndex == c);
-				CHECK(a.clusterStart == starts[i]);
+				CHECK(a.clusterStart == wantStart);
 				CHECK(dc.pushData.data() == reinterpret_cast<const std::byte*>(&newArgs[idx]));
 			}
 			else {

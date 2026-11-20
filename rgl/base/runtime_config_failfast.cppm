@@ -374,13 +374,16 @@ namespace RGL {
  * 在不在；不是块内 8 键的总门——生效前置不含它的只有 mode 的 `"overlay"` 档，三条语义的权威展开
  * → RuntimeConfig::meshletAssets 注释）+ ★1-a1ii-α/β-1 选路档（mode，债-129 S2 由 overlay/switch
  * 两布尔合并）+ ★1-a1ii-α/★0.5-b2 仪器档（instrument，债-129 S2 由 debug/tint 两布尔合并）+
- * ★0.5-b2 coplanar + ★1-a2-i cull + ★18-B1 shadow_lod 阴影段选级 +
- * ★M-0 mdi_shadow 真 MDI 档）：
- * `meshlet = { assets, mode, instrument, coplanar, cull, shadow_lod,
+ * ★0.5-b2 coplanar + ★1-a2-i cull + ★18-B1 shadow_lod 阴影段选级 + ★18-B2 shadow_lod_near
+ * 近级（c0）选级 + ★M-0 mdi_shadow 真 MDI 档）：
+ * `meshlet = { assets, mode, instrument, coplanar, cull, shadow_lod, shadow_lod_near,
  * shadow_lod_fallback, mdi_shadow, mdi_shadow_direct, shadow_proxy }`。
  * 缺块 / 缺键 = 保持结构体默认（🔴 ★18-C 起 `meshletAssets = true`；`meshletShadowLod` 曾 5、
  * N10 起 7 且 `meshletShadowProxy = true`（2026-10-20 用户拍板，依据 → 数 8）
- * = 出厂即开簇路径与阴影远级联 LOD，2026-10-12 用户拍板。P5「门关 = 逐位不变」**仍是硬护栏**，
+ * = 出厂即开簇路径与阴影远级联 LOD，2026-10-12 用户拍板。`meshletShadowLodNear` 出厂 = **6**
+ * （2026-11-20：c0 用 D=7 时街面路缘成片假自遮挡；6 把假条纹能量降到 7 的 9.5%，c0 成本 +0.009 ms；
+ * -1 = 继承 shadow_lod，是回退档）。
+ * P5「门关 = 逐位不变」**仍是硬护栏**，
  * 只是门关态现在要显式 `assets = false` + `shadow_lod = -1` + `shadow_proxy = false`（N10 起
  * 三脚；实测精确复现旧锚 54e40665…）。
  * 逐键默认值唯一真相源 = RuntimeConfig 成员初始化，本行只列其余形态：`meshletMode = off` =
@@ -392,9 +395,9 @@ namespace RGL {
  * 宿主条件 → 字段注释）。
  * 形态先例 = readFsrBlock（嵌套块，无扁平键双读兼容）；coplanar / shadow_lod_fallback /
  * instrument / mode 四枚三态键先例 = applyAaKey（未知值 fail-fast，错误经返回值上抛给调用方）。
- * 四枚布尔走 readStrictBoolKey、shadow_lod 走 readStrictIntKey（类型错 = 启动失败，理由 →
- * 各自注释）。
- * 债-106 已挂号：gate_lint 的 `Ctx` 现含 `RuntimeConfig` 与它的出厂默认，整块 8 枚键逐枚
+ * 四枚布尔走 readStrictBoolKey、shadow_lod / shadow_lod_near 两枚走 readStrictIntKey（类型错 =
+ * 启动失败，理由 → 各自注释）。
+ * 债-106 已挂号：gate_lint 的 `Ctx` 现含 `RuntimeConfig` 与它的出厂默认，整块键逐枚
  * 申报（规则表 → `gate_lint_impl.cppm` 的 meshlet 段；判据出处 = 各字段注释 + `wireMeshlet*`
  * 消费者）。★18-C 的就近 WARNING（`warnIfShadowLodOrphaned`）与叠加仪器的就近 warn
  * （`warnMeshletVariantInstruments`）判据是纯配置组合，已随迁移删除（同一根因两条喊 =
@@ -402,7 +405,7 @@ namespace RGL {
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标
  * @param path 仅用于错误消息
- * @param trace 键轨迹（十枚键在块入口**无条件**记全 = 覆盖率护栏输入；五枚三态字符串键
+ * @param trace 键轨迹（块内全部键在块入口**无条件**记全 = 覆盖率护栏输入；五枚三态字符串键
  *              由本函数记，不进 applyMeshlet*Key 内部记——每键恰好记一次）
  * @return nullopt = 合法；有值 = 首个错误消息（调用方 fail-fast）
  */
@@ -413,6 +416,7 @@ namespace RGL {
 	trace.read.emplace_back("meshlet.instrument");
 	trace.read.emplace_back("meshlet.cull");
 	trace.read.emplace_back("meshlet.shadow_lod");
+	trace.read.emplace_back("meshlet.shadow_lod_near");
 	trace.read.emplace_back("meshlet.shadow_lod_fallback");
 	trace.read.emplace_back("meshlet.mdi_shadow");
 	trace.read.emplace_back("meshlet.mdi_shadow_direct");
@@ -436,6 +440,11 @@ namespace RGL {
 		return err;
 	// ★18-B1 阴影段簇路径选级（-1 = 关 / 0 = 阳性对照 L0 臂 / N≥1 = uniform 选级 D=N）
 	if (auto err = readStrictIntKey(meshlet, "shadow_lod", "meshlet.shadow_lod", cfg.meshletShadowLod, path))
+		return err;
+	// ★18-B2 近级（c0）选级（-1 = 继承 shadow_lod / 0 = c0 用 L0 / N≥1 = c0 用 D=N）；
+	// 整条簇路径的门仍是上面那枚，本键在门外无消费者 → gate_lint 申报
+	if (auto err = readStrictIntKey(meshlet, "shadow_lod_near", "meshlet.shadow_lod_near",
+	        cfg.meshletShadowLodNear, path))
 		return err;
 	// ★18-B1 回落策略（三态字符串键，未知值 fail-fast）
 	if (auto err = applyMeshletShadowLodFallbackKey(meshlet, cfg, path))

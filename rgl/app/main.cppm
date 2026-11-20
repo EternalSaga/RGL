@@ -36,6 +36,7 @@ import rtgi_surface_bake;    // RtgiSurfaceBake（RTGI 表面探针阶段 2：ru
 import asset_profile;      // AssetProfile（UploadedModel::profile，债-161 批 B 的 sidecar 装载产物）
 import meshlet_asset;       // MeshletAsset（★0-b2 簇产物容器元素，纯 CPU 只读视图）
 import meshlet_ranges;       // MeshletRangeScan（N10 P2 wireShadowProxyTable 入参：与区间表同一份扫描）
+import meshlet_lod;           // ★18-B2 ShadowLodScans / ShadowLodFill 的两个成员类型 + MeshletShadowLodTable
 import meshlet_geometry;     // MeshletGeometryStore（★1-a0 簇产物 4 段的 GPU 侧持有者）
 import gltf_loader;         // GltfModel
 import texture_pool;        // ModelTextureIds
@@ -977,7 +978,9 @@ export std::string resolvePrimitiveSpecName(const SceneConfig& scene, const Gltf
  * 逐模型 `scanMeshletLod`；后置两步 = 逐资产对账（`auditMeshletSwitch` 形态，「半切」挡在
  * 生效之前）+ Σtask/派发上限机器对账 + emplace + INFO（§18.6 判据 6 的常驻输出）。任一步
  * 不过 = **不 emplace**（阴影全走旧路径，与门关逐位相同）；LOD 停用不连坐 ClusterRangeTable。
- * 定义在 main:meshlet_tables（建表半区，与区间表同文件保证「同一份扫描、同一个循环」）。
+ * 定义在 main:meshlet_tables（区间表 + 那个落表循环）；**LOD 那三步的扫描/对账/日志本体在
+ * main:shadow_lod**（★18-B2 近级分立后按职责拆出：近/远两档 D 让选级表要逐产物扫两遍，
+ * 而区间表那半区一行都不改 → 该文件头）。
  * @param registry 已注册实体的 registry（读 MeshRef / NextObjectSlot，写 ctx）
  * @param assets 上传产物（`models[].file` 与 `meshlets` 同源；`assetIds` 与 prim 下标对齐）
  * @param meshlets 簇产物容器（★0-b2；门关 = 空）
@@ -987,13 +990,87 @@ export std::string resolvePrimitiveSpecName(const SceneConfig& scene, const Gltf
  * @param cullService 逐簇剔除服务（★1-a2-i，可空 = 多产物回落）。门开时把刚扫出的剔除项表
  *        **就地**上传给它——cullBase 与 items 必须同生共死，分两处交出去迟早漂
  * @param assetTable 资产表（★18-B2 逐资产对账读 shadowPipelineIndex / shadowMeshletPipelineIndex）
- * @param cfg 运行配置（★18-B2 读 meshletShadowLod / meshletShadowLodFallback）
+ * @param cfg 运行配置（★18-B2 读 meshletShadowLod / meshletShadowLodNear / meshletShadowLodFallback）
  * @param device 设备上下文（★18-B2 只读物理设备属性：发射规格 + maxMeshWorkGroupCount.x 上限）
  */
 export void wireClusterRangeTable(entt::registry& registry, const UploadedAssets& assets,
 								  const MeshletAssetStore& meshlets, bool meshletAssets, bool meshletCull,
 								  MeshletCullService* cullService, const AssetTable& assetTable,
 								  const RuntimeConfig& cfg, const DeviceContext& device);
+
+/**
+ * ★18-B2 阴影簇路径**选级表**的逐模型扫描产物（跨分区共享：定义在此 = `main:meshlet_tables` 的
+ * 落表循环与 `main:shadow_lod` 的扫描/对账两边都要吃它，先例 = 下面 `MeshletDeviceFit`）。
+ *
+ * 它是「模型视图」（一个产物一份选级），与 `MeshletShadowLodTable` 的「实例视图」（一个
+ * objectSlot 一份）对账 = §18.6 判据 6；两边的 Σ簇数**同口径 = 远级 + 近级都算**，只算一侧
+ * 会让「另一侧字段落漏」变成两边同时少一份、对账恒真的假绿。
+ * 🔴 指针字段全部指向 `byFile` / `nearByFile` 的节点元素（std::map 不搬家），别换成 vector。
+ */
+export struct ShadowLodScans {
+	/** 远级（c1..c3）逐模型扫描的稳定存储。 */
+	std::map<std::string, MeshletLodScan> byFile;
+	/** mesh 资产 id → 该 prim 的远级选级（与 rangeOfAsset 同一条反查路径，实例无关）。 */
+	std::unordered_map<uint32_t, const MeshletLodPrimRange*> lodOfAsset;
+	/** 🔴 近级（c0）反查。两种形态（→ `main:shadow_lod` 的 `scanShadowLodOneModel`）：
+	 *  近/远同档时条目**指回 `byFile` 里的远级 perPrim**（不重扫 = 不造第二个真相源，
+	 *  「同档 ⟹ 两套字段同值」由构造成立）；分立档时指向 `nearByFile` 自己的 perPrim。
+	 *  两档都保证「lodOfAsset 命中 ⟹ nearLodOfAsset 命中」，落表循环因此不必处理缺项。 */
+	std::unordered_map<uint32_t, const MeshletLodPrimRange*> nearLodOfAsset;
+	/** 分立档时近级扫描的稳定存储（同档时**空着**：省启动时间，也不留一份没人读的表）。 */
+	std::map<std::string, MeshletLodScan> nearByFile;
+	/** Σ 远级 + Σ 近级 scan.drawnClusters（模型视图，与 ShadowLodFill::sumClusters 同口径）。 */
+	uint64_t drawnClusters = 0;
+	uint64_t l0Clusters = 0;     ///< Σ scan.l0Clusters（对账锚：bistro = 27,487；与 D 无关，取远级那份）
+	uint64_t l0Triangles = 0;    ///< Σ scan.l0Triangles（对账锚：bistro = 2,832,120；同上）
+	uint64_t fallbackPrims = 0;  ///< Σ scan.fallbackPrimCount（**远级 D** 超自身最深级而回落的 prim 数）
+};
+
+/**
+ * ★18-B2 落表循环的实例视图聚合量（与上面的模型视图对账 = §18.6 判据 6 的机器形态）。
+ * 累加点唯一 = `main:shadow_lod::fillShadowLodSlot`（别在别处再算一遍，两处真相源迟早漂）。
+ */
+export struct ShadowLodFill {
+	uint32_t filled = 0;  ///< 落了非零条目的 objectSlot 数（按远级 count 判，与 auditShadowLod 同口径）
+	/** Σ (bySlot.count + bySlot.nearCount)（实例视图；Σtask = kSlotsPerCluster × 本值。
+	 *  🔴 同档时 nearCount == count ⟹ 本值 == 2 × 每槽簇数 = 「四级都画」的真实总账）。 */
+	uint64_t sumClusters = 0;
+	uint32_t maxClusters = 0;  ///< 两套字段里的最大单槽簇数（单 draw task 上限对账用，取严不取松）
+	/** 🔴 远级 count > 0 而近级 nearCount == 0 的槽数 = **半切**（c0 会静默回落远级）。
+	 *  判据与出声点 → `main:shadow_lod::guardShadowLodHalfSplit`。 */
+	uint32_t nearHoles = 0;
+};
+
+/**
+ * ★18-B2 步骤③：逐模型跑选级扫描（门开 + 设备规格过了才调）。定义在 `main:shadow_lod`。
+ * 近级（`meshlet.shadow_lod_near`）与远级同档时**只扫一遍**、成本表只打一张；分立时逐模型扫
+ * 两遍、另打一张近级成本表。任一步失败 = WARNING 出声并返回 false（调用方**整表不建** =
+ * 阴影全走旧路径；「半切」挡在生效之前）。
+ * @param scans 区间表那一步已扫好的**同一份** MeshletRangeScan（LOD 的 start 是相对其 base 的偏移）
+ */
+export bool wireShadowLodScans(const UploadedAssets& assets, const MeshletAssetStore& meshlets,
+	const std::map<std::string, MeshletRangeScan>& scans, const RuntimeConfig& cfg,
+	ShadowLodScans& out);
+
+/**
+ * ★18-B2 落**一个** objectSlot 的选级条目：一次同时落远级（`start/count`）与近级
+ * （`nearStart/nearCount`）两套区间，并累加 `ShadowLodFill`。定义在 `main:shadow_lod`。
+ * 🔴 调用点 = `wireClusterRangeTable` 的 MeshRef 循环内（与区间表同一次遍历；这里只传两个
+ * **字段值**而不是整个 MeshRef，是为了让 scene_context 不成为 main 接口的依赖）。
+ */
+export void fillShadowLodSlot(const ShadowLodScans& scans, uint32_t assetId, uint32_t objectSlot,
+	MeshletShadowLodTable& table, ShadowLodFill& fill);
+
+/**
+ * ★18-B2 步骤④⑤：逐资产对账 → Σtask 机器对账 → 单 draw task 上限 → emplace + INFO。
+ * 定义在 `main:shadow_lod`。**对账失败 / task 上限超 / 全零表 = 不 emplace 并出声**（阴影全走
+ * 旧路径，与门关逐位相同 = 「存在即生效」的构造性保证，不靠「建了但没人用」）。
+ * @param maxGroupsX 设备 `maxMeshWorkGroupCount[0]`（调用方从 `MeshletDeviceFit` 取的读数；
+ *        🔴 本入口因此不认识设备：规格查询只 `checkMeshletDeviceFit` 一处，不重复也不漏
+ */
+export void activateShadowLodTable(entt::registry& registry, MeshletShadowLodTable&& table,
+	const ShadowLodScans& scans, const ShadowLodFill& fill, const AssetTable& assetTable,
+	const RuntimeConfig& cfg, uint32_t maxGroupsX);
 
 /**
  * N10 P2：阴影代理**钉段表**装配（门 `runtime.lua meshlet.shadow_proxy`，N10 P3 后**默认开**，

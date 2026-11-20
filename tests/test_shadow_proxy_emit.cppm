@@ -133,6 +133,11 @@ ShadowCandidate makeSwitchable(uint32_t slot, uint32_t pinnedStart, uint32_t pin
 	cd.meshletPipeline = 21u;  // 可切
 	cd.meshletGroups = 5u;     // 选级簇数（主条 task = ×2）
 	cd.clusterStart = 3u;      // 主条的 clusterStart（与钉段的 0 刻意不同，防抄错字段蒙混）
+	// ★18-B2 近级（c0）两字段与远级**同值** = 出厂 `meshlet.shadow_lod_near` 缺省（继承）的形态。
+	// 手搭候选必须自己填（生产侧的填充点在 collectShadowCasters）：留 0 会让 c0 发一条 task=0 的
+	// 空 draw，那是这里造不出、生产也不会出现的形态（分立形态由 test_shadow_lod_emit 钉）。
+	cd.nearMeshletGroups = 5u;
+	cd.nearClusterStart = 3u;
 	cd.pinnedStart = pinnedStart;
 	cd.pinnedCount = pinnedCount;
 	cd.pinnedRadius = pinnedRadius;
@@ -379,6 +384,10 @@ TEST_CASE("collect：门开且可切 → 四字段**原样**搬运 + worldScale 
 	// 主条字段没被钉段串台（两套事实各搬各的）
 	CHECK(out[0].clusterStart == 3u);
 	CHECK(out[0].meshletGroups == 5u);
+	// ★18-B2：这张表没填近级（`lodTableWith` 只写 start/count）⟹ collect 的判定把**远级整套**
+	// 搬进近级字段。顺手钉一条「近级回落不串到钉段四字段」：钉段仍取 proxy 表那份（5/3/1.75）。
+	CHECK(out[0].nearMeshletGroups == 5u);
+	CHECK(out[0].nearClusterStart == 3u);
 }
 
 TEST_CASE("collect：槽越出 proxy 表长度 → 不越界读，四字段全 0") {

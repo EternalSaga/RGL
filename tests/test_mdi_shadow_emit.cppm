@@ -12,6 +12,9 @@ module;
  * 同源 pair → 每级联一条 MDI DrawCall）+ schema 生成常量与 `mdi_rows` 常量的 **constexpr 桥**。
  * 设备侧（载体 upload / 真 MDI 展开）归 `test_meshlet_shadow_args`（已有）与实机判据
  * A3/A4/A5（不在单测射程——无 VkDevice 就打不了执行器分支，写在这里也只会是假绿）。
+ * ⚠ ★18-B2 阴影选级 D 按「近级 c0 / 远级 c1..c3」分立 = **与本文件的判据无交集**：行表只覆盖
+ * c1..c3（`mdiShadowCascades` = 级联数 − 1，建行循环从 c=1 起），吃的恒是远级两字段；c0 走逐条
+ * 支路。本文件只动了候选 helper `cand()`（补两个近级字段，取同值 = 出厂继承形态）。
  *
  * ## 三处对账闭环里本文件承担的那一环
  * 行表规格（24 / 12 / 16）的拼写点：① `mdi_rows.cppm`（唯一真相源 = sizeof + static_assert）；
@@ -118,6 +121,10 @@ ShadowCandidate cand(uint32_t slot, float x, uint32_t oldPipeline, uint32_t mesh
 	cd.meshletMdiPipeline = mdiPipeline;
 	cd.meshletGroups = clusters;  // 选级簇数（emit 侧 ×2）
 	cd.clusterStart = start;
+	// ★18-B2 近级（c0）两字段与远级同值 = 出厂 `meshlet.shadow_lod_near` 缺省（继承）的形态；
+	// 行表只覆盖 c1..c3，c0 走逐条支路、那里只读这两个字段（分立形态归 test_shadow_lod_emit）。
+	cd.nearMeshletGroups = clusters;
+	cd.nearClusterStart = start;
 	return cd;
 }
 
