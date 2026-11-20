@@ -4001,6 +4001,12 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// ⑤ 元数据 `.y` 在 B′ 之后恒 0（不再有"写了没人读"的格子）：pack 侧只两参、且写死 0.0。
 	CHECK(gi.find("restirGiPackMeta(float3 var, float skyFlag)") != std::string::npos);
 	CHECK(gi.find("restirGiRetainMeta(float4 srcMeta, float skyFlag)") != std::string::npos);
+	// 🔴 只查签名不够：签名不变而返回值把 `.y`/`.w` 填上非零时，上面两条不会红（F11 试点
+	// 2026-11-20 实测：`.y` 被填成非零，`:4001-4003` 仍绿）。这两条钉**返回值**：pack/retain
+	// 都必须把 `.y`/`.w` 写死 0；将来若把 `.y` 改成分瓣方差，先改这两条与 `restir_gi.slang`
+	// 的字段契约，别让"写了没人读"的格子静默复活。
+	CHECK(gi.find("return float4(restirGiLuminance(var), 0.0, skyFlag, 0.0);") != std::string::npos);
+	CHECK(gi.find("return float4(srcMeta.x, 0.0, skyFlag, 0.0);") != std::string::npos);
 	CHECK(gi.find("float pdfOld") == std::string::npos);
 
 	// ── 第 2 段：temporal 的算式必须**逐字在**那份文件里（而不是"效果差不多"）──────────────
