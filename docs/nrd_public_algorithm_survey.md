@@ -154,7 +154,7 @@ diffuse 干石（redbox 交付面主路是 diffuse，corr +0.633）与 spec 植�
 
 - 新热载键（暂定）`rtgi.denoise.prepass_radius`（0–3，默认 0，0 = 逐位现交付）、
   `prepass_radius_spec`（0–3，默认 = diffuse 或独立）；非法档解析期拒；日志回声。
-- 出厂/门关锚 `d540764a` / `93be0118` 必须命中；pre-pass=0 与现 E30 逐位。
+- 出厂/门关锚 `d4e53613` / `93be0118` 必须命中（F10 后；本节写于 `d540764a` 时代）；pre-pass=0 与现 E30 逐位。
 - 测量：U/Um，干石/植被/墙/木/金属/湿带；半径 0/1/2/3；静态 `block32_std`/hp、yaw、`rtgi_nrd_len`、
   pre-pass 前后 `rtgi_nrd_accum`/`rtgi_diffuse` 的方差；墙/木/湿带反向判据。
 - 判据先写死：干石/植被的静态或 yaw 噪声显著下降，墙/木/湿带不显著变差；否则停，不扫参数。
