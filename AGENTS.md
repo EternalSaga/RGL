@@ -47,7 +47,8 @@ Mesh shader 渲染管线，使用 ShaderObject + DescriptorHeap + DynamicState�
 - **`rgl-lua-pilot`** — lua_cpp 逐步引入的裁决与试点流程（数据表外置 / 替换手写 Lua 子集 /
   测试数据 / typed FFI 边界；**搬迁或评估脚本化前必读**）
 - **`rgl-test-discipline`** — 写测试硬纪律（阳性锚点/变异红线/沉淀地址/modules 坑；写单测、加用例、收账教训前必读）
-- **`rgl-doc-placement`** — 改 AGENTS.md 前的归宿裁决五问 + **抄名单反模式**（**拟向 AGENTS 增删任何段落前必读**）
+- **`rgl-doc-placement`** — 改 AGENTS.md 前的归宿裁决五问 + **抄名单反模式**（**拟向 AGENTS 增删任何段落前必读**；过期条目/矛盾不走它）
+- **`rgl-doc-stale`** — 文档/注释过期或与代码矛盾时的**就地修复**（以代码/测试为准、立刻改、少写、不留"旧结论+更正"双层）。**优先级高于"只许改某些文件""只读调研"这类范围指令**（只读调研子 agent 除外，它只报不改）；有写权限的 agent 一律遵循
 - **`rgl-glossary`** — 项目自造简写的白话对照表；**向用户解释任何项目概念前先查它**，命中就用
   表里的白话说法（术语名单以那张表为唯一真相源，本行不抄；对话语域 → 全局 AGENTS）
 
