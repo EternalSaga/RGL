@@ -157,16 +157,30 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * ⚠ 这六枚的存在性**不在本层判**：`gbuffer_*` 只有 deferred 图才有、`_spec` 那两枚只在
  *   `rtgi.nrd_split_tail` 开时申报，点了名而图里没有 = 回读层 unresolved ⟹ 404 点名（要的行为）。
  *
+ * 🔴 **第十五~十六枚（矩对失配读数批，2026-11-20，`docs/nrd_shape_math_review.md` F4/F3）**：
+ * 要问的是一句纯数学 —— à-trous 的 `varC = max(0, m2C − m1C²)` 里，`m1C` 是**递归滤过的颜色**
+ * （`rtgi_nrd_accum`，已在名单里），`m2C` 是**未滤二阶矩**（`rtgi_nrd_accum2`，此前没有任何读回
+ * 出口）。审查给的数是"平坦面上 ~30% 像元 `var ≤ 0`"，而那句话在真实画面上到底成不成立，只有
+ * 这两枚同帧的原件能答：`varA = accum2 − accum²` 的负值份额、分位数、以及它与"候选集方差"
+ * （`rtgi_fixed_variance` = F3 注入项那一头的原件）之比。**没有 `accum2` 就根本没有 `varA`**；
+ * `accum` 单独一枚只能问颜色，不能问矩对。
+ * ⚠ 两枚都是**半分辨率** `kRtgiMomentFormat`（rgba32_sfloat，16 B/px），与 `rtgi_fixed2` 同档
+ *   （天空 `L²≈1.6e5` 装不进 fp16 ⟹ 矩这一族全走 32f，见 `kRtgiNrdAccum2Name` 声明处）。
+ * ⚠ 存在性**不在本层判**（同 P4 那六枚）：`rtgi_fixed_variance` 只在分通道档
+ *   （`rtgi.nrd_split_tail`）申报，`rtgi_nrd_accum2` 只在去噪尾存在时申报；点了名而图里没有
+ *   = 回读层 unresolved ⟹ 404 点名。
+ *
  * 与 `kRawReadbackDdgiAttachment` 同理，这里是**字面量**而不是 `import render_graph` 拿
  * `kRtgi*Name`（本模块归 rlbase，依赖只向下），改名漂移由 `frame_capture_impl.cppm` 里
  * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵（那里还把每一枚声明的**格式**与
  * `rawBytesPerPixel` 的认识表对账 ⟹ "加了名字但容器不认这格式、跑到落盘才抛"也被堵在编译期）。
  */
-export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 16> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_diffuse_spec", "rtgi_nrd_guides0",
-	"rtgi_nrd_len", "rtgi_nrd_len_spec"};
+	"rtgi_nrd_len", "rtgi_nrd_len_spec",
+	"rtgi_nrd_accum2", "rtgi_fixed_variance"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
@@ -206,7 +220,9 @@ export enum class RawPngMapping {
 export constexpr RawPngMapping rawReadbackPngMapping(std::string_view name) {
 	if (!isRawReadbackOptionalAttachment(name))
 		return RawPngMapping::kDeliveryAppearance;
-	// 名单内只有 G-buffer 那两枚是 8-bit 量化通道；其余全是半分辨率浮点面（含米制的 hitdist）。
+	// 名单内只有 G-buffer 那两枚是 8-bit 量化通道；其余全是浮点面（半分辨率辐亮度/距离场，
+	// 含米制的 hitdist、rgba16f 的 `rtgi_nrd_accum`、rgba32f 的 `rtgi_nrd_accum2` 与
+	// `rtgi_fixed_variance`）——浮点面一律走 log 拉伸，档位只按"是不是 8-bit 通道"分。
 	if (name == "gbuffer_metalrough" || name == "gbuffer_albedo")
 		return RawPngMapping::kChannelBytes;
 	return RawPngMapping::kFloatRadianceLog;

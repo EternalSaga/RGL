@@ -131,8 +131,9 @@ consteval bool ddgiCandidateBound() {
 }
 
 /**
- * ③ debug 白名单十四枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行，
- * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5）。白名单住
+ * ③ debug 白名单十六枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
+ * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5 /
+ * `docs/nrd_shape_math_review.md` F4）。白名单住
  * rlbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
  * 逐条绑死 = 图侧改名时 400 文案里那份名单不会静默变成"点了没人认的名字"。
  * 顺序即 raw_image 里那份数组的顺序（数组长度变了这里编译不过 ⟹ 漏绑一条不可能静默）。
@@ -149,7 +150,9 @@ consteval bool debugWhitelistNamesBound() {
 		// 拿白名单自身占位——那样等于两边各抄一遍字面量互比（改名时一起改、判据照样绿）。
 		// 格式那一半在第 ④ 道，由 `gbufferFormatOf()` 去契约表里按名取行。
 		kGBufferMetalRoughName, kGBufferAlbedoName,
-		kRtgiDiffuseSpecName, kRtgiNrdGuides0Name, kRtgiNrdLenName, kRtgiNrdLenSpecName};
+		kRtgiDiffuseSpecName, kRtgiNrdGuides0Name, kRtgiNrdLenName, kRtgiNrdLenSpecName,
+		// ── 矩对失配批（第十五~十六枚）：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
+		kRtgiNrdAccum2Name, kRtgiFixedVarianceName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())
 			return false;
@@ -157,11 +160,12 @@ consteval bool debugWhitelistNamesBound() {
 }
 
 /**
- * ④ 白名单**新增六枚**的格式对账（P4 这一刀加的）。名字对账全绿而容器不认这格式的附件，
- * 会一路走到落盘 `encodeRawImage` 才抛 —— 那是"跑到第 N 帧才知道采不了"的形态，编译期能堵
- * 就必须在编译期堵。六枚分两种真相源：G-buffer 两枚的格式只在 `kGBufferAttachments` 表里
- * （表里没有这一行 = `gbufferFormatOf` 给空 = 直接判死），半分辨率那四枚共用
- * `kRtgiSignalFormat`（与图侧申报附件时用的是同一个常量）。
+ * ④ 白名单新增附件的格式对账（P4 那一刀立的，矩对失配批又补两枚矩档）。名字对账全绿而容器
+ * 不认这格式的附件，会一路走到落盘 `encodeRawImage` 才抛 —— 那是"跑到第 N 帧才知道采不了"的
+ * 形态，编译期能堵就必须在编译期堵。P4 的六枚分两种真相源：G-buffer 两枚的格式只在
+ * `kGBufferAttachments` 表里（表里没有这一行 = `gbufferFormatOf` 给空 = 直接判死），
+ * 半分辨率那四枚共用 `kRtgiSignalFormat`（与图侧申报附件时用的是同一个常量）；矩对失配批的
+ * 两枚走 `kRtgiMomentFormat`（rgba32f，天空的 L² 装不进 fp16），见下面单独那一段。
  * ⚠ 顺带把 P4 分析脚本吃的**通道语义**钉成机器判据：`gbuffer_metalrough` 必须是
  *   `rgba8_unorm`（`.r/.g` 除以 255 = 线性 metallic/roughness）、`gbuffer_albedo` 必须是
  *   `rgba8_srgb`（显示编码，解成线性要 sRGB 解码）。哪天有人把 albedo 换成 unorm，
@@ -172,12 +176,20 @@ consteval bool debugWhitelistFormatsBound() {
 	const std::string_view albedoFormat = gbufferFormatOf(kRawReadbackOptionalAttachments[9]);
 	if (metalroughFormat != "rgba8_unorm" || albedoFormat != "rgba8_srgb")
 		return false;
-	// 8-bit RGBA 两枚各 4B；signal 档四枚各 8B。`rawImageFormatBytes` 是容器格式表的**导出**
+	// P4 的六枚：8-bit RGBA 两枚各 4B；signal 档四枚各 8B。`rawImageFormatBytes` 是容器格式表的**导出**
 	// 读数口（`detail::rawBytesPerPixel` 没导出，也不该为这条断言开导出面）：未知格式返回 0，
 	// 与本文件上面 `captureBpp` 那条"不猜 bpp"同源。
 	if (rawImageFormatBytes(metalroughFormat) != 4u || rawImageFormatBytes(albedoFormat) != 4u)
 		return false;
 	if (kRtgiSignalFormat != "rgba16_sfloat" || rawImageFormatBytes(kRtgiSignalFormat) != 8u)
+		return false;
+	// 🔴 矩对失配批新点名的两枚（`rtgi_nrd_accum2` / `rtgi_fixed_variance`，数组第 15~16 项，
+	// 名字那半在第 ③ 道按 `kRtgiNrdAccum2Name` / `kRtgiFixedVarianceName` 绑）走的是**矩档**：
+	// 图侧申报它们用的就是 `kRtgiMomentFormat`（rgba32f，与 `rtgi_fixed2` 同档，天空的 L² 装不进
+	// fp16）。这里钉的是"容器认不认这档 + 认成几字节"：读回侧按 8B/px 解一张 16B/px 的图不会崩，
+	// 只会把每个 half 当成 float 的前半读出一屏有偏的矩 —— 而 `varA = m2 − m1²` 正是本批的**主读数**，
+	// 偏了也仍然"像个方差"。所以这条断言吃的是字节数，不是格式名。
+	if (kRtgiMomentFormat != "rgba32_sfloat" || rawImageFormatBytes(kRtgiMomentFormat) != 16u)
 		return false;
 	return true;
 }
