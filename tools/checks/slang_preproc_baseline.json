@@ -1,11 +1,8 @@
 {
   "_comment": "R8 基线：rgl/shaders/**/*.slang 里**条件指令**（#if/#ifdef/#ifndef/#elif/#else/#endif）的行数，按文件记。只准降不准升——上升的处置是把那段变成编译期泛型特化（rgl_shader_specialize），或把接口做成恒定的（恒声明 + 恒绑定），**不是**改这里的数字。下调后用 `python3 tools/check_shader_deps.py --update-slang-preproc-baseline` 重写本文件。判据、豁免理由与剩余清单 → docs/shader_style_check_plan.md。",
-  "total": 93,
+  "total": 71,
   "files": {
     "rgl/shaders/light.frag.slang": 5,
-    "rgl/shaders/rtgi_atrous.comp.slang": 7,
-    "rgl/shaders/rtgi_atrous_kernel.slang": 3,
-    "rgl/shaders/rtgi_upsample.comp.slang": 12,
     "rgl/shaders/shadow.frag.slang": 3,
     "rgl/shaders/shadow.mesh.slang": 4,
     "rgl/shaders/shadow.slang": 12,

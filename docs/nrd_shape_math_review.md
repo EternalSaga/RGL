@@ -9,7 +9,7 @@
 > 数值工装与复现命令 → `review/nrd_math/README.md`（脚本固定种子）；读数台账 → `docs/nrd_shape_plan.md`。
 >
 > 审查基线 = HEAD `87e440c8` + 工作树未提交的噪点批 / B′ 改动（`rtgi_nrd_temporal.comp.slang` 的
-> `nrdTemporalBilinear`、`rtgi_atrous_kernel.slang` 的编译期两态等）。行号以审查时的工作树为准。
+> `nrdTemporalBilinear`、`rtgi_atrous_kernel.slang` 的按臂特化等）。行号以审查时的工作树为准。
 >
 > ⚠ **2026-11-20 迁入主仓时的状态注（读本文前先看）**：主仓快照 = **`7e2fa672`**（噪点批 + B′
 > 编译期两态 + "单镜面估计器"已提交）。其中单镜面估计器让 **F6/F9 的对象不再上屏**：GI 镜面路

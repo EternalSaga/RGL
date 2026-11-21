@@ -16,16 +16,16 @@
 2. **`#if` 不是一律不合法，但它只在「接口本身随门变化」时才成立**：binding 声明 / varying
    集合 / 入口签名 / push 块大小。这四样是 Slang 的**全局声明**，定不到类型参数上（§1 事实 1）。
    这类存量按 R8/R9 棘轮管住，新增即 ERROR。
-3. **本轮落地**：108 → 93 条条件指令（11 → 9 个文件）、15 → 13 个 `-D` 变体产物；
-   交付路径**逐位不变**（跨构建 0 像素差，§2.3）。顺带删掉了最后一个 `#define` + `#include`
+3. **已落地两批**：108 → 71 条条件指令（11 → 6 个文件）、15 → 11 个 `-D` 变体产物；
+   交付臂与逐位臂**各自**跨构建 0 像素差（§2.4）。顺带删掉了最后一个 `#define` + `#include`
    的 wrapper 文件。
 4. **`if (编译期布尔)` 不是 `#if` 的替代品**：Slang 不折叠它（§1 事实 2），产物里会多一条
    恒假分支。这是本批最容易被"顺手优化"回去的坑，`tests/test_shader_variants.cppm` 钉住了。
 
 ## 1. 分界判据：什么该用泛型，什么只能留 `#if`
 
-四条实测事实（2026-11-22，本机 slangc 2026.16），全部有可复现的最小样例：判据不是偏好，
-是语言行为。
+六条实测事实（2026-11-22，本机 slangc 2026.16），全部有可复现的最小样例：判据不是偏好，
+是语言行为。前四条决定"选哪个机制"，后两条决定"判据写在哪一层"。
 
 ### 事实 1：全局声明不是泛型 ⟹ 接口随门变化 = 泛型表达不了
 
@@ -73,12 +73,30 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 ⟹ "原版逐位不变"的保证形态从「门关预处理后 token 流一字不差」换成
 「交付态特化的实现体全是恒等函数，内联后指令流相同」。pixel 面另由 §2.3 的跨构建对拍兜住。
 
+### 事实 5：未使用的全局资源会被 slang **DCE 掉**
+
+把 `g_metalrough` 改成"两臂都声明 + 都读一次"之后实测：逐位臂那份 SPV 里**连声明都没有**
+（未使用的全局资源整条被删），而反射表（`-no-codegen`，见事实 6）**恒含它**。所以"接口恒定"
+落在**反射表 / descriptor layout** 这一层，不是 SPV 字节层。两个推论：
+
+- 装配层可以无条件烘 mapping（layout 有槽）；反过来"靠 DCE 才不需要 mapping"绝不能依赖。
+- 判据不能写成"两臂 SPV 的声明集相同"（那是假命题，2026-11-22 实测红过一次），
+  只能写 `OFF ⊆ 交付`。
+
+### 事实 6：反射管线**不需要** `-specialize`
+
+`reflection_tool` 的 compute-access / compute-push 都用 `-no-codegen`：泛型入口不生成代码时
+不会触发 `E38014`，全局声明照常可见。因此反射侧一行没改就继续工作，且看到的正是两臂的并集。
+
 ### 判据表
 
 | 变体改变了什么 | 机制 | 判据 |
 |---|---|---|
 | 只有实现体（代码） | `rgl_shader_specialize` + `-specialize <类型>` | 交付态特化指令流与原版逐条相同；产物体差（`tests/test_shader_variants.cppm`） |
 | binding 声明 / varying 集合 / 入口签名 / push 块大小 | `#if` + `rgl_shader_defined`（**豁免表**） | R8 源码条数棘轮 + R9 产物棘轮 |
+
+⚠ 事实 5 让"binding 声明"这一类**有条件**变成可泛型的：只要源码恒声明、反射表恒含它、
+装配层恒烘 mapping，逐位臂的 SPV 自己会把声明 DCE 掉（`binding 14/15/16/7/4` 都属于这一类）。
 
 ## 2. 本轮已落地
 
@@ -103,25 +121,39 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 - **unlit 的早退语义没变**：`TransparentUnlit::shade` 的编译单元里光照段**不存在**
   （产物体差 483 vs 13507 words），而不是"有分支但走不到"。
 
-### 2.3 验收读数（2026-11-22，本机 AMD Radeon 8060S / RADV）
+### 2.3 `rtgi` 三件套（`RGL_NORMAL_ROUGH_OFF`，22 条 `#if` → 0）
+
+- `rtgi_atrous_kernel.slang`：`IEdgeStop` 三个实现（`EdgeStopBaseline` = 逐位档 /
+  `EdgeStopRelative` = à-trous 交付档 / `EdgeStopRoughAbsolute` = 湿面滤波与设备探针），
+  深度项与法向项各收成**一个函数**（`rtgiAbsoluteDepthWeight` / `rtgiFixedNormalWeight` /
+  `rtgiRoughNormalWeight` / `rtgiDepthWeightRel`），臂体只做委托 ⟹ 式子只有一份。
+- 入口 `main<S : IEdgeStop>` / `main<U : IUpsampleEdgeStop>`；`g_metalrough` 改成恒声明 +
+  装配层无条件烘 mapping（事实 5）。产物名沿用旧后缀，C++ 选路与 `computeShaderKey` 一字不改。
+- 逐位臂的验收：产物 **指令流与改前逐条相同**（差异只有两处 `gl_GlobalInvocationID` 的
+  load 被 CSE）、`OpFDiv` 数 3↔7 / 5↔6 与改前一致、折叠倒数常量仍在（`-199.999985` /
+  `-49.9999962`），且 `split_tail=false` 那一档实测跨构建**逐位相同**。
+
+### 2.4 验收读数（2026-11-22，本机 AMD Radeon 8060S / RADV）
 
 | 判据 | 读数 |
 |---|---|
 | `just build` | 绿（shader-dep / stride / style / doc 检查全 0 问题） |
 | `just test` | 1368 / 1368 通过（新增 2 例 = `test_shader_variants`） |
-| `just regress ab --start-frame 30` | A×B 跨构建 **逐位相同**（3+3 帧同哈希，0 像素差） |
-| SPIR-V 指令流 | 三个 meshlet 臂 + unlit 臂 = 指令多重集相同，差异只有独立 load 的先后与接口变量顺序 |
+| `just regress ab --start-frame 30` | A×B 跨构建 **逐位相同**（3+3 帧同哈希，0 像素差）——交付臂 |
+| 同上 + `--set rtgi.nrd_split_tail=false --set rtgi.denoise.wet_spec_filter=false` | 跨构建**逐位相同** —— 门关 / legacy 那一档（逐位臂） |
+| SPIR-V 指令流 | meshlet 三臂 + unlit 臂 + rtgi 两枚逐位臂 = 指令多重集相同，差异只有独立 load 的先后与接口变量顺序 |
 | 变异（unlit 目标改特化 Lit） | `test_shader_variants` 正好红 1 条（§4） |
+| 变异（OFF 臂 σ 换运行时值） | 「B′ 产物面」的除法数关系红（这是该用例主要要拦的形态） |
 
-### 2.4 条数账
+### 2.5 条数账（两批累计）
 
-| 项 | 改动前（HEAD） | 现在 |
-|---|---|---|
-| 条件指令 | 108 条 / 11 个文件 | 93 条 / 9 个文件 |
-| `-D` 变体产物 | 15 个 | 13 个 |
-| `#define` + `#include` wrapper | 1 个 | 0 个 |
+| 项 | 开工前 | 批次 1 后 | 现在（批次 2 后） |
+|---|---|---|---|
+| 条件指令 | 108 条 / 11 个文件 | 93 条 / 9 个文件 | **71 条 / 6 个文件** |
+| `-D` 变体产物 | 15 个 | 13 个 | **11 个** |
+| `#define` + `#include` wrapper | 1 个 | 0 个 | 0 个 |
 
-## 3. 剩余 `#if` 的豁免表（9 个文件 / 93 条）
+## 3. 剩余 `#if` 的豁免表（6 个文件 / 71 条）
 
 每行的「接口差」不是形容词，是它为什么进不了泛型（§1 事实 1）。**归零前提**一列 = 要消灭它
 必须先动什么；写不出前提的行 = 只能留 `#if`，或者付运行时代价（列在最后）。
@@ -137,9 +169,6 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 | `shadow_meshlet.mesh.slang`（同上） | `SHADOW_SELFCHECK` | 代码（latch-once 副本） | 可泛型化，但它嵌在 MDI 分支里 ⟹ 先解决 MDI |
 | `shadow_meshlet.task.slang`（13） | `SHADOW_SELFCHECK` | push 块 4B → 12B + `printf` 诊断 | push 恒 3 word（要连 CPU 侧 argsSize 一起改） |
 | `shadow_meshlet.task.slang`（同上） | `MDI_DIRECT` | 入口形参 `SV_DrawIndex` ↔ `SV_GroupID` | **无解**（入口签名） |
-| `rtgi_atrous_kernel.slang`（3） | `RGL_NORMAL_ROUGH_OFF` | 函数签名 4 参 ↔ 5 参（σ 常/运行时） | 可泛型化（σ 策略类型 `FixedSigma` / `RoughSigma`） |
-| `rtgi_atrous.comp.slang`（7） | 同上 | 交付态才声明 `[[vk::binding(7)]] g_metalrough` | 恒声明 + 恒映射（该附件在每一档的图里都在） |
-| `rtgi_upsample.comp.slang`（12） | 同上 | 交付态才声明 `[[vk::binding(4)]] g_metalrough` | 同上 |
 
 ### 3.1 三类"无解"如果硬要消灭，代价是什么
 
@@ -170,14 +199,11 @@ if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一�
 
 ## 5. 后续批次（按收益/风险排序，未排期）
 
-1. **批次 2：rtgi 三件套**（`rtgi_atrous_kernel` + `rtgi_atrous.comp` + `rtgi_upsample.comp`，
-   共 22 条 `#if`）。做法 = `g_metalrough` 恒声明 + 恒映射，σ 收成策略类型。验收 =
-   ① 现有「B′ 产物面」测试仍要求 OFF 臂含折叠倒数常量 `-199.999985` / `-49.9999962`；
-   ② 门关 / legacy 两枚截图锚仍逐位。**风险最高的一批**（有一整段关于浮点重排的历史），
-   建议单独一刀，先量再加。
-2. **批次 3：EVSSM + IZB 的 binding 恒声明化**（共 17 条）。fallback 资源已在，改的是
+1. **批次 3：EVSSM + IZB 的 binding 恒声明化**（共 17 条）。fallback 资源已在，改的是
    装配层"无条件烘 mapping"。验收 = 门关图逐位（这两条本来就是 IEEE 精确旁路）。
-3. **批次 4：PCSS 泛型化**（12 条里的一部分）。先做一个小实测：`import glsl` 而不用
+   ⚠ 按事实 5，逐位臂的 SPV 会把没读到的声明 DCE 掉 ⟹ 这里可以照搬 rtgi 的做法
+   （源码恒声明 + 无条件烘 mapping），而不必让两臂真去读同一批资源。
+2. **批次 4：PCSS 泛型化**（12 条里的一部分）。先做一个小实测：`import glsl` 而不用
    `gl_FragCoord` 时，产物接口是否真的零变化 —— 事实成立才排期。
 
 不排期：§3.1 那三类。它们是**接口即语义**的形态，硬改是拿带宽/机制换条数。

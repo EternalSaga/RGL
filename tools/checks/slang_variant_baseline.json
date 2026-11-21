@@ -1,14 +1,12 @@
 {
   "_comment": "R9 基线：rgl_shader_defined / rgl_shader_defined2 的**产物清单**（键 = `<主源>::<宏1[+宏2]>`，值 = 调用次数）。新增键 = ERROR——新变体请走编译期泛型特化（rgl_shader_specialize）；只有「接口随门变化、泛型表达不了」才留 -D，并在这里登记理由。键消失 = ERROR（收账：`python3 tools/check_shader_deps.py --update-slang-variant-baseline`）。豁免表的接口差逐项说明 → docs/shader_style_check_plan.md §3。",
-  "total": 13,
+  "total": 11,
   "variants": {
     "light.frag::EVSSM_SOFT": 1,
     "light.frag::IZB_CONSUME": 1,
     "light.frag::IZB_CONSUME+EVSSM_SOFT": 1,
     "light.frag::IZB_CONSUME+PCSS_SOFT": 1,
     "light.frag::PCSS_SOFT": 1,
-    "rtgi_atrous.comp::RGL_NORMAL_ROUGH_OFF": 1,
-    "rtgi_upsample.comp::RGL_NORMAL_ROUGH_OFF": 1,
     "shadow.frag::SHADOW_ALPHA_TEST": 1,
     "shadow.mesh::SHADOW_ALPHA_TEST": 1,
     "shadow_meshlet.mesh::MDI_SHADOW": 1,

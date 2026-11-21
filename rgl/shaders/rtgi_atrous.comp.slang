@@ -110,10 +110,10 @@
 //       时被 `Load` 一次；门关档那张图在图上**不存在**，节点体把本枚描述符**别名**到本轮
 //       `g_m1` 的采样槽 —— 见下面那条 🔴 的同一手法）
 //   7 = `gbuffer_metalrough`（全分辨率 RGBA8_UNORM，**只用 `.g`** = perceptual roughness；
-//       2026-11-19 噪点批）。🔴 这条声明**只在交付态编译单元里存在**（宏 `RGL_NORMAL_ROUGH_OFF`
-//       在函数签名上分叉，见 `rtgi_atrous_kernel.slang` 那段「编译期两态」）：门关 / legacy 两档
-//       选的是另一枚 SPV，里面连这条 binding 都没有 ⟹ 节点体的 mapping 也按臂分叉（基线态
-//       少映射一条 = 合法，`resolveComputeBindings` 只咬"映射了表里没有的名字"那一侧）。
+//       2026-11-19 噪点批）。🔴 **恒声明 + 恒绑定**（2026-11-22 起两臂 = 泛型特化的两个策略类型，
+//       参数面必须相同）：逐位臂的策略体不消费这个值，它的 `Load` 与这条声明会被 slang DCE
+//       掉，但反射表恒含它 ⟹ 节点体**无条件**烘 mapping（多烘一条无害；反过来靠 DCE 才不烘
+//       绝不能依赖 —— DCE 一旦不生效就是读未绑定描述符）。
 //       与 binding 6 的另一半**不同**：附件本身在每一档的图里都在（deferred G-buffer 契约表
 //       `kGBufferAttachments` 的 `[3]`），所以不需要"别名描述符"那套手法，图读边也照旧恒发。
 //
@@ -205,13 +205,12 @@ struct RtgiAtrousPush
 [[vk::binding(4, 0)]] Texture2D<float4> g_prev;
 [[vk::binding(5, 0)]] RWTexture2D<float4> g_out;
 [[vk::binding(6, 0)]] Texture2D<float4> g_len;   // `rtgi_nrd_len`（**只用 `.r`** = 本格历史帧数 A）
-#ifndef RGL_NORMAL_ROUGH_OFF
-// 中心格 perceptual roughness（`.r` = metallic，本 pass 不读）。🔴 **只在交付态编译单元里声明**
-// （2026-11-20 B′：门关 / legacy 两档吃 `rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv`，那份产物里
-// 连这条 binding 都没有 ⟹ 节点体的 mapping 也按臂分叉）。两态的分界与理由 →
-// `rtgi_atrous_kernel.slang` 那段「编译期两态」。
+// 中心格 perceptual roughness（`.g` = roughness，`.r` = metallic 本 pass 不读）。
+// 🔴 **恒声明 = 恒绑定**（2026-11-22：两臂改成泛型特化后资源接口必须相同，否则基线臂的
+//    binding 集合随臂而变，泛型表达不了）。基线臂的权重实现体忽略这个值 ⟹ 那次 `Load` 是死值，
+//    会被 DCE 掉；代价只是"两臂都烘这条 mapping"（附件在 deferred 图每一档都在，见
+//    `rtgi_atrous_kernel.slang` 文件头「两臂差什么」）。
 [[vk::binding(7, 0)]] Texture2D<float4> g_metalrough;
-#endif
 
 [[vk::push_constant]] RtgiAtrousPush push;
 
@@ -269,7 +268,10 @@ static const float kSigmaLumaEps = 0.001;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
-void main(uint3 tid : SV_DispatchThreadID)
+/// @tparam S 边缘停止臂（`EdgeStopBaseline` = 门关 / legacy 逐位档，`EdgeStopRelative` = 交付档）。
+///           构建侧由 `rgl_shader_specialize` 传 `-specialize <类型>`；两枚产物名见
+///           `rgl/frame/rtgi_realtime_denoise.cppm` 的 `atrousSpvPath`。
+void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)
 {
     // 边界：dispatch 组数按 ceil(half/8)，非整除时尾部线程越界。**必须**早退（越界写 storage
     // image 是内存破坏）。同 trace/temporal 那条。
@@ -301,17 +303,14 @@ void main(uint3 tid : SV_DispatchThreadID)
 
     // 中心帧：深度 / 法向 / 一阶矩 / 二阶矩 → 方差（逐通道，clamp 见文件头）。
     const float3 nC = octDecode(g_normal.Load(int3(gpix, 0)));
-#ifndef RGL_NORMAL_ROUGH_OFF
-    // 法向边缘停止的 σ 那一端吃**中心格粗糙度**（2026-11-19 噪点批；2026-11-20 B′ 起这段只在
-    // **交付态编译单元**里存在 —— 门关 / legacy 两档换的是另一枚 SPV，不是这个位）。
-    // 唯一决定点 = 节点体 `atrousNormalRoughAware`，自变量 = 交付分通道臂 `splitTail`；
-    // 推导 → `rtgi_atrous_kernel.slang::rtgiNormalEdgeSigma`；为什么不能用运行时门（第一版就是这么
-    // 做的，门关 38 / legacy 43 个像素各差 1 LSB，根因 = σ 从编译期常量变成运行时值，与这条边
-    // 无关）→ 同文件那段「编译期两态」。
+    // 法向边缘停止的 σ 那一端吃**中心格粗糙度**（2026-11-19 噪点批）。**两臂都读这一行**：
+    // 基线臂的策略实现体忽略它（死值 → DCE），所以"读不读"不再是编译期分叉 —— 分叉只剩
+    // "选哪枚 SPV"（唯一决定点 = 节点体 `atrousNormalRoughAware`，自变量 = 交付分通道臂
+    // `splitTail`）。为什么不能用运行时门（第一版就是这么做的，门关 38 / legacy 43 个像素
+    // 各差 1 LSB，根因 = σ 从编译期常量变成运行时值）→ `rtgi_atrous_kernel.slang` 文件头。
     // ⚠ 取**中心格** `gpix`（与 nC / dC 同一个世界点）；邻居各自的粗糙度不参与判据 —— 判据问的
     //    是"这块中心敢不敢混邻居"，与亮度项吃**中心**方差同一条口径。
     const float rC = g_metalrough.Load(int3(gpix, 0)).g;
-#endif
     const float4 m1C = g_m1.Load(int3(px, 0));
     const float4 m2C = g_m2.Load(int3(px, 0));
     const float3 varC = max(float3(0.0, 0.0, 0.0), m2C.rgb - m1C.rgb * m1C.rgb);
@@ -348,17 +347,10 @@ void main(uint3 tid : SV_DispatchThreadID)
             // 🔴 不在这里重写一遍：P4a 的湿面后置滤波 pass 用的是**同一条**判式，两份式子的差
             //   会混进"开档 vs 关档"的对撞读数里（与两路 à-trous 不许有不同的 step 同一条理由）。
             const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)));
-#ifdef RGL_NORMAL_ROUGH_OFF
-            // 🔴 这一行 = 基线原文（4 参调用）：核在 OFF 态就是 4 参签名，**OFF 态的整份文本**
-            //   与基线逐字相同，所以那枚 SPV 与基线产物逐字节相同（对账表 →
-            //   `/tmp/opencode/noisefix/bprime/README.md`）。多一个实参都不许写在这里。
-            float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);
-#else
-            // F10（2026-11-20，用户动态目检通过）：交付态深度项走 upsample 那条
-            // 世界距离相对差代理（法向 / 亮度两项一字未动）。OFF 态仍走上面那行
-            // 4 参基线调用 ⟹ 那枚产物逐字节不变（门关 / legacy 两枚逐位锚的前提）。
-            float w = rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true);
-#endif
+            // 两臂的差只在 `S` 的两个实现体里（`rtgi_atrous_kernel.slang` 的 `IEdgeStop`）：
+            // 基线臂 = 相对深度绝对差 + 拼死 σ_n；交付臂 = 世界距离相对差（F10，2026-11-20
+            // 用户动态目检通过）+ 粗糙度感知 σ。**调用点一个字都不分叉** ⟹ rC 在基线臂是死值。
+            float w = rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC);
             // 亮度 × 方差边缘停止（比较的是**上一轮输出**的亮度，round 0 = 时域均值）。
             const float4 cQ = g_prev.Load(int3(q, 0));
             const float dl = rtgiLuma(cQ.rgb) - lumaC;

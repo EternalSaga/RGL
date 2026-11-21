@@ -75,7 +75,8 @@ resolveComputeBinding(std::string_view shader, std::string_view bindingName);
  *
  * `cmake/RglSlang.cmake::rgl_shader_defined` 的产物名 = `<主源>_<DEFINE>.spv`，例如
  * `rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF.spv`（同一份 `.slang` 的第二枚编译产物，按**臂**出变体：
- * 门关 / legacy 两档吃带 `-DRGL_NORMAL_ROUGH_OFF` 的那枚，交付臂吃不带的默认枚）。
+ * 门关 / legacy 两档吃产物名带 `_RGL_NORMAL_ROUGH_OFF` 后缀的那枚（泛型特化到
+ * `EdgeStopBaseline`），交付臂吃不带的默认枚）。
  * 接口表是**按源文件**反射的（一条源文件一个表项，见 `cmake/RglReflection.cmake`），而反射那趟
  * **不带任何 `-D`** ⟹ 表项只有主源名。所以键也必须回到主源名，否则两臂共用的这张表会认不出
  * 变体（现场 = 启动即抛"shader 不在接口表里"，loud 但不该发生）。

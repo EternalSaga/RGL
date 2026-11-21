@@ -719,79 +719,6 @@ std::string nrdBilinearPath(const std::string& temporal) {
 		"NrdTemporalMixed nrdTemporalBilinear(int2 px, float3 cur, float4 m2Cur, float viewZCur,");
 }
 
-/// 按**编译期宏**把一份 shader 源文本预处理成"这一态真正进编译器的文本"（2026-11-20 B′）。
-///
-/// 只认本仓这三份文件用到的形态：整行的 `#ifdef M` / `#ifndef M` / `#else` / `#endif`
-/// （M = `RGL_NORMAL_ROUGH_OFF`），别的 `#` 行（`#line` 之类）原样留着。`#else` 之后取反面。
-/// 传进来的文本**已经过 `stripComments`**（本文件所有源树判据都吃剥注释后的文本）。
-///
-/// 🔴 存在的理由：B′ 的验收对象是"OFF 态（门关 / legacy 两枚逐位截图锚吃的那枚 SPV）的源文本
-///   与基线逐字相同"，而**原文里两份态混在一起**——不预处理就数，任何"交付态才有的符号"
-///   （`g_metalrough` / `rtgiNormalEdgeSigma`）都会在 OFF 文本里被误判成"渗进逐位档"。
-///   判点用 `slangBranch(text, false)` 与 `(text, true)` 各判一次。
-/// ⚠ 这不是完整的预处理器（不做嵌套其它宏的判断、不展开），**别拿它当编译器**：产物级的真相
-///   在 `tests/test_compute_bindings.cppm` 的 B′ 产物面用例里（扫两枚真 SPV 的声明与除法数）。
-std::string slangBranch(const std::string& text, std::string_view macro, bool defined) {
-	std::string out;
-	std::istringstream in(text);
-	std::vector<bool> keep;  // 每层：本层的文本要不要
-	for (std::string line; std::getline(in, line);) {
-		const size_t b = line.find_first_not_of(" \t\r");
-		const std::string s = b == std::string::npos ? std::string{} : line.substr(b);
-		const bool isDirective = s.rfind("#ifdef ", 0) == 0 || s.rfind("#ifndef ", 0) == 0
-			|| s.rfind("#else", 0) == 0 || s.rfind("#endif", 0) == 0;
-		if (s.rfind("#ifdef ", 0) == 0 || s.rfind("#ifndef ", 0) == 0) {
-			const bool ifndefForm = s.rfind("#ifndef ", 0) == 0;
-			// 取指令名：跳掉 `#ifdef` / `#ifndef` 本身（两者长度不同，按"第一个空格后的首个
-			// 非空白串"取，别按固定偏移 —— `#ifndef ` 是 8 个字符，按 7 切会把名字切成空串）。
-			const size_t sp = s.find_first_of(" \t");
-			std::string name = sp == std::string::npos ? std::string{} : s.substr(sp + 1);
-			const size_t end = name.find_first_of(" \t\r");
-			if (end != std::string::npos)
-				name.resize(end);
-			// 只对我们这一枚宏做取舍；别枚宏的块**整块保留**（本仓这三份文件里没有别的宏块，
-			// 真出现时也不会静默吃掉：保留 = 两条分支都留在文本里，计数判据会因此变凶而不是变软）。
-			const bool mine = (name == macro);
-			const bool cond = mine ? defined : true;
-			keep.push_back(ifndefForm ? !cond : cond);
-			continue;
-		}
-		if (s.rfind("#else", 0) == 0) {
-			if (!keep.empty())
-				keep.back() = !keep.back();
-			continue;
-		}
-		if (s.rfind("#endif", 0) == 0) {
-			if (!keep.empty())
-				keep.pop_back();
-			continue;
-		}
-		if (isDirective) {
-			out += line;
-			out.push_back('\n');
-			continue;
-		}
-		if (std::ranges::find(keep, false) == keep.end()) {
-			out += line;
-			out.push_back('\n');
-		}
-	}
-	return out;
-}
-
-/// 门关 / legacy 两枚逐位截图锚吃的那一枚产物对应的源文本态 = **宏被定义**那一态。
-/// 🔴 别在判据里直接给 `slangBranch` 传布尔：2026-11-20 两处调用点把 `defined` 写反了
-///   （`false` 当成门关态），于是「OFF 态不含粗糙度符号」判在**交付态文本**上 ⟹ 整条用例
-///   红（实测 4 例 / 35 断言）。名字自解释， polarity 只在这里出现一次。
-std::string slangGateArm(const std::string& text, std::string_view macro) {
-	return slangBranch(text, macro, true);
-}
-
-/// 交付臂（粗糙度感知 σ_eff）对应的源文本态 = **宏未定义**那一态。
-std::string slangDeliveryArm(const std::string& text, std::string_view macro) {
-	return slangBranch(text, macro, false);
-}
-
 /// 剥注释后的文本里**还有内容的行**（去空白行）；用来做"这一态的文本长什么样"的指纹。
 /// 指纹为什么够：B′ 钉的是"OFF 态的文本不许动"，而"动了"必然反映到行数 / 行内容上；
 /// 期望指纹在 2026-11-20 由当时的基线原文实测得到（口径 = `stripComments` 之后逐行去空白、
@@ -809,20 +736,6 @@ std::string nonBlankLines(const std::string& text) {
 		out += line.substr(b, e - b + 1);
 	}
 	return out;
-}
-
-/// FNV-1a 64 位（**只给测试侧做文本指纹用**，不是校验和、不上产品路径）。
-/// 为什么不直接写死整段基线文本：那等于把 shader 抄进测试文件 = 第二份真相。
-uint64_t fnv1a64(const std::string& s) {
-	// 🔴 位串 = FNV-1a 64 的官方 offset basis。2026-11-20 加这条 helper 时【少打了末尾的 7】
-	//   （写成 1469598103934665603），于是注释里「标准 FNV-1a」那句不成立。它只被下面 B′ 的三条
-	//   指纹判据消费，改正时把三条常量一起按真口径重录（重录脚本见那条用例的注释）。
-	uint64_t h = 14695981039346656037ull;
-	for (unsigned char c : s) {
-		h ^= c;
-		h *= 1099511628211ull;
-	}
-	return h;
 }
 
 /// 在文本里找**整词**（前后不是标识符字符）出现次数。
@@ -5579,45 +5492,40 @@ TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / �
 	const std::string graph = stripComments(readRepoFile("rgl/app/main_graph.cppm"));
 
 	// ① 共享核：两个消费者各调用一次；本地再写一份 exp(-(dd*dd) 的那条式子 = 红。
-	// 🔴 B′（2026-11-20）起 à-trous 这份文件**按臂分两条完整路径**（门关那条逐字 = 基线，承重
-	//   的理由与逐位读数 → `/tmp/opencode/noisefix/impl/README.md` §4.2），所以调用点在**全文**里
-	//   数到 2。真判点是「**每条臂各一次**」——不分臂直接数会被分臂本身顶成假红（2026-11-20 实测
-	//   这条就这么红的：2 != 1），比"读不出来"更糟的是它红了以后看着像"有人本地重写了一份核"。
-	const std::string atrousGate = slangGateArm(atrous, "RGL_NORMAL_ROUGH_OFF");
-	const std::string atrousDeliv = slangDeliveryArm(atrous, "RGL_NORMAL_ROUGH_OFF");
-	CHECK_MESSAGE(countAll(atrousGate, "rtgiAtrousEdgeWeight(") == 1,
-		"门关臂没调用共享边缘停止核（或调了多次）：" << countAll(atrousGate, "rtgiAtrousEdgeWeight("));
-	CHECK_MESSAGE(countAll(atrousDeliv, "rtgiAtrousEdgeWeight(") == 1,
-		"交付臂没调用共享边缘停止核（或调了多次）："
-			<< countAll(atrousDeliv, "rtgiAtrousEdgeWeight("));
+	// 🔴 2026-11-22 起两臂是**策略类型**（`IEdgeStop` 的 EdgeStopBaseline / EdgeStopRelative），
+	//   入口是一个泛型函数 ⟹ à-trous 全文只有**一处**调用点（`rtgiEdgeWeight<S>`），不再按臂切片。
+	CHECK_MESSAGE(countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)") == 1,
+		"à-trous 没调用共享边缘停止核（或调了多次）："
+			<< countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)"));
 	// P4b 起本文件**按门位分两条完整路径**（门关那条逐字 = P4a），所以共享核被调用两次：
 	// 门关的 5×5 均值 + 门开的截尾统计。⚠ 这不是"两份核"：调的是同一个函数，式子只有一处定义；
 	// 真正不许发生的是本地重写 exp（下面那条判据）。**分路径本身**由下面 ②d 那组判据承重。
 	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(") == 2,
 		"湿面后置滤波调用共享边缘停止核不是两次（门关均值 + 门开截尾）："
 			<< countAll(wet, "rtgiAtrousEdgeWeight("));
-	// 同上一条的理由：B′ 之后这条式子在**两枚产物**里各有一份定义（门关那枚必须逐字 = 基线，
-	// 交付那枚带粗糙度形参），所以"恰一处"只能在**单臂内**判。真正不许发生的是"同一臂里两份"
-	// 或"某臂没有"——按臂数已经把这两种都盖住。
-	CHECK_MESSAGE(countAll(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight(") == 1,
-		"门关臂的共享核定义不是恰一处："
-			<< countAll(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight("));
-	// F10（2026-11-20）起交付臂有**两个重载**：5 参（绝对深度）与 6 参（`relDepth=true` =
-	// 世界距离相对差）。门关臂仍只有 4 参那一份；"同一臂里两份同签名定义"由下一条钉。
-	CHECK_MESSAGE(countAll(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight(") == 2,
-		"交付臂的共享核定义不是恰两处（5 参 + 6 参）："
-			<< countAll(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF"), "float rtgiAtrousEdgeWeight("));
-	CHECK_MESSAGE(slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF").find("float rtgiDepthWeightRel(")
-			!= std::string::npos,
-		"交付臂缺世界距离相对差的深度项 rtgiDepthWeightRel");
-	CHECK_MESSAGE(slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF").find("rtgiDepthWeightRel(")
-			== std::string::npos,
-		"门关臂不该出现 rtgiDepthWeightRel（OFF 产物必须与基线逐字节同）");
-	CHECK_MESSAGE(atrousDeliv.find("rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)")
-			!= std::string::npos,
-		"交付臂没走 6 参相对深度重载（或字面 true 被改成了运行时值）");
-	CHECK_MESSAGE(atrousGate.find("rtgiDepthWeightRel(") == std::string::npos,
-		"门关臂不该出现 rtgiDepthWeightRel（OFF 产物必须与基线逐字节同）");
+	// 2026-11-22 起核里只有**一个**权重函数（泛型）+ 一个便捷重载（交付语义，供湿面滤波与设备
+	// 探针）。"同一臂里两份定义"这类失效换成"某个式子被抄了第二份"——由下面的逐式计数钉。
+	CHECK_MESSAGE(countAll(kernel, "float rtgiEdgeWeight<") == 1,
+		"共享核的泛型权重定义不是恰一处：" << countAll(kernel, "float rtgiEdgeWeight<"));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiAtrousEdgeWeight(") == 1,
+		"交付语义的便捷重载不是恰一处（它只该有一条委托给 EdgeStopRoughAbsolute 的定义）："
+			<< countAll(kernel, "float rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiDepthWeightRel(") == 1,
+		"世界距离相对差的深度项定义不是恰一处：" << countAll(kernel, "float rtgiDepthWeightRel("));
+	// 基线臂（逐位档）与相对深度项**必须隔开**：基线臂的体里一次都不许出现它。
+	const std::string kBaseArm = functionBody(kernel, "struct EdgeStopBaseline : IEdgeStop");
+	REQUIRE_MESSAGE(!kBaseArm.empty(), "切不到 EdgeStopBaseline 的实现体（下面三条会在空串上恒真）");
+	CHECK_MESSAGE(kBaseArm.find("rtgiDepthWeightRel(") == std::string::npos,
+		"基线臂里出现了 rtgiDepthWeightRel（逐位档换了深度口径 = 门关 / legacy 锚当场红）");
+	CHECK_MESSAGE(kBaseArm.find("rtgiRoughNormalWeight(") == std::string::npos,
+		"基线臂里出现了粗糙度感知的法向项（逐位档换了核）");
+	// 反向半边：交付臂必须真的吃到那两条（少了 = 这一臂白做）。
+	const std::string kRelArm = functionBody(kernel, "struct EdgeStopRelative : IEdgeStop");
+	REQUIRE_MESSAGE(!kRelArm.empty(), "切不到 EdgeStopRelative 的实现体");
+	CHECK_MESSAGE(countAll(kRelArm, "rtgiDepthWeightRel(") == 1,
+		"交付臂的深度项不是世界距离相对差：" << countAll(kRelArm, "rtgiDepthWeightRel("));
+	CHECK_MESSAGE(countAll(kRelArm, "rtgiRoughNormalWeight(") == 1,
+		"交付臂的法向项不是粗糙度感知那一条：" << countAll(kRelArm, "rtgiRoughNormalWeight("));
 	CHECK_MESSAGE(atrous.find("exp(-(dd * dd)") == std::string::npos,
 		"à-trous 本地又写了一份深度项 exp（共享核被绕开 = 两条链的边缘停止各信各的）");
 	CHECK_MESSAGE(wet.find("exp(-(dd * dd)") == std::string::npos,
@@ -5986,7 +5894,8 @@ TEST_CASE("nrd 自研尾递归历史源树契约：颜色历史 = à-trous 第 0
 		"常数 1.0 的写回回来了 = 颜色历史的 `.a` 又变成常数（每帧判死历史，且没有任何断言会响）");
 
 	// ── ③ 天空/无效格仍写全零（`.a = 0` = 下一帧 `prevZ > 0` 自动拒掉那格，与既有历史同口径）──
-	const std::string atrousMain = functionBody(atrous, "void main(uint3 tid : SV_DispatchThreadID)");
+	const std::string atrousMain
+		= functionBody(atrous, "void main<S : IEdgeStop>(uint3 tid : SV_DispatchThreadID)");
 	REQUIRE_MESSAGE(!atrousMain.empty(), "切不到 rtgi_atrous.comp.slang 的 main 体");
 	CHECK_MESSAGE(atrousMain.find("g_out[tid.xy] = float4(0.0, 0.0, 0.0, 0.0);")
 		!= std::string::npos,
@@ -6436,13 +6345,13 @@ TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 
 	}
 }
 
-// ── 2026-11-20 B′：粗糙度感知法向门 = **按臂出编译期变体**（同一份 .slang 两枚 SPV）────────────
+// ── 2026-11-22 B′（泛型特化版）：两臂各住一个实现体 / 逐位臂不含粗糙度这一侧任何符号 ──────────
 //
 // ## 为什么这条与上一条分开
 //
-// 上一条钉的是"这件事接得对不对"（σ_eff 的式子、三处调用、取格与折减）；本条钉的是
+// 上一条钉的是"这件事接得对不对"（σ_eff 的式子、调用形状、取格与折减）；本条钉的是
 // **"逐位那一档到底吃了哪份编译单元"**——那是上一条的判据结构上看不见的东西：运行时门
-// （push 位）与编译期变体在"门关臂不读粗糙度"这件事上**读起来一模一样**，而产物不同。
+// （push 位）与编译期特化在"门关臂不读粗糙度"这件事上**读起来一模一样**，而产物不同。
 //
 // ## 现场（写在这里，别让后来者再跑一遍实验）
 //
@@ -6450,22 +6359,22 @@ TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 
 // （sRGB 字节域最大通道差 1 LSB，同一构建连跑逐位稳定）。逐枚 SPV 替换把泄漏面收到
 // "à-trous + upsample 两处"，单变量实验再钉死根因 = **σ 从编译期常量变成运行时值**
 // （`/(2σ²)` 从乘折叠倒数变真除法）。全文 → `/tmp/opencode/noisefix/impl/README.md` §4.2。
-// 解法 = `cmake/RglSlang.cmake::rgl_shader_defined` 的先例（`light.frag` 的 IZB_CONSUME /
-// `meshlet.mesh` 的 MESHLET_DEBUG_OFFSET：运行时 flag 挡不住 slang 的浮点重排）。
+// 2026-11-20 用 `#ifdef RGL_NORMAL_ROUGH_OFF` 做了两态；2026-11-22 换成泛型特化
+// （`rgl_shader_specialize` + `-specialize <策略类型>`，产物名沿用旧后缀）。
 // **分叉的轴是臂，不是路**：同臂内 diffuse / spec 两路仍共用同一枚 SPV（P2a 没翻）。
 //
 // ## 🔴 变异红线声明（哪个变异让我红）
 //
-//   OFF 态文本被动过一个字符              → ① 的指纹红（重录前必须复核逐位锚）
-//   OFF 态混进粗糙度符号 / σ_eff          → ①②③ 一起红（这一档就是逐位锚，符号在场 = 换核）
-//   两支的深度项写得不同                  → ④ 红（两档换了两种核，截图上只是边缘软硬不同）
-//   选路写死交付态那枚 SPV（M5′ / M6′）   → ⑤ 的"OFF 名恰两处 / 判据由决定点驱动"红 + 两枚逐位
-//                                          截图锚红（实测：门关与 legacy 都跑成交付面）
-//   交付态 mapping 漏烘 metalrough        → ⑤ 的 push_back 处数红；运行时 = VVL 报声明未映射
-//   CMake 少登记一枚变体                  → ⑥ 红（比"门关档启动读不到 SPV"早一步）
-//   OFF 态里那条宏块被加到第三处          → ⑥ 的块数红（多一块 = 多一处两态会漂的地方）
-TEST_CASE("2026-11-20 B′ 编译期变体源树契约：OFF 态 == 基线原文 / 逐位档不含粗糙度这一侧任何符号 / 选路每 pass 一处") {
-	const std::string_view macro = "RGL_NORMAL_ROUGH_OFF";
+//   基线臂的实现体被动过一个字符              → ① 的常量式计数红 / `test_compute_bindings` 产物指纹红
+//   基线臂混进粗糙度符号 / σ_eff              → ② 红（这一档就是逐位锚，符号在场 = 换核）
+//   两支的深度项写得不同                      → ③ 红（两档换了两种核，截图上只是边缘软硬不同）
+//   把某臂改回 `if (编译期布尔)`              → ② 的"体里不许有 if"红（Slang 不折叠它，产物多分支）
+//   选路写死交付态那枚 SPV（M5′ / M6′）      → ⑤ 的"OFF 名恰两处 / 判据由决定点驱动"红 + 两枚逐位
+//                                              截图锚红（实测：门关与 legacy 都跑成交付面）
+//   metalrough 的 mapping 又改回按臂烘        → ⑤ 的 `if (roughAware)` 计数红（两臂接口相同）
+//   CMake 少登记一枚特化                      → ⑥ 红（比"门关档启动读不到 SPV"早一步）
+//   有人把宏分叉加回 shader                    → ④ 红（三份 shader 里 `RGL_NORMAL_ROUGH_OFF` 必须 0 次）
+TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现体 / 逐位臂不含粗糙度符号 / 选路每 pass 一处") {
 	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string up = stripComments(readShader("rtgi_upsample.comp.slang"));
@@ -6478,114 +6387,94 @@ TEST_CASE("2026-11-20 B′ 编译期变体源树契约：OFF 态 == 基线原文
 		 {"CMakeLists", cmakeReg}})
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 
-	// 🔴 命名口径：`*Off` = 门关 / legacy 那枚产物（宏**被定义**），`*On` = 交付臂（宏**未定义**）。
-	//   这两个切片先前反了一档（见 `slangGateArm` 的注释），下面的仪器自证就是为它加的。
-	const std::string kOff = slangGateArm(kernel, macro);
-	const std::string kOn = slangDeliveryArm(kernel, macro);
-	const std::string aOff = slangGateArm(atrous, macro);
-	const std::string aOn = slangDeliveryArm(atrous, macro);
-	const std::string uOff = slangGateArm(up, macro);
-	const std::string uOn = slangDeliveryArm(up, macro);
-	// 仪器自证（阳性锚点）：极性再被写反，这里当场红 —— 不用等下面三十条判据一起红。
-	CHECK_MESSAGE(countAll(kOff, "2.0 * kSigmaNormal * kSigmaNormal") == 1,
-		"切片极性反了：被当作门关态的那份文本里没有基线常量式（它其实是交付态）");
-	CHECK_MESSAGE(countAll(kOn, "2.0 * kSigmaNormal * kSigmaNormal") == 0,
-		"切片极性反了：被当作交付态的那份文本里有基线常量式（它其实是门关态）");
-	for (const auto& [name, s, on] : {std::tuple<std::string_view, const std::string&, const std::string&>
-		{"kernel", kOff, kOn}, {"atrous", aOff, aOn}, {"upsample", uOff, uOn}}) {
-		CHECK_MESSAGE(!s.empty(), "预处理切片 " << name << " 的 OFF 态空了（仪器坏了）");
-		CHECK_MESSAGE(!on.empty(), "预处理切片 " << name << " 的 ON 态空了（仪器坏了）");
-		// 仪器自证：OFF 切片确实**少**了内容（两态被当成一态 = 下面所有判据同时失去意义）
-		CHECK_MESSAGE(s.size() < on.size(), "OFF 切片不比 ON 短：" << name
-			<< "（宏块没被切掉 ⟹ slangBranch 坏了，后面的"
-			"『OFF 不含新符号』会在含新符号的文本上红，而不是假绿——仍要修）");
-	}
-
-	// ── ① 门关臂文本 = 基线原文（HEAD 那代）的指纹 ──
-	// 口径 = `stripComments` → `slangGateArm`（宏定义态）→ `nonBlankLines` → `fnv1a64`。
-	// 这三个数 2026-11-20 在本 worktree 实测；**同一个脚本还独立证了前提本身**：这三段文本与
-	// `git show HEAD:` 的同口径输出【逐行零差】（脚本 + 读数 = 本批工作目录
-	// `/tmp/opencode/noisefix/impl/p0/verify_gate_arm.{py,log}`；它要跑 git，所以进不了测试）。
-	// 每枚指纹旁再钉一个行数（31 / 77 / 78）：漂了以后先看行数就知道是「少了一行」还是「改了字」。
-	// 产物侧的对账另有其处：两枚 `_RGL_NORMAL_ROUGH_OFF.spv` 与基线包那两枚【逐字节相同】，
-	// 见 `tests/test_compute_bindings.cppm` 的「B′ 产物面」。
-	// 🔴 要换这三个常量：先证明新文本仍与基线同代，再复核两枚逐位截图锚。只把常量改掉
-	//   = 把 B′ 的全部前提删掉（逐位锚此时多半已经红了，别顺手改这里）。
-	CHECK_MESSAGE(std::ranges::count(nonBlankLines(kOff), '|') == 30,
-		"门关臂的核不是 31 行（指纹的行数旁证）：" << (std::ranges::count(nonBlankLines(kOff), '|') + 1));
-	CHECK_MESSAGE(fnv1a64(nonBlankLines(kOff)) == 0x116ac3d06d897fb0ull,
-		"核的门关臂文本指纹漂了：实际 0x" << std::hex << fnv1a64(nonBlankLines(kOff)) << std::dec);
-	CHECK_MESSAGE(std::ranges::count(nonBlankLines(aOff), '|') == 76,
-		"门关臂的 à-trous 不是 77 行：" << (std::ranges::count(nonBlankLines(aOff), '|') + 1));
-	CHECK_MESSAGE(fnv1a64(nonBlankLines(aOff)) == 0x8eb8c769335d3c57ull,
-		"à-trous 的门关臂文本指纹漂了：实际 0x" << std::hex << fnv1a64(nonBlankLines(aOff)) << std::dec);
-	CHECK_MESSAGE(std::ranges::count(nonBlankLines(uOff), '|') == 77,
-		"门关臂的 upsample 不是 78 行：" << (std::ranges::count(nonBlankLines(uOff), '|') + 1));
-	CHECK_MESSAGE(fnv1a64(nonBlankLines(uOff)) == 0xf4231539ae2e4936ull,
-		"上采样的门关臂文本指纹漂了：实际 0x" << std::hex << fnv1a64(nonBlankLines(uOff)) << std::dec);
-	// 🔴 一条一判：doctest 对 `a && b` 形态直接静态断言"Expression Too Complex"（本仓已撞过）。
-	CHECK_MESSAGE(nonBlankLines(kOff).size() < nonBlankLines(kOn).size(),
-		"核的两态行数一样（OFF 没比 ON 少 ⟹ 分叉没生效）");
-	CHECK_MESSAGE(nonBlankLines(aOff).size() < nonBlankLines(aOn).size(),
-		"à-trous 的两态行数一样（同上）");
-
-	// ── ② OFF 态不含粗糙度这一侧的**任何**符号（逐位档 = 基线编译单元）──
-	for (std::string_view banned : {"g_metalrough", "rtgiNormalEdgeSigma", "roughness", "rC",
-		 "sigmaNormal", "normalRoughAware", "kSigmaNormalUpsample"}) {
-		for (const auto& [name, off] : {std::pair<std::string_view, const std::string&>
-			{"kernel", kOff}, {"atrous", aOff}, {"upsample", uOff}})
-			CHECK_MESSAGE(countToken(off, banned) == 0,
-				"门关臂（" << name << "）里出现了整词 " << banned
-				<< "：门关 / legacy 两枚逐位截图锚的前提没了（先例读数 38 / 43 个 1-LSB 像素）");
-	}
-	// 反向半边：交付臂【必须】有各自该有那些（少了 = 这一臂白做，画质判据那半没接上）。
-	// 🔴 2026-11-20 实测这条原先写错：它要求 à-trous 的交付臂含 `rtgiNormalEdgeSigma`，而 σ_eff
-	//   那条式子按分工【只住核层】（`rtgi_atrous_kernel.slang`），à-trous 只调 5 参共享核、
-	//   自己不算 σ ⟹ 判据对着一个不该在那儿出现的符号红。现按「每个文件该有什么」逐枚钉：
-	CHECK_MESSAGE(countToken(aOn, "g_metalrough") >= 2,
-		"à-trous 的交付臂没有『声明 + 取数』两处 g_metalrough（只有注释提它 = 没接上）："
-			<< countToken(aOn, "g_metalrough"));
-	CHECK_MESSAGE(countToken(aOn, "rtgiNormalEdgeSigma") == 0,
-		"à-trous 的交付臂自己算起 σ_eff 来了（σ_eff 的式子只准住核层，两处各写 = 两份判式）");
-	CHECK_MESSAGE(countToken(uOn, "g_metalrough") >= 2,
-		"upsample 的交付臂没有『声明 + 取数』两处 g_metalrough：" << countToken(uOn, "g_metalrough"));
-	CHECK_MESSAGE(countToken(uOn, "rtgiNormalEdgeSigma") >= 1,
-		"upsample 的交付臂没吃核层那个 σ_eff 函数");
-	CHECK_MESSAGE(countToken(kOn, "rtgiNormalEdgeSigma") >= 1,
-		"核的交付臂里 σ_eff 函数没了（= 换回写死 σ_n 的老式，本批修的下溢源回来）");
-	CHECK_MESSAGE(countToken(kOn, "roughness") >= 1, "核的交付臂没有粗糙度形参");
-
-	// ── ③ 法向项在两态里各自该是什么 ──
-	CHECK_MESSAGE(countAll(kOff, "2.0 * kSigmaNormal * kSigmaNormal") == 1,
-		"OFF 态的核不再是基线那条常量式：" << countAll(kOff, "2.0 * kSigmaNormal * kSigmaNormal")
+	// ── ① 两臂各住一个实现体，基线臂的体 = 基线两条常量式（各恰一处）──
+	const std::string kBase = functionBody(kernel, "struct EdgeStopBaseline : IEdgeStop");
+	const std::string kRel = functionBody(kernel, "struct EdgeStopRelative : IEdgeStop");
+	const std::string kAbs = functionBody(kernel, "struct EdgeStopRoughAbsolute : IEdgeStop");
+	const std::string uBase = functionBody(up, "struct UpsampleBaseline : IUpsampleEdgeStop");
+	const std::string uRough = functionBody(up, "struct UpsampleRoughAware : IUpsampleEdgeStop");
+	REQUIRE_MESSAGE(!kBase.empty(), "切不到 EdgeStopBaseline 的实现体（仪器坏了）");
+	REQUIRE_MESSAGE(!kRel.empty(), "切不到 EdgeStopRelative 的实现体（仪器坏了）");
+	REQUIRE_MESSAGE(!kAbs.empty(), "切不到 EdgeStopRoughAbsolute 的实现体（仪器坏了）");
+	REQUIRE_MESSAGE(!uBase.empty(), "切不到 UpsampleBaseline 的实现体（仪器坏了）");
+	REQUIRE_MESSAGE(!uRough.empty(), "切不到 UpsampleRoughAware 的实现体（仪器坏了）");
+	// 🔴 基线臂的式子住在两个**单源函数**里（`rtgiFixedNormalWeight` / `rtgiAbsoluteDepthWeight`），
+	//   臂体只做委托 ⟹ 判据要落在函数体上，落在臂体上会读不到（2026-11-22 实测就是这么红的）。
+	const std::string kFixedFn
+		= functionBody(kernel, "float rtgiFixedNormalWeight(float nd, float roughness)");
+	const std::string kAbsFn
+		= functionBody(kernel, "float rtgiAbsoluteDepthWeight(float depthC, float depthQ)");
+	REQUIRE_MESSAGE(!kFixedFn.empty(), "切不到 rtgiFixedNormalWeight 的函数体（仪器坏了）");
+	REQUIRE_MESSAGE(!kAbsFn.empty(), "切不到 rtgiAbsoluteDepthWeight 的函数体（仪器坏了）");
+	CHECK_MESSAGE(countAll(kFixedFn, "2.0 * kSigmaNormal * kSigmaNormal") == 1,
+		"基线法向项不再是基线那条常量式："
+		<< countAll(kFixedFn, "2.0 * kSigmaNormal * kSigmaNormal")
 		<< " 处（须 1；0 = 逐位档被换核，93be0118 / 7dc038e7 当场红）");
-	CHECK_MESSAGE(countAll(uOff, "2.0 * kSigmaNormal * kSigmaNormal") == 1,
-		"OFF 态的 upsample 不再是基线那条常量式："
-		<< countAll(uOff, "2.0 * kSigmaNormal * kSigmaNormal") << " 处（须 1；本 pass 是 legacy 那枚锚的"
-		"唯一泄漏源，换核它当场红）");
-	CHECK_MESSAGE(countAll(kOn, "2.0 * kSigmaNormal * kSigmaNormal") == 0,
-		"交付态的核里还有写死 σ_n 的那一行（= σ_eff 没被消费）");
-	CHECK_MESSAGE(countAll(uOn, "2.0 * sigmaNormal * sigmaNormal") == 1,
-		"交付态的 upsample 不再吃运行时 σ_eff：" << countAll(uOn, "2.0 * sigmaNormal * sigmaNormal"));
-	CHECK_MESSAGE(countAll(aOff, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ);") == 1,
-		"OFF 态的调用行不是基线那行 4 参写法（分叉做在签名上 ⟹ 这一行必须回到 4 参）");
-	CHECK_MESSAGE(countAll(aOn, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true);") == 1,
-		"交付态的调用行不是 6 参相对深度重载（或字面 true 被改成了运行时值）");
-	CHECK_MESSAGE(countAll(aOff, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC);") == 0,
-		"OFF 态还在把粗糙度喂进核（那一档的产物就该没有这条边）");
+	CHECK_MESSAGE(countAll(kAbsFn, "2.0 * kSigmaDepth * kSigmaDepth") == 1,
+		"基线深度项不再是基线那条常量式："
+		<< countAll(kAbsFn, "2.0 * kSigmaDepth * kSigmaDepth"));
+	// 单源：那两个函数各只有一个调用者侧（基线臂），多一处调用 = 有人把式子又抄了一份。
+	CHECK_MESSAGE(countAll(kernel, "rtgiFixedNormalWeight(") == 2,
+		"rtgiFixedNormalWeight 的引用不是「定义 + 基线臂各一」：" << countAll(kernel, "rtgiFixedNormalWeight("));
+	CHECK_MESSAGE(countAll(uBase, "2.0 * kSigmaNormalUpsample * kSigmaNormalUpsample") == 1,
+		"上采样的基线臂不再是基线那条常量式："
+		<< countAll(uBase, "2.0 * kSigmaNormalUpsample * kSigmaNormalUpsample")
+		<< " 处（本 pass 是 legacy 那枚锚的唯一泄漏源，换核它当场红）");
 
-	// ── ④ 两支只在法向那一端分叉：深度项两态逐字同 ──
-	CHECK_MESSAGE(lineWithToken(kOff, "exp(-(dd * dd)")
-		== lineWithToken(kOn, "exp(-(dd * dd)"),
-		"两支的深度边缘停止行不同：`" << lineWithToken(kOff, "exp(-(dd * dd)") << "` vs `"
-		<< lineWithToken(kOn, "exp(-(dd * dd)") << "`（改 σ_d 必须同时改两支，只改一支 = 两档换两种核）");
-	// 湿面后置滤波 pass **不**在宏覆盖内（它只在交付臂存在，没有档要逐位保护）。
-	CHECK_MESSAGE(countAll(wet, std::string{macro}) == 0,
-		"湿面 pass 被卷进这族分叉了（它没有逐位档要保护）：" << countAll(wet, std::string{macro}));
-	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)") == 2,
-		"湿面两条路径不再走交付态那个 5 参核（共享判式分叉 = 开/关档对撞里掺核之差）");
+	// ── ② 逐位臂里**不含**粗糙度这一侧的任何符号；也不许用 `if (编译期布尔)` 表达变体 ──
+	for (const auto& [name, body] : {std::pair<std::string_view, const std::string&>{"EdgeStopBaseline", kBase},
+		 {"UpsampleBaseline", uBase}}) {
+		for (std::string_view banned : {"g_metalrough", "rtgiNormalEdgeSigma", "rtgiDepthWeightRel",
+			 "rtgiRoughNormalWeight", "r2 * r2"})
+			CHECK_MESSAGE(countAll(body, std::string{banned}) == 0,
+				"逐位臂（" << name << "）的体里出现了 " << banned
+				<< "：门关 / legacy 两枚逐位截图锚的前提没了（先例读数 38 / 43 个 1-LSB 像素）");
+		// Slang 不折叠 `if (编译期布尔)`（2026-11-22 实测）⟹ 体里出现 if 就等于把变体写成运行时分支。
+		CHECK_MESSAGE(countAll(body, "if (") == 0,
+			"逐位臂（" << name << "）的体里出现了 `if (`：变体必须靠特化折叠，"
+			"`if (编译期布尔)` 不会被 Slang 折掉（照样发 OpBranchConditional）");
+	}
+	// 反向半边：交付臂必须真的吃到那两条。
+	CHECK_MESSAGE(countAll(kRel, "rtgiDepthWeightRel(") == 1,
+		"交付臂的深度项不是世界距离相对差：" << countAll(kRel, "rtgiDepthWeightRel("));
+	CHECK_MESSAGE(countAll(kRel, "rtgiRoughNormalWeight(") == 1,
+		"交付臂的法向项不是粗糙度感知那一条：" << countAll(kRel, "rtgiRoughNormalWeight("));
+	CHECK_MESSAGE(countAll(uRough, "rtgiNormalEdgeSigma") == 1,
+		"上采样的交付臂没吃核层那个 σ_eff 函数：" << countAll(uRough, "rtgiNormalEdgeSigma"));
 
-	// ── ⑤ 选路：每 pass 恰一处，自变量只有 splitTail ──
+	// ── ③ 三条式子各只有一处定义（单源）──
+	CHECK_MESSAGE(countAll(kernel, "float rtgiEdgeWeight<") == 1,
+		"泛型权重定义不是恰一处：" << countAll(kernel, "float rtgiEdgeWeight<"));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiAtrousEdgeWeight(") == 1,
+		"交付语义便捷重载不是恰一处：" << countAll(kernel, "float rtgiAtrousEdgeWeight("));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiAbsoluteDepthWeight(") == 1,
+		"绝对差深度项定义不是恰一处：" << countAll(kernel, "float rtgiAbsoluteDepthWeight("));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiFixedNormalWeight(") == 1,
+		"拼死 σ_n 的法向项定义不是恰一处：" << countAll(kernel, "float rtgiFixedNormalWeight("));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiDepthWeightRel(") == 1,
+		"相对差深度项定义不是恰一处：" << countAll(kernel, "float rtgiDepthWeightRel("));
+
+	// ── ④ 三份 shader 里**没有预处理分叉**（变体 = 类型）；入口是泛型的 ──
+	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"kernel", kernel},
+		 {"atrous", atrous}, {"upsample", up}})
+		CHECK_MESSAGE(countAll(text, "RGL_NORMAL_ROUGH_OFF") == 0,
+			"shader " << name << " 里又出现了宏名 `RGL_NORMAL_ROUGH_OFF`（变体该是策略类型）："
+			<< countAll(text, "RGL_NORMAL_ROUGH_OFF"));
+	CHECK_MESSAGE(countAll(atrous, "void main<S : IEdgeStop>(") == 1,
+		"à-trous 的入口不是泛型特化形（`main<S : IEdgeStop>`）："
+		<< countAll(atrous, "void main<S : IEdgeStop>("));
+	CHECK_MESSAGE(countAll(up, "void main<U : IUpsampleEdgeStop>(") == 1,
+		"上采样的入口不是泛型特化形（`main<U : IUpsampleEdgeStop>`）："
+		<< countAll(up, "void main<U : IUpsampleEdgeStop>("));
+	// 调用点不分叉（分叉只在"选哪枚 SPV"）。
+	CHECK_MESSAGE(countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)") == 1,
+		"à-trous 的调用行不是「泛型 + 中心格粗糙度」那一行："
+		<< countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)"));
+	CHECK_MESSAGE(countAll(up, "stop.normalWeight(nd, rC)") == 1,
+		"上采样的法向项调用行不是「策略 + 中心格粗糙度」那一行："
+		<< countAll(up, "stop.normalWeight(nd, rC)"));
+
+	// ── ⑤ 选路：每 pass 恰一处；mapping **无条件**烘（两臂接口相同）──
 	for (const char* fn : {"atrousNormalRoughAware", "upsampleNormalRoughAware"})
 		CHECK_MESSAGE(countAll(dn, std::string("constexpr bool ") + fn + "(bool splitTailArm)") == 1,
 			"决定点的定义不是恰一处：" << fn);
@@ -6604,8 +6493,10 @@ TEST_CASE("2026-11-20 B′ 编译期变体源树契约：OFF 态 == 基线原文
 		"OFF 态 SPV 文件名在节点体里不是恰两处（à-trous + upsample 各一处）。少一处 = 那一臂写死了"
 		"交付态那枚（M5′/M6′）：门关与 legacy 两枚逐位锚当场红（实测：两档都跑成交付面）");
 	CHECK_MESSAGE(countAll(dn, "bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});") == 2,
-		"按臂烘 metalrough mapping 的写点不是两处：" << countAll(dn,
+		"metalrough mapping 的写点不是两处：" << countAll(dn,
 			"bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});"));
+	CHECK_MESSAGE(countAll(dn, "if (roughAware)") == 0,
+		"节点体又按臂烘 metalrough 了（两臂的 binding 面相同，按臂烘 = 少烘一条 = VVL 声明未绑定）");
 	// push 位这一族**整条不许存在**（B′ 的撤位要求；留着 = 有人以为位还能当门用）。
 	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"atrous", atrous},
 		 {"upsample", up}, {"denoise", dn}})
@@ -6613,30 +6504,22 @@ TEST_CASE("2026-11-20 B′ 编译期变体源树契约：OFF 态 == 基线原文
 			"消费者 " << name << " 里还留着 normalRoughAware（2026-11-20 B′ 已撤那枚 push 位）："
 			<< countAll(text, "normalRoughAware"));
 
-	// ── ⑥ 两枚变体都在登记处（与产物面用例成对：这边钉登记，那边钉文件）──
-	for (const char* stem : {"rtgi_atrous", "rtgi_upsample"}) {
-		const std::string line = lineWithToken(cmakeReg, std::string("rgl_shader_defined(") + stem + ".comp ");
-		REQUIRE_MESSAGE(!line.empty(),
-			"rgl/CMakeLists.txt 里没有 rgl_shader_defined(" << stem << ".comp … 这一行");
-		CHECK_MESSAGE(line.find("RGL_NORMAL_ROUGH_OFF") != std::string::npos,
-			stem << " 的变体宏名与 shader 里的分叉宏不同名（两枚产物就会是同一份）：" << line);
+	// ── ⑥ 两枚特化都在登记处（与产物面用例成对：这边钉登记，那边钉文件）──
+	for (const char* stem : {"rtgi_atrous.comp", "rtgi_upsample.comp"}) {
+		const std::string prefix = std::string("rgl_shader_specialize(") + stem;
+		CHECK_MESSAGE(countAll(cmakeReg, prefix) == 2,
+			stem << " 的特化登记不是恰两处（交付臂 + 逐位臂）：" << countAll(cmakeReg, prefix));
+		const std::string offLine
+			= lineWithToken(cmakeReg, prefix + " ");
+		REQUIRE_MESSAGE(!offLine.empty(), "rgl/CMakeLists.txt 里没有 " << prefix << " 这一行");
+		CHECK_MESSAGE(cmakeReg.find(std::string(stem) + "_RGL_NORMAL_ROUGH_OFF ") != std::string::npos,
+			stem << " 的逐位臂产物名不再沿用旧后缀（C++ 侧的 atrousSpvPath / upsampleSpvPath 与"
+				" computeShaderKey 的切后缀规则都按那个名字）：" << offLine);
 	}
-	CHECK_MESSAGE(countAll(kernel, "#ifdef RGL_NORMAL_ROUGH_OFF") == 1,
-		"核的分叉块（ifdef 形）不是 1 处：" << countAll(kernel, "#ifdef RGL_NORMAL_ROUGH_OFF"));
-	CHECK_MESSAGE(countAll(kernel, "#ifndef RGL_NORMAL_ROUGH_OFF") == 0,
-		"核不该有 ifndef 形的块（它只需要一份 OFF 支）："
-		<< countAll(kernel, "#ifndef RGL_NORMAL_ROUGH_OFF"));
-	CHECK_MESSAGE(countAll(atrous, "#ifndef RGL_NORMAL_ROUGH_OFF") == 2,
-		"à-trous 的交付态专属块（binding 声明 / 取数行）不是 2 处："
-		<< countAll(atrous, "#ifndef RGL_NORMAL_ROUGH_OFF"));
-	CHECK_MESSAGE(countAll(atrous, "#ifdef RGL_NORMAL_ROUGH_OFF") == 1,
-		"à-trous 的 OFF 支块（调用行）不是 1 处：" << countAll(atrous, "#ifdef RGL_NORMAL_ROUGH_OFF"));
-	CHECK_MESSAGE(countAll(up, "#ifndef RGL_NORMAL_ROUGH_OFF") == 3,
-		"upsample 的交付态专属块（import / binding / 取数）不是 3 处："
-		<< countAll(up, "#ifndef RGL_NORMAL_ROUGH_OFF"));
-	CHECK_MESSAGE(countAll(up, "#ifdef RGL_NORMAL_ROUGH_OFF") == 2,
-		"upsample 的 OFF 支块（常数名 / 使用行）不是 2 处："
-		<< countAll(up, "#ifdef RGL_NORMAL_ROUGH_OFF"));
+	for (const char* stem : {"rtgi_atrous.comp ", "rtgi_upsample.comp "})
+		CHECK_MESSAGE(countAll(cmakeReg, std::string("rgl_shader_defined(") + stem) == 0,
+			"CMake 里又出现了 `-D` 形式的逐位臂登记："
+			<< countAll(cmakeReg, std::string("rgl_shader_defined(") + stem));
 }
 
 // ── 2026-11-19 噪点批（时域 + 空间）的源树契约 ─────────────────────────────────────────────
@@ -6704,8 +6587,13 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	// 🔴 这一组全部在 **ON 态（交付态）文本**上判：OFF 态（门关 / legacy 两枚逐位锚吃的那枚产物）
 	//   里没有 σ_eff，它必须逐字保留基线那条常量式 —— 两态的分界与"为什么"见下面那条
 	//   「B′ 编译期变体」用例，那里也钉了 OFF 态不许出现这些符号。
-	const std::string kernelOn = slangDeliveryArm(kernel, "RGL_NORMAL_ROUGH_OFF");
-	const std::string kernelOff = slangGateArm(kernel, "RGL_NORMAL_ROUGH_OFF");
+	// 两臂 = 两个实现体（`IEdgeStop` 的 EdgeStopRelative / EdgeStopBaseline）；泛型权重只有一份。
+	const std::string kernelOn = functionBody(kernel, "struct EdgeStopRelative : IEdgeStop");
+	const std::string kernelOff = functionBody(kernel, "struct EdgeStopBaseline : IEdgeStop");
+	REQUIRE_MESSAGE(!kernelOn.empty(),
+		"切不到交付臂的实现体（下面『交付臂没退回去』会在空串上恒真）");
+	REQUIRE_MESSAGE(!kernelOff.empty(),
+		"切不到逐位臂的实现体（下面『逐位档没被换核』会在空串上恒真）");
 	CHECK_MESSAGE(countAll(kernel, "float rtgiNormalEdgeSigma(float sigmaNormal, float roughness)")
 		== 1,
 		"σ_eff 的定义不是恰一处：" << countAll(kernel, "float rtgiNormalEdgeSigma("));
@@ -6725,52 +6613,47 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	// 🔴 而它在 **OFF 态恰有一处**（= 逐位档现役的式子）—— 两态各判一次，一条判据同时钉住
 	//   "交付态没退回去" 与 "逐位档没被换核"（少半边就是 M1′ / M5′ 那类漏法）。
 	CHECK_MESSAGE(countAll(kernelOn, "2.0 * kSigmaNormal * kSigmaNormal") == 0,
-		"交付态还留着一份 `2.0 * kSigmaNormal * kSigmaNormal`（σ_eff 没被消费 = 换了签名没换算式）");
-	CHECK_MESSAGE(countAll(kernelOff, "2.0 * kSigmaNormal * kSigmaNormal") == 1,
-		"OFF 态（门关 / legacy 那枚产物）的法向项不再是基线那条常量式："
-		<< countAll(kernelOff, "2.0 * kSigmaNormal * kSigmaNormal")
-		<< " 处（0 = 逐位档被换核，93be0118 / 7dc038e7 当场红；>1 = 两支式子不再是同一份）");
-	// 🔴 两支的**深度项**必须逐字同一条式子：两态只在法向那一端分叉，σ_d 一分叉就成了
-	//   "逐位档与交付档换了两种核"，而那种差在截图上只是"边缘软硬不同"，最难归因。
-	CHECK_MESSAGE(countAll(kernelOff, "2.0 * kSigmaDepth * kSigmaDepth") == 1,
-		"OFF 态的深度项处数不是 1：" << countAll(kernelOff, "2.0 * kSigmaDepth * kSigmaDepth"));
-	// F10 起 ON 态有**两处**：5 参绝对式（保留给语义闭合/参考）+ 6 参重载的 `relDepth=false`
-	// 参考支；产品唯一调用点传字面 `true`，相对代理在 `rtgiDepthWeightRel` 里。处数 2 = 这两份
-	// 参考文本，不是"两档核"。
-	CHECK_MESSAGE(countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth") == 2,
-		"ON 态的深度项参考处数不是 2：" << countAll(kernelOn, "2.0 * kSigmaDepth * kSigmaDepth"));
-	CHECK_MESSAGE(lineWithToken(kernelOff, "exp(-(dd * dd)") == lineWithToken(kernelOn, "exp(-(dd * dd)"),
-		"两支的深度边缘停止行不再逐字相同（改 σ_d 必须同时改两支；只改一支 = 两档换核）："
-		<< lineWithToken(kernelOff, "exp(-(dd * dd)") << " / " << lineWithToken(kernelOn, "exp(-(dd * dd)"));
+		"交付臂里还留着一份 `2.0 * kSigmaNormal * kSigmaNormal`（σ_eff 没被消费 = 换了签名没换算式）");
+	// 逐位臂的法向项 = 委托给单源函数；式子本身住 `rtgiFixedNormalWeight`（上面那条用例钉）。
+	CHECK_MESSAGE(countAll(kernelOff, "rtgiFixedNormalWeight(") == 1,
+		"逐位臂没走基线那条拼死 σ_n 的函数：" << countAll(kernelOff, "rtgiFixedNormalWeight("));
+	// 🔴 绝对差深度项**只有一处定义**（逐位臂与湿面档共用 `rtgiAbsoluteDepthWeight`）：
+	//   改 σ_d 只有一处可改 ⟹ 两档不可能换上不同的核。
+	CHECK_MESSAGE(countAll(kernel, "2.0 * kSigmaDepth * kSigmaDepth") == 1,
+		"绝对差深度项的处数不是 1：" << countAll(kernel, "2.0 * kSigmaDepth * kSigmaDepth"));
+	REQUIRE_MESSAGE(!functionBody(kernel, "float rtgiAbsoluteDepthWeight(float depthC, float depthQ)").empty(),
+		"切不到 rtgiAbsoluteDepthWeight 的函数体");
+	CHECK_MESSAGE(countAll(kernel, "exp(-(dd * dd)") == 1,
+		"绝对差深度项那条 exp 不是恰一处：" << countAll(kernel, "exp(-(dd * dd)"));
 	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"atrous", atrous},
 		 {"wet", wet}, {"upsample", up}})
 		CHECK_MESSAGE(countAll(text, "r2 * r2") == 0,
 			"消费者 " << name << " 自己写了一份 r⁴（σ_eff 的第二处真相 = 两路核会分叉）");
 
 	// ── ①b 三个调用点都传**中心格**粗糙度（按调用形状数，不按函数名数）──
-	// F10 起 à-trous 交付态多一个字面 `true`（相对深度口径）；湿面后置滤波仍走 4/5 参。
-	CHECK_MESSAGE(countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)") == 1,
-		"à-trous 传给共享核的不是中心格 rC + 相对深度字面 true："
-		<< countAll(atrous, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC, true)"));
+	// 2026-11-22 起 à-trous 走泛型 `rtgiEdgeWeight<S>`（交付臂 = 相对深度口径）；湿面仍走 5 参便捷版。
+	CHECK_MESSAGE(countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)") == 1,
+		"à-trous 传给共享核的不是「泛型 + 中心格 rC」："
+		<< countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)"));
 	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)") == 2,
 		"湿面后置滤波两条路径传 rC 的次数不是 2（门关均值 + 门开截尾）："
 		<< countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)"));
 	// 上采样三项与共享核不同轴（世界距离项吃 tent、支撑只有 2 全像素），所以它**只借 σ_eff 式子**。
 	CHECK_MESSAGE(countAll(up, "rtgiAtrousEdgeWeight(") == 0,
 		"上采样去调共享核了：它的深度项吃**相对差**、空间项是 tent，硬套 = 换掉它的支撑定义");
-	CHECK_MESSAGE(countAll(up, "rtgiNormalEdgeSigma(kSigmaNormalUpsample, rC)") == 1,
+	CHECK_MESSAGE(countAll(up, "rtgiNormalEdgeSigma(kSigmaNormalUpsample, roughness)") == 1,
 		"上采样的法向门不再吃同一个 σ_eff 式子："
-		<< countAll(up, "rtgiNormalEdgeSigma(kSigmaNormalUpsample, rC)"));
+		<< countAll(up, "rtgiNormalEdgeSigma(kSigmaNormalUpsample, roughness)"));
 
 	// ── ②a à-trous / 上采样的粗糙度档：取数行每 pass 恰一处（**两态怎么选**归 B′ 那条用例）──
 	CHECK_MESSAGE(countAll(atrous, "const float rC = g_metalrough.Load(int3(gpix, 0)).g;") == 1,
 		"à-trous 交付态取中心格粗糙度的那一行不再是唯一一处（0 = 边被拆了；>1 = 两份取数真相）");
 	CHECK_MESSAGE(countAll(up, "const float rC = g_metalrough.Load(int3(p, 0)).g;") == 1,
 		"上采样交付态取粗糙度的那一行不再是唯一一处");
-	// mapping 按臂烘（OFF 态那枚 SPV 没声明 g_metalrough ⟹ 那一臂不烘）；块数/选路/登记归 B′ 用例。
+	// mapping **无条件**烘两处（2026-11-22 起两臂接口相同）；块数/选路/登记归 B′ 用例。
 	CHECK_MESSAGE(countAll(dn,
 		"bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});") == 2,
-		"节点体按臂烘 metalrough mapping 的写点不是两处（à-trous + upsample）："
+		"节点体烘 metalrough mapping 的写点不是两处（à-trous + upsample）："
 		<< countAll(dn, "bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});"));
 	// 装配层两侧吃**同一个局部量**（不同源的现场 = 边缘停止强度在 à-trous 与上采样之间分叉）。
 	CHECK_MESSAGE(lineWithToken(giApp, "nrdTail, denoise, specPath, splitTail)").empty() == false,
@@ -6798,13 +6681,14 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiWetSpecFilterPassDesc("),
 		"std::string{kGBufferMetalRoughName}") == 1,
 		"湿面后置滤波的 metalrough 读边不是恰一条");
-	// mapping：两枚按臂烘（交付态才多一条 `g_metalrough`）+ 湿面那一枚恒烘（它只在交付臂存在）。
+	// mapping：三处恒烘（à-trous / upsample 两臂接口相同 + 湿面那一枚只在交付臂存在）。
 	CHECK_MESSAGE(countAll(dn,
 		"bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});") == 2,
-		"节点体按臂烘 metalrough mapping 的写点不是两处（à-trous + upsample）："
+		"节点体烘 metalrough mapping 的写点不是两处（à-trous + upsample）："
 		<< countAll(dn, "bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});"));
-	CHECK_MESSAGE(countAll(dn, "{\"g_metalrough\", HeapSlot{metalroughSlot}},") == 0,
-		"节点体又出现了**无条件**烘 metalrough 的写法（B′ 起 OFF 态那枚 SPV 没声明它 = 多烘一条）");
+	// 反向半边：不许再出现"按臂烘"的包装（2026-11-22 起两臂都声明 binding，少烘 = VVL 声明未绑定）。
+	CHECK_MESSAGE(countAll(dn, "if (roughAware)") == 0,
+		"节点体又按臂烘 metalrough 了（两臂的 binding 面相同）");
 	CHECK_MESSAGE(countAll(wetImpl, "{\"g_metalrough\", HeapSlot{metalroughSlot}},") == 1,
 		"湿面节点体没烘 metalrough mapping（SPV 声明了 binding 5 而不映射 = 启动期抛）");
 

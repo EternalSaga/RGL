@@ -929,31 +929,35 @@ TEST_CASE("三类报错各自可归因（resolveComputeBindings 无设备可测�
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 2026-11-20 B′（RTGI 去噪尾的粗糙度感知法向门 = **按臂出编译期变体**）在本文件里的三组判点。
+// B′（RTGI 去噪尾的粗糙度感知法向门 = **按臂出编译期产物**）在本文件里的三组判点。
 //
 // ## 背景（一句话）
-// `rtgi_atrous` / `rtgi_upsample` 各有**两枚 SPV**（同一份 `.slang`，`rgl_shader_defined` 带
-// `-DRGL_NORMAL_ROUGH_OFF` 的那枚 = 门关 / legacy 两枚逐位截图锚吃的产物）。节点体按
-// `splitTail` 选一枚，mapping 只烘**那枚真声明的**binding。为什么不能用运行时门（第一版的形态，
-// 实测漏出 38 / 43 个 1-LSB 像素）→ `rgl/frame/rtgi_realtime_denoise.cppm::atrousNormalRoughAware`。
+// `rtgi_atrous` / `rtgi_upsample` 各有**两枚 SPV**（同一份 `.slang`，2026-11-22 起由
+// `rgl_shader_specialize` 的 `-specialize <策略类型>` 出，产物名沿用旧宏名后缀 =
+// `_RGL_NORMAL_ROUGH_OFF` 的那枚 = 门关 / legacy 两枚逐位截图锚吃的产物）。节点体按
+// `splitTail` 选一枚。为什么不能用运行时门（第一版的形态，实测漏出 38 / 43 个 1-LSB 像素）→
+// `rgl/shaders/rtgi_atrous_kernel.slang` 文件头「为什么必须按臂出两份编译产物」。
 //
 // ## 本文件测哪三面（都不碰设备 ⟹ `just test` 里跑）
 //  ① **键**：变体名必须落回主源的表项（否则启动即抛"shader 不在接口表里"）。
-//  ② **少映射**：`resolveComputeBindings` 只咬"映射了表里没有的名字"，**反向不响**——
-//     这是"OFF 臂少烘一条 metalrough"合法的机器前提。不钉这条，将来有人"顺手"加一条
-//     "表里有而未映射就报错"的校验，就会把 B′ 的形态判成 bug（而那条校验本身没有真判据：
-//     SPV 声明了却不映射 = VVL 在启动时炸，比表侧断言更近）。
-//  ③ **产物面**：两枚产物的**声明集**与**除法数**关系成立。这一组读的是 `just build` 的产物
+//  ② **少映射**：`resolveComputeBindings` 只咬"映射了表里没有的名字"，**反向不响**。
+//     ⚠ 2026-11-22 起这**不再是**两臂的形态（`g_metalrough` 恒声明 + 恒烘）——它留着是因为
+//     `g_len` 那类"SPV 声明了、图里没有 ⟹ 别名一个槽"的臂仍需这条性质，且将来有人"顺手"加
+//     "表里有而未映射就报错"的校验会静默改掉它（那条校验本身没有真判据：SPV 声明了却不映射 =
+//     VVL 在启动时炸，比表侧断言更近）。
+//  ③ **产物面**：两枚产物的**声明集**（必须相同 = 接口不随臂变，泛型的前提）与**除法数**
+//     关系（OFF 少一枚 = σ 仍是编译期常量）。这一组读的是 `just build` 的产物
 //     （`RGL_ENGINE_SHADER_DIR`），所以缺文件 = **FAIL 不 SKIP**（跳过会被读成"产物对过账"）。
 //
 // ## 🔴 变异红线声明（哪个变异让我红）
-//   · 节点体选路写死交付枚（M5′）→ ③ 的存在性 REQUIRE 不红，红的是截图锚 + `test_restir_gi`
+//   · 节点体选路写死交付枚 → ③ 的存在性 REQUIRE 不红，红的是截图锚 + `test_restir_gi`
 //     的源树锚；本文件的 ③ 钉的是"两枚产物各长什么样"，写死选路不改变产物。
-//   · 把 OFF 支的 σ 换成运行时表达式（= 把 B′ 退回第一版）→ **③ 的除法数关系当场红**
+//   · 把 OFF 臂的 σ 换成运行时表达式（= 退回第一版）→ **③ 的除法数关系当场红**
 //     （OFF 的 OpFDiv 从 3 变 4，与交付枚相等）。这是本组用例的主要靶。
 //   · 交付臂的 `g_metalrough` 声明改名/挪号 → ①②与上面「rtgi_atrous 的 binding 名→号」一起红。
-//   · 拿掉 `rgl_shader_defined` 那两行（不再产 OFF 枚）→ ③ 的存在性 REQUIRE 红（文件没了）。
-//   · 变体后缀规则坏掉（`_<DEFINE>` 不再被切）→ ① 红 + 门关/legacy 两档启动即抛。
+//   · 两臂声明面重新分叉（把 OFF 臂的 `g_metalrough` 又拿掉）→ **③ 的"声明集相同"当场红**。
+//   · 拿掉 `rgl_shader_specialize` 那两行（不再产 OFF 枚）→ ③ 的存在性 REQUIRE 红（文件没了）。
+//   · 变体后缀规则坏掉（`_<后缀>` 不再被切）→ ① 红 + 门关/legacy 两档启动即抛。
 // ═══════════════════════════════════════════════════════════════════════════
 
 namespace {
@@ -993,8 +997,8 @@ bool forEachSpvInstruction(const std::vector<uint32_t>& spv, F&& f) {
 }
 
 /// 对一枚 SPV 的**全部字节**算 FNV-1a 64（offset basis 0xcbf29ce484222325、prime 1099511628211）。
-/// 读入不重排字序 ⟹ 与直接扫文件原始字节等价；口径脚本 = 本批工作目录
-/// `/tmp/opencode/noisefix/impl/p_mut/fnv_off.py`（要重录常量就跑它，别手改）。
+/// 读入不重排字序 ⟹ 与直接扫文件原始字节等价；重录常量用同式的 stdlib 脚本（或本文件失败
+/// 消息里打出来的实际值）。
 /// 只当"哪怕动了一个字节"的**探测器**，不当密码学主张。
 /// 🔴 为什么要有它（原判据的洞，2026-11-20 变异 M11 实测）：本用例原本只判"声明集 ⊆"与
 ///   "除法数差一枚"这两件**关系**性质。把门关臂里 `rtgiAtrousEdgeWeight` 那条常量式的 `2.0`
@@ -1064,9 +1068,10 @@ TEST_CASE("computeShaderKey 认得 rgl_shader_defined 的变体后缀（B′ 两
 	CHECK(resolveComputeBinding("rtgi_upsample.comp.slang", "g_metalrough").has_value());
 }
 
-TEST_CASE("少映射不咬：OFF 臂只烘本枚 SPV 声明的那几条（B′ 的 mapping 前提）") {
-	// 同一份接口表（交付态反射，含 g_metalrough）下，烘一个**不含** g_metalrough 的子集必须
-	// 正常返回——这正是门关 / legacy 两档那张 mapping 的形状。反过来（名字不在表里）仍要抛。
+TEST_CASE("少映射不咬：只烘本枚 SPV 声明的一个子集必须正常返回（resolver 的性质）") {
+	// 同一份接口表下，烘一个**子集**必须正常返回（`g_len` 那条"声明了但图里没有 ⟹ 别名"的臂靠
+	// 这条性质活着；2026-11-22 起两臂都烘 metalrough，所以它不再是 B′ 的形态前提）。
+	// 反过来（名字不在表里）仍要抛。
 	const std::vector<std::pair<std::string_view, HeapSlot>> offArmAtrous{
 		{"g_m1", HeapSlot{1}}, {"g_m2", HeapSlot{2}}, {"g_depth", HeapSlot{3}},
 		{"g_normal", HeapSlot{4}}, {"g_prev", HeapSlot{5}}, {"g_out", HeapSlot{6}},
@@ -1092,9 +1097,10 @@ TEST_CASE("少映射不咬：OFF 臂只烘本枚 SPV 声明的那几条（B′ �
 TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just build 的产物，无设备）") {
 	// 🔴 缺产物 = FAIL，不 SKIP（本文件其余用例不需要产物，所以这里必须自己说清楚前置）。
 	const std::string dir = RGL_ENGINE_SHADER_DIR;
-	// 第三列 = 门关臂产物的字节指纹（2026-11-20 本机 slangc 2026.16 实测；重录口径见
-	// `fnv1a64Bytes` 的注释）。**换值的前提**：先证明新的门关臂文本仍与基线逐行零差
-	// （`tests/test_restir_gi.cppm` 的 B′ 源树契约 ①），再复核两枚逐位截图锚。
+	// 第三列 = 门关臂产物的字节指纹（2026-11-22 本机 slangc 2026.16 实测；重录口径见
+	// `fnv1a64Bytes` 的注释）。**换值的前提**：先证明新产物与上一版的**指令流逐条相同**
+	// （2026-11-22 那次换泛型特化：体差只有两处 `gl_GlobalInvocationID` 的 load 被 CSE 掉，
+	// 算术一条没动），再复核两枚逐位截图锚。
 	struct PassRow {
 		std::string_view stem;
 		uint32_t extraBinding;  // 交付态多声明的 binding = g_metalrough
@@ -1102,8 +1108,8 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 		uint64_t offBytesFnv;   // 门关臂那枚 SPV 的字节指纹
 	};
 	const PassRow passes[] = {
-		{"rtgi_atrous", 7u, 4u, 0xec7e2b3b9fb8d203ull},
-		{"rtgi_upsample", 4u, 1u, 0xeae52503ba36050dull}};
+		{"rtgi_atrous", 7u, 4u, 0x4404eec140d9a202ull},
+		{"rtgi_upsample", 4u, 1u, 0xc93db4aead953fc3ull}};
 	for (const auto& [stem, extraBinding, extraFDiv, offBytesFnv] : passes) {
 		const std::string delivery = dir + "/" + std::string{stem} + ".comp.spv";
 		const std::string offArm = dir + "/" + std::string{stem}
@@ -1113,25 +1119,27 @@ TEST_CASE("B′ 产物面：两枚 SPV 的声明集与除法数关系（读 just
 		REQUIRE_MESSAGE(!onSpv.empty(), "读不到交付态产物 " << delivery << "（先 just build）");
 		REQUIRE_MESSAGE(!offSpv.empty(), "读不到 OFF 态产物 " << offArm
 			<< "（先 just build；这枚是门关 / legacy 两枚逐位锚吃的那份，没了它们就没有逐位保证）");
-		// ── ⓪ 门关臂产物的字节指纹：逐位那一档**就是基线产物本身**，所以字节必须钉死 ──
+		// ── ⓪ 门关臂产物的字节指纹：逐位那一档的产物字节必须钉死 ──
+		//    显式记录前提：换泛型特化那次实测"指令流逐条相同"，字节变的是接口与 load 顺序。
 		CHECK_MESSAGE(fnv1a64Bytes(offSpv) == offBytesFnv, stem
 			<< " 的门关臂产物字节变了（实际 0x" << std::hex << fnv1a64Bytes(offSpv) << std::dec
 			<< "，期望 0x" << std::hex << offBytesFnv << std::dec
 			<< "）。这一枚是门关 / legacy 两枚逐位截图锚吃的产物，动一个字节那两枚锚就红；"
-			   "先查是不是有人往 `#ifdef RGL_NORMAL_ROUGH_OFF` 那一支里改了东西（数值也算）");
-		// ── ① 声明面：OFF ⊆ 交付，且差集恰是那条粗糙度图 ──
+			   "先查是不是有人往 `EdgeStopBaseline` 的那两个实现体里改了东西（数值也算）");
+		// ── ① 交付臂必须声明那条粗糙度图；OFF 臂**允许**没有它（Slang 对未使用的全局资源做 DCE）──
+		// 🔴 2026-11-22 实测：泛型特化版里 OFF 臂的 `g_metalrough` 声明被整条 DCE 掉（源码恒声明、
+		//    反射表恒含它，但那份 SPV 的接口里没有）。这不是分叉：节点体现**无条件**烘 mapping
+		//    （layout 来自反射表），OFF 臂不读它 ⟹ 多烘一条无害；而"靠 DCE 才不读"这件事绝不
+		//    能反过来依赖（少烘一条、DCE 一旦不生效 = 启动期读未绑定描述符）。
 		const auto on = spvDeclaredBindings(onSpv);
 		const auto off = spvDeclaredBindings(offSpv);
 		REQUIRE(on.has_value());
 		REQUIRE(off.has_value());
 		CHECK_MESSAGE(on->contains(extraBinding),
 			stem << " 的交付态没声明 binding " << extraBinding << "（g_metalrough 被删 = 粗糙度感知失效）");
-		CHECK_MESSAGE(!off->contains(extraBinding),
-			stem << " 的 OFF 态声明了 binding " << extraBinding
-			<< "（= 门关/legacy 那档的产物里出现了粗糙度图，节点体那一臂不烘 mapping ⟹ 声明了却没映射 = VUID-11292 启动炸）");
 		for (const uint32_t b : *off)
 			CHECK_MESSAGE(on->contains(b), stem << " 的 OFF 态声明了交付态没有的 binding " << b
-				<< "（两臂的声明面必须同向，否则 mapping 表要按臂分叉的就不止一条）");
+				<< "（两臂的声明面必须同向；OFF ⊆ 交付是 DCE 意义上唯一可能的关系）");
 		// ── ② 除法数：交付态比 OFF 多 `extraFDiv` 次真除法 ──
 		// 实测（2026-11-20，本机 RADV STRIX_HALO，slangc 2026.16 产物）：atrous 3 ↔ 7
 		// （σ_eff 1 + 相对深度 3）、upsample 5 ↔ 6（σ_eff 1；它不吃本核的相对深度）。

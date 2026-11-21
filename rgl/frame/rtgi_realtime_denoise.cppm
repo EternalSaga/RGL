@@ -264,9 +264,9 @@ constexpr bool atrousNormalRoughAware(bool splitTailArm) {
 /**
  * `rtgi_atrous` 的 SPV 路径（= 上面那枚 bool 的**唯一**消费者，节点体里别再出现第三处路径字面量）。
  *
- * `RGL_NORMAL_ROUGH_OFF` 那枚 = 门关 / legacy 两档（逐位锚）用的编译产物：它的源文本（注释剥离后）
- * 与基线 `87e440c8` **逐字相同**，所以产物也**逐字节相同**（sha 对账 + 为什么做得到逐字 →
- * `rgl/shaders/rtgi_atrous_kernel.slang` 那段「编译期两态」与 `/tmp/opencode/noisefix/bprime/README.md`）。
+ * 后缀带 `_RGL_NORMAL_ROUGH_OFF` 那枚 = 门关 / legacy 两档（逐位锚）用的编译产物：它特化到
+ * `EdgeStopBaseline`（基线原文的实现体），**指令流与改前逐条相同**（2026-11-22 实测；字节指纹
+ * 与判点 → `tests/test_compute_bindings.cppm` 的「B′ 产物面」）。
  * ⚠ 文件名不是随手起的：`rgl_shader_defined` 的产物名 = `<主源>.<stage>_<DEFINE>.spv`，而
  *   `computeShaderKey` 按那条约定把 `_<DEFINE>` 切掉 ⟹ 两臂共用同一份按源文件反射的接口表
  *   （表是**交付态**反射出来的并集，含 `g_metalrough`(7)；OFF 臂不映射它 = 合法，少映射不响）。
@@ -394,8 +394,8 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 法向门的 σ 吃不吃中心格粗糙度 = **选哪枚 SPV**（构造期定一次，不发任何 Vulkan 调用）。
 	// 🔴 自变量是 `splitTail` 而**不是** `nrdShape`，而且它**不是**一枚 push 位：理由（运行时门
 	// 实测挡不住浮点重排，两枚逐位锚各漂 38 / 43 个 1-LSB 像素）与判点全在
-	// `atrousNormalRoughAware` / `atrousSpvPath` 那两条注释里。
-	const bool roughAware = atrousNormalRoughAware(splitTail);
+	// `atrousNormalRoughAware` / `atrousSpvPath` 那两条注释里。**选哪枚 = `atrousSpvPath` 一件事**：
+	// 2026-11-22 起两臂的 binding 面相同（`g_metalrough` 恒声明 + 恒烘），没有"按臂烘"的分叉了。
 	// σ_l 的**亮度系数 K**（配置 `rtgi.denoise.sigma_luma`）：这里只**接住活值载体**（不拷值），
 	// `record` 每帧现取。三轮 à-trous 共用同一个载体实例 ⟹ 热载换值当帧三轮同档。
 	// 🔴 这里**没有**任何按 `nrdShape` 的分叉：两档共乘同一个 K（门开档只是再乘一个逐像素尺度），
@@ -447,14 +447,12 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 		{"g_len", HeapSlot{lenSlot}},
 	};
 	auto bindings = baseBindings;
-	// 中心格粗糙度（法向门 σ_eff = σ_n + r⁴）。🔴 **按臂**烘：只有交付态那枚 SPV 声明了 binding 7
-	// （OFF 态的编译单元里连这条声明都没有，见 `rtgi_atrous_kernel.slang`「编译期两态」），
-	// 所以门关 / legacy 两档**不烘**它。与 `g_len` 那条的区别在方向上：`g_len` 是"SPV 声明了、
-	// 门关图里没有" ⟹ 必须别名一个槽；这里是"本臂 SPV 没声明" ⟹ 烘了才是给不存在的 binding
-	// 烘 mapping（`resolveComputeBindings` 只咬"映射了表里没有的名字"，反向不响 ⟹ 少烘是安全的，
-	// 而多烘的那一侧由产物锚 `spvDeclaredBindings` 钉住）。
-	if (roughAware)
-		bindings.push_back({"g_metalrough", HeapSlot{metalroughSlot}});
+	// 中心格粗糙度（法向门 σ_eff = σ_n + r⁴）。🔴 **无条件烘**（2026-11-22 起两臂 = 泛型特化的
+	// 两个策略类型，参数面相同）。⚠ 实测：基线臂那份 SPV 里这条**声明本身**被 slang DCE 掉
+	// （未使用的全局资源），但反射表（`-no-codegen`，见 `cmake/RglReflection.cmake`）恒含它 ⟹
+	// layout 有槽。因此多烘一条无害；反过来"靠 DCE 才不需要 mapping"绝不能依赖（DCE 一旦不
+	// 生效就是读未绑定描述符）。
+	bindings.push_back({"g_metalrough", HeapSlot{metalroughSlot}});
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		std::string{atrousSpvPath(splitTail)}, bindings,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
@@ -533,7 +531,8 @@ RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 	// splitTailArm（决定点与"为什么不是 push 位"的理由 → 上面 `atrousNormalRoughAware` /
 	// `upsampleSpvPath` 那几条注释：两路不同源 = 边缘停止强度在两轮之间分叉，交付读数里掺进
 	// "两种核"；而本 pass 实测是 legacy 那枚逐位锚的唯一泄漏源）。
-	const bool roughAware = upsampleNormalRoughAware(splitTail);
+	// 2026-11-22 起两臂的 binding 面相同（`g_metalrough` 恒声明 + 恒烘），选哪枚只由
+	// `upsampleSpvPath` 决定。
 	fullExtent = renderExtent;
 	// 输入图的实际尺寸 = 与执行器逐帧装配同一个函数（resolvedRtExtent），不在这里写第二遍 floor。
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
@@ -567,11 +566,9 @@ RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 		{"g_out", HeapSlot{outSlot}},
 	};
 	auto bindings = baseBindings;
-	// 中心查询像素的粗糙度（法向门 σ_eff = σ_n + r⁴）。🔴 **按臂**烘：OFF 态那枚编译单元里
-	// 没有 binding 4（也不 import 共享核），所以门关 / legacy 两档不烘它；图侧那条 metalrough
-	// 读边仍**恒发**（附件在 deferred 图每一档都在，读不读由"选哪枚产物"决定）。
-	if (roughAware)
-		bindings.push_back({"g_metalrough", HeapSlot{metalroughSlot}});
+	// 中心查询像素的粗糙度（法向门 σ_eff = σ_n + r⁴）。🔴 **无条件烘**（理由逐字同 à-trous 那条：
+	// 两臂的参数面相同，基线臂那份 SPV 的声明被 DCE，但反射表恒含它）。
+	bindings.push_back({"g_metalrough", HeapSlot{metalroughSlot}});
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		std::string{upsampleSpvPath(splitTail)}, bindings,
 		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
@@ -580,8 +577,8 @@ RtgiUpsample::RtgiUpsample(DeviceContext& device, Resources& resources,
 		logger->info("rtgi: realtime upsample full-res {}x{} (half {}x{}) / workgroup 8x8"
 			"（输入 {} / depth-normal 引导的联合双边，输出 rtgi_diffuse_full storage slot {}；"
 			"消费者 binding 52 从本刀起指它；粗糙度感知法向门 = **编译期变体** spv={}"
-			"（OFF = 门关 / legacy 档吃的产物：σ 恒为编译期常数 0.1、SPV 里没有 g_metalrough，"
-			"与基线产物逐字节相同——本 pass 是那两枚锚里 legacy 一枚的唯一泄漏源；交付臂 = 默认枚："
+			"（OFF = 门关 / legacy 档吃的产物：σ 恒为编译期常数 0.1、策略体不读 g_metalrough"
+			"——本 pass 是那两枚锚里 legacy 一枚的唯一泄漏源；交付臂 = 默认枚："
 			"σ_eff = 0.1 + r⁴，r = 查询像素的 gbuffer_metalrough.g = 三轮 à-trous 那枚决定点的"
 			"同一个自变量））",
 			fullExtent.width, fullExtent.height, halfExtent.width, halfExtent.height,

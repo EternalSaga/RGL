@@ -272,20 +272,15 @@ rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid material_
 # step 1/2/4 走 push）。DEP 只列 scene（octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**
 # （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
 # 画面"能动"但边缘全糊）。
-# 🔴 2026-11-20 B′：本枚（**不带 -D**）= **交付态** = 粗糙度感知法向门（σ_eff = σ_n + r⁴）。
-# 门关 / legacy 两档吃下面那枚 `-DRGL_NORMAL_ROUGH_OFF` 变体。为什么按编译期分而不是运行时门
-# （push 位实测挡不住浮点重排，两枚锚各漂 38 / 43 个 1-LSB 像素）→
-# `rgl/shaders/rtgi_atrous_kernel.slang` 那段「编译期两态」；先例 = `light.frag` 的 IZB_CONSUME。
-rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
-# 逐位档变体（2026-11-20 B′）：同一份源的**第二枚产物**，`RGL_NORMAL_ROUGH_OFF` 关掉粗糙度感知
-# ⟹ 预处理后的文本与 `87e440c8` 的原文逐字相同 ⟹ 产物与基线包
-# `/tmp/opencode/noisefix/base/bin_baseline/generated_shaders/rtgi_atrous.comp.spv` **逐字节相同**
-# （实测 sha256 63c6092080fe…，对账表 → `/tmp/opencode/noisefix/bprime/README.md`）。
-# ⚠ 命名照 `rgl_shader_defined` 的既有约定 = `<主源>.<stage>_<DEFINE>.spv`；节点体选它时
-#   `computeShaderKey` 会把 `_<DEFINE>` 后缀切掉回到主源键（两臂共用同一份接口表，规则与判点 →
-#   `rgl/gfx/shader.cppm::computeShaderKey`）。
-rgl_shader_defined(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV RGL_NORMAL_ROUGH_OFF
-                   scene rtgi_signal_grid rtgi_atrous_kernel)
+# 🔴 2026-11-22：两臂改成**泛型特化**（`IEdgeStop` 的两个实现）：交付臂 = `EdgeStopRelative`
+# （世界距离相对差 + σ_eff = σ_n + r⁴），门关 / legacy 两档 = `EdgeStopBaseline`（基线原文）。
+# 为什么必须按臂出两份产物（push 位实测挡不住浮点重排，两枚锚各漂 38 / 43 个 1-LSB 像素）→
+# `rgl/shaders/rtgi_atrous_kernel.slang` 文件头「两臂差什么」。
+# ⚠ 产物名**故意沿用** `<主源>.<stage>_<旧宏名>.spv`：`computeShaderKey` 按那条命名约定切掉
+#   `_<后缀>` 回到主源键（两臂共用同一份接口表，规则与判点 → `rgl/gfx/shader.cppm::computeShaderKey`），
+#   C++ 侧 `atrousSpvPath` 与全部既有测试因此一字不改。
+rgl_shader_specialize(rtgi_atrous.comp RTGI_ATROUS_SPV EdgeStopRelative rtgi_atrous.comp scene rtgi_signal_grid rtgi_atrous_kernel material_class)
+rgl_shader_specialize(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV EdgeStopBaseline rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # 实时链全分辨率联合双边上采样（§6 刀 7）：半分辨率 `rtgi_diffuse` + 全分辨率 depth/normal →
 # 全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。DEP 只列 scene（octDecode 法线解码单一来源）。
 # 🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，法向引导项就在
@@ -293,14 +288,13 @@ rgl_shader_defined(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV RGL_NORMAL_ROUGH_OFF
 # 2026-11-19 噪点批多一条 DEP `rtgi_atrous_kernel`：本 SPV 现在 import 它，取的是
 # `rtgiNormalEdgeSigma`（法向门的 σ 吃中心格粗糙度，与 à-trous **同一个式子**）。漏登这条 DEP =
 # 改那份核不触发本 SPV 重编译 ⟹ 两路的核停在「一边重编、一边旧 SPV」上（R1 点名的同一族病）。
-# ⚠ 这条 DEP 只在**交付态**成立：OFF 态那枚产物里本 pass 不 import 核（见那份文件头），DEP 表
-#   按主源取并集 = 保守方向（多一条 DEP 只会多一次重编译，少一条 = 停在旧产物上）。
-# 🔴 2026-11-20 B′：本枚（不带 -D）= 交付态；门关 / legacy 两档吃下面那枚 OFF 变体。本 pass 是
-#   那两枚逐位锚的**唯一**泄漏源（实测：只把本 pass 换回基线，legacy 锚就命中）——理由与判点 →
-#   `rtgi_atrous_kernel.slang` 那段「编译期两态」。
-rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
-rgl_shader_defined(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV RGL_NORMAL_ROUGH_OFF
-                   scene rtgi_signal_grid rtgi_atrous_kernel)
+# 🔴 2026-11-22：两臂改成泛型特化（`IUpsampleEdgeStop` 的两个实现）：交付臂 =
+#   `UpsampleRoughAware`（σ_eff = 0.1 + r⁴），门关 / legacy 两档 = `UpsampleBaseline`
+#   （基线原文、编译期常数 0.1）。本 pass 是那两枚逐位锚的**唯一**泄漏源（实测：只把本 pass
+#   换回基线，legacy 锚就命中）——理由与判点 → `rtgi_atrous_kernel.slang` 文件头。
+# ⚠ 产物名沿用旧宏名后缀，理由同上面 à-trous 那条。
+rgl_shader_specialize(rtgi_upsample.comp RTGI_UPSAMPLE_SPV UpsampleRoughAware rtgi_upsample.comp scene rtgi_signal_grid rtgi_atrous_kernel material_class)
+rgl_shader_specialize(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV UpsampleBaseline rtgi_upsample.comp_RGL_NORMAL_ROUGH_OFF scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` + 全分辨率
 # G-buffer 打成**四张半分辨率图**（radiance / guides0 / guides1 / motion），unpack 把 `rtgi_diffuse`
 # 逐字节抄成 `rtgi_nrd_diffuse`（仍是恒等锚，未动）。第二刀新增 `rtgi_nrd_temporal`：最小 RELAX-like
