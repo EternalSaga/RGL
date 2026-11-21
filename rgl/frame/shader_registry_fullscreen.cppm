@@ -24,7 +24,7 @@ import shader;
 namespace RGL {
 
 	// Phase 8 批次 ①：tonemap pass 条目（仿 addLightEntry 单条目形态）。import scene
-	// 仅读 @56 曝光（configs/scene.lua exposure），hasSceneData = true；extra 仅
+	// 仅读 @56 曝光（exposure 键；出厂值在 sidecar 的 scene 段），hasSceneData = true；extra 仅
 	// scene_hdr 采样槽 + 共享 sampler。执行器 drawLight 分支按 state 名 "tonemap" 取本条目。
 	uint32_t ShaderRegistry::addTonemapEntry(uint32_t sceneHdrSlot, uint32_t aoSlot,
 		uint32_t samplerSlot) {

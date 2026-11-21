@@ -518,12 +518,18 @@ void applyDeliverySceneLua(const std::string& outDir, const ProfileOpts& o)
         // ⚠ 表名是 `environment`，**不是** `env`（实测第一版按 "env = {" 找，直接抛
         //   「交付配置 scene.lua 里没有表 env」）。而键名在 shader/文档里一律叫 env，
         //   正是这种"配置里叫 environment、口头叫 env"的错位最容易让覆写静默打偏。
-        replaceValueInBlock(sc, "scene.lua", "environment", "intensity", v.str());
+        // 🔴 2026-11-21 起走 `forceValueInTable`（缺席即插）而不是 `replaceValueInBlock`：
+        //   出厂 scene.lua 的 `intensity` 已随场景默认下沉进资产 sidecar 的 `scene` 段，
+        //   只替换旧值的写法会抛「表里没有键」。本门的语义本来就是"这次运行显式用这个值"
+        //   ⟹ 写进全局配置正是它该做的事（引擎据此置 `environmentIntensityOverridden`：只压
+        //   **强度单元**，天空来源照旧来自 sidecar —— 拆之前它会连来源一起压掉而拒启动），
+        //   见该函数注释与 docs/场景配置下沉_plan.md §2。
+        forceValueInTable(sc, "scene.lua", "environment", "intensity", v.str());
     }
     if (o.overrideAoStrength) {
         std::ostringstream v;
         v << std::setprecision(9) << o.aoStrength;
-        replaceValueInBlock(sc, "scene.lua", "ao", "strength", v.str());
+        forceValueInTable(sc, "scene.lua", "ao", "strength", v.str());  // 同上（ao 表整张缺席）
     }
     rewriteTaaBlock(sc, o);
     // 帧驱动 spin（诊断激励门）。**只在门开时写**：不写 = 交付配置原样 = 逐位今天。

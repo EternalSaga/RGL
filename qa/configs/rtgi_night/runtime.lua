@@ -483,6 +483,18 @@ return {
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
         -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
         nrd_shape = false,
+        -- 自研去噪尾的**分通道档**（出厂默认 true，2026-11-19 随 restir/nrd_shape 一起转）。
+        -- 本盒**显式关掉**：🔴 它蕴含 `rtgi.restir` **且** `rtgi.nrd_shape`（判点 =
+        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名）。本盒把那两枚关着做夜景
+        --   对照，缺这一行就会吃到出厂默认 true 而**整个配置起不来**（实测报错 →
+        --   docs/场景配置下沉_plan.md §7 第 7 条）。关掉 = 回到 2026-11-19 之前该盒的形态。
+        nrd_split_tail = false,
+        -- P4a 能力组：spec 那一路的湿面加权空间后置滤波。**蕴含** rtgi.nrd_split_tail
+        -- （出厂两枚都 true，所以出厂态成立；本盒 split_tail 关着 ⟹ 必须一起关，否则同样拒启动）。
+        -- 只写这一枚键：块内其余 denoise 键继续吃默认（与本盒要对照的形态无关）。
+        denoise = {
+            wet_spec_filter = false,
+        },
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写

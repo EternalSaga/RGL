@@ -369,6 +369,11 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 	trace.read.emplace_back("lights.type");
 	const LuaTable light = root.getTable("light");
 	if (light.valid()) {
+		// 🔴 显式覆盖判据 = **实际出现了字段**，不是"表在场"（与 parseEnvironment 排除
+		// sh_band_gain 同一条理由：一个空块不该把另一个来源的整块压掉）。消费者 =
+		// scene_sidecar_defaults 的合并优先级（docs/场景配置下沉_plan.md）。
+		cfg.lightOverridden = light["direction"].valid() || light["color"].valid()
+			|| light["intensity"].valid() || light["ambient"].valid();
 		// direction/color/ambient 都是**方向量/颜色**（落库 float 契约）⟹ 统一读 double、
 		// 落库处显式收窄；本段唯一的位量是下面 per-light 的 position（绝对层，不收窄）
 		cfg.light.direction = glm::vec3(readVec3(light, "direction", glm::dvec3(cfg.light.direction)));
@@ -378,6 +383,9 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 	}
 	const LuaTable lights = root.getTable("lights");
 	if (lights.valid()) {
+		// 数组段没有"字段在场"这层判据（条目本身就是要不要有灯的决定）⟹ 表在场即算显式。
+		// 它同时是合并侧「lights[0] 不许被 sidecar 改写」的另一半判据（见该模块头注释的坑②）。
+		cfg.lightsOverridden = true;
 		for (uint32_t i = 0;; ++i) {
 			const LuaTable lt = lights.getTable(static_cast<int>(i));
 			if (!lt.valid())
@@ -407,7 +415,7 @@ void parseLights(const LuaTable& root, SceneConfig& cfg, SceneKeyTrace& trace) {
 }
 
 /**
- * environment 段解析（Phase 5.5；缺段 = 不启用）。faces 按 Vulkan 层序 0-5 排列。
+ * environment 段解析（Phase 5.5；enabled = 非空 hdr/dir/任一 faces 派生，见下）。faces 按 Vulkan 层序 0-5 排列。
  * Phase 8 ②b 新增 hdr（.hdr 环境路径，非空优先于 faces）+ hdr_size（重投影面边长，
  * 必须 2 的幂，默认 2048）。原 skybox 布尔（背景天穹开关，forward draw 侧 knob）已随
  * 刀②.2 删除（docs/archive/图变体收敛_plan.md §6.2：deferred 的天穹对应物 = intensity 总闸）。
@@ -429,7 +437,17 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 	const LuaTable envTable = root.getTable("environment");
 	if (!envTable.valid())
 		return {};
-	cfg.environment.enabled = true;
+	// 🔴 两个覆盖单元的显式判据（B 方案，语义与"为什么拆" → SceneConfig 那两枚标志的注释）：
+	//   · 来源 = hdr / hdr_size / dir / faces 任一枚在场（`hdr_size` 归来源侧：它是那张 HDR
+	//     重投影面的边长，换来源才要换它，单独写它而换不掉来源没有意义）；
+	//   · 强度 = 只有 intensity 在场。
+	// `sh_band_gain` **两枚都不算**（债-175 诊断旋钮，永远取全局）。为什么这条必须较真：出厂
+	// configs/scene.lua 现在只剩 `environment = { sh_band_gain = ... }` 这一枚键，若"表在场"就算
+	// 覆盖，那份只有旋钮的块会把 sidecar 的天空整块压掉 = 出厂黑天（判据 = tests「只有
+	// sh_band_gain」那条）。消费者 = scene_sidecar_defaults。
+	cfg.environmentOverridden = envTable["hdr"].valid() || envTable["hdr_size"].valid()
+		|| envTable["dir"].valid() || envTable.getTable("faces").valid();
+	cfg.environmentIntensityOverridden = envTable["intensity"].valid();
 	readStr(envTable, "dir", cfg.environment.dir);
 	const LuaTable faces = envTable.getTable("faces");
 	if (faces.valid()) {
@@ -441,6 +459,14 @@ std::expected<void, Error> parseEnvironment(const LuaTable& root, SceneConfig& c
 	}
 	readFloat(envTable, "intensity", cfg.environment.intensity);
 	readStr(envTable, "hdr", cfg.environment.hdr);
+	// 🔴 enabled 判据从「表在场即 true」换成「真有可加载的来源」（判据本体 = 下面这一行）。
+	// 为什么必须换：environment 段现在可以是**纯诊断块**（只有 sh_band_gain，出厂态就是），
+	// 而 true 会让 main 去调 uploadEnvironment ⟹ 拿空 dir + 六个空面名去 cubemap（历史形态是
+	// 启动报错，新来源下则 = 误开一个根本没有天空的环境）。
+	// 排在 hdr_size 的早退**之前**：早退分支也得带着算好的 enabled 出去（同下面 sh_band_gain
+	// 那条"新字段写在早退之后就静默不解析"的教训，同一个坑的两个方向）。
+	cfg.environment.enabled = !cfg.environment.hdr.empty() || !cfg.environment.dir.empty()
+		|| std::ranges::any_of(cfg.environment.faces, [](const std::string& f) { return !f.empty(); });
 	// 债-175 量具：三带增益 `{ l0, l1, l2 }`（缺键 / 分量不齐 = 回落现值 = ShBandGain 初值）。
 	// 🔴 必须排在下面 hdr_size 的早退**之前**：那个 `return {}` 是历史形态（hdr_size 曾是段内
 	// 最后一个字段），新字段写在它后面就变成静默不解析——正是本项目登记的「配置改了没反应」。
@@ -557,11 +583,15 @@ void parseStyleMap(const LuaTable& root, const char* key,
 		trace->read.emplace_back("cube");
 		readBool(root, "cube", cfg.showCube);
 		trace->read.emplace_back("exposure");
+		// 🔴 显式覆盖标志（判据 = 键在场；消费者 = scene_sidecar_defaults 的合并优先级）。
+		cfg.exposureOverridden = root["exposure"].valid();
 		readFloat(root, "exposure", cfg.exposure);  // Phase 8 收尾：tonemap 曝光（可选，1.0 = 直通）
 		// Phase 11 批 11.4：SSAO 强度（可选段 ao.strength，0 = 逐位旁路）
 		trace->read.emplace_back("ao.strength");
-		if (const LuaTable ao = root.getTable("ao"); ao.valid())
+		if (const LuaTable ao = root.getTable("ao"); ao.valid()) {
+			cfg.aoStrengthOverridden = ao["strength"].valid();
 			readFloat(ao, "strength", cfg.aoStrength);
+		}
 		// 批 12.6 TAA（可选段 taa）：批 14.6 起本段**只有调参**（feedback / jitterScale /
 		// motionCompensation / baseSpace / 各消融门）；原 `enabled` 图形态开关已删，
 		// 「TAA 在不在图里」由 runtime.lua 的 aa 三态推导（RuntimeConfig::aaWantsTaa）。

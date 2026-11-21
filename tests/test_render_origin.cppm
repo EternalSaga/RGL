@@ -161,7 +161,7 @@ double granularityViaSceneData(const Rig& rig, const glm::dvec3& origin) {
 	const float shadowFar = quantizeShadowDistance(rig.viewProj.farPlane);
 	const auto spheres = computeCascadeSpheres(rig.viewProj, shadowNear, shadowFar);
 	const uint32_t snapGrid = shadowTileSize(shadowAtlasColumns(kActiveShadowCascades));
-	// 主光 = configs/scene.lua 的 light.direction（消费时归一化）；只 direction 参与光基
+	// 主光 = assets/bistro_exterior.rgl.lua 的 scene.light.direction（消费时归一化）；只 direction 参与光基
 	const Light sun{.index = 0u, .direction = glm::vec3{0.5f, -0.75f, -0.45f}};
 	std::array<ShadowVolume, kActiveShadowCascades> volumes{};
 	const glm::vec3 casterMin{-1.5f, -0.5f, -1.5f};

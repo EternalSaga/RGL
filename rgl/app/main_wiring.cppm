@@ -25,6 +25,7 @@ import render_target_cache;  // RenderTargetCache（wirePicking 形参）
 import vk_renderer;  // Renderer（挂 picking 服务 + 取渲染图引用）
 import shader_registry;  // ShaderRegistry（wireShaderHotReload 形参）
 import scene_config;  // loadSceneConfig（scene.lua 热套用）
+import scene_sidecar_defaults;  // applySceneDefaults + SceneSidecarDefaults ctx（热载后重放 sidecar 默认）
 import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
 import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning
@@ -196,6 +197,19 @@ void wireHotReload(entt::registry& registry) {
 			if (logger)
 				logger->warn("hot_reload: scene.lua 解析失败（保留旧值）: {}", cfg.error().message);
 			return;
+		}
+		// 🔴 **重放 sidecar 的场景默认**（优先级规则与启动期同一条：全局显式键压过 sidecar）。
+		// 不重放 = 本回调把 cfg 当"完整真相"用，而 sidecar 那半边只有装配期才有：出厂
+		// configs/scene.lua 已经没有 ao.strength ⟹ 重解析出的 cfg 里它是引擎默认 0，
+		// 于是运行中碰一下那个文件就静默把 AO 关掉（画面变，而日志喊"已套用"）。
+		// 判据只有一处 = applySceneDefaults 里读的那六枚 *Overridden 标志（本文件不再自己判
+		// 哪些键写了）；空 sources = 无 sidecar scene 段 = 一条都不改（门关逐位同改前）。
+		if (registry.ctx().contains<SceneSidecarDefaults>()) {
+			const auto& sidecar = registry.ctx().get<SceneSidecarDefaults>();
+			if (const auto merged = applySceneDefaults(*cfg, sidecar.sources);
+				!merged && logger)
+				logger->warn("hot_reload: sidecar 场景默认重放失败（沿用 scene.lua 解析结果）: {}",
+					merged.error().message);
 		}
 		registry.ctx().get<SceneSpin>().speed = cfg->spin ? 1.0f : 0.0f;
 		// 帧驱动 spin 同路热载（门默认 0 = 关；见 SceneSpin / main_impl 同段注释）

@@ -628,7 +628,7 @@ float4 readWetSpatial()
     return sceneWet.spatial;
 }
 
-// AO 施加强度：契约字段 SceneHeaderBlock::envParams.w，configs/scene.lua ao.strength，0 = 逐位旁路。
+// AO 施加强度：契约字段 SceneHeaderBlock::envParams.w，ao.strength 键（出厂值来自 sidecar），0 = 逐位旁路。
 // ⚠ 自批 13.6 起有**两个**消费者（taa.frag 施加 / tonemap 按标志施加），故从 tonemap 的
 //   局部函数**抬进本模块**——同一个标量写两处必然漂移（本项目反复踩过）。
 float readAoStrength()

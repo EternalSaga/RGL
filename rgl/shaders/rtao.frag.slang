@@ -177,7 +177,7 @@ struct AoInput
 float main(AoInput input) : SV_Target
 {
     const float depth = depthTex.Sample(pointSampler, input.uv).r;
-    // 强度 = 0 = 关闭（configs/scene.lua ao.strength 缺省即关）：早退让「默认关闭」真正零成本，
+    // 强度 = 0 = 关闭（ao.strength 键：引擎默认 0 = 关，出厂场景由 sidecar 给 0.5 = 开）：早退让「默认关闭」真正零成本，
     // 4 条射线整段跳过。tonemap/taa/ao_apply 侧按同一 strength 旁路，故关闭时输出逐位等于加 AO
     // 之前（与 ao.frag 同一条逐位旁路技巧）。
     if (readAoStrength() <= 0.0)

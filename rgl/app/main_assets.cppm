@@ -57,6 +57,7 @@ import shader_registry;
 import builtin_geometry;
 import asset_table;
 import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
+import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规则本体在那个字模块，本分区只接线）
 import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU 无设备）
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
@@ -297,10 +298,12 @@ void validateBlendSupport(const UploadedAssets& uploaded, const Environment& env
 			"{ state = \"transparent\", draws = \"transparent\" } 并让它 load scene_hdr。");
 	if (env.get() == nullptr)
 		throw std::runtime_error(
-			"场景含 alphaMode=\"BLEND\" 图元，但 configs/scene.lua 没有 environment 段 —— "
+			"场景含 alphaMode=\"BLEND\" 图元，但没有生效的 environment 段 —— "
 			"透明前向着色（transparent.frag）要采 env cubemap（binding 4/5），没有 env 资产就烘不出 "
 			"mapping，Vulkan 会在建 shader 时报 VUID-VkShaderCreateInfoEXT-flags-11292。"
-			"修法：给 scene.lua 配 environment 段（hdr 或 dir/faces），或把该资产的材质改成 OPAQUE。");
+			"修法：给该模型的 sidecar（出厂场景 = assets/bistro_exterior.rgl.lua 的 "
+			"scene.environment 段）或全局 configs/scene.lua 的 environment 段配 hdr 或 dir/faces"
+			"（全局写了来源字段就整块用全局来源；只写 intensity 不压来源）或把该资产的材质改成 OPAQUE。");
 }
 /** 接口注释见 main.cppm（声明处）——本单元是它的**唯一定义处**，main:scene 的注册循环经主接口调用。 */
 std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent) {
@@ -400,6 +403,30 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 	}
 	return out;
 }
+/** applySceneDefaultsFromSidecars 定义（声明与调用时序契约见 main.cppm；规则本体在 rlbase）。 */
+void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& assets,
+	entt::registry& registry) {
+	std::vector<SceneDefaultsSource> sources;
+	for (const auto& um : assets.models) {
+		if (!um.profile || !um.profile->scene)
+			continue;
+		// 键 = **sidecar 路径**而不是模型路径：合并冲突的消息要直接指到人该改的那个文件
+		// （A6 一对一 ⟹ 两者一一对应，信息量在这里是 sidecar 那侧更有用）。
+		sources.push_back(
+			SceneDefaultsSource{.file = sidecarPathFor(um.file), .scene = *um.profile->scene});
+	}
+	orThrow(applySceneDefaults(scene, sources), "sidecar 场景默认合并失败");
+	// 热重载要重放的那份输入（不存它 = 运行中碰一次 scene.lua 就把 sidecar 默认打回引擎默认；
+	// 空 vector = 门关，重放一条都不动）。
+	registry.ctx().emplace<SceneSidecarDefaults>(SceneSidecarDefaults{.sources = sources});
+	// 🔴 补写 SceneEnv（wireSceneEnvContexts 跑在本调用**之前**，那时出厂 scene.lua 里已经没有
+	// 这些值了）：不补 = 出厂 AO 强度停在引擎默认 0 ⟹ 截图锚必红（时序 → main.cppm 声明处）。
+	// intensity / shBandGain 不在这里：它们由 uploadEnvironment（紧随本调用之后）统一回填。
+	auto& envCtx = registry.ctx().get<SceneEnv>();
+	envCtx.exposure = scene.exposure;
+	envCtx.aoStrength = scene.aoStrength;
+}
+
 /** env cubemap 上传 + SceneEnv 回填（hdr 优先路径缺失回落 faces PNG）。 */
 void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& device,
 					   const SceneConfig& scene, entt::registry& registry) {

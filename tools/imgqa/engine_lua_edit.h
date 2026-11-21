@@ -103,6 +103,21 @@ std::size_t countTableKeyHits(const std::string& text, const std::string& table,
 void overrideValueInTable(std::string& text, const std::string& file, const std::string& table,
     const std::string& key, const std::string& newValue);
 
+/**
+ * 表内覆写的「缺席就写进去」版：判据逐字同 `overrideValueInTable`（表跨度 / 注释排除 /
+ * 命中不唯一即抛），只有"键未命中"这一支不同 —— 抛变成插进表体，整张表缺席则在 return
+ * 表尾追加 `table = { key = value }`。
+ *
+ * 存在的理由 = 2026-11-21 场景默认下沉：出厂 `configs/scene.lua` 不再逐条写
+ * `environment.intensity` / `ao.strength`（它们变成资产 sidecar 的 `scene` **默认值**），
+ * 而 imgqa 的 envIntensity / aoStrength 覆写门要表达的正是「这次运行**显式**用这个值」
+ * ⟹ 该把它写进全局配置（引擎据此置对应的 `*Overridden` ⟹ 该覆盖单元压过 sidecar；
+ * `environment.intensity` 是独立单元，只写它**不压**天空来源 → `docs/场景配置下沉_plan.md` §2），
+ * 不是回去改 sidecar。规则 → `docs/场景配置下沉_plan.md`。
+ */
+void forceValueInTable(std::string& text, const std::string& file, const std::string& table,
+    const std::string& key, const std::string& newValue);
+
 /// 花括号是否配对（跳过 `--` 行注释后计数）。生成期语法护栏的判据本体，见实现处注释。
 [[nodiscard]] bool bracesBalanced(const std::string& src);
 

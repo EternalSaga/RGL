@@ -30,7 +30,7 @@ import scene;  // 头区 UBO（binding 22）：readSceneEyePos / readAoStrength 
 [[vk::binding(5, 0)]] SamplerState pointSampler;  // AO 专用 NEAREST sampler（不可用共享
                                                   // sampler：那份是 LINEAR，而深度图不可过滤）
 
-// ---- 调参常量（look-dev 值；configs/scene.lua 的 ao.strength 只控"施加多强"）----
+// ---- 调参常量（look-dev 值；ao.strength 键只控"施加多强"，出厂值在 sidecar 的 scene.ao 段）----
 // 采样数：GPU 预算硬约束（Phase 9：≤3 ms/帧余量）下 12 是 1280×720 的甜点，再加收益
 // 递减而 pass 时长线性增长。
 static const int kSampleCount = 12;
@@ -103,7 +103,7 @@ float main(AoInput input) : SV_Target
     const float2 stepUv = max(kRadius / pixelWorld, 1.0) * texel;
 
     // ===== 分支区：以下不再有任何求导 =====
-    // 强度 = 0 = 关闭（configs/scene.lua ao.strength 缺省 0 → 头区 envParams.w）。早退让
+    // 强度 = 0 = 关闭（ao.strength 键：引擎默认 0 → 头区 envParams.w；出厂 0.5 来自 sidecar）。早退让
     // "默认关闭"真正零成本：12 采样核整段跳过，只留一次纹理读 + 导数。tonemap 侧按同一
     // strength 旁路，故关闭时输出逐位等于加 AO 之前（BIT-IDENTICAL 基线不受影响）。
     if (readAoStrength() <= 0.0)

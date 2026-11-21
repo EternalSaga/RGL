@@ -358,21 +358,65 @@ std::string topLevelValueOf(const std::string& text, const std::string& key,
     return v.substr(a, v.find_last_not_of(" \t\r\n") - a + 1);
 }
 
-std::size_t countTableKeyHits(const std::string& text, const std::string& table,
-    const std::string& key, const std::string& file)
+namespace {
+
+/// 表头定位（`countTableKeyHits` 与 `replaceOrInsertInTable` 共用这一处口径）：按"顶层键"
+/// 找 `table`，要求其后（跳过 `=` 与空白）是 `{`，返回该 `{` 的下标；表不在场 = npos。
+/// 不抄字面量 `table = {`——那会对齐排版（`pcss  = {`）失效，而失效形态是「计数恒 0」。
+size_t findTableOpenBrace(const std::string& text, const std::string& table)
 {
-    // 表头按 `overrideValueInTable` 同一套口径找（顶层键 + 其后是 `{`），不抄一份字面量
-    // `table = {`——那会对齐排版（`pcss  = {`）失效，而失效形态是「计数恒 0」。
-    size_t head = std::string::npos;
     for (const auto hit : findKeyHits(text, table)) {
         size_t i = hit + table.size();
         while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '='))
             ++i;
-        if (i < text.size() && text[i] == '{') {
-            head = i;
-            break;
-        }
+        if (i < text.size() && text[i] == '{')
+            return i;
     }
+    return std::string::npos;
+}
+
+/// 表内覆写的**本体**：`overrideValueInTable` 与 `forceValueInTable` 共用一份判据，
+/// 差别只在 `insertIfMissing` 那一支（未命中 = 抛 vs 插）。三条边界（表跨度限定 /
+/// 注释行排除 / 命中不唯一即抛）因此只有一处实现。
+void replaceOrInsertInTable(std::string& text, const std::string& file, const std::string& table,
+    const std::string& key, const std::string& newValue, bool insertIfMissing)
+{
+    const size_t head = findTableOpenBrace(text, table);
+    if (head == std::string::npos)
+        throw std::runtime_error("交付配置 " + file + " 里没有表 `" + table
+            + "`（或它不是表），无法覆写 " + key + "——拒绝在旧值上下判据");
+    const auto span = valueSpanAt(text, head, file, table);
+    const auto inner = findKeyHits(text, key, span.first, span.first + span.second, false);
+    if (inner.empty()) {
+        if (!insertIfMissing)
+            throw std::runtime_error("交付配置 " + file + " 的 `" + table
+                + "` 表里没有键 `" + key
+                + "`（表跨度内未命中 = 不越界去别的表找，那会改错块）");
+        // 键缺席 ⟹ 插在**表体开头**（`{` 之后），缩进沿用表体第一行。插而不是抛的前提见
+        // 头文件对 forceValueInTable 的注释（调用方要的就是"这次显式写这枚键"）。
+        const size_t nl = text.find('\n', head);
+        const size_t bodyStart = (nl == std::string::npos) ? text.size() : nl + 1;
+        size_t ind = bodyStart;
+        while (ind < text.size() && (text[ind] == ' ' || text[ind] == '\t'))
+            ++ind;
+        const std::string indent = text.substr(bodyStart, ind - bodyStart);
+        text.insert(head + 1, "\n" + indent + key + " = " + newValue + ",");
+        return;
+    }
+    if (inner.size() > 1)
+        throw std::runtime_error("交付配置 " + file + " 的 `" + table + "` 表里 `" + key
+            + "` 命中 " + std::to_string(inner.size()) + " 处，覆写目标不唯一");
+    const size_t eq = text.find('=', inner[0] + key.size());
+    const auto val = valueSpanAt(text, eq + 1, file, table + "." + key);
+    text.replace(val.first, val.second, newValue);
+}
+
+}  // namespace
+
+std::size_t countTableKeyHits(const std::string& text, const std::string& table,
+    const std::string& key, const std::string& file)
+{
+    const size_t head = findTableOpenBrace(text, table);
     if (head == std::string::npos)
         return 0;
     const auto span = valueSpanAt(text, head, file, table);
@@ -384,31 +428,26 @@ std::size_t countTableKeyHits(const std::string& text, const std::string& table,
 void overrideValueInTable(std::string& text, const std::string& file, const std::string& table,
     const std::string& key, const std::string& newValue)
 {
-    // 表头：先按"顶层键"口径找 `table`，再要求其后（跳过 `=` 与空白）是 `{`
-    size_t head = std::string::npos;
-    for (const auto hit : findKeyHits(text, table)) {
-        size_t i = hit + table.size();
-        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '='))
-            ++i;
-        if (i < text.size() && text[i] == '{') {
-            head = i;
-            break;
-        }
+    replaceOrInsertInTable(text, file, table, key, newValue, /*insertIfMissing=*/false);
+}
+
+/// 「缺席就写进去」版的表内覆写（判据逐字同 `overrideValueInTable`，只有未命中那一支不同）。
+/// 为什么必须有它：2026-11-21 场景默认下沉后，出厂 `configs/scene.lua` 不再逐条写
+/// `environment.intensity` / `ao.strength`（它们变成资产 sidecar 的 `scene` **默认**，
+/// 规则 → docs/场景配置下沉_plan.md），而 imgqa 的 envIntensity / aoStrength 覆写门要的是
+/// "这次运行显式用这个值" ⟹ 正确动作是把它写进全局配置（引擎据此置对应的 `*Overridden` 标志
+/// ⟹ 该覆盖单元压过 sidecar；`environment.intensity` 是**独立单元**，只写它不压天空来源，
+/// 见 docs/场景配置下沉_plan.md §2），不是回去改 sidecar（那是默认值而不是覆盖）。
+/// 整张表缺席时走 `appendTopLevelKey` 在 return 表尾一次写全 `{ key = value }`（追加位置是
+/// 语义，理由见该函数注释）；表在场而键缺席时插在表体开头。
+void forceValueInTable(std::string& text, const std::string& file, const std::string& table,
+    const std::string& key, const std::string& newValue)
+{
+    if (findTableOpenBrace(text, table) == std::string::npos) {
+        appendTopLevelKey(text, file, table, "{ " + key + " = " + newValue + " }");
+        return;
     }
-    if (head == std::string::npos)
-        throw std::runtime_error("交付配置 " + file + " 里没有表 `" + table + "`（或它不是表）"
-            "，无法覆写 " + key + "——拒绝在旧值上下判据");
-    const auto span = valueSpanAt(text, head, file, table);
-    const auto inner = findKeyHits(text, key, span.first, span.first + span.second, false);
-    if (inner.empty())
-        throw std::runtime_error("交付配置 " + file + " 的 `" + table + "` 表里没有键 `" + key
-            + "`（表跨度内未命中 = 不越界去别的表找，那会改错块）");
-    if (inner.size() > 1)
-        throw std::runtime_error("交付配置 " + file + " 的 `" + table + "` 表里 `" + key
-            + "` 命中 " + std::to_string(inner.size()) + " 处，覆写目标不唯一");
-    const size_t eq = text.find('=', inner[0] + key.size());
-    const auto val = valueSpanAt(text, eq + 1, file, table + "." + key);
-    text.replace(val.first, val.second, newValue);
+    replaceOrInsertInTable(text, file, table, key, newValue, /*insertIfMissing=*/true);
 }
 
 /// 花括号是否配对（**跳过 `--` 行注释**后计数）。

@@ -35,7 +35,8 @@ module;
  *    模型先算，实机后读。
  *  - 拟合球半径的独立第二实现 = 「视锥 8 角共球」这个几何定义本身（在 double 域解等距方程，
  *    出处 = 球心到近角与远角等距），**不是** `frustumBoundingSphere` 的那两行代数。
- *  - 出厂配置读数：fov / 机位 / 太阳方向 = `configs/camera.lua`、`configs/scene.lua`；
+ *  - 出厂配置读数：fov / 机位 = `configs/camera.lua`；太阳方向 = `assets/bistro_exterior.rgl.lua`
+ *    的 scene.light.direction（2026-11-21 场景默认下沉批起，出厂 light 块不住 scene.lua）；
  *    宽高比 = `configs/runtime.lua` 的 `headless_size = {1280, 720}`；
  *    级联深度界 = 债-139 实机读数（`docs/还债总账.md` 债-139 行，自适应 near 落在 0.05 下限、
  *    远界 1.713496）。运行期的 near/far 要 SceneBounds（要装模型），单测拿不到 ⟹ 取台账里
@@ -120,7 +121,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** `configs/camera.lua` 的交付机位（绝对层，double）。 */
 const glm::dvec3 kEyeAbs{1.1, 0.75, 1.05};
 const glm::dvec3 kTargetAbs{0.14, 0.12, 0.02};
-/** `configs/scene.lua` 的 `light.direction`（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /**

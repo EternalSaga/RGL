@@ -13,7 +13,10 @@ module;
  * （零设备、零窗口，`just test` 跑）。
  *
  * ## 为什么这条值得单测
- * 出厂 `configs/scene.lua` 与 `qa/configs/` 共 13 处引用三张环境贴图。2026-11-12 之前，
+ * 引用 `env/` 下天空图的地方 = `qa/configs/` 若干份 + 出厂场景的那一处。**准确条数不在这里抄**
+ * （抄一次漂一次，实测这句里的旧数字已经和扫描面差过一轮）：条数与图名数由本用例的
+ * 覆盖面读数当场打，低于下限直接红。2026-11-21 起扫描面含 `assets/`（出厂那枚
+ * `environment.hdr` 随场景默认下沉进 sidecar 的 `scene` 段）。2026-11-12 之前，
  * 那枚 23 MB 的 `san_giuseppe_bridge_4k.hdr` **只存在于 gitignore 的 `Bistro_v5_2/`**
  * （`cmake/RglRuntimeAssets.cmake` 的注释还写着"缺失时告警回落 faces PNG，干净 checkout
  * 仍可运行"）。实测该句对 rtgi 这条路径不成立：素材缺失 → 天空表烘焙 `TextureDecodeFailed`
@@ -98,16 +101,23 @@ struct EnvRef {
 	std::string name;    // 去掉 env/ 前缀的图名
 };
 
-/// 扫 configs/ 与 qa/configs/ 下全部 .lua，收集 `hdr = "env/<名>"` 引用。
+/// 扫 `configs`、`qa/configs` 与 **`assets`**（sidecar）下全部 .lua，收集 `hdr = "env/<名>"` 引用。
+/// `assets` 这一格是 2026-11-21 场景默认下沉批补的：出厂那枚 `environment.hdr` 从
+/// `configs/scene.lua` 搬进 `models/名字.rgl.lua` 的 `scene` 段，扫描面不加 `assets` 就会**看不见**
+/// 它。⚠ 读数（2026-11-21 本机变异）：`configs` 现在 0 处、`qa/configs` 15 处、`assets` 1 处；
+/// 用例在本函数扫描面**含不含 `assets`** 两种情况下**都绿**（断言数 22 vs 21）——出厂这张
+/// `san_giuseppe_bridge_4k.hdr` 同时被 15 处 QA 引用兜着，所以本批**没有**新增一条会红的判据。
+/// 这格扫描面挡的是未来的形态：**只有** sidecar 引用的图（新资产自带天空而 QA 没抄）——那种引用
+/// 若不在扫描面里，缺失时只有一条 warn + 回落 faces PNG，正是要拦的静默降级。
 std::vector<EnvRef> collectEnvRefs() {
 	// raw string 用 rx 定界符：模式里有 `)"`（捕获组收尾紧跟引号），裸 R"(...)" 会被提前终止
 	// （同一个坑在 tools/imgqa/engine_profile.cpp 的注释里也记着）。
 	static const std::regex rx(R"rx(hdr\s*=\s*"env/([^"]+\.hdr)")rx");
 	std::vector<EnvRef> refs;
-	for (const char *dir : {"configs", "qa/configs"}) {
+	for (const char *dir : {"configs", "qa/configs", "assets"}) {
 		const fs::path base = repoRoot() / dir;
 		if (!fs::is_directory(base))
-			continue;  // 覆盖面由下面的下限断言兜，这里不出声是为了让两个目录各自可缺
+			continue;  // 覆盖面由下面的下限断言兜，这里不出声是为了让各目录可缺
 		for (const auto &e : fs::recursive_directory_iterator(base)) {
 			if (!e.is_regular_file() || e.path().extension() != ".lua")
 				continue;

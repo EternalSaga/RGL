@@ -452,23 +452,48 @@ void testLuaEditBlockBoundary(Checker& c)
             && both.find("intensity = 0.25") < both.find("light = {"),
         "实得文本: " + both);
 
-    // 真交付靶阳性锚点（selftest_shadow「交付配置改了形」同款形状）：消费方 = makeProfile 的
-    // envIntensity 覆写门（engine_profile.cpp）。边界若把交付路径一起杀掉，这里先红；
-    // environment 里若哪天没了 intensity，这里同样先红（那时该改的是调用方，不是静默改错块）。
+    // 真交付靶（selftest_shadow「交付配置改了形」同款形状）：消费方 = makeProfile 的
+    // envIntensity / aoStrength 覆写门（engine_profile.cpp）。
+    // 🔴 2026-11-21 场景默认下沉：这两枚键**不再**写出厂 configs/scene.lua（值搬进
+    //   models/bistro_exterior.rgl.lua 的 `scene` 段当**默认**，规则 → docs/场景配置下沉_plan.md），
+    //   而门要的语义本来就是"这次运行显式用这个值" ⟹ 调用方改走 `forceValueInTable`
+    //   （缺席即插）。本锚因此钉四件事：
+    //   ① 前提守卫：出厂文件里这两枚键**确实不在**（若哪天又写回来，"缺席即插"的路径就没跑在
+    //     被测形态上，锚点会静默退化成恒真 —— 那时该改这条用例，别让它假绿）；
+    //   ② 插出来的键必须落在**目标表的跨度内**（`countTableKeyHits` 就是那条跨度的读数器，
+    //     插错表它数到 0）；
+    //   ③ 严格版（overrideValueInTable）在真文件上必须**仍然抛** —— 它证明"缺席即插"没有
+    //     顺手把边界放松成"找不到就去别处改"（债-93 那条判据的反面）；
+    //   ④ 插完花括号仍配对（写出语法错的 lua 是最贵的失效：引擎起不来会被读成渲染坏了）。
     std::ifstream sceneIn(projectRoot() + "/configs/scene.lua");
     const std::string scene{std::istreambuf_iterator<char>{sceneIn}, {}};
+    c.chk("lua 表内覆写·出厂 scene.lua 前提守卫：environment 无 intensity 且顶层无 ao 表",
+        countTableKeyHits(scene, "environment", "intensity", "scene.lua") == 0
+            && !hasTopLevelKey(scene, "ao"),
+        "出厂配置里这两枚键又回来了/换了形态 —— 本用例的输入形态随之作废，改用例而不是删断言");
     std::string scene2 = scene;
     bool sceneOk = true;
     try {
-        replaceValueInBlock(scene2, "scene.lua", "environment", "intensity", "0.125");
+        forceValueInTable(scene2, "scene.lua", "environment", "intensity", "0.125");
+        forceValueInTable(scene2, "scene.lua", "ao", "strength", "0.25");
     } catch (const std::exception& e) {
         sceneOk = false;
-        std::printf("  （交付 scene.lua 覆写抛: %s）\n", e.what());
+        std::printf("  （交付 scene.lua 缺席即插抛: %s）\n", e.what());
     }
-    c.chk("lua 表内覆写·真交付 scene.lua：environment.intensity 覆写成功且 light 那份原样",
-        sceneOk && scene2.find("intensity = 0.125") != std::string::npos
-            && scene2.find("intensity = 12.0") != std::string::npos,
-        "environment 无 intensity / 表头排版变了 / 边界误杀交付路径，三选一");
+    c.chk("lua 表内覆写·真交付 scene.lua（缺席即插）：两枚键各落进自己的表且花括号配对",
+        sceneOk && countTableKeyHits(scene2, "environment", "intensity", "scene.lua") == 1
+            && countTableKeyHits(scene2, "ao", "strength", "scene.lua") == 1
+            && bracesBalanced(scene2),
+        "插错表 / ao 表没补出来 / 写出语法错的 lua，三选一");
+    bool strictThrew = false;
+    std::string strictCopy{scene};  // 命名持有：overrideValueInTable 收非常量左值引用
+    try {
+        overrideValueInTable(strictCopy, "scene.lua", "environment", "intensity", "9.9");
+    } catch (const std::exception&) {
+        strictThrew = true;
+    }
+    c.chk("lua 表内覆写·真交付 scene.lua：严格版仍抛（缺席即插没有把边界放松成跨表改键）",
+        strictThrew);
 
     // 债-93 另一半 = `topLevelValueOf` 缺 `eq == npos` 守卫（与 `overrideTopLevelValue` 不对称，
     // `eq + 1` 会回绕）。守卫已补，🔴 但**不给它写锚点**：npos 分支经 `findKeyHits` 不可达

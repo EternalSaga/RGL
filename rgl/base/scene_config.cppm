@@ -28,7 +28,9 @@ namespace RGL {
 // 只要这一枚，不该顺带吃进整份场景配置（含 entities[].physics）→ 新模块文件头。
 
 /**
- * 环境贴图（Phase 5.5：scene.lua environment 段，可选缺省 = 不启用）。faces 按
+ * 环境贴图（Phase 5.5：`scene.lua` 的 environment 段，或模型 sidecar 的 scene.environment 段
+ * ——两个**覆盖单元**各自选边：来源 = hdr/hdr_size/dir/faces，强度 = intensity；全局写了来源
+ * 就整块用全局来源。都没有来源 = 不启用）。faces 按
  * **Vulkan 层序** 0-5 = (+X,−X,+Y,−Y,+Z,−Z) 排列（素材面顺序定案表 =
  * git:phase5_5_plan.md 素材定案；nightSky 层序 1,3,5,6,2,4 / rainbow 方案 B
  * ft,bk,up,dn,rt,lf），完整路径 = dir + "/" + faces[i]。intensity 进 scene data
@@ -173,6 +175,31 @@ export struct SceneConfig {
 	// 为什么必须删（债-184 的病灶本体）：`in_lighting=true` 的 AO 只乘 IBL 漫反射，而出厂
 	// `rtgi.enabled=true` 把那一整项置 0 ⟹ 出厂路径上 AO 对成片零贡献（strength 0↔1 两张截图
 	// 逐位相同），而配置里两个键都写着"开"。
+	// ── 🔴 **显式覆盖标志**（`docs/场景配置下沉_plan.md` 的优先级规则的唯一判据面）──────────
+	// 上面几枚（环境 / 主光 / 曝光 / AO 强度）现在有了**第二个来源** = 资产 sidecar 的 `scene`
+	// 段。规则 = 「全局写了就用全局，全局没写才用 sidecar」，而"写没写"**不能靠比对值**（比对
+	// 值要求先知道默认值，而 sidecar 与引擎默认在出厂态恰好相等：exposure 两边都是 1.0 ⟹ 一比
+	// 就"看不出有没有写"），只能由解析器在**读文件的那一刻**记下"这个键在场"。
+	// 于是这些 bool 是「谁赢」这条规则的唯一真相源：合并函数只读它们，不再自己看文件、
+	// 也不比对默认值（第二份判据 = 迟早漂）。粒度 = **覆盖单元级**，environment 是两个单元
+	// （来源 / 强度），其余一块一个单元。
+	// 🔴 `environmentOverridden` 的置位判据**刻意排除 `sh_band_gain`**（债-175 诊断旋钮）：
+	// 出厂 configs/scene.lua 现在只剩这一枚 environment 键，若"表在场"就算覆盖，sidecar 的天空
+	// 会被整块抑制 = 出厂画面变黑天。排除的正是这个形态（判据 = tests「只有 sh_band_gain」那条）。
+	// 🔴 **`intensity` 不在来源标志里**（2026-11-21 用户拍板的 B 方案）：environment 是**两个**
+	// 覆盖单元 —— 「天空来源」(hdr / hdr_size / dir / faces) 与「强度」(intensity)。
+	// 为什么必须拆：量具的 env-off 臂只表达"这一态把 IBL + 天穹关掉"，它写 `intensity = 0`
+	// 时**不该**顺带决定天空用哪张图；拆之前那枚键会连来源一起压掉（来源变成"只有强度没有图"
+	// 的显式块）⟹ 出厂 rtgi 下直接拒启动（读数 → docs/场景配置下沉_plan.md §7 第 6 条的历史段）。
+	// **来源是主单元**：全局写了来源 ⟹ sidecar 的 environment 整块不参与（含强度）；
+	// 全局只写了强度 ⟹ 来源仍取 sidecar（这一格就是拆的原因）。不做"全局来源 + sidecar 强度"
+	// 这种跨来源混合（四格表 → §2）。
+	bool environmentOverridden = false;  ///< 全局写了 environment 的**来源**字段（hdr/hdr_size/dir/faces）
+	bool environmentIntensityOverridden = false;  ///< 全局**只**写了 environment.intensity（与来源无关）
+	bool lightOverridden = false;        ///< 全局写了 light 段的任一枚字段
+	bool lightsOverridden = false;       ///< 全局写了 lights 数组段（表在场即算：数组无"空字段"可言）
+	bool exposureOverridden = false;     ///< 全局写了顶层 exposure
+	bool aoStrengthOverridden = false;   ///< 全局写了 ao.strength
 	// ── 批 12.6 TAA（时域抗锯齿，scene.lua `taa` 段）──
 	// 批 14.6：**本结构不再持有 TAA 开关**——「TAA 在不在图里」= **图形态**问题，归
 	// runtime.lua 的 `aa` 三态（`RuntimeConfig::aaWantsTaa()`，原 `taa.enabled` 键已删）。

@@ -9,6 +9,10 @@ import vkerror;
 import rllogger;
 import lua_config;
 import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分的输入形态，见模块头）
+export import asset_profile_scene;  // sidecar `scene` 段的 plain 类型 + 严格解析（拆的判据 → 该文件头）。
+                                    // 🔴 **export** import：`AssetProfile::scene` 的公开成员就是这个
+                                    // 类型，消费者（main:assets / scene_sidecar_defaults / tests）一句
+                                    // import asset_profile 就该拿到它（先例 = 本仓 export import env_sh）
 
 /**
  * asset_profile —— 每模型资产 sidecar（`models/<name>.rgl.lua`，债-161）的装载器 + 判据本体。
@@ -53,11 +57,22 @@ import gltf_loader;  // GltfModel / GltfPrimitive（合并点与对账实得分�
  *   先实测再登记。
  *
  * ## 键轨迹与未知键 lint（复用现成机制 = 四份 loader 的每-loader 键表形态，本模块是第五份实例）
- * 键表 / 下钻一层 / 判据本体逐条同 scene_config_impl（债-11 + 债-129 第三刀）：顶层键照记，
- * 键表声明了 `块.` 前缀的块下钻一层记 `块.子键`；数组段（materials）条目子键是数字 ⟹ 下钻
- * 天然不贡献；开放 map 不存在（materials 是数组不是 map）。已知盲区（同 scene_config 的
- * 一层下钻口径）：`asset.bounds` 的二级子键（center/radius）不被采集——写错它由严格解析
- * 报错兜住（bounds 是文档性数据，**文档性但说谎**比缺失更坏，故缺分量/类型错 = 启动错误）。
+ * 键表 / 下钻 / 判据本体逐条同 scene_config_impl（债-11 + 债-129 第三刀）：顶层键照记，键表声明
+ * 了 `块.` 前缀的块下钻记 `块.子键`；🔴 **下钻深度由键表自己决定**（`declaresDeeper`）——
+ * `scene.environment.hdr` 这种**两层**子键若只钻一层，present 里就只有 `scene.environment`，
+ * 键表里那 6 条 `scene.environment.*` 永远不会被比对 = 未知键 lint 对这一段**静默失明**
+ * （判据 = tests「scene 两层键」那条）。数组段（materials）条目子键是数字 ⟹ 下钻天然不贡献；
+ * 开放 map 不存在（materials 是数组不是 map）。已知盲区（照旧）：`asset.bounds` 的二级子键
+ * （center/radius）不被采集——键表里没有 `asset.bounds.center`，采集器就不往那儿钻；写错它由
+ * 严格解析报错兜住（bounds 是文档性数据，**文档性但说谎**比缺失更坏，故缺分量/类型错 = 启动错误）。
+ *
+ * ## `scene` 段是另一条缝（为什么解析不住本文件）
+ * `asset` / `materials` / `pack` 三段答「这份资产自己是什么」，产物在**装载期**就并进 loader
+ * 图元与 rootTransform；`scene` 段答「这份资产在场时场景默认长什么样」，产物要到**装配期**
+ * 合并进 `SceneConfig` 才被消费（时序 → docs/场景配置下沉_plan.md）。输入输出类型与生效阶段
+ * 都不同 ⟹ 类型与解析住 `asset_profile_scene`，本模块只负责：在场与否（optional）、键轨迹、
+ * 以及把它挂进 `AssetProfile::scene`。**合并**再下一层，住 `scene_sidecar_defaults`——那里才
+ * 允许 import `scene_config`（本模块 import 它 = `scene_config:impl → asset_profile →` 环）。
  */
 
 namespace RGL {
@@ -100,6 +115,17 @@ export struct AssetProfile {
 	Asset asset;
 	std::vector<Material> materials;  ///< 有序 = 文件登记序（精确名唯一性由装载期保证）
 	Pack pack;
+	/**
+	 * `scene` 段（场景默认：环境/主光/曝光/AO 强度；类型与校验口径 → `asset_profile_scene`）。
+	 * 🔴 nullopt = **本 sidecar 没有 scene 段** ⟹ 完全不参与合并（现状逐位不变）；
+	 * 有值 = 在场，块内哪个字段没写由各自的 optional 表达。
+	 * 语义边界（用户拍板的扩展，判据与取舍 → `docs/场景配置下沉_plan.md`）：这里放的是
+	 * 「**这份资产在场时场景默认长什么样**」，不是资产固有事实，也**不是实例属性**——
+	 * 同一个模型摆进两张场景拿不到两套天空。
+	 * 消费点不在本模块：合并发生在装配期 `scene_sidecar_defaults`（`main:assets` 调用），
+	 * 因为要同时吃 `SceneConfig`，而那个类型不许进本模块（import 方向 → 文件头）。
+	 */
+	std::optional<SceneDefaults> scene;
 };
 
 /**
@@ -248,7 +274,9 @@ namespace {
  * 🔴 **没有 `useProfile`，且不许加**——它的"未知"状态就是 A6 活口在前向兼容方向上的门
  * （模块头「A6 落点」）；同理，任何未来键先改键表再写解析，顺序反了 = 静默忽略新键。
  * materials 是数组段（条目字段 name/style，同 material_styles 形态）；asset.bounds 只到
- * 块名一层（二级子键不被采集 = 已知盲区，兜底 = 严格解析报错，见模块头）。
+ * 块名一层（二级子键不被采集 = 已知盲区，兜底 = 严格解析报错，见模块头）；scene 段是**两层**
+ * 点分键（`scene.environment.hdr`）⟹ 采集器要多钻一层，且 `scene.environment` 这类中间路径
+ * 由 isKnownAssetKey 认成已知（判据与「要不要再钻」同一个 declaresDeeper，两处不各写一遍）。
  */
 constexpr std::string_view kAssetProfileKeys[]{
 	"asset.unitScale",
@@ -258,56 +286,85 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"materials.name",
 	"materials.style",
 	"pack.mustL0Diag",
+	// scene 段（两层子键 ⟹ 采集器要多钻一层，判据 = declaresDeeper；解析本体在
+	// asset_profile_scene.cppm，值域口径逐条对齐 configs/scene.lua 的全局解析）
+	"scene.environment.hdr",
+	"scene.environment.hdr_size",
+	"scene.environment.dir",
+	"scene.environment.faces",
+	"scene.environment.intensity",
+	"scene.light.direction",
+	"scene.light.color",
+	"scene.light.intensity",
+	"scene.light.ambient",
+	"scene.exposure",
+	"scene.ao.strength",
 };
 
 /**
- * 键表是否声明了 `块.` 前缀的点分键（= 该块是固定字段块，可下钻；declaresNestedKeys 同判据）。
- * @param block 顶层键名（候选块名）
+ * 键表里是否存在比 `prefix` **更深一层**的键（`prefix` 是中间块名，例如 `scene` 相对
+ * `scene.environment.hdr`、`scene.environment` 相对同一条）。两个用途共用同一个判据：
+ * ① 采集器要不要继续下钻（`scene` 两层键由此被看见，只钻一层 = 那 6 条键永远比不到）；
+ * ② present 里的**点分中间名**（`scene.environment`）算不算已知键——它是采集器为了「还能再
+ * 钻」而顺手记下的路径，不是用户拼错的键，喊它 = 出厂 sidecar 一装载就刷未知键 warn。
+ * 「能不能钻」与「钻出来的名字认不认」因此由同一张表回答，不会出现一处认、一处不认。
+ * @param prefix 已采集到的路径（不带尾点）
  */
-bool declaresNestedKeys(std::string_view block) {
+bool declaresDeeper(std::string_view prefix) {
 	for (const auto& k : kAssetProfileKeys) {
-		const auto dot = k.find('.');
-		if (dot != std::string_view::npos && k.substr(0, dot) == block)
+		if (k.size() > prefix.size() + 1 && k.starts_with(prefix) && k[prefix.size()] == '.')
 			return true;
 	}
 	return false;
 }
 
 /**
- * 「文件里实际出现的键」采集（collectPresentKeys 同构）：顶层键照记；键表声明了 `块.`
- * 前缀的块（asset/materials/pack）下钻一层记 `块.子键`（materials 条目子键是数字 ⟹ 不贡献）。
+ * 「文件里实际出现的键」采集（collectPresentKeys 同构），**递归深度由键表决定**（判据见
+ * declaresDeeper）：记到 `块.子键` 后，只要键表里还有更深的键、且该子值真的是表，就再钻一层。
+ * 数字键（materials 条目、faces 面名）取不到字符串名 ⟹ 天然不贡献，与旧的一层口径同果。
+ * @param table 当前表
+ * @param prefix 已走过的路径（顶层 = 空串）
+ * @param trace 键轨迹（present 追加目标）
+ */
+void collectKeysUnder(const LuaTable& table, std::string_view prefix, AssetProfileKeyTrace& trace) {
+	for (auto&& kv : table.entries()) {
+		std::optional<std::string> k = kv.first.asString();
+		if (!k)
+			continue;
+		const std::string name = prefix.empty() ? *k : fmt::format("{}.{}", prefix, *k);
+		trace.present.push_back(name);
+		if (kv.second.get_type() != LuaType::Table || !declaresDeeper(name))
+			continue;
+		collectKeysUnder(asTable(kv.second), name, trace);
+	}
+}
+
+/**
+ * 顶层入口（保持与 scene_config_impl 同名同签名的既有形状，调用点零改动）。
  * @param root  配置根表
  * @param trace 键轨迹（present 追加目标）
  */
 void collectPresentKeys(const LuaTable& root, AssetProfileKeyTrace& trace) {
-	for (auto&& kv : root.entries()) {
-		std::optional<std::string> k = kv.first.asString();
-		if (!k)
-			continue;
-		trace.present.push_back(*k);
-		if (!declaresNestedKeys(*k) || kv.second.get_type() != LuaType::Table)
-			continue;
-		const LuaTable sub = asTable(kv.second);
-		for (auto&& child : sub.entries())
-			if (std::optional<std::string> ck = child.first.asString())
-				trace.present.push_back(fmt::format("{}.{}", *k, *ck));
-	}
+	collectKeysUnder(root, {}, trace);
 }
 
 /**
- * 单键已知判据（isKnownSceneKey 同判据）：含 `.` 的键必须是键表**精确成员**；
- * 不含 `.` 的键 = 键表任一键名的「`.` 前缀」等于它即已知（顶层块名 asset/materials/pack 走这条）。
+ * 单键已知判据（isKnownSceneKey 同判据）：
+ *  - 含 `.` 的键 = 键表**精确成员**，或 declaresDeeper（中间块名，采集器的副产品）；
+ *  - 不含 `.` 的键 = 键表任一键名的「`.` 前缀」等于它（顶层块名 asset/materials/pack/scene）。
  * @param key present 里的键名
  */
 bool isKnownAssetKey(std::string_view key) {
-	const bool dotted = key.find('.') != std::string::npos;
-	for (const auto& k : kAssetProfileKeys) {
-		const bool hit = dotted ? (k == key)                         // 点分名 = 精确成员
-		                        : (k.substr(0, k.find('.')) == key);  // 无 `.` 时 = 全名比对
-		if (hit)
-			return true;
+	if (key.find('.') == std::string::npos) {
+		for (const auto& k : kAssetProfileKeys)
+			if (k.substr(0, k.find('.')) == key)
+				return true;
+		return false;
 	}
-	return false;
+	for (const auto& k : kAssetProfileKeys)
+		if (k == key)
+			return true;
+	return declaresDeeper(key);
 }
 
 /**
@@ -566,6 +623,41 @@ std::expected<void, Error> parsePack(const LuaTable& root, AssetProfile& profile
 }
 
 /**
+ * `scene` 段调度（类型/校验本体在 `asset_profile_scene.cppm`；本函数只做三件事：键轨迹、
+ * 段在场判断、把结果挂进 `profile.scene`）。
+ * 🔴 键轨迹在段入口**无条件**记全 11 条键（parseAssetSection / parsePack 同口径：覆盖率护栏的
+ * 输入必须与文件内容无关，否则「解析器读了而表不列」那一半判据就只在文件写了键时才跑）。
+ * 缺段 = `profile.scene` 留 nullopt ⟹ 合并侧完全跳过 = 现状逐位不变（门关）。
+ * @param root  sidecar 根表
+ * @param file  来源文件名（只进错误消息）
+ * @return 段形态（`scene` 不是表）/ 子键类型与值域违例 = Error
+ */
+std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile& profile,
+	AssetProfileKeyTrace& trace, std::string_view file) {
+	trace.read.emplace_back("scene.environment.hdr");
+	trace.read.emplace_back("scene.environment.hdr_size");
+	trace.read.emplace_back("scene.environment.dir");
+	trace.read.emplace_back("scene.environment.faces");
+	trace.read.emplace_back("scene.environment.intensity");
+	trace.read.emplace_back("scene.light.direction");
+	trace.read.emplace_back("scene.light.color");
+	trace.read.emplace_back("scene.light.intensity");
+	trace.read.emplace_back("scene.light.ambient");
+	trace.read.emplace_back("scene.exposure");
+	trace.read.emplace_back("scene.ao.strength");
+	auto sec = readSection(root, "scene");
+	if (!sec)
+		return std::unexpected(sec.error());
+	if (!*sec)
+		return {};
+	auto parsed = parseSceneDefaults(**sec, file);
+	if (!parsed)
+		return std::unexpected(parsed.error());
+	profile.scene = *parsed;
+	return {};
+}
+
+/**
  * 合并的**生效半边**：逐图元按精确名查表写 `prim.style`（登记落在 unlit 图元上 = warn
  * 且不写，理由见 applyProfileStyles 接口注释）。与「存在半边」（findUnregisteredNames）
  * 分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记有没有落到图元上」与
@@ -652,6 +744,8 @@ std::expected<std::optional<AssetProfile>, Error> loadAssetProfile(
 	if (auto r = parseMaterials(root, profile, *trace); !r)
 		return std::unexpected(r.error());
 	if (auto r = parsePack(root, profile, *trace); !r)
+		return std::unexpected(r.error());
+	if (auto r = parseSceneSection(root, profile, *trace, path); !r)
 		return std::unexpected(r.error());
 	lintUnknownAssetKeys(*trace);
 	return profile;

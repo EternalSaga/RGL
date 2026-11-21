@@ -182,7 +182,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** `configs/camera.lua` 的交付机位（绝对层，double）。 */
 const glm::dvec3 kEyeAbs{1.1, 0.75, 1.05};
 const glm::dvec3 kTargetAbs{0.14, 0.12, 0.02};
-/** `configs/scene.lua` 的 `light.direction`（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /**

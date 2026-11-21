@@ -645,6 +645,22 @@ export void uploadEnvironment(Resources& resources, Environment& env, DeviceCont
 							  const SceneConfig& scene, entt::registry& registry);
 
 /**
+ * sidecar 场景默认的**装配期接线**（规则本体不在这里，在 `scene_sidecar_defaults`）：
+ * 从 `assets.models[].profile` 收集带 `scene` 段的 sidecar → 合并进 `scene`（就地改写）→
+ * 把收集结果 emplace 进 registry ctx（热重载要重放的那份输入）→ **补写** `SceneEnv` 的
+ * exposure / aoStrength。
+ *
+ * 🔴 调用时序契约 = `uploadModelAssets` **之后**（profile 是它的产物）、`uploadEnvironment`
+ * 与 `registerSceneEntities` **之前**（那两步才是吃 `environment` / `lights` 的人）。
+ * 为什么还要补写 ctx：`SceneEnv` 由 `wireSceneEnvContexts` 在**建后端之前**就 emplace 了，
+ * 那时 scene.lua 里还没有这些值（出厂态它们已搬进 sidecar）——不补写 = 出厂 AO 强度停在
+ * 引擎默认 0 = 截图锚必红（时序与六枚覆盖标志的完整论述 → docs/场景配置下沉_plan.md）。
+ * @note 多模型都带 scene 段 = 抛（拒启动，消息点名两个 sidecar；orThrow 口径）
+ */
+export void applySceneDefaultsFromSidecars(SceneConfig& scene, const UploadedAssets& assets,
+	entt::registry& registry);
+
+/**
  * BLEND 图元的**装配期对账**（透明混合管线刀2）：有 BLEND 图元而 ① 图里没人画透明段
  * 或 ② 没有 env cubemap ⟹ **抛**（拒启动），两条的症状与"为什么必须早于 C1"的实测
  * 全在定义处注释（main_scene.cppm）。

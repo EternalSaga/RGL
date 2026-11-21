@@ -79,13 +79,22 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1696
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1698
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
 //   `toolfix/log/mutate_newgroups{,2,3,4}.txt`：`selftest_region_geom`（两种浮点档 + 单通道
 //   统计 + 通道越界）、`selftest_region_table`（登记表声明格式 / 对账 / `rtgi_hitdist` 不在表里）、
 //   `selftest_region_crops`（图名带腿）、`selftest_rtgi_dolly`（truck 轴闭式）、
+//   2026-11-21 场景默认下沉批：1696 → 1698（两条都在 `testLuaEditBlockBoundary`，动因 =
+//   出厂 `configs/scene.lua` 的 `environment.intensity` / `ao.strength` 搬进资产 sidecar 的
+//   `scene` 段当默认（规则 → `docs/场景配置下沉_plan.md`），imgqa 的 envIntensity / aoStrength
+//   覆写门改走 `forceValueInTable`「缺席即插」）：① **前提守卫**——出厂文件里这两枚键确实不在
+//   （键哪天写回来，这条先红，而不是让"缺席即插"的锚点静默退化成恒真）；② 严格版
+//   `overrideValueInTable` 在同一份真文件上**必须仍抛**（防"缺席即插"顺手把债-93 的表跨度
+//   边界放松成跨表改键）。原「真交付锚」改写成"两枚键各落进自己的表 + 花括号仍配对"，条数不变。
+//   可红性逐条核过：① 往出厂 environment 块写回 `intensity` 即红；② 把严格版的未命中分支
+//   也改成插即红；改写那条把插入落到表外（文件尾）即红（`countTableKeyHits` 数到 0）。
 //   2026-11-20 F2 批：1705 → 1711（N0/N1 profile 显式 `nrd_shape` + `nrd_split_tail` +
 //   `wet_spec_filter/firefly`，共 6 条；变异 = 把 N0 的 `nrd_shape` 分支写成 true，自检在
 //   N0 那条红，见 `toolfix/log/mutate_nrd_n0.txt`）。

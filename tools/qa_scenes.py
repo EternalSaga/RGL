@@ -64,7 +64,7 @@
 # ## 各场景的诚实定位
 #
 # - cornell_box：**只是 Cornell box 的几何**。真正的标志性特征是面光源 + 颜色溢出，
-#   本引擎没有面光源（只有方向光 + 环境 cubemap，见 configs/scene.lua light 段），
+#   本引擎没有面光源（只有方向光 + 环境 cubemap，见 assets/bistro_exterior.rgl.lua 的 scene.light 段），
 #   所以它验证的是「几何正确性 + 双色墙 + 多材质 + AO 接触」，**不是**辐射度量学意义上的
 #   Cornell box 基准，不要拿它跟经典 radiance 参考图对比。
 # - shadow_rig：最重要。按 skill rgl-verify「阴影验收判据」硬要求 1-3 设计（阳性锚点 /
@@ -724,7 +724,7 @@ class Scene:
 # 场景 1：cornell_box —— 只有几何是 Cornell 的
 # ---------------------------------------------------------------------------
 # 诚实声明（务必读）：经典 Cornell box 的标志性物理 = **面光源** + 墙间**颜色溢出**
-# （color bleeding）。本引擎没有面光源（只有方向光 + 环境 cubemap，configs/scene.lua），
+# （color bleeding）。本引擎没有面光源（只有方向光 + 环境 cubemap，assets/bistro_exterior.rgl.lua），
 # 所以本场景实际验证的是：闭合几何正确性、红/绿双色墙 + 多材质、接触区 AO（SSAO
 # 盒角/球底梯度）、以及「纯色块 ↔ objectID」反解链路本身。不要拿它和经典 radiance
 # 参考图对比，那是在比一个本引擎没有的功能。
@@ -783,7 +783,7 @@ def scene_cornell_box() -> Scene:
 # ---------------------------------------------------------------------------
 # 按 skill rgl-verify「阴影验收判据」硬要求设计，逐条对应：
 #
-# 【要求 1 阳性锚点】anchor_cube_near：在默认主光（configs/scene.lua
+# 【要求 1 阳性锚点】anchor_cube_near：在默认主光（assets/bistro_exterior.rgl.lua
 #   direction = (0.5,-0.75,-0.45)，仰角 ≈ 48°）下**必然**投影。影位移精确值 =
 #   高度 h × (d.x/|d.y|, d.z/|d.y|) = h × (2/3, -3/5)，即朝 (+X,-Z)；该象限内
 #   所有遮挡体的影锥两两不相交、锚点影区内只有地面（构建期 assert，见下方校验环）。
@@ -819,7 +819,7 @@ def scene_cornell_box() -> Scene:
 # 地面刻意取亮黄而非白：阴影验收的度量口径是「同材质阴影/受光比」（AGENTS.md 运行
 # 要点——跨图全局百分位不可比），接收面需要亮、纯色、非近白。
 
-SUN = (0.5, -0.75, -0.45)  # configs/scene.lua light.direction（锚点判据的前提）
+SUN = (0.5, -0.75, -0.45)  # assets/bistro_exterior.rgl.lua 的 scene.light.direction（锚点判据的前提）
 # 单位高度影位移 = (d.x/|d.y|, d.z/|d.y|) = (2/3, -3/5)，与归一化无关（比例式）
 SHADOW_OFF = (SUN[0] / -SUN[1], SUN[2] / -SUN[1])
 
@@ -862,7 +862,7 @@ def scene_shadow_rig() -> Scene:
         cascade_camera=cam_a,
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（锚点判据的前提）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（锚点判据的前提）"},
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "cascadeReference": {
                 "runtimeAdaptive": True,
@@ -1025,7 +1025,7 @@ def scene_izb_rig() -> Scene:
         cascade_camera=None,  # 场景仅数十米，跨级联不是本 rig 的断言对象（那是 shadow_rig 职责）
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（全部影位移判据的前提）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（全部影位移判据的前提）"},
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "thicknessLadder": [
                 {"name": "bar_thick", "sectionMeters": 0.4, "heightMeters": 2.0},
@@ -1527,7 +1527,7 @@ def scene_penumbra_ladder() -> Scene:
         },
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（闭式解的前提）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提）"},
             "sunElevationDeg": math.degrees(LADDER_SUN_ELEV),
             "penumbraPerMeterOfGap": {
                 "formula": "W/h = cot(e-a/2) - cot(e+a/2)，a = pcss.sun_degrees",
@@ -2353,7 +2353,7 @@ def scene_shadow_grain() -> Scene:
                            "target": list(C), "fovDegrees": GRAIN_FOV}},
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（= ProfileOpts::lightDir 同值）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
             "wallDn": GRAIN_DN,
             "grooves": [{"depthM": _f32(g["depth"]), "bandM": _f32(g["band"]),
                          "gapWM": _f32(g["gapW"]), "cellM": _f32(g["cell"]),
@@ -2471,7 +2471,7 @@ def scene_shadow_grain() -> Scene:
 #   ② 绝对仪器的**本影面积存活率是反向误导的**：那个坏形态读 **1.0022（比参照还"好"）**
 #     ——粗簇轮廓比原始几何略胖，把丢掉的影子补回来还倒赚。
 # **根因是参照本身也是渲染。** 本靶把真值换成算术：本文件上方
-# `SUN = (0.5,-0.75,-0.45)`（= configs/scene.lua light.direction，仰角 48.11°）与
+# `SUN = (0.5,-0.75,-0.45)`（= assets/bistro_exterior.rgl.lua 的 scene.light.direction，仰角 48.11°）与
 # `SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y) = (0.6667,-0.6)`（单位高度的影位移），
 # 于是**高度 H 的竖直挡板，其远侧影边落在 u = 板远侧面 + |SHADOW_OFF|·H**
 # （u = 光的水平行进方向单位线；|SHADOW_OFF| = 0.90140）。闭式，无参照渲染。
@@ -2900,7 +2900,7 @@ def scene_shadow_edge_rig(thicknesses: list | None = None, scan: bool = False,
                  "y=0（本靶唯一平地，无起伏）——接收面一斜，影边在世界 u 上的落点带 "
                  "Δz·cot 项，误差随板位系统漂移；② 板的远侧影缘**竖直且垂直于光的水平"
                  "行进方向**（长边 ⊥ u 由几何钉死）——板转个角，影边成斜线，扫描线读到"
-                 "的是混合位置；③ 光方向 = SUN=(0.5,−0.75,−0.45)（configs/scene.lua "
+                 "的是混合位置；③ 光方向 = SUN=(0.5,−0.75,−0.45)（assets/bistro_exterior.rgl.lua "
                  "light 段）——harness/RPC 改光后一切真值坐标必须按新光向重算，本 manifest "
                  "全部作废；④ 板是**不透明竖直板**，材质非 doubleSided（双面条目不进簇 "
                  "LOD 路径 = 判据恒绿的静默失效，loader 契约见 qa_scenes 头注）。"
@@ -2941,7 +2941,7 @@ def scene_shadow_edge_rig(thicknesses: list | None = None, scan: bool = False,
         },
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（闭式解的前提③）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提③）"},
             "sunElevationDeg": math.degrees(math.asin(-SUN[1] / math.sqrt(sum(v * v for v in SUN)))),
             "shadowOffsetPerMeterOfHeight": [SHADOW_OFF[0], SHADOW_OFF[1]],
             "edgeOffsetPerPlate": band,
@@ -3468,7 +3468,7 @@ def scene_shadow_wall_rig() -> Scene:
                  "「射线命中门面矩形」这条闭式判据，画内混进别的几何它认不出来；"
                  "③ 杆影是竖直线段（e1·L = 0，由法线选型钉死）——杆影一旦斜了，接缝与影缘的夹角"
                  "就小，受影响的像素面积塌成一条线；④ 光方向 = SUN=(0.5,−0.75,−0.45)"
-                 "（configs/scene.lua light 段），改光后本 manifest 全部作废；⑤ 末级淡出"
+                 "（assets/bistro_exterior.rgl.lua 的 scene.light 段），改光后本 manifest 全部作废；⑤ 末级淡出"
                  "（shadow.slang ⑦，t>0.866 吃 cov）由 assert ④ 把全部档挡在射程内；"
                  "⑥ 级联 splits/texel 是**闭式预测**（公式链 = 引擎复刻），运行期相机或内容变了"
                  "会漂——仪器按 manifest 机位采集并逐数对账，漂移即红。"
@@ -3478,7 +3478,7 @@ def scene_shadow_wall_rig() -> Scene:
         cameras=cams,
         extra={
             "defaultLight": {"direction": list(SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（闭式解的前提④）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（闭式解的前提④）"},
             "measure": {
                 "captureSize": list(WALL_CAPTURE),
                 "fovDegrees": WALL_FOV,
@@ -3622,7 +3622,7 @@ def scene_shadow_wall_rig() -> Scene:
 # 直接把「MASK 到底有没有做 alpha-test」读成一个数：比值 ≈ alphaCoverage = 0.5。
 #
 # ## 几何与闭式
-# 光方向 = `configs/scene.lua` 的 direction = (0.5, -0.75, -0.45)（引擎消费时归一化，
+# 光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction = (0.5, -0.75, -0.45)（引擎消费时归一化，
 # 比值 (x,z)/(-y) 与归一化无关）。卡片是水平面（法线 +Y）、高 h = 1.0、半边长 0.3。
 # 世界点 p 沿光落到 y=0 的落点 = p + t·d，t = h/(-d.y) ⟹ 水平偏移
 #   off = (d.x, d.z)·h/(-d.y) = (0.6667, -0.6)·1.0
@@ -3642,7 +3642,7 @@ def scene_shadow_wall_rig() -> Scene:
 #   ④ 两个落区之间、落区与任一卡片之间，屏幕四边形**不交**（SAT）；
 #   ⑤ 每个落区投影面积 ≥ 2500 px²、bbox 两边 ≥ 40 px（满足 J1 的 0.10 容差推导：
 #      PCF 边缘带 / 纹素对齐差是**边缘**量，区域太小会被它主导）。
-CUTOUT_SUN = SUN                      # 与 configs/scene.lua 的 light.direction 同源
+CUTOUT_SUN = SUN                      # 与 assets/bistro_exterior.rgl.lua 的 scene.light.direction 同源
 CUTOUT_GROUND_HALF = 10.0             # 地面半边长（m）；20×20
 CUTOUT_CARD_HALF = 0.3                # 卡片半边长（m）⟹ 0.6×0.6
 CUTOUT_HEIGHT = 1.0                   # 卡片离地高度（m）
@@ -3795,7 +3795,7 @@ def scene_shadow_cutout() -> Scene:
         cameras={"cutout": dict(CUTOUT_CAM)},
         extra={
             "defaultLight": {"direction": list(CUTOUT_SUN), "intensity": 12.0,
-                             "source": "configs/scene.lua light 段（= ProfileOpts::lightDir 同值）"},
+                             "source": "assets/bistro_exterior.rgl.lua 的 scene.light 段（= ProfileOpts::lightDir 同值）"},
             "measure": {
                 "captureSize": list(CUTOUT_CAPTURE),
                 "lightDir": list(CUTOUT_SUN),

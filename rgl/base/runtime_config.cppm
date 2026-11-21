@@ -1237,11 +1237,10 @@ export struct RuntimeConfig {
 	 * 回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态（对照
 	 * `rtgiSurfaceProbesConsume` 那条同族裁决）。
 	 *
-	 * ⚠ **门开态不做逐位锚**：带时域历史的路径项目已有口径（`just regress` 的「带时域历史的档
-	 * 不做位比」），本门虽无历史，但样本随 `frameIndex` 变 ⟹ 逐帧不同图。门开的验收 = 零 VVL
-	 * error + 图非黑/非常量 + 与 GT 的相关为正 + **逐 pass GPU 毫秒读数**。§3.6 那句
-	 * 「`just gates` 第五步若要纳入实时门是一次判据体系改动，需要单独拍板」本刀**仍未**做——
-	 * 没翻任何默认，`rtgi-gate-on` 吃的仍是 `rtgi.realtime = false` 的出厂态。
+	 * ⚠ **门开态验收**：`just shot --start-frame 64` 钉住绝对帧号后逐位可复现（当代锚
+	 * `649ede97e5f6d2f7`）；判定 = SSIM ≥ 标定档 + 逐位哈希旁证（债-196），另加零 VVL error
+	 * 与逐 pass GPU 毫秒读数。`just gates` 第五步 `rtgi-gate-on` 已在门禁中，吃的是出厂实时档。
+	 * 锚与配方 → `configs/runtime.lua` 本键注释 + `docs/还债总账.md` 红线块。
 	 */
 	bool rtgiRealtime = false;
 

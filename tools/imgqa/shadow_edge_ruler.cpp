@@ -9,7 +9,7 @@
 //     **1.0022（比参照还"好"）**——粗簇轮廓比原始几何略胖，把丢掉的影子补回来还倒赚。
 // **根因是参照本身也是渲染。** 本仪器把真值换成算术：qa_scenes.py 的 `shadow_edge_rig`
 // 靶里，高度 H 的竖直挡板其远侧影边落在世界 u = 板远侧面 + |SHADOW_OFF|·H
-// （SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y)，SUN = configs/scene.lua 的 light.direction）。
+// （SHADOW_OFF = (SUN.x/−SUN.y, SUN.z/−SUN.y)，SUN = assets/bistro_exterior.rgl.lua 的 scene.light.direction）。
 // 读数 = cov 沿世界扫描线的 50% 过零点（线性插值）〔🔴 此句为立项原文，「50% 绝对」已被
 // E1 修正为**自身过渡中点（相对阈值）**——真值定义不变，变的只是影边在 cov 上的取点法〕；
 // 误差 = 实测 − 真值（世界 mm）。

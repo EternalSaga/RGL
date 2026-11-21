@@ -151,7 +151,7 @@ constexpr float kAspect = 16.0f / 9.0f;
 /** 级联深度界的出厂读数（出处 = `docs/还债总账.md` 债-139 行的实机记录）。 */
 constexpr float kNearRaw = 0.05f;
 constexpr float kFarRaw = 1.713496f;
-/** `configs/scene.lua` 的 `light.direction`（消费时归一化）。 */
+/** 出厂主光方向 = `assets/bistro_exterior.rgl.lua` 的 scene.light.direction（消费时归一化）。 */
 const glm::vec3 kSunDir{0.5f, -0.75f, -0.45f};
 
 /** 出厂主光（只 direction 参与光空间基）。 */

@@ -1,11 +1,13 @@
 module;
 #include <doctest/doctest.h>
+#include <glm/glm.hpp>  // scene 段的三元表判据要直接写 glm::vec3（各库的 GMF include 不导出）
 #include <bit>         // std::bit_cast（逐位比较：恒等早退的判据是位形态不是数值）
 #include <cmath>       // std::signbit（−0.0f/0.0f 两枚形态的区分算子）
 #include <filesystem>  // 临时 lua 落盘（AGENTS.md GMF 例外清单成员）
 #include <fstream>
 #include <initializer_list>  // 花括号列表（modules 下不从 import 带进来——rgl-test-discipline §环境坑）
-#include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 下不靠传递 include）
+#include <iterator>    // std::istreambuf_iterator（LogTailer 读日志增量；modules 不靠传递 include）
+#include <ranges>      // std::ranges::count（scene 键轨迹那条用例；同上，不靠传递 include）
 #include <string>
 
 // 债-161 批 A：asset_profile（每模型资产 sidecar 装载器 + 判据本体）的单测。
@@ -58,6 +60,23 @@ module;
 // 16. 出厂草稿的 22 条登记与真实 bistro 的**逐名对账**（0 命中即启动错误）在单测里**打不到**
 //     ——它要 481MB glb，判据落在校验点 e2e（任务验收 4/5：改 primCount / 改名 sidecar）。
 //     本文件只钉「草稿解析干净 + 22 条数值」，不假装钉住了名字对账。
+//
+// 场景下沉批 1 新增（`scene` 段 = 场景默认；类型与校验口径在 asset_profile_scene.cppm）：
+//
+// 17. `parseSceneSection` 的缺段早退删掉 / 各字段的 optional 判据丢掉（"没写"当"写了 0"）
+//     → 「scene 段块内可选」红；present 采集里 `scene` 只钻一层（把 declaresDeeper 的
+//     深度条件写死成 1）→ 「🔴 未知键 lint 能看见 scene 的两层键」的第一条 CHECK 红。
+// 18. `parseSceneDefaults` 四段调度里任一段的解析结果丢掉（不写进 SceneDefaults）
+//     → 「scene 段正常解析」里对应那组断言红（environment/light/exposure/ao 各钉了值，
+//     不是只钉"有值"）。
+// 19. 校验降级（faces 数量、2 的幂、类型判据改成 warn 或直接放行）
+//     → 「scene 段错形态六连」对应那条红（每条都断言 `REQUIRE_FALSE(r.has_value())` +
+//     消息点名键，所以"改成 warn 后返回默认值"同样红）。
+// 20. 键表加了 `scene.*` 而解析器不记键轨迹（或反过来）→ 「键覆盖率护栏」与
+//     「scene 的两层键进键表」双向红（后者额外钉"恰好记一遍"）。
+// 21. `isKnownAssetKey` 的中间路径半边（`declaresDeeper(key)`）删掉 → 同 17 那条用例的
+//     `CHECK_FALSE(hasUnknownKeyWarn(delta, "scene.environment"))` 红：出厂 sidecar 一装载
+//     就刷一串假未知键（warn 一多就等于没有 warn）。
 //
 // ## 临时文件与日志策略
 //
@@ -545,6 +564,151 @@ TEST_CASE("applyProfileStyles：登记名 0 命中 = 启动错误（点名名字
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// scene 段（场景默认；类型与校验口径 → rgl/base/asset_profile_scene.cppm）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("scene 段正常解析：environment / light / exposure / ao 全字段命中（缺段 = nullopt）") {
+	// 变异红线 18。逐字段钉值 = 断言独立于实现：这些数就是出厂 sidecar 里的那批（另有用例
+	// 钉出厂文件本体），不是从被测码里抄出来的。
+	TempLua none("sd_none", "return { asset = { unitScale = 2.0 } }\n");
+	auto r0 = loadAssetProfile(none.pathStr());
+	REQUIRE(r0.has_value());
+	REQUIRE(r0->has_value());
+	CHECK_FALSE(r0->value().scene.has_value());  // 缺段 = 不参与合并（门关）
+
+	TempLua full("sd_full", R"lua(
+return {
+  scene = {
+    environment = { hdr = "env/x.hdr", hdr_size = 1024, dir = "skybox/x",
+                    faces = { "a1","a2","a3","a4","a5","a6" }, intensity = 0.75 },
+    light = { direction = { 0.5, -0.75, -0.45 }, color = { 1.0, 0.98, 0.95 },
+              intensity = 12.0, ambient = { 0.25, 0.25, 0.28 } },
+    exposure = 2.5,
+    ao = { strength = 0.5 },
+  },
+}
+)lua");
+	auto r = loadAssetProfile(full.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	REQUIRE(r->value().scene.has_value());
+	const SceneDefaults& s = *r->value().scene;
+	REQUIRE(s.environment.has_value());
+	CHECK(*s.environment->hdr == "env/x.hdr");
+	CHECK(*s.environment->hdrSize == 1024u);
+	CHECK(*s.environment->dir == "skybox/x");
+	REQUIRE(s.environment->faces.has_value());
+	CHECK((*s.environment->faces)[0] == "a1");
+	CHECK((*s.environment->faces)[5] == "a6");
+	CHECK(*s.environment->intensity == doctest::Approx(0.75f));
+	REQUIRE(s.light.has_value());
+	CHECK(s.light->direction == glm::vec3(0.5f, -0.75f, -0.45f));
+	CHECK(s.light->color == glm::vec3(1.0f, 0.98f, 0.95f));
+	CHECK(*s.light->intensity == doctest::Approx(12.0f));
+	CHECK(s.light->ambient == glm::vec3(0.25f, 0.25f, 0.28f));
+	CHECK(*s.exposure == doctest::Approx(2.5f));
+	REQUIRE(s.ao.has_value());
+	CHECK(*s.ao->strength == doctest::Approx(0.5f));
+}
+
+TEST_CASE("scene 段块内可选：只写一块 ⟹ 其余块与标量留 nullopt（「没写」≠「写了 0」）") {
+	// 变异红线 17（optional 半边）。合并侧整块/逐字段的"不动"判据全靠这几个 nullopt。
+	TempLua f("sd_partial", "return { scene = { exposure = 1.0 } }\n");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	REQUIRE(r->value().scene.has_value());
+	const SceneDefaults& s = *r->value().scene;
+	CHECK_FALSE(s.environment.has_value());
+	CHECK_FALSE(s.light.has_value());
+	CHECK_FALSE(s.ao.has_value());
+	REQUIRE(s.exposure.has_value());
+	CHECK(*s.exposure == doctest::Approx(1.0f));
+}
+
+TEST_CASE("scene 段错形态六连：段不是表 / hdr 非串 / 三元表缺分量 / faces 非 6 / 空面名 / hdr_size 非 2 的幂") {
+	// 变异红线 19：解析侧任一条校验被删（或降级成 warn）→ 对应那条红。口径 = **启动错误**，
+	// 与 asset 段的"登记错了必须炸在登记处"同一条纪律（sidecar 是显式登记，不是可选建议）。
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"sd_sec", "return { scene = 42 }\n", "scene"},
+		{"sd_hdr", "return { scene = { environment = { hdr = 7 } } }\n", "scene.environment.hdr"},
+		{"sd_dir", "return { scene = { environment = { dir = { 1 } } } }\n", "scene.environment.dir"},
+		{"sd_int", "return { scene = { environment = { intensity = \"hot\" } } }\n",
+			"scene.environment.intensity"},
+		{"sd_lightvec", "return { scene = { light = { direction = { 0.5, -0.75 } } } }\n",
+			"scene.light.direction"},
+		{"sd_lightnum", "return { scene = { light = { intensity = \"bright\" } } }\n",
+			"scene.light.intensity"},
+		{"sd_faces5", "return { scene = { environment = { faces = { \"a\",\"b\",\"c\",\"d\",\"e\" } } } }\n",
+			"faces 须恰好 6 项"},
+		{"sd_faces7", "return { scene = { environment = { faces = { \"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\" } } } }\n",
+			"faces 须恰好 6 项"},
+		{"sd_facenum", "return { scene = { environment = { faces = { \"a\",\"b\",\"c\",\"d\",\"e\",7 } } } }\n",
+			"faces[6]"},
+		{"sd_faceempty", "return { scene = { environment = { faces = { \"a\",\"b\",\"c\",\"d\",\"e\",\"\" } } } }\n",
+			"不得为空串"},
+		{"sd_pow2", "return { scene = { environment = { hdr_size = 100 } } }\n", "hdr_size"},
+		{"sd_pow2frac", "return { scene = { environment = { hdr_size = 1024.5 } } }\n", "hdr_size"},
+		{"sd_exp", "return { scene = { exposure = \"bright\" } }\n", "scene.exposure"},
+		{"sd_ao", "return { scene = { ao = { strength = true } } }\n", "scene.ao.strength"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << c.tag);
+		TempLua f(c.tag, c.body);
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+TEST_CASE("🔴 未知键 lint 能看见 scene 的**两层**键（采集器多钻一层；只钻一层 = 本用例红）") {
+	// 变异红线 17（present 半边）+ 21。三条各钉一个方向：
+	//  ① 深层拼错的键**必须**被点名（只钻一层时 present 里只有 `scene.environment`，
+	//     `scene.environment.hdrX` 根本不在判据面上 = 这一段静默失明）；
+	//  ② 中间路径 `scene.environment` 是采集器为「还能再钻」记下的，**不是**用户写的键
+	//     ⟹ 不许喊（喊了 = 出厂 sidecar 一装载就刷 warn，而 warn 一多就没人看）；
+	//  ③ 正确拼写的两层键不误报。
+	LogTailer log;
+	TempLua f("sd_typo", R"lua(
+return {
+  scene = {
+    environment = { hdr = "env/x.hdr", hdrX = 1024 },
+    exposure_g5 = 1.0,
+  },
+}
+)lua");
+	AssetProfileKeyTrace trace;
+	auto r = loadAssetProfile(f.pathStr(), &trace);
+	REQUIRE(r.has_value());
+	const std::string delta = log.delta();
+	CHECK(hasUnknownKeyWarn(delta, "scene.environment.hdrX"));  // ① 两层键的拼错照样点名
+	CHECK(hasUnknownKeyWarn(delta, "scene.exposure_g5"));       // 一层的拼错同样点名
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "scene.environment"));  // ② 中间路径不算未知键
+	CHECK_FALSE(hasUnknownKeyWarn(delta, "scene"));              // 顶层块名不算未知键
+	// 判据本体：present 里确实有**两层**的点分名（不靠日志也能看出采集器钻到了第二层）
+	CHECK(containsKey(trace.present, "scene.environment.hdr"));
+	CHECK(containsKey(trace.present, "scene.environment"));
+	CHECK_FALSE(containsKey(trace.present, "scene.environment.hdrX.hdrXX"));
+}
+
+TEST_CASE("scene 的两层键进键表 ⟹ 覆盖率护栏双向跑得到（读了必列、列了必读）") {
+	// 变异红线 20。本用例与「键覆盖率护栏」那条同构，但输入文件**带 scene 段**：
+	// 覆盖率判据（trace.read）与文件内容无关，这里钉的是"scene 段在场时也不许重复记录"。
+	TempLua f("sd_cov", "return { scene = { exposure = 1.0, ao = { strength = 0.5 } } }\n");
+	AssetProfileKeyTrace trace;
+	auto r = loadAssetProfile(f.pathStr(), &trace);
+	REQUIRE(r.has_value());
+	for (const auto& k : assetProfileKnownKeys())
+		CHECK(containsKey(trace.read, k));
+	for (const auto& k : trace.read)
+		CHECK(containsKey(assetProfileKnownKeys(), k));
+	CHECK(std::ranges::count(trace.read, "scene.exposure") == 1);  // 重复读 = 记录点放错层
+	CHECK(std::ranges::count(trace.read, "scene.environment.faces") == 1);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // bounds / pack 段 + 出厂草稿文件本体
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -625,7 +789,39 @@ TEST_CASE("出厂草稿 assets/bistro_exterior.rgl.lua：解析干净 + 实测�
 	CHECK(styleForMaterial(p, "MASTER_Brick_Small_Red") == nullptr);
 	// 对账键 vs loader 实测口径（1591 primitives / 132 distinct materialIndex）
 	CHECK(reconcileAssetCounts(p, 1591, 132).has_value());
-	// 草稿在 lint 下干净：零未知键 warn
+	// 🔴 `scene` 段（场景默认，2026-11-21 从 configs/scene.lua 搬来）的**出厂值逐条钉住**。
+	// 这批改动的全部风险都在"搬值"上：任何一枚漂了（少一位、改个面名、AO 从 0.5 变 0），
+	// 画面会跟着变而没有任何编译期迹象 —— 这条用例 + 出厂截图锚就是它的两道闸。
+	// 数值出处 = 搬动前的 configs/scene.lua（那些 look-dev 账已连注释一起搬进 sidecar）。
+	// ⚠ 与 `unitScale=1.0` 那枚尺度正锚同理：**因侧**（数据档）在这里钉，**果侧**（运行时
+	//   SceneEnv/SceneBounds）由截图锚与别的用例钉，两侧都有锚，任何一侧单独漂都出数。
+	REQUIRE(p.scene.has_value());  // 没有 scene 段 = 出厂天空/主光/AO 全部回到引擎默认 = 画面必变
+	const SceneDefaults& sd = *p.scene;
+	REQUIRE(sd.environment.has_value());
+	const SceneEnvironmentDefaults& senv = *sd.environment;
+	CHECK(*senv.hdr == "env/san_giuseppe_bridge_4k.hdr");
+	CHECK(*senv.hdrSize == 2048u);
+	CHECK(*senv.dir == "skybox/rainbow");
+	REQUIRE(senv.faces.has_value());
+	// faces 顺序是契约（Vulkan 层序 +X,−X,+Y,−Y,+Z,−Z；rainbow 方案 B = ft,bk,up,dn,rt,lf）
+	CHECK((*senv.faces)[0] == "rainbow_ft.png");
+	CHECK((*senv.faces)[1] == "rainbow_bk.png");
+	CHECK((*senv.faces)[2] == "rainbow_up.png");
+	CHECK((*senv.faces)[3] == "rainbow_dn.png");
+	CHECK((*senv.faces)[4] == "rainbow_rt.png");
+	CHECK((*senv.faces)[5] == "rainbow_lf.png");
+	CHECK(*senv.intensity == doctest::Approx(1.0f));
+	REQUIRE(sd.light.has_value());
+	const SceneLightDefaults& sun = *sd.light;
+	CHECK(sun.direction == glm::vec3(0.5f, -0.75f, -0.45f));
+	CHECK(sun.color == glm::vec3(1.0f, 0.98f, 0.95f));
+	CHECK(*sun.intensity == doctest::Approx(12.0f));
+	CHECK(sun.ambient == glm::vec3(0.25f, 0.25f, 0.28f));
+	REQUIRE(sd.exposure.has_value());
+	CHECK(*sd.exposure == doctest::Approx(1.0f));
+	REQUIRE(sd.ao.has_value());
+	CHECK(*sd.ao->strength == doctest::Approx(0.5f));
+	// 草稿在 lint 下干净：零未知键 warn（`scene` 段的点分键同样不许出声）
 	const std::string delta = log.delta();
 	CHECK(delta.find("asset profile: 未知键") == std::string::npos);
 }

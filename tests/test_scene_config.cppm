@@ -798,6 +798,152 @@ TEST_CASE("scene_config：environment.sh_band_gain（债-175 量具；缺键 = �
 	}
 }
 
+// ── 🔴 六枚**显式覆盖标志**（sidecar 合并优先级的唯一判据面）──────────────────────
+// 出厂 configs/scene.lua 的 environment / light / exposure / ao.strength 已搬进资产 sidecar
+// （docs/场景配置下沉_plan.md），"谁赢"由这几枚 bool 决定，而 bool 的置位判据在**这里**：
+// 实际出现了字段才算写了；空块与"只有诊断旋钮的块"都不算（否则出厂 sidecar 的天空被整块抑制）。
+// environment 占**两枚**（B 方案，2026-11-21 用户拍板）：来源 = hdr/hdr_size/dir/faces，
+// 强度 = intensity。混在一枚里的形态实测咬人：量具的 env-off 臂只写 intensity=0，那会连来源
+// 一起压掉 ⟹ 出厂 rtgi 下拒启动（读数 → plan §7 第 6 条的历史段）。
+//
+// **变异红线**（改坏被测码必须让本用例红）：
+//  A 置位判据退回"表在场即覆盖"（`cfg.environmentOverridden = envTable.valid()`）
+//    → 「只有 sh_band_gain」那条红（这就是出厂形态，最贵的一种误判）；
+//  B 来源判据里漏掉某一枚字段（例如只认 hdr/dir）→ 「只有 faces」「只有 hdr_size」两条红；
+//  B2 把 intensity 塞回来源判据（= 拆之前的形态）→ 「只有 intensity」那条的
+//    `CHECK_FALSE(environmentOverridden)` 红（消费侧的孪生红 = test_scene_sidecar_defaults 格②）；
+//  B3 强度判据写成恒真/恒假 → 「只有 intensity」的正/反向半边红；
+//  C light 侧同样退回表在场判据 → 「light = {} 空块」红；
+//  D ao 侧漏掉 strength 判据（`ao` 表在场即算）→ 「ao = {}」红；反向（永远 false）
+//    → 「ao.strength = 0.5」红；
+//  E exposure 判据写成恒真 → 「没写 exposure」红（sidecar 将永远压不进来）；
+//  F lights 侧表在场不算 → 「lights = {} 空数组也算显式」红。
+// 消费侧（标志怎么用、覆盖单元级合并、lights[0] 同步）不在本文件判，见
+// tests/test_scene_sidecar_defaults.cppm —— 两侧合起来才是整条链。
+
+TEST_CASE("scene_config：environmentOverridden 分得清「没有块 / 只有 sh_band_gain / 有来源字段」") {
+	{  // ① 没有 environment 块
+		TempLua f("ov_env_none", "return { spin = false }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->environmentOverridden);
+		CHECK_FALSE(r->environment.enabled);
+	}
+	{  // ② 只有 sh_band_gain（**出厂 configs/scene.lua 就是这个形态**）：不算覆盖、也不开环境
+		TempLua f("ov_env_band", "return { environment = { sh_band_gain = { 1.0, 2.0, 1.0 } } }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->environmentOverridden);   // 变异红线 A
+		CHECK_FALSE(r->environment.enabled);     // 坑①：没有可加载的天空
+		CHECK(r->environment.shBandGain.l1 == doctest::Approx(2.0f));  // 但旋钮照读
+	}
+	{  // ③ 空块：既不算覆盖也不开环境（与②同义，钉的是"表在场"这条路）
+		TempLua f("ov_env_empty", "return { environment = {} }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->environmentOverridden);
+		CHECK_FALSE(r->environment.enabled);
+	}
+	// ④ 来源侧每枚字段**各**算一次覆盖（漏认任一枚 = 变异红线 B）；intensity 单列一枚单元。
+	struct { const char* tag; const char* body; bool src; bool inten; } fields[] = {
+		{"ov_hdr", "return { environment = { hdr = \"env/a.hdr\" } }", true, false},
+		{"ov_dir", "return { environment = { dir = \"skybox/a\" } }", true, false},
+		{"ov_faces", "return { environment = { faces = { \"a\",\"b\",\"c\",\"d\",\"e\",\"f\" } } }", true, false},
+		{"ov_size", "return { environment = { hdr_size = 512 } }", true, false},
+		// 🔴 只有 intensity：来源**没被**写（B 方案的关键置位；退回旧判据 = 变异红线 B2）
+		{"ov_int", "return { environment = { intensity = 0.5 } }", false, true},
+		// 两块都写 = 两枚标志都为真
+		{"ov_both", "return { environment = { hdr = \"env/a.hdr\", intensity = 0.5 } }", true, true},
+	};
+	for (const auto& c : fields) {
+		INFO("tag=" << c.tag);
+		TempLua f(c.tag, std::string(c.body) + "\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->environmentOverridden == c.src);
+		CHECK(r->environmentIntensityOverridden == c.inten);  // 变异红线 B3
+	}
+	// ⑤ enabled 的派生只看来源：只有 intensity 在场 → 强度标志为真，但仍**不许**开环境
+	TempLua fi("ov_env_intonly", "return { environment = { intensity = 0.5 } }\n");
+	auto ri = loadSceneConfig(fi.pathStr());
+	REQUIRE(ri.has_value());
+	CHECK_FALSE(ri->environmentOverridden);
+	CHECK(ri->environmentIntensityOverridden);
+	CHECK_FALSE(ri->environment.enabled);  // 坑①：强度不打开环境（合并后也一样，见消费侧）
+	// 只给 dir / 只给 faces 都能开环境（三条件各钉一条正向）
+	TempLua fd("ov_env_dir", "return { environment = { dir = \"skybox/a\" } }\n");
+	auto rd = loadSceneConfig(fd.pathStr());
+	REQUIRE(rd.has_value());
+	CHECK(rd->environment.enabled);
+	TempLua ff("ov_env_faces", "return { environment = { faces = { \"a\",\"b\",\"c\",\"d\",\"e\",\"f\" } } }\n");
+	auto rf = loadSceneConfig(ff.pathStr());
+	REQUIRE(rf.has_value());
+	CHECK(rf->environment.enabled);
+}
+
+TEST_CASE("scene_config：lightOverridden / lightsOverridden / exposureOverridden / aoStrengthOverridden 置位") {
+	{  // 全默认：六枚都是 false（sidecar 才压得进来）
+		TempLua f("ov_none", "return { model = \"models/x.glb\" }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK_FALSE(r->environmentOverridden);
+		CHECK_FALSE(r->environmentIntensityOverridden);
+		CHECK_FALSE(r->lightOverridden);
+		CHECK_FALSE(r->lightsOverridden);
+		CHECK_FALSE(r->exposureOverridden);
+		CHECK_FALSE(r->aoStrengthOverridden);
+	}
+	{  // light = {} 空块不算覆盖（变异红线 C）；任一枚字段在场就算
+		TempLua e("ov_light_empty", "return { light = {} }\n");
+		auto re = loadSceneConfig(e.pathStr());
+		REQUIRE(re.has_value());
+		CHECK_FALSE(re->lightOverridden);
+		for (const char* body : { "return { light = { direction = { 0, -1, 0 } } }",
+			                          "return { light = { color = { 1, 1, 1 } } }",
+			                          "return { light = { intensity = 9 } }",
+			                          "return { light = { ambient = { 0, 0, 0 } } }" }) {
+			TempLua f2("ov_light_field", std::string(body) + "\n");
+			auto r2 = loadSceneConfig(f2.pathStr());
+			REQUIRE(r2.has_value());
+			INFO("body=" << body);
+			CHECK(r2->lightOverridden);
+		}
+	}
+	{  // lights 数组段：**表在场即算**（数组没有"空字段"这层判据）——含空数组
+		TempLua f("ov_lights_empty", "return { lights = {} }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->lightsOverridden);      // 变异红线 F
+		CHECK_FALSE(r->lightOverridden);  // 与 light 段各自独立
+	}
+	{  // exposure：键在场才算（写了 1.0 与没写 1.0 **必须**可区分——sidecar 出厂值就是 1.0）
+		TempLua f("ov_exp", "return { exposure = 1.0 }\n");
+		auto r = loadSceneConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->exposureOverridden);   // 变异红线 E
+		TempLua g("ov_exp_none", "return { ao = { strength = 0.5 } }\n");
+		auto rg = loadSceneConfig(g.pathStr());
+		REQUIRE(rg.has_value());
+		CHECK_FALSE(rg->exposureOverridden);
+	}
+	{  // ao.strength：块在场**且** strength 在场才算（变异红线 D 的两半）
+		TempLua e("ov_ao_empty", "return { ao = {} }\n");
+		auto re = loadSceneConfig(e.pathStr());
+		REQUIRE(re.has_value());
+		CHECK_FALSE(re->aoStrengthOverridden);
+		TempLua t("ov_ao_typo", "return { ao = { strengthX = 0.5 } }\n");
+		auto rt = loadSceneConfig(t.pathStr());
+		REQUIRE(rt.has_value());
+		CHECK_FALSE(rt->aoStrengthOverridden);  // 拼错的键不算写了
+		CHECK(rt->aoStrength == doctest::Approx(0.0f));
+		TempLua ok("ov_ao_on", "return { ao = { strength = 0.5 } }\n");
+		auto r = loadSceneConfig(ok.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->aoStrengthOverridden);
+		CHECK(r->aoStrength == doctest::Approx(0.5f));
+	}
+}
+
 // ── resolvePipelineSpecName：风格 → 规格名（透明混合管线刀1 的 blend 护栏）─────────────
 // 判据本体 = scene_config_impl.cppm::resolvePipelineSpecName（两步：风格键 → 族）。
 // 🔴 本用例守的是那条**顺序护栏**：blend 图元永不查 deferred_styles，因此永不拿到

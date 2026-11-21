@@ -30,7 +30,7 @@ std::vector<SubcommandSpec> shadowEdgeRulerSpecs()
                 "没有分歧）；`shadow-caster-survival` 的本影面积存活率被「粗簇轮廓略胖」读"
                 "到 1.0022（比参照还\"好\"）。本命令的真值是算术：靶 `shadow_edge_rig`"
                 "（tools/qa_scenes.py 生成）上，高度 H 的竖直挡板其远侧影边落在世界 u = 板"
-                "远侧面 + |SHADOW_OFF|·H（SHADOW_OFF 由 configs/scene.lua 的 light.direction "
+                "远侧面 + |SHADOW_OFF|·H（SHADOW_OFF 由 assets/bistro_exterior.rgl.lua 的 scene.light.direction "
                 "闭式导出，= (0.6667, −0.6)）。",
                 "读数 = cov 沿世界扫描线的**自身过渡中点**（相对阈值：最大梯度处定过渡区，"
                 "两侧平台中位数得 lit/umbra，阈值 = 两者中点，邻域内线性插值取过零；cov 与 "

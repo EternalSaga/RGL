@@ -124,35 +124,35 @@ return {
         light = "transparent_light",
     },
 
-    -- Phase 5.5 环境 cubemap（缺段 = 不启用）。faces 按 Vulkan 层序 0-5 = (+X,−X,+Y,−Y,+Z,−Z)
-    -- 排列，素材面顺序定案表见 git:phase5_5_plan.md（rainbow 方案 B：ft,bk,up,dn,rt,lf；
-    -- nightSky 层序 = 1,3,5,6,2,4）。intensity 进 scene data @48（deferred 的天穹总闸 =
-    -- intensity，=0 连天穹一起关；原 skybox 背景天穹开关已随刀②.2 删除）。
-    -- Phase 8 批次 ②b：hdr 非空 = 优先走 Radiance .hdr 环境（CPU 等距柱状→RGBA16F cubemap
-    -- 重投影，官方 Bistro 素材 san_giuseppe_bridge）；素材 gitignore，文件缺失自动告警回落
-    -- faces PNG 路径。hdr_size = 重投影面边长（2 的幂，默认 2048）。
-    -- intensity：官方 Falcor 配方为 10，但那是对其 irradiance 卷积归一后的校准值；本工程
-    -- 简化 IBL 直接采 cubemap top-mip 平均（env 线性均值本就 ≈0.56），×10 必过曝。实测
-    -- 1.0 时 forward/deferred 建筑与背景曝光正常（docs/archive/phase8_plan.md ②b/③a 记录）。
+    -- ── 场景默认（环境 / 主光 / 曝光 / AO 强度）已下沉到资产 sidecar ──────────────────
+    -- 现值与逐条 look-dev 注释在 `assets/bistro_exterior.rgl.lua` 的 `scene` 段（装载期解析、
+    -- 装配期合并），规则与判据 → `docs/场景配置下沉_plan.md`。本文件不再抄那些值
+    -- （抄一份 = 第二个会漂的副本，同上面 model / 材质登记的处置）。
+    -- 优先级 = **本文件写了就用本文件**，sidecar 只是默认值。粒度 = **覆盖单元级**（不是"整块"）：
+    -- `qa/configs/` 下的验证配置各自写着 environment / light / exposure / ao，来源字段（hdr /
+    -- hdr_size / dir / faces）在场即整块用全局来源；**`environment.intensity` 是独立一枚单元**，
+    -- 单独写它 = 只改强度、**不压来源**（量具的 "关掉 IBL + 天穹" 臂就靠这个：写 intensity=0 而
+    -- 不指定天空）。light / exposure / ao 各是一块一个单元，块内不做字段级混合。
+    -- 四格表与裁决 → docs/场景配置下沉_plan.md §2。
+    -- "写没写"由解析器记在 SceneConfig 的 environmentOverridden（来源）/
+    -- environmentIntensityOverridden / lightOverridden / lightsOverridden / exposureOverridden /
+    -- aoStrengthOverridden 上，**不靠比对值**：出厂 exposure 两边都是 1.0，
+    -- 比一下就分不清"没写"与"写了个 1.0"。
+
     environment = {
-        hdr = "env/san_giuseppe_bridge_4k.hdr",
-        hdr_size = 2048,
-        dir = "skybox/rainbow",
-        faces = { "rainbow_ft.png", "rainbow_bk.png", "rainbow_up.png",
-                  "rainbow_dn.png", "rainbow_rt.png", "rainbow_lf.png" },
-        intensity = 1.0,      -- env 强度（④a 后 = SH 卷积全量天空辐照，p50≈4 的天空 π 卷积
-                              -- ≈13；1.0 时天光 ≈14× 太阳光 = 影面全蓝，故历史一度压到 0.2）。
-                              -- **2026-09-29 按"同材质阴影/受光比"重标定回 1.0**：0.2 时阴影面
-                              -- 只有受光的 0.2%（线性域）——墙面 albedo 浅灰 150 却渲成 p50=13，
-                              -- 即"楼房背光面过暗"的根因。户外散射光合理带 0.03~0.10，
-                              -- 1.0 实测 0.037，1.3 起过曝。IBL 通路本身无故障（env 响应单调线性）。
+        -- 🔴 这一枚**留在全局**，不随场景默认下沉：它是债-175 的受控偏差注入旋钮（作用在每帧
+        -- 的 irradianceSH 拷贝上、可热重载），归属是"这一张图的量具档位"，不是场景长相。
+        -- 消费方 = `tools/rtgi_band_threshold.py` 与 `--set 'scene:environment.sh_band_gain=…'`
+        -- ⟹ 本键必须**继续存在且全文件唯一**（patch_lua 的判据是命中次数 ≠ 1 即 FAIL）。
+        -- ⚠ 只有这一枚键的 environment 块**不算**显式覆盖（否则出厂 sidecar 的天空被整块抑制），
+        --   也**不会**打开环境（environment.enabled 只在 hdr / dir / faces 真有值时才置 true）。
         -- 债-175 量具（受控偏差注入）：环境 radiance SH9 的三带增益 { l0, l1, l2 }。
         -- 默认全 1 = 恒等 = 出厂画面逐位不变（引擎侧走恒等早退分支，一次乘法都不做）。
         -- 为什么能"缩辐亮度带 = 缩辐照度带"：scene.slang::irradianceSH 的余弦卷积是**逐带
         -- 对角**的（A = [pi, 2pi/3 x 3, pi/4 x 5]），E 的第 l 项只含 c 的第 l 项 ⟹ 乘在系数上
         -- 与乘在辐照度那一带上是同一个数。也因此这一档真实造成的辐照度相对误差 k **不等于**
         -- |g-1|（还取决于该带在总辐照度里的占比），k 由量具独立算，不由 g 推。
-        -- 🔴 射程只有**漫反射 IBL**：作用点 = renderListSystem 每帧拷 irradianceSH 那一句；
+        -- 🔴 作用面只有**漫反射 IBL**：作用点 = renderListSystem 每帧拷 irradianceSH 那一句；
         -- 天空盒背景与镜面立方图吃的是 env cubemap 资产，一个 bit 都不经过这里。
         -- 刻意作用在**每帧**而不是 env 装载期：这样它可热重载（改本文件下一帧生效 ≈0.3s/档，
         -- 不必重开进程 ≈13s/档），tools/rtgi_band_threshold.py 靠这条扫整张阶梯。
@@ -161,14 +161,13 @@ return {
         sh_band_gain = { 1.0, 1.0, 1.0 },  -- 债-175：l0 / l1 / l2 三带增益（1.0 = 恒等）
     },
 
-    -- Phase 5 批次 2：定向光（全字段可选回落 scene.cppm Light 默认值；世界空间）
-    light = {
-        direction = { 0.5, -0.75, -0.45 },  -- 照射方向（消费时归一化；从相机侧上方照）
-        color = { 1.0, 0.98, 0.95 },
-        intensity = 12.0,  -- 2026-09-29：15→12。env 抬到 1.0 后天空补光变足，太阳相对降一档
-                           -- 保住对比（扫描表：sun12/env1.0/exp1.0 → 墙阴影 46、饱和 0.26%）
-        ambient = { 0.25, 0.25, 0.28 },
-    },
+    -- 原来住在这里的 environment 素材（hdr / hdr_size / dir / faces / intensity）、light 段
+    -- （direction / color / intensity / ambient）、顶层 exposure、ao.strength 的**现行值与
+    -- 标定理由**（2026-09-29 重标定、sun 15→12、env 0.2→1.0、ao 0.5、饱和 0.26% …）全部搬进
+    -- `assets/bistro_exterior.rgl.lua` 的 `scene` 段并在那里逐条保留注释——它们本来就是
+    -- "这张图为什么是这个亮度"的账，跟着图走。
+    -- ⚠ 本批**没动**、留在下一批归位的：点光数组 `lights`（多灯是场景构成，不是资产默认）、
+    --   相机（configs/camera.lua）、`spin`、`entities`。清单 → docs/场景配置下沉_plan.md。
 
     spin = false,  -- 场景整体时间旋转（true 便于肉眼判断渲染对错；false 静止便于排查遮挡）
     -- 帧驱动 spin（诊断激励门，默认关 = 逐位今天）：spin_frame_angle ≠ 0（rad/帧）时
@@ -182,24 +181,12 @@ return {
     spin_frame_angle = 0.0,
     spin_axis = { 0.5, 1.0, 0.0 },
     cube = false,  -- 是否渲染硬编码 cube（Phase 1 遗留，原点 ±0.5，与模型互穿时建议关掉）
-    exposure = 1.0,  -- tonemap 曝光（ACES 前线性倍率，缺省 1.0 = 直通）。2026-09-29：1.2→1.0。
-                     -- env 从 0.2 抬到 1.0 后画面整体亮度本就上来，曝光回到中性 1.0，
-                     -- 避免双重提亮把全图推到过曝区（饱和像素 0.78%→0.26%）。
 
-    -- Phase 11 批 11.4：SSAO（ambient occlusion）施加强度。ao pass（state="ao"）读深度
-    -- 重建世界坐标算**可见度**（1 = 通透）写 r8_unorm RT，tonemap 以 lerp(1, ao, strength)
-    -- 在曝光前相乘。strength = 0 → 逐位旁路（实测三个 shader 版本间 strength=0 截图 sha256
-    -- 相同 = BIT-IDENTICAL 基线成立）；0..1 之间连续可调。
-    -- 0.5 = 2026-09-29 Bistro 外景 look-dev 值：灌木体块/雨篷接触/踏板车接地的分离感出来
-    -- 而不过火（1.0 时深色立面与灌木被压得太死）。
-    -- 半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量（look-dev 值），不走配置。
-    -- 🔴 2026-11-06：**施加点不在这块里**（原 `in_lighting` 布尔已删）。施加点由「走哪条 AO 通道」
-    --   决定，而通道是**图形态**，归 runtime.lua 的 `ao.mode`（ssao → 乘 IBL 漫反射 /
-    --   rtao → 乘 GI 间接漫反射）。留在本块的两个真相源就是债-184 的病灶：`in_lighting=true`
-    --   的 AO 只乘 IBL 漫反射，而出厂 `rtgi.enabled=true` 把那一项整项置 0 ⟹ AO 对成片零贡献。
-    ao = {
-        strength = 0.5,
-    },
+    -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（SSAO 施加强度）的**值**现在
+    -- 随场景默认走 sidecar（本文件写了才压过它）。AO 的**施加点**不在这里也不在 sidecar——
+    -- 那是图形态，归 runtime.lua 的 `ao.mode`（ssao → 乘 IBL 漫反射 / rtao → 乘 GI 间接
+    -- 漫反射）；施加点曾以 `ao.in_lighting` 住在本文件，因债-184「两个键都写着开而实际零贡献」
+    -- 删除。半径/采样数/增益等**形状**参数是 ao.frag.slang 内的常量，不走配置。
 
     -- 批 12.6 TAA 时域抗锯齿的**调参**块。批 14.6：**开关不在本文件**——「TAA 在不在图里」
     -- 是图形态问题，收进 runtime.lua 的 `aa` 三态（选 "taa" = decorateTaaPass 进图，比

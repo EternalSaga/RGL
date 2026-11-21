@@ -53,7 +53,7 @@ import scene;  // 头区 UBO（binding 22）：readExposure 曝光 / readAoStren
 [[vk::binding(6, 0)]] Texture2D<float> aoTex;  // SSAO **可见度**（r8_unorm，ao pass 产出，1=通透）
 
 // 曝光（ACES 输入前的线性倍率）= `scene.slang::readExposure()`（头区契约字段
-// SceneHeaderBlock::envParams.z，configs/scene.lua exposure，1.0 = 直通 = 与旧写死常量逐位一致）。
+// SceneHeaderBlock::envParams.z，exposure 键（出厂值在 sidecar 的 scene 段），1.0 = 直通 = 与旧写死常量逐位一致）。
 
 // AO 施加强度 = `scene.slang::readAoStrength()`（批 13.6 起 taa.frag 也要它，已抬进模块）。
 
