@@ -417,7 +417,7 @@ export enum class AaMode {
  *  · `rtao`        = pass state `"rtao"`、条目 `rtao`、`rtao.frag`（追启动期那枚 TLAS），
  *    施加点 = **GI 间接漫反射**（light 与透明段同口径）。
  * 🔴 本键**蕴含** `rtgi.enabled`（rtao 档要启动期那枚 TLAS）：判点在装配层
- * （`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙在不在场），配置层看不见设备。
+ * （`main:shadow_slots::rtaoTlasSlotOrThrow`，那里才看得见烘焙在不在场），配置层看不见设备。
  * 🔴 未知值 = **启动期硬失败并点名**（`AaMode` / `MeshletCoplanarMode` 同纪律：静默回落 =
  * 对照臂根本没跑而截图判据全绿 = 整批假绿）。
  */
@@ -1714,7 +1714,7 @@ export struct RuntimeConfig {
 	 *
 	 * `rtao` **蕴含** `rtgi.enabled`：射线追的是启动期烘焙持有的那枚 TLAS
 	 * （`RtgiBake::traceSlots()`，与 `rtgi_trace` 同一枚，不另建第二份）。判点在装配层
-	 * （`main:impl::rtaoTlasSlotOrThrow`），抛错点名「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」
+	 * （`main:shadow_slots::rtaoTlasSlotOrThrow`），抛错点名「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」
 	 * 三种来源。回落 = 图看起来正常而「这块暗的到底是 SSAO 还是 RTAO」无从判断，正是本仓反复
 	 * 登记的假绿形态（同 `rtgiRealtime` / `rtgiSurfaceProbesConsume` 两条同族裁决）。
 	 * ⚠ 蕴含的是 `rtgi.enabled` 而**不是** `rtgi.realtime`：TLAS 由烘焙产出，实时 GI 链在不在

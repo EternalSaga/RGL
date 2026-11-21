@@ -208,13 +208,17 @@ uint32_t evssmMomentsSlotOf(Resources& resources) {
  * @param contactShadow 接触阴影档位（off = 不建条目）
  * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件）
  * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**，其余档本函数不读）
+ * @param assets 资产表（门关时取 1×1 白纹理槽作 point_shadow 的 binding 19 回落）
+ * @param pointShadows 前向点光硬阴影档位（图事实与档位的合取；"off" = 不建条目）
+ * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（**只有 "rt" 档读**）
  */
 std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
-	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
-	ContactShadowMode contactShadow, uint32_t contactShadowSlot,
-	std::optional<uint32_t> contactTlasSlot) {
+	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
+	bool ssrDecorated, uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot,
+	const DdgiConsumerSlots& ddgi, ContactShadowMode contactShadow, uint32_t contactShadowSlot,
+	std::optional<uint32_t> contactTlasSlot, PointShadowMode pointShadows,
+	std::optional<uint32_t> pointTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
 	if (deferredMode || ssrDecorated)
 		gbSlots = orThrow(ensureDeferredGBufferSlots(rtCache, swapchain),
@@ -228,12 +232,22 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		// 号的本体在两份 shader 文件的「绑定面」段。
 		// 🔴 depth 采样槽与 point sampler 在这里现领（两者**幂等**、且与 rtgi 无关）：ss 档要它们，
 		// rt 档不要但绑了也被批 M 裁掉。TLAS 槽**不在这里领**——它只有一条来路（烘焙持有），
-		// 判点在 `main:impl::contactTlasSlotOrThrow`，本函数只搬运不判定。
+		// 判点在 `main:shadow_slots::contactTlasSlotOrThrow`，本函数只搬运不判定。
 		if (contactShadow != ContactShadowMode::off) {
 			const uint32_t depthSlot = orThrow(resources.ensureDepthSampleSlot(), "深度采样槽分配失败");
 			[[maybe_unused]] auto contactIdx = pipelines.addContactShadowEntry(
 				contactShadow, depthSlot, samplers.ensurePointSampler(),
 				(*gbSlots)[2], (*gbSlots)[1], contactTlasSlot.value_or(0u));
+		}
+		// 前向点光硬阴影：图里落了 point_shadow pass 才建条目 + 领那张 RGBA8 附件的采样槽。
+		// 🔴 顺序 = 先 point_shadow 后 light：light 的 binding 19 要烘**已经存在**的槽号
+		//（mapping 烘后不能换槽）。门关 = binding 19 指 1×1 白纹理 = IEEE 精确旁路。
+		uint32_t pointShadowSlot = assets.getTexture(0).heapSlot;
+		if (pointShadows == PointShadowMode::rt) {
+			pointShadowSlot = orThrow(ensurePointShadowSlot(rtCache, swapchain),
+				"point_shadow RT 创建失败");
+			[[maybe_unused]] auto pointIdx = pipelines.addPointShadowEntry(
+				(*gbSlots)[2], (*gbSlots)[1], pointTlasSlot.value_or(0u));
 		}
 		// light 条目下标由 Renderer 构造期按名 pipelineIndex("light") 取，此处仅需触发建条目
 		// 批 11.6d-2：EVSSM 矩图槽（binding 15 无条件 bake，同 shadowSlot 纪律）。
@@ -251,7 +265,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
 			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, rtgiDiOutSlot, ddgi,
-			contactShadowSlot);
+			contactShadowSlot, pointShadowSlot);
 	}
 	return gbSlots;
 }

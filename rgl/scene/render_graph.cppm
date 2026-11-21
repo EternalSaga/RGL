@@ -1870,6 +1870,24 @@ export bool decorateVelocityPass(RgGraphDesc& desc);
  */
 export bool decorateContactShadowPass(RgGraphDesc& desc, bool wantsDepthInput);
 
+/**
+ * 前向点光硬阴影图装饰（契约见实现段头 `render_graph_decorate.cppm`）：加一张 `point_shadow`
+ * 附件（rgba8_unorm，四通道 = 前向灯槽）+ 一条全屏 `state="point_shadow"` pass（读
+ * `gbuffer_position` + `gbuffer_normal`，写逐灯可见度），插在 deferred 光照 pass 之前，并给
+ * 那条 light pass 的 inputs **末尾**追加一条 `point_shadow` 的 sampleRead（binding 19）。
+ *
+ * 形状与锚点逐字同 `decorateContactShadowPass`（同 velocity 的"一附件 + 一全屏 pass，纯增量"
+ * 三件套，锚 light 而非成片消费者），只是**不写/读 depth**（本 pass 只 Load G-buffer + 追 TLAS），
+ * 故没有 `wantsDepthInput` 参数。两条装饰互不冲突：各自现搜 `state=="light"` 下标、各自插在它
+ * 之前，先插后插都不改变对方的搜索结果。
+ *
+ * 跳过条件（两条，任一命中即不改图、返回 false）：① 图里没有 `kind=drawLight && state=="light"`；
+ * ② `kGBufferAttachments` 契约表不齐。幂等早退（返回 **true**）：图里已有名为 `point_shadow`
+ * 的 pass。门关 = 本函数根本不被调用 = 图里没有这条 pass/附件（结构性逐位不变）。
+ * @return true = 已装饰（含幂等）；false = 按上面两条跳过
+ */
+export bool decoratePointShadowPass(RgGraphDesc& desc);
+
 /** G-buffer 附件契约条目 + 契约表（名字 + 格式串）——已移入叶子模块 gbuffer_contract。 */
 
 /**
@@ -1936,6 +1954,18 @@ export std::expected<uint32_t, Error> ensureAoSlot(
  * @return contact_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
  */
 export std::expected<uint32_t, Error> ensureContactShadowSlot(
+	RenderTargetCache& rts, Swapchain& swapchain);
+
+/**
+ * 前向点光硬阴影：确保 `point_shadow` 可见度 RT（名字/格式 = `kPointShadowName` /
+ * `kPointShadowFormat` 单一真相源，rgba8_unorm offscreen，**渲染分辨率**）并返回其
+ * SAMPLED_IMAGE 堆槽（`addLightEntry` 烘 binding 19；`addPointShadowEntry` 写的那张图）。
+ * 调用时序同 `ensureContactShadowSlot`，且**必须早于** `addLightEntry`（槽号一经烘进 binding
+ * 即终身有效，resize 换图只重写描述符内容）。门关不调用（门关 = 不建附件/槽、binding 19 指
+ * 1×1 白纹理 = 逐位旁路）。
+ * @return point_shadow RT 的 SAMPLED_IMAGE heap 槽；Error = RT 创建 / 槽分配失败
+ */
+export std::expected<uint32_t, Error> ensurePointShadowSlot(
 	RenderTargetCache& rts, Swapchain& swapchain);
 
 /**

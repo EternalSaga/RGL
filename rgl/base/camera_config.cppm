@@ -1,3 +1,5 @@
+module;
+#include <glm/glm.hpp>  // applyCameraPose 的 glm::dvec3 形参需名可见（camera 的 GMF include 不传递）
 export module camera_config;
 
 import rlstd;
@@ -16,7 +18,39 @@ namespace RGL {
  */
 export struct CameraConfig {
 	Camera camera;
+	// 🔴 显式覆盖判据 = camera.lua 的 mode / position / target 任一枚在场（机位三兄弟）。
+	// 场景档的 camera 与它**不能同时写**：main_startup 读这枚标志做冲突检查（点名两个来源）。
+	// 置位发生在 loadCameraConfig 读文件的那一刻，不靠比对值（默认机位 = 现值，比不出写没写）。
+	bool poseOverridden = false;
 };
+
+/**
+ * 「placement → yaw/pitch/up」的唯一实现（plan §3.5 的关键约束：只改 position/target
+ * 不重算朝向 = 位置走了、画面静默看向别处）。从 readCameraPlacement 抽出，供它与场景档
+ * 机位（applyCameraPose）共用同一条换算；判据 = 同一组机位写进 camera.lua 与写进场景档
+ * 产生逐位相同的 Camera（tests/test_scene_profile.cppm）。
+ * @param camera 读写 position/target 已就位后再调本函数（写 yaw/pitch/up）
+ */
+export void applyCameraAim(Camera& camera);
+
+/**
+ * 应用场景档机位（mode / position / target 各自可选，缺的字段不动现值）。
+ *
+ * ## 为什么形参是三个 optional 而不是 `const CameraPoseOverride&`
+ *
+ * `CameraPoseOverride` 住在 scene_config，而本模块是更底层的「纯相机」配置（只依赖 camera）。
+ * 让 camera_config import scene_config 会把它拽进 scene_config 的整棵依赖树（含 coordinate_rebase
+ * → scene_context，与 camera 自己的前置重叠）——既是无谓的反向依赖，也为后续模块改动留成环的口子
+ * （AGENTS：逆向 import 立刻链接失败）。拆成三枚 optional 后本模块零新增依赖边，调用方
+ * （main_startup，它本就 import 两份配置）把 optional 原样转发即可。
+ * 三枚任一套用后都走 applyCameraAim 重算 yaw/pitch/up（不改朝向的路径不存在）。
+ * @param mode "fps" | "trackball"（其它值 = ConfigLoadFailed，消息点名两个来源）
+ * @return 成功 = void；非法 mode = ConfigLoadFailed
+ */
+export [[nodiscard]] std::expected<void, Error> applyCameraPose(Camera& camera,
+	std::optional<std::string_view> mode,
+	std::optional<glm::dvec3> position,
+	std::optional<glm::dvec3> target);
 
 // 键名（configs/camera.lua 的 keys 字段值）→ SDL 键码：单字母/数字不区分大小写，
 // 方向键用 Up/Down/Left/Right，另有 Space/Enter。无法识别 → nullopt（配置错误，调用方报错退出）

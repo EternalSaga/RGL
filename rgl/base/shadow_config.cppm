@@ -84,6 +84,42 @@ export [[nodiscard]] std::expected<ContactShadowMode, Error> parseContactShadowM
 	std::string_view name);
 
 /**
+ * **前向点光硬阴影**档位（configs/shadow.lua 顶层 `point_shadows`，两值互斥；本刀新增）。
+ *
+ * 与 `ContactShadowMode` 同一条纪律（互斥档用枚举、未知值 fail-fast）：`"off"` = 图里
+ * 根本没有 `point_shadow` pass、light 的 binding 19 指 1×1 白纹理（逐位旁路）；`"rt"` =
+ * 加一条全屏 pass，**每个点光一条可见性射线**（硬影，无软影/PCF）写一张 RGBA8 附件，
+ * light 按前向灯槽取通道乘到点光的直接光上。
+ *
+ * ## 边界（第一版刻意不做，写在这里免得被当漏接线）
+ *  · **最多 4 个灯槽**：附件 RGBA8 四通道 = 前向灯槽 0..3；通道 0 = 太阳恒 1.0，
+ *    点光只占 slot 1..3。超出部分按 1.0 = 不遮挡。
+ *  · **透明段第一版不接**：transparent.frag 给 `shadeLights` 传 `float4(1.0)`，与改动前逐位同。
+ *  · **硬影**：命中即 0，不命中即 1；不做软影/PCF（帧预算与判据都按二值定）。
+ *  · `"rt"` **蕴含 `rtgi.enabled`**（射线追的是启动期烘焙那枚 TLAS，与 contact shadow 的
+ *    rt 档 / RTAO / RTGI 同一枚，不另建）。蕴含不满足的判点在装配层，不在这里。
+ */
+export enum class PointShadowMode {
+	off,  ///< 默认（代码默认；出厂 shadow.lua 翻到 "rt"）：图里没有这条 pass
+	rt,   ///< 每个点光一条 TLAS 可见性射线（硬影），蕴含 rtgi.enabled
+};
+
+/**
+ * 反查 `PointShadowMode` 的配置名（回显/日志/报错共用；与 `parsePointShadowMode` 同集合）。
+ * @param mode 点光阴影档位
+ * @return 配置名字符串
+ */
+export const char* pointShadowModeName(PointShadowMode mode);
+
+/**
+ * `point_shadows` 字符串 → 枚举（**未知值返回 error 并列出全部合法值，不静默回落**）。
+ * @param name 配置里的字符串值
+ * @return 枚举值；非法串返回 ConfigLoadFailed（message 列出 "off"/"rt"）
+ */
+export [[nodiscard]] std::expected<PointShadowMode, Error> parsePointShadowMode(
+	std::string_view name);
+
+/**
  * 软影调参块（pcss / evssm 两档各持一份，**按档分立**——消掉旧门「两套门共用一套
  * `pcss_*`」的债-16⑤）。clamp 口径沿用旧 `pcss_*` 三键（diagnostics_impl 既有实现）：
  * sun_degrees clamp [0, 5]，两个半径 clamp [1, 64]（成本护栏）。
@@ -245,7 +281,7 @@ export struct ShadowConfig {
 	 * 🔴 **只有 `"rt"` 档蕴含 `rtgi.enabled`**（射线要追启动期烘焙那枚 TLAS）；
 	 * `"ss"` 档读的是本帧深度缓冲，**rtgi 关着也能用**——这一条正是它相对 rt 档的全部存在理由，
 	 * 也是 gate_lint 那条 warn 今天**只判 rt 档**的判据本体。蕴含不满足的判点在装配层
-	 * （`main:impl::contactTlasSlotOrThrow`，抛并点名四种来源），不在解析器里——
+	 * （`main:shadow_slots::contactTlasSlotOrThrow`，抛并点名四种来源），不在解析器里——
 	 * 解析器看不见设备事实，而「配置能写出而跑不起来」的组合由 gate_lint 喊、由装配硬失败兜。
 	 *
 	 * 🔴 **`"rt"` 是有效档**（2026-11-07 恢复原名）。它一度被改名 `"rt-experimental"` 并拒绝旧名，
@@ -258,6 +294,16 @@ export struct ShadowConfig {
 	 * 读数 → `docs/contact_shadow_plan.md` §验收。
 	 */
 	ContactShadowMode contactShadow = ContactShadowMode::off;
+	/**
+	 * **前向点光硬阴影**档位（顶层 `point_shadows`）。**代码默认 off**（无配置目录的测试/
+	 * 合成靶仍走逐位原样路径）；出厂 `configs/shadow.lua` 翻到 `"rt"`。
+	 *
+	 * 形态 = 一条独立全屏 pass 写 RGBA8 可见度附件（通道 i = 前向灯槽 i，slot 0 恒 1.0），
+	 * light 条目 binding 19 采样后乘到点光分支。与接触阴影互不重叠：那条只乘定向光，
+	 * 本条只乘点光（施加点在 pbr.slang::shadeLights 的两个分支，分工明确）。
+	 * 门关 = 图里没有这条 pass、binding 19 指 1×1 白纹理 ⟹ 逐位旁路。
+	 */
+	PointShadowMode pointShadows = PointShadowMode::off;
 	ShadowCsmTuning csm{};               ///< CSM 档调参（阴影深度 pass 的光栅阶段消费，与软影滤波档无关）
 	ShadowTuning pcss{};                 ///< PCSS 档调参（mode=pcss 时消费）
 	ShadowTuning evssm{};                ///< EVSSM 档调参（mode=evssm 时消费）
@@ -295,6 +341,10 @@ export struct ShadowFormPlan {
 	 * 形态在装配层可读，而不是只能靠肉眼看图。
 	 */
 	ContactShadowMode contactShadow = ContactShadowMode::off;
+	/** 接哪档**前向点光硬阴影**（顶层 `point_shadows`；两档 off/rt）。与 contactShadow 同形：
+	 * 直通 cfg.pointShadows，不掺 mode/drawAtlas（它是独立的光照遮挡源，mode=none 时照样可为
+	 * 点光补影）。带档位而不是布尔的理由逐字同上面那条。 */
+	PointShadowMode pointShadows = PointShadowMode::off;
 	// **刻意没有 `tuning` 字段**（N6b 主 agent 裁决）：调参按档分立靠**消费点各读各的块**
 	// （render_list 的 pcss 区读 `shadowConfig().pcss`、evssm 区读 `.evssm`），而不是靠
 	// "按当前档挑一块"——两个 scene data 区同时被写、各自只有一个变体会读，"本档的那一块"

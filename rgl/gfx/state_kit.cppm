@@ -73,6 +73,11 @@ export class StateKit {
 		contactShadowState.depthTest = false;
 		contactShadowState.depthWrite = false;
 		contactShadowState.cullMode = vk::CullModeFlagBits::eNone;
+		// 2026-11-21 前向点光硬阴影：与 ao / contact_shadow **同形**（另一条全屏光追 pass，
+		// G-buffer 只作 sampleRead 输入、不挂深度附件、不混合）。
+		pointShadowState.depthTest = false;
+		pointShadowState.depthWrite = false;
+		pointShadowState.cullMode = vk::CullModeFlagBits::eNone;
 		// 批 12.6：taa pass —— 与 ao 同形（全屏、无深度附件参与（深度只作 sampleRead
 		// 输入做重投影）、绕序不剔、不混合；写 taa_out 由 tonemap 消费）
 		taaState.depthTest = false;
@@ -186,6 +191,7 @@ export class StateKit {
 	RenderState aoState{};          // Phase 11 批 11.4：SSAO 全屏终图（与 tonemap 同形，见 ctor 注）
 	RenderState rtaoState{};        // 2026-11-06：RTAO 通道全屏终图（与 ao 同形，见 ctor 注）
 	RenderState contactShadowState{};  // 2026-11-07 债-178：接触阴影全屏终图（与 ao 同形，见 ctor 注）
+	RenderState pointShadowState{};     // 2026-11-21：前向点光硬阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState velocityState{};    // 批 14.4：逐像素速度场 pass（与 ao 同形，见 ctor 注）
 	RenderState taaState{};         // 批 12.6：TAA 全屏 pass（与 ao 同形，见 ctor 注）
 	RenderState aoApplyState{};     // 批 14.5：AO 施加专用全屏 pass（与 ao 同形，见 ctor 注）
@@ -219,6 +225,7 @@ export class StateKit {
 		{"ao", &StateKit::aoState},
 		{"rtao", &StateKit::rtaoState},
 		{"contact_shadow", &StateKit::contactShadowState},
+		{"point_shadow", &StateKit::pointShadowState},
 		{"velocity", &StateKit::velocityState},
 		{"taa", &StateKit::taaState},
 		{"ao_apply", &StateKit::aoApplyState},

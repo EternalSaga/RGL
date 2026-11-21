@@ -663,4 +663,37 @@ void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
 		std::string{kDdgiBlendDistancePassName});
 }
 
+/**
+ * ReSTIR DI + DDGI 两条 compute 链的节点体登记（从 assembleBackEnd 抽出，判据见文件头与本段）。
+ *
+ * DI 与实时 GI **独立**：它只要求 `rtgi.enabled` 的 TLAS（由调用方给的 `diBake` 指针体现），
+ * 不吃 `rtgiBake` 那个兼任实时链门的指针。DDGI 同理吃 `ddgiBake`。两者门关 = 整段不进 =
+ * 注册表里那些条目缺席，而图里也没有那几条 pass（装饰器同吃图事实）⟹ 执行器构造期那条
+ * 「图里有 compute pass 而表里无条目即 throw」的核对不会误红，出厂锚逐位不变。
+ */
+void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
+	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
+	bool rtgiDiPairwise) {
+	if (diDecorated) {
+		if (!diBake || !gbSlots)
+			throw std::runtime_error(
+				"rtgi.di=true 但 DI 装配缺依赖：TLAS 烘焙指针或 G-buffer 槽表不在场——"
+				"装饰器已通过（rtgi.enabled=true + deferred 图），因此这是装配接线漂移");
+		const uint32_t diDepthSlot = orThrow(resources.ensureDepthSampleSlot(),
+			"rtgi.di: 深度采样槽分配失败");
+		const uint32_t diLights = resources.diLightSlot();
+		if (diLights == 0xFFFFFFFFu)  // = Resources::kNoDiLightSlot（未分配 = 装配漏了 ensureDiLightSlot）
+			throw std::runtime_error(
+				"rtgi.di=true 但 DI 灯 buffer 槽未领取——assembleBackEnd 的 ensureDiLightSlot 被绕过");
+		assembleRtgiDi(computeRegistry, device, resources, rtCache, sceneData, *diBake,
+			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
+			swapchain.getRenderExtent(), rtgiDiPairwise, /*enabled=*/true);
+	}
+	assembleDdgiPasses(computeRegistry, device, resources, rtCache, sceneData, ddgiBake,
+		ddgiSlots, ddgiVolume, registry, sync, ddgiDecorated);
+}
+
 }  // namespace RGL

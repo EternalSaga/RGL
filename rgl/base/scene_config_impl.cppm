@@ -7,6 +7,7 @@ module scene_config:impl;
 
 import scene_config;          // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import scene_config_entity;   // parseEntityItem（entities 段单条目解析；见该模块文件头）
+import scene_config_profile;  // scene_profile 选择键 → loadAndApplySceneProfile（路径拼接 + 合并，见该模块文件头）
 import rlstd;
 import vkerror;
 import rllogger;
@@ -127,6 +128,7 @@ namespace {
  */
 constexpr std::string_view kSceneKeys[]{
 	"model",
+	"scene_profile",
 	"physics.script",
 	"spin",
 	"spin_frame_angle",
@@ -270,6 +272,9 @@ void lintUnknownSceneKeys(const SceneKeyTrace& trace) {
  */
 std::expected<void, Error> parseEntities(const LuaTable& root, SceneConfig& cfg,
 	SceneKeyTrace& trace) {
+	// 🔴 显式覆盖判据 = **entities 表在场**（空数组也算；model 缺段合成的那条不算）。
+	// 场景档合并侧拿这枚标志决定「全局与场景档是否抢同一把交椅」，判据只此一处。
+	cfg.entitiesOverridden = root.getTable("entities").valid();
 	trace.read.emplace_back("entities.type");
 	trace.read.emplace_back("entities.file");
 	trace.read.emplace_back("entities.position");
@@ -603,12 +608,17 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 
 		trace->read.emplace_back("model");
 		readStr(root, "model", cfg.modelPath);
+		// 场景档选择键（真键、默认空 = 今天的行为；非空时解析末尾合并 configDir/scenes/<name>.lua）。
+		trace->read.emplace_back("scene_profile");
+		readStr(root, "scene_profile", cfg.sceneProfileName);
 		// 刚体物理脚本（顶层 physics.script；空 = 不跑脚本）。实体子表在 entities[] 里，
 		// 与本块同名不冲突：一个是 entities[].physics，一个是顶层 physics。
 		trace->read.emplace_back("physics.script");
 		if (const LuaTable physics = root.getTable("physics"); physics.valid())
 			readStr(physics, "script", cfg.physicsScript);
 		trace->read.emplace_back("spin");
+		// 🔴 显式覆盖判据 = spin 键在场（不是比对值：spin 默认值 true，写不写必须可区分）。
+		cfg.spinOverridden = root["spin"].valid();
 		readBool(root, "spin", cfg.spin);
 		// 帧驱动 spin（诊断激励门，默认 0 = 关 = 逐位今天；判据本体 = frameDrivenSpinAngle）
 		trace->read.emplace_back("spin_frame_angle");
@@ -670,6 +680,12 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 
 		// 材质接线收敛刀 2：工厂档从同目录 material_wiring.lua 覆盖四段（值逐字同源，逐位不变）。
 		if (auto r = overlayMaterialWiring(path, cfg); !r)
+			return std::unexpected(r.error());
+
+		// 场景档（docs/场景档_plan.md §3）：scene_profile 非空时，从 scene.lua 同目录的
+		// scenes/<name>.lua 读档并合并。路径拼接与合并体都在 scene_config_profile（避免本文件
+		// 贴 500 行上限），失败原样返回（点名完整路径 / 冲突来源，不静默回落默认场景）。
+		if (auto r = loadAndApplySceneProfile(cfg, path); !r)
 			return std::unexpected(r.error());
 
 		// 未知键 lint（债-11：scene.lua 里拼错的键此前完全静默）

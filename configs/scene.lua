@@ -2,23 +2,24 @@
 -- model 为空字符串 = 不加载模型，仅渲染 cube
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
 return {
+    -- 场景档选择（真键 + 默认值，docs/场景档_plan.md §3.1）：引擎据此读同目录
+    -- scenes/<name>.lua，那档才拥有 entities / 附加点光 / spin / 机位（天空/太阳/曝光/AO
+    -- 仍走资产 sidecar）。没有这个键 = 今天的行为（qa/configs/* 全部保持无此键）。
+    -- 🔴 必须是真键而非注释：`smoke.py --set 'scene:scene_profile="bistro_interior"'`
+    --    是替换语义，要求键在文件里恰好出现一次。
+    scene_profile = "bistro_exterior",
+
     -- model = "models/grass_variations.glb",  -- 快速排查模型（4 primitive / 1 张内嵌 PNG，全 BLEND）
     -- model = "models/castle_of_loarre.glb",  -- Loarre 城堡：11 primitive / 1 纹理，包围球 center=(-3.4,0.6,17.7) r=59.7
     -- model = "models/kyoto_fushimi_inari_taisha_temple.glb",  -- 伏见稻荷大社：18 primitive / 3 纹理，包围球 center≈(0,0,0) r=73.3
-    model = "models/bistro_exterior.glb",  -- Phase 7 D1 测试主场景。它的**资产固有事实**
-                                           -- （primitive/材质计数、包围球、单位修正、材质风格
-                                           -- 登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
+    model = "models/bistro_exterior.glb",  -- ⚠ **工具兼容镜像**（旧消费者/imgqa 读它）；引擎真正用
+                                           -- scene_profile 指向的场景档的 entities。改这里不会改引擎场景。
+                                           -- 它的资产固有事实（primitive/材质计数、包围球、单位修正、
+                                           -- 材质风格登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
                                            -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
 
-    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
-    -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
-    -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity。
-    -- scale = **实例缩放**（债-161 批 B 归位）：单位修正住模型 sidecar 的 asset.unitScale，
-    -- 与 entities[].scale 经 applyUnitScale 相乘（出厂 bistro = 1.0，见其 sidecar）
-    -- （无 sidecar 的资产 = 1.0 ⟹ 逐位不变）。
-    entities = {
-        { type = "model", file = "models/bistro_exterior.glb" },
-    },
+    -- 🔴 entities / spin / 附加点光 / 机位已下沉到 configs/scenes/<name>.lua（由 scene_profile 选择）；
+    -- 这里再写会与场景档冲突 ⟹ 启动错误（plan §3.4）。下面保留示例供手写场景档时参考。
 
     -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
     -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
@@ -118,10 +119,11 @@ return {
     -- 标定理由**（2026-09-29 重标定、sun 15→12、env 0.2→1.0、ao 0.5、饱和 0.26% …）全部搬进
     -- `assets/bistro_exterior.rgl.lua` 的 `scene` 段并在那里逐条保留注释——它们本来就是
     -- "这张图为什么是这个亮度"的账，跟着图走。
-    -- ⚠ 本批**没动**、留在下一批归位的：点光数组 `lights`（多灯是场景构成，不是资产默认）、
-    --   相机（configs/camera.lua）、`spin`、`entities`。清单 → docs/场景配置下沉_plan.md。
+    -- 🔴 点光数组 `lights`（多灯是场景构成，不是资产默认）、`spin`、`entities`、机位已归位到
+    --   场景档 `configs/scenes/<name>.lua`（2026-11-21，docs/场景档_plan.md）；本文件再写会与档
+    --   冲突 = 启动错误。`spin_frame_angle` / `spin_axis` 仍留在这里（诊断激励门，不随场景走）。
 
-    spin = false,  -- 场景整体时间旋转（true 便于肉眼判断渲染对错；false 静止便于排查遮挡）
+    -- spin 已下沉到场景档（configs/scenes/<name>.lua）；这里不写，避免与档冲突。
     -- 帧驱动 spin（诊断激励门，默认关 = 逐位今天）：spin_frame_angle ≠ 0（rad/帧）时
     -- angle = spin_frame_angle × 帧号（**纯函数**，与帧时长无关 ⟹ 跨进程可复现的帧序列，
     -- 时域判据的参考图才能与候选图逐帧对齐；dt 累积随帧时长漂 = 不可复现，

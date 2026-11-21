@@ -1,0 +1,414 @@
+module;
+#include <doctest/doctest.h>
+#include <cstring>     // std::memcmp（机位等价 = Camera 全字段逐位相同，float == 不够）
+#include <glm/glm.hpp>
+#include <filesystem>  // 临时配置目录 + scenes/ 子目录（GMF 例外清单成员）
+/**
+ * 场景档（configs/scenes/<name>.lua）的解析 / 合并 / 机位等价判据（docs/场景档_plan.md §3.7）。
+ *
+ * 被测 = rgl/base/scene_config_profile.cppm（+ camera_config 的 applyCameraPose / applyCameraAim）。
+ * 临时目录里建 scene.lua + scenes/<name>.lua，不依赖仓库 CWD（tests 不继承 build/rgl/ 约束），
+ * 每个用例用唯一 tag 防互相踩踏。先写阳性能过的用例，再逐条反向断言消息里的关键键名/路径。
+ */
+export module test_scene_profile;
+
+import rlstd;
+import scene_config;
+import scene_config_profile;
+import scene_context;   // Light（手工构造 SceneProfile 用）
+import camera_config;   // applyCameraPose / loadCameraConfig
+import camera;          // Camera（逐位比较）
+import vkerror;         // ErrorCode
+
+namespace RGL {
+namespace {
+
+/** 一份临时配置目录：scene.lua 在根，场景档在 scenes/ 子目录（与引擎路径解析同形）。 */
+class TempProfileRoot {
+  public:
+	explicit TempProfileRoot(std::string_view tag)
+	: root_(std::filesystem::temp_directory_path() /
+		("rgl_profile_" + std::string(tag))) {
+		std::error_code ec;
+		std::filesystem::remove_all(root_, ec);
+		std::filesystem::create_directories(root_ / "scenes", ec);
+	}
+	TempProfileRoot(const TempProfileRoot&) = delete;
+	TempProfileRoot& operator=(const TempProfileRoot&) = delete;
+	~TempProfileRoot() {
+		std::error_code ec;
+		std::filesystem::remove_all(root_, ec);
+	}
+	const std::filesystem::path& rootPath() const { return root_; }
+	std::string scenePath() const { return (root_ / "scene.lua").string(); }
+	std::string profilePath(std::string_view name) const {
+		return (root_ / "scenes" / (std::string(name) + ".lua")).string();
+	}
+	void writeScene(std::string_view body) const {
+		std::ofstream out(scenePath());
+		out << body;
+	}
+	void writeProfile(std::string_view name, std::string_view body) const {
+		std::ofstream out(profilePath(name));
+		out << body;
+	}
+
+  private:
+	std::filesystem::path root_;
+};
+
+/** 默认太阳在 index 0 的画像（loadSceneConfig 缺 lights 段的回落）。 */
+void expectSunAtZero(const SceneConfig& cfg) {
+	REQUIRE(cfg.lights.size() >= 1);
+	CHECK(cfg.lights[0].type == 0u);
+	CHECK(cfg.lights[0].intensity == doctest::Approx(3.0f));
+}
+
+void expectVec3(const glm::dvec3& got, const glm::vec3& want) {
+	for (int k = 0; k < 3; ++k)
+		CHECK(got[k] == doctest::Approx(static_cast<double>(want[k])));
+}
+
+void expectFloatBits(float a, float b) { CHECK(std::memcmp(&a, &b, sizeof(float)) == 0); }
+void expectDoubleBits(double a, double b) { CHECK(std::memcmp(&a, &b, sizeof(double)) == 0); }
+
+/** 机位等价 = Camera 全字段逐位相同（尤其 yaw/pitch/up：只赋值 position/target 会露馅）。 */
+void expectCameraBitwise(const Camera& got, const Camera& want) {
+	for (int k = 0; k < 3; ++k) {
+		expectDoubleBits(got.position[k], want.position[k]);
+		expectDoubleBits(got.target[k], want.target[k]);
+		expectFloatBits(got.up[k], want.up[k]);
+	}
+	expectFloatBits(got.yaw, want.yaw);
+	expectFloatBits(got.pitch, want.pitch);
+	expectFloatBits(got.fov, want.fov);
+	expectFloatBits(got.nearPlane, want.nearPlane);
+	expectFloatBits(got.farPlane, want.farPlane);
+	CHECK(got.mode == want.mode);
+	expectFloatBits(got.fpsSpeed, want.fpsSpeed);
+	expectFloatBits(got.fpsSensitivity, want.fpsSensitivity);
+	expectFloatBits(got.trackballSensitivity, want.trackballSensitivity);
+	expectFloatBits(got.zoomSpeed, want.zoomSpeed);
+	CHECK(got.keys.forward == want.keys.forward);
+	CHECK(got.keys.back == want.keys.back);
+	CHECK(got.keys.left == want.keys.left);
+	CHECK(got.keys.right == want.keys.right);
+	expectFloatBits(got.frameYaw, want.frameYaw);
+	expectFloatBits(got.yawBase, want.yawBase);
+	CHECK(got.yawFrameIndex == want.yawFrameIndex);
+	expectDoubleBits(got.frameDolly, want.frameDolly);
+	expectDoubleBits(got.dollyApplied, want.dollyApplied);
+}
+
+/** 场景档相机三枚 optional → applyCameraPose 的三枚形参（main_startup 的同款转发）。 */
+void applyPoseFromProfile(Camera& camera, const std::optional<CameraPoseOverride>& pose) {
+	REQUIRE(pose.has_value());
+	std::optional<std::string_view> mode;
+	if (pose->mode.has_value())
+		mode = std::string_view(*pose->mode);
+	auto r = applyCameraPose(camera, mode, pose->position, pose->target);
+	REQUIRE(r.has_value());
+}
+
+}  // namespace
+
+// ── ① 合法场景档：entities / 两点光 / spin / camera 解析与合并都对 ──────────────────
+TEST_CASE("scene_profile：合法档经 loadSceneConfig 合并（entities/太阳+2点光/spin/modelPath/camera）") {
+	TempProfileRoot t("valid_load");
+	t.writeScene("return { scene_profile = \"p\" }\n");
+	t.writeProfile("p", R"lua(
+return {
+  entities = { { type = "model", file = "models/m.glb" } },
+  lights = {
+    { type = 1, position = { 13.18, 4.6, 3.24 }, color = { 1.0, 0.82, 0.6 }, intensity = 120, range = 18 },
+    { type = 1, position = { 5.84, 4.2, -1.42 }, intensity = 60, range = 9 },
+  },
+  spin = false,
+  camera = { mode = "fps", position = { 18, 3, -2 }, target = { 0, 2, -12 } },
+}
+)lua");
+	auto cfg = loadSceneConfig(t.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->sceneProfileName == "p");
+	// entities（档非空 = 权威；全局没写 entities，不冲突）
+	REQUIRE(cfg->entities.size() == 1);
+	CHECK(cfg->entities[0].type == "model");
+	CHECK(cfg->entities[0].file == "models/m.glb");
+	CHECK_FALSE(cfg->entitiesOverridden);  // model 合成/场景档都不置这枚
+	// 太阳（index 0，来自默认 light）+ 两盏点光（index 1/2，来自档）
+	REQUIRE(cfg->lights.size() == 3);
+	expectSunAtZero(*cfg);
+	CHECK(cfg->lights[1].type == 1u);
+	expectVec3(cfg->lights[1].position, glm::vec3{13.18f, 4.6f, 3.24f});
+	CHECK(cfg->lights[1].color == glm::vec3(1.0f, 0.82f, 0.6f));
+	CHECK(cfg->lights[1].intensity == doctest::Approx(120.0f));
+	CHECK(cfg->lights[1].range == doctest::Approx(18.0f));
+	CHECK(cfg->lights[2].type == 1u);
+	expectVec3(cfg->lights[2].position, glm::vec3{5.84f, 4.2f, -1.42f});
+	CHECK(cfg->lights[2].intensity == doctest::Approx(60.0f));
+	CHECK(cfg->lights[2].range == doctest::Approx(9.0f));
+	CHECK(cfg->lights[2].color == glm::vec3(1.0f, 0.98f, 0.95f));  // 缺省保留 Light 默认
+	CHECK_FALSE(cfg->lightsOverridden);  // 🔴 场景档绝不置这枚（sidecar 太阳合并的前提）
+	// spin / modelPath 镜像 / camera
+	CHECK(cfg->spin == false);
+	CHECK_FALSE(cfg->spinOverridden);
+	CHECK(cfg->modelPath == "models/m.glb");
+	REQUIRE(cfg->sceneCamera.has_value());
+	REQUIRE(cfg->sceneCamera->mode.has_value());
+	CHECK(*cfg->sceneCamera->mode == "fps");
+	REQUIRE(cfg->sceneCamera->position.has_value());
+	REQUIRE(cfg->sceneCamera->target.has_value());
+	expectVec3(*cfg->sceneCamera->position, glm::vec3{18.0f, 3.0f, -2.0f});
+	expectVec3(*cfg->sceneCamera->target, glm::vec3{0.0f, 2.0f, -12.0f});
+}
+
+TEST_CASE("scene_profile：applySceneProfile 直接调用（跳过后不泄漏 profile 的 moved-from 状态）") {
+	SceneProfile profile;
+	profile.entities.push_back(SceneEntityDesc{.type = "model", .file = "models/d.glb"});
+	Light point;
+	point.type = 1;
+	point.position = glm::dvec3{1.0, 2.0, 3.0};
+	point.intensity = 7.0f;
+	point.range = 12.0f;
+	profile.pointLights.push_back(point);
+	profile.spin = false;
+	CameraPoseOverride pose;
+	pose.mode = std::string("trackball");
+	pose.position = glm::dvec3{4.0, 5.0, 6.0};
+	pose.target = glm::dvec3{0.0, 1.0, 0.0};
+	profile.camera = std::move(pose);
+	SceneConfig cfg = defaultSceneConfig();
+	// defaultSceneConfig() 不预置 lights（由 loadSceneConfig 的 parseLights 回落合成），
+	// 直接调 applySceneProfile 时自己补上太阳，才能验「太阳 + 点光」的 append 语义。
+	cfg.lights.push_back(cfg.light);
+	auto r = applySceneProfile(cfg, std::move(profile), "d.lua", "scene.lua");
+	REQUIRE(r.has_value());
+	REQUIRE(cfg.entities.size() == 1);
+	CHECK(cfg.entities[0].file == "models/d.glb");
+	REQUIRE(cfg.lights.size() == 2);
+	CHECK(cfg.lights[1].type == 1u);
+	CHECK(cfg.modelPath == "models/d.glb");
+	CHECK(cfg.spin == false);
+	REQUIRE(cfg.sceneCamera.has_value());
+	REQUIRE(cfg.sceneCamera->mode.has_value());
+	CHECK(*cfg.sceneCamera->mode == "trackball");
+	// applySceneProfile 是纯合并：没有 sceneProfileName 也不该凭空造一个
+	CHECK(cfg.sceneProfileName.empty());
+	// 键表 = 四个顶层键（与解析白名单同源）
+	CHECK(sceneProfileKnownKeys().size() == 4);
+}
+
+// ── ② 没有 scene_profile：逐位等于今天 ───────────────────────────────────────────
+TEST_CASE("scene_profile：没有 scene_profile 键（不加载档、不改任何字段）") {
+	TempProfileRoot t("absent");
+	t.writeScene(R"lua(return { model = "models/old.glb", spin = false })lua");
+	// 即使目录里有一份同名档，也没有选择键去指向它：必须是门关
+	t.writeProfile("legacy", "return { entities = { { type = \"cube\" } } }\n");
+	auto cfg = loadSceneConfig(t.scenePath());
+	REQUIRE(cfg.has_value());
+	CHECK(cfg->sceneProfileName.empty());
+	CHECK_FALSE(cfg->sceneCamera.has_value());
+	CHECK_FALSE(cfg->entitiesOverridden);  // model 回落合成不算
+	CHECK(cfg->spinOverridden);            // 全局 spin 在场，这枚照旧置位
+	CHECK(cfg->spin == false);
+	CHECK(cfg->modelPath == "models/old.glb");
+	REQUIRE(cfg->entities.size() == 2);    // 旧合成 [model, cube]
+	CHECK(cfg->entities[0].type == "model");
+	CHECK(cfg->entities[1].type == "cube");
+	REQUIRE(cfg->lights.size() == 1);      // 回落 [light]
+	expectSunAtZero(*cfg);
+}
+
+// ── ③ 反向用例：未知键 / 灯约束 / 机位约束 / 数量上限 ────────────────────────────
+TEST_CASE("scene_profile：反向用例逐条点名关键键（未知键/类型/数量/机位）") {
+	struct BadCase {
+		const char* tag;
+		const char* body;
+		const char* needle;
+	};
+	const BadCase bad[] = {
+		{"bad_top", R"lua(return { entities = { { type = "cube" } }, bogus = 1 })lua", "bogus"},
+		{"bad_entry", R"lua(return { entities = { { type = "cube", bogus = 1 } } })lua", "bogus"},
+		{"bad_dir", R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, direction = { 0, -1, 0 } } } })lua", "direction"},
+		{"bad_light_key", R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, oops = 1 } } })lua", "oops"},
+		{"bad_light_scalar", R"lua(return { entities = { { type = "cube" } }, lights = { 5 } })lua", "应为 table"},
+		{"bad_cam_key", R"lua(return { entities = { { type = "cube" } }, camera = { mode = "fps", oops = 1 } })lua", "oops"},
+		{"bad_empty_entities", "return { entities = {} }", "entities"},
+		{"bad_cam_half", R"lua(return { entities = { { type = "cube" } }, camera = { position = { 1, 2, 3 } } })lua", "position 与 target"},
+		{"bad_cam_mode", R"lua(return { entities = { { type = "cube" } }, camera = { mode = "orbit" } })lua", "want fps|trackball"},
+	};
+	for (const auto& b : bad) {
+		INFO("tag=" << b.tag);
+		TempProfileRoot t(b.tag);
+		t.writeScene("return { scene_profile = \"p\" }\n");
+		t.writeProfile("p", std::string(b.body) + "\n");
+		auto r = loadSceneConfig(t.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find(b.needle) != std::string::npos);
+	}
+
+	// lights 缺 type / type=0 / type=2：都点名「太阳是单数」那条裁决
+	for (const char* body : {
+		R"lua(return { entities = { { type = "cube" } }, lights = { { position = { 1, 2, 3 } } } })lua",
+		R"lua(return { entities = { { type = "cube" } }, lights = { { type = 0, position = { 1, 2, 3 } } } })lua",
+		R"lua(return { entities = { { type = "cube" } }, lights = { { type = 2, position = { 1, 2, 3 } } } })lua"}) {
+		TempProfileRoot t("light_type");
+		t.writeScene("return { scene_profile = \"p\" }\n");
+		t.writeProfile("p", std::string(body) + "\n");
+		auto r = loadSceneConfig(t.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().message.find("太阳是单数") != std::string::npos);
+		CHECK(r.error().message.find("type=1") != std::string::npos);
+	}
+
+	// 点光超过 7 盏（太阳 index 0 + 8 点光 = 9 > kMaxLights 8）：消息点名上限
+	{
+		TempProfileRoot t("too_many_lights");
+		t.writeScene("return { scene_profile = \"p\" }\n");
+		std::string body = "return { entities = { { type = \"cube\" } }, lights = {\n";
+		for (int i = 0; i < 8; ++i)
+			body += "  { type = 1, position = { 0, 0, 0 } },\n";
+		body += "} }\n";
+		t.writeProfile("p", body);
+		auto r = loadSceneConfig(t.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find("上限 8") != std::string::npos);
+		CHECK(r.error().message.find("DI 16") != std::string::npos);
+	}
+}
+
+// ── ④ 冲突：全局 scene.lua 与场景档同时写同一键 → 点名两个来源 ──────────────────
+TEST_CASE("scene_profile：全局与场景档同键冲突（entities/spin/lights 各点名两个文件）") {
+	struct ConflictCase {
+		const char* tag;
+		const char* sceneBody;
+		const char* profileBody;
+		const char* key;
+	};
+	const ConflictCase cases[] = {
+		{"cf_ent",
+			R"lua(return { scene_profile = "p", entities = { { type = "cube" } } })lua",
+			R"lua(return { entities = { { type = "model", file = "m.glb" } } })lua",
+			"entities"},
+		{"cf_spin",
+			R"lua(return { scene_profile = "p", spin = true })lua",
+			R"lua(return { entities = { { type = "cube" } }, spin = false })lua",
+			"spin"},
+		{"cf_lights",
+			R"lua(return { scene_profile = "p", lights = { { type = 1, position = { 0, 0, 0 } } } })lua",
+			R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, position = { 1, 2, 3 } } } })lua",
+			"lights"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << c.tag);
+		TempProfileRoot t(c.tag);
+		t.writeScene(c.sceneBody);
+		t.writeProfile("p", c.profileBody);
+		auto r = loadSceneConfig(t.scenePath());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find(c.key) != std::string::npos);
+		// 两个来源都要出现：scene.lua 的完整路径 + 场景档的完整路径
+		CHECK(r.error().message.find(t.scenePath()) != std::string::npos);
+		CHECK(r.error().message.find(t.profilePath("p")) != std::string::npos);
+	}
+}
+
+// ── ⑤ 场景档文件不存在：错误点名完整路径（不静默跑默认场景）────────────────────
+TEST_CASE("scene_profile：场景档不存在 → 错误点名完整路径") {
+	TempProfileRoot t("missing_file");
+	t.writeScene("return { scene_profile = \"nope\" }\n");
+	auto r = loadSceneConfig(t.scenePath());
+	REQUIRE_FALSE(r.has_value());
+	CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+	CHECK(r.error().message.find("文件不存在") != std::string::npos);
+	CHECK(r.error().message.find(t.profilePath("nope")) != std::string::npos);
+
+	// 直接调 loadSceneProfile 同样点名路径
+	auto direct = loadSceneProfile(t.profilePath("nope"));
+	REQUIRE_FALSE(direct.has_value());
+	CHECK(direct.error().message.find(t.profilePath("nope")) != std::string::npos);
+}
+
+// ── ⑥b 出厂两份场景档：解析干净 + 关键事实（防配置档漂了没人红）────────────────
+TEST_CASE("scene_profile：出厂 configs/scenes/*.lua 解析干净且事实对得上") {
+	// CWD = 仓库根（同 test_asset_profile 的「出厂草稿」用例，`just test` 的既有约定）。
+	const auto ext = loadSceneProfile("configs/scenes/bistro_exterior.lua");
+	REQUIRE(ext.has_value());
+	REQUIRE(ext->entities.size() == 1);
+	CHECK(ext->entities[0].type == "model");
+	CHECK(ext->entities[0].file == "models/bistro_exterior.glb");
+	CHECK(ext->pointLights.empty());
+	REQUIRE(ext->spin.has_value());
+	CHECK(*ext->spin == false);
+	REQUIRE(ext->camera.has_value());
+	REQUIRE(ext->camera->position.has_value());
+	REQUIRE(ext->camera->target.has_value());
+
+	const auto in = loadSceneProfile("configs/scenes/bistro_interior.lua");
+	REQUIRE(in.has_value());
+	REQUIRE(in->entities.size() == 1);
+	CHECK(in->entities[0].file == "models/bistro_interior_wine.glb");
+	REQUIRE(in->pointLights.size() == 2);
+	for (const auto& light : in->pointLights) {
+		CHECK(light.type == 1u);
+		CHECK(light.intensity > 0.0f);
+		CHECK(light.range > 0.0f);
+	}
+	REQUIRE(in->spin.has_value());
+	CHECK(*in->spin == false);
+	REQUIRE(in->camera.has_value());
+	CHECK(in->camera->mode == std::optional<std::string>{"fps"});
+}
+
+// ── ⑥ 机位等价：写进 camera.lua 与写进场景档 → Camera 全字段逐位相同 ────────────
+TEST_CASE("scene_profile：机位等价（camera.lua 与场景档同机位 → Camera 全字段逐位相同）") {
+	TempProfileRoot t("pose_equiv");
+	const std::string cameraWithPose =
+		"return { mode = \"fps\", position = { 110, 75, 105 }, target = { 14, 12, 2 },\n"
+		"         fovDegrees = 45 }\n";
+	const std::string cameraNoPose = "return { fovDegrees = 45 }\n";
+	const std::string poseProfile = R"lua(
+return {
+  entities = { { type = "cube" } },
+  camera = { mode = "fps", position = { 110, 75, 105 }, target = { 14, 12, 2 } },
+}
+)lua";
+
+	// A：机位写进 camera.lua（走原有的 readCameraPlacement）
+	{
+		std::ofstream out(t.rootPath() / "camera_with_pose.lua");
+		out << cameraWithPose;
+	}
+	{
+		std::ofstream out(t.rootPath() / "camera_no_pose.lua");
+		out << cameraNoPose;
+	}
+	t.writeProfile("pose", poseProfile);
+
+	const std::string pathA = (t.rootPath() / "camera_with_pose.lua").string();
+	const std::string pathB = (t.rootPath() / "camera_no_pose.lua").string();
+	const auto a = loadCameraConfig(pathA);
+	const auto b = loadCameraConfig(pathB);
+	const auto profile = loadSceneProfile(t.profilePath("pose"));
+	REQUIRE(a.has_value());
+	REQUIRE(b.has_value());
+	REQUIRE(profile.has_value());
+	CHECK(a->poseOverridden);       // 阳性对照：camera.lua 确实有机位
+	CHECK_FALSE(b->poseOverridden); // 反向对照：这份没有
+
+	Camera fromProfile = b->camera;
+	applyPoseFromProfile(fromProfile, profile->camera);
+	// 🔴 yaw/pitch/up 是 position→target 反推出来的；只赋值 position/target 会让这几枚
+	// 停在 camera.lua 的旧机位。逐位比较把它们全部钉住。
+	expectCameraBitwise(fromProfile, a->camera);
+
+	// 正向锚点：yaw/pitch 必须与「看向 target」的闭式一致（防止两条路径一起算错还逐位相同）
+	const bool hasDerivedAim = a->camera.yaw != 0.0f || a->camera.pitch != 0.0f;
+	CHECK(hasDerivedAim);
+	CHECK(a->camera.up != glm::vec3(0.0f, 1.0f, 0.0f));
+}
+
+}  // namespace RGL

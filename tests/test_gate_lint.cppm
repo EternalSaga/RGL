@@ -172,11 +172,12 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	for (const auto& k : runtimeConfigKnownKeys())
 		if (k.starts_with("meshlet."))
 			meshletKeys.push_back(k);
-	CHECK(rules.size() == 54u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
+	CHECK(rules.size() == 55u);       // 截图通路收敛：G-buffer 直读门那条 error 规则随配置面一起删
 	                                  // +1 = 债-140 §27 meshlet.mdi_shadow_direct 跨键宿主残留行
 	                                  // +1 = 债-178 contact_shadow **rt 档**蕴含 rtgi.enabled 的 warn 行
 	                                  // +1 = ★18-B2 meshlet.shadow_lod_near 跨键宿主残留行（宿主第二脚
 	                                  //        = shadow_lod ≥ 0，与 shadow_proxy / mdi_shadow 同形态）
+	                                  // +1 = 本刀 point_shadows "rt" 蕴含 rtgi.enabled 的 warn 行
 	                                  // （三档化后规则数不变：一条规则换了谓词，不是加一条）
 	                                  // （19 行 nullptr 挂号 + 25 行谓词；债-129 S2：
 	                                  // meshlet.debug/tint 三条 → meshlet.instrument 一条，
@@ -188,7 +189,7 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	                                  // meshlet 块 9 枚 = N10 P2 shadow_proxy + 债-140 §27 mdi_shadow_direct
 	                                  // + ★18-B2 shadow_lod_near）
 	CHECK(echo.size() == 37u);
-	CHECK(shadowEcho.size() == 15u);  // 14 → 15：债-178 加顶层 contact_shadow 一枚门（2026-11-07 由布尔换成三档枚举，键数不变）
+	CHECK(shadowEcho.size() == 16u);  // 14 → 15 债-178 contact_shadow → 16 本刀 point_shadows（顶层两档枚举）
 	CHECK(meshletKeys.size() == 11u); // 整块 11 枚（债-106 红线：接管整块 = 一枚都不能少；
 	                                  // 债-129 S2 起 debug+tint 合并为 instrument、
 	                                  // overlay+switch 合并为 mode；N10 P2 加 shadow_proxy；
@@ -206,8 +207,9 @@ TEST_CASE("gate_lint 覆盖率护栏：块条目 ∪ 独立行 == 三方来源�
 	// 去重门数钉在「独立行 ∪ 块条目」的并集上（= 三方来源键数之和）。
 	std::vector<std::string> unionGates = rules;
 	unionGates.insert(unionGates.end(), blockKeys.begin(), blockKeys.end());
-	CHECK(distinctGateCount(unionGates) == 63u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
+	CHECK(distinctGateCount(unionGates) == 64u);  // +1 = meshlet.mdi_shadow_direct（债-140 §27）；+1 = contact_shadow（债-178）
 	                                              // +1 = meshlet.shadow_lod_near（★18-B2；块条目与残留行同名，去重后只 +1）
+	                                              // +1 = point_shadows（本刀；顶层键新增独立 warn 行）
 	// 反向：独立行与块条目吃的都必须是已知来源键（陈旧/拼错门名）。
 	auto known = [&](std::string_view k) {
 		return hasGate(echo, k) || hasGate(shadowEcho, k) || hasGate(meshletKeys, k);

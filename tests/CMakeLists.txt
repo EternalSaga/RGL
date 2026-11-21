@@ -96,6 +96,7 @@ set(RGL_TEST_SOURCES
     test_compute_bindings.cppm    # B2-1″ compute binding 名→号 接口表：调用点七枚逐条阳性锚 + 反向 + 覆盖锚（9 枚）+ 三类报错可归因
     test_compute_hazard.cppm      # B2-2 compute hazard 机器派生 + 双源对账：判据四条各配反向 + 按类去重 + 🔴 人工半边↔反射互锁 + 数量锚 5 + 全产品面复算
     test_scene_config.cppm      # 四份配置解析契约
+    test_scene_profile.cppm     # 场景档层（configs/scenes/<name>.lua）：合法档合并（太阳+点光/spin/entities/modelPath/camera）+ 无选择键逐位今天 + 未知键/灯类型/数量/机位反向 + 两来源冲突点名 + 缺文件点名路径 + 机位写 camera.lua 与写场景档的 Camera 全字段逐位等价
     test_scene_sidecar_defaults.cppm  # 场景配置下沉批 1：sidecar `scene` 段 → SceneConfig 的**合并优先级**（全局显式标志 > sidecar 默认，四块各一条正反两例 + 🔴 只有 sh_band_gain 不算覆盖 + lights[0] 同步正反两例 + 多模型冲突点名两个文件 + enabled 三源派生 + 空 sources 门关）。规则本体 = rgl/base/scene_sidecar_defaults.cppm；判据分工：标志置位在 test_scene_config，sidecar 解析在 test_asset_profile
     test_physics.cppm           # 刚体物理世界（Jolt pimpl）：落体/堆叠/冲量扭矩/推塔/确定性/句柄生命周期；纯 CPU 无设备
     test_physics_script.cppm    # 物理脚本 system 的入口契约：LuaFunction/State::call 装载与每帧调用 + 严格全局反向用例 + 入口表缺函数点名 + FFI 契约清单是注册表现量（context 不进脚本面）

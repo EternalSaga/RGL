@@ -413,138 +413,6 @@ DdgiConsumerSlots wireDdgiConsume(RenderTargetCache& rtCache, Resources& resourc
 }
 
 /**
- * `ao.mode = "rtao"` 的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateRtaoOrThrow`）：
- * 图事实 `rtaoDecorated` 为真时，RTAO 的射线要有 TLAS 可追，而那枚 TLAS **只有一条来路** =
- * `RtgiBake::traceSlots()->tlas`（烘焙持有的 `rtgi.bake.tlas` 槽，与 `rtgi_trace` 同一枚）。
- *
- * 🔴 不另建第二枚（不 allocSlot、不重写描述符）：逐帧 refit（门 `rtgi.dynamic_tlas`）打进的是
- * 烘焙那枚描述符背后的同一句柄，第二枚 = 第二个真相源，而它**不报错、只在被追时读旧几何**
- * （AGENTS 生命周期红线里"悬空指针不报错"的显存版，逐字同 `RtAssembly` 头注释那条）。
- *
- * 无值 = nullopt（ssao 档，零设备调用）。有值 = rtao 档且烘焙在场，装配层据此建 `rtao` 条目
- * （rtao.frag 那份 SPV + gbuffer_normal/TLAS 两条追加绑定）。
- *
- * 🔴 判据取**图事实** `rtaoDecorated` 而不是配置意图 `runtime.aoMode == AoMode::rtao`（同
- * `wireRtgiRealtimeConsume` / `taaDecorated` 那条既有纪律）：图里没把那条 pass 换成 rtao 通道
- * （缺 `ao` pass / 缺 gbuffer_normal）时照样建 rtao 条目 = shader 采一张从未转布局的图
- * （VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者**暂时**等价；吃图形态 =
- * 把"暂时等价"变成"结构上不可能不等价"。
- *
- * @throw std::runtime_error rtao 档而 TLAS 不在场。消息点名三种来源（与 `assembleRtgiTrace`
- *         那条同形，因为坏法同形）：`rtgi.enabled=false`（本档蕴含它）/ `RtgiBake::run`
- *         返回 Error（烘焙失败）/ `buildSceneTlas` 没跑（TLAS 地址为 0）。
- *         **不静默回落 SSAO**——回落 = 画面照样出而"这块暗的到底是 SSAO 还是 RTAO"无从判断。
- */
-std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated, const RtgiBake& rtgiBake) {
-	if (!rtaoDecorated)
-		return {};
-	const auto slots = rtgiBake.traceSlots();
-	if (!slots)
-		throw std::runtime_error(
-			"ao.mode = \"rtao\" 但拿不到 TLAS 堆槽——本档**蕴含** rtgi.enabled（射线追的是启动期"
-			"烘焙持有的那枚 TLAS，与 rtgi_trace 同一枚，不另建第二份）。三种来源之一："
-			"rtgi.enabled=false（烘焙根本没跑）；RtgiBake::run 返回 Error（看启动日志 rtgi 那几行）；"
-			"buildSceneTlas 没跑（TLAS 地址为 0）。静默回落 SSAO 会让同一份配置在不同机器上出两种"
-			"画面而日志上看不出来，所以这里硬失败并点名");
-	return slots->tlas;
-}
-
-/**
- * 债-178 **接触阴影**的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateContactShadowOrThrow`）：
- * 只有**光追档**（`"rt"`）需要一枚 TLAS 可追，而那枚 TLAS **只有一条来路**
- * = `RtgiBake::traceSlots()->tlas`（与 `rtgi_trace` / RTAO / DDGI 同一枚）。
- *
- * 🔴 **蕴含是档相关的**（2026-11-07 三档化的全部意义在这一行）：`"ss"` 档读本帧深度缓冲，
- * `rtgi.enabled=false` 是它的**正常用法**，本函数对它返回 nullopt 而**不抛**。把判据写成
- * 「接触阴影开了就要 TLAS」会让屏幕空间档在每一次不依赖 RT 的正常运行里拒启动 —— 而那正是
- * 用户选这一档的唯一理由。
- *
- * 🔴 **不另建第二枚**（不 allocSlot、不重写描述符）：逐帧 refit（门 `rtgi.dynamic_tlas`）打进的是
- * 烘焙那枚描述符背后的同一句柄，第二枚 = 第二个真相源，而它**不报错、只在被追时读旧几何**。
- * 这条与 `rtaoTlasSlotOrThrow` 逐字同一条理由，两枚 TLAS 的坑位在本仓已登记过不止一次。
- *
- * 无值 = nullopt（门关，或屏幕空间档：零设备调用、零 TLAS 依赖）。有值 = `rt` 档且烘焙在场，
- * 装配层据此建 `contact_shadow` 条目（那份 SPV + position/normal/TLAS 三条绑定）。
- *
- * ⚠ 入参是**配置档位**而不是图事实布尔：档 != off 而图没落图那种组合走不到本行
- * （`decorateContactShadowOrThrow` 在 compile 之前就拒启动并点名两条判据）。图事实的合取
- * 只做**一处** = `assembleBackEnd`（两处都做 = 两个判点，同一件事问两遍）。
- *
- * @throw std::runtime_error `"rt"` 档而 TLAS 不在场。消息点名**四种**来源（比 rtao
- *         那条多一格：接触阴影的门住在 shadow.lua，与 rtgi 那两扇门不同文件，指错门的代价实测
- *         更高）：`shadow.contact_shadow = "rt"` 但 `rtgi.enabled=false`（本档
- *         **蕴含**它）/
- *         `RtgiBake::run` 返回 Error（烘焙失败）/ `buildSceneTlas` 没跑（TLAS 地址为 0）/
- *         上面三条的混合。**不静默回落成「没有接触阴影」**——回落 = 画面照样出而"这块暗的到底是
- *         阴影图还是接触阴影"无从判断。想要不依赖 RT 的那一档，配置里写 `"ss"`。
- */
-std::optional<uint32_t> contactTlasSlotOrThrow(ContactShadowMode mode,
-	const RtgiBake* rtgiBake) {
-	if (mode != ContactShadowMode::rayTraced)
-		return {};
-	const auto slots = rtgiBake ? rtgiBake->traceSlots() : std::optional<RtgiTraceSlots>{};
-	if (!slots)
-		throw std::runtime_error(
-			"shadow.contact_shadow = \"rt\" 但拿不到 TLAS 堆槽——**rt 档**蕴含 rtgi.enabled"
-			"（射线追的是启动期烘焙持有的那枚 TLAS，与 rtgi_trace / RTAO 同一枚，不另建第二份）。"
-			"四种来源之一：① rtgi.enabled=false（烘焙根本没跑，本门在 shadow.lua、那扇门在 "
-			"runtime.lua，两处在不同文件里配，最容易只开一边）；② RtgiBake::run 返回 Error"
-			"（看启动日志 rtgi 那几行）；③ buildSceneTlas 没跑（TLAS 地址为 0）；"
-			"④ 上面三条的组合。静默回落成「没有接触阴影」会让同一份配置在不同机器上出两种画面"
-			"而日志上看不出来，所以这里硬失败并点名。不依赖 RT 的另一档 = contact_shadow = \"ss\"");
-	return slots->tlas;
-}
-
-/**
- * 烘焙之后、Renderer 装配之前要查的三枚值（`wirePostBakeTlasSlots` 的返回载体）。
- * 三枚共享同一条时序契约，理由全文 → 那个函数的注释块。
- */
-struct PostBakeTlasSlots {
-	/** `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 SSAO 那份 SPV 的 `ao` 条目）。 */
-	std::optional<uint32_t> rtao;
-	/** 债-178 接触阴影的**档位**（与图装饰那一份同源，透给装配层建条目用）。 */
-	ContactShadowMode contactShadow;
-	/** 债-178 接触阴影的 TLAS 堆槽（门关 / 屏幕空间档 = nullopt = 不建 `contact_shadow` 条目）。 */
-	std::optional<uint32_t> contact;
-};
-
-/**
- * 烘焙之后、Renderer 装配之前的**两枚 TLAS 堆槽 + 接触阴影档位**（一次查完）。
- *
- * ## 为什么这三枚是一句（拆的判据 = 三条同源判据，不是 main() 的行数余量）
- *
- * 三行代码共享**同一条**时序契约，而那条契约在两处的注释里已经各自说过一次、且说的是
- * 同一句话（接触阴影那条原文：「判点排在 `runRtgiStartupPasses` **之后**、且与上面 rtao
- * 那一条同一位置的理由逐字相同」）：
- *  ① 判据是**烘焙事实**（`RtgiBake::traceSlots()` 是那次烘焙的产物），排在
- *    `runRtgiStartupPasses` 之前会拿到 nullopt，把"通道选对了且配置正确"误抛成"烘焙没跑"；
- *  ② 必须在 `std::move(graphResult)` **之前**落成局部量 —— 同一个调用里既 move 又读成员
- *    = 吃"实参求值序未指定"，读到的可能是已 move 的对象；
- *  ③ 三枚都只被 `assembleBackEnd` 的实参消费，中间无人读（所以打包没有别名问题）。
- * 把 ①② 收进一个函数体 = 这两条契约从"两段必须同时读对的注释"变成"一个调用点的位置"：
- * 后来人挪其中一枚而漏另一枚的机会没了（要挪就得整段一起挪）。
- *
- * ## 为什么本函数**不**判门
- *
- * 逐字沿用两个 `*OrThrow` 的裁决：`rtaoDecorated` 是图事实、档位来自 `shadowFormPlan`
- * （与图装饰那一份同源，`decorateContactShadowOrThrow` 吃的就是它），两处各读一次
- * `shadowConfig()` 就是两个判点。本函数只做"取图事实 + 调那两个 helper + 把档位一起带出"，
- * 不新增第三个判点。
- *
- * @param graph 编译图产物（🔴 必须在调用方 move 走它**之前**调，见上面契约 ②）
- * @param bake 启动期烘焙（`traceSlots()` = 两枚 TLAS 堆槽的唯一来源；门关时它自己返回 nullopt）
- * @throw std::runtime_error 蕴含关系不满足（逐字同两个 `*OrThrow`：抛并点名，不静默回落）
- */
-PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
-	const RtgiBake& bake) {
-	// 求值序逐字照搬搬移之前的三行（rtao 先算：它可能抛，抛了就不该再去读 shadow 档位）。
-	PostBakeTlasSlots slots{.rtao = rtaoTlasSlotOrThrow(graph.rtaoDecorated, bake)};
-	slots.contactShadow = shadowFormPlan(shadowConfig()).contactShadow;
-	slots.contact = contactTlasSlotOrThrow(slots.contactShadow, &bake);
-	return slots;
-}
-
-/**
  * 管线烘焙（C1）之前必须领完的**四组消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
  * 七枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
  */
@@ -582,8 +450,8 @@ struct PreBakeConsumerSlots {
  *  ③ `ddgiVolume` 全进程只解析**一次**（两处各调 `ddgiVolumeFromRuntime` = 两个 `rtgi.grid`
  *    的解析点，尺寸漂移不响，装配出的图集与消费者槽就会差一档）。
  * 收进一个函数体 = 这三条从"三段必须同时读对的注释"变成"一个调用点的位置"：后来人挪其中
- * 一枚而漏另一枚的机会没了（要挪就得整段一起挪）。形态先例 = 上面 `wirePostBakeTlasSlots`
- * （同一条「main() 贴 120 代码行上限 + 这几行是同一个生命周期阶段」的裁决）。
+ * 一枚而漏另一枚的机会没了（要挪就得整段一起挪）。形态先例 = `main:shadow_slots::wirePostBakeTlasSlots`
+ * （同一条「main() 贴 120 代码行上限 + 这几行是同一个生命周期阶段」的裁决，定义已搬到那个分区）。
  *
  * @param graph 编译图产物（🔴 必须在调用方 move 走它**之前**调，见契约 ②）
  * @throw std::runtime_error `ao` RT 创建失败（逐字同搬移之前的 `orThrow`，消息一字未改）
@@ -988,7 +856,7 @@ int main() {
 		// AO binding 46）+ 两枚图事实 + DDGI 体积描述。三条时序契约（① 早于 C1 的 mapping 烘焙、
 		// ② 图事实必须先于 `std::move(graphResult)` 落局部、③ `rtgi.grid` 全进程只解析一次）
 		// 的完整论述在 `wirePreBakeConsumerSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
-		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 下面 `wirePostBakeTlasSlots`
+		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 下面 `main:shadow_slots::wirePostBakeTlasSlots`
 		// 那条同一条理由）。门关档各枚的回落形态（1×1 占位图 / 零 buffer）也在那边。
 		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, ddgiVolume,
 			ddgiDecorated, ddgiSlots, aoSlot] = wirePreBakeConsumerSlots(rtCache, vkResources,
@@ -1030,12 +898,12 @@ int main() {
 			rtgiProbe, rtgiBake, rtGt, rtGtSky, rtGtBounce, rtGtPixel, rtgiSurfaceProbe,
 			rtgiSurfaceBake);
 
-		// 烘焙之后的**两枚 TLAS 堆槽 + 接触阴影档位**（rtao / 债-178 接触阴影）。三条同源判据
+		// 烘焙之后的**三枚 TLAS 堆槽 + 两档阴影档位**（rtao / 接触阴影 / 点光硬阴影）。四条同源判据
 		// ——判据是烘焙事实（必须排在 `runRtgiStartupPasses` 之后）、必须在下面
 		// `std::move(graphResult)` **之前**落成局部量、只被 `assembleBackEnd` 消费——
-		// 的完整论述在 `wirePostBakeTlasSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
-		// 120 代码行上限，而这三行是同一个生命周期阶段，先例 = 上面 `runRtgiStartupPasses`
-		// 那条同一条理由）。门关 = 三枚各 nullopt / off，四枚截图锚逐位不变。
+		// 的完整论述在 `main:shadow_slots::wirePostBakeTlasSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
+		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 上面 `runRtgiStartupPasses`
+		// 那条同一条理由）。门关 = 三枚槽 nullopt + 两档 off，四枚截图锚逐位不变。
 		const PostBakeTlasSlots postBakeSlots = wirePostBakeTlasSlots(graphResult, rtgiBake);
 
 		// C3 GPU culling 候选表 + GpuCull + deferred G-buffer/HDR + DGC + Renderer
@@ -1098,9 +966,11 @@ int main() {
 			// DDGI（M1-B）三件套：消费者堆槽 + 体积描述 + 图事实。三者都在 `std::move(graphResult)`
 			// **之前**落好的局部量里（同上面 `postBakeSlots.rtao` 那条实参求值序的理由）。
 			ddgiSlots, ddgiVolume, ddgiDecorated,
-			// 债-178 接触阴影的**档位**与 TLAS 堆槽（门关 = off + nullopt = 不建 `contact_shadow`
-			// 条目）。求值序的理由逐字同上面 `postBakeSlots.rtao` 那一条（读的是先落好的局部量）。
-			postBakeSlots.contactShadow, postBakeSlots.contact,
+			// 烘焙后一次查完的**两档阴影档位 + 三枚 TLAS 堆槽**（rtao / 接触阴影 / 前向点光
+			// 硬阴影）。求值序的理由逐字同上面 `postBakeSlots.rtao` 那一条：读的是 move 之前
+			// 落好的局部量，不在这里现读 graphResult 的成员。门关 = 对应档 off + 槽 nullopt
+			// （不建 contact_shadow / point_shadow 条目、light 两个 binding 指白纹理）。
+			postBakeSlots,
 			// 降噪尾的九枚可热载调参（`rtgi.denoise`，2026-11-17 起四枚 → P4c 八枚 → P4d 九枚）。**必须显式传**：签名末尾那个
 			// `= {}` 只是"默认值尾巴之后还得有默认值"的语法要求，省略它 = 悄悄跑在默认档上，
 			// 而本刀的存在理由就是"扫参要能落到引擎里"。它不改图形态（不新增 pass/附件），

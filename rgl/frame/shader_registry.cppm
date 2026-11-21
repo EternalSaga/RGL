@@ -394,13 +394,19 @@ export class ShaderRegistry {
 	 *        旁路（x·1.0 == x 逐位，对 [0,1] 内的有限值与 ±0 都成立）⟹ 出厂截图锚逐位不变。
 	 *        恒绑定、不看门（同 46/47/52 那条纪律：被强制的是 mapping 存在，实测删掉 = 启动期
 	 *        VUID-11292；门关只是 shader 乘 1.0，不是不绑）。
+	 * @param pointShadowSlot 前向点光硬阴影可见度（RGBA8，通道 i = 前向灯槽 i）的 SAMPLED_IMAGE
+	 *        槽（**binding 19**）。恒绑定、不看门（同 17/46/47/52 那条纪律）；门关 = 1×1 白纹理
+	 *        ⟹ `SampleLevel(uv,0)` 恒 1.0（**不能 Load(px)**：1×1 上越界读 0 = 点光被整条杀掉，
+	 *        室内 A/B 实测抓到）⟹ `pointVisibility × 1.0` IEEE 精确旁路。槽号来源 = 装配层
+	 *        `ensurePointShadowSlot`（须先于本条目——mapping 烘后不能换槽）。
 	 * @return 条目下标；规格缺失抛 runtime_error
 	 */
 	[[nodiscard]] uint32_t addLightEntry(uint32_t albedoSlot, uint32_t normalSlot,
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
-		uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot);
+		uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot,
+		uint32_t pointShadowSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"
@@ -505,6 +511,29 @@ export class ShaderRegistry {
 	 */
 	[[nodiscard]] uint32_t addContactShadowEntry(ContactShadowMode mode, uint32_t depthSlot,
 		uint32_t samplerSlot, uint32_t positionSlot, uint32_t normalSlot, uint32_t tlasSlot);
+
+	/**
+	 * 前向点光硬阴影 pass 管线条目（条目名 = pass state = spec 名 = `"point_shadow"`；
+	 * 与 contact shadow 同形：执行器按 state 查固定全屏条目，缺条目 = Renderer 构造期 throw）。
+	 *
+	 * 门关 = 装饰器没落图 = 调用方**不建**这条条目（图里根本没有这条 pass）。
+	 * mesh 复用 light.mesh.spv 全屏大三角，frag = point_shadow.frag.spv。
+	 *
+	 * ## binding（号 = point_shadow.frag.slang「绑定面」段的手抄号）
+	 *  6 = gbuffer_position（SAMPLED_IMAGE 堆槽，`Load` 直取）
+	 *  7 = gbuffer_normal（SAMPLED_IMAGE 堆槽，`Load` 直取）
+	 *  8 = TLAS（ACCELERATION_STRUCTURE 堆槽，唯一来源 = RtgiBake::traceSlots()->tlas）
+	 *  no sampler / no depth（本 pass 只 Load G-buffer，不像 ss 档 contact shadow 采深度）。
+	 * 22/24/31/35 = scene data 子范围载体（fillSceneRegionSlots，含 binding 24 灯数组）。
+	 * 🔴 position/normal 两个参数都是 uint32_t：写反不报错，症状是射线原点读到 oct 法线
+	 * （RG16_SNORM）、法向读到 RGBA32F 位置 = 一片脏影而日志全绿（先例 → main:assets 注释）。
+	 * @param positionSlot gbuffer_position SAMPLED_IMAGE 堆槽（binding 6）
+	 * @param normalSlot gbuffer_normal SAMPLED_IMAGE 堆槽（binding 7）
+	 * @param tlasSlot TLAS 堆槽（binding 8；蕴含 rtgi.enabled，判点在装配层）
+	 * @return 条目下标；规格缺失抛 runtime_error
+	 */
+	[[nodiscard]] uint32_t addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
+		uint32_t tlasSlot);
 
 	/**
 	 * Phase 14 批 14.4：逐像素速度场 pass 管线条目（单条目，仿 addAoEntry；门默认关
@@ -872,7 +901,8 @@ export class ShaderRegistry {
 		// 护栏：改表忘改长度 = brace-init 元素数与 std::array<N> 不符，直接编不过）。
 		// contact_shadow（债-178 接触阴影，2026-11-07）：表长 15 → **17**（同上）。**两档各一条**
 		// spec（`_ss` / `_rt`），共用条目名 "contact_shadow"——加第二条时表长 +1，别以为改过了。
-		static const std::array<RGL::PipelineSpec, 17> kTailSpecs{{
+		// point_shadow（前向点光硬阴影，2026-11-21）：表长 17 → **18**（同上，纯追加，不改既有行）。
+		static const std::array<RGL::PipelineSpec, 18> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -942,6 +972,11 @@ export class ShaderRegistry {
 				"generated_shaders/contact_shadow_ss.frag.spv"},
 			{"contact_shadow_rt", "generated_shaders/light.mesh.spv",
 				"generated_shaders/contact_shadow_rt.frag.spv"},
+			// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，两档 off/rt，出厂 rt）：
+			// 门关图里没有这条 pass、light binding 19 指白纹理；"point_shadow" spec 是门开用的
+			// 那一份（mesh 复用 light.mesh.spv 全屏大三角，只换 point_shadow.frag.spv）。
+			{"point_shadow", "generated_shaders/light.mesh.spv",
+				"generated_shaders/point_shadow.frag.spv"},
 			{"taa", "generated_shaders/light.mesh.spv",
 				"generated_shaders/taa.frag.spv"},  // mesh 复用全屏大三角（同 tonemap/ao）
 			{"velocity", "generated_shaders/light.mesh.spv",

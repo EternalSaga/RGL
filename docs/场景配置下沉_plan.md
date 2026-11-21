@@ -170,9 +170,10 @@ loadSceneConfig(configs/scene.lua)          ← 六枚显式标志在这里置�
 `scene` 段跟着**模型文件**走（`models/<name>.rgl.lua` 与 glb 一对一，A6 裁决）。
 所以：**同一个 bistro 摆进两张场景，两张场景拿到的是同一份天空与太阳。**
 今天没有"每场景各一套"的需求（场景 = 单模型的现状正是本批能动手的前提）；真需要时，
-正确形态是另开一层按场景命名的档（例如 `scenes/<scene>.rgl.lua`，在 `loadSceneConfig` 之后
-按同样两条规则合并），**不是**往 sidecar 里加"按 entity 位置 / 索引选哪份默认"的东西——
-那等于把刚杀掉的材质名 pattern 连连看（按名字猜哪个资产该拿哪份配置）换个键再请回来。
+正确形态是另开一层按场景命名的档（`configs/scenes/<name>.lua`，在 `loadSceneConfig` 之后
+合并；具体形态与验收 → `docs/场景档_plan.md`），**不是**往 sidecar 里加"按 entity 位置 /
+索引选哪份默认"的东西——那等于把刚杀掉的材质名 pattern 连连看（按名字猜哪个资产该拿哪份
+配置）换个键再请回来。
 
 多份 sidecar 都带 `scene` 段的现状处置 = **启动错误**，消息点名两个文件（§0 B5）。
 这不是保守，是因为此时任何选择（取第一个 / 取最后一个 / 逐字段合并）都没有规则可言。
@@ -266,17 +267,22 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 | 严格检查各项 | `just checks --strict` | `.cppm` 0 警告 / 294；反引号指针对账 命中 66 = **基线 66**；对话黑话棘轮 基线存量 **733**（未涨）；工具侧 0 警告 / 256 TU；doc-check 0 警告；imgqa selftest 对账 断言 **1698**（grep / 剥注释 / 注释三路口径一致） | 同上（该轮 stdout 记在对话与 gates 日志） |
 | 出厂锚 | `python3 tools/smoke.py shot --name scene_defaults_anchor --start-frame 64` | `649ede97e5f6d2f731214ac678658658871d3e2f150fecd83e9d7a9a2440881d`，与改动前基线 PNG `cmp` 逐字节相同 | `build/rgl/screenshots/scene_defaults_anchor.png`、`/tmp/opencode/anchor_before_scene_sink.png` |
 
-## 7. 下一批（本批刻意没做）
+## 7. 第二批（已移交，本节不再维护执行状态）
 
-1. **点光数组 `lights`**：它是"场景里有哪些灯"，属场景构成而不是资产默认，**不该**进 sidecar；
-   要做的是把它与相机一样归到场景档（见第 3 条）。本批只保证 sidecar 不动它。
-2. **相机**（`configs/camera.lua` 的机位/fov）：同一张图的取景，事实上也绑 bistro，但它是
-   **实例级**（换机位不改资产），归 §5 说的 `scenes/` 层而不是 sidecar。
-3. **`spin` / `entities`**：同上，属场景档。`spin_frame_angle` 还要保留全局可注入的形态
-   （`--set` 的键唯一性判据），搬迁时要先想清楚量具链。
-4. **触发条件**：第二个需要"自带默认场景"的模型出现（例如 cottage / kyoto 当主场景）
-   ⟹ §5 的 `scenes/` 层从"未来要另开"变成"现在就要"，同时 B5 的冲突错误会真的咬人，
-   届时按场景档裁决，不要在此处加第二条优先级。
+第二批 = 点光数组 `lights`、相机、`spin` / `entities`、以及第二个自带默认场景要用的
+`scenes/` 层。触发条件已到（bistro 第二场景 = BistroInterior_Wine），清单、实测读数、裁决
+与验收线全部搬进 **`docs/场景档_plan.md`**（2026-11-21 立）。
+
+本节只留四条**当时的结论**，避免下一位读者把「尚未做」误读成「还没裁决」：
+
+1. 点光数组 `lights` 是"场景里有哪些灯"，属场景构成，**不该**进 sidecar；归场景档。
+2. 相机机位是**实例级**（换机位不改资产），归场景档；`camera.lua` 继续管速度/键位/光学。
+3. `spin` / `entities` 同理归场景档；`spin_frame_angle` / `spin_axis` 保留全局可注入形态
+   （`--set` 的键唯一性判据），搬迁时先想清楚量具链。
+4. 按场景档裁决，不要在本文件或 sidecar 里加第二条优先级。
+
+### 第一批的余项（与第二批无关，留在这里收尾）
+
 5. **`docs/还债总账.md` 挂号**：债-161 那行记的"look 参数不进 sidecar"边界已随 §1 更新，
    本批落地的读数与验收由主 agent 复核后入账（本文不自立债号，避免与债-161 重复挂号）。
 6. ~~**块级覆盖 × 工具只写一枚字段**~~ ⟹ **已按 B 方案解决**（2026-11-21 用户拍板：§0 B3 /

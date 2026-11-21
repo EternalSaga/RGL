@@ -1,6 +1,9 @@
 -- 相机与控制配置（启动时加载，字段均可选，缺省回落默认值）
+-- 🔴 mode / position / target（机位）已下沉到 configs/scenes/<name>.lua 的 camera 段，由
+--    configs/scene.lua 的 scene_profile 选择；这里只留速度/键位/光学/诊断门。
+--    机位写在这里会与场景档冲突 ⟹ 启动错误（docs/场景档_plan.md §3.4/§3.5）。
 return {
-    mode = "fps",  -- "trackball"（轨道环绕）或 "fps"（第一人称飞行）
+    -- mode = "fps",  -- 示例："trackball"（轨道环绕）或 "fps"（第一人称飞行）；生效机位见 configs/scenes/
 
     -- 机位约定：trackball 绕 target 公转，target = 模型包围球中心，position 距球心 ~1.4·(r/tan(fov/2))
     -- 整球入画留裕量。near/far 有 SceneBounds 时由 projectionSystem 自适应（忽略）。
@@ -20,8 +23,9 @@ return {
     -- 🔴 **本文件的 position/target/速度单位 = 引擎单位 = 米**（1 单位 = 1 m，2026-11-17 归一，
     --    docs/world_units_plan.md）。旧 1:100 微缩世界里同一取景的这组数是 (1.1,0.75,1.05)/(0.14,0.12,0.02)。
     --    改前/改后逐区域对账（四机位、屏幕空间同运动）→ /home/robin/program/worldunits/。
-    position = { 110.0, 75.0, 105.0 },  -- Phase 7 D1 Bistro：贴近建筑簇检查拼装/贴图（世界 r≈117.6 m）
-    target = { 14.0, 12.0, 2.0 },  -- 轨道中心 = Bistro 世界包围球心
+    -- 🔴 生效机位在 configs/scenes/bistro_exterior.lua（切场景只改 scene_profile）。
+    -- position = { 110.0, 75.0, 105.0 },  -- 示例：Phase 7 D1 Bistro 外景机位（世界 r≈117.6 m）
+    -- target = { 14.0, 12.0, 2.0 },  -- 示例：Bistro 世界包围球心
     -- position = { -2617.0, 1343.0, 2550.0 },  -- cottage 机位（4K 黑屏 UAF 复验，2026-08-28；包围球 center=(-182,546,115) r=1352）
     -- target = { -182.0, 300.0, 115.0 },  -- 轨道中心（仅 trackball 用）
     -- position = { 8.0, 6.0, 10.0 },  -- Phase 5 透明排序：transparent.glb 4 盒（原点 ±6 内）
@@ -104,6 +108,6 @@ return {
         right = "D",
     },
 
-    -- 本文件是纯相机姿态/输入（截图属运行模式，与相机语义无关，不在这里）。
-    -- 相机位置编辑顶层 position/target/fovDegrees。
+    -- 本文件是纯相机控制（截图属运行模式，与相机语义无关，不在这里）。
+    -- 机位（mode/position/target）编辑 configs/scenes/<name>.lua；fovDegrees/near/far 留这里。
 }

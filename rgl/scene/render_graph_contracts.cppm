@@ -86,6 +86,22 @@ export inline constexpr std::string_view kContactShadowFormat = "r8_unorm";
 export inline constexpr std::string_view kContactShadowPassName = "contact_shadow";
 
 /**
+ * 前向点光硬阴影附件契约（单一真相源，2026-11-21）——`point_shadow` 可见度 RT（RGBA8
+ * offscreen，**通道 i = 前向灯槽 i**，1 = 亮 / 0 = 被遮挡，通道 0 恒 1.0）由 `point_shadow`
+ * pass（state = 同名）写、`light` pass binding 19 采样后乘到**点光分支**。
+ *
+ * 消费方 = `decoratePointShadowPass`（图声明）+ `ensurePointShadowSlot`（启动期建 RT + 采样堆槽）
+ * + `addPointShadowEntry`（烘 binding 6/7/8）+ `addLightEntry`（烘 binding 19）。
+ *
+ * 格式用 `rgba8_unorm`（四通道，与 R8 的 contact_shadow 不同——那条只有单个太阳因子）：
+ * 可见度 ∈ [0,1] 的低动态量，8-bit/通道足够；四通道给最多 4 个前向灯槽。
+ * 🔴 与 `kContactShadowName` **不是同一张附件**：那条乘定向光，本条乘点光，分工不同项。
+ */
+export inline constexpr std::string_view kPointShadowName = "point_shadow";
+export inline constexpr std::string_view kPointShadowFormat = "rgba8_unorm";
+export inline constexpr std::string_view kPointShadowPassName = "point_shadow";
+
+/**
  * 批 12.6 TAA：时域历史链两附件契约（单一真相源）。
  *  - `kTaaOutName` = 本帧 TAA 结果（taa pass 写、tonemap 采）；
  *  - `kTaaHistName` = **跨帧历史**（history=true：taa pass 首手读它拿上一帧结果，

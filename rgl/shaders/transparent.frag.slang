@@ -153,7 +153,10 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
         color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
-    color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor, shared);
+    // 前向点光硬阴影**第一版不接透明段**：传 float4(1.0) = IEEE 精确旁路，与改动前逐位同
+    // （透明表面不在不透明 TLAS 的遮挡判据里，接它需要另一套口径，留待后续裁决）。
+    color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor,
+        float4(1.0), shared);
 
     // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。光源类 ×1/4 = 还原
     // strength 预乘，**与 light.frag 的 isLamp 分支同值**——透明玻璃与不透明玻璃的自发光电平

@@ -101,10 +101,21 @@ export struct AssetProfile {
 		/** 文档性包围球（缺省 = 未登记）；语义 = loader 世界聚合球（含 nodeWorld、不含 entity scale）。 */
 		std::optional<Bounds> bounds;
 	};
-	/** `materials` 段单条目：glTF 材质**精确名** → 风格键（重名在装载期已拒）。 */
+	/** `materials` 段单条目：glTF 材质**精确名** → 风格键 + 可选外观覆写（重名在装载期已拒）。 */
 	struct Material {
 		std::string name;
 		std::string style;
+		/**
+		 * 可选外观覆写（sidecar `materials` 条目逐材质给；nullopt = 不覆写 = 用 glTF 原值）。
+		 * 这是**外观**覆写，不是透射/折射：alpha 直接写 `GltfPrimitive::baseColor.a`（乘在贴图
+		 * alpha 上，决定 BLEND 混合强度），roughness/metallic 写同名 prim 字段（决定高光）。
+		 * 取值域 [0,1]，装载期校验（越界/非数 = 启动错误，见 parseMaterialEntry）。
+		 * 用途：Wine 包 7 个 BLEND 材质 baseColorFactor.a 全为 1 且无 baseColor 贴图，透明段按
+		 * alpha=1 混合看起来不透明；引擎不读 KHR_materials_transmission，故用本覆写修正。
+		 */
+		std::optional<float> alpha = std::nullopt;
+		std::optional<float> roughness = std::nullopt;
+		std::optional<float> metallic = std::nullopt;
 	};
 	/** `pack` 段：Phase 2 起由 meshlet_pack 消费，**Phase 1 只存不读**（A4）。 */
 	struct Pack {
@@ -162,18 +173,31 @@ export [[nodiscard]] std::expected<std::optional<AssetProfile>, Error> loadAsset
 	std::string_view path, AssetProfileKeyTrace* trace = nullptr);
 
 /**
- * 材质精确名 → 风格键（**精确匹配**，`==` 不是 `find`——pattern 连连看是待退役的
- * 第二真相源，本函数是它的替代入口，docs/资产元数据_plan.md §1.1）。
- * 重名在装载期已拒 ⟹ 命中至多一个，这里无需再防。
+ * 材质精确名 → **整个 Material 条目**（**精确匹配**，`==` 不是 `find`——pattern 连连看是
+ * 待退役的第二真相源，本函数是它的替代入口，docs/资产元数据_plan.md §1.1）。
+ * 比 styleForMaterial 多给的是 alpha/roughness/metallic 外观覆写（合并点 projectProfileStyles
+ * 要整条读）；重名在装载期已拒 ⟹ 命中至多一个，这里无需再防。
+ * @param profile 已装载的 profile
+ * @param name    glTF 材质名（可为空 = 未命名材质，查不到即 nullptr）
+ * @return Material 条目指针（指向 profile 内部，生命周期随 profile）；未登记 = nullptr
+ */
+export const AssetProfile::Material* materialForName(const AssetProfile& profile, std::string_view name) {
+	for (const auto& m : profile.materials)
+		if (m.name == name)
+			return &m;
+	return nullptr;
+}
+
+/**
+ * 材质精确名 → 风格键（**精确匹配**，理由同 materialForName）。保留原语义 = materialForName
+ * 的薄包装，既有消费者（tests / main 接线）零改动。
  * @param profile 已装载的 profile
  * @param name    glTF 材质名（可为空 = 未命名材质，查不到即 nullptr）
  * @return 风格键指针（指向 profile 内部，生命周期随 profile）；未登记 = nullptr
  */
 export const std::string* styleForMaterial(const AssetProfile& profile, std::string_view name) {
-	for (const auto& m : profile.materials)
-		if (m.name == name)
-			return &m.style;
-	return nullptr;
+	const AssetProfile::Material* m = materialForName(profile, name);
+	return m ? &m->style : nullptr;
 }
 
 /**
@@ -249,8 +273,10 @@ export uint32_t countDistinctMaterialIndices(const GltfModel& model) {
 
 /**
  * **合并点本体**（plan §3「装载产物增风格字段」）：把 profile 的 materials 段按精确名投影进
- * `GltfPrimitive::style`（写入者只有本函数——字段住在 loader，判据住在这里）。
- * 未命中的图元留 nullopt = 未登记，运行期查序自行回落（scene_config::resolvePipelineSpecName）。
+ * `GltfPrimitive::style`（写入者只有本函数——字段住在 loader，判据住在这里），并把条目的可选
+ * 外观覆写写进 `prim.baseColor.a` / `prim.roughness` / `prim.metallic`（外观覆写对 unlit 也写，
+ * 口径见 projectProfileStyles 注释）。未命中的图元留 nullopt = 未登记，运行期查序自行回落
+ * （scene_config::resolvePipelineSpecName）。
  *
  * 三条口径都不静默（plan §6 弱点①「0 命中或多命中即启动错误点名」——多命中那半边已由
  * 装载期重名检查承担）：
@@ -258,9 +284,10 @@ export uint32_t countDistinctMaterialIndices(const GltfModel& model) {
  *    （改名 / 抄串 / 删材质）与计数对账失配同罪——「登记即真相」的另一半是登记错了要炸。
  *  - 登记落在 `unlit` 图元上 = **warn 且不写** style：`KHR_materials_unlit` 是资产自己的
  *    元数据，优先级高于按名字登记（查序里同一条顺序，两处不会给出不同答案），
- *    静默吞掉一条登记更糟。
- *  - 无 profile（门关）⟹ 调用方根本不进本函数 ⟹ style 全 nullopt = 现状逐位不变。
- * @param model   loader 产物（就地写 `primitives[].style`）
+ *    静默吞掉一条登记更糟。**外观覆写不受此限**（unlit 的 alpha 仍参与混合）。
+ *  - 无 profile（门关）⟹ 调用方根本不进本函数 ⟹ style 全 nullopt、外观全用 glTF 原值 =
+ *    现状逐位不变。
+ * @param model   loader 产物（就地写 `primitives[].style` 与三枚外观字段）
  * @param profile 已装载的 sidecar（materials 已保证精确名唯一）
  * @return 有登记名 0 命中 = ConfigLoadFailed（消息点名全部未命中名）；否则 ok
  */
@@ -285,6 +312,10 @@ constexpr std::string_view kAssetProfileKeys[]{
 	"asset.bounds",
 	"materials.name",
 	"materials.style",
+	// 外观覆写（逐材质可选；entry 级白名单在 parseMaterialEntry，未知键 = 启动错误）
+	"materials.alpha",
+	"materials.roughness",
+	"materials.metallic",
 	"pack.mustL0Diag",
 	// scene 段（两层子键 ⟹ 采集器要多钻一层，判据 = declaresDeeper；解析本体在
 	// asset_profile_scene.cppm，值域口径逐条对齐 configs/scene.lua 的全局解析）
@@ -542,12 +573,43 @@ std::expected<void, Error> parseAssetSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * materials 单条目解析（{ name=..., style=... } 两串必填；重名检查在调用方——它要全表）。
+ * materials 条目的**键白名单**（新，覆盖 name/style 的旧缺口）：过去只认 name/style 两串，
+ * 任何拼错的多余键都被顶层 lint 漏掉（materials 是数组段，条目子键是数字，采集器不往里钻），
+ * 于是 `alhpa` 这类拼写错误被静默忽略 = 透明材质又变回不透明。这里把白名单做成**启动错误**，
+ * 与项目「登记错了要炸在登记处」的纪律一致（不能靠 warn：warn 一多就没人看）。
+ */
+constexpr std::string_view kMaterialEntryKeys[]{
+	"name", "style", "alpha", "roughness", "metallic"};
+
+/**
+ * 单枚键是否属于 materials 条目白名单（kMaterialEntryKeys 的精确成员判据）。
+ * @param key 条目里的字符串键名
+ * @return 白名单成员 = true；否则 false（= 启动错误的未知键）
+ */
+bool isKnownMaterialEntryKey(std::string_view key) {
+	for (const auto& k : kMaterialEntryKeys)
+		if (k == key)
+			return true;
+	return false;
+}
+
+/**
+ * materials 单条目解析（name/style 两串必填 + 三枚外观覆写可选；重名检查在调用方——它要全表）。
+ * 未知键 / 覆写越界 / 覆写非数 = 启动错误，消息点名到 `materials[N].<key>`。
  * @param item  条目表
  * @param i     条目序号（1 起，错误路径点名用）
  */
 std::expected<AssetProfile::Material, Error> parseMaterialEntry(const LuaTable& item, int i) {
 	AssetProfile::Material entry;
+	// 未知键先拦（含拼写错的外观键）。数字键（数组部分）不是外观键的拼写面，跳过。
+	for (auto&& kv : item.entries()) {
+		const auto key = kv.first.asString();
+		if (!key)
+			continue;
+		if (!isKnownMaterialEntryKey(*key))
+			return std::unexpected(shapeError(fmt::format("materials[{}].{}", i, *key),
+				"未知键（条目只认 name/style/alpha/roughness/metallic，拼错不放行）"));
+	}
 	// keyPath 实参 = fmt::format 临时量 → string_view 仅在同步调用内被消费
 	//（Error.message 落库是拷贝），不悬空；不许把 keyPath 存进任何跨语句对象
 	if (auto n = readStrReq(item, fmt::format("materials[{}].name", i), "name"); !n)
@@ -558,6 +620,32 @@ std::expected<AssetProfile::Material, Error> parseMaterialEntry(const LuaTable& 
 		return std::unexpected(s.error());
 	else
 		entry.style = *s;
+
+	// 三枚外观覆写：[0,1] 的数；缺 = nullopt；非数 / 越界（含 NaN，被 >= 拦下）= 启动错误。
+	auto readFactor = [&](const char* key, std::string_view path)
+		-> std::expected<std::optional<float>, Error> {
+		auto v = readNumOpt(item, key, path);
+		if (!v)
+			return std::unexpected(v.error());
+		if (!*v)
+			return std::nullopt;
+		const double d = **v;
+		if (!(d >= 0.0 && d <= 1.0))
+			return std::unexpected(shapeError(path, fmt::format("须在 [0,1]，实得 {}", d)));
+		return {static_cast<float>(d)};
+	};
+	if (auto a = readFactor("alpha", fmt::format("materials[{}].alpha", i)); !a)
+		return std::unexpected(a.error());
+	else
+		entry.alpha = *a;
+	if (auto r = readFactor("roughness", fmt::format("materials[{}].roughness", i)); !r)
+		return std::unexpected(r.error());
+	else
+		entry.roughness = *r;
+	if (auto m = readFactor("metallic", fmt::format("materials[{}].metallic", i)); !m)
+		return std::unexpected(m.error());
+	else
+		entry.metallic = *m;
 	return entry;
 }
 
@@ -565,14 +653,17 @@ std::expected<AssetProfile::Material, Error> parseMaterialEntry(const LuaTable& 
  * `materials` 段解析（数组形态 = material_styles 同族：{ name=..., style=... } 逐条。
  * 🔴 为什么不是 plan §3 草案的 map 形态（材质名直接当键）：Lua 表**重复键静默覆盖**，
  * 重名检测在 map 形态下结构性写不出来，而 §6 弱点①的处置要求"多命中即启动错误点名"；
- * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 styleForMaterial）。
- * 键轨迹在段入口无条件记 name/style 两键。
+ * 数组形态让重名可检，代价 = 键名从表键变成 name 字段（精确匹配判据在 materialForName）。
+ * 键轨迹在段入口无条件记 name/style/alpha/roughness/metallic 五键（覆盖率护栏输入与文件内容无关）。
  * @return 结构/类型/重名违例 = Error
  */
 std::expected<void, Error> parseMaterials(const LuaTable& root, AssetProfile& profile,
 	AssetProfileKeyTrace& trace) {
 	trace.read.emplace_back("materials.name");
 	trace.read.emplace_back("materials.style");
+	trace.read.emplace_back("materials.alpha");
+	trace.read.emplace_back("materials.roughness");
+	trace.read.emplace_back("materials.metallic");
 	auto sec = readSection(root, "materials");
 	if (!sec)
 		return std::unexpected(sec.error());
@@ -658,25 +749,37 @@ std::expected<void, Error> parseSceneSection(const LuaTable& root, AssetProfile&
 }
 
 /**
- * 合并的**生效半边**：逐图元按精确名查表写 `prim.style`（登记落在 unlit 图元上 = warn
- * 且不写，理由见 applyProfileStyles 接口注释）。与「存在半边」（findUnregisteredNames）
- * 分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记有没有落到图元上」与
- * 「登记的名字在不在资产里」，unlit 图元恰好是两者唯一不同答案的那一格。
+ * 合并的**生效半边**：逐图元按精确名查表写 `prim.style` + 三枚外观覆写。与「存在半边」
+ * （findUnregisteredNames）分成两个函数不是控复杂度：两条判据问的是不同的问题——「登记
+ * 有没有落到图元上」与「登记的名字在不在资产里」，unlit 图元恰好是两者唯一不同答案的那一格。
+ *
+ * 🔴 style 与外观覆写的 unlit 口径**刻意不同**：style 落在 unlit 图元上 = warn 且**不写**
+ * （KHR_materials_unlit 是资产元数据，优先级高于按名字登记）；外观覆写**不管 unlit 都写**——
+ * alpha 对 unlit 图元同样参与 BLEND 混合（未命名/无贴图时尤其关键），roughness/metallic 对
+ * unlit 无意义但无害（unlit 片元不读 PBR 参数）。两者不能因为共用一个 `continue` 而互相绑死。
  */
 void projectProfileStyles(GltfModel& model, const AssetProfile& profile) {
 	auto* logger = RLLogger::getInstance();
 	for (auto& prim : model.primitives) {
-		const std::string* style = styleForMaterial(profile, prim.materialName);
-		if (!style)
+		const AssetProfile::Material* m = materialForName(profile, prim.materialName);
+		if (!m)
 			continue;
 		if (prim.unlit) {
 			if (logger)
 				logger->warn("asset profile: 材质 '{}' 登记 style='{}'，但图元带 "
-					"KHR_materials_unlit ⟹ 资产元数据优先，本条登记不生效",
-					prim.materialName, *style);
-			continue;
+					"KHR_materials_unlit ⟹ 资产元数据优先，本条 style 不生效（外观覆写仍写）",
+					prim.materialName, m->style);
+		} else {
+			prim.style = m->style;
 		}
-		prim.style = *style;
+		// 外观覆写（含 unlit）：写进 prim 字段 ⟹ buildMaterialAssets 取首图元样本、
+		// checkMaterialConsistency 逐图元比对，两侧看到同一个值（任务书约束，勿改金丝雀）。
+		if (m->alpha)
+			prim.baseColor.a = *m->alpha;
+		if (m->roughness)
+			prim.roughness = *m->roughness;
+		if (m->metallic)
+			prim.metallic = *m->metallic;
 	}
 }
 

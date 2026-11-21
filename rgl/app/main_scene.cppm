@@ -766,8 +766,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  RGL::RtgiBake* ddgiBake,
 							  const DdgiConsumerSlots& ddgiSlots,
 							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
-							  ContactShadowMode contactShadow,
-							  std::optional<uint32_t> contactTlasSlot,
+							  const PostBakeTlasSlots& postBakeSlots,
 							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail,
 							  RtgiWetSpecFilterGate rtgiWetSpecFilter) {
 	const bool deferredMode = graphResult.deferredMode;
@@ -782,8 +781,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 🔴 **档位与图事实的合取**（判据本体 → CompiledGraphResult::contactShadowDecorated 那条）：
 	// 图事实决定「有没有这条 pass」，配置档位决定「哪一份 SPV」。图没落图就把档位折成 off，
 	// 于是下游只需要一个值、且不可能出现「有条目没 pass」。
-	const ContactShadowMode contactMode =
-		contactShadowDecorated ? contactShadow : ContactShadowMode::off;
+	const ContactShadowMode contactMode = contactShadowDecorated
+		? postBakeSlots.contactShadow : ContactShadowMode::off;
+	// 前向点光硬阴影：同样的「档位与图事实合取」。图里没落那条 pass 就折成 off，于是下游
+	// gBufferSlotsAndLightEntry 只需一个值、不可能出现「有条目没 pass」。档位来源 =
+	// shadowFormPlan(shadowConfig()).pointShadows（与图装饰同一份决策表，由 main_impl 传入）。
+	const PointShadowMode pointMode = graphResult.pointShadowDecorated
+		? postBakeSlots.pointShadows : PointShadowMode::off;
 	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
 	// （`aaWantsTaa()`）。true ⟹ AO 已在 tonemap **之前**施加过，tonemap 跳过；false ⟹ 没有更早的
 	// 施加点（S3-C 起装饰失败即拒启动，false 只剩「aa 不要 taa」一种来源），AO 留在 tonemap 施加。
@@ -830,8 +834,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		contactShadowSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
 			"contact_shadow RT 创建失败");
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot, ddgiSlots,
-		contactMode, contactShadowSlot, contactTlasSlot);
+		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot, ddgiSlots,
+		contactMode, contactShadowSlot, postBakeSlots.contact, pointMode, postBakeSlots.point);
 	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（容量 16，覆盖 bistro 12 盏）。
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在
@@ -895,41 +899,17 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail, rtgiWetSpecFilter,
 		denoiseLive);
-	// ReSTIR DI Stage 4b：门 `rtgi.di` 开且图里落了四条 DI pass 才注册节点体。与实时 GI
-	// **独立**（DI 只要求 rtgi.enabled 的 TLAS，不要求 rtgi.realtime），所以它不吃上面那个
-	// `rtgiBake` 门（那个指针兼任实时链门），而吃 `diBake`（= rtgiEnabled ? &rtgiBake : nullptr）。
-	if (graphResult.rtgiDiDecorated) {
-		if (!diBake || !gbSlots)
-			throw std::runtime_error(
-				"rtgi.di=true 但 DI 装配缺依赖：TLAS 烘焙指针或 G-buffer 槽表不在场——"
-				"装饰器已通过（rtgi.enabled=true + deferred 图），因此这是装配接线漂移");
-		const uint32_t diDepthSlot = orThrow(resources.ensureDepthSampleSlot(),
-			"rtgi.di: 深度采样槽分配失败");
-		const uint32_t diLights = resources.diLightSlot();
-		if (diLights == 0xFFFFFFFFu)  // = Resources::kNoDiLightSlot（未分配 = 装配漏了 ensureDiLightSlot）
-			throw std::runtime_error(
-				"rtgi.di=true 但 DI 灯 buffer 槽未领取——assembleBackEnd 的 ensureDiLightSlot 被绕过");
-		assembleRtgiDi(*computeRegistryRaw, device, resources, rtCache, sceneData, *diBake,
-			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
-			swapchain.getRenderExtent(), rtgiDiPairwise,
-			/*enabled=*/true);
-	}
-	// DDGI（M1-B）三条 compute pass 的节点体。与上面那条同一条纪律：门关 = 整段不进 =
-	// 注册表里三条 ddgi 条目缺席，而图里也没有那三条 pass（装饰器同吃图事实）⟹ 执行器构造期
-	// 那条「图里有 compute pass 而表里无条目即 throw」的核对不会误红，出厂锚逐位不变。
-	// 🔴 这里传的是 **`ddgiBake` 而不是 `rtgiBake`**：上面那个指针同时兼任实时链的门
-	// （`assembleRtgiTrace` 把 nullptr 读成"门关早退"），它的门是 `rtgi.realtime`；而 DDGI 要的是
-	// **烘焙那枚 TLAS**，蕴含它的是 `rtgi.enabled`。两者混用会让 `rtgi.realtime=false` +
-	// `gi_source="ddgi"` 报成"rtgi.enabled=false"（实测：装配层拒启动，消息指错门）。
-	// 拆成两个入参 = 让每个消费者读自己那条蕴含（调用点 `main_impl` 按 `rtgiEnabled` 给）。
-	// DDGI M3：图外同步发射账的所有权在这里（不在 Renderer）。判据 = **发射点的时序**：
-	// 启动期 relocation 那条申报的边必须在三条 pass 注册之前发出去，而 `Renderer` 要到下面
-	// 聚合初始化才存在 ⟹ 值成员在那个时刻还没被构造。堆分配 + 裸指针捕获与上面
-	// `computeRegistry` 同一条理由（聚合返回时局部对象析构会悬空，堆地址跨 move 稳定）。
+	// DDGI M3 的图外同步发射账：所有权在本函数（不在 Renderer），判据 = 发射点的时序——启动期
+	// relocation 那条申报的边必须在三条 pass 注册之前发出去，而 Renderer 要到下面聚合初始化才
+	// 存在。堆分配 + 裸指针捕获与 computeRegistry 同一条理由（跨 move 地址稳定）。
 	auto sync = std::make_unique<OffGraphSync>();
 	auto* syncRaw = sync.get();
-	assembleDdgiPasses(*computeRegistryRaw, device, resources, rtCache, sceneData, ddgiBake,
-		ddgiSlots, ddgiVolume, registry, *syncRaw, ddgiDecorated);
+	// ReSTIR DI Stage 4b + DDGI（M1-B）compute 链的节点体登记已抽进 main:gi 的
+	// `registerDiAndDdgiChains`（判据 = 被测对象是不是 GI 的时域/探针语义，与本函数的后端装配
+	// 顺序不同轴；门关路径逐字不变：两条链在注册表里缺席，图里也没有对应 pass）。
+	registerDiAndDdgiChains(*computeRegistryRaw, device, resources, rtCache, sceneData,
+		swapchain, registry, diBake, ddgiBake, gbSlots, ddgiSlots, ddgiVolume, *syncRaw,
+		graphResult.rtgiDiDecorated, ddgiDecorated, rtgiDiPairwise);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),

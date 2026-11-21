@@ -90,7 +90,7 @@ namespace RGL {
  * 选路位被静默回落 = rtao 臂根本没跑而截图判据全绿 = 整批假绿）。
  * 🔴 **没有** `"off"` 档，写了就是未知值：`ao.strength = 0` 是唯一的关法（逐位旁路，理由
  * → `AoMode` 声明处「为什么没有 off 档」）。这里**不**判「rtao 而 rtgi.enabled=false」——
- * 那是**蕴含关系**，判点在装配层（`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙在场）；
+ * 那是**蕴含关系**，判点在装配层（`main:shadow_slots::rtaoTlasSlotOrThrow`，那里才看得见烘焙在场）；
  * 配置层看不见设备，两处各判一份 = 两个真相源（分工逐字同 `readRtaoBlock` 当年的那条）。
  * @param root runtime.lua 顶层表
  * @param cfg  写入目标（仅在键存在且合法时被写）

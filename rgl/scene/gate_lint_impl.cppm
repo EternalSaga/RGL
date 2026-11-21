@@ -218,7 +218,7 @@ const GateRule kGateRules[]{
 	{"mode", GateSeverity::error,
 		"mode = \"evssm\" 需图为 deferred（EvssmShadow 不构造 = 该档整体无效，消费点在 deferred light pass）",
 		[](const Ctx& c) { return c.shadow.mode == ShadowMode::evssm && !c.deferredLight; }},
-	// 债-178 接触阴影：**蕴含关系**的 lint 侧（装配侧那一半在 main:impl::contactTlasSlotOrThrow，
+	// 债-178 接触阴影：**蕴含关系**的 lint 侧（装配侧那一半在 main:shadow_slots::contactTlasSlotOrThrow，
 	// 那里才看得见烘焙有没有产出 TLAS）。级别取 **warn 不取 error** 的理由 = 本仓的级别判据
 	// 「error 只留给必然完全无效**且无其他信号**」：本组合**有**更响的信号（装配层直接拒启动并
 	// 点名四种来源），lint 这条只是把归因提前到门回显那几行。
@@ -240,6 +240,17 @@ const GateRule kGateRules[]{
 		[](const Ctx& c) {
 			return c.shadow.contactShadow == ContactShadowMode::rayTraced
 				&& !c.runtime.rtgiEnabled;
+		}},
+	// 前向点光硬阴影的蕴含关系（装配侧那一半在 main:shadow_slots::pointShadowTlasSlotOrThrow）。
+	// 与 contact_shadow 那条同形：门在 shadow.lua、rtgi.enabled 在 runtime.lua，两处不同文件，
+	// 只开一边是最常见笔误；装配层会拒启动，这条 warn 把归因提前到门回显。只有 "rt" 档蕴含 RT。
+	{"point_shadows", GateSeverity::warn,
+		"point_shadows = \"rt\" 的每个点光可见性射线追的是**启动期烘焙那枚 TLAS**（与 rtgi_trace / "
+		"RTAO / contact_shadow_rt 同一枚，不另建）⟹ 本档蕴含 runtime.lua 的 rtgi.enabled。"
+		"那只门关上时装配层拒启动（消息点名四种来源），本行把归因提前到门回显——两枚键在不同"
+		"文件里，只开一边是最常见的笔误。不需要 RT 的写法是 point_shadows = \"off\"",
+		[](const Ctx& c) {
+			return c.shadow.pointShadows == PointShadowMode::rt && !c.runtime.rtgiEnabled;
 		}},
 	{"picking_probe.frame", GateSeverity::error,
 		"picking_probe 需 picking=on（object_id pass 由 picking 装饰进图，探针无的放矢）",

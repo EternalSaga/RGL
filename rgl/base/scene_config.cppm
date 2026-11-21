@@ -117,11 +117,38 @@ export struct SceneEntityDesc {
 };
 
 /**
+ * 场景档（`configs/scenes/<name>.lua`）里的 `camera` 机位覆盖（docs/场景档_plan.md §3.1）。
+ *
+ * 住在本模块而不是 camera_config：camera_config 依赖 camera（含坐标层），而 scene_config
+ * 是更底层的配置契约——让 camera_config 反过来 import scene_config 会成环（camera 的编译
+ * 前置里已经有 scene_config 的依赖链）。三枚 optional 各自独立：`mode` / `position` /
+ * `target` 的有无由场景档解析器逐键判定（`position` 与 `target` 必须成对），消费侧在
+ * `main_startup` 里拆成三个 optional 交给 `camera_config::applyCameraPose`。
+ */
+export struct CameraPoseOverride {
+	std::optional<std::string> mode;      ///< "fps" | "trackball"
+	std::optional<glm::dvec3> position;   ///< 绝对层世界位置（与 target 成对）
+	std::optional<glm::dvec3> target;     ///< 绝对层注视点（与 position 成对）
+};
+
+/**
  * 场景配置：加载哪些模型 + 用哪些 pipeline + 是否场景旋转。
  * 沿用 Phase 1 确立的 configs/ 目录 *.lua 模式（Lua 沙箱 + 字段可选回落默认值）。
  */
 export struct SceneConfig {
 	std::string modelPath;                 // 旧单模型字段（entities 缺省时的兼容合成源，空 = 无模型）
+	// ── 场景档（configs/scenes/<name>.lua，docs/场景档_plan.md §3）──────────────
+	// sceneProfileName 空 = 未选择场景档 = 今天的行为（qa/configs/* 全部保持无此键）。
+	// 非空时 loadSceneConfig 在解析末尾读 configDir/scenes/<name>.lua 并合并（唯一合并链）。
+	std::string sceneProfileName;
+	std::optional<CameraPoseOverride> sceneCamera;  ///< 场景档机位（nullopt = 场景档没写 camera）
+	// 🔴 两枚「显式覆盖标志」= 场景档与全局 scene.lua 抢同一把交椅时的唯一判据：
+	// entitiesOverridden **只在全局 scene.lua 出现 entities 表时置位**（表在场即算，空数组
+	//   也算；`model` 那条缺段合成回落**不算**——合成出来的 entities 不是用户写的）；
+	// spinOverridden **只在 spin 键在场时置位**。置位发生在 loader，合并函数只读标志，
+	// 不回头看文件、也不比对默认值（第二份判据 = 迟早漂）。
+	bool entitiesOverridden = false;
+	bool spinOverridden = false;
 	std::vector<SceneEntityDesc> entities; // Phase 6 批次 5：entity 列表（非空 = 权威场景构成）
 	/**
 	 * 刚体物理脚本路径（`scene.lua` 顶层 `physics.script`；空 = 不跑脚本）。

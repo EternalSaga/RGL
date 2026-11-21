@@ -223,9 +223,12 @@ void wireHotReload(entt::registry& registry) {
 		// 0.29s 而不是 12.8s"的全部来源——增益住在 SceneEnv ctx、作用在 renderListSystem 的
 		// 每帧拷贝处，所以改配置下一帧生效，不必重开进程（见 scene_context.cppm 字段头注释）。
 		env.shBandGain = cfg->environment.shBandGain;
+		// spin 来自场景档时，loadSceneConfig 已经在解析末尾重放过 applySceneProfile
+		// （本回调拿到的 cfg->spin 就是档里的值），所以下面这行直接套即可，不需要再合并一次。
 		if (logger)
 			logger->info("hot_reload: scene.lua 已套用 spin={} exposure={} env_intensity={}"
-			             " sh_band_gain={{{}, {}, {}}}（entities/灯不热载）",
+			             " sh_band_gain={{{}, {}, {}}}（entities/灯不热载；场景档的"
+			             " entities/lights/机位也不热载，需重启）",
 				cfg->spin, cfg->exposure, cfg->environment.intensity,
 				env.shBandGain.l0, env.shBandGain.l1, env.shBandGain.l2);
 		if (logger && !env.shBandGain.isIdentity())

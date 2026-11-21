@@ -135,6 +135,12 @@ rgl_shader(rtao.frag RTAO_FRAG_SPV scene material_class)
 # worldFromDepth / uvFromClip 的读取面都住 scene.slang，binding 22/31/35 随 import 带出）。
 rgl_shader(contact_shadow_ss.frag CONTACT_SHADOW_SS_FRAG_SPV scene material_class)
 rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_class)
+# 前向点光硬阴影（configs/shadow.lua 顶层 `point_shadows = "off" | "rt"`，出厂 "rt"）：又一条独立
+# 全屏 fragment pass，写 RGBA8 可见度附件（通道 i = 前向灯槽 i），施加点 = light.frag binding 19
+# → pbr.slang::shadeLights 的**点光分支**（与 contact shadow 那条定向光轴互不覆盖）。门关 = 图里
+# 没有这条 pass = 出厂形态**结构性**不变（同 contact shadow 的纪律）。DEP = scene（octDecode /
+# readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
+rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # 批 12.6 TAA：时域滤波 frag（mesh 复用 light.mesh.spv；import scene 读 @64 invViewProj
 # + TAA 尾区 @723456；binding 4 本帧色 / 5 历史 / 6 深度 / 7 线性 sampler / 8 point sampler）
@@ -498,6 +504,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_entity.cppm"  # entities 段单条目解析（物理子表让 :impl 越过 500 行红线后的职责拆分；键轨迹仍住 :impl）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config_profile.cppm"  # 场景档 configs/scenes/<name>.lua 的解析与合并（scene_profile 选择键）——纯函数零设备 ⟹ rlbase。拆的判据 = 输入输出类型与生命周期阶段：本模块吃「一个场景档路径」吐 SceneProfile（entities/附加点光/spin/机位），并在装配期并进 SceneConfig；:impl 吃「全局 scene.lua」吐整份配置。触发点 = :impl 贴 500 行上限（护栏纪律 = 拆，不压行数）。先例 = 上一行 scene_config_entity。判据 = tests/test_scene_profile.cppm；合并链唯一 = loadSceneConfig → loadAndApplySceneProfile
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_sidecar_defaults.cppm"  # sidecar `scene` 段 → SceneConfig 的**合并**（优先级：全局显式键 > sidecar 默认；规则唯一真相源）。为什么不并进 asset_profile：它要 import scene_config，而 `scene_config:impl → asset_profile` 已存在（rootTransformOf 吃 applyUnitScale）⟹ 成环。为什么不放 main:assets：优先级要能单测（任务验收 5），而 main 的分区只有可执行文件能 import（同 resolvePipelineSpecName 当年从 main 抬进 scene_config 的理由）。判据 = tests/test_scene_sidecar_defaults.cppm；规则与三个坑（enabled 误开 / lights[0] 同步 / 多模型冲突）→ docs/场景配置下沉_plan.md
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_config.cppm"  # 配置层 Lua 的唯一入口：luacpp（third_party/lua_cpp）的宿主侧薄壳 + 自有值树；sol2 已整体退役
     "${CMAKE_CURRENT_SOURCE_DIR}/base/lua_read.cppm"   # 批 0（相对坐标计划）：配置层公共 Lua 三元表读取，scene_config_impl 与 camera_config_impl 共用那一份
@@ -769,6 +776,7 @@ set(RGL_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）

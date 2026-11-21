@@ -78,6 +78,14 @@ module;
 //     `CHECK_FALSE(hasUnknownKeyWarn(delta, "scene.environment"))` 红：出厂 sidecar 一装载
 //     就刷一串假未知键（warn 一多就等于没有 warn）。
 //
+// 材质外观覆写批（alpha / roughness / metallic，逐材质可选）：
+//
+// 22. 三枚覆写不解析 / 解析进错字段 → 「外观覆写解析」那条红（缺省 nullopt 不是 0，边界 0/1 合法）。
+// 23. 条目级白名单或 [0,1] 值域判据删掉（或降级 warn）→ 「外观覆写反向」四条红（`alhpa`
+//     拼错必须响亮失败，否则透明材质静默又变不透明）。
+// 24. `projectProfileStyles` 只解析不写 prim 字段 → 「applyProfileStyles 外观覆写」的正向锚点
+//     与逐枚断言红；unlit 分支把外观覆写一起 `continue` 掉 → 同用例的 unlit 段红。
+//
 // ## 临时文件与日志策略
 //
 // loader 只吃文件路径（dofile），形态照 test_scene_config::TempLua（那份住在测试文件里
@@ -355,6 +363,84 @@ TEST_CASE("materials 条目形态：非表 / 缺 name / style 空串 = unexpecte
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// materials 外观覆写（alpha / roughness / metallic）——逐材质、可选、[0,1]
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("materials 外观覆写解析：三枚可选 number 进 Material；缺省 = nullopt；边界 0/1 合法") {
+	// 变异红线 22：外观覆写不解析 / 解析进错字段 → 本用例红。缺省 nullopt 不是 0（0 = 显式覆写）。
+	TempLua f("m_fac_ok", R"lua(
+return { materials = {
+  { name = "Glass", style = "glass", alpha = 0.35, roughness = 0.05, metallic = 0.0 },
+  { name = "Water", style = "water", alpha = 0.12, metallic = 0.3 },
+  { name = "Edge", style = "glass", alpha = 1.0, roughness = 0.0 },
+  { name = "Plain", style = "pbr" },
+} }
+)lua");
+	auto r = loadAssetProfile(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->has_value());
+	const auto& mats = r->value().materials;
+	REQUIRE(mats.size() == 4);
+
+	const AssetProfile::Material* glass = materialForName(**r, "Glass");
+	REQUIRE(glass != nullptr);
+	REQUIRE(glass->alpha.has_value());
+	CHECK(*glass->alpha == doctest::Approx(0.35f));
+	REQUIRE(glass->roughness.has_value());
+	CHECK(*glass->roughness == doctest::Approx(0.05f));
+	REQUIRE(glass->metallic.has_value());
+	CHECK(*glass->metallic == 0.0f);
+	const AssetProfile::Material* water = materialForName(**r, "Water");
+	REQUIRE(water != nullptr);
+	REQUIRE(water->alpha.has_value());
+	CHECK(*water->alpha == doctest::Approx(0.12f));
+	CHECK_FALSE(water->roughness.has_value());  // 缺省 = nullopt，不是 0
+	REQUIRE(water->metallic.has_value());
+	CHECK(*water->metallic == doctest::Approx(0.3f));
+	const AssetProfile::Material* edge = materialForName(**r, "Edge");
+	REQUIRE(edge != nullptr);
+	REQUIRE(edge->alpha.has_value());
+	CHECK(*edge->alpha == 1.0f);  // 边界 1.0 合法
+	REQUIRE(edge->roughness.has_value());
+	CHECK(*edge->roughness == 0.0f);  // 边界 0.0 合法
+	CHECK_FALSE(edge->metallic.has_value());
+	const AssetProfile::Material* plain = materialForName(**r, "Plain");
+	REQUIRE(plain != nullptr);
+	CHECK_FALSE(plain->alpha.has_value());
+	CHECK_FALSE(plain->roughness.has_value());
+	CHECK_FALSE(plain->metallic.has_value());
+	// styleForMaterial 仍是薄包装（既有语义不变）
+	const std::string* gs = styleForMaterial(**r, "Glass");
+	REQUIRE(gs != nullptr);
+	CHECK(*gs == "glass");
+	CHECK(styleForMaterial(**r, "NoSuch") == nullptr);
+}
+
+TEST_CASE("materials 外观覆写反向：越界 / 非数 / 未知键 = unexpected（点名 materials[N].<key>）") {
+	// 变异红线 23：值域/白名单判据删掉（或降级 warn）→ 对应那条红。`alhpa` 拼错必须响亮失败，
+	// 否则透明材质静默又变不透明（条目级白名单覆盖 name/style 的旧缺口）。
+	struct { const char* tag; const char* body; const char* needle; } cases[] = {
+		{"f_a_hi", "return { materials = { { name=\"G\", style=\"glass\", alpha=1.5 } } }\n",
+			"materials[1].alpha"},
+		{"f_r_lo", "return { materials = { { name=\"G\", style=\"glass\", roughness=-0.1 } } }\n",
+			"materials[1].roughness"},
+		{"f_m_str", "return { materials = { { name=\"G\", style=\"glass\", metallic=\"x\" } } }\n",
+			"materials[1].metallic"},
+		{"f_typo", "return { materials = { { name=\"G\", style=\"glass\", alhpa=0.4 } } }\n",
+			"materials[1].alhpa"},
+	};
+	for (const auto& c : cases) {
+		INFO("tag=" << c.tag);
+		TempLua f(c.tag, c.body);
+		const auto r = loadAssetProfile(f.pathStr());
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		INFO("msg=" << r.error().message);
+		CHECK(msgHas(r.error(), c.needle));
+	}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 键轨迹：覆盖率 + 未知键 lint（含 A6 门）
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -561,6 +647,51 @@ TEST_CASE("applyProfileStyles：登记名 0 命中 = 启动错误（点名名字
 	// 🔴 失败路径不留半成品：顺序判据（存在性先于投影）——否则"启动错误"与"已改写的模型"
 	//    同时存在，抛异常前的状态取决于哪条判据先跑
 	CHECK_FALSE(model.primitives[0].style.has_value());
+}
+
+TEST_CASE("applyProfileStyles：外观覆写进所有同名 primitive；未登记不动；unlit 无 style 但 alpha 生效 + warn；正向锚点") {
+	// 变异红线 24：外观覆写只解析不应用（projectProfileStyles 不写 prim 字段）→ 正向锚点与逐枚断言红。
+	// 这里同时钉「同材质多图元都拿到」（buildMaterialAssets 取首图元、金丝雀逐图元比对，同源）、
+	// 「未登记不动」与「unlit 例外口径」（style 不写但外观覆写写）。
+	AssetProfile profile;
+	profile.materials.push_back(AssetProfile::Material{"Glass", "glass", 0.35f, 0.05f, 0.0f});
+	profile.materials.push_back(AssetProfile::Material{"Plain", "pbr"});  // 登记但无覆写
+
+	auto model = makeModel({{"Glass", 0}, {"Glass", 0}, {"Plain", 1}, {"Unreg", 2}});
+	// 🔴 正向锚点：覆写前 prim.baseColor.a = 1.0（glTF 缺省），覆写后必须不同。
+	// 只钉「解析到了 optional 有值」不够——那是"只解析不应用"的假绿。
+	CHECK(model.primitives[0].baseColor.a == 1.0f);
+	CHECK(model.primitives[1].baseColor.a == 1.0f);
+	REQUIRE(applyProfileStyles(model, profile).has_value());
+	for (size_t i = 0; i < 2; ++i) {
+		CHECK(model.primitives[i].baseColor.a != 1.0f);  // 正向锚点（真的改了 prim）
+		CHECK(model.primitives[i].baseColor.a == doctest::Approx(0.35f));
+		CHECK(model.primitives[i].roughness == doctest::Approx(0.05f));
+		CHECK(model.primitives[i].metallic == doctest::Approx(0.0f));
+		REQUIRE(model.primitives[i].style.has_value());
+		CHECK(*model.primitives[i].style == "glass");
+	}
+	// 未登记材质不动：Plain 登记了但没写覆写（glTF 原值 1.0/1.0/1.0）；Unreg 根本没登记
+	CHECK(model.primitives[2].baseColor.a == 1.0f);
+	CHECK(model.primitives[2].roughness == 1.0f);
+	CHECK(model.primitives[2].metallic == 1.0f);
+	CHECK(model.primitives[3].baseColor.a == 1.0f);
+	CHECK_FALSE(model.primitives[3].style.has_value());
+
+	// unlit 同名图元：style 不写 + warn，但三枚外观覆写照样生效（alpha 参与 BLEND 混合）
+	AssetProfile glassOnly;  // 只登记 Glass，避免 Plain 在这份模型里 0 命中
+	glassOnly.materials.push_back(AssetProfile::Material{"Glass", "glass", 0.35f, 0.05f, 0.0f});
+	LogTailer log;
+	auto unlitModel = makeModel({{"Glass", 0}}, {"Glass"});
+	CHECK(unlitModel.primitives[0].baseColor.a == 1.0f);
+	REQUIRE(applyProfileStyles(unlitModel, glassOnly).has_value());
+	CHECK_FALSE(unlitModel.primitives[0].style.has_value());  // unlit：style 不写
+	CHECK(unlitModel.primitives[0].baseColor.a == doctest::Approx(0.35f));  // 但 alpha 覆写生效
+	CHECK(unlitModel.primitives[0].roughness == doctest::Approx(0.05f));
+	CHECK(unlitModel.primitives[0].metallic == doctest::Approx(0.0f));
+	const std::string delta = log.delta();
+	CHECK(delta.find("KHR_materials_unlit") != std::string::npos);  // warn 仍发
+	CHECK(delta.find("Glass") != std::string::npos);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

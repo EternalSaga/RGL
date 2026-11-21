@@ -3431,6 +3431,78 @@ TEST_CASE("shadow_config：contact_shadow（债-178 接触阴影）——出厂 
 	}
 }
 
+TEST_CASE("shadow_config：point_shadows（前向点光硬阴影）——代码默认 off、off/rt 各自生效、非字符串 fail-fast、回显=配置名") {
+	// 变异红线（逐条对应下面哪一臂）：
+	// ① ShadowConfig::pointShadows 默认改成 rt → 「代码默认 off」红（QA 靶目录不写本键就会
+	//    凭空多一条 pass，逐位锚全破）；
+	// ② 类型闸门删掉、改用 asString() 宽松直读 → 「布尔/数字必须拒」那组红（静默回落 off）；
+	// ③ 键轨迹漏记 / 回显表漏行 → 覆盖率护栏红（键数钉 16）；
+	// ④ 解析器读了但没写进 cfg → 「显式档生效」红；
+	// ⑤ pointShadowModeName 与 parsePointShadowMode 集合漂移 → 往返断言红。
+	using PSM = PointShadowMode;
+	const auto load = [](std::string_view body) {
+		TempLua f("sh_point_shadows", body);
+		return loadShadowConfig(f.pathStr());
+	};
+	{  // 出厂代码默认 off（**枚举字面量**而不是 ShadowConfig{} 符号本身：默认值被人改了要红）
+		CHECK(ShadowConfig{}.pointShadows == PSM::off);
+		auto r = load("return {}\n");
+		REQUIRE(r.has_value());
+		CHECK(r->pointShadows == PSM::off);
+		CHECK(load("return { point_shadows = \"off\" }\n")->pointShadows == PSM::off);
+	}
+	{  // 两档各自生效 + 与其它键互不串
+		CHECK(load("return { point_shadows = \"rt\" }\n")->pointShadows == PSM::rt);
+		TempLua g("sh_point_mix",
+			"return { mode = \"pcss\", contact_shadow = \"ss\", point_shadows = \"rt\" }\n");
+		auto m = loadShadowConfig(g.pathStr());
+		REQUIRE(m.has_value());
+		CHECK(m->mode == ShadowMode::pcss);
+		CHECK(m->contactShadow == ContactShadowMode::screenSpace);
+		CHECK(m->pointShadows == PSM::rt);
+	}
+	{  // 回显 = 配置名往返（钉住 name 与 parse 同集合）
+		for (PSM mode : {PSM::off, PSM::rt}) {
+			const std::string name = pointShadowModeName(mode);
+			auto back = parsePointShadowMode(name);
+			REQUIRE(back.has_value());
+			CHECK(*back == mode);
+		}
+	}
+	{  // 非法值 = 报错不静默（未知串、布尔、数字、表）
+		for (const char* body : {
+				 "return { point_shadows = \"RT\" }\n",
+				 "return { point_shadows = \"raytraced\" }\n",
+				 "return { point_shadows = 0 }\n",
+				 "return { point_shadows = { on = true } }\n" }) {
+			auto r = load(body);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find("point_shadows must be") != std::string::npos);
+		}
+		for (const char* body : {
+				 "return { point_shadows = false }\n",
+				 "return { point_shadows = true }\n" }) {
+			auto r = load(body);
+			REQUIRE_FALSE(r.has_value());
+			CHECK(r.error().message.find("不是布尔") != std::string::npos);
+		}
+	}
+	{  // 键轨迹：读 + present 都记裸键名，顶层标量不下钻
+		TempLua f("sh_point_trace", "return { point_shadows = \"rt\" }\n");
+		ShadowKeyTrace trace;
+		auto r = loadShadowConfig(f.pathStr(), &trace);
+		REQUIRE(r.has_value());
+		CHECK(containsKey(trace.read, "point_shadows"));
+		CHECK(containsKey(trace.present, "point_shadows"));
+		CHECK_FALSE(containsKey(trace.present, "point_shadows.on"));
+	}
+	{  // 回显差集：偏离代码默认才喊，拼写 = 档位名
+		CHECK(describeShadowGates(ShadowConfig{.pointShadows = PSM::rt}, ShadowConfig{})
+			.find("point_shadows=rt") != std::string::npos);
+		CHECK(describeShadowGates(ShadowConfig{}, ShadowConfig{}).empty());
+	}
+}
+
 TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 回显表键集合（双向）+ 未知键判据") {
 	// diagnostics 同形护栏（docs/archive/gate_lint_plan.md §3-B）：回显表删一行 / 解析器漏记一键 /
 	// 两处任一侧改拼写 → set 相等立刻红。变异红线：kShadowEcho 删任一条目 → 本用例红。
@@ -3440,9 +3512,10 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	REQUIRE(r.has_value());
 	const auto echo = shadowConfigEchoKeys();
 	// 14 → **15**（债-178 加顶层 `contact_shadow` 一枚门；2026-11-07 由布尔换成三档枚举，
-	// 键数**不变**——档位是那一枚键的取值域，不是新键）。钉死键数：加键不更新回显表 → 这里先红。
-	CHECK(echo.size() == 15u);
-	CHECK(trace.read.size() == 15u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
+	// 键数**不变**——档位是那一枚键的取值域，不是新键）→ **16**（本刀加顶层 `point_shadows`
+	// 两档枚举）。钉死键数：加键不更新回显表 → 这里先红。
+	CHECK(echo.size() == 16u);
+	CHECK(trace.read.size() == 16u);   // 解析器恰好读一遍（重复读 = 记录点放错层）
 	for (const auto& k : echo)
 		CHECK(containsKey(trace.read, k));  // 回显有而解析器不读 = 陈旧键
 	for (const auto& k : trace.read)
@@ -3470,7 +3543,7 @@ TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 
 	}
 }
 
-TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 15 段") {
+TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改动键（info 差集语义）；debug 全量 16 段") {
 	const ShadowConfig d;
 	CHECK(describeShadowGates(d, d).empty());  // 反向用例：全默认一个都不喊
 	ShadowConfig c;
@@ -3483,12 +3556,13 @@ TEST_CASE("shadow_config 回显 describe：全默认 = 空串；改动只列改�
 	CHECK(s.find("evssm.search_radius=48") != std::string::npos);
 	CHECK(s.find("pcss.sun_degrees") == std::string::npos);  // 未动的键不出现
 	const std::string all = describeAllShadowGates(d);
-	CHECK(std::ranges::count(all, '=') == 15);  // 全量 = 15 段 k=v（空格分隔；14 → 15 = 债-178 contact_shadow）
+	CHECK(std::ranges::count(all, '=') == 16);  // 全量 = 16 段 k=v（14 → 15 contact_shadow → 16 point_shadows）
 	CHECK(all.find("mode=csm") != std::string::npos);
 	CHECK(all.find("izb.on=false") != std::string::npos);
 	// 债-178 接触阴影出厂关（差集语义下不喊，但全量必须列 = "这台机器的阴影门到底是什么状态"）。
 	// 三档化后出厂值是档位名 "off"（不是布尔 false）——这一条与上面那组「回显 = 配置名」同判据。
 	CHECK(all.find("contact_shadow=off") != std::string::npos);
+	CHECK(all.find("point_shadows=off") != std::string::npos);  // 代码默认 off（出厂 lua 翻 rt，差集会喊）
 	CHECK(all.find("csm.slope_bias=0") != std::string::npos);  // 出厂值出可读文本（差集语义下不喊）
 	// 诊断键出厂 -1 也在回显里（钉级跑两臂时日志必须看得见那枚键与它的值，否则差分图的归因
 	// 只能靠「我记得我写了 --set」——那是回忆不是证据）。
@@ -3656,7 +3730,10 @@ TEST_CASE("债-11 扫描面非空 + 交付 configs 零 warn：configs/{scene,run
 		const char* probeKey;  // 该文件必有的特征顶层键（扫描面内容哨兵）
 	};
 	static constexpr std::array<DeliveryConfig, 3> configs{{
-		{"configs/scene.lua", "entities"},
+		// 场景档迁移（docs/场景档_plan.md）：entities 已从全局 scene.lua 下沉到
+		// configs/scenes/<name>.lua；出厂档现在的特征顶层键是 scene_profile。探针跟着迁移，
+		// 否则这个"扫描面非空 + 扫到对的东西"的阳性锚点会因为**配置改对了**而红。
+		{"configs/scene.lua", "scene_profile"},
 		{"configs/runtime.lua", "meshlet"},
 		{"configs/camera.lua", "keys"},
 	}};

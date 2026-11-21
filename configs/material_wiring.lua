@@ -29,6 +29,16 @@ return {
     -- 风格恒返回各自 fallback。装载器不要求两族成对（见 material_wiring）。
     routes = {
         { style = "unlit", family = "transparent", spec = "transparent_unlit" },
+        -- Bistro 室内的透明材质分组（2026-11-21，docs/场景档_plan.md）。今天四格都落到基础
+        -- transparent 规格：类别仍走逐物体 od.materialClass（材质类别收敛刀 C 的设计），
+        -- **不是**每格需要一份 SPV。分组的意义 = 资产 sidecar 按语义登记（glass / wine /
+        -- water / ice），以后真要换专属 SPV 时只改这里的 `spec`，不动资产登记。
+        -- 🔴 别把「四格指向同一个 spec」读成半成品：这正是刀 C「透明只留 base + unlit」的
+        -- 现状；新增 SPV 必须同时给出它相对 base 的独立语义（例如真透射），否则只是换名的副本。
+        { style = "glass", family = "transparent", spec = "transparent" },
+        { style = "wine", family = "transparent", spec = "transparent" },
+        { style = "water", family = "transparent", spec = "transparent" },
+        { style = "ice", family = "transparent", spec = "transparent" },
     },
 
     -- 退役中的材质名 pattern 兜底（有序）。出厂为空：风格第一来源 = 资产 sidecar 精确名登记

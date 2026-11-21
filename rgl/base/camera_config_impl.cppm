@@ -228,15 +228,61 @@ std::vector<std::string> cameraConfigKnownKeys() {
 }
 
 /**
+ * placement → yaw/pitch/up 的唯一实现（契约见 camera_config.cppm 的声明）。
+ *
+ * 🔴 朝向反推**委托 cameraAimAt**（债-151，2026-10-26）：本函数与 cameraAimAt 自述是"同一
+ * 反推约定"，却各写了一遍减法——两份实现可以静默分家（AGENTS 哲学 §1：像单一来源的副本不是
+ * 单一来源），而实测错的正是这里那份。收敛成一条调用后，"两条路径反推结果相同"从注释变成
+ * 结构事实。
+ * 为什么必须在 double 域相减（cameraAimAt 内部保证）：position/target 都是绝对层的点，各自
+ * 先收窄成 float32 再相减 = 用 ULP 0.0625 m（|p| = 1e6 处）的格子量一个几米长的差向量
+ * ⟹ 视向偏 0.20°、画面整体平移 ~5 px。🔴 **本债的实测病灶就在这条收窄上，且门关门开同吃**
+ * ——收窄发生在配置读取期，那时渲染原点还不存在，rebase 门碰不到它。
+ * ⚠ 旧注释写的理由（"先 double 减再收窄会把 float32 的减法舍入丢掉，读数会漂"）是**对的**
+ * ——读数确实漂了，三枚截图锚随本刀重立。用"漂一个已知 5 px 的错画面"换"逐位不变"是本债
+ * 结案时用户拍掉的账。
+ */
+void applyCameraAim(Camera& camera) {
+	const glm::dvec3 aim = camera.target;  // 先取副本：cameraAimAt 会写 camera.target
+	if (glm::length(aim - camera.position) > 1e-6) {
+		cameraAimAt(camera, aim);
+		// trackball 携带 up 初始化：world-up 对齐（无 roll），与旧闭式 cameraUp 一致
+		camera.up = cameraUp(camera);
+	}
+}
+
+/** applyCameraPose 定义（契约与「为什么是三枚 optional」见 camera_config.cppm）。 */
+[[nodiscard]] std::expected<void, Error> applyCameraPose(Camera& camera,
+	std::optional<std::string_view> mode,
+	std::optional<glm::dvec3> position,
+	std::optional<glm::dvec3> target) {
+	if (mode) {
+		if (*mode == "fps")
+			camera.mode = CameraMode::Fps;
+		else if (*mode == "trackball")
+			camera.mode = CameraMode::Trackball;
+		else
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("camera pose (场景档): 未知 mode '{}'（want fps|trackball）—— "
+					"camera.lua 的 mode/position/target 与场景档的 camera 不能同时写", *mode)});
+	}
+	if (position)
+		camera.position = *position;  // 绝对层 ↔ 绝对层，不经 float
+	if (target)
+		camera.target = *target;
+	// 🔴 必须重算 yaw/pitch/up：只赋值 position/target 会让位置走了、朝向还留在 camera.lua 的
+	// 旧机位（plan §3.5）；与 readCameraPlacement 共用同一个 applyCameraAim ⟹ 两条路径逐位相同。
+	applyCameraAim(camera);
+	return {};
+}
+
+/**
  * 初始位置/朝向段读取（仅 loadCameraConfig 内部使用）：position/target 可选字段
  * （缺失回落 camera 当前值）+ 朝向由 position→target 反推（yaw/pitch + trackball up
  * 对齐 world-up）。与 trackball 拖拽时"forward 恒指向 target"的反推约定一致——
  * 「配置写机位」工作流（编辑 position/target 即定机位，RPC `POST /camera` 同口径）依赖此行为——此前朝向固定
  * yaw=0/-z，导致只改 position/target 时相机并不看向 target。
  * 键轨迹无条件记 position/target（解析器全量问一遍 = 覆盖率护栏的输入）。
- * @param root 配置根表
- * @param camera 写入目标（position/target/pitch/yaw/up）
- * @param trace 键轨迹
  */
 void readCameraPlacement(const LuaTable& root, Camera& camera, CameraKeyTrace& trace) {
 	trace.read.emplace_back("position");
@@ -247,24 +293,7 @@ void readCameraPlacement(const LuaTable& root, Camera& camera, CameraKeyTrace& t
 	// position/target 是**绝对层**（dvec3 ↔ dvec3）：Lua 数字原样落 double，不经 float。
 	camera.position = readVec3(root, "position", camera.position);
 	camera.target = readVec3(root, "target", camera.target);
-
-	// 🔴 朝向反推**委托 cameraAimAt**（债-151，2026-10-26）：本函数与 cameraAimAt 自述是"同一
-	// 反推约定"，却各写了一遍减法——两份实现可以静默分家（AGENTS 哲学 §1：像单一来源的副本不是
-	// 单一来源），而实测错的正是这里那份。收敛成一条调用后，"两条路径反推结果相同"从注释变成
-	// 结构事实。
-	// 为什么必须在 double 域相减（cameraAimAt 内部保证）：position/target 都是绝对层的点，各自
-	// 先收窄成 float32 再相减 = 用 ULP 0.0625 m（|p| = 1e6 处）的格子量一个几米长的差向量
-	// ⟹ 视向偏 0.20°、画面整体平移 ~5 px。🔴 **本债的实测病灶就在这条收窄上，且门关门开同吃**
-	// ——收窄发生在配置读取期，那时渲染原点还不存在，rebase 门碰不到它。
-	// ⚠ 旧注释写的理由（"先 double 减再收窄会把 float32 的减法舍入丢掉，读数会漂"）是**对的**
-	// ——读数确实漂了，三枚截图锚随本刀重立。用"漂一个已知 5 px 的错画面"换"逐位不变"是本债
-	// 结案时用户拍掉的账。
-	const glm::dvec3 aim = camera.target;  // 先取副本：cameraAimAt 会写 camera.target
-	if (glm::length(aim - camera.position) > 1e-6) {
-		cameraAimAt(camera, aim);
-		// trackball 携带 up 初始化：world-up 对齐（无 roll），与旧闭式 cameraUp 一致
-		camera.up = cameraUp(camera);
-	}
+	applyCameraAim(camera);  // 与场景档机位共用同一条 placement → yaw/pitch/up 换算
 }
 
 /**
@@ -372,6 +401,10 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	collectPresentKeys(root, *trace);
 
 	Camera camera{};
+	// 🔴 显式机位判据 = mode / position / target 任一枚键在场（场景档机位的冲突检查读它）。
+	// 写在读文件那一刻，不比对值（默认机位 = 现值，比不出"写没写"）。
+	const bool poseOverridden = root["mode"].valid() || root["position"].valid()
+		|| root["target"].valid();
 	if (auto mode = readCameraMode(root, camera, *trace); !mode)
 		return std::unexpected(std::move(mode).error());
 
@@ -394,7 +427,7 @@ void readCameraModeParams(const LuaTable& root, Camera& camera, CameraKeyTrace& 
 	// 未知键 lint（债-11：camera.lua 里拼错的键此前完全静默）
 	lintUnknownCameraKeys(*trace);
 
-	return CameraConfig{camera};
+	return CameraConfig{camera, poseOverridden};
 }
 
 }  // namespace RGL

@@ -31,6 +31,7 @@ import rlstd;
 import vulkan_window;   // SDLWindow（建窗产物 + pixelSize/getWidth 口径）
 import camera_config;   // loadCameraConfig
 import scene_config;    // loadSceneConfig
+import vkerror;         // Error（loadConfigChecked 的 expected 形参类型）
 import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless 尺寸键）
 import diagnostics;     // loadDiagnosticsConfig + setDiagnostics（启动期单例唯一写入点）
 import shadow_config;   // loadShadowConfig + setShadowConfig（批 N6b 回灌）
@@ -53,44 +54,78 @@ std::string configPath(const char* fileName) {
 	return dir;
 }
 
-/** 启动配置加载（错误日志在内）+ setDiagnostics（先于一切 GPU 对象构造）。 */
-std::optional<StartupConfigs> loadAllConfigs() {
-	auto cameraResult = loadCameraConfig(configPath("camera.lua").c_str());
-	if (!cameraResult) {
-		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", cameraResult.error().describe());
+/**
+ * 五份配置的公共「加载失败即日志并返回空」外壳。抽出的理由 = 同一段 if(!r){if(logger)...}
+ * 写五遍，每遍给 loadAllConfigs 加 3 点认知复杂度（嵌套 if），实测把它顶过 15 的护栏；
+ * 而「失败要响亮、不能静默用默认」这条语义只有一处，写五遍才有五个漂移机会。
+ */
+template <typename T>
+std::optional<T> loadConfigChecked(std::expected<T, Error> result) {
+	if (!result) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("错误: {}", result.error().describe());
 		return std::nullopt;
 	}
-	auto sceneResult = loadSceneConfig(configPath("scene.lua").c_str());
-	if (!sceneResult) {
+	return std::move(*result);
+}
+
+/**
+ * 场景档机位的应用（启动期一次；plan §3.5）。抽成独立函数的理由 = 职责缝：
+ * `loadAllConfigs` 只管「按顺序读五份配置」，本函数只管「场景档机位与 camera.lua 能不能共存、
+ * 怎么落到 Camera」——两者的失效形态不同轴（前者漏读一份配置，后者把机位悄悄套错）。
+ * @return nullopt = 成功；有值 = 错误消息（调用方日志 + 启动失败，点名两个来源）
+ */
+std::optional<std::string> applySceneCameraPose(CameraConfig& cameraCfg,
+	const SceneConfig& sceneCfg) {
+	// 回显当前场景档名（排「配置改了没生效」时先看这一行；没有 scene_profile 就不打）。
+	if (!sceneCfg.sceneProfileName.empty())
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("scene profile: {}", sceneCfg.sceneProfileName);
+	if (!sceneCfg.sceneCamera.has_value())
+		return {};
+	if (cameraCfg.poseOverridden)
+		return fmt::format("camera.lua 的 mode/position/target 与场景档 {} 的 camera 不能同时写"
+			"（两份机位来源无合并规则；删掉其中一份）", sceneCfg.sceneProfileName);
+	const auto& pose = *sceneCfg.sceneCamera;
+	std::optional<std::string_view> mode;
+	if (pose.mode.has_value())
+		mode = std::string_view(*pose.mode);
+	if (auto r = applyCameraPose(cameraCfg.camera, mode, pose.position, pose.target); !r)
+		return r.error().message;
+	return {};
+}
+
+/** 启动配置加载（错误日志在内）+ setDiagnostics（先于一切 GPU 对象构造）。 */
+std::optional<StartupConfigs> loadAllConfigs() {
+	auto cameraResult = loadConfigChecked(loadCameraConfig(configPath("camera.lua").c_str()));
+	if (!cameraResult)
+		return std::nullopt;
+	auto sceneResult = loadConfigChecked(loadSceneConfig(configPath("scene.lua").c_str()));
+	if (!sceneResult)
+		return std::nullopt;
+	// 场景档机位（docs/场景档_plan.md §3.5）：机位是启动期量，loadSceneConfig 已经把场景档
+	// 的 camera 合并进 sceneCamera；这里在相机加载之后统一作用，并重算 yaw/pitch/up。
+	// 与 camera.lua 的 mode/position/target 同时写 = 两份来源无规则打架 ⟹ 启动错误点名双方。
+	if (auto error = applySceneCameraPose(*cameraResult, *sceneResult); error) {
 		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", sceneResult.error().describe());
+		if (logger) logger->error("错误: {}", *error);
 		return std::nullopt;
 	}
 	// 2026-09-08 env→配置：runtime.lua（运行/窗口模式）+ diagnostics.lua（诊断开关单例）
-	auto runtimeResult = loadRuntimeConfig(configPath("runtime.lua").c_str());
-	if (!runtimeResult) {
-		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", runtimeResult.error().describe());
+	auto runtimeResult = loadConfigChecked(loadRuntimeConfig(configPath("runtime.lua").c_str()));
+	if (!runtimeResult)
 		return std::nullopt;
-	}
-	auto diagResult = loadDiagnosticsConfig(configPath("diagnostics.lua").c_str());
-	if (!diagResult) {
-		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", diagResult.error().describe());
+	auto diagResult = loadConfigChecked(loadDiagnosticsConfig(configPath("diagnostics.lua").c_str()));
+	if (!diagResult)
 		return std::nullopt;
-	}
 	setDiagnostics(*diagResult);
 	// 批 N6a（docs/shadow_routes_plan.md §3）建文件、**N6b 回灌**：configs/shadow.lua 的
 	// 阴影路线枚举（枚举 mode + 正交 izb）。setShadowConfig 之后 6 处消费点经
 	// shadowConfig() / shadowFormPlan() 读它；diagnostics 侧九个旧字段已删。
 	// 失败口径与其余配置一致 = 启动失败。
-	auto shadowResult = loadShadowConfig(configPath("shadow.lua").c_str());
-	if (!shadowResult) {
-		auto* logger = RLLogger::getInstance();
-		if (logger) logger->error("错误: {}", shadowResult.error().describe());
+	auto shadowResult = loadConfigChecked(loadShadowConfig(configPath("shadow.lua").c_str()));
+	if (!shadowResult)
 		return std::nullopt;
-	}
 	setShadowConfig(*shadowResult);
 	return StartupConfigs{std::move(*cameraResult), std::move(*sceneResult),
 		std::move(*runtimeResult)};

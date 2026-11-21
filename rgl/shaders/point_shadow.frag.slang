@@ -1,0 +1,145 @@
+// point_shadow.frag.slang —— **前向点光硬阴影**（configs/shadow.lua 顶层
+// `point_shadows = "rt"`，代码默认 `"off"`，出厂 `"rt"`）：每个像素对**每个点光**沿
+// 「表面点 → 灯位」方向追**一条可见性射线**，写一张 RGBA8 附件，**通道 i = 前向灯槽 i**
+// 的可见度（1 = 亮、0 = 被遮挡）。`light.frag` binding 19 采样后，乘到 `shadeLights` 的
+// **点光分支**（`pbr.slang::shadeLights` 的 `gl.params.y > 0.5` 那一支）。
+//
+// ## 与接触阴影的分工（互不覆盖，可同时开）
+//
+// `contact_shadow_rt` 沿**太阳方向**追短射线，产物乘**定向光**的阴影因子；本文件追的是
+// **点光方向**，产物只乘**点光**的直接光。两者施加点不同项（former = shadowFactor，
+// latter = pointVisibility），不是"第三条 AO"、也不是同一张图的两份副本。
+// `ao`/`rtao` 又只乘 IBL 漫反射 / GI 间接漫反射 —— 四者按光照项分工，互不双施。
+//
+// ## 通道布局与边界（第一版刻意不做，写在这里免得被当漏接线）
+//
+// 附件 RGBA8 四通道 = 前向灯槽 0..3：**通道 0 = 太阳恒 1.0**（本 pass 不处理定向光），
+// 点光只占 slot 1..3。最多 4 个前向灯槽；`i >= readLightCount()` / 非点光 /
+// 强度 0 / early-out 一律写 1.0（失效方向 = **不压暗**，与 contact shadow 一致）。
+// **硬影，无软影/PCF**：committed triangle hit = 0，否则 1。
+// **透明段第一版不接**：transparent.frag 给 shadeLights 传 float4(1.0)，逐位不变。
+//
+// ## 门关 = 逐位不变（本文件存在的红线）
+//
+// 门关（`point_shadows = "off"`）时图里**没有这条 pass**，而 `light.frag` 的 binding 19
+// 指向 **1×1 白纹理**（`AssetTable::getTexture(0).heapSlot` = 纹理段首槽，契约在 texture_pool）
+// ⟹ Load 恒 1.0 ⟹ `pointVisibility × 1.0` 是 **IEEE 精确**的（x·1.0 == x 逐位，对有限值与
+// ±0 都成立，而可见度 ∈ [0,1]）⟹ QA 靶目录（不写本键）的截图锚逐位不变。
+//
+// ## 蕴含 rtgi.enabled（装配期硬失败，不在这里）
+//
+// TLAS 只有一条来路：`RtgiBake::traceSlots()->tlas`（与 rtgi_trace / RTAO / contact_shadow_rt
+// 同一枚，烘焙持有、不另建）。只开本门不开 `rtgi.enabled` = 装配期拒启动并点名
+// `shadow.point_shadows = "rt"`（判点 = main:shadow_slots::pointShadowTlasSlotOrThrow）。
+//
+// ## 确定性（判据前提）
+//
+// 对每个灯：**一条射线**，方向 = 像素自身的 G-buffer 量 + 固定灯位，命中判据二值，
+// 无帧号、无随机、无时域、无去噪 ⟹ 同输入逐位同图、逐帧同图（硬判据，不是统计判据）。
+//
+// ## 绑定面（避让 scene.slang 的 22 起整号段）
+//
+//   6 = `gbuffer_position`（RGBA32F，**渲染相对空间**，`Load` 直取不占 sampler）
+//   7 = `gbuffer_normal`（RG16_SNORM oct 法线，`Load` 直取）
+//   8 = TLAS（RtgiBake 烘焙持有的那枚，与 RTAO / contact_shadow_rt 同一枚，不另建）
+//  22 = `scene.slang` 的 `sceneHeader`（本文件不读灯头，import scene 带出）
+//  24 = `lights.slang` 的 `LightArrayBlock`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
+//  31 = `scene.slang` 的 `sceneSsr`（本文件不读，import scene 带出）
+//  35 = `scene.slang` 的 `rtgiParams`（只取 `ddgiShift.xyz` = 渲染原点 → RT 原点的平移）
+//
+// 🔴 6/7/8 与 contact_shadow_rt 同号：两者都是各自 pass 的私有绑定，descriptor heap 按
+// 条目映射，不冲突；号若 C++ 侧与 shader 侧不一致，mapping 按 SPV 真声明裁掉 ⟹ 启动期
+// `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮），不是静默读错堆槽。
+
+import scene;   // octDecode（G-buffer 法线解码单一来源）+ readRtgiParams（binding 35，
+                // 只取 ddgiShift.xyz 做「渲染相对 → RT 原点」平移）
+import lights;  // GpuLight / readLightCount / readGpuLight（binding 24，本 pass 的灯位）
+
+[[vk::binding(6, 0)]] Texture2D<float4> positionTex;
+[[vk::binding(7, 0)]] Texture2D<float2> normalTex;
+[[vk::binding(8, 0)]] RaytracingAccelerationStructure g_tlas;
+
+// ---- 米制常数（项目世界单位 2026-11-17 归一到米）----
+//
+// 抬升 = 沿法向把射线原点推离表面 1 mm，防射线原点恰好落在三角形上时的自交。
+// 🔴 **不抄 contact shadow 的 `kContactLiftRadii × SceneBounds.radius`**：那一枚是旧微缩世界
+// （1 单位 ≈ 30 m）遗留的"按场景半径缩放"形态，米制下 1e-3 m 就是 1 mm，物理含义直接可读。
+// 它远大于 G-buffer 位置在渲染相对空间的 float32 量化噪声（|P| ~ 1e-1，ulp ~ 6e-9），
+// 又远小于室内家具的典型尺度，不会把真实近处遮挡一起抬过去。
+static const float kPointLiftMeters = 1e-3;
+
+// 自交地板 = 1e-4 m = 0.1 mm，只挡"原点与三角形共面"这一种退化命中。
+// 比抬升小一个数量级：抬升之后仍留一道缝，不挡任何真实遮挡。
+static const float kPointTMinMeters = 1e-4;
+
+// 终点退让 = 1e-3 m = 1 mm：灯位到表面点距离减去这一段作 TMax，防射线在灯位处
+// 打中灯自身几何（若灯是由实体几何表示的）。退让 1 mm 不改变遮挡语义。
+static const float kPointTEndMarginMeters = 1e-3;
+
+// VkRayFlagsKHR 的 ACCEPT_FIRST_HIT_AND_END_SEARCH = 4（二值硬影，命中即可停）。
+// 权威位图只有一份，在 rtgi_probe_impl 的 kProbeRayFlagsNone 注释。
+static const uint kPointRayFlagsFirstHit = 4u;
+
+// 天空判据阈值：G-buffer position 清 0 = 无几何。无量纲数值零判据，不动
+// （同 contact_shadow_rt::kSkySqEps，理由逐字同那处：清的是精确 0，任何非零阈值都判得对）。
+static const float kSkySqEps = 1e-12;
+
+// 点光判据：GpuLight.params.y > 0.5 = 点光（0 = 定向光，见 lights.slang）。
+static const float kPointLightTypeThreshold = 0.5;
+
+struct PointShadowInput
+{
+    float4 position : SV_Position;  // 像素中心（framebuffer 坐标，xy 可直接当像素号）
+    float2 uv       : TEXCOORD0;   // light.mesh 透传的 framebuffer 对齐 uv（本 pass 不用）
+};
+
+[shader("fragment")]
+float4 main(PointShadowInput input) : SV_Target0
+{
+    // channel 0 = 太阳恒 1.0（本 pass 只管点光，定向光仍走 CSM + contact shadow）。
+    float4 visibility = float4(1.0, 1.0, 1.0, 1.0);
+
+    const int2 px = int2(input.position.xy);
+    // 渲染相对空间（G-buffer 的原生空间）。天空像素 = 位置清 0，与 light.frag 同款判据。
+    const float3 P = positionTex.Load(int3(px, 0)).xyz;
+    if (dot(P, P) < kSkySqEps)
+        return visibility;
+
+    // 射线要在 **RT 原点空间**追（TLAS 的实例矩阵住那个空间，烘焙时冻结的那枚原点），
+    // 而 P 住**渲染相对**空间 ⟹ 平移 ddgiShift.xyz（= 渲染原点 − RT 原点）。
+    // 🔴 用 ddgiShift 而不是 surfaceParams.yzw：后者门关写 0 是它有单测钉的既有契约；
+    // ddgiShift.xyz 无条件写（同 contact_shadow_rt 那条注释）。
+    const float3 P_rt = P + readRtgiParams().ddgiShift.xyz;
+    const float3 N = octDecode(normalTex.Load(int3(px, 0)).xy);
+
+    const uint n = readLightCount();
+    // slot 0 = 太阳（visibility.r 恒 1.0），点光从 slot 1 起，最多到 slot 3。
+    for (uint i = 1; i < 4 && i < n; ++i)
+    {
+        const GpuLight gl = readGpuLight(i);
+        if (gl.params.y <= kPointLightTypeThreshold)
+            continue;  // 定向光：不归本 pass 管
+        // 强度 0（color 全零）= 不发光 ⟹ 可见度无意义，按 1.0 早退省一条射线。
+        if (dot(gl.color.rgb, gl.color.rgb) <= 0.0)
+            continue;
+
+        const float3 toLight = gl.position.xyz - P;
+        const float dist = length(toLight);
+        if (dist <= kPointLiftMeters + kPointTMinMeters + kPointTEndMarginMeters)
+            continue;  // 退化距离：终点在抬升之后，TMax <= TMin，按 1.0
+
+        const float3 L = toLight / max(dist, 1e-4);
+        RayDesc rd;
+        rd.Origin = P_rt + N * kPointLiftMeters;
+        rd.Direction = L;
+        rd.TMin = kPointTMinMeters;
+        rd.TMax = dist - kPointTEndMarginMeters;
+
+        RayQuery<kPointRayFlagsFirstHit> q;
+        q.TraceRayInline(g_tlas, kPointRayFlagsFirstHit, 0xFFu, rd);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            visibility[i] = 0.0;  // 硬影：命中即全遮挡
+    }
+    return visibility;
+}

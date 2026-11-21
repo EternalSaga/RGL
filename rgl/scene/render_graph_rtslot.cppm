@@ -121,6 +121,31 @@ std::expected<uint32_t, Error> ensureContactShadowSlot(
 }
 
 /**
+ * 前向点光硬阴影（接口注释见 render_graph.cppm）：名字/格式 = `kPointShadowName` /
+ * `kPointShadowFormat` 契约常量（与 `decoratePointShadowPass` 共享，无漂移）；extent = 当前
+ * **渲染**网格；ensure + heapSlot（rgba8_unorm 自带 COLOR_ATTACHMENT|SAMPLED usage，与 metalrough
+ * 同档，无需扩展 usage）。启动期**仅门开时**调用一次（门关 = 不建图不建槽 = 堆槽布局与出厂零
+ * 差异）；每帧 drawFrame 的 ensureOffscreenAttachments 命中同名缓存复用。
+ */
+std::expected<uint32_t, Error> ensurePointShadowSlot(
+		RenderTargetCache& rts, Swapchain& swapchain) {
+	const std::string name{std::string{kPointShadowName}.c_str()};
+	const vk::Extent2D extent = swapchain.getRenderExtent();  // RT 随渲染网格，不随窗口
+	const vk::Format format = resolveRgFormat(std::string{kPointShadowFormat},
+		vk::Format::eUndefined);
+	auto rt = rts.ensure(name, extent, format);
+	if (!rt)
+		return std::unexpected(std::move(rt).error());
+	auto slot = rts.heapSlot(name);
+	if (!slot)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			fmt::format("point_shadow RT has no sample descriptor slot")});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("point_shadow (RGBA8): {}x{} slot {}", extent.width, extent.height, *slot);
+	return *slot;
+}
+
+/**
  * 批 12.6（接口注释见 render_graph.cppm）：两幅同格式全屏 RT（taa_out / taa_hist），
  * 名字/格式 = kTaaOutName/kTaaHistName/kTaaFormat 契约常量。usage 无需扩展：RT 缓存
  * 色图自带 COLOR_ATTACHMENT|TRANSFER_SRC|TRANSFER_DST|SAMPLED（帧末 taa_commit blit

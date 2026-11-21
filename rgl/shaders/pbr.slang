@@ -141,10 +141,13 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
 // 1-dist/range、dir（type=0）无衰减。count=0 回落 @0 头单灯（无显式 Light entity 的旧默认场景
 // 行为，保直接光不丢）。
 // 🔴 color 作**初值累加**（不是「返回直接光再相加」）——见文件头「累加次序是语义」。
-// shadowFactor 由调用方给（只乘直接光：环境光 IBL 无方向 → 不乘；自发光不乘）。
+// shadowFactor 由调用方给（只乘**定向光**：太阳 CSM + contact shadow；环境光 IBL 无方向 → 不乘；
+// 自发光不乘）。pointVisibility（RGBA8，通道 i = 前向灯槽 i）由 `point_shadow` pass 产，只乘
+// **点光**分支（configs/shadow.lua `point_shadows = "off"` 时调用方传 float4(1.0) = IEEE 精确旁路）。
+// 两条阴影轴互不覆盖：太阳走 shadowFactor，点光走 pointVisibility[i]；累加次序一字未动。
 float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
                    float metallic, float roughness, MaterialClass mc, float shadowFactor,
-                   SceneLight shared)
+                   float4 pointVisibility, SceneLight shared)
 {
     uint n = readLightCount();
     if (n == 0)
@@ -176,11 +179,19 @@ float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
             }
             if (atten <= 0.0)
                 continue;
+            // 🔴 太阳级联阴影只乘**定向光**，不乘点光。`shadowFactor` 来自 CSM（太阳光空间），
+            // 把它乘到点光上 = 室内（建筑把太阳挡住、shadowFactor≈0）的点光被整条杀掉；实测
+            // Wine 室内点光灯开/灯关 A/B 只有 850 px / 0.092% 差异（2026-11-21）。
+            // 点光改乘**自己的**可见度：pointVisibility[i]（通道 i = 前向灯槽 i，最多 4 槽；
+            // 越界按 1.0）。门关 = 调用方传 float4(1.0) = IEEE 精确旁路 ⟹ 与未接线前逐位同。
+            // 定向光分支仍逐字乘 shadowFactor ⟹ 外景单太阳路径逐位不变。
+            const float pointVis = i < 4 ? pointVisibility[i] : 1.0;
+            const float lightShadow = (gl.params.y < 0.5) ? shadowFactor : pointVis;
             if (mc.isVegetation())
-                color += shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten) * shadowFactor;
+                color += shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten) * lightShadow;
             else
                 color += shadeLight(N, V, albedo, metallic, roughness, L, gl.color.rgb, atten)
-                    * shadowFactor;
+                    * lightShadow;
         }
     }
     return color;

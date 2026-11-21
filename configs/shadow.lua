@@ -86,6 +86,27 @@ return {
     -- docs/contact_shadow_plan.md。
     contact_shadow = "off",
 
+    -- 前向点光**硬阴影**（两档枚举 off/rt；本刀新增）。这条是**前向点光自己的阴影**，
+    -- 与上面的接触阴影**互不重叠**：contact_shadow 只乘定向光（太阳），point_shadows 只乘
+    -- 点光（`pbr.slang::shadeLights` 的两个分支分工明确），两者可同时开。
+    --
+    -- "off" = 不接：图里没有 point_shadow pass，light 的 binding 19 指 1×1 白纹理 ⟹
+    --          乘 1.0 是 IEEE 精确旁路（代码默认；QA 靶目录不写本键 = 这一档，逐位不变）。
+    -- "rt"  = 每个点光一条**可见性射线**（追启动期烘焙那枚 TLAS，命中即 0、未命中即 1），
+    --          写一张 RGBA8 附件：**通道 i = 前向灯槽 i**。最多 **4 个灯槽**：通道 0 = 太阳
+    --          恒 1.0，点光只占 slot 1..3；越界/未用/强度 0 都按 1.0 = 不遮挡。
+    -- **第一版边界**（不藏）：
+    --   · **硬影**：没有软影/PCF（二值可见度，不做半影）；
+    --   · **透明段不接**：transparent.frag 给 shadeLights 传 float4(1.0)，与改动前逐位同；
+    --   · **蕴含 `rtgi.enabled`**：TLAS 只有一条来路（与 rtgi_trace / RTAO / contact_shadow_rt
+    --     同一枚），只开本键不开那扇门 = 装配期拒启动并点名（本键在 shadow.lua、那扇门在
+    --     runtime.lua，两处不同文件，最容易只开一边）。
+    -- 出厂翻到 "rt"（用户拍板）：外景没有点光 ⟹ 所有通道恒 1.0 ⟹ 外景截图锚不受影响；
+    -- 室内 bistro_interior_wine 有前向点光 ⟹ 吧台/地板/家具下出现点光硬影。
+    -- 开门 A/B：`python3 tools/smoke.py shot --name x --start-frame 64 --set 'shadow:point_shadows="off"'`
+    -- 🔴 翻默认或改射线常量都要重立锚；设计/绑定/读数 → docs/点光阴影_plan.md。
+    point_shadows = "rt",
+
     -- CSM 档调参（作用在**阴影深度 pass 的光栅阶段**，与软影滤波档无关：mode 取 csm/pcss/evssm
     -- 三档都要画图集，所以三档都吃这里的键；mode = "none" 时段必空 = gate_lint 的 inertNote）。
     -- 批 N6a 的定案形状里这里是预留空块（"暂无调参键"），本批填入第一枚键；顺带旧注释里

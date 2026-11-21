@@ -727,12 +727,13 @@ TEST_CASE("blit 变体：swapchainWaitStage = Transfer，blit 两端被解析成
 // 由下方「kAllDrawSources」用例里的 CHECK_FALSE 钉住，不许静默回流。
 constexpr std::array<std::string_view, 5> kExpectMesh{"opaque", "transparent",
     "picking", "highlight", "shadow"};
-constexpr std::array<std::string_view, 10> kExpectFullscreen{"light", "ao", "rtao",
-    "contact_shadow", "taa",
+constexpr std::array<std::string_view, 11> kExpectFullscreen{"light", "ao", "rtao",
+    "contact_shadow", "point_shadow", "taa",
     "tonemap", "velocity", "ao_apply", "ssr_trace", "ssr"};  // 批 14.4 加 velocity（逐像素速度场）；批 14.5 加 ao_apply（AO 施加专用）；
     // 批 15.1 加 ssr（屏幕空间反射，deferred-only）；批 15.3B 加 ssr_trace（SSR march 半分辨率）；
     // 2026-11-06 加 rtao（AO 双通道重构：与 "ao" **互斥**的另一条完整通道，同一时刻只有一条在图上）；
-    // 2026-11-07 加 contact_shadow（债-178 接触阴影：与两条 AO 通道**不互斥**，施加点 = 直接光）
+    // 2026-11-07 加 contact_shadow（债-178 接触阴影：与两条 AO 通道**不互斥**，施加点 = 直接光）；
+    // 2026-11-21 加 point_shadow（前向点光硬阴影：只乘点光分支，与接触阴影/两条 AO 各管一项）
 constexpr std::array<std::string_view, 1> kExpectInternal{"izb_mask"};
 
 /** name 数组 → 集合（比较用；kAllPassStates 走 scope 过滤后也汇成它）。 */
@@ -749,13 +750,14 @@ std::set<std::string_view> namesInInternal() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 十六名、无重复、每名恰属一档") {
+TEST_CASE("kAllPassStates = 十七名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
     // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
     // 2026-11-06 AO 双通道重构加 "rtao"（与 "ao" 互斥的另一条完整通道），14 → 15；
-    // 2026-11-07 债-178 加 "contact_shadow"（施加点 = 直接光，与两条 AO 通道不互斥），15 → 16。
-    REQUIRE(kAllPassStates.size() == 16);
+    // 2026-11-07 债-178 加 "contact_shadow"（施加点 = 直接光，与两条 AO 通道不互斥），15 → 16；
+    // 2026-11-21 加 "point_shadow"（前向点光硬阴影，只乘点光分支），16 → 17。
+    REQUIRE(kAllPassStates.size() == 17);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -770,11 +772,11 @@ TEST_CASE("kAllPassStates = 十六名、无重复、每名恰属一档") {
     }
 }
 
-TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / contact_shadow / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 十个（派生自 fullscreenPass 档）") {
+TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / contact_shadow / point_shadow / taa / tonemap / velocity / ao_apply / ssr_trace / ssr 十一个（派生自 fullscreenPass 档）") {
     // 这张表决定「哪些 state 是全屏终图」：少一个 = 该 pass 在图校验里不被承认为
     // 全屏，多一个 = kind 与 state 串味的图被放行。现由 kAllPassStates 派生，
     // 故这条同时在验派生机制本身（namesInScope 填错/漏填都会红）。
-    REQUIRE(kFullscreenPassStates.size() == 10);
+    REQUIRE(kFullscreenPassStates.size() == 11);
     CHECK(toSet(kFullscreenPassStates) == toSet(kExpectFullscreen));
 }
 
@@ -1996,6 +1998,83 @@ TEST_CASE("decorateSsrPass 与 taa / ao_apply 可复合：装配序下链自动�
         const auto g = compileRenderGraph(d);
         INFO(errOf(g));
         REQUIRE(g.has_value());
+    }
+}
+
+// ============================================================================
+// 前向点光硬阴影 decoratePointShadowPass：产物形状 + 跳过条件 + 幂等
+// ============================================================================
+//
+// 与 decorateContactShadowPass 同形（一附件 + 一全屏 pass + 给 light 末尾追加 sampleRead），
+// 锚点同为 deferred light。断言里的名字/格式写字面量，独立于实现常量：常量漂了测试要红。
+
+TEST_CASE("decoratePointShadowPass 产物形状：RGBA8 附件 + point_shadow pass 插在 light 之前 + light 末尾 sampleRead + 整图可编译 + 幂等") {
+    auto d = deferredRenderGraphDesc();
+    const size_t lightBefore = passIndexOf(d, "light");
+    REQUIRE(lightBefore != d.passes.size());
+    const auto lightInputsBefore = d.passes[lightBefore].inputs;
+    REQUIRE(decoratePointShadowPass(d));
+
+    const auto att = std::ranges::find(d.attachments, std::string{"point_shadow"},
+        &RgAttachmentDesc::name);
+    REQUIRE(att != d.attachments.end());
+    CHECK(att->kind == RgAttachmentKind::offscreen);
+    CHECK(att->format == "rgba8_unorm");  // 四通道 = 前向灯槽 0..3
+
+    const size_t psIdx = passIndexOf(d, "point_shadow");
+    REQUIRE(psIdx != d.passes.size());
+    CHECK(psIdx == lightBefore);  // 插在 light 之前（light 因此后移一格）
+    const auto& ps = d.passes[psIdx];
+    CHECK(ps.kind == RgPassKind::drawLight);
+    CHECK(ps.state == "point_shadow");
+    REQUIRE(ps.outputs.size() == 1);
+    CHECK(ps.outputs[0].attachment == "point_shadow");
+    CHECK(ps.outputs[0].usage == RgUsage::colorWrite);
+    CHECK(ps.outputs[0].clear.color[0] == 1.0f);  // 无遮挡 = 全亮的零元
+    REQUIRE(ps.inputs.size() == 2);        // gbuffer_position + gbuffer_normal，不读 depth
+    CHECK(ps.inputs[0].attachment == "gbuffer_position");
+    CHECK(ps.inputs[1].attachment == "gbuffer_normal");
+
+    // 消费者 light 此刻在 lightBefore + 1：既有输入一个不少、次序不动，新边排末尾。
+    const auto& light = d.passes[lightBefore + 1];
+    REQUIRE(light.inputs.size() == lightInputsBefore.size() + 1);
+    for (size_t i = 0; i < lightInputsBefore.size(); ++i) {
+        CHECK(light.inputs[i].attachment == lightInputsBefore[i].attachment);
+        CHECK(light.inputs[i].usage == lightInputsBefore[i].usage);
+    }
+    CHECK(light.inputs.back().attachment == "point_shadow");
+    CHECK(light.inputs.back().usage == RgUsage::sampleRead);
+
+    const auto g = compileRenderGraph(d);
+    INFO(errOf(g));
+    REQUIRE(g.has_value());
+    // 幂等：已装饰的图再调一次返回 true 且不改任何东西。
+    const auto attachmentsCount = d.attachments.size();
+    const auto passesCount = d.passes.size();
+    CHECK(decoratePointShadowPass(d));
+    CHECK(d.attachments.size() == attachmentsCount);
+    CHECK(d.passes.size() == passesCount);
+}
+
+TEST_CASE("decoratePointShadowPass 跳过：没有 deferred light pass / G-buffer 契约表不齐 → false 且不动图") {
+    {  // 非 deferred 图（无 state == "light" 的 pass）
+        RgGraphDesc d;
+        d.attachments = {swapchainAtt(), depthAtt(), offscreenAtt("scene_hdr", "rgba16_sfloat")};
+        d.passes = {RgPassDesc{.name = "opaque", .kind = RgPassKind::drawMesh, .state = "opaque",
+            .drawSource = "opaque", .outputs = {colorOut("swapchain"), depthOut("depth")}}};
+        const auto count = d.passes.size();
+        CHECK_FALSE(decoratePointShadowPass(d));
+        CHECK(d.passes.size() == count);
+    }
+    {  // 有 light pass 但 G-buffer 契约表只有一半
+        RgGraphDesc d = deferredRenderGraphDesc();
+        const auto it = std::ranges::find(d.attachments, std::string{"gbuffer_emissive"},
+            &RgAttachmentDesc::name);
+        REQUIRE(it != d.attachments.end());
+        d.attachments.erase(it);
+        const auto count = d.passes.size();
+        CHECK_FALSE(decoratePointShadowPass(d));
+        CHECK(d.passes.size() == count);
     }
 }
 

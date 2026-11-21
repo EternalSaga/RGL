@@ -580,6 +580,11 @@ def stage_configs(from_build: bool,
     for f in base.iterdir():
         if f.is_file():
             shutil.copy2(f, STAGING / f.name)
+        elif f.is_dir():
+            # 场景档 configs/scenes/<name>.lua 必须跟着基准目录一起进 staging，否则工厂档的
+            # scene_profile 会在 staging 里找不到档而启动失败（响亮失败是正确方向，但那是
+            # 拷漏了该拷的东西，不是验证目标）。dirs_exist_ok 容忍同名目录（这里每次重建 STAGING）。
+            shutil.copytree(f, STAGING / f.name, dirs_exist_ok=True)
 
     runtime = STAGING / "runtime.lua"
     patch_lua(runtime, "headless", "true")

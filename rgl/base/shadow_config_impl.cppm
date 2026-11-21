@@ -49,6 +49,9 @@ ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg) {
 		// 阴影图不画，但太阳还在照，接触那一圈**照样缺**。所以这里不判 mode，也不该让
 		// gate_lint 拿 izb 那条 error 的形去报它。
 		.contactShadow = cfg.contactShadow,
+		// 前向点光硬阴影：**直通**（同 contactShadow，不掺 mode/drawAtlas）。它在 shadeLights
+		// 的点光分支施加，与 CSM 那条软影轴、contact shadow 那条定向光轴三者互不覆盖。
+		.pointShadows = cfg.pointShadows,
 	};
 }
 
@@ -143,6 +146,32 @@ std::expected<ContactShadowMode, Error> parseContactShadowMode(std::string_view 
 	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 		fmt::format("contact_shadow must be \"off\", \"ss\" or \"rt\", got \"{}\"",
 			name)});
+}
+
+/**
+ * pointShadowModeName 定义：两态 ↔ `point_shadows` 配置名的唯一映射（回显/报错共用）。
+ * 与 parsePointShadowMode 同集合——tests/test_scene_config.cppm 的往返断言钉住这一层。
+ */
+const char* pointShadowModeName(PointShadowMode mode) {
+	switch (mode) {
+		case PointShadowMode::off: return "off";
+		case PointShadowMode::rt: return "rt";
+	}
+	return "?";  // 不可达（枚举穷尽）
+}
+
+/**
+ * parsePointShadowMode 定义（接口注释见 shadow_config.cppm）。合法值清单与
+ * pointShadowModeName 同集合；未知值 fail-fast 的理由同 ContactShadowMode——静默回落会让
+ * 「你以为在测点光阴影，其实跑的是无阴影」，而画面差别正是本刀要量的东西。
+ */
+std::expected<PointShadowMode, Error> parsePointShadowMode(std::string_view name) {
+	if (name == "off")
+		return PointShadowMode::off;
+	if (name == "rt")
+		return PointShadowMode::rt;
+	return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("point_shadows must be \"off\" or \"rt\", got \"{}\"", name)});
 }
 
 namespace {
@@ -292,6 +321,34 @@ std::optional<std::string> applyContactShadowKey(const LuaTable& root, ShadowCon
 	return std::nullopt;
 }
 
+/**
+ * 顶层 `point_shadows` 读取（前向点光硬阴影，两档 off/rt）：**只收字符串**，布尔/数字/表
+ * 都报错并点名合法值（与 applyContactShadowKey 同一族类型闸门）。为什么不用 `asString()`
+ * 宽松直读：`point_shadows = true` 会被当成缺键静默回落成 off，而代码默认已是 off——一个
+ * 写了门却什么都没接的配置目录看起来一切正常，正是本仓最怕的失效形态。键轨迹恒记
+ * `point_shadows`（回显覆盖率护栏的输入）。
+ */
+std::optional<std::string> applyPointShadowKey(const LuaTable& root, ShadowConfig& cfg,
+	ShadowKeyTrace& trace) {
+	trace.read.emplace_back("point_shadows");
+	const LuaValue o = root["point_shadows"];
+	if (!o.valid())
+		return std::nullopt;
+	if (o.get_type() == LuaType::Boolean)
+		return std::string(
+			"point_shadows 是档位字符串 \"off\" / \"rt\"（不是布尔）；"
+			"旧的 true 请写 \"rt\"，旧的 false 请写 \"off\" 或整行删掉");
+	if (o.get_type() != LuaType::String)
+		return fmt::format("point_shadows must be a string \"off\" or \"rt\", got {}",
+			luaTypeName(o.get_type()));
+	const std::optional<std::string> text = o.asString();
+	auto mode = parsePointShadowMode(text.value_or(std::string{}));
+	if (!mode)
+		return mode.error().message;
+	cfg.pointShadows = *mode;
+	return std::nullopt;
+}
+
 // ———— 门回显（kGateEcho 同派生化，docs/archive/gate_lint_plan.md §3-B）————
 
 /** 回显表条目：lua 键名 + 取值器（非捕获 lambda → 函数指针，格式化用 fmt）。 */
@@ -319,6 +376,9 @@ const ShadowGateEcho kShadowEcho[]{
 	// 覆盖率护栏要求解析器读过它（漏记者被 tests 的覆盖率断言拦下）。
 	{"contact_shadow",
 		[](const ShadowConfig& c) { return std::string(contactShadowModeName(c.contactShadow)); }},
+	// 前向点光硬阴影（顶层两档枚举）：一行同时拿到回显差集、未知键识别、覆盖率护栏。
+	{"point_shadows",
+		[](const ShadowConfig& c) { return std::string(pointShadowModeName(c.pointShadows)); }},
 	{"csm.slope_bias", [](const ShadowConfig& c) { return fmt::format("{}", c.csm.slopeBias); }},
 	{"csm.force_cascade", [](const ShadowConfig& c) { return fmt::format("{}", c.csm.forceCascade); }},
 	{"pcss.sun_degrees", [](const ShadowConfig& c) { return fmt::format("{}", c.pcss.sunDegrees); }},
@@ -508,6 +568,10 @@ std::string describeAllShadowGates(const ShadowConfig& cfg) {
 				fmt::format("shadow config ({}): {}", path, *err)});
 		// 债-178 接触阴影（顶层布尔，类型闸门见 applyContactShadowKey）。
 		if (auto err = applyContactShadowKey(root, cfg, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("shadow config ({}): {}", path, *err)});
+		// 前向点光硬阴影（顶层两档枚举，类型闸门见 applyPointShadowKey）。
+		if (auto err = applyPointShadowKey(root, cfg, *trace); err)
 			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 				fmt::format("shadow config ({}): {}", path, *err)});
 		// csm/pcss/evssm：存在必须是表（类型错 = 报错不静默）。三块的读集 = 各自的**字段键**

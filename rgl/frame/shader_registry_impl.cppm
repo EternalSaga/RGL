@@ -357,7 +357,7 @@ namespace RGL {
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
 			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
-			uint32_t contactShadowSlot) {
+			uint32_t contactShadowSlot, uint32_t pointShadowSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
@@ -423,6 +423,10 @@ namespace RGL {
 		b.extra.push_back({.binding = 18, .sampler = true,
 			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
 				* res.getSamplerHeap().getDescriptorSize()});
+		// 前向点光硬阴影可见度（binding 19，RGBA8，通道 i = 前向灯槽 i）：**恒绑定、不看门**
+		// （同 17/46/47/52 纪律，被强制的是 mapping 存在，删掉 = 启动期 VUID-11292）。门关时
+		// 调用点传 1×1 白纹理 ⟹ shader SampleLevel(uv,0) 恒 1.0（Load 在 1×1 上越界读 0，不可用）⟹ 点光分支 x·1.0 IEEE 精确旁路。
+		b.extra.push_back({.binding = 19, .sampler = false, .heapSlot = pointShadowSlot});
 		// RTGI 静态烘焙：9 枚 SH9 系数 3D 纹理（binding 36..44）+ 采样器（45，复用共享
 		// LINEAR）。槽号由 Resources 发号（幂等）：烘焙已跑 = 真图；门关 = 1×1×1 零占位。
 		// 🔴 槽号必须在**本条目生成之前**存在（mapping 烘焙后不能换槽）；发号与烘焙侧覆写

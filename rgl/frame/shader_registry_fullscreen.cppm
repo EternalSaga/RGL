@@ -223,6 +223,48 @@ namespace RGL {
 		return index;
 	}
 
+	/**
+	 * addPointShadowEntry 实现（契约见接口注释；前向点光硬阴影，2026-11-21）。
+	 * 条目名 = pass state = spec 名 = "point_shadow"——执行器按 state 查条目，缺 = Renderer
+	 * 构造期 throw 点名 state。无 mode 参数：只有 "rt" 一档落图，"off" 时调用方根本不建条目。
+	 */
+	uint32_t ShaderRegistry::addPointShadowEntry(uint32_t positionSlot, uint32_t normalSlot,
+		uint32_t tlasSlot) {
+		if (auto idx = pipelineIndex("point_shadow"))
+			return *idx;
+		const RGL::PipelineSpec* spec = findSpec("point_shadow");
+		if (!spec)
+			throw std::runtime_error("pipeline spec not found: point_shadow");
+		const uint32_t descriptorSize = res.getDescriptorHeap().getDescriptorSize();
+		RGL::PipelineBindings b{};
+		b.descriptorSize = descriptorSize;
+		b.slotVertex = 0;   // binding 0/1 占位（mesh = light.mesh 全屏大三角，不声明顶点）
+		b.slotIndex = 1;
+		sceneData.ensure();
+		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 22/24/31/35 随 import 带出）
+		b.hasSceneData = true;
+		// 号 = shaders/point_shadow.frag.slang「绑定面」段：6 = position / 7 = normal /
+		// 8 = TLAS。无 sampler / 无 depth（只 Load G-buffer + TraceRayInline）。
+		// 两侧号不一致的后果不是静默读错堆槽（同 addContactShadowEntry：mapping 按 SPV 真声明
+		// 裁掉无 mapping 的号，而声明了却没 mapping 的号 = 启动期 VUID-11292 当场炸）。
+		b.extra = {
+			{.binding = 6, .sampler = false, .heapSlot = positionSlot},
+			{.binding = 7, .sampler = false, .heapSlot = normalSlot},
+			{.binding = 8, .sampler = false, .heapSlot = tlasSlot},
+		};
+		auto entry = PipelineEntry{.name = "point_shadow",
+			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*spec), b,
+				"point_shadow"),
+			.spec = *spec, .bindings = b};
+		const uint32_t index = static_cast<uint32_t>(entries.size());
+		indexByName[entry.name] = index;
+		entries.push_back(std::move(entry));
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("pipeline entry: point_shadow（前向点光硬阴影；position slot {} / "
+				"normal slot {} / TLAS slot {}）→ 下标 {}", positionSlot, normalSlot, tlasSlot, index);
+		return index;
+	}
+
 	/** addVelocityEntry 实现（契约见接口注释；批 14.4，仿 addAoEntry，少一个 sampler 绑定）。 */
 	uint32_t ShaderRegistry::addVelocityEntry(uint32_t depthSlot) {
 		if (auto idx = pipelineIndex("velocity"))

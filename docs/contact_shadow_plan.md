@@ -85,7 +85,7 @@ ss 档追加它 = 指向无主槽。图侧同源的一条 = `decorateContactShad
 （ss = true / rt = false），两处必须同源，否则 ss 少声明 → VVL 布局不符。
 
 **蕴含关系是档相关的**，两个判点各管一半：lint 侧（`gate_lint_impl.cppm` 的 `contact_shadow`
-**warn**）与装配侧（`main:impl::contactTlasSlotOrThrow`）**都只判 rt 档**。判据本体 =
+**warn**）与装配侧（`main:shadow_slots::contactTlasSlotOrThrow`）**都只判 rt 档**。判据本体 =
 `ss` 档读深度缓冲，`rtgi.enabled=false` 是它的**正常用法**而不是错配。
 
 ## 4. 调参常量

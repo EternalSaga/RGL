@@ -1,0 +1,360 @@
+module;
+#include <glm/glm.hpp>
+#include <fmt/format.h>
+#include <filesystem>  // loadAndApplySceneProfile 拼 configDir/scenes/<name>.lua（GMF 例外清单成员）
+/**
+ * scene_config_profile —— 场景档（`configs/scenes/<name>.lua`）的解析与合并（rlbase，零设备）。
+ *
+ * ## 为什么这是一条缝（不是「scene_config_impl 再加几段」）
+ *
+ * 输入/输出类型与生命周期阶段都和 :impl 不同轴：本模块吃「一个场景档路径」吐
+ * `SceneProfile`（只含 entities / 附加点光 / spin / 机位四样「这一张图里有什么」的事实），
+ * 并在装配期把它并进 `SceneConfig`；:impl 吃「全局 scene.lua 路径」吐整份 SceneConfig。
+ * 触发点还有一条硬事实：scene_config_impl.cppm 实测贴着 500 代码行上限，继续往里塞
+ * 解析 + 合并只会把结构问题藏起来（护栏纪律 = 拆，不压行数）。先例 =
+ * `scene_config_entity.cppm` 从 :impl 拆出 entities[].physics 那一段。
+ *
+ * ## 合并只有这一条链
+ *
+ * `loadSceneConfig`（scene_config:impl）→ `loadAndApplySceneProfile`（本模块）→
+ * `loadSceneProfile` + `applySceneProfile`。sidecar 的合并仍是 `scene_sidecar_defaults`，
+ * 三者优先级只在 loadSceneConfig 这条调用链上实现一次（plan §6）。
+ *
+ * 🔴 不置 `cfg.lightsOverridden`：太阳（index 0）由 sidecar 的 scene.light 写，点光从
+ * index 1 起 append 进 cfg.lights。若把标志置真，sidecar 会整块不合并（连太阳一起丢），
+ * 这是 plan §3.5 点名的「这条时序里最容易写错的一格」。
+ */
+export module scene_config_profile;
+
+import scene_config;              // SceneEntityDesc / SceneConfig / CameraPoseOverride
+import scene_config_entity;       // parseEntityItem（entities 单条目解析，复用而非复制）
+import scene_context;             // Light（点光的落点类型）
+import lights_types_generated;    // kMaxLights（前向灯数组上限 8，反射产物单一来源）
+import lua_config;                // LuaTable / loadLuaConfigFile
+import lua_read;                  // readVec3（绝对层 dvec3 的唯一读取实现）
+import vkerror;                   // Error / ErrorCode
+import rllogger;
+import rlstd;
+
+namespace RGL {
+
+namespace {
+
+/** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
+constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera"};
+constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics"};
+constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range"};
+constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
+
+/** 顶层表取 float 字段（缺失 = no-op 回落现值；与 :impl 同款本地 helper）。 */
+void readFloat(const LuaTable& table, const char* key, float& into) {
+	std::optional<float> v = table[key].asFloat();
+	if (v)
+		into = *v;
+}
+
+/** 键在白名单里？数组按原生 C 数组推导尺寸，不用 std::array（N 写错会零填充的旧坑）。 */
+template <size_t N>
+bool isKnown(std::string_view key, const std::string_view (&keys)[N]) {
+	return std::ranges::find(keys, key) != std::end(keys);
+}
+
+/** 顶层键白名单检查（含非字符串键）。@return 首个未知/非法键 = Error */
+std::optional<Error> checkTopKeys(const LuaTable& root) {
+	for (auto&& kv : root.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key)
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: 非字符串顶层键（只认 entities/lights/spin/camera）")};
+		if (!isKnown(*key, kProfileKeys))
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: 未知顶层键 '{}'（只认 entities/lights/spin/camera；拼错不放行）", *key)};
+	}
+	return {};
+}
+
+/** entities[] 单条目键白名单（type/file/position/rotation/scale/physics）。 */
+std::optional<Error> checkEntityKeys(const LuaTable& item, int i) {
+	for (auto&& kv : item.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key || !isKnown(*key, kEntityItemKeys))
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: entities[{}] 未知键 '{}'（type/file/position/rotation/scale/physics）",
+					i, key ? *key : std::string("<非字符串键>"))};
+	}
+	return {};
+}
+
+/**
+ * lights[] 单条目键白名单。`direction` 刻意不在表内：点光不用方向量，写了就报错——
+ * 静默忽略会让人以为「给这盏灯指了个方向」，而渲染侧根本不读它。
+ */
+std::optional<Error> checkLightKeys(const LuaTable& item, int i) {
+	for (auto&& kv : item.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key || !isKnown(*key, kLightItemKeys))
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range；"
+					"点光不用 direction）", i, key ? *key : std::string("<非字符串键>"))};
+	}
+	return {};
+}
+
+/** camera 表键白名单（mode/position/target）。 */
+std::optional<Error> checkCameraKeys(const LuaTable& cam) {
+	for (auto&& kv : cam.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key || !isKnown(*key, kCameraKeys))
+			return Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: camera 未知键 '{}'（mode/position/target）",
+					key ? *key : std::string("<非字符串键>"))};
+	}
+	return {};
+}
+
+/**
+ * lights 单条目解析（白名单 + 显式 type=1 + 点光三枚外观字段）。抽出来的判据 = 本函数只回答
+ * 「这一条灯合不合法」，段调度（数组遍历/坏条目/长度）住 `parseProfileLights`——两者的
+ * 认知复杂度分开算，别让条目校验的嵌套把段循环顶过护栏。
+ */
+std::expected<Light, Error> parseProfileLightItem(const LuaTable& item, int idx) {
+	if (const auto error = checkLightKeys(item, idx))
+		return std::unexpected(std::move(*error));
+	const LuaValue typeValue = item["type"];
+	const std::optional<float> type = typeValue.valid() ? typeValue.asFloat() : std::nullopt;
+	if (!type || *type != 1.0f)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile: lights[{}] {} —— 太阳是单数，场景档只允许 type=1 点光",
+				idx, type ? fmt::format("type={}", *type) : std::string("缺 type"))});
+	Light light;
+	light.type = 1;
+	light.position = readVec3(item, "position", light.position);  // 绝对层 dvec3
+	light.color = glm::vec3(readVec3(item, "color", glm::dvec3(light.color)));  // 落库前收窄
+	readFloat(item, "intensity", light.intensity);
+	readFloat(item, "range", light.range);
+	return light;
+}
+
+/** lights 段解析：只允许显式 type=1 的点光，缺 type / type≠1 = Error。 */
+std::expected<std::vector<Light>, Error> parseProfileLights(const LuaTable& root) {
+	std::vector<Light> out;
+	const LuaTable lights = root.getTable("lights");
+	if (!lights.valid())
+		return out;  // 缺段 = 没有附加点光（外景档的形态）
+	for (uint32_t i = 0;; ++i) {
+		const LuaTable item = lights.getTable(static_cast<int>(i));
+		if (!item.valid()) {
+			// 下标还在数组长度内却不是 table = 坏条目（例如 `lights = { 5 }`）。静默 break 会
+			// 把后面的灯也一起吞掉，且报「没有点光」而不是「第 N 条不是表」。
+			if (i < lights.size())
+				return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range）",
+						i + 1)});
+			break;
+		}
+		auto light = parseProfileLightItem(item, static_cast<int>(i) + 1);
+		if (!light)
+			return std::unexpected(std::move(light).error());
+		out.push_back(std::move(*light));
+	}
+	return out;
+}
+
+/** camera 段解析：mode ∈ {fps,trackball}；position/target 成对出现；缺段 = 不覆盖。 */
+std::expected<std::optional<CameraPoseOverride>, Error> parseProfileCamera(const LuaTable& root) {
+	const LuaTable cam = root.getTable("camera");
+	if (!cam.valid())
+		return std::optional<CameraPoseOverride>{};
+	if (const auto error = checkCameraKeys(cam))
+		return std::unexpected(std::move(*error));
+	CameraPoseOverride pose;
+	if (const std::optional<std::string> mode = cam["mode"].asString()) {
+		if (*mode != "fps" && *mode != "trackball")
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: camera.mode '{}'（want fps|trackball）", *mode)});
+		pose.mode = *mode;
+	}
+	const bool hasPosition = cam.getTable("position").valid();
+	const bool hasTarget = cam.getTable("target").valid();
+	if (hasPosition != hasTarget)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile: camera 的 position 与 target 要么都给、要么都不给")});
+	if (hasPosition) {
+		pose.position = readVec3(cam, "position", glm::dvec3{0.0});
+		pose.target = readVec3(cam, "target", glm::dvec3{0.0});
+	}
+	return std::optional<CameraPoseOverride>{std::move(pose)};
+}
+
+}  // namespace
+
+/**
+ * 场景档解析结果：只有这一张图的事实，不含 sidecar 的资产默认（环境/太阳/曝光/AO）。
+ * pointLights 全部 type=1，append 在太阳之后；spin / camera 的 nullopt = 档里没写这一键
+ * （「没写」与「写了 false」必须可区分，合并时前者不动 SceneConfig）。
+ */
+export struct SceneProfile {
+	std::vector<SceneEntityDesc> entities;
+	std::vector<Light> pointLights;
+	std::optional<bool> spin;
+	std::optional<CameraPoseOverride> camera;
+};
+
+/**
+ * 读一份场景档（严格解析，未知键/非法结构 = ConfigLoadFailed，不静默回落）。
+ * 缺文件 = 错误且点名完整路径（不回落默认场景：静默跑错图是本项目反复点名的假绿形态）。
+ * @param path 场景档路径（调用方拼好 = configDir/scenes/<name>.lua）
+ */
+export [[nodiscard]] std::expected<SceneProfile, Error> loadSceneProfile(std::string_view path) {
+	{
+		std::ifstream probe{std::string(path)};
+		if (!probe.is_open())
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile: 文件不存在 {}（scene_profile 拼错，或没拷进 build/rgl/configs/scenes/）",
+					path)});
+	}
+	auto loaded = loadLuaConfigFile(path);
+	if (!loaded)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile ({}): {}", path, loaded.error())});
+	const LuaTable root = *loaded;
+	if (const auto error = checkTopKeys(root))
+		return std::unexpected(std::move(*error));
+
+	SceneProfile profile;
+	const LuaTable entities = root.getTable("entities");
+	if (!entities.valid() || entities.size() == 0)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile ({}): entities 必须是非空数组", path)});
+	for (int i = 0; i < static_cast<int>(entities.size()); ++i) {
+		const LuaTable item = entities.getTable(i);
+		if (const auto error = checkEntityKeys(item, i + 1))
+			return std::unexpected(std::move(*error));
+		auto ent = parseEntityItem(item, i + 1);
+		if (!ent)
+			return std::unexpected(std::move(ent).error());
+		profile.entities.push_back(std::move(*ent));
+	}
+	auto lights = parseProfileLights(root);
+	if (!lights)
+		return std::unexpected(std::move(lights).error());
+	profile.pointLights = std::move(*lights);
+
+	if (const LuaValue spin = root["spin"]; spin.valid()) {
+		const std::optional<bool> value = spin.asBool();
+		if (!value)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+				fmt::format("scene profile ({}): spin 须为 bool", path)});
+		profile.spin = *value;
+	}
+	auto camera = parseProfileCamera(root);
+	if (!camera)
+		return std::unexpected(std::move(camera).error());
+	profile.camera = std::move(*camera);
+	return profile;
+}
+
+namespace {
+
+/**
+ * 两来源冲突检查（entities/spin/lights 各一格）。抽出的理由 = 判据面单独可证：它只读
+ * SceneConfig 的三枚 Overridden 标志 + SceneProfile 的三格，不写任何字段；与下面的「写字段」
+ * 同处一个函数会让认知复杂度越过护栏（拆而不是压行数）。
+ */
+std::optional<Error> checkProfileConflicts(const SceneConfig& cfg, const SceneProfile& profile,
+	std::string_view profileFile, std::string_view sceneFile) {
+	auto conflict = [&](std::string_view key) {
+		return Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile: '{}' 同时在全局 {} 与场景档 {} 写了"
+				"（两份来源无合并规则；删掉其中一份）", key, sceneFile, profileFile)};
+	};
+	if (cfg.entitiesOverridden && !profile.entities.empty())
+		return conflict("entities");
+	if (cfg.spinOverridden && profile.spin.has_value())
+		return conflict("spin");
+	if (cfg.lightsOverridden && !profile.pointLights.empty())
+		return conflict("lights");
+	return {};
+}
+
+/** 生效日志（启动期一次，不每帧）：名字取 sceneProfileName，直接调用时回落到档名。 */
+void logProfileApplied(const SceneConfig& cfg, size_t entities, size_t pointLights,
+	std::string_view profileFile) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	const std::string name = cfg.sceneProfileName.empty()
+		? std::filesystem::path(std::string(profileFile)).stem().string()
+		: cfg.sceneProfileName;
+	logger->info("scene profile: {} 生效（entities={} pointLights={} spin={} camera={}）",
+		name, entities, pointLights, cfg.spin, cfg.sceneCamera.has_value() ? "yes" : "no");
+}
+
+}  // namespace
+
+/**
+ * 把场景档并进全局 SceneConfig（冲突 = 错误，点名 sceneFile 与 profileFile 两个来源）。
+ * 不置 lightsOverridden（理由见文件头）；modelPath 只是给旧消费者/工具的镜像，引擎以
+ * entities 为准。机位不在这里作用于 Camera——它存进 cfg.sceneCamera，由 main_startup
+ * 在相机加载后统一 applyCameraPose（机位是启动期量，见 plan §3.5）。
+ */
+export [[nodiscard]] std::expected<void, Error> applySceneProfile(SceneConfig& cfg,
+	SceneProfile&& profile, std::string_view profileFile, std::string_view sceneFile) {
+	if (const auto error = checkProfileConflicts(cfg, profile, profileFile, sceneFile))
+		return std::unexpected(std::move(*error));
+
+	const size_t entityCount = profile.entities.size();
+	const size_t pointCount = profile.pointLights.size();
+	// modelPath 镜像取第一个 model 实体（旧工具读它；引擎真正消费 entities）。
+	std::string mirrorModelPath;
+	for (const auto& ent : profile.entities)
+		if (ent.type == "model") {
+			mirrorModelPath = ent.file;
+			break;
+		}
+
+	cfg.entities = std::move(profile.entities);
+	if (profile.spin.has_value())
+		cfg.spin = *profile.spin;
+	for (auto& light : profile.pointLights)
+		cfg.lights.push_back(std::move(light));  // 太阳留 index 0，点光从 1 起
+	// 🔴 灯数检查取更严的一侧：前向灯数组上限 8；DI 16 是另一条路径，本检查取更严的一侧。
+	if (cfg.lights.size() > kMaxLights)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene profile ({}): 灯数 {} 超过上限 {}（太阳 index 0 + 场景档点光）——"
+				"前向灯数组上限 8；DI 16 是另一条路径，本检查取更严的一侧",
+				profileFile, cfg.lights.size(), kMaxLights)});
+	if (!mirrorModelPath.empty())
+		cfg.modelPath = std::move(mirrorModelPath);
+	if (profile.camera.has_value())
+		cfg.sceneCamera = std::move(profile.camera);
+
+	logProfileApplied(cfg, entityCount, pointCount, profileFile);
+	return {};
+}
+
+/** 场景档顶层键表（与解析白名单同源；测试/文档据此做反向断言）。 */
+export std::vector<std::string> sceneProfileKnownKeys() {
+	return std::vector<std::string>(std::begin(kProfileKeys), std::end(kProfileKeys));
+}
+
+/**
+ * `loadSceneConfig` 的最后一站：scene_profile 非空时拼 `scene.lua` 同目录的
+ * `scenes/<name>.lua`，读档 + 合并，失败原样返回。空名字 = 门关（逐位今天）。
+ * 抽到这里而不是留在 :impl：那文件贴 500 代码行上限，且路径拼接与合并本就属于本模块职责。
+ */
+export [[nodiscard]] std::expected<void, Error> loadAndApplySceneProfile(SceneConfig& cfg,
+	std::string_view scenePath) {
+	if (cfg.sceneProfileName.empty())
+		return {};
+	std::filesystem::path path{std::string(scenePath)};
+	const std::filesystem::path profilePath =
+		path.parent_path() / "scenes" / (cfg.sceneProfileName + ".lua");
+	const std::string profileStr = profilePath.string();
+	auto profile = loadSceneProfile(profileStr);
+	if (!profile)
+		return std::unexpected(std::move(profile).error());
+	return applySceneProfile(cfg, std::move(*profile), profileStr, std::string(scenePath));
+}
+
+}  // namespace RGL

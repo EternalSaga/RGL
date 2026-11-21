@@ -422,7 +422,7 @@ bool decorateDdgiOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
  * 而 shader 采一张从未转布局的图（VVL 报布局不符）或压根没接上。
  *
  * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，判点在装配层
- * （`main:impl::rtaoTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
+ * （`main:shadow_slots::rtaoTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
  * `decorateRtgiTraceOrThrow`：装饰器只管图形态（它跑在 compile 之前，此刻连设备资源都还没领），
  * 而"烘焙在不在场"是装配事实。两处各自硬失败、各点名自己那一半。
  *
@@ -457,7 +457,7 @@ bool decorateRtaoOrThrow(RgGraphDesc& desc, AoMode aoMode) {
  * 两处不同源的后果不是「画面错」而是 **VVL 报布局不符**（ss 少声明）或白搭一趟 barrier（rt 多声明）。
  *
  * ⚠ 本包装**不**判「`rtgi.enabled` 没开」——那是**蕴含关系**，且只对 `"rt"` 档成立，判点在装配层
- * （`main:impl::contactTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
+ * （`main:shadow_slots::contactTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。分工逐字同
  * `decorateRtaoOrThrow`：装饰器只管图形态（跑在 compile 之前，此刻连设备资源都还没领），
  * 而"烘焙在不在场"是装配事实。两处各自硬失败、各点名自己那一半。
  *
@@ -478,6 +478,36 @@ bool decorateContactShadowOrThrow(RgGraphDesc& desc, ContactShadowMode mode) {
 		"② G-buffer 契约表 kGBufferAttachments 通道不齐 = 这张图不是 deferred 图（接触阴影的射线原点"
 		"与法向来自 gbuffer_position / gbuffer_normal，与 SSR / 实时 GI / RTAO 同一条 deferred-only 边界）",
 		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 shadow.contact_shadow = \"off\"");
+}
+
+/**
+ * 前向点光硬阴影（门 = configs/shadow.lua 顶层 `point_shadows`，两档 off/rt）的图装饰包装：
+ * 与 `decorateContactShadowOrThrow` 同构。
+ *
+ * 关（代码默认 `"off"`）= 不调 `decoratePointShadowPass` = 图里根本没有这条 pass/附件
+ * （结构性逐位不变，QA 靶目录不写本键就走这一臂）。开而装饰器返回 false = **拒启动**
+ * （`decorationRefused`），同债-129 S3-C 的纪律：装饰器返回 false 的图 compile 照样编得过，
+ * warn + 继续 = 配了点光阴影却静默拿到出厂图，而这条能力的判据全建立在"这一臂的图里有
+ * point_shadow"上。
+ *
+ * ⚠ 本包装不判 `rtgi.enabled`——那是蕴含关系，判点在装配层
+ * （`main:shadow_slots::pointShadowTlasSlotOrThrow`，那里才看得见烘焙有没有产出 TLAS）。
+ * @param mode 点光阴影档位（off = 不调装饰器）
+ * @return 是否真正装饰落图（false 只可能是「没请求」= off）
+ */
+bool decoratePointShadowOrThrow(RgGraphDesc& desc, PointShadowMode mode) {
+	if (mode == PointShadowMode::off)
+		return false;
+	if (decoratePointShadowPass(desc))
+		return true;
+	const std::string asked = std::string{"shadow.point_shadows = \""}
+		+ pointShadowModeName(mode) + "\"";
+	throw decorationRefused(asked, "decoratePointShadowPass 两条判据之一未过："
+		"① 图里没有 kind=drawLight 且 state=\"light\" 的 pass（point_shadow 的可见度只被 deferred "
+		"光照消费，插在它之前；自定义图没写 deferred 光照 pass 就无处可插，也没人乘这张图）"
+		"② G-buffer 契约表 kGBufferAttachments 通道不齐 = 这张图不是 deferred 图（射线原点"
+		"与法向来自 gbuffer_position / gbuffer_normal，与 SSR / 实时 GI / RTAO 同一条 deferred-only 边界）",
+		"删 render_graph.lua 的 attachments/passes 两键（回落内建 deferred 图），或 shadow.point_shadows = \"off\"");
 }
 
 /**
@@ -587,6 +617,13 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// 关（出厂默认）= 不调用 = 图里没有这条 pass = 出厂锚逐位不变（结构性旁路）。
 	const bool contactShadowDecorated = decorateContactShadowOrThrow(desc,
 		shadowFormPlan(shadowConfig()).contactShadow);
+	// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，出厂 "rt"）：加一张 RGBA8 附件
+	// + 一条全屏 pass，插在 **light 之前**，给 light 追加 binding 19 的 sampleRead。位置排在
+	// contact shadow 之后纯属「按门从上往下读」，不是次序契约：两者各自现搜 `state=="light"`
+	// 下标再插，互不改对方的搜索结果（都不碰成片消费者链的锚点）。
+	// 关 = 不调用 = 图里没有这条 pass/附件（结构性旁路）。
+	const bool pointShadowDecorated = decoratePointShadowOrThrow(desc,
+		shadowFormPlan(shadowConfig()).pointShadows);
 	// 批 15.1 前半：SSR 装饰插在 shadow **之后**、velocity / taa / ao_apply **之前**。理由：
 	//  ① SSR 读 scene_hdr（light pass 的产物），必须在其后——light 在图本体里，任何装饰都
 	//     在它之后跑，shadow 之后自然满足；
@@ -623,6 +660,6 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,
 		rtgiTraceDecorated, rtgiDiDecorated, rtaoDecorated, ddgiDecorated, contactShadowDecorated,
-		std::move(result.highlightPlan)};
+		pointShadowDecorated, std::move(result.highlightPlan)};
 }
 }  // namespace RGL

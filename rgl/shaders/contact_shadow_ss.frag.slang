@@ -14,7 +14,7 @@
 //
 // 本档相对 rt 档的**唯一优势是不依赖 RT**：遮挡信息全部来自**本帧深度缓冲**，所以
 // `rtgi.enabled = false` 也照样出活（rt 档蕴含那扇门，判点在
-// `main:impl::contactTlasSlotOrThrow`）。画质上它**严格弱于** rt 档（下面两条已知边界），
+// `main:shadow_slots::contactTlasSlotOrThrow`）。画质上它**严格弱于** rt 档（下面两条已知边界），
 // 换的是帧时间与依赖面。取舍表 → `docs/contact_shadow_plan.md`。
 //
 // 病是什么病（peter-panning 那条亮缝从哪来、为什么调小偏置只是换一种病）、为什么 AO 补不了、

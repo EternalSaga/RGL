@@ -31,6 +31,14 @@ file(GLOB CONFIG_FILES "${PROJECT_SOURCE_DIR}/configs/*")
 rgl_copy_files(COPIED_CONFIGS configs ${CONFIG_FILES})
 add_custom_target(copy_configs ALL DEPENDS ${COPIED_CONFIGS})
 
+# ─── configs/scenes/* → build configs/scenes/（场景档，docs/场景档_plan.md）───────
+# 场景档是「这一张图实际用了什么」的配置层，跟着配置目录走（RGL_CONFIG_DIR 契约）。
+# 引擎按 configDir() + "/scenes/<name>.lua" 读，所以 DEST_SUB 必须是 configs/scenes。
+# 新增场景档需在此 GLOB 到（just config 重跑）。
+file(GLOB CONFIG_SCENE_FILES "${PROJECT_SOURCE_DIR}/configs/scenes/*")
+rgl_copy_files(COPIED_CONFIG_SCENES configs/scenes ${CONFIG_SCENE_FILES})
+add_custom_target(copy_config_scenes ALL DEPENDS ${COPIED_CONFIG_SCENES})
+
 # ─── assets/*.glb → build models/ ─────────────────────────────────────────────
 # glb 在 assets/（git-lfs 管理）。新增模型需在此加一行 + just config。
 set(MODEL_GLB_SOURCES
@@ -39,7 +47,8 @@ set(MODEL_GLB_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/realistic_wooden_cottage_garden_house_3d_model.glb"
     "${PROJECT_SOURCE_DIR}/assets/castle_of_loarre.glb"
     "${PROJECT_SOURCE_DIR}/assets/kyoto_fushimi_inari_taisha_temple.glb"
-    "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.glb")
+    "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.glb"
+    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.glb")
 rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 
@@ -54,7 +63,8 @@ add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 # 风格全落 pbr），启动日志会有一条 warn 但不会拒启动。
 # 新增 sidecar 需在此加一行 + just config（照 MODEL_GLB 形态）。
 set(ASSET_RGL_LUA_SOURCES
-    "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua")
+    "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.rgl.lua")
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 

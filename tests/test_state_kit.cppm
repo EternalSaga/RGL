@@ -323,7 +323,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
     // 计数写死 = 加/减一个状态必须是显式决定（历史上 izb_mask 落地时本文件名单少一名，
     // 各处口径同时变谎言行）。名字名单本身不在本文件抄写 = kAllNames 派生自词表。
-    CHECK(kAllNames.size() == 16);  // "skybox" 一条随 forward 绘制机制删除（刀②.2）；2026-11-06 加 "rtao"（AO 双通道）；2026-11-07 加 "contact_shadow"（债-178）
+    CHECK(kAllNames.size() == 17);  // "skybox" 随 forward 删除（刀②.2）；2026-11-06 加 "rtao"；2026-11-07 加 "contact_shadow"；2026-11-21 加 "point_shadow"
     // internal 档（izb_mask）**不走图但必须能被 stateFor 解析**：执行器有硬编码录制
     // 路径直接按名取它（vkrenderer_passrec 的 IZB mask）。它的独有形态是 conservative
     // =true（FTIZB 保守覆盖命门）——全表里只有它有，正反两面一起钉。

@@ -188,6 +188,12 @@ export struct CompiledGraphResult {
 	/// 采一张从未转布局的图（VVL 布局不符）。今天装饰器返回 false 会先拒启动，所以两者
 	/// **暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
 	bool contactShadowDecorated = false;
+	/// 前向点光硬阴影（门 configs/shadow.lua 顶层 `point_shadows`，两档 off/rt）是否落图
+	/// （档 = "rt" 且图里有 deferred light pass 且 G-buffer 契约表齐）。落图 = 图里多了一条
+	/// `point_shadow` 全屏 pass + 一张 RGBA8 附件，且 light 多了一条 sampleRead 输入（binding 19）。
+	/// 装配层据此建 `point_shadow` 条目、领那张图的采样槽；关 = false = 两件事都不做，
+	/// light 的 binding 19 指向 1×1 白纹理。带出**实际图形态**的纪律同 contactShadowDecorated。
+	bool pointShadowDecorated = false;
 	/**
 	 * B2-5：highlight 装饰**实际落图的那张申报单**（`applicable = false` = 门没开或图形态
 	 * 不支持，与图里没有 highlight 一一对应）。
@@ -721,16 +727,60 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * @param contactShadowSlot light 条目 binding 17 的采样槽（门关 = 1×1 白纹理 / 门开 = R8 附件，
  *        由调用点 `assembleBackEnd` 决定并先于本函数领好）
  * @param contactTlasSlot 接触阴影 pass 的 TLAS 堆槽（**只有 `rayTraced` 档读**；其余档 = nullopt，
- *        本函数不读。判点在 `main:impl::contactTlasSlotOrThrow`）
+ *        本函数不读。判点在 `main:shadow_slots::contactTlasSlotOrThrow`）
+ * @param assets 资产表（门关时取其 1×1 白纹理槽作 point_shadow 的 binding 19 回落）
+ * @param pointShadows 前向点光硬阴影档位（调用点传**图事实与档位的合取**，同 contactShadow）
+ * @param pointTlasSlot 点 shadow pass 的 TLAS 堆槽（只有 `"rt"` 档读；判点在
+ *        `main:shadow_slots::pointShadowTlasSlotOrThrow`）
  * @return G-buffer 5 个堆槽号；既非 deferred 也非 ssr 时为空 optional（此时不建 light 条目）
  * @note G-buffer RT 创建失败 → 抛 std::runtime_error
  */
 export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
-	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
-	ContactShadowMode contactShadow = ContactShadowMode::off, uint32_t contactShadowSlot = 0,
-	std::optional<uint32_t> contactTlasSlot = {});
+	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
+	bool ssrDecorated, uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
+	const DdgiConsumerSlots& ddgi, ContactShadowMode contactShadow = ContactShadowMode::off,
+	uint32_t contactShadowSlot = 0, std::optional<uint32_t> contactTlasSlot = {},
+	PointShadowMode pointShadows = PointShadowMode::off,
+	std::optional<uint32_t> pointTlasSlot = {});
+
+// ── 烘焙后光追槽解析（定义住分区 main:shadow_slots；判据 = 生命周期阶段 + 输入输出类型，
+//    文件头注释在那里）。四个函数/结构在 main.cppm 声明、main:impl 的 main() 经主接口可见。 ──
+
+/** `ao.mode="rtao"` 的 TLAS 蕴含判点（rtao 档而 TLAS 不在场即抛，ssao 档 = nullopt）。 */
+export std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated,
+	const RtgiBake& rtgiBake);
+/** 接触阴影档位的 TLAS 蕴含判点（"rt" 档而 TLAS 不在场即抛，off/ss = nullopt）。 */
+export std::optional<uint32_t> contactTlasSlotOrThrow(ContactShadowMode mode,
+	const RtgiBake* rtgiBake);
+/** 前向点光硬阴影档位的 TLAS 蕴含判点（"rt" 档而 TLAS 不在场即抛，off = nullopt）。 */
+export std::optional<uint32_t> pointShadowTlasSlotOrThrow(PointShadowMode mode,
+	const RtgiBake* rtgiBake);
+
+/** 烘焙后一次查完的 TLAS 槽 + 两档阴影档位（时序契约 → main:shadow_slots 定义处）。 */
+export struct PostBakeTlasSlots {
+	std::optional<uint32_t> rtao;
+	ContactShadowMode contactShadow = ContactShadowMode::off;
+	std::optional<uint32_t> contact;
+	PointShadowMode pointShadows = PointShadowMode::off;
+	std::optional<uint32_t> point;
+};
+
+/** 取图事实 + 调三个 *OrThrow + 带出两档档位；必须在 move(graphResult) 之前调。 */
+export PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
+	const RtgiBake& bake);
+
+/**
+ * ReSTIR DI + DDGI 两条 compute 链的节点体登记（定义住分区 main:gi，与那两条链的其他登记同族）。
+ * 抽的判据 = "被测对象是 GI 的时域/探针语义"（与 assembleBackEnd 的后端装配顺序不同轴）；
+ * 同时把 assembleBackEnd 的函数体压回接口瘦身阈值内。
+ */
+export void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& device,
+	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
+	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
+	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
+	bool rtgiDiPairwise);
 
 /**
  * C2/C2b：场景实体注册——per **entity**：模型 entity（rootTransform = T·Rx·Ry·Rz·S，
@@ -1330,18 +1380,14 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *               shader 消费者 = deferred `light` pass binding 57（点光源直出）；
  *               前向 `kMaxLights = 8` 不动（点光由 `fillLightData(pointLightsViaDi=true)`
  *               从前向数组移进 DI 数组，方向光仍走 `shadeLights`）。
- * @param contactTlasSlot 债-178 接触阴影的 TLAS 堆槽（透给 `gBufferSlotsAndLightEntry` 建
- *                 `contact_shadow` 条目）。有值 ⟺ **档位是 `rayTraced` 且图事实已落图**（判点 =
- *                 `main:impl::contactTlasSlotOrThrow`，蕴含不满足即抛，不静默回落）。
- *                 nullopt = 不追 TLAS（门关，**或**屏幕空间档）= light 条目 binding 17 在门关时
- *                 指向 1×1 白纹理。
- *                 🔴 来源唯一 = `RtgiBake::traceSlots()->tlas`（与 RTAO / DDGI 同一枚，**不另建**）。
+ * @param postBakeSlots 烘焙后一次查完的两档阴影档位 + 三枚 TLAS 堆槽（rtao / 接触阴影 /
+ *                 前向点光硬阴影）。档位来自 `shadowFormPlan(shadowConfig())`，本函数把每一档
+ *                 与对应图事实（`contactShadowDecorated` / `pointShadowDecorated`）做**合取**后
+ *                 往下传（图事实决定「有没有」，档位决定「哪一份 SPV / 建不建条目」）。蕴含
+ *                 判点在 `main:shadow_slots::*TlasSlotOrThrow`，不满足即抛、不静默回落。
  *                 🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量，逐字同
- *                 `rtaoTlasSlot` 那条「实参求值序未指定」的理由。
- * @param contactShadow 债-178 接触阴影**档位**（来自 `shadowFormPlan(shadowConfig()).contactShadow`，
- *                 与图装饰用的是同一份决策表）。本函数把它与图事实 `contactShadowDecorated`
- *                 做**合取**后再往下传（图事实决定「有没有」，档位决定「哪一份 SPV」）；
- *                 `ss` 档在这里多领两枚与 rtgi 无关的槽（depth 采样槽 + point sampler，都幂等）。
+ *                 `rtaoTlasSlot` 那条「实参求值序未指定」的理由——所以这里传的是那个局部量，
+ *                 不在实参列表里现读 graphResult。
  * @param rtgiDenoise 降噪尾的九枚可热载调参（`configs/runtime.lua` 的 `rtgi.denoise` 块，
  *                 `configs.runtime.rtgiDenoise` 原样透传）= **起跑那一刻的快照**。本函数把它装进
  *                 `RtgiDenoiseLive` 活值载体（唯一实例）→ emplace 进 `registry.ctx()` → 把那个
@@ -1382,8 +1428,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 const DdgiConsumerSlots& ddgiSlots = {},
 									 const DdgiVolumeDesc& ddgiVolume = {},
 									 bool ddgiDecorated = false,
-									 ContactShadowMode contactShadow = ContactShadowMode::off,
-									 std::optional<uint32_t> contactTlasSlot = {},
+									 const PostBakeTlasSlots& postBakeSlots = {},
 									 // 降噪尾可调常数：追加在**默认值尾巴之后**而不是插进 rtgi 那一串
 									 // ——本函数的 30 枚参数是位置传递，中间插一格要求三处同步改序
 									 // （本仓 push 侧反复钉的就是那种"名对不上、位置照过"的静默错）。

@@ -28,6 +28,13 @@
 #include <string>
 #include <vector>
 
+// 引擎的配置组合链（2026-11-21）：entities 已从全局 scene.lua 下沉到
+// `configs/scenes/<name>.lua`（docs/场景档_plan.md）。仪器不能再自己读 scene.lua 的
+// `entities` 键，否则出厂档在仪器眼里变成「没有非空 entities 列表」——2026-11-21
+// `just tools-check` 实测红在这里。这里直接吃 `loadSceneConfig` 的组合结果（含场景档），
+// 与引擎同一条访问路径；`scene.lua` 的轻量解析仍保留给环境/门参数。
+import scene_config;
+
 namespace RGL::imgqa {
 namespace {
 
@@ -239,12 +246,58 @@ void fillPose(RtgiInstance& inst, const LuaValue& e, const char* file)
         throw std::runtime_error(std::string(file) + ": scale 必须 > 0");
 }
 
+void fillPose(RtgiInstance& inst, const SceneEntityDesc& e)
+{
+    inst.px = e.position.x;
+    inst.py = e.position.y;
+    inst.pz = e.position.z;
+    inst.rx = e.rotation.x;
+    inst.ry = e.rotation.y;
+    inst.rz = e.rotation.z;
+    inst.scale = e.scale;
+    if (inst.scale <= 0.0)
+        throw std::runtime_error("scene.lua: entities[].scale 必须 > 0");
+}
+
+/// 单条 entity 的公共部分：type → 预设（role/shape/命中辐照度）+ slot 分配。两种输入
+/// （原始 Lua 表 / 引擎组合后的 SceneEntityDesc）只有 pose 的取值路径不同，共用这一段，
+/// 避免两份 slot 序与预设匹配逻辑漂。
+template <typename Fill>
+void appendInstance(RtgiSceneFacts& facts, const std::vector<LoadedPreset>& presets,
+    const std::string& type, uint32_t& slot, bool& allProc, std::string& firstUnmodeled,
+    Fill fill)
+{
+    const LoadedPreset* preset = nullptr;
+    for (const auto& p : presets)
+        if (p.type == type) {
+            preset = &p;
+            break;
+        }
+    if (preset == nullptr) {
+        allProc = false;
+        if (firstUnmodeled.empty())
+            firstUnmodeled = "type = \"" + type + "\"（非 proc 预设：glb/cube 的几何"
+                "闭式侧没有模型）";
+        return;
+    }
+    RtgiInstance inst;
+    inst.type = type;
+    inst.role = preset->role;
+    inst.shape = preset->shape;
+    // 刀 5 决定 C：命中辐照度 = 预设 baseColor（线性域，随形状一起从数据档带过来）。
+    inst.cr = preset->cr;
+    inst.cg = preset->cg;
+    inst.cb = preset->cb;
+    inst.slot = slot++;
+    fill(inst);
+    facts.instances.push_back(std::move(inst));
+}
+
 }  // namespace
 
-/// entities → 实例表。**slot = proc entity 的声明序**（引擎侧契约：registerSceneEntities
-/// 按 scene.entities 顺序遍历、每枚合成模型一个图元领一个 objectSlot，
-/// rgl/main_scene.cppm + model_importer_impl.cppm:381；仪器侧另有「TLAS 实例数 == 本表
-/// 条数」的守卫兜住这条前提被未来改动破坏）。含不可建模 entity ⟹ 弱模式（slot 不赋值）。
+/// 原始 `scene.lua` 的 entities 段（无 scene_profile 的配置 / 仪器的坏数据用例）。
+/// 这条路的严格性比引擎配置解析更强（非数字 scale / 非三元 position 当场抛），坏数据
+/// 用例依赖它，不能换成 `loadSceneConfig`。
 void loadEntities(const LuaValue& scene, const std::vector<LoadedPreset>& presets,
     RtgiSceneFacts& facts)
 {
@@ -259,30 +312,31 @@ void loadEntities(const LuaValue& scene, const std::vector<LoadedPreset>& preset
     std::string firstUnmodeled;
     uint32_t slot = 0;
     for (const auto& e : entities->items) {
-        const std::string type = needStr(e, "type", file);
-        const LoadedPreset* preset = nullptr;
-        for (const auto& p : presets)
-            if (p.type == type)
-                preset = &p;
-        if (preset == nullptr) {
-            allProc = false;
-            if (firstUnmodeled.empty())
-                firstUnmodeled = "type = \"" + type + "\"（非 proc 预设：glb/cube 的几何"
-                    "闭式侧没有模型）";
-            continue;
-        }
-        RtgiInstance inst;
-        inst.type = type;
-        inst.role = preset->role;
-        inst.shape = preset->shape;
-        // 刀 5 决定 C：命中辐照度 = 预设 baseColor（线性域，随形状一起从数据档带过来）。
-        inst.cr = preset->cr;
-        inst.cg = preset->cg;
-        inst.cb = preset->cb;
-        inst.slot = slot++;
-        fillPose(inst, e, file);
-        facts.instances.push_back(std::move(inst));
+        appendInstance(facts, presets, needStr(e, "type", file), slot, allProc,
+            firstUnmodeled, [&](RtgiInstance& inst) { fillPose(inst, e, file); });
     }
+    facts.fullyModeled = allProc;
+    if (!allProc)
+        facts.weakReason = "场景含不可建模 entity：" + firstUnmodeled;
+}
+
+/// 引擎组合后的 entities（`scene_profile` 选择场景档时）。2026-11-21 场景档迁移后，
+/// 全局 `scene.lua` 不再写 entities；直读原始表会让出厂 bistro 变成「没有非空 entities
+/// 列表」（just tools-check 实测红）。这里吃 `loadSceneConfig` 的组合结果，与引擎同一条
+/// 访问路径（profile → SceneConfig::entities）。
+void loadEntitiesComposed(const std::vector<SceneEntityDesc>& entities,
+    const std::vector<LoadedPreset>& presets, RtgiSceneFacts& facts)
+{
+    if (entities.empty()) {
+        facts.weakReason = "scene config 没有非空 entities 列表（旧字段合成形态不可建模）";
+        return;
+    }
+    bool allProc = true;
+    std::string firstUnmodeled;
+    uint32_t slot = 0;
+    for (const auto& e : entities)
+        appendInstance(facts, presets, e.type, slot, allProc, firstUnmodeled,
+            [&](RtgiInstance& inst) { fillPose(inst, e); });
     facts.fullyModeled = allProc;
     if (!allProc)
         facts.weakReason = "场景含不可建模 entity：" + firstUnmodeled;
@@ -415,7 +469,16 @@ RtgiSceneFacts loadRtgiSceneFacts(const std::string& configDir,
         : presetPathOverride;
     const std::vector<LoadedPreset> presets = loadPresets(presetPath);
     const LuaValue sceneRoot = parseLuaFile(configDir + "/scene.lua");
-    loadEntities(sceneRoot, presets, facts);
+    // 有 scene_profile = entities 走引擎的组合链（scene.lua + 场景档 → SceneConfig::entities），
+    // 与引擎同一条访问路径；没有 = 保留原来的严格 Lua 解析（坏数据用例依赖它的严格面）。
+    if (sceneRoot.find("scene_profile") != nullptr) {
+        auto composed = loadSceneConfig(configDir + "/scene.lua");
+        if (!composed)
+            throw std::runtime_error("scene.lua: " + composed.error().message);
+        loadEntitiesComposed(composed->entities, presets, facts);
+    } else {
+        loadEntities(sceneRoot, presets, facts);
+    }
     // 债-172：environment.hdr（缺段 = 无环境 ⟹ 天空判据点名"无天空可判"）
     if (const auto* envT = sceneRoot.find("environment"); envT != nullptr)
         if (const auto* hdr = envT->find("hdr");
