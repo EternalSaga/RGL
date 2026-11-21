@@ -356,7 +356,7 @@ namespace RGL {
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
-			uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi,
+			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
 			uint32_t contactShadowSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
@@ -451,6 +451,10 @@ namespace RGL {
 		// （`rtgi.slang` 无条件声明 ⟹ 两个条目都必须绑）。恒绑定、不看门，门关 = 1×1 fallback，
 		// 细则 → addModelEntry 同名注释与声明处。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
+		// ReSTIR DI 点光源直出（binding 57，**SAMPLED_IMAGE** 槽）：恒绑定、不看门，门关 =
+		// 1×1 fallback；shader 门位 `readRtgiDiConsume` 为 0 时一次都不读。与 binding 52 同一
+		// 条「声明了未绑 = VVL」纪律，槽号必须在本条目生成之前存在。
+		b.extra.push_back({.binding = 57, .sampler = false, .heapSlot = rtgiDiOutSlot});
 		// DDGI 采样面（binding 53..56），与 addModelEntry **成对追加**（细则 → appendDdgiConsumerSlots）。
 		appendDdgiConsumerSlots(b, ddgi, samplerSlot, "light entry");
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；

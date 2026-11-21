@@ -33,6 +33,8 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 //   （债-178 接触阴影，2026-11-07；门关 = 1×1 白纹理 ⟹ 恒 1.0 逐位旁路。12/13/14/15/16 已被
 //   阴影图 / IZB / EVSSM 占用，17/18 是 light 条目侧下一段空号——meshlet 那两个 frag 的
 //   17-20 是**簇 buffer**，不同条目不同用途，descriptor heap 按条目映射，不冲突。）
+//   **57 = rtgi_di_out（ReSTIR DI 点光源直出，RGBA16F）**：门 = scene data `finalParams.y`
+//   （图事实 `rtgiDiDecorated`）；门关 = 1×1 占位且一次都不读。
 // 注：不 import env.slang（其 envMap/envSampler 声明在 4/5，与本 pass G-buffer 冲突）——
 //   env 绑定本地声明在 9/10，env 参数走 scene.slang 的 readEnvIntensity / readEnvMipRange。
 
@@ -48,6 +50,7 @@ import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradi
 // 里乘它**，只是乘在不同项上：`ao.mode = "ssao"` 乘 IBL 漫反射、`"rtao"` 乘 GI 间接漫反射
 //（`readAoMode` 选路，见下面 AO 施加点段）。AO pass 自 2026-11-01 起排在 light **之前**，
 // 所以这里读到的就是本帧的 AO。
+[[vk::binding(57, 0)]] Texture2D<float4> rtgiDiOut;  // ReSTIR DI 直出（门 finalParams.y；门关 = 1×1 占位）
 [[vk::binding(46, 0)]] Texture2D<float> aoTexLight;
 // 🔴 **debug-only**（门 `rtgi.direct_gt`，`readRtgiDirectGt`）：`/gt-direct` 产出的**屏幕空间
 // 逐像素直接辐照度**（RGBA32F，render extent，帧边界由 `RtGtPixel` 的 out buffer 拷入）。
@@ -279,6 +282,14 @@ float4 main(LightInput input) : SV_Target0
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序
     color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);
+    // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
+    // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
+    // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular
+    // 已合并）⟹ 这里**直接加**，不再乘 albedo/π 或 cos（再乘 = 双乘，暗一个材质因子）。
+    // DI 只采点光；方向光仍走上面的 `shadeLights` ⟹ 两条路结构上不双计（`fillLightData` 的
+    // `pointLightsViaDi` 把点光从前向数组里拿走）。门关 = 不读（binding 57 指向 1×1 占位）。
+    if (readRtgiDiConsume() > 0.5)
+        color += rtgiDiOut.Load(int3(input.position.xy, 0)).rgb;
     // Phase 8 剩余批次 B：自发光相加（deferred_geometry SV_Target4 写入的第 5 G-buffer 通道，
     // 与已删除的 forward model_pbr_ibl 的 od.emissive.rgb × emissiveTexture 相加项同源；天空分支已提前返回）
     // Phase 8 批次 F：光源类 ×1/4 = 还原 strength 预乘（同已删除的 forward model_light，暗绿玻璃定案）

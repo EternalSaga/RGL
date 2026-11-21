@@ -177,15 +177,18 @@ TEST_CASE("fillLightData：无灯 entity → lightCount=0、头单灯 = 默认 L
 
 TEST_CASE("fillLightData：index ≥ kMaxLights 不落槽但计数；min(count, kMaxLights) 封顶") {
 	// 情形 A：只有一个灯且 index 越界 → 不落槽，但 lightEntityCount=1 计入 →
-	// lightCount = 1，槽 0 回落**默认 Light{} 的换算值**（源码语义，钉成断言）。
+	// lightCount = 1；槽 0 由 `fillLightData` 的 zeroLight 填成**零辐亮度**
+	//（不是 `Light{}` 的 3×白默认值——2026-11-21 的 DI 类型分家把空洞显式写成零）。
 	{
 		entt::registry rg;
 		rg.emplace<Light>(rg.create(), makeLight(kMaxLights));  // index = kMaxLights → 越界
 		FrameDrawList list;
 		fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list);
 		CHECK(list.sceneData.lightCount == 1);  // 计数含越界灯（删计数 → 0 红）
-		checkSlot(list.sceneData.lightArray[0], expectSlot(Light{}),
-			"越界灯不占槽，槽 0 = 默认灯换算");
+		const GpuLight& g = list.sceneData.lightArray[0];
+		CHECK(g.color == glm::vec4(0.0f));
+		CHECK(g.params.x == 0.0f);
+		CHECK(g.params.y == 0.0f);
 	}
 	// 情形 B：0..kMaxLights-1 满 + 1 个越界灯 → lightCount 封顶 kMaxLights，
 	// 有效槽内容不被越界灯污染。
@@ -237,10 +240,15 @@ TEST_CASE("fillLightData：index 重复 → 后写覆盖先写（view 迭代序�
 	CHECK(primary.range == expectLast.range);
 	CHECK(primary.direction == expectLast.direction);
 	checkSlot(list.sceneData.lightArray[0], expectSlot(expectLast), "重复 index 槽 0 = 迭代序最后");
-	// 槽 1/2 没人写 → 默认 Light{} 换算（"count 与有效槽数脱钩"的源码形态；
-	// 迭代序落槽 lightSlot[count-1] 的变异会把两个非默认灯写进槽 1/2 → 此处红）。
-	checkSlot(list.sceneData.lightArray[1], expectSlot(Light{}), "重复 index 槽 1 默认");
-	checkSlot(list.sceneData.lightArray[2], expectSlot(Light{}), "重复 index 槽 2 默认");
+	// 槽 1/2 没人写 → `fillLightData` 的 zeroLight 填（**不是** `Light{}` 的 3×白默认值：
+	// 2026-11-21 的 DI 类型分家把它们显式写成零辐亮度；"count 与有效槽数脱钩"的源码形态不变）。
+	// 迭代序落槽 lightSlot[count-1] 的变异会把两个非默认灯写进槽 1/2 → 此处红。
+	for (uint32_t i = 1u; i < 3u; ++i) {
+		const GpuLight& g = list.sceneData.lightArray[i];
+		CHECK(g.color == glm::vec4(0.0f));
+		CHECK(g.params.x == 0.0f);
+		CHECK(g.params.y == 0.0f);
+	}
 	// 阳性锚：三灯值互异（若 makeLight 退化导致三值相同，上面的"最后赢"断言会变摆设）。
 	CHECK(v1.range != v2.range);
 	CHECK(v2.range != last.range);
@@ -320,6 +328,43 @@ TEST_CASE("fillLightData：复用 FrameDrawList 时 DI 尾部不留上帧残值"
 	for (uint32_t i = 3u; i < kDiLightMaxLights; ++i)
 		checkSlot(reused.sceneData.diLightArray[i], GpuLight{},
 			("reused diLightArray[" + std::to_string(i) + "] 零").c_str());
+}
+
+TEST_CASE("fillLightData：pointLightsViaDi=true 按类型分家，被跳过的槽必须是零辐亮度") {
+	entt::registry rg;
+	Light sun = makeLight(0);
+	sun.type = 0u;
+	sun.intensity = 0.0f;  // 方向光保留在主灯槽但关掉
+	Light p1 = makeLight(1);
+	p1.type = 1u;
+	p1.intensity = 2.0f;
+	p1.range = 25.0f;
+	Light p2 = makeLight(2);
+	p2.type = 1u;
+	p2.intensity = 3.0f;
+	p2.range = 30.0f;
+	for (const Light& L : {sun, p1, p2})
+		rg.emplace<Light>(rg.create(), L);
+
+	FrameDrawList list;
+	fillLightData(rg, glm::dvec3{kEye}, kZeroOrigin, list, /*pointLightsViaDi=*/true);
+
+	// 前向数组：只有方向光；点光的槽必须被零辐亮度占住（不是 Light 默认的 3×白）。
+	CHECK(list.sceneData.lightCount == 3u);
+	checkSlot(list.sceneData.lightArray[0], expectSlot(sun), "lightArray[0]（方向光）");
+	for (uint32_t i = 1u; i < 3u; ++i) {
+		const GpuLight& g = list.sceneData.lightArray[i];
+		CHECK(g.color == glm::vec4(0.0f));
+		CHECK(g.params.x == 0.0f);
+		CHECK(g.params.y == 0.0f);
+	}
+	// DI 数组：只有点光；方向光的槽必须是零辐亮度。
+	CHECK(list.sceneData.diLightCount == 3u);
+	CHECK(list.sceneData.diLightArray[0].color == glm::vec4(0.0f));
+	CHECK(list.sceneData.diLightArray[0].params.x == 0.0f);
+	CHECK(list.sceneData.diLightArray[0].params.y == 0.0f);
+	checkSlot(list.sceneData.diLightArray[1], expectSlot(p1), "diLightArray[1]（点光）");
+	checkSlot(list.sceneData.diLightArray[2], expectSlot(p2), "diLightArray[2]（点光）");
 }
 
 TEST_CASE("DI 灯 buffer 契约常量：容量 16 / GpuLight stride 64") {

@@ -4691,6 +4691,15 @@ TEST_CASE("rtgi.di 的图声明：门开插 initial→temporal→spatial→final
 	for (const auto forbidden : {kRtgiDiRes0Name, kRtgiDiTmpRes0Name, kRtgiDiSpatialRes0Name})
 		CHECK(std::ranges::find(kRtgiDiCommits, forbidden, &RgHistoryCommit::source)
 			== kRtgiDiCommits.end());
+	// ── 消费者边（2026-11-21）：deferred light pass 末尾追加 `rtgi_di_out` 的 sampleRead ──
+	// 变异红线：删掉这条 push_back → 本断言红；同时 `expectCompileOk` 会因为
+	// final 写（eGeneral）→ light 采（SRO）没有布局依赖而失败（真机上就是采样未转换布局）。
+	// 它也是「DI 有消费者」这句话在图侧的唯一机器证据——只检查附件存在证明不了有人读。
+	const size_t diLightIdx = passIndexOf(on, "light");
+	REQUIRE(diLightIdx != on.passes.size());
+	REQUIRE(!on.passes[diLightIdx].inputs.empty());
+	CHECK(on.passes[diLightIdx].inputs.back().attachment == std::string{kRtgiDiOutName});
+	CHECK(on.passes[diLightIdx].inputs.back().usage == RgUsage::sampleRead);
 	expectCompileOk(on);
 
 	// 跳过条件 1：图里没有 state=light 的 drawLight pass → 返回 false、不改图。

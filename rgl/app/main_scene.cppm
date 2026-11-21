@@ -754,6 +754,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool fsrEnabled, bool fsrTemporal, bool fsrJitter,
 							  RGL::RtgiBake* rtgiBake, RGL::RtgiBake* diBake,
 							  uint32_t rtgiAccumSlot,
+							  uint32_t rtgiDiOutSlot,
 							  bool rtgiHistoryFix, bool rtgiSkyNee, bool rtgiRestir,
 							  uint32_t rtgiRestirCandidates,
 							  bool rtgiRestirSpatial,
@@ -829,11 +830,12 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		contactShadowSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
 			"contact_shadow RT 创建失败");
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, ddgiSlots,
+		pipelines, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot, ddgiSlots,
 		contactMode, contactShadowSlot, contactTlasSlot);
 	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（容量 16，覆盖 bistro 12 盏）。
-	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。本刀无 shader 消费者，
-	// 所以这里只做分配；每帧写入在 Renderer::writeSceneStaging。
+	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
+	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在
+	// Renderer::writeSceneStaging。
 	if (rtgiDi)
 		orThrow(resources.ensureDiLightSlot(), "rtgi.di 灯 buffer 槽分配失败");
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。

@@ -784,7 +784,9 @@ struct RtgiParamsBlock
     //   `rtgi.restir` 单独一个）：装饰没落图而 shader 去按出射口径消费一张没人写的图 = 无声黑 GI，
     //   与 `aoParams.z` / `ddgiParams.x` 是同一条既有纪律。
     //   0 = 走旧的 `rtgiDiffuse`（探针 / DDGI / 对照臂 trace 三条路照旧，出厂逐位不变）。
-    // yzw = 保留（恒 0）。
+    // y = **ReSTIR DI 点光源直出门**（图事实 `rtgiDiDecorated`，读取面唯一 =
+    //   `rtgi.slang::readRtgiDiConsume`）：1 ⟹ light.frag 采 binding 57 的 `rtgi_di_out`
+    //   并直接加（出射 radiance）；0 = 不读。zw = 保留（恒 0）。
     // 🔴 **为什么必须新开第 9 个 vec4、而不是复用 aoParams 的保留位**（与上面那段"为什么 z/w
     //    复用 aoParams"看似矛盾，差别在门归谁）：aoParams 的四格是「AO/GI 如何组合」这一个配置面，
     //    而本位是「ReSTIR 这条 pass 的产物是什么量」—— 它由**图形态**决定，与 AO 档正交

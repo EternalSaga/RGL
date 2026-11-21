@@ -16,7 +16,7 @@ export module render_graph:decorate_di;
  * （写 finalized reservoir + 本帧表面历史）→ `temporal`（读 initial + 上一帧历史，写 tmp）
  * → `spatial`（读 tmp + 同帧邻居的表面/材质，写 spatial）→ `final`（读 spatial，写
  * `rtgi_di_out` 与**写回的 shade reservoir**，并对最终样本复用或追一根 final visibility）。
- * `rtgi_di_out` 本刀没有消费者。
+ * `rtgi_di_out` 的消费者 = deferred `light` pass（末尾追加 sampleRead 边；2026-11-21）。
  * 帧末四条 commit blit 把 **final 写回的 reservoir** 与当前表面抄进历史附件（下一帧
  * temporal 读；可见性因此跨帧携带）。
  * 跳过条件（无 light / G-buffer 契约不齐）与 `decorateRtgiTracePass` 逐字同一条；
@@ -85,6 +85,13 @@ bool decorateRtgiDiPass(RgGraphDesc& desc) {
 		return false;
 	const auto depthAtt = borrowDepthFromPriorWriter(desc, lightIdx);
 	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
+	// 消费者边：deferred `light` pass 采 `rtgi_di_out`（binding 57）。这条边同时承担
+	// ① 布局：final 的 storage write（eGeneral）→ light 的 sampled read（SRO）；
+	// ② 「图里真有消费者」这件事的声明——没有它，DI 的输出只被写、没人读，装饰器自己
+	//    也不会知道该给 final → light 排 barrier。追加在末尾（既有输入次序不动，先例 =
+	//    decorateRtgiTracePass 的 rtgi_diffuse_full 消费者边）。
+	desc.passes[lightIdx].inputs.push_back(RgPassAttachment{
+		.attachment = std::string{kRtgiDiOutName}, .usage = RgUsage::sampleRead});
 
 	// ── 附件（15 张，全分辨率）──
 	//   current / temporal / spatial / shade 写回 reservoir 各 ×2（**rgba32_uint 位打包**）

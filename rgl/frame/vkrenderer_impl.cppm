@@ -516,9 +516,18 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 	if (!diLightsLogged) {
 		diLightsLogged = true;
 		if (auto* logger = RLLogger::getInstance())
-			logger->info("rtgi: di lights first frame count={} / slot {}（门 rtgi.di；本刀无 "
-				"shader 消费者）",
-				list.sceneData.diLightCount, resources->diLightSlot());
+			logger->info("rtgi: di lights first frame count={} / slot {} / "
+				"slot0.type={} color=({},{},{}) / slot1.type={} color=({},{},{})"
+				"（门 rtgi.di；light.frag binding 57 消费点光直出）",
+				list.sceneData.diLightCount, resources->diLightSlot(),
+				list.sceneData.diLightArray[0].params.y,
+				list.sceneData.diLightArray[0].color.x,
+				list.sceneData.diLightArray[0].color.y,
+				list.sceneData.diLightArray[0].color.z,
+				list.sceneData.diLightArray[1].params.y,
+				list.sceneData.diLightArray[1].color.x,
+				list.sceneData.diLightArray[1].color.y,
+				list.sceneData.diLightArray[1].color.z);
 	}
 	return {};
 }
@@ -695,8 +704,8 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 	std::memcpy(stage + kSceneDataIrradianceOffset, list.sceneData.irradianceSH.data(),
 		sizeof(IrradianceBlock));
 	// ReSTIR DI Stage 2：门开 = 把本帧 DI 灯表写进独立 host-visible storage buffer。门关 =
-	// 一个字段都不碰（buffer 也根本没分配）。本刀无 shader 消费者，这里只保证 Stage 3 打开时
-	// buffer 里是**本帧**的灯表（不是上一帧残值）。
+	// 一个字段都不碰（buffer 也根本没分配）。消费者 = deferred `light` pass binding 57；
+	// 这里保证它读到的是**本帧**的灯表（不是上一帧残值）。
 	if (auto updated = updateDiLightsIfEnabled(list); !updated)
 		return updated;
 	return {};

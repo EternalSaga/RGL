@@ -325,13 +325,15 @@ export struct SceneFrameData {
 	///   与 rtgiSurfaceParams.yzw 是同一个差、**不同载体**（那三个的门是 surfaceConsume，
 	///   门关写 0 是它有单测钉的既有契约）。double 域做差后收窄。生产者 = fillRtgiParams。
 	glm::vec4 ddgiShift{0.0f};
-	/// · finalParams —— (x = **ReSTIR final 出射 radiance 门**, yzw 保留 0)（2026-11-11 标准
-	///   BRDF final 那一刀加的第九条）。x=1 ⟹ `rtgi_diffuse_full` 装的是**出射 radiance**，
-	///   light/transparent 的 GI 项直接加它，不走 `rtgiDiffuse`（那条会再乘 π 与 albedo/π
-	///   = 双乘 albedo）。读取面唯一 = `rtgi.slang::readRtgiFinalBrdf`。
-	///   生产者 = fillRtgiParams，值来自 ctx `RtgiGridTuning::restirFinalBrdf`（= **图事实**
-	///   `rtgiTraceDecorated && rtgi.restir`，不是配置意图，理由逐字同 realtimeConsume 那条）。
-	///   默认 0 = 出厂逐位不变（门关走旧的 rtgiDiffuse 分支）。
+	/// · finalParams —— (x = **ReSTIR final 出射 radiance 门**, y = **ReSTIR DI 点光源直出门**,
+	///   zw 保留 0)（2026-11-11 标准 BRDF final 那一刀加的第九条；2026-11-21 加 y）。
+	///   x=1 ⟹ `rtgi_diffuse_full` 装的是**出射 radiance**，light/transparent 的 GI 项直接加它，
+	///   不走 `rtgiDiffuse`（那条会再乘 π 与 albedo/π = 双乘 albedo）。读取面唯一 =
+	///   `rtgi.slang::readRtgiFinalBrdf`。y=1 ⟹ `light.frag` 采 binding 57 的 `rtgi_di_out`
+	///   并直接加；读取面唯一 = `rtgi.slang::readRtgiDiConsume`。
+	///   生产者 = fillRtgiParams，值来自 ctx `RtgiGridTuning::restirFinalBrdf` / `diConsume`
+	///   （都是**图事实**，不是配置意图，理由逐字同 realtimeConsume 那条）。
+	///   默认 0 = 出厂逐位不变（门关走旧的 rtgiDiffuse 分支 / DI 分支不进）。
 	glm::vec4 rtgiFinalParams{0.0f};
 };
 

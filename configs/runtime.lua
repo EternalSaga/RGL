@@ -706,9 +706,12 @@ return {
         -- ReSTIR DI 子系统的门（Stage 2 = **独立 DI 灯 buffer**，容量 16 覆盖 bistro 12 盏；默认
         -- **false**）。门关 = 不分配 buffer / 不领槽 / 不写 descriptor（构造性保证）。
         -- 🔴 四条 pass（initial / temporal / spatial / final）**已接图**（门开 = 全链跑并写
-        --   `rtgi_di_out`）；**没有消费者的是输出 `rtgi_di_out`**：它不写 `rtgi_fixed`、不进 GI
-        --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 restir / nrd。
-        -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
+        --   `rtgi_di_out`），且输出已有消费者：deferred `light` pass 的 binding 57 在
+        --   `finalParams.y = 1` 时**直接加**它（点光源出射 radiance；方向光仍走 `shadeLights`，
+        --   点光由 `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组 ⟹ 不双计）。
+        --   它不写 `rtgi_fixed`、不进 GI 的任何附件。它不蕴含 restir / nrd。
+        -- 前向 kMaxLights = 8 不变；scene data 只复用 `finalParams.y`（布局零变化）。
+        -- 全文 → docs/restir_di_plan.md。
         di = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
         -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，

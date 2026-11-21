@@ -382,7 +382,8 @@ struct DiReservoirStream
         canonicalCredit += plan.centerOvercount;
         // 🔴 括号是**语义**不是风格：权重 = `target · (weightSum · 份额)`（份额先折进邻居自己的
         // 权重和，再乘 target）。丢掉 target 这一乘 = pairwise 档整轮的尺度全错，而画面不会报错
-        // ——`rtgi_di_out` 目前没有消费者，这条只能靠判据看（本轮就是靠 SPIR-V 的 FMul 计数抓到它的）。
+        // ——当时 `rtgi_di_out` 还没有消费者，这条只能靠判据看（本轮就是靠 SPIR-V 的 FMul 计数
+        // 抓到它的）；现在 `light.frag` binding 57 消费直出，但仍不改变这条代数约束。
         return Absorb(neighbor, random, target,
             target * (neighbor.weightSum * plan.neighborWeight), plan.candidates);
     }

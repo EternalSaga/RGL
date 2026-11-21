@@ -595,7 +595,46 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   源树里 `jenkinsHash` / `diApplyPermutationSampling` 只剩测试的反向断言。
 - **偏离登记**：规格 §9 第 29 行（判决 = scope cut；何时接回 = 需要更强的解遮挡处理时）。
 
-### Stage 5（下一步）：secondary surface shading 接 GI 初始样本
+### Stage 5a（已落地 2026-11-21）：DI 直出接 deferred light pass（第一个消费者）
+
+- **接线**：`light.frag` 增 `[[vk::binding(57)]] rtgiDiOut`，门 = scene data `finalParams.y`
+  （CPU 真值 = **图事实** `rtgiDiDecorated`，读取面 `rtgi.slang::readRtgiDiConsume`）；
+  `rtgi_di_out` 是**出射 radiance**（`BRDF·cos·L·visibility·weightSum`），消费者**直接加**，
+  不再乘 albedo/π。图侧 `decorateRtgiDiPass` 在 `light` 末尾追加 `rtgi_di_out` 的
+  `sampleRead` 边（布局 eGeneral → SRO + “真有消费者”的声明）。
+- **不双计的类型分家**：`fillLightData` 增 `pointLightsViaDi`（生产值 = `RtgiGridTuning::diConsume`）。
+  true 时**点光只进 DI 数组、方向光只进前向数组**；`shadeLights` 仍只算方向光，`light.frag`
+  另加 DI 点光。门关 = false = 旧行为（全部灯进前向）。
+- **🔴 被跳过的槽必须显式写成零辐亮度灯**：`std::array<Light>{}` 的默认成员初值是
+  intensity=3 / 近白（不是零）。按类型跳过之后，未写的槽会变成“一盏默认 3×白灯”；
+  实测症状 = 配置里所有灯为 0，画面仍是白天。修法 = `fillLightData` 用 `zeroLight`
+  （direction 取 (0,−1,0)，避免 `normalize(0)` 的 NaN）填满两个数组。
+- **测试配置**：`qa/configs/di_point/`（用户 F1 机位、方向光/环境关、曝光 4、`rtgi.di=true`、
+  `rtgi.realtime=false`、SH9 探针盒挪到场景外、`shadow.mode="none"` 做前向/DI 同光对照）。
+  - 干净单灯（相机前方空地）实机：DI 臂有**点光阴影**、前向臂无（前向点光不吃 CSM 之外的
+    可见性）⟹ 两臂亮度不同是**预期**，不是尺度错；零灯时 `rtgi_di_out` 逐像素为 0（已用
+    `/shot attachment` 直读）。
+  - **点代理不能放在发射体几何内部**：三只灯球的点放在球心时，可见性射线先打中球面/灯罩
+    ⟹ DI 输出≈0；放到球下方或几何外才亮。这是“代理点必须在几何外”（或改面光源 + MASK
+    alpha-test）的实测证据，不是 DI 算法错。
+- **验收**：`just test`（图消费者边 + `fillLightData` 类型分家/零槽）、`just build`、
+  门开 `qa/configs/di_point` 出图、零灯 `rtgi_di_out` = 0、单灯 DI 出图非零；`just gates` 全绿。
+- **实机读数（本机 AMD 8060S / RADV，1280×720，`--start-frame 64`）**：
+  · 出厂默认（`rtgi.di=false`）截图 sha256 前缀 **`649ede97`** = 文档记录的当代出厂锚
+    ⟹ 门关路径逐位不变；
+  · `qa/configs/di_point`（单点光在相机前方空地、方向光/环境关、曝光 4、shadow=none）：
+    DI 开 = 纯黑 28.85% / p50 4.5 / p95 142.7；DI 关（前向点光）= 纯黑 5.34% / p50 62.5 /
+    p95 162.2。**DI 更暗是预期**：前向点光没有逐点可见性（只吃 CSM），DI 有阴影；
+    两臂的差异里包含“阴影”这一项，不能当尺度错读；
+  · 零灯（三只点光 intensity=0）时 `/shot attachment=rtgi_di_out` 全黑；
+  · 三只灯球的点代理放在球心时 DI 输出≈0（可见性射线先命中球面/灯罩）；放到球下方/几何外
+    才亮 —— **代理点必须在几何外**，这是下一步面光源 + MASK alpha-test 的触发条件。
+- **已知边界**：只接了点光；**透明段未接**（`transparent.frag` 没有 binding 57；bistro 出厂
+  0 个 BLEND，故本刀不影响出厂图；有 BLEND 的场景开 DI 时点光会从前向数组移走而透明段不补
+  ⟹ 透明物体丢点光，接透明段前别在 BLEND 场景开门）；面光/环境光/BRDF MIS 仍未接；
+  前向点光本来就没有逐点可见性，DI 臂因此更暗、更物理；与 GI 初始样本的合一仍是下一步。
+
+### Stage 5b（下一步）：secondary surface shading 接 GI 初始样本
 
 - 用 DI 对次级面的着色替换/补充 GI 的 K=4 余弦候选。
 - 验收：GI no-spatial 读数与初始样本质量对照；`docs/restir_standard_adoption.md` §6 的

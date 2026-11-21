@@ -23,7 +23,8 @@ export module rtgi_di;
  * final visibility reuse 与 spatial pairwise MIS 已接（4c-2 / 4c-3b，前者默认开、后者默认关）；
  * spatial 的 disocclusion boost 与 discountNaiveSamples 两条参考实现启发式**已删除**
  * （2026-11-13：邻居只按有效性筛选，规格 §9 第 26 行）。
- * `rtgi_di_out` 本刀仍**没有消费者**：它不写 `rtgi_fixed` / GI 的任何附件，也不参与成片链。
+ * `rtgi_di_out` 的消费者 = deferred `light` pass（binding 57，门 scene data `finalParams.y`）：
+ * 它只加**点光源直接光**（方向光仍走 `shadeLights`），不写 `rtgi_fixed` / GI 的任何附件。
  * reservoir 是**五对**
  * （initial / tmp / spatial / shade / hist），跨帧历史走渲染图的 `history = true` 附件 + 帧末 commit
  * blit（不是 3 缓冲下标轮转那种复用；两种形态表达同一件事，见 `docs/restir_spec.md` §6.2）。

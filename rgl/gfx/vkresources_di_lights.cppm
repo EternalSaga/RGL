@@ -20,7 +20,7 @@ module vk_resources:di_lights;
  * ## 数据形态
  * `kDiLightMaxLights = 16`（`lights_schema.lua` 生成物，覆盖 bistro 12 盏）× `sizeof(GpuLight)`
  * = 1024B，`CPU_TO_GPU + mapped` storage buffer。字段与前向 `lightArray` **同一份** `GpuLight`；
- * 本刀没有 shader 消费者，Stage 3 才烘 mapping。
+ * shader 消费者 = deferred `light` pass 的 binding 57（DI 直出，点光源）。
  */
 
 import vk_resources;  // clang 不给 partition 隐式 import 主接口——必须显式
@@ -92,7 +92,7 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 	diLightSlotValue = *slot;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di lights buffer {} slots × {}B = {}B / slot {}（门 rtgi.di，独立于前向 "
-			"kMaxLights=8；本刀无 shader 消费者）",
+			"kMaxLights=8；消费者 = light.frag binding 57 / scene data finalParams.y）",
 			kDiLightMaxLights, sizeof(GpuLight), kDiLightBytes, diLightSlotValue);
 	return diLightSlotValue;
 }

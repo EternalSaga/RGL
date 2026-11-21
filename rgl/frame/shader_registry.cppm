@@ -382,6 +382,10 @@ export class ShaderRegistry {
 	 *        mapping 存在，实测删掉 = 启动期 VUID-11292），门关 = 1×1 fallback。
 	 *        槽号来源 = `ensureRtgiDiffuseFullSlot`（须先于本条目）。
 	 *        与 addModelEntry（transparent 条目）**成对追加**，细则 → appendRtgiSurfaceSlots
+	 * @param rtgiDiOutSlot ReSTIR DI 直出 `rtgi_di_out` 的 SAMPLED_IMAGE 槽（**binding 57**）：
+	 *        `light.frag` 门 `readRtgiDiConsume` 为 1 时直接加（出射 radiance，点光源）。
+	 *        🔴 恒绑定、不看门（同 46/47/52 那条纪律）；门关 = 1×1 fallback（shader 不读）。
+	 *        槽号来源 = `ensureRtgiDiOutSlot`（图事实 `rtgiDiDecorated`；须先于本条目）。
 	 * @param contactShadowSlot 接触阴影可见度（R8）的 SAMPLED_IMAGE 槽（**binding 17**）+
 	 *        binding 18 = 复用本条目已有的共享 LINEAR sampler（`samplerSlot` 算出的字节偏移，
 	 *        与 16/45 同一枚，不新发号）。
@@ -396,7 +400,7 @@ export class ShaderRegistry {
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
-		const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot);
+		uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"

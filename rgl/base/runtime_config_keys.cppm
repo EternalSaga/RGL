@@ -178,7 +178,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir。
 	// 语义 → `RuntimeConfig::rtgiNrdSplitTail` 声明处；设计 → docs/denoiser_replay_plan.md §4。
 	"rtgi.nrd_split_tail",
-	// ReSTIR DI 门（Stage 2 = 独立灯 buffer，默认 false；本刀无 shader 消费者）。
+	// ReSTIR DI 门（独立灯 buffer + 四条 pass + light.frag binding 57，默认 false）。
 	// 语义 → `RuntimeConfig::rtgiDi` 声明处；阶段计划 → docs/restir_di_plan.md。
 	"rtgi.di",
 	// DI spatial 的 pairwise MIS 档（非默认 mode；默认 false = Basic = 规格 §4.3 的默认档）。

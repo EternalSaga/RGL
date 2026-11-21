@@ -157,7 +157,7 @@ export struct CompiledGraphResult {
 	bool rtgiTraceDecorated = false;
 	/// ReSTIR DI Stage 4b：四条 DI compute pass 是否落图（门 `rtgi.di` 开 **且**图里
 	/// 有 deferred light + 完整 G-buffer 契约）。装配层据此决定 `RtgiDiInitial` 节点体是否注册；
-	/// 本刀该 pass 只写 `rtgi_di_out`，无消费者。
+	/// 该 pass 写 `rtgi_di_out`，消费者 = deferred `light` pass（binding 57）。
 	bool rtgiDiDecorated = false;
 	/// `ao.mode = "rtao"`（ray-traced AO 通道）是否落图（选了 rtao 档 **且**图里有 `ao` pass
 	/// **且**有 `gbuffer_normal` 附件）。落图 = `applyRtaoChannel` 已把那条 pass 的 name/state 改成
@@ -695,6 +695,8 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse_full` SAMPLED_IMAGE 槽（light 条目 binding 52；
  *        来源 = `ensureRtgiDiffuseFullSlot`，与 bakePipelineEntries 拿到的是**同一枚**槽号——两个
  *        条目吃同一组堆槽，36..45 / 48..51 同先例）
+ * @param rtgiDiOutSlot ReSTIR DI 直出 `rtgi_di_out` 的 SAMPLED_IMAGE 槽（light 条目 binding 57；
+ *        来源 = `ensureRtgiDiOutSlot`（图事实 `rtgiDiDecorated`）或复用 fallback）
  * @param contactShadow 债-178 **接触阴影档位**（三档枚举）。🔴 调用点传的是**图事实与档位的合取**：
  *        图里没落那条 pass（`contactShadowDecorated == false`）就传 `off`，落图了才传配置那一档
  *        ——图事实决定「有没有」，配置只决定「哪一份 SPV」。两个源分开的后果 = 建了一条没有
@@ -710,7 +712,7 @@ export void addDiagnosticCloneEntries(ShaderRegistry& pipelines);
 export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiDiffuseSlot, const DdgiConsumerSlots& ddgi,
+	uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
 	ContactShadowMode contactShadow = ContactShadowMode::off, uint32_t contactShadowSlot = 0,
 	std::optional<uint32_t> contactTlasSlot = {});
 
@@ -1197,7 +1199,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
  * `RtgiDiFinal`）：门 `rtgi.di` 开且图里确实插了四条 DI pass 时调一次。TLAS 取
  * `rtgi.enabled` 的烘焙（DI 不另建；initial 的初始可见性与 final 的 final visibility 用它）；
  * 灯 buffer 槽由 Stage 2 的 `Resources::diLightSlot()` 给；temporal 吃 scene data 的 TAA 区
- * （`prevViewProj`）；spatial 自持邻居偏移表。`rtgi_di_out` 本刀仍无消费者。
+ * （`prevViewProj`）；spatial 自持邻居偏移表。`rtgi_di_out` 由 deferred `light` pass
+ * （binding 57）消费。
  * @throw std::runtime_error 门开但没有烘焙产物 / makeMappedCompute 失败
  */
 export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
@@ -1236,6 +1239,10 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  * @param rtgiDiffuseSlot 实时 RTGI 的 `rtgi_diffuse` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
  *                 → light 条目 binding 52）。与 `bakePipelineEntries` 的实参是**同一枚**槽号，
  *                 由装配层在 C1 之前经 `ensureRtgiDiffuseFullSlot` 取一次（两个条目吃同一组堆槽）。
+ * @param rtgiDiOutSlot ReSTIR DI 的 `rtgi_di_out` SAMPLED_IMAGE 槽（透给 gBufferSlotsAndLightEntry
+ *                 → light 条目 binding 57）。图事实 `rtgiDiDecorated` 为真时由装配层在 C1 之前经
+ *                 `ensureRtgiDiOutSlot` 取；为假时复用 `rtgiDiffuseSlot` 的 1×1 fallback
+ *                 （shader 门位 0 一次都不读）。
  * @param rtgiSkyNee 实时链的**天空亮格显式采样**门（`rtgi.sky_nee`，默认 false）。透给
  *                 `assembleRtgiTrace`，决定它要不要登记 `rtgi_skynee` 那条 pass 的节点体、以及
  *                 `RtgiTemporal` 的 `g_signal` 绑 `rtgi_signal` 还是 `rtgi_signal_nee`。
@@ -1304,7 +1311,9 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *              DI initial sampling 与 `rtgi.realtime` 无关，只要求 `rtgi.enabled`。
  * @param rtgiDi 门 `rtgi.di`（ReSTIR DI Stage 2/3a）：true = 装配期领独立灯 buffer 槽
  *               （`Resources::ensureDiLightSlot`，容量 16）+ Renderer 每帧更新。门关 = 零分配。
- *               本刀无 shader 消费者 → 零渲染影响；前向 `kMaxLights = 8` 不动。
+ *               shader 消费者 = deferred `light` pass binding 57（点光源直出）；
+ *               前向 `kMaxLights = 8` 不动（点光由 `fillLightData(pointLightsViaDi=true)`
+ *               从前向数组移进 DI 数组，方向光仍走 `shadeLights`）。
  * @param contactTlasSlot 债-178 接触阴影的 TLAS 堆槽（透给 `gBufferSlotsAndLightEntry` 建
  *                 `contact_shadow` 条目）。有值 ⟺ **档位是 `rayTraced` 且图事实已落图**（判点 =
  *                 `main:impl::contactTlasSlotOrThrow`，蕴含不满足即抛，不静默回落）。
@@ -1340,6 +1349,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 RGL::RtgiBake* rtgiBake = nullptr,
 									 RGL::RtgiBake* diBake = nullptr,
 									 uint32_t rtgiDiffuseSlot = 0,
+									 uint32_t rtgiDiOutSlot = 0,
 									 bool rtgiHistoryFix = true,
 									 bool rtgiSkyNee = false,
 									 bool rtgiRestir = false,

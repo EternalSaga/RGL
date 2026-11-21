@@ -211,7 +211,7 @@ uint32_t evssmMomentsSlotOf(Resources& resources) {
 std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, bool deferredMode, bool ssrDecorated,
-	uint32_t rtgiAccumSlot, const DdgiConsumerSlots& ddgi,
+	uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
 	ContactShadowMode contactShadow, uint32_t contactShadowSlot,
 	std::optional<uint32_t> contactTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
@@ -249,7 +249,8 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, ddgi, contactShadowSlot);
+			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, rtgiDiOutSlot, ddgi,
+			contactShadowSlot);
 	}
 	return gbSlots;
 }

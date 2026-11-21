@@ -1640,9 +1640,10 @@ export struct RuntimeConfig {
 	 * 一个字节都不改）。门关 = `Resources::ensureDiLightSlot` 根本不调 ⟹ **零分配、零槽、
 	 * 零 descriptor 写**（构造性保证，同其余 rtgi 门关档）。
 	 *
-	 * 🔴 本刀**没有 shader 消费者**：DI initial sampling / temporal / spatial 是后续阶段；
-	 * 不要因为门开而期待任何像素变化。它**不蕴含** `rtgi.restir` 或 `rtgi.nrd_*`。
-	 * 阶段计划与数据契约 → `docs/restir_di_plan.md`。
+	 * 🔴 当前消费者 = deferred `light` pass 的 binding 57（2026-11-21）：门开且图里四条 DI
+	 * pass 落图时，`light.frag` 直接加点光出射 radiance（方向光仍走 `shadeLights`，点光由
+	 * `fillLightData(pointLightsViaDi=true)` 从前向数组移进 DI 数组）。它**不蕴含**
+	 * `rtgi.restir` 或 `rtgi.nrd_*`。阶段计划与数据契约 → `docs/restir_di_plan.md`。
 	 */
 	bool rtgiDi = false;
 

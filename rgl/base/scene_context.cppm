@@ -1034,6 +1034,12 @@ export struct RtgiGridTuning {
 	/// 也就是说本位与 `realtimeConsume` 不是同一个数，它是它的一个**严格子集**。
 	/// 生产者 = main:impl（在 `graphResult` 可用之后、渲染循环之前一次性写）。
 	bool restirFinalBrdf = false;
+	/// ReSTIR **DI 点光源直出**可消费（= **图事实** `rtgiDiDecorated`：四条 DI pass 真的落图了）。
+	/// 每帧经 `fillRtgiParams` 写 scene data `finalParams.y`，读取面唯一 =
+	/// `rtgi.slang::readRtgiDiConsume`。图事实而非配置意图 `rtgi.di`：门开而装饰没落图 =
+	/// shader 采一张没人写的 `rtgi_di_out`（binding 57 的 1×1 占位），点光无声变黑。
+	/// 生产者 = main:impl（`wirePreBakeConsumerSlots`，在 `graphResult` 可用之后）。
+	bool diConsume = false;
 	// ── DDGI 采样（M1-B，选路键 rtgi.gi_source，默认 sh9 = 逐位不变）──
 	/// 🔴 DDGI 体积可消费（= **图事实** `CompiledGraphResult::ddgiDecorated`：三条 `ddgi_*`
 	/// compute pass 真的落图了）。每帧经 `fillRtgiParams` 写 scene data `ddgiParams.x`，

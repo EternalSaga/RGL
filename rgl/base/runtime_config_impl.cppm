@@ -401,7 +401,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 自研尾分通道档（P2a）：默认 false。蕴含 restir + nrd_shape，
 	// 判点在装配前置（`main_gi.cppm` 拒启动）。语义 → runtime_config.cppm `rtgiNrdSplitTail`。
 	readBoolKey(rtgi, "nrd_split_tail", cfg.rtgiNrdSplitTail);
-	// ReSTIR DI 门（Stage 2 = 独立灯 buffer 的分配/每帧更新；本刀无 shader 消费者）。
+	// ReSTIR DI 门（独立灯 buffer 的分配/每帧更新 + 四条 pass + light.frag binding 57 消费）。
 	// 默认 false；不蕴含 restir / nrd。语义 → runtime_config.cppm `rtgiDi` 声明处。
 	readBoolKey(rtgi, "di", cfg.rtgiDi);
 	// DI 的**非默认档**（默认 false = 规格默认 mode；语义 → runtime_config.cppm）。

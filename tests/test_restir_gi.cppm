@@ -6968,7 +6968,7 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 	CHECK(leaf.find("float canonicalCredit;") != std::string::npos);
 	CHECK(leaf.find("canonicalCredit += plan.centerOvercount;") != std::string::npos);
 	// 🔴 pairwise 两个动作的权重增量都必须**带上 target 那一乘**（`t · (w · 份额)`）。少乘一次
-	// 不会有任何报错，也不会改变像素（`rtgi_di_out` 无消费者）—— 本轮实测就是这样错过去的，靠
+	// 当时不会有任何报错、也不改变像素（那时 `rtgi_di_out` 无消费者）—— 本轮实测就是这样错过去的，靠
 	// SPIR-V 的 FMul 计数才抓到。这两条源树锚 + op21 sub 14 的数值对拍是它仅有的两道网。
 	CHECK(leaf.find("target * (neighbor.weightSum * plan.neighborWeight), plan.candidates);")
 		!= std::string::npos);

@@ -454,11 +454,14 @@ export void collectMeshletOverlay(const RGL::MeshAsset& asset, const RGL::Materi
  * @param origin 本消费者（渲染管线）自己携带的渲染原点（绝对层，**参数不是全局单例**）；
  *        门关恒 dvec3(0) ⟹ 两处减法恒等 ⟹ 落库逐位不变
  * @param out 出参：本帧 draw list（写 sceneData.light / lightCount / lightArray）
+ * @param pointLightsViaDi ReSTIR DI 消费点光源（= 图事实 `rtgiDiDecorated`）。true 时点光
+ *        **只**进 DI 独立数组、不进前向 `lightArray`；方向光仍进前向（DI 只采点光）⟹ 两条
+ *        路结构上不双计。false = 旧行为（全部灯进前向），出厂逐位不变。
  * @return 主灯（Light.index == 0；无灯 entity 时 = 默认 Light{}）——阴影矩阵与
  *         ambient 也要它（主灯 = 页面主光源）
  */
 export Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
-	const glm::dvec3& origin, FrameDrawList& out);
+	const glm::dvec3& origin, FrameDrawList& out, bool pointLightsViaDi = false);
 
 /**
  * 每帧填 SSR 正向矩阵（scene data 尾区 kSceneDataSsrOffset = 本帧**抖动后** proj·view，

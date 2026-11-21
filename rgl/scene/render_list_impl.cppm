@@ -536,25 +536,45 @@ void writeGpuLight(const Light& L, const glm::dvec3& origin, GpuLight& G) {
  * registry 直打，不必经完整 renderListSystem）。
  */
 Light fillLightData(entt::registry& rg, const glm::dvec3& cameraPosition,
-	const glm::dvec3& origin, FrameDrawList& out) {
+	const glm::dvec3& origin, FrameDrawList& out, bool pointLightsViaDi) {
 	// 灯 entity 化（Phase 7，ECS 规范 3）：灯 = entity（Light 组件），画不画 = 实体有无。
 	// 收集**不依赖 view 迭代序**（无保证）——按 Light.index 显式落槽：primary = index 0
 	//（写 scene data 头 @0 单灯，deferred light/highlight/ssr/shadow 经 readSceneLight 取共享
 	// eyePos/ambient）；延迟灯数组按 index 填（≤ kMaxLights，尾区
 	// @kSceneDataLightArrayOffset，契约 lights.slang）。lightEntityCount 每帧算（非启动期常量）
 	// = 留“运行时增删灯”接缝。
-	std::array<Light, kMaxLights> lightSlot{};
+	// 🔴 两个数组必须填成**零辐亮度**的灯，不能只写 `{}`：`Light` 有默认成员初值
+	//（intensity=3 / color≈白），`std::array<Light>{}` 会把这些**亮**默认值留在被跳过的槽里。
+	// 以前每个槽都会被真实灯覆盖所以没暴露；`pointLightsViaDi` 开始**跳过**点光/方向光后，
+	// 被跳过的槽就变成"一盏默认的 3×白灯"——DI 与 forward 各白拿一盏，画面白天而配置里全是 0。
+	// 方向给 (0,-1,0) 而不是 0：`writeGpuLight` 会 normalize，零向量 = NaN。
+	Light zeroLight;
+	zeroLight.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	zeroLight.color = glm::vec3(0.0f);
+	zeroLight.intensity = 0.0f;
+	zeroLight.ambient = glm::vec3(0.0f);
+	zeroLight.position = glm::dvec3(0.0);
+	zeroLight.range = 0.0f;
+	zeroLight.type = 0u;
+	std::array<Light, kMaxLights> lightSlot;
+	lightSlot.fill(zeroLight);
 	// DI 独立灯数组（Stage 2）：容量 16，**与前向 8 槽互不影响**。同一趟 view 里按 index 落槽。
-	std::array<Light, kDiLightMaxLights> diSlot{};
+	std::array<Light, kDiLightMaxLights> diSlot;
+	diSlot.fill(zeroLight);
 	Light primary{};  // 无灯时 = 默认 Light{}（同旧 empty() 分支）
 	uint32_t lightEntityCount = 0;
 	rg.view<Light>().each([&](const Light& L) {
 		++lightEntityCount;
 		if (L.index == 0)
 			primary = L;
-		if (L.index < kMaxLights)
+		// ReSTIR DI 消费点光源时按类型分家：点光只进 DI 数组、方向光只进前向数组。
+		// 🔴 落槽仍按 `Light.index`（不走 view 迭代序）——DI 历史存的是槽下标，
+		// 顺序一变旧下标就指到别的灯（temporal 不报错、只错光）。
+		const bool forwardSlot = pointLightsViaDi ? (L.type == 0u) : true;
+		const bool diSlotWanted = pointLightsViaDi ? (L.type != 0u) : true;
+		if (forwardSlot && L.index < kMaxLights)
 			lightSlot[L.index] = L;
-		if (L.index < kDiLightMaxLights)
+		if (diSlotWanted && L.index < kDiLightMaxLights)
 			diSlot[L.index] = L;
 	});
 	const uint32_t nLights = std::min(lightEntityCount, kMaxLights);
@@ -833,7 +853,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 相对坐标批 4 第二刀：这里传**绝对层原值 + 本帧原点**，eyePos 的「减原点再收窄」收进
 	// fillLightData（与灯位置吃同一个 origin 入参 ⟹ 灯侧两出口结构上同空间；
 	// 旧的 `glm::vec3(camera.position)` 是**先收窄**——门关值相同但形态违反本刀契约，已废）。
-	const Light primary = fillLightData(rg, camera.position, origin.position, fresh);
+	const Light primary = fillLightData(rg, camera.position, origin.position, fresh,
+		rg.ctx().get<RtgiGridTuning>().diConsume);
 	// ★M-1b：MDI 采集上下文（门关 = nullopt = emit 逐条形态；判据与预检见 helper/buildMdiShadowPlans）
 	const auto mdiCtx = makeMdiShadowContext(rg, state, frameSlot);
 	const std::array<ShadowVolume, kActiveShadowCascades> shadowVolumes = buildShadowVolumes(

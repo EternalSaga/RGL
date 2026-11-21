@@ -135,11 +135,12 @@ return {
     -- 简化 IBL 直接采 cubemap top-mip 平均（env 线性均值本就 ≈0.56），×10 必过曝。实测
     -- 1.0 时 forward/deferred 建筑与背景曝光正常（docs/archive/phase8_plan.md ②b/③a 记录）。
     environment = {
-        hdr = "env/night_sky_2k.hdr",  -- assets/nightSky 六面折成的等距柱状 HDR（做法见 docs/还债总账 债-195）,
+        hdr = "env/night_sky_2k.hdr",  -- 用户自备 assets/nightSky 六面折成的等距柱状 HDR（不是 Bistro 资产）
         hdr_size = 2048,
-        dir = "skybox/rainbow",
-        faces = { "rainbow_ft.png", "rainbow_bk.png", "rainbow_up.png",
-                  "rainbow_dn.png", "rainbow_rt.png", "rainbow_lf.png" },
+        -- HDR 缺失时的回落 = 同一套夜空六面（Vulkan 层序 +X,−X,+Y,−Y,+Z,−Z；nightSky 上传序 1,3,5,6,2,4）。
+        -- 别回落到 rainbow：那是面序测试图，不是夜景。
+        dir = "skybox/nightSky",
+        faces = { "1.png", "3.png", "5.png", "6.png", "2.png", "4.png" },
         intensity = 1.0,      -- env 强度（④a 后 = SH 卷积全量天空辐照，p50≈4 的天空 π 卷积
                               -- ≈13；1.0 时天光 ≈14× 太阳光 = 影面全蓝，故历史一度压到 0.2）。
                               -- **2026-09-29 按"同材质阴影/受光比"重标定回 1.0**：0.2 时阴影面

@@ -904,7 +904,8 @@ DiStreamResult cpuDiMergePairwiseNeighbor(const DiResSpec& state, const DiResSpe
     booked.canonicalCredit += plan.centerOvercount;
     // 🔴 权重 = `target · (neighbor.weightSum · 份额)`，括号不能少：份额先折进邻居自己的权重和，
     // 再乘它落到当前面上的 target。少乘 target ⟹ 整轮 pairwise 的尺度全错，而这一档**画面看不出来**
-    //（`rtgi_di_out` 无消费者），本轮就是靠 SPIR-V 的 FMul 计数抓到漏乘的。
+    //（当时 `rtgi_di_out` 无消费者；现在有 light.frag binding 57），本轮就是靠 SPIR-V 的 FMul
+    // 计数抓到漏乘的。
     return cpuDiAbsorb(booked, neighbor, random, target,
         target * (neighbor.weightSum * plan.neighborWeight), plan.candidates);
 }

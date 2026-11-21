@@ -152,6 +152,17 @@ float readRtgiFinalBrdf()
     return readRtgiParams().finalParams.x;
 }
 
+/// ReSTIR DI 的**点光源直出门**（scene data `finalParams.y`，读取面只此一份）。
+/// > 0.5 ⟹ `light.frag` 采 binding 57 的 `rtgi_di_out` 并**直接加**（那张图是出射 radiance：
+/// `BRDF·cos·L·visibility·weightSum`，diffuse+specular 已合并）。
+/// CPU 真值 = **图事实** `rtgiDiDecorated`（装配层灌进 `RtgiGridTuning::diConsume` →
+/// `fillRtgiParams`）；不是配置意图 `rtgi.di`——门开而装饰没落图 = 采一张没人写的图。
+/// 门关 ⟹ 0 ⟹ 分支不进，`rtgi_di_out` 一次都不读（binding 57 的 1×1 占位只为 VVL 合法）。
+float readRtgiDiConsume()
+{
+    return readRtgiParams().finalParams.y;
+}
+
 /**
  * ReSTIR 出射口径的 GI 消费（门 `readRtgiFinalBrdf`，见那条）。
  *

@@ -545,14 +545,16 @@ PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
 }
 
 /**
- * 管线烘焙（C1）之前必须领完的**三组消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
- * 六枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
+ * 管线烘焙（C1）之前必须领完的**四组消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
+ * 七枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
  */
 struct PreBakeConsumerSlots {
 	/** 图事实「实时链是否落图」（🔴 必须在调用方 move 走 graphResult **之前**读，见契约 ②）。 */
 	bool rtgiTraceDecorated = false;
 	/** 实时 RTGI 的 binding 52 采样槽（门关 = 1×1 fallback 的槽号，仍然有值）。 */
 	uint32_t rtgiDiffuseSlot = 0u;
+	/** ReSTIR DI 直出的 binding 57 采样槽（门关 = 复用 fallback 槽，shader 门位 0 不读）。 */
+	uint32_t rtgiDiOutSlot = 0u;
 	/** DDGI 体积描述（`rtgi.grid` 的**唯一**一次解析，尺寸往下与消费者槽共用同一份）。 */
 	DdgiVolumeDesc ddgiVolume;
 	/** 图事实「DDGI 是否落图」（同契约 ②）。 */
@@ -564,13 +566,13 @@ struct PreBakeConsumerSlots {
 };
 
 /**
- * C1（`bakePipelineEntries`）之前的三组消费者堆槽（一次领完）。
+ * C1（`bakePipelineEntries`）之前的四组消费者堆槽（一次领完）。
  *
- * ## 为什么这六枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
+ * ## 为什么这七枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
  *
  * 三段代码在搬之前各自带一条注释，而三条说的是**同一句话**（原文在两处出现：
  * 「🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约」）：
- *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/53/54/55 是在 C1 由
+ *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/53/54/55/57 是在 C1 由
  *    `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹ 槽号必须先于 C1 落定；
  *    领晚了不报错，只是条目里指的是另一张图（`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，
  *    所以"漂"的现场是拿到**不同规格**的那张，静默）。
@@ -595,6 +597,22 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache, Resour
 	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
 	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
 		out.rtgiTraceDecorated, runtime.rtgiRestir);
+	// ReSTIR DI 点光源直出门（`light.frag` binding 57 / scene data `finalParams.y`）：
+	// 真值 = **图事实** `rtgiDiDecorated`（四条 DI pass 真的落图），不是配置意图
+	// `rtgi.di`——门开而装饰没落图 = shader 去采一张没人写的 `rtgi_di_out`。同一枚位
+	// 也让 `fillLightData` 把点光从前向数组移进 DI 数组（不双计）。
+	registry.ctx().get<RtgiGridTuning>().diConsume = graph.rtgiDiDecorated;
+	// DI 直出图的采样槽在 **C1 之前**领（light 条目在 assembleBackEnd 里烘 binding 57，
+	// 槽号一经烘进 mapping 即终身有效；与 binding 52 同一条时序纪律）。门关 = 占位槽
+	// 由 `rtgiDiffuseSlot`（1×1 fallback）兜底，shader 门位 0 一次都不读。
+	if (graph.rtgiDiDecorated) {
+		const RtgiStorageTarget diOut = orThrow(
+			ensureRtgiDiOutSlot(rtCache, swapchain.getRenderExtent()),
+			"rtgi_di_out 采样槽（binding 57）领取失败");
+		out.rtgiDiOutSlot = diOut.sampled;
+	} else {
+		out.rtgiDiOutSlot = out.rtgiDiffuseSlot;
+	}
 	out.ddgiVolume = ddgiVolumeFromRuntime(runtime);
 	out.ddgiDecorated = graph.ddgiDecorated;
 	out.ddgiSlots = wireDdgiConsume(rtCache, resources, registry, out.ddgiVolume,
@@ -965,9 +983,9 @@ int main() {
 		// 的完整论述在 `wirePreBakeConsumerSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
 		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 下面 `wirePostBakeTlasSlots`
 		// 那条同一条理由）。门关档各枚的回落形态（1×1 占位图 / 零 buffer）也在那边。
-		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, ddgiVolume, ddgiDecorated, ddgiSlots,
-			aoSlot] = wirePreBakeConsumerSlots(rtCache, vkResources, vkSwapchain, registry,
-				graphResult, configs.runtime);
+		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, ddgiVolume,
+			ddgiDecorated, ddgiSlots, aoSlot] = wirePreBakeConsumerSlots(rtCache, vkResources,
+				vkSwapchain, registry, graphResult, configs.runtime);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
@@ -1033,7 +1051,11 @@ int main() {
 			configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
-			rtgiDiffuseSlot, configs.runtime.rtgiHistoryFix, configs.runtime.rtgiSkyNee,
+			rtgiDiffuseSlot,
+			// ReSTIR DI 点光源直出的 binding 57 采样槽（图事实 rtgiDiDecorated；门关 = 复用
+			// rtgiDiffuseSlot 的 1×1 fallback，shader 门位 0 不读）
+			rtgiDiOutSlot,
+			configs.runtime.rtgiHistoryFix, configs.runtime.rtgiSkyNee,
 			// ReSTIR GI 第 1 段门（与图侧 decorateRtgiTraceOrThrow 同一个配置源）+ 候选数 K
 			//（合法域判点在 RtgiRestirInit，这里只透传）。
 			configs.runtime.rtgiRestir, configs.runtime.rtgiRestirCandidates,
