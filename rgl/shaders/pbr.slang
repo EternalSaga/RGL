@@ -21,6 +21,7 @@
 
 import scene;    // irradianceSH / envBrdfFactor / readSceneLight（SceneLight）/ readEnvIntensity / readEnvMipRange
 import lights;   // 多灯：readLightCount / readGpuLight（lights 自带 binding 24 载体）
+import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：isVeg bool → 具名 enum）
 
 // env 参数（头区契约字段 SceneHeaderBlock::envParams.xy，scene.slang 共用读取面；本结构只是
 // 本地成对取值，无字节偏移）。名字与字段承自 env.slang 的同名结构——刀0 把**读取面**收进着色核
@@ -116,9 +117,11 @@ float3 shadeLightVeg(float3 N, float3 V, float3 albedo, float roughness,
 ///   🔴 0 只有一种来源：RTGI 网格**已含天空**（miss 回落到天空表）时，天空已在 GI 里，
 ///   再留全局 IBL 漫反射 = 双计；docs/rtgi_gt_参考路径追踪.md §3.1 第二行。
 ///   GI 关闭（`grid.x = 0`）时恒 1.0 ⟹ `× 1.0` 逐位不变。
+/// @param mc 材质类别（具名 enum，见 material_class.slang）——植被镜面归零等判据走
+///   `mc.isVegetation()` 具名谓词，不再有 `isVeg` 裸 bool / 开区间魔数（材质类别收敛刀 A′）。
 float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
                     float3 N, float3 V, float3 albedo, float metallic, float roughness,
-                    bool isVeg, EnvParams env, float3 ambientConstant, float aoVisibility,
+                    MaterialClass mc, EnvParams env, float3 ambientConstant, float aoVisibility,
                     float diffuseWeight)
 {
     float3 F0 = lerp(float3(0.04), albedo, metallic);
@@ -129,7 +132,7 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
         float3 irradiance = irradianceSH(N);
         float3 envSpec    = envMap.SampleLevel(envSampler, R, roughness * env.mipRange).rgb;
         return (irradiance / 3.14159265 * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight
-            + envSpec * envBrdfFactor(NdotV, roughness, F0) * (isVeg ? 0.0 : 1.0)) * env.intensity;
+            + envSpec * envBrdfFactor(NdotV, roughness, F0) * (mc.isVegetation() ? 0.0 : 1.0)) * env.intensity;
     }
     return ambientConstant * albedo * (1.0 - metallic) * aoVisibility * diffuseWeight;
 }
@@ -140,7 +143,7 @@ float3 shadeAmbient(TextureCube<float4> envMap, SamplerState envSampler,
 // 🔴 color 作**初值累加**（不是「返回直接光再相加」）——见文件头「累加次序是语义」。
 // shadowFactor 由调用方给（只乘直接光：环境光 IBL 无方向 → 不乘；自发光不乘）。
 float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
-                   float metallic, float roughness, bool isVeg, float shadowFactor,
+                   float metallic, float roughness, MaterialClass mc, float shadowFactor,
                    SceneLight shared)
 {
     uint n = readLightCount();
@@ -149,7 +152,7 @@ float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
         // count=0 回落 @0 头单灯（shadeLightVeg 已含植被透射项 ≈ 其 forward 回落的
         // shadeDirect+shadeTransmit）
         float3 L0 = -shared.direction;
-        color += (isVeg ? shadeLightVeg(N, V, albedo, roughness, L0, shared.color, 1.0)
+        color += (mc.isVegetation() ? shadeLightVeg(N, V, albedo, roughness, L0, shared.color, 1.0)
                         : shadeLight(N, V, albedo, metallic, roughness, L0, shared.color, 1.0))
             * shadowFactor;
     }
@@ -173,7 +176,7 @@ float3 shadeLights(float3 color, float3 N, float3 V, float3 P, float3 albedo,
             }
             if (atten <= 0.0)
                 continue;
-            if (isVeg)
+            if (mc.isVegetation())
                 color += shadeLightVeg(N, V, albedo, roughness, L, gl.color.rgb, atten) * shadowFactor;
             else
                 color += shadeLight(N, V, albedo, metallic, roughness, L, gl.color.rgb, atten)

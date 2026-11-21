@@ -40,6 +40,7 @@ import env;        // 环境 cubemap 采样源（binding 4/5；本 pass 不占 G
 import lights;     // 多灯载体（binding 24）；调用点在 pbr
 import shadow;     // 级联阴影采样（binding 12/13）
 import pbr;        // 🔴 共享着色核：EnvParams/readEnvParams + shadeAmbient + shadeLights
+import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′）
 import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 light.frag 同一份
                    // rtgiIrradiance/rtgiGridReady/rtgiDiffuse，2026-11-02 起透明段也消费）
 
@@ -62,6 +63,9 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     // ── 材质与外观（① 前向侧：从 heap 的 per-object 表读，不经过 G-buffer）──
     float4 texel = baseColorTexture.Sample(baseColorSampler, input.uv);
     const ObjectDraw od = readObjectDraw(drawArgs.objectIndex);
+    // 材质类别收敛刀 A′：宏值（编译期常量，wrapper 注入）转成具名 enum，判据全走谓词。
+    // 刀 B/C 把来源换成 od.materialClass 后本宏消失。
+    const MaterialClass mc = MaterialClass(uint(MATERIAL_CLASS + 0.5));
     float3 albedo = od.baseColor.rgb * texel.rgb;
     // alpha = 材质 baseColor.a × 纹理 a（Phase 5 定的口径，与已删的 forward model_pbr_ibl 同式）。
     // 混合语义 = SRC_ALPHA / ONE_MINUS_SRC_ALPHA（非预乘，见 shader.cppm applyDynamicState 的
@@ -72,7 +76,7 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     // 无阴影。与 deferred 的 class 3 分支（light.frag isUnlit）同语义——那条分支当年是探针重立
     // 到 deferred 时由 aa-coverage 电平自检抓出的 D1 破口（缺表回落 = 被静默当 PBR 打光），
     // 透明侧第一版就把这格填上，不重演一次。
-    if (MATERIAL_CLASS > 2.5)
+    if (mc.isUnlit())
         return float4(albedo, alpha);
 
     ObjectMatrix M = readObjectMatrix(drawArgs.objectIndex);
@@ -93,10 +97,8 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     float roughness = clamp(od.roughnessMetallic.x * orm.g, 0.04, 1.0);
     roughness = normalFiltering(roughness, geoN);  // 几何法线导数估方差抬 roughness（掠射角白噪点）
 
-    // 类别语义与 light.frag 的 emissive.a 分支**同判据同处置**：植被/光源强制电介质。
-    const bool isVeg = MATERIAL_CLASS > 0.5 && MATERIAL_CLASS < 1.5;
-    const bool isLamp = MATERIAL_CLASS > 1.5 && MATERIAL_CLASS < 2.5;
-    if (isVeg || isLamp)
+    // 类别语义与 light.frag 的具名谓词**同判据同处置**：植被/光源强制电介质。
+    if (mc.forcesDielectric())
         metallic = 0.0;
 
     // ── 光照（② 算式在 pbr，与 light.frag 同源）──
@@ -125,7 +127,7 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
         ? lerp(1.0, aoTexLight.Load(int3(int2(svPosition.xy), 0)).r, readAoStrength())
         : 1.0;
     float3 color = shadeAmbient(envMap, envSampler, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
+        mc, env, shared.ambient, 1.0, giConsumed ? 0.0 : 1.0);
     // 位置与 light.frag 一致：shadeAmbient 之后、shadeLights 之前（累加次序是语义）。
     // 屏幕像素坐标 = svPosition.xy（本文件 2026-11-05 起多带一枚 SV_Position 语义参数，与
     // light.frag 的 `input.position.xy` 同值）——实时 GI 门开时 `rtgiIrradiance` 要按它把
@@ -141,13 +143,13 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
         color += rtgiDiffuse(P, N, albedo, metallic, svPosition.xy) * aoOnGi;
     // 阴影只乘直接光（环境光 IBL 无方向 → 不乘；自发光不乘），与 light.frag 同口径。
     const float shadowFactor = sampleShadow1Tap(P, N);
-    color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);
+    color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor, shared);
 
     // 自发光相加（emissiveFactor × emissiveTexture，HDR 域，tonemap 链收）。光源类 ×1/4 = 还原
     // strength 预乘，**与 light.frag 的 isLamp 分支同值**——透明玻璃与不透明玻璃的自发光电平
     // 必须一致，否则"换个 alphaMode 就变亮"。⚠ 这个"同值"是**照抄现役行为**，不是独立判断：
     // 该 0.25 当年补偿的 pack 强度已归位成 1.0 ⟹ 净 4 倍压暗，口径待裁 → 债-131（两处一起改）。
     color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, input.uv).rgb
-        * (isLamp ? 0.25 : 1.0);
+        * mc.emissiveScale();
     return float4(color, alpha);
 }

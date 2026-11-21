@@ -3,6 +3,7 @@ import lights;   // 多灯载体（binding 24）；readLightCount/readGpuLight �
 import sky;      // 天穹射线重建：skyClipToWorld（读 @64 invViewProj）——sky 背景合成（@64 字段名 skyboxInvViewProj 的来历 = 已删的 forward skybox pass，契约字段保留）
 import shadow;   // Phase 11 批 11.2：级联阴影采样（binding 12/13；forward 三个光照风格曾与本路共用，已随刀②.2 删除）
 import pbr;      // 共享着色核（GGX / 植被 / IBL 环境光 / 多灯循环），2026-10-18 刀0 自本文件抽出
+import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A′：替换 emissive.a 开区间判据）
 import rtgi;     // RTGI SH9 探针网格取样面（binding 36..45 + rtgiIrradiance/rtgiGridReady/rtgiDiffuse）
                  //——2026-11-02 自本文件搬出，透明段同吃这一份（docs/rtgi_gt_参考路径追踪.md §3.3/§5）
 
@@ -139,18 +140,18 @@ float4 main(LightInput input) : SV_Target0
     // PBR）。1=植被 / 2=光源 → 强制电介质（已删除的 forward model_vegetation/model_light 均 metallic=0）。
     // 类别 0 恒不取分支 → 标准像素算式逐位不动（D1 基线保持）。
     float4 emis = emissiveTex.Sample(gbufferSampler, uv);
-    const float materialClass = emis.a;
-    const bool isVeg = materialClass > 0.5 && materialClass < 1.5;
-    const bool isLamp = materialClass > 1.5 && materialClass < 2.5;
+    // 材质类别收敛刀 A′：G-buffer emissive.a 存的是类别 tag（0/1/2/3，由 deferred_geometry
+    // 类别变体写入），转成具名 enum，判据全走谓词，不再有 >0.5/<1.5 开区间魔数。
+    // +0.5 round：tag 写的是精确整数（RGBA16F 无精度损失），截断回整数索引。
+    const MaterialClass mc = MaterialClass(uint(emis.a + 0.5));
     // class 3（2026-10-18）：unlit = baseColor 原样出像素（glTF KHR_materials_unlit），
     // 对齐已删除的 forward model.frag（历史对偶）：无光照、无自发光相加、无阴影。此前 deferred 没有 unlit 路
     //（deferred_styles 缺该风格 → 静默回落 deferred_geometry 被当 PBR 打光 = D1 破口，
     // 探针重立时由 aa-coverage 电平自检抓出，docs/archive/图变体收敛_plan.md）。早退在 env 采样前
     // 安全：SampleLevel 显式 LOD 不取偏导（上方 ② 的"现行理由"），sky 分支本就同款早退。
-    const bool isUnlit = materialClass > 2.5;
-    if (isUnlit)
+    if (mc.isUnlit())
         return float4(albedo, 1.0);
-    if (isVeg || isLamp)
+    if (mc.forcesDielectric())
         metallic = 0.0;
 
     SceneLight shared = readSceneLight();     // 共享项：eyePos@12、ambient@36
@@ -228,7 +229,7 @@ float4 main(LightInput input) : SV_Target0
     const bool giConsumed = rtgiGridReady();
     const float iblDiffuseWeight = giConsumed ? 0.0 : 1.0;
     float3 color = shadeAmbient(envMapL, envSamplerL, N, V, albedo, metallic, roughness,
-        isVeg, env, shared.ambient, aoOnIbl, iblDiffuseWeight);
+        mc, env, shared.ambient, aoOnIbl, iblDiffuseWeight);
     // RTGI 静态烘焙的间接漫反射（单次弹射、**只含命中面**）：E_GI / π · albedo（Lambert，
     // 与 shadeAmbient 的漫反射项同一 1/π 口径）。🔴 **rtao 档才乘 AO**（`aoOnGi`）：SSAO 那一条
     // 通道乘的是「还没被 GI 记账的天空/环境光」，两条通道各乘一项、不双施（债-184 的修法本体，
@@ -281,7 +282,7 @@ float4 main(LightInput input) : SV_Target0
 #endif
     // 直接光多灯循环（Phase 8 ③）——算式本体在 pbr.shadeLights（刀0 抽出）。🔴 color 作**初值
     // 累加**进去（不是「返回直接光再相加」）：浮点结合律不成立，抽出前后必须逐次同序
-    color = shadeLights(color, N, V, P, albedo, metallic, roughness, isVeg, shadowFactor, shared);
+    color = shadeLights(color, N, V, P, albedo, metallic, roughness, mc, shadowFactor, shared);
     // ── ReSTIR DI 的点光源直出（门 = scene data finalParams.y，CPU 真值 = 图事实
     // `rtgiDiDecorated`）────────────────────────────────────────────────────────────
     // `rtgi_di_out` 里是 **出射 radiance**：`BRDF·cos·L·visibility·weightSum`（diffuse+specular
@@ -296,6 +297,6 @@ float4 main(LightInput input) : SV_Target0
     // ⚠ **前提已失效**：pack 的 EMISSIVE_STRENGTH 在 2026-09-29 批 11.0c 归位成 1.0（那次只删了
     // forward 侧的 ×1/4，没删这里）⟹ 现在没有预乘可还原，这是一笔净 4 倍压暗。口径待裁 → 债-131
     // （改这里必须连 transparent.frag.slang 同族项一起改，否则透明/不透明玻璃差 4 倍）
-    color += emis.rgb * (isLamp ? 0.25 : 1.0);
+    color += emis.rgb * mc.emissiveScale();
     return float4(color, 1.0);
 }
