@@ -2,6 +2,7 @@ module;
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>  // rootTransformOf（translate/rotate/scale 组装，原 main_scene 的 lambda）
 #include <fmt/format.h>
+#include <filesystem>
 module scene_config:impl;
 
 import scene_config;          // clang 不给 partition impl unit 隐式 import 主接口——必须显式
@@ -13,6 +14,7 @@ import scene_context;
 import lua_config;
 import lua_read;  // 批 0（相对坐标计划）：readVec3 的唯一一份实现（这里与 camera_config_impl 曾各有一份逐行同构副本）
 import asset_profile;  // 债-161 批 B：applyUnitScale（rootTransformOf 的资产单位修正，恒等早退 = 门关逐位不变）
+import material_wiring;  // 材质接线收敛刀 2：从同目录 material_wiring.lua 覆盖 pipelines/两族风格表/pattern
 
 namespace RGL {
 
@@ -535,6 +537,53 @@ void parseStyleMap(const LuaTable& root, const char* key,
 
 }  // namespace
 
+/**
+ * 材质接线收敛刀 2：从 scene.lua **同目录**的 material_wiring.lua 覆盖接线四段
+ * （pipelines / deferred_styles / transparent_styles / material_styles）。
+ *
+ * 为什么是"覆盖"而非"唯一来源"：`defaultSceneConfig()` 是纯函数（无路径、被 15+ 单测钉死），
+ * qa 合成 profile 也自带 scene.lua 且**没有**同目录接线档——这些路径必须逐位不变。
+ * 只有工厂 `configs/` 那份 scene.lua 旁边会拷接线档（RglRuntimeAssets 的 GLOB），于是
+ * "工厂读数据档、其它路径回落 C++ 默认"这一刀既收敛了工厂真相，又不碰任何既有判据。
+ *
+ * 覆盖顺序 = 在 parse* 之后、lint 之前：数据档的值逐字等于原 C++ 默认 + scene.lua 四段
+ * （刀 1 抄过来时逐字段对齐过）⟹ 工厂画面逐位不变。坏档 = unexpected（不静默用默认值）。
+ */
+std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, SceneConfig& cfg) {
+	std::filesystem::path sp{std::string(scenePath)};
+	const std::filesystem::path wiringPath = sp.parent_path() / "material_wiring.lua";
+	std::error_code ec;
+	if (!std::filesystem::exists(wiringPath, ec))
+		return {};  // 门关：qa 合成档 / 测试临时档无接线档 → 保持原样
+	auto w = loadMaterialWiring(wiringPath.string());
+	if (!w)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("material wiring ({}): {}", wiringPath.string(), w.error().message)});
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("material wiring: {} 生效（{} specs / {} routes / {} patterns）",
+			wiringPath.string(), w->specs.size(), w->routes.size(), w->patterns.size());
+
+	// pipelines：cube 内建规格 + 数据档 8 条（顺序 = 数据档数组序，dump 金标准同序）。
+	cfg.pipelines.clear();
+	cfg.pipelines.push_back({"cube", "generated_shaders/cube.mesh.spv",
+		"generated_shaders/cube.frag.spv"});
+	for (const auto& s : w->specs)
+		cfg.pipelines.push_back({s.name, s.mesh, s.frag});
+
+	cfg.materialRules.clear();
+	for (const auto& p : w->patterns)
+		cfg.materialRules.emplace_back(p.pattern, p.style);
+
+	cfg.deferredStyleMap.clear();
+	cfg.transparentStyleMap.clear();
+	for (const auto& r : w->routes) {
+		auto& into = r.family == WiringFamily::Deferred ? cfg.deferredStyleMap
+			: cfg.transparentStyleMap;
+		into[r.style] = r.spec;
+	}
+	return {};
+}
+
 /** loadSceneConfig 定义（接口注释见 scene_config.cppm）：沙箱 dofile + 段调度（entities/pipelines/lights/environment/material_styles/deferred_styles 各 parse* helper，Phase ②b 拆债；原 styles 段随刀②.2 删除）；缺文件回落默认。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<SceneConfig, Error> loadSceneConfig(
 	std::string_view path, SceneKeyTrace* trace) {
@@ -631,6 +680,10 @@ void parseStyleMap(const LuaTable& root, const char* key,
 		parseMaterialStyles(root, cfg, *trace);
 		parseStyleMap(root, "deferred_styles", cfg.deferredStyleMap, *trace);
 		parseStyleMap(root, "transparent_styles", cfg.transparentStyleMap, *trace);
+
+		// 材质接线收敛刀 2：工厂档从同目录 material_wiring.lua 覆盖四段（值逐字同源，逐位不变）。
+		if (auto r = overlayMaterialWiring(path, cfg); !r)
+			return std::unexpected(r.error());
 
 		// 未知键 lint（债-11：scene.lua 里拼错的键此前完全静默）
 		lintUnknownSceneKeys(*trace);

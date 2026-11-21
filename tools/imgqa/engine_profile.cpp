@@ -22,6 +22,8 @@
 #include <stdexcept>
 #include <vector>
 
+import material_wiring;  // 合成 profile 的 styles 段从唯一数据档派生（不再硬编码第二份）
+
 namespace fs = std::filesystem;
 
 namespace RGL::imgqa {
@@ -622,8 +624,8 @@ void writeSyntheticDiagnosticsLua(const std::string& outDir, const ProfileOpts& 
 void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
 {
     std::set<std::string> sceneKeys
-        = {"entities", "material_styles", "deferred_styles", "environment", "light",
-           "spin", "cube", "exposure", "ao"};
+        = {"entities", "material_styles", "deferred_styles", "transparent_styles",
+           "environment", "light", "spin", "cube", "exposure", "ao"};
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
     assertKeys("scene.lua", sceneKeys, knownRootKeys("rgl/base/scene_config_impl.cppm"));
@@ -656,17 +658,14 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
                      : "")
               + " },\n"
         : "";
-    // 原「styles 必须显式写」一段已随刀②.2 删除：forward 的 styles 表与 model_pbr/model_pbr_ibl
-    // 等规格消失，合成 profile 与交付同路（deferred_geometry 起步）。
-    // 表 = **交付配置 configs/scene.lua 的材质名连连看 + deferred_styles**（13.1b 补的判据
-    // 不变：缺 material_styles 则 Emissive/Foliage 全落 pbr = 测的不是交付路径）。对无这些
-    // 材质的探针场景（cornell_box / aa_target）逐位 inert——连连看按材质名命中，探针场景无命中项。
-    const std::string styles =
-        "    material_styles = { { pattern = \"Emissive\", style = \"light\" },\n"
-        "      { pattern = \"Foliage\", style = \"vegetation\" } },\n"
-        "    deferred_styles = { unlit = \"deferred_geometry_unlit\",\n"
-        "      vegetation = \"deferred_geometry_vegetation\",\n"
-        "      light = \"deferred_geometry_light\" },\n";
+    // styles 段从唯一接线数据档 configs/material_wiring.lua 派生（材质接线收敛刀 1）：
+    // 旧版这里硬编码着一份**已退役**的 pattern 表（Emissive→light / Foliage→vegetation，
+    // 出厂 configs/scene.lua 债-161 批 B 已删）和 deferred_styles，与交付真相漂移多年无人发现。
+    // 现在合成 profile 与工厂读同一张表、同一套 schema 校验；读不到/坏档 = 抛（拒绝在默认值上下判据）。
+    auto wiring = loadMaterialWiring(projectRoot() + "/" + std::string(kWiringFileName));
+    if (!wiring)
+        throw std::runtime_error("合成 profile 读接线数据档失败: " + wiring.error().message);
+    const std::string styles = syntheticStyleLua(*wiring);
     writeFile(outDir + "/scene.lua",
         "return {\n" + entities
           + styles

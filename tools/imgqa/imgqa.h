@@ -1052,6 +1052,8 @@ int noteLastCall(const std::string& text);
 
 int cmdSelftest();
 int cmdCheck();
+/// 材质接线表的逐字节 dump（元命令，零引擎零图像）：唯一数据档 + 共享装载器，搬家金标准。
+int cmdWiring();
 int cmdRefuse(const std::string& name);
 int cmdAttribution(const std::string& glb, const std::string& camera);
 int cmdFaces(const std::string& glb, const std::string& piece, bool shadowPass,

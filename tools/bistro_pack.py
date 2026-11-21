@@ -10,8 +10,16 @@
 # material names (".DoubleSided") survive -> restore STANDARD glTF fields here:
 #   doubleSided  : material name contains ".DoubleSided"
 #   MASK + cutoff: baseColor PNG alpha non-trivial (PIL scan; no PIL -> skip MASK)
-#   KHR_materials_emissive_strength: on emissive materials (official strength unknown --
-#     not in .pyscene/README; EMISSIVE_STRENGTH below is a look-dev value, not a source value)
+#   KHR_materials_emissive_strength: on emissive materials. EMISSIVE_STRENGTH below is a
+#     baseline look-dev value, NOT the official one: the official global multiplier
+#     (`emissiveFactor *= 1000`) lives in the scene's .pyscene -> step 3c multiplies it onto
+#     this baseline (Wine + --pyscene => strength 1000.0).
+# Falcor .pyscene backfill (2026-11-21, `--pyscene X.pyscene`): the lines above only recover
+# what survives the FBX round-trip. The official material parameters that FBX cannot carry
+# at all (specularTransmission / IOR / volumeAbsorption / nestedPriority, glass doubleSided,
+# and the global `emissiveFactor *= 1000`) live ONLY in the scene's .pyscene. Parsing + the
+# Falcor->glTF mapping are a separate module: tools/pyscene_materials.py (ast-based, no exec).
+# Omitting --pyscene leaves this script's behaviour byte-identical to before.
 import sys, os, json, struct, subprocess, tempfile, math
 
 # Tangent baking (2026-09-13, plan A): assimp glTF exporter never writes the core
@@ -35,16 +43,38 @@ import sys, os, json, struct, subprocess, tempfile, math
 #   （注：forward 路已随图变体收敛刀②.2 删除，本段是当年 D1 对等修复的历史论证；
 #    今天 ×1/4 只剩 deferred light.frag 的光源类分支一处。）
 EMISSIVE_STRENGTH = 1.0   # engine loader premultiplies into emissiveFactor
+                          # （`--pyscene` 传了时，官方全局倍率会乘在这个基准上 → Wine = 1000.0）
 # Wet-pavement roughness 缩放（2026-09-29）：effective = 本值 × ORM.G(0.737) ≈ 0.12（水膜）。
 # 逐条依据见下方 roughnessFactor 处的注释。
 WET_ROUGHNESS_SCALE = 0.163
 ALPHA_CUTOFF = 0.5        # glTF default
 
-if len(sys.argv) < 4:
-    print("usage: pack.py OUT.gltf TEXTURE_DIR OUT.glb [MAXSIDE]")
+USAGE = "usage: pack.py OUT.gltf TEXTURE_DIR OUT.glb [MAXSIDE] [--pyscene X.pyscene]"
+
+# 先从参数里摘掉 --pyscene（可选），剩下按原样当位置参数读 ⟹ **不传时后面的代码路径
+# 与改动前逐字相同**，其它资产（SunTemple / EmeraldSquare / ZeroDay / bistro_exterior）产物不变。
+argv = sys.argv[1:]
+PYSCENE = None
+_flag = next((k for k, a in enumerate(argv) if a == "--pyscene"), None)
+if _flag is not None:
+    if _flag + 1 >= len(argv):
+        print(USAGE)
+        print("FAIL: --pyscene 后面要跟一个 .pyscene 路径")
+        sys.exit(2)
+    PYSCENE = argv[_flag + 1]
+    del argv[_flag:_flag + 2]
+_unknown = [a for a in argv if a.startswith("--")]
+if _unknown:
+    # 打错的开关若被静默当成位置参数（旧代码按位置取参数，会一路取到错的值），
+    # 产物会缺字段而回显照样好看 —— 最难查的一类，故就地拒绝。
+    print(USAGE)
+    print(f"FAIL: 不认识的参数 {_unknown}")
     sys.exit(2)
-GLTF, TEXDIR, OUTGLB = sys.argv[1], sys.argv[2], sys.argv[3]
-MAXSIDE = int(sys.argv[4]) if len(sys.argv) > 4 else 0
+if len(argv) < 3:
+    print(USAGE)
+    sys.exit(2)
+GLTF, TEXDIR, OUTGLB = argv[0], argv[1], argv[2]
+MAXSIDE = int(argv[3]) if len(argv) > 3 else 0
 
 g = json.load(open(GLTF, "r"))
 geombin = os.path.join(os.path.dirname(GLTF), "out.bin")
@@ -298,6 +328,25 @@ for m in materials:
         n_str += 1
 # extensionsUsed = 材质实际使用的扩展（step 5 统一重建——assimp 中间件 over-declare：
 # specular 被本脚本删除、volume/ngon 从未出现在材质里，残留即 conformant 违规）
+
+# 3c. Falcor .pyscene backfill（`--pyscene` 才跑；必须在 3b 之后 —— emissive 基准值由 3b 写、
+#     这里按「原值 × 官方倍率」放大；也必须在 step 5 重建 extensionsUsed 之前）。
+# 解析/映射的实现在 tools/pyscene_materials.py（那条职责见它的头注释），这里只做接线。
+# 放在 if 里 import：不传 --pyscene 时本脚本连这个模块都不加载，改动前的路径保持零依赖。
+if PYSCENE:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pyscene_materials import apply_to_gltf_materials, parse_pyscene
+    data = parse_pyscene(PYSCENE)
+    ps = apply_to_gltf_materials(materials, data, emissive_default=EMISSIVE_STRENGTH,
+                                 warn=lambda msg: print(msg))
+    print(f".pyscene {os.path.basename(PYSCENE)}: materials={len(data['materials'])} "
+          f"emissive x{data['emissive_multiplier']:g} -> doubleSided={ps['doubleSided']} "
+          f"factors={ps['factors']} ior={ps['ior']} transmission={ps['transmission']} "
+          f"volume={ps['volume']} nested={ps['nested']} emissive={ps['emissive']} "
+          f"skipped_in_pyscene={len(data['skipped'])}"
+          + (f" missing_in_gltf={ps['missing']}" if ps["missing"] else ""))
+    for line in data["skipped"]:
+        print(f"  .pyscene {line}")
 
 # 4. Assemble BIN: geometry (padded) + png blobs.
 geompad = (b"\x00" * ((-len(geom)) & 3))

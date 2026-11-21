@@ -856,32 +856,11 @@ export class ShaderRegistry {
 				"cube", "generated_shaders/cube.mesh.spv", "generated_shaders/cube.frag.spv"};
 			return &defaultCube;
 		}
-		// 模型 frag 两族八条（deferred_geometry×4 写 5-MRT G-buffer / transparent×4 前向着色
-		// 只写一张色附件）。**表驱动而不是 if 链**：透明混合管线刀1 一次加四条，逐条 if 让本函数
-		// 控制复杂度 +4（kTailSpecs 当年就是为躲这个改成表的），而表长写错 = 编译期直接红
-		//（brace-init 元素数与 std::array<N> 不符）。两族必须**同数同形**：blend 与类别是两个
-		// 独立维度，缺哪一格 = 那一格的图元静默走错着色（scene_config::resolvePipelineSpecName）。
-		static const std::array<RGL::PipelineSpec, 8> kMeshFragSpecs{{
-			{"deferred_geometry", "generated_shaders/model.mesh.spv",
-				"generated_shaders/deferred_geometry.frag.spv"},
-			{"deferred_geometry_vegetation", "generated_shaders/model.mesh.spv",
-				"generated_shaders/deferred_geometry_vegetation.frag.spv"},
-			{"deferred_geometry_light", "generated_shaders/model.mesh.spv",
-				"generated_shaders/deferred_geometry_light.frag.spv"},
-			{"deferred_geometry_unlit", "generated_shaders/model.mesh.spv",
-				"generated_shaders/deferred_geometry_unlit.frag.spv"},
-			{"transparent", "generated_shaders/model.mesh.spv",
-				"generated_shaders/transparent.frag.spv"},
-			{"transparent_vegetation", "generated_shaders/model.mesh.spv",
-				"generated_shaders/transparent_vegetation.frag.spv"},
-			{"transparent_light", "generated_shaders/model.mesh.spv",
-				"generated_shaders/transparent_light.frag.spv"},
-			{"transparent_unlit", "generated_shaders/model.mesh.spv",
-				"generated_shaders/transparent_unlit.frag.spv"},
-		}};
-		for (const auto& s : kMeshFragSpecs)
-			if (std::strcmp(s.name.c_str(), name) == 0)
-				return &s;
+		// 模型 frag 两族八条的**硬编码回落表已删**（材质接线收敛刀 2.2）：这 8 条规格的
+		// 唯一真相源 = `configs/material_wiring.lua` 的 specs 段，工厂路径经 loadSceneConfig
+		// 的同目录覆盖、qa/合成/测试路径经 defaultSceneConfig() 的 9 条默认 pipelines 进入
+		// `styles`（本函数上方的 `styles.find(name)`）——所有生产路径都拿得到全规格，不再需要
+		// 第三份硬编码副本。两族同数同形的校验现在在装载器（material_wiring）里，不是编译期表长。
 		if (const RGL::PipelineSpec* light = RGL::findLightSpec(name))
 			return light;
 		// 尾部词表（tonemap/shadow/izb_mask/ao/taa）：批 12.6 起表驱动查表——旧 if 链

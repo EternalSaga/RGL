@@ -274,6 +274,7 @@ style-check *ARGS="":
 tools-check:
     @cmake --build {{ BUILD }} --target imgqa
     @{{ BUILD }}/tools/imgqa/imgqa selftest
+    @python3 tools/pyscene_materials_selftest.py
     @cmake --build {{ BUILD }} --target meshlet_pack
     @just lua-stub-check
 

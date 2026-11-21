@@ -824,6 +824,7 @@ add_executable(imgqa
     rig_shadow_field.cpp
     probe.cpp
     registry_read.cpp
+    wiring.cpp  # `wiring`：材质接线表的逐字节 dump（唯一数据档 configs/material_wiring.lua + 共享装载器 material_wiring）。不起引擎、纯数据；搬家金标准 = 前后 diff 逐字节相同
     # `rtgi-hits`（RTGI 批 2 刀 4b-1：逐像素闭式对拍，brief = docs/rtgi批2_场景TLAS.md §1.10）。
     # 缝按**职责**切四个 TU（每层失效形态不同，混在一起红了分不清是谁坏）：
     #   · imgqa_lua_data.cpp   = **数据档读取**（full Lua via `lua_config` → LuaValue 树）。拆出来

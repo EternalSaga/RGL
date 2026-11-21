@@ -1,5 +1,5 @@
-// imgqa CLI。子命令：selftest / check / refuse / args / attribution / faces / switch / izb / swim /
-// probe / temporal / temporal-residual / temporal-motion / temporal-feedback /
+// imgqa CLI。子命令：selftest / check / wiring / refuse / args / attribution / faces / switch / izb /
+// swim / probe / temporal / temporal-residual / temporal-motion / temporal-feedback /
 // temporal-flicker / temporal-homography / aa-coverage / taa-swim / shadow-softness /
 // shadow-kernel-scale / shadow-grain / shadow-cascade-seam / shadow-caster-survival /
 // shadow-cutout / blend-sort / diffstruct / diffblock / note / readback / ao-gt。
@@ -196,6 +196,7 @@ int dispatch(const std::string& cmd, const Args& P)
     static const std::map<std::string, int (*)()> kMeta = {
         { "selftest", cmdSelftest },
         { "check", cmdCheck },
+        { "wiring", cmdWiring },
         { "shadow-softness", cmdShadowSoftness },
         { "shadow-kernel-scale", cmdShadowKernelScale },
         { "shadow-grain", cmdShadowGrain },

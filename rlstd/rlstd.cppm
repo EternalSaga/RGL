@@ -191,6 +191,7 @@ using std::ifstream;
 using std::ios;
 using std::ios_base;
 using std::istream;
+using std::istreambuf_iterator;  // 2026-11-21 材质接线档文本层守卫读源用
 using std::streamoff;  // 2026-10-12 补（★0-b1）：meshlet_asset 读产物文件 tellg 尺寸用
 using std::ostream;
 using std::ofstream;

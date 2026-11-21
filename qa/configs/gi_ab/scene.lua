@@ -66,63 +66,11 @@ return {
     -- 4K 黑屏 UAF 复验（2026-08-28）：真实 4K 纹理（非合成 TEXTURE_FORCE_SIZE）+ 目标 <2048（截图默认 1280x720）
     -- = §十 4K 黑屏的精确配置；master（TexturePool 生命周期已修）上复跑，黑 = 独立内核问题，正常 = §十 定性改写为 UAF
     -- model = "models/transparent.glb",  -- Phase 5 透明排序测试（无纹理，4 primitive：2 OPAQUE + 2 BLEND α=0.25）
-    pipelines = {
-        {
-            name = "cube",
-            mesh = "generated_shaders/cube.mesh.spv",
-            frag = "generated_shaders/cube.frag.spv",
-        },
-        {
-            name = "deferred_geometry_vegetation",
-            mesh = "generated_shaders/model.mesh.spv",  -- Phase 8 批次 F：植被 deferred 几何变体（class 1 → emissive.a）
-            frag = "generated_shaders/deferred_geometry_vegetation.frag.spv",
-        },
-        {
-            name = "deferred_geometry_light",
-            mesh = "generated_shaders/model.mesh.spv",  -- Phase 8 批次 F：光源 deferred 几何变体（class 2 → emissive.a）
-            frag = "generated_shaders/deferred_geometry_light.frag.spv",
-        },
-        {
-            name = "deferred_geometry_unlit",
-            mesh = "generated_shaders/model.mesh.spv",  -- class 3 → emissive.a：unlit 本色（KHR_materials_unlit；2026-10-18 补 D1 破口）
-            frag = "generated_shaders/deferred_geometry_unlit.frag.spv",
-        },
-    },
-    -- forward 规格（model/model_pbr/model_phong/model_pbr_ibl/model_vegetation/model_light）、
-    -- skybox 规格与 styles 表已随图变体收敛刀②.2 删除（docs/archive/图变体收敛_plan.md §5）。
-    -- 本段非空 = 整表覆盖 C++ 默认集；deferred_geometry 本体与 transparent 族四条经 findSpec 的
-    -- C++ 回落词表（kMeshFragSpecs）命中，不必在此列出。
-
-    -- 材质风格（deferred_styles 的键）的第一来源 = **资产 sidecar 的精确名登记**：
-    -- models/<name>.rgl.lua 的 materials 段，装载期并进图元（GltfPrimitive::style，债-161）。
-    -- bistro 的 22 条（12 light + 10 vegetation，按实测全量枚举）已登记进它的 sidecar，
-    -- 本块随之删除；C++ 默认集也一并清空 ⟹ 出厂态回落面为空。
-    -- material_styles 保留为**未登记资产的兜底**（有序首个命中；命中会被装载期审计一次一个
-    -- 材质名点名，pattern 表清零即删）。写它 = 靠材质名子串猜分类，能登记就别回落。
-    -- ⚠ light.frag 的 isLamp 分支（×1/4 自发光电平，取值已裁 → 债-131）入口 = 风格键 "light"，
-    --   现在吃的是登记，不再是名字猜测。
-    -- Phase 8 批次 F：风格→deferred 路线规格名（未列风格回落 deferred_geometry 本体；
-    -- 变体把类别写进 G-buffer emissive.a，light pass 按类分支——当年对齐的是 forward 专属
-    -- 视觉（历史对偶，forward 已随刀②.2 删除）。
-    -- ⚠ unlit 2026-10-18 起**必须在榜**：KHR_materials_unlit 材质回落 deferred_geometry
-    --   = 被静默当 PBR 打光（D1 破口，aa-coverage 电平自检实测抓出，见类 3 变体头注）
-    deferred_styles = {
-        unlit = "deferred_geometry_unlit",
-        vegetation = "deferred_geometry_vegetation",
-        light = "deferred_geometry_light",
-    },
-    -- 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：**同一批风格键**在透明族里的落点。
-    -- 为什么两张表而不是一条命名约定：约定 = 靠字符串猜的第二个真相源，加风格/改名时没有
-    -- 任何东西替你核对两族是否同数；表是显式的，缺哪一格回落哪一格写在 resolvePipelineSpecName。
-    -- 分工：材质名经 sidecar 登记（未登记时 material_styles 兜底）得**风格键**，
-    -- alphaMode=="BLEND" 决定查**哪张表**
-    --（blend 图元永不查 deferred_styles —— 透明 pass 只挂一张色附件，5-MRT 条目画进去是
-    -- VVL 才炸的形态），风格键决定族内哪一支。pbr 不上榜 = 两族的回落值本身。
-    transparent_styles = {
-        unlit = "transparent_unlit",
-        vegetation = "transparent_vegetation",
-        light = "transparent_light",
-    },
+    -- ── 管线规格 / 两族风格表：材质接线收敛刀 2，回落 defaultSceneConfig() 的 9 条 ──────
+    -- pipelines / deferred_styles / transparent_styles 原四段（cube+3 变体、各 3 格）删去，
+    -- 值与 defaultSceneConfig() 逐字相同 ⟹ 逐位不变。工厂档改从同目录 material_wiring.lua
+    -- 覆盖（见 configs/scene.lua），这些 qa 冻结档无接线档 → 回落 C++ 默认，仍是 9 条完整规格。
+    -- kMeshFragSpecs 回落词表已随刀 2.2 删除：所有路径都从 cfg.pipelines 拿到全规格。
 
     -- Phase 5.5 环境 cubemap（缺段 = 不启用）。faces 按 Vulkan 层序 0-5 = (+X,−X,+Y,−Y,+Z,−Z)
     -- 排列，素材面顺序定案表见 git:phase5_5_plan.md（rainbow 方案 B：ft,bk,up,dn,rt,lf；

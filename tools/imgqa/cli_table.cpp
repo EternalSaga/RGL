@@ -43,6 +43,17 @@ std::vector<SubcommandSpec> specsMetaAndRig()
             false,
             "",
         },
+        /* wiring */
+        SubcommandSpec{
+            "wiring",
+            "材质接线表逐字节 dump（唯一数据档 + 共享装载器；不起引擎）",
+            {
+            },
+            {
+            },
+            false,
+            "",
+        },
         /* refuse */
         SubcommandSpec{
             "refuse",

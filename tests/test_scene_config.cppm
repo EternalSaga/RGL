@@ -3883,4 +3883,59 @@ TEST_CASE("债-129 开放 map 不钻（前缀条件的判据本体）：scene de
 	CHECK_FALSE(containsKey(trace.present, "deferred_styles.my_style_z1"));
 }
 
+TEST_CASE("material wiring 刀2：scene.lua 同目录有接线档则覆盖四段；无则不碰（qa/测试回落默认）") {
+	namespace fs = std::filesystem;
+	const fs::path dir = fs::temp_directory_path() / "rgl_wiring_overlay_cfg";
+	fs::create_directories(dir);
+	const fs::path scenePath = dir / "scene.lua";
+	const fs::path wiringPath = dir / "material_wiring.lua";
+	{
+		std::ofstream(scenePath) << "return { spin = false }\n";
+		std::ofstream(wiringPath) << R"(
+return {
+  fallback = { deferred = "d0", transparent = "t0" },
+  specs = {
+    { name = "d0", mesh = "m.spv", frag = "d0.spv" },
+    { name = "t0", mesh = "m.spv", frag = "t0.spv" },
+  },
+  routes = {
+    { style = "unlit", family = "deferred", spec = "d0" },
+    { style = "unlit", family = "transparent", spec = "t0" },
+  },
+  patterns = { { pattern = "Emissive", style = "light" } },
+}
+)";
+	}
+	auto over = loadSceneConfig(scenePath.string());
+	REQUIRE(over.has_value());
+	// 四段被数据档覆盖：cube + 数据档 2 specs = 3 条；两族各 1 条；pattern 1 条。
+	CHECK(over->pipelines.size() == 3);
+	CHECK(over->pipelines[0].name == "cube");
+	CHECK(over->pipelines[1].name == "d0");
+	CHECK(over->pipelines[2].name == "t0");
+	CHECK(over->deferredStyleMap.size() == 1);
+	CHECK(over->deferredStyleMap.at("unlit") == "d0");
+	CHECK(over->transparentStyleMap.size() == 1);
+	CHECK(over->transparentStyleMap.at("unlit") == "t0");
+	CHECK(over->materialRules.size() == 1);
+	CHECK(over->materialRules[0].first == "Emissive");
+
+	// 同目录接线档删掉 → 回落 C++ 默认四段（9 管线 + 两族各 3 + 空 pattern），不报错。
+	fs::remove(wiringPath);
+	auto plain = loadSceneConfig(scenePath.string());
+	REQUIRE(plain.has_value());
+	CHECK(plain->pipelines.size() == 9);
+	CHECK(plain->deferredStyleMap.size() == 3);
+	CHECK(plain->materialRules.empty());
+
+	// 坏接线档 → unexpected（不静默用默认）。
+	{ std::ofstream(wiringPath) << "return { fallback = {} }\n"; }
+	auto broken = loadSceneConfig(scenePath.string());
+	CHECK_FALSE(broken.has_value());
+
+	fs::remove(scenePath);
+	fs::remove(wiringPath);
+	fs::remove(dir);
+}
+
 }  // namespace RGL
