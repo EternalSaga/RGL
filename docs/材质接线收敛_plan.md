@@ -112,10 +112,21 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     defaultSceneConfig 6→4、透明风格表 3→1。验收：出厂锚 `649ede97…` 逐位不变（出厂 0 BLEND，
     unlit SPV 1.9KB vs base 53KB 证明确实无光照代码）；`just test` 1352 全绿。
     ⚠ 出厂图 0 BLEND ⟹ 透明段改动无像素覆盖；透明 A/B 真判据需带 BLEND 资产的测试场景（债-134 弱判据边界）。
-  - **D（路由收尾）**：`resolvePipelineSpecName` 只留选族；material_wiring routes 改 `style→class`、
-    重写 checkPaired；`defaultSceneConfig` 9→3。
+  - **D（路由收尾，实质已由 B/C 完成，剩余为可选清理）**：routes 已简化到只剩 unlit 一格（风格维度
+    从两族退到无）、checkPaired 已作废、defaultSceneConfig 9→4（cube + deferred + transparent +
+    unlit）。`resolvePipelineSpecName` 的风格查表现在近乎空（deferred 空表恒回落、透明仅 unlit 一
+    格），仍是可用扩展点，**不再削**——再删只剩几行字符串逻辑，却要重跑全部路由测试、有破坏逐位
+    锚的风险，收益不抵风险（AGENTS「换路径信号」）。若将来要收，正解是把 class 派生改成消费
+    resolvePipelineSpecName 的已解析风格（消除 classFromStyle 内的 pattern 字符串与配置层的第二来源），
+    那要动 C1→C2 数据流，单独立项。
   - **不做**：Slang 泛型 `-specialize`（A′ 的运行时 enum 谓词已够；泛型收益是"一份源码+折叠分支"，
     成本是新 cmake 函数 + 先实测 `-specialize` 能否喂 enum case；运行时版逐位达标就可不做）。
+
+**最终验收（A/A′/B/C 全部落地后）**：`just build` / `just test`（1352 全绿）/ `just tools-check` /
+`just checks --strict` 全绿；出厂锚 `649ede97…` 连拍两次逐位命中。Spv 数 8→3（deferred 1 +
+transparent base + unlit），6 个 `#define MATERIAL_CLASS` wrapper 文件全删，开区间魔数 `>0.5/<1.5`
+在类别判断处归零，每处判断都是具名 enum 谓词。C++ 侧与 shader 侧共用反射生成的同一个
+`MaterialClass` enum（case 值 schema 单一真相 + 反射面 3 对 shader 锚点）。
 
 基线锚（本 worktree，改动前）：`649ede97…`（`tools/smoke.py shot --start-frame 64`）。
 
