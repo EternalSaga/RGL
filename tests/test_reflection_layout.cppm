@@ -115,19 +115,24 @@ TEST_CASE("SceneLight：48B = 4×vec3 紧排（scalar layout 指纹：std140 会
 	CHECK(offsetof(SceneLight, ambient) + sizeof(glm::vec3) == sizeof(SceneLight));
 }
 
-TEST_CASE("ObjectDraw：48B = 4+4+8+16+16 无空洞；u32 对恰好拼 8B 槽") {
+TEST_CASE("ObjectDraw：52B = 4+4+8+16+16+4 无空洞；materialClass 尾追加（材质类别收敛刀 A）") {
 	// 成员尺寸和 == sizeof 是"无 padding"的充分断言（字段序固定在本断言集里）。
-	static_assert(sizeof(ObjectDraw) == 48);
+	static_assert(sizeof(ObjectDraw) == 52);
 	CHECK(sizeof(uint32_t) + sizeof(uint32_t) + sizeof(glm::vec2) + sizeof(glm::vec4) +
-			  sizeof(glm::vec4) == sizeof(ObjectDraw));
+			  sizeof(glm::vec4) + sizeof(MaterialClass) == sizeof(ObjectDraw));
 	CHECK(offsetof(ObjectDraw, totalTriangles) == 0);
 	CHECK(offsetof(ObjectDraw, vertexOffset) == 4);
 	CHECK(offsetof(ObjectDraw, roughnessMetallic) == 8);
 	CHECK(offsetof(ObjectDraw, baseColor) == 16);
 	CHECK(offsetof(ObjectDraw, emissive) == 32);
-	CHECK(offsetof(ObjectDraw, emissive) + sizeof(glm::vec4) == sizeof(ObjectDraw));
+	CHECK(offsetof(ObjectDraw, materialClass) == 48);
 	// baseColor−emissive 间距 16（shader 端按下标读这两槽，间距错 = 颜色串 emissive）
 	CHECK(offsetof(ObjectDraw, emissive) - offsetof(ObjectDraw, baseColor) == 16u);
+	// 具名 enum case 值与 schema/shader 锚点同值（生成物是唯一真相源）。
+	CHECK(static_cast<uint32_t>(MaterialClass::Pbr) == 0u);
+	CHECK(static_cast<uint32_t>(MaterialClass::Vegetation) == 1u);
+	CHECK(static_cast<uint32_t>(MaterialClass::Light) == 2u);
+	CHECK(static_cast<uint32_t>(MaterialClass::Unlit) == 3u);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

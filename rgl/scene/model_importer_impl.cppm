@@ -10,6 +10,7 @@ import model_importer;  // clang 不给 partition impl unit 隐式 import 主接
 import rlstd;
 import rlvk;
 import rllogger;
+import material_class;  // classFromStyle（材质类别派生；查序同 resolvePipelineSpecName 风格键部分）
 import diagnostics;  // vtx_canary 诊断单例（configs/diagnostics.lua）
 import vkerror;
 import VmaRaii;
@@ -287,7 +288,8 @@ static std::map<int, uint32_t> buildMaterialAssets(RGL::AssetTable& assets,
 		materialOfIndex[index] = assets.addMaterial(
 			MaterialAsset{prim.baseColor, textureId, prim.alphaModeBlend,
 				prim.metallic, prim.roughness, prim.unlit, prim.emissive,
-				prim.alphaModeMask, prim.alphaCutoff, prim.doubleSided});
+				prim.alphaModeMask, prim.alphaCutoff, prim.doubleSided,
+				classFromStyle(prim.unlit, prim.style, prim.materialName)});
 	}
 	return materialOfIndex;
 }
@@ -306,7 +308,8 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 			mat.metallic != prim.metallic || mat.roughness != prim.roughness ||
 			mat.unlit != prim.unlit || mat.emissive != prim.emissive ||
 			mat.alphaModeMask != prim.alphaModeMask || mat.alphaCutoff != prim.alphaCutoff ||
-			mat.doubleSided != prim.doubleSided) {
+			mat.doubleSided != prim.doubleSided ||
+			mat.materialClass != classFromStyle(prim.unlit, prim.style, prim.materialName)) {
 			throw std::runtime_error(fmt::format(
 				"glTF material inconsistency: primitive {} (materialIndex {})", i, prim.materialIndex));
 		}

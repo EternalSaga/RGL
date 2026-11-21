@@ -64,19 +64,19 @@ namespace {
 
 /** 手抄的四个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
  *  期望值来源是**手算**：矩阵表 256 + 4096×64 / MVP 263424 + 4096×64 /
- *  材质表 525824 + 4096×48 / 簇区间表 724224 + 4096×16。 */
+ *  材质表 525824 + 4096×52 / 簇区间表 740608 + 4096×16（材质类别收敛刀 A 把 draw stride 48→52）。 */
 constexpr uint32_t kSentinelMatrix = 262400;
 constexpr uint32_t kSentinelMvp = 525568;
-constexpr uint32_t kSentinelDraw = 722432;
-constexpr uint32_t kSentinelCluster = 789760;
+constexpr uint32_t kSentinelDraw = 738816;
+constexpr uint32_t kSentinelCluster = 806144;
 
 /** 手抄的四张表基址与 stride（同上，独立写死，不复用被测常量做期望值）。 */
 constexpr uint32_t kBaseMatrix = 256;
 constexpr uint32_t kBaseMvp = 263424;
 constexpr uint32_t kBaseDraw = 525824;
-constexpr uint32_t kBaseCluster = 724224;
+constexpr uint32_t kBaseCluster = 740608;
 constexpr uint32_t kStrideMatrix = 64;
-constexpr uint32_t kStrideDraw = 48;
+constexpr uint32_t kStrideDraw = 52;
 constexpr uint32_t kStrideCluster = 16;
 constexpr uint32_t kCapacity = 4096;
 

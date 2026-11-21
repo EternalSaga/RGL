@@ -173,11 +173,11 @@ export inline constexpr uint32_t kSceneDataMvpTableSentinelOffset =
  * 仍剩 baseColor/roughnessMetallic/totalTriangles/vertexOffset 是 per-object 数据，一并
  * 进 heap，DrawArgs 最终只留 objectIndex（4B push）——彻底绕开 NV DGC push 挂死）。
  * 基址 = MVP 表尾按 256 取整（263424 + 4097×64 = 525632 → 525824，scene.slang 字面量同值，下方
- * static_assert 钉死）。stride 48（`ObjectDraw`，scene_forward_types_generated 生成；
- * Phase 8 ③ 加 emissive 后 32→48）。 */
+ * static_assert 钉死）。stride 52（`ObjectDraw`，scene_forward_types_generated 生成；
+ * Phase 8 ③ 加 emissive 后 32→48；材质类别收敛刀 A 尾追加 MaterialClass 后 48→52）。 */
 export inline constexpr uint32_t kSceneDataDrawTableOffset =
 	alignUp(kSceneDataMvpTableOffset + kSceneDataMvpTableBytes, kSceneRegionAlign);
-export inline constexpr uint32_t kSceneDrawStride = 48;
+export inline constexpr uint32_t kSceneDrawStride = 52;  // ObjectDraw 尾追加 MaterialClass（材质类别收敛刀 A）
 /** 材质表**区字节数** = (可用容量 + 1 个哨兵元素) × stride（批 T0，§9.9）。 */
 export inline constexpr uint32_t kSceneDataDrawTableBytes =
 	(kSceneMatrixCapacity + 1u) * kSceneDrawStride;
@@ -194,7 +194,8 @@ static_assert(kSceneDrawStride == sizeof(ObjectDraw),
 /** Phase 8 批次 ④a：漫反射辐照度 SH9 区（追加于材质表之后——既有各区基址逐字节不动 diff0）。
  * 9 × vec4 = 144B（.xyz=系数、.w 留白；CPU env 加载期从等距柱状源余弦加权投影 radiance，
  * shader scene.slang irradianceSH(N) 做辐照度卷积）。
- * 基址 = 材质表尾按 256 取整（525824 + 4097×48 = 722480 → 722688；Phase 8 ③ stride 32→48 后本区随之后移）。
+ * 基址 = 材质表尾按 256 取整（525824 + 4097×52 = 739072；Phase 8 ③ stride 32→48、材质类别收敛刀 A
+ * 48→52 后本区随之后移）。
  * 消费端（迁移批 2 起）= scene.slang `ConstantBuffer<IrradianceBlock> sceneIrradiance`
  * （binding 27，本区**子范围 UBO 描述符**，SceneDataService::ensure 写一次）——shader 侧零
  * 字节字面量，本区不再需要「C++ 常量 == shader 字面量」的 static_assert（批 1 湿面同判据：
@@ -421,8 +422,8 @@ export inline constexpr uint32_t kSceneDataTaaBytes =
 // 确认 SSR / 湿面 / 簇区间等下游绊线同步）。
 static_assert(kSceneDataTaaBytes == 192u,
 	"TaaParamsBlock (reflection-generated) size out of sync with TAA region bytes");
-static_assert(kSceneDataTaaOffset == 723456,
-	"TAA region base drifted from the documented offset 723456");
+static_assert(kSceneDataTaaOffset == 739840,
+	"TAA region base drifted from the documented offset 739840");
 
 /*
  * 契约字段 `TaaParamsBlock::prevContentShift`（@区基址 + 144）：批 13.5 历史基空间修正
@@ -637,8 +638,8 @@ export inline constexpr uint32_t kSceneDataSsrBytes =
 // 已无字节字面量（迁移批 S-3），搬家时本 assert 红 = 强制确认湿面/簇区间等下游绊线同步。
 static_assert(kSceneDataSsrBytes == 96u,
 	"SsrParamsBlock (reflection-generated) size out of sync with SSR region bytes");
-static_assert(kSceneDataSsrOffset == 723712,
-	"SSR region base drifted from the documented tail offset 723712");
+static_assert(kSceneDataSsrOffset == 740096,
+	"SSR region base drifted from the documented tail offset 740096");
 
 /** Phase 15 批 15.2 子步 A 湿面参数区（2×vec4, 32B）= 身份调制系数 + 空间变化参数
  *  （尾区追加，既有偏移逐字节不动 diff0，先例 = 批 11.2 阴影 VP 区 / 批 12.6 TAA 区 /
@@ -720,8 +721,8 @@ export inline constexpr uint32_t kSceneDataClusterRangeSentinelOffset =
 	kSceneDataClusterRangeOffset + kSceneDataClusterRangeCapacity * kSceneDataClusterRangeStride;
 // 钉的是「C++ 常量 == 已知的基址/布局」：改 scene_data.cppm 一侧必编译失败（本区暂无
 // shader 字面量消费者，★1-a1 接线时再补 scene.slang 侧字面量的同步注释）。
-static_assert(kSceneDataClusterRangeOffset == 724224,
-	"cluster-range region drifted from the documented tail offset 724224");
+static_assert(kSceneDataClusterRangeOffset == 740608,
+	"cluster-range region drifted from the documented tail offset 740608");
 static_assert(kSceneDataClusterRangeStride == 16, "ObjectClusterRange stride drifted from 16B");
 static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
 	"cluster range capacity must equal the object matrix capacity (both index by objectIndex)");
@@ -749,21 +750,22 @@ export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
 static_assert(kSceneDataRtgiBytes == 144,
 	"RtgiParamsBlock 应为 9×vec4 = 144B（grid/origin/extent/aoParams/surfaceParams + DDGI 三条"
 	" + finalParams）");
-static_assert(kSceneDataRtgiOffset == 790016,
-	"RTGI 区基址漂了（= 簇区间表末端 789776 按 256 取整后的下一格）");
+static_assert(kSceneDataRtgiOffset == 806400,
+	"RTGI 区基址漂了（= 簇区间表末端 806144 按 256 取整后的下一格）");
 
-/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 790016 + 144 = 790160B，
+/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 806400 + 144 = 806544B，
  * 编译期派生）。批 L 起各区基址按 256 取整、区间存在对齐间隙 ⟹ 旧的「各区字节数求和」
  * 公式失真（求和会漏掉间隙），改为直接取尾区末端——它同时就是「最后一个区无重叠无空洞
  * 且贴 buffer 尾」的构造性定义。SceneDataService::ensure 的分配尺寸与 drawFrame 每帧
  * staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
- * ⚠ 2026-11-11 从 790144 长到 790160：RTGI 区加第 9 个 vec4（`finalParams`）。区基址不变
- *   （790016 仍是 256 的倍数），只有尾端 +16B；分配与每帧 staging 拷贝都**取自本常量**，
- *   仓库里没有第二处硬编码（这正是它当初改成派生式的理由）。 */
+ * ⚠ 2026-11-11 从 790144 长到 790160：RTGI 区加第 9 个 vec4（`finalParams`）。当晚区基址
+ *   790016 仍是 256 倍数、只有尾端 +16B；材质类别收敛刀 A 把 ObjectDraw stride 48→52 后
+ *   本区随下游整体上移 16384B 到 806400。分配与每帧 staging 拷贝都**取自本常量**，仓库里
+ *   没有第二处硬编码（这正是它当初改成派生式的理由）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
 	kSceneDataRtgiOffset + kSceneDataRtgiBytes;
-static_assert(kSceneDataBytes == 790160,
-	"kSceneDataBytes drifted from the documented 790160 (tail region end)");
+static_assert(kSceneDataBytes == 806544,
+	"kSceneDataBytes drifted from the documented 806544 (tail region end)");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -818,8 +820,8 @@ static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
  *  而上面的派生式对那种漂移是"跟着一起漂"的（派生式自己抓不到"整体错位"）。 */
 static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
 		&& kSceneDataMvpTableSentinelOffset == 525568
-		&& kSceneDataDrawTableSentinelOffset == 722432
-		&& kSceneDataClusterRangeSentinelOffset == 789760,
+		&& kSceneDataDrawTableSentinelOffset == 738816
+		&& kSceneDataClusterRangeSentinelOffset == 806144,
 	"sentinel absolute address drifted (region width or some upstream region changed size)");
 
 /**

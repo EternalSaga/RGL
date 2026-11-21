@@ -1,4 +1,6 @@
 // 场景级 bindless 数据契约（Phase 5 批次 2/3：光照 + 对象矩阵表）
+// 材质类别收敛刀 A：import material_class 取具名 enum（ObjectDraw.materialClass 字段类型）。
+import material_class;
 //
 // 物理载体 = 单一 storage buffer（Resources::ensureSceneData 创建，每帧 staging →
 // vkCmdCopyBuffer 更新，见 vkrenderer.cppm）。🔴 批 N+1 起它**没有全区 binding 号了**：
@@ -16,7 +18,7 @@
 //     生成 scene_forward_types_generated.cppm（逐字段 offsetof static_assert 钉死），
 //     scene_data.cppm 的 kSceneDataEnvOffset 等派生自 sizeof(SceneLight) 并 static_assert
 //     钉死各区偏移，shader 结构漂移 = C++ 编译失败；
-//   · 其余表区（@256 矩阵表 / @263424 MVP 表 / @525824 draw 表 / @724224 簇区间表）
+//   · 其余表区（@256 矩阵表 / @263424 MVP 表 / @525824 draw 表 / @740608 簇区间表）
 //     **批 T1 起已类型化迁出本文件** → `scene_tables.slang` 的四个 `StructuredBuffer`
 //     （binding 23 / 26 / 25 / 33），本文件只留结构体声明（= 反射契约 + 布局唯一真相源），
 //     不再有任何字节字面量。C++ 侧基址/stride 仍由 scene_data.cppm 容量常量推导 +
@@ -37,8 +39,9 @@
 //          < NV 驱动 84B 挂死阈值；
 //          CPU 每帧写，值 = 原 DrawArgs.mvp 位级一致；基址 = alignUp(256+4097×64+528,256)，
 //          vkresources kSceneDataMvpTableOffset 同值——字面量同步，无反射端）
-//   @525824 per-object 材质/几何表：stride 48 × 4096，[objectIndex]（Phase 7b+ 续：
-//        DrawArgs 最终只留 objectIndex 4B push，其余全进此表；readObjectDraw 消费）
+//   @525824 per-object 材质/几何表：stride 52 × 4096，[objectIndex]（Phase 7b+ 续：
+//        DrawArgs 最终只留 objectIndex 4B push，其余全进此表；readObjectDraw 消费。
+//        材质类别收敛刀 A 尾追加 materialClass 后 48→52，既有字段偏移 0/4/8/16/32 不动）
 //
 // 世界空间光照：本文件负责 object→world 变换（位置/法线各一次矩阵读，仅光照风格消费；
 // unlit 风格不 import 本文件）。法线变换取 mat3 直接乘（假定均匀缩放——glTF 节点
@@ -141,9 +144,9 @@ float4 clipPos(ObjectMatrix m, float3 p)
 
 
 // Phase 7b+（NV DGC 规避）：per-object 材质/几何表（DrawArgs 去 mvp 后剩余字段也进 heap，
-// push 仅留 objectIndex）。基址 @525824 = alignUp(263424+4097×64, 256)，stride 48。
+// push 仅留 objectIndex）。基址 @525824 = alignUp(263424+4097×64, 256)，stride 52。
 // **Phase 10 批 10.2a 单源化**：本 struct 声明 = 表布局唯一真相源——字段声明序按
-// 内存序排（scalar layout 下 0/4/8/16/32 无 padding），消费端 readObjectDraw 整读
+// 内存序排（scalar layout 下 0/4/8/16/32/48 无 padding），消费端 readObjectDraw 整读
 // （编译器管偏移，无手写 Load4 链）；C API 反射（scene_forward_schema
 // 登记）生成 C++ 同名 struct + 逐字段 offsetof static_assert（generated/
 // scene_forward_types_generated.cppm），手写 ObjectDrawGpu 已删。
@@ -153,6 +156,7 @@ float4 clipPos(ObjectMatrix m, float3 p)
 //   @0  uint totalTriangles | uint vertexOffset | float roughness | float metallic
 //   @16 float4 baseColor
 //   @32 float4 emissive（Phase 8 ③：xyz=emissiveFactor；Phase 8 C1：w=MASK alphaCutoff，0 = 不测）
+//   @48 MaterialClass materialClass（材质类别收敛刀 A 尾追加；本刀**零消费者**，见下字段注释）
 struct ObjectDraw
 {
     uint totalTriangles;
@@ -160,6 +164,14 @@ struct ObjectDraw
     float2 roughnessMetallic;  // x=roughness y=metallic（@8，声明序 = 内存序，勿与 baseColor 对调）
     float4 baseColor;
     float4 emissive;  // Phase 8 ③：xyz=emissiveFactor（deferred 侧由 light.frag 叠加自发光）
+    // 材质类别（**刀 A 只给容量 + CPU 写端，本刀零消费者**）：具名 enum 见 material_class.slang，
+    // case 值 Pbr/Vegetation/Light/Unlit 与现在烘进 SPV 的 MATERIAL_CLASS 宏逐值同。
+    // 写端 = 装配层从**风格键**派生（rgl/base/material_class.cppm，查序照 resolvePipelineSpecName：
+    // unlit 元数据 → sidecar 精确名登记 → 材质名 pattern 兜底），经 MaterialAsset 落本表。
+    // 消费端 = 刀 A′/B/C（把着色核里的编译期宏换成逐物体运行时读 + 具名谓词），刀 D 换路由。
+    // 🔴 追加在**末尾**：scalar layout 下 enum tag = int = 4B，故 48→52 只长尾、既有字段偏移
+    //    0/4/8/16/32 逐位不动 ⟹ 本刀「逐位不变」是构造性的，不是靠"没人读新字段"。
+    MaterialClass materialClass;
 
     // Phase 8 C1：alpha-test cutout（MASK 材质 w=alphaCutoff>0；其余材质 w=0 = 恒不 discard，
     // 非 MASK 路径逐位不变）。采样后、着色前调用（discard 后 derivatives 仅余存活 lane）。
@@ -171,7 +183,7 @@ struct ObjectDraw
 
 // readObjectDraw 已迁 **scene_tables.slang**（批 T1，StructuredBuffer<ObjectDraw> @binding 25）。
 
-// 簇化轴 ★1-a1i：per-object 的**簇区间表**条目（scene data 尾区 @724224，stride 16，
+// 簇化轴 ★1-a1i：per-object 的**簇区间表**条目（scene data 尾区 @740608，stride 16，
 // 容量 = kSceneMatrixCapacity，按 objectIndex 索引；基址/容量 = scene_data.cppm
 // kSceneDataClusterRange* 推导 + static_assert 钉死；批 T1 起读取面在 scene_tables.slang
 // 的 StructuredBuffer<ObjectClusterRange> @binding 33，本文件无字节字面量）。
@@ -196,7 +208,7 @@ struct ObjectClusterRange
 
 // readObjectClusterRange 已迁 **scene_tables.slang**（批 T1，StructuredBuffer<ObjectClusterRange>
 // @binding 33）。原纪律（Load<T> 整读 = 反射真值 = 生成的 C++ 布局）不变，只是基址改由 binding
-// 承载、步长由元素类型承载，本文件不再出现 724224 / 16 的字节字面量。
+// 承载、步长由元素类型承载，本文件不再出现 740608 / 16 的字节字面量。
 
 float3 worldPos(ObjectMatrix m, float3 p)
 {

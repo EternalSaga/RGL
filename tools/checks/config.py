@@ -423,6 +423,8 @@ REFLECTION_SCALAR_TYPE_SIZE = {
     "float2": 8, "int2": 8, "uint2": 8,
     "float3": 12, "int3": 12, "uint3": 12,
     "float4": 16, "int4": 16, "uint4": 16,
+    # 契约 enum（材质类别收敛刀 A）：默认 tag = int = 4B，scalar layout 同 int。
+    "MaterialClass": 4,
 }
 
 # schema 侧类型名 → 生成物里的 C++ 类型（与 schema_loader.cppm::vertexAttrCppType 同口径）。
@@ -432,6 +434,8 @@ REFLECTION_SCHEMA_TO_CPP_TYPE = {
     "vec2": "glm::vec2", "vec3": "glm::vec3", "vec4": "glm::vec4",
     "ivec2": "glm::ivec2", "ivec3": "glm::ivec3", "ivec4": "glm::ivec4",
     "int": "int32_t", "uint": "uint32_t",
+    # 契约 enum（材质类别收敛刀 A）：生成物里是 enum class，名字原样透传。
+    "MaterialClass": "MaterialClass",
 }
 
 # descriptorSlots 的 shape → 可接受的 .slang 声明类型（面 6）。

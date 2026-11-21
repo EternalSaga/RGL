@@ -8,7 +8,11 @@ import rlstd;
 
 namespace RGL {
 
-{% for s in structs %}    export struct {{ s.name }} {
+{% for e in enums %}    // 契约 enum（schema 单一真相源；shader 侧 static const uint 锚点经反射面 3 对账）
+    export enum class {{ e.name }} : uint32_t {
+{% for c in e.cases %}        {{ c.name }} = {{ c.value }},
+{% endfor %}    };
+{% endfor %}{% for s in structs %}    export struct {{ s.name }} {
 {% for f in s.fields %}        {{ f.cpp_type }} {{ f.name }};
 {% endfor %}    };
 {% if s.size > 0 %}    static_assert(sizeof({{ s.name }}) == {{ s.size }}, "Size of C++ struct {{ s.name }} does not match shader reflection!");

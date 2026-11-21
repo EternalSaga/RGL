@@ -61,8 +61,56 @@ profile 已从数据档派生，渲染行为零变化由工厂档 headless 截�
 验收：工厂出厂锚 `649ede97…` 与 qa 档 `23432704…` 均**改动前后逐位相同**（pinned start_frame=64，
 且临时还原 kMeshFragSpecs+qa 四段后同命令重拍确认）。
 
-**2.3 待做**：文本层重复键守卫（真 Lua 折叠同名键，当前盲区）+ shader 侧去 `MATERIAL_CLASS`
-wrapper（8 frag → 2，类别走逐物体数据，量化分支代价）+ `just regress ab` 出厂三锚逐位不变。
+## 刀 3（2026-11-21，独立 worktree 进行中）：去 `MATERIAL_CLASS` 编译期宏
+
+文本层重复键守卫已落地（刀 2 同批，抓 Lua 折叠同名键）。本刀把材质类别 0/1/2/3 从编译期宏
+（烘进 8 个 SPV）改成**逐物体运行时数据**，wrapper 文件全删——回应"shader 写成十年前 GLSL"
+的诉求：shader 回归纯计算通路，语义住在建模材质侧。
+
+**定案形态（用户 2026-11-21 拍板：语义明确优先，动反射管线是好事不是成本）**。推翻两版旧案：
+① `docs/archive/phase8_plan.md` §11 "ObjectDraw stride 48 不动、零 heap 契约"——那次是"类别只靠
+map 就够"，这次类别要**所有人读**，不变性来自 class=Pbr ⟹ 三谓词全 false，不是靠没人读；
+② 上一版调研"float 魔数 + uint 存储够用、enum 进契约不值"——用户否决：**要的就是用 Slang
+类型系统（enum + 具名谓词）把语义说明白**，死磕 `>0.5/<1.5` 魔数是十年前 GLSL 写法。
+
+**实测确立的技术事实**（本刀探针，`/tmp/opencode/refl_probe2.cpp` + slangc 2026.16）：
+- Slang enum 字段在 C API 反射里 `getKind()==SLANG_TYPE_KIND_ENUM(20)`、`getScalarType()==NONE`、
+  **`getName()=="MaterialClass"`**——类型名拿得到，能生成真正的 C++ `enum class`，两侧类型安全。
+- enum 默认 tag = int（4B，scalar layout 下与 float/uint 同尺寸同对齐）⟹ ObjectDraw 尾追加
+  `MaterialClass materialClass` → stride 48→**52**，既有字段偏移 0/4/8/16/32 一个不动。
+- enum 可用 `static const uint` 作初始化器（编译实测通过）⟹ 借 schema constants + 反射面 3
+  把 case 值与 shader 侧常量对账（不裸写魔数）。
+- Slang enum extension 可挂具名谓词（`isVegetation()/isLight()/isUnlit()/forcesDielectric()`），
+  消除全部开区间判据；SPIR-V 侧 enum 降级成整数，运行时零开销。
+
+**反射管线要加 enum 支持**（四处，用户明确支持）——这是"地基加强"不是绕路：
+`tools/slang_reflect.cppm::typeToCppType` 加 `case Enum: return getName()`；`schema_loader.cppm::
+vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认识 enum 名；
+`tools/templates/types_cppm.inja` + generator 从 schema 的 enum 声明生成 `enum class`。
+
+分刀，每刀独立验收（出厂锚 `649ede97…` pinned start_frame=64 逐位不变）：
+  - **A（类型+容量，零行为变化）**：新建 `rgl/shaders/material_class.slang`（enum MaterialClass +
+    具名谓词 extension + `static const uint kMaterialClass*` case 锚点）；`ObjectDraw` 尾追加
+    `MaterialClass materialClass`（·slang 字段 + schema 的 enum 声明，反射工具四处加 enum 分支 →
+    `just reflect` 生成 C++ `enum class`）；scene_data 偏移字面量 + CPU 写端（`MaterialAsset.
+    materialClass` + `render_list_impl` 写，值来自风格键派生的纯函数）+ 哨兵/测试镜像。
+    shader 着色逻辑一字不改 ⟹ 构造性逐位不变。
+  - **A′（消魔数，仍 8 SPV）**：`pbr.slang` 的 `bool isVeg` 形参 → `MaterialClass mc`；
+    `light.frag.slang` / `transparent.frag.slang` 的开区间判据 → `mc.isVegetation()/isLight()/
+    isUnlit()/forcesDielectric()`。`MATERIAL_CLASS` 宏与 `>0.5/<1.5` 归零，每处判断有名字。
+    class=Pbr 路径算术逐 bit 不动，重拍锚确认。
+  - **B（不透明 4→1）**：`deferred_geometry.frag` 从 `od.materialClass` 读类别写 emissive.a；删 3 个
+    wrapper + CMake 3 条；data 档 deferred specs 4→1；light.frag 零改动。
+    **必须**钉一张含植被/光源/unlit 材质的测试图逐位（class≠Pbr 第一次由运行时数据决定）。
+  - **C（透明 4→2，保守）**：`transparent.frag` 的 veg/lamp 改运行时 `od.materialClass`；unlit
+    **留单独 SPV**（unlit 早退在 4 处依赖偏导的算子之前，合并成运行时分支会造成跨 draw 的 quad
+    偏导未定义——同 `light.frag` 天空/几何混 quad 的既有事故）。删 transparent_{vegetation,light}。
+  - **D（路由收尾）**：`resolvePipelineSpecName` 只留选族；material_wiring routes 改 `style→class`、
+    重写 checkPaired；`defaultSceneConfig` 9→3。
+  - **不做**：Slang 泛型 `-specialize`（A′ 的运行时 enum 谓词已够；泛型收益是"一份源码+折叠分支"，
+    成本是新 cmake 函数 + 先实测 `-specialize` 能否喂 enum case；运行时版逐位达标就可不做）。
+
+基线锚（本 worktree，改动前）：`649ede97…`（`tools/smoke.py shot --start-frame 64`）。
 
 ## 失败模式与失效条件
 

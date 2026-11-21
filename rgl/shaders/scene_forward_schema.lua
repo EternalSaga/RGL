@@ -23,13 +23,14 @@ return {
         --（scalar layout 0/4/8/16/32 无 padding，shader 端 Load<ObjectDraw> 整读）。
         {
             name = "ObjectDraw",
-            stride = 48,
+            stride = 52,  -- 材质类别收敛刀 A：尾追加 MaterialClass（4B），既有偏移 0/4/8/16/32 不动
             attributes = {
                 { name = "totalTriangles",    type = "uint", offset = 0 },
                 { name = "vertexOffset",      type = "uint", offset = 4 },
                 { name = "roughnessMetallic", type = "vec2", offset = 8 },
                 { name = "baseColor",         type = "vec4", offset = 16 },
                 { name = "emissive",          type = "vec4", offset = 32 },
+                { name = "materialClass",     type = "MaterialClass", offset = 48 },
             },
         },
         -- 簇化轴 ★1-a1i：per-object 簇区间表条目（scene.slang ObjectClusterRange，
@@ -194,5 +195,22 @@ return {
                 { name = "clipControl",      type = "vec4", offset = 176 },
             },
         },
+    },
+    -- 契约 enum（材质类别收敛刀 A）：MaterialClass 的 case 值真相源。shader 侧
+    -- material_class.slang 用同名 static const uint 锚点，反射面 3 对账二者相等
+    -- （constants 段就是面 3 的对账面：schema 声明 = 唯一真相源，C++ 生成物吃这一份）。
+    constants = {
+        { name = "kMaterialClassPbr",        value = 0 },
+        { name = "kMaterialClassVegetation", value = 1 },
+        { name = "kMaterialClassLight",      value = 2 },
+        { name = "kMaterialClassUnlit",      value = 3 },
+    },
+    enums = {
+        { name = "MaterialClass", cases = {
+            { name = "Pbr",        value = 0 },
+            { name = "Vegetation", value = 1 },
+            { name = "Light",      value = 2 },
+            { name = "Unlit",      value = 3 },
+        } },
     },
 }

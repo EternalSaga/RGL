@@ -1,6 +1,6 @@
 module;
 /**
- * test_rtgi_params —— RTGI 探针网格参数区（scene data 尾区 @790016，9×vec4 = 144B）
+ * test_rtgi_params —— RTGI 探针网格参数区（scene data 尾区 @806400，9×vec4 = 144B）
  * + fillRtgiParams 填值契约 + writeRtgiRegion 写侧（纯 CPU、无设备）。
  * 阶段 3 起本区多第五个 vec4 = surfaceParams（x = 表面探针消费门，yzw = 渲染原点 − RT 原点）；
  * M1-B 起再多三条 = DDGI 采样面（ddgiParams / ddgiTexels / ddgiShift，第 80..127 字节）；
@@ -175,8 +175,8 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	// 「出厂锚仍逐位」的**结构**理由（像素理由 = 门位 finalParams.x = 0，见下面那条用例）。
 	CHECK(offsetof(RtgiParamsBlock, finalParams) == 128u);
 	CHECK(sizeof(RtgiParamsBlock) == 144u);
-	CHECK(kSceneDataRtgiOffset == 790016u);
-	CHECK(kSceneDataBytes == 790160u);
+	CHECK(kSceneDataRtgiOffset == 806400u);
+	CHECK(kSceneDataBytes == 806544u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {

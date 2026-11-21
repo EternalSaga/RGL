@@ -812,6 +812,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			// Phase 8 ③：自发光 xyz=factor；Phase 8 C1：w = MASK alphaCutoff（alphaDiscard：
 			// w>0 且 alpha<w 才丢；非 MASK 写 0 = 恒不测，逐位不变）
 			draw.emissive = glm::vec4(mat.emissive, mat.alphaModeMask ? mat.alphaCutoff : 0.0f);
+			draw.materialClass = mat.materialClass;  // 材质类别收敛刀 A：具名 enum 进 ObjectDraw（逐位不变：class 0 写 Pbr）
 			args.objectIndex = meshRef.objectSlot;  // bindless 各表下标（实例级，instancing）
 			// 批 10.7：高亮过滤键（纯 CPU 侧）。放在剔除测试**之前**——虽然被剔对象不在
 			// draw list 里读不到，但保持「表覆盖全部 objectSlot」的不变式，便于反查。

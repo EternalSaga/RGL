@@ -349,7 +349,8 @@ export std::string renderTemplate(const nlohmann::json& data,
 // 见 schema_loader.cppm::vertexAttrCppType）——嵌套字段**不跳过**：f.cppType（反射直出的
 // struct 名）与期望（同名）走同一条逐字段比对，批 R 的嵌套支持靠这条天然覆盖。
 export bool validateSlangVertexLayout(const SlangStruct& api, const SchemaVertexLayout& vl,
-	const std::set<std::string>& contractStructs = {}) {
+	const std::set<std::string>& contractStructs = {},
+	const std::set<std::string>& enumNames = {}) {
 	auto* logger = RLLogger::getInstance();
 	if (api.name != vl.name) {
 		logger->error("[FAIL] vertexLayout '{}': API struct name '{}'", vl.name, api.name);
@@ -366,10 +367,10 @@ export bool validateSlangVertexLayout(const SlangStruct& api, const SchemaVertex
 	}
 	for (size_t i = 0; i < vl.attributes.size(); i++) {
 		const auto& attr = vl.attributes[i];
-		const std::string expected = vertexAttrCppType(attr.type, contractStructs);
+		const std::string expected = vertexAttrCppType(attr.type, contractStructs, enumNames);
 		if (expected.empty()) {
 			logger->error("[FAIL] vertexLayout '{}' attr '{}': unmappable schema type '{}' "
-				"(嵌套契约 struct 名必须出现在本 schema 的 vertexLayouts 名单里)",
+				"(嵌套契约 struct 名必须出现在本 schema 的 vertexLayouts 名单里，enum 名必须在 enums 名单里)",
 				vl.name, attr.name, attr.type);
 			return false;
 		}
@@ -464,6 +465,20 @@ export std::optional<std::string> generateCppmFromSlang(const std::vector<SlangS
 	data["structs"] = nlohmann::json::array();
 	data["slots"] = nlohmann::json::array();
 	data["constants"] = nlohmann::json::array();
+	data["enums"] = nlohmann::json::array();
+
+	for (const auto& se : schema.enums) {
+		nlohmann::json enumObj;
+		enumObj["name"] = se.name;
+		enumObj["cases"] = nlohmann::json::array();
+		for (const auto& [cn, cv] : se.cases) {
+			nlohmann::json c;
+			c["name"] = cn;
+			c["value"] = cv;
+			enumObj["cases"].push_back(std::move(c));
+		}
+		data["enums"].push_back(std::move(enumObj));
+	}
 
 	for (const auto& s : structs) {
 		nlohmann::json structObj;

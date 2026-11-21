@@ -8,6 +8,13 @@ import rlstd;
 
 namespace RGL {
 
+    // 契约 enum（schema 单一真相源；shader 侧 static const uint 锚点经反射面 3 对账）
+    export enum class MaterialClass : uint32_t {
+        Pbr = 0,
+        Vegetation = 1,
+        Light = 2,
+        Unlit = 3,
+    };
     export struct SceneLight {
         glm::vec3 direction;
         glm::vec3 eyePos;
@@ -25,12 +32,14 @@ namespace RGL {
         glm::vec2 roughnessMetallic;
         glm::vec4 baseColor;
         glm::vec4 emissive;
+        MaterialClass materialClass;
     };
-    static_assert(sizeof(ObjectDraw) == 48, "Size of C++ struct ObjectDraw does not match shader reflection!");
+    static_assert(sizeof(ObjectDraw) == 52, "Size of C++ struct ObjectDraw does not match shader reflection!");
     static_assert(offsetof(ObjectDraw, vertexOffset) == 4, "Field ObjectDraw.vertexOffset offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectDraw, roughnessMetallic) == 8, "Field ObjectDraw.roughnessMetallic offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectDraw, baseColor) == 16, "Field ObjectDraw.baseColor offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectDraw, emissive) == 32, "Field ObjectDraw.emissive offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectDraw, materialClass) == 48, "Field ObjectDraw.materialClass offset does not match shader reflection (scalar layout drift!)");
 
     export struct ObjectClusterRange {
         uint32_t base;
@@ -146,5 +155,13 @@ namespace RGL {
 
 
 
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kMaterialClassPbr = 0;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kMaterialClassVegetation = 1;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kMaterialClassLight = 2;
+    // 契约常量（schema 单一真相源；shader 端字面量必须一致，见对应 shader 头注释）
+    export inline constexpr uint32_t kMaterialClassUnlit = 3;
 
 }  // namespace RGL

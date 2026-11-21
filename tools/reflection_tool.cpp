@@ -331,6 +331,11 @@ int main(int argc, char* argv[]) {
 			for (const auto& vl : schema.vertexLayouts)
 				if (!vl.name.empty())
 					contractStructs.insert(vl.name);
+			// 材质类别收敛刀 A：契约 enum 名合法判据 = 本 schema 的 enums 名单。
+			std::set<std::string> contractEnums;
+			for (const auto& en : schema.enums)
+				if (!en.name.empty())
+					contractEnums.insert(en.name);
 			for (const auto& vl : schema.vertexLayouts) {
 				if (vl.name.empty()) continue;
 				auto api = ctx.queryStruct(vl.name);
@@ -339,7 +344,7 @@ int main(int argc, char* argv[]) {
 					ok = false;
 					continue;
 				}
-				if (!RGL::validateSlangVertexLayout(*api, vl, contractStructs)) ok = false;
+				if (!RGL::validateSlangVertexLayout(*api, vl, contractStructs, contractEnums)) ok = false;
 				else {
 					logger->info("[PASS] vertexLayout '{}' matches API (size={} fields={})",
 						vl.name, api->size, api->fields.size());

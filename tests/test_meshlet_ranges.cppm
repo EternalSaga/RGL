@@ -281,9 +281,9 @@ const std::vector<BadCase>& badCases() {
 }
 
 // ─── 尾区写入（两源结构：读回侧偏移 = 手抄 scene.slang 将用的字面量）─────────────────
-constexpr uint32_t kSlangClusterRangeLiteral = 724224;  ///< 手抄 = scene_data 的尾区基址
+constexpr uint32_t kSlangClusterRangeLiteral = 740608;  ///< 手抄 = scene_data 的尾区基址（材质类别收敛刀 A draw stride 48→52 后上移）
 constexpr uint32_t kSlangClusterRangeStride = 16;       ///< 手抄 = ObjectClusterRange 的 stride
-constexpr uint32_t kSlangClusterRangeSentinelLiteral = 789760;  ///< 手抄 = 尾区表尾哨兵基址（批 T0）
+constexpr uint32_t kSlangClusterRangeSentinelLiteral = 806144;  ///< 手抄 = 尾区表尾哨兵基址（批 T0；刀 A draw stride 48→52 后上移）
 static_assert(kSceneDataClusterRangeOffset == kSlangClusterRangeLiteral,
 	"尾区基址与本文件手抄值分家（scene.slang 侧字面量跟着漂）");
 static_assert(kSceneDataClusterRangeStride == kSlangClusterRangeStride,

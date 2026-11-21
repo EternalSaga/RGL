@@ -15,13 +15,13 @@ include(${CMAKE_SOURCE_DIR}/cmake/RglMeshlets.cmake)
 # ─── Shader Compilation ───────────────────────────────────────────────────────
 # rgl_shader(<name> <OUT_VAR> [<DEP>...])：短名相对 shaders/，DEP = import 契约文件。
 # （OUT_VAR 供调试；add_executable 经全局属性 RGL_SPV_OUTPUTS 汇总，勿依赖散落变量。）
-rgl_shader(cube.mesh MESH_SPV types material scene scene_tables)
+rgl_shader(cube.mesh MESH_SPV types material scene scene_tables material_class)
 rgl_shader(cube.frag FRAG_SPV types)
-rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables)
+rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables material_class)
 # 簇化轴 ★1-a1ii-α：读簇产物的 mesh shader（影子叠加）。MESHLET_DEBUG_OFFSET 变体 =
 # 阳性对照（判据 3）：门 = 选 SPV 变体不是运行时 flag（2026-10-02 slang fp 重排教训，
 # 见 RglSlang.cmake 门控变体注释）。
-rgl_shader(meshlet.mesh MESHLET_MESH_SPV model material scene scene_tables)
+rgl_shader(meshlet.mesh MESHLET_MESH_SPV model material scene scene_tables material_class)
 rgl_shader_defined(meshlet.mesh MESHLET_MESH_DEBUG_SPV MESHLET_DEBUG_OFFSET model material scene scene_tables)
 # ★0.5-b2 共面双臂阳性对照变体（债-129 S2 起门 = `meshlet.instrument = "tint"`，原
 # `meshlet.tint` 布尔）：只把着色输入写常数、clip 不动（与 DEBUG_OFFSET 正交，见
@@ -34,22 +34,22 @@ rgl_shader_defined(meshlet.mesh MESHLET_MESH_TINT_SPV MESHLET_TINT model materia
 # Phase 7 D1：deferred G-buffer 几何 frag（mesh 复用 model.mesh.spv，写 4 MRT，import scene 对象矩阵）
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
-rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables)
+rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class)
 # Phase 8 批次 F：deferred 材质类别变体（#include 本体 + MATERIAL_CLASS 宏，class 进 emissive.a；
 # DEPS 含本体——改本体必触发两变体重编译）
-rgl_shader(deferred_geometry_vegetation.frag DEFERRED_GEOM_VEG_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables)
-rgl_shader(deferred_geometry_light.frag DEFERRED_GEOM_LIGHT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables)
-rgl_shader(deferred_geometry_unlit.frag DEFERRED_GEOM_UNLIT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables)
+rgl_shader(deferred_geometry_vegetation.frag DEFERRED_GEOM_VEG_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
+rgl_shader(deferred_geometry_light.frag DEFERRED_GEOM_LIGHT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
+rgl_shader(deferred_geometry_unlit.frag DEFERRED_GEOM_UNLIT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
 # 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 三个类别 wrapper。
 # 🔴 与 deferred_geometry 那一族的根本差别 = 本族**只写一张色附件**（透明 pass 挂 scene_hdr），
 # 而 blend 图元只可能落在透明段 ⟹ 规格路由里 blend 分支必须排在 material_rules 之前
 #（scene_config::resolvePipelineSpecName，顺序即护栏：5-MRT 条目画进单附件 pass 是 VVL 才炸的形态）。
 # 算式在 pbr.slang（与 light.frag 同一份），GI 取样面在 rtgi.slang（同 light.frag 共用，
 # 透明段 2026-11-02 起消费 binding 36..45），本族只加"材质从 heap 读 + alpha 出像素 + 类别走编译期宏"。
-rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data)
-rgl_shader(transparent_vegetation.frag TRANSPARENT_VEG_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data)
-rgl_shader(transparent_light.frag TRANSPARENT_LIGHT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data)
-rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data)
+rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader(transparent_vegetation.frag TRANSPARENT_VEG_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader(transparent_light.frag TRANSPARENT_LIGHT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -57,7 +57,7 @@ rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag mo
 # 要求（light.frag → pbr → lights），不是本文件直接 import。rtgi = GI 取样面（2026-11-02 自
 # 本文件抽出，透明段同吃）：改它必须触发 light.frag 六个变体 + 四个 transparent 变体重编译。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
 rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
@@ -73,7 +73,7 @@ rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT s
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
 # shadow.slang（采样契约，被 deferred light 路 import；forward 侧同修已随刀②删除）无新结构体 → 不需单独反射管线。
-rgl_shader(shadow.mesh SHADOW_MESH_SPV model scene scene_tables)
+rgl_shader(shadow.mesh SHADOW_MESH_SPV model scene scene_tables material_class)
 rgl_shader(shadow.frag SHADOW_FRAG_SPV)
 # 🔴 MASK 材质的阴影镂空（2026-11-01）：**门控变体**——原版两行一字不动 = 不透明图元仍走
 # 原版 SPV（交付图逐位），只有 MASK 图元的管线条目选这一对变体（frag 采 baseColor 的 alpha
@@ -85,7 +85,7 @@ rgl_shader_defined(shadow.frag SHADOW_FRAG_ALPHA_SPV SHADOW_ALPHA_TEST)
 # 🔴 DEP 只有 scene：本文件不 import model（簇路径不读 modelVertexBuffer，读簇顶点池 @17）、
 # 不 import material（自带 12B push 块，理由照 shadow.mesh.slang 头注释）。frag **复用**
 # shadow.frag.spv（输出接口同为 ShadowVertexOutput）→ 本行不新增 frag target。
-rgl_shader(shadow_meshlet.mesh SHADOW_MESHLET_MESH_SPV scene scene_tables)
+rgl_shader(shadow_meshlet.mesh SHADOW_MESHLET_MESH_SPV scene scene_tables material_class)
 # ★M-1b（docs/mdi_plan.md §19.2 D2）真 MDI 变体：门 = 选 SPV 变体（同 MESHLET_DEBUG_OFFSET 先例），
 # 门关用的还是上面那份原版 SPV、那条原管线条目，一字节不动 = 逐位不变构造性保证。
 rgl_shader_defined(shadow_meshlet.mesh SHADOW_MESHLET_MDI_MESH_SPV MDI_SHADOW scene scene_tables)
@@ -111,10 +111,10 @@ rgl_shader_defined(shadow_meshlet.task SHADOW_MESHLET_TASK_SELFCHECK_SPV SHADOW_
 # 的 -DMDI_DIRECT 产物。行号走 SV_GroupID.x + gcX 早退，执行器发直派（不经 MDI 间接命令）。
 rgl_shader_defined(shadow_meshlet.task SHADOW_MESHLET_TASK_DIRECT_SPV MDI_DIRECT)
 # Phase 8 批次 ①：HDR tonemap frag（mesh 复用 light.mesh.spv；import scene 读 @56 曝光）
-rgl_shader(tonemap.frag TONEMAP_FRAG_SPV scene)
+rgl_shader(tonemap.frag TONEMAP_FRAG_SPV scene material_class)
 # Phase 11 批 11.4：SSAO frag（mesh 复用 light.mesh.spv 全屏大三角；import scene 读
 # @12 eyePos + @64 invViewProj 做深度↔世界坐标重建；binding 4 深度图 / 5 point sampler）
-rgl_shader(ao.frag AO_FRAG_SPV scene)
+rgl_shader(ao.frag AO_FRAG_SPV scene material_class)
 # 2026-11-06 AO 双通道重构：RTAO 是**另一条完整通道**（pass state / 管线条目 / SPV / 施加点
 # 四者同生同死），不是上面 `ao.frag` 的"同 pass 变体"（上一刀那个形态实测出债-184，理由全文 →
 # rgl/pass_vocabulary.cppm::kRtaoState）。它写**同一张** R8 可见度附件（附件名恒 `ao`），但施加点
@@ -123,7 +123,7 @@ rgl_shader(ao.frag AO_FRAG_SPV scene)
 # `addRtaoEntry`；选 SPV 在装配期而不是运行期 flag，理由 → RglSlang.cmake 的门控变体注释与
 # light.frag 的 IZB_CONSUME 教训）。DEP 只列 scene（worldFromDepth / octDecode / readAoStrength
 # 三处都住 scene.slang，binding 22 头区随 import 带出）。
-rgl_shader(rtao.frag RTAO_FRAG_SPV scene)
+rgl_shader(rtao.frag RTAO_FRAG_SPV scene material_class)
 # 债-178 接触阴影（门 configs/shadow.lua 顶层 `contact_shadow`，**三档枚举** off/ss/rt，默认 off）：
 # 又一条**独立**的全屏 fragment pass，写自己的 R8 可见度附件，施加点 = `light.frag` 的**直接光**
 # 阴影因子（与两条 AO 通道互不重叠：AO 乘 IBL 漫反射 / GI 间接漫反射，直接光那一项不过 AO，
@@ -136,33 +136,33 @@ rgl_shader(rtao.frag RTAO_FRAG_SPV scene)
 # 问题，用户拍板「两条都保留，做成同一个门的三档，以后看帧数预算再裁」→ docs/contact_shadow_plan.md。
 # DEP 只列 scene（readSceneLight / readSsrParams / readSsrViewProj / readRtgiParams / octDecode /
 # worldFromDepth / uvFromClip 的读取面都住 scene.slang，binding 22/31/35 随 import 带出）。
-rgl_shader(contact_shadow_ss.frag CONTACT_SHADOW_SS_FRAG_SPV scene)
-rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene)
-rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
+rgl_shader(contact_shadow_ss.frag CONTACT_SHADOW_SS_FRAG_SPV scene material_class)
+rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_class)
+rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
 # 批 12.6 TAA：时域滤波 frag（mesh 复用 light.mesh.spv；import scene 读 @64 invViewProj
 # + TAA 尾区 @723456；binding 4 本帧色 / 5 历史 / 6 深度 / 7 线性 sampler / 8 point sampler）
 # 批 14.5 第三批：AO 施加专用全屏 pass（把「AO 乘在时域滤波之前」从 taa.frag 里抽出来，
 # 与「谁做时域」解耦；mesh 复用 light.mesh.spv，binding 4 色 / 5 共享 sampler / 6 ao 可见度）
-rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene)
+rgl_shader(ao_apply.frag AO_APPLY_FRAG_SPV scene material_class)
 # 批 15.3 子步 B：SSR 拆两 pass（march 本体半分辨率写 premultiplied ssr_trace + 全分辨率
 # apply 做粗糙度感知螺旋模糊后加法；15.1 的单 pass ssr.frag 自此退役，见两文件头注释）
-rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene)
-rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene)
-rgl_shader(taa.frag TAA_FRAG_SPV scene)
+rgl_shader(ssr_trace.frag SSR_TRACE_FRAG_SPV scene material_class)
+rgl_shader(ssr_apply.frag SSR_APPLY_FRAG_SPV scene material_class)
+rgl_shader(taa.frag TAA_FRAG_SPV scene material_class)
 # Phase 7b（批次 5）：GPU culling compute。契约 = cull_tables.slang（三张表的元素类型，
 # 经 cull_tables_schema.lua 反射成 C++ 侧同一份布局；本文件自此零字节字面量）。🔴 契约**必须列
 # DEP**：漏登 = 改契约不触发本 SPV 重编译（stale SPV 静默残留，check_shader_deps R1 点名）。
-rgl_shader(cull.comp CULL_SPV scene scene_tables cull_tables)
+rgl_shader(cull.comp CULL_SPV scene scene_tables cull_tables material_class)
 # 簇化轴 ★1-a2-i：逐簇视锥剔除 compute（一线程一剔除项）。契约 = meshlet_cull.slang
 #（C API 反射单一真相源，非 cull.comp 那套手写字节偏移）。🔴 契约**必须列 DEP**：漏登 =
 # 改契约不触发本 SPV 重编译（stale SPV 静默残留，check_shader_deps R1 点名）。
-rgl_shader(meshlet_cull.comp MESHLET_CULL_SPV meshlet_cull scene scene_tables)
+rgl_shader(meshlet_cull.comp MESHLET_CULL_SPV meshlet_cull scene scene_tables material_class)
 # 批 11.3-1d：FTIZB IZB 创建 + priming（独立契约，头注释即布局真相；heap + shader object，
 # 消费侧 = vk_renderer 门控 sandwich，docs/archive/hfts_izb_plan.md）
 rgl_shader(izb_create.comp IZB_CREATE_SPV)
 rgl_shader(izb_prime.comp IZB_PRIME_SPV)
 # 批 11.3-1d 后半：光空间保守光栅 mask pass（mesh 形态 = shadow.mesh 镜像 + 平摊三 uv）
-rgl_shader(izb_mask.mesh IZB_MASK_MESH_SPV model scene scene_tables)
+rgl_shader(izb_mask.mesh IZB_MASK_MESH_SPV model scene scene_tables material_class)
 rgl_shader(izb_mask.frag IZB_MASK_FRAG_SPV)
 # 批 11.6d-1：EVSSM 矩派生链（图外 compute，C 方案；docs/evssm_plan.md §4.1）
 rgl_shader(evssm_moments.comp EVSSM_MOMENTS_SPV)
@@ -171,7 +171,7 @@ rgl_shader(evssm_downsample.comp EVSSM_DOWN_SPV)
 rgl_shader(picking.frag PICKING_FRAG_SPV model material)
 # Phase 10 批次 10.7：点选高亮 frag（mesh 复用 model.mesh.spv；菲涅尔边缘发光 alpha 混合
 # 叠加 scene_hdr；选中范围按 materialId 在 CPU 侧过滤 draw list，本 frag 不读选中标志）
-rgl_shader(highlight.frag HIGHLIGHT_FRAG_SPV model material scene scene_tables)
+rgl_shader(highlight.frag HIGHLIGHT_FRAG_SPV model material scene scene_tables material_class)
 # Phase 8 批次 ③b：2D 纹理 compute mip 链（独立契约 mip_gen.comp.slang 头注释，无 import 契约文件；
 # 传统 descriptor set + 经典 compute 管线，与 bindless 渲染路径隔离，见 mip_gen.cppm）
 rgl_shader(mip_gen.comp MIP_GEN_SPV)
@@ -196,7 +196,7 @@ rgl_shader(rtgi_probe_grid.comp RTGI_PROBE_GRID_SPV rtgi_probe rtgi_probe_grid s
 # 与烘焙的差别只有：位置在图内逐帧、每像素一条射线、结果留在显存不读回。
 # 2026-11-08：`cosineHemiDir` 一族抽给 `rtgi_hemi.slang`（两条生产链取同一条低差异序列的必要条件），
 # 本行因此多一份 DEP（R1：漏登 = 改那份采样实现不触发本 SPV 重编译 ⟹ 两条链悄悄用两套方向）。
-rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene rtgi_signal_grid)
+rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene rtgi_signal_grid material_class)
 # ── ReSTIR GI 第 1 段（门 `rtgi.restir`）两条 pass ──────────────────────────────────────────
 # 两份新叶子模块不在这里立 target（`.slang` 契约只作为 DEP 名出现在入口单元上，同
 # `rtgi_units` / `rtgi_probe_grid` 的待遇）：
@@ -211,19 +211,19 @@ rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene rtgi_s
 # rtgi_units（π 的唯一出处：本 pass 的采样密度 `p = cosθ/π` 必须经 `cosToSolidAnglePdf`，
 # 与 `restirGiTargetPdf` / resolve 的 p̂ 同一个测度）、scene（worldFromDepth 的 binding 22 头区
 # + octDecode 法向解码单一来源）。
-rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit restir_gi rtgi_units scene rtgi_signal_grid)
+rgl_shader(restir_init.comp RTGI_RESTIR_INIT_SPV rtgi_probe_grid rtgi_hemi rtgi_hit restir_gi rtgi_units scene rtgi_signal_grid material_class)
 # restir_resolve：final shading（radiance·weightSum）→ 既有的 rtgi_fixed / rtgi_fixed2。
 # 第 5 刀起 DEP 从一份变三份：scene（`worldFromDepth` 的 binding 22 头区 + octDecode 法向解码
 # 单一来源）与 rtgi_units（E→L 的唯一换算点 = π 的唯一出处）。理由 = 本 pass 现在还要做天空
 # 亮格的确定性 NEE（门 `rtgi.sky_nee`），那一项要重建世界点发一根阴影射线、要把辐照度过 π 进链。
 # 🔴 之前"连 scene 都不 import"是刻意的（少一份 import = 少一份绑定面），现在是**有意的扩大**，
 # 不是漂移：判据换成"NEE 必须自己重建 P 且 uv 口径逐字同 trace/skynee"（tests/test_restir_gi.cppm）。
-rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_nrd_shape rtgi_signal_grid)
+rgl_shader(restir_resolve.comp RTGI_RESTIR_RESOLVE_SPV restir_gi scene rtgi_units rtgi_nrd_shape rtgi_signal_grid material_class)
 # restir_temporal：标准 temporal resampling（重投影 → 5 邻域表面匹配 → Jacobian → target PDF
 # 重加权 → 可见性 → Combine → basic bias correction）。DEP 比 init 少 rtgi_probe_grid/rtgi_hit
 # （它不查天空表、不重建命中法向——历史样本的法向直接吃 reservoir 里存的那一份），
 # 但同样要 rtgi_hemi（确定性随机数）与 scene（重投影要吃 prevViewProj）。
-rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene rtgi_signal_grid)
+rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtgi_units scene rtgi_signal_grid material_class)
 # restir_spatial：同帧空间重采样（低差异圆盘邻居 → 表面匹配 → Jacobian → 材质相似
 # → Combine → basic bias correction）。DEP 与 temporal 同三份：rtgi_hemi（确定性随机数）、
 # restir_gi（含本段新提共享的 restirGiSampleRay）、scene（重建当前/邻居 primary 的 worldFromDepth）。
@@ -233,7 +233,7 @@ rgl_shader(restir_temporal.comp RTGI_RESTIR_TEMPORAL_SPV rtgi_hemi restir_gi rtg
 # 第四份 restir_gi_offsets = 邻居偏移表的**元素契约**（binding 13 的 StructuredBuffer 元素类型）。
 # 它必须是可 import 的契约单元而不是入口单元里的 `float2`：R4 闸门逐处要求元素类型在反射契约
 # 集合内（理由全文 → shaders/restir_gi_offsets.slang 文件头）。
-rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_units scene restir_gi_offsets rtgi_signal_grid)
+rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_units scene restir_gi_offsets rtgi_signal_grid material_class)
 # 天空亮格显式采样（门 `rtgi.sky_nee`，插在 rtgi_trace 之后、rtgi_temporal 之前）：读 trace 本帧写的
 # `rtgi_signal` + depth/normal，对启动期挑出的那一格天空发**一根确定性阴影射线**，写 `rtgi_signal_nee`。
 # DEP 只有两份契约：scene（worldFromDepth 的 binding 22 头区 + octDecode 法线解码单一来源）与
@@ -243,14 +243,14 @@ rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_
 # 造成「trace 少算 A 格、这里又按整表算」的双计形态。
 # 🔴 契约必须列 DEP（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，阴影射线就在读另一种
 # 法向编码，画面"能动"只是遮挡判据反了）。
-rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units rtgi_signal_grid)
+rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units rtgi_signal_grid material_class)
 # DDGI M1-B 三条 compute pass（docs/ddgi_plan.md §4）。🔴 契约必须列 DEP（R1：漏登 = 改契约
 # 不触发本 SPV 重编译）：三份都 import ddgi_rays（**同一份**射线方向集）+ ddgi_volume /
 # ddgi_octahedral（M1-A 那两份纯函数），trace 另 import rtgi_probe_grid（颜色表 + 天空两级查表
 # 的唯一实现，与烘焙同源）与 scene（binding 35 的体积参数 = 探针摆在哪的唯一来源）。
-rgl_shader(ddgi_trace.comp DDGI_TRACE_SPV rtgi_probe_grid rtgi_hit scene lights ddgi_irradiance_core ddgi_probe_data ddgi_volume ddgi_octahedral ddgi_rays)
-rgl_shader(ddgi_blend_irradiance.comp DDGI_BLEND_IRR_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
-rgl_shader(ddgi_blend_distance.comp DDGI_BLEND_DIST_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
+rgl_shader(ddgi_trace.comp DDGI_TRACE_SPV rtgi_probe_grid rtgi_hit scene lights ddgi_irradiance_core ddgi_probe_data ddgi_volume ddgi_octahedral ddgi_rays material_class)
+rgl_shader(ddgi_blend_irradiance.comp DDGI_BLEND_IRR_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data material_class)
+rgl_shader(ddgi_blend_distance.comp DDGI_BLEND_DIST_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data material_class)
 # DDGI M3：启动期一次性 probe relocation（🔴 **不在图内**，理由见该文件头那条「为什么不做成图内
 # pass」）。DEP 同两条 blend（方向集 + 体积数学 + 探针契约），但**不 import scene**：体积参数走
 # push，因为「启动期 scene data 的 rtgi 段是否已写好」不是本 pass 能假设的前提（依赖顺序一旦
@@ -260,7 +260,7 @@ rgl_shader(ddgi_relocate.comp DDGI_RELOCATE_SPV ddgi_volume ddgi_octahedral ddgi
 # DEP 只列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
 # 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
 # SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
-rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid)
+rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid material_class)
 # 实时链去噪第一刀（§6 刀 5 后半）：方差引导的 à-trous 空间滤波（一份 SPV、图里三条 pass，
 # step 1/2/4 走 push）。DEP 只列 scene（octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**
 # （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
@@ -269,7 +269,7 @@ rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid)
 # 门关 / legacy 两档吃下面那枚 `-DRGL_NORMAL_ROUGH_OFF` 变体。为什么按编译期分而不是运行时门
 # （push 位实测挡不住浮点重排，两枚锚各漂 38 / 43 个 1-LSB 像素）→
 # `rgl/shaders/rtgi_atrous_kernel.slang` 那段「编译期两态」；先例 = `light.frag` 的 IZB_CONSUME。
-rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene rtgi_signal_grid rtgi_atrous_kernel)
+rgl_shader(rtgi_atrous.comp RTGI_ATROUS_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # 逐位档变体（2026-11-20 B′）：同一份源的**第二枚产物**，`RGL_NORMAL_ROUGH_OFF` 关掉粗糙度感知
 # ⟹ 预处理后的文本与 `87e440c8` 的原文逐字相同 ⟹ 产物与基线包
 # `/tmp/opencode/noisefix/base/bin_baseline/generated_shaders/rtgi_atrous.comp.spv` **逐字节相同**
@@ -291,7 +291,7 @@ rgl_shader_defined(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV RGL_NORMAL_ROUGH_OFF
 # 🔴 2026-11-20 B′：本枚（不带 -D）= 交付态；门关 / legacy 两档吃下面那枚 OFF 变体。本 pass 是
 #   那两枚逐位锚的**唯一**泄漏源（实测：只把本 pass 换回基线，legacy 锚就命中）——理由与判点 →
 #   `rtgi_atrous_kernel.slang` 那段「编译期两态」。
-rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene rtgi_signal_grid rtgi_atrous_kernel)
+rgl_shader(rtgi_upsample.comp RTGI_UPSAMPLE_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 rgl_shader_defined(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV RGL_NORMAL_ROUGH_OFF
                    scene rtgi_signal_grid rtgi_atrous_kernel)
 # NRD 形状去噪尾（门 `rtgi.nrd_shape`，**shader 先行、图后接**）：pack 把 `rtgi_fixed` + 全分辨率
@@ -310,14 +310,14 @@ rgl_shader_defined(rtgi_upsample.comp RTGI_UPSAMPLE_OFF_SPV RGL_NORMAL_ROUGH_OFF
 # 🔴 `rtgi_hemi`（`hashU`/`u01`）漏登过一次：initial 用它出确定性随机数，而 DEP 里没有它 ——
 # 改 `rtgi_hemi` 不重编译 initial，SPV 里会留着旧哈希常量（2026-11-13 换编码时由
 # `check_shader_deps.py` 的 R1 抓出，补登）。
-rgl_shader(rtgi_di_initial.comp RTGI_DI_INITIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi)
-rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi)
+rgl_shader(rtgi_di_initial.comp RTGI_DI_INITIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi material_class)
+rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units rtgi_hemi material_class)
 # spatial 的 DEP：`restir_gi_offsets`（偏移表元素契约）、`restir_gi`（表面/材质判据的唯一实现）、
 # `rtgi_di_reservoir`（combine/finalize 的唯一实现）、`rtgi_di_light`（灯采样）、`rtgi_hemi`
 # （确定性哈希）。漏登 = 改判据不触发本 SPV 重编译（shader-dep-check 会拒）。
-rgl_shader(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi)
-rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units)
-rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal_grid)
+rgl_shader(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
+rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class)
+rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal_grid material_class)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_nrd_shape` = 邻域包围盒算式与 YCoCg 正反
 # 变换的**单一来源**（`nrdYccBox*` / `nrdLinearToYCoCg` / `nrdYCoCgToLinear`），与探针 op22 吃同一份
 # —— 漏登 = 改盒的算式不触发本 SPV 重编译（R1 会拒），而"钳位钳在哪个色空间"这种漂只表现为画面
@@ -335,12 +335,12 @@ rgl_shader(rtgi_nrd_unpack.comp RTGI_NRD_UNPACK_SPV rtgi_signal_grid)
 # DEP 三条各有理由：`scene`（octDecode 单一来源）、`rtgi_signal_grid`（半→全纹素口径）、
 # `rtgi_atrous_kernel`（🔴 深度/法向边停止**与 à-trous 同一个函数**，不是同一份式子——抽的理由
 # 与逐位不变的前提在那份文件头，判点 = tests/test_restir_gi.cppm 的「共享边缘停止核源树契约」）。
-rgl_shader(rtgi_wet_spec_filter.comp RTGI_WET_SPEC_FILTER_SPV scene rtgi_signal_grid rtgi_atrous_kernel)
+rgl_shader(rtgi_wet_spec_filter.comp RTGI_WET_SPEC_FILTER_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # 实时链探针先验（§6 刀 6 后半）：读 accum/accum2 + depth/normal + 世界空间探针场（9 张 SH9
 # 3D 图，binding 36..45 由 rtgi_volume_field 声明），对低置信度像素用 E→L 补初值。
 # DEP：scene（worldFromDepth / octDecode / 场门）+ rtgi_units（E→L 的唯一换算点）+
 # rtgi_volume_field（9 图采样与 binding 的单一真相源）。🔴 契约必须列 DEP（R1）。
-rgl_shader(rtgi_history_fix.comp RTGI_HISTORY_FIX_SPV scene rtgi_units rtgi_volume_field rtgi_signal_grid)
+rgl_shader(rtgi_history_fix.comp RTGI_HISTORY_FIX_SPV scene rtgi_units rtgi_volume_field rtgi_signal_grid material_class)
 # RTGI 表面探针（阶段 1）：启动期一次性播种 pass（密格点射线 → 命中点 + 顶点几何法向）。
 # DEP：射线/实例表**复用**刀 4 / 刀 5 M1 的契约（不造第二个同形 struct），命中记录住本文件自己的
 # rtgi_surface_probe.slang。🔴 契约**必须列 DEP**（R1）。
@@ -495,6 +495,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera_config_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_render_config.cppm"  # 「渲染该用哪份 SPV」那一小撮配置（PipelineSpec：规格名 + mesh/frag/task 路径）。拆的判据 = **消费者与失效形态**：rlframe 的 shader_registry 只吃这一枚（失效 = 选错 SPV 对），而 scene_config 是「场景里有什么/长什么样」且 import 物理（entities[].physics）。原先 shader_registry 顺带 import 整份 scene_config ⟹ rlframe 的 import 闭包看得见物理（docs/物理模块化_plan.md §1.2 第一条易漏边）。scene_config 用 `export import` 重新导出 ⟹ 既有消费者零改动。零设备 ⟹ rlbase
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/material_class.cppm"  # 材质类别 C++ 侧派生（classFromStyle，纯函数 ⟹ rlbase）。与 shader 侧 material_class.slang 共用反射生成的 MaterialClass enum，case 值只有 schema 一处真相
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring.cppm"  # 材质接线表（configs/material_wiring.lua）装载器 + 强 schema 校验 + 纯查询/dump。零设备（Lua 解析 + 查表）⟹ rlbase。数据档把"哪几格、指向哪个 SPV"归一到一处，逻辑（blend 永不查 deferred）仍在 scene_config 结构上保证。判据 = tests/test_material_wiring.cppm + imgqa wiring dump
     "${CMAKE_CURRENT_SOURCE_DIR}/base/material_wiring_impl.cppm"  # 同上（实现分区单元；Lua 表 → MaterialWiring 的严格解析，未知键/重名/两族成对/spec 存在全在装载期拒）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/scene_config.cppm"

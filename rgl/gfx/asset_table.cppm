@@ -6,6 +6,7 @@ import rlstd;
 import rlvk;
 import VmaRaii;
 import model_types_generated;
+import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
 
 namespace RGL {
 
@@ -223,6 +224,7 @@ export struct MaterialAsset {
 	bool alphaModeMask = false;   // Phase 8 C1：alphaMode == "MASK"（alpha-test cutout）
 	float alphaCutoff = 0.5f;     // Phase 8 C1：MASK 截止（进 ObjectDraw.emissive.w；非 MASK = 0 = 不测）
 	bool doubleSided = false;     // Phase 8 C1：doubleSided（背面不剔 + 法线翻向）
+	MaterialClass materialClass = MaterialClass::Pbr;  // 材质类别收敛刀 A：含语义的 enum（进 ObjectDraw.materialClass）
 };
 
 /**
@@ -397,7 +399,8 @@ export class AssetTable {
 				materials[i].emissive == material.emissive &&
 				materials[i].alphaModeMask == material.alphaModeMask &&
 				materials[i].alphaCutoff == material.alphaCutoff &&
-				materials[i].doubleSided == material.doubleSided)
+				materials[i].doubleSided == material.doubleSided &&
+				materials[i].materialClass == material.materialClass)
 				return i;
 		materials.push_back(material);
 		return static_cast<uint32_t>(materials.size() - 1);

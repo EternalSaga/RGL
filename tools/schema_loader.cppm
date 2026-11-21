@@ -56,11 +56,20 @@ export struct SchemaConstant {
 	uint32_t value = 0;
 };
 
+// 契约 enum（材质类别收敛刀 A）：name = 生成物里的 enum class 名（与 shader 侧 enum 同名），
+// cases = 有序 (case 名, 值)。schema 声明是 case 值真相源；shader 侧用 static const uint 锚点
+// 经反射面 3 对账（不裸写魔数）。
+export struct SchemaEnum {
+	std::string name;
+	std::vector<std::pair<std::string, uint32_t>> cases;
+};
+
 export struct Schema {
 	std::vector<SchemaPushConst> pushConstants;
 	std::vector<SchemaDescSlot> descriptorSlots;
 	std::vector<SchemaVertexLayout> vertexLayouts;
 	std::vector<SchemaConstant> constants;
+	std::vector<SchemaEnum> enums;
 };
 
 // 定长数组形态 "T[N]" 的拆解（★1-a2-i：cullPush.planes 在 schema 里写 "vec4[6]"）。
@@ -140,10 +149,15 @@ inline const char* vertexAttrScalarCppType(std::string_view type) {
 // 相同**——validateSlangVertexLayout 比的就是这两个字符串，两边各写一份格式 = 迟早漂，
 // 改任一侧必须同步另一侧。
 export inline std::string vertexAttrCppType(std::string_view type,
-	const std::set<std::string>& contractStructs = {}) {
+	const std::set<std::string>& contractStructs = {},
+	const std::set<std::string>& enumNames = {}) {
 	if (const char* scalar = vertexAttrScalarCppType(type))
 		return scalar;
 	if (contractStructs.contains(std::string(type)))
+		return std::string(type);
+	// 材质类别收敛刀 A：契约 enum 名（如 MaterialClass）与契约 struct 名同形态透传——
+	// 合法判据 = 本 schema 的 enums 名单（enumNames），拼错的名字仍返回空串失败。
+	if (enumNames.contains(std::string(type)))
 		return std::string(type);
 	std::string_view elem;
 	uint32_t count = 0;
@@ -152,6 +166,8 @@ export inline std::string vertexAttrCppType(std::string_view type,
 	if (const char* elemType = vertexAttrScalarCppType(elem))
 		return fmt::format("std::array<{}, {}>", elemType, count);
 	if (contractStructs.contains(std::string(elem)))
+		return fmt::format("std::array<{}, {}>", elem, count);
+	if (enumNames.contains(std::string(elem)))
 		return fmt::format("std::array<{}, {}>", elem, count);
 	return {};
 }
@@ -417,6 +433,32 @@ export Schema loadSchema(const std::filesystem::path& luaPath) {
 			if (const auto ctValue = ctItem->get("value").as_int())
 				ct.value = static_cast<uint32_t>(*ctValue);
 			schema.constants.push_back(std::move(ct));
+		}
+	}
+
+	// enums（材质类别收敛刀 A）：name = enum class 名，cases = 有序数组 {name, value}。
+	// case 值由 schema 声明 = C++ 侧真相源；shader 侧 static const uint 锚点靠反射面 3 对账。
+	if (const auto enArray = rootTable.get("enums").as_table()) {
+		for (std::size_t i = 0; i < enArray->length(); ++i) {
+			const auto enItem = enArray->get(static_cast<std::int64_t>(i)).as_table();
+			if (!enItem)
+				throw std::runtime_error(fmt::format("{}: enums[{}] 不是表", path, i));
+			SchemaEnum se;
+			if (const auto nm = enItem->get("name").as_string())
+				se.name = *nm;
+			if (const auto casesArr = enItem->get("cases").as_table()) {
+				for (std::size_t ci = 0; ci < casesArr->length(); ++ci) {
+					const auto c = casesArr->get(static_cast<std::int64_t>(ci)).as_table();
+					if (!c)
+						throw std::runtime_error(fmt::format("{}: enums[{}].cases[{}] 不是表", path, i, ci));
+					std::string cn;
+					uint32_t cv = 0;
+					if (const auto n = c->get("name").as_string()) cn = *n;
+					if (const auto v = c->get("value").as_int()) cv = static_cast<uint32_t>(*v);
+					se.cases.emplace_back(std::move(cn), cv);
+				}
+			}
+			schema.enums.push_back(std::move(se));
 		}
 	}
 

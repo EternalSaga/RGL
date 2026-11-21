@@ -243,7 +243,14 @@ private:
 			slang::TypeLayoutReflection* ftl = f->getTypeLayout();
 			SlangField fd;
 			fd.name = f->getName();
-			fd.cppType = typeToCppType(ftl->getType());
+			// 材质类别收敛刀 A：字段**类型**走 TypeReflection 的 field（声明类型），否则
+			// enum 经 getTypeLayout()->getType() 会被扁平化成 int32（实测 probe5: kind=5/
+			// name=int），拿不到 enum 身份。TypeReflection::getFieldByIndex()->getType()
+			// 报 kind=Enum/name=MaterialClass（probe2 实测），case Enum 才命中。
+			// 偏移与尺寸仍走 layout（布局真值），两者分工不变。
+			slang::VariableReflection* fv = t->getFieldByIndex(i);
+			slang::TypeReflection* declaredType = fv ? fv->getType() : nullptr;
+			fd.cppType = typeToCppType(declaredType ? declaredType : ftl->getType());
 			fd.offset = (uint32_t)f->getOffset();
 			fd.size = (uint32_t)ftl->getSize();
 			s.fields.push_back(std::move(fd));
@@ -302,6 +309,14 @@ private:
 		// = 空串走既有 unmappable 失败路径——🔴 不兜底成别的类型：兜底 = 生成物按错布局
 		// 发字段而 [FAIL] 永远不响（本函数 default: return "" 存在的全部理由）。
 		case slang::TypeReflection::Kind::Struct: {
+			const char* name = t->getName();
+			return name ? std::string(name) : std::string();
+		}
+		// 材质类别收敛刀 A：契约 enum 名 → C++ 类型名 = enum 名直出（与 Struct 同形）。
+		// 实测（refl_probe2.cpp + slangc 2026.16）：enum 字段 getKind()==Kind::Enum、
+		// getScalarType()==NONE，但 getName()=="MaterialClass" 拿得到。
+		// schema 侧 vertexAttrCppType 用 enums 名单认同名 → 两侧交叉校验逐字相等。
+		case slang::TypeReflection::Kind::Enum: {
 			const char* name = t->getName();
 			return name ? std::string(name) : std::string();
 		}
