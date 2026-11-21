@@ -1,0 +1,201 @@
+# Shader 变体与风格检查（立项）
+
+> **状态**：`现行`（2026-11-22 立项）。本文是 shader 侧「变体怎么表达、`#if` 什么时候才成立」
+> 的**定案记录**：分界判据（§1）、已落地与实测读数（§2）、剩余 `#if` 的豁免表与逐项接口差
+> （§3）、机器判据（§4）、后续批次（§5）、不做什么（§6）。
+> 规则条数的唯一真相源 = `tools/check_shader_deps.py` 的 R8/R9 与它们的两份基线 JSON
+> （`tools/checks/slang_preproc_baseline.json`、`tools/checks/slang_variant_baseline.json`）——
+> 本文不抄数字，抄一次漂一次。
+
+## 0. 结论速览
+
+1. **变体的正确形态是编译期泛型特化**：入口写 `void main<V : I某Variant>(...)`，差异住在
+   各变体的**实现体**里，构建侧用 `cmake/RglSlang.cmake::rgl_shader_specialize` 传
+   `-entry main -specialize <类型>`。产物名沿用 `<主源>_<档>.spv` ⟹ C++ 侧 registry、配置、
+   测试全部一字不改。
+2. **`#if` 不是一律不合法，但它只在「接口本身随门变化」时才成立**：binding 声明 / varying
+   集合 / 入口签名 / push 块大小。这四样是 Slang 的**全局声明**，定不到类型参数上（§1 事实 1）。
+   这类存量按 R8/R9 棘轮管住，新增即 ERROR。
+3. **本轮落地**：108 → 93 条条件指令（11 → 9 个文件）、15 → 13 个 `-D` 变体产物；
+   交付路径**逐位不变**（跨构建 0 像素差，§2.3）。顺带删掉了最后一个 `#define` + `#include`
+   的 wrapper 文件。
+4. **`if (编译期布尔)` 不是 `#if` 的替代品**：Slang 不折叠它（§1 事实 2），产物里会多一条
+   恒假分支。这是本批最容易被"顺手优化"回去的坑，`tests/test_shader_variants.cppm` 钉住了。
+
+## 1. 分界判据：什么该用泛型，什么只能留 `#if`
+
+四条实测事实（2026-11-22，本机 slangc 2026.16），全部有可复现的最小样例：判据不是偏好，
+是语言行为。
+
+### 事实 1：全局声明不是泛型 ⟹ 接口随门变化 = 泛型表达不了
+
+`[[vk::binding(N)]] Texture2D ... x;` 是**模块级全局**。泛型的类型参数只在函数/结构体内部
+可见，**没有任何语法能让一个全局声明"只在这个特化里存在"**。所以：
+
+- `#ifdef EVSSM_SOFT` 里多声明 `[[vk::binding(15)]] Texture2D momentsAtlas` ⟹ 无法特化。
+- `#ifdef SHADOW_ALPHA_TEST` 里 mesh 的顶点输出多 3 个 varying ⟹ 输出结构体的**字段集合**
+  是接口，泛型结构体不能条件性地有字段。
+- `#ifdef MDI_SHADOW` 里 mesh 入口多一个 `payload MdiShadowPayload` 形参 ⟹ 入口签名是接口。
+- `#ifdef SHADOW_SELFCHECK` 里 push 结构体从 4B 涨到 12B ⟹ 块大小是接口（CPU 侧 argsSize 同源）。
+
+**唯一出路**（若要消灭这些 `#if`）= 把接口做成**恒定**的：binding 恒声明 + 恒绑 fallback
+（`izbMaskFallback` / `evssm_fallback` 这类占位资源本仓已有先例）；push 块恒 3 word。
+代价 = 交付产物的资源接口与 push 大小跟着变，CPU 侧装配要跟着无条件化 ⟹ 独立一刀（§5）。
+
+### 事实 2：`if (编译期布尔)` **不折叠**
+
+```slang
+struct Delivery { bool debugOffset() { return false; } }
+if (v.debugOffset())      // → 产物里是 OpBranchConditional %false + 一个函数级变量
+    nrm = -nrm;
+```
+即使是特化后已知的常量，Slang 仍发射分支与 Φ 结构（实测 diff：`OpConstantFalse` +
+`OpSelectionMerge` + 被赋值的局部升成 `OpVariable Function`）。所以：
+
+- 变体差异**只准住在实现体里**（`struct D { float4 clip(float4 c) { return c; } }`），
+  不许写成"泛型常数 + if"。
+- 对**偏导早退**（transparent 的 unlit）这条更关键：`if` 存在就说明光照段被编进了同一单元，
+  早退要靠驱动去优化 —— 而当年的整个理由就是"不靠驱动，靠编译期"。
+
+### 事实 3：`-specialize` 必须配 `-entry main`
+
+只给 `-specialize X` 而没给 `-entry`，slangc 仍报
+`E38014: generic entry point used without specialization arguments`（实测）。这条写进了
+`rgl_shader_specialize` 的实现，注释里也留了原因 —— 否则下一个人会以为是 flag 没生效。
+
+### 事实 4：特化后的产物与手写原版**指令流等价**
+
+最小样例（纹理采样 + `exp(-x²/2σ²)`，σ 为 `static const`）：
+非泛型原版 vs 泛型特化到"恒等实现"，`spirv-dis` 逐行 diff 只差 `OpEntryPoint` 里接口变量的
+**顺序**（无语义），指令序列逐条相同。真实规模的验证 = `meshlet.mesh` 交付臂
+（807 → 845 bound 是类型表差异；函数体 413 → 408 行，差异只有独立 load 的先后）。
+
+⟹ "原版逐位不变"的保证形态从「门关预处理后 token 流一字不差」换成
+「交付态特化的实现体全是恒等函数，内联后指令流相同」。pixel 面另由 §2.3 的跨构建对拍兜住。
+
+### 判据表
+
+| 变体改变了什么 | 机制 | 判据 |
+|---|---|---|
+| 只有实现体（代码） | `rgl_shader_specialize` + `-specialize <类型>` | 交付态特化指令流与原版逐条相同；产物体差（`tests/test_shader_variants.cppm`） |
+| binding 声明 / varying 集合 / 入口签名 / push 块大小 | `#if` + `rgl_shader_defined`（**豁免表**） | R8 源码条数棘轮 + R9 产物棘轮 |
+
+## 2. 本轮已落地
+
+### 2.1 `meshlet.mesh`（3 个产物，原 2 个 `-D` 变体）
+
+`IMeshletVariant` 五个 hook（`shadingNormal` / `clipPosition` / `vertexNormal` / `vertexUv` /
+`vertexTangent`），三个实现：`MeshletDelivery`（全恒等）/ `MeshletDebugOffset`（翻法线 +
+`clip.z *= 0.999`）/ `MeshletTint`（着色输入写常数）。原来的
+`#if defined(MESHLET_DEBUG_OFFSET)` ×2 与 `#if defined(MESHLET_TINT)` 全部消失，
+`rgl_shader_defined` 两个调用点换成 `rgl_shader_specialize`。
+
+### 2.2 `transparent.frag`（2 个产物，删掉一个 wrapper 文件）
+
+`ITransparentShading` 两个方法（`materialClass` / `shade`）：`TransparentLit` 是整段前向光照，
+`TransparentUnlit` 只有一行 `return float4(albedo, alpha)`。
+
+- **删掉原 wrapper 文件**（transparent_unlit.frag.slang，已随本批删除）：它是
+  `#define RGL_TRANSPARENT_UNLIT 1` + `#include` 本体的形态 —— skill `rgl-shader-style`
+  §2 点名的最后一份。
+  旧形态要两个文件，新形态一份源 + 两个特化，产物名仍是 `transparent_unlit.frag.spv`
+  ⟹ `configs/material_wiring.lua` / `scene_config_impl.cppm` / 测试一字不改。
+- **unlit 的早退语义没变**：`TransparentUnlit::shade` 的编译单元里光照段**不存在**
+  （产物体差 483 vs 13507 words），而不是"有分支但走不到"。
+
+### 2.3 验收读数（2026-11-22，本机 AMD Radeon 8060S / RADV）
+
+| 判据 | 读数 |
+|---|---|
+| `just build` | 绿（shader-dep / stride / style / doc 检查全 0 问题） |
+| `just test` | 1368 / 1368 通过（新增 2 例 = `test_shader_variants`） |
+| `just regress ab --start-frame 30` | A×B 跨构建 **逐位相同**（3+3 帧同哈希，0 像素差） |
+| SPIR-V 指令流 | 三个 meshlet 臂 + unlit 臂 = 指令多重集相同，差异只有独立 load 的先后与接口变量顺序 |
+| 变异（unlit 目标改特化 Lit） | `test_shader_variants` 正好红 1 条（§4） |
+
+### 2.4 条数账
+
+| 项 | 改动前（HEAD） | 现在 |
+|---|---|---|
+| 条件指令 | 108 条 / 11 个文件 | 93 条 / 9 个文件 |
+| `-D` 变体产物 | 15 个 | 13 个 |
+| `#define` + `#include` wrapper | 1 个 | 0 个 |
+
+## 3. 剩余 `#if` 的豁免表（9 个文件 / 93 条）
+
+每行的「接口差」不是形容词，是它为什么进不了泛型（§1 事实 1）。**归零前提**一列 = 要消灭它
+必须先动什么；写不出前提的行 = 只能留 `#if`，或者付运行时代价（列在最后）。
+
+| 文件（条数） | 门 | 改变了什么接口 | 归零前提 |
+|---|---|---|---|
+| `light.frag.slang`（5） | `IZB_CONSUME` | 新增 `[[vk::binding(14)]] ByteAddressBuffer izbMask` | binding 14 恒声明 + 恒绑 fallback（`izbMaskFallback` 已在） |
+| `shadow.slang`（12） | `PCSS_SOFT` | 代码 + `import glsl` 取 `gl_FragCoord`（builtin） | PCSS 档本身可泛型化；`gl_FragCoord` 未被引用时不进接口（待实测） |
+| `shadow.slang`（同上） | `EVSSM_SOFT` | 新增 binding 15 / 16（矩图集 + sampler） | 恒声明 + 恒绑 `evssm_fallback`（已在） |
+| `shadow.mesh.slang`（4） | `SHADOW_ALPHA_TEST` | 顶点输出**多 3 个 varying** | **无解**（varying 集合就是接口）。运行时化的代价见 §3.1 |
+| `shadow.frag.slang`（3） | `SHADOW_ALPHA_TEST` | frag 入口签名 + 新增 binding 1 / 2（baseColor 纹理 + sampler） | 同上 |
+| `shadow_meshlet.mesh.slang`（34） | `MDI_SHADOW` | 入口多 `payload MdiShadowPayload` 形参 + struct | **无解**（入口签名）；非 MDI 管线没有 task 阶段，payload 不可能恒声明 |
+| `shadow_meshlet.mesh.slang`（同上） | `SHADOW_SELFCHECK` | 代码（latch-once 副本） | 可泛型化，但它嵌在 MDI 分支里 ⟹ 先解决 MDI |
+| `shadow_meshlet.task.slang`（13） | `SHADOW_SELFCHECK` | push 块 4B → 12B + `printf` 诊断 | push 恒 3 word（要连 CPU 侧 argsSize 一起改） |
+| `shadow_meshlet.task.slang`（同上） | `MDI_DIRECT` | 入口形参 `SV_DrawIndex` ↔ `SV_GroupID` | **无解**（入口签名） |
+| `rtgi_atrous_kernel.slang`（3） | `RGL_NORMAL_ROUGH_OFF` | 函数签名 4 参 ↔ 5 参（σ 常/运行时） | 可泛型化（σ 策略类型 `FixedSigma` / `RoughSigma`） |
+| `rtgi_atrous.comp.slang`（7） | 同上 | 交付态才声明 `[[vk::binding(7)]] g_metalrough` | 恒声明 + 恒映射（该附件在每一档的图里都在） |
+| `rtgi_upsample.comp.slang`（12） | 同上 | 交付态才声明 `[[vk::binding(4)]] g_metalrough` | 同上 |
+
+### 3.1 三类"无解"如果硬要消灭，代价是什么
+
+- **alpha test（阴影 pass 采 baseColor）**：并进运行时分支 = 每个不透明片元多一次纹理采样
+  + 顶点输出多 12B varying。阴影 map 是大面积覆盖的 pass，这是实打实的带宽开销，
+  当年就是为了不给不透明图元付这笔钱才做成变体的。**不建议动**。
+- **MDI payload / `SV_DrawIndex` ↔ `SV_GroupID`**：入口签名没有运行时等价物。
+  真要统一只能选一种派发形态，那会改变 MDI 的机制本身（`docs/mdi_plan.md` §19 有实测代价）。
+- **SELFCHECK 的 push 块**：可以恒 3 word（多 8B push 对阴影 MDI 可忽略），
+  但要同步 `rgl/mdi_rows.cppm` 与执行器的 argsSize 契约 —— 收益只是少 10 条 `#if`，
+  优先级排在 §5 批次 3 之后。
+
+## 4. 机器判据（本轮落地）
+
+| 判据 | 位置 | 阳性锚 / 失效出声 |
+|---|---|---|
+| **R8** 条件指令棘轮 | `tools/check_shader_deps.py`（每次 `just build` 跑） | 基线按**文件**记（全局总数会让"A 删 3 条、B 加 3 条"互相抵消）；上升 ERROR、下降 WARN + 收账命令；基线缺失/坏 JSON ⟹ ERROR「本次未做任何对账」；漂移自检 = 扫描面有 `#` 行却解析不出指令即 ERROR。变异实测：给 `ao.frag.slang` 加 `#if 1/#endif` → 该文件 0→2 条，ERROR 点名行号 |
+| **R9** `-D` 变体产物棘轮 | 同上 | 键 = `<主源>::<宏1[+宏2]>`（= SPV 基名的抽象），新增键 ERROR。变异实测：给 CMake 加一条 `rgl_shader_defined(ao.frag ...)` → ERROR 点名调用行；`rgl_shader_specialize` 不计数（目标形态不设上限） |
+| **产物体差** | `tests/test_shader_variants.cppm` | unlit 臂 < 800 words 且 < 交付臂的 1/5（实测 483 vs 13507）⟹ "光照段没进去"是量出来的。变异实测：unlit 目标改特化 `TransparentLit` → 正好红 1 条 |
+| **不折叠的 `if`** | 同上 | 交付态产物不许出现 `OpConstantFalse`（`meshlet.mesh` 两臂实测 = 0）。变异：交付态实现体里加 `if (编译期常量)` → 红 |
+
+**已被编译器覆盖、不单独立规则**：`#define X 0.0` + `#if X` 会报
+`E15201: syntax error in preprocessor expression`（真编译错误，编译器当场点名文件行），
+按 doc-placement 第 1 条（编译器管得住的不再写规则）不重复立规则。
+
+**承认没覆盖的**：R9 数的是产物、不是理由 —— "这个接口真的该随门变吗"是裁决，机器判不了；
+§3 那张表就是判定它们的地方，改表要在 PR 里说明。`Interlocked*` 那类 R5 盲区同理（不在本规则的检查范围内）。
+
+## 5. 后续批次（按收益/风险排序，未排期）
+
+1. **批次 2：rtgi 三件套**（`rtgi_atrous_kernel` + `rtgi_atrous.comp` + `rtgi_upsample.comp`，
+   共 22 条 `#if`）。做法 = `g_metalrough` 恒声明 + 恒映射，σ 收成策略类型。验收 =
+   ① 现有「B′ 产物面」测试仍要求 OFF 臂含折叠倒数常量 `-199.999985` / `-49.9999962`；
+   ② 门关 / legacy 两枚截图锚仍逐位。**风险最高的一批**（有一整段关于浮点重排的历史），
+   建议单独一刀，先量再加。
+2. **批次 3：EVSSM + IZB 的 binding 恒声明化**（共 17 条）。fallback 资源已在，改的是
+   装配层"无条件烘 mapping"。验收 = 门关图逐位（这两条本来就是 IEEE 精确旁路）。
+3. **批次 4：PCSS 泛型化**（12 条里的一部分）。先做一个小实测：`import glsl` 而不用
+   `gl_FragCoord` 时，产物接口是否真的零变化 —— 事实成立才排期。
+
+不排期：§3.1 那三类。它们是**接口即语义**的形态，硬改是拿带宽/机制换条数。
+
+## 6. 不做什么
+
+- **不把 `#if` 改写成 `if (编译期常数)`**（事实 2）：产物多一条恒假分支，偏导早退的语义也
+  跟着从"编不进去"退化成"编进去但走不到"。
+- **不给 `rgl_shader_specialize` 设数量上限**：泛型特化是目标形态，变体多不是病，
+  "变体无法解释自己是哪一种接口差"才是病。
+- **不把 `-D` 变体当性能开关的默认手段**：每多一个产物就多一份陈旧 SPV 风险
+  （`check_shader_deps.py` 的 R1 DEP 闭包与 `just reflect` 的 SHA1 守卫都在替这件事兜底，
+  但它们兜的是"重编没重编"，不是"该不该有这个变体"）。
+
+## 7. 相关
+
+- `docs/风格检查规则.md`：C++ 侧规则全景（本文是 shader 侧，规则主体住
+  `tools/check_shader_deps.py` 的 R8/R9 与两份基线 JSON）。
+- skill `rgl-shader-style`：写 shader 时的表达纪律（enum 谓词、不用 `#define` 造变体、
+  偏导早退必须编译期折叠）；本文是它的**机器判据层**。
+- `docs/mdi_plan.md` §19：MDI 变体的实测代价（§3.1 引用）。

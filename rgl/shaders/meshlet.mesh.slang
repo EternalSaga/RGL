@@ -7,12 +7,13 @@ import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面�
 //
 // 形态 = 影子叠加（docs/mdi_plan.md §10/§11）：与现行 model 路同 objectIndex、同材质
 // 绑定，在 opaque 段之后重画一遍恒 L0 簇；正常档与既有深度共面 + eLess ⟹ 一个像素
-// 都不写（A1/A2 逐位不变的构造性保证）。`MESHLET_DEBUG_OFFSET` 变体（阳性对照，
+// 都不写（A1/A2 逐位不变的构造性保证）。`MeshletDebugOffset` 特化（阳性对照，
 // 门 = 选 SPV 变体不是运行时 flag——2026-10-02 slang fp 重排教训）把 clip.z 拉向相机
-// 且翻法线，让叠加真正赢得深度测试并留下可见差异。`MESHLET_TINT` 变体（★0.5-b2 共面
+// 且翻法线，让叠加真正赢得深度测试并留下可见差异。`MeshletTint` 特化（★0.5-b2 共面
 // 双臂的阳性对照）与 DEBUG_OFFSET 正相反：只把着色输入写成常数（逐 primitive 平色块），
 // clip 一 bit 不动 ⟹ 深度/覆盖集与底逐位同，专供 eEqual/eNotEqual 双臂做「真在写、
 // 真在验色」的非空洞证明（main 侧 coplanar=equal/ne + tint 必须变图）。
+// 两个调试档的差异住在 `IMeshletVariant` 的实现体里（文件下方），**不再用 `#if` 宏**。
 //
 // 🔴 发射形态 = **去索引**（§13.2 路 C，α″ 用它换掉 α 的共享顶点发射）：每个三角形发射
 // 它自己的 3 个私有顶点 ⟹ 顶点输出 = 3 × 三角形数。为什么：逐顶点接口装不下逐三角量
@@ -126,15 +127,78 @@ float uvTriangleHandedness(float2 u0, float2 u1, float2 u2)
 // 守卫"时代的论证（本文件旧注释正是那么写的），现在是 strided 循环，覆盖集 = [0, 3nTri) 与线程数解耦。
 static const uint kMeshletMaxWorkGroupInvocations = 128u;
 
+// ─── 编译期变体 = 泛型特化（2026-11-22 换掉 `#if defined(MESHLET_*)`）───────────────
+// 三枚 SPV = 同一份源的三个特化，由 `cmake/RglSlang.cmake::rgl_shader_specialize`
+// （slangc `-specialize <类型>`）选；产物名沿用 `<src>_<变体>.spv` ⟹ C++ 侧 registry、
+// 全部测试与配置一字不改。
+//
+// 🔴 **差异只准住在各变体的实现体里，不写成 `if (编译期布尔)`**：Slang 不折叠后者，照样发
+//    `OpBranchConditional %false` 并把被赋值的局部升成函数级变量（2026-11-22 实测，交付态
+//    平白多一条分支）。特化到交付态时这些实现体全是恒等函数，内联后指令流与原版逐条相同
+//    （唯一差别 = `OpEntryPoint` 里接口变量的顺序，无语义）——这就是原来"门关预处理后 token
+//    流一字不差"那条逐位保证的新形态。
+interface IMeshletVariant
+{
+    /// 阳性对照 ①（★1-a1ii-α 判据 3）：翻法线让叠加像素的着色**必然**不同于底。
+    float3 shadingNormal(float3 n);
+    /// 阳性对照 ②：clip.z 拉向相机 ⟹ 叠加赢得 eLess 深度测试真正写像素。
+    float4 clipPosition(float4 clip);
+    /// 共面双臂（★0.5-b2）的着色输入：交付态 = 真值，tint = 逐 primitive 常数。
+    float3 vertexNormal(float3 n);
+    float2 vertexUv(float2 uv);
+    float4 vertexTangent(float4 tangent, float handedness);
+}
+
+/// 交付态（= 原版无宏）。五个 hook 全是恒等 ⟹ 特化后与改前产物指令流相同。
+struct MeshletDelivery : IMeshletVariant
+{
+    float3 shadingNormal(float3 n) { return n; }
+    float4 clipPosition(float4 clip) { return clip; }
+    float3 vertexNormal(float3 n) { return n; }
+    float2 vertexUv(float2 uv) { return uv; }
+    float4 vertexTangent(float4 tangent, float handedness) { return float4(tangent.xyz, handedness); }
+}
+
+/// `MESHLET_DEBUG_OFFSET` 档：动深度 + 动着色（"必须变"的阳性臂）。
+struct MeshletDebugOffset : IMeshletVariant
+{
+    float3 shadingNormal(float3 n) { return -n; }
+    float4 clipPosition(float4 clip)
+    {
+        // 原式 `clip.z *= 0.999`：ε=0.001 除贴死近平面的像素外逐位必赢；xy/w 一个 bit 不动
+        // ⟹ 覆盖集 = 簇足迹本身。代价 = 能穿透深度差 <0.1% 远面的遮挡，调试档可接受。
+        clip.z *= 0.999;
+        return clip;
+    }
+    float3 vertexNormal(float3 n) { return n; }
+    float2 vertexUv(float2 uv) { return uv; }
+    float4 vertexTangent(float4 tangent, float handedness) { return float4(tangent.xyz, handedness); }
+}
+
+/// `MESHLET_TINT` 档：只动着色不动深度（共面双臂的"覆盖集逐位同、颜色必须变"臂）。
+/// 「常色」的上限说明：frag 与旧路径共用，albedo = 材质 factor × 贴图采样，mesh 侧控制不了
+/// 材质项 ⟹ 全屏单一常色在 mesh-only 变体里数学上做不到；逐 primitive 平色块（无纹理细节、
+/// 法线固定）是 mesh-only 能给出的最强可读形态。
+struct MeshletTint : IMeshletVariant
+{
+    float3 shadingNormal(float3 n) { return n; }
+    float4 clipPosition(float4 clip) { return clip; }
+    float3 vertexNormal(float3 n) { return float3(0.0, 1.0, 0.0); }
+    float2 vertexUv(float2 uv) { return float2(0.5, 0.5); }
+    // w（手性）也是着色输入：进 TBN 副切线符号，故一并写常数。
+    float4 vertexTangent(float4 tangent, float handedness) { return float4(1.0, 0.0, 0.0, 1.0); }
+}
+
 [shader("mesh")]
 [numthreads(kMeshletMaxWorkGroupInvocations, 1, 1)]
 [outputtopology("triangle")]
-void main(
+void main<V : IMeshletVariant>(
     uint ti : SV_GroupIndex,
     uint3 groupID : SV_GroupID,
     out vertices ModelVertexOutput verts[256],
     out indices uint3 triangles[85])
 {
+    V variant;  // 空结构，无状态；特化后它的每个 hook 都内联成一条恒等式（或变体那一式）
     // 产物契约（format.h DiskCluster：triCount ≤ 128、vertCount ≤ 128，8bit 局部索引因此可解）。
     const uint kMaxClusterVerts = 128u;
     const uint kMaxClusterPrims = 128u;
@@ -206,7 +270,7 @@ void main(
         const uint localIdx = corner == 0u ? local.x : (corner == 1u ? local.y : local.z);
         const uint vb = meshletRemap.Load((remapOffset + localIdx) * 4u) * kVertexStride;
         float3 pos = asfloat(meshletVertexPool.Load3(vb));         // @0
-        float3 nrm = asfloat(meshletVertexPool.Load3(vb + 12u));   // @12
+        float3 nrm = variant.shadingNormal(asfloat(meshletVertexPool.Load3(vb + 12u)));  // @12
         float2 uv  = asfloat(meshletVertexPool.Load2(vb + 24u));   // @24
         float4 tan = asfloat(meshletVertexPool.Load4(vb + 32u));   // @32（w = +1 占位，本 shader 不消费）
 
@@ -221,38 +285,13 @@ void main(
                                              uvOfLocal(local.y, remapOffset),
                                              uvOfLocal(local.z, remapOffset));
 
-#if defined(MESHLET_DEBUG_OFFSET)
-        // 阳性对照（★1-a1ii-α 判据 3）：翻法线让叠加像素的着色**必然**不同于底——
-        // 否则「画了相同内容」与「什么都没画」在图像上不可区分，判据 3 失去意义。
-        nrm = -nrm;
-#endif
-        float4 clip = clipPos(readObjectMvp(drawArgs.objectIndex), pos);
-#if defined(MESHLET_DEBUG_OFFSET)
-        // 阳性对照：clip.z 拉向相机 (1−ε) → 与底共面的叠加赢得 eLess 深度测试真正写
-        // 像素；xy/w 一个 bit 不动 ⟹ 覆盖集 = 簇足迹本身（ε=0.001：除贴死近平面的
-        // 像素外逐位必赢；代价 = 能穿透深度差 <0.1% 远面的遮挡，调试档可接受）。
-        clip.z *= 0.999;
-#endif
-        verts[v].position = clip;
-#if defined(MESHLET_TINT)
-        // 共面双臂阳性对照（★0.5-b2，`meshlet.instrument = "tint"` 档）：着色输入（normal/uv/切线+手性）
-        // 全写死成常数 ⟹ 叠加写回**逐 primitive 的平色块**；position/positionOS 一 bit
-        // 不动 ⟹ 深度与覆盖集与底**逐位同**（= 与 DEBUG_OFFSET 正相反：那个动深度动着色，
-        // 这个只动着色）。于是 coplanar=equal + 本变体图**必须变**（共面像素经 eEqual 放行
-        // 写回不同颜色 = equal 臂的非空洞证明），coplanar=off + 本变体图**必须不变**
-        //（eLess 共面全拒 = 反证「变化来自共面写回，不是 tint 本身可见」）。
-        // 「常色」的上限说明（拍板记录）：frag 与旧路径共用、albedo = 材质 factor × 贴图
-        // 采样，mesh 侧控制不了材质项 ⟹ 全屏单一常色在 mesh-only 变体里数学上做不到；
-        // 逐 primitive 平色块（无纹理细节、法线固定）是 mesh-only 能给出的最强可读形态，
-        // 且 M 的连通域恰好就是「共面 ∩ 被簇覆盖」像素集。
-        verts[v].normal = float3(0.0, 1.0, 0.0);
-        verts[v].uv = float2(0.5, 0.5);
-        verts[v].tangentOS = float4(1.0, 0.0, 0.0, 1.0);  // w（手性）也是着色输入：进 TBN 副切线符号
-#else
-        verts[v].normal = nrm;
-        verts[v].uv = uv;
-        verts[v].tangentOS = float4(tan.xyz, w);
-#endif
+// 变体的两处差异走 `variant` 的 hook（实现体见文件上方）：交付态 = 恒等，
+        // `MeshletDebugOffset` = 翻法线 + clip.z 拉近，`MeshletTint` = 着色输入写常数。
+        // 🔴 注释里那两条"为什么"仍以 `IMeshletVariant` 的注释为唯一载体，本处不抄第二份。
+        verts[v].position = variant.clipPosition(clipPos(readObjectMvp(drawArgs.objectIndex), pos));
+        verts[v].normal = variant.vertexNormal(nrm);
+        verts[v].uv = variant.vertexUv(uv);
+        verts[v].tangentOS = variant.vertexTangent(tan, w);
         verts[v].positionOS = pos;  // frag 侧世界变换与 model 路同约定
     }
 

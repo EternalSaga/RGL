@@ -18,16 +18,16 @@ include(${CMAKE_SOURCE_DIR}/cmake/RglMeshlets.cmake)
 rgl_shader(cube.mesh MESH_SPV types material scene scene_tables material_class)
 rgl_shader(cube.frag FRAG_SPV types)
 rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables material_class)
-# 簇化轴 ★1-a1ii-α：读簇产物的 mesh shader（影子叠加）。MESHLET_DEBUG_OFFSET 变体 =
-# 阳性对照（判据 3）：门 = 选 SPV 变体不是运行时 flag（2026-10-02 slang fp 重排教训，
-# 见 RglSlang.cmake 门控变体注释）。
-rgl_shader(meshlet.mesh MESHLET_MESH_SPV model material scene scene_tables material_class)
-rgl_shader_defined(meshlet.mesh MESHLET_MESH_DEBUG_SPV MESHLET_DEBUG_OFFSET model material scene scene_tables)
-# ★0.5-b2 共面双臂阳性对照变体（债-129 S2 起门 = `meshlet.instrument = "tint"`，原
-# `meshlet.tint` 布尔）：只把着色输入写常数、clip 不动（与 DEBUG_OFFSET 正交，见
-# meshlet.mesh.slang 内注释）。三值键下「同真让位」形态写不出来（判据 3 只用 tint、
-# 判据 4 只用 offset，从不同时用 = 合并的存在理由）。
-rgl_shader_defined(meshlet.mesh MESHLET_MESH_TINT_SPV MESHLET_TINT model material scene scene_tables)
+# 簇化轴 ★1-a1ii-α：读簇产物的 mesh shader（影子叠加）。调试档 = 泛型特化
+# （`IMeshletVariant` 的 MeshletDebugOffset / MeshletTint）：门 = 选 SPV 变体不是运行时 flag
+# （2026-10-02 slang fp 重排教训）。产物名保持 `<src>_<档>.spv` ⟹ registry / 配置不动。
+rgl_shader_specialize(meshlet.mesh MESHLET_MESH_SPV MeshletDelivery meshlet.mesh model material scene scene_tables material_class)
+rgl_shader_specialize(meshlet.mesh MESHLET_MESH_DEBUG_SPV MeshletDebugOffset meshlet.mesh_MESHLET_DEBUG_OFFSET model material scene scene_tables material_class)
+# ★0.5-b2 共面双臂阳性对照档（债-129 S2 起门 = `meshlet.instrument = "tint"`，原
+# `meshlet.tint` 布尔）：只把着色输入写常数、clip 不动（与 DebugOffset 正交，见
+# meshlet.mesh.slang 的 IMeshletVariant 注释）。三值键下「同真让位」形态写不出来（判据 3 只用
+# tint、判据 4 只用 offset，从不同时用 = 合并的存在理由）。
+rgl_shader_specialize(meshlet.mesh MESHLET_MESH_TINT_SPV MeshletTint meshlet.mesh_MESHLET_TINT model material scene scene_tables material_class)
 # forward-only frag（model/model_pbr/model_phong/model_pbr_ibl/model_vegetation/model_light）
 # 与天空盒（skybox.mesh/skybox.frag）已删（2026-10-18 图变体收敛刀②.2，
 # docs/archive/图变体收敛_plan.md §5：forward 图本体删除，绘制机制随刀②消失）。
@@ -45,8 +45,12 @@ rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene no
 # 算式在 pbr.slang（与 light.frag 同一份），GI 取样面在 rtgi.slang（同 light.frag 共用，
 # 透明段 2026-11-02 起消费 binding 36..45），本族只加"材质从 heap 读 + alpha 出像素 + 类别运行时化"。
 # 刀 C：veg/lamp wrapper 删除，类别走逐物体 od.materialClass；仅 unlit 留单独 SPV（偏导早退）。
-rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
-rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+# 透明段（BLEND）前向着色：交付态 `TransparentLit`（Pbr/Vegetation/Light 三类一份 SPV，类别走
+# 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
+# 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
+# ⟹ registry / configs / 测试一字不改。
+rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，

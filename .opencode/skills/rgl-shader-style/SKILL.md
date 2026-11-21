@@ -76,11 +76,15 @@ color += emis * mc.emissiveScale();
   `ddgi_irradiance_core.slang:58` 的 `IDdgiAtlasFetch` + 两个实现）；入口泛型可用
   `-entry main -specialize Impl`（有 conformance 测试）。但**先问是不是非要编译期**——
   运行时 enum 谓词通常够，且没有陈旧 SPV 风险。
-- `rgl_shader_defined` / `-D` 是本仓现成的编译期变体家法（给"门开/门关各一份 SPV"用），
-  但它发的是宏名、不是值，且每变体一份 SPV；别拿它当类型系统的替代品。
+- `rgl_shader_defined` / `-D` 是**遗留**的变体机制，只在"接口随门变化"时才成立
+  （binding 声明 / varying 集合 / 入口签名 / push 块大小 —— 泛型表达不了，见
+  `docs/shader_style_check_plan.md` §1）；它发的是宏名、不是值，新增一个变体还要多一份
+  陈旧 SPV 的风险。默认形态是 `rgl_shader_specialize`。
 
-**失效条件**：如果类别真的必须编译期折叠（见 §3 偏导），那一份 wrapper 是合理的——但那是
-**有理由的例外**，要在文件头写明理由，不是默认形态。这次 8 个里只留了透明 unlit 一个。
+**失效条件**：如果类别真的必须编译期折叠（见 §3 偏导），用 §3 的**泛型特化**做，不要退回去
+造 wrapper —— 2026-11-22 起本仓最后一个 wrapper 已删（透明 unlit 改成 `ITransparentShading`
+的两个特化，一份源）。`rgl_shader_defined` / `-D` 只剩"接口随门变化"那一类（binding 声明 /
+varying 集合 / 入口签名 / push 块大小），清单与理由 → `docs/shader_style_check_plan.md` §3。
 
 ## 3. 运行时 if 早退若跨偏导算子，必须编译期折叠
 
@@ -92,23 +96,30 @@ color += emis * mc.emissiveScale();
 时，会出现"部分 lane 提前 return、其余 lane 求偏导"的未定义行为（GPU 偏导按 quad 计算）。
 同一个 bug 类型在 `light.frag` 的天空/几何混 quad 上真实发生过。
 
-**规矩**：早退若在偏导算子之前，用编译期 `#if` 把后续整段变成死码：
+**规矩**：早退若在偏导算子之前，后续整段必须**不在同一个编译单元里**。做法 = 把差异放进
+变体的**实现体**，入口特化到不同实现（2026-11-22 起；`#if` 版已退役）：
+
 ```slang
-#ifndef RGL_TRANSPARENT_UNLIT
-#define RGL_TRANSPARENT_UNLIT 0
-#endif
-#if RGL_TRANSPARENT_UNLIT
-    return float4(albedo, alpha);   // 后面的偏导算子全成死码
-#else
-    ... orm/normal Sample, normalFiltering, emissive Sample ...
-#endif
+interface ITransparentShading { float4 shade(TransparentSurface s); };
+struct TransparentLit   : ITransparentShading { float4 shade(...) { ...整段光照... } };
+struct TransparentUnlit : ITransparentShading { float4 shade(...) { return float4(a, alpha); } };
+
+[shader("fragment")]
+float4 main<V : ITransparentShading>(...) : SV_Target { V v; return v.shade(surface); }
 ```
-验收：unlit SPV 1.9KB vs base 53KB——体差证明光照段确实没编进去，不是靠注释说"应该没了"。
+
+🔴 **不要写成 `if (V.isUnlit())`**：Slang **不折叠** `if (编译期布尔)`，照样发
+`OpBranchConditional %false`（2026-11-22 实测）⟹ 光照段仍在单元里，只是走不到。差异只准住在
+实现体里。
+
+验收：unlit 臂 483 words vs 交付臂 13507 words（28×）——体差证明光照段确实没编进去，不是靠
+注释说"应该没了"；判据已机器化 = `tests/test_shader_variants.cppm`。
 
 ### Slang 预处理器的硬约束
 `#if` 只认**整型字面量**宏。`#define X 0.0` + `#if X` 直接报 `error[E15201]: syntax error in
 preprocessor expression`（这次实测踩到）。要用 `#if` 的宏一律写 `0`/`1`，别写 `0.0`/`1.0`。
 普通 `if (X > 2.5)` 里的浮点宏是 C 表达式，不走预处理器，那个可以。
+（这类错误编译器当场点名文件行，所以不单独立 checks 规则。）
 
 **失效条件**：早退在偏导算子**之后**、或整段无偏导，则运行时 if 安全，不必上编译期折叠。
 
@@ -118,31 +129,29 @@ preprocessor expression`（这次实测踩到）。要用 `#if` 的宏一律写 
 
 1. **语义里有离散状态？** → 用 enum + extension 谓词，不写魔数/开区间（§1）。
 2. **在造 `#define` wrapper？** → 停下。先问能否一份本体 + 逐物体 enum 数据（§2）；只有偏导早退
-   这类真需要编译期折叠的才留 wrapper，并在文件头写理由。
+   这类真需要编译期折叠的才特化，且用 §3 的泛型实现（`rgl_shader_specialize`），不要造 wrapper 文件。
 3. **enum 进契约 struct？** → schema 加 `enums` 段 + `just reflect`（契约改动必做，见
    `rgl-shader-contract`）；确认反射工具 `case Enum` 路径、C++ 侧用同一生成物。
-4. **有早退在 Sample / ddx / ddy 之前？** → 用编译期 `#if`，宏写整数（§3）。
+4. **有早退在 Sample / ddx / ddy 之前？** → 用编译期特化（§3）；别写 `if (编译期布尔)`。
 5. **import 新模块？** → 每个 `rgl_shader` target 的 DEP 补上该 `.slang`（`check_shader_deps.py`
    R1：漏登 = 改了文件不重编 = 吃陈旧 SPV，这次一次补了 46 个 target）。
 6. **逐位不变是硬要求**：这类改动要钉"改动前后逐位不变"的截图锚，且**必须 `--start-frame` 钉帧号**
    （采集口径见 `rgl-verify`）；出厂场景若不含该类材质（如这次透明段 0 BLEND），锚证明不了
    该类的正确性，要如实说明并用专门测试场景补。
 
-## 5. 之后要上 style check（本 skill 的机器判据化方向）
+## 5. 机器判据（2026-11-22 已落地第一批）
 
-目前 `tools/checks/` 对 `.slang` 只查文档指针和 shader deps（R1–R7 布局/字节），**没有代码风格
-规则**——所以上面这些现在靠人读 skill 遵守。要机制化时，候选规则（按"能检、误报低"排序）：
+本节曾写成"之后要上 style check"。现已立项，分界判据与逐项豁免表住
+`docs/shader_style_check_plan.md`（本 skill 不抄那两张表，抄一次漂一次）：
 
-- **检测 `MATERIAL_CLASS` / `isVeg` / `isLamp` 这类旧魔数标识复发**：grep `rgl/shaders/**.slang`
-  的 `> 0.5 && .* < 1.5` 模式或旧标识符名 → warn（先做 warn 基线棘轮，别一上来 error）。
-- **检测 `#define <X> ...` + `#include "*.frag.slang"` 的 wrapper 形态新增**：现有 wrapper 数是基线，
-  新增一条即出声（与 `byte_offset_baseline.json` 同款棘轮思路）。
-- **检测 `#if` 用了浮点宏**：扫 `#define\s+\w+\s+\d+\.\d` 且同文件有 `#if` 引用 → error
-  （这是真编译错误 E15201，编译器已经会报，按 doc-placement 第 1 条不必写规则——列在这里只是
-  说明它被覆盖了）。
+- **R8**（`tools/check_shader_deps.py`，每次 `just build` 跑）：`.slang` 条件指令**按文件**棘轮，
+  上升即 ERROR；基线 `tools/checks/slang_preproc_baseline.json`。
+- **R9**：`rgl_shader_defined` / `_defined2` 的**产物**棘轮（键 = `<主源>::<宏>`），新增 `-D`
+  变体即 ERROR；`rgl_shader_specialize` 不计数（那是目标形态）。
+- **产物面**：`tests/test_shader_variants.cppm`（unlit 臂体差 + 交付态不许出现 `OpConstantFalse`）。
 
-落规则时读 `docs/风格检查规则.md` 与 `tools/checks/config.py`（规则参数唯一真相源），别在 skill
-里抄规则清单或基线数字——副本会漂。
+要加变体时读 plan §1 的四种"接口差"：只有实现体不同 → `rgl_shader_specialize`；接口不同 →
+先看能不能做成"恒声明 + 恒绑定"。规则条数/基线数字的唯一真相源是那两个 JSON 与脚本本身。
 
 ## 相关
 - `rgl-shader-contract`：布局 / 反射 / bindless / `just reflect`（本 skill 讲代码表达，那份讲字节契约）

@@ -233,7 +233,8 @@ constexpr bool atrousLumaSigmaCalibrated(bool nrdShape) {
  * 同一构建连跑逐位稳定）。根因的对账与逐枚 SPV 替换表 → `/tmp/opencode/noisefix/impl/README.md`
  * §4.2。**push 位挡不住 slang 的浮点重排**这件事本仓已实测两次：`light.frag` 的 `IZB_CONSUME`
  * （2026-10-02，105401 像素）与 `meshlet.mesh` 的 `MESHLET_DEBUG_OFFSET`。既定解法 = 同一份源
- * 出两枚 SPV（`rgl_shader_defined`），逐位那一档选"新代码连出现在编译单元里都不存在"的那枚。
+ * 出两枚 SPV（`rgl_shader_defined` 的 `-D`，或 `rgl_shader_specialize` 的泛型特化），逐位那一档
+ * 选"新代码连出现在编译单元里都不存在"的那枚。
  *
  * ## 为什么自变量是 `splitTailArm` 而不是 `nrdShape`
  *

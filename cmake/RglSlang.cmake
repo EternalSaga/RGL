@@ -35,6 +35,8 @@ file(MAKE_DIRECTORY ${GEN_DIR})
 # 参数：SHADER_SOURCE OUT_SPV_PATH OUT_VAR
 # 额外输入从**调用方作用域变量**读：
 #   _slang_include_dirs（分号列表）、_slang_extra_deps（分号列表）
+#   _slang_extra_flags（分号列表，可为空）——`-specialize <类型>` 这类逐产物 flag
+#   _slang_out_stem（产物基名，不含 .spv；空 = 用源文件名）
 # 🔴 为什么不把它们做成函数参数：CMake 的 ARGN 本身是分号分隔的列表，带分号的列表参数
 #    在函数里会被再拆一次，`list(GET ARGN 4 OUT_VAR)` 会取到某个依赖文件而不是变量名
 #    （2026-11-10 实测踩过，症状是 SPV 输出变量为空、custom command 根本没生成）。
@@ -44,7 +46,11 @@ function(_compile_slang_command SHADER_SOURCE OUT_SPV_PATH OUT_VAR)
     if(NOT EXISTS ${SHADER_SOURCE})
         message(FATAL_ERROR "【Slang 编译错误】找不到该 Shader 文件: ${SHADER_SOURCE}")
     endif()
-    string(REPLACE ".slang" ".spv" SPV_NAME "${SHADER_FULL_NAME}")
+    if(DEFINED _slang_out_stem AND NOT "${_slang_out_stem}" STREQUAL "")
+        set(SPV_NAME "${_slang_out_stem}.spv")
+    else()
+        string(REPLACE ".slang" ".spv" SPV_NAME "${SHADER_FULL_NAME}")
+    endif()
 
     set(OUTPUT_SPV "${GEN_DIR}/${SPV_NAME}")
 
@@ -59,6 +65,7 @@ function(_compile_slang_command SHADER_SOURCE OUT_SPV_PATH OUT_VAR)
     add_custom_command(
         OUTPUT ${OUTPUT_SPV}
         COMMAND ${SLANGC_EXECUTABLE} ${SHADER_ABS} ${SLANG_FLAGS}
+                ${_slang_extra_flags}
                 ${INCLUDE_ARGS}
                 -o ${OUTPUT_SPV}
         DEPENDS ${SHADER_ABS} ${_slang_extra_deps}
@@ -77,6 +84,8 @@ function(compile_slang)
     list(GET ARGN 1 OUT_SPV_PATH)
     list(REMOVE_AT ARGN 0 1)
     set(_slang_extra_deps ${ARGN})
+    set(_slang_extra_flags "")
+    set(_slang_out_stem "")
     get_filename_component(SHADER_ABS ${SHADER_SOURCE} ABSOLUTE)
     get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
     set(_slang_include_dirs "${SHADER_DIR}")
@@ -98,6 +107,8 @@ function(compile_slang_imports)
     list(GET ARGN 2 IMPORT_DIR)
     list(REMOVE_AT ARGN 0 1 2)
     set(_slang_extra_deps ${ARGN})
+    set(_slang_extra_flags "")
+    set(_slang_out_stem "")
     get_filename_component(SHADER_ABS ${SHADER_SOURCE} ABSOLUTE)
     get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
     set(_slang_include_dirs "${SHADER_DIR};${IMPORT_DIR}")
@@ -115,6 +126,37 @@ function(rgl_shader src out_var)
         list(APPEND deps "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${d}.slang")
     endforeach()
     compile_slang("${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.slang" _spv ${deps})
+    set(${out_var} "${_spv}" PARENT_SCOPE)
+    set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${_spv}")
+endfunction()
+
+# 泛型特化变体编译（2026-11-22）：同一 .slang 编多份，变体由 **slangc `-specialize <类型>`**
+# 选（入口写 `void main<V : I某Variant>(...)`），产物基名由调用方给。
+#
+# 与 rgl_shader_defined 的分工（判据 = 变体改变了什么）：
+#   · 只改**代码**（差异能住进实现体）→ 本函数。产物名照旧 `<src>_<变体>.spv`，C++ 侧
+#     registry / 测试 / 配置一字不改；交付态特化的指令流与原版逐条相同（判据 =
+#     `tests/test_shader_variants.cppm` 的产物面）。
+#   · 改**接口**（binding 声明 / varying 集合 / 入口签名 / push 块大小）→ 只能留 `#if` +
+#     `rgl_shader_defined`：Slang 的全局声明不是泛型，接口没法定到类型参数上。清单与理由
+#     → `docs/shader_style_check_plan.md` 的豁免表。
+#
+# 调用：rgl_shader_specialize(<name> <OUT_VAR> <SPECIALIZE_TYPE> <OUT_STEM> [<DEP>...])
+# OUT_STEM = 产物基名（不含 .spv；例如 `meshlet.mesh_MESHLET_DEBUG_OFFSET`）。
+# 🔴 `-entry main` 必须显式给：**只有 `-specialize` 不够**（2026-11-22 实测 —— 不带 `-entry`
+#    时 slangc 仍报 E38014「generic entry point used without specialization arguments」）。
+function(rgl_shader_specialize src out_var specialize_type out_stem)
+    set(deps "")
+    foreach(d IN LISTS ARGN)
+        list(APPEND deps "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${d}.slang")
+    endforeach()
+    get_filename_component(SHADER_ABS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.slang" ABSOLUTE)
+    get_filename_component(SHADER_DIR ${SHADER_ABS} DIRECTORY)
+    set(_slang_include_dirs "${SHADER_DIR}")
+    set(_slang_extra_deps ${deps})
+    set(_slang_extra_flags -entry main -specialize ${specialize_type})
+    set(_slang_out_stem "${out_stem}")
+    _compile_slang_command("${CMAKE_CURRENT_SOURCE_DIR}/shaders/${src}.slang" "" _spv)
     set(${out_var} "${_spv}" PARENT_SCOPE)
     set_property(GLOBAL APPEND PROPERTY RGL_SPV_OUTPUTS "${_spv}")
 endfunction()

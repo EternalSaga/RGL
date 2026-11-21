@@ -2710,7 +2710,7 @@ task 开销直接进 GPU 时间。
   `OpExecutionMode ... LocalSize 128 1 1`）⟹ 现有 `meshlet_spec_checks` 规则 1 自动把
   schema ↔ shader 钉成相等，**不需要为"值写错"再加护栏**。
 - **strided 循环**：`for (uint v = ti; v < 3u*nTri; v += 线程数)`，体内 `ti` 全换 `v`（主 pass 那枚
-  还要换 `#if MESHLET_TINT` / `#else` 分支里的 `verts[ti]`，**漏一个就是画错**——亲验全文 `ti`
+  还要换两个变体实现体（交付档 / tint 档）里的 `verts[ti]`，**漏一个就是画错**——亲验全文 `ti`
   只剩入口声明 + 两个循环初值共 3 处）。索引段今天 `nTri ≤ 85 < 128` 恒跑一轮，改循环是为了让
   "线程数 < 输出元素数"这类未来漂移不会静默少写。
 - 输出数组 `verts[256]` / `triangles[85]` 与 `kTaskTris` **未动**——那是 `maxMeshOutputVertices`

@@ -94,6 +94,7 @@ set(RGL_TEST_SOURCES
     test_cull_tables_layout.cppm # GPU cull 三张表元素契约（cull_tables 管线产物）：60/120/8 逐字段锚 + 旧三条 assert 的不变式接棒 + 总数与反向锚
     test_compute_push_layout.cppm # compute push 契约（compute-push 管线产物）：八枚逐字段布局 + 总数锚 + 反向锚
     test_compute_bindings.cppm    # B2-1″ compute binding 名→号 接口表：调用点七枚逐条阳性锚 + 反向 + 覆盖锚（9 枚）+ 三类报错可归因
+    test_shader_variants.cppm     # shader 变体产物面：unlit 臂必须仍是 stub（体差，不是注释声称）+ 交付态特化不许留 `if(编译期布尔)` 的恒假分支（Slang 不折叠它）
     test_compute_hazard.cppm      # B2-2 compute hazard 机器派生 + 双源对账：判据四条各配反向 + 按类去重 + 🔴 人工半边↔反射互锁 + 数量锚 5 + 全产品面复算
     test_scene_config.cppm      # 四份配置解析契约
     test_scene_profile.cppm     # 场景档层（configs/scenes/<name>.lua）：合法档合并（太阳+点光/spin/entities/modelPath/camera）+ 无选择键逐位今天 + 未知键/灯类型/数量/机位反向 + 两来源冲突点名 + 缺文件点名路径 + 机位写 camera.lua 与写场景档的 Camera 全字段逐位等价
