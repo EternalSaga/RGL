@@ -48,18 +48,13 @@ void readBool(const LuaTable& table, const char* key, bool& into) {
  *  原 styles 表（风格→forward 规格）与 forward/skybox 规格已随刀②.2 删除。 */
 SceneConfig defaultSceneConfig() {
 	SceneConfig cfg;
+	// 材质类别收敛刀 B：deferred 三类别 wrapper 删除，一份 deferred_geometry 覆盖所有类别
+	//（类别走逐物体 od.materialClass 运行时数据）。默认集 9→6 条（cube + deferred_geometry + 4 透明）。
 	cfg.pipelines = {
 		{"cube", "generated_shaders/cube.mesh.spv", "generated_shaders/cube.frag.spv"},
 		{"deferred_geometry", "generated_shaders/model.mesh.spv", "generated_shaders/deferred_geometry.frag.spv"},
-		{"deferred_geometry_vegetation", "generated_shaders/model.mesh.spv",
-			"generated_shaders/deferred_geometry_vegetation.frag.spv"},
-		{"deferred_geometry_light", "generated_shaders/model.mesh.spv",
-			"generated_shaders/deferred_geometry_light.frag.spv"},
-		{"deferred_geometry_unlit", "generated_shaders/model.mesh.spv",
-			"generated_shaders/deferred_geometry_unlit.frag.spv"},
 		// 透明混合管线刀1：透明族四条（mesh 复用 model.mesh.spv，frag 前向着色只写一张色附件）。
-		// 与 deferred 族**同数同形**是刻意的：blend 与类别是两个独立维度，缺哪一格就是哪一格
-		// 的透明体静默走错着色（详见 transparent.frag.slang 头注）。
+		// 透明族仍按风格分变体（刀 C 收 veg/lamp，unlit 保守单列）。
 		{"transparent", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent.frag.spv"},
 		{"transparent_vegetation", "generated_shaders/model.mesh.spv",
@@ -76,11 +71,11 @@ SceneConfig defaultSceneConfig() {
 	// models/bistro_exterior.rgl.lua）；本表**默认空**，只在 scene.lua 写了 material_styles
 	// 时才有内容（无 sidecar 的资产的兜底路，命中即 warn）。判据 =
 	// tests/test_scene_config.cppm「缺文件回落默认」+「查序」两组。
-	// unlit 必须上榜（2026-10-18）：缺表回落 deferred_geometry = KHR_materials_unlit
-	// 材质被静默打光（D1 破口本体，见 deferred_geometry_unlit.frag.slang 头注）。
-	cfg.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
-		{"vegetation", "deferred_geometry_vegetation"},
-		{"light", "deferred_geometry_light"}};
+	// 材质类别收敛刀 B：deferred 族没有风格维度（一份覆盖所有类别，类别走运行时 enum），
+	// 本表**空** = 所有 deferred 材质都回落 kDeferredGeometrySpec（= deferred_geometry）。
+	// 旧版 unlit 上榜的理由（缺表回落会静默当 PBR 打光）已不成立——deferred_geometry
+	// 现在按逐物体 materialClass 走 unlit 谓词，不再是"被当 PBR 打光"。
+	cfg.deferredStyleMap = {};
 	// 透明族同三格（缺表风格回落 transparent 本体 = PBR 前向）。pbr 不上任何一张榜——
 	// 它就是两族的回落值本身。
 	cfg.transparentStyleMap = {{"unlit", "transparent_unlit"},

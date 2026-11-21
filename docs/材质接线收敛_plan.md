@@ -88,7 +88,7 @@ map 就够"，这次类别要**所有人读**，不变性来自 class=Pbr ⟹ �
 vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认识 enum 名；
 `tools/templates/types_cppm.inja` + generator 从 schema 的 enum 声明生成 `enum class`。
 
-分刀，每刀独立验收（出厂锚 `649ede97…` pinned start_frame=64 逐位不变）：
+分刀，每刀独立验收（出厂锚 `649ede97…` pinned start_frame=64 逐位不变）。**A / A′ / B 已落地并逐刀提交**（A=287e1d31 / A′=0ebd03ea / B=本刀；commit 号以实际为准）：C / D 待做。Status 表：
   - **A（类型+容量，零行为变化）**：新建 `rgl/shaders/material_class.slang`（enum MaterialClass +
     具名谓词 extension + `static const uint kMaterialClass*` case 锚点）；`ObjectDraw` 尾追加
     `MaterialClass materialClass`（·slang 字段 + schema 的 enum 声明，反射工具四处加 enum 分支 →
@@ -99,9 +99,11 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     `light.frag.slang` / `transparent.frag.slang` 的开区间判据 → `mc.isVegetation()/isLight()/
     isUnlit()/forcesDielectric()`。`MATERIAL_CLASS` 宏与 `>0.5/<1.5` 归零，每处判断有名字。
     class=Pbr 路径算术逐 bit 不动，重拍锚确认。
-  - **B（不透明 4→1）**：`deferred_geometry.frag` 从 `od.materialClass` 读类别写 emissive.a；删 3 个
-    wrapper + CMake 3 条；data 档 deferred specs 4→1；light.frag 零改动。
-    **必须**钉一张含植被/光源/unlit 材质的测试图逐位（class≠Pbr 第一次由运行时数据决定）。
+  - **B（不透明 4→1，✅ 已落地）**：`deferred_geometry.frag` 从 `od.materialClass` 读类别写 emissive.a；
+    删 3 个 wrapper + CMake 3 条；data 档 deferred specs 4→1（5 specs）、deferred routes 清空（仅透明 3
+    条）；`defaultSceneConfig` 9→6、deferred 风格表空；装载器 `checkPaired` 作废（两族不再成对）。
+    验收：出厂锚 `649ede97…` 逐位不变，且 sidecar 22 条 light/vegetation 登记在默认机位可见 ⟹
+    class≠Pbr 的像素同图逐位一致证明运行时 class 路由正确；`just test` 1352 全绿。
   - **C（透明 4→2，保守）**：`transparent.frag` 的 veg/lamp 改运行时 `od.materialClass`；unlit
     **留单独 SPV**（unlit 早退在 4 处依赖偏导的算子之前，合并成运行时分支会造成跨 draw 的 quad
     偏导未定义——同 `light.frag` 天空/几何混 quad 的既有事故）。删 transparent_{vegetation,light}。

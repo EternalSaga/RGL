@@ -18,7 +18,8 @@ import lua_config;
  * ## 强校验 = 这刀的判据本体（替代被搬走的编译期表长）
  * 坏档一律 `unexpected(ConfigLoadFailed)`，消息带「第 N 条 + 键名」，绝不静默回落缺省：
  * 未知顶层/条目键 · 必填键缺或非串 · spec 名重 · route 的 style×family 重 ·
- * family 非枚举值 · route 指向不存在的 spec · 两族 routes 不同数或不逐 style 成对。
+ * family 非枚举值 · route 指向不存在的 spec · style×family 重名。
+ * 旧版"两族同数成对"已随材质类别运行时化作废（deferred 无风格维度），见 validateRoutes。
  *
  * ## 已知盲区（留文本层，不假装解决）
  * 真 Lua 表构造器同名键会折叠，解析后的 `LuaTable` 数不出重复。若哪天数据档把 `fallback`
@@ -27,7 +28,7 @@ import lua_config;
  */
 namespace RGL {
 
-/** 渲染族：不透明（5-MRT G-buffer）与透明（单色附件前向混合）。两族同数同形由装载器守。 */
+/** 渲染族：不透明（5-MRT G-buffer，一份覆盖所有类别）与透明（单色附件前向混合，按风格分变体）。 */
 export enum class WiringFamily { Deferred, Transparent };
 
 /** 一条规格：规格名 → mesh/frag 两枚 SPV 相对路径。 */

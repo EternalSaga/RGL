@@ -151,38 +151,21 @@ std::expected<void, Error> checkNoDupRoutes(const std::vector<WiringRoute>& rout
 	return {};
 }
 
-/** 对账：两族同数、且每个 style 在另一族有配对格。 */
-std::expected<void, Error> checkPaired(const std::vector<WiringRoute>& routes)
-{
-	size_t nDef = 0, nTrans = 0;
-	for (const auto& r : routes) {
-		if (r.family == WiringFamily::Deferred)
-			++nDef;
-		else
-			++nTrans;
-	}
-	if (nDef != nTrans)
-		return bad(fmt::format("routes: 两族不同数（deferred={} transparent={}）", nDef, nTrans));
-	for (const auto& r : routes) {
-		const WiringFamily other = r.family == WiringFamily::Deferred
-			? WiringFamily::Transparent : WiringFamily::Deferred;
-		if (!std::ranges::any_of(routes, [&](const WiringRoute& p) {
-				return p.style == r.style && p.family == other; }))
-			return bad(fmt::format("routes: style={} 在 {} 族缺配对格", r.style,
-				r.family == WiringFamily::Deferred ? "transparent" : "deferred"));
-	}
-	return {};
-}
-
-/** 对账 routes 全部约束：spec 存在、style×family 不重、两族同数且逐 style 成对。 */
+/**
+ * 对账 routes 全部约束：spec 存在、style×family 不重。
+ *
+ * 材质类别收敛刀 B 删掉了"两族同数且逐 style 成对"那条旧不变量：deferred 族的类别从
+ * 4 个 shader 变体改成逐物体运行时数据（一份 deferred_geometry 覆盖所有类别）⟹
+ * deferred 族没有风格维度、不再有 routes；透明族刀 C 前仍有三格。两族不再成对是**设计**。
+ * 仍保留的判据：spec 名存在（checkSpecRefs）、同族 style 不重（checkNoDupRoutes）——
+ * 那两条才是"拼错就静默走错着色"的失效面。
+ */
 std::expected<void, Error> validateRoutes(const std::vector<WiringRoute>& routes,
 	const std::vector<WiringSpec>& specs)
 {
 	if (auto e = checkSpecRefs(routes, specs); !e)
 		return e;
-	if (auto e = checkNoDupRoutes(routes); !e)
-		return e;
-	return checkPaired(routes);
+	return checkNoDupRoutes(routes);
 }
 
 /** 解析 routes 数组（非空，逐条解析 + 批量对账）。 */

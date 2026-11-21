@@ -32,9 +32,10 @@ import normalmap;  // Phase 8 方案 A：normal 贴图标准 TBN + DX flip-G 解
 // 需材质白名单兜底 → docs/phase15_plan.md §2.4 修正块。
 // 类别变体自动带上且无害：vegetation/light 的 roughness ≈ 1.0 在门控区间上方 ⟹ wet ≡ 0
 // ⟹ k = 0 恒走旁路分支 = 数学与逐位双重 no-op。
-#ifndef MATERIAL_CLASS
-#define MATERIAL_CLASS 0.0
-#endif
+// 材质类别收敛刀 B：类别来源从编译期宏换成逐物体运行时数据（od.materialClass，刀 A 已填），
+// 本文件不再是"本体 + #define wrapper"——4 个类别变体塌成这一份。写 emissive.a 后 light.frag
+// 照旧按具名 enum 谓词分支（刀 A′ 已改），本文件只负责把 enum 值写进通道。
+import material_class;
 
 // MRT 布局（= deferred 图 pass.colors 顺序 = color index，格式见 render_graph deferred desc）：
 //   SV_Target0 albedo      RGBA8_SRGB         (linear 值写入，硬件 sRGB 编码)
@@ -189,7 +190,8 @@ void main(
     outWorldPos = float4(P, 0.0);
     outMetalRough = float4(metallic, roughness, 0.0, 1.0);
     // Phase 8 剩余批次 B：emissive HDR 写第 5 G-buffer（binding 8 已烘焙进模型条目，此前空转）
-    // Phase 8 批次 F：.a = 材质类别（MATERIAL_CLASS 宏，clear 值 0 = 标准 PBR；light.frag 消费）
+    // .a = 材质类别（逐物体 od.materialClass，刀 B；light.frag 按具名 enum 谓词消费）。
+    // float() 转换：emissive 附件是 RGBA16_SFLOAT，tag 整数值 0/1/2/3 精确可表示。
     outEmissive = float4(od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, input.uv).rgb,
-        MATERIAL_CLASS);
+        float(od.materialClass));
 }

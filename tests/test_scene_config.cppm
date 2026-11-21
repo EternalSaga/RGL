@@ -142,31 +142,26 @@ bool hasUnknownKeyWarn(const std::string& delta, std::string_view prefix, std::s
 // scene_config
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 9 管线 + 两族各 3 风格 + **空 pattern 表** + 空 entities") {
+TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 6 管线 + 空 deferred 风格表 + 3 透明风格 + **空 pattern 表** + 空 entities") {
 	// 缺文件路径：temp 目录下不存在的名
 	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_scene.lua").string();
 	auto r = loadSceneConfig(missing);
 	REQUIRE(r.has_value());
-	// 默认画像（defaultSceneConfig，scene_config_impl.cppm）。原 12 管线里的 forward/skybox
-	// 规格与 styles 表已随刀②.2 删除（docs/archive/图变体收敛_plan.md §5），剩下的 = cube + 四条
-	// deferred 规格 + 四条透明规格（透明混合管线刀1）。
+	// 默认画像（defaultSceneConfig，scene_config_impl.cppm）。材质类别收敛刀 B 后 = cube +
+	// deferred_geometry（一份覆盖所有类别）+ 四条透明规格 = 6 条；deferred 三类别 wrapper 已删。
 	// **实际行为**：缺文件路径**不经 parseEntities**，entities 保持**空**——
 	// 与"存在但空的 lua"不同（下一条），这个不对称是既有语义，钉住防"顺手统一"。
-	CHECK(r->pipelines.size() == 9);
+	CHECK(r->pipelines.size() == 6);
 	// 🔴 债-161 批 B：默认集里**不再有** material_styles pattern（原 {Emissive→light,
 	// Foliage→vegetation} 是 bistro 的命名习惯被编译进引擎当全局默认）。风格的第一来源 =
 	// 资产 sidecar 精确名登记；本表为空 ⟹ **出厂态回落面为空**（plan §3「pattern 表清零即删」
-	// 的前置）。这条断言就是"回落面为空"的机器形态：把它改回 == 2 的唯一途径是往
-	// defaultSceneConfig 里塞回 bistro 专用 pattern。
+	// 的前置）。这条断言就是"回落面为空"的机器形态。
 	CHECK(r->materialRules.empty());
 	CHECK(patternStyleForMaterial(*r, "Emissive_Lamp") == nullptr);  // 兜底面对出厂名不响应
-	CHECK(r->deferredStyleMap.size() == 3);
-	// unlit 2026-10-18 起**必须在榜**（.at 缺键即抛 = 断言）：KHR_materials_unlit 材质
-	// 回落 deferred_geometry 被静默打光 = D1 破口本体（探针重立实测抓出）。
-	CHECK(r->deferredStyleMap.at("unlit") == "deferred_geometry_unlit");
-	// 透明族与 deferred 族**同数同形**是刻意的（blend 与类别两个独立维度各自成立），
-	// 两族条数不等 = 有一族漏了格，那条风格的透明体静默走 PBR 前向。
-	CHECK(r->transparentStyleMap.size() == r->deferredStyleMap.size());
+	// 刀 B：deferred 族没有风格维度（类别走逐物体 enum），风格表空 = 恒回落 deferred_geometry。
+	CHECK(r->deferredStyleMap.empty());
+	// 透明族仍按风格分变体（刀 C 收 veg/lamp，unlit 保守单列）。
+	CHECK(r->transparentStyleMap.size() == 3);
 	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");
 	CHECK(r->transparentStyleMap.at("vegetation") == "transparent_vegetation");
 	CHECK(r->transparentStyleMap.at("light") == "transparent_light");
@@ -189,9 +184,8 @@ TEST_CASE("scene_config：空表 return {} → 各字段 = 默认值，且 entit
 	expectNear(r->exposure, 1.0, 0.0, 1e-6);
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	// 管线/两族风格表 = 默认集（parsePipelines / parseStyleMap 缺段不覆盖）
-	CHECK(r->pipelines.size() == 9);
-	CHECK(r->deferredStyleMap.size() == 3);
-	CHECK(r->deferredStyleMap.at("vegetation") == "deferred_geometry_vegetation");
+	CHECK(r->pipelines.size() == 6);
+	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 无风格维度
 	CHECK(r->transparentStyleMap.at("vegetation") == "transparent_vegetation");
 	// **实际行为**（parseEntities 缺段合成，scene_config_impl.cppm:138-144）：
 	// entities 空 + showCube 默认 true → 合成 [cube]。"空配置 ≠ 空场景"，空配置 =
@@ -967,6 +961,11 @@ TEST_CASE("resolvePipelineSpecName：blend 决定族、风格决定族内哪一�
 	SceneConfig d = defaultSceneConfig();
 	d.materialRules = {{std::string("Emissive"), std::string("light")},
 		{std::string("Foliage"), std::string("vegetation")}};
+	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
+	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
+	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
+		{"vegetation", "deferred_geometry_vegetation"},
+		{"light", "deferred_geometry_light"}};
 	// ① blend=false：与刀1 之前逐字同结果（回归锚，四条覆盖 unlit/两 pattern/回落）
 	CHECK(resolvePipelineSpecName(d, "", true, false) == "deferred_geometry_unlit");
 	CHECK(resolvePipelineSpecName(d, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
@@ -1018,6 +1017,11 @@ TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 >
 	SceneConfig d = defaultSceneConfig();
 	d.materialRules = {{std::string("Emissive"), std::string("light")},
 		{std::string("Foliage"), std::string("vegetation")}};
+	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
+	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
+	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
+		{"vegetation", "deferred_geometry_vegetation"},
+		{"light", "deferred_geometry_light"}};
 	// ① 登记命中 ⟹ 用它，**不再问 pattern**（两侧给不同的值才测得出先后：材质名刻意同时
 	//    含 "Emissive"（pattern → light）与登记给 vegetation）
 	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "vegetation")
@@ -1043,8 +1047,9 @@ TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 >
 	//    的 materialRules.empty() 互为表里：那里数表，这里问结果）。
 	const SceneConfig factory = defaultSceneConfig();
 	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false) == "deferred_geometry");
+	// 刀 B：deferred 风格表空（类别走运行时 enum）⟹ 即便登记 light 也仍落 deferred_geometry 一份。
 	CHECK(resolvePipelineSpecName(factory, "Emissive_Lamp", false, false, "light")
-		== "deferred_geometry_light");
+		== "deferred_geometry");
 }
 
 // ── patternStyleForMaterial：匹配本体（查序第二档与装载期回落审计共用的那一份循环）──────
@@ -1055,6 +1060,11 @@ TEST_CASE("patternStyleForMaterial：有序首个命中；子串/大小写/空�
 	SceneConfig d = defaultSceneConfig();
 	d.materialRules = {{std::string("Emissive"), std::string("light")},
 		{std::string("Foliage"), std::string("vegetation")}};
+	// 刀 B 后 defaultSceneConfig 的 deferred 风格表为空（类别走运行时 enum）；本组用例要验
+	// "风格决定族内哪一支"的机制本身，显式铺一张测试表（与 materialRules 同为被测输入）。
+	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
+		{"vegetation", "deferred_geometry_vegetation"},
+		{"light", "deferred_geometry_light"}};
 	const std::string* hit = patternStyleForMaterial(d, "Paris_StringLights_Emissive");
 	REQUIRE(hit != nullptr);
 	CHECK(*hit == "light");
@@ -1080,7 +1090,7 @@ TEST_CASE("scene_config：transparent_styles 与 deferred_styles 各自覆盖默
 	REQUIRE(r.has_value());
 	REQUIRE(r->transparentStyleMap.size() == 1);  // 覆盖而非追加
 	CHECK(r->transparentStyleMap.at("pbr") == "mine_blend");
-	CHECK(r->deferredStyleMap.size() == 3);  // 另一族没被牵连
+	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 默认无风格维度，另一族没被牵连
 	CHECK(resolvePipelineSpecName(*r, "Wall_Stone", false, true) == "mine_blend");
 }
 
@@ -3920,12 +3930,12 @@ return {
 	CHECK(over->materialRules.size() == 1);
 	CHECK(over->materialRules[0].first == "Emissive");
 
-	// 同目录接线档删掉 → 回落 C++ 默认四段（9 管线 + 两族各 3 + 空 pattern），不报错。
+	// 同目录接线档删掉 → 回落 C++ 默认（刀 B：6 管线 + 空 deferred 风格表 + 3 透明 + 空 pattern），不报错。
 	fs::remove(wiringPath);
 	auto plain = loadSceneConfig(scenePath.string());
 	REQUIRE(plain.has_value());
-	CHECK(plain->pipelines.size() == 9);
-	CHECK(plain->deferredStyleMap.size() == 3);
+	CHECK(plain->pipelines.size() == 6);
+	CHECK(plain->deferredStyleMap.empty());
 	CHECK(plain->materialRules.empty());
 
 	// 坏接线档 → unexpected（不静默用默认）。

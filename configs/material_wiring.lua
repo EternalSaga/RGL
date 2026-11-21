@@ -11,17 +11,13 @@ return {
         transparent = "transparent",
     },
 
-    -- 规格名 → mesh/frag SPV。8 条对偶（deferred×4 + transparent×4），数组序 = dump 序。
-    -- cube 不是材质接线（内建几何），留在 C++ 回落词表 kMeshFragSpecs，不进本表。
+    -- 规格名 → mesh/frag SPV。数组序 = dump 序。
+    -- 材质类别收敛刀 B：deferred 三类别 wrapper 删除，只剩 deferred_geometry 一份（类别走
+    -- 逐物体 od.materialClass 运行时数据，见 material_class.slang）。透明族刀 C 前仍四份。
+    -- cube 不是材质接线（内建几何），留在 C++ 回落词表，不进本表。
     specs = {
         { name = "deferred_geometry", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/deferred_geometry.frag.spv" },
-        { name = "deferred_geometry_vegetation", mesh = "generated_shaders/model.mesh.spv",
-          frag = "generated_shaders/deferred_geometry_vegetation.frag.spv" },
-        { name = "deferred_geometry_light", mesh = "generated_shaders/model.mesh.spv",
-          frag = "generated_shaders/deferred_geometry_light.frag.spv" },
-        { name = "deferred_geometry_unlit", mesh = "generated_shaders/model.mesh.spv",
-          frag = "generated_shaders/deferred_geometry_unlit.frag.spv" },
         { name = "transparent", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/transparent.frag.spv" },
         { name = "transparent_vegetation", mesh = "generated_shaders/model.mesh.spv",
@@ -32,12 +28,10 @@ return {
           frag = "generated_shaders/transparent_unlit.frag.spv" },
     },
 
-    -- 风格键 × 族 → 规格名。两族必须同数且逐 style 成对（装载器当场数，不靠人记）。
-    -- 三格是 unlit/vegetation/light；pbr 不列出（= fallback）。
+    -- 风格键 × 族 → 规格名。刀 B 后 deferred 族**没有风格维度**（一份覆盖所有类别）⟹
+    -- 只有 transparent 族有 routes；resolveSpecName 对 deferred 恒返回 fallback.deferred。
+    -- pbr 不列出（= fallback）。装载器对"两族同数成对"的校验改成逐族独立（见 material_wiring）。
     routes = {
-        { style = "unlit", family = "deferred", spec = "deferred_geometry_unlit" },
-        { style = "vegetation", family = "deferred", spec = "deferred_geometry_vegetation" },
-        { style = "light", family = "deferred", spec = "deferred_geometry_light" },
         { style = "unlit", family = "transparent", spec = "transparent_unlit" },
         { style = "vegetation", family = "transparent", spec = "transparent_vegetation" },
         { style = "light", family = "transparent", spec = "transparent_light" },

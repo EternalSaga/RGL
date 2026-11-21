@@ -35,12 +35,10 @@ rgl_shader_defined(meshlet.mesh MESHLET_MESH_TINT_SPV MESHLET_TINT model materia
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
 rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene normalmap scene_tables material_class)
-# Phase 8 批次 F：deferred 材质类别变体（#include 本体 + MATERIAL_CLASS 宏，class 进 emissive.a；
-# DEPS 含本体——改本体必触发两变体重编译）
-rgl_shader(deferred_geometry_vegetation.frag DEFERRED_GEOM_VEG_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
-rgl_shader(deferred_geometry_light.frag DEFERRED_GEOM_LIGHT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
-rgl_shader(deferred_geometry_unlit.frag DEFERRED_GEOM_UNLIT_FRAG_SPV deferred_geometry.frag model material scene normalmap scene_tables material_class)
-# 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 三个类别 wrapper。
+# 材质类别收敛刀 B：deferred 类别 wrapper 已删——类别走逐物体 od.materialClass（运行时），
+# 本文件一份覆盖四类别（旧 Phase 8 批次 F 的 #define wrapper 形态作废）。
+# 透明混合管线刀1（docs/透明混合管线_plan.md §1-3）：BLEND 图元的前向着色 frag + 类别 wrapper
+#（刀 C 将把 veg/lamp 两份也收掉，unlit 因偏导早退保守单列）。
 # 🔴 与 deferred_geometry 那一族的根本差别 = 本族**只写一张色附件**（透明 pass 挂 scene_hdr），
 # 而 blend 图元只可能落在透明段 ⟹ 规格路由里 blend 分支必须排在 material_rules 之前
 #（scene_config::resolvePipelineSpecName，顺序即护栏：5-MRT 条目画进单附件 pass 是 VVL 才炸的形态）。

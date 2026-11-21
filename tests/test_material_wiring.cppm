@@ -15,8 +15,8 @@ module;
 // 4. family 枚举闸门删掉 → 「非法族拒 + 点名合法值」红。
 // 5. spec 存在对账删掉 → 「route 指向不存在的 spec 拒」红。
 // 6. route 重名检查删掉 → 「style×family 重拒」红。
-// 7. 两族同数删掉 → 「两族不同数拒」红（含数字）。
-// 8. 两族逐 style 成对删掉 → 「缺配对 style 拒」红。
+// 7/8（刀 B 作废）：旧版"两族同数成对"是 4×2 格时代的产物，deferred 类别运行时化后无
+//    风格维度、不再要求成对——这两条改成单族档/不成对档**必须装载成功**的正向判据。
 // 9. resolveSpecName 缺格回落删掉 → 「pbr 风格回落到族 fallback」红。
 // 10. syntheticStyleLua 从数据档派生改回硬编码 → 「合成段与档同源」红。
 // 11. dumpWiring 的 SPV 存在性删掉 → 「MISSING 与 OK 可分」红。
@@ -148,23 +148,28 @@ TEST_CASE("material wiring：非法族拒收")
 	fs::remove(path);
 }
 
-TEST_CASE("material wiring：两族不同数拒收")
+TEST_CASE("material wiring：单族 routes 合法（刀 B deferred 无风格维度，不再要求两族成对）")
 {
+	// 材质类别收敛刀 B：deferred 族一份覆盖所有类别、没有 routes；透明族可独自有 routes。
+	// 旧版"两族必须同数成对"是 4×2 格时代的产物，已作废——单族档必须装载成功。
 	const std::string src = R"(
 return {
   fallback = { deferred = "d0", transparent = "t0" },
   specs = { { name = "d0", mesh = "m.spv", frag = "d0.spv" },
             { name = "t0", mesh = "m.spv", frag = "t0.spv" } },
-  routes = { { style = "light", family = "deferred", spec = "d0" } },
+  routes = { { style = "light", family = "transparent", spec = "t0" } },
 }
 )";
-	const auto path = writeTemp("rgl_wiring_mismatch.lua", src);
+	const auto path = writeTemp("rgl_wiring_single_family.lua", src);
 	auto w = loadMaterialWiring(path);
-	CHECK(!w.has_value());
+	REQUIRE(w.has_value());
+	CHECK(w->routes.size() == 1);
+	CHECK(w->routes[0].family == WiringFamily::Transparent);
+	CHECK(resolveSpecName(*w, "light", WiringFamily::Deferred) == "d0");  // deferred 恒回落
 	fs::remove(path);
 }
 
-TEST_CASE("material wiring：两族同数但不逐 style 成对仍拒")
+TEST_CASE("material wiring：两族不逐 style 成对合法（刀 B 后两族独立）")
 {
 	const std::string src = R"(
 return {
@@ -177,7 +182,7 @@ return {
 )";
 	const auto path = writeTemp("rgl_wiring_unpaired.lua", src);
 	auto w = loadMaterialWiring(path);
-	CHECK(!w.has_value());
+	CHECK(w.has_value());  // 新版：两族不再要求成对
 	fs::remove(path);
 }
 
