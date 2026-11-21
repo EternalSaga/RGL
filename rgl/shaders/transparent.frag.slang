@@ -44,8 +44,14 @@ import material_class;  // MaterialClass 具名谓词（材质类别收敛刀 A�
 import rtgi;       // RTGI SH9 探针网格取样面（binding 36..45；与 light.frag 同一份
                    // rtgiIrradiance/rtgiGridReady/rtgiDiffuse，2026-11-02 起透明段也消费）
 
-#ifndef MATERIAL_CLASS
-#define MATERIAL_CLASS 0.0
+// 材质类别收敛刀 C：veg/lamp 的类别来源从编译期宏换成逐物体 od.materialClass（一份 base SPV
+// 覆盖 Pbr/Vegetation/Light 三类）。unlit 仍留单独 wrapper（RGL_TRANSPARENT_UNLIT=1）：它的早退在
+// 4 处依赖偏导的算子（orm/normal Sample + normalFiltering 的 ddx/ddy + emissive Sample）之前，
+// 若并入运行时分支，跨 draw 的 2×2 quad 会出现"部分 lane 提前 return + 其余求偏导"的未定义行为
+//（同 light.frag 天空/几何混 quad 的既有事故）。故 unlit 用编译期 #if 强制早退，保守且正确。
+// 宏必须是整型字面量（Slang 预处理器不支持浮点表达式——实测 `#define X 0.0` + `#if X` 报 E15201）。
+#ifndef RGL_TRANSPARENT_UNLIT
+#define RGL_TRANSPARENT_UNLIT 0
 #endif
 
 // AO 可见度（binding 46，与 light.frag **同名同槽**；两条 AO 通道共用的那张 R8 附件，1 = 通透）。
@@ -63,21 +69,25 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     // ── 材质与外观（① 前向侧：从 heap 的 per-object 表读，不经过 G-buffer）──
     float4 texel = baseColorTexture.Sample(baseColorSampler, input.uv);
     const ObjectDraw od = readObjectDraw(drawArgs.objectIndex);
-    // 材质类别收敛刀 A′：宏值（编译期常量，wrapper 注入）转成具名 enum，判据全走谓词。
-    // 刀 B/C 把来源换成 od.materialClass 后本宏消失。
-    const MaterialClass mc = MaterialClass(uint(MATERIAL_CLASS + 0.5));
+    // 材质类别收敛刀 C：base SPV 从逐物体 od.materialClass 读类别（veg/lamp 运行时）；
+    // unlit wrapper 用编译期 #if 强制 Unlit（早退折叠，避跨 quad 偏导未定义）。
+#if RGL_TRANSPARENT_UNLIT
+    const MaterialClass mc = MaterialClass::Unlit;
+#else
+    const MaterialClass mc = od.materialClass;
+#endif
     float3 albedo = od.baseColor.rgb * texel.rgb;
     // alpha = 材质 baseColor.a × 纹理 a（Phase 5 定的口径，与已删的 forward model_pbr_ibl 同式）。
     // 混合语义 = SRC_ALPHA / ONE_MINUS_SRC_ALPHA（非预乘，见 shader.cppm applyDynamicState 的
     // colorBlend 分支）⟹ 本文件输出**未预乘**的颜色。
     const float alpha = od.baseColor.a * texel.a;
 
-    // class 3 = unlit（glTF KHR_materials_unlit）：baseColor 原样出像素，无光照/无自发光相加/
-    // 无阴影。与 deferred 的 class 3 分支（light.frag isUnlit）同语义——那条分支当年是探针重立
-    // 到 deferred 时由 aa-coverage 电平自检抓出的 D1 破口（缺表回落 = 被静默当 PBR 打光），
-    // 透明侧第一版就把这格填上，不重演一次。
-    if (mc.isUnlit())
-        return float4(albedo, alpha);
+    // unlit（glTF KHR_materials_unlit）：baseColor 原样出像素，无光照/无自发光相加/无阴影。
+    // 编译期 #if 折叠（不是运行时 if）——早退必须把后面的偏导算子变成死码，否则跨 draw 的
+    // 2×2 quad 会出现"部分 lane return + 其余求偏导"的未定义行为。
+#if RGL_TRANSPARENT_UNLIT
+    return float4(albedo, alpha);
+#else
 
     ObjectMatrix M = readObjectMatrix(drawArgs.objectIndex);
     float3 P = worldPos(M, input.positionOS);
@@ -152,4 +162,5 @@ float4 main(ModelVertexOutput input, bool frontFace : SV_IsFrontFace,
     color += od.emissive.rgb * emissiveTexture.Sample(baseColorSampler, input.uv).rgb
         * mc.emissiveScale();
     return float4(color, alpha);
+#endif  // !RGL_TRANSPARENT_UNLIT
 }

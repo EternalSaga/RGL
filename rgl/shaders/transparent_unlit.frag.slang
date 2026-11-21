@@ -1,8 +1,7 @@
-// 透明 unlit 变体 = transparent.frag 本体 + MATERIAL_CLASS=3（baseColor 原样出像素，
-// 无光照/无自发光相加/无阴影，与 opaque 侧 deferred_geometry_unlit 同一类别语义）。
-// 入口 = prim.unlit（glTF KHR_materials_unlit）。KHR_materials_unlit + alphaMode="BLEND"
-// 是 glTF 里很常见的一组（粒子、贴图玻璃、UI 片），缺这格 = 这类资产在透明段被静默打光，
-// 正是 2026-10-18 探针重立到 deferred 时 aa-coverage 电平自检抓出的那类 D1 破口。
-// 路由：scene.lua transparent_styles.unlit。
-#define MATERIAL_CLASS 3.0
+// 透明 unlit 变体 = transparent.frag 本体 + RGL_TRANSPARENT_UNLIT=1（baseColor 原样出像素，
+// 无光照/无自发光相加/无阴影）。独占一份 SPV 的理由 = unlit 早退在依赖偏导的算子之前，
+// 用编译期 #if 折叠才能避免跨 draw 的 quad 偏导未定义（见 transparent.frag.slang 头注）。
+// 入口 = prim.unlit（glTF KHR_materials_unlit）+ alphaMode="BLEND"（粒子/贴图玻璃/UI 片）。
+// 路由：scene.lua transparent_styles.unlit（唯一保留的透明类别 wrapper，刀 C）。
+#define RGL_TRANSPARENT_UNLIT 1
 #include "transparent.frag.slang"

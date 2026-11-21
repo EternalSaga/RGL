@@ -48,19 +48,13 @@ void readBool(const LuaTable& table, const char* key, bool& into) {
  *  原 styles 表（风格→forward 规格）与 forward/skybox 规格已随刀②.2 删除。 */
 SceneConfig defaultSceneConfig() {
 	SceneConfig cfg;
-	// 材质类别收敛刀 B：deferred 三类别 wrapper 删除，一份 deferred_geometry 覆盖所有类别
-	//（类别走逐物体 od.materialClass 运行时数据）。默认集 9→6 条（cube + deferred_geometry + 4 透明）。
+	// 材质类别收敛：deferred 一份（刀 B）、透明两份（刀 C：base + unlit），类别都走逐物体
+	// od.materialClass 运行时数据。默认集 4 条（cube + deferred_geometry + transparent + unlit）。
 	cfg.pipelines = {
 		{"cube", "generated_shaders/cube.mesh.spv", "generated_shaders/cube.frag.spv"},
 		{"deferred_geometry", "generated_shaders/model.mesh.spv", "generated_shaders/deferred_geometry.frag.spv"},
-		// 透明混合管线刀1：透明族四条（mesh 复用 model.mesh.spv，frag 前向着色只写一张色附件）。
-		// 透明族仍按风格分变体（刀 C 收 veg/lamp，unlit 保守单列）。
 		{"transparent", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent.frag.spv"},
-		{"transparent_vegetation", "generated_shaders/model.mesh.spv",
-			"generated_shaders/transparent_vegetation.frag.spv"},
-		{"transparent_light", "generated_shaders/model.mesh.spv",
-			"generated_shaders/transparent_light.frag.spv"},
 		{"transparent_unlit", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent_unlit.frag.spv"},
 	};
@@ -76,11 +70,9 @@ SceneConfig defaultSceneConfig() {
 	// 旧版 unlit 上榜的理由（缺表回落会静默当 PBR 打光）已不成立——deferred_geometry
 	// 现在按逐物体 materialClass 走 unlit 谓词，不再是"被当 PBR 打光"。
 	cfg.deferredStyleMap = {};
-	// 透明族同三格（缺表风格回落 transparent 本体 = PBR 前向）。pbr 不上任何一张榜——
-	// 它就是两族的回落值本身。
-	cfg.transparentStyleMap = {{"unlit", "transparent_unlit"},
-		{"vegetation", "transparent_vegetation"},
-		{"light", "transparent_light"}};
+	// 透明族刀 C：veg/lamp 并入 base（运行时 class），只剩 unlit 一格（偏导早退保守单列）。
+	// 缺省回落 transparent 本体 = PBR 前向；pbr 不上榜 = 两族回落值本身。
+	cfg.transparentStyleMap = {{"unlit", "transparent_unlit"}};
 	cfg.spin = true;
 	return cfg;
 }

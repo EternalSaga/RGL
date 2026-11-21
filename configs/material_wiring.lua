@@ -12,29 +12,23 @@ return {
     },
 
     -- 规格名 → mesh/frag SPV。数组序 = dump 序。
-    -- 材质类别收敛刀 B：deferred 三类别 wrapper 删除，只剩 deferred_geometry 一份（类别走
-    -- 逐物体 od.materialClass 运行时数据，见 material_class.slang）。透明族刀 C 前仍四份。
+    -- 材质类别收敛：deferred 一份（刀 B）、透明两份（刀 C：base + unlit）——类别都走逐物体
+    -- od.materialClass 运行时数据，仅透明 unlit 因偏导早退保守留单独 SPV。
     -- cube 不是材质接线（内建几何），留在 C++ 回落词表，不进本表。
     specs = {
         { name = "deferred_geometry", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/deferred_geometry.frag.spv" },
         { name = "transparent", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/transparent.frag.spv" },
-        { name = "transparent_vegetation", mesh = "generated_shaders/model.mesh.spv",
-          frag = "generated_shaders/transparent_vegetation.frag.spv" },
-        { name = "transparent_light", mesh = "generated_shaders/model.mesh.spv",
-          frag = "generated_shaders/transparent_light.frag.spv" },
         { name = "transparent_unlit", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/transparent_unlit.frag.spv" },
     },
 
-    -- 风格键 × 族 → 规格名。刀 B 后 deferred 族**没有风格维度**（一份覆盖所有类别）⟹
-    -- 只有 transparent 族有 routes；resolveSpecName 对 deferred 恒返回 fallback.deferred。
-    -- pbr 不列出（= fallback）。装载器对"两族同数成对"的校验改成逐族独立（见 material_wiring）。
+    -- 风格键 × 族 → 规格名。deferred 族无风格维度；透明族刀 C 后只剩 unlit 一格（veg/lamp 已
+    -- 并入 base transparent，靠运行时 od.materialClass 区分）。resolveSpecName 对两族的其它
+    -- 风格恒返回各自 fallback。装载器不要求两族成对（见 material_wiring）。
     routes = {
         { style = "unlit", family = "transparent", spec = "transparent_unlit" },
-        { style = "vegetation", family = "transparent", spec = "transparent_vegetation" },
-        { style = "light", family = "transparent", spec = "transparent_light" },
     },
 
     -- 退役中的材质名 pattern 兜底（有序）。出厂为空：风格第一来源 = 资产 sidecar 精确名登记

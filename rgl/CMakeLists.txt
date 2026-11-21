@@ -43,10 +43,9 @@ rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene no
 # 而 blend 图元只可能落在透明段 ⟹ 规格路由里 blend 分支必须排在 material_rules 之前
 #（scene_config::resolvePipelineSpecName，顺序即护栏：5-MRT 条目画进单附件 pass 是 VVL 才炸的形态）。
 # 算式在 pbr.slang（与 light.frag 同一份），GI 取样面在 rtgi.slang（同 light.frag 共用，
-# 透明段 2026-11-02 起消费 binding 36..45），本族只加"材质从 heap 读 + alpha 出像素 + 类别走编译期宏"。
+# 透明段 2026-11-02 起消费 binding 36..45），本族只加"材质从 heap 读 + alpha 出像素 + 类别运行时化"。
+# 刀 C：veg/lamp wrapper 删除，类别走逐物体 od.materialClass；仅 unlit 留单独 SPV（偏导早退）。
 rgl_shader(transparent.frag TRANSPARENT_FRAG_SPV model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
-rgl_shader(transparent_vegetation.frag TRANSPARENT_VEG_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
-rgl_shader(transparent_light.frag TRANSPARENT_LIGHT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
 rgl_shader(transparent_unlit.frag TRANSPARENT_UNLIT_FRAG_SPV transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：

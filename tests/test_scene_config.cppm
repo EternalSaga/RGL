@@ -151,7 +151,7 @@ TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 
 	// deferred_geometry（一份覆盖所有类别）+ 四条透明规格 = 6 条；deferred 三类别 wrapper 已删。
 	// **实际行为**：缺文件路径**不经 parseEntities**，entities 保持**空**——
 	// 与"存在但空的 lua"不同（下一条），这个不对称是既有语义，钉住防"顺手统一"。
-	CHECK(r->pipelines.size() == 6);
+	CHECK(r->pipelines.size() == 4);
 	// 🔴 债-161 批 B：默认集里**不再有** material_styles pattern（原 {Emissive→light,
 	// Foliage→vegetation} 是 bistro 的命名习惯被编译进引擎当全局默认）。风格的第一来源 =
 	// 资产 sidecar 精确名登记；本表为空 ⟹ **出厂态回落面为空**（plan §3「pattern 表清零即删」
@@ -160,11 +160,9 @@ TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 
 	CHECK(patternStyleForMaterial(*r, "Emissive_Lamp") == nullptr);  // 兜底面对出厂名不响应
 	// 刀 B：deferred 族没有风格维度（类别走逐物体 enum），风格表空 = 恒回落 deferred_geometry。
 	CHECK(r->deferredStyleMap.empty());
-	// 透明族仍按风格分变体（刀 C 收 veg/lamp，unlit 保守单列）。
-	CHECK(r->transparentStyleMap.size() == 3);
+	// 透明族刀 C：veg/lamp 并入 base（运行时 class），只剩 unlit 一格。
+	CHECK(r->transparentStyleMap.size() == 1);
 	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");
-	CHECK(r->transparentStyleMap.at("vegetation") == "transparent_vegetation");
-	CHECK(r->transparentStyleMap.at("light") == "transparent_light");
 	CHECK(r->entities.empty());
 	CHECK(r->spin == true);
 	CHECK(r->showCube == true);
@@ -184,9 +182,9 @@ TEST_CASE("scene_config：空表 return {} → 各字段 = 默认值，且 entit
 	expectNear(r->exposure, 1.0, 0.0, 1e-6);
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	// 管线/两族风格表 = 默认集（parsePipelines / parseStyleMap 缺段不覆盖）
-	CHECK(r->pipelines.size() == 6);
+	CHECK(r->pipelines.size() == 4);
 	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 无风格维度
-	CHECK(r->transparentStyleMap.at("vegetation") == "transparent_vegetation");
+	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");  // 刀 C：透明仅 unlit 一格
 	// **实际行为**（parseEntities 缺段合成，scene_config_impl.cppm:138-144）：
 	// entities 空 + showCube 默认 true → 合成 [cube]。"空配置 ≠ 空场景"，空配置 =
 	// 一个旋转的 cube。这条不对称同样被上一条钉着（缺文件 = 真空）。
@@ -966,6 +964,10 @@ TEST_CASE("resolvePipelineSpecName：blend 决定族、风格决定族内哪一�
 	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
 		{"vegetation", "deferred_geometry_vegetation"},
 		{"light", "deferred_geometry_light"}};
+	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
+	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
+		{"vegetation", "transparent_vegetation"},
+		{"light", "transparent_light"}};
 	// ① blend=false：与刀1 之前逐字同结果（回归锚，四条覆盖 unlit/两 pattern/回落）
 	CHECK(resolvePipelineSpecName(d, "", true, false) == "deferred_geometry_unlit");
 	CHECK(resolvePipelineSpecName(d, "Foliage_Tree_01", false, false) == "deferred_geometry_vegetation");
@@ -1022,6 +1024,10 @@ TEST_CASE("查序：unlit 元数据 > sidecar 精确名登记 > pattern 回落 >
 	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
 		{"vegetation", "deferred_geometry_vegetation"},
 		{"light", "deferred_geometry_light"}};
+	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
+	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
+		{"vegetation", "transparent_vegetation"},
+		{"light", "transparent_light"}};
 	// ① 登记命中 ⟹ 用它，**不再问 pattern**（两侧给不同的值才测得出先后：材质名刻意同时
 	//    含 "Emissive"（pattern → light）与登记给 vegetation）
 	CHECK(resolvePipelineSpecName(d, "Emissive_Lamp", false, false, "vegetation")
@@ -1065,6 +1071,10 @@ TEST_CASE("patternStyleForMaterial：有序首个命中；子串/大小写/空�
 	d.deferredStyleMap = {{"unlit", "deferred_geometry_unlit"},
 		{"vegetation", "deferred_geometry_vegetation"},
 		{"light", "deferred_geometry_light"}};
+	// 刀 C 后透明族默认仅 unlit 一格；本组用例要验"族判据/查序"机制，显式铺满三格。
+	d.transparentStyleMap = {{"unlit", "transparent_unlit"},
+		{"vegetation", "transparent_vegetation"},
+		{"light", "transparent_light"}};
 	const std::string* hit = patternStyleForMaterial(d, "Paris_StringLights_Emissive");
 	REQUIRE(hit != nullptr);
 	CHECK(*hit == "light");
@@ -3930,11 +3940,11 @@ return {
 	CHECK(over->materialRules.size() == 1);
 	CHECK(over->materialRules[0].first == "Emissive");
 
-	// 同目录接线档删掉 → 回落 C++ 默认（刀 B：6 管线 + 空 deferred 风格表 + 3 透明 + 空 pattern），不报错。
+	// 同目录接线档删掉 → 回落 C++ 默认（刀 C：4 管线 + 空 deferred 风格表 + 1 透明 + 空 pattern），不报错。
 	fs::remove(wiringPath);
 	auto plain = loadSceneConfig(scenePath.string());
 	REQUIRE(plain.has_value());
-	CHECK(plain->pipelines.size() == 6);
+	CHECK(plain->pipelines.size() == 4);
 	CHECK(plain->deferredStyleMap.empty());
 	CHECK(plain->materialRules.empty());
 

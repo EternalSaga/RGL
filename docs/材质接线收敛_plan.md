@@ -104,9 +104,14 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     条）；`defaultSceneConfig` 9→6、deferred 风格表空；装载器 `checkPaired` 作废（两族不再成对）。
     验收：出厂锚 `649ede97…` 逐位不变，且 sidecar 22 条 light/vegetation 登记在默认机位可见 ⟹
     class≠Pbr 的像素同图逐位一致证明运行时 class 路由正确；`just test` 1352 全绿。
-  - **C（透明 4→2，保守）**：`transparent.frag` 的 veg/lamp 改运行时 `od.materialClass`；unlit
-    **留单独 SPV**（unlit 早退在 4 处依赖偏导的算子之前，合并成运行时分支会造成跨 draw 的 quad
-    偏导未定义——同 `light.frag` 天空/几何混 quad 的既有事故）。删 transparent_{vegetation,light}。
+  - **C（透明 4→2，保守，✅ 已落地）**：`transparent.frag` 的 veg/lamp 改运行时 `od.materialClass`；
+    unlit **留单独 SPV**（`RGL_TRANSPARENT_UNLIT` 编译期 `#if` 折叠早退，把后面的 orm/normal Sample
+    + normalFiltering 的 ddx/ddy + emissive Sample 变成死码——否则跨 draw 的 quad 有"部分 lane
+    return + 其余求偏导"的未定义行为，同 light.frag 天空/几何混 quad 的既有事故）。删
+    transparent_{vegetation,light} wrapper + CMake；data 档透明 specs 4→2（3 specs）、routes 3→1；
+    defaultSceneConfig 6→4、透明风格表 3→1。验收：出厂锚 `649ede97…` 逐位不变（出厂 0 BLEND，
+    unlit SPV 1.9KB vs base 53KB 证明确实无光照代码）；`just test` 1352 全绿。
+    ⚠ 出厂图 0 BLEND ⟹ 透明段改动无像素覆盖；透明 A/B 真判据需带 BLEND 资产的测试场景（债-134 弱判据边界）。
   - **D（路由收尾）**：`resolvePipelineSpecName` 只留选族；material_wiring routes 改 `style→class`、
     重写 checkPaired；`defaultSceneConfig` 9→3。
   - **不做**：Slang 泛型 `-specialize`（A′ 的运行时 enum 谓词已够；泛型收益是"一份源码+折叠分支"，
