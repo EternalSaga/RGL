@@ -32,10 +32,10 @@
 //  · **世界距离**：深度缓冲是 `[0,1]` 非线性域（0 = near、1 = far），同一个 Δd 在近处是厘米、
 //    远处是几十米。本 pass 用 `w(d) = 1 / max(1 - d, 1e-4)` 换成**正比于世界距离**的量
 //    （透视下 `1 - d ≈ near / distance`，near 是同帧常量），再比**相对差**
-//    `|wQ - wC| / wC` ≈ `|distQ - distC| / distC`。σ = `kSigmaRelDepth`（2%）⟹ 判据与场景
-//    尺度、相机远近无关。这是任务单里「世界空间距离」在只拿到深度缓冲时的闭式等价物；
-//    temporal / à-trous 那两处同源的相对深度判据（`kDepthTol` / `kSigmaDepth`）之后可照这个
-//    换过来，本刀只负责上采样这一处。
+//    `|wQ - wC| / wC` ≈ `|distQ - distC| / distC`。σ 与代理式都住
+//    `rtgi_atrous_kernel.slang`（`kSigmaRelDepth` / `rtgiViewDistanceProxy`，2%）⟹ 判据与场景
+//    尺度、相机远近无关。temporal 的遮挡校验吃同一个代理（它自己那份 σ 是另一件事：遮挡容差
+//    `kRelDepthTol`，与边缘停止的 σ 不同轴）。
 //  · **法向**：`octDecode`（`scene.slang` 单一来源）→ `exp(-(1-n·n)² / 2σ_eff²)`。
 //    这一项**按臂分两个特化**（`IUpsampleEdgeStop` 的 UpsampleRoughAware / UpsampleBaseline；
 //    2026-11-22 起不再用宏，理由与判点 → `rtgi_atrous_kernel.slang` 文件头「两臂差什么」）：
@@ -78,9 +78,10 @@
 // 采样路径影响。
 
 import scene;  // octDecode（G-buffer 法线解码单一来源，与 light/ssr/trace/atrous 同一份）
-import rtgi_atrous_kernel;  // **只**取 `rtgiNormalEdgeSigma`（法向门的 σ_eff 与共享核同一个式子；
-                            // 本 pass 的三项与共享核的两项不同轴，所以不调 `rtgiAtrousEdgeWeight`，
-                            // 抽的理由与边界 → 那份文件头。零绑定叶子模块：不引入新描述符）
+import rtgi_atrous_kernel;  // 取 `rtgiNormalEdgeSigma`（法向门的 σ_eff）+ `rtgiViewDistanceProxy` /
+                            // `kSigmaRelDepth`（世界距离项，债-207 收口后的单一来源）。本 pass 的
+                            // 三项与共享核的两项不同轴，所以不调 `rtgiAtrousEdgeWeight`，
+                            // 抽的理由与边界 → 那份文件头。零绑定叶子模块：不引入新描述符。
                             // 两臂都 import（2026-11-22 起差别只在"选哪枚 SPV"，不再是 import 分叉）：
                             // 法向项的策略体在交付臂里调它，基线臂里不调（`EdgeStopBaseline` 那条
                             // 常量式）⟹ 未使用的符号不产生代码。
@@ -125,7 +126,9 @@ static const float kFarDepth = 0.9999;
 
 // 世界距离项的 σ（**相对差**，不是深度缓冲域的绝对差）：0.02 = 2% 世界距离。
 // 2×2 tent 的空间支撑只有 2 个全像素，同表面邻居的相对距离差通常 <1%；跨轮廓的差远大于它。
-static const float kSigmaRelDepth = 0.02;
+// 🔴 值与代理函数都**不在这里声明**：单一来源 = `rtgi_atrous_kernel.slang` 的
+//    `kSigmaRelDepth` / `rtgiViewDistanceProxy`（à-trous 与 temporal 的遮挡校验吃同一份，
+//    债-207 收口）。本 pass 只 import、不抄第二份。
 // 法向项 σ 的**下界**（光滑面那一端）：吃 `1 - n·n`。0.1 与共享核
 // `rtgi_atrous_kernel.slang::kSigmaNormal = 0.05` 同量级（GI 是低频项，法向容差比 SSR 宽一档），
 // 真正的几何硬边由世界距离项兜住。
@@ -172,12 +175,8 @@ struct UpsampleBaseline : IUpsampleEdgeStop
     }
 }
 
-/// 深度缓冲值 → 正比于世界距离的量（`1 - d ≈ near / distance`，near 同帧常量 ⟹ 相对差即世界
-/// 距离的相对差）。`1 - d` 的地板由 kFarDepth 那个分支保证（d < 0.9999 ⟹ 分母 ≥ 1e-4）。
-float viewDistanceProxy(float d)
-{
-    return 1.0 / max(1.0 - d, 1e-4);
-}
+/// 深度缓冲值 → 正比于世界距离的量 —— **单一来源在本 pass 的 import 层**
+/// （`rtgi_atrous_kernel.slang::rtgiViewDistanceProxy`，与 à-trous / temporal 同一个式子）。
 
 [shader("compute")]
 [numthreads(8, 8, 1)]  // 与图侧装饰器申报的 RgComputeDesc::workgroup 逐字一致（同 rtgi_trace）
@@ -202,7 +201,7 @@ void main<U : IUpsampleEdgeStop>(uint3 tid : SV_DispatchThreadID)
     }
 
     const float3 nC = octDecode(g_normal.Load(int3(p, 0)));
-    const float wC = viewDistanceProxy(dC);
+    const float wC = rtgiViewDistanceProxy(dC);
     // 中心查询像素的 perceptual roughness。**两臂都读这一行**（基线臂的策略体忽略它 ⟹ 死值被
     // DCE；"读不读"不再是编译期分叉，分叉只剩"选哪枚 SPV" = 节点体 `upsampleNormalRoughAware`，
     // 自变量 `splitTail`）。取的是**查询像素 p**（= 本 texel 判据的中心），与 nC / wC 同一个点；
@@ -236,7 +235,7 @@ void main<U : IUpsampleEdgeStop>(uint3 tid : SV_DispatchThreadID)
             // 候选是天空而查询像素是表面：世界距离项没有定义（天空没有距离），直接拒。
             if (dQ >= kFarDepth)
                 continue;
-            const float rel = abs(viewDistanceProxy(dQ) - wC) / max(wC, 1e-6);
+            const float rel = abs(rtgiViewDistanceProxy(dQ) - wC) / max(wC, 1e-6);
             float w = wt * exp(-(rel * rel) / (2.0 * kSigmaRelDepth * kSigmaRelDepth));
             const float3 nQ = octDecode(g_normal.Load(int3(gq, 0)));
             const float nd = 1.0 - max(dot(nQ, nC), 0.0);

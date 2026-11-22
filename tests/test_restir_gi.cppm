@@ -6374,6 +6374,7 @@ TEST_CASE("RTGI 信号档单一来源：两侧同一个数、全链换算行吃 
 //   metalrough 的 mapping 又改回按臂烘        → ⑤ 的 `if (roughAware)` 计数红（两臂接口相同）
 //   CMake 少登记一枚特化                      → ⑥ 红（比"门关档启动读不到 SPV"早一步）
 //   有人把宏分叉加回 shader                    → ④ 红（三份 shader 里 `RGL_NORMAL_ROUGH_OFF` 必须 0 次）
+//   世界距离代理 / σ_rel 被抄回某个消费者       → ⑦ 红（两份数值同式 = 第二份真相，债-207）
 TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现体 / 逐位臂不含粗糙度符号 / 选路每 pass 一处") {
 	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
@@ -6520,6 +6521,38 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 		CHECK_MESSAGE(countAll(cmakeReg, std::string("rgl_shader_defined(") + stem) == 0,
 			"CMake 里又出现了 `-D` 形式的逐位臂登记："
 			<< countAll(cmakeReg, std::string("rgl_shader_defined(") + stem));
+
+	// ── ⑦ 世界距离代理 + σ_rel：单一来源 = kernel，三个消费者只准 import（债-207 收口）──
+	// 🔴 这条判据挡的是"两份数值同式"的静默漂移：代理式抄第二份时编译全过、画面照样动，只有
+	//    改了其中一份才在另一种机位上分叉。判法 = 定义侧只许 kernel 一处 + 消费者零处本地定义。
+	const std::string temporal = stripComments(readShader("rtgi_temporal.comp.slang"));
+	REQUIRE_MESSAGE(!temporal.empty(), "读不到 rtgi_temporal.comp.slang（下面三条会在空串上恒真）");
+	CHECK_MESSAGE(countAll(kernel, "float rtgiViewDistanceProxy(float d)") == 1,
+		"世界距离代理的定义不是恰一处：" << countAll(kernel, "float rtgiViewDistanceProxy(float d)"));
+	CHECK_MESSAGE(countAll(kernel, "static const float kSigmaRelDepth = 0.02;") == 1,
+		"σ_rel 的唯一声明不是恰一处：" << countAll(kernel, "static const float kSigmaRelDepth = 0.02;"));
+	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"upsample", up},
+		 {"temporal", temporal}}) {
+		CHECK_MESSAGE(countAll(text, "1.0 / max(1.0 - d, 1e-4)") == 0,
+			"消费者 " << name << " 又写回了一份世界距离代理（债-207 的第二份真相）："
+			<< countAll(text, "1.0 / max(1.0 - d, 1e-4)"));
+		CHECK_MESSAGE(countAll(text, "static const float kSigmaRelDepth") == 0,
+			"消费者 " << name << " 自己声明了 σ_rel（应吃 kernel 那份）："
+			<< countAll(text, "static const float kSigmaRelDepth"));
+		CHECK_MESSAGE(text.find("import rtgi_atrous_kernel;") != std::string::npos,
+			"消费者 " << name << " 没 import kernel（代理函数取不到；判据在下一行的计数上会红）");
+	}
+	// 反向半边：两个消费者必须真的调那份单一来源（少了 = 这条收口只是把本地实现删了）。
+	CHECK_MESSAGE(countAll(up, "rtgiViewDistanceProxy(") == 2,
+		"upsample 调用世界距离代理不是两次（中心 + 候选）：" << countAll(up, "rtgiViewDistanceProxy("));
+	CHECK_MESSAGE(countAll(temporal, "rtgiViewDistanceProxy(") == 2,
+		"temporal 的遮挡校验调用世界距离代理不是两次（期望 + 历史）："
+			<< countAll(temporal, "rtgiViewDistanceProxy("));
+	// 构建侧：temporal 的 DEP 必须登记 kernel，否则改核不触发它重编译（R1）。
+	CHECK_MESSAGE(countAll(cmakeReg,
+			"rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)")
+			== 1,
+		"rtgi_temporal 的 DEP 没登记 rtgi_atrous_kernel（改核不重编它的 SPV）");
 }
 
 // ── 2026-11-19 噪点批（时域 + 空间）的源树契约 ─────────────────────────────────────────────

@@ -197,30 +197,34 @@ float rtgiRoughNormalWeight(float nd, float roughness)
     return exp(-(nd * nd) / (2.0 * sigmaN * sigmaN));
 }
 
-// 世界距离相对差的 σ（= 2% 世界距离），取值 = upsample 的 `kSigmaRelDepth` **同一个数**。
-// 🔴 名字必须带 `Atrous` 后缀：upsample 有一枚同名 `static const float kSigmaRelDepth = 0.02`
-//    **它 import 本层** ⟹ 这里再建一枚同名的是 slang 的 ambiguous reference（编不过，响亮）。
-// ⚠ 已知债（债-207）：`1/max(1−d,1e-4)` 这个代理与 σ_rel=0.02 此刻各有**两份声明**
-//   （本层 / upsample）= 第二份真相。本层是叶子模块（文件头「生命周期」：不 import 任何其它
-//   shader 模块），拿不到那边那份；正确收口 = 把 `viewDistanceProxy` + σ_rel 一起**搬进本层**、
-//   让 upsample 反过来吃本层（它已经 import 本层取 `rtgiNormalEdgeSigma`，方向现成）。
-//   本刀不做：那会动 upsample 的 OFF/legacy 逐位产物，需单独一次锚裁决。
-static const float kSigmaRelDepthAtrous = 0.02;
+// 世界距离相对差的 σ（= 2% 世界距离）。**唯一声明在本层**（债-207 收口）：相对深度口径的
+// 三个消费者（à-trous、upsample、temporal 的遮挡校验）都吃它和下面的代理函数。数值同源是承重的
+// ——同一条链上"世界距离 2%"若有一处不同，断边与遮挡校验就在两种尺上各说各话。
+static const float kSigmaRelDepth = 0.02;
+
+/// 深度缓冲值 → 正比于世界距离的量（`1 - d ≈ near / distance`，near 同帧常量 ⟹ 相对差即世界
+/// 距离的相对差）。`1 - d` 的地板由调用方的天空判据保证（`d < 0.9999` ⟹ 分母 ≥ 1e-4）。
+///
+/// 这是**唯一实现**：`rtgi_upsample.comp.slang` / `rtgi_temporal.comp.slang` 反向 import 本层
+/// 消费它（它们本来就 import 本层取法向门的 `rtgiNormalEdgeSigma` / 不需要第二份）。
+float rtgiViewDistanceProxy(float d)
+{
+    return 1.0 / max(1.0 - d, 1e-4);
+}
 
 /// 一项邻居的**深度**边缘停止权重（世界距离相对差口径；F10 落地）。
 ///
-/// 与 `rtgi_upsample.comp.slang` 的 `viewDistanceProxy` + `exp(-rel² / 2σ_rel²)` **同一个式子**：
-/// 除法与 `exp` 的写法照那边，**不手写近似**、不"顺手优化"（本层救浮点折叠救不回来的两次实测
+/// 除法与 `exp` 的写法**不手写近似**、不"顺手优化"（本层救浮点折叠救不回来的两次实测
 /// → 上面「为什么必须按臂出两份编译产物」）。
 /// @param dC 中心格 raw 窗口深度（与 4/5 参版同一份输入；本函数不做任何域换算）
 /// @param dQ 邻居格 raw 窗口深度
 /// @return ∈ (0,1]；中心格自己（dQ == dC ⟹ rel = 0）时 `exp(0)` 逐位 = 1
 float rtgiDepthWeightRel(float dC, float dQ)
 {
-    const float pC = 1.0 / max(1.0 - dC, 1e-4);
-    const float pQ = 1.0 / max(1.0 - dQ, 1e-4);
+    const float pC = rtgiViewDistanceProxy(dC);
+    const float pQ = rtgiViewDistanceProxy(dQ);
     const float rel = abs(pQ - pC) / max(pC, 1e-6);
-    return exp(-(rel * rel) / (2.0 * kSigmaRelDepthAtrous * kSigmaRelDepthAtrous));
+    return exp(-(rel * rel) / (2.0 * kSigmaRelDepth * kSigmaRelDepth));
 }
 
 /// 一臂的边缘停止权重（乘性组合，未含亮度项）。**差异只在 `S` 的实现体里**。

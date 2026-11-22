@@ -264,10 +264,11 @@ rgl_shader(ddgi_blend_distance.comp DDGI_BLEND_DIST_SPV scene ddgi_volume ddgi_o
 # 反过来，探针会静默按 centerRt=0 挪 —— 那种错不报错，只在画面上表现为「relocation 没效果」）。
 rgl_shader(ddgi_relocate.comp DDGI_RELOCATE_SPV ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
 # 实时链时域累积（§6 刀 4 前半）：把 trace 的本帧 L 与上一帧累积结果按历史长度做指数混合。
-# DEP 只列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
-# 两者都是 `scene.slang` 随 import 带出的声明）。🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本
-# SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
-rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid material_class)
+# DEP 列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
+# 两者都是 `scene.slang` 随 import 带出的声明）与 rtgi_atrous_kernel（世界距离代理
+# `rtgiViewDistanceProxy` 的唯一实现，遮挡校验吃它；债-207 收口）。🔴 契约**必须列 DEP**
+# （R1：漏登 = 改契约不触发本 SPV 重编译，而重投影矩阵的口径一旦漂，画面照样动、只是拖影方向反了）。
+rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # 实时链去噪第一刀（§6 刀 5 后半）：方差引导的 à-trous 空间滤波（一份 SPV、图里三条 pass，
 # step 1/2/4 走 push）。DEP 只列 scene（octDecode 法线解码单一来源）。🔴 契约**必须列 DEP**
 # （R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，边缘停止的法向项就在读另一种编码，
@@ -282,7 +283,9 @@ rgl_shader(rtgi_temporal.comp RTGI_TEMPORAL_SPV scene rtgi_signal_grid material_
 rgl_shader_specialize(rtgi_atrous.comp RTGI_ATROUS_SPV EdgeStopRelative rtgi_atrous.comp scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 rgl_shader_specialize(rtgi_atrous.comp RTGI_ATROUS_OFF_SPV EdgeStopBaseline rtgi_atrous.comp_RGL_NORMAL_ROUGH_OFF scene rtgi_signal_grid rtgi_atrous_kernel material_class)
 # 实时链全分辨率联合双边上采样（§6 刀 7）：半分辨率 `rtgi_diffuse` + 全分辨率 depth/normal →
-# 全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。DEP 只列 scene（octDecode 法线解码单一来源）。
+# 全分辨率 `rtgi_diffuse_full`（消费者 binding 52）。DEP = scene（octDecode）+
+# rtgi_atrous_kernel（`rtgiNormalEdgeSigma` + `rtgiViewDistanceProxy` / `kSigmaRelDepth`，
+# 债-207 收口后世界距离项也只有那一份）。
 # 🔴 契约**必须列 DEP**（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，法向引导项就在
 # 读另一种编码，画面"能动"但几何边缘又开始糊）。
 # 2026-11-19 噪点批多一条 DEP `rtgi_atrous_kernel`：本 SPV 现在 import 它，取的是

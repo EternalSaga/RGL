@@ -90,6 +90,7 @@
 
 import scene;  // worldFromDepth（22）+ readTaaPrevViewProj / mulM（30）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
+import rtgi_atrous_kernel;  // 取 `rtgiViewDistanceProxy`（世界距离代理的唯一实现，债-207 收口）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
 /// 布局 = 8 个 4B 槽、零 padding。尺寸契约不在这里（slang 没有 `static_assert`），单一落点 =
@@ -133,12 +134,8 @@ static const float kFarDepth = 0.9999;
 // 2% 在两者之间留足余量，同时把旧判据在远景"放过几十米"的漏洞堵掉。
 static const float kRelDepthTol = 0.02;
 
-/// 深度缓冲值 → 正比于世界距离的量（与 `rtgi_upsample.comp.slang::viewDistanceProxy` 同一闭式；
-/// `1−d` 的地板由"非天空"分支保证）。
-float relDepthProxy(float d)
-{
-    return 1.0 / max(1.0 - d, 1e-4);
-}
+/// 深度缓冲值 → 正比于世界距离的量（**单一来源** = `rtgi_atrous_kernel.slang` 的
+/// `rtgiViewDistanceProxy`，与 upsample / à-trous 同一个式子；`1−d` 的地板由"非天空"分支保证）。
 
 // 指数累积的**权重地板**：α = max(1/(len+1), kAlphaFloor)。没有地板时 len 会一路涨到上限、
 // 等效窗长无限 ⟹ 静态区域的方差确实趋零，但任何"历史其实已经不对"的像素（缓慢移动的遮挡、
@@ -260,8 +257,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 天空 texel 没有"距离"可言：上一帧那里是天空 = 不是同一个表面。
         if (dPrev < kFarDepth)
         {
-            const float wExpect = relDepthProxy(dExpect);
-            const float wPrev = relDepthProxy(dPrev);
+            const float wExpect = rtgiViewDistanceProxy(dExpect);
+            const float wPrev = rtgiViewDistanceProxy(dPrev);
             historyMatches = abs(wPrev - wExpect) / max(wExpect, 1e-6) < kRelDepthTol;
         }
     }
