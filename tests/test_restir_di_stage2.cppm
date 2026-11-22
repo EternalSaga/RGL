@@ -251,6 +251,37 @@ TEST_CASE("rtgi.di 的非默认档：di_pairwise 默认 false、不蕴含 rtgi.d
 	CHECK(cfg.find("rtgiDiVisibilityShortcut") == std::string::npos);
 }
 
+TEST_CASE("rtgi.di_raytraced 默认 false、只选 mode 不蕴含 rtgi.di；与 di_pairwise 的互斥在装配层") {
+	// C2b：temporal/spatial 共用的非默认档。变异红线：默认改成 true → 第一条红；
+	// `readBoolKey` 漏一行 → 显式 true 那条红；把键接到 `rtgi.di` 解析上 → 「不蕴含」红。
+	CHECK(RuntimeConfig{}.rtgiDiRaytraced == false);
+	{
+		TempLua f("di_raytraced_true", "return { rtgi = { di_raytraced = true } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDiRaytraced == true);
+		CHECK(r->rtgiDi == false);  // 只选 mode
+		CHECK(r->rtgiDiPairwise == false);  // 互斥是装配层的启动判据，配置解析层各读各的
+		const RuntimeConfig base{};
+		CHECK(r->rtgiRestir == base.rtgiRestir);
+		CHECK(r->rtgiDynamicTlas == base.rtgiDynamicTlas);
+	}
+	{
+		TempLua f("di_only", "return { rtgi = { di = true } }\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->rtgiDi == true);
+		CHECK(r->rtgiDiRaytraced == false);
+	}
+	// 键表/trace.read/成员三处都在（缺一处 = 配置静默不生效）。
+	const std::string keys = stripComments(readRepoText("rgl/base/runtime_config_keys.cppm"));
+	const std::string impl = stripComments(readRepoText("rgl/base/runtime_config_impl.cppm"));
+	const std::string cfg = stripComments(readRepoText("rgl/base/runtime_config.cppm"));
+	CHECK(keys.find("rtgi.di_raytraced\"") != std::string::npos);
+	CHECK(impl.find("di_raytraced") != std::string::npos);
+	CHECK(cfg.find("rtgiDiRaytraced") != std::string::npos);
+}
+
 TEST_CASE("DI 灯 buffer 容量契约：16 元素 / GpuLight 64B（与前向 kMaxLights=8 刻意分开）") {
 	CHECK(kDiLightMaxLights == 16u);
 	CHECK(kGpuLightStride == 64u);

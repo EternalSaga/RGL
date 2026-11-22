@@ -401,6 +401,17 @@ export inline constexpr float kSkyNeeMinFluxFraction = 0.10f;
  */
 export struct RtgiTraceSlots {
 	uint32_t tlas = 0;      ///< TLAS（`eAccelerationStructureKHR`，烘焙 slotSpecs[0]）
+	/**
+	 * C2b：两枚 **previous TLAS** 的 AS 描述符堆槽（烘焙 slotSpecs[15]/[16]）。
+	 * 地址启动期从 `RtAssembly::previousTlasDeviceAddress(0/1)` 固定写入，每帧只由 temporal
+	 * push 的 `prevTlasSlot` 选 0/1。ring 未建（dynamic_tlas=false）时两枚都兜底指当前 TLAS
+	 * （合法描述符，mode 2 不读；mode 2 的蕴含判点在 DI 装配层拒启动）。
+	 */
+	uint32_t prevTlas0 = 0;
+	uint32_t prevTlas1 = 0;
+	/** 两枚 previous 的**设备地址**（0 = ring 未建，描述符已兜底指当前 TLAS）；装配层的蕴含判据读它。 */
+	uint64_t prevTlasAddress0 = 0;
+	uint64_t prevTlasAddress1 = 0;
 	uint32_t colors = 0;    ///< 颜色表（storage buffer，烘焙 slotSpecs[2]）
 	uint32_t skyBase = 0;   ///< 天空**基**面表（storage buffer，烘焙 slotSpecs[7]）
 	uint32_t skyCells = 0;  ///< 天空细面表（storage buffer，烘焙 slotSpecs[8]）
@@ -446,6 +457,13 @@ export struct RtgiBakeInput {
 	uint64_t tlasAddress = 0;
 	/** TLAS 背身字节（= `RtAssembly::tlasSize()`，AS 描述符 `pAddressRange.size`）。 */
 	uint64_t tlasSize = 0;
+	/**
+	 * C2b：previous TLAS ring 两枚的**设备地址**（= `RtAssembly::previousTlasDeviceAddress(0/1)`）。
+	 * 0 = ring 未建（dynamic_tlas=false）⟹ 描述符兜底指当前 TLAS。大小与主 TLAS 同（ring clone
+	 * 要求同 size/type），故不再单列 size。
+	 */
+	uint64_t prevTlasAddress0 = 0;
+	uint64_t prevTlasAddress1 = 0;
 	/** TLAS 实例数（= `RtAssembly::tlasWorldMatrices().size()`；颜色表长度必须等于它）。 */
 	uint32_t instanceCount = 0;
 	/**

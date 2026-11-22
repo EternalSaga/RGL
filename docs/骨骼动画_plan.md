@@ -423,3 +423,31 @@ scene data 与 mesh shader 顶点流。
 - 门禁：`just test` 1396 → **1400**（535431 断言）、`just gates` 五步全绿、出厂锚不变。
 - **C2b 未做**：`rtgi_di_*` 与 `g_prevTlas` 绑定、DI ray-traced 纠正、confidence 链都未动；
   previous ring 现在是“没有消费者的基础设施”。
+
+### C2b：DI ray-traced bias correction（2026-11-22 落地，默认关）
+
+- 新键 `rtgi.di_raytraced`（默认 false，只选 mode、不蕴含 `rtgi.di`）：
+  - temporal（mode 2）：在**上一帧面** `prevP` 上朝历史样本那盏灯追保守可见性射线，
+    用 **previous TLAS 的另一枚 ring 槽**（`prevTlasSlot = (frameIndex + 1) & 1`——
+    C2a 在 pass 前把本帧 clone 进 `frameSlot` 那枚，上一帧在另一枚）；命中则把该项
+    贡献清零，`pi/piSum` 的上一帧面那一项同步归零。
+  - spatial（mode 2）：邻居是本帧表面，从 `neighborP` 追**当前** TLAS；命中则剔除该邻居。
+  - 互斥/蕴含：`di_pairwise` 与 `di_raytraced` 同真 = 启动抛；`di_raytraced` 无
+    `rtgi.dynamic_tlas` = 启动抛（ring 不存在，描述符没有合法地址）。
+- **Basic/Pairwise 逐位不变是结构性的**：把 mode 2 的射线代码放进默认 SPV（即使分支
+  永不执行）会让 Basic `rtgi_di_out` 漂 1 像素 / 1 LSB（实测）。最终用
+  `IDiSpatialNeighborGuard` 的**编译期两臂**（Basic 臂源码无射线、Raytraced 臂才含射线），
+  默认 SPV 名与既有 binding 表不变；HEAD / 本改动 / 本改动二跑三张图 sha 全同
+  （`2a29c594…`）。
+- 实测（`di_point` + `rtgi.realtime`/`dynamic_tlas` 显式开，`--start-frame 64/80`）：
+  - mode 2 vs Basic：f64 差 **227 470 px = 24.68%**（max 220，非全黑；整体偏亮 +2.299），
+    f80 差 175 315 px = 19.02%（+2.199）；
+  - **消费证明**：同帧把 `g_prevTlas` 故意指当前 TLAS（等价无上一帧几何）→ 差
+    **200 870 px = 21.80%**；静态场景两路相同，故对照必须用移动遮挡体；
+  - 变异：temporal 可见性恒 1 → 与正确档差 22.36%（temporal 分量确实承重）；
+    残差 21.89% 是 spatial mode 2 的独立贡献（该变异只动 temporal，如实记录）。
+- 门禁：`just test` 1400 → **1401**（535473 断言）、`just gates` 五步全绿、出厂 smoke
+  p50 58.3 / p95 227.1 不变、`check_shader_deps` R8/R9 基线未动。
+- 残余：① 跨帧 in-flight 竞态（frame N 与 N-1 可同时在飞，N+1 会覆写 N 可能仍在读的
+  previous 槽）——与 C2a / 单 TLAS 原地 refit 同型，本批只记账；② 没有 GT，不证明
+  “画质更好”，只证明消费与方向；③ confidence 梯度链仍未接（债-194 剩余）。

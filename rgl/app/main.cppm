@@ -792,7 +792,27 @@ export void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceCont
 	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
 	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
-	bool rtgiDiPairwise);
+	bool rtgiDiPairwise, bool rtgiDiRaytraced);
+
+/**
+ * ReSTIR DI 的**档位三元组**（门 + 两个互斥的非默认 mode）。
+ *
+ * 🔴 为什么是一枚 struct 而不是三个散 bool：`assembleBackEnd` 的实参是一长串同型 bool，
+ * 中间插一格而漏改一处调用点 = 编译器不响、后面的 bool 整体串位（本仓实测过）。把这三枚
+ * 由同一个配置源收敛成一个具名值，既堵住串位，又给"mode 的互斥/蕴含判点在哪一层"一个
+ * 明确的落点（判点仍在 `assembleRtgiDi`，本结构只负责**带值**）。
+ */
+export struct RtgiDiModeConfig {
+	bool di = false;         ///< `rtgi.di`：子系统门
+	bool pairwise = false;   ///< `rtgi.di_pairwise`：spatial 的 pairwise MIS
+	bool raytraced = false;  ///< `rtgi.di_raytraced`：temporal + spatial 的 ray-traced 纠正
+};
+
+/** 三枚键 → 一枚档位值的**唯一**读取点（散在调用点各读各的 = 串位的入口）。 */
+export inline RtgiDiModeConfig diModeFromConfig(const RuntimeConfig& cfg) {
+	return {.di = cfg.rtgiDi, .pairwise = cfg.rtgiDiPairwise,
+		.raytraced = cfg.rtgiDiRaytraced};
+}
 
 /**
  * C2/C2b：场景实体注册——per **entity**：模型 / proc_* 预设 entity（rootTransform =
@@ -1283,7 +1303,7 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
 	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent,
-	bool pairwise, bool enabled);
+	bool pairwise, bool raytraced, bool enabled);
 
 /**
  * DDGI 探针链的节点体登记（含启动期一次性 relocation 的发射账）。
@@ -1431,8 +1451,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 float rtgiRestirSpatialRadius = 32.0f,
 									 uint32_t rtgiRestirHistory = 0u,
 									 bool rtgiNrdShape = false,
-									 bool rtgiDi = false,
-									 bool rtgiDiPairwise = false,
+									 const RtgiDiModeConfig& diMode = {},
 									 std::optional<uint32_t> rtaoTlasSlot = {},
 									 RGL::RtgiBake* ddgiBake = nullptr,
 									 const DdgiConsumerSlots& ddgiSlots = {},

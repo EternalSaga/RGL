@@ -171,13 +171,17 @@ public:
 	 * @param diLightSlot Stage 2 的 DI 灯 buffer storage 槽（只读）
 	 * @param renderExtent 渲染网格（全分辨率）
 	 * @param maxHistoryLength 历史年龄上限（规格默认 20，§5.1；配置走装配层）
+	 * @param prevTlasSlot0   previous ring 第 0 枚的 AS 描述符堆槽（C2b mode 2）
+	 * @param prevTlasSlot1   previous ring 第 1 枚的 AS 描述符堆槽（C2b mode 2）
+	 * @param raytraced       bias correction mode：false = Basic（默认），true = Raytraced（mode 2）
 	 * @param enabled     门位（= 配置 `rtgi.di` **且**图事实 `rtgiDiDecorated`）
 	 * @throw std::runtime_error 门开时：RT ensure 失败 / 槽缺失 / makeMappedCompute 构造期抛
 	 */
 	RtgiDiTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-		vk::Extent2D renderExtent, uint32_t maxHistoryLength, bool enabled);
+		vk::Extent2D renderExtent, uint32_t maxHistoryLength, uint32_t prevTlasSlot0,
+		uint32_t prevTlasSlot1, bool raytraced, bool enabled);
 
 	/** 录一次 `rtgi_di_temporal` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -199,6 +203,8 @@ private:
 	uint32_t lastDiLightHash = 0u;
 	/** 历史年龄上限（push；不读配置、不写默认值——唯一来源在装配层）。 */
 	uint32_t maxHistoryLength = 20;
+	/** C2b：bias correction mode（0 = Basic 默认，2 = Raytraced；pairwise 不适用本 pass）。 */
+	uint32_t biasCorrectionMode = 0u;
 	/** `rtgi_di_temporal.comp` 的 shader object（门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };
@@ -228,15 +234,18 @@ public:
 	 * @param metalroughSlot gbuffer_metalrough 采样槽
 	 * @param diLightSlot Stage 2 的 DI 灯 buffer storage 槽（只读）
 	 * @param renderExtent 渲染网格（全分辨率）
+	 * @param tlasSlot     **当前** TLAS 的堆槽（C2b mode 2 的邻居面可见性；复用烘焙的 AS 描述符）
 	 * @param pairwise     bias correction mode：false = Basic（规格默认，§5.1），true = Pairwise
-	 *                     （配置 `rtgi.di_pairwise`）
+	 *                     （配置 `rtgi.di_pairwise`；与 raytraced 互斥）
+	 * @param raytraced    bias correction mode 2（配置 `rtgi.di_raytraced`；Basic 代数 + 当前 TLAS
+	 *                     的邻居遮挡剔除）
 	 * @param enabled     门位（= 配置 `rtgi.di` **且**图事实 `rtgiDiDecorated`）
 	 * @throw std::runtime_error 门开时：RT ensure / 偏移表创建 / makeMappedCompute 失败
 	 */
 	RtgiDiSpatial(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
-		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
+		SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-		vk::Extent2D renderExtent, bool pairwise, bool enabled);
+		vk::Extent2D renderExtent, bool pairwise, bool raytraced, bool enabled);
 
 	/** 录一次 `rtgi_di_spatial` dispatch。 */
 	void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,

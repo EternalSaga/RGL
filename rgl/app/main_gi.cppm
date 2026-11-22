@@ -270,10 +270,23 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
 	RGL::RtgiBake& rtgiBake, uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot,
 	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent, bool pairwise,
-	bool enabled) {
+	bool raytraced, bool enabled) {
 	// 门关 / 图里没有这条 pass = 调用方传 false ⟹ 不注册（结构性零改动）。
 	if (!enabled)
 		return;
+	// ── C2b 启动期硬失败：两个 mode 互斥 + previous ring 必须存在 ──
+	// 两者都改归一化；同真时"选哪个 mode"只剩装配顺序决定，静默回落 = 画面变了而配置看着没变。
+	if (pairwise && raytraced)
+		throw std::runtime_error("rtgi.di_pairwise 与 rtgi.di_raytraced 互斥：两者都改 DI "
+			"的 bias correction 归一化，请只开一个");
+	const auto slotsAll = rtgiBake.traceSlots();
+	if (!slotsAll)
+		throw std::runtime_error("rtgi.di_raytraced=true 但 RtgiBake 没有 trace 槽（烘焙没跑/失败）");
+	// ring 未建（dynamic_tlas=false）时两枚 previous 地址都是 0（烘焙兜底指当前 TLAS）。
+	// mode 2 读到的就会是"当前几何"，与阴性对照同源 —— 直接拒启动并点名两个键。
+	if (raytraced && (slotsAll->prevTlasAddress0 == 0u || slotsAll->prevTlasAddress1 == 0u))
+		throw std::runtime_error("rtgi.di_raytraced=true 蕴含 rtgi.dynamic_tlas=true："
+			"C2a 的 previous TLAS ring 只在后者开时建，否则没有合法的历史几何可查");
 	// 历史年龄上限 = 规格 §5.1 的默认档 20。本刀不接配置（任务书给的就是这个常量）；
 	// 将来要调时**只准**从这里换成配置值 —— shader 里不写默认值（否则是两份真相）。
 	constexpr uint32_t kRtgiDiMaxHistoryLength = 20;
@@ -286,15 +299,16 @@ void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& device,
 		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot,
 		renderExtent, /*enabled=*/true),
 		std::string{kRtgiDiInitialPassName});
-	// temporal 不吃 TLAS（0 射线），但吃 TAA 区（`prevViewProj`）与当前材质。
+	// temporal 吃 TAA 区（`prevViewProj`）与当前材质；C2b mode 2 额外吃两枚 previous TLAS
+	// （两枚 AS 描述符槽来自烘焙、地址启动期固定；Basic/Pairwise 也绑合法槽但 shader 不读）。
 	computeRegistry.add(std::make_unique<RtgiDiTemporal>(device, resources, rtCache, sceneData,
 		depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent,
-		kRtgiDiMaxHistoryLength, /*enabled=*/true),
+		kRtgiDiMaxHistoryLength, slots->prevTlas0, slots->prevTlas1, raytraced, /*enabled=*/true),
 		std::string{kRtgiDiTemporalPassName});
-	// spatial 不吃 TLAS（0 射线），但自己持一枚邻居偏移表（自有 GPU 资源）。
+	// spatial 吃当前 TLAS（C2b mode 2 的邻居面可见性）+ 自有邻居偏移表。
 	computeRegistry.add(std::make_unique<RtgiDiSpatial>(device, resources, rtCache, sceneData,
-		depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent, pairwise,
-		/*enabled=*/true),
+		slots->tlas, depthSlot, normalSlot, albedoSlot, metalroughSlot, diLightSlot, renderExtent,
+		pairwise, raytraced, /*enabled=*/true),
 		std::string{kRtgiDiSpatialPassName});
 	// final 吃 TLAS：对最终被选中的样本追**恰好一根** final visibility（论文口径，每帧无条件追，
 	// 没有复用窗口 / shortcut）。
@@ -614,7 +628,7 @@ void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& de
 	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
 	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
 	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
-	bool rtgiDiPairwise) {
+	bool rtgiDiPairwise, bool rtgiDiRaytraced) {
 	if (diDecorated) {
 		if (!diBake || !gbSlots)
 			throw std::runtime_error(
@@ -628,7 +642,7 @@ void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& de
 				"rtgi.di=true 但 DI 灯 buffer 槽未领取——assembleBackEnd 的 ensureDiLightSlot 被绕过");
 		assembleRtgiDi(computeRegistry, device, resources, rtCache, sceneData, *diBake,
 			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
-			swapchain.getRenderExtent(), rtgiDiPairwise, /*enabled=*/true);
+			swapchain.getRenderExtent(), rtgiDiPairwise, rtgiDiRaytraced, /*enabled=*/true);
 	}
 	assembleDdgiPasses(computeRegistry, device, resources, rtCache, sceneData, ddgiBake,
 		ddgiSlots, ddgiVolume, registry, sync, ddgiDecorated);

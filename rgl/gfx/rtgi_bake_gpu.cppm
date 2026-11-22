@@ -321,8 +321,9 @@ std::expected<uint32_t, Error> allocSkyNeeSlot(Resources& resources,
  * `skyCellsNoSun` 无值 = 门关 / 判据说无集中亮源 ⟹ 一次 `allocSlot` 都不发，堆槽布局与出厂态逐字相同。
  */
 export struct BakeSlots {
-	std::array<uint32_t, 15> ids;  ///< 15 枚无条件槽的槽号
-	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的第 16 枚（B-only 天空表）
+	// 15 枚既有 + 2 枚 C2b 的 previous TLAS（slotSpecs 下标 15/16；ring 未建时兜底指当前 TLAS）。
+	std::array<uint32_t, 17> ids;
+	std::optional<uint32_t> skyCellsNoSun;  ///< 门控的 B-only 天空表（**独立** allocSlot，不在 ids 里）
 };
 
 /**
@@ -358,7 +359,7 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 		uint64_t addr;
 		vk::DeviceSize size;
 	};
-	const std::array<SlotDesc, 15> slotSpecs{{
+	const std::array<SlotDesc, 17> slotSpecs{{
 		{"rtgi.bake.tlas", vk::DescriptorType::eAccelerationStructureKHR, input.tlasAddress,
 			input.tlasSize},
 		{"rtgi.bake.rays", vk::DescriptorType::eStorageBuffer, buffers.rays.getDeviceAddress(),
@@ -389,6 +390,15 @@ export std::expected<BakeSlots, Error> registerBakeSlots(Resources& resources,
 			buffers.masks.getDeviceAddress(), sizes.maskBytes},
 		{"rtgi.bake.maskstats", vk::DescriptorType::eStorageBuffer,
 			buffers.maskStat.getDeviceAddress(), sizes.maskStatBytes},
+		// C2b：两枚 previous TLAS 的 AS 描述符。地址启动期固定（clone ring 的两枚 backing AS 不换），
+		// 每帧只换 temporal push 的选中槽。ring 未建（dynamic_tlas=false）= 地址 0 ⟹ 兜底指当前
+		// TLAS：描述符合法、mode 0 的 shader 不读它（mode 2 的蕴含判点在 DI 装配层拒启动）。
+		{"rtgi.bake.prevtlas0", vk::DescriptorType::eAccelerationStructureKHR,
+			input.prevTlasAddress0 != 0 ? input.prevTlasAddress0 : input.tlasAddress,
+			input.tlasSize},
+		{"rtgi.bake.prevtlas1", vk::DescriptorType::eAccelerationStructureKHR,
+			input.prevTlasAddress1 != 0 ? input.prevTlasAddress1 : input.tlasAddress,
+			input.tlasSize},
 	}};
 	BakeSlots out;
 	for (size_t i = 0; i < slotSpecs.size(); ++i) {

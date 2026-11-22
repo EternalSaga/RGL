@@ -411,6 +411,10 @@ void runRtgiGridBake(RtgiBake& bake, const RtAssembly& rtAssembly, entt::registr
 	const RtgiBakeInput input{
 		.tlasAddress = rtAssembly.tlasDeviceAddress(),
 		.tlasSize = rtAssembly.tlasSize(),
+		// C2b：上一帧几何的两枚 TLAS 地址（ring 在 buildTlas 时建；dynamic_tlas=false = 0，
+		// 烘焙会兜底指当前 TLAS）。这两枚地址启动期固定，DI temporal 只换 push 选中槽。
+		.prevTlasAddress0 = rtAssembly.previousTlasDeviceAddress(0u),
+		.prevTlasAddress1 = rtAssembly.previousTlasDeviceAddress(1u),
 		.instanceCount = instanceCount,
 		.instanceColors = std::move(colors),
 		.instanceGeometries = std::move(geoms),

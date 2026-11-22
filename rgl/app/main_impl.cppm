@@ -956,12 +956,8 @@ int main() {
 			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 decorateRtgiTraceOrThrow /
 			// decorateRtgiTracePass 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
 			configs.runtime.rtgiNrdShape,
-			// ReSTIR DI Stage 2 门（`rtgi.di`）：只控制独立灯 buffer 的分配/每帧更新；本刀
-			// 无 shader 消费者。门关 = 零分配。与图侧没有关系（不新增 pass/附件）。
-			configs.runtime.rtgiDi,
-			// DI 的**非默认档**（默认 false = 规格默认 mode）：pairwise MIS 选 spatial 的归一化
-			// mode。它不改图。
-			configs.runtime.rtgiDiPairwise,
+			// DI 档位三元组：门 + 两个非默认 mode 的读取收敛在 diModeFromConfig 一处。
+			RGL::diModeFromConfig(configs.runtime),
 			// `ao.mode = "rtao"` 的 TLAS 堆槽（ssao 档 = nullopt = 建 `ao` 条目，SSAO 那份 SPV）。
 			// 🔴 上面那个 `std::move(graphResult)` 之后**不许**再读 graphResult 的成员（实参求值
 			// 序未指定），所以本参数用上面落好的局部量算出的 `postBakeSlots.rtao`，不在这里现取图事实。

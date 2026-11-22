@@ -650,6 +650,14 @@ return {
         -- 前向 kMaxLights = 8 不变；scene data 只复用 `finalParams.y`（布局零变化）。
         -- 全文 → docs/restir_di_plan.md。
         di = false,
+        -- DI 的 ray-traced bias correction 档（默认 **false** = 规格默认 Basic）。只选 mode、
+        -- **不蕴含 `rtgi.di`**：temporal 与 spatial 共用这一枚键（push 里 biasCorrectionMode=2）。
+        -- 开 = temporal 在上一帧面按历史样本的灯对 previous TLAS 追一根保守可见性射线（命中项
+        -- 折进上一帧面那一项 pi/piSum）；spatial 从邻居面对邻居样本的灯按当前 TLAS 追一根
+        -- （命中的邻居跳过）。Basic/Pairwise 的代数、默认 push 值一字不动。
+        -- 🔴 启动期硬失败：与 `rtgi.di_pairwise` 互斥；蕴含 `rtgi.dynamic_tlas`（previous ring
+        -- 只在那个门开时建）。跨帧 in-flight 风险见 temporal shader 头注，本批不修。
+        di_raytraced = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
         -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，
         -- 于是 `spin` / 任何写进 `Transform` 的动画都能被**射线**看到，而不只是被光栅看到。

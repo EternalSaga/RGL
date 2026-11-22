@@ -355,8 +355,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_di_spatial.comp.slang（19 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 19> kComputeBindings_rtgi_di_spatial_comp_slang{{
+	// rtgi_di_spatial.comp.slang（20 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 20> kComputeBindings_rtgi_di_spatial_comp_slang{{
 		{"g_src0", 0, false, true},
 		{"g_src1", 1, false, true},
 		{"g_depth", 2, false, true},
@@ -367,6 +367,7 @@ namespace RGL {
 		{"g_outRes0", 7, true, true},
 		{"g_outRes1", 8, true, true},
 		{"g_neighborOffsets", 9, false, true},
+		{"g_tlas", 10, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, false},
 		{"sceneIrradiance", 27, false, false},
@@ -378,8 +379,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_di_temporal.comp.slang（22 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 22> kComputeBindings_rtgi_di_temporal_comp_slang{{
+	// rtgi_di_temporal.comp.slang（24 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 24> kComputeBindings_rtgi_di_temporal_comp_slang{{
 		{"g_curRes0", 0, false, true},
 		{"g_curRes1", 1, false, true},
 		{"g_histRes0", 2, false, true},
@@ -393,6 +394,8 @@ namespace RGL {
 		{"g_outRes1", 10, true, true},
 		{"g_albedo", 11, false, true},
 		{"g_metalrough", 12, false, true},
+		{"g_prevTlas0", 13, false, true},
+		{"g_prevTlas1", 14, false, true},
 		{"sceneHeader", 22, false, false},
 		{"lightArray", 24, false, false},
 		{"sceneIrradiance", 27, false, false},

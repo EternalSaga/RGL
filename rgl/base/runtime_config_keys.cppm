@@ -159,6 +159,9 @@ constexpr std::string_view kRuntimeKeys[]{
 	// DI spatial 的 pairwise MIS 档（非默认 mode；默认 false = Basic = 规格 §4.3 的默认档）。
 	// 语义 → `RuntimeConfig::rtgiDiPairwise` 声明处。
 	"rtgi.di_pairwise",
+	// DI temporal + spatial 的 ray-traced bias correction 档（非默认 mode；默认 false = Basic）。
+	// 只选 mode、不蕴含 rtgi.di；与 di_pairwise 互斥、蕴含 dynamic_tlas（装配期抛）。
+	"rtgi.di_raytraced",
 	// 键 `rtgi.di_visibility_shortcut` 已删除（2026-11-13）：可见性复用/写回整套下线，
 	// final 每帧无条件追一根（判决 = scope cut，规格 §9 第 31 行）。如需再引入，走新的自研
 	// 判据（理由 → `runtime_config_impl.cppm` 对应注释）。

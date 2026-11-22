@@ -6869,9 +6869,20 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		!= std::string::npos);
 	CHECK(tmp.find("diLightTargetPdf(histSampleCur, P, N, V, material)") != std::string::npos);
 	CHECK(tmp.find("normalize(readSceneEyePos() - prevP)") != std::string::npos);
-	// 🔴 temporal 0 射线（可见性只在 initial（初始）与 final（最终）各一根）。
-	CHECK(tmp.find("TraceRayInline(") == std::string::npos);
-	CHECK(tmp.find("RayQuery<") == std::string::npos);
+	// C2b：temporal 的 mode 2 追射线（previous TLAS），Basic/Pairwise 档 0 射线。
+	// 两枚 previous AS 各一个分支 ⟹ 两枚 RayQuery / 两次 TraceRayInline；两处都必须包在
+	// `push.biasCorrectionMode == 2u` 之下（见下面的相对次序断言）。
+	CHECK(countAll(tmp, "TraceRayInline(") == 2);
+	CHECK(countAll(tmp, "RayQuery<") == 2);
+	CHECK(tmp.find("g_prevTlas0") != std::string::npos);
+	CHECK(tmp.find("g_prevTlas1") != std::string::npos);
+	const auto rtAt = tmp.find("diPrevFaceClear(prevP, histSamplePrev, histType)");
+	REQUIRE(rtAt != std::string::npos);
+	const auto modeAt = tmp.find("if (push.biasCorrectionMode == 2u)");
+	REQUIRE(modeAt != std::string::npos);
+	CHECK(modeAt < rtAt);
+	// 基本档的 temporalP 是原值逐位拷贝；可见性因子只乘在 mode 2 那一支。
+	CHECK(tmp.find("temporalP = temporalPBase * diPrevFaceClear(") != std::string::npos);
 	// ⚠ 不能拿 "spatial" 当判据：temporal 里合法地出现 `di_spatial` 以外的字样（如 `spatial` 变量名）。
 	CHECK(tmp.find("di_spatial") == std::string::npos);
 	CHECK(tmp.find("MIS") == std::string::npos);
@@ -7030,8 +7041,25 @@ TEST_CASE("DI 源树契约：pairwise MIS + 已删除的可见性复用（含 4c
 		!= std::string::npos);
 	CHECK(sp.find("import rtgi_hemi;") != std::string::npos);
 	// 🔴 spatial 0 射线（final visibility 只在 final 那一根）。
-	CHECK(sp.find("TraceRayInline(") == std::string::npos);
-	CHECK(sp.find("RayQuery<") == std::string::npos);
+	// C2b：spatial 的 mode 2 追射线（**当前** TLAS，邻居是本帧表面），Basic/Pairwise 档 0 射线。
+	// 两档是**编译期泛型实现体**（默认臂的 blocks 恒 false 且源码里没有 TraceRayInline），
+	// 这是 Basic 逐位锚的结构性前提（push 运行时分支挡不住 Slang 的 fp 重排）。
+	CHECK(countAll(sp, "TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd)") == 1);
+	CHECK(countAll(sp, "RayQuery<") == 1);
+	CHECK(sp.find("interface IDiSpatialNeighborGuard") != std::string::npos);
+	CHECK(sp.find("struct DiNeighborGuardBasic : IDiSpatialNeighborGuard") != std::string::npos);
+	CHECK(sp.find("struct DiNeighborGuardRaytraced : IDiSpatialNeighborGuard") != std::string::npos);
+	const auto basicGuard = sp.find("bool blocks(float3 nbPos, DiLight light, uint lightType) { return false; }");
+	REQUIRE(basicGuard != std::string::npos);
+	const auto rtGuard = sp.find("bool blocks(float3 nbPos, DiLight light, uint lightType) {", basicGuard + 1);
+	REQUIRE(rtGuard != std::string::npos);
+	CHECK(sp.find("TraceRayInline(", rtGuard) != std::string::npos);
+	CHECK(sp.find("void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)")
+		!= std::string::npos);
+	const auto spRtAt = sp.find("if (G.blocks(ns.pos, light, nbType))");
+	REQUIRE(spRtAt != std::string::npos);
+	// 命中时连 cachedResult 位一起清掉 ⟹ 该邻居不进第二轮 piSum 分母。
+	CHECK(sp.find("cachedResult &= ~(1u << i);") != std::string::npos);
 	// 反向：spatial 不读历史（历史只进 temporal）。
 	CHECK(sp.find("histRes") == std::string::npos);
 	CHECK(sp.find("histSurf") == std::string::npos);

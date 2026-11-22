@@ -320,7 +320,15 @@ rgl_shader(rtgi_di_temporal.comp RTGI_DI_TEMPORAL_SPV scene lights rtgi_di_light
 # spatial 的 DEP：`restir_gi_offsets`（偏移表元素契约）、`restir_gi`（表面/材质判据的唯一实现）、
 # `rtgi_di_reservoir`（combine/finalize 的唯一实现）、`rtgi_di_light`（灯采样）、`rtgi_hemi`
 # （确定性哈希）。漏登 = 改判据不触发本 SPV 重编译（shader-dep-check 会拒）。
-rgl_shader(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
+# C2b：spatial 的两档走**编译期泛型特化**（`rgl/shaders/rtgi_di_spatial.comp.slang` 的
+# `IDiSpatialNeighborGuard` 两实现体），默认臂 SPV 名沿用 `rtgi_di_spatial.comp.spv`
+# 使 `computeShaderKey` 和既有 binding 表一字不改。为什么不是 push 运行时分支：实测把
+# mode 2 的射线代码留在默认 SPV 编译单元里（即使分支永不执行）会让 Basic 档 `rtgi_di_out`
+# 漂 1 个 1-LSB 像素（Slang 的函数边界/SSA 重排改 fp 形态）——默认臂因此不含该实现体，
+# 逐位锚是结构性的（RPC 抓图 2a29c594… 与 HEAD 逐字节相同）。
+# DEP 两臂逐条相同（R1：漏登 = 改契约不触发重编译）。
+rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_SPV DiNeighborGuardBasic rtgi_di_spatial.comp scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
+rgl_shader_specialize(rtgi_di_spatial.comp RTGI_DI_SPATIAL_RAYTRACED_SPV DiNeighborGuardRaytraced rtgi_di_spatial.comp_RGL_DI_RAYTRACED scene lights rtgi_di_light rtgi_di_reservoir restir_gi restir_gi_offsets rtgi_units rtgi_hemi material_class)
 rgl_shader(rtgi_di_final.comp RTGI_DI_FINAL_SPV scene lights rtgi_di_light rtgi_di_reservoir restir_gi rtgi_units material_class)
 rgl_shader(rtgi_nrd_pack.comp RTGI_NRD_PACK_SPV scene rtgi_nrd_shape rtgi_signal_grid material_class)
 # temporal 的 DEP（B 刀 2026-11-14 起有一条）：`rtgi_nrd_shape` = 邻域包围盒算式与 YCoCg 正反

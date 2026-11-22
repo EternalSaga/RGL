@@ -628,6 +628,10 @@ return {
         --   的任何附件，也不参与成片链（见 rgl/frame/rtgi_di.cppm 文件头）。它不蕴含 restir / nrd。
         -- 前向 kMaxLights = 8 与 scene data 布局一个字节都不改。全文 → docs/restir_di_plan.md。
         di = true,  -- ReSTIR DI 测试门
+        -- C2b：ray-traced bias correction 档（默认 false = Basic）。测试时显式列出，便于 --set 注入。
+        di_raytraced = false,
+        -- DI spatial 的 pairwise MIS 档（默认 false = Basic）；与 di_raytraced 互斥。
+        di_pairwise = false,
         -- RTGI **逐帧 refit TLAS** 门（拍板 ⑥ 的一小步，默认 false = 门关）：开 = 每帧在帧首段
         -- （与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次实例数组 + AS 构建，
         -- 于是 `spin` / 任何写进 `Transform` 的动画都能被**射线**看到，而不只是被光栅看到。

@@ -237,13 +237,13 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// 计数器 / M1b 记账**创建期归零**（InterlockedAdd 是加不是写；脏初值直接进读数）。
 	zeroMapped(buffers->counter, 4u * sizeof(uint32_t));
 	zeroMapped(buffers->maskStat, sizes.maskStatBytes);
-	// ② 15 枚 Runtime 段堆槽 + 描述符（+ 门控的第 16 枚 B-only 天空表）。登记这件事住 `:gpu`
+	// ② 17 枚 Runtime 段堆槽 + 描述符（15 枚既有 + 2 枚 C2b previous TLAS；+ 独立的门控 B-only 天空表）。登记这件事住 `:gpu`
 	// （`registerBakeSlots` 的头注释写了为什么这是一条缝：分配 / 登记 / 上传三件事的失效形态互不相交，
 	// 而编排层不该同时持有「槽位布局」这个事实）。
 	const auto slots = registerBakeSlots(resources, dev, *buffers, sizes, input);
 	if (!slots)
 		return std::unexpected(std::move(slots).error());
-	const std::array<uint32_t, 15>& slotIds = slots->ids;
+	const std::array<uint32_t, 17>& slotIds = slots->ids;
 	// ③ shader object（binding **变量名** 键，号查构建期接口表；两档共用同一枚——差异全在
 	//   push，cells 复用由两档各自的 waitIdle 串行，见 Impl::shader 注释）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
@@ -273,7 +273,9 @@ std::expected<void, Error> RtgiBake::Impl::prepare(const RtgiBakeInput& input,
 	// M1-C 追加 11 = 实例几何表 + 实例数：DDGI 的 trace 要解命中点法向（顶点 BDA/步长只在这
 	// 张表里），而"表有多长"只有装配期知道——让消费方自己数 TLAS 实例数就是第二个真相源。
 	// 🔴 这里只抄**下标**，不重新 allocSlot、不重写描述符（语义见 Impl::trace 的声明注释）。
-	trace = RtgiTraceSlots{.tlas = slotIds[0], .colors = slotIds[2], .skyBase = slotIds[7],
+	trace = RtgiTraceSlots{.tlas = slotIds[0], .prevTlas0 = slotIds[15], .prevTlas1 = slotIds[16],
+		.prevTlasAddress0 = input.prevTlasAddress0, .prevTlasAddress1 = input.prevTlasAddress1,
+		.colors = slotIds[2], .skyBase = slotIds[7],
 		.skyCells = slotIds[8], .skyCellsNoSun = slots->skyCellsNoSun.value_or(0u),
 		.skyNee = skyNee.selection, .instances = slotIds[11], .instanceCount = input.instanceCount};
 	// ④ 输入写映射（rays / colors / 实例表 / MASK 表 / 三张天空表 / B-only 天空表）。抽进 `:gpu` 的

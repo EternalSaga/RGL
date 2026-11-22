@@ -1530,6 +1530,25 @@ export struct RuntimeConfig {
 	bool rtgiDiPairwise = false;
 
 	/**
+	 * DI temporal + spatial 的 **ray-traced bias correction** 档（configs/runtime.lua
+	 * `rtgi.di_raytraced`，默认 **false** = 规格默认 Basic）。
+	 *
+	 * 🔴 只选 mode（temporal / spatial 共用一枚键，push 里 `biasCorrectionMode = 2`），
+	 * **不蕴含/不改变** `rtgi.di`。开 = temporal 在上一帧面 `prevP` 上对历史样本那盏灯追一根
+	 * 可见性射线（previous TLAS），命中项折进上一帧面的 `pi`/`piSum`；spatial 从邻居面
+	 * `ns.pos` 对邻居样本那盏灯追射线（**当前** TLAS），命中的邻居被跳过。Basic/Pairwise
+	 * 的代数与默认 push 值一字未动（新 push 字段填 0）。
+	 *
+	 * ## 启动期硬失败（两条蕴含）
+	 *  · 与 `rtgi.di_pairwise` **互斥**：两者都改归一化，同真即抛并点名两个键；
+	 *  · 蕴含 `rtgi.dynamic_tlas`：C2a 的 previous TLAS ring 只在那个门开时建，否则描述符
+	 *    没有合法地址（抛并点名两个键）。
+	 * 理由与本文件其余 rtgi 门同族：静默回落 = 图看着正常而"纠正到底生效没有"无从判断。
+	 * 跨帧 in-flight 风险（beginFrame 只等同 slot fence）见 temporal shader 头注，本批不修。
+	 */
+	bool rtgiDiRaytraced = false;
+
+	/**
 	 * RTGI **逐帧 refit TLAS** 门（configs/runtime.lua `rtgi.dynamic_tlas`，默认 **false** = 门关）。
 	 * 开 = 每帧在帧首段（与逐簇剔除同相位、`rtgi_trace` 之前）对**同一枚 TLAS 句柄**重发一次
 	 * 实例数组 + `vkCmdBuildAccelerationStructuresKHR`（`mode = eBuild`），于是场景里的

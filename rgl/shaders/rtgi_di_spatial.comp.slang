@@ -45,7 +45,11 @@
 //   · **Pairwise（1，非默认，配置 `rtgi.di_pairwise`）**：4c-3b 新增（规格 §4.3 的非默认档，
 //     §9 第 24 行）：`O(N)` 的 MIS —— 每个邻居与中心样本做一对，最后用累加器里的**过权记账**
 //     把中心样本补流一次，再按 `max(1, validSpatialSamples)` 收尾。
-// 两种 mode **不会同时跑**；`biasCorrectionMode` 由 push 给。
+//   · **Raytraced（2，非默认，配置 `rtgi.di_raytraced`）**：C2b —— 走 Basic 的两轮归一化，
+//     但每个邻居先从**它自己那块面** `ns.pos` 向它样本的灯追一根保守可见性射线，查**当前
+//     TLAS**（邻居是本帧表面，不是上一帧几何；不为了"对称"错用 previous TLAS）。命中即
+//     从 RIS 与第二轮 piSum 中一起剔除该邻居（清 `cachedResult` 位）。
+// 三种 mode **不会同时跑**；`biasCorrectionMode` 由 push 给。
 //
 // **Basic 的细节**（4c-3a 落地，未改）：规格 §4.3「默认档 = Basic（两轮归一化）」的两轮结构：
 //   第一轮：RIS 合并，同时 `cachedResult |= 1u << i` 记录**通过表面/材质判据**的邻居，
@@ -53,9 +57,9 @@
 //   第二轮：只走 `cachedResult` 置位的邻居，在**邻居面**上用**当前材质/视线**重建被选样本、
 //           算 `ps`；`pi = (selectedIdx == i) ? ps : pi`、`piSum += ps · neighbor.M`；
 //           最后 `stream.CloseBiasCorrected(pi, piSum)`。
-// **不做**：ray-traced 纠正（需要上一帧 BVH，§9 第 6 行）；不做 permutation sampling
-// （那是 temporal 的）、默认档不做多邻居（`neighborCount = 1` 就是规格 §5.1 的默认值，不是退化）。
-// 本 pass **0 射线**（可见性由 final 对最终被选中的那条无条件追一根）。
+// **不做**：permutation sampling（那是 temporal 的）、默认档不做多邻居（`neighborCount = 1`
+// 就是规格 §5.1 的默认值，不是退化）。Basic/Pairwise 档 **0 射线**（可见性由 final 对最终
+// 被选中的那条无条件追一根）；ray-traced 档（mode 2）是唯一在本 pass 追射线的非默认档。
 //
 // ## 🔴 与 GI spatial（`restir_spatial.comp.slang`）的两处刻意不同
 //
@@ -94,6 +98,7 @@
 //   6   = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
 //   7/8 = RW `rtgi_di_spatial_res0/1`
 //   9   = `StructuredBuffer<RestirNeighborOffset>`（8192 项单位圆盘；与 GI spatial 同一份表）
+//   10  = 当前 TLAS（C2b mode 2 的邻居面可见性；复用 `rtgi.bake.tlas` 的 AS 描述符槽）
 //   22  = sceneHeader（`import scene` 带出）
 //   24  = lightArray（`import lights` 带出；本 pass **不读**）
 
@@ -113,8 +118,9 @@ struct RtgiDiSpatialPush
     uint  frameIndex;      // 帧号（随机数哈希的时间输入，与 initial/temporal 的乘数分开）
     uint  neighborCount;   // 邻居数（规格 §5.1 的 DI 默认 1）
     float neighborRadius;  // 邻居半径，**全分辨率像素**（规格 §5.1 的 DI 默认 32）
-    // bias correction mode（规格 §4.3 的两种档）：
-    // 0 = Basic（规格默认档，4c-3a），1 = Pairwise（非默认，配置 `rtgi.di_pairwise`）。
+    // bias correction mode（规格 §4.3 的两档 + C2b 的非默认档）：
+    // 0 = Basic（规格默认档，4c-3a），1 = Pairwise（非默认，配置 `rtgi.di_pairwise`），
+    // 2 = Raytraced（非默认，配置 `rtgi.di_raytraced`；Basic 代数 + 当前 TLAS 的邻居遮挡剔除）。
     uint  biasCorrectionMode;
 };
 
@@ -128,6 +134,8 @@ struct RtgiDiSpatialPush
 [[vk::binding(7, 0)]] RWTexture2D<uint4> g_outRes0;
 [[vk::binding(8, 0)]] RWTexture2D<uint4> g_outRes1;
 [[vk::binding(9, 0)]] StructuredBuffer<RestirNeighborOffset> g_neighborOffsets;
+// C2b mode 2：邻居是本帧表面 ⟹ 查**当前** TLAS（不是 C2a 的 previous ring）。
+[[vk::binding(10, 0)]] RaytracingAccelerationStructure g_tlas;
 
 [[vk::push_constant]] RtgiDiSpatialPush push;
 
@@ -138,6 +146,53 @@ static const float kNormalThreshold = 0.5;
 static const float kDepthThreshold = 0.1;
 // 表项数 − 1（规格 §2.7 的掩码 8191；8192 项是 2 的幂 ⟹ 取模写成与掩码）。
 static const uint kNeighborOffsetMask = 8191u;
+// C2b mode 2 的保守可见性射线近端，逐字同 initial/final 的 kDiRayTMin。
+static const float kDiRayTMin = 0.001;
+
+/// C2b：**编译期**邻居遮挡判据接口（两臂各一份实现体）。走泛型特化而不是 push 分支 / `-D`：
+/// 实测把 mode 2 的射线代码留在默认 SPV 的编译单元里（即使分支永不执行）就会让 Basic 档
+/// 逐位漂 1 个 1-LSB 像素（Slang 的函数边界/SSA 重排改了 fp 形态）。本接口的 Basic 实现体
+/// 是空的常量返回，交给 `rgl_shader_specialize` 出两份 SPV，默认那份因此不含任何射线代码。
+interface IDiSpatialNeighborGuard
+{
+    /// true = 该邻居在本帧被挡，跳过它的贡献（RIS 与第二轮 piSum 一并剔除）。
+    static bool blocks(float3 nbPos, DiLight light, uint lightType);
+};
+
+/// 默认档（Basic / Pairwise）：恒 false，**零射线**，逐字等效于没有这段调用。
+struct DiNeighborGuardBasic : IDiSpatialNeighborGuard
+{
+    static bool blocks(float3 nbPos, DiLight light, uint lightType) { return false; }
+};
+
+/// C2b mode 2：从**邻居那块面** nbPos 向邻居样本那盏灯追一根保守可见性射线，查**当前** TLAS。
+/// 🔴 用当前 TLAS 而不是 previous：邻居表面 ns.pos 是本帧几何，previous ring 是上一帧的。
+/// 方向与 TMax 逐字同 initial/final：点光 = normalize(sample.position − nbPos), TMax = dist −
+/// 1e-3；方向光 = −dir（假点在 1e7 外）, TMax = 1e7。
+struct DiNeighborGuardRaytraced : IDiSpatialNeighborGuard
+{
+    static bool blocks(float3 nbPos, DiLight light, uint lightType) {
+        const DiLightSample sample = (lightType == kDiLightTypeDirectional)
+            ? diSampleDirectionalLight(light, nbPos)
+            : diSamplePointLight(light, nbPos);
+        const float3 toSample = sample.position - nbPos;
+        const float3 dir = normalize(toSample);
+        const float tMax = (lightType == kDiLightTypePoint)
+            ? max(length(toSample) - kDiRayTMin, 0.0)
+            : kDiDistantLightDistance;
+        if (tMax <= 0.0)
+            return false;  // 退化（灯与接收面重合）：不挡，同 initial 的 rayTMax > 0 口径
+        RayDesc rd;
+        rd.Origin = nbPos;
+        rd.Direction = dir;
+        rd.TMin = kDiRayTMin;
+        rd.TMax = tMax;
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_tlas, RAY_FLAG_NONE, 0xFFu, rd);
+        q.Proceed();
+        return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+};
 
 /// 一个接收面的最小描述（世界位置 + 法向 + 材质 + 线性视深）；`valid = false` = 天空/越界。
 struct DiSpatialSurface
@@ -216,7 +271,7 @@ int2 clampNeighborToView(int2 nb)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void main(uint3 tid : SV_DispatchThreadID)
+void main<G : IDiSpatialNeighborGuard>(uint3 tid : SV_DispatchThreadID)
 {
     if (tid.x >= push.fullW || tid.y >= push.fullH)
         return;
@@ -402,6 +457,16 @@ void main(uint3 tid : SV_DispatchThreadID)
         light.radiance = nbLight.color.rgb;
         light.range = nbLight.params.x;
         light.type = nbType;
+        // C2b mode 2：邻居是本帧表面，向它样本的灯追一根，查**当前** TLAS。
+        // 命中 ⟹ 该邻居在本帧被挡：既跳过 RIS 合并，也清掉它的 cachedResult 位，使第二轮
+        // 的 `piSum += ps · neighbor.M` 不再计入它（"跳过该邻居的贡献"的完整含义）。
+        // 🔴 判据是**编译期泛型实现体**（`G`），默认档那个 `blocks` 恒 false 且零射线；
+        // push 的 mode 2 只在装配期选择用哪份 SPV，不在运行期分支里做算法分叉。
+        if (G.blocks(ns.pos, light, nbType))
+        {
+            cachedResult &= ~(1u << i);
+            continue;
+        }
         const DiLightSample nbSample = (nbType == kDiLightTypeDirectional)
             ? diSampleDirectionalLight(light, cur.pos)
             : diSamplePointLight(light, cur.pos);

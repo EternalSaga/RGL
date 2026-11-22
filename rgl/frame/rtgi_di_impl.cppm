@@ -156,8 +156,10 @@ void RtgiDiInitial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pas
 RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
 	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-	vk::Extent2D renderExtent, uint32_t maxHistoryLengthValue, bool enabled)
-	: resources(resources), rtCache(rtCache), maxHistoryLength(maxHistoryLengthValue) {
+	vk::Extent2D renderExtent, uint32_t maxHistoryLengthValue, uint32_t prevTlasSlot0,
+	uint32_t prevTlasSlot1, bool raytraced, bool enabled)
+	: resources(resources), rtCache(rtCache), maxHistoryLength(maxHistoryLengthValue),
+	  biasCorrectionMode(raytraced ? 2u : 0u) {
 	if (!enabled)
 		return;
 	fullExtent = renderExtent;
@@ -186,6 +188,10 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		{"g_outRes1", HeapSlot{tmp[1].storage}},
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
+		// C2b：两枚 previous AS 描述符（ring 未建时烘焙已兜底指当前 TLAS，槽始终合法）。
+		// shader 按 push 的 prevTlasSlot 选一枚；每帧只改 push，不重写描述符。
+		{"g_prevTlas0", HeapSlot{prevTlasSlot0}},
+		{"g_prevTlas1", HeapSlot{prevTlasSlot1}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
 	};
@@ -198,10 +204,11 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 			" + M 钳制（窗长 × 当帧候选数）+ basic bias correction + "
 			"灯身份 hash 兜底 / 样本年龄上限 32**"
 			"（cur sampled {} {} / hist sampled {} {} / surfHist {} {} / DI lights slot {} / "
-			"tmp {} {}；论文口径，0 射线）",
+			"tmp {} {} / C2b mode {}（0=Basic 0 射线 / 2=Raytraced 追 previous TLAS；槽 {} {}））",
 			fullExtent.width, fullExtent.height, maxHistoryLength,
 			cur[0].sampled, cur[1].sampled, hist[0], hist[1], surfHist[0], surfHist[1],
-			diLightSlot, tmp[0].storage, tmp[1].storage);
+			diLightSlot, tmp[0].storage, tmp[1].storage, biasCorrectionMode,
+			prevTlasSlot0, prevTlasSlot1);
 }
 
 void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -237,6 +244,12 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 		.frameIndex = frameIndex,
 		.maxHistoryLength = maxHistoryLength,
 		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
+		// C2b：C2a 在本帧 pass 之前把当前 TLAS clone 进 previous[frameSlot % 2]，
+		// 所以上一帧几何在**另一枚**槽 (frameSlot + 1) % 2（frameIndex 与 Renderer 帧槽
+		// 同为 kFramesInFlight=2 轮换、都从 0 起）。Basic/Pairwise 这两格填 0/0 不变。
+		.biasCorrectionMode = biasCorrectionMode,
+		// 🔴 Basic/Pairwise 新字段两格都填 0（逐位锚）；mode 2 才选上一帧那枚 ring 槽。
+		.prevTlasSlot = (biasCorrectionMode == 2u) ? ((frameIndex + 1u) & 1u) : 0u,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -247,13 +260,14 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 }
 
 RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
-	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
+	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t tlasSlot, uint32_t depthSlot,
 	uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t diLightSlot,
-	vk::Extent2D renderExtent, bool pairwise, bool enabled) {
+	vk::Extent2D renderExtent, bool pairwise, bool raytraced, bool enabled) {
 	// 🔴 门关 = 首行早退（零分配、零偏移表、零 shader object、零日志）。
 	if (!enabled)
 		return;
-	biasCorrectionMode = pairwise ? 1u : 0u;
+	// pairwise 与 raytraced 互斥由 assembleRtgiDi 在启动期拒（点名两个键），这里只选 mode。
+	biasCorrectionMode = pairwise ? 1u : (raytraced ? 2u : 0u);
 	fullExtent = renderExtent;
 	// 输入 = temporal 的 tmp（sampled）；输出 = spatial 自己的两张（storage）。
 	const auto tmp = ensureDiStorages<2>(rtCache, renderExtent, kDiTmpResNames,
@@ -278,20 +292,26 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 		{"g_outRes0", HeapSlot{spatial[0].storage}},
 		{"g_outRes1", HeapSlot{spatial[1].storage}},
 		{"g_neighborOffsets", HeapSlot{neighborOffsets.slot}},
+		// C2b mode 2：邻居是本帧表面 ⟹ 用**当前** TLAS（与 initial/final 同一枚烘焙槽）。
+		{"g_tlas", HeapSlot{tlasSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 	};
+	// 🔴 mode 2 走编译期变体 SPV：默认 SPV 的编译单元里**没有**那段邻居剔除代码，
+	// Basic/Pairwise 档逐位锚因此是结构性的（push 运行时分支挡不住 Slang 的 fp 重排）。
 	shader.emplace(makeMappedCompute(device.getDevice(),
-		"generated_shaders/rtgi_di_spatial.comp.spv", bindings,
-		resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
+		raytraced ? "generated_shaders/rtgi_di_spatial.comp_RGL_DI_RAYTRACED.spv"
+		          : "generated_shaders/rtgi_di_spatial.comp.spv",
+		bindings, resources.getDescriptorHeap().getDescriptorSize(), &resources.computeAccessLog()));
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di spatial full-res {}x{} / workgroup 8x8 / **邻居 1 样本 / 半径 32 "
 			"/ 邻居筛选 = 只按有效性（boost / discountNaiveSamples 已删除，论文口径）**"
 			"（实际最大偏移 = floor(0.9999 × 32) = 31 个全分辨率像素）/ 偏移表 slot {} = {} 项 "
 			"× 8B（tmp sampled {} {} / spatial storage {} {} / DI lights slot {}；"
-			"Stage 4c-3b bias correction mode = {}（0=Basic 标准默认 / 1=Pairwise））",
+			"C2b bias correction mode = {}（0=Basic 标准默认 / 1=Pairwise / 2=Raytraced 当前 TLAS；"
+			"AS slot {}））",
 			fullExtent.width, fullExtent.height, neighborOffsets.slot,
 			kRestirNeighborOffsetCount, tmp[0].sampled, tmp[1].sampled, spatial[0].storage,
-			spatial[1].storage, diLightSlot, biasCorrectionMode);
+			spatial[1].storage, diLightSlot, biasCorrectionMode, tlasSlot);
 }
 
 void RtgiDiSpatial::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

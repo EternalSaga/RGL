@@ -352,6 +352,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	trace.read.emplace_back("rtgi.nrd_split_tail");  // 自研尾分通道档门（P2a：三出 + 矩搬家），键表必须有它
 	trace.read.emplace_back("rtgi.di");  // ReSTIR DI 门（Stage 2 = 独立灯 buffer），键表必须有它
 	trace.read.emplace_back("rtgi.di_pairwise");  // DI spatial 的 pairwise MIS 档（非默认 mode）
+	trace.read.emplace_back("rtgi.di_raytraced");  // DI temporal+spatial 的 ray-traced 档（非默认 mode）
 	// `rtgi.di_visibility_shortcut` 键已删除（2026-11-13）：可见性复用/写回整套下线，
 	// final 每帧无条件追一根（判决 = scope cut，规格 §9 第 31 行）。
 	const LuaTable rtgi = root.getTable("rtgi");
@@ -435,6 +436,9 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	readBoolKey(rtgi, "di", cfg.rtgiDi);
 	// DI 的**非默认档**（默认 false = 规格默认 mode；语义 → runtime_config.cppm）。
 	readBoolKey(rtgi, "di_pairwise", cfg.rtgiDiPairwise);
+	// DI 的 ray-traced 非默认档（默认 false = Basic；只选 mode，不蕴含 rtgi.di）。
+	// 互斥/蕴含判点在 rtgi_di 装配层（那里才同时握有烘焙事实与两个 mode 的生效值）。
+	readBoolKey(rtgi, "di_raytraced", cfg.rtgiDiRaytraced);
 	// `rtgi.di_visibility_shortcut` 已删除（2026-11-13）：final 不再有 visibility shortcut
 	// 的消费面（可见性复用整套下线）。键若还留在 lua 里，`gate_lint` 的未知键 lint 会报出来。
 	// rtgi.grid（刀 5，决定 F）：网格参数进配置、不进数据档；缺块/缺键 = 保持成员默认。

@@ -726,8 +726,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool rtgiRestirSpatial,
 							  uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 							  uint32_t rtgiRestirHistory,
-							  bool rtgiNrdShape, bool rtgiDi,
-							  bool rtgiDiPairwise,
+							  bool rtgiNrdShape, const RtgiDiModeConfig& diMode,
 							  std::optional<uint32_t> rtaoTlasSlot,
 							  RGL::RtgiBake* ddgiBake,
 							  const DdgiConsumerSlots& ddgiSlots,
@@ -805,7 +804,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
 	// deferred `light` pass 的 binding 57（`rtgi.di_out`，点光源直出）；每帧写入在
 	// Renderer::writeSceneStaging。
-	if (rtgiDi)
+	if (diMode.di)
 		orThrow(resources.ensureDiLightSlot(), "rtgi.di 灯 buffer 槽分配失败");
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
@@ -874,7 +873,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 顺序不同轴；门关路径逐字不变：两条链在注册表里缺席，图里也没有对应 pass）。
 	registerDiAndDdgiChains(*computeRegistryRaw, device, resources, rtCache, sceneData,
 		swapchain, registry, diBake, ddgiBake, gbSlots, ddgiSlots, ddgiVolume, *syncRaw,
-		graphResult.rtgiDiDecorated, ddgiDecorated, rtgiDiPairwise);
+		graphResult.rtgiDiDecorated, ddgiDecorated, diMode.pairwise, diMode.raytraced);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
@@ -886,7 +885,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。
 			// B2-5：highlight 的装饰申报单（门开 = 登记成可撤回；门关 = 留作「从零插上它」的
 			// 配方）。原值只在装饰前问得到，所以只能由编译期这条链带进来。
-			fsrUsable, temporal, std::move(graphResult.highlightPlan), rtgiDi)};
+			fsrUsable, temporal, std::move(graphResult.highlightPlan), diMode.di)};
 }
 
 }  // namespace RGL

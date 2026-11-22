@@ -39,8 +39,21 @@
 // （参考实现另有一条 `hist.spatialDistance += (histPos − prevPos)` 的累计，随可见性复用一起
 //  删除，2026-11-13；见下节。）
 //
-// **不做**（4c-3b）：pairwise MIS（非默认 mode）、ray-traced 可见性纠正（需要 previous TLAS）。
-// 本 pass 仍 **0 射线**。
+// **不做**：pairwise MIS（那是 spatial 的非默认 mode）。
+// ray-traced 可见性纠正（C2b，非默认 mode `rtgi.di_raytraced`，push.biasCorrectionMode == 2）：
+// 只在 mode 2 对**历史样本那盏灯**从上一帧面追一根保守可见性射线；Basic/Pairwise 档 0 射线。
+//
+// ## C2b：为什么取 previous TLAS 的**另一个** ring 槽（`prevTlasSlot = (frameSlot + 1) % 2`）
+//
+// C2a 在帧首段（`recordTlasUpdate`，pass 循环之前）把**本帧** TLAS clone 进
+// `previous[frameSlot % 2]`。所以本 pass 执行时，`previous[frameSlot % 2]` 里装的正是本帧几何
+// （与 `g_tlas` 同源），**另一枚** `previous[(frameSlot+1) % 2]` 才装着第 N−1 帧几何，而
+// `prevP`（表面历史）就是上一帧那个面上的点 —— 追上一帧的遮挡必须查上一帧的几何。
+// 启动期两枚 AS 描述符一次性固定，每帧只由 push 的 `prevTlasSlot` 选 0/1，不改描述符。
+//
+// 🔴 **已知跨帧 in-flight 风险（本批不修）**：`beginFrame` 只等**同 slot** 的 fence，
+// frame N 与 N−1 可同时在飞；frame N+1 会覆写 `previous[(frameSlot+1) % 2]`，而 frame N
+// 可能还在读它。C2a 的 ring=2 与既有单 TLAS 原地 refit 同型，属既有架构风险；C2b 不扩大改动。
 //
 // ## `age` = 样本年龄，超 32 帧丢历史（本仓自定上限）
 //
@@ -107,6 +120,7 @@
 //   8    = DI 灯 buffer（`StructuredBuffer<GpuLight>`, 16 槽）
 //   9/10 = RW `rtgi_di_tmp_res0/1`
 //   11   = gbuffer_albedo               12 = gbuffer_metalrough
+//   13/14 = 两枚 previous TLAS（C2b mode 2 的上一帧可见性；两枚地址启动期固定，按 push 槽选）
 //   22   = sceneHeader（`import scene` 带出）
 //   30   = sceneTaa（`readTaaPrevViewProj` 吃它的 prevViewProj）
 //
@@ -136,7 +150,12 @@ struct RtgiDiTemporalPush
     uint historyValid;
     // ⚠ 原本末尾还有三格，都已随各自的机制删除：`enablePermutationSampling`（置换采样，
     //   规格 §9 偏离表；字段 2026-11-14 删）与 `boilingEnabled` / `boilingStrength`（沸腾
-    //   过滤，2026-11-13）。本 struct 因此 32B → 24B → **20B**，而前五格一格未动。
+    //   过滤，2026-11-13）。前五格一格未动；C2b 在末尾追加两格（见下），Basic/Pairwise 填 0。
+    // C2b：bias correction mode（0 = Basic 默认，1 = Pairwise 不适用本 pass，2 = Raytraced）。
+    // 🔴 前五格逐位不变是 Basic/Pairwise 逐位锚的前提；新格填 0。
+    uint biasCorrectionMode;
+    // C2b：上一帧 TLAS ring 槽（= (frameSlot + 1) % 2；见文件头与装配层注释）。只有 mode 2 读。
+    uint prevTlasSlot;
 };
 
 [[vk::binding(0, 0)]] Texture2D<uint4> g_curRes0;
@@ -152,6 +171,10 @@ struct RtgiDiTemporalPush
 [[vk::binding(10, 0)]] RWTexture2D<uint4> g_outRes1;
 [[vk::binding(11, 0)]] Texture2D<float4> g_albedo;
 [[vk::binding(12, 0)]] Texture2D<float4> g_metalrough;
+// C2b：两枚 previous TLAS（AS 描述符，地址启动期固定）。门关/mode 0 时也要绑合法描述符
+// （shader 不读）——装配层指当前 TLAS 兜底，不留未写描述符。
+[[vk::binding(13, 0)]] RaytracingAccelerationStructure g_prevTlas0;
+[[vk::binding(14, 0)]] RaytracingAccelerationStructure g_prevTlas1;
 
 [[vk::push_constant]] RtgiDiTemporalPush push;
 
@@ -167,6 +190,46 @@ static const float kDepthThreshold = 0.1;
 // 样本年龄上限（**本仓自定**；参考实现没有这条，它用的是"可见性年龄"）。超过就丢历史、
 // 原样写 cur：限制一条样本被无限期搬运。M 钳制仍在同一支里独立起作用。
 static const uint kMaxSampleAge = 32u;
+// C2b mode 2 的保守可见性射线近端，逐字同 initial/final 的 kDiRayTMin。
+static const float kDiRayTMin = 0.001;
+
+/// C2b mode 2：从**上一帧面** prevP 向历史样本那盏灯追一根保守可见性射线，查 previous TLAS。
+/// 返回 0 = 命中（上一帧被挡，这一项贡献清零）；1 = 未命中。Basic/Pairwise 不调用（0 射线）。
+/// 方向与 TMax 逐字同 initial/final 的样本有效性 / final visibility 射线：
+/// 点光 = normalize(sample.position − prevP), TMax = dist − 1e-3；方向光 = −dir（假点在
+/// P + toLight·1e7，normalize 后精确等于 toLight）, TMax = 1e7。
+float diPrevFaceClear(float3 prevP, DiLightSample sample, uint lightType) {
+    const float3 toSample = sample.position - prevP;
+    const float3 dir = normalize(toSample);
+    const float tMax = (lightType == kDiLightTypePoint)
+        ? max(length(toSample) - kDiRayTMin, 0.0)
+        : kDiDistantLightDistance;
+    if (tMax <= 0.0)
+        return 1.0;  // 退化（灯与接收面重合）：不挡，与原 initial 的 `rayTMax > 0` 同口径
+    RayDesc rd;
+    rd.Origin = prevP;
+    rd.Direction = dir;
+    rd.TMin = kDiRayTMin;
+    rd.TMax = tMax;
+    // 两枚 previous 地址启动期固定，每帧只换 push 槽选哪一枚（不重写描述符）。
+    // 两个分支各持一枚 RayQuery：避免"同一对象能否被条件 TraceRayInline 两次"的方言差异。
+    bool occluded = false;
+    if (push.prevTlasSlot == 0u)
+    {
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_prevTlas0, RAY_FLAG_NONE, 0xFFu, rd);
+        q.Proceed();
+        occluded = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+    else
+    {
+        RayQuery<RAY_FLAG_NONE> q;
+        q.TraceRayInline(g_prevTlas1, RAY_FLAG_NONE, 0xFFu, rd);
+        q.Proceed();
+        occluded = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    }
+    return occluded ? 0.0 : 1.0;
+}
 
 /// 上一帧表面（新契约：valid 在 surf0.w）。
 struct DiHistSurface
@@ -333,7 +396,13 @@ DiReservoir temporalResample(int2 p)
         ? diSampleDirectionalLight(light, prevP)
         : diSamplePointLight(light, prevP);
     // 🔴 已知偏离：材质取**当前**帧那份（没有上一帧材质 G-buffer；见文件头）。
-    const float temporalP = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material);
+    const float temporalPBase = diLightTargetPdf(histSamplePrev, prevP, prevN, prevV, material);
+    // C2b mode 2：把上一帧面的保守可见性折进**上一帧那一项**。命中 ⟹ temporalP = 0，
+    // 于是 `pi`（历史被选中时）与 `piSum` 里的历史那项同时清零 —— Basic 的归一化形态不变。
+    // 🔴 mode != 2 时只是原值的逐位拷贝；Basic/Pairwise 一条射线都不追。
+    float temporalP = temporalPBase;
+    if (push.biasCorrectionMode == 2u)
+        temporalP = temporalPBase * diPrevFaceClear(prevP, histSamplePrev, histType);
 
     // ── ⑤ 合并 + basic bias correction（规格 §4.2）──
     // 第一条（本帧这一条）吃 `kFirstCandidateRandom`：累加器还是空的，这一格只要求"必选中"，
