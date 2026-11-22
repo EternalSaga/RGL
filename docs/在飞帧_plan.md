@@ -1,6 +1,7 @@
 # 在飞帧资源与后续三批（I → 债-194 → D）
 
-> **状态**：现行 · **I 批已落地（2026-11-23）**，债-194 / D 待开工。
+> **状态**：现行 · **I 批已落地（2026-11-23）**；债-194 的 confidence 半停在两个待裁决岔口
+>（§3.2，需用户拍板）；D 批设计已定、未开工（§4）。
 > 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
 > 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
 > 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
@@ -117,6 +118,46 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
 - 本仓的实现 = 按文档 + 论文自行推导，参数自定并在文档里标注「本仓自定」；仓内代码/注释
   不出现厂商名与它的文件名（收尾用 grep 自检）。
 
+### 3.2 现状测绘后的两个拦路裁决（2026-11-23，**必须用户拍板才能开工**）
+
+对照本仓现有链路（测绘结论见下），计划里「接一条 confidence 链」这句话掩盖了两个岔口：
+
+**Q1：重着色的是哪条流？**
+标准文档的前提是「时域重采样 pass 把**它用的那条样本的上一帧屏幕坐标**存下来」。本仓
+**没有任何一条 pass 落盘过这个坐标**：GI 的 reservoir 存世界坐标 `hit.point`，DI 的 reservoir
+存 `lightIndex + uvPacked`，两处都没有屏幕坐标；当年 DI 那条 `spatialDistance` 累计已随
+可见性复用一起删除。于是有两种读法，代价差一个量级：
+
+- **(a) 读上一帧的历史 reservoir**（现成：`rtgi_di_hist_res*` / `restir_hist*`）：「上一帧那
+  一格选了谁」就是上一帧的样本。不需要新历史图，但**上一帧的灯数据没有历史**——`diLightBuffer`
+  是单份、每帧覆盖，动了灯就没法在上一帧位置上重着色（本批刚把它改成帧内拷贝，同理没有旧值）。
+- **(b) 重着色「本帧刚选中的那条样本」在上一帧几何上的表现**：需要样本身份（有，世界坐标）+
+  上一帧材质。上一帧材质只有 GI 的 `restir_surface_hist2`（半分辨率、门 `rtgi.restir`）；
+  DI 的 `rtgi_di_surf_hist*`（全分辨率、门 `rtgi.di`）**不带材质**。
+
+**Q2：置信度接到哪个消费者？**
+今天 confidence 唯一被用到的地方是 `rtgi_nrd_temporal` 的**慢历史帽**（`slowCap = slowHistory +
+confidenceExtra·conf`），而且它被 **2026-11-18 的七臂矩阵裁决为「出厂别开」**：该机位下 conf
+几乎恒 1、没有区分度（噪声只降 1.1–1.7%，`dcr_rms` 掉 3.5/5.2/7.3%，与「全局 slow_history=20」
+逐项相等）。另外 `rtgi_nrd_shape.slang` 里明写两条**「不许重做」**的否决记录（2026-11-12
+空间梯度、2026-11-14 时域梯度 A2）。所以：
+
+- **(A) 接到现有 `slowCap`**：要说明「A-SVGF 的重着色梯度 ≠ 被否决的那两版」，并在**有光照
+  变化**的场景重测区分度（当年那组读数的机位是静态的，conf 恒 1 是预期的）。
+- **(B) 接到 DI 的 temporal/spatial 样本加权**（计划原文的读法）：这是一条**新消费者**，
+  要改的归一化与源树锚点所在的区域重叠，且需要 Q1 的样本身份 —— 规模远大于「加两个 pass」。
+- **(C) 另开消费者**（例如只用于 history 失效判定，不动 alpha/帽）：最便宜，但要先证明
+  「失效判定」在当前画面上有可测收益。
+
+**成本对比（按现有机制外推）**：1/3 分辨率过不去（`kRtgiSignalDownscale` 的 `static_assert`
+只允许 1/2/4），梯度 pass 只能用 1/2 分辨率；空间滤波可复用 à-trous 的 step 机制；时域滤波
+要新建一张短历史图。**新增两张半分辨率图 + 三个 pass + 一套调参**，属于一个新批次而不是「补齐」。
+
+**主 agent 的建议**：先做 (A) 的**区分度实验**——不改渲染，只在现有 `conf` 通道上搭一个
+「开/关灯 + 移动点光」的激励场景，量 `conf` 的直方图是否真的恒 1。若恒 1（说明消费者本身没
+容量），直接转 (C)；若有区分度，再投 (A) 的两个 pass。**这件事必须先有人拍板，否则写出来的
+pass 可能一个消费者都没有。**（本轮到此停下，不猜。）
+
 ## 4. D 批：逐物体运动矢量（债-35 ②）
 
 现状：`velocity.frag` 只重建相机 + 全局 `SceneSpin`，没有任何实体/骨骼运动。蒙皮角色一动，
@@ -196,6 +237,45 @@ TAA/FSR 就拖影。
   有 1 次哈希不同（其余 4 次一致）。DI 是时域链，正常应有绝对帧锚；这次差异没有归因，
   已记在债-209 的备注里，不动 I 批的结论（单飞档 2/2 一致）。
 
+### 4.1 D 批实现草案（2026-11-23 读码后落笔，**未开工**）
+
+形状仍按 §4：全屏 `velocity.frag` 保留（相机与自旋那部分它已经对了），**只给动画对象叠一个
+prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪」并覆盖那些像素。
+
+已核实要改的地方：
+
+- 调色板每帧在 `rgl/frame/ecs_impl.cppm::animationSystem` 重填（`state.jointPalettes` +
+  `paletteOffsetBySlot`）⟹ **上一帧快照 = 在清空之前把这两份换到 `prev*`**，不要另建第二套采样。
+- 光栅蒙皮吃 `rgl/shaders/skinning.slang` 的 binding 58/59（`jointPaletteTable` +
+  `ObjectSkin` 表）；prepass 要**再读一份 previous 调色板表**，所以这张表必须有历史。
+- 速度附件与 pass 名 = `kVelocityName` / `kVelocityPassName`（`render_graph_contracts.cppm`），
+  全屏 pass 在 `render_graph_decorate.cppm`（`state="velocity"`），CPU 闭式在
+  `rgl/base/velocity_field.cppm`（10 组变异单测，改口径要同步它）。
+- 口径（FSR 输入契约）：像素单位、`prev − cur`、y 向下、渲染分辨率网格（renderScale ≠ 1 时
+  不是后缓冲网格）；全局 content shift 与 `motion` 矩阵那条只属于相机那部分。
+
+**两个必须先做 spike 的点（写下来是为了别在实现时才发现）**：
+
+1. **previous 调色板/矩阵放哪**：走 scene data 新加区会改 `kSceneDataBytes`（反射区表 +
+   容量 assert + 哨兵全要跟），代价大；更省的是照 DI 灯的新形态——一枚**独立 storage buffer**
+   （`{ prevJointPalettes[], prevObjectMatrices[] }`），每帧槽 staging + `vkCmdCopyBuffer`，
+   与 I 批刚做的那条同型。倾向后者，但要先量容量（`kSceneDataJointPaletteCapacity` 一份，
+   上一帧再来一份 = ×2）。
+2. **prepass 怎么画**：现有管线是 ShaderObject + mesh shader，`skinning.slang` 是 mesh 档。
+   要么给它加一个「同时输出 prevClip」的变体（多一组 varying），要么单独一条极简
+   `velocity_skinned.mesh/frag`。判据 = **深度写不写**：prepass 要 `depthTest EQUAL`、
+   `depthWrite false`，否则会把深度缓冲改掉（下游 IZB/EVSM/接触阴影全跟着变）。
+   验收阳性锚 = prepass 门开/门关在**非动画对象**上逐字节相同。
+
+**验收（沿用 §4 第 4 条，补两条机器判据）**：
+
+- 门关 = 速度附件逐字节不变（现有出厂锚不动）。
+- 门开 = 角色屏幕掩膜内、深度 EQUAL 覆盖区的速度中位数 = 「根节点上一帧→本帧的屏幕位移」
+  闭式解（用 `--spin 0` + 帧驱动动画固定帧号，`/shot {"attachment":"velocity"}` 回读）。
+  骨内形变像素给分布读数（不改判据口径）。
+- 顺带产出：`imgqa` 若没有「读一张附件 + 掩膜内中位/分位」的子命令，按 skill `rgl-diag`
+  先给它加一条，别在临时目录里写一次性 Python。
+
 ## 5. 顺序、门与停止条件
 
 - **I**：先量 I-A（timeline）与 I-B（双 fence）的成本；≤3% 采纳单飞；否则做 I-C spike。
@@ -216,7 +296,10 @@ TAA/FSR 就拖影。
   `rgl/frame/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
 - 同步账：`rgl/gfx/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
 - 194：`rgl/frame/rtgi_di*` + `rgl/shaders/rtgi_di_*` + `docs/restir_di_plan.md`。
-- D：`rgl/velocity_field.cppm` / `rgl/shaders/velocity.frag.slang` / `rgl/frame/ecs_impl.cppm` /
-  `rgl/scene/render_list_impl.cppm` / `rgl/scene/frame_draw_list.cppm`。
+- D：`rgl/base/velocity_field.cppm`（CPU 闭式，无设备可单测）/ `rgl/shaders/velocity.frag.slang` /
+  `rgl/frame/ecs_impl.cppm`（animationSystem 每帧重填 palette）/ `rgl/scene/render_list_impl.cppm` /
+  `rgl/scene/frame_draw_list.cppm` / `rgl/shaders/skinning.slang`（binding 58/59 调色板表）。
+  速度 pass 的图侧声明在 `rgl/scene/render_graph_decorate.cppm`（state="velocity" 全屏）与
+  `rgl/scene/render_graph_contracts.cppm` 的 `kVelocityName`/`kVelocityPassName`。
 - 实测入口：`just cpu`（CPU 分布）、`just smoke` / `just shot --start-frame`（帧锚）、
   `imgqa diffstruct` / `just imgqa ssim`（图像）、`/readback`（raw 附件）。
