@@ -198,6 +198,7 @@ const GateRule kGateRules[]{
 	{"rpc", GateSeverity::inertNote, "", nullptr},
 	{"config_reload", GateSeverity::inertNote, "", nullptr},  // 前提缺失有消费者自己的 warn（GateEnv 注释）
 	{"shader_reload", GateSeverity::inertNote, "", nullptr},  // 同上
+	{"gpu_frame_overlap", GateSeverity::inertNote, "", nullptr},  // 帧时序门：任何图/场景都生效
 
 	// ———— error：开了但必然完全无效，且无其他信号 ————
 	{"izb.on", GateSeverity::error,

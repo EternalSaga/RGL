@@ -26,7 +26,9 @@ namespace RGL {
  */
 export class FrameSession {
    public:
-	/** 双缓冲：最多 2 帧同时在飞（当前帧录制 + 上一帧 GPU 执行）。 */
+	/** 双缓冲：最多 2 帧同时在飞（当前帧录制 + 上一帧 GPU 执行）。
+	 *  ⚠ `gpu_frame_overlap=false`（GPU 单飞）时仍有 2 个帧槽，但 GPU 上同时只有 1 帧
+	 *  （`docs/在飞帧_plan.md` §2：槽数 = 复用粒度，不等于 GPU 并行度）。 */
 	static constexpr uint32_t kFramesInFlight = 2;
 
 	/** beginFrame 三态结果（旧 drawFrame ② 的 acquire 分类语义）。 */
@@ -43,9 +45,13 @@ export class FrameSession {
 	 * @param vkSwapchain 交换链（acquire/recreate/images + present_timing 激活态）
 	 * @param vkResources 资源层（深度图随 swapchain extent 同步重建）
 	 * @param noPresent DIAG：true = 永不 present（见类注释）
+	 * @param gpuFrameOverlap DIAG（`diagnostics.lua` 的 `gpu_frame_overlap`）：true = 保持
+	 *   今天的两帧 GPU 重叠；false = 用 timeline semaphore 做 **GPU 单飞**（提交 N 等 N−1
+	 *   的完成值，CPU 仍可提前录 N+1）。单飞是 `docs/在飞帧_plan.md` §2 的正确性形态：
+	 *   单份设备资源（scene data / 主 TLAS / previous 环 / 逐帧动态 BLAS）不再需要各自环化。
 	 */
 	FrameSession(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain,
-		RGL::Resources& vkResources, bool noPresent);
+		RGL::Resources& vkResources, bool noPresent, bool gpuFrameOverlap);
 
 	/**
 	 * ①②③：等上一帧同 slot 完全结束（双 fence，noPresent 只等 inFlight）→ reset →
@@ -58,7 +64,8 @@ export class FrameSession {
 	/**
 	 * ⑬ 提交主命令缓冲到图形队列（裸 vkQueueSubmit——RAII submit 重载不支持 fence）。
 	 * wait = imageAvailable（acquire 信号），waitStage = 图派生 swapchain 首用阶段；
-	 * signal = renderFinished；fence = inFlight。
+	 * signal = renderFinished；fence = inFlight。GPU 单飞档另加：等 `frameWaitSemaphore()`
+	 * 的 `frameWaitValue()`（上一帧完成）→ 信号 `timelineValue+1`（本帧完成，供下一帧等）。
 	 * @param waitStage acquire 信号量的等待阶段（renderGraph.swapchainWaitStage）
 	 * @return void；DEVICE_LOST → Error（不可恢复，调用方退出帧循环）；其余失败仅留
 	 *   观测（fence 可能永不信号，下帧 ① 报错退出），返回成功
@@ -84,6 +91,19 @@ export class FrameSession {
 	uint32_t currentFrameSlot() const { return currentFrame; }
 	/** @return 本帧 acquire 到的后缓冲下标（beginFrame began 后有效） */
 	uint32_t imageIndex() const { return acquiredImageIndex; }
+	/**
+	 * @return 本帧**所有** GPU 提交都要等的 timeline 信号量；重叠档 = VK_NULL_HANDLE（不等待）。
+	 *
+	 * 为什么"所有提交"：cull CB 是独立提交（`CullDriver::submitCullPass`），它写的
+	 * sequence/count buffer 与主 CB 读的是同一份，跨帧同样会踩上一帧仍在跑的读；
+	 * 同一队列的后续提交**不保证**不越过上一帧执行（只有显式同步才保证）。
+	 */
+	VkSemaphore frameWaitSemaphore() const {
+		return (gpuFrameOverlap || !frameTimeline) ? VK_NULL_HANDLE
+			: static_cast<VkSemaphore>(**frameTimeline);
+	}
+	/** @return 要等到的 timeline 值（第一次提交前 = 0 ⟹ 对初始值 0 的等待立即满足） */
+	uint64_t frameWaitValue() const { return timelineValue; }
 	/** @return 全局帧计数（诊断日志上下文；beginFrame 时自增，本帧号 = 自增前值） */
 	uint64_t frameNumber() const { return currentFrameNumber; }
 
@@ -98,6 +118,8 @@ export class FrameSession {
 	 * 为什么是双 fence：单 fence 只挂 queueSubmit 时，triple-buffer（KWin）下 fence
 	 * 信号时 present 可能仍在异步等待，下一帧重用 semaphore 会违反 VUID-00067。
 	 * 见 docs/vulkan概念.md 的"双 Fence"一节。
+	 * 第五个（GPU 单飞档才建）：frameTimeline（timeline semaphore，初始值 0）。它不替代
+	 * 上面四个——fence 管"这个 slot 能不能复用"，timeline 管"上一帧的 GPU 读有没有结束"。
 	 */
 	void createSyncObjects();
 	/** 批量分配 kFramesInFlight 个 primary command buffer（每帧 slot 一个，
@@ -126,6 +148,12 @@ export class FrameSession {
 	std::vector<vk::raii::Fence> inFlightFences;  // 命令缓冲执行完（挂 queueSubmit）
 	std::vector<vk::raii::Fence> presentFences;   // present 完成（presentInfo.pNext 挂）
 	std::vector<vk::raii::CommandBuffer> commandBuffers;  // primary 命令缓冲（每帧 slot 一个）
+	// GPU 帧间时序（`gpu_frame_overlap=false` 才建；重叠档 = 空句柄、零等待）：
+	//   frameTimeline — timeline semaphore，本帧主提交 signal 一个递增的值；
+	//   timelineValue — 已提交帧的最后一个值（帧 N 的 cull/主提交都等它 = 等帧 N−1 完成）。
+	std::optional<vk::raii::Semaphore> frameTimeline;  // 空 = 重叠档（不建、不等）
+	uint64_t timelineValue = 0;
+	bool gpuFrameOverlap = true;
 };
 
 }  // namespace RGL

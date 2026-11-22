@@ -22,9 +22,9 @@ namespace RGL {
 // ①②③ / ⑬⑭⑮；graphicsQueue/graphicsCommandPool 改经 device 访问器取，语义零改动）。
 
 FrameSession::FrameSession(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain,
-		RGL::Resources& vkResources, bool noPresent_)
+		RGL::Resources& vkResources, bool noPresent_, bool gpuFrameOverlap_)
 	: device(vkDevice), swapchain(&vkSwapchain), resources(&vkResources), noPresent(noPresent_),
-	  presentTiming(vkDevice, vkSwapchain) {
+	  presentTiming(vkDevice, vkSwapchain), gpuFrameOverlap(gpuFrameOverlap_) {
 	createSyncObjects();
 	allocateCommandBuffers();
 }
@@ -47,6 +47,20 @@ void FrameSession::createSyncObjects() {
 			inFlightFences.emplace_back(device.getDevice(), fenceInfo);
 			presentFences.emplace_back(device.getDevice(), presentFenceInfo);
 		});
+
+	// GPU 单飞档：一枚 timeline semaphore（初始值 0；每帧主提交 +1）。
+	// 🔴 不是可选的：`gpu_frame_overlap` 关掉之后，scene data / 主 TLAS / previous 环的
+	// 跨帧安全全靠它，缺了就是"门开着但什么都没发生"。
+	// features_generated 把 timelineSemaphore 列为**必需特性**（不支持即启动失败），
+	// 这里不再做能力探测与降级——降级路径写不出来就没人会走，只会给"以为在单飞"留口子。
+	if (!gpuFrameOverlap) {
+		vk::SemaphoreTypeCreateInfo typeInfo{};
+		typeInfo.semaphoreType = vk::SemaphoreType::eTimeline;
+		typeInfo.initialValue = 0;
+		vk::SemaphoreCreateInfo timelineInfo{};
+		timelineInfo.pNext = &typeInfo;
+		frameTimeline.emplace(device.getDevice(), timelineInfo);
+	}
 }
 
 void FrameSession::allocateCommandBuffers() {
@@ -169,15 +183,40 @@ std::expected<void, Error> FrameSession::submit(vk::PipelineStageFlags2 waitStag
 	VkSemaphore signalSem = *renderFinishedSemaphores[currentFrame];
 	VkFence rawFence = *inFlightFences[currentFrame];
 
+	// GPU 单飞档：本帧提交等上一帧的 timeline 值完成（ALL_COMMANDS = 上一帧所有读写都结束），
+	// 再信号 timelineValue+1。等待放在队列上而不是 CPU 上 ⟹ CPU 仍能在 GPU 跑上一帧时录本帧。
+	VkSemaphore waitSems[2] = {waitSem, VK_NULL_HANDLE};
+	VkPipelineStageFlags waitStages[2] = {stage1, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+	uint64_t waitValues[2] = {0, 0};
+	VkSemaphore signalSems[2] = {signalSem, VK_NULL_HANDLE};
+	uint64_t signalValues[2] = {0, 0};
+	uint32_t waitCount = 1;
+	uint32_t signalCount = 1;
+	VkTimelineSemaphoreSubmitInfo timelineSubmit{};
+	if (!gpuFrameOverlap) {
+		waitSems[1] = frameWaitSemaphore();
+		waitValues[1] = timelineValue;
+		signalSems[1] = frameWaitSemaphore();
+		signalValues[1] = timelineValue + 1;
+		waitCount = 2;
+		signalCount = 2;
+		timelineSubmit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+		timelineSubmit.waitSemaphoreValueCount = waitCount;
+		timelineSubmit.pWaitSemaphoreValues = waitValues;
+		timelineSubmit.signalSemaphoreValueCount = signalCount;
+		timelineSubmit.pSignalSemaphoreValues = signalValues;
+	}
+
 	VkSubmitInfo rawSubmitInfo{};
 	rawSubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	rawSubmitInfo.waitSemaphoreCount = 1;
-	rawSubmitInfo.pWaitSemaphores = &waitSem;
-	rawSubmitInfo.pWaitDstStageMask = &stage1;
+	rawSubmitInfo.pNext = gpuFrameOverlap ? nullptr : &timelineSubmit;
+	rawSubmitInfo.waitSemaphoreCount = waitCount;
+	rawSubmitInfo.pWaitSemaphores = waitSems;
+	rawSubmitInfo.pWaitDstStageMask = waitStages;
 	rawSubmitInfo.commandBufferCount = 1;
 	rawSubmitInfo.pCommandBuffers = &cb;
-	rawSubmitInfo.signalSemaphoreCount = 1;
-	rawSubmitInfo.pSignalSemaphores = &signalSem;
+	rawSubmitInfo.signalSemaphoreCount = signalCount;
+	rawSubmitInfo.pSignalSemaphores = signalSems;
 
 	VkResult submitVkResult = ::vkQueueSubmit(device.getGraphicsQueue(), 1, &rawSubmitInfo, rawFence);
 	// DEVICE_LOST：GPU 挂起/复位，不可恢复——记录后退出帧循环
@@ -192,7 +231,12 @@ std::expected<void, Error> FrameSession::submit(vk::PipelineStageFlags2 waitStag
 		auto logger = RLLogger::getInstance();
 		if (logger) logger->error("Renderer: submit failed (frame {}): {}", currentFrameNumber,
 			vk::to_string(vk::Result{submitVkResult}));
+		return {};
 	}
+	// timeline 值只在提交成功后推进：失败时信号可能没入队，推进就会让下一帧等一个
+	// 永不出现的值。失败路径本来就要靠下一帧的 fence 等待报错退出，不在这里铺第二条路。
+	if (!gpuFrameOverlap)
+		++timelineValue;
 	return {};
 }
 

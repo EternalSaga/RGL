@@ -207,7 +207,8 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		conservativeModeDynamicSupported(vkDevice.getOptionalFeatures())),
 	  // 帧生命周期会话（手术 4）：四套同步对象 + 每帧命令缓冲 + swapchain/depth 重建，
 	  // 构造期即建（原 createSyncObjects/allocateCommandBuffers 移入其 ctor）
-	  session(vkDevice, vkSwapchain, vkResources, diagnostics().noPresent),
+	  session(vkDevice, vkSwapchain, vkResources, diagnostics().noPresent,
+		diagnostics().gpuFrameOverlap),
 	  graphicsCommandPool(vkDevice.getGraphicsCommandPool()) {
 		// 批 14.5：FSR 门。在体内赋值而非初始化列表——成员声明序在 graphicsCommandPool
 		// 之后，塞进列表要赌顺序（-Werror=reorder），体内赋值零风险且只此一次。

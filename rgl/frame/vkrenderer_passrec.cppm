@@ -346,6 +346,13 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 		}
 	}
 
+	// ⑥.6 DI 灯 staging → device buffer（门 rtgi.di；门关 = false、零命令）。位置必须在
+	// pass 循环之前（DI 的 initial/temporal/spatial 都用它），且**写的是单份 device buffer**
+	// ⟹ 老路径的 host 直写会踩上一帧仍在跑的 DI pass，改成帧内拷贝后写入落在本帧 GPU
+	// 时间线上（`docs/在飞帧_plan.md` §2.2 第 2 条）。
+	if (resources->recordDiLightCopy(cmd, diLightStaging[frameSlot]))
+		fixedCmds += 3;  // 前 barrier + vkCmdCopyBuffer + 后 barrier
+
 	// ⑦ 把两个 descriptor heap 绑定到命令缓冲（必须在 beginRendering 之前）
 	bindDescriptorHeaps(cmd);
 	profilerAddCommands(fixedCmds + 2);  // 批 9.5：+2 = bindResourceHeapEXT + bindSamplerHeapEXT
@@ -592,8 +599,8 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 不执行（连 zone 都不出现，别在 trace 里留一条 0 时间的假段）。
 	if (cullDriver.gpuPassRuns()) {
 		auto z = zone("drawFrame.cull");
-		if (auto r = cullDriver.runFrame(frameSlot, frame, list,
-				sceneStaging[frameSlot]); !r)
+		if (auto r = cullDriver.runFrame(frameSlot, frame, list, sceneStaging[frameSlot],
+				session.frameWaitSemaphore(), session.frameWaitValue()); !r)
 			return std::unexpected(std::move(r).error());
 	}
 

@@ -68,8 +68,11 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 	auto& dev = vkDevice.getDevice();
 	vk::BufferCreateInfo fi{};
 	fi.size = kDiLightBytes;
+	// eTransferDst：每帧的写入 = 帧内 vkCmdCopyBuffer（staging → 本 buffer），
+	// 缺这个 flag 时 VUID-...-usage 会直接拦下（host 直写的老路径不需要它）。
 	fi.usage = vk::BufferUsageFlagBits::eStorageBuffer
-		| vk::BufferUsageFlagBits::eShaderDeviceAddress;
+		| vk::BufferUsageFlagBits::eShaderDeviceAddress
+		| vk::BufferUsageFlagBits::eTransferDst;
 	fi.sharingMode = vk::SharingMode::eExclusive;
 	VmaAllocationCreateInfo fa{};
 	fa.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -89,6 +92,7 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 		!w)
 		return std::unexpected(std::move(w).error());  // buffer 局部量析构 = VmaBuffer RAII 回收
 	diLightBuffer.emplace(std::move(buffer));
+	diLightBufferBytes = kDiLightBytes;
 	diLightSlotValue = *slot;
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: di lights buffer {} slots × {}B = {}B / slot {}（门 rtgi.di，独立于前向 "
@@ -98,11 +102,14 @@ std::expected<uint32_t, Error> Resources::ensureDiLightSlot() {
 }
 
 std::expected<void, Error> Resources::updateDiLightBuffer(
-	std::span<const GpuLight> lights, uint32_t count) {
+	std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging) {
 	if (diLightSlotValue == kNoDiLightSlot || !diLightBuffer)
 		return std::unexpected(Error{ErrorCode::Unknown,
 			"rtgi.di: updateDiLightBuffer 在 buffer 未创建时被调用（门关路径泄漏？）"});
-	auto* dst = static_cast<GpuLight*>(diLightBuffer->getMappedData());
+	if (staging.getMappedData() == nullptr)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"rtgi.di: 帧层没有为本帧分配 DI 灯 staging（门开却缺环，装配漏了）"});
+	auto* dst = static_cast<GpuLight*>(staging.getMappedData());
 	// 先清零 16 槽：count 之外的尾部不留上帧残值（Stage 3 读越界时看到的是零灯，
 	// 而不是上一帧的另一盏灯）。
 	std::memset(dst, 0, static_cast<size_t>(kDiLightBytes));
@@ -110,8 +117,8 @@ std::expected<void, Error> Resources::updateDiLightBuffer(
 		static_cast<uint32_t>(lights.size())});
 	if (n > 0)
 		std::memcpy(dst, lights.data(), static_cast<size_t>(n) * sizeof(GpuLight));
-	vmaFlushAllocation(diLightBuffer->allocatorBlock->handle, diLightBuffer->allocation, 0,
-		kDiLightBytes);
+	// flush 的是 staging：device buffer 由帧内 vkCmdCopyBuffer 写（recordDiLightCopy）。
+	vmaFlushAllocation(staging.allocatorBlock->handle, staging.allocation, 0, kDiLightBytes);
 	// 身份 hash（Stage 4c-2）：DI 历史 reservoir 存的是**灯索引**，本仓没有灯索引翻译表
 	// （规格 §9 第 13 行：identity + 灯身份 hash）⟹ 灯集合/顺序一变，旧索引可能指到别的灯。兜底 = 让
 	// temporal 丢一帧历史。**只 hash 身份字段**（count + color + range + type），不含
@@ -119,6 +126,48 @@ std::expected<void, Error> Resources::updateDiLightBuffer(
 	// 没变，不该误触发重置（语义与残余风险 → `diLightIdentityHash` 注释）。
 	diLightContentHashValue = diLightIdentityHash(lights, n);
 	return {};
+}
+
+bool Resources::recordDiLightCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& staging) {
+	if (diLightSlotValue == kNoDiLightSlot || !diLightBuffer || staging.buffer == VK_NULL_HANDLE)
+		return false;
+	// 前 barrier：上一帧 DI 消费（shader 读）与本帧 copy 之间。跨提交的读也在 first scope
+	// 内（同队列更早提交），与 recordFixedDataPath 里 scene data 那条同一条论证。
+	vk::BufferMemoryBarrier2 pre{};
+	pre.srcStageMask = vk::PipelineStageFlagBits2::eAllGraphics
+		| vk::PipelineStageFlagBits2::eComputeShader
+		| vk::PipelineStageFlagBits2::eTransfer;
+	pre.srcAccessMask = vk::AccessFlagBits2::eShaderRead
+		| vk::AccessFlagBits2::eTransferWrite;
+	pre.dstStageMask = vk::PipelineStageFlagBits2::eTransfer;
+	pre.dstAccessMask = vk::AccessFlagBits2::eTransferWrite;
+	pre.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	pre.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	pre.buffer = diLightBuffer->buffer;
+	pre.offset = 0;
+	pre.size = kDiLightBytes;
+	vk::DependencyInfo preDep{};
+	preDep.setBufferMemoryBarriers(pre);
+	cmd.pipelineBarrier2(preDep);
+
+	VkBufferCopy region{0, 0, kDiLightBytes};
+	::vkCmdCopyBuffer(*cmd, staging.buffer, diLightBuffer->buffer, 1, &region);
+
+	vk::BufferMemoryBarrier2 post{};
+	post.srcStageMask = vk::PipelineStageFlagBits2::eTransfer;
+	post.srcAccessMask = vk::AccessFlagBits2::eTransferWrite;
+	post.dstStageMask = vk::PipelineStageFlagBits2::eAllGraphics
+		| vk::PipelineStageFlagBits2::eComputeShader;
+	post.dstAccessMask = vk::AccessFlagBits2::eShaderRead;
+	post.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	post.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	post.buffer = diLightBuffer->buffer;
+	post.offset = 0;
+	post.size = kDiLightBytes;
+	vk::DependencyInfo postDep{};
+	postDep.setBufferMemoryBarriers(post);
+	cmd.pipelineBarrier2(postDep);
+	return true;
 }
 
 /** `diLightIdentityHash` 定义（声明与语义见 `rgl/vkresources.cppm`）：FNV-1a over 身份字段。 */

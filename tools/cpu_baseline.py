@@ -109,6 +109,18 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         "「等上一帧 GPU 排空」；若不掉，stall 与 GPU 无关，另找原因",
         [("runtime.lua", "render_scale", "0.5")],
     ),
+    "in-flight-on": (
+        "gpu_frame_overlap=true：**诊断回退**到旧的两帧 GPU 重叠（默认已是 timeline 单飞）。与 "
+        "default 之差 = 单飞付出的帧时间代价，判据与阈值 → docs/在飞帧_plan.md §2.2"
+        "（2026-11-23 实测 +0.015ms / 0.1%，噪声带内）",
+        [("diagnostics.lua", "gpu_frame_overlap", "true")],
+    ),
+    "scale-half-overlap": (
+        "render_scale=0.5 + gpu_frame_overlap=true：单飞的**最坏情形对照**——GPU 工作量只剩 1/4，"
+        "帧几乎必然 CPU-bound。与 scale-half 之差 = 该情形下的单飞代价（2026-11-23 实测 +0.038ms / 0.25%）",
+        [("runtime.lua", "render_scale", "0.5"),
+         ("diagnostics.lua", "gpu_frame_overlap", "true")],
+    ),
     "cull-gpu-sync": (
         "cull_replay=gpu_sync：GPU 读回结果驱动 draw（= 债-30 还账前的原行为）。与 default "
         "之差 = 方案 C 的净收益；也是将来 DGC 的对照组。⚠ 本臂同时是 fence 生命周期的"

@@ -60,6 +60,33 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 				std::span<std::byte> { static_cast<std::byte*>(staging.getMappedData()),
 					kSceneDataBytes });
 		}
+		// DI 灯 staging ring（门 rtgi.di 才建）：每帧槽一份，CPU 写本帧槽，
+		// recordFixedDataPath 在帧内拷进单份 device buffer。门关 = 零分配、零字节。
+		if (rtgiDi) {
+			const auto bytes = vkResources.diLightBytes();
+			for (auto& staging : diLightStaging) {
+				vk::BufferCreateInfo info{};
+				info.size = bytes;
+				// eShaderDeviceAddress：createBufferWithAddress 无条件查 BDA，缺 flag 会被
+				// VVL 拦（scene staging 同款，见上面那条注释）。
+				info.usage = vk::BufferUsageFlagBits::eTransferSrc |
+					vk::BufferUsageFlagBits::eShaderDeviceAddress;
+				VmaAllocationCreateInfo alloc{};
+				alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+				alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+					VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+				// 🔴 pAllocInfo 必须传：映射指针从那个出参读（VmaBuffer.cppm 的注释与
+				// rt_gt_shared / rtgi_probe 同一条坑）。
+				VmaAllocationInfo allocData{};
+				auto result = vkResources.getAllocator().createBufferWithAddress(
+					vkDevice.getDevice(), info, alloc, &allocData,
+					"renderer/di_light_staging");
+				if (!result)
+					throw std::runtime_error(fmt::format(
+						"Renderer: DI light staging alloc failed: {}", result.error().describe()));
+				staging = std::move(*result);
+			}
+		}
 	}
 // （recreateSwapchainAndDepth 已随手术 4 迁 frame_session_impl.cppm）
  	/** drawFrame 定义（整体流程见接口声明 + 类头；逐步骤注记见体内 ①~⑮）：
@@ -71,12 +98,14 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 	 * beginRendering / applyDynamicState / 段内逐 draw / blit / drawLight）→ ⑪.5 帧内
 	 * 捕获回读 → ⑫ presentTransition → ⑬ submit（waitStage = 图派生）→ 捕获搬移 →
 	 * ⑭ present（present fence）→ ⑮ 帧 slot 推进。 */
-	std::expected<void, Error> Renderer::updateDiLightsIfEnabled(const FrameDrawList& list) {
+	std::expected<void, Error> Renderer::updateDiLightsIfEnabled(const FrameDrawList& list,
+		uint32_t frameSlot) {
 	// 门关 = 首行早退：不读字段、不碰 buffer（buffer 也未分配）。构造性保证同 nrd 门关。
 	if (!rtgiDi)
 		return {};
 	if (auto updated = resources->updateDiLightBuffer(
-			list.sceneData.diLightArray, list.sceneData.diLightCount); !updated)
+			list.sceneData.diLightArray, list.sceneData.diLightCount,
+			diLightStaging[frameSlot]); !updated)
 		return updated;
 	if (!diLightsLogged) {
 		diLightsLogged = true;
@@ -294,7 +323,7 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	// ReSTIR DI Stage 2：门开 = 把本帧 DI 灯表写进独立 host-visible storage buffer。门关 =
 	// 一个字段都不碰（buffer 也根本没分配）。消费者 = deferred `light` pass binding 57；
 	// 这里保证它读到的是**本帧**的灯表（不是上一帧残值）。
-	if (auto updated = updateDiLightsIfEnabled(list); !updated)
+	if (auto updated = updateDiLightsIfEnabled(list, frameSlot); !updated)
 		return updated;
 	return {};
 }

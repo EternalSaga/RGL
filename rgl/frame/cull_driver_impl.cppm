@@ -109,7 +109,8 @@ void CullDriver::allocateFences() {
 }
 
 std::expected<void, Error> CullDriver::runFrame(uint32_t frameSlot, uint64_t frame,
-		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging) {
+		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging,
+		VkSemaphore gpuWaitSem, uint64_t gpuWaitValue) {
 	// 交付默认档：整条 GPU 集不上 CB（dispatch + 读回拷贝 + 一次提交全省，实测定价见
 	// docs/cpu_perf_plan.md §4）。早返回，别在 trace 里留一条 0 时间的假段。
 	if (replayMode == CullReplayMode::cpu)
@@ -123,7 +124,8 @@ std::expected<void, Error> CullDriver::runFrame(uint32_t frameSlot, uint64_t fra
 			return std::unexpected(std::move(r).error());
 
 	// ② 本帧 cull CB 录 + 提交（提交即把本帧 CPU opaque 表记进待收清单）。
-	if (auto r = submitCullPass(frameSlot, frame, list, sceneStaging); !r)
+	if (auto r = submitCullPass(frameSlot, frame, list, sceneStaging, gpuWaitSem,
+			gpuWaitValue); !r)
 		return std::unexpected(std::move(r).error());
 
 	// ③ 同帧档：本帧等 + 读回 + 对账（现行主路形态，也是将来 DGC 的对照组）。
@@ -135,7 +137,8 @@ std::expected<void, Error> CullDriver::runFrame(uint32_t frameSlot, uint64_t fra
 }
 
 std::expected<void, Error> CullDriver::submitCullPass(uint32_t frameSlot, uint64_t frame,
-		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging) {
+		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging,
+		VkSemaphore gpuWaitSem, uint64_t gpuWaitValue) {
 	auto& ccmd = cullCommandBuffers[frameSlot];
 	{
 		auto z = zone("cull.record");  // 批 9.5：cull CB 录制 + 序列 CPU 侧 staging 装配
@@ -160,8 +163,24 @@ std::expected<void, Error> CullDriver::submitCullPass(uint32_t frameSlot, uint64
 	{
 		auto z = zone("cull.submit");  // 批 9.5：cull CB 入队（信号本类自持的 cullFences[slot]）
 		VkCommandBuffer ccb = *ccmd;
+		// GPU 单飞档：cull CB 也要等上一帧完成。它写的 sequence/count buffer 与主 CB 读的
+		// 是同一份（跨帧），"同一队列的后续提交"本身不保证不越过上一帧执行。
+		VkTimelineSemaphoreSubmitInfo cullTimeline{};
+		const uint64_t waitValue = gpuWaitValue;
 		VkSubmitInfo cullSubmit{};
 		cullSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+		if (gpuWaitSem != nullptr) {
+			cullTimeline.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+			cullTimeline.waitSemaphoreValueCount = 1;
+			cullTimeline.pWaitSemaphoreValues = &waitValue;
+			cullSubmit.pNext = &cullTimeline;
+			cullSubmit.waitSemaphoreCount = 1;
+			cullSubmit.pWaitSemaphores = &gpuWaitSem;
+			// timeline 等待的执行依赖点在信号量的 SCOPE 上，阶段掩码不参与语义，但
+			// VkSubmitInfo 仍要求非空数组（VUID-00076）⟹ 给 ALL_COMMANDS。
+			static const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+			cullSubmit.pWaitDstStageMask = &waitStage;
+		}
 		cullSubmit.commandBufferCount = 1;
 		cullSubmit.pCommandBuffers = &ccb;
 		const VkResult cullSubmitResult = ::vkQueueSubmit(device.getGraphicsQueue(), 1,

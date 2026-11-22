@@ -249,6 +249,7 @@ static void applyScalarGates(const LuaTable& root, DiagnosticsConfig& cfg,
 	cfg.textureForceWhite = readBool("texture_force_white", cfg.textureForceWhite);
 	cfg.textureForceUnorm = readBool("texture_force_unorm", cfg.textureForceUnorm);
 	cfg.dgcStatic = readBool("dgc_static", cfg.dgcStatic);
+	cfg.gpuFrameOverlap = readBool("gpu_frame_overlap", cfg.gpuFrameOverlap);
 	cfg.imgui = readBool("imgui", cfg.imgui);
 	cfg.configReload = readBool("config_reload", cfg.configReload);
 	cfg.shaderReload = readBool("shader_reload", cfg.shaderReload);
@@ -424,7 +425,7 @@ struct GateEcho {
  * tests/test_scene_config.cppm 的覆盖率护栏拦下（解析器读了而表里没有 → 红）。
  * 哨兵值出可读文本：texel_canary MAX = "off"、camera_probe.key 0 = "none"。
  */
-const std::array<GateEcho, 37> kGateEcho{{
+const std::array<GateEcho, 38> kGateEcho{{
 	{"no_vvl", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noVvl); }},
 	{"no_hdr", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noHdr); }},
 	{"no_present", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.noPresent); }},
@@ -439,6 +440,7 @@ const std::array<GateEcho, 37> kGateEcho{{
 	{"texture_force_unorm", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.textureForceUnorm); }},
 	{"dgc_static", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.dgcStatic); }},
 	{"cull_replay", [](const DiagnosticsConfig& c) { return std::string(cullReplayName(c.cullReplay)); }},
+	{"gpu_frame_overlap", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.gpuFrameOverlap); }},
 	{"frame_stats", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.frameStats); }},
 	{"profiler", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.profiler); }},
 	{"imgui", [](const DiagnosticsConfig& c) { return fmt::format("{}", c.imgui); }},

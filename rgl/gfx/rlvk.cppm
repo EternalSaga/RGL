@@ -252,6 +252,8 @@ using vk::SamplerAddressMode;
 using vk::SamplerCreateInfo;
 using vk::SamplerMipmapMode;
 using vk::SemaphoreCreateInfo;
+using vk::SemaphoreType;              // 跨帧在飞（docs/在飞帧_plan.md §2）：eTimeline
+using vk::SemaphoreTypeCreateInfo;     // timeline semaphore 的 pNext（initialValue + eTimeline）
 using vk::ShaderCodeTypeEXT;  // NRD descriptor-set backend：VkShaderCreateInfoEXT::codeType
 using vk::ShaderCreateInfoEXT;
 using vk::ShaderEXT;

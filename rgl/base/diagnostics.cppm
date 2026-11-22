@@ -51,6 +51,7 @@ export struct DiagnosticsConfig {
 	bool textureForceUnorm = false;     // upload 强制 UNORM（sRGB 嫌疑隔离）
 	bool dgcStatic = false;             // RADV 静态 shader DGC 路（staticGraphicsIndirect 设备的 spike 门，默认关，见 git:docs/archive/radv_static_dgc_spike.md）
 	CullReplayMode cullReplay = CullReplayMode::cpu;  // 剔除结果驱动方式（cull_replay；三态语义 → `CullReplayMode` 注释，方案与定价 → docs/cpu_perf_plan.md §4）。默认 cpu = 交付路径不让 CPU 等 GPU 读回
+	bool gpuFrameOverlap = false;       // GPU 帧间重叠（gpu_frame_overlap；false = 默认的 timeline 单飞，true = 诊断回退到两帧重叠）。实测与验收 → docs/在飞帧_plan.md §2
 	uint32_t frameStats = 0;            // 帧时间统计：每 N 帧打一行 avg/min/max（0 = 关；headless 吞吐 ≈ GPU-bound）
 	uint32_t profiler = 0;              // Phase 9 zone profiler 帧窗口 N（0 = 关；最近 N 帧 → 退出 dump trace+stats，git:docs/archive/phase9_plan.md）
 	bool imgui = false;                 // Phase 10 IMGUI 调试面板总开关（帧末 UI 段 + 输入拦截；headless 无窗天然 no-op，git:docs/archive/phase10_plan.md）

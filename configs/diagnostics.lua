@@ -37,6 +37,12 @@ return {
     -- 未知值 = 启动失败（不静默回落：否则"以为在测 GPU 路其实跑的是 CPU 路"）。
     cull_replay = "cpu",
 
+    -- 跨帧在飞（docs/在飞帧_plan.md §2）：false = **默认**的 GPU 单飞——主提交与 cull 提交
+    -- 都等上一帧的 timeline 值完成，CPU 仍可提前录一帧；单份设备资源（scene data / 主 TLAS /
+    -- previous 环 / DI 灯）因此不需要各自环化。true = 诊断回退到旧的两帧重叠
+    -- （帧 N 的 GPU 可能还在读单份资源时帧 N+1 就开写），用于 A/B 定价，不建议长开。
+    gpu_frame_overlap = false,
+
     -- 债-120：RADV 静态 shader DGC 路（staticGraphicsIndirect 设备的 spike 门，默认关，
     -- spike 全文 → git:docs/archive/radv_static_dgc_spike.md）。设备有 static 而无
     -- graphicsIndirect、且本键开、且全集非空 ⟹ 构造 DgcStaticCommands：streams buffer

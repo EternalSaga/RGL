@@ -437,18 +437,34 @@ export class Resources {
 	[[nodiscard]] std::expected<uint32_t, Error> ensureDiLightSlot();
 
 	/**
-	 * 把本帧的 DI 灯表写进 `ensureDiLightSlot` 的 host-mapped buffer（每帧调用，门开路径）。
+	 * 把本帧的 DI 灯表写进**调用方的 staging**（每帧槽一份，门开路径每帧调用）。
 	 * 先清零 16 槽再写 `min(count, 16, lights.size())` 项 ⟹ 尾部永远不会读到上一帧残值。
 	 * 消费者（Stage 3）必须自己用 push/uniform 传 count；本 buffer 只装灯，不装 count。
+	 *
+	 * 🔴 **不写 device buffer**：DI 灯 buffer 是单份、上一帧的 DI pass 可能还在读，
+	 * host 直写它就是跨帧竞争（`docs/在飞帧_plan.md` §1）。真正的写入走
+	 * `recordDiLightCopy`，落在本帧 GPU 时间线上。
 	 * @param lights 本帧灯数组（`FrameDrawList::diLightArray`）
 	 * @param count  有效灯数（`FrameDrawList::diLightCount`，≤ kDiLightMaxLights）
-	 * @return void；Error = 槽/buffer 尚未创建（= 门关却调用，装配错）
+	 * @param staging 本帧槽的 host-visible staging（大小 ≥ `diLightBytes()`；由帧层分配）
+	 * @return void；Error = 槽/buffer 尚未创建（= 门关却调用，装配错）或 staging 太小
 	 */
 	[[nodiscard]] std::expected<void, Error> updateDiLightBuffer(
-		std::span<const GpuLight> lights, uint32_t count);
+		std::span<const GpuLight> lights, uint32_t count, RGL::VmaBuffer& staging);
+
+	/**
+	 * 帧内把 staging 拷进 DI 灯 device buffer（前 barrier + `vkCmdCopyBuffer` + 后 barrier）。
+	 * 调用点 = `recordFixedDataPath`（pass 循环之前）；gate 关 / 槽未领取 = 返回 false、零命令。
+	 * @param cmd 主命令缓冲（录制期）
+	 * @param staging 本帧槽 staging（`updateDiLightBuffer` 刚写过的那一份）
+	 * @return true = 真发了命令（profiler 计数用）
+	 */
+	bool recordDiLightCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& staging);
 
 	/** @return DI 灯 buffer 的 storage 槽号（未领取 = 0xFFFFFFFF；Stage 3 烘 mapping 用）。 */
 	[[nodiscard]] uint32_t diLightSlot() const { return diLightSlotValue; }
+	/** @return DI 灯 buffer 字节数（门关 = 0）。staging 分配 / 拷贝区间同源。 */
+	[[nodiscard]] vk::DeviceSize diLightBytes() const { return diLightBufferBytes; }
 
 	/**
 	 * 上一帧 DI 灯**身份** hash（每次 `updateDiLightBuffer` 用 `diLightIdentityHash` 重算）。
@@ -871,6 +887,8 @@ export class Resources {
 	uint32_t diLightContentHashValue = 0;
 	/** host-visible storage buffer（`kDiLightMaxLights × sizeof(GpuLight)`；门关 = 空）。 */
 	std::optional<VmaBuffer> diLightBuffer;
+	/** DI 灯 buffer 字节数（ensure 时写；门关 = 0）。帧层据此分配 staging 与拷贝区间。 */
+	vk::DeviceSize diLightBufferBytes = 0;
 	/** direct-GT 采样槽"未领取"哨兵（debug-only 门 rtgi.direct_gt，同 kNoRtgiGridSlot 惯例）。 */
 	static constexpr uint32_t kNoDirectGtSlot = 0xFFFFFFFFu;
 	/** direct-GT 屏幕纹理的采样槽（light.frag binding 47；ensureDirectGtSlot 发号，终身稳定）。 */

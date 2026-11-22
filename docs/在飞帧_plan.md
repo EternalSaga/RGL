@@ -1,6 +1,6 @@
 # 在飞帧资源与后续三批（I → 债-194 → D）
 
-> **状态**：现行 · 计划（2026-11-23 立项，**未开工**）。
+> **状态**：现行 · **I 批已落地（2026-11-23）**，债-194 / D 待开工。
 > 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
 > 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
 > 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
@@ -95,6 +95,9 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
 
 1. **抄作业契约**：按 skill `rgl-copy-homework` 读标准实现的 confidence 文档/源码，写清
    “confidence 是什么、用哪些梯度、在哪些 pass 消费、默认档是什么”；许可证与净室边界先过。
+   🔴 **用户 2026-11-23 拍板的边界**：上游实现副本还在本机（`~/program/RTXDI`），
+   **只准看接口与规范**（头文件、公开 API、随附文档、论文），**实现由 worker 自行推导**；
+   主 agent 同样只读接口，不把上游实现代码、常量表或函数体搬进仓。
 2. **可选模式**：新键（暂名 `rtgi.di_confidence`，默认 false），默认档 Basic/Pairwise 逐位不变。
 3. **依赖**：必须排在 I 之后（previous ring 的跨帧安全由 I 保证）；consumer 场景用
    `di_point` 或更简单的 `proc_ground` + 点光，不拉 bistro 复杂室内。
@@ -115,6 +118,70 @@ TAA/FSR 就拖影。
 3. 骨骼内部形变因此自动正确（不是只补根节点平移）；下游 TAA/FSR 输入口径不变。
 4. **验收**：速度附件回读（`/readback` 或 imgqa）在角色掩膜内的中位速度 = 根节点屏幕位移的
    闭式解；骨骼内部像素给分布读数；TAA/FSR 开时边缘不拖影（区域差分 + 目检）；同帧确定性。
+
+## 4.5 I 批落地记录（2026-11-23）
+
+### 形态（与 §2.2 的差异）
+
+- `FrameSession` 多一枚 **timeline semaphore**（`gpu_frame_overlap=false` 才建；timeline 是
+  `features_generated` 的必需特性，没有"设备不支持"的退化分支——写不出来的降级路径只会
+  给"以为在单飞"留口子）。主提交：等 `imageAvailable`（图派生阶段）+ 等上一帧的 timeline 值
+  （ALL_COMMANDS），信号 `renderFinished` + 本帧值。
+- **cull CB 也挂同一条等待**（`CullDriver::runFrame` 新增两个参数）：它写的 sequence/count
+  buffer 与主 CB 读的是同一份，跨帧同样会踩上一帧仍在跑的读；"同一队列的后续提交"本身
+  不提供任何顺序保证。`cull_replay=cpu`（默认档）不提交 cull CB，这条只在两 GPU 档生效。
+- **DI 灯 buffer 改道**：`updateDiLightBuffer` 不再 host 直写 device buffer，改写**每帧槽
+  staging**（Renderer 的 `diLightStaging` ring，门开才分配）；真正写入 = `recordFixedDataPath`
+  里的前 barrier + `vkCmdCopyBuffer` + 后 barrier（`Resources::recordDiLightCopy`）。
+  用例外的坑：`createBufferWithAddress` 的映射指针从 `VmaAllocationInfo` 出参读（传 nullptr
+  就是"分配成功但 pMappedData 为空"），且 usage 要带 `eShaderDeviceAddress`（它无条件查 BDA）。
+- **门**：`diagnostics.lua` 的 `gpu_frame_overlap`，**默认 false = 单飞**；true = 诊断回退到
+  两帧重叠（A/B 定价用）。门关=单飞=出厂路径，逐位不变。
+
+### I0 清单（host 直写单份 buffer 的普查结果）
+
+| buffer | 写者 | 单份？ | 处置 |
+|---|---|---|---|
+| `sceneDataBuffer` | 帧内 `vkCmdCopyBuffer`（staging 每帧槽） | 是（设备侧） | 靠 timeline 单飞 |
+| `diLightBuffer` | 曾 host 直写 | 是 | **本批改**：每帧槽 staging + 帧内 copy |
+| 主 TLAS / TLAS scratch | 主 CB `mode=eBuild` | 是（设备侧） | 靠 timeline 单飞 |
+| previous TLAS 环（2 枚） | 主 CB clone 到 `previous[frameSlot]` | 环，但 N+1 会写 N 正在读的那枚 | 靠 timeline 单飞 |
+| 动态 BLAS（每蒙皮实例） | 主 CB UPDATE，按帧槽 | 已按帧槽 | 无需改 |
+| `gpu_cull` tableBuffer | 启动期 memcpy（静态表） | 是 | 只读，无需改 |
+| `gpu_cull` seqStaging | CPU 每帧写本帧槽 | ring×2 | 已安全 |
+| `prepareMdiShadowRows` | CPU 每帧写本帧槽（门关不跑） | ring | 已安全（原有注释即此契约） |
+| `gpu_canary` | 诊断门，独立提交 + 自等 fence | — | 默认关，未改；开时与单飞无新增依赖 |
+
+结论：**每帧被 host 直写的单份 buffer 只有 DI 灯一枚**，已改道；其余都是每帧槽或静态。
+
+### 实测（AMD Radeon 8060S / RADV STRIX_HALO，1280×720，`just cpu --repeat 3`）
+
+| 臂 | frame p50 (ms) | cpu.record | gpu.frame | 判定 |
+|---|---|---|---|---|
+| default（**已是单飞**） | 15.203 | 15.116 | 10.401 | — |
+| `in-flight-on`（重叠） | 15.218 | 15.123 | 10.469 | 差 **+0.015ms / +0.10%** |
+| `scale-half`（单飞，GPU÷4） | 14.972 | 14.841 | 7.519 | — |
+| `scale-half-overlap` | 15.010 | 14.901 | 7.510 | 差 **+0.038ms / +0.25%** |
+
+两档差值都落在同会话噪声带（0.09–0.46ms）内 ⟹ 按 §2.2 的 **≤3% 采纳单飞**，默认已翻。
+
+### 机器证据（syncval）
+
+`qa/configs` 与出厂档在 `--sync` 下：
+
+- **重叠档**（`gpu_frame_overlap=true`）anim_fox 第 120 帧：**10 条 `WRITE_AFTER_WRITE`**
+  （`vkCmdPipelineBarrier2` 的 image layout transition 撞上另一枚命令缓冲在 `vkCmdEndRendering`
+  写的同一张 image，两枚 CB 交替）。这就是债-209 的现场。
+- **单飞档**（默认）：同场景同帧 **0 条**；bistro + `rtgi.di=true`（DI 新拷贝路径）也 0 条。
+
+### 图像锚
+
+- 出厂静态帧 `screenshots/i_default.png` sha256 `2391da2b…` = 改动前同一场景的
+  `inflight_on.png`，也 = 重叠档的 `i_overlap.png` ⟹ **逐字节不变**。
+- anim_fox `--start-frame 120`：单飞与重叠同哈希；单飞档连跑两次同哈希。
+- 🔴 一条未结案的观察：`rtgi.di=true` 的 bistro 档在 `--start-frame 40` 下，5 次独立进程里
+  有 1 次哈希不同（其余 4 次一致）。DI 是时域链，正常应有绝对帧锚；这次差异没有归因，
+  已记在债-209 的备注里，不动 I 批的结论（单飞档 2/2 一致）。
 
 ## 5. 顺序、门与停止条件
 

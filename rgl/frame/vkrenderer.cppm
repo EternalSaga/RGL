@@ -477,8 +477,11 @@ export class Renderer {
 	 * ReSTIR DI Stage 2：门 `rtgi.di` 开时把本帧 `diLightArray` 写进独立灯 buffer（门关 =
 	 * 首行早退，零字段/零分配）。从 `writeSceneStaging` 单独提出来是**职责切分**（staging
 	 * 写 scene data，本方法写 DI buffer），同时避免 staging 函数的认知复杂度撞 15 红线。
+	 * @param list 每帧绘制列表（灯表来源）
+	 * @param frameSlot 本帧槽（DI staging ring 索引；device buffer 的写入在 recordFixedDataPath）
 	 */
-	[[nodiscard]] std::expected<void, Error> updateDiLightsIfEnabled(const FrameDrawList& list);
+	[[nodiscard]] std::expected<void, Error> updateDiLightsIfEnabled(const FrameDrawList& list,
+		uint32_t frameSlot);
 	/**
 	 * ④⑥⑥.5⑦ 数据通路固定段（Phase 6 起不入图——非 attachment 状态同步）：heap barrier
 	 *（host write → resource/sampler heap read；eHost stage 不能在 render pass 内，故必须在
@@ -1080,6 +1083,9 @@ export class Renderer {
 	// scene data staging ring（Phase 5 批次 2，见 createSceneStaging；slot 数 =
 	// FrameSession::kFramesInFlight，与帧 slot 一一对应）
 	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> sceneStaging;
+	// DI 灯 staging ring（门 rtgi.di 开才分配；每帧槽一份 ⟹ CPU 写本帧槽时上一帧 GPU
+	// 读的还是另一份。device buffer 的写入 = recordFixedDataPath 的 vkCmdCopyBuffer）。
+	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> diLightStaging;
 	// 双缓冲游标 / 帧计数 / noPresent / 四套同步对象 / 每帧命令缓冲（原
 	// MAX_FRAMES_IN_FLIGHT/currentFrame/frameCount/noPresent/graphicsQueue/
 	// imageAvailableSemaphores/renderFinishedSemaphores/inFlightFences/presentFences/

@@ -108,10 +108,13 @@ export class CullDriver {
 	 * @param frame 全局帧计数（仅日志诊断上下文，与摘出前 "frame {}" 文案一致）
 	 * @param list 每帧绘制列表（cullInput 序列计数 + cullArgs CPU 位级真相源 + 对账 CPU 侧）
 	 * @param sceneStaging 本帧 scene staging（recordCullPass 读矩阵算 mvp）
+	 * @param gpuWaitSem 上一帧完成的 timeline 信号量（GPU 单飞档；VK_NULL_HANDLE = 重叠档不等待）
+	 * @param gpuWaitValue 要等到的 timeline 值
 	 * @return void；submit/wait 失败 → Error（DeviceLost/Unknown，与摘出前一致）
 	 */
 	std::expected<void, Error> runFrame(uint32_t frameSlot, uint64_t frame,
-		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging);
+		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging,
+		VkSemaphore gpuWaitSem = {}, uint64_t gpuWaitValue = 0);
 
 	/**
 	 * opaque 段双路提交（pass 循环 drawSource=="opaque" 且 drivesDraws() 时调用）：
@@ -146,10 +149,13 @@ export class CullDriver {
 	 * @param frame 全局帧计数（日志上下文）
 	 * @param list 每帧绘制列表
 	 * @param sceneStaging 本帧 scene staging
+	 * @param gpuWaitSem 上一帧完成的 timeline 信号量（GPU 单飞档；空 = 不等待）
+	 * @param gpuWaitValue 要等到的 timeline 值
 	 * @return 失败 → Error（与摘出前同口径）
 	 */
 	std::expected<void, Error> submitCullPass(uint32_t frameSlot, uint64_t frame,
-		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging);
+		const FrameDrawList& list, RGL::VmaBuffer& sceneStaging,
+		VkSemaphore gpuWaitSem, uint64_t gpuWaitValue);
 
 	/**
 	 * 收割指定 slot 的读回（阻塞等该 slot 的 cull fence）+ 按档对账 + 清 pending。
