@@ -1,11 +1,5 @@
 # RPC 端点能力单源化计划（schema + 代码生成）
 
-> **状态：已拍板，开工**（2026-10-19 用户逐条拍板，结论见 §6；本计划的**核心目的**由用户补写一句
-> 钉死：「收敛全部外部调试接口到统一」——凡"引擎能做什么"这件事有第二份手写副本，都在本计划要处理的范围内）。
-> 由来：给引擎做一个外部 RPC 控制工具（CLI + 后续网页 GUI）开工前的拦截——用户原话
-> "必须解决 RPC 端点能力的单源问题……必须有个代码生成模板，散装 RPC 得到此为止"。
-> 工具本体排在批 4；在它开工前，先把"端点能力"从多处手写副本收成一份 schema。
-
 ## 0. 一句话结论
 
 路由与 HTTP 方法、每端点超时、请求/响应字段形状，现在分散在**至少六处**手写副本里，
@@ -19,13 +13,13 @@
 
 | 事实 | 副本 | 现有对账 |
 |---|---|---|
-| 路由 + 方法 | ① 注册：`DebugRpcServer::start`（`rgl/debug_rpc_impl.cppm` 里逐行手写 server.Get/Post）；② 分发：`rpcDispatch` / `rpcDispatchPost` 的路径比较（`rgl/debug_rpc_exec_impl.cppm`）；③ 路由回包：`rpcRoutesJson` 里的字面量数组（同文件）；④ 接口注释里的端点列表（`rgl/debug_rpc_exec.cppm` 顶部）；⑤ 文档表：`docs/技术概念.md` §RPC 调试通道；⑥ 客户端常量：`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py` | 只有 ①↔②（`docs/风格检查规则.md` §10，债-125）。③④⑤⑥ 没有任何东西守着；在 ③ 里加/删一条，今天的构建与全部检查都不会红（§10 的两条正则的判据形态扫不到它） |
+| 路由 + 方法 | ① 注册：`DebugRpcServer::start`（`rgl/debug_rpc_impl.cppm` 里逐行手写 server.Get/Post）；② 分发：`rpcDispatch` / `rpcDispatchPost` 的路径比较（`rgl/debug_rpc_exec_impl.cppm`）；③ 路由回包：`rpcRoutesJson` 里的字面量数组（同文件）；④ 接口注释里的端点列表（`rgl/debug_rpc_exec.cppm` 顶部）；⑤ 文档表：`docs/调试通道.md` §RPC 调试通道；⑥ 客户端常量：`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py` | 只有 ①↔②（`docs/风格检查规则.md` §10，债-125）。③④⑤⑥ 没有任何东西守着；在 ③ 里加/删一条，今天的构建与全部检查都不会红（§10 的两条正则的判据形态扫不到它） |
 | 每端点超时 | ① 按路径挑拣的三档常量（`kTimeoutShot` / `kTimeoutBurst` / 默认，住在 `rgl/debug_rpc_impl.cppm` 的等待函数里）；② `docs/技术概念.md` 同段的"超时表"；③ 客户端各自抄（设计工具时原打算再抄一份客户端超时） | 无 |
 | 请求/响应字段 | ① 各处理函数手写解析（`rpcHandleCamera` / `rpcHandleParam` / `parseBurstRequest` 等）；② `docs/技术概念.md` 表的请求/响应列；③ 客户端解析与构造；④ 内存中的形状守卫只有一条"应答必须是对象"（`rgl/debug_rpc_payload.cppm` 的 `rpcOk`） | 无。"引擎到底收哪些字段"只有读代码才知道——正是"用啥先查找啥"的来源 |
 | 错误码与文案 | 处理函数里的字面量 | 局部有：仅 `/shotburst` 形状被 `tests/test_burst_protocol.cppm` 逐条钉住 |
 | `/param` 的 label 词表 | **已是单源**：`rgl/param_semantics.json` → 生成 `rgl/generated/param_semantics_generated.cppm` | 生成管线（项目已有的先例，本计划就是照它放大） |
 
-`docs/archive/phase10b_plan.md` 里的同款表格是历史记录，不回改、不参与维护。
+`git:docs/archive/phase10b_plan.md` 里的同款表格是历史记录，不回改、不参与维护。
 §10 规则自己写明的三处看不到的地方（原文）：方法不判、只认两种字面量写法、扫描面只有那两个文件。
 
 ## 2. 为什么不再给 §10 打补丁
@@ -369,7 +363,6 @@ error文案} }` 段。B 的代价：`when` 是运行期状态（409 抢槽、锚
   `debug_rpc_exec_impl.cppm`（按 mtime 划面）；已跟踪的生成物 `git diff` 干净 ⟹ `renderTemplate`
   关掉 inja 行语句**没有**改动其他模板的产物字节。
 
-
 **验收读数**（本机，2026-10-19）：`just gates` 四步全绿（build → test → tools-check →
 checks --strict，逐条取退出码）；两个截图锚**逐位不变**且等于登记值（`just shot --name w1`
 → `9dcc8099…`；`--name w2 --set meshlet.assets=false --set meshlet.shadow_lod=-1` →
@@ -468,7 +461,7 @@ tools/rpc/ 新建（拟建；Python，HTTP 用系统 requests——仓库"Python
 
 - 副本清点与 §10 看不到的地方：`rgl/debug_rpc_impl.cppm`（`DebugRpcServer::start`、等待函数）、
   `rgl/debug_rpc_exec_impl.cppm`（`rpcRoutesJson`、`rpcDispatch`、`rpcDispatchPost`）、
-  `rgl/debug_rpc_exec.cppm`（接口注释）、`docs/技术概念.md` §RPC 调试通道、
+  `rgl/debug_rpc_exec.cppm`（接口注释）、`docs/调试通道.md` §RPC 调试通道、
   `docs/风格检查规则.md` §10、`tools/imgqa/engine.cpp`、`tools/cpu_baseline.py`、`tools/regress.py`。
 - 管线可行性：`cmake/RglReflection.cmake` 里 features / param_semantics 两条 render 管线；
   `cmake/ReflectionManifest.cmake` 的输入哈希守卫；`tools/reflection_tool.cpp` 的 render 子命令；

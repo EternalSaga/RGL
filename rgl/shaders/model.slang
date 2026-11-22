@@ -39,7 +39,7 @@ ByteAddressBuffer modelVertexBuffer;
 // 纹理采样（Phase 3）：Texture2D<float4> + SamplerState（SPIR-V OpTypeImage + OpTypeSampler 对）。
 // 元素类型必须 float4（RGBA 纹理）：标量 Texture2D<float> 的 Sample 按 Slang 语义返回标量
 //（SPIR-V 抽首分量），albedo 变 (R,R,R) 广播——2026-08-27 三驱动交叉测试复盘，
-// 见 docs/archive/heap_texture_research.md §九.2。
+// 见 git:docs/archive/heap_texture_research.md §九.2。
 // binding 1 → resource heap 的 SAMPLED_IMAGE 描述符槽（vkWriteResourceDescriptorsEXT 写入）；
 // binding 2 → **独立 sampler heap** 的 sampler 描述符槽（SamplerLibrary::ensureShared 经
 // vkWriteSamplerDescriptorsEXT 写入；mapping 走 HEAP_WITH_CONSTANT_OFFSET，偏移写在
@@ -47,7 +47,7 @@ ByteAddressBuffer modelVertexBuffer;
 // image sampler 用；两枚 heap 由 Renderer::bindDescriptorHeaps 每帧绑定）。
 // ⚠ 不用 pEmbeddedSampler 内嵌形态：spec 称对 OpTypeSampler 同等适用（spike 验的是 GLSL 组合
 // sampler2D），但主工程对 Slang 的 OpTypeImage+OpTypeSampler 分离对实测采样恒 0
-//（docs/archive/heap_texture_research.md §八 矩阵 ❌ 行；现行定性
+//（git:docs/archive/heap_texture_research.md §八 矩阵 ❌ 行；现行定性
 // docs/DESCRIPTOR_HEAP_SPEC.md §九.7）。
 // 无纹理/无 uv 的 primitive 绑白 1×1 纹理（纹理首槽 = 白，ensureWhiteTexture 带契约断言，shader 路径单一）。
 [[vk::binding(1, 0)]]

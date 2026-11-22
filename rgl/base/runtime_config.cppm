@@ -1632,7 +1632,7 @@ export struct RuntimeConfig {
 };
 
 /**
- * 解析器键轨迹（`DiagnosticsKeyTrace` 同形，债-11：docs/archive/gate_lint_plan.md §3-B 的
+ * 解析器键轨迹（`DiagnosticsKeyTrace` 同形，债-11：git:docs/archive/gate_lint_plan.md §3-B 的
  * 未知键 lint + 覆盖率护栏回灌 runtime.lua）。键名书写与 Lua 路径一致，嵌套块字段用
  * `表名.字段`（如 `meshlet.shadow_lod`）；数组形字段（headless_size/win_size 的 [1][2]）
  * 无键名，只记表名一个键。本 loader 没有门回显行 ⟹ 判据表叫 KnownKeys 而非 EchoKeys：

@@ -46,7 +46,7 @@ add_custom_target(source_checks ALL
 #      （集合机械取自 rgl/generated/*_types_generated.cppm，**别在此抄名单**）。
 #      2026-10-12 从"出现即 ERROR"**窄化**而来：全禁的理由（stride ≥16B 对齐与 C++ sizeof
 #      静默偏离）经实测只在 std430 口径下成立，项目全量 `-fvk-use-scalar-layout` 下
-#      ArrayStride 就是 sizeof —— 完整实测与理由 → docs/archive/constantbuffer_迁移计划.md §8。
+#      ArrayStride 就是 sizeof —— 完整实测与理由 → git:docs/archive/constantbuffer_迁移计划.md §8。
 #   R4 StructuredBuffer 元素 stride 对账（tools/check_spirv_stride.py）：现场编探针断言
 #      SPIR-V `ArrayStride` == 反射生成物 `sizeof`。**R3 能窄化的前提就是这条**：R3 管
 #      "只准用有契约的类型"，R4 管"有契约的类型 stride 真的对"，合起来才闭合灰屏风险。

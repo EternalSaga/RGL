@@ -1,16 +1,9 @@
 # 物理模块化（a+c）：构建期可选 + 契约隔离
 
-> 状态：**现行 · 进行中**（2026-11-18 立项，用户拍板 a+c；**第 1–2 段已落地**：
-> 契约搬家 + 帧钩子调度解耦 + 渲染闭包机器规则；实测读数与偏离 → §8。
-> 第 3 段（`RGL_PHYSICS` 构建开关）/ 第 4 段（护栏与沉淀）未开工。
-> 第 1–2 段产物**尚未 git commit**，回滚 = 丢弃工作树改动。
-> a = `RGL_PHYSICS=OFF` 能编出不带 Jolt 的渲染器；c = 场景/渲染契约不再 import 物理，
-> 只有组合根同时看见两边。
->
 > 本文只回答：现状是什么、目标形状是什么、分几段做、每段的验收与回滚、哪些事明确不做。
 > 执行时在 §8 逐段写实测读数与偏离，**不要另开一份进度文档**。
 > 相关：`AGENTS.md` 项目哲学第 1/2 条（单一来源、访问路径必须消费来源）、
-> `docs/技术概念.md` 的模块表与构建段、`rgl/CMakeLists.txt`（模块清单唯一真相源）、
+> `docs/架构.md` 的模块表 / `docs/构建.md`、`rgl/CMakeLists.txt`（模块清单唯一真相源）、
 > `tools/checks/rules_layers.py`（分层规则唯一真相源）。
 
 ## 0. 结论
@@ -177,7 +170,7 @@
 ### 第 4 段：护栏与沉淀
 
 1. `rules_layers.py` 加闭包规则（§3 第一行），附阳性锚点记录。
-2. `docs/技术概念.md` 的模块表/构建段记 `RGL_PHYSICS` 与「登记清单 ≠ 编译清单」；
+2. `docs/架构.md` 的模块表/构建段记 `RGL_PHYSICS` 与「登记清单 ≠ 编译清单」；
    CMake 清单注释写清两者区别与物理模块的可选性。
 3. 可选：把 verify-nophys 加成 Justfile 配方。
 4. 不新增 AGENTS 条目：这是任务规划，不是每次开工都要读的路由或硬性禁令；机器判据才是防线
@@ -306,7 +299,7 @@ rgl/base/scene_context.cppm、rgl/base/physics_types.cppm、rgl/base/physics_sce
    第 4 段要立的机器判据是「`rlgfx`/`rlframe` 的传递 import 闭包里不许出现 `physics*`」，名字带
    `physics` 前缀让那条规则按前缀就能认（不必维护一份"哪些模块算物理"的名单，名单 = 第二个真相源）。
    代价：`rgl/base/physics_presets.cppm` 的**内容**是物理侧的预设出口，不在"预设"命名族里，
-   找它的人要先知道这件事（已写进文件头与 `docs/技术概念.md` 模块表）。
+   找它的人要先知道这件事（已写进文件头与 `docs/架构.md` 模块表）。
 2. **计划外动了护栏工具**（`tools/checks/config.py` + `rules_ecs.py`，见上）。这是"搬家必须带着
    扫描面走"，不是新增功能。
 3. **`physics_scene.cppm` 的 `import scene_context;` 留着没删**：它接口声明里其实不用到渲染契约的

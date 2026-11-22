@@ -132,7 +132,7 @@ std::optional<AssetProfile> loadAndMergeProfile(const std::string& modelFile, Gl
 	const uint32_t mats = countDistinctMaterialIndices(model);
 	orThrow(reconcileAssetCounts(*profile, prims, mats), "资产 sidecar 对账失败");
 	orThrow(applyProfileStyles(model, *profile), "资产 sidecar 风格合并失败");
-	// 生效证据（申报 ≠ 发射权：门开了到底吃没吃到，得在日志里读得到，不能只靠截图反推）
+	// 生效证据（谁申请不等于谁执行：门开了到底吃没吃到，得在日志里读得到，不能只靠截图反推）
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("asset profile: {} ← {} 生效 unitScale={} prims={} mats={} styles={}",
 			modelFile, sidecarPathFor(modelFile), profile->asset.unitScale, prims, mats,
@@ -516,7 +516,7 @@ void uploadEnvironment(Resources& resources, Environment& env, DeviceContext& de
 /** 风格 → 管线规格名（GltfPrimitive 适配层；判据本体 = scene_config::resolvePipelineSpecName，
  *  搬出去的理由 = 那条 blend 护栏要能被 `just test` 打到，而 main 的模块分区只有可执行文件
  *  能 import。原 forward 半边（styleMap + 缺 style 抛错）已随刀②.2 删除，
- *  docs/archive/图变体收敛_plan.md §5。 */
+ *  git:docs/archive/图变体收敛_plan.md §5。 */
 std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimitive& prim) {
 	// prim.style = sidecar 精确名登记的装载期投影（nullopt = 未登记 ⟹ 查序自行回落 pattern）
 	return resolvePipelineSpecName(scene, prim.materialName, prim.unlit, prim.alphaModeBlend,

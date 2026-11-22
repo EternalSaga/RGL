@@ -32,7 +32,7 @@ namespace RGL {
 // blit，~530 行）在 texture_upload 模块；本模块只管"解码/校验/调用序契约/去重"。
 //
 // 批次 1 重构（2026-08-28）：原 TexturePool 类持有资产 + 描述符存储（main 局部对象 = UAF
-// 根因：块尾析构第 0 帧前释放纹理 BO，docs/archive/heap_texture_research.md §12.6）。现为无状态
+// 根因：块尾析构第 0 帧前释放纹理 BO，git:docs/archive/heap_texture_research.md §12.6）。现为无状态
 // 工具函数，注册产物（TextureAsset）落 main 装配层持有的 AssetTable（所有权规则
 // §12.7 ① 在此首次落地）；共享 sampler 同步移入 SamplerLibrary::ensureShared。
 

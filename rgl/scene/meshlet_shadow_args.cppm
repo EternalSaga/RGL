@@ -47,7 +47,7 @@ import shader;        // BakedBindingMapping（Ⓐ 烘入 mapping 对账；同�
  * buffer 边界 VUID 只能由一条闭式判据守）。本模块只做「按公式校验 → 不过就出声拒写」，
  * 自算第二个偏移 = 造第二个真相源，而它漂了的症状是画错几何而不是报错。
  *
- * ## 生命周期红线（AGENTS §生命周期红线 / docs/archive/issue_history.md 的 UAF 先例）
+ * ## 生命周期红线（AGENTS §生命周期红线 / git:docs/archive/issue_history.md 的 UAF 先例）
  * 本服务持一张 GPU buffer，**必须比 Renderer 活得久**（★M-1b 起 Renderer/执行器只持裸指针）。
  * 装配层声明序 = `wireMeshletPostRegistration` 返回的 `unique_ptr`，落在 main 的 try 块里
  * **先于 `backEnd`** 声明（析构序在其后）；🔴 不得放进 `main()` 的局部块——块尾析构 =

@@ -7,7 +7,7 @@
 
 引擎外部调试接口的能力清单：有哪些端点、各收哪些请求字段、各回哪些响应字段、错误文案是什么。
 门 `diagnostics.rpc` 默认关；端口 = `diagnostics.lua` 的 `rpc_port`（默认 8788，只绑 127.0.0.1）。
-机制与线程/时序模型 → `docs/技术概念.md` §RPC 调试通道；本文只放**字段级参考**。
+机制与线程/时序模型 → `docs/调试通道.md`；本文只放**字段级参考**。
 
 ## 回包总形状
 
@@ -49,7 +49,7 @@
   - `pages`（object[]，见共享结构 `statePage`）每个参数页一条（label 发现面，/param 按 label 寻址）
   - `render`（object，见共享结构 `stateRender`）窗口/渲染尺寸与生效倍率（像素类判据的口径记录）
   - `graph`（object，见共享结构 `stateGraph`）渲染图快照（开关是否真的生效的唯一观测面：无选中时 highlight 零 draw，画面本来就不该变）
-  - `capabilities`（object，见共享结构 `stateCapabilities`）渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）
+  - `capabilities`（object，见共享结构 `stateCapabilities`）渲染能力快照（git:docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）
   - `fsr`（object，见共享结构 `stateFsr`）FSR 生效快照（能力观测批 2）：FSR 是图外 compute、不在编译图里 ⟹ 它的判据吃不到 capabilities 段，单给一段。申报侧（gateOpen/temporalConfig）与生效侧（usable/temporalEffective/尺寸/jitter）分列，「申报了没生效」的差就是本段的读数对象
 
 ### `POST /camera`

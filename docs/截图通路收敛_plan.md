@@ -1,11 +1,5 @@
 # 截图通路收敛：删 `llm_debug` 配置路，统一到 RPC
 
-> **状态：历史**（2026-11-06 结案；2026-10-17 立项，刀 0–3 与刀 4 改名同日落地）。
-> 本文保留作**裁决、删除面盘点与读数记录**；现行口径 = `docs/测试时间成本.md` §0（已执行记录）
-> + skill `rgl-verify`（出图只有 RPC `/shot` 一条路，没有配置键）。
-> ⚠ 刻意**未搬** `docs/archive/`：它仍是 `tools/smoke.py` / `tools/regress.py` /
-> `docs/测试时间成本.md` 里「§3 删除面」的指针目标，搬走要同步那几处指针——要搬单独一刀搬。
-
 ## 结案记录（2026-11-06）
 
 先决 = RTAO 双通道那一刀（`aa9a40a`，`ao.mode = "ssao" | "rtao"`）已落地并验收，之后才动工具。
@@ -37,7 +31,6 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
    「这个名字不必保留——RPC 通道是更平凡、能干更多事的名字」。§3 那句「建议改名为 capture-sink
    一类」因此落地为 `rgl/capture_sink.cppm` + `rgl/capture_sink_impl.cppm`（日志前缀同步），
    而 `LlmDebugConfig` 这个"只装 file 的参数袋"随模式一起删除。
-
 
 ## 0. 一句话
 
@@ -110,7 +103,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 - `tools/imgqa/` **46 处**：删 `runEngineOnce`、`applyLlmShotGate`、`overrideLlmShot` 三字段；
   `shadow-softness` / `shadow-kernel-scale` / `probe` 三台仪器改 RPC 形态。
   ⚠ `just analytic`（闭式解探针）走 `runEngineOnce` = llm 形态，**在删除射程内**——
-  与 `docs/archive/图变体收敛_plan.md` §6 那条"删 forward 前要先重立探针"**撞同一处代码**，两件事要合排。
+  与 `git:docs/archive/图变体收敛_plan.md` §6 那条"删 forward 前要先重立探针"**撞同一处代码**，两件事要合排。
 - `qa/configs/{analytic,ssr_rig}/runtime.lua` 改 `llm_debug=false` + `rpc=true`。
 
 ## 4. 🔴 已知代价（明确接受，不许假装能补齐）
@@ -148,6 +141,6 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 
 - `qa/configs/{nm_rig,env_band}/runtime.lua:5` 指 `/shotburst` 的 409 在 `:365`，实际在 `:376-378`
   （`/shot` 的在 `:300-303`）。
-- `docs/技术概念.md:377-385` 端点表缺 `/resize`、`/pass`；`/shotburst` 参数缺 `attachment`、`start_frame`。
-- `docs/archive/gate_lint_plan.md:89-96` 的 `GateEnv` 列 6 字段，代码 `gate_lint.cppm:37-41` 只有 3 个。
+- `docs/调试通道.md` 端点表缺 `/resize`、`/pass`；`/shotburst` 参数缺 `attachment`、`start_frame`。
+- `git:docs/archive/gate_lint_plan.md:89-96` 的 `GateEnv` 列 6 字段，代码 `gate_lint.cppm:37-41` 只有 3 个。
 - `tools/imgqa/imgqa.h:176`「单张精确钉帧仍只有它」（§1 已述）。

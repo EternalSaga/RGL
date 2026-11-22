@@ -1,11 +1,5 @@
 # RTGI 立项（光线追踪间接光：地基、三条硬账、判据设计、裁决点）
 
-> **状态**：**现行（已落地）**。2026-10-24 立项；2026-11-02 `rtgi.enabled` 翻出厂默认 on
-> （出厂图从此含 GI，见 `docs/还债总账.md` 的出厂锚声明块与 `docs/rtgi批2_场景TLAS.md`）。本文保留
-> **立项论证 + 判据设计 + 裁决点**；实现进度与读数 → `docs/rtgi批1_加速结构装配.md`、
-> `docs/rtgi批2_场景TLAS.md`、`docs/rtgi_gt_参考路径追踪.md`。立项时的三条硬账与四个拍板点仍是
-> 设计依据，但「要不要做」已由 2026-11-02 的默认开启回答。
->
 > 🔴 **与 `docs/mdi_plan.md` P7 的关系 = 本文曾是翻案申请，2026-11-02 已获批并落地。** P7 判的是
 > 「GI 路线不开」，`docs/vulkan_extensions_2025_调研.md` 判的是光追扩展「不引入」——后一条的
 > **理由原文**是"项目无 RT 路线"，该前提已随 RTGI 落地消失，**那条判定必须重开**，不许继续引用
@@ -67,7 +61,7 @@
 ### 3.1 渲染图形态：RT 的 barrier 归谁发
 
 - **事实**：`RgPassKind` 至今只有 `drawMesh` / `blit` / `drawLight`，没有 compute；D1 定案 =
-  扩资源词表（buffer 档 + storage 读写）+ **第一版 plan-only，发射权不许交给图**；B3（compute
+  扩资源词表（buffer 档 + storage 读写）+ **第一版 plan-only，不许让图发 barrier**；B3（compute
   pass 进图 / 图代发 barrier）明确不做 → `docs/compute_调研.md` §6 D1、§7、§7.22。
 - **后果**：RT 会是又一条图外编舞（`OffGraphWorkTable` + sandwich 钩子 + `offgraph_sync` 边名 +
   L1 应发次数账常开）。这套机制已经能跑，但每加一个图外消费者都要人手工申报一遍依赖，**而申报错了
@@ -675,7 +669,6 @@ masked 几何）⟹ 判据写得出来。
   **自洽校验**：去索引池 3,111,330 三角 − 簇 L0 2,832,120 三角 = **279,210** = DS 副本数，分毫不差
   ⟹ 两个数与"差值就是 DS"这个解释互相咬合，不是各抄一份。
 
-
 ```
 L0 indices     8.5 MB (8bit)
 vertex remap  11.9 MB (32bit, L0)
@@ -732,7 +725,6 @@ L0 用**每簇 8bit 局部索引 + 一张 remap 表**——这正是簇化省显
 ⚠ 这件事改的是**共享 .slang**，不在打包器——去索引路（路 A）根本不经过 packer。
 另订正一处口径漂移：**82% 是逐三角形口径**，旧注里的 92% 是**逐 primitive** 口径（loader 注释已写清），
 两个数不是矛盾，抄错口径会以为资产变了。
-
 
 ```
 uv handedness  82.00% negative (2322319 / 2832120 tris, loader 同法逐三角 Jacobian)

@@ -1,10 +1,5 @@
 # RTGI 实时路径（形式 2）：设计与落地状态
 
-> **状态**：`现行（实现中）`（2026-11-05 立；同日 trace / 时域 / 去噪三刀落地，门默认关）。
-> 上游：`docs/rtgi_plan.md` §8（三种写法），`docs/compute_调研.md` §2 / §6 D1（compute
-> 进入渲染图的挂账与触发条件），`docs/rtgi_gt_参考路径追踪.md` §5.5（表面探针读数、已有
-> 仪器、离线 bin 的五条前置约束）。
->
 > 前半（§0–§4）是设计与图扩展，后半（§5–§7）是**已落地状态 + 读数 + 下一刀**。
 > 读当前实现先看 §5/§6；读设计理由看 §0–§4。
 
@@ -19,7 +14,7 @@
 3. 它作为渲染图的节点存在。第一刀已落地：`RgPassKind::compute` + 图像 storage 读写 +
    `ComputeRegistry` + 执行器 dispatch 分支（2026-11-05）。`docs/compute_调研.md` §6 D1 里
    「执行器分发明确不做」那句是当时的**推迟**，推迟条件（形式 2/3 开工）已成立；**barrier
-   发射权仍未交给图**（plan-only 不变，buffer 侧仍走模块）。
+   barrier 仍由模块发**（plan-only 不变，buffer 侧仍走模块）。
 4. 图的扩展量是有限的，而且大部分机器已经在了：半分辨率附件（SSR 已有）、跨帧历史附件（TAA 已有）、
    渲染目标缓存跨 resize 的稳定槽号（已有）、`makeMappedCompute` 与描述符堆（已有）、
    逐 pass GPU 计时（已有）。当时真正缺的三样——compute 档、图像 storage 用法、compute 条的
@@ -153,7 +148,7 @@ trace 要读 G-buffer 与 depth。`ao` 只读 depth，与实时链没有依赖�
    组数由执行器按 `sizeFrom` 附件的 extent 与 `computeWorkgroup` 算好传进来（口径 =
    `computeDispatchGroups`，节点体不再算一遍）。
    这样「模块仍然知道自己真实发了什么」，`layoutDrift` 那类对账不会变成恒真——barrier 的
-   发射权仍然没有被图拿走，图只发它本来就负责的图像布局转换。
+   barrier 仍由模块发，图只发它本来就负责的图像布局转换。
 
 ### 3.3 附件、历史和乒乓
 

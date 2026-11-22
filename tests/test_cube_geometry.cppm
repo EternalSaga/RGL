@@ -8,7 +8,7 @@ module;
 //
 // ## 为什么值得钉
 //
-// docs/archive/issue_history.md 记录的 cottage 越界读（`idx*3` 应 `idx*2` + 三角形
+// git:docs/archive/issue_history.md 记录的 cottage 越界读（`idx*3` 应 `idx*2` + 三角形
 // 索引全局位/组内位混用）症状是"偶发 + 区域固定 + 随构建时序变"——典型的索引数据
 // 契约破坏形态。cube 是全项目唯一的内建索引几何，且 state_kit.cppm:32 注释自述
 // "硬编码 cube 绕序未验证"（opaque 段 cull=eNone，绕序在渲染端从未被真正检验）——

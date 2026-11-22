@@ -111,7 +111,7 @@ return {
                 { name = "graph", kind = "object", shape = "stateGraph",
                   note = "渲染图快照（开关是否真的生效的唯一观测面：无选中时 highlight 零 draw，画面本来就不该变）" },
                 { name = "capabilities", kind = "object", shape = "stateCapabilities",
-                  note = "渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）" },
+                  note = "渲染能力快照（git:docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）" },
                 { name = "fsr", kind = "object", shape = "stateFsr",
                   note = "FSR 生效快照（能力观测批 2）：FSR 是图外 compute、不在编译图里 ⟹ 它的判据吃不到 capabilities 段，单给一段。申报侧（gateOpen/temporalConfig）与生效侧（usable/temporalEffective/尺寸/jitter）分列，「申报了没生效」的差就是本段的读数对象" },
             } },

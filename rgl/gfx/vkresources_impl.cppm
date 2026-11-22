@@ -140,7 +140,7 @@ static void poisonHeapUserSlots(RGL::VmaDescriptorHeap& heap, std::string_view n
  * 容量构成与槽位分区契约见接口注释。实现：运行时查询
  * VkPhysicalDeviceDescriptorHeapPropertiesEXT——统一步长 = max(bufferDescriptorSize,
  * imageDescriptorSize)（image 描述符（SAMPLED_IMAGE）比 buffer 描述符宽：RADV 64B > 16B，
- * docs/archive/heap_texture_research.md Q1，32B 为旧 Mesa 首测值；运行时查询，勿硬编码）；
+ * git:docs/archive/heap_texture_research.md Q1，32B 为旧 Mesa 首测值；运行时查询，勿硬编码）；
  * reservedSlots = ceil(minResourceHeapReservedRange / 步长)（NVIDIA = 96768B → 3024 槽
  * @32B 统一步长，16B 步长时代旧值 6048 槽；RADV/Intel = 0）；userSlots = geometry +
  * texture + runtime 三段固定容量；capacity = reserved + userSlots；实测值打日志。
@@ -150,7 +150,7 @@ std::expected<RGL::VmaDescriptorHeap, Error> Resources::createDescriptorHeap() {
 
 		auto& heapProps = props.get<vk::PhysicalDeviceDescriptorHeapPropertiesEXT>();
 		// Phase 3 统一步长：image 描述符（SAMPLED_IMAGE）比 buffer 描述符宽
-		//（RADV 64B > 16B，docs/archive/heap_texture_research.md Q1；32B 为旧 Mesa 首测值），slot 步长取 max（运行时查询，勿硬编码）
+		//（RADV 64B > 16B，git:docs/archive/heap_texture_research.md Q1；32B 为旧 Mesa 首测值），slot 步长取 max（运行时查询，勿硬编码）
 		uint32_t bufferSize = static_cast<uint32_t>(heapProps.bufferDescriptorSize);
 		uint32_t imageSize = static_cast<uint32_t>(heapProps.imageDescriptorSize);
 		uint32_t descriptorSize = std::max(bufferSize, imageSize);

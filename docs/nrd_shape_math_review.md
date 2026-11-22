@@ -1,13 +1,5 @@
 # NRD shape 去噪尾数学审查（论文基础 × 物理假设 × Bistro 材质）
 
-> 状态：**调研**（2026-11-20）。本文前半是对自研 NRD 形状去噪尾（门 `rtgi.nrd_shape` /
-> `rtgi.nrd_split_tail`，交付态 = M1 递归 + M2 双速历史 + M2b 帽 12 + M3 缩核 + 噪点批双线性取格
-> + B′ 粗糙度感知法向门 + P4 湿面能力组）的一次**纯数学审查**；§7 是随后的逐条对账台账
-> （含 2026-11-20 的真实面实测与判负/挂起结论）。从 SVGF / A-SVGF / ReBLUR / ReLAX /
-> Salvi 方差裁剪的公开算法出发，逐式核对空间与时间两条链，用独立数值实验验证。
-> **审查部分不改任何产品代码**；§7 的实测批只动诊断读回白名单（`d758a978`），不改渲染语义。
-> 数值工装与复现命令 → `review/nrd_math/README.md`（脚本固定种子）；读数台账 → `docs/nrd_shape_plan.md`。
->
 > 审查基线 = HEAD `87e440c8` + 工作树未提交的噪点批 / B′ 改动（`rtgi_nrd_temporal.comp.slang` 的
 > `nrdTemporalBilinear`、`rtgi_atrous_kernel.slang` 的按臂特化等）。行号以审查时的工作树为准。
 >

@@ -1,5 +1,5 @@
 // Phase 7b+（spike）：静态 shader DGC 的 per-entry 序列流扇出 kernel
-// （docs/archive/radv_static_dgc_spike.md §3.3）。
+// （git:docs/archive/radv_static_dgc_spike.md §3.3）。
 //
 // 布局出处（本刀换轨）：候选表与序列行的元素类型来自 `cull_tables.slang`（可 import 的契约单元，
 // 与 cull.comp.slang **同一份**），经反射同时喂给 C++ 侧。本文件不再出现步长常量与字节偏移：

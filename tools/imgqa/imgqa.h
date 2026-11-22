@@ -101,7 +101,7 @@ struct Vec3 {
 /// 线性 HDR → 屏幕字节（曝光 → ACES → sRGB → 8bit）。这是「该是多少」的最终答案。
 [[nodiscard]] std::array<int, 3> toBytes(Vec3 linear, double exposure = 1.0);
 
-// ── G-buffer 8bit 量化往返（deferred 路线，2026-10-18 探针重立，docs/archive/图变体收敛_plan.md §6.1-1）──
+// ── G-buffer 8bit 量化往返（deferred 路线，2026-10-18 探针重立，git:docs/archive/图变体收敛_plan.md §6.1-1）──
 // deferred 的着色输入过两张 8bit 通道（gbuffer_contract.cppm：albedo = rgba8_srgb、
 // metalrough = rgba8_unorm .r=metal .g=rough），最终像素闭式必须吃**往返后**的值；
 // 法线 rg16_snorm 在探针场景（轴对齐 N）往返精确无损，不建模。
@@ -957,7 +957,7 @@ struct JudgmentInfo {
 // 为什么相邻帧差是 TAA 的正确观测量：细杆这类亚像素宽度的高对比边缘，光栅化按像素中心
 // 判覆盖 ⇒ 机位亚像素移动时覆盖状态**硬翻转**（不是渐变）= 闪烁。TAA 的作用正是把不同
 // 采样相位的估计在时域上平均掉。所以"关 TAA 逐帧差大、开 TAA 逐帧差小一个量级"就是
-// "时域累积确实在生效"的像素级证据（docs/archive/taa_plan.md §6 硬判据）。
+// "时域累积确实在生效"的像素级证据（git:docs/archive/taa_plan.md §6 硬判据）。
 //
 // ⚠ 两个会让这条判据变成假绿的设计错误（都写进实现注释，勿删）：
 //  ① **静止机位下 TAA 关 = 逐位相同 = 零信号**。必须有亚像素运动在场，且运动由
@@ -1203,7 +1203,7 @@ int cmdRtgiDolly(const std::string& configDir, const std::string& configBDir,
     int refWarm, double probe, double edgePct, const std::string& attachment,
     bool noRoundtrip, const std::string& outDir);
 
-/// 时域阳性锚点（批 12.6 T4，docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
+/// 时域阳性锚点（批 12.6 T4，git:docs/archive/taa_plan.md §6）：细线靶（`aa_target`）+ **静止机位**，
 /// 量「相邻帧逐像素差」在「只抖不滤（feedback=1）」与「滤波（feedback=0.12）」两态下的
 /// 比值（另配 TAA 全关的确定性地板组）。三条硬判据，理由见 temporal.cpp 头注释。
 /// 采集走 `/shotburst`（连续 N 帧）——用 `/shot` 逐张拍不出任何结论。
@@ -1405,7 +1405,7 @@ int cmdTemporalTailCamera(const std::string& camera, double angleDeg, double gat
 int cmdTemporalTailStep(const std::string& camera, double stepDist, int burst, int warm,
     double tau, int margin, bool fsr = false, bool nrd = false);
 
-/// 逐杆覆盖率对拍闭式（批 12.6 T4，docs/archive/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
+/// 逐杆覆盖率对拍闭式（批 12.6 T4，git:docs/archive/taa_plan.md §7 第 10 条）：单帧量阶梯杆的
 /// 「黑度积分 vs 投影宽度」，TAA 关应当被二值覆盖量化破坏、TAA 开应当贴合闭式。
 /// 与采集时序无关（这是它优于逐帧差的地方）。
 /// @param warm    预热帧数（feedback=0.88 的时间常数 ≈8.3 帧，预热不足会把初始黑历史

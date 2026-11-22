@@ -122,7 +122,7 @@ export class Renderer {
 	 *   （候选表空）时 drawFrame 全路径不碰 culling = 行为中性）
 	 * @param dgc DGC 命令生成子系统（Phase 7b NVIDIA 路；main 仅 graphicsIndirect=true
 	 *   时构造，否则 null → 看 dgcStatic / 读回重放）
-	 * @param dgcStatic 静态 shader DGC 路（RADV spike，docs/archive/radv_static_dgc_spike.md；
+	 * @param dgcStatic 静态 shader DGC 路（RADV spike，git:docs/archive/radv_static_dgc_spike.md；
 	 *   main 按 staticGraphicsIndirect + diagnostics.dgcStatic 条件构造，null = 关）
 	 * @param highlightPlan 批 B2-5：highlight 装饰**实际落图的那张申报单**（门没开 / 图形态
 	 *   不支持 = `applicable = false`，本参数整体空转）。非空即登记为「可动态撤回」——
@@ -347,7 +347,7 @@ export class Renderer {
 	/**
 	 * 图声明面只读访问（能力观测批 1：`/state` 能力段取脏位；同 getRenderGraphRef 惯例）。
 	 * ⚠ 名单类内容**不从这条访问取**——能力段吃的是 getRenderGraphRef() 的编译产物，
-	 * 这里只问「声明侧有没有变更还没落图」（`docs/archive/能力观测_plan.md` §3.1）。
+	 * 这里只问「声明侧有没有变更还没落图」（`git:docs/archive/能力观测_plan.md` §3.1）。
 	 * @return DynamicRenderGraph const 引用
 	 */
 	[[nodiscard]] const RGL::DynamicRenderGraph& dynamicGraphRef() const { return graph; }
@@ -1030,7 +1030,7 @@ export class Renderer {
 	vk::DeviceAddress heapAddress = 0;
 	// 批 11.3-1d：FTIZB 硬阴影 IZB 数据层（门 = shadowFormPlan().consumeIzbMask 且图含
 	// drawLight "light" pass；**门关 = 恒 nullptr，零分配零命令逐位不变**，
-	// docs/archive/hfts_izb_plan.md）。extent 变化重建（重建前 waitIdle，同 RT 缓存规则）。
+	// git:docs/archive/hfts_izb_plan.md）。extent 变化重建（重建前 waitIdle，同 RT 缓存规则）。
 	std::unique_ptr<RGL::IzbShadow> izbShadow;
 	// 批 11.6d-2：EVSSM 矩图数据层（门 = shadowFormPlan().buildEvssmMoments 且 deferred；
 	// **门关 = 恒 nullptr，零分配零命令逐位不变**，同 izbShadow）。

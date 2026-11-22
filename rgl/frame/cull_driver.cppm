@@ -54,7 +54,7 @@ export class CullDriver {
 	 * @param vkGpuCull culling 数据通路（nullptr = culling 不存在）
 	 * @param vkDgc DGC 命令生成 IES 路（nullptr = 非 NVIDIA 全 DGC 路；优先级最高）
 	 * @param vkDgcStatic 静态 shader DGC 路（nullptr = 关；RADV spike，
-	 *   docs/archive/radv_static_dgc_spike.md——IES 路缺席时接管 opaque 段，两者皆 null 走重放）
+	 *   git:docs/archive/radv_static_dgc_spike.md——IES 路缺席时接管 opaque 段，两者皆 null 走重放）
 	 * @param framesInFlight 帧 slot 数（= Renderer::MAX_FRAMES_IN_FLIGHT，cull CB/fence 按 slot 分配）
 	 * @param vkSync 图外同步发射账（Renderer 成员，声明在 `cullDriver` **之前** ⟹ 构造期已存在；
 	 *   本类只把它转交给 `GpuCull::recordCullPass`，自己不发边）

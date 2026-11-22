@@ -1,6 +1,6 @@
 // izb_create.comp.slang —— 批 11.3-1c：IZB 创建 dispatch（grid-of-lists 原子插入）
 //
-// FTIZB 2015 pass3 的 spike 版（docs/archive/hfts_izb_plan.md §4.1-1c；数据布局按 2016 TVCG：
+// FTIZB 2015 pass3 的 spike 版（git:docs/archive/hfts_izb_plan.md §4.1-1c；数据布局按 2016 TVCG：
 // **地址即像素索引**——node 数组按像素 ID 索引，一个可见像素至多一个节点，无节点池
 // 溢出问题；head/next 存像素 ID，NONE = 0xFFFFFFFF 哨兵）。
 //

@@ -1,7 +1,7 @@
 module;
 /**
  * test_izb_mask —— [gpu] 批 11.3-1d：光空间保守光栅 × IZB 走链 → 可见性 mask
- * （docs/archive/hfts_izb_plan.md §4.1-1d 的算法核心；FTIZB pass5 点采样退化版）
+ * （git:docs/archive/hfts_izb_plan.md §4.1-1d 的算法核心；FTIZB pass5 点采样退化版）
  *
  * ## 链路（一帧内）
  *

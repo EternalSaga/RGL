@@ -12,11 +12,11 @@ return {
     texture_force_size = 0,     -- 纹理近邻缩放强制 N×N（尺寸阈值实验；0 = 关）
     texture_force_white = false,-- 纹理全白填充（"均匀内容不 fault"假设）
     texture_force_unorm = false,-- 纹理上传强制 UNORM（sRGB 嫌疑隔离）
-    profiler = 0,           -- Phase 9 CPU zone profiler：帧窗口 N（0=关；最近 N 帧，退出 dump 到 profiles/，见 docs/archive/phase9_plan.md）
-    imgui = false,          -- Phase 10 IMGUI 调试面板总开关（true=帧末渲染 UI + 输入拦截；headless 无窗天然关，见 docs/archive/phase10_plan.md）
-    config_reload = false,  -- Phase 10 批 10.3 配置热重载（true=帧边界轮询源 configs/：scene.lua spin/exposure/env 强度、camera.lua 调参、log_level.json；imgui 开关本身需重启，见 docs/archive/phase10_plan.md）
-    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 rgl/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 docs/archive/phase10_plan.md）
-    picking = false,  -- Phase 10 批 10.5 GPU id 点选 + 批 10.7 选中高亮（true=编译图期追加 object_id pass（r32ui 写 objectIndex+1，点选回读 1 texel 反查 entity 进面板）+ highlight pass（琥珀高亮叠加成片，按材质过滤=同材质实体一起发光）+ 面板自动切"选中"页 + Esc 取消；默认关=图逐位同，见 docs/archive/phase10_plan.md）
+    profiler = 0,           -- Phase 9 CPU zone profiler：帧窗口 N（0=关；最近 N 帧，退出 dump 到 profiles/，见 git:docs/archive/phase9_plan.md）
+    imgui = false,          -- Phase 10 IMGUI 调试面板总开关（true=帧末渲染 UI + 输入拦截；headless 无窗天然关，见 git:docs/archive/phase10_plan.md）
+    config_reload = false,  -- Phase 10 批 10.3 配置热重载（true=帧边界轮询源 configs/：scene.lua spin/exposure/env 强度、camera.lua 调参、log_level.json；imgui 开关本身需重启，见 git:docs/archive/phase10_plan.md）
+    shader_reload = false,  -- Phase 10 批 10.4 shader 热重载 L1（true=帧边界 fork slangc 全量重编源 rgl/shaders/ 并同签名守卫换入；接口契约变化保留旧管线提示重启；slangc/源目录缺失降级关，见 git:docs/archive/phase10_plan.md）
+    picking = false,  -- Phase 10 批 10.5 GPU id 点选 + 批 10.7 选中高亮（true=编译图期追加 object_id pass（r32ui 写 objectIndex+1，点选回读 1 texel 反查 entity 进面板）+ highlight pass（琥珀高亮叠加成片，按材质过滤=同材质实体一起发光）+ 面板自动切"选中"页 + Esc 取消；默认关=图逐位同，见 git:docs/archive/phase10_plan.md）
     -- ── 阴影键已迁出（批 N6a 迁出、N6b 断根，docs/shadow_routes_plan.md §2 红线 2）──
     -- shadow_pass / shadow_pcss / shadow_evssm / pcss_sun_degrees / pcss_search_radius /
     -- pcss_max_penumbra / izb_shadow / izb_grid / izb_dump_frame 在本文件**出现即启动失败**
@@ -38,7 +38,7 @@ return {
     cull_replay = "cpu",
 
     -- 债-120：RADV 静态 shader DGC 路（staticGraphicsIndirect 设备的 spike 门，默认关，
-    -- spike 全文 → docs/archive/radv_static_dgc_spike.md）。设备有 static 而无
+    -- spike 全文 → git:docs/archive/radv_static_dgc_spike.md）。设备有 static 而无
     -- graphicsIndirect、且本键开、且全集非空 ⟹ 构造 DgcStaticCommands：streams buffer
     -- 分配（启动日志「gpu cull: … + streams …」后缀）+ fanout dispatch 进 cull CB +
     -- vkCmdExecuteGeneratedCommandsEXT 驱动 draw（启动日志「DGC path: … DGC static
@@ -53,7 +53,7 @@ return {
 
     -- 差异 ③：rpc = true（仓库 configs/ 是 false）——`/readback` 与 `/gt-direct` 只在这扇门
     -- 打开时存在。本目录是 bistro 逐像素直接 GT 的载体（头注 → runtime.lua）。
-    rpc = true,      -- Phase 10b HTTP POST RPC 调试通道（true=帧边界命令队列，仅绑 127.0.0.1；GET /state 发现参数，POST /camera /param /shot；独立于 imgui 门，headless 可用，见 docs/archive/phase10b_plan.md）
+    rpc = true,      -- Phase 10b HTTP POST RPC 调试通道（true=帧边界命令队列，仅绑 127.0.0.1；GET /state 发现参数，POST /camera /param /shot；独立于 imgui 门，headless 可用，见 git:docs/archive/phase10b_plan.md）
     rpc_port = 8788,  -- RPC 监听端口（bind 失败只降级关，不崩）
 
     -- GPU fault masked 轮询（rgl/device_fault.cppm；查偶发 GPU hang 用，默认关）：
@@ -127,7 +127,7 @@ return {
     --   那时"零输出"分不清"没违例"与"没缓冲"。
     shader_selfcheck = false,
 
-    -- 批 11.3 HFTS/FTIZB 硬阴影（docs/archive/hfts_izb_plan.md）：izb_shadow / izb_grid / izb_dump_frame
+    -- 批 11.3 HFTS/FTIZB 硬阴影（git:docs/archive/hfts_izb_plan.md）：izb_shadow / izb_grid / izb_dump_frame
     -- 已迁出 → configs/shadow.lua 的 izb = { on, grid, dump_frame }（N6a，见上方迁出注释）。
 
     -- 脚本化输入探针（窗口模式输入链回归护栏，2026-09-28 "面板吞 WASD" 事故配套；

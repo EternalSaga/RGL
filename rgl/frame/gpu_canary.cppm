@@ -14,7 +14,7 @@ namespace RGL {
 
 /**
  * texel 回读金丝雀（GPU 侧回读金丝雀，本模块唯一设施）：把"时好时坏"的 GPU 侧 UAF
- *（ASan 结构性失明，docs/archive/heap_texture_research.md §12.7）变成"帧 N 必炸"——
+ *（ASan 结构性失明，git:docs/archive/heap_texture_research.md §12.7）变成"帧 N 必炸"——
  * 第 N 帧重读**已知值纹理台账**（白 = 255×4、中性法线 = 128/128/255/255，见 impl 的
  * kKnownTexels）texel (0,0) 逐字节比对。2026-09-30 黑面 bug 勘误：旧版只查白纹理并声称
  * "它死 = 全死"，实证不成立——无贴图画全走的中性法线槽可被单独覆写而白全绿，故台账化

@@ -28,7 +28,7 @@ R3  红线（2026-10-01 立"全禁"；2026-10-12 按 §8.4 第 1 条**窄化**�
     `static_assert(sizeof == N)` 钉住、SPIR-V `ArrayStride` 由 **R4** 逐次构建对账，
     两侧同源于一份声明 ⟹ 那条静默偏离在这里**有机器可验的等式**，不再是裸奔。
     标量/向量元素（uint/int/float/…）没有 C++ 侧对偶可漂，不在射程内（§2 目标形态本身
-    就用 `StructuredBuffer<uint>`）。完整理由与实测 → `docs/archive/constantbuffer_迁移计划.md` §8。
+    就用 `StructuredBuffer<uint>`）。完整理由与实测 → `git:docs/archive/constantbuffer_迁移计划.md` §8。
     🔴 **放行面 = 生成物 − 入口单元类型**（2026-10-14，第 10 条 compute-push 管线逼出来的）：
     定义在 `*.comp.slang` / `*.mesh.slang` / `*.task.slang` 里的 struct **不配当 buffer 元素契约**，
     即使反射生成物里有它的名字。两条理由：① slang 的 `import` 把 `.` 当路径分隔符 ⟹ 入口单元
@@ -42,7 +42,7 @@ R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一�
     `tools/check_spirv_stride.py` 跑，见 cmake/RglChecks.cmake）：对每个契约类型断言
     SPIR-V `ArrayStride` == 反射生成物 `sizeof`。R3 管"只准用有契约的类型"，
     R4 管"有契约的类型 stride 真的对"——两条合起来才闭合。
- R5  **裸字节偏移棘轮**（批 G，2026-10-12；判据 = docs/archive/constantbuffer_迁移计划.md §5.2）：
+ R5  **裸字节偏移棘轮**（批 G，2026-10-12；判据 = git:docs/archive/constantbuffer_迁移计划.md §5.2）：
     对 `ByteAddressBuffer` / `RWByteAddressBuffer` 的字节偏移读/写调用
     （`Load`/`Load2`/`Load3`/`Load4`/`Store`/`Store2`/`Store3`/`Store4`，含 `Load<T>()`
     泛型形态），其**第一个实参（字节偏移所在位）里出现裸十进制字面量** = ERROR。字节偏移 =
@@ -65,7 +65,7 @@ R4  StructuredBuffer 元素 stride 对账（**R3 能窄化的前提**，同一�
     未纳入棘轮；② 偏移字面量若**先存进变量再传参**（`const uint o = 48u; buf.Load(o)`）
     本规则看不见——棘轮数的是"调用点内联字面量"，不是"字节偏移总量"。
  R6  **scene data 全区字节读永久退役**（批 N+1，2026-10-13；判据 =
-    docs/archive/constantbuffer_迁移计划.md §2 的成功判据「偏移写不出来了」的机器形态）：
+    git:docs/archive/constantbuffer_迁移计划.md §2 的成功判据「偏移写不出来了」的机器形态）：
     任何 `rgl/shaders/**.slang`（剥注释后）出现 `ByteAddressBuffer sceneData` 声明或
     `sceneData.Load*/Store*` 读写 = **ERROR**（不是警告——这条没有"存量"要棘轮，命中即回归）。
     与 R5 的分工要说清，否则后来人会以为 R5 已经够了：R5 是**棘轮**（别的 ByteAddressBuffer
@@ -189,7 +189,7 @@ BYTE_OFFSET_BASELINE_COMMENT = (
     "（字节偏移位）含裸十进制字面量的调用点数，按文件记）。只准降不准升——上升的处置是把该区"
     "迁到类型化载体（ConstantBuffer / 反射契约 StructuredBuffer），**不是**改这里的数字。"
     f"下调后用 `{BYTE_OFFSET_UPDATE_CMD}` 重写本文件。判据与已知射程外 → "
-    "docs/archive/constantbuffer_迁移计划.md §5.2 与本脚本 docstring R5 节。")
+    "git:docs/archive/constantbuffer_迁移计划.md §5.2 与本脚本 docstring R5 节。")
 
 # ByteAddressBuffer 声明（全局 / 形参 / 局部同形；`readonly` 与 `[[vk::binding()]]`
 # 前缀不影响 `类型 名` 的相邻性）。一并吃 `a, b` 逗号声明形态。
@@ -211,7 +211,7 @@ RE_BARE_DECIMAL = re.compile(r"(?<![A-Za-z0-9_.])\d")
 
 
 # ─── R6：scene data 全区字节读**永久退役**（批 N+1，2026-10-13）───────────────
-# 判据 = docs/archive/constantbuffer_迁移计划.md §2 的成功判据「偏移写不出来了」的机器形态。
+# 判据 = git:docs/archive/constantbuffer_迁移计划.md §2 的成功判据「偏移写不出来了」的机器形态。
 # 迁移期各区逐批从 `ByteAddressBuffer sceneData` + 手写字节偏移迁到类型化载体；批 N+1 删掉
 # 声明本身之后，"再写回去"必须是**构建期出声**的事，而不是靠 code review 记着。
 # 与 R5 的分工：R5 是**棘轮**（允许别的 ByteAddressBuffer 有裸偏移，只准减），R6 是**绝对
@@ -248,7 +248,7 @@ BYTE_ADDRESS_BASELINE_COMMENT = (
     "键消失 = ERROR（要求下调，不许让陈旧条目静默漂着）。正确出路 = 契约 struct 住可 import 的 "
     ".slang + schema 登记 + 两侧吃反射生成物，样板 = rgl/shaders/cull_tables.slang。"
     "下调命令 = `python3 tools/check_shader_deps.py --update-byte-address-baseline`。"
-    "真相源另见 docs/archive/constantbuffer_迁移计划.md §5.2 与本脚本 docstring R7 节。")
+    "真相源另见 git:docs/archive/constantbuffer_迁移计划.md §5.2 与本脚本 docstring R7 节。")
 # `RWByteAddressBuffer` 必须排在前面，否则 `ByteAddressBuffer` 分支会从 RW 版本的中段咬进去，
 # 变量名就退化成捕获不到（`\b` 在 `W|B` 之间不成立，实测靠交替顺序而非边界兜住）。
 RE_BYTE_ADDRESS_DECL = re.compile(r"\b(RWByteAddressBuffer|ByteAddressBuffer)\s+([A-Za-z_]\w*)")
@@ -859,7 +859,7 @@ def main() -> int:
                        if elem in entry_structs else "")
                     + f"要么把 {elem} 进 schema 走反射，"
                     f"要么走 ByteAddressBuffer + .Load()；理由与实测 → "
-                    f"docs/archive/constantbuffer_迁移计划.md §8")
+                    f"git:docs/archive/constantbuffer_迁移计划.md §8")
 
     # ── R5：ByteAddressBuffer 裸字节偏移棘轮（批 G，判据 §5.2）────────────────
     # 扫描面复用 R3 的 slang_files；注释必须先剥（`// Load4(64)` 是散文不是调用，

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# QA 合成场景生成器：为 qa/ 图像回归层（AGENTS.md 测试体系第二层，批 12.2+）程序化生产
+# QA 合成场景生成器：为 qa/ 图像回归层（测试分层见 skill rgl-build）程序化生产
 # 「几何完全已知、无外部素材依赖、逐字节可复现」的 .glb + manifest。**stdlib-only**
 # （struct/json/math/argparse/dataclasses/pathlib）——qa 场景是测试基准自身，基准不能
 # 依赖第三方库的浮点实现/版本行为（numpy 不同版本的 sin 末位可差，逐字节复现即破）。
@@ -69,10 +69,10 @@
 #   Cornell box 基准，不要拿它跟经典 radiance 参考图对比。
 # - shadow_rig：最重要。按 skill rgl-verify「阴影验收判据」硬要求 1-3 设计（阳性锚点 /
 #   跨级联分布 / 远景取景），逐物体的失效模式在场景函数注释里。
-# - d1_parity / env_band：已随图变体收敛刀②.2 删除（docs/archive/图变体收敛_plan.md §6.1-3：
+# - d1_parity / env_band：已随图变体收敛刀②.2 删除（git:docs/archive/图变体收敛_plan.md §6.1-3：
 #   d1_parity = forward/deferred 两路对拍，forward 已不存在；env_band = 实验已结案的
 #   「带边」靶，零自动化消费者，冻结归档，现场见 git history @ < 2026-10-18）。
-# - izb_rig：FTIZB/IZB 硬阴影 spike 装置（docs/archive/hfts_izb_plan.md 批 1a）——厚度梯
+# - izb_rig：FTIZB/IZB 硬阴影 spike 装置（git:docs/archive/hfts_izb_plan.md 批 1a）——厚度梯
 #   0.4→0.02 m + 接触柱 + 穿插杆 + 叠影三分带；判据 = shadow.lua 的 izb 开关 A/B 对拍。
 # - nm_rig：**带 normal map 的受控靶**（本轮加）。单材质单 quad 平坦金属地面 + 程序化
 #   normal map，扰动**幅度**与**频率**两轴独立可扫。存在的理由是一条构造性事实：
@@ -955,7 +955,7 @@ def scene_shadow_rig() -> Scene:
 
 
 # ---------------------------------------------------------------------------
-# 场景 4：izb_rig —— FTIZB/IZB 硬阴影 spike 装置（docs/archive/hfts_izb_plan.md 批 1a）
+# 场景 4：izb_rig —— FTIZB/IZB 硬阴影 spike 装置（git:docs/archive/hfts_izb_plan.md 批 1a）
 # ---------------------------------------------------------------------------
 # 设计哲学与 shadow_rig 同构：判据「边界免疫」。CSM 级联 texel 尺寸是运行时自适应量
 # （near/far 随相机与包围球漂移），manifest 里预测"这根杆必亚 texel"= 会绿 = 无效断言。
@@ -1003,7 +1003,7 @@ def _toward_light_hull(rect, dy: float):
 def scene_izb_rig() -> Scene:
     s = Scene(
         name="izb_rig",
-        purpose="FTIZB/IZB 硬阴影 spike 装置：厚度梯（0.4→0.02 m）+ 接触阴影 + 穿插影线 + 叠影链表（docs/archive/hfts_izb_plan.md 批 1a）",
+        purpose="FTIZB/IZB 硬阴影 spike 装置：厚度梯（0.4→0.02 m）+ 接触阴影 + 穿插影线 + 叠影链表（git:docs/archive/hfts_izb_plan.md 批 1a）",
         honesty=("浮动杆无物理支撑（QA 装置，非美术）。影带坐标是按默认光向的**几何设计值**，"
                  "不是渲染逐像素契约——CSM 级联 texel 尺寸运行时自适应，正确用法 = shadow.lua "
                  "的 izb 开关 A/B 对拍 + imgqa 影响域（域外恰为 0），不是拿预测坐标逐像素比。"
@@ -1201,7 +1201,7 @@ def scene_izb_rig() -> Scene:
 # 三条硬收益：
 #   ① deferred 路线可用（画幅里没有天穹像素 ⟹ light.frag 的天穹分支根本不被触发，
 #      它与 env.intensity 的口径关系怎么定都不影响本靶；2026-10-18 起 intensity=0 连天穹
-#      一起关，定案见 docs/archive/图变体收敛_plan.md §6.2）；
+#      一起关，定案见 git:docs/archive/图变体收敛_plan.md §6.2）；
 #   ② 可用像素从 env_band 的 49 行涨到整窗；
 #   ③ 不需要掩膜，也不需要原 forward 的背景天穹开关（environment.skybox 键已随刀②.2 删除）。
 # 窄带的镜像线 = 反射仰角等于带仰角的那一行；带仰角取 25°（= 俯角）⟹ 镜像线落在主点行。

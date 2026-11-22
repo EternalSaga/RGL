@@ -30,7 +30,7 @@ namespace RGL {
  *   SDLWindow::selectFormat（HDR/SDR 偏好序），extent 走 getSwapchainExtend（surface
  *   capability 钳制），imageCount 走 getImageCount（Wayland 不加 1），presentMode 按
  *   runtime.lua present_mode 偏好选择（默认 eImmediate 硬要求；"fifo" = eFifo，批 9.3
- *   双模式开关，见 utils.cppm selectPresentMode 与 docs/技术概念.md Present Mode 节）。
+ *   双模式开关，见 utils.cppm selectPresentMode 与 docs/vulkan概念.md Present Mode 节）。
  * **成员生命周期规则**（AGENTS.md"重要成员生命周期规则"）：raii 对象（surface /
  * swapchain / swapchainImageViews 元素）无默认构造、不可拷贝，必须经成员初始化列表
  * 初始化，绝不在函数体内初始化；成员声明顺序 = 初始化依赖顺序（surface→format/
@@ -309,7 +309,7 @@ export class Swapchain {
 	 * fifo → find eFifo（Vulkan spec 必保模式，防御性判缺失）；
 	 * immediate（默认）→ RGL::selectPresentMode（**硬要求 eImmediate**；Wayland 下
 	 * compositor 已管理 triple-buffering 与帧同步，eImmediate 是正确选择，无需回退，
-	 * 见 utils.cppm 与 docs/技术概念.md Present Mode 节）。
+	 * 见 utils.cppm 与 docs/vulkan概念.md Present Mode 节）。
 	 * @param vkDevice 设备层（经它取 PhysicalDevice 查模式列表）
 	 * @param surface 查询目标 surface
 	 * @param pref present 模式偏好（runtime.lua present_mode）

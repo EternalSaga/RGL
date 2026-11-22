@@ -62,7 +62,7 @@ ByteAddressBuffer meshletRemap;       // 扁平 u32 顶点重映射流
 // 🔴 用 `ByteAddressBuffer` 而非 `StructuredBuffer<uint>`：后者触 `shader_dep_check` **R3 红线**
 // （任何 .slang 出现 StructuredBuffer = ERROR，全库零使用、**无豁免清单**，出处 git:调试历史
 // 「灰屏」stride 静默错位）。本 binding 一度写成 `StructuredBuffer<uint>` 并留了「不改成
-// ByteAddressBuffer」的拍板注——那条拍板**已撤销**，理由见 `docs/archive/constantbuffer_迁移计划.md`
+// ByteAddressBuffer」的拍板注——那条拍板**已撤销**，理由见 `git:docs/archive/constantbuffer_迁移计划.md`
 // §8：R3 与「类型化载体」这条线冲突未决前，rgl/ 树内一律走 sanctioned 的 ByteAddressBuffer 形态。
 // 唯一的例外通道 = 先按 §8 把 R3 从「一刀切」改成「元素类型未走反射契约才报错」并配 stride
 // 实测护栏；在那之前不新增 R3 违规。

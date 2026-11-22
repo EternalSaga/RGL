@@ -121,10 +121,10 @@ export class StateKit {
 		// depthOffscreen 阴影图）。显式写死三项意图，不靠 RenderState 默认值兜：
 		// ① depthWrite = true + ② depthCompare = LESS（阴影图 = 光视最近深度，clear 1.0）；
 		// ③ cullMode = **None**（双面写入）——配合"RADV 无保守光栅外扩余量"的结论
-		// （docs/archive/phase11_plan.md §9：maxExtraPrimitiveOverestimationSize = 0，薄几何/单面片
+		// （git:docs/archive/phase11_plan.md §9：maxExtraPrimitiveOverestimationSize = 0，薄几何/单面片
 		// 无法靠 fattening 挡漏光）。
 		// 深度-only 管线接上后按实测调的两件事（旧注释原话"尚未调"，原始记录 =
-		// docs/archive/phase11_plan.md §10.4 取舍 1），本批**调掉一件、留一件**：
+		// git:docs/archive/phase11_plan.md §10.4 取舍 1），本批**调掉一件、留一件**：
 		//   · slope-scaled depth bias = 已接上，见下面两行（键 = csm.slope_bias，出厂 16）。
 		//   · 采样侧 normal offset = **仍未做**：它改的是 shadow.slang 的采样点沿法线偏移，
 		//     与这里的光栅侧偏置是两个独立旋钮（实测斜率偏置已把掠射面痤疮压到 0.079/0.068，

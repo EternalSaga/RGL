@@ -1,10 +1,5 @@
 # meshlet 任务线程剔除（task-thread culling）设计稿
 
-> **状态**：调研（2026-11-10 立，**未开工**）。本文件只写 RGL 自己的契约、第一刀与验收条件；
-> 外部样本（任天堂 Owl/NVN2 task shader）的观察与证据在
-> [`参考资料/任天堂Owl引擎架构_调研.md`](参考资料/任天堂Owl引擎架构_调研.md)，**不搬外部代码/数据**。
-> 现行 meshlet/MDI 主线仍以 [`mdi_plan.md`](mdi_plan.md) 为准；本文是它旁边一条独立设计稿。
-
 ## 0. 结论
 
 RGL 现在的逐簇剔除是 **compute 剔除 + mesh 早退**：

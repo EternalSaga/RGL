@@ -6,7 +6,7 @@
 // 读元素 1、元素 2 是否落在 `sizeof(T)` 的整数倍字节上？也就是 SPIR-V 的 `ArrayStride`
 // 与 C++ 的 `sizeof` 在设备上是否真的同一个值。
 //
-// 这是 R3 红线（禁 StructuredBuffer）撤销条件第 2 条（docs/archive/constantbuffer_迁移计划.md
+// 这是 R3 红线（禁 StructuredBuffer）撤销条件第 2 条（git:docs/archive/constantbuffer_迁移计划.md
 // §8.4）：R3 的理由是一条**驱动/布局事实**，事实只能测，不能靠注释或推理定案。构建期的
 // `ArrayStride == sizeof` 对账（tools/check_spirv_stride.py，R4）证的是编译器口径，
 // **本用例证的是驱动真按那个 stride 取数**——两条缺一条都还剩一段静默空间。

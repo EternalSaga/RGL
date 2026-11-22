@@ -1,10 +1,5 @@
 # 材质接线收敛（configs/material_wiring.lua 单一真相源）
 
-> **状态**：`现行`（2026-11-21 立，活文档：每刀落地就地更新状态与读数）
-> 问题：材质 → shader 变体 → 渲染路径的接线数据散在 C++ 默认集（`scene_config_impl`）、
-> `configs/scene.lua`、imgqa 合成 profile 硬编码三处，加一类材质/换一个 shader 改哪几格
-> 只靠人记。本计划把它收敛到一份 Lua 数据档 + 共享装载器，并保留编译期强检查的等价物。
-
 ## 裁决（用户 2026-11-21 拍板）
 
 - **数据进 Lua，逻辑留 C++**：`blend 永不查 deferred 族`、缺格回落到哪，是**逻辑**，留在
@@ -68,7 +63,7 @@ profile 已从数据档派生，渲染行为零变化由工厂档 headless 截�
 的诉求：shader 回归纯计算通路，语义住在建模材质侧。
 
 **定案形态（用户 2026-11-21 拍板：语义明确优先，动反射管线是好事不是成本）**。推翻两版旧案：
-① `docs/archive/phase8_plan.md` §11 "ObjectDraw stride 48 不动、零 heap 契约"——那次是"类别只靠
+① `git:docs/archive/phase8_plan.md` §11 "ObjectDraw stride 48 不动、零 heap 契约"——那次是"类别只靠
 map 就够"，这次类别要**所有人读**，不变性来自 class=Pbr ⟹ 三谓词全 false，不是靠没人读；
 ② 上一版调研"float 魔数 + uint 存储够用、enum 进契约不值"——用户否决：**要的就是用 Slang
 类型系统（enum + 具名谓词）把语义说明白**，死磕 `>0.5/<1.5` 魔数是十年前 GLSL 写法。

@@ -1,8 +1,5 @@
 # NVIDIA 跨平台兼容性排查报告
 
-> **状态**：现行（跨驱动兼容性排坑记录，含历史排查过程；最新跨平台全流程验证见第八节，
-> 最新驱动支持状态（present_timing）见第九节）
-
 **日期**: 2026-08-12
 **环境**: Gentoo + RTX 5090 (GB202) / AMD Granite Ridge (Raphael_Mendocino)；2026-08-27 增补：Intel Arc A310（dGPU，anv）/ AMD Strix Halo (Radeon 8060S，当前开发机)
 **驱动**: NVIDIA 595.84 → 610.57.04
@@ -259,7 +256,7 @@ Aftermath 的自动 checkpoint 在每个 Vulkan 命令后插入 CPU 调用栈。
 
 **注**：其后 Phase 3–7 演进（最新 `b1788e0` 架构债务 1+2）仅在本机 Strix Halo 验证，NVIDIA/Intel 全流程未复验。
 
-**边界说明**：主工程当时全流程通过的是 buffer 描述符路径（vertex/index BDA）；descriptor heap 的 **image 描述符 + 内嵌/分离 sampler** 路径已在 spike 级完成三驱动（RADV/Intel/NVIDIA）× 5 变体像素级交叉测试（2026-08-27，`heap_texture_spike/`，见 `docs/archive/heap_texture_research.md` §九）；主工程含纹理的全流程另在 RADV 与 Windows/NVIDIA（Phase 4 时代，`602e372`）实测过，Linux NVIDIA prime offload 全流程未复测。
+**边界说明**：主工程当时全流程通过的是 buffer 描述符路径（vertex/index BDA）；descriptor heap 的 **image 描述符 + 内嵌/分离 sampler** 路径已在 spike 级完成三驱动（RADV/Intel/NVIDIA）× 5 变体像素级交叉测试（2026-08-27，`heap_texture_spike/`，见 `git:docs/archive/heap_texture_research.md` §九）；主工程含纹理的全流程另在 RADV 与 Windows/NVIDIA（Phase 4 时代，`602e372`）实测过，Linux NVIDIA prime offload 全流程未复测。
 
 ---
 

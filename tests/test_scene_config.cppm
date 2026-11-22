@@ -2752,7 +2752,7 @@ TEST_CASE("diagnostics：rpc_port 越界回落 8788（0/70000），合法值原�
 
 TEST_CASE("diagnostics：dgc_static 空表回落 = false（默认关）+ 显式 true 被解析（批 12.3d · B2）") {
 	// 契约（diagnostics.cppm:28）：RADV 静态 shader DGC spike 门**默认关**（实测性能亏
-	// 1.85×，docs/archive/radv_static_dgc_spike.md）。解析实文（diagnostics_impl.cppm:141）：
+	// 1.85×，git:docs/archive/radv_static_dgc_spike.md）。解析实文（diagnostics_impl.cppm:141）：
 	// cfg.dgcStatic = readBool("dgc_static", cfg.dgcStatic)——缺失回落 = 结构体默认值。
 	{  // 空表 → false（变异红线：结构体默认翻成 true → 红）
 		TempLua f("dg_dgc_def", "return {}\n");
@@ -2864,7 +2864,7 @@ bool containsKey(const std::vector<std::string>& v, std::string_view k) {
 
 TEST_CASE("diagnostics 回显覆盖率护栏：解析器读过的键集合 == 回显表键集合（双向）") {
 	// 回显此前是手写子集（37 门只列 ~11 个，连默认开的阴影总开关都不出现）。
-	// 本用例是防漂移护栏（docs/archive/gate_lint_plan.md §3-B）：两个方向都断——
+	// 本用例是防漂移护栏（git:docs/archive/gate_lint_plan.md §3-B）：两个方向都断——
 	//   回显表删一行 / 解析器漏记一键 / 两处任一侧改拼写 → set 相等立刻红。
 	// 探针子表字段只在表存在时才被读 → 测试文件写全三张探针表。
 	// 变异红线：kGateEcho 删任一条目或 readBool/readI64 删记录行 → 本用例红。
@@ -3426,7 +3426,7 @@ TEST_CASE("shadow_config：point_shadows（前向点光硬阴影）——代码�
 }
 
 TEST_CASE("shadow_config 回显覆盖率护栏：解析器读过的键集合 == 回显表键集合（双向）+ 未知键判据") {
-	// diagnostics 同形护栏（docs/archive/gate_lint_plan.md §3-B）：回显表删一行 / 解析器漏记一键 /
+	// diagnostics 同形护栏（git:docs/archive/gate_lint_plan.md §3-B）：回显表删一行 / 解析器漏记一键 /
 	// 两处任一侧改拼写 → set 相等立刻红。变异红线：kShadowEcho 删任一条目 → 本用例红。
 	TempLua f("sh_keys", "return { mode = \"csm\", izb = { on = true }, csm = { slope_bias = 16.0, force_cascade = 2 }, pcss = { }, evssm = { } }\n");
 	ShadowKeyTrace trace;

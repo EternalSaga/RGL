@@ -407,8 +407,8 @@ TEST_CASE("非退化：有运动就必须有速度（防『恒返回零』把上
 
 TEST_CASE("深度为 NaN / inf（GPU 侧 UAF 的真实产物形态）⟹ 判无效，不得吐数") {
 	// 为什么这条不是防御性冗余：深度缓冲里的 NaN/inf 是**实际发生过的故障形态**
-	// （texel canary 就是为"纹理 BO 已释放、GPU 采样到垃圾"而设的，见 docs/archive/
-	// heap_texture_research.md §12.7）。速度场若把 NaN 当有效值写进 motionVectors，
+	// （texel canary 就是为"纹理 BO 已释放、GPU 采样到垃圾"而设的，见
+	// git:docs/archive/heap_texture_research.md §12.7）。速度场若把 NaN 当有效值写进 motionVectors，
 	// FSR 会拿它去索引历史 —— 症状是隔一整帧才出现的局部糊块，事后极难归因。
 	// 本用例是 `uvFromWorld` 非有限值防护的**唯一**覆盖（变异验过：摘掉防护只有它红）。
 	const RefCamera cur = RefCamera::fromYawPitch({0.0, 1.0, 5.0}, 0.2, -0.2);

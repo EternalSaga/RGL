@@ -1,9 +1,5 @@
 # AO 双通道（SSAO / RTAO）
 
-> **状态**：现行（2026-11-06 落地验收；同日 `ao.mode` 翻出厂默认 = `rtao`，见 §0；取代同日的“RTAO 作为 `ao` pass 的 SPV 变体”那一版）。
-> 上游：`docs/rtgi_realtime_plan.md`（TLAS / ray query 与实时链）、`docs/rtgi_gt_参考路径追踪.md`
-> §3.2（AO 与 GI 的组合口径）、`docs/还债总账.md` 债-184 / 债-185。
->
 > 本文记**两条通道的形状、验收机位、读数与已知残余**；实现细节以源码文件头为准。
 
 ## 0. 当前状态

@@ -1,7 +1,5 @@
 # 2025+ Vulkan 新扩展调研（结合 rgl 项目）
 
-> **状态**：调研（活文档）。2025-01→2026-08 新扩展全景 + 潜力候选评估级分析；补充 Vulkan 1.1–1.3 时代有价值扩展。§12/§13 为实际落地记录（edS3 / headless / robustness2），zero_init 已回退
-
 **日期**：2026-09-02
 **环境**：本地 Vulkan-Docs `v1.4.360`（commit 2026-08-14，`/home/robin/program/Vulkan-Docs`）
 **权威来源**：`xml/vk.xml`（registry，扩展状态 ratified/provisional）+ `ChangeLog.adoc`（1.4.305→1.4.360 逐版本 New/Extensions 段）+ `proposals/*.adoc`（语义）+ `appendices/*.adoc`（版本史）。注意 spec clone（v1.4.360）比系统头/loader（**v357**，主工程实际编译环境）**新**，写代码以系统头为准，本文版本/状态以本地 spec 为准。
@@ -21,7 +19,7 @@
 - **渲染**：forward（opaque/skybox/transparent 三段）→ **Phase 6**（Lua 渲染意图 / RenderGraph 多 pass）→ **Phase 7**（延迟渲染 G-buffer + light pass + **GPU culling `VK_EXT_device_generated_commands`** + shadow）。
 - **资产**：glTF（tinygltf）+ 内嵌纹理（4096²，cottage 257MB / 392 primitive / 11 张 4K）+ 环境 cubemap（IBL 简化版）+ 天空盒。
 - **驱动**：AMD Strix Halo（RADV 核显，Mesa ≥26.2.3）/ NVIDIA（prime offload）/ Intel Arc A310（anv）——**三驱动共存**，任何扩展必须"不支持时干净 no-op"。
-- **历史痛点**：GPUVM TCP fault（UAF 根因，已解）、RADV 4K 纹理高 VA fault（UAF 复用，已解）、eImmediate 无 pacing 导致 GPU 满占用（docs/archive/present_timing_research.md §八）。
+- **历史痛点**：GPUVM TCP fault（UAF 根因，已解）、RADV 4K 纹理高 VA fault（UAF 复用，已解）、eImmediate 无 pacing 导致 GPU 满占用（git:docs/archive/present_timing_research.md §八）。
 
 ### 1.3 关键元发现
 
@@ -53,7 +51,7 @@
 | `VK_EXT_zero_initialize_device_memory` | 1.4.315 (2025-05) | R | 分配期显式零初始化 + 新 `ZERO_INITIALIZED` image layout，直击本项目 UAF/未初始化内存痛点 |
 | `VK_KHR_device_fault` | 1.4.347 (2026-03) | R | 统一设备故障上报（含未致 device-lost 的 masked fault）+ 阻塞查询 + GPU VA 解读，补 GPUVM/Aftermath 诊断史 |
 | `VK_KHR_depth_clamp_zero_one` | 1.4.305 (2025-01) | R | 硬件深度钳制到 [0,1]，项目已用 glm 软件强制 zero-to-one，可改硬件路径；与天空盒 z=1 交互 |
-| `VK_EXT_present_timing` | 1.4.335 (2025-11) | R | present 分阶段时间戳 + 调度；**已有** `docs/archive/present_timing_research.md`（决策"暂不引入"），2025+ ratified 可重评 |
+| `VK_EXT_present_timing` | 1.4.335 (2025-11) | R | present 分阶段时间戳 + 调度；**已有** `git:docs/archive/present_timing_research.md`（决策"暂不引入"），2025+ ratified 可重评 |
 
 ### 2.2 T2 近期路线（Phase 6/7 相关）
 
@@ -143,10 +141,10 @@
 
 ### 3.4 `VK_EXT_present_timing`（重评）
 
-- **是什么/解决什么**：详见 `docs/archive/present_timing_research.md`（已 ratified，spec v3；1.4.348 有一致性修复（MR 8052）；1.4.355 澄清 `vkSetSwapchainPresentTimingQueueSizeEXT` 未调用时 present 也返回 `VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`）。提供 present 分阶段时间戳 + 按目标时间调度（仅 FIFO 系）。
+- **是什么/解决什么**：详见 `git:docs/archive/present_timing_research.md`（已 ratified，spec v3；1.4.348 有一致性修复（MR 8052）；1.4.355 澄清 `vkSetSwapchainPresentTimingQueueSizeEXT` 未调用时 present 也返回 `VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`）。提供 present 分阶段时间戳 + 按目标时间调度（仅 FIFO 系）。
 - **2025+ 变化**：扩展正式 ratified（生态稳定）；spec 文本一致性修复；**但 spec v 仍为 3（2024-10），无新 API**。
 - **与本项目关联（重评）**：原决策"暂不引入"的两个理由——① eImmediate 冲突（调度仅 FIFO 有效）；② 收益以测量为主。**§八（2026-09-01）已确认 eImmediate 无 pacing 导致 Intel A310 GPU 100% 占用**，且文档自陈"若未来做动画质量/延迟优化，本节即触发条件"。Phase 6/7 增加 pass（延迟渲染、compute）后**延迟敏感性上升**，测量价值（端到端延迟、judder、offload 两路对比）更突出。
-- **集成点定位**：完全沿用 `docs/archive/present_timing_research.md` §3.4 清单（新 `present_timing.cppm` + swapchain flag/队列容量 + drawFrame pNext 链 + 每帧 collect + rllogger 汇总；feature 链尾追加做类成员）。
+- **集成点定位**：完全沿用 `git:docs/archive/present_timing_research.md` §3.4 清单（新 `present_timing.cppm` + swapchain flag/队列容量 + drawFrame pNext 链 + 每帧 collect + rllogger 汇总；feature 链尾追加做类成员）。
 - **工作量/风险**：中。风险同原文档（反馈延迟数帧 + 仅轮询 + queue-full 回退 + eImmediate 功能减半 + 窗口/合成器下部分 stage 拿不到）。
 - **建议**：**近期评估（测量先行）**。按原文档"步骤 1 仅测量"落地（IPD 均值/p95、各 stage 延迟、丢帧计数、刷新属性变化），先量化 eImmediate 链路延迟 + offload 两路对比；帧 pacing（步骤 2）待 present mode 可配置化后做。
 
@@ -273,7 +271,7 @@
 - **是什么**：独占全屏模式（`VK_FULL_SCREEN_EXCLUSIVE_*` present mode / surface 能力），降低显示延迟（绕过合成器）。
 - **与本项目关联**：项目 present 延迟敏感（eImmediate + 无 pacing）。独占全屏可降延迟，但**与窗口化 + 合成器（Wayland/KWin）工作流冲突**——本项目主要在窗口/Wayland 下开发，独占全屏适用场景窄。
 - **集成点定位**：`vkswapchain.cppm` / `utils.cppm` `selectPresentMode`（present mode 可配置化后）。
-- **建议**：**观察**。待 present mode 可配置化（docs/archive/present_timing_research.md 步骤 2）后，作为低延迟选项之一；当前窗口化工作流下优先级低。
+- **建议**：**观察**。待 present mode 可配置化（git:docs/archive/present_timing_research.md 步骤 2）后，作为低延迟选项之一；当前窗口化工作流下优先级低。
 
 ### 7.5 `VK_EXT_extended_dynamic_state3`（R）— **低-中相关**
 
@@ -332,7 +330,7 @@
 | **厂商可选** | `AMD_gpa_interface` · `NV_present_metering` · `NV_compute_occupancy_priority` · `AMDX_dense_geometry_format` | 厂商 | 探测可用则启用，no-op 降级 |
 | **不引入** | T4 全部（ML/ARM/QCOM/OHOS/SEC/VALVE/光追/视频/边际 shader 特性） | — | 与项目路线无接缝 |
 
-> 落地总原则：**可选化设计**——所有新扩展走"探测可用则启用、不可用则 no-op"（同 docs/archive/present_timing_research.md §3.4 的 feature 链尾追加做类成员 + 可选清单模式），保双/三 GPU 运行不破坏。
+> 落地总原则：**可选化设计**——所有新扩展走"探测可用则启用、不可用则 no-op"（同 git:docs/archive/present_timing_research.md §3.4 的 feature 链尾追加做类成员 + 可选清单模式），保双/三 GPU 运行不破坏。
 
 ---
 
@@ -351,7 +349,7 @@
 | 设计文档（语义） | `/home/robin/program/Vulkan-Docs/proposals/*.adoc`（`VK_EXT_present_timing` / `VK_KHR_device_fault` / `VK_EXT_zero_initialize_device_memory` / `VK_EXT_custom_resolve` / `VK_KHR_unified_image_layouts` / `VK_KHR_copy_memory_indirect` / `VK_EXT_memory_decompression` / `VK_KHR_internally_synchronized_queues` / `VK_EXT_host_image_copy` / `VK_EXT_calibrated_timestamps` / `VK_EXT_device_generated_commands` / `VK_EXT_extended_dynamic_state3` / `VK_KHR_load_store_op_none`） |
 | 附录（版本史/元数据） | `/home/robin/program/Vulkan-Docs/appendices/*.adoc` |
 | 章节（部分扩展正文） | `/home/robin/program/Vulkan-Docs/chapters/`（`descriptorheaps.adoc` / `descriptorbuffers.adoc` / `synchronization.adoc` 等） |
-| 项目既有调研 | `docs/archive/present_timing_research.md`（2026-09-02 归档）· `docs/device_generated_commands_research.md` · `docs/archive/heap_texture_research.md` · `docs/nvidia_compatibility_report.md` |
+| 项目既有调研 | `git:docs/archive/present_timing_research.md`（2026-09-02 归档）· `docs/device_generated_commands_research.md` · `git:docs/archive/heap_texture_research.md` · `docs/nvidia_compatibility_report.md` |
 
 > **注意**：spec clone（v1.4.360）比系统头/loader（v357）新，部分新扩展（尤其 1.4.358 起的 2026 新扩展）系统头可能尚未包含——引入前以系统头 `/usr/include/vulkan` + `vulkaninfo` 实测为准。provisional 扩展（`AMD_gpa_interface`/`NV_present_metering` 等）API 可能变动，引入需锁版本。
 

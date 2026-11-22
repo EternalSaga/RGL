@@ -16,7 +16,7 @@
 //   @64 skyboxInvViewProj mat4 列主序 = inverse(proj·view)（sky.slang skyClipToWorld
 //   同款读法）—— 深度 ↔ 世界坐标双向重建的唯一依据。
 //
-// 已知近似（有意取舍，docs/archive/phase11_plan.md 批 11.4 记）：
+// 已知近似（有意取舍，git:docs/archive/phase11_plan.md 批 11.4 记）：
 //   · 屏幕空间螺旋采样 + 世界空间三测试，**没有** HBAO/SAO 那种"把半球采样点投影回屏幕
 //     再比深度"的 range check —— 后者需要 proj·view，而 scene data 头只有逆矩阵。
 //     代价 = 前景物体轮廓外一圈会出现 AO 光晕（前景物被误判为遮挡背景的半球）。

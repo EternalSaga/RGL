@@ -801,7 +801,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// C3：GPU culling 候选表（本体见 `buildCullCandidates`——拆出去的判据是职责：那一段是
 	// 「从 registry 抽数据」，本函数是「按依赖序装配对象」，两者失效形态不同轴）。
 	const std::vector<CullEntry> cullEntries = buildCullCandidates(assets, registry);
-	// 静态 shader DGC 路选路（spike，docs/archive/radv_static_dgc_spike.md）：IES 路缺席
+	// 静态 shader DGC 路选路（spike，git:docs/archive/radv_static_dgc_spike.md）：IES 路缺席
 	// （非 graphicsIndirect）但全集含 MESH 且 diagnostics.dgcStatic 开 → per-entry 流
 	// 随 GpuCull 分配（fanout kernel 输出）。N = 此刻管线表条目数——sky/light 条目在
 	// 其后加入、非 candidate，DgcStaticCommands 必须用同一数保证流布局一致。
@@ -815,7 +815,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		dgcStaticEnabled ? dgcStaticEntryCount : 0u);
 
 	// 天空盒管线条目（addSkyEntry + SceneEnv 回填）已随 forward 绘制机制删除
-	// （2026-10-18 图变体收敛刀②.2，docs/archive/图变体收敛_plan.md §6.2：deferred 的天穹对应物
+	// （2026-10-18 图变体收敛刀②.2，git:docs/archive/图变体收敛_plan.md §6.2：deferred 的天穹对应物
 	//  = env.intensity 总闸）。
 
 	// Phase 7 D1：deferred 资源。装配序——env/models 已分配，此处才分配

@@ -139,7 +139,7 @@ return {
     family = "temporal_static",
     why = "变化像素占比下限 0.5%：激励 = jitter（±0.5px/帧，Halton 周期 16），靶的亚像素边缘按闭式投影约占靶面 11%（画板边界 2×(869+248) + 12 杆竖边 + 6 环 + 16 放射+ 12 斜杆 + 栅栏），±0.5px 的相位跳变让每条边几乎每帧都跨像素中心 ⟹ 期望远大于1%。下限 0.5% 只吸收「靶根本没画 / 投出屏 / id 面为空」这类归零失效；均值同时必须 > 0。⚠ 本条量的是 S1（feedback=1 ⇒ 输出 = 本帧，只抖不滤），不是「TAA 关」——理由见 temporal.cpp 头注释「为什么激励是静止机位 + jitter」。",
     guards = {
-      "docs/archive/taa_plan.md §6 阳性锚点（缺它 = 「0 差异」的两种解释堵不住）",
+      "git:docs/archive/taa_plan.md §6 阳性锚点（缺它 = 「0 差异」的两种解释堵不住）",
     },
   },
 
@@ -149,7 +149,7 @@ return {
     family = "temporal_static",
     why = "两条互为阴阳，缺一条就是假绿：① **TAA 关时中间调须恰为 0**（不是「接近 0」）——无 MSAA 的光栅化是二值覆盖，实测全图只有 3 个亮度级（背景 clear / 白板 / 黑件），任何非零说明靶画错了或链路上混了别的混合；有这条反向对照，② 才不是「靶本来就糊」。② TAA 开中间调 ≥ 1.0%：闭式预期约 11%（靶的亚像素边缘像素占比），下限取 1/10 只吸收「邻域裁剪把一部分历史拉回本帧」；带按**实测白电平**取（ACES 把白压到 ~0.8，写死绝对带会把整块白板算成中间调、83% 恒饱和——真实踩过的假判据，见 selftest）。⚠ 本条量的是**空间**抗锯齿在场，不是时域抑制比——后者不能用屏幕空间逐帧差量，见 `screen-space-l1-frame-diff`。",
     guards = {
-      "docs/archive/taa_plan.md §6（2026-10-03 执行时由逐帧差判据改立）",
+      "git:docs/archive/taa_plan.md §6（2026-10-03 执行时由逐帧差判据改立）",
     },
   },
 
@@ -161,7 +161,7 @@ return {
 16 相位抖动 = 对同一视点的 16 个独立采样相位求平均 ⟹ 逐样本估计噪声按 **√N = 4.00** 下降（闭式，不依赖实现）。下限取 **3.0×**（= √N 的 75%）只吸收两件事：邻域裁剪会把一部分历史拉回本帧（相位间不再独立 ⟹ 实际降幅低于 √N），以及 Halton 是低差异序列而非独立随机（方差略优于独立 ⟹ 实际降幅也可能略高于 √N）。实测 3.99×；CR 核修复后（phase13 §1.8）重测 **3.51×**——仍高于 3.0× 下限，但离闭式 4.00× 更远：核形状变了，重采样不再等价于理想 N 相位平均。
 ⚠ **观测空间是「变化像素上的平均幅度」，不是 L1 总量**——这是本判据与被打反模式的`temporal-taa-suppression` 的唯一但决定性差别：L1 总量 = 幅度 × 变化像素数，边缘摊开后两者互抵（实测 3.99× × 1/2.88 = 1.38×），对模糊守恒 ⟹ 量不出抑制。闭式预测从来是对的，**是它的适用域（逐样本幅度）被错配到了总量上**。修好历史销毁 bug 后两者同时对上，反模式条目保持有效。]],
     guards = {
-      "docs/archive/taa_plan.md §6 第 5 条 + §7 第 12 条（2026-10-03 换观测空间后重立）",
+      "git:docs/archive/taa_plan.md §6 第 5 条 + §7 第 12 条（2026-10-03 换观测空间后重立）",
     },
   },
   {
@@ -189,8 +189,8 @@ return {
 **战果（2026-10-03）**：本条首次运行即 FAIL（离基图 1.337/255），顺藤摸到 CR 核写成带符号 `a³`（应为 `|a|³`）⟹ t=0 权重 (0,1,−3,8)、Σ=6 ⟹ 2D 直流增益 36× ⟹ 历史被 saturate 顶界后 AABB 判越界 ⟹ 解释了 §1.7 的「98.3% 像素拒收历史」。修后残差 0.016。**但那 0.016 是合成档读数**：换到交付配置（deferred + env/AO/shadow 全开）+ 用户机位，同一条判据是 1.688/255、max 37、10.37% 像素 dev≥2。
 **战果（2026-10-04）**：上面那个 10.37% 的真凶 = **抽头与历史采样上的 `saturate()`**。本 pass 在 tonemap 之前，通道 ≫1 是常态；`saturate` 把 HDR 亮部顶平到 1.0 ⟹ 时域不动点从 `X = cur` 变成 `X = (1−f)·1.0 + f·cur` ⟹ **白色屋顶 8.83% 像素系统性压暗 18.5 LSB（最大 37）**，而该区域之外 mean|Δ| 只有 0.059。改成只夹下界（Reinhard 本身就负责把无上限 HDR 压进 [0,1)）后：mad 1.688 → **0.0226**、max 37 → **3**、dev≥2 10.37% → **0.0033%**、压暗区 −18.5 → **−0.014**。反向对照 = 把 `saturate` 换回去，判据立刻红。⚠ 同批被排除的错误归因：邻域盒退化（塌回 centroid）——两种修法（extent 相对下限 K=0.02…0.4 / 退化时跳过裁剪）在压暗区**逐位不改**（−18.506 全同），因为 js=0 稳态与裁剪算子无关（收敛点由「历史怎么被夹」决定，不由「历史怎么被裁」决定）。]],
     guards = {
-      "docs/archive/taa_plan.md §7 第 12 条（历史销毁那次的恒等式检查）",
-      "docs/archive/phase13_plan.md §1.8（CR 核奇偶性 bug 全案）",
+      "git:docs/archive/taa_plan.md §7 第 12 条（历史销毁那次的恒等式检查）",
+      "git:docs/archive/phase13_plan.md §1.8（CR 核奇偶性 bug 全案）",
       "rgl/shaders/taa.frag.slang `clampHdr` 头注释（2026-10-04：saturate 顶平 HDR ⟹ 亮部压暗 18.5 LSB 全案）",
     },
   },
@@ -221,7 +221,7 @@ return {
 **实测（2026-10-03 标定 / 2026-10-04 交付场景复量）**：① 2.917 vs 2.956px（1.3%）/ 2.984 vs 2.978px（0.2%）② 逐轴符号搜出后 RMS 由 1.748px 塌到亚像素 ③ 19.3% → 36.7%（场景档差，见上）④ 额外符号 (+1,+1)、φ 每次启动常数（3/11/15 实测）。
 ⚠ 搜索空间少一维，结论就会反过来：第一版只试「两轴同一符号」，永远匹配不上，于是把口径错配误读成『画面搬了但不按 Halton 搬』。]],
     guards = {
-      "docs/archive/phase13_plan.md §1.8/§1.9",
+      "git:docs/archive/phase13_plan.md §1.8/§1.9",
       "git:调试历史 2026-10-03",
     },
   },
@@ -236,7 +236,7 @@ return {
 实测（2026-10-03 本机 bistro 1280×720）：fb=.12 游动 0.717px 均值 / 1.051px 最大，fb=1 游动 0.674px / 1.058px，闭式期望 0.667px。
 ⚠ 为什么不用「逐帧差均值（0..255）」当游动量：那是观测域的量，边缘覆盖翻转会把它放大/缩小，说不清「几像素」。像素就是像素。]],
     guards = {
-      "docs/archive/phase13_plan.md §1.9",
+      "git:docs/archive/phase13_plan.md §1.9",
       "git:调试历史 2026-10-03",
     },
   },
@@ -250,7 +250,7 @@ return {
 0.35 这个上限**不是**「效果越好收得越严」，而是量具地板：`freeShift` 是相位相关拟合，静止对静止时它自身的亚像素偏置就是零点几像素量级（同表 `temporal-fitter-anchor` 的自检读数 0.32px 就是同一把尺的分辨率）。真正的余量在 ③：门开态实测比门关态低一个数量级时，①② 都不需要重新标定。
 ⚠ 本判据与 `temporal-swim-pixels` 是**对偶**的，不是替代：后者钉「门关态输出长在抖动空间」这个机制事实（门改了它就该红，那是回归），前者钉「门开态把它搬回了基网格」。两条在同一次运行里同时绿，才说明门是**开关**而不是**默认值漂移**。]],
     guards = {
-      "docs/archive/phase13_plan.md 批 13.2",
+      "git:docs/archive/phase13_plan.md 批 13.2",
       "git:调试历史 2026-10-04（游动 = 机制不是 bug）",
     },
   },
@@ -295,7 +295,7 @@ return {
 ⚠ fb 口径**别凭记忆写**：fb=0 是「输出 = 纯历史」的退化环（不是「无滤波」），拿它当「本帧档」会让整组读数失去意义，而读数本身看起来完全正常——本轮实测踩过，靠 `temporal-swim-anchor` 的 lag-16 恰为 0 抓出（当时 0.068 ≠ 0）。
 ⚠ 本条与 `temporal-swim-anchor` / `temporal-identity` / `temporal-jitter-calibration` 一样是**量具自检**。]],
     guards = {
-      "docs/archive/taa_plan.md §7 第 12 条末（box9 消融对竖直杆零区分力）；本命令头注释「两版废掉的量具」",
+      "git:docs/archive/taa_plan.md §7 第 12 条末（box9 消融对竖直杆零区分力）；本命令头注释「两版废掉的量具」",
     },
   },
 
@@ -309,7 +309,7 @@ return {
 ⚠ 覆盖率由 `1 − aces⁻¹(luma)` 反解，正向复用 `analytic.cpp` 的闭式 ACES（`imgqa probe` 已拿真机 ±2 LSB 对拍验证），不新引入第二条曲线。
 ⚠ 本判据是**单帧**判据，与采集时序无关——这是它取代屏幕空间逐帧差的根本理由（后者对模糊守恒，见 `screen-space-l1-frame-diff`）。]],
     guards = {
-      "docs/archive/taa_plan.md §7 第 10 条（逐杆覆盖率对拍闭式）",
+      "git:docs/archive/taa_plan.md §7 第 10 条（逐杆覆盖率对拍闭式）",
     },
   },
 
@@ -322,7 +322,7 @@ return {
 ⚠ ②**不能**用 `lsbLinearAtLuma(p99 白电平)` 那个闭式 τ 顶替（两者在同电平处只差 0.3%，看着可以互换）：闭式是**导数**，本判据读的是 8bit PNG，两半之间能出现的最小差别是一个**字节**；且必须取 mask 内 **max** 而不是 p99——比 p99 更亮的高光一格能翻0.0089 > τ(206)=0.0067，会把正常读数判成结构失效。selftest 钉了这两条边界。
 ⚠ 变异验过：去掉②（只留 IIR 闭式）→ 本条以 0.006583 > 0.000173 红；把周期假设从 16 改成 8 → R1 半间差从 0 跳到 **0.617**（满幅）、R2 到 0.485 = 容差的 70 倍，本条红而③⑤⑥ **全绿**——也就是说这一类结构失效**只有**本条抓。⚠ 反过来它**不**抓热身不足：容差里的①会随热身不足自动放大（那是设计——①本来就是瞬态的上界），热身由 `warm = ⌈6/α⌉` 公式保证并在表头打印，不由本条保证。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 常量表实测表（2026-10-05 首轮）+ 两条变异记录；docs/archive/phase13_plan.md 批 13.1",
+      "tools/imgqa/temporal_residual.cpp 常量表实测表（2026-10-05 首轮）+ 两条变异记录；git:docs/archive/phase13_plan.md 批 13.1",
     },
   },
 
@@ -336,7 +336,7 @@ return {
 ⚠ 两条都要：只看 meanSwing 会让「一个像素摆满量程」冒充全场有信号（本靶边缘就有 206 LSB 的像素，maxSwing 恒等于满幅）。没有本条，R2/R3 的「残差为 0」可能只是量具坏了或靶根本没画（红线 3 的 `environment` 段就是同一类假绿）。
 ⚠ 变异验过：锚点组 `jitter_scale` 1→0 → 本条以 meanSwing **恰为 0** 红；区域退回全图（丢掉 objectID，背景稀释掉 73% 面积）→ 本条以 0.0059 < 0.0067 红，而 ②④⑦ 三条**相对**口径全绿。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 变异记录 M7 / M11（2026-10-05）；docs/archive/phase13_plan.md 批 13.1 阳性锚点",
+      "tools/imgqa/temporal_residual.cpp 变异记录 M7 / M11（2026-10-05）；git:docs/archive/phase13_plan.md 批 13.1 阳性锚点",
     },
   },
   {
@@ -347,7 +347,7 @@ return {
 ⚠ 本条红的时候**不要加容差**：它是 `determinism` 在本配置下的实例化，非零说明本命令每一个读数都不可信。⚠ 它同时是 ⑦ 的反向用例（批 13.1 原话：「`jitter_scale=0` 两者必须同时≈TAA 关」）——若哪天梯度比在 js=0 下仍明显偏离 1，本条与 ⑦ 会一起红。
 ⚠ 变异验过：反向组 `jitter_scale` 0→1 → 本条以 meanSwing 0.0226 ≠ 0 红（其余判据全绿，说明本条是这条激励源的唯一守卫）。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 变异记录 M8（2026-10-05）；docs/archive/phase13_plan.md 批 13.1 反向用例；本仓「guard/早退分支配反向用例」纪律",
+      "tools/imgqa/temporal_residual.cpp 变异记录 M8（2026-10-05）；git:docs/archive/phase13_plan.md 批 13.1 反向用例；本仓「guard/早退分支配反向用例」纪律",
     },
   },
 
@@ -358,11 +358,11 @@ return {
     why = [[
 ⚠ **本条不是可见性阈值，也不是「越小越好」的质量线**——它是「现行工作点上信号还在场」的锚，所以写成**带**（下限红 = 信号消失向，上限红 = 回归向，两种红的处置完全不同，打印里把方向写出来）。首轮实测（线性 luma，区域 = objectID 靶内外扩 3px）：门关 0.022600 / 门开 0.004459；带取 [0.010, 0.030] 与 [0.002, 0.010] = 实测的 44%/+33% 与 45%/2.2×。
 ⚠ 为什么门开态要单独一条带：`taa.base_space` 消掉整幅**游动**后残差只剩**闪烁**，读数低 5.1×（0.0226 → 0.0045）。两种状态共用一条带必然一边恒绿一边恒红。
-⚠ **下限红不是回归**。已登记的机制（`temporal-swim-pixels` / `docs/archive/taa_history_space_plan.md`）说这个残差主要来自「历史住在抖动空间」；批 13.5 那条改造落地后本条**应当变红**——届时把下限改到新读数的 1/3 并在当前任务文档挂号。本条的价值是把「现行工作点 mask 平均还在摆 0.0226（= 靶白电平的 3.7%）」钉在账上，而 `temporal` 那四条**相对**比判据在它全绿的时候这件事零信息。
+⚠ **下限红不是回归**。已登记的机制（`temporal-swim-pixels` / `git:docs/archive/taa_history_space_plan.md`）说这个残差主要来自「历史住在抖动空间」；批 13.5 那条改造落地后本条**应当变红**——届时把下限改到新读数的 1/3 并在当前任务文档挂号。本条的价值是把「现行工作点 mask 平均还在摆 0.0226（= 靶白电平的 3.7%）」钉在账上，而 `temporal` 那四条**相对**比判据在它全绿的时候这件事零信息。
 ⚠ 为什么不能用它判可见性：meanSwing 是 mask 上的 **L1 总量**，对模糊近似守恒——fb 0.12→1 时幅度降 3.5× 恰好被「变化像素 3.92%→18.01%」抵消，门关 R1/R2 只有 1.1×（同登记反模式 `screen-space-l1-frame-diff`）。可见性得按区域判（平坦面上的 1 LSB 与边缘上的 1 LSB 不是一回事），那是 `imgqa faces` / `attribution` 的活。
 ⚠ 变异验过：区域退回全图（背景稀释掉 73% 面积）→ 本条以 0.0060 **低于下限**红，而 ②④⑦ 三条相对口径全绿——下限不是装饰；反过来把 fb 从 0.12 推到 0.002（真的变好）本条**不红**（0.0158 仍在带内），这也是刻意的：本条不判好坏，只判「信号还在不在」。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 常量表实测表 + 变异记录 M9 / M11（2026-10-05）；docs/archive/phase13_plan.md §1.9 / 批 13.5",
+      "tools/imgqa/temporal_residual.cpp 常量表实测表 + 变异记录 M9 / M11（2026-10-05）；git:docs/archive/phase13_plan.md §1.9 / 批 13.5",
     },
   },
 
@@ -376,7 +376,7 @@ return {
 ⚠ 别把上限收回 0.5（首轮初值就是 0.5，当场把门关正常读数 0.698 判红）。为什么门关只有 0.698 而不是接近 0：整幅游动是**机制**（`temporal-swim-pixels`：fb=1 完全不累积时位移0.674px ≈ 闭式 0.667px ⟹ 累积压不掉它），长窗只能压掉闪烁那一半；门开态把游动消掉后就是 0.049。这两个数分别是两种状态的**结构**下限，不是调出来的。
 ⚠ 变异验过：把 R2 的工作点也搬到 fb=0.002（与 R4 同档）→ 比值 1.001 > 0.90，本条红（而 ⑤ 仍绿——「工作点变好了」不是本条管的，「量具有没有力气」才是）。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 变异记录 M9（2026-10-05）；docs/archive/phase13_plan.md §1.9（累积压不掉游动）",
+      "tools/imgqa/temporal_residual.cpp 变异记录 M9（2026-10-05）；git:docs/archive/phase13_plan.md §1.9（累积压不掉游动）",
     },
   },
 
@@ -393,7 +393,7 @@ return {
 ⚠ 本命令的靶 = 合成 `aa_target`，**不是**批 13.1 要求的 bistro（env/IBL/AO 全开）；bistro 版是同一判据换 profile，未做。
 ⚠ 变异验过：`prepareLinear` 不做 sRGB 解码（= 违反红线 1）→ 本条以 0.769 红而 ①②③④⑤ **全绿**——本条就是红线 1 的守卫，域选错不会静默给出一个看起来正常的数；把 R2 搬到长窗 fb=0.002 → 0.668 红。]],
     guards = {
-      "tools/imgqa/temporal_residual.cpp 变异记录 M3 / M9（2026-10-05）；docs/archive/phase13_plan.md §1.5（理想 N 相位平均参考的定义与 bistro 0.671）+ 批 13.5 糊度线",
+      "tools/imgqa/temporal_residual.cpp 变异记录 M3 / M9（2026-10-05）；git:docs/archive/phase13_plan.md §1.5（理想 N 相位平均参考的定义与 bistro 0.671）+ 批 13.5 糊度线",
     },
   },
 
@@ -455,7 +455,7 @@ return {
 为什么必须有这条：本判据的主指标是「离超采样参考多远」，它有一个**结构性盲区**——若对齐/掩码/域某处坏掉，所有组的读数会**一起**变成同一个无意义的数，而「M1 与 M0 之比 ≈ 1」看起来仍然像一个结论。消融组在同一份数据里给出「被测链路坏掉时读数必须怎么动」，它挂零 = 整张表作废（rc=2），不用它下画质结论。
 ⚠ 本条**不**判 M1 好坏（那由比值 + 梯度比出数后人工下判决），只判量具有没有坏。]],
     guards = {
-      "tools/imgqa/temporal_motion.cpp 头注释「三条守卫」与「M3 按运动源选门」；docs/archive/taa_plan.md §7 第 11 条（消融=免费恒等式）",
+      "tools/imgqa/temporal_motion.cpp 头注释「三条守卫」与「M3 按运动源选门」；git:docs/archive/taa_plan.md §7 第 11 条（消融=免费恒等式）",
     },
   },
   {
@@ -531,7 +531,7 @@ Z 组 = TAA 开 + `feedback = 1` + `jitter_scale = 0`：α=1 ⟹ `lerp(·, cur, 
 🔴 **Δ 图的真实身份 = 边缘探测器**（既不是去遮挡探测器，也不是内容变化探测器）：往返地板 `|I − φ⁻¹(φ(I))|` 实测 0.007079 vs `alignedΔ` 0.010838 = **1.53×** ⟹ 其中大部分是双线性重采样误差。⟹ 臂间**比值**仍然成立（Δ 只做权重、由 TAA 关的参考帧算、逐臂逐位相同），但**绝对**的「相当于几帧过期历史」不许读成「画面真实变化了几帧」
 （→ `phase13_plan.md` §1.17 结论 6 / 结论 8）。]],
     guards = {
-      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 判决线 2 与「运动归因」表；`SmearAngle::oneFrameFrac` 注释；docs/archive/phase13_plan.md §1.17 结论 2 + 本轮 α 轴重设计",
+      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 判决线 2 与「运动归因」表；`SmearAngle::oneFrameFrac` 注释；git:docs/archive/phase13_plan.md §1.17 结论 2 + 本轮 α 轴重设计",
     },
   },
   {
@@ -547,7 +547,7 @@ Z 组 = TAA 开 + `feedback = 1` + `jitter_scale = 0`：α=1 ⟹ `lerp(·, cur, 
  2. 零点锚**必须是 jitter=0 的 Z**，不能是 jitter=1 的常规臂。jitter=1 + 长窗在静止画面上的收敛输出 = **16 个抖动相位的平均**，比无抖动参考真的更糊（边缘差 ≈ 半个像素）；首轮实测它的 frac = 0.1286 ≈ 0.5px ÷ 3px，**那是地板不是零点**，拿它当零点会把正确的仪器判成坏（第一版定的线是 `frac ≤ 0.05` 喂 A0，就是这么错的）。
 ⟹ 本条同时输出地板读数 `A0(δ=0)`：它是主角度各臂的**同口径加性底**——报臂间差时用它，报绝对份额时减掉它。]],
     guards = {
-      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 判决线 3 的实现处注释（含首轮 0.1286 地板误读）；docs/archive/phase13_plan.md §1.16 第 6 条",
+      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 判决线 3 的实现处注释（含首轮 0.1286 地板误读）；git:docs/archive/phase13_plan.md §1.16 第 6 条",
     },
   },
   {
@@ -563,7 +563,7 @@ Z 组 = TAA 开 + `feedback = 1` + `jitter_scale = 0`：α=1 ⟹ `lerp(·, cur, 
 为什么现在必须有：批 13.14 把 α 恒写 0.01（长窗 = 显式 `feedback`，不再有模式开关）的全部赌注，就压在「gate 在运动时关掉记忆能兑住长窗」上（§1.15 第 3 条）。**没有这台仪器，13.14 改完无法验收。**
 ⚠ 门关侧不判「残差必须小」——机位运动快的时候长窗本来就糊，判的是**臂 11 与臂 0 的比**退回 1，即门确实在起作用。]],
     guards = {
-      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 头注释「判决线」第 4 条；docs/archive/phase13_plan.md §1.14 缺陷 2、§1.15 第 3 条、§1.16「13.14 拆 a/b」",
+      "tools/imgqa/temporal_tail_camera.cpp `cmdTemporalTailCamera` 头注释「判决线」第 4 条；git:docs/archive/phase13_plan.md §1.14 缺陷 2、§1.15 第 3 条、§1.16「13.14 拆 a/b」",
     },
   },
   {
@@ -630,7 +630,7 @@ imgqa 拿不到 CPU 侧的 `bounds.radius` ⟹ 不读阈值，改成**当场量*
 ⚠ (b) 不是 bit 级判据（跨进程本就不逐位，债-61）；真正的 bit 级红线走 `just shot` 同会话双构建。本条是**量级**检查：要抓的是「某个像素上 α 被换了个数」那种 1e-1 错。
 ⚠ 同样只在 ①②③ 三条守卫全绿时才有意义。]],
     guards = {
-      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 5 条与 tools/imgqa/temporal_motion_metric.cpp `staticDiff`；rgl/shaders/taa.frag.slang 臂 13 分支；docs/archive/phase13_plan.md §1.21",
+      "tools/imgqa/temporal_step.cpp `emitStepVerdicts` 第 5 条与 tools/imgqa/temporal_motion_metric.cpp `staticDiff`；rgl/shaders/taa.frag.slang 臂 13 分支；git:docs/archive/phase13_plan.md §1.21",
     },
   },
   {
@@ -756,8 +756,8 @@ N0 = `aa=off` + `rtgi.restir=true` + NRD 关，是 NRD 的**参考臂**。阶跃
 **分辨力**：同一运行里接触环的抖动是契约区的 5.3 倍（6.96 vs 1.31）、掠射机位是正视的 2.62 倍 ⟹ 通过线离「AO 真的在算」的信号差一个数量级以上，不是「勉强没炸」。
 ⚠ 本判据**只在程序化靶上有效**（纯色 + 无 TEXCOORD ⟹ 底图在 piece 内部零空间高频，实测底图抖动 RMS 0.012）。bistro 上分母不是 0，「契约区」概念根本不成立；`--bistro` 那组只带**因果泄漏恒等式**进真实场景（实测 767640 个 AO=255 像素 max 0 LSB），其余 全是观察量（交付字节Δ 在 AO 生效处均值 8.24 / p99 32 / 最大 51 LSB，颗粒/渐变 0.60 —— 但 bistro 的 AO 场自己就贴着立面几何，颗粒里混合法高频，该比值只是噪声占比的**上界**）。]],
     guards = {
-      "docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
-      "docs/archive/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
+      "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 = depth-only 的代价（契约，非 bug）",
+      "git:docs/archive/phase11_plan.md:351（拿无闭式的量当主判据的反例）",
       "rgl/shaders/ao.frag.slang:118（strength≤0 位级早退）/ :134（hash12 只吃 SV_Position ⟹ 噪声屏幕锚定）",
     },
   },
@@ -1346,7 +1346,7 @@ payload 投影成 8-bit，与**同帧** PNG 比较：
   读错附件（读到 position 的字节，distinct 可能很高但 min/max 形态不符时同样要查）。]],
     guards = {
       "rgl/shaders/ao.frag.slang strength≤0 的位级早退（全 1）——proc_scene 的 ao.strength=0 即此形态",
-      "docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 是 depth-only 的契约",
+      "git:docs/archive/phase11_plan.md §8.4：开阔地面 AO 恒 1.000 是 depth-only 的契约",
       "自检两侧：全 255 → 红；含 {0,64,192,255} 且补足 16 个不同值的混合场 → 绿",
     },
   },

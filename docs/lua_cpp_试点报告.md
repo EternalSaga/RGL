@@ -1,10 +1,5 @@
 # lua_cpp 试点报告：imgqa 判据表外置 + 数据档解析收敛
 
-> **状态**：现行（2026-11-12 实验完成并已合入主线，合并提交 `dad954c`；下一步阶梯的触发与流程见
-> skill `rgl-lua-pilot`，本报告只留读数与裁决依据）。
-> 实验位置 = 临时 worktree（已回收）；主线当时在 ReSTIR，本实验没有碰 `rgl/**` 与 ReSTIR 相关文件。
-> 机器 = AMD Radeon 8060S / RADV STRIX_HALO（README 口径：跨机先复测再对比）。
-
 ## 0. 结论（先看这一段）
 
 1. **判据表外置是成立的**：`tools/imgqa` 的 163 条判据从 25 个 `judgments_table_*.cpp`（3652 非空

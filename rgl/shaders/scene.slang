@@ -6,7 +6,7 @@ import material_class;
 // vkCmdCopyBuffer 更新，见 vkrenderer.cppm）。🔴 批 N+1 起它**没有全区 binding 号了**：
 // shader 侧一律经 12 条**子范围描述符**按类型化载体访问（binding 22/23/24/25/26/27/28/
 // 29/30/31/32/33，逐行 = SceneDataService::writeRegionDescriptors）。
-// 🔴 类型化迁移（docs/archive/constantbuffer_迁移计划.md §9）：各区逐批从「binding 3 + 手写字节
+// 🔴 类型化迁移（git:docs/archive/constantbuffer_迁移计划.md §9）：各区逐批从「binding 3 + 手写字节
 // 偏移」迁到**类型化载体**（本文件零字节数）；已迁区 = 湿面（binding 32，批 1）、
 // 辐照度（binding 27，批 2）、灯数组（binding 24，批 3，消费端在 lights.slang）、
 // 阴影光空间 VP（binding 28，批 S-1）、阴影采样参数（binding 29，批 S-2，含 IZB/PCSS/EVSSM）、
@@ -67,7 +67,7 @@ struct ObjectMatrix
     float4 c0, c1, c2, c3;
 };
 
-// 场景头区（scene data @0，128B）的**类型化载体**（批 S-5，docs/archive/constantbuffer_迁移计划.md
+// 场景头区（scene data @0，128B）的**类型化载体**（批 S-5，git:docs/archive/constantbuffer_迁移计划.md
 // §9.2 / §9.4）。与 C++ 写入侧 vkrenderer_impl.cppm writeSceneStaging 的头区三段 memcpy
 // **逐字段对账**（SceneLight / envParams / skyInvVP 各一段，偏移由 scene_data.cppm 的
 // kSceneDataEnvOffset / kSceneDataSkyOffset 派生并 static_assert 钉死）：

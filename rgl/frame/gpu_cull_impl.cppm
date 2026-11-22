@@ -202,7 +202,7 @@ void GpuCull::createCullBuffers(vk::raii::Device& device) {
 		countBuffer = std::move(*cntResult);
 	}
 
-	// per-entry 满槽孔洞流（静态 shader DGC 路，docs/archive/radv_static_dgc_spike.md §3.2；
+	// per-entry 满槽孔洞流（静态 shader DGC 路，git:docs/archive/radv_static_dgc_spike.md §3.2；
 	// 仅启用时建——NV/重放路零开销）
 	if (nEntryStreams > 0) {
 		vk::BufferCreateInfo fi{};
@@ -322,7 +322,7 @@ void GpuCull::createCullShaders(vk::raii::Device& device) {
 		descriptorSize, &resources.computeAccessLog());
 
 	// stream fanout shader object（静态 DGC 路；cullTable / sequences(ro) / streams(rw)，
-	// heap 映射同款模式——仅启用时建，docs/archive/radv_static_dgc_spike.md §3.3）
+	// heap 映射同款模式——仅启用时建，git:docs/archive/radv_static_dgc_spike.md §3.3）
 	if (nEntryStreams > 0) {
 		fanoutShader = makeMappedCompute(device, "generated_shaders/stream_fanout.comp.spv",
 			std::vector<std::pair<std::string_view, RGL::HeapSlot>>{

@@ -15,7 +15,7 @@ namespace RGL {
  * IZB 每帧输入（批 11.3-1d；调用点从 FrameDrawList 取：skyInvViewProj + shadowViewProj[0]）。
  *
  * 光空间 = cascade-0 阴影 viewProj（正交 → 窗口 z 天然线性；与 CSM 光向同源，
- * 深度比较是仿射不变的 → 不需要 near/far，v1 语义见 docs/archive/hfts_izb_plan.md §4.1-1d）。
+ * 深度比较是仿射不变的 → 不需要 near/far，v1 语义见 git:docs/archive/hfts_izb_plan.md §4.1-1d）。
  */
 export struct IzbFrameInput {
 	glm::mat4 invViewProj{1.0f};  ///< scene data @64（clip→world）
@@ -60,7 +60,7 @@ export constexpr vk::DeviceSize izbNodesWriteBound(vk::Extent2D extent) {
 }
 
 /**
- * FTIZB 硬阴影的 IZB 数据层（批 11.3-1d；docs/archive/hfts_izb_plan.md）。
+ * FTIZB 硬阴影的 IZB 数据层（批 11.3-1d；git:docs/archive/hfts_izb_plan.md）。
  *
  * 图外 compute（cull/gpu_cull 编舞先例，render_graph 无 compute kind）：
  * 深度图（与 SSAO 共用 depthSampleSlot）→ 光空间 grid-of-lists（head/nodes，

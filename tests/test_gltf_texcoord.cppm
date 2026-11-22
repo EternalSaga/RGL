@@ -9,7 +9,7 @@ module;
 // glTF TEXCOORD_0 步长回归（批 12.3d-C）——被测对象 = rgl/gltf_loader_impl.cppm
 // expandPrimitive 的去索引展开读取（pos/nrm/uv 三个 accessor 流 + 去索引映射）。
 //
-// ## 钉住的历史 bug（docs/archive/issue_history.md 2026-08-30）
+// ## 钉住的历史 bug（git:docs/archive/issue_history.md 2026-08-30）
 //
 // cottage 偶发 artifact（区域固定黑斑 + Windows AV）：uv 属性流是 **VEC2**，展开时却按
 // vec3 步长取（`uv[idx*3+…]`，应为 `uv[idx*2+…]`）→ 越界读 + 采样错位。"偶发 + 区域固定

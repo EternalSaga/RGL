@@ -282,7 +282,7 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	// access bit）——只设 eResourceHeapReadEXT 时 sampler 描述符的 host write 未同步到
 	// GPU，sampler 描述符读到未初始化内存 → 采样恒 garbage（7e1abce 内修复，当时注释
 	// "Phase 3 黑屏根因"；2026-08-28 G 实验：当前启动期 fence/waitIdle 已掩盖该缺位
-	// 的影响，spec 层面仍必须保留，见 docs/archive/heap_texture_research.md §12）
+	// 的影响，spec 层面仍必须保留，见 git:docs/archive/heap_texture_research.md §12）
 	// eTransferRead：⑥.5 的 vkCmdCopyBuffer 在 eTransfer 阶段读 host-mapped staging
 	// buffer（scene data 源），本 eHost→eAllGraphics barrier 是该读之前唯一的
 	// host write → device read 排序点，dstAccess 须覆盖具体读（VVL sync validation）
@@ -447,7 +447,7 @@ void Renderer::pickingRecord(vk::raii::CommandBuffer& cmd) {
 // compute pass 档第一刀：图内 compute 节点的录制（接口契约见 vkrenderer.cppm::recordComputePass）。
 // 图只把「位置 + 附件 + 布局转换 + 校验」管到这里；绑 shader object / 填 push / 发 dispatch
 // 全在模块的 ComputePassBody::record 里（plan-only 边界的 image 侧形态：barrier 是图本来就
-// 发的，dispatch 的发射权从未离开模块）。
+// 发的，dispatch 始终由模块发出）。
 void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 	vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const {
 	const auto groups = computeDispatchGroups(sizeExtent, pass.computeWorkgroup);

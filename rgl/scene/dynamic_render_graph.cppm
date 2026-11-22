@@ -18,7 +18,7 @@ import render_graph;
  * 成对且幂等，跨 pass 补丁要能还原成**原值**——往返逐位相同是这一档的杀手判据。
  *
  * 三条红线在这里的落点：
- *  - **plan-only**：重编译只重跑校验与 barrier 计划推导，barrier 发射权不变；
+ *  - **plan-only**：重编译只重跑校验与 barrier 计划推导，barrier 仍由模块发；
  *    buffer 档结构性不进 barrier（`render_graph_usage.cppm` 的 nullopt layout）。
  *  - **结转不是重置**：`carryOverPerSlot` 把执行器的逐 slot 跨帧表（布局追踪 /
  *    RT generation）按**附件名**搬到新 slot 空间——同名保旧值（重置 = 下帧首条

@@ -47,7 +47,7 @@ export class SamplerLibrary {
 	 * min 不赌钳制。AF 只参与隐式 LOD 选择与过滤，mip_gen 的 SampleLevel 显式级采样
 	 * 不受影响。
 	 * sampler create info 存成员（稳定存储）：本机 RADV 写时即解析
-	 *（docs/archive/heap_texture_research.md §12.2，"采样期解引用"旧归因已证伪），
+	 *（git:docs/archive/heap_texture_research.md §12.2，"采样期解引用"旧归因已证伪），
 	 * 但 spec 允许驱动延迟解释，生命周期须覆盖运行期。
 	 * @return 共享 sampler 在 sampler heap 的槽号（台账首个发放项，现行启动顺序下 = reservedSlots）
 	 */

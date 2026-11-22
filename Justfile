@@ -178,7 +178,7 @@ rpc-live:
     @cmake --build {{ BUILD }} --target rgl
     @python3 tools/rpc_endpoints_live.py
 
-# 动态能力探针矩阵读数（能力观测批 4，docs/archive/能力观测_plan.md §3.7）：add/del × 全部 feature
+# 动态能力探针矩阵读数（能力观测批 4，git:docs/archive/能力观测_plan.md §3.7）：add/del × 全部 feature
 # 跑两遍，逐格记 done / refusedAt / 快照差异；阳性对照（del/add highlight 必须真成）与
 # 可复现（两遍逐格相同）是量具自带判据，红 = 退出码 1 且读数不入账。输出进追加式台账
 # qa/log/decorate_matrix.jsonl（与 imgqa_calls.jsonl 同族）。

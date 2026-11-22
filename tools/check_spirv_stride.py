@@ -15,7 +15,7 @@ R3 原来一刀切禁 StructuredBuffer，理由是"stride ≥16B 对齐与 C++ s
 2026-10-12 实测推翻的正是这条理由的**普适性**：项目全量带 `-fvk-use-scalar-layout`
 （`cmake/RglSlang.cmake` 的 SLANG_FLAGS 唯一声明点），scalar layout 下含 `float3` 的
 struct 其 ArrayStride 就是 C++ `sizeof`，**不补到 16**。完整实测与结论 →
-`docs/archive/constantbuffer_迁移计划.md` §8（**本文件不抄那张表 = 不做第三副本**）。
+`git:docs/archive/constantbuffer_迁移计划.md` §8（**本文件不抄那张表 = 不做第三副本**）。
 
 放行"契约类型可用作 StructuredBuffer 元素"的代价是：这条不变量从"编译器不会给你错的机会"
 降级成"有人守着才对"。本脚本就是那个守着的。**没有本脚本，R3 不许窄化。**
@@ -402,7 +402,7 @@ def run(args) -> tuple[list[str], dict[str, str], list[str]]:
                     f"{rel(module_src)}: `StructuredBuffer<{t}>` 的 SPIR-V ArrayStride = {stride}"
                     f" ≠ 反射生成物 sizeof({t}) = {want}（SPV 类型名 {spv_name}）"
                     f"——GPU 从元素 1 起逐元素错位读，**静默**画错（git:调试历史「灰屏」(2026-06-24)）。"
-                    f"口径 flags = {' '.join(flags)}；理由与实测 → docs/archive/constantbuffer_迁移计划.md §8")
+                    f"口径 flags = {' '.join(flags)}；理由与实测 → git:docs/archive/constantbuffer_迁移计划.md §8")
 
     stats["契约类型"] = str(len(sizes))
     stats["已检查"] = str(len(checked))
@@ -424,7 +424,7 @@ def run(args) -> tuple[list[str], dict[str, str], list[str]]:
         errs.append(f"{rel(path)}:{lineno}: `StructuredBuffer<{elem}>` 的元素类型不在反射契约"
                     f"类型集合内——本护栏**查不到它的 stride**（无 C++ 侧 sizeof 可对账）。"
                     f"要么让它进 schema，要么走 ByteAddressBuffer；"
-                    f"理由 → docs/archive/constantbuffer_迁移计划.md §8")
+                    f"理由 → git:docs/archive/constantbuffer_迁移计划.md §8")
     return errs, stats, notes
 
 
