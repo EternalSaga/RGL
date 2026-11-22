@@ -26,6 +26,8 @@ import gpu_canary;
 import device_fault;  // GPU fault masked 轮询（diagnostics.fault_poll 门，默认关 = 零调用）
 import shutdown_ledger;  // 诊断账注册表（device-lost 之路上也要结算，见 faultCaptureOnLost）
 import scene_context;
+import scene_data;  // 骨骼动画 B1b：kSceneDataJointPaletteCapacity（运行期容量兜底）
+import animation;  // 骨骼动画 B1b：restPose / composeJointPalette（绑定姿态调色板，纯函数）
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
 import camera;
@@ -53,19 +55,64 @@ namespace RGL {
  * @param rg registry（读写 SceneSpin）
  * @param dt 帧间隔（秒，调用方已限幅到 0.1s；门开时不消费）
  */
-void animationSystem(entt::registry& rg, float dt) {
+void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets,
+	RGL::RenderListState& state) {
 	auto& spin = rg.ctx().get<SceneSpin>();
+	// SceneSpin 更新（两条互斥路径都不 return）——B1b 后面还有调色板装配，不能在
+	// spin.speed==0（出厂静止档）时提前退出。
 	if (spin.frameAngle != 0.0f) {  // 帧驱动门（默认 0 = 关）
 		spin.frameIndex += 1u;
 		spin.angle = frameDrivenSpinAngle(spin.frameAngle, spin.frameIndex);
 		spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
-		return;
+	} else if (spin.speed != 0.0f) {
+		spin.angle += spin.speed * dt;
+		spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
 	}
-	if (spin.speed == 0.0f) {
+
+	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）
+	// 只做清空 ⟹ 写端把整区清 0、ObjectSkin.jointCount 保持 0，逐位不变。
+	state.jointPalettes.clear();
+	const uint32_t slotCount = rg.ctx().get<NextObjectSlot>().next;
+	state.paletteOffsetBySlot.assign(slotCount, RGL::kNoPaletteOffset);
+	const auto* anim = rg.ctx().find<SceneAnimation>();
+	if (anim == nullptr || !anim->enabled)
 		return;
-	}
-	spin.angle += spin.speed * dt;
-	spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
+
+	auto* logger = RLLogger::getInstance();
+	rg.view<RGL::MeshRef>().each([&](const RGL::MeshRef& ref) {
+		if (ref.objectSlot >= slotCount)
+			return;
+		const auto& asset = assets.get(ref.asset);
+		if (asset.skeletalIndex == kInvalidIndex || asset.jointCount == 0 || asset.skinIndex < 0)
+			return;  // 非蒙皮实例：paletteOffsetBySlot 保持哨兵 ⟹ jointCount=0
+		const auto& bundle = assets.getSkeletalData(asset.skeletalIndex);
+		// 切片简化：同一模型多 primitive 会各算一份调色板（Fox 只有 1 个 primitive）。
+		// B2 接入 clip 采样后按 (skeleton, clip, time) 缓存可去重，本批不优化。
+		if (static_cast<size_t>(asset.skinIndex) >= bundle.skeletons.size()) {
+			if (logger) logger->error("animation: objectSlot {} asset {} skinIndex {} 越骨架表",
+				ref.objectSlot, ref.asset, asset.skinIndex);
+			return;
+		}
+		const AnimPose pose = restPose(bundle.nodes);  // B1b = 绑定姿态（B2 在此插 applyClip）
+		auto palette = composeJointPalette(bundle.nodes, bundle.skeletons[asset.skinIndex], pose);
+		if (!palette) {
+			if (logger) logger->error("animation: objectSlot {} 调色板合成失败: {}",
+				ref.objectSlot, palette.error());
+			return;
+		}
+		if (state.jointPalettes.size() + palette->size() > kSceneDataJointPaletteCapacity) {
+			// 不半蒙皮：该实例保持哨兵（jointCount=0），整实例退回无蒙皮路径；响亮点名。
+			if (logger) logger->error(
+				"animation: 关节调色板容量 {} 溢出——objectSlot {} 需 {} 条，当前已占 {}；"
+				"启动预检应拦下，请检查场景实体×关节数",
+				kSceneDataJointPaletteCapacity, ref.objectSlot, palette->size(),
+				state.jointPalettes.size());
+			return;
+		}
+		const uint32_t offset = static_cast<uint32_t>(state.jointPalettes.size());
+		state.paletteOffsetBySlot[ref.objectSlot] = offset;
+		state.jointPalettes.insert(state.jointPalettes.end(), palette->begin(), palette->end());
+	});
 }
 
 /**
@@ -614,7 +661,9 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 				}});
 			break;
 		case FramePhase::animation:
-			systems.push_back({"animation", [](entt::registry& rg, float dt) { animationSystem(rg, dt); }});
+			systems.push_back({"animation", [&assets, &renderListState](entt::registry& rg, float dt) {
+				animationSystem(rg, dt, assets, renderListState);
+			}});
 			break;
 		case FramePhase::bounds:
 			systems.push_back({"bounds", [](entt::registry& rg, float) { boundsSystem(rg); }});

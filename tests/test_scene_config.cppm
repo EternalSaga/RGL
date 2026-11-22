@@ -29,6 +29,7 @@ import scene_config;
 import camera_config;
 import camera;  // 本文件直接调 cameraForward/cameraView（camera_config 是 import 非 export import）
 import runtime_config;
+import scene_context;  // 骨骼动画 B1b：SceneAnimation 默认值（门默认关）
 import diagnostics;
 import shadow_config;
 import vkerror;
@@ -2484,6 +2485,37 @@ TEST_CASE("runtime_config：meshlet.shadow_lod_fallback（★18-B1 回落策略�
 		auto r = loadRuntimeConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->meshletShadowLodFallback == MeshletLodFallbackMode::deepest);
+	}
+}
+
+TEST_CASE("骨骼动画 B1b：animation.enabled 门默认关 + 键表登记 + 显式 true/false 解析") {
+	// SceneAnimation 是 registry ctx，默认必须由结构体初始化钉成 false（出厂逐位不变的前提）；
+	// RuntimeConfig.animationEnabled 是它的配置源，缺块/缺键保默认 false，显式 true 读得出
+	//（反向用例：解析器漏读该键时显式 true 那条红）。键表成员断言 = 未知键 lint/--set 的真相源。
+	CHECK(SceneAnimation{}.enabled == false);
+	{
+		const auto known = runtimeConfigKnownKeys();
+		CHECK(std::ranges::find(known, "animation.enabled") != known.end());
+	}
+	{
+		TempLua empty("rt_anim_empty", "return {}\n");
+		auto r = loadRuntimeConfig(empty.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->animationEnabled == false);  // 缺块 = 默认门关
+		TempLua block("rt_anim_block_empty", "return { animation = {} }\n");
+		auto r2 = loadRuntimeConfig(block.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK(r2->animationEnabled == false);  // 空块 = 默认门关
+	}
+	{
+		TempLua on("rt_anim_true", "return { animation = { enabled = true } }\n");
+		auto r = loadRuntimeConfig(on.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->animationEnabled == true);  // 反向用例：真读到了
+		TempLua off("rt_anim_false", "return { animation = { enabled = false } }\n");
+		auto r2 = loadRuntimeConfig(off.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK(r2->animationEnabled == false);
 	}
 }
 

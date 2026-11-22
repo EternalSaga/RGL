@@ -3,6 +3,7 @@ import material;  // 统一 push constant（Phase 4：DrawArgs 超集；Phase 7b
                   // totalTriangles/baseColor 等经 scene data ObjectDraw 表读取）
 import scene;     // Phase 7b+：readObjectMvp（binding 25 对象 MVP 表，mvp 从 heap 读不走 push）
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
+import skinning;      // 骨骼动画 B1b：共享蒙皮核（binding 58/59；jointCount=0 时逐位旁路）
 
 // 无 task stage：一次 mesh 调用 = 一个 group，group 序号 = SV_GroupID.x
 //（CPU 端 drawMeshTasksEXT(groupCount, 1, 1) 派生），每 group 处理
@@ -51,6 +52,10 @@ void main(
         float3 nrm = asfloat(modelVertexBuffer.Load3(byteOffset + 12));   // @12
         float2 uv  = asfloat(modelVertexBuffer.Load2(byteOffset + 24));  // @24
         float4 tan = asfloat(modelVertexBuffer.Load4(byteOffset + 32));  // @32（方案 A）
+        // 骨骼动画 B1b：jointCount=0（无蒙皮资产 / animation.enabled=false）时 skinVertex
+        // 原样返回 ⟹ 下面四行与改前一个 bit 不差。vertexIndex 是去索引顶点下标，独立蒙皮
+        // 顶点流与主顶点流等长同序（B1a 契约），故同一个下标可直接读 joints/weights。
+        skinVertex(readObjectSkin(drawArgs.objectIndex), vertexIndex, pos, nrm, tan);
         verts[ti].position = clipPos(readObjectMvp(drawArgs.objectIndex), pos);
         verts[ti].normal = nrm;
         verts[ti].uv = uv;

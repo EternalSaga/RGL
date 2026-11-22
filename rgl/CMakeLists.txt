@@ -17,7 +17,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/RglMeshlets.cmake)
 # （OUT_VAR 供调试；add_executable 经全局属性 RGL_SPV_OUTPUTS 汇总，勿依赖散落变量。）
 rgl_shader(cube.mesh MESH_SPV types material scene scene_tables material_class)
 rgl_shader(cube.frag FRAG_SPV types)
-rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables material_class)
+rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables material_class skinning)
 # 簇化轴 ★1-a1ii-α：读簇产物的 mesh shader（影子叠加）。调试档 = 泛型特化
 # （`IMeshletVariant` 的 MeshletDebugOffset / MeshletTint）：门 = 选 SPV 变体不是运行时 flag
 # （2026-10-02 slang fp 重排教训）。产物名保持 `<src>_<档>.spv` ⟹ registry / 配置不动。

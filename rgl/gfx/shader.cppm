@@ -601,6 +601,10 @@ export struct PipelineBindings {
 	uint32_t slotObjectClusterRanges = 0;  // binding 33：对象簇区间表（StructuredBuffer<ObjectClusterRange>）
 	uint32_t slotSceneRtgi = 0;  // binding 35：RTGI 网格参数区（ConstantBuffer<RtgiParamsBlock>；
 	                             // 未声明 binding 35 的条目由批 M 的 SPV 声明过滤自动裁掉）
+	// 骨骼动画 B1b：蒙皮表与关节调色板区（binding 58/59，SSBO 子范围载体）。与批 T1 四张表同
+	// 纪律 = hasSceneData 一律带上，未声明的条目由批 M 的 SPV 声明过滤裁掉；不新增去重键。
+	uint32_t slotObjectSkins = 0;      // binding 58：ObjectSkin 表（StructuredBuffer<ObjectSkin>）
+	uint32_t slotJointPalettes = 0;    // binding 59：关节调色板（StructuredBuffer<ObjectMatrix>）
 	uint32_t slotEnv = 0;          // binding 4（hasEnv）：env cubemap SAMPLED_IMAGE 槽
 	uint32_t envSamplerHeapOffset = 0;  // binding 5（hasEnv）：sky sampler heap 字节偏移
 	bool textured = false;
@@ -836,7 +840,8 @@ namespace shaderDetail {
 				{31, bindings.slotSceneSsr}, {30, bindings.slotSceneTaa},
 				{35, bindings.slotSceneRtgi},
 				{23, bindings.slotObjectMatrices}, {25, bindings.slotObjectMVPs},
-				{26, bindings.slotObjectDraws}, {33, bindings.slotObjectClusterRanges}};
+				{26, bindings.slotObjectDraws}, {33, bindings.slotObjectClusterRanges},
+				{58, bindings.slotObjectSkins}, {59, bindings.slotJointPalettes}};
 			for (const auto& [regionBinding, regionSlot] : sceneRegions)
 				add(regionBinding, slotBytes(regionSlot, descriptorSize), descriptorSize);
 		}

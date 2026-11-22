@@ -630,17 +630,26 @@ constexpr uint32_t kNoMaterial = 0xFFFFFFFFu;
 // 早已在主接口，另三枚本就非导出）。拆出为纯结构搬运，无行为改动。先例 = render_list:mdi。
 
 /**
- * 骨骼动画 B1a：从资产记录派生本帧 ObjectSkin 条目（指定初始化，债-118 纪律）。
- * 🔴 jointCount 恒 0 / paletteOffset 恒 0 = **本批零消费者**：B1b 才写调色板并接 shader 读路；
- * 地址拆 lo/hi 两枚 u32（BDA 64 位，B1b 在 shader 侧重组）。非蒙皮资产地址 0 ⟹ 两枚都 0。
+ * 骨骼动画 B1b：从资产记录 + 本帧调色板起点派生 ObjectSkin 条目（指定初始化，债-118 纪律）。
+ * 地址拆 lo/hi 两枚 u32（BDA 64 位，shader 侧重组）；非蒙皮资产地址 0 ⟹ 两枚都 0。
+ * 🔴 门关 / 无调色板实例（paletteOffset == kNoPaletteOffset）⟹ jointCount=0 且 offset=0，
+ * skinning.slang 第一行早退 ⟹ 画面逐位不变。offset 有效时 jointCount 取资产真实关节数。
  */
-static RGL::ObjectSkin objectSkinOf(const RGL::MeshAsset& asset) {
+static RGL::ObjectSkin objectSkinOf(const RGL::MeshAsset& asset, uint32_t paletteOffset) {
+	const bool skinned = paletteOffset != RGL::kNoPaletteOffset;
 	return RGL::ObjectSkin{
 		.skinVertexAddressLo = static_cast<uint32_t>(asset.skinVertexAddress),
 		.skinVertexAddressHi = static_cast<uint32_t>(asset.skinVertexAddress >> 32),
-		.paletteOffset = 0,
-		.jointCount = 0,
+		.paletteOffset = skinned ? paletteOffset : 0u,
+		.jointCount = skinned ? asset.jointCount : 0u,
 	};
+}
+
+/** 骨骼动画 B1b：本 objectSlot 的调色板起点（animationSystem 本帧写；门关/越界 = 哨兵）。
+ *  抽成独立接缝 = objectSkinOf 的入参生产与实体循环解耦，也让 renderListSystem 守 120 行红线。 */
+static uint32_t paletteOffsetForSlot(const RenderListState& state, uint32_t slot) {
+	return slot < state.paletteOffsetBySlot.size()
+		? state.paletteOffsetBySlot[slot] : RGL::kNoPaletteOffset;
 }
 
 /** 簇化轴 ★1-a1i：把四张 **per-objectSlot 表**镜像进本帧 draw list（对象矩阵 / MVP / ObjectDraw
@@ -654,10 +663,11 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	out.sceneData.objectMatrices = std::span<const glm::mat4>{state.matrices};
 	out.sceneData.objectMvps = std::span<const glm::mat4>{state.mvps};
 	out.sceneData.objectDraws = std::span<const ObjectDraw>{state.draws};
-	// 骨骼动画 B1a：蒙皮表按 objectSlot 镜像（长度 = 已用槽数，与上面三张表同构）；
-	// 调色板本批恒空 span ⟹ 写端把整区清 0，画面逐位不变。
+	// 骨骼动画 B1b：蒙皮表按 objectSlot 镜像（长度 = 已用槽数，与上面三张表同构）；
+	// 调色板 span = animationSystem（animation 相位，早于本 system）本帧填好的那份。
+	// 门关 = 空 span ⟹ 写端把整区清 0，画面逐位不变（构造性旁路，不靠"算了但值相同"）。
 	out.sceneData.objectSkins = std::span<const ObjectSkin>{state.skins};
-	out.sceneData.jointPalettes = {};
+	out.sceneData.jointPalettes = std::span<const glm::mat4>{state.jointPalettes};
 	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
 		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
@@ -809,9 +819,8 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 		[&](const RGL::Transform& tf, const RGL::MeshRef& meshRef, const RGL::MaterialRef& matRef,
 			const RGL::CullSphere& cull) {
 			const auto& asset = assets.get(meshRef.asset);
-			// B1a：蒙皮表在剔除/门判之前填（按 objectSlot 全量写，长度 = 已用槽数）；
-			// jointCount=0 ⟹ 无消费者，画面逐位不变。
-			state.skins[meshRef.objectSlot] = objectSkinOf(asset);
+			// B1b：蒙皮表在剔除/门判之前填；门关时 paletteOffset=哨兵 ⟹ jointCount=0，画面逐位不变。
+			state.skins[meshRef.objectSlot] = objectSkinOf(asset, paletteOffsetForSlot(state, meshRef.objectSlot));
 			if (asset.pipelineIndex == kInvalidPipelineIndex)
 				return;  // 资产无管线条目（防御：注册顺序异常，见 registerScene/bindPipelineToAsset）
 			if (asset.groupCount == 0)

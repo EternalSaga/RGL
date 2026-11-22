@@ -993,6 +993,14 @@ export struct RuntimeConfig {
 	bool rtgiEnabled = false;
 
 	/**
+	 * 骨骼动画总门（configs/runtime.lua `animation.enabled`，默认 false = 门关，B1b）。
+	 * 门开只做**绑定姿态**调色板（jointWorld · inverseBind 严格单位阵），clip 采样/播放
+	 * 留给 B2；门关 = animationSystem 清空调色板 span + ObjectSkin.jointCount=0 ⟹
+	 * skinning.slang 第一行早退，出厂锚逐位不变。创建期量（runtime.lua 无热重载）。
+	 */
+	bool animationEnabled = false;
+
+	/**
 	 * RTGI **离线参考路径追踪（GT）**的设备侧门（configs/runtime.lua `rtgi.reference`，
 	 * RTGI GT 刀 6-A，默认 false）。开 = 额外启用 `VK_KHR_ray_tracing_pipeline` 扩展 +
 	 * `rayTracingPipeline` 特性，允许创建 ray tracing pipeline（GT 的独立派发路径）。

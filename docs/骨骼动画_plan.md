@@ -279,3 +279,29 @@ scene data 与 mesh shader 顶点流。
   `ObjectDraw` 一行未动。`just test` 1392 → **1396**；`just gates` 五步全绿；
   `just smoke` 基线读数不变（p95 227.1–227.3 是跑间噪声，纯黑/p50 稳定）。
 - 未验到：多 skin 模型（仓库无此资产）、`GltfModel` 销毁后读 bundle（靠所有权结构保证）。
+
+### B1b：GPU 蒙皮接上（2026-11-22 落地，绑定姿态）
+
+- 两条 scene data 绑定：`ObjectSkin` 表 = binding **58**、关节调色板 = binding **59**
+  （`PipelineBindings` + `sceneRegions` + `SceneDataService`，`kRegionSlotCount` 13 → 15）。
+- `skinning.slang`（被 `model.mesh.slang` import）：BDA 读独立蒙皮顶点流；调色板按
+  **列组合** `c0·px + c1·py + c2·pz + c3` 加权求和，**不用** `float4x4(c0,c1,c2,c3)`
+  （Slang/HLSL 把入参当行，列主序会被读成转置）。法线/切线只吃 3×3，最后归一化。
+  `jointCount == 0` 第一行返回 ⟹ 门关逐位不变是构造性的。
+- `animationSystem`：门开时对蒙皮实例 `restPose` + `composeJointPalette` 写调色板区；
+  `renderListSystem` 把 `paletteOffset` 落进 `ObjectSkin`。启动期预检
+  `实例数 × 关节数 ≤ 2048`，超了启动抛并点名；运行期溢出按不蒙皮处理 + `logger->error`。
+- `animation.enabled`（`configs/runtime.lua`，默认 false）+ `configs/scenes/anim_fox.lua`
+  （Fox scale 0.01 / 机位）+ `assets/Fox.rgl.lua`（天光与主光，RTGI bake 需要天空回落）。
+- **实测**（`--start-frame` 钉帧）：门开 vs 门关 f64 `SSIM 0.9999997992`、**59 px 差 1 LSB**
+  （全在 Fox 区域）；f128 `SSIM 0.9999999312`、32 px 差 1 LSB。同构建门关两跑 SSIM = 1.0
+  （不是采集噪声）。残差归因 = 资产的 `inverseBind` 与 float TRS 合成的 `restWorld` 不精确
+  互逆 + 法线/切线归一化末位。无轮廓/材质/阴影整块差异（目检两张图一致）。
+- **阳性对照**（证明链路活着）：给调色板注入 0.6 rad Z 旋转 → `SSIM 0.954971`
+  （50 971 px = 5.531%，最大通道差 234，目检 Fox 整体翻倒）。
+  ⚠ 原计划的「`world·inverseBind` 换序必然变形」在绑定姿态下**不成立**（两种乘序都等于
+  单位阵）；换序在 B2 有非平凡 clip 姿态后再做。
+- **逐位旁路**：门开但强制 `ObjectSkin.jointCount=0` 的 PNG 与门关**逐字节相同**
+  （两者 sha 均 `f4693737…`）。
+- 门禁：`just test` 1396 → **1397**（断言 535563）、`just gates` 五步全绿、
+  `just smoke` 出厂门关 p95 227.1 不变。

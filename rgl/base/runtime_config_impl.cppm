@@ -278,6 +278,22 @@ static void readUInt3Key(const LuaTable& block, const char* key, std::array<uint
 }
 
 /**
+ * `animation` 嵌套块解析（骨骼动画 B1b）：只有一枚**创建期**布尔门 `enabled`，默认 false
+ * = 门关。门开只做绑定姿态调色板（clip 播放留给 B2）。形态先例 = readCoordinateBlock
+ *（嵌套块 + readBoolKey，无扁平键双读兼容）。键轨迹在块入口无条件记一枚键（覆盖率护栏输入）。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（缺块/缺键时原样保留默认 false）
+ * @param trace 键轨迹
+ */
+static void readAnimationBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("animation.enabled");
+	const LuaTable animation = root.getTable("animation");
+	if (!animation.valid())
+		return;
+	readBoolKey(animation, "enabled", cfg.animationEnabled);
+}
+
+/**
  * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
  * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
  * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
@@ -500,6 +516,9 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 		// 门关 = 显式 false = projectionSystem 把原点钉零；门开 = projectionSystem 每帧算动态原点，
 		// 配置层不拦——理由 → readCoordinateBlock 注释）
 		readCoordinateBlock(root, cfg, *trace);
+		// 骨骼动画 B1b（animation.enabled，缺块/缺键 = false = 门关，绑定姿态也不算）——
+		// 创建期量，main 启动期经 wireStartupContexts emplace SceneAnimation ctx。
+		readAnimationBlock(root, cfg, *trace);
 		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
 		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);

@@ -35,6 +35,9 @@ namespace RGL {
 		b.slotObjectDraws = sceneData.objectDrawSlot();
 		b.slotObjectMVPs = sceneData.objectMvpSlot();
 		b.slotObjectClusterRanges = sceneData.objectClusterRangeSlot();
+		// 骨骼动画 B1b：蒙皮表 + 关节调色板（binding 58/59；SPV 未声明的条目由批 M 过滤）
+		b.slotObjectSkins = sceneData.objectSkinSlot();
+		b.slotJointPalettes = sceneData.jointPaletteSlot();
 	}
 
 	// RTGI 表面探针消费端（阶段 3）：binding 48..51 四枚 storage buffer（记录/哈希格/参数/

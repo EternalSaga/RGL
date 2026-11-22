@@ -65,7 +65,8 @@ add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 # 新增 sidecar 需在此加一行 + just config（照 MODEL_GLB 形态）。
 set(ASSET_RGL_LUA_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.rgl.lua"
-    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.rgl.lua")
+    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.rgl.lua"
+    "${PROJECT_SOURCE_DIR}/assets/Fox.rgl.lua")  # 骨骼动画 B1b：anim_fox 场景档的天光/主光默认
 rgl_copy_files(ASSET_RGL_LUA_OUTPUTS models ${ASSET_RGL_LUA_SOURCES})
 add_custom_target(copy_asset_profiles ALL DEPENDS ${ASSET_RGL_LUA_OUTPUTS})
 

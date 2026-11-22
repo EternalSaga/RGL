@@ -25,6 +25,10 @@ namespace RGL {
 // 模块（2026-09-02）：ecs 帧循环骨架与最大块的 system 解耦——场景数据流
 // （Transform/MeshRef/MaterialRef/材质资产/透明排序/光照接线/天空盒）集中一处。
 
+/** 骨骼动画 B1b：paletteOffsetBySlot 的"本槽无调色板"哨兵（uint32_t max，永不等于真实
+ *  起始下标——真实下标 ≤ kSceneDataJointPaletteCapacity=2048）。持此值的实例 jointCount=0。 */
+export inline constexpr uint32_t kNoPaletteOffset = ~uint32_t{0};
+
 /**
  * 每帧 push constant 存储（帧数据：活过 renderSystem 循环，DrawCall 的 span 指向其中；
  * vkCmdPushDataEXT 录制时读取，只要求内存活到录制结束）。
@@ -49,8 +53,15 @@ export struct RenderListState {
 	// shader readObjectDraw 消费；DrawArgs 仅剩 objectIndex）
 	std::vector<ObjectDraw> draws;
 	// 骨骼动画 B1a：per-objectSlot 蒙皮表（scene data 尾区，按 objectSlot 索引；与 draws
-	// 同一条 resize-before-loop 红线）。字段从 MeshAsset 取，jointCount 恒 0 = 本批零消费者。
+	// 同一条 resize-before-loop 红线）。B1b：jointCount / paletteOffset 由 animationSystem
+	// 本帧先写进 paletteOffsetBySlot，再由 renderListSystem 的 objectSkinOf 取真实值。
 	std::vector<ObjectSkin> skins;
+	// 骨骼动画 B1b：本帧关节调色板（资产局部空间 jointWorld·inverseBind，按 appended 顺序）
+	// + 每 objectSlot 的起始下标（kNoPaletteOffset = 该槽本帧无调色板 → jointCount 置 0）。
+	// animationSystem（animation 相位，在 renderlist 之前）每帧清空并填充；renderListSystem
+	// 只读 mirror 进 scene data，**不 resize 掉**（resize 由 animationSystem 负责）。
+	std::vector<glm::mat4> jointPalettes;
+	std::vector<uint32_t> paletteOffsetBySlot;
 	// Phase 10 批 10.7：per-objectSlot 材质 id 表（**纯 CPU 侧，不进 scene data**）——
 	// 高亮 pass 按材质过滤 draw（选中材质 = 该材质全部实体一起亮，非单实例）。不进
 	// GPU 契约是刻意的：避免为「哪个物体被选中」新增 per-object 字节字段、触发

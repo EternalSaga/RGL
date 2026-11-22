@@ -753,6 +753,19 @@ export struct SceneEnv {
 };
 
 /**
+ * 骨骼动画总门（registry context，main 启动期从 configs/runtime.lua `animation.enabled`
+ * emplace；默认 false = 门关）。B1b 门开只做**绑定姿态**：animationSystem 每帧为蒙皮实例
+ * 算 `jointWorld · inverseBind` 并写 scene data 调色板区；clip 播放留给 B2。
+ *
+ * 门关路径构造性不变：animationSystem 清空调色板 span、ObjectSkin.jointCount 保持 0，
+ * skinning.slang 第一行早退，画面与 B1b 之前逐位相同。缺该 ctx 一律按关处理
+ *（防御：部分单测 / 嵌入调用只装了 SceneSpin 没装本 ctx）。
+ */
+export struct SceneAnimation {
+	bool enabled = false;
+};
+
+/**
  * 场景整体时间旋转（registry context，main 启动期 emplace；animationSystem 每帧更新
  * angle/matrix）：speed=0 = 静止（configs/scene.lua 的 spin 开关）。
  * 现状承载"全场景同一旋转"（MVP = proj·view·matrix·world）；per-entity 旋转需求出现时

@@ -3,6 +3,14 @@
 -- 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——由 Justfile run-* 配方注入，
 -- 非应用配置。Mesa ≥26.2.3 起 RADV 无需 RADV_EXPERIMENTAL。
 return {
+    -- 骨骼动画 B1b 总门（默认 false = 出厂逐位不变）。门开只做**绑定姿态**调色板：
+    -- animationSystem 每帧给蒙皮实例算 jointWorld·inverseBind 写 scene data 调色板区，
+    -- model.mesh.slang 经 skinning.slang 做 4 骨加权。clip 采样/播放留给 B2。
+    -- 门开时反派资产（Fox）无蒙皮路径逐位不变；门关 = 调色板整区全 0 + jointCount=0。
+    animation = {
+        enabled = false,
+    },
+
     -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）
     headless = false,
     headless_size = { 1280, 720 },

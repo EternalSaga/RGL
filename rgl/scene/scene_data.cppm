@@ -758,9 +758,8 @@ static_assert(kSceneDataRtgiOffset == 806400,
  * 条目 = `ObjectSkin`（scene_forward_types_generated 反射生成，stride 16 = 4×uint），
  * 索引 = objectSlot（与对象矩阵 / MVP / ObjectDraw / 簇区间四张表同源）。
  * 容量与那四张表相同 = 4096；区字节数 = (4096 + 1 哨兵) × 16 = 65552。
- * 🔴 **本批零消费者**：CPU 写端每帧填 jointCount=0、地址取 MeshAsset 的 BDA，但五条
- * mesh shader 一行不动；B1b 才接读取面。本批**不领描述符槽**（binding 58/59 与
- * kRegionSlotCount 留给 B1b），读取点靠 BDA 直读。
+ * 🔴 B1a 落地时零消费者（jointCount 恒 0）；**B1b 已接读取面**：`skinning.slang` 经
+ * binding 58 的 SSBO 子范围槽读本表，`jointCount > 0` 时按 BDA 读独立蒙皮顶点流。
  * 基址 = RTGI 区末端 806544 按 256 取整 → **806656**。
  */
 export inline constexpr uint32_t kSceneDataObjectSkinOffset =
@@ -781,7 +780,8 @@ static_assert(kSceneDataObjectSkinBytes == 65552 && kSceneDataObjectSkinStride =
  * 条目 = `glm::mat4`（列主序，资产局部空间 `jointWorld · inverseBind`，B1b 才写），
  * 容量 = 2048 条关节矩阵（×64B = 131072B；≈32 个 128 骨骼实例，超出即拒绝）。
  * 区字节数 = (2048 + 1 哨兵) × 64 = 131136。基址 = 蒙皮表尾 872208 按 256 取整 → **872448**。
- * 🔴 本批整区保持全 0（SceneFrameData::jointPalettes = 空 span），无消费者、不领描述符槽。
+ * B1b：`animationSystem` 每帧写绑定姿态调色板进 `SceneFrameData::jointPalettes`，
+ * `skinning.slang` 经 binding 59 的 SSBO 子范围槽读；门关 = 空 span = 整区全 0（构造性旁路）。
  */
 export inline constexpr uint32_t kSceneDataJointPaletteOffset =
 	alignUp(kSceneDataObjectSkinOffset + kSceneDataObjectSkinBytes, kSceneRegionAlign);
@@ -963,14 +963,14 @@ template <typename T>
 	return true;
 }
 
-/** ObjectSkin 表（按 objectSlot 索引；本批 jointCount 恒 0 = 零消费者）。 */
+/** ObjectSkin 表（按 objectSlot 索引；jointCount 由 B1b 的 animationSystem 经 paletteOffset 填）。 */
 export [[nodiscard]] inline bool writeObjectSkinRegion(std::span<std::byte> staging,
 	std::span<const ObjectSkin> skins) {
 	return writeTableRegion(staging, kSceneDataObjectSkinOffset,
 		kSceneDataObjectSkinCapacity, skins);
 }
 
-/** 关节调色板区（mat4 列主序；本批 span 恒空 = 整区全 0，B1b 才写）。 */
+/** 关节调色板区（mat4 列主序；门关 span 空 = 整区全 0，B1b 门开时写绑定姿态）。 */
 export [[nodiscard]] inline bool writeJointPaletteRegion(std::span<std::byte> staging,
 	std::span<const glm::mat4> palettes) {
 	return writeTableRegion(staging, kSceneDataJointPaletteOffset,
@@ -1150,6 +1150,21 @@ export class SceneDataService {
 		return sceneRtgiSlot;
 	}
 
+	/** 骨骼动画 B1b：per-object 蒙皮表 SSBO 子范围槽号（shader 端 binding 58；同 objectMatrixSlot
+	 *  形态）。描述符 = {buffer 基址 + kSceneDataObjectSkinOffset, kSceneDataObjectSkinBytes}，
+	 *  长度**含尾部哨兵**（越界索引读到 poison 而非 buffer 外 UB）。 */
+	[[nodiscard]] uint32_t objectSkinSlot() {
+		ensure();  // 幂等取号（同 wetSlot）
+		return sceneObjectSkinSlot;
+	}
+
+	/** 骨骼动画 B1b：关节调色板区 SSBO 子范围槽号（shader 端 binding 59；同形态）。
+	 *  描述符 = {buffer 基址 + kSceneDataJointPaletteOffset, kSceneDataJointPaletteBytes}。 */
+	[[nodiscard]] uint32_t jointPaletteSlot() {
+		ensure();  // 幂等取号（同 wetSlot）
+		return sceneJointPaletteSlot;
+	}
+
 	/** 更新真 NRD 的相机快照（Renderer 每帧 pass 循环前调；纯 CPU，不碰 GPU）。 */
 	void setNrdCamera(const NrdCameraSnapshot& snapshot) { nrdCameraSnapshot = snapshot; }
 	/** @return 最近一次 setNrdCamera 的快照（未设置 = 单位矩阵 / 零抖动）。 */
@@ -1159,7 +1174,7 @@ export class SceneDataService {
 	/** 区槽总数（含全区 scene.data 本身）= ensure 领槽数 = writeRegionDescriptors 行数。
 	 *  🔴 每迁一区 +1 时**只改这一处**：四张 std::array 都以它取尺寸，漏写描述符行会
 	 *  编译失败（初始化列表元素多于 N），而不是留到运行期读脏槽。 */
-	static constexpr size_t kRegionSlotCount = 13;
+	static constexpr size_t kRegionSlotCount = 15;  // B1b：+ObjectSkin(58) / +关节调色板(59) 两条 SSBO
 
 	/**
 	 * 全部区槽描述符一次写（ensure 领槽后调用；实现见文件下方）。
@@ -1188,6 +1203,8 @@ export class SceneDataService {
 	uint32_t sceneObjectDrawSlot = 0;  // 绘制属性表 SSBO 子范围槽号（批 T1，binding 26）
 	uint32_t sceneObjectClusterRangeSlot = 0;  // 簇区间表 SSBO 子范围槽号（批 T1，binding 33）
 	uint32_t sceneRtgiSlot = 0;  // RTGI 网格参数区 UBO 子范围槽号（binding 35）
+	uint32_t sceneObjectSkinSlot = 0;  // 蒙皮表 SSBO 子范围槽号（binding 58，骨骼动画 B1b）
+	uint32_t sceneJointPaletteSlot = 0;  // 关节调色板 SSBO 子范围槽号（binding 59，骨骼动画 B1b）
 	bool sceneDataReady = false;  // 就绪标记（ensure 幂等守卫）
 };
 
@@ -1304,6 +1321,9 @@ inline void SceneDataService::ensure() {
 	sceneObjectDrawSlot = allocRuntimeSlot("scene.object_draws");  // binding 26
 	sceneObjectClusterRangeSlot = allocRuntimeSlot("scene.object_cluster_ranges");  // binding 33
 	sceneRtgiSlot = allocRuntimeSlot("scene.rtgi");  // binding 35：RTGI 网格参数（light.frag）
+	// 骨骼动画 B1b：两条新尾区各领一枚 SSBO 子范围槽（与批 T1 四张表同型）
+	sceneObjectSkinSlot = allocRuntimeSlot("scene.object_skins");    // binding 58
+	sceneJointPaletteSlot = allocRuntimeSlot("scene.joint_palettes");  // binding 59
 
 	writeRegionDescriptors();
 	sceneDataReady = true;
@@ -1341,7 +1361,9 @@ inline void SceneDataService::writeRegionDescriptors() {
 		{base + kSceneDataMvpTableOffset, kSceneDataMvpTableBytes},  // — binding 25
 		{base + kSceneDataDrawTableOffset, kSceneDataDrawTableBytes},  // — binding 26
 		{base + kSceneDataClusterRangeOffset, kSceneDataClusterRangeBytes},  // — binding 33
-		{base + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)}}};  // — binding 35
+		{base + kSceneDataRtgiOffset, sizeof(RtgiParamsBlock)},  // — binding 35
+		{base + kSceneDataObjectSkinOffset, kSceneDataObjectSkinBytes},  // — binding 58
+		{base + kSceneDataJointPaletteOffset, kSceneDataJointPaletteBytes}}};  // — binding 59
 	std::array<vk::DescriptorType, kRegionSlotCount> types{{
 		vk::DescriptorType::eUniformBuffer,  // 头区
 		vk::DescriptorType::eUniformBuffer,  // 湿面
@@ -1355,12 +1377,14 @@ inline void SceneDataService::writeRegionDescriptors() {
 		vk::DescriptorType::eStorageBuffer,  // 对象 MVP 表
 		vk::DescriptorType::eStorageBuffer,  // 对象绘制属性表
 		vk::DescriptorType::eStorageBuffer,  // 对象簇区间表
-		vk::DescriptorType::eUniformBuffer}};  // RTGI 网格参数
+		vk::DescriptorType::eUniformBuffer,  // RTGI 网格参数
+		vk::DescriptorType::eStorageBuffer,  // 蒙皮表（B1b）
+		vk::DescriptorType::eStorageBuffer}};  // 关节调色板（B1b）
 	std::array<uint32_t, kRegionSlotCount> slots{{sceneHeaderSlot, sceneWetSlot,
 		sceneIrradianceSlot, sceneLightArraySlot, sceneShadowViewProjSlot, sceneShadowParamsSlot,
 		sceneSsrSlot, sceneTaaSlot, sceneObjectMatrixSlot,
 		sceneObjectMvpSlot, sceneObjectDrawSlot, sceneObjectClusterRangeSlot,
-		sceneRtgiSlot}};
+		sceneRtgiSlot, sceneObjectSkinSlot, sceneJointPaletteSlot}};
 	std::array<vk::ResourceDescriptorInfoEXT, kRegionSlotCount> descs{};
 	std::array<vk::HostAddressRangeEXT, kRegionSlotCount> dsts{};
 	const vk::DeviceSize heapStride = kernel.getDescriptorHeap().getDescriptorSize();
