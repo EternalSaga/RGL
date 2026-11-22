@@ -139,4 +139,29 @@ TEST_CASE("burst 协议：绝对帧号锚点三态（未到=等 / 恰在本帧=�
 	CHECK(armed == 0xA5A5u);
 }
 
+TEST_CASE("帧锚判据共享：中性文案不含端点名 + burst 外壳文案逐字不变（债-199 第二半）") {
+	// 中性实现（/readback 消费）：三态与 burst 同语义，但报错**不得**说 "burst"。
+	uint32_t armed = 0;
+	CHECK(resolveFrameAnchor(257, 528, armed, "readback").empty());
+	CHECK(armed == 528u);                       // 未到 → 挂等待锚
+	CHECK(resolveFrameAnchor(528, 528, armed, "readback").empty());
+	CHECK(armed == 0u);                         // 恰在本帧 → 立即起跑
+	CHECK(resolveFrameAnchor(528, 0, armed, "readback").empty());
+	CHECK(armed == 0u);                         // 无锚 → 旧行为
+	armed = 0xA5A5u;
+	const std::string err = resolveFrameAnchor(600, 528, armed, "readback");
+	CHECK(err.find("528") != std::string::npos);
+	CHECK(err.find("600") != std::string::npos);
+	CHECK(err.find("readback") != std::string::npos);
+	CHECK(err.find("burst") == std::string::npos);   // 共享实现自己不提任何端点
+	CHECK(armed == 0xA5A5u);                          // 出错不写状态
+
+	// 🔴 外壳文案逐字钉住：共享实现改动时，burst 的既有契约不许跟着漂。
+	armed = 0xA5A5u;
+	CHECK(resolveBurstAnchor(600, 528, armed)
+		== "start_frame 528 already passed (frame 600) — burst 锚点是绝对帧号："
+		   "更早发请求或抬高锚点，不许静默退回相对");
+	CHECK(armed == 0xA5A5u);
+}
+
 }  // namespace RGL

@@ -561,12 +561,20 @@ shot *ARGS="":
 #   just regress floor                   同一构建连跑 N 次 = 本机 run-to-run 噪声地板
 #   just regress ab                      同会话双构建（工作树 vs --ref，默认 HEAD）+ 归因
 #   just regress burst --lag 16          连拍量最小同相位周期（时域位级出口）
+#   just regress raw --ref <sha> --start-frame N --attachments a,b    raw 附件面双构建门（债-199 第二半）
+#     `--start-frame` / `--attachments` 都必填；四份落帧由 manifest.frame 逐个自证，
+#     判定 = `imgqa rawdiff` 的逐附件自校准地板 + 跨臂对拍（实测配方见 regress.py docstring）。
 # 三条不可谈：标定档不许现调（要改只能重做「本机地板 + 灵敏度锚点」两个实测）· 不存 golden ·
 # 不存基线哈希（--expect 只接受你从文档抄来的前缀）。配置旗标与 just smoke 同源
 # （--aa/--size/--clip/--render-scale/…）。需要**分辨得出改动**的档加 `--start-frame N`：
 # 不带它 = 落帧随墙钟漂（实测出厂档地板低到 SSIM 0.9974，那种臂本来就量不出小改动）。
 regress *ARGS="":
     @python tools/regress.py {{ ARGS }}
+
+# 债-199 第二半的显式入口（等价 `just regress raw ...`，只是不用记子命令名）。
+# 实测过的 split 门关档 12 枚附件配方 = tools/regress.py docstring「债-199 第二半」。
+regress-raw *ARGS="":
+    @python tools/regress.py raw {{ ARGS }}
 
 # 债-175 验收线量具（辐照度域）：三带增益 → (k, 像素变化, 最大 LSB, 均值亮度) 对照表。
 # 口径与"为什么只报数不判可见性"写死在 tools/rtgi_band_threshold.py 的 docstring，要点：

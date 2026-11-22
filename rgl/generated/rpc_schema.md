@@ -108,9 +108,10 @@
   - `dir`（string），必填，非空 —— 违反文案：`'dir' must be a non-empty path`
   - `prefix`（string） —— 违反文案：`'prefix' must be a string`
   - `attachments`
+  - `start_frame`（integer），≥ 1，≤ 4294967295 —— 违反文案：`'start_frame' must be an integer in [1, 2^32)`
 - 成功回包字段：
   - `ok`（boolean）恒 true
-  - `frame`（uint32）实际落帧（回显自证）
+  - `frame`（uint32）实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值）
   - `files`（string[]）各附件 .bin 的绝对路径，顺序 = 固定三项 ao / gbuffer_position / gbuffer_normal →（DDGI 门开时）ddgi_irradiance →（请求给了 attachments 时）按点名顺序的 debug 附件；长度 3..9，**前三项下标恒定**（追加项不在编译图里时不出现）
   - `pngs`（string[]）同帧 8-bit PNG 的绝对路径，同序。⚠ ddgi_irradiance 那张经 convRgba16Half 的 clamp(0,1) ⟹ 负值/大于 1 的量级/NaN 全不可见，符号判据只准读 .bin。⚠ 白名单内的 debug 附件走另一条**声明了尺度**的 log 拉伸档（不自动曝光、不逐张各自归一），映射参数与裁顶底/NaN 计数在同一份 manifest 里 —— 两张图的规则不同，别拿 PNG 的字节当读数
   - `manifest`（string）manifest.json 绝对路径（渲染原点 / 相机 / 帧号 / 每附件元数据）；attachments 只列**实际捕获**的那几项、与 files 同序；debug 附件多带一个 pngViz 段（可视化映射档的参数与计数）

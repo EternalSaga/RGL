@@ -21,6 +21,8 @@ namespace RGL {
  * 批 2 换血：形状（哪些字段、什么类型、什么区间、谁与谁互斥、白名单收哪几档）搬进
  * `rgl/rpc_schema.lua`，本文件不再写任何一条形状文案；留在这里的是**取值**（把已验过的
  * JSON 搬进 `BurstRequest`）与**锚点裁决**（依赖运行期帧号，不是请求形状，进不了 schema）。
+ * 后者从债-199 第二半起是**跨端点共享**的中性判据（`resolveFrameAnchor`）：`/readback`
+ * 也消费它，本模块的 `resolveBurstAnchor` 只剩一层保留原文案的外壳。
  */
 
 /** `/shotburst` 请求体的解析结果（形状已由生成表验过；本结构只装值）。 */
@@ -71,23 +73,37 @@ export [[nodiscard]] std::string parseBurstRequest(const nlohmann::json& body, B
 }
 
 /**
- * 锚点裁决（409 类失效的唯一来源）：把请求锚点换算成「装配态里要不要挂等待」。
+ * 绝对帧号锚裁决（409 类失效的唯一来源，**与端点无关**）：把请求锚点换算成
+ * 「要不要挂等待」。`/shotburst`（本模块）与 `/readback`（debug_rpc_readback）共用这一份
+ * 判据——两处各写一遍，迟早一处改了语义另一处还在静默退回相对锚（债-199 第二半）。
  *
  * `== frameNow` 还来得及：请求在帧首钩子里 drain，本帧 drawFrame 尚未跑。锚已过 = 采集点
  * 已经丢了，按相对锚交图 = 把彩票藏进读数里 ⟹ 报错让调用侧当场炸，**绝不静默退回相对**。
  * @param frameNow 引擎当前帧计数（帧首钩子里的值）
  * @param startFrame 请求锚点（0 = 无锚）
  * @param armed 写入要存进装配态的等待锚点（0 = 无锚/立即起跑）
+ * @param endpoint 报错里点名的端点（只进文案，不参与裁决）；调用方给自己的名字，
+ *        这样共享实现自己**不说**任何端点名，文案照样可归因。
  * @return 错误消息（空 = 通过）
+ */
+export [[nodiscard]] std::string resolveFrameAnchor(uint32_t frameNow, uint32_t startFrame,
+	uint32_t& armed, std::string_view endpoint) {
+	if (startFrame != 0 && startFrame < frameNow)
+		return "start_frame " + std::to_string(startFrame) + " already passed (frame "
+			+ std::to_string(frameNow) + ") — " + std::string(endpoint)
+			+ " 锚点是绝对帧号：更早发请求或抬高锚点，不许静默退回相对";
+	armed = startFrame > frameNow ? startFrame : 0u;
+	return {};
+}
+
+/**
+ * `/shotburst` 的兼容外壳：**只**为了保留既有文案（burst 二字 + 原文一字不改）——
+ * `tests/test_burst_protocol.cppm` 把文案当契约钉着，改它等于破协议。判据本体在上面那份
+ * 中性实现里，外壳不重复任何判断。
  */
 export [[nodiscard]] std::string resolveBurstAnchor(uint32_t frameNow, uint32_t startFrame,
 	uint32_t& armed) {
-	if (startFrame != 0 && startFrame < frameNow)
-		return "start_frame " + std::to_string(startFrame) + " already passed (frame "
-			+ std::to_string(frameNow)
-			+ ") — burst 锚点是绝对帧号：更早发请求或抬高锚点，不许静默退回相对";
-	armed = startFrame > frameNow ? startFrame : 0u;
-	return {};
+	return resolveFrameAnchor(frameNow, startFrame, armed, "burst");
 }
 
 }  // namespace RGL

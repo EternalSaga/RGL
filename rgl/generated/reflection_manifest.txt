@@ -552,9 +552,9 @@ fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
 6033ff6a4b97839acdccbe9bc97ddb6fc70091ed  tools/templates/features_cppm.inja
 56b0abc4169eeddac39f5aa8981642a583de52af  rgl/param_semantics.json
 bea192a811bf3d98992a548e32b9a5c3a23df225  tools/templates/param_semantics_cppm.inja
-7320b095b97b22d8a881d83285ff8d80eddcd1aa  rgl/rpc_schema.lua
+a7acd6eb6fcf67c2bedbec4cc56dfca86f7fcb07  rgl/rpc_schema.lua
 edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
-7320b095b97b22d8a881d83285ff8d80eddcd1aa  rgl/rpc_schema.lua
+a7acd6eb6fcf67c2bedbec4cc56dfca86f7fcb07  rgl/rpc_schema.lua
 edac740d2c3554649433009f6a6ecdeb562930ae  tools/templates/rpc_schema_cppm.inja
-7320b095b97b22d8a881d83285ff8d80eddcd1aa  rgl/rpc_schema.lua
+a7acd6eb6fcf67c2bedbec4cc56dfca86f7fcb07  rgl/rpc_schema.lua
 384451a9f84f1861af5e6dbb4af6479fa39eed46  tools/templates/rpc_schema_md.inja

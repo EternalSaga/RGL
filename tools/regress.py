@@ -75,11 +75,28 @@
 它（`regress` 模块级 import `smoke`，反写在模块级就是循环 import）。
 只有 `/shotburst` 连拍是本工具独有：`smoke` 一次一张，量不了连续帧。
 
+**债-199 第二半：`raw` = raw 附件面的常驻门**（与上面 PNG/SSIM 那条门互补，不共用判据）：
+ `imgqa rawdiff` 吃四份 `/readback` 产物（每臂两次同构建：A1/A2/B1/B2），逐附件自校准抖动地板后
+ 判跨臂差异。本子命令只做**采集 + 透传判定**，判据口径一个字不在 Python 里重写。三件不可谈：
+ ① `--start-frame` **必填**——四份落的不是同一帧时"逐位相同"是假证据（引擎已把落帧回显在
+    manifest.frame，这里逐个核对）；不给直接报错，不猜一个默认帧号。
+ ② `--attachments` **必填**——它定义"哪些附件是测试对象"；给了不在图里的名字 = 404 硬失败。
+ ③ 任一前置失败（引擎退出码 / 日志 [error] / HTTP 非 200 / manifest.frame ≠ N / rawdiff rc=3）
+    **硬失败并点名**；rawdiff 不在场（imgqa 未编）同样硬失败，绝不跳过或回落成"只看 PNG"。
+ 实测过的 split 门关档配方（本机 2026-11-22，rtgi.restir=true + nrd_shape=true +
+ nrd_split_tail=false；`/readback` 回 200、15 个文件、manifest.frame=64）:
+    just regress raw --ref HEAD --runs 2 --start-frame 64 \
+      --set rtgi.restir=true --set rtgi.nrd_shape=true --set rtgi.nrd_split_tail=false \
+      --attachments rtgi_fixed,rtgi_fixed2,rtgi_nrd_radiance,rtgi_nrd_accum,rtgi_diffuse,rtgi_diffuse_full,rtgi_hitdist,gbuffer_metalrough,gbuffer_albedo,rtgi_nrd_guides0,rtgi_nrd_len,rtgi_nrd_accum2
+ 名单来源 = 按 `raw_image::kRawReadbackOptionalAttachments` 全集点名后由引擎逐枚试出来
+ （不是从 /state 猜：capabilities 只说"图里有没有"，不说"落盘认识哪种数据语义"）。
+
 用法:
     just regress selftest                     量具自检（任何判定前也会自动先跑一遍）
     just regress floor [--runs 5]             同一构建跑 N 次 = 噪声地板（逐位 + SSIM 两种口径）
     just regress ab    [--ref HEAD] [--runs 3]  同会话双构建 + 归因（判定 = SSIM ≥ 标定档）
     just regress burst [--n 32] [--lag 16]    连拍 N 帧，量最小同相位周期
+    just regress raw --ref <sha> --start-frame N --attachments a,b [--runs 2]  raw 面双构建门
     配置旗标与 just smoke 同源：--aa --size --frames --clip --render-scale --start-frame …
                           （--start-frame N = 精确帧号采集，需要"分辨得出改动"的档用它，判据 6）
 
@@ -114,6 +131,7 @@ import smoke  # 采集层复用（见模块 docstring 末段）
 ROOT = smoke.ROOT
 BUILD_RGL = smoke.BUILD_RGL
 OUT = BUILD_RGL / ".regress"  # 本工具的产物目录（build/ 已 gitignore）
+RAW_OUT = OUT / "raw"  # `regress raw` 的四份采集：raw/<arm>/r<n>/（每跑起跑前清空）
 
 # 判定用的比对算子（2026-11-17 起 = SSIM，见模块 docstring 判据 1）。**Python 侧不重写第二份
 # SSIM**：两份实现迟早漂成两个判据，而这条判据现在背着门禁。它由 `just tools-check` 产出
@@ -1417,6 +1435,135 @@ def cmd_ab(args: argparse.Namespace) -> int:
     return clamp_finish(clamped, rc)
 
 
+def _parse_attachments(csv: str) -> list[str]:
+    """`--attachments a,b` → 去空白、去空串、去重（顺序保留 = 点名顺序）。"""
+    names: list[str] = []
+    for part in csv.split(","):
+        name = part.strip()
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        raise RegressError("--attachments 至少要列一枚附件（缺省会让 rawdiff 拿全部附件去判，"
+                           "其中不在图里的会 404 —— 这不是「没指定」而是「判错了对象」）")
+    return names
+
+
+def capture_raw_arm(arm: str, cfg: Cfg, runs: int, start_frame: int,
+                    attachments: list[str], port: int) -> list[Path]:
+    """一臂 = `runs` 次独立引擎进程，每次 `/readback` 钉绝对帧号，落 `raw/<arm>/r<i>/`。
+
+    为什么每次一个进程：`rawdiff` 的 a1/a2 是**同构建两跑**，问的是"整条启动链重放会不会抖"；
+    同进程连拍量的是另一个问题（那归 burst）。四份落帧必须都是 `start_frame`：引擎侧用
+    `resolveFrameAnchor` 保证，这里再用回包 `frame` 与 `manifest.frame` 双重自证（客户端侧，
+    不靠服务端自觉）。
+
+    🔴 每跑起跑前删目录：上一次的 `manifest.json` / `raw_*.bin` 留着会被当成这一跑的证据，
+    而这一跑可能根本没写盘（假绿）。日志写在 run 目录**外面**，免得混进 rawdiff 的输入面。
+    """
+    exe = smoke.check_prereq()
+    dirs: list[Path] = []
+    for i in range(runs):
+        smoke.single_instance_or_die()
+        run_dir = RAW_OUT / arm / f"r{i}"
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
+        run_dir.mkdir(parents=True)
+        log_path = RAW_OUT / arm / f"r{i}.log"
+        body = {"dir": str(run_dir), "attachments": attachments,
+                "start_frame": start_frame}
+        with log_path.open("wb") as logf:
+            proc = subprocess.Popen([f"./{smoke.EXE_NAME}"], cwd=BUILD_RGL,
+                                    env=dict(os.environ, RGL_CONFIG_DIR=str(smoke.STAGING)),
+                                    stdout=logf, stderr=subprocess.STDOUT)
+            reply: dict = {}
+            quit_err: str | None = None
+            try:
+                _wait_rpc(port, proc, cfg.timeout, log_hint=rel(log_path))
+                reply = _rpc(port, "/readback", body, timeout=max(60, cfg.timeout))
+                if reply.get("ok") is not True:
+                    raise RegressError(f"[{arm}#{i}] /readback 回包 ok≠true：{reply}")
+                echo = reply.get("frame")
+                if echo != start_frame:
+                    raise RegressError(f"[{arm}#{i}] /readback 回包 frame={echo!r} ≠ 锚点 "
+                                       f"{start_frame} —— 这张图不知道是第几帧，不能当同落帧证据")
+            finally:
+                quit_err = smoke.quit_and_wait(proc, port)
+        log = log_path.read_text(encoding="utf-8", errors="replace")
+        err_lines, warn_lines = smoke.count_severities(log)
+        code = proc.returncode if proc.returncode is not None else -1
+        if quit_err or code != 0 or err_lines:
+            raise RegressError(f"[{arm}#{i}] 引擎退出码 {code} / error 行 {len(err_lines)}"
+                               + (f" / 收尸：{quit_err}" if quit_err else "")
+                               + f"\n日志尾部：\n{smoke.tail(log)}")
+        manifest = run_dir / "manifest.json"
+        if not manifest.is_file():
+            raise RegressError(f"[{arm}#{i}] /readback 说写了 {run_dir}，但没有 manifest.json"
+                               f"（rawdiff 的前置）——日志 {rel(log_path)}")
+        try:
+            got_frame = json.loads(manifest.read_text(encoding="utf-8"))["frame"]
+        except (OSError, ValueError, KeyError) as exc:
+            raise RegressError(f"[{arm}#{i}] 读不到 {rel(manifest)} 的 frame：{exc}") from None
+        if got_frame != start_frame:
+            raise RegressError(f"[{arm}#{i}] manifest.frame={got_frame!r} ≠ 锚点 {start_frame}"
+                               " —— 四份落帧不齐时 rawdiff 的逐位相同是假证据，硬失败")
+        print(f"[regress] raw {arm}#{i}  frame={got_frame}  files={len(reply.get('files', []))}"
+              f"  errors=0  → {rel(run_dir)}")
+        dirs.append(run_dir)
+    return dirs
+
+
+def cmd_raw(args: argparse.Namespace) -> int:
+    """`just regress raw`：A=工作树 / B=ref，各两跑同锚采集 → 调 `imgqa rawdiff` 并透传判定。"""
+    if not IMGQA.exists():
+        raise RegressError(f"raw 判据不在场：{rel(IMGQA)} 不存在 ⟹ 先 `just tools-check`；"
+                           "没有 rawdiff 时判据不许自称通过（同 IMGQA 的既有纪律，不许回落到 PNG）")
+    if args.runs != 2:
+        raise RegressError(f"`raw` 判据固定每臂两跑（a1/a2、b1/b2），收到 --runs {args.runs}；"
+                           "多跑的份数 rawdiff 没有入口，静默忽略 = 假证据")
+    attachments = _parse_attachments(args.attachments)
+    cfg = cfg_from(args)
+    banner(cfg)
+    head = git("rev-parse", "HEAD").strip()
+    ref = head if args.ref == "HEAD" else args.ref
+    print(f"[regress] raw 面：A = 工作树现状 · B = {ref[:12]} · "
+          f"锚 frame={args.start_frame} · 附件 {len(attachments)} 枚")
+    print("[regress]   分类与判定全部由 `imgqa rawdiff` 给，本工具只核对采集前置并透传")
+
+    port = _free_port()
+    print("[regress] A 侧构建…")
+    print(f"[regress]   just build {run_build('A'):.1f}s")
+    stage(cfg, port)
+    a = capture_raw_arm("A", cfg, args.runs, args.start_frame, attachments, port)
+
+    with baseline_checkout(ref):
+        print(f"[regress] B 侧构建（{ref[:12]}）…")
+        print(f"[regress]   just build {run_build('B'):.1f}s")
+        stage(cfg, port)
+        b = capture_raw_arm("B", cfg, args.runs, args.start_frame, attachments, port)
+
+    print("[regress] 恢复现场后重建工作树二进制…")
+    print(f"[regress]   just build {run_build('A-restored'):.1f}s")
+
+    RAW_OUT.mkdir(parents=True, exist_ok=True)
+    js = RAW_OUT / "rawdiff.json"
+    cmd = [str(IMGQA), "rawdiff", "--a1", str(a[0]), "--a2", str(a[1]),
+           "--b1", str(b[0]), "--b2", str(b[1]),
+           "--attachments", ",".join(attachments), "--json", str(js)]
+    print(f"\n[regress] → {' '.join(cmd[1:-2])} …\n")
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout, end="")
+    if r.stderr:
+        print(r.stderr, end="", file=sys.stderr)
+    if r.returncode not in (0, 1):
+        raise RegressError(f"imgqa rawdiff 前置/工具失败（rc={r.returncode}）："
+                           "四份不可比 / 附件不齐 / 容器坏；上面是它的原文，不把 rc=3 "
+                           "读成「判定通过」")
+    print(f"[regress] 判定：rawdiff rc={r.returncode} → "
+          f"{'PASS ✅' if r.returncode == 0 else 'FAIL ❌'}（逐附件分类/地板/跨臂读数见上表，"
+          f"机器可读表 {rel(js)}）")
+    return r.returncode
+
+
 def cmd_burst(args: argparse.Namespace) -> int:
     cfg = cfg_from(args)
     banner(cfg)
@@ -1638,7 +1785,7 @@ def cfg_from(args: argparse.Namespace) -> Cfg:
                overrides=tuple(args.overrides or ()))
 
 
-def add_cfg_args(p: argparse.ArgumentParser) -> None:
+def add_cfg_args(p: argparse.ArgumentParser, *, start_frame_required: bool = False) -> None:
     p.add_argument("--aa", choices=["off", "taa", "fsr"])
     p.add_argument("--size")
     p.add_argument("--frames", type=int, default=8, help="第 N 帧截图（默认 8，同 just smoke）")
@@ -1652,6 +1799,7 @@ def add_cfg_args(p: argparse.ArgumentParser) -> None:
                    metavar="[FILE:]KEY=VALUE",
                    help="通用配置注入（可重复），作用在具名旗标之后；门控特性的 A/B 靠它开档")
     p.add_argument("--start-frame", dest="start_frame", type=int,
+                    required=start_frame_required,
                    help="**精确帧号**采集（同 just smoke --start-frame，走 /shotburst "
                         "start_frame）：落帧不再随墙钟变，于是「地板」与「跨构建」比的都是"
                         "同一帧。不带它时地板含落帧不确定（实测出厂档 SSIM 低到 0.9974），"
@@ -1688,6 +1836,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--lag", type=int, help="显式判 lag-N 同相位逐位相同（债-46 出口 ①）")
     p.add_argument("--expect-period", type=int, help="顺带核对实测最小周期")
 
+    p = sub.add_parser("raw", help="raw 附件面双构建门（每臂两跑 /readback → imgqa rawdiff）")
+    add_cfg_args(p, start_frame_required=True)
+    p.add_argument("--ref", required=True, help="基线 ref（必填；两侧各自 just build，同机同驱动）")
+    p.add_argument("--attachments", required=True,
+                   help="**必填**：逗号分隔的 debug 附件名（判哪些附件是测试对象）。"
+                        "实测 split 门关档 12 枚配方见 docstring；名单来自 "
+                        "raw_image::kRawReadbackOptionalAttachments 经引擎逐枚试")
+    p.add_argument("--runs", type=int, default=2, help="每臂跑几次（rawdiff 固定 2，默认 2）")
+
     args = ap.parse_args(argv)
     if args.mode != "selftest":
         smoke.guard_flags(args.clip, args.aa, args.fsr_temporal, args.fsr_jitter)
@@ -1712,6 +1869,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_ab(args)
         if args.mode == "burst":
             return cmd_burst(args)
+        if args.mode == "raw":
+            return cmd_raw(args)
         raise RegressError(f"未知子命令 {args.mode}")
     except RegressError as exc:
         print(f"[regress] {exc}", file=sys.stderr)

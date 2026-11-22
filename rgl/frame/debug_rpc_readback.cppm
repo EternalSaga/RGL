@@ -5,6 +5,7 @@ module;
 export module debug_rpc_readback;
 
 import rlstd;
+import debug_rpc_burst;        // resolveFrameAnchor（绝对帧号裁决的唯一实现，与 /shotburst 共用）
 import debug_rpc;              // RpcResponder
 import debug_rpc_payload;      // rpcOk / rpcReject / rpcFail（应答形状闸）
 import debug_rpc_capabilities; // rpcStatusForCaptureFailure（失败类别 → 状态码）
@@ -30,6 +31,14 @@ import camera;                 // Camera
 // 三者抢同一个 FrameCapturer 回读槽（单 staging + 单 inFlight fence）。同时挂两种采集
 // 会让其中一方拿到另一方的产物；静默排队则会让客户端拿到错帧的图。任一在途都 409，
 // 文案点名谁在途——客户端据此决定等谁。
+//
+// ## 绝对帧号锚（债-199 第二半，与 /shotburst 同语义）
+//
+// `start_frame` 不给 = 现行为逐字不变（收单当帧登记回读、下个帧边界结算，落帧随墙钟）。
+// 给了 = 帧首钩子等到绝对帧 N 才登记回读，于是产物帧号（= 回包/manifest 的 `frame`）恒等于
+// N。锚已过 = 409 点名，绝不静默退回相对；锚帧被 acquire 跳帧 = 500 响亮拒，绝不交下一帧
+// 冒充。判据本体在 `debug_rpc_burst::resolveFrameAnchor`（中性共享），这里只管会话状态。
+// 引擎侧没有单测：锚点落帧由 `just regress raw` 真实采集的 `manifest.frame` 自证。
 
 namespace RGL {
 
@@ -38,6 +47,10 @@ export struct ReadbackSession {
 	std::optional<RpcResponder> pending;  ///< 在途请求（兑现后清）
 	std::string dir;                      ///< 输出目录（相对 CWD）
 	std::string prefix = "raw_";          ///< 文件名前缀
+	// ── 绝对帧号锚（0 = 无锚，现行为）──
+	uint32_t anchor = 0;                  ///< 请求的绝对帧号（回包自证：manifest.frame 必须等于它）
+	uint32_t armedAnchor = 0;             ///< >0 = 帧首钩子继续等，到这一帧才登记回读
+	std::vector<std::string> captureNames;  ///< 延后登记用的附件名单（string_view 不能跨调用存）
 
 	// ── `/gt-direct` 的输入缓存（最近一次成功 /readback 的产物）──
 	std::vector<uint8_t> positionPayload;  ///< gbuffer_position payload（去 64B 容器头）
@@ -112,13 +125,14 @@ export std::string rpcParseReadbackAttachments(const nlohmann::json& body,
  * @param session 会话（写入 pending/dir/prefix）
  * @param shotPending /shot 在途
  * @param burstPending /shotburst 在途
- * @param body 已过形状校验的请求体（dir 必填非空、prefix? / attachments? 见上）
+ * @param body 已过形状校验的请求体（dir 必填非空、prefix? / attachments? / start_frame? 见上）
  * @param responder 跨帧响应句柄
  * @param renderer 执行器（挂 raw 帧捕获请求）
+ * @param frameNow 帧首钩子里的当前帧号（直接给裁决函数判"锚已过 = 409"；不传就没有绝对锚）
  */
 export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	bool burstPending, const nlohmann::json& body, RpcResponder responder,
-	Renderer& renderer) {
+	Renderer& renderer, uint32_t frameNow) {
 	if (shotPending) {
 		rpcReject(responder, 409, "a /shot is still pending");
 		return;
@@ -136,17 +150,33 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 		rpcReject(responder, 400, std::move(why));
 		return;
 	}
-	// ⚠ `views` 只借 `names` 的字节（requestRawFrameCapture 内部拷成 std::string），所以
-	//   两个 vector 都必须活过这一行；把 names 挪进临时作用域就是悬空指针（生命周期红线
-	//   里"CreateInfo 的 pNext 必须是类成员"同一类，只是这里短到一行）。
+	// 绝对帧号锚（0 = 缺省 = 现行为）。判据函数只认运行期帧号，形状（整数、[1, 2^32)）
+	// 已由 schema 生成表验过，这里取值即可；锚已过响亮拒，**绝不**改成"下一帧"再交图。
+	const uint32_t startFrame = body.contains(rpc_field::readback::start_frame)
+		? static_cast<uint32_t>(body.at(rpc_field::readback::start_frame).get<int64_t>())
+		: 0u;
+	uint32_t armed = 0;
+	if (auto err = resolveFrameAnchor(frameNow, startFrame, armed, "readback"); !err.empty()) {
+		rpcReject(responder, 409, std::move(err));
+		return;
+	}
+	session.anchor = startFrame;
+	session.armedAnchor = armed;
+	session.captureNames = std::move(names);
+	// ⚠ `views` 只借 `session.captureNames` 的字节（requestRawFrameCapture 内部拷成
+	//   std::string），所以名单必须活到登记那一刻；锚点未到时登记发生在后续帧的帧首钩子里
+	//   （rpcSettleReadback），存进会话正是为了那时还能拿到同样的名字（生命周期红线里
+	//   "CreateInfo 的 pNext 必须是类成员"同一类，只是这里跨了几帧）。
 	std::vector<std::string_view> views;
-	views.reserve(names.size());
-	for (const auto& name : names)
+	views.reserve(session.captureNames.size());
+	for (const auto& name : session.captureNames)
 		views.push_back(name);
 	// 交**候选**全量：不在图里的那一项（工厂配置下的 `ddgi_irradiance`）由 capture 层按图事实
 	// 过滤掉 ⟹ 工厂仍回 3 项、DDGI 门开回 4 项，本端点不必知道门的状态（门的真相只有一份，
 	// 住编译后的图里）。点名的 debug 附件**不放宽**：图里没有 = unresolved ⟹ 404 点名。
-	renderer.requestRawFrameCapture(views);
+	// armedAnchor > 0 = 锚未到：这里**不登记**，帧首钩子等到锚点帧才登记（与 /shotburst 同拍）。
+	if (armed == 0)
+		renderer.requestRawFrameCapture(views);
 	session.dir = body.at(rpc_field::readback::dir).get<std::string>();
 	session.prefix = "raw_";
 	if (body.contains(rpc_field::readback::prefix))
@@ -154,12 +184,66 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	session.pending = std::move(responder);
 }
 
+namespace {
+
+/** 锚点门的两个出口：proceed = 继续走通用结算；hold = 本次不写盘（等锚 / 已响亮拒）。 */
+enum class AnchorGate { proceed, hold };
+
+/**
+ * 锚点专属结算：等待期不登记回读、到锚点帧才登记、落帧不符响亮拒。
+ *
+ * 为什么从 `rpcSettleReadback` 拆出来：这一段只管"什么时候才允许看产物"（生命周期 = 锚点
+ * 等待），与后面"产物怎么落盘"是两件事；合在一个函数里认知复杂度顶破 15 红线（实测 21），
+ * 拆开后两侧都只做一件事。
+ */
+AnchorGate settleReadbackAnchor(ReadbackSession& session, Renderer& renderer,
+	uint32_t frameCounter, uint32_t productFrame) {
+	if (session.armedAnchor != 0) {
+		// frameCounter = 帧首钩子已 +1 的帧号：**本帧**即将 drawFrame 的帧；
+		// productFrame = 上一帧刚画的产物。与"acquire 跳帧就保持 pending"同构，这里多一层
+		// 锚点门：上一帧还没到锚点就继续等（零 GPU 成本）；恰在锚点帧才登记本帧回读，
+		// 于是下个边界的产物帧号恰等于锚点（回包/manifest 的 `frame` = 锚，客户端可自证）。
+		if (productFrame < session.armedAnchor) {
+			if (frameCounter == session.armedAnchor) {
+				std::vector<std::string_view> views;
+				views.reserve(session.captureNames.size());
+				for (const auto& name : session.captureNames)
+					views.push_back(name);
+				renderer.requestRawFrameCapture(views);
+				session.armedAnchor = 0;
+			}
+			return AnchorGate::hold;
+		}
+		// 越过锚点仍在等 = 锚帧被 acquire 跳帧吃掉。响亮拒，**绝不**拿下一帧的产物冒充锚帧。
+		auto responder = std::move(*session.pending);
+		session.pending.reset();
+		rpcReject(responder, 500, "start_frame " + std::to_string(session.anchor)
+			+ " was skipped (frame " + std::to_string(frameCounter)
+			+ ") — readback 锚点是绝对帧号：不会静默改交下一帧的产物");
+		return AnchorGate::hold;
+	}
+	if (session.anchor != 0 && productFrame != session.anchor) {
+		// 二次自证：登记在锚帧、产物却不是锚帧（锚帧 acquire 跳帧后抓到了下一帧）⟹ 宁可
+		// 500，也不交一份"frame 与请求不符"的 manifest 让 rawdiff 拿它当同落帧证据。
+		auto responder = std::move(*session.pending);
+		session.pending.reset();
+		rpcReject(responder, 500, "start_frame " + std::to_string(session.anchor)
+			+ " 的产物帧号是 " + std::to_string(productFrame)
+			+ " — readback 绝不交落帧不符的 raw");
+		return AnchorGate::hold;
+	}
+	return AnchorGate::proceed;
+}
+
+}  // namespace
+
 /**
  * /readback 帧边界结算：原始产物就绪 → .bin + PNG + manifest → 兑现响应。
  *
  * 两种「未就绪」分开处置（与 /shot 同构）：失败通道立即 400/404（回读源注定不存在，
  * 重试不收敛）；暂时无产物（acquire 跳帧）保持 pending 下帧重试。
  * `frame = frameCounter - 1`：钩子计数已 +1，产物是上一帧 drawFrame 画的。
+ * 带 `start_frame` 时先过锚点门（见函数体）：未到锚不登记、到锚才登记，故产物帧号 = 锚点。
  * @param session 会话（在途才动作）
  * @param registry 场景 registry（RenderOrigin / Camera 的来源）
  * @param renderer 执行器（takeRawFrameCapture + 写盘）
@@ -168,6 +252,9 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry,
 	Renderer& renderer, uint32_t frameCounter) {
 	if (!session.pending)
+		return;
+	const uint32_t productFrame = frameCounter - 1;  // 产物 = 上一帧 drawFrame 画的
+	if (settleReadbackAnchor(session, renderer, frameCounter, productFrame) == AnchorGate::hold)
 		return;
 	if (renderer.hasFrameCaptureFailure()) {
 		const auto why = renderer.takeFrameCaptureFailure();
@@ -190,7 +277,7 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	meta.cameraPosition = {cam.position.x, cam.position.y, cam.position.z};
 	meta.cameraTarget = {cam.target.x, cam.target.y, cam.target.z};
 	meta.cameraFovDegrees = glm::degrees(static_cast<double>(cam.fov));
-	meta.frame = frameCounter - 1;  // 产物 = 上一帧 drawFrame 画的（同 /shotburst 的落帧口径）
+	meta.frame = productFrame;  // 产物 = 上一帧 drawFrame 画的（同 /shotburst 的落帧口径）
 	auto out = writeRawCapture(renderer, meta);
 	if (!out) {
 		rpcReject(responder, 500, out.error().message);

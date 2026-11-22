@@ -277,6 +277,13 @@
           },
           {
             "name": "attachments"
+          },
+          {
+            "error": "'start_frame' must be an integer in [1, 2^32)",
+            "kind": "integer",
+            "max": 4294967295,
+            "min": 1,
+            "name": "start_frame"
           }
         ]
       },
@@ -290,7 +297,7 @@
           {
             "kind": "uint32",
             "name": "frame",
-            "note": "实际落帧（回显自证）"
+            "note": "实际落帧（回显自证；带 start_frame 时恒等于锚点，客户端核对它等于请求值）"
           },
           {
             "kind": "string[]",

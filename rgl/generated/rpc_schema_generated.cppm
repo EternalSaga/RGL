@@ -126,6 +126,7 @@ export namespace rpc_field::readback {
     inline constexpr std::string_view dir{"dir"};
     inline constexpr std::string_view prefix{"prefix"};
     inline constexpr std::string_view attachments{"attachments"};
+    inline constexpr std::string_view start_frame{"start_frame"};
 }  // namespace rpc_field::readback
 
 /** `/shotburst` 的请求字段名常量（改 schema 里的 name = 引用处编译不过）。 */
@@ -236,10 +237,11 @@ inline constexpr std::array<RpcFieldDef, 3> kRequestFields_shot{
 };
 
 /** `/readback` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
-inline constexpr std::array<RpcFieldDef, 3> kRequestFields_readback{
+inline constexpr std::array<RpcFieldDef, 4> kRequestFields_readback{
     RpcFieldDef{.name = rpc_field::readback::dir, .kind = RpcFieldKind::string, .required = true, .nonEmpty = true, .error = "'dir' must be a non-empty path", },
     RpcFieldDef{.name = rpc_field::readback::prefix, .kind = RpcFieldKind::string, .error = "'prefix' must be a string", },
     RpcFieldDef{.name = rpc_field::readback::attachments, },
+    RpcFieldDef{.name = rpc_field::readback::start_frame, .kind = RpcFieldKind::integer, .minValue = 1, .maxValue = 4294967295, .error = "'start_frame' must be an integer in [1, 2^32)", },
 };
 
 /** `/gt-direct` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */

@@ -582,9 +582,9 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 		case RpcRouteId::shot:  // 应答跨帧兑现（句柄按值交出，见函数头）
 			rpcHandleShot(w, body, responder);
 			return;
-		case RpcRouteId::readback:  // 同帧原始多附件，跨帧兑现
+		case RpcRouteId::readback:  // 同帧原始多附件，跨帧兑现（start_frame 锚用 w.frame 裁决）
 			rpcHandleReadback(w.readback, w.pendingShot.has_value(),
-				w.pendingBurst.has_value(), body, responder, w.renderer);
+				w.pendingBurst.has_value(), body, responder, w.renderer, w.frame);
 			return;
 		case RpcRouteId::gtDirect:  // 读 /readback 缓存，帧边界执行（句柄按值交出）
 			rpcHandleGtDirect(w.gtDirect, w.readback,
