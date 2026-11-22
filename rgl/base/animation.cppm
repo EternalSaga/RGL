@@ -283,4 +283,59 @@ export std::expected<std::vector<glm::mat4>, std::string> composeJointPalette(
 	return palette;
 }
 
+/**
+ * 骨骼动画 C1：本帧一个**蒙皮实例**的 CPU 侧顶点位置（光追动态 BLAS 的唯一输入）。
+ *
+ * 拆的判据 = 数据流方向 + 生命周期阶段：本函数吃「本帧调色板（composeJointPalette 的产物，
+ * 资产局部空间）+ 绑定姿态位置 + 逐顶点 joints/weights（loader 平行数组的 CPU 副本）」，吐
+ * **position-only** 的新顶点数组；零设备、零 ECS、零 scene data ⟹ `just test` 里能用闭式直接验。
+ * 与 GPU 蒙皮（skinning.slang 的 skinVertex）是**同一公式的第二份实现**（C1 定稿接受的代价，
+ * docs/骨骼动画_plan.md §3 C1）：palette 由同一处 `composeJointPalette` 产出，防漂移网 =
+ * 本模块单测 + 「绑定姿态 palette=I ⟹ skinned ≡ bindPositions」恒等关系。
+ *
+ * 🔴 只算 position：法线/切线仍由 mesh shader 在光栅侧算，RT 的 BLAS 只需要 float3。
+ * 权重整数归一化（loader 端四项和恰 65535），这里逐项除 65535；零权重项直接跳过（少一次
+ * 矩阵乘，且 j=0 权重 0 时不必让 joint 0 合法）。joint 下标越界 = 该骨贡献丢弃，不 UB。
+ *
+ * @param palette  资产局部空间 `jointWorld·inverseBind`（长度 = jointCount）
+ * @param bindPositions 绑定姿态位置（长度 = vertexCount，12B/顶点，与 BLAS 顶点格式同形）
+ * @param joints   逐顶点 4 骨下标（与 bindPositions 等长同序）
+ * @param weights  逐顶点 4 骨整数权重（与 bindPositions 等长同序）
+ * @return 蒙皮后位置；任一平行数组长度不等 = 空（调用方据此整实例退回绑定姿态）
+ */
+export std::vector<glm::vec3> skinPositions(const std::vector<glm::mat4>& palette,
+	const std::vector<glm::vec3>& bindPositions, const std::vector<glm::u16vec4>& joints,
+	const std::vector<glm::u16vec4>& weights) {
+	if (bindPositions.empty())
+		return {};
+	if (joints.size() != bindPositions.size() || weights.size() != bindPositions.size())
+		return {};
+	std::vector<glm::vec3> out(bindPositions.size());
+	for (size_t v = 0; v < bindPositions.size(); ++v) {
+		glm::vec3 p(0.0f);
+		const auto& j = joints[v];
+		const auto& w = weights[v];
+		for (uint32_t k = 0; k < 4u; ++k) {
+			if (w[k] == 0u || j[k] >= palette.size())
+				continue;
+			p += (static_cast<float>(w[k]) / 65535.0f)
+				* glm::vec3(palette[j[k]] * glm::vec4(bindPositions[v], 1.0f));
+		}
+		out[v] = p;
+	}
+	return out;
+}
+
+/**
+ * 一帧里一枚蒙皮实例的 CPU 蒙皮结果（objectSlot → positions）。
+ *
+ * 为什么带 objectSlot 而不是按数组下标隐式对齐：`RenderListState` 按 slot 稀疏持有（多数实例
+ * 无蒙皮），而 `FrameDrawList` 只持 span 不持 owning；显式 slot 让执行器能直接定位动态 BLAS，
+ * 也让「稀疏」这件事在数据形态上可读，不靠 "第 0 枚就是 slot 0" 这种隐含约定。
+ */
+export struct SkinnedPositionBatch {
+	uint32_t objectSlot = 0;
+	std::vector<glm::vec3> positions;
+};
+
 }  // namespace RGL

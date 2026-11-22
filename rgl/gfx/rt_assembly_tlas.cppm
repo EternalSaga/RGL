@@ -390,6 +390,134 @@ void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlo
 	}
 }
 
+/**
+ * 骨骼动画 C1 逐帧 **CPU 半边**：写 position ring + flush，并惰性备好该帧槽的 update scratch。
+ * 与 `updateTlasInstances` 同构（一个 host 映射写 + 一个可失败分配；命令都在 GPU 半边）。
+ */
+std::expected<void, Error> RtAssembly::updateDynamicBlas(uint32_t objectSlot,
+	std::span<const glm::vec3> positions, uint32_t frameSlot) {
+	auto& self = *impl;
+	if (objectSlot >= self.dynamicBlasBySlot.size() || !self.dynamicBlasBySlot[objectSlot])
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS 逐帧更新引用未建的 slot {}（启动期只建了 {} 个槽）",
+			objectSlot, self.dynamicBlasBySlot.size())});
+	auto& entry = *self.dynamicBlasBySlot[objectSlot];
+	if (frameSlot >= kTlasFrameSlots)
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS 帧槽 {} 越界（kTlasFrameSlots={}）", frameSlot, kTlasFrameSlots)});
+	if (positions.size() != entry.vertexCount)
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS slot {} 本帧顶点数 {} ≠ 启动的 {}——拓扑必须不变",
+			objectSlot, positions.size(), entry.vertexCount)});
+	if (!entry.scratch[frameSlot]) {
+		const vk::DeviceSize alignment = scratchAlignmentOf(self.ensureProps());
+		auto made = allocateGpuBuffer(self.device.getDevice(), self.resources,
+			entry.updateScratchBytes + alignment - 1,
+			vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+			0, "rt_assembly/scratch_dynamic");
+		if (!made)
+			return std::unexpected(std::move(made).error());
+		const auto base = made->getDeviceAddress();
+		if (base == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 动态 BLAS slot {} 帧槽 {} 的 scratch 地址为 0", objectSlot, frameSlot)});
+		entry.scratchAddress[frameSlot] = alignUp(base, alignment);
+		entry.scratch[frameSlot] = std::move(*made);
+	}
+	const vk::DeviceSize bytes = vk::DeviceSize{12} * positions.size();
+	std::memcpy(entry.positionBuffers[frameSlot]->getMappedData(), positions.data(), bytes);
+	vmaFlushAllocation(entry.positionBuffers[frameSlot]->allocatorBlock->handle,
+		entry.positionBuffers[frameSlot]->allocation, 0, bytes);
+	return {};
+}
+
+/**
+ * 骨骼动画 C1 逐帧 barrier（**一次包围全部实例**，与实例数无关）。命令流 =
+ * `host→build` / `scratch prior` / [N 条 build] / `build→compute`，三条各一条命令。
+ *
+ * ## 🔴 依赖依据（为什么这里不需要"BLAS build → TLAS build"的第四条边）
+ * spec `accelstructures.adoc` §Top Level Acceleration Structures 原文：「The top level
+ * acceleration structure takes a reference to any bottom level acceleration structure
+ * referenced by its instances. Those bottom level acceleration structure objects must be
+ * valid when the top level acceleration structure is **accessed**.」——约束点在 **ray query
+ * 访问 TLAS 时**，不在"建 TLAS 时"：TLAS build 只读实例数组里的设备地址（`instances.data`），
+ * 不解引用 BLAS 内容。所以本路径真正需要的依赖是「动态 BLAS 的 AS_BUILD 写 → compute 里
+ * ray query 的 AS_READ」，正是本函数最后一条 `skinnedBlasBuildToCompute`
+ * （src = AS_BUILD/AS_WRITE，dst = CS/AS_READ，掩码逐位同启动期 `emitBuildBarrier`）。
+ *
+ * 另外，`RtAssembly::recordTlasBuild` 里的 `tlasScratchPriorToBuild` 是**全局** MemoryBarrier2，
+ * src = AS_BUILD/AS_READ|AS_WRITE、dst = 同档：在同一条命令缓冲里，它也确实把前面所有
+ * AS_BUILD 阶段的写（含 N 条动态 BLAS build 的 AS_WRITE）排在后面那次 TLAS build 的
+ * AS_BUILD 访问之前——但那是 scratch/dst 复用那条边的附带效果，**不是** BLAS 有效性
+ * 所依赖的机制（机制是上面那条 build→compute）。因此不加冗余第四条边。
+ */
+void RtAssembly::recordDynamicBlasPreBarriers(vk::raii::CommandBuffer& cmd, OffGraphSync& sync) {
+	sync.emit(cmd, RgSyncEdgeId::skinnedPosHostToBuild);
+	sync.emit(cmd, RgSyncEdgeId::skinnedBlasScratchPrior);
+}
+
+/** 后置 barrier 定义（依据见上面 `recordDynamicBlasPreBarriers` 的 spec 注释）。 */
+void RtAssembly::recordDynamicBlasPostBarrier(vk::raii::CommandBuffer& cmd, OffGraphSync& sync) {
+	sync.emit(cmd, RgSyncEdgeId::skinnedBlasBuildToCompute);
+}
+
+/**
+ * 骨骼动画 C1 逐帧 **GPU 半边**：同一句柄 `mode=eUpdate` 重建（不 submit / 不 wait）。
+ * 只录一条 build 命令；三条 barrier 由 `recordDynamicBlasPreBarriers` /
+ * `recordDynamicBlasPostBarrier` 在循环外各发一次（与实例数无关）。
+ */
+void RtAssembly::recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t objectSlot,
+	uint32_t frameSlot) {
+	auto& self = *impl;
+	if (objectSlot >= self.dynamicBlasBySlot.size() || !self.dynamicBlasBySlot[objectSlot]
+		|| frameSlot >= kTlasFrameSlots || !self.dynamicBlasBySlot[objectSlot]->scratch[frameSlot]) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("rtgi: recordDynamicBlasUpdate 的 slot {} 帧槽 {} 没备好"
+				"——本帧不录 refit；先查同帧槽的 updateDynamicBlas", objectSlot, frameSlot);
+		return;
+	}
+	auto& entry = *self.dynamicBlasBySlot[objectSlot];
+	try {
+		vk::AccelerationStructureGeometryKHR geom{};
+		geom.geometryType = vk::GeometryTypeKHR::eTriangles;
+		geom.flags = vk::GeometryFlagBitsKHR::eOpaque;
+		auto& tri = geom.geometry.triangles;
+		tri.vertexFormat = vk::Format::eR32G32B32Sfloat;
+		tri.vertexData.deviceAddress = entry.positionAddresses[frameSlot];
+		tri.vertexStride = 12u;
+		tri.maxVertex = entry.vertexCount - 1u;
+		tri.indexType = vk::IndexType::eNoneKHR;
+		vk::AccelerationStructureBuildGeometryInfoKHR info{};
+		info.type = vk::AccelerationStructureTypeKHR::eBottomLevel;
+		info.mode = vk::BuildAccelerationStructureModeKHR::eUpdate;
+		info.flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate
+			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
+		info.geometryCount = 1;
+		info.pGeometries = &geom;
+		// 原地更新：src 与 dst 同为这一枚句柄（spec 明写两者可相同 = in-place update）。
+		info.srcAccelerationStructure = entry.blas->acceleration;
+		info.dstAccelerationStructure = entry.blas->acceleration;
+		info.scratchData.deviceAddress = entry.scratchAddress[frameSlot];
+		vk::AccelerationStructureBuildRangeInfoKHR range{};
+		range.primitiveCount = entry.vertexCount / 3u;
+		std::array<vk::AccelerationStructureBuildRangeInfoKHR const*, 1> ranges{&range};
+		cmd.buildAccelerationStructuresKHR(info, ranges);
+	} catch (const vk::SystemError& e) {
+		if (auto* logger = RLLogger::getInstance())
+			logger->error("rtgi: 动态 BLAS refit 抛异常（slot {} 帧槽 {}）：{}",
+				objectSlot, frameSlot, e.what());
+	}
+}
+
+uint64_t RtAssembly::dynamicBlasAddress(uint32_t objectSlot) const {
+	const auto& all = impl->dynamicBlasBySlot;
+	return objectSlot < all.size() && all[objectSlot] ? all[objectSlot]->address : 0u;
+}
+
+uint32_t RtAssembly::dynamicBlasCount() const {
+	return impl->dynamicBlasBuilt;
+}
+
 uint64_t RtAssembly::tlasDeviceAddress() const {
 	return impl->tlasAddress;
 }

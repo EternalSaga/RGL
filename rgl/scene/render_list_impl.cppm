@@ -703,8 +703,12 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	// 门关 = 一个字节都不填，`rtgiTlasInstances` 恒空 ⟹ 执行器首行早退（逐位不变的构造性保证）。
 	// 🔴 视图与上面光栅那条**刻意不同**（射线打得到 ≠ 画得出来），共用一条就是静默分叉。
 	if (const auto* snapshot = rg.ctx().find<RtgiTlasSnapshot>();
-		snapshot != nullptr && snapshot->refitActive)
+		snapshot != nullptr && snapshot->refitActive) {
 		out.rtgiTlasInstances = collectTlasInstances(rg, &rg.ctx().get<SceneSpin>().matrix);
+		// C1：CPU 蒙皮结果按帧局部存储镜像成 span（不 resize、不拥有）；门关时 animationSystem
+		// 根本不填，这里也走不到，故出厂路径零新增容量与零新增命令。
+		out.skinnedPositions = std::span<const SkinnedPositionBatch>{state.skinnedPositions};
+	}
 }
 
 /**

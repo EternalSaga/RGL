@@ -201,6 +201,97 @@ std::expected<void, Error> RtAssembly::buildBlas(const BlasInput& input) {
 	}
 }
 
+/**
+ * 骨骼动画 C1：给一个蒙皮实例建动态 BLAS（只录制；提交沿用 `submitBuilds()`）。
+ * 拆的位置 = `:impl` 的 BLAS 流（构建 + 提交），与 `:tlas` 的逐帧 refit 流分开：两者的失效
+ * 形态不同（启动期"建不出来"vs 帧循环"refit 没录"），与既有的 buildBlas / buildTlas 同缝。
+ */
+std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
+	const BlasInput& input) {
+	auto& self = *impl;
+	if (!self.enabled)
+		return std::unexpected(Error{ErrorCode::FeatureUnavailable, fmt::format(
+			"rtgi: 门关态调用 buildDynamicBlas（slot {}）——设备未启用 accelerationStructure",
+			objectSlot)});
+	const vk::DeviceSize positionBytes = vk::DeviceSize{12} * input.vertexCount;
+	if (input.bindPositions.size() != input.vertexCount || input.vertexCount == 0u ||
+		input.vertexAddress != 0u || input.indexAddress != 0u || input.vertexStride != 12u)
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS slot {} 输入自相矛盾（顶点 {} / 绑定位置 {} / addr {:#x} / "
+			"index {:#x} / stride {}）——position buffer 由本类持有，外界地址必须 0、步长 12",
+			objectSlot, input.vertexCount, input.bindPositions.size(), input.vertexAddress,
+			input.indexAddress, input.vertexStride)});
+	if (self.dynamicBlasBySlot.size() <= objectSlot)
+		self.dynamicBlasBySlot.resize(static_cast<size_t>(objectSlot) + 1u);
+	if (self.dynamicBlasBySlot[objectSlot])
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS slot {} 重复登记（已有地址 {:#x}）", objectSlot,
+			self.dynamicBlasBySlot[objectSlot]->address)});
+
+	auto entry = DynamicBlasEntry{};
+	entry.vertexCount = input.vertexCount;
+	try {
+		if (auto ring = self.initDynamicPositionRing(objectSlot, entry, input); !ring)
+			return std::unexpected(std::move(ring).error());
+		// 几何描述用帧槽 0 的 buffer（首帧之后每帧的 refit 会换成本帧槽的地址）。
+		// 🔴 指定初始化（债-118：位置式让同类型字段换序静默不红）。几何顶点地址 = 帧槽 0
+		// 的 ring buffer 基址（不是调用方给的 0）。
+		const BlasInput seed{
+			.vertexAddress = entry.positionAddresses[0],
+			.vertexCount = input.vertexCount,
+			.vertexStride = 12u,
+			.indexAddress = 0u,
+			.indexCount = 0u,
+			.assetId = input.assetId,
+			.label = input.label,
+			.bindPositions = input.bindPositions,
+		};
+		const auto geom = makeTrianglesGeometry(seed);
+		auto info = makeBuildInfo(geom);
+		// 🔴 eAllowUpdate 不可省：逐帧 `mode=eUpdate` 要求**上一次构建**带这一位
+		// （VUID-vkCmdBuildAccelerationStructuresKHR-mode-00161）。
+		info.flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;
+		const uint32_t primitiveCount = primitiveCountOf(seed);
+		const auto sizes = self.device.getDevice().getAccelerationStructureBuildSizesKHR(
+			vk::AccelerationStructureBuildTypeKHR::eDevice, info, primitiveCount);
+		if (sizes.accelerationStructureSize == 0u || sizes.updateScratchSize == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 动态 BLAS slot {} 构建尺寸报 0（as={} updateScratch={}）",
+				objectSlot, sizes.accelerationStructureSize, sizes.updateScratchSize)});
+		if (auto ready = self.ensureScratch(sizes.buildScratchSize, input.label); !ready)
+			return std::unexpected(std::move(ready).error());
+		auto as = createAsEntry<BlasEntry>(self.device.getDevice(), self.resources,
+			sizes.accelerationStructureSize, vk::AccelerationStructureTypeKHR::eBottomLevel,
+			"rt_assembly/dynamic_blas_backing", input.label);
+		if (!as)
+			return std::unexpected(std::move(as).error());
+		vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
+		addrInfo.accelerationStructure = as->acceleration;
+		entry.address = self.device.getDevice().getAccelerationStructureAddressKHR(addrInfo);
+		if (entry.address == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: 动态 BLAS slot {} 地址为 0", objectSlot)});
+		info.dstAccelerationStructure = as->acceleration;
+		info.scratchData.deviceAddress = self.scratchAddress;
+		vk::AccelerationStructureBuildRangeInfoKHR range{};
+		range.primitiveCount = primitiveCount;
+		std::array<vk::AccelerationStructureBuildRangeInfoKHR const*, 1> ranges{&range};
+		auto& cmd = self.ensureCmd();
+		cmd.buildAccelerationStructuresKHR(info, ranges);
+		emitBuildBarrier(cmd, RgSyncUsage::asBuildReadWrite);
+		entry.blas.emplace(std::move(*as));
+		entry.updateScratchBytes = sizes.updateScratchSize;
+		self.dynamicBackingBytes += sizes.accelerationStructureSize;
+		self.dynamicPositionBytes += positionBytes * kTlasFrameSlots;
+		++self.dynamicBlasBuilt;
+		self.dynamicBlasBySlot[objectSlot] = std::move(entry);
+		return {};
+	} catch (const vk::SystemError& e) {
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: 动态 BLAS slot {} 构建抛异常：{}", objectSlot, e.what())});
+	}
+}
+
 std::expected<void, Error> RtAssembly::submitBuilds() {
 	auto& self = *impl;
 	if (!self.enabled)
@@ -234,6 +325,18 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 		logger->info("rtgi: BLAS 装配 {} 条 / AS backing={} B / scratch 峰值={} B（增长 {} 次）"
 			"/ 耗时 {:.2f} ms", self.entries.size(), self.backingBytes, self.scratchPeakBytes,
 			self.scratchGrowths, toMs(steadyNowNs() - startNs));
+		// C1 汇总也是"启动出声"的判据，抽成 lambda 让 submitBuilds 不撞 15 认知复杂度红线。
+		[&] {
+			if (self.dynamicBlasBuilt == 0u)
+				return;
+			uint64_t firstAddress = 0u;
+			for (const auto& entry : self.dynamicBlasBySlot)
+				if (entry && entry->address != 0u) { firstAddress = entry->address; break; }
+			logger->info("rtgi: 动态 BLAS {} 枚 / AS backing={} B / position ring={} B"
+				" / 首地址={:#x}（每帧 mode=eUpdate refit，TLAS 逐槽覆盖）",
+				self.dynamicBlasBuilt, self.dynamicBackingBytes, self.dynamicPositionBytes,
+				firstAddress);
+		}();
 	}
 	return {};
 }

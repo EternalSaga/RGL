@@ -147,13 +147,20 @@ export struct BlasInput {
 	 * 与 `model_importer/vertex_index` 那种"一块 buffer 一个名字"的先例同形。
 	 */
 	std::string_view label;
+	/**
+	 * 骨骼动画 C1 **专用**：绑定姿态的 CPU position 副本（12B/顶点，长度 = vertexCount）。
+	 * 只在 `buildDynamicBlas` 里消费（初始化按帧槽 ring 的每块 position buffer）；资产 BLAS
+	 * 的 `buildBlas` 完全不读它。非空时 `vertexAddress` / `indexAddress` 必须 0 —— 动态 BLAS
+	 * 的顶点 buffer 由本类按帧槽持有，调用方给地址就是第二个真相源（启动期就拒）。
+	 */
+	std::span<const glm::vec3> bindPositions{};
 };
 
 /**
  * 一枚 TLAS 实例的**输入**描述 → 已搬到 `rtgi_tlas_desc`（rlbase 纯值模块）。
  *
  * 为什么搬走：`frame_draw_list` 要把它装进逐帧绘制契约，而那个模块的立身之本是"import 它
- * 不必拖进 Vulkan 执行层"——为了三个字段去 import 本装配表（rlvk / VmaRaii / offgraph_sync
+ * 不必拖进 Vulkan 执行层"——为了几个字段去 import 本装配表（rlvk / VmaRaii / offgraph_sync
  * 全套）不划算；而本类型一个 VkDevice 都不碰，按分层判据本就属 rlbase。
  * 下面那行 `export import` 让所有 `import rt_assembly;` 的既有调用点零改动。
  */
@@ -279,7 +286,11 @@ export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasIns
 			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 				"rtgi: 槽 {} 引用的资产 {} 越出 BLAS 地址表（表长 {}）——MeshRef 晚于 buildSceneBlas？",
 				desc.objectSlot, desc.assetId, blasAddressByAsset.size())});
-		const uint64_t address = blasAddressByAsset[desc.assetId];
+		// 🔴 C1：动态 BLAS 的**逐槽地址覆盖**。0 = 照旧查资产表（门关 / 非蒙皮实例，逐位不变）；
+		// 非 0 只能来自装配表自己的 dynamicBlasAddress()（调用方不许自造地址），
+		// 资产表下标仍要合法 —— 颜色表按 assetId 排，换错资产会让颜色与几何错位。
+		const uint64_t address = desc.blasAddress != 0u
+			? desc.blasAddress : blasAddressByAsset[desc.assetId];
 		if (address == 0u)
 			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
 				"rtgi: 槽 {} 的资产 {} 没有 BLAS 设备地址（buildSceneBlas 未覆盖该资产）",
@@ -399,6 +410,65 @@ export class RtAssembly {
 	 * @return 成功 = 全部 BLAS 已在设备上构建完成；Error = 命令收尾/提交/等待失败（可归因消息）
 	 */
 	[[nodiscard]] std::expected<void, Error> submitBuilds();
+
+	/**
+	 * 骨骼动画 C1：给**一个蒙皮实例**建一枚**动态 BLAS**（只录制，提交沿用 `submitBuilds()`）。
+	 *
+	 * 与资产 BLAS 分开存：资产 BLAS 全实例共享、按 `assetId` 索引、永不改；动态 BLAS 按
+	 * `objectSlot` 索引、每帧 refit。`input` 里只用 `vertexCount` / `bindPositions` / `label`
+	 * （顶点步长恒 12B、无索引、position-only）；`vertexAddress` / `indexAddress` 必须为 0，
+	 * 因为顶点 buffer 由本类按帧槽分配并持有（见下面 `updateDynamicBlas`）。
+	 *
+	 * 启动时带 `eAllowUpdate`（`mode=eBuild`），并把 `bindPositions` 写进**每一个**帧槽的映射
+	 * buffer ⟹ 首帧即使没赶上传也不会读到未初始化显存。raw scratch 按帧槽惰性分配
+	 * （尺寸用 `getBuildSizes` 的 `updateScratchSize`，与 TLAS refit 同一条纪律）。
+	 * @return Error = 门关 / 输入自相矛盾 / 尺寸报 0 / 分配或构建失败
+	 */
+	[[nodiscard]] std::expected<void, Error> buildDynamicBlas(uint32_t objectSlot,
+		const BlasInput& input);
+
+	/**
+	 * 骨骼动画 C1 逐帧 **CPU 半边**：把本帧 CPU 蒙皮位置写进该实例的帧槽 position buffer 并
+	 * flush（**不发命令**）。可见性由 `recordDynamicBlasPreBarriers` 里的
+	 * `skinnedPosHostToBuild` 负责。ring 的理由与 TLAS 实例数组逐字相同：竞争的一端是
+	 * host 写，barrier 管不到。
+	 * @return Error = 未建该槽的动态 BLAS / 帧槽越界 / 位置数不符 / 未映射
+	 */
+	[[nodiscard]] std::expected<void, Error> updateDynamicBlas(uint32_t objectSlot,
+		std::span<const glm::vec3> positions, uint32_t frameSlot);
+
+	/**
+	 * 骨骼动画 C1 逐帧 **前置** barrier（**一次包围全部动态 BLAS 构建**，与实例数无关）：
+	 * `skinnedPosHostToBuild`（host 写 positions → AS_BUILD 读输入）+ `skinnedBlasScratchPrior`
+	 * （跨帧 scratch / dst AS 复用）。两条各发一次 ⟹ `expectedPerFrame` 恒 1，N=2 不改账。
+	 * 拆的判据 = 命令生命周期：barrier 的源/汇是"所有 host 写"与"所有 AS 写"这两个集合，
+	 * 不是某一实例；放在逐实例函数里会让边表计数随实例数变（实测设计缺陷）。
+	 */
+	void recordDynamicBlasPreBarriers(vk::raii::CommandBuffer& cmd, OffGraphSync& sync);
+
+	/**
+	 * 骨骼动画 C1 逐帧**后置** barrier（全部 build 之后一次）：`skinnedBlasBuildToCompute`
+	 * = 本帧所有动态 BLAS 的 AS_BUILD 写 → compute 里 ray query 读 AS。
+	 * 与前置两条一样各发一次（expected=1），依据见实现处 spec 注释。
+	 */
+	void recordDynamicBlasPostBarrier(vk::raii::CommandBuffer& cmd, OffGraphSync& sync);
+
+	/**
+	 * 骨骼动画 C1 逐帧 **GPU 半边**：对同一句柄录一条 `mode=eUpdate` refit（不 submit、不 wait）。
+	 * 三条 barrier 由 `recordDynamicBlasBarriers` 在循环外统一发；本函数只录构建本体。
+	 * 必须在 `recordTlasBuild` **之前**录。依赖依据见 `recordDynamicBlasBarriers` 实现处注释。
+	 */
+	void recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t objectSlot,
+		uint32_t frameSlot);
+
+	/**
+	 * 该 objectSlot 的动态 BLAS 设备地址（0 = 该槽没有动态 BLAS = 走资产表）。
+	 * 只由 `buildDynamicBlas` 成功后填入；`placeTlasInstances` 用它做逐槽覆盖。
+	 */
+	[[nodiscard]] uint64_t dynamicBlasAddress(uint32_t objectSlot) const;
+
+	/** 已建出的动态 BLAS 数（启动日志的可观测产物）。 */
+	[[nodiscard]] uint32_t dynamicBlasCount() const;
 
 	/**
 	 * 已建出的 BLAS 数（= 门开时的网格资产数；门关 = 0）。

@@ -18,6 +18,7 @@ import meshlet_ranges;  // ClusterRangeTable（债-105 起 collectMeshletOverlay
 import shadow_proxy_types;  // ShadowProxyTable（N10 P3 钉段：collectShadowCasters 入参，rlbase 纯 CPU）
 import runtime_config;  // SsrTuning / WetTuning（批 15.1 参数面 + 批 15.2A 湿面参数：系数唯一默认值载体，fill*Params 入参）
 import camera;
+import animation;  // C1：SkinnedPositionBatch（CPU 蒙皮结果，逐 objectSlot 帧局部列表）
 
 namespace RGL {
 
@@ -63,6 +64,10 @@ export struct RenderListState {
 	// 只读 mirror 进 scene data，**不 resize 掉**（resize 由 animationSystem 负责）。
 	std::vector<glm::mat4> jointPalettes;
 	std::vector<uint32_t> paletteOffsetBySlot;
+	// 骨骼动画 C1：本帧 CPU 蒙皮后的 position（逐蒙皮实例一条，带 objectSlot）。
+	// animationSystem（animation 相位）在算完 palette 后填充；门关 / 无蒙皮 = 空、零分配。
+	// 生命周期同 matrices：renderListSystem 只把它镜进 FrameDrawList 的 span（span 活到录制结束）。
+	std::vector<SkinnedPositionBatch> skinnedPositions;
 	// Phase 10 批 10.7：per-objectSlot 材质 id 表（**纯 CPU 侧，不进 scene data**）——
 	// 高亮 pass 按材质过滤 draw（选中材质 = 该材质全部实体一起亮，非单实例）。不进
 	// GPU 契约是刻意的：避免为「哪个物体被选中」新增 per-object 字节字段、触发

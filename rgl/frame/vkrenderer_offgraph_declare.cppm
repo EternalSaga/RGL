@@ -212,6 +212,10 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// 读数的影响是恒真的；它真正生效的那天是动态/temporal relocation 把那条边改成逐帧发射
 		// （口径见 `RgSyncEdgeId::ddgiProbeRelocateToTrace` 的枚举注释）。
 		computeRegistry.contains(std::string{kDdgiTracePassName}),
+		// C1 动态 BLAS 的门 = 服务在场（启动期"动画门 ∧ RTGI 门 ∧ dynamic_tlas"三项合取后
+		// 真的建出动态 BLAS 才非空）。与 tlasRefit 分开判，避免"refit 开着但无蒙皮实例"时
+		// 帧末假阳性；CPU 半边失败时同帧 barrier 0 次 ⟹ 日志是根因、这条对账是症状。
+		skinnedBlas != nullptr,
 	};
 	if (auto r = offGraphSync.checkEmission(std::span<const bool>{syncActive}); !r)
 		reportOffGraphViolation(r.error());

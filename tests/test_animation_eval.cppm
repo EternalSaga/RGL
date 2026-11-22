@@ -449,5 +449,76 @@ TEST_CASE("非单位四元数：归一化后采样有限、旋转块单位正交
 	expectMatNear(m, want);
 }
 
+// ── C1：CPU position-only 蒙皮（光追动态 BLAS 的输入）─────────────────────────
+// 期望值全是闭式（手写 rotZ / translate 直接作用在点上），不抄被测加权公式。
+
+TEST_CASE("C1 skinPositions: 单骨 90° 旋转 / 平移闭式") {
+	const std::vector<glm::vec3> bindPositions = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+		{0.0f, 0.0f, 1.0f}};
+	std::vector<glm::u16vec4> joints(3, glm::u16vec4(0));
+	std::vector<glm::u16vec4> weights(3, glm::u16vec4(65535, 0, 0, 0));
+
+	const auto rotated = skinPositions({matRotZ(90.0f)}, bindPositions, joints, weights);
+	REQUIRE(rotated.size() == 3u);
+	// rotZ(90°): (1,0,0)→(0,1,0)、(0,1,0)→(-1,0,0)、(0,0,1) 不动。
+	const std::vector<glm::vec3> wantRot = {{0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f},
+		{0.0f, 0.0f, 1.0f}};
+	for (size_t i = 0; i < 3u; ++i) {
+		MESSAGE("【读数】rotZ90 顶点 ", i, " got=", rotated[i].x, ",", rotated[i].y, ",",
+			rotated[i].z, " want=", wantRot[i].x, ",", wantRot[i].y, ",", wantRot[i].z);
+		CHECK(glm::length(rotated[i] - wantRot[i]) <= kEps);
+	}
+
+	const auto moved = skinPositions({matTrans(2.0f, 3.0f, 4.0f)}, bindPositions, joints, weights);
+	REQUIRE(moved.size() == 3u);
+	const glm::vec3 shift(2.0f, 3.0f, 4.0f);
+	for (size_t i = 0; i < 3u; ++i)
+		CHECK(glm::length(moved[i] - (bindPositions[i] + shift)) <= kEps);
+}
+
+TEST_CASE("C1 skinPositions: 绑定姿态 palette=I 恒等 + 与 composeJointPalette 同一份") {
+	// 一个节点 / 一根骨骼 / inverseBind=I：clip rotZ(90°) 后 composeJointPalette 的 palette
+	// 必须逐元素等于手写 rotZ(90°)，于是 skinPositions 的结果必须逐顶点等于闭式旋转。
+	auto graph = makeGraph({-1}, {glm::mat4(1.0f)}, {kT0}, {kR0}, {kS0});
+	Skeleton skel;
+	skel.joints.push_back(GltfJoint{.node = 0, .inverseBind = glm::mat4(1.0f),
+		.name = "root"});
+	auto clip = clipOf("rot", {channel(0, AnimationPath::Rotation,
+		AnimationInterpolation::Linear, {0.0f}, {glm::vec4(0.0f, 0.0f, kInvSqrt2, kInvSqrt2)})});
+	auto pose = restPose(graph);
+	REQUIRE(applyClip(clip, 0.0f, pose).has_value());
+	auto palette = composeJointPalette(graph, skel, pose);
+	REQUIRE(palette.has_value());
+	MESSAGE("【读数】composeJointPalette vs rotZ(90°) max差 = ",
+		maxMatDiff(palette->front(), matRotZ(90.0f)));
+	expectMatNear(palette->front(), matRotZ(90.0f));
+
+	const std::vector<glm::vec3> bindPositions = {{1.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}};
+	const std::vector<glm::u16vec4> js(2, glm::u16vec4(0));
+	const std::vector<glm::u16vec4> ws(2, glm::u16vec4(65535, 0, 0, 0));
+	// 同一 palette：palette=I（rest）⟹ 逐位回到绑定姿态。
+	const auto rest = skinPositions({glm::mat4(1.0f)}, bindPositions, js, ws);
+	REQUIRE(rest.size() == bindPositions.size());
+	for (size_t i = 0; i < bindPositions.size(); ++i)
+		CHECK(rest[i] == bindPositions[i]);  // 严格逐位，不是近似
+	// 同一 palette：clip 那份 ⟹ 闭式 rotZ。
+	const auto animated = skinPositions(*palette, bindPositions, js, ws);
+	CHECK(glm::length(animated[0] - glm::vec3(0.0f, 1.0f, 0.0f)) <= kEps);
+	CHECK(glm::length(animated[1] - glm::vec3(-2.0f, 0.0f, 0.0f)) <= kEps);
+}
+
+TEST_CASE("C1 skinPositions: 非蒙皮空输入 / 平行数组长度不符 = 空") {
+	const std::vector<glm::u16vec4> js(1, glm::u16vec4(0));
+	const std::vector<glm::u16vec4> ws(1, glm::u16vec4(65535, 0, 0, 0));
+	CHECK(skinPositions({}, {}, {}, {}).empty());
+	CHECK(skinPositions({glm::mat4(1.0f)}, {}, js, ws).empty());
+	CHECK(skinPositions({glm::mat4(1.0f)}, {{1.0f, 2.0f, 3.0f}}, {}, {}).empty());
+	// 权重全 0 / joint 越界：该顶点收成零向量（不 UB、不读越界调色板）。
+	const auto zero = skinPositions({glm::mat4(1.0f)}, {{1.0f, 2.0f, 3.0f}},
+		{glm::u16vec4(9, 9, 9, 9)}, {glm::u16vec4(0, 0, 0, 0)});
+	REQUIRE(zero.size() == 1u);
+	CHECK(zero[0] == glm::vec3(0.0f));
+}
+
 }  // TEST_SUITE("animation_eval")
 }  // namespace RGL

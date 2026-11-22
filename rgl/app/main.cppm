@@ -374,6 +374,16 @@ export std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent);
 export void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets);
 
 /**
+ * 骨骼动画 C1：实体注册后、TLAS 构建前，为每个蒙皮实例建一枚动态 BLAS + 提交。
+ *
+ * 🔴 准入合同：`animation.enabled=true` ∧ RTGI 门开 ⟹ 必须 `rtgi.dynamic_tlas=true`；不满足
+ * 即**启动抛并点名三者**（否则光追停在绑定姿态而光栅照常动，画面却"看起来正常"）。
+ * 门关 = 零调用零分配零日志。
+ */
+export void buildSkinnedDynamicBlas(RtAssembly& rtAssembly, entt::registry& rg,
+ 	const AssetTable& assets, const RuntimeConfig& runtime, const RGL::DeviceContext& device);
+
+/**
  * RTGI 批 2 刀 3：门开时扫 `view<MeshRef, Transform>` 建实例数组，调 `RtAssembly::buildTlas`
  * 接成一枚 TLAS，并把"真正建进去的那份世界矩阵"经 registry ctx `RtgiTlasSnapshot` 交给帧循环
  * 的首帧对账（决定 B）。门关 = 调用点整条不进，ctx 不 emplace = 对账零执行。

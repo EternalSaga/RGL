@@ -145,6 +145,18 @@ export struct MeshAsset {
 	std::shared_ptr<VmaBuffer> skinVertexBuffer;
 	uint64_t skinVertexAddress = 0;  // 设备地址（BDA）；0 = 非蒙皮
 	uint32_t jointCount = 0;         // 该 primitive 引用 skeleton 的关节数；非蒙皮 = 0
+	// ── 骨骼动画 C1：CPU 侧蒙皮输入（**只为蒙皮资产填**，非蒙皮三枚全空）──
+	// 为什么 joints/weights 的 CPU 副本留在这里而不是从 GPU 的 `SkinVertex` 流回读：
+	//  ① 那条流上传后是 device-local、CPU 侧不可读，回读要新建 staging + 一条拷贝（白付一条
+	//     同步边 + 16B/顶点的往返带宽）；
+	//  ② loader 本来就有等长同序的平行数组 prim.joints/weights，直接值拷进 shared_ptr 即可，
+	//     **不额外向 GPU 重传 16B/顶点**（那条流是光栅蒙皮要用的，不因 C1 多一份）。
+	// bindPositions = prim.vertices[].position 的 12B/顶点副本（与 GLB 顶点顺序同），是 CPU
+	// 蒙皮（skinPositions）与动态 BLAS 初始绑定姿态的共同输入。shared_ptr<const> = 资产表
+	// 持有单一只读副本，生命周期随 AssetTable（与 vertexBuffer 同一条所有权纪律）。
+	std::shared_ptr<const std::vector<glm::vec3>> bindPositions;
+	std::shared_ptr<const std::vector<glm::u16vec4>> skinJoints;
+	std::shared_ptr<const std::vector<glm::u16vec4>> skinWeights;
 };
 
 /**
@@ -334,6 +346,21 @@ export class AssetTable {
 		asset.skinVertexBuffer = std::move(skinVertexBuffer);
 		asset.skinVertexAddress = skinVertexAddress;
 		asset.jointCount = jointCount;
+	}
+
+	/**
+	 * 骨骼动画 C1：写回 CPU 侧蒙皮输入（紧接 `bindSkinToAsset` 之后、只给蒙皮 primitive 调）。
+	 * 三枚平行数组必须**等长**（长度 = vertexCount），调用方（model_importer 从 prim 值拷）保证；
+	 * 单独成方法而不是给 B1a 那条加形参，是为了让"门关 / 非蒙皮资产"三枚字段保持默认空，
+	 * 且既有调用点零改动。
+	 */
+	void bindSkinCpuData(uint32_t id, std::shared_ptr<const std::vector<glm::vec3>> bindPositions,
+		std::shared_ptr<const std::vector<glm::u16vec4>> skinJoints,
+		std::shared_ptr<const std::vector<glm::u16vec4>> skinWeights) {
+		MeshAsset& asset = meshes[id];
+		asset.bindPositions = std::move(bindPositions);
+		asset.skinJoints = std::move(skinJoints);
+		asset.skinWeights = std::move(skinWeights);
 	}
 
 	/** 写回管线条目引用（ShaderRegistry::addModelEntry / bindPipelineToAsset 在创建管线条目后调用）。 */

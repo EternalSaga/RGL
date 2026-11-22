@@ -42,6 +42,7 @@ import evssm_shadow;
 import fsr_upscaler;
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（帧首图外 compute）
 import rt_assembly;            // RTGI 逐帧 refit：updateTlasInstances / recordTlasBuild
+import offgraph_sync;    // C1：首帧一次性读 skinned 三条边的实发次数（帧末对账的可观测读数）
 import pass_vocabulary;  // kTonemapState（批 14.5 FSR 认 tonemap pass）
 import taa_jitter;        // contentShiftPx（批 14.5 第七批：申报给 FSR 的是内容位移，非投影注入量）
 
@@ -478,6 +479,46 @@ void Renderer::recordMeshletCullDispatch(vk::raii::CommandBuffer& cmd, const Fra
 	profilerAddCommands(7);
 }
 
+// 骨骼动画 C1：逐帧 CPU 蒙皮位置上传 + 动态 BLAS refit（门 = 启动期建出动态 BLAS）。
+// 位置契约 = recordTlasUpdate 之前（同帧首段、render pass 之外）。门关 = 一次判空、零命令。
+void Renderer::recordSkinnedBlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+	uint32_t frameSlot) {
+	if (skinnedBlas == nullptr || list.skinnedPositions.empty())
+		return;
+	auto z = zone("drawFrame.skinnedBlas");
+	// 不另调 offGraphEnter：与 TLAS refit 共用 `kWorkTlasRefit` 工作项（同一个帧首相位、
+	// 同一个挂点），recordTlasUpdate 会为这段申报一次；重复 enter 会把覆盖对账变成恒假。
+	// ① 先跑完**所有实例**的 CPU 半边：任一失败就一条 barrier 都不发（与 recordTlasUpdate
+	// 的 TLAS CPU 半边同一条纪律），帧末发射账读到 0 次 = 症状、这里的 error 是根因。
+	for (const auto& batch : list.skinnedPositions)
+		if (auto updated = skinnedBlas->updateDynamicBlas(batch.objectSlot, batch.positions,
+			frameSlot); !updated) {
+			reportOffGraphViolation(updated.error());
+			return;
+		}
+	// ② 三条 barrier **包围整个循环各发一次**：host→build / scratch prior 在所有 build 之前，
+	// build→compute 在所有 build 之后。边表 expectedPerFrame 因此恒 1，与 N 无关。
+	const uint32_t n = static_cast<uint32_t>(list.skinnedPositions.size());
+	skinnedBlas->recordDynamicBlasPreBarriers(cmd, offGraphSync);
+	for (const auto& batch : list.skinnedPositions)
+		skinnedBlas->recordDynamicBlasUpdate(cmd, batch.objectSlot, frameSlot);
+	skinnedBlas->recordDynamicBlasPostBarrier(cmd, offGraphSync);
+	// vkcmd.count 口径：3 条 pipelineBarrier2 + N 条 buildAccelerationStructuresKHR = 3 + N。
+	// 改 RtAssembly 那三个函数的命令流必须同步改这里（旧口径 4×N 是收获账写错的，已校正）。
+	profilerAddCommands(3 + n);
+	if (!skinnedBlasFirstLogged) {
+		skinnedBlasFirstLogged = true;
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("rtgi: 动态 BLAS 首帧发射账：实例 {} 枚 / 命令 {} 条 / "
+				"三条边实发 {}/{}/{}（skinned_pos_host_to_build / scratch_prior / build_to_compute，"
+				"应发 1/1/1，与实例数无关；帧末 OffGraphSync 对账不响即一致）",
+				n, 3 + n,
+				offGraphSync.emitted(RgSyncEdgeId::skinnedPosHostToBuild),
+				offGraphSync.emitted(RgSyncEdgeId::skinnedBlasScratchPrior),
+				offGraphSync.emitted(RgSyncEdgeId::skinnedBlasBuildToCompute));
+	}
+}
+
 // RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`；位置契约三条 → vkrenderer.cppm 声明注释）。
 // 门关 = 恒 nullptr ⟹ 一次指针判空、**零命令零分配**（逐位不变的构造性保证，口径逐字照上面那条）。
 void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
@@ -488,10 +529,23 @@ void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 	// 录制，不含构建执行）。口径同 faultPollTick：帧墙钟分辨不出的 µs 级成本，只有逐 zone 列量得动。
 	auto z = zone("drawFrame.tlasRefit");
 	offGraphEnter(kWorkTlasRefit);
+	// C1：动态 BLAS refit **先于** TLAS build。把本帧蒙皮 positions 拷进 ring + 录 UPDATE。
+	// 🔴 依赖依据不在 TLAS build，而在 ray query 访问：spec §Top Level Acceleration Structures
+	// 要 BLAS "valid when the TLAS is **accessed**"；TLAS build 只读实例数组里的设备地址，
+	// 不解引用 BLAS 内容。所需的 BLAS 写 → compute ray-query 读已由前面
+	// `skinnedBlasBuildToCompute`（AS_BUILD/AS_WRITE → CS/AS_READ）覆盖，故无第四条边。
+	recordSkinnedBlasUpdate(cmd, list, frameSlot);
+	// C1：Renderer 认识服务、render_list 不认识服务 —— 按装配表现查地址，**拷一份** desc 再
+	// 覆盖，不改契约本体（否则采集侧那份就带了设备地址，两个真相源）。
+	std::vector<TlasInstanceDesc> instances = list.rtgiTlasInstances;
+	if (skinnedBlas != nullptr)
+		for (auto& desc : instances)
+			if (const uint64_t dyn = skinnedBlas->dynamicBlasAddress(desc.objectSlot); dyn != 0u)
+				desc.blasAddress = dyn;
 	// 🔴 CPU 半边**先**跑，且失败时必须一条 barrier 都不发：发射账的门位是「refit 在场」，
 	// 若先发了 barrier 再发现这一帧根本不能 refit，帧末读数就是"同步做够了而构建没做"——
 	// 那正好把根因（集合变了 / 分配失败，消息在下一条 error 里）盖成一个假的漏同步。
-	if (auto updated = tlasRefit->updateTlasInstances(list.rtgiTlasInstances, frameSlot); !updated) {
+	if (auto updated = tlasRefit->updateTlasInstances(instances, frameSlot); !updated) {
 		reportOffGraphViolation(updated.error());  // 根因（可归因消息）
 		return;                                    // 症状由帧末发射账一起出声
 	}

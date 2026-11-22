@@ -58,6 +58,36 @@ struct TlasEntry {
 	vk::raii::AccelerationStructureKHR acceleration;
 };
 
+/**
+ * 骨骼动画 C1：一枚**逐实例动态 BLAS** 的 GPU 资源（按 objectSlot 索引）。
+ *
+ * 🔴 成员声明顺序仍是析构逆序的机器表达：`positionBuffers` / `scratch` 先声明 ⟹ 后析构，
+ * `blas`（内含 AS 句柄 + 背身）最后声明 ⟹ **先**析构。反了就是"AS 还引用已释放的顶点
+ * buffer / scratch"，编译与 VVL 都不报，只在被追时读垃圾（同 BlasEntry 的生命周期红线）。
+ *
+ * 为什么不并进 `BlasEntry`：生命周期与持有人不同——`BlasEntry` 是启动期一次建好、永不再写
+ * 的资产几何；本结构每帧被 host 写 + `mode=eUpdate` refit，且顶点 buffer 按帧槽 ring。
+ * 并进去就得给它加"这个 optional 何时有效"的状态位，那是第二份事实。
+ */
+struct DynamicBlasEntry {
+	/** 每帧槽一块 host 映射的 12B/顶点 position buffer（CPU 蒙皮结果的目的地）。 */
+	std::array<std::optional<VmaBuffer>, kTlasFrameSlots> positionBuffers;
+	/** position buffer 的设备地址（构建读它；每帧槽一份）。 */
+	std::array<vk::DeviceAddress, kTlasFrameSlots> positionAddresses{};
+	/** 每帧槽一块 refit 专用 scratch（尺寸 = 启动那次查到的 `updateScratchSize`）。 */
+	std::array<std::optional<VmaBuffer>, kTlasFrameSlots> scratch;
+	/** scratch 的**已对齐**设备地址（与 `refitScratchAddress` 同口径）。 */
+	std::array<vk::DeviceAddress, kTlasFrameSlots> scratchAddress{};
+	/** 本实例的 BLAS（含背身 + 句柄），最后声明 = 最先析构。optional = 允许先建 ring 再建 AS。 */
+	std::optional<BlasEntry> blas;
+	/** BLAS 设备地址（句柄建成即查，不依赖提交）。 */
+	uint64_t address = 0;
+	/** 顶点数（每帧槽 buffer 尺寸 = 12 × 它）。 */
+	uint32_t vertexCount = 0;
+	/** 启动那次查到的 updateScratchSize（refit scratch 照它分配，不查第二次尺寸）。 */
+	vk::DeviceSize updateScratchBytes = 0;
+};
+
 // 🔴 两枚**布局事实**（出处 = `vulkan_core.h` 的 `VkTransformMatrixKHR` / 
 // `VkAccelerationStructureInstanceKHR`）：实例整枚 64B、变换 3×4 行主序 48B。
 // 实例数组是按 `sizeof(元素)` 算 stride 与总字节数的，所以这两条不成立时错的不是"某个字段"，
@@ -291,6 +321,38 @@ std::expected<VmaBuffer, Error> allocateHostMappedBuffer(const vk::raii::Device&
 }
 
 /**
+ * 骨骼动画 C1：分配一块 **host 常驻映射**的 12B/顶点 position buffer（逐动态 BLAS × 逐帧槽）。
+ *
+ * 与 `allocateHostMappedBuffer`（TLAS 实例数组）的差别只在 usage 多一枚 `eStorageBuffer`：
+ * 这里它既是 AS 构建的 vertexData（要 `eAccelerationStructureBuildInputReadOnlyKHR`），也是
+ * CPU 直写的 storage buffer（C1 第一版蒙皮在 CPU 算，不进 shader 但保留 storage 身份，便于
+ * 将来改 GPU 预蒙皮时不用重新分配）。两条 usage 缺任一条都会让 VVL 点上：
+ * 缺前者 = `VUID-…-geometry-03673`，缺 BDA = 地址恒 0。
+ */
+std::expected<VmaBuffer, Error> allocateSkinnedPositionBuffer(const vk::raii::Device& device,
+	RGL::Resources& resources, vk::DeviceSize bytes, const char* name) {
+	vk::BufferCreateInfo info{};
+	info.size = bytes;
+	info.usage = vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR
+		| vk::BufferUsageFlagBits::eShaderDeviceAddress
+		| vk::BufferUsageFlagBits::eStorageBuffer;
+	info.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo alloc{};
+	alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+	alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT
+		| VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	VmaAllocationInfo allocData{};
+	auto made = resources.getAllocator().createBufferWithAddress(device, info, alloc, &allocData,
+		name);
+	if (!made)
+		return std::unexpected(std::move(made).error());
+	if (allocData.pMappedData == nullptr)
+		return std::unexpected(Error{ErrorCode::VMASuccessFailed,
+			fmt::format("rtgi: {} 的映射指针为空", name)});
+	return std::move(*made);
+}
+
+/**
  * `RtAssembly` 的全部成员（接口 unit 因此不含任何 Vulkan 类型，见接口文件头的"缝"的说明）。
  *
  * 🔴 **数据成员的声明顺序 = 析构逆序，这条顺序是功能性的**：`cmd` 在最前（最后才没它，它引用的
@@ -349,6 +411,17 @@ struct RtAssembly::Impl {
 	uint64_t firstBuildNs = 0;
 	/** `submitBuilds()` 是否跑过（析构据此判断"录了却没提交"）。 */
 	bool submitAttempted = false;
+
+	// ── 骨骼动画 C1：逐 objectSlot 的动态 BLAS（🔴 声明在 TLAS **之前** ⟹ 逆序析构时
+	// **先毁 TLAS、后毁它实例数组引用的动态 BLAS**，与 entries 那条同一条生命周期契约）。
+	// 非蒙皮槽 = nullopt；`dynamicBlasBySlot.size()` = 已用槽数上界（不是动态 BLAS 数）。
+	std::vector<std::optional<DynamicBlasEntry>> dynamicBlasBySlot;
+	/** 动态 BLAS 背身合计字节（汇总日志读数）。 */
+	vk::DeviceSize dynamicBackingBytes = 0;
+	/** 每块 position buffer 的字节（= 12 × 顶点数；汇总日志读数）。 */
+	vk::DeviceSize dynamicPositionBytes = 0;
+	/** 成功建出的动态 BLAS 数。 */
+	uint32_t dynamicBlasBuilt = 0;
 
 	// ── 以下六样属批 2 刀 3（TLAS）。🔴 声明位置在 `scratch` / `retiredScratch` **之后**：
 	// TLAS 句柄引用的是 `entries` 里那些 BLAS 的设备地址，逆序析构才是"先毁 TLAS、再毁 BLAS"。
@@ -579,6 +652,33 @@ struct RtAssembly::Impl {
 	 * 而 `updateTlasInstances` 必须一次把两样都备好，`recordTlasBuild` 才可能返回 `void`。
 	 * 已存在的槽一次布尔判断就返回 ⟹ 分配成本只在头 `kTlasFrameSlots` 帧出现。
 	 */
+	/**
+	 * 骨骼动画 C1：给一枚动态 BLAS 备齐**所有帧槽**的 position ring（启动期一次性）。
+	 * 拆的判据 = 资源生命周期：分配 + 写绑定姿态 + flush 是一整块"这块 buffer 出生时就可用"
+	 * 的工作，与 buildDynamicBlas 的尺寸查询 / AS 创建 / 录制是三个阶段；抽出来也让后者
+	 * 不撞 15 认知复杂度红线。
+	 */
+	std::expected<void, Error> initDynamicPositionRing(uint32_t objectSlot,
+		DynamicBlasEntry& entry, const BlasInput& input) {
+		const vk::DeviceSize bytes = vk::DeviceSize{12} * input.vertexCount;
+		for (uint32_t slot = 0; slot < kTlasFrameSlots; ++slot) {
+			auto buffer = allocateSkinnedPositionBuffer(device.getDevice(), resources, bytes,
+				"rt_assembly/skinned_positions");
+			if (!buffer)
+				return std::unexpected(std::move(buffer).error());
+			const auto base = buffer->getDeviceAddress();
+			if (base == 0u)
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: 动态 BLAS slot {} 帧槽 {} 的 position buffer 地址为 0",
+					objectSlot, slot)});
+			std::memcpy(buffer->getMappedData(), input.bindPositions.data(), bytes);
+			vmaFlushAllocation(buffer->allocatorBlock->handle, buffer->allocation, 0, bytes);
+			entry.positionAddresses[slot] = base;
+			entry.positionBuffers[slot] = std::move(*buffer);
+		}
+		return {};
+	}
+
 	std::expected<void, Error> ensureRefitSlot(uint32_t frameSlot) {
 		if (!instanceBuffers[frameSlot]) {
 			auto buffer = allocateHostMappedBuffer(device.getDevice(), resources, instanceBytes,

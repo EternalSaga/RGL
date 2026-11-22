@@ -142,6 +142,7 @@ export enum class RgSyncGate : uint8_t {
 	meshlet,        ///< 逐簇剔除本档要录（服务在场 **且** 有剔除项；两个半边都是门/输入，见下方注释）
 	tlasRefit,      ///< TLAS 逐帧 refit 在场（`Renderer::tlasRefit` 非空 = 门 `rtgi.dynamic_tlas` 开且已装配）
 	ddgi,           ///< DDGI 三条 compute pass 在场（compute 注册表里有 `ddgi_trace` 条目 = `rtgi.gi_source="ddgi"` 且已装配）
+	skinnedBlas,    ///< 骨骼动画 C1：动态 BLAS 服务在场（`Renderer::skinnedBlas` 非空 = 动画门开 && RTGI 门开 && dynamic_tlas）
 };
 
 /**
@@ -159,7 +160,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 9;
+export constexpr uint32_t kSyncGateCount = 10;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -206,6 +207,13 @@ export enum class RgSyncEdgeId : uint8_t {
 	tlasInstancesHostToBuild,  ///< ① host 直写实例数组 → AS 构建读它（无句柄：见边表行注释）
 	tlasScratchPriorToBuild,   ///< ② 跨帧 scratch / dst AS 复用：上一帧构建的读写 → 本帧构建
 	tlasBuildToCompute,        ///< ③ 本帧构建写 TLAS → compute 里 ray query 读它
+	// —— 以下 3 条 = 骨骼动画 C1 动态 BLAS refit（门 `animation.enabled && rtgi.dynamic_tlas`）。
+	// 与 TLAS 那三条同型，但**资源与队列序不同**：这里挡的是 host 写的 12B/顶点 position buffer
+	// → per-instance BLAS 的 UPDATE 构建 → 后续 TLAS 构建 / ray query。三条都在帧首段录，
+	// 且各自一条全局执行序（assembler 同时碰 position buffer / scratch / dst AS，给不出唯一句柄）。
+	skinnedPosHostToBuild,     ///< ① host 直写蒙皮 positions → AS 构建读它（与 tlasInstancesHostToBuild 同型）
+	skinnedBlasScratchPrior,   ///< ② 跨帧 scratch / dst AS 复用（上一帧 UPDATE → 本帧 UPDATE）
+	skinnedBlasBuildToCompute, ///< ③ 本帧 UPDATE 写 BLAS → ray query / 后续 TLAS 构建读它
 	// —— 以下 1 条 = DDGI M3 启动期 probe relocation（`ddgi_relocate.cppm`）。
 	// 🔴 **全表唯一一条 `expectedPerFrame = 0` 的边**，理由是它的发射点不在帧里：启动期一次性
 	// dispatch 写探针表，逐帧的 trace/blend 读同一枚 heap 槽。帧末对账比的是「本帧实发 vs 本帧

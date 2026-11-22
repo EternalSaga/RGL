@@ -315,6 +315,14 @@ export class Renderer {
 	void setTlasRefitService(RtAssembly* assembly) { tlasRefit = assembly; }
 
 	/**
+	 * 骨骼动画 C1：动态 BLAS 服务（同 `setTlasRefitService` 的「装配后挂裸指针」惯例）。
+	 * 非空 ⟺ 启动期真的建出了动态 BLAS（动画门 ∧ RTGI 门 ∧ dynamic_tlas 全开）；nullptr =
+	 * 出厂态 ⟹ `recordSkinnedBlasUpdate` 首行早退，零命令零分配。
+	 * 同时作为 `OffGraphSync` 的新门 `skinnedBlas` 的执行器侧判据（帧末对账读同一枚指针）。
+	 */
+	void setSkinnedBlasService(RtAssembly* assembly) { skinnedBlas = assembly; }
+
+	/**
 	 * device-lost 时 dump 阴影 MDI 条目**全部** heap 槽的内容（债-140 夜间批）。
 	 *
 	 * 🔴 为什么值得在崩溃路径上做：devcoredump 只给"fault @ VA 0x0"，**从不说是哪条 binding**
@@ -731,6 +739,14 @@ export class Renderer {
 	 */
 	void recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
 		uint32_t frameSlot);
+	/**
+	 * 骨骼动画 C1：逐帧 CPU 写 position ring + `mode=eUpdate` 动态 BLAS refit（定义在 :offgraph）。
+	 * 位置契约 = `recordTlasUpdate` **之前**（同帧首段、任何 render pass 之外）：
+	 * 先 refit 动态 BLAS，再 build TLAS（后者的 `tlasScratchPriorToBuild` 顺带把两者排序）。
+	 * 门关 = `skinnedBlas` 恒 nullptr ⟹ 一次指针判空、零命令零分配。
+	 */
+	void recordSkinnedBlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
+		uint32_t frameSlot);
 	// ── 批次 B1：图外工作申报面（定案与批次 → `docs/compute_调研.md` §6/§7）──────────
 	/**
 	 * 图外工作申报表（**唯一真相源**，实现在 `:offgraph`）。
@@ -1011,6 +1027,12 @@ export class Renderer {
 	// 声明序在 backEnd 之前 = 析构序在其后，AGENTS 生命周期红线：它持有 TLAS 句柄，而描述符里
 	// 烘着它的设备地址，比 Renderer 先毁 = 帧循环读到已销毁的 AS）。
 	RtAssembly* tlasRefit = nullptr;
+	// 骨骼动画 C1：动态 BLAS 的同一枚装配表（setSkinnedBlasService 装配；Nullable = 门关 =
+	// 帧首零命令）。与 tlasRefit 分开持指针是为了让 OffGraphSync 的 skinnedBlas 门有独立的
+	// 在场判据，而不是「refit 开着但本帧没有蒙皮实例」时也假报应发 barrier。
+	RtAssembly* skinnedBlas = nullptr;
+	/** C1：首帧一次性打动态 BLAS 的发射账读数（只读诊断位，不参与任何门判定）。 */
+	bool skinnedBlasFirstLogged = false;
 	// edS3：depth clip enable 动态状态能力门 + 四段 RenderState 值集合 + 状态名解析
 	//（Phase 10 批次 0 手术 1：状态表迁出至 StateKit——pass.state 词表与状态值的唯一
 	// 持有者；Phase 10 阴影新增状态集中改该模块一处）

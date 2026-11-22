@@ -21,6 +21,7 @@ module main:rtgi_boot;
 
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import :rtgi;  // collectRtgiInstanceColors / Geometries / Masks（数据整形分区）
+import :skinned_boot;  // 骨骼动画 C1：动态 BLAS 启动装配 + 准入合同（独立生命周期阶段，见该分区文件头）
 import rlstd;
 import scene_context;  // MeshRef / MaterialRef / Transform / Camera / NextObjectSlot / RtgiTlasSnapshot
 import asset_table;    // MeshAsset::vertexBuffer / MaterialAsset::baseColor
@@ -119,7 +120,19 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 	// 🔴 遍历本体在 `rtgi_tlas_instances`（启动与逐帧 refit 共用同一份，理由见那个模块的头注释）。
 	// `nullptr` = 不复合 spin：启动时刻 spin 恒单位阵，而 `dmat4(单位阵) × absolute` 在 IEEE 下
 	// **不保证**逐位返回自身（−0.0 会被洗成 +0.0）⟹ 显式走"逐字取 tf.absolute"那一档。
-	const auto instances = collectTlasInstances(rg, nullptr);
+	auto instances = collectTlasInstances(rg, nullptr);
+	// C1：启动期也把动态 BLAS 地址覆盖进去（与逐帧 `Renderer::recordTlasUpdate` 同一处接缝、
+	// 同一判据：只认装配表给的非零地址；0 = 走资产表）。门关时 `dynamicBlasAddress` 恒 0，
+	// 本循环逐位不变。
+	for (auto& desc : instances) {
+		const uint64_t dyn = rtAssembly.dynamicBlasAddress(desc.objectSlot);
+		if (dyn == 0u)
+			continue;
+		desc.blasAddress = dyn;
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("rtgi: TLAS 槽 {}（资产 {}）动态 BLAS 地址覆盖 = {:#x}（非 0 = 本槽走逐帧 refit）",
+				desc.objectSlot, desc.assetId, dyn);
+	}
 	if (auto built = rtAssembly.buildTlas(instances, rtOrigin); !built)
 		throw std::runtime_error(fmt::format("rtgi: TLAS 构建失败：{}", built.error().describe()));
 	// 决定 B 的快照：读的是 `RtAssembly` 里**真正建进 TLAS 的那一份**（不是上面拼的 desc——
@@ -176,6 +189,11 @@ void wireRtgiDynamicTlas(entt::registry& rg, RGL::Renderer& renderer,
 	// `liveWorld` 指向装配表本体的矩阵表：refit 之后 TLAS 里是当帧那一份，对账不许再读装配期拷贝
 	// （生命周期契约两条 → `RtgiTlasSnapshot::liveWorld` 声明处）。
 	renderer.setTlasRefitService(&rtAssembly);
+	// C1：动态 BLAS 服务与 TLAS refit 同源同值；只有真的建出动态 BLAS 才挂非空指针，
+	// 这样 OffGraphSync 的 skinnedBlas 门在"dynamic_tlas 开但场景无蒙皮实例"时保持关
+	// （帧末对账不会假报应发 barrier）。门关 / 无蒙皮 = 恒 nullptr ⟹ 帧首零命令。
+	renderer.setSkinnedBlasService(
+		rtAssembly.dynamicBlasCount() != 0u ? &rtAssembly : nullptr);
 	snapshot->refitActive = true;
 	snapshot->liveWorld = &rtAssembly.tlasWorldMatrices();
 	if (auto* logger = RLLogger::getInstance())
@@ -776,6 +794,9 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 		std::optional<RtGtBounce>& rtGtBounce, std::optional<RtGtPixel>& rtGtPixel,
 		std::optional<RtgiSurfaceProbe>& rtgiSurfaceProbe,
 		std::optional<RtgiSurfaceBake>& rtgiSurfaceBake) {
+	// 骨骼动画 C1：动态 BLAS 必须在实体注册之后、TLAS 之前建好（内含准入合同与启动日志）。
+	// 门关 = 首行早退零调用（animation.enabled=false 或 rtgi 门关，出厂锚逐位不变）。
+	buildSkinnedDynamicBlas(rtAssembly, registry, assetTable, configs.runtime, vkDevice);
 	// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
 	// 🔴 时序契约见上面第 1 条。
 	if (vkDevice.rtgiEnabled())

@@ -287,6 +287,19 @@ uploadSkinVertexStream(RGL::DeviceContext& vkDevice, RGL::Resources& res,
 	return std::make_pair(std::make_shared<VmaBuffer>(std::move(buffer)), address);
 }
 
+/**
+ * 骨骼动画 C1：从展开后的 `ModelVertex` 抽 position 副本（12B/顶点，与 BLAS 顶点格式同形）。
+ * 拆的判据 = 数据流方向：只做「48B 顶点 → 12B position」的投影，不碰 GPU / 不碰 skinIndex；
+ * 调用方拿它喂 CPU 蒙皮与动态 BLAS 的绑定姿态。
+ */
+std::vector<glm::vec3> makeBindPositions(const std::vector<ModelVertex>& vertices) {
+	std::vector<glm::vec3> out;
+	out.reserve(vertices.size());
+	for (const auto& v : vertices)
+		out.push_back(v.position);
+	return out;
+}
+
 [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMeshes(
 	RGL::DeviceContext& vkDevice, RGL::Resources& res, RGL::AssetTable& assets,
 	const RGL::GltfModel& model) {
@@ -343,6 +356,13 @@ uploadSkinVertexStream(RGL::DeviceContext& vkDevice, RGL::Resources& res,
 			return std::unexpected(std::move(stream).error());
 		assets.bindSkinToAsset(assetIds[i], skeletalIndex, prim.skinIndex,
 			std::move(stream->first), stream->second, jointCount);
+		// C1：CPU 侧蒙皮输入 = loader 平行数组的值拷（**不额外上传 GPU**，与上面那条 16B
+		// 流是同一份数据的两种消费者）。三枚数组等长 = vertexCount，由 loader 的不变量保证；
+		// 不等长时 animationSystem 的 skinPositions 会返回空并跳过该实例（不 UB）。
+		assets.bindSkinCpuData(assetIds[i],
+			std::make_shared<const std::vector<glm::vec3>>(makeBindPositions(prim.vertices)),
+			std::make_shared<const std::vector<glm::u16vec4>>(prim.joints),
+			std::make_shared<const std::vector<glm::u16vec4>>(prim.weights));
 	}
 	if (logger)
 		logger->info("model: {} primitives → {} 块拼接顶点 buffer (每块 ≤{}KB) / {} heap slot",

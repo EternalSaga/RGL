@@ -22,9 +22,13 @@ import rlstd;
  * `export import` 把它重新导出，所有 `import rt_assembly;` 的既有调用点一个都不必改。
  *
  * ## 它刻意**不**含的东西
- * 没有 BLAS 地址、没有 Vulkan 类型、没有坐标空间换算 —— 地址由 `assetId` 经装配表的地址表
- * 查出（调用方拿不到"把地址填错一位"这个口子），减原点由 `placeTlasInstances` 那一处做。
- * 理由逐条 → `rt_assembly.cppm` 里 `placeTlasInstances` 的注释。
+ * 没有 Vulkan 类型、没有坐标空间换算 —— 地址默认由 `assetId` 经装配表的地址表查出，减原点
+ * 由 `placeTlasInstances` 那一处做。理由逐条 → `rt_assembly.cppm` 里 `placeTlasInstances`。
+ *
+ * ⚠ C1 起多了一枚 **`blasAddress` 覆盖**（默认 0 = 照旧走资产表）：骨骼动画实例每枚有自己的
+ * 动态 BLAS，地址只能由装配表在启动/每帧现查，不能抄进本描述的生产侧（否则又是一份会漂的
+ * 地址副本）。`collectTlasInstances` 恒填 0；按服务覆盖发生在 `buildSceneTlas` 与
+ * `Renderer::recordTlasUpdate` 两处，且只认装配表给的非零值。
  */
 
 namespace RGL {
@@ -49,6 +53,14 @@ export struct TlasInstanceDesc {
 	 * 红线 → `docs/rtgi批2_场景TLAS.md` §1.1 决定 B。
 	 */
 	glm::dmat4 world{1.0};
+	/**
+	 * 骨骼动画 C1：**本槽的 BLAS 设备地址覆盖**（0 = 照旧按 `assetId` 查资产表）。
+	 *
+	 * 🔴 只有装配表（`RtAssembly::dynamicBlasAddress`）能给出非 0 值；场景侧 collect 恒填 0，
+	 * 否则"地址从哪来"就有两个真相源。`placeTlasInstances` 消费这枚覆盖，0 值路径与 C1 之前
+	 * 逐位相同（门关 = 出厂锚不变）。
+	 */
+	uint64_t blasAddress = 0;
 };
 
 }  // namespace RGL

@@ -148,13 +148,27 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 
 ### C. 光追一致（债-194 的几何半）
 
-- `skin_positions.comp` + per-instance BLAS refit + previous TLAS 双缓冲。
-- `rtgi.dynamic_tlas` 的准入契约扩展：蒙皮实例允许逐帧几何变化（现在是「同一句柄、
-  实例集合稳定」，多一条「BLAS 可 refit」）。
-- 验收：角色投影/接触阴影与光栅轮廓一致（`imgqa` 区域掩膜 + 闭式解探针）；
-  两枚 TLAS 句柄的创建/销毁/交换有启动与帧末读数；变异 = 停掉 refit 后画面必须能看出
-  光追侧停在绑定姿态（截图为证）。
+**C1 设计（2026-11-22 定稿）：**
+- **第一版蒙皮位置在 CPU 上算**（从同一份 `composeJointPalette` 出发，只算 position）：
+  Fox 1 728 顶点，成本可忽略；换来的是**不需要**为 RT 再造一条 compute 管线 + 4 条同步边。
+  风险 = 第二份蒙皮公式（只算 position），用同一份 palette + 单测钉住；将来换 GPU 预蒙皮
+  只动这一处（`skinning.slang` 已有 `skinVertex`，加 position-only 入口即可）。CPU 位置
+  经 host-visible buffer 上传，barrier 走已由 TLAS 实例数组验证的「host 写 → AS_BUILD」同型边。
+- **每动画实例一枚动态 BLAS**：启动期用该 position buffer（12B/顶点、position only）建，
+  带 `eAllowUpdate`；每帧 `mode=UPDATE` refit（拓扑不变）。
+- **TLAS 地址覆盖**：`TlasInstanceDesc` 加 `blasAddress`（0 = 走启动期资产表），
+  蒙皮实例填动态 BLAS 地址；`updateTlasInstances` 消费它。
+- **准入合同**：`animation.enabled=true` 且 RTGI 门开时，必须 `rtgi.dynamic_tlas=true`，
+  否则启动抛（否则光追侧停在绑定姿态而画面“看起来正常”）。
+- 顺序：off-graph 段 **预蒙皮 compute → BLAS update → TLAS update**，barrier 全部走
+  `OffGraphSync` 申报-发射账；帧末按 `expectedPerFrame` 对账。
+- 验收：`anim_fox` + `proc_ground`，RTGI 开、`dynamic_tlas=true`，两帧的 GI/光追影区
+  随姿态变化；VVL 0；门关/`jointCount=0` 时两帧相同（光追停在绑定姿态）。
 - 回滚：门关 = 只建启动期静态 BLAS/TLAS，行为同本批之前。
+
+**C2（previous TLAS）**：两枚 TLAS 句柄交替（本帧 build、另一枚保留上一帧），
+`RtAssembly` 暴露 `previousTlas()`；帧末交换，barrier 同样进发射账。DI 的 ray-traced
+纠正与 confidence 链仍留债-194 剩余项。
 
 ### D. 逐物体运动矢量（债-35 ②）
 
@@ -351,3 +365,35 @@ scene data 与 mesh shader 顶点流。
 - 正确路径 = 程序化预设（`proc_*`，走模型上传/注册同路）+ 模型；`aa_target` 等仍走模型路，
   不受影响。`just test` 1398 → **1392**（净删 8 条、增 2 条）、`just gates` 五步全绿、
   出厂门开锚 `649ede97` 仍命中。
+
+### C1：蒙皮 BLAS + TLAS 地址覆盖（2026-11-22 落地）
+
+- 蒙皮位置（CPU 第一版）：`skinPositions` 从同一份 `composeJointPalette` 算 position；
+  `MeshAsset` 持 `bindPositions/skinJoints/skinWeights`（值拷贝，生命周期随资产表）；
+  `animationSystem` 只在动画门开 ∧ `refitActive` 时算，`FrameDrawList` 镜像。
+  单测：单骨 90° 闭式、绑定姿态与 bindPositions 逐位相等、零权重/越界不 UB。
+- 动态 BLAS：每蒙皮实例一枚（`eAllowUpdate`，position buffer 12B/顶点 × 2 帧槽 ring）；
+  每帧 `mode=UPDATE` 原地 refit；TLAS 实例地址按 slot 覆盖（`TlasInstanceDesc::blasAddress`，
+  0 = 资产表）；准入合同 = `animation.enabled` 且 RTGI 门开时必须 `rtgi.dynamic_tlas=true`，
+  否则启动抛并点名三个门值。
+- 同步：三条边（host→build / scratch prior / build→compute）**一次包围全部实例**，
+  `expectedPerFrame` 恒 1；命令数 = 3 + N（N=1 实测 4 条）。BLAS→TLAS build 不需要单独边
+  （spec：BLAS 只在 TLAS 被 **access** 时有效；TLAS build 只读实例里的设备地址），
+  真正需要的是 BLAS 写 → ray query 读，已覆盖。单测 N=1/2/3 三边实发 1/1/1，旧逐实例编舞
+  N=2 必红。
+- **实测**（Fox + `proc_ground`，`animation.enabled=true`、`rtgi.dynamic_tlas=true`）：
+  - 启动：动态 BLAS 1 枚 / AS backing 91 712 B / position ring 41 472 B / 地址非 0；
+    TLAS 槽 0 覆盖地址 = 同一非 0 地址；首帧 4 命令、三边 1/1/1、帧末对账无 violation。
+  - **RT-only 因果**（同帧、光栅姿态相同，只切「正常 refit」vs「跳过 refit」）：
+    f512 差 **94 686 px = 10.27%**、f528 差 **95 125 px = 10.32%**，最大连通域在 Fox。
+  - 变异：把动态 BLAS 的 build 包进 `if(false)`（barrier 照发）→ 上述差异消失、RT 停在
+    绑定姿态；影区失配反而放大到 1 331 / 3 059 px，而两帧光栅仍差 19.04% ⟹ 只有 RT 冻结。
+    回滚后源码 sha 与变异前逐字相同，截图 sha 回到 `2b3e7e65…`。
+  - contact shadow=rt 的影区只有 54/137 px（接触带本来就窄，Fox 1.55 m / 相机 2 m），
+    不作主判据；它确实是 RT-only 的一条佐证。
+  - 确定性：同帧两次独立进程 PNG 逐字节相同；VVL errors=0；`--sync` 仍是既有的 10 条
+    图像布局 hazard（未改配置可复现），无新增 AS hazard。
+- 门禁：`just test` 1392 → **1396**（535378 断言）、`just gates` 五步全绿、出厂锚不变。
+- **残余**：动态 BLAS 与 TLAS 目前都是**单句柄原地 update**；跨帧 in-flight 的写读竞争
+  与既有 `dynamic_tlas` 同型，C2 双缓冲 TLAS 时要把动态 BLAS 也按帧槽双缓冲。多实例只做了
+  纯 CPU 边计数用例，未上设备。

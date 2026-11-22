@@ -83,12 +83,13 @@ struct Gates {
 	bool meshlet = false;
 	bool tlasRefit = false;
 	bool ddgi = false;
+	bool skinnedBlas = false;
 };
 
 /** 门位数组（顺序 = `RgSyncGate` 声明序；帧末真实现场用**具名赋值**，见 §7.5）。 */
 constexpr std::array<bool, kSyncGateCount> gates(const Gates& g) {
 	return {g.evssm, g.izb, g.izbDump, g.izbMask, g.cull, g.cullFanout, g.meshlet, g.tlasRefit,
-		g.ddgi};
+		g.ddgi, g.skinnedBlas};
 }
 
 /** 失败消息（绿 = 空串）；口径同 `test_offgraph_contract`。 */
@@ -407,6 +408,19 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		{RgSyncEdgeId::tlasBuildToCompute, "tlas_build_to_compute", executionOrder, tlasRefit,
 			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
 			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
+		// C1 动态 BLAS refit 三条：与 TLAS 三条**掩码逐位相同**，但资源与门不同（自己的服务在场）。
+		{RgSyncEdgeId::skinnedPosHostToBuild, "skinned_pos_host_to_build", executionOrder,
+			skinnedBlas, Stage::eHost, Acc::eHostWrite,
+			Stage::eAccelerationStructureBuildKHR, Acc::eShaderRead},
+		{RgSyncEdgeId::skinnedBlasScratchPrior, "skinned_blas_scratch_prior", executionOrder,
+			skinnedBlas, Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR,
+			Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureReadKHR | Acc::eAccelerationStructureWriteKHR},
+		{RgSyncEdgeId::skinnedBlasBuildToCompute, "skinned_blas_build_to_compute",
+			executionOrder, skinnedBlas, Stage::eAccelerationStructureBuildKHR,
+			Acc::eAccelerationStructureWriteKHR, Stage::eComputeShader,
+			Acc::eAccelerationStructureReadKHR},
 		// DDGI M3：启动期 relocation 写探针表 → 逐帧 trace/blend 读同一枚 heap 槽。用最窄的一对
 		// （computeWrite → computeRead）：两侧都是普通 storage buffer 的 shader 访问，不涉及
 		// heap / AS。发射点 = `ddgi_relocate.cppm` 的启动 CB（**不在帧里**，应发次数因此是 0，
@@ -605,6 +619,36 @@ TEST_CASE("offgraph_sync: TLAS refit 门关着却发了边 = 红（门关零命�
 		INFO("门关却发的边：" << syncEdgeDesc(edge).name);
 		CHECK(msg.find(syncEdgeDesc(edge).name) != std::string::npos);
 	}
+}
+
+TEST_CASE("offgraph_sync: C1 三条边一次包围 N 实例 —— expected 恒 1，与实例数无关") {
+	// 编舞（recordSkinnedBlasUpdate）：pre 两条 → N 条 build（不进账）→ post 一条。
+	// 主 agent 复核点：N=2 时这三条各仍只发 1 次，帧末 checkEmission 不该红。
+	constexpr RgSyncEdgeId kSkinned[] = {
+		RgSyncEdgeId::skinnedPosHostToBuild, RgSyncEdgeId::skinnedBlasScratchPrior,
+		RgSyncEdgeId::skinnedBlasBuildToCompute,
+	};
+	const auto on = gates({.skinnedBlas = true});
+	OffGraphSync sync;
+	for (const uint32_t n : {1u, 2u, 3u}) {
+		sync.beginFrame();
+		emitTimes(sync, kSkinned[0]);  // pre: host 写 → AS_BUILD 读
+		emitTimes(sync, kSkinned[1]);  // pre: scratch / dst AS 跨帧
+		for (uint32_t i = 0; i < n; ++i) { (void)i; /* N 条 build，不进发射账 */ }
+		emitTimes(sync, kSkinned[2]);  // post: build 写 → compute ray query 读
+		MESSAGE("【读数】N=" << n << " 三边实发 = " << sync.emitted(kSkinned[0]) << "/"
+			<< sync.emitted(kSkinned[1]) << "/" << sync.emitted(kSkinned[2]) << "（应发 1/1/1）");
+		CHECK(sync.emitted(kSkinned[0]) == 1u);
+		CHECK(sync.emitted(kSkinned[1]) == 1u);
+		CHECK(sync.emitted(kSkinned[2]) == 1u);
+		CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+	}
+	// 变异红：旧编舞逐实例发三条 → N=2 时实发 2，edge 表期望 1，帧末必须红。
+	sync.beginFrame();
+	for (uint32_t i = 0; i < 2u; ++i)
+		for (const auto edge : kSkinned) emitTimes(sync, edge);
+	CHECK(sync.emitted(kSkinned[0]) == 2u);
+	CHECK_FALSE(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 }
 
 TEST_CASE("offgraph_sync: 子门 cullFanout 关着却发了 = 红（cull 侧的条件边）") {

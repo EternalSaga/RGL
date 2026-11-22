@@ -579,6 +579,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/utils.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/offgraph_sync.cppm"        # 批次 B1b：图外同步申报即发射（usage 词表 + 发射账；零模块知识）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/offgraph_sync_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/offgraph_sync_edges.cppm"  # 边表唯一真相源（RgSyncEdgeDesc 表 + syncEdgeDesc 访问器），自 :impl 拆出（C1 加三条边后 496/500 贴线；判据 = 数据面"申报本身对不对" vs :impl 的"发射/对账机制对不对"，两者修法与排查位置不同 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/sdl3window.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/QueueFamilyManager.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/features.cppm"
@@ -774,6 +775,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_skinned_boot.cppm"  # 骨骼动画 C1 动态 BLAS 启动装配分区（逐蒙皮实例建 BLAS + animation/rtgi/dynamic_tlas 准入合同），自 main:rtgi_boot 拆出（加本函数后 499/500 贴线；判据 = 生命周期阶段「实体注册后、TLAS 前，只产动态 BLAS」+ 输入输出「registry+AssetTable+RtAssembly → 抛或 BLAS」，与 rtgi_boot 的「驱动 TLAS/探针/烘焙/GT 那串」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_startup.cppm"  # 启动前置分区（四份 lua 加载 + 尺寸契约 + 建窗 → StartupConfigs / PreWindow），自 main:impl 拆出（拆掉 main:graph 后 main:impl 仍 408/500 且 main() 顶在 120 行上限，按阶段抽的 helper 需要落点；判据 = main.cppm 早已把这五个函数成组 export、PreWindow 注释即"启动前置产物"，本刀接口面零新增）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_graph.cppm"  # 渲染意图图分区（render_graph.lua 加载 + 六个装饰失败出口 + compileRenderGraph），自 main:impl 拆出（该文件已顶到 500 行代码上限，实测 499/500，且 main() 单函数顶到 120 行上限；判据 = 吃 RgGraphDesc / 吐 CompiledGraphResult 的一族，与"进程怎么活起来"无交集）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"

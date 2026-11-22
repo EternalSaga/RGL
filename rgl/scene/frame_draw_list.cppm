@@ -11,6 +11,7 @@ import scene_data;  // kSceneShadowCascadeCount（阴影 VP 区容量；单向�
 import mdi_rows;    // MdiShadowRow（★M-1b：真 MDI 行表的行类型；FrameDrawList::mdiSegments 的行）
 import compute_push_types_generated;  // CullPush（cull.comp.slang push constant 的反射生成物 = CullFrameInput 的布局单源）
 import rtgi_tlas_desc;  // TlasInstanceDesc（RTGI 逐帧 refit 的实例描述；rlbase 纯值模块，**不是** rt_assembly——见那个模块的头注释）
+import animation;  // C1：SkinnedPositionBatch（CPU 蒙皮 position，执行器据此 refit 动态 BLAS）
 
 namespace RGL {
 
@@ -500,6 +501,13 @@ export struct FrameDrawList {
 	 * `placeTlasInstances` 那唯一一处的事，生产侧不许先减（否则第二个调用点会发明第二种次序）。
 	 */
 	std::vector<TlasInstanceDesc> rtgiTlasInstances;
+	/**
+	 * 骨骼动画 C1：本帧 CPU 蒙皮后的 position（逐蒙皮实例一条，带 objectSlot）。
+	 * 与 `rtgiTlasInstances` 同源同门（`RtgiTlasSnapshot::refitActive`）：门关 = 空 span，
+	 * 执行器据此早退、零命令零分配。存储活在 `RenderListState::skinnedPositions`（帧局部），
+	 * 本字段只读 span，生命周期同 `sceneData.objectMatrices`。
+	 */
+	std::span<const SkinnedPositionBatch> skinnedPositions;
 };
 
 // 执行器可识别的 drawSource 段名 = pass_vocabulary::isKnownDrawSource（**单一真相源**

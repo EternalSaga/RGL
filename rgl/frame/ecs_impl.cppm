@@ -82,6 +82,31 @@ static std::optional<std::vector<glm::mat4>> sampleInstancePalette(
 }
 
 /**
+ * 骨骼动画 C1：把一枚蒙皮实例的 CPU position-only 结果发布进 `RenderListState`。
+ * 拆的判据 = 数据流方向 + 生命周期阶段：调色板已合成之后，"要不要给光追算 position / 长度
+ * 失配怎么出声"是发布阶段的一件事，与采样/容量检查各自可独立验错；抽出来也让
+ * `animationSystem` 的实体循环 lambda 不撞 15 认知复杂度红线。
+ */
+static void appendCpuSkinPositions(uint32_t objectSlot, uint32_t assetId,
+ 	const RGL::MeshAsset& asset, const std::vector<glm::mat4>& palette, bool needed,
+ 	RGL::RenderListState& state, RLLogger* logger) {
+ 	if (!needed || !asset.bindPositions || !asset.skinJoints || !asset.skinWeights)
+ 		return;
+ 	auto positions = skinPositions(palette, *asset.bindPositions, *asset.skinJoints,
+ 		*asset.skinWeights);
+ 	if (positions.size() != asset.vertexCount) {
+ 		if (logger)
+ 			logger->error("animation: objectSlot {} asset {} CPU 蒙皮输入长度失配"
+ 				"（绑定 {} / joints {} / weights {} / 期望 {}）——该实例不更新动态 BLAS",
+ 				objectSlot, assetId, asset.bindPositions->size(),
+ 				asset.skinJoints->size(), asset.skinWeights->size(), asset.vertexCount);
+ 		return;
+ 	}
+ 	state.skinnedPositions.push_back(RGL::SkinnedPositionBatch{
+ 		.objectSlot = objectSlot, .positions = std::move(positions)});
+}
+
+/**
  * 场景整体时间旋转（SceneSpin）：angle += dt * speed；matrix = rotate(axis, angle)。
  * speed = 0 → 直接返回，matrix 不更新（configs/scene.lua 的 spin 开关，main
  * 启动期转成 speed）。现状承载"全场景同一旋转"（renderListSystem 乘进各
@@ -112,6 +137,11 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）
 	// 只做清空 ⟹ 写端把整区清 0、ObjectSkin.jointCount 保持 0，逐位不变。
 	state.jointPalettes.clear();
+	// C1：CPU 蒙皮 position 列表每帧清空；只有「动画门开 ∧ TLAS refit 在场」才有消费者，
+	// 门关/无蒙皮 = 空 vector，零分配（逐位不变的构造性保证，同 jointPalettes 的纪律）。
+	state.skinnedPositions.clear();
+	const auto* tlasSnapshot = rg.ctx().find<RtgiTlasSnapshot>();
+	const bool rtPositionsNeeded = tlasSnapshot != nullptr && tlasSnapshot->refitActive;
 	const uint32_t slotCount = rg.ctx().get<NextObjectSlot>().next;
 	state.paletteOffsetBySlot.assign(slotCount, RGL::kNoPaletteOffset);
 	auto* anim = rg.ctx().find<SceneAnimation>();
@@ -168,6 +198,10 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 		const uint32_t offset = static_cast<uint32_t>(state.jointPalettes.size());
 		state.paletteOffsetBySlot[ref.objectSlot] = offset;
 		state.jointPalettes.insert(state.jointPalettes.end(), palette->begin(), palette->end());
+		// C1：CPU position-only 蒙皮，与光栅蒙皮吃**同一份** palette（只是第二份公式，
+		// 单测钉住）。没有 RT 消费者 / 没有 CPU 平行数组 = 不分配、不上传。
+		appendCpuSkinPositions(ref.objectSlot, ref.asset, asset, *palette, rtPositionsNeeded,
+			state, logger);
 	});
 }
 
