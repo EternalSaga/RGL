@@ -237,4 +237,61 @@ TEST_CASE("light_step：场景档 step 解析与非法用法") {
 	}
 }
 
+// ── ⑥ 非均匀角速度：wobble=0 与旧式逐位相同；wobble>0 时快慢相位的弧长拉开 ──────
+TEST_CASE("light_orbit：wobble 的零档与快慢相位") {
+	const glm::dvec3 center{0.0, 1.2, 0.0};
+	const double radius = 1.6;
+	// 零档：θ = φ，与「直接取 6°·帧号」的旧式逐位相同
+	{
+		const LightOrbit flat{.center = center, .radius = radius, .degreesPerFrame = 6.0f};
+		for (uint32_t k : {0u, 1u, 7u, 60u, 137u}) {
+			const double a = glm::radians(6.0 * static_cast<double>(k));
+			const glm::dvec3 want = center
+				+ radius * glm::dvec3{std::cos(a), 0.0, std::sin(a)};
+			const glm::dvec3 got = lightOrbitPosition(flat, k);
+			expectNear(got.x, want.x);
+			expectNear(got.z, want.z);
+		}
+	}
+	// 非均匀：φ=2πm 处是快相位（角速度 1+w），相邻帧弧长明显大于 φ=π(2m+1) 的慢相位
+	{
+		const LightOrbit swing{.center = center, .radius = radius, .degreesPerFrame = 6.0f,
+			.wobble = 0.9f};
+		// base = 6°·k；k=60 时 base = 360° = 2π（快相位，cos=1 ⟹ θ' = 1.9×）
+		const double fastStep = glm::length(lightOrbitPosition(swing, 61u)
+			- lightOrbitPosition(swing, 60u));
+		// k=30 时 base = 180°（慢相位，cos=-1 ⟹ θ' = 0.1×）
+		const double slowStep = glm::length(lightOrbitPosition(swing, 31u)
+			- lightOrbitPosition(swing, 30u));
+		CHECK(fastStep > 3.0 * slowStep);
+		// 同一圆上：半径恒为 radius（非均匀只改速度，不改轨迹）
+		CHECK(std::abs(glm::length(lightOrbitPosition(swing, 47u) - center) - radius) < 1e-9);
+	}
+}
+
+TEST_CASE("light_orbit：wobble 的合法域 [0,1)") {
+	// 合法值能读出来
+	{
+		TempOrbitRoot t("wob_ok");
+		t.writeProfile(R"lua(return { entities = { { type = "proc_ground" } },
+			lights = { { type = 1, orbit = { radius = 1, degrees_per_frame = 6, wobble = 0.5 } } } })lua");
+		auto r = t.load();
+		REQUIRE(r.has_value());
+		REQUIRE(r->pointLights[0].orbit.has_value());
+		expectNear(r->pointLights[0].orbit->wobble, 0.5, 1e-6);
+	}
+	// 1 与负数都被拒（1 = 有些相位角速度为 0 = 灯停住，那是另一回事）
+	for (const char* bad : {"1.0", "-0.1", "1.5"}) {
+		INFO("wobble=" << bad);
+		TempOrbitRoot t(std::string("wob_") + bad);
+		t.writeProfile(std::string(R"lua(return { entities = { { type = "proc_ground" } },
+			lights = { { type = 1, orbit = { radius = 1, degrees_per_frame = 6, wobble = )lua")
+			+ bad + " } } } }");
+		auto r = t.load();
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find("wobble") != std::string::npos);
+	}
+}
+
 }  // namespace RGL

@@ -45,7 +45,7 @@ constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera"
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics"};
 constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit",
 	"step"};
-constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame"};
+constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame", "wobble"};
 constexpr std::string_view kStepKeys[]{"frame", "position"};
 constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
 
@@ -119,7 +119,7 @@ std::optional<Error> checkCameraKeys(const LuaTable& cam) {
 /** orbit 各段共用的报错构造：统一点名 lights[i].orbit 并列出合法键。 */
 Error orbitError(int idx, std::string_view message) {
 	return Error{ErrorCode::ConfigLoadFailed,
-		fmt::format("scene profile: lights[{}].orbit {}（center/radius/degrees_per_frame）",
+		fmt::format("scene profile: lights[{}].orbit {}（center/radius/degrees_per_frame/wobble）",
 			idx, message)};
 }
 
@@ -185,6 +185,13 @@ std::expected<std::optional<LightOrbit>, Error> parseOrbitTable(const LuaTable& 
 	if (!degrees || !std::isfinite(*degrees) || *degrees == 0.0f)
 		return std::unexpected(orbitError(idx, "degrees_per_frame 须为有限且非零的数"));
 	result.degreesPerFrame = *degrees;
+	// 非均匀角速度（0 = 匀速）。合法域 [0,1)：1 会让某些相位角速度降到 0（灯停住），
+	// 那不是「非匀速」而是「有停顿」，是另一件事。
+	if (const std::optional<float> wobble = orbit["wobble"].asFloat();
+		wobble && (!std::isfinite(*wobble) || *wobble < 0.0f || *wobble >= 1.0f))
+		return std::unexpected(orbitError(idx, "wobble 须在 [0,1) 内（1 = 会出现停顿）"));
+	else if (wobble)
+		result.wobble = *wobble;
 	return std::optional<LightOrbit>{result};
 }
 

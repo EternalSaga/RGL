@@ -231,7 +231,19 @@ export inline bool sphereInFrustum(const Frustum& f, const glm::vec3& c, float r
 export struct LightOrbit {
 	glm::dvec3 center{0.0};        ///< 圆心（绝对层）；场景档缺省时取该灯的 position
 	double radius = 0.0;           ///< 半径（米，必须 > 0）
-	float degreesPerFrame = 0.0f;  ///< 每帧转过的角度（度，必须有限且非零）
+	float degreesPerFrame = 0.0f;  ///< **平均**每帧转过的角度（度，必须有限且非零）
+	/**
+	 * 角速度的非均匀程度（0 = 匀速；> 0 时角速度随相位在 `1±wobble` 之间摆动）。
+	 *
+	 * 为什么要它：匀速绕圈时历史里永远存着位置相近的样本，时域复用的误差很小
+	 * （2026-11-23 实测无能量损失）；而**瞬移**又不是现实中常见的激励，不适合当验收。
+	 * 非均匀圆周运动（摆动的吊灯、手持光源）两者都不是：灯一直在动（可积、连续），
+	 * 但在快相位每帧走过的弧长大得多，历史里的样本会明显落在别处。
+	 *
+	 * 合法域 **[0, 1)**：`wobble = 1` 会让某些相位角速度降到 0（灯停住），那是另一回事；
+	 * 解析期拒。
+	 */
+	float wobble = 0.0f;
 };
 
 /**
@@ -294,9 +306,11 @@ export struct Light {
  * @return center + radius·(cos a, 0, sin a)，a = radians(degreesPerFrame·frameIndex)
  */
 export inline glm::dvec3 lightOrbitPosition(const LightOrbit& orbit, uint32_t frameIndex) {
-	const double degrees = static_cast<double>(orbit.degreesPerFrame) *
-		static_cast<double>(frameIndex);
-	const double a = glm::radians(degrees);
+	const double base = glm::radians(static_cast<double>(orbit.degreesPerFrame) *
+		static_cast<double>(frameIndex));
+	// 非均匀角速度：角度对平均相位做一次正弦弯折（θ = φ + w·sinφ ⟹ dθ/dφ = 1 + w·cosφ）。
+	// w = 0 时 `sin(0)` 恰好是 0、`φ + 0` 与旧式逐位相同 ⟹ 匀速档的读数不受影响。
+	const double a = base + static_cast<double>(orbit.wobble) * std::sin(base);
 	return orbit.center + orbit.radius * glm::dvec3{std::cos(a), 0.0, std::sin(a)};
 }
 
