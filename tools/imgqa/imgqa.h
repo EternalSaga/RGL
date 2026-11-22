@@ -1744,6 +1744,18 @@ int cmdTransparentGi();
  * 容差理由与 guard 出处 → `imgqa check`。
  */
 int cmdReadback();
+
+/**
+ * `rawdiff`（债-199）：两臂各两次同构建回读的 raw 附件逐位对拍。**不启引擎**，吃四份已落盘的
+ * manifest + raw 容器（`--a1`/`--a2` = 臂 A 的两跑，`--b1`/`--b2` = 臂 B 的两跑）。每枚附件
+ * 先用两臂同构建对分类（deterministic / jittery）与定地板，再判跨臂 a1↔b1：deterministic 必须
+ * 五项全 0，jittery 必须五项都 ≤ 地板（含 signMismatch / nonFiniteMismatch 两档特殊值）。同落帧 /
+ * 附件集合 / 几何格式四份一致是前置（抛 rc=3）；
+ * 任一 FAIL rc=1。实现 = `rawdiff.cpp`（仪器层）+ `rawdiff_metric.cpp`（纯判据层）。
+ */
+int cmdRawdiff(const std::string& a1, const std::string& a2, const std::string& b1,
+    const std::string& b2, const std::string& attachmentsCsv, const std::string& jsonPath);
+
 /// `ao-gt`（逐像素 SSAO AO vs GT 天空可见度，report-only）：零 flag，配置/输出/阈值都是
 /// 量具的组成部分。实现 = `ao_gt.cpp`（仪器层）+ `ao_gt_metric.cpp`（纯判据层）。
 int cmdAoGt();

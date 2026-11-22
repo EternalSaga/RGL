@@ -2,7 +2,7 @@
 // swim / probe / temporal / temporal-residual / temporal-motion / temporal-feedback /
 // temporal-flicker / temporal-homography / aa-coverage / taa-swim / shadow-softness /
 // shadow-kernel-scale / shadow-grain / shadow-cascade-seam / shadow-caster-survival /
-// shadow-cutout / blend-sort / diffstruct / diffblock / note / readback / ao-gt。
+// shadow-cutout / blend-sort / diffstruct / diffblock / note / readback / rawdiff / ao-gt。
 // （权威清单 = `cli_table.cpp` 的注册表，本行只是路标。）
 //
 // ## 本文件 = **路由**，不是仪器
@@ -280,6 +280,12 @@ int dispatch(const std::string& cmd, const Args& P)
         { "ssim", +[](const Args& a) {
              return cmdSsim(a.get("--a"), a.get("--b"), a.number("--min"), a.get("--align"),
                  a.get("--range"), a.get("--json"), a.has("--allow-domain-mismatch"));
+         } },
+        // 债-199：不启引擎的四目录 raw 对拍。四个目录名就是语义（两臂 × 每臂两跑），六枚
+        // flag 逐枚转发；默认值（全空串）只在 cli_table_rawdiff.cpp 里写。
+        { "rawdiff", +[](const Args& a) {
+             return cmdRawdiff(a.get("--a1"), a.get("--a2"), a.get("--b1"), a.get("--b2"),
+                 a.get("--attachments"), a.get("--json"));
          } },
         { "rtgi-hits", +[](const Args& a) {
              return cmdRtgiHits(configDirOrRoot(a.get("--config")));

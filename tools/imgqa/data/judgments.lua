@@ -2966,5 +2966,35 @@ GT 天空项（刀 6-C）的**独立可见性**：吃 GT 落盘的采样表（�
       "2026-11-17 用户裁决原文：「这玩意大概率不用再遵守了，单纯这点，用 SSIM 保证相似度」；实测台账 → /tmp/opencode/varm_run/log/gateoff_determinism.txt（门关档同构建连采哈希表）、/tmp/opencode/ssim_cal/*.json（地板与灵敏度逐对读数）、/tmp/opencode/ssim_cal/{floor_default_arm,floor_frame64,ab_default_arm,ab_frame64}.log（工具端到端）",
     },
   },
+  {
+    name = "rawdiff-cross-arm",
+    family = "attachment",
+    why = [[
+`imgqa rawdiff` 对每枚 raw 附件出一行判定：两臂各自的同构建两跑先当**分类器**（两跑都逐位相同
+⟹ deterministic，否则 jittery）与**地板**（jittery 时五项 cellsDiff/maxUlp/maxAbs/signMismatch/
+nonFiniteMismatch 逐项取两臂同构建对最大），再判跨臂 `--a1` vs `--b1`——deterministic 必须五项
+全 0，jittery 必须五项都 ≤ 地板。任一条 FAIL ⟹ rc=1。
+· **为什么不是零容差**（债-199，docs/denoiser_replay_plan.md §8.10/§8.11）：截图锚只比 8-bit
+  PNG/SSIM，实测「raw 面 15 个半分辨率 texel × 1 个 fp16 ULP」两张 PNG 锚照样逐位命中；而同构建
+  同落帧的 raw 面自己也会抖（P4c/P5a 实测 0–187 格、≤3e-4）。固定名单里的零容差会把正常抖动
+  判红，固定容差名单又放不过新附件，所以地板必须从**本臂本构建的两跑**现算。
+· **为什么 frame / 附件集合 / 几何格式四份一致是前置（抛 rc=3，不出 PASS）**：不同落帧会被读成
+  「逐位相同」（P5b 的坑），缺附件会被读成「没差异」；四份不一致时继续出 PASS/FAIL 等于把
+  「没跑对」伪装成判据结论。容器只走 `raw_image::parseRawImageHeader`，manifest 字段口径照
+  `readback.cpp`，不新写第二份契约。
+· **五个读数一眼可读**：cellsDiff = 逐 texel 任一字节不同即 1 格（半分辨率面照判）；maxUlp =
+  同符号有限值位模式整数差（1 fp16 ULP 恰为 1）；maxAbs = 浮点格式本地解码后的线性差，整数量化域
+  打印 n/a；signMismatch = 符号位不同（+0 vs −0 也进这档，此时 maxAbs 恰为 0）；nonFiniteMismatch =
+  NaN/Inf **且两侧位模式不同**（同一位模式的 NaN 不算 mismatch）。
+· **两个特殊档与三个常规读数同权参与两个分支的判决**（2026-11-22 主 agent 复核补的洞）：此前它们
+  只计数不进地板，于是抖动附件上跨臂把 +0 翻成 −0（cellsDiff=1、maxAbs=0、ULP 不记），或引入一枚
+  NaN（accountScalar 一遇非有限就 return，maxAbs/maxUlp 都不记），只要本臂地板格数碰巧更大就会
+  PASS。债-199 面对的 raw 面（rtgi_diffuse 等）带符号、也可能有 NaN，这两类不能靠格数地板放行。]],
+    guards = {
+      "tools/imgqa/selftest_rawdiff.cpp：确定性阳性锚 + 1 ULP 最小复现（cells==1 且 ulp==1）/ 抖动地板放行与多 1 格越界两侧 / 四份 frame 差 1 抛 / format·尺寸第四份不一致抛 / 缺附件点名 / half 位模式 0.5·1.0·最小次正规·最大有限闭式锚",
+      "docs/denoiser_replay_plan.md §8.10（P4b 15 texel×1 ULP 而两张截图锚逐位命中 = 债-199 立案证据）+ §8.11（P4c 同构建 raw 面自抖 0–187 格 ≤3e-4 = 自校准地板理由）",
+      "变异实跑：把 deterministic 跨臂「必须逐位相同」改成恒真 → 1 ULP 用例红；删掉 checkFrames 调用 → 同落帧用例红；删掉 jittery 两项特殊档比较（恢复旧三指标行为）→ 跨臂 +0→−0 用例红；cp 回滚并核对 sha256 → 三条全绿",
+    },
+  },
 
 }

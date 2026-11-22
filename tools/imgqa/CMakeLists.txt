@@ -32,6 +32,8 @@ add_executable(imgqa
     cli_table_transparent_gi.cpp
     # `readback` 的 spec 段（同 transparent-gi 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_readback.cpp
+    # `rawdiff` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切；债-199）。
+    cli_table_rawdiff.cpp
     # `ao-gt` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_ao_gt.cpp
     # `gi-gt` 的 spec 段（同 ao-gt 段的拆法：主表撞 500 行，缝按仪器切）。
@@ -220,6 +222,10 @@ add_executable(imgqa
     # 变异 / J1 容器 width·名字·format 三变异 / J3 全 255 与四个锚点值的边界 / J4 逐字节相同 /
     # 四条判据与子命令挂号，全部闭式不启引擎（合成字节直打 `readback.cpp` 的非匿名纯函数）。
     selftest_readback.cpp
+    # `rawdiff`（债-199）纯判据层的自检段：合成 half 位模式的确定性/1 ULP 两侧 / 抖动地板
+    # 放行与越界 / 同落帧·格式·尺寸·缺附件前置抛 / half·float 解码器闭式锚，全部合成字节
+    # （encodeRawImage + parseRawImageHeader 往返）直打 `rawdiff_metric.cpp`，不启引擎、不读盘。
+    selftest_rawdiff.cpp
     # `ao-gt` 纯判据层的自检段：oct 编解码闭式互逆 / 三线性权重与钳制 / 逐探针 AO 比值与
     # 覆盖守卫 / 分布统计手算值 / cells↔unocc 对调的 J2 变异红线 / 两条判据与子命令挂号。
     # 全部闭式不启引擎。
@@ -608,6 +614,15 @@ add_executable(imgqa
     # 拍的独立第二实现。
     readback_metric.cpp
     readback.cpp
+    # `rawdiff`（债-199）：两臂各两次同构建回读的 raw 附件逐位对拍，**不启引擎**。拆 TU 的缝 =
+    # **纯判据 vs 仪器**（同 readback 的拆法，缝按职责不按行数余量）：
+    #   · `rawdiff_metric.cpp` = 纯判据层（标量位模式 ULP / half·float 本地解码 / 逐 texel 差 /
+    #     分类与自校准地板裁决），不碰引擎、不碰磁盘、不碰 OpenCV，`imgqa selftest` 用
+    #     encodeRawImage 合成容器直接打；
+    #   · `rawdiff.cpp` = 仪器层（读四份 manifest / 四组 .bin、前置装配、出表 + JSON + 退码）。
+    # 两层都只走 `raw_image::parseRawImageHeader` 这一份容器解析，manifest 字段口径照 readback.cpp。
+    rawdiff_metric.cpp
+    rawdiff.cpp
     # `ao-gt`：逐像素 SSAO AO vs GT 天空可见度（report-only）。拆 TU 的缝 = **纯判据 vs 仪器**
     # （同 readback 的拆法）：
     #   · `grid_sample.cpp` = **中性采样层**（`ao-gt` 与 `gi-gt` 共用）：三线性寻址 / oct 编解码 /

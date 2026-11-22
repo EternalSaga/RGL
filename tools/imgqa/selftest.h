@@ -1,6 +1,6 @@
 #pragma once
 //
-// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 119 条
+// selftest.h —— `imgqa selftest` 的**跨 TU 共享层**（Checker + 两个共享断言辅助 + 126 条
 // testXxx 声明）。
 //
 //   为什么拆：`selftest.cpp` 到 1927 代码行（工具侧上限 500）被文件护栏逼出刀。缝按**被测
@@ -79,7 +79,7 @@
 //   ⚠ 断言条数 = 本文件的机械护栏：**口径必须连命令一起写死**，否则两个人数出两个数（实测踩过：
 //   旧注释只写"grep -cE 数 chk 调用点"，改前用 `c\.chk\(` 数 .cpp 得 338、用 `\bchk\b` 连 .h 与
 //   注释一起数得 343，护栏当场不可证伪）。**唯一口径**：
-//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1699
+//       grep -cE 'c\.chk\(' tools/imgqa/selftest*.cpp | awk -F: '{s+=$2} END {print s}                   # = 1741
 //   （只数 .cpp 里的调用点，**不含** selftest.h 的成员函数定义、不含注释。）
 //   2026-11-18 读回通路批：1650 → 1705（+55）。**每族**都上过变异（不是逐条：拼名 / 空表
 //   那类平凡断言靠同族的夹具一起被覆盖，没单独买变异），可红的实测出处 =
@@ -104,6 +104,21 @@
 //   2026-11-22 债-155：1696 → 1699（三条全在 `testShadowTransportSearch` ⑨c：固定分母最优
 //   仍指回真答案 / 不等于诱饵 / 诱饵在固定分母口径下更差）。可红性实跑：把 `searchWorldShift`
 //   的 `buildFixed` 挪进候选循环（M5），这三条全红，读数见 `shadow_transport_metric.h` 的 M5 段。
+//   2026-11-22 债-199 第一半（rawdiff 判据层 + 自检）：1699 → 1726（+27，全在新 TU
+//   `selftest_rawdiff.cpp`：确定性阳性锚 5 + 1 ULP 最小复现 5 + 抖动地板两侧 7 + 同落帧/格式/
+//   尺寸/缺附件/重复前置 7 + half·float 解码器与格式表闭式锚 7，其中 5 条前置断言走同一个
+//   `chkPrecondition` 静态调用点）。为什么涨：新增一台**不启引擎**的常驻门，六个场景各自要能被
+//   单独证伪——1 ULP 那条是「15 texel × 1 ULP 而 PNG 锚照样命中」的最小机器复现，同落帧那条
+//   钉死「不同落帧被读成逐位相同」的坑。可红性实跑：① 把 deterministic 跨臂"必须逐位相同"
+//   改成恒真 → 1 ULP 用例红；② 删掉 checkFrames 调用 → 同落帧用例红。详见本轮报告。
+//   2026-11-22 债-199 复核补洞（rawdiff 特殊档参与判决）：1726 → 1741（+15，全在
+//   `testRawdiffSpecialBuckets`）：① 跨臂 +0→−0（signMismatch 1 > 地板 0，旧实现三指标全在
+//   地板内会 PASS）② 跨臂引入 NaN（nonFiniteMismatch 1 > 地板 0，accountScalar 遇非有限就
+//   return，maxAbs/maxUlp 都不记）③ 同一位模式 NaN 不算 mismatch（armA.nonFiniteMismatch==0）
+//   各 5 条，另 1 条手搓 metrics 钉住 deterministic 分支里显式写出的两档（不靠 cellsDiff 兜底）。
+//   为什么涨：前面把 signMismatch / nonFiniteMismatch 当"只计数不判决"的旁证，复核发现它们能被
+//   格数地板放过，而债-199 的 raw 面带符号、也会出 NaN。可红性实跑：删掉 jittery 两项特殊档
+//   比较 → ①当场红；cp 回滚核对 sha256 → 全绿。
 //   🔴 改这个数字的仪式：只在**逐条可红**的断言进出时改。曾删掉 `topLevelValueOf` 的两条断言
 //   ——npos 分支经 findKeyHits 不可达 ⟹ 改前改后都绿，**买了信心不买覆盖**，那种断言不配进这个数。
 //   （数字怎么从 362 一路涨到今天的流水账不在这里维护，见 git log -p 与各 testXxx 的注释。）
@@ -190,7 +205,7 @@ std::string captureStdout(F fn)
     return out;
 }
 
-// ── 119 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
+// ── 126 条测试的声明（定义按仪器族分散在 `selftest*.cpp` 多个 TU——TU 条数不抄进注释，
 //    glob 到谁是真相源；调用顺序只写在 `cmdSelftest`）──
 void testSrgb(Checker& c);
 void testObjectId(Checker& c);
@@ -230,6 +245,18 @@ void testTransparentGiGuards(Checker& c);
 void testReadbackProjection(Checker& c);
 void testReadbackContainer(Checker& c);
 void testReadbackAoAndRegistration(Checker& c);
+// `rawdiff`（债-199：两臂各两次回读的 raw 附件逐位对拍）纯判据层的自检段：确定性阳性锚 /
+// 1 ULP 最小复现 / 抖动地板两侧 / 同落帧·格式·尺寸·缺附件前置 / half 解码器闭式锚。
+// 顺序 = 依赖序（先钉解码器与 compare，再钉 judge 与前置）；全部合成字节不启引擎。
+void testRawdiffDeterministic(Checker& c);
+void testRawdiffOneUlp(Checker& c);
+void testRawdiffJitterFloor(Checker& c);
+void testRawdiffFramePrecondition(Checker& c);
+void testRawdiffMismatchAndMissing(Checker& c);
+void testRawdiffCodec(Checker& c);
+// 主 agent 复核补的洞：signMismatch / nonFiniteMismatch 必须真参与两个分支的判决，不能只计数。
+// +0→−0 / 跨臂引入 NaN 两侧（旧实现会被格数地板放过）+ 同一位模式 NaN 不算 mismatch。
+void testRawdiffSpecialBuckets(Checker& c);
 // `ao-gt`（逐像素 SSAO AO vs GT 天空可见度）纯判据层：oct 闭式互逆 / 三线性权重 /
 // 逐探针 AO 比值 / 分布统计 / 覆盖守卫 / J2 变异红线 + 挂号。顺序 = 依赖序。
 void testAoGtOct(Checker& c);

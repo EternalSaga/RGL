@@ -302,7 +302,9 @@ void testJudgmentFamilies(Checker& c)
     // 同源），正文在 `tools/imgqa/data/judgments.lua`。两条都不是画质判据。
     // 163 → 164：`ssim-similarity`（2026-11-17 用户裁决「门关逐位锚 → 相似度」那一批新增的唯一
     // 一条判据；阈值标定的两个实测数挂在它自己的正文里，代码与文档都不再抄一份）。
-    c.chk("判据总数 == 164（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --nrd 加地板/激励两条；ssim 相似度加一条）", all.size() == 164,
+    // 164 → 165：债-199 第一半的 `rawdiff-cross-arm`（两臂各两次回读的 raw 附件逐位对拍；
+    // 分类器 + 自校准地板取代固定容差；正文在 tools/imgqa/data/judgments.lua）。
+    c.chk("判据总数 == 165（族拆分最容易掉条目；M1a 加 rtgi-grid-uv；债-181 加 transparent-gi 三条；readback 加四条；ao-gt 加两条；gi-gt 加八条 = proc 2 + bistro 2 + 同探针臂 2 + 表面臂 2；gi-ab 加两条；temporal-tail --nrd 加地板/激励两条；ssim 相似度加一条；rawdiff 跨臂对拍加一条）", all.size() == 165,
         std::to_string(all.size()));
     size_t n[4] = {0, 0, 0, 0};
     for (const auto& j : all) {
@@ -533,6 +535,16 @@ void runCoreChecks(Checker& c)
     testReadbackProjection(c);
     testReadbackContainer(c);
     testReadbackAoAndRegistration(c);
+    // `rawdiff`（债-199）：确定性锚 → 1 ULP 最小复现 → 抖动地板两侧 → 前置抛 → 解码器闭式锚
+    // （顺序 = 依赖序：compare/解码器口径错了，后面 judge 与前置的数不可解释）。
+    testRawdiffDeterministic(c);
+    testRawdiffOneUlp(c);
+    testRawdiffJitterFloor(c);
+    testRawdiffFramePrecondition(c);
+    testRawdiffMismatchAndMissing(c);
+    testRawdiffCodec(c);
+    // 特殊档两道判决（+0→−0 / NaN 不能靠格数地板放行；同一位模式 NaN 不算 mismatch）。
+    testRawdiffSpecialBuckets(c);
     // `ao-gt`（逐像素 SSAO AO vs GT 天空可见度）：oct → 三线性 → 逐探针 AO → 统计 →
     // 变异红线 + 挂号（顺序 = 依赖序：解码/权重错了，后面的分布数不可解释）。
     testAoGtOct(c);

@@ -85,6 +85,10 @@ const SubcommandSpec* findSubcommand(const std::string& name);
 /// -h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> readbackSpecs();
 
+/// `rawdiff` 段的正文在 `cli_table_rawdiff.cpp`（同 readback 段的拆法：主表撞「单文件 < 500
+/// 代码行」，缝按仪器切）。-h 位置 = 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
+[[nodiscard]] std::vector<SubcommandSpec> rawdiffSpecs();
+
 /// `ao-gt` 段的正文在 `cli_table_ao_gt.cpp`（同 readback 段的拆法，缝按仪器切）。-h 位置 =
 /// 表尾（理由见 `cli_table.cpp` 的 allSpecs() 注）。
 [[nodiscard]] std::vector<SubcommandSpec> aoGtSpecs();
