@@ -142,6 +142,9 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	rg.view<Light>().each([&](Light& L) {
 		if (L.orbit)
 			L.position = lightOrbitPosition(*L.orbit, clock.frameIndex);
+		// 跳变激励：到帧就换成新位置，之后不再动（解析期保证与 orbit 互斥）。
+		if (L.step)
+			L.position = lightSteppedPosition(L.position, *L.step, clock.frameIndex);
 	});
 
 	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）

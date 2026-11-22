@@ -235,6 +235,28 @@ export struct LightOrbit {
 };
 
 /**
+ * 点光的**跳变**激励（实验用）：从某一帧起把灯瞬移到另一个位置，之后不动。
+ *
+ * 为什么需要它：匀速绕圈时历史里永远存着一个位置相近的样本，时域复用的误差很小
+ * （2026-11-23 实测：平滑绕圈没有可测的能量损失）。标准里的 confidence 处理的是**事件**
+ * ——灯跳变、灯开关、遮挡变化。跳变才是「历史该不该作废」的激励。
+ * 与 `LightOrbit` 互斥（同一个灯要么匀速转、要么跳一次），解析期就拒。
+ */
+export struct LightStep {
+	glm::dvec3 position{0.0};  ///< 跳变后的位置（绝对层）
+	uint32_t frameIndex = 0;   ///< 帧号钟到达这一帧起改用新位置
+};
+
+/**
+ * 跳变判定（纯函数，`just test` 直接钉住）：帧号钟 ≥ 跳变帧就返回新位置，否则原位置。
+ * 帧号钟 = `SceneLightClock`，与墙钟无关。
+ */
+export inline glm::dvec3 lightSteppedPosition(const glm::dvec3& base, const LightStep& step,
+	uint32_t frameIndex) {
+	return frameIndex >= step.frameIndex ? step.position : base;
+}
+
+/**
  * 光源（组件，Phase 7 灯 entity 化，ECS 规范 3：画不画 = 实体有无）。每灯一个 entity + 本组件，
  * main 启动期 C2b 段按 sceneConfig.lights 顺序创建（scene_config 保证非空：lights 段缺 → 回落
  * [light]）。index = scene.lua lights 列表位（正序契约，显式钉死不靠 view 迭代序）：
@@ -258,6 +280,8 @@ export struct Light {
 	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
 	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
 	std::optional<LightOrbit> orbit;
+	// 同上，但只在某一帧跳一次（实验激励）。与 orbit 互斥，解析期拒同时出现。
+	std::optional<LightStep> step;
 };
 
 /**

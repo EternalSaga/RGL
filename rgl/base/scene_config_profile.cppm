@@ -43,8 +43,10 @@ namespace {
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics"};
-constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit"};
+constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit",
+	"step"};
 constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame"};
+constexpr std::string_view kStepKeys[]{"frame", "position"};
 constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
 
 /** 顶层表取 float 字段（缺失 = no-op 回落现值；与 :impl 同款本地 helper）。 */
@@ -186,6 +188,51 @@ std::expected<std::optional<LightOrbit>, Error> parseOrbitTable(const LuaTable& 
 	return std::optional<LightOrbit>{result};
 }
 
+/** step 各段共用的报错构造：统一点名 lights[i].step 并列出合法键。 */
+Error stepError(int idx, std::string_view message) {
+	return Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("scene profile: lights[{}].step {}（frame/position）", idx, message)};
+}
+
+/**
+ * lights[i].step 解析（实验激励：某一帧起把灯瞬移到新位置）。
+ *
+ * 表一出现就表示「这盏灯要跳一次」，所以两个参数都必须真的在：`frame`（uint）与 `position`
+ * （vec3）缺一即报错——静默回落成"不跳"会让实验看起来跑过了而激励根本没发生。
+ * 与 `orbit` 同时出现 = 报错（同一个灯不能既匀速转又跳一次，两种位置的合成没有定义）。
+ * @param item lights 单条目
+ * @param idx 1 起的灯序号
+ * @param hasOrbit 该灯是否已经解析出 orbit（互斥判据）
+ * @return step 值；无键 = nullopt；形状/值域/互斥不成立 = 报错
+ */
+std::expected<std::optional<LightStep>, Error> parseStepTable(const LuaTable& item, int idx,
+	bool hasOrbit) {
+	const LuaValue raw = item["step"];
+	if (!raw.valid())
+		return std::optional<LightStep>{};
+	if (hasOrbit)
+		return std::unexpected(stepError(idx, "与 orbit 互斥（不能既匀速转、又跳一次）"));
+	const LuaTable step = asTable(raw);
+	if (!step.valid())
+		return std::unexpected(stepError(idx, "须为表"));
+	for (auto&& kv : step.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key || !isKnown(*key, kStepKeys))
+			return std::unexpected(stepError(idx, fmt::format("未知键 '{}'",
+				key ? *key : std::string("<非字符串键>"))));
+	}
+	LightStep result;
+	const std::optional<double> frame = step["frame"].asDouble();
+	if (!frame || !std::isfinite(*frame) || *frame < 0.0 || *frame > 4294967295.0)
+		return std::unexpected(stepError(idx, "frame 须为 >= 0 的整数"));
+	result.frameIndex = static_cast<uint32_t>(*frame);
+	const LuaTable pos = asTable(step["position"]);
+	if (!pos.valid() || !pos[0].asDouble() || !pos[1].asDouble() || !pos[2].asDouble())
+		return std::unexpected(stepError(idx, "position 须为 vec3 {x, y, z}"));
+	result.position = readVec3(step, "position", glm::dvec3{0.0});
+	return std::optional<LightStep>{result};
+}
+
 /**
  * lights 单条目解析（白名单 + 显式 type=1 + 点光外观字段 + 可选 orbit）。抽出来的判据 = 本函数
  * 只回答「这一条灯合不合法」，段调度（数组遍历/坏条目/长度）住 `parseProfileLights`——两者的
@@ -210,6 +257,10 @@ std::expected<Light, Error> parseProfileLightItem(const LuaTable& item, int idx)
 	if (!orbit)
 		return std::unexpected(std::move(orbit).error());
 	light.orbit = std::move(*orbit);  // 无 orbit 键 = nullopt = 出厂逐位不变
+	auto step = parseStepTable(item, idx, light.orbit.has_value());
+	if (!step)
+		return std::unexpected(std::move(step).error());
+	light.step = std::move(*step);
 	return light;
 }
 
@@ -226,7 +277,7 @@ std::expected<std::vector<Light>, Error> parseProfileLights(const LuaTable& root
 			// 把后面的灯也一起吞掉，且报「没有点光」而不是「第 N 条不是表」。
 			if (i < lights.size())
 				return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range/orbit）",
+					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range/orbit/step）",
 						i + 1)});
 			break;
 		}

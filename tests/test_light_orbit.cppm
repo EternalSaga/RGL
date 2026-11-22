@@ -178,4 +178,63 @@ TEST_CASE("light_orbit：direction 仍被拒（点光不用方向量）") {
 	CHECK(r.error().message.find("direction") != std::string::npos);
 }
 
+// ── ⑤ 跳变激励：位置是帧号的纯函数 + 场景档解析 + 与 orbit 互斥 ────────────────
+TEST_CASE("light_step：帧号到点才换位置，之前用原位置") {
+	const LightStep step{.position = glm::dvec3{0.0, 1.0, 2.0}, .frameIndex = 96u};
+	const glm::dvec3 base{1.0, 1.0, 0.0};
+	// 跳变前：原位置（95 帧与 0 帧同）
+	CHECK(lightSteppedPosition(base, step, 0u) == base);
+	CHECK(lightSteppedPosition(base, step, 95u) == base);
+	// 跳变当帧起：新位置，且此后不再变
+	CHECK(lightSteppedPosition(base, step, 96u) == step.position);
+	CHECK(lightSteppedPosition(base, step, 5000u) == step.position);
+}
+
+TEST_CASE("light_step：场景档 step 解析与非法用法") {
+	// 合法：frame + position 都写了
+	{
+		TempOrbitRoot t("step_ok");
+		t.writeProfile(R"lua(return { entities = { { type = "proc_ground" } },
+			lights = { { type = 1, position = { 1, 1, 0 },
+				step = { frame = 96, position = { 0, 1, 2 } } } } })lua");
+		auto r = t.load();
+		REQUIRE(r.has_value());
+		REQUIRE(r->pointLights.size() == 1u);
+		REQUIRE(r->pointLights[0].step.has_value());
+		CHECK(r->pointLights[0].step->frameIndex == 96u);
+		expectNear(r->pointLights[0].step->position.z, 2.0);
+		CHECK_FALSE(r->pointLights[0].orbit.has_value());
+	}
+	struct BadCase {
+		const char* tag;
+		const char* body;
+		const char* needle;
+	};
+	const BadCase bad[] = {
+		{"step_unknown", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, step = { frame = 1, position = { 0, 1, 0 }, oops = 1 } } } })lua", "oops"},
+		{"step_not_table", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, step = 3 } } })lua", "须为表"},
+		{"step_no_frame", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, step = { position = { 0, 1, 0 } } } } })lua", "frame"},
+		{"step_no_position", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, step = { frame = 1 } } } })lua", "position"},
+		{"step_bad_position", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, step = { frame = 1, position = 9 } } } })lua", "position"},
+		{"step_and_orbit", R"lua(return { entities = { { type = "proc_ground" } }, lights = {
+			{ type = 1, orbit = { radius = 1, degrees_per_frame = 6 },
+			  step = { frame = 1, position = { 0, 1, 0 } } } } })lua", "互斥"},
+	};
+	for (const auto& b : bad) {
+		INFO("tag=" << b.tag);
+		TempOrbitRoot t(b.tag);
+		t.writeProfile(std::string(b.body) + "\n");
+		auto r = t.load();
+		REQUIRE_FALSE(r.has_value());
+		CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+		CHECK(r.error().message.find("lights[1]") != std::string::npos);
+		CHECK(r.error().message.find(b.needle) != std::string::npos);
+	}
+}
+
 }  // namespace RGL
