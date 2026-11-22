@@ -1,14 +1,5 @@
 # 去噪尾对撞与旧刀重放（第二阶段计划）
 
-> 状态：**现行**（2026-11-18：P2a/P2b/P3 已落地；P3 默认关、矩阵裁决 `extra=0`，下一步 = spec 空间滤波）。
-> 🔴 **vendor NV NRD 路径（原 `rtgi.nrd_external` 门 + `RGL_NRD` 构建 + adapter / external /
-> external_unpack 三条 pass 与 nrd_backend* 模块）已于 2026-11-20 用户拍板全删。** 本文里
-> 提到「外部臂 / `nrd_external`」的段落全部是**删除前采集的历史读数与历史验收记录**，
-> 不可复跑、不构成现行指令；现行合取里已无 `!nrd_external` 一项。
-> 前置 = 世界单位归一到米（`docs/world_units_plan.md`）已就绪；P2 split/demod 已落地
-> （`6b2fb2b1`/`d20e1150`），P3 confidence/mvZ 已落地（`d1a1f2d1`，默认关）。上阶段（P1/P1.5、方斑归因、K/M）→
-> `docs/denoiser_completion_plan.md` §13/§14 与 `docs/nrd_shape_plan.md` §6.1.0.20–22。
->
 > 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
 > 读数与批次账写在执行时的 §执行记录。
 >

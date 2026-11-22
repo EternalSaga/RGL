@@ -376,7 +376,7 @@ export struct ShaderEffect {
 export std::string spvInterfaceSignature(const std::vector<uint32_t>& spv);
 
 /**
- * SPV 实际声明的 descriptor binding 集合（批 M，docs/archive/constantbuffer_迁移计划.md §9.3：
+ * SPV 实际声明的 descriptor binding 集合（批 M，git:docs/archive/constantbuffer_迁移计划.md §9.3：
  * mapping 按声明过滤，启动面不随 binding 总数线性膨胀）。
  *
  * 判据 = 所有**带 `Binding` 装饰（33）的 OpVariable** 的 binding 号：resource heap 描述符
@@ -821,7 +821,7 @@ namespace shaderDetail {
 			// spec（descriptorheaps.adoc :1664-1665 + VUID 11253）：独立 OpTypeSampler 的
 			// sampler heap 偏移写 heapOffset（"mapped resource or sampler"）；samplerHeapOffset
 			// 字段仅组合 image sampler 用（:1671-1674）——2026-08-27 交叉测试定位的字段误用
-			//（spike 首版同款，docs/archive/heap_texture_research.md §九.2 根因 2）
+			//（spike 首版同款，git:docs/archive/heap_texture_research.md §九.2 根因 2）
 			add(2, HeapByteOffset{bindings.samplerHeapOffset}, 0);
 		}
 		if (bindings.hasSceneData) {
@@ -895,7 +895,7 @@ export class RenderPipeline {
 	 * heapOffset 字节偏移——独立 sampler 的 spec 正确字段，见下方注释；
 	 * vkCmdBindSamplerHeapEXT 每帧绑定）。
 	 * 注意：sampler 走独立 sampler heap 而非 pEmbeddedSampler——2026-08-27 spike
-	 * 交叉测试两者三驱动均 PASS（docs/archive/heap_texture_research.md §九），此处维持独立
+	 * 交叉测试两者三驱动均 PASS（git:docs/archive/heap_texture_research.md §九），此处维持独立
 	 * sampler heap（git:phase3_plan.md R1 回退链的既选路径，已验证可用）。
 	 * hasSceneData=true（Phase 5 批次 2，模型形态）追加 scene data 各**子范围**载体槽
 	 *（binding 表 = ShaderRegistry::fillSceneRegionSlots，本文件不抄；批 N+1 起**没有**

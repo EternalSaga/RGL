@@ -187,7 +187,7 @@ std::expected<void, Error> CullDriver::harvest(uint32_t slot, const FrameDrawLis
 	auto& device_ = device.getDevice();
 	// 批 9.5（观测任务的头号数字）：这次无限超时同步等待自 Phase 9 起一直落在未归因段里、
 	// 从未被量过。单独成 zone 才能复核 Phase 9 当年"cull GPU 只 14µs ⟹ 否决读回延后一帧"
-	// 那条否决（详见 docs/archive/phase9_plan.md §10）——债-30 的实测把它翻案了：等的不是 cull，
+	// 那条否决（详见 git:docs/archive/phase9_plan.md §10）——债-30 的实测把它翻案了：等的不是 cull，
 	// 是上一帧整帧排空。
 	const vk::Result cullWaitResult = [&] {
 		auto z = zone("cull.fenceWait");
@@ -234,7 +234,7 @@ void CullDriver::executeOpaqueSegment(vk::raii::CommandBuffer& cmd, const FrameD
 		// 命令数 = bindInitialShaders + executeGeneratedCommands = 2。本机（RADV）不走此路。
 		profilerAddCommands(2);
 	} else if (dgcStatic && dgcStatic->active()) {
-		// 静态 shader DGC 路（RADV spike，docs/archive/radv_static_dgc_spike.md）：每管线条目一次
+		// 静态 shader DGC 路（RADV spike，git:docs/archive/radv_static_dgc_spike.md）：每管线条目一次
 		// Execute（pNext 静态 frag+mesh，无 EXECUTION_SET token → 无需 bindInitialShaders）。
 		// 序列 = GpuCull fanout 满槽孔洞流（条目内 candidate 序；孔洞 x=0 = RADV 原生跳过）；
 		// sequenceCount 全条目复用 count 区的 CullCount.total（= candidate 数，GPU 写）

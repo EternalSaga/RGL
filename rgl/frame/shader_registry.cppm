@@ -346,7 +346,7 @@ export class ShaderRegistry {
 
 	/**
 	 * 天空盒管线条目（addSkyEntry）已随 forward 绘制机制删除（2026-10-18 图变体收敛
-	 * 刀②.2，docs/archive/图变体收敛_plan.md §6.2：执行 skybox DrawCall 的 pass 只存在于已删的
+	 * 刀②.2，git:docs/archive/图变体收敛_plan.md §6.2：执行 skybox DrawCall 的 pass 只存在于已删的
 	 * forward 图；deferred 的天穹对应物 = env.intensity 总闸）。
 	 */
 
@@ -868,7 +868,7 @@ export class ShaderRegistry {
 		if (it != styles.end())
 			return &it->second;
 		// forward 规格回落链（model/model_pbr/model_phong/model_pbr_ibl/skybox）已随刀②.2
-		// 删除（docs/archive/图变体收敛_plan.md §5）；cube 那条随内建几何一并删除。
+		// 删除（git:docs/archive/图变体收敛_plan.md §5）；cube 那条随内建几何一并删除。
 		// 模型 frag 两族八条的**硬编码回落表已删**（材质接线收敛刀 2.2）：这 8 条规格的
 		// 唯一真相源 = `configs/material_wiring.lua` 的 specs 段，工厂路径经 loadSceneConfig
 		// 的同目录覆盖、qa/合成/测试路径经 defaultSceneConfig() 的 9 条默认 pipelines 进入

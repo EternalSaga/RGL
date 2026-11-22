@@ -17,7 +17,7 @@
 //   故默认配置逐位等于加 AO 之前（BIt-IDENTICAL 基线不受影响）。
 //   施加点选在合成（此处）而非材质着色器：当年 forward 无 G-buffer，AO 只在 opaque+skybox
 //   之后产出，写在 tonemap 是唯一能对两变体一视同仁的位置（D1 对等；forward 已随刀②.2
-//   删除，施加点形态不变）。代价 = AO 会连直接光一起压（见 docs/archive/phase11_plan.md 批 11.4 的偏差说明）。
+//   删除，施加点形态不变）。代价 = AO 会连直接光一起压（见 git:docs/archive/phase11_plan.md 批 11.4 的偏差说明）。
 //
 // ── 批 13.5：本 pass **不再**做 un-jitter（批 13.2 的 `taa.base_space` 已删除）──
 // 批 13.2 曾在这里按 `+c_t` 偏移采样 `taa_out` 与 `aoTex`，把 TAA 输出从抖动空间搬回基空间。
@@ -25,7 +25,7 @@
 // 「固定频率 + 固定位置」的 16 帧周期 shimmer 原样留在交付画面里（实测 9.22% 像素 >2LSB）。
 // 批 13.5 把 un-jitter **前移到 taa pass 的输入侧** ⟹ `taa_out` 天然就是基空间 ⟹ 本 pass
 // 回到朴素 `input.uv`。**若在此处重新加偏移 = 双重 un-jitter，比 13.2 之前更糟。**
-// 全案 → `docs/archive/taa_history_space_plan.md`；核选型实测数据 → `taa.frag.slang` 输入侧注释。
+// 全案 → `git:docs/archive/taa_history_space_plan.md`；核选型实测数据 → `taa.frag.slang` 输入侧注释。
 //
 // **纹理空间现状**（批 13.6 起本 pass **不再需要**空间概念——两条路径各自都同空间）：
 //   ┌ 纹理（binding）  ─ 空间 ─────────────────────────────────────────────┐

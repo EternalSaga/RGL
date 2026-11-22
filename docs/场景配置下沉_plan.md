@@ -1,11 +1,5 @@
 # 场景配置下沉（与场景/资产绑定的默认值从全局 scene.lua 搬进资产 sidecar）
 
-> **状态**：现行（2026-11-21 立，同日批 1 落地：`environment` / `light` / `exposure` /
-> `ao.strength` 四块搬进 `assets/bistro_exterior.rgl.lua` 的 `scene` 段）。
-> 本批的边界改动同时更新了 `docs/资产元数据_plan.md` 的 A1/§2（那份文档原本**禁止** look 参数
-> 进 sidecar，本次由用户拍板放宽，见下面 §1）——两份文档不重复论证，判据与裁决以本文为准。
-> 台账挂号：本文暂不自立债号（改动自带测试与截图判据，未解决项见 §7）。
-
 ## 0. 结论速览
 
 一句话：**「这份资产在场时场景默认长什么样」有了自己的文件，但「这一张图实际用了什么」仍然
@@ -238,7 +232,7 @@ HEAD 全局的 `environment/light/exposure/ao` 与 sidecar 的 `scene` 段各自
 | `tests/test_env_asset_contract.cppm` 扫描面 | `configs` + `qa/configs` | 加 `assets`（见上一行） |
 | B 方案落地时同步的文案（第二轮，2026-11-21）：`configs/scene.lua` 与 sidecar 的优先级注释、`rgl/base/scene_config.cppm` 标志注释、`rgl/base/scene_sidecar_defaults.cppm` 文件头与 `mergeEnvironment`、`rgl/app/main_assets.cppm` 报错文案、`tools/imgqa/engine_lua_edit.cpp` / `tools/imgqa/engine_lua_edit.h` / `tools/imgqa/engine_profile.cpp` | 「块级覆盖 / 整块压过 sidecar」 | 「覆盖单元级：来源为主单元，只写 `intensity` 不压来源」 |
 
-`docs/archive/**` 里的旧指向**不改**（历史文档按状态行读）。
+历史文档已删除；旧指向按 `git:docs/archive/…` 读，不追改。
 
 ### 6.4 变异验证（判据有没有牙）
 

@@ -21,7 +21,7 @@ import render_list;
 import frame_hooks;     // 两个通用帧槽（preCamera / postCamera）+ 帧相顺序唯一真相源（本分区不认识物理）
 import diagnostics;     // texel_canary 诊断单例（configs/diagnostics.lua）
 import input_probe;     // 脚本化输入探针（2026-09-28 输入链回归护栏，帧循环 tick）
-import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，docs/archive/phase9_plan.md）
+import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，git:docs/archive/phase9_plan.md）
 import gpu_canary;
 import device_fault;  // GPU fault masked 轮询（diagnostics.fault_poll 门，默认关 = 零调用）
 import shutdown_ledger;  // 诊断账注册表（device-lost 之路上也要结算，见 faultCaptureOnLost）
@@ -509,7 +509,7 @@ struct FrameSystem {
 
 namespace {
 
-/** texel 回读金丝雀单次触发（docs/archive/heap_texture_research.md §12.7 ②）：
+/** texel 回读金丝雀单次触发（git:docs/archive/heap_texture_research.md §12.7 ②）：
  * texel_canary=N（帧号，默认关）——帧 N 的 drawFrame 前重读白纹理已知 texel 比对，
  * 纹理 BO 死 = 立即报错（GPU 侧 UAF 签名，ASan 全盲；诊断路径单次 GPU 停顿，
  * 正常路径零影响）。texel_canary = configs/diagnostics.lua（原 RGL_TEXEL_CANARY

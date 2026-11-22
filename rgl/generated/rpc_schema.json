@@ -69,7 +69,7 @@
           {
             "kind": "object",
             "name": "capabilities",
-            "note": "渲染能力快照（docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）",
+            "note": "渲染能力快照（git:docs/archive/能力观测_plan.md 批 1）：内容一律从编译产物现算 = 「这一帧实际在画什么」；与 graph 段是两个口径（那边读声明，来源问题见 stateGraph.note 与计划 §1.1）",
             "shape": "stateCapabilities"
           },
           {

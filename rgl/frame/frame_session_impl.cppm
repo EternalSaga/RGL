@@ -12,7 +12,7 @@ import vkerror;
 import vk_device;
 import vk_swapchain;
 import vk_resources;
-import profiler;  // Phase 9 帧相 zone（fenceWait/acquire/submit/present，docs/archive/phase9_plan.md）
+import profiler;  // Phase 9 帧相 zone（fenceWait/acquire/submit/present，git:docs/archive/phase9_plan.md）
 import present_timing;  // Phase 9.3：attach/onQueueFull/collect 方法声明可见（不靠可达性穿透）
 
 namespace RGL {
@@ -241,7 +241,7 @@ std::expected<void, Error> FrameSession::present() {
 	// ⑭ 上屏：等 renderFinished 信号量（确保绘制完成），把 imageIndex 交给合成器。
 	// SwapchainPresentFenceInfoEXT（KHR/EXT 为 typedef 别名，sType 相同）链到
 	// presentInfo.pNext：present 完成时信号 presentFence，实现 present 端完成
-	// 追踪（VK_KHR_swapchain_maintenance1，见 docs/技术概念.md 的"PresentFenceInfoKHR"）
+	// 追踪（VK_KHR_swapchain_maintenance1，见 docs/vulkan概念.md 的"PresentFenceInfoKHR"）
 	// DIAG（diagnostics.lua no_present）：跳 present——buffer 不出进程，KWin 不 import dmabuf
 	if (noPresent)
 		return {};

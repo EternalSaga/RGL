@@ -15,7 +15,7 @@ import vk_renderer;            // Renderer（requestPassToggle 既有事务入�
 namespace RGL {
 
 /**
- * `POST /decorate` 动态能力探针的**纯逻辑**（`docs/archive/能力观测_plan.md` §3.6 / §3.7，批 4）。
+ * `POST /decorate` 动态能力探针的**纯逻辑**（`git:docs/archive/能力观测_plan.md` §3.6 / §3.7，批 4）。
  *
  * ## 这个端点是什么：一次「尝试 + 报告停在哪」，不是「做成」
  *
@@ -34,7 +34,7 @@ namespace RGL {
  * ## 🔴 本模块不碰设备、不碰图：分类吃注入的事实，改图走 Renderer 既有事务
  *
  * 分类（classifyDecorate）只读调用方采集的事实（在册 / 在场 / 门），改图本身仍由
- * `Renderer::requestPassToggle` → 安全点复合事务执行（申报 ≠ 发射权：探针不新开一条写图路径）。
+ * `Renderer::requestPassToggle` → 安全点复合事务执行（谁申请不等于谁执行：探针不新开一条写图路径）。
  * 快照与差异只吃 `CompiledRenderGraph`（与批 1 能力段同一来源），本模块自己零第二份记录。
  */
 

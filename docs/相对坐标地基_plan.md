@@ -1,7 +1,5 @@
 # 相对坐标地基（origin rebasing 的护栏与类型契约）
 
-> **状态**：现行 · 计划（2026-10-25 立，同日 owner 拍板改向）。本文 = **定案 + 批次划分**，不含实现细节。
->
 > 🔴 **2026-10-25 owner 拍板：A（origin rebasing）要做。** 本文初稿的结论是「A 现在不做」，
 > 已被覆盖。覆盖它的不是新读数，是**未来消费者的量级**（体积光 / 粒子 / 物理都要吃世界坐标，
 > 消费者越多越贵）。但拍板**只覆盖「做不做」，不覆盖债-85 ② 那条约束**——
@@ -977,7 +975,7 @@ worker 的推测是天空自身差异挪动了互相关的 argmax，**未做实�
 仍是 `8216ea99…`）。此后它改用只读的 `git show HEAD:<path>`。记这条不是为了追罚，是因为**「主动披露 +
 主 agent 独立核查后果」就是我们要的失败处理方式**——瞒着不说才是不可恢复的。
 
-⚠ 顺带：`docs/技术概念.md §核心运行时模块表` 原本**漏登记三个既有分区**（`main:meshlets` /
+⚠ 顺带：`docs/架构.md §核心运行时模块表` 原本**漏登记三个既有分区**（`main:meshlets` /
 `main:meshlet_tables` / `main_shadow_proxy`）。AGENTS 说那张表是唯一模块职责表，缺项就是悬空指针，已补。
 
 #### ✅ 批 5 第 7 刀（2026-10-26）：`imgqa shadow-swim-flat`——债-139 的地板定死、rebase 的时间稳定性拿到手，代价是**第五种判据失明**
@@ -1170,7 +1168,7 @@ CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` �
 读 `tools/checks/rules_text.py:94` 证实：`is_partition = (":" in name) and not ln.lstrip().startswith("export")`；
 而**拆同一个文件的上一次**（`ecs_frame_diag.cppm`）用的正是 `export module ecs:frame_diag;`，照先例。
 代价是 8 条签名加 `export`、其中 2 条必须同时去掉 `static`（`export static` 仍是内部链接，跨分区根本看不见）。
-② 它**没有**给 `docs/技术概念.md §核心运行时模块表` 新增 3 行模块行，而是写进 `ecs` / `runtime_config` 两行的
+② 它**没有**给 `docs/架构.md §核心运行时模块表` 新增 3 行模块行，而是写进 `ecs` / `runtime_config` 两行的
 **文件列**——那张表是「每模块一行」且自己声明**不穷尽**（全量清单 = `rgl/CMakeLists.txt` 五份清单），
 加行会变成第三份模块名单，正是 `rgl-doc-placement` 点名的抄名单反模式。
 ⚠ 顺带订正本计划第 6 刀的写法：那一刀说「补了三个漏登记的分区进职责表」——**方向对，动作要按这一刀的形态做**

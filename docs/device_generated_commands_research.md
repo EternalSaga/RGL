@@ -1,7 +1,5 @@
 # VK_EXT_device_generated_commands 扩展研究记录
 
-> **状态**：调研 + 实施记录（Phase 7b 批次 5 已按本文落地，2026-09-09；三驱动（RADV/NVIDIA/anv）实测结论持续有效）
-
 **日期**: 2026-08-22（实施更新 2026-09-09）
 **环境**: Gentoo, Vulkan 头文件 1.4.341 (系统), loader 1.4.341, RADV ICD 1.4.354 / NVIDIA 610.57.04
 **结论**: 双驱动均支持该扩展（rev 1，feature 全真）。但存在**关键驱动不对称**：RADV 仅支持 compute 侧 indirect execution set（graphics 侧 per-sequence shader 绑定 / mesh draw 不支持），NVIDIA 全支持（含 MESH+FRAGMENT shader object 绑定）。**决策：随 Phase 7（延迟渲染）作为 culling 前置子阶段引入**，graphics 侧路径必须带 CPU 回退（~~`vkCmdDrawMeshTasksIndirectCountEXT`~~ **勘误 2026-09-09：IndirectCount 无 per-draw push data 机制，回退改为读回重放，见 §4.3**）。
@@ -242,7 +240,7 @@ DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09
 - **2026-09-10 补（静态模式）**："RADV graphics 不可用"对**静态 shader 模式**不成立——layout 去
   EXECUTION_SET token + pNext `VkGeneratedCommandsShaderInfoEXT` 只受全集约束（VU-10241/11080），
   RADV 执行路径已实现；本机 spike 功能石锤通（VVL 零 error + 1px tie 级回归，见
-  `docs/archive/radv_static_dgc_spike.md`），但满槽孔洞实现 preprocess ×N 导致 **慢重放路 1.85×** →
+  `git:docs/archive/radv_static_dgc_spike.md`），但满槽孔洞实现 preprocess ×N 导致 **慢重放路 1.85×** →
   默认不开（`diagnostics.dgc_static` 门控保留）；翻盘前提 = 紧凑分桶 + 去同步等待。
 - **扩展年轻**：EXT rev 1，VVL 校验覆盖未验证（引入后需留意静默通过，参照 `docs/nvidia_compatibility_report.md` 第五节 VVL 静默教训）；
 - **preprocess buffer**：新增一块 device-local buffer（大小由 `vkGetGeneratedCommandsMemoryRequirementsEXT` 决定，与 maxSequenceCount 成正比），VMA 分配即可；
@@ -252,7 +250,7 @@ DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09
 
 ---
 
-## 六、引入步骤（计划随 Phase 7，已写入 `docs/archive/next_roadmap.md`）
+## 六、引入步骤（计划随 Phase 7，已写入 `git:docs/archive/next_roadmap.md`）
 
 **全部完成（2026-09-09，Phase 7b 批次 5）**：1-6 均已落地，实际实现与 §4.4 勘误一致
 （PFN 解析、读回重放取代 IndirectCount、2j/2j+1 execution set 排布）。
@@ -262,7 +260,7 @@ DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09
 | 1. 重新启用扩展 + feature chain | `features.cppm` 两处列表加回 `VK_EXT_DEVICE_GENERATED_COMMANDS_EXTENSION_NAME`（2026-08-22 已移除，见 4.1）；`features_config.json` 加 `vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesEXT` 到 `chain_types` + `deviceGeneratedCommands: true`（不启用 `dynamicGeneratedPipelineLayout`）→ `just build` 经 `reflection_tool render` 重新生成 `features_generated.cppm` | 双 GPU 启动通过，`validateFeatures` 不报错 |
 | 2. 属性查询 + 能力位 | 按 `vkresources.cppm:123` 的 `getProperties2<..., vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesEXT>()` 模式在 `DeviceContext` 查询并缓存；派生 `supportsGraphicsIndirectCommands` / `supportsComputeIndirectCommands` | 启动日志输出两 GPU 的能力位（RADV: compute only / NVIDIA: full） |
 | 3. `vk_indirect_commands.cppm` 模块 | layout + shader object execution set + preprocess buffer（VMA）RAII 封装；录制 helper（preprocess/execute + sync2 barrier）；C++20 module，`import rlstd/rllogger/vkerror` | 单元测试性场景：固定 4 序列执行 4 个 draw，VVL 零错误 |
-| 4. culling compute（Slang） | 视锥 + AABB culling，输出 per-sequence 数据 + count（ByteAddressBuffer 输入输出，遵守 `docs/技术概念.md` 缓冲访问规则） | 静态场景 culling 结果正确（CPU 对照） |
+| 4. culling compute（Slang） | 视锥 + AABB culling，输出 per-sequence 数据 + count（ByteAddressBuffer 输入输出，遵守 `docs/vulkan概念.md` 缓冲访问规则） | 静态场景 culling 结果正确（CPU 对照） |
 | 5. 接入渲染循环 + 回退 | 能力位选路：NVIDIA 走 preprocess/execute；RADV 走 `vkCmdDrawMeshTasksIndirectCountEXT`；同一 culling 输出 | 双 GPU 多 mesh 场景渲染正确，FPS 对比记录 |
 | 6. 文档 | 更新 AGENTS.md（隐式依赖条目 + 新模块表）；culling 排坑记入 `git:调试历史`（如有） | — |
 
@@ -293,4 +291,4 @@ DGC 路与重放路消费同一序列。详见 `git:phase7_devlog.md` 2026-09-09
 - 本地头文件：`/usr/include/vulkan/vulkan_core.h:23946-24011`（扩展块：enums/features/properties）、`:24020-24150`（structs）、`:24165-24235`（入口点）、`:7091/:2641-2642/:7176-7177`（COMMAND_PREPROCESS stage/access）
 - C++ wrapper：`vulkan.hpp:7416-7469`（raw 命令）、`:5806/:28286`（`vk::Device` 方法）、`:11118`（RAII）
 - 驱动实测：`vulkaninfo`（2026-08-22 本机双 GPU 基线 + 2026-09-24 Mesa 26.2.3 复核；现 RADV 无条件 advertise `descriptor_heap` 与 `device_generated_commands`，无需 `RADV_EXPERIMENTAL`）
-- 相关项目文档：`docs/nvidia_compatibility_report.md`（双驱动差异排查史）、`docs/DESCRIPTOR_HEAP_SPEC.md`（heap 排坑）、`docs/技术概念.md`（sync2 / push data / 缓冲访问规则）、`docs/archive/next_roadmap.md` Phase 7
+- 相关项目文档：`docs/nvidia_compatibility_report.md`（双驱动差异排查史）、`docs/DESCRIPTOR_HEAP_SPEC.md`（heap 排坑）、`docs/vulkan概念.md`（sync2 / push data / 缓冲访问规则）、`git:docs/archive/next_roadmap.md` Phase 7

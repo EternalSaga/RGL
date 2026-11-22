@@ -1,10 +1,5 @@
 # RT 资产与 LOD 调研（真实资产进光追的最便宜路径 + 四条前置的根因）
 
-> **状态**：调研（2026-10-27 夜立，RTGI 批 1 收满之后）。**结论已回写进 `docs/rtgi_plan.md` §9**
-> （§9.1 改判为"走路 A 则整条不用付"、§9.2 补"出厂态主画面恒全细节"、§9.3/§9.4 补根因与改哪里）。
-> **本文留的是那些结论的证据链**：来源/内容/生命周期的读码出处、代价表的公式、以及一份
-> **「明确没查清的东西」清单**——最后一节是本文的主要价值，不要只读结论。
->
 > ⚠ **本文是子 agent 产出、主 agent 抽查核实**。核实过的：`!mat.doubleSided` 闸门
 > （`render_list_impl.cppm:94`）、`levelD` 恒 0（`meshlet_lod.cppm:175`）、
 > `applyNormalMapTBN`（`normalmap.slang:54`）、`ObjectDraw::alphaDiscard`（`scene.slang:166`）、
@@ -286,4 +281,3 @@ python3 /tmp/opencode/analyze_bistro_glb.py                                     
 `uv handedness 82.00% negative (2322319/2832120)`、`vertex pool 138.4 MB`、`L0 indices 8.5 MB`、
 `vertex remap 11.9 MB`、`total 167.0 MB vs deindexed 407.8 MB`；python：引擎池 **3,111,330 三角 /
 448.0 MB**、DS **6 材质 / 279,210 三角**、MASK **10 材质 / 165 prim / 286,972 三角**。
-

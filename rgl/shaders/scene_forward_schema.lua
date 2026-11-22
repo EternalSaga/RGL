@@ -1,7 +1,7 @@
 -- scene_forward_schema.lua
 -- scene data 头契约（单灯头 @0-48）：scene.slang 的 SceneLight struct 经 C API 反射
 -- 生成 C++ struct（generated/scene_forward_types_generated.cppm），替换 vkresources.cppm
--- 原手写 LightDataGpu（双源消除，见 docs/archive/slang_api_reflection_research.md）。
+-- 原手写 LightDataGpu（双源消除，见 git:docs/archive/slang_api_reflection_research.md）。
 -- SceneLight = scene data 头 @0-48（shader 端 readSceneLight 消费，取共享 eyePos/ambient）。
 return {
     -- 前向头 struct（C API 实查布局，逐字段 offsetof static_assert；schema 降为提取清单 +

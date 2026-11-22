@@ -194,7 +194,7 @@ std::expected<void, Error> applySceneDefaults(
 	if (s.ao && !cfg.aoStrengthOverridden)
 		mergeAo(cfg, *s.ao);
 
-	// 生效证据（申报 ≠ 发射权：合并到底改没改，日志要读得到，不能只靠截图反推。
+	// 生效证据（谁申请不等于谁执行：合并到底改没改，日志要读得到，不能只靠截图反推。
 	// 六枚标志与**最终来源**一起打出来 = 一眼看出"sidecar 有值但被全局压掉"这种最容易误判的形态）
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("scene defaults: ← {} 已合并（全局显式标志 envSrc={} envInt={} light={} "

@@ -13,7 +13,7 @@ import param_registry;  // ParamPage（参数页构建器返回类型，Phase 10
 namespace RGL {
 
 /**
- * IMGUI 调试面板层（Phase 10 批 10.1 骨架；docs/archive/phase10_plan.md §4）。
+ * IMGUI 调试面板层（Phase 10 批 10.1 骨架；git:docs/archive/phase10_plan.md §4）。
  *
  * 装配位置 = **上层调试胶水**（与截图落盘模块同层，允许认识 ECS/renderer；反向禁止）：
  * main 在 `!headless && diagnostics().imgui` 时构造本层并把
@@ -47,7 +47,7 @@ export class ImGuiLayer {
 	 * 建 imgui context + SDL3/Vulkan 后端（main 装配唯一调用点，帧循环开始前）。
 	 * 任一步失败 = 回滚已建部分 + 日志 + false（调用方按"无 UI 继续跑"降级）。
 	 * 字体在 context 建成后、后端 init 前加载（探测链见 impl kUiFontCandidates；
-	 * docs/archive/phase10b_plan.md 批 11b.1）。
+	 * git:docs/archive/phase10b_plan.md 批 11b.1）。
 	 * @param app 实例层（instance 句柄）
 	 * @param device 设备层（device/graphics queue/family）
 	 * @param swapchain 交换链（color format + imageCount）

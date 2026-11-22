@@ -84,7 +84,7 @@ def docs_markdown_files() -> list[str]:
 def doc_pointer_files() -> list[str]:
     """文档指针扫描面：白名单目录 × 白名单后缀 + 散文件（排除生成物/依赖/日志/文献）。
 
-    与 docs_markdown_files 的区别：那条服务 docs 状态头（只看 .md），本条要覆盖**代码注释里
+    与 docs_markdown_files 的区别：那条只扫 docs 的 .md，本条要覆盖**代码注释里
     的文档指针**（rgl/*.cppm、tests/、tools/、configs/*.lua 都写着 `docs/….md`）。
     """
     out = []

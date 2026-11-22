@@ -189,7 +189,7 @@ export std::string describeMissingRtPipeline(const OptionalFeatureSupport& opt) 
  * extendedDynamicState3DepthClipEnable 只是把旧扩展的 depth clip 静态状态"动态化"，
  * VUID-vkCmdSetDepthClipEnableEXT-depthClipEnable-07451 查的是旧扩展
  * VK_EXT_depth_clip_enable 的 depthClipEnable feature——只暴露 edS3 而无 base 的驱动上
- * 单条件放行 = 调用违 VUID（docs/archive/issue_history.md 2026-09 条目拍板"缺一即不调，
+ * 单条件放行 = 调用违 VUID（git:docs/archive/issue_history.md 2026-09 条目拍板"缺一即不调，
  * 干净降级"；vkrenderer 构造消费本门喂 StateKit，vkdevice 侧两 feature 结构条件链接同源）。
  * @param opt queryOptionalFeatures 探测结果
  * @return true = edS3 动态位与旧扩展 base 位齐备（才可动态调 vkCmdSetDepthClipEnableEXT）

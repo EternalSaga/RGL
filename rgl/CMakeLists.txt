@@ -28,7 +28,7 @@ rgl_shader_specialize(meshlet.mesh MESHLET_MESH_DEBUG_SPV MeshletDebugOffset mes
 rgl_shader_specialize(meshlet.mesh MESHLET_MESH_TINT_SPV MeshletTint meshlet.mesh_MESHLET_TINT model material scene scene_tables material_class)
 # forward-only frag（model/model_pbr/model_phong/model_pbr_ibl/model_vegetation/model_light）
 # 与天空盒（skybox.mesh/skybox.frag）已删（2026-10-18 图变体收敛刀②.2，
-# docs/archive/图变体收敛_plan.md §5：forward 图本体删除，绘制机制随刀②消失）。
+# git:docs/archive/图变体收敛_plan.md §5：forward 图本体删除，绘制机制随刀②消失）。
 # Phase 7 D1：deferred G-buffer 几何 frag（mesh 复用 model.mesh.spv，写 4 MRT，import scene 对象矩阵）
 # Phase 8 ③a：normal 贴图导数 TBN + ORM（normalmap.slang 契约，与已删除的 forward 路
 # 严格同源——历史对偶，见 git history @ < 2026-10-18）
@@ -165,7 +165,7 @@ rgl_shader(cull.comp CULL_SPV scene scene_tables cull_tables material_class)
 # 改契约不触发本 SPV 重编译（stale SPV 静默残留，check_shader_deps R1 点名）。
 rgl_shader(meshlet_cull.comp MESHLET_CULL_SPV meshlet_cull scene scene_tables material_class)
 # 批 11.3-1d：FTIZB IZB 创建 + priming（独立契约，头注释即布局真相；heap + shader object，
-# 消费侧 = vk_renderer 门控 sandwich，docs/archive/hfts_izb_plan.md）
+# 消费侧 = vk_renderer 门控 sandwich，git:docs/archive/hfts_izb_plan.md）
 rgl_shader(izb_create.comp IZB_CREATE_SPV)
 rgl_shader(izb_prime.comp IZB_PRIME_SPV)
 # 批 11.3-1d 后半：光空间保守光栅 mask pass（mesh 形态 = shadow.mesh 镜像 + 平摊三 uv）
@@ -186,7 +186,7 @@ rgl_shader(mip_gen.comp MIP_GEN_SPV)
 # Phase 8 批次 ④b：GGX 预滤波 env cubemap compute（独立契约 env_prefilter.comp.slang 头注释，
 # 无 import 契约文件；descriptor heap + shader object，mip_gen 变体，见 env_prefilter.cppm）
 rgl_shader(env_prefilter.comp ENV_PREFILTER_SPV)
-# 静态 shader DGC spike：per-entry 序列流扇出（docs/archive/radv_static_dgc_spike.md）。
+# 静态 shader DGC spike：per-entry 序列流扇出（git:docs/archive/radv_static_dgc_spike.md）。
 # 契约 = cull_tables.slang（与 cull.comp **同一份**元素类型，故本文件也零字节字面量）。
 rgl_shader(stream_fanout.comp STREAM_FANOUT_SPV cull_tables)
 # RTGI 批 2 刀 4：启动期一次性 ray query 命中探针（引擎第一个追射线的 pass）。契约 =

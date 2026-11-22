@@ -1,9 +1,5 @@
 # TAA 与 DiligentEngine / TAA-STAR 对账（改进空间）
 
-> 状态：**现行**（2026-11-11 起）。本文是自研 TAA 与两个参考实现的**源码对账 + 改进清单**；
-> 代码细节以 `rgl/shaders/taa.frag.slang` 文件头与 `docs/archive/phase13_plan.md` 为准，
-> 本文不复述推导。
->
 > 🔴 **本轮只做源码对账**，没有跑渲染读数：表里凡写「未验」的格子都是还没拿图像/指标验证过的，
 > 别当「没问题」读。
 >
@@ -217,7 +213,7 @@ Filament 对照（我们真正的作业本）：`filament/src/materials/antiAlia
 - 本仓对账文件：`rgl/shaders/taa.frag.slang`（881 行）、`rgl/taa_jitter.cppm`、
   `rgl/shaders/velocity.frag.slang`、`rgl/scene_config.cppm`（taa 段）、`configs/scene.lua`（taa 段）、
   `rgl/render_graph_decorate.cppm`（taa/velocity 装饰）。
-- 引用的本仓读数全部来自 `docs/archive/phase13_plan.md`（§1.10 基空间、§1.22 臂 13 三轴、
-  文末的未收口表）与 `docs/archive/taa_plan.md` §7；YCoCg 的记债在本仓 `taa.frag.slang:35-36`。
+- 引用的本仓读数全部来自 `git:docs/archive/phase13_plan.md`（§1.10 基空间、§1.22 臂 13 三轴、
+  文末的未收口表）与 `git:docs/archive/taa_plan.md` §7；YCoCg 的记债在本仓 `taa.frag.slang:35-36`。
   本文**没有**新跑读数。
 - 下一轮第一件事 = §5 第 1 条的上一帧深度 + 去遮挡；在此之前不动 `taa.frag` 的默认臂。

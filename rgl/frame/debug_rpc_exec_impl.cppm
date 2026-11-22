@@ -86,7 +86,7 @@ struct RpcWiring {
 	bool passToggleNext = false;     ///< 下一帧要置的状态（每帧取反）
 	// ── /decorate 动态能力探针（能力观测批 4）：会话状态本体在 debug_rpc_decorate ──
 	// 改图走 Renderer 既有复合事务（安全点执行），收单在帧边界、结果要下一帧才读得到；
-	// 探针**不新开一条写图路径**（申报 ≠ 发射权在运行期的形态）。
+	// 探针**不新开一条写图路径**（谁申请不等于谁执行在运行期的形态）。
 	DecorateSession decorate;
 };
 
@@ -144,7 +144,7 @@ RpcOutcome rpcHandleState(RpcWiring& w) {
 			{"recompiles", graph.recompiles},
 			{"lastRecompileUs", static_cast<double>(graph.lastRecompileNs) / 1000.0},
 		}},
-		// 能力段（能力观测批 1，docs/archive/能力观测_plan.md §3.2）：内容**一律从编译产物现算**，
+		// 能力段（能力观测批 1，git:docs/archive/能力观测_plan.md §3.2）：内容**一律从编译产物现算**，
 		// 与上面的 graph 段是两个口径（graph = 声明侧既有读数；capabilities = 这一帧实际
 		// 在画什么 + 每张图属 RT 建没建）。拼装是纯函数（判据 = tests/test_rpc_capabilities），
 		// 这里只做取数：编译图 + 脏位来源 + 逐附件问缓存（名单来自图，缓存只被问，§3.3）。
@@ -268,7 +268,7 @@ void rpcRequestBurstCapture(RpcWiring& w) {
  * 与 `/shot` 的**本质**区别不是省了几次往返，而是连续性：`/shot` 每张的帧号取决于
  * 请求落在帧首钩子前还是后（= 墙钟），`/shotburst` 的「下一张」由帧首结算钩子自己登记
  * （见 `rpcSettleShot`），该钩子先于 drawFrame ⟹ 第 N、N+1、N+2… 帧逐张采集。
- * 时域差分（相邻帧差）只有后者测得准（`imgqa temporal`，docs/archive/taa_plan.md §7 第 8 条）。
+ * 时域差分（相邻帧差）只有后者测得准（`imgqa temporal`，git:docs/archive/taa_plan.md §7 第 8 条）。
  *
  * 连续性只保证「相邻」，不保证「第几帧」——债-89：抖动相位 = Halton(绝对帧号)，起始帧
  * 随 HTTP 时序漂移 = 判据读数成彩票。`start_frame` 把起点也钉死：首张 = 第 N 帧，

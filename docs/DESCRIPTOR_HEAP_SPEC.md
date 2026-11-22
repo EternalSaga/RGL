@@ -1,7 +1,5 @@
 # VK_EXT_descriptor_heap 使用规范
 
-> **状态**：现行（descriptor heap 使用规范 + 排坑记录；代码示例以 2026-09-08 架构债务 1+2 重构后当前代码为准）
-
 ## 一、快速检查清单
 
 | 步骤 | 合规要求 | 文件位置 |
@@ -152,7 +150,7 @@ mappings[0].sourceData.constantOffset.heapArrayStride = descriptorSize;
 ```cpp
 // ① Host→GPU barrier（如果在 CPU 端修改了 heap 数据；必须在 beginRendering 之前）
 //    dst 须覆盖两个 heap + staging 读（sampler heap 有独立 access bit，
-//    漏设曾致采样恒 garbage，见 docs/archive/heap_texture_research.md）
+//    漏设曾致采样恒 garbage，见 git:docs/archive/heap_texture_research.md）
 vk::MemoryBarrier2 barrier{};
 barrier.srcAccessMask = vk::AccessFlagBits2::eHostWrite;
 barrier.dstAccessMask = vk::AccessFlagBits2::eResourceHeapReadEXT |
@@ -217,7 +215,7 @@ StructuredBuffer，`StructuredBuffer<uint>` stride = 16B」。**三条都不成�
 （补 `float _padding[2]` 凑 32）正是 git:调试历史「灰屏」(2026-06-24) 条目里点名的那个**陷阱**。
 
 **实测**（本机 slangc + 项目原 flags，`struct Vertex { float3 pos; float3 color; }`，
-C++ `sizeof` = 24；完整表 → `docs/archive/constantbuffer_迁移计划.md` §8.5）：
+C++ `sizeof` = 24；完整表 → `git:docs/archive/constantbuffer_迁移计划.md` §8.5）：
 
 | flags | SPIR-V 结构体名 | `color@Offset` | **ArrayStride** |
 |---|---|---|---|

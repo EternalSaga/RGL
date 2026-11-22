@@ -118,7 +118,7 @@ export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t c
  * 列表初始化，绝不在函数体内初始化；成员声明顺序 = 初始化依赖顺序（三个引用 →
  * allocator → depthImage → depthImageView → descriptorHeap / samplerHeap →
  * slot 分配段）。长生命周期 GPU 资源不得声明在 main() 局部块内——块尾析构 =
- * 第 0 帧起 GPU 采样已释放 VA（UAF 教训，见 docs/archive/heap_texture_research.md §12）。
+ * 第 0 帧起 GPU 采样已释放 VA（UAF 教训，见 git:docs/archive/heap_texture_research.md §12）。
  */
 export class Resources {
    public:

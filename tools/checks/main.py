@@ -85,7 +85,7 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         imgqa_selftest_checks, imgqa_selftest_readout,
                         jargon_counts, jargon_ratchet_checks, jargon_readout,
                         judgments_pointer_checks,
-                        docs_status_checks, forbidden_vulkan_checks, rt_exemption_scope_checks,
+                        forbidden_vulkan_checks, rt_exemption_scope_checks,
                         rg_enum_vocab_checks, rg_enum_vocab_readout,
                         retired_config_key_checks, retired_config_key_readout,
                         slang_load_bitcast_checks, meshlet_spec_checks,
@@ -324,7 +324,6 @@ def main() -> None:
         warnings.extend(slang_load_bitcast_checks())
         warnings.extend(meshlet_spec_checks())
         warnings.extend(modern_cpp_checks())
-        warnings.extend(docs_status_checks())
         warnings.extend(agents_doc_index_checks())
         warnings.extend(agents_index_status_checks())
         # 对话黑话棘轮收账（§16）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对。

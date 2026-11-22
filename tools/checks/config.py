@@ -267,22 +267,19 @@ RT_BOUND_TOKENS = frozenset({
 # C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）
 VULKAN_HPP_INCLUDE_FILES = {"rgl/gfx/rlvk.cppm"}
 
-# docs/** 状态头：文件前 N 行内须出现状态行（`> **状态**` / 行首 `状态：` 等）
-DOCS_STATUS_MAX_LINES = 10
-
 # AGENTS.md 文档指针反查（rules_text.agents_doc_index_checks，§1.6）：
 # ⚠ 原 `AGENTS_INDEX_EXEMPT_DIRS`（正查的索引豁免目录）已随正查一起退役（2026-10-15，
 # 用户拍板「AGENTS.md 不需要索引」）——别把它改回来，它服务的那半边判据不存在了。
 AGENTS_FILE = "AGENTS.md"
 
-# AGENTS「其他文档」条目禁状态摘要（rules_text.agents_index_status_checks，§1.9）：
-# 本节第一句就写「每篇文档头部带状态」，条目里再写一遍 = 给同一个状态开第二份副本 ⟹ 文档一推进
-# 就静默变错（实测抓到两条已漂，方向是误导）。§1.6 只对账文件名 ⟹ 加条目有奖励、摘要过期零惩罚
-# = 单向棘轮，本条把「摘要会漂」从节规变成机器判据。
+# AGENTS「其他文档」条目禁进度摘要（rules_text.agents_index_status_checks，§1.9）：
+# 条目里写日期 / 批次 / 进度 = 同一状态开第二份副本 ⟹ 文档一推进就静默变错（实测抓到两条已漂，
+# 方向是误导）。§1.6 只对账文件名 ⟹ 加条目有奖励、摘要过期零惩罚 = 单向棘轮，本条把「摘要会漂」
+# 从节规变成机器判据。
 # 只扫 bullet 行：`>` 引言块是**规则说明区**，那里写日期属于论证不属于状态（豁免靠形态不靠名单）。
 AGENTS_DOC_INDEX_SECTION = "其他文档"
 # 进度状态词：描述「这份文档/这条线走到哪了」的词。刻意不含「已删除/已回退/定案」这类
-# 对**稳定事实**的描述（`docs/archive/*_已删除.md` 那种写法不会误报）。
+# 对**稳定事实**的描述（`docs/*_已删除.md` 那种写法不会误报）。
 AGENTS_INDEX_STATUS_WORDS = ("已落地", "未开工", "挂起", "冻结", "未实施", "已结案",
                              "已反转", "已降级", "迁移完成", "立项开工", "不阻塞")
 
@@ -306,8 +303,10 @@ DOC_POINTER_SUFFIXES = frozenset({
 # qa/log/ 是历史调用台账（追加式日志，指针当时为真、不回改）。
 # docs/参考资料/ 是离线文献索引；third_party/ 是第三方依赖（含 git submodule 自带的
 # 文档），它们不是本仓维护面，指针失效不该由本仓的检查器判红。
+# docs/archive/ 已于 2026-11-22 整体删除（内容只在 git 历史里）；排除项保留，防止从 git
+# 恢复的旧目录被当成现行文档重新扫（归档指针按 `git:docs/archive/…` 引用）。
 DOC_POINTER_EXCLUDE_DIRS = ("tools/checks/", ".opencode/node_modules/", "qa/log/",
-                            "docs/参考资料/", "third_party/")
+                            "docs/参考资料/", "docs/archive/", "third_party/")
 # 路径形如 `<root>/….md` 的引用（rules_text 用它拼正则）——只认仓库根起的项目目录
 DOC_POINTER_REF_ROOTS = ("docs", "tools", "tests", "rgl", "qa", "cmake", "configs",
                          "third_party", "script_spike", ".opencode")
@@ -347,6 +346,8 @@ DOC_POINTER_BASELINE_COMMENT = (
 
 # 退役文档：文件名（含后缀）→ 退役理由 + 现在的归宿。名字**再次出现**即 error——
 # 删一份文档只有在全仓指针清零后才成立，而"从 git 里捞回来重建一份"是最容易复发的形态。
+# 归档目录已于 2026-11-22 整体删除（内容留 git）；引用形态 = `git:docs/archive/<文件>.md`，
+# 带 `git:` 前缀的路径不做存在性检查（见 rules_text.doc_pointer_checks 判定 1）。
 RETIRED_DOC_NAMES = {
     "调试历史.md": "全局调试时间线已于 2026-10-08 删除（原文 "
                    "`git log --all --first-parent -- <该文件>`）；教训就近写**当前任务文档**"
@@ -372,7 +373,8 @@ RETIRED_KEY_EXPLAIN_WORDS = ("删", "已删", "别名", "退役", "收敛", "历
 RETIRED_KEY_COMMENT_PREFIXES = ("//", "#", "--")
 RETIRED_KEY_EXEC_HINTS = ("--set", "just ")
 # 扫描面 = `fs.doc_pointer_files()`（含 docs 与代码注释，已排除 tools/checks/ 自身）再减下列：
-# - `docs/archive/` = **冻结的历史记录**（头部状态行写「历史（归档 …）」，§1.5 判据）。那里的配方是
+# - `docs/archive/` = **已整体删除的历史记录**（2026-11-22，内容留 git）。排除项保留，防止
+#   从 git 恢复的旧目录被当成现行配方扫描。那里的配方是
 #   「当时为真」的实测凭据，回改等于篡改记录（同 §1.7 排除 `qa/log/` 的理由：追加式台账不回改）；
 #   本规则只作用于**会被复制粘贴的现行配方**——两条动机（`mdi_plan` / `phase15_plan`）都是现行文档。
 #   实测（本机，落地当天）：不排除时命中 3 条，全部在 archive 的两个 ``` 块内（两条 cpp 设计草图
@@ -615,7 +617,7 @@ IMGQA_SELFTEST_DECL_COUNT_RE = r"(\d+)\s*条[\s\S]{0,24}?(?:testXxx 声明|测�
 # 谓词名单的真相源 = `render_graph.cppm` 的**命名约定**（导出自由函数 `graph<大写>(`）。
 # 🔴 名单不在本文件抄（抄名单反模式，AGENTS 明文）：抄一份「哪些是谓词」正是本规则要防的副本。
 # 反面教材 = `OffGraphSchedule::isSchedulable`：接口 + 实现 + 十几条单测都在，生产侧零调用者
-# ⟹「有查询面」被读成「已收口」。裁决句 → docs/archive/配置正交性_plan.md §5.2。
+# ⟹「有查询面」被读成「已收口」。裁决句 → git:docs/archive/配置正交性_plan.md §5.2。
 GRAPH_FACT_PREDICATE_SOURCE_FILE = "rgl/scene/render_graph.cppm"
 # 声明式（跨行）：`export <返回类型> graph<大写>(`。返回类型段不许吃 `;{}` ⟹ 防跨语句过匹配。
 GRAPH_FACT_PREDICATE_RE = r"^export\s+[^;{}]*?\b(graph[A-Z]\w*)\s*\("

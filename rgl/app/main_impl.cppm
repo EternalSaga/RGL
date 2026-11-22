@@ -47,7 +47,7 @@ import frame_draw_list;
 import render_graph;
 import ddgi_volume;  // DDGI M1-B：DdgiVolumeDesc / makeDdgiVolumeDesc / 四个 tile 常量
 import render_graph_config;
-import gate_lint;  // 门组合自检（启动期一次，docs/archive/gate_lint_plan.md §3-C）
+import gate_lint;  // 门组合自检（启动期一次，git:docs/archive/gate_lint_plan.md §3-C）
 import scene_config;
 import gltf_loader;
 import model_importer;
@@ -61,7 +61,7 @@ import camera_config;
 import runtime_config;  // 2026-09-08 env→配置：runtime.lua（headless/窗口模式）
 import diagnostics;      // diagnostics.lua 诊断单例（须先于一切 GPU 对象构造 setDiagnostics）
 import shadow_config;    // 批 N6a：configs/shadow.lua（阴影路线枚举）——本批**只回显不回灌**
-import profiler;         // Phase 9：帧循环 zone 收口 dump（docs/archive/phase9_plan.md 批 9.1）
+import profiler;         // Phase 9：帧循环 zone 收口 dump（git:docs/archive/phase9_plan.md 批 9.1）
 import gpu_profiler;     // Phase 9.2：GPU 时间戳会话（main 栈持有 = device 生命周期内）
 import imgui_layer;  // Phase 10 批 10.1：IMGUI 调试面板层（main 装配 = 唯一认识 imgui 的地方之一）
 import picking;  // PickingService（Phase 10 批 10.5 装配）
@@ -490,7 +490,7 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache, Resour
 }
 
 /**
- * 门组合自检（gate_lint 批 §3-C，docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
+ * 门组合自检（gate_lint 批 §3-C，git:docs/archive/gate_lint_plan.md）：启动期跑一次全量表。
  * 门在进程内不可变（setDiagnostics 全仓仅此一处运行期调用）→ 结论对全程权威。
  * 时序契约 = compileGraphOrThrow 之后（要图事实）、GPU 大对象装配之前（findings
  * 早于一切渲染日志，先于问题现场）。lint **不阻止启动**（诊断门不该让程序起不来）。
@@ -679,7 +679,7 @@ void enableAftermath() {
 
 /**
  * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
- * docs/技术概念.md §main 启动流）：
+ * docs/架构.md §main 启动流）：
  * 加载四配置（camera/scene/runtime/diagnostics；setDiagnostics 必须先于一切 GPU
  * 对象构造）→ renderGraphSelfCheck（纯 CPU 图算法回归守卫）→ 读 headless 与窗口尺寸 →
  * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
@@ -806,7 +806,7 @@ int main() {
 		// compileRenderGraph 校验 + barrier 布局链推导，任何图错误启动期
 		// 报错退出（Renderer 构造校验器兜底执行器可解析性）。
 		// 选路（2026-10-18 图变体收敛刀②）：文件有 attachments/passes = 自定义图，
-		// 否则 = 内建 deferred；variant 枚举与 forward 图本体已删（docs/archive/图变体收敛_plan.md）。
+		// 否则 = 内建 deferred；variant 枚举与 forward 图本体已删（git:docs/archive/图变体收敛_plan.md）。
 		// 批 14.6：TAA 图形态与 FSR 开关都是 aa 三态推导（原 scene.taaEnabled / fsr_upscaler
 		// 键已删）；velocityField 是纯派生件，唯一置点 = 解析期 `deriveVelocityField`
 		// （`aa=fsr` 或 `rtgi.nrd_shape`，两条来源）。
@@ -817,7 +817,7 @@ int main() {
 		if (auto* logger = RLLogger::getInstance())
 			logger->info("RenderGraph: {} attachments / {} passes compiled",
 				graphResult.graph.attachments.size(), graphResult.graph.passes.size());
-		// 门组合自检（gate_lint 批，docs/archive/gate_lint_plan.md §3-C）
+		// 门组合自检（gate_lint 批，git:docs/archive/gate_lint_plan.md §3-C）
 		runGateLint(configs.runtime, vkDevice, graphResult);
 		// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
 		// addLightEntry 供 Renderer 取 light 管线下标）；compiledGraph 此时保持存活（下方 move 进 Renderer）
@@ -827,14 +827,14 @@ int main() {
 
 		// CPU 解析 + GPU 上传 + 纹理 + ECS 注册：资产数据（buffer/slot/三角形数/管线条目引用、
 		// 纹理资产、材质资产）全部在 Resources 资产表（初始化层 owner，生命周期不依赖
-		// main 作用域——TexturePool 局部对象 UAF 教训，docs/archive/heap_texture_research.md §12.6/§12.7）
+		// main 作用域——TexturePool 局部对象 UAF 教训，git:docs/archive/heap_texture_research.md §12.6/§12.7）
 		// Phase 6 批次 5：scene.lua entities 列表 = 场景构成数据源（画不画 = entity 有无，
 		// ECS 规范 3；缺段兼容合成见 scene_config loader）。三段时序：A 解析 + GPU 上传
 		// 全部模型（顶点/纹理槽按段分配）→ B env 上传（**调用序契约 = 管线烘焙前**，
 		// env 纹理仍走纹理段，白纹理首槽由段首固定校验）→ C 管线烘焙
 		// + ECS 注册。CPU 解析产物（GltfModel）活到 C（unique_ptr 稳定地址）；资产数据
 		// （buffer/slot/纹理/材质）全部在 Resources 资产表（初始化层 owner——TexturePool
-		// 局部对象 UAF 教训，docs/archive/heap_texture_research.md §12.6/§12.7）
+		// 局部对象 UAF 教训，git:docs/archive/heap_texture_research.md §12.6/§12.7）
 		auto assets = uploadModelAssets(vkDevice, vkResources, samplers, assetTable, configs.scene,
 			configs.runtime.meshletAssets, meshletAssets, meshletGeometry);
 		// 场景默认的第二来源 = 资产 sidecar 的 `scene` 段（值在 models/*.rgl.lua，规则与判据
@@ -1006,7 +1006,7 @@ int main() {
 		GpuProfiler gpuProfiler(vkDevice);
 		bindGpuProfiler(&gpuProfiler);
 
-		// Phase 10 批 10.1：IMGUI 调试面板（docs/archive/phase10_plan.md §4）。装配门 = 有窗 &&
+		// Phase 10 批 10.1：IMGUI 调试面板（git:docs/archive/phase10_plan.md §4）。装配门 = 有窗 &&
 		// diagnostics.imgui（headless 天然关）；声明序在 backEnd 之后 = 析构序其先
 		//（后端 shutdown 需 device/swapchain 存活）。init 失败 = 日志 + 无 UI 继续（降级不崩）。
 		// 挂载点两处：InputFilter.consume（事件先手，WantCapture 门）+ Renderer 帧末扩展段
@@ -1028,7 +1028,7 @@ int main() {
 		// 声明序在 registry 块内其后 = 逆序析构先释放服务再毁 registry ctx 闭包。
 		auto pickingService = wirePicking(registry, vkResources, rtCache, backEnd.renderer);
 
-		// HTTP POST RPC 调试通道（Phase 10b 批 11b.2，docs/archive/phase10b_plan.md）：门 =
+		// HTTP POST RPC 调试通道（Phase 10b 批 11b.2，git:docs/archive/phase10b_plan.md）：门 =
 		// diagnostics.rpc（默认关；与 imgui 门独立，headless 也可用）。门关 / bind 失败
 		// 都降级 nullptr。声明序在 registry/assets/backEnd 之后 = 析构序其先 →
 		// try 块退出（帧循环已结束，configReloadTick 不会再跑）时 ~DebugRpcServer =

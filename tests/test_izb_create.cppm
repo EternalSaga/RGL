@@ -1,7 +1,7 @@
 module;
 /**
  * test_izb_create —— [gpu] 批 11.3-1c：IZB 创建 dispatch + early-Z priming
- * （docs/archive/hfts_izb_plan.md §4.1-1c；FTIZB 2015 pass3/4 的 spike 级验证）
+ * （git:docs/archive/hfts_izb_plan.md §4.1-1c；FTIZB 2015 pass3/4 的 spike 级验证）
  *
  * ## 这一层为什么单独测（不等 1d 真实场景）
  *

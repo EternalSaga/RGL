@@ -48,7 +48,7 @@ void logTexelResults(const void* mapped, uint64_t frame, size_t count) {
 				known.name, t[0], t[1], t[2], t[3]);
 		} else {
 			logger->error("texel canary (frame {}): {} texel (0,0) = {}/{}/{}/{} ≠ 已知值 {}/{}/{}/{}"
-				" —— 纹理被覆写或 BO 已死（freed/VA 复用，docs/archive/heap_texture_research.md"
+				" —— 纹理被覆写或 BO 已死（freed/VA 复用，git:docs/archive/heap_texture_research.md"
 				" §12.6/§12.7 的 UAF 签名）",
 				frame, known.name, t[0], t[1], t[2], t[3],
 				known.expect[0], known.expect[1], known.expect[2], known.expect[3]);

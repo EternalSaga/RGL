@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""动态能力探针矩阵量具（docs/archive/能力观测_plan.md §3.7，批 4 的探针消费者）。
+"""动态能力探针矩阵量具（git:docs/archive/能力观测_plan.md §3.7，批 4 的探针消费者）。
 
 干什么：起一次引擎（headless + `diagnostics.rpc` + **启动期 `diagnostics.picking=true`**，
 配置经临时目录注入，不碰仓库 configs 与 build 副本），把 **add/del × 全部 feature** 的矩阵

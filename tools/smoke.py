@@ -45,7 +45,7 @@ SPV 旧于源、或二进制旧于 .cppm 源 ⟹ 跑引擎之前就 FAIL，**磁
 ⚠ 一条随之而来的口径变化：`--sync` 档的 **hazard 条数随进程存活帧数走**（旧路拍完即退、新路跑到
 `/quit` 才退）——本机同一次构建实测 8 条 → 10 条，PASS/FAIL 不变（有 hazard 就红，零 hazard 才绿）。
 
-能力判据的数据源（能力观测批 2，`docs/archive/能力观测_plan.md` §3.5/§5）：velocity / ssr /
+能力判据的数据源（能力观测批 2，`git:docs/archive/能力观测_plan.md` §3.5/§5）：velocity / ssr /
 ssr_trace / taa 的 RT、render scale、后缓冲尺寸、FSR 的 context/时域/抖动，全部读引擎
 `GET /state` 的 JSON 回包（`render` / `capabilities` / `fsr` 三段），**不再从启动日志正则捞**。
 为此本工具自动在 staging 里打开 `diagnostics.rpc`（替换原行，端口 = 临时空闲口）。

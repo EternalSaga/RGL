@@ -1,7 +1,7 @@
 module;
 /**
  * test_rpc_capabilities —— `/state` 能力段拼装（rgl/debug_rpc_capabilities.cppm，
- * `docs/archive/能力观测_plan.md` 批 1）
+ * `git:docs/archive/能力观测_plan.md` 批 1）
  *
  * ## 被测契约（三句话）
  *
@@ -449,7 +449,7 @@ TEST_CASE("fsr 段：usable = false 时尺寸四键缺席而不是报 0（反向
 }
 
 TEST_CASE("捕获失败类别 → 状态码：两半边各钉一格，404 与 400 不许塌成一个") {
-	// 契约（docs/archive/能力观测_plan.md §4）：请求**点名**的东西不存在 = 引用解析失败 = 404（与未知
+	// 契约（git:docs/archive/能力观测_plan.md §4）：请求**点名**的东西不存在 = 引用解析失败 = 404（与未知
 	// 路由同族，引擎没有「尝试」可言）；参数越界 = 请求本身不合协议 = 400。
 	// 🔴 两条必须**不同**：塌成一个就等于把「能力事实」与「请求错误」混为一谈——用户 2026-10-19
 	// 定的原则（渲染能力不得用错误回包表示）禁止的正是这个混法。

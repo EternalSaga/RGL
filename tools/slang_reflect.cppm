@@ -15,7 +15,7 @@ import rllogger;
 namespace RGL {
 
 // Slang C API 反射封装（替代 slangc CLI → JSON 中间层）。
-// 调研结论见 docs/archive/slang_api_reflection_research.md。核心能力：查非资源 struct 的
+// 调研结论见 git:docs/archive/slang_api_reflection_research.md。核心能力：查非资源 struct 的
 // 编译器**实际**布局（size/align/字段偏移/字段类型，含跨模块）+ push constant 元素
 // struct + 全局资源 binding。flags 与 rgl/CMakeLists.txt SLANG_FLAGS 逐字一致
 //（-fvk-use-scalar-layout 是布局关键，经 processCommandLineArguments 原样传入）。
@@ -305,7 +305,7 @@ private:
 		// 被依赖 struct 同文件发射，"依赖先出"由 generator.cppm::generateCppmFromSlang 校验。
 		// 名字直取自 TypeReflection::getName()——**跨模块的 struct 也走这条路**（字段类型
 		// 是已解析的 TypeReflection，不经过 findTypeByName 的名字查找；跨文件可用性实测 →
-		// docs/archive/constantbuffer_迁移计划.md §9.8 批 R 行）。拿不到名字（匿名 struct / 空名）
+		// git:docs/archive/constantbuffer_迁移计划.md §9.8 批 R 行）。拿不到名字（匿名 struct / 空名）
 		// = 空串走既有 unmappable 失败路径——🔴 不兜底成别的类型：兜底 = 生成物按错布局
 		// 发字段而 [FAIL] 永远不响（本函数 default: return "" 存在的全部理由）。
 		case slang::TypeReflection::Kind::Struct: {

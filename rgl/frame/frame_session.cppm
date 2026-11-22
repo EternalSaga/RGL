@@ -97,7 +97,7 @@ export class FrameSession {
 	 *                   追踪"present 完成"（VK_KHR_swapchain_maintenance1）
 	 * 为什么是双 fence：单 fence 只挂 queueSubmit 时，triple-buffer（KWin）下 fence
 	 * 信号时 present 可能仍在异步等待，下一帧重用 semaphore 会违反 VUID-00067。
-	 * 见 docs/技术概念.md 的"双 Fence"一节。
+	 * 见 docs/vulkan概念.md 的"双 Fence"一节。
 	 */
 	void createSyncObjects();
 	/** 批量分配 kFramesInFlight 个 primary command buffer（每帧 slot 一个，

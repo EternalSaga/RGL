@@ -8,7 +8,7 @@ import model_types_generated;     // ModelVertex（48B 契约布局，model_sche
 
 namespace RGL {
 
-// 细线条抗锯齿靶（批 12.6 T4，docs/archive/taa_plan.md §6）——**程序化纯函数几何**，
+// 细线条抗锯齿靶（批 12.6 T4，git:docs/archive/taa_plan.md §6）——**程序化纯函数几何**，
 // 内存合成一份 `GltfModel` 走模型上传现成路（uploadModelMeshes + registerScene）。
 //
 // 为什么走模型路：旧的内建索引几何路把 mesh 输出写死 8 顶点 / 12 三角形（groupCount

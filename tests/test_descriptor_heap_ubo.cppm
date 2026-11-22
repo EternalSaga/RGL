@@ -112,7 +112,7 @@ module;
  *
  * ## dheap 4/5 是另一件事：StructuredBuffer 元素 stride 的设备端往返
  *
- * 搭本文件的夹具便车，但回答的是 **R3 红线撤销条件第 2 条**（docs/archive/constantbuffer_迁移计划.md
+ * 搭本文件的夹具便车，但回答的是 **R3 红线撤销条件第 2 条**（git:docs/archive/constantbuffer_迁移计划.md
  * §8.4）：8B 与 **44B**（非 16 倍数的奇数 stride）元素经 `StructuredBuffer<T>` 读元素 1/2，
  * 期望值走闭式解 `kStrideWordBase + (e*sizeof + b)/4`（C++ 侧只认反射生成物的 `sizeof` /
  * `offsetof`，与 shader 侧的 `ArrayStride` 是两条独立路径）。判据、变异红线声明与
@@ -883,7 +883,7 @@ TEST_CASE("dheap 3：反向对照 —— UBO 槽不写描述符，不得恰好�
 
 // ─── dheap 4/5：StructuredBuffer 元素 stride 设备端往返 ────────────────────────
 //
-// R3 红线（全禁 StructuredBuffer）撤销条件第 2 条（docs/archive/constantbuffer_迁移计划.md §8.4）：
+// R3 红线（全禁 StructuredBuffer）撤销条件第 2 条（git:docs/archive/constantbuffer_迁移计划.md §8.4）：
 // 「给 tests/ 的 gpu 套件加**实际在用的 stride**（8 / 44）的设备端往返用例——写已知模式到
 // 元素 1、经 shader 读回比对。理由：R3 的理由是一条**驱动/布局事实**，事实只能测，
 // 不能靠注释或推理定案。」

@@ -1,9 +1,9 @@
-"""纯文本样式规则：模块结构解析 + 分层/模块优先 + modern C++ + docs 状态头 +
-旧式 Vulkan API 名单（主进程直读源码，不走 libclang）。
+"""纯文本样式规则：模块结构解析 + 分层/模块优先 + modern C++ + 旧式 Vulkan API 名单
+（主进程直读源码，不走 libclang）。
 
 - text_checks：A3 分层零 entt + 点名禁止 import 边 + 模块优先（rgl/ 禁 .h/.hpp/.hh、
   .cpp 白名单、禁内部头 #include "）+ GMF STL 白名单 + 模块结构四条
-- modern_cpp_checks / docs_status_checks / forbidden_vulkan_checks /
+- modern_cpp_checks / forbidden_vulkan_checks /
   agents_doc_index_checks / agents_index_status_checks / doc_pointer_checks：见各自
   docstring 与 docs/风格检查规则.md §1–§2
 """
@@ -23,7 +23,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
                     DOC_POINTER_PATH_EXTS, DOC_POINTER_PATH_ROOTS,
                     DOC_POINTER_REF_ROOTS, DOC_POINTER_UPDATE_CMD,
-                    DOCS_STATUS_MAX_LINES, EXCLUDE_FILES,
+                    EXCLUDE_FILES,
                     EXPORT_NAMESPACE_EXEMPT, FORBIDDEN_EDGES,
                     FORBIDDEN_VULKAN_APIS, FORBIDDEN_VULKAN_MSG, JUDGMENTS_TABLE_GLOBS,
                     RT_BOUND_TOKENS, RT_PIPELINE_MARKER,
@@ -171,12 +171,12 @@ def text_checks() -> list[Warning]:
             if "ecs" in imps:
                 warnings.append(Warning(rel, imps["ecs"],
                     f"模块 '{name}' import ecs——底层渲染层不得依赖 ECS"
-                    f"（entity/component/system 归场景层，见 AGENTS.md 分层）"))
+                    f"（entity/component/system 归场景层，分层判据见 rgl/CMakeLists.txt 五份清单）"))
             for inc, i, _ in gmf_incs:
                 if inc.startswith("entt/"):
                     warnings.append(Warning(rel, i,
                         f"模块 '{name}' GMF #include <{inc}>"
-                        f"——底层渲染层零 entt（见 AGENTS.md 分层）"))
+                        f"——底层渲染层零 entt（分层判据见 rgl/CMakeLists.txt 五份清单）"))
         for target in sorted(FORBIDDEN_EDGES.get(name, ())):
             if target in imps:
                 warnings.append(Warning(rel, imps[target],
@@ -284,32 +284,12 @@ def modern_cpp_checks() -> list[Warning]:
     return warnings
 
 
-# ─── docs/** 状态头（§1.5）────────────────────────────────────────────────────
-
-_DOCS_STATUS_RX = re.compile(r"^(?:>\s*)?\**状态")
-
-
-def docs_status_checks() -> list[Warning]:
-    """docs/（含 archive/）.md 前 DOCS_STATUS_MAX_LINES 行内须有状态行。
-    接受 `> **状态**：` / `> 状态：` / 行首 `状态：`（含 `**状态（日期）**` 变体）。"""
-    warnings: list[Warning] = []
-    for rel in docs_markdown_files():
-        src = read_text(Path(ROOT) / rel)
-        if src is None:
-            continue
-        head = src.splitlines()[:DOCS_STATUS_MAX_LINES]
-        if any(_DOCS_STATUS_RX.match(ln.strip()) for ln in head):
-            continue
-        warnings.append(Warning(rel, 1,
-            f"缺状态行——docs 头部前 {DOCS_STATUS_MAX_LINES} 行须有 "
-            f"`> **状态**：现行/历史/调研/…`（见 AGENTS.md 其他文档）"))
-    return warnings
-
-
 # ─── AGENTS.md 文档索引双向对账（§1.6）───────────────────────────────────────
 
 # AGENTS 正文里指向 docs 的相对路径串（含中文名与 §引用前的路径）
-_AGENTS_DOC_PATH_RX = re.compile(r"docs/[0-9A-Za-z_\u4e00-\u9fff./\-]*\.md")
+# `git:` 前缀 = 原文只在 git 历史里（见 RETIRED_DOC_NAMES / docs/风格检查规则.md §1.7），
+# 不做存在性检查——它本来就该在磁盘上找不到。
+_AGENTS_DOC_PATH_RX = re.compile(r"(?<!git:)docs/[0-9A-Za-z_\u4e00-\u9fff./\-]*\.md")
 
 
 def agents_doc_index_checks() -> list[Warning]:
@@ -323,7 +303,7 @@ def agents_doc_index_checks() -> list[Warning]:
 
     **保留的半边**（反查，error）：`AGENTS.md` 里写出的 `docs/**.md` 磁盘上须存在——
     文档撒谎比缺文档更贵，这一条与"谁持有索引"无关，故不受正查退役影响。
-    通配写法（`docs/archive/*_已删除.md`）不作单文件判定。
+    通配写法（`docs/*_已删除.md`）不作单文件判定。
 
     AGENTS.md 读不到 → error 级**出声**而不是静默通过（"零警告"会被读成"指针干净"，
     同 rules_layers.py 失效也报 error 的取向）。
@@ -347,7 +327,7 @@ def agents_doc_index_checks() -> list[Warning]:
 
 # 仓库根起的项目目录 + 中文文件名 + §引用前的路径（同 §1.6 的形态，但扫全仓不止 AGENTS）
 _DOC_PATH_RX = re.compile(
-    r"(?<![\w/.-])((?:" + "|".join(re.escape(r) for r in DOC_POINTER_REF_ROOTS)
+    r"(?<![\w/.-])(?<!git:)((?:" + "|".join(re.escape(r) for r in DOC_POINTER_REF_ROOTS)
     + r")/[0-9A-Za-z_\u4e00-\u9fff./\-]*\.md)")
 
 
@@ -360,7 +340,8 @@ def doc_pointer_checks() -> list[Warning]:
 
     四条判定（均 error 级）：
     1. **悬空**：`<项目目录>/**.md` 磁盘上不存在。含通配（`*`）或 `~` 的写法跳过——
-       那是模式不是路径（`docs/archive/*_已删除.md`）。
+       那是模式不是路径（`docs/*_已删除.md`）；`git:` 前缀 = 原文只在 git 历史里，跳过
+       （归档目录已整体删除，统一形态 `git:docs/archive/…`）。
     2. **退役**：出现 `config.RETIRED_DOC_NAMES` 里的文件名（裸名或带目录都算）。
        删文档的复发形态是"从 git 捞回来重建一份"，只查悬空查不到（文件一回来指针就"有效"了），
        故退役名单单独点名，并在消息里给出**现在的归宿**。
@@ -517,6 +498,8 @@ def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None]:
       `.manifest.json`、`.mesh.slang`）。
     """
     s = span.strip()
+    if s.startswith("git:"):
+        return False, None
     if not s or any(c in s for c in _MODE_CHARS) or "=" in s:
         return False, None
     if any(c.isspace() for c in s):
@@ -1222,9 +1205,9 @@ _AGENTS_BATCH_RX = re.compile(r"批\s*\d+(?:\.\d+)?")
 def agents_index_status_checks() -> list[Warning]:
     """AGENTS「其他文档」的**索引条目**里不得出现日期 / 批次号 / 进度状态词。
 
-    **立论**：本节第一句就写「每篇文档头部带状态」，条目里再写一遍 = 给同一个状态开第二份副本，
-    而副本必然漂——推进文档的人不会记得同步 AGENTS，**漏一次就永久错**。实测抓到两条已漂且方向
-    是误导：一条把文档明写的「非反转」写成「已反转」，一条把已恢复推进的轴写成「挂起」。
+    **立论**：条目里写日期 / 批次 / 进度 = 同一状态开第二份副本，而副本必然漂——推进文档的人不会
+    记得同步 AGENTS，**漏一次就永久错**。实测抓到两条已漂且方向是误导：一条把文档明写的「非反转」
+    写成「已反转」，一条把已恢复推进的轴写成「挂起」。
     §1.6 只对账**文件名** ⟹ 加挂号有构建奖励、摘要过期零惩罚 = 单向棘轮。本条把「摘要会漂」
     从节规变成机器判据（判据不判"该不该写这条"，只判"是不是状态副本"）。
 
@@ -2102,7 +2085,7 @@ def graph_fact_predicate_checks() -> list[Warning]:
     - **传递存活**：被「已存活的谓词」在**函数体内**调用的谓词算活（`graphHasPassState` 的唯一
       问者是同模块的 `graphHasDeferredLight`，而后者有生产问者）。体边界用花括号配对取，
       不按文件粗算——按文件算会让两条**互相引用而都无人问**的死谓词彼此点亮 = 假绿。
-    - 零问者 = ERROR，处置二选一：接上问者，或删掉它（裁决句 → docs/archive/配置正交性_plan.md §5.2
+    - 零问者 = ERROR，处置二选一：接上问者，或删掉它（裁决句 → git:docs/archive/配置正交性_plan.md §5.2
       「无消费者的机制删除或降级，不挂号」）。**不是**来登记额度——本规则没有基线文件。
       （本规则落地当天就抓到两条自建的零问者谓词 `graphHasAttachment` / `graphPassIndex`
       ——「先建后找」正是它要拦的动作，S1b/S3 有问者了再长回来。）
@@ -2169,7 +2152,7 @@ def graph_fact_predicate_checks() -> list[Warning]:
     return [Warning(GRAPH_FACT_PREDICATE_SOURCE_FILE, 0,
         f"图事实谓词 `{n}` 生产侧零问者、也不在任何存活谓词的调用链上 = 机制常驻、收益悬空"
         "（反面教材 = `OffGraphSchedule::isSchedulable`：接口 + 实现 + 单测都在、生产侧没人问）。"
-        "处置二选一：接上问者，或删掉它（→ docs/archive/配置正交性_plan.md §5.2「无消费者的机制"
+        "处置二选一：接上问者，或删掉它（→ git:docs/archive/配置正交性_plan.md §5.2「无消费者的机制"
         "删除或降级，不挂号」）。🔴 本规则没有基线可登记——「先建后找」就是本条要防的形态。",
         "error") for n in SCAN_GRAPH_FACT_DEAD]
 

@@ -1,11 +1,5 @@
 # 去噪尾机制规格（clean-room：只来自公开论文，不含 NRD 代码）
 
-> 状态：**现行**（2026-11-15）。本文是给**实现 worker** 的唯一算法输入。
-> 🔴 **来源纪律**：本文全部算法来自公开论文/讲义（SVGF、A-SVGF、ReLAX、ReBLUR、Salvi 方差裁剪、
-> TRMV），用我们自己的记号重述。**实现 worker 不许打开 third_party/nrd、NRD-Sample、任何
-> fork/port/mirror、deepwiki 的 NRD 页、或 paraphrase NRD 代码的博客**。本文不贴任何 NRD 代码。
-> 论文出处见文末。读数台账在 `docs/nrd_shape_plan.md`，路线在 `docs/denoiser_completion_plan.md`。
-
 ## 0. 选定的指标与"不许跷跷板"的验收
 
 **主指标 = 湿面（wetground 机位）GI 链尾的 32×32 块 std（max 与 p99）**——它量"低频色块/斑块"，

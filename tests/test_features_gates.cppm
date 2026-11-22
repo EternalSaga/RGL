@@ -4,7 +4,7 @@ module;
  *
  * 为什么值得测：能力门是"这台驱动上这段代码到底会不会跑"的唯一裁决点，形态全是
  * 布尔组合——最适合穷举真值表。且本批就起源于一处**声明与代码分叉**：
- * docs/archive/issue_history.md 拍板 depthClip 门 = eds3 && base 双条件（VUID-07451
+ * git:docs/archive/issue_history.md 拍板 depthClip 门 = eds3 && base 双条件（VUID-07451
  * 查的是旧扩展 VK_EXT_depth_clip_enable 的 feature，只暴露 edS3 的驱动上单条件放行
  * = 调用违 VUID），而 vkrenderer_impl 只传了 depthClipEnable 单 bit。代码就范后
  * 把双条件钉进真值表，防止再次漂移。

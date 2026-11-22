@@ -624,7 +624,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 			compiledGraph.error().describe()));
 	// deferredMode = **图事实**（刀②）：编译图里有没有人在跑 deferred 光照。装配层据此
 	// 决定 G-buffer 槽 / light 条目 / HDR 链——消费图真值而非配置意图（旧 variant 双源
-	// 及其对账 lint 已随 `docs/archive/图变体收敛_plan.md` §4 拆除）。
+	// 及其对账 lint 已随 `git:docs/archive/图变体收敛_plan.md` §4 拆除）。
 	const bool deferredMode = graphHasDeferredLight(compiledGraph->passes);
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,

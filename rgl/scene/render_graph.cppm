@@ -29,7 +29,7 @@ export import :contracts;
 // （执行层）在录制期消费。barrier 自动推导 = 本模块核心：attachment 的布局链
 // 从 pass 声明的读写 usage 推导，执行器不再手写布局转换（Frostbite 第一代
 // 全自动图的唯一保留核心；aliasing/pass fusion/多线程录制明确不做，见
-// docs/archive/next_roadmap.md Phase 6）。
+// git:docs/archive/next_roadmap.md Phase 6）。
 //
 // 图的边界（哪些同步**不**进图）：
 //   - descriptor heap / sampler heap 的 host-write barrier 与 scene data
@@ -47,7 +47,7 @@ export import :contracts;
 //   storageImageWrite → General / ShaderWrite / ComputeShader
 //   （storageRead / storageWrite 两档无布局 = buffer 档专属，见 RgAttachmentKind::buffer）
 //
-// 帧首规则（与既有实践逐位对齐，见 docs/技术概念.md "colorToDrawBarrier 的
+// 帧首规则（与既有实践逐位对齐，见 docs/vulkan概念.md "colorToDrawBarrier 的
 // oldLayout"）：swapchain/depth 类 attachment 每帧首写 = oldLayout eUndefined +
 // src TopOfPipe/eNone（内容按 loadOp 重建，旧布局不关心）；offscreen（持久图）
 // 帧首 oldLayout = 上帧末真实布局（执行器跨帧追踪），src 仍 TopOfPipe/eNone
@@ -85,7 +85,7 @@ export enum class RgAttachmentKind : uint8_t {
 	//      `render_graph_impl.cppm` 的 `registerAttachment`。这条双向规则同时杀掉那五类诱惑
 	//      （scene data staging / heap host-write / pushData / 信号量 / fence 都不在表里），
 	//      而不是靠列黑名单（`docs/compute_调研.md` §6 D1 第 4 条）。
-	//   ③ **barrier 发射权仍在模块**（plan-only 红线，同文 §5.2）：模块走 `offgraph_sync`
+	//   ③ **barrier 仍由模块发**（plan-only 红线，同文 §5.2）：模块走 `offgraph_sync`
 	//      的边名发 barrier，图**一行命令都不代发**。
 	// 🔴 批次 B2-4③′（D5 动态图第一刀）起图是**脏驱动派生件**，本档随两条新契约走：
 	//   ④ 注册表**同名替换 = 尺寸漂移的正常路径**（不是冲突）：资源模块在 extent 漂移处
@@ -203,7 +203,7 @@ export struct RgAttachmentDesc {
 	//   ② 帧内必须至少有一个 pass 写它（否则永远读未初始化图，只能编译期抓）；
 	//   ③ 帧首读它的 barrier src 从 TopOfPipe/eNone 提到 **AllCommands/MemoryWrite**
 	//      ——跨 submission 的 RAW 依赖（kFramesInFlight=2 下帧 N 与 N-1 可重叠，
-	//      TopOfPipe 不建立任何依赖；论证见 docs/archive/taa_plan.md §2 gap ①）。
+	//      TopOfPipe 不建立任何依赖；论证见 git:docs/archive/taa_plan.md §2 gap ①）。
 	bool history = false;
 	// **compute 的 storage image 输出**（compute pass 档第二刀；仅 kind=offscreen 合法）：
 	// true ⟹ 执行器装配这张 RT 时额外加 STORAGE usage + 一个 `eGeneral` 的 STORAGE_IMAGE
@@ -1039,7 +1039,7 @@ export struct CompiledRenderGraph {
  * IZB 与 EVSSM 各写一份逐字相同的 `any_of` 现推）：消费方要的是"有没有人在跑 deferred
  * 光照 / 有没有 G-buffer 可消费"，不是"配置里 variant 写了什么"——自定义 Lua 图可以在
  * 内建 deferred 之外手写（或不写）light pass。原「两个真相源的分歧交给 gate_lint 交叉
- * 校验」随 variant 枚举删除（2026-10-18 刀②.1，docs/archive/图变体收敛_plan.md §4/§6.1-2：
+ * 校验」随 variant 枚举删除（2026-10-18 刀②.1，git:docs/archive/图变体收敛_plan.md §4/§6.1-2：
  * 没有消费者的真相源）——**图事实自此是这一判据的唯一来源**。
  * @param passes 编译图 pass 序列（`CompiledRenderGraph::passes`）
  * @return true = 图里有 deferred 光照 pass
@@ -1048,7 +1048,7 @@ export bool graphHasDeferredLight(std::span<const RgPassPlan> passes);
 
 // ── 图事实查询面（债-129 S1a）──────────────────────────────────────────────────
 // 「图里有没有 X」「X 的槽位是几」由本面**唯一**提供：配置层 / 装配层 / 工具层是消费者，
-// 不是申报点（裁决句 → `docs/archive/配置正交性_plan.md` §5.2）。此前 6 处消费者各写一份
+// 不是申报点（裁决句 → `git:docs/archive/配置正交性_plan.md` §5.2）。此前 6 处消费者各写一份
 // `find_if(attachments, name==…)`，两份 FSR 判据的条件集已经漂到不同（4 条 vs 3 条）。
 // 🔴 收口的是**编译图**上的现查；本模块自己的分区（`decorate` / `dynamic_render_graph`）另有
 // 吃 `RgAttachmentDesc` 的同族扫描——那是提供方看自己的数据，不是重复申报（要收得先把谓词
@@ -1210,13 +1210,13 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
 export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(const RgGraphDesc& desc);
 
 /** 缺省图 = forward HDR 链（defaultRenderGraph / defaultRenderGraphDesc）已删
- *  （2026-10-18 图变体收敛刀②.2，`docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有
+ *  （2026-10-18 图变体收敛刀②.2，`git:docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有
  *  attachments/passes = 自定义图，否则 = 内建 deferred」，forward 图在生产侧不可达后
  *  连本体一起删除；原 5-pass 图声明见本文件的 2026-10-18 之前版本，git history 可查）。
  */
 
 /**
- * offscreen 图变体已删（2026-10-18 刀①，`docs/archive/图变体收敛_plan.md` §0/§2：三段渲
+ * offscreen 图变体已删（2026-10-18 刀①，`git:docs/archive/图变体收敛_plan.md` §0/§2：三段渲
  * scene_rt + composite blit 的呈现图全仓零使用者；blit **机制**保留——Lua 词表仍可
  * 声明 blit pass，自定义图是它的生产者。原图声明见 `git show HEAD~:本文件`）。
  */
@@ -1389,7 +1389,7 @@ export bool graphDecoratedTooLate(const RgGraphDesc& desc);
  * 为何用"两图 + 帧末 copy"而不是单图原地：同 pass 读写同图 = feedback loop（编译期拒 +
  * Vulkan 非法）；静态图（启动期编译一次）也不能逐帧换附件角色。copy 代价 = 一次全屏
  * RGBA16F blit。双图奇偶交替可省掉它，但要执行器支持按帧跳 pass（侵入大）→ 记债
- * `docs/archive/taa_plan.md` §7 第 4 条。
+ * `git:docs/archive/taa_plan.md` §7 第 4 条。
  *
  * 与 picking / highlight 装饰的次序契约：本装饰**必须最后调**（在 highlight 之后），
  * 否则 highlight 插进 taa 与 tonemap 之间会让高亮吃不到时域滤波。

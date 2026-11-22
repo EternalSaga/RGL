@@ -1,12 +1,5 @@
 # Shader 变体与风格检查（立项）
 
-> **状态**：`现行`（2026-11-22 立项）。本文是 shader 侧「变体怎么表达、`#if` 什么时候才成立」
-> 的**定案记录**：分界判据（§1）、已落地与实测读数（§2）、剩余 `#if` 的豁免表与逐项接口差
-> （§3）、机器判据（§4）、后续批次（§5）、不做什么（§6）。
-> 规则条数的唯一真相源 = `tools/check_shader_deps.py` 的 R8/R9 与它们的两份基线 JSON
-> （`tools/checks/slang_preproc_baseline.json`、`tools/checks/slang_variant_baseline.json`）——
-> 本文不抄数字，抄一次漂一次。
-
 ## 0. 结论速览
 
 1. **变体的正确形态是编译期泛型特化**：入口写 `void main<V : I某Variant>(...)`，差异住在

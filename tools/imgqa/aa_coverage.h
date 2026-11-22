@@ -1,6 +1,6 @@
 #pragma once
 // 逐杆覆盖率对拍闭式（批 12.6 T4）——抗锯齿**质量**的判据，替代被推翻的屏幕空间逐帧差
-// （为什么后者不能用：docs/archive/taa_plan.md §7 第 10 条，反模式 `screen-space-l1-frame-diff`）。
+// （为什么后者不能用：git:docs/archive/taa_plan.md §7 第 10 条，反模式 `screen-space-l1-frame-diff`）。
 //
 // ## 原理（一句话）
 //

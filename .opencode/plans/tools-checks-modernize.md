@@ -138,7 +138,7 @@ tools/checks/
 3. 故意制造 1 条临时违规（或改阈值 `--func-threshold 50`）确认 Warning 字段路径活着
 4. `--strict` exit 1、非 strict exit 0
 5. 文档：
-   - `docs/技术概念.md §构建检查工具机制`：补三文件名 + `types.py` + Python 3.14
+   - `docs/检查机制.md §构建检查工具机制`：补三文件名 + `types.py` + Python 3.14
    - `docs/风格检查规则.md` 头部「判定 = rules.py」→ 三文件
    - `AGENTS.md` 构建节一句提及「工具要求 Python ≥3.14」
    - skill `rgl-new-module` 红线里若写 `tools/checks/rules.py` 则改指向

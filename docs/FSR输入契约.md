@@ -1,7 +1,5 @@
 # FSR 3.1.4 upscaler 输入契约（批 14.2）
 
-> **状态**：现行（`phase14_plan.md` 批 14.2 的交付物）
->
 > 版本锚点 = FSR **3.1.4**（`ffx_fsr3upscaler.h:36,41,46`），vendor 树
 > `third_party/fsr/vendor/`。下文路径省略该前缀；行号以该树为准。
 >

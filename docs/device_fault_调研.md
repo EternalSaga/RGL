@@ -1,7 +1,5 @@
 # VK_EXT_device_fault / VK_KHR_device_fault 调研（device lost 诊断 + masked fault 盲区）
 
-> **状态**：**现行（已落地）**。调研 + spec 语义双源核实 + 归档三 device lost 案例推演；集成模块 `rgl/device_fault.cppm` / `device_fault_impl.cppm` 已于 2026-10-20 债-140 取证批接入（`VK_KHR_device_fault` 优先、回落 `VK_EXT_device_fault`）。集成路径与实验顺序见 §9，落地读数见 `docs/债140_跨驱动与上游取证.md`。
-
 **日期**：2026-09-28
 **环境**：本机 AMD Radeon 8060S（RADV **STRIX_HALO**，RDNA 3.5），Mesa 26.2.3，device apiVersion 1.4.354；vulkaninfo/loader 1.4.357
 **权威来源**：本地 spec clone `Vulkan-Docs` **v1.4.360**（`xml/vk.xml` + `chapters/features.adoc` + `chapters/debugging.adoc` + `proposals/VK_*_device_fault.adoc`）与系统头 `vulkan_core.h` **v357** 交叉核实；**结构体字段以系统头为准**（AGENTS.md 惯例，spec clone 仅语义依据）
@@ -18,7 +16,7 @@ RGL 现行策略 = **device lost 即死**：`rgl/frame_session_impl.cppm` 三处
 （恢复代码 = 全代码库最不可测试的代码，见对话讨论），短板在**死得不明不白**：
 fence 超时路径对"GPU 为什么停了"零信息。
 
-归档（`docs/archive/`、`git:调试历史`）三个 device lost 案例：两个闭环但过程曲折
+归档（原文在 git：`git:docs/archive/`；另有 `git:调试历史`）三个 device lost 案例：两个闭环但过程曲折
 （依赖 root dmesg / 多日状态漂移分析 / 两轮误诊），一个**机理至今未闭环**
 （NV DGC push 挂死，`git:调试历史` 明确留待复查）。本文回答：
 **该扩展能不能、在多大程度上补上这个诊断盲区**。
@@ -174,7 +172,7 @@ canary 答"GPU 还活着吗"，masked fault 答"GPU 干了坏事但驱动帮你�
 
 ### 案例 C：TexturePool UAF（RADV，**已闭环；本机可重跑 = 流水线验证实验**）
 
-- 形态（`docs/archive/heap_texture_research.md` §3 状态段/§11/§12.6）：
+- 形态（`git:docs/archive/heap_texture_research.md` §3 状态段/§11/§12.6）：
   TexturePool 声明在 main() if 块内，块尾析构释放纹理 BO → 第 0 帧采样已释放 VA；
   **VA 未复用 = 读旧页"正常"，被复用 = TCP fault/全黑**；复现 `0x8001000fa000` /
   复跑相邻页 `0x8001000fb000`，首个 submit 即 device lost，2/2 确定性
@@ -232,9 +230,8 @@ canary 答"GPU 还活着吗"，masked fault 答"GPU 干了坏事但驱动帮你�
 ## 10. 关联文档
 
 - `docs/vulkan_extensions_2025_调研.md` §L54/L126-127 —— 本文的方向前身
-- `docs/archive/heap_texture_research.md` §11/§12.6 —— 案例 C 全过程与勘误
+- `git:docs/archive/heap_texture_research.md` §11/§12.6 —— 案例 C 全过程与勘误
 - `git:min_mesh_crash_已删除.md` —— 案例 A 最小复现墓碑（原 `min_mesh_crash/` 子项目 `516cf5a` 删除，代码见 git history；墓碑正文 = 根因结论指针 issue_history 2026-08-17 条目 + nvidia_compatibility_report §十）
 - `git:调试历史` 2026-09-10 两条 —— 案例 B（含未闭环存疑段）
 - `docs/nvidia_compatibility_report.md` —— 案例 A 跨驱动记录（其中机器表述待勘误）
-- `docs/技术概念.md §构建检查工具机制` / `docs/风格检查规则.md` —— 无关，但本文状态头
-  遵循 docs 状态行检查（`tools/checks/rules_text.py docs_status_checks`）
+- `docs/检查机制.md §构建检查工具机制` / `docs/风格检查规则.md` —— 与本文主题无关，仅作机制背景
