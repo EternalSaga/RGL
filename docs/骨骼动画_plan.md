@@ -323,8 +323,9 @@ scene data 与 mesh shader 顶点流。
   - shadow on/off 同帧差 **889 px**（全部在 Fox 腿/台阶附近），两帧之间影区差 60.95%；
   - 反向：`clip="NoSuchClip"` → 启动抛并列出 `['Survey','Walk','Run']`；删掉 `applyClip`
     退回绑定姿态后两帧 Fox 裁框 0 差分（且需关 `rtgi.realtime` 才能排除时域历史，读数已记）。
-- **残余**：`anim_fox` 没有可见地面——内建 cube 的 draw 已发出（两条 call：pipeline 2 的 cube
-  + pipeline 0 的 Fox）但在当前 deferred 图里不出像素；地面影区因此不可量，阴影蒙皮的证据
-  改走 Fox 自阴影/台阶影区 + SPIR-V 接线。内建 cube 是否本就不支持 deferred 图另案。
+- **地面影区没量到，但原因不是引擎缺陷**：`anim_fox` 里试过内建 cube，它在当前图里不出像素；
+  用户确认内建 cube 早已删除、程序化场景一律走 imgqa。这条是**探测走错了路径**，不记债；
+  地面阴影要验就在 imgqa 的程序化场景里做。本批阴影蒙皮的证据 = Fox 自阴影/台阶影区 +
+  SPIR-V 接线（四份 SPV 都声明 binding 58/59）。
 - 门禁：`just test` 1397 → **1398**（断言 535602）、`just gates` 五步全绿、出厂 `just smoke`
   p50 58.3 / p95 227.1 不变。
