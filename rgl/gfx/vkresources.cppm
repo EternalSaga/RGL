@@ -479,6 +479,18 @@ export class Resources {
 	[[nodiscard]] uint32_t diLightContentHash() const { return diLightContentHashValue; }
 
 	/**
+	 * 本帧的灯**位置**相对上一帧位移是否超过阈值（`updateDiLightBuffer` 每次现算）。
+	 *
+	 * 与 `diLightContentHash` 分开的原因：那个 hash 刻意只认身份（颜色/范围/类型），
+	 * 位置不进它——灯集合没变、只是灯挪了，索引仍然指着同一盏灯。但 DI 的 reservoir 里存的是
+	 * **上一帧那盏灯位置上选出的样本**，灯挪了之后这份历史就不是"同一个光照"的历史了。
+	 * 2026-11-23 实测：移动点光下 DI 亮区 p95 稳定少 3.1%（186.6 vs 静止 192.6），
+	 * 而 `historyValid` 只吃身份 hash ⟹ 灯位变化从不触发重置。
+	 * 这里给一条**只为"历史还算不算数"服务**的独立判据，不改变身份语义。
+	 */
+	[[nodiscard]] bool diLightsMoved() const { return diLightsMovedValue; }
+
+	/**
 	 * DDGI 的**探针数据** storage buffer 槽（`StructuredBuffer<float4>`，binding 55；
 	 * 三条 compute pass 与消费者共用**同一枚**槽）。
 	 *
@@ -885,6 +897,11 @@ export class Resources {
 	uint32_t diLightSlotValue = kNoDiLightSlot;
 	/** DI 灯身份 hash（0 = 未写过；Stage 4c-2 历史判据；语义见 `diLightIdentityHash`）。 */
 	uint32_t diLightContentHashValue = 0;
+	/** 本帧是否有灯的位置位移超过 `kDiLightMoveEpsilon`（门关恒 false）。 */
+	bool diLightsMovedValue = false;
+	/** 上一帧整份灯表（只读 position 做位移比较；最多 kDiLightMaxLights 槽，有上一帧才比较）。 */
+	std::array<GpuLight, 16> lastDiLights{};
+	uint32_t lastDiLightPositionCount = 0;
 	/** host-visible storage buffer（`kDiLightMaxLights × sizeof(GpuLight)`；门关 = 空）。 */
 	std::optional<VmaBuffer> diLightBuffer;
 	/** DI 灯 buffer 字节数（ensure 时写；门关 = 0）。帧层据此分配 staging 与拷贝区间。 */

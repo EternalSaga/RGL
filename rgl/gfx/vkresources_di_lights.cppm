@@ -119,6 +119,29 @@ std::expected<void, Error> Resources::updateDiLightBuffer(
 		std::memcpy(dst, lights.data(), static_cast<size_t>(n) * sizeof(GpuLight));
 	// flush 的是 staging：device buffer 由帧内 vkCmdCopyBuffer 写（recordDiLightCopy）。
 	vmaFlushAllocation(staging.allocatorBlock->handle, staging.allocation, 0, kDiLightBytes);
+	// 灯**位置**位移判定（与身份 hash 分开，理由见 `diLightsMoved` 声明处）：
+	// 逐槽比较 position.xyz，任何一个超过 1 mm 就置位。首次写入不算"动过"。
+	// 1 mm 的来历：本仓最小的真实灯位移（摆动灯 0.1× = 1.7 cm/帧）比它大一个量级，
+	// 而浮点噪声在毫米以下是逐位比较就能吃掉的范围；更细的阈值会把浮点抖动读成"灯动了"。
+	constexpr float kDiLightMoveEpsilon = 1.0e-3f;
+	bool moved = false;
+	if (lastDiLightPositionCount > 0) {
+		const uint32_t m = std::min(n, lastDiLightPositionCount);
+		for (uint32_t i = 0; i < m; ++i) {
+			const auto dx = lights[i].position.x - lastDiLights[i].position.x;
+			const auto dy = lights[i].position.y - lastDiLights[i].position.y;
+			const auto dz = lights[i].position.z - lastDiLights[i].position.z;
+			if (dx * dx + dy * dy + dz * dz
+				> kDiLightMoveEpsilon * kDiLightMoveEpsilon) {
+				moved = true;
+				break;
+			}
+		}
+	}
+	for (uint32_t i = 0; i < n; ++i)
+		lastDiLights[i] = lights[i];
+	lastDiLightPositionCount = n;
+	diLightsMovedValue = moved;
 	// 身份 hash（Stage 4c-2）：DI 历史 reservoir 存的是**灯索引**，本仓没有灯索引翻译表
 	// （规格 §9 第 13 行：identity + 灯身份 hash）⟹ 灯集合/顺序一变，旧索引可能指到别的灯。兜底 = 让
 	// temporal 丢一帧历史。**只 hash 身份字段**（count + color + range + type），不含
