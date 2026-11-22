@@ -796,6 +796,21 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
  * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）
  * → onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
+/** 诊断（`diagnostics.frame_stats > 0`）：每 60 帧打一行「引擎帧号 ↔ 光照帧号钟」。
+ *
+ * 为什么需要它：绕圈/摆动灯的位置是**帧号钟**的纯函数，而截图锚点是**引擎帧号**；两者不等价
+ * 时「同一灯位」的对照会错位到另一个角度上（2026-11-23 踩过：比较了两个不同灯位，把 3% 的
+ * 稳态能量差误判成测量错误）。标定一次就够，所以跟着诊断门走，默认零输出。 */
+static void logFrameClock(entt::registry& rg, uint64_t frame, bool enabled) {
+	if (!enabled || frame % 60 != 0)
+		return;
+	const auto* lightClock = rg.ctx().find<SceneLightClock>();
+	auto* clockLogger = RLLogger::getInstance();
+	if (clockLogger && lightClock)
+		clockLogger->info("frame clock: engine frame {} / light clock {}", frame,
+			lightClock->frameIndex);
+}
+
 std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
 	const RGL::AssetTable& assets,
 	std::function<void(uint32_t)> onFrame) {
@@ -909,6 +924,7 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 			onFrame(frame);
 		++frame;
 
+		logFrameClock(rg, frame, stats.n > 0);
 		stats.tick();
 	}
 
