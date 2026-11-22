@@ -1,6 +1,6 @@
 # 网格回合游戏 · 专属编辑器计划（第一形态）
 
-> **状态**：现行（2026-11-22 立；**计划，未开工**；UI 载体未裁决）。
+> **状态**：现行（2026-11-22 立；**计划，未开工**；UI 载体未裁决，倾向进程内 wxWidgets——spike 已完成，原生 Wayland 同窗（自建 `wl_subsurface`）已验证，XWayland 为可选兜底）。
 >
 > **一句话**：为「网格化、高度分层、野外网格移动、回合制魔法战斗、地图交互式解密、自动镜头站桩对话」
 > 的专属游戏做编辑器；编辑器不是通用 DCC，它必须与游戏规则共用同一套文档、判定和镜头求值。
@@ -219,10 +219,15 @@
 | 进程内立即模式 UI（如 ImGui） | 视口/输入/选中接入最直接；无跨进程延迟 | 复杂控件、时间线、中文 IME、布局与样式要自己堆；「难写」是真实成本 |
 | 外部进程编辑器（专用通道，非调试 RPC） | UI 技术自由（原生/Web 皆可）；文本与时间线控件成熟 | 需要推送事件、独立协议、视口呈现（共享纹理/串流）、进程生命周期、延迟 |
 | 嵌入式 Web UI | 控件生态强；跨平台 | 视口串流/WebGPU 集成；依赖更重 |
+| 进程内保留模式原生 UI（wxWidgets） | 视口 = 原生部件：零串流、拾取本地坐标；停靠（wxAUI）/代码编辑（Scintilla）/资源树/属性表控件成熟；中文 IME 走系统 | 时间线仍需自绘；Linux 拖 GTK3 依赖树。**Wayland 原生同窗须自建 `wl_subsurface`（普通子窗口没有独立 `wl_surface`；wxGLCanvas 同路线）；spike 已验：747 帧/62.6fps、VVL 0、7/7 锚点、3/3 稳定零协议错误、截图确认**。XWayland 为可选兜底。3.3 现代写法可用（wxUSE_STL/std 容器可选），老接口仅保留，消费侧风格由 source_checks 约束 |
 
 **架构约束（现在就可以定）**：如果走外部进程，编辑器通道必须是独立于调试 RPC 的
 **双向命令/事件通道**；调试 RPC 继续只做 QA/自动化（`/shot`、headless 对拍），
 两种生命周期不混。这条不是选型，是防止以后把两套东西缝在一起。
+反之走进程内（ImGui / wxWidgets）则 v1 **不需要独立编辑器总线**：编辑器直接调编辑内核；
+引擎→界面通知用 UI 库自带的线程安全投递（wx = `wxQueueEvent`，任意线程可投 GUI 线程），
+界面→引擎走命令队列，复用调试 RPC 已验证的「队列 + 帧边界执行器」线程纪律
+（`rgl/base/debug_rpc.cppm`：场景数据只被渲染线程碰）。
 
 ### 6.4 裁决时机与判据
 
@@ -232,6 +237,26 @@
 - **判据**：实现这些任务的工时/代码量、交互延迟、失败模式、调试难度、
   无头自动化是否仍可用。按真实任务评估，不按 hello-world 评估。
 - **记录**：裁决结果写回本节，附一次 spike 的读数与放弃理由；不把选型写进架构前提。
+- **当前 spike**（2026-11-22 起）：进程内 wxWidgets——Wayland 下 wx 原生句柄建 Vulkan surface、
+  双线程事件通知（`wxQueueEvent` + 命令队列）、视口 resize。代码在 worktree `spike_wx/`（一次性，
+  不进引擎构建）；读数落地后附在本节。
+- **spike 读数（2026-11-22，本机 KDE Wayland / AMD RADV；完整报告 = `spike_wx/REPORT.md`）**：
+  - XWayland + 引擎线程渲染 + MAILBOX：622 帧 / 62.6fps，事件 quiet p50 9.8µs / p99 63.3µs，
+    VVL 0，锚点 8/8；GUI 线程渲染对照 571 帧 / 57.5fps；FIFO 对照 573 帧 / 57.6fps
+    （Draw 内等 vblank 16.3ms/帧）。
+  - Wayland 原生 + 引擎线程 + MAILBOX：574 帧 / 55.5fps，quiet p50 9.9µs / p99 28.1µs，
+    VVL 0，锚点 8/8；稳定性 3+3（chrome / nochrome）**6/6 全绿、零协议错误**。
+  - **结构事实（更正初判）**：Wayland 原生下普通 wx 子控件 `wl_surface` == 顶层 `wl_surface`
+    （GTK 不给普通子窗口独立 surface）⟹ **普通子窗口路径**不成立。但 Wayland 官方嵌入机制 =
+    `wl_subsurface`：本仓 wx 3.3.3 的 `wxGLCanvas` 在 Wayland 下就是自建 `wl_surface` +
+    `wl_subcompositor_get_subsurface` + `set_desync` + 空输入区域（wx 源码 `src/unix/glegl.cpp`）。
+    ⟹ 同窗原生 Wayland 可行，且 **spike 已验（2026-11-22）**：自建 subsurface 视口
+    747 帧 / 62.6fps、事件 quiet p50 5.3µs、VVL 0、7/7 锚点、3/3 稳定零协议错误；
+    resize extent 1800x1220 ↔ 1800x800 走通；截图确认洋红三角形真的显示在 wx 窗口内；
+    ASAN 无内存错误（仅 fontconfig 一次性缓存）。X11/XWayland 子窗口路径也已验（622 帧/62.6fps）。
+  - 线程模型验证：GUI 线程不碰 GPU 时 `wxQueueEvent` p50 5–10µs；命令队列 60fps 帧边界 drain 零丢失。
+  - ASAN：无内存错误；LeakSanitizer 仅报 fontconfig 一次性缓存（第三方）。
+  - 未验到：中文 IME（原生 Wayland / XWayland 均未测）、分数缩放（GDK 整数 scale vs 合成器实际缩放）、真实引擎集成、HDR / 色彩管理。
 
 ## 7. 分层落点（逻辑层，不锁模块名）
 
@@ -387,7 +412,7 @@ GUI 不是开工前提。这也让 UI 载体的裁决可以晚到 E3，而不阻
 1. 队伍是否排队跟随？8 向 + 变速下跟随是独立系统；本文建议 v1 单队长，跟随后置。
 2. 视觉地形用模块化悬崖/楼梯资产，还是高度网格 mesh？本文建议模块化，逻辑层不依赖视觉。
 3. doc 文件格式（Lua/JSON/二进制）——要求已定：确定性、可 diff、带版本、可往返；格式 E1 定。
-4. UI 载体——E3 前裁决；候选与判据见 §6。
+4. UI 载体——E3 前裁决；候选与判据见 §6。当前倾向进程内 wxWidgets（视口零串流）；spike 已完成（2026-11-22）：XWayland 下同窗面板 + Vulkan 视口稳定；**原生 Wayland 同窗自建 `wl_subsurface` 也已验（747 帧/62.6fps、VVL 0、7/7 锚点、3/3 稳定、截图确认）**，XWayland 是可选兜底（§6.4）。web 外壳已放弃（§14）。
 5. 中文文本/IME、语音/音频是否进 v1 对话？本文建议文本进 v1，语音留 id。
 6. 多地图/世界流式加载？本文建议单图加载 + 地图间切换；不碰流式。
 7. 对角步遇单侧阻挡：直接拒绝还是回退主轴滑步？本文建议控制器回退主轴，规则层只回答 canStep。
@@ -420,4 +445,9 @@ GUI 不是开工前提。这也让 UI 载体的裁决可以晚到 E3，而不阻
 | 2026-11-22 | 战斗不吃高度；战斗按平地竞技场做 | 用户拍板，不重开 |
 | 2026-11-22 | 编辑器 = 竖切，不是一层；doc/runtime/rules/presentation 四分 | 本文架构前提 |
 | 2026-11-22 | UI 载体暂不裁决；先做无头编辑内核，E3 前按固定任务 spike | 本文架构前提 |
+| 2026-11-22 | 放弃 web 外壳（视口串流 + node 工具链取舍过多）；node 可接受但随 web 一并搁置 | 用户方向 |
+| 2026-11-22 | 进程内 wxWidgets 列为 UI 候选：视口 = 原生部件零串流；事件循环 = `wxQueueEvent` + 命令队列（复用调试 RPC 线程纪律）；进程内 ⇒ v1 无需编辑器总线 | 方向倾向，待 spike |
+| 2026-11-22 | wx 消费侧硬约束：**禁止任何 wx 宏**（事件表 / `wxIMPLEMENT_APP` 等），事件一律 `Bind` + lambda/std::bind；避免 wx 老式 API，优先 C++ 标准库，wx 类型只出现在 API 边界；例外须点名 | 用户死命令 |
+| 2026-11-22 | wx spike 结论：XWayland 下同窗面板 + Vulkan 视口稳定（622 帧/62.6fps、quiet p99 63µs、锚点 8/8）；Wayland 原生普通子窗口无独立 `wl_surface`，同窗须自建 `wl_subsurface`（wxGLCanvas 同路线；随后已 spike 验证，见下行） | spike 读数，见 §6.4 |
+| 2026-11-22 | 原生 Wayland 同窗验证：自建 `wl_subsurface` 视口 747 帧/62.6fps、VVL 0、7/7 锚点、3/3 稳定零协议错误、截图确认；HDR/色彩管理路径保留（XWayland 会丢） | spike 读数，见 §6.4 |
 | 待定 | doc 格式、模块名、队伍跟随、视觉地形形态、步进中途改向 | 开放问题，见 §12 |

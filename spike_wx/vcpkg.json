@@ -1,0 +1,16 @@
+{
+  "name": "spike-wx-vulkan-viewport",
+  "version": "0.0.1",
+  "dependencies": [
+    {
+      "name": "wxwidgets",
+      "default-features": false
+    },
+    {
+      "name": "gtk3",
+      "features": [
+        "wayland"
+      ]
+    }
+  ]
+}
