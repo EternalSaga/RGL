@@ -53,8 +53,10 @@ import argparse
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -274,15 +276,40 @@ def port_free_or_die(port: int) -> None:
         smoke.fail(f"端口 {port} 上已有 RPC 应答——先退掉在跑的 rgl（pgrep -x rgl），并行跑不可信")
 
 
+def clear_staging(dst: Path) -> None:
+    """清空 staging 目录（`--repeat` 每次起跑都重建）。
+
+    🔴 目录要 `rmtree`：`unlink()` 对 `scenes/` 抛 `IsADirectoryError`，第二次起跑死在清理
+    这一步（实测），症状看起来像"引擎起不来"。`selftest` ⓪ 用临时目录钉两条。
+    """
+    for old in dst.glob("*"):
+        if old.is_dir():
+            shutil.rmtree(old)
+        else:
+            old.unlink()
+
+
+def copy_config_base(base: Path, dst: Path) -> None:
+    """把配置基准目录铺进 staging：文件逐字节、**子目录递归**。
+
+    🔴 子目录那半是承重的：`configs/scenes/<name>.lua` 是场景档层（2026-11-22 入库），工厂配置的
+    `scene_profile` 在 staging 里找不到档会启动期硬失败。本函数只拷文件时 `just cpu` 全臂起不来
+    （实测：`scene profile: 文件不存在 .../.cpu/scenes/bistro_exterior.lua`）。纪律与
+    `smoke.stage_configs` 同一条；`selftest` ① 用临时目录钉这个行为。
+    """
+    for f in base.iterdir():
+        if f.is_file():
+            (dst / f.name).write_bytes(f.read_bytes())
+        elif f.is_dir():
+            shutil.copytree(f, dst / f.name, dirs_exist_ok=True)
+
+
 def stage(arm: str, window: int) -> Path:
     """铺一次性配置：出厂 configs/ + profiler/rpc 门 + 本臂补丁（每次重建，跑完不残留）。"""
     base = ROOT / "configs"
     STAGING.mkdir(parents=True, exist_ok=True)
-    for old in STAGING.glob("*"):
-        old.unlink()
-    for f in base.iterdir():
-        if f.is_file():
-            (STAGING / f.name).write_bytes(f.read_bytes())
+    clear_staging(STAGING)
+    copy_config_base(base, STAGING)
     # profiler 窗口与 RPC 是本工具的**测点本身**，不是臂内容器。
     smoke.patch_lua(STAGING / "diagnostics.lua", "profiler", str(window))
     smoke.patch_lua(STAGING / "diagnostics.lua", "rpc", "true")
@@ -673,10 +700,11 @@ def selftest() -> int:
 
     为什么 Python 工具也要自检：`just test` 只覆盖 C++ 侧，而本文件的纯函数那半（带 / 判据 /
     代表跑 / 缺测）没有断言就等于没有——判据被改坏是**静默的**（照样出一张表，只是把不可 A/B 的
-    指标印成"可 A/B"，正是本工具要防的那类错）。三条锚：
+    指标印成"可 A/B"，正是本工具要防的那类错）。四条锚：
       ① 台账那组数（债-112）：`frame_p50` 跨 0.69ms 必须判不可、`shadow`/`geometry` 必须判可；
       ② **默认口径逐字不变**：n=1 时 `report_arm` 的输出必须与 `report` 逐字节相同（带表一行都不许漏进默认路径）；
-      ③ 样本不足不许伪装成"很稳"：n<2 不出带、n=2 不出判据。
+      ③ 样本不足不许伪装成"很稳"：n<2 不出带、n=2 不出判据；
+      ④ 配置基准的**子目录**（`configs/scenes/` 场景档层）必须拷进 staging。
     """
     bad: list[str] = []
 
@@ -734,6 +762,22 @@ def selftest() -> int:
     two = [b for b in out2["bands"].values() if b["n"] == 2]
     check("n=2 只印带不印 A/B 结论", bool(two) and all(b["verdict"].startswith("样本不足")
                                                   for b in two))
+
+    # ⓪ 配置基准拷贝：**子目录必须跟着进 staging**（2026-11-22 场景档层入库后实测 `just cpu`
+    #    全臂起不来：`scene profile: 文件不存在 .cpu/scenes/bistro_exterior.lua`）。这条锚用
+    #    临时目录造一个 `scenes/` 子目录，钉的是"只拷文件"那版会红。
+    with tempfile.TemporaryDirectory() as td:
+        src, dst = Path(td) / "src", Path(td) / "dst"
+        (src / "scenes").mkdir(parents=True)
+        dst.mkdir()
+        (src / "runtime.lua").write_text("aa = \"off\"\n", encoding="utf-8")
+        (src / "scenes" / "bistro_exterior.lua").write_text("entities = {}\n", encoding="utf-8")
+        copy_config_base(src, dst)
+        check("配置基准拷**目录**（scenes/ 场景档层，只拷文件会让 just cpu 全臂起不来）",
+              (dst / "runtime.lua").is_file() and (dst / "scenes" / "bistro_exterior.lua").is_file())
+        clear_staging(dst)
+        check("staging 清理能删**目录**（只 unlink 文件 = --repeat 第二次起跑死在 IsADirectoryError）",
+              not any(dst.iterdir()))
 
     # ① 台账锚（债-112 同代码四跑：`frame_p50` 跨 0.693ms；GPU zone 的 shadow 合计跨 0.014、
     #    geometry 跨 0.019 → `docs/mdi_plan.md` 原文"而 GPU zone 四次波动 0.014ms"）。
