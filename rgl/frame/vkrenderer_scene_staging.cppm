@@ -1,0 +1,302 @@
+module;
+#include <vulkan/vulkan.h>  // VK_* 宏/C 函数（与 vkrenderer:impl 同源；rlvk 不含宏）
+#include <vk_mem_alloc.h>   // VmaAllocationCreateInfo
+#include <glm/glm.hpp>      // glm::mat4/vec4（原 :impl 的 GMF 同名头，纯搬移保持可见性）
+#include <fmt/format.h>
+module vk_renderer:scene_staging;
+
+import vk_renderer;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import rlstd;
+import rlvk;
+import rllogger;
+import vkerror;
+import vk_device;
+import vk_resources;
+import scene_data;  // kSceneData* 布局常量 + 三张表写端接缝 + writeSceneSentinels
+import frame_draw_list;  // FrameDrawList / SceneFrameData / writeRtgiRegion
+import scene_forward_types_generated;  // SceneHeaderBlock / ObjectMatrix / 各类 typed block
+import lights_types_generated;  // LightArrayBlock
+import material_types_generated;  // DrawArgs
+import VmaRaii;
+import profiler;  // zone("drawFrame.staging")
+
+// scene data staging 写入分区（B1a 按职责拆出；先例 = vkrenderer:draws 从 :passrec 拆出）。
+//
+// ## 为什么这是一条缝（判据 = 数据流的输入/输出类型 + 失效形态，不是文件余量）
+// 本分区只回答一件事：**每帧 FrameDrawList.sceneData 怎么变成 host-visible staging 的字节**
+//（分配 ring + 一次性哨兵 + 逐区写入 + DI 灯 buffer 门控写）。`:impl` 的其余部分是**帧与 pass
+// 的编舞 / 设备对象生命周期**：失效形态是命令流顺序错、资源没建/早析构；这里的失效形态是
+// 某个区写到错基址、越界踩哨兵、逐字段布局漂移——两者的归因路径与测试入口都不同（后者有
+// scene_data / frame_draw_list 的无设备写端接缝可单测）。
+// 触发点 = `:impl` 实测 489/500 代码行贴线，而 B1a 又要在 staging 里追加两张表的写入。
+// 纯搬移：三个函数的非注释行多重集与搬前逐行一致（落盘快照 /tmp/opencode/b1a_before_staging_lines.txt）。
+// 拆出的理由同时登记在 rgl/CMakeLists.txt 的 rlframe FILE_SET。
+
+namespace RGL {
+
+void Renderer::createSceneStaging(RGL::Resources& vkResources) {
+		for (auto& staging : sceneStaging) {
+			vk::BufferCreateInfo info{};
+			info.size = kSceneDataBytes;
+			// eShaderDeviceAddress：createBufferWithAddress 无条件查询地址（staging 实际
+			// 不用，usage 缺位会被 VVL 拦下 vkGetBufferDeviceAddress 报错）
+			info.usage = vk::BufferUsageFlagBits::eTransferSrc |
+				vk::BufferUsageFlagBits::eShaderDeviceAddress;
+			VmaAllocationCreateInfo alloc{};
+			alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+			alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+				VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+			VmaAllocationInfo allocData{};
+			auto result = vkResources.getAllocator().createBufferWithAddress(
+				vkDevice.getDevice(), info, alloc, &allocData, "renderer/scene_staging");
+			if (!result)
+				throw std::runtime_error(fmt::format(
+					"Renderer: scene staging alloc failed: {}", result.error().describe()));
+			staging = std::move(*result);
+			// 批 T0（§9.9 替代护栏）：表尾毒化哨兵元素**只在这里写一次**。之后 writeSceneStaging
+			// 每帧只写各区有效段、永不碰哨兵字节，而每帧是 kSceneDataBytes 全量 vkCmdCopyBuffer
+			// ⟹ 毒值随每次拷贝进 device buffer（GPU-AV 在本架构不可用，越界读只能靠这个变"必炸"）。
+			writeSceneSentinels(
+				std::span<std::byte> { static_cast<std::byte*>(staging.getMappedData()),
+					kSceneDataBytes });
+		}
+	}
+// （recreateSwapchainAndDepth 已随手术 4 迁 frame_session_impl.cppm）
+ 	/** drawFrame 定义（整体流程见接口声明 + 类头；逐步骤注记见体内 ①~⑮）：
+	 * 双 fence wait/reset → acquire（100ms 超时跳帧）→ ③.5 scene staging 写
+	 *（头 128B + 矩阵表 + 灯数组尾区）→ ⑥ heap barrier（3 dst flag）+ ⑥.5 scene 拷贝
+	 *（kSceneDataBytes 全量——**字节数不在注释里抄**，真相源 = scene_data.cppm 的
+	 * `static_assert(kSceneDataBytes == …)`，抄一份就多一个会漂的真相）
+	 * → ⑦ heap/sampler heap 绑定 → ⑤ 逐 pass（barrier 物化 /
+	 * beginRendering / applyDynamicState / 段内逐 draw / blit / drawLight）→ ⑪.5 帧内
+	 * 捕获回读 → ⑫ presentTransition → ⑬ submit（waitStage = 图派生）→ 捕获搬移 →
+	 * ⑭ present（present fence）→ ⑮ 帧 slot 推进。 */
+	std::expected<void, Error> Renderer::updateDiLightsIfEnabled(const FrameDrawList& list) {
+	// 门关 = 首行早退：不读字段、不碰 buffer（buffer 也未分配）。构造性保证同 nrd 门关。
+	if (!rtgiDi)
+		return {};
+	if (auto updated = resources->updateDiLightBuffer(
+			list.sceneData.diLightArray, list.sceneData.diLightCount); !updated)
+		return updated;
+	if (!diLightsLogged) {
+		diLightsLogged = true;
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("rtgi: di lights first frame count={} / slot {} / "
+				"slot0.type={} color=({},{},{}) / slot1.type={} color=({},{},{})"
+				"（门 rtgi.di；light.frag binding 57 消费点光直出）",
+				list.sceneData.diLightCount, resources->diLightSlot(),
+				list.sceneData.diLightArray[0].params.y,
+				list.sceneData.diLightArray[0].color.x,
+				list.sceneData.diLightArray[0].color.y,
+				list.sceneData.diLightArray[0].color.z,
+				list.sceneData.diLightArray[1].params.y,
+				list.sceneData.diLightArray[1].color.x,
+				list.sceneData.diLightArray[1].color.y,
+				list.sceneData.diLightArray[1].color.z);
+	}
+	return {};
+}
+
+/**
+ * scene data 的**表/数组类区**写端接缝（从 writeSceneStaging 按职责拆出）：对象矩阵 / MVP /
+ * ObjectDraw / 灯数组 / B1a 蒙皮表 + 调色板 / 辐照度 SH9。与上面的 typed block 写端不同，这些区
+ * 的失败形态是**容量越界**（超容量必须抛并点名，不静默截断），故返回 expected<void,Error>。
+ * 纯搬移，数据与判据不变；只把 `list.sceneData.` 收成形参 `sd.`。
+ */
+static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const SceneFrameData& sd) {
+	// 批 11.3-1e 的 IZB 消费段（原独立 16B 区）已并入上面 ShadowParamsBlock（迁移批 S-2）。
+	const auto matricesBytes = sd.objectMatrices.size() * sizeof(glm::mat4);
+	if (matricesBytes > kSceneMatrixCapacity * kSceneMatrixStride)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene objectMatrices exceeds capacity (Phase 5 contract, main startup check bypassed)"});
+	std::memcpy(stage + kSceneDataObjectMatrixOffset, sd.objectMatrices.data(),
+		matricesBytes);
+	// Phase 7 D3：多灯数组写尾区（迁移批 3：**按生成 struct 整块写** LightArrayBlock，
+	// count@0 + pad + lights[8]@16 与旧 count@base + 数组@base+16 布局逐字节同；旧的两段
+	// 字节 memcpy（含 +16 字面量）清零）。count 之外：lights 尾部 = lightArray 数组的零初始化
+	// 条目、pad = 零（旧路径这些字节留 staging 残值——shader 只读 lights[i<count]，逐位不变，
+	// 阳性对照与两档锚点实测）。
+	if (sd.lightCount > kMaxLights)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene lightCount exceeds kMaxLights (lights_schema.lua contract)"});
+	LightArrayBlock lightBlock{};
+	lightBlock.count = sd.lightCount;
+	lightBlock.lights = sd.lightArray;  // std::array<GpuLight, kMaxLights> 同型直拷
+	std::memcpy(stage + kSceneDataLightArrayOffset, &lightBlock, sizeof(lightBlock));
+	// Phase 7b+（NV DGC 规避）：per-object MVP 表上传（尾区 @kSceneDataMvpTableOffset，
+	// scene.slang readObjectMvp 消费；值 = 原 DrawArgs.mvp，位级一致）
+	const auto mvpsBytes = sd.objectMvps.size() * sizeof(glm::mat4);
+	if (mvpsBytes > kSceneMatrixCapacity * kSceneMatrixStride)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene objectMvps exceeds capacity (same contract as objectMatrices)"});
+	std::memcpy(stage + kSceneDataMvpTableOffset, sd.objectMvps.data(), mvpsBytes);
+	// Phase 7b+（续）：per-object 材质/几何表上传（@kSceneDataDrawTableOffset，
+	// scene.slang readObjectDraw 消费；DrawArgs 仅剩 objectIndex）
+	const auto drawsBytes = sd.objectDraws.size() * sizeof(ObjectDraw);
+	if (drawsBytes > kSceneMatrixCapacity * kSceneDrawStride)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene objectDraws exceeds capacity (same contract as objectMatrices)"});
+	std::memcpy(stage + kSceneDataDrawTableOffset, sd.objectDraws.data(), drawsBytes);
+	// 骨骼动画 B1a：对象蒙皮表 + 关节调色板区（写端接缝在 scene_data，无设备可单测；
+	// 越界即抛并点名，哨兵字节由 writeSceneSentinels 独占，写端止于容量之前）。
+	if (!writeObjectSkinRegion(std::span<std::byte> {stage, kSceneDataBytes},
+	                           sd.objectSkins))
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene objectSkins exceeds capacity (same contract as objectDraws)"});
+	if (!writeJointPaletteRegion(std::span<std::byte> {stage, kSceneDataBytes},
+	                             sd.jointPalettes))
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"scene jointPalettes exceeds capacity (same contract as objectDraws)"});
+	// Phase 8 批次 ④a：漫反射辐照度 SH9 上传（scene data 尾区 kSceneDataIrradianceOffset，
+	// 迁移批 2 起消费端 = scene.slang binding 27 的 IrradianceBlock；静态数据，随每帧 mirror
+	// 拷入）。**按生成 struct 整块写**：尺寸取 sizeof(IrradianceBlock)（与区字节数的同步
+	// 由 scene_data.cppm 的 static_assert 钉死），源 = SceneFrameData::irradianceSH
+	// （std::array<glm::vec4, 9> 与生成字段同型同布局）。
+	std::memcpy(stage + kSceneDataIrradianceOffset, sd.irradianceSH.data(),
+		sizeof(IrradianceBlock));
+	return {};
+}
+
+	std::expected<void, Error> Renderer::writeSceneStaging(const FrameDrawList& list,
+		uint32_t frameSlot) {
+	// ③.5 scene data 上传（Phase 5 批次 2；手术 5：块体提为私有方法，语义零改动）。
+	auto z = zone("drawFrame.staging");  // 批 9.5 观测：scene data 逐字段 memcpy 进 mapped 块
+	auto* stage = static_cast<std::byte*>(sceneStaging[frameSlot].getMappedData());
+	// 头区（128B）：迁移批 S-5 起合并成契约 `SceneHeaderBlock`（binding 22 载体），**按生成
+	// struct 整块写**——旧的五段 memcpy（light @0 / envParams @48 / exposure @56 /
+	// aoStrength @60 / skyInvVP @64）删除，字段偏移只在反射生成物一处。
+	// envParams 的 xy = env 两参数、z = tonemap 曝光、w = SSAO 强度（原本就是三个独立标量
+	// 各自 memcpy 进同一段 16B 保留区，合并后字节形态逐位同：vec4 的 z/w 就是 @56/@60 两格）。
+	// mat4 → ObjectMatrix 的**列直拷**与旧的「memcpy 64B」逐字节同（glm 是 col_major）。
+	static_assert(sizeof(SceneHeaderBlock) == kSceneDataHeaderBytes
+			&& sizeof(ObjectMatrix) == sizeof(glm::mat4),
+		"SceneHeaderBlock 字节形态与头区容量不同源（列直拷前提失效）");
+	const SceneHeaderBlock headerBlock {
+		.light = list.sceneData.light,
+		.envParams = glm::vec4 {list.sceneData.envParams.x, list.sceneData.envParams.y,
+			list.sceneData.exposure, list.sceneData.aoStrength},
+		.skyInvVP = ObjectMatrix {.c0 = list.sceneData.skyInvViewProj[0],
+		                          .c1 = list.sceneData.skyInvViewProj[1],
+		                          .c2 = list.sceneData.skyInvViewProj[2],
+		                          .c3 = list.sceneData.skyInvViewProj[3]},
+	};
+	std::memcpy(stage + kSceneDataHeaderOffset, &headerBlock, sizeof(headerBlock));
+	// Phase 11 批 11.2：阴影光空间 VP 区（尾区追加，4 槽）+ 采样参数子区（3 个 vec4）
+	// 迁移批 S-1：读端已换 `ConstantBuffer<ShadowViewProjBlock>`（binding 28，元素 ObjectMatrix
+	// 列主序），**写端逐字节不变**——源数组尺寸与区字节数由下面这条 assert 钉死
+	//（区字节数又与反射生成物 sizeof(ShadowViewProjBlock) 同源，见 scene_data.cppm）。
+	static_assert(sizeof(decltype(list.sceneData.shadowViewProj)) == kSceneDataShadowMatrixBytes,
+		"SceneFrameData::shadowViewProj 字节数与阴影 VP 区容量失同步");
+	std::memcpy(stage + kSceneDataShadowMatrixOffset, list.sceneData.shadowViewProj.data(),
+		kSceneDataShadowMatrixBytes);
+	// 迁移批 S-2：阴影采样参数（splits/texel/params/atlas/pcss/evssm/evssmConst）+ IZB 消费段
+	// 合并成一个 `ShadowParamsBlock`（binding 29 载体），**按生成 struct 整块写**（同批 3 灯
+	// 数组的做法）：字段偏移只存在于反射生成物一处，写端不再手抄 8 个基址常量（旧
+	// kSceneDataShadow{Splits,Texel,Params,Atlas}Offset / Izb / Pcss / Evssm / EvssmConst 已删）。
+	// IZB 段 (flag, W, H, 保留)：flag = izbShadow 已构造（门关恒空 = 全 0 → ×1.0 逐位旁路），
+	// W/H = mask 位图行距——原本就是**无条件写**（写全 0 也写），合并后仍无条件，逐位同。
+	const auto izbExtent = izbShadow ? izbShadow->getExtent() : vk::Extent2D {};
+	const glm::vec4 izbParams = izbShadow
+		? glm::vec4 {1.0f, static_cast<float>(izbExtent.width), static_cast<float>(izbExtent.height), 0.0f}
+		: glm::vec4 {};
+	const ShadowParamsBlock shadowBlock {
+		.splits = list.sceneData.shadowSplits,
+		.texelSizes = list.sceneData.shadowTexelSizes,
+		.params = list.sceneData.shadowParams,
+		.atlas = list.sceneData.shadowAtlas,
+		.izb = izbParams,
+		.pcss = list.sceneData.shadowPcss,
+		.evssm = list.sceneData.shadowEvssm,
+		.evssmConst = list.sceneData.shadowEvssmConst,  // x = c（kEvssmExponent 同源）
+	};
+	static_assert(sizeof(shadowBlock) == kSceneDataShadowParamsBytes,
+		"ShadowParamsBlock 尺寸与区容量失同步（scene_data.cppm）");
+	std::memcpy(stage + kSceneDataShadowParamsOffset, &shadowBlock, sizeof(shadowBlock));
+	// 批 12.6 TAA 区：上一帧**抖动后** viewProj / 全场景刚体运动补偿 / 参数四元组。
+	// 迁移批 S-4 起六段合并成契约 `TaaParamsBlock`（binding 30 载体），**按生成 struct 整块
+	// 写**（同批 S-3 SSR 的做法）：旧的六个基址常量（kSceneDataTaa{,Motion,Params,
+	// PrevContentShift,InputKernel,ClipControl}Offset）删除，字段偏移只在反射生成物一处。
+	// 无条件写（192B）——TAA 关时前三段值本身无消费者（图里没有 taa pass），
+	// 写它不改任何像素，且省下「按门分支写」的第二条路径（同 shadow 尾区纪律）。
+	// 第四段（批 13.2 基空间输出偏移）**有**常驻消费者（tonemap 三条路线都在），但门关时
+	// 值 = 全 0 ⟹ `uv + 0` 逐位 = `uv`，红线仍成立。
+	// mat4 → ObjectMatrix 的**列直拷**与旧的「memcpy 64B」逐字节同（glm 是 col_major）。
+	static_assert(sizeof(TaaParamsBlock) == sizeof(glm::mat4) * 2 + 4 * sizeof(glm::vec4),
+		"TaaParamsBlock 字节形态与「2×mat4 + 4×vec4」不同源（契约 struct 出现 padding？）");
+	const TaaParamsBlock taaBlock {
+		.prevViewProj = ObjectMatrix {.c0 = list.sceneData.taaPrevViewProj[0],
+		                              .c1 = list.sceneData.taaPrevViewProj[1],
+		                              .c2 = list.sceneData.taaPrevViewProj[2],
+		                              .c3 = list.sceneData.taaPrevViewProj[3]},
+		.motion = ObjectMatrix {.c0 = list.sceneData.taaMotion[0], .c1 = list.sceneData.taaMotion[1],
+		                        .c2 = list.sceneData.taaMotion[2], .c3 = list.sceneData.taaMotion[3]},
+		.params = list.sceneData.taaParams,
+		.prevContentShift = list.sceneData.taaPrevContentShift,
+		.inputKernel = list.sceneData.taaInputKernel,
+		.clipControl = list.sceneData.taaClipControl,
+	};
+	static_assert(sizeof(taaBlock) == kSceneDataTaaBytes,
+		"TaaParamsBlock 尺寸与 TAA 区容量失同步（scene_data.cppm）");
+	std::memcpy(stage + kSceneDataTaaOffset, &taaBlock, sizeof(taaBlock));
+	// Phase 15 批 15.1 SSR 区：本帧**抖动后** proj·view（与 @64 skyInvViewProj 严格互逆）
+	// + 参数 vec4 + 门控 vec4。迁移批 S-3 起三段合并成契约 `SsrParamsBlock`（binding 31
+	// 载体），**按生成 struct 整块写**：旧的三个基址常量（kSceneDataSsr{,Params,Gate}Offset）
+	// 删除，字段偏移只在反射生成物一处。无条件写（96B，交付时无消费者也不改像素，同 shadow/
+	// TAA 尾区纪律：门关路径也保证值正确，省「按门分支写」的第二条路径）。
+	// mat4 → ObjectMatrix 的**列直拷**与旧的「memcpy 64B」逐字节同（glm 是 col_major，
+	// mat[i] = 第 i 列；下面第一条 assert 钉住两者同尺寸，viewProj 在偏移 0 由生成物 assert 钉）。
+	static_assert(sizeof(ObjectMatrix) == sizeof(glm::mat4)
+			&& sizeof(SsrParamsBlock) == sizeof(glm::mat4) + 2 * sizeof(glm::vec4),
+		"ObjectMatrix 与 glm::mat4 字节形态不同源，或契约 struct 出现 padding（列直拷前提失效）");
+	const SsrParamsBlock ssrBlock {
+		.viewProj = ObjectMatrix {.c0 = list.sceneData.ssrViewProj[0], .c1 = list.sceneData.ssrViewProj[1],
+		                          .c2 = list.sceneData.ssrViewProj[2], .c3 = list.sceneData.ssrViewProj[3]},
+		.params = list.sceneData.ssrParams,
+		.gate = list.sceneData.ssrGate,
+	};
+	static_assert(sizeof(ssrBlock) == kSceneDataSsrBytes,
+		"SsrParamsBlock 尺寸与 SSR 区容量失同步（scene_data.cppm）");
+	std::memcpy(stage + kSceneDataSsrOffset, &ssrBlock, sizeof(ssrBlock));
+	// Phase 15 批 15.2 子步 A：湿面参数区（身份调制系数 + 空间变化形状参数，2×vec4）。
+	// 无条件写（同 ssrParams/ssrGate 尾区纪律：门关路径也保证值正确，省第二条分支）。
+	// 🔴 迁移批复补（scene data 收口后补做批 1 明确 defer 的**写侧半截**）：改成按契约
+	// `WetParamsBlock` **整块写**，与其余 11 个区同形。旧写法是两次 memcpy，用
+	// `kSceneDataWetSpatialOffset = 区首 + 16u` 这个**字面量 16** 表达 spatial 的位置，
+	// 而同一事实的另一份在反射生成物 `offsetof(WetParamsBlock, spatial)` 里——两源之间
+	// 当时**没有任何 assert 相连**（`scene_data.cppm` 旧注释声称的"双钉"第二钉实际不存在，
+	// 那种"文档说有护栏"比"没护栏"更坏）。整块写之后字面量与子区常量一起消失，
+	// 字段位置只剩契约一处；调换 shader 侧字段序 ⟹ 写端自动跟随，不再有读错成员的形态。
+	static_assert(sizeof(WetParamsBlock) == kSceneDataWetBytes
+		, "WetParamsBlock 字节形态与湿面区容量不同源（子范围描述符 range 会失同步）");
+	const WetParamsBlock wetBlock {
+		.params = list.sceneData.wetParams, .spatial = list.sceneData.wetSpatial };
+	std::memcpy(stage + kSceneDataWetOffset, &wetBlock, sizeof(wetBlock));
+	// 簇化轴 ★1-a1i：per-object 簇区间表（尾区 @724224，stride 16 × 4096）。表由装配层启动期
+	// 扫产物 groups 得到、经 registry ctx 走到这里（生产者与索引口径 → SceneFrameData::clusterRanges）。
+	// 写入本体在 scene_data::writeClusterRangeRegion（**无设备 ⟹ 可单测**：门关整区全 0 /
+	// 有效段之外清零两条都在 tests/test_meshlet_ranges 里逐字节验）。
+	// 🔴 本批零消费者（读取点归 ★1-a1 的 mesh shader），写它不改任何像素。
+	if (!writeClusterRangeRegion(std::span<std::byte> {stage, kSceneDataBytes},
+	                             list.sceneData.clusterRanges))
+		return std::unexpected(Error {
+			ErrorCode::Unknown,
+			"scene clusterRanges exceeds capacity (same contract as objectDraws)" });
+	// RTGI 探针网格参数区（尾区 @790016，144B = 9×vec4）：light.frag 的 GI 项（9 均 3D 纹理 +
+	// 本块；surfaceParams = 阶段 3 表面探针消费门 + RT 原点平移；DDGI 三条 = M1-B 采样面）。
+	// 无条件写（同尾区纪律：门关 = consume 0，shader 早退，不读采样坐标的物理含义）。
+	// 🔴 写入本体在 `frame_draw_list::writeRtgiRegion`（**整块拷贝**，不在这里逐字段拼
+	// `RtgiParamsBlock`）——这里曾经就是那个拼块列表，M1-B 加了三条字段而它没跟上，
+	// 结果 `gi_source="ddgi"` 静默失效、两臂逐位相同。为什么必须整块 + 判据在哪 → 那个函数头。
+	writeRtgiRegion(std::span<std::byte> {stage, kSceneDataBytes}, list.sceneData);
+	// 表/数组类区（容量闸门 + 抛错口径 → writeSceneBulkRegions 头注）
+	if (auto written = writeSceneBulkRegions(stage, list.sceneData); !written)
+		return written;
+	// ReSTIR DI Stage 2：门开 = 把本帧 DI 灯表写进独立 host-visible storage buffer。门关 =
+	// 一个字段都不碰（buffer 也根本没分配）。消费者 = deferred `light` pass binding 57；
+	// 这里保证它读到的是**本帧**的灯表（不是上一帧残值）。
+	if (auto updated = updateDiLightsIfEnabled(list); !updated)
+		return updated;
+	return {};
+}
+
+}  // namespace RGL

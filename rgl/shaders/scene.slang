@@ -183,6 +183,25 @@ struct ObjectDraw
 
 // readObjectDraw 已迁 **scene_tables.slang**（批 T1，StructuredBuffer<ObjectDraw> @binding 25）。
 
+// 骨骼动画 B1a：per-object **蒙皮表**条目（scene_forward_schema 登记 → C API 反射生成
+// 同名 C++ struct + 逐字段 offsetof static_assert）。stride 16，按 objectSlot 索引，
+// 与 ObjectDraw / ObjectMatrix 等 per-object 表同源；容量 = 4096 + 1 毒化哨兵，
+// 基址 = scene_data.cppm kSceneDataObjectSkinOffset。
+// 🔴 **本批零消费者**：ObjectSkin 只被 CPU 写端填满（jointCount 恒 0），五条 mesh shader
+// 一行不动；B1b 才接读取面（BDA 读 skinVertexAddress + 调色板）。布局先落盘是为了
+// 让 B1b 只动 shader 读路，不必再改 scene data 布局。
+//   @0  uint skinVertexAddressLo  —— BDA 低 32 位
+//   @4  uint skinVertexAddressHi  —— BDA 高 32 位
+//   @8  uint paletteOffset        —— 关节调色板区内起始下标（B1b 写；本批 0）
+//   @12 uint jointCount           —— 0 = 无蒙皮（本批恒 0，零消费者）
+struct ObjectSkin
+{
+    uint skinVertexAddressLo;
+    uint skinVertexAddressHi;
+    uint paletteOffset;
+    uint jointCount;
+};
+
 // 簇化轴 ★1-a1i：per-object 的**簇区间表**条目（scene data 尾区 @740608，stride 16，
 // 容量 = kSceneMatrixCapacity，按 objectIndex 索引；基址/容量 = scene_data.cppm
 // kSceneDataClusterRange* 推导 + static_assert 钉死；批 T1 起读取面在 scene_tables.slang

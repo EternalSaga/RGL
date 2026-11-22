@@ -222,6 +222,71 @@ static std::vector<uint32_t> registerPrimAssets(RGL::AssetTable& assets, const R
 	return assetIds;
 }
 
+/**
+ * 骨骼动画 B1a：独立蒙皮顶点流上传（只为 joints 非空的 primitive 调一次）。
+ * 每顶点 16B = `SkinVertex{u16vec4 joints, u16vec4 weights}`（loader 已把权重整数归一化到
+ * 四项和恰 65535，并按 jointCount 校验下标）。device-local BDA buffer，staging 一次性拷贝；
+ * **不领 heap slot / 不写任何描述符**：B1b 用 BDA 直读（同 rtgi_probe_grid 已验证的路），
+ * 这样静态路径的几何段槽序、描述符与五条 mesh shader 一行不动。
+ */
+static std::expected<std::pair<std::shared_ptr<VmaBuffer>, uint64_t>, Error>
+uploadSkinVertexStream(RGL::DeviceContext& vkDevice, RGL::Resources& res,
+	const RGL::GltfPrimitive& prim) {
+	auto& device = vkDevice.getDevice();
+	std::vector<SkinVertex> packed(prim.joints.size());
+	for (size_t v = 0; v < prim.joints.size(); ++v)
+		packed[v] = SkinVertex{prim.joints[v], prim.weights[v]};
+	const vk::DeviceSize bytes = static_cast<vk::DeviceSize>(packed.size()) * sizeof(SkinVertex);
+
+	vk::BufferCreateInfo si{};
+	si.size = bytes;
+	si.usage = vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+	VmaAllocationCreateInfo sai{};
+	sai.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+	sai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+		VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+	VmaAllocationInfo sinfo{};
+	auto stageResult = res.getAllocator().createBufferWithAddress(device, si, sai, &sinfo,
+		"model_importer/skin_staging");
+	if (!stageResult)
+		return std::unexpected(std::move(stageResult).error());
+	auto staging = std::move(*stageResult);
+	std::memcpy(sinfo.pMappedData, packed.data(), bytes);
+
+	vk::BufferCreateInfo bi{};
+	bi.size = bytes;
+	bi.usage = vk::BufferUsageFlagBits::eStorageBuffer |
+		vk::BufferUsageFlagBits::eShaderDeviceAddress | vk::BufferUsageFlagBits::eTransferDst;
+	bi.sharingMode = vk::SharingMode::eExclusive;
+	VmaAllocationCreateInfo bai{};
+	bai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+	auto bufResult = res.getAllocator().createBufferWithAddress(device, bi, bai, nullptr,
+		"model_importer/skin_vertices");
+	if (!bufResult)
+		return std::unexpected(std::move(bufResult).error());
+	auto buffer = std::move(*bufResult);
+	const uint64_t address = buffer.getDeviceAddress();
+
+	auto cmdAlloc = device.allocateCommandBuffers(vk::CommandBufferAllocateInfo{
+		*vkDevice.getGraphicsCommandPool(), vk::CommandBufferLevel::ePrimary, 1});
+	auto cmd = std::move(cmdAlloc[0]);
+	cmd.begin(vk::CommandBufferBeginInfo{});
+	const VkBufferCopy region{0, 0, bytes};
+	::vkCmdCopyBuffer(*cmd, *staging, *buffer, 1, &region);
+	cmd.end();
+	auto fence = vk::raii::Fence(device, vk::FenceCreateInfo{});
+	VkCommandBuffer cb = *cmd;
+	VkSubmitInfo submitInfo{};
+	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &cb;
+	::vkQueueSubmit(vkDevice.getGraphicsQueue(), 1, &submitInfo, *fence);
+	if (device.waitForFences(*fence, true, UINT64_MAX) != vk::Result::eSuccess)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"skin vertex staging copy: waitForFences failed"});
+	return std::make_pair(std::make_shared<VmaBuffer>(std::move(buffer)), address);
+}
+
 [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMeshes(
 	RGL::DeviceContext& vkDevice, RGL::Resources& res, RGL::AssetTable& assets,
 	const RGL::GltfModel& model) {
@@ -251,6 +316,34 @@ static std::vector<uint32_t> registerPrimAssets(RGL::AssetTable& assets, const R
 
 	// ③ 注册 per-primitive 资产记录（所在块的 shared_ptr + 块 slot + 块内偏移）
 	auto assetIds = registerPrimAssets(assets, model, chunkBuffers, chunkSlots, primChunk, primitiveCount);
+
+	// 骨骼动画 B1a：骨架/动画 bundle 一次/模型（**值拷贝**，不存 GltfModel*——UploadedAssets
+	// 是 main 装配层局部，生命周期不可依赖）。无骨架模型不建记录、下标保持 kInvalidIndex。
+	uint32_t skeletalIndex = kInvalidIndex;
+	if (!model.skeletons.empty())
+		skeletalIndex = assets.addSkeletalData(ModelSkeletalData{
+			.nodes = model.nodes, .skeletons = model.skeletons, .animations = model.animations});
+	// 逐 primitive 回填蒙皮引用：全部 primitive 都指向该模型的 bundle（非蒙皮 skinIndex=-1），
+	// 只给 joints 非空者上传独立 16B/顶点 BDA 流。畸形组合 = 响亮拒绝，不静默少蒙皮。
+	for (size_t i = 0; i < assetIds.size(); ++i) {
+		const auto& prim = model.primitives[i];
+		if (prim.joints.empty()) {
+			assets.bindSkinToAsset(assetIds[i], skeletalIndex, prim.skinIndex, nullptr, 0, 0);
+			continue;
+		}
+		if (prim.weights.size() != prim.joints.size() || prim.skinIndex < 0 ||
+			static_cast<size_t>(prim.skinIndex) >= model.skeletons.size())
+			return std::unexpected(Error{ErrorCode::Unknown,
+				fmt::format("skin primitive {} has invalid joints/weights or skinIndex {}", i,
+					prim.skinIndex)});
+		const uint32_t jointCount =
+			static_cast<uint32_t>(model.skeletons[prim.skinIndex].joints.size());
+		auto stream = uploadSkinVertexStream(vkDevice, res, prim);
+		if (!stream)
+			return std::unexpected(std::move(stream).error());
+		assets.bindSkinToAsset(assetIds[i], skeletalIndex, prim.skinIndex,
+			std::move(stream->first), stream->second, jointCount);
+	}
 	if (logger)
 		logger->info("model: {} primitives → {} 块拼接顶点 buffer (每块 ≤{}KB) / {} heap slot",
 			primitiveCount, chunkCount, kVertexChunkBytes / 1024, chunkCount);

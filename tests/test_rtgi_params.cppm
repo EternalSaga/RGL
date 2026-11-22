@@ -135,14 +135,18 @@ static_assert(sizeof(RtgiParamsBlock) == kSceneDataRtgiBytes,
 static_assert(kSceneDataRtgiBytes == 9u * sizeof(glm::vec4),
 	"RTGI region must be exactly 9×vec4（阶段 3 起含 surfaceParams、M1-B 起含 DDGI 三条、"
 	"标准 BRDF final 起含 finalParams）");
-// 尾区相邻不变式：RTGI 区 = 簇区间表尾按 256 取整后的下一格，且它就是 buffer 尾。
+// 尾区相邻不变式：RTGI 区 = 簇区间表尾按 256 取整后的下一格；B1a 起其后还有
+// ObjectSkin 表与关节调色板区，故 RTGI 区不再是 buffer 尾（buffer 尾 = 调色板区尾）。
 static_assert(kSceneDataRtgiOffset % kSceneRegionAlign == 0,
 	"RTGI region base must be 256B aligned (VUID-12350/12351)");
 static_assert(alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes,
 				 kSceneRegionAlign) == kSceneDataRtgiOffset,
 	"RTGI region must follow the cluster-range region at the next 256 step");
-static_assert(kSceneDataBytes == kSceneDataRtgiOffset + kSceneDataRtgiBytes,
-	"scene data buffer tail must be the RTGI region");
+static_assert(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAlign)
+		== kSceneDataObjectSkinOffset,
+	"ObjectSkin region must follow the RTGI region at the next 256 step");
+static_assert(kSceneDataBytes == kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes,
+	"scene data buffer tail must be the joint-palette region");
 
 /// 非退化 tuning（各分量互不相等、都不是 0/1 的巧合值 ⟹ 串位必改变可观察字节）。
 RtgiGridTuning probeTuning(bool consume) {
@@ -176,7 +180,10 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	CHECK(offsetof(RtgiParamsBlock, finalParams) == 128u);
 	CHECK(sizeof(RtgiParamsBlock) == 144u);
 	CHECK(kSceneDataRtgiOffset == 806400u);
-	CHECK(kSceneDataBytes == 806544u);
+	// B1a 起 RTGI 区之后追加两张表：ObjectSkin @806656（65552B）+ 调色板 @872448（131136B）。
+	CHECK(kSceneDataObjectSkinOffset == 806656u);
+	CHECK(kSceneDataJointPaletteOffset == 872448u);
+	CHECK(kSceneDataBytes == 1003584u);
 }
 
 TEST_CASE("fillRtgiParams：绝对 AABB − 渲染原点 → 相对 origin（double 域做差）") {
@@ -553,11 +560,12 @@ TEST_CASE("writeRtgiRegion：九条各填不同哨兵 ⟹ 逐 16B 落点 + 区�
 		CHECK(readVec4At(staging, kSceneDataRtgiOffset + static_cast<uint32_t>(i) * 16u)
 			== s.values[i]);
 	}
-	// 🔴 区外一字节都不许动：本区是 buffer 尾，往前越界就写进**簇区间表**（meshlet 的每簇范围），
-	//    往后越界就是写 staging 之外。两种都只会在 GPU 上以"某个区读到隔壁"的形式出现。
+	// 🔴 区外一字节都不许动：往前越界写进**簇区间表**（meshlet 的每簇范围），往后越界写进
+	//    B1a 新增的 ObjectSkin 表（不再是 staging 之外，但同样是"某个区读到隔壁"）。
 	CHECK(std::all_of(staging.begin(), staging.begin() + kSceneDataRtgiOffset,
 		[](const std::byte b) { return b == std::byte {0}; }));
-	CHECK(staging.size() == kSceneDataBytes);  // 本区就是尾区，后面没有字节可写
+	CHECK(std::all_of(staging.begin() + kSceneDataRtgiOffset + kSceneDataRtgiBytes,
+		staging.end(), [](const std::byte b) { return b == std::byte {0}; }));
 }
 
 TEST_CASE("🔴 回归锚：只写 ddgiParams（其余全零）⟹ 第 80..95 字节必须非零（⑩ = M1-B 那颗雷）") {

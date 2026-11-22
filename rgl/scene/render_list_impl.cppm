@@ -629,6 +629,20 @@ constexpr uint32_t kNoMaterial = 0xFFFFFFFFu;
 // （renderListSystem 的 scene data 填充段），跨分区靠 module 链接可见（四枚接缝的 export 声明
 // 早已在主接口，另三枚本就非导出）。拆出为纯结构搬运，无行为改动。先例 = render_list:mdi。
 
+/**
+ * 骨骼动画 B1a：从资产记录派生本帧 ObjectSkin 条目（指定初始化，债-118 纪律）。
+ * 🔴 jointCount 恒 0 / paletteOffset 恒 0 = **本批零消费者**：B1b 才写调色板并接 shader 读路；
+ * 地址拆 lo/hi 两枚 u32（BDA 64 位，B1b 在 shader 侧重组）。非蒙皮资产地址 0 ⟹ 两枚都 0。
+ */
+static RGL::ObjectSkin objectSkinOf(const RGL::MeshAsset& asset) {
+	return RGL::ObjectSkin{
+		.skinVertexAddressLo = static_cast<uint32_t>(asset.skinVertexAddress),
+		.skinVertexAddressHi = static_cast<uint32_t>(asset.skinVertexAddress >> 32),
+		.paletteOffset = 0,
+		.jointCount = 0,
+	};
+}
+
 /** 簇化轴 ★1-a1i：把四张 **per-objectSlot 表**镜像进本帧 draw list（对象矩阵 / MVP / ObjectDraw
  *  / 簇区间）。抽出来的理由 = 上面 fillTuningTail 同一条：renderListSystem 已在 120 行代码红线，
  *  四张表同构（state 或 ctx → span，录制期读取即完成使命），一处镜像比四处散写更难漏掉一张。
@@ -640,6 +654,10 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	out.sceneData.objectMatrices = std::span<const glm::mat4>{state.matrices};
 	out.sceneData.objectMvps = std::span<const glm::mat4>{state.mvps};
 	out.sceneData.objectDraws = std::span<const ObjectDraw>{state.draws};
+	// 骨骼动画 B1a：蒙皮表按 objectSlot 镜像（长度 = 已用槽数，与上面三张表同构）；
+	// 调色板本批恒空 span ⟹ 写端把整区清 0，画面逐位不变。
+	out.sceneData.objectSkins = std::span<const ObjectSkin>{state.skins};
+	out.sceneData.jointPalettes = {};
 	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
 		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
@@ -670,6 +688,7 @@ void resizeFrameStorage(RenderListState& state, uint32_t objectSlotCount) {
 	state.matrices.resize(objectSlotCount, glm::mat4(1.0f));
 	state.mvps.resize(objectSlotCount, glm::mat4(1.0f));
 	state.draws.resize(objectSlotCount);
+	state.skins.resize(objectSlotCount);  // B1a：与 draws 同一条 resize-before-loop 红线
 	// Phase 11 批 11.2：阴影 push 数组（分块号 × objectSlot，见 RenderListState::shadowArgs）
 	state.shadowArgs.resize(static_cast<size_t>(kActiveShadowCascades) * objectSlotCount);
 	// 簇化轴 ★18-B2：阴影簇路径 push 数组（ShadowMeshletDrawArgs 12B，同一分块公式）
@@ -790,6 +809,9 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 		[&](const RGL::Transform& tf, const RGL::MeshRef& meshRef, const RGL::MaterialRef& matRef,
 			const RGL::CullSphere& cull) {
 			const auto& asset = assets.get(meshRef.asset);
+			// B1a：蒙皮表在剔除/门判之前填（按 objectSlot 全量写，长度 = 已用槽数）；
+			// jointCount=0 ⟹ 无消费者，画面逐位不变。
+			state.skins[meshRef.objectSlot] = objectSkinOf(asset);
 			if (asset.pipelineIndex == kInvalidPipelineIndex)
 				return;  // 资产无管线条目（防御：注册顺序异常，见 registerScene/bindPipelineToAsset）
 			if (asset.groupCount == 0)

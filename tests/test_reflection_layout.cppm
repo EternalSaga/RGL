@@ -30,6 +30,7 @@ export module test_reflection_layout;
 import rlstd;
 import test_support;
 import cube;
+import gltf_skin;  // B1a：SkinVertex 独立蒙皮流步长（与 ObjectSkin 同测）
 import gbuffer_contract;
 import lights_types_generated;
 import material_types_generated;
@@ -135,6 +136,30 @@ TEST_CASE("ObjectDraw：52B = 4+4+8+16+16+4 无空洞；materialClass 尾追加�
 	CHECK(static_cast<uint32_t>(MaterialClass::Vegetation) == 1u);
 	CHECK(static_cast<uint32_t>(MaterialClass::Light) == 2u);
 	CHECK(static_cast<uint32_t>(MaterialClass::Unlit) == 3u);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 3b：骨骼动画 B1a 两张新布局（ObjectSkin 生成物 + SkinVertex 纯值层）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("ObjectSkin / SkinVertex：16B 无 padding，ObjectSkin 四字段 0/4/8/12 与 schema 对账") {
+	// ObjectSkin 的 sizeof/offsetof 在生成物里已 static_assert（反射真值），本用例补的是
+	// **语义/常量对账**：stride 必须等于 4×uint（无 padding）、字段序与 scene_forward_schema
+	// 声明的 0/4/8/12 逐项一致（生成物的 assert 只保证"和 shader 一致"，抓不到 schema 抄错）。
+	static_assert(sizeof(ObjectSkin) == 16);
+	CHECK(sizeof(ObjectSkin) == 16);
+	CHECK(4u * sizeof(uint32_t) == sizeof(ObjectSkin));
+	CHECK(offsetof(ObjectSkin, skinVertexAddressLo) == 0);
+	CHECK(offsetof(ObjectSkin, skinVertexAddressHi) == 4);
+	CHECK(offsetof(ObjectSkin, paletteOffset) == 8);
+	CHECK(offsetof(ObjectSkin, jointCount) == 12);
+	// SkinVertex = 独立蒙皮顶点流的 GPU 步长（B1a 上传端与 B1b BDA 读取端同源）；
+	// glm::u16vec4=8B，两个拼成 16B，weights 必须恰好在 @8。
+	static_assert(sizeof(SkinVertex) == 16);
+	CHECK(sizeof(SkinVertex) == 16);
+	CHECK(sizeof(glm::u16vec4) == 8);
+	CHECK(offsetof(SkinVertex, joints) == 0);
+	CHECK(offsetof(SkinVertex, weights) == 8);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -149,6 +149,13 @@ export struct SceneFrameData {
 	// ObjectDrawGpu 已删；布局 @0 totalTri|vertOff|roughnessMetallic / @16 baseColor /
 	// @32 emissive，emissive.w = MASK alphaCutoff）
 	std::span<const ObjectDraw> objectDraws;
+	// 骨骼动画 B1a：per-object 蒙皮表（scene data @kSceneDataObjectSkinOffset，按 objectSlot
+	// 索引；renderListSystem 从 MeshAsset 的 BDA/关节数填，jointCount 恒 0 = **本批零消费者**）。
+	// 与 objectDraws 同为帧局部存储 span，录制期由 Renderer::writeSceneStaging 读取。
+	std::span<const ObjectSkin> objectSkins;
+	// 骨骼动画 B1a：关节调色板区（scene data @kSceneDataJointPaletteOffset，mat4 列主序，
+	// 资产局部空间 jointWorld·inverseBind）。**本批恒空 span** ⟹ 写端把整区清 0；B1b 才产数据。
+	std::span<const glm::mat4> jointPalettes;
 	// Phase 7 D3：多灯数组（scene data 尾区 kSceneDataLightArrayOffset，4B count@base +
 	// GpuLight[count]@base+16，契约见 lights.slang / lights_schema.lua）。lightCount=0 时
 	// 该区不写。scene data 头 @0 单灯（eyePos/ambient 共享项）与之独立填，消费方见

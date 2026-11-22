@@ -86,6 +86,10 @@ export struct SkinVertex {
 	glm::u16vec4 joints{0, 0, 0, 0};
 	glm::u16vec4 weights{0, 0, 0, 0};
 };
+// B1a：独立蒙皮顶点流的 GPU 步长（8B joints + 8B weights），上传与 B1b BDA 读取两侧同源。
+static_assert(sizeof(SkinVertex) == 16,
+	"SkinVertex 步长漂了（独立蒙皮流每顶点 16B，BDA 读取端按此步进）");
+static_assert(offsetof(SkinVertex, weights) == 8, "SkinVertex.weights 不在 @8（glm 对齐漂移）");
 
 /**
  * JOINTS_0/WEIGHTS_0 一个元素的解码 + 校验（loader 对**每个源顶点**调用；

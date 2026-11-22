@@ -33,6 +33,19 @@ return {
                 { name = "materialClass",     type = "MaterialClass", offset = 48 },
             },
         },
+        -- 骨骼动画 B1a：per-object 蒙皮表条目（scene.slang ObjectSkin，表基址由
+        -- scene_data.cppm kSceneDataObjectSkinOffset 承载，stride 16 = 4×uint），
+        -- 容量 4096 + 1 毒化哨兵。本批零消费者（jointCount 恒 0），B1b 才接读取面。
+        {
+            name = "ObjectSkin",
+            stride = 16,
+            attributes = {
+                { name = "skinVertexAddressLo", type = "uint", offset = 0 },
+                { name = "skinVertexAddressHi", type = "uint", offset = 4 },
+                { name = "paletteOffset",       type = "uint", offset = 8 },
+                { name = "jointCount",          type = "uint", offset = 12 },
+            },
+        },
         -- 簇化轴 ★1-a1i：per-object 簇区间表条目（scene.slang ObjectClusterRange，
         -- 表基址 @724224 stride 16，见 scene_data.cppm kSceneDataClusterRangeOffset）。
         -- 方案 B（docs/mdi_plan.md §10.1）：**新增独立表**而非给 ObjectDraw 加字段——

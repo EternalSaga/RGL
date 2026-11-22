@@ -753,19 +753,63 @@ static_assert(kSceneDataRtgiBytes == 144,
 static_assert(kSceneDataRtgiOffset == 806400,
 	"RTGI 区基址漂了（= 簇区间表末端 806144 按 256 取整后的下一格）");
 
-/** scene data buffer 总字节数 = **尾区（RTGI 参数区）末端**（= 806400 + 144 = 806544B，
- * 编译期派生）。批 L 起各区基址按 256 取整、区间存在对齐间隙 ⟹ 旧的「各区字节数求和」
- * 公式失真（求和会漏掉间隙），改为直接取尾区末端——它同时就是「最后一个区无重叠无空洞
- * 且贴 buffer 尾」的构造性定义。SceneDataService::ensure 的分配尺寸与 drawFrame 每帧
- * staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
- * ⚠ 2026-11-11 从 790144 长到 790160：RTGI 区加第 9 个 vec4（`finalParams`）。当晚区基址
- *   790016 仍是 256 倍数、只有尾端 +16B；材质类别收敛刀 A 把 ObjectDraw stride 48→52 后
- *   本区随下游整体上移 16384B 到 806400。分配与每帧 staging 拷贝都**取自本常量**，仓库里
- *   没有第二处硬编码（这正是它当初改成派生式的理由）。 */
+/**
+ * 骨骼动画 B1a：per-object **蒙皮表**区（RTGI 区之后，尾区追加；既有各区基址逐字节不动）。
+ * 条目 = `ObjectSkin`（scene_forward_types_generated 反射生成，stride 16 = 4×uint），
+ * 索引 = objectSlot（与对象矩阵 / MVP / ObjectDraw / 簇区间四张表同源）。
+ * 容量与那四张表相同 = 4096；区字节数 = (4096 + 1 哨兵) × 16 = 65552。
+ * 🔴 **本批零消费者**：CPU 写端每帧填 jointCount=0、地址取 MeshAsset 的 BDA，但五条
+ * mesh shader 一行不动；B1b 才接读取面。本批**不领描述符槽**（binding 58/59 与
+ * kRegionSlotCount 留给 B1b），读取点靠 BDA 直读。
+ * 基址 = RTGI 区末端 806544 按 256 取整 → **806656**。
+ */
+export inline constexpr uint32_t kSceneDataObjectSkinOffset =
+	alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAlign);
+export inline constexpr uint32_t kSceneDataObjectSkinStride = sizeof(ObjectSkin);
+export inline constexpr uint32_t kSceneDataObjectSkinCapacity = kSceneMatrixCapacity;
+export inline constexpr uint32_t kSceneDataObjectSkinBytes =
+	(kSceneDataObjectSkinCapacity + 1u) * kSceneDataObjectSkinStride;
+export inline constexpr uint32_t kSceneDataObjectSkinSentinelOffset =
+	kSceneDataObjectSkinOffset + kSceneDataObjectSkinCapacity * kSceneDataObjectSkinStride;
+static_assert(kSceneDataObjectSkinOffset == 806656,
+	"object-skin region base drifted from 806656 (RTGI tail 806544 aligned to 256)");
+static_assert(kSceneDataObjectSkinBytes == 65552 && kSceneDataObjectSkinStride == 16,
+	"object-skin region must stay (4096+1)×16B");
+
+/**
+ * 骨骼动画 B1a：**关节调色板区**（蒙皮表之后，尾区追加；既有各区基址逐字节不动）。
+ * 条目 = `glm::mat4`（列主序，资产局部空间 `jointWorld · inverseBind`，B1b 才写），
+ * 容量 = 2048 条关节矩阵（×64B = 131072B；≈32 个 128 骨骼实例，超出即拒绝）。
+ * 区字节数 = (2048 + 1 哨兵) × 64 = 131136。基址 = 蒙皮表尾 872208 按 256 取整 → **872448**。
+ * 🔴 本批整区保持全 0（SceneFrameData::jointPalettes = 空 span），无消费者、不领描述符槽。
+ */
+export inline constexpr uint32_t kSceneDataJointPaletteOffset =
+	alignUp(kSceneDataObjectSkinOffset + kSceneDataObjectSkinBytes, kSceneRegionAlign);
+export inline constexpr uint32_t kSceneDataJointPaletteStride =
+	static_cast<uint32_t>(sizeof(glm::mat4));
+export inline constexpr uint32_t kSceneDataJointPaletteCapacity = 2048;
+export inline constexpr uint32_t kSceneDataJointPaletteBytes =
+	(kSceneDataJointPaletteCapacity + 1u) * kSceneDataJointPaletteStride;
+export inline constexpr uint32_t kSceneDataJointPaletteSentinelOffset =
+	kSceneDataJointPaletteOffset + kSceneDataJointPaletteCapacity * kSceneDataJointPaletteStride;
+static_assert(kSceneDataJointPaletteOffset == 872448,
+	"joint-palette region base drifted from 872448 (object-skin tail 872208 aligned to 256)");
+static_assert(kSceneDataJointPaletteBytes == 131136 && kSceneDataJointPaletteStride == 64,
+	"joint-palette region must stay (2048+1)×64B");
+
+/** scene data buffer 总字节数 = **尾区（关节调色板区）末端**
+ *  （= 872448 + 131136 = 1003584B，编译期派生）。批 L 起各区基址按 256 取整、区间存在
+ *  对齐间隙 ⟹ 旧的「各区字节数求和」公式失真（求和会漏掉间隙），改为直接取尾区末端——
+ *  它同时就是「最后一个区无重叠无空洞且贴 buffer 尾」的构造性定义。SceneDataService::ensure
+ *  的分配尺寸与 drawFrame 每帧 staging 拷贝区尺寸均为本值（vkrenderer.cppm ⑥.5）。
+ *  ⚠ 2026-11-22 B1a 从 806544 长到 1003584（+197040）：RTGI 区之后追加 ObjectSkin 表
+ *  (4097×16=65552B，基址 806656) 与关节调色板区 (2049×64=131136B，基址 872448)。
+ *  分配与每帧 staging 拷贝都**取自本常量**，仓库里没有第二处硬编码（这正是它当初改成
+ *  派生式的理由）。 */
 export inline constexpr vk::DeviceSize kSceneDataBytes =
-	kSceneDataRtgiOffset + kSceneDataRtgiBytes;
-static_assert(kSceneDataBytes == 806544,
-	"kSceneDataBytes drifted from the documented 806544 (tail region end)");
+	kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes;
+static_assert(kSceneDataBytes == 1003584,
+	"kSceneDataBytes drifted from the documented 1003584 (tail region end)");
 
 /** 批 L 布局红线（§9.7）：**所有区基址 256B 对齐**——子范围描述符（§9.2）的唯一前置。
  *  新增区时把基址加进本组（漏加 = 本 assert 红，而不是运行期 VUID 炸）。 */
@@ -780,7 +824,9 @@ static_assert(kSceneDataObjectMatrixOffset % kSceneRegionAlign == 0
 	&& kSceneDataSsrOffset % kSceneRegionAlign == 0
 	&& kSceneDataWetOffset % kSceneRegionAlign == 0
 	&& kSceneDataClusterRangeOffset % kSceneRegionAlign == 0
-	&& kSceneDataRtgiOffset % kSceneRegionAlign == 0,
+	&& kSceneDataRtgiOffset % kSceneRegionAlign == 0
+	&& kSceneDataObjectSkinOffset % kSceneRegionAlign == 0
+	&& kSceneDataJointPaletteOffset % kSceneRegionAlign == 0,
 	"every scene data region base must be kSceneRegionAlign (256B) aligned (VUID-12350/12351)");
 
 /** 批 T0 哨兵红线（§9.9）：四张 per-object 表的**区大小 = 可用容量 + 1 个元素**，且哨兵恒在
@@ -792,10 +838,14 @@ static_assert(kSceneDataObjectMatrixBytes == (kSceneMatrixCapacity + 1u) * kScen
 		&& kSceneDataMvpTableBytes == (kSceneMatrixCapacity + 1u) * kSceneMatrixStride
 		&& kSceneDataDrawTableBytes == (kSceneMatrixCapacity + 1u) * kSceneDrawStride
 		&& kSceneDataClusterRangeBytes
-			== (kSceneDataClusterRangeCapacity + 1u) * kSceneDataClusterRangeStride,
+			== (kSceneDataClusterRangeCapacity + 1u) * kSceneDataClusterRangeStride
+		&& kSceneDataObjectSkinBytes == (kSceneDataObjectSkinCapacity + 1u) * kSceneDataObjectSkinStride
+		&& kSceneDataJointPaletteBytes
+			== (kSceneDataJointPaletteCapacity + 1u) * kSceneDataJointPaletteStride,
 	"per-object table region must be capacity + 1 elements wide (the extra one is the poison sentinel)");
-static_assert(kSceneMatrixCapacity == 4096u && kSceneDataClusterRangeCapacity == 4096u,
-	"usable capacity must stay 4096 — the sentinel widens the REGION, never the capacity");
+static_assert(kSceneMatrixCapacity == 4096u && kSceneDataClusterRangeCapacity == 4096u
+		&& kSceneDataObjectSkinCapacity == 4096u && kSceneDataJointPaletteCapacity == 2048u,
+	"usable capacity must stay 4096 (palette 2048) — the sentinel widens the REGION, never the capacity");
 /** 哨兵相对各自表基址的偏移恒 = 可用容量 × stride（= "下标 capacity 那一格"），且它正是该区
  *  最后一个元素（哨兵尾 = 区尾 = 下一区尾对齐前的最后一个字节）。 */
 static_assert(kSceneDataObjectMatrixSentinelOffset - kSceneDataObjectMatrixOffset
@@ -805,7 +855,11 @@ static_assert(kSceneDataObjectMatrixSentinelOffset - kSceneDataObjectMatrixOffse
 		&& kSceneDataDrawTableSentinelOffset - kSceneDataDrawTableOffset
 			== kSceneMatrixCapacity * kSceneDrawStride
 		&& kSceneDataClusterRangeSentinelOffset - kSceneDataClusterRangeOffset
-			== kSceneDataClusterRangeCapacity * kSceneDataClusterRangeStride,
+			== kSceneDataClusterRangeCapacity * kSceneDataClusterRangeStride
+		&& kSceneDataObjectSkinSentinelOffset - kSceneDataObjectSkinOffset
+			== kSceneDataObjectSkinCapacity * kSceneDataObjectSkinStride
+		&& kSceneDataJointPaletteSentinelOffset - kSceneDataJointPaletteOffset
+			== kSceneDataJointPaletteCapacity * kSceneDataJointPaletteStride,
 	"sentinel must sit exactly at index == capacity of its own table (that is the first OOB slot)");
 static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 			== kSceneDataObjectMatrixOffset + kSceneDataObjectMatrixBytes
@@ -814,14 +868,20 @@ static_assert(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 		&& kSceneDataDrawTableSentinelOffset + kSceneDrawStride
 			== kSceneDataDrawTableOffset + kSceneDataDrawTableBytes
 		&& kSceneDataClusterRangeSentinelOffset + kSceneDataClusterRangeStride
-			== kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes,
+			== kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes
+		&& kSceneDataObjectSkinSentinelOffset + kSceneDataObjectSkinStride
+			== kSceneDataObjectSkinOffset + kSceneDataObjectSkinBytes
+		&& kSceneDataJointPaletteSentinelOffset + kSceneDataJointPaletteStride
+			== kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes,
 	"sentinel must be the LAST element of its region (region = capacity+1 elements, no slack)");
 /** 哨兵落点的**绝对地址**（手抄字面量 = 第二源）：区大小或任何前区尺寸单边漂移都会在这里炸，
  *  而上面的派生式对那种漂移是"跟着一起漂"的（派生式自己抓不到"整体错位"）。 */
 static_assert(kSceneDataObjectMatrixSentinelOffset == 262400
 		&& kSceneDataMvpTableSentinelOffset == 525568
 		&& kSceneDataDrawTableSentinelOffset == 738816
-		&& kSceneDataClusterRangeSentinelOffset == 806144,
+		&& kSceneDataClusterRangeSentinelOffset == 806144
+		&& kSceneDataObjectSkinSentinelOffset == 872192
+		&& kSceneDataJointPaletteSentinelOffset == 1003520,
 	"sentinel absolute address drifted (region width or some upstream region changed size)");
 
 /**
@@ -848,6 +908,10 @@ export inline void writeSceneSentinels(std::span<std::byte> staging) {
 	fill(kSceneDataMvpTableSentinelOffset, kSceneMatrixStride);
 	fill(kSceneDataDrawTableSentinelOffset, kSceneDrawStride);
 	fill(kSceneDataClusterRangeSentinelOffset, kSceneDataClusterRangeStride);
+	// B1a：两张新表复用同一份毒值机制（不另写第二份 fill），同样的"分配期写一次、每帧全量拷贝
+	// 带进 device buffer、writeSceneStaging 永不覆盖"生命周期。
+	fill(kSceneDataObjectSkinSentinelOffset, kSceneDataObjectSkinStride);
+	fill(kSceneDataJointPaletteSentinelOffset, kSceneDataJointPaletteStride);
 }
 
 /**
@@ -878,6 +942,39 @@ export [[nodiscard]] inline bool writeClusterRangeRegion(
 		static_cast<size_t>(kSceneDataClusterRangeCapacity) * sizeof(ObjectClusterRange)
 			- usedBytes);
 	return true;
+}
+
+/**
+ * 骨骼动画 B1a：两张新尾区（ObjectSkin 表 / 关节调色板）的写端接缝（无设备 → 可单测）。
+ * 与 writeClusterRangeRegion 同形：先写有效段、清零段止于哨兵之前，故"空 span = 整区全 0"
+ * 构造性成立（不依赖 VMA 新分配内存的初值），且每帧都**不碰**分配期写一次的毒化哨兵。
+ * @return false = 条目数超容量（调用方抛并点名，不静默截断——同 objectDraws 契约）
+ */
+template <typename T>
+[[nodiscard]] inline bool writeTableRegion(std::span<std::byte> staging, uint32_t offset,
+	uint32_t capacity, std::span<const T> entries) {
+	if (entries.size() > capacity)
+		return false;
+	const size_t usedBytes = entries.size() * sizeof(T);
+	std::byte* tail = staging.data() + offset;
+	if (usedBytes > 0)
+		std::memcpy(tail, entries.data(), usedBytes);
+	std::memset(tail + usedBytes, 0, static_cast<size_t>(capacity) * sizeof(T) - usedBytes);
+	return true;
+}
+
+/** ObjectSkin 表（按 objectSlot 索引；本批 jointCount 恒 0 = 零消费者）。 */
+export [[nodiscard]] inline bool writeObjectSkinRegion(std::span<std::byte> staging,
+	std::span<const ObjectSkin> skins) {
+	return writeTableRegion(staging, kSceneDataObjectSkinOffset,
+		kSceneDataObjectSkinCapacity, skins);
+}
+
+/** 关节调色板区（mat4 列主序；本批 span 恒空 = 整区全 0，B1b 才写）。 */
+export [[nodiscard]] inline bool writeJointPaletteRegion(std::span<std::byte> staging,
+	std::span<const glm::mat4> palettes) {
+	return writeTableRegion(staging, kSceneDataJointPaletteOffset,
+		kSceneDataJointPaletteCapacity, palettes);
 }
 
 /**

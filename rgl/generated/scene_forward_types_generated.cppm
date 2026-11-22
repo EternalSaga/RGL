@@ -41,6 +41,17 @@ namespace RGL {
     static_assert(offsetof(ObjectDraw, emissive) == 32, "Field ObjectDraw.emissive offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(ObjectDraw, materialClass) == 48, "Field ObjectDraw.materialClass offset does not match shader reflection (scalar layout drift!)");
 
+    export struct ObjectSkin {
+        uint32_t skinVertexAddressLo;
+        uint32_t skinVertexAddressHi;
+        uint32_t paletteOffset;
+        uint32_t jointCount;
+    };
+    static_assert(sizeof(ObjectSkin) == 16, "Size of C++ struct ObjectSkin does not match shader reflection!");
+    static_assert(offsetof(ObjectSkin, skinVertexAddressHi) == 4, "Field ObjectSkin.skinVertexAddressHi offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectSkin, paletteOffset) == 8, "Field ObjectSkin.paletteOffset offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(ObjectSkin, jointCount) == 12, "Field ObjectSkin.jointCount offset does not match shader reflection (scalar layout drift!)");
+
     export struct ObjectClusterRange {
         uint32_t base;
         uint32_t count;

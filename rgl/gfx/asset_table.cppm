@@ -5,6 +5,7 @@ export module asset_table;
 import rlstd;
 import rlvk;
 import VmaRaii;
+import gltf_skin;  // B1a：Skeleton / AnimationClip / GltfNodeGraph（rlbase 纯值层；只向下 import）
 import model_types_generated;
 import scene_forward_types_generated;  // MaterialClass（反射生成 enum，材质类别字段类型）
 
@@ -27,6 +28,24 @@ export inline constexpr uint32_t kInvalidPipelineIndex = std::numeric_limits<uin
  * 用它 = 无纹理 → 白。
  */
 export inline constexpr uint32_t kInvalidTextureId = std::numeric_limits<uint32_t>::max();
+
+/**
+ * 索引型字段的"未设置"值（骨骼 bundle 下标 MeshAsset::skeletalIndex 用）。与上面两枚 kInvalid*
+ * 同语义、不同命名空间：那两枚分别是管线表/纹理表下标，本枚是**骨架/动画 bundle 表**下标。
+ */
+export inline constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+
+/**
+ * 骨骼动画 B1a：一份模型级的骨架/动画 bundle（CPU 侧纯数据）。由 GltfModel 的三个字段
+ * **值拷贝**而来——不存 GltfModel*（UploadedAssets 是 main 装配层局部，生命周期不可依赖）。
+ * 同模型全部 primitive 共享这一份（skeletalIndex 指向它），skinIndex 才是逐 primitive 的
+ * "用第几棵骨架"。零骨架模型不建记录（skeletalIndex 保持 kInvalidIndex）。
+ */
+export struct ModelSkeletalData {
+	GltfNodeGraph nodes;
+	std::vector<Skeleton> skeletons;
+	std::vector<AnimationClip> animations;
+};
 
 /**
  * 资产种类（批次 1 引入：白纹理 slot 契约断言只数几何槽；批次 3 内建几何实体化数据源）。
@@ -120,6 +139,18 @@ export struct MeshAsset {
 	// 条——条目侧两下标各自 kInvalid = 各自不可用（MDI 条目只在行表载体**建成并烘好 binding 34**
 	// 后回填，声明/mapping 同向由装配层单点保证 → main.cppm wireMeshletPostRegistration）。
 	uint32_t shadowMeshletMdiPipelineIndex = kInvalidPipelineIndex;
+	// ── 骨骼动画 B1a：蒙皮资产侧（既有字段全部不动、新字段带默认值 = 老调用点零改动）──
+	// skeletalIndex = 本资产所属模型的骨架 bundle 下标（kInvalidIndex = 无骨架模型）；
+	// skinIndex = 该模型里第几棵 skeleton（-1 = 非蒙皮 primitive）。同模型全部 primitive
+	// 共享同一份 bundle（一次拷贝，逐 primitive 只存下标）。
+	uint32_t skeletalIndex = kInvalidIndex;
+	int32_t skinIndex = -1;
+	// 独立蒙皮顶点流（每顶点 16B SkinVertex = u16vec4 joints + u16vec4 weights），
+	// 只为 joints 非空的 primitive 建；GPU 侧经 BDA 读（B1b 才接消费者，**本批不领描述符槽**）。
+	// shared_ptr 随 AssetTable 存活（同 vertexBuffer 的所有权纪律）。
+	std::shared_ptr<VmaBuffer> skinVertexBuffer;
+	uint64_t skinVertexAddress = 0;  // 设备地址（BDA）；0 = 非蒙皮
+	uint32_t jointCount = 0;         // 该 primitive 引用 skeleton 的关节数；非蒙皮 = 0
 };
 
 /**
@@ -277,6 +308,40 @@ export class AssetTable {
 	}
 	/** @return 按 id 引用的 mesh 资产记录（无界检查，调用方保证 id 有效）。 */
 	[[nodiscard]] const MeshAsset& get(uint32_t id) const { return meshes[id]; }
+
+	/**
+	 * 骨骼动画 B1a：把一份 GltfModel 的骨架/动画 bundle **值拷贝**进资产表（一次/模型），
+	 * 返回稳定下标。调用方 = uploadModelMeshes（与 primitive 资产注册同处，保证同模型的
+	 * 全部 primitive 都能指向这一份）。零骨架模型不要调（下标保持 kInvalidIndex）。
+	 */
+	uint32_t addSkeletalData(ModelSkeletalData data) {
+		skeletalData.push_back(std::move(data));
+		return static_cast<uint32_t>(skeletalData.size() - 1);
+	}
+	/** @return 骨架 bundle 记录数。 */
+	[[nodiscard]] uint32_t skeletalDataSize() const {
+		return static_cast<uint32_t>(skeletalData.size());
+	}
+	/** @return 按 id 引用骨架 bundle（无界检查，调用方保证 id 有效）。 */
+	[[nodiscard]] const ModelSkeletalData& getSkeletalData(uint32_t id) const {
+		return skeletalData[id];
+	}
+	/**
+	 * 写回蒙皮引用（uploadModelMeshes 上传独立顶点流后调用）。skeletalIndex/skinIndex 对
+	 * **每个** primitive 都写（同模型共享 bundle，非蒙皮 primitive 的 skinIndex = -1）；
+	 * 另三个只在蒙皮 primitive 上写（非蒙皮保持默认 = 0/nullptr）。
+	 */
+	void bindSkinToAsset(uint32_t id, uint32_t skeletalIndex, int32_t skinIndex,
+		std::shared_ptr<VmaBuffer> skinVertexBuffer, uint64_t skinVertexAddress,
+		uint32_t jointCount) {
+		MeshAsset& asset = meshes[id];
+		asset.skeletalIndex = skeletalIndex;
+		asset.skinIndex = skinIndex;
+		asset.skinVertexBuffer = std::move(skinVertexBuffer);
+		asset.skinVertexAddress = skinVertexAddress;
+		asset.jointCount = jointCount;
+	}
+
 	/** 写回管线条目引用（ShaderRegistry::addModelEntry / bindPipelineToAsset 在创建管线条目后调用）。 */
 	void setPipelineIndex(uint32_t id, uint32_t pipelineIndex) { meshes[id].pipelineIndex = pipelineIndex; }
 	/** 写回阴影管线条目引用（ShaderRegistry::addShadowEntry 后由 bindShadowToAsset 调用）。 */
@@ -421,6 +486,7 @@ export class AssetTable {
 	std::vector<MeshAsset> meshes;
 	std::deque<TextureAsset> textures;
 	std::vector<MaterialAsset> materials;
+	std::vector<ModelSkeletalData> skeletalData;  // B1a：模型级骨架/动画 bundle（值拷贝，非 GltfModel*）
 };
 
 }  // namespace RGL

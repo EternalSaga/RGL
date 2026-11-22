@@ -190,6 +190,32 @@ uint32_t evssmMomentsSlotOf(Resources& resources) {
 	return orThrow(resources.ensureEvssmSampleSlot(), "EVSSM 矩图槽发号失败");
 }
 
+/**
+ * 骨骼动画 B1a 启动读数（**从资产表读，不从 loader 平行数组读**）：每模型一条骨架 bundle
+ * 摘要 + 每条蒙皮顶点流一行（文件 / prim / 顶点数 / 字节 / jointCount / BDA 地址 hex）。
+ * 抽成独立函数的原因 = uploadModelFile lambda 的认知复杂度已触红线，而这段"上传后出声"
+ * 自成一体（只读、不参与上传决策）；本批无渲染消费者，它是主要可观测证据。
+ */
+void logSkinStreams(const std::string& key, const GltfModel& model, const AssetTable& assets,
+	std::span<const uint32_t> assetIds) {
+	auto* logger = RLLogger::getInstance();
+	if (!logger)
+		return;
+	if (!model.skeletons.empty())
+		logger->info("skin bundle: {} nodes={} skeletons={} clips={}（值拷贝进 AssetTable）",
+			key, model.nodes.parents.size(), model.skeletons.size(), model.animations.size());
+	for (size_t i = 0; i < model.primitives.size(); ++i) {
+		const auto& prim = model.primitives[i];
+		if (prim.joints.empty())
+			continue;
+		const auto& asset = assets.get(assetIds[i]);
+		logger->info("skin stream: {} prim {} vertices={} bytes={} jointCount={} addr={:#x} "
+			"(16B/vertex, BDA, no descriptor slot)",
+			key, i, prim.joints.size(), prim.joints.size() * sizeof(SkinVertex),
+			asset.jointCount, asset.skinVertexAddress);
+	}
+}
+
 }  // namespace
 
 /**
@@ -395,6 +421,8 @@ UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 			throw std::runtime_error(assetIdsResult.error().describe());
 		out.models.push_back(UploadedModel{.file = key, .model = std::move(mesh),
 			.assetIds = std::move(*assetIdsResult), .instances = 1, .profile = std::move(profile)});
+		// B1a 启动读数（判据 = 资产表回写值，见 logSkinStreams 注释）
+		logSkinStreams(key, *out.models.back().model, assets, out.models.back().assetIds);
 		// ★0-b2 簇产物加载 + ★1-a0 4 段 GPU 上传（按 file 去重后每文件至多一次）。门关 = 本块
 		// 不执行（逐位不变构造性成立）；门开也只进 meshlets / meshletGeometry 两个容器 + 日志，
 		// 不碰上面的上传路径、不建条目、不领 heap slot ⟹ 图像仍逐位不变。

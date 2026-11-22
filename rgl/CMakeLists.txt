@@ -721,6 +721,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vk_indirect_commands_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_scene_staging.cppm"  # 骨骼动画 B1a：scene data staging 写入分区（:scene_staging，169 行非注释代码纯搬移自 :impl）。拆的判据 = 数据流与失效形态分家——本分区只把每帧 FrameDrawList.sceneData 变成 staging 字节（错位/越界/布局漂移，可用 scene_data/frame_draw_list 的无设备写端接缝单测），:impl 其余部分负责帧/pass 编舞与设备对象生命周期（命令流顺序/早析构）；触发点 = :impl 489/500 贴线 + B1a 又要在 staging 追加两张表。先例 = vkrenderer:draws 从 :passrec 拆出
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_passrec.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/vkrenderer_draws.cppm"  # compute pass 档第一刀：图内 draw 执行原语分区（:draws，纯搬移自 :passrec；拆的判据 = 「帧/pass 循环编舞」vs「一条 pass 的 draw 怎么变成 vk 命令」的失效形态分家，触发点 = :passrec 497/500 贴线；先例 = render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shadow_blackbox.cppm"     # 债-140 A1 黑匣子的引擎侧接线（填帧记录；独立成模块是为了不把宿主顶过 500 行/复杂度红线）

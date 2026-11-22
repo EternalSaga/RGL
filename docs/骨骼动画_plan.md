@@ -71,9 +71,10 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 
 ### 2.2 调色板区（scene data 新区）
 
-- 新增 `jointPaletteTable` 区（`StructuredBuffer<ObjectMatrix>`，binding 34，落
-  `scene_tables.slang`）。容量 = **4096 条关节矩阵**（×64B = 256 KB；≈32 个 128 骨骼实例）。
-  超出 = 装配期**响亮拒绝并点名**，不许静默少蒙皮。
+- 新增 `jointPaletteTable` 区（`StructuredBuffer<ObjectMatrix>`；与 `ObjectSkin` 表各一条
+  SSBO 子范围，binding 号由 shader 声明与 `SceneDataService` 定，34/36–57 已被占）。
+  容量 = **2048 条关节矩阵**（×64B = 128 KB；≈32 个 64 骨骼实例）。超出 = 装配期
+  **响亮拒绝并点名**，不许静默少蒙皮。
 - 一条调色板 = 一棵骨架的 `jointWorld · inverseBind`，**资产局部空间**；实例级对象矩阵
   仍由 `objectMatrixTable` 乘，两者不合并（蒙皮不吃世界坐标）。
 - 沿用 scene data 现有的 staging → `vkCmdCopyBuffer` 通路，不新开第二套上传。
@@ -260,3 +261,21 @@ scene data 与 mesh shader 顶点流。
   与 `rotZ(45°)` 差 `5.96e-8`。变异 = 去掉归一化 → 该用例 3 条断言红。
 - 门禁：`just test` 1379 → **1392**（断言 535486）、`just checks --strict` 0 警告、
   `just gates` 五步全绿。
+
+### B1a：蒙皮数据管道（2026-11-22 落地，零渲染消费者）
+
+- `AssetTable`：新增模型级 `ModelSkeletalData{nodes, skeletons, animations}`（**值拷贝**，
+  不存 `GltfModel*`）与 `MeshAsset::skeletalIndex/skinIndex/skinVertexBuffer/
+  skinVertexAddress/jointCount`。Fox 实跑日志：`skin bundle: nodes=26 skeletons=1 clips=3`、
+  `skin stream: prim 0 vertices=1728 bytes=27648 jointCount=24 addr=0xffff800103600000`
+  （16B/顶点、BDA、不领描述符槽）。
+- scene data 追加两区：`ObjectSkin` 表 @806656（4097×16 = 65552B）与关节调色板 @872448
+  （2049×64 = 131136B）；`kSceneDataBytes` 806544 → **1003584**。哨兵机制从 4 个窗口扩到 6 个，
+  满表/空表都不覆盖哨兵的新用例进了 `tests/test_scene_sentinel`。
+- `writeSceneStaging` 按职责拆出 `vkrenderer:scene_staging` 分区（`vkrenderer_impl`
+  489/500 贴线；搬移 169 行非注释代码多重集差 0），新增两张表的写端接缝
+  `writeObjectSkinRegion` / `writeJointPaletteRegion`。
+- 本批**零消费者**：`ObjectSkin.jointCount` 恒 0、调色板 span 恒空、五条 mesh shader 与
+  `ObjectDraw` 一行未动。`just test` 1392 → **1396**；`just gates` 五步全绿；
+  `just smoke` 基线读数不变（p95 227.1–227.3 是跑间噪声，纯黑/p50 稳定）。
+- 未验到：多 skin 模型（仓库无此资产）、`GltfModel` 销毁后读 bundle（靠所有权结构保证）。

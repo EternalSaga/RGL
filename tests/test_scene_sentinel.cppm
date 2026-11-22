@@ -1,6 +1,6 @@
 module;
 /**
- * test_scene_sentinel —— scene data 迁移批 T0：四张 per-object 表尾**毒化哨兵元素**护栏
+ * test_scene_sentinel —— scene data 迁移批 T0：六张 per-object 表尾**毒化哨兵元素**护栏
  * （§9.9 替代护栏本体，纯 CPU、无设备）。
  *
  * ## 为什么需要它（护栏的护栏）
@@ -19,8 +19,9 @@ module;
  *   (b) **位置**：哨兵相对表基址恒 = 可用容量 × stride（= "下标 capacity 那一格"），
  *       且它是该区**最后一个**元素（区 = 容量 + 1）。绝对地址另用手抄字面量钉第二源。
  *   (c) **可用容量语义不变**：容量常量仍是 4096。区变宽 ≠ 能多装一个实例。
- *   (d) **写侧不覆盖**：`writeSceneSentinels` 只写那 4 个窗口（邻居字节一个不碰），
- *       而每帧跑的 `writeClusterRangeRegion` 在**满表**与**空表**两态下都不碰哨兵。
+ *   (d) **写侧不覆盖**：`writeSceneSentinels` 只写那 6 个窗口（邻居字节一个不碰），
+ *       而每帧跑的 `writeClusterRangeRegion` / B1a 的两张新表写者在**满表**与**空表**两态下
+ *       都不碰哨兵。
  *
  * ## 两源结构
  *
@@ -39,46 +40,58 @@ module;
  *      且 (d) 的"哨兵落在区内"红（哨兵越出区 = 写进邻居区）。
  *   ⑤ `writeClusterRangeRegion` 的 memset 长度写回 `kSceneDataClusterRangeBytes - usedBytes`
  *      （= 每帧抹掉哨兵）→ (d) 的空表态与满表态**都**红。
- *   ⑥ `writeSceneSentinels` 少写一张表（删掉 fill 四行里的任意一行）→ (d) 的"四窗口全毒"红；
+ *   ⑥ `writeSceneSentinels` 少写一张表（删掉 fill 六行里的任意一行）→ (d) 的"六窗口全毒"红；
  *      多写（把窗口长度写成 stride 的两倍）→ (d) 的"窗口外字节不动"红。
+ *   ⑧ B1a 的 writeObjectSkinRegion / writeJointPaletteRegion 把清零段写进哨兵（长度写成区宽）
+ *      → 新增的"两张新表满/空表都不覆盖哨兵"两用例红。
  *   ⑦ 把某张表的哨兵窗口整体挪进**邻居区**（如把矩阵表哨兵写成 +4097 格）→ (d) 的邻居
  *      字节断言红 + (b) 的绝对字面量红。
  *   ⚠ 本测试**测不到**的：着色器真的把越界读读成 NaN 并改变像素（那是端到端判据 =
  *   两档锚点 + 下标 +capacity 的有牙变异，见 §9.8 的 T0 行）。
  */
 #include <doctest/doctest.h>
+#include <glm/glm.hpp>  // B1a 关节调色板元素类型（writeJointPaletteRegion 入参）
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>  // modules 坑：range-for 的花括号列表要真 STL 头（只 include doctest 不够）
+#include <tuple>             // usableEnds 的三元组（base/stride/capacity）
 #include <vector>
 
 export module test_scene_sentinel;
 
 import rlstd;
-import scene_data;  // 四张表的基址/区大小/哨兵偏移 + kSceneSentinelWord + writeSceneSentinels
+import scene_data;  // 六张表的基址/区大小/哨兵偏移 + kSceneSentinelWord + 三个写端接缝
 import scene_forward_types_generated;  // ObjectClusterRange（writeClusterRangeRegion 的入参类型）
 
 namespace RGL {
 namespace {
 
-/** 手抄的四个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
+/** 手抄的六个哨兵绝对字节地址（第二源；出处 = scene_data.cppm 各区派生式，此处独立写死）。
  *  期望值来源是**手算**：矩阵表 256 + 4096×64 / MVP 263424 + 4096×64 /
- *  材质表 525824 + 4096×52 / 簇区间表 740608 + 4096×16（材质类别收敛刀 A 把 draw stride 48→52）。 */
+ *  材质表 525824 + 4096×52 / 簇区间表 740608 + 4096×16（材质类别收敛刀 A 把 draw stride 48→52）/
+ *  ObjectSkin 表 806656 + 4096×16 / 关节调色板 872448 + 2048×64（B1a 两枚新尾区）。 */
 constexpr uint32_t kSentinelMatrix = 262400;
 constexpr uint32_t kSentinelMvp = 525568;
 constexpr uint32_t kSentinelDraw = 738816;
 constexpr uint32_t kSentinelCluster = 806144;
+constexpr uint32_t kSentinelSkin = 872192;
+constexpr uint32_t kSentinelPalette = 1003520;
 
-/** 手抄的四张表基址与 stride（同上，独立写死，不复用被测常量做期望值）。 */
+/** 手抄的六张表基址、stride、容量（同上，独立写死，不复用被测常量做期望值）。 */
 constexpr uint32_t kBaseMatrix = 256;
 constexpr uint32_t kBaseMvp = 263424;
 constexpr uint32_t kBaseDraw = 525824;
 constexpr uint32_t kBaseCluster = 740608;
+constexpr uint32_t kBaseSkin = 806656;
+constexpr uint32_t kBasePalette = 872448;
 constexpr uint32_t kStrideMatrix = 64;
 constexpr uint32_t kStrideDraw = 52;
 constexpr uint32_t kStrideCluster = 16;
+constexpr uint32_t kStrideSkin = 16;
+constexpr uint32_t kStridePalette = 64;
 constexpr uint32_t kCapacity = 4096;
+constexpr uint32_t kCapacityPalette = 2048;
 
 /// 整块 staging 填同一个字节（VMA 不保证映射内存初值，测试因此**必须**自带初值）。
 std::vector<std::byte> makeStaging(std::byte fill = std::byte { 0xa5 }) {
@@ -108,7 +121,7 @@ bool windowPoisoned(const std::vector<std::byte>& buf, uint64_t at, uint32_t byt
 	return true;
 }
 
-/// 四张表的 (哨兵地址, 元素字节数) 清单——用例逐条遍历，漏一张由"总数"断言兜。
+/// 六张表的 (哨兵地址, 元素字节数) 清单——用例逐条遍历，漏一张由"总数"断言兜。
 struct SentinelWindow {
 	uint64_t at;
 	uint32_t bytes;
@@ -120,6 +133,8 @@ std::vector<SentinelWindow> sentinelWindows() {
 		{ kSceneDataMvpTableSentinelOffset, kSceneMatrixStride, "mvp" },
 		{ kSceneDataDrawTableSentinelOffset, kSceneDrawStride, "draw" },
 		{ kSceneDataClusterRangeSentinelOffset, kSceneDataClusterRangeStride, "clusterRange" },
+		{ kSceneDataObjectSkinSentinelOffset, kSceneDataObjectSkinStride, "objectSkin" },
+		{ kSceneDataJointPaletteSentinelOffset, kSceneDataJointPaletteStride, "jointPalette" },
 	};
 }
 
@@ -158,30 +173,36 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 	// (c) 可用容量语义不变——区变宽 ≠ 多一个实例槽。
 	CHECK(kSceneMatrixCapacity == kCapacity);
 	CHECK(kSceneDataClusterRangeCapacity == kCapacity);
+	CHECK(kSceneDataObjectSkinCapacity == kCapacity);
+	CHECK(kSceneDataJointPaletteCapacity == kCapacityPalette);
 
 	struct Row {
 		uint64_t base, sentinel, stride;
-		uint32_t regionBytes;
+		uint32_t regionBytes, capacity;
 		const char* name;
 	};
 	const std::vector<Row> rows {
 		{ kSceneDataObjectMatrixOffset, kSceneDataObjectMatrixSentinelOffset, kStrideMatrix,
-			kSceneDataObjectMatrixBytes, "objectMatrix" },
+			kSceneDataObjectMatrixBytes, kCapacity, "objectMatrix" },
 		{ kSceneDataMvpTableOffset, kSceneDataMvpTableSentinelOffset, kStrideMatrix,
-			kSceneDataMvpTableBytes, "mvp" },
+			kSceneDataMvpTableBytes, kCapacity, "mvp" },
 		{ kSceneDataDrawTableOffset, kSceneDataDrawTableSentinelOffset, kStrideDraw,
-			kSceneDataDrawTableBytes, "draw" },
+			kSceneDataDrawTableBytes, kCapacity, "draw" },
 		{ kSceneDataClusterRangeOffset, kSceneDataClusterRangeSentinelOffset, kStrideCluster,
-			kSceneDataClusterRangeBytes, "clusterRange" },
+			kSceneDataClusterRangeBytes, kCapacity, "clusterRange" },
+		{ kSceneDataObjectSkinOffset, kSceneDataObjectSkinSentinelOffset, kStrideSkin,
+			kSceneDataObjectSkinBytes, kCapacity, "objectSkin" },
+		{ kSceneDataJointPaletteOffset, kSceneDataJointPaletteSentinelOffset, kStridePalette,
+			kSceneDataJointPaletteBytes, kCapacityPalette, "jointPalette" },
 	};
-	CHECK(rows.size() == 4);  // 前提守卫：表为空时下面全是空断言（假绿）
+	CHECK(rows.size() == 6);  // 前提守卫：表为空时下面全是空断言（假绿）
 
 	for (const auto& r : rows) {
 		INFO(r.name);
 		// (b) 相对位置：哨兵 = "下标 capacity 那一格"，正是第一个越界槽
-		CHECK(r.sentinel - r.base == static_cast<uint64_t>(kCapacity) * r.stride);
+		CHECK(r.sentinel - r.base == static_cast<uint64_t>(r.capacity) * r.stride);
 		// (b) 区 = 容量 + 1 个元素，且哨兵是最后一个（区尾 = 哨兵尾，无剩余空隙）
-		CHECK(r.regionBytes == (kCapacity + 1u) * static_cast<uint32_t>(r.stride));
+		CHECK(r.regionBytes == (r.capacity + 1u) * static_cast<uint32_t>(r.stride));
 		CHECK(r.sentinel + r.stride == r.base + r.regionBytes);
 	}
 
@@ -194,38 +215,49 @@ TEST_CASE("哨兵位置：相对表基址 = 容量×stride、是区最后一个�
 	CHECK(kSceneDataMvpTableSentinelOffset == kSentinelMvp);
 	CHECK(kSceneDataDrawTableSentinelOffset == kSentinelDraw);
 	CHECK(kSceneDataClusterRangeSentinelOffset == kSentinelCluster);
+	CHECK(kSceneDataObjectSkinOffset == kBaseSkin);
+	CHECK(kSceneDataJointPaletteOffset == kBasePalette);
+	CHECK(kSceneDataObjectSkinSentinelOffset == kSentinelSkin);
+	CHECK(kSceneDataJointPaletteSentinelOffset == kSentinelPalette);
 	// stride 也是两源对账（stride 漂了 ⟹ 上面所有"容量×stride"的期望值一起漂）
 	CHECK(kSceneMatrixStride == kStrideMatrix);
 	CHECK(kSceneDrawStride == kStrideDraw);
 	CHECK(kSceneDataClusterRangeStride == kStrideCluster);
+	CHECK(kSceneDataObjectSkinStride == kStrideSkin);
+	CHECK(kSceneDataJointPaletteStride == kStridePalette);
 }
 
-TEST_CASE("哨兵不踩邻居区：四张表的哨兵尾 ≤ 下一区基址；buffer 尾 = RTGI 参数区尾") {
+TEST_CASE("哨兵不踩邻居区：六张表的哨兵尾 ≤ 下一区基址；buffer 尾 = 关节调色板区尾") {
 	// 这条排掉的是"哨兵写进了邻居区"——那等于往活数据里撒毒，画面必炸但归因会被读成
 	// "迁移改错了偏移"，而不是"护栏位置错"。
 	CHECK(kSceneDataObjectMatrixSentinelOffset + kSceneMatrixStride
 		<= kSceneDataLightArrayOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset + kSceneMatrixStride <= kSceneDataDrawTableOffset);
 	CHECK(kSceneDataDrawTableSentinelOffset + kSceneDrawStride <= kSceneDataIrradianceOffset);
-	// 2026-11-01：RTGI 参数区（64B，无哨兵）追加在簇区间表之后 ⟹ 簇区间表的哨兵尾落在
-	// 两区之间的 256 对齐间隙里（不是 buffer 尾）；buffer 尾由 RTGI 区给出。
+	// 2026-11-01：RTGI 参数区追加在簇区间表之后（无哨兵）⟹ 簇区间表哨兵尾落在对齐间隙；
+	// 2026-11-22 B1a：RTGI 之后又有 ObjectSkin 表与关节调色板区 ⟹ buffer 尾由调色板区给出。
 	CHECK(kSceneDataClusterRangeSentinelOffset + kSceneDataClusterRangeStride
 		<= kSceneDataRtgiOffset);
-	CHECK(kSceneDataRtgiOffset + kSceneDataRtgiBytes == static_cast<uint64_t>(kSceneDataBytes));
+	CHECK(alignUp(kSceneDataRtgiOffset + kSceneDataRtgiBytes, kSceneRegionAlign)
+		== kSceneDataObjectSkinOffset);
+	CHECK(kSceneDataObjectSkinSentinelOffset + kSceneDataObjectSkinStride
+		<= kSceneDataJointPaletteOffset);
+	CHECK(kSceneDataJointPaletteOffset + kSceneDataJointPaletteBytes
+		== static_cast<uint64_t>(kSceneDataBytes));
 	// 反向：哨兵**不能**跑到下一区里去（上面三条只钉 ≤，这里钉"哨兵首字节仍在本区内"）
 	CHECK(kSceneDataObjectMatrixSentinelOffset < kSceneDataLightArrayOffset);
 	CHECK(kSceneDataMvpTableSentinelOffset < kSceneDataDrawTableOffset);
 	CHECK(kSceneDataDrawTableSentinelOffset < kSceneDataIrradianceOffset);
 }
 
-// ─── (d) 写侧：只写四个窗口、且每帧写者不覆盖 ───────────────────────────────
+// ─── (d) 写侧：只写六个窗口、且每帧写者不覆盖 ───────────────────────────────
 
-TEST_CASE("writeSceneSentinels：四个窗口整格毒化，窗口外一个字节都不动") {
+TEST_CASE("writeSceneSentinels：六个窗口整格毒化，窗口外一个字节都不动") {
 	auto staging = makeStaging();  // 初值 0xa5（非 0，"没写"与"写 0"可区分）
 	writeSceneSentinels(std::span<std::byte> { staging.data(), staging.size() });
 
 	const auto windows = sentinelWindows();
-	CHECK(windows.size() == 4);  // 前提守卫
+	CHECK(windows.size() == 6);  // 前提守卫
 	for (const auto& w : windows) {
 		INFO(w.name);
 		CHECK(windowPoisoned(staging, w.at, w.bytes));  // 阳性：窗口真的被写了
@@ -233,7 +265,7 @@ TEST_CASE("writeSceneSentinels：四个窗口整格毒化，窗口外一个字�
 	// 反向：窗口之外**全部**保持初值 ⟹ 既没多写（覆盖邻居/覆盖可用槽），也没少写别的窗口
 	for (const auto& w : windows)
 		for (uint64_t i = w.at; i < w.at + w.bytes; ++i)
-			staging[i] = std::byte { 0xa5 };  // 先把四个窗口擦回初值，剩下的应处处是 0xa5
+			staging[i] = std::byte { 0xa5 };  // 先把六个窗口擦回初值，剩下的应处处是 0xa5
 	CHECK(firstByteNot(staging, 0, staging.size(), std::byte { 0xa5 }) == -1);
 }
 
@@ -242,14 +274,16 @@ TEST_CASE("writeSceneSentinels 的窗口不落在任何表的可用槽里（可�
 	// ⟹ 本用例红。这条与上一条互补：上一条抓"窗口外被动"，这一条抓"窗口位置偏前"。
 	auto staging = makeStaging();
 	writeSceneSentinels(std::span<std::byte> { staging.data(), staging.size() });
-	const std::vector<std::pair<uint64_t, uint32_t>> usableEnds {
-		{ kSceneDataObjectMatrixOffset, kSceneMatrixStride },
-		{ kSceneDataMvpTableOffset, kSceneMatrixStride },
-		{ kSceneDataDrawTableOffset, kSceneDrawStride },
-		{ kSceneDataClusterRangeOffset, kSceneDataClusterRangeStride },
+	const std::vector<std::tuple<uint64_t, uint32_t, uint32_t>> usableEnds {
+		{ kSceneDataObjectMatrixOffset, kSceneMatrixStride, kCapacity },
+		{ kSceneDataMvpTableOffset, kSceneMatrixStride, kCapacity },
+		{ kSceneDataDrawTableOffset, kSceneDrawStride, kCapacity },
+		{ kSceneDataClusterRangeOffset, kSceneDataClusterRangeStride, kCapacity },
+		{ kSceneDataObjectSkinOffset, kSceneDataObjectSkinStride, kCapacity },
+		{ kSceneDataJointPaletteOffset, kSceneDataJointPaletteStride, kCapacityPalette },
 	};
-	for (const auto& [base, stride] : usableEnds) {
-		const uint64_t lastUsable = base + static_cast<uint64_t>(kCapacity - 1u) * stride;
+	for (const auto& [base, stride, capacity] : usableEnds) {
+		const uint64_t lastUsable = base + static_cast<uint64_t>(capacity - 1u) * stride;
 		CHECK(readWord(staging, lastUsable) != kSceneSentinelWord);
 		CHECK(readWord(staging, lastUsable) == 0xa5a5a5a5u);
 	}
@@ -302,6 +336,59 @@ TEST_CASE("每帧写者的写入上界恰停在哨兵之前（容量闸门与哨
 		== static_cast<uint64_t>(kSceneMatrixCapacity) * kSceneDrawStride);
 	CHECK(kSceneDataClusterRangeSentinelOffset - kSceneDataClusterRangeOffset
 		== static_cast<uint64_t>(kSceneDataClusterRangeCapacity) * kSceneDataClusterRangeStride);
+	CHECK(kSceneDataObjectSkinSentinelOffset - kSceneDataObjectSkinOffset
+		== static_cast<uint64_t>(kSceneDataObjectSkinCapacity) * kSceneDataObjectSkinStride);
+	CHECK(kSceneDataJointPaletteSentinelOffset - kSceneDataJointPaletteOffset
+		== static_cast<uint64_t>(kSceneDataJointPaletteCapacity) * kSceneDataJointPaletteStride);
+}
+
+// ─── (e) B1a 两张新表的每帧写者：满表 / 空表都不许覆盖哨兵 ───────────────────
+
+TEST_CASE("B1a 新表写者不覆盖哨兵（满表）：两张新表写满容量，哨兵仍是毒值") {
+	auto staging = makeStaging(std::byte { 0x00 });
+	writeSceneSentinels(std::span<std::byte> { staging.data(), staging.size() });
+	std::vector<ObjectSkin> skins(kSceneDataObjectSkinCapacity);
+	for (size_t i = 0; i < skins.size(); ++i)
+		skins[i] = ObjectSkin { .skinVertexAddressLo = static_cast<uint32_t>(i),
+			.skinVertexAddressHi = 0u, .paletteOffset = 0u, .jointCount = 0u };
+	std::vector<glm::mat4> palettes(kSceneDataJointPaletteCapacity, glm::mat4(1.0f));
+	REQUIRE(writeObjectSkinRegion(std::span<std::byte> { staging.data(), staging.size() }, skins));
+	REQUIRE(writeJointPaletteRegion(std::span<std::byte> { staging.data(), staging.size() }, palettes));
+	for (const auto& w : sentinelWindows()) {
+		INFO(w.name);
+		CHECK(windowPoisoned(staging, w.at, w.bytes));
+	}
+	// 阳性：最后一格真的写进去了（不是"返回成功但只写了前半段"）
+	CHECK(readWord(staging, kSceneDataObjectSkinOffset
+		+ static_cast<uint64_t>(kSceneDataObjectSkinCapacity - 1u) * kStrideSkin)
+		== kSceneDataObjectSkinCapacity - 1u);
+}
+
+TEST_CASE("B1a 新表写者不覆盖哨兵（空 span = 门关）：可用区全 0，哨兵仍是毒值") {
+	auto staging = makeStaging(std::byte { 0xa5 });
+	writeSceneSentinels(std::span<std::byte> { staging.data(), staging.size() });
+	REQUIRE(writeObjectSkinRegion(std::span<std::byte> { staging.data(), staging.size() }, {}));
+	REQUIRE(writeJointPaletteRegion(std::span<std::byte> { staging.data(), staging.size() }, {}));
+	CHECK(firstByteNot(staging, kSceneDataObjectSkinOffset,
+		kSceneDataObjectSkinSentinelOffset, std::byte { 0x00 }) == -1);
+	CHECK(firstByteNot(staging, kSceneDataJointPaletteOffset,
+		kSceneDataJointPaletteSentinelOffset, std::byte { 0x00 }) == -1);
+	for (const auto& w : sentinelWindows()) {
+		INFO(w.name);
+		CHECK(windowPoisoned(staging, w.at, w.bytes));
+	}
+}
+
+TEST_CASE("B1a 新表写者容量闸门：多一条条目必须返回 false（不静默截断）") {
+	auto staging = makeStaging();
+	std::vector<ObjectSkin> tooManySkins(kSceneDataObjectSkinCapacity + 1u);
+	std::vector<glm::mat4> tooManyPalettes(kSceneDataJointPaletteCapacity + 1u);
+	CHECK_FALSE(writeObjectSkinRegion(
+		std::span<std::byte> { staging.data(), staging.size() }, tooManySkins));
+	CHECK_FALSE(writeJointPaletteRegion(
+		std::span<std::byte> { staging.data(), staging.size() }, tooManyPalettes));
+	// 越界拒绝时一个字节都不能动（调用方据此抛，不留半成品 staging）
+	CHECK(firstByteNot(staging, 0, staging.size(), std::byte { 0xa5 }) == -1);
 }
 
 }  // namespace RGL
