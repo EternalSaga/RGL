@@ -394,6 +394,7 @@ scene data 与 mesh shader 顶点流。
     图像布局 hazard（未改配置可复现），无新增 AS hazard。
 - 门禁：`just test` 1392 → **1396**（535378 断言）、`just gates` 五步全绿、出厂锚不变。
 - **残余**：动态 BLAS 与 TLAS 目前都是**单句柄原地 update**；跨帧 in-flight 的写读竞争
+  （2026-11-23 起默认 GPU 单飞已消除，见 `docs/在飞帧_plan.md` §4.5；回退到重叠档时仍在）
   与既有 `dynamic_tlas` 同型，C2 双缓冲 TLAS 时要把动态 BLAS 也按帧槽双缓冲。多实例只做了
   纯 CPU 边计数用例，未上设备。
 
@@ -445,9 +446,10 @@ scene data 与 mesh shader 顶点流。
     残差 21.89% 是 spatial mode 2 的独立贡献（该变异只动 temporal，如实记录）。
 - 门禁：`just test` 1400 → **1401**（535473 断言）、`just gates` 五步全绿、出厂 smoke
   p50 58.3 / p95 227.1 不变、`check_shader_deps` R8/R9 基线未动。
-- 残余：① 跨帧 in-flight 竞态（frame N 与 N-1 可同时在飞，N+1 会覆写 N 可能仍在读的
-  previous 槽）——与 C2a / 单 TLAS 原地 refit 同型，本批只记账；② 没有 GT，不证明
-  “画质更好”，只证明消费与方向；③ confidence 梯度链仍未接（债-194 剩余）。
+- 残余：① 跨帧 in-flight 竞态**已修**（2026-11-23 I 批：默认 timeline 单飞，上一帧的
+  previous 槽不会被在途帧覆写；`gpu_frame_overlap=true` 回退时风险原样回来，syncval 实测
+  10 条 WAW → `docs/在飞帧_plan.md` §4.5）；② 没有 GT，不证明“画质更好”，只证明消费与方向；
+  ③ confidence 梯度链仍未接（债-194 剩余）。
 
 ## 7. 后续顺序（2026-11-23 用户拍板）
 

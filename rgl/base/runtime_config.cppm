@@ -1544,7 +1544,8 @@ export struct RuntimeConfig {
 	 *  · 蕴含 `rtgi.dynamic_tlas`：C2a 的 previous TLAS ring 只在那个门开时建，否则描述符
 	 *    没有合法地址（抛并点名两个键）。
 	 * 理由与本文件其余 rtgi 门同族：静默回落 = 图看着正常而"纠正到底生效没有"无从判断。
-	 * 跨帧 in-flight 风险（beginFrame 只等同 slot fence）见 temporal shader 头注，本批不修。
+	 * 跨帧 in-flight：2026-11-23 起默认 GPU 单飞（in-flight I 批）⟹ 上一帧几何那枚 ring 槽
+	 * 不会被在途帧覆写；回退到重叠档（`gpu_frame_overlap=true`）时风险原样回来。
 	 */
 	bool rtgiDiRaytraced = false;
 

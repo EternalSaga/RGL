@@ -51,9 +51,10 @@
 // `prevP`（表面历史）就是上一帧那个面上的点 —— 追上一帧的遮挡必须查上一帧的几何。
 // 启动期两枚 AS 描述符一次性固定，每帧只由 push 的 `prevTlasSlot` 选 0/1，不改描述符。
 //
-// 🔴 **已知跨帧 in-flight 风险（本批不修）**：`beginFrame` 只等**同 slot** 的 fence，
-// frame N 与 N−1 可同时在飞；frame N+1 会覆写 `previous[(frameSlot+1) % 2]`，而 frame N
-// 可能还在读它。C2a 的 ring=2 与既有单 TLAS 原地 refit 同型，属既有架构风险；C2b 不扩大改动。
+// **跨帧 in-flight**：2026-11-23 起默认 GPU 单飞（`diagnostics.lua` 的 `gpu_frame_overlap=false`，
+// 见 `docs/在飞帧_plan.md` §4.5）——主提交等上一帧的 timeline 值完成，所以 frame N+1 覆写
+// `previous[(frameSlot+1) % 2]` 时 frame N 必已结束，"你以为在读另一枚、其实被覆写"这条不再成立。
+// ⚠ 门回退到 `gpu_frame_overlap=true`（两帧重叠）时这条风险原样回来（syncval 实测 10 条 WAW）。
 //
 // ## `age` = 样本年龄，超 32 帧丢历史（本仓自定上限）
 //
