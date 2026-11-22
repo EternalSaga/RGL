@@ -153,6 +153,104 @@ void writeInstances(VmaBuffer& buffer, std::span<const TlasPlacedInstance> place
 		sizeof(vk::AccelerationStructureInstanceKHR) * placed.size());
 }
 
+/**
+ * C2a：主 TLAS 建成后，额外建两枚**同 size / 同 type（top-level）**的 previous TLAS，
+ * 供逐帧 `vkCmdCopyAccelerationStructureKHR(mode=eClone)` 写入。
+ *
+ * 拆成独立函数的判据 = 职责边界：主 TLAS 的"构建"与 previous ring 的"克隆目的地"是两种
+ * 生命周期（前者被 ray query 直接追、每帧 build；后者只被 clone 写、永不 build），
+ * 且查地址 + 打启动日志是一整块"启动出声"的工作。顺带让 buildTlas 不撞 120 代码行。
+ *
+ * 🔴 两枚与 src 用**完全相同的 createInfo**（type / size / flags 全同，只 backing buffer 不同）：
+ * CLONE 要求 dst "created with the same parameters as src"（accelstructures.adoc），而背身
+ * 按 `kAsBackingAlignment` 分配保证 `getAccelerationStructureAddressKHR` 可写进描述符。
+ */
+std::expected<PreviousTlasRing, Error> createPreviousTlasRing(
+	const vk::raii::Device& device, RGL::Resources& resources,
+	std::array<std::optional<TlasEntry>, kPreviousTlasRingSlots>& entries, vk::DeviceSize bytes,
+	bool enable) {
+	PreviousTlasRing ring;
+	if (!enable)
+		return ring;  // 门关 = 零分配零日志（由本函数一处决定，buildTlas 不再多一个分支）
+	ring.sizeBytes = static_cast<uint64_t>(bytes);
+	for (uint32_t slot = 0; slot < kPreviousTlasRingSlots; ++slot) {
+		auto entry = createAsEntry<TlasEntry>(device, resources, bytes,
+			vk::AccelerationStructureTypeKHR::eTopLevel,
+			"rt_assembly/previous_tlas_backing", "previous TLAS");
+		if (!entry)
+			return std::unexpected(std::move(entry).error());
+		vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
+		addrInfo.accelerationStructure = entry->acceleration;
+		const uint64_t address = device.getAccelerationStructureAddressKHR(addrInfo);
+		if (address == 0u)
+			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+				"rtgi: previous TLAS 帧槽 {} 地址为 0", slot)});
+		ring.addresses[slot] = address;
+		entries[slot].emplace(std::move(*entry));
+	}
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: previous TLAS ring: {} 枚 / size={} B / addr0={:#x} addr1={:#x}"
+			"（clone 目的地，只在逐帧 refit 门开时录 copy）",
+			kPreviousTlasRingSlots, ring.sizeBytes, ring.addresses[0], ring.addresses[1]);
+	return ring;
+}
+
+/**
+ * 查主 TLAS 的设备地址并核对 256 对齐（descriptor heap 写 AS 描述符的硬要求）。
+ *
+ * 拆出来的判据 = 职责边界：这一对检查回答的是"地址能不能交给消费者"，与 TLAS 的构建
+ * （尺寸查询 / scratch / 录制 / 提交）是两种失效形态——前者坏 = 消费者的描述符写不进去，
+ * 后者坏 = 几何根本没建出来。混在 buildTlas 里还把它推过认知复杂度红线。
+ */
+std::expected<uint64_t, Error> queryTlasAddress(const vk::raii::Device& device,
+	vk::AccelerationStructureKHR handle) {
+	vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
+	addrInfo.accelerationStructure = handle;
+	const uint64_t address = device.getAccelerationStructureAddressKHR(addrInfo);
+	if (address == 0u)
+		return std::unexpected(Error{ErrorCode::VulkanError,
+			"rtgi: TLAS 设备地址为 0（AS 地址入口没启用？）——刀 4 探针将无法 trace"});
+	// 256 对齐（VUID-VkResourceDescriptorInfoEXT-type-11454）：背身已按 kAsBackingAlignment
+	// 分配，本条钉的是"驱动把 AS 放在背身 buffer 的哪一格"这个我们不控制的自由度。
+	if ((address % kAsBackingAlignment) != 0u)
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: TLAS 设备地址 {:#x} 不是 {} 的倍数（VUID-…-type-11454）——"
+			"探针的 AS 描述符写不进去", address, kAsBackingAlignment)});
+	return address;
+}
+
+/**
+ * 启动期的**准入 + 排布**：设备实例上限守卫 + `placeTlasInstances`（决定 A + 减 RT 原点）。
+ *
+ * 拆的判据 = 失效形态：这一半的常见失效是"配置/场景不合规格"（实例太多、槽重复、空洞），
+ * 与后半的"设备分配/录制失败"不是一类归因，消息也指向不同位置（前者查装配层，后者查设备）。
+ */
+std::expected<std::vector<TlasPlacedInstance>, Error> prepareTlasPlacement(
+	std::span<const TlasInstanceDesc> instances, std::span<const uint64_t> blasAddresses,
+	const glm::dvec3& origin, uint32_t maxInstanceCount) {
+	if (instances.size() > static_cast<size_t>(maxInstanceCount))
+		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+			"rtgi: TLAS 实例数 {} 超过设备上限 maxInstanceCount={}（不截断：截断 = 一部分几何"
+			"在射线世界里静默不存在）", instances.size(), maxInstanceCount)});
+	return placeTlasInstances(instances, blasAddresses, origin);
+}
+
+/**
+ * 启动 TLAS 的**汇总出声**：条数 / 两笔显存账 / 耗时 / 三条设备上限首次读数。
+ * 拆的判据 = "出声"是独立的一格：它失败（无 logger）不该影响构建本身，也不该让 buildTlas
+ * 的认知复杂度被一条日志分支推过红线（同一拆法见 submitBuilds 的动态 BLAS 汇总 lambda）。
+ */
+void logTlasStartup(size_t instanceCount, vk::DeviceSize backingBytes, vk::DeviceSize instanceBytes,
+	uint64_t elapsedNs, const glm::dvec3& origin,
+	const vk::PhysicalDeviceAccelerationStructurePropertiesKHR& props) {
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("rtgi: TLAS 装配 {} 实例 / backing={} B / 实例数组={} B / 耗时 {:.2f} ms"
+			" / RT 原点=({:.3f}, {:.3f}, {:.3f})"
+			" / 设备上限 maxInstanceCount={} maxGeometryCount={} maxPrimitiveCount={}",
+			instanceCount, backingBytes, instanceBytes, toMs(elapsedNs), origin.x, origin.y,
+			origin.z, props.maxInstanceCount, props.maxGeometryCount, props.maxPrimitiveCount);
+}
+
 }  // namespace（TLAS 流私有 helper：只 buildTlas 用，留匿名 namespace = TU 内部链接）
 
 /**
@@ -165,23 +263,18 @@ void writeInstances(VmaBuffer& buffer, std::span<const TlasPlacedInstance> place
  * float32 而光栅住相对坐标，世界坐标一大就"光栅画得准、射线打不准"。
  */
 std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDesc> instances,
-	const glm::dvec3& origin) {
+	const glm::dvec3& origin, bool enablePreviousRing) {
 	auto& self = *impl;
 	// 三条调用次序契约（门关 / 早于 submitBuilds / 被调第二次）→ `Impl::checkTlasContract`
 	if (auto contract = self.checkTlasContract(instances.size()); !contract)
 		return std::unexpected(std::move(contract).error());
 	self.tlasStartNs = steadyNowNs();
 	try {
-		// ① 三条设备上限（本仓首次落盘读数）+ 容量核对。🔴 不够 = Error 而**不是静默截断**：截断的
-		//    症状是"部分几何在射线世界里不存在"，而光栅画面照样是满的（VUID-…-pInfos-03801）。
+		// ① 三条设备上限（本仓首次落盘读数）+ 容量核对 + ② 排布（决定 A）→ `prepareTlasPlacement`
+		//    （准入与排布都是"配置/场景不合规格"那一类归因，见其声明处）。
 		const auto& props = self.ensureProps();
-		if (instances.size() > static_cast<size_t>(props.maxInstanceCount))
-			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-				"rtgi: TLAS 实例数 {} 超过设备上限 maxInstanceCount={}（不截断：截断 = 一部分几何"
-				"在射线世界里静默不存在）", instances.size(), props.maxInstanceCount)});
-		// ② 排布（决定 A）：下标 = objectSlot，逐槽填该资产的 BLAS 设备地址。三条拒绝住在纯函数里。
-		//    空间换算也在里面（`toRelative(world, origin)`）——TLAS 与光追消费者住同一个 RT 原点空间。
-		auto placed = placeTlasInstances(instances, self.blasAddresses, origin);
+		auto placed = prepareTlasPlacement(instances, self.blasAddresses, origin,
+			props.maxInstanceCount);
 		if (!placed)
 			return std::unexpected(std::move(placed).error());
 		// ③ 实例数组：host-visible buffer + CPU 直写（无 staging，先例 meshlet_geometry）。
@@ -239,6 +332,14 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		self.instanceBuffers[0] = std::move(*buffer);
 		self.instanceBytes = sizeof(vk::AccelerationStructureInstanceKHR) * placed->size();
 		self.tlasBackingBytes = sizes.accelerationStructureSize;
+		// C2a：两枚 clone 目的地与主 TLAS 同生共死（同 size / 同 type top-level）。
+		// 🔴 门 `rtgi.dynamic_tlas` 关时**一枚都不建**（零分配零日志零命令，出厂锚逐位不变）；
+		// 门开时也只在这里分配、不录命令——clone 由 recordTlasBuild 每帧录。
+		auto ring = createPreviousTlasRing(self.device.getDevice(), self.resources,
+			self.previousTlas, sizes.accelerationStructureSize, enablePreviousRing);
+		if (!ring)
+			return std::unexpected(std::move(ring).error());
+		self.previousRing = std::move(*ring);
 		// refit 的两份基准：scratch 尺寸（照它分配，不再查第二次尺寸）+ 逐槽资产号
 		// （`checkTlasInstanceSetStable` 的比对基准）。
 		self.tlasScratchBytes = sizes.buildScratchSize;
@@ -252,39 +353,19 @@ std::expected<void, Error> RtAssembly::buildTlas(std::span<const TlasInstanceDes
 		// 把它写进 descriptor heap 的 AS 描述符（`pAddressRange.pAddress`）来 traceRayInline。
 		// raii 入口名**去掉了 `Device`**：`getAccelerationStructureAddressKHR(…InfoKHR)`。句柄一存在
 		// 就可查（不必等提交，与 BLAS 同）；地址为 0 = AS 地址入口没启用（与 recordBlasAddress 同判据）。
-		{
-			vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
-			addrInfo.accelerationStructure = self.tlas->acceleration;
-			self.tlasAddress = self.device.getDevice().getAccelerationStructureAddressKHR(addrInfo);
-			if (self.tlasAddress == 0u)
-				return std::unexpected(Error{ErrorCode::VulkanError,
-					"rtgi: TLAS 设备地址为 0（AS 地址入口没启用？）——刀 4 探针将无法 trace"});
-			// 🔴 256 对齐现查现报（`VUID-VkResourceDescriptorInfoEXT-type-11454`：探针把本地址写进
-			// descriptor heap 的 AS 描述符时那条是硬要求）。背身 buffer 已按 `kAsBackingAlignment`
-			// 分配，本条**不是**重复劳动：它钉的是"驱动把 AS 放在背身 buffer 的哪一格"这个我们
-			// 不控制的自由度——哪天驱动不再从 offset 0 起放，这里出一条可归因 Error，而不是让探针
-			// 在写描述符时被 VVL 拦（实录：bistro 首跑 `…(0xffff8001cfd11380) is not aligned to 256`）。
-			if ((self.tlasAddress % kAsBackingAlignment) != 0u)
-				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-					"rtgi: TLAS 设备地址 {:#x} 不是 {} 的倍数（VUID-…-type-11454）——"
-					"探针的 AS 描述符写不进去", self.tlasAddress, kAsBackingAlignment)});
-		}
+		// 地址查询 + 256 对齐核对拆在 `queryTlasAddress`（理由见其声明处）。
+		if (auto address = queryTlasAddress(self.device.getDevice(), self.tlas->acceleration);
+			!address)
+			return std::unexpected(std::move(address).error());
+		else
+			self.tlasAddress = *address;
 		self.tlasWorldBySlot.clear();
 		self.tlasWorldBySlot.reserve(placed->size());
 		for (const auto& one : *placed)
 			self.tlasWorldBySlot.push_back(one.world);
-		if (auto* logger = RLLogger::getInstance()) {
-			// 本行是刀 3 的主要可观测产物：实例数 / 两笔显存账 / 耗时 / **三条设备上限的首次读数**
-			// （maxInstanceCount / maxGeometryCount / maxPrimitiveCount 此前全仓零落盘读数）。
-			// 耗时口径 = 进入 buildTlas → 本次 wait 返回（含排布、CPU 直写、尺寸查询与那次 GPU 往返）。
-			logger->info("rtgi: TLAS 装配 {} 实例 / backing={} B / 实例数组={} B / 耗时 {:.2f} ms"
-				" / RT 原点=({:.3f}, {:.3f}, {:.3f})"
-				" / 设备上限 maxInstanceCount={} maxGeometryCount={} maxPrimitiveCount={}",
-				placed->size(), self.tlasBackingBytes, self.instanceBytes,
-				toMs(steadyNowNs() - self.tlasStartNs), self.rtOrigin.x, self.rtOrigin.y,
-				self.rtOrigin.z, props.maxInstanceCount,
-				props.maxGeometryCount, props.maxPrimitiveCount);
-		}
+		// 耗时口径 = 进入 buildTlas → 本次 wait 返回（含排布、CPU 直写、尺寸查询与那次 GPU 往返）。
+		logTlasStartup(placed->size(), self.tlasBackingBytes, self.instanceBytes,
+			steadyNowNs() - self.tlasStartNs, self.rtOrigin, props);
 		return {};
 	} catch (const vk::SystemError& e) {
 		// 与 buildBlas 同一条边界契约：raii 入口抛异常 → 转成可归因 Error，不往外抛。
@@ -335,22 +416,26 @@ std::expected<void, Error> RtAssembly::updateTlasInstances(
  * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
  * （`mode = eBuild`，理由见接口声明处）。不 submit、不 wait——它录进的是本帧主命令缓冲。
  *
- * 命令流 = barrier / barrier / build / barrier（4 条），三条 barrier 全经 `OffGraphSync`
- * 发射并记账（申报即发射：忘发一条 ⟹ 帧末对账当场红，而不是等一次偶发的坏 TLAS）。
+ * 命令流（C2a 起）= barrier ×3 / build / barrier / AS-copy / barrier = 7 条，五条 barrier
+ * 全经 `OffGraphSync` 发射并记账（申报即发射：忘发一条 ⟹ 帧末对账当场红，而不是等一次
+ * 偶发的坏 TLAS）。新增的两条包围 clone：`tlasBuildToCopy` 保证 src 是本帧构建结果，
+ * `tlasCopyToCompute` 保证 previous 槽对后续 ray query 可见（C2a 暂无读者，账先对）。
  */
 void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlot,
 	OffGraphSync& sync) {
 	auto& self = *impl;
-	// 防御性早退：这四样里任何一样缺位，都说明调用点没先跑**同帧槽**的 updateTlasInstances。
-	// 本函数是 void（把可失败性全留在有失败通道的那一半），所以这里出声 + 一条命令都不录；
-	// 帧末发射账会跟着报"门开着却发了 0 次"——那条日志是根因，这条对账是症状，两个都要响。
+	// 防御性早退：这几样里任何一样缺位，都说明调用点没先跑**同帧槽**的 updateTlasInstances，
+	// 或 previous ring 没在 buildTlas 里建出来。本函数是 void（可失败性全留在有失败通道的那一半），
+	// 所以这里出声 + 一条命令都不录；帧末发射账跟着报"门开着却发了 0 次"——日志是根因，对账是症状。
+	// 🔴 帧槽越界检查必须排在数组下标之前（C2a 的 previousTlas 也按下标取）。
 	if (!self.tlas || frameSlot >= kTlasFrameSlots || !self.instanceBuffers[frameSlot]
-		|| !self.refitScratch[frameSlot]) {
+		|| !self.refitScratch[frameSlot] || !self.previousRing.ready()
+		|| !self.previousTlas[self.previousRing.slot(frameSlot)]) {
 		if (auto* logger = RLLogger::getInstance())
-			logger->error("rtgi: recordTlasBuild 的帧槽 {} 没备好（TLAS={} 实例数组={} scratch={}）"
-				"——本帧**不录** refit；先查同帧槽的 updateTlasInstances 有没有先跑",
-				frameSlot, self.tlas.has_value(), self.instanceBuffers[frameSlot].has_value(),
-				self.refitScratch[frameSlot].has_value());
+			logger->error("rtgi: recordTlasBuild 的帧槽 {} 没备好（TLAS={} 实例数组={} scratch={} "
+				"previous 环={}）", frameSlot, self.tlas.has_value(),
+				self.instanceBuffers[frameSlot].has_value(),
+				self.refitScratch[frameSlot].has_value(), self.previousRing.ready());
 		return;
 	}
 	try {
@@ -372,7 +457,28 @@ void RtAssembly::recordTlasBuild(vk::raii::CommandBuffer& cmd, uint32_t frameSlo
 		cmd.buildAccelerationStructuresKHR(info, ranges);
 		// ④ 建完对 ray query 可见（同一命令缓冲里后面的 `rtgi_trace` 就是消费者）。
 		sync.emit(cmd, RgSyncEdgeId::tlasBuildToCompute);
-		// ⑤ 提交对账表：走到这里才说明"本帧这份矩阵真的被录进了一次构建命令"。
+		// ⑤ C2a：本帧主 TLAS 的构建写 → clone 的 src 读。缺它 = clone 可能拿到上一帧内容，
+		//    而 AS copy 是 API 命令、VVL 未必报，症状是"上一帧几何查不到"却毫无提示。
+		sync.emit(cmd, RgSyncEdgeId::tlasBuildToCopy);
+		// ⑥ clone 本体：本帧主 TLAS → previous[frameSlot]。mode=eClone 要求 dst 与 src
+		//    同参数（两枚 previous 在 buildTlas 里按同 size / 同 type 建，见 createPreviousTlasRing）。
+		const uint32_t ringSlot = self.previousRing.slot(frameSlot);
+		vk::CopyAccelerationStructureInfoKHR copyInfo{};
+		copyInfo.src = self.tlas->acceleration;
+		copyInfo.dst = self.previousTlas[ringSlot]->acceleration;
+		copyInfo.mode = vk::CopyAccelerationStructureModeKHR::eClone;
+		cmd.copyAccelerationStructureKHR(copyInfo);
+		// ⑦ clone 写 previous 槽 → 同 CB 后续 ray query 读它。C2a 没有消费者，账仍要先对：
+		//    C2b 接 g_prevTlas 时若缺这条边，读到的是一条不存在的依赖，画面照常、DI 纠正用旧几何。
+		sync.emit(cmd, RgSyncEdgeId::tlasCopyToCompute);
+		if (!self.previousCopyLogged[frameSlot]) {
+			self.previousCopyLogged[frameSlot] = true;
+			if (auto* logger = RLLogger::getInstance())
+				logger->info("rtgi: previous TLAS copy: frameSlot={} src={:#x} dst={:#x}"
+					"（dst = previous[{}]，按帧槽轮换；C2a 暂无消费者）",
+					frameSlot, self.tlasAddress, self.previousRing.addresses[ringSlot], ringSlot);
+		}
+		// ⑧ 提交对账表：走到这里才说明"本帧这份矩阵真的被录进了一次构建命令"。
 		//    🔴 **逐格覆盖、不换存储**：`RtgiTlasSnapshot::liveWorld` 指向这张表（对账读它），
 		//    换掉底层 buffer 就是悬空指针。尺寸相同由 `checkTlasInstanceSetStable` 保证
 		//    （集合相同 ⟹ 与启动那次同样稠密同长），这里再兜一道防止哪天上游被改松。
@@ -470,7 +576,8 @@ void RtAssembly::recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t 
 	uint32_t frameSlot) {
 	auto& self = *impl;
 	if (objectSlot >= self.dynamicBlasBySlot.size() || !self.dynamicBlasBySlot[objectSlot]
-		|| frameSlot >= kTlasFrameSlots || !self.dynamicBlasBySlot[objectSlot]->scratch[frameSlot]) {
+		|| frameSlot >= kTlasFrameSlots || !self.dynamicBlasBySlot[objectSlot]->scratch[frameSlot]
+		|| !self.dynamicBlasBySlot[objectSlot]->blas[frameSlot]) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->error("rtgi: recordDynamicBlasUpdate 的 slot {} 帧槽 {} 没备好"
 				"——本帧不录 refit；先查同帧槽的 updateDynamicBlas", objectSlot, frameSlot);
@@ -494,9 +601,10 @@ void RtAssembly::recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t 
 			| vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace;
 		info.geometryCount = 1;
 		info.pGeometries = &geom;
-		// 原地更新：src 与 dst 同为这一枚句柄（spec 明写两者可相同 = in-place update）。
-		info.srcAccelerationStructure = entry.blas->acceleration;
-		info.dstAccelerationStructure = entry.blas->acceleration;
+		// C2a：只更新**当前帧槽**那枚 BLAS（src = dst = 同槽句柄 = in-place update），
+		// 另一帧槽那枚保持上一帧内容不动，上一帧的 TLAS 引用因而始终有效。
+		info.srcAccelerationStructure = entry.blas[frameSlot]->acceleration;
+		info.dstAccelerationStructure = entry.blas[frameSlot]->acceleration;
 		info.scratchData.deviceAddress = entry.scratchAddress[frameSlot];
 		vk::AccelerationStructureBuildRangeInfoKHR range{};
 		range.primitiveCount = entry.vertexCount / 3u;
@@ -509,9 +617,10 @@ void RtAssembly::recordDynamicBlasUpdate(vk::raii::CommandBuffer& cmd, uint32_t 
 	}
 }
 
-uint64_t RtAssembly::dynamicBlasAddress(uint32_t objectSlot) const {
+uint64_t RtAssembly::dynamicBlasAddress(uint32_t objectSlot, uint32_t frameSlot) const {
 	const auto& all = impl->dynamicBlasBySlot;
-	return objectSlot < all.size() && all[objectSlot] ? all[objectSlot]->address : 0u;
+	return objectSlot < all.size() && all[objectSlot] && frameSlot < kTlasFrameSlots
+		? all[objectSlot]->addresses[frameSlot] : 0u;
 }
 
 uint32_t RtAssembly::dynamicBlasCount() const {
@@ -537,6 +646,16 @@ vk::AccelerationStructureKHR RtAssembly::tlasHandle() const {
 	if (!impl->tlas)
 		return {};
 	return impl->tlas->acceleration;
+}
+
+uint64_t RtAssembly::previousTlasDeviceAddress(uint32_t frameSlot) const {
+	return frameSlot < kTlasFrameSlots ? impl->previousRing.address(frameSlot) : 0u;
+}
+
+vk::AccelerationStructureKHR RtAssembly::previousTlasHandle(uint32_t frameSlot) const {
+	if (frameSlot >= kTlasFrameSlots || !impl->previousTlas[frameSlot])
+		return {};
+	return impl->previousTlas[frameSlot]->acceleration;
 }
 
 }  // namespace RGL

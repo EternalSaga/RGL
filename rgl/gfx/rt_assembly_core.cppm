@@ -66,8 +66,8 @@ struct TlasEntry {
  * buffer / scratch"，编译与 VVL 都不报，只在被追时读垃圾（同 BlasEntry 的生命周期红线）。
  *
  * 为什么不并进 `BlasEntry`：生命周期与持有人不同——`BlasEntry` 是启动期一次建好、永不再写
- * 的资产几何；本结构每帧被 host 写 + `mode=eUpdate` refit，且顶点 buffer 按帧槽 ring。
- * 并进去就得给它加"这个 optional 何时有效"的状态位，那是第二份事实。
+ * 的资产几何；本结构每帧被 host 写 + `mode=eUpdate` refit，且**顶点 buffer 与 BLAS 本体都按帧槽
+ * ring**（C2a）。并进去就得给它加"这个 optional 何时有效"的状态位，那是第二份事实。
  */
 struct DynamicBlasEntry {
 	/** 每帧槽一块 host 映射的 12B/顶点 position buffer（CPU 蒙皮结果的目的地）。 */
@@ -78,10 +78,15 @@ struct DynamicBlasEntry {
 	std::array<std::optional<VmaBuffer>, kTlasFrameSlots> scratch;
 	/** scratch 的**已对齐**设备地址（与 `refitScratchAddress` 同口径）。 */
 	std::array<vk::DeviceAddress, kTlasFrameSlots> scratchAddress{};
-	/** 本实例的 BLAS（含背身 + 句柄），最后声明 = 最先析构。optional = 允许先建 ring 再建 AS。 */
-	std::optional<BlasEntry> blas;
-	/** BLAS 设备地址（句柄建成即查，不依赖提交）。 */
-	uint64_t address = 0;
+	/**
+	 * C2a：本实例**每帧槽一枚** BLAS（含背身 + 句柄），最后声明 = 最先析构。
+	 * optional = 允许先建 position ring 再建 AS。🔴 不是"一枚原地 refit"：frame N-1 的 TLAS
+	 * 还引用着上一帧那枚时，本帧不能改它（跨帧 in-flight 写读竞争），所以每帧槽各有一枚，
+	 * 启动期都建、每帧只 update 当前帧槽那枚。
+	 */
+	std::array<std::optional<BlasEntry>, kTlasFrameSlots> blas;
+	/** 每帧槽 BLAS 的设备地址（句柄建成即查，不依赖提交；0 = 该槽没建）。 */
+	std::array<uint64_t, kTlasFrameSlots> addresses{};
 	/** 顶点数（每帧槽 buffer 尺寸 = 12 × 它）。 */
 	uint32_t vertexCount = 0;
 	/** 启动那次查到的 updateScratchSize（refit scratch 照它分配，不查第二次尺寸）。 */
@@ -432,6 +437,20 @@ struct RtAssembly::Impl {
 	std::vector<uint64_t> blasAddresses;
 	/** 那枚（全程唯一）TLAS 的两件 GPU 资源；未建 = 空。 */
 	std::optional<TlasEntry> tlas;
+	/**
+	 * C2a：previous TLAS copy ring 的两枚 GPU 资源（与主 TLAS 同 size / 同 type top-level）。
+	 * 声明在 `tlas` **之后** ⟹ 逆序析构时先毁 clone、再毁主 TLAS、最后毁它实例数组引用的 BLAS。
+	 * 🔴 只在 RTGI 门开（`buildTlas` 被调用）时分配；clone 命令只在逐帧 refit 门开时录
+	 * （门关 = 两枚句柄空、零命令，出厂锚逐位不变）。
+	 */
+	std::array<std::optional<TlasEntry>, kPreviousTlasRingSlots> previousTlas;
+	/** previous ring 的纯值面（设备地址 + size + 轮换选择；启动期填，逐帧读）。 */
+	PreviousTlasRing previousRing;
+	/**
+	 * C2a：每个帧槽的 clone 日志是否已打（**每槽一次**，共两枚）。不是全局一次——
+	 * 那样一帧启动只能看到 frameSlot=0，轮换读数没有落盘证据（实测：需要两条才能复核 0/1）。
+	 */
+	std::array<bool, kTlasFrameSlots> previousCopyLogged{};
 	/**
 	 * 实例数组 buffer（host-visible，CPU 直写），🔴 **按帧槽一份**（`kTlasFrameSlots` 块）。
 	 *

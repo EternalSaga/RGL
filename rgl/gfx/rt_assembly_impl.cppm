@@ -225,17 +225,16 @@ std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
 		self.dynamicBlasBySlot.resize(static_cast<size_t>(objectSlot) + 1u);
 	if (self.dynamicBlasBySlot[objectSlot])
 		return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-			"rtgi: 动态 BLAS slot {} 重复登记（已有地址 {:#x}）", objectSlot,
-			self.dynamicBlasBySlot[objectSlot]->address)});
+			"rtgi: 动态 BLAS slot {} 重复登记（已有帧槽 0 地址 {:#x}）", objectSlot,
+			self.dynamicBlasBySlot[objectSlot]->addresses[0])});
 
 	auto entry = DynamicBlasEntry{};
 	entry.vertexCount = input.vertexCount;
 	try {
 		if (auto ring = self.initDynamicPositionRing(objectSlot, entry, input); !ring)
 			return std::unexpected(std::move(ring).error());
-		// 几何描述用帧槽 0 的 buffer（首帧之后每帧的 refit 会换成本帧槽的地址）。
 		// 🔴 指定初始化（债-118：位置式让同类型字段换序静默不红）。几何顶点地址 = 帧槽 0
-		// 的 ring buffer 基址（不是调用方给的 0）。
+		// 的 ring buffer 基址（不是调用方给的 0）；循环里逐槽改成那块 buffer 的地址。
 		const BlasInput seed{
 			.vertexAddress = entry.positionAddresses[0],
 			.vertexCount = input.vertexCount,
@@ -246,12 +245,13 @@ std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
 			.label = input.label,
 			.bindPositions = input.bindPositions,
 		};
-		const auto geom = makeTrianglesGeometry(seed);
+		auto geom = makeTrianglesGeometry(seed);
 		auto info = makeBuildInfo(geom);
 		// 🔴 eAllowUpdate 不可省：逐帧 `mode=eUpdate` 要求**上一次构建**带这一位
 		// （VUID-vkCmdBuildAccelerationStructuresKHR-mode-00161）。
 		info.flags |= vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate;
 		const uint32_t primitiveCount = primitiveCountOf(seed);
+		// 尺寸只查一次：两枚只差顶点 buffer 地址（stride / count / index 全同）⟹ 尺寸相同。
 		const auto sizes = self.device.getDevice().getAccelerationStructureBuildSizesKHR(
 			vk::AccelerationStructureBuildTypeKHR::eDevice, info, primitiveCount);
 		if (sizes.accelerationStructureSize == 0u || sizes.updateScratchSize == 0u)
@@ -260,28 +260,36 @@ std::expected<void, Error> RtAssembly::buildDynamicBlas(uint32_t objectSlot,
 				objectSlot, sizes.accelerationStructureSize, sizes.updateScratchSize)});
 		if (auto ready = self.ensureScratch(sizes.buildScratchSize, input.label); !ready)
 			return std::unexpected(std::move(ready).error());
-		auto as = createAsEntry<BlasEntry>(self.device.getDevice(), self.resources,
-			sizes.accelerationStructureSize, vk::AccelerationStructureTypeKHR::eBottomLevel,
-			"rt_assembly/dynamic_blas_backing", input.label);
-		if (!as)
-			return std::unexpected(std::move(as).error());
-		vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
-		addrInfo.accelerationStructure = as->acceleration;
-		entry.address = self.device.getDevice().getAccelerationStructureAddressKHR(addrInfo);
-		if (entry.address == 0u)
-			return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
-				"rtgi: 动态 BLAS slot {} 地址为 0", objectSlot)});
-		info.dstAccelerationStructure = as->acceleration;
-		info.scratchData.deviceAddress = self.scratchAddress;
+		auto& cmd = self.ensureCmd();
 		vk::AccelerationStructureBuildRangeInfoKHR range{};
 		range.primitiveCount = primitiveCount;
 		std::array<vk::AccelerationStructureBuildRangeInfoKHR const*, 1> ranges{&range};
-		auto& cmd = self.ensureCmd();
-		cmd.buildAccelerationStructuresKHR(info, ranges);
-		emitBuildBarrier(cmd, RgSyncUsage::asBuildReadWrite);
-		entry.blas.emplace(std::move(*as));
+		// C2a：每帧槽一枚独立 BLAS。启动期两枚都按各自 position buffer 建好；逐帧只 update
+		// 当前帧槽那枚，上一帧 TLAS 引用的另一枚不会被本帧原地改写（跨帧 in-flight 写读竞争）。
+		for (uint32_t frameSlot = 0; frameSlot < kTlasFrameSlots; ++frameSlot) {
+			auto as = createAsEntry<BlasEntry>(self.device.getDevice(), self.resources,
+				sizes.accelerationStructureSize, vk::AccelerationStructureTypeKHR::eBottomLevel,
+				"rt_assembly/dynamic_blas_backing", input.label);
+			if (!as)
+				return std::unexpected(std::move(as).error());
+			vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{};
+			addrInfo.accelerationStructure = as->acceleration;
+			const uint64_t address = self.device.getDevice().getAccelerationStructureAddressKHR(addrInfo);
+			if (address == 0u)
+				return std::unexpected(Error{ErrorCode::VulkanError, fmt::format(
+					"rtgi: 动态 BLAS slot {} 帧槽 {} 地址为 0", objectSlot, frameSlot)});
+			// 🔴 改的是**同一个 geom**：build 调用在录制期就拷贝了 pGeometries 的内容，
+			// 下一次调用前改地址不影响已录的那条命令（与"句柄不可换"那条红线无关）。
+			geom.geometry.triangles.vertexData.deviceAddress = entry.positionAddresses[frameSlot];
+			info.dstAccelerationStructure = as->acceleration;
+			info.scratchData.deviceAddress = self.scratchAddress;
+			cmd.buildAccelerationStructuresKHR(info, ranges);
+			emitBuildBarrier(cmd, RgSyncUsage::asBuildReadWrite);
+			entry.addresses[frameSlot] = address;
+			entry.blas[frameSlot].emplace(std::move(*as));
+			self.dynamicBackingBytes += sizes.accelerationStructureSize;
+		}
 		entry.updateScratchBytes = sizes.updateScratchSize;
-		self.dynamicBackingBytes += sizes.accelerationStructureSize;
 		self.dynamicPositionBytes += positionBytes * kTlasFrameSlots;
 		++self.dynamicBlasBuilt;
 		self.dynamicBlasBySlot[objectSlot] = std::move(entry);
@@ -329,13 +337,14 @@ std::expected<void, Error> RtAssembly::submitBuilds() {
 		[&] {
 			if (self.dynamicBlasBuilt == 0u)
 				return;
-			uint64_t firstAddress = 0u;
+			std::array<uint64_t, kTlasFrameSlots> slots{};
 			for (const auto& entry : self.dynamicBlasBySlot)
-				if (entry && entry->address != 0u) { firstAddress = entry->address; break; }
+				if (entry) { slots = entry->addresses; break; }
+			// C2a 读数：两枚地址分开打（轮换选择可复核），不再只打"首地址"。
 			logger->info("rtgi: 动态 BLAS {} 枚 / AS backing={} B / position ring={} B"
-				" / 首地址={:#x}（每帧 mode=eUpdate refit，TLAS 逐槽覆盖）",
+				" / addr0={:#x} addr1={:#x}（每帧槽一枚，每帧只 update 当前槽；TLAS 按帧槽取地址）",
 				self.dynamicBlasBuilt, self.dynamicBackingBytes, self.dynamicPositionBytes,
-				firstAddress);
+				slots[0], slots[1]);
 		}();
 	}
 	return {};

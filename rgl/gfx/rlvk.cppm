@@ -75,6 +75,8 @@ using vk::ComponentSwizzle;
 using vk::CompositeAlphaFlagBitsKHR;
 using vk::ComputePipelineCreateInfo;
 using vk::ConservativeRasterizationModeEXT;  // 批 11.3-1b 保守光栅（tests + 后续 izb pass）
+using vk::CopyAccelerationStructureInfoKHR;  // 骨骼动画 C2a：previous TLAS clone（rt_assembly）
+using vk::CopyAccelerationStructureModeKHR;  // 同上：mode = eClone
 using vk::CullModeFlagBits;
 using vk::DebugUtilsMessageSeverityFlagBitsEXT;
 using vk::DebugUtilsMessageTypeFlagBitsEXT;

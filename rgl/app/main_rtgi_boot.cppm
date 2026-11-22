@@ -113,7 +113,7 @@ void buildSceneBlas(RtAssembly& rtAssembly, const AssetTable& assets) {
  * `view<Transform, MeshRef, MaterialRef, CullSphere>` 再加两条守卫。两者的差集不是静默的：
  * 首帧对账的 `光栅未写=` 计数把它读出来（读数进 INFO 行）。
  */
-void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
+void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePreviousRing) {
 	// RT 原点在**本函数入口**取一次：之后建的实例矩阵与记进 RtAssembly 的原点必须同源。
 	// 相机位置是绝对层 double（`Camera::position`），不是渲染原点（那是 snap 过的另一个消费者）。
 	const glm::dvec3 rtOrigin = rg.ctx().get<Camera>().position;
@@ -121,11 +121,12 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 	// `nullptr` = 不复合 spin：启动时刻 spin 恒单位阵，而 `dmat4(单位阵) × absolute` 在 IEEE 下
 	// **不保证**逐位返回自身（−0.0 会被洗成 +0.0）⟹ 显式走"逐字取 tf.absolute"那一档。
 	auto instances = collectTlasInstances(rg, nullptr);
-	// C1：启动期也把动态 BLAS 地址覆盖进去（与逐帧 `Renderer::recordTlasUpdate` 同一处接缝、
+	// C1/C2a：启动期也把动态 BLAS 地址覆盖进去（与逐帧 `Renderer::recordTlasUpdate` 同一处接缝、
 	// 同一判据：只认装配表给的非零地址；0 = 走资产表）。门关时 `dynamicBlasAddress` 恒 0，
-	// 本循环逐位不变。
+	// 本循环逐位不变。🔴 C2a 起每 slot 每帧槽一枚 BLAS，启动 TLAS 用**帧槽 0** 那枚
+	// （与逐帧用 `frameSlot` 取地址同一条缝，只是这里帧号还没有）。
 	for (auto& desc : instances) {
-		const uint64_t dyn = rtAssembly.dynamicBlasAddress(desc.objectSlot);
+		const uint64_t dyn = rtAssembly.dynamicBlasAddress(desc.objectSlot, 0u);
 		if (dyn == 0u)
 			continue;
 		desc.blasAddress = dyn;
@@ -133,7 +134,7 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg) {
 			logger->info("rtgi: TLAS 槽 {}（资产 {}）动态 BLAS 地址覆盖 = {:#x}（非 0 = 本槽走逐帧 refit）",
 				desc.objectSlot, desc.assetId, dyn);
 	}
-	if (auto built = rtAssembly.buildTlas(instances, rtOrigin); !built)
+	if (auto built = rtAssembly.buildTlas(instances, rtOrigin, enablePreviousRing); !built)
 		throw std::runtime_error(fmt::format("rtgi: TLAS 构建失败：{}", built.error().describe()));
 	// 决定 B 的快照：读的是 `RtAssembly` 里**真正建进 TLAS 的那一份**（不是上面拼的 desc——
 	// 那样对账比的就是"我打算写的"vs"光栅用的"，而 TLAS 里到底有什么仍然没人看过）。
@@ -800,7 +801,7 @@ void runRtgiStartupPasses(RGL::DeviceContext& vkDevice, RGL::Resources& vkResour
 	// RTGI 批 2 刀 3：门开才把批 1 那堆 BLAS 接成一枚可追的 TLAS（门关一行不执行）。
 	// 🔴 时序契约见上面第 1 条。
 	if (vkDevice.rtgiEnabled())
-		buildSceneTlas(rtAssembly, registry);
+		buildSceneTlas(rtAssembly, registry, configs.runtime.rtgiDynamicTlas);
 	// RTGI 批 2 刀 4：门开才跑启动期 ray query 命中探针（门关一行不执行 = 零分配零 shader
 	// object）。这是引擎第一次真的追射线——"RT 在引擎里跑通"这句话到这一行才有读数
 	// （此前只到"数据在 GPU 里躺着"）。

@@ -52,7 +52,7 @@ namespace RGL {
  * 🔴 **原子 = 语义角色，不是"观测到的掩码集合"**。后者会让"词表覆盖全部形态"变成恒真的废话
  * （18 个匿名掩码换个地方存而已）。
  *
- * **宽档必须单独命名并写明为什么宽**，否则就是静默的过度同步。本词表现有九个宽档，
+ * **宽档必须单独命名并写明为什么宽**，否则就是静默的过度同步。本词表现有十二个宽档，
  * 宽的**原因**各不相同，这才是它们不能并成一个"随便一个宽档"的理由：
  *
  * | 宽档 | 为什么宽 |
@@ -66,6 +66,7 @@ namespace RGL {
  * | `computeReadWithHeap` | 上一条的 dst 半边：同一个 dispatch 既经 heap 读描述符、又直接读 buffer ⟹ 少 `ResourceHeapReadEXT` 那位就放过了描述符写，少 `ShaderRead` 那位就放过了拷贝写 |
  * | `priorAccessGfxCsReadWrite` | **跨帧**依赖的源侧，但方向是"读 + 写都要挡"：单份标志表上一帧被 mesh shader 读、被 compute 写，本帧 compute 写对两者分别是 WAR 与 WAW ⟹ 只给读会漏 WAW、只给写会漏 WAR |
  * | `computeReadAs` | 消费者是 **ray query**，而它跑在 compute shader 里 ⟹ 阶段只能给 CS：`RAY_TRACING_SHADER_BIT` 那一位要 `rayTracingPipeline` 特性（`VUID-VkMemoryBarrier2-dstStageMask-07946`），本路线只开 ray **query**（拍板 ⑤）。access 给 AS_READ 而不是 ShaderRead：射线读的是**加速结构本体**，不是普通 buffer |
+ * | `asCopyRead` / `asCopyWrite` | AS copy 的 src/dst。阶段**不能**写 `ACCELERATION_STRUCTURE_COPY_BIT_KHR`：那一位要 `VK_KHR_ray_tracing_maintenance1` 特性（本机 RADV 未启用，实测 VVL 直接点名 `-03927/-03928` 之外那条 stage 要求）；而 AS_BUILD 只在**没有**该特性的设备上正确（有特性时 copy 跑在 AS_COPY 阶段，AS_BUILD 挡不住）。⟹ 唯一跨机器都正确的阶段是 AllCommands，代价是同步范围更宽 |
  *
  * 两条 `priorAccessWide*` 只差 compute 一档，**是刻意分开的**：head 被 compute 写过、mask 没有。
  * 合成一个"最宽的"确实更省事，但省掉的那一位正是"这个资源到底被谁碰过"这条信息本身。
@@ -106,6 +107,13 @@ export enum class RgSyncUsage : uint8_t {
 	asBuildReadWrite,  ///< AS 构建**既读又写**它（scratch 复用：构建器读自己上一次的中间数据）（AS_BUILD / AS_READ|AS_WRITE）
 	asBuildInputRead,  ///< AS 构建**读输入 buffer**（AS_BUILD / ShaderRead）——实例数组属这一档，见 `accelstructures.adoc`
 	computeReadAs,     ///< 宽档：compute 里 ray query **读 AS**（CS / AS_READ）；与 `rt_assembly` 的 `emitBuildBarrier` 同一对掩码
+	// —— 以下 2 条 = 骨骼动画 C2a previous TLAS copy ring（门 `rtgi.dynamic_tlas`）新增 ——
+	// 🔴 合法搭配的出处与上面那四条同源：`access_mask_2_common.adoc` 的 `-03927/-03928`
+	//    许可 AS_READ / AS_WRITE 配 AS_BUILD、AS_COPY 或 AllCommands。选 AllCommands 的理由
+	//    = AS_COPY 阶段位要 rayTracingMaintenance1（本机 RADV 没有，VVL 会点名），而 AS_BUILD
+	//    只在没有该特性的设备上覆盖 copy 的执行阶段；AllCommands 是跨机器唯一正确的那个。
+	asCopyRead,        ///< AS copy **读源**（AllCommands / AS_READ）——`vkCmdCopyAccelerationStructureKHR` 的 src
+	asCopyWrite,       ///< AS copy **写目的**（AllCommands / AS_WRITE）——同上命令的 dst（previous ring 槽）
 	count,             ///< 原子数（单测遍历词表用，不是原子）
 };
 
@@ -207,6 +215,14 @@ export enum class RgSyncEdgeId : uint8_t {
 	tlasInstancesHostToBuild,  ///< ① host 直写实例数组 → AS 构建读它（无句柄：见边表行注释）
 	tlasScratchPriorToBuild,   ///< ② 跨帧 scratch / dst AS 复用：上一帧构建的读写 → 本帧构建
 	tlasBuildToCompute,        ///< ③ 本帧构建写 TLAS → compute 里 ray query 读它
+	// —— 以下 2 条 = 骨骼动画 C2a previous TLAS copy ring（门 `rtgi.dynamic_tlas`，与 TLAS refit 同门）——
+	// 本帧 build 完立刻 clone 一份进 `previous[frameSlot]`，供下一帧/本帧后续 ray query 读。
+	// 🔴 两条**都是 executionOrder**：一次 AS copy 同时碰 src（主 TLAS）与 dst（previous 槽）
+	// 两枚不同 AS，buffer 档给不出唯一句柄；src 掩码本身很窄（AllCommands/AS_READ 或 AS_WRITE），
+	// 全局执行序不比真实访问宽。hazard 派生结构性看不见它们（copy 是 API 命令，不是 shader binding），
+	// 只由 expectedPerFrame = 1/1 守（同 TLAS 那三条的口径）。
+	tlasBuildToCopy,           ///< ④ 本帧 TLAS 构建写 → AS copy 读 src（缺它 = clone 读到上一帧内容）
+	tlasCopyToCompute,         ///< ⑤ AS copy 写 previous 槽 → compute 里 ray query 读它（C2a 暂无读者，账先对）
 	// —— 以下 3 条 = 骨骼动画 C1 动态 BLAS refit（门 `animation.enabled && rtgi.dynamic_tlas`）。
 	// 与 TLAS 那三条同型，但**资源与队列序不同**：这里挡的是 host 写的 12B/顶点 position buffer
 	// → per-instance BLAS 的 UPDATE 构建 → 后续 TLAS 构建 / ray query。三条都在帧首段录，

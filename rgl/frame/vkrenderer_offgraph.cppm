@@ -535,12 +535,15 @@ void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 	// 不解引用 BLAS 内容。所需的 BLAS 写 → compute ray-query 读已由前面
 	// `skinnedBlasBuildToCompute`（AS_BUILD/AS_WRITE → CS/AS_READ）覆盖，故无第四条边。
 	recordSkinnedBlasUpdate(cmd, list, frameSlot);
-	// C1：Renderer 认识服务、render_list 不认识服务 —— 按装配表现查地址，**拷一份** desc 再
+	// C1/C2a：Renderer 认识服务、render_list 不认识服务 —— 按装配表现查地址，**拷一份** desc 再
 	// 覆盖，不改契约本体（否则采集侧那份就带了设备地址，两个真相源）。
+	// 🔴 C2a 起每 slot 每帧槽一枚 BLAS，这里按**当前帧槽**取；上一帧的 TLAS 引用的那枚
+	// 不会被本帧 refit 改写（上一帧 clone 仍可查，供 C2b 的 g_prevTlas 消费）。
 	std::vector<TlasInstanceDesc> instances = list.rtgiTlasInstances;
 	if (skinnedBlas != nullptr)
 		for (auto& desc : instances)
-			if (const uint64_t dyn = skinnedBlas->dynamicBlasAddress(desc.objectSlot); dyn != 0u)
+			if (const uint64_t dyn = skinnedBlas->dynamicBlasAddress(desc.objectSlot, frameSlot);
+				dyn != 0u)
 				desc.blasAddress = dyn;
 	// 🔴 CPU 半边**先**跑，且失败时必须一条 barrier 都不发：发射账的门位是「refit 在场」，
 	// 若先发了 barrier 再发现这一帧根本不能 refit，帧末读数就是"同步做够了而构建没做"——
@@ -550,9 +553,10 @@ void Renderer::recordTlasUpdate(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 		return;                                    // 症状由帧末发射账一起出声
 	}
 	tlasRefit->recordTlasBuild(cmd, frameSlot, offGraphSync);
-	// vkcmd.count 口径：3 条 pipelineBarrier2（①②③，一条边一条命令）+ 1 条
-	// buildAccelerationStructuresKHR = 4。改 RtAssembly::recordTlasBuild 的命令流必须同步改这里。
-	profilerAddCommands(4);
+	// vkcmd.count 口径（C2a）：5 条 pipelineBarrier2（①–③ + ④⑤，一条边一条命令）+ 1 条
+	// buildAccelerationStructuresKHR + 1 条 copyAccelerationStructuresKHR = 7。
+	// 改 RtAssembly::recordTlasBuild 的命令流必须同步改这里（旧口径 4 是 C2a 之前的）。
+	profilerAddCommands(7);
 }
 
 // 批 11.6d-2：EVSSM sandwich（与 izbLightPassPre 同位；门空早退 = 零命令）。

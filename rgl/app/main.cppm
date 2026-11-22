@@ -393,10 +393,13 @@ export void buildSkinnedDynamicBlas(RtAssembly& rtAssembly, entt::registry& rg,
  *
  * @param rtAssembly 装配表（须已 `submitBuilds()`；本函数自带一次 submit + wait）
  * @param rg 场景 registry（只读 view + emplace 一个 ctx）
+ * @param enablePreviousRing 骨骼动画 C2a：`rtgi.dynamic_tlas` 门值。**显式形参而不是装配表内部
+ *       猜配置**——门关时连两枚 previous TLAS 都不分配（零分配零命令，出厂锚逐位不变），
+ *       而装配表自己只有"RTGI 设备门"那一位，读不到逐帧 refit 的配置门。
  * @note 构建失败 → **抛** std::runtime_error（与 `buildSceneBlas` 同一条启动期 fail-fast 契约：
  *       门是显式打开的，接不出来就是坏了，不许静默降级成"没接"）
  */
-export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg);
+export void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePreviousRing);
 
 /**
  * RTGI **逐帧 refit TLAS** 的生效接线（门 `rtgi.dynamic_tlas`，默认关）。把装配表挂给执行器

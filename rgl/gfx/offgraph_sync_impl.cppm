@@ -132,6 +132,17 @@ RgSyncMasks syncUsageMasks(RgSyncUsage usage) {
 		// *_SHADER_BIT 皆可"那一句。与 `rt_assembly` 的 `emitBuildBarrier` 同一对掩码（那边
 		// 启动期一次性构建用它，本原子是同一件事进发射账的那一份）。
 		return {Stage::eComputeShader, Acc::eAccelerationStructureReadKHR};
+	// —— 以下 2 条 = C2a previous TLAS copy ring。access 逐字来自 `access_mask_2_common.adoc`
+	// 的 `-03927/-03928`；stage 选 AllCommands（不是 AS_COPY）的理由逐字写在接口词表的宽档表里。
+	case RgSyncUsage::asCopyRead:
+		// copy 的 src 是被读的加速结构（本处 = 本帧主 TLAS）。不能拿 `transferRead` 顶替——
+		// AS copy 不在 Transfer 阶段，那条 barrier 什么都不挡；也不能写 AS_COPY 阶段位
+		// （本机 RADV 没启用 rayTracingMaintenance1，VVL 实测直接点名）。
+		return {Stage::eAllCommands, Acc::eAccelerationStructureReadKHR};
+	case RgSyncUsage::asCopyWrite:
+		// copy 的 dst（previous ring 槽）。与 asCopyRead 只差 access 一位，刻意分两条边：
+		// 漏掉写侧会让"copy 完对后续 ray query 可见"这条序静默不存在。
+		return {Stage::eAllCommands, Acc::eAccelerationStructureWriteKHR};
 	default:
 		// 只可能是 `count`（遍历哨兵）。写出来而不是留空：新增原子忘了配掩码时，
 		// 这里会静默给出 eTopOfPipe/eNone = 一条**什么都不挡**的 barrier，那种错必须靠

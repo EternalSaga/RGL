@@ -56,7 +56,7 @@ export struct TlasInstanceDesc {
 	/**
 	 * 骨骼动画 C1：**本槽的 BLAS 设备地址覆盖**（0 = 照旧按 `assetId` 查资产表）。
 	 *
-	 * 🔴 只有装配表（`RtAssembly::dynamicBlasAddress`）能给出非 0 值；场景侧 collect 恒填 0，
+	 * 🔴 只有装配表（`RtAssembly::dynamicBlasAddress(objectSlot, frameSlot)`）能给出非 0 值；场景侧 collect 恒填 0，
 	 * 否则"地址从哪来"就有两个真相源。`placeTlasInstances` 消费这枚覆盖，0 值路径与 C1 之前
 	 * 逐位相同（门关 = 出厂锚不变）。
 	 */

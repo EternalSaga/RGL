@@ -321,6 +321,50 @@ export inline std::expected<std::vector<TlasPlacedInstance>, Error> placeTlasIns
 export constexpr uint32_t kTlasFrameSlots = 2;
 
 /**
+ * previous TLAS copy ring 的枚数（骨骼动画 C2a）。
+ *
+ * 🔴 必须等于 `kTlasFrameSlots`：每帧把主 TLAS clone 进 `previous[frameSlot]`，
+ * 槽数就是"上一帧仍可查"所需的全部容量（两帧在飞）。这里单列一个常数而不是直接用
+ * `kTlasFrameSlots`，是为了让单测有一条**独立**的钉子：将来有人把帧槽改成 3 而忘了 ring，
+ * 下面的 static_assert 当场编译失败（而不是运行期读到半初始化的第 3 枚）。
+ */
+export constexpr uint32_t kPreviousTlasRingSlots = 2;
+static_assert(kPreviousTlasRingSlots == kTlasFrameSlots,
+	"previous TLAS ring 枚数必须等于 kTlasFrameSlots（每帧槽一枚，见 C2a 设计）");
+
+/**
+ * previous TLAS copy ring 的**纯值面**（地址 + 尺寸 + 轮换选择；零 Vulkan、零设备）。
+ *
+ * 存在的理由不是"把两条 uint64 包起来"，而是给轮换规则一个**可单测的单一落点**：
+ * `recordTlasBuild` 只调 `ring.slot(frameSlot)` 选 dst，调用点不再各写一次取模。
+ * 真机地址由 `buildTlas` 查得后填进来；门关时两枚地址与 size 全 0。
+ */
+export struct PreviousTlasRing {
+	/** 两枚 previous TLAS 的设备地址（下标 = 帧槽；0 = 未建 = 门关）。 */
+	std::array<uint64_t, kPreviousTlasRingSlots> addresses{};
+	/** 背身字节（与主 TLAS 同 size；0 = 未建）。 */
+	uint64_t sizeBytes = 0;
+
+	/** 帧槽 → 本帧 clone 的 dst 槽（frameSlot % 枚数；0/1/0/1 … 轮换）。 */
+	constexpr uint32_t slot(uint32_t frameSlot) const {
+		return frameSlot % kPreviousTlasRingSlots;
+	}
+	/** 该帧槽对应的 previous TLAS 地址（0 = 未建）。 */
+	constexpr uint64_t address(uint32_t frameSlot) const {
+		return addresses[slot(frameSlot)];
+	}
+	/** 环已建成 = size 非 0 **且**两枚地址都非 0（门关 = 全 0，出厂零分配）。 */
+	constexpr bool ready() const {
+		if (sizeBytes == 0u)
+			return false;
+		for (uint64_t address : addresses)
+			if (address == 0u)
+				return false;
+		return true;
+	}
+};
+
+/**
  * 「实例**集合**与启动时相同」的硬校验（纯函数，零设备；逐帧 refit 的准入闸门）。
  *
  * ## 为什么必须有这条（而不是"信装配层每帧扫出来的当然一样"）
@@ -462,10 +506,14 @@ export class RtAssembly {
 		uint32_t frameSlot);
 
 	/**
-	 * 该 objectSlot 的动态 BLAS 设备地址（0 = 该槽没有动态 BLAS = 走资产表）。
-	 * 只由 `buildDynamicBlas` 成功后填入；`placeTlasInstances` 用它做逐槽覆盖。
+	 * 该 objectSlot **在该帧槽**的动态 BLAS 设备地址（0 = 该槽没有动态 BLAS = 走资产表）。
+	 *
+	 * 🔴 C2a 起每 slot 每帧槽一枚 BLAS：frame N-1 的 TLAS 引用 frameSlot 0 那枚时，
+	 * frame N 只 refit frameSlot 1 那枚，不再原地改写前者的几何（跨帧 in-flight 的写读竞争）。
+	 * 启动时用帧槽 0 的地址覆盖（见 `buildSceneTlas`），逐帧用当前帧槽的地址覆盖
+	 * （见 `Renderer::recordTlasUpdate`）。只由 `buildDynamicBlas` 成功后填入。
 	 */
-	[[nodiscard]] uint64_t dynamicBlasAddress(uint32_t objectSlot) const;
+	[[nodiscard]] uint64_t dynamicBlasAddress(uint32_t objectSlot, uint32_t frameSlot) const;
 
 	/** 已建出的动态 BLAS 数（启动日志的可观测产物）。 */
 	[[nodiscard]] uint32_t dynamicBlasCount() const;
@@ -489,6 +537,11 @@ export class RtAssembly {
 	 * `cmdBuildAccelerationStructuresKHR`（`geometryType` = eInstances、`geometryCount` = 1、
 	 * `primitiveCount` = 实例数）。
 	 *
+	 * 🔴 C2a：`enablePreviousRing=true` 时主 TLAS 建成后**额外分配两枚同 size / 同 type 的
+	 * previous TLAS**（copy ring）。门 `rtgi.dynamic_tlas` 关时传 false = 零分配零命令
+	 * （由装配层显式传进来，装配表自己读不到配置门）；clone 命令只在 `recordTlasBuild` 里录。
+	 * @param enablePreviousRing 是否建 previous copy ring（门 `rtgi.dynamic_tlas` 的值）
+	 *
 	 * @param instances 实例描述（顺序无关；下标契约由 `placeTlasInstances` 保证；world = 绝对空间）
 	 * @param origin **RT 原点**（本次构建时刻的相机位置，见 `rtOrigin()` 的注释）。TLAS 的实例
 	 *        变换与后续所有光追消费者的射线/AABB 都住这个空间；它随本次构建一并记进本类。
@@ -496,7 +549,7 @@ export class RtAssembly {
 	 *         `maxInstanceCount` 不够（🔴 **不是静默截断**）/ 分配或构建失败
 	 */
 	[[nodiscard]] std::expected<void, Error> buildTlas(std::span<const TlasInstanceDesc> instances,
-		const glm::dvec3& origin);
+		const glm::dvec3& origin, bool enablePreviousRing);
 
 	/**
 	 * 逐帧 refit 的 **CPU 半边**：把本帧的实例矩阵写进第 `frameSlot` 块实例数组（门
@@ -530,13 +583,18 @@ export class RtAssembly {
 	 * 逐帧 refit 的 **GPU 半边**：对**同一句柄**录一次 `buildAccelerationStructuresKHR`
 	 * （门 `rtgi.dynamic_tlas`；**不 submit、不 wait**——它录进的是本帧主命令缓冲）。
 	 *
-	 * 三条 barrier 全部经 `OffGraphSync` 发射（申报即发射，帧末按 `expectedPerFrame` 对账）：
+	 * 四条 barrier + 一条 AS copy 全部经 `OffGraphSync` 发射/记账（申报即发射，帧末按
+	 * `expectedPerFrame` 对账；C2a 在原来三条之后补了④⑤）：
 	 *  1. `tlasInstancesHostToBuild`（Host/HostWrite → AS_BUILD/ShaderRead）——实例数组是 host
 	 *     直写的，而 build 读它属于"other input buffers"那一档（`accelstructures.adoc`：
      *     `GeometryInstancesDataKHR::data` 的访问要用 AS_BUILD 阶段 + `SHADER_READ`）；
 	 *  2. `tlasScratchPriorToBuild`（AS_BUILD/R|W → AS_BUILD/R|W）——scratch 与 dst AS 的跨帧复用；
 	 *  3. `tlasBuildToCompute`（AS_BUILD/AS_WRITE → CS/AS_READ）——建完对 ray query 可见，
-	 *     掩码与启动期那条 `emitBuildBarrier(→CS/AS_READ)` 逐位同形。
+	 *     掩码与启动期那条 `emitBuildBarrier(→CS/AS_READ)` 逐位同形；
+	 *  4. `tlasBuildToCopy`（AS_BUILD/AS_WRITE → AllCommands/AS_READ）——clone 读的是**本帧**主 TLAS；
+	 *  5. `tlasCopyToCompute`（AllCommands/AS_WRITE → CS/AS_READ）——clone 写的前一枚对后续 ray query
+	 *     可见。copy 侧阶段用 AllCommands 而非 AS_COPY：后者要 rayTracingMaintenance1（本机没有）。
+	 * 命令流因此从 3 barrier + 1 build = 4 条变成再加 2 barrier + 1 copy = 7 条（见发射点）。
 	 *
 	 * 🔴 **`mode = eBuild` 而不是 `eUpdate`**，三条理由缺一不可：
 	 *  - `eUpdate` 要求**上一次构建**带 `eAllowUpdate` 位，而 `buildTlas` 只给了 `ePreferFastTrace`
@@ -640,6 +698,18 @@ export class RtAssembly {
 	 * @return TLAS 句柄（`vk::AccelerationStructureKHR`；未建 TLAS / 门关 = 默认构造的空句柄）
 	 */
 	[[nodiscard]] vk::AccelerationStructureKHR tlasHandle() const;
+
+	/**
+	 * previous TLAS copy ring 中第 `frameSlot` 枚的**设备地址**（0 = 未建环 / 帧槽越界）。
+	 *
+	 * 与 `tlasDeviceAddress()` 同口径：句柄一存在就可查（启动期 `buildTlas` 里查一次并落账），
+	 * 内容对 ray query 可见要等本帧 `recordTlasBuild` 里的 clone + `tlasCopyToCompute` 边。
+	 * C2a 暂无消费者；C2b 的 `g_prevTlas` 绑定将吃这个出口（本批**不**加绑定）。
+	 */
+	[[nodiscard]] uint64_t previousTlasDeviceAddress(uint32_t frameSlot) const;
+
+	/** previous ring 第 `frameSlot` 枚的句柄本体（用途与 `tlasHandle()` 同：经典 AS 描述符）。 */
+	[[nodiscard]] vk::AccelerationStructureKHR previousTlasHandle(uint32_t frameSlot) const;
 
    private:
 	/**

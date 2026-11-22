@@ -101,9 +101,11 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
   TLAS 实例取覆盖地址。
 - BLAS 首次构建带 `eAllowUpdate`；之后每帧 `mode=eUpdate` refit，几何输入 =
   `skin_positions.comp` 写出的 per-instance position buffer（BDA）。
-- **previous TLAS**：两枚 TLAS 句柄双缓冲（本帧 build，另一枚保留上一帧）。
-  `RtAssembly` 暴露 `previousTlas()` 给 DI / confidence 链；帧末交换，不做 AS copy
-  （copy 也要一条同步边，双缓冲更直接）。
+- **previous TLAS**：主 TLAS 每帧构建后 `vkCmdCopyAccelerationStructureKHR(eClone)` 到
+  **previous 环**（两枚，按帧槽轮换）；主 TLAS 保持单句柄（现有消费者按固定设备地址绑定）。
+  AS copy 的 stage 取 `AllCommands`（本机未启 `ray_tracing_maintenance1`，用
+  `eAccelerationStructureCopyKHR` 会 VUID）；access 仍是 AS_READ / AS_WRITE。
+  `RtAssembly` 暴露 `previousTlasDeviceAddress(frameSlot)` / 句柄给 C2b 的 DI 消费。
 - 同步边全部走 `OffGraphSync` 申报-发射账；新增边逐条登记，帧末按 `expectedPerFrame` 对账。
 
 ### 2.5 速度场（债-35 的实体运动）
@@ -397,3 +399,27 @@ scene data 与 mesh shader 顶点流。
 - **残余**：动态 BLAS 与 TLAS 目前都是**单句柄原地 update**；跨帧 in-flight 的写读竞争
   与既有 `dynamic_tlas` 同型，C2 双缓冲 TLAS 时要把动态 BLAS 也按帧槽双缓冲。多实例只做了
   纯 CPU 边计数用例，未上设备。
+
+### C2a：previous TLAS + 动态 BLAS 双缓冲（2026-11-22 落地，尚无消费者）
+
+- 动态 BLAS 改为**每帧槽一枚**（启动建两枚，各自 position buffer；每帧只 update 当前帧槽），
+  `dynamicBlasAddress(slot, frameSlot)`；TLAS 覆盖按当前帧槽取。
+- previous TLAS：两枚同 size/top-level 句柄，主 TLAS 每帧 build 后 clone 到
+  `previous[frameSlot]`；新增 `asCopyRead/asCopyWrite` 两个 usage 与
+  `tlasBuildToCopy` / `tlasCopyToCompute` 两条边（`expectedPerFrame=1/1`），
+  `profilerAddCommands` 4 → 7。门关 = 零分配零命令。
+- 实测（RADV STRIX_HALO）：
+  - `di_point` + `rtgi.dynamic_tlas=true`：`previous TLAS ring: 2 枚 / size=360832 B /
+    addr0=… addr1=…`，两条 copy 日志按帧槽 0/1 轮换、dst 各不同；VVL errors=0；
+    门关/出厂 smoke 的 `previous TLAS` 日志 0 行。
+  - `anim_fox`：动态 BLAS 双缓冲 `addr0/addr1` 非 0 且不同，启动 TLAS 覆盖 = addr0。
+  - 画面：`dynamic_tlas=false` 两跑逐字节相同；`true` 四跑中三次与关档逐字节相同、
+    一次差（SSIM 0.9999895），而 `true` 自身两跑间也是同一 SSIM ⟹ 是 AS 构建自身的
+    run-to-run 噪声，不是 clone 引入（clone 无读者）。`--sync` 仍只有既有的 10 条图像
+    布局 WRITE_AFTER_WRITE，AS 相关 0 条。
+- 偏离：AS copy 的 stage 从 `eAccelerationStructureCopyKHR` 改为 `AllCommands`——本机与
+  三台目标机都未启用 `VK_KHR_ray_tracing_maintenance1`，首轮按 copy stage 实现 VVL 报
+  VUID-03927/03928 共 40 条；`AllCommands` 是跨机唯一合法选择，access 未放宽。
+- 门禁：`just test` 1396 → **1400**（535431 断言）、`just gates` 五步全绿、出厂锚不变。
+- **C2b 未做**：`rtgi_di_*` 与 `g_prevTlas` 绑定、DI ray-traced 纠正、confidence 链都未动；
+  previous ring 现在是“没有消费者的基础设施”。

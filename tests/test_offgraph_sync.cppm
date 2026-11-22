@@ -140,6 +140,11 @@ constexpr RgSyncEdgeId kTlasRefitEdges[] = {
 	RgSyncEdgeId::tlasBuildToCompute,
 };
 
+/** C2a previous TLAS copy ring 的两条边（同门 `tlasRefit`；一次 clone 各发一条，expected 1/1）。 */
+constexpr RgSyncEdgeId kTlasCopyEdges[] = {
+	RgSyncEdgeId::tlasBuildToCopy, RgSyncEdgeId::tlasCopyToCompute,
+};
+
 }  // namespace
 
 TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模块 barrier 字面量）") {
@@ -273,9 +278,22 @@ TEST_CASE("offgraph_sync: usage 词表逐位钉死（期望值 = 迁移前各模
 	// 与窄档 computeRead 的**唯一**差别就是 AS_READ/ShaderRead 这一位（同 heap 那两条的口径）。
 	CHECK(syncUsageMasks(RgSyncUsage::computeReadAs).access
 		!= syncUsageMasks(RgSyncUsage::computeRead).access);
+	// —— C2a previous TLAS copy ring 新增 2 枚（出处 = `access_mask_2_common.adoc` 的
+	// -03927/-03928：AllCommands 同时许可 AS_READ 与 AS_WRITE）。stage 特意不是 AS_COPY：
+	// 那一位要 rayTracingMaintenance1 特性（本机 RADV 未启用，实测 VVL 直接点名）。
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyRead).stage == Stage::eAllCommands);
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyRead).access == Acc::eAccelerationStructureReadKHR);
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyWrite).stage == Stage::eAllCommands);
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyWrite).access == Acc::eAccelerationStructureWriteKHR);
+	// 两条只差 access 一位（读 src / 写 dst）。并成一条 = 漏掉任一侧都看不出来。
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyRead).access
+		!= syncUsageMasks(RgSyncUsage::asCopyWrite).access);
+	// 与 AS_BUILD 那一档的**阶段**必须不同：copy 走 AllCommands（跨设备唯一合法），build 走 AS_BUILD。
+	CHECK(syncUsageMasks(RgSyncUsage::asCopyWrite).stage
+		!= syncUsageMasks(RgSyncUsage::asBuildWrite).stage);
 	// 词表规模（守的变异 = 「加/删原子却没动本文件」：数字对不上立刻红，逼后来者为新原子补
 	// 上面那组逐位断言，而不是只往枚举里塞一行就完事）
-	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 24);
+	CHECK(static_cast<uint32_t>(RgSyncUsage::count) == 26);
 
 	// 变异 9：词表不养闲原子——每个原子至少被某条边的某一侧用到。加原子而没人用 = 白占一个
 	// "看起来已覆盖"的名额，后面铺客户时会被当成现成的档乱用。
@@ -407,6 +425,14 @@ TEST_CASE("offgraph_sync: 边表逐条钉死 = 旧代码 24 处 barrier 调用�
 		// ③ 本帧构建写 TLAS → compute 里 ray query 读它（与启动期 emitBuildBarrier 同一对掩码）
 		{RgSyncEdgeId::tlasBuildToCompute, "tlas_build_to_compute", executionOrder, tlasRefit,
 			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
+			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
+		// C2a previous TLAS copy ring 两条：④ build 写 → copy 读 src；⑤ copy 写 dst → ray query 读。
+		// copy 那一侧阶段 = AllCommands（AS_COPY 位要 rayTracingMaintenance1，本机无；见 usage 用例）。
+		{RgSyncEdgeId::tlasBuildToCopy, "tlas_build_to_copy", executionOrder, tlasRefit,
+			Stage::eAccelerationStructureBuildKHR, Acc::eAccelerationStructureWriteKHR,
+			Stage::eAllCommands, Acc::eAccelerationStructureReadKHR},
+		{RgSyncEdgeId::tlasCopyToCompute, "tlas_copy_to_compute", executionOrder, tlasRefit,
+			Stage::eAllCommands, Acc::eAccelerationStructureWriteKHR,
 			Stage::eComputeShader, Acc::eAccelerationStructureReadKHR},
 		// C1 动态 BLAS refit 三条：与 TLAS 三条**掩码逐位相同**，但资源与门不同（自己的服务在场）。
 		{RgSyncEdgeId::skinnedPosHostToBuild, "skinned_pos_host_to_build", executionOrder,
@@ -581,20 +607,23 @@ TEST_CASE("offgraph_sync: TLAS refit 三条边全发够才绿；逐条漏发各�
 	const auto on = gates({.tlasRefit = true});
 	OffGraphSync sync;
 
-	// 阳性锚点：门开着、3 条各发一次 ⟹ 绿
+	// 阳性锚点：门开着、3 条各发一次 + C2a 两条 copy 边 ⟹ 绿（它们同挂 tlasRefit 门）
 	sync.beginFrame();
 	for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
+	for (const auto edge : kTlasCopyEdges) emitTimes(sync, edge);
 	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
 	CHECK(std::size(kTlasRefitEdges) == 3);
+	CHECK(std::size(kTlasCopyEdges) == 2);
 
 	// 逐条漏一遍：三条各是一次独立的失效面（① host 写不可见 = 构建读上一帧的矩阵；
 	// ② scratch/dst AS 跨帧竞争 = 随机坏 TLAS；③ 构建结果对 ray query 不可见 = GI 慢一帧），
-	// 红了必须能点名是哪一条。
+	// 红了必须能点名是哪一条。（copy 两条另有一个用例逐条漏）
 	for (const auto skip : kTlasRefitEdges) {
 		sync.beginFrame();
 		for (const auto edge : kTlasRefitEdges) {
 			if (edge != skip) emitTimes(sync, edge);
 		}
+		for (const auto edge : kTlasCopyEdges) emitTimes(sync, edge);
 		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{on}));
 		REQUIRE_FALSE(msg.empty());
 		INFO("漏掉的边：" << syncEdgeDesc(skip).name);
@@ -617,6 +646,45 @@ TEST_CASE("offgraph_sync: TLAS refit 门关着却发了边 = 红（门关零命�
 		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{allOff}));
 		REQUIRE_FALSE(msg.empty());
 		INFO("门关却发的边：" << syncEdgeDesc(edge).name);
+		CHECK(msg.find(syncEdgeDesc(edge).name) != std::string::npos);
+	}
+}
+
+TEST_CASE("offgraph_sync: C2a previous TLAS copy 两条边 1/1，门关零命令") {
+	// 门 = tlasRefit（clone 只在 rtgi.dynamic_tlas 开时录）。两条边各一条命令：
+	// build→copy 在 clone 之前，copy→compute 在 clone 之后；缺任一条 = 上一帧几何的可见性无账。
+	const auto on = gates({.tlasRefit = true});
+	OffGraphSync sync;
+
+	sync.beginFrame();
+	for (const auto edge : kTlasCopyEdges) emitTimes(sync, edge);
+	MESSAGE("【读数】previous TLAS copy 两边实发 = " << sync.emitted(kTlasCopyEdges[0]) << "/"
+		<< sync.emitted(kTlasCopyEdges[1]) << "（应发 1/1）");
+	CHECK(sync.emitted(kTlasCopyEdges[0]) == 1u);
+	CHECK(sync.emitted(kTlasCopyEdges[1]) == 1u);
+	// 与 TLAS refit 三条一起发才是完整的一帧（门相同，expected 全 1）
+	for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
+	CHECK(messageOf(sync.checkEmission(std::span<const bool>{on})).empty());
+
+	// 逐条漏发：必须点名是哪一条（build→copy 与 copy→compute 是两种完全不同的失效）
+	for (const auto skip : kTlasCopyEdges) {
+		sync.beginFrame();
+		for (const auto edge : kTlasRefitEdges) emitTimes(sync, edge);
+		for (const auto edge : kTlasCopyEdges)
+			if (edge != skip) emitTimes(sync, edge);
+		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{on}));
+		REQUIRE_FALSE(msg.empty());
+		INFO("漏掉的边：" << syncEdgeDesc(skip).name);
+		CHECK(msg.find(syncEdgeDesc(skip).name) != std::string::npos);
+	}
+
+	// 门关（dynamic_tlas=false）却发了边 = 出厂命令流多了 barrier，必须红
+	const auto off = gates({});
+	for (const auto edge : kTlasCopyEdges) {
+		sync.beginFrame();
+		emitTimes(sync, edge);
+		const auto msg = messageOf(sync.checkEmission(std::span<const bool>{off}));
+		REQUIRE_FALSE(msg.empty());
 		CHECK(msg.find(syncEdgeDesc(edge).name) != std::string::npos);
 	}
 }

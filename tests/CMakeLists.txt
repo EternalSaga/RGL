@@ -167,7 +167,10 @@ set(RGL_TEST_SOURCES
     test_izb_sizes.cppm          # B2-4③′ IZB 迁入：尺寸公式闭式期望 + 写上界配对对账（判据 5）
                                  # + extent 漂移同名替换的机器可观测面 + 附件名常量钉死
     test_offgraph_contract.cppm  # 批次 B1 图外工作申报面：建表三 guard 各配反向 + 位置契约三种偏离
+    test_rt_tlas_ring.cppm       # 骨骼动画 C2a（纯 CPU）：previous TLAS copy ring 的帧槽→槽轮换 0/1/0/1
+                                  # + 地址非 0 / size 非 0 的建成判定（全 0、半环、无 size 三反向）+ 枚数==帧槽数
     test_offgraph_sync.cppm      # 批次 B1b 图外同步：词表/边表逐位钉死（迁移没改语义）+ 次数账双向
+                                  # + C2a previous TLAS copy 两枚 usage / 两条边 1/1 + 门关零命令
                                  # （含 §7 判据 2 的变异本体「调用点挪到 pass 循环之后」的单元等价形态）+ 覆盖对账两半边
     test_taa_jitter.cppm         # TAA 纯函数层：Halton / jitter→投影闭式解 / 跳切与历史判据（批 12.6）
     test_timing_util.cppm        # 时间戳/时间统计叶子：toMs 定义值 / percentile 口径逐点手算 / 时钟单调（三处副本收敛的护栏）

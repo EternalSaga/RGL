@@ -296,6 +296,25 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::computeReadAs,
 		.gate = RgSyncGate::tlasRefit,
 	},
+	// ===== 以下 2 条 = C2a previous TLAS copy ring（同门 `tlasRefit`）=====
+	// ④ 本帧 build 写主 TLAS → copy 读它。缺它 = clone 可能拿到上一帧的内容，而 copy
+	//    是 API 命令、VVL 不一定报，症状是"上一帧几何查不到"却毫无提示。
+	RgSyncEdgeDesc{
+		.name = "tlas_build_to_copy",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::asBuildWrite,
+		.dst = RgSyncUsage::asCopyRead,
+		.gate = RgSyncGate::tlasRefit,
+	},
+	// ⑤ copy 写 previous 槽 → 后续 ray query 读它。C2a 没有消费者，但账必须先对：
+	//    否则 C2b 接上 g_prevTlas 时读到的是一条不存在的依赖，画面照常、只是 DI 纠正静默用旧几何。
+	RgSyncEdgeDesc{
+		.name = "tlas_copy_to_compute",
+		.scope = RgSyncScope::executionOrder,
+		.src = RgSyncUsage::asCopyWrite,
+		.dst = RgSyncUsage::computeReadAs,
+		.gate = RgSyncGate::tlasRefit,
+	},
 	// ===== 以下 3 条 = 骨骼动画 C1 动态 BLAS refit =====
 	// ① CPU 蒙皮 positions 写进 host-visible ring → AS_BUILD 读它。掩码与 TLAS 实例数组那条
 	//    逐位相同（同一条 VUID 管的 vertexData / instances.data，见 usage 表 asBuildInputRead）。
