@@ -1,0 +1,7 @@
+# spike 构建产物（vcpkg 安装树在 build/ 下，近 4G）
+build/
+build-asan/
+vcpkg_installed/
+
+# 截图中间产物（PPM 原始像素；PNG 与报告保留）
+reports/*.ppm
