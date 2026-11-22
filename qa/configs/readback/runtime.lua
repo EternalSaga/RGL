@@ -37,6 +37,12 @@ return {
     -- RTGI 总门**保持关**（与 proc_scene 同值）：`imgqa readback` 量的是 G-buffer / AO，
     -- 不吃 RT；而 J4 的可重复性依赖「无时域状态、无启动期探针」。要跑 GT 请用 proc_scene。
     rtgi = {
+        -- 2026-11-22：62b22322 把 restir/nrd_shape/nrd_split_tail 翻成出厂 true，而本靶
+        -- 图里没有实时链（restir 蕴含 realtime，默认 false）⟹ 不钉就启动即失败。三枚
+        -- 显式关回翻转前的值 = 本目录自己的选择，不改交付默认（同 proc_scene/proc_physics）。
+        restir = false,
+        nrd_shape = false,
+        nrd_split_tail = false,
         enabled = false,
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
