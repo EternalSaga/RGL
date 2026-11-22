@@ -134,6 +134,16 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 		spin.matrix = glm::rotate(glm::mat4(1.0f), spin.angle, spin.axis);
 	}
 
+	// 点光绕圈：帧号驱动（与墙钟无关），同一帧号同一位置。放在任何 return 之前，
+	// 这样后面动画门关的早退不会跳过它。带 orbit 的灯直接改写 Light.position，
+	// 下游每帧从 Light 组件填 GpuLight，因此无需改渲染路径。没有绕圈灯时只是空循环。
+	auto& clock = rg.ctx().get<SceneLightClock>();
+	++clock.frameIndex;
+	rg.view<Light>().each([&](Light& L) {
+		if (L.orbit)
+			L.position = lightOrbitPosition(*L.orbit, clock.frameIndex);
+	});
+
 	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）
 	// 只做清空 ⟹ 写端把整区清 0、ObjectSkin.jointCount 保持 0，逐位不变。
 	state.jointPalettes.clear();

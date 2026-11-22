@@ -252,6 +252,9 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
 	spin.speed = scene.spin ? 1.0f : 0.0f;  // 0 = 静止（configs/scene.lua 的 spin 开关）
 	spin.frameAngle = scene.spinFrameAngle;  // rad/帧；0 = 帧驱动门关（dt 累积路径照旧）
 	spin.axis = scene.spinAxis;              // 默认 (0.5,1,0) = SceneSpin 现值
+	// 点光绕圈的帧号钟与 SceneSpin 同处装配（同一个 helper、同一份帧号来源）。
+	// 没有绕圈灯时它只是空转，不改任何已有 ctx 字段。
+	rg.ctx().emplace<SceneLightClock>();
 }
 
 /**

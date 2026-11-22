@@ -43,7 +43,8 @@ namespace {
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera"};
 constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics"};
-constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range"};
+constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit"};
+constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame"};
 constexpr std::string_view kCameraKeys[]{"mode", "position", "target"};
 
 /** 顶层表取 float 字段（缺失 = no-op 回落现值；与 :impl 同款本地 helper）。 */
@@ -88,13 +89,14 @@ std::optional<Error> checkEntityKeys(const LuaTable& item, int i) {
 /**
  * lights[] 单条目键白名单。`direction` 刻意不在表内：点光不用方向量，写了就报错——
  * 静默忽略会让人以为「给这盏灯指了个方向」，而渲染侧根本不读它。
+ * `orbit` 是可选的点光绕圈参数，形状与合法性在 parseOrbitTable 里单独校验。
  */
 std::optional<Error> checkLightKeys(const LuaTable& item, int i) {
 	for (auto&& kv : item.entries()) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key || !isKnown(*key, kLightItemKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range；"
+				fmt::format("scene profile: lights[{}] 未知键 '{}'（type/position/color/intensity/range/orbit；"
 					"点光不用 direction）", i, key ? *key : std::string("<非字符串键>"))};
 	}
 	return {};
@@ -112,9 +114,81 @@ std::optional<Error> checkCameraKeys(const LuaTable& cam) {
 	return {};
 }
 
+/** orbit 各段共用的报错构造：统一点名 lights[i].orbit 并列出合法键。 */
+Error orbitError(int idx, std::string_view message) {
+	return Error{ErrorCode::ConfigLoadFailed,
+		fmt::format("scene profile: lights[{}].orbit {}（center/radius/degrees_per_frame）",
+			idx, message)};
+}
+
+/** orbit 表的键白名单检查。抽出的理由：它只回答「写了哪些键」，与取值/值域校验不同轴。 */
+std::optional<Error> checkOrbitKeys(const LuaTable& orbit, int idx) {
+	for (auto&& kv : orbit.entries()) {
+		const std::optional<std::string> key = kv.first.asString();
+		if (!key || !isKnown(*key, kOrbitKeys))
+			return orbitError(idx, fmt::format("未知键 '{}'",
+				key ? *key : std::string("<非字符串键>")));
+	}
+	return {};
+}
+
 /**
- * lights 单条目解析（白名单 + 显式 type=1 + 点光三枚外观字段）。抽出来的判据 = 本函数只回答
- * 「这一条灯合不合法」，段调度（数组遍历/坏条目/长度）住 `parseProfileLights`——两者的
+ * center 读取：类型不对不能靠 readVec3 的缺省回落吞掉——写了 center 却拼错形状 = 报错，
+ * 不是悄悄用灯的 position。读取本身仍只走 readVec3 一份实现，这里只加类型检查。
+ */
+std::expected<glm::dvec3, Error> readOrbitCenter(const LuaTable& orbit, int idx,
+	const glm::dvec3& fallback) {
+	const LuaValue raw = orbit["center"];
+	if (raw.valid()) {
+		const LuaTable center = asTable(raw);
+		if (!center.valid() || !center[0].asDouble() || !center[1].asDouble()
+			|| !center[2].asDouble())
+			return std::unexpected(orbitError(idx, "center 须为 vec3 {x, y, z}"));
+	}
+	return readVec3(orbit, "center", fallback);
+}
+
+/**
+ * lights[i].orbit 解析。表一出现就等于声明「这盏灯要绕圈」，所以参数必须真的能转：
+ * radius > 0、degrees_per_frame 有限且非零；否则是写了却不动的空开关，看画面查不出原因。
+ * center 缺省取该灯自己的 position。缺 orbit 键 = nullopt = 不绕圈。
+ * 形状/键/center 三段各住一个 helper，本函数只做「按帧绕圈参数的值域」这一件事。
+ * @param item lights 单条目
+ * @param idx 1 起的灯序号（与报错里的 lights[i] 一致）
+ * @param fallbackCenter center 缺省值（该灯解析出的 position）
+ * @return orbit 值；无键 = nullopt；形状/类型/值域不对 = 报错并点名 lights[i]
+ */
+std::expected<std::optional<LightOrbit>, Error> parseOrbitTable(const LuaTable& item, int idx,
+	const glm::dvec3& fallbackCenter) {
+	const LuaValue raw = item["orbit"];
+	if (!raw.valid())
+		return std::optional<LightOrbit>{};
+	const LuaTable orbit = asTable(raw);
+	if (!orbit.valid())
+		return std::unexpected(orbitError(idx, "须为表"));
+	if (const auto error = checkOrbitKeys(orbit, idx))
+		return std::unexpected(std::move(*error));
+	LightOrbit result;
+	auto center = readOrbitCenter(orbit, idx, fallbackCenter);
+	if (!center)
+		return std::unexpected(std::move(center).error());
+	result.center = *center;
+	// radius 在 LightOrbit 里是 double（绝对层的半径），直接用 Lua 的 double 数读，
+	// 不先收成 float 再放宽——那会把 1.6 变成 1.60000002384。
+	const std::optional<double> radius = orbit["radius"].asDouble();
+	if (!radius || !std::isfinite(*radius) || !(*radius > 0.0))
+		return std::unexpected(orbitError(idx, "radius 须为 > 0 的有限数"));
+	result.radius = *radius;
+	const std::optional<float> degrees = orbit["degrees_per_frame"].asFloat();
+	if (!degrees || !std::isfinite(*degrees) || *degrees == 0.0f)
+		return std::unexpected(orbitError(idx, "degrees_per_frame 须为有限且非零的数"));
+	result.degreesPerFrame = *degrees;
+	return std::optional<LightOrbit>{result};
+}
+
+/**
+ * lights 单条目解析（白名单 + 显式 type=1 + 点光外观字段 + 可选 orbit）。抽出来的判据 = 本函数
+ * 只回答「这一条灯合不合法」，段调度（数组遍历/坏条目/长度）住 `parseProfileLights`——两者的
  * 认知复杂度分开算，别让条目校验的嵌套把段循环顶过护栏。
  */
 std::expected<Light, Error> parseProfileLightItem(const LuaTable& item, int idx) {
@@ -132,6 +206,10 @@ std::expected<Light, Error> parseProfileLightItem(const LuaTable& item, int idx)
 	light.color = glm::vec3(readVec3(item, "color", glm::dvec3(light.color)));  // 落库前收窄
 	readFloat(item, "intensity", light.intensity);
 	readFloat(item, "range", light.range);
+	auto orbit = parseOrbitTable(item, idx, light.position);
+	if (!orbit)
+		return std::unexpected(std::move(orbit).error());
+	light.orbit = std::move(*orbit);  // 无 orbit 键 = nullopt = 出厂逐位不变
 	return light;
 }
 
@@ -148,7 +226,7 @@ std::expected<std::vector<Light>, Error> parseProfileLights(const LuaTable& root
 			// 把后面的灯也一起吞掉，且报「没有点光」而不是「第 N 条不是表」。
 			if (i < lights.size())
 				return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
-					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range）",
+					fmt::format("scene profile: lights[{}] 应为 table（type/position/color/intensity/range/orbit）",
 						i + 1)});
 			break;
 		}

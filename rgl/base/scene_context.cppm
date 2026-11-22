@@ -223,6 +223,18 @@ export inline bool sphereInFrustum(const Frustum& f, const glm::vec3& c, float r
 }
 
 /**
+ * 点光的按帧绕圈（Y 轴、圆心固定）。帧号驱动、与墙钟无关：同一帧号同一位置。
+ *
+ * 这是配置/ECS 侧的数据，只描述一盏灯怎么随帧号移动；它不进 GpuLight 契约，
+ * 也不参与任何 GPU 布局。算出来的位置仍是绝对层（double），由消费处收窄进 GpuLight。
+ */
+export struct LightOrbit {
+	glm::dvec3 center{0.0};        ///< 圆心（绝对层）；场景档缺省时取该灯的 position
+	double radius = 0.0;           ///< 半径（米，必须 > 0）
+	float degreesPerFrame = 0.0f;  ///< 每帧转过的角度（度，必须有限且非零）
+};
+
+/**
  * 光源（组件，Phase 7 灯 entity 化，ECS 规范 3：画不画 = 实体有无）。每灯一个 entity + 本组件，
  * main 启动期 C2b 段按 sceneConfig.lights 顺序创建（scene_config 保证非空：lights 段缺 → 回落
  * [light]）。index = scene.lua lights 列表位（正序契约，显式钉死不靠 view 迭代序）：
@@ -243,7 +255,26 @@ export struct Light {
 	glm::dvec3 position{0.0, 0.0, 0.0};
 	float range = 0.0f;
 	uint32_t type = 0;                          // 0=定向，1=点光
+	// 配置/ECS 侧的可选绕圈参数：不进 GpuLight 契约、不参与任何 GPU 布局。
+	// 只有场景档写了 orbit 的灯才带值；每帧由 animationSystem 据此改写上面的 position。
+	std::optional<LightOrbit> orbit;
 };
+
+/**
+ * 按帧号算点光的绕圈位置。
+ *
+ * 角度在 double 域由度数换成弧度再取三角函数，避免大帧号下 float 丢精度；
+ * 返回值仍是绝对层坐标，由下游消费点收窄进 GpuLight。
+ * @param orbit 绕圈参数（圆心、半径、每帧度数）
+ * @param frameIndex 帧号（从 0 起）
+ * @return center + radius·(cos a, 0, sin a)，a = radians(degreesPerFrame·frameIndex)
+ */
+export inline glm::dvec3 lightOrbitPosition(const LightOrbit& orbit, uint32_t frameIndex) {
+	const double degrees = static_cast<double>(orbit.degreesPerFrame) *
+		static_cast<double>(frameIndex);
+	const double a = glm::radians(degrees);
+	return orbit.center + orbit.radius * glm::dvec3{std::cos(a), 0.0, std::sin(a)};
+}
 
 /** 前置声明：4 参版定义在 2 参版之后（2 参版委派给它，故需先见声明）。 */
 export inline Bounds frustumBoundingSphere(const glm::mat4& view, const glm::mat4& proj,
@@ -797,6 +828,15 @@ export struct SceneSpin {
 	// ── 帧驱动 spin（门 `spin_frame_angle`，默认 0 = 关；imgqa temporal-motion 诊断激励）──
 	float frameAngle = 0.0f;  ///< rad/帧；≠0 = 门开：angle = frameAngle·frameIndex（dt 累积停用）
 	uint32_t frameIndex = 0;  ///< animationSystem 每运行一次 +1（先加后用 ⟹ 首帧角 = frameAngle）
+};
+
+/**
+ * 场景灯绕圈的帧号钟（registry context，main 装配期 emplace；animationSystem 每帧 +1）。
+ * 与 SceneSpin 同族：帧号驱动、与墙钟无关。只有带 LightOrbit 的灯消费它，
+ * 没有任何绕圈灯时多一次整数自增和一次空循环，画面与改前逐位相同。
+ */
+export struct SceneLightClock {
+	uint32_t frameIndex = 0;  ///< animationSystem 每运行一次 +1（先加后用 ⟹ 首帧 = 1）
 };
 
 /**
