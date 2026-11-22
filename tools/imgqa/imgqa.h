@@ -1824,6 +1824,22 @@ int cmdDiffStruct(const std::string& aPath, const std::string& bPath,
 int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius, double tau,
     int top, const std::string& jsonPath);
 
+// ═══════════════════════════════════════════ 两图差的**能量**读数（meandiff）
+//
+// 与方差无关的均值比较（全图 / 亮区）。用途 = 当 p95 被"单帧 vs 收敛"的分位数差污染时，
+// 单独回答"能量差多少"。只出数、不判决（同 attribution / rtgi-motion 的 report-only 档）。
+// 场景无关：输入 = 磁盘两张 PNG，不启引擎、不读 manifest（同 diffstruct / diffblock）。
+
+/**
+ * 全图与亮区的平均线性亮度比较，可选写差分热图（只为目检）。
+ * @param core 亮区 = B 亮度前 core 分位（0 = 跳过亮区读数）
+ * @param gain 热图放大倍数（线性亮度差以 sRGB 步长为单位，居中 128）
+ * @param outPath 热图输出路径；空 = 不写
+ * @return 0 = 量到了（report-only；读图/尺寸不一致会抛，main 映射成 3）
+ */
+int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core, double gain,
+    const std::string& outPath);
+
 /// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
 /// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与
 /// `data/judgments.lua` 的 `ssim-similarity`。退出码 PASS=0 / FAIL=1（要能进 just 脚本当闸门）。

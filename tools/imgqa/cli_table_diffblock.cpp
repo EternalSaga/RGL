@@ -14,6 +14,35 @@ namespace RGL::imgqa {
 std::vector<SubcommandSpec> diffBlockSpecs()
 {
     return {
+        /* meandiff */
+        SubcommandSpec{
+            "meandiff",
+            "**两图差的能量读数**（与方差无关的那个量）：全图平均线性亮度 + 亮区平均，Δ = A − B。"
+            "为什么需要它：p95 同时吃均值与方差——2026-11-23 实测 DI 移动灯那 6 LSB 缺口里，"
+            "把历史权重强制成 0（纯单帧估计）后 p95 仍差 4.8 LSB ⟹ 那部分只是分位数地板。"
+            "本算子只回答「能量差多少」。**场景无关**：输入 = 磁盘两张 PNG，不启引擎；"
+            "只出数、不判决（退出码 0 = 量到了）",
+            {
+                FlagSpec{"--a", "", "臂 A PNG（实验档）", FlagKind::String},
+                FlagSpec{"--b", "", "臂 B PNG（基线档；亮区按它的亮度取前 core 分位）",
+                    FlagKind::String},
+                FlagSpec{"--core", "0.05",
+                    "亮区 = B 亮度前 core 分位（0 = 跳过亮区读数）。按 B 取的原因：区域身份应由"
+                    "参照决定，否则 A 一偏暗选出来的集合也变，两个读数就不是同一个集合上的",
+                    FlagKind::Number},
+                FlagSpec{"--gain", "8",
+                    "热图放大倍数（线性亮度差以 sRGB 步长为单位，居中 128）", FlagKind::Number},
+                FlagSpec{"--out", "", "差分热图输出路径（只为目检：正=偏暖色 / 负=偏冷色）；空 = 不写",
+                    FlagKind::String},
+            },
+            {
+                "只出数、不判决：没有 GT 就没有「对错」，判据线由调用方的验收表定。"
+                "均值对逐像素噪声不敏感（整幅上抵消），所以它与 `diffstruct` / p95 是**互补**的："
+                "后者回答「尾部/结构有没有塌」，这里回答「能量差多少」。",
+            },
+            false,
+            "",
+        },
         /* diffblock */
         SubcommandSpec{
             "diffblock",

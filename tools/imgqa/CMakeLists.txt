@@ -816,6 +816,10 @@ add_executable(imgqa
     # 是读图 + 距离变换 + 三样输出（厚度分位 / U(r) 曲线 / 连通域）+ 判决 + JSON。selftest 直接打
     # 口径层（合成亮度图 → 读数），等价性自检钉住 distanceTransform 与字面 erode 的同语义。
     diff_block.cpp
+    # `meandiff`（2026-11-23，DI 灯位验收）：两图差的**能量**读数（全图 / 亮区平均线性亮度）。
+    # 为什么单独一件：p95 同时吃均值与方差（"单帧 vs 收敛"的分位数差实测 4.8 LSB），
+    # 而这里只回答"能量差多少"，对逐像素噪声不敏感。同 diffstruct/diffblock 一样场景无关。
+    mean_diff.cpp
     # `ssim` 仪器（同 diff_struct / diff_block 那条「口径 vs 仪器」的缝，两半各一个文件）：
     # `ssim_metric.cpp` = 口径层（高斯窗 / 最近邻对齐 / 掩膜与薄窗剔除 / 逐格图与最差块定位），
     # 输入输出都是内存里的 CV_64FC1 ⟹ 能被合成靶闭式直测（`selftest_ssim.cpp`），不读盘不启引擎；
