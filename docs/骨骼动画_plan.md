@@ -1,0 +1,188 @@
+# 骨骼动画（蒙皮 + previous TLAS + 逐物体运动矢量）
+
+> **状态**：**现行 · 计划**（2026-11-22 立项，用户拍板三件：资产用 Khronos 官方样例、
+> 本批 = 竖直切片 + 逐物体运动矢量、蒙皮在 GPU 上算）。**未开工**。
+>
+> 本文只回答：现状是什么、目标形状是什么、分几段做、每段的验收与回滚、哪些事明确不做。
+> 执行时在 §6 逐段写实测读数与偏离，**不要另开进度文档**。
+> 台账 = `docs/还债总账.md` 的 **债-194**（previous TLAS，触发条件就是本文）与 **债-35**
+> （逐物体运动矢量）。坐标空间的前置裁决在 `docs/相对坐标地基_plan.md` §2.1：蒙皮在资产
+> 局部空间做，**不需要**相机相对坐标。
+
+## 0. 决定与本批边界
+
+| 项 | 决定 | 理由 |
+|---|---|---|
+| 资产 | Khronos `Fox.glb`（CC0 模型 + CC-BY 骨骼/动画 + CC-BY 转换） | 仓库现有资产 **skins 全为 0**；Fox 162 KB、24 骨骼、3 段循环（Survey/Walk/Run），够验收又不进 LFS 大文件 |
+| 蒙皮位置 | GPU：mesh shader 里做顶点蒙皮 | 用户拍板；顶点不重传，实例数/顶点数扩展性最好 |
+| 动画求值 | CPU：每帧采样 clip → 关节调色板 → 上传 | 采样量小（24 骨骼），CPU 上可单测；GPU 只做逐顶点加权 |
+| 本批范围 | 一个角色循环动画 + 光栅/阴影/光追一致 + previous TLAS + 逐物体运动矢量 | 用户拍板 |
+| 不复用 meshlet 路径 | 蒙皮资产不烘簇、不走 meshlet 叠加/取代 | 簇包围球是静态烘的，蒙皮后不成立；Fox 本来也没有簇产物 |
+| 剔除 | 蒙皮实例**旁路**动态剔除（始终提交） | 逐 primitive 的 `CullSphere` 是资产局部静态球；动画后不可用。代价 = 少剔一个角色，不是正确性问题 |
+
+## 1. 现状（2026-11-22 实测，不是推断）
+
+- **没有任何带骨骼的资产**：`assets/` 下 10 个 glb/gltf 的 `skins` 全为 0，
+  `JOINTS_0`/`WEIGHTS_0` 一个都没有。`bistro_exterior.glb` 有一段节点 TRS 动画
+  （45 通道，全是 `Lantern_Wind_*` / `StringLight_Wind_*` 的摆动），但加载器**完全丢弃动画**，
+  节点矩阵在装载期烘死进 `GltfPrimitive::nodeWorld`。
+- **顶点布局**：`ModelVertex` 48B（position@0 / normal@12 / uv@24 / tangent@32），
+  schema 单一真相源 = `rgl/shaders/model_schema.lua::vertexLayouts`，CPU 类型由反射生成。
+  模型路**去索引展开**（`triangleCount = vertices.size()/3`），按 16 MB 分块上传。
+- **读这份布局的 mesh shader 有五条**：`model.mesh`、`shadow.mesh`、`izb_mask.mesh`、
+  `meshlet.mesh`、`shadow_meshlet.mesh`（后两条走簇 remap，Fox 没有簇产物 ⟹ 不进）。
+- **BLAS 每资产一枚、启动期建一次**：`BlasInput` 只吃 `vertexAddress` / `vertexCount` /
+  `vertexStride` / 可选 `indexAddress`，Vulkan 只取每顶点前 12B 当 position。
+  `RtAssembly` 的 TLAS 是**单句柄**，`buildTlas` 明确拒绝第二次调用。
+- **逐帧 refit 门** `rtgi.dynamic_tlas`（默认 false）只对**同一句柄**重录实例矩阵
+  （`mode=eBuild`），BLAS 与顶点都不动。
+- **动画 phase 已存在**：`FramePhase::animation` → `animationSystem(rg, dt)`，目前只推进
+  全场景 `SceneSpin`（`angle += dt·speed`，另有帧驱动档 `spin_frame_angle`）。
+- **速度场只有相机 + 全局自旋**：`velocity.frag` 从深度反投影 + 上一帧 VP + 自旋补偿；
+  没有逐物体/骨骼运动。债-35 剩余项②。
+- **剔除球是静态的**：`CullSphere` 按节点局部包围球烘死；`Bounds` 是模型根聚合球。
+
+## 2. 目标形状
+
+```
+glTF(skins + animations + JOINTS_0/WEIGHTS_0)
+  → loader：骨架 / clip / 逐顶点 joints+weights（顶点 stride 48 → 64）
+  → animationSystem：每实例采样 clip → 关节调色板（asset 局部空间）
+  → scene data 调色板区（CPU 写 staging → GPU）
+       ├→ mesh shader：逐顶点 4 骨加权（光栅 + 阴影 + izb）
+       └→ skin_positions.comp：写蒙皮后 position 到 per-instance buffer → BLAS refit
+  → TLAS：本帧句柄 + 上一帧句柄（双缓冲）→ DI / confidence 链的 g_prevTlas
+  → 速度 prepass：用上一帧调色板/对象矩阵写 motion vectors，覆盖相机 pass 的结果
+```
+
+### 2.1 顶点与对象表
+
+- `ModelVertex` 追加 `joints`（`u16 × 4` @48）与 `weights`（`u16 × 4` @56），stride 64。
+  weights 归一化在 loader 做（整数权重和 = 65535），shader 端除 65535。
+  无蒙皮资产填 `joints = 0 / weights = (65535,0,0,0)` ⟹ 数学恒等，光栅逐位不变。
+- `model_schema.lua` 是唯一真相源；`types_generated` / `model_types_generated` 的
+  `static_assert` 与 `check_spirv_stride.py` 跟着改，**不接受**任何 shader 侧手抄步长。
+- `ObjectDraw`（`scene.slang`）末尾追加 `paletteOffset`（u32）与 `jointCount`（u32）：
+  52 → 60 字节，**既有字段偏移 0/4/8/16/32/48 逐位不动**（构造性「无蒙皮资产逐位不变」）。
+
+### 2.2 调色板区（scene data 新区）
+
+- 新增 `jointPaletteTable` 区（`StructuredBuffer<ObjectMatrix>`，binding 34，落
+  `scene_tables.slang`）。容量 = **4096 条关节矩阵**（×64B = 256 KB；≈32 个 128 骨骼实例）。
+  超出 = 装配期**响亮拒绝并点名**，不许静默少蒙皮。
+- 一条调色板 = 一棵骨架的 `jointWorld · inverseBind`，**资产局部空间**；实例级对象矩阵
+  仍由 `objectMatrixTable` 乘，两者不合并（蒙皮不吃世界坐标）。
+- 沿用 scene data 现有的 staging → `vkCmdCopyBuffer` 通路，不新开第二套上传。
+
+### 2.3 动画求值（rlbase，可在 `just test` 里测）
+
+新模块 `skeleton.cppm`（纯值 + 纯函数，不碰设备）：
+
+- `Skeleton`：`parents[]` + `inverseBind[]` + 关节名；`AnimationClip`：逐节点/逐路径的
+  `times[]` + `values[]` + 插值档（LINEAR / STEP / CUBICSPLINE，本批只做前两档，
+  第三档遇到 = 明确报「不支持」而不是当 LINEAR）。
+- `sampleClip(clip, time)` → 逐关节局部 TRS；`composePalette(skeleton, locals)` →
+  `mat4[]`（父链合成 × inverseBind）。
+- 循环时间 `wrapTime(time, duration)`：负数与超长都归一到 `[0, duration)`。
+- 验收（doctest）：绑定姿态下调色板 = 单位阵；单关节 90° 旋转的闭式结果；
+  关键帧处采样等于关键帧值；循环边界两侧连续；插值中点对已知值。
+- **帧驱动档**：`animation.frame_driven`（默认关；QA 截图用）把时间改成
+  `frameIndex × step`，与 `spin_frame_angle` 同一条理由——跨进程同帧号必须同一姿态。
+
+### 2.4 光追侧
+
+- 蒙皮实例**每实例一枚 BLAS**（几何不同，不能共享资产的静态 BLAS）。
+  `RtAssembly` 的 `blasAddressByAsset` 增加「按 objectSlot 覆盖」的入口；
+  TLAS 实例取覆盖地址。
+- BLAS 首次构建带 `eAllowUpdate`；之后每帧 `mode=eUpdate` refit，几何输入 =
+  `skin_positions.comp` 写出的 per-instance position buffer（BDA）。
+- **previous TLAS**：两枚 TLAS 句柄双缓冲（本帧 build，另一枚保留上一帧）。
+  `RtAssembly` 暴露 `previousTlas()` 给 DI / confidence 链；帧末交换，不做 AS copy
+  （copy 也要一条同步边，双缓冲更直接）。
+- 同步边全部走 `OffGraphSync` 申报-发射账；新增边逐条登记，帧末按 `expectedPerFrame` 对账。
+
+### 2.5 速度场（债-35 的实体运动）
+
+- 现有全屏 `velocity.frag` 保留（相机 + 自旋）。
+- 新增**蒙皮/节点动画对象的速度 prepass**：用上一帧调色板与上一帧对象矩阵重算每顶点
+  的上一帧 clip 位置，写到同一张速度附件；深度测试 EQUAL ⟹ 只覆盖这些对象的像素。
+- 骨骼内部形变因此自动正确（不是只补根节点平移）。
+- 下游 TAA / FSR 的输入口径与 `docs/FSR输入契约.md` **一字不改**。
+
+## 3. 分批与验收
+
+每批单独可回滚；上一批不绿不进下一批。
+
+### A. loader + 动画求值（不启设备，无画面变化）
+
+- 加载 `skins` / `animations` / `JOINTS_0` / `WEIGHTS_0`。**本批顶点 stride 仍为 48**：
+  joints/weights 先以与 `vertices` 等长的**平行数组**挂在 `GltfPrimitive` 上，渲染路径
+  一个字节都不读 ⟹ 「无蒙皮资产逐位不变」在 A 批是构造性的，A 单独可回滚。
+  stride 48 → 64 的迁移与五条 mesh shader 一起在 B 批落（那才是必须原子完成的一刀）。
+- Fox 的 NORMAL 缺失（该资产确实没有 NORMAL）→ loader 补面积加权顶点法线，**只在该属性
+  缺失时**触发，并在日志点名；既有「缺 NORMAL = 整体失败」改成「POSITION 必需，其余按档补」。
+- `Fox.glb` 入 LFS + `cmake/RglRuntimeAssets.cmake` + 来源/许可文件（照
+  `assets/bag/source_attribution.txt` 先例）。
+- 验收：`just build` / `just test`（loader 解析 + 法线补全 + 动画求值用例）；
+  `just smoke` 与出厂锚逐位不变（A 批没有消费者）。
+- 回滚：删资产与 loader 平行数组字段，渲染路径零改动。
+
+### B. 光栅蒙皮（能看见动）
+
+- 五条 mesh shader 里四条（除 meshlet 两条）读 joints/weights + 调色板；
+  `skinning.slang` 是**唯一**蒙皮函数（顶点位置/法线/切线三个入口）。
+- `animationSystem` 采样 clip、写 scene data 调色板区。
+- 蒙皮实例旁路剔除；蒙皮资产不烘簇。
+- 验收：`just shot --start-frame N` 两个不同帧的角色区域像素不同；背景区域逐位不变
+  （`imgqa` 区域差分）；阴影跟着动（阴影图区域读数）；`just gates` 全绿。
+- 回滚：门 `animation.enabled=false`（默认关到本批验收通过）⟹ 走无蒙皮路径逐位不变。
+
+### C. 光追一致（债-194 的几何半）
+
+- `skin_positions.comp` + per-instance BLAS refit + previous TLAS 双缓冲。
+- `rtgi.dynamic_tlas` 的准入契约扩展：蒙皮实例允许逐帧几何变化（现在是「同一句柄、
+  实例集合稳定」，多一条「BLAS 可 refit」）。
+- 验收：角色投影/接触阴影与光栅轮廓一致（`imgqa` 区域掩膜 + 闭式解探针）；
+  两枚 TLAS 句柄的创建/销毁/交换有启动与帧末读数；变异 = 停掉 refit 后画面必须能看出
+  光追侧停在绑定姿态（截图为证）。
+- 回滚：门关 = 只建启动期静态 BLAS/TLAS，行为同本批之前。
+
+### D. 逐物体运动矢量（债-35 ②）
+
+- 速度 prepass + 上一帧调色板环。
+- 验收：角色横向走过画面时，速度回读（`imgqa` 或 `/shot` attachment）在角色掩膜内的
+  中位速度与「根节点屏幕位移」闭式解一致；骨骼内部像素与逐顶点预测误差给出分布读数
+  （不是单一 pass/fail）；TAA/FSR 开时角色边缘不出现历史拖影（区域差分 + 目检）。
+- 回滚：门 `velocity.object_motion=false` ⟹ 回到相机 + 自旋口径。
+
+### E. 收尾
+
+- 台账收口：债-194 的几何半结案、DI ray-traced 纠正与 confidence 链**仍留账**（它们
+  现在才解除阻塞，不等于做完）；债-35 按实测收窄。
+- `docs/技术概念.md` 的模块表/启动流、`docs/外部资产实测.md` 的资产来源各补一行。
+
+## 4. 明确不做（本批）
+
+- clip 混合 / 交叉淡入 / 状态机 / 事件回调（后续动画系统，另立项）。
+- morph target、布料、IK、根运动提取。
+- 蒙皮 meshlet 路径（簇包围球与簇 remap 都要按动画重算，另立项）。
+- 动画包围盒与蒙皮资产剔除（本批旁路剔除；恢复剔除要动态包围球）。
+- DI 的 ray-traced bias correction 与 confidence 梯度链本体（债-194 剩余，几何前置
+  由本批解除）。
+- 多关节影响 > 4、超过 16 位权重精度的资产（loader 明确报错，不静默截断）。
+
+## 5. 风险与待定
+
+1. **RT 蒙皮的两条路**：首选 GPU `skin_positions.comp`（与光栅共用 `skinning.slang`，
+   数学单一来源）；若图外 compute 的同步边成本/concent 评估不过关，退路是 CPU 蒙皮写
+   position buffer（同一份调色板，公式复制一份 → 需一条「CPU vs GPU 逐顶点对拍」的
+   doctest 作为防漂移网）。**退路启用必须在 §6 写明。**
+2. **alpha-test 材质的历史几何**：债-194 原文的「贵版」还包括上一帧材质/UV。Fox 的材质
+   不是 MASK，本批不碰；欠账留在债-194 的剩余项里。
+3. **调色板容量 4096 条**是切片值：超出即响亮拒绝。真实场景多角色时再按读数扩。
+4. **确定性**：dt 累积的动画时间跨进程不可复现，QA 一律走 `animation.frame_driven`；
+   非 QA 默认仍吃 dt。
+5. **Fox 没有 NORMAL**：loader 补法线的算法（面积加权 / 角度加权）会影响观感与阴影，
+   选定后写进 loader 头注并钉一条闭式单测（单三角形法线 = 面法线）。
+
+## 6. 实测读数与偏离（执行时逐段追加）
