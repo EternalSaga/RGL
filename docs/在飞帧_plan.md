@@ -104,6 +104,19 @@ C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数
 4. **验收**：默认 off 逐字节不变；on 无 NaN、VVL 0；用 GT/参考读数比较方差/偏差；没有 GT
    就只报“消费与方向”，不写“画质更好”。
 
+### 3.1 参考实现的许可证边界（2026-11-23，开工前记录）
+
+- 参考副本：`~/program/RTXDI` @ `a6efab9`（「3.1 Update」）。
+- 许可证：根 `LICENSE.txt` = **NVIDIA RTX SDKs LICENSE**（专有 / source-available）；示例源码
+  文件头 SPDX = `LicenseRef-NvidiaProprietary`（明写 without an express license agreement 禁止
+  use / reproduction / distribution）。**按 skill `rgl-copy-homework` 的「专有」档处理。**
+- **可读**（事实层）：`Doc/Confidence.md`（算法级描述：梯度定义、两相执行、空间/时域滤波的
+  目的与形态）、A-SVGF 原论文（公开文献）、公开头文件里的参数**语义**。
+- **不读/不抄**（表达层）：`Samples/.../Shaders/DenoisingPasses/*.hlsl` 的实现体、任何 `.cpp`、
+  注释文本、文件/函数分解、结构体与位布局、它自己的调参默认值。
+- 本仓的实现 = 按文档 + 论文自行推导，参数自定并在文档里标注「本仓自定」；仓内代码/注释
+  不出现厂商名与它的文件名（收尾用 grep 自检）。
+
 ## 4. D 批：逐物体运动矢量（债-35 ②）
 
 现状：`velocity.frag` 只重建相机 + 全局 `SceneSpin`，没有任何实体/骨骼运动。蒙皮角色一动，
