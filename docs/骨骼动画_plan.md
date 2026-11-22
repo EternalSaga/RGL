@@ -46,7 +46,7 @@
 
 ```
 glTF(skins + animations + JOINTS_0/WEIGHTS_0)
-  → loader：骨架 / clip / 逐顶点 joints+weights（顶点 stride 48 → 64）
+  → loader：骨架 / clip / 逐顶点 joints+weights（主顶点布局不变，蒙皮走独立顶点流）
   → animationSystem：每实例采样 clip → 关节调色板（asset 局部空间）
   → scene data 调色板区（CPU 写 staging → GPU）
        ├→ mesh shader：逐顶点 4 骨加权（光栅 + 阴影 + izb）
@@ -55,15 +55,19 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
   → 速度 prepass：用上一帧调色板/对象矩阵写 motion vectors，覆盖相机 pass 的结果
 ```
 
-### 2.1 顶点与对象表
+### 2.1 顶点与对象表（为什么不动 48B 主布局）
 
-- `ModelVertex` 追加 `joints`（`u16 × 4` @48）与 `weights`（`u16 × 4` @56），stride 64。
-  weights 归一化在 loader 做（整数权重和 = 65535），shader 端除 65535。
-  无蒙皮资产填 `joints = 0 / weights = (65535,0,0,0)` ⟹ 数学恒等，光栅逐位不变。
-- `model_schema.lua` 是唯一真相源；`types_generated` / `model_types_generated` 的
-  `static_assert` 与 `check_spirv_stride.py` 跟着改，**不接受**任何 shader 侧手抄步长。
-- `ObjectDraw`（`scene.slang`）末尾追加 `paletteOffset`（u32）与 `jointCount`（u32）：
-  52 → 60 字节，**既有字段偏移 0/4/8/16/32/48 逐位不动**（构造性「无蒙皮资产逐位不变」）。
+- 主顶点流 `ModelVertex` **保持 48B**：`model_schema.lua` / 生成物 / 五条 mesh shader 的
+  步长字面量 / meshlet 顶点池 / BLAS stride 全部不动 ⟹「无蒙皮资产逐位不变」仍由结构保证。
+- 蒙皮数据走**独立顶点流**：每顶点 `joints`（u16×4，8B）+ `weights`（u16×4，8B），
+  只为蒙皮资产上传一份（`SkinVertex`，loader 已产出）；weights 和恰 65535，shader 端除
+  65535。读取用 BDA（`uint64 → 指针` 这套已在 `rtgi_probe_grid` 实测可用）。
+- 新增 `ObjectSkin` 表（按 objectSlot，`scene.slang` + schema + 生成物）：
+  `skinVertexAddress`（lo/hi 两个 u32）、`paletteOffset`、`jointCount`（0 = 无蒙皮）。
+  **不动 `ObjectDraw`**：既有的 52B 布局与其逐字段偏移断言零改动。
+- 为什么不是把 joints/weights 并进主顶点：并进去要同时改五条 shader、meshlet 顶点池、
+  BLAS stride、`check_spirv_stride` 与**所有**资产的显存；而收益只是少一次 BDA 读。
+  独立流让静态路径一个字节不变，蒙皮成本只落在蒙皮资产上。
 
 ### 2.2 调色板区（scene data 新区）
 
@@ -118,7 +122,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 - 加载 `skins` / `animations` / `JOINTS_0` / `WEIGHTS_0`。**本批顶点 stride 仍为 48**：
   joints/weights 先以与 `vertices` 等长的**平行数组**挂在 `GltfPrimitive` 上，渲染路径
   一个字节都不读 ⟹ 「无蒙皮资产逐位不变」在 A 批是构造性的，A 单独可回滚。
-  stride 48 → 64 的迁移与五条 mesh shader 一起在 B 批落（那才是必须原子完成的一刀）。
+  B 批新增独立蒙皮顶点流与 `ObjectSkin` 表，**主顶点布局与五条 mesh shader 的步长不动**。
 - Fox 的 NORMAL 缺失（该资产确实没有 NORMAL）→ loader 补面积加权顶点法线，**只在该属性
   缺失时**触发，并在日志点名；既有「缺 NORMAL = 整体失败」改成「POSITION 必需，其余按档补」。
 - `Fox.glb` 入 LFS + `cmake/RglRuntimeAssets.cmake` + 来源/许可文件（照
@@ -129,10 +133,14 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 
 ### B. 光栅蒙皮（能看见动）
 
-- 五条 mesh shader 里四条（除 meshlet 两条）读 joints/weights + 调色板；
-  蒙皮函数只写一份（顶点位置/法线/切线三个入口），放进一个共享 shader 模块（落盘时定名）。
-- `animationSystem` 采样 clip、写 scene data 调色板区。
-- 蒙皮实例旁路剔除；蒙皮资产不烘簇。
+- **三条非 meshlet 的 mesh shader**（`model.mesh` / `shadow.mesh` / `izb_mask.mesh`）读
+  `ObjectSkin`：`jointCount > 0` 时从独立蒙皮顶点流取 joints/weights 做 4 骨加权，
+  否则走原路径（分支之外零改动）。
+- meshlet 两条 shader 不改：蒙皮资产不烘簇（Fox 本来没有簇产物；烘焙入口加显式跳过）。
+- 蒙皮函数只写一份（顶点位置/法线/切线三个入口），放进一个共享 shader 模块（落盘时定名）。
+- `animationSystem` 采样 clip、写 scene data 调色板区；`ObjectSkin` 由 `renderListSystem`
+  按实例填写（无蒙皮 = jointCount 0）。
+- 蒙皮实例旁路剔除。
 - 验收：`just shot --start-frame N` 两个不同帧的角色区域像素不同；背景区域逐位不变
   （`imgqa` 区域差分）；阴影跟着动（阴影图区域读数）；`just gates` 全绿。
 - 回滚：门 `animation.enabled=false`（默认关到本批验收通过）⟹ 走无蒙皮路径逐位不变。
@@ -170,6 +178,36 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 - DI 的 ray-traced bias correction 与 confidence 梯度链本体（债-194 剩余，几何前置
   由本批解除）。
 - 多关节影响 > 4、超过 16 位权重精度的资产（loader 明确报错，不静默截断）。
+
+### 4.1 为什么不用第三方动画库（2026-11-22 用户提问时定案）
+
+先说清手搓的边界：**解析用 tinygltf、数学用 glm，这两层没有手搓**。本批自己写的是
+「glTF 的骨架/clip → 我们 ECS 与 GPU 布局」这一层：clip 采样（STEP / LINEAR / 四元数
+最短弧 slerp）+ 关节调色板合成（`jointWorld · inverseBind`）。这段是任何引擎都必须
+自己写的适配层，换库也省不掉——它左边绑 glTF 语义，右边绑我们的 `ObjectSkin` 表、
+scene data 与 mesh shader 顶点流。
+
+候选与不选的理由：
+
+- **ozz-animation（MIT）**：运行时最接近，强项是混合 / 分层 / IK / 重定向。但资产要
+  先经 `gltf2ozz` 离线烘成 ozz 自己的二进制格式 ⟹ 多一条构建步骤、多一份资产真相；
+  而当前只需要「24 关节 × 3 通道采样 + 乘逆绑定」。
+- **ACL（MIT）**：解决压缩/解压与内存带宽，不解决采样正确性；3 段 clip × 21 通道，
+  压缩收益为零。
+- **Assimp（BSD-3）**：导入器，不提供运行时动画；我们已有 tinygltf。
+- **Cal3D / 老引擎的 MD5 加载器**：MD5 是 idTech4 的**文件格式**（md5mesh/md5anim），
+  不是库；用它要么把资产转成 MD5，要么在 glTF 之外再养一个导入器，而且它没有 scale
+  通道。引它 = 退回更窄的格式。
+- 引擎内置系统（Godot/UE）：与各自节点/资源模型绑死，拿不出来。
+
+**重评触发条件（出现即回来看）**：
+
+1. 需要 clip 混合 / 分层 / 状态机 / 重定向 → 先评估 ozz-animation；
+2. clip 数量或显存/带宽成为**实测**瓶颈 → 评估 ACL；
+3. 外部动画资产格式五花八门 → 评估 Assimp 做导入，运行时仍用本层。
+
+替换面被 `animation` 模块的纯 API 挡住（输入 clip + 骨架，输出 `mat4[]`，零设备、
+`just test` 可测）⟹ 将来换实现只动这一层，shader / ECS / scene data 不动。
 
 ## 5. 风险与待定
 
