@@ -109,7 +109,7 @@ struct VvlLedger
     //   "which doesn't match the VkImageView"（luma history 的 rgba8 vs R16G16B16A16F）
     //   已由 P11 修复并删除；若回归，它会以「白名单外」的形式把冒烟打红。
     // 表长写死：加条目忘了改 kKnownCount 是编译错误，而不是把 hits[] 写越界。
-    static constexpr int kKnownCount = 3;
+    static constexpr int kKnownCount = 1;
     static const char* const kKnown[kKnownCount];
 
     int total      = 0;
@@ -117,8 +117,7 @@ struct VvlLedger
     int hits[kKnownCount] = {};
 };
 const char* const VvlLedger::kKnown[VvlLedger::kKnownCount] = {
-    "VUID-vkAllocateMemory-deviceCoherentMemory-02790",
-    "VUID-VkImageSubresourceRange-layerCount-01721",
+    // 2026-11-22：02790（P12）与 01721（P13）复查 x0，已按下面的规矩删掉。
     "VUID-vkDestroyDevice-device-05137",
 };
 VvlLedger g_vvl;

@@ -95,20 +95,25 @@ clang 本来就发 `-Wabsolute-value`，问题从来不是缺诊断，而是**�
 ## 已知上游问题（VVL 实测，非本仓引入）
 
 `just fsr-smoke` 在 **AMD Radeon 8060S Graphics (RADV STRIX_HALO) / Mesa 26.2.3 + VVL** 上
-现存 **13 条 / 3 类**，全部归因上游；冒烟程序对它们建**白名单 + 计数**（`smoke/fsr_smoke.cpp`），
+现存 **1 条 / 1 类**（2026-11-22 实测：P12/P13 之后 02790 与 01721 都是 x0，白名单已删；
+只剩 05137 x1），归因上游；冒烟程序对它们建**白名单 + 计数**（`smoke/fsr_smoke.cpp`），
 **白名单外的新报错直接 FAIL**，上游升级时靠这个发现回归。
 
 | 报错 | 次数 | 上游根因 |
 |---|---|---|
-| `VUID-vkAllocateMemory-deviceCoherentMemory-02790` | 10 | 后端选到带 `VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD` 的 memory type，却没启用 `deviceCoherentMemory` 特性。RADV 上该位与 `DEVICE_LOCAL` 同型，选类型时没排除 |
-| `VUID-VkImageSubresourceRange-layerCount-01721` | 2 | `ffx_vk.cpp:4223` 的 `vkCmdClearColorImage` 传了 `layerCount = 0` 的 subresource range |
 | `VUID-vkDestroyDevice-device-05137` | 1 | `ffxFsr3UpscalerDeinitialize` 之后仍有 18 个对象未销毁（后端内部 `VkDeviceMemory` / `VkImage` / `VkCommandBuffer` 泄漏） |
 
-### 已修的一条（记在这里防止重踩）
+### 已修的三条（记在这里防止重踩）
 
-`storage image ... doesn't match the VkImageView`（×2）—— luma history 的 `rgba8` vs
-`R16G16B16A16F`，**已由 P11 修复并从冒烟白名单里删除**。删白名单条目是刻意的：留着就等于
-「修没修都绿」。若上游升级把它带回来，会以「白名单外」的形式把冒烟打红。
+- `storage image ... doesn't match the VkImageView`（×2）—— luma history 的 `rgba8` vs
+  `R16G16B16A16F`，**已由 P11 修复并从冒烟白名单里删除**。
+- `VUID-vkAllocateMemory-deviceCoherentMemory-02790`（×10）—— 已由 **P12** 修复；
+  2026-11-22 冒烟复查 `x0`，白名单删除。
+- `VUID-VkImageSubresourceRange-layerCount-01721`（×2）—— 已由 **P13** 修复；
+  2026-11-22 冒烟复查 `x0`，白名单删除。
+
+删白名单条目是刻意的：留着就等于「修没修都绿」。若上游升级把它们带回来，会以
+「白名单外」的形式把冒烟打红。
 
 **防线不止冒烟**：`gen_ffx_shader_blobs.py::validate_image_formats()` 在 `just fsr-check`
 与每次生成时全量对账「GLSL typed image 的格式限定符 ↔ host 侧资源格式」，不匹配即 rc=1。
