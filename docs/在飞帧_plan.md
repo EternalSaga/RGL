@@ -1,0 +1,142 @@
+# 在飞帧资源与后续三批（I → 债-194 → D）
+
+> **状态**：现行 · 计划（2026-11-23 立项，**未开工**）。
+> 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
+> 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
+> 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
+
+## 0. 一句话
+
+`kFramesInFlight=2` 但**多数“每帧都会改”的 GPU 资源只有一份**：第 N 帧写它时，第 N−1 帧可能还在读。
+VVL 与 syncval 都看不到跨提交的竞争，所以它不会红，只会偶发错像素/不可复现。
+I 批要选一个**能证明正确、成本可量**的形态；推荐先做 **GPU 单飞（CPU 仍可记录两帧）**，
+把资源环化留作“实测成本不可接受”时的备选。
+
+## 1. 现状（2026-11-23 读码）
+
+帧模型 = `FrameSession`（`rgl/frame/frame_session.cppm`，`kFramesInFlight=2`）：
+
+- `beginFrame()` 只等**当前帧槽**的 inFlight + present fence（= 第 N−2 帧），⟹ 第 N−1 帧可能仍在 GPU 上跑。
+- 每帧命令缓冲、scene staging、TLAS 实例数组/scratch、动态 BLAS 位置 buffer 都按帧槽分块；
+  这些已经安全。
+- **单份、每帧被改、又会被上一帧读**的资源：
+
+| 资源 | 写者（每帧） | 上一帧是否读 | 现有保护 |
+|---|---|---|---|
+| `SceneDataService::sceneDataBuffer` | `vkCmdCopyBuffer`（staging[frameSlot] → 单 buffer） | 是（所有 shader） | 无 |
+| `RtAssembly` 主 TLAS | `recordTlasBuild`（同句柄 `mode=eBuild`） | 是（所有 ray query） | 无 |
+| `Resources::diLightBuffer` | CPU mapped 直写（`updateDiLightBuffer`） | 是（DI initial/temporal/spatial/final） | 无 |
+| previous TLAS 环（C2a，2 枚） | 每帧 clone 到 `previous[frameSlot]` | 是（C2b 读**另一枚**） | 2 枚环，仍不够：N+1 会覆写 N 正在读的那枚 |
+| 动态 BLAS（C1） | 每帧 `mode=UPDATE` 当前帧槽 | 是（TLAS 引用） | 已按帧槽双缓冲 |
+| cull sequence / staging、meshlet 流等 | 各自帧槽 | 是 | 已按帧槽分块 |
+
+C2b 的具体现场：temporal 读 `previous[(frameIndex+1)&1]`（上一帧几何），
+而 frame N+1 会 clone 进同一枚——`beginFrame` 只等 N+1 自己那个 slot（= N−1）的 fence，
+第 N 帧可能还在读它。这不是理论问题，是 C2b 已落地的代码路径。
+
+## 2. I 批：在飞帧形态
+
+### 2.1 方案比较
+
+| 方案 | 做法 | 正确性 | 代价 | 结论 |
+|---|---|---|---|---|
+| **I-A GPU 单飞（推荐）** | timeline semaphore：submit N 等 N−1 的完成值、再 signal N；CPU 仍可记录 N+1 | 所有单份设备资源天然安全 | 失去 GPU 帧间重叠；CPU/GPU 仍可 pipelining | 先做，实测 |
+| I-B 全 fence 等 | `beginFrame` 等**两枚** inFlight fence（等于 CPU 也串行） | 安全 | CPU 也等 GPU，通常更贵 | 只做诊断基线 / timeline 不可用时兜底 |
+| I-C 资源环化 | scene data / 主 TLAS / DI 灯各自按帧槽一份，保留 GPU 重叠 | 安全 | 描述符与管线条目要按帧选择；动核心渲染循环与 shader 绑定 | **只在 I-A 实测超阈值时启动**，先做 spike |
+| I-D 只环热资源 | 只给场景数据/ TLAS 做环，其余单飞 | 部分 | 介于两者 | 视 I-A 读数再裁 |
+
+**推荐 I-A 的理由**：它把问题从“每份资源各自记得环化”变成一条全局时序保证；
+核心改动集中在 `FrameSession` 的 submit 与一条 host 写资源的改道，不碰 descriptor heap /
+pipeline mapping / 每个 shader 的 TLAS 绑定。代价是 GPU 帧间不再重叠，但 CPU 仍能提前录，
+且本项目的帧时间主要不在“两帧 GPU 重叠”上——先量再判，不要凭感觉。
+
+### 2.2 I-A 的实现形状
+
+1. **`FrameSession` 加 timeline semaphore**（`VkSemaphoreType::eTimeline`）：
+   - `submit(frame N)`：`waitSemaphore(frame-1, stage=ALL_COMMANDS)` + `signalSemaphore(N)`；
+   - `beginFrame` 的 fence 逻辑保留（slot 复用 / present 仍需）；timeline 只负责“上一帧 GPU 完成”；
+   - 设备不支持 timeline（Vulkan 1.0/1.1 未开特性）→ `beginFrame` 等上一帧的同 slot **和** 上一帧
+     的 fence（I-B），并 warn 一次；不静默退回重叠。
+2. **host 直写的单份资源改道**：`diLightBuffer` 目前 CPU mapped 直写，GPU 可能还在读上一帧。
+   改为**每帧槽 staging ring + 帧内 `vkCmdCopyBuffer`**（与 scene data 同形），这样写入落在
+   第 N 帧的 GPU 时间线上、天然排在 N−1 之后。I0 要把所有 `getMappedData()` 单份 buffer 过一遍，
+   列“归谁写、是否每帧写、上一帧是否读”；漏一个就等于没修。
+3. **单份设备资源不再需要环化**：scene data buffer、主 TLAS、previous 环、动态 BLAS 都靠
+   GPU 单飞保证“N 开始时 N−1 已完成”。C2b 的 `prevTlasSlot` 语义不变。
+4. **门**：`renderer.gpu_frame_overlap`（名字待定，默认先保持 true = 现行为），
+   A/B 用 false 量成本；若采纳单飞为默认，门保留为诊断回退。门关 = 逐位不变。
+5. **验收**：
+   - 正确性：静态场景（出厂 bistro、`di_point`）与 `anim_fox` 同帧锚逐字节/SSIM 不变；
+     `--sync` 不新增；VVL errors=0；previous/TLAS 日志地址轮换正常。
+   - 性能：三档场景 × {overlap=true/false}，取 `just cpu`（p50）+ GPU timestamps / 帧时间 p95；
+     阈值先写死：**p95 回归 ≤3% = 采纳单飞；3–10% = 用户裁决；>10% = 转 I-C**。
+   - 确定性：同帧两次独立进程 PNG 逐字节相同。
+6. **回滚**：门关 = 今天的 2 帧重叠；不改任何资源布局。
+
+### 2.3 I-C 的启动条件与形状（先不实现）
+
+只有 I-A 实测 >10% 才启动。届时要解决的核心不是“分配两份”，而是**描述符怎么按帧选**：
+
+- scene data 被所有管线读，pipeline mapping 在创建期固定；每帧改同一个 heap 槽会在上一帧仍在读时
+  写描述符（同一条跨提交竞争），所以需要**每帧槽独立的描述符槽 + 某种按帧选择**：
+  候选 = 每帧独立的管线条目（条目数 ×2，代价要量）、或 `BindHeapInfoEXT` 的堆基址偏移
+  （要确认映射偏移是相对还是绝对——先读 `docs/DESCRIPTOR_HEAP_SPEC.md` 与 `shader.cppm`，别猜）。
+- TLAS 消费者（rtgi_trace / DI initial/final / probe / bake）各自按帧槽取 AS 描述符，同样要选。
+- 这是一个**独立 spike**，不跟 I-A 混在一批；没有 I-A 的读数不启动。
+
+## 3. 债-194 的剩余：confidence 梯度链
+
+C1/C2a/C2b 已把 previous TLAS 和 ray-traced 模式落地（默认关，读数在骨骼动画计划 §6）。
+剩余 = **confidence 梯度链**：标准实现在上一帧 BVH 上重着色上一帧样本，给每个样本一个置信度，
+用于 temporal/spatial 的样本筛选/加权。它和 C2b 共用 previous TLAS，但语义是另一套（不是一条
+可见性射线）。
+
+计划：
+
+1. **抄作业契约**：按 skill `rgl-copy-homework` 读标准实现的 confidence 文档/源码，写清
+   “confidence 是什么、用哪些梯度、在哪些 pass 消费、默认档是什么”；许可证与净室边界先过。
+2. **可选模式**：新键（暂名 `rtgi.di_confidence`，默认 false），默认档 Basic/Pairwise 逐位不变。
+3. **依赖**：必须排在 I 之后（previous ring 的跨帧安全由 I 保证）；consumer 场景用
+   `di_point` 或更简单的 `proc_ground` + 点光，不拉 bistro 复杂室内。
+4. **验收**：默认 off 逐字节不变；on 无 NaN、VVL 0；用 GT/参考读数比较方差/偏差；没有 GT
+   就只报“消费与方向”，不写“画质更好”。
+
+## 4. D 批：逐物体运动矢量（债-35 ②）
+
+现状：`velocity.frag` 只重建相机 + 全局 `SceneSpin`，没有任何实体/骨骼运动。蒙皮角色一动，
+TAA/FSR 就拖影。
+
+计划：
+
+1. **历史调色板/矩阵环**：`animationSystem` 已经每帧算 palette；给 `SceneAnimation` 或
+   `RenderListState` 加一份上一帧 palette 与对象矩阵（按帧槽/两帧环）。I 修完后这一步才安全。
+2. **速度 prepass**：对蒙皮/节点动画对象，用**上一帧 palette** 与源顶点重算上一帧 clip 位置，
+   写到速度附件；深度测试 EQUAL，只覆盖这些对象的像素；相机全屏 `velocity.frag` 保留。
+3. 骨骼内部形变因此自动正确（不是只补根节点平移）；下游 TAA/FSR 输入口径不变。
+4. **验收**：速度附件回读（`/readback` 或 imgqa）在角色掩膜内的中位速度 = 根节点屏幕位移的
+   闭式解；骨骼内部像素给分布读数；TAA/FSR 开时边缘不拖影（区域差分 + 目检）；同帧确定性。
+
+## 5. 顺序、门与停止条件
+
+- **I**：先量 I-A（timeline）与 I-B（双 fence）的成本；≤3% 采纳单飞；否则做 I-C spike。
+  I 批的产物必须包含“哪些 host 写单份 buffer 被改道”的清单，不允许只改 DI 灯就宣布修完。
+- **194**：I 绿后再动；默认关，Basic 逐位锚先立。
+- **D**：194 之后；依赖上一帧 palette/矩阵环，不能提前。
+- 每批收尾跑 `just gates`（五步逐条取退出码）；不把“新增的门不在 gates 里”当默认。
+- **停止条件**：I-A 成本 >10% 且 I-C 的描述符方案需要重写全部管线映射 → 停，回到用户裁决；
+  194 的标准语义拿不到/许可证不清 → 停，不猜；D 的速度 prepass 与现有全屏 pass 顺序冲突
+  且不能靠深度 EQUAL 收口 → 停，先改顺序设计。
+
+## 6. 实现位置（下一批开工时直接按这里找）
+
+- 帧时序 / fence / submit：`rgl/frame/frame_session.cppm` / `rgl/frame/frame_session_impl.cppm` /
+  `rgl/frame/vkrenderer_passrec.cppm`。
+- 单份资源：`rgl/scene/scene_data.cppm`（scene data buffer）、`rgl/gfx/rt_assembly*.cppm`
+  （主 TLAS / previous ring / 动态 BLAS）、`rgl/gfx/vkresources_di_lights.cppm`（DI 灯）、
+  `rgl/frame/vkrenderer_scene_staging.cppm`（每帧 staging 写）。
+- 同步账：`rgl/gfx/offgraph_sync*.cppm`（新边/门必须进 `expectedPerFrame`）。
+- 194：`rgl/frame/rtgi_di*` + `rgl/shaders/rtgi_di_*` + `docs/restir_di_plan.md`。
+- D：`rgl/velocity_field.cppm` / `rgl/shaders/velocity.frag.slang` / `rgl/frame/ecs_impl.cppm` /
+  `rgl/scene/render_list_impl.cppm` / `rgl/scene/frame_draw_list.cppm`。
+- 实测入口：`just cpu`（CPU 分布）、`just smoke` / `just shot --start-frame`（帧锚）、
+  `imgqa diffstruct` / `just imgqa ssim`（图像）、`/readback`（raw 附件）。
