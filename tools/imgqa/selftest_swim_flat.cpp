@@ -17,7 +17,9 @@
 //   · `testShadowTransportTranslation` ③ 横移不变性（两机位对拍的成立条件）
 //   · `testShadowTransportIdentity`    ④ 同一世界场两机位：erode 0 必翻（地板在）+ ⑤ 无关场显著失配
 //   · `testShadowTransportErosion`     ⑥⑦⑧ 侵蚀带：把地板剔干净、两臂并集、不是靠删分母
-//   · `testShadowTransportSearch`      ⑨ 注入平移**同号**回收且该处失配恰 0 + ⑩ 目标函数 + ⑪ 无基准
+//   · `testShadowTransportSearch`      ⑨ 注入平移同号回收且失配恰 0 + ⑨b 世界不变场最优恰零
+//                                       + ⑨c 固定分母 vs 每候选重建（债-155 的 M5 判据）
+//                                       + ⑩ 目标函数 + ⑪ 无基准
 //   · `testShadowTransportGuards`      ⑫ 类型/尺寸守卫各抛 + ⑬ 五条判决线挂号
 //
 // ## 变异红线（哪个变异让我红；逐条实跑记录见交付说明）
@@ -33,7 +35,10 @@
 //     这条就是任务书钦定的那条变异。
 //   · 目标函数从 Σ|Δcov| 换回翻转数优先 → ⑨ 红（本靶二值本影只占 0.14 %，翻转数会把正确答案
 //     判成更差：注入 0.5 m 时零位移读 5、真答案处读 34）。实跑记录见 `shadow_transport_metric.h`
-//     的「变异红线」段（M1–M5 逐条读数，含**存活**的 M5）。
+//     的「变异红线」段（M1–M5 逐条读数）。
+//   · 分母随候选重建（M5）→ **⑨c 3 条红**（债-155）：把零位移下投不进 B 画幅的 A 像素取反造
+//     分歧区，固定分母最优 = 真答案 (0.40,0.00) m、失配 0.000；M5 最优漂到诱饵 (0.34,0.12) m、
+//     失配 5039.670（相距 0.134 m > 一个粗网格步长）。详见 ⑨c 注释与 .h 的 M5 段。
 //   · 覆盖率下限删掉 → ⑪ 红（零基准被报成「最优 = 零位移零失配」）。
 //   · `compareTransported` 的类型/尺寸守卫改成返回空读数 → ⑫ 红（空读数 = 零翻转 = 假绿）。
 //   · 判据名拼错或漏 append → ⑬ 红。
@@ -370,6 +375,72 @@ void testShadowTransportSearch(Checker& c)
         aligned.found && aligned.sx == 0.0 && aligned.sz == 0.0 && aligned.flips == 0,
         "(" + std::to_string(aligned.sx) + "," + std::to_string(aligned.sz) + ") 失配 "
             + std::to_string(aligned.flips));
+
+    // ⑨c 固定分母 vs 每候选重建（债-155）：构造一块「零位移下投不进 B 画幅、注入平移后投得进」
+    // 的分歧区，让两种口径的最优平移分家。
+    //   构造：covA 在世界噪声场上，把**所有零位移搬运到 B 时投不出画幅 / 双线性抽头取不到**的
+    //   A 像素影状态取反（13021 点）。固定分母在零位移建，按定义看不见它们；每候选重建会在
+    //   诱饵平移下把它们加进分母、带上取反后的大 |Δcov|。covB = 世界场注入 (0.40, 0.00) m。
+    //   实跑读数（固定分母口径）：最优 (0.40, 0.00) m、失配 0.000、trust 79186；
+    //   每候选重建（M5）最优 = 诱饵 (0.34, 0.12) m、失配 5039.670、trust 81344，相距 0.134 m
+    //   > 一个粗网格步长。诱饵不是被覆盖率下限剔掉的：它的 trust 81344 > 0.8 × 零位移 79186。
+    constexpr double kTrueXM = 0.40;
+    constexpr double kDecoyXM = 0.34;
+    constexpr double kDecoyZM = 0.12;
+    const std::array<double, 2> truth { kTrueXM, 0.0 };
+    const std::array<double, 2> decoy { kDecoyXM, kDecoyZM };
+    cv::Mat poisoned = rasterWorldNoise(a, 0.0, 0.0, 7);
+    std::vector<double> zx;
+    std::vector<double> zy;
+    projectSamples(b, s, 0.0, 0.0, zx, zy);
+    for (size_t k = 0; k < s.srcIndex.size(); ++k) {
+        const bool reachable = std::isfinite(zx[k]) && std::isfinite(zy[k]) && zx[k] >= 0.0
+            && zx[k] + 1.0 < kW && zy[k] >= 0.0 && zy[k] + 1.0 < kH;
+        if (!reachable) {
+            const int idx = s.srcIndex[k];
+            double& v = poisoned.at<double>(idx / kW, idx % kW);
+            v = v > 0.5 ? 0.02 : 0.95;  // 影状态取反（0.95 本影 ⇄ 0.02 受光）
+        }
+    }
+    const cv::Mat poisonedCovB = rasterWorldNoise(b, truth[0], truth[1], 7);
+    const cv::Mat poisonedBandA = edgeBandMask(poisoned, 2);
+    const cv::Mat poisonedBandB = edgeBandMask(poisonedCovB, 2);
+    const ShiftCandidate poisonedGot = searchWorldShift(poisoned, poisonedCovB, s, {},
+        poisonedBandA, poisonedBandB, b, twoRounds(), 0.8);
+    const double truthDist = std::hypot(poisonedGot.sx - truth[0], poisonedGot.sz - truth[1]);
+    const double decoyDist = std::hypot(poisonedGot.sx - decoy[0], poisonedGot.sz - decoy[1]);
+    const std::string poisonedWhere = "(" + std::to_string(poisonedGot.sx) + ","
+        + std::to_string(poisonedGot.sz) + ") 失配 " + std::to_string(poisonedGot.mismatch)
+        + "/" + std::to_string(poisonedGot.trust);
+    c.chk("search·固定分母看不见画幅外分歧区 → 最优仍指回真答案（±一个粗网格步长）且失配恰 0",
+        poisonedGot.found && truthDist <= kCoarseStepM && poisonedGot.flips == 0
+            && poisonedGot.mismatch < 1e-6,
+        poisonedWhere + " 距真答案 " + std::to_string(truthDist));
+    c.chk("search·最优平移不等于「每候选重建分母」的诱饵（相距 > 一个粗网格步长）",
+        poisonedGot.found && decoyDist > kCoarseStepM,
+        poisonedWhere + " 距诱饵 " + std::to_string(decoyDist));
+
+    // 诱饵的失配用**独立路径**量：只给一个候选的单轮搜索 = 固定分母口径在该点的失配。
+    // 正确口径：真答案处 0.000、诱饵处 2525.039（诱饵确实更差）；
+    // 每候选重建：真答案处 7402.800、诱饵处 5039.670（诱饵反而更低 = 两种口径分家的读数）。
+    const std::vector<std::vector<std::array<double, 2>>> oneTruth { { truth } };
+    const std::vector<std::vector<std::array<double, 2>>> oneDecoy { { decoy } };
+    const ShiftCandidate atTruth = searchWorldShift(poisoned, poisonedCovB, s, {},
+        poisonedBandA, poisonedBandB, b, oneTruth, 0.8);
+    const ShiftCandidate atDecoy = searchWorldShift(poisoned, poisonedCovB, s, {},
+        poisonedBandA, poisonedBandB, b, oneDecoy, 0.8);
+    std::vector<double> zeroX;
+    std::vector<double> zeroY;
+    projectSamples(b, s, 0.0, 0.0, zeroX, zeroY);
+    const size_t zeroTrust = compareTransported(poisoned, poisonedCovB, s, zeroX, zeroY, {},
+        poisonedBandA, poisonedBandB, 0).trust;
+    c.chk("search·诱饵在固定分母口径下确实比真答案差（且未被覆盖率下限剔掉）",
+        atTruth.mismatch < 1e-6 && atDecoy.mismatch > atTruth.mismatch
+            && static_cast<double>(atDecoy.trust) > 0.8 * static_cast<double>(zeroTrust),
+        "真答案失配 " + std::to_string(atTruth.mismatch) + " trust "
+            + std::to_string(atTruth.trust) + "；诱饵失配 " + std::to_string(atDecoy.mismatch)
+            + " trust " + std::to_string(atDecoy.trust) + "；零位移 trust "
+            + std::to_string(zeroTrust));
 
     // ⑩ 无关场之间搜索不许「总能找到 0」。
     // 两条实测教训叠在这条上（都是本批真踩的）：
