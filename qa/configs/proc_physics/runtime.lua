@@ -32,18 +32,15 @@ return {
     -- （人眼看 + 逐位差分）不吃 RT，探针只在刀 4 的验收冒烟里显式开门跑。
     rtgi = {
         enabled = false,
-        -- 🔴 2026-11-20：总门关掉时必须把四枚子门也显式关掉。2026-11-19 交付默认把
-        -- `restir` / `nrd_shape` / `nrd_split_tail` / `denoise.wet_spec_filter` 翻成 true，
-        -- 本目录漏了这些键 ⟹ 吃代码默认后变成「enabled=false 但 restir=true」，
-        -- 启动期图校验直接拒启动（`rtgi.restir = true 已请求，但本图接不了它`）。
-        -- 这里补的是**本目录自己的选择**，不是改交付默认。
+        -- 🔴 2026-11-20：总门关掉时必须把子门也显式关掉。2026-11-19 交付默认把
+        -- `restir` / `nrd_shape` / `nrd_split_tail` 翻成 true，本目录漏了这些键 ⟹ 吃代码默认后
+        -- 变成「enabled=false 但 restir=true」，启动期图校验直接拒启动
+        -- （`rtgi.restir = true 已请求，但本图接不了它`）。这里补的是**本目录自己的选择**，
+        -- 不是改交付默认。（`denoise.wet_spec_filter` 键已随债-204 删除。）
         realtime = false,
         restir = false,
         nrd_shape = false,
         nrd_split_tail = false,
-        denoise = {
-            wet_spec_filter = false,
-        },
         -- GT 离线参考路径追踪的门（RTGI GT 刀 6-A/6-B）：开 = 额外启用 VK_KHR_ray_tracing_pipeline
         -- + rayTracingPipeline 特性。独立一枚门而不并进 enabled（理由 → configs/runtime.lua 同键
         -- 注释与 docs/rtgi_gt_参考路径追踪.md §5 前置 2）。

@@ -140,22 +140,20 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * 的 raw 可视化档，参数与裁顶底计数写进 manifest），白名单外的名字落盘侧只能按"颜色/几何"猜
  * 一条映射，而猜出来的那张图上没有任何东西说明它是猜的。所以：加一枚 = 同时要说清它的映射。
  *
- * 🔴 **第九~十四枚（P4 驱动量预飞行，2026-11-18，`docs/denoiser_replay_plan.md` §5.5/§9.4）**：
+ * 🔴 **P4 驱动量预飞行那族（2026-11-18，`docs/denoiser_replay_plan.md` §5.5/§9.4）**：
  * 定案是「`nrd_shape` 产生 5 个正交驱动量、由选择器映射成每像素策略参数」，而第一步要回答的
- * 问题很朴素 —— **现有契约量能不能把湿面从干面/金属/墙/植被里分出来**。分不出来才补
- * `specularFraction` / `detailNeed`，而不是硬上"材质 × 子图"。这六枚就是为了离线答它：
+ * 问题很朴素 —— **现有契约量能不能把湿面从干面/金属/墙/植被里分出来**。留下了这四枚：
  *   · `gbuffer_metalrough`（全分辨率 `rgba8_unorm`）= `.r` metallic、`.g` roughness，**与
  *     `rtgi_nrd_pack` 读的是同一枚纹理的同一个通道**（口径同源，不是我另找的一条 roughness）；
  *   · `gbuffer_albedo`（全分辨率 `rgba8_srgb`）= 基色，`F0 = lerp(0.04, albedo, metallic)` 的
  *     被插值项；
- *   · `rtgi_diffuse_spec`（半分辨率 `rgba16_sfloat`）= specular 那一路 à-trous 末轮输出
- *     （= `rtgi_nrd_unpack` 的 `g_specular`），按路算噪点必需；
  *   · `rtgi_nrd_guides0`（半分辨率 `rgba16_sfloat`）= `.y` roughness、**`.z` confidence**
  *     （P3 写进那格的纯几何置信度；本批判据里"门控有没有区分度"第一次能被直接量到）；
- *   · `rtgi_nrd_len` / `rtgi_nrd_len_spec`（半分辨率 `rgba16_sfloat`，`.r` = 慢历史帧数）
- *     = 帽子到底生效没有的正着读数，不必再从 lag/火点反推。
- * ⚠ 这六枚的存在性**不在本层判**：`gbuffer_*` 只有 deferred 图才有、`_spec` 那两枚只在
- *   `rtgi.nrd_split_tail` 开时申报，点了名而图里没有 = 回读层 unresolved ⟹ 404 点名（要的行为）。
+ *   · `rtgi_nrd_len`（半分辨率 `rgba16_sfloat`，`.r` = 慢历史帧数）= 帽子到底生效没有的正着
+ *     读数，不必再从 lag/火点反推。
+ * ⚠ spec 那一路的两枚（`rtgi_diffuse_spec` / `rtgi_nrd_len_spec`）随债-204（2026-11-22）一起
+ *   删除：链已不在图里，点它们只会拿 404。存在性**不在本层判**：`gbuffer_*` 只有 deferred 图才有，
+ *   点了名而图里没有 = 回读层 unresolved ⟹ 404 点名（要的行为）。
  *
  * 🔴 **第十五~十六枚（矩对失配读数批，2026-11-20，`docs/nrd_shape_math_review.md` F4/F3）**：
  * 要问的是一句纯数学 —— à-trous 的 `varC = max(0, m2C − m1C²)` 里，`m1C` 是**递归滤过的颜色**
@@ -175,12 +173,11 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵（那里还把每一枚声明的**格式**与
  * `rawBytesPerPixel` 的认识表对账 ⟹ "加了名字但容器不认这格式、跑到落盘才抛"也被堵在编译期）。
  */
-export inline constexpr std::array<std::string_view, 16> kRawReadbackOptionalAttachments{
+export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
-	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_diffuse_spec", "rtgi_nrd_guides0",
-	"rtgi_nrd_len", "rtgi_nrd_len_spec",
-	"rtgi_nrd_accum2", "rtgi_fixed_variance"};
+	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_nrd_guides0",
+	"rtgi_nrd_len", "rtgi_nrd_accum2", "rtgi_fixed_variance"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

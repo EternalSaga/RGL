@@ -129,12 +129,8 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",
-	// 降噪尾的 **8 枚可热载常数**（`rtgi.denoise` 块，2026-11-17 四枚；P1.5 起第五枚
-	// `hitdist_meter_scale` = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个活值；
-	// **P3（2026-11-18）起第六/七枚** `confidence_extra` / `confidence_extra_spec` = 慢历史帽的
-	// 置信度加成，diffuse / specular 各一枚，出厂 **0.0** = 帽子逐位等于 `slow_history`；
-	// **P4c（2026-11-19）起第八枚** `wet_far_weight` = 湿面空间滤波的**远处平台高度** ∈ [0,1]，
-	// 出厂 **0.0** = 远处不滤波 = 逐位锚所在档）。
+	// 降噪尾的 **6 枚可热载常数**（`rtgi.denoise` 块；债-204 起 spec 链与湿面滤波整条摘除，
+	// `confidence_extra_spec` / `wet_far_weight` / `wet_far_end` 三枚键随之删除）。
 	// 🔴 表形态块的键口径 =
 	// 表名一条 + `表.子键` 各一条（`rtgi.grid` 确立的那条），少一条 = 该子键在未知键 lint 的
 	// 射程外（下钻只认键表声明过的点分前缀）。四枚的语义/档位来历/值域 → `RtgiDenoiseTuning`
@@ -149,32 +145,6 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.denoise.sigma_luma",
 	"rtgi.denoise.hitdist_meter_scale",
 	"rtgi.denoise.confidence_extra",
-	"rtgi.denoise.confidence_extra_spec",
-	// P4c（2026-11-19）第八枚，**可热载**（与上面七枚同一族、同一条写入收口）。它是湿面距离
-	// 权重里那条**地板**的高度：`rtgi_wet_weight.x` 的 `max(1 − sm(5,12,·), 本值 ·
-	// (1 − sm(12,30,·)))`，公式与 12/30 m 两个端点住 `rtgi_nrd_shape.slang::
-	// nrdWetDistanceWeight`（端点**不是**旋钮 = 用户明确要求远处强度只留这一枚键）。
-	// ⚠ 它同时是**生效距离**的旋钮：sm 左端 clamp ⟹ 地板在 12 m 之内也是满高，实测 0.25 档从
-	//   9.72 m、0.5 档从 8.50 m 起接管（近景 ≤8.33 m 不受影响）。机制与读数 → 声明处那条 🔴。
-	// 语义/值域来历 → `RtgiDenoiseTuning::wetFarWeight` 声明处；解析与拒绝 →
-	// `readRtgiDenoiseTuning`。⚠ 它与下面三枚 `wet_spec_*` **不同族**：那三枚改图形态、不热载。
-	"rtgi.denoise.wet_far_weight",
-	// P4d（2026-11-19）第九枚，**可热载**：上面那条地板的**衰减终点**（米，出厂 **30.0**）。
-	// 它管**覆盖距离**、`wet_far_weight` 管**平台高度** ⟹ 两枚正交（抬高度会把地板伸到更近，买不到
-	// 覆盖；要治 15–30 m 的中景颗粒得推这枚端点）。合法域 **> 12**（= 12 会让 smoothstep 分母为 0），
-	// 本块唯一严格下沿；不封顶、不钳制。语义与实测 → `RtgiDenoiseTuning::wetFarEnd`。
-	"rtgi.denoise.wet_far_end",
-	// P4a（2026-11-19）能力组两枚：键在本块下（"降噪尾的参数"都归这一块），但**不是**那九枚
-	// 可热载常数的一部分 —— 它们改图形态，不在热重载白名单里（重启才生效）。
-	// 🔴 湿面权重的**阈值**不在这里（它不是旋钮，唯一声明处 = shader 侧的
-	//   `rtgi_nrd_shape.slang::nrdWetSpecWeight`）。语义 → `RuntimeConfig::rtgiDenoiseWetSpecFilter`
-	//   / `rtgiDenoiseWetSpecStep` 声明处；解析与拒绝 → `readRtgiDenoiseBlock`。
-	"rtgi.denoise.wet_spec_filter",
-	"rtgi.denoise.wet_spec_step",
-	// P4b（2026-11-19）火点抑制档：同样**不是**那九枚可热载常数的一部分（结构档、不热载），
-	// 且蕴含 `wet_spec_filter`。阈值/窗口不住在配置里（shader 侧常数）。
-	// 语义 → `RuntimeConfig::rtgiDenoiseWetSpecFirefly` 声明处；解析 → `readRtgiDenoiseBlock`。
-	"rtgi.denoise.wet_spec_firefly",
 	// 自研尾**分通道档**门（P2a，默认 false）；蕴含 nrd_shape + restir。
 	// 语义 → `RuntimeConfig::rtgiNrdSplitTail` 声明处；设计 → docs/denoiser_replay_plan.md §4。
 	"rtgi.nrd_split_tail",

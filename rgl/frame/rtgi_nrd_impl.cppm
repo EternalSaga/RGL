@@ -90,31 +90,9 @@ constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecs{{
 	// （`.rgb` 存的是 L 本身、`.a` 是 1..6 的整数帧数 ⟹ 与 moment 档逐位同而省一半带宽）。
 	{kRtgiNrdHistFastName, kRtgiSignalFormat}}};
 
-/**
- * specular 那一路的**四张**历史规格（P2b，2026-11-18）：与上面那张**同序、逐张同格式**。
- *
- * 🔴 逐张同格式不是"顺手照抄"：读它们的仍是同一份 SPV、同一组 binding（4/7/9/11），而
- *    格式失配的失效形态就是上面那段写的哪一种——两侧各按自己的规格建/查同一张图 ⟹
- *    generation 每帧变 ⟹ 换代判据恒失效 ⟹ 那条链的时域累积静默关闭（画面照动、VVL 静默）。
- *    两条链共用同一套判据，所以任何一条漂了都会以"那条链没有历史"的形态出现，读数上表现为
- *    该链的火点极值压不下来 —— 本批验收正好要判这件事，格式对账因此不能只靠注释。
- */
-constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecsSpec{{
-	{kRtgiNrdHistSpecName, kRtgiSignalFormat},
-	{kRtgiNrdHist2SpecName, kRtgiMomentFormat},
-	{kRtgiNrdHistLenSpecName, kRtgiSignalFormat},
-	{kRtgiNrdHistFastSpecName, kRtgiSignalFormat}}};
-
-/**
- * 「本实例是哪一路」→「四张历史的 (名字, 格式)」的**唯一**映射点（P2b）。
- *
- * 与 `rtgiNrdSignalNames(bool)` 同一条纪律：图侧（temporal 的四条输入边、四条 commit 的目的端）
- * 与节点体侧（四枚采样槽 + 四枚 generation）吃的是同一个决定，两侧各写一份 `specPath ? … : …`
- * 迟早漂，而漂了的现场是换代判据比错对象（不响）。
- */
-constexpr auto nrdHistSpecs(bool specPath) -> std::span<const NrdHistSpec> {
-	return specPath ? std::span<const NrdHistSpec>{kRtgiNrdHistSpecsSpec}
-	                : std::span<const NrdHistSpec>{kRtgiNrdHistSpecs};
+/** 四张历史的 (名字, 格式) 表（债-204 起只有 diffuse 一路）。 */
+constexpr auto nrdHistSpecs() -> std::span<const NrdHistSpec> {
+	return std::span<const NrdHistSpec>{kRtgiNrdHistSpecs};
 }
 
 /**
@@ -139,41 +117,9 @@ static_assert(kRtgiNrdHistSpecs.size() == kRtgiNrdHistNames.size()
 		&& nrdHistSpecsMatchNames(kRtgiNrdHistSpecs, kRtgiNrdHistNames),
 	"kRtgiNrdHistSpecs 的名字必须与 kRtgiNrdHistNames 同序同数（换代判据按那张表读 generation，"
 	"两边漂了就是把某一张历史的失效记到了另一张头上）");
-static_assert(kRtgiNrdHistSpecsSpec.size() == kRtgiNrdHistSpecNames.size()
-		&& nrdHistSpecsMatchNames(kRtgiNrdHistSpecsSpec, kRtgiNrdHistSpecNames),
-	"kRtgiNrdHistSpecsSpec 的名字必须与 kRtgiNrdHistSpecNames 同序同数（spec 那一路的四张历史，"
-	"与图侧附件表的四条 history 行同一份名单）");
-/** 两条路的规格表**逐张同格式**（同一份 SPV 跑两遍的前提；名字必须不同名）。 */
-constexpr bool nrdHistSpecsTwoPathsAligned() {
-	if (kRtgiNrdHistSpecs.size() != kRtgiNrdHistSpecsSpec.size())
-		return false;
-	for (size_t i = 0; i < kRtgiNrdHistSpecs.size(); ++i) {
-		if (kRtgiNrdHistSpecs[i].format != kRtgiNrdHistSpecsSpec[i].format)
-			return false;
-		if (kRtgiNrdHistSpecs[i].name == kRtgiNrdHistSpecsSpec[i].name)
-			return false;  // 同名 = 两条链互相覆盖同一张历史
-	}
-	return true;
-}
-static_assert(nrdHistSpecsTwoPathsAligned(),
-	"两条路的四张历史必须**逐张同格式**（同一个 SPV、同一组 binding）、且**逐张不同名**"
-	"（同名 = specular 的时域累积写进 diffuse 的存档）");
-
-/**
- * 「本实例是哪一路」→「慢历史帽的置信度加成」（P3，2026-11-18；配置
- * `rtgi.denoise.confidence_extra` / `confidence_extra_spec`）。
- *
- * 唯一落点：`RtgiNrdTemporal::record()` 填 push 那一格**与**启动日志回声的那一格都吃它。
- * 两处各写一份三元 = 日志可以回声一个数而 push 里是另一个数，而"扫档时先核日志那一行"
- * 这条口径当场失效（本文件点过的"日志回声的是槽号、不是解释方式"是同一族病）。
- *
- * 🔴 收在**这里**而不是各点直接读成员：那两枚成员**同名不同路**（`confidenceExtra` /
- * `confidenceExtraSpec`），填错一枚编得过、跑起来也只是一条链的帽子不对（spec 的复用被
- * 按 diffuse 的档算），画面上只表现为"那条链噪一点/糊一点"。按名选路的这**一处**由两条调用点
- * 共用，选错的形态在类型上就表达不出来（先例 = `nrdHistSpecs(bool specPath)`）。
- */
-constexpr float nrdConfidenceExtra(const RtgiDenoiseTuning& tuning, bool specPath) {
-	return specPath ? tuning.confidenceExtraSpec : tuning.confidenceExtra;
+/** 慢历史帽的置信度加成（债-204 起只有 diffuse 一路：`confidence_extra`）。 */
+constexpr float nrdConfidenceExtra(const RtgiDenoiseTuning& tuning) {
+	return tuning.confidenceExtra;
 }
 
 /**
@@ -202,29 +148,6 @@ uint32_t resolveTemporalViewZSlot(RenderTargetCache& rtCache, vk::Extent2D rende
 }
 
 /**
- * `RtgiNrdUnpack` 的 specular 路输入槽（P4a，2026-11-19）。
- *
- * 分通道档关 = 别名到 `rtgi_diffuse` 自己的采样槽（那条支线一次都不读 spec 图）；
- * 分通道档开 = 按 `rtgiNrdSpecFilteredName(wetSpecFilter)` 领**同一张**图：
- * 能力组开读湿面后置滤波的输出 `rtgi_diffuse_spec_wet`，关读三轮的输出 `rtgi_diffuse_spec`。
- *
- * 🔴 图侧 `rtgiNrdUnpackPassDesc` 挂那条输入边时吃的是**同一个函数**的返回值；两边各写一份
- *   `wetSpecFilter ? ... : ...` 的现场就是本仓那条"图边指 A 而描述符指 B"（画面照动、compile
- *   照过、VVL 照静默）。拆出构造体是职责边界（别名/选名有自己的失效形态），不是为行数。
- */
-RtgiStorageTarget resolveUnpackSpecSlot(RenderTargetCache& rtCache, vk::Extent2D renderExtent,
-	bool splitTail, bool wetSpecFilter, const RtgiStorageTarget& diffuseFallback) {
-	if (!splitTail)
-		return diffuseFallback;
-	const auto name = rtgiNrdSpecFilteredName(wetSpecFilter);
-	auto target = ensureRtgiAtrousSlot(rtCache, renderExtent, name);
-	if (!target)
-		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（unpack 的 specular 路输入）：{}",
-			name, target.error().describe()));
-	return *target;
-}
-
-/**
  * `RtgiNrdTemporal` 那**四张**跨帧历史的取值结果（P2b 的名单，2026-11-18 本刀从构造体里拆出来）。
  *
  * 三样**必须成对交出去**（采样槽 / 构造期 generation / 名字），这正是本类型的设计：
@@ -240,9 +163,9 @@ struct TemporalHistTargets {
 };
 
 /**
- * 「本实例是哪一路」→ 四张跨帧历史的 (采样槽, generation, 名字)。规格唯一来源 =
- * `nrdHistSpecs(specPath)`（那张表头注释写着"与图侧附件表漂了会怎样"：格式失配**不报错**，
- * 而是每帧重建 ⟹ generation 每帧变 ⟹ 换代判据恒失效 ⟹ 那条链的时域累积静默关闭）。
+ * 四张跨帧历史的 (采样槽, generation, 名字)。规格唯一来源 = `nrdHistSpecs()`
+ * （那张表头注释写着"与图侧附件表漂了会怎样"：格式失配**不报错**，而是每帧重建 ⟹ generation
+ * 每帧变 ⟹ 换代判据恒失效 ⟹ 时域累积静默关闭）。
  *
  * ## 为什么这是一条缝（判据 = 职责边界，不是"构造太长了"）
  *
@@ -262,10 +185,9 @@ struct TemporalHistTargets {
  *        `resolvedRtExtent`；这里再算一份 floor = 每帧重建那条 ping-pong）
  * @throw std::runtime_error 任一张 ensure 失败（消息点名是哪一张历史）
  */
-TemporalHistTargets ensureTemporalHistories(RenderTargetCache& rtCache, vk::Extent2D halfExtent,
-	bool specPath) {
+TemporalHistTargets ensureTemporalHistories(RenderTargetCache& rtCache, vk::Extent2D halfExtent) {
 	TemporalHistTargets out{};
-	const auto histSpecs = nrdHistSpecs(specPath);
+	const auto histSpecs = nrdHistSpecs();
 	for (size_t i = 0; i < histSpecs.size(); ++i) {
 		auto target = ensureRtgiHistoryTarget(rtCache, histSpecs[i].name, halfExtent,
 			nrdFormat(histSpecs[i].format));
@@ -278,27 +200,6 @@ TemporalHistTargets ensureTemporalHistories(RenderTargetCache& rtCache, vk::Exte
 	}
 	return out;
 }
-
-/**
- * `RtgiNrdPack` 那两枚「只在分通道档存在」的 specular 路描述符（P2a 第 2 步）。
- *
- * ## 为什么这是一条缝（判据 = 职责边界，不是"构造太长了"）
- *
- * 构造体的工作是「领输入 → 领输出 → 烘 mapping → 打日志」，是一条**线性**资源装配；而
- * 「门关档这两枚该指哪、门开档该指哪」是**另一条判据**，它有自己独立的失效形态（别名指错 =
- * 门关档把 specular 盖进 diffuse 那张图）与自己的两条失败出口。混在构造体里时构造体的认知
- * 复杂度当场超线（实测 16 > 15，2026-11-18）——那正是"两件事挤在一个函数里"的机器读数。
- *
- * 先例 = `rtgi_restir_impl.cppm::ensureResolveAuxSlot`（同一条"按名可选附件 + 门关别名"契约，
- * 那个是 resolve 的两条输出边）。本函数 = 同一条契约在 pack 这一侧的第三个实例。
- * @param fixedAlias     门关档 `g_specular` 的**别名**目标（本 pass 已有的 `g_fixed` 采样槽）
- * @param radianceAlias  门关档 `g_outRadianceSpec` 的**别名**目标（本 pass 已有的 radiance 存储槽）
- * @throw std::runtime_error 门开时任一枚 ensure 失败（消息点名是哪一张图、哪一枚 binding）
- */
-struct PackSpecSlots {
-	uint32_t specularSampled = 0;  ///< `g_specular`（门关 = fixedAlias）
-	uint32_t radianceStorage = 0;  ///< `g_outRadianceSpec`（门关 = radianceAlias）
-};
 
 /**
  * P3（2026-11-18）新增的两枚 pack 描述符：**线性视深的出口** + **上一帧历史的入口**。
@@ -352,45 +253,14 @@ PackViewZHistorySlots ensurePackViewZHistorySlots(RenderTargetCache& rtCache,
 	return out;
 }
 
-/**
- * 上面那条契约的取值处（门关 = 原样返回两枚别名；门开 = 按名领 `rtgi_fixed2` 的采样槽与
- * `rtgi_nrd_radiance_spec` 的存储槽）。逐条理由见上面那个注释块。
- * @param rtCache       RT 缓存（两次 ensure 都走既有薄壳，规格不住在本函数）
- * @param renderExtent  渲染网格（半分辨率由 `resolvedRtExtent` 现算）
- * @param splitTail     装配层折好的分通道档合取（**唯一**判点，本函数不再读配置）
- * @param fixedAlias    门关档 `g_specular` 的别名目标（本 pass 已有的 `g_fixed` 采样槽）
- * @param radianceAlias 门关档 `g_outRadianceSpec` 的别名目标（本 pass 已有的 radiance 存储槽）
- * @throw std::runtime_error 门开时任一枚 ensure 失败（消息点名是哪一张图、哪一枚 binding）
- */
-PackSpecSlots ensurePackSpecSlots(RenderTargetCache& rtCache, vk::Extent2D renderExtent,
-	bool splitTail, uint32_t fixedAlias, uint32_t radianceAlias) {
-	PackSpecSlots out{fixedAlias, radianceAlias};
-	if (!splitTail)
-		return out;   // 门关 = 两枚别名 + 一次都不读写（push 位 splitTail 恒 0 兜住"不读不写"）
-	auto fixed2Target = ensureRtgiFixed2Slot(rtCache, renderExtent);
-	if (!fixed2Target)
-		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（pack 的 specularDemod 输入）：{}",
-			kRtgiFixed2Name, fixed2Target.error().describe()));
-	out.specularSampled = fixed2Target->sampled;
-	// 与 diffuse 那一路的 radiance **同规格**（signal 档 + 半分辨率 + 双 view）：两路走同一个 SPV，
-	// 视图规格不同 = 同一个 shader 两种读法（第四刀那条"两档只差名字、不差规格"的同一条理由）。
-	auto specTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiNrdRadianceSpecName);
-	if (!specTarget)
-		refuseRtgiNrd(fmt::format("{} RT 创建失败（pack 的 specular 路输出）：{}",
-			kRtgiNrdRadianceSpecName, specTarget.error().describe()));
-	out.radianceStorage = specTarget->storage;
-	return out;
-}
-
 }  // namespace
 
 RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, uint32_t depthSlot,
 	uint32_t normalSlot, uint32_t metalroughSlot, uint32_t velocitySlot,
 	vk::Extent2D renderExtent, std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled,
-	bool splitTail, bool wetSpecFilter)
-		: denoise(std::move(denoiseLive)), splitTail(splitTail),
-		  wetSpecFilter(wetSpecFilter) {
+	bool splitTail)
+		: denoise(std::move(denoiseLive)), splitTail(splitTail) {
 	// 🔴 活值载体的空指针判点**在早退之前**（逐字同 `RtgiNrdTemporal` 那条：nullptr 与门开门关
 	// 都是装配接线错，早退拦不住它；本检查只读一个指针、不发任何 Vulkan 调用 ⟹「门关 = 零设备
 	// 调用」这条构造性保证不变。那一条还记着同名形参遮蔽导致的实测 SIGSEGV，本类的形参因此
@@ -435,34 +305,11 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		outSlots[i] = target->storage;
 	}
 
-	// ── ②b P2a 第 2 步：specular 那一路的两枚（门关档**别名 + 一次都不读写**）──
-	// 🔴 判点 = 装配层折好的那个 bool（与图侧"挂不挂那两条边"、与 push 位是同一个决定）。
-	// 领槽 + 别名的全部理由住在 `ensurePackSpecSlots`：那条契约有自己的失效形态（别名指错 = 门关
-	// 档把 specular 盖进 diffuse 那张图）与两条独立失败出口，混在构造体里时构造体认知复杂度
-	// 当场超线（实测 16 > 15，2026-11-18）——那正是"两件事挤在一个函数里"的机器读数，拆的判据
-	// 是职责边界（线性资源装配 vs 按档选图），不是行数。
-	const auto specSlots = ensurePackSpecSlots(rtCache, renderExtent, splitTail,
-		fixedSlot->sampled, outSlots[0]);
-
 	// ── ②d P3（2026-11-18）：线性视深的**输出** + 上一帧历史的**输入**（门关/外部 = 别名）──
 	// 判点同上（装配层折好的那一个 bool）。两枚的读法与失效形态与 ②b 那一对不同，所以各一条
 	// helper（理由 → `ensurePackViewZHistorySlots` 的注释块）。
 	const auto p3Slots = ensurePackViewZHistorySlots(rtCache, renderExtent, halfExtent, splitTail,
 		outSlots[0], fixedSlot->sampled);
-
-	// ── ②e P4a（2026-11-19）能力组：湿面权重的**存储**槽（`rtgi_wet_weight`，binding 14）──
-	// 判点 = 装配层折好的那个 bool（与图侧"挂不挂那条输出边"、与 push 位是同一个决定）。
-	// 它与 ②b/②d 两对**不并表**：那两对是"一入一出"成对出现，本枚是**单独一条输出边**，
-	// 而它的别名对象只有 radiance 的存储槽这一种可能（权重与 radiance 同规格），读法也不同
-	// ——本 pass 对它**只写不读**。规格逐字同其余输出：signal 档 + 半分辨率，走 `ensureRtgiAtrousSlot`。
-	uint32_t wetWeightStorage = outSlots[0];  // 关档 = radiance 存储槽的**别名**（下面 push 位保证一次都不写）
-	if (wetSpecFilter) {
-		auto wetTarget = ensureRtgiAtrousSlot(rtCache, renderExtent, kRtgiWetWeightName);
-		if (!wetTarget)
-			refuseRtgiNrd(fmt::format("{} RT 创建失败（pack 的湿面权重输出，P4a 能力组）：{}",
-				kRtgiWetWeightName, wetTarget.error().describe()));
-		wetWeightStorage = wetTarget->storage;
-	}
 
 	// ── ②c P1 真 hitDist 的**采样**槽（`rtgi_hitdist`，resolve 本帧刚写的原始米制距离）──
 	// 🔴 本 pass **不需要判门**：`RtgiNrdPack` 的注册条件与 `rtgi_hitdist` 的申报条件是同一个合取
@@ -493,16 +340,10 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 		{"g_outGuides0", HeapSlot{outSlots[1]}},
 		{"g_outGuides1", HeapSlot{outSlots[2]}},
 		{"g_outMotion", HeapSlot{outSlots[3]}},
-		// P2a 第 2 步：specular 那一路的两枚（门关档 = 上面两枚已有的槽的别名，见 ②b）。
-		{"g_specular", HeapSlot{specSlots.specularSampled}},
-		{"g_outRadianceSpec", HeapSlot{specSlots.radianceStorage}},
 		// P3（2026-11-18）：线性视深的输出 + 上一帧历史（confidence 的 prevZ）。门关/外部档这两枚
 		// 是上面两枚已有槽的**别名**（见 ②d），门位 0 保证零读零写。
 		{"g_outViewZ", HeapSlot{p3Slots.viewZStorage}},
 		{"g_history", HeapSlot{p3Slots.historySampled}},
-		// P4a（2026-11-19）：湿面权重的存储槽。门关/外部档这一枚是 radiance 存储槽的**别名**
-		// （见 ②e），push 位 `wetSpecFilter` 恒 0 保证一次都不写。
-		{"g_outWetWeight", HeapSlot{wetWeightStorage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		// 🔴 P3 起本 pass **真的**读 TAA 区（`readTaaPrevViewProj` = mvZ 的来源），所以这枚 mapping
 		// 承重：少了它，SPV 里声明的 binding 30 没有描述符 —— 而 `resolveComputeBindings` **只咬**
@@ -520,36 +361,15 @@ RtgiNrdPack::RtgiNrdPack(DeviceContext& device, Resources& resources,
 			"radiance/guides0/guides1/motion storage slot {}/{}/{}/{}；radiance .rgb 恒等、"
 			".w = **真** hitDist（`rtgi_hitdist` sampled slot {} 的 `.x` 米制 → nrdNormHitDist，"
 			"米刻度 hitdist_meter_scale={} ← 活值，与 resolve 那一路同一个数），"
-			"guides0 .z = **真** confidence（`nrdHistoryConfidence`，纯几何：上一帧历史的线性视深 + "
-			"`prevViewProj` 的预测 + 法向点积；**不读辐射**）、motion .xy = 真 MV（相机运动，"
-			"无逐物体运动）、.z = **真** mvZ（同上两条线性视深之差，三档都写）——不是 NRD 的 ABI；"
-			"门关 = 本行不出现。"
-			"P2a 第 2 步：分通道档还多写第五张 `rtgi_nrd_radiance_spec`（storage slot {}，读 "
-			"`rtgi_fixed2` sampled slot {}）；门关档那两枚是上面两枚的**别名**（radiance 的存储槽 / "
-			"fixed 的采样槽）且一次都不读写，出口档={}。"
-			"P3（2026-11-18）：分通道档另写 `rtgi_nrd_viewz`（storage slot {}，本帧**线性**视深，"
-			"两路 temporal 共读）并读 `rtgi_nrd_hist`（sampled slot {}）的 `.a` 当 prevZ；"
-			"门关/外部档这两枚同样是别名。⚠ confidence 与视深**只在分通道档**算/写，"
-			"门关档的 guides0 .z 仍是常数 1.0（无人读）。"
-			"P4a（2026-11-19）：能力组开时另写 `rtgi_wet_weight`（storage slot {}，`.x` = 湿面权重"
-			"= `nrdWetSpecWeight(g_metalrough.g)`，阈值是 **Bistro 标定**、不是旋钮；唯一读者 = "
-			"`rtgi_wet_spec_filter`）；能力组关档这一枚是 radiance 存储槽的**别名**且一次都不写，"
-			"出口档={}（与 `splitTail` 是**两个** bool：关掉能力组不许连带关掉整条 spec 链）。"
-			"P4c（2026-11-19）：`.x` 的距离因子多一个**热载**地板 `wet_far_weight={}`（0 = 出厂档 = "
-			"完全不加）。⚠ 本值**同时**决定生效距离：实测 0.25 档从 9.72 m 起、0.5 档从 8.50 m 起把"
-			"权重抬到本值，而 ≤8.33 m 的近景两档都逐格不变。`.y` = 火点强度**不乘**距离因子 ⟹ 本枚不动"
-			"火点那条路）。"
-			"P4d（2026-11-19）：那条地板的**衰减终点**也热载了 `wet_far_end={}` m（出厂 30 = 与 P4c 逐字"
-			"同；合法域 > 12，= 12 会让 smoothstep 分母为 0；P4c 时代它还是 shader 里的常数）。它与上一枚"
-			"**正交**：本枚管覆盖到哪一米、`wet_far_weight` 管平台多高 ⟹ 用户机位那种「路面铺在 10–30 m」"
-			"的中景颗粒要靠推本枚（抬 `wet_far_weight` 只会把地板伸到更近，买不到覆盖：30 终点下 20 m 只剩"
-			"0.09、25 m 只剩 0.03）。⚠ d ≤ 12 m 的权重与本枚无关 ⟹ 拉远端点不动近处。",
+			"guides0 .z = **真** confidence（几何量，不读辐射）、motion .xy = 真 MV、"
+			".z = **真** mvZ。门关 = 本行不出现。"
+			"P3：分通道档另写 `rtgi_nrd_viewz`（storage slot {}，本帧**线性**视深）"
+			"并读 `rtgi_nrd_hist`（sampled slot {}）的 `.a` 当 prevZ；门关档这两枚是别名。"
+			"债-204：spec 链整条摘除，出口档={}。",
 			halfExtent.width, halfExtent.height, fixedSlot->sampled, depthSlot, normalSlot,
 			metalroughSlot, velocitySlot, outSlots[0], outSlots[1], outSlots[2], outSlots[3],
 			hitTarget->sampled, denoise->value.hitdistMeterScale,
-			specSlots.radianceStorage, specSlots.specularSampled, splitTail ? 1 : 0,
-			p3Slots.viewZStorage, p3Slots.historySampled, wetWeightStorage,
-			wetSpecFilter ? 1 : 0, denoise->value.wetFarWeight, denoise->value.wetFarEnd);
+			p3Slots.viewZStorage, p3Slots.historySampled, splitTail ? 1 : 0);
 }
 
 void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,
@@ -573,23 +393,8 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 		// 🔴 **逐帧现取活值**（`rtgi.denoise.hitdist_meter_scale`，两帧之间可被热载改掉）；
 		// 抄一份进成员 = 热载改不到，而这枚键的存在理由就是"扫档不重启"（本块其余七枚同一条纪律）。
 		.hitDistMeterScale = denoise->value.hitdistMeterScale,
-		// 🔴 与构造期"领不领那两枚 `_spec` 描述符"、与图侧"挂不挂那两条边"同源于**同一个** bool。
+		// 🔴 与构造期"领不领 viewz/history 两枚描述符"、与图侧"挂不挂那两条边"同源。
 		.splitTail = splitTail ? 1u : 0u,
-		// 🔴 P4a 能力组：与 ②e 那枚槽、与图侧那条输出边同源于**同一个** bool（装配层折一次）。
-		.wetSpecFilter = wetSpecFilter ? 1u : 0u,
-		// 🔴 P4c 第八枚：**逐帧现取活值**（与上面 `hitDistMeterScale` 同一条纪律）。它只影响
-		//   `rtgi_wet_weight.x`（= 湿面空间滤波的 lerp 系数）里距离因子那条地板；
-		//   0 = 出厂档（`max(nearW, 0·x) == nearW`）。抄进成员 = 热载改不到，而这枚键的存在理由就是
-		//   "用户在现场边看远景边调"（它与 pack 的 push 位、与 shader 里那个乘式之间只隔一张图，
-		//   所以热载生效延迟一帧 —— 与其余七枚同一口径）。
-		// ⚠ 别把它读成"只管 12 m 之外"：地板在 12 m 之内同样是满高（sm 左端 clamp），实测 0.25 档
-		//   从 9.72 m 起接管、0.5 档从 8.50 m 起（近景 ≤8.33 m 逐格不变）。现场调它的预期读法 =
-		//   **调强度 = 同时调射程**。公式与逐段读数 → `nrdWetDistanceWeight` 的 🔴 / p4c 距离剖面。
-		.wetFarWeight = denoise->value.wetFarWeight,
-		// 🔴 P4d 第九枚：**逐帧现取活值**（与上面几枚同一条纪律）。它是那条地板的**衰减终点**（米），
-		//   与 `wetFarWeight` **正交**：一枚管覆盖距离、一枚管平台高度。出厂 30.0 = 与 P4c 逐字同形
-		//   （P4c 的 A25 归档就是本枚 30 档的对照物）。合法域 > 12 的判点在解析期，本层不夹不判。
-		.wetFarEnd = denoise->value.wetFarEnd,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -602,9 +407,9 @@ void RtgiNrdPack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*
 
 RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData, vk::Extent2D renderExtent,
-	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail, bool specPath)
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail)
 	: rtCache(rtCache), sceneData(sceneData), denoise(std::move(denoiseLive)),
-	  splitTail(splitTail), specPath(specPath) {
+	  splitTail(splitTail) {
 	// 🔴 **活值载体不许为空**（2026-11-17 热载这一刀）：本类每帧 `record()` 要解引用它，空指针的
 	// 现场是"第一帧录制期崩"——离真正的错误（装配层没把 ctx 里那份传下来）隔了一整段启动。
 	// 判点读的是**成员**（初始化列表里刚移进来的那份）。形参因此**改名** `denoiseLive`：
@@ -622,19 +427,17 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	// 与 pack 同一条口径：本 pass 的输出尺寸 = pack 的输出尺寸 = 同一个 resolvedRtExtent
 	// （两处各写一份 floor = 每帧 RT 重建）。
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	// 🔴 P2a 第 2 步：**本实例是哪一路 → 六张图的名字**，唯一来源 = `rtgiNrdSignalNames(specPath)`
-	//   （图侧 `rtgiNrdTemporalPassDesc` 挂边时吃的是**同一个**返回值）。下面凡是图名的地方一律
-	//   从这份取，不许再出现第二处 `specPath ? ... : ...`。
-	const auto names = rtgiNrdSignalNames(specPath);
+	// 🔴 **六张图的名字**唯一来源 = `rtgiNrdSignalNames()`（图侧 `rtgiNrdTemporalPassDesc` 挂边时
+	//   吃的是**同一个**返回值）。下面凡是图名的地方一律从这份取，不许再出现第二处映射。
+	const auto names = rtgiNrdSignalNames();
 
 	// ── ① 输入四张（pack 本帧刚写的）：取**采样**槽 ──
 	// 🔴 四张**必须全领到**（逐字同 pack 那条）：少一张 = 那条通道指到别的图的 storage 槽，
 	//   画面照动、compile 照过、VVL 照静默，只有 guides 的一个字段是错的。
 	// 🔴 同一份 `kRtgiNrdPackOutputNames`：pack 写它的顺序、temporal 读它的顺序、图侧挂边的顺序
 	//   三方同源（temporal 的 SPV 里 binding 0..3 就按这个序声明）。
-	// 🔴 P2a 第 2 步：**只有第一枚（radiance）随路走**，guides0 / guides1 / motion 三枚两路共用
-	//   （= §4 那句"共享 guides"）。换名的那一枚取自 `rtgiNrdSignalNames(specPath)`，与图侧
-	//   `rtgiNrdTemporalPassDesc` 挂的那条边是**同一个返回值**。
+	// 🔴 六张图的名字取自 `rtgiNrdSignalNames()`，与图侧 `rtgiNrdTemporalPassDesc` 挂的那条边是
+	//   **同一个返回值**（债-204 起只有 diffuse 一路）。
 	std::array<uint32_t, kRtgiNrdPackOutputNames.size()> inSlots{};
 	std::array<std::string_view, kRtgiNrdPackOutputNames.size()> inputNames
 		= kRtgiNrdPackOutputNames;
@@ -657,15 +460,14 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	// 已随格式改回消失 —— 保留 rgba16f 会让 L²（天空 L~400 ⟹ 1.6e5）超过 fp16 上限 65504。
 	// ⚠ 第六刀的第三条输出 `rtgi_nrd_len` **没有源图**（它是本 pass 自己算出来的整数计数），
 	//   所以"跟着源走"那条判据对它不适用，格式由量本身决定 = signal（见 `kRtgiNrdLenName`）。
-	// 🔴 P2a 第 2 步：本帧矩源**按名领**，名字只有一个来源 = `rtgiNrdMomentsName(splitTail, specPath)`
+	// 🔴 P2a 第 2 步：本帧矩源**按名领**，名字只有一个来源 = `rtgiNrdMomentsName(splitTail)`
 	//   （图侧那条输入边吃的是**同一个函数**的返回值；图边指一张、描述符指另一张 = 本仓那条
 	//   静默错，而且这次连数值口径一起错：把方差当二阶矩减下去，σ_l 会塌成 eps）。
 	//   门关档拿到的还是 `rtgi_fixed2`，且 `ensureRtgiNrdMomentSlot` 与
 	//   `ensureRtgiFixed2Slot` 在 rtslot 里是**同一个内部 ensure** 的两个薄壳（同格式同缩放）
 	//   ⟹ 本行对门关档不是"换成另一份规格"，而是同一个规格的第二个入口。
-	//   P2b 起第三枚取值 = spec 路自己的 `rtgi_fixed_variance_spec`（两路**不再共用**一张方差图；
-	//   共用的代价 = spec 的 σ_l 少乘一个 1/F0，实测 1242/292 → `kRtgiFixedVarianceSpecName` 声明处）。
-	const auto momentsName = rtgiNrdMomentsName(splitTail, specPath);
+	//   债-204 起只剩门关（`rtgi_fixed2`）与分通道档（`rtgi_fixed_variance`）两枚取值。
+	const auto momentsName = rtgiNrdMomentsName(splitTail);
 	auto momentsSlot = ensureRtgiNrdMomentSlot(rtCache, renderExtent, momentsName);
 	if (!momentsSlot)
 		refuseRtgiNrd(fmt::format("{} RT 采样槽失败（temporal 的矩输入）：{}",
@@ -680,8 +482,7 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	const uint32_t viewZSampled = resolveTemporalViewZSlot(rtCache, renderExtent, splitTail,
 		inSlots[1]);  // 别名目标 = 上面四张输入里的 g_guides0
 
-	// ── ③ **四**张跨帧历史（**按路**选族：diffuse = `rtgi_nrd_hist*`，spec = `rtgi_nrd_hist*_spec`）
-	//   ：采样槽 + 构造期 generation + 把名字留成成员 ──
+	// ── ③ **四**张跨帧历史（`rtgi_nrd_hist*`）：采样槽 + 构造期 generation + 把名字留成成员 ──
 	// 取值本体住在 `ensureTemporalHistories`（四张历史的领槽/generation/名字**三样成对**交出来，
 	// 是"跨帧簿记的基准"这条独立判据，与线性领图不同轴；拆的判据与逐条理由在那条注释里）。
 	// 🔴 规格走 `ensureRtgiHistoryTarget`（与对照臂 `rtgi_hist` / restir 那六张同一个函数）：
@@ -695,7 +496,7 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 	//   快历史换代而慢历史不换新时，界会来自一块未定义内容的格子（`.a` 随机非零 ⟹ 被当成有历史）。
 	// 🔴 名字**同时留成成员**（`histNames`）：`record` 每帧要比的就是这四个，而不是全局那张
 	//   diffuse 名单 —— P2b 起两条链各有四张，读错一族 = 比错对象（不响）。
-	const auto histTargets = ensureTemporalHistories(rtCache, halfExtent, specPath);
+	const auto histTargets = ensureTemporalHistories(rtCache, halfExtent);
 	const std::array<uint32_t, kRtgiNrdHistNames.size()>& histSlots = histTargets.sampled;
 	histGenerations = histTargets.generations;
 	histNames = histTargets.names;
@@ -810,9 +611,8 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 			//    置信度加成 / 出口档。 ──
 			"P3：`rtgi_nrd_viewz` sampled {}（分通道档的深度判据吃它 + pack 的真 mvZ；"
 			"门关/外部档那一枚是 guides0 的**别名**且一次都不读）；慢历史帽 = slow_history + "
-			"confidence_extra · conf，本实例那一枚 confidence_extra={}（diffuse 吃 "
-			"`confidence_extra`、spec 吃 `confidence_extra_spec` ⟹ spec 有自己的时域响应；"
-			"0 = 帽逐位等于 slow_history）；出口档={}",
+			"confidence_extra · conf，本实例那一枚 confidence_extra={}"
+			"（0 = 帽逐位等于 slow_history）；出口档={}",
 			halfExtent.width, halfExtent.height, inSlots[0], inSlots[1], inSlots[2], inSlots[3],
 			momentsName, momentsSlot->sampled,
 			// 🔴 P2b：四张历史的名字**按路打**（原来是常量 `kRtgiNrdHistNames` ⟹ spec 那一路的
@@ -826,7 +626,7 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 			names.accum, names.accum2, names.len, names.fast,
 			outSlots[0], outSlots[1], outSlots[2], outSlots[3],
 			denoise->value.slowHistory, denoise->value.fastHistory, denoise->value.clipGamma,
-			viewZSampled, nrdConfidenceExtra(denoise->value, this->specPath),
+			viewZSampled, nrdConfidenceExtra(denoise->value),
 			this->splitTail ? 1 : 0);
 }
 
@@ -902,16 +702,8 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 		//   位说"这是方差"而槽里是二阶矩（或反之）= 拼出来的 m2 差一个 `m1²`，σ_l 当场失真，
 		//   而启动日志那行还会照常打（它回声的是槽号，不是解释方式）。
 		.splitTail = splitTail ? 1u : 0u,
-		// ── P3 第七格：**逐实例**的慢历史帽加成（diffuse 吃 `confidence_extra`、spec 吃
-		// `confidence_extra_spec`）。🔴 选路只准经 `nrdConfidenceExtra`（与启动日志同一处，理由
-		// 在它那条注释）；出厂 0.0 ⟹ 帽子逐位等于 `slowHistory` = "机制在场、画面不变"，
-		// 测量臂靠配置副本改这两枚。同样**不校验、不夹取、不写默认数**（判点在解析期）。
-		.confidenceExtra = nrdConfidenceExtra(denoise->value, specPath),
-		// ── P3 第八格：**本实例是哪一路**（决定深度判据走 diffuse 那条 mvZ 式还是 spec 那条
-		// 线性旧式；视角无关 vs 视角相关，理由全文在 shader 的 push 注释与文件头「P3」那节）。
-		// 🔴 判成员 `specPath`（构造期定死、与领哪一族 `_spec` 图 / pass 名 / 图侧 `specPath` 形参
-		//   同源的那一个 bool），**不读配置** ⟹ 这一格不是旋钮，是身份位。
-		.specPath = this->specPath ? 1u : 0u,
+		// ── P3 第七格：慢历史帽加成（`confidence_extra`，逐帧从活值现取）──
+		.confidenceExtra = nrdConfidenceExtra(denoise->value),
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};
@@ -925,7 +717,7 @@ void RtgiNrdTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*p
 
 RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, bool splitTail, bool wetSpecFilter) {
+	vk::Extent2D renderExtent, bool enabled, bool splitTail) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上。
 	if (!enabled)
 		return;
@@ -955,31 +747,10 @@ RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 		refuseRtgiNrd(fmt::format("{} RT 创建失败：{}", kRtgiNrdDiffuseName,
 			outTarget.error().describe()));
 
-	// ── ③ 分通道档那三条输入（specular 那一路的滤波输出 + 两路材质）；门关档**别名 + 一次都不读** ──
-	// 🔴 判点 = 装配层折好的那个 bool（与图侧"挂不挂那三条输入边"、与 push 位是同一个决定）。
-	//   SPV 无条件声明 binding 2/3/4 ⟹ mapping 必须覆盖它，而门关档那三张图里两路材质在尾里恒在、
-	//   `rtgi_diffuse_spec` **根本不存在**（附件表按档追加），但**多领一枚描述符不如别名**：
-	//   门关档多一条描述符不改变像素，可它会改变"这张图被谁读过"这件事的读数口径
-	//   （采集白名单按 usage 找读者）。手法逐字同 `RtgiAtrous` 的 `g_len` 门关档与
-	//   `restir_resolve` 的 binding 15/16。
-	// ⚠ 三条的别名目标全是 `g_diffuse` 自己那张采样槽：读它 = 读到 diffuse 那一路的输出（不是
-	//   specular），所以"门判错"的现场是把漫反射重建两遍（漫反射面亮一档、金属面没变化，响亮）。
-	// 🔴 P2a 第 2 步把这张换成了 `rtgi_diffuse_spec`（specular 那一路 à-trous 末轮的输出）：
-	//   第 2 步之前这里读的是**未滤波**的 `rtgi_fixed2` 原件，那一档只能判"重建口径对不对"，
-	//   判不了 specular 的去噪质量。规格 = signal 档（rgba16f 半分辨率），与 diffuse 那一路的
-	//   `rtgi_diffuse` 同一条 `ensureRtgiAtrousSlot`（两路同一个 SPV，规格不许分叉）。
-	// 🔴 读**哪一张** = `rtgiNrdSpecFilteredName(wetSpecFilter)`（唯一选名点，`render_graph.cppm`
-	//   里；图侧 `rtgiNrdUnpackPassDesc` 挂那条输入边时吃的是**同一个**返回值）。领槽/别名与失败
-	//   出口住在 `resolveUnpackSpecSlot`（职责边界：它有自己的失效形态，混在构造体里时构造体
-	//   认知复杂度实测 17 > 15）。
-	const RtgiStorageTarget specularSlot = resolveUnpackSpecSlot(
-		rtCache, renderExtent, splitTail, wetSpecFilter, *diffuseSlot);
-
 	// ── ④ shader object：binding **变量名** → 堆槽 ──
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_diffuse", HeapSlot{diffuseSlot->sampled}},
 		{"g_out", HeapSlot{outTarget->storage}},
-		{"g_specular", HeapSlot{specularSlot.sampled}},
 		// 全分辨率材质两路（门关档不读，见上面那条；槽由装配层按契约表序给，本类不 ensure）。
 		{"g_albedo", HeapSlot{splitTail ? albedoSlot : diffuseSlot->sampled}},
 		{"g_metalrough", HeapSlot{splitTail ? metalroughSlot : diffuseSlot->sampled}},
@@ -990,19 +761,14 @@ RtgiNrdUnpack::RtgiNrdUnpack(DeviceContext& device, Resources& resources,
 
 	if (auto* logger = RLLogger::getInstance())
 		logger->info("rtgi: nrd_shape unpack half-res {}x{} / workgroup 8x8"
-			"（diffuse sampled slot {} + specular sampled {} + albedo {} / metalrough {}"
+			"（diffuse sampled slot {} + albedo {} / metalrough {}"
 			" → nrd_diffuse storage slot {}；出口档见末 —— 0 是逐字节拷贝四格全带，1 是"
-			"「两路 demod 按块左上材质重建出射」，两档的判据不同：前者判逐位，后者判"
-			"mean_luma 与材质边缘；⚠ 分通道档的 specular 走的是 `rtgi_diffuse_spec`（本路"
-			"à-trous 末轮输出）——P2b 起那一路**有自己的四张历史**（见 temporal 那两行启动日志"
-			"里各自的 `rtgi_nrd_hist*_spec`），所以 specular 的去噪质量在本档**可以**判。"
-			"P4a（2026-11-19）：能力组开时这里读的是 `rtgi_wet_spec_filter` 的输出"
-			"（`rtgi_diffuse_spec_wet`），关时读三轮的输出；名字两侧同一个来源 = "
-			"`rtgiNrdSpecFilteredName`，出口档={}/能力组档={}",
-			halfExtent.width, halfExtent.height, diffuseSlot->sampled, specularSlot.sampled,
+			"「diffuse demod 按块左上材质重建出射」；债-204：spec 链整条摘除）。"
+			"出口档={}",
+			halfExtent.width, halfExtent.height, diffuseSlot->sampled,
 			splitTail ? albedoSlot : diffuseSlot->sampled,
 			splitTail ? metalroughSlot : diffuseSlot->sampled, outTarget->storage,
-			splitTail ? 1 : 0, wetSpecFilter ? 1 : 0);
+			splitTail ? 1 : 0);
 }
 
 void RtgiNrdUnpack::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pass*/,

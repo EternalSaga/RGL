@@ -180,25 +180,6 @@
 //      🔴 与 15 同形：SPV 无条件声明，`push.splitTail == 0` 时**一次都不写**，节点体把描述符
 //         **别名**到 `rtgi_fixed2` 的 storage 槽。存在理由（为什么不能让 `g_out2` 继续装矩）
 //         → `kRtgiFixedVarianceName` 声明处与 `docs/denoiser_replay_plan.md` §4。
-//  17 = RW `rtgi_fixed_variance_spec`（**spec 路**的方差落点；P2b 加，同一条门）
-//      🔴 与 15/16 同形：SPV 无条件声明，门关档**一次都不写**，节点体把描述符**别名**到
-//         `rtgi_fixed2` 的 storage 槽。为什么要**两张**而不是一张（两路各要一张的理由 =
-//         "demod 乘子不同 ⟹ 同一个 varO 换算到各自域要乘不同的数"）→ 文件末尾那节「P2b」
-//         与 `kRtgiFixedVarianceSpecName` 声明处。
-//  22 = `scene.slang` 的 `sceneHeader`（`worldFromDepth` 吃它的 skyInvVP）
-//
-// 🔴 **9/10 是规格 final 的 BRDF 输入**。为什么本 pass **必须**自己读材质而不能留给消费者：
-// 消费者的 `rtgiDiffuse` 那条路只有 Lambert 的 `albedo/π`，没有 GGX、没有 V，而规格 §3.4 的
-// final 是 `BRDF·radiance`（diffuse + specular 合并）。留在消费者侧 = 每个消费者各自决定乘什么，
-// "ReSTIR 出射口径"这件事就散成三份实现（light.frag / transparent.frag / 探针）。
-// ⚠ 材质与 P/N 取**同一个全分辨率纹素**（块左上），口径逐字同 init/temporal/spatial。
-//
-// ⚠ 第 5 刀之前本 pass **不 import scene**（不重建世界点、不解法向，SPV 里没有 sceneHeader）。
-//   现在它必须重建世界点才能发那根射线 ⟹ 绑定面从 7 条长到 10 条，这是**有意的**扩大，
-//   不是漂移：判据从"resolve 不许 import scene"换成"resolve 的 NEE 必须自己重建 P，
-//   且 uv 口径逐字同 trace/skynee"（拿邻居像素的 P 会让阴影射线打在隔壁表面上）。
-//   本刀（规格 final）再把它长到 12 条，同一条性质：BRDF 要 V 与材质，而 V 要 eyePos、
-//   材质要 G-buffer —— 都是"本 pass 自己算得出才算"的输入。
 
 import restir_gi;   // RestirGiReservoir / restirGiUnpack / restirGiShade / restirGiFinalReflectedRadiance / restirGiIsValid
 import rtgi_nrd_shape;  // nrdNormHitDist（REBLUR 的命中距离归一化，单一来源）
@@ -250,10 +231,9 @@ struct RestirResolvePush
     //   放在结构体**末尾**：前面 15 格一格不许动（逐位判据，见 `test_compute_push_layout`）。
     float hitDistMeterScale;
     /// 1 = **自研尾的分通道档**（门 `rtgi.nrd_split_tail`，P2a 建、P2b 改载荷）：`g_out` 写
-    /// `diffuseDemod`、`g_out2` 写 `specularDemod`（`.a` = 0）、`g_out3`/`g_out4` 分别写
-    /// **diffuse / spec 两路各自的**方差（不是二阶矩，也不是同一个标量；换算式在 `main` 末尾）。
-    /// 0 = 本位**一次都不写** `g_out3`/`g_out4`（那两档的图里没有 `rtgi_fixed_variance` /
-    /// `rtgi_fixed_variance_spec` 附件，节点体把两枚描述符都**别名**到 `g_out2` 的 storage 槽 ——
+    /// `diffuseDemod`、`g_out2` 写 `specularDemod`（`.a` = 0）、`g_out3` 写 **diffuse 路**的方差（不是二阶矩；换算式在 `main` 末尾）。
+    /// 0 = 本位**一次都不写** `g_out3`（那两档的图里没有 `rtgi_fixed_variance` 附件，
+    /// 节点体把那枚描述符**别名**到 `g_out2` 的 storage 槽 ——
     /// 手法逐字同上面 `outHitDist` 与 `rtgi_atrous` 的 `g_len` 门关档）。
     /// 🔴 与 `splitSpecular` **互斥**：后者 = 外部 NRD 臂（`g_out2.a` 装归一化 hitDist、下游没有
     ///   二阶矩消费者）。本格刻意**不复用** `splitSpecular`：那一枚的语义已经是"外部臂"，把它
@@ -304,21 +284,9 @@ struct RestirResolvePush
 // 少了什么、为什么少 → 下面 binding 17 的声明处与 `main` 末尾那对写点。
 // 🔴 无条件声明（SPV 里恒有这条 binding），写不写由 `push.splitTail` 决定 —— 与 15 同形。
 [[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;
-// ── P2b（2026-11-18 逐路方差）：**spec 路**的方差落点 ──
-// P2a 只有一张（两路共用同一个标量方差），代价在实测里现形：spec 那一路的交付极值
-// 1242（W 半分辨率格）/292（SP 格），比 NRD 高三个数量级 —— 因为 `var` 是**组合出射**
-// `O` 的方差，而 spec 的交付还要再除 `F0`（放大 1/F0 倍），不确定度却没跟着放大。
-// 🔴 为什么是**两张全通道图**而不是一张打包（`.rg` 装 diffuse、`.ba` 装 spec）：两路 temporal
-//    的矩输入各自还要喂自己的跨帧历史（hist 是 rgba16f、hist2 是 rgba32f），打包会把"哪两个
-//    通道属于哪一路"变成一条**跨三处**（resolve 写 / temporal 读 / commit 的 blit 两端）的
-//    隐性契约，写错了不崩不报错，只是把 spec 的方差读成 diffuse 的。两张图 = 这条契约退化成
-//    两个**名字**，而名字有 `checkSpec` 的附件项数对账与 `tests/test_render_graph.cppm` 里
-//    逐条 format 比对兜着。代价 = 多一张半分辨率的 moment 档图（规格与 `rtgi_fixed_variance`
-//    逐字同，尺寸随半分辨率走）。
-// 换算式、以及"为什么光拆方差还不够" → `main` 末尾 `g_out3`/`g_out4` 那对写点的注释。
-// 🔴 与 15/16 同形：SPV 里恒有这条 binding，门关档**一次都不写**，节点体把描述符
-//    **别名**到 `rtgi_fixed2` 的 storage 槽。
-[[vk::binding(17, 0)]] RWTexture2D<float4> g_out4;
+// （债-204，2026-11-22：原 binding 17 = spec 路方差 `rtgi_fixed_variance_spec` 已随 spec 链
+//  一起摘除；号位留洞不复用。今天 `g_out3` 是本 pass 唯一的方差出口，载荷 = **diffuse 交付域**
+//  的方差。换算式与"为什么不是二阶矩" → `main` 末尾 `g_out3` 写点的注释。）
 
 [[vk::push_constant]] RestirResolvePush push;
 
@@ -371,7 +339,6 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (push.splitTail != 0u)
         {
             g_out3[px] = float4(0.0, 0.0, 0.0, 0.0);
-            g_out4[px] = float4(0.0, 0.0, 0.0, 0.0);
         }
         return;
     }
@@ -391,7 +358,6 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (push.splitTail != 0u)   // P2a：同上，空格的**方差**也写零（无信号 = 无不确定度）
         {                           // P2b：两路各一张，同一个零值，两处都写（理由见上一处早退）
             g_out3[px] = float4(0.0, 0.0, 0.0, 0.0);
-            g_out4[px] = float4(0.0, 0.0, 0.0, 0.0);
         }
         return;
     }
@@ -545,17 +511,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     // a 通道：对照臂在这里存**历史长度**（`rtgi_history_fix` 拿它算置信度），而本臂没有历史
     // ⟹ 写 0 明确"这里没有第二个真相"。唯一读者 `rtgi_history_fix` 在本臂**不在图里**，
     // 所以这个 0 今天无人读；写 0 而不是写 M 是为了不让它被误读成"历史长度 = 4"。
-    // ── 三档通道语义（两枚旗标 `splitSpecular` / `splitTail`，互斥由装配前置保证）──
-    //   自研出厂：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`、`g_out3`/`g_out4` 不写。
-    //   真 NRD：  `g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, normHitDist)`。
+    // ── 两档通道语义（两枚旗标 `splitSpecular` / `splitTail`，互斥由装配前置保证）──
+    //   自研出厂：`g_out = (O, 0)`、`g_out2 = (O² + var·weightSum², 0)`、`g_out3` 不写。
     //   自研分通道：`g_out = (diffuseDemod, 0)`、`g_out2 = (specularDemod, 0)`、
-    //              `g_out3 = (diffuse 路的方差, 0)`、`g_out4 = (spec 路的方差, 0)`
-    //              （**不是二阶矩**，两路也**不是同一个数**；理由见下面那两处写点）。
+    //              `g_out3 = (diffuse 路的方差, 0)`（**不是二阶矩**，理由见下面那处写点）。
+    //   （真 NRD 那一档的 `g_out2.a = normHitDist` 随 vendor 尾一起删除，2026-11-20。）
     //   `diffuseDemod` 是**不含 albedo** 的 `Λ·L`，`specularDemod` 已除 `F0`；adapter 直接
     //   转 YCoCg，不再做除法（除法放这里 = 用同一个样本的 BRDF，不会在材质边缘错配）。
-     //   ⚠ `splitTail` 这一档下面另有**四条**写点（`g_out2` 的 else-if 与 `g_out3`/`g_out4`），
-     //   别把上面几行当成"第三档只多一张图"读 —— 那是 P2a 第 1 步的形态；第 2 步接进两路 demod，
-     //   P2b 又把一份方差拆成两路各自的域。
+     //   ⚠ `splitTail` 这一档下面另有**两条**写点（`g_out2` 的 else-if 与 `g_out3`），
+     //   别把上面几行当成"第三档只多一张图"读 —— 那是 P2a 的形态。
     const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
     // 🔴 三档而不是两档（P2a 第 2 步）：外部臂（`splitSpecular`）与自研分通道档（`splitTail`）
@@ -618,17 +582,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   σ_l 当场失真，而既有判据一条都不会红。存"纯方差"之后，两条路各自在 temporal 里拼
     //   `m2 = m1² + var`（同一个 shader 的一个分支），两路拿到的就是**同一份**方差 ——
     //   §4 那句"共享 variance"只有这个形态才成立。载荷与名字的落点 → `kRtgiFixedVarianceName`。
-    // ── P2b（2026-11-18）：把"同一份方差"换成"同一个 `varO` 换算到两条路各自的域" ──
-    //   P2a 那个共享形态的前提是"两路交付同一个刻度"，实测不成立：spec 交付面的极值
-    //   1242（W 半分辨率某格）/292（SP 格）比 NRD 高三个数量级，而 `var` 是**组合出射** `O`
-    //   的方差 —— spec 那一路交付还要再除 `F0`（把噪声放大 1/F0 倍），不确定度却没跟着放大。
-    //   为什么因此要**两张**图 → 上面 binding 17 的声明处。
+    // ── 2026-11-18 起载荷 = `varO · (diffuseO/O)²`（diffuse 交付域；spec 路已随债-204 摘除）──
     // 刻度与域不变：`varO` 仍是 init 在**出射域**算出的逐通道样本方差乘 `weightSum²`（`visibility`
     //   刻意不进这个乘子，见上面「二阶矩」那节），随档位变的只有"再加 `O·O` 吗"与"除谁的平方"。
     // 为什么这里不写 `else if (splitSpecular == 0)`：两枚门同时为 1 的形态在装配前置就被拒启动，
     //   写成互斥分支 = 把"两枚同时开"当成可达状态给它一条静默语义（钳制的一种）。
     // 🔴 花括号承重：下面**全部写点**都在门内。无花括号时第一条 `const` 单独当 `if` 的体、
-    //   其后的写点变成**无条件**写 —— 而门关档 `g_out3`/`g_out4` 都别名到 `rtgi_fixed2` 的
+    //   其后的写点变成**无条件**写 —— 而门关档 `g_out3` 别名到 `rtgi_fixed2` 的
     //   storage 槽（`ensureResolveAuxSlot` 那条契约），于是门关档的逐位锚当场红（指纹：
     //   `rtgi_fixed2` 只剩标量方差，三通道 mean 相同；实测 2026-11-18）。
     //   Slang 对此**不报错**（声明的作用域按外层块算），所以这条只能靠花括号本身。
@@ -639,26 +599,20 @@ void main(uint3 tid : SV_DispatchThreadID)
         // `dot(var, lumaCoef)` 的权值和为 1，逐格填同一个标量才能还原出原值（少填一格 =
         // 那个通道的 σ_l 少一项，逐位判据抓不到）。
         const float3 varO = float3(var * varScale, var * varScale, var * varScale);
-        // 🔴 两条路共用**同一条**换算式：`var_路 = varO · (本路交付 / O)²`。
-        //   推导（差别只在"本路交付"取哪个，所以代码里也只差一个分子）：
-        //    · 单个候选对 `O` 的贡献是 `d_i·diffuseScale + s_i`，而 `diffuseScale` 与 `F0`
-        //      都是**逐像素常量**（由材质折出，与候选无关）⟹ "把 `O` 的方差搬到本路交付的域"
-        //      就是乘 `(本路调制贡献 / O)²`，再除回本路自己的 demod 乘子²：
-        //      diffuse 路 = `(diffuseO·diffuseScale/O)² ÷ diffuseScale²` ⟹ **`diffuseScale`
-        //      自己消掉**，只剩 `(diffuseO/O)²`；spec 路 = `(specularO/O)² ÷ max(F0,0.01)²`，
-        //      而 `specularDemod` 的定义恰是 `specularO/max(F0,0.01)` ⟹ 只剩 `(specularDemod/O)²`。
-        //    · 于是两条合并成一条：**分母是同一个 `O`，分子就是本路交出去的那个信号本身**。
-        //   🔴 分子与信号同源是承重的（不是"写法省一行"）：`g_out`/`g_out2` 写的正是这两个分子，
+        // 🔴 换算式：`var_diffuse = varO · (diffuseO / O)²`。
+        //   单个候选对 `O` 的贡献是 `d_i·diffuseScale + s_i`，而 `diffuseScale` 是**逐像素
+        //   常量**（由材质折出，与候选无关）⟹ "把 `O` 的方差搬到交付域"就是乘
+        //   `(diffuseO·diffuseScale/O)²`，再除回自己的 demod 乘子² ⟹ **`diffuseScale` 自己
+        //   消掉**，只剩 `(diffuseO/O)²`。
+        //   🔴 分子与信号同源是承重的（不是"写法省一行"）：`g_out` 写的正是这个分子，
         //      var 与 m1 因此**同域同步**放大 ⟹ temporal 里 `m2 = m1² + var` 两个加数同刻度
         //      ⟹ à-trous 的 `m2 − m1²` 才解得出非负数。少除一个乘子 = 解出一个巨大的正偏项，
-        //      症状与 P2a 第 1 步那个"白墙"同一种（σ_l 失真，而画面照动）。
-        //   比值天然有界（`O` 是两条**非负**贡献之和 ⟹ `diffuseO·diffuseScale ≤ O`、
-        //      `specularO ≤ O` ⟹ 两个比值分别 ≤ `1/diffuseScale`、`1/max(F0,0.01)`），
+        //      症状是"白墙"（σ_l 失真，而画面照动）。
+        //   比值天然有界（`O` 是非负贡献之和 ⟹ `diffuseO·diffuseScale ≤ O`），
         //      **不加 clamp**：暗 albedo 上 demod 本来就该把噪声放大 1/albedo 倍，那是事实，
         //      不是异常值；真嫌它大，要改的是 σ_l 的用法而不是在这里钳方差。
         const float3 varShareDenom = max(O, float3(1e-6, 1e-6, 1e-6));
         const float3 shareDiffuse = diffuseO / varShareDenom;
-        const float3 shareSpec = specularDemod / varShareDenom;
         // 🔴 与 `eps` 是**两个不同**的洞，别并成一条：`max(O, eps)` 只保证不出 NaN（0/0 会一路
         //   活到 σ_l，而 NaN 在 range 判据里是"静默把这块屏判成无效"）；真正的爆值在
         //   **分子不为零**那一格 —— `restirGiBrdfSplit::diffuse` 是 `NdotL/π`（**不含 albedo**），
@@ -669,12 +623,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         const bool3 deliveredIsZero = O <= float3(1e-6, 1e-6, 1e-6);
         const float3 zero3 = float3(0.0, 0.0, 0.0);
         const float3 varDiffuseDemod = varO * select(deliveredIsZero, zero3, shareDiffuse * shareDiffuse);
-        const float3 varSpecDemod = varO * select(deliveredIsZero, zero3, shareSpec * shareSpec);
-        // **两路各一张**（不是一个 float4 装两路）：两路 temporal 的 `g_moments` 输入边各自指一张
-        // 全通道图，与 diffuse 那条既有链路同形；打包成 `.rg`/`.ba` 会让两路吃同一个格式的
-        // 不同通道，跨帧历史（hist2 是 rgba32f、hist 是 rgba16f）就得多一条"哪两个通道"的
-        // 隐性契约 —— 而那条契约错了不报错，只会把 spec 的方差读成 diffuse 的。
+        // 一张全通道图：temporal 的 `g_moments` 输入边只有这一条（spec 那一路已摘）。
         g_out3[px] = float4(varDiffuseDemod, 0.0);
-        g_out4[px] = float4(varSpecDemod, 0.0);
     }
 }

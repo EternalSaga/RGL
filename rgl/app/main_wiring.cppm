@@ -30,7 +30,7 @@ import scene_context;  // SceneSpin / SceneEnv（热套字段所在 ctx）
 import camera_config;  // loadCameraConfig（hot_reload camera.lua 套用，Phase 10 批 10.3）
 import runtime_config;  // loadRuntimeConfig + RtgiDenoiseLive / RtgiDenoiseTuning
                         //（hot_reload runtime.lua 只套 `rtgi.denoise` 那九枚，2026-11-17 起四枚 → P1.5 五枚 →
-//  P3 七枚 → P4c 八枚 → P4d 九枚；块里另外三枚 `wet_spec_*` 是结构键，**不**在这条链上）
+//  六枚热载值都住 `rtgi.denoise`；结构键（图形态）不在这条链上）
 import camera;  // Camera ctx 类型（hot_reload 调参字段套用，10.3）
 import hot_reload;  // HotReloader（配置热重载机制模块，10.3）
 import shader_hot_reload;  // ShaderHotReloader（shader 热重载 L1，10.4）
@@ -96,21 +96,14 @@ void applyRtgiDenoiseHotReload(entt::registry& registry, const std::string& path
 	(*live)->value = cfg->rtgiDenoise;
 	const RtgiDenoiseTuning& t = (*live)->value;
 	if (logger)
-		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 九枚 **生效值** "
+		logger->info("hot_reload: runtime.lua 已套用 rtgi.denoise 六枚 **生效值** "
 			"slow_history={} fast_history={} clip_gamma={} sigma_luma={}"
-			" hitdist_meter_scale={} confidence_extra={} confidence_extra_spec={}"
-			" wet_far_weight={} wet_far_end={}"
+			" hitdist_meter_scale={} confidence_extra={}"
 			"（第五枚 = 命中距离归一化的米刻度，两条消费路 pack/resolve 同一个值，1.0 = NRD 标准档；"
-			"第六/七枚 = 慢历史帽的置信度加成，diffuse / specular **各一枚**，0 = 帽子逐位等于"
-			" slow_history = 出厂档；第八枚 = P4c 湿面空间滤波的**距离地板高度** ∈ [0,1]，"
-			"0 = 出厂档 = 完全不加；⚠ 它同时决定生效距离（实测 0.25→9.72 m 起、0.5→8.50 m 起，"
-			"近景 ≤8.33 m 不动）；第九枚 = P4d 那条地板的**衰减终点** `wet_far_end`（米，出厂 30 = "
-			"与 P4c 逐字同，合法域 > 12）= **覆盖距离**，与第八枚**正交**（一枚管强度、一枚管范围；"
-			"拉远端点不动 d ≤ 12 m 的权重）。两枚都只写进 rtgi_wet_weight.x，"
-			"火点那一路（.y）不受它们影响）"
+			"第六枚 = 慢历史帽的置信度加成，0 = 帽子逐位等于 slow_history = 出厂档）"
 			"（其余 runtime 键一律不热载 = 图形态，重启才生效）",
 			t.slowHistory, t.fastHistory, t.clipGamma, t.sigmaLuma, t.hitdistMeterScale,
-			t.confidenceExtra, t.confidenceExtraSpec, t.wetFarWeight, t.wetFarEnd);
+			t.confidenceExtra);
 	if (logger)
 		// 稳态口径单独一行：量的人多半只 grep 生效值那行，过渡帧这条会在读图时被漏掉。
 		logger->info("hot_reload: 改值后前 1–2 帧历史长度在自校正，扫参读数从第 3 帧起算"

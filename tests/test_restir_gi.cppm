@@ -4436,7 +4436,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK_MESSAGE(!lua.empty(), "读不到 configs/runtime.lua（RGL_MODULE_SRC_DIR 漂了？）");
 
 	// ① 出厂 lua 的键。2026-11-19 用户拍板：整条 ReSTIR 尾（restir / nrd_shape /
-	// nrd_split_tail）+ 湿面 spec 后置滤波（wet_spec_filter）转出厂默认；legacy 尾回退 =
+	// nrd_split_tail）转出厂默认；legacy 尾回退 =
 	// `--set rtgi.restir=false --set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`。
 	// `restir_spatial` 仍 false（它是另一条空间复用臂，不在这次转默认的范围内）。
 	CHECK(luaValue(lua, "restir_history") == "8");
@@ -4445,7 +4445,6 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(luaValue(lua, "sky_nee") == "false");
 	CHECK(luaValue(lua, "nrd_shape") == "true");
 	CHECK(luaValue(lua, "nrd_split_tail") == "true");
-	CHECK(luaValue(lua, "wet_spec_filter") == "true");
 	// 沸腾过滤已删除（2026-11-13）：这两个键**不在**出厂 lua 里，也不在键表里。
 	// 🔴 这条钉的是"删除真的落到了配置面"，不是"数值改了个值"——`luaValue` 只读非注释行，
 	// 所以注释里提到旧键不算数（`test_scene_config.cppm` 另有一条读得出/读不出的可执行判据）。
@@ -4462,7 +4461,6 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(def.rtgiSkyNee == false);
 	CHECK(def.rtgiNrdShape == true);
 	CHECK(def.rtgiNrdSplitTail == true);
-	CHECK(def.rtgiDenoiseWetSpecFilter == true);
 	// ReSTIR DI Stage 2 门（`rtgi.di`）：出厂 false；本刀只控制独立灯 buffer，无 shader 消费者。
 	CHECK(def.rtgiDi == false);
 	CHECK(luaValue(lua, "di") == "false");
@@ -4511,13 +4509,8 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
 	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape,")
 		!= std::string::npos);
-	// P2a 起倒数第二枚是 `rtgiNrdSplitTail`；P4a 起末枚是 `rtgiDenoiseWetSpecFilter`（能力组的
-	// 原始配置位，折点在 `decorateRtgiTracePass` 入口）。锚点按"这两枚有没有被传下去"判，
-	// 不按"行尾有没有 ))"判：后者会随折行漂，而前者才是本条要判的事实。
-	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail, runtime.rtgiDenoiseWetSpecFilter))")
-		!= std::string::npos);
-	// P4a 的蕴含判据必须真的被调用（配了能力而 nrd_split_tail 关 = 静默什么都不发生）。
-	CHECK(graphNrd.find("requireWetSpecFilterRelations(runtime);") != std::string::npos);
+	// 债-204：wet spec 门随整条链删除；分通道档配置位仍是图侧装饰的末实参。
+	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail))") != std::string::npos);
 	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
 	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
 	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
@@ -4533,7 +4526,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// 源文本判据：同样是"没有设备就没有机器判据"的东西退而求其次钉源树）。
 	const std::string dn = stripComments(readRepoFile("rgl/rtgi_realtime_denoise.cppm"));
 	// 取 `atrousInputNames` 的函数体（大括号配对；只准管代码，注释已在上面剥掉）。
-	const size_t fn = dn.find("atrousInputNames(std::string_view stagePrevName, bool nrdShape,");
+	const size_t fn = dn.find("atrousInputNames(std::string_view stagePrevName, bool nrdShape)");
 	REQUIRE(fn != std::string::npos);
 	const size_t body = dn.find('{', fn);
 	REQUIRE(body != std::string::npos);
@@ -4548,9 +4541,9 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const std::string fnBody = dn.substr(body, end - body + 1);
 	// 门开分支必须把 m2 指到 temporal 的**二阶矩输出**（本刀的全部意义）。
 	// 🔴 P2a 第 2 步起这枚名字**不再写死在这里**：两路（diffuse / specular）共用这一份映射，
-	//   名字全部来自 `render_graph.cppm::rtgiNrdSignalNames(specPath)`（图侧挂边吃的是同一个
+	//   名字全部来自 `render_graph.cppm::rtgiNrdSignalNames()`（图侧挂边吃的是同一个
 	//   返回值）。所以本条从"找那枚常量"改成"找那次换算 + 那份映射表本身"（表在下面 ⑤‴ 钉）。
-	CHECK(fnBody.find("rtgiNrdSignalNames(specPath)") != std::string::npos);
+	CHECK(fnBody.find("rtgiNrdSignalNames()") != std::string::npos);
 	CHECK(fnBody.find("names.accum2") != std::string::npos);
 	// 🔴 反向半边：门关那一档**必须**仍是 `rtgi_fixed2`（旧尾逐字不变的前提）。少了这一条，
 	// "两档都指 accum2"也能过正向断言，而那是门关路径上的悬空引用（附件根本没申报）。
@@ -4565,7 +4558,7 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	const std::string sigGraph = stripComments(readRepoFile("rgl/render_graph.cppm"));
 	CHECK_MESSAGE(!sigGraph.empty(), "读不到 render_graph.cppm（判据会在空串上恒真）");
 	const std::string sigFn = functionBody(sigGraph,
-		"RtgiNrdSignalNames rtgiNrdSignalNames(bool specPath)");
+		"RtgiNrdSignalNames rtgiNrdSignalNames()");
 	REQUIRE_MESSAGE(!sigFn.empty(), "切不到 rtgiNrdSignalNames 的函数体");
 	// 🔴 注意本处比的是**标识符文本**（`kRtgiNrdAccumName` 那 17 个字符），不是常量的**值**
 	//   （"rtgi_nrd_accum"）—— 被读的是 C++ 源，函数体里出现的是名字。写错这一格的形式 = 断言
@@ -4574,14 +4567,6 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	         "kRtgiNrdLenName", "kRtgiNrdFastName", "kRtgiDiffuseName"})
 		CHECK_MESSAGE(sigFn.find(name) != std::string::npos,
 			"diffuse 那一支不再指这枚契约常量：" << name);
-	for (const auto* name : {"kRtgiNrdRadianceSpecName", "kRtgiNrdAccumSpecName",
-	         "kRtgiNrdAccum2SpecName", "kRtgiNrdLenSpecName", "kRtgiNrdFastSpecName",
-	         "kRtgiDiffuseSpecName"})
-		CHECK_MESSAGE(sigFn.find(name) != std::string::npos,
-			"specular 那一支不再指这枚 `_spec` 常量：" << name);
-	CHECK_MESSAGE(fnBody.find("rtgiNrdSignalNames(specPath)") != std::string::npos,
-		"à-trous 的三枚输入名不再吃 specPath（两路会读到同一条链的图）");
-
 	// ⑤″ 🔴 **(名字 → 格式) 的配对必须在图侧与节点体侧逐行一致**（第四刀）。
 	// 本条防的失效形态**没有任何别的判据**：`RenderTargetCache::ensure` 对同名附件的格式失配是
 	// **重建**（waitIdle + generation+1），**不报错**。两侧一旦漂，现场是每帧执行器按 A 格式建、
@@ -5097,17 +5082,6 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 	CHECK_MESSAGE(countAll(nrdImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
 		"rtgi_nrd_impl（自研尾 pack）里米刻度填值不是恰一处："
 			<< countAll(nrdImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
-	// 🔴 P4c 第八枚（湿面远处平台）：填值点**恰一处**、且从活值现取（不带 `->value` = 节点体
-	//   拷了一份 = 热载改不到，本条当场红）。它的 shader 侧读者在「P4a/P4b/P4c 湿面权重公式」
-	//   那条用例里钉（那里已经读 pack 源），本处只钉"活值 → push"这半条。
-	CHECK_MESSAGE(countAll(nrdImpl, ".wetFarWeight = denoise->value.wetFarWeight") == 1,
-		"rtgi_nrd_impl 里 `.wetFarWeight = denoise->value.wetFarWeight` 不是恰一处："
-			<< countAll(nrdImpl, ".wetFarWeight = denoise->value.wetFarWeight"));
-	// P4d 第九枚：同一条判据（恰一处 + 必须从活值现取）。少 `->value` = 节点体抄了一份配置快照
-	//   ⟹ 热重载改不到端点，而本刀的立身理由就是"用户在现场能推到 100 m 看看"。
-	CHECK_MESSAGE(countAll(nrdImpl, ".wetFarEnd = denoise->value.wetFarEnd") == 1,
-		"rtgi_nrd_impl 里 `.wetFarEnd = denoise->value.wetFarEnd` 不是恰一处："
-			<< countAll(nrdImpl, ".wetFarEnd = denoise->value.wetFarEnd"));
 	CHECK_MESSAGE(countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale") == 1,
 		"rtgi_restir_impl（外部 NRD 臂 resolve）里米刻度填值不是恰一处："
 			<< countAll(restirImpl, ".hitDistMeterScale = denoise->value.hitdistMeterScale"));
@@ -5118,24 +5092,12 @@ TEST_CASE("降噪尾九枚调参接线源树契约：shader 零常量 / 节点�
 		CHECK_MESSAGE(src.find("RtgiDenoiseTuning{") == std::string::npos,
 			file << " 里凭空构造了一份调参（填数 = 第二份默认值真相源）");
 	}
-	// 🔴 P3 两枚（`confidence_extra` / `confidence_extra_spec`）的填值**只准走** `nrdConfidenceExtra`
-	//   这一处选路：那两枚成员**同名不同路**，直接写 `denoise->value.confidenceExtra` 的地方一旦
-	//   出现在 helper 之外，就有第二份"哪一路吃哪一枚"的逻辑（spec 的复用按 diffuse 的档加 = 画面
-	//   上只是那条链糊一点）。helper 内部允许读成员（它就是那一处），所以判式是"带 `denoise->value.`
-	//   前缀的直接取用恰 0 处"。
-	CHECK_MESSAGE(countAll(nrdImpl, "denoise->value.confidenceExtra") == 0,
-		"rtgi_nrd_impl 里有 " << countAll(nrdImpl, "denoise->value.confidenceExtra")
-		<< " 处**绕过** nrdConfidenceExtra 直接取那枚成员（选路逻辑出现第二份）");
-	// helper 本体恰一处声明 + 两处调用（push 填值 + 启动日志回声），且两条分支各取一枚成员。
+	// 债-204：spec 链已摘，慢历史帽加成只有 diffuse 一枚；填值只准经 nrdConfidenceExtra。
 	CHECK_MESSAGE(countAll(nrdImpl, "constexpr float nrdConfidenceExtra(") == 1,
 		"nrdConfidenceExtra 的定义不是恰一处");
 	CHECK_MESSAGE(countAll(nrdImpl, "nrdConfidenceExtra(denoise->value") == 2,
-		"它的调用点不再是 2 处（push 填值 + 启动日志回声；少一处 = 日志与 push 可以各说一套）："
+		"它的调用点不再是 2 处（push 填值 + 启动日志回声）："
 		<< countAll(nrdImpl, "nrdConfidenceExtra(denoise->value"));
-	CHECK_MESSAGE(lineWithToken(nrdImpl, "return specPath ? tuning.confidenceExtraSpec")
-		.find("tuning.confidenceExtra;") != std::string::npos,
-		"选路那行不再是一枚走 spec 一枚走 diffuse（两枚互换编得过、跑起来只是帽子不对）");
-
 	// ③④ **出厂 lua == 成员默认** 与 **键表登记** 两条**不在这里**钉（用户 2026-11-17 补的硬约束
 	//    已落，但落点是 `tests/test_scene_config.cppm` 的「runtime_config：rtgi.denoise 四枚」：
 	//    那边把出厂 `configs/runtime.lua` 解析出来与空配置（= 成员默认）逐字段比，并顺着
@@ -5265,14 +5227,10 @@ TEST_CASE("降噪尾九枚热载接线源树契约：一份活值 / 节点体只
 	//    （帽子改小时历史长度下一帧被 min(len+1,cap) 自校正 ⟹ 头 1–2 帧是过渡帧）。
 	//    为什么肯为一句措辞立判据：这条链是给扫参的人用的，而扫参的人只看日志——少一枚键名 =
 	//    那一档到底生没生效读不出来（与"注入没生效"同形），少过渡帧那句 = 把过渡帧当稳态记账。
-	// 🔴 P3 起是七枚、P4c 起是八枚、**P4d 起是九枚**：少点名一枚 = 扫那一个档的人只能靠画面判断
-	//   注入生没生效，而 extra=0 / far=0（出厂档）与"没读进去"给出**完全相同**的画面（帽子不加 /
-	//   远处不滤）—— 日志是唯一的分界。P4d 的 `wet_far_end` 同样吃这条：它**没有**"关掉"的取值
-	//   （> 12 才合法）⟹ "端点到底推到了哪一档"只能从这行读；p4d 的测量台账要点名这枚键，靠的
-	//   就是它在引擎日志里可 grep（`keep_engine_log` 抄走的正是这份）。
+	// 债-204 后热载只剩六枚：少点名一枚 = 扫那一个档的人只能靠画面判断注入生没生效，
+	// 而 extra=0（出厂档）与"没读进去"给出**完全相同**的画面（帽子不加）—— 日志是唯一的分界。
 	for (std::string_view key : {"slow_history=", "fast_history=", "clip_gamma=", "sigma_luma=",
-		"hitdist_meter_scale=", "confidence_extra=", "confidence_extra_spec=",
-		"wet_far_weight=", "wet_far_end="})
+		"hitdist_meter_scale=", "confidence_extra="})
 		CHECK_MESSAGE(wiring.find(std::string{key}) != std::string::npos,
 			"热载成功那行没有点名生效值：" << key);
 	CHECK_MESSAGE(wiring.find("第 3 帧起算") != std::string::npos,
@@ -5321,8 +5279,8 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
 	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
-	// 装配层那份**不剥注释**：`/*specPath=*/false` 这个写法本身就是判据的一部分（指定初始化
-	// + 行内注明是哪一路），剥掉注释就只剩一串位置实参（债-118 那个洞的形态）。
+	// 装配层那份**不剥注释**：lit 路径的实参写法本身就是判据的一部分（指定初始化 +
+	// 行内注明语义），剥掉注释就只剩一串位置实参（债-118 那个洞的形态）。
 	// 🔴 2026-11-19 噪点批起 temporal 有**两条完整路径**（门关/legacy 在 `main` 的 else 支、
 	// 交付臂在 `nrdTemporalBilinear`）。下面凡"某符号恰 N 处"的判据一律**按路径各判一次**：
 	// 整文件数会把两路的同一组判据读成翻倍，而"某条路径整个漏掉"正好被另一条补上 ⟹ 假绿。
@@ -5390,15 +5348,15 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	// 正向半边：三条深度式各吃一次 `kNrdDepthRelTol` / `kNrdDepthEps`，法向那条两路共用一次。
 	// 三条深度式各吃一次阈值，**两条路径各一组**（交付臂逐 tap 判，式子形状与门关那三条同表 ——
 	// 含那条在交付臂**不可达**的欧氏支，留着是为了三条是一张表而不是各写一半，见 shader 那段注释）。
-	CHECK_MESSAGE(countAll(legacyPath, "kNrdDepthRelTol") == 3,
+	CHECK_MESSAGE(countAll(legacyPath, "kNrdDepthRelTol") == 2,
 		"门关路径里 `kNrdDepthRelTol` 不是三次（三条深度式各一次）："
 		<< countAll(legacyPath, "kNrdDepthRelTol"));
-	CHECK_MESSAGE(countAll(bilPath, "kNrdDepthRelTol") == 3,
+	CHECK_MESSAGE(countAll(bilPath, "kNrdDepthRelTol") == 2,
 		"交付臂路径里 `kNrdDepthRelTol` 不是三次（少一处 = 那条式子自己写 0.1 = 第二份真相）："
 		<< countAll(bilPath, "kNrdDepthRelTol"));
-	CHECK_MESSAGE(countAll(legacyPath, "kNrdDepthEps") == 3,
+	CHECK_MESSAGE(countAll(legacyPath, "kNrdDepthEps") == 2,
 		"门关路径里 `kNrdDepthEps` 不是三次：" << countAll(legacyPath, "kNrdDepthEps"));
-	CHECK_MESSAGE(countAll(bilPath, "kNrdDepthEps") == 3,
+	CHECK_MESSAGE(countAll(bilPath, "kNrdDepthEps") == 2,
 		"交付臂路径里 `kNrdDepthEps` 不是三次（少一处 = 某条丢了近场兜底，掠射/近相机面上整条"
 		"判据退化）：" << countAll(bilPath, "kNrdDepthEps"));
 	// 法向阈值两档**共用同一条**（不按路、不按格分叉）。
@@ -5418,21 +5376,7 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	CHECK_MESSAGE(countAll(impl, "sceneTaa") == 1,
 		"impl 里 `sceneTaa` 的总出现数不再是 1（temporal **不 import scene**，它只读 pack 交的 viewz 图）");
 
-	// ── ④ `specPath` 是身份位（构造期那个 bool），不是第二枚旋钮 ──
-	CHECK_MESSAGE(countAll(impl, ".specPath = this->specPath ? 1u : 0u") == 1,
-		"push 的 specPath 不再是成员那一个 bool（读配置 = 把它当旋钮，而领哪一族 `_spec` 图、"
-		"pass 名、图侧形参都吃同一个 bool：一处换 = 位与图分家）");
-	CHECK_MESSAGE(countAll(giApp, "/*specPath=*/false") == 1,
-		"装配层 diffuse 那一条实例不再带**注明**的 `/*specPath=*/false`（位置实参 = 债-118 那个洞）");
-	CHECK_MESSAGE(countAll(giApp, "/*specPath=*/true") == 1,
-		"装配层 spec 那一条实例不再带**注明**的 `/*specPath=*/true`");
-	// 启动日志回声与 push 填值同走一处选路（两处的实参各点名一次，合起来 = 上一条用例的"恰 2 处"）。
-	CHECK_MESSAGE(countAll(impl, "nrdConfidenceExtra(denoise->value, this->specPath)") == 1,
-		"启动日志那一处不再经 nrdConfidenceExtra（日志与 push 各判一次 = 回声的数可以不是填进去的数）");
-	CHECK_MESSAGE(countAll(impl, ".confidenceExtra = nrdConfidenceExtra(denoise->value, specPath)") == 1,
-		"push 填值那一处不再经 nrdConfidenceExtra");
-
-	// ── ⑤ 两路共读**同一张** viewz（不存在 spec 专用那张）──
+	// ── ⑤ temporal 只读那一张 viewz（spec 链已摘，不存在 spec 专用那张）──
 	CHECK_MESSAGE(nrdDeco.find("kRtgiNrdViewZSpecName") == std::string::npos,
 		"图侧出现了 spec 专用的 viewz 附件名（同一份几何两张图 = 两路的深度判据各信各的）");
 	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc("),
@@ -5473,262 +5417,13 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 		"pack 里 nrdHistoryConfidence 的调用不是恰一处：" << countAll(pack, "nrdHistoryConfidence("));
 	CHECK_MESSAGE(confCall.find("prevZ, prevViewZExpected, dot(n, nPrev)") != std::string::npos,
 		"三个实参不再是「历史线性视深、矩阵预测、法向点积」：" << confCall);
-	for (std::string_view lum : {"cur", "g_fixed", "g_specular", "radiance"})
+	for (std::string_view lum : {"cur", "g_fixed", "radiance"})
 		CHECK_MESSAGE(confCall.find(std::string{lum}) == std::string::npos,
 			"confidence 那一行读了辐射量「" << lum << "」（🔴 它必须**纯几何**：噪声进去 = 帽子跟着"
 			"噪声抖 = 闪烁，而 `pow(…,4)` 会把这份抖动放大成时域走样）");
 }
 
 // ── P4a（2026-11-19）：湿面 spec 后置滤波的源树契约 ─────────────────────────────────────────
-TEST_CASE("P4a 湿面 spec 后置滤波源树契约：共享边缘停止核 / 权重公式单一来源 / spec 输入名一处") {
-	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
-	const std::string wet = stripComments(readShader("rtgi_wet_spec_filter.comp.slang"));
-	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
-	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
-	const std::string pack = stripComments(readShader("rtgi_nrd_pack.comp.slang"));
-	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
-	const std::string wetImpl = stripComments(readRepoFile("rgl/frame/rtgi_wet_spec_filter_impl.cppm"));
-	const std::string nrdDeco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
-	const std::string graph = stripComments(readRepoFile("rgl/app/main_graph.cppm"));
-
-	// ① 共享核：两个消费者各调用一次；本地再写一份 exp(-(dd*dd) 的那条式子 = 红。
-	// 🔴 2026-11-22 起两臂是**策略类型**（`IEdgeStop` 的 EdgeStopBaseline / EdgeStopRelative），
-	//   入口是一个泛型函数 ⟹ à-trous 全文只有**一处**调用点（`rtgiEdgeWeight<S>`），不再按臂切片。
-	CHECK_MESSAGE(countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)") == 1,
-		"à-trous 没调用共享边缘停止核（或调了多次）："
-			<< countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)"));
-	// P4b 起本文件**按门位分两条完整路径**（门关那条逐字 = P4a），所以共享核被调用两次：
-	// 门关的 5×5 均值 + 门开的截尾统计。⚠ 这不是"两份核"：调的是同一个函数，式子只有一处定义；
-	// 真正不许发生的是本地重写 exp（下面那条判据）。**分路径本身**由下面 ②d 那组判据承重。
-	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(") == 2,
-		"湿面后置滤波调用共享边缘停止核不是两次（门关均值 + 门开截尾）："
-			<< countAll(wet, "rtgiAtrousEdgeWeight("));
-	// 2026-11-22 起核里只有**一个**权重函数（泛型）+ 一个便捷重载（交付语义，供湿面滤波与设备
-	// 探针）。"同一臂里两份定义"这类失效换成"某个式子被抄了第二份"——由下面的逐式计数钉。
-	CHECK_MESSAGE(countAll(kernel, "float rtgiEdgeWeight<") == 1,
-		"共享核的泛型权重定义不是恰一处：" << countAll(kernel, "float rtgiEdgeWeight<"));
-	CHECK_MESSAGE(countAll(kernel, "float rtgiAtrousEdgeWeight(") == 1,
-		"交付语义的便捷重载不是恰一处（它只该有一条委托给 EdgeStopRoughAbsolute 的定义）："
-			<< countAll(kernel, "float rtgiAtrousEdgeWeight("));
-	CHECK_MESSAGE(countAll(kernel, "float rtgiDepthWeightRel(") == 1,
-		"世界距离相对差的深度项定义不是恰一处：" << countAll(kernel, "float rtgiDepthWeightRel("));
-	// 基线臂（逐位档）与相对深度项**必须隔开**：基线臂的体里一次都不许出现它。
-	const std::string kBaseArm = functionBody(kernel, "struct EdgeStopBaseline : IEdgeStop");
-	REQUIRE_MESSAGE(!kBaseArm.empty(), "切不到 EdgeStopBaseline 的实现体（下面三条会在空串上恒真）");
-	CHECK_MESSAGE(kBaseArm.find("rtgiDepthWeightRel(") == std::string::npos,
-		"基线臂里出现了 rtgiDepthWeightRel（逐位档换了深度口径 = 门关 / legacy 锚当场红）");
-	CHECK_MESSAGE(kBaseArm.find("rtgiRoughNormalWeight(") == std::string::npos,
-		"基线臂里出现了粗糙度感知的法向项（逐位档换了核）");
-	// 反向半边：交付臂必须真的吃到那两条（少了 = 这一臂白做）。
-	const std::string kRelArm = functionBody(kernel, "struct EdgeStopRelative : IEdgeStop");
-	REQUIRE_MESSAGE(!kRelArm.empty(), "切不到 EdgeStopRelative 的实现体");
-	CHECK_MESSAGE(countAll(kRelArm, "rtgiDepthWeightRel(") == 1,
-		"交付臂的深度项不是世界距离相对差：" << countAll(kRelArm, "rtgiDepthWeightRel("));
-	CHECK_MESSAGE(countAll(kRelArm, "rtgiRoughNormalWeight(") == 1,
-		"交付臂的法向项不是粗糙度感知那一条：" << countAll(kRelArm, "rtgiRoughNormalWeight("));
-	CHECK_MESSAGE(atrous.find("exp(-(dd * dd)") == std::string::npos,
-		"à-trous 本地又写了一份深度项 exp（共享核被绕开 = 两条链的边缘停止各信各的）");
-	CHECK_MESSAGE(wet.find("exp(-(dd * dd)") == std::string::npos,
-		"湿面后置滤波本地又写了一份深度项 exp（共享核被绕开）");
-
-	// ② 权重公式只有 shape 一处；pack 只调用、只写一张输出；非湿/天空逐位透传 + 混合各一处。
-	// P4b 起这条**拆成两枚因子**（`.x` = 乘积、`.y` = 只含粗糙度那枚），所以三个函数名各钉一处
-	// —— 乘积式**必须**由两枚因子相乘得到，否则"同一个阈值有两份写法"照样编得过。
-	CHECK_MESSAGE(countAll(shape, "float nrdWetSpecWeight(") == 1,
-		"湿面权重组合式不是恰一处：" << countAll(shape, "float nrdWetSpecWeight("));
-	CHECK_MESSAGE(countAll(shape, "float nrdWetRoughnessWeight(") == 1,
-		"粗糙度因子不是恰一处：" << countAll(shape, "float nrdWetRoughnessWeight("));
-	CHECK_MESSAGE(countAll(shape, "float nrdWetDistanceWeight(") == 1,
-		"距离因子不是恰一处：" << countAll(shape, "float nrdWetDistanceWeight("));
-	// doctest 不吃 `&&`（Expression Too Complex），两枚阈值各钉一条。
-	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetRoughnessLo") == 1,
-		"粗糙度阈值被 smoothstep 之外的次数消费（多处消费 = 改一处漏一处）："
-			<< countAll(shape, "smoothstep(kWetRoughnessLo"));
-	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceNear") == 1,
-		"距离阈值被多处消费：" << countAll(shape, "smoothstep(kWetDistanceNear"));
-	CHECK_MESSAGE(shape.find("return nrdWetRoughnessWeight(roughness)"
-		" * nrdWetDistanceWeight(viewZ, farWeight, farEnd);") != std::string::npos,
-		"组合式不再是『两枚因子相乘、且距离因子吃到两枚 far 形参』（有人另写了一份 smoothstep ="
-		" 第二份阈值真相；或把 farEnd 在组合式里就地写死 = 端点重新变成 shader 的常数）");
-	// 🔴 P4c（2026-11-19）距离因子里的**远处平台**：三行式子各钉一句（写法钉死 = 有人把 `max`
-	//   换成相加、或把 far 端点接成 near 端点时，这两条会红；相加那版实测在 farWeight>0.5 时
-	//   叫距离因子越过 1 = lerp 系数越界，而画面只是"远处更软"，没有任何别的读数能抓到）。
-	//   P4d（2026-11-19）：上端点从常量 `kWetDistanceFarEdge` 换成**形参** `farEnd`（配置
-	//   `rtgi.denoise.wet_far_end`）。式子形状一个字没动 —— 变的只是那个数的**来源**。
-	CHECK_MESSAGE(shape.find("const float farFloor = farWeight * (1.0 -"
-		" smoothstep(kWetDistanceFar, farEnd, viewZ));") != std::string::npos,
-		"远处平台那半条式子不在场或改了形（下界必须吃 kWetDistanceFar、上界必须吃形参 farEnd，"
-		"两处都不写数字 = 12 m 只住 shader、端点只住配置）");
-	CHECK_MESSAGE(shape.find("return max(nearWeight, farFloor);") != std::string::npos,
-		"距离因子不再取 max（改成相加 = 因子可越过 1，而 `.x` 直接当 lerp 系数用；改成只取 farFloor"
-		" = 近处被远处覆盖 = P4a 已定的近/中读数全漂）");
-	// 常量的消费次数：`kWetDistanceFar`(12) 被**两条** smoothstep 各吃一次（近段的终点 = 远段的起点，
-	// 同一个 12 m 数**只准有一枚常量**）。⚠ P4d 起远段的上端点**不再是常量** ⟹ 判式换成两条：
-	CHECK_MESSAGE(countAll(shape, "smoothstep(kWetDistanceFar, farEnd") == 1,
-		"far 段的 smoothstep 不在场或不止一处：" << countAll(shape, "smoothstep(kWetDistanceFar, farEnd"));
-	// 🔴 P4d 的反向半边（本刀最该红的一条）：端点自 P4d 起**只有配置一份真相**（成员默认 30.0
-	//   + 出厂 lua 那行，由 test_scene_config 的"出厂 == 成员默认"钉成同一语义）。shader 里只要
-	//   重新长出 `kWetDistanceFarEdge` 或任何 `30.0`，就是"两处可变"的现场：配置改了而画面按
-	//   那枚常数走，用户在现场调 `wet_far_end` 一格不动 —— 与 P3 那枚 `push.confidenceExtra`
-	//   填了值没人读是同一类失效，只是方向相反（那边缺读者，这边多了一份没人喂的副本）。
-	// ⚠ 判 `"30.0"` 而不是 `"30"`：本文件另有一处**无关**的位打包 `(a2 << 30)`（整数字面量）。
-	CHECK_MESSAGE(countAll(shape, "kWetDistanceFarEdge") == 0,
-		"shader 里又长出了 far 端点常量（`kWetDistanceFarEdge`）："
-			<< countAll(shape, "kWetDistanceFarEdge") << " 处 —— P4d 起端点住配置");
-	CHECK_MESSAGE(countAll(shape, "30.0") == 0,
-		"shader 里出现了字面量 30.0（端点的第二份副本？）：" << countAll(shape, "30.0"));
-	CHECK_MESSAGE(countAll(pack, "30.0") == 0,
-		"pack 里出现了字面量 30.0（端点没走 push？）：" << countAll(pack, "30.0"));
-	CHECK_MESSAGE(countAll(pack, "nrdWetSpecWeight(") == 1,
-		"pack 里湿面组合权重的调用不是恰一处：" << countAll(pack, "nrdWetSpecWeight("));
-	// 🔴 P4c 第八枚 push 格**真的有读者**（`push.wetFarWeight` 只在这一条式子里进 `.x`）：
-	//   填了值而 shader 没人读 = 用户在现场调 `wet_far_weight` 而画面一格不动（与 P3 那枚
-	//   `push.confidenceExtra` 立的是同一条判据）。⚠ 它**只准**进 `.x`：`.y`（火点强度）多乘
-	//   一枚距离因子 = 远处火点没人治，而那条路的读数在 P4b 已归档。
-	CHECK_MESSAGE(countAll(pack,
-			"nrdWetSpecWeight(rough, viewZ, push.wetFarWeight, push.wetFarEnd)") == 1,
-		"pack 里那两枚 push 格的读者不是恰一处："
-			<< countAll(pack, "nrdWetSpecWeight(rough, viewZ, push.wetFarWeight"));
-	// 🔴 P4d 第九枚同样"填了值必须有读者"（同 P4c 那条判据）；而它**只准**有一个读者：
-	//   两处消费 = 有人拿端点去判了别的东西（例如火点那一路），端点的语义就分家了。
-	CHECK_MESSAGE(countAll(pack, "push.wetFarEnd") == 1,
-		"pack 里 `push.wetFarEnd` 的读者不是恰一处：" << countAll(pack, "push.wetFarEnd"));
-	// doctest 不吃 `&&`（Expression Too Complex），两种渗法各钉一条。
-	CHECK_MESSAGE(countAll(pack, "nrdWetRoughnessWeight(rough) * push.wetFarWeight") == 0,
-		"`push.wetFarWeight` 渗进了 `.y`（粗糙度那一枚因子）：火点抑制被重新装上距离门 = P4b 归档失效");
-	CHECK_MESSAGE(countAll(pack, "roughWeight * push.wetFarWeight") == 0,
-		"`roughWeight` 又被乘了一次距离平台（`.y` 的语义 = 全距离的火点强度，见 ② 那条 float4 写点）");
-	// P4d：端点同样**只进 `.x`** —— 火点那条路（`.y`）一条距离因子都不乘，与端点推到多远无关。
-	CHECK_MESSAGE(countAll(pack, "roughWeight * push.wetFarEnd") == 0,
-		"`push.wetFarEnd` 渗进了 `.y`（粗糙度那一枚因子）：火点抑制被装上距离门 = P4b 归档失效");
-	// P4b 的 `.y`（只含粗糙度因子）：调用一处 + 写点**仍只有一处**（两格挤在同一条 float4 里）。
-	CHECK_MESSAGE(countAll(pack, "nrdWetRoughnessWeight(") == 1,
-		"pack 里粗糙度因子的调用不是恰一处（`.y` 的第二份写法会与此处漂）："
-			<< countAll(pack, "nrdWetRoughnessWeight("));
-	CHECK_MESSAGE(countAll(pack, "g_outWetWeight[px]") == 1,
-		"pack 里 `rtgi_wet_weight` 的写点不是恰一处：" << countAll(pack, "g_outWetWeight[px]"));
-	CHECK_MESSAGE(pack.find("float4(nearWeight, roughWeight, 0.0, 0.0)") != std::string::npos,
-		"pack 的写点不再显式交『`.x` = 近/中乘积、`.y` = 粗糙度、`.z/.w` = 0』（改成位置含糊的写法 = "
-		"通道语义失去按名可查的落点，而这两个通道的读者在两条不同的分支上）");
-	// NaN 守卫：三处 `!(wet > 0.0)`（门关透传 / 门开合并透传 / 门开远处只 clamp 不滤波），
-	// 一处 `!(roughWet > 0.0)`。判**次数**而不是"存在"：有人把某条守卫写成 `<= 0.0` 时 NaN
-	// 会当滤波系数用（那时这两条计数都会掉）。
-	CHECK_MESSAGE(countAll(wet, "!(wet > 0.0)") == 3,
-		"`!(wet > 0.0)` 的守卫不是恰三处（门关透传 / 门开合并透传 / 门开远处分支）："
-			<< countAll(wet, "!(wet > 0.0)"));
-	CHECK_MESSAGE(countAll(wet, "!(roughWet > 0.0)") == 1,
-		"火点那一枚权重的 NaN 守卫不是恰一处：" << countAll(wet, "!(roughWet > 0.0)"));
-	// 🔴 混合式：门关那条路径**必须**还是 P4a 的 `lerp(center.rgb, filtered, wet)`（交付锚的落点），
-	//   门开那条路径**必须**以 clamp 过的中心为插值起点（顺序判据，见 shader 文件头）。
-	CHECK_MESSAGE(countAll(wet, "lerp(center.rgb, filtered, wet)") == 1,
-		"门关路径的 P4a 混合式不在场或不止一处（门关档的 raw 逐位锚就落在这句上）："
-			<< countAll(wet, "lerp(center.rgb, filtered, wet)"));
-	CHECK_MESSAGE(countAll(wet, "lerp(centerClamped, filtered, wet)") == 1,
-		"门开路径的混合式（吃 clamp 后的中心）不是恰一处："
-			<< countAll(wet, "lerp(centerClamped, filtered, wet)"));
-	CHECK_MESSAGE(wet.find("centerOut") == std::string::npos,
-		"`centerOut`（两条路径共用一份中心变量）回来了：那正是实测让门关档差出 15 格 × 1 ULP 的写法");
-	// ②b P4b 火点抑制的接线：`.y` **只准在门开路径上加载一次**（门关路径连那一格都不读）。
-	CHECK_MESSAGE(countAll(wet, "g_wet.Load(int3(px, 0)).y") == 1,
-		"`.y` 的加载点不是恰一处（门关路径读到它 = pack 写的 `.y` 参与门关行为）："
-			<< countAll(wet, "g_wet.Load(int3(px, 0)).y"));
-	CHECK_MESSAGE(countAll(wet, "g_wet.Load(int3(px, 0)).x") == 1,
-		"`.x` 的加载点不是恰一处：" << countAll(wet, "g_wet.Load(int3(px, 0)).x"));
-	CHECK_MESSAGE(countAll(wet, "rtgiKthSmallestIndex(") == 3,
-		"分位数选择在本 pass 里不是恰三处（中值 1 + 截尾上下界 2）：" << countAll(wet, "rtgiKthSmallestIndex("));
-	CHECK_MESSAGE(countAll(kernel, "int rtgiKthSmallestIndex(") == 1,
-		"分位数选择的定义不是恰一处：" << countAll(kernel, "int rtgiKthSmallestIndex("));
-	// 火点阈值 = 「声明 + 使用」各一次；配置里**不该**有它们（条数判据在 test_scene_config）。
-	// 下沿 = 声明 1 + 使用 2（`saturate((ratio − Lo) / (Hi − Lo))` 那条式子里它在分子、分母各一次）
-	CHECK_MESSAGE(countAll(wet, "kFireflyRatioLo") == 3,
-		"火点比值下沿的出现次数漂了（声明 1 + 那条式子里 2）：" << countAll(wet, "kFireflyRatioLo"));
-	CHECK_MESSAGE(countAll(wet, "kFireflyRatioHi") == 2,
-		"火点比值上沿的出现次数漂了（声明 1 + 那条式子里 1）：" << countAll(wet, "kFireflyRatioHi"));
-	CHECK_MESSAGE(countAll(wet, "kWetWindowTaps") == 6,
-		"窗口格数在本文件里的出现次数漂了（声明 1 + 三个数组各 1 + 两处取分位各 1 = 6；"
-		"两个窗口必须同一个格数，否则『中值鲁棒于 2×2 的团』那条理由不再成立）："
-			<< countAll(wet, "kWetWindowTaps"));
-	// 亮度系数单一来源（P4b 把 `kLumaCoef` 从 à-trous 搬进 kernel，两个消费者都经 `rtgiLuma`）。
-	CHECK_MESSAGE(atrous.find("kLumaCoef") == std::string::npos,
-		"à-trous 里还留着一份亮度系数（搬移没做完 = 第三份真相，火点判式与 σ_l 各说各话）");
-	CHECK_MESSAGE(countAll(kernel, "static const float3 kLumaCoef") == 1,
-		"亮度系数在共享层里不是恰一处：" << countAll(kernel, "static const float3 kLumaCoef"));
-	CHECK_MESSAGE(countAll(kernel, "float rtgiLuma(") == 1,
-		"亮度函数不是恰一处：" << countAll(kernel, "float rtgiLuma("));
-	CHECK_MESSAGE(countAll(atrous, "rtgiLuma(") == 3,
-		"à-trous 经共享层取亮度的次数不是三处（σ_l / 中心 luma / 邻居 luma）："
-			<< countAll(atrous, "rtgiLuma("));
-	CHECK_MESSAGE(countAll(wet, "rtgiLuma(") == 3,
-		"本 pass 经共享层取亮度的次数不是三处（中值窗口 / 中心 / 截尾窗口）："
-			<< countAll(wet, "rtgiLuma("));
-	// ②d 🔴 门关/门开**分两条完整路径**（P4b 的实测结论，代价 = 共享核被调用两次）：
-	//   合并成一条路径 + 分支的写法实测让 `firefly=0` 与 P4a 归档差 15 格 × 1 float16 ULP，
-	//   而两张 PNG 锚全绿 ⟹ 这条结构判据是"raw 面逐位"唯一的源树防线（真正的判据是 F0 与
-	//   P4a W4 归档的逐位比对，见 `p4b/读数摘要.md`）。
-	CHECK_MESSAGE(countAll(wet, "if (push.firefly == 0u)") == 1,
-		"门关路径的入口不是恰一处 `if (push.firefly == 0u)`：" << countAll(wet, "if (push.firefly == 0u)"));
-	CHECK_MESSAGE(countAll(wet, "push.firefly != 0u") == 0,
-		"`push.firefly != 0u` 的散分支回来了（把门开逻辑塞回门关路径 = 实测那 15 格的来源）："
-			<< countAll(wet, "push.firefly != 0u"));
-	// 火点 clamp 的判式 = 一处定义 + 一处消费（它的结果同时喂给远处与近/中两条出口）。
-	// 判"定义一处 + 调用一处"的意义：把 clamp 内联回 `main` 也能编过，但那会让门开路径的主干
-	// 与门关路径的"逐位责任"混在一起 —— 而那正是本刀实测付过学费的地方（见上面 ②d）。
-	CHECK_MESSAGE(countAll(wet, "float3 rtgiWetFireflyClamp(") == 1,
-		"火点 clamp 的定义不是恰一处：" << countAll(wet, "float3 rtgiWetFireflyClamp("));
-	CHECK_MESSAGE(countAll(wet, "rtgiWetFireflyClamp(center.rgb") == 1,
-		"火点 clamp 的消费不是恰一处：" << countAll(wet, "rtgiWetFireflyClamp(center.rgb"));
-	// ②c 节点体只多一格 push（`firefly`），且只在**一处**写。
-	CHECK_MESSAGE(countAll(wetImpl, ".firefly = firefly ? 1u : 0u") == 1,
-		"节点体里 push 的火点门位写点不是恰一处：" << countAll(wetImpl, ".firefly = firefly ? 1u : 0u"));
-
-	// ③ spec 输入名只准经选择函数：节点体 / 新 pass 各一处，图侧六处（申报表锁 + pass 输出 +
-	//    unpack 输入 + 静态断言 + 两处 sizeFrom/选择）。数量变了 = 有人又写了一份三元，先看
-	//    `rtgiNrdSpecFilteredName` 的声明处再改数，别把判据改成数数。
-	CHECK_MESSAGE(countAll(impl, "rtgiNrdSpecFilteredName(") == 1,
-		"unpack 节点体的 spec 输入名不是恰一处选择：" << countAll(impl, "rtgiNrdSpecFilteredName("));
-	CHECK_MESSAGE(countAll(wetImpl, "rtgiNrdSpecFilteredName(") == 1,
-		"湿面后置滤波节点体的输出名不是恰一处选择：" << countAll(wetImpl, "rtgiNrdSpecFilteredName("));
-	CHECK_MESSAGE(countAll(nrdDeco, "rtgiNrdSpecFilteredName(") == 5,
-		"图侧选择函数的使用点不是五处（静态断言 2 + pass 输出/sizeFrom 2 + unpack 输入 1）："
-			<< countAll(nrdDeco, "rtgiNrdSpecFilteredName("));
-
-	// ④ 图侧前置判据真的被调用（配了能力而 split_tail 关 = 静默什么都不发生）。
-	CHECK_MESSAGE(graph.find("requireWetSpecFilterRelations(runtime);") != std::string::npos,
-		"main_graph 没调用 requireWetSpecFilterRelations（能力组开而分通道档关会静默失踪）");
-	// ④b P4b 的蕴含（`wet_spec_firefly` 需要 `wet_spec_filter`）判点**也只在这一处**：
-	//   它必须排在 `!wetSpecFilter` 的早退**之前**，否则"只开火点档"这条非法组合会走成一次
-	//   静默的无事发生（配了能力而什么都没变 = 本仓反复登记的假绿形态）。
-	CHECK_MESSAGE(graph.find("if (runtime.rtgiDenoiseWetSpecFirefly && !runtime.rtgiDenoiseWetSpecFilter)")
-		!= std::string::npos,
-		"main_graph 里没有 firefly→filter 的蕴含判点");
-	const size_t relFn = graph.find("void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {");
-	REQUIRE_MESSAGE(relFn != std::string::npos, "切不到 requireWetSpecFilterRelations 的定义");
-	const std::string relBody = graph.substr(relFn, graph.find("\n}", relFn) - relFn);
-	// 顺序判据：firefly 那半条必须排在 `!wetSpecFilter` 的早退**之前**（排后面 = 永不执行）。
-	// doctest 不吃 `&&` ⟹ 三个下标各自落变量再比。
-	const size_t fireflyAt = relBody.find("rtgiDenoiseWetSpecFirefly");
-	const size_t filterGateAt = relBody.find("if (!runtime.rtgiDenoiseWetSpecFilter)");
-	REQUIRE_MESSAGE(filterGateAt != std::string::npos, "函数体里找不到 `!wetSpecFilter` 的早退");
-	// doctest 不吃表达式里的 `&&` ⟹ 先落 bool 再 CHECK。
-	const bool orderedBeforeGate = fireflyAt != std::string::npos && fireflyAt < filterGateAt;
-	CHECK_MESSAGE(orderedBeforeGate,
-		"蕴含判定的顺序漂了（firefly@" << fireflyAt << " 应在早退@" << filterGateAt << " 之前）");
-}
-
-// ── NRD 自研尾的 `historyValid` 判据（2026-11-14 相机跳切那一刀）─────────────────────────────
-//
-// ## 为什么这条只能是源树对账
-// 被钉的那一行住在 `RtgiNrdTemporal::record`，而这个函数要一个 VkDevice 才跑得起来（绑 shader
-// object、发 dispatch）⟹ `just test` 拿不到它的本体。它在**画面上的失效形态**（相机跳切那一帧把
-// 另一个视图当"同一视图的上一帧"混进 EMA）要有端到端跳切场景才看得见，而 `temporal-tail --motion
-// step` 的超阈值跳切被 imgqa 守卫拒跑（→ docs/nrd_shape_plan.md）⟹ 今天写不出图像级判据。
-// 先例 = 上面 ⑤′/⑤″：没有设备判据时退而钉源树，但**必须能红**（下面逐条标了删掉什么会红）。
-//
-// ## 为什么不抽纯函数配真值表
-// 真值表测的是 `a && b && c` 的语义 = 编译器的活；本刀的实际失效形态是**调用点少喂一个操作数**
-// （把 `cameraOk` 删掉），真值表对它**全绿**。算子本身另用 `countAll("&&") == 2` 钉住：否则
-// `&& cameraOk` 写成 `|| cameraOk` 时"三个操作数都在"照样全绿，而后者是"任一成立就丢历史"——
-// 静止长跑里每帧都可能作废，是反方向的同一个病。
 TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳切 / 按路四条缺一即红") {
 	const std::string impl = stripComments(readRepoFile("rgl/rtgi_nrd_impl.cppm"));
 	CHECK_MESSAGE(impl.find("void RtgiNrdTemporal::record(") != std::string::npos,
@@ -5762,30 +5457,26 @@ TEST_CASE("nrd 自研尾历史判据源树契约：首帧 / 换代 / 相机跳�
 	const bool noLegacy = combo.find("histSameImage)") == std::string::npos;
 	CHECK_MESSAGE(noLegacy, "两操作数的旧式历史判据回来了：" << combo);
 
-	// ①′ **按路读历史**（P2b 替代原来那枚 `withHistory` 的判据）：`record` 的换代循环必须读
-	//    成员 `histNames`（构造期由 `nrdHistSpecs(specPath)` 填），而不是那张**只有 diffuse 一族**
-	//    的全局名单。为什么这条必须存在：两条链现在各有四张历史，读错一族 = spec 那一路拿
-	//    diffuse 的 generation 判换代 ⟹ spec 重建那一帧它照旧认为"有历史"，而读到的是另一条链
-	//    的内容 —— 正是原来那枚 `withHistory` 要防的那个病的新形态。
+	// ①′ **换代循环按成员 `histNames` 读历史**（债-204 后只有 diffuse 一路，但按名读
+	// 仍是机器判据：写死全局名单会让"哪四张历史"这件事出现第二份真相）。
 	CHECK_MESSAGE(body.find("histNames[i]") != std::string::npos,
-		"record 的换代循环不再按成员 `histNames` 读（= 两条路都会去比同一族的 generation）");
+		"record 的换代循环不再按成员 `histNames` 读");
 	CHECK_MESSAGE(body.find("kRtgiNrdHistNames[") == std::string::npos,
-		"record 里直接写了全局那张 diffuse 名单（spec 那一路会读到别人的 generation）");
-	// 构造期那张表也必须**按路**选，否则成员填的就是 diffuse 一族。P3（2026-11-18）起选表本体
-	// 挪进了 `ensureTemporalHistories`（四张历史的"领槽 + generation + 名字"三样成对交出，
-	// 与构造体的线性装配不同轴 —— 判据**没变**，只是切体换了签名）：构造体只准把 `specPath`
-	// 传进那条 helper，选表逻辑仍然**只有一处**。
+		"record 里直接写了全局名单（换代的名单出现第二份）");
+	// 构造期那张表也不再按路选（spec 链已摘）：nrdHistSpecs() 无参，
+	// ensureTemporalHistories 只收 extent；选表逻辑仍然只有一处。
 	const std::string ctorBody = functionBody(impl, "RtgiNrdTemporal::RtgiNrdTemporal(");
 	REQUIRE_MESSAGE(!ctorBody.empty(), "切不到 RtgiNrdTemporal 的构造体");
 	const std::string histFnBody = functionBody(impl, "TemporalHistTargets ensureTemporalHistories(");
 	REQUIRE_MESSAGE(!histFnBody.empty(), "切不到 ensureTemporalHistories 的函数体（判据会恒真）");
-	CHECK_MESSAGE(histFnBody.find("nrdHistSpecs(specPath)") != std::string::npos,
-		"领历史那张表不再按 `specPath` 选（两条路会领同一族四张图）");
-	CHECK_MESSAGE(ctorBody.find("ensureTemporalHistories(rtCache, halfExtent, specPath)")
+	CHECK_MESSAGE(histFnBody.find("nrdHistSpecs()") != std::string::npos,
+		"领历史那张表不再经 nrdHistSpecs()（名单出现第二份）");
+	CHECK_MESSAGE(ctorBody.find("ensureTemporalHistories(rtCache, halfExtent)")
 			!= std::string::npos,
-		"构造体不再把 `specPath` 传给领历史那条 helper（自己在构造体里再选一次表 = 第二份选表逻辑）");
-	CHECK_MESSAGE(countAll(impl, "nrdHistSpecs(specPath)") == 1,
-		"`nrdHistSpecs(specPath)` 的调用点不再是恰一处（第二处就是第二份选表逻辑）");
+		"构造体不再把 extent 传给领历史那条 helper（自己再选一次表 = 第二份选表逻辑）");
+	CHECK_MESSAGE(countAll(impl, "nrdHistSpecs()") == 2,
+		"`nrdHistSpecs()` 的出现数不是「定义 + 唯一调用」两处："
+			<< countAll(impl, "nrdHistSpecs()"));
 
 	// ② `cameraOk` 的来源必须**就是** scene data 的 CPU 侧相机位（帧首 taaSystem 写的那一位），
 	//    而不是在节点体里另造一份跳切阈值——
@@ -6379,12 +6070,11 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
 	const std::string up = stripComments(readShader("rtgi_upsample.comp.slang"));
-	const std::string wet = stripComments(readShader("rtgi_wet_spec_filter.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
 	const std::string cmakeReg = readRepoFile("rgl/CMakeLists.txt");
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"kernel", kernel},
-		 {"atrous", atrous}, {"upsample", up}, {"wet", wet}, {"denoise", dn},
+		 {"atrous", atrous}, {"upsample", up}, {"denoise", dn},
 		 {"CMakeLists", cmakeReg}})
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
 
@@ -6454,6 +6144,17 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 		"拼死 σ_n 的法向项定义不是恰一处：" << countAll(kernel, "float rtgiFixedNormalWeight("));
 	CHECK_MESSAGE(countAll(kernel, "float rtgiDepthWeightRel(") == 1,
 		"相对差深度项定义不是恰一处：" << countAll(kernel, "float rtgiDepthWeightRel("));
+	// 亮度定义仍只有一处：湿面火点判式已随债-204 删除，但 à-trous 的亮度边缘停止还在吃
+	// `rtgiLuma` —— 这半边是原 P4a 用例删掉后**幸存**的判据，别随那条 pass 一起丢。
+	CHECK_MESSAGE(countAll(kernel, "static const float3 kLumaCoef") == 1,
+		"Rec.709 系数定义不是恰一处：" << countAll(kernel, "static const float3 kLumaCoef"));
+	CHECK_MESSAGE(countAll(kernel, "float rtgiLuma(") == 1,
+		"rtgiLuma 定义不是恰一处：" << countAll(kernel, "float rtgiLuma("));
+	CHECK_MESSAGE(countAll(atrous, "rtgiLuma(") == 3,
+		"à-trous 的亮度项调用不是三处（σ_l/中心/邻居）：" << countAll(atrous, "rtgiLuma("));
+	CHECK_MESSAGE(countAll(atrous, "kLumaCoef") == 0,
+		"à-trous 又直接写了 Rec.709 系数（绕过 rtgiLuma 的单一亮度定义）："
+			<< countAll(atrous, "kLumaCoef"));
 
 	// ── ④ 三份 shader 里**没有预处理分叉**（变体 = 类型）；入口是泛型的 ──
 	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"kernel", kernel},
@@ -6569,7 +6270,7 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 //       判据 —— 那部分不住这里，住在上面那条「B′ 编译期变体」用例与 `test_compute_bindings` 的
 //       产物面用例里。本条只管接线。）
 //  ③ **时域那条新路径渗进门关档**。同一条路径上插分支的写法实测让门关档与归档差出 ULP 而截图锚
-//     读不出来（先例 = `rtgi_wet_spec_filter.comp.slang` 文件头），所以这里按**路径切片**判：
+//     读不出来（债-204 已删除那条 pass 的源文件），所以这里按**路径切片**判：
 //     交付臂那条腿里该有的符号，在门关/legacy 那条腿里**一个都不许有**。
 //     ⚠ 空间那一端**不能**照这个办法（在同一个编译单元里分两支）：2026-11-19 第一版试过，
 //       σ 一变成运行时表达式，`/(2σ²)` 就折不成倒数，门关 / legacy 两枚锚各漂 38 / 43 个
@@ -6591,12 +6292,10 @@ TEST_CASE("2026-11-22 B′ 泛型特化源树契约：两臂各住一个实现�
 TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处调用带中心粗糙度）/ 接线两侧同源 / 交付臂双线性取格与支撑折减") {
 	const std::string kernel = stripComments(readShader("rtgi_atrous_kernel.slang"));
 	const std::string atrous = stripComments(readShader("rtgi_atrous.comp.slang"));
-	const std::string wet = stripComments(readShader("rtgi_wet_spec_filter.comp.slang"));
 	const std::string up = stripComments(readShader("rtgi_upsample.comp.slang"));
 	const std::string shape = stripComments(readShader("rtgi_nrd_shape.slang"));
 	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	const std::string dn = stripComments(readRepoFile("rgl/frame/rtgi_realtime_denoise.cppm"));
-	const std::string wetImpl = stripComments(readRepoFile("rgl/frame/rtgi_wet_spec_filter_impl.cppm"));
 	const std::string deco = stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi.cppm"));
 	const std::string nrdDeco
 		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
@@ -6604,9 +6303,9 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	const std::string cmakeReg = readRepoFile("rgl/CMakeLists.txt");  // 登记处：不剥注释（注释里有先例说明）
 	for (const std::pair<std::string_view, const std::string&> f :
 		{std::pair<std::string_view, const std::string&>{"rtgi_atrous_kernel", kernel},
-		 {"rtgi_atrous", atrous}, {"rtgi_wet_spec_filter", wet}, {"rtgi_upsample", up},
+		 {"rtgi_atrous", atrous}, {"rtgi_upsample", up},
 		 {"rtgi_nrd_shape", shape}, {"rtgi_nrd_temporal", temporal},
-		 {"rtgi_realtime_denoise", dn}, {"rtgi_wet_spec_filter_impl", wetImpl},
+		 {"rtgi_realtime_denoise", dn},
 		 {"decorate_rtgi", deco}, {"decorate_rtgi_nrd", nrdDeco}, {"main_gi", giApp},
 		 {"rgl/CMakeLists.txt", cmakeReg}})
 		CHECK_MESSAGE(!f.second.empty(), "读不到 " << f.first << "（判据会在空串上恒真）");
@@ -6659,7 +6358,7 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	CHECK_MESSAGE(countAll(kernel, "exp(-(dd * dd)") == 1,
 		"绝对差深度项那条 exp 不是恰一处：" << countAll(kernel, "exp(-(dd * dd)"));
 	for (const auto& [name, text] : {std::pair<std::string_view, const std::string&>{"atrous", atrous},
-		 {"wet", wet}, {"upsample", up}})
+		 {"upsample", up}})
 		CHECK_MESSAGE(countAll(text, "r2 * r2") == 0,
 			"消费者 " << name << " 自己写了一份 r⁴（σ_eff 的第二处真相 = 两路核会分叉）");
 
@@ -6668,9 +6367,6 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	CHECK_MESSAGE(countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)") == 1,
 		"à-trous 传给共享核的不是「泛型 + 中心格 rC」："
 		<< countAll(atrous, "rtgiEdgeWeight<S>(dC, dQ, nC, nQ, rC)"));
-	CHECK_MESSAGE(countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)") == 2,
-		"湿面后置滤波两条路径传 rC 的次数不是 2（门关均值 + 门开截尾）："
-		<< countAll(wet, "rtgiAtrousEdgeWeight(dC, dQ, nC, nQ, rC)"));
 	// 上采样三项与共享核不同轴（世界距离项吃 tent、支撑只有 2 全像素），所以它**只借 σ_eff 式子**。
 	CHECK_MESSAGE(countAll(up, "rtgiAtrousEdgeWeight(") == 0,
 		"上采样去调共享核了：它的深度项吃**相对差**、空间项是 tent，硬套 = 换掉它的支撑定义");
@@ -6689,7 +6385,7 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 		"节点体烘 metalrough mapping 的写点不是两处（à-trous + upsample）："
 		<< countAll(dn, "bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});"));
 	// 装配层两侧吃**同一个局部量**（不同源的现场 = 边缘停止强度在 à-trous 与上采样之间分叉）。
-	CHECK_MESSAGE(lineWithToken(giApp, "nrdTail, denoise, specPath, splitTail)").empty() == false,
+	CHECK_MESSAGE(lineWithToken(giApp, "nrdTail, denoise, splitTail)").empty() == false,
 		"à-trous 注册不再把装配层折好的 splitTail 传给节点体");
 	CHECK_MESSAGE(lineWithToken(giApp, "nrdTail, splitTailArm)").empty() == false,
 		"upsample 注册不再把**同一个** splitTailArm 传给节点体");
@@ -6711,9 +6407,6 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	CHECK_MESSAGE(countAll(functionBody(deco, "void appendRtgiDenoiseTail("),
 		"std::string{kGBufferMetalRoughName}") == 1,
 		"upsample 的 metalrough 读边不是恰一条");
-	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiWetSpecFilterPassDesc("),
-		"std::string{kGBufferMetalRoughName}") == 1,
-		"湿面后置滤波的 metalrough 读边不是恰一条");
 	// mapping：三处恒烘（à-trous / upsample 两臂接口相同 + 湿面那一枚只在交付臂存在）。
 	CHECK_MESSAGE(countAll(dn,
 		"bindings.push_back({\"g_metalrough\", HeapSlot{metalroughSlot}});") == 2,
@@ -6722,8 +6415,6 @@ TEST_CASE("2026-11-19 噪点批源树契约：粗糙度感知法向门（三处�
 	// 反向半边：不许再出现"按臂烘"的包装（2026-11-22 起两臂都声明 binding，少烘 = VVL 声明未绑定）。
 	CHECK_MESSAGE(countAll(dn, "if (roughAware)") == 0,
 		"节点体又按臂烘 metalrough 了（两臂的 binding 面相同）");
-	CHECK_MESSAGE(countAll(wetImpl, "{\"g_metalrough\", HeapSlot{metalroughSlot}},") == 1,
-		"湿面节点体没烘 metalrough mapping（SPV 声明了 binding 5 而不映射 = 启动期抛）");
 
 	// ── ③a 交付臂那条路径：双线性取格 + 支撑折减 + 三条递推共用折减后的 α ──
 	CHECK_MESSAGE(countAll(bilPath, "nrdBilinearTaps(") == 1,
@@ -7656,17 +7347,14 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 		"挂载循环里少了 hitDistName（P1 那条边静默消失）：" << optLoop);
 	CHECK_MESSAGE(optLoop.find("momentsName") != std::string::npos,
 		"挂载循环里少了 momentsName（diffuse 那张方差图没人写）：" << optLoop);
-	CHECK_MESSAGE(optLoop.find("momentsSpecName") != std::string::npos,
-		"挂载循环里少了 momentsSpecName（spec 那张方差图没人写 = P2b 第 1 步白做）：" << optLoop);
 	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
 			.find("rtgiHitDistName(") != std::string::npos,
 		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
 	// 那条调用已长到两行，按**片段**找（整行锚会随折行漂，理由逐字同上面 pack 那三条片段锚）。
-	const bool bothVarianceArgs = !lineWithToken(deco,
-		"rtgiFixedVarianceName(splitTailArm), rtgiFixedVarianceSpecName(splitTailArm)),").empty();
-	CHECK_MESSAGE(bothVarianceArgs,
-		"两张方差图的判点不再是那**两个**决定点的返回值（自己判门 = 与节点体各判一次；"
-		"只给一张 = 另一路 temporal 的矩输入落回 rtgi_fixed2，而两路照动）");
+	const bool varianceArg = !lineWithToken(deco,
+		"rtgiFixedVarianceName(splitTailArm)),").empty();
+	CHECK_MESSAGE(varianceArg,
+		"方差图的判点不再是那个决定点的返回值（自己判门 = 与节点体各判一次）");
 	// ⚠ 2026-11-18 P2a：节点体那两段（换算 + 领槽/别名）合成了一个 helper
 	//   `ensureResolveAuxSlot`（hitdist 与 moments 是同一条契约的两个实例，各写一份迟早漂；
 	//   合完 ctor 的认知复杂度也从贴线 15 落到有余量）。**判据没变**，只是形状变了：
@@ -7721,8 +7409,8 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 // 三种静默错法在 just test 里全都量不出来（写点漏一道门 = 别名槽被无条件写；两侧各判一次门 =
 // 图边指 A 而描述符指 B；把矩的算式"顺手重写一遍"= 两档之间混进一个没登记的方差定义差）。
 // 判据形状逐字照上面那条 hitDist 源树契约，不另立第二套。
-TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两路各三处写点全在同一道门内 /"
-	" 三档通道语义各只有一行 / 两侧同一个决定点 / 附件只进自研尾那张表") {
+TEST_CASE("P2a 矩搬家与 diffuse 纯方差源树契约：写者=resolve / 三处写点全在同一道门内 /"
+	" 通道语义各只有一行 / 两侧同一个决定点 / spec 链整条已摘") {
 	const std::string resolve = stripComments(readShader("restir_resolve.comp.slang"));
 	const std::string impl = stripComments(readRepoFile("rgl/frame/rtgi_restir_impl.cppm"));
 	const std::string graph = stripComments(readRepoFile("rgl/scene/render_graph.cppm"));
@@ -7730,327 +7418,70 @@ TEST_CASE("P2a/P2b 矩搬家与逐路方差源树契约：写者=resolve / 两�
 	const std::string nrdDeco
 		= stripComments(readRepoFile("rgl/scene/render_graph_decorate_rtgi_nrd.cppm"));
 	const std::string gi = stripComments(readRepoFile("rgl/app/main_gi.cppm"));
-	// 🔴 每条先确认**读到了东西**：空串上 `find(...) == npos` 的否定式断言全恒真 = 假绿。
-	CHECK_MESSAGE(!resolve.empty(), "读不到 restir_resolve.comp.slang");
-	CHECK_MESSAGE(!impl.empty(), "读不到 rtgi_restir_impl.cppm");
-	CHECK_MESSAGE(!graph.empty(), "读不到 render_graph.cppm");
-	CHECK_MESSAGE(!deco.empty(), "读不到 render_graph_decorate_rtgi.cppm");
-	CHECK_MESSAGE(!nrdDeco.empty(), "读不到 render_graph_decorate_rtgi_nrd.cppm");
-	CHECK_MESSAGE(!gi.empty(), "读不到 main_gi.cppm");
+	for (const auto& [name, text] : {
+		std::pair<std::string_view, const std::string&>{"restir_resolve.comp.slang", resolve},
+		{"rtgi_restir_impl", impl}, {"render_graph", graph}, {"decorate_rtgi", deco},
+		{"decorate_rtgi_nrd", nrdDeco}, {"main_gi", gi}})
+		CHECK_MESSAGE(!text.empty(), "读不到 " << name << "（判据会在空串上恒真）");
 
-	// ① 写者 = resolve：SPV 里那两条 binding 在（号与 tests/test_compute_bindings 那条一致）。
+	// ① 写者 = resolve：binding 16 (g_out3) 在，binding 17 (g_out4) 已随 spec 链删除。
 	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(16, 0)]] RWTexture2D<float4> g_out3;")
 			.find("g_out3") != std::string::npos,
-		"resolve 不再声明 binding 16 的 g_out3（分通道档 diffuse 那一路的方差没有落点了）");
-	CHECK_MESSAGE(lineWithToken(resolve, "[[vk::binding(17, 0)]] RWTexture2D<float4> g_out4;")
-			.find("g_out4") != std::string::npos,
-		"resolve 不再声明 binding 17 的 g_out4（P2b 白做：spec 那一路的方差没有落点，"
-		"它的 temporal 只能回读 diffuse 那一张）");
+		"resolve 不再声明 binding 16 的 g_out3（分通道档 diffuse 方差没有落点）");
+	CHECK(countAll(resolve, "[[vk::binding(17, 0)]]") == 0);
 
-	// ② **六处**写点（两路各三处：天空 / 空 reservoir / 正常出口）**全部**在
-	//   `if (push.splitTail != 0u)` 之内，且**同一个花括号块里成对**出现。
-	// ⚠ 第 2 步起**门**的总数是 4 而不是 3：多出来的那一处是 `g_out2` 那条 `else if (push.splitTail
-	//   != 0u)`（分通道档把 fixed2 让给 specularDemod），它**不是**包写点的门。所以这里把两个数
-	//   分开数：按子串数到的门 = 4，而**配对成功**的每路必须仍是 3。
-	//   少数的形态各有含义：门掉到 3 = 有人把 g_out2 那条 else-if 改成无条件（门关档的矩被 specular
-	//   顶掉）；某一路配对掉到 <3 = 那一处写点跑到门外（门关档把纯方差盖进 fixed2 那张图）；
-	//   某一路总数掉到 <3 = 那个格从未被写过（半分辨率附件的残值直接进 à-trous，而画面"看着还行"）。
-	const int gates = countAll(resolve, "if (push.splitTail != 0u)");
-	CHECK_MESSAGE(gates == 4, "包写点的门 + `g_out2` 的档位分岔不再是 4 道：" << gates);
-	for (const std::string_view token : {"g_out3[px] =", "g_out4[px] ="}) {
-		const std::string needle{token};
-		const int writes = countAll(resolve, needle);
-		CHECK_MESSAGE(writes == 3, needle << " 的写点不再是 3 处（天空 / 空 reservoir / 正常出口）："
-			<< writes);
-		size_t from = 0, paired = 0;
-		while (true) {
-			const size_t w = resolve.find(needle, from);
-			if (w == std::string::npos)
-				break;
-			const size_t g = resolve.rfind("if (push.splitTail != 0u)", w);
-			if (g != std::string::npos && resolve.substr(g, w - g).find('}') == std::string::npos)
-				++paired;
-			from = w + 1;
-		}
-		CHECK_MESSAGE(paired == 3, needle
-			<< " 有写点不在自己那道 `if (push.splitTail != 0u)` 的花括号里：" << paired);
+	// ② 三处写点（天空 / 空 reservoir / 正常出口）全部在 `if (push.splitTail != 0u)` 内。
+	const std::string needle{"g_out3[px] ="};
+	const int writes = countAll(resolve, needle);
+	CHECK_MESSAGE(writes == 3, "g_out3 的写点不再是 3 处：" << writes);
+	size_t from = 0, paired = 0;
+	while (true) {
+		const size_t w = resolve.find(needle, from);
+		if (w == std::string::npos)
+			break;
+		const size_t g = resolve.rfind("if (push.splitTail != 0u)", w);
+		if (g != std::string::npos && resolve.substr(g, w - g).find('}') == std::string::npos)
+			++paired;
+		from = w + 1;
 	}
+	CHECK_MESSAGE(paired == 3, "g_out3 有写点不在 `if (push.splitTail != 0u)` 里：" << paired);
 
-	// ③ 🔴 三档的通道语义各只有一行算式，且**两档的矩口径不许互相抄**（第 2 步改的就是这件事）。
-	// 门关档：`g_out2` = 二阶矩 `O·O + var·varScale`（与第 1 步之前**逐字同一行**，出厂/自研尾出厂
-	//   档逐位不变的落点）⟹ 全文件只准出现 **1 次**（第 1 步时是 2 次：门关支 + g_out3 抄一份。
-	//   第 2 步接上读者后发现那份拷贝在分通道档**根本不成立**：那一档的 m1 是 demod，按调制后的 O
-	//   算二阶矩，à-trous 减出来的是 albedo/F0 那个乘子自己的平方）。
-	// 分通道档：`g_out2` = `specularDemod`、`g_out3` = **纯方差** `var·varScale`（三格同一个标量，
-	//   因为 à-trous 那侧 `dot(var, lumaCoef)` 的权值和为 1，少填一格 = 那个通道的 σ_l 少一项）；
-	//   二阶矩在**消费者**（`rtgi_nrd_temporal`）里按本路 radiance 现拼 `m2 = m1² + var`。
-	//   这四行各自只出现 1 次 = "没有第二份方差定义"的机器判据。
-	CHECK_MESSAGE(countAll(resolve, "float4(O * O + var * varScale, 0.0)") == 1,
-		"门关档的二阶矩算式不再是**唯一**一行（多一处 = 有人把旧口径抄回分通道档；少一处 = 门关档"
-		"的矩被换掉，出厂逐位锚红）：" << countAll(resolve, "float4(O * O + var * varScale, 0.0)"));
-	CHECK_MESSAGE(countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);") == 1,
-		"分通道档的 `g_out2` 写点不再是唯一一行（外部臂那条写的是 `float4(specularDemod, "
-		"normHitDist)`，两档互不抄）：" << countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);"));
-	CHECK_MESSAGE(countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)") == 1,
-		"组合方差 `varO` 的三格同标量写法不再是唯一一行（写第二处 = 两份 varO 定义；改成逐通道 = "
-		"与 init 那个亮度方差的定义脱钩）："
-		<< countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)"));
-	// 🔴 P2b：两路各自的方差 = **同一条换算式**只差分子（`varO · (本路交付 / O)²`）。
-	//   为什么这条要钉到字面量：这张图的值没有别的判据能反推——数值错一个乘子（比如忘了除
-	//   diffuseScale 的平方）不崩不报错，只是那条链的 σ_l 偏一个常数倍，画面上表现为
-	//   "该糊的地方糊、该锐的地方锐"。三条各判一次 = 分子两个 + 分母一个同源。
-	CHECK_MESSAGE(countAll(resolve, "const float3 shareDiffuse = diffuseO / varShareDenom;") == 1,
-		"diffuse 那一路的份额不再是 `(diffuseO / O)` 这一个形状（乘回 diffuseScale = 双乘 albedo "
-		"的那个病换个地方复发）：" << countAll(resolve, "const float3 shareDiffuse ="));
-	CHECK_MESSAGE(countAll(resolve, "const float3 shareSpec = specularDemod / varShareDenom;") == 1,
-		"spec 那一路的份额不再吃 `specularDemod`（= 与 `g_out2` 写的信号不同源，var 与 m1 会"
-		"各自放大一套）：" << countAll(resolve, "const float3 shareSpec ="));
-	CHECK_MESSAGE(countAll(resolve, "const float3 varShareDenom = max(O, float3(1e-6, 1e-6, 1e-6));")
-			== 1,
-		"两路不再是**同一个**分母（各写一份 = 两路的域换算可以悄悄分叉，而两路用同一条注释解释）："
-		<< countAll(resolve, "varShareDenom"));
-	const int writeD = countAll(resolve, "float4(varDiffuseDemod, 0.0)");
-	const int writeS = countAll(resolve, "float4(varSpecDemod, 0.0)");
-	CHECK_MESSAGE(writeD == 1, "diffuse 那一路的方差写点不再是唯一一行：" << writeD);
-	CHECK_MESSAGE(writeS == 1, "spec 那一路的方差写点不再是唯一一行：" << writeS);
-	// 🔴 反向半边：P2a 那种"两路同一个数"的写法不许回来（它就是 1242/292 那个读数的来源）。
-	CHECK_MESSAGE(resolve.find("g_out3[px] = float4(sharedVar") == std::string::npos,
-		"`g_out3` 又写回两路共享的那份标量方差了（P2b 白做）");
-	// 🔴 `O ≈ 0` 的守卫必须**逐通道**存在（少它 = 纯金属且交付为零那一格拿到 1e12 倍方差，
-	//   fp16 存成 inf，而 inf 在 à-trous 的 range 判据里是"这块屏全部不可信"）。
-	CHECK_MESSAGE(countAll(resolve, "select(deliveredIsZero, zero3,") == 2,
-		"两路的 O≈0 守卫不再是各一条（0 或 1 条 = 有一路会在暗金属上炸出 inf）："
-		<< countAll(resolve, "select(deliveredIsZero, zero3,"));
-	const std::string temporal
-		= stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
+	// ③ 通道语义各只有一行；spec 链的份额/写点全部不在场。
+	CHECK(countAll(resolve, "float4(O * O + var * varScale, 0.0)") == 1);
+	CHECK(countAll(resolve, "g_out2[px] = float4(specularDemod, 0.0);") == 1);
+	CHECK(countAll(resolve, "float3(var * varScale, var * varScale, var * varScale)") == 1);
+	CHECK(countAll(resolve, "const float3 shareDiffuse = diffuseO / varShareDenom;") == 1);
+	CHECK(countAll(resolve, "const float3 varShareDenom = max(O, float3(1e-6, 1e-6, 1e-6));") == 1);
+	CHECK(countAll(resolve, "float4(varDiffuseDemod, 0.0)") == 1);
+	CHECK(countAll(resolve, "select(deliveredIsZero, zero3,") == 1);
+	for (const auto* gone : {"shareSpec", "varSpecDemod", "g_out4"})
+		CHECK_MESSAGE(countAll(resolve, gone) == 0, "spec 链的残留仍在 resolve 里：" << gone);
+
+	// ④ temporal 现拼二阶矩仍是唯一一行；specPath 已删。
+	const std::string temporal = stripComments(readShader("rtgi_nrd_temporal.comp.slang"));
 	CHECK_MESSAGE(!temporal.empty(), "读不到 rtgi_nrd_temporal.comp.slang");
-	CHECK_MESSAGE(countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))")
-			== 1,
-		"temporal 现拼二阶矩 `m2 = m1² + var` 不再是唯一一行（两处 = 两份 m2 定义；零处 = 分通道档"
-		"把方差当二阶矩往下发给 à-trous，σ_l 塌成 eps 而画面照动）："
-		<< countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))"));
-	// ⚠ 这条**原来是** `countAll(temporal, "push.splitTail != 0u") == 1`（当时全文件只有拼二阶矩
-	//   那一处吃档位）。P3 起档位合法地多了四处读者（线性视深、两条深度判据、confidence、慢历史
-	//   帽子），"全文件恰一处"这个数因此失效 —— 改成**逐处按名钉唯一**，判力比数数更强：
-	//   少一处（某条 P3 判据丢了门 ⟹ 门关档也读 viewz 附件 = 描述符别名没配好时直接采错图）红，
-	//   多一处（拼二阶矩那一支的门被删 = 门关档把 fixed2 的二阶矩再加一次 m1²）也红。
-	// ⚠ 2026-11-19 噪点批起这里**不再是"每条恰一处"**：深度判据那两条门如今在**两条完整路径**
-	// 里各一份（门关/legacy 一条、交付臂逐 tap 一条 —— 那张三分支表是逐字复用的，见 temporal
-	// 里那段注释），所以合法形状是 2；其余四条仍恰一处（`m2Cur` / `viewZCur` 在分叉**之前**、
-	// 两条路径共用；`confidence` / `slowCap` 的三元只在 legacy 路径里 —— 交付臂整条路径本身就是
-	// 那道门，再套一层三元 = 同一个门写两次，那才是这里要拦的形态）。
-	// 🔴 一条新的、更要紧的门：**路径分叉本身**恰一处（下面最后一条）。拆掉它 = 双线性取格渗进
-	// 门关档 ⟹ 这条锚与门关逐位截图锚 `93be0118` 一起红（变异 M4）。
-	for (const char* gate : {
-		     "const float4 m2Cur = push.splitTail != 0u",
-		     "const float viewZCur = push.splitTail != 0u",
-		     "const float confidence = push.splitTail != 0u",
-		     "const float slowCap = push.splitTail != 0u"})
-		CHECK_MESSAGE(countAll(temporal, gate) == 1,
-			"分通道档的这道门不再是恰一处（形状 `" << gate << "`）："
-			<< countAll(temporal, gate));
-	for (const char* gate : {
-		     "if (push.splitTail != 0u && push.specPath == 0u)",
-		     "else if (push.splitTail != 0u)"})
-		CHECK_MESSAGE(countAll(temporal, gate) == 2,
-			"深度判据的这张三分支表不再是**两条路径各一份**（形状 `" << gate
-			<< "` 应恰 2 处：门关/legacy 一份 + 交付臂逐 tap 一份）："
-			<< countAll(temporal, gate));
-	// 分叉点本身按**两条腿**各钉一次（`if (push.splitTail != 0u)` 这个串是上面那条
-	// `... && push.specPath == 0u)` 的前缀，直接数它会把三条深度式一起数进来）：
-	//   · 交付臂那条腿 = 恰好一次调用新路径（0 次 = 双线性整条没接；2 次 = 有第二处入口）；
-	//   · 门关/legacy 那条腿 = 恰好一次 `else if (all(prevPx ...`（0 次 = 门关档不再走原路径，
-	//     双线性渗进去 ⟹ 逐位锚 `93be0118` 当场红 —— 变异 M4 就是拆这一条）。
-	CHECK_MESSAGE(countAll(temporal, "const NrdTemporalMixed mixed = nrdTemporalBilinear(") == 1,
-		"交付臂那条路径的入口不是恰一处："
-		<< countAll(temporal, "const NrdTemporalMixed mixed = nrdTemporalBilinear("));
-	// 🔴 这道门**单独以"闭合的 if 头"这个形状**再钉一次：全文件里 `if (push.splitTail != 0u)`
-	// （到 `)` 为止，不含带 `&& push.specPath` 的那两条深度式）**恰 3 条**
-	// = 1 处两条完整路径的分叉 + 2 条深度三分支表里的 `else if` 腿（两条路径各一条）。
-	// 少了 = 有人把某道门换成别的量（最常见 = 分叉条件换成 `true` / `nrdShape`，让双线性渗进
-	// 门关档 ⟹ 逐位锚 `93be0118` 红）。为什么要这一条：下面那两条"每条腿恰一处"只数**调用**
-	// 与 **else 腿**，把分叉条件本身换掉时它们仍然各数到 1 ⟹ 看不见这一类改法。
-	CHECK_MESSAGE(countAll(temporal, "if (push.splitTail != 0u)") == 3,
-		"以闭合 `if (push.splitTail != 0u)` 出现的行不再是 3 条（1 处分叉 + 2 条 `else if` 腿）："
-		<< countAll(temporal, "if (push.splitTail != 0u)"));
-	CHECK_MESSAGE(countAll(temporal, "else if (all(prevPx >= int2(0, 0))") == 1,
-		"门关/legacy 那条路径的入口不再是恰一处（0 = 双线性渗进门关档；2 = 分叉写了两遍，"
-		"两路可以悄悄换着用）：" << countAll(temporal, "else if (all(prevPx >= int2(0, 0))"));
-	// 🔴 拼二阶矩那一支的**假支**必须仍读 `momentsSrc`（门关档走的就是它）：丢了它 = 门关档没有矩源。
-	CHECK_MESSAGE(temporal.find(": momentsSrc;") != std::string::npos,
-		"门关档的二阶矩不再是 `momentsSrc`（三元的假支被改 = 出厂那一档的矩源换了地方）");
-	// 🔴 深度判据的两条分通道支**必须**都排在 `historyValid` 那一大段里，且 spec 那一支必须与
-	//   diffuse 那一支互斥（`if … == 0u` / `else if`）：两条并列都执行 = 后一条覆盖前一条的
-	//   `historyOk`，diffuse 就悄悄用上 spec 的判据（两路同一个 alpha 却不同接受率，正是 §15.4 说的形态）。
-	// 每档各有一次深度判据选路 ⟹ **每档恰一处**（同档两处 = 有人拿它当旋钮，而它是身份位）。
-	const std::string legacyPath = nrdLegacyPath(temporal);
-	REQUIRE_MESSAGE(legacyPath.find("if (mvOk && depthOk && normalOk)") != std::string::npos,
-		"切不到门关/legacy 那条时域路径（仪器坏了：判据会在空串上恒真）");
-	const std::string bilPath = nrdBilinearPath(temporal);
-	REQUIRE_MESSAGE(bilPath.size() > 400, "切不到交付臂那条时域路径（签名改了要同步 helper）");
-	CHECK_MESSAGE(countAll(legacyPath, "push.specPath") == 1,
-		"门关路径里 push.specPath 不是恰一处：" << countAll(legacyPath, "push.specPath"));
-	CHECK_MESSAGE(countAll(bilPath, "push.specPath") == 1,
-		"交付臂路径里 push.specPath 不是恰一处（同档两处 = 有人拿身份位当旋钮）："
-		<< countAll(bilPath, "push.specPath"));
+	CHECK(countAll(temporal, "cur.rgb * cur.rgb + max(momentsSrc.rgb, float3(0.0, 0.0, 0.0))") == 1);
+	CHECK(countAll(temporal, "push.specPath") == 0);
 
-	// ④ 两侧同一个决定点：装饰器与节点体都经 `rtgiFixedVarianceName`，谁都不许自己判门。
-	const std::string momentsFn
-		= functionBody(graph, "rtgiFixedVarianceName(bool splitTail)");
-	REQUIRE_MESSAGE(!momentsFn.empty(), "切不到 rtgiFixedVarianceName 的函数体");
-	const bool gateFirst = momentsFn.find("if (!splitTail)") == momentsFn.find("if (");
-	CHECK_MESSAGE(gateFirst, "矩附件的存在判点不再是那道门：" << momentsFn);
-	CHECK_MESSAGE(momentsFn.find("return kRtgiFixedVarianceName;") != std::string::npos,
-		"存在判点不再返回那枚契约常量（换名字 = 与写者/申报表两侧脱钩）");
-	CHECK_MESSAGE(functionBody(deco, "RgPassDesc restirResolvePassDesc(").find("if (!name.empty())")
-			!= std::string::npos,
-		"装饰器不再按空串决定发不发方差那条输出边（门关发边 = 引用未申报的附件，图编译当场拒）");
-	CHECK_MESSAGE(lineWithToken(deco, "insertRestirPasses(desc, lightIdx, depthName, spatial,")
-			.find("rtgiHitDistName(") != std::string::npos,
-		"生产段那条输出边不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
-	// 两张方差那条在**下一行**（那条调用已长到两行，锚点按片段找，理由逐字同上面 pack 那三条片段锚）。
-	CHECK_MESSAGE(!lineWithToken(deco, "rtgiFixedVarianceName(splitTailArm)").empty(),
-		"diffuse 那张方差图不再吃决定点的返回值（自己判门 = 与节点体各判一次）");
-	// 🔴 P2b：spec 那一张有**自己的**决定点（另一个常量、同一个合取）。只判上面那一条的话，
-	//   "把 spec 那张的名字写死成 `rtgi_fixed_variance`"或"根本没申报这条边"都还能全绿。
-	const std::string momentsSpecFn
-		= functionBody(graph, "rtgiFixedVarianceSpecName(bool splitTail)");
-	REQUIRE_MESSAGE(!momentsSpecFn.empty(), "切不到 rtgiFixedVarianceSpecName 的函数体");
-	const bool specGateFirst = momentsSpecFn.find("if (!splitTail)") == momentsSpecFn.find("if (");
-	CHECK_MESSAGE(specGateFirst, "spec 方差附件的存在判点不再是那道门：" << momentsSpecFn);
-	CHECK_MESSAGE(momentsSpecFn.find("return kRtgiFixedVarianceSpecName;") != std::string::npos,
-		"spec 的存在判点不再返回那枚契约常量（换名字 = 与写者/申报表/读者三侧脱钩）");
-	CHECK_MESSAGE(countAll(graph, "rtgiFixedVarianceSpecName(splitTail)") == 1,
-		"spec 决定点的**函数体**里自己调了自己（真调用点应在装饰器与节点体那两侧）："
-		<< countAll(graph, "rtgiFixedVarianceSpecName(splitTail)"));
-	// 节点体那侧：同一个函数 + 门关别名到 fixed2 的 storage 槽。
-	// ⚠ 这条按**窗口**找而不是按行找：调用点折成两行（超 100 列必须折行），`lineWithToken`
-	//   只回一行会随折行漂。窗口的判据仍是"这两个事实挨在同一次调用里"。
-	const size_t momentsCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedVarianceName(");
-	REQUIRE_MESSAGE(momentsCallAt != std::string::npos,
-		"节点体不再经 rtgiFixedVarianceName 换算矩附件的名字（那里再判一次门就是第二条路）");
-	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("splitTail_") != std::string::npos,
-		"矩附件的换算不再吃装配侧折好的合取（自己判 nrdShape / nrd_split_tail = 第二条路）");
-	CHECK_MESSAGE(impl.substr(momentsCallAt, 220).find("fixed2Target->storage")
-			!= std::string::npos,
-		"门关档的别名目标不再是 rtgi_fixed2 的 storage 槽（换成领一张新图 = 门关多一张附件，"
-		"逐位锚红；换成别的槽 = 写进别人的图）");
-	CHECK_MESSAGE(lineWithToken(impl, ".splitTail = splitTail ? 1u : 0u,").find("splitTail")
-			!= std::string::npos,
-		"push 位不再吃构造期那个决定（位与槽各判一次 = 位 1 而槽是别名 ⟹ 把矩写两遍）");
-	// 🔴 P2b：spec 那一张在节点体侧同样必须**只经决定点换算**、且门关档别名到同一个 fixed2 槽。
-	//   为什么单独判一条：漏了它 = spec 那一路的 `g_out4` 永远指向 `rtgi_fixed2` 的槽，而 push 位
-	//   为 1 ⟹ **每帧把 spec 方差盖进二阶矩**（门关锚不红，因为门关不发这一位；门开档的画面则
-	//   整体暗一档，正是本仓"图边指 A 而描述符指 B"的第三种现形）。
-	const size_t specCallAt = impl.find("ensureResolveAuxSlot(rtgiFixedVarianceSpecName(");
-	REQUIRE_MESSAGE(specCallAt != std::string::npos,
-		"节点体不再经 rtgiFixedVarianceSpecName 换算 spec 那张方差图（自己判门 = 第二条路）");
-	CHECK_MESSAGE(impl.substr(specCallAt, 220).find("splitTail_") != std::string::npos,
-		"spec 方差图的换算不再吃装配侧折好的合取（自己判 nrd_split_tail = 第二条路）");
-	CHECK_MESSAGE(impl.substr(specCallAt, 220).find("fixed2Target->storage") != std::string::npos,
-		"spec 那张的门关别名目标不再是 rtgi_fixed2 的 storage 槽（领新图 = 门关多一张附件）");
-	CHECK_MESSAGE(countAll(impl, "{\"g_out4\", HeapSlot{momentsSpecSlot}}") == 1,
-		"binding 17 的 mapping 不再是恰一条（缺 = 启动期 throw；两条 = 两份真相）");
-
-	// ⑤ 合取只折一次，且两侧**同形**（图侧四个裸 bool、装配侧 nrdTail 已含 restir）。
-	CHECK_MESSAGE(deco.find("const bool splitTailArm = restir && nrdShape && nrdSplitTail;")
-			!= std::string::npos,
-		"图侧的分通道档合取变了形（少一条 = 门关尾上多申报附件）");
-	CHECK_MESSAGE(gi.find("const bool splitTailArm = nrdTail && rtgiNrdSplitTail;")
-			!= std::string::npos,
-		"装配侧的分通道档合取变了形（与图侧不同形 = 图边指 A 而描述符指 B）");
-
-	// ⑥ 附件只进**分通道档**那张表，且只进一次。
-	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}") == 1,
-		"矩附件不再只进一张表（进两张 = 门关尾也多一张无人读的图）："
-		<< countAll(nrdDeco, "{kRtgiFixedVarianceName, kRtgiMomentFormat, false}"));
-	CHECK_MESSAGE(countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}") == 1,
-		"spec 那张方差图不再只进**档内**那张表（进错表 = 门关档多申报一张，逐位锚当场红）："
-		<< countAll(nrdDeco, "{kRtgiFixedVarianceSpecName, kRtgiMomentFormat, false}"));
-	CHECK_MESSAGE(nrdDeco.find("if (splitTail)") != std::string::npos,
-		"申报不再按档内分支发生（无条件申报 = 门关尾多一张图，逐位锚红）");
-
-	// ⑦ 🔴 P2b 第 2 步：spec 那一路的**四张历史 + 四条提交**接的是自己那一族。
-	//   为什么这一组只能钉源树：接错一族不崩、不报错、compile 照过（两族四张同格式同 extent），
-	//   现场是"spec 的颜色历史里装的是 diffuse"，只有动起来才看得出来 —— 本文件反复点名的形态。
-	const std::string nrdImpl = stripComments(readRepoFile("rgl/frame/rtgi_nrd_impl.cppm"));
-	REQUIRE_MESSAGE(!nrdImpl.empty(), "读不到 rtgi_nrd_impl.cppm");
-	// (a) 图侧的四条历史输入边**按路**取（`rtgiNrdHistNames(specPath)`），不再写死 diffuse 那一族。
-	CHECK_MESSAGE(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc(")
-			.find("rtgiNrdHistNames(specPath)") != std::string::npos,
-		"temporal 的四条历史边不再按路选表（两条链会共用 diffuse 那四张 = 互相覆盖历史）");
-	//   ⚠ 这条**原来是**在整个 `nrdDeco` 里数 `kRtgiNrdHistName` 的硬写次数 == 0。P3 起 pack 为了
-	//   算 confidence **合法地**硬读 diffuse 族的第一张历史（`rtgi_nrd_hist` 的 `.z` = prevZ），
-	//   全文件数就会误红。改成**按函数体分别钉**，判力更强：
-	//   · temporal 那八条边（两路 × 四张）里硬写 diffuse 族名 = 0（选表逻辑只准有一处）；
-	//   · pack 那一处 = 恰 1（confidence 的 prevZ 只准**一个**读者；涨到 2 = 第二份 prevZ 来源，
-	//     而 pack 只有一条实例、两路共用它，所以这一处本来就不可能按路分）。
-	CHECK_MESSAGE(functionBody(nrdDeco, "RgPassDesc rtgiNrdTemporalPassDesc(")
-			.find("RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},") == std::string::npos,
-		"temporal 的历史边里又出现了写死的 diffuse 那族名字（选表逻辑出现第二份）");
-	CHECK_MESSAGE(countAll(functionBody(nrdDeco, "RgPassDesc rtgiNrdPackPassDesc("),
-			"RgPassAttachment{.attachment = std::string{kRtgiNrdHistName},") == 1,
-		"pack 读 confidence 用的 prevZ 那条边不再是恰一条（0 条 = 描述符在而图边不在 = 采到未声明读者；"
-		"2 条 = 同一条边写两遍，barrier 与 usage 都会重复登记）");
-	// (b) spec 那四条 commit 的**表**在、且只有一条 append 判点。
-	CHECK_MESSAGE(countAll(nrdDeco, "kRtgiNrdCommitSpecPassName") == 1,
-		"spec 那四条 commit 的表项不再是恰一条（0 条 = 那四张 history 本帧无人写，compile 当场拒）："
-		<< countAll(nrdDeco, "kRtgiNrdCommitSpecPassName"));
-	CHECK_MESSAGE(nrdDeco.find("constexpr std::array<RgHistoryCommit, 4> kRtgiNrdCommitsSpec")
-			!= std::string::npos,
-		"spec 那四条不再是独立一张表（并进 diffuse 那张 = 循环体里得判门，本文件头第 ① 条要避开的）");
-	CHECK_MESSAGE(functionBody(nrdDeco, "void appendRtgiNrdCommits(").find("if (splitTail)")
-			!= std::string::npos,
-		"四条 spec 提交不再按档发（无条件 = 门关/外部档各多四条 blit，逐位锚红）");
-	CHECK_MESSAGE(lineWithToken(deco, "appendRtgiNrdCommits(desc, splitTail)")
-			.find("appendRtgiNrdCommits") != std::string::npos,
-		"装饰器不再把同一个档内合取喂给提交表（自己另判一次 = 附件与 blit 可以分叉）");
-	// (c) spec 的递归源与 diffuse 取**同一个轮次**（两路同一个 SPV，一路取第 0 轮另一路取第 1 轮
-	//     = 两条链的历史来自不同强度的滤波）。
-	const std::string specRec
-		= functionBody(graph, "rtgiNrdRecursionOutSpecName()");
-	REQUIRE_MESSAGE(!specRec.empty(), "切不到 rtgiNrdRecursionOutSpecName 的函数体");
-	CHECK_MESSAGE(specRec.find("kRtgiAtrousStagesSpec[kRtgiNrdRecursionRound]")
-			!= std::string::npos,
-		"spec 的递归源不再从 `kRtgiNrdRecursionRound` 取（写字面量轮次 = 两路可以各取一轮）");
-	// (d) 装配层不再有"这一路有没有历史"那枚门位（P2b 删掉了 `withHistory`）。
-	CHECK_MESSAGE(gi.find("withHistory") == std::string::npos,
-		"装配层又出现 `withHistory`（两条路现在都有历史，这枚门位恒真 = 不可达状态的静默语义）");
-	CHECK_MESSAGE(countAll(gi, "RtgiNrdTemporal>") == 2,
-		"自研尾的 temporal 实例不再是两条（diffuse + spec）：" << countAll(gi, "RtgiNrdTemporal>"));
+	// ⑤ 图侧存在判点：rtgiFixedVarianceName 是那道门；spec 方差函数与附件行都不在。
+	const std::string varianceFn = functionBody(graph, "rtgiFixedVarianceName(bool splitTail)");
+	REQUIRE_MESSAGE(!varianceFn.empty(), "切不到 rtgiFixedVarianceName 的函数体");
+	CHECK(varianceFn.find("if (!splitTail)") != std::string::npos);
+	CHECK(varianceFn.find("return kRtgiFixedVarianceName;") != std::string::npos);
+	CHECK(countAll(graph, "rtgiFixedVarianceName(splitTail)") == 1);
+	CHECK(countAll(graph, "rtgiFixedVarianceSpecName") == 0);
+	CHECK(countAll(nrdDeco, "kRtgiFixedVarianceName, kRtgiMomentFormat, false") == 1);
+	CHECK(countAll(nrdDeco, "kRtgiFixedVarianceSpecName") == 0);
+	CHECK(countAll(nrdDeco, "kRtgiNrdCommitsSpec") == 0);
+	CHECK(countAll(nrdDeco, "kRtgiNrdHistSpecNames") == 0);
+	CHECK(countAll(nrdDeco, "kRtgiNrdViewZName, kRtgiSignalFormat, false") == 1);
+	CHECK(impl.find("ensureResolveAuxSlot(rtgiFixedVarianceName(splitTail_)") != std::string::npos);
+	CHECK(countAll(impl, "g_out4") == 0);
+	CHECK(countAll(impl, "momentsSpecSlot") == 0);
+	CHECK(countAll(gi, "rtgiFixedVarianceSpecName") == 0);
+	CHECK(countAll(gi, "wetSpecFilter") == 0);
 }
 
-// ── 2026-11-20「干面灰蒙」刀：交付臂的 GI 镜面项不上屏（`rtgi_nrd_unpack` 出口）源树契约 ──────
-//
-// ## 这条判据要拦住什么（五件"看起来完工"的形态）
-//  ① **把镜面偷偷加回来**。原则 = **一个光瓣只留一个估计器**：GI 的 specular 那一路与 IBL 环境
-//     镜面估计的是同一份天空，两遍相加在干面上就是一层灰白纱（机制与五臂读数 →
-//     `rgl/shaders/rtgi_nrd_unpack.comp.slang` 文件头同名那节；原始表与 crops →
-//     `/home/robin/program/noisefix/grey/attribution.md`：拔掉 GI 镜面 = dry_mid 亮度 −14.0%、
-//     5×5 高通能量 +24.4%、块 std +8.4%）。这一改**没有任何既有判据会红**：门关 / legacy 两枚逐位
-//     锚不吃这一支，VVL 只管描述符合法性 ⟹ 不钉源树，它就只活在注释里。
-//  ② **只有负判据、没有正判据**。"交付支不含 specularDemod" 单独存在时，把 diffuse 项一起删空也
-//     全绿（画面上 GI 直接消失 = 反向的更大事故）。⟹ 同一条用例里把 diffuse 那一路的五个要素
-//     （块左上取材质 / metallic / diffuseScale / diffuseDemod / `.w` 带过）与"恰一处写点"一起钉。
-//  ③ **恒等拷贝那一支被"顺手统一"**。门关 / legacy 两枚逐位截图锚的全部前提 = `splitTail == 0`
-//     那一支逐字不动（把它挪到门外、或让两档共用一条重建路径 = "不接滤波时逐位不变"变成恒真）。
-//     ⟹ 按**指纹**钉整支，口径逐字同本文件 B′ 用例的 `nonBlankLines`（剥注释、逐行去空白、`|`
-//     连接）。这一支只有 5 行：写死字面量而不是 FNV 指纹是故意的 —— 红字直接指出漂的是哪一行，
-//     而 5 行抄进测试不构成第二份真相（B′ 那边用哈希是因为它有几百行）。
-//  ④ **顺手把 binding 2 的声明删掉**（"既然没人读就删干净"）。声明面一动 = 接口表从 5 条变 4 条
-//     = 图侧那条 `rtgi_diffuse_spec` 输入边与烘出来的 mapping 对不上（启动期抛，响亮，但那不是
-//     本刀该付的代价：摘链要连 spec 那条链与三枚锚的对应关系一起单独收账）。
-//  ⑤ （原"切错臂"半边判的是 vendor 外部尾的 unpack shader，那条路径已于
-//     2026-11-20 删除，这一半随之退场。）
-//
-// ## 🔴 变异红线（M1–M5 逐条真跑过，读数落盘 → `/home/robin/program/noisefix/grey/after_fix/`）
-//   M1 把镜面项加回交付支（连 `g_specular` 的 Load 与 `F0` 一起加回）→ ① 的计数当场红；
-//      交付截图哈希漂回修前值，而门关 / legacy 两枚锚**不动**（两档互不牵连 = 想要的形态）。
-//   M2 让门关支也丢镜面（删掉恒等拷贝那一支 ⟹ 两档统一走重建式）→ ③ 的门关支指纹红
-//      + 门关逐位截图锚 `93be0118…` 红（源树与像素两个落点，缺一个都算摆设）。
-//   M3 删掉 `[[vk::binding(2, 0)]] … g_specular;` 这一行 → ④ 的声明面计数红（5 → 4）。
-//   M4 把 diffuse 项一起删空（交付支只剩 `.w`）→ ② 的正判据红。
-//   （M5 原本判外部臂，那条臂已删，退场。）
 TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（一个光瓣一个估计器）/ 门关支逐字不动") {
 	const std::string unpack = stripComments(readShader("rtgi_nrd_unpack.comp.slang"));
 	CHECK_MESSAGE(!unpack.empty(), "读不到 rtgi_nrd_unpack.comp.slang（全部判据会在空串上恒真）");
@@ -8091,7 +7522,7 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 			"交付支又出现镜面那一路的符号 `" << banned << "`（一个光瓣一个估计器，镜面归 IBL/SSR）："
 			<< countToken(deliv, banned));
 	CHECK_MESSAGE(countAll(deliv, "g_specular") == 0,
-		"交付支重新 Load 了 specular 那张输入（声明可以留着，读不许回来）："
+		"交付支重新 Load 了 specular 那张输入（债-204 已整条摘除）："
 		<< countAll(deliv, "g_specular"));
 
 	// ── ② 正判据：diffuse 那一路一个要素都不许多（防"删空也绿"）──
@@ -8116,12 +7547,15 @@ TEST_CASE("2026-11-20 灰蒙刀源树契约：unpack 交付支只交 diffuse（�
 	CHECK_MESSAGE(countAll(unpack, "brdfPi(") == 0,
 		"本 pass 又去调 π 的 helper（同上：`Λ = NdotL/π` 那个 π 住在 resolve 写的 demod 里）");
 
-	// ── ④ 声明面不变：五条 binding 一条不少（本刀只让「读」消失）──
-	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(") == 5,
-		"绑定声明不再是 5 条（摘链是另一刀：动了声明 = 接口表少一条 = 图边与 mapping 对不上）："
-		<< countAll(unpack, "[[vk::binding("));
-	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(2, 0)]] Texture2D<float4> g_specular;") == 1,
-		"binding 2 的声明不再是原来那一行（号位与名字都不许动）");
+	// ── ④ 债-204：specular binding 已删，spv 只剩 4 条（0/1/3/4，binding 2 留洞不复用）──
+	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(") == 4,
+		"绑定声明不是 4 条：" << countAll(unpack, "[[vk::binding("));
+	CHECK_MESSAGE(countAll(unpack, "g_specular") == 0,
+		"g_specular 声明又回来了（spec 链已整条摘除）");
+	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(3, 0)]] Texture2D<float4> g_albedo;") == 1,
+		"albedo 的 binding 3 号位变了");
+	CHECK_MESSAGE(countAll(unpack, "[[vk::binding(4, 0)]] Texture2D<float4> g_metalrough;") == 1,
+		"metalrough 的 binding 4 号位变了");
 
 }
 

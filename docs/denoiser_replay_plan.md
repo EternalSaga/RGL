@@ -12,15 +12,13 @@
 > 本文只回答：对撞怎么量、先补哪些工具洞、旧刀按什么症状请回来、判据边界在哪。
 > 读数与批次账写在执行时的 §执行记录。
 >
-> ⚠ **2026-11-19 交付默认（用户拍板）**：`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` /
-> `rtgi.denoise.wet_spec_filter` 四枚转出厂 **true**（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
-> 本文 §4/§8 里各刀的"门默认关"是**历史**（那几刀落地时的事实）；legacy 尾回退 = 四枚
-> `--set` false（`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail` /
-> `rtgi.denoise.wet_spec_filter`；湿面门蕴含 split，不显式关 = 启动期拒启动）；
-> 门关锚 `a8b65653` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
-> rtgi.nrd_split_tail=false --set rtgi.denoise.wet_spec_filter=false`（上一版 `93be0118…`）；
-> legacy 锚 `68a09034` = `--set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false --set
-> rtgi.denoise.wet_spec_filter=false`（上一版 `7dc038e7…`；都带 `--start-frame 64`）；
+> ⚠ **2026-11-22（债-204）**：spec 那条链（spec temporal / 三轮 spec à-trous / 湿面后置滤波 /
+> 四张 `_spec` 历史 + 对应附件与配置键）已整条摘掉；`rtgi.denoise.wet_spec_filter` /
+> `wet_spec_step` / `wet_spec_firefly` / `confidence_extra_spec` / `wet_far_weight` /
+> `wet_far_end` 六枚键随之删除。本文 §4/§8 里关于 "spec 那一路 / 湿面后置滤波" 的段落全部是
+> **删除前的历史记录**，不构成现行指令。`rtgi.restir` / `rtgi.nrd_shape` / `rtgi.nrd_split_tail`
+> 三枚出厂默认仍为 **true**；legacy 尾回退 = 三枚 `--set` false。门关锚 `a8b65653…` /
+> legacy 锚 `68a09034…`（2026-11-20 近级 c0 换代后的现行值；都带 `--start-frame 64`）；
 > 门开/出厂锚 = **`649ede97…`**（2026-11-20 近级 `shadow_lod_near=6`；上一版 `d4e53613…`
 > = F10 相对深度门；再上一版 `4ec90dc1…`（单镜面估计器）/ `4f2c694c…` / `d540764a…`，见 §9.7
 > 与台账的锚声明块）。

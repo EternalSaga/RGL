@@ -1,22 +1,23 @@
 // rtgi_atrous_kernel.slang —— à-trous 边缘停止权重的**共享纯函数层**（零绑定、叶子模块）。
 //
-// ## 为什么这是一条缝（判据 = 同一份判式有两个消费者，而它们必须逐位同）
+// ## 为什么这是一条缝（判据 = 同一份判式有多个消费者，而它们必须逐位同）
 //
-// 深度 / 法向那两项边缘停止原本只住在 `rtgi_atrous.comp.slang` 的滤波循环体里。P4a
-// （`docs/denoiser_replay_plan.md` §5.5「参数化尾 + 能力组」）要在 spec 那一路的三轮之后挂一条
-// **独立的能力组 pass**（`rtgi_wet_spec_filter`，只作用在湿面），它的邻居权重**必须**与 à-trous
-// 用的那一条是同一个式子，理由不是省代码：
+// 深度 / 法向那两项边缘停止原本只住在 `rtgi_atrous.comp.slang` 的滤波循环体里。P4a 曾把一条
+// 独立的湿面后置滤波 pass 挂到 spec 那一路之后，它的邻居权重**必须**与 à-trous 同一个式子；
+// 那条 pass 与整条 spec 链已在债-204（2026-11-22）摘除，**今天剩下的消费者**是：
 //
-//  · 对撞可比性。P2a 起两路（diffuse / specular）共用一个 SPV、`static_assert` 钉死逐轮 step
-//  相同，为的就是"两路的差里不许掺进核之差"。P4a 的开档 vs 关档也是同一族对撞（同一帧、同一
-//  历史、只差这一条 pass）；权重式子若另写一份，两条链的边缘停止强度不同 ⟹ "湿面变干净了"
-//  与"用了另一种核"在读数上分不开。
+//  · `rtgi_atrous.comp.slang`（两条编译臂：交付 / 逐位基线）；
+//  · **设备探针** `tests/shaders/restir_gi_algebra.comp.slang` 走 5 参便捷版
+//    `rtgiAtrousEdgeWeight`（它原先的第二个消费者 `rtgi_wet_spec_filter` 已随债-204 删除）。
+//
+// 共享边界的**理由不随消费者数量变**：
+//  · 对撞可比性。两枚特化臂共用一个源文件、`static_assert` 钉死逐轮 step 相同，为的就是
+//    "两臂的差里不许掺进核之差"；权重式子另写一份 ⟹ 读数分不清"画质变了"与"换了核"。
 //  · 抄本会漂。本仓对"两份真相"的判据从来没变过：`rtgi_signal_grid.slang`（半→全纹素换算）、
-//  `rtgi_nrd_shape.slang`（pack/unpack 的通道语义）都是同一形态的解法。
+//    `rtgi_nrd_shape.slang`（pack/unpack 的通道语义）都是同一形态的解法。
 //
 // **不是**把整个滤波循环搬进来：à-trous 的循环还吃 m1/m2/方差引导的亮度项与逐像素 σ_l 尺度档
-// （`push.lumaSigmaCalibrated`），而 P4a 那条 pass 今天**不**吃亮度项（spec 那一路的方差住在
-// 另一张图上，接它 = 第二刀的裁决）。搬整个循环 = 把两个消费者的参数面强行并成一个，
+// （`push.lumaSigmaCalibrated`），探针不吃那些。搬整个循环 = 把两个消费者的参数面强行并成一个，
 // 而那正是"什么都能塞的公共工具文件"的起点。共享的边界 = **权重本身**。
 //
 // ## 逐位不变的前提（改这里的人必读）
@@ -56,11 +57,10 @@ static const float kSigmaDepth = 0.001;
 static const float kSigmaNormal = 0.05;
 
 // Rec.709 亮度系数。**P4b（2026-11-19）从 `rtgi_atrous.comp.slang` 搬进来**（纯搬移、同一个数），
-// 理由与 `rtgiAtrousEdgeWeight` 同一条：现在有两个消费者要在**同一个"亮度"定义**上比数——
-// à-trous 的亮度边缘停止，与湿面后置滤波的**火点判式**（中心 luma ÷ 邻域 luma 中值）。两份系数
-// 一旦不同，"这颗是火点"与"这轮该断边"就在两种亮度下各说各话。
+// 理由是"一个亮度定义、多个消费者"：à-trous 的亮度边缘停止吃它；P4b 的湿面火点判式曾经也吃
+// 同一份（那条 pass 已随债-204 删除，函数 `rtgiLuma` 仍留在本层因为它现在还服务 atrous）。
 // ⚠ `rgl/shaders/ddgi_blend_irradiance.comp.slang` 里还有一份同名系数（`kLuma`，DDGI 那条链
-//   自己用）；本层不去"统一全仓"（那是另一刀的射程），只保证**本链**两个消费者同源。
+//   自己用）；本层不去"统一全仓"（那是另一刀的射程），只保证**本链**消费者同源。
 static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
 
 /// Rec.709 亮度（与量具脚本 `rtgi_tools/rtgi_temporal_arm.py`（build 目录，未入库）的
@@ -68,32 +68,6 @@ static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
 float rtgiLuma(float3 rgb)
 {
     return dot(rgb, kLumaCoef);
-}
-
-/// 25 个标量里第 `k` 小（k 从 0 起）的**下标**，并列时取下标最小者。
-///
-/// 为什么用「数比我小的个数」而不是排序：① 排序要交换两份数组（luma 与它的 rgb 载荷），
-/// 两份的并列顺序必须一致，而那正是"看起来对、实际会漂"的地方；② 计数法**不改数组**，
-/// 调用方拿到的下标直接对应原始格子（中值要取那一格的 rgb，不能只取值）；
-/// ③ 并列时按"同值者取最小下标"定序 ⟹ 与线程/加载顺序无关，仍是确定的（本 pass 的
-///   逐位可比前提）。O(25²)=625 次比较，纯标量、无动态内存。
-/// ⚠ NaN：所有比较都为 false ⟹ NaN 的 rank = 0 且没有任何格子判成"比它小"，因此
-///   `k > 0` 的选择永远选不到 NaN 格（火点判式与截尾都因此不会把 NaN 当中值/成员）。
-int rtgiKthSmallestIndex(float v[25], int k)
-{
-    for (int i = 0; i < 25; ++i)
-    {
-        int rank = 0;
-        for (int j = 0; j < 25; ++j)
-            if (v[j] < v[i])
-                ++rank;
-        for (int j = 0; j < i; ++j)
-            if (v[j] == v[i])
-                ++rank;
-        if (rank == k)
-            return i;
-    }
-    return 0;  // 不可达：25 个格子的 rank 恰好覆盖 0..24
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -266,7 +240,7 @@ struct EdgeStopRoughAbsolute : IEdgeStop
 }
 
 /// 5 参便捷版（交付语义）。**不是第二份实现**：它只把 `EdgeStopRoughAbsolute` 传下去。
-/// 现存消费者 = `rtgi_wet_spec_filter.comp.slang`（两处）+ 设备探针
+/// 现存消费者 = 设备探针（债-204 摘掉湿面后置滤波那条 pass）
 /// `tests/shaders/restir_gi_algebra.comp.slang` —— 它们要的是"交付语义"，不该各自拼策略类型。
 float rtgiAtrousEdgeWeight(float depthC, float depthQ, float3 normalC, float3 normalQ, float roughness)
 {

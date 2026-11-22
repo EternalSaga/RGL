@@ -210,8 +210,8 @@ bool decorateSsrOrThrow(RgGraphDesc& desc, bool ssrEnabled) {
  * 🔴 必须排在 `!rtgiRealtime` 早退**之前**（逐字同
  *   sky_nee 那几条的理由）：漏判的现场不是崩溃，是"配了能力而什么都没发生"的静默 return false。
  * · 蕴含 `restir && nrd_shape`：本档改的是 `restir_resolve` 的输出与**去噪尾**的矩落点，
- *   两条都不在对照臂 / 门关尾里；开在对照臂上 = 多一张无人读的附件，且第 2 步之后会是
- *   两路 demod 写进 `rtgi_fixed`/`rtgi_fixed2` 而下游按旧口径读（那是"画面暗一个 albedo 倍"）。
+ *   两条都不在对照臂 / 门关尾里；开在对照臂上 = 多一张无人读的附件，而 demod 写进
+ *   `rtgi_fixed`/`rtgi_fixed2` 之后下游仍按旧口径读（那是"画面暗一个 albedo 倍"）。
  */
 void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 	if (!runtime.rtgiNrdSplitTail)
@@ -221,36 +221,6 @@ void requireNrdSplitTailRelations(const RuntimeConfig& runtime) {
 			"本门蕴含 rtgi.restir 与 rtgi.nrd_shape：它改的是 restir_resolve 的第四条输出与去噪尾"
 			"的矩落点（rtgi_fixed_variance），这两处只在 ReSTIR 臂的 NRD 形状尾里存在",
 			"rtgi.restir = true 且 rtgi.nrd_shape = true（这才是本门要跑的尾），或 rtgi.nrd_split_tail = false");
-}
-
-/**
- * P4a 能力组（`rtgi.denoise.wet_spec_filter`）的**蕴含**判据。
- *
- * 它读的是 spec 那一路三轮 à-trous 的输出、写 `rtgi_diffuse_spec_wet`，而那条链只在
- * `nrd_split_tail` 档存在。`nrd_split_tail` 自己的 helper 已经保证了 `restir && nrd_shape`，
- * 所以本处只再判一次它——判点写在最靠前的位置，与其余蕴含判据同一条纪律
- * （否则「配了能力而什么都没发生」会走成静默的 return false）。
- */
-void requireWetSpecFilterRelations(const RuntimeConfig& runtime) {
-	// 🔴 P4b（2026-11-19）起本函数管**整条能力组链**的两级蕴含，且**不**在 `!wetSpecFilter` 时
-	//   早退——否则「只开 wet_spec_firefly」这条非法组合会走成一次静默的无事发生（配了能力而
-	//   什么都没变，正是本仓反复登记的假绿形态）。判点仍然**只有这一处**（解析期不判跨键蕴含，
-	//   免得两处可以各自判得不一样）。
-	if (runtime.rtgiDenoiseWetSpecFirefly && !runtime.rtgiDenoiseWetSpecFilter)
-		throw decorationRefused("rtgi.denoise.wet_spec_firefly = true",
-			"本门蕴含 rtgi.denoise.wet_spec_filter：火点抑制是 `rtgi_wet_spec_filter` 那条 pass "
-			"**里面**的分支（它读 rtgi_wet_weight.y，而那张图只在能力组开时才存在），能力组关着"
-			"开它 = 一条没有读者的配置位，图与画面都不会有任何变化",
-			"rtgi.denoise.wet_spec_filter = true（这才是本档要挂的 pass），"
-			"或 rtgi.denoise.wet_spec_firefly = false");
-	if (!runtime.rtgiDenoiseWetSpecFilter)
-		return;
-	if (!runtime.rtgiNrdSplitTail)
-		throw decorationRefused("rtgi.denoise.wet_spec_filter = true",
-			"本门蕴含 rtgi.nrd_split_tail：它读的是 spec 那一路三轮 à-trous 的输出"
-			"（rtgi_diffuse_spec），而那条链只在自研分通道档存在；关着分通道档开它 = "
-			"一条没有输入也没有输出的能力组，图里不会出现任何东西",
-			"rtgi.nrd_split_tail = true（这才是本门要跑的尾），或 rtgi.denoise.wet_spec_filter = false");
 }
 
 /** RTGI 图装饰包装（判据全文见上一段）。 */
@@ -327,7 +297,6 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 	// 只是那条恒等锚判的不再是本线要判的东西（对照臂的 à-trous 输入另有其门）。正因为漏判的现场
 	// 是"静默多跑两条 pass"而不是报错，判点只能放在这里，不能指望图侧或 compile。
 	requireNrdSplitTailRelations(runtime);
-	requireWetSpecFilterRelations(runtime);
 	if (runtime.rtgiNrdShape && !runtime.rtgiRestir)
 		throw decorationRefused("rtgi.nrd_shape = true",
 			"本门蕴含 rtgi.restir：两条恒等 pass 夹的是 **ReSTIR 臂**的去噪尾（pack 读的 rtgi_fixed "
@@ -339,7 +308,7 @@ bool decorateRtgiTraceOrThrow(RgGraphDesc& desc, const RuntimeConfig& runtime) {
 		return false;
 	if (decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,
 			runtime.rtgiRestirSpatial, runtime.rtgiNrdShape,
-			runtime.rtgiNrdSplitTail, runtime.rtgiDenoiseWetSpecFilter))
+			runtime.rtgiNrdSplitTail))
 		return true;
 	throw decorationRefused("rtgi.realtime = true", "decorateRtgiTracePass 两条判据之一未过：① 图里没有 kind=drawLight 且 "
 		"state=\"light\" 的 pass（rtgi_trace 锚在它之前——它读的 depth/gbuffer_normal 由 geometry 写，"

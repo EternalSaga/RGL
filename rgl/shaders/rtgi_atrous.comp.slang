@@ -221,8 +221,7 @@ static const float kFarDepth = 0.9999;
 //    不变的前提；本文件只留**亮度项**，因为它吃本 pass 独有的 m1/m2/σ_l 尺度档）──
 // σ_d / σ_n 的取值与来历（为什么 0.001、为什么 0.05 ≈ 18°）→ `rtgi_atrous_kernel.slang`。
 // 🔴 本文件**不许**再出现第二份 `exp(-Δd²/…)`：那是 P4a 之后第二个写这条判式的地方，
-//    而开/关档的对撞读数里会掺进"核不一样"这一项（同一条纪律在 `kRtgiAtrousStagesSpec` 的
-//    step 判据上写作 static_assert，在这里只能靠源树锚 + 本行）。
+//    而开/关档的对撞读数里会掺进"核不一样"这一项（这里靠源树锚 + 本行）。
 
 // σ_l = K·sqrt(var)·尺度 + eps：亮度项。**K 从 push 来（配置 `rtgi.denoise.sigma_luma`，出厂
 // 1.0，唯一声明处 = `rgl/base/runtime_config.cppm` 的 `RtgiDenoiseTuning::sigmaLuma`）；尺度按

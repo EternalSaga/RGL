@@ -767,8 +767,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  const DdgiConsumerSlots& ddgiSlots,
 							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
 							  const PostBakeTlasSlots& postBakeSlots,
-							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail,
-							  RtgiWetSpecFilterGate rtgiWetSpecFilter) {
+							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -897,7 +896,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	assembleRtgiTrace(*computeRegistryRaw, device, resources, rtCache, sceneData, swapchain,
 		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
-		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail, rtgiWetSpecFilter,
+		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail,
 		denoiseLive);
 	// DDGI M3 的图外同步发射账：所有权在本函数（不在 Renderer），判据 = 发射点的时序——启动期
 	// relocation 那条申报的边必须在三条 pass 注册之前发出去，而 Renderer 要到下面聚合初始化才

@@ -222,12 +222,9 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
  *                 rtgi.nrd_split_tail`）。🔴 折点在 `decorateRtgiTracePass` 入口（裸 bool
  *                 只在那里同时在手上），本函数**不**自己再判一遍：它与 `insertRestirPasses` 的
  *                 第四条输出边必须同真同假，各折一次迟早漂（本仓那条"图边指 A 而描述符指 B"）。
- * @param wetSpecFilter **已折好**的合取「P4a 湿面 spec 后置滤波」（`splitTail && 配置位`）。
- *                 🔴 折点在 `decorateRtgiTracePass` 入口，本函数不再与配置单独判一次；它只在
- *                 `restir && nrdShape` 支被读，传给 `appendRtgiNrdAttachments`。
  */
 void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool splitTail, bool wetSpecFilter) {
+	bool nrdShape, bool splitTail) {
 	if (restir)
 		appendRestirAttachments(desc, spatial);
 	else
@@ -287,7 +284,7 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// （判点在 `decorateRtgiTraceOrThrow`，不满足即拒启动），但装饰器**不依赖它没漏判**
 	// ——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条分支根本不读 skyNee）。
 	if (restir && nrdShape)
-		appendRtgiNrdAttachments(desc, splitTail, wetSpecFilter);
+		appendRtgiNrdAttachments(desc, splitTail);
 }
 
 }  // namespace RGL

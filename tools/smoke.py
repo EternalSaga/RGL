@@ -1205,8 +1205,13 @@ def verdicts(code: int, log: str, cfg: VerdictCfg, *,
     # `aa=fsr || (rtgi.enabled && nrd_shape)`，只读 nrd_shape 会在「显式关掉 rtgi」的 profile 上
     # 把引擎正确的不建 RT 读成「请求了却没落图」。出厂 configs/runtime.lua 里 enabled=true，
     # 所以这里只需要处理**显式覆盖成 false** 的那一档。
-    nrdShapeRequested = (set_switch_on(cfg.overrides, "runtime", "rtgi.nrd_shape")
-        or lua_bool(STAGING / "runtime.lua", "nrd_shape"))
+    nrdOverride = set_value(cfg.overrides, "runtime", "rtgi.nrd_shape")
+    # 🔴 覆写是**三态**：True/False 都以覆写为准，None 才回落到配置基准。原来的
+    #   `set_switch_on(...) or lua_bool(...)` 只认"覆写成 true"，把 `--set rtgi.nrd_shape=false`
+    #   读成"没覆写"⟹ 反向判据在显式关门时仍按开门算（2026-11-22 selftest 的「全好」档
+    #   正是这么红的：夹具用 `rtgi.nrd_shape=false` 关门，判据却仍去读 staging 的出厂 true）。
+    nrdShapeRequested = (lua_bool(STAGING / "runtime.lua", "nrd_shape")
+        if nrdOverride is None else nrdOverride.lower() in {"true", "1"})
     rtgiDisabled = (set_value(cfg.overrides, "runtime", "rtgi.enabled") or "").lower() in {"false", "0"}
     velRequested = fsrRequested or (nrdShapeRequested and not rtgiDisabled)
     # velocity（旧数据源 = `velocity (RGBA16F…): WxH slot N` 行；新 = attachments 里名为
@@ -2047,10 +2052,20 @@ def selftest(quiet: bool = False) -> list[str]:
     def vcfg(**kw) -> VerdictCfg:
         """合成 cfg：默认 = 「默认档 + 全好」（图在盘上、1280x720、aa/ssr/velocity 全关、
         回包出厂档），用例只写它要改的那一两个字段。「没拿到回包」显式传 state=None，
-        「/shot 没回 file」显式传 shot_reply=None。"""
+        「/shot 没回 file」显式传 shot_reply=None。
+
+        🔴 **默认必须显式把 `rtgi.nrd_shape` 覆写成 false**：velocity 判据读的是
+        `set_switch_on(overrides) or lua_bool(STAGING/runtime.lua, "nrd_shape")`，而 2026-11-19
+        起出厂 runtime.lua 里它是 true ⟹ 不覆写时「全好」夹具会被判「请求 velocity 但没有该附件」。
+        夹具不能跟着出厂默认漂：这里用它自己的「门关」语义，用 `rtgi.nrd_shape=false` 覆写钉死；
+        要测门开的用例显式传自己的 `rtgi.nrd_shape=true`（排在默认值之后，后写者生效）。
+        """
+        default_overrides = ["rtgi.nrd_shape=false"]
         base = dict(expect_file=".smoke/probe.png", shot_exists=True, dims=(1280, 720),
-                    shot_reply="/abs/build/rgl/.smoke/probe.png", state=vstate())
+                    shot_reply="/abs/build/rgl/.smoke/probe.png", state=vstate(),
+                    overrides=list(default_overrides))
         base.update(kw)
+        base["overrides"] = [*default_overrides, *(base["overrides"] or [])]
         return VerdictCfg(**base)
 
     def shot_reply(name: str) -> str:

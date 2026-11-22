@@ -119,15 +119,14 @@ public:
 	 * @param enabled        门位（= 图事实：装饰器按 `restir && nrdShape` 插了这条 pass）。
 	 *                       false = 首行早退，零分配
 	 * @param splitTail      P2a 第 2 步的门合取 `restir && nrd_shape && nrd_split_tail`
-	 *                       （由 `assembleRtgiTrace` 折好传进来）。它一次决定**三件**
-	 *                       必须同真同假的事：领不领 `rtgi_fixed2` 的采样槽、领不领
-	 *                       `rtgi_nrd_radiance_spec` 的 storage 槽、push 位 `splitTail`。
-	 *                       🔴 门关档那两枚描述符**别名**到本 pass 已有的同网格槽（`g_fixed` 的
-	 *                       采样槽 / `g_outRadiance` 的存储槽）并保证一次都不读写：SPV 无条件声明
-	 *                       binding 10/11，mapping 必须覆盖它（手法逐字同 `RtgiRestirResolve` 的
-	 *                       binding 15/16 与 `RtgiAtrous` 的 `g_len`）。图侧那两条边由
+	 *                       （由 `assembleRtgiTrace` 折好传进来）。它决定**两件**必须同真同假的事：
+	 *                       写不写 `rtgi_nrd_viewz`、push 位 `splitTail`。
+	 *                       🔴 门关档那枚输出描述符**别名**到本 pass 已有的同网格槽（`g_outRadiance`
+	 *                       的存储槽）并保证一次都不写：SPV 无条件声明 binding 12，mapping 必须覆盖它
+	 *                       （手法逐字同 `RtgiAtrous` 的 `g_len`）。图侧那条边由
 	 *                       `rtgiNrdPackPassDesc` 吃**同一个** bool，两侧各判一次就是本仓那条
-	 *                       "图边指 A 而描述符指 B"。
+	 *                       "图边指 A 而描述符指 B"。（债-204 删掉了原有的 `rtgi_fixed2` 输入与
+	 *                       `rtgi_nrd_radiance_spec` 输出两条。）
 	 *                       ⚠ 别名的采样槽是 signal 档（rgba16f）而真图是 moment 档（rgba32f）：
 	 *                       这个不一致只在门关档发生、而那一档这条描述符**一次都不读**，所以
 	 *                       不会有人按错的精度读到一个数；换来的是"不越界指到与本 pass 无关的图"。
@@ -137,8 +136,7 @@ public:
 	RtgiNrdPack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot, uint32_t normalSlot,
 		uint32_t metalroughSlot, uint32_t velocitySlot, vk::Extent2D renderExtent,
-		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail,
-		bool wetSpecFilter);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -165,19 +163,11 @@ private:
 	std::shared_ptr<RtgiDenoiseLive> denoise;
 	/**
 	 * P2a 第 2 步的档位（构造期定，逐帧原样进 push 的 `splitTail`）。
-	 * 🔴 与那两枚 `_spec` **描述符**同生同死（两侧都来自装配层折好的同一个 bool）：位说"写第五张"
-	 *    而槽是 `g_outRadiance` 的别名 = 门关档把 diffuse 那一路刚写的 radiance 盖成 specular，
-	 *    而启动日志那行照打。图侧 `rtgiNrdPackPassDesc` 的那两条边吃的是同一个值。
+	 * 🔴 与 `rtgi_nrd_viewz` 那枚**描述符**同生同死（两侧都来自装配层折好的同一个 bool）。
+	 *    图侧 `rtgiNrdPackPassDesc` 的那条边吃的是同一个值。
 	 * ⚠ 声明位置排在 `denoise` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
 	 */
 	bool splitTail = false;
-	/**
-	 * P4a 能力组档（构造期定，逐帧原样进 push 的 `wetSpecFilter`）。
-	 * 🔴 与 `rtgi_wet_weight` 那枚**描述符**同生同死（同一个合取，图侧那条输出边也吃它）：
-	 *   位说"写第六张"而描述符别名到 radiance 的存储槽 = 把 radiance 盖成权重（响亮）；
-	 *   位说"不写"而图侧挂了那条边 = 那张图没人写（`never used by any pass` + 读者拿旧帧）。
-	 */
-	bool wetSpecFilter = false;
 };
 
 /**
@@ -254,20 +244,10 @@ public:
 	 *        的返回值；本类把同一个 bool 再填进 push 位 `splitTail`，让 shader 用对解释方式。
 	 *        三者（边 / 槽 / 位）不同源 = 把方差当二阶矩减，σ_l 塌成 eps、画面糊成一片而
 	 *        一条断言都不红（本仓"图边指 A 而描述符指 B"那一类的数值版）。
-	 * @param specPath P2a 第 2 步：true = 本实例是 **specular 那一路**的那一次（radiance 输入与
-	 *        四张输出全部换成 `render_graph.cppm::rtgiNrdSignalNames(true)` 那一族 `_spec` 图）。
-	 *        🔴 **同一份 SPV、同一次 dispatch 形态**：两路的全部差别就是这张表领的槽不同，
-	 *        复制第二份 shader = 同一个滤波器两份数值定义（§4 接线要点）。`splitTail` 与
-	 *        `specPath` 是两件事：前者管**载荷解释**（方差 vs 二阶矩，两路同一个值），后者只管
-	 *        **名字**（六张 signal 图 + 四张历史图，两路各一份）。
-	 *        ⚠ P2b（2026-11-18）起本参数**同时**决定四张跨帧历史读哪一族
-	 *        （`render_graph.cppm::rtgiNrdHistNames(specPath)`）：P2a 那一档 spec 是"借用"
-	 *        diffuse 那四张的描述符而从不读它们，现在两条链各有自己的四张。
 	 */
 	RtgiNrdTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, vk::Extent2D renderExtent,
-		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail,
-		bool specPath);
+		std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool enabled, bool splitTail);
 
 	/**
 	 * 录一次 dispatch。
@@ -278,7 +258,7 @@ public:
 	 * `min(len+1, cap)` 自校正）→ `RtgiDenoiseTuning::slowHistory` 那条。
 	 *
 	 * 🔴 每帧读**四张**历史（本路那四张：`hist` / `hist2` / `hist_len` / `hist_fast`，名字来自
-	 *   成员 `histNames` = `rtgiNrdHistNames(specPath)`）的 generation 判换代：**任一枚**变了 =
+	 *   成员 `histNames` = `rtgiNrdHistNames()`）的 generation 判换代：**任一枚**变了 =
 	 *   那张图被重建（resize 的 extent 漂移路径），新图内容未定义 ⟹ 本帧历史不可用，push 里的
 	 *   `historyValid` 置 0，shader 走「只用本帧」那条分支（第六刀起那条分支同时把帧数记成 1，
 	 *   于是下一帧的累积从头开始）。首帧（frameIndex 0）同理。
@@ -362,24 +342,13 @@ private:
 	 */
 	bool splitTail = false;
 	/**
-	 * P2a 第 2 步：本实例是哪一路（true = specular）。它决定领哪一批**图**（六张 signal 图经
-	 * `rtgiNrdSignalNames`、四张历史图经 `rtgiNrdHistNames`），不参与任何数值判点 —— 两路共用
-	 * 同一份 SPV 与同一份 push 解释方式，所以这个 bool 不进 push。图侧
-	 * `rtgiNrdTemporalPassDesc` 的 `specPath` 吃的是**同一个值**。
-	 * ⚠ 声明位置排在 `splitTail` 之后 = 与构造函数的初始化列表同序（`-Wreorder` 在本构建是错）。
-	 */
-	bool specPath = false;
-	/**
-	 * 本实例那一路的**四张**跨帧历史名（P2b，2026-11-18；构造期由 `rtgiNrdHistNames(specPath)`
-	 * 一次定死，`record` 每帧读 generation 时吃的就是这份）。
-	 * 🔴 为什么存成员、而 `record` 里不直接写 `kRtgiNrdHistNames`：P2b 起两条链**各有**四张历史，
-	 *    读错一族 = spec 那一路的换代判据去比 diffuse 的图 ⟹ spec 的历史被重建那一帧它照旧认为
-	 *    "有历史"，而读到的内容是另一条链的（同一组 alpha 混两个来源）。这类"比错对象"不崩、
-	 *    不报错，正是本文件反复点名的形态，所以名字与 generation 必须同源同序。
+	 * 本实例的**四张**跨帧历史名（构造期由 `rtgiNrdHistNames()` 一次定死，`record` 每帧读
+	 * generation 时吃的就是这份）。
+	 * 🔴 为什么存成员、而 `record` 里不直接写 `kRtgiNrdHistNames`：名字与 generation 必须同源
+	 *    同序（换代判据按下标比）；两侧各写一份顺序 = 比错对象，不崩、不报错。
 	 * ⚠ 下标与 `histGenerations` 同一个序（两侧都由那张表推出来，不各写一份顺序）。
-	 * ⚠ P2a 那一档这里存的是"借用"的 diffuse 四张而从不读它们（`withHistory` 恒 0）；
-	 *    那枚 bool 随 P2b 一起删掉了 —— 两条路现在**都**有历史，留一枚恒真的门位 =
-	 *    给一个不可达状态写静默语义。
+	 * ⚠ 债-204 前这里还按 `specPath` 选过第二族（spec 的四张），已随 spec 链删除；
+	 *    那枚 bool 也一并删掉——现在只有一族历史，留一枚恒真的门位 = 给不可达状态写静默语义。
 	 */
 	std::array<std::string_view, kRtgiNrdHistNames.size()> histNames{kRtgiNrdHistNames};
 	/** rtgi_nrd_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
@@ -400,8 +369,7 @@ public:
 	/**
 	 * @param device       设备层（raii device）
 	 * @param resources    资源层（descriptor heap 尺寸 + compute 访问日志）
-	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_nrd_diffuse` 的 ensure/存储槽
-	 *                     + 分通道档多取的 `rtgi_diffuse_spec` 采样槽）
+	 * @param rtCache      RT 缓存（`rtgi_diffuse` 采样槽 + `rtgi_nrd_diffuse` 的 ensure/存储槽）
 	 * @param albedoSlot   `gbuffer_albedo` 的 SAMPLED_IMAGE 堆槽（分通道档的重建式要它）。
 	 *                     🔴 与 pack 吃的是**同一对**槽（装配层按契约表序 `[0]`/`[3]` 领），
 	 *                     各自 ensure 一份 = 给同一张图造两个规格（`checkSpec` 那条红线）。
@@ -419,7 +387,7 @@ public:
 	 */
 	RtgiNrdUnpack(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t albedoSlot, uint32_t metalroughSlot, vk::Extent2D renderExtent, bool enabled,
-		bool splitTail, bool wetSpecFilter);
+		bool splitTail);
 
 	/**
 	 * 录一次 dispatch（逐字同 `RtgiNrdPack::record`，只是不读 renderExtent）。

@@ -226,46 +226,19 @@ constexpr RtgiDenoiseTailNames rtgiDenoiseTailNames(bool nrdTail) {
  *                   插入下标也不漂：`nrdTail` 为假时三处 insert 与那三条 commit 都不发生，
  *                   `atrousIdx` 的推进与改之前逐字相同。
  */
-/** 自研尾：pack → temporal → à-trous×3 →（分通道档再走一遍 specular 那一路）→ unpack；返回下一个插入下标。 */
+/** 自研尾：pack → temporal → à-trous×3 → unpack；返回下一个插入下标（spec 那一路已随债-204 摘除）。 */
 size_t appendRtgiNrdSelfPasses(RgGraphDesc& desc, size_t idx, const std::string& depthName,
 	std::string_view m1Name, std::string_view m2Name, std::string_view lenName,
-	bool splitTail, bool wetSpecFilter) {
+	bool splitTail) {
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdPackPassDesc(depthName, splitTail, wetSpecFilter));
+		rtgiNrdPackPassDesc(depthName, splitTail));
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/false),
-			/*specPath=*/false, splitTail));
+		rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail), splitTail));
 	for (const auto& stage : kRtgiAtrousStages)
 		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
 			rtgiAtrousPassDesc(stage, depthName, m1Name, m2Name, lenName));
-	// ── P2a 第 2 步：specular 那一路（**同一条链的第二次**，不是第二套实现）───────────────
-	// 🔴 排在 diffuse 那一路**之后**、unpack 之前：只有"diffuse 链先完成"这一条是承重的
-	//   （unpack 要同时读 `rtgi_diffuse` 与 `rtgi_diffuse_spec`，两路的写者都必须在它之前）；
-	//   两路之间没有数据边（guides / motion / variance 是两条**只读**的共享输入，读读不冲突），
-	//   所以这里不需要交错，也不需要第二份 guides。
-	// 🔴 三条 à-trous 的 m1/m2/len 换成 `_spec` 那一族（`rtgiNrdSignalNames(true)`），**表**换成
-	//   `kRtgiAtrousStagesSpec`，其余（workgroup / step / depth / normal / SPV）与上面那三条
-	//   逐字相同 —— "不许复制 shader"在本文件的全部落地就是这两行换名。
-	if (splitTail) {
-		const auto spec = rtgiNrdSignalNames(/*specPath=*/true);
-		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-			rtgiNrdTemporalPassDesc(rtgiNrdMomentsName(splitTail, /*specPath=*/true),
-				/*specPath=*/true, splitTail));
-		for (const auto& stage : kRtgiAtrousStagesSpec)
-			desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-				rtgiAtrousPassDesc(stage, depthName, spec.accum, spec.accum2, spec.len));
-	}
-	// ── P4a 能力组（合取 `splitTail && wet_spec_filter`）：spec 那一路的湿面加权后置滤波 ──
-	// 🔴 位置承重：排在 **spec 三轮之后、unpack 之前**——unpack 的 `g_specular` 输入名由
-	//   `rtgiNrdSpecFilteredName` 指向本 pass 的输出（开档），所以本 pass 必须是它的写者且在前。
-	// 🔴 **不是** à-trous 的第 4 轮（`kRtgiAtrousStagesSpec` 那条 static_assert 要求两路轮数与
-	//   逐轮 step 逐字相同；加轮 = 要么破坏它、要么给不想要第 4 轮的 diffuse 路也加上）。
-	//   形态 = 独立 pass + 独立附件 + 独立门，理由全文 → docs/denoiser_replay_plan.md §5.5。
-	if (wetSpecFilter)
-		desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-			rtgiWetSpecFilterPassDesc(depthName));
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(idx++),
-		rtgiNrdUnpackPassDesc(splitTail, wetSpecFilter));
+		rtgiNrdUnpackPassDesc(splitTail));
 	return idx;
 }
 
@@ -280,7 +253,7 @@ size_t appendRtgiAtrousOnly(RgGraphDesc& desc, size_t idx, const std::string& de
 
 /** 按臂插入去噪段 + upsample + 消费者边 + 帧末 commit；三条形态互斥见函数体。 */
 void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::string& depthName,
-	bool restir, bool spatial, bool nrdShape, bool splitTail, bool wetSpecFilter) {
+	bool restir, bool spatial, bool nrdShape, bool splitTail) {
 	// 🔴 `nrdTail` 是本函数内**唯一**一处把两枚门折成一个量的地方（与 `appendRtgiAttachments`
 	// 里那条同形）：附件申报与 pass 插入分在两个函数，各折一次迟早漂。
 	// ⚠ P1 起这个合取的**消费者**从两个变三个（`insertRestirPasses` 的 hitdist 输出边），第三个折点在
@@ -303,7 +276,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 	size_t atrousIdx = denoiseIdx;
 	if (nrdTail)
 		atrousIdx = appendRtgiNrdSelfPasses(desc, denoiseIdx, depthName, m1Name, m2Name, lenName,
-			splitTail, wetSpecFilter);
+			splitTail);
 	else
 		atrousIdx = appendRtgiAtrousOnly(desc, denoiseIdx, depthName, m1Name, m2Name, lenName);
 
@@ -390,7 +363,8 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 					.usage = RgUsage::transferWrite}},
 				.inputs = {RgPassAttachment{.attachment = std::string{c.source},
 					.usage = RgUsage::transferRead}}});
-		// ── NRD 尾自己的两条历史提交（门 `rtgi.nrd_shape`）：accum→hist、accum2→hist2 ──
+		// ── NRD 尾自己的四条历史提交（门 `rtgi.nrd_shape`）：递归色→hist、accum2→hist2、
+		//    len→hist_len、fast→hist_fast（表 = `kRtgiNrdCommits`）──
 		// 🔴 它们**不在** `restirCommits()` 那张表里，是刻意的：那张表按 `spatial` 换源、七条同生
 		// 同死（都是 ReSTIR reservoir 面），而这两条由**另一枚门** `rtgi.nrd_shape` 决定、源是
 		// 去噪尾的 accum。并进那张表 = 「spatial 换档」与「nrd 开关」两件不相干的事共用一个判点，
@@ -401,7 +375,7 @@ void appendRtgiDenoiseTail(RgGraphDesc& desc, size_t denoiseIdx, const std::stri
 		// 两条之后，"commit 把 accum2 提交进 hist" 这种错位在类型上表达不出来（先例 =
 		// `kRestirCommits`），本处因此只留一个调用而不写两段字面量。
 		if (nrdTail)
-			appendRtgiNrdCommits(desc, splitTail);
+			appendRtgiNrdCommits(desc);
 		return;
 	}
 	desc.passes.push_back(RgPassDesc{
@@ -712,8 +686,7 @@ void insertRestirSpatialPass(RgGraphDesc& desc, size_t lightIdx, const std::stri
  *        三份字面量，加第四张时必然漏抄那个下标表达式。
  */
 RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
-	std::string_view hitDistName, std::string_view momentsName,
-	std::string_view momentsSpecName) {
+	std::string_view hitDistName, std::string_view momentsName) {
 	RgPassDesc pass{
 		.name = std::string{kRestirResolvePassName}, .kind = RgPassKind::compute,
 		.state = std::string{kRestirResolvePassName},
@@ -758,7 +731,7 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
 	// 🔴 承重的从来是"这条边在不在"这**一件事**（节点体按变量名烘 mapping，位序不指错图）：
 	//   边在而描述符指向别名图 = 读者读到没写过的图；描述符是真图而边不在 = 写者与读者之间
 	//   没有 barrier。两种都静默。
-	for (const auto name : {hitDistName, momentsName, momentsSpecName})
+	for (const auto name : {hitDistName, momentsName})
 		if (!name.empty())
 			pass.outputs.push_back(
 				RgPassAttachment{.attachment = std::string{name},
@@ -803,18 +776,12 @@ RgPassDesc restirResolvePassDesc(const std::string& depthName, bool spatial,
  *        节点体给 push 位 `splitTail` 与描述符走同一个返回值）。形状与 P1 那枚完全同型，
  *        因此**不**合并成一个参数：两枚的合取不同（那个只看尾，这个还要看新门），
  *        合并 = 把两条独立判据伪装成一条。
- * @param momentsSpecName P2b（2026-11-18）：spec 那一路的方差附件名；空 = 不挂那条输出边。
- *        🔴 与上一条**同一个折好的合取**决定在不在（`rtgiFixedVarianceSpecName(splitTailArm)`），
- *        但名字是另一个常量 —— 两路各一张图的理由在 `kRtgiFixedVarianceSpecName` 声明处
- *        （一句话：`var` 属于组合出射 `O`，而 spec 的交付除过 `F0`）。
- *        ⚠ 刻意**不**改成"传一个 `std::span` 一张表"：三个入参**分开**写，是为了让"哪一路读哪张"
- *        这条判据在**参数表**上就能读出来（挂载那三条边的循环体是同一份契约，见
- *        `restirResolvePassDesc`；但那里只吃名字，判点仍在这三个入参上）。
+ * （P2b 曾有第三枚 `momentsSpecName` = spec 那一路的方差附件；随债-204 删除。）
  * @return 去噪段的插入基准下标 = 生产段最后一条之后（= lightIdx + 3）
  */
 size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string& depthName,
                           bool spatial, std::string_view hitDistName,
-                          std::string_view momentsName, std::string_view momentsSpecName) {
+                          std::string_view momentsName) {
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx), RgPassDesc{
 		.name = std::string{kRestirInitPassName}, .kind = RgPassKind::compute,
 		// state 名 = ComputeRegistry 的条目名（词表 = pass_vocabulary::kComputePassStates）。
@@ -876,7 +843,7 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
 	// 本帧还没人写过的 `rtgi_diffuse_full`（去噪尾整段落到 light 之后）。机器判据 =
 	// tests/test_render_graph.cppm 判据 ⑨（下标全序，含 `upsample < light`），两档门各跑一遍。
 	desc.passes.insert(desc.passes.begin() + static_cast<long>(lightIdx) + (spatial ? 3 : 2),
-		restirResolvePassDesc(depthName, spatial, hitDistName, momentsName, momentsSpecName));
+		restirResolvePassDesc(depthName, spatial, hitDistName, momentsName));
 	// 🔴 返回值 = **去噪尾的插入基准**，必须等于「生产段条数」= light 此刻的下标
 	// （init + temporal [+ spatial] = 3 或 4）。判据不是"最后一条 pass 之后一格"那种直觉，
 	// 理由逐字同上那条偏移注释。机器判据 = 判据 ⑨。
@@ -943,7 +910,7 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  *               一次（折点与本文件那条 🔴）；对照臂那条调用**根本不传**（默认 false）。
  */
 bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spatial,
-	bool nrdShape, bool nrdSplitTail, bool wetSpecFilter) {
+	bool nrdShape, bool nrdSplitTail) {
 	// 跳过条件 1 = 锚点未命中：图里没有 deferred 光照 pass（kind + state 两条一起判，
 	// 与 `graphHasDeferredLight` 编译图侧的判据同轴——这里是 desc 侧，那边是编译产物侧）。
 	const auto lightIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
@@ -969,13 +936,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	//   事 = 附件申报（下面那行的末实参）与 resolve 的第三条输出边（`insertRestirPasses`）。
 	//   判据本体 = `rtgiFixedVarianceName`（本文件与节点体共用它的返回值）。
 	const bool splitTailArm = restir && nrdShape && nrdSplitTail;
-	// 🔴 P4a 能力组的合取在这里折**第二次**（同一个位置上），且**再与一次** splitTailArm：
-	//   `wet_spec_filter` 是一枚调参块里的门，单独看它"能开"，但那条 pass 要读 `_spec` 那一路的
-	//   图、而那条链只在分通道档存在。与上面那条同处折 = 两个"这条能力组在不在"的读数写不出来。
-	//   装配层（`main_gi.cppm` 注册节点体 / 填 push）吃的是**同一个**折法（那边也有这两枚 bool）。
-	const bool wetSpecFilterArm = splitTailArm && wetSpecFilter;
-	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, splitTailArm,
-		wetSpecFilterArm);
+	appendRtgiAttachments(desc, skyNee, restir, spatial, nrdShape, splitTailArm);
 
 	// ── 实验臂：两条 pass 接完就走，生产段的对照臂那三条一条都不插 ──
 	// 🔴 早退而不是把 `if (restir)` 塞进下面每一段：对照臂的四段（trace / skynee / temporal /
@@ -989,8 +950,8 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 		//   所以这里传的是 `nrdShape`（装配层给节点体的 push 位吃同一个 `rtgiHitDistName`）。
 		appendRtgiDenoiseTail(desc,
 			insertRestirPasses(desc, lightIdx, depthName, spatial, rtgiHitDistName(nrdShape),
-				rtgiFixedVarianceName(splitTailArm), rtgiFixedVarianceSpecName(splitTailArm)),
-			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm, wetSpecFilterArm);
+				rtgiFixedVarianceName(splitTailArm)),
+			depthName, /*restir=*/true, spatial, nrdShape, splitTailArm);
 		return true;
 	}
 
@@ -1002,7 +963,7 @@ bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 不在对照臂图里（与出厂逐位同），而不是在一条没有 pack 读者的链上插两条 pass。
 	appendRtgiDenoiseTail(desc, insertRtgiLegacyPasses(desc, lightIdx, depthName, skyNee),
 		depthName, /*restir=*/false, /*spatial=*/false, /*nrdShape=*/false,
-		/*splitTail=*/false, /*wetSpecFilter=*/false);
+		/*splitTail=*/false);
 	return true;
 }
 

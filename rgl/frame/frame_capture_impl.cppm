@@ -150,8 +150,8 @@ consteval bool debugWhitelistNamesBound() {
 		// 拿白名单自身占位——那样等于两边各抄一遍字面量互比（改名时一起改、判据照样绿）。
 		// 格式那一半在第 ④ 道，由 `gbufferFormatOf()` 去契约表里按名取行。
 		kGBufferMetalRoughName, kGBufferAlbedoName,
-		kRtgiDiffuseSpecName, kRtgiNrdGuides0Name, kRtgiNrdLenName, kRtgiNrdLenSpecName,
-		// ── 矩对失配批（第十五~十六枚）：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
+		kRtgiNrdGuides0Name, kRtgiNrdLenName,
+		// ── 矩对失配批：`var = max(0, m2 − m1²)` 的 m2 侧与注入项侧 ──
 		kRtgiNrdAccum2Name, kRtgiFixedVarianceName};
 	for (size_t i = 0; i < graphNames.size(); ++i)
 		if (kRawReadbackOptionalAttachments[i] != graphNames[i] || graphNames[i].empty())

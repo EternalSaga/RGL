@@ -46,14 +46,6 @@
 // （归因表 P2 行）是**预期**、与那条定案一致，不是回归。湿带的反射本来就由 IBL 提供（P2 臂下
 // 湿带只动 −0.75%：那里 GI 镜面占比只有 1.6 个百分点）；SSR 打开后由 IBL + SSR 提供。
 //
-// ⚠ **本刀只摘出口，不动图拓扑**：spec 那条链（`restir_resolve` 的 `g_out2` → pack → temporal
-//   （四张 `_spec` 历史）→ spec à-trous → `rtgi_wet_spec_filter` → `rtgi_diffuse_spec`）照旧在
-//   图里跑，而它的输出今天**没人消费**了（原先只有本 pass 的 `g_specular` 读它）。这是一笔已知
-//   可回收的 GPU 开销（spec 那一路在尾里占约三分之一条 pass，量级 0.1–0.2 ms；**本刀未量**，
-//   这句不是读数）。下一刀要摘就在装配层按 `splitTailArm` 把那条链排掉，并同步
-//   `tests/test_compute_bindings.cppm` 的绑定面计数与 `tests/test_render_graph.cppm` 的门控边数
-//   —— 别顺手在这里摘：图拓扑与三枚逐位截图锚的对应关系要单独一次收账才说得清。
-//
 // ## 🔴 恒等锚点（门关档）今天仍然成立
 //
 // `splitTail == 0` 那一支的判据仍是**输出与输入逐位相同**（2026-11-20 灰蒙刀**一个字都没动**这一
@@ -63,18 +55,12 @@
 // 绑定面计数 + `tests/test_render_graph.cppm` 的 `rtgi.nrd_split_tail 的门控`（门关档没有那三条
 // 新输入边）+ 同臂三档的逐位 regress。
 //
-// ## 分通道档的 specular 输入 = à-trous 第二路末轮输出（`rtgi_diffuse_spec`）
+// ## 镜面那一路已经整条摘掉（债-204）
 //
-// 🔴 **2026-11-20 灰蒙刀起：本 pass 对它的读取次数 = 0（两档都不读）**，声明留着只为让 mapping
-// 表闭合（见下面绑定面那节）。这一节记的是它**曾经**是什么、以及那条链今天为什么还在图里跑 ——
-// 摘链是下一刀的事，判据与口径都写在上面「一个光瓣一个估计器」那节的 ⚠ 里。
-//
-// 曾经（P2a 第 2 步 + P2b，本刀前）：`g_specular` 读的是 specular 那一路走完 **à-trous 空间滤波**的
-// 输出，不再是 `rtgi_fixed2` 原件。P2b 起 spec 那一路有**自己的四张跨帧历史**
-// （`rtgi_nrd_hist*_spec`）；P3 起它的慢历史帽有**自己的** `confidence_extra_spec`（默认 0）与
-// **自己的深度判据**（视角相关，见 `rtgi_nrd_temporal` 的三分支）——P2a 那条"spec 没有跨帧历史、
-// 读数只能当噪声上界"的已知边界**已作废**。两路共享 guides 与同一份几何置信度，滤波核/step
-// 逐轮相同；方差在 P2b 起也按路各一张（`rtgi_fixed_variance_spec`），不再是"同一份"。
+// 2026-11-20「单镜面估计器」刀起本 pass 就不读 specular；债-204 把那条链（spec temporal /
+// 三轮 spec à-trous / wet filter / `rtgi_diffuse_spec`）整条从图里摘掉，本 pass 的 `g_specular`
+// 声明随之删除，albedo / metalrough 号位不动（留 binding 2 的洞）。门关档恒等拷贝、分通道档
+// 的「重建出射只有 diffuse 一项」两条判据一字未动。
 //
 // ## 数据产品：门关档 = 入射 L；分通道档 = 出射 radiance
 //
@@ -91,18 +77,15 @@
 //
 //   0 = `rtgi_diffuse`（半分辨率，RGBA16F，SAMPLED_IMAGE；门关 = 入射 L，门开 = diffuseDemod）
 //   1 = `RWTexture2D<float4>` 输出 `rtgi_nrd_diffuse`（同尺寸同格式，STORAGE usage）
-//   2 = `rtgi_diffuse_spec`（半分辨率 signal 格式，**specular 空间滤波输出**；门关档**别名**到
-//       `rtgi_diffuse` 的采样槽；2026-11-20 灰蒙刀起**两档都不读**，声明留着只为 mapping 闭合）
-//   3 = `gbuffer_albedo`（全分辨率 RGBA，取**块左上**纹素；门关档同上，别名到 g_diffuse）
+//   2 = （债-204 删除的 specular 路洞，号位保留不复用）
+//   3 = `gbuffer_albedo`（全分辨率 RGBA，取**块左上**纹素；门关档别名到 g_diffuse）
 //   4 = `gbuffer_metalrough`（全分辨率 RGBA，`.r = metallic`；同上）
 //
-// 🔴 2/3/4 三条**无条件声明**（SPV 里恒有这三条 binding，mapping 必须覆盖），读不读由
+// 🔴 3/4 两条**无条件声明**（SPV 里恒有这两条 binding，mapping 必须覆盖），读不读由
 //   `push.splitTail` 决定 —— 与 `restir_resolve` 的 binding 15/16、à-trous 的 `g_len` 同一手法。
-//   别名的三条全指 `g_diffuse` 自己那张采样槽：读它 = 读到入射 L，但因为整支 `if` 不进，
+//   门关档那两条别名全指 `g_diffuse` 自己那张采样槽：读它 = 读到入射 L，但因为整支 `if` 不进，
 //   别名的唯一用途是让 mapping 表闭合。
-//   ⚠ 号位一个都不许动：删掉 binding 2 的声明 = 接口表从 5 条变 4 条 = 图侧那条 `rtgi_diffuse_spec`
-//     输入边与烘出来的 mapping 对不上（启动期抛，属"响亮"那一类，但那是**摘链**那一刀该一起做的事，
-//     见上面「一个光瓣一个估计器」的 ⚠）。本刀只让"读"消失，声明面逐字不变。
+//   ⚠ 号位 3/4 一个都不许动（binding 2 留洞）—— 别名的正确性靠"号位逐字不变"，不靠连续。
 //
 // 尺寸 = à-trous 第 3 轮的输出尺寸（半分辨率），越界守卫吃同一对 `halfW/halfH`。
 //
@@ -124,9 +107,8 @@ struct RtgiNrdUnpackPush
     uint  fullH;  // 渲染网格高
     /// P2a（门 `rtgi.nrd_split_tail`）：1 = 走"重建出射"那一支；0 = **逐字节恒等拷贝**，
     /// 本位不参与那一支的任何算式（表达式与 P2a 之前逐字同）。
-    /// 🔴 唯一决定点 = 装配层那条合取 `splitTailArm`（图侧决定挂不挂那三条输入边、节点体决定
-    ///   领哪三枚槽、本格决定读不读它们 —— 2026-11-20 灰蒙刀起 `g_specular` 那条**两档都不读**，
-    ///   但**边与槽照旧**，见文件头绑定面那节的 ⚠）：**档**与**边**与**描述符**必须同真同假，各判一次
+    /// 🔴 唯一决定点 = 装配层那条合取 `splitTailArm`（图侧决定挂不挂那两条材质输入边、节点体决定
+    ///   领哪两枚槽、本格决定读不读它们）：**档**与**边**与**描述符**必须同真同假，各判一次
     ///   就是"图边指 A 而描述符指 B"（本仓那条静默错）。
     /// 🔴 本格**不是** `restir_resolve` 的 `splitSpecular`：那一枚是外部臂（它重建的是 NRD 的
     ///   YCoCg 输出，且 `.w` 语义不同）。两枚同时为 1 的形态由装配前置拒启动。
@@ -135,8 +117,8 @@ struct RtgiNrdUnpackPush
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_diffuse;
 [[vk::binding(1, 0)]] RWTexture2D<float4> g_out;
-// ── P2a 分通道档那三条（门关档别名 + 不读，见文件头绑定面那节）──
-[[vk::binding(2, 0)]] Texture2D<float4> g_specular;
+// ── P2a 分通道档那两条材质输入（门关档别名 + 不读，见文件头绑定面那节）──
+// binding 2 = 已删除的 specular 路（债-204），留洞不复用。
 [[vk::binding(3, 0)]] Texture2D<float4> g_albedo;
 [[vk::binding(4, 0)]] Texture2D<float4> g_metalrough;
 
@@ -183,8 +165,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 diffuseDemod = max(sample.rgb, float3(0.0, 0.0, 0.0));
     // 🔴 **唯一决定点**（2026-11-20「干面灰蒙」刀，理由见文件头同名那节）：交付臂的出射**只有
     //   diffuse 这一项** —— 一个光瓣一个估计器，镜面那个光瓣归 IBL（SSR 打开后 = IBL + SSR），
-    //   本 pass 不再读 `g_specular`（声明留着不删：删它 = 接口表少一条 = 动绑定面，那是摘链
-    //   那一刀的事）。把镜面加回来必须在本行右边加第二项 ⟹ 变异 M1 让
+    //   specular 那一路已整条摘掉（债-204）。把镜面加回来必须在本行右边加第二项 ⟹ 变异 M1 让
     //   `tests/test_restir_gi.cppm` 的「unpack 交付支」三条计数当场红（红线声明在那条用例头部）。
     //   ⚠ 本行仍是**没有** π、也**没有**第二次 albedo（上面那两条 🔴 的同一条理由）；`.w` 语义、
     //   diffuse 项、门关档那一支都不因本刀改变一个字节。

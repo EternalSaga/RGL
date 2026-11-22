@@ -328,17 +328,15 @@ return {
     -- 默认值唯一真相源 = RuntimeConfig::rtgiEnabled 成员初始化（rgl/runtime_config.cppm）；
     -- 本文件不写 fallback 常量，缺块/缺键 = 直接用那份默认值（两处定义迟早漂移）。
     rtgi = {
-        -- ⚠ **2026-11-19 交付默认（用户拍板）**：`restir` / `nrd_shape` / `nrd_split_tail` /
-        --   `denoise.wet_spec_filter` 四枚转 true（ReSTIR 分通道尾 + 湿面 spec 后置滤波）。
+        -- ⚠ **2026-11-19 交付默认（用户拍板）**：`restir` / `nrd_shape` / `nrd_split_tail`
+        --   三枚转 true（ReSTIR 分通道尾；`denoise.wet_spec_filter` 那第四枚已随债-204 删键）。
         --   本块下面各条注释里写的"默认 false / 门关"是**历史**（那几刀落地时的事实）；
-        --   当前交付 = 这四枚全开。legacy 尾回退 = `--set rtgi.restir=false --set
-        --   rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false --set
-        --   rtgi.denoise.wet_spec_filter=false`（湿面门蕴含 split：不显式关 = 启动期拒启动）；
+        --   当前交付 = 这三枚全开。legacy 尾回退 = `--set rtgi.restir=false --set
+        --   rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`；
         --   门关锚 `a8b65653` = `--set rtgi.restir=true --set rtgi.nrd_shape=true --set
-        --   rtgi.nrd_split_tail=false --set rtgi.denoise.wet_spec_filter=false`
-        --   （wet_spec_filter 出厂 true 且蕴含 split；不显式关 = 启动期蕴含判据拒启动）；
-        --   legacy 锚 `68a09034` = `--set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false
-        --   --set rtgi.denoise.wet_spec_filter=false`（都与出厂锚同帧 64）；
+        --   rtgi.nrd_split_tail=false`；
+        --   legacy 锚 `68a09034` = `--set rtgi.nrd_shape=false --set rtgi.nrd_split_tail=false`
+        --   （都与出厂锚同帧 64）；
         --   门开/出厂锚 = `649ede97…`（`just shot --start-frame 64`；近级 shadow_lod_near=6 后）。
         -- 🔴 **2026-11-02 出厂默认翻 on**（转正）：探针网格烘焙 + 不透明段消费 + 透明段消费
         -- 三件都已接线并有判据（`imgqa rtgi-grid` / `shadow-cutout` / `rtgi-gate-on` 的门开锚），
@@ -612,86 +610,6 @@ return {
             --    要开必须先换激励（更大 truck 幅度 / 近处掠射机位）并重测；不要把这份读数
             --    读成"再调大一点就好了"。全文 → `docs/denoiser_replay_plan.md` §4 P3。
             confidence_extra = 0.0,
-            -- specular 那一路**自己的**同名加成（默认 **0.0**；合法域 **≥ 0**；P3）。
-            -- 为什么要分两枚：spec 从 P2b 起有**自己的**四张跨帧历史（`rtgi_nrd_hist_spec` 等），
-            --    而两路交给滤波器的信号除过不同的材质项（diffuse 除 albedo·(1−metallic)、spec 除 F0）
-            --    ⟹ 同一份加成换算到两条链上不是同一个时域响应。docs §9.3「spec 历史与 diffuse
-            --    共享 alpha」那条残留的出口就在这里。取值唯一入口 =
-            --    `rtgi_nrd_impl.cppm::nrdConfidenceExtra(tuning, specPath)`。
-            confidence_extra_spec = 0.0,
-            -- ── P4c（2026-11-19）第八枚：**可热载**。远处湿面空间滤波的平台高度 ∈ [0,1]，默认 **0.0**
-            -- 0 = 远处不做空间滤波（= 出厂档 = 当前交付图逐位不变）。为什么需要它：P4a 的距离门把
-            --    远处整条掐掉，远处只剩 P4b 的中值 clamp（只治单格火点），**普通颗粒没人管**
-            --    ⟹ 用户开着 firefly 的现场反馈"近/中差不多，远景湿面噪点不够"（P4b 读数：far 的
-            --    块 std 0.162 = near 0.0248 的 6.5 倍）。
-            -- 而"把空间滤波直接铺回远处"= P4a 第 1 档那条**已被否决**的路（mid/far dcr −43~48%）
-            --    ⟹ 中间那一档 = 远处**部分强度**：0.25 / 0.5 是本刀给用户现场热载看的两档。
-            -- 生效点 = `rtgi_wet_weight.x` 的距离因子（`max(1−sm(5,12), 本值·(1−sm(12, 下一枚 wet_far_end)))`，
-            --    公式住 `rgl/shaders/rtgi_nrd_shape.slang::nrdWetDistanceWeight`；端点 = 下一枚）；
-            --    `.y`（火点抑制的强度）**不乘**距离因子，所以本键不动火点那条路。
-            -- ⚠ **本值不是"只管 12 m 之外"**（sm 左端 clamp ⟹ 它是全距离的地板）：实测 0.25 档从
-            --    9.72 m 起、0.5 档从 8.50 m 起把权重抬到本值；near 带（≤8.33 m）两档都逐格不变。
-            --    ⟹ 边看边调时"抬高本值"与"把滤波推近"是同一件事，别当纯远处旋钮用。
-            -- 🔴 与上面三枚 `wet_spec_*` 不同：那三枚改图形态（重启才生效），本枚只是乘子 ⟹ 热重载
-            --    白名单内（改完下一帧生效，日志回声"九枚生效值"那一行会跟着变）。
-            -- ⚠ 值域 [0,1]：>1 会叫距离因子越过 1、而它是直接当 lerp 系数用的 ⟹ 远处过度混合且
-            --    没有任何一处会报错（解析期拒，不做钳制）。
-            -- 🔴 P4d（2026-11-19）追加：0.5 档在用户机位 U 买到 yaw 相邻帧 wet_mid **−8.7%**
-            --    （`>8` 闪点占比 −16.2%），代价 = mid dcr −2.2%（石板浮雕更平）+ 干面/植被按
-            --    0.5 强度被拖进滤波（变化格 128→226 / 16→38）；而 8–12 m 已在地板上的格子
-            --    时域 +0.2%（抬系数压不动）。⟹ 0.5 只当试验档，不翻默认；读数 → p4/p4d/。
-            wet_far_weight = 0.0,
-            wet_far_end = 30.0,
-            -- ── P4d（2026-11-19）第九枚：**可热载**。上面那条地板的**衰减终点**（米），默认 **30.0**
-            -- 与上一枚**正交**：`wet_far_weight` = 平台**高度**（强度），本枚 = 衰减**终点**（覆盖距离）。
-            -- 为什么加它：30 m 是按 W/SP 机位（湿面 6–20 m）标的；更远的取景（湿面铺到 30–60 m）
-            --    在 30 m 外拿不到任何权重（farWeight=0.25 时 d=40 m = 0），需要一个范围旋钮。
-            -- 🔴 **它不是用户机位中景颗粒的出口**（P4d 实测，读数 → /home/robin/program/p4/p4d/）：
-            --    用户机位 U 的湿面 viewZ p10/p50/p67/p90 = 9.4/11.7/13.6/19.9 m，**79.5% ≤16 m**，
-            --    那里权重早就是 0.22–0.27；E100 相对 E30 只买到静态 mid −0.4% / yaw mid −2.0%
-            --    （16–30 m 只占 17.5%；40–60 m 的权重从 0 抬到 0.12）。那一档该动的是
-            --    `wet_far_weight`（0.5 的 yaw mid −8.7%）或核，不是端点。
-            -- 生效点 = `farFloor = wet_far_weight · (1 − smoothstep(12, 本枚, viewZ))`；d ≤ 12 m 处它恒
-            --    = `wet_far_weight`、与本枚无关 ⟹ **拉远端点不动近处**，代价只落在远处那一段。
-            -- 🔴 合法域 **> 12**（= 12 让 smoothstep 分母为 0）；不封顶、不钳制（越远覆盖越远，代价是
-            --    远处纹理被拉进滤波 —— 这个取舍看 p4d 的表，不靠解析期报错兜）。
-            -- 🔴 出厂 30.0 = **交付锚**：与 P4c 逐字同式 ⟹ 出厂图与 P4c 的 A25 归档逐位不变。
-            -- ── P4a 能力组两枚（默认关 = 出厂逐位不变；**改这两枚要重启**，它们不在热重载白名单里）──
-            -- 开 = spec 那一路三轮 à-trous 之后多一条 `rtgi_wet_spec_filter`（只对湿面那一族格子
-            --    再压一次空间噪声，非湿面**逐位不变**），而 unpack 的 specular 输入改读它的输出。
-            -- 蕴含 rtgi.nrd_split_tail（不满足 = 拒启动并点名）。
-            -- ⚠ 权重阈值（0.20 / 0.45）与距离门（5 / 12 m）**不在这里**：那是 Bistro 资产的标定，
-            --   唯一声明处 = `rgl/shaders/rtgi_nrd_shape.slang::nrdWetSpecWeight`（不是旋钮）。
-            -- 🔴 **第 2 档读数（2026-11-19，W/SP，step=4 + 5–12 m 距离门；读数 → /home/robin/program/p4/p4a/）**：
-            --   W wet near 块 std −6.9% / dcr −5.4% / 火点 #>4 2→1；mid −6.2% / −5.7%；
-            --   **far 0.0%**（距离门 = 0，远处一块没动）；非湿面 metal/wall/foliage/glass/wood/other
-            --   **逐像素 0**，dry 仅 266 px 变（max 0.0035）；SP 全 0（方斑机位在距离门之外）。
-            --   第 1 档（step=8、无距离门）mid/far 的 dcr 掉 **43–48%**、交付图肉眼发软 ⟹ 已否决。
-            --   ⚠ 第 2 档仍是**轻度降噪换轻度软化**（near/mid 各 −5~7%），没有到"一眼干净"；
-            --   远处那颗 103 的湿面高光在第 1 档被压到 52，第 2 档的距离门把它放过了 —— 若用户觉得
-            --   远处仍刺眼，下一步是**全距离的火点抑制（中值/截尾）**，不是把空间滤波铺回远处。
-            --   出厂保持 false：先让用户开一档目检，眼睛说值再谈默认。
-            wet_spec_filter = true,
-            -- 抽头步长（**半分辨率像素**；5×5 最外抽头 = 跨 `4·step` 个全分辨率像素）。
-            -- 与 à-trous 的逐轮 step（1/2/4）无关，本 pass 只有一轮。合法域 ≥ 1 的整数。
-            -- 第 1 档 8 实测 mid/far dcr −43–48%（远处覆盖的世界尺度太大）⟹ 第 2 档收回 **4**。
-            wet_spec_step = 4,
-            -- ── P4b 火点抑制档（2026-11-19，默认 **false** = 与 P4a 逐位同）──────────────────
-            -- 开 = 上面那条 `rtgi_wet_spec_filter` 里多两条分支：
-            --   ① **全距离**把中心格换成它 5×5 邻域的 luma **中值**（按 中心/中值 的比值在 [4,8]
-            --      过渡），强度乘 `rtgi_wet_weight.y`（= 只含 roughness 因子、**不**乘距离门）；
-            --   ② 近/中的 5×5 **均值**改成**截尾均值**（丢 luma 最大/最小各 3 个，其余按原
-            --      深度/法向权重）——目的不是"更聪明地摊平"，是**不让均值把火点摊到邻域**。
-            -- 实测动机（P4a 第 2 档遗留）：远处那颗湿面 spec 火点完全没被碰（W 全分辨率 (566,168)
-            --   交付 103.31，输入 rtgi_fixed2 = 31064.2），而 5×5 均值把它摊成邻域 >1 的晕
-            --   （W near `#>1` 12→14）⟹ 火点要的是**替换**，不是再平均一次。
-            -- 🔴 蕴含 rtgi.denoise.wet_spec_filter（不满足 = 拒启动并点名：它是那条 pass 里的
-            --   分支，能力组整条关着时没有读者）。**不改图形态**（附件/pass/绑定一条都不多），
-            --   所以消融它时两侧的画面差里不掺任何接线变化。
-            -- ⚠ 阈值 4/8、窗口 5×5、截尾 3+3 **都不是旋钮**：唯一声明处 =
-            --   `rgl/shaders/rtgi_wet_spec_filter.comp.slang` 的 kFireflyRatioLo / kFireflyRatioHi
-            --   / kWetWindowTaps（Bistro 标定、换资产要重测）。出厂保持 false，等读数与目检。
-            wet_spec_firefly = false,
         },
         -- **自研尾的分通道档**（P2a，默认 false = 门关）：`restir_resolve` 三出 ——
         -- `g_out` = diffuseDemod、`g_out2` = specularDemod、`g_out3` = **纯方差**

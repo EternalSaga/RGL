@@ -31,8 +31,8 @@ int runNrdStepArms(const std::string& dir, const BistroCam& from, const BistroCa
     // ⚠ N0 不是"不写键"：交付配置自 2026-11-19 起 `nrd_shape` / `nrd_split_tail` 默认 true，
     //   profile 侧必须显式写 false（`temporal_step.cpp` 的 `overrideRtgiNrdShapeOff` +
     //   `overrideRtgiNrdSplitTailOff`；split 蕴含 shape，只关一扇门 = 启动期硬失败），
-    //   否则 N0/N1 变成同一条臂（2026-11-20 F2 批实测：九个数逐位全同）。两臂还都显式关掉
-    //   P4 的 `wet_spec_filter` / `wet_spec_firefly`（它们也蕴含 `nrd_split_tail`）。
+    //   否则 N0/N1 变成同一条臂（2026-11-20 F2 批实测：九个数逐位全同）。P4 的湿面后置滤波已
+    //   随债-204 删除（旧版这里还要关 `wet_spec_filter` / `wet_spec_firefly`，键已不存在）。
     const std::vector<StepArm> arms = {
         StepArm{ .tag = "N0", .clipMode = 0.0, .feedback = 0.01, .aa = Aa::Off,
             .rtgiRestir = true },

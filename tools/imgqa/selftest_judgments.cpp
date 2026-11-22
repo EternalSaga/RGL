@@ -216,7 +216,6 @@ void testKeyValidation(Checker& c)
         n0.overrideRtgiRestir = true;
         n0.overrideRtgiNrdShapeOff = true;
         n0.overrideRtgiNrdSplitTailOff = true;
-        n0.overrideRtgiWetSpecPostFilterOff = true;
         makeProfile(nrdTmpN0, n0);
         std::ifstream nrd0(nrdTmpN0 + "/runtime.lua");
         const std::string t0{std::istreambuf_iterator<char>{nrd0}, {}};
@@ -224,9 +223,6 @@ void testKeyValidation(Checker& c)
             t0.find("nrd_shape = false") != std::string::npos);
         c.chk("--nrd N0 profile 显式写 rtgi.nrd_split_tail=false（split 蕴含 shape）",
             t0.find("nrd_split_tail = false") != std::string::npos);
-        c.chk("--nrd N0 profile 显式关 wet_spec_filter / wet_spec_firefly（P4 后置滤波隔离）",
-            t0.find("wet_spec_filter = false") != std::string::npos
-                && t0.find("wet_spec_firefly = false") != std::string::npos);
         ProfileOpts n1 = n0;
         n1.overrideRtgiNrdShapeOff = false;
         n1.overrideRtgiNrdShape = true;
@@ -238,8 +234,6 @@ void testKeyValidation(Checker& c)
             t1.find("nrd_shape = true") != std::string::npos);
         c.chk("--nrd N1 profile 保留 rtgi.nrd_split_tail=true（交付默认）",
             t1.find("nrd_split_tail = true") != std::string::npos);
-        c.chk("--nrd N1 profile 也关 wet_spec_filter（两臂同一隔离口径）",
-            t1.find("wet_spec_filter = false") != std::string::npos);
     }
 }
 

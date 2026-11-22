@@ -121,20 +121,15 @@
 //   8 = `RWTexture2D<float4>` 输出 motion（半分辨率，STORAGE）
 //   9 = `rtgi_hitdist`（半分辨率 RGBA16F，SAMPLED）= resolve 交的**原始米制**命中距离，`.x` 存值、
 //       `.gba` = 0；miss/天空那一格 resolve 写 `push.tMax`。只有 `.x` 有定义（本 pass 也只读 `.x`）。
-//  10 = `rtgi_fixed2`（半分辨率 RGBA32F，SAMPLED）= P2a 第 2 步 specular 那一路的入口，
-//       分通道档那一格里是 resolve 写的 `specularDemod`（已除 F0）。门关档**别名**到 binding 0 那张
-//       `rtgi_fixed` 的采样槽并一次都不读（`push.splitTail = 0`）。
-//  11 = `RWTexture2D<float4>` 输出 specular 那一路的 radiance（半分辨率 RGBA16F，STORAGE）。
-//       门关档**别名**到 binding 5 的存储槽并一次都不写。唯一读者 = `rtgi_nrd_temporal_spec`。
+//  10、11 = 债-204 删除的 specular 路（`rtgi_fixed2` / 本路 radiance），留洞不复用。
 //  12 = `RWTexture2D<float4>` 输出**线性视深**（P3，半分辨率 RGBA16F，STORAGE）= 自研尾分通道档里
-//       附件 `rtgi_nrd_viewz` 的唯一写者（读者 = `rtgi_nrd_temporal` 的两条实例，两路共享同一张）。
-//       ⚠ 历史注：已删除的 vendor 外部臂曾有一张同名附件（写者 = adapter），两档当年互斥，
-//       所以这张图恒只有一个写者。门关档**别名**到 binding 5 的存储槽并一次都不写。
+//       附件 `rtgi_nrd_viewz` 的唯一写者（读者 = `rtgi_nrd_temporal`，它只读这一张）。
+//       门关档**别名**到 binding 5 的存储槽并一次都不写。
 //  13 = `rtgi_nrd_hist`（半分辨率 RGBA16F，SAMPLED）= **上一帧**的慢历史，P3 只读它的 `.a`
 //       （= 上一帧那一格的线性视深）当 confidence 的 `prevZ`。
-//       🔴 这是本 pass **唯一**一处跨帧读（P3 起）。门关/外部档**别名**到 binding 0 那张 `rtgi_fixed`
-//       的采样槽（同规格：半分辨率 RGBA16F）并一次都不读 —— 外部臂的图里**没有** `rtgi_nrd_hist`
-//       这张附件，真去领槽会当场失败，所以别名不是可选的写法。
+//       🔴 这是本 pass **唯一**一处跨帧读（P3 起）。门关档**别名**到 binding 0 那张 `rtgi_fixed`
+//       的采样槽（同规格：半分辨率 RGBA16F）并一次都不读。
+//  14 = 债-204 删除的湿面权重输出（`rtgi_wet_weight`），留洞不复用。
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
 //  30 = `scene.slang` 的 `sceneTaa`（P3：`readTaaPrevViewProj()` 的 prevViewProj = mvZ 那个
 //       **独立于历史**的来源）。三档都映射（mvZ 三档都写，见文件头那张真/假表）。
@@ -167,8 +162,8 @@ import rtgi_nrd_shape; // nrdPackRadianceHitDist / nrdMotionVectorUV / nrdPackCo
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
-/// 布局 = 7 个 4B 槽、零 padding、28B（P1.5 加米刻度 → 5 格；P2a 加 `splitTail` → 6 格；
-/// P4a 加 `wetSpecFilter` → 7 格。全部**追加在末尾**，前面的偏移一格都不动）；
+/// 布局 = 6 个 4B 槽、零 padding、24B（P1.5 加米刻度 → 5 格；P2a 加 `splitTail` → 6 格；
+/// 债-204 删掉原 P4a 的 `wetSpecFilter` / `wetFarWeight` / `wetFarEnd` 三格，前六格偏移一格不动）；
 /// 尺寸契约单一落点 = `rgl_reflect_compute_push` 生成物
 /// （理由逐字同 `rtgi_trace.comp.slang` 那段，不在 shader 里手写 assert）。
 /// 🔴 后两格从第一刀的 `pad0/pad1` **换名成 fullW/fullH**：本 pass 现在要读全分辨率 G-buffer，
@@ -186,51 +181,16 @@ struct RtgiNrdPackPush
     //   两档不一致的现场 = 自研尾与外部 NRD 臂对"多远算远"给出两个答案，P2 对撞失去可比性。
     //   值 1.0 逐字回到 NRD 标准档（`3·1 + 0.1|z|`，IEEE 下 3.0*1.0 逐位是 3.0）。
     float hitDistMeterScale;
-    /// P2a 第 2 步（门 `rtgi.nrd_split_tail`）：1 = 本 pass 还写**第五张**输出（specular 那一路的
-    /// radiance，binding 11），来源是 binding 10 那张 `rtgi_fixed2`（= resolve 分通道档写的
-    /// `specularDemod`）；0 = 一次都不读 binding 10、一次都不写 binding 11。
+    /// P2a 第 2 步（门 `rtgi.nrd_split_tail`）：1 = 分通道档（本 pass 读 binding 13 那张历史算
+    ///   confidence、写 binding 12 那张线性视深附件）；0 = 门关档，一次都不读写它们。
     /// 🔴 唯一决定点 = 装配层折好的那条合取（图侧 `rtgiNrdPackPassDesc` 的 `splitTail` 决定挂不挂
     ///   那两条边、节点体决定领哪两枚槽、本格决定读不读它们）：三处各判一次就是本仓那条"图边指 A
     ///   而描述符指 B"。门关档那两枚描述符**别名**到 `g_fixed` / `g_outRadiance`（同规格），
     ///   靠本格为 0 保证零读零写 —— 与 `restir_resolve` 的 binding 15/16 同一手法。
-    /// ⚠ 本格**不改变**前四张输出的一个字节（radiance 那条式子与本刀之前逐字同），所以门关/出厂/
-    ///   外部三档的逐位锚不受它影响。
-    /// 🔴 P3（2026-11-18）起本格**还多管两件事**（同一道门，不新增位）：读 binding 13 那张历史算
-    ///   confidence（写进 guides0 `.z`）、写 binding 12 那张线性视深附件。判点仍只有这一个 bool，
-    ///   两侧（图侧挂边 / 节点体领槽 / shader 读不读）同源。
-    /// P4a（2026-11-19）另加一枚 `wetSpecFilter`（下面那格）——**不要**把它并进本格：
-    /// `splitTail` 是"图形态"（两路链在不在），`wetSpecFilter` 是"能力组"（湿面后置滤波挂不挂），
-    /// 两枚各自与自己的合取同源。并成一枚的现场 = 关掉能力组会连带把整条 spec 链关掉。
+    /// ⚠ 本格**不改变**前四张输出的一个字节（radiance 那条式子与本刀之前逐字同），所以门关/出厂
+    ///   两档的逐位锚不受它影响。
+    /// 债-204 起 splitTail 只管 diffuse 这一路（方差 + viewZ + 重建出射），spec 链整条已摘。
     uint  splitTail;
-    /// P4a（门 `rtgi.denoise.wet_spec_filter` 与 `rtgi.nrd_split_tail` 的**合取**，装配层折好）：
-    /// 1 = 本 pass 还写**第六张**输出 `rtgi_wet_weight`（binding 14，`.x` = 湿面权重、其余三格 0），
-    /// 值 = `nrdWetSpecWeight(g_metalrough.g)`（阈值与标定来历在那条纯函数处，**Bistro 标定**）；
-    /// 0 = 一次都不写 binding 14。
-    /// 🔴 与图侧"挂不挂那条输出边"、节点体"领不领那枚存储槽"同源于**同一个** bool。门关/其它档
-    ///   该描述符**别名**到 `g_outRadiance` 的存储槽（SPV 无条件声明 binding 14，mapping 必须覆盖），
-    ///   靠本格为 0 保证一次都不写 —— 漏判 = 把 radiance 盖成权重（画面当场全黑/全白，响亮）。
-    /// ⚠ 本格**不改变**前五张输出的一个字节 ⟹ 三枚门关/出厂逐位锚不受它影响。
-    uint  wetSpecFilter;
-    /// P4c（2026-11-19，**热载**）：湿面距离权重的远处平台高度 ∈ [0,1]（配置
-    /// `rtgi.denoise.wet_far_weight`，出厂 **0.0**）。唯一消费点 = 下面 `g_outWetWeight` 那条写式
-    /// 里的 `nrdWetSpecWeight(…, push.wetFarWeight, push.wetFarEnd)`（式子住
-    /// `rtgi_nrd_shape.slang::nrdWetDistanceWeight`，那里写了为什么用 `max` 而不是相加；
-    /// P4d 起**衰减终点也不再是本文件的常数**，它 = 下面那枚 `wetFarEnd`）。
-    /// 🔴 **逐帧现取活值**（与 `hitDistMeterScale` 同一条纪律）：抄进成员 = 热载改不到，而这枚键的
-    ///   存在理由就是"用户在现场边看边调"。
-    /// 🔴 0 = **出厂档** ⟹ 前五张一格不动、第六张的 `.x` 也逐位同（`.y` 与本格无关）⟹ 出厂/门关/
-    ///   P4b 的 F1 三枚逐位锚都不受它影响。值域 [0,1] 的判点在解析期（`readRtgiDenoiseTuning`），
-    ///   本层不再夹一次（两处判 = 两处可以判得不一样）。
-    float wetFarWeight;
-    /// P4d（2026-11-19，**热载**）：上面那条 `farFloor` 的**衰减终点**（米，出厂 **30.0**）。
-    /// 唯一消费点 = 下面 `g_outWetWeight` 那条写式里的 `nrdWetSpecWeight(…, push.wetFarEnd)`
-    /// （式子住 `rtgi_nrd_shape.slang::nrdWetDistanceWeight`；**shader 里没有 30 的副本**，
-    /// 默认只在 `RtgiDenoiseTuning::wetFarEnd` + `configs/runtime.lua`）。
-    /// 🔴 它与 `wetFarWeight` 是**正交**的两件事：本枚管**覆盖到哪一米**，那枚管**平台多高**。
-    ///   出厂 30 = 与 P4c 逐位同的那一档 ⟹ P4c 的 A25 归档就是本枚 30 档的对照物。
-    /// 🔴 合法域 `> 12`（`smoothstep(12,12,·)` 是退化式）；判点在解析期，本层不夹不判。
-    /// 🔴 与 `hitDistMeterScale` / `wetFarWeight` 同一条纪律：**逐帧现取活值**，抄进成员 = 热载改不到。
-    float wetFarEnd;
 };
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_fixed;
@@ -247,34 +207,15 @@ struct RtgiNrdPackPush
 // `resolveComputeBindings`），位序不指错图。承重的是"这条输入边 + 这条 mapping"同生同死
 // （图侧 = `rtgiNrdPackPassDesc` 的末尾那条读边；同源判点 = `rtgiHitDistName`）。
 [[vk::binding(9, 0)]] Texture2D<float4> g_hitdist;
-// ── P2a 第 2 步（门 `rtgi.nrd_split_tail`）的两条：specular 那一路进滤波器的入口 ──
-// 🔴 **无条件声明**（SPV 里恒有这两条 binding，节点体的 mapping 必须覆盖它们），读不读 / 写不写由
-//   `push.splitTail` 决定 —— 与 `restir_resolve` 的 binding 15/16、à-trous 的 `g_len` 同一手法。
-//   门关档那两枚描述符由节点体**别名**到 `g_fixed` 的采样槽 / `g_outRadiance` 的存储槽（同规格：
-//   都是半分辨率 RGBA16F），靠门位 0 保证零读零写。
-// ⚠ `g_specular` 读的是 `rtgi_fixed2`，而这一格在**三种档**里是三个不同的量（门关自研尾 = 二阶矩、
-//   外部臂 = specular + 归一化 hitDist、分通道档 = specularDemod）。别名只在门关发生，而门关档
-//   本条一次都不读 ⟹ 没有"读到二阶矩当 specular 用"这条路；真读它的那一档，写者就是同一个
-//   resolve 的 `splitTail` 分支（同源，不给它第二种可能）。
-[[vk::binding(10, 0)]] Texture2D<float4> g_specular;
-[[vk::binding(11, 0)]] RWTexture2D<float4> g_outRadianceSpec;
+// 债-204：原 binding 10 (`g_specular`) / 11 (`g_outRadianceSpec`) 是 spec 那一路，已删除；号位留洞不复用。
 // ── P3（2026-11-18）的两条：真 mvZ / confidence 的落点与来源 ──
-// 🔴 与上面两条同一手法：**无条件声明**（SPV 恒有这两条 binding，mapping 必须覆盖），读不读 /
-//   写不写由 `push.splitTail` 决定；门关/外部档由节点体**别名**到已有的同规格槽
+// 🔴 **无条件声明**（SPV 恒有这两条 binding，mapping 必须覆盖），读不读 / 写不写由
+//   `push.splitTail` 决定；门关档由节点体**别名**到已有的同规格槽
 //   （`g_outViewZ` → `g_outRadiance` 的存储槽；`g_history` → `g_fixed` 的采样槽）。
-// ⚠ `g_history` 这一枚**必须**是别名而不是"门关档不映射"：外部臂的图里没有 `rtgi_nrd_hist`
-//   这张附件（它属于自研尾那 14 张），真去领槽会当场失败；而 SPV 声明了它，mapping 少一条
-//   = 启动期抛（响亮，但那是无关的缺件）。
 // 🔴 本 pass 从 P3 起**有**一处跨帧读（就是这一枚的 `.a`），见文件头「确定性」那节。
 [[vk::binding(12, 0)]] RWTexture2D<float4> g_outViewZ;
 [[vk::binding(13, 0)]] Texture2D<float4> g_history;
-// ── P4a（2026-11-19，门 `rtgi.denoise.wet_spec_filter`）的一条：湿面权重的落点 ──
-// 🔴 与上面四条同一手法：**无条件声明**（SPV 恒有这条 binding，mapping 必须覆盖），写不写由
-//   `push.wetSpecFilter` 决定；关档由节点体**别名**到 `g_outRadiance` 的存储槽（同规格：半分辨率
-//   RGBA16F storage），门位 0 保证一次都不写。
-// ⚠ 为什么单独一张图而不是"挤进 guides0 的某格"：guides0 的四格有契约载荷（viewZ/rough/conf/valid，
-//   见 `rtgi_nrd_temporal` 的读法），借一格 = 下一刀想改 guides 时两个消费者互相解释。
-[[vk::binding(14, 0)]] RWTexture2D<float4> g_outWetWeight;
+// 债-204：原 binding 14 (`g_outWetWeight`) 是湿面后置滤波的权重输出，已删除；号位留洞不复用。
 
 [[vk::push_constant]] RtgiNrdPackPush push;
 
@@ -421,7 +362,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     g_outMotion[px] = nrdPackMotion(mvUV, nrdMotionVectorZ(prevViewZExpected, viewZLinear),
         mvValid ? 1.0 : 0.0);
 
-    // ── P3：线性视深那张图（`rtgi_nrd_viewz`，分通道档专用；两路 temporal 共读同一张）──
+    // ── P3：线性视深那张图（`rtgi_nrd_viewz`，分通道档专用；temporal 读它）──
     // 存在的理由：`rtgi_nrd_temporal` **不 import scene**（不重建世界点，绑定面因此少 8 段，
     // 这条性质由 `tests/test_compute_bindings.cppm` 钉着），所以"上一帧该在哪条视深上"这件事
     // 只能由 pack 换算好交过来。写的是**线性**视深（与 NRD 的 `IN_VIEWZ`、与上面 mvZ 的两侧
@@ -431,42 +372,4 @@ void main(uint3 tid : SV_DispatchThreadID)
     // ⚠ 门关/外部档这一枚描述符别名到 radiance 的存储槽，漏判 = 把 radiance 盖成视深（响亮）。
     if (push.splitTail != 0u)
         g_outViewZ[px] = float4(viewZLinear, 0.0, 0.0, 0.0);
-
-    // ── P2a 第 2 步：specular 那一路的本路 radiance（门 `rtgi.nrd_split_tail`）──
-    // 🔴 **与上面那条 radiance 同一个算子、同一个 `normHitDist`**：两路共用一份 guides / motion /
-    //   hitDist（`docs/denoiser_replay_plan.md` §4「两路共享 guides 与同一份 variance」），
-    //   差别只在 radiance 那一格来自哪张图。给 specular 另算一份 hitDist 归一化 = 同一个表面
-    //   两个置信尺度，两路的时域复用会判得不一样，而对撞时那份差**不是**"两路信号不同"。
-    // 天空/无效格与 diffuse 路同形：`rtgi_fixed2` 在那些 texel 上本来就是 resolve 写的全零，
-    //   所以这里不另立第二条天空分支（同一张图两种天空表示 = 下游每处判据都要各写一条，
-    //   逐字同上面 radiance 那节的理由）。
-    // ⚠ 门判错的现场不是"少一张图"：门关档 `g_outRadianceSpec` 别名到 `g_outRadiance`，
-    //   漏判 = 把 diffuse 那一路的本帧 radiance 盖成 specular（画面当场差一大截，响亮）。
-    if (push.splitTail != 0u)
-        g_outRadianceSpec[px] = nrdPackRadianceHitDist(
-            g_specular.Load(int3(px, 0)).rgb, normHitDist);
-
-    // ── P4a：湿面权重（门 `rtgi.denoise.wet_spec_filter`；读者 = `rtgi_wet_spec_filter`）──
-    // 只在能力组合取为真时写（关档那枚描述符是 radiance 存储槽的别名，多写一次 = 盖掉 radiance）。
-    // 阈值/式子 = `rtgi_nrd_shape.slang` 的 `nrdWetSpecWeight` / `nrdWetRoughnessWeight` 唯一落点
-    // （那里写了"Bistro 标定、换资产要重测"与为什么用 smoothstep）。天空/无效格写 **0**：与 guides
-    // `.w = 0`、radiance.w、viewz 同一套"这一格没有信息"的表示，而读者那侧 `!(wet > 0)` 的早退正好
-    // 把它并进"原样透传"那一支 ⟹ 本 pass 不需要第二条天空判据。
-    //
-    // 通道语义（P4b 起两格有人读，其余两格恒 0）：
-    //   · `.x` = roughness 因子 × 距离因子 → 近/中景**空间滤波**的 lerp 系数（P4a 原样）；
-    //   · `.y` = **只** roughness 因子（不乘距离门）→ 全距离**火点抑制**的强度（门
-    //     `rtgi.denoise.wet_spec_firefly`）。这里**不**按 firefly 分支：pack 多写一格零成本，
-    //     而"门开不开"只改读者；因此 `firefly=false` 时 `.y` 与 P4a 归档的**交付画面**无关
-    //     （没人读它，而它也不参与 `.x` 的算法）。⚠ 它确实改变了 `rtgi_wet_weight` 这张图的
-    //     内容——该图不在 debug 读回白名单里，没有任何锚钉它的字节。
-    if (push.wetSpecFilter != 0u)
-    {
-        const float roughWeight = valid ? nrdWetRoughnessWeight(rough) : 0.0;
-        // P4c：第三枚实参 = 平台高度；P4d：第四枚 = 衰减终点（两枚都热载）。
-        // ⚠ `.y` **不乘**任何距离因子（火点抑制仍全距离）⟹ 这两枚都不会动火点那条路。
-        const float nearWeight = valid
-            ? nrdWetSpecWeight(rough, viewZ, push.wetFarWeight, push.wetFarEnd) : 0.0;
-        g_outWetWeight[px] = float4(nearWeight, roughWeight, 0.0, 0.0);
-    }
 }

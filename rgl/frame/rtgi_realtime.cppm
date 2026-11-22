@@ -473,9 +473,8 @@ public:
 	 *        🔴 它与上面的 `nrdShape` **不是一件事**，也不许并成一个：`nrdShape` 管"读哪三张图 +
 	 *        σ_l 吃不吃 1/√A"（门关臂也在跑三轮滤波，那两件事按 nrdShape 分），本位管"法向 σ
 	 *        吃不吃粗糙度"（本批只允许交付臂变）。自变量搞错 = 门关臂换核 = 锚 `93be0118` 红。
-	 *        ⚠ 与 `specPath` 也不同源：那枚是身份位（这一路是 diffuse 还是 spec），本枚是档位
-	 *        （这一档吃哪枚产物）；两路 à-trous **同一个变体**（同一臂内两路仍共用同一枚 SPV，
-	 *        P2a 那条"两路不许有核之差"的约束没动，理由逐字同 `kRtgiAtrousStagesSpec` 的 step 判据）。
+	 *        ⚠ 与配置面无关：它是**编译臂**（哪枚 SPV），不是 push 位；spec 那一路的身份位
+	 *        `specPath` 已随债-204 删除。
 	 * @param denoiseLive  降噪尾可调常数的**活值**载体（配置 `rtgi.denoise`，热载可改）。本类
 	 *                     **只吃 `sigmaLuma` 一枚**（σ_l 的亮度系数 K → push 的 `sigmaLumaK`）：
 	 *                     它**不随 `nrdShape` 分档**
@@ -490,24 +489,12 @@ public:
 	 *                     nullptr = 装配层漏接，构造期当场点名（与 `RtgiNrdTemporal` 同一条）。
 	 * @throw std::runtime_error 门开时：RT ensure 失败、输出无 storage 槽、round 越界、
 	 *                           `makeMappedCompute` 的三类构造期抛
-	 * @param specPath P2a 第 2 步：true = 本实例是 **specular 那一路**的那一轮（门
-	 *        `rtgi.nrd_split_tail`，只在门开时为真）。它**只换名字**：接线表从
-	 *        `kRtgiAtrousStages` 换成 `kRtgiAtrousStagesSpec`（pass/state 名与本轮输出、上一轮
-	 *        输出都是 `_spec` 那一族），`g_m1`/`g_m2`/`g_len` 从
-	 *        `render_graph.cppm::rtgiNrdSignalNames(true)` 取（与装饰器挂的那三条边同源）。
-	 *        🔴 **step / workgroup / guides（depth+normal）/ σ_l 尺度档 / copyOnly 一律不变**：
-	 *        两路共用同一份 SPV 与同一个核形状，这是"两路对撞"能归因到**信号**而不是归因到
-	 *        滤波器的前提（复制第二份 shader 或给 spec 路单开一档 step = 同一批读数里掺两件事）。
-	 *        ⚠ 两路的差异里**没有**一处进数值（P2b，2026-11-18 起）：P2a 那一档 spec 那一路的
-	 *        `len` 恒 1（它的 temporal 没有历史），σ_l 的 `1/√A` 尺度因此取到最大 = 那一路更敢糊；
-	 *        现在两条链各有四张跨帧历史 ⟹ 同一个 texel 在两路里的 `A` 同分布。残留的不对称
-	 *        只剩**信号本身**（spec 是 demod 后除过 F0 的量，方差也按各自的域算）。
 	 */
 	RtgiAtrous(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
 		vk::Extent2D renderExtent, uint32_t round,
 		bool enabled, bool nrdShape, std::shared_ptr<RtgiDenoiseLive> denoiseLive,
-		bool specPath, bool splitTail);
+		bool splitTail);
 
 	/**
 	 * 录一次 dispatch（同 `RtgiTemporal::record`：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -527,19 +514,11 @@ private:
 	/** 轮次 0/1/2（构造期参数；step 从接线表取，见下面那枚）。 */
 	uint32_t round = 0;
 	/**
-	 * 本轮步长（1/2/4），构造期从**选中的那张接线表**取（`rtgiAtrousStages(specPath)[round].step`）。
-	 * 🔴 不在 `record` 里现取：那张表按档分两张，`record` 手上只有 `round` 一个数；把"选哪张表"
-	 *    的判点从构造期挪到每帧 = 多一处可能选错表的地方（两路 step 不同的现场就是两路核不同）。
-	 *    编译期另有判据钉住"两表逐轮 step 相同"（`render_graph.cppm` 的
-	 *    `rtgiAtrousSpecTablesWellFormed`），所以这枚成员只是取值的搬运，不是第二份决定。
+	 * 本轮步长（1/2/4），构造期从接线表取（`rtgiAtrousStages()[round].step`）。
+	 * 🔴 不在 `record` 里现取：`record` 手上只有 `round` 一个数，把"查表"挪到每帧 = 多一处
+	 *    可能取错的地方。债-204 起只有一条表，这枚成员纯粹是取值的搬运。
 	 */
 	uint32_t step = 1u;
-	/**
-	 * P2a 第 2 步：本实例是哪一路（true = specular）。构造期定，**不进 push**（两路共用同一份
-	 * SPV、同一次 dispatch 形态，档只体现在"领哪批槽"上）。与图侧 `rtgiAtrousPassDesc` 用的
-	 * `kRtgiAtrousStagesSpec` 同源（装配层把同一个 bool 传两边）。
-	 */
-	bool specPath = false;
 	/**
 	 * 输出 `.a` 写什么（0 = 常数 1.0；1 = 透传中心格 `g_m1.a` = 本帧 viewZ），**构造期**由
 	 * `atrousOutCarriesViewZ(round, nrdShape)` 定一次、`record` 只抄进 push。

@@ -113,20 +113,15 @@ struct AtrousInputNames {
 	std::string_view len;   ///< `g_len`（σ_l 的逐像素历史长度）；**空 = 本档不吃这张图**（门关）
 };
 
-/** 上面三条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。
- *  🔴 P2a 第 2 步多出来的末位 `specPath`（门 `rtgi.nrd_split_tail`）**只在门开时被读**：门关档
- *  根本没有 specular 那一路，第一道 `if (!nrdShape)` 就把它挡住了 ⟹ 出厂/legacy 三个字节不变。
- *  它把三枚名字换成 `render_graph.cppm::rtgiNrdSignalNames(true)` 那一族 `_spec` 图，其余口径
- *  **逐字同一条**：round 0 的 prev 哨兵换算、两枚矩同进同退、`len` 的存在性都不另开分叉。
- *  两路走同一个 SPV，这里任何"顺手给 spec 路加一条特殊判据"都会让两路的差里掺进滤波器之差，
- *  对撞就失去意义（§4 接线要点）。取值与图侧 `rtgiAtrousPassDesc(stage, depth, m1, m2, len)`
- *  那三条参数**同源**：装配层把同一个 bool 传两边，先例 = 下面 `rtgiAtrousLenName` 那条
- *  「一个事实、两个消费点」。 */
-constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape,
-	bool specPath) {
+/** 上面四条口径的**唯一实现点**（纯映射、可 constexpr；门关三枚全指旧尾，门开全指 nrd 尾）。
+ *  债-204 起只有 diffuse 一路，名字直接取 `render_graph.cppm::rtgiNrdSignalNames()`；round 0 的
+ *  prev 哨兵换算、两枚矩同进同退、`len` 的存在性都不另开分叉。取值与图侧
+ *  `rtgiAtrousPassDesc(stage, depth, m1, m2, len)` 那三条参数**同源**：装配层把同一个 bool 传
+ *  两边，先例 = 下面 `rtgiAtrousLenName` 那条「一个事实、两个消费点」。 */
+constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool nrdShape) {
 	if (!nrdShape)
 		return {kRtgiFixedName, kRtgiFixed2Name, stagePrevName, {}};
-	const auto names = rtgiNrdSignalNames(specPath);
+	const auto names = rtgiNrdSignalNames();
 	return {names.accum, names.accum2,
 		stagePrevName == kRtgiFixedName ? names.accum : stagePrevName,
 		names.len};
@@ -136,9 +131,9 @@ constexpr AtrousInputNames atrousInputNames(std::string_view stagePrevName, bool
 //   有源树锚钉着它那句 `return kRtgiNrdLenName;`）与上面本函数吃的 `rtgiNrdSignalNames(false).len`。
 //   两处**没有**谁调用谁，所以这条一致性只能靠编译期比：漂了的现场 = 图侧按 A 发边而描述符按 B
 //   领槽（本仓那条"图边指 A 而描述符指 B"），而那两条锚各自都还是绿的。
-static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames(false).len
+static_assert(rtgiAtrousLenName(true) == rtgiNrdSignalNames().len
 	&& rtgiAtrousLenName(false).empty(),
-	"rtgiAtrousLenName 与 rtgiNrdSignalNames(false).len 不同值（门关那侧必须仍是空串）");
+	"rtgiAtrousLenName 与 rtgiNrdSignalNames().len 不同值（门关那侧必须仍是空串）");
 
 /**
  * 本轮输出的 `.a` 要不要**透传中心格 `g_m1.a`（= 本帧 viewZ）**而不是写常数 1.0 ——
@@ -281,7 +276,7 @@ constexpr std::string_view atrousSpvPath(bool splitTailArm) {
  * `rtgi_upsample.comp.slang` 的两枚编译产物里选**哪一枚**。自变量与上面那枚**同一个**
  * `splitTailArm`：两路都是"半分辨率链交给交付面"的一环，σ 的档一边是常量一边是运行时值
  * ⟹ 边缘停止强度在 à-trous 与上采样之间分叉，而交付读数里那部分差会被归因到"核"而不是"信号"
- * （与 `kRtgiAtrousStagesSpec` 钉"两路 step 必须相同"同一条理由）。
+ * （与"同一臂内 diffuse / spec 两路 step 必须相同"同一条理由；那条约束随债-204 一起消失）。
  * 🔴 短路在前、"为什么不是 push 位"的全文 → 上面 `atrousNormalRoughAware` 那条（同一条纪律，
  *    不重述）。⚠ 实测上本 pass 是那两枚锚里 **legacy 那一枚的唯一泄漏源**（只把它换回基线，
  *    legacy 锚就命中）——所以两枚路径**各**是一处决定点，缺一即漂。
@@ -363,7 +358,7 @@ AtrousInputSlots ensureAtrousInputSlots(RenderTargetCache& rtCache, vk::Extent2D
 RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, uint32_t depthSlot, uint32_t normalSlot, uint32_t metalroughSlot,
 	vk::Extent2D renderExtent, uint32_t round, bool enabled, bool nrdShape,
-	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool specPath, bool splitTail) {
+	std::shared_ptr<RtgiDenoiseLive> denoiseLive, bool splitTail) {
 	// 🔴 **活值载体不许为空**（逐字同 `RtgiNrdTemporal` 那条）：本类每帧 `record()` 要解引用它填
 	// push 的 `sigmaLumaK`，空指针的现场 = 第一帧录制期崩，离真错误（装配层没把 ctx 那份传下来）
 	// 隔了一整段启动。判点放在门关早退**之前**：空载体与图门无关，门关档也不该带着它继续跑；
@@ -375,15 +370,14 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 构造性保证（出厂四枚截图锚的前提，不是"建了但旁路"）。
 	if (!enabled)
 		return;
-	// 接线表 = `render_graph.cppm` 的 `kRtgiAtrousStages` / `kRtgiAtrousStagesSpec`（**唯一真相源**，
-	// 装饰器 / 本节 / 装配层三处消费同一份；按档选表只在这里做一次，`rtgiAtrousStages(specPath)`）。
+	// 接线表 = `render_graph.cppm` 的 `kRtgiAtrousStages`（**唯一真相源**，
+	// 装饰器 / 本节 / 装配层三处消费同一份；`rtgiAtrousStages()`，债-204 后只有一条表）。
 	// 越界 = 装配层与表不同步，硬失败并点名。
 	if (round >= kRtgiAtrousStages.size())
 		refuseRtgiRealtime(fmt::format(
 			"à-trous round={} 越界（接线表只有 {} 轮，加轮次改 kRtgiAtrousStages + 词表 + 装配层的表循环即可）",
 			round, kRtgiAtrousStages.size()));
 	this->round = round;
-	this->specPath = specPath;
 	// 输出的 `.a` 写常数 1.0 还是透传 viewZ —— 构造期定一次（决定点与理由 = 上面那枚 constexpr）。
 	// 与本类其余决定一样**不发任何 Vulkan 调用**，所以「门关 = 零设备调用」那条判据不受影响。
 	outAlphaViewZ = atrousOutCarriesViewZ(round, nrdShape) ? 1u : 0u;
@@ -406,7 +400,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	this->denoise = std::move(denoiseLive);
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRtgiSignalScale, renderExtent);
-	const RtgiAtrousStage& stage = rtgiAtrousStages(specPath)[round];
+	const RtgiAtrousStage& stage = rtgiAtrousStages()[round];
 	this->step = stage.step;
 
 	// ── 输入：一阶矩 / 二阶矩 / 上一轮 / 历史长度（四枚**一个决定**，见 `ensureAtrousInputSlots`）──
@@ -418,7 +412,7 @@ RtgiAtrous::RtgiAtrous(DeviceContext& device, Resources& resources,
 	// 与图侧 `rtgiAtrousPassDesc` 挂的那三条输入边**同源**（装配层把同一个 bool 传两边，
 	//   不在这里读配置第二次）。
 	// 三枚输入：先做**决定**（读哪三张图），再**领槽**。两个函数拆开的理由见各自注释。
-	const auto names = atrousInputNames(stage.prevName, nrdShape, specPath);
+	const auto names = atrousInputNames(stage.prevName, nrdShape);
 	const auto inputs = ensureAtrousInputSlots(rtCache, renderExtent, names);
 	const uint32_t m1Slot = inputs.sampled[0];
 	const uint32_t m2Slot = inputs.sampled[1];

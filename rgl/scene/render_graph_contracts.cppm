@@ -350,29 +350,6 @@ export inline constexpr std::string_view kRtgiDiffuseFullFallbackName = "rtgi_di
 export inline constexpr std::string_view kRtgiAtrous0PassName = "rtgi_atrous0";
 export inline constexpr std::string_view kRtgiAtrous1PassName = "rtgi_atrous1";
 export inline constexpr std::string_view kRtgiAtrous2PassName = "rtgi_atrous2";
-// ── P2a 第 2 步：specular 那一路的**四条** pass（门 `rtgi.nrd_split_tail`，与上面三枚同 SPV）──
-// 🔴 **只有 state/pass 名是分开的，shader 不是**：`rtgi_atrous{0,1,2}_spec` 用的还是
-// `rtgi_atrous.comp.spv`、`rtgi_nrd_temporal_spec` 用的还是 `rtgi_nrd_temporal.comp.spv`，
-// 差别只在节点体领的那批 `_spec` 附件槽。名字必须各登记一份的理由 = `ComputeRegistry` 按
-// `pass.state` **查唯一条目**（两条图 pass 指同一个条目 = 第二条查不到、或两条共用一份 push），
-// 与上面 rtgi_atrous0/1/2「三条各自登记（不并成一条 state）」同一条判据。
-// ⚠ 这四个名字**只在门开时**在图里（门关 = 既不插 pass 也不注册节点体），所以词表里有它们、
-//   出厂档没人查（逐字同 `rtgi_nrd_*` 那六枚的处置）。
-export inline constexpr std::string_view kRtgiAtrous0SpecPassName = "rtgi_atrous0_spec";
-export inline constexpr std::string_view kRtgiAtrous1SpecPassName = "rtgi_atrous1_spec";
-export inline constexpr std::string_view kRtgiAtrous2SpecPassName = "rtgi_atrous2_spec";
-export inline constexpr std::string_view kRtgiNrdTemporalSpecPassName = "rtgi_nrd_temporal_spec";
-/**
- * P4a 能力组（2026-11-19，门 `rtgi.denoise.wet_spec_filter`）的 pass 名：spec 那一路的
- * **湿面加权空间后置滤波**（`rtgi_wet_spec_filter.comp.slang`，一份专属 SPV）。
- *
- * 🔴 它**不是** à-trous 的第 4 轮，也不占 `kRtgiAtrousStagesSpec` 那张表：那张表的
- *   `static_assert` 要求两路轮数与逐轮 step 逐字相同（对撞读数里不许掺进"核不一样"）。
- *   一条只对一条路、且只对一部分像素生效的滤波 ⟹ 形态只能是能力组：自己的 pass、自己的附件、
- *   自己的门。设计全文 → `docs/denoiser_replay_plan.md` §5.5。
- * ⚠ 与上面四枚同一条处置：只在合取 `splitTail && wetSpecFilter` 为真的那一档在图里。
- */
-export inline constexpr std::string_view kRtgiWetSpecFilterPassName = "rtgi_wet_spec_filter";
 /**
  * 实时 RTGI 链**全分辨率联合双边上采样**（docs/rtgi_realtime_plan.md §6 刀 7）的附件 + pass 契约
  * （单一真相源，消费方与上面三族完全同列）。
@@ -553,95 +530,8 @@ export inline constexpr std::string_view kRtgiHitDistName = "rtgi_hitdist";
 // 🔴 格式 `kRtgiMomentFormat`（rgba32_sfloat）而**不是** signal 档：天空的 `L²≈1.6e5` 装不进
 //   fp16 上限 65504（第四刀把两张矩改回 rgba32f 的同一条理由 → `kRtgiNrdAccum2Name` 声明处）。
 export inline constexpr std::string_view kRtgiFixedVarianceName = "rtgi_fixed_variance";
-// ── P2b 第 1 步（2026-11-18 逐路方差）：spec 那一路的方差落点 ──────────────────────────────
-// `rtgi_fixed_variance_spec` = `restir_resolve` 的**第五条**输出：`(varSpec, 0)` =
-// **spec 交付域**的方差（`.a` = 0），与 `rtgi_fixed_variance` 同格式同缩放、同一条门。
-//
-// 1️⃣ **存在理由 = 上一条 2️⃣ 那个"两路同一份方差"是个近似，而它在 spec 那一路不成立**：
-//   `var` 是**组合出射** `O` 的方差，而 spec 那一路交出去的是 `specularO / max(F0, 0.01)`
-//   （= `rtgi_fixed2` 在本档装的量），除 `F0` 把信号与它的噪声一起放大 1/F0 倍。共享同一份
-//   `varO` 就等于宣称"spec 的交付没有比 `O` 更不确定"，实测差三个数量级：阳性锚两格的
-//   spec 交付极值 1242（W 半分辨率）/292（SP），同两格的 `share_spec ≈ 1.000` ——
-//   出射几乎全是 spec，于是 σ_l 被 `1/F0`（本例 ×25）压低到不敢混邻居。
-//   换算式（一条式子、分子 = 本路交付本身）→ `restir_resolve.comp.slang` 的 `g_out3`/`g_out4` 写点。
-// 2️⃣ 为什么**不**复用 `rtgi_fixed_variance` 的两个通道：见那张图声明处上面「两张而不是一张」
-//   那条 —— 打包把"哪两个通道是哪一路"变成跨 resolve/temporal/commit 三处的隐性契约。
-// 3️⃣ 门关档（`splitTail = 0`）这张图**根本不存在**，与上一条同一判点、同一个折好的合取；
-//   反向判据 = `tests/test_render_graph.cppm` 的门控用例（两档附件差值恰好等于那张表 +
-//   门关档点名"这两张都不在"）。
-export inline constexpr std::string_view kRtgiFixedVarianceSpecName = "rtgi_fixed_variance_spec";
-// ── P2a 第 2 步（2026-11-18）：specular 那一路的**六张**同网格图 + à-trous 的两张中间图 ──────
-// 分通道档（门 `rtgi.nrd_split_tail`）把 `g_out`/`g_out2` 让给两路 demod 之后，自研尾要**跑两遍**
-// 才叫"两路都进了滤波器"：diffuse 那一路走的是既有的 `rtgi_nrd_radiance` → `rtgi_nrd_temporal` →
-// à-trous 三轮 → `rtgi_diffuse`；specular 那一路走的是下面这一族同名加 `_spec` 的图，末端
-// `rtgi_diffuse_spec` 由 `rtgi_nrd_unpack` 与 `rtgi_diffuse` 一起乘回材质。
-// 🔴 **两条链共用一份 SPV**（`rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_atrous` 各一份 shader，
-//   两路只是**接的附件不同**）：复制第二份 shader = 同一个滤波器两份数值定义，两路的差里会掺进
-//   "两份代码不同"这一项，而那正是 P2a 对撞要消掉的东西（`docs/denoiser_replay_plan.md` §4
-//   接线要点）。名字的单一来源 = `render_graph.cppm::rtgiNrdSignalNames(bool specPath)`。
-// 🔴 **这一族里四张是临时的**：`len_spec` / `fast_spec` 与两张 à-trous 中间图只服务本档的
-//   specular 那一路，出厂/门关/外部三档根本不申报（申报条件 = `!external && splitTail`，
-//   唯一实现点 `kRtgiNrdSplitTailRows`）。
-// 🔴 本档**有四张 `_spec` 历史**（P2b，2026-11-18）：`kRtgiNrdHistSpecNames` 那族 + 四条帧末
-//   commit。spec 那一路的 temporal 与 diffuse 那一路同形态（`push.historyValid` 由同一个
-//   `frameIndex / histSameImage / cameraOk` 判式给），差别只在读的是自己那四张。
-//   P2a 那一刀刻意只做"两路都进空间滤波器"（不同时拆历史），拆出来之后 spec 缺时域的代价
-//   被量成一条上界 → 那四张声明处。代价与形态 → `RtgiNrdTemporal` 构造参数 `withHistory` 那条。
-export inline constexpr std::string_view kRtgiNrdRadianceSpecName = "rtgi_nrd_radiance_spec";
-export inline constexpr std::string_view kRtgiNrdAccumSpecName = "rtgi_nrd_accum_spec";
-export inline constexpr std::string_view kRtgiNrdAccum2SpecName = "rtgi_nrd_accum2_spec";
-export inline constexpr std::string_view kRtgiNrdLenSpecName = "rtgi_nrd_len_spec";
-export inline constexpr std::string_view kRtgiNrdFastSpecName = "rtgi_nrd_fast_spec";
-export inline constexpr std::string_view kRtgiAtrousASpecName = "rtgi_atrous_a_spec";
-export inline constexpr std::string_view kRtgiAtrousBSpecName = "rtgi_atrous_b_spec";
-/// specular 那一路 à-trous 末轮的输出 = `rtgi_nrd_unpack` 的 `g_specular`（**不**再是未滤波的
-/// `rtgi_fixed2`；`rtgi_fixed2` 在本档的读者只剩 pack）。
-/// 🔴 P4a 起这一格**只在能力组关时**是 unpack 的输入；开时 unpack 读 `rtgi_diffuse_spec_wet`
-///   （见下面那条）。选哪张**只准**走 `render_graph.cppm::rtgiNrdSpecFilteredName(wetSpecFilter)`
-///   一处（图侧输入边与节点体领槽吃同一个返回值）——本常量本身不当判点用。
-export inline constexpr std::string_view kRtgiDiffuseSpecName = "rtgi_diffuse_spec";
-// ── P4a 能力组（2026-11-19，合取 `splitTail && wet_spec_filter`）新增的两张 ──────────────────
-// 申报条件唯一实现点 = `:decorate_rtgi_nrd` 的 `kRtgiNrdWetSpecRows`（只在合取为真时 append），
-// 存在判点 = `render_graph.cppm::rtgiWetWeightName(wet)` / `rtgiNrdSpecFilteredName(wet)`。
-/// pack 写的**湿面权重**（`.x` ∈ [0,1]，其余三格 0）。写者 = `rtgi_nrd_pack`（binding 14，
-/// 只在 `push.wetSpecFilter` 为真时写），读者 = `rtgi_wet_spec_filter`（binding 1）。
-/// ⚠ 今天**没有别的读者**：它是这条能力组的内部件，不进 debug 读回白名单（评测直接读
-///   两张 spec 输出的差，见 `/home/robin/program/p4/p4a/`）。
-export inline constexpr std::string_view kRtgiWetWeightName = "rtgi_wet_weight";
-/// 湿面后置滤波的输出 = 能力组开时 `rtgi_nrd_unpack` 的 `g_specular`。
-/// 🔴 与 `rtgi_diffuse_spec` 同规格（`kRtgiSignalFormat` + 半分辨率），差别只在"有没有被再压一次"；
-///   两路对撞时它是开档、`rtgi_diffuse_spec` 是关档，**同一帧两张都在**（关档时它不申报）。
-export inline constexpr std::string_view kRtgiDiffuseSpecWetName = "rtgi_diffuse_spec_wet";
-// ── P2b 第 2 步（2026-11-18）：specular 那一路的**四张**跨帧历史 ─────────────────────────────
-// 上面那句"本档没有 `_spec` 历史"到此为止（那是 P2a 的最简形态：spec 那一路只做空间滤波）。
-// 加它的理由不是一个"看着不太好"的读数，是一条**上界**：纯空间滤波能给的压比封顶 69×，而
-// 阳性锚两格要从 1242 / 292 压到 NRD 量级需要 217× / 1322× ⟹ 缺的那一档只能来自时域累积
-// （N0 对照臂同一格交付 5.712 / 0.221，正是"有历史"那条链给出的量级）。
-// 四张与 diffuse 那四张**同型同格式**（hist=signal、hist2=moment、hist_len/hist_fast=signal），
-// 因为读它们的仍是**同一份 SPV**（`rtgi_nrd_temporal.comp.slang`，按 push 位分支），
-// 两路差别的唯一落点 = 接的附件名不同（`render_graph.cppm::rtgiNrdHistNames(specPath)`）。
-// 🔴 与 diffuse 那四张**不共用图**：共用 = 两条链互相覆盖历史，症状是"spec 的颜色历史里装的是
-//   diffuse"，不报错，只在动起来之后出现拖影方向不对。
-// ⚠ 本档内这四张**必须同生同死**：`RtgiNrdTemporal::record` 的换代判据是四枚 generation 一起判
-//   （任一变 = `historyValid = 0`），漏一张的现场不是崩，而是那一枚恒 0 ⟹ spec 那一路永远
-//   "无历史"，画面照动、compile 照过、VVL 照静默。唯一响亮的形态是反过来那种：
-//   `withHistory=true` 而历史无人写 ⟹ compile 期那条「history 本帧没写者」硬拒。
-export inline constexpr std::string_view kRtgiNrdHistSpecName = "rtgi_nrd_hist_spec";
-export inline constexpr std::string_view kRtgiNrdHist2SpecName = "rtgi_nrd_hist2_spec";
-export inline constexpr std::string_view kRtgiNrdHistLenSpecName = "rtgi_nrd_hist_len_spec";
-export inline constexpr std::string_view kRtgiNrdHistFastSpecName = "rtgi_nrd_hist_fast_spec";
-/**
- * specular 那一路的**四张**历史名单（`kRtgiNrdHistNames` 的同型第二份，**顺序逐字对齐**）。
- *
- * 🔴 同序是承重的：节点体 `RtgiNrdTemporal` 用同一套下标领采样槽、记 generation，而它只按
- *   `specPath` 选**哪张表**（不各写一份顺序）。判据两侧各一条：图侧 = `:decorate_rtgi_nrd` 里
- *   那条「history 行与本表同数同序」的 static_assert，节点体侧 = 那张按名逐个比的循环。
- */
-export inline constexpr std::array<std::string_view, 4> kRtgiNrdHistSpecNames{{
-	kRtgiNrdHistSpecName, kRtgiNrdHist2SpecName, kRtgiNrdHistLenSpecName,
-	kRtgiNrdHistFastSpecName}};
 // ── `rtgi_nrd_viewz`：自研尾分通道档的**线性视深**附件 ────────────────────────────────────
-// pack（binding 12）在 `nrd_split_tail` 档写它，temporal 的两条实例共享读它（confidence 的
+// pack（binding 12）在 `nrd_split_tail` 档写它，temporal 读它（confidence / 深度判据的
 // prevZ 一路）。历史注：vendor 真 NRD 尾（门已于 2026-11-20 删除）的
 // adapter 曾写过一张**同名同格式、不同写者**的图，两档当时互斥，这张图恒只有一个写者。
 export inline constexpr std::string_view kRtgiNrdViewZName = "rtgi_nrd_viewz";
@@ -706,22 +596,6 @@ export inline constexpr std::string_view kRtgiNrdCommitLenPassName = "rtgi_nrd_c
  *  共用一张存档），所以它必须有自己的一条 1:1 提交；两端同 signal 档 ⟹ 那条「每条 commit 源与
  *  目的同格式」的 static_assert 自动覆盖它。 */
 export inline constexpr std::string_view kRtgiNrdCommitFastPassName = "rtgi_nrd_commit_fast";
-/**
- * specular 那一路的**四条**帧末历史提交（P2b，2026-11-18；门 `rtgi.nrd_split_tail`）。
- *
- * 形态逐字照上面四条（`RgPassKind::blit`、两端同格式同半分辨率 ⟹ 1:1 拷贝、**不进** pass 词表），
- * 只把源/目的换成 `_spec` 那一张：`rtgi_atrous_a_spec → hist_spec`、`accum2_spec → hist2_spec`、
- * `len_spec → hist_len_spec`、`fast_spec → hist_fast_spec`（第一条的源同样是"递归那一轮"的输出，
- * 轮次仍只准从 `kRtgiNrdRecursionRound` 取，两路同一个值）。
- * 🔴 四条与 diffuse 那四条**互不共用**：共用一条 commit 意味着两个目的端里有一个没人写，
- *   而"history=true 本帧没写者"这条 compile 期校验恰好只拦得住一半形态（另一半是写错目的端，
- *   不响）。表 = `:decorate_rtgi_nrd` 的 `kRtgiNrdCommitsSpec`，配对由 `RgHistoryCommit` 三元组表达。
- */
-export inline constexpr std::string_view kRtgiNrdCommitSpecPassName = "rtgi_nrd_commit_spec";
-export inline constexpr std::string_view kRtgiNrdCommit2SpecPassName = "rtgi_nrd_commit2_spec";
-export inline constexpr std::string_view kRtgiNrdCommitLenSpecPassName = "rtgi_nrd_commit_len_spec";
-export inline constexpr std::string_view kRtgiNrdCommitFastSpecPassName = "rtgi_nrd_commit_fast_spec";
-
 // ── 天空亮格显式采样（门 `rtgi.sky_nee`）的一张附件 + 一条 pass 契约（单一真相源）─────────────
 //
 // 消费方与上面几族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体 `RtgiSkyNee`

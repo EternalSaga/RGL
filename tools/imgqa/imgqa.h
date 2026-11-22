@@ -297,16 +297,14 @@ struct ProfileOpts {
     /// `overrideRtgiNrdSplitTailOff` 显式写 false**，不能再靠"不写键 = 交付原值 false"——
     /// 翻转后那样会让 N0 也带 NRD 尾，N0/N1 对比变成同一条臂（2026-11-20 F2 批实测：N0 与
     /// N1 九个数逐位全同）。🔴 `nrd_split_tail` 蕴含 `nrd_shape`，两扇门必须一起关；只关
-    /// `nrd_shape` = 启动期硬失败（2026-11-20 实测），不是静默回落。`--nrd` 两臂还要把 P4 的
-    /// `wet_spec_filter` / `wet_spec_firefly` 显式关掉（它们蕴含 `nrd_split_tail`；隔离 NRD 尾，
-    /// 不让 P4 后置滤波混进 A/B）。
+    /// `nrd_shape` = 启动期硬失败（2026-11-20 实测），不是静默回落。债-204 后 P4 湿面后置
+    /// 滤波那条 pass 已整条摘掉，不再需要显式关它。
     /// 🔴 只在交付配置路径有实现；门开而无 `deliveryConfigDir` 一律抛（合成 profile 的
     /// runtime.lua 没有 rtgi 块，写了 = 静默不生效 = 在门关图上量 NRD）。
     bool overrideRtgiRestir = false;
     bool overrideRtgiNrdShape = false;
     bool overrideRtgiNrdShapeOff = false;      ///< true = 显式写 `rtgi.nrd_shape = false`（N0 臂）
     bool overrideRtgiNrdSplitTailOff = false;  ///< true = 显式写 `rtgi.nrd_split_tail = false`（N0 臂）
-    bool overrideRtgiWetSpecPostFilterOff = false;  ///< true = 写 `wet_spec_filter=false` + `wet_spec_firefly=false`
     /// 可选机位（**写进 profile 的 camera.lua**，从第 1 帧生效）。false = 不动 camera.lua。
     ///
     /// 为什么不能只靠 `Engine::setCamera`（RPC）：RPC 落在引擎已经跑了几帧之后，而那些帧是用

@@ -1257,7 +1257,7 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	uint32_t rtgiRestirCandidates, bool rtgiRestirSpatial,
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiNrdShape,
-	bool rtgiNrdSplitTail, RtgiWetSpecFilterGate rtgiWetSpecFilter,
+	bool rtgiNrdSplitTail,
 	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
 
 /**
@@ -1436,11 +1436,7 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 //    **不是**"可以省略本参数"：唯一调用点必须显式传
 									 //    `configs.runtime.rtgiDenoise`，省略 = 量的是默认档。
 									 RtgiDenoiseTuning rtgiDenoise = {},
-									 bool rtgiNrdSplitTail = false,
-									 // P4a 能力组（`rtgi.denoise.wet_spec_filter` / `_step`）：同样
-									 // 追加在**默认值尾巴之后**（30 枚位置参数中间插一格 = 三处同步改序
-									 // 的那种静默错）。`= {}` = 出厂关档；唯一调用点必须显式传。
-									 RtgiWetSpecFilterGate rtgiWetSpecFilter = {});
+									 bool rtgiNrdSplitTail = false);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；docs/archive/phase10_plan.md §5）。门 =

@@ -253,70 +253,6 @@ export struct RtgiDenoiseTuning {
 	/// ⚠ 改档的物理后果与 `slow_history` 同一条：递推 `A = min(A_prev+1, cap)` ⟹ conf 掉下去的
 	///   格子下一帧就被压回 `slow_history`，conf 升上来的格子逐帧爬坡（扫参读数从第 3 帧起算）。
 	float confidenceExtra = 0.0f;
-	/// specular 那一路**自己的**置信度加成（P3；`rtgi.denoise.confidence_extra_spec`，默认 **0.0**；
-	/// 合法域 **≥ 0**）。与上一枚同一条式子，只是喂给 `rtgi_nrd_temporal_spec` 那一次实例。
-	/// 🔴 为什么分两枚而不是两路共用一份：spec 那一路从 P2b 起有**自己的**四张跨帧历史
-	/// （`rtgi_nrd_hist_spec` / `len_spec` / …），而两路交给滤波器的信号除过**不同**的材质项
-	/// （diffuse 除 `albedo·(1−metallic)`、spec 除 `F0`；共享方差的代价实测 = 锚格 1242/292，
-	/// 见 `kRtgiFixedVarianceSpecName` 声明处）⟹ 同一份加成换算到两条链上**不是**同一个时域响应。
-	/// docs §9.3 那句"spec 历史与 diffuse 共享 alpha"点名的就是这一件，本枚是它的出口。
-	/// ⚠ 取值路径唯一 = `rtgi_nrd_impl.cppm::nrdConfidenceExtra(tuning, specPath)`（填 push 与
-	///   启动日志两处共用它）；两侧各写一份三元的现场 = 日志回声一个数而 push 里是另一个数。
-	float confidenceExtraSpec = 0.0f;
-	/// 湿面空间滤波的**距离地板高度**（P4c，2026-11-19；`rtgi.denoise.wet_far_weight`，默认
-	/// **0.0**；合法域 **[0,1]**）。落点 = `rtgi_nrd_pack` 的 `push.wetFarWeight` → 
-	/// `rtgi_nrd_shape.slang::nrdWetDistanceWeight` 的 `farFloor` 那一支：
-	/// `distW = max(1 − sm(5,12,viewZ), 本值 · (1 − sm(12, wet_far_end, viewZ)))`，再乘粗糙度因子进
-	/// `rtgi_wet_weight.x`（= `rtgi_wet_spec_filter` 那条 pass 的截尾均值 lerp 系数）。
-	///
-	/// 为什么需要它（**已定的诊断，不重推**）：P4a 的距离门把远处整条掐掉，远处只剩 P4b 的中值
-	/// clamp（只治单格火点），**普通颗粒没人管** ⟹ 用户开着 `wet_spec_firefly` 的现场反馈是
-	/// "近/中差不多，远景湿面噪点不够"（读数 → `/home/robin/program/p4/p4b/读数摘要.md`：
-	/// far 的块 std 0.162 是 near 0.0248 的 6.5 倍）。而"把空间滤波直接铺回远处"= P4a 第 1 档
-	/// 那条**已被否决**的路（mid/far 的 `dcr_rms` 掉 43–48%）⟹ 中间那一档 = 远处**部分强度**。
-	///
-	/// 🔴 **0.0 = 出厂档**：`max(nearW, 0.0·x) == nearW` ⟹ 出厂画面逐位不变（`d4e53613d4622252`），
-	///   而 firefly 开着的那一臂也与 P4b 归档逐位同。式子层面成立，**codegen 层面要靠实测钉**
-	///   （P4b 就是在那里翻过车：分支插错位置让门关档差出 15 格 × 1 个 float16 ULP，两张 PNG 锚
-	///   照样绿）⟹ 判据 = `/home/robin/program/p4/p4c/tools/check_bitwise.sh`。
-	/// 🔴 与同块那三枚 `wet_spec_*` **不同族**：那三枚改图形态（重启才生效），本枚只是一个乘子，
-	///   所以它进本结构 = 走热重载白名单（用户在边看边调的那个数）。
-	/// 🔴 **本值不是"只管 12 m 之外"**：`farFloor = 本值 · (1 − sm(12,30,viewZ))` 里的 smoothstep
-	///   在左端被 clamp ⟹ 它在 d ≤ 12 m 处**也等于本值**，于是 `max` 起的是**抬底**作用。实测（p4c，
-	///   `/home/robin/program/p4/p4c/tables/distance_profile_W.txt`）：0.25 档从 **9.72 m** 起、0.5 档从 **8.50 m** 起把
-	///   权重贴在地板上；near 带（≤8.33 m）两档都**逐格不变**。现场调参时的读法就是这一句：
-	///   **旋钮抬高的同时会把生效距离往前拉**，想只治远处就别超过 0.25（数值证据 → `/home/robin/program/p4/p4c/读数摘要.md`）。
-	/// 🔴 值域 [0,1]（判点 `readRtgiDenoiseTuning`）：>1 会叫距离因子越过 1，而 `.x` 是直接当 lerp
-	///   系数用的 ⟹ 远处会变成"过度混合"而**没有**任何一处会报错；1.0 = 远处与近处同强度（等价于
-	///   把 P4a 那条距离门撤到 30 m，已知会发软，留作上界参考档）。
-	/// ⚠ 衰减终点 30 m 与 12 m 起点都住 shader（`kWetDistanceFar` / `kWetDistanceFarEdge`，
-	///   Bistro/这台机位标定），**不是旋钮**（用户明确要求远处强度只留这一枚）。
-	float wetFarWeight = 0.0f;
-	/// 湿面空间滤波那条地板的**衰减终点**（P4d，2026-11-19；`rtgi.denoise.wet_far_end`，默认
-	/// **30.0** 米；合法域 **> 12.0**，严格拒 12 本身）。落点 = `rtgi_nrd_pack` 的
-	/// `push.wetFarEnd` → `rtgi_nrd_shape.slang::nrdWetDistanceWeight` 里
-	/// `farFloor = wetFarWeight · (1 − sm(12, 本值, viewZ))` 的那个上端点。
-	///
-	/// 为什么要单独一枚（**已定的诊断，不重推**）：P4c 之后用户换了机位（Bistro
-	/// `position = (55.921017, 5.857336, 33.894738)`，`fov 45°`，路面在 **10–30 m**，屏幕中景
-	/// ≈15–25 m），报"中距离颗粒比较多、yaw 一下就很明显"。而 30 m 这个端点是按 W/SP 机位
-	/// （湿面 6–20 m）标的 ⟹ 该机位的**中景正好压在衰减段末端**：
-	/// `farWeight=0.25` 时 d=20 m 只剩 0.09、d=25 m 只剩 0.03、d=30 m = 0；把 `farWeight`
-	/// 抬到 0.5 也只到 0.18/0.06（实测两档画面差 max 8 字节，肉眼几乎不变）。
-	/// ⟹ **抬高度买不到覆盖距离**：`wet_far_weight` 抬高只会把地板伸到更近（P4c §2 那条实测语义），
-	///   要治 15–30 m 得推端点。两枚因此正交：一枚管**强度**，一枚管**范围**。
-	/// 🔴 默认 30 是**交付锚**：30 档与 P4c 逐字同式 ⟹ 出厂图与 P4c 的 A25 归档都逐位不变
-	///   （判据 = `/home/robin/program/p4/p4d/tools/check_bitwise.sh`，E30 臂 vs `p4c/out/A25_*`）。
-	///   翻默认等用户拍，本刀不翻。
-	/// 🔴 值域 **> 12**（判点 `readRtgiDenoiseTuning`，`inclusive=false` 那条严格下沿）：
-	///   `smoothstep(12,12,·)` 分母为 0 = 退化式（Slang 侧给什么不算契约）；下沿**不含** 12，
-	///   与同块那几枚"0 是合法出厂档"的含界语义**刻意不同**。上界**不封顶**也不钳制：
-	///   端点越远 = 覆盖越远，代价是远处纹理被拉进滤波（读数在 p4d），没有"越界就错"的闭式界。
-	/// ⚠ 端点**不是强度**：d ≤ 12 m 处 `farFloor` 恒 = `wetFarWeight`，与 `farEnd` 无关
-	///   ⟹ 拉远端点**不会**动近处与 12 m 以内的权重（这条是 p4d 的 W/SP near 带反向判据）。
-	/// 🔴 与同块那三枚 `wet_spec_*` **不同族**（那三枚改图形态、重启才生效）；与
-	///   `wet_far_weight` 同族：只是一个乘进 `.x` 的数 ⟹ 走热重载白名单。
-	float wetFarEnd = 30.0f;
 };
 
 /**
@@ -362,10 +298,8 @@ export struct RtgiDenoiseLive {
 	/// 当前生效的九枚。写侧 = `main:wiring` 的 runtime.lua 回调（只写 `cfg.rtgiDenoise`）；
 	/// 读侧 = `RtgiNrdTemporal::record`（三枚 + P3 两枚 extra）、`RtgiAtrous::record`
 	/// （`sigmaLuma` 一枚）、`RtgiNrdPack::record` 与 `RtgiRestirResolve::record`
-	/// （`hitdistMeterScale` 各一枚，P1.5 起：两条命中距离消费路**同一个活值**）、
-	/// `RtgiNrdPack::record`（P4c 的 `wetFarWeight` 一枚；它只写 `rtgi_wet_weight.x`，
-	/// 而那张图的读者是 `rtgi_wet_spec_filter`，本载体不到那里去 = 中间隔一张图，
-	/// 所以热载的生效延迟是**一帧**，与其余七枚同一口径）。
+	/// （`hitdistMeterScale` 各一枚，P1.5 起：两条命中距离消费路**同一个活值**）。
+	/// 债-204 起 `wetFarWeight` 随湿面滤波一起删除，热载面只剩这六枚。
 	RtgiDenoiseTuning value;
 };
 
@@ -675,29 +609,6 @@ export inline RenderSize computeRenderSize(uint32_t baseWidth, uint32_t baseHeig
  * 全字段可选，缺文件 = 全默认（交互窗 800x600）。
  * 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——
  * 由 Justfile run-* 配方注入，非应用配置。Mesa ≥26.2.3 起 RADV 无需 RADV_EXPERIMENTAL。
- */
-export struct RtgiWetSpecFilterGate {
-	/// 能力组开关（`rtgi.denoise.wet_spec_filter`，出厂 false = 关）。
-	bool enabled = false;
-	/// 抽头步长（`rtgi.denoise.wet_spec_step`，出厂 4；合法域 ≥ 1 的整数，判点在解析期）。
-	uint32_t step = 4u;
-	/// 火点抑制档（`rtgi.denoise.wet_spec_firefly`，出厂 false = 关；P4b）。
-	/// 🔴 蕴含 `enabled`（判点 = `main_graph.cppm::requireWetSpecFilterRelations`）：它是挂在
-	///   同一条 pass 里的一个分支，能力组整条关着时**没有**读者，单开它 = 静默无事发生。
-	/// ⚠ 与上面两枚不同：它**不改图形态**（附件/pass/绑定一条都不多），只改 shader 读不读
-	///   `rtgi_wet_weight.y` ⟹ 消融它时两侧的画面差里不掺任何接线变化。
-	bool firefly = false;
-};
-
-/**
- * P4a 能力组那两枚的**搬运载体**（为什么要有它，而不是往 `assembleBackEnd` 那串 30 枚位置参数
- * 尾巴上再加两枚裸量）：那两枚**必须一起到**——只带 bool 不带 step = 能力组开了而 push 里是
- * 另一个数——而"两枚一组"在类型上表达出来，比在注释里叮嘱可靠。
- *
- * 🔴 本 struct 装的是**原始配置**，不是"能不能跑"：与 `rtgi.nrd_split_tail` 的蕴含合取
- *   唯一折点 = `main_gi.cppm::assembleRtgiTrace`（图侧的对应折点在 `decorateRtgiTracePass`
- *   的 `wetSpecFilterArm`，两侧同形），非法组合的拒启动判点在 `main_graph.cppm::
- *   requireWetSpecFilterRelations`。装配层**只透传**（与上面那串 `rtgiRestir*` 调参同一条纪律）。
  */
 export struct RuntimeConfig {
 	bool headless = false;            // VK_EXT_headless_surface 脱 SDL/compositor（CI/agent 冒烟）
@@ -1344,7 +1255,7 @@ export struct RuntimeConfig {
 	 *
 	 * 门关 = 装饰器既不落附件也不插 pass ⟹ 出厂锚**结构性**逐位不变（不是"落了但旁路"）。
 	 */
-	/// ⚠ 2026-11-19 交付默认 true（与 nrd_shape / nrd_split_tail / wet_spec_filter 一起转）；
+	/// ⚠ 2026-11-19 交付默认 true（与 nrd_shape / nrd_split_tail 一起转）；
 	/// 本字段上方注释里的"门关/默认 false"是历史。legacy 回退见 `configs/runtime.lua` 的交付默认条。
 	bool rtgiRestir = true;
 
@@ -1554,82 +1465,24 @@ export struct RuntimeConfig {
 	/**
 	 * 自研尾的**分通道档**门（configs/runtime.lua `rtgi.nrd_split_tail`，默认 **false** = 门关）。
 	 *
-	 * 开 = `restir_resolve` 把 `g_out`/`g_out2` 让给两路 **demod radiance**（`diffuseDemod` =
-	 * `Λ·L`，不含 albedo；`specularDemod` = `S/F0`），二阶矩搬到第三张附件 `rtgi_fixed_variance`；
-	 * 去噪尾的两路各自滤波，
+	 * 开 = `restir_resolve` 把 `g_out` 让给 **diffuse demod radiance**（`diffuseDemod` = `Λ·L`，
+	 * 不含 albedo），二阶矩搬到附件 `rtgi_fixed_variance`；去噪尾在 demod 域滤波，
 	 * `rtgi_nrd_unpack` 出口按块左上材质**重建出射**（`docs/denoiser_replay_plan.md` §4 P2a）。
 	 * 收益 = 滤波器里不再有 albedo 纹理（"纹理污染细节"那一列）。
+	 * 债-204（2026-11-22）起只剩 diffuse 一路：`g_out2` 仍写 `specularDemod`，但 GI 镜面已不在
+	 * 交付里（单镜面估计器），那条链的读者为 0。
 	 *
 	 * 🔴 **蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
 	 *   `requireNrdSplitTailRelations`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
 	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
-	 * ⚠ **P2a 第 1 步（本刀）的实际射程**：只落"矩有独立落点"——附件 + resolve 的第三条输出边 +
-	 *   `g_out3` 写点。两路 demod 的接线与 unpack 重建在第 2 步，所以**本刀门开档画面与门关
-	 *   逐位相同**（多一张无人读的附件）。这条不是遗漏，是这一刀的验收项。
+	 * ⚠ 本档今天的射程 = 矩的独立落点 + unpack 出射重建；spec 那一路（temporal / 三轮 à-trous /
+	 *   湿面滤波）已随债-204 摘除。
 	 */
 	bool rtgiNrdSplitTail = true;
 
-	/**
-	 * P4a 能力组门（configs/runtime.lua `rtgi.denoise.wet_spec_filter`，默认 **false** = 关）。
-	 *
-	 * 开 = spec 那一路三轮 à-trous 之后多一条 `rtgi_wet_spec_filter`（读 `rtgi_diffuse_spec` +
-	 * pack 写的 `rtgi_wet_weight`，写 `rtgi_diffuse_spec_wet`），而 `rtgi_nrd_unpack` 的
-	 * `g_specular` 改读后者。关 = 这两张附件、这条 pass、pack 那条输出边**全部不存在**
-	 * （不申报而不是"申报了没人读"，逐字同 `rtgiNrdSplitTail` 那条纪律）。
-	 *
-	 * 🔴 **它不是 `RtgiDenoiseTuning` 的成员**，虽然键住在 `rtgi.denoise` 下面：那九枚全在
-	 *   热重载白名单里（写侧收口整份拷进活值载体），而本门改的是**图形态**。热套它的两种落场
-	 *   都是假绿（只写活值 = 配置说开了而图没变；真改图 = 越过"回调只碰 ctx 值字段"的契约），
-	 *   所以本门与 `rtgi.nrd_split_tail` 同族 = **重启才生效**。解析/拒绝仍走同一条路
-	 *   （`readRtgiDenoiseBlock`），那里也写了这条分工的理由。
-	 * ⚠ **蕴含** `rtgi.nrd_split_tail`（权重乘的是 spec 那一路的滤波强度，而那条链只在分通道档
-	 *   存在）。判点两处同源：装配前置 `main_graph.cppm::requireWetSpecFilterRelations`（拒启动
-	 *   并点名），图侧 `decorateRtgiTracePass` 折的 `splitTailArm && 本位`（漏判的现场是插一条
-	 *   读不到输入的 pass）。节点体侧同一个合取在 `main_gi.cppm` 折。
-	 * 🔴 权重阈值（0.20 / 0.45）**不是配置键**（用户明确要求不再加旋钮）：它是 Bistro 资产的
-	 *   标定，唯一声明处 = `rgl/shaders/rtgi_nrd_shape.slang::nrdWetSpecWeight`（那里写了
-	 *   "换资产要重测"与预飞行的分布读数）。本门只回答"这条能力组挂不挂"。
-	 * 设计 → `docs/denoiser_replay_plan.md` §5.5；预飞行读数 → 同文 §8.8。
-	 */
-	bool rtgiDenoiseWetSpecFilter = true;
 
-	/**
-	 * 湿面后置滤波的**抽头步长**（configs/runtime.lua `rtgi.denoise.wet_spec_step`，默认 **4**；
-	 * 合法域 **≥ 1 的整数**，判点在解析期 `readRtgiDenoiseBlock`）。
-	 *
-	 * 单位 = 半分辨率像素 ⟹ 8 = 5×5 的最外抽头跨 16 个全分辨率像素（≈ Bistro 石块尺度）。
-	 * 它与 à-trous 的逐轮 step（1/2/4，来自 `kRtgiAtrousStages` 那张表）**无关**：本 pass 只有一轮。
-	 * 🔴 与上面那枚同样是**结构档**（不进 `RtgiDenoiseTuning`、不热载）：它只在能力组开时进 push，
-	 *   单独换它不改图形态，但"半档"（能力组关着改步长）会让启动日志回声一个没人读的数 ——
-	 *   与那九枚"每帧生效"的调参分开，热载语义才只有一条。
-	 */
-	uint32_t rtgiDenoiseWetSpecStep = 4u;
 
-	/**
-	 * P4b 火点抑制门（configs/runtime.lua `rtgi.denoise.wet_spec_firefly`，默认 **false** = 关）。
-	 *
-	 * 开 = `rtgi_wet_spec_filter` 那条 pass 里多做两件事（阈值全在 shader，本键只回答开不开）：
-	 *   ① **全距离**把中心格换成它 5×5 邻域的 **luma 中值**（按 `中心 luma ÷ 邻域中值` 的比值
-	 *      过渡，带 [4,8]；正常镜面高光只有 2–4 倍 ⟹ 不被判成火点）；
-	 *   ② 近/中景那一步 5×5 **均值**改成**截尾均值**（丢 luma 最大/最小各 3 个）。
-	 * 关 = 与 P4a **逐位**同（`rtgi_wet_weight.y` 一次都不读，两条分支一次都不进）。
-	 *
-	 * 实测动机（W4 臂，2026-11-19 → `/home/robin/program/p4/读数摘要.md`）：P4a 的距离门让远处
-	 * 那颗湿面 spec 火点**完全没被碰**（全图最亮格 W 全分辨率 (566,168)，交付面 103.31，输入
-	 * `rtgi_fixed2` = 31064.2），而近/中的 5×5 均值把它摊成邻域 >1 的晕（W near `#>1` 12→14）。
-	 * ⟹ "再加点空间滤波"这条路已有读数，火点要的是**替换**它，不是平均它。
-	 *
-	 * 🔴 **蕴含** `rtgi.denoise.wet_spec_filter`（它是那条 pass 里的分支，没有 pass 就没有读者）。
-	 *   判点 = `main_graph.cppm::requireWetSpecFilterRelations`（拒启动并点名两条键），与
-	 *   `wet_spec_filter → nrd_split_tail` 同一条链、同一处。
-	 * 🔴 与上面两枚同族 = **结构档**，不进 `RtgiDenoiseTuning`、不热载（理由逐字同
-	 *   `rtgiDenoiseWetSpecStep` 那条：热套它 = 配置说开了而 shader 分支没变）。
-	 * 🔴 阈值 `4.0 / 8.0` 与中值窗口 `5×5`、截尾 `3+3` **都不是配置键**（用户明确要求不再加
-	 *   旋钮）：唯一声明处 = `rgl/shaders/rtgi_wet_spec_filter.comp.slang` 的 `kFireflyRatioLo`
-	 *   / `kFireflyRatioHi` / `kWetWindowTaps`，那里写了"Bistro 标定、换资产要重测"。
-	 */
-	bool rtgiDenoiseWetSpecFirefly = false;
 
 	/**
 	 * ReSTIR DI 子系统的门（configs/runtime.lua `rtgi.di`，默认 **false** = 门关）。
@@ -1789,11 +1642,7 @@ export std::vector<std::string> runtimeConfigKnownKeys();
  * 🔴 这里**不**判蕴含（`firefly` 需要 `filter`、`filter` 需要 `nrd_split_tail`）：那是启动前置
  *   `main_graph.cppm::requireWetSpecFilterRelations` 的活，两处都判 = 两处可以判得不一样。
  */
-export inline RtgiWetSpecFilterGate wetSpecFilterGateOf(const RuntimeConfig& runtime) {
-	return {.enabled = runtime.rtgiDenoiseWetSpecFilter,
-		.step = runtime.rtgiDenoiseWetSpecStep,
-		.firefly = runtime.rtgiDenoiseWetSpecFirefly};
-}
+
 
 /**
  * 从 Lua 加载运行配置。文件缺失 → 默认 + warn；脚本/类型错误 → unexpected。

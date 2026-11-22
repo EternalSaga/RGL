@@ -450,8 +450,8 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 	//   其余是**声明面**而非存活面（逐字同 restir_spatial 那条的理由：死代码消除后 SPV 里没有，
 	//   表里照列，所以不能在这里断言"没有 sceneTaa"）。"sceneTaa 真的被映射了"那条判据在
 	//   `tests/test_restir_gi.cppm` 的「P3 真 mvZ 与历史置信度源树契约」③（本表看不得出映射）。
-	REQUIRE(pack.size() == 23);
-	const std::array<std::pair<std::string_view, uint32_t>, 16> wantPack{{
+	REQUIRE(pack.size() == 20);
+	const std::array<std::pair<std::string_view, uint32_t>, 13> wantPack{{
 		{"g_fixed", 0}, {"g_depth", 1}, {"g_normal", 2}, {"g_metalrough", 3},
 		{"g_velocity", 4},
 		{"g_outRadiance", 5}, {"g_outGuides0", 6}, {"g_outGuides1", 7}, {"g_outMotion", 8},
@@ -459,16 +459,9 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 		// 与 shader 的声明序一致；本表是**按位**比的（下面那个循环用 `pack` 的查找而不是 b[i]，
 		// 但这里 22 条的整体数与 9 号这一格都在承重）。
 		{"g_hitdist", 9},
-		// P2a 第 2 步（门 `rtgi.nrd_split_tail`）：specular 那一路的一入一出，排在既有十条**之后**
-		// = 门关档那两枚别名不改变任何已有号位（改旧号 = 门关档的图边与描述符要跟着重排，
-		// 而三档逐位锚的前提就是"门关那一路形状一个字没动"）。
-		{"g_specular", 10}, {"g_outRadianceSpec", 11},
 		// P3（同门）：本帧线性视深的**输出** + 上一帧历史的**输入**。同样排在既有条目**之后**，
 		// 且 12 是写、13 是读（下面两组方向判据各点名一次）。
 		{"g_outViewZ", 12}, {"g_history", 13},
-		// P4a（能力组 `rtgi.denoise.wet_spec_filter`）：湿面权重的**输出**（门关/能力组关时
-		// 描述符别名到 radiance 的存储槽、一次都不写）。排在既有条目之后，旧号位一个未动。
-		{"g_outWetWeight", 14},
 		{"sceneHeader", 22}}};
 	for (const auto& [name, number] : wantPack) {
 		const auto it = std::ranges::find(pack, name, &RgComputeBinding::name);
@@ -481,14 +474,8 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 	//   （writable 与 readable 同时为真，逐字同 restir_spatial 那条的钉法），断 `!readable`
 	//   红的是宏的口径而不是实现。读侧反过来断——`Texture2D` 的 writable 恒 false，那条才咬得住。
 	for (std::string_view w : {"g_outRadiance", "g_outGuides0", "g_outGuides1", "g_outMotion",
-	         // P2a 第 2 步：specular 那一路的本路 radiance 输出（门关档那一枚描述符别名到
-	         // `g_outRadiance` 的存储槽，但**声明面**仍是独立的 writable —— 这里钉的是 SPV 的形状，
-	         // 不是某一档的实际写入）。
-	         "g_outRadianceSpec",
-	         // P3：本帧线性视深（门关/外部档同样别名到 radiance 的存储槽、一次都不写）。
-	         "g_outViewZ",
-	         // P4a：湿面权重（能力组关时同样别名、一次都不写）。
-	         "g_outWetWeight"}) {
+	         // P3：本帧线性视深（门关档同样别名到 radiance 的存储槽、一次都不写）。
+	         "g_outViewZ"}) {
 		const auto it = std::ranges::find(pack, w, &RgComputeBinding::name);
 		REQUIRE(it != pack.end());
 		CHECK(it->writable);
@@ -496,10 +483,8 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 	// 🔴 `g_hitdist` 必须是**纯读**：pack 归一化之后写的是 radiance，不回写那张附件。它写回去的
 	//   现场是"同一张图两条写者"（resolve + pack），图侧的 storageImageWrite 边只有一条 ⟹
 	//   barrier 少一次，而画面上看到的是"hitDist 每帧漂"。
-	// 🔴 `g_specular` 同理必须**纯读**（P2a 第 2 步）：specularDemod 的写者是 `restir_resolve`，
-	//   pack 只把它抄进本路 radiance。它要是变成可写，本档就有第二条 specular 的定义。
 	for (std::string_view r : {"g_fixed", "g_depth", "g_normal", "g_metalrough", "g_velocity",
-	         "g_hitdist", "g_specular",
+	         "g_hitdist",
 	         // P3：上一帧历史必须**纯读**（写者是帧末那条 commit blit；pack 写回去 = 同一张图两条
 	         // 写者，与上面 g_hitdist 那条同一种错）。
 	         "g_history"}) {
@@ -630,7 +615,7 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -678,7 +663,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 	// rtgi_di_initial / rtgi_di_temporal / rtgi_di_spatial / rtgi_di_final = ReSTIR DI Stage 4b
 	// 的四条 pass（门 `rtgi.di`），第 30/31/32/33 枚；同样要 access 表（节点体按变量名烘 mapping）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 34);
+	CHECK(shaders.size() == 33);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {
@@ -707,44 +692,14 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 35 枚 shader，逐枚�
 		joined += shaders[i];
 		joined += ' ';
 	}
-	// 🔴 P2a 第 2 步的反向半边（比"条数不变"更硬）：**两路 signal 不许带出第二份 shader**。
-	// §4 的接线要点写死了"复用、不许复制 shader"，而复制的第一形态就是多一个名字里带 spec 的
-	// 入口单元（à-trous / temporal 各再抄一份）。P4a 起这条口径按**能力组**收窄：允许出现的
-	// 只有 `rtgi_wet_spec_filter.comp.slang`（湿面那一族格子的 spec 后置滤波，不是第二套
-	// à-trous/temporal）；判据 = 全表里带 spec 的名字**恰好一枚**且就是它。`_spec` 附件名不
-	// 在这张接口表里（那是图侧的事）。
-	// ⚠ 判据放在循环**之后**：`joined` 是循环里累出来的，在循环之前查它 = 恒真（假绿）。
-	const auto specAt = joined.find("spec");
-	CHECK(specAt != std::string::npos);
-	CHECK(joined.find("spec", specAt + 1) == std::string::npos);
-	CHECK(joined.find("rtgi_wet_spec_filter.comp.slang") != std::string::npos);
 	// 表里必须认得这些（= 各调用点涉及的 shader）。少一枚 = 调用点启动即抛。
 	for (std::string_view need : {"izb_create.comp.slang", "izb_prime.comp.slang",
 	         "evssm_moments.comp.slang", "evssm_downsample.comp.slang", "cull.comp.slang",
 	         "stream_fanout.comp.slang", "meshlet_cull.comp.slang", "rtgi_probe.comp.slang",
 	         "rtgi_surface_probe.comp.slang", "rtgi_di_initial.comp.slang",
 	         "rtgi_di_temporal.comp.slang", "rtgi_di_spatial.comp.slang",
-	         "rtgi_di_final.comp.slang", "rtgi_wet_spec_filter.comp.slang"})
+	         "rtgi_di_final.comp.slang"})
 		CHECK(contains(joined, need));
-
-	// P4a 能力组：14 条 = 6 条真资源 + `import scene` 的 8 段声明面。`g_out` 是写，
-	// `g_spec` / `g_wet` 是读（两张输入的写者分别是 spec à-trous 与 pack）。
-	// 第 6 条真资源 = `g_metalrough`(5)（2026-11-19 噪点批，法向门吃中心格粗糙度）。
-	const auto wet = computeBindings("rtgi_wet_spec_filter.comp.slang");
-	REQUIRE(wet.size() == 14);
-	const std::array<std::pair<std::string_view, uint32_t>, 6> wantWet{{
-		{"g_spec", 0}, {"g_wet", 1}, {"g_depth", 2}, {"g_normal", 3}, {"g_out", 4},
-		{"g_metalrough", 5}}};
-	for (const auto& [name, number] : wantWet) {
-		const auto it = std::ranges::find(wet, name, &RgComputeBinding::name);
-		REQUIRE_MESSAGE(it != wet.end(), "rtgi_wet_spec_filter 缺 binding 名：" << name);
-		CHECK(it->binding == number);
-	}
-	{
-		const auto it = std::ranges::find(wet, std::string_view{"g_out"}, &RgComputeBinding::name);
-		REQUIRE(it != wet.end());
-		CHECK(it->writable);
-	}
 }
 
 TEST_CASE("restir_spatial 的绑定面：15 条、号升序（12 空号已让给 metalrough）、**没有 sceneTaa(30)**") {
@@ -815,9 +770,9 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 	//   "没有 sceneTaa"（那是拿 SPV 的语义要求这张表，会红一条没有含义的错）。
 	//   "resolve 不吃跨帧矩阵"这条主张的机器落点在 `tests/test_restir_gi.cppm` 的源树契约。
 	const auto b = computeBindings("restir_resolve.comp.slang");
-	REQUIRE(b.size() == 26);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
+	REQUIRE(b.size() == 25);   // 18 条真资源（含 final MIS 的 init 四张 + P1 的 hitdist
 	                           // + P2a/P2b 的两张方差）+ 7 条 scene* ConstantBuffer + rtgiParams
-	const std::array<std::pair<std::string_view, uint32_t>, 19> want{{
+	const std::array<std::pair<std::string_view, uint32_t>, 18> want{{
 		{"g_depth", 0},
 		{"g_reservoir0", 1}, {"g_reservoir1", 2}, {"g_reservoir2", 3},
 		{"g_out", 4}, {"g_out2", 5},
@@ -836,10 +791,6 @@ TEST_CASE("restir_resolve 的绑定面：17 条真资源 + scene 声明的 Const
 		// + 门关档别名到 `rtgi_fixed2` 的槽 + 靠 push 位 `splitTail` 一次都不写），所以这里也
 		// **不**按门分叉：SPV 恒声明，mapping 恒覆盖。
 		{"g_out3", 16},
-		// P2b（逐路方差）：第五条输出 = **spec 那一路**的方差。与 16 同形同门（同一个 push 位），
-		// 差别只在载荷是 `varO·(specularDemod/O)²` 而不是 `varO·(diffuseO/O)²`。两枚分开声明的
-		// 理由（为什么不打成一格的两个通道）→ `kRtgiFixedVarianceSpecName` 声明处。
-		{"g_out4", 17},
 		{"sceneHeader", 22}}};  // 第 5 刀：worldFromDepth 的 skyInvVP
 	for (unsigned i = 0; i < want.size(); ++i) {
 		INFO("binding[" << i << "]=" << b[i].name << "@" << b[i].binding);
@@ -1053,8 +1004,6 @@ TEST_CASE("computeShaderKey 认得 rgl_shader_defined 的变体后缀（B′ 两
 		== "rtgi_nrd_temporal.comp.slang");
 	CHECK(computeShaderKey("generated_shaders/shadow_meshlet.mesh.spv")
 		== "shadow_meshlet.mesh.slang");
-	CHECK(computeShaderKey("generated_shaders/rtgi_wet_spec_filter.comp.spv")
-		== "rtgi_wet_spec_filter.comp.slang");
 	// 段首就是 `_` = stage 被切空 ⟹ **不切**，照原样交给"不在表里"那条报错去点名（可归因）。
 	// 🔴 2026-11-20 实测这条原本写错了形态：它给的是 `rtgi_atrous.comp_.spv`（`_` 在**串尾**、
 	//   stage 段整个不存在），那不是"段首就是 `_`"，实现把它折回主源名 `rtgi_atrous.comp.slang`
