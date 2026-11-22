@@ -243,3 +243,20 @@ scene data 与 mesh shader 顶点流。
 - **门禁**：`just test` 1371 → **1379**（断言 535410）、`just checks --strict` 0 警告、
   `just gates` 五步全绿；`ModelVertex` 仍 48B、schema/五条 shader/渲染路径零改动，
   `just smoke` 的出厂读数与之前一致（本批无渲染消费者，这是结构性保证）。
+
+### B 批前置：动画求值模块（2026-11-22 落地）
+
+- 新模块 `animation`（rlbase，纯值 + 纯函数）：`restPose` / `wrapTime` / `applyClip` /
+  `composeJointPalette`；输入 `GltfNodeGraph` + `AnimationClip` + `AnimPose`，输出
+  `mat4[]`（资产局部空间 `jointWorld · inverseBind`）。零 tinygltf 零设备。
+- 闭式读数：绑定姿态 `max|P − I| = 0`（严格单位阵）；单关节 90° 与手写 `rotZ(90°)`
+  差 `5.96e-8`；slerp 中点与短弧闭式差 `5.96e-8`，与长弧差 `1.41421`（夹具自证两弧可分）。
+- 跨 clip 状态泄漏（主 agent 复核时发现并修）：旧实现只重建本 clip 碰到的节点，同一 pose
+  依次采样两段 clip 时上一段的关节卡住（实测 `node0 max|local − restLocal| = 0.866025`）；
+  改成**全部节点按 rest + 覆盖重建**后读回 `1.19e-7`。变异 = 改回只重建 touched → 该用例红。
+- 非单位四元数：输入在 `quatXyzw` 里归一化（零长度回落 identity）。实测红因不是 `acos`
+  NaN，而是 GLM slerp 的近平行 lerp 分支返回未归一化四元数、`mat4_cast` 缩成列长 ≠1 的
+  矩阵；修复后中点 `m00/m10 = 0.707107/−0.707107`、旋转块列长/正交误差 ≤1e-5、
+  与 `rotZ(45°)` 差 `5.96e-8`。变异 = 去掉归一化 → 该用例 3 条断言红。
+- 门禁：`just test` 1379 → **1392**（断言 535486）、`just checks --strict` 0 警告、
+  `just gates` 五步全绿。

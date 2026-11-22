@@ -99,15 +99,60 @@ export std::vector<int> collectNodeParents(const tinygltf::Model& gltf) {
 	return parent;
 }
 
-/** 全节点图的 rest 形态（绑定姿态）：parents + restLocal + names，逐 node 同序。 */
-export GltfNodeGraph parseNodeGraph(const tinygltf::Model& gltf) {
+/**
+ * node 的 rest TRS 三值（glTF (x,y,z,w) / (x,y,z,0) 口径，B 批采样"未覆盖分量保留 rest"用）。
+ * TRS 节点直接抄原值；`matrix` 节点**装载期分解一次**（glTF matrix 必为仿射无剪切）：
+ * T = 平移列，S = 三列长度，R = 列归一化后 quat_cast；点名 warn 写进 matrixWarns 由 loader 出声。
+ * 为什么不在采样时每次分解 restLocal：~1e-7 漂移会让绑定姿态的 world·inverseBind 不严格单位阵。
+ */
+static void nodeRestTrs(const tinygltf::Node& nd, int nodeIndex,
+	glm::vec4& T, glm::vec4& R, glm::vec4& S, std::vector<std::string>* matrixWarns) {
+	if (nd.matrix.size() != 16) {
+		T = (nd.translation.size() == 3)
+			? glm::vec4(vec3FromDoubles(nd.translation), 0.0f) : glm::vec4(0.0f);
+		R = (nd.rotation.size() == 4)
+			? glm::vec4(static_cast<float>(nd.rotation[0]), static_cast<float>(nd.rotation[1]),
+				static_cast<float>(nd.rotation[2]), static_cast<float>(nd.rotation[3]))
+			: glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		S = (nd.scale.size() == 3)
+			? glm::vec4(vec3FromDoubles(nd.scale), 0.0f) : glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
+		return;
+	}
+	if (matrixWarns)
+		matrixWarns->push_back(std::string("node ") + std::to_string(nodeIndex) +
+			" uses matrix — decomposed to rest TRS once (channels rebuild T·R·S)");
+	const glm::mat4 m = localTransform(nd);
+	T = glm::vec4(m[3][0], m[3][1], m[3][2], 0.0f);
+	const glm::vec3 cols[3] = {
+		glm::vec3(m[0][0], m[0][1], m[0][2]),
+		glm::vec3(m[1][0], m[1][1], m[1][2]),
+		glm::vec3(m[2][0], m[2][1], m[2][2])};
+	glm::vec3 sv;
+	for (int i = 0; i < 3; ++i) {
+		sv[i] = glm::length(cols[i]);
+		if (!(sv[i] > 1e-12f)) sv[i] = 1.0f;  // 零尺度列：旋转列回落单位向量
+	}
+	const glm::quat q = glm::quat_cast(glm::mat3(cols[0] / sv[0], cols[1] / sv[1], cols[2] / sv[2]));
+	R = glm::vec4(q.x, q.y, q.z, q.w);
+	S = glm::vec4(sv, 0.0f);
+}
+
+/** 全节点图的 rest 形态（绑定姿态）：parents + restLocal + names + rest TRS，逐 node 同序。 */
+export GltfNodeGraph parseNodeGraph(const tinygltf::Model& gltf,
+	std::vector<std::string>* matrixWarns = nullptr) {
 	GltfNodeGraph graph;
 	graph.parents = collectNodeParents(gltf);
-	graph.restLocal.resize(gltf.nodes.size());
-	graph.names.resize(gltf.nodes.size());
-	for (size_t ni = 0; ni < gltf.nodes.size(); ++ni) {
+	const size_t n = gltf.nodes.size();
+	graph.restLocal.resize(n);
+	graph.names.resize(n);
+	graph.restTranslation.assign(n, glm::vec4(0.0f));
+	graph.restRotation.assign(n, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	graph.restScale.assign(n, glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
+	for (size_t ni = 0; ni < n; ++ni) {
 		graph.restLocal[ni] = localTransform(gltf.nodes[ni]);
 		graph.names[ni] = gltf.nodes[ni].name;
+		nodeRestTrs(gltf.nodes[ni], static_cast<int>(ni), graph.restTranslation[ni],
+			graph.restRotation[ni], graph.restScale[ni], matrixWarns);
 	}
 	return graph;
 }
@@ -271,10 +316,15 @@ static std::expected<std::vector<Skeleton>, std::string> parseSkeletons(const ti
 	return skeletons;
 }
 
-/** 被跳过的动画通道 / 被丢掉的空 clip，各一条已点名的 warn 文本（计数 = 数组长度）。 */
+/**
+ * 被跳过的动画通道 / 被丢掉的空 clip，各一条已点名的 warn 文本（计数 = 数组长度）。
+ * `decomposedMatrixNodes` = 用 `matrix` 而非 TRS 的节点在装载期分解一次的点名 warn
+ *（B 批 rest TRS 单一来源；不进既有两条计数，不影响 A 批断言）。
+ */
 export struct AnimationSkipReport {
 	std::vector<std::string> skippedChannels;
 	std::vector<std::string> droppedClips;
+	std::vector<std::string> decomposedMatrixNodes;
 };
 
 /** models 的全部 animation → AnimationClip[]；未知 path/插值的通道跳过并记账，空 clip 丢掉。 */
@@ -324,7 +374,7 @@ export struct ParsedAssetData {
  */
 export std::expected<ParsedAssetData, std::string> parseAnimationData(const tinygltf::Model& gltf) {
 	ParsedAssetData out;
-	out.nodes = parseNodeGraph(gltf);
+	out.nodes = parseNodeGraph(gltf, &out.skips.decomposedMatrixNodes);
 	auto skeletons = parseSkeletons(gltf);
 	if (!skeletons) return std::unexpected(skeletons.error());
 	out.skeletons = std::move(*skeletons);

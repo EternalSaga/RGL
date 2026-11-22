@@ -559,6 +559,8 @@ static void applyParsedRig(GltfModel& model, ParsedAssetData& rig, RLLogger* log
 	if (logger) {
 		for (const auto& msg : rig.skips.skippedChannels) logger->warn("glTF ({}): {}", path, msg);
 		for (const auto& msg : rig.skips.droppedClips) logger->warn("glTF ({}): {}", path, msg);
+		// B 批 rest TRS：`matrix` 节点装载期分解一次的点名 warn（不影响 A 批两条计数）
+		for (const auto& msg : rig.skips.decomposedMatrixNodes) logger->warn("glTF ({}): {}", path, msg);
 	}
 	model.nodes = std::move(rig.nodes);
 	model.skeletons = std::move(rig.skeletons);

@@ -62,11 +62,23 @@ export struct AnimationClip {
 	std::vector<AnimationChannel> channels;
 };
 
-/** 全节点图的 rest 形态（B 批采样关节调色板用）：逐 node 三条平行数组。 */
+/**
+ * 全节点图的 rest 形态（B 批采样关节调色板用）：逐 node 的平行数组。
+ *
+ * 🔴 rest TRS 三数组是**绑定姿态 TRS 的单一来源**（A 批 loader 在装载期从 node 的
+ * translation/rotation/scale 原值填入；`matrix` 节点分解一次并 warn）。B 批采样时
+ * `applyClip` 用它们重建"通道未覆盖分量"，**不每帧分解 restLocal**——否则分解的
+ * ~1e-7 漂移会让绑定姿态的 `world·inverseBind` 不再是严格单位阵。口径与 AnimationChannel
+ * 一致：rotation = (x,y,z,w)（glTF 序），translation/scale = (x,y,z,0)（w 恒 0 标记 vec3）。
+ * 数组长度 == parents.size()（缺省 = 与 node 数等长的默认值，旧合成图零改动）。
+ */
 export struct GltfNodeGraph {
-	std::vector<int> parents;            // parent[node]，-1 = 根
-	std::vector<glm::mat4> restLocal;    // node.matrix 或 T·R·S（绑定姿态）
-	std::vector<std::string> names;      // node 名
+	std::vector<int> parents;                  // parent[node]，-1 = 根
+	std::vector<glm::mat4> restLocal;          // node.matrix 或 T·R·S（绑定姿态）
+	std::vector<std::string> names;            // node 名
+	std::vector<glm::vec4> restTranslation;    // (x,y,z,0)
+	std::vector<glm::vec4> restRotation;       // (x,y,z,w) glTF 序
+	std::vector<glm::vec4> restScale;          // (x,y,z,0)
 };
 
 /** 一个去索引顶点的蒙皮数据（joints/weights 与 GltfPrimitive::vertices 等长同序）。 */
