@@ -5,6 +5,10 @@ export module gltf_loader;
 import rlstd;
 import vkerror;
 import model_types_generated;
+// 骨骼动画 A 批：骨架/动画的纯值层（Skeleton / AnimationClip / GltfNodeGraph /
+// decodeSkinVertex / synthesizeVertexNormals）。re-export ⟹ `import gltf_loader;` 的
+// 既有消费者不改一行就看得见新类型；拆模块理由见 gltf_skin.cppm 头注。
+export import gltf_skin;
 
 namespace RGL {
 
@@ -58,6 +62,16 @@ export struct GltfPrimitive {
 	 * 追加在**末尾**且带默认值 ⟹ 既有聚合初始化点不到它（同 PipelineSpec::taskSpv 那条纪律）。
 	 */
 	std::optional<std::string> style;
+	// ─── 骨骼动画 A 批（docs/骨骼动画_plan.md §3 A）───────────────────────────
+	/**
+	 * 蒙皮平行数组：与 `vertices` **等长同序**（去索引展开后的顺序），A 批**不进**
+	 * ModelVertex（stride 仍 48B、渲染路径零改动）。非蒙皮 primitive 两数组**为空**
+	 *（口径选"空"而不是"全 0/满权重"：让"有没有蒙皮"靠 skinIndex 与数组非空直接可读，
+	 * 也避免 1600+ 顶点的无谓分配）。doubleSided 背面副本会同步复制两份数组。
+	 */
+	std::vector<glm::u16vec4> joints;
+	std::vector<glm::u16vec4> weights;  // 整数归一化：四项和恰 65535（loader 端归一，shader 端除）
+	int skinIndex = -1;                 // 所属 glTF skin 下标（-1 = 无蒙皮；越界 = 整体失败）
 };
 
 /**
@@ -80,12 +94,25 @@ export struct GltfModel {
 	BoundingSphere bounds;  // 自适应空间范围用（ecs.cppm 的 renderSystem）
 	std::vector<uint8_t> bufferData;
 	std::vector<GltfImage> images;
+	// 骨骼动画 A 批：节点图 + 骨架 + 动画（B 批采样用；本批零消费者 ⟹ 出厂锚不变）。
+	GltfNodeGraph nodes;
+	std::vector<Skeleton> skeletons;
+	std::vector<AnimationClip> animations;
+	/**
+	 * 兼容性计数：未知 path（`weights` / `pointer` / …）或未知插值串而被**跳过**的动画通道条数，
+	 * 以及整段被跳空而**丢掉**的 clip 数。A 批之前 loader 完全忽略 animations，这类资产必须
+	 * 仍能进场景；两个计数让"跳没跳 / 跳了几条"在 `just test` 里可直接断言（不是只看日志）。
+	 * skin / 通道结构畸形仍是整体失败，不计入这里。
+	 */
+	uint32_t skippedAnimationChannels = 0;
+	uint32_t droppedAnimationClips = 0;
 };
 
 /**
  * 加载 glTF / glTF-Binary：每个 mesh 的每个 primitive 展开为一个 GltfPrimitive
- *（POSITION/NORMAL 必需 + TEXCOORD_0 可选（D9，缺失 → 白纹理）+ 去索引展开 +
- * baseColorFactor/baseColorTexture/alphaMode + 纹理源数据 bufferData/images）。
+ *（POSITION 必需；NORMAL 缺失 → 按源顶点面积加权补全并日志点名；TEXCOORD_0 可选
+ * （D9，缺失 → 白纹理）+ 去索引展开 + baseColorFactor/baseColorTexture/alphaMode +
+ * 纹理源数据 bufferData/images + A 批的骨架/动画/平行 joints+weights）。
  * 节点世界矩阵经层级 TRS + 父链合成（nodeWorld；环防御 = 残留退化 local + warn）。
  * 实现体在 gltf_loader_impl.cppm（tinygltf 解析 + accessor 读取 helper）。
  * @param path 文件路径（.gltf / .glb）
@@ -116,8 +143,9 @@ export inline glm::vec3 frisvadTangent(const glm::vec3& n) {
 
 /**
  * 加载 glTF / glTF-Binary：每个 mesh 的每个 primitive 展开为一个 GltfPrimitive
- *（POSITION/NORMAL 必需 + TEXCOORD_0 可选（D9，缺失 → 白纹理）+ 去索引展开 +
- * baseColorFactor/baseColorTexture/alphaMode + 纹理源数据 bufferData/images）。
+ *（POSITION 必需；NORMAL 缺失 → 按源顶点面积加权补全并日志点名；TEXCOORD_0 可选
+ * （D9，缺失 → 白纹理）+ 去索引展开 + baseColorFactor/baseColorTexture/alphaMode +
+ * 纹理源数据 bufferData/images + A 批的骨架/动画/平行 joints+weights）。
  * 节点世界矩阵经层级 TRS + 父链合成（nodeWorld；环防御 = 残留退化 local + warn）。
  * 实现体在 gltf_loader_impl.cppm（tinygltf 解析 + accessor 读取 helper）。
  * @param path 文件路径（.gltf / .glb）

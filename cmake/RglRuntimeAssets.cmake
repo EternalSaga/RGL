@@ -48,7 +48,8 @@ set(MODEL_GLB_SOURCES
     "${PROJECT_SOURCE_DIR}/assets/castle_of_loarre.glb"
     "${PROJECT_SOURCE_DIR}/assets/kyoto_fushimi_inari_taisha_temple.glb"
     "${PROJECT_SOURCE_DIR}/assets/bistro_exterior.glb"
-    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.glb")
+    "${PROJECT_SOURCE_DIR}/assets/bistro_interior_wine.glb"
+    "${PROJECT_SOURCE_DIR}/assets/Fox.glb")  # 骨骼动画 A 批：Khronos Fox（LFS 已入库，24 joints / 3 clips，见 assets/Fox.attribution.txt）
 rgl_copy_files(MODEL_GLB_OUTPUTS models ${MODEL_GLB_SOURCES})
 add_custom_target(copy_models ALL DEPENDS ${MODEL_GLB_OUTPUTS})
 

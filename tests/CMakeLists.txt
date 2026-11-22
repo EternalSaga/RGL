@@ -202,6 +202,7 @@ set(RGL_TEST_SOURCES
     test_asset_table.cppm        # AssetTable::expectedGeometrySlot 槽号算术契约（12.3d）
     test_slot_ledger.cppm        # sampler heap 申报制领槽：幂等 / 不同 owner 不同槽 / 超容量不越界（2026-10-04 槽相撞事故护栏）
     test_gltf_texcoord.cppm      # glTF TEXCOORD_0 vec2 步长 + 去索引展开（手构 GLB，2026-08-30 越界读回归，12.3d-C）
+    test_animation_asset.cppm    # 骨骼动画 A 批：补法线面积加权阳性锚 + 反向（展开后累加必红）/ Fox 真实资产 24 joints·3 clips·1728 顶点权重和 65535 / LFS 指针检测 / 纯函数与 GLB 结构畸形反向用例
     test_meshlet_asset.cppm      # ★0-b1 meshlet 产物读取侧：合成缓冲正向 + 21 条反向（错误串两两不同 = 可归因）
     test_meshlet_cull.cppm       # ★0.5-a CPU 参考簇剔除器：六面逐条归因 + 保守判据 + 半径缩放上界 + 三角合计
     test_meshlet_ranges.cppm     # ★1-a1i 逐 prim 簇区间扫描：四条产物不变量各配反向用例（错误串两两不同）+ 尾区写入逐字节

@@ -76,7 +76,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 
 ### 2.3 动画求值（rlbase，可在 `just test` 里测）
 
-新模块 `skeleton.cppm`（纯值 + 纯函数，不碰设备）：
+新模块（动画求值，纯值 + 纯函数，不碰设备；文件名落盘时再定）：
 
 - `Skeleton`：`parents[]` + `inverseBind[]` + 关节名；`AnimationClip`：逐节点/逐路径的
   `times[]` + `values[]` + 插值档（LINEAR / STEP / CUBICSPLINE，本批只做前两档，
@@ -130,7 +130,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 ### B. 光栅蒙皮（能看见动）
 
 - 五条 mesh shader 里四条（除 meshlet 两条）读 joints/weights + 调色板；
-  `skinning.slang` 是**唯一**蒙皮函数（顶点位置/法线/切线三个入口）。
+  蒙皮函数只写一份（顶点位置/法线/切线三个入口），放进一个共享 shader 模块（落盘时定名）。
 - `animationSystem` 采样 clip、写 scene data 调色板区。
 - 蒙皮实例旁路剔除；蒙皮资产不烘簇。
 - 验收：`just shot --start-frame N` 两个不同帧的角色区域像素不同；背景区域逐位不变
@@ -173,7 +173,7 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
 
 ## 5. 风险与待定
 
-1. **RT 蒙皮的两条路**：首选 GPU `skin_positions.comp`（与光栅共用 `skinning.slang`，
+1. **RT 蒙皮的两条路**：首选 GPU 预蒙皮 compute（与光栅共用同一个蒙皮函数，
    数学单一来源）；若图外 compute 的同步边成本/concent 评估不过关，退路是 CPU 蒙皮写
    position buffer（同一份调色板，公式复制一份 → 需一条「CPU vs GPU 逐顶点对拍」的
    doctest 作为防漂移网）。**退路启用必须在 §6 写明。**
@@ -186,3 +186,22 @@ glTF(skins + animations + JOINTS_0/WEIGHTS_0)
    选定后写进 loader 头注并钉一条闭式单测（单三角形法线 = 面法线）。
 
 ## 6. 实测读数与偏离（执行时逐段追加）
+### A 批（2026-11-22 落地）
+
+- **资产**：`assets/Fox.glb`（162852 B，sha256 `d97044e7…771f7`，LFS 指针入库）+ 
+  `assets/Fox.attribution.txt`（模型 CC0 / 骨骼动画与转换 CC-BY 4.0，三类作者点名）；
+  `cmake/RglRuntimeAssets.cmake` 已接，`build/rgl/models/Fox.glb` 与源同 sha。
+- **loader 读数**（`build/tests/rgl_tests --test-suite=animation_asset -s`）：
+  26 节点 / 1 骨架 / 24 关节（skeletonRootNode=2）/ 3 clips（Survey 3.4167s、
+  Walk 1.1583s、Run 0.7083s，各 21 通道）；1 primitive = 1728 顶点 / 576 三角形，
+  平行 joints/weights 各 1728 项，**权重和 ≠ 65535 的顶点数 = 0**，最大 jointIndex = 23，
+  法线长度范围 [1, 1]、非有限法线 0。
+- **补法线**：共享边两三角形的共享顶点 = `(0.707107, 0.707107, 0)`；同夹具按「展开后逐面
+  累加」的模型 = `(0.788675, 0.211325, 0.57735)`，两者差 0.765367 ⟹ 变异可分辨。
+- **不支持的动画通道**：`weights` / `pointer` / 未知插值都只**跳过该通道**并 warn 点名，
+  计数 `skippedAnimationChannels=1`、`droppedAnimationClips=1`（整段跳空才丢 clip）；
+  混合通道用例保留 1 条、跳过 1 条、不丢 clip。Fox 两计数均为 0（负向锚）。
+  变异 = 改回整体失败 → 对应用例 `REQUIRE(m.has_value())` 红，回滚 sha 一致。
+- **门禁**：`just test` 1371 → **1379**（断言 535410）、`just checks --strict` 0 警告、
+  `just gates` 五步全绿；`ModelVertex` 仍 48B、schema/五条 shader/渲染路径零改动，
+  `just smoke` 的出厂读数与之前一致（本批无渲染消费者，这是结构性保证）。

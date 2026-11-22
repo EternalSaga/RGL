@@ -15,6 +15,7 @@ module;
 module gltf_loader:impl;
 
 import gltf_loader;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import gltf_animation;  // accessor 流定位 / node TRS / skin+animation 解码（同 rlbase 叶子）
 import rlstd;
 import rllogger;
 import vkerror;
@@ -24,46 +25,9 @@ namespace RGL {
 
 // readAccessorFloats/readIndices（内部 helper）+ loadGltfModel 定义（2026-09-09
 // 接口瘦身）：tinygltf 解析实现移出接口 TU；本单元是叶子边。
-
-/**
- * accessor 元素流定位结果（readAccessorFloats/readIndices 共享）：base = 首元素字节地址，
- * stride = 逐元素步进（byteStride==0 → 紧密排列取 elemSize），count = 元素数，
- * elemSize = 单元素字节数。
- */
-struct AccessorStream {
-	const unsigned char* base;
-	size_t stride;
-	size_t count;
-	size_t elemSize;
-};
-
-/**
- * 定位 accessor 元素流（readAccessorFloats/readIndices 共享的边界校验 + stride/required 计算）：
- * 校验 accessor/bufferView/buffer 下标与 count，按调用方判定的 elemSize 算 stride
- *（byteStride==0 → 紧密排列）与 required 并核对数据长度；类型合法性（float/uint）留调用方。
- * @param gltf 已加载的 tinygltf 模型
- * @param accIndex accessor 下标
- * @param elemSize 单元素字节数（调用方按组件类型判定；0 = 类型不合法）
- * @return 定位结果；nullopt = 任一环不满足（下标越界/elemSize 非法/count 为 0/数据不足）
- */
-static std::optional<AccessorStream> locateAccessorStream(const tinygltf::Model& gltf, int accIndex,
-	size_t elemSize) {
-	if (accIndex < 0 || accIndex >= static_cast<int>(gltf.accessors.size())) return std::nullopt;
-	const auto& acc = gltf.accessors[accIndex];
-	if (elemSize == 0) return std::nullopt;
-	if (acc.count == 0) return std::nullopt;
-	if (acc.bufferView < 0 || acc.bufferView >= static_cast<int>(gltf.bufferViews.size())) return std::nullopt;
-
-	const auto& bv = gltf.bufferViews[acc.bufferView];
-	if (bv.buffer < 0 || bv.buffer >= static_cast<int>(gltf.buffers.size())) return std::nullopt;
-	const auto& data = gltf.buffers[bv.buffer].data;
-
-	const size_t stride = bv.byteStride ? bv.byteStride : elemSize;
-	const size_t required = bv.byteOffset + acc.byteOffset + (static_cast<size_t>(acc.count) - 1) * stride + elemSize;
-	if (data.size() < required) return std::nullopt;
-
-	return AccessorStream{data.data() + bv.byteOffset + acc.byteOffset, stride, acc.count, elemSize};
-}
+// 骨骼动画 A 批：accessor 流定位与 node TRS 已搬到 gltf_animation（与 skin/animation
+// 解码共用同一份实现，避免两份 TRS 公式漂移），skin/animation 解析亦在那里。
+// 本单元只留：几何展开 + 材质字段 + 包围球 + 编排。
 
 /**
  * 读 accessor 的 float 数据（契约要求 float32；byteStride != 0 时按元素步进读取，
@@ -125,46 +89,6 @@ static bool readIndices(const tinygltf::Model& gltf, int accessorIndex, std::vec
 	return true;
 }
 
-/** 三个 double（translation/scale）→ glm::vec3（逐项 static_cast<float>，语义同原实现）。 */
-static glm::vec3 vec3FromDoubles(const std::vector<double>& v) {
-	return glm::vec3(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-}
-
-/**
- * 节点局部矩阵：node.matrix（列主序，若有 16 元素）否则 T·R·S 合成
- *（rotation 是 glTF xyzw → glm quat(w,x,y,z)；缺失分量跳过对应变换）。
- */
-static glm::mat4 localTransform(const tinygltf::Node& nd) {
-	if (nd.matrix.size() == 16)
-		// 🔴 `nd.matrix` 是 `std::vector<double>`（tinygltf 的矩阵分量是 double），而
-		// `glm::make_mat4` 按指针类型推导 ⟹ 它返回的是 **`mat4x4<double>`**，再**隐式收窄**成
-		// 本函数的返回类型 `glm::mat4`。这个收窄此前完全静默（连函数注释都没提），是
-		// `GLM_FORCE_EXPLICIT_CTOR` 在本仓抓到的唯一一处**非绝对层**静默收窄——按字段名 grep
-		// 审计结构上抓不到它（债-147）。改成显式：先按 double 读全 16 分量，再一次性收窄。
-		// 数值与改前**逐位相同**（同一条 `mat4(dmat4)` 转换构造、逐分量 `static_cast<float>`，
-		// 只是从隐式变成写出来）。
-		return glm::mat4(glm::make_mat4(nd.matrix.data()));
-	glm::mat4 m(1.0f);
-	if (nd.translation.size() == 3)
-		m = glm::translate(m, vec3FromDoubles(nd.translation));
-	if (nd.rotation.size() == 4)
-		m = m * glm::mat4_cast(glm::quat(static_cast<float>(nd.rotation[3]),
-			static_cast<float>(nd.rotation[0]), static_cast<float>(nd.rotation[1]),
-			static_cast<float>(nd.rotation[2])));
-	if (nd.scale.size() == 3)
-		m = glm::scale(m, vec3FromDoubles(nd.scale));
-	return m;
-}
-
-/** 收集 child → 首见父 node 下标映射（合法层级唯一父；越界 child 忽略；nodeParent 预置 -1）。 */
-static void collectNodeParents(const tinygltf::Model& gltf, std::vector<int>& nodeParent) {
-	const size_t nodeCount = gltf.nodes.size();
-	for (size_t ni = 0; ni < nodeCount; ++ni)
-		for (int child : gltf.nodes[ni].children)
-			if (child >= 0 && child < static_cast<int>(nodeCount))
-				nodeParent[child] = static_cast<int>(ni);
-}
-
 /**
  * 迭代加深单轮扫描：解析所有"父已决或为根"的节点（world[n] = world[parent] · local[n]，
  * 根 = local），resolved 自增。
@@ -201,10 +125,9 @@ static std::vector<glm::mat4> resolveNodeWorlds(const tinygltf::Model& gltf) {
 	auto* logger = RLLogger::getInstance();
 	const size_t nodeCount = gltf.nodes.size();
 	std::vector<glm::mat4> nodeLocal(nodeCount, glm::mat4(1.0f));
-	std::vector<int> nodeParent(nodeCount, -1);
+	std::vector<int> nodeParent = collectNodeParents(gltf);  // 与 restLocal 共用同一份实现
 	for (size_t ni = 0; ni < nodeCount; ++ni)
 		nodeLocal[ni] = localTransform(gltf.nodes[ni]);
-	collectNodeParents(gltf, nodeParent);
 
 	std::vector<glm::mat4> nodeWorld(nodeCount, glm::mat4(1.0f));
 	std::vector<uint8_t> nodeDone(nodeCount, 0);
@@ -300,37 +223,42 @@ static void fillMaterialFields(const tinygltf::Model& gltf, int materialIndex, G
 	out.unlit = mat.extensions.count("KHR_materials_unlit") > 0;
 }
 
+/** 可选属性读取：缺键 = present=false 且不算错；键在但数据畸形 = 点名失败。 */
+static std::optional<std::string> readOptionalAttribute(const tinygltf::Model& gltf, int accIndex,
+	uint32_t components, const char* name, int meshIndex, std::vector<float>& out, bool& present) {
+	present = accIndex >= 0 && readAccessorFloats(gltf, accIndex, components, out);
+	if (accIndex >= 0 && !present)
+		return fmt::format("malformed {} attribute (mesh {})", name, meshIndex);
+	return std::nullopt;
+}
+
 /**
- * 读取并校验 POSITION/NORMAL（必需）+ TEXCOORD_0（可选，D9：缺失 → uv 填 0 走白纹理，
- * 存在但数据畸形 → 整体失败）；三数组顶点数须一致（不一致 = 契约违例）。
- * @return 错误描述（空 = 成功；pos/nrm/uv/hasUv 仅成功时有意义）
+ * 读取并校验 POSITION（必需）+ NORMAL（可选，A 批新契约：缺失 → 调用方在**去索引展开前**
+ * 按源顶点面积加权补全）+ TEXCOORD_0（可选，D9：缺失 → uv 填 0 走白纹理，存在但数据
+ * 畸形 → 整体失败）；在场的数组顶点数须一致（不一致 = 契约违例）。
+ * @return 错误描述（空 = 成功；pos/nrm/uv/hasUv/hasNormal 仅成功时有意义）
  */
 static std::string readVertexAttributes(const tinygltf::Model& gltf, int meshIndex,
 	const tinygltf::Primitive& prim, std::vector<float>& pos, std::vector<float>& nrm,
-	std::vector<float>& uv, std::vector<float>& tan, bool& hasUv, bool& hasTangent) {
+	std::vector<float>& uv, std::vector<float>& tan, bool& hasUv, bool& hasTangent,
+	bool& hasNormal) {
 	auto accessorOf = [&](const char* name) -> int {
 		auto it = prim.attributes.find(name);
 		return it == prim.attributes.end() ? -1 : it->second;
 	};
 	if (!readAccessorFloats(gltf, accessorOf("POSITION"), 3, pos))
 		return fmt::format("missing or malformed POSITION attribute (mesh {})", meshIndex);
-	if (!readAccessorFloats(gltf, accessorOf("NORMAL"), 3, nrm))
-		return fmt::format("missing or malformed NORMAL attribute (mesh {})", meshIndex);
-	// TEXCOORD_0 在 glTF 中可选（D9）：缺失 → uv 填 0 + 该 primitive 走白纹理；
-	// 存在但数据畸形 → 仍整体失败（契约违例）
-	const int uvAccessor = accessorOf("TEXCOORD_0");
-	hasUv = uvAccessor >= 0 && readAccessorFloats(gltf, uvAccessor, 2, uv);
-	if (uvAccessor >= 0 && !hasUv)
-		return fmt::format("malformed TEXCOORD_0 attribute (mesh {})", meshIndex);
-	// TANGENT（glTF 2.0 core，Phase 8 方案 A）：bistro 由 bistro_pack.py CPU 烘 Lengyel
-	// 平滑切线；缺失（kyoto 等旧资产）→ expandPrimitive Frisvad 基兜底（normal 贴图
-	// 中性时结果与切线基无关，仅带 normal 贴图的缺切线资产才有近似损失）
-	const int tanAccessor = accessorOf("TANGENT");
-	hasTangent = tanAccessor >= 0 && readAccessorFloats(gltf, tanAccessor, 3, tan);
-	if (tanAccessor >= 0 && !hasTangent)
-		return fmt::format("malformed TANGENT attribute (mesh {})", meshIndex);
+	// NORMAL 缺失 = 补法线（A 批）；TEXCOORD_0 缺失 = D9 白纹理；TANGENT 缺失 = Frisvad 兜底。
+	// 三者共用同一条 "缺键不算错 / 键在数据畸形即整体失败" 判据（readOptionalAttribute）。
+	if (const auto e = readOptionalAttribute(gltf, accessorOf("NORMAL"), 3, "NORMAL",
+		meshIndex, nrm, hasNormal)) return *e;
+	if (const auto e = readOptionalAttribute(gltf, accessorOf("TEXCOORD_0"), 2, "TEXCOORD_0",
+		meshIndex, uv, hasUv)) return *e;
+	if (const auto e = readOptionalAttribute(gltf, accessorOf("TANGENT"), 3, "TANGENT",
+		meshIndex, tan, hasTangent)) return *e;
 	const uint32_t vertexCount = static_cast<uint32_t>(pos.size() / 3);
-	if (vertexCount != nrm.size() / 3 || (hasUv && vertexCount != uv.size() / 2) ||
+	if ((hasNormal && vertexCount != nrm.size() / 3) ||
+		(hasUv && vertexCount != uv.size() / 2) ||
 		(hasTangent && vertexCount != tan.size() / 3))
 		return fmt::format("attribute vertex counts differ (mesh {})", meshIndex);
 	if (!hasUv)
@@ -424,25 +352,41 @@ static void fillTangents(GltfPrimitive& out, const std::vector<uint32_t>& indice
 }
 
 /**
- * 单个 glTF primitive 去索引展开（POSITION/NORMAL 必需 + TEXCOORD_0 可选（D9））：
+ * 单个 glTF primitive 去索引展开（POSITION 必需；NORMAL 缺失 → 补；TEXCOORD_0 可选 D9）：
  * 三角形 i 的 3 个连续顶点 = i*3..i*3+2；无 indices = 顺序展开；切线填充见 fillTangents。
- * @param gltf 已加载的 tinygltf 模型
- * @param meshIndex mesh 下标（仅错误信息用）
- * @param prim 待展开的 glTF primitive
- * @param out 输出 primitive（填 vertices/triangleCount/hasUv）
+ * 骨骼动画 A 批：蒙皮平行数组由 gltf_animation::parsePrimitiveSkin 与 vertices 同序产出；
+ * 法线补全**先于展开**、按源顶点下标累加（展开后累加只会得到面法线）。
  * @return 错误描述（空 = 成功；调用方整体失败）
  */
-static std::string expandPrimitive(const tinygltf::Model& gltf, int meshIndex,
-	const tinygltf::Primitive& prim, GltfPrimitive& out) {
+static std::string expandPrimitive(const tinygltf::Model& gltf, const std::string& path,
+	int meshIndex, int primIndex, const tinygltf::Primitive& prim, int nodeIndex,
+	const std::vector<Skeleton>& skeletons, GltfPrimitive& out) {
 	std::vector<float> pos, nrm, uv, tan;
-	bool hasTangent = false;
+	bool hasTangent = false, hasNormal = false;
 	if (const std::string attrErr = readVertexAttributes(gltf, meshIndex, prim, pos, nrm, uv,
-		tan, out.hasUv, hasTangent); !attrErr.empty())
+		tan, out.hasUv, hasTangent, hasNormal); !attrErr.empty())
 		return attrErr;
 	const uint32_t vertexCount = static_cast<uint32_t>(pos.size() / 3);
 	std::vector<uint32_t> indices;
 	if (const std::string idxErr = resolvePrimitiveIndices(gltf, meshIndex, prim, vertexCount, indices); !idxErr.empty())
 		return idxErr;
+	if (auto* logger = RLLogger::getInstance(); !hasNormal) {
+		std::vector<glm::vec3> srcPos(vertexCount);
+		for (uint32_t i = 0; i < vertexCount; ++i)
+			srcPos[i] = glm::vec3(pos[i * 3 + 0], pos[i * 3 + 1], pos[i * 3 + 2]);
+		const auto synth = synthesizeVertexNormals(srcPos, indices);
+		nrm.resize(static_cast<size_t>(vertexCount) * 3);
+		for (uint32_t i = 0; i < vertexCount; ++i)
+			for (int k = 0; k < 3; ++k) nrm[i * 3 + k] = synth.normals[i][k];
+		logger->warn("glTF ({}) mesh {} primitive {}: NORMAL missing — synthesized "
+			"area-weighted vertex normals from {} source vertices ({} degenerate)",
+			path, meshIndex, primIndex, vertexCount, synth.degenerateCount);
+	}
+	auto skin = parsePrimitiveSkin(gltf, meshIndex, prim, nodeIndex, skeletons, vertexCount, indices);
+	if (!skin) return skin.error();
+	out.skinIndex = skin->skinIndex;
+	out.joints = std::move(skin->joints);
+	out.weights = std::move(skin->weights);
 	out.vertices.reserve(indices.size());
 	for (uint32_t idx : indices) {
 		ModelVertex v;
@@ -467,6 +411,11 @@ static void duplicateForDoubleSided(GltfPrimitive& prim) {
 	const size_t tris = prim.vertices.size() / 3;
 	if (tris == 0)
 		return;
+	// 蒙皮平行数组必须与 vertices 保持等长同序（背面副本继承源顶点的关节/权重）。
+	if (!prim.joints.empty()) {
+		prim.joints.reserve(prim.joints.size() + tris * 3);
+		prim.weights.reserve(prim.weights.size() + tris * 3);
+	}
 	prim.vertices.reserve(prim.vertices.size() + tris * 3);
 	for (size_t t = 0; t < tris; ++t) {
 		const ModelVertex a = prim.vertices[t * 3 + 0];
@@ -477,6 +426,14 @@ static void duplicateForDoubleSided(GltfPrimitive& prim) {
 		prim.vertices.push_back({a.position, -a.normal, a.uv, glm::vec4(a.tangent.x, a.tangent.y, a.tangent.z, -a.tangent.w)});
 		prim.vertices.push_back({c.position, -c.normal, c.uv, glm::vec4(c.tangent.x, c.tangent.y, c.tangent.z, -c.tangent.w)});
 		prim.vertices.push_back({b.position, -b.normal, b.uv, glm::vec4(b.tangent.x, b.tangent.y, b.tangent.z, -b.tangent.w)});
+		if (!prim.joints.empty()) {
+			prim.joints.push_back(prim.joints[t * 3 + 0]);
+			prim.joints.push_back(prim.joints[t * 3 + 2]);
+			prim.joints.push_back(prim.joints[t * 3 + 1]);
+			prim.weights.push_back(prim.weights[t * 3 + 0]);
+			prim.weights.push_back(prim.weights[t * 3 + 2]);
+			prim.weights.push_back(prim.weights[t * 3 + 1]);
+		}
 	}
 	prim.triangleCount += static_cast<uint32_t>(tris);
 }
@@ -554,8 +511,9 @@ static void computeBounds(GltfModel& model) {
  * 的实例化暂取首个，无 node → identity + warn），再填材质字段 + 去索引几何展开。
  * @return 错误描述（空 = 成功）
  */
-static std::string expandMeshPrimitive(const tinygltf::Model& gltf, size_t meshIndex,
-	const tinygltf::Primitive& prim, int nodeIndex, const std::vector<glm::mat4>& nodeWorlds,
+static std::string expandMeshPrimitive(const tinygltf::Model& gltf, const std::string& path,
+	size_t meshIndex, size_t primIndex, const tinygltf::Primitive& prim, int nodeIndex,
+	const std::vector<glm::mat4>& nodeWorlds, const std::vector<Skeleton>& skeletons,
 	GltfPrimitive& out) {
 	// 所属 node 世界矩阵（取首个引用该 mesh 的 node；同 mesh 多 node 的实例化
 	// 暂取首个，无 node → identity，见 struct 注释）
@@ -565,10 +523,11 @@ static std::string expandMeshPrimitive(const tinygltf::Model& gltf, size_t meshI
 		logger->warn("glTF: mesh {} has no owning node, nodeWorld defaults to identity", meshIndex);
 	}
 	fillMaterialFields(gltf, prim.material, out);
-	return expandPrimitive(gltf, static_cast<int>(meshIndex), prim, out);
+	return expandPrimitive(gltf, path, static_cast<int>(meshIndex), static_cast<int>(primIndex),
+		prim, nodeIndex, skeletons, out);
 }
 
-/** 加载成功后的统计日志：逐 primitive 汇总纹理/法线/ORM 计数 + 总顶点数 + 一行 info。 */
+/** 加载成功后的统计日志：逐 primitive 汇总纹理/法线/ORM 计数 + 骨架/动画数 + 总顶点数。 */
 static void logLoadSummary(RLLogger* logger, const std::string& path, const GltfModel& model) {
 	uint32_t texturedPrims = 0, normalPrims = 0, ormPrims = 0, totalVertices = 0;
 	for (const auto& p : model.primitives) {
@@ -578,11 +537,32 @@ static void logLoadSummary(RLLogger* logger, const std::string& path, const Gltf
 		totalVertices += static_cast<uint32_t>(p.vertices.size());
 	}
 	logger->info("glTF loaded ({}): {} primitives ({} textured / {} normal / {} orm), {} images, "
-		"{} vertices (de-indexed); bounds center=({}, {}, {}) radius={:.2f}",
+		"{} vertices (de-indexed), {} skeletons / {} animation clips "
+		"({} unsupported channels skipped / {} empty clips dropped); "
+		"bounds center=({}, {}, {}) radius={:.2f}",
 		path, model.primitives.size(), texturedPrims, normalPrims, ormPrims,
-		model.images.size(), totalVertices,
+		model.images.size(), totalVertices, model.skeletons.size(), model.animations.size(),
+		model.skippedAnimationChannels, model.droppedAnimationClips,
 		model.bounds.center.x, model.bounds.center.y, model.bounds.center.z,
 		model.bounds.radius);
+}
+
+/**
+ * 把解析产物的节点图/骨架/动画搬进 model，并把"跳过通道 / 丢空 clip"逐条 warn 点名。
+ * 拆的判据 = 生命周期阶段：这是**解析结果落库 + 观测**那一拍，与下面的几何展开/包围球
+ * 无关；拆分同时把 loadGltfModel 的认知复杂度从 21 降回阈值内。
+ */
+static void applyParsedRig(GltfModel& model, ParsedAssetData& rig, RLLogger* logger,
+	const std::string& path) {
+	model.skippedAnimationChannels = static_cast<uint32_t>(rig.skips.skippedChannels.size());
+	model.droppedAnimationClips = static_cast<uint32_t>(rig.skips.droppedClips.size());
+	if (logger) {
+		for (const auto& msg : rig.skips.skippedChannels) logger->warn("glTF ({}): {}", path, msg);
+		for (const auto& msg : rig.skips.droppedClips) logger->warn("glTF ({}): {}", path, msg);
+	}
+	model.nodes = std::move(rig.nodes);
+	model.skeletons = std::move(rig.skeletons);
+	model.animations = std::move(rig.animations);
 }
 
 /**
@@ -612,12 +592,21 @@ std::expected<GltfModel, Error> loadGltfModel(const std::string& path) {
 	}
 
 	GltfModel model;
+	// 骨骼动画 A 批：节点图 + 骨架 + 动画一次解析（skin/通道结构畸形 = 整体失败）。
+	auto rig = parseAnimationData(gltf);
+	if (!rig)
+		return std::unexpected(Error{ErrorCode::GltfLoadFailed,
+			fmt::format("glTF ({}): {}", path, rig.error())});
+	// 未知 path / 插值只跳过单条通道（或丢掉跳空的 clip），逐条 warn 点名 + 计数可断言。
+	applyParsedRig(model, *rig, logger, path);
 	const auto nodeWorlds = resolveNodeWorlds(gltf);
 	const auto meshToNode = buildMeshToNode(gltf);
 	for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
-		for (const auto& prim : gltf.meshes[mi].primitives) {
+		for (size_t pi = 0; pi < gltf.meshes[mi].primitives.size(); ++pi) {
+			const auto& prim = gltf.meshes[mi].primitives[pi];
 			GltfPrimitive out;
-			const std::string primErr = expandMeshPrimitive(gltf, mi, prim, meshToNode[mi], nodeWorlds, out);
+			const std::string primErr = expandMeshPrimitive(gltf, path, mi, pi, prim,
+				meshToNode[mi], nodeWorlds, model.skeletons, out);
 			if (!primErr.empty())
 				return std::unexpected(Error{ErrorCode::GltfLoadFailed, fmt::format("glTF: {}", primErr)});
 			if (out.doubleSided)  // Phase 8 C2：双面 = 背面副本（见 duplicateForDoubleSided）

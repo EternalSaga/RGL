@@ -513,6 +513,8 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/diagnostics_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config.cppm"      # 批 N6a：configs/shadow.lua loader（阴影路线枚举）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/shadow_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_skin.cppm"  # 骨骼动画 A 批：蒙皮/动画的**纯值层**（Skeleton/AnimationClip/GltfNodeGraph + decodeSkinVertex/synthesizeVertexNormals）。缝 = 输入输出类型与生命周期：进出全是 POD/值，零 tinygltf 零设备 ⟹ 纯函数能在 just test 里直测畸形权重/越界关节/glb 无关的补法线；拆的硬触发 = gltf_loader_impl 413/500 代码行，新增解析不能压进去
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_animation.cppm"  # 骨骼动画 A 批：tinygltf 的 skin/animation/JOINTS_0/WEIGHTS_0 解码（字节流 → gltf_skin 的值）。缝 = 数据流方向：它吃 accessor 字节、吐 Skeleton/AnimationClip/平行 joints+weights，不产 ModelVertex 不碰渲染；accessor 流定位与 node TRS 也从 gltf_loader_impl 搬到这里与 skin 解码共用，避免两份 TRS 公式漂移
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_loader.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/gltf_loader_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/image_codec.cppm"
