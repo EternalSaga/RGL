@@ -157,6 +157,12 @@ struct RtgiDiTemporalPush
     uint biasCorrectionMode;
     // C2b：上一帧 TLAS ring 槽（= (frameSlot + 1) % 2；见文件头与装配层注释）。只有 mode 2 读。
     uint prevTlasSlot;
+    // 灯位位移的**置信权重**（1 = 完全信历史，0 = 历史作废；2026-11-23）。
+    // 为什么需要它：reservoir 存的是**别的灯位**上选出的样本，混用会让亮区尾部掉 6 LSB；
+    // 而整段作废会让只有蜗牛爬速度的灯能用时域复用。这里按位移连续衰减 `hist.M`：
+    // 灯几乎不动 = 1，扫得快 = 接近 0。实测「把窗长按位移缩」不管用（缺口不是历史太长，
+    // 而是混用了别的 target 下的样本），见 docs/在飞帧_plan.md §3.3.6b。
+    float historyWeight;
 };
 
 [[vk::binding(0, 0)]] Texture2D<uint4> g_curRes0;
@@ -363,6 +369,9 @@ DiReservoir temporalResample(int2 p)
     // 有效候选池上限 = 窗长 × 本帧候选数（规格 §4.2 的 `historyLimit`，没有第二道上限）。
     const uint historyLimit = uint(float(push.maxHistoryLength) * cur.M);
     hist.M = min(hist.M, float(historyLimit));
+    // 灯位位移的置信权重：缩放**合并前**的 M ⟹ 选择概率与 `piSum` 里的历史项同时按比例缩小，
+    // 衰减是连贯的（只改 numerator 或只改 denominator 都会改变归一化）。
+    hist.M *= clamp(push.historyWeight, 0.0, 1.0);
     const float prevM = hist.M;  // 🔴 bias correction 的 piSum 吃**钳制后**的 M
     // `age` = **样本年龄**（首次被选中起过了几帧）。超过 `kMaxSampleAge` 就丢历史、原样写 cur
     // —— 上限是本仓自定的（参考实现没有，它用可见性年龄）；M 钳制仍独立承担窗长。

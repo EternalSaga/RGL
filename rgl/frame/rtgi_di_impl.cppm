@@ -238,23 +238,23 @@ void RtgiDiTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /*pa
 				"（本仓没有灯索引翻译表，选择丢一帧历史）",
 				previousLightHash, diLightHash);
 	}
-	// 灯**位置**变了也算历史不再作数（2026-11-23）：身份没变（同一盏灯、同一索引），但 reservoir
-	// 里存的是**别的灯位**上选出的样本；不复位的话移动点光下亮区 p95 稳定少 3.1%
-	// （读数与验收 → docs/在飞帧_plan.md §3.3.4）。与上面那条分开是因为语义不同：那条是
-	// 「索引指向变了」（本仓没有翻译表，只能丢历史），这条是「同一盏灯换了位置」。
-	const bool lightsMoved = resources.diLightsMoved();
+	// 灯**位置**变了 ⟹ 历史按位移**连续降权**（2026-11-23）：身份没变（同一盏灯、同一索引），
+	// 但 reservoir 里存的是**别的灯位**上选出的样本。整段作废会让只有蜗牛爬的灯能用时域复用；
+	// 缩窗长实测无效（缺口不是历史太长，见 docs/在飞帧_plan.md §3.3.6b）⟹ 直接缩放合并前的 M。
+	const float historyWeight = resources.diLightHistoryWeight();
 	const RtgiDiTemporalPush push{
 		.fullW = renderExtent.width,
 		.fullH = renderExtent.height,
 		.frameIndex = frameIndex,
 		.maxHistoryLength = maxHistoryLength,
-		.historyValid = (histSameImage && !lightsChanged && !lightsMoved) ? 1u : 0u,
+		.historyValid = (histSameImage && !lightsChanged) ? 1u : 0u,
 		// C2b：C2a 在本帧 pass 之前把当前 TLAS clone 进 previous[frameSlot % 2]，
 		// 所以上一帧几何在**另一枚**槽 (frameSlot + 1) % 2（frameIndex 与 Renderer 帧槽
 		// 同为 kFramesInFlight=2 轮换、都从 0 起）。Basic/Pairwise 这两格填 0/0 不变。
 		.biasCorrectionMode = biasCorrectionMode,
 		// 🔴 Basic/Pairwise 新字段两格都填 0（逐位锚）；mode 2 才选上一帧那枚 ring 槽。
 		.prevTlasSlot = (biasCorrectionMode == 2u) ? ((frameIndex + 1u) & 1u) : 0u,
+		.historyWeight = historyWeight,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

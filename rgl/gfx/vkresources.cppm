@@ -491,6 +491,16 @@ export class Resources {
 	[[nodiscard]] bool diLightsMoved() const { return diLightsMovedValue; }
 
 	/**
+	 * 灯位位移的**置信权重**（1 = 完全信历史，0 = 历史作废；`updateDiLightBuffer` 每帧现算）。
+	 *
+	 * 为什么不是布尔：灯一挪就整段作废 = 只有蜗牛爬的灯能享受时域复用（实测 1 mm 阈值下
+	 * 0.1× 与 1.9× 都触发）。为什么不是"缩窗长"：实测把 `maxHistoryLength` 按位移缩到 3 帧
+	 * 完全无效——缺口不是"历史太长"，而是"混用了在别的 target 下选出的样本"
+	 * （→ docs/在飞帧_plan.md §3.3.6b）。所以按位移直接缩放**合并前的历史 M**，连续衰减。
+	 */
+	[[nodiscard]] float diLightHistoryWeight() const;
+
+	/**
 	 * DDGI 的**探针数据** storage buffer 槽（`StructuredBuffer<float4>`，binding 55；
 	 * 三条 compute pass 与消费者共用**同一枚**槽）。
 	 *
@@ -899,6 +909,8 @@ export class Resources {
 	uint32_t diLightContentHashValue = 0;
 	/** 本帧是否有灯的位置位移超过 `kDiLightMoveEpsilon`（门关恒 false）。 */
 	bool diLightsMovedValue = false;
+	/** 本帧最大灯位位移（米；首次写入 = 0）。历史置信权重由它算。 */
+	float diLightMaxMoveValue = 0.0f;
 	/** 上一帧整份灯表（只读 position 做位移比较；最多 kDiLightMaxLights 槽，有上一帧才比较）。 */
 	std::array<GpuLight, 16> lastDiLights{};
 	uint32_t lastDiLightPositionCount = 0;
