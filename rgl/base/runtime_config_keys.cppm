@@ -62,7 +62,11 @@ namespace {
  * ⚠ **原生数组**（尺寸自动推导）不是 `std::array<T, N>`——shadow_config_impl 同款教训。
  */
 constexpr std::string_view kRuntimeKeys[]{
-	"animation.enabled",  // B1b 骨骼动画总门（块 animation 的表名由子键前缀覆盖，见下注）
+	"animation.enabled",        // B1b 骨骼动画总门（块 animation 的表名由子键前缀覆盖，见下注）
+	"animation.clip",           // B2：clip 名（空 = 第一个 clip）
+	"animation.speed",          // B2：dt 累积路径时间倍率
+	"animation.frame_driven",   // B2：帧驱动时间门
+	"animation.frame_seconds",  // B2：帧驱动每帧秒数
 	"headless",
 	"headless_size",
 	"win_size",

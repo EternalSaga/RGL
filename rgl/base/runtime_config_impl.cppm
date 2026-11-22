@@ -278,19 +278,32 @@ static void readUInt3Key(const LuaTable& block, const char* key, std::array<uint
 }
 
 /**
- * `animation` 嵌套块解析（骨骼动画 B1b）：只有一枚**创建期**布尔门 `enabled`，默认 false
- * = 门关。门开只做绑定姿态调色板（clip 播放留给 B2）。形态先例 = readCoordinateBlock
- *（嵌套块 + readBoolKey，无扁平键双读兼容）。键轨迹在块入口无条件记一枚键（覆盖率护栏输入）。
+ * `animation` 嵌套块解析（骨骼动画 B1b/B2）：四枚**创建期**量（`enabled` 总门 + B2 的
+ * `clip`/`speed`/`frame_driven`/`frame_seconds`），缺省保持 RuntimeConfig 成员默认。
+ * 形态先例 = readCoordinateBlock（嵌套块 + readBoolKey/readFloatKey，无扁平键双读兼容）。
+ * 键轨迹在块入口**无条件记全五枚**（覆盖率护栏输入，同 shadow applyTuningBlock 口径）；
+ * `animation.` 前缀已在键表登记 ⟹ 块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
  * @param root runtime.lua 顶层表
- * @param cfg 写入目标（缺块/缺键时原样保留默认 false）
+ * @param cfg 写入目标（缺块/缺键时原样保留结构体默认）
  * @param trace 键轨迹
  */
 static void readAnimationBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("animation.enabled");
+	trace.read.emplace_back("animation.clip");
+	trace.read.emplace_back("animation.speed");
+	trace.read.emplace_back("animation.frame_driven");
+	trace.read.emplace_back("animation.frame_seconds");
 	const LuaTable animation = root.getTable("animation");
 	if (!animation.valid())
 		return;
 	readBoolKey(animation, "enabled", cfg.animationEnabled);
+	readBoolKey(animation, "frame_driven", cfg.animationFrameDriven);
+	readFloatKey(animation, "speed", cfg.animationSpeed);
+	readFloatKey(animation, "frame_seconds", cfg.animationFrameSeconds);
+	// 字符串键与 readBoolKey/readFloatKey 同边界：类型不匹配 = nullopt = 保持默认，
+	// 不报错、不吞掉别的键（"字符串键不吞"由 tests/test_scene_config.cppm 钉住）。
+	if (std::optional<std::string> clip = animation["clip"].asString())
+		cfg.animationClip = *clip;
 }
 
 /**

@@ -33,6 +33,7 @@
 import model;   // modelVertexBuffer（binding 0）+ ModelVertex 布局契约
 import scene;   // 结构体与共享助手 + readObjectDraw / readObjectMatrix / readShadowViewProj
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
+import skinning;  // 骨骼动画 B2：共享蒙皮核（binding 58/59；jointCount=0 时第一行原样返回 ⟹ 门关逐位不变）
 
 struct ShadowDrawArgs
 {
@@ -84,7 +85,15 @@ void main(
     {
         const uint vertexIndex = firstTriangle * 3 + ti;
         const uint byteOffset = od.vertexOffset + vertexIndex * kVertexStride;
-        const float3 pos = asfloat(modelVertexBuffer.Load3(byteOffset));  // @0（stride 内只取位置）
+        float3 pos = asfloat(modelVertexBuffer.Load3(byteOffset));  // @0（stride 内只取位置）
+        // 骨骼动画 B2：与主 pass 同一份蒙皮变换，影子才跟着蒙皮走。nrm/tan 传单位向量占位：
+        // 本 stage 是 depth-only，输出只有 position（ALPHA_TEST 变体再加 uv/cutoff/alphaScale），
+        // 没有法线/切线 varying ⟹ 蒙皮后的 nrm/tan 无人消费，传单位向量不丢失任何信息（编译器
+        // 会 DCE 掉那两路 ALU）。uv 不蒙皮，ALPHA_TEST 仍从主顶点流 @24 原样读。
+        float3 ignoredNrm = float3(0.0, 1.0, 0.0);
+        float4 ignoredTan = float4(1.0, 0.0, 0.0, 1.0);
+        skinVertex(readObjectSkin(shadowDrawArgs.objectIndex), vertexIndex, pos,
+                   ignoredNrm, ignoredTan);
         const float3 world = worldPos(readObjectMatrix(shadowDrawArgs.objectIndex), pos);
         verts[ti].position = clipPos(readShadowViewProj(shadowDrawArgs.cascadeIndex), world);
 #ifdef SHADOW_ALPHA_TEST

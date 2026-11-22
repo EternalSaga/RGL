@@ -305,3 +305,26 @@ scene data 与 mesh shader 顶点流。
   （两者 sha 均 `f4693737…`）。
 - 门禁：`just test` 1396 → **1397**（断言 535563）、`just gates` 五步全绿、
   `just smoke` 出厂门关 p95 227.1 不变。
+
+### B2：clip 播放 + 阴影/IZB 蒙皮（2026-11-22 落地）
+
+- 播放：`animation.{clip,speed,frame_driven,frame_seconds}`（默认 false/空/1/1/60）驱动
+  `SceneAnimation`；`animationSystem` 每帧 `wrapTime → applyClip → composeJointPalette`。
+  **帧驱动档** `time = frameIndex × frame_seconds` ⟹ 同一 `--start-frame` 跨进程同一姿态。
+  启动预检除容量外新增「clip 名字必须存在、蒙皮 bundle 必须有动画」，失败启动抛并列出可用 clip。
+- 阴影 / IZB：`shadow.mesh`（含 ALPHA_TEST 变体）与 `izb_mask.mesh` 都 import `skinning`
+  并对顶点位置调 `skinVertex`（法线/切线传占位，depth-only 不消费）；SPIR-V 实测四份
+  （model / shadow / shadow_alpha / izb）都声明 binding 58/59。
+- 剔除：门开的蒙皮实例旁路 CPU 视锥（静态球 = 绑定姿态）；阴影候选半径 +4.0 保守外扩。
+  GPU cull 的静态球在本档没剔掉 Fox（`2 candidates`、无 MISMATCH）⟹ 动态包围球留作残余。
+- **实测**（`--start-frame 64 / 80`，`frame_seconds=0.05`、`clip="Walk"`）：
+  - 同帧两跑 PNG **逐字节相同**（`b738ee27…`）；
+  - Fox 裁框 33870 px = **45.16%** 差分、`SSIM 0.695`；Fox 外背景裁框 **0 px**、SSIM 1.0；
+  - shadow on/off 同帧差 **889 px**（全部在 Fox 腿/台阶附近），两帧之间影区差 60.95%；
+  - 反向：`clip="NoSuchClip"` → 启动抛并列出 `['Survey','Walk','Run']`；删掉 `applyClip`
+    退回绑定姿态后两帧 Fox 裁框 0 差分（且需关 `rtgi.realtime` 才能排除时域历史，读数已记）。
+- **残余**：`anim_fox` 没有可见地面——内建 cube 的 draw 已发出（两条 call：pipeline 2 的 cube
+  + pipeline 0 的 Fox）但在当前 deferred 图里不出像素；地面影区因此不可量，阴影蒙皮的证据
+  改走 Fox 自阴影/台阶影区 + SPIR-V 接线。内建 cube 是否本就不支持 deferred 图另案。
+- 门禁：`just test` 1397 → **1398**（断言 535602）、`just gates` 五步全绿、出厂 `just smoke`
+  p50 58.3 / p95 227.1 不变。

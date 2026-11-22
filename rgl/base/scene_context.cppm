@@ -753,9 +753,14 @@ export struct SceneEnv {
 };
 
 /**
- * 骨骼动画总门（registry context，main 启动期从 configs/runtime.lua `animation.enabled`
- * emplace；默认 false = 门关）。B1b 门开只做**绑定姿态**：animationSystem 每帧为蒙皮实例
- * 算 `jointWorld · inverseBind` 并写 scene data 调色板区；clip 播放留给 B2。
+ * 骨骼动画播放态（registry context，main 启动期从 configs/runtime.lua `animation` 块
+ * emplace；`enabled` 默认 false = 门关）。B2 起门开真正采样 clip：
+ *   - `frameDriven=false`（默认）：`time += dt * speed`（墙钟累积，交互档）。
+ *   - `frameDriven=true`：`frameIndex += 1; time = frameIndex * frameSeconds`
+ *     ——姿态是**帧号的纯函数**，跨进程同一帧号同一姿态（时域截图判据的前提；同款先例 =
+ *     SceneSpin 的 frameDrivenSpinAngle / camera.frame_yaw，理由全文 → tools/imgqa/temporal.cpp）。
+ * 每个蒙皮实例按 clipName（空 = 第一个 clip）在 bundle.animations 里找片段，找不到 = 启动抛；
+ * 采样错 = logger->error + 该实例退回 rest，不崩。
  *
  * 门关路径构造性不变：animationSystem 清空调色板 span、ObjectSkin.jointCount 保持 0，
  * skinning.slang 第一行早退，画面与 B1b 之前逐位相同。缺该 ctx 一律按关处理
@@ -763,6 +768,12 @@ export struct SceneEnv {
  */
 export struct SceneAnimation {
 	bool enabled = false;
+	std::string clipName;             ///< 空 = bundle.animations.front()（Fox = Survey）
+	float speed = 1.0f;               ///< dt 累积路径的时间倍率（frameDriven 时不消费）
+	bool frameDriven = false;         ///< true = 帧号纯函数时间（截图可复现）
+	float frameSeconds = 1.0f / 60.0f;///< 帧驱动路径每帧的秒数
+	float time = 0.0f;                ///< 当前时间（秒）；每帧由 animationSystem 推进
+	uint32_t frameIndex = 0;          ///< 帧驱动门每运行一次 +1（先加后用 ⟹ 首帧 = frameSeconds）
 };
 
 /**

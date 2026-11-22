@@ -3,12 +3,23 @@
 -- 注：驱动级 env（VK_DRIVER_FILES / prime offload）不在此列——由 Justfile run-* 配方注入，
 -- 非应用配置。Mesa ≥26.2.3 起 RADV 无需 RADV_EXPERIMENTAL。
 return {
-    -- 骨骼动画 B1b 总门（默认 false = 出厂逐位不变）。门开只做**绑定姿态**调色板：
-    -- animationSystem 每帧给蒙皮实例算 jointWorld·inverseBind 写 scene data 调色板区，
-    -- model.mesh.slang 经 skinning.slang 做 4 骨加权。clip 采样/播放留给 B2。
-    -- 门开时反派资产（Fox）无蒙皮路径逐位不变；门关 = 调色板整区全 0 + jointCount=0。
+    -- 骨骼动画（默认 enabled=false = 出厂逐位不变）。B2 起门开真正采样 clip：
+    -- animationSystem 每帧给蒙皮实例采样 clip → jointWorld·inverseBind 调色板写 scene data，
+    -- model.mesh.slang / shadow.mesh.slang / izb_mask.mesh.slang 经 skinning.slang 做 4 骨加权。
+    -- 门关 = 调色板整区全 0 + jointCount=0 ⟹ 上述三条 mesh 入口第一行早退，逐位不变。
+    --
+    -- clip：clip 名（空 = bundle 第一个 clip；Fox 三个 = Survey/Walk/Run）。按名字找不到 = 启动抛。
+    -- speed：非帧驱动路径的时间倍率（time += dt·speed），默认 1。
+    -- frame_driven：true = 时间改走帧号纯函数 time = frameIndex·frame_seconds，跨进程同一
+    --   帧号同一姿态（截图可复现）；false = dt 累积（交互档）。
+    -- frame_seconds：帧驱动每帧秒数（默认 1/60）。Fox 验收用 0.05（clip duration 内跨 8 帧走完一截）。
+    -- 四项缺省值唯一真相源 = C++ 的 RuntimeConfig 成员初始化器；本文件只写显式值。
     animation = {
         enabled = false,
+        clip = "",
+        speed = 1.0,
+        frame_driven = false,
+        frame_seconds = 0.016666666666666666,
     },
 
     -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）

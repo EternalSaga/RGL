@@ -16,6 +16,7 @@
 import model;   // modelVertexBuffer（binding 0）+ ModelVertex 布局契约
 import scene;   // 结构体与共享助手 + readObjectDraw / readObjectMatrix / readShadowViewProj
 import scene_tables;  // 批 T1：逐对象四张表 StructuredBuffer 读取面（binding 23/25/26/33）
+import skinning;  // 骨骼动画 B2：共享蒙皮核（binding 58/59；jointCount=0 时第一行原样返回 ⟹ 门关逐位不变）
 
 struct IzbMaskPush
 {
@@ -59,7 +60,13 @@ void main(
     {
         const uint vertexIndex = firstTriangle * 3 + ti;
         const uint byteOffset = od.vertexOffset + vertexIndex * kVertexStride;
-        const float3 pos = asfloat(modelVertexBuffer.Load3(byteOffset));  // @0
+        float3 pos = asfloat(modelVertexBuffer.Load3(byteOffset));  // @0
+        // 骨骼动画 B2：IZB mask 必须与主 pass/阴影同形，否则光空间覆盖区画在绑定姿态上。
+        // 本 stage 只输出光空间位置 + 光空间 uv/深度（frag 做 edge 判定），法线/切线无人读，
+        // 传单位向量占位（与 shadow.mesh.slang 同口径；编译器 DCE 掉那两路 ALU）。
+        float3 ignoredNrm = float3(0.0, 1.0, 0.0);
+        float4 ignoredTan = float4(1.0, 0.0, 0.0, 1.0);
+        skinVertex(readObjectSkin(push.objectIndex), vertexIndex, pos, ignoredNrm, ignoredTan);
         const float3 world = worldPos(readObjectMatrix(push.objectIndex), pos);
         const float4 clip = clipPos(readShadowViewProj(push.cascadeIndex), world);
         verts[ti].position = clip;
@@ -73,7 +80,11 @@ void main(
         for (uint j = 0u; j < 3u; ++j)
         {
             const uint o = od.vertexOffset + (j0 + j) * kVertexStride;
-            const float3 p3 = asfloat(modelVertexBuffer.Load3(o));
+            float3 p3 = asfloat(modelVertexBuffer.Load3(o));
+            // 平摊属性里这三个顶点同样要蒙皮（与上面主顶点同一公式、同一 objectIndex）。
+            float3 nrm3 = float3(0.0, 1.0, 0.0);
+            float4 tan3 = float4(1.0, 0.0, 0.0, 1.0);
+            skinVertex(readObjectSkin(push.objectIndex), j0 + j, p3, nrm3, tan3);
             const float3 w3 = worldPos(readObjectMatrix(push.objectIndex), p3);
             const float4 c3 = clipPos(readShadowViewProj(push.cascadeIndex), w3);
             const float2 uvj = c3.xy * 0.5 + 0.5;

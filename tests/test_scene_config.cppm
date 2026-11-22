@@ -2519,6 +2519,59 @@ TEST_CASE("骨骼动画 B1b：animation.enabled 门默认关 + 键表登记 + �
 	}
 }
 
+TEST_CASE("骨骼动画 B2：animation 块 clip/speed/frame_driven/frame_seconds 显式值 + 缺省保持默认 + 字符串键不吞") {
+	// 变异红线：readAnimationBlock 漏读任一子键 → 对应显式值断言红；成员初始化漂移 →
+	// 缺省断言红；键表漏登记 → rt_cov 覆盖率红；字符串值被当成块吞掉 → "全键都在场"红。
+	const SceneAnimation d{};
+	CHECK(d.enabled == false);
+	CHECK(d.clipName.empty());
+	CHECK(d.speed == doctest::Approx(1.0f));
+	CHECK(d.frameDriven == false);
+	CHECK(d.frameSeconds == doctest::Approx(1.0f / 60.0f));
+	CHECK(d.time == doctest::Approx(0.0f));
+	CHECK(d.frameIndex == 0u);
+	{
+		const auto known = runtimeConfigKnownKeys();
+		for (const char* k : {"animation.clip", "animation.speed",
+			"animation.frame_driven", "animation.frame_seconds"})
+			CHECK(std::ranges::find(known, k) != known.end());
+	}
+	{	// 缺块 / 空块 = 成员默认
+		TempLua empty("rt_anim_b2_empty", "return {}\n");
+		auto r = loadRuntimeConfig(empty.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->animationClip.empty());
+		CHECK(r->animationSpeed == doctest::Approx(1.0f));
+		CHECK(r->animationFrameDriven == false);
+		CHECK(r->animationFrameSeconds == doctest::Approx(1.0f / 60.0f));
+		TempLua block("rt_anim_b2_block", "return { animation = {} }\n");
+		auto r2 = loadRuntimeConfig(block.pathStr());
+		REQUIRE(r2.has_value());
+		CHECK(r2->animationClip.empty());
+		CHECK(r2->animationSpeed == doctest::Approx(1.0f));
+	}
+	{	// 显式值全读得出；字符串 clip 不吞后面的兄弟键
+		TempLua all("rt_anim_b2_all", "return { animation = { enabled = true, clip = \"Walk\", "
+			"speed = 2.0, frame_driven = true, frame_seconds = 0.05 } }\n");
+		auto r = loadRuntimeConfig(all.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->animationEnabled == true);
+		CHECK(r->animationClip == "Walk");
+		CHECK(r->animationSpeed == doctest::Approx(2.0f));
+		CHECK(r->animationFrameDriven == true);
+		CHECK(r->animationFrameSeconds == doctest::Approx(0.05f));
+	}
+	{	// 类型不对的 clip = 保持默认，但不吞兄弟键（与 readBoolKey/readFloatKey 同边界）
+		TempLua wrong("rt_anim_b2_wrongtype", "return { animation = { clip = 123, "
+			"enabled = true, speed = 3.0 } }\n");
+		auto r = loadRuntimeConfig(wrong.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->animationClip.empty());
+		CHECK(r->animationEnabled == true);
+		CHECK(r->animationSpeed == doctest::Approx(3.0f));
+	}
+}
+
 TEST_CASE("runtime_config：coordinate.rebase 门（缺省 **true = 门开**、显式 false 读得出、块内拼错键被喊）") {
 	// 被测 = readCoordinateBlock（嵌套块 + readBoolKey，形态先例 = readFsrBlock）。
 	// **门开 = 默认 = 出厂态**（2026-10-26 翻，依据 = docs/相对坐标地基_plan.md §3 批 5 的

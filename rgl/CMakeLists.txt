@@ -74,13 +74,15 @@ rgl_shader_defined2(light.frag LIGHT_IZB_EVSSM_FRAG_SPV IZB_CONSUME EVSSM_SOFT s
 # cascadeIndex）——**不 import material.slang**：共享的 4B DrawArgs 契约不能为阴影多加一个
 # 字段（改了 = 1591 条模型条目全重建），故阴影管线自带 push 块。frag 空壳（无输出）。
 # shadow.slang（采样契约，被 deferred light 路 import；forward 侧同修已随刀②删除）无新结构体 → 不需单独反射管线。
-rgl_shader(shadow.mesh SHADOW_MESH_SPV model scene scene_tables material_class)
+# 骨骼动画 B2：shadow.mesh 接上 skinning.slang（binding 58/59，影子跟蒙皮走）；DEP 登记
+# 保证改蒙皮核会重编本 SPV（shader-dep-check 的 import 闭包 ⊆ DEP 判据）。
+rgl_shader(shadow.mesh SHADOW_MESH_SPV model scene scene_tables material_class skinning)
 rgl_shader(shadow.frag SHADOW_FRAG_SPV)
 # 🔴 MASK 材质的阴影镂空（2026-11-01）：**门控变体**——原版两行一字不动 = 不透明图元仍走
 # 原版 SPV（交付图逐位），只有 MASK 图元的管线条目选这一对变体（frag 采 baseColor 的 alpha
 # 后 discard）。双开定义理由 = mesh 侧要输出 uv/cutoff 两枚 varying、frag 侧要吃它们，
 # 只改一侧会撞"mesh 输出与 frag 入口签名不匹配"的管线创建失败。
-rgl_shader_defined(shadow.mesh SHADOW_MESH_ALPHA_SPV SHADOW_ALPHA_TEST model scene scene_tables)
+rgl_shader_defined(shadow.mesh SHADOW_MESH_ALPHA_SPV SHADOW_ALPHA_TEST model scene scene_tables skinning)
 rgl_shader_defined(shadow.frag SHADOW_FRAG_ALPHA_SPV SHADOW_ALPHA_TEST)
 # 簇化轴 ★18-B1：阴影段**簇路径** depth-only mesh（§18.5 前置清单 / §18.6 第一刀）。
 # 🔴 DEP 只有 scene：本文件不 import model（簇路径不读 modelVertexBuffer，读簇顶点池 @17）、
@@ -169,7 +171,8 @@ rgl_shader(meshlet_cull.comp MESHLET_CULL_SPV meshlet_cull scene scene_tables ma
 rgl_shader(izb_create.comp IZB_CREATE_SPV)
 rgl_shader(izb_prime.comp IZB_PRIME_SPV)
 # 批 11.3-1d 后半：光空间保守光栅 mask pass（mesh 形态 = shadow.mesh 镜像 + 平摊三 uv）
-rgl_shader(izb_mask.mesh IZB_MASK_MESH_SPV model scene scene_tables material_class)
+# 骨骼动画 B2：同 shadow.mesh 接 skinning.slang（binding 58/59，IZB 覆盖区跟蒙皮走）。
+rgl_shader(izb_mask.mesh IZB_MASK_MESH_SPV model scene scene_tables material_class skinning)
 rgl_shader(izb_mask.frag IZB_MASK_FRAG_SPV)
 # 批 11.6d-1：EVSSM 矩派生链（图外 compute，C 方案；docs/evssm_plan.md §4.1）
 rgl_shader(evssm_moments.comp EVSSM_MOMENTS_SPV)
@@ -773,6 +776,7 @@ set(RGL_APP_MODULE_SOURCES
     # ── 入口 —— 含 main()，**必须**留在可执行文件 ──
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_animation.cppm"  # 启动期动画预检分区（容量 + clip 存在性），自 main:impl 拆出（B2 加入 clip 预检后 main:impl 515 > 500、main() 123 > 120；判据 = 生命周期阶段「实体注册之后、帧循环之前」+ 输入输出「registry+资产+配置 → 抛或 INFO」，与 main:impl 的「装配顺序/悬空指针」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）

@@ -38,6 +38,17 @@ namespace RGL {
 
 namespace {
 
+/**
+ * 骨骼动画 B2：蒙皮实例（本帧有调色板 = 动画门开且确实蒙皮）的静态 CullSphere 是
+ * **绑定姿态**包围球，动画后不再成立。口径选择：
+ *   ① CPU 主视锥：对蒙皮实例**旁路**体积测试（不猜一个"够大"的半径——猜小了照样漏画，
+ *      猜大了退化成"全画"却伪装成有剔除；动态包围球是另一笔账，本批不做）。
+ *   ② 阴影候选：保守半径 = 静态 worldRadius + 本常数，用于级联归属测试
+ *      （casterInShadowVolume），不用于主视锥剔除；4.0 世界单位远大于 Fox 在 Walk/Run 下
+ *      关节末端相对绑定姿态的位移（资产 ~1.55 m），是保守上界而不是标定值。
+ */
+constexpr float kAnimatedShadowRadiusPad = 4.0f;
+
 /** 待落段 draw（段装配前的暂存项）：call = 定稿 draw；distanceSq = 排序距离
  *  （透明段 back-to-front 稳定排序键，距离² 免 sqrt，单调等价）。抬到文件作用域
  *  （而非函数内局部）——阴影投影体采集辅助函数要用它。 */
@@ -652,6 +663,23 @@ static uint32_t paletteOffsetForSlot(const RenderListState& state, uint32_t slot
 		? state.paletteOffsetBySlot[slot] : RGL::kNoPaletteOffset;
 }
 
+/**
+ * 填本实例的 ObjectDraw 表项（Phase 7b+ 从 push 搬到 per-object 表的那一组字段）。
+ * 拆的判据 = 输入输出类型：吃「资产几何 + 材质事实」，吐一条**纯值** ObjectDraw，与
+ * renderListSystem 的「世界矩阵 → 剔除 → 段排序」事件流无交集；B2 加动画旁路后该函数
+ * 顶到 123/120，抽这段（唯一一处写 ObjectDraw 字段）比压行数更对职责边界。
+ */
+static void fillObjectDraw(ObjectDraw& draw, const RGL::MeshAsset& asset,
+	const RGL::MaterialAsset& mat) {
+	draw.totalTriangles = asset.triangleCount;
+	draw.vertexOffset = asset.vertexOffset;  // 拼接 buffer 内块字节偏移（Phase 4 批次 2）
+	draw.baseColor = mat.baseColor;
+	draw.roughnessMetallic = roughnessMetallic(mat);  // 字段序单源 = asset_table::roughnessMetallic
+	// 自发光 xyz=factor；w = MASK alphaCutoff（w>0 且 alpha<w 才丢；非 MASK 写 0 = 恒不测）
+	draw.emissive = glm::vec4(mat.emissive, mat.alphaModeMask ? mat.alphaCutoff : 0.0f);
+	draw.materialClass = mat.materialClass;  // 材质类别收敛刀 A（逐位不变：class 0 写 Pbr）
+}
+
 /** 簇化轴 ★1-a1i：把四张 **per-objectSlot 表**镜像进本帧 draw list（对象矩阵 / MVP / ObjectDraw
  *  / 簇区间）。抽出来的理由 = 上面 fillTuningTail 同一条：renderListSystem 已在 120 行代码红线，
  *  四张表同构（state 或 ctx → span，录制期读取即完成使命），一处镜像比四处散写更难漏掉一张。
@@ -847,15 +875,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			state.mvps[meshRef.objectSlot] = viewProj.proj * viewProj.view * modelMatrix;
 			// Phase 7b+（NV DGC 规避）：材质/几何进 per-object 表（不再进 DrawArgs），
 			// DrawArgs 仅剩 objectIndex（4B push，绕 NV DGC push 挂死）
-			auto& draw = state.draws[meshRef.objectSlot];
-			draw.totalTriangles = asset.triangleCount;
-			draw.vertexOffset = asset.vertexOffset;  // 拼接 buffer 内块字节偏移（Phase 4 批次 2）
-			draw.baseColor = mat.baseColor;
-			draw.roughnessMetallic = roughnessMetallic(mat);  // Phase 5 接线（pbr frag 消费；字段序单源 = asset_table::roughnessMetallic）
-			// Phase 8 ③：自发光 xyz=factor；Phase 8 C1：w = MASK alphaCutoff（alphaDiscard：
-			// w>0 且 alpha<w 才丢；非 MASK 写 0 = 恒不测，逐位不变）
-			draw.emissive = glm::vec4(mat.emissive, mat.alphaModeMask ? mat.alphaCutoff : 0.0f);
-			draw.materialClass = mat.materialClass;  // 材质类别收敛刀 A：具名 enum 进 ObjectDraw（逐位不变：class 0 写 Pbr）
+			fillObjectDraw(state.draws[meshRef.objectSlot], asset, mat);
 			args.objectIndex = meshRef.objectSlot;  // bindless 各表下标（实例级，instancing）
 			// 批 10.7：高亮过滤键（纯 CPU 侧）。放在剔除测试**之前**——虽然被剔对象不在
 			// draw list 里读不到，但保持「表覆盖全部 objectSlot」的不变式，便于反查。
@@ -866,9 +886,15 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			const glm::vec3 wc = glm::vec3(modelMatrix * glm::vec4(cull.center, 1.0f));
 			const float scale = worldScaleOf(modelMatrix);  // 口径与启动期读数表同源（scene_context）
 			const float worldRadius = cull.radius * scale;
-			collectShadowCasters(asset, mat, wc, worldRadius, meshRef.objectSlot,
-				shadowLodTable, shadowProxyTable, scale, shadowCandidates);
-			if (!sphereInFrustum(frustum, wc, worldRadius))
+			// 骨骼动画 B2：本实例本帧有调色板 ⟹ 动画门开 + 确实蒙皮。静态 CullSphere 是绑定
+			// 姿态球，动画后不再可信：阴影候选吃保守外扩半径，主视锥测试整体旁路（口径见
+			// kAnimatedShadowRadiusPad）。门关 / 非蒙皮实例保持原路径逐位不变。
+			const bool animatedSkin = paletteOffsetForSlot(state, meshRef.objectSlot)
+				!= RGL::kNoPaletteOffset;
+			collectShadowCasters(asset, mat, wc,
+				animatedSkin ? worldRadius + kAnimatedShadowRadiusPad : worldRadius,
+				meshRef.objectSlot, shadowLodTable, shadowProxyTable, scale, shadowCandidates);
+			if (!animatedSkin && !sphereInFrustum(frustum, wc, worldRadius))
 				return;
 			auto& bucket = mat.alphaModeBlend ? transparent : opaque;  // MASK 走 opaque（shader 内 discard，Phase 8 C1）
 			// 债-135：排序键 = **世界包围球心 wc**（cull.center 经 modelMatrix 变换，已在相对

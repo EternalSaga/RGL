@@ -42,6 +42,46 @@ namespace RGL {
 //  那条边就是 docs/物理模块化_plan.md §3 第一行闭包规则要守的东西）。谁占槽由组合根决定。
 
 /**
+ * 骨骼动画 B2：clip 解析（空名 = 第一个；按名字找不到 = nullptr，由调用方点名）。
+ * 拆的判据 = 数据流方向：本函数只做「名字 → 指针」的结构选择，不采样、不写 scene data。
+ */
+static const AnimationClip* pickAnimationClip(const ModelSkeletalData& bundle,
+	const std::string& clipName) {
+	if (clipName.empty())
+		return bundle.animations.empty() ? nullptr : &bundle.animations.front();
+	for (const auto& candidate : bundle.animations)
+		if (candidate.name == clipName)
+			return &candidate;
+	return nullptr;
+}
+
+/**
+ * 骨骼动画 B2：单实例采样 + 调色板合成（纯计算 + 点名日志，不写 scene data）。
+ * 拆的判据 = 生命周期阶段：「时间 t/clip → 姿态 → 调色板」是求值阶段，调用方的容量检查与
+ * 写表是发布阶段；两阶段失败形态不同（前者是坏资产，后者是容量溢出）。采样错一律退回
+ * rest（不崩、不半蒙皮），applyClip 本身先校验后写 local 故失败时 pose 仍可复用，这里仍
+ * 显式重建一份，让「退回 rest」成为可见的单一出口。
+ */
+static std::optional<std::vector<glm::mat4>> sampleInstancePalette(
+	const ModelSkeletalData& bundle, const Skeleton& skeleton, const AnimationClip& clip,
+	float animTime, uint32_t objectSlot, uint32_t assetId, RLLogger* logger) {
+	AnimPose pose = restPose(bundle.nodes);
+	const float t = wrapTime(animTime, clip.duration);
+	if (const auto err = applyClip(clip, t, pose); !err.has_value()) {
+		if (logger) logger->error("animation: objectSlot {} asset {} clip '{}' t={} 采样失败：{}；"
+			"退回绑定姿态", objectSlot, assetId, clip.name, t, err.error());
+		pose = restPose(bundle.nodes);
+	}
+	auto palette = composeJointPalette(bundle.nodes, skeleton, pose);
+	if (!palette) {
+		if (logger) logger->error("animation: objectSlot {} 调色板合成失败: {}",
+			objectSlot, palette.error());
+		return std::nullopt;
+	}
+	return std::move(*palette);
+}
+
+/**
  * 场景整体时间旋转（SceneSpin）：angle += dt * speed；matrix = rotate(axis, angle)。
  * speed = 0 → 直接返回，matrix 不更新（configs/scene.lua 的 spin 开关，main
  * 启动期转成 speed）。现状承载"全场景同一旋转"（renderListSystem 乘进各
@@ -74,9 +114,20 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	state.jointPalettes.clear();
 	const uint32_t slotCount = rg.ctx().get<NextObjectSlot>().next;
 	state.paletteOffsetBySlot.assign(slotCount, RGL::kNoPaletteOffset);
-	const auto* anim = rg.ctx().find<SceneAnimation>();
+	auto* anim = rg.ctx().find<SceneAnimation>();
 	if (anim == nullptr || !anim->enabled)
 		return;
+
+	// 时间推进（两条互斥路径，与 SceneSpin 同 discipline）：
+	//   frameDriven → 帧号纯函数，跨进程同一帧号同一姿态（时域截图判据的前提）；
+	//   否则       → dt 累积 × speed（交互档，墙钟相关）。
+	if (anim->frameDriven) {
+		anim->frameIndex += 1u;
+		anim->time = static_cast<float>(anim->frameIndex) * anim->frameSeconds;
+	} else {
+		anim->time += dt * anim->speed;
+	}
+	const float animTime = anim->time;
 
 	auto* logger = RLLogger::getInstance();
 	rg.view<RGL::MeshRef>().each([&](const RGL::MeshRef& ref) {
@@ -87,19 +138,24 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 			return;  // 非蒙皮实例：paletteOffsetBySlot 保持哨兵 ⟹ jointCount=0
 		const auto& bundle = assets.getSkeletalData(asset.skeletalIndex);
 		// 切片简化：同一模型多 primitive 会各算一份调色板（Fox 只有 1 个 primitive）。
-		// B2 接入 clip 采样后按 (skeleton, clip, time) 缓存可去重，本批不优化。
+		// 按 (skeleton, clip, time) 缓存可去重，本批不优化。
 		if (static_cast<size_t>(asset.skinIndex) >= bundle.skeletons.size()) {
 			if (logger) logger->error("animation: objectSlot {} asset {} skinIndex {} 越骨架表",
 				ref.objectSlot, ref.asset, asset.skinIndex);
 			return;
 		}
-		const AnimPose pose = restPose(bundle.nodes);  // B1b = 绑定姿态（B2 在此插 applyClip）
-		auto palette = composeJointPalette(bundle.nodes, bundle.skeletons[asset.skinIndex], pose);
-		if (!palette) {
-			if (logger) logger->error("animation: objectSlot {} 调色板合成失败: {}",
-				ref.objectSlot, palette.error());
+		// clip 解析：空名 = 第一个 clip；按名字找不到 = 点名错误 + 该实例退回 rest（启动
+		// 预检本应先拦下，这里仍防御，不崩、不静默画成另一段动画）。
+		const AnimationClip* clip = pickAnimationClip(bundle, anim->clipName);
+		if (clip == nullptr) {
+			if (logger) logger->error("animation: objectSlot {} asset {} 找不到 clip '{}'，退回绑定姿态",
+				ref.objectSlot, ref.asset, anim->clipName);
 			return;
 		}
+		auto palette = sampleInstancePalette(bundle, bundle.skeletons[asset.skinIndex], *clip,
+			animTime, ref.objectSlot, ref.asset, logger);
+		if (!palette)
+			return;  // 采样/合成失败已由 sampleInstancePalette 点名，该实例整只退回无蒙皮
 		if (state.jointPalettes.size() + palette->size() > kSceneDataJointPaletteCapacity) {
 			// 不半蒙皮：该实例保持哨兵（jointCount=0），整实例退回无蒙皮路径；响亮点名。
 			if (logger) logger->error(

@@ -993,12 +993,22 @@ export struct RuntimeConfig {
 	bool rtgiEnabled = false;
 
 	/**
-	 * 骨骼动画总门（configs/runtime.lua `animation.enabled`，默认 false = 门关，B1b）。
-	 * 门开只做**绑定姿态**调色板（jointWorld · inverseBind 严格单位阵），clip 采样/播放
-	 * 留给 B2；门关 = animationSystem 清空调色板 span + ObjectSkin.jointCount=0 ⟹
-	 * skinning.slang 第一行早退，出厂锚逐位不变。创建期量（runtime.lua 无热重载）。
+	 * 骨骼动画（`configs/runtime.lua` 的 `animation` 块，创建期量，无热重载）。B2 起门开
+	 * 真正采样 clip：
+	 *   - `animationEnabled`（默认 false = 门关）：门关 = animationSystem 清空调色板 span +
+	 *     ObjectSkin.jointCount=0 ⟹ skinning.slang 第一行早退，出厂锚逐位不变。
+	 *   - `animationClip`（默认空 = bundle 的第一个 clip）：按名字在每份骨骼 bundle 里找，
+	 *     找不到 = 启动期抛并点名（启动预检，见 main_impl）。
+	 *   - `animationSpeed`（默认 1）：dt 累积路径的时间倍率；frameDriven 时不消费。
+	 *   - `animationFrameDriven` / `animationFrameSeconds`（默认 false / 1/60）：帧驱动门，
+	 *     时间 = frameIndex · frameSeconds，同一帧号跨进程同一姿态（截图可复现）。
+	 * 缺省值唯一真相源 = 本结构体成员初始化器；本文件与 configs/runtime.lua 都只写显式值。
 	 */
 	bool animationEnabled = false;
+	std::string animationClip;
+	float animationSpeed = 1.0f;
+	bool animationFrameDriven = false;
+	float animationFrameSeconds = 1.0f / 60.0f;
 
 	/**
 	 * RTGI **离线参考路径追踪（GT）**的设备侧门（configs/runtime.lua `rtgi.reference`，

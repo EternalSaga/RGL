@@ -17,6 +17,7 @@ module;
 module main:impl;
 
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
@@ -252,35 +253,6 @@ void wireSceneSpinContext(entt::registry& rg, const SceneConfig& scene) {
 	spin.speed = scene.spin ? 1.0f : 0.0f;  // 0 = 静止（configs/scene.lua 的 spin 开关）
 	spin.frameAngle = scene.spinFrameAngle;  // rad/帧；0 = 帧驱动门关（dt 累积路径照旧）
 	spin.axis = scene.spinAxis;              // 默认 (0.5,1,0) = SceneSpin 现值
-}
-
-/**
- * 骨骼动画 B1b：启动期关节调色板容量预检（实体 × 关节数，缺一不可）。
- * 必须是**启动抛并点名**而不是运行期静默截断——同一份配置在不同机器上少蒙皮一个实例
- * 而画面"照常显示"，是本项目反复登记的那种假绿。门关直接跳过（出厂零开销）。
- * 调用点 = registerSceneEntities 之后（实体/资产都已就位）。
- */
-void precheckAnimationPaletteCapacity(entt::registry& registry, const AssetTable& assets,
-	const RuntimeConfig& runtime) {
-	if (!runtime.animationEnabled)
-		return;
-	uint64_t total = 0;
-	uint32_t instances = 0;
-	registry.view<MeshRef>().each([&](const MeshRef& ref) {
-		const auto& asset = assets.get(ref.asset);
-		if (asset.skeletalIndex != kInvalidIndex && asset.jointCount > 0 && asset.skinIndex >= 0) {
-			total += asset.jointCount;
-			++instances;
-		}
-	});
-	if (total > kSceneDataJointPaletteCapacity)
-		throw std::runtime_error(fmt::format(
-			"animation.enabled=true 关节调色板启动预检失败：场景 {} 个蒙皮实例共需 {} 条 > 容量 {} "
-			"(实体×关节数；减实例或扩 kSceneDataJointPaletteCapacity)",
-			instances, total, kSceneDataJointPaletteCapacity));
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("animation 调色板预检：{} 实例 / {} 条关节矩阵 / 容量 {}（绑定姿态，B1b）",
-			instances, total, kSceneDataJointPaletteCapacity);
 }
 
 /**
@@ -616,7 +588,12 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	registry.ctx().emplace<CameraState>();
 	wireSceneSpinContext(registry, configs.scene);  // SceneSpin（dt 累积 + 帧驱动门）
 	// 骨骼动画 B1b：总门（runtime.lua animation.enabled，默认 false = 出厂逐位不变）
-	registry.ctx().emplace<SceneAnimation>().enabled = configs.runtime.animationEnabled;
+	auto& animation = registry.ctx().emplace<SceneAnimation>();
+	animation.enabled = configs.runtime.animationEnabled;
+	animation.clipName = configs.runtime.animationClip;
+	animation.speed = configs.runtime.animationSpeed;
+	animation.frameDriven = configs.runtime.animationFrameDriven;
+	animation.frameSeconds = configs.runtime.animationFrameSeconds;
 	registry.ctx().emplace<SceneBounds>();
 	registry.ctx().emplace<ViewProjection>();
 	registry.ctx().emplace<FrameDrawList>();
@@ -908,8 +885,8 @@ int main() {
 			configs.scene, shaderRegistry, assetTable, samplers, rtCache, configs.runtime, sceneData);
 		// C2/C2b：场景实体注册（模型/cube/灯）+ 实例矩阵槽容量契约
 		registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable, shaderRegistry);
-		// 骨骼动画 B1b：调色板容量启动预检（门关零开销；超了响亮抛并点名，不静默少蒙皮）
-		precheckAnimationPaletteCapacity(registry, assetTable, configs.runtime);
+		// 骨骼动画 B1b/B2：容量 + clip 存在性启动预检（本体在 main:animation 分区，门关零开销）
+		precheckAnimation(registry, assetTable, configs.runtime, configs.scene);
 		// 刚体物理（scene.lua 有 entities[].physics 段才建）：世界住 registry ctx，
 		// 生命周期随 registry（无 GPU 资源）。时序三条 → wirePhysicsScene 头注释。
 		// 旧场景（无 physics 段）连 PhysicsWorld 都不 emplace ⟹ 帧循环里的两个 physics
