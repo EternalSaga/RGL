@@ -490,7 +490,7 @@ grass / transparent+cube / 无模型+cube 四路），启动零 warn/error；附
    model 固定 base offset 8 + i 走 `model_types_generated`，无统一分配器）；Phase 3 TexturePool 的 slot 分配
    需要统一分配器，资产表是它的天然宿主。
 2. **再 Phase 3**：`TexturePool` 模块（`allocSlot(imageData)` + path→slot 缓存）+ 纹理契约
-   （`types.slang` `TextureSampler` 绑定 + schema 扩展 + 生成端校验）+ model 纹理采样（`model.frag` 采 baseColorTexture）。
+   （当时的 shader 契约里 `TextureSampler` 绑定 + schema 扩展 + 生成端校验；该契约文件已随内建 cube 删除）+ model 纹理采样（`model.frag` 采 baseColorTexture）。
 3. ~~E5.2（Relationship 单向化）小，可随批次 3 顺手。~~（**已完成 2026-08-25**，随批次 3）
 
 **Phase 3 预研（2026-08-25 已做 RADV 侧，权威记录 `docs/archive/heap_texture_research.md`）**：

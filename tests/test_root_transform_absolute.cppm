@@ -35,11 +35,9 @@ module;
  *
  * ## 变异红线声明（改坏什么 → 哪条红；全部实测，读数 → 交付报告）
  *  M1 把 `rootTransformOf` 的 double 起步改回 float 起步（= 第二刀回退）
- *     → 「保真度」+「绝对层生产点落库」两条用例红；「顺序同构」**不红**（它钉的是顺序，不是精度）
+ *     → 「保真度」用例红；「顺序同构」**不红**（它钉的是顺序，不是精度）
  *  M2 换序（`RS·T` 而不是 `T·RS`）→ 「顺序同构」红（收窄逐位那条 + 与换序形态分家那条）
- *  M3 生产点把 absolute 再收窄回 float（`tf.absolute = glm::dmat4(glm::mat4(root))`）
- *     → 「绝对层生产点落库」红（world / Bounds 那两枚不红：它们本来就是 float，本批不动）
- *  M4 `toRelative` 改成先收窄后减 → 本文件**不红**（那是 coordinate_rebase 自己的判据，已在那儿
+ *  M3 `toRelative` 改成先收窄后减 → 本文件**不红**（那是 coordinate_rebase 自己的判据，已在那儿
  *     钉死；本文件只喂它精确的原点，故意不重复钉——重复一遍 = 多一个会漂的副本）
  *
  * ## 射程（不覆盖什么，如实报）
@@ -53,7 +51,6 @@ module;
  *    写成断言，用来解释「出厂截图锚为什么可以不改」——引理不守生产码，别把它读成守卫。
  */
 #include <doctest/doctest.h>
-#include <entt/entt.hpp>                  // 栈上 registry 驱动 registerBuiltinCube（先例 test_camera_absolute_domain）
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>   // 测试侧独立构造对账伙伴（translate/rotate/scale）
 #include <cmath>                          // std::fabs / std::isfinite
@@ -66,8 +63,6 @@ import rlstd;
 import test_support;       // testing::Lcg（写死种子的属性扫描）
 import scene_config;       // SceneEntityDesc / rootTransformOf（**被测的生产路径本体**）
 import coordinate_rebase;  // toRelative（全仓唯一的「绝对 → 相对」减法点）
-import scene_context;      // Transform / Bounds / NextObjectSlot
-import builtin_geometry;   // registerBuiltinCube（绝对层三个生产点之一，设备无关可单测）
 
 namespace RGL {
 namespace {
@@ -395,34 +390,6 @@ TEST_CASE("rootTransformOf 的乘法顺序 = T·Rx·Ry·Rz·S（第二刀前后�
 		MESSAGE("【读数】对角根复合引理：500 组 × 16 分量，值差 = " << valueDiff
 		                          << "，位差（全是 ±0）= " << bitDiff);
 	}
-}
-
-TEST_CASE("绝对层生产点 registerBuiltinCube：absolute 落库逐位 = 配置的 double 位姿") {
-	entt::registry rg;
-	rg.ctx().emplace<NextObjectSlot>();  // registerBuiltinCube 要领取对象矩阵槽
-
-	const SceneEntityDesc ent = entityAt(kFar + 0.3, 0.0, 0.0);
-	const auto e = registerBuiltinCube(rg, 7u, 3u, rootTransformOf(ent));
-	const auto& tf = rg.get<Transform>(e);
-
-	// ① 绝对层落库 = **配置值本身**（逐位，不是「配置值的 float 影子」）。
-	//    改前实测这一位是 1000000.3125（float 圆过），改后是 1000000.29999999995343…
-	CHECK(tf.absolute[3].x == kFar + 0.3);
-	CHECK(tf.absolute[3].x != 1000000.3125);  // 圆过的痕迹必须消失（反向半边）
-	// ② world 是 absolute 的收窄派生（本批不动 world 的类型）。逐分量按字面比，不用 glm::equal：
-	//    那要 gtc/epsilon.hpp，而「派生」这件事本来就是逐位事实，容差反而是松。
-	for (int col = 0; col < 4; ++col)
-		for (int row = 0; row < 4; ++row)
-			CHECK(tf.world[col][row] == static_cast<float>(tf.absolute[col][row]));
-	// ③ Bounds::center 仍是 `glm::vec3`（本批不动它）：球心 = 根平移的 float 落库值。
-	//    🔴 ②③ 两枚 1000000.3125f 就是「第二刀之后**仍然没买到**的那部分精度」的读数，
-	//    它们改前改后都必须绿（本刀改的是 absolute 这一维，不是这两处）——下一刀的靶子。
-	CHECK(tf.world[3].x == 1000000.3125f);
-	CHECK(rg.get<Bounds>(e).center.x == 1000000.3125f);
-	// ④ 绝对层的 w 行与线性部分逐位 = float 影子链（第二刀只动平移列在 double 里存多少位）。
-	CHECK(bitwiseDiffCount(tf.absolute, floatShadowRoot(ent)) == 0);
-	MESSAGE("【读数】absolute[3].x = " << tf.absolute[3].x << "，world[3].x = " << tf.world[3].x
-	                                  << "，配置 = " << (kFar + 0.3));
 }
 
 }  // namespace RGL

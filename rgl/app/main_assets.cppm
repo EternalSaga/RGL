@@ -13,7 +13,8 @@ module;
 // 按材质与光源烘管线条目）。
 //
 // 职责边界（与 main:scene 对读）：
-//   本单元 = 资产上传（A0 内建 cube / A1 解析+顶点 / A2 纹理 / env cubemap / 簇产物加载与上传）
+//   本单元 = 资产上传（A1 解析+顶点 / A2 纹理 / env cubemap / 簇产物加载与上传；
+//            A0 内建几何上传已随该子系统删除）
 //          + **逐资产与逐光源**的管线条目烘焙（C1 模型条目 + 阴影/IZB 条目、picking/highlight
 //            克隆条目、deferred light 条目）+ 装配期对账（BLEND 图元 vs 图与环境前提）；
 //   main:scene = 场景实体注册（C2/C2b）+ **按图形态**装配后处理链条目（assembleHdrAoChain 的
@@ -54,7 +55,6 @@ import texture_pool;
 import scene_config;
 import scene_context;
 import shader_registry;
-import builtin_geometry;
 import asset_table;
 import asset_profile;  // 债-161 批 B：sidecar 装载 + 对账 + 风格合并（装载点在本分区 uploadModelFile）
 import scene_sidecar_defaults;  // sidecar `scene` 段的合并（优先级规则本体在那个字模块，本分区只接线）
@@ -351,28 +351,17 @@ std::optional<std::string> modelDedupKeyOf(const SceneEntityDesc& ent) {
 		return std::string(aaTarget::kModelKey);
 	if (const auto preset = proceduralPresetOf(ent.type))
 		return std::string(preset->key);  // 全部 proc_* 预设：合成模型的固定键
-	return {};  // model（键 = ent.file，由调用方取）/ cube / 未知类型
+	return {};  // model（键 = ent.file，由调用方取）/ 未知类型
 }
 
-/** A0 内建 cube + A1 解析/顶点上传（全几何槽先于任何纹理槽）+ A2 纹理上传。
+/** A1 解析/顶点上传（全几何槽先于任何纹理槽）+ A2 纹理上传。
  *  ★0-b2：A1 去重循环里挂簇产物加载（门与惰性边界 → 接口注释 + loadMeshletForModel）。
  *  ★1-a0：加载成功后同处挂簇产物 4 段 GPU 上传（边界与回落口径 → meshlet_geometry）。 */
 UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resources,
 	SamplerLibrary& samplers, AssetTable& assets, const SceneConfig& scene,
 	bool meshletAssets, MeshletAssetStore& meshlets, MeshletGeometryStore& meshletGeometry) {
 	UploadedAssets out;
-	// A0：内建几何（架构债务 1 方案 B）——entities 里有 cube 就上传内建 cube 资产，
-	// 与普通模型的顶点槽同属"几何段"（先于任何纹理槽）；先于模型循环上传 = 与旧
-	// "Resources 构造期占 slot 0/1"一致的槽序（截图回归基线可比）
-	for (const auto& ent : scene.entities) {
-		if (ent.type != "cube" || out.cubeAsset)
-			continue;
-		auto cubeResult = uploadBuiltinCube(device, resources, assets);
-		if (!cubeResult)
-			throw std::runtime_error(cubeResult.error().describe());
-		out.cubeAsset = *cubeResult;
-	}
-	// A1：解析 + 顶点上传（模型的顶点块走 geometry 段，N = 全模型 chunk + 内建几何槽；
+	// A1：解析 + 顶点上传（模型的顶点块走 geometry 段，N = 全模型 chunk；
 	// 几何段内部连续性由 AssetTable::expectedGeometrySlot 校验）。
 	// Phase 6 instancing：entities 按 **file 去重**——同文件多 entity = 一次解析
 	// 一次上传（顶点/纹理/管线条目全部共享），每 entity 各注册一组 primitive

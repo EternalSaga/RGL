@@ -79,7 +79,7 @@ struct RtgiInstance {
 struct RtgiSceneFacts {
     std::vector<RtgiInstance> instances;  ///< 按 slot 升序（= scene.lua 声明序，见装载侧注释）
     double tMax = 0.0;                    ///< 射线远界 = camera.lua 的 far（探针 push 的 tMax）
-    bool fullyModeled = false;            ///< 全部 entity 都是 proc 预设且无 cube ⟹ 全量对拍
+    bool fullyModeled = false;            ///< 全部 entity 都是 proc 预设且无 glb ⟹ 全量对拍
     std::string weakReason;               ///< 非全量时的原因（点名第一条不可建模的 entity）
     RtgiGridParams grid;                  ///< 刀 5 的网格参数（缺子表 = present false）
     /// 债-172：`scene.lua environment.hdr`（空 = 场景没有环境贴图 ⟹ 天空项判据拒跑，

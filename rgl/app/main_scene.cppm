@@ -57,7 +57,6 @@ import vk_indirect_commands;
 import vk_renderer;
 import vk_swapchain;
 import render_graph;
-import builtin_geometry;
 import asset_table;
 import diagnostics;
 import rllogger;
@@ -91,14 +90,8 @@ void wireFsrJitter(entt::registry& registry, Swapchain& swapchain, bool fsrUsabl
 			swapchain.getExtent().width);
 }
 
-/** 按实体类型推断碰撞形状（cube 单位盒 / proc_* 预设数据档；其他类型 = nullopt）。 */
+/** 按实体类型推断碰撞形状（proc_* 预设数据档；其他类型 = nullopt）。 */
 std::optional<PhysicsShape> inferPhysicsShape(const SceneEntityDesc& ent) {
-	if (ent.type == "cube") {
-		PhysicsShape cube;
-		cube.kind = PhysicsShapeKind::box;
-		cube.halfExtents = glm::vec3(0.5f * ent.scale); // 内建 cube 几何在原点 ±0.5
-		return cube;
-	}
 	return physicsShapeOfPreset(ent.type, ent.scale);
 }
 
@@ -139,8 +132,8 @@ PhysicsShape spherePhysicsShape(const SceneEntityDesc& ent, const PhysicsEntityD
 /**
  * 把一条 `entities[].physics` 解析成碰撞形状（注册期一次；渲染几何与碰撞体同源）。
  *
- * 优先级：显式 `shape` → 显式几何（half_extents / radius）→ 类型推断（proc_* 数据档 /
- * cube 单位盒）。任何"既没有显式几何、也推断不出"的组合都**抛**（启动期点名实体类型），
+ * 优先级：显式 `shape` → 显式几何（half_extents / radius）→ 类型推断（proc_* 数据档，
+ * 如 proc_box 的盒）。任何"既没有显式几何、也推断不出"的组合都**抛**（启动期点名实体类型），
  * 不猜一个和渲染几何对不上的碰撞体——那会让画面有箱子、物理里是个更小/更大的箱子，
  * 而两者都不报错（本项目最忌的形态）。
  * @param ent 场景 entity 声明（`physics` 必非空；调用方保证）
@@ -256,32 +249,11 @@ void registerModelEntities(entt::registry& registry, const UploadedAssets& asset
 	}
 }
 
-/** 内建 cube entity 注册（含 physics 挂载；非 cube = 跳过）。 */
-void registerCubeEntities(entt::registry& registry, const UploadedAssets& assets,
-	const SceneConfig& scene, AssetTable& table, ShaderRegistry& pipelines) {
-	for (const auto& ent : scene.entities) {
-		if (ent.type != "cube")
-			continue;
-		const uint32_t cubeMat = table.addMaterial(
-			MaterialAsset{glm::vec4{1.0f}, kInvalidTextureId, false});
-		const entt::entity cubeEntity = registerBuiltinCube(registry, *assets.cubeAsset, cubeMat,
-			rootTransformOf(ent));
-		attachRigidBody(registry, cubeEntity, ent); // 缺省 physics = 首行早退
-		const uint32_t cubeEntry = pipelines.addCubeEntry(*assets.cubeAsset);
-		pipelines.bindPipelineToAsset("cube", *assets.cubeAsset);
-		if (auto logger = RLLogger::getInstance())
-			logger->info("cube entity: 资产 {} / 材质 {} / 管线下标 {}",
-				*assets.cubeAsset, cubeMat, table.get(*assets.cubeAsset).pipelineIndex);
-		(void)cubeEntry;
-	}
-}
-
 }  // namespace
 
-/** C2/C2b：模型/cube/灯 entity 注册 + 实例矩阵槽容量契约。 */
+/** C2/C2b：模型/预设/灯 entity 注册 + 实例矩阵槽容量契约。 */
 void registerSceneEntities(entt::registry& registry, const UploadedAssets& assets,
-						   const SceneConfig& scene, Resources& resources, AssetTable& table,
-						   ShaderRegistry& pipelines) {
+						   const SceneConfig& scene, Resources& resources, AssetTable& table) {
 	// 湿面图案的**世界锚**（债-152）：装配期算一次并 emplace，运行期只读——锚必须逐帧恒量
 	// （锚随帧变 = 图案换一种方式滑），做成每帧量就是把「按构造不会变」降级成「目前没变」。
 	// 放本函数而不是 main：这里已经在遍历 `scene.entities`（根平移 = 锚的唯一样本），且
@@ -307,12 +279,6 @@ void registerSceneEntities(entt::registry& registry, const UploadedAssets& asset
 	if (auto logger = RLLogger::getInstance())
 		logger->info("instancing: {} unique models / {} primitive instances (matrix slots)",
 			assets.models.size(), registry.ctx().get<NextObjectSlot>().next);
-
-	// 内建 cube entity 注册（架构债务 1 方案 B：cube = 内建几何资产，与模型同路）：
-	// 注册 entity（画不画 = 实体有无）+ 管线条目（按资产 slot 烘焙，cube 无纹理/无 scene
-	// data）+ 下标写回（启动期一次，幂等）。cube 着色 = 每顶点色，MaterialRef 指向默认
-	// 材质（baseColor 不被 cube 管线消费，见 registerBuiltinCube 注释）
-	registerCubeEntities(registry, assets, scene, table, pipelines);
 
 	// C2b：灯 entity 注册（Phase 7 灯 entity 化，ECS 规范 3：画不画 = 实体有无）。
 	// 数据源 = scene.lights（scene_config 保证非空：lights 段缺 → 回落 [light]）。

@@ -34,8 +34,9 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
 - ray query 提交命中后 `CommittedInstanceIndex()` 返回的是**TLAS 实例数组下标**，
   **不是** `instanceCustomIndex`（分辨器：把 customIndex 写成 0xAA/0xAB，读数落在 {0,1}）
   → `docs/rtgi批1_加速结构装配.md` §2 **Q3**。
-- 槽位由 `NextObjectSlot` 单调领取（`rgl/builtin_geometry_impl.cppm` 与 `rgl/model_importer_impl.cppm` 里
-  `meshRef.objectSlot = rg.ctx().get<NextObjectSlot>().next++` 那两行）⟹ 天然稠密 `0..M-1`。
+- 槽位由 `NextObjectSlot` 单调领取（`rgl/model_importer_impl.cppm` 里
+  `meshRef.objectSlot = rg.ctx().get<NextObjectSlot>().next++`；原内建几何那处已随 cube 删除）⟹
+  天然稠密 `0..M-1`。
 
 ⟹ 把数组按 slot 排布，**刀 4 的着色器就能用 `instanceIndex` 直接当 `objectIndex` 查
 `ObjectDraw` / 材质表，不需要任何反查表**。这是本刀唯一必须做对的排布约束，做错了刀 4 要背一张

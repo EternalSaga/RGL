@@ -40,7 +40,6 @@ return {
         ambient = { 0.0, 0.0, 0.0 },   -- ← 关键 4
     },
     spin = false,
-    cube = false,
     exposure = 1.0,          -- ← 关键 5
     ao = { strength = 0.0 }, -- ← 关键 6
 }

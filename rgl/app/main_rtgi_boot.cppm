@@ -57,7 +57,8 @@ namespace RGL {
  * 不会编译失败、也不会让 VVL 出声，只是同一块里所有 primitive 的 AS **全部指向第一个**——症状要到
  * 批 2 有消费者才看得见，那时已经没人怀疑得到这里。
  *
- * 索引：`indexBuffer` 有值 = 带索引（内建 cube），`nullopt` = 去索引展开（模型路，glTF 加载期同形）；
+ * 索引：`indexBuffer` 有值 = 带索引（当前模型路恒 `nullopt`，索引路径为通用能力保留），
+ * `nullopt` = 去索引展开（glTF 加载期同形）；
  * 索引元素个数直接取 `MeshAsset::indexCount`（上传方按数据源给），**不在这里按三角形数反推**。
  * 三角形数/步长/顶点数一律取 `MeshAsset` 的现成字段（RTGI 批 1 前序刀刚补的旁路信息），不在这里推。
  */

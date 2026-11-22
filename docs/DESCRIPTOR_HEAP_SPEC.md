@@ -294,10 +294,10 @@ vk-hpp 的 `vk::PushDataInfoEXT` 构造函数接受 `(uint32_t offset, vk::HostA
 heap slots:
   0..reservedSlots-1  → 实现保留（BindHeapInfoEXT.reservedRange），不要使用
   用户槽位（相对 reserved range 起点，Resources::allocSlot(SlotSegment, name) 按用途段分配）:
-     [0, kGeometrySlotCapacity)                    → geometry 段：内建几何（cube 顶点 + 索引）+ 模型拼接顶点块（每块一个）
+     [0, kGeometrySlotCapacity)                    → geometry 段：模型拼接顶点块（每块一个；proc_* 预设走同一路）
                 基址常量 HeapSlotGeometryBase(0) = model_types_generated；
                 计数与漂移校验 = AssetTable::geometrySlotCount / expectedGeometrySlot()
-                （架构债务 1 方案 B 后无"cube 固定占位"语义，内核不预留具体资产专属槽）
+                （无具体资产专属槽，内核只按用途分段；原内建 cube 的顶点/索引槽已随子系统删除）
      [kGeometrySlotCapacity, +kTextureSlotCapacity) → texture 段：纹理 / cubemap 采样描述符，首槽 = 白 1×1
      [kGeometrySlotCapacity + kTextureSlotCapacity, +kRuntimeSlotCapacity) → runtime 段：scene data / RT 采样槽 / mip-gen / env-prefilter / cull
 

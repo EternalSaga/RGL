@@ -1122,7 +1122,7 @@ int cmdProbe(const std::string& configDir, int x, int y, Vec3 albedo, double rou
 /// dump 的 rays/hits bin → 独立第二实现（场景事实只来自 rgl/data/procedural_presets.lua +
 /// <config>/scene.lua，闭式侧**不 import 引擎**）逐像素对拍 (hitKind, instanceIndex,
 /// distanceT)。判据成对：正半 = 真实射线全过；反半 = hits 字节注入必须恰红在注入格。
-/// entities 全 proc 预设 → 全量 + 反半；含 glb/cube → 弱判据（格式 + 非平凡性，🔴 不判
+/// entities 全 proc 预设 → 全量 + 反半；含 glb（cube 已删除）→ 弱判据（格式 + 非平凡性，🔴 不判
 /// 「该打中什么」）。全部论证 → `rtgi_hits.cpp` 头注释；容差理由 → `imgqa check`。
 int cmdRtgiHits(const std::string& configDir);
 

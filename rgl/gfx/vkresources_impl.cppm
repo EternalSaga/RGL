@@ -51,7 +51,7 @@ Resources::Resources(RGL::AppContext& vkInstance, RGL::DeviceContext& vkDevice, 
 		  samplerSlots(samplerHeap.getReservedSlots(),
 			  samplerHeap.getCapacity() - samplerHeap.getReservedSlots()) {
 		initializeSlotSegments(reservedSlots());
-		// 内核不创建任何内容资产（架构债务 1 方案 B）：几何（内建 cube / gltf 模型）、
+		// 内核不创建任何内容资产（架构债务 1 方案 B）：几何（gltf 模型 / proc_* 预设）、
 		// 纹理、scene data、RT 采样槽全部由内容层经 allocSlot 按用途段领取
 	}
 

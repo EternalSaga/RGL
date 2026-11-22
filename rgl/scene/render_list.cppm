@@ -34,7 +34,8 @@ export inline constexpr uint32_t kNoPaletteOffset = ~uint32_t{0};
  * vkCmdPushDataEXT 录制时读取，只要求内存活到录制结束）。
  * Phase 4 归一（H1 解决）：单一统一 DrawArgs 超集（material_types_generated，Phase 4 时
  * scalar 布局 100B；Phase 7b+ bindless 化后 4B 仅剩 objectIndex，见 args 注释）
- * ——删旧 cube 单例(64B) + model 每资产(96B，Phase 5 前) 双容器与 AssetKind 分支。
+ * ——删旧双容器（内建几何单例 64B / model 每资产 96B，Phase 5 前）与 AssetKind 分支
+ *（内建几何已删，现网几何一律走模型路）。
  * Phase 6 instancing：args/matrices 按 **objectSlot**（MeshRef.objectSlot，实例级——同
  * asset 多实例各持独立变换；容量 = NextObjectSlot.next，main 启动期契约检查
  * ≤ kSceneMatrixCapacity）索引，**非**资产 id。
@@ -103,11 +104,12 @@ export struct RenderListState {
  *
  * Phase 4 归一：统一 DrawArgs 超集（所有 shader 风格共享同一布局，material.slang 单一真相源，
  * Phase 4 时 scalar 布局 100B；Phase 7b+ bindless 化后 push 只剩 objectIndex 4B）——单一写入
- * 路径，零 AssetKind 分支（旧 cube 64B / model 96B
+ * 路径，零 AssetKind 分支（旧内建几何 64B / model 96B
  * 双 struct 分支删除，ecs_compliance_review H1 注记解决）。各风格经 objectIndex 进 scene data
- * 表取自己要的字段（cube 取 mvp 每顶点色；model 取 mvp/totalTriangles/vertexOffset/baseColor）。
+ * 表取自己要的字段（model 取 mvp/totalTriangles/vertexOffset/baseColor）。
  * groupCount 经资产静态字段（MeshAsset.groupCount，上传期按 shader 契约派生，D6）：
- * model=ceil(tri/kTrianglesPerGroup)、cube=1 固定单 group、0=不渲染——每帧零推导零分支。
+ * model=ceil(tri/kTrianglesPerGroup)、0=不渲染（旧内建几何的固定单 group 形态已删）——
+ * 每帧零推导零分支。
  * vertexOffset 经资产静态字段（MeshAsset.vertexOffset，批次 2 拼接顶点 buffer per-primitive
  * 偏移，上传期写入）；roughnessMetallic（批次 3 pbr 材质）写材质资产值（pbr frag 消费）。
  * 画不画 = 实体有无（数据驱动）。

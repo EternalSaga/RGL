@@ -12,11 +12,12 @@ module;
  *（`uploadModelMeshes` → `AssetTable::addMesh` → `registerScene`）。本模块就是这两者之间
  * 唯一的那一步——它自己不接线、不进场景、不碰设备，因此可以整份在 `just test` 里判对错。
  *
- * 🔴 **不走内建几何路（cube 那条）**：`cube.mesh.slang` 的 mesh 输出写死 8 顶点 / 12 三角形，
- * `addIndexedMesh` 的 groupCount 因此恒 1 ⟹ 喂更大的网格**从第 13 个三角形起静默截断**。
- * 这条理由对 `rgl/aa_target.cppm` 成立得一字不差（它的文件头记着实测症状「整屏只剩画板一角，
- * 黑屏排查半天」），对程序化球更成立（上千三角形）。模型路的 groupCount =
- * ceil(tri / kTrianglesPerGroup) 本来就是任意复杂度几何的路 ⟹ 零新 shader、零文件依赖。
+ * 🔴 **必须走模型路**：模型路的 groupCount = ceil(tri / kTrianglesPerGroup) 本来就是任意
+ * 复杂度几何的路 ⟹ 零新 shader、零文件依赖。旧的内建索引几何路把 mesh 输出写死 8 顶点 /
+ * 12 三角形、groupCount 恒 1，喂更大的网格**从第 13 个三角形起静默截断**（当年实测症状
+ * 「整屏只剩画板一角，黑屏排查半天」，记在 `rgl/aa_target.cppm` 头）；那条路及其 shader 已随
+ * 内建 cube 子系统删除，这段是它不该回来的理由，不是还活着的备选。程序化球上千三角形，
+ * 更只有模型路可走。
  *
  * ## 本模块的**全部难点**：`procedural_geometry` 的三条光追依赖性质，转换后必须仍然成立
  *

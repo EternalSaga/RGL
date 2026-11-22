@@ -300,7 +300,6 @@ export struct UploadedModel {
 export struct UploadedAssets {
 	std::vector<UploadedModel> models;
 	std::map<std::string, size_t> modelOf;  // file → models 下标
-	std::optional<uint32_t> cubeAsset;      // 内建 cube 资产（entities 含 cube 时）
 	// 批 12.6 T4 细线靶**不在此另立字段**：它是内存合成的 GltfModel，走的就是 models
 	// 那条去重表（键 = aaTarget::kModelKey），字段化 = 第二份真相。
 };
@@ -322,7 +321,7 @@ export struct MeshletAssetStore {
 };
 
 /**
- * A0 内建 cube 上传 + A1 模型解析+顶点上传 + A2 纹理上传。段契约：几何分配走几何段，
+ * A1 模型解析+顶点上传 + A2 纹理上传（A0 内建 cube 上传已随内建几何删除）。段契约：几何分配走几何段，
  * 纹理分配走纹理段；几何段期望槽号仍由 AssetTable::expectedGeometrySlot 校验，纹理首槽
  * = 白由纹理段首槽校验。
  * ★0-b2：A1 去重循环里挂簇产物**加载**（门 = `meshletAssets` **AND** 该模型路径旁有
@@ -341,7 +340,7 @@ export UploadedAssets uploadModelAssets(DeviceContext& device, Resources& resour
 								 MeshletGeometryStore& meshletGeometry);
 
 /**
- * entity → 它在 `UploadedAssets::modelOf` 去重表里的**键**；不走模型路（`cube` / 未知类型）= nullopt。
+ * entity → 它在 `UploadedAssets::modelOf` 去重表里的**键**；不走模型路（未知类型）= nullopt。
  *
  * 键的来源只有两种：`"model"` = 文件路径（`ent.file`），其余（`aa_target` 与全部 `proc_*`
  * 预设，清单 = `procedural_presets.cppm`）= 内存合成模型的**模块常量键**——合成模型没有路径，
@@ -783,15 +782,13 @@ export void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceCont
 	bool rtgiDiPairwise);
 
 /**
- * C2/C2b：场景实体注册——per **entity**：模型 entity（rootTransform = T·Rx·Ry·Rz·S，
- * 旋转应用序 X→Y→Z）+ 独立实例矩阵槽；cube entity（内建资产 + 默认材质 + cube 管线条目，
- * 下标写回启动期一次幂等）；灯 entity（index = lights 列表位，正序契约：deferred 全数组按
- * index 落槽）。矩阵容量契约：实例槽超
+ * C2/C2b：场景实体注册——per **entity**：模型 / proc_* 预设 entity（rootTransform =
+ * T·Rx·Ry·Rz·S，旋转应用序 X→Y→Z）+ 独立实例矩阵槽；灯 entity（index = lights 列表位，
+ * 正序契约：deferred 全数组按 index 落槽）。矩阵容量契约：实例槽超
  * kSceneMatrixCapacity → 抛 std::runtime_error（对象矩阵表越界写，启动期先拦截）。
  */
 export void registerSceneEntities(entt::registry& registry, const UploadedAssets& assets,
-								  const SceneConfig& scene, Resources& resources, AssetTable& table,
-								  ShaderRegistry& pipelines);
+								  const SceneConfig& scene, Resources& resources, AssetTable& table);
 
 /**
  * 刚体物理装配（启动期一格；`scene.lua` 的 `entities[].physics` 或 `physics.script` 才建）。

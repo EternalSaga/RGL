@@ -49,14 +49,16 @@ void readFloat(const LuaTable& table, const char* key, float& into) {
 
 /**
  * `entities[].type` 的**白名单**（唯一一份：判据与错误消息同源，别抄两处——原形态是五个
- * `ent.type != "..."` 串起来再在消息里手抄一遍 `(want model|cube|aa_target)`，加类型要改两处，
+ * `ent.type != "..."` 串起来再在消息里手抄一遍 `(want ...)`，加类型要改两处，
  * 漏掉的那一处是静默的「配置里写了、解析器不认、回落默认」）。
  *
  * 各类型的归属：
  *   - `model` = 文件路径驱动的 glTF（唯一要求 `file` 非空的类型）；
- *   - `cube` = 内建索引几何（`builtin_geometry`，走 mesh shader 那条**独立**上传路）；
  *   - `aa_target` / `proc_box` / `proc_sphere` / `proc_wall` / `proc_ground` = **内存合成**的
  *     `GltfModel`，走 model 那条去重/上传/注册路，差别只在去重键是模块常量而不是路径。
+ *
+ * `cube` 已随内建几何子系统删除，不在白名单内；`parseEntityItem` 对它给专门的拒绝消息
+ *（点名 proc_ground / proc_box / proc_sphere），避免"配置写了、没人画"的假支持。
  *
  * ⚠ 加类型的**同步面**（本文件之外，全部有测试钉住，漏一处即红）：`main:assets` 的上传分支、
  * `main:scene` 的注册分支、`rgl/data/procedural_presets.lua` 的预设数据档（proc_* 才需要）。
@@ -65,8 +67,8 @@ void readFloat(const LuaTable& table, const char* key, float& into) {
  * （绊线 = `tests/test_scene_config.cppm` 的白名单用例，它**遍历加载表**按 `ProceduralPreset::type`
  * 拼配置，改任一侧都红，且新增预设无需人手加断言）。
  */
-constexpr std::array<std::string_view, 7> kEntityTypes{
-	"model", "cube", "aa_target", "proc_box", "proc_sphere", "proc_wall", "proc_ground"};
+constexpr std::array<std::string_view, 6> kEntityTypes{
+	"model", "aa_target", "proc_box", "proc_sphere", "proc_wall", "proc_ground"};
 
 /**
  * `entities[].physics` 段解析（可选；缺段 = 不是刚体）。
@@ -128,7 +130,7 @@ std::expected<std::optional<PhysicsShapeKind>, Error> parsePhysicsShape(
 	if (type == "model" || type == "aa_target")
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("scene config: entities[{}].physics.shape must be box|sphere for type '{}' "
-				"(auto shape is only defined for proc_* / cube)", i, type)});
+				"(auto shape is only defined for proc_*)", i, type)});
 	return std::optional<PhysicsShapeKind>{};
 }
 
@@ -205,6 +207,13 @@ std::expected<std::optional<PhysicsEntityDesc>, Error> parsePhysicsEntity(
 export std::expected<SceneEntityDesc, Error> parseEntityItem(const LuaTable& item, int i) {
 	SceneEntityDesc ent;
 	readStr(item, "type", ent.type);
+	// 内建 cube 早已删除：显式拒绝并点名替代的预设路径，不让配置里的 type="cube" 变成
+	// "解析通过、没人画、也没人报错"的假支持。
+	if (ent.type == "cube")
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("scene config: entities[{}] type 'cube': "
+			            "内建 cube 已删除；地面/盒子请用 proc_ground / proc_box / proc_sphere",
+				i)});
 	if (std::ranges::find(kEntityTypes, ent.type) == kEntityTypes.end())
 		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
 			fmt::format("scene config: entities[{}] unknown type '{}' (want {})", i, ent.type,

@@ -38,7 +38,6 @@ return {
 
     spin = false,               -- 🔴 承重：转起来 ⟹ pane 的屏幕 footprint 逐帧漂，
                                 -- 「这块像素属于哪个 pane」的区域归因作废
-    cube = false,
     exposure = 1.0,             -- 双保险：本靶不预测像素值，中性曝光只是少一个未知量，
                                 -- 让「双臂像素差」的读数跨重放稳定
     -- AO 关掉。注意它**不是**恒等旁路问题（blend_sort 那边才是）：ao.strength 在 tonemap

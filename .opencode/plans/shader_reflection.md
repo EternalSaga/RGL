@@ -322,6 +322,6 @@ RGL/
 ## 8. 待讨论问题
 
 1. **Lua schema 放在哪里？** `tools/schemas/` 还是各项目的 `shaders/` 旁边？
-2. **generate_layout.py 是否必要？** 当前 push constant struct 在 `types.slang` 和 `cube.cppm` 中手动维护。生成器价值在于未来 shader 增多时减少手工维护。
+2. **generate_layout.py 是否必要？** 当时的 push constant struct 在 shader / 内建几何模块里手动维护（那两个文件已随内建 cube 子系统删除）。生成器价值在于未来 shader 增多时减少手工维护。
 3. **lupa 依赖**：如果不想引入 lupa，可以用 sol2 写一个最小 CLI 工具做 Lua → JSON 转换，或者 schema 改用 JSON 格式。
 4. **ShaderReflection 目录**：Phase 1 完成后即可标记 deprecated，Phase 3 彻底删除。

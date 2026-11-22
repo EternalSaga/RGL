@@ -19,7 +19,7 @@ namespace RGL {
 
 // 场景上下文契约（叶子模块）：ECS 组件 + registry context 值类型 + 视锥/包围球几何工具。
 // **只有值类型**——system（animation/projection/bounds/renderList/帧循环骨架）不住这里
-//（ecs.cppm / render_list.cppm），场景内容（cube 等）也不住这里。
+//（ecs.cppm / render_list.cppm），场景内容也不住这里。
 // 独立成模块（2026-09-08 架构债务 2：原 `scene` 模块改名至此——它本就只含值类型）
 // 目的 = 让机制层（render_list）与配置层（scene_config）依赖"数据契约"而非某个背着别的东西
 // 的模块；组件单独成模块还避免了 ecs ↔ model_importer 的循环 import。

@@ -119,7 +119,7 @@ void testRtgiSceneFacts(Checker& c)
 {
     const std::string root = projectRoot();
     const RtgiSceneFacts proc = loadRtgiSceneFacts(root + "/qa/configs/proc_scene");
-    c.chk("proc_scene 全量可建模（entities 全 proc、无 cube）", proc.fullyModeled,
+    c.chk("proc_scene 全量可建模（entities 全 proc、无 glb）", proc.fullyModeled,
         proc.weakReason);
     c.chk("proc_scene 实例数 == 9（1 地面 + 2 墙 + 3 盒 + 3 球）", proc.instances.size() == 9,
         std::to_string(proc.instances.size()));

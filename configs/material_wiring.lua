@@ -14,7 +14,6 @@ return {
     -- 规格名 → mesh/frag SPV。数组序 = dump 序。
     -- 材质类别收敛：deferred 一份（刀 B）、透明两份（刀 C：base + unlit）——类别都走逐物体
     -- od.materialClass 运行时数据，仅透明 unlit 因偏导早退保守留单独 SPV。
-    -- cube 不是材质接线（内建几何），留在 C++ 回落词表，不进本表。
     specs = {
         { name = "deferred_geometry", mesh = "generated_shaders/model.mesh.spv",
           frag = "generated_shaders/deferred_geometry.frag.spv" },

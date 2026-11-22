@@ -143,16 +143,16 @@ bool hasUnknownKeyWarn(const std::string& delta, std::string_view prefix, std::s
 // scene_config
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 6 管线 + 空 deferred 风格表 + 3 透明风格 + **空 pattern 表** + 空 entities") {
+TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 = 3 管线 + 空 deferred 风格表 + 1 透明风格 + **空 pattern 表** + 空 entities") {
 	// 缺文件路径：temp 目录下不存在的名
 	std::string missing = (std::filesystem::temp_directory_path() / "rgl_cfg_no_such_scene.lua").string();
 	auto r = loadSceneConfig(missing);
 	REQUIRE(r.has_value());
-	// 默认画像（defaultSceneConfig，scene_config_impl.cppm）。材质类别收敛刀 B 后 = cube +
-	// deferred_geometry（一份覆盖所有类别）+ 四条透明规格 = 6 条；deferred 三类别 wrapper 已删。
+	// 默认画像（defaultSceneConfig，scene_config_impl.cppm）。内建 cube 规格随 cube 子系统删除，
+	// 现为 deferred_geometry（一份覆盖所有类别）+ 两条透明规格 = 3 条。
 	// **实际行为**：缺文件路径**不经 parseEntities**，entities 保持**空**——
 	// 与"存在但空的 lua"不同（下一条），这个不对称是既有语义，钉住防"顺手统一"。
-	CHECK(r->pipelines.size() == 4);
+	CHECK(r->pipelines.size() == 3);
 	// 🔴 债-161 批 B：默认集里**不再有** material_styles pattern（原 {Emissive→light,
 	// Foliage→vegetation} 是 bistro 的命名习惯被编译进引擎当全局默认）。风格的第一来源 =
 	// 资产 sidecar 精确名登记；本表为空 ⟹ **出厂态回落面为空**（plan §3「pattern 表清零即删」
@@ -166,32 +166,26 @@ TEST_CASE("scene_config：缺文件回落默认（warn 不报错）——默认 
 	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");
 	CHECK(r->entities.empty());
 	CHECK(r->spin == true);
-	CHECK(r->showCube == true);
 	CHECK(r->modelPath.empty());
 	expectNear(r->exposure, 1.0, 0.0, 1e-6);
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	CHECK(r->environment.enabled == false);
 }
 
-TEST_CASE("scene_config：空表 return {} → 各字段 = 默认值，且 entities 合成 [cube]、lights 回落 [light]") {
+TEST_CASE("scene_config：空表 return {} → 各字段 = 默认值，entities 空、lights 回落 [light]") {
 	TempLua f("sc_empty", "return {}\n");
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
 	// 顶层标量回落
 	CHECK(r->spin == true);
-	CHECK(r->showCube == true);
 	expectNear(r->exposure, 1.0, 0.0, 1e-6);
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	// 管线/两族风格表 = 默认集（parsePipelines / parseStyleMap 缺段不覆盖）
-	CHECK(r->pipelines.size() == 4);
+	CHECK(r->pipelines.size() == 3);
 	CHECK(r->deferredStyleMap.empty());  // 刀 B：deferred 无风格维度
 	CHECK(r->transparentStyleMap.at("unlit") == "transparent_unlit");  // 刀 C：透明仅 unlit 一格
-	// **实际行为**（parseEntities 缺段合成，scene_config_impl.cppm:138-144）：
-	// entities 空 + showCube 默认 true → 合成 [cube]。"空配置 ≠ 空场景"，空配置 =
-	// 一个旋转的 cube。这条不对称同样被上一条钉着（缺文件 = 真空）。
-	REQUIRE(r->entities.size() == 1);
-	CHECK(r->entities[0].type == "cube");
-	CHECK(r->entities[0].file.empty());
+	// 内建 cube 删除后，缺省合成源只剩旧 model 字段；空表 = entities 空（缺文件那条同形态）。
+	CHECK(r->entities.empty());
 	// **实际行为**（parseLights 回落，:208-210）：lights 缺段/空段 → 合成 [light]
 	REQUIRE(r->lights.size() == 1);
 	expectVec(r->lights[0].direction, r->light.direction);
@@ -208,10 +202,10 @@ TEST_CASE("scene_config：显式 exposure = 2.5 被解析（回落断言的正�
 	REQUIRE(r.has_value());
 	expectNear(r->exposure, 2.5, 0.0, 1e-6);  // 2.5 float 精确可表示，只给绝对阈
 	// 阳性对照的反方向：exposure 命中后 loader 并未提前返回——同表其它字段仍走各自契约
-	// （缺段的回落合成照常：aoStrength 默认 0、spin 默认 true、entities 合成 [cube]）。
+	// （缺段的回落合成照常：aoStrength 默认 0、spin 默认 true、entities 为空）。
 	expectNear(r->aoStrength, 0.0, 0.0, 1e-6);
 	CHECK(r->spin == true);
-	CHECK(r->entities.size() == 1);
+	CHECK(r->entities.empty());
 }
 
 TEST_CASE("scene_config：taa 段解析（批 12.6；缺段回落调参默认 + 显式键逐项命中）") {
@@ -412,7 +406,7 @@ TEST_CASE("scene_config：entities 列表解析（type/file/position/rotation/sc
 	TempLua f("sc_entities", R"lua(
 return {
   entities = {
-    { type = "cube" },
+    { type = "proc_box" },
     { type = "model", file = "x.glb", position = { 1, 2, 3 },
       rotation = { 10, 20, 30 }, scale = 2 },
   },
@@ -421,8 +415,8 @@ return {
 	auto r = loadSceneConfig(f.pathStr());
 	REQUIRE(r.has_value());
 	REQUIRE(r->entities.size() == 2);
-	// cube 是退化路径：不带 file 不得报错（parseEntityItem 只对 type=="model" 查 file）
-	CHECK(r->entities[0].type == "cube");
+	// proc_box 是内存合成路径：不带 file 不得报错（parseEntityItem 只对 type=="model" 查 file）
+	CHECK(r->entities[0].type == "proc_box");
 	CHECK(r->entities[0].file.empty());
 	expectNear(r->entities[0].scale, 1.0, 0.0, 0.0);  // scale 缺省 = 1
 	CHECK(r->entities[1].type == "model");
@@ -435,7 +429,7 @@ return {
 	expectNear(r->entities[1].rotation.y, 20.0, 0.0, 1e-5);
 	expectNear(r->entities[1].rotation.z, 30.0, 0.0, 1e-5);
 	expectNear(r->entities[1].scale, 2.0, 0.0, 1e-6);
-	// 反向锚点：entities 在场时**权威**——缺段合成不得追加 [cube]（showCube 默认 true）
+	// 反向锚点：entities 在场时**权威**——缺段合成不得凭旧 model 字段追加实体
 	CHECK(r->entities.size() == 2);
 }
 
@@ -457,7 +451,7 @@ TEST_CASE("scene_config：entities 错误路径三连（未知 type 报错 / mod
 		CHECK(r.error().message.find("missing 'file'") != std::string::npos);
 	}
 	{
-		TempLua f("sc_scales0", R"lua(return { entities = { { type = "cube", scale = 0 } } })lua");
+		TempLua f("sc_scales0", R"lua(return { entities = { { type = "proc_box", scale = 0 } } })lua");
 		auto r = loadSceneConfig(f.pathStr());
 		REQUIRE_FALSE(r.has_value());
 		CHECK(r.error().message.find("scale") != std::string::npos);
@@ -470,7 +464,7 @@ TEST_CASE("scene_config：entities 错误路径三连（未知 type 报错 / mod
 		CHECK(r.error().message.find("missing 'file'") != std::string::npos);
 	}
 	// 阳性对照：同样三条改成合法值即通过（错误分支不是恒真分支）
-	TempLua ok("sc_err_ok", R"lua(return { entities = { { type = "cube" } } })lua");
+	TempLua ok("sc_err_ok", R"lua(return { entities = { { type = "proc_box" } } })lua");
 	CHECK(loadSceneConfig(ok.pathStr()).has_value());
 }
 
@@ -480,7 +474,7 @@ return { entities = {
   { type = "proc_ground", position = { 0, -12, 0 }, scale = 24, physics = { motion = "static" } },
   { type = "proc_box", position = { 0, 0.5, 0 }, scale = 1.0,
     physics = { mass = 2.5, friction = 0.8, restitution = 0.1 } },
-  { type = "cube", physics = { shape = "sphere", radius = 0.75 } },
+  { type = "proc_sphere", physics = { shape = "sphere", radius = 0.75 } },
 } }
 )lua");
 	auto r = loadSceneConfig(ok.pathStr());
@@ -505,7 +499,7 @@ return { entities = {
 	expectNear(r->entities[2].physics->radius, 0.75, 0.0, 1e-6);
 
 	// 反向：没有 physics 段 = nullopt（旧配置逐位不变的门）
-	TempLua legacy("sc_physics_none", R"lua(return { entities = { { type = "cube" } } })lua");
+	TempLua legacy("sc_physics_none", R"lua(return { entities = { { type = "proc_box" } } })lua");
 	auto legacyResult = loadSceneConfig(legacy.pathStr());
 	REQUIRE(legacyResult.has_value());
 	REQUIRE(legacyResult->entities.size() == 1);
@@ -518,13 +512,13 @@ return { entities = {
 		const char* needle;
 	};
 	const BadCase bad[] = {
-		{"sc_ph_motion", R"lua(return { entities = { { type = "cube", physics = { motion = "floating" } } } })lua", "physics.motion"},
-		{"sc_ph_shape", R"lua(return { entities = { { type = "cube", physics = { shape = "capsule" } } } })lua", "physics.shape"},
+		{"sc_ph_motion", R"lua(return { entities = { { type = "proc_box", physics = { motion = "floating" } } } })lua", "physics.motion"},
+		{"sc_ph_shape", R"lua(return { entities = { { type = "proc_box", physics = { shape = "capsule" } } } })lua", "physics.shape"},
 		{"sc_ph_auto_model", R"lua(return { entities = { { type = "model", file = "x.glb", physics = {} } } })lua", "must be box|sphere"},
-		{"sc_ph_both", R"lua(return { entities = { { type = "cube", physics = { half_extents = {0.5,0.5,0.5}, radius = 0.5 } } } })lua", "both half_extents and radius"},
-		{"sc_ph_mass", R"lua(return { entities = { { type = "cube", physics = { mass = 0 } } } })lua", "physics.mass"},
-		{"sc_ph_half", R"lua(return { entities = { { type = "cube", physics = { half_extents = {0.5,0,0.5} } } } })lua", "half_extents"},
-		{"sc_ph_key", R"lua(return { entities = { { type = "cube", physics = { halfExtent = 0.5 } } } })lua", "unknown key"},
+		{"sc_ph_both", R"lua(return { entities = { { type = "proc_box", physics = { half_extents = {0.5,0.5,0.5}, radius = 0.5 } } } })lua", "both half_extents and radius"},
+		{"sc_ph_mass", R"lua(return { entities = { { type = "proc_box", physics = { mass = 0 } } } })lua", "physics.mass"},
+		{"sc_ph_half", R"lua(return { entities = { { type = "proc_box", physics = { half_extents = {0.5,0,0.5} } } } })lua", "half_extents"},
+		{"sc_ph_key", R"lua(return { entities = { { type = "proc_box", physics = { halfExtent = 0.5 } } } })lua", "unknown key"},
 	};
 	for (const auto& b : bad) {
 		INFO(b.tag);
@@ -552,7 +546,7 @@ return { physics = { script = "data/physics_demo.lua" } }
 
 TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写绊线，RTGI 批 2 / 刀 4b-0 改数据驱动）") {
 	// 🔴 **绊线**（写法先例 = `tests/test_aa_target.cppm` 的杆表绊线）：type 白名单本体在
-	// `scene_config_impl.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
+	// `scene_config_entity.cppm::kEntityTypes`（字面量），而 proc_* 各型的**权威拼写**住在
 	// **数据档** `rgl/data/procedural_presets.lua`（刀 4b-0 起从 C++ 常量搬进档，装载 =
 	// `procedural_preset_data`）。两处各写一份是有意的
 	// （配置模块不该为了一个字符串去 import 资产模块，那会把 gltf_loader 拖进解析器的编译前置），
@@ -610,7 +604,7 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写
 		REQUIRE_FALSE(e.has_value());
 		CHECK(e.error().message.find("unknown type") != std::string::npos);
 		// 错误消息里的 want 名单 = `fmt::join(kEntityTypes)`（判据与消息**同源**，不再是手抄的
-		// "(want model|cube|aa_target)"）⟹ 新类型必须出现在消息里，否则拒启动时人看不到自己
+		// "(want ...)"）⟹ 新类型必须出现在消息里，否则拒启动时人看不到自己
 		// 其实写对了拼写。这条同时是"手抄名单"回潮的绊线。
 		for (const auto& p : presets) {
 			INFO("want 名单缺 " << p.type);
@@ -639,29 +633,53 @@ TEST_CASE("scene_config：entities 白名单 ⊥ 预设清单（proc_* 的拼写
 	}
 }
 
-TEST_CASE("scene_config：entities 缺段的旧字段合成（model= → [model]；cube=false 不出 cube）") {
-	{  // 旧 model 字段（无 entities 段）→ 合成 [model, cube]（showCube 默认 true）
+TEST_CASE("scene_config：entities 缺段的旧字段合成（model= → [model]；无旧字段 = 空）") {
+	{  // 旧 model 字段（无 entities 段）→ 合成 [model]；cube 字段已随子系统删除
 		TempLua f("sc_compat1", R"lua(return { model = "old.glb" })lua");
-		auto r = loadSceneConfig(f.pathStr());
-		REQUIRE(r.has_value());
-		REQUIRE(r->entities.size() == 2);
-		CHECK(r->entities[0].type == "model");
-		CHECK(r->entities[0].file == "old.glb");
-		CHECK(r->entities[1].type == "cube");
-	}
-	{  // cube=false → 只剩 [model]
-		TempLua f("sc_compat2", R"lua(return { model = "old.glb", cube = false })lua");
 		auto r = loadSceneConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		REQUIRE(r->entities.size() == 1);
 		CHECK(r->entities[0].type == "model");
+		CHECK(r->entities[0].file == "old.glb");
 	}
-	{  // **实际行为**：entities = {} 显式空表 + cube=false + 无 model → 真空场景
-		TempLua f("sc_compat3", R"lua(return { entities = {}, cube = false })lua");
+	{  // **实际行为**：entities = {} 显式空表 + 无 model → 真空场景
+		TempLua f("sc_compat3", R"lua(return { entities = {} })lua");
 		auto r = loadSceneConfig(f.pathStr());
 		REQUIRE(r.has_value());
 		CHECK(r->entities.empty());
 	}
+}
+
+TEST_CASE("scene_config：type=\"cube\" 被显式拒绝（反向用例：消息点名 proc_* 替代路径）") {
+	TempLua f("sc_cube_removed", R"lua(return { entities = { { type = "cube" } } })lua");
+	auto r = loadSceneConfig(f.pathStr());
+	REQUIRE_FALSE(r.has_value());
+	CHECK(r.error().code == ErrorCode::ConfigLoadFailed);
+	// 判据 = 错误文本点名三条程序化预设——不能只报 unknown type，否则配置作者不知道改去哪。
+	CHECK(r.error().message.find("内建 cube 已删除") != std::string::npos);
+	CHECK(r.error().message.find("proc_ground / proc_box / proc_sphere") != std::string::npos);
+	MESSAGE("【读数】type=\"cube\" 加载失败原文: " << r.error().message);
+}
+
+TEST_CASE("scene_config：proc_box / proc_ground 仍可在场景档里解析（阳性锚：删的是 cube 不是程序化路径）") {
+	TempLua f("sc_proc_anchor", R"lua(
+return { entities = {
+  { type = "proc_ground", position = { 0, -1, 0 }, scale = 20 },
+  { type = "proc_box", position = { 0, 0.5, 0 }, scale = 1 },
+} }
+)lua");
+	auto r = loadSceneConfig(f.pathStr());
+	REQUIRE(r.has_value());
+	REQUIRE(r->entities.size() == 2);
+	CHECK(r->entities[0].type == "proc_ground");
+	CHECK(r->entities[1].type == "proc_box");
+	// 合成模型无 file；_transform 按档逐字段读入（注册路径由 main:assets / main:scene 的同源去重键接手）
+	for (const auto& ent : r->entities)
+		CHECK(ent.file.empty());
+	expectVec(r->entities[0].position, glm::vec3{0.0f, -1.0f, 0.0f});
+	expectNear(r->entities[0].scale, 20.0, 0.0, 1e-6);
+	expectVec(r->entities[1].position, glm::vec3{0.0f, 0.5f, 0.0f});
+	expectNear(r->entities[1].scale, 1.0, 0.0, 0.0);
 }
 
 TEST_CASE("scene_config：lights 段（空段/缺段回落 [light]；两段并存时 lights[0].ambient 取 light 段）") {
@@ -3927,11 +3945,10 @@ return {
 	}
 	auto over = loadSceneConfig(scenePath.string());
 	REQUIRE(over.has_value());
-	// 四段被数据档覆盖：cube + 数据档 2 specs = 3 条；两族各 1 条；pattern 1 条。
-	CHECK(over->pipelines.size() == 3);
-	CHECK(over->pipelines[0].name == "cube");
-	CHECK(over->pipelines[1].name == "d0");
-	CHECK(over->pipelines[2].name == "t0");
+	// 四段被数据档覆盖：数据档 2 specs = 2 条；两族各 1 条；pattern 1 条。
+	CHECK(over->pipelines.size() == 2);
+	CHECK(over->pipelines[0].name == "d0");
+	CHECK(over->pipelines[1].name == "t0");
 	CHECK(over->deferredStyleMap.size() == 1);
 	CHECK(over->deferredStyleMap.at("unlit") == "d0");
 	CHECK(over->transparentStyleMap.size() == 1);
@@ -3939,11 +3956,11 @@ return {
 	CHECK(over->materialRules.size() == 1);
 	CHECK(over->materialRules[0].first == "Emissive");
 
-	// 同目录接线档删掉 → 回落 C++ 默认（刀 C：4 管线 + 空 deferred 风格表 + 1 透明 + 空 pattern），不报错。
+	// 同目录接线档删掉 → 回落 C++ 默认（刀 C：3 管线 + 空 deferred 风格表 + 1 透明 + 空 pattern），不报错。
 	fs::remove(wiringPath);
 	auto plain = loadSceneConfig(scenePath.string());
 	REQUIRE(plain.has_value());
-	CHECK(plain->pipelines.size() == 4);
+	CHECK(plain->pipelines.size() == 3);
 	CHECK(plain->deferredStyleMap.empty());
 	CHECK(plain->materialRules.empty());
 

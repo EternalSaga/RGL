@@ -2742,7 +2742,7 @@ task 开销直接进 GPU 时间。
 🔴 **三条失效路径全部出声**（schema 缺常量 / 某枚 mesh shader 解析不到 `numthreads` / 线程数是
 还原不出数值的标识符），并把原有那条"constants 块整块解析不到就静默 return"也改成出声——
 四条判据空跑却零输出，同属"失效不出声"。
-**阳性自证（主 agent 亲做）**：把 `cube.mesh.slang` 的 32 临时改 256 ⟹ `just checks --strict`
+**阳性自证（主 agent 亲做）**：把当时的内建 cube mesh shader 的 32 临时改 256 ⟹ `just checks --strict`
 出 1 条点名 VUID-07295/07298 的警告并 exit 1；`cp` 还原后归零。
 
 #### 🔴 本批最重要的产出：本机 `frame_p50` 不能当 A/B 判据

@@ -50,7 +50,8 @@ ProceduralMesh makeBox(float hx, float hy, float hz) {
 	// cross(unit(b), unit(c)) == unit(a) ⟹ s = +1 时 (v0,v1,v2) 的叉积天然朝外；s = −1 时把两条
 	// 参数轴对调（cross(unit(c), unit(b)) == −unit(a)）即可，**不靠逐个面试错**。
 	// 顶点顺序 (-,-) → (+,-) → (+,+) → (-,+) 与索引 0,1,2 / 0,2,3 一起构成朝外绕序（判据逐三角形
-	// 核对 dot(cross(B−A, C−A), 重心 − 中心) > 0，本仓 cube.cppm 的朝内绕序在该判据下是红的）。
+	// 核对 dot(cross(B−A, C−A), 重心 − 中心) > 0，当年内建 cube 的朝内绕序在该判据下是红的；
+	// 该几何已删，朝内坏样本作为阳性锚点留在 tests/test_procedural_geometry.cppm）。
 	for (int a = 0; a < 3; ++a) {
 		for (const float s : {1.0f, -1.0f}) {
 			// 面内两条参数轴：s = +1 取 (next, prev) 使 cross(u, v) = +unit(a)；s = −1 对调两轴，

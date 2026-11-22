@@ -30,7 +30,6 @@ return {
         ambient = { 0.0, 0.0, 0.0 },        -- ← 平环境光项归零
     },
     spin = false,
-    cube = false,
     exposure = 1.0,
     ao = { strength = 0.0 },
 }

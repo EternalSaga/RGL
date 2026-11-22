@@ -90,13 +90,13 @@ export inline MeshletMeshVariant pickMeshletMeshVariant(const RuntimeConfig& cfg
  * = 4B，material_types_generated static_assert 与 shader 反射一致）；pushDataSet = 0（显式）。
  */
 export struct PipelineEntry {
-	std::string name;                             // 条目名（模型 = "{规格}.v{顶点槽}.t{base槽}.n{normal槽}.o{orm槽}"，cube/light 固定名）
+	std::string name;                             // 条目名（模型 = "{规格}.v{顶点槽}.t{base槽}.n{normal槽}.o{orm槽}"，light 固定名）
 	RGL::RenderPipeline pipeline;                 // shader object + 烘焙 binding mapping（见 PipelineBindings）
 	uint32_t argsSize = sizeof(RGL::DrawArgs);    // push constant 字节数（DrawArgs 4B，仅 objectIndex）
 	uint32_t pushDataSet = 0;                     // 显式 push constant set 号（vkCmdPushDataEXT 用）
 	// Phase 10 批 10.4 热重载重建参数（buildReplacement 消费）：条目建成的两份输入存下
 	// 即可原位重建——heap 槽运行期不漂移（binding mapping 恒可复用），SPV 由 hot reload
-	// 侧提供新字节。默认值 = 未填（cube 等一次性条目不影响：热重载只处理填了 spec 的条目）。
+	// 侧提供新字节。默认值 = 未填（light 等一次性条目不影响：热重载只处理填了 spec 的条目）。
 	RGL::PipelineSpec spec;                       // SPV 规格路径（源 .slang 名 = basename 换扩展）
 	RGL::PipelineBindings bindings;               // 烘焙 mapping 参数（heap 槽/形态位/extra）
 	bool modelEntry = false;                      // addModelEntry 建的模式位（picking 克隆范围判据 = mesh 接口是 ModelVertexOutput）
@@ -137,8 +137,8 @@ inline const PipelineSpec* findLightSpec(const char* name) {
 
 /**
  * 管线表（Phase 4：从 Renderer 迁出，零 entt——只认 slot/资产 id，不认场景实体）：
- *   条目全部按需动态加入：模型 = addModelEntry、内建 cube = addCubeEntry（架构债务 1：
- *   slot 经传入的资产记录取，Resources 不认识 cube）、延迟光 = addLightEntry；模型条目按 (规格, 顶点 slot, base 纹理 slot, normal slot,
+ *   条目全部按需动态加入：模型 / proc_* 预设 = addModelEntry、延迟光 = addLightEntry；
+ *   模型条目按 (规格, 顶点 slot, base 纹理 slot, normal slot,
  *   orm slot) 五元组组合去重——binding mapping 是 shader object 级状态（无法运行时换），
  *   同组合的映射恒等，故共享一条条目而非每 primitive 一条（Phase 4 验收：392 primitive
  *   → 12 条；Phase 8 ③a 扩 normal/orm 槽后条目数仍 ≤ 材质贴图组合数）。
@@ -151,7 +151,7 @@ export class ShaderRegistry {
 	/**
 	 * 构造（main.cpp 初始化层构造顺序第 5 站：Resources→ShaderRegistry→Renderer）：
 	 * specs 来自 configs/scene.lua（name → SPV 路径），按 name 索引；条目全按需建
-	 *（模型 = addModelEntry、内建 cube = addCubeEntry、延迟光 = addLightEntry）——
+	 *（模型 / proc_* 预设 = addModelEntry、延迟光 = addLightEntry）——
 	 * 画不画 = entity 有无，无内容专属的构造期恒建条目。
 	 * @param device 设备层（RenderPipeline 创建）
 	 * @param res 资源层（heap / sampler 槽 / env——binding mapping 烘焙）
@@ -226,7 +226,7 @@ export class ShaderRegistry {
 	 * **全部 model 族条目**克隆出指定 frag 的变体——mesh SPV = 原条目 mesh、frag SPV
 	 * = 传入的克隆 frag、bindings 原样（批 M：克隆 frag 不声明的 binding 由 RenderPipeline
 	 * 按 mesh+frag 并集的 SPV 声明过滤在烘焙期滤掉，不再白烘；克隆 frag 若声明了 bindings
-	 * 形态里没有的号，仍是「声明未 mapping」VVL 错误——两侧同向约束不因克隆放松）。非 model 条目（cube/天空盒/光 = mesh 输出接口非
+	 * 形态里没有的号，仍是「声明未 mapping」VVL 错误——两侧同向约束不因克隆放松）。非 model 条目（天空盒/光 = mesh 输出接口非
 	 * ModelVertexOutput）不克隆——重放路对其跳过。
 	 * 装配时序契约 = main 于模型注册完成后调用（门 = diagnostics.picking；先于
 	 * addLightEntry 等杂项条目 = 克隆段追加在 model 条目后）；既有条目下标语义零改动。
@@ -240,7 +240,7 @@ export class ShaderRegistry {
 	 * 克隆条目反查（执行器 picking / highlight 重放路逐 draw 调用）。
 	 * @param purpose 克隆用途
 	 * @param entry 原条目下标（DrawCall.pipeline）
-	 * @return 克隆条目下标；nullopt = 该条目无此用途的克隆（cube/天空盒/克隆条目本身）
+	 * @return 克隆条目下标；nullopt = 该条目无此用途的克隆（天空盒/克隆条目本身）
 	 */
 	[[nodiscard]] std::optional<uint32_t> cloneEntryFor(ClonePurpose purpose,
 		uint32_t entry) const {
@@ -779,17 +779,7 @@ export class ShaderRegistry {
 	void bindShadowMeshletMdiToAsset(uint32_t assetId, uint32_t entryIdx);
 
 	/**
-	 * 内建几何管线条目（架构债务 1 方案 B）：spec = "cube"，binding mapping = 传入资产记录的
-	 * 顶点/索引 heap 槽（无纹理/无 scene data = cube 形态，binding 0 = 顶点槽、
-	 * binding 1 落索引槽——非 textured 形态）。
-	 * 由 main 在内建几何上传后按 entity 存在与否调用（幂等：既有 "cube" 条目直接返回下标）。
-	 * @param meshAssetId 内建 mesh 资产 id（uploadBuiltinCube 产物，须为带索引资产）
-	 * @return 条目下标；规格缺失 / 资产非带索引抛 runtime_error
-	 */
-	[[nodiscard]] uint32_t addCubeEntry(uint32_t meshAssetId);
-
-	/**
-	 * 条目下标写回资产记录（启动期一次，调用点 = main 在 addModelEntry / addCubeEntry 后）。
+	 * 条目下标写回资产记录（启动期一次，调用点 = main 在 addModelEntry 后）。
 	 * @param assetId mesh 资产 id
 	 * @param entryIndex 管线条目下标
 	 */
@@ -869,8 +859,7 @@ export class ShaderRegistry {
 	const RGL::PipelineSpec* softShadowVariantSpec(const RGL::PipelineSpec* base) const;
 
 	/** 回落查表体（批 11.5 起为 findSpec 的内部底座：scene.lua pipelines 命中或默认回落词表
-	 *  cube / 模型 frag 两族八条 kMeshFragSpecs（deferred_geometry×4 写 G-buffer +
-	 *  transparent×4 前向单附件，2026-10-18 透明混合管线刀1 加）/ light×2 / 尾部 kTailSpecs
+	 *  / light×2 / 尾部 kTailSpecs
 	 *  （tonemap/shadow/shadow_meshlet/izb_mask/ao/rtao/taa/velocity/ao_apply/ssr_trace/ssr/
 	 *  contact_shadow）；
 	 *  不含 PCSS 变体替换。forward 规格与 skybox 的回落条目已随刀②.2 删除）。 */
@@ -878,13 +867,8 @@ export class ShaderRegistry {
 		auto it = styles.find(name);
 		if (it != styles.end())
 			return &it->second;
-		// forward 规格回落链（cube 之外的 model/model_pbr/model_phong/model_pbr_ibl/skybox）
-		// 已随刀②.2 删除（docs/archive/图变体收敛_plan.md §5）；cube 保留（内建几何 + deferred 共用）。
-		if (std::strcmp(name, "cube") == 0) {
-			static const RGL::PipelineSpec defaultCube{
-				"cube", "generated_shaders/cube.mesh.spv", "generated_shaders/cube.frag.spv"};
-			return &defaultCube;
-		}
+		// forward 规格回落链（model/model_pbr/model_phong/model_pbr_ibl/skybox）已随刀②.2
+		// 删除（docs/archive/图变体收敛_plan.md §5）；cube 那条随内建几何一并删除。
 		// 模型 frag 两族八条的**硬编码回落表已删**（材质接线收敛刀 2.2）：这 8 条规格的
 		// 唯一真相源 = `configs/material_wiring.lua` 的 specs 段，工厂路径经 loadSceneConfig
 		// 的同目录覆盖、qa/合成/测试路径经 defaultSceneConfig() 的 9 条默认 pipelines 进入

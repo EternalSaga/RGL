@@ -300,7 +300,7 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	// ⑥.5 scene data staging → device buffer 拷贝（Phase 5 批次 2）+ Transfer 写 →
 	// 图形阶段 shader 读 barrier（storage buffer 的写/读即使同 cmd 也须显式依赖，
 	// VVL BUFFER_SYNC 检查项）。目标未创建（无模型场景 = SceneDataService::ensure
-	// 未被调用）则跳过——cube 管线不绑 scene data。
+	// 未被调用）则跳过（无模型实体就没有 scene data；旧内建几何条目不绑它，已删）。
 	//
 	// 🔴 拷贝**前**先发一条"写前依赖"barrier（syncval 实测 2026-10-09：缺它每帧 2 条
 	// WRITE_AFTER_WRITE hazard）。理由：scene data 是**单份跨帧共享**的 device buffer，

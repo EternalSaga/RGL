@@ -276,7 +276,7 @@ void appendInstance(RtgiSceneFacts& facts, const std::vector<LoadedPreset>& pres
     if (preset == nullptr) {
         allProc = false;
         if (firstUnmodeled.empty())
-            firstUnmodeled = "type = \"" + type + "\"（非 proc 预设：glb/cube 的几何"
+            firstUnmodeled = "type = \"" + type + "\"（非 proc 预设：glb 的几何"
                 "闭式侧没有模型）";
         return;
     }

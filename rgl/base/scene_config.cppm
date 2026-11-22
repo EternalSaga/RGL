@@ -66,8 +66,8 @@ export struct EnvironmentConfig {
  *
  * ## `shape` 的两级来源
  * - 显式给 `shape = "box"|"sphere"`：用 `half_extents` / `radius`；两者缺省时按实体类型
- *   推断（proc_* 读预设几何，cube 读内建单位盒）。
- * - 省略 `shape`（= auto）：只对 proc_* / cube 有定义；`model` 这种几何不是闭式的类型
+ *   推断（proc_* 读预设几何）。
+ * - 省略 `shape`（= auto）：只对 proc_* 有定义；`model` 这种几何不是闭式的类型
  *   必须显式给 shape，否则启动期点名报错（不猜一个和渲染几何对不上的碰撞体）。
  *
  * ## 为什么质量/摩擦/弹性住这里而不是全局
@@ -87,10 +87,9 @@ export struct PhysicsEntityDesc {
 /**
  * 场景 entity 声明（Phase 6 批次 5，scene.lua entities 段）："场景里有什么"的
  * 数据驱动列表——每项注册为场景实体（画不画 = entity 有无，ECS 规范 3）。
- * type 的**白名单唯一真相源 = `scene_config_impl.cppm::kEntityTypes`**（本行不抄全名单，抄一次
- * 漂一次），三类形态：
+ * type 的**白名单唯一真相源 = `scene_config_entity.cppm::kEntityTypes`**（本行不抄全名单，抄一次
+ * 漂一次），两类形态：
  *   - `"model"`：文件驱动，`file` = glTF 路径（唯一强制要求 file 的类型）；
- *   - `"cube"`：内建索引几何（见 builtin_geometry），走 mesh shader 那条独立上传路；
  *   - `"aa_target"` / `"proc_box"` / `"proc_sphere"` / `"proc_wall"` / `"proc_ground"`：**内存合成**
  *     的 `GltfModel`，走与 model 完全相同的去重/上传/注册路，差别只在去重键是模块常量而不是路径
  *     （合成模型没有路径）。proc_* 各型的几何与外观清单 → `procedural_presets.cppm`。
@@ -189,7 +188,6 @@ export struct SceneConfig {
 	// 精确对齐；dt 累积随帧时长漂 = 不可复现，tools/imgqa/temporal.cpp 头注释）。
 	float spinFrameAngle = 0.0f;           // rad/帧（0 = 门关）
 	glm::vec3 spinAxis{0.5f, 1.0f, 0.0f};  // 旋转轴（默认 = SceneSpin.axis 现值）
-	bool showCube = true;                  // 是否渲染硬编码 cube（Phase 1 遗留；模型在场时通常关掉）
 	Light light;                           // Phase 5 批次 2：定向光（scene.lua light 段，可选回落默认）
 	std::vector<Light> lights;             // Phase 7 D3：多灯（scene.lua lights 列表；空则 loadSceneConfig 回落合成 [light]）
 	EnvironmentConfig environment;         // Phase 5.5：环境贴图（scene.lua environment 段，可选缺省）
@@ -307,7 +305,7 @@ export struct SceneKeyTrace {
 export std::vector<std::string> sceneConfigKnownKeys();
 
 /**
- * 默认配置：cube + deferred_geometry×4（本体/vegetation/light/unlit）五条内建
+ * 默认配置：deferred_geometry / transparent / transparent_unlit 三条内建
  * pipeline（SPV 路径与构建产物对应），无模型，开启旋转。
  * 默认 deferred_styles：unlit/vegetation/light → 对应 deferred 规格（缺表风格回落
  * deferred_geometry 本体）。原 forward 规格（model/model_pbr/model_phong/model_pbr_ibl/

@@ -203,7 +203,7 @@ TEST_CASE("scene_profile：没有 scene_profile 键（不加载档、不改任�
 	TempProfileRoot t("absent");
 	t.writeScene(R"lua(return { model = "models/old.glb", spin = false })lua");
 	// 即使目录里有一份同名档，也没有选择键去指向它：必须是门关
-	t.writeProfile("legacy", "return { entities = { { type = \"cube\" } } }\n");
+	t.writeProfile("legacy", "return { entities = { { type = \"proc_box\" } } }\n");
 	auto cfg = loadSceneConfig(t.scenePath());
 	REQUIRE(cfg.has_value());
 	CHECK(cfg->sceneProfileName.empty());
@@ -212,9 +212,8 @@ TEST_CASE("scene_profile：没有 scene_profile 键（不加载档、不改任�
 	CHECK(cfg->spinOverridden);            // 全局 spin 在场，这枚照旧置位
 	CHECK(cfg->spin == false);
 	CHECK(cfg->modelPath == "models/old.glb");
-	REQUIRE(cfg->entities.size() == 2);    // 旧合成 [model, cube]
+	REQUIRE(cfg->entities.size() == 1);    // 旧字段合成只剩 [model]（cube 已删）
 	CHECK(cfg->entities[0].type == "model");
-	CHECK(cfg->entities[1].type == "cube");
 	REQUIRE(cfg->lights.size() == 1);      // 回落 [light]
 	expectSunAtZero(*cfg);
 }
@@ -227,15 +226,15 @@ TEST_CASE("scene_profile：反向用例逐条点名关键键（未知键/类型/
 		const char* needle;
 	};
 	const BadCase bad[] = {
-		{"bad_top", R"lua(return { entities = { { type = "cube" } }, bogus = 1 })lua", "bogus"},
-		{"bad_entry", R"lua(return { entities = { { type = "cube", bogus = 1 } } })lua", "bogus"},
-		{"bad_dir", R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, direction = { 0, -1, 0 } } } })lua", "direction"},
-		{"bad_light_key", R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, oops = 1 } } })lua", "oops"},
-		{"bad_light_scalar", R"lua(return { entities = { { type = "cube" } }, lights = { 5 } })lua", "应为 table"},
-		{"bad_cam_key", R"lua(return { entities = { { type = "cube" } }, camera = { mode = "fps", oops = 1 } })lua", "oops"},
+		{"bad_top", R"lua(return { entities = { { type = "proc_box" } }, bogus = 1 })lua", "bogus"},
+		{"bad_entry", R"lua(return { entities = { { type = "proc_box", bogus = 1 } } })lua", "bogus"},
+		{"bad_dir", R"lua(return { entities = { { type = "proc_box" } }, lights = { { type = 1, direction = { 0, -1, 0 } } } })lua", "direction"},
+		{"bad_light_key", R"lua(return { entities = { { type = "proc_box" } }, lights = { { type = 1, oops = 1 } } })lua", "oops"},
+		{"bad_light_scalar", R"lua(return { entities = { { type = "proc_box" } }, lights = { 5 } })lua", "应为 table"},
+		{"bad_cam_key", R"lua(return { entities = { { type = "proc_box" } }, camera = { mode = "fps", oops = 1 } })lua", "oops"},
 		{"bad_empty_entities", "return { entities = {} }", "entities"},
-		{"bad_cam_half", R"lua(return { entities = { { type = "cube" } }, camera = { position = { 1, 2, 3 } } })lua", "position 与 target"},
-		{"bad_cam_mode", R"lua(return { entities = { { type = "cube" } }, camera = { mode = "orbit" } })lua", "want fps|trackball"},
+		{"bad_cam_half", R"lua(return { entities = { { type = "proc_box" } }, camera = { position = { 1, 2, 3 } } })lua", "position 与 target"},
+		{"bad_cam_mode", R"lua(return { entities = { { type = "proc_box" } }, camera = { mode = "orbit" } })lua", "want fps|trackball"},
 	};
 	for (const auto& b : bad) {
 		INFO("tag=" << b.tag);
@@ -250,9 +249,9 @@ TEST_CASE("scene_profile：反向用例逐条点名关键键（未知键/类型/
 
 	// lights 缺 type / type=0 / type=2：都点名「太阳是单数」那条裁决
 	for (const char* body : {
-		R"lua(return { entities = { { type = "cube" } }, lights = { { position = { 1, 2, 3 } } } })lua",
-		R"lua(return { entities = { { type = "cube" } }, lights = { { type = 0, position = { 1, 2, 3 } } } })lua",
-		R"lua(return { entities = { { type = "cube" } }, lights = { { type = 2, position = { 1, 2, 3 } } } })lua"}) {
+		R"lua(return { entities = { { type = "proc_box" } }, lights = { { position = { 1, 2, 3 } } } })lua",
+		R"lua(return { entities = { { type = "proc_box" } }, lights = { { type = 0, position = { 1, 2, 3 } } } })lua",
+		R"lua(return { entities = { { type = "proc_box" } }, lights = { { type = 2, position = { 1, 2, 3 } } } })lua"}) {
 		TempProfileRoot t("light_type");
 		t.writeScene("return { scene_profile = \"p\" }\n");
 		t.writeProfile("p", std::string(body) + "\n");
@@ -266,7 +265,7 @@ TEST_CASE("scene_profile：反向用例逐条点名关键键（未知键/类型/
 	{
 		TempProfileRoot t("too_many_lights");
 		t.writeScene("return { scene_profile = \"p\" }\n");
-		std::string body = "return { entities = { { type = \"cube\" } }, lights = {\n";
+		std::string body = "return { entities = { { type = \"proc_box\" } }, lights = {\n";
 		for (int i = 0; i < 8; ++i)
 			body += "  { type = 1, position = { 0, 0, 0 } },\n";
 		body += "} }\n";
@@ -289,16 +288,16 @@ TEST_CASE("scene_profile：全局与场景档同键冲突（entities/spin/lights
 	};
 	const ConflictCase cases[] = {
 		{"cf_ent",
-			R"lua(return { scene_profile = "p", entities = { { type = "cube" } } })lua",
+			R"lua(return { scene_profile = "p", entities = { { type = "proc_box" } } })lua",
 			R"lua(return { entities = { { type = "model", file = "m.glb" } } })lua",
 			"entities"},
 		{"cf_spin",
 			R"lua(return { scene_profile = "p", spin = true })lua",
-			R"lua(return { entities = { { type = "cube" } }, spin = false })lua",
+			R"lua(return { entities = { { type = "proc_box" } }, spin = false })lua",
 			"spin"},
 		{"cf_lights",
 			R"lua(return { scene_profile = "p", lights = { { type = 1, position = { 0, 0, 0 } } } })lua",
-			R"lua(return { entities = { { type = "cube" } }, lights = { { type = 1, position = { 1, 2, 3 } } } })lua",
+			R"lua(return { entities = { { type = "proc_box" } }, lights = { { type = 1, position = { 1, 2, 3 } } } })lua",
 			"lights"},
 	};
 	for (const auto& c : cases) {
@@ -372,7 +371,7 @@ TEST_CASE("scene_profile：机位等价（camera.lua 与场景档同机位 → C
 	const std::string cameraNoPose = "return { fovDegrees = 45 }\n";
 	const std::string poseProfile = R"lua(
 return {
-  entities = { { type = "cube" } },
+  entities = { { type = "proc_box" } },
   camera = { mode = "fps", position = { 110, 75, 105 }, target = { 14, 12, 2 } },
 }
 )lua";

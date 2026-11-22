@@ -48,13 +48,13 @@ export struct ModelSkeletalData {
 };
 
 /**
- * 资产种类（批次 1 引入：白纹理 slot 契约断言只数几何槽；批次 3 内建几何实体化数据源）。
+ * 资产种类（批次 1 引入：白纹理 slot 契约断言只数几何槽）。
  * Phase 4 已归一 push constant（统一 DrawArgs 超集单一布局）：renderListSystem 零 AssetKind
- * 分支，kind 不再参与布局/写入路径选择（历史 64B/96B 双 struct 分支已删）。
+ * 分支，kind 不再参与布局/写入路径选择（历史 64B/96B 双 struct 分支已删）；内建 cube
+ * 那一类随 cube 子系统删除，proc_* 预设走的就是 Model。
  */
 export enum class AssetKind : uint8_t {
 	Model,
-	Builtin,  // 内建几何（cube 等程序化资产，架构债务 1：与 gltf 同路的普通资产，非内核成员）
 };
 
 /**
@@ -69,38 +69,32 @@ export enum class AssetKind : uint8_t {
  */
 export struct MeshAsset {
 	AssetKind kind = AssetKind::Model;
-	std::shared_ptr<VmaBuffer> vertexBuffer;          // 顶点 buffer（模型 = 拼接 buffer 共享；cube = 独占 shared_ptr）
+	std::shared_ptr<VmaBuffer> vertexBuffer;          // 顶点 buffer（模型 = 拼接 buffer 共享）
 	uint32_t heapSlot = 0;                            // 绝对 heap slot（= reservedSlots() + 偏移，见 uploadModelMeshes）
 	uint32_t triangleCount = 0;                       // primitive 三角形数
 	// 顶点布局两件套（RTGI 批 1）：构建加速结构时 VkAccelerationStructureGeometryTrianglesKHR 的
 	// vertexStride / vertexCount 要这两样，而光栅侧不需要（它按 mesh task group / 簇自己算），
 	// 所以这两个字段是**光追专用**的旁路信息，光栅路径零消费者。
-	// 🔴 值必须来自顶点类型本身（单一来源），不许在本文件写死字节数——两种几何的顶点类型
-	//   字节数不同（ModelVertex 48 / RGL::Vertex 24），抄常数就是抄一份会静默变错的副本：
-	//  · Model   = sizeof(ModelVertex)（权威 = 反射生成物 model_types_generated 的
-	//              static_assert(sizeof(ModelVertex) == 48)）；顶点数 = triangleCount * 3
-	//              （去索引展开的闭式关系，见 gltf_loader「triangleCount = vertices.size() / 3」，
-	//              doubleSided 背面副本复制同时翻倍顶点数与三角形数，关系不破）
-	//  · Builtin = sizeof(RGL::Vertex)（cube.cppm，24 字节）；顶点数由调用方传
-	//              cubeVertices.size()——带索引，**不**等于 triangleCount * 3
-	uint32_t vertexStride = 0;                        // 单个顶点的字节步长（= 顶点类型 sizeof）
+	// 🔴 值必须来自顶点类型本身（单一来源），不许在本文件写死字节数——抄常数就是抄一份会
+	//   静默变错的副本：唯一顶点类型 = ModelVertex，权威 = 反射生成物 model_types_generated
+	//   的 static_assert(sizeof(ModelVertex) == 48)；顶点数 = triangleCount * 3（去索引展开的
+	//   闭式关系，见 gltf_loader「triangleCount = vertices.size() / 3」，doubleSided 背面副本
+	//   复制同时翻倍顶点数与三角形数，关系不破）。
+	uint32_t vertexStride = 0;                        // 单个顶点的字节步长（= sizeof(ModelVertex)）
 	uint32_t vertexCount = 0;                         // 本资产的顶点数
 	uint32_t groupCount = 0;                          // mesh task group 数（上传期按 shader 契约派生，D6：
-	                                                 //   model = ceil(triangleCount / kTrianglesPerGroup)，cube = 1 固定单 group——
-	                                                 //   cube mesh shader 恒输出 8 顶点/12 三角形，不套 ceil 公式（group>1 会越界读）；
+	                                                 //   model = ceil(triangleCount / kTrianglesPerGroup)；
 	                                                 //   0 = 不渲染。renderListSystem 每帧零推导零分支直接取）
 	uint32_t pipelineIndex = kInvalidPipelineIndex;   // 管线表下标（ShaderRegistry::addModelEntry / bindPipelineToAsset 写入）
 	uint32_t vertexOffset = 0;                        // 拼接顶点 buffer 内 per-primitive 字节偏移（Phase 4 批次 2；
 	                                                 //   Phase 7b+ 起进 scene data ObjectDraw 表（model.mesh.slang readObjectDraw
-	                                                 //   取 od.vertexOffset 做 Load 前缀，不再走 push constant）；cube = 0）
-	// 索引 buffer（批次 3：cube 资产带索引；模型 primitive 去索引展开 = nullopt）
+	                                                 //   取 od.vertexOffset 做 Load 前缀，不再走 push constant））
+	// 索引 buffer：模型 primitive 一律去索引展开 = nullopt（保留字段供通用 RT 装配路径读取）
 	std::optional<VmaBuffer> indexBuffer;
 	std::optional<uint32_t> indexHeapSlot;
-	// 索引**元素个数**（RTGI 批 1）：0 = 去索引展开，与 `indexBuffer.has_value()` 同起同落。
-	// 🔴 为什么不让消费方自己按 `triangleCount * 3` 推：那是把"索引数 = 3×三角形数"这条闭式关系
-	//   抄成第二份，而它只在三角形数**由索引算出**时才成立（`cubeIndices.size()/3` 那条）。一旦
-	//   出现"按顶点算三角形数"的资产（模型路就是），推出来的索引数就是错的，且错得不会出声。
-	//   单一来源 = 上传方手里那个 `cubeIndices.size()`（见 builtin_geometry 的调用点）。
+	// 索引**元素个数**：0 = 去索引展开，与 `indexBuffer.has_value()` 同起同落。
+	// 🔴 消费方不许按 `triangleCount * 3` 反推：顶点数由 triangleCount * 3 给出，索引数不是
+	//   同一条闭式关系；当前全部资产都去索引，该字段恒 0（通用 RT 装配路径仍读它）。
 	uint32_t indexCount = 0;
 	// Phase 11 批 11.2：阴影 depth-only 管线条目下标（ShaderRegistry::addShadowEntry 返回，
 	// main 经 bindShadowToAsset 写回）。为何单独一个而不复用 pipelineIndex：两者绑的不是同一个
@@ -273,8 +267,8 @@ export inline glm::vec2 roughnessMetallic(const MaterialAsset& mat) {
  * 资产表：资产层单一数据源（ECS 规范 5）——mesh / texture / material 三表，均以稳定
  * id（表内下标，注册顺序分配）索引，五方一致性收敛为本表一处映射。生命周期 =
  * main 装配层（架构债务续账 F）。几何槽计数（geometrySlotCount）+
- * expectedGeometrySlot 承载 descriptor heap 几何段布局契约（上传方断言：
- * model_importer / builtin_geometry）；白纹理契约由 Resources 纹理段首槽断言。
+ * expectedGeometrySlot 承载 descriptor heap 几何段布局契约（上传方断言：model_importer）；
+ * 白纹理契约由 Resources 纹理段首槽断言。
  */
 export class AssetTable {
    public:
@@ -360,52 +354,12 @@ export class AssetTable {
 	void bindShadowMeshletMdiPipeline(uint32_t id, uint32_t entryIdx) {
 		meshes[id].shadowMeshletMdiPipelineIndex = entryIdx;
 	}
-	/**
-	 * 注册带索引 mesh 资产（内建几何：顶点 + 索引双 buffer/双 slot，架构债务 1 方案 B 后由
-	 * builtin_geometry 上传路径调用——Resources 不再创建 cube buffer）。
-	 * groupCount = 1 固定（cube mesh shader 恒输出 8 顶点/12 三角形，单 group，不套 ceil 公式）
-	 * → 资产 id。
-	 * @param vertexBuffer 顶点 buffer（独占所有权，入表时包进 shared_ptr）
-	 * @param vertexSlot 顶点 buffer 的绝对 heap 槽
-	 * @param indexBuffer 索引 buffer
-	 * @param indexSlot 索引 buffer 的绝对 heap 槽
-	 * @param triangleCount 三角形数
-	 * @param vertexStride 单个顶点字节步长——**必须由调用方按顶点类型 sizeof 传**：内建几何的
-	 *        顶点类型是 `RGL::Vertex`（24 字节），与模型的 `ModelVertex`（48 字节）不同，
-	 *        在本文件写死任一数字都是抄一份会静默变错的副本（见 MeshAsset 顶点布局两件套注释）
-	 * @param vertexCount 顶点数——带索引几何的顶点数**不等于** `triangleCount * 3`
-	 *        （那是去索引展开才有的闭式关系），只能由调用方按数据源给（cube = cubeVertices.size()）
-	 * @param indexCount 索引元素个数——由调用方按数据源给（cube = cubeIndices.size()），
-	 *        **不要**在这里或消费方按 `triangleCount * 3` 反推（理由见 MeshAsset::indexCount 注释）
-	 */
-	uint32_t addIndexedMesh(VmaBuffer vertexBuffer, uint32_t vertexSlot, VmaBuffer indexBuffer,
-		uint32_t indexSlot, uint32_t triangleCount, uint32_t vertexStride, uint32_t vertexCount,
-		uint32_t indexCount) {
-		// 🔴 指定初始化，理由同 addMesh（债-118）。
-		meshes.push_back(MeshAsset{
-			.kind = AssetKind::Builtin,
-			.vertexBuffer = std::make_shared<VmaBuffer>(std::move(vertexBuffer)),
-			.heapSlot = vertexSlot,
-			.triangleCount = triangleCount,
-			.vertexStride = vertexStride,
-			.vertexCount = vertexCount,
-			.groupCount = 1,
-			.pipelineIndex = kInvalidPipelineIndex,
-			.vertexOffset = 0,
-			.indexBuffer = std::move(indexBuffer),
-			.indexHeapSlot = indexSlot,
-			.indexCount = indexCount,
-		});
-		return static_cast<uint32_t>(meshes.size() - 1);
-	}
-	/** @return mesh 资产记录数（模型 primitive + 内建几何）。 */
+	/** @return mesh 资产记录数（模型 primitive / proc_* 预设同样走模型路）。 */
 	[[nodiscard]] uint32_t meshSize() const { return static_cast<uint32_t>(meshes.size()); }
 	/**
-	 * 几何槽计数（Phase 4 批次 2 分块拼接 = 模型每 16MB 块一个 slot；架构债务 1 方案 B 后
-	 * 含内建几何的顶点槽与索引槽——一切几何都是 allocSlot Geometry 段的普通消费者）。
+	 * 几何槽计数（Phase 4 批次 2 分块拼接 = 模型每 16MB 块一个 slot）。
 	 * expectedGeometrySlot 几何段契约断言用（texture_pool::ensureWhiteTexture 改按纹理段首槽）。
-	 * 计数单位 = 槽（非模型、非 primitive 数）：uploadModelMeshes 每块 +1，
-	 * uploadBuiltinCube +2（顶点 + 索引）
+	 * 计数单位 = 槽（非模型、非 primitive 数）：uploadModelMeshes 每块 +1。
 	 */
 	uint32_t geometrySlotCount = 0;
 	/** @return 几何槽计数（见 geometrySlotCount 注释）。 */

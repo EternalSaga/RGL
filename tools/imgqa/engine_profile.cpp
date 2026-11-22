@@ -620,7 +620,7 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
 {
     std::set<std::string> sceneKeys
         = {"entities", "material_styles", "deferred_styles", "transparent_styles",
-           "environment", "light", "spin", "cube", "exposure", "ao"};
+           "environment", "light", "spin", "exposure", "ao"};
     if (o.aa == Aa::Taa)
         sceneKeys.insert("taa");  // 只在 TAA 真在图时写这段（批 14.6：开关在 runtime 的 aa，本块只剩调参）
     assertKeys("scene.lua", sceneKeys, knownRootKeys("rgl/base/scene_config_impl.cppm"));
@@ -674,7 +674,7 @@ void writeSyntheticSceneLua(const std::string& outDir, const ProfileOpts& o)
           + "    light = { direction = { "
             + j3(o.lightDir) + " }, color = { 1.0, 1.0, 1.0 },\n      intensity = "
             + std::to_string(o.lightIntensity) + ", ambient = { " + j3(o.ambient) + " } },\n"
-            + "    spin = false, cube = false, exposure = " + std::to_string(o.exposure)
+            + "    spin = false, exposure = " + std::to_string(o.exposure)
             + ",\n    ao = { strength = " + std::to_string(o.aoStrength) + " },\n"
             + taa + "}\n");
 }

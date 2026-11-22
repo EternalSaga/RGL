@@ -53,7 +53,6 @@ import gltf_loader;
 import model_importer;
 import texture_pool;
 import scene_context;
-import builtin_geometry;
 import gpu_cull;  // Phase 7b：GPU culling 子系统（C3 候选表构建 + 构造，先于 Renderer）
 import vk_indirect_commands;  // Phase 7b：DGC 命令生成（NVIDIA 路，管线表定后条件构造）
 import material_types_generated;  // DrawArgs（push constant 尺寸契约检查）
@@ -686,8 +685,8 @@ void enableAftermath() {
  * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
  * 每帧 context）→ 初始化层 AppContext→DeviceContext（push data 容量契约检查）→
  * Swapchain→Resources→ShaderRegistry → 渲染图配置加载 + compileRenderGraph →
- * IBL 风格契约检查 → 资产四段（A0 内建 cube → A1 解析+顶点 → A2 纹理 → env
- * 上传（全部纹理槽后、管线烘焙前）→ C1 管线条目烘焙 → C2 实体注册 + 矩阵容量
+ * IBL 风格契约检查 → 资产三段（A1 解析+顶点 → A2 纹理 → env
+ * 上传（全部纹理槽后、管线烘焙前；A0 内建几何已删）→ C1 管线条目烘焙 → C2 实体注册 + 矩阵容量
  * 契约 → C3+deferred+DGC+Renderer 装配）→ renderSystem（onFrame DIAG 回调）。
  *
  * 长生命周期对象全部 RAII（按声明逆序析构；RenderBackEnd 内部序见其注释）；
@@ -799,8 +798,8 @@ int main() {
 		// TLAS 设备地址），且在 rtgiSurfaceProbe **之后**（读它的内存表——析构逆序 = 先毁烘焙器再毁播种器）。
 		std::optional<RtgiSurfaceBake> rtgiSurfaceBake;
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
-		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型条目 C1 期 addModelEntry、
-		// 内建 cube 条目 cube 资产上传后 addCubeEntry、天空盒/光源条目各自前提满足时建。
+		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
+		// addModelEntry、天空盒/光源条目各自前提满足时建。
 		// 先于 Renderer 构造（Renderer 持引用）
 		ShaderRegistry shaderRegistry(vkDevice, vkResources, sceneData, env, assetTable, configs.scene.pipelines);
 		// Phase 6 批次 3：渲染意图图 = configs/render_graph.lua（选路见下）；
@@ -883,8 +882,8 @@ int main() {
 		// ⟹ 析构序在其后；两格各持 GPU buffer，Renderer 只持裸指针，块尾析构 = 帧循环读到已销毁的 VA）。
 		auto meshletAssembly = wireMeshletOverlay(vkResources, vkDevice, meshletGeometry, assets,
 			configs.scene, shaderRegistry, assetTable, samplers, rtCache, configs.runtime, sceneData);
-		// C2/C2b：场景实体注册（模型/cube/灯）+ 实例矩阵槽容量契约
-		registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable, shaderRegistry);
+		// C2/C2b：场景实体注册（模型/预设/灯）+ 实例矩阵槽容量契约
+		registerSceneEntities(registry, assets, configs.scene, vkResources, assetTable);
 		// 骨骼动画 B1b/B2：容量 + clip 存在性启动预检（本体在 main:animation 分区，门关零开销）
 		precheckAnimation(registry, assetTable, configs.runtime, configs.scene);
 		// 刚体物理（scene.lua 有 entities[].physics 段才建）：世界住 registry ctx，

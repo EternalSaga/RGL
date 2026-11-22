@@ -1,5 +1,5 @@
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
--- model 为空字符串 = 不加载模型，仅渲染 cube
+-- model 是旧兼容字段：entities 缺段时合成 [model]；地面/盒子请用场景档里的 proc_* 预设
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
 return {
     -- 场景档选择（真键 + 默认值，docs/场景档_plan.md §3.1）：引擎据此读同目录
@@ -21,8 +21,9 @@ return {
     -- 🔴 entities / spin / 附加点光 / 机位已下沉到 configs/scenes/<name>.lua（由 scene_profile 选择）；
     -- 这里再写会与场景档冲突 ⟹ 启动错误（plan §3.4）。下面保留示例供手写场景档时参考。
 
-    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
-    -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
+    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model 旧字段；
+    -- 缺省 = 由旧字段合成）。type = "model"（file 必填）| "proc_box" / "proc_ground" /
+    -- "proc_sphere" / "proc_wall" / "aa_target"；"cube" 已删除，加载期直接报错；
     -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity
     -- entities = {
     --     { type = "model", file = "models/kyoto_fushimi_inari_taisha_temple.glb" },
@@ -134,7 +135,6 @@ return {
     --    motion-vector A/B（dt 累积的 `spin=true` 跨进程不可复现）。
     spin_frame_angle = 0.0,
     spin_axis = { 0.5, 1.0, 0.0 },
-    cube = false,  -- 是否渲染硬编码 cube（Phase 1 遗留，原点 ±0.5，与模型互穿时建议关掉）
 
     -- exposure（tonemap 曝光，ACES 前线性倍率）与 ao.strength（SSAO 施加强度）的**值**现在
     -- 随场景默认走 sidecar（本文件写了才压过它）。AO 的**施加点**不在这里也不在 sidecar——

@@ -166,7 +166,7 @@ cull 候选、picking、IZB、shadow 级联 near/far。
 
 ## 6. 细线条程序化几何（TAA 的阳性锚点）
 
-现有内建几何只有 cube（`cube.cppm`，8 顶点大平面）——**大平面 + 深背景对 TAA 几乎无信号**，
+当时的内建几何只有 cube（8 顶点大平面，该文件已随内建 cube 子系统删除）——**大平面 + 深背景对 TAA 几乎无信号**，
 静止时截图几乎无差 → TAA 有效性没法用像素判据证明（"0 差异"的两种解释都堵不住）。
 故补一个**程序化细线条靶**（内存合成 `GltfModel`，走 `uploadModelMeshes`+`registerScene`
 现成路，零新 shader、零文件依赖）：

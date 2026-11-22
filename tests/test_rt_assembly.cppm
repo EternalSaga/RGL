@@ -152,13 +152,13 @@ module;
  *
  * ### 刀 4 的读数（索引化几何那条路，TC7）
  *
- * - **Q8 索引元素类型 = `uint32_t`**（引擎内建 cube 的实测口径，不是"通常是 uint16"）：数据源
- *   `rgl/cube.cppm:43` 的 `std::vector<uint32_t> cubeIndices`、上传按 `sizeof(uint32_t)` 算字节
- *   `rgl/builtin_geometry_impl.cppm:107-108`、消费侧 `rgl/shaders/cube.mesh.slang:28` 按 `*4` 的
- *   **字节**步长从 `ByteAddressBuffer` 里 Load —— 三处互证。
- * - **引擎的索引 buffer 不是顶点输入，是 storage buffer**：usage = `eShaderDeviceAddress |
- *   eStorageBuffer`（`builtin_geometry_impl.cppm:44-45`，全仓 grep 不到 `eIndexBuffer`）⟹ 索引是
- *   mesh shader 自己读、自己 gather 顶点。BLAS 要的 `..._BUILD_INPUT_READ_ONLY` 是**另一块** buffer，
+ * - **Q8 索引元素类型 = `uint32_t`**（当年由引擎内建几何的实测口径定下，不是"通常是 uint16"）：
+ *   数据源是本文件夹具里的 `kQuadIndices`（`uint32_t`）、上传按 `sizeof(uint32_t)` 算字节、
+ *   消费侧从 `ByteAddressBuffer` 按 `*4` 的**字节**步长 Load —— 三处互证（内建几何那三处源码
+ *   已随 cube 子系统删除，这里保留其口径作为独立探针的契约）。
+ * - **索引 buffer 不是顶点输入，是 storage buffer**：usage = `eShaderDeviceAddress |
+ *   eStorageBuffer`（当年内建几何的实现，全仓 grep 不到 `eIndexBuffer`）⟹ 索引是 mesh shader
+ *   自己读、自己 gather 顶点。BLAS 要的 `..._BUILD_INPUT_READ_ONLY` 是**另一块** buffer，
  *   两者不共用（本文件也照此各建各的）。
  * - **命中事实逐字段相同**：11 条射线（7 命中 / 4 打空）打索引化 TLAS 与打去索引 TLAS，
  *   `hitKind` / `instanceIndex` / `geometryIndex` / `primitiveIndex` / `distanceT` / `baryU` / `baryV`
@@ -303,13 +303,14 @@ const std::array<glm::vec3, 4> kQuadCorners{{
 constexpr std::array<uint32_t, 6> kQuadIndices{{0u, 1u, 2u, 0u, 2u, 3u}};
 
 /**
- * 引擎内建几何的索引元素类型 = **`uint32_t`**，不是"通常是 uint16"。三处互证：
- *   · 数据源 `rgl/cube.cppm:43` `export const std::vector<uint32_t> cubeIndices`（36 个索引）；
- *   · 上传 `rgl/builtin_geometry_impl.cppm:107-108` 按 `sizeof(uint32_t)` 算字节；
- *   · 消费 `rgl/shaders/cube.mesh.slang:28` 从 `ByteAddressBuffer` 里按 `*4` 的**字节**步长 Load。
+ * 索引元素类型 = **`uint32_t`**，不是"通常是 uint16"。三处互证：
+ *   · 数据源 = 本文件夹具 `kQuadIndices`（`uint32_t`）；
+ *   · 上传按 `sizeof(uint32_t)` 算字节；
+ *   · 消费侧从 `ByteAddressBuffer` 里按 `*4` 的**字节**步长 Load。
+ *   （当年这三处由引擎内建几何实证；其源码已随 cube 子系统删除，此夹具保留同一口径。）
  *
- * ⚠ 引擎给这块索引 buffer 的 usage 是 `eShaderDeviceAddress | eStorageBuffer`
- *   （`builtin_geometry_impl.cppm:44-45`，全仓 grep 不到 `eIndexBuffer`）—— 索引是 mesh shader
+ * ⚠ 那块索引 buffer 的 usage 是 `eShaderDeviceAddress | eStorageBuffer`
+ *   （当年内建几何的实现，全仓 grep 不到 `eIndexBuffer`）—— 索引是 mesh shader
  *   自己读的普通 storage buffer，**不是**光栅管线的索引顶点输入。**本探针不复用那个 usage**：
  *   BLAS 输入要求 `..._ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR`，是另一块 buffer。
  */

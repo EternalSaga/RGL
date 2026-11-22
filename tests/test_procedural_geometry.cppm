@@ -81,11 +81,13 @@ module;
  * 停手而不是把 `≥` 改成 `≤` 迁就读数，才让这两条有机会被找出来。
  *
  * 🔴 **本文件最强的阳性锚点不是上面这些**，是「判据本身有分辨力」那条：同一个绕序检查喂给
- * `rgl/cube.cppm` 的**真实**索引必须判为**朝内**（其文件头自述实测 `dot(cross(B−A,C−A),重心) ≡
- * −0.5`）。一个"全绿"的绕序检查如果连已知的坏样本都不红，它就是恒真的。
+ * 一份内联的、已知**朝内**的立方体索引（内建 cube 当年的真实几何，8 角 ±0.5 / 36 索引，
+ * 实测 `dot(cross(B−A,C−A),重心) ≡ −0.5`）必须判为朝内。一个"全绿"的绕序检查如果连已知的
+ * 坏样本都不红，它就是恒真的。坏样本内联在测试里 = 不依赖任何已删除的生产模块。
  */
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
+#include <array>    // 阳性锚点的内联立方体夹具
 #include <bit>      // std::bit_cast（接缝逐位比较，不经 BMI 传递，GMF 自带）
 #include <cmath>
 #include <cstdint>
@@ -97,7 +99,6 @@ export module test_procedural_geometry;
 
 import rlstd;
 import procedural_geometry;
-import cube;  // 阳性锚点用它的真实索引（已知朝内）
 
 namespace RGL {
 
@@ -583,32 +584,47 @@ TEST_CASE("pg ④d：接缝两侧顶点**逐位相同**（否则光追里是一�
 }
 
 // ── 🔴 阳性锚点：判据本身有分辨力 ─────────────────────────────────────────────
-TEST_CASE("pg 阳性锚点：同一个绕序检查必须把内建 cube 判为**朝内**（否则检查是恒真的）") {
-	// `rgl/cube.cppm` 的文件头自述实测：`dot(cross(B−A, C−A), 三角形重心) ≡ −0.5`，即叉积指向
-	// 立方体中心（朝内）。本仓 `tests/test_cube_geometry.cppm` 钉住了这个事实，而光栅侧因为
-	// opaque 段 `cullMode = eNone` 一直无害。
-	//
-	// ⟹ 它是本文件判据 ① 的**天然坏样本**：如果 `firstInwardTriangle` 在 cube 上也返回 -1
+namespace {
+
+// 内建 cube 当年的真实几何（8 角 ±0.5 / 36 索引），**朝内**是其特征。这是测试自己的夹具，
+// 不是生产数据——内建 cube 子系统已删除，判据的分辨力锚点不能跟着消失。
+constexpr std::array<std::array<float, 3>, 8> kInwardCubePositions{{
+	{{-0.5f, -0.5f, -0.5f}}, {{0.5f, -0.5f, -0.5f}}, {{0.5f, 0.5f, -0.5f}},
+	{{-0.5f, 0.5f, -0.5f}}, {{-0.5f, -0.5f, 0.5f}}, {{0.5f, -0.5f, 0.5f}},
+	{{0.5f, 0.5f, 0.5f}},   {{-0.5f, 0.5f, 0.5f}}}};
+
+constexpr std::array<uint32_t, 36> kInwardCubeIndices{{
+	0, 1, 2, 2, 3, 0,  // 前
+	1, 5, 6, 6, 2, 1,  // 右
+	5, 4, 7, 7, 6, 5,  // 后
+	4, 0, 3, 3, 7, 4,  // 左
+	3, 2, 6, 6, 7, 3,  // 顶
+	4, 5, 1, 1, 0, 4   // 底
+}};
+
+}  // namespace
+
+TEST_CASE("pg 阳性锚点：同一个绕序检查必须把已知朝内的立方体夹具判为**朝内**（否则检查是恒真的）") {
+	// 实测 `dot(cross(B−A, C−A), 三角形重心) ≡ −0.5`，即叉积指向立方体中心（朝内）。
+	// ⟹ 它是本文件判据 ① 的**天然坏样本**：如果 `firstInwardTriangle` 在这份夹具上也返回 -1
 	//（"全部朝外"），那它对程序化几何的"全绿"就毫无意义。
 	ProceduralMesh c;
-	for (const auto& v : cubeVertices) {
-		c.positions.insert(c.positions.end(), {v.position[0], v.position[1], v.position[2]});
+	for (const auto& v : kInwardCubePositions) {
+		c.positions.insert(c.positions.end(), {v[0], v[1], v[2]});
 		c.normals.insert(c.normals.end(), {0.0f, 0.0f, 1.0f});
 		c.uvs.insert(c.uvs.end(), {0.0f, 0.0f});
 	}
-	c.indices = std::vector<uint32_t>(cubeIndices.begin(), cubeIndices.end());
+	c.indices = std::vector<uint32_t>(kInwardCubeIndices.begin(), kInwardCubeIndices.end());
 	REQUIRE(c.triangleCount() == 12u);
 
 	const long firstOutward = firstInwardTriangle(c, glm::vec3(0.0f));
 	CHECK_MESSAGE(firstOutward == 0,
-		"绕序检查在 cube（已知**朝内**）上返回 " << firstOutward
+		"绕序检查在朝内夹具上返回 " << firstOutward
 			  << " ⟹ 判据 ① 没有分辨力，程序化几何那条「全部朝外」是假的");
-	// 逐三角形都朝内（不是"大部分"）—— 顺带把 cube 的朝向事实在这里再钉一遍，
-	// 若哪天有人翻转了 cube 索引，本条会红并提醒：光栅基线要重立。
+	// 逐三角形都朝内（不是"大部分"）——夹具字面量若被改成朝外，本条会红。
 	for (size_t t = 0; t < c.triangleCount(); ++t)
 		CHECK_MESSAGE(windingSign(c, t, glm::vec3(0.0f)) < 0.0,
-			"cube 第 " << t << " 个三角形现在朝外了 —— cube.cppm 的绕序被改过，"
-				  << "其文件头与 test_cube_geometry 的结论需同步，且光栅截图基线要重立");
+			"夹具第 " << t << " 个三角形现在朝外了 —— 阳性锚点失效，判据 ① 的「全绿」不再可信");
 }
 
 TEST_SUITE_END();

@@ -15,8 +15,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/RglMeshlets.cmake)
 # ─── Shader Compilation ───────────────────────────────────────────────────────
 # rgl_shader(<name> <OUT_VAR> [<DEP>...])：短名相对 shaders/，DEP = import 契约文件。
 # （OUT_VAR 供调试；add_executable 经全局属性 RGL_SPV_OUTPUTS 汇总，勿依赖散落变量。）
-rgl_shader(cube.mesh MESH_SPV types material scene scene_tables material_class)
-rgl_shader(cube.frag FRAG_SPV types)
 rgl_shader(model.mesh MODEL_MESH_SPV model material scene scene_tables material_class skinning)
 # 簇化轴 ★1-a1ii-α：读簇产物的 mesh shader（影子叠加）。调试档 = 泛型特化
 # （`IMeshletVariant` 的 MeshletDebugOffset / MeshletTint）：门 = 选 SPV 变体不是运行时 flag
@@ -455,10 +453,9 @@ get_property(RGL_SPV GLOBAL PROPERTY RGL_SPV_OUTPUTS)
 set(RGL_BASE_MODULE_SOURCES
     # ── 纯值 / 数学 / 配置解析 / 资产解析 —— **整层无设备依赖** ──
     "${CMAKE_CURRENT_SOURCE_DIR}/base/camera.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/cube.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry.cppm"  # RTGI 批 1：程序化几何生成器（盒 / UV 球）。三条光追依赖性质（绕序朝外 / 全局索引 / UV 手性一致）全部闭式可判，零设备 ⟹ rlbase。判据 = tests/test_procedural_geometry.cppm；为什么需要它 → docs/rtgi_plan.md §9.5
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_geometry_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路而不是内建几何路 → 模块头（cube.mesh.slang 写死 12 三角形，第 13 个起静默截断）。判据 = tests/test_procedural_model.cppm
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_model.cppm"  # RTGI 批 1：ProceduralMesh → GltfModel 的转换器（单 primitive / 去索引展开 / 48B 交错）。判据 = 零 VkDevice（纯算术搬运 + Frisvad 切线 + 包围球）⟹ rlbase；它 import gltf_loader 是因为**产物形态就是 loader 的类型**（GltfModel），而 gltf_loader 自己就在本清单（依赖只向下，不同层不越界）。为什么必须走模型路 → 模块头（旧内建几何路写死 12 三角形，第 13 个起静默截断，该路已删）。判据 = tests/test_procedural_model.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_model_impl.cppm"  # 同上（实现分区单元，与接口同登记 FILE_SET；拆的判据 = GMF 归属——接口侧零顶点算术，实现侧要 GMF 进 glm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_presets.cppm"  # RTGI 批 2：程序化场景的**预设清单**（类型名 / 去重键 / 几何 / 外观四样一处）。零设备（取常量参数 → makeProceduralModel → 上外观）⟹ rlbase。**为什么不并进 procedural_model**：那份文件头自述"本模块不管外观""键归调用方"，它的判据是"搬运无损"，加外观就变成"转换 + 创作"两份判据；**为什么不进 main:assets**：接线住可执行文件分区，tests/ 打不到（不能 import main），而"预设是不是 12/2976 三角形""外观是不是钝金属"必须闭式可判。先例 = 下一行的 aa_target.cppm（同样内存合成 + kModelKey + 外观放 rlbase）。判据 = tests/test_procedural_presets.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/procedural_preset_types.cppm"  # RTGI 批 2 刀 4b-0：预设的**内存形态 + 判据本体**（类型 / 阈值 / 值域判据 / 可用性判据）。拆的判据 = 输入形态：本模块吃**内存里的表**（失效形态"判据是空壳"），procedural_preset_data 吃**磁盘上的文件**（失效形态"该炸没炸"），procedural_presets 吃**加载值**（失效形态"网格少一个三角形"）。三种失效各要一套判据，混在一处会互相掩护。零解析依赖（不 import lua_config / fmt / 文件系统）⟹ 谓词恒真/恒假这类"判据自身失效"能在毫秒级、不碰磁盘的情况下被抓到。判据 = tests/test_procedural_preset_data.cppm
@@ -556,7 +553,6 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_burst.cppm"  # /shotburst 协议判据（形状解析 + 绝对帧号锚点裁决，零设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_shape.cppm"  # RPC 请求形状校验（消费 rpc_schema.lua 生成表；零设备）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/debug_rpc_payload.cppm"  # RPC 应答形状闸 + 参数页↔JSON 编解码（零设备）
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/material_types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/lights_types_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/model_types_generated.cppm"
@@ -686,8 +682,6 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/texture_pool.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/model_importer_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/builtin_geometry.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/builtin_geometry_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene.cppm"       # ECS ↔ 刚体世界胶水（启动注册 + F/G/R 输入 + 每帧步进/位姿回写）。需 entt/registry + camera，但不需 VkDevice ⟹ rlscene（同 render_list 的「要场景上下文、不要设备」先例）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_scene_impl.cppm"  # 同上（实现分区单元）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）

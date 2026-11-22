@@ -17,7 +17,7 @@ import asset_table;
 
 namespace RGL {
 
-// addModelEntry/addCubeEntry/loadShaderEffect 定义（2026-09-02 编译提速
+// addModelEntry/loadShaderEffect 定义（2026-09-02 编译提速
 // A 方案）：SPV 加载 + 管线创建函数体移出接口 TU；本单元是叶子边。
 
 	void ShaderRegistry::fillSceneRegionSlots(RGL::PipelineBindings& b) {
@@ -219,7 +219,7 @@ namespace RGL {
 		uint32_t clones = 0;
 		for (uint32_t i = 0; i < entries.size(); ++i) {
 			if (!entries[i].modelEntry)
-				continue;  // cube/天空盒/光 = mesh 输出接口非 ModelVertexOutput，克隆 frag 不兼容
+				continue;  // 天空盒/光 = mesh 输出接口非 ModelVertexOutput，克隆 frag 不兼容
 			auto it = meshCache.find(entries[i].spec.meshSpv);
 			if (it == meshCache.end()) {
 				auto meshResult = RGL::loadShaderSpv(entries[i].spec.meshSpv);
@@ -492,40 +492,6 @@ namespace RGL {
 	// （缝 = pass 族：主渲染 forward/deferred/light 条目住本单元，阴影段条目住那份；拆的直接
 	// 触发条件 = 阶段 3 追加 binding 48..51 后本单元 485 代码行贴 500 红线，先例 = :fullscreen
 	// 与那份分区头注；契约注释在接口 shader_registry.cppm）。纯搬移零行为变化。
-
-	uint32_t ShaderRegistry::addCubeEntry(uint32_t meshAssetId) {
-		if (auto idx = pipelineIndex("cube"))
-			return *idx;
-		const RGL::PipelineSpec* cubeSpec = findSpec("cube");
-		if (!cubeSpec)
-			throw std::runtime_error("pipeline spec not found: cube");
-		const auto& cubeAsset = assets.get(meshAssetId);
-		if (!cubeAsset.indexHeapSlot)
-			throw std::runtime_error("addCubeEntry: asset is not an indexed (builtin) mesh");
-		RGL::PipelineBindings b{};
-		b.descriptorSize = res.getDescriptorHeap().getDescriptorSize();
-		b.slotVertex = cubeAsset.heapSlot;
-		b.slotIndex = *cubeAsset.indexHeapSlot;
-		// Phase 7b+（NV DGC 规避）：cube mesh 也走 readObjectMvp（binding 3 scene data，
-		// 同 model 条目恒传入——cube mesh 声明了它 ⟹ 批 M 过滤照烘；cube 的 mvp 由
-		// render_list 循环填进 mvp 表，objectIndex 有效）
-		sceneData.ensure();
-		fillSceneRegionSlots(b);  // scene data 子范围载体（binding 表以该函数为准，别在此抄）
-		//（恒带上，SPV 未声明的那条由批 M 过滤自动裁掉——C++ 侧不登记谁用）
-		b.hasSceneData = true;
-		auto entry = PipelineEntry{
-			.name = "cube",
-			.pipeline = RGL::RenderPipeline(device.getDevice(), loadShaderEffect(*cubeSpec), b,
-				"cube"),
-			.spec = *cubeSpec, .bindings = b};
-		const uint32_t index = static_cast<uint32_t>(entries.size());
-		indexByName[entry.name] = index;
-		entries.push_back(std::move(entry));
-		if (auto* logger = RLLogger::getInstance())
-			logger->debug("pipeline entry: cube (vertex slot {} / index slot {}) → 下标 {}",
-				b.slotVertex, b.slotIndex, index);
-		return index;
-	}
 
 	RGL::ShaderEffect ShaderRegistry::loadShaderEffect(const RGL::PipelineSpec& spec) {
 		auto meshResult = RGL::loadShaderSpv(spec.meshSpv);

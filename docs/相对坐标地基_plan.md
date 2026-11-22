@@ -159,8 +159,8 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
    configure 期归属闸门裁决）；工具侧那份**不动**（它不吃任何 Lua VM，是手撕字符串，且已是 double）。
    🔴 必须在批 2 之前或同批做：批 2 要改这个函数的返回类型，**三份各改一遍 = 亲手制造三份新漂移**。
 3. 同族顺手项（**只在批 2 真碰到时收，不单独开工**）：`worldScaleOf` 的算式在
-   `rgl/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 与
-   `builtin_geometry_impl.cppm` 各写一遍单列版。
+   `rgl/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 写了一遍单列版
+   （原内建几何那处已随 cube 删除）。
 
 ### 批 1 · 护栏（本文主交付物）
 
@@ -296,8 +296,8 @@ double」，而它恰恰已经走了 double 加（worker 自己的报告说的�
 **✅ 批 3 第一刀落地（2026-10-25）**
 
 交付：`toRelative(absolute, origin)` 全仓唯一换算入口（`coordinate_rebase.cppm`，**先 double 域减
-平移列、再一次性收窄**，顺序承重）+ 3 个生产点填 `absolute`（`model_importer_impl.cppm` 根位姿 /
-逐图元、`builtin_geometry_impl.cppm` cube）+ `world` 改为由 `absolute` 派生（`local` 保持 float，
+平移列、再一次性收窄**，顺序承重）+ 生产点填 `absolute`（`model_importer_impl.cppm` 根位姿 /
+逐图元；原内建几何那处已随 cube 删除）+ `world` 改为由 `absolute` 派生（`local` 保持 float，
 理由已写明：节点局部 = 资产局部空间，量级 ~10⁰，与世界原点无关，**不是漏改**）+ 5 条逐位用例。
 
 - 逐位锚 `efa70587dc869e66…` **主 agent 独立复现**（非采信自报）；`just test` 739 用例 / 153546 断言全绿。

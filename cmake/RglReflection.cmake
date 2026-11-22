@@ -160,8 +160,6 @@ add_custom_target(reflect
     COMMENT "重跑反射管线（条数与构成不在这里抄：本文件下方的 rgl_reflect_slang / _compute_access / _compute_push 调用就是清单，加一条不必回来改这句话）")
 add_dependencies(reflect reflection_tool)
 
-# types 管线
-rgl_reflect_slang(shaders/types.slang shaders/types_schema.lua types_generated)
 # model 管线（模板复用 types_cppm.inja，同既有行为）
 rgl_reflect_slang(shaders/model.slang shaders/model_schema.lua model_types_generated)
 # material 管线

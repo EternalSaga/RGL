@@ -52,7 +52,6 @@ return {
         ambient = { 0.06, 0.06, 0.07 },
     },
     spin = false,
-    cube = false,
     exposure = 1.0,
     ao = { strength = 0.0 },
 }

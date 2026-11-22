@@ -562,7 +562,6 @@ descriptors bound that we can't detect if needed or not later" ⟹ descriptor he
 | `rgl/shaders/shadow_meshlet.mesh.slang` | 6 | meshletClusters（binding 18）×4 / meshletRemap（binding 20）×1 / `buf`×1（同上，helper 形参） |
 | `rgl/shaders/cull.comp.slang` | 5 | cullTable（binding 0）×3 / sequences（binding 2）×1 / countBuf（binding 4）×1 |
 | `rgl/shaders/stream_fanout.comp.slang` | 5 | streams（binding 2）×3 / cullTable（binding 0）×1 / sequences（binding 1）×1 |
-| `rgl/shaders/cube.mesh.slang` | 4 | indexBuffer×3 / vertexBuffer×1 |
 | `rgl/shaders/izb_create.comp.slang` | 4 | nodes（binding 1）×4 |
 | `rgl/shaders/izb_mask.frag.slang` | 4 | nodes（binding 6）×3 / head（binding 5）×1 |
 | `rgl/shaders/izb_prime.comp.slang` | 4 | nodes（binding 1）×2 / head（binding 0）×1 / primed（binding 3）×1 |

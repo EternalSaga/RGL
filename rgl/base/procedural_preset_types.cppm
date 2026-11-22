@@ -61,7 +61,7 @@ export struct ProceduralPresetAppearance {
  * 一枚预设（数据档的一个条目）。
  *
  * 🔴 `type` / `key` 是**对外契约**而不是实现细节：`type` 是 `configs/scene.lua` 里人写的那个
- * 字符串（白名单本体在 `scene_config_impl.cppm::kEntityTypes`，绊线 = `tests/test_scene_config.cppm`
+ * 字符串（白名单本体在 `scene_config_entity.cppm::kEntityTypes`，绊线 = `tests/test_scene_config.cppm`
  * 的白名单用例按本表的 `type` 拼配置），`key` 是 `UploadedAssets::modelOf` 的去重键。
  */
 export struct ProceduralPreset {

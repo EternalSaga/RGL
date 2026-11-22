@@ -50,9 +50,8 @@ void readBool(const LuaTable& table, const char* key, bool& into) {
 SceneConfig defaultSceneConfig() {
 	SceneConfig cfg;
 	// 材质类别收敛：deferred 一份（刀 B）、透明两份（刀 C：base + unlit），类别都走逐物体
-	// od.materialClass 运行时数据。默认集 4 条（cube + deferred_geometry + transparent + unlit）。
+	// od.materialClass 运行时数据。默认集 3 条（deferred_geometry + transparent + unlit）。
 	cfg.pipelines = {
-		{"cube", "generated_shaders/cube.mesh.spv", "generated_shaders/cube.frag.spv"},
 		{"deferred_geometry", "generated_shaders/model.mesh.spv", "generated_shaders/deferred_geometry.frag.spv"},
 		{"transparent", "generated_shaders/model.mesh.spv",
 			"generated_shaders/transparent.frag.spv"},
@@ -133,7 +132,6 @@ constexpr std::string_view kSceneKeys[]{
 	"spin",
 	"spin_frame_angle",
 	"spin_axis",
-	"cube",
 	"exposure",
 	"ao.strength",
 	"taa.feedback",
@@ -260,13 +258,13 @@ void lintUnknownSceneKeys(const SceneKeyTrace& trace) {
 
 /**
  * entities 段解析（Phase 6 批次 5：场景构成数据驱动列表，非空 = 权威；缺段 =
- * 回落旧 model/cube 字段合成，既有配置零改动等价）。type 白名单 = `kEntityTypes`（判据与消息
+ * 回落旧 model 字段合成）。type 白名单 = `kEntityTypes`（判据与消息
  * 同源，本注释不抄名单——抄一次漂一次），transform 全可选（position/rotation 欧拉角度/scale 均匀）。
  * 键轨迹在段入口**无条件**记全五个字段键（解析器全量问一遍 = 覆盖率护栏的输入，
  * 同 shadow applyTuningBlock 的口径；条目内重复读不重复记）。physics 的七个子键同口径
  * 无条件记录（unknown-key 的深挖判据在 `parsePhysicsEntity` 内部，不在键轨迹里）。
  * @param root 配置根表
- * @param cfg 目标配置（读 modelPath/showCube 做缺段合成，写 entities）
+ * @param cfg 目标配置（读 modelPath 做缺段合成，写 entities）
  * @param trace 键轨迹
  * @return 结构违例（未知 type / model 缺 file / scale≤0 / physics 非法）= Error
  */
@@ -298,13 +296,9 @@ std::expected<void, Error> parseEntities(const LuaTable& root, SceneConfig& cfg,
 			cfg.entities.push_back(std::move(*ent));
 		}
 	}
-	// 缺段兼容合成（entities 空 = 旧 model/cube 字段语义，行为逐位不变）
-	if (cfg.entities.empty()) {
-		if (!cfg.modelPath.empty())
-			cfg.entities.push_back(SceneEntityDesc{.type = "model", .file = cfg.modelPath});
-		if (cfg.showCube)
-			cfg.entities.push_back(SceneEntityDesc{.type = "cube"});
-	}
+	// 缺段兼容合成（只有旧 model 字段还能合成；cube 字段随内建几何一并删除）
+	if (cfg.entities.empty() && !cfg.modelPath.empty())
+		cfg.entities.push_back(SceneEntityDesc{.type = "model", .file = cfg.modelPath});
 	return {};
 }
 
@@ -555,10 +549,8 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 		logger->info("material wiring: {} 生效（{} specs / {} routes / {} patterns）",
 			wiringPath.string(), w->specs.size(), w->routes.size(), w->patterns.size());
 
-	// pipelines：cube 内建规格 + 数据档 8 条（顺序 = 数据档数组序，dump 金标准同序）。
+	// pipelines：数据档 spec 全量（顺序 = 数据档数组序，dump 金标准同序）。
 	cfg.pipelines.clear();
-	cfg.pipelines.push_back({"cube", "generated_shaders/cube.mesh.spv",
-		"generated_shaders/cube.frag.spv"});
 	for (const auto& s : w->specs)
 		cfg.pipelines.push_back({s.name, s.mesh, s.frag});
 
@@ -626,8 +618,6 @@ std::expected<void, Error> overlayMaterialWiring(std::string_view scenePath, Sce
 		trace->read.emplace_back("spin_axis");
 		// spin_axis 是**旋转轴**（方向量，落库 float 契约）⟹ 读 double、落库处收窄
 		cfg.spinAxis = glm::vec3(readVec3(root, "spin_axis", glm::dvec3(cfg.spinAxis)));
-		trace->read.emplace_back("cube");
-		readBool(root, "cube", cfg.showCube);
 		trace->read.emplace_back("exposure");
 		// 🔴 显式覆盖标志（判据 = 键在场；消费者 = scene_sidecar_defaults 的合并优先级）。
 		cfg.exposureOverridden = root["exposure"].valid();

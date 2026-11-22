@@ -113,8 +113,8 @@ vertexAttrCppType` + `checks/config.py` 的 `REFLECTION_SCHEMA_TO_CPP_TYPE` 认�
     unlit SPV 1.9KB vs base 53KB 证明确实无光照代码）；`just test` 1352 全绿。
     ⚠ 出厂图 0 BLEND ⟹ 透明段改动无像素覆盖；透明 A/B 真判据需带 BLEND 资产的测试场景（债-134 弱判据边界）。
   - **D（路由收尾，实质已由 B/C 完成，剩余为可选清理）**：routes 已简化到只剩 unlit 一格（风格维度
-    从两族退到无）、checkPaired 已作废、defaultSceneConfig 9→4（cube + deferred + transparent +
-    unlit）。`resolvePipelineSpecName` 的风格查表现在近乎空（deferred 空表恒回落、透明仅 unlit 一
+    从两族退到无）、checkPaired 已作废、defaultSceneConfig 9→4（当时的 cube + deferred + transparent +
+    unlit；cube 那条后随内建几何子系统删除，现为 3 条）。`resolvePipelineSpecName` 的风格查表现在近乎空（deferred 空表恒回落、透明仅 unlit 一
     格），仍是可用扩展点，**不再削**——再删只剩几行字符串逻辑，却要重跑全部路由测试、有破坏逐位
     锚的风险，收益不抵风险（AGENTS「换路径信号」）。若将来要收，正解是把 class 派生改成消费
     resolvePipelineSpecName 的已解析风格（消除 classFromStyle 内的 pattern 字符串与配置层的第二来源），

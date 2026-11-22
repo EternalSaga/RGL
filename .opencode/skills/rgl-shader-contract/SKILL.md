@@ -55,7 +55,7 @@ description: 修改 Slang 着色器契约与反射管线——just reflect、sca
 | `shaders/transparent.frag` + `_vegetation/_light/_unlit` | **BLEND 图元的前向着色**（透明段只挂 scene_hdr 一张色附件）：材质从 heap 的 per-object 表读、alpha 出像素、类别走编译期宏；算式全在 `pbr.slang`。路由 = `scene_config::resolvePipelineSpecName`（blend 决定族、风格决定族内哪一支） |
 | `shaders/deferred_geometry.frag` + `light.mesh/frag` | deferred 路线：多 MRT G-buffer 写入（oct 法线）/ 全屏大三角逐灯 GGX + 简化 IBL + skybox 背景合成（天空像素 = position 清 0）；格式由 `kGBufferAttachments` 表定 |
 | `shaders/model_schema.lua` `constants` | 契约常量单一真相源（→ 生成 constexpr）；`HeapSlotGeometryBase` = 用户槽区起点 = 几何段基址 |
-| `rgl/builtin_geometry.cppm` | **内建几何契约**：cube 等程序化几何的上传/注册，与 gltf 同路；`vk_resources` 不认识任何内容 |
+| `rgl/base/procedural_presets.cppm` | **程序化场景契约**：proc_box / proc_ground / proc_sphere 等预设的合成模型走 gltf 上传/注册同路；内建 cube 已删除，`vk_resources` 不认识任何内容 |
 | `shaders/meshlet_cull.slang` + `shaders/meshlet_cull_schema.lua` | **逐簇剔除契约（★1-a2-i）**：compute 契约走反射的**首个样板**（`MeshletCullItem` 8B / `cullPush` 100B → `meshlet_cull_types_generated`）；消费者 = `meshlet_cull.comp.slang`（shader 侧）+ `meshlet_ranges.cppm`（C++ 侧） |
 | `shaders/cull.comp.slang` + `rgl/gpu_cull.cppm` | 🔴 **遗留形态，勿效仿**（手写字节偏移双源，见上条红线）。**GPU culling 契约**：布局走 static_assert（见上）；CPU 算 mvp 进 scene data per-object 表、GPU 只写可见性（保 forward diff0）；DGC 序列契约见 `vk_indirect_commands.cppm` + `docs/device_generated_commands_research.md` |
 | `configs/*.lua` | 运行时配置（luacpp 沙箱，字段可选回落默认）；**与 `shaders/*_schema.lua`（build 时契约）是两套机制，勿混** |

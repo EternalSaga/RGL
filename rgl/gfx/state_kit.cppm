@@ -37,10 +37,10 @@ export class StateKit {
 		// 背面剔除。cull 必要：关深度写后封闭网格（如 glTF 盒）的正反两面同屏各混合
 		// 一次 = 有效 alpha 翻倍（实测 0.25 → 1-(1-0.25)²=0.4375）；剔除背面后
 		// 每像素单层混合，alpha 语义正确。
-		// opaque 段保持 eNone：**绕序已于批 12.1 核验**（tests/test_cube_geometry.cppm：
-		// 内建 cube 的法线朝内，从外面看是背面）。故本段 eBack 剔掉的是朝外面、
-		// 保留内部面——封闭网格轮廓与"单层混合"目标都仍达成，但**带纹理的透明体会
-		// 显示内侧**。glTF 资产绕序由外部数据决定，本段不因 cube 的绕序而改变语义。
+		// opaque 段保持 eNone：不依赖几何绕序（旧内建 cube 的朝内绕序曾在批 12.1 核验，
+		// 该几何已删，朝内坏样本留在 tests/test_procedural_geometry.cppm）。透明段 eBack
+		// 对现网朝外的 model / proc_* 网格剔除背面、保留正面 = 单层混合；绕序朝内的封闭
+		// 网格会反过来显示内侧——绕序是资产数据契约，不由本处状态兜底。
 		transparentState.depthWrite = false;
 		transparentState.colorBlend = true;
 		transparentState.cullMode = vk::CullModeFlagBits::eBack;
@@ -184,7 +184,7 @@ export class StateKit {
 	[[nodiscard]] bool conservativeDynamicEnabled() const { return conservativeDynamic; }
 
    private:
-	RenderState opaqueState{};      // 默认值 = cube 的 opaque 状态（全默认）
+	RenderState opaqueState{};      // opaque pass 默认状态（全默认，不依赖几何绕序）
 	RenderState transparentState{}; // 不写深度 + 混合 + 剔背面（见 ctor 注）
 	RenderState lightState{};       // deferred light 全屏终图（见 ctor 注）
 	RenderState tonemapState{};     // Phase 8 ①：HDR→LDR tonemap 全屏终图（与 light 同形，见 ctor 注）

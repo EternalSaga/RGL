@@ -116,9 +116,9 @@ namespace RGL {
 /**
  * 一枚 BLAS 的几何输入。刻意不含任何 Vulkan 类型：接口 unit 不因此拖进 vk 头。
  *
- * 顶点格式不在本结构里——它是**引擎顶点布局的事实**而非每次调用的参数：`ModelVertex`（48B）与
- * `RGL::Vertex`（24B）的 position 都在偏移 0、都是 `float3`，所以实现分区对两种几何一律用
- * `R32G32B32_SFLOAT`。把它做成字段等于给调用方一个"能填错"的口子。
+ * 顶点格式不在本结构里——它是**引擎顶点布局的事实**而非每次调用的参数：`ModelVertex`（48B）
+ * 的 position 在偏移 0、是 `float3`（反射生成物 model_types_generated 逐字段 static_assert
+ * 钉死），所以实现分区一律用 `R32G32B32_SFLOAT`。把它做成字段等于给调用方一个"能填错"的口子。
  */
 export struct BlasInput {
 	/** 顶点数据设备地址（= 所在拼接块的 BDA + 本 primitive 的块内字节偏移，见 main 的调用点）。 */

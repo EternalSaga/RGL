@@ -80,7 +80,6 @@ return {
         ambient = { 0.0, 0.0, 0.0 },
     },
     spin = false,
-    cube = false,
     exposure = 1.0,
     ao = { strength = 0.0 },
     -- （原 `taa = { enabled = true }` 死键已裁，2026-10-18 用户拍板：解析器从不读

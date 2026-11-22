@@ -11,13 +11,13 @@ namespace RGL {
 // 细线条抗锯齿靶（批 12.6 T4，docs/archive/taa_plan.md §6）——**程序化纯函数几何**，
 // 内存合成一份 `GltfModel` 走模型上传现成路（uploadModelMeshes + registerScene）。
 //
-// 为什么走模型路而**不是**内建几何路（cube 那条）：`cube.mesh.slang` 的 mesh 输出
-// 是**写死的 8 顶点 / 12 三角形**（`addIndexedMesh` 的 groupCount 因此恒 1，asset_table
-// 注释即点名"不套 ceil 公式"）。细线靶要几百个四边形，走那条路会被静默截断成前 12
-// 个三角形（实测：整屏只剩画板一角，黑屏排查半天）。模型路的 groupCount =
-// ceil(tri/kTrianglesPerGroup) 本来就是任意复杂度几何的路 ⇒ 零新 shader、零文件依赖。
+// 为什么走模型路：旧的内建索引几何路把 mesh 输出写死 8 顶点 / 12 三角形（groupCount
+// 恒 1、不套 ceil 公式），细线靶要几百个四边形，走那条路会被静默截断成前 12 个三角形
+// （实测：整屏只剩画板一角，黑屏排查半天）。那条路及其 shader 已随内建 cube 子系统删除；
+// 模型路的 groupCount = ceil(tri/kTrianglesPerGroup) 本来就是任意复杂度几何的路 ⇒
+// 零新 shader、零文件依赖。
 //
-// 为什么需要这个靶：内建 cube 是"大平面 + 深背景"，对 TAA 几乎无信号——门关/门开
+// 为什么需要这个靶：旧内建 cube（已删）是"大平面 + 深背景"，对 TAA 几乎无信号——门关/门开
 // 截图在平面上逐位相同，TAA 有效性就没有像素判据（"0 差异"的两种解释堵不住，
 // skill rgl-test-discipline 阳性锚点）。本靶提供**亚像素宽度的高对比边缘**：无 TAA
 // 时这些边缘随亚像素机位移动逐帧跳变（闪烁在场 = 阳性锚点），开 TAA 后时域累积把

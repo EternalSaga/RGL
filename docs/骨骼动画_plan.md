@@ -323,9 +323,31 @@ scene data 与 mesh shader 顶点流。
   - shadow on/off 同帧差 **889 px**（全部在 Fox 腿/台阶附近），两帧之间影区差 60.95%；
   - 反向：`clip="NoSuchClip"` → 启动抛并列出 `['Survey','Walk','Run']`；删掉 `applyClip`
     退回绑定姿态后两帧 Fox 裁框 0 差分（且需关 `rtgi.realtime` 才能排除时域历史，读数已记）。
-- **地面影区没量到，但原因不是引擎缺陷**：`anim_fox` 里试过内建 cube，它在当前图里不出像素；
-  用户确认内建 cube 早已删除、程序化场景一律走 imgqa。这条是**探测走错了路径**，不记债；
-  地面阴影要验就在 imgqa 的程序化场景里做。本批阴影蒙皮的证据 = Fox 自阴影/台阶影区 +
-  SPIR-V 接线（四份 SPV 都声明 binding 58/59）。
+- **地面影区**：B2 首轮试了内建 cube，但该子系统已删除（见下方清理节），所以那轮没有地面；
+  正确路径（`proc_ground`）的复核读数见下一节。
 - 门禁：`just test` 1397 → **1398**（断言 535602）、`just gates` 五步全绿、出厂 `just smoke`
   p50 58.3 / p95 227.1 不变。
+
+### B2 复核：正确路径（`proc_ground` + Fox，2026-11-22）
+
+- `configs/scenes/anim_fox.lua` 的地面改为 `proc_ground`（程序化预设，模型路）：
+  `scale=8`（半边长 4）、`position.y=-4` ⟹ 上表面 y=0，相机 y=1.2 在盒体上方。
+- 采集（关掉 RTGI 时域以免全图噪声）：`--start-frame 512 / 528`、`frame_seconds=0.05`、
+  `clip="Walk"`、`rtgi.realtime=false`（连带 restir/nrd 三键）。
+- 读数：地面与 Fox 影子**可见**；shadow on/off 同帧差 **22 692 px = 2.46%**（100% 变暗，
+  最大 Δ 0.459）；两帧差分 **36 410 px = 3.95%**，连通域只落在 Fox
+  `bbox=[493,340,247,318]` 与影子区 `x≈707..830, y≈447..620`（影子分量合计 ≈1 968 px），
+  **Fox/影子之外无任何连通域**；两帧 SSIM 0.9695（动画本就会变）。
+- 同帧两次独立进程 PNG **逐字节相同**（sha `88b9c4c6…`）。
+
+### 内建 cube 清理（2026-11-22）
+
+- 删除内建 cube 的顶点/索引几何模块、内置几何上传与实体注册模块、两条 cube shader、
+  `types` 契约及其生成物（整条反射管线 13 → 12），以及 `addCubeEntry`、`addIndexedMesh` /
+  `AssetKind::Builtin`、`showCube` / `cube = true` 旧键、`registerCubeEntities` 及全部调用点。
+- `entities[].type = "cube"` 现在**加载期报错**并点名替代路径：
+  `内建 cube 已删除；地面/盒子请用 proc_ground / proc_box / proc_sphere`；测试夹具改用
+  `proc_box` / `proc_sphere`，并新增「cube 被拒 + proc_* 仍可用」两条用例。
+- 正确路径 = 程序化预设（`proc_*`，走模型上传/注册同路）+ 模型；`aa_target` 等仍走模型路，
+  不受影响。`just test` 1398 → **1392**（净删 8 条、增 2 条）、`just gates` 五步全绿、
+  出厂门开锚 `649ede97` 仍命中。

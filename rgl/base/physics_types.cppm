@@ -93,7 +93,7 @@ export struct PhysicsBodyDesc {
  *
  * ## 为什么挂 primitive 而不是场景根
  * 现行 ECS 无层级求值（"Phase 2 无层级嵌套"），根上的 `Transform` 不会自动传给子节点。
- * 第一版物理只支持**单 primitive 实体**（proc_box / proc_sphere / proc_ground / cube），
+ * 第一版物理只支持**单 primitive 实体**（proc_box / proc_sphere / proc_ground），
  * 物理直接移动该 primitive 的 `Transform.absolute`，渲染侧零改动。多 primitive 模型
  * 要物理时另开一刀（要么做层级求值，要么一个 primitive 一个刚体）。
  *

@@ -176,7 +176,7 @@ inline const std::vector<GltfModel>& presetModels() {
  * ⚠ 首次真正命中 proc_* 时才触发装载（失败即抛，见 `procPresets()`）；这是"预设合成前多一次
  * 装载"的唯一发生点，出厂截图三锚逐位不变 = 本刀没动几何与外观的**数值**的机器判据。
  *
- * @param type `SceneEntityDesc::type`（非预设类型 = nullopt，调用方按 model / cube 分支继续）
+ * @param type `SceneEntityDesc::type`（非预设类型 = nullopt，调用方按 model 分支继续）
  * @return 预设键 + 模型本体；nullopt = 不是程序化预设
  */
 export inline std::optional<ProceduralPresetRef> proceduralPresetOf(std::string_view type) {

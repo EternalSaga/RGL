@@ -20,9 +20,9 @@
 // Phase 5/7b bindless 原则：push constant 冻结在"纯索引"级别——场景级/每帧变化的数据
 //（光照、对象矩阵、MVP、材质）一律进 descriptor heap（scene.slang / ensureSceneData）。
 //
-// 契约文件独立反射（不 import 本文件的契约：types.slang / model.slang 只声明
+// 契约文件独立反射（不 import 本文件的契约：model.slang 只声明
 // buffer slot / 顶点布局段，避免 push constant 参数重复进多份反射 JSON）；
-// mesh shader 同时 import 本文件与自身契约（cube.mesh.slang = import types + import material）。
+// mesh shader 同时 import 本文件与自身契约（model.mesh.slang = import model + import material）。
 
 struct DrawArgs
 {

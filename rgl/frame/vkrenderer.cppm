@@ -90,8 +90,8 @@ export class Renderer {
 	 * 成员初始化列表顺序必须与下方声明顺序一致（RAII 规则：vk::raii::* 直接成员只能在
 	 * 初始化列表初始化）。管线表不再是 Renderer 成员（Phase 4 批次 2：迁出至 ShaderRegistry，
 	 * Vulkan 层零 entt）——registry 在 main 先于 Renderer 构造（需 descriptor heap +
-	 * 资产表），Renderer 持引用；条目全按需建（架构债务 1：cube 不再是内核资产、条目不再
-	 * 恒建，画不画 = cube entity 有无，数据驱动）。模型管线条目不在构造期建（批次 3：
+	 * 资产表），Renderer 持引用；条目全按需建（画不画 = 场景实体有无，数据驱动；旧内建
+	 * 几何的专属条目已随该子系统删除）。模型管线条目不在构造期建（批次 3：
 	 * 管线表与场景内容解耦，E1.3）——
 	 * 资产上传期经 ShaderRegistry::addModelEntry 动态加入（按 (风格, 顶点 slot, 纹理 slot)
 	 * 组合去重，同组合共享一条，Phase 4 验收 392 primitive → 12 条）。

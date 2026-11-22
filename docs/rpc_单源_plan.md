@@ -353,7 +353,7 @@ error文案} }` 段。B 的代价：`when` 是运行期状态（409 抢槽、锚
 - **产物缺失不静默**：`mv rgl/generated/rpc_schema.md` → `checks --strict` rc=1，文案点名
   "磁盘上不存在"；还原 → rc=0。
 - **护栏覆盖的真实语义要问准**：手改 md 不跑 reflect ⟹ `just build` **rc=0**。这不是批 3 的洞——
-  对照实验：手改既有产物 `types_generated.cppm` 同样 rc=0 ⟹ `REFLECTION_PAIRS` 的 SHA1 护栏守的是
+  对照实验：手改一份既有反射产物（当时是内建 cube 的顶点契约生成物）同样 rc=0 ⟹ `REFLECTION_PAIRS` 的 SHA1 护栏守的是
   **输入漂移**（改了 schema/模板没重跑），从不哈希产物。该性质对 md 实测成立：改
   `rgl/rpc_schema.lua` 不跑 reflect → `just build` **rc=1**（`reflection_check` FATAL）。
 - **worker 没验的方向（更要紧的那一侧）**：schema **少声明**一个引擎真会回的字段。我注入删掉

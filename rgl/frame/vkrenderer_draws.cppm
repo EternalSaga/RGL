@@ -144,7 +144,7 @@ void Renderer::prepareMdiShadowRows(const FrameDrawList& list, uint32_t frameSlo
  * 把原 draw 的管线换成指定用途的克隆条目后重录一遍。
  *
  * 不走 cull/DGC：可见性由 depth 测试保证（借 scene depth），点选/高亮正确性与剔除无关。
- * 非 model 族 draw（cube/天空盒/光）无克隆条目 = 跳过。
+ * 非 model 族 draw（天空盒/光）无克隆条目 = 跳过。
  *
  * @param materialFilter kNoMaterialFilter = 不过滤（picking：整段重放）；否则只重放
  *   materialBySlot[objectIndex] == 该材质 id 的 draw（highlight：选中材质全部实体）
@@ -184,7 +184,7 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// GPU id 点选（批 10.5，D3）：逐 opaque 段 draw 用**克隆条目**重放——heap slot
 		// 绑定/scene data 全 bindless 已就位（recordFixedDataPath 在 pass 循环前），
 		// per-draw 只差 push 的 DrawArgs(objectIndex)。不走 cull/DGC（遮挡由 depth
-		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（cube 等）无克隆 = 跳过。
+		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（天空盒/光）无克隆 = 跳过。
 		replayClonedPass(cmd, list, ClonePurpose::picking, kNoMaterialFilter);
 	} else if (pass.state == "highlight") {
 		// 点选高亮（批 10.7）：与 picking 同机制，但**按材质过滤**——只重放选中材质的

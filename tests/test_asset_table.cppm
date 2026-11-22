@@ -15,7 +15,7 @@ module;
 //   · asset_table.cppm:182-188：期望槽号 = reserved + HeapSlotGeometryBase + 已占数；
 //     上传方 allocSlot(Geometry) 后比对，违例 = 几何段中间插了别的分配。
 //   · asset_table.cppm:174-176：计数单位 = **槽**（非模型、非 primitive 数）；
-//     uploadModelMeshes 每块 +1、uploadBuiltinCube +2 → 计数由上传方显式维护，
+//     uploadModelMeshes 每块 +1（内建 cube 那 +2 随子系统删除）→ 计数由上传方显式维护，
 //     addMesh/addMaterial 注册资产本身**不**推进期望槽。
 //   · reservedSlots + HeapSlotGeometryBase = 几何段起点（用户槽第一段），纹理段首槽
 //     （白纹理）= reserved + 几何段容量——由 vk_resources 侧断言，本表只保证几何

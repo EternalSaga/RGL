@@ -29,14 +29,12 @@ export module test_reflection_layout;
 
 import rlstd;
 import test_support;
-import cube;
 import gltf_skin;  // B1a：SkinVertex 独立蒙皮流步长（与 ObjectSkin 同测）
 import gbuffer_contract;
 import lights_types_generated;
 import material_types_generated;
 import model_types_generated;
 import scene_forward_types_generated;
-import types_generated;
 
 namespace RGL {
 
@@ -207,31 +205,6 @@ TEST_CASE("kGBufferAttachments：5 通道、name/format 双唯一、全 gbuffer_
 	// 通道位序的两端锚点（binding 4 起点与 binding 11 殿后契约）
 	CHECK(kGBufferAttachments[0].name == "gbuffer_albedo");
 	CHECK(kGBufferAttachments[kGBufferChannelCount - 1].name == "gbuffer_emissive");
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 组 6：types 管线生成物 Vertex（债-26）——cube 必须吃生成物，不许再手抄一份
-// ═══════════════════════════════════════════════════════════════════════════
-
-TEST_CASE("Vertex：24B = 2×vec3 紧排；cubeVertices 的元素类型就是生成物 Vertex（手抄 = 编不过）") {
-	// 期望值来自 types.slang::Vertex 的契约（float3 position; float3 color;，scalar layout
-	// 步长 12），不是从生成物的 static_assert 抄——schema 改了或 shader 改了都必须红。
-	static_assert(sizeof(Vertex) == 24);
-	CHECK(sizeof(Vertex) == 24);
-	CHECK(offsetof(Vertex, position) == 0);
-	CHECK(offsetof(Vertex, color) == 12);
-
-	// 编译期钉死"cube 用的是生成物那一份"：cube.cppm 若手抄一份同名 struct，
-	// 两个模块各导出一份 RGL::Vertex ⟹ 这里直接编译失败（不同实体 / 歧义），
-	// 把"悄悄换回手抄"从静默双源变成编译期红。
-	static_assert(std::is_same_v<std::decay_t<decltype(cubeVertices)>::value_type, Vertex>);
-
-	// 顶点数据抽查：8 角 ±0.5，颜色 R/G/B/Y/M/C/W/K（改布局顺手改数据 → 红）。
-	CHECK(cubeVertices.size() == 8);
-	CHECK(cubeVertices[0].position == glm::vec3(-0.5f, -0.5f, -0.5f));
-	CHECK(cubeVertices[0].color == glm::vec3(1.0f, 0.0f, 0.0f));
-	CHECK(cubeVertices[6].position == glm::vec3(0.5f, 0.5f, 0.5f));
-	CHECK(cubeVertices[6].color == glm::vec3(1.0f, 1.0f, 1.0f));
 }
 
 }  // namespace RGL

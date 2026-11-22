@@ -413,7 +413,7 @@ export std::string spvFragmentOutputSignature(const std::vector<uint32_t>& spv);
  * 动态状态（Dynamic State）：与 shader object 解耦的"pass 状态"值集合。
  * 从 RenderPipeline 移出（原 recordRenderCommands 内烘焙），由调用点（Renderer）
  * 按 pass 传入——同一 mesh shader 可在不同 pass 用不同状态（Phase 7 G-buffer 多 pass）。
- * 默认值 = 当前 cube 的 opaque pass 状态（不透明、写深度、无混合、单采样）。
+ * 默认值 = opaque pass 状态（不透明、写深度、无混合、单采样；不依赖几何绕序）。
  * 注意：viewport/scissor 依赖窗口宽高，不在此结构，由 applyDynamicState 的
  * width/height 参数设置。
  */
@@ -562,7 +562,7 @@ export struct PipelineExtraBinding {
 
 /**
  * binding mapping 烘焙参数（Phase 5.5 聚合：env 追加后构造参数膨胀到 13 个，改 struct
- * 数据驱动表达 cube/model/IBL 形态）。heap 槽 = 绝对 slot（resource heap），sampler 走
+ * 数据驱动表达各管线条目形态）。heap 槽 = 绝对 slot（resource heap），sampler 走
  * **字节偏移**（sampler heap，OpTypeSampler 映射的 spec 正确字段 heapOffset，见
  * RenderPipeline 内注释）——换算（slot × descriptorSize）在调用点（ShaderRegistry）做。
  */
@@ -889,7 +889,7 @@ export class RenderPipeline {
 	 * 任一份 SPV 解析失败 ⟹ 退回全烘（= 批 M 之前的行为，恒正确）+ warn 点名条目。
 	 * 方向不变的红线：「SPV 声明了却无 mapping」是 VVL 错误——所以过滤只敢滤「没声明的」，
 	 * 声明了的一定向烘（两侧同向约束见 ShaderRegistry 各 add*Entry 注释）。
-	 * bindings.textured 缺省 = cube 形态（2 条目：binding 0/1）。
+	 * bindings.textured 缺省 = 非 textured 形态（2 条目：binding 0/1；旧内建几何条目已删）。
 	 * textured=true = 模型形态（3 条目，Phase 3）：binding 1 → SAMPLED_IMAGE 描述符槽
 	 *（resource heap，slotTexture），binding 2 → sampler heap 槽（OpTypeSampler 映射，
 	 * heapOffset 字节偏移——独立 sampler 的 spec 正确字段，见下方注释；

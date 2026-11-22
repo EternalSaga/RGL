@@ -417,7 +417,7 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 // uploadModelTextures 返回，上传顺序 = primitive 顺序）。
 // Phase 2 无层级嵌套：node 变换在 gltf_loader 里已扁平化为 translation，world = local。
 // 包围球经 Bounds 组件进 registry，由 boundsSystem 聚合进 SceneBounds（自适应 near/far，
-// 见 ecs.cppm）——内建几何同理（registerBuiltinCube 挂自己的 Bounds，自动纳入聚合）。
+// 见 ecs.cppm）。
 // 批次 2：材质资产注册（按 glTF materialIndex 去重，-1 = 无材质 → 默认材质）+ MaterialRef
 // 真引用（E5.3）——材质身份（baseColor/textureId/alphaMode）收敛进资产表，纹理→primitive
 entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,

@@ -45,8 +45,9 @@
   这一行，不能只留注释。
 - **AO 的施加点**：归 `configs/runtime.lua` 的 `ao.mode`（图形态，2026-11-06 从
   `ao.in_lighting` 改过来的，原因见债-184）。它不是"强度"，不进 sidecar。
-- **引擎全局调参**：`taa.*`、`spin*`、`cube`、`pipelines`、`deferred_styles` /
+- **引擎全局调参**：`taa.*`、`spin*`、`pipelines`、`deferred_styles` /
   `transparent_styles`、`entities`、点光数组 `lights`、相机（`configs/camera.lua`）。
+  （`cube` 键已随内建 cube 子系统删除；地面/盒子用场景档里的 proc_* 预设。）
   其中四类的归位见 §7。
 - **QA 验证配置**：`qa/configs/*/scene.lua` 各自写着自己的 environment / light / exposure /
   ao，它们靠 B2 继续生效（本批不需要改任何一份 QA 配置，也不改 `configs/` 副本）。

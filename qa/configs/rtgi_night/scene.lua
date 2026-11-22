@@ -1,5 +1,5 @@
 -- 场景配置（启动时加载，字段均可选，缺省回落默认值）
--- model 为空字符串 = 不加载模型，仅渲染 cube
+-- model 是旧兼容字段：空字符串 = 不加载模型（场景由 entities 决定）
 -- pipelines 每条: name（管线表条目名）+ mesh/frag 的 SPV 相对路径（相对 build/rgl/）
 return {
     -- model = "models/grass_variations.glb",  -- 快速排查模型（4 primitive / 1 张内嵌 PNG，全 BLEND）
@@ -10,8 +10,8 @@ return {
                                            -- 登记）全在同名 sidecar models/bistro_exterior.rgl.lua，
                                            -- 本文件不抄（抄一份 = 第二个会漂的副本，债-161）
 
-    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
-    -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
+    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖旧 model 字段；
+    -- 缺省 = 由旧字段合成）。type = "model"（file 必填）| "proc_*" | "aa_target"；
     -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity。
     -- scale = **实例缩放**（债-161 批 B 归位）：bistro 的厘米单位修正不是实例属性，
     -- 住 models/bistro_exterior.rgl.lua 的 asset.unitScale = 0.01，两者经 applyUnitScale 相乘
@@ -20,8 +20,8 @@ return {
         { type = "model", file = "models/bistro_exterior.glb" },
     },
 
-    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖 model/cube 旧字段；
-    -- 缺省 = 由旧字段合成，行为不变）。type = "model"（file 必填）| "cube"；
+    -- Phase 6 批次 5：entities 列表（非空 = 权威场景构成，覆盖旧 model 字段；
+    -- 缺省 = 由旧字段合成）。type = "model"（file 必填）| "proc_*" | "aa_target"；
     -- position/rotation(欧拉角度 X→Y→Z)/scale(均匀) 全可选，缺省 identity
     -- entities = {
     --     { type = "model", file = "models/kyoto_fushimi_inari_taisha_temple.glb" },
@@ -66,10 +66,11 @@ return {
     -- 4K 黑屏 UAF 复验（2026-08-28）：真实 4K 纹理（非合成 TEXTURE_FORCE_SIZE）+ 目标 <2048（llm 1280x720）
     -- = §十 4K 黑屏的精确配置；master（TexturePool 生命周期已修）上复跑，黑 = 独立内核问题，正常 = §十 定性改写为 UAF
     -- model = "models/transparent.glb",  -- Phase 5 透明排序测试（无纹理，4 primitive：2 OPAQUE + 2 BLEND α=0.25）
-    -- ── 管线规格 / 两族风格表：材质接线收敛刀 2，回落 defaultSceneConfig() 的 9 条 ──────
-    -- pipelines / deferred_styles / transparent_styles 原四段（cube+3 变体、各 3 格）删去，
-    -- 值与 defaultSceneConfig() 逐字相同 ⟹ 逐位不变。工厂档改从同目录 material_wiring.lua
-    -- 覆盖（见 configs/scene.lua），这些 qa 冻结档无接线档 → 回落 C++ 默认，仍是 9 条完整规格。
+    -- ── 管线规格 / 两族风格表：材质接线收敛刀 2，回落 defaultSceneConfig() 的 3 条规格 ──────
+    -- pipelines / deferred_styles / transparent_styles 原四段（内建几何变体 + 两族各 3 格）已删除；
+    -- 现值 = deferred_geometry / transparent / transparent_unlit，deferred 风格表空、透明仅 unlit 一格。
+    -- 权威来源 = configs/material_wiring.lua 与 defaultSceneConfig()（见 configs/scene.lua）；
+    -- 这些 qa 冻结档无接线档 → 回落 C++ 默认。
     -- kMeshFragSpecs 回落词表已随刀 2.2 删除：所有路径都从 cfg.pipelines 拿到全规格。
 
     -- Phase 5.5 环境 cubemap（缺段 = 不启用）。faces 按 Vulkan 层序 0-5 = (+X,−X,+Y,−Y,+Z,−Z)
@@ -130,7 +131,6 @@ return {
     --    motion-vector A/B（dt 累积的 `spin=true` 跨进程不可复现）。
     spin_frame_angle = 0.0,
     spin_axis = { 0.5, 1.0, 0.0 },
-    cube = false,  -- 是否渲染硬编码 cube（Phase 1 遗留，原点 ±0.5，与模型互穿时建议关掉）
     exposure = 4.0,  -- tonemap 曝光（ACES 前线性倍率，缺省 1.0 = 直通）。2026-09-29：1.2→1.0。
                      -- env 从 0.2 抬到 1.0 后画面整体亮度本就上来，曝光回到中性 1.0，
                      -- 避免双重提亮把全图推到过曝区（饱和像素 0.78%→0.26%）。

@@ -27,9 +27,9 @@ namespace {
 /**
  * 顶点 position 的采样格式。
  *
- * 两种引擎顶点布局（`ModelVertex` 48B / `RGL::Vertex` 24B）的 position 都在偏移 0、都是 `float3`
- * （前者由反射生成物 `model_types_generated` 的逐字段 `static_assert` 保证），所以 BLAS 直吃现有
- * 顶点池、**不需要**为 RT 另建 position-only 副本（`tests/test_rt_assembly.cppm` 的 Q6 读数）。
+ * 引擎顶点布局只有 `ModelVertex`（48B）：position 在偏移 0、是 `float3`（反射生成物
+ * `model_types_generated` 的逐字段 `static_assert` 保证），所以 BLAS 直吃现有顶点池、
+ * **不需要**为 RT 另建 position-only 副本（`tests/test_rt_assembly.cppm` 的 Q6 读数）。
  */
 constexpr vk::Format kPositionFormat = vk::Format::eR32G32B32Sfloat;
 
@@ -51,7 +51,7 @@ vk::AccelerationStructureGeometryKHR makeTrianglesGeometry(const BlasInput& inpu
 	tri.maxVertex = input.vertexCount - 1u;
 	tri.transformData.deviceAddress = 0;  // 无 per-geometry 变换（实例变换是批 2 TLAS 的事）
 	if (input.indexAddress != 0u) {
-		tri.indexType = vk::IndexType::eUint32;  // 引擎内建几何的索引口径（cubeIndices = uint32）
+		tri.indexType = vk::IndexType::eUint32;  // 通用索引几何口径（uint32 元素）
 		tri.indexData.deviceAddress = input.indexAddress;
 	} else {
 		// 去索引：indexType **必须**显式写 eNoneKHR。hpp 的默认成员初值是 eUint16，留默认 = 声明了
@@ -83,7 +83,7 @@ vk::AccelerationStructureBuildGeometryInfoKHR makeBuildInfo(
 }
 
 /**
- * 三角形数：带索引看索引、去索引看顶点（与引擎两侧同口径：`cubeIndices.size() / 3`、gltf 的
+ * 三角形数：带索引看索引、去索引看顶点（输入自带两条计数，不按对方反推；gltf 侧口径 =
  * `triangleCount = vertices.size() / 3`）。
  * @param input 几何输入
  * @return primitive 数（同时是 `getBuildSizes` 的 maxPrimitiveCount 与构建 range 的 primitiveCount）

@@ -24,7 +24,6 @@ return {
         ambient = { 0.0, 0.0, 0.0 },
     },
     spin = false,               -- 🔴 承重：转起来 ⟹ 四个判据区的像素坐标逐帧漂，闭式作废
-    cube = false,
     exposure = 1.0,             -- 🔴 承重：ACES 前的线性倍率取中性，闭式里少一个未知量
     ao = { strength = 0.0 },    -- 🔴 承重：AO 在 tonemap pass 里乘**全部**像素（含透明段
                                 -- 写的那部分，透明排在 ao 之前），strength=0 才是位级恒等

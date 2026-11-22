@@ -28,7 +28,6 @@ return {
     },
 
     spin = false,          -- 静态场景：两臂同帧同机位，cov 才只差阴影项
-    cube = false,
     exposure = 1.0,
     ao = { strength = 0.0 },  -- AO 与阴影项相乘会污染 cov 比值；关掉（两臂同乘也不行，会摊薄）
 }

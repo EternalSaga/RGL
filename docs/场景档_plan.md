@@ -183,7 +183,8 @@ configs/
 | `environment` / `light` / `exposure` / `ao.strength` | ❌ 仍走 sidecar | 「这份资产在场时默认多亮」是资产默认，可被全局显式键压过 |
 | `taa.*` / `ao.mode` / `meshlet.*` / `rtgi.*` | ❌ 仍走 runtime.lua | 图形态与引擎全局调参，与场景无关 |
 | `pipelines` / 风格表 / `material_wiring.lua` | ❌ 已收敛 | 材质接线唯一真相源，不随场景分叉 |
-| `physics.script` / `cube` | ❌ 暂不动 | 演示/物理脚本是另一条线；真需要时再裁决 |
+| `physics.script` | ❌ 暂不动 | 演示/物理脚本是另一条线；真需要时再裁决 |
+| `cube` | ✅ 已删除 | 内建 cube 子系统已删；地面/盒子用 `proc_ground` / `proc_box` / `proc_sphere`，场景档里写 `type="cube"` 加载期报错 |
 
 ### 3.3 太阳与点光的分工
 

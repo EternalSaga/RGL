@@ -46,7 +46,7 @@ module;
  *  - ⚠ 门关恒等与组合两条对以上四种 toRelative 变异**都不红**，这是设计如此：原点为 0 时
  *    错序也是恒等、组合两侧用同一实现自比恒等。抓住它们的是上面「顺序承重」与「只动平移列」
  *    两条，别把恒等/组合当成防变异的判据。
- *  - 生产点（model_importer_impl / builtin_geometry_impl 的 absolute 填法）**无单测覆盖**
+ *  - 生产点（model_importer_impl 的 absolute 填法；原内建几何那处已随 cube 删除）**无单测覆盖**
  *    （设备层，just test 不跑）——守它的是出厂默认态截图锚 efa70587dc869e66…：
  *    实测「逐图元忘复合根位姿」（absolute = dmat4(local)）→ 截图变 a8d51f31…（红）。
  */
@@ -491,8 +491,8 @@ TEST_CASE("toRelative 只动平移列：c0/c1/c2 与 c3.w 逐位不变（四列�
 
 TEST_CASE("绝对层提升无损：glm::mat4(glm::dmat4(m)) 逐位等于 m（生产点填法的根据）") {
 	// 期望值出处 = IEEE 闭式事实：float→double 是精确的单射，double→float 就近舍入回原值
-	// ⟹ 往返逐位不变。这就是批 3 第一刀三个生产点（model_importer_impl 两处 /
-	// builtin_geometry_impl 一处）「absolute = dmat4(现有 float 值)、world = mat4(absolute)」
+	// ⟹ 往返逐位不变。这就是批 3 第一刀生产点（model_importer_impl；原内建几何那处已随
+	// cube 删除）「absolute = dmat4(现有 float 值)、world = mat4(absolute)」
 	// 能逐位不变的全部理由。随机 float 矩阵（写死种子），量级拉到 1e6 档。
 	Lcg rng(0x1055E000u);  // 写死种子
 	for (int i = 0; i < 300; ++i) {

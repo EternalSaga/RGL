@@ -34,7 +34,7 @@ namespace RGL {
  * 取代原 vkrenderer.cppm 里写死的 SPV 文件名）。
  */
 export struct PipelineSpec {
-	std::string name;    // "cube" / "model"
+	std::string name;    // 条目名（如 "deferred_geometry" / "model"）
 	std::string meshSpv; // mesh shader SPV 相对路径
 	std::string fragSpv; // fragment shader SPV 相对路径
 	/** task stage 的 SPV 相对路径（★M-3T-a，docs/mdi_plan.md §19.16）。

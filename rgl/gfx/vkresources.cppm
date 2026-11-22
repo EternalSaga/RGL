@@ -107,8 +107,8 @@ export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t c
  * Resources→ShaderRegistry→Renderer，见 main_impl.cppm）：持有 VmaAllocatorRAII + 深度图/
  * view + 两个 descriptor heap（resource / sampler，VK_EXT_descriptor_heap）。
  * **内核不认识任何内容**（架构债务 1+2 重构）：
- * 构造期不创建任何内容资产——几何（内建 cube / gltf 模型）、纹理、RT 采样槽全部由
- * 内容层（builtin_geometry / model_importer / texture_pool / ShaderRegistry）经
+ * 构造期不创建任何内容资产——几何（gltf 模型 / proc_* 内存合成模型）、纹理、RT 采样槽全部由
+ * 内容层（model_importer / texture_pool / ShaderRegistry）经
  * allocSlot 按用途段领取。已拆出的寄生职责各有服务（架构债务续账 2026-09-19）：
  * SceneData buffer → SceneDataService（scene_data）、共享 sampler + mip-gen 供给 →
  * SamplerLibrary（sampler_library）、env/IBL/sky sampler/EnvPrefilter →
@@ -582,8 +582,8 @@ export class Resources {
 	vk::DeviceSize getSamplerReservedRangeSize() const { return samplerHeap.getReservedSlots() * samplerHeap.getDescriptorSize(); }
 
 	/** @return VMA 分配器引用（非 const 重载，与上方 const 重载同一对象）；内容层上传
-	 * 路径经它创建 buffer/image（builtin_geometry / model_importer / texture_upload /
-	 * gpu_canary / Renderer staging）。 */
+	 * 路径经它创建 buffer/image（model_importer / texture_upload / gpu_canary /
+	 * Renderer staging）。 */
 	/**
 	 * 分用途段 slot 分配器：每个 SlotSegment 在 descriptor heap 内拥有独立连续段，
 	 * 段内**归还者优先（最小号优先，确定性）**，无归还则段内单调分配（= 旧行为逐位不变）；
@@ -769,10 +769,9 @@ export class Resources {
 
 	/**
 	 * 创建 resource descriptor heap。容量 = reserved + 三个用户段容量之和。用户槽位 =
-	 * allocSlot 按用途段分配：几何段（内建几何 + 模型顶点块，AssetTable::geometrySlotCount
+	 * allocSlot 按用途段分配：几何段（模型顶点块，AssetTable::geometrySlotCount
 	 * 计数）→ 纹理段（首槽 = 白，texture_pool.cppm）→ 运行时段（scene data / RT 采样槽 /
-	 * mip-gen / env-prefilter / cull）。内核不预留任何具体资产专属槽位，只按用途划分段
-	 * （架构债务 1：cube 归还 builtin_geometry）。
+	 * mip-gen / env-prefilter / cull）。内核不预留任何具体资产专属槽位，只按用途划分段。
 	 * @return VmaDescriptorHeap（步长 = max(buffer, image) descriptorSize，运行时查询，
 	 *   见 impl）；底层 buffer 创建失败 = VMASuccessFailed
 	 */

@@ -140,7 +140,6 @@ return {
         ambient = { 0.06, 0.06, 0.07 },   -- ← 与 analytic 的差异 ②（平环境光项，非零）
     },
     spin = false,     -- 静止：差分判据要的是"两次渲染只差那一枚球"，场景自己在转就全废了
-    cube = false,     -- 不要内建 cube（它是历史资产、绕序**朝内**，混进来会被读成"预设坏了"）
     exposure = 1.0,
     ao = { strength = 0.0 },   -- ← 与 analytic 的差异 ③；施加点随通道定（出厂 ssao 档 = SSAO 只乘 IBL 漫反射，docs/rtgi_gt_参考路径追踪.md §3.2），键在 runtime.lua `ao.mode`
 }

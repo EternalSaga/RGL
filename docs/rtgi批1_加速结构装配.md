@@ -80,7 +80,7 @@
 | Q5 | 背面剔除与绕序的约定 | ✅ `CULL_BACK` 剔掉的正是 CPU 模型 `dot(cross(e1,e2),dir) > 0` 判出的那一面（从 −z 侧朝 +z 打面向 +z 的 quad）。不剔时正/背面**都**命中，剔背面后正面仍命中、背面掉。绕序约定与"从 +z 看逆时针 = 面向 +z"一致 |
 | Q6 | BLAS 直吃 48B 交错 stride | ✅ 通。`pIndexData = nullptr` + `vertexStride = 48` + `vertexFormat = R32G32B32_SFLOAT` ⟹ 取每顶点前 12B 当 position，normal/uv/tangent 躺在 buffer 里不被读。**不需要为 RT 另建 position-only 池**（那是债-108 的形态，与 RT 无关） |
 | Q7 | 退化三角形 | ✅ **TC8 已测**：0/4 条射线命中（两条精确打在退化三角形的线段/点上），构建 VVL 零 error。**且这不是本机行为**——规范 `acceleration-structure-degenerate-prims` 原文 "Degenerate triangles do not generate any intersections."，其对"退化"的定义按**分量重合**给（TC8 的两枚各命中定义一种）⟹ **5b 装配不需要过滤退化三角形**。🔴 但规范只豁免**精确**退化：**近退化薄片照常求交**（TC8 的锚点 = 面积 4e-4 的三角形被命中，是它的存在性证明）⟹ 别把这条读成"简化产物无害"，病态法向要由 GI 侧兜 |
-| Q8 | 索引化几何（引擎内建 cube 那种带索引的）能不能进 BLAS、命中事实变不变 | ✅ 能，且与去索引版**逐字段相同**（含 `primitiveIndex` 与重心坐标的语义都没变）。`as` / `scratch` 与去索引版**逐字节相同** ⟹ RT 不构成"继续为 RT 保留去索引展开的那份顶点"的理由。三件引擎侧事实与三条变异实测 → §2d |
+| Q8 | 索引化几何（当年引擎内建 cube 那种带索引的，该子系统已删）能不能进 BLAS、命中事实变不变 | ✅ 能，且与去索引版**逐字段相同**（含 `primitiveIndex` 与重心坐标的语义都没变）。`as` / `scratch` 与去索引版**逐字节相同** ⟹ RT 不构成"继续为 RT 保留去索引展开的那份顶点"的理由。三件引擎侧事实与三条变异实测 → §2d |
 
 ### 2b. 三条"不查就会重踩"的环境事实
 
@@ -129,18 +129,19 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
 
 ### 2d. 刀 3b-0 的实测答案（索引化几何，2026-10-27，本机同型号）
 
-**为什么这一刀要做**：引擎的内建几何（cube）是**带索引**的（`AssetTable::addIndexedMesh`），而刀 1
-的 BLAS 走的是"无索引 + 48B 交错步长"（glTF 加载期已把索引展开掉）。加速结构真要进引擎，索引化那条
-路是必经的，不是可选。这一刀只在测试里量，引擎侧零改动。
+**为什么这一刀要做**：当时引擎的内建几何（cube，已随该子系统删除）是**带索引**的
+（`AssetTable::addIndexedMesh` 也一并删除），而刀 1 的 BLAS 走的是"无索引 + 48B 交错步长"
+（glTF 加载期已把索引展开掉）。加速结构真要进引擎，索引化那条路是必经的，不是可选。
+这一刀只在测试里量，引擎侧零改动；下面三件引擎侧事实按当年的实测保留为探针契约。
 
 先量清三件引擎侧的事实（探针照它们建，不照"通常是 uint16"猜）：
 
-| 事实 | 读数 | 出处（三处互证） |
+| 事实 | 读数 | 出处（当年三处互证；内建几何源码已删，现由测试夹具保留口径） |
 |---|---|---|
-| 索引元素类型 | **`uint32_t`** | 数据源 `rgl/cube.cppm:43` 的 `std::vector<uint32_t> cubeIndices`（36 个索引）；上传按 `sizeof(uint32_t)` 算字节 `rgl/builtin_geometry_impl.cppm:107-108`；消费侧从 `ByteAddressBuffer` 按 `*4` 的**字节**步长 Load `rgl/shaders/cube.mesh.slang:28` |
-| 索引 buffer 的 usage | `eShaderDeviceAddress \| eStorageBuffer` —— 索引**不是**光栅管线的顶点输入，而是 mesh shader 自己读、自己 gather 顶点的普通 storage buffer（全仓 `rgl/*.cppm` grep 不到 `eIndexBuffer`） | `rgl/builtin_geometry_impl.cppm:44-45`（顶点与索引共用同一个 `makeGeometryBuffer`）；绑定面 `rgl/shaders/types.slang:19-20`（binding 1 = `indexBuffer`）+ `rgl/shader.cppm:553`（`slotIndex` = binding 1）+ `rgl/shader_registry_impl.cppm:454`（cube 条目回填索引槽） |
-| indexed mesh 的 `triangleCount` 口径 | **索引数 / 3**（cube：36 → 12 三角形）。`indexBuffer` / `indexHeapSlot` 是 `std::optional`，模型那两条恒 `nullopt`；`vertexOffset` 对 cube 恒 0、`groupCount` 恒 1 | `rgl/builtin_geometry_impl.cppm:126`、`rgl/asset_table.cppm:206-211`（`addIndexedMesh` 的字段顺序）、`rgl/gltf_loader.cppm:20`（模型侧 `triangleCount = vertices.size() / 3`，同一个"除以 3"口径） |
-| 内建几何一共几枚 | **1 枚**（cube）：8 顶点 / 36 索引 / 12 三角形。每个场景至多上传一次（`out.cubeAsset` 已存在就跳过） | `rgl/cube.cppm:18-50`、`rgl/main_assets.cppm:275-282` |
+| 索引元素类型 | **`uint32_t`** | 现由 `tests/test_rt_assembly.cppm` 的 `kQuadIndices`（`uint32_t`）夹具承载；当年三处互证 = 数据源（36 个索引）/ 上传按 `sizeof(uint32_t)` 算字节 / 消费侧从 `ByteAddressBuffer` 按 `*4` 的**字节**步长 Load |
+| 索引 buffer 的 usage | `eShaderDeviceAddress \| eStorageBuffer` —— 索引**不是**光栅管线的顶点输入，而是 mesh shader 自己读、自己 gather 顶点的普通 storage buffer（全仓 `rgl/*.cppm` grep 不到 `eIndexBuffer`） | 当年内建几何的 `makeGeometryBuffer` 只给这两个 usage；绑定面 `rgl/shader.cppm:553`（`slotIndex` = binding 1）+ 当年 cube 条目的索引槽回填；相关源码已随 cube 删除 |
+| indexed mesh 的 `triangleCount` 口径 | **索引数 / 3**（当年 cube：36 → 12 三角形）。`indexBuffer` / `indexHeapSlot` 仍是 `std::optional`，模型那两条恒 `nullopt` | `rgl/gltf_loader.cppm:20`（模型侧 `triangleCount = vertices.size() / 3`，同一个"除以 3"口径）；带索引上传路径已随 cube 删除 |
+| 内建几何一共几枚 | **0 枚**（cube 已删除）：现网实体一律走模型 / proc_* 预设的去索引路；当年的 8 顶点 / 36 索引 / 12 三角形几何仅作为 `tests/test_procedural_geometry.cppm` 的朝内阳性锚点内联保留 | 夹具内联于测试文件 |
 
 探针侧的读数（`tests/test_rt_assembly.cppm` TC7；4 个不同顶点 + 6 个 `uint32` 索引摆出的两个三角形，
 与去索引版的 6 顶点**逐点相同**——索引版的顶点就是去索引版数组的成员，TC7 里当场回读自证）：
@@ -307,14 +308,15 @@ VVL error 行数 = 0**。
 同时记清判据 ③ 的边界：它钉的是**手性不翻号**，不是"没有接缝"。球面参数化到 UV 方块必然有接缝
 （UV 不连续是固有代价），会坏命中着色的是两种手性混在一份网格里。把"没有接缝"写成判据会是错的。
 
-🔴 **阳性锚点用的是本仓自己的已知坏样本**：同一个绕序检查喂给 `rgl/cube.cppm` 的真实索引必须判为
-**朝内**（其文件头自述实测 `dot(cross(B−A,C−A),重心) ≡ −0.5`，`test_cube_geometry.cppm` 钉住了）。
-一个连已知坏样本都不红的检查就是恒真的。顺带把"若哪天有人翻转 cube 索引"这条也钉住——那会动
-光栅结果与截图基线，本条会先喊。
+🔴 **阳性锚点用的是当年本仓自己的已知坏样本**：同一个绕序检查喂给一份**内联在测试里**的立方体
+索引（内建 cube 当年的真实几何，8 角 ±0.5 / 36 索引）必须判为**朝内**（实测
+`dot(cross(B−A,C−A),重心) ≡ −0.5`，现由 `tests/test_procedural_geometry.cppm` 钉住）。
+一个连已知坏样本都不红的检查就是恒真的。内建 cube 子系统已删，夹具随判据留在测试里。
 
-⚠ **cube 的朝内绕序对光追是障碍，不是"当前无害"**：它现在靠 opaque 段 `cullMode = eNone` 豁免，
+⚠ **当年 cube 的朝内绕序对光追是障碍，不是"当前无害"**：它靠 opaque 段 `cullMode = eNone` 豁免，
 而光追没有这个豁免（开剔除则从外面看全是背面 ⟹ 物体消失；不开则几何法向朝内 ⟹ GI 用错半球）。
-`cube.cppm` 文件头写明翻转索引会动光栅基线、属独立决策 ⟹ **本批不动它**，程序化几何另写一份朝外的。
+翻转那批索引会动光栅基线、属独立决策 ⟹ **本批不动它**，程序化几何另写一份朝外的。立方体已删，
+这条现在是"为什么程序化几何必须自带朝外判据"的历史理由。
 
 **六条变异 D1…D6 全红**（每条还原后重跑基线全绿）。⚠ D5 第一版直接把第二支三角形删掉 ⟹ `v3`
 未使用 ⟹ 拿到的是 `-Werror=unused-variable` 的 BUILD FAILED 而不是判据红——**本仓第三次踩这个坑**，
@@ -461,9 +463,9 @@ SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_abso
    （出处 `Vulkan-Docs/chapters/commonvalidity/build_acceleration_structure_device_common.adoc:29-36`）：
    `triangles.vertexData` / `indexData` / `transformData` / `aabbs.data` / `instances.data`
    **的来源 buffer 必须带 `VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR`**。
-   而 `builtin_geometry_impl.cppm:44` 的 `makeGeometryBuffer` 只给 `eShaderDeviceAddress | eStorageBuffer`
+   而当年内建几何的 `makeGeometryBuffer` 只给 `eShaderDeviceAddress | eStorageBuffer`
    ⟹ **不能直接把引擎几何 buffer 喂给 BLAS**。（夹具头注释早就记了这条，本轮补上了 VUID 号。）
-   改法：`makeGeometryBuffer` 在门开时多挂这个位——它是 buffer usage，不是设备特性，门关时不出现。
+   改法（当年的）：几何 buffer 创建处在门开时多挂这个位——它是 buffer usage，不是设备特性，门关时不出现。
 2. ✅ **入口点不必手写 PFN 表**（与刀 1 的环境事实②不冲突，那条说的是"不经 loader 导出"，
    而 hpp dispatcher 正是解决办法）：vcpkg 头**声明了** AS——`vulkan_core.h` 有
    `vkCreateAccelerationStructureKHR`，`vulkan_raii.hpp` 有 `createAccelerationStructureKHR`（4 处）。
@@ -473,8 +475,8 @@ SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_abso
    ⟹ ray flags 仍只能用 slang 侧实测的数值（`CULL_BACK = 0x10`，见 §2b 环境事实①）。
 3. ⚠ **枚举名是 `eBottomLevel`，不是 `eBottomLevelKHR`**（`vulkan_enums.hpp:7460`）。照 C 名加后缀
    会编不过——而这是那种会浪费一轮 4 分钟构建编译周期的错。
-4. **分层归属**：`builtin_geometry` 在 `RGL_SCENE_MODULE_SOURCES`；新的 AS 装配模块要 VkDevice
-   ⟹ 属 **rlgfx**（`RGL_GFX_MODULE_SOURCES`），rlscene 的 builtin_geometry 向下 import 它。
+4. **分层归属**：当年的内建几何模块在 `RGL_SCENE_MODULE_SOURCES`（已随 cube 删除）；新的 AS 装配模块要 VkDevice
+   ⟹ 属 **rlgfx**（`RGL_GFX_MODULE_SOURCES`），rlscene 侧几何消费者向下 import 它。
    归属完整性闸门会在 configure 期点名漏登记。
 5. **`rtgiOn` 目前是 `DeviceContext` 私有成员、无公开读法**。§6b 写过"别为测试加 getter（那是
    预留接口，加了就是死代码）"——**现在前提变了**：5b 有两个真消费者（几何 buffer 要不要挂 usage
