@@ -420,9 +420,9 @@ class GenStruct:
 def _parse_generated(rel: str) -> tuple[dict, list[Warning]]:
     """解析生成物 → {structs: {名: GenStruct}, consts: {名: (值, 行)}}。
 
-    生成物**可以合法为空**（`types_generated.cppm`：types_schema 只登记不带 heapSlotOffset
-    的 descriptorSlots，模板因此不发任何 struct/constexpr）。空是不是失效由调用方按
-    `expects_output` 判，本函数不越权。
+    本函数只解析、不裁决：旧说法「生成物可以合法为空（types_generated.cppm）」随债-26
+    落地已删除——该生成物现在发射 RGL::Vertex。schema 没声明任何发射内容时生成物本来就
+    没有 struct/constexpr，是否失效由调用方按 `expects_output` 判。
     """
     ws: list[Warning] = []
     raw = read_text(Path(ROOT) / rel)

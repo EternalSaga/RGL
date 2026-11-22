@@ -1,6 +1,6 @@
 # reflection input hashes — regenerate with: just reflect
 fef42a9140ddaf3d94c17a35f786de989536d5a2  rgl/shaders/types.slang
-5fee1816fdd533fa2301abd9377a0693c3abb502  rgl/shaders/types_schema.lua
+022efd9bdb65b3ce2d5a7433e44eff534dae83dd  rgl/shaders/types_schema.lua
 65fe9b3d834a6da847ee4b66b71c5334dcca550b  tools/templates/types_cppm.inja
 e438278edb271b85a6646ba82c83f7bc9eb51e62  rgl/shaders/model.slang
 c0d0fc4fbfe2ed9e7fe6c8aa6f649d78e82695fc  rgl/shaders/model_schema.lua

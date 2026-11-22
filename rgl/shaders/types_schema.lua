@@ -20,4 +20,21 @@ return {
         { name = "vertexBuffer", index = 0, shape = "byteAddressBuffer" },
         { name = "indexBuffer",  index = 1, shape = "byteAddressBuffer" },
     },
+
+    -- 顶点布局契约（reflection_tool 的 Slang C API 反射会对本表逐条交叉校验
+    -- validateSlangVertexLayout：name / size(stride) / 字段数 / 字段顺序 / 字段名 /
+    -- 类型 / offset 必须与 types.slang::Vertex 完全一致，改 schema 去迁就校验器是错的方向）。
+    -- 单一真相源链：types.slang::Vertex（shader 侧字节布局）↔ 本表（schema 声明 + 期望值）
+    -- ↔ generated/types_generated.cppm::RGL::Vertex（CPU 侧类型）。CPU 侧消费方
+    --（rgl/base/cube.cppm）只 import 生成物，**不许再手抄一份同名 struct**。
+    vertexLayouts = {
+        {
+            name = "Vertex",
+            stride = 24,
+            attributes = {
+                { name = "position", type = "vec3", offset = 0 },
+                { name = "color",    type = "vec3", offset = 12 },
+            },
+        },
+    },
 }

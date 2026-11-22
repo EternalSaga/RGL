@@ -8,6 +8,13 @@ import rlstd;
 
 namespace RGL {
 
+    export struct Vertex {
+        glm::vec3 position;
+        glm::vec3 color;
+    };
+    static_assert(sizeof(Vertex) == 24, "Size of C++ struct Vertex does not match shader reflection!");
+    static_assert(offsetof(Vertex, color) == 12, "Field Vertex.color offset does not match shader reflection (scalar layout drift!)");
+
 
 
 

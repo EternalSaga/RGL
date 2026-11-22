@@ -3,16 +3,15 @@ export module cube;
 
 import rlstd;
 
-namespace RGL {
+// `Vertex` 的单一真相源 = types.slang::Vertex → types_schema.lua → generated/types_generated.cppm，
+// CPU 侧不许再手抄同名 struct（手抄一份 = 两份布局，shader 改了它不红）。
+// 这里用 **export import** 而非普通 import + 让三个消费者各补一条 import 边：cubeVertices 的
+// 元素类型就是生成物的 RGL::Vertex，re-export 让既有 `import cube;` 的消费者
+//（builtin_geometry_impl / test_cube_geometry / test_procedural_geometry）零改动继续看见该类型。
+// 先例 = rtgi_probe.cppm / features.cppm / gpu_cull.cppm 的 `export import *_generated;`。
+export import types_generated;
 
-/**
- * 内建几何顶点（position + color，24 字节；无法线/UV，供 builtin_geometry 上传
- * cube 等程序化几何资产使用）。
- */
-export struct Vertex {
-	float position[3];
-	float color[3];
-};
+namespace RGL {
 
 /** 立方体 8 角顶点（±0.5 范围），各顶点带可区分 RGB 色（R/G/B/Y/M/C/W/K）便于识别面。 */
 export const std::vector<Vertex> cubeVertices = {

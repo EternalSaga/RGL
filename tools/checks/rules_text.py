@@ -1617,8 +1617,8 @@ def _generated_struct_fields() -> tuple[dict[str, list[str]], str | None]:
     """类型名单真相源 = **生成物本体** → ({struct 名: 字段声明序}, 失效原因)。
 
     名单不抄进 config 也不抄进规则（抄名单反模式：34 个名字抄一份 = 反射管线加一个 struct
-    就静默漏一个）。`types_generated.cppm` 是债-26 的空模块（0 个 struct）——**按目录聚合**，
-    只要整个目录解析出 ≥1 个就不出声，单文件 0 个不是失效形态。
+    就静默漏一个）。任一生成物解析出 **0 个** `export struct` = 失效（空跑），单文件与目录
+    两级都出声——旧特例「types_generated 是空模块」随债-26 落地已删除。
     """
     base = Path(ROOT) / GENERATED_TRUTH_DIR
     if not base.is_dir():
@@ -1630,6 +1630,7 @@ def _generated_struct_fields() -> tuple[dict[str, list[str]], str | None]:
         if src is None:
             continue
         src = strip_comments(src)
+        file_structs = 0
         for m in re.finditer(GENERATED_STRUCT_RE, src):
             body = _brace_body(src, m.end() - 1)
             names: list[str] = []
@@ -1638,6 +1639,11 @@ def _generated_struct_fields() -> tuple[dict[str, list[str]], str | None]:
                 if fm:
                     names.append(fm.group(1))
             fields[m.group(1)] = names
+            file_structs += 1
+        if file_structs == 0:
+            return {}, (f"生成物 {rel_posix(path)} 解析出 **0 个** `export struct`"
+                        "（生成物形态变了 / 反射管线空跑？同步改 tools/checks/config.py 的 "
+                        "GENERATED_STRUCT_RE，别让它静默空跑）")
     if not fields:
         return {}, (f"{GENERATED_TRUTH_DIR}/*.cppm 里解析出 **0 个** `export struct`"
                     f"（生成物形态变了？同步改 tools/checks/config.py 的 GENERATED_STRUCT_RE，"
@@ -1696,8 +1702,8 @@ def generated_init_checks() -> list[Warning]:
       现读，让人不用翻文件）+ 症状句。
 
     ## 失效必须出声（"没数不是零警告"）
-    - 生成物目录读不到 / 整个目录解析出 **0 个 struct** ⟹ ERROR「本次未做任何对账」。
-      （单文件 0 个不算失效：`types_generated.cppm` 是债-26 的空模块。）
+    - 生成物目录读不到 / 任一单文件解析出 **0 个 struct** / 整个目录 0 个 ⟹ ERROR
+      「本次未做任何对账」（旧特例「types_generated 是空模块」随债-26 落地已删除）。
     - 扫描面为空 ⟹ 同上。
     - 基线文件缺失 / 顶层或 `files` 不是对象 / 值非整数 ⟹ ERROR 点名基线文件。
     - 覆盖面读数每次构建印一行（`struct N / 别名 M / 命中 K / 位置初始化 P / 基线 B`），

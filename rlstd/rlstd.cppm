@@ -37,6 +37,7 @@ module;
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -82,6 +83,7 @@ using std::cos;
 using std::cv_status;
 using std::deque;
 using std::cout;
+using std::decay_t;  // 债-26 判据：钉 cubeVertices 的 value_type 就是生成物的 Vertex
 using std::endl;
 using std::fill;
 using std::error_code;
@@ -102,6 +104,7 @@ using std::floor;
 using std::fmod;
 using std::ifstream;
 using std::invalid_argument;  // 2026-11-02 补（原始回读容器）：encodeRawImage 对未知格式 tag 抛此异常（不猜 bpp）
+using std::is_same_v;  // 债-26 判据：见上一条 decay_t
 using std::lock_guard;
 using std::logic_error;
 using std::map;
