@@ -409,6 +409,27 @@ export void emitShadowCasters(std::span<const ShadowCandidate> cands,
 export uint32_t meshletTaskCount(uint32_t clusterCount);
 
 /**
+ * 透明段 back-to-front 排序键的距离²（定义在 render_list_impl，实现侧不写 export）。导出为
+ * **可测接缝**，先例 = 同文件 `meshletTaskCount`：生产点原本内联算键，单测只能逐行转录
+ * 生产式，生产式一改就静默失守；抬成函数让判据直接吃真实现（债-135）。
+ *
+ * ## 空间契约（🔴 本函数存在的理由）
+ * `sphereCenterRelative` 是**相对渲染原点**的世界包围球心（生产点 = `cull.center` 经
+ * `modelMatrix` 变换得到的 `wc`）；`cameraAbsolute` / `originAbsolute` 是**绝对层**。唯一允许的
+ * 换空间动作 = `coordinate_rebase::toRelative(cameraAbsolute, originAbsolute)`，让球心与相机
+ * 同在相对系再相减。不许把绝对相机直接减相对球心（混空间），也不许用节点原点平移列
+ * `tf.world[3]` 代替球心（节点原点偏离几何中心的资产会排错层；同 entity 多个 primitive
+ * 的键会完全相等 ⟹ `stable_sort` 视为已序 ⟹ 层序退化成 glb 文件序）。
+ * 门关（origin = 0）下 `toRelative` 恒等，键退化为 `sphereCenterRelative − float(cameraAbsolute)`。
+ * @param sphereCenterRelative 世界包围球心（**相对渲染原点**，float 契约）
+ * @param cameraAbsolute 相机位置（**绝对层**，double）
+ * @param originAbsolute 本帧渲染原点（**绝对层**，double）
+ * @return 球心到相机的距离²（float，免 sqrt，排序单调等价）
+ */
+export float transparentSortDistanceSq(const glm::vec3& sphereCenterRelative,
+	const glm::dvec3& cameraAbsolute, const glm::dvec3& originAbsolute);
+
+/**
  * 簇化轴 ★1-a1ii-α：簇路径**影子叠加** draw 采集（实体遍历内调用，视锥剔除之后——叠加与本体
  * 同进同退）。定义在 render_list_impl（partition impl unit，实现侧不写 export）。导出为**可测
  * 接缝**（`collectShadowCasters` 同款先例）：债-105 给它加了第五枚条件（叠加段**自己的**门），

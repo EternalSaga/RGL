@@ -225,10 +225,13 @@ G 锚点退化回「首个采色 pass」→ RED（旧 7 条同时全绿，见上
 
 ### 刀3（2026-10-18 已落地）：排序合成场景 `blend_sort`，闭式四区逐字节零误差
 
-**先记一条差点让这份输入白造的事实**（量出来的，不是推断）：透明排序的代理键是 **entity 世界矩阵的
-平移列**（`render_list_impl.cppm` 的 `tf.world[3]`），而 loader 把 `node.translation` 合成进
-`prim.nodeWorld`（`gltf_loader_impl.cppm` 的 `nodeLocalTRS`）⟹ **落位必须靠 node 平移**。
-`tools/qa_scenes.py` 既有七个场景一律「几何烘世界坐标 + node identity」，照那个写法造双层场景
+**先记一条差点让这份输入白造的事实**（量出来的，不是推断）：透明排序键现在是 **世界包围球心
+（相对渲染原点）到相机的距离²**（`render_list_impl.cppm` 的 `transparentSortDistanceSq(wc,
+camera.position, origin.position)`，`wc` = `cull.center` 经 `modelMatrix` 变换；债-135 起不再用
+节点原点平移列 `tf.world[3]`）。但本合成场景的几何**以节点原点为中心**，所以在本场景里节点平移
+仍等于球心 = 排序锚；loader 把 `node.translation` 合成进 `prim.nodeWorld`（`gltf_loader_impl.cppm`
+的 `nodeLocalTRS`）⟹ **这份输入的落位仍必须靠 node 平移**。`tools/qa_scenes.py` 既有七个场景
+一律「几何烘世界坐标 + node identity」，照那个写法造双层场景
 会得到**所有图元 distanceSq 相等**的序列，而 `stable_sort` 对相等键视为已序 ⟹ 比较子 `>` 与 `<`
 给出**同一个序列**，变异根本不红，而画面还可能因作者顺序恰好正确 = 一条假绿的判据。
 为此 `Piece` 加了 `translation`（默认 `None` = 不写键），并让 harness 在算判据**之前**先断言

@@ -245,6 +245,18 @@ uint32_t meshletTaskCount(uint32_t clusterCount) {
 }
 
 /**
+ * 定义（接口声明与空间契约见 render_list.cppm）——透明段排序键的距离²。
+ * 全函数只有一次空间换算：`toRelative(cameraAbsolute, originAbsolute)` 先在 double 域减原点、
+ * 一次性收窄。球心 `wc` 由生产点算好（相对系），这里不再减原点；相机必须先换到同一相对系
+ * 再相减。门关（origin = 0）下 `toRelative` 恒等，与旧式 `float(camera)` 逐位相同。
+ */
+float transparentSortDistanceSq(const glm::vec3& sphereCenterRelative,
+	const glm::dvec3& cameraAbsolute, const glm::dvec3& originAbsolute) {
+	const glm::vec3 d = sphereCenterRelative - toRelative(cameraAbsolute, originAbsolute);
+	return glm::dot(d, d);
+}
+
+/**
  * 定义（接口声明与六条判据见 render_list.cppm）——簇化轴 ★1-a1ii-α：簇路径**影子叠加**
  * draw 采集（实体遍历内调用，视锥剔除之后 = 叠加与本体同进同退）。
  * 🔴 **判据全部在这里**（债-105）：本函数是这块逻辑唯一能无 GPU 单测的纯函数，任何一条挪回
@@ -828,14 +840,16 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 			if (!sphereInFrustum(frustum, wc, worldRadius))
 				return;
 			auto& bucket = mat.alphaModeBlend ? transparent : opaque;  // MASK 走 opaque（shader 内 discard，Phase 8 C1）
-			// world 平移列（无 per-entity 包围盒时的排序代理）；距离在 float 域算（只用于
-			// 比距离² 排序，单调等价），绝对层相机位先收窄
-			const glm::vec3 d = glm::vec3(tf.world[3]) - glm::vec3(camera.position);
+			// 债-135：排序键 = **世界包围球心 wc**（cull.center 经 modelMatrix 变换，已在相对
+			// 渲染原点系）到相机的距离²；相机经 toRelative 进同一相对系（唯一换空间入口）。
+			// 不再用节点原点平移列 tf.world[3]：原点偏离几何中心的资产（整栋楼、开着的门）
+			// 会排错层，且同 entity 的多个 BLEND primitive 共用平移列 ⟹ 键相等 ⟹ stable_sort
+			// 视为已序 ⟹ 层序退化成 glb 文件序。opaque 段的 distanceSq 不参与排序（结构同式）。
 			// 簇化轴 ★1-a1ii-β-1：opaque 段单条 draw 的构造（switch 生效时簇路径**原位**顶掉旧
 			// mesh draw，同 objectIndex / 同 pushData / 同段内位置；条件与"为什么原位" → helper）。
 			bucket.push_back(Pending{makeOpaqueCall(asset, mat, clusterTable, meshRef.objectSlot,
 				std::as_bytes(std::span<const RGL::DrawArgs>{&args, 1}), meshletInPlace),
-				glm::dot(d, d)});  // 距离²（免 sqrt，排序单调等价）
+				transparentSortDistanceSq(wc, camera.position, origin.position)});
 			// 簇化轴 ★1-a1ii-α：影子叠加 draw（视锥剔除后 = 与本体同进同退；五条发射条件 +
 			// 互斥抑制**全部在 helper 内判**，本行只搬事实 = 债-105 把「条件集中在唯一可单测的
 			// 纯函数里」这条做到底：叠加段自己的档（ctx 事实 `meshletOverlay`，配置层 =

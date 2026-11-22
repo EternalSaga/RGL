@@ -30,8 +30,10 @@ module;
  *    点名的静默错位形态）。本条不再叠一层闭式：判据 2 已经在闭式上对过账，这里重复一遍
  *    只会多一个会漂的副本。
  *  - 判据 4 的期望 = 「back-to-front 顺序只依赖相对位置」这个几何事实 + 键的 float32 舍入
- *    误差上界（闭式：2·max|d|·ULP(|绝对量|)，出处 = IEEE 的 ULP 定义）。生产式本身
- *    （`tf.world[3] − camera.position` 两项同空间）是契约，出处 = 批 4 任务书「不用改」表。
+ *    误差上界（闭式：2·max|d|·ULP(|绝对量|)，出处 = IEEE 的 ULP 定义）。键本体 =
+ *    `render_list::transparentSortDistanceSq`（世界包围球心在相对系 − `toRelative(相机, 原点)`），
+ *    本文件直接 import 真函数，不再转录生产式（债-135）；空间一致的期望 = 同一物理配置换原点
+ *    表达后顺序逐位相同。
  *
  * ## 判据 4 的实测修正（本批对任务书那张表的一条）
  * 任务书写的是「断言场景与相机一起平移 Δ 前后排序顺序逐位相同」。**这条不是无条件成立的**：
@@ -40,9 +42,9 @@ module;
  * 实测（写死种子、200 个透明体、最小键差 7.568e-3）：|Δ|≈1.4e2 时误差界 2.93e-3 < 键差 ⟹ 翻 0 对；
  * |Δ|≈1.1e5 时界 1.50 ⟹ 翻 1 对；|Δ|≈3.7e6 时界 48.0 ⟹ 翻 25 对，且**被翻的对全部**落在界内。
  * ⟹ 本文件把它拆成两条：射程内（界 < 键差）逐位相同、射程外只翻近邻对。
- * ⚠ 这不是漏改：本键**不吃渲染原点**，rebase 不会让它更坏。但它因此也**拿不到 rebase 的精度收益**
- * ——债-85 触发点（|camera| ≈ 7.6e5）之上近平局的透明体会随相机位置重排。要不要改成 double 域
- * 算差再比是独立一笔，不在本批。
+ * ⚠ 这段实测的是**键的 float32 形态**（两个参与相减的量都先收窄）。债-135 起相机经 `toRelative`
+ * 在 double 域先减原点再收窄，所以大 |camera| 的精度收益现在拿得到；但球心本身是 float 契约
+ * （生产点 `wc` 已收窄），「两个 float 量相减再点积」的舍入界仍适用，射程边界判据不因此作废。
  *
  * ## 变异红线声明（每条「改坏什么 → 哪条用例红」，全部**实测**，读数 → 交付报告）
  * 回滚只用不带 -p 的 cp；构建返回码单独取（clang 22 抖动重跑），绝不把「没编过」读成「测试绿」。
@@ -72,8 +74,10 @@ module;
  *        抓住它的是空间口径锚点，不是不变性）
  *  - `toRelativeModel` 忽略原点（「接了但没接上」）
  *      → 本文件红 2 条用例 / 8 条断言（meshlet 平移不变 6 条 + 错位锚点 2 条）
- *  - 判据 4 的排序键是**测试侧转录**：改生产式（`tf.world[3]` → 相对矩阵）**本文件不红**。
- *      覆盖边界写在该转录的注释里，守生产点仍只有出厂截图锚（批 3 已登记同一形态）。
+ *  - 判据 4 的键改为**直接调 `render_list::transparentSortDistanceSq`**（债-135）：改函数实现
+ *      （换回节点原点 / 相机不换空间）本文件必红；但**生产点传错实参**（传 `tf.world[3]` 而不是
+ *      `wc`）单测看不见——守它的仍是 `imgqa blend-sort` 与出厂截图锚（本场景几何以节点原点为
+ *      中心，两者恰好等价；这是保留的覆盖边界，如实记）。
  */
 #include <doctest/doctest.h>
 #include <glm/glm.hpp>
@@ -717,26 +721,24 @@ TEST_CASE("判据 3 的错位锚点：CPU 参考实现喂**绝对**矩阵 + 相�
 namespace {
 
 /**
- * 透明段排序键（生产式的**逐行转录**，出处 = `render_list_impl.cppm` 的
- * `glm::vec3 d = glm::vec3(tf.world[3]) - glm::vec3(camera.position); … glm::dot(d, d)`）。
- *
- * ⚠ **覆盖边界如实报**：本文件没有 `renderListSystem` 的调用点判据（它要 entt registry +
- * 资产表 + Resources，不是无设备单测能起的）。这条转录钉的是**这个键的数学性质**，
- * 「生产点真用了它」仍只有出厂截图锚在守（与批 3 登记的「生产点变异单测不红」同一形态）。
- * 🔴 改生产式必须同步改这里（test_shadow_geometry 的 selectCascade 同款契约）。
+ * 键的测试侧取法（债-135）：`world[3]` 的平移列当作**世界包围球心**（相对渲染原点，
+ * 本组基线用例一律 origin = 0），直接调 `render_list::transparentSortDistanceSq` 真函数。
+ * 不再有测试侧转录 —— 改函数实现（节点原点代替球心 / 相机不换空间）会让本组判据真红。
+ * ⚠ 覆盖边界：生产点**实参**是否传 `wc`（而不是旧的 `tf.world[3]`）本文件看不见，由
+ * `imgqa blend-sort` + 出厂截图锚守（本场景几何以节点原点为中心，两者等价）。
  */
-float transparentSortKeySq(const glm::mat4& world, const glm::dvec3& cameraPosition) {
-	const glm::vec3 d = glm::vec3(world[3]) - glm::vec3(cameraPosition);
-	return glm::dot(d, d);
+float keyFor(const glm::mat4& world, const glm::dvec3& camera, const glm::dvec3& origin) {
+	return transparentSortDistanceSq(glm::vec3{world[3]}, camera, origin);
 }
 
 /** 透明段的 back-to-front 装配：按 key 降序**稳定**排序，返回 entity 下标序列。 */
-std::vector<int> sortTransparent(const std::vector<glm::mat4>& worlds, const glm::dvec3& camera) {
+std::vector<int> sortTransparent(const std::vector<glm::mat4>& worlds, const glm::dvec3& camera,
+	const glm::dvec3& origin = kNoOrigin) {
 	std::vector<int> idx(worlds.size());
 	for (size_t i = 0; i < idx.size(); ++i)
 		idx[i] = static_cast<int>(i);
 	std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
-		return transparentSortKeySq(worlds[a], camera) > transparentSortKeySq(worlds[b], camera);
+		return keyFor(worlds[a], camera, origin) > keyFor(worlds[b], camera, origin);
 	});
 	return idx;
 }
@@ -768,8 +770,8 @@ double minKeyGap(const std::vector<glm::mat4>& worlds, const glm::dvec3& camera)
 	double gap = 1e300;
 	for (size_t a = 0; a < worlds.size(); ++a)
 		for (size_t b = a + 1; b < worlds.size(); ++b) {
-			const double g = std::abs(static_cast<double>(transparentSortKeySq(worlds[a], camera)) -
-				static_cast<double>(transparentSortKeySq(worlds[b], camera)));
+			const double g = std::abs(static_cast<double>(keyFor(worlds[a], camera, kNoOrigin)) -
+				static_cast<double>(keyFor(worlds[b], camera, kNoOrigin)));
 			if (g > 0.0 && g < gap)
 				gap = g;
 		}
@@ -881,8 +883,8 @@ TEST_CASE("🔴 透明排序键的射程边界（实测发现）：|绝对量| �
 					continue;
 				++inversions;
 				widestFlippedGap = std::max(widestFlippedGap,
-					std::abs(static_cast<double>(transparentSortKeySq(worlds[a], cam)) -
-						static_cast<double>(transparentSortKeySq(worlds[b], cam))));
+					std::abs(static_cast<double>(keyFor(worlds[a], cam, kNoOrigin)) -
+						static_cast<double>(keyFor(worlds[b], cam, kNoOrigin))));
 			}
 		INFO("delta = " << d.x << "," << d.y << "," << d.z << " 翻转对数 = " << inversions
 						<< " 最宽翻转对键差 = " << widestFlippedGap << " 误差界 = " << bound);
@@ -891,16 +893,17 @@ TEST_CASE("🔴 透明排序键的射程边界（实测发现）：|绝对量| �
 		++casesWithInversion;
 	}
 	CHECK(casesWithInversion == 2);
-	// 🔴 结论如实说：本键**不吃渲染原点**（批 4 判它「不用改」是对的，rebase 不会让它更坏），
-	// 但它因此也**拿不到 rebase 的精度收益** —— 债-85 触发点（|camera| ≈ 7.6e5）之上，
-	// 近平局的透明体会随相机位置重排。要不要改成 double 域算差再比是独立一笔，不在本批。
+	// 🔴 结论如实说：这条验的是**float 形态的舍入边界**（球心 float、相机经 toRelative 收窄后
+	// 也是 float）。债-135 起相机在 double 域先减原点再收窄 ⟹ rebase 的精度收益现在拿得到；
+	// 但球心本身仍是 float 契约，所以「相减再点积」的舍入界没消失，本条判据继续有效。
 }
 
 TEST_CASE("判据 4 的两条锚点：只移场景不移相机、以及混用相对/绝对空间，顺序都必须分家") {
 	// 「顺序相同」需要对照物才不是空判据。两条错法：
 	//  ① 场景动了相机没动（明显的漏改形态）；
-	//  ② 键的一侧换成**相对**矩阵、另一侧仍是绝对相机位（= 批 4 之后最容易顺手写出的混空间）。
-	//    生产用 `tf.world`（绝对派生）而不是 `modelMatrix`（相对），这条就是那个选择的机器理由。
+	//  ② 键的一侧换成**相对**球心、另一侧仍是绝对相机位（= 债-135 之后最容易顺手写出的混空间）。
+	//    生产球心是相对系，相机必须经 `toRelative(camera, origin)` 进同一相对系；这条就是那个
+	//    空间配对要求的机器理由。
 	const std::vector<glm::mat4> worlds = makeTransparentWorlds();
 	const glm::dvec3 cam{3.0, 5.0, 12.0};
 	const std::vector<int> baseOrder = sortTransparent(worlds, cam);
@@ -909,7 +912,7 @@ TEST_CASE("判据 4 的两条锚点：只移场景不移相机、以及混用相
 	// ① 只移场景（相机不动）⟹ 相对位置变了 ⟹ 顺序必须变
 	CHECK(sortTransparent(translateWorlds(worlds, d), cam) != baseOrder);
 
-	// ② 混空间：键吃**相对**平移列 + **绝对**相机位（原点 = d）
+	// ② 混空间：键吃**相对**球心 + **绝对**相机位（真函数 origin 传 0，相机没换空间）
 	std::vector<glm::mat4> mixed;
 	for (const glm::mat4& w : worlds) {
 		const glm::mat4 rel = toRelative(glm::dmat4{w}, d);
@@ -918,9 +921,106 @@ TEST_CASE("判据 4 的两条锚点：只移场景不移相机、以及混用相
 		mixed.push_back(m);
 	}
 	CHECK(sortTransparent(mixed, cam) != baseOrder);
-	// 而混空间的**正确配对**（相对 + 相对相机位）顺序与基准相同 —— 键本身没错，
-	// 错的是两侧不同空间。两半边各钉一条，防「只验一半」。
-	CHECK(sortTransparent(mixed, cam - d) == baseOrder);
+	// 正确配对：相对球心 + 真函数内部 `toRelative(cam, d)` 把相机换到同一相对系 —— 顺序与
+	// 基准相同。键本身没错，错的是两侧不同空间。两半边各钉一条，防「只验一半」。
+	CHECK(sortTransparent(mixed, cam, d) == baseOrder);
+}
+
+// ── 判据 4 的三组新增判据（债-135：键改用世界包围球心 + 两侧同吃相对系） ──────────────
+
+TEST_CASE("判据 4 新增①：同一物理配置换原点表达（origin=0 vs origin=d），新键排序逐位相同；旧式同序只是前提") {
+	const std::vector<glm::mat4> worlds = makeTransparentWorlds();  // 平移列 = 绝对球心
+	const glm::dvec3 cam{3.0, 5.0, 12.0};
+	// 换原点量级与样本球心同档（±60）：太大时两侧 float 舍入会吃掉近邻键差，空间一致就成了
+	// 精度判据而非空间判据。射程由 keyErrorBound 给出（基线用例已钉）。
+	const glm::dvec3 shift{25.0, -17.5, 8.25};
+
+	// 表达 A：origin = 0，球心相对量 = 绝对球心，相机绝对值直接进键（toRelative 恒等）。
+	const std::vector<int> orderA = sortTransparent(worlds, cam, kNoOrigin);
+	std::vector<int> identity(worlds.size());
+	for (size_t i = 0; i < identity.size(); ++i)
+		identity[i] = static_cast<int>(i);
+	CHECK(orderA != identity);  // 区分力守卫：排序确实在重排，否则「顺序相同」是空判据
+
+	// 表达 B：origin = shift；球心减 shift（先 double 减、再收窄 = toRelative 形态），相机仍是
+	// 同一个绝对 cam —— 真函数内部 toRelative(cam, shift) 把相机也减掉，两侧同在相对系。
+	std::vector<glm::mat4> shifted;
+	for (const glm::mat4& w : worlds) {
+		glm::mat4 m{1.0f};
+		m[3] = glm::vec4{toRelative(glm::dvec3{w[3]}, shift), 1.0f};
+		shifted.push_back(m);
+	}
+	const std::vector<int> orderB = sortTransparent(shifted, cam, shift);
+
+	// 真判据：换原点不改排序（逐位相同的 entity 下标序列）
+	CHECK(orderB == orderA);
+
+	// 前提（**不是**阳性锚）：旧式「绝对球心 − 绝对相机」也给出同一个序。这半边只说明样本
+	// 在 float 射程内、换原点本就不该翻序；它抓不到「相机没跟着换空间」的漏改。
+	std::vector<int> orderOld = identity;
+	std::stable_sort(orderOld.begin(), orderOld.end(), [&](int a, int b) {
+		const glm::vec3 da = glm::vec3{worlds[a][3]} - glm::vec3{cam};
+		const glm::vec3 db = glm::vec3{worlds[b][3]} - glm::vec3{cam};
+		return glm::dot(da, da) > glm::dot(db, db);
+	});
+	CHECK(orderOld == orderB);
+}
+
+TEST_CASE("🔴 判据 4 新增②（阳性锚）：节点原点距相机序与球心距相机序相反时，新键按球心排（旧键会按原点排反）") {
+	// 构造（相机在原点、origin = 0）：
+	//   A：节点原点 (0,0,2)，  球心 (0,0,12) —— 原点近、球心远（像整栋楼：原点在楼脚、几何中心在楼顶）
+	//   B：节点原点 (0,0,10)， 球心 (0,0,11) —— 原点远、球心近
+	// 旧键（节点原点）距离² A=4 < B=100 ⟹ back-to-front 降序 = [B, A]；
+	// 新键（世界包围球心）距离² A=144 > B=121 ⟹ 降序 = [A, B]。
+	// 两序**完全相反**，且每个键差都远超 float 舍入 —— 「旧键排错层」在这里是机器可验的事实。
+	const glm::dvec3 cam{0.0, 0.0, 0.0};
+	glm::mat4 nodeWorldA{1.0f}, nodeWorldB{1.0f};
+	nodeWorldA[3] = glm::vec4{0.0f, 0.0f, 2.0f, 1.0f};
+	nodeWorldB[3] = glm::vec4{0.0f, 0.0f, 10.0f, 1.0f};
+	const glm::dvec3 centerA{0.0, 0.0, 12.0};
+	const glm::dvec3 centerB{0.0, 0.0, 11.0};
+
+	const auto newKey = [&](int i) {
+		const glm::dvec3& center = (i == 0) ? centerA : centerB;
+		return transparentSortDistanceSq(toRelative(center, kNoOrigin), cam, kNoOrigin);
+	};
+	const auto oldKey = [&](int i) {
+		const glm::mat4& node = (i == 0) ? nodeWorldA : nodeWorldB;
+		const glm::vec3 d = glm::vec3{node[3]} - glm::vec3{cam};
+		return glm::dot(d, d);
+	};
+
+	// 显式键序（不靠排序的偶然稳定）：新键 A 更远、旧键 B 更远
+	CHECK(newKey(0) > newKey(1));
+	CHECK(oldKey(0) < oldKey(1));
+
+	std::vector<int> newOrder{0, 1}, oldOrder{0, 1};
+	std::stable_sort(newOrder.begin(), newOrder.end(), [&](int a, int b) { return newKey(a) > newKey(b); });
+	std::stable_sort(oldOrder.begin(), oldOrder.end(), [&](int a, int b) { return oldKey(a) > oldKey(b); });
+	CHECK(newOrder[0] == 0);  // 新键按球心：A 在前
+	CHECK(newOrder[1] == 1);
+	CHECK(oldOrder[0] == 1);  // 旧键按节点原点：B 在前
+	CHECK(oldOrder[1] == 0);
+	CHECK(newOrder != oldOrder);                  // 区分力：两序必须分家
+}
+
+TEST_CASE("判据 4 新增③：同 entity 的多个 BLEND primitive 球心不同 ⟹ 键必须不同（旧键共用节点平移列时相等）") {
+	const glm::dvec3 cam{3.0, 5.0, 12.0};
+	const glm::dvec3 sharedNodeOrigin{100.0, -20.0, 8.0};  // 同一节点：两个 primitive 共用这一列
+	const glm::vec3 centerA{1.0f, 2.0f, 3.0f};              // primitive A 的几何中心（相对渲染原点）
+	const glm::vec3 centerB{7.0f, 8.0f, 9.0f};              // primitive B 的几何中心
+
+	const float keyA = transparentSortDistanceSq(centerA, cam, kNoOrigin);
+	const float keyB = transparentSortDistanceSq(centerB, cam, kNoOrigin);
+	CHECK(keyA != keyB);                 // 新键：球心不同 ⟹ 键不同 ⟹ stable_sort 能排出层序
+	CHECK(std::abs(keyA - keyB) > 1.0f); // 区分力：不是靠 float 噪声分家
+
+	// 前提（不是阳性锚）：旧键只看节点平移列 —— 两个 primitive 共用同一个值，键完全相等，
+	// stable_sort 会把它们当作已序、层序退化成 glb 文件序。
+	const glm::vec3 dNode = glm::vec3{sharedNodeOrigin} - glm::vec3{cam};
+	const float oldKeyA = glm::dot(dNode, dNode);
+	const float oldKeyB = oldKeyA;
+	CHECK(oldKeyA == oldKeyB);
 }
 
 }  // namespace RGL
