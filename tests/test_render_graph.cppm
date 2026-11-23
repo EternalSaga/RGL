@@ -3176,6 +3176,7 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	const size_t commit2Idx = passIndexOf(on, kRtgiNrdCommit2PassName);
 	const size_t commitLenIdx = passIndexOf(on, kRtgiNrdCommitLenPassName);
 	const size_t commitFastIdx = passIndexOf(on, kRtgiNrdCommitFastPassName);
+	const size_t commitGuides1Idx = passIndexOf(on, kRtgiNrdCommitGuides1PassName);
 	for (const auto name : nrdPasses)
 		REQUIRE(passIndexOf(on, name) != on.passes.size());
 	// 🔴 velocity 边：pass 必须在 pack **之前**（否则 pack 读上一帧的速度场），且因为本装饰器
@@ -3189,16 +3190,19 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	CHECK(atrous2Idx + 1 == unpackIdx);
 	CHECK(unpackIdx + 1 == upIdx);
 	CHECK(upIdx < litIdx);  // 去噪尾整段仍在 light 之前（判据 ⑨ 的门开版）
-	// 🔴 四条 commit 在整条图**最末**且相邻（本档 spatial=false 所以 restir 那七条不在）；
-	// 每加一条，"最后一条"就换人（第三刀 commit2 → 第六刀 commit_len → M2 commit_fast）。
+	// 🔴 五条 commit 在整条图**最末**且相邻（本档 spatial=false 所以 restir 那七条不在）；
+	// 每加一条，"最后一条"就换人（第三刀 commit2 → 第六刀 commit_len → M2 commit_fast →
+	// 债-215 commit_guides1）。
 	// 顺序本身不承重（四条互不依赖），承重的是"四条都在 upsample 之后"——那才是
 	// "本帧所有读先于提交"那条纪律。M2 之后还多一条：**也在 atrous0 之后**（快历史的源是
 	// temporal 的输出，而 temporal 紧贴 atrous0 之前，所以这条被上一条蕴含；钉它是为了
 	// commit 被挪到中段时那条 `> upIdx` 可能仍成立而源边已跑到写者前面）。
-	CHECK(commitFastIdx == on.passes.size() - 1);
-	CHECK(commitLenIdx == on.passes.size() - 2);
-	CHECK(commit2Idx == on.passes.size() - 3);
-	CHECK(commitIdx == on.passes.size() - 4);
+	CHECK(commitGuides1Idx == on.passes.size() - 1);
+	CHECK(commitFastIdx == on.passes.size() - 2);
+	CHECK(commitLenIdx == on.passes.size() - 3);
+	CHECK(commit2Idx == on.passes.size() - 4);
+	CHECK(commitIdx == on.passes.size() - 5);
+	CHECK(commitGuides1Idx > temporalIdx);
 	CHECK(commitFastIdx > temporalIdx);
 	CHECK(commitIdx > upIdx);
 	// 🔴 递归那一刀之后 `commitIdx > atrous0Idx` 才是要守的那条：那条 blit 的**源**是第 0 轮的输出，
@@ -3458,13 +3462,14 @@ TEST_CASE("rtgi.nrd_shape 的门控：门开 = pack/temporal 在 à-trous 前、
 	// → **M2 7/13**（多一条 commit_fast、一张 fast、一张 hist_fast）。⚠ 这里的 +1/+2 **不是**
 	//   "双速历史一定涨两张附件"的必然：快历史若复用 accum2 的存档就不涨，而那条复用被
 	//   `kRtgiNrdFastName` 声明处与 M2 锚 ③ 判死（一条是 L²、一条是未滤的 L，且换代判据要同张）。
-	//   写死这两个数本身就是判据：门开态的绝对数 = 25 pass / 45 附件
+	//   写死这两个数本身就是判据：门开态的绝对数 = 26 pass / 46 附件
 	//   （对照档 restir 开、nrd 关 = 18 pass / 31 附件）。
-	// P1 的 `rtgi_hitdist` 让差值 13 → 14、门开绝对数 44 → 45，而对照档**一个数都没动** ——
+	// P1 的 `rtgi_hitdist` 让差值 13 → 14、门开绝对数 44 → 45；债-215 的法向历史再加一 pass
+	//   一张附件 → 差值 15 / 门开 46，而对照档**一个数都没动** ——
 	// 这正是要的形状：尾不在时那张图在图上根本不存在（出厂/legacy/`restir && !nrdShape` 三档
 	// 都不多这张附件 = 逐位锚的前提）。
-	CHECK(on.passes.size() == restirOff.passes.size() + 7);
-	CHECK(on.attachments.size() == restirOff.attachments.size() + 14);
+	CHECK(on.passes.size() == restirOff.passes.size() + 8);
+	CHECK(on.attachments.size() == restirOff.attachments.size() + 15);
 	// 阳性锚点的另一半：整图可编译（读先于写、布局链自洽、history 有写者）。
 	// 变异红线：把 unpack 插到 upsample **之后** → 本行红（upsample 读一张本帧没人写过的图 =
 	// 读前置编译期拒）；把 commit 的源/目的对调 → 红在 hist 的"history 附件本帧无人写"；

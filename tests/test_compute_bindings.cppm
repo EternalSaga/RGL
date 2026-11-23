@@ -429,7 +429,7 @@ TEST_CASE("rtgi_history_fix 的 binding 名→号：RtgiHistoryFix 烘映射吃�
 	CHECK(resolveComputeBinding("rtgi_history_fix.comp.slang", "g_prev").has_value() == false);
 }
 
-TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，四张输出与四张输入**同序**") {
+TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，四张输出与四张输入**同序**") {
 	// 判据本体 = `rtgi_nrd_impl.cppm` 里 `RtgiNrdPack` / `RtgiNrdTemporal` 的那两张 bindings 列表。
 	// 🔴 为什么本刀要新加这一条（而不是只把上面的枚数从 28 改成 29）：pack 的映射键从第一刀的
 	//   2 个涨到 16 个（第四刀 g_velocity、P1 g_hitdist、P2a 两枚、**P3 两枚 + sceneTaa**），
@@ -498,11 +498,12 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 	//   又新加四张，就是两条写者打同一张图（不响亮）。这条钉的是"本刀的声明面只有一种形态"。
 	CHECK(resolveComputeBinding("rtgi_nrd_pack.comp.slang", "g_out").has_value() == false);
 
-	// ── temporal：14 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
-	//    M2 起 11/12 = 快历史、**P3 起 13 = 本帧线性视深**）、**不 import scene** ──
+	// ── temporal：15 条（第三刀起 6/7/8 = 二阶矩、第六刀起 9/10 = 慢历史帧数、
+	//    M2 起 11/12 = 快历史、P3 起 13 = 本帧线性视深、**债-215 起 14 = 上一帧法向**）、
+	//    **不 import scene** ──
 	const auto tmp = computeBindings("rtgi_nrd_temporal.comp.slang");
-	REQUIRE(tmp.size() == 14);
-	const std::array<std::pair<std::string_view, uint32_t>, 14> wantTemporal{{
+	REQUIRE(tmp.size() == 15);
+	const std::array<std::pair<std::string_view, uint32_t>, 15> wantTemporal{{
 		{"g_radiance", 0}, {"g_guides0", 1}, {"g_guides1", 2}, {"g_motion", 3},
 		{"g_history", 4}, {"g_out", 5},
 		// 第三刀新增三枚：本帧二阶矩 / 上一帧二阶矩 / 二阶矩输出。
@@ -513,7 +514,9 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 14 键，�
 		{"g_historyFast", 11}, {"g_outFast", 12},
 		// P3 新增一枚：pack 交过来的**本帧线性视深**（分通道档的两条深度判据 + 历史 `.a` 的载荷）。
 		// 号排在全部既有条目**之后**，同 pack 那两条的依据：旧号位一格不许动。
-		{"g_viewZ", 13}}};
+		{"g_viewZ", 13},
+		// 债-215：上一帧法向快照（rtgi_nrd_guides1_hist），历史侧去遮挡判据读它。
+		{"g_historyNormals", 14}}};
 	for (const auto& [name, number] : wantTemporal) {
 		const auto it = std::ranges::find(tmp, name, &RgComputeBinding::name);
 		REQUIRE_MESSAGE(it != tmp.end(), "rtgi_nrd_temporal 缺 binding 名：" << name);

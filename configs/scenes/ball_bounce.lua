@@ -17,6 +17,11 @@ return {
         { type = "proc_sphere", position = { 0, 3.0, 0 }, scale = 1.0,
           physics = { motion = "dynamic", mass = 1.0, friction = 0.0, restitution = 0.99 } },
         { type = "model", file = "models/Fox.glb", position = { 0, 0, -6.5 }, scale = 0.01 },
+        -- 债-215 验收激励：静止球，和狐狸同一片地面（y=0.5 = 半径 0.5 的球贴地）。
+        -- motion="static"（不是 dynamic，也不吃 dt）⟹ 绝对矩阵逐帧不变，两臂同帧逐字节可比；
+        -- proc_* 实体必须有 physics 段才会被当成场景实例注册（否则只当物理模板），所以这里写 static。
+        -- 物理弹跳球仍在上面做目检，不参与数值判据。
+        { type = "proc_sphere", position = { -2.5, 0.5, -6.5 }, scale = 1.0, physics = { motion = "static" } },
     },
 
     spin = false,

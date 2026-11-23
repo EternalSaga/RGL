@@ -495,6 +495,11 @@ export inline constexpr std::string_view kRtgiNrdHistLenName = "rtgi_nrd_hist_le
 //    `tests/test_compute_bindings.cppm` 的 11/12 两条 + `tests/test_restir_gi.cppm` 的 M2 锚 ④。
 export inline constexpr std::string_view kRtgiNrdFastName = "rtgi_nrd_fast";
 export inline constexpr std::string_view kRtgiNrdHistFastName = "rtgi_nrd_hist_fast";
+// 债-215：上一帧 `rtgi_nrd_guides1`（半分辨率法向）的跨帧快照。写者 = 帧末的
+// `rtgi_nrd_commit_guides1` blit（源 = pack 本帧写的 guides1），读者 = temporal 的去遮挡法向判据。
+// 🔴 与历史图同格同口径：`g_history.Load(tap)` 读的是上一帧那一格的颜色，本图必须用同一个 tap
+// 读到那一格的法向，不能拿本帧 guides1 去配上一帧坐标（那正是本债的根因）。
+export inline constexpr std::string_view kRtgiNrdGuides1HistName = "rtgi_nrd_guides1_hist";
 // ── 真命中距离附件（P1，2026-11-17）──────────────────────────────────────────────────────
 // `rtgi_hitdist` = `restir_resolve` 的**第三条**输出：被选中样本到接收面的**原始世界距离**（米），
 // `.x` 存值、`.gba` = 0。唯一读者 = `rtgi_nrd_pack`（它归一化后进 `rtgi_nrd_radiance.w`）。
@@ -569,8 +574,11 @@ export inline constexpr std::array<std::string_view, 4> kRtgiNrdPackOutputNames{
 export inline constexpr std::array<std::string_view, 4> kRtgiNrdTemporalOutputNames{{
 	kRtgiNrdAccumName, kRtgiNrdAccum2Name, kRtgiNrdLenName, kRtgiNrdFastName}};
 /**
- * NRD 尾的**四张跨帧历史**名单（accum 的、accum2 的、len 的、fast 的）。两个消费方、同一条
- * 判据：装饰器按它申报四张 `history=true` 附件，节点体按它领四枚采样槽 + 记四枚 generation。
+ * NRD 尾的**五张跨帧历史**名单（accum 的、accum2 的、len 的、fast 的、法向的）。两个消费方、同一条
+ * 判据：装饰器按它申报五张 `history=true` 附件，节点体按它领五枚采样槽 + 记五枚 generation。
+ * 🔴 第五张（债-215）= 上一帧 `rtgi_nrd_guides1` 的快照：temporal 的去遮挡判据拿**本帧**法向
+ * 配上一帧屏幕坐标，推拉时会把狐狸/静止球亮毛的历史混进刚露出的地面（贴地亮环）。快照 appended
+ * 在末尾 = 前四张的下标一格不动（换代判据按序比，新增项必须排最后）。
  *
  * 🔴 四张必须**同新旧**：shader 侧两条矩共用一个 `if` 块、两条帧数也在同一个块里读 ⟹ 一张历史新
  *   一张历史旧 = 让 m1 / m2 / A_s / A_f 来自不同帧，正是本尾要修的那个口径不一致的反向版本。
@@ -579,8 +587,9 @@ export inline constexpr std::array<std::string_view, 4> kRtgiNrdTemporalOutputNa
  *   （先例 = `kRestirAllHistNames`）。M2 的快历史"与现有三张同生同死"这条**就是**靠把它
  *   加进这张表实现的——不是靠注释，是靠那条按名逐个比的循环与那条 static_assert。
  */
-export inline constexpr std::array<std::string_view, 4> kRtgiNrdHistNames{{
-	kRtgiNrdHistName, kRtgiNrdHist2Name, kRtgiNrdHistLenName, kRtgiNrdHistFastName}};
+export inline constexpr std::array<std::string_view, 5> kRtgiNrdHistNames{{
+	kRtgiNrdHistName, kRtgiNrdHist2Name, kRtgiNrdHistLenName, kRtgiNrdHistFastName,
+	kRtgiNrdGuides1HistName}};
 /** `rtgi_nrd_pack` / `rtgi_nrd_temporal` / `rtgi_nrd_unpack` 的 pass / state 名（state 名 =
  *  `ComputeRegistry` 条目名，词表 = `pass_vocabulary::kComputePassStates`；三条各自登记、不并成
  *  一条的理由在那张表注释里）。`rtgi_nrd_commit` 是 **blit** 档，不进词表（逐字同 `rtgi_commit`）。 */
@@ -604,6 +613,9 @@ export inline constexpr std::string_view kRtgiNrdCommitLenPassName = "rtgi_nrd_c
  *  共用一张存档），所以它必须有自己的一条 1:1 提交；两端同 signal 档 ⟹ 那条「每条 commit 源与
  *  目的同格式」的 static_assert 自动覆盖它。 */
 export inline constexpr std::string_view kRtgiNrdCommitFastPassName = "rtgi_nrd_commit_fast";
+/** 债-215：帧末把 `rtgi_nrd_guides1`（本帧半分辨率法向）提交进 `rtgi_nrd_guides1_hist` 的那条 blit。
+ *  与其余四条同形态：源/目的同格式同 extent，换代判据共用（第五枚 generation，任一变都算历史失效）。 */
+export inline constexpr std::string_view kRtgiNrdCommitGuides1PassName = "rtgi_nrd_commit_guides1";
 // ── 天空亮格显式采样（门 `rtgi.sky_nee`）的一张附件 + 一条 pass 契约（单一真相源）─────────────
 //
 // 消费方与上面几族完全同列：装饰器 `decorateRtgiTracePass`（图声明）、节点体 `RtgiSkyNee`

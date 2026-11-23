@@ -82,13 +82,16 @@ struct NrdHistSpec {
 	std::string_view format;  ///< 与图侧附件表的 history 行同值
 };
 
-constexpr std::array<NrdHistSpec, 4> kRtgiNrdHistSpecs{{
+constexpr std::array<NrdHistSpec, 5> kRtgiNrdHistSpecs{{
 	{kRtgiNrdHistName, kRtgiSignalFormat},
 	{kRtgiNrdHist2Name, kRtgiMomentFormat},
 	{kRtgiNrdHistLenName, kRtgiSignalFormat},
 	// M2（双速历史）的第四张：快历史。**signal 档**，两条理由都在 `kRtgiNrdFastName` 声明处
 	// （`.rgb` 存的是 L 本身、`.a` 是 1..6 的整数帧数 ⟹ 与 moment 档逐位同而省一半带宽）。
-	{kRtgiNrdHistFastName, kRtgiSignalFormat}}};
+	{kRtgiNrdHistFastName, kRtgiSignalFormat},
+	// 债-215 第五张：上一帧 guides1 法向快照。signal 档（与它的源 guides1 同档），
+	// 写者 = 帧末第五 blit，读者 = temporal 的历史侧法向判据（g_historyNormals）。
+	{kRtgiNrdGuides1HistName, kRtgiSignalFormat}}};
 
 /** 四张历史的 (名字, 格式) 表（债-204 起只有 diffuse 一路）。 */
 constexpr auto nrdHistSpecs() -> std::span<const NrdHistSpec> {
@@ -582,6 +585,10 @@ RtgiNrdTemporal::RtgiNrdTemporal(DeviceContext& device, Resources& resources,
 		//   漂，而图边与描述符都在场 —— 判据 = `tests/test_compute_bindings.cppm` 的 14 键表 +
 		//   「P3 真 mvZ 与历史置信度源树契约」①b（按名 mapping 恰一条）。
 		{"g_viewZ", HeapSlot{viewZSampled}},
+		// ── 债-215（14）：上一帧法向快照，历史侧去遮挡判据读它（与 g_history 同格同口径）──
+		// 🔴 指错不响（名字在接口表里、号也查得到）：若烘到本帧 guides1 的采样槽，就等于没修，
+		//   推拉时的贴地亮环照旧；判据 = tests/test_compute_bindings 的 15 键表 + 裁图读数。
+		{"g_historyNormals", HeapSlot{histSlots[4]}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_nrd_temporal.comp.spv", bindings,

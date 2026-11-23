@@ -459,8 +459,8 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// rtgi_nrd_temporal.comp.slang（14 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 14> kComputeBindings_rtgi_nrd_temporal_comp_slang{{
+	// rtgi_nrd_temporal.comp.slang（15 个 descriptor-table-slot 参数）
+	inline constexpr std::array<RgComputeBinding, 15> kComputeBindings_rtgi_nrd_temporal_comp_slang{{
 		{"g_radiance", 0, false, true},
 		{"g_guides0", 1, false, true},
 		{"g_guides1", 2, false, true},
@@ -475,6 +475,7 @@ namespace RGL {
 		{"g_historyFast", 11, false, true},
 		{"g_outFast", 12, true, true},
 		{"g_viewZ", 13, false, true},
+		{"g_historyNormals", 14, false, true},
 	}};
 
 	// rtgi_nrd_unpack.comp.slang（4 个 descriptor-table-slot 参数）

@@ -30,11 +30,14 @@
 //     法向点积），门关/外部档仍是常数 1.0。M2 的 alpha 仍然**不乘** confidence（`alpha = 1/A`
 //     这条一字未动，乘进 alpha 是被源树锚点禁掉的形态）；confidence 今天唯一的消费者是
 //     **慢历史帽子的加成**（`slowCap = slowHistory + confidenceExtra · conf`，见「P3」那节）。
-//   · **上一帧法向未接**：`nPrev` 取的是**当前帧** guides1 在 `prevPx` 处的法向，不是上一帧的法向。
-//     标准做法要一张历史法向图（或从历史深度图重建）。本刀这条只用来**防重投影落到明显不同的
-//     表面上**（同一条边的两侧、前后两个面），它**挡不住**"表面自己转过去了但位置没变"。
-//     ⚠ pack 那边算 confidence 用的 `nPrev` 是同一条边界（本帧 gbuffer 在 `prevPx` 的法向），
-//     两边共享这张"还没有的图"，将来接历史法向要**一起**换，不许只换一侧。
+//   · **上一帧法向已接（债-215）**：`nPrev` / `nPrevTap` 改读 `g_historyNormals`（=
+//     `rtgi_nrd_guides1_hist`，帧末从 pack 的 guides1 blit 过来的上一帧快照），与 `g_history`
+//     同一格 `prevPx` / `tap`、同一口径。旧写法两侧都用**当前帧** guides1，推拉时那一格已经是
+//     另一个世界点 ⟹ 去遮挡测不出历史样本自身，亮毛/亮球的历史混进刚露出的地面（贴地亮环）。
+//     ⚠ pack 那边算 confidence 用的 `nPrev` 仍是本帧 gbuffer 在 `prevPx` 的法向，是**另一条**
+//     边界（同一个缺口的历史注记），本刀**没有**动它——它只喂 `slowCap` 的加成，出厂
+//     `confidence_extra = 0` 时那条加成逐位为 0，不参与本债的判据。若将来要接完整的历史法向，
+//     两处要**一起**换，不许只换一侧（这里把剩余那一侧显式记下，不谎称全还完）。
 //   · **mvZ 已接（P3，同上）**：`g_motion.z` 现在是 `prevViewProj` 给的预测量，**分通道档的
 //     diffuse 那一路**的深度判据吃的就是它（spec 那一路曾在"跨帧同屏幕格"的线性视差检验上，
 //     因为镜面反射视角相关；那条分支随债-204 删除 —— 判据见下面「P3」那节）。
@@ -126,9 +129,9 @@
 // 🔴 **clamp-to-fast 的 3×3 盒中心仍 = `prevPx`（floor 单格）**，不跟着双线性化：界是"上一帧快
 //    历史在**那一块**的邻域统计"，取加权中心会把它再平滑一次（界变窄 = 慢历史被钉死，与半径 0
 //    同一族病）；钳位仍在 lerp **之前**、二阶矩仍不吃钳（红线 ①③ 逐字保持）。
-// ⚠ 真**历史法向**仍未接（本批只把"取格"变准，`nPrev` 仍是**当前帧**在 tap 格的法向）：
-//    它挡不住"表面自己转过去了"，只挡"落点跑到另一个面上"。缺的那张图与 pack 的 confidence
-//    共享，接的时候要**一起**换（上面那条 🔴「上一帧法向未接」一字未改，本刀不谎称已还）。
+// ⚠ 债-215 起 temporal 这条**历史法向已接**（`g_historyNormals`，见文件头与绑定 14）：
+//    `nPrevTap` 不再是本帧在 tap 格的法向，而是上一帧那一格自己的法向。pack 的 confidence
+//    那条边界仍用本帧法向（出厂 confidence_extra=0，不入本判据），要接完整时两处一起换。
 // ⚠ 帧数计数**不插值**（取权重最大的有效 tap 的计数）：`historyLen` 是"这一格混了几帧"的整数
 //    语义，插值出来的 8.4 帧既进不了 fp16 精确整数的老账（`g_outLen` 那条精度契约），也让
 //    `alpha = 1/A` 与"帽"的比较变成浮点对浮点。计数与信任的分离正是本刀的设计：插值给**值**，
@@ -396,6 +399,12 @@ struct RtgiNrdTemporalPush
 [[vk::binding(12, 0)]] RWTexture2D<float4> g_outFast;    // rtgi_nrd_fast
 // ── P3 新增：本帧线性视深（分通道档专用；门关/外部档由节点体别名到 guides0 的采样槽）──
 [[vk::binding(13, 0)]] Texture2D<float4> g_viewZ;       // rtgi_nrd_viewz（pack 写的 `.x`）
+// ── 债-215 新增（14）：上一帧法向快照（rtgi_nrd_guides1_hist = 上一帧 pack 的 guides1）。
+// 🔴 与 `g_history` 同格同口径：`tap` / `prevPx` 都是上一帧半分辨率坐标，历史颜色读 g_history，
+//   历史法向必须读这一张；拿本帧 guides1 去配上一帧坐标正是本债的根因。这张历史与其余四张
+//   同属 `kRtgiNrdHistNames`，只在整条 nrd 尾不在图里时随节点体一起消失（不是按 splitTail
+//   分档的那枚，与 g_viewZ 的别名纪律不同）。
+[[vk::binding(14, 0)]] Texture2D<float4> g_historyNormals;
 
 [[vk::push_constant]] RtgiNrdTemporalPush push;
 
@@ -520,9 +529,13 @@ NrdTemporalMixed nrdTemporalBilinear(int2 px, float3 cur, float4 m2Cur, float vi
             depthOk = prevZ > 0.0
                 && abs(prevZ - curZAtTap) <= kNrdDepthRelTol * max(curZAtTap, kNrdDepthEps);
         }
-        // 法向判据：两侧都是**当前帧**的 guides1（`nTap` 在 tap 格；真历史法向仍未接 → 文件头 ⚠）。
-        const float3 nTap = g_guides1.Load(int3(tap, 0)).xyz;
-        if (!depthOk || !(dot(nCur, nTap) >= kNrdNormalThreshold))
+        // 债-215：法向判据的**历史侧**读上一帧法向快照（`g_historyNormals`），与 `hTap` 同一格
+        // `tap`、同一口径（都在上一帧半分辨率网格上）。旧写法拿**本帧** `g_guides1` 去配上一帧
+        // 屏幕坐标，推拉时那一格已经是另一个世界点 ⟹ 去遮挡测不出历史样本自身，亮毛/亮球的历史
+        // 被混进刚露出的地面（狐狸脚下贴地亮环）。`nCur` 仍是本帧 Guides1 在 px 的法向 —— 本帧
+        // 接收面 vs 历史样本的那一面，两边帧归属正确。
+        const float3 nPrevTap = g_historyNormals.Load(int3(tap, 0)).xyz;
+        if (!depthOk || !(dot(nCur, nPrevTap) >= kNrdNormalThreshold))
             continue;
 
         const float w = tapW[k];
@@ -745,11 +758,12 @@ void main(uint3 tid : SV_DispatchThreadID)
                     && abs(prevZ - curZAtPrev) <= kNrdDepthRelTol * max(curZAtPrev, kNrdDepthEps);
             }
 
-            // 法向近似校验：**两条深度式子共用这一条**（同一组 `kNrd*` 阈值，按路不分支）。
-            // 两侧都取**当前帧**的 guides1（`nPrev` 不是上一帧法向，缺的是历史法向图，
-            // 见文件头 🔴 那一节）。它挡不住"表面自己转过去"，只挡"重投影落到了另一个面上"。
+            // 法向校验：**两条深度式子共用这一条**（同一组 `kNrd*` 阈值，按路不分支）。
+            // 债-215：历史侧改读 `g_historyNormals`（上一帧 guides1 快照）在 `prevPx` 那一格，
+            // 与 `g_history` 同格同口径；`nCur` 仍是本帧 guides1 在 px。旧写法两侧都是本帧
+            // guides1，等于拿「本帧另一个世界点」当历史面的法向，推拉时挡不住去遮挡。
             const float3 nCur = g_guides1.Load(int3(px, 0)).xyz;
-            const float3 nPrev = g_guides1.Load(int3(prevPx, 0)).xyz;
+            const float3 nPrev = g_historyNormals.Load(int3(prevPx, 0)).xyz;
             const bool normalOk = dot(nCur, nPrev) >= kNrdNormalThreshold;
 
             // 🔴 这一个 if 块**同时**混两条矩、同时更新两条历史的帧数。别把它拆成两个（哪怕只是

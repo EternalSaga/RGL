@@ -99,7 +99,7 @@ struct RtgiNrdAttachmentRow {
 	bool history;             ///< true = 跨帧历史（写者是帧末 blit，不给 storage 档）
 };
 
-constexpr std::array<RtgiNrdAttachmentRow, 14> kRtgiNrdAttachmentRows{{
+constexpr std::array<RtgiNrdAttachmentRow, 15> kRtgiNrdAttachmentRows{{
 	{kRtgiNrdRadianceName, kRtgiSignalFormat, false},
 	{kRtgiNrdGuides0Name, kRtgiSignalFormat, false},
 	{kRtgiNrdGuides1Name, kRtgiSignalFormat, false},
@@ -122,8 +122,15 @@ constexpr std::array<RtgiNrdAttachmentRow, 14> kRtgiNrdAttachmentRows{{
 	{kRtgiNrdHistName, kRtgiSignalFormat, true},
 	{kRtgiNrdHist2Name, kRtgiMomentFormat, true},
 	{kRtgiNrdHistLenName, kRtgiSignalFormat, true},
-	// M2：第四张历史。**排在最后**与 `kRtgiNrdHistNames` 的序一致（那条按名逐个比的对账吃顺序）。
-	{kRtgiNrdHistFastName, kRtgiSignalFormat, true}}};
+	// M2：第四张历史。
+	{kRtgiNrdHistFastName, kRtgiSignalFormat, true},
+	// 债-215：第五张历史 = 上一帧 guides1（半分辨率法向）的快照。**排在最后**与 `kRtgiNrdHistNames`
+	// 的序一致（那条按名逐个比的对账吃顺序）：前四张的下标一格不许动。
+	// 为什么是一张独立历史而不是多读一次本帧 guides1：temporal 的去遮挡判据要问「历史那一格
+	// 的法向和当前这一格是不是同一个面」，而 `tap` 住在上一帧屏幕坐标 —— 本帧 guides1 在那个
+	// 坐标里已经是另一个世界点（推拉时尤其明显）。写者 = 帧末第五 blit，读者 = temporal 的
+	// `g_historyNormals`，与 `g_history` 同格同口径。格式与 guides1 同档（signal）。
+	{kRtgiNrdGuides1HistName, kRtgiSignalFormat, true}}};
 
 // （不用 std::equal：rlstd 没导出它，为一个 static_assert 去扩 rlstd 的可用面不划算）
 static_assert(kRtgiNrdAttachmentRows[0].name == kRtgiNrdPackOutputNames[0]
@@ -531,14 +538,18 @@ export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
  * 🔴 **blit 档不进 pass 词表**（与 `rtgi_commit` / `rtgi_commit2` / `restir_commit*` /
  * `ddgi_commit_*` 同一条纪律）：词表管的是 compute/draw 的 state 名，blit 不查它。
  */
-constexpr std::array<RgHistoryCommit, 4> kRtgiNrdCommits{{
+constexpr std::array<RgHistoryCommit, 5> kRtgiNrdCommits{{
 	{kRtgiNrdCommitPassName, rtgiNrdRecursionOutName(), kRtgiNrdHistName},
 	{kRtgiNrdCommit2PassName, kRtgiNrdAccum2Name, kRtgiNrdHist2Name},
 	{kRtgiNrdCommitLenPassName, kRtgiNrdLenName, kRtgiNrdHistLenName},
 	// M2 的第四条：快历史 → 它自己的跨帧存档。**排在最后**，与 `kRtgiNrdHistNames` 的序一致。
 	// 它存在本身就是「快历史是一条独立支线」的证据：省掉它（让快历史每帧从本帧重起）会让
 	// `rtgi_nrd_hist_fast` 变成「history=true 却本帧没人写」⟹ 编译期那条读前置校验直接红。
-	{kRtgiNrdCommitFastPassName, kRtgiNrdFastName, kRtgiNrdHistFastName}}};
+	{kRtgiNrdCommitFastPassName, kRtgiNrdFastName, kRtgiNrdHistFastName},
+	// 债-215 的第五条：把 pack 本帧写的法向快照进历史槽。**排在最后**，与 `kRtgiNrdHistNames`
+	// 的序一致。源 = `rtgi_nrd_guides1`（本帧 pack 输出，不是 à-trous 的结果）—— 去遮挡要的是
+	// 「产生那一格历史的那个面的法向」，就是 pack 交出来的那一份。
+	{kRtgiNrdCommitGuides1PassName, kRtgiNrdGuides1Name, kRtgiNrdGuides1HistName}}};
 
 // 🔴 **每条 commit 的源与目的必须同格式**（第四刀起才有这条，因为第四刀才有两种格式）。
 // 1:1 blit 的前提就是两端同格式同 extent：不同格式时 `recordBlitPass` 要么走缩放路径、
