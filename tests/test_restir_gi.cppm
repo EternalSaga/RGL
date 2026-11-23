@@ -5308,9 +5308,14 @@ TEST_CASE("P3 真 mvZ 与历史置信度源树契约：预测独立于历史 / �
 	CHECK_MESSAGE(countAll(pack, "readTaaPrevViewProj") == 1,
 		"pack 里 prevViewProj 的取用不是恰一处（0 处 = mvZ 又回到假值或历史差；2 处 = 两份预测）："
 		<< countAll(pack, "readTaaPrevViewProj"));
-	CHECK_MESSAGE(pack.find("mulM(readTaaPrevViewProj(), float4(P, 1.0)).w") != std::string::npos,
-		"prevViewZExpected 不再是「对**本帧**重建出的世界点 P 乘 prevViewProj 取 .w」（口径/对象错 = "
-		"预测的不是同一个点，或拿 clip.z 冒充线性视深）");
+	CHECK_MESSAGE(pack.find("mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0))).w")
+			!= std::string::npos,
+		"prevViewZExpected 不再是「对本帧重建点 P 先乘 readTaaMotion()（ΔO 跳变 + 场景自旋复合）"
+		"投到上一帧渲染空间，再乘 prevViewProj 取 .w」（漏 motion = 跳点帧天生错一个 ΔO，"
+		"可见亮边的直接来源；口径错 = 拿 clip.z 冒充线性视深）");
+	CHECK_MESSAGE(countAll(pack, "readTaaMotion()") == 1,
+		"pack 里 readTaaMotion() 取用不是恰一处（漏乘 = 跳点帧 ΔO 没补；多处 = 重复平移）："
+		<< countAll(pack, "readTaaMotion()"));
 	const std::string mvSrcLine = lineWithToken(pack, "const float prevViewZExpected = valid");
 	REQUIRE_MESSAGE(!mvSrcLine.empty(), "切不到 prevViewZExpected 那一行（判据会恒真）");
 	CHECK_MESSAGE(mvSrcLine.find("g_history") == std::string::npos,

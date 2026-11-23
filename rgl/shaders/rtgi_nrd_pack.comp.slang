@@ -42,8 +42,8 @@
 //     `IN_*_CONFIDENCE` 通路，与这一格无关；门关档的 confidence 今天**没有消费者**）。
 //   · **真** —— motion.z = mvZ（`viewZprev − viewZcur`，P3 起三档都写**真值**）。算式在
 //     `rtgi_nrd_shape.slang::nrdMotionVectorZ`，缺的那个入参"上一帧的线性视深"由
-//     `readTaaPrevViewProj()`（binding 30，TAA 区）给：对**本帧**重建出的世界点 `P` 乘一遍
-//     上一帧的 proj·view，拿到的就是"上一帧相机看同一个 P 的线性视深"。
+//     `readTaaMotion()` + `readTaaPrevViewProj()`（binding 30，TAA 区）给：`P` 先过 motion
+//     （ΔO 跳变 + 场景自旋复合）投到上一帧渲染空间，再乘上一帧 proj·view 拿线性视深。
 //     🔴 这条来源**不是** `h.a − viewZ`（那是 temporal 的输出图，pack 读不到，而且那是**循环定义**：
 //     用历史去判历史）。mvZ 于是成为独立于历史的**预测量**，temporal 的深度判据才第一次有了
 //     一个非历史的一侧（见 `rtgi_nrd_temporal` 文件头「P3」那节）。
@@ -265,10 +265,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     // 吃的就是它）。两者差一个 cosθ，斜面上能差 2 倍以上。
     const float viewZLinear = valid ? sceneViewDepth(P) : 0.0;
     // P3：上一帧相机看**同一个世界点**的线性视深（🔴 独立于历史的预测量，矩阵给的）。
-    // `mulM` + `readTaaPrevViewProj` 逐字同 `rtgi_temporal` / `velocity.frag` 那一族消费点，
-    // 口径 = **抖动后**的 prev proj·view（列组合惯例）。天空格不反投影 ⟹ P 是原点，直接写 0。
+    // 🔴 P 是本帧**渲染空间**的点，必须先乘 `readTaaMotion()`（渲染原点跳变 ΔO + 场景自旋的
+    //   复合）投到上一帧渲染空间，再喂 `readTaaPrevViewProj()`（**抖动后** proj·view，列组合
+    //   惯例）——这才与 `velocity.frag` / `taa.frag` 那一族消费点同口径。漏掉 motion 时跳点帧
+    //   的 P3 天生错一个 ΔO，可见亮边就出在这里。天空格不反投影 ⟹ P 是原点，valid 早退已挡。
     const float prevViewZExpected = valid
-        ? mulM(readTaaPrevViewProj(), float4(P, 1.0)).w
+        ? mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0))).w
         : 0.0;
 
     // 法向走 `scene.slang::octDecode` **单一来源**（light / ssr_trace / rtgi_trace / à-trous 同一份）。

@@ -230,7 +230,10 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
     const float3 P = worldFromDepth(uv, d);
     // prevViewProj = **上一帧抖动后**的 proj·view（scene data TAA 区，与 taa.frag 吃同一份）。
-    const float4 prevClip = mulM(readTaaPrevViewProj(), float4(P, 1.0));
+    // 🔴 P 是本帧渲染空间的点，先乘 `readTaaMotion()`（ΔO 跳变 + 场景自旋的复合）投到上一帧
+    //   渲染空间，再投 prevViewProj，口径才同 `taa.frag` / `velocity.frag` 那一族消费点；天空
+    //   在上面的 `d >= kFarDepth` 早退已挡掉，这里不必再判。
+    const float4 prevClip = mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(P, 1.0)));
     const float2 prevNdc = prevClip.xy / prevClip.w;
     // y 翻转：`worldFromDepth` 的正向是 ndc.y = 1 − uv.y·2，逆向即 uv.y = 0.5 − ndc.y·0.5。
     // 🔴 写成 `0.5 + ndc.y*0.5` 不会报错、不会崩，只会让历史**上下颠倒**——静止机位下画面

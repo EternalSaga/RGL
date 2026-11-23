@@ -377,7 +377,11 @@ struct Reprojection
 
 Reprojection reprojectToHalf(float3 worldPos)
 {
-    const float4 prevClip = mulM(readTaaPrevViewProj(), float4(worldPos, 1.0));
+    // 🔴 worldPos = 渲染空间的当前接收面点（cur0.pos，见 `acceptHistory` 那条）：先乘
+    //   `readTaaMotion()`（ΔO 跳变 + 场景自旋的复合）投到上一帧渲染空间，再投 prevViewProj，
+    //   口径才同 `taa.frag` / `velocity.frag` 那一族消费点。天空 / 无效由调用方 `cur0.valid`
+    //   早退挡掉，这里不必再判。
+    const float4 prevClip = mulM(readTaaPrevViewProj(), mulM(readTaaMotion(), float4(worldPos, 1.0)));
     const float2 prevNdc = prevClip.xy / prevClip.w;
     // y 翻转：`worldFromDepth` 的正向是 ndc.y = 1 − uv·2，逆向即 uv = 0.5 − ndc·0.5。
     const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);

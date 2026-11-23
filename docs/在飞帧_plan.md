@@ -464,6 +464,81 @@ sha256 前 16 位修前/修后同为 `649ede97e5f6d2f7`。原因是出厂 bistro
 ⚠ `light_swing_repro.lua` 是这条复现用的**固定机位版**（相机 = 用户抓 bug 时那台），
 不是新激励场景；验收仍用 `light_swing` / `light_orbit_static*`。
 
+### 3.3.6g 跳点帧可见亮边：时域 GI/NRD 消费点漏乘 `readTaaMotion()`（2026-11-23）
+
+**症状**（用户目检 + pair2 对拍）：`light_swing` 场景里，A 臂从远处匀速走到 P_MID（第 280 帧），
+B 臂全程静止在 P_MID；两臂钉同一绝对帧、同一机位、同一灯位，A 臂裁图里盒底与地面交界处
+浮出一条**纯白亮带**，B 臂没有。裁图 `x[0,360) y[500,780)` 3× 放大后 p90 = **0.873**。
+
+**根因**：`taa.frag.slang:520` / `velocity.frag.slang:73` 在把本帧世界点喂给
+`readTaaPrevViewProj()` **之前**先乘了 `readTaaMotion()`（= 渲染原点跳变 ΔO + 场景自旋的复合，
+生产式 = `coordinate_rebase.cppm::motionWithOriginShift`）。prevViewProj 映射的是**上一帧
+渲染空间**，而本帧点住在**本帧渲染空间**，两者差一个 ΔO；跳点帧天生错这一步。时域 GI / NRD
+的四处重投影消费点漏了它，直接拿本帧渲染空间的 P 喂上一帧矩阵。可见亮边的直接来源 =
+`rtgi_nrd_pack.comp.slang` 的 `prevViewZExpected`（mvZ 的预测量）——它错一个 ΔO 后把 NRD 的
+深度置信度判据带偏，亮带沿边缘长出来。
+
+**修法（四处，形状逐字对齐先例）**：`mulM(readTaaMotion(), float4(P, 1.0))` 先投到上一帧渲染
+空间，再 `mulM(readTaaPrevViewProj(), …)`；各处原有的天空 / 无效早退与阈值一律保留，不对天空
+乘 motion。
+1. `rgl/shaders/rtgi_nrd_pack.comp.slang:268-274` —— `prevViewZExpected`（可见亮边的直接来源），
+   `valid ? … : 0.0` 早退保留；顺手改掉错误注释（旧文说"逐字同 velocity.frag 那一族消费点"，
+   但 velocity **是乘了 motion 的**，那句话正是漏乘的来源），并同步文件头 P3 段那句同样漏写
+   motion 的描述。
+2. `rgl/shaders/rtgi_temporal.comp.slang:233-236` —— 一阶 / 二阶矩重投影；天空在
+   `d >= kFarDepth` 早退里已挡，不再重复判。
+3. `rgl/shaders/rtgi_di_temporal.comp.slang:335-340` —— 单像素重投影 `prevPos`；天空在
+   `temporalResample` 入口的 `d >= kFarDepth` 早退已挡。`sceneToRtSpace(prevP)` 那枚 DEBT 注释
+   （:218-220）**保留不动**：prevP 是上一帧表面历史点，与本刀修的当前帧重投影输入无关，它的
+   小量仍要用上一帧原点才消得掉。
+4. `rgl/shaders/restir_temporal.comp.slang:378-384` —— `reprojectToHalf(cur0.pos)`；cur0.pos 是
+   **本帧渲染空间**接收面点（:637 / :721 两处注释与调用点确认），不是上一帧空间，故必须补；
+   天空 / 无效由调用方 `cur0.valid` 早退挡掉。
+
+另改 `tests/test_restir_gi.cppm:5311-5318` 的源树锚点：旧锚写死
+`mulM(readTaaPrevViewProj(), float4(P, 1.0)).w`（正是漏乘形态），改成新形状并加一条
+`readTaaMotion()` 恰一处的计数锚（断言总数 535594 → **535595**）。
+
+**读数**（全部 headless，`light_swing`、frame 280、A 走到 P_MID / B 全程静止 P_MID；
+裁图 `x[0,360) y[500,780)` 3× NEAREST；`imgqa meandiff` / `imgqa diffstruct` 同一口径）：
+
+| 档 | meandiff 全图平均 Δ | 差分像素占比 | \|Δ\| p90 |
+|---|---|---|---|
+| 修前 base（A 运动 vs B 静止） | +156.83%（0.2840 vs 0.1106） | 98.67%（895149） | **0.873** |
+| 修后 base（同一对） | +5.18%（0.1163 vs 0.1106） | 91.80%（832851） | **0.016** |
+| 参照：上一轮 nrd_off（本刀未动） | +18.84% | 98.05% | 0.044 |
+
+修后 p90 落到 nrd_off 地板以下，白亮带在裁图里消失；残余 5.18% 是同帧同机位下的 TAA 历史 /
+灯相位噪声，量级不高于 nrd_off。原始读数与裁图路径：
+`/tmp/opencode/halo_fix_{BEFORE,AFTER}.txt`；
+`build/rgl/screenshots/HALO_{BEFORE,AFTER}_crop_base_{move,still}.png`（全分辨率
+`HALO_{BEFORE,AFTER}_full_base_{move,still}.png`）。采集脚本在 /tmp/opencode 目录，文件名是
+halo_pair2.py 与 halo_crop_pair2.py（ports 8822/8823，只按自己 Popen 的 PID 收尸，无 pkill）。
+
+**锚与门禁**：
+- 反向锚（静止 vs 静止，两进程同帧同机位，`halo_pair2.py base 280 0`）：**0 差分像素 / 0.00%**，
+  两图 sha256 逐位相同（`9fdf12bce504f49…`）——修法没有在所有像素上都改一点。
+- 出厂锚 `python3 tools/smoke.py shot --name anchor_halo --start-frame 64`：sha256 前 16 位
+  **`649ede97e5f6d2f7`**（逐位不变；出厂 spin 关且原点不动 ⟹ motion 是单位阵，新增乘法是
+  逐位 no-op，与 §3.3.6f 的 sceneToRtSpace 同型）。
+- `just test` 535595 断言全过；`just checks --strict` 0 警告；`just gates` 五步逐条 RC=0
+  （build / test / tools-check / checks --strict / rtgi-gate-on），聚合 RC=0。
+
+**判过但没改**：
+- `taa.frag.slang` / `velocity.frag.slang` —— 先例本身已经乘了 motion，保持原样。
+- `rtgi_nrd_temporal.comp.slang` —— 不重建世界点（不 import scene），吃的是 pack 写出的 motion.z，
+  没有第二处 prevViewProj 重投影，故不补。
+- `rtgi_di_temporal` 的 `sceneToRtSpace(prevP)` DEBT 注释 —— 见上 ③，另一个小量，本刀不碰。
+- 跨构建静止图差异：修前 / 修后的 B 臂静止图有 ~7% 小幅度像素差（p90≈0.005，集中在阴影），
+  但同一构建内两静止进程逐位相同（反向锚 0），且 before/after 各自都是同一次运行内的
+  move-vs-still 对比 ⟹ 那是运行间的灯相位漂移，不进本刀归因。
+
+**台账**：本刀修的四点是"漏乘 ΔO"，已结案；**剩余的一小格记 债-211** —— 上一帧表面历史点
+（`restir_temporal` 的 `sceneToRtSpace(hc.surface.pos)`、`rtgi_di_temporal` 的
+`sceneToRtSpace(prevP)`）用的是**当前** `ddgiShift`，在原点跳变帧差一个跳变步长（本场景
+6.25 cm）。它只影响那几帧的历史样本几何判据，肉眼不可见；正解要在 GPU 侧带一枚「上一帧
+渲染原点」。细节 → 台账 债-211。
+
 ### 3.3.7 下一步
 
 DI 这条线收尾（3.3.6 的权重版 + 3.3.6e 的射线空间）。下一批 = §4 的 D（逐物体运动矢量）；
