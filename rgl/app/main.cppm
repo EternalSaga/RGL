@@ -14,6 +14,7 @@ import rlstd;
 import camera_config;       // CameraConfig
 import scene_config;        // SceneConfig
 import runtime_config;      // RuntimeConfig
+import restir_window;       // RestirHistoryLive（债-215 运动自适应窗的单一真相源载体；assembleRtgiTrace 入参）
 import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferSlotsAndLightEntry / assembleBackEnd 入参）
 import vulkan_window;       // SDLWindow
 import render_graph;        // CompiledRenderGraph
@@ -1278,6 +1279,10 @@ export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
  *                 装配层**不拆**也**不判**它们（值域在解析期点名拒绝 → `RtgiDenoiseTuning`），
  *                 这里再判一份 = 第二个真相源；把结构体拆成四个标量参数 = 把"哪一枚属于哪条尾"
  *                 这件事从类型里挪进调用点的填序（本仓 push 那边反复钉的就是这种静默错）。
+ * @param restirWindowLive 运动自适应窗的**活值**载体（债-215）：唯一实例由 `assembleBackEnd`
+ *                 emplace 进 ctx、帧循环每帧写 `reprojectionPx`，本函数只把同一个 shared_ptr
+ *                 递给 `RtgiRestirTemporal`，由它 `record` 时现取。任何一处改成拷值或让节点体
+ *                 自己读 ECS，都会破坏「位移只有一个生产点」这条红线（静止档逐位不变的前提）。
  * @throw std::runtime_error 三条硬失败判据之一（详见定义处的文件头），无静默回落。
  */
 export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
@@ -1288,7 +1293,8 @@ export void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& d
 	uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 	uint32_t rtgiRestirHistory, bool rtgiNrdShape,
 	bool rtgiNrdSplitTail,
-	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise);
+	std::shared_ptr<RtgiDenoiseLive> rtgiDenoise,
+	std::shared_ptr<RestirHistoryLive> restirWindowLive);
 
 /**
  * ReSTIR DI Stage 4b 的节点体登记（`RtgiDiInitial` / `RtgiDiTemporal` / `RtgiDiSpatial` /

@@ -1,5 +1,6 @@
 module;
 #include <fmt/format.h>  // 抛错消息与启动行（接口 unit 不碰 fmt，这里带）
+#include <utility>       // std::move（活值载体交给成员）
 module rtgi_restir:impl;
 
 /**
@@ -10,6 +11,7 @@ module rtgi_restir:impl;
  * （接口 unit 被 `main:scene` import，把 `makeMappedCompute` 的装配体留在实现 unit 里）。
  */
 import rtgi_restir;
+import restir_window;  // 债-215：selectRestirHistoryWindow（逐帧选窗的判据本体）
 import rlstd;
 import rlvk;
 import rllogger;
@@ -518,8 +520,9 @@ void RtgiRestirResolve::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& /
 RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resources,
 	RenderTargetCache& rtCache, SceneDataService& sceneData,
 	uint32_t depthSlot, uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow)
-		: rtCache(rtCache) {
+	vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
+	std::shared_ptr<RestirHistoryLive> restirWindowLive)
+		: rtCache(rtCache), restirWindowLive(std::move(restirWindowLive)) {
 	// 🔴 门关 = 首行早退（零分配、零 shader object、零日志），逐字同上面两条。
 	// 初始化列表里的 `rtCache(rtCache)` 已经发生，但它只是绑引用、零设备调用（逐字同
 	// `RtgiTemporal` 那条），所以"门关零分配"这条构造性保证仍然成立。
@@ -535,6 +538,8 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 			historyWindow, kRestirHistoryWindowMax, kRestirHistoryWindowMax,
 			kRestirHistoryWindowMax));
 	this->historyWindow = historyWindow;
+	// 运动档 = min(静止档, 2) 的派生值已在装配层填进载体；这里不重算第二份
+	// （判据本体住 restir_window 的纯函数，装配层只填上限，节点体只读）。
 	fullExtent = renderExtent;
 	halfExtent = resolvedRtExtent({0u, 0u}, kRestirScale, renderExtent);
 
@@ -604,8 +609,10 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		// 🔴 第 6 刀：`historyWindow` 必须打进这行。它是"配置里那个默认值真的进了节点体"的
 	// **唯一**现场证据 —— 布局用例钉的是偏移（第 8 格 @28），钉不了"传进去的是 20 还是 0"，
 	// 而这两者差出来的画面差 4 倍（相邻帧 0.157 vs 0.652），症状只是"噪一点"，没有任何东西会红。
+	// 🔴 债-215：这里打的是**静止档上限**；逐帧实际窗长由 restir_window 的位移判据选，
+	//    帧诊断行 `restir window: ... sel=` 才是每帧的那个值（静止时 sel = 本值）。
 	logger->info("rtgi restir: temporal half-res {}x{} / workgroup 8x8 / 中心 + 5 条圆盘候选 + 零运动位置（Basic 档不追射线）"
-			" / **窗长 M 上限 = {}**{}"
+			" / **静止档窗长 M 上限 = {}**{}"
 			"（init sampled {} {} {} + {} / hist sampled {} {} {} + {}"
 			" + **histSurface** {} {} {} / temporal storage {} {} {} + {}"
 			" / **材质** albedo slot {} + metalrough slot {}）",
@@ -662,9 +669,14 @@ void RtgiRestirTemporal::record(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// 那个假点"用的远界相同，否则天空样本的可见性射线会比它短（打不到本该打的东西是小事，
 		// 关键是 Jacobian 里的距离也跟着错）。
 		.tMax = kRtgiTraceTMaxPlaceholder,
-		// 🔴 窗长的**唯一写入点**（构造期已校验 0..20）。shader 侧那个 `kMaxHistoryLength`
-		// 常量已删 ⟹ 这里写什么就跑什么，没有第二份真相。0 = 历史权重归零（k4n）。
-		.historyWindow = historyWindow,
+		// 🔴 窗长的**唯一写入点**（构造期已校验静止档 0..20；shader 侧 `kMaxHistoryLength`
+		// 常量已删）。债-215 起这里写的是**逐帧裁决值**而非构造期常量：帧循环每帧把
+		// 重投影位移写进载体，判据在 restir_window 的纯函数里。静止机位位移恒 0 ⟹
+		// 选回构造期那个静止档 ⟹ 本行与改前逐位相同（出厂锚的构造性保证）。
+		.historyWindow = restirWindowLive
+			? selectRestirHistoryWindow(restirWindowLive->reprojectionPx,
+				restirWindowLive->tuning)
+			: historyWindow,
 	};
 	const std::array<vk::ShaderStageFlagBits, 1> stages = {vk::ShaderStageFlagBits::eCompute};
 	const std::array<vk::ShaderEXT, 1> handles = {*shader};

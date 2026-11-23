@@ -489,6 +489,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/taa_jitter.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/velocity_field.cppm"   # 批 14.4：逐像素速度场纯函数层（rlbase，FSR 硬前置）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/coordinate_rebase.cppm"  # 债-85 批 1 护栏：原点 rebase 距离余量 / snap 粒度纯函数（零运行期消费者是故意的，判据 → docs/相对坐标地基_plan.md §3）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 rlframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（RGLGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/ddgi_volume.cppm"  # DDGI M1-A：探针体积的 **CPU 侧唯一真相源**（origin/spacing/counts/两类图集尺寸/射线条数 + 三条参数校验 + 八面体与铺法的 CPU 对账伙伴）。分层判据照旧一条：**需不需要 VkDevice**——零 Vulkan 类型、零描述符、图集尺寸只是个 ivec2 而不是 VkImage ⟹ rlbase（资源**分配**要设备，属 M1-B 的消费者模块，届时它 import 本模块拿尺寸，不自己再算一份）。**为什么不并进 rtgi_bake**：bake 的判据是「一次性烘焙产物对不对」，本模块是「逐帧存储布局对不对」，失效形态/消费者/验收命令都不同（先例 = rtgi_bake 与 rtgi_surface_bake 当年为此拆开）。着色器侧对偶 = shaders/ddgi_volume.slang + shaders/ddgi_octahedral.slang（两侧同式，shader 零常数）。判据 = tests/test_ddgi_volume.cppm；规格 = docs/ddgi_plan.md §2/§3
@@ -777,8 +778,9 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rigid_motion.cppm"  # D 批：逐帧刚性平移激励更新接缝（从 animationSystem 拆出，缝 = 姿态采样 vs 刚体位移）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/velocity_motion.cppm"  # 债-212：逐帧判「哪些非蒙皮刚体搬动过」（从 animationSystem 拆出，缝 = 姿态采样 vs 判据读数；快照用 absolute 不随原点跳，先比后换）。拆的触发 = ecs_impl 加本逻辑后 510/500 代码行贴护栏，按 rigid_motion 先例拆
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/restir_window_tick.cppm"  # 债-215：帧循环侧**唯一**的重投影位移生产点（systems 链后 / drawFrame 前写 RestirHistoryLive）。丝 = 生命周期阶段（帧循环看得到本帧与上一帧矩阵，渲染器零 entt）；判据与阈值住在 rlbase 的 restir_window，节点体只读载体。先例 = velocity_motion / rigid_motion；判据 = tests/test_restir_window.cppm 的接线对账
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_impl.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_diag.cppm"      # 批 14.3：帧循环诊断旁路分区（截图时序 / 帧时间统计）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_diag.cppm"      # 批 14.3：帧循环诊断旁路分区（截图时序 / 帧时间统计）。债-215 追加 logFrameClock（帧号钟标定，自 ecs:impl 按「观测旁路 vs system 语义」搬入）：债-215 加帧循环 tick 后 ecs_impl 实测 501/500 贴线，按职责拆而不是压注释；本分区只读 registry 的时钟、不参与画什么
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_input.cppm"     # 帧首「外部世界 → registry」边界翻译分区（SDL 事件翻译 / resize 重建 / 配置热重载 / picking 回读），自 ecs_impl 拆出（拆前 ecs_impl 497/500 代码行；判据 = 三条同时落在同一条缝：生命周期阶段全是"帧首 system 链之前那一拍"、数据流方向全是"外部源 → context"（:impl 留下的 animation/bounds/projection/taa 是 registry→registry 纯几何变换、无外部源）、可选性同构（钩子未装配/门未开 = 零调用）；可机械复核的推论 = 本分区不出现 ViewProjection/RenderOrigin/FrameDrawList，:impl 拆完不出现 SDL_Event；接口分区先例 = 上一行 :frame_diag）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/param_pages_impl.cppm"

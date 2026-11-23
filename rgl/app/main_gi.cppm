@@ -55,6 +55,7 @@ import diagnostics;          // 诊断门（日志与状态）
 import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 九枚调参的**活值**载体：本分区
                              // 只把它**原样递给节点体**，不判值域、不挑默认值、不拷值——拷值 =
                              // 热载改不到 ⟹ `RtgiDenoiseTuning` / `RtgiDenoiseLive` 声明处）
+import restir_window;        // 债-215：RestirHistoryLive（运动自适应窗活值载体，原样递给节点体）
 import rllogger;
 
 namespace RGL {
@@ -159,7 +160,8 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 		uint32_t albedoSlot, uint32_t metalroughSlot, uint32_t velocitySlot, uint32_t candidates,
 		bool spatial, uint32_t spatialSamples, float spatialRadius, uint32_t historyWindow,
 		bool nrdShape, bool nrdSplitTail,
-		std::shared_ptr<RtgiDenoiseLive> denoise) {
+		std::shared_ptr<RtgiDenoiseLive> denoise,
+		std::shared_ptr<RestirHistoryLive> restirWindowLive) {
 	// ── 初始 reservoir：K=4 余弦候选 → Make/Combine/Finalize → 三张半分辨率 RGBA32F ──
 	// 🔴 2026-11-11 起三条 pass（init/temporal/resolve）**都要**材质：target = `lum(BRDF·L·cos)`
 	// 是选择权重，final 的 `BRDF·radiance·weightSum` 是出射 radiance。三处吃的是**同一对**槽
@@ -178,7 +180,7 @@ void registerRestirProduction(ComputeRegistry& computeRegistry, DeviceContext& d
 	// （shader 里的 `kMaxHistoryLength` 常量已删），合法域 0..20 的判点也在那个构造函数。
 	computeRegistry.add(std::make_unique<RtgiRestirTemporal>(device, resources, rtCache,
 		sceneData, depthSlot, normalSlot, albedoSlot, metalroughSlot,
-		swapchain.getRenderExtent(), /*enabled=*/true, historyWindow),
+		swapchain.getRenderExtent(), /*enabled=*/true, historyWindow, restirWindowLive),
 		std::string{kRestirTemporalPassName});
 	// ── 同帧空间重采样（第 3 段）：temporal 本帧刚写的四张 + 同帧邻居 → spatial 四张 ──
 	// 它要 `gbuffer_albedo`（材质相似判据）；TLAS 绑定保留给 ray-traced bias correction
@@ -409,7 +411,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		uint32_t rtgiRestirSpatialSamples, float rtgiRestirSpatialRadius,
 		uint32_t rtgiRestirHistory, bool rtgiNrdShape,
 		bool rtgiNrdSplitTail,
-		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise) {
+		std::shared_ptr<RtgiDenoiseLive> rtgiDenoise,
+		std::shared_ptr<RestirHistoryLive> restirWindowLive) {
 	// 门关：调用方传 nullptr。这里**不查图**——判"该不该装"的权力在调用方（它同时拿着
 	// graphResult 与配置），本函数只负责"要装则必须装成"。判据 1 因此写成"给了指针才往下走"
 	// 而不是"图里有 pass 却没指针"：后者要在这里重扫一遍编译图，而那份扫描的唯一主人是
@@ -472,7 +475,8 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 		registerRestirProduction(computeRegistry, device, resources, rtCache, sceneData, swapchain,
 			*slots, depthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], velocitySlot,
 			rtgiRestirCandidates, rtgiRestirSpatial, rtgiRestirSpatialSamples,
-			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, splitTailArm, rtgiDenoise);
+			rtgiRestirSpatialRadius, rtgiRestirHistory, nrdTail, splitTailArm, rtgiDenoise,
+			restirWindowLive);
 	else
 		registerRtgiLegacyProduction(computeRegistry, device, resources, rtCache, sceneData,
 			swapchain, *rtgiBake, depthSlot, (*gbSlots)[1], rtgiHistoryFix, rtgiSkyNee);

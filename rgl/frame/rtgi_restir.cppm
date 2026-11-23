@@ -76,6 +76,7 @@ import scene_data;           // SceneDataService::headerSlot（scene.slang 的 b
 import rtgi_bake;            // RtgiTraceSlots（TLAS / 颜色表 / 两张天空表 / 实例几何表）
 import compute_registry;     // ComputePassBody（本模块两个类实现的接口）
 import runtime_config;       // RtgiDenoiseLive（P1.5：命中距离米刻度的活值载体，与 rtgi_nrd 同一条路）
+import restir_window;        // 债-215：RestirHistoryLive（运动自适应窗活值载体 + 纯选窗函数）
 // 邻居偏移表（图案 + 自有 buffer + 堆槽）——本模块**唯一**自有 GPU 资源的定义处。
 // `export import` 而不是 `import`：`RtgiRestirSpatial` 的成员类型与它的构造参数都来自这里，
 // 消费者（impl 分区与 tests/）一句 import 拿全。先例 = gpu_cull.cppm 的
@@ -380,11 +381,17 @@ public:
 	 *        `0` = 历史权重归零（temporal 退化成透传，即 k4n 臂）；`20` = Stage 2.5 那条标准
 	 *        temporal。它经 push 进 shader —— `restir_temporal.comp.slang` 里那个
 	 *        `kMaxHistoryLength` 常量**已删除**，本处是**唯一写入点**（两份真相 = 任务书红线）。
+	 *        🔴 债-215 起它是**静止档上限**（默认 8）；`record` 每帧读 `restirWindowLive`
+	 *        的位移选静止/运动两档，运动档 = min(本值, 2)。门关锚仍逐位不变：静止机位
+	 *        位移恒 0 ⟹ 选回本值 ⟹ push 与改前相同。
+	 * @param restirWindowLive 帧循环写入的位移载体（唯一真相源，节点体只读）。nullptr
+	 *        只会出现在诊断直调里；此时退化为整帧静止档 = 改前行为。
 	 */
 	RtgiRestirTemporal(DeviceContext& device, Resources& resources, RenderTargetCache& rtCache,
 		SceneDataService& sceneData, uint32_t depthSlot,
 		uint32_t normalSlot, uint32_t albedoSlot, uint32_t metalroughSlot,
-		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow);
+		vk::Extent2D renderExtent, bool enabled, uint32_t historyWindow,
+		std::shared_ptr<RestirHistoryLive> restirWindowLive);
 
 	/**
 	 * 录一次 dispatch（同链上其余类：不重绑 descriptor heap、尺寸逐帧取执行器给的）。
@@ -427,11 +434,14 @@ private:
 	 */
 	std::array<uint64_t, 7> histGenerations{};
 	/**
-	 * 时域窗长（= M 上限），构造期校验后存下来，逐帧原样进 push 的 `historyWindow`。
-	 * 🔴 它是本类**唯一**的运行期配置入参，也是 shader 侧那个值的唯一来源 —— shader 里
-	 * 不再有 `kMaxHistoryLength` 常量（留着就是两份真相）。
+	 * 时域窗长的**静止档上限**（= 配置 `rtgi.restir_history`，构造期校验 0..20）。
+	 * 🔴 它不再是逐帧 push 的值：shader 里没有 `kMaxHistoryLength` 常量，push 的值每帧由
+	 * `selectRestirHistoryWindow(live->reprojectionPx, live->tuning)` 现算（静止档 = 本值，
+	 * 运动档 = min(本值, 2)）。判据与阈值住在 `restir_window`，本类只有这一枚上限。
 	 */
 	uint32_t historyWindow = 0;
+	/** 帧循环写入的重投影位移载体（本类只读，不读 ECS、不算位移）。 */
+	std::shared_ptr<RestirHistoryLive> restirWindowLive;
 	/** restir_temporal.comp 的 compute shader object（raii 无默认构造 ⟹ optional；门关 = 空）。 */
 	std::optional<vk::raii::ShaderEXT> shader;
 };

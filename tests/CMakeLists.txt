@@ -108,6 +108,7 @@ set(RGL_TEST_SOURCES
     test_render_scale.cppm      # 批 14.3 渲染倍率纯算术：1.0 档逐像素红线 / 取整 / 钳制 / 非退化
     test_velocity_field.cppm    # 批 14.4 逐像素速度场：显式相机基参考 / 旋转光流闭式 / 天空与无效判据
     test_coordinate_rebase.cppm # 债-85 批 1 护栏：触发常数钉值 / 距离余量标定（625→≥3、1e6→<0）/ 粒度取最粗级（最大值居中反向）+ 相机 ULP 错法对照 / 非法输入不出 0 / snap 格点闭式 + 嵌套；批 3 toRelative：门关恒等 / 顺序承重阳性锚点（先减后收窄≠先收窄后减）/ 只动平移列四列断言 / 提升无损 / 组合恒等
+    test_restir_window.cppm      # 债-215：ReSTIR 运动自适应窗纯函数判据（未抖矩阵 + taaMotion 后的代表点重投影位移）——中心投像素闭式 / y 向下 / 静止逐位 0 / 纯 dolly 对 0.25·W·Δ/(d+Δ) / 原点补偿不污染 / 阶跃边界 0.99→8 与 1.0→2 / 配置 0/1 不被抬高 / 退化不出 NaN / 单一真相源接线对账（渲染器不算位移）
     test_env_sh.cppm            # 债-141 工作包 1（被测 = rgl/env_sh.cppm）：LUT 逐项对闭式 EOTF / 常数 faces 闭式尺度 + 高阶纯噪声 / faces 与等距柱状同尺度（②）/ srgb 旗标语义（①）+ 反向半边 / 面序契约（Vulkan 层序）
     test_env_sh_band_gain.cppm  # 债-175 量具的引擎侧旋钮（被测 = rgl/env_sh.cppm 的三带增益）：恒等档逐位 + applied 早退自证（阳性锚点先铺哨兵再回读）/ 三条单带映射各配反向半边 / 九格全钉（三带三个倍率，认每一格属于哪一带）/ isIdentity 是 == 不是容差 / 🔴 接线唯一（源树对账：镜面文件与 .slang 零命中）
     test_sky_coarse_grid.cppm   # 债-173（被测 = rgl/env_sh.cppm 的 skyCoarseGrid / skyCoarseGridIndex）：🔴 逐格定位钉序钉轴（转置/对调/纬度翻转/经度反号四类漂移，聚合量一位不变也能红）/ 常数场闭式 / 能量守恒 / ΣΩ=4π / 全零与暗格反向 / 1×1 与细于 texel 的退化（空格不许 NaN）/ 钳制口径（上界**不许**钳、下界必须钳）/ 早退哨兵正反两半

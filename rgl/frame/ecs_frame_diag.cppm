@@ -1,5 +1,6 @@
 module;
 #include <SDL3/SDL.h>       // SDL_GetTicksNS（FrameStatsTracker 帧尾时刻）
+#include <entt/entt.hpp>    // registry（诊断只读它，不参与画什么）
 export module ecs:frame_diag;
 
 /**
@@ -20,6 +21,7 @@ export module ecs:frame_diag;
 
 import rlstd;
 import rllogger;
+import scene_context;  // SceneLightClock（帧号钟对账读数，只读）
 
 namespace RGL {
 
@@ -64,4 +66,22 @@ export struct FrameStatsTracker {
 		}
 	}
 };
+
+/**
+ * 帧号钟对账诊断（每 60 帧一行「引擎帧号 ↔ 光照帧号钟」，diagnostics.frame_stats > 0 才打）。
+ *
+ * 从 `ecs:impl` 搬来的判据 = **观测旁路 vs system 语义**：它只读 registry 里的时钟，
+ * 不决定这一帧画什么，与本分区的 FrameStatsTracker 同族（都在帧尾/帧首打诊断行）。
+ * 触发点 = ecs_impl 的帧循环；搬走它给 :impl 留出行数余量（债-215 加帧循环 tick 后
+ * 实测 501/500 贴线，按职责拆而不是压注释）。为什么要这条标定 → 在飞帧_plan §3.3.2。
+ */
+export void logFrameClock(entt::registry& rg, uint64_t frame, bool enabled) {
+	if (!enabled || frame % 60u != 0u)
+		return;
+	const auto* lightClock = rg.ctx().find<SceneLightClock>();
+	auto* clockLogger = RLLogger::getInstance();
+	if (clockLogger && lightClock)
+		clockLogger->info("frame clock: engine frame {} / light clock {}", frame,
+			lightClock->frameIndex);
+}
 }  // namespace RGL

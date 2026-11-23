@@ -32,6 +32,7 @@ import scene_data;  // 骨骼动画 B1b：kSceneDataJointPaletteCapacity（运�
 import animation;  // 骨骼动画 B1b：restPose / composeJointPalette（绑定姿态调色板，纯函数）
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
+import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
 import camera;
 import rllogger;
 
@@ -816,20 +817,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
  * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）
  * → onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
-/** 诊断（`diagnostics.frame_stats > 0`）：每 60 帧打一行「引擎帧号 ↔ 光照帧号钟」。
- *
- * 为什么需要它：绕圈/摆动灯的位置是**帧号钟**的纯函数，而截图锚点是**引擎帧号**；两者不等价
- * 时「同一灯位」的对照会错位到另一个角度上（2026-11-23 踩过：比较了两个不同灯位，把 3% 的
- * 稳态能量差误判成测量错误）。标定一次就够，所以跟着诊断门走，默认零输出。 */
-static void logFrameClock(entt::registry& rg, uint64_t frame, bool enabled) {
-	if (!enabled || frame % 60 != 0)
-		return;
-	const auto* lightClock = rg.ctx().find<SceneLightClock>();
-	auto* clockLogger = RLLogger::getInstance();
-	if (clockLogger && lightClock)
-		clockLogger->info("frame clock: engine frame {} / light clock {}", frame,
-			lightClock->frameIndex);
-}
+// 帧号钟标定诊断已搬进 `ecs:frame_diag`（观测旁路，判据与理由在那里）；本单元只调用。
 
 std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
 	const RGL::AssetTable& assets,
@@ -920,6 +908,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 			auto z = zone(system.name);  // 拦截点 1 核心：显式 system 列表全量计时
 			system.fn(rg, dt);
 		}
+
+		// 债-215：systems 链之后、drawFrame 之前——此刻本帧 ViewProjection 与 TaaState 的
+		// prev* 簿记同在，是算「本帧重投影位移」的唯一合法时点（判据与阈值 → restir_window）。
+		// 门关（载体不在 ctx）时该函数零写入；静止机位位移恒 0 ⟹ 节点体选回出厂窗长。
+		updateRestirWindowLive(rg, frame, stats.n > 0);
 
 		// texel 金丝雀（本帧 drawFrame 前，waitForIdle 已在函数内排空 in-flight）
 		texelCanaryOnce(canaryFired, canaryFrame, frame, renderer, assets);

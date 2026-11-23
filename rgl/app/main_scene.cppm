@@ -41,6 +41,9 @@ import runtime_config;  // RtgiDenoiseTuning / RtgiDenoiseLive（assembleBackEnd
                         // 入参 = 启动期快照；本分区**在这里**把它装进活值载体、emplace 进
                         // registry.ctx()，再把 shared_ptr 递给 assembleRtgiTrace。不判值域、
                         // 不填默认值、不拷进节点体 → `RtgiDenoiseLive` 声明处）
+import restir_window;   // 债-215：RestirHistoryLive（运动自适应窗的单一真相源载体）。
+                        // 与 denoiseLive 同型：装配期 emplace 一次进 ctx，帧循环写位移、
+                        // 节点体只读；静止档取本函数的 rtgiRestirHistory 入参，运动档派生
 import taa_jitter;  // fsrJitterPhaseCount（抖动相位数，纯函数层；批 14.5 第四批）
 import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
@@ -859,6 +862,19 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	//   （`appendRtgiAtrousOnly` 那条尾），`sigma_luma` 出厂图也吃它。
 	auto denoiseLive = std::make_shared<RtgiDenoiseLive>(RtgiDenoiseLive{.value = rtgiDenoise});
 	registry.ctx().emplace<std::shared_ptr<RtgiDenoiseLive>>(denoiseLive);
+	// ── 债-215：运动自适应窗的**单一真相源载体**（唯一实例、与 denoiseLive 同型）──
+	// 位移由帧循环每帧写（restir_window_tick），窗长由 RtgiRestirTemporal::record 每帧读。
+	// 静止档 = 配置 `rtgi.restir_history`（默认 8；0 = k4n 对照臂，不被自适应偷偷复活）；
+	// 运动档 = min(静止档, 2) 的派生值，判据本体在 restir_window 的纯函数里，这里只填上限。
+	// ⚠ 门关（`rtgiRestir=false`）时也照样 emplace：帧循环无条件写它、零消费者即可，
+	//    门关路径的判断仍由"载体在不在 ctx / 节点体在不在注册表"那条既有纪律承担。
+	RestirWindowTuning restirWindowTuning;
+	restirWindowTuning.staticWindow = rtgiRestirHistory;
+	restirWindowTuning.motionWindow = rtgiRestirHistory < kRestirWindowMotion
+		? rtgiRestirHistory : kRestirWindowMotion;
+	auto restirWindowLive = std::make_shared<RestirHistoryLive>(
+		RestirHistoryLive{.tuning = restirWindowTuning});
+	registry.ctx().emplace<std::shared_ptr<RestirHistoryLive>>(restirWindowLive);
 	// 实时链 compute pass 档第三刀：门开（= 调用方给了非空 rtgiBake）就构造 `rtgi_trace` 的节点体
 	// 并登记。抽成 helper 而不是内联：本函数的认知复杂度已压线（`resolveFsrTemporal` 的头注释
 	// 记的就是"内联版加两行即超 15 被点名"），而这段有三条独立失败判据。
@@ -869,7 +885,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		gbSlots, rtgiBake, rtgiHistoryFix, rtgiSkyNee, rtgiRestir, rtgiRestirCandidates,
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail,
-		denoiseLive);
+		denoiseLive, restirWindowLive);
 	// DDGI M3 的图外同步发射账：所有权在本函数（不在 Renderer），判据 = 发射点的时序——启动期
 	// relocation 那条申报的边必须在三条 pass 注册之前发出去，而 Renderer 要到下面聚合初始化才
 	// 存在。堆分配 + 裸指针捕获与 computeRegistry 同一条理由（跨 move 地址稳定）。
