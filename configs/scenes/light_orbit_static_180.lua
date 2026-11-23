@@ -32,8 +32,8 @@ return {
             intensity = 8.0,              -- 先用 8.0/12.0 试，小场景避免爆白
             range = 12.0,
             orbit = {
-                center = { 0, 1.2, 0 },
-                radius = 1.6,
+                center = { -1.6, 1.2, 0 },
+                radius = 0.000001,
                 degrees_per_frame = 0.0001,  -- 几乎不动（解析器要求 ≠ 0）：对照组
             },
         },
