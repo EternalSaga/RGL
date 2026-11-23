@@ -1012,7 +1012,9 @@ export struct RuntimeConfig {
 
 	/**
 	 * D 批（债-35 ②）逐物体/骨骼运动矢量 prepass 的总门（configs/runtime.lua 顶层 `velocity`
-	 * 块的 `object_motion`，**默认 false = 出厂逐位不变**）。
+	 * 块的 `object_motion`）。**未显式配置 = 由 aa 蕴含**（`aa="fsr"` ⟹ true，`"off"`/`"taa"`
+	 * ⟹ false），唯一置重点 = `loadRuntimeConfig` 的 `deriveVelocityObjectMotion`；显式写
+	 * true/false 以配置为准（A/B 臂必须能关）。默认 aa=off ⟹ 门关 ⟹ 出厂逐位不变。
 	 * 开 = 领上一帧调色板/对象矩阵 buffer（393344 B）+ 在图里插 `velocity_skinned` pass；
 	 * 关 = buffer 不分配、图里没有那条 pass、每帧零命令零分配（裸指针门的执行器侧判据 =
 	 * Renderer::velocityHistory != nullptr，装配层只在门开时挂）。门开但 animation.enabled=false

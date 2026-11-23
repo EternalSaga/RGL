@@ -22,11 +22,19 @@ return {
         frame_seconds = 0.016666666666666666,
     },
 
-    -- D 批（债-35 ②）：逐物体/骨骼运动矢量 prepass。默认 false = 出厂逐位不变；
+    -- D 批（债-35 ②）收尾：逐物体/骨骼运动矢量 prepass 的**默认语义 = 由 aa 蕴含**。
+    --   object_motion 不显式配置（本文件写 nil / 整块缺键）= 生效值跟 aa 走：
+    --     aa="fsr" ⟹ 开（它是唯一「缺物体速度就会拖尾」的模式，速度场已由 aa 派生）；
+    --     aa="off" / "taa" ⟹ 关（速度场只给 NRD；物体速度对 NRD 的收益远小于
+    --       384 KiB 历史 buffer + 每帧 393344 B vkCmdCopyBuffer + 一次 prepass 的成本）。
+    --   显式写 object_motion = true / false 时**以配置为准**（A/B 臂必须能在 fsr 下关掉对照）。
     -- 开 = 上一帧调色板/对象矩阵独立 buffer + velocity_skinned prepass（写同一张 velocity 附件，
-    -- depth EQUAL / 不写深度）。需要 aa="fsr"（或 rtgi.nrd_shape）才有速度附件可写。
+    -- depth EQUAL / 不写深度）；关 = 零分配零命令，出厂锚 649ede97e5f6d2f7 逐位不变。
+    -- 生效现场看启动日志 "velocity.object_motion 生效值 = …（来源 = 配置/aa 蕴含）"。
+    -- ⚠ 这里刻意保留一行 `nil` 而不是删掉键：tools/smoke.py 的 --set 走 patch_lua，它要求键
+    --   行恰好命中一次；nil 在 Lua 里等于缺键（引擎侧判为未显式配置），两全其美。
     velocity = {
-        object_motion = false,
+        object_motion = nil,
     },
 
     -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）

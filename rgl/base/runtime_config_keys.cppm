@@ -67,7 +67,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"animation.speed",          // B2：dt 累积路径时间倍率
 	"animation.frame_driven",   // B2：帧驱动时间门
 	"animation.frame_seconds",  // B2：帧驱动每帧秒数
-	"velocity.object_motion",   // D 批：逐物体/骨骼运动矢量 prepass 门（默认 false）
+	"velocity.object_motion",   // D 批收尾：逐物体/骨骼运动矢量 prepass 门（未配置 = 由 aa 蕴含）
 	"headless",
 	"headless_size",
 	"win_size",

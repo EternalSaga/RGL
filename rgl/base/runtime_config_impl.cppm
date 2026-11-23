@@ -307,16 +307,25 @@ static void readAnimationBlock(const LuaTable& root, RuntimeConfig& cfg, Runtime
 }
 
 /**
- * `velocity` 嵌套块（D 批）：仅一枚创建期布尔门 `object_motion`（缺块/缺键 = 默认 false）。
- * 形状同 readAnimationBlock 的嵌套块 + readBoolKey；键表已登记 `velocity.object_motion`
- * ⟹ 块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
+ * `velocity` 嵌套块（D 批收尾）：仅一枚创建期布尔门 `object_motion`。
+ * 🔴 语义从「缺键 = false」改成「缺键 = 由 aa 蕴含」：本函数只负责**显式值**，并把
+ * 「键是否真是 boolean」带出去给 `deriveVelocityObjectMotion`；返回值 true = 配置说了算，
+ * false = 交给 aa 推导（缺块/缺键/类型不匹配三者等价，与 readBoolKey 的既有边界一致）。
+ * 用 `get_type()` 而不是 `asBool().has_value()` 之外的手段判在场：`nil`/字符串/数字都不可当
+ * 「显式 false」，否则 A/B 臂里一个笔误就会静默关掉物体速度而日志仍显示「配置」来源。
+ * 键表已登记 `velocity.object_motion` ⟹ 块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
+ * @return 是否由配置显式指定（true = 用 cfg.velocityObjectMotion 的值，不再推导）
  */
-static void readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+static bool readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
 	trace.read.emplace_back("velocity.object_motion");
 	const LuaTable velocity = root.getTable("velocity");
 	if (!velocity.valid())
-		return;
-	readBoolKey(velocity, "object_motion", cfg.velocityObjectMotion);
+		return false;
+	const LuaValue raw = velocity["object_motion"];
+	if (raw.get_type() != LuaType::Boolean)
+		return false;
+	cfg.velocityObjectMotion = raw.asBool().value_or(false);
+	return true;
 }
 
 /**
@@ -483,6 +492,25 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 	cfg.velocityField = cfg.aaWantsFsr() || (cfg.rtgiEnabled && cfg.rtgiNrdShape);
 }
 
+/**
+ * D 批收尾：`velocity.object_motion` 未显式配置时的唯一派生点（先例 = deriveVelocityField 的
+ * aa 蕴含形态，但这里配置显式值赢）。
+ *
+ * 为什么默认跟 aa 走：`aa="fsr"` 是唯一「缺物体速度就会拖尾」的模式，它已经隐含打开速度场；
+ * 而 `aa="off"` 时速度场只给 NRD，物体速度对 NRD 的收益远小于 384 KB 历史 buffer + 每帧
+ * 393344 B `vkCmdCopyBuffer` + 一次 prepass 的成本。默认值跟着 aa 走 ⟹ 出厂 off 档零分配
+ * 零命令（锚 649ede97e5f6d2f7 逐位不变），fsr 档一开就拿到正确速度，不需要手配第二枚键。
+ * 显式写 true/false 仍然赢（A/B 臂要能在 fsr 下关掉它对照）——来源由启动日志那行出声。
+ *
+ * 🔴 必须在 `applyFailFastKeys`（解析 aa）之后调用；本函数只写 `velocityObjectMotion` 一个字段。
+ * @param cfg 解析完成的配置
+ * @param explicitValue readVelocityBlock 的返回值（true = 配置显式指定，本函数不写）
+ */
+static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
+	if (!explicitValue)
+		cfg.velocityObjectMotion = cfg.aaWantsFsr();
+}
+
 /** loadRuntimeConfig 定义（接口注释见 runtime_config.cppm）：headless/headless_size/win_size/show_after/present_mode/ui_font 逐一可选解析。键轨迹 + 未知键 lint 同 diagnostics（债-11）。 */
 [[nodiscard]] std::expected<RuntimeConfig, Error> loadRuntimeConfig(
 	std::string_view path, RuntimeKeyTrace* trace) {
@@ -549,8 +577,15 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 		// 骨骼动画 B1b（animation.enabled，缺块/缺键 = false = 门关，绑定姿态也不算）——
 		// 创建期量，main 启动期经 wireStartupContexts emplace SceneAnimation ctx。
 		readAnimationBlock(root, cfg, *trace);
-		// D 批：velocity.object_motion（嵌套块，缺块/缺键 = false = 门关）
-		readVelocityBlock(root, cfg, *trace);
+		// D 批收尾：velocity.object_motion（嵌套块；缺块/缺键 = 由 aa 蕴含，显式值赢）。
+		// aa 已在上面的 applyFailFastKeys 段解析，这里可以当场推导；日志把「配置写了但没人读」
+		// 这种形态变成不可能静默：生效值与来源都在启动日志里逐字可读。
+		const bool objectMotionExplicit = readVelocityBlock(root, cfg, *trace);
+		deriveVelocityObjectMotion(cfg, objectMotionExplicit);
+		if (logger)
+			logger->info("velocity.object_motion 生效值 = {}（来源 = {}）",
+				cfg.velocityObjectMotion ? "true" : "false",
+				objectMotionExplicit ? "配置" : "aa 蕴含");
 		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
 		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);

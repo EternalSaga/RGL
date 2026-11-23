@@ -210,6 +210,34 @@ ARMS["heap-audit"] = (
      ("diagnostics.lua", "heap_slot_audit", "true")],
 )
 
+# ── D 批收尾：物体速度门的成本臂（债-35 ②；2026-11-24）───────────────────────────
+# 场景 = anim_fox + animation.enabled/frame_driven=true（有真蒙皮对象，prepass 有 draw），
+# aa="fsr"（唯一吃物体速度的模式），1400×1050，no_vvl 两臂同档（交付路径没 VVL）。关臂因
+# 债-213 刷引擎侧 error（实测 280 条，no_vvl 也照出），那是既有副作用不是 prepass 成本。
+# 两臂只差 velocity.object_motion 一枚显式布尔：on/off 的 frame p50 差 + draw.count 差 +
+# cpu/gpu 段差 = 每帧 393344 B vkCmdCopyBuffer + velocity_skinned prepass 的净成本。
+# 🔴 关臂因 债-213 少一次 tonemap depth sampleRead 布局转换，差值里含这枚既有副作用，
+#    报数时要点出来，不把它算成 prepass 的锅。
+_D_VELOCITY_BASE = [
+    ("scene.lua", "scene_profile", '"anim_fox"'),
+    ("runtime.lua", "aa", '"fsr"'),
+    ("runtime.lua", "headless_size", "{ 1400, 1050 }"),
+    ("runtime.lua", "animation.enabled", "true"),
+    ("runtime.lua", "animation.frame_driven", "true"),
+    # 启动期硬门（main_impl.cppm:1080）：animation.enabled × rtgi.enabled 必须配 dynamic_tlas，
+    # 否则光追侧停在绑定姿态而光栅侧照常动。两臂同写，不混入被测变量。
+    ("runtime.lua", "rtgi.dynamic_tlas", "true"),
+    ("diagnostics.lua", "no_vvl", "true"),
+]
+ARMS["velocity-motion-on"] = (
+    "D 批成本臂（门开）：anim_fox + fsr + 1400x1050 + velocity.object_motion=true",
+    [*_D_VELOCITY_BASE, ("runtime.lua", "velocity.object_motion", "true")],
+)
+ARMS["velocity-motion-off"] = (
+    "D 批成本臂（门关对照）：同上但显式 velocity.object_motion=false（两臂只差这一枚键）",
+    [*_D_VELOCITY_BASE, ("runtime.lua", "velocity.object_motion", "false")],
+)
+
 # ─── N10 P3 shadow proxy 四臂（整条线的生死判据）────────────────────────────────
 # 判据 = **arm2 vs arm0 的阴影逐 pass GPU 合计**（`gpu:shadow1..4`，p50）；arm1/arm3 只做
 # 归因，不许拿差值凑净账（任务书红线）。口径三条写在这里而不是抄进文档：

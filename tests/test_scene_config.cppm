@@ -1443,6 +1443,62 @@ TEST_CASE("runtime_config：aa 三态（批 14.6；缺键 = off、三值命中�
 	}
 }
 
+TEST_CASE("runtime_config：velocity.object_motion 未配置 = 由 aa 蕴含（D 批收尾；显式值赢）") {
+	// 变异红线：① 把 deriveVelocityObjectMotion 删掉/写成恒 false → 第 2、5 条红（fsr 门不开 =
+	// 用户开 fsr 仍拖影）；② 把「显式配置赢」删掉（无条件用 aaWantsFsr()）→ 第 4 条红（A/B 臂
+	// 再也关不掉，成本对照失效）；③ 把蕴含来源写成 velocityField（含 nrd_shape）→ 第 6 条红
+	// （aa=off + nrd_shape 时误开 384 KiB buffer，出厂锚与成本账全错）。
+	{  // 出厂画像：缺键 + aa=off ⟹ 门关，零分配零命令（锚 649ede97e5f6d2f7 的结构性前提）
+		TempLua f("rt_om_default", "return {}\n");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->aaWantsFsr() == false);
+		CHECK(r->velocityObjectMotion == false);
+	}
+	{  // 阳性锚：aa=fsr 且未配置 ⟹ 蕴含门开（写 nil 与整块缺键同义）
+		TempLua f("rt_om_fsr", R"lua(return { aa = "fsr", velocity = { object_motion = nil } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->aaWantsFsr() == true);
+		CHECK(r->velocityObjectMotion == true);
+	}
+	{  // 反向：aa=taa 不蕴含（taa 不吃 motion vectors）
+		TempLua f("rt_om_taa", R"lua(return { aa = "taa" })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityObjectMotion == false);
+	}
+	{  // 显式 false 压过 fsr 蕴含：A/B 臂必须能在 fsr 下关掉对照
+		TempLua f("rt_om_fsr_off", R"lua(return { aa = "fsr",
+			velocity = { object_motion = false } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityObjectMotion == false);
+	}
+	{  // 显式 true 压过 off 蕴含：老 A/B 臂（aa=off + 手动开）写法仍然有效
+		TempLua f("rt_om_off_on", R"lua(return { aa = "off",
+			velocity = { object_motion = true } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityObjectMotion == true);
+	}
+	{  // 蕴含来源只能是 aaWantsFsr()，不是 velocityField：nrd_shape 不得顺带开物体速度
+		TempLua f("rt_om_nrd", R"lua(return { aa = "off",
+			rtgi = { enabled = true, realtime = true, restir = true, nrd_shape = true } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityField == true);
+		CHECK(r->velocityObjectMotion == false);
+	}
+	{  // 类型不匹配 = 未显式配置（同 readBoolKey 既有边界），落回 aa 蕴含，不静默关
+		TempLua f("rt_om_bad_type", R"lua(return { aa = "fsr",
+			velocity = { object_motion = "false" } })lua");
+		auto r = loadRuntimeConfig(f.pathStr());
+		REQUIRE(r.has_value());
+		CHECK(r->velocityObjectMotion == true);
+	}
+}
+
 TEST_CASE("runtime_config：rtgi 沸腾过滤两枚键已删除——写进 lua 也读不出，只剩未知键 lint 出声") {
 	// 2026-11-13 删掉沸腾过滤（参考实现特有的 firefly 抑制，公开论文没有；判决 = scope cut，
 	// 规格 §9 第 30 行）⟹ `RuntimeConfig` 不再有 `rtgiBoilingFilter` /

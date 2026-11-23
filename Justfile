@@ -431,9 +431,17 @@ rtgi-gate-on:
     @test -s build/rgl/rt_gt_cells.bin || { echo "🔴 GT 总传输产物不在场（rtgi.reference 没真跑）"; exit 1; }
     @echo "[rtgi-gate-on] 门开两场景全绿（实时烘焙 + GT 全链路）"
 
+# D 批收尾（债-35 ② / 债-212）：物体速度闭式包络门。它不是「启动冒烟」，是
+# 「velocity_rigid_up 第 64 帧的掩膜中位 vy 落在 MOVED_ORACLE 的闭式包络内」（|Δvy| ≤ 0.98 px）；
+# 量具 = imgqa attachment-stats，PASS=0 / FAIL=非 0。headless、专用端口 8981+，只收自己 Popen 的 PID。
+# 前置 = `just build` 的 BUILD_RC=0（check-run-ready 只查产物在场，不代替编译退出码）。
+velocity-check:
+    @just check-run-ready
+    @python tools/velocity_check.py
+
 gates:
-    @echo "[gates] build → test → tools-check → checks --strict → rtgi-gate-on（逐条取退出码，任一红则本条红）"
-    @rc=0; for r in build test tools-check "checks --strict" rtgi-gate-on; do \
+    @echo "[gates] build → test → tools-check → checks --strict → rtgi-gate-on → velocity-check（逐条取退出码，任一红则本条红）"
+    @rc=0; for r in build test tools-check "checks --strict" rtgi-gate-on velocity-check; do \
       if just $r >/tmp/rgl_gate.log 2>&1; then echo "  ok   just $r"; \
       else echo "  FAIL just $r —— 日志 /tmp/rgl_gate.log 末 25 行："; tail -25 /tmp/rgl_gate.log; rc=1; fi; \
     done; \

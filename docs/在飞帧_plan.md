@@ -559,6 +559,9 @@ TAA/FSR 就拖影。
 4. **验收**：速度附件回读（`/readback` 或 imgqa）在角色掩膜内的中位速度 = 根节点屏幕位移的
    闭式解；骨骼内部像素给分布读数；TAA/FSR 开时边缘不拖影（区域差分 + 目检）；同帧确定性。
 
+> **本批收尾（2026-11-24）**：实现与验收均已落地，收尾范围 / 成本读数 / 门禁接线 / 明确不做的
+> 三项与重开条件 → §4.3。§4.1 / §4.2 是历史落地与复核记录，保留供归因。
+
 ## 4.5 I 批落地记录（2026-11-23）
 
 ### 形态（与 §2.2 的差异）
@@ -1370,13 +1373,97 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    还原；仓库只留三份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
    与 `build/rgl/.t212*/`。
 
+## 4.3 D 批收尾（2026-11-24，本批只做三件事）
+
+用户拍板 D 批到此收尾。本批范围 = ① `velocity.object_motion` 默认语义「由 aa 蕴含」；
+② 有运动蒙皮对象的 prepass 成本读数；③ `attachment-stats` 进 `just` 门禁。
+**不做**透明段 / morph（顶点动画）/ 多骨骼资产，理由与重开条件见 §4.3.4。
+
+### 4.3.1 ① 门默认语义：未显式配置 = 由 aa 蕴含
+
+- 写入位置：`rgl/base/runtime_config_impl.cppm` 的 `readVelocityBlock` 只用
+  `LuaValue::get_type() == LuaType::Boolean` 认「显式配置」，缺块 / 缺键 / 类型不匹配一律记作
+  未配置；`deriveVelocityObjectMotion` 是唯一派生点（先例 = `deriveVelocityField` 的 aa 蕴含），
+  未配置时 `velocityObjectMotion = aaWantsFsr()`。显式 true/false 仍然赢，A/B 臂能在 fsr 下关。
+- 启动日志（每次启动恰好一行，落地在 `loadRuntimeConfig`）：
+  `velocity.object_motion 生效值 = true/false（来源 = 配置/aa 蕴含）`。
+  配置里写了而没人读的形态因此不可能静默：来源会当场印出来。
+- `configs/runtime.lua` 写 `velocity = { object_motion = nil }`：Lua 语义等于缺键（交给 aa），
+  但保留键行让 `tools/smoke.py --set runtime:velocity.object_motion=true/false` 的 `patch_lua`
+  仍能命中（它要求键行恰好一次）。默认 aa=off ⟹ 门关 ⟹ 零分配零命令。
+- 语义判据（同机同构建，落盘 `/tmp/opencode/d_sem_*_engine.log`）：
+
+| 臂 | 生效值 / 来源 | 现场 |
+|---|---|---|
+| 出厂 aa=off | false / aa 蕴含 | `--start-frame 64` 锚 `649ede97e5f6d2f7` 逐位不变（`build/rgl/screenshots/anchor_d3_final.png`）；smoke errors=0 |
+| aa=fsr（不写键） | true / aa 蕴含 | `velocity: 上一帧历史 buffer 393344B`（palette 131136 + matrix 262208）+ `clone[velocity_skinned]: 312 条管线克隆`；smoke errors=0 |
+| aa=fsr + 显式 false | false / 配置 | 历史 buffer 日志消失；撞既有 债-213 深度布局漂移（22 条 error，已知，与本条无关） |
+
+- 测试：`tests/test_scene_config.cppm` 新增 7 臂（缺键 off / fsr 蕴含 / taa 不蕴含 /
+  显式 false 压 fsr / 显式 true 压 off / nrd_shape 不得顺带开 / 类型不匹配回落），
+  变异红线写在用例头：删派生或改成恒 false → 蕴含臂红；改成无条件 aaWantsFsr → 显式臂红。
+
+### 4.3.2 ② 成本读数（有运动蒙皮对象，同机同构建同机位同帧区间）
+
+量具 = `just cpu --arms velocity-motion-on,velocity-motion-off --repeat 3`
+（两臂新增在 `tools/cpu_baseline.py`，anim_fox + `animation.enabled/frame_driven=true` +
+aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
+设备 = AMD Radeon 8060S / RADV STRIX_HALO；窗口 120 帧 / 热身 40 帧；读数落
+`/tmp/opencode/d_velocity_cost.json` 与 `.log`，原始 stats 落 `build/rgl/profiles/stats_*.json`。
+
+| 指标（3 次 repeat 的中位） | 门开 | 门关 | Δ（开−关） | 噪声带（开 / 关，spread） |
+|---|---|---|---|---|
+| frame p50 ms | 4.325 | 4.372 | **−0.047（开反而快 1.07%）** | 0.052 / 0.170（关臂带内不可 A/B） |
+| frame p95 ms | 8.210 | 8.218 | −0.008（−0.10%） | 0.419 / 0.349 |
+| cpu.record ms | 4.309 | 4.374 | −0.065（−1.49%） | 0.083 / 0.123 |
+| gpu.frame ms | 4.256 | 4.233 | +0.023（+0.54%） | 0.061 / 0.033 |
+| draw.count | 17 | 16 | **+1（prepass 那一条）** | 恒定 |
+| vkcmd.count | 411 | 381 | +30 | 恒定 |
+| `gpu:velocity_skinned` | 0.007 ms | 不存在 | 0.16% of frame | — |
+| `cpu:velocity_skinned` | 0.004 ms | 不存在 | 0.09% of frame | — |
+| `cpu:drawFrame.staging` | 0.016 ms | 0.007 ms | +0.009 ms（0.21% of frame，含 384 KiB 快照写 + copy 录制） | — |
+
+判据与归因：可归因增量 ≈ 0.007（prepass GPU）+ 0.004（prepass CPU 录制）+ 0.009（staging/copy）
+≈ **0.020 ms ≈ 0.46% 帧时**，各分量都 <1% 且不落在可 A/B 的窗口里；frame p50 那个 −1.07%
+是**反向且被噪声盖住**的（关臂 spread 0.170 ms > 0.047 ms），不是门开更快的结论。
+关臂另有 280 条 债-213 引擎侧 error（no_vvl 也照出，来自 `vkrenderer_offgraph.cppm:383`，
+不是 VVL 日志），并少一次 tonemap depth sampleRead 布局转换——差值里含这枚既有副作用。
+本批**不预设「应该很小」**：按实测 zone 拆，若真要归因，复制/快照（0.009 ms）比 prepass
+的 draw（0.007 GPU + 0.004 CPU）略大，瓶颈在复制一侧，但两者都小于同会话噪声带。
+
+### 4.3.3 ③ `velocity-check` 进门禁
+
+- 新增 `tools/velocity_check.py` + Justfile 配方 `velocity-check`：确定性激励
+  `velocity_rigid_up`（不显式写 object_motion，aa=fsr 蕴含开）、两个 headless 进程分别钉帧 64
+  取 `/readback` 的 velocity raw 与 `/shotburst` 的 object_id（同一 endpoint 的绝对帧锚已过就
+  409 拒、两 endpoint 互斥，所以必须两进程；帧号驱动保证跨进程同帧逐位同）；量具只认
+  `imgqa attachment-stats --vel … --mask … --mask-id 2 --json …` 的 medY。
+- **判据不是「跑通就算过」**：期望值取同帧 `MOVED_ORACLE frame=64 slot=1` 的闭式
+  `vy = dUv.y·H + (cCur.y − cPrev.y)`（H=720），PASS 条件 = |medY − vy| ≤ **0.98 px**，
+  包络出处 §4.2.4（球视深 z∈[9.2,10.2] m、f=869.12 px、Δ≈0.125 m/帧的全视深跨度）。
+- 实测（`/tmp/opencode/d_velocity_check_final.log`）：maskPx=6963 / validPx=6963，
+  medY=**+13.687500 px**，oracle=**+12.810331 px**，|Δvy|=**0.877169 px ≤ 0.98 px ⟹ PASS（rc=0）**。
+  变异验证：临时把门改显式 false → 无 `MOVED_ORACLE`、rc=2 FAIL；还原后重跑 PASS。
+- 接线：`just gates` 从五步变**六步**，追加在 `checks --strict` 之后（build → test →
+  tools-check → checks --strict → rtgi-gate-on → velocity-check），每步仍逐条取退出码。
+  `just checks --strict` 0 警告。
+
+### 4.3.4 明确不做（本批边界，含重开条件）
+
+| 不做 | 理由（不是「还没来得及」） | 重开条件 |
+|---|---|---|
+| 透明段（alpha-blend 骨骼资产） | alphablend 骨骼资产极少见；现有 prepass 靠 depth EQUAL 选「唯一可见的蒙皮像素」，半透明没有唯一可见深度，要写成 OIT 式的多段累积已超出本批成本 | 仓库出现 alphablend 骨骼资产，且用户在窗口里看到它拖影 |
+| morph / 顶点动画 | 当前资产管线没有 morph target / 顶点动画数据，没有可测激励；为一个不存在的资产写 prepass 分支 = 制造永不被测的路径 | 资产管线接入 morph/顶点动画，且该资产需要 TAA/FSR 时域抗锯齿 |
+| 多骨骼资产 | 仓里只有 Fox（24 关节一套），单资产已把「上一帧调色板 + 对象矩阵」这条链验到底；多资产的增量只是槽位映射，不是新机制 | 引入第二套带骨骼资产并出现拖影，或槽位映射在真实多资产下翻车 |
+
 ## 5. 顺序、门与停止条件
 
 - **I**：先量 I-A（timeline）与 I-B（双 fence）的成本；≤3% 采纳单飞；否则做 I-C spike。
   I 批的产物必须包含“哪些 host 写单份 buffer 被改道”的清单，不允许只改 DI 灯就宣布修完。
 - **194**：I 绿后再动；默认关，Basic 逐位锚先立。
 - **D**：194 之后；依赖上一帧 palette/矩阵环，不能提前。
-- 每批收尾跑 `just gates`（五步逐条取退出码）；不把“新增的门不在 gates 里”当默认。
+- 每批收尾跑 `just gates`（**六步**逐条取退出码：build → test → tools-check → checks --strict →
+  rtgi-gate-on → velocity-check；末尾两步见 §4.3.3）；不把“新增的门不在 gates 里”当默认。
 - **停止条件**：I-A 成本 >10% 且 I-C 的描述符方案需要重写全部管线映射 → 停，回到用户裁决；
   194 的标准语义拿不到/许可证不清 → 停，不猜；D 的速度 prepass 与现有全屏 pass 顺序冲突
   且不能靠深度 EQUAL 收口 → 停，先改顺序设计。
