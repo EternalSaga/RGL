@@ -189,4 +189,54 @@ export inline glm::vec2 toBaseSpace(glm::vec2 velocityJittered, glm::vec2 conten
 	return velocityJittered + (contentShiftCur - contentShiftPrev);
 }
 
+/**
+ * 逐物体运动矢量（债-35 ②）的**闭式解**——D 批 prepass 阳性锚的 oracle。
+ *
+ * 与 `pixelVelocity` 的区别：`pixelVelocity` 从 (uv, depth) 反投影，假定该像素表面点在两帧是
+ * **同一个世界点**，所以它只描述相机 + 场景自旋；骨骼/物体一动这个假定就破了。本函数反过来：
+ * 直接把**同一个局部顶点**用两帧各自的 model 矩阵搬到各自帧的渲染空间，再各自投影到屏幕，
+ * 于是物体/骨骼运动被逐顶点精确捕获（骨骼内部形变交给调色板，本函数吃的是已经蒙皮后的局部点）。
+ *
+ * 🔴 **为什么 prevModel 不能再乘 `sceneMotion` / `readTaaMotion()`**（这是最容易写回的形态）：
+ * `render_list_impl.cppm::objectMatrixOf` 用 `toRelativeModel(spin, tf.absolute, origin)` 把模型矩阵
+ * 写进渲染**相对**空间——它已经含了当时那一帧的渲染原点。所以上一帧的 model 矩阵天然住在
+ * 上一帧渲染空间，与 `prevViewProj` 同空间，直接用即可。`sceneMotion`（ΔO + 自旋复合）是给
+ * 「本帧重建出的渲染空间点」补 ΔO 用的（见 `pixelVelocity` 第②步）；对已经住在上一帧空间的
+ * prevModel 再乘一次 = **把 ΔO 算两遍**，跳点帧会给出错误的巨大速度。反向用例在
+ * `tests/test_velocity_field.cppm` 的「移动原点 + 静止物体 ⟹ 速度恒 0」里钉死。
+ *
+ * 输出口径与 `pixelVelocity + toBaseSpace` 完全一致（渲染分辨率像素 · prev − cur · y 向下 ·
+ * 基空间）；调用方要给 `prevViewProj` / `curViewProj` 喂**抖动后**矩阵并同时给出两帧的内容位移
+ * （它俩由同一个 `taa.base_space` 门成对写 0）。门关（各矩阵单位、位移 0）时本函数退化为
+ * 纯粹的「局部点投到屏幕的位移」，与全屏 pass 的相机那部分同口径。
+ */
+export struct ObjectVelocityFrame {
+	glm::mat4 curModel{1.0f};         ///< 本帧 model 矩阵（局部 → 本帧渲染相对空间，已含本帧原点）
+	glm::mat4 prevModel{1.0f};        ///< 上一帧 model 矩阵（局部 → 上一帧渲染相对空间，已含上一帧原点）
+	glm::mat4 curViewProj{1.0f};      ///< 本帧抖动后 proj·view（与写深度的那份同口径）
+	glm::mat4 prevViewProj{1.0f};     ///< 上一帧抖动后 proj·view
+	glm::vec2 extent{0.0f};           ///< 渲染分辨率网格（renderScale ≠ 1 时不是后缓冲尺寸）
+	glm::vec2 contentShiftCur{0.0f};  ///< 本帧内容位移 c_t（像素）
+	glm::vec2 contentShiftPrev{0.0f}; ///< 上一帧内容位移 c_{t−1}（像素）
+};
+
+/**
+ * 同一个局部点 `localPoint` 的 prev − cur 屏幕位移（基空间像素）。
+ * @return 上一帧相机背后 / 非有限 → nullopt（与 `pixelVelocity::valid == false` 同语义）
+ */
+export inline std::optional<glm::vec2> objectPointVelocityPx(glm::vec3 localPoint,
+                                                             const ObjectVelocityFrame& frame) {
+	const auto curUv = uvFromWorld(glm::vec3(frame.curModel * glm::vec4(localPoint, 1.0f)),
+	                               frame.curViewProj);
+	const auto prevUv = uvFromWorld(glm::vec3(frame.prevModel * glm::vec4(localPoint, 1.0f)),
+	                                frame.prevViewProj);
+	if (!curUv || !prevUv)
+		return std::nullopt;
+	const glm::vec2 jittered = (*prevUv - *curUv) * frame.extent;
+	const glm::vec2 base = toBaseSpace(jittered, frame.contentShiftCur, frame.contentShiftPrev);
+	if (!std::isfinite(base.x) || !std::isfinite(base.y))
+		return std::nullopt;
+	return base;
+}
+
 }  // namespace RGL

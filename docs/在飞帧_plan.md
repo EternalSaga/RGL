@@ -1,7 +1,7 @@
 # 在飞帧资源与后续三批（I → 债-194 → D）
 
 > **状态**：现行 · **I 批已落地（2026-11-23）**；债-194 的 confidence 半停在两个待裁决岔口
->（§3.2，需用户拍板）；D 批设计已定、未开工（§4）。
+>（§3.2，需用户拍板）；D 批两个 spike 已裁决、闭式 oracle 已落地，prepass 本体待下一轮（§4.1）。
 > 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
 > 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
 > 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
@@ -626,7 +626,7 @@ TAA/FSR 就拖影。
   有 1 次哈希不同（其余 4 次一致）。DI 是时域链，正常应有绝对帧锚；这次差异没有归因，
   已记在债-209 的备注里，不动 I 批的结论（单飞档 2/2 一致）。
 
-### 4.1 D 批实现草案（2026-11-23 读码后落笔，**未开工**）
+### 4.1 D 批实现草案（2026-11-23 读码后落笔；**切片 1 已落地，prepass 本体未落地**）
 
 形状仍按 §4：全屏 `velocity.frag` 保留（相机与自旋那部分它已经对了），**只给动画对象叠一个
 prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪」并覆盖那些像素。
@@ -643,18 +643,42 @@ prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪�
 - 口径（FSR 输入契约）：像素单位、`prev − cur`、y 向下、渲染分辨率网格（renderScale ≠ 1 时
   不是后缓冲网格）；全局 content shift 与 `motion` 矩阵那条只属于相机那部分。
 
-**两个必须先做 spike 的点（写下来是为了别在实现时才发现）**：
+#### 4.1.1 两个 spike 的裁决（2026-11-23，读数均从单一真相源现算）
 
-1. **previous 调色板/矩阵放哪**：走 scene data 新加区会改 `kSceneDataBytes`（反射区表 +
-   容量 assert + 哨兵全要跟），代价大；更省的是照 DI 灯的新形态——一枚**独立 storage buffer**
-   （`{ prevJointPalettes[], prevObjectMatrices[] }`），每帧槽 staging + `vkCmdCopyBuffer`，
-   与 I 批刚做的那条同型。倾向后者，但要先量容量（`kSceneDataJointPaletteCapacity` 一份，
-   上一帧再来一份 = ×2）。
-2. **prepass 怎么画**：现有管线是 ShaderObject + mesh shader，`skinning.slang` 是 mesh 档。
-   要么给它加一个「同时输出 prevClip」的变体（多一组 varying），要么单独一条极简
-   `velocity_skinned.mesh/frag`。判据 = **深度写不写**：prepass 要 `depthTest EQUAL`、
-   `depthWrite false`，否则会把深度缓冲改掉（下游 IZB/EVSM/接触阴影全跟着变）。
-   验收阳性锚 = prepass 门开/门关在**非动画对象**上逐字节相同。
+**Spike 1：上一帧调色板/对象矩阵放哪 → 裁决 = 独立 storage buffer（DI 灯同型）**
+
+| 项 | 现算读数（= `scene_data.cppm` 的 static_assert 常量） |
+|---|---|
+| joint palette 区（本帧） | (2048 + 1) × 64 B = **131136 B** |
+| 对象矩阵区（本帧，`kSceneMatrixCapacity`） | (4096 + 1) × 64 B = **262208 B** |
+| 上一帧两份合计（独立 buffer 容量） | **393344 B = 384.1 KiB** |
+| 若改走 scene data 新区 | 1003584 → **1396928 B**（+393344 B / **+39.2%**） |
+| Fox 实际用量 | 24 关节 × 64 = 1536 B palette + 1 × 64 = 64 B 对象矩阵 |
+
+裁决理由：走 scene data 新区会同时改 `kSceneDataBytes`、反射区表、`kRegionSlotCount`、批 L
+的 256B 对齐断言组、批 T0 的哨兵断言组（6 窗口 → 8）、`tests/test_scene_sentinel` 与每帧
+staging 拷贝尺寸；而收益只是省一枚描述符。独立 buffer 的容量直接复用已有容量常量
+（2048 / 4096），不引入新的容量真相源，且门关时零分配零命令（照 `ensureDiLightSlot` 的
+构造性保证）。代价 = 每帧一次 **393344 B** 的 `vkCmdCopyBuffer`（staging 环 → 设备 buffer）
++ 1 枚描述符槽；单飞是默认档，跨提交竞态由 timeline 单飞保证，回退到重叠档时的风险与
+DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧槽 staging 环）= 1.125 MiB。
+
+**Spike 2：prepass 画法与图内位置 → 裁决 = 独立 `velocity_skinned.mesh/frag` + `drawMesh` pass**
+
+- **不**给 `skinning.slang` 加变体：它是被 4 条 mesh shader import 的非入口 helper，加一组
+  prevClip varying 会让 4 条既有 SPV 的接口一起变；独立入口只影响新管线。
+- mesh 档算两遍蒙皮：本帧 clip 用**当前**调色板 + `readObjectMvp`（= 写深度那份，保证
+  `depth EQUAL` 命中），prevClip 用**上一帧**调色板 + 上一帧对象矩阵 + `readTaaPrevViewProj`；
+  frag 按 `velocity.frag` 同式算基空间速度并覆盖。**prevModel 不再乘 `readTaaMotion()`**——
+  它住在上一帧渲染空间，再乘就是把 ΔO 算两遍（§4.1.3 的反向用例已钉）。
+- 深度状态：`depthTest = EQUAL`、`depthWrite = false`。EQUAL 保证只覆盖可见的蒙皮像素；
+  不写深度保证 IZB / EVSM / 接触阴影读到的深度逐位不变。
+- **图内顺序（核心）**：`… geometry → full-screen velocity（clear + store，写全部像素的
+  相机/自旋基线）→ velocity_skinned（**load** + store，depth EQUAL，只覆盖蒙皮像素）→
+  rtgi_nrd_pack → taa / fsr / ao_apply → tonemap`。prepass 必须在全屏 velocity **之后**
+  （否则全屏 pass 的 clear 把 prepass 结果抹掉），且两者都在 `rtgi_nrd_pack` **之前**
+  （pack 读速度场，理由见 `decorateVelocityPass` 的插入点注释）。loadOp 必须是 load，
+  否则非蒙皮像素的相机速度被清成 0。
 
 **验收（沿用 §4 第 4 条，补两条机器判据）**：
 
@@ -664,6 +688,52 @@ prepass**，用上一帧的调色板/矩阵重算「上一帧这个顶点在哪�
   骨内形变像素给分布读数（不改判据口径）。
 - 顺带产出：`imgqa` 若没有「读一张附件 + 掩膜内中位/分位」的子命令，按 skill `rgl-diag`
   先给它加一条，别在临时目录里写一次性 Python。
+
+#### 4.1.2 本轮落地：闭式 oracle（`velocity_field.cppm`）
+
+- 新增 `ObjectVelocityFrame` + `objectPointVelocityPx(局部点, frame)`：同一局部点用两帧各自
+  model 矩阵搬进各自渲染空间，各自投影，输出与 `pixelVelocity + toBaseSpace` 同口径的
+  prev−cur 基空间像素位移。这就是阳性锚的闭式解产地（根节点局部原点 → 根节点屏幕位移）。
+- `tests/test_velocity_field.cppm` +3 用例：静止物体 + 抖动变化 ⟹ 基空间 0（反向锚：抹掉
+  内容位移后抖动伪影 > 0.1 px）；物体横移 ⟹ 与独立 `RefCamera` 投影的闭式对拍（< 1e-3
+  相对误差，反向锚：漏 prevModel 快照塌到 0）；移动原点 + 静止物体 ⟹ 0（两种错法各偏
+  −ΔO / +ΔO 侧，速度 > 20 px 且互为反向）。
+- 读数（`just test`，2026-11-23）：1409 → **1412** 用例、535595 → **535620** 断言，全过。
+- 变异验证：把 `objectPointVelocityPx` 的 `prevModel` 改成 `curModel`（= 漏上一帧快照）→
+  2 用例 / 4 断言红；`cp` 还原后重跑全绿。日志 `/tmp/opencode/vf_mutation_test.log` /
+  `/tmp/opencode/vf_restore_test.log`。
+
+#### 4.1.3 阳性锚容差的推导（不是可调旋钮）
+
+闭式解与附件回读之间的容差由三处**量化误差**相加，逐项算而非拍脑袋：
+
+| 来源 | 量级 | 推导 |
+|---|---|---|
+| RGBA16F 附件存储 | ≤ 0.049% × 速度幅值 | fp16 尾数 10 位 + 隐含 1 ⟹ 相对 ulp ∈ [2⁻¹¹, 2⁻¹⁰]；Fox 本锚位移 ≤ 10 px ⟹ ≤ 0.005 px |
+| float32 矩阵链 + 投影 | ≤ 1e-3 px | NDC 相对误差 ~1e-6 × (W/2 = 640) ；与 `test_velocity_field` 既有 `kNoisePx = 1e-2` 同量级 |
+| 像素中心 / 重心插值 | ≤ 1e-2 px | 局部点在三角形内透视校正插值，像素中心重建误差 < 半个纹素的万分之一 |
+| **合计（判据阈值）** | **0.02 px** | 三项保守求和；骨骼形变造成的**分布宽度**不计入阈值，另报 IQR |
+
+⚠ 上面三行的量级是**设计推导**（还没跑出附件读数，故不是实测）；等 prepass 落地、回读通了
+之后，要用同一帧两次独立进程的附件逐位相等来验证地板确实 ≤ 0.02 px，再锁死该阈值。
+骨内形变像素不进入中位数判据，只报 p25/p50/p75 与 IQR（`rgl-diag` 的「重尾看尾部」）。
+
+#### 4.1.4 切到哪、下一步（本轮为何停）
+
+本轮只落**闭式 oracle + 两个 spike 的裁决**；**prepass 本体、上一帧调色板 buffer、门控、
+附件回读、imgqa 子命令都还没落**。原因：prepass 是新 `drawMesh` pass + 新 mesh 管线 +
+克隆/绘制路径 + 动态状态（depth EQUAL / no depth write）+ 描述符 + 同步账，是一条完整的
+渲染链改动；把这条链做一半再跑门禁，只会得到一堆没法归因的红。按「保留部分进展」，
+本轮先落可独立验证的闭式层，下一步按下列顺序继续：
+
+1. `Resources` 加 393344 B 独立 buffer + staging 环 + `recordPrevPaletteCopy`（照
+   `vkresources_di_lights.cppm`），在 `animationSystem` 清空前把 `jointPalettes` /
+   `paletteOffsetBySlot` 换到 `prev*`，并快照 `state.matrices` → `prevMatrices`。
+2. `velocity_skinned.mesh/frag` + `cmake/RglReflection.cmake` 登记 + `just reflect`。
+3. 图装饰器登记新 pass（loadOp=load / depth EQUAL / depthWrite=false）+ `StateKit` 新档 +
+   `addVelocitySkinnedEntry` 绑定 + `render_graph_contracts` 新契约名 + `docs/架构.md` 模块表。
+4. `velocity.object_motion` 配置门（默认 false；裸指针门，门关零命令零分配）→ 门关锚
+   `649ede97…` + 非动画对象分区逐位对拍 → 阳性锚 + imgqa 子命令 → 五步门禁。
 
 ## 5. 顺序、门与停止条件
 

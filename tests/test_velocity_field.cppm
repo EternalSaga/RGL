@@ -620,4 +620,126 @@ TEST_CASE("批 4 镜像同步：移动原点 + 在自旋的场景 ⟹ 速度对�
 	CHECK(maxWrongOrder > 1.0);
 }
 
+// ── D 批（债-35 ②）逐物体运动矢量：闭式 oracle `objectPointVelocityPx` ──
+//
+// 变异红线（本文件写完当场验红，参考 rgl-test-discipline）：
+//   · prevModel 漏快照（改成用 curModel）           → 「物体移动」用例红
+//   · prevModel 再乘一次 sceneMotion（ΔO 算两遍）   → 「移动原点 + 静止物体」用例红
+//   · 输出改为 cur − prev（符号反）                  → 「物体移动」用例红
+//   · 忘掉 toBaseSpace（jitter 伪影没消）            → 「静止物体 + 抖动变化」用例红
+
+TEST_CASE("D 闭式 oracle：静止物体 + 两帧 jitter 不同 ⟹ 基空间速度恒 0（抖动伪影被消）") {
+	const RefCamera cam = RefCamera::fromYawPitch({0.0, 1.0, 5.0}, 0.3, -0.2);
+	const auto proj = glm::perspective(kFovY, kAspect, kNear, kFar);
+	const glm::vec2 jCur{0.41f, -0.28f}, jPrev{-0.33f, 0.37f};
+
+	ObjectVelocityFrame base;
+	base.curModel = glm::mat4{1.0f};
+	base.prevModel = glm::mat4{1.0f};
+	base.curViewProj = applyProjectionJitter(proj, jCur, kExtent) * cam.view();
+	base.prevViewProj = applyProjectionJitter(proj, jPrev, kExtent) * cam.view();
+	base.extent = kExtent;
+	base.contentShiftCur = contentShiftPx(jCur);
+	base.contentShiftPrev = contentShiftPx(jPrev);
+
+	int checked = 0;
+	for (const glm::vec3 p : {glm::vec3{0.0f}, glm::vec3{0.4f, 0.2f, -0.3f}}) {
+		const auto got = objectPointVelocityPx(p, base);
+		REQUIRE(got.has_value());
+		CHECK(glm::length(*got) < kNoisePx);
+		// 反向锚：把内容位移抹掉，同一个点的抖动空间速度必须**明显非零**，
+		// 否则「基空间为 0」可能只是整条链路恒 0（假绿）。
+		ObjectVelocityFrame raw = base;
+		raw.contentShiftCur = glm::vec2{0.0f};
+		raw.contentShiftPrev = glm::vec2{0.0f};
+		const auto jittered = objectPointVelocityPx(p, raw);
+		REQUIRE(jittered.has_value());
+		CHECK(glm::length(*jittered) > 0.1f);
+		++checked;
+	}
+	CHECK(checked == 2);
+}
+
+TEST_CASE("D 闭式 oracle：物体横向移动 ⟹ 速度 = prev−cur 屏幕位移闭式（独立参考投影）") {
+	const glm::dvec3 eye{0.0, 0.0, 4.0};
+	const RefCamera cam = RefCamera::fromYawPitch(eye, 0.0, 0.0);
+	const auto proj = glm::perspective(kFovY, kAspect, kNear, kFar);
+	const double t = 0.35;  // 物体本帧比上帧右移 t（局部原点）
+
+	ObjectVelocityFrame f;
+	f.curModel = glm::translate(glm::mat4{1.0f}, glm::vec3{static_cast<float>(t), 0.0f, 0.0f});
+	f.prevModel = glm::mat4{1.0f};
+	f.curViewProj = proj * cam.view();
+	f.prevViewProj = proj * cam.view();
+	f.extent = kExtent;
+
+	// 期望值走完全独立的 RefCamera 点积投影（不碰 glm 矩阵链），同一对世界点。
+	const glm::dvec3 pPrev{0.0, 0.0, 0.0};
+	const glm::dvec3 pCur{t, 0.0, 0.0};
+	const glm::dvec2 expect = (cam.uv(pPrev) - cam.uv(pCur)) * glm::dvec2{kExtent.x, kExtent.y};
+
+	const auto got = objectPointVelocityPx(glm::vec3{0.0f}, f);
+	REQUIRE(got.has_value());
+	const double fPx = 1.0 / std::tan(kFovY / 2.0);
+	const double expectX = -0.5 * t * fPx * kExtent.x / (kAspect * 4.0);  // 手算闭式交叉核对
+	CHECK(expect.x == doctest::Approx(expectX).epsilon(1e-9));
+	CHECK(got->x == doctest::Approx(expect.x).epsilon(1e-3));
+	CHECK(std::abs(got->y) < kNoisePx);
+	// 符号 + 阳性锚：右移 ⟹ prev−cur 为负，且量级远大于浮点噪声
+	CHECK(got->x < -1.0f);
+	// 反向锚：prevModel 漏快照（用本帧矩阵）⟹ 同一个点速度塌到 0 ⟹ 本用例要红。
+	ObjectVelocityFrame broken = f;
+	broken.prevModel = broken.curModel;
+	const auto collapsed = objectPointVelocityPx(glm::vec3{0.0f}, broken);
+	REQUIRE(collapsed.has_value());
+	CHECK(glm::length(*collapsed) < kNoisePx);
+}
+
+TEST_CASE("🔴 D 闭式 oracle：移动原点 + 静止物体 ⟹ 速度恒 0（prevModel 自带 ΔO，不许再乘 motion）") {
+	// 与批 4 的 pixelVelocity 用例同构，但判的是**物体侧**：model 矩阵本身住在渲染相对空间
+	// （toRelativeModel 用各帧 origin 算），所以 prevModel 已经含 ΔO，再乘 readTaaMotion()
+	// 就是把 ΔO 算两遍。本条钉住这个「不许补」的约束。
+	const glm::dvec3 eyeAbs{600.0, 5.0, 0.0};
+	const glm::dvec3 originPrev{600.0, 0.0, 0.0};
+	const glm::dvec3 originCur{601.0, 0.0, 0.0};  // ΔO = (1,0,0)
+	const glm::dvec3 objectAbs = eyeAbs + glm::dvec3{-2.0, 1.0, -12.0};  // 绝对象静止
+	const RefCamera cur = RefCamera::fromYawPitch(eyeAbs - originCur, 0.3, -0.2);
+	const RefCamera prev = RefCamera::fromYawPitch(eyeAbs - originPrev, 0.3, -0.2);
+	const auto proj = glm::perspective(kFovY, kAspect, kNear, kFar);
+
+	ObjectVelocityFrame f;
+	f.curModel = glm::translate(glm::mat4{1.0f},
+		glm::vec3{static_cast<glm::vec3>(objectAbs - originCur)});
+	f.prevModel = glm::translate(glm::mat4{1.0f},
+		glm::vec3{static_cast<glm::vec3>(objectAbs - originPrev)});
+	f.curViewProj = proj * cur.view();
+	f.prevViewProj = proj * prev.view();
+	f.extent = kExtent;
+	// 前提守卫：两帧相机确实不同台（差 −ΔO），否则「恒 0」是空判据
+	CHECK(glm::length(glm::vec3(cur.view()[3]) - glm::vec3(prev.view()[3])) > 0.5f);
+
+	const auto got = objectPointVelocityPx(glm::vec3{0.0f}, f);
+	REQUIRE(got.has_value());
+	CHECK(glm::length(*got) < 0.05f);  // 浮点往返地板量级
+
+	// 反向半边 ①：prevModel 漏掉 ΔO（误用本帧模型矩阵）⟹ 判成在动
+	ObjectVelocityFrame wrong = f;
+	wrong.prevModel = wrong.curModel;
+	const auto w1 = objectPointVelocityPx(glm::vec3{0.0f}, wrong);
+	REQUIRE(w1.has_value());
+	CHECK(glm::length(*w1) > 20.0f);
+	// 反向半边 ②：prevModel 再乘一次 ΔO（= 写回「漏 ΔO 后又补」的错法）⟹ 同样判成在动。
+	// 这条直接钉住「不许乘 readTaaMotion」。两种错法分别把上一帧位置挪到正确值的 −ΔO 与
+	// +ΔO 侧，所以它们**反向**（dot < 0）——恰好把「正确值 0 夹在中间」这件事钉死：
+	// 若哪种错法恰好与正确值同向，就说明 ΔO 的复合方向推反了。
+	ObjectVelocityFrame twice = f;
+	twice.prevModel = glm::translate(glm::mat4{1.0f}, glm::vec3{1.0f, 0.0f, 0.0f}) * twice.prevModel;
+	const auto w2 = objectPointVelocityPx(glm::vec3{0.0f}, twice);
+	REQUIRE(w2.has_value());
+	CHECK(glm::length(*w2) > 20.0f);
+	CHECK(glm::dot(*w1, *w2) < 0.0f);
+	// 两侧量级相当（同一个 ±ΔO 步长）⟹ 不是「一侧算错成别的东西」蒙对符号
+	CHECK(glm::length(*w1) / glm::length(*w2) == doctest::Approx(1.0).epsilon(0.3));
+}
+
 }  // namespace RGL
