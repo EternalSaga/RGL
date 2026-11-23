@@ -835,7 +835,7 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 
 ### 4.2.3 两处根因链（pass + 行 + 错的量）
 
-- **球（已修）**：`rgl/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
+- **球（代码已修；旧验收读数不可复现，根因补充见 §4.2.10）**：`rgl/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
   `if (skins[slot].jointCount == 0u) continue;` —— 错的量是**过滤条件**：把「有没有骨骼」当成
   「有没有物体运动」。非蒙皮刚体（物理球）jointCount=0，被排除在 prepass 之外，
   `velocity_skinned.mesh` 用 prev 对象矩阵算的 prevClip 永远没机会写进速度附件。
@@ -864,28 +864,35 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 4. `rgl/frame/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
    `skinning.slang::skinVertex` 首行早退走恒等，prevClip 用上一帧对象矩阵 ⟹ **同一条管线不用换**。
 
-**读数**（`build/rgl/screenshots/HALO2VEL_{on,off}_velocity.bin`，脚本 `/tmp/opencode/halo2_verify_vel.py`）：
-`on` 球掩膜 ~6.3k px，中位 |v| ≈ 8.6 px（球是纯竖直弹跳，vy 为主轴）；`off` 0 px（max 0.0004）。
-同帧 `MOVED_ORACLE frame=600 slot=1` 给 dUv + 内容位移 ⟹ 闭式期望。
-实测两轮（物理是墙钟 dt，同帧球速每轮不同，故 oracle 也逐轮换）：
-① measured (0.4355, 10.0234) vs oracle (0.0001, 9.2958) → 逐轴差 (0.436, 0.728)；
-② measured (0.4358, −8.5859) vs oracle (0.0001, −8.6499) → 逐轴差 (0.436, **0.064**)。
-vy（真实运动轴）两轮都落在容差内。**vx 恒定偏 +0.436 px = −cCur.x**：球的物理运动纯竖直，
-这份 x 偏移来自 FSR 抖动的内容位移在 GPU prepass 与 CPU oracle 之间的约定差
-（`velocity_field::objectPointVelocityPx` 用抖动后 `curViewProj` 直接算 uv 差，
-GPU 侧先做 `baseUv = uv + cCur·texel` 的 un-jitter）；rigid_fox 那条测试恰好 cCur.x=0 所以没暴露。
-它是**既有的量具口径差、不是本批引入**，也不影响 vy 判据；本批不修量具，如实记账。
+**读数（2026-11-24 复核：下面这段旧读数不成立，已按实测更正）**：原记的「`on` 球掩膜
+6373 px / 中位 8.39 px ⟹ 已修」在自家落盘产物上**复现不出来**（moving=0，与 `off` 臂同）。
+根因不是渲染代码，是**激励不确定**：`ball_bounce` 的动态球吃墙钟
+`dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)`（`ecs_impl.cppm:893`），本机 ~3.5 ms/帧
+而 `SDL_GetTicks()` 分辨率 1 ms ⟹ 约 3/4 帧 dt=0、球根本没动 ⟹ `snapshotMovedObjects` 判
+`moved=0` ⟹ `replayVelocitySkinnedPass` 合法地零 draw；在固定帧号读速度就在「有值」和「0」
+之间随进程相位跳。落盘证据：同一二进制、同帧号三次采集，一次中位 −2.90 px（该帧 moved=1、
+draw 已发），两次 0.00005 px（moved=0）；逐帧 `VDRAW inv=N slot=1 moved=` 日志呈 1/4 周期。
+**因此旧结论「球已修 / 未修」都只是帧抽样结果，不能作为结案依据。**
+
+修正后的验收用**帧号驱动的确定性激励**：新增 `configs/scenes/velocity_rigid_{up,down}.lua`
+（`entities[].motion`，RigidMotion 按帧号重算 absolute，每帧 moved=1，同帧跨进程逐位同），
+frame 64 两相位读数（脚本 `/tmp/opencode/t212_deterministic.py`，专用端口 8971+，
+落盘 `/tmp/opencode/t212det_*.json` + `build/rgl/.t212det_*/v_velocity.bin`）：
+- 上行 dy=+0.125 m/帧：球掩膜 **6963 px 全有效**，中位 **(0.4363, +13.6875)** px；
+- 下行 dy=−0.125 m/帧：6963 px，中位 **(0.4363, −12.9766)** px（符号翻号 = 反向用例）；
+- 同帧 `MOVED_ORACLE frame=64 slot=1`：上行 dUv.y=+0.018255085 ⟹ vy +12.8103 px，
+  下行 dUv.y=−0.017423660 ⟹ vy −12.8784 px；Δvy = **+0.877 / −0.098**，均小于全视深
+  跨度包络 **0.98 px**（推导见下一段，包络不是拟合）；
+- 反向对照：`velocity.object_motion=false` 与球静止档均 0 个运动像素、max|v|=0.0002 px；
+  on/off 速度 `.bin` 只在球 bbox 内有差异，**bbox 外 0 差分像素**。
+vx 恒定偏 +0.436 px = −cCur.x，仍是**既有的 FSR 抖动量具口径差**（GPU 先 un-jitter、
+CPU oracle 用抖动后 VP 直接算 uv 差），不影响 vy 判据，本批不修量具。
 **容差推导（同 rigid_fox 那条，非试数）**：球半径 0.5 m、机位距球心 ~9.7 m ⟹ 深度跨度
-z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.104 m（由 oracle 反解）
-⟹ v(z) ∈ [8.86, 9.83] px，半跨度 **0.485 px** + fp16@10px ULP 0.0078 ⟹ **0.493 px/轴**。
-⚠ 轮①的 vy 差 0.728 > 0.493 —— 它超过的是「球心点 ± 半跨度」这一档，原因 = oracle 取球心局部点，
-掩膜中位数落在面向相机的前半球（深度比球心浅 ~0.25-0.4 m），系统性偏大；这条偏差在
-rigid_fox 那条也在（实测 −4.1992 vs −3.7336 = 0.4656），当时用半跨度 1.284 px 包住。
-本批诚实记录：**前半球采样偏差没有独立的闭式修正项**，所以采用「oracle 的视深跨度包络」
-= 从 z=10.2 到 z=9.2 的全跨度 **0.98 px** 作判据：轮① vy 0.728 < 0.98 ✓、轮② vy 0.064 < 0.98 ✓、
-vx 0.436 < 0.98 ✓。这是**包络而不是拟合**，不把容差当旋钮。
-**反向对照**：`off` 臂球掩膜 0 个运动像素、max|v|=0.0004 ⟹ 该判据对「prepass 没发 draw」
-的失效形态有区分度，不是恒真。
+z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.125 m
+⟹ v(z) ≈ [11.1, 12.3] px，半跨度 ~0.6 px + fp16@13px ULP 0.0078；再加「oracle 取球心，
+掩膜中位数落在前半球（比球心浅 ~0.25–0.4 m）」的系统偏差——该偏差**没有独立闭式修正项**
+（rigid_fox 那条同样存在，当时用半跨度 1.284 px 包住），故采用从 z=10.2 到 z=9.2 的
+**全视深跨度包络 0.98 px** 作判据：两相位 Δvy 0.877 / 0.098 均 < 0.98 ✓、vx 0.436 < 0.98 ✓。
 **出厂锚**：`python3 tools/smoke.py shot --name anchor_d3_after212 --start-frame 64` →
 `649ede97e5f6d2f7` 逐位不变（门关时 movedSlots 空、零新增命令，构造性保证）。
 **静态对象逐字节**：ball bbox 外两臂速度 `.bin` 0 差分像素。
@@ -1309,6 +1316,57 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
 附件），代价明确；② 条件式判据（只在法向/深度贴近但世界点远离时拒）—— 半分辨率代表点把错面折进
 同一 2×2 块后世界点也贴着（见上面 k=1 失效读数），这个特征在半分辨率上分不出来，此路已堵。
 当前选择 = 接受该代价并显式记账：自运动对象的 GI 历史寿命下降，换细边无 ghosting。
+
+### 4.2.10 债-212 复核：单/双 draw 与 slot 变量的分野、真根因（2026-11-24）
+
+**为什么重开**：§4.2.4 那句「6373 px / 8.39 px ⟹ 已修」在自己落盘的产物上复现不出来
+（moving=0、与门关臂逐字节同）。账实不符必须查到「哪个 pass、哪一行、错的量」。
+
+**证据 → 判定（逐条，证据先给，判定后给）**：
+
+1. **静态对账（不跑引擎）**：`spirv-dis model.mesh.spv` 与 `velocity_skinned.mesh.spv` 的 Binding
+   清单逐项同号同 stride（objectDraw 26 / vertex 0 / objectSkin 58 / palette 59 / objectMvp 25，
+   ObjectDraw 52B、ObjectSkin 16B、ObjectMatrix 64B）；后者多 60/61 与 sceneTaa 30。
+   `addVelocitySkinnedEntries` 复制原条目 bindings 后只追加 60/61，未覆盖任何既有 extra 槽
+   （最大 extra = 56）。⟹ **判定：不是克隆映射错位**。
+2. **单/双 draw 与 slot 两个变量分离**（C++ 临时诊断门，env `RGL_DIAG212_MODE`，交付前已删）：
+   同一真实 frag 下，`single` / `double`（每合格 draw 发两条）/ `slot0`（push objectIndex 改 0）/
+   `slot0double` / `none`（零 draw）五臂，球掩膜中位速度全部 0.00005 px、max|v| 0.0002 px，
+   逐位同。⟹ **判定：两个变量都不是分野**；上一轮「marker + 两条 draw 才出现」是把
+   「draw 数」和「采样帧是否真的动了」混在了一起（见 3–4）。
+3. **frag 中间值探针**（临时把 frag 改成写 `prevClip.w` 与 `(prevUv−baseUv)/texel.y`）：
+   采到写入的那次，球掩膜 `prevClip.w` 中位 8.875 > 0、`vj.y` ≈ −2.68 px、B=1 ⟹
+   **判定：mesh 的 prevClip、binding 60/61 对象矩阵表、depth EQUAL 与 frag 算法都正常**。
+4. **复现性试验（决定性）**：同一探针二进制、同一 frame 64 连跑三次：一次中位 −2.90 px、
+   两次 0.00005 px。逐帧 draw 日志给出分野：`VDRAW inv=60 slot=1 moved=true`、
+   `inv=61..63 moved=false`、`inv=64 moved=true` —— **约 1/4 帧发 draw**。
+   ⟹ **判定：根因在激励的时基，不在渲染链**。
+5. **根因链（pass + 行 + 错的量）**：pass = `velocity_skinned` prepass；行 =
+   `rgl/frame/ecs_impl.cppm:893` 的 `dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)`
+   与 `:173` 调 `snapshotMovedObjects`；错的量 = **用墙钟毫秒分辨率的 `dt` 决定「本帧物体是否
+   动了」**。本机帧耗时 ~3.5 ms，1 ms 刻度的 `SDL_GetTicks()` 让约 3/4 帧 dt=0 ⟹ 物理不 step
+   ⟹ `tf.absolute` 不变 ⟹ `moved[1]=0` ⟹ `replayVelocitySkinnedPass:197` 合法跳过该 draw
+   ⟹ 该帧速度附件里球像素只有全屏 pass 的相机值（≈0）。**代码行为正确；错的是把「某帧读到 0」
+   当成「prepass 没实现」，以及用一个非确定激励做逐位/闭式验收。**
+6. **修的形态**：**不改渲染代码、不上刚性专用入口**。退路（`velocity_rigid.mesh/frag` 只读对象
+   矩阵表）在诊断点 1–3 已收敛后被排除：现有 `velocity_skinned` 管线对 jointCount=0 走
+   `skinVertex` 恒等早退，同一条管线已正确产出刚体速度（上面两相位读数）。修复落在验收装置：
+   新增帧号驱动的 `configs/scenes/velocity_rigid_{up,down}.lua`，读数见 §4.2.4。
+7. **可见后果（③，三臂同帧同机位、frame 64）**：`aa=off` 为真值；`fsr+有速度`（
+   `velocity_rigid_up` + object_motion=true）与 `fsr+无速度`（`velocity_rigid_static`，球在
+   y=5 不动 ⟹ prepass 零 draw）各出一张。球 bbox x[591,687] y[0,84]，dy>0（屏幕上行），
+   后缘 wake 带 = 球底下一行起、宽 `ceil(13.6875)+2 = 16` px，即 y[85,100]：
+   - 有速度 vs 真值：mean|Δ| **0.395**、p95 **1.0**（字节域 0..255）；
+   - 无速度 vs 真值：mean|Δ| **0.776**、p95 **2.0**。
+   ⟹ **判定：修前可见（缺口是可见 bug）** —— 无速度臂的 wake 偏差是有速度臂的 **1.96×**，
+   p95 2×；幅度小（≤2/255）但方向与「FSR 沿错误速度拖尾」一致，且三臂同帧同机位同几何，
+   不是噪声。读数落 `build/rgl/screenshots/t212_{v_on,v_novel_static,v_off}.png`。
+   ⚠ 原先想用的 `aa=fsr + velocity.object_motion=false` 臂在本机触发既有的 FSR 深度附件
+   布局漂移（`vkrenderer_offgraph.cppm:383` + VVL layout 3/5 不符，与本债无关），故改用
+   「球静止 ⟹ prepass 零 draw」的同图阴性对照，不加新代码路径。
+8. **临时诊断的处置**：所有 `DIAG212` 代码、探针 frag、env 门在交付前全部删除/`just reflect`
+   还原；仓库只留两份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
+   与 `build/rgl/.t212*/`。
 
 ## 5. 顺序、门与停止条件
 

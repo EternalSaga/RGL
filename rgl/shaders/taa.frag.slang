@@ -787,8 +787,9 @@ float4 main(TaaInput input) : SV_Target
         // 11 = **把"允许动用跨帧色彩记忆"接到重投影位移上**（批 13.11 续；债-62/债-63 的出口）。
         // 前十臂全部只读颜色距离，而债-62 的不可能性证明**自己的适用条件就写着**「响应 =
         // f(dist, mem, ext)、**不含跨帧运动**/空间信息」——它否的是"只用颜色"这一族，门一直开着。
-        // 本项目没有 velocity buffer 是**因为不需要**：重投影是解析的（相机 prevViewProj + 场景
-        // prevSpin），`prevUvBase` 早就算好了 ⟹ 现成的屏幕位移
+        // TAA 这里不消费 velocity buffer：速度附件（全屏 velocity pass + velocity_skinned
+        // prepass，见 render_graph_contracts 的 kVelocityName）确实存在，但本 pass 的重投影
+        // 仍走解析的相机 prevViewProj + 场景 prevSpin，`prevUvBase` 早就算好了 ⟹ 现成屏幕位移
         //     motion = ‖prevUvBase − baseUv‖ / texel      （单位 = 像素）
         // ⚠ 关键在于这个量在两种情形下不是"大小不同"而是 **0 与很大**：批 13.5 把历史搬进
         //   **基空间**后，静止机位下 prevUvBase ≡ baseUv（浮点 ~1e-7）⟹ motion **恰为 0**；
