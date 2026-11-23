@@ -866,12 +866,13 @@ ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
 
 **读数（2026-11-24 复核：下面这段旧读数不成立，已按实测更正）**：原记的「`on` 球掩膜
 6373 px / 中位 8.39 px ⟹ 已修」在自家落盘产物上**复现不出来**（moving=0，与 `off` 臂同）。
-根因不是渲染代码，是**激励不确定**：`ball_bounce` 的动态球吃墙钟
-`dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)`（`ecs_impl.cppm:893`），本机 ~3.5 ms/帧
-而 `SDL_GetTicks()` 分辨率 1 ms ⟹ 约 3/4 帧 dt=0、球根本没动 ⟹ `snapshotMovedObjects` 判
-`moved=0` ⟹ `replayVelocitySkinnedPass` 合法地零 draw；在固定帧号读速度就在「有值」和「0」
-之间随进程相位跳。落盘证据：同一二进制、同帧号三次采集，一次中位 −2.90 px（该帧 moved=1、
-draw 已发），两次 0.00005 px（moved=0）；逐帧 `VDRAW inv=N slot=1 moved=` 日志呈 1/4 周期。
+根因不是渲染代码，是**激励不确定**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）
+的整数倍再交给 Jolt，每帧最多追 4 步且不做位姿插值（`rgl/base/physics.cppm:14-24`、
+`physics_scene.cppm:66-72`）；本机 ~3.5 ms/帧 ⟹ 累积器约每 4–5 帧才跨过一步，只有跨步帧
+写回 `tf.absolute` ⟹ `snapshotMovedObjects` 在非跨步帧判 `moved=0` ⟹
+`replayVelocitySkinnedPass` 合法地零 draw；在固定帧号读速度就在「有值」和「0」之间随进程相位跳。
+观测（不是机制）：逐帧 `VDRAW inv=N slot=1 moved=` 日志呈约 1/4 周期；同一二进制、同帧号三次
+采集，一次中位 −2.90 px（跨步帧、draw 已发），两次 0.00005 px（非跨步帧）。
 **因此旧结论「球已修 / 未修」都只是帧抽样结果，不能作为结案依据。**
 
 修正后的验收用**帧号驱动的确定性激励**：新增 `configs/scenes/velocity_rigid_{up,down}.lua`
@@ -1342,30 +1343,31 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    `inv=61..63 moved=false`、`inv=64 moved=true` —— **约 1/4 帧发 draw**。
    ⟹ **判定：根因在激励的时基，不在渲染链**。
 5. **根因链（pass + 行 + 错的量）**：pass = `velocity_skinned` prepass；行 =
-   `rgl/frame/ecs_impl.cppm:893` 的 `dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)`
-   与 `:173` 调 `snapshotMovedObjects`；错的量 = **用墙钟毫秒分辨率的 `dt` 决定「本帧物体是否
-   动了」**。本机帧耗时 ~3.5 ms，1 ms 刻度的 `SDL_GetTicks()` 让约 3/4 帧 dt=0 ⟹ 物理不 step
-   ⟹ `tf.absolute` 不变 ⟹ `moved[1]=0` ⟹ `replayVelocitySkinnedPass:197` 合法跳过该 draw
-   ⟹ 该帧速度附件里球像素只有全屏 pass 的相机值（≈0）。**代码行为正确；错的是把「某帧读到 0」
-   当成「prepass 没实现」，以及用一个非确定激励做逐位/闭式验收。**
+   `rgl/frame/ecs_impl.cppm:173` 调 `snapshotMovedObjects`（上游 `physics_scene.cppm:72` 的
+   `dtSeconds` 只是本帧墙钟间隔）；错的量 = **用「本帧物理有没有跨过固定步」决定「本帧物体是否
+   动了」**。**机制**：物理内部把墙钟 dt 累积成 `kPhysicsFixedStep`（1/60 s）的整数倍再交给
+   Jolt，每帧最多追 4 步，且**不做位姿插值**（`rgl/base/physics.cppm:14-24`、
+   `physics_scene.cppm:66-72`）；本机帧耗时 ~3.5 ms ⟹ 累积器约每 4–5 帧才跨过一步，
+   只有跨步帧写回 `tf.absolute`。**观测**：第 4 条那条逐帧 `VDRAW` 日志里 `moved=true` 呈
+   **约 1/4 帧一次**的周期（不是「每帧 dt=0」——3.5 ms 帧的毫秒差是 3~4，不会是 0）。
+   ⟹ 非跨步帧 `moved[1]=0` ⟹ `replayVelocitySkinnedPass:197` 合法跳过该 draw
+   ⟹ 该帧速度附件里球像素只有全屏 pass 的相机值（≈0）。**代码行为正确；错的是把「某个非跨步帧
+   读到 0」当成「prepass 没实现」，以及用一个非确定激励做逐位/闭式验收。**
 6. **修的形态**：**不改渲染代码、不上刚性专用入口**。退路（`velocity_rigid.mesh/frag` 只读对象
    矩阵表）在诊断点 1–3 已收敛后被排除：现有 `velocity_skinned` 管线对 jointCount=0 走
    `skinVertex` 恒等早退，同一条管线已正确产出刚体速度（上面两相位读数）。修复落在验收装置：
    新增帧号驱动的 `configs/scenes/velocity_rigid_{up,down}.lua`，读数见 §4.2.4。
-7. **可见后果（③，三臂同帧同机位、frame 64）**：`aa=off` 为真值；`fsr+有速度`（
-   `velocity_rigid_up` + object_motion=true）与 `fsr+无速度`（`velocity_rigid_static`，球在
-   y=5 不动 ⟹ prepass 零 draw）各出一张。球 bbox x[591,687] y[0,84]，dy>0（屏幕上行），
-   后缘 wake 带 = 球底下一行起、宽 `ceil(13.6875)+2 = 16` px，即 y[85,100]：
-   - 有速度 vs 真值：mean|Δ| **0.395**、p95 **1.0**（字节域 0..255）；
-   - 无速度 vs 真值：mean|Δ| **0.776**、p95 **2.0**。
-   ⟹ **判定：修前可见（缺口是可见 bug）** —— 无速度臂的 wake 偏差是有速度臂的 **1.96×**，
-   p95 2×；幅度小（≤2/255）但方向与「FSR 沿错误速度拖尾」一致，且三臂同帧同机位同几何，
-   不是噪声。读数落 `build/rgl/screenshots/t212_{v_on,v_novel_static,v_off}.png`。
-   ⚠ 原先想用的 `aa=fsr + velocity.object_motion=false` 臂在本机触发既有的 FSR 深度附件
-   布局漂移（`vkrenderer_offgraph.cppm:383` + VVL layout 3/5 不符，与本债无关），故改用
-   「球静止 ⟹ prepass 零 draw」的同图阴性对照，不加新代码路径。
+7. **可见后果（③）—— 反事实臂未取得，本批不下可见性结论**：
+   - 反事实臂（`velocity_rigid_up` + `velocity.object_motion=false`，球照动、只是速度附件为零）
+     **未取得**：`aa="fsr" + object_motion=false` 在本机触发既有的 FSR 深度附件布局漂移
+     （`vkrenderer_offgraph.cppm:383`，VVL layout 3/5 不符），图像不可比。
+   - 已测的 `velocity_rigid_static`（球静止在 y=5）只能作「prepass 零 draw 时 FSR 仍正常出图」的
+     **健全性对照**，**不能**作为「缺速度的可见性」证据：它与运动球连几何位移都不同，
+     先前量到的 wake 带 0.776 vs 0.395 是「静止球 vs 运动球」的差，不是「零速度 vs 有速度」的差。
+   - 因此本批对「缺速度是否肉眼可见」**不下结论**；债-212 的结案依据是 §4.2.4 那段
+     **速度附件对闭式 oracle** 的读数（那段成立），不是可见性。
 8. **临时诊断的处置**：所有 `DIAG212` 代码、探针 frag、env 门在交付前全部删除/`just reflect`
-   还原；仓库只留两份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
+   还原；仓库只留三份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
    与 `build/rgl/.t212*/`。
 
 ## 5. 顺序、门与停止条件
