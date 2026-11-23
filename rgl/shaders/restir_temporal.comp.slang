@@ -241,6 +241,23 @@ static const float kFarDepth = 0.9999;
 static const float kNormalThreshold = 0.6;
 static const float kDepthThreshold = 0.1;
 
+// ── 同一世界点校验（债-216 / 规格 §3.2「同一接收面」）──────────────────────────────────────
+/// 历史 reservoir 若带着为**另一个接收面**算出的 t̂_old 进来，`t_new/t̂_old` 的重加权前提就没了：
+/// 半分辨率历史面把 2×2 全像素折成一面，细腿那一格的代表面常是旁边的亮躯干/地面。法向 0.6 /
+/// 视深 0.1（9 m 处 = 0.9 m）/ 同材质三道**全过** ⟹ 必须在世界位置上再设一道（根因定位见
+/// `docs/在飞帧_plan.md` §4.2.9）。容差按**半分辨率足迹**推，不是试出来的：
+///   · 透视投影下 uv 平移 1 个全分辨率纹素 ↔ 世界位移 z/f（f = 竖向焦距 px），半分辨率纹素 =
+///     2 个全像素 ⟹ 1 texel = 2z/f（参考档 1280×720 / fov45° f≈869，z=9 m ⟹ 2.07 cm）。
+///   · 2×2 下采样取块左上全像素为代表点，世界点偏离块中心 ≤ 半个 texel = z/f；重投影量化再
+///     摊 ≤ 半个 texel；两者上界 2z/f = 1 texel。取 kTexels=1 即留 2× 余量给 fp16 深度抖动。
+///   · 腿与躯干/地面分离 ~10 cm ≈ 5 texel，远超容差；同一表面逐点远小于它。
+/// 语义 = **串联拒收**：只有能拒的判据才修得了 false positive；并联（同点直接过、否则走原三道）
+/// 是原接受的**超集**，一条也拒不掉，腿白照旧。运动不靠并联放行 —— `readTaaMotion()` =
+/// `prevSpin·inverse(curSpin)` 已把当前面精确搬进上一帧渲染空间（`scene_data.cppm:396`），
+/// 静止/推拉下"同一世界点"不变量都成立；被拒的是"2×2 代表面换了"的块，正是要杀的那类。
+/// 敏感度：kTexels = 1（采纳）vs 2 各测一次，读数见 §4.2.9 收账段。
+static const float kRestirHistorySamePointTexels = 0.5;
+
 // ── 年龄上限（= 规格 §5.2 的 `maxReservoirAge`）──────────────────────────────────────────
 // ⚠ 这里**没有** M 上限（maxHistoryLength）那枚常量：它是运行期值 `push.historyWindow`
 //   （配置 `rtgi.restir_history`），理由见上面 push 结构里那条。窗长的物理含义照旧：
@@ -333,6 +350,16 @@ TemporalSurface currentSurfaceAt(int2 hp)
     s.viewDepth = sceneViewDepth(s.pos);
     s.valid = true;
     return s;
+}
+
+/// 当前深度处**一个半分辨率纹素**的世界尺寸（= 2·z/f，各向同性近似，见上面阈值推导）。
+/// 用相邻全分辨率纹素在同一深度上的世界位移现算，不新增 binding / 焦距常量：
+/// uv 平移 1/fullW ↔ 世界 z/f，半分辨率 = 2 全像素 ⟹ 乘 2。任何分辨率/FOV 下自动正确，
+/// 且抖动只是投影的平移、不影响这个差分的尺度。
+float halfResTexelWorld(float2 uv, float depth, float3 P)
+{
+    const float3 Px = worldFromDepth(uv + float2(1.0 / float(push.fullW), 0.0), depth);
+    return 2.0 * length(Px - P);
 }
 
 /// 半分辨率像素 → **上一帧**的 primary 接收面（读第 2.5 段那三张 history 图）。
@@ -529,7 +556,8 @@ uint ageLimitAtPixel(int2 hp)
 /// 深度项的口径 = 规格 §3.2 的线性视深相对差：左边是 `expectedPrevViewDepth`（当前世界点经
 /// 上一帧矩阵投出的 clip.w），右边是历史图里存的上一帧 `sceneViewDepth`；两者同测度，直接比。
 bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
-    const RestirGiSurfaceKey curKey, float expectedPrevViewDepth, out HistoryCandidate hc)
+    const RestirGiSurfaceKey curKey, float expectedPrevViewDepth, float samePointTol,
+    out HistoryCandidate hc)
 {
     // 🔴 第 2.5 段的核心一行：这里读的是**上一帧**的 G-buffer，不再是当前帧的。
     // 于是这条相似度判据从"重投影落点是不是同一块表面"（永远真）变成了规格 §3.2 的
@@ -537,6 +565,13 @@ bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
     // 去遮挡处上一帧那里是**前面的遮挡物** ⟹ 视深差得远 ⟹ 拒。
     const TemporalSurface s = historySurfaceAt(hp);
     if (!s.valid)
+        return false;
+    // 债-216：先比世界点，再走原三道。cur.pos 是当前帧渲染空间，s.pos 是上一帧渲染空间；
+    // readTaaMotion() 把前者搬进后者的空间（scene_data.cppm:396，与 reprojectToHalf 同款），
+    // 于是静止/推拉/场景自旋下"同一表面"两位置都该落进 1 texel 的半分辨率足迹。
+    const float3 curPrev = mulM(readTaaMotion(), float4(cur.pos, 1.0)).xyz;
+    const float3 dP = s.pos - curPrev;
+    if (dot(dP, dP) > samePointTol * samePointTol)
         return false;
     if (!restirGiSameReceiverSurface(cur.nrm, s.nrm, expectedPrevViewDepth, s.viewDepth,
            kNormalThreshold, kDepthThreshold))
@@ -586,7 +621,7 @@ bool temporalHistoryCandidate(int2 hp, const TemporalSurface cur,
 ///               `depthRefUsable` 为假时连视深参考都没有 ⟹ 一条都不试（见 `Reprojection`）。
 /// @param phase  本像素本帧的圆盘相位 ∈ [0,1)（Cranley–Patterson 平移，随机源见调用点）
 bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
-    const TemporalSurface cur, out HistoryCandidate hc)
+    const TemporalSurface cur, float samePointTol, out HistoryCandidate hc)
 {
     if (!reproj.depthRefUsable)
         return false;
@@ -594,7 +629,8 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
     const RestirGiSurfaceKey curKey = restirGiSurfaceKeyOf(cur.material);
     if (reproj.neighborhoodUsable)
     {
-        if (temporalHistoryCandidate(reproj.texel, cur, curKey, reproj.prevViewDepth, hc))
+        if (temporalHistoryCandidate(reproj.texel, cur, curKey, reproj.prevViewDepth,
+                samePointTol, hc))
             return true;
         for (uint k = 1u; k <= kTemporalDiscSamples; ++k)
         {
@@ -604,14 +640,15 @@ bool gatherHistory(int2 curHalf, const Reprojection reproj, float phase,
                 continue;
             // 邻域可以投到画外：不必在这里判，`historySurfaceAt` 对画外纹素返回 invalid。
             if (temporalHistoryCandidate(reproj.texel + off, cur, curKey,
-                    reproj.prevViewDepth, hc))
+                    reproj.prevViewDepth, samePointTol, hc))
                 return true;
         }
     }
     // 最后一条候选：**本像素自己**的上一帧（零运动位置）。它与圆心重合时（静止机位下恒重合）
     // 已经在第一轮试过并被判据拒过，判据确定 ⟹ 不再重复探测。
     if (!all(curHalf == reproj.texel))
-        return temporalHistoryCandidate(curHalf, cur, curKey, reproj.prevViewDepth, hc);
+        return temporalHistoryCandidate(curHalf, cur, curKey, reproj.prevViewDepth,
+            samePointTol, hc);
     return false;
 }
 
@@ -723,6 +760,12 @@ TemporalResult temporalResample(uint3 tid)
         // `sceneViewDepth` 同测度；不要再改回“当前径向距离”或“当前视深直接比上一帧视深”
         //（后者在相机平移时会系统性误杀历史）。
         const Reprojection reproj = reprojectToHalf(cur0.pos);
+        // 同一世界点容差 = 当前深度处一个半分辨率纹素的 kRestirHistorySamePointTexels 倍。
+        // uv/深度取当前像素的块左上全分辨率纹素（与 currentSurfaceAt / init 逐字同口径）。
+        const int2 curGpix = rtgiSignalFullPix(px);
+        const float2 curUv = (float2(curGpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
+        const float samePointTol = kRestirHistorySamePointTexels
+            * halfResTexelWorld(curUv, g_depth.Load(int3(curGpix, 0)), cur0.pos);
         // 圆盘图案的相位每帧每像素各自随机（整数哈希 ⟹ 逐位确定）。乘 3 加 7 是为了不撞 init 的
         // `pixelIndex*K + k`（方向）与 `+k+2`（选中）两路（撞流 = 候选图案与方向样本相关，
         // 症状是"某些像素的历史接受率异常高"，极难归因）。这条流旧版喂的是 8 项环表的起点
@@ -734,7 +777,7 @@ TemporalResult temporalResample(uint3 tid)
         // 加帧号乘 13）本轮整条退役 —— 它不需要"另一路随机数"，需要的是"一个像素一个档"。
         const uint ageLimit = ageLimitAtPixel(px);
         HistoryCandidate hc;
-        found = gatherHistory(px, reproj, discPhase, cur0, hc);
+        found = gatherHistory(px, reproj, discPhase, cur0, samePointTol, hc);
         if (found)
             found = acceptHistory(hc, cur0, push.historyWindow, ageLimit);
         if (found)
