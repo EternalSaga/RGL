@@ -76,6 +76,8 @@ inline constexpr uint32_t kAoGtProbeBytes = 3u * 4u;
 /// 覆盖守卫：无遮挡辐照度的 RGB 均值 ≤ 它 ⟹ 比值无意义（法线朝下 / 天空极暗）。
 inline constexpr double kAoGtUnoccMeanFloor = 1e-6;
 /// 探针格点对账容差（米）：公式漂了是米级差，1e-5 只盖 float32 收窄。
+/// @parallel_group imgqa_ao_gi_instruments —— 与 `gi_gt.h` 的 `kGiGtLatticeTol` 刻意平行：同一物理约定
+/// 的两份副本，两台仪器不互相 import（各自的格点公式也各自独立）。
 inline constexpr double kAoGtLatticeTol = 1e-5;
 
 /// J2：SSAO AO 最大原始字节必须 ≥ 它（开放区 = 1.0 → 255；留 63 档余量）。
@@ -155,10 +157,9 @@ struct AoGtStats {
 /// 分布统计（输入 = 已配对的 SSAO / GT AO，只含可比像素）。空集/长度不符 = 抛。
 [[nodiscard]] AoGtStats aoGtCompare(std::span<const double> ssao, std::span<const double> gt);
 
-/// 排序序列上的百分位（q ∈ 0..100；口径 = `percentile100` 的截断下标，不插值）。
-[[nodiscard]] double aoGtPercentile(std::vector<double> values, double q);
-
 /// J2 的纯函数本体（阳性锚点；不涉及画质）。
+/// @parallel_group imgqa_ao_gi_instruments —— 与 `gi_gt.h::giGtBothAlive` 刻意平行：同一条 J2 骨架、
+/// 不同的场与阈值；两台仪器量不同物理量（文件头「两台仪器不要混读」），合并会把判据绑在一起。
 [[nodiscard]] bool aoGtBothAlive(int ssaoMin, int ssaoMax, uint64_t totalPixels,
     const AoGtStats& stats, std::string& why);
 

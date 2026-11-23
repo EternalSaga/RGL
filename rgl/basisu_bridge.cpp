@@ -46,7 +46,9 @@ void setErr(char* err, size_t cap, const char* msg) {
 	std::snprintf(err, cap, "%s", msg);
 }
 
-/** 每 block 字节数（BC7/BC5 都是 16B / 4×4 像素）。 */
+/** 每 block 字节数（BC7/BC5 都是 16B / 4×4 像素）。
+ * @parallel_group bc_block_bytes —— 与 `rgl/base/asset_cache_bc.cppm` 的 `kBytesPerBlock` 刻意
+ * 平行：BC 规范常数，容器层与 C API 桥互不 import。 */
 constexpr size_t kBlockBytes = 16;
 
 /**

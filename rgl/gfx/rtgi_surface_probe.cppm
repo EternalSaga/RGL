@@ -535,12 +535,16 @@ export class RtgiSurfaceProbe {
 	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点）。
 	 * @param device 设备层（raii device、图形队列与命令池经它取；门位 `rtgiEnabled()`）
 	 * @param resources 资源层（VMA 分配器 + descriptor heap + compute 访问日志经它取）
+	 * @parallel_group rtgi_surface_mirror —— 与 `rtgi_probe.cppm::RtgiProbe` 的构造刻意平行（同一条
+	 * 装配缝：表面探针只换输出契约，不换 plumbing）。
 	 */
 	RtgiSurfaceProbe(RGL::DeviceContext& device, RGL::Resources& resources);
-	/** 销毁 buffer / shader object（描述符槽随 Resources 生命周期，本类不归还）。 */
+	/** 销毁 buffer / shader object（描述符槽随 Resources 生命周期，本类不归还）。
+	 * @parallel_group rtgi_surface_mirror —— 与 `RtgiProbe` 的析构刻意平行。 */
 	~RtgiSurfaceProbe();
 
-	/** 禁拷贝：持有独占 GPU buffer 与 raii shader object。 */
+	/** 禁拷贝：持有独占 GPU buffer 与 raii shader object。
+	 * @parallel_group rtgi_surface_mirror —— 与 `RtgiProbe` 的禁拷贝声明刻意平行。 */
 	RtgiSurfaceProbe(const RtgiSurfaceProbe&) = delete;
 	/** 拷贝赋值删除：同上。 */
 	RtgiSurfaceProbe& operator=(const RtgiSurfaceProbe&) = delete;

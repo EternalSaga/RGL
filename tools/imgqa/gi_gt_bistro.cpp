@@ -147,12 +147,12 @@ GiGtBistroRun measureLoop(const GiGtFieldView& field, const GiGtDirectFile& dire
     run.estimator = giGtPairFinish(acc.estimator);
     run.representation = giGtPairFinish(acc.representation);
     run.total = giGtPairFinish(acc.total);
-    run.bakeLumaP5 = giGtPercentile(acc.rtLuma, 5.0);
-    run.bakeLumaP95 = giGtPercentile(acc.rtLuma, 95.0);
-    run.gtLumaP5 = giGtPercentile(acc.gtLuma, 5.0);
-    run.gtLumaP95 = giGtPercentile(acc.gtLuma, 95.0);
-    run.directLumaP5 = giGtPercentile(acc.directLuma, 5.0);
-    run.directLumaP95 = giGtPercentile(acc.directLuma, 95.0);
+    run.bakeLumaP5 = percentile100Of(acc.rtLuma, 5.0, "gi-gt");
+    run.bakeLumaP95 = percentile100Of(acc.rtLuma, 95.0, "gi-gt");
+    run.gtLumaP5 = percentile100Of(acc.gtLuma, 5.0, "gi-gt");
+    run.gtLumaP95 = percentile100Of(acc.gtLuma, 95.0, "gi-gt");
+    run.directLumaP5 = percentile100Of(acc.directLuma, 5.0, "gi-gt");
+    run.directLumaP95 = percentile100Of(acc.directLuma, 95.0, "gi-gt");
     return run;
 }
 

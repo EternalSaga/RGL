@@ -41,7 +41,10 @@ constexpr uint32_t kFormatVersion = 1;
 /** 头部字节数（定长数组把 64 撑到 1328，理由 → 接口文件头）。 */
 constexpr uint32_t kHeaderBytes = 1328;
 
-/** 每 block 字节数（BC7/BC5 都是 16B / 4×4 像素）。 */
+/** 每 block 字节数（BC7/BC5 都是 16B / 4×4 像素）。
+ * @parallel_group bc_block_bytes —— 与 `rgl/basisu_bridge.cpp` 的 `kBlockBytes` 刻意平行：这是
+ * BC 规范常数、不是两处各自的策略；容器层（rlbase）与 basisu 桥（C API TU）互不 import，
+ * 抽公共件反而给容器层加一条它不需要的依赖。 */
 constexpr uint32_t kBytesPerBlock = 16;
 
 /**

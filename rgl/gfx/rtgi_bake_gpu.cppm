@@ -68,6 +68,8 @@ export std::expected<VmaBuffer, Error> makeBakeBuffer(const vk::raii::Device& de
 /**
  * 往 descriptor heap 的某槽写一条描述符（AS 与 storage buffer 同路；AS 走 pAddressRange、
  * 256 对齐红线与 VVL 实录 → rtgi_probe_impl::writeHeapDesc，出处在那边，不重述）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_bake_gpu.cppm::writeSurfaceBakeDesc`
+ * 刻意平行（同一段堆槽写入 plumbing；重复的是 plumbing，不是事实）。
  */
 export std::expected<void, Error> writeBakeDesc(Resources& resources, const vk::raii::Device& dev,
 	uint32_t slot, vk::DescriptorType type, uint64_t addr, uint64_t size) {

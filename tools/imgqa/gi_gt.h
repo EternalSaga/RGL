@@ -113,6 +113,8 @@ inline constexpr uint32_t kGiGtProbeBytes = 3u * 4u;
 /// 相对误差的分母地板（辐照度恒非负；地板只挡「某通道恰好为 0」的除零）。
 inline constexpr double kGiGtRelFloor = 1e-6;
 /// 探针格点对账容差（米）：公式漂了是米级差，1e-5 只盖 float32 收窄。
+/// @parallel_group imgqa_ao_gi_instruments —— 与 `ao_gt.h` 的 `kAoGtLatticeTol` 刻意平行：同一物理约定
+/// 的两份副本，两台仪器不互相 import（各自的格点公式也各自独立）。
 inline constexpr double kGiGtLatticeTol = 1e-5;
 
 /// J2：单侧辐照度亮度 p95 − p5 的下限（场必须有变化，否则「比较」退化成常数）。
@@ -211,10 +213,9 @@ struct GiGtStats {
 /// 结算累加器；可比像素为 0 = 抛（不许把「没有分布」读成 0）。
 [[nodiscard]] GiGtStats giGtFinish(GiGtAccumulator& acc);
 
-/// 排序序列上的百分位（q ∈ 0..100；口径 = `percentile100` 的截断下标，不插值）。
-[[nodiscard]] double giGtPercentile(std::vector<double> values, double q);
-
 /// J2 的纯函数本体（阳性锚点；不涉及画质）。
+/// @parallel_group imgqa_ao_gi_instruments —— 与 `ao_gt.h::aoGtBothAlive` 刻意平行：同一条 J2 骨架、
+/// 不同的场与阈值；两台仪器量不同物理量（文件头「两台仪器不要混读」），合并会把判据绑在一起。
 [[nodiscard]] bool giGtBothAlive(const GiGtStats& stats, uint64_t totalPixels, std::string& why);
 
 /// J1 的纯函数本体（输入 = 已读入的字节 + 已解析的容器）。

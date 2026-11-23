@@ -37,7 +37,10 @@ export inline constexpr std::array<char, 8> kGtProbeFileMagic{
 /** 落盘格式版本（改字段/语义时 +1，消费方按它决定怎么读）。 */
 export inline constexpr uint32_t kGtProbeFileVersion = 1u;
 
-/** 每对的 float 数：E_sky RGB + E_bounce RGB（总 E = 两者相加，工具侧现算）。 */
+/** 每对的 float 数：E_sky RGB + E_bounce RGB（总 E = 两者相加，工具侧现算）。
+ * @parallel_group gt_probe_file_contract —— 与 `tools/imgqa/gi_gt_probe_direct.h` 的
+ * `kGiGtProbeFloatsPerPair` 刻意平行：引擎写侧 / 工具读侧按同一份布局各自实现，互不 import
+ * （本文件头「两侧按同一份布局各自实现」）。 */
 export inline constexpr uint32_t kGtProbeFloatsPerPair = 6u;
 
 /**

@@ -139,14 +139,6 @@ AoGtSkip aoGtSamplePixel(const AoGtFieldView& field, const double p[3], const do
     return AoGtSkip::None;
 }
 
-double aoGtPercentile(std::vector<double> values, double q)
-{
-    if (values.empty())
-        throw std::runtime_error("ao-gt: 空集没有分位数（可比像素为 0？）");
-    std::sort(values.begin(), values.end());
-    return percentile100(values, q);
-}
-
 AoGtStats aoGtCompare(std::span<const double> ssao, std::span<const double> gt)
 {
     if (ssao.empty() || ssao.size() != gt.size())
@@ -172,12 +164,12 @@ AoGtStats aoGtCompare(std::span<const double> ssao, std::span<const double> gt)
 
     s.diffMean = std::accumulate(diff.begin(), diff.end(), 0.0) / n;
     s.absDiffMean = std::accumulate(absDiff.begin(), absDiff.end(), 0.0) / n;
-    s.diffP5 = aoGtPercentile(diff, 5.0);
-    s.diffP50 = aoGtPercentile(diff, 50.0);
-    s.diffP95 = aoGtPercentile(diff, 95.0);
-    s.absDiffP95 = aoGtPercentile(absDiff, 95.0);
-    s.gtP5 = aoGtPercentile(std::vector<double>(gt.begin(), gt.end()), 5.0);
-    s.gtP95 = aoGtPercentile(std::vector<double>(gt.begin(), gt.end()), 95.0);
+    s.diffP5 = percentile100Of(diff, 5.0, "ao-gt");
+    s.diffP50 = percentile100Of(diff, 50.0, "ao-gt");
+    s.diffP95 = percentile100Of(diff, 95.0, "ao-gt");
+    s.absDiffP95 = percentile100Of(absDiff, 95.0, "ao-gt");
+    s.gtP5 = percentile100Of(std::vector<double>(gt.begin(), gt.end()), 5.0, "ao-gt");
+    s.gtP95 = percentile100Of(std::vector<double>(gt.begin(), gt.end()), 95.0, "ao-gt");
 
     s.pearson = pearsonCorr(ssaoOcc, gtOcc);
     // SSAO AO 只有 256 级 ⟹ 并列极多（大部分像素 AO=1）。Spearman 用**平均秩**；不处理

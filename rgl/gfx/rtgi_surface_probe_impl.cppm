@@ -31,6 +31,8 @@ namespace RGL {
  * 由装配层的声明顺序保证（本类声明在 vkDevice/vkResources 之后、rtAssembly 同作用域）。
  * 描述符槽**不归还**（Resources 的槽号终身稳定契约，先例 rtgi_probe）；槽号不另存成员——没有
  * 读者，归因走 `allocSlot` 挂号的那个名字（债-31 台账）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_probe_impl.cppm::RtgiProbe::Impl` 刻意平行（成员
+ * 顺序契约逐条同形：shader 最先毁、buffer 先于 allocator）。
  */
 struct RtgiSurfaceProbe::Impl {
 	/** 设备层（raii device、图形队列与命令池经它取）。 */
@@ -150,6 +152,8 @@ std::expected<VmaBuffer, Error> makeSurfaceBuffer(const vk::raii::Device& device
 /**
  * 往 descriptor heap 的某槽写一条描述符（AS 与 storage buffer 同路；AS 走 pAddressRange、
  * 256 对齐红线与 VVL 实录 → rtgi_probe_impl::writeHeapDesc，出处在那边，不重述）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_bake_gpu.cppm::writeSurfaceBakeDesc`
+ * 刻意平行（同一段堆槽写入 plumbing；重复的是 plumbing，不是事实）。
  */
 std::expected<void, Error> writeSurfaceDesc(Resources& resources, const vk::raii::Device& dev,
 	uint32_t slot, vk::DescriptorType type, uint64_t addr, uint64_t size) {
@@ -167,7 +171,9 @@ std::expected<void, Error> writeSurfaceDesc(Resources& resources, const vk::raii
 	return {};
 }
 
-/** 单条 sync2 memory barrier（本 pass CB 的四段同步共用；自发 barrier，不碰渲染图）。 */
+/** 单条 sync2 memory barrier（本 pass CB 的四段同步共用；自发 barrier，不碰渲染图）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_bake_gpu.cppm::emitSurfaceBakeBarrier`
+ * 刻意平行（同一条 sync2 录音 plumbing）。 */
 void emitSurfaceBarrier(vk::raii::CommandBuffer& cmd, vk::PipelineStageFlags2 srcStage,
 	vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
 	vk::MemoryBarrier2 barrier{};

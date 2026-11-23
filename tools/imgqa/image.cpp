@@ -237,6 +237,14 @@ double percentile100(const std::vector<double>& sorted, double q)
     return sorted[static_cast<size_t>(q / 100.0 * (sorted.size() - 1))];
 }
 
+double percentile100Of(std::vector<double> values, double q, const char* who)
+{
+    if (values.empty())
+        throw std::runtime_error(std::string(who) + ": 空集没有分位数（可比像素为 0？）");
+    std::sort(values.begin(), values.end());
+    return percentile100(values, q);
+}
+
 Attribution attribute(const Frame& f, const Manifest& man, std::array<double, 3> lightDir,
     double lightIntensity, double darkEps, double chromaMinLuma)
 {
