@@ -96,6 +96,7 @@ export namespace rpc_field::camera {
     inline constexpr std::string_view yawDegrees{"yawDegrees"};
     inline constexpr std::string_view pitchDegrees{"pitchDegrees"};
     inline constexpr std::string_view fovDegrees{"fovDegrees"};
+    inline constexpr std::string_view frameDolly{"frameDolly"};
     inline constexpr std::string_view yaw_at_frame{"yaw_at_frame"};
 }  // namespace rpc_field::camera
 
@@ -210,7 +211,7 @@ inline constexpr std::array<RpcFieldDef, 0> kRequestFields_state{
 };
 
 /** `/camera` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
-inline constexpr std::array<RpcFieldDef, 8> kRequestFields_camera{
+inline constexpr std::array<RpcFieldDef, 9> kRequestFields_camera{
     RpcFieldDef{.name = rpc_field::camera::mode, .kind = RpcFieldKind::string, .oneOf = rpc_schema_detail::kOneOf_camera_mode, .error = "mode must be \"trackball\" or \"fps\"", },
     RpcFieldDef{.name = rpc_field::camera::position, .kind = RpcFieldKind::vec3, .error = "position must be [x, y, z]", },
     RpcFieldDef{.name = rpc_field::camera::target, .kind = RpcFieldKind::vec3, .error = "target must be [x, y, z]", },
@@ -218,6 +219,7 @@ inline constexpr std::array<RpcFieldDef, 8> kRequestFields_camera{
     RpcFieldDef{.name = rpc_field::camera::yawDegrees, .kind = RpcFieldKind::number, .error = "yawDegrees must be a number", },
     RpcFieldDef{.name = rpc_field::camera::pitchDegrees, .kind = RpcFieldKind::number, .error = "pitchDegrees must be a number", },
     RpcFieldDef{.name = rpc_field::camera::fovDegrees, .kind = RpcFieldKind::number, .error = "fovDegrees must be a number", },
+    RpcFieldDef{.name = rpc_field::camera::frameDolly, .kind = RpcFieldKind::number, .error = "'frameDolly' must be a number", },
     RpcFieldDef{.name = rpc_field::camera::yaw_at_frame, .kind = RpcFieldKind::integer, .minValue = 1, .maxValue = 4294967295, .error = "'yaw_at_frame' must be an integer in [1, 2^32)", },
 };
 

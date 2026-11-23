@@ -65,6 +65,7 @@
   - `yawDegrees`（number） —— 违反文案：`yawDegrees must be a number`
   - `pitchDegrees`（number） —— 违反文案：`pitchDegrees must be a number`
   - `fovDegrees`（number） —— 违反文案：`fovDegrees must be a number`
+  - `frameDolly`（number） —— 违反文案：`'frameDolly' must be a number`
   - `yaw_at_frame`（integer），≥ 1，≤ 4294967295 —— 违反文案：`'yaw_at_frame' must be an integer in [1, 2^32)`
 - 成功回包字段：
   - `ok`（boolean）恒 true

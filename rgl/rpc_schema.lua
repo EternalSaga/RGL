@@ -131,6 +131,11 @@ return {
                 { name = "yawDegrees", kind = "number", error = "yawDegrees must be a number" },
                 { name = "pitchDegrees", kind = "number", error = "pitchDegrees must be a number" },
                 { name = "fovDegrees", kind = "number", error = "fovDegrees must be a number" },
+                -- 帧驱动推拉速率（camera.lua `frame_dolly`，米/帧；写 0 = 关掉引擎每帧补步）。
+                -- 诊断激励用：推拉抵达 P 后把它写 0 再写 position=P，才是真冻结（否则
+                -- 每次 /camera 写 P 都被 cameraSystem 的 applyFrameDrivenDolly 再推一步，
+                -- 落帧时序抖动 ⟹ 0.167 m 振荡，见 docs/在飞帧_plan.md §4.2.9）。
+                { name = "frameDolly", kind = "number", error = "'frameDolly' must be a number" },
                 { name = "yaw_at_frame", kind = "integer", min = 1, max = 4294967295,
                   error = "'yaw_at_frame' must be an integer in [1, 2^32)" },
             } },

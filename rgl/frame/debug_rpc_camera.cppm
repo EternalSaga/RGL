@@ -149,6 +149,14 @@ export RpcOutcome rpcHandleCamera(entt::registry& registry, uint32_t frameNow,
 		cam.pitch = glm::radians(body.at(rpc_field::camera::pitchDegrees).get<float>());
 	if (body.contains(rpc_field::camera::fovDegrees))
 		cam.fov = glm::radians(body.at(rpc_field::camera::fovDegrees).get<float>());
+	if (body.contains(rpc_field::camera::frameDolly))
+		// 帧驱动推拉速率（camera.lua `frame_dolly` 的运行期对应）。写 0 = 关掉引擎每帧
+		// 补步：cameraSystem 的 applyFrameDrivenDolly/applyFrameDrivenMotion 首行早退，
+		// 此后 /camera 写进来的 position/target 逐位不再被推。诊断激励的真冻结靠它，
+		// 不是靠高频写 P 去和推拉抢时序（那会 0.167 m 振荡，见 §4.2.9）。
+		// 落绝对 double 层（与 camera_config_impl 的 frameDolly 同类型）；本字段不在
+		// hot_reload 的热套表内，运行期唯一写入口就是这里。
+		cam.frameDolly = body.at(rpc_field::camera::frameDolly).get<double>();
 	// 债-89：机位锚点（`yaw_at_frame = N` = 第 N 帧渲染出来的朝向 = 本请求套用后的朝向）。
 	uint32_t yawPinned = 0;
 	if (auto fail = rpcApplyYawAnchor(body, frameNow, cam, yawPinned); fail)

@@ -1118,6 +1118,108 @@ HALO6 激励实测抵达帧 `reproj=4.5485 px → sel=2`，静止臂全程 `0.00
 `649ede97e5f6d2f7`（`/tmp/opencode/halo6_anchor_final.log`）；`just test` 535708 断言全过
 （新增 `test_restir_window` 的闭式/阶跃/接线对账）；五步门禁与 `imgqa selftest` 见本节末记录。
 
+### 4.2.9 真冻结装置 + 「腿白」根因（2026-11-23，HALO7；装置前提修正）
+
+**上一轮装置的洞（先修这个）**：HALO6 把 A 臂机位"冻"在 P 的办法是高频写
+`FREEZE_POS = P − dir·DOLLY`，指望引擎每帧补一个 dolly 步落回 P。实际两件事在不同时点发生，
+HTTP 落帧抖动 ⟹ 机位在 `[P−0.167 m, P]` 之间振荡，`reproj` 恒 4.5485 px 不再归零（§4.2.8
+自己记的最后一条）。**是谁在改**：`rgl/base/camera.cppm::cameraSystem`（:634-651）每帧调
+`applyFrameDrivenMotion` → `applyFrameDrivenDolly`（:586-601），后者按
+`want(frameDolly, yawFrameIndex) − dollyApplied` 往 position/target 上叠步；`/camera` 写进来的
+position 下一帧就会被再推一次。**不是**绕过它（不再写补偿位置），而是给诊断 RPC 加一枚
+`frameDolly` 字段把门真正关掉：
+
+- `rgl/rpc_schema.lua` 的 `/camera` 请求加 `frameDolly`（number）；`just reflect` 带出
+  `rpc_schema_generated.cppm` / `.json` / `.md`；
+- `rgl/frame/debug_rpc_camera.cppm::rpcHandleCamera` 按 `rpc_field::camera::frameDolly` 写
+  `Camera::frameDolly`（绝对 double 层，与 `camera_config_impl` 同类型）。写 0 后
+  `applyFrameDrivenDolly` / `applyFrameDrivenMotion` 两处首行早退，机位再不被碰。
+
+**装置（`/tmp/opencode/halo7_harness.py`，headless、8891 单端口串行、只按自己 Popen PID 收尸、无 pkill）**：
+A 臂 `frame_dolly=0.1667 m/帧` 从 100 m 外推拉，watchdog 见 `/state.frame ≥ 599` 就发一次
+`/camera {position:P, target:T, frameDolly:0}`；B 臂冷启动钉 P、`frame_dolly=0`，全程不写相机。
+两臂 staging 副本里把 `ball_bounce` 的动态球 `motion="dynamic"` 改 `"static"`（源树不动），
+该场景无 orbit 灯（已核对）。RPC 的 applier 在帧边界、system 链之前（
+`debug_rpc_exec_impl.cppm:639-660`）⟹ 冻结当帧即生效。
+
+**真冻结自证**（原始机位日志 `/tmp/opencode/halo7_*_cam.log`）：A 臂 `frame 599` 机位
+`[5.3816,3.4629,8.0724]`（= P − 一步），`frame ≥ 601` 起**每一条** `/state` 都是
+`[5.2,3.4,7.8]`，冻结后 `frame 600` 的 `restir window: reproj=0.0000px sel=8`；
+B 臂全程只有 `{(5.2,3.4,7.8)}` 一个机位、`reproj=0.0000px`。
+逐位：B 两独立进程 @600 sha256 前 16 位同为 **`760b91c82102c31e`**；
+A 两独立进程（各自真冻结）@600 同为 **`af44db4ccabe1cc4`**。装置干净。
+
+### 腿白：像素框与 A/B 表（frame 600，同帧同机位，一次一枚开关）
+
+腿框 = 全分辨率 `(988,552)-(996,578)`（狐狸前腿核心，3× 放大见
+`/tmp/opencode/halo7_leg_{A,B}_zoom.png`）；亮度 = 0.2126R+0.7152G+0.0722B（0..255）。
+读数落 `/tmp/opencode/halo7_readings_final.txt`，裁图落 `build/rgl/screenshots/HALO7_*`。
+
+| 档 | 腿 A | 腿 B | Δ | 判定 |
+|---|---|---|---|---|
+| base | 197.5 | 114.6 | **+72.36%** | 症状在 |
+| `aa="off"` | 196.2 | 116.5 | +68.36% | **不是 FSR** |
+| `nrd_shape=false + nrd_split_tail=false` | 177.3 | 120.9 | +46.72% | NRD 只放大一部分 |
+| `rtgi.restir_history=0` | 119.3 | 114.9 | **+3.81%** | **塌陷到地板级** |
+| `rtgi.di=false` | 197.5 | 114.6 | +72.36% | 无关 DI |
+| `ao.mode="ssao"` | 197.5 | 114.6 | +72.36% | 无关 AO（且 GI 下 SSAO 本就无贡献）|
+| `shadow.contact_shadow="off"` | 197.5 | 114.6 | +72.36% | 出厂已是 off，显式确认 |
+| `shadow.contact_shadow="ss"`（反向档）| 184.1 | 94.0 | +95.93% | 两臂都变暗，非腿白来源 |
+
+**地面亮环同口径复测**：裁 `(920,470)-(1100,620)` → 3× NEAREST → `imgqa meandiff`，
+base A@600 vs B@600 = **+3.54% / 亮区 +0.26%**，与 HALO6 逐位相同（同一装置另跑一次
+`HALO7_FREEZE_TRIGGER=602` 让 frame 600 的 `reproj=4.5485px sel=2`，读数仍 +3.54%）。
+⟹ §4.2.8 的 +3.54% **不是**冻机位振荡伪影，真冻结装置下照样成立。
+（⚠ 口径别混：全分辨率整图 meandiff 只有 +0.18%，那是被整幅地面稀释的另一把尺。）
+
+**衰减**（A 真冻结 vs B 冷启动，同绝对帧）：腿 Δ = +72.36%(600) → +29.31%(615) →
++1.51%(660) → +0.23%(840) → −0.05%(1200)。按指数拟合半衰期约 10–12 帧，比 §4.2.6 振荡装置的
+50–60 帧快得多——旧值被 0.167 m 抖动拖长了。
+
+### 根因链（pass + 行 + 错的量）
+
+附件链（半分辨率 700×525，腿框折算 `(494,276)-(498,289)`，`build/rgl/screenshots/HALO7_att_*`）：
+
+| 附件 | A 亮度 | B 亮度 | Δ |
+|---|---|---|---|
+| `rtgi_fixed`（ReSTIR resolve）| 217.1 | 193.5 | **+12.2%** |
+| `rtgi_nrd_radiance`（pack，恒等）| 217.1 | 193.5 | +12.2% |
+| `rtgi_nrd_accum`（NRD temporal）| 231.1 | 191.3 | **+20.8%** |
+| `rtgi_diffuse` | 229.1 | 189.0 | +21.2% |
+
+偏置在 `rtgi_fixed` 就已经在，NRD temporal 再放大 ≈8 个点，最后经色调映射放大到 +72%。
+必要且充分条件 = ReSTIR temporal 的历史复用（`restir_history=0` 把它压回 +3.81%）；
+FSR / DI / AO / 接触阴影全无关（见上表）。
+
+具体一段 = `rgl/shaders/restir_temporal.comp.slang::temporalHistoryCandidate`（:531-563）
+的 `historySurfaceAt` 几何判据 + `restir_gi.slang::restirGiSameReceiverSurface`（:1052-1058）。
+半分辨率信号格（`kRtgiSignalDownscale=2`）把 2×2 全像素折成一个"上一帧表面"，狐狸前腿只有
+1–2 全像素宽，那一格的代表面常常是**同一只狐狸的亮躯干 / 旁边地面**：法向（阈值 0.6）、
+视深（相对容差 0.1，9 m 处 = 0.9 m，大于腿长几倍）、材质（同为狐狸毛）三道判据**全部放过**。
+历史 reservoir 带着为"另一个接收面"算出的 `t̂_old` 被并进来，`t_new/t̂_old` 重加权的前提
+（规格 §3.2 的"同一接收面"）被破坏 ⟹ 细边上出现亮色瞬态。
+
+**否掉的一条（带读数，不藏在报告里）**：原本怀疑深度容差过松，临时把运动档
+（`push.historyWindow<=2`）的深度阈从 0.1 收到 0.02（`just reflect` + `just build` 全绿），
+腿 Δ **+72.37%——几乎逐位不变**。即被接受的历史并不是"深度差很大的别的面"，而是
+**深度/法向/材质都在容差内的同一只狐狸的亮部位**。补丁已还原，仓库里没有残留
+（`git diff -- rgl/ 只有诊断 RPC 那一处`）。所以"收紧深度阈"不是修法。
+
+### 未修 + 重开判据（按任务书"不许用关掉某条链冒充修复"）
+
+`restir_history=0` 是**诊断**，不是修复：它把全场 ReSTIR 时域复用都关掉，运动帧方差按 √W
+（W=8）上升、静止档也失去复用，白噪声代价不可接受。真正的修法要让"同一接收面"在半分辨率
+历史里可判：① 给细几何像素存**全分辨率**历史表面（或记录 2×2 块内的多表面情况），或
+② 在 `temporalHistoryCandidate` 对当前全像素逐格校验历史面并拒掉多表面块。两者都改规格
+§3.2 的 reservoir 权重语义 / 新增附件，**需主 agent 拍板授权**才动。
+重开判据 = 本组同口径裁图：腿框 Δ ≤ +6% 且地面亮环 ≤ +6%、静止档出厂锚
+`649ede97e5f6d2f7` 不变、运动帧噪声 ×≤1.1；未达标就不结案。
+
+**门与锚**：诊断 RPC 改动不涉及渲染路径，出厂锚 `--start-frame 64` sha256 前 16 位
+**`649ede97e5f6d2f7`**（`/tmp/opencode/halo7_anchor.png`）；五步门禁逐条 RC=0
+（build / test / tools-check / checks --strict / rtgi-gate-on，日志
+`/tmp/opencode/halo7_gate_*.log`），`just test` 535718 断言全过。
+
 ## 5. 顺序、门与停止条件
 
 - **I**：先量 I-A（timeline）与 I-B（双 fence）的成本；≤3% 采纳单飞；否则做 I-C spike。

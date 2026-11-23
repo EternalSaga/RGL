@@ -129,6 +129,11 @@
             "name": "fovDegrees"
           },
           {
+            "error": "'frameDolly' must be a number",
+            "kind": "number",
+            "name": "frameDolly"
+          },
+          {
             "error": "'yaw_at_frame' must be an integer in [1, 2^32)",
             "kind": "integer",
             "max": 4294967295,
