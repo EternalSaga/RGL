@@ -1,12 +1,14 @@
 // imgqa `attachment-stats` 子命令：读一张**速度附件的 raw 容器** + 一张**掩膜 PNG**，
 // 输出掩膜内的速度中位/分位（口径见 attachment_stats.h 头注）。
 //
-// 掩膜契约（二选一，在 -h 里写清）：
-//   ① `--mask <png>`：8-bit PNG，灰度 >= --threshold（默认 0.5）的像素进掩膜（object_id / 手涂
-//      掩膜都走这条）；② 不给 --mask：用速度附件的 `.w > 0.5` 当掩膜（velocity_skinned.frag 把
-//      `.w` 置 1 标记蒙皮覆盖 = depth EQUAL 命中区，全屏 velocity pass 写 0）。
+// 掩膜契约（必须给 `--mask <png>`，来源是 `/shotburst {"attachment":"object_id"}` 的 r32_uint PNG）：
+//   `--mask-id N`（默认 -1 = 不按 id 选）≥ 0 时按 convR32Uint 的无损编码解码 id
+//   （id = R + G*256 + B*65536），只取 id == N 的像素；否则退化为 8-bit 灰度 >= --threshold 的
+//   通用掩膜（手涂掩膜用）。🔴 速度附件的 `.w` 恒 0（生产附件不塞诊断标记），不做掩膜来源。
 //
 // 判据只吃 .bin 的精确 FP16 字节；同帧 PNG 是 log 观察图，不进统计。
+// 拆成 load/build/read 三个小函数的判据 = 输入输出类型（路径 → raw 矩阵 → 掩膜矩阵 → 统计），
+// 不是压行数：读盘/解码错与掩膜契约错与统计口径错的归因路径互不相干。
 
 #include "imgqa.h"
 #include "attachment_stats.h"
@@ -15,8 +17,8 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -37,27 +39,22 @@ std::vector<uint8_t> readFileBytes(const std::string& path)
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-}  // namespace
-
-int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
-    double threshold, const std::string& jsonPath)
+/** 速度 raw 容器 → CV_32FC4（rgba16_sfloat；每通道独立 half 解码）。 */
+cv::Mat loadVelocity(const std::string& path)
 {
-    const auto bytes = readFileBytes(velPath);
+    const auto bytes = readFileBytes(path);
     const auto header = RGL::parseRawImageHeader(bytes);
     if (!header)
-        throw std::runtime_error("attachment-stats: raw 容器头解析失败：" + velPath);
+        throw std::runtime_error("attachment-stats: raw 容器头解析失败：" + path);
     if (header->formatTag != "rgba16_sfloat")
         throw std::runtime_error("attachment-stats: 只收 rgba16_sfloat 速度附件，实际 "
             + header->formatTag);
-    const int w = static_cast<int>(header->width);
-    const int h = static_cast<int>(header->height);
+    cv::Mat vel(static_cast<int>(header->height), static_cast<int>(header->width), CV_32FC4);
     const uint8_t* payload = bytes.data() + RGL::kRawImageHeaderBytes;
-
-    cv::Mat vel(h, w, CV_32FC4);
-    for (int r = 0; r < h; ++r) {
+    for (int r = 0; r < vel.rows; ++r) {
         auto* row = vel.ptr<float>(r);
-        for (int c = 0; c < w; ++c) {
-            const uint8_t* px = payload + (static_cast<size_t>(r) * w + c) * 8u;
+        for (int c = 0; c < vel.cols; ++c) {
+            const uint8_t* px = payload + (static_cast<size_t>(r) * vel.cols + c) * 8u;
             for (int k = 0; k < 4; ++k) {
                 const uint16_t bits = static_cast<uint16_t>(px[k * 2u])
                     | (static_cast<uint16_t>(px[k * 2u + 1u]) << 8u);
@@ -65,28 +62,56 @@ int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
             }
         }
     }
+    return vel;
+}
 
-    cv::Mat mask;
-    if (!maskPath.empty()) {
-        const cv::Mat gray = cv::imread(maskPath, cv::IMREAD_GRAYSCALE);
-        if (gray.empty())
-            throw std::runtime_error("attachment-stats: 掩膜 PNG 读不到：" + maskPath);
-        if (gray.size() != vel.size())
-            throw std::runtime_error("attachment-stats: 掩膜尺寸 != 速度附件尺寸");
-        cv::compare(gray, static_cast<int>(threshold * 255.0), mask, cv::CMP_GE);
-        mask.convertTo(mask, CV_8UC1, 255.0);
-    } else {
-        // 无外部掩膜：用速度 .w 通道（skinned prepass 覆盖标记）当掩膜。
-        std::vector<cv::Mat> ch(4);
-        cv::split(vel, ch);
-        cv::compare(ch[3], 0.5f, mask, cv::CMP_GT);
-        mask.convertTo(mask, CV_8UC1, 255.0);
+/** object_id PNG（BGR，id = R + G*256 + B*65536）→ 选 id==maskId 的 8UC1 掩膜。 */
+cv::Mat maskFromObjectId(const std::string& path, const cv::Mat& vel, int maskId)
+{
+    const cv::Mat rgb = cv::imread(path, cv::IMREAD_COLOR);
+    if (rgb.empty() || rgb.size() != vel.size())
+        throw std::runtime_error("attachment-stats: object_id 掩膜 PNG 读不到 / 尺寸不符");
+    cv::Mat mask = cv::Mat::zeros(rgb.size(), CV_8UC1);
+    for (int r = 0; r < rgb.rows; ++r) {
+        const auto* row = rgb.ptr<const uint8_t>(r);
+        auto* mrow = mask.ptr<uint8_t>(r);
+        for (int c = 0; c < rgb.cols; ++c) {
+            // OpenCV 的 IMREAD_COLOR 是 BGR：R = row[2], G = row[1], B = row[0]。
+            const int id = row[c * 3u + 2u] + (row[c * 3u + 1u] << 8)
+                + (row[c * 3u] << 16);
+            if (id == maskId)
+                mrow[c] = 255u;
+        }
     }
+    return mask;
+}
 
+/** 通用灰度掩膜（手涂 PNG）：灰度 >= threshold 的像素。 */
+cv::Mat maskFromLuma(const std::string& path, const cv::Mat& vel, double threshold)
+{
+    const cv::Mat gray = cv::imread(path, cv::IMREAD_GRAYSCALE);
+    if (gray.empty() || gray.size() != vel.size())
+        throw std::runtime_error("attachment-stats: 掩膜 PNG 读不到 / 尺寸不符");
+    cv::Mat mask;
+    cv::compare(gray, static_cast<int>(threshold * 255.0), mask, cv::CMP_GE);
+    mask.convertTo(mask, CV_8UC1, 255.0);
+    return mask;
+}
+
+}  // namespace
+
+int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
+    double threshold, int maskId, const std::string& jsonPath)
+{
+    if (maskPath.empty())
+        throw std::runtime_error("attachment-stats: 必须给 --mask（object_id PNG）；"
+            "速度附件 .w 恒 0，不做掩膜来源");
+    const cv::Mat vel = loadVelocity(velPath);
+    const cv::Mat mask = maskId >= 0
+        ? maskFromObjectId(maskPath, vel, maskId) : maskFromLuma(maskPath, vel, threshold);
     const auto stats = computeAttachmentStats(vel, mask);
-    std::printf("attachment-stats: %ux%u  maskPx=%llu  validPx=%llu\n",
-        header->width, header->height,
-        static_cast<unsigned long long>(stats.maskPx),
+    std::printf("attachment-stats: %d x %d  maskPx=%llu  validPx=%llu\n",
+        vel.cols, vel.rows, static_cast<unsigned long long>(stats.maskPx),
         static_cast<unsigned long long>(stats.validPx));
     std::printf("  vel.x  median = %.6f px\n  vel.y  median = %.6f px\n",
         stats.medX, stats.medY);

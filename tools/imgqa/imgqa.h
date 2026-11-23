@@ -1845,12 +1845,13 @@ int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core,
  * `.bin`）+ 一张掩膜 PNG（或直接用速度的 .w 覆盖标记），输出掩膜内的速度中位/分位。
  * report-only（退出码 0 = 量到了）；口径与掩膜契约见 `attachment_stats.h` 头注。
  * @param velPath  速度附件 raw .bin 路径
- * @param maskPath 掩膜 PNG 路径；空 = 用速度 .w > 0.5
- * @param threshold 掩膜 PNG 灰度阈值（0..1，默认 0.5）
- * @param jsonPath  可选 JSON 输出路径；空 = 不写
+ * @param maskPath 掩膜 PNG 路径（必填，object_id 的 r32_uint PNG）
+ * @param threshold 灰度掩膜阈值（0..1，默认 0.5；仅 maskId<0 时用）
+ * @param maskId   object_id 掩膜要选的 id（>=0 按编码解码选像素；-1 = 灰度阈值）
+ * @param jsonPath 可选 JSON 输出路径；空 = 不写
  */
 int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
-    double threshold, const std::string& jsonPath);
+    double threshold, int maskId, const std::string& jsonPath);
 
 /// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
 /// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与

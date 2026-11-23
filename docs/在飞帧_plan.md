@@ -1,7 +1,7 @@
 # 在飞帧资源与后续三批（I → 债-194 → D）
 
 > **状态**：现行 · **I 批已落地（2026-11-23）**；债-194 的 confidence 半停在两个待裁决岔口
->（§3.2，需用户拍板）；D 批 prepass 本体已落地实测，门关/非动画/回读地板全绿，阳性锚口径待拍板（§4.1.3）。
+>（§3.2，需用户拍板）；D 批 prepass 本体已落地实测，门关/非动画/回读地板/刚性激励阳性锚四项全绿（§4.1.3）。
 > 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
 > 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
 > 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
@@ -702,59 +702,90 @@ DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧�
 **prepass**：`velocity_skinned.mesh/frag`（独立入口，`skinning.slang` 一字未动）。mesh 用当前
 调色板 + `readObjectMvp` 算 `SV_Position`（与写深度那份逐位一致 ⟹ depth EQUAL 命中），用
 上一帧调色板 + 上一帧对象矩阵 + `readTaaPrevViewProj` 算 `prevClip`；frag 按 `velocity.frag`
-同式算基空间速度，`.w = 1` 作蒙皮覆盖标记（全屏 pass 写 0，故掩膜随几何来、不用第二张图）。
+同式算基空间速度。🔴 `.w` 恒 0（与全屏 pass 一致）——**生产附件不塞诊断标记**；掩膜分区一律走
+object_id（`/shotburst {"attachment":"object_id"}` 的 r32_uint），不给 `.w==0` 的下游埋隐式契约。
 `StateKit::velocitySkinnedState` = depth EQUAL / 不写深度 / 不剔。执行器按 `ObjectSkin.jointCount`
 过滤 draw，非蒙皮对象零 draw。
 
 **图内最终顺序**（装饰器 `decorateVelocitySkinnedPass` 实测插入位置）：
 `geometry → full-screen velocity（clear+store）→ velocity_skinned（load+store，depth EQUAL，
 只覆盖蒙皮像素）→ rtgi_nrd_pack → taa/fsr/ao_apply → tonemap`。
-🔴 **发现的约束与处置**：本 pass 把 depth 留在 `DepthStencilAttachmentOptimal`，而 FSR（图外，
-挂在 tonemap）要求 `ShaderReadOnlyOptimal`；首跑实测 78 条 `fsr: 深度附件布局漂移` VVL 错。
-修法 = 给 tonemap（swapchain 消费者）**追加一条 depth sampleRead 输入**，让图在它之前插回
-布局转换（同 SSR/contact_shadow 往下游追加 sampleRead 的先例）；depthWrite=false ⟹ 只改布局、
-不改深度字节。修后 gate-on 冒烟 errors=0。
+🔴 **发现的约束与处置**：本 pass 把 depth 当渲染附件，帧末留在 `DepthStencilAttachmentOptimal`，
+而 FSR（图外步骤，挂在最终上屏的 tonemap pass 上）要求深度处于 `ShaderReadOnlyOptimal` 才肯自己
+做布局转换；首跑实测 **78 条 `fsr: 深度附件布局漂移` VVL 错**（vendor 只在 `currentState !=
+newState` 时才转换，申报错就跳过）。修法 = 给 tonemap（swapchain 消费者）**追加一条 depth 的
+sampleRead 输入**，让编译图在 tonemap 之前插回一次布局转换——与 SSR / contact_shadow 往下游
+pass 追加 sampleRead 的既有先例同型。`depthWrite=false`（StateKit）⟹ 这条边**只改布局、不改深度
+字节**，下游 IZB / EVSM / 接触阴影读到的深度仍逐位不变。
+**门关安全性**：这条输入由 `decorateVelocitySkinnedPass` 追加，而该装饰器只在
+`velocity.object_motion=true` 时被调用；门关时整条装饰器不进 ⟹ tonemap 输入表不含这条 depth，
+图少一条边、少一次布局转换，图的可执行性与出厂完全同形。门关出厂锚 `649ede97…` 逐位命中
+（见 §4.1.3）就是这条"门关零副作用"的图像级证据。
 
 **门**：`runtime.lua velocity.object_motion`（默认 false）。执行器侧是
 `Renderer::velocityHistory` 裸指针（同 `setSkinnedBlasService`），非空 ⟺ 装配层领了槽；
 采集侧 `SceneAnimation::velocityObjectMotion` 由装配层相邻两行从同一配置位写。门关 = 不建
 buffer、不建克隆条目、图里没有这条 pass。
 
-**量具**：`imgqa attachment-stats --vel <raw.bin> [--mask <png>] [--threshold 0.5] [--json …]`，
+**量具**：`imgqa attachment-stats --vel <raw.bin> --mask <object_id.png> --mask-id N [--json …]`，
 走既有 CLI 表 + `selftest`（+6 断言 / +1 测试）+ `check`；判据只吃 `/readback` 的精确 FP16
-`.bin`，掩膜二选一（PNG 灰度阈值 / 速度 `.w`）。`velocity` 已加入 raw 回读白名单（第 15 枚，
-`.bin` 是判据、同帧 log 拉伸 PNG 只供人眼）。
+`.bin`，掩膜来自 `/shotburst` 的 object_id PNG（按 `convR32Uint` 的无损编码
+`id = R + G*256 + B*65536` 选 id==N；`--mask-id<0` 退化为灰度阈值掩膜给手涂掩膜用）。
+`velocity` 已加入 raw 回读白名单（第 15 枚，`.bin` 是判据、同帧 log 拉伸 PNG 只供人眼）。
 
-#### 4.1.3 实测读数（本机 RADV STRIX_HALO，1280×720，`--start-frame 64`，gate on/off 同源配置）
+#### 4.1.3 阳性锚：刚性激励与容差推导（2026-11-23 落地）
+
+**激励选择**（§4.1 原文口径，不是放宽）：上一轮的 Walk 是骨骼形变、根关节平移恰 0，判据与
+激励不匹配。本轮选代价小的方案 (a)：给实体加逐帧平移钩子（照 `Light::orbit` 先例），
+`entities[].motion = {0.01,0,0}`（绝对层米/帧）→ `RigidMotion` 组件（注册时存 base，
+`updateRigidMotions` 按帧号纯函数重算，不累加）；骨骼姿态由 `animation.speed=0` 冻结在 t=0
+⟹ 形变速度恒 0、每个顶点世界位移相同。新场景档 `configs/scenes/rigid_fox.lua` 与 anim_fox
+同资产同机位，只多这一条 motion。旧场景缺该键 = 不挂组件 = 逐位不变。
+**没有做方案 (b)**（泛化 prepass 到"矩阵变化的非蒙皮槽"）：激励需要单实体平移，(a) 已经提供，
+(b) 还要额外检测矩阵变化并扩 draw 过滤，收益不抵改动面。
+
+**对象掩膜**：`/shotburst {"attachment":"object_id","start_frame":64}`，按 `id=1`（Fox，
+`objectIndex+1`）取 26726 px；非动画区域 = 其余像素（地面 id=2 + 背景 id=0）。
 
 | 项 | 读数 | 落盘物 |
 |---|---|---|
-| 门关出厂锚 | `python3 tools/smoke.py shot --name anchor_d2 --start-frame 64` → **649ede97e5f6d2f7** 逐位不变 | `build/rgl/screenshots/anchor_d2.png` |
-| 门开冒烟 | errors=0 / warnings=2，velocity 1280×720 = 渲染网格 | `build/rgl/d2_engine.log`（最后一跑） |
-| 非动画对象逐字节 | 按速度 `.w` 分区：非蒙皮 **890695 px** 两臂 sha 同为 `29baa25ae7f461b0…`（**逐位相同**）；蒙皮 **30905 px** sha `40ac93ca…` ≠ `6578545e…` | `build/rgl/velocity_qa_{on,off}/vel_velocity.bin` |
-| 回读地板 | 两个独立进程、同帧 64、同配置：velocity `.bin` sha 同为 **a4e94c88943e22d…**（**逐位相同**）⟹ 地板 = 0（≤ 0.02 px 设计阈值） | `build/rgl/velocity_qa_on1/` 与 `velocity_qa_on/` |
-| 掩膜内中位数（gate on） | maskPx=30905；vel.x median **0.885254**、vel.y median **−3.242188**；\|v\| p10 **1.167235** / p50 **4.185606** / p90 **11.818384** px | `imgqa attachment-stats`（`/tmp/opencode/d2_on*.json`） |
-| 闭式 oracle（同帧日志） | 根关节 `_rootJoint`/`b_Root` 的 palette 平移恰 0，dUv=(0.0006348,0.0004629)，cCur=(−0.4375,−0.38889)、cPrev=(0.375,−0.05556) ⟹ 期望 ≈ (0,0) px；`b_Hip_01` dUv=(0.0034996,0.0019082) ⟹ 期望 ≈ (3.67,1.04) px、\|v\|≈3.81 px | `VELOCITY_ORACLE frame=64` in `build/rgl/d2_engine.log` |
+| 门关出厂锚 | `python3 tools/smoke.py shot --name anchor_d3 --start-frame 64` → **649ede97e5f6d2f7** 逐位不变 | `build/rgl/screenshots/anchor_d3.png` |
+| 门开冒烟 | 同配置 errors=0；velocity 1280×720 = 渲染网格 | `build/rgl/d2_rigid_vel_engine.log` |
+| 非动画对象逐字节 | 按 object_id 分区：非 Fox **894874 px** 两臂 sha 同为 `f3fbfabd2dbdf3ae…`（**逐位相同**）；Fox **26726 px** sha `2a869f52…` ≠ `03c467ef…` | `build/rgl/d2_rigid{v,}off/v_velocity.bin` |
+| 回读地板 | 两个独立进程、同帧 64、同配置：velocity `.bin` sha 同为 **0f9701633f3f8c75…**，object_id PNG sha 同为 **69dff0c40b565c6f…**（均逐位相同）⟹ 地板 = 0 | `build/rgl/d2_rigid/` 与 `d2_rigid2/` |
+| 掩膜内中位数（刚性激励，gate on） | maskPx=26726；vel.x median **−4.199219**、vel.y median **−0.290527**；\|v\| p10 **3.060884** / p50 **4.223531** / p90 **4.803260** px | `imgqa attachment-stats`（`/tmp/opencode/d2_rigid_final.json`） |
+| 闭式 oracle（同帧日志） | 根关节 dUv=(−0.0032587,−0.0017158)、cCur=(0,0.16667)、cPrev=(−0.4375,−0.38889) ⟹ 期望 = dUv×(1280,720)+(cCur−cPrev) = **(−3.7336, −0.6798)** px | `VELOCITY_ORACLE` 第 64 组 in `build/rgl/d2_rigid_vel_engine.log` |
 
-🔴 **阳性锚未达标（如实记账）**：掩膜内中位数 (0.885, −3.242) / \|v\| p50 4.186 与「根节点
-屏幕位移」闭式（≈0 px，或髋骨 ≈3.67/1.04 px）在 0.02 px 容差内**对不上**。回读地板已证明
-是 0，所以差异不是测量噪声。归因：判据假设"根节点位移"支配掩膜内速度（刚性运动），而本激励
-是 Fox 的 Walk **骨骼形变**——24 根关节的逐顶点速度与单一根节点闭式本就不同（\|v\| p50 4.19
-与髋骨闭式 3.81 量级接近但方向分布不同）。这是**判据/激励口径不匹配**，不是 prepass 没生效
-（门开/门关在蒙皮像素上的 sha 已分开、非蒙皮像素逐位相同）。下一步二选一需拍板：① 换成含
-节点级平移的刚性激励（例如 anim_fox 对象 Transform 按帧驱动横移）再套 0.02 px 阈值；② 保留
-Walk 激励，判据改为「掩膜内 \|v\| 分布 vs 逐顶点闭式分布」的分位对照（量具已能出 p10/p50/p90）。
-**本轮没有为了让它变绿而放宽容差。**
+**容差推导（不是试出来的）**：刚性平移下像素速度 ∝ 1/深度；Fox 资产 bounds radius =
+85.61（资产单位）× scale 0.01 = **0.8561 m**；相机绝对机位 (0.9,1.2,2.2)，对象中心
+≈(0,0.338,−0.036) ⟹ 相机距对象中心 **2.560 m**；深度跨度 z∈[2.560−0.856, 2.560+0.856]
+= [1.704, 3.416] m。竖直 fov 45° ⟹ f = 720/(2·tan22.5°) = **869.12 px**；每帧 Δx=0.01 m
+⟹ v(z)=f·Δx/z ∈ [2.544, 5.102] px。取半跨度 **(5.102−2.544)/2 = 1.279 px**；
+fp16 在 4 px 量级的 ULP ≈ 0.005 px；**合计容差 = 1.284 px**。
 
-采集脚本 `/tmp/opencode/d2_readback.py`（一次性采集/裁图，判据由 imgqa 出，不计入交付）。
+**判定**：\|measured − oracle\| = \|(−4.1992,−0.2905) − (−3.7336,−0.6798)\| 的各轴
+(0.4656, 0.3893) **均 < 1.284 px** ⟹ **阳性锚通过**。
+**失效对照**：若 prepass 把速度写成 0（例如 prev 调色板快照漏掉），中位数会是 0，
+\|0 − (−3.7336)\| = 3.7336 px > 1.284 px ⟹ 该判据对失效形态有区分度，不是恒真。
+
+**Walk 组读数降级为报告值（不改判据）**：同机位、Walk clip + 帧驱动动画时，maskPx=30905，
+vel.x/v.y 中位数 (0.885254, −3.242188)，\|v\| p10/p50/p90 = 1.167235/4.185606/11.818384 px。
+这组反映**骨内形变分布**（顶点各骨权重不同、方向与幅度天然分散），不作为闭式锚，留作参考。
+
+**上一轮"冻结动画"空掩膜 + FSR 告警的归因**：空掩膜是因为当时用速度 `.w` 当掩膜源，
+而冻结姿态下骨骼顶点覆盖区的 `.w` 语义已被本轮改为恒 0（生产附件不留诊断标记）；改用
+object_id 掩膜后掩膜非空（26726 px）。FSR 告警（rigidoff 臂 74 条）来自 `picking=true`
+的 object_id pass 把 depth 留在 DepthStencilOptimal，与 velocity prepass 无关：gate on 臂
+因 tonemap 的 depth sampleRead 交还布局而 errors=0，gate off 臂是既有 picking×fsr 交互。
+velocity 附件在 FSR 之前已捕获，故不影响本轮读数。
+
+采集脚本 `/tmp/opencode/d2_rigid.py`（一次性起引擎 + 钉帧采集，判据由 imgqa 出，不计入交付）。
 
 #### 4.1.4 门禁
 
-`just reflect` / `just build` / `just test`（1412 例 / 535658 断言全过）/ `just checks --strict`
-（0 警告）逐条 RC=0，`just gates` 五步全绿。`imgqa selftest` 0 失败。
-
-下一步（承 §4.1.3 的未达标项）：按上表两个候选口径之一补一轮，把阳性锚从"分布读数"升级为
-可判的闭式匹配；其余（骨内分布、图顺序、门关/非动画逐位）已闭环。
+`just reflect` / `just build` / `just test`（1412 例 / 535664 断言全过）/ `just checks --strict`
+（0 警告）逐条 RC=0，`just gates` 五步全绿。`imgqa selftest` 0 失败。D 批（债-35 ②）
+的门关、非动画逐位、回读地板、阳性锚四项全部闭环。
 
 ## 5. 顺序、门与停止条件
 

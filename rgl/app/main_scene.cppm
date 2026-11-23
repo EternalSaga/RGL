@@ -238,7 +238,8 @@ void registerModelEntities(entt::registry& registry, const UploadedAssets& asset
 		const entt::entity root = registerScene(registry, *um.model,
 			std::span<const uint32_t>(um.assetIds),
 			std::span<const uint32_t>(um.textureIds.base), resources, table,
-			rootTransformOf(ent, um.unitScale()));
+			rootTransformOf(ent, um.unitScale()),
+			ent.motion.value_or(glm::dvec3{0.0}));
 		const bool templateType = ent.type == "proc_box" || ent.type == "proc_sphere";
 		if (!ent.physics && !templateType)
 			continue; // 旧场景（bistro 等）连 child 都不找，逐位不变

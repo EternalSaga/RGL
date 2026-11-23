@@ -50,6 +50,17 @@ export struct Transform {
 };
 
 /**
+ * 刚性逐帧平移（D 批阳性锚的激励，照 Light::orbit 的先例：配置声明 + 每帧按帧号纯函数推进）。
+ * 挂在该场景实体的**每个** primitive entity 上（registerScene 注册时一并挂），animationSystem
+ * 每帧用 `baseAbsolute` 与帧号重算 absolute/world——**不**在上一帧结果上累加，故跨进程同帧号
+ * 逐位一致。delta = 0 的实体不会挂本组件 ⟹ 旧场景零额外组件、零命令、逐位不变。
+ */
+export struct RigidMotion {
+	glm::dvec3 deltaPerFrame{0.0};  ///< 绝对层每帧平移（世界米，帧号驱动）
+	glm::dmat4 baseAbsolute{1.0f};  ///< 注册时的绝对层矩阵（真相源，不随帧变）
+};
+
+/**
  * 对象矩阵的**世界换算**（资产局部单位 → 世界米）= 三列基向量长度的最大值。
  *
  * 为什么取 max 而不是取 X 列：scene.lua 的 scale 是均匀的（配置注释："scale(均匀) 全可选"），

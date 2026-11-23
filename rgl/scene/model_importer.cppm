@@ -61,6 +61,7 @@ export [[nodiscard]] std::expected<std::vector<uint32_t>, Error> uploadModelMesh
  */
 export entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
-	RGL::Resources& resources, RGL::AssetTable& assets, const glm::dmat4& rootTransform = glm::dmat4(1.0));
+	RGL::Resources& resources, RGL::AssetTable& assets, const glm::dmat4& rootTransform = glm::dmat4(1.0),
+	const glm::dvec3& motionPerFrame = glm::dvec3(0.0));
 
 }  // namespace RGL

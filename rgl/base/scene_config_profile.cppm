@@ -42,7 +42,7 @@ namespace {
 
 /** 顶层键严格白名单（未知键 = 错误，不静默；plan §3.2 归属表）。 */
 constexpr std::string_view kProfileKeys[]{"entities", "lights", "spin", "camera"};
-constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics"};
+constexpr std::string_view kEntityItemKeys[]{"type", "file", "position", "rotation", "scale", "physics", "motion"};
 constexpr std::string_view kLightItemKeys[]{"type", "position", "color", "intensity", "range", "orbit",
 	"step"};
 constexpr std::string_view kOrbitKeys[]{"center", "radius", "degrees_per_frame", "wobble"};
@@ -82,7 +82,7 @@ std::optional<Error> checkEntityKeys(const LuaTable& item, int i) {
 		const std::optional<std::string> key = kv.first.asString();
 		if (!key || !isKnown(*key, kEntityItemKeys))
 			return Error{ErrorCode::ConfigLoadFailed,
-				fmt::format("scene profile: entities[{}] 未知键 '{}'（type/file/position/rotation/scale/physics）",
+				fmt::format("scene profile: entities[{}] 未知键 '{}'（type/file/position/rotation/scale/physics/motion）",
 					i, key ? *key : std::string("<非字符串键>"))};
 	}
 	return {};

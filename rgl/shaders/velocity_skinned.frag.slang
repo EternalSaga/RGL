@@ -4,9 +4,9 @@
 // prevClip 来自 mesh varying（上一帧调色板 + 上一帧对象矩阵算出的真·上一帧位置），而不是
 // 「本帧深度重建 + readTaaMotion」那种只含相机/自旋的重建。全屏 velocity.frag 保留不动。
 //
-// 🔴 输出 `.w = 1` 是「本像素被蒙皮 prepass 覆盖」的标记。全屏 velocity.frag 写 `.w = 0`，
-//    于是附件回读后可以用 `.w > 0.5` 直接从 velocity 附件本身取蒙皮掩膜（= depth EQUAL 覆盖区），
-//    不需要额外的 object_id 附件。imgqa 的 mask 子命令按此契约读。
+// 🔴 `.w` 保持 0（与全屏 velocity.frag 一致，不往生产附件里塞诊断标记）。掩膜分区走
+//    object_id（`/shot {"attachment":"object_id"}`，picking pass 的 r32_uint），不是速度附件的
+//    某个通道——那会给"假设 w==0"的下游埋一条没人维护的隐式契约。
 //
 // 深度：`depthTest = EQUAL` / `depthWrite = false`（StateKit::velocitySkinnedState）。
 // EQUAL 只覆盖可见蒙皮像素；不写深度 ⟹ IZB / EVSM / 接触阴影读到的深度逐位不变。
@@ -30,14 +30,14 @@ float4 main(VelocitySkinnedInput input) : SV_Target
     const float2 cPrev = readTaaPrevContentShift().xy;   // 上一帧内容位移 c_{t−1}
     const float2 baseUv = input.uv + cCur * texel;       // 与 velocity.frag 同式（un-jitter）
 
-    // 上一帧相机背后：没有定义，写零速度（.w 仍置 1 = 这是蒙皮覆盖区，参与掩膜统计）。
+    // 上一帧相机背后：没有定义，写零速度（.w 恒 0，与全屏 pass 同口径）。
     if (input.prevClip.w <= 0.0)
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return float4(0.0, 0.0, 0.0, 0.0);
 
     const float2 prevUv = uvFromClip(input.prevClip);
     const float2 velocityJitteredPx = (prevUv - baseUv) / texel;
     const float2 velocityBasePx = velocityJitteredPx + (cCur - cPrev);  // → 基空间
     if (any(abs(velocityBasePx) > 1.0e6))
-        return float4(0.0, 0.0, 0.0, 1.0);
-    return float4(velocityBasePx, 1.0, 1.0);  // .z = 有效位（同 velocity.frag），.w = 蒙皮覆盖标记
+        return float4(0.0, 0.0, 0.0, 0.0);
+    return float4(velocityBasePx, 1.0, 0.0);  // .z = 有效位（同 velocity.frag），.w = 0
 }

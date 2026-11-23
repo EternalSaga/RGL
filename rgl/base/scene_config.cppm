@@ -113,6 +113,8 @@ export struct SceneEntityDesc {
 	float scale = 1.0f;
 	/** 刚体物理声明（缺省 = 静态场景，旧配置逐位不变；语义见 PhysicsEntityDesc）。 */
 	std::optional<PhysicsEntityDesc> physics;
+	/** D 批刚性激励：逐帧平移（绝对层米，数组 {x,y,z}）；缺段 = 不挂 RigidMotion，旧配置逐位不变。 */
+	std::optional<glm::dvec3> motion;
 };
 
 /**

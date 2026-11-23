@@ -15,9 +15,11 @@ std::vector<SubcommandSpec> attachmentStatsSpecs()
             "prev−cur，y 向下）；report-only。",
             {
                 {"--vel", "", "速度附件 raw .bin（rgba16_sfloat；必填）", FlagKind::String},
-                {"--mask", "", "掩膜 PNG（灰度 >= --threshold 进掩膜）；空 = 用速度 .w > 0.5",
+                {"--mask", "", "掩膜 PNG（必填）：/shot {\"attachment\":\"object_id\"} 的 r32_uint PNG",
                     FlagKind::String},
-                {"--threshold", "0.5", "掩膜 PNG 的灰度阈值（0..1）", FlagKind::Number},
+                {"--mask-id", "-1", "object_id 掩膜要选的 id（>=0 时按编码解码 id 选像素）；-1 = 走灰度阈值",
+                    FlagKind::Number},
+                {"--threshold", "0.5", "灰度掩膜阈值（0..1；仅 --mask-id<0 时用）", FlagKind::Number},
                 {"--json", "", "可选 JSON 输出路径；空 = 只打屏", FlagKind::String},
             },
             {
@@ -25,9 +27,10 @@ std::vector<SubcommandSpec> attachmentStatsSpecs()
                 "同帧 PNG 是 log 观察图，负值被压黑，不进统计。",
                 "速度通道契约：.r = vel.x、.g = vel.y、.b = 有效位（>=0.5 才计入）、"
                 ".a = 蒙皮 prepass 覆盖标记（depth EQUAL 命中）。非有限速度剔除，不进分子/分母。",
-                "掩膜来源二选一：① `--mask <png>` + `--threshold`：灰度过阈的像素（object_id / "
-                "手涂掩膜都走这条）；② 不给 --mask：直接用速度 .a > 0.5（蒙皮覆盖 = 深度 EQUAL "
-                "命中区），这样掩膜随几何来、不需要第二张图。",
+                "掩膜必填，来自 `/shot {\"attachment\":\"object_id\"}` 的 r32_uint PNG（picking pass "
+                "产物）：`--mask-id N` 按 convR32Uint 的无损编码（id = R + G*256 + B*65536）选 "
+                "id==N 的像素；不给（=-1）则退化为灰度阈值掩膜（手涂掩膜用）。🔴 速度附件的 .w "
+                "恒 0，生产附件不塞诊断标记，故不能拿 .w 当掩膜来源。",
                 "阳性锚：蒙皮对象掩膜内 vel 的中位数 = 根节点上一帧→本帧屏幕位移的闭式解"
                 "（rgl/base/velocity_field.cppm::objectPointVelocityPx），容差按 fp16 + float32 "
                 "往返 + 像素中心量化推，见 docs/在飞帧_plan.md §4.1；骨内形变像素另报 |v| 分布。",

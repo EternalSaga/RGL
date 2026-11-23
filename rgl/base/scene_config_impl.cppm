@@ -155,6 +155,7 @@ constexpr std::string_view kSceneKeys[]{
 	"entities.physics.mass",
 	"entities.physics.friction",
 	"entities.physics.restitution",
+	"entities.motion",  // D 批刚性激励（逐帧平移钩子）
 	"pipelines.name",
 	"pipelines.mesh",
 	"pipelines.frag",
@@ -285,6 +286,7 @@ std::expected<void, Error> parseEntities(const LuaTable& root, SceneConfig& cfg,
 	trace.read.emplace_back("entities.physics.mass");
 	trace.read.emplace_back("entities.physics.friction");
 	trace.read.emplace_back("entities.physics.restitution");
+	trace.read.emplace_back("entities.motion");
 	const LuaTable entities = root.getTable("entities");
 	if (entities.valid()) {
 		cfg.entities.clear();

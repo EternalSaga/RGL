@@ -236,6 +236,10 @@ export std::expected<SceneEntityDesc, Error> parseEntityItem(const LuaTable& ite
 	if (!physics)
 		return std::unexpected(std::move(physics).error());
 	ent.physics = std::move(*physics);
+	// D 批刚性激励（缺段 = nullopt = 不挂组件，旧配置逐位不变）。数组形态 {x,y,z}，
+	// 走 readVec3 的唯一解析实现（double 精度，绝对层）。
+	if (item.getTable("motion").valid())
+		ent.motion = readVec3(item, "motion", glm::dvec3{0.0});
 	return ent;
 }
 

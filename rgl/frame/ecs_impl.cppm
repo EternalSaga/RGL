@@ -26,6 +26,7 @@ import gpu_canary;
 import device_fault;  // GPU fault masked 轮询（diagnostics.fault_poll 门，默认关 = 零调用）
 import shutdown_ledger;  // 诊断账注册表（device-lost 之路上也要结算，见 faultCaptureOnLost）
 import scene_context;
+import rigid_motion;  // D 批：逐帧刚性平移激励（从本文件拆出，职责缝见其头注释）
 import scene_data;  // 骨骼动画 B1b：kSceneDataJointPaletteCapacity（运行期容量兜底）
 import animation;  // 骨骼动画 B1b：restPose / composeJointPalette（绑定姿态调色板，纯函数）
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
@@ -139,6 +140,7 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	// 下游每帧从 Light 组件填 GpuLight，因此无需改渲染路径。没有绕圈灯时只是空循环。
 	auto& clock = rg.ctx().get<SceneLightClock>();
 	++clock.frameIndex;
+	updateRigidMotions(rg, clock.frameIndex);  // D 批刚性激励（接缝在 rigid_motion 模块）
 	rg.view<Light>().each([&](Light& L) {
 		if (L.orbit)
 			L.position = lightOrbitPosition(*L.orbit, clock.frameIndex);

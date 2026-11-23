@@ -442,7 +442,8 @@ static std::vector<uint32_t> checkMaterialConsistency(RGL::AssetTable& assets,
 // 真引用（E5.3）——材质身份（baseColor/textureId/alphaMode）收敛进资产表，纹理→primitive
 entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	std::span<const uint32_t> assetIds, std::span<const uint32_t> primitiveTextureIds,
-	RGL::Resources&, RGL::AssetTable& assets, const glm::dmat4& rootTransform) {
+	RGL::Resources&, RGL::AssetTable& assets, const glm::dmat4& rootTransform,
+	const glm::dvec3& motionPerFrame) {
 	auto sceneRoot = rg.create();
 	rg.emplace<Relationship>(sceneRoot);  // parent = null（根）；children 不存储（单向，E5.2）
 	// 场景根位姿（Phase 6 批次 5：多模型场景 entity 级 transform）：根 local =
@@ -455,6 +456,11 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 	// 判据 = tests/test_root_transform_absolute.cppm（保真度 + 顺序同构 + 生产点落库三组）。
 	rootTf.absolute = rootTransform;
 	rootTf.world = glm::mat4(rootTf.absolute);  // world 由 absolute 派生（真相源 → scene_context 的 Transform 注释）
+	// D 批刚性激励（零位移不挂组件 = 旧场景逐位不变）。base 存注册时的绝对矩阵，
+	// animationSystem 每帧按帧号从 base 重算，不在上一帧结果上累加。
+	if (motionPerFrame != glm::dvec3(0.0))
+		rg.emplace<RigidMotion>(sceneRoot, RigidMotion{.deltaPerFrame = motionPerFrame,
+			.baseAbsolute = rootTf.absolute});
 	const float rootScale = glm::length(glm::vec3(glm::dvec3(rootTransform[0])));
 	// Bounds::center 仍是 `glm::vec3`（本批不动它的类型）：改的是「在哪一域乘」，不是它的分辨率。
 	const glm::vec3 boundsCenter = glm::vec3(rootTransform *
@@ -491,6 +497,9 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 		// local 的无损提升不引入任何舍入（float→double 精确），复合只发生一次收窄（在 world）。
 		tf.absolute = rootTransform * glm::dmat4(local);
 		tf.world = glm::mat4(tf.absolute);  // world 由 absolute 派生
+		if (motionPerFrame != glm::dvec3(0.0))
+			rg.emplace<RigidMotion>(e, RigidMotion{.deltaPerFrame = motionPerFrame,
+				.baseAbsolute = tf.absolute});
 
 		auto& meshRef = rg.emplace<MeshRef>(e);
 		meshRef.asset = assetIds[i];

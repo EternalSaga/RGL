@@ -275,7 +275,7 @@ int dispatch(const std::string& cmd, const Args& P)
          } },
         { "attachment-stats", +[](const Args& a) {
              return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
-                 a.get("--json"));
+                 a.integer("--mask-id"), a.get("--json"));
           } },
         { "diffblock", +[](const Args& a) {
              return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
