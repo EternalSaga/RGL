@@ -388,11 +388,51 @@ M 钳制之后、合并之前 `hist.M *= clamp(historyWeight, 0, 1)`；C++ 侧�
 - 已知边界：`--core` 取的是"最亮 5%"，它本身对光位很敏感；跨场景比较前先确认两边灯位一致
   （这一轮就是靠 §3.3.2 的标定才没再比错）。
 
+#### 3.3.6e 用户目检抓出的真 bug：**DI 射线起点没搬进 TLAS 空间**（2026-11-23）
+
+**症状**（用户窗口模式）：相机一移动，地面上浮出一块**大菱形淡影**（盒子的点光阴影整体
+平移了几米），静止不动时看不出来。
+
+**复现**（窗口模式，`RGL_CONFIG_DIR` 指向 `scene_profile="light_swing"` 的副本）：
+启动后用 RPC `POST /camera` 把相机从配置机位逐步移到用户机位；对照 = 同一机位**冷启动**。
+判据 = 第 N 帧（60 的倍数 ⟹ 灯位同相）两张图应当一致。
+
+**根因**（读码 + 像素证据）：`worldFromDepth` 给的是**渲染相对空间**的点，而 `g_tlas` 的实例
+矩阵住在 `rtOrigin`（启动机位）空间。全仓只有 `contact_shadow_rt` / `point_shadow` /
+`ddgi_trace` 三处加了 `ddgiShift`；DI 的四处**样本有效性 / final visibility / 邻居 / 上一帧面**
+射线都是 `rd.Origin = P`（少了 `ddgiShift`）。静止机位下 `ddgiShift` 只有几厘米（原点吸附
+粒度），所以一切读数看起来都对；相机离开启动机位 X 米，射线起点就偏 X 米。
+
+**修法**：`scene.slang` 新增唯一换算函数 `sceneToRtSpace(p) = p + readRtgiParams().ddgiShift.xyz`
+（方向量平移不变，**只搬起点**）；`rtgi_di_initial/final/spatial/temporal` 的 `rd.Origin` 全部
+过它；四条管线的绑定表补 `{"rtgiParams", sceneData.rtgiSlot()}`（声明了不映射 = 启动期
+VUID 当场炸，所以 shader 与 C++ 必须同改）。
+
+**读数**（窗口模式，`di=true`，第 60 倍数帧，`imgqa meandiff` 亮区 = 最亮 5%）：
+
+| 档 | 全图平均 Δ | 亮区平均 Δ |
+|---|---|---|
+| 修前：会话内移机位 vs 冷启动同机位 | +0.54% | **−1.41%** |
+| 修后：同一对 | +0.60% | **−0.10%** |
+| 修后 DI 三相位表（快 0° / 慢 180°） | +0.03% / −0.01% | −0.02% / −0.13% |
+| 出厂锚 `--start-frame 64` | `649ede97…` | **逐位不变**（DI 出厂关 ⟹ 这条链不在图里） |
+
+目检：菱形淡影消失（修后图与冷启动图肉眼一致）。
+
+🔴 **同一个根因在别的射线消费者里还在**（DI 之外的 pre-existing 债）：`rtao.frag`、
+`restir_init/resolve/spatial`（含 `restir_gi.slang` 的样本可见性——它连 `samplePos − P` 都是
+两个空间混算）、`rtgi_trace.comp`、`rtgi_skynee.comp` 都是 `rd.Origin = P` 不过 `ddgiShift`。
+它们在 headless（机位 = 启动机位）下全部看不出来，窗口模式相机一动就会让 AO/GI 跟着漂。
+记账 **债-210**；修法与本条同形（一行换算 + 一条映射），但会动到出厂锚（AO/GI 在出厂图里），
+要连同三枚门关锚一起换代并走 SSIM 对照。
+
+⚠ `light_swing_repro.lua` 是这条复现用的**固定机位版**（相机 = 用户抓 bug 时那台），
+不是新激励场景；验收仍用 `light_swing` / `light_orbit_static*`。
+
 ### 3.3.7 下一步
 
-修法方向 = **让灯的位置变化参与 DI 历史有效性判定**。两种形态待选：整段作废（一快就重置，
-会牺牲移动灯下的时域降噪）vs 按位移加权衰减；用 §3.3.4 的 p95 表做验收，两个相位都要
-从 186.6 回到 192.6，静止档与现有一切读数逐位不变。
+DI 这条线收尾（3.3.6 的权重版 + 3.3.6e 的射线空间）。下一批 = §4 的 D（逐物体运动矢量）；
+债-194 的 confidence 链仍搁置（需先让点光进 GI 才有激励）。
 
 ## 4. D 批：逐物体运动矢量（债-35 ②）
 

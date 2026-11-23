@@ -107,7 +107,7 @@ RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 	const auto res = ensureDiStorages<2>(rtCache, renderExtent, kDiResNames, kRtgiDiReservoirFormat);
 	const auto surf = ensureDiStorages<2>(rtCache, renderExtent, kDiSurfNames, kRtgiSignalFormat);
 
-	// 只映射 SPV 真声明的 11 条（0..9 + sceneHeader）。`import lights` 的 24 号 lightArray
+	// 只映射 SPV 真声明的 12 条（0..9 + sceneHeader + rtgiParams）。`import lights` 的 24 号 lightArray
 	// 本 pass 不读（DI 灯源 = binding 5），未引用即死代码消除 ⟹ 不给它烘 mapping。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_depth", HeapSlot{depthSlot}},
@@ -121,6 +121,8 @@ RtgiDiInitial::RtgiDiInitial(DeviceContext& device, Resources& resources,
 		{"g_outSurf0", HeapSlot{surf[0].storage}},
 		{"g_outSurf1", HeapSlot{surf[1].storage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_di_initial.comp.spv", bindings,
@@ -193,6 +195,8 @@ RtgiDiTemporal::RtgiDiTemporal(DeviceContext& device, Resources& resources,
 		{"g_prevTlas0", HeapSlot{prevTlasSlot0}},
 		{"g_prevTlas1", HeapSlot{prevTlasSlot1}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
@@ -284,7 +288,7 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 	// 成员声明序（表在 shader 之前）已把逆序析构钉住；这里的构造序与它一致。
 	neighborOffsets = createRestirNeighborOffsetTable(device, resources);
 
-	// 只映射 SPV 真声明的 12 条（0..9 + sceneHeader）。`import lights` 的 24 号 lightArray
+	// 只映射 SPV 真声明的 13 条（0..9 + sceneHeader + rtgiParams）。`import lights` 的 24 号 lightArray
 	// 本 pass 不读（DI 灯源 = binding 6），未引用即死代码消除 ⟹ 不给它烘 mapping。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_src0", HeapSlot{tmp[0].sampled}},
@@ -300,6 +304,8 @@ RtgiDiSpatial::RtgiDiSpatial(DeviceContext& device, Resources& resources,
 		// C2b mode 2：邻居是本帧表面 ⟹ 用**当前** TLAS（与 initial/final 同一枚烘焙槽）。
 		{"g_tlas", HeapSlot{tlasSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	// 🔴 mode 2 走编译期变体 SPV：默认 SPV 的编译单元里**没有**那段邻居剔除代码，
 	// Basic/Pairwise 档逐位锚因此是结构性的（push 运行时分支挡不住 Slang 的 fp 重排）。
@@ -369,6 +375,8 @@ RtgiDiFinal::RtgiDiFinal(DeviceContext& device, Resources& resources,
 		{"g_shadeRes0", HeapSlot{shade[0].storage}},
 		{"g_shadeRes1", HeapSlot{shade[1].storage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		// 见 initial 那一处的理由：射线起点搬进 TLAS 空间要读 binding 35。
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_di_final.comp.spv", bindings,

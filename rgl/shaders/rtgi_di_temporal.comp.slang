@@ -214,7 +214,11 @@ float diPrevFaceClear(float3 prevP, DiLightSample sample, uint lightType) {
     if (tMax <= 0.0)
         return 1.0;  // 退化（灯与接收面重合）：不挡，与原 initial 的 `rayTMax > 0` 同口径
     RayDesc rd;
-    rd.Origin = prevP;
+    // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
+    // ⚠ `prevP` 是**上一帧**渲染相对空间的点：渲染原点若在这一帧之间换过格点，本式用的是
+    // 当前 `ddgiShift`，会残留一个「原点跳变步长」（≈ 级联纹素粒度，亚米级、单帧）；
+    // 与"完全不加"相比那是小量，真正的修法要在 push 里带上一帧原点（DEBT）。
+    rd.Origin = sceneToRtSpace(prevP);
     rd.Direction = dir;
     rd.TMin = kDiRayTMin;
     rd.TMax = tMax;

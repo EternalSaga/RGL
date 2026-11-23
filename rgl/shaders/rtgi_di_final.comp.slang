@@ -154,7 +154,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (rayTMax > 0.0)
     {
         RayDesc rd;
-        rd.Origin = P;
+        // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
+        rd.Origin = sceneToRtSpace(P);
         rd.Direction = L;
         rd.TMin = kDiRayTMin;
         rd.TMax = rayTMax;

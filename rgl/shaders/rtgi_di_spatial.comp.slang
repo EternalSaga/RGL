@@ -183,7 +183,8 @@ struct DiNeighborGuardRaytraced : IDiSpatialNeighborGuard
         if (tMax <= 0.0)
             return false;  // 退化（灯与接收面重合）：不挡，同 initial 的 rayTMax > 0 口径
         RayDesc rd;
-        rd.Origin = nbPos;
+        // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
+        rd.Origin = sceneToRtSpace(nbPos);
         rd.Direction = dir;
         rd.TMin = kDiRayTMin;
         rd.TMax = tMax;

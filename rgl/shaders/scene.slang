@@ -837,6 +837,19 @@ RtgiParamsBlock readRtgiParams()
     return rtgiParams;
 }
 
+/// 渲染相对点 → **RT 原点空间**（TLAS 实例矩阵与 DDGI 探针所在的那个冻结空间）。
+///
+/// `ddgiShift.xyz = 渲染原点 − RT 原点`；G-buffer 位置、`worldFromDepth`、灯位置都在渲染
+/// 相对空间，而 `TraceRayInline` 打的 TLAS 在 RT 原点空间 ⟹ **凡是拿渲染相对点当射线起点
+/// 的地方都必须过本函数**。不过的后果不是"略有偏差"：射线起点整体偏一个「当前渲染原点 −
+/// 启动机位」，静止机位下只差几厘米（看不出），相机一走，阴影/遮挡就整片跟着相机滑。
+///
+/// 🔴 只作用在**起点**上：方向量（`toLight` / 采样方向）平移不变，别顺手也加一遍。
+float3 sceneToRtSpace(float3 p)
+{
+    return p + readRtgiParams().ddgiShift.xyz;
+}
+
 /// 走的是哪条 AO 通道：**1 = SSAO**（AO 乘 IBL 漫反射）、**2 = RTAO**（AO 乘 GI 间接漫反射）。
 /// 消费端 = light / transparent（施加点选路）+ taa / ao_apply / tonemap（整图后乘臂已退役）。
 /// 编码唯一产地 = C++ 侧 `aoModeSceneValue`（本文件不抄第二份 1/2 的来历）。
