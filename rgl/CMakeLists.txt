@@ -776,6 +776,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rigid_motion.cppm"  # D 批：逐帧刚性平移激励更新接缝（从 animationSystem 拆出，缝 = 姿态采样 vs 刚体位移）
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/velocity_motion.cppm"  # 债-212：逐帧判「哪些非蒙皮刚体搬动过」（从 animationSystem 拆出，缝 = 姿态采样 vs 判据读数；快照用 absolute 不随原点跳，先比后换）。拆的触发 = ecs_impl 加本逻辑后 510/500 代码行贴护栏，按 rigid_motion 先例拆
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_diag.cppm"      # 批 14.3：帧循环诊断旁路分区（截图时序 / 帧时间统计）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs_frame_input.cppm"     # 帧首「外部世界 → registry」边界翻译分区（SDL 事件翻译 / resize 重建 / 配置热重载 / picking 回读），自 ecs_impl 拆出（拆前 ecs_impl 497/500 代码行；判据 = 三条同时落在同一条缝：生命周期阶段全是"帧首 system 链之前那一拍"、数据流方向全是"外部源 → context"（:impl 留下的 animation/bounds/projection/taa 是 registry→registry 纯几何变换、无外部源）、可选性同构（钩子未装配/门未开 = 零调用）；可机械复核的推论 = 本分区不出现 ViewProjection/RenderOrigin/FrameDrawList，:impl 拆完不出现 SDL_Event；接口分区先例 = 上一行 :frame_diag）

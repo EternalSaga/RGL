@@ -164,6 +164,11 @@ export struct SceneFrameData {
 	std::span<const glm::mat4> prevJointPalettes;
 	std::span<const uint32_t> prevPaletteOffsetBySlot;
 	std::span<const glm::mat4> prevObjectMatrices;
+	// 债-212：逐 objectSlot 的 moved 位（纯 CPU 侧，不进 scene data）。1 = 本帧 absolute 世界
+	// 矩阵与上一帧不同 ⟹ 即使 jointCount=0（非蒙皮刚体）也要走 velocity_skinned prepass，
+	// 否则它的物体自身速度进不了速度附件（TAA/FSR 拖影）。门关 = 空 span = 零新增 draw。
+	// 生命周期同 objectMatrices（RenderListState 帧局部存储，活到录制结束）。
+	std::span<const uint8_t> movedObjectSlots;
 	// Phase 7 D3：多灯数组（scene data 尾区 kSceneDataLightArrayOffset，4B count@base +
 	// GpuLight[count]@base+16，契约见 lights.slang / lights_schema.lua）。lightCount=0 时
 	// 该区不写。scene data 头 @0 单灯（eyePos/ambient 共享项）与之独立填，消费方见

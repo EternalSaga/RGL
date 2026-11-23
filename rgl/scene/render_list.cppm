@@ -72,6 +72,16 @@ export struct RenderListState {
 	std::vector<glm::mat4> prevJointPalettes;
 	std::vector<uint32_t> prevPaletteOffsetBySlot;
 	std::vector<glm::mat4> prevMatrices;
+	// 债-212：上一帧**绝对层**世界矩阵（Origin-independent 的 moved 判据）。
+	// 为什么不能拿 prevMatrices（相对矩阵）比：相机推拉时渲染原点每 6.25 cm 跳一次，
+	// toRelativeModel 减原点 ⟹ 所有静态对象的相对矩阵都会跳，比较相对矩阵会把它们全部
+	// 误标成 moved ⟹ 它们从「全屏 velocity pass 的相机速度」改走 prepass，逐字节不再不变。
+	// absolute 是物理/刚体钩子的真相源（Transform::absolute），不随原点跳。仅门开分配。
+	std::vector<glm::dmat4> prevAbsoluteMatrices;
+	// 债-212：本帧哪些 objectSlot 的 absolute 与上一帧不同（非蒙皮的动对象：物理球 / 脚本搬动的箱子）。
+	// 帧局部，animationSystem 每帧「先比后换」重算；mirrorObjectTables 只镜 span；
+	// 门关 = 空 ⟹ 执行器零新增 draw。
+	std::vector<uint8_t> movedSlots;
 	// 骨骼动画 C1：本帧 CPU 蒙皮后的 position（逐蒙皮实例一条，带 objectSlot）。
 	// animationSystem（animation 相位）在算完 palette 后填充；门关 / 无蒙皮 = 空、零分配。
 	// 生命周期同 matrices：renderListSystem 只把它镜进 FrameDrawList 的 span（span 活到录制结束）。

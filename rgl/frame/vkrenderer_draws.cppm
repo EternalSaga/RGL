@@ -177,16 +177,24 @@ void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 }
 
 void Renderer::replayVelocitySkinnedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list) {
-	// D 批（债-35 ②）：只重放有蒙皮数据的对象。非动画对象（jointCount=0）一条 draw 都不发
-	// ⟹ 它们的像素在速度附件里仍是全屏 pass 写下的相机/自旋值，逐字节不变。
+	// D 批（债-35 ②）+ 债-212：重放「有蒙皮数据」或「本帧刚体搬动过」的对象。
+	// 两者都不满足时一条 draw 都不发 ⟹ 静态非动画对象的像素在速度附件里仍是全屏 pass
+	// 写下的相机/自旋值，**逐字节不变**（这条是门关/静态对象的回归基准）。
+	// moved = absolute 世界矩阵变了（不随渲染原点跳，见 render_list.cppm 那条注释）；
+	// 非蒙皮槽的 skin 表 jointCount=0 ⟹ skinning.slang::skinVertex 首行早退走恒等，
+	// prevClip 用上一帧对象矩阵算 ⟹ 同一条管线直接产出物体自身速度，不用换管线。
 	const auto seg = segmentSpan("opaque", list);
-	const auto& skins = list.sceneData.objectSkins;
+	const auto& sd = list.sceneData;
+	const auto& skins = sd.objectSkins;
+	const auto& moved = sd.movedObjectSlots;
 	uint32_t skinnedDraws = 0;
 	for (const auto& call : seg) {
 		const auto* args = reinterpret_cast<const RGL::DrawArgs*>(call.pushData.data());
 		if (args == nullptr || args->objectIndex >= skins.size())
 			continue;
-		if (skins[args->objectIndex].jointCount == 0u)
+		const auto slot = args->objectIndex;
+		const bool objectMoved = slot < moved.size() && moved[slot] != 0u;
+		if (skins[slot].jointCount == 0u && !objectMoved)
 			continue;
 		auto clone = registry.cloneEntryFor(ClonePurpose::velocitySkinned, call.pipeline);
 		if (!clone)

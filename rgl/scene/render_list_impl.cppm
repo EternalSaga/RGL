@@ -688,7 +688,7 @@ static void fillObjectDraw(ObjectDraw& draw, const RGL::MeshAsset& asset,
  *  registry ctx（装配层 `wireClusterRangeTable` 写，生产者与"为什么走 ctx" → ClusterRangeTable
  *  注释），本层只搬 span。门 `meshlet.assets` 关 = ctx 无该条目 = 空 span ⟹ 执行器把 scene data
  *  该区写成**全 0**（逐位不变）。 */
-void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderListState& state) {
+void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, RenderListState& state) {
 	out.sceneData.objectMatrices = std::span<const glm::mat4>{state.matrices};
 	out.sceneData.objectMvps = std::span<const glm::mat4>{state.mvps};
 	out.sceneData.objectDraws = std::span<const ObjectDraw>{state.draws};
@@ -702,6 +702,10 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	out.sceneData.prevPaletteOffsetBySlot =
 		std::span<const uint32_t>{state.prevPaletteOffsetBySlot};
 	out.sceneData.prevObjectMatrices = std::span<const glm::mat4>{state.prevMatrices};
+	// 债-212：movedSlots 由 animation 相位（physics 之后）算好并镜进来——那一相位此刻
+	//   prevAbsoluteMatrices 还装着上一帧的值，先比后换；放到这里再算会把快照覆盖掉恒判 false。
+	// 门关 = 空 span ⟹ 执行器零新增 draw（构造性旁路）。
+	out.sceneData.movedObjectSlots = std::span<const uint8_t>{state.movedSlots};
 	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
 		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
@@ -786,6 +790,14 @@ static void fillVelocityOracleMetadata(FrameDrawList& fresh, const RenderListSta
 		logVelocityOracleIfEnabled(anim->enabled && anim->velocityObjectMotion, anim->frameIndex,
 			fresh.sceneData.objectSkins, state.prevJointPalettes, state.prevPaletteOffsetBySlot,
 			state.jointPalettes, state.prevMatrices, state.matrices,
+			taa.payloadPrevViewProj, viewProj.proj * viewProj.view,
+			glm::vec2{fresh.sceneData.taaParams.z, fresh.sceneData.taaParams.w},
+			glm::vec2{fresh.sceneData.taaPrevContentShift.x, fresh.sceneData.taaPrevContentShift.y});
+	// 债-212：非蒙皮 moved 槽的闭式 oracle（dUv × extent + 内容位移 = 像素速度）。
+	if (const auto* anim = rg.ctx().find<SceneAnimation>())
+		logMovedObjectVelocityOracle(anim->velocityObjectMotion,
+			rg.ctx().get<SceneLightClock>().frameIndex,
+			fresh.sceneData.movedObjectSlots, state.prevMatrices, state.matrices,
 			taa.payloadPrevViewProj, viewProj.proj * viewProj.view,
 			glm::vec2{fresh.sceneData.taaParams.z, fresh.sceneData.taaParams.w},
 			glm::vec2{fresh.sceneData.taaPrevContentShift.x, fresh.sceneData.taaPrevContentShift.y});

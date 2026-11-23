@@ -100,4 +100,34 @@ export inline void logVelocityOracleIfEnabled(bool enabled, uint32_t frameIndex,
 	}
 }
 
+/**
+ * 债-212：非蒙皮刚体（物理球 / 脚本搬动的箱子）的闭式 oracle。
+ * 与 `collectVelocityOracle` 逐式一致，只是局部点固定取对象原点（identity 调色板的平移列），
+ * 且槽由 `movedSlots` 指定而不是按 jointCount 搜。输出 dUv（uvPrev − uvCur）与内容位移；
+ * 乘 extent 得像素速度，与 `objectPointVelocityPx` 同口径（容差推导见 docs/在飞帧_plan.md）。
+ */
+export inline void logMovedObjectVelocityOracle(bool enabled, uint32_t frameIndex,
+	std::span<const uint8_t> movedSlots,
+	const std::vector<glm::mat4>& prevMatrices, const std::vector<glm::mat4>& curMatrices,
+	const glm::mat4& prevViewProj, const glm::mat4& curViewProj,
+	glm::vec2 cCur, glm::vec2 cPrev) {
+	if (!enabled || RLLogger::getInstance() == nullptr)
+		return;
+	const glm::mat4 identity{1.0f};
+	for (uint32_t slot = 0u; slot < movedSlots.size(); ++slot) {
+		if (movedSlots[slot] == 0u || slot >= prevMatrices.size() || slot >= curMatrices.size())
+			continue;
+		const auto readings = collectVelocityOracle(1u, &identity, 0u, &identity, 0u,
+			prevMatrices[slot], curMatrices[slot], prevViewProj, curViewProj,
+			cCur, cPrev, 1u, 1u);
+		if (readings.empty())
+			continue;
+		const auto& r = readings[0];
+		RLLogger::getInstance()->info("MOVED_ORACLE frame={} slot={} dUv=({:.9f},{:.9f}) "
+			"cCur=({:.5f},{:.5f}) cPrev=({:.5f},{:.5f}) valid={}",
+			frameIndex, slot, r.dUv.x, r.dUv.y, r.cCur.x, r.cCur.y,
+			r.cPrev.x, r.cPrev.y, r.valid);
+	}
+}
+
 }  // namespace RGL

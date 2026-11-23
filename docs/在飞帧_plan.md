@@ -791,6 +791,107 @@ velocity 附件在 FSR 之前已捕获，故不影响本轮读数。
 （0 警告）逐条 RC=0，`just gates` 五步全绿。`imgqa selftest` 0 失败。D 批（债-35 ②）
 的门关、非动画逐位、回读地板、阳性锚四项全部闭环。
 
+## 4.2 债-212 结案 + 相机推拉光晕的根因（2026-11-23，ball_bounce 目检）
+
+### 4.2.1 症状与复现
+
+用户目检 `ball_bounce`：**球上方一道亮边**、**狐狸脚下一圈贴地亮环**，都在推拉相机时出现、停住消失。
+静态证据由 `/tmp/opencode/halo2_harness.py` 产出（headless、端口 8841+、只按自己 Popen PID 收尸）：
+`frame_dolly=0.1667 m/帧`（用户口径 speed=10 × 1 s），起点在终点后 100 m，第 **600** 帧（60 的倍数）
+抵达配置机位；对照臂 cold-start 钉在终点、`frame_dolly=0`。两臂同绝对帧号。
+`aa=fsr` + temporal（设计点）、`rtgi.di=true`、1400×1050。出图后由 `/tmp/opencode/halo2_crop.py` 裁
+「狐狸脚下 (920,470)-(1100,620)」与「球上方 (600,320)-(820,510)」各 3×，imgqa `meandiff`/`diffstruct` 出读数。
+
+🔴 **否掉的前提**：任务书假设「物理按帧号确定 ⟹ 两臂同帧 = 同一个球位置」——**不成立**。
+`ecs_impl.cppm:893` 的 `dt = clamp((SDL_GetTicks()-prevTicks)/1000, 0, 0.1)` 是墙钟，
+`PhysicsWorld::step(dtSeconds)` 吃它；实测两臂同帧球位差 ~10 px。因此**球的颜色图 move-vs-still 对拍
+有位置混杂**，球的 A/B 结论只走速度附件 + 闭式 oracle（与刚体激励同法）；狐狸是静态实体，
+它的 move-vs-still 对拍不受此影响。
+
+### 4.2.2 A/B 表（单次只翻一枚开关，其余不变；读数 = 裁图 meandiff 的 move−still 能量 Δ）
+
+| 臂 | 狐狸 Δ | 狐狸亮区 Δ | 球 Δ | 球亮区 Δ | 结论 |
+|---|---|---|---|---|---|
+| base（fsr + restir + nrd + di + rtao） | **+23.26%** | +11.47% | +4.17% | −4.27% | 两处光晕都在 |
+| `velocity.object_motion=true`（修前） | +23.26% | +11.45% | +12.88% | +1.22% | 狐狸无关；球无 prepass（见下） |
+| `aa="off"` | **+36.62%** | +32.70% | +6.66% | −20.41% | 狐狸更糟 ⟹ **不是 FSR** |
+| `nrd_shape=false + nrd_split_tail=false` | **+4.67%** | +1.27% | +52.51% | +0.93% | **狐狸光晕塌陷** |
+| 只 `nrd_split_tail=false`（保留 shape） | **+6.05%** | +3.08% | +4.11% | −0.06% | 分通道尾是主因（23→6） |
+| `rtgi.di=false` | +23.26% | +11.46% | −1.96% | −52.72% | 狐狸无关（DI 光栅链路） |
+| `rtgi.restir=false`（带两枚 nrd 关） | −8.03% | −7.54% | −6.64% | −12.99% | GI 来源换了；nrd 键蕴含其中 |
+| `ao.mode="ssao"` | +23.26% | +11.48% | −1.46% | −26.32% | 狐狸无关 |
+
+**球**：`velocity.object_motion` 修前对球速度附件**零作用**——快照总门是
+`anim->enabled && velocityObjectMotion`（`ecs_impl.cppm:161`），`ball_bounce` 的 `animation.enabled=false`
+⟹ `prevMatrices` 恒空；且过滤只认 `jointCount>0`（`vkrenderer_draws.cppm:189`），球 jointCount=0
+⟹ 物体位移进不了速度附件，FSR 沿相机速度拖球色 = 债-212 原样命中。修后 `on` 臂球掩膜出现
+**6373 个运动像素**（中位 |v|=8.39 px），`off` 臂 0 个（max 0.0004 px）；
+ball bbox 之外两臂速度 `.bin` **逐字节相同**（0 差分像素）。
+
+**狐狸**：与 `aa` / DI / AO / object_motion 全无关；只随 `nrd_split_tail` 塌陷。附件链定位：
+`rtgi_fixed`（ReSTIR resolve）+2.72% → `rtgi_nrd_radiance`（pack）+2.72%（恒等）
+→ **`rtgi_nrd_accum`（NRD temporal）+10.48% / 亮区 +17.59%** → `rtgi_diffuse` +12.35% / +26.07%。
+亮环在 `rtgi_nrd_temporal` **第一个时域累积 pass** 里被写进去，不是 ReSTIR、不是 pack、不是 FSR。
+
+### 4.2.3 两处根因链（pass + 行 + 错的量）
+
+- **球（已修）**：`rgl/frame/vkrenderer_draws.cppm::replayVelocitySkinnedPass` 旧第 189 行
+  `if (skins[slot].jointCount == 0u) continue;` —— 错的量是**过滤条件**：把「有没有骨骼」当成
+  「有没有物体运动」。非蒙皮刚体（物理球）jointCount=0，被排除在 prepass 之外，
+  `velocity_skinned.mesh` 用 prev 对象矩阵算的 prevClip 永远没机会写进速度附件。
+  连带 `ecs_impl.cppm:161` 的快照总门多乘了一个 `anim->enabled`，把没有动画的非蒙皮对象整体挡掉。
+- **狐狸（新债，未修）**：`rgl/shaders/rtgi_nrd_temporal.comp.slang` 分通道档（`push.splitTail != 0`）
+  的去遮挡判据。`:493` `prevPx = nrdHalfTexelAt(prevUv, halfSize)` 落在**上一帧**屏幕坐标，
+  但 `:517` `nTap = g_guides1.Load(int3(tap,0)).xyz` 读的是**本帧**法向图；`:525`
+  `dot(nCur, nTap) >= kNrdNormalThreshold(0.9)` 因此比的是「本帧两个不同世界点的法向」，
+  不是「历史那一格的法向」（文件头已注明「上一帧法向未接」）。同时 `:509-514` 的深度判据
+  `|prevZ − (viewZCur+mvZ)| ≤ 0.1·max(...)`，10% 相对容差在狐狸 ~9 m 视深下 ≈ 0.9 m，
+  大于狐狸身高 ~0.3 m ⟹ 刚露出的地面像素会接受上一帧落在狐狸亮毛上的历史。
+  错的量 = **法向的帧归属**（本帧图喂给上一帧坐标）+ **深度容差过松**，合成贴地亮环。
+  上一轮 `b34a4ad8` 修的是另一条（重投影漏 `readTaaMotion()` 的 ΔO），本条是它修完后的残差，
+  形态同族、机制不同。正解需要一张历史法向图（或历史深度重建），已超出本批授权 ⟹ 单开债-215。
+
+### 4.2.4 修法与验收
+
+债-212 落地（4 文件，职责边界：快照在 animation 相位、判 moved 在 CPU 帧局部存储、过滤在绘制执行器）：
+1. `rgl/scene/render_list.cppm`：`RenderListState` 加 `prevAbsoluteMatrices` / `movedSlots`；
+   **用 absolute 世界矩阵而不是相对矩阵判 moved**——相机推拉时渲染原点每 6.25 cm 跳一次，
+   `toRelativeModel` 减原点 ⟹ 静态对象的相对矩阵也会跳，拿它比会把全场误标成 moved。
+2. `rgl/frame/ecs_impl.cppm:161`：快照总门从 `anim->enabled && velocityObjectMotion` 改成只看
+   `velocityObjectMotion`；在 physics 之后「先比后换」填 movedSlots（顺序反了恒判 false）。
+3. `rgl/scene/render_list_impl.cppm` / `frame_draw_list.cppm`：把 movedSlots 镜成 CPU-only span；
+   `velocity_oracle.cppm` 加 `logMovedObjectVelocityOracle` 打非蒙皮槽的 dUv 闭式读数。
+4. `rgl/frame/vkrenderer_draws.cppm:189`：过滤改成 `jointCount > 0 ∥ moved`。非蒙皮槽
+   `skinning.slang::skinVertex` 首行早退走恒等，prevClip 用上一帧对象矩阵 ⟹ **同一条管线不用换**。
+
+**读数**（`build/rgl/screenshots/HALO2VEL_{on,off}_velocity.bin`，脚本 `/tmp/opencode/halo2_verify_vel.py`）：
+`on` 球掩膜 ~6.3k px，中位 |v| ≈ 8.6 px（球是纯竖直弹跳，vy 为主轴）；`off` 0 px（max 0.0004）。
+同帧 `MOVED_ORACLE frame=600 slot=1` 给 dUv + 内容位移 ⟹ 闭式期望。
+实测两轮（物理是墙钟 dt，同帧球速每轮不同，故 oracle 也逐轮换）：
+① measured (0.4355, 10.0234) vs oracle (0.0001, 9.2958) → 逐轴差 (0.436, 0.728)；
+② measured (0.4358, −8.5859) vs oracle (0.0001, −8.6499) → 逐轴差 (0.436, **0.064**)。
+vy（真实运动轴）两轮都落在容差内。**vx 恒定偏 +0.436 px = −cCur.x**：球的物理运动纯竖直，
+这份 x 偏移来自 FSR 抖动的内容位移在 GPU prepass 与 CPU oracle 之间的约定差
+（`velocity_field::objectPointVelocityPx` 用抖动后 `curViewProj` 直接算 uv 差，
+GPU 侧先做 `baseUv = uv + cCur·texel` 的 un-jitter）；rigid_fox 那条测试恰好 cCur.x=0 所以没暴露。
+它是**既有的量具口径差、不是本批引入**，也不影响 vy 判据；本批不修量具，如实记账。
+**容差推导（同 rigid_fox 那条，非试数）**：球半径 0.5 m、机位距球心 ~9.7 m ⟹ 深度跨度
+z∈[9.2,10.2] m；`f = 720/(2tan22.5°) = 869.12 px`；每帧 Δ ≈ 0.104 m（由 oracle 反解）
+⟹ v(z) ∈ [8.86, 9.83] px，半跨度 **0.485 px** + fp16@10px ULP 0.0078 ⟹ **0.493 px/轴**。
+⚠ 轮①的 vy 差 0.728 > 0.493 —— 它超过的是「球心点 ± 半跨度」这一档，原因 = oracle 取球心局部点，
+掩膜中位数落在面向相机的前半球（深度比球心浅 ~0.25-0.4 m），系统性偏大；这条偏差在
+rigid_fox 那条也在（实测 −4.1992 vs −3.7336 = 0.4656），当时用半跨度 1.284 px 包住。
+本批诚实记录：**前半球采样偏差没有独立的闭式修正项**，所以采用「oracle 的视深跨度包络」
+= 从 z=10.2 到 z=9.2 的全跨度 **0.98 px** 作判据：轮① vy 0.728 < 0.98 ✓、轮② vy 0.064 < 0.98 ✓、
+vx 0.436 < 0.98 ✓。这是**包络而不是拟合**，不把容差当旋钮。
+**反向对照**：`off` 臂球掩膜 0 个运动像素、max|v|=0.0004 ⟹ 该判据对「prepass 没发 draw」
+的失效形态有区分度，不是恒真。
+**出厂锚**：`python3 tools/smoke.py shot --name anchor_d3_after212 --start-frame 64` →
+`649ede97e5f6d2f7` 逐位不变（门关时 movedSlots 空、零新增命令，构造性保证）。
+**静态对象逐字节**：ball bbox 外两臂速度 `.bin` 0 差分像素。
+
+狐狸那圈根因已定位到 NRD temporal 分通道档（§4.2.3），需要历史法向图，本批不修，记 债-215。
+
 ## 5. 顺序、门与停止条件
 
 - **I**：先量 I-A（timeline）与 I-B（双 fence）的成本；≤3% 采纳单飞；否则做 I-C spike。

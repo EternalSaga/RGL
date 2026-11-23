@@ -27,6 +27,7 @@ import device_fault;  // GPU fault masked 轮询（diagnostics.fault_poll 门，
 import shutdown_ledger;  // 诊断账注册表（device-lost 之路上也要结算，见 faultCaptureOnLost）
 import scene_context;
 import rigid_motion;  // D 批：逐帧刚性平移激励（从本文件拆出，职责缝见其头注释）
+import velocity_motion;  // 债-212：逐帧判非蒙皮刚体 moved（从本文件拆出，职责缝见其头注释）
 import scene_data;  // 骨骼动画 B1b：kSceneDataJointPaletteCapacity（运行期容量兜底）
 import animation;  // 骨骼动画 B1b：restPose / composeJointPalette（绑定姿态调色板，纯函数）
 import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切判据（纯函数层）
@@ -158,10 +159,17 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 	// state.matrices / jointPalettes / paletteOffsetBySlot 里还装着**上一帧**的值，正是 prepass
 	// 要的"上一帧"形态。palette 走 swap（O(1)、零新分配），矩阵一次 assign（仅门开）。
 	// 门关（默认）= 三件不碰、保持空 ⟹ 零分配零命令（逐位不变的构造性保证）。
-	if (anim != nullptr && anim->enabled && anim->velocityObjectMotion) {
+	// 🔴 债-212：快照的总门是 velocityObjectMotion **单独**，不再 ⊗ animation.enabled。
+	// 物理球 / RigidMotion 箱子没有骨骼，animation.enabled=false 时照样需要物体速度；
+	// 旧写法把它们排除在外，等价于「非蒙皮动对象永远只有相机速度」。
+	if (anim != nullptr && anim->velocityObjectMotion) {
 		state.prevJointPalettes.swap(state.jointPalettes);
 		state.prevPaletteOffsetBySlot.swap(state.paletteOffsetBySlot);
 		state.prevMatrices = state.matrices;
+		// absolute 世界矩阵 = moved 判据的真相源（不随渲染原点跳；理由见 render_list.cppm）。
+		// 🔴 时序：physics 钩子在 postCamera（本 system 之前）已写好本帧 tf.absolute，而
+		//   prevAbsoluteMatrices 此刻还装着**上一帧**的值 ⟹ 先比后换，顺序反了就恒判 moved=false。
+		snapshotMovedObjects(rg, slotCount, state.prevAbsoluteMatrices, state.movedSlots);
 	}
 	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）
 	// 只做清空 ⟹ 写端把整区清 0、ObjectSkin.jointCount 保持 0，逐位不变。
