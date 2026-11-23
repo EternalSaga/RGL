@@ -21,6 +21,7 @@ import rtgi_surface_probe_types_generated;
 // DI Stage 2：独立灯 buffer 的元素契约（`GpuLight` + `kDiLightMaxLights`；与 `FrameDrawList`
 // 共用同一份反射生成物，不新开 schema）。
 import lights_types_generated;
+import velocity_field;  // D 批：上一帧历史 buffer 容量常量（kVelocityHistoryBytes）
 
 namespace RGL {
 
@@ -120,6 +121,14 @@ export uint32_t diLightIdentityHash(std::span<const GpuLight> lights, uint32_t c
  * slot 分配段）。长生命周期 GPU 资源不得声明在 main() 局部块内——块尾析构 =
  * 第 0 帧起 GPU 采样已释放 VA（UAF 教训，见 git:docs/archive/heap_texture_research.md §12）。
  */
+/** D 批（债-35 ②）上一帧历史 buffer 的两枚 storage 描述符槽：palette = binding 60 / 矩阵 = 61。 */
+export struct VelocityHistorySlots {
+	uint32_t paletteSlot;
+	uint32_t matrixSlot;
+};
+
+/** Vulkan 资源内核：allocator / 两座 descriptor heap / 深度图 / 各独立存储 buffer 的持有者。
+ *  生命周期所有权在本类（长寿命 GPU 资源不得是 main() 局部量）。 */
 export class Resources {
    public:
 	/** RTGI 网格纹理数（= SH9 系数数，每系数一枚 RGBA32F 3D 图；与 RtgiBake 的
@@ -465,6 +474,21 @@ export class Resources {
 	[[nodiscard]] uint32_t diLightSlot() const { return diLightSlotValue; }
 	/** @return DI 灯 buffer 字节数（门关 = 0）。staging 分配 / 拷贝区间同源。 */
 	[[nodiscard]] vk::DeviceSize diLightBytes() const { return diLightBufferBytes; }
+
+	// ── D 批（债-35 ②）上一帧动画历史 buffer（门 velocity.object_motion；定义在分区
+	//    vk_resources:velocity_history，同 di_lights 形态）──
+	/**
+	 * 领取上一帧调色板/对象矩阵 buffer + 两枚描述符槽（幂等）。门关 = 装配层根本不调 ⟹
+	 * 零分配、零槽、零命令（构造性保证，同 ensureDiLightSlot）。
+	 */
+	[[nodiscard]] std::expected<VelocityHistorySlots, Error> ensureVelocityHistorySlots();
+	/** 帧内把本帧槽 staging 拷进历史 buffer（前 barrier + vkCmdCopyBuffer + 后 barrier）。
+	 *  门关 / 未领取 = 返回 false、零命令。调用点 = recordFixedDataPath。 */
+	bool recordVelocityHistoryCopy(vk::raii::CommandBuffer& cmd, const RGL::VmaBuffer& staging);
+	/** 历史 buffer 字节数（门关 = 0）；staging 分配 / 拷贝区间同源。 */
+	[[nodiscard]] vk::DeviceSize velocityHistoryBytes() const {
+		return velocityPaletteSlotValue == kNoVelocityHistorySlot ? 0 : kVelocityHistoryBytes;
+	}
 
 	/**
 	 * 上一帧 DI 灯**身份** hash（每次 `updateDiLightBuffer` 用 `diLightIdentityHash` 重算）。
@@ -918,6 +942,11 @@ export class Resources {
 	std::optional<VmaBuffer> diLightBuffer;
 	/** DI 灯 buffer 字节数（ensure 时写；门关 = 0）。帧层据此分配 staging 与拷贝区间。 */
 	vk::DeviceSize diLightBufferBytes = 0;
+	// ── D 批上一帧历史 buffer（门 velocity.object_motion；定义全在分区 vk_resources:velocity_history）──
+	static constexpr uint32_t kNoVelocityHistorySlot = 0xFFFFFFFFu;
+	uint32_t velocityPaletteSlotValue = kNoVelocityHistorySlot;
+	uint32_t velocityMatrixSlotValue = kNoVelocityHistorySlot;
+	std::optional<VmaBuffer> velocityHistoryBuffer;
 	/** direct-GT 采样槽"未领取"哨兵（debug-only 门 rtgi.direct_gt，同 kNoRtgiGridSlot 惯例）。 */
 	static constexpr uint32_t kNoDirectGtSlot = 0xFFFFFFFFu;
 	/** direct-GT 屏幕纹理的采样槽（light.frag binding 47；ensureDirectGtSlot 发号，终身稳定）。 */

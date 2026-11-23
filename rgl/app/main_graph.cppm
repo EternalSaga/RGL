@@ -614,6 +614,14 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// （NRD 的 IN_MV 必须读本帧速度场，见 `decorateVelocityPass` 的插入点注释），TAA 仍紧贴
 	// tonemap。两者都只 sampleRead depth，锚点现搜 ⟹ 提前不会让 TAA 认错消费者。
 	const bool velocityDecorated = decorateVelocityOrThrow(desc, velocityEnabled);
+	// D 批（债-35 ②）：蒙皮速度 prepass 紧跟全屏 velocity 之后插。门关（默认）= 不调 = 图里没有
+	// 这条 pass（结构性逐位不变）。门开但速度场没落图 = 拒启动（速度附件是它的输出，不能缺）。
+	if (runtime.velocityObjectMotion) {
+		if (!velocityDecorated || !decorateVelocitySkinnedPass(desc))
+			throw decorationRefused("velocity_skinned（velocity.object_motion=true）",
+				"velocity 附件未落图（aa 不是 \"fsr\" 且 rtgi.nrd_shape=false）——prepass 写这张附件，不能没有它",
+				"把 runtime.lua 的 aa 改成 \"fsr\"（或开 rtgi.nrd_shape），或关掉 velocity.object_motion");
+	}
 	const bool taaDecorated = decorateTaaOrThrow(desc, taaEnabled);
 	// 批 14.5 第三批：AO 施加 pass **必须在 taa 之后**装饰——它自己要先看「taa 在不在图里」
 	// 决定跳过，而它本身是真正的成片消费者，先插会让前面的装饰认错锚点。

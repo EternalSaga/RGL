@@ -13,6 +13,7 @@ import vkerror;
 import vk_device;
 import vk_resources;
 import scene_data;  // kSceneData* 布局常量 + 三张表写端接缝 + writeSceneSentinels
+import velocity_field;  // D 批：kVelocityHistory* 容量/毒值（与 scene_data 交叉断言同源）
 import frame_draw_list;  // FrameDrawList / SceneFrameData / writeRtgiRegion
 import scene_forward_types_generated;  // SceneHeaderBlock / ObjectMatrix / 各类 typed block
 import lights_types_generated;  // LightArrayBlock
@@ -33,6 +34,16 @@ import profiler;  // zone("drawFrame.staging")
 // 拆出的理由同时登记在 rgl/CMakeLists.txt 的 rlframe FILE_SET。
 
 namespace RGL {
+
+// D 批（债-35 ②）上一帧历史 buffer 的容量必须逐字镜像 scene data 的两张表——两侧各自 import
+// velocity_field 的同一组常量，任何单边改动都在这里编译期炸，而不是运行期读到错长度。
+// 落点选在**同时消费两张布局的 staging 写端**：scene_data.cppm 已贴 500 代码行上限（职责 =
+// 布局常量与写端接缝），把"消费侧交叉对账"塞进去只会把它推过护栏；这里是两份容量的真正交汇处。
+static_assert(kVelocityHistoryPaletteBytes == kSceneDataJointPaletteBytes
+	&& kVelocityHistoryMatrixBytes == kSceneDataObjectMatrixBytes
+	&& kVelocityHistoryPaletteCapacity == kSceneDataJointPaletteCapacity
+	&& kVelocityHistoryMatrixCapacity == kSceneMatrixCapacity,
+	"velocity history buffer capacity drifted from scene data tables (single source = velocity_field)");
 
 void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 		for (auto& staging : sceneStaging) {
@@ -87,6 +98,28 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 				staging = std::move(*result);
 			}
 		}
+		// D 批：上一帧历史 staging ring（门 velocity.object_motion 开才建；裸指针门判据 =
+		// velocityHistory != nullptr）。门关 = 一份都不分配，逐位不变是构造性的。
+		if (velocityHistory != nullptr) {
+			const auto bytes = vkResources.velocityHistoryBytes();
+			for (auto& staging : velocityHistoryStaging) {
+				vk::BufferCreateInfo info{};
+				info.size = bytes;
+				info.usage = vk::BufferUsageFlagBits::eTransferSrc |
+					vk::BufferUsageFlagBits::eShaderDeviceAddress;
+				VmaAllocationCreateInfo alloc{};
+				alloc.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+				alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
+					VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+				VmaAllocationInfo allocData{};
+				auto result = vkResources.getAllocator().createBufferWithAddress(
+					vkDevice.getDevice(), info, alloc, &allocData, "renderer/velocity_history_staging");
+				if (!result)
+					throw std::runtime_error(fmt::format(
+						"Renderer: velocity history staging alloc failed: {}", result.error().describe()));
+				staging = std::move(*result);
+			}
+		}
 	}
 // （recreateSwapchainAndDepth 已随手术 4 迁 frame_session_impl.cppm）
  	/** drawFrame 定义（整体流程见接口声明 + 类头；逐步骤注记见体内 ①~⑮）：
@@ -123,6 +156,56 @@ void Renderer::createSceneStaging(RGL::Resources& vkResources) {
 				list.sceneData.diLightArray[1].color.y,
 				list.sceneData.diLightArray[1].color.z);
 	}
+	return {};
+}
+
+std::expected<void, Error> Renderer::writeVelocityHistoryIfEnabled(const FrameDrawList& list,
+	uint32_t frameSlot) {
+	// 门关 = 首行早退：不读字段、不碰 buffer（buffer/staging 也未分配）。同 updateDiLightsIfEnabled。
+	if (velocityHistory == nullptr)
+		return {};
+	const auto& staging = velocityHistoryStaging[frameSlot];
+	auto* dst = static_cast<std::byte*>(staging.getMappedData());
+	if (dst == nullptr)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"velocity: 帧层没有为本帧分配历史 staging（门开却缺环，装配漏了）"});
+	std::memset(dst, 0, kVelocityHistoryBytes);
+	const auto& sd = list.sceneData;
+	constexpr uint32_t kNoOffset = ~uint32_t{0};  // = render_list::kNoPaletteOffset（本层不 import render_list）
+	// palette 区：按**本帧** ObjectSkin.paletteOffset 把上一帧调色板重排到同一下标，使 shader
+	// 用同一个 s.paletteOffset 读本帧（scene data binding 59）与上一帧（binding 60）两张表。
+	// 重排而非按 prev 偏移直写，是为了"某帧蒙皮实例增删导致 offset 漂移"时也不会读错位。
+	for (uint32_t slot = 0; slot < sd.objectSkins.size(); ++slot) {
+		const auto& skin = sd.objectSkins[slot];
+		if (skin.jointCount == 0u || slot >= sd.prevPaletteOffsetBySlot.size())
+			continue;
+		const uint32_t prevOff = sd.prevPaletteOffsetBySlot[slot];
+		if (prevOff == kNoOffset || prevOff + skin.jointCount > sd.prevJointPalettes.size())
+			continue;  // 首帧 / 采样失败 = 保持零（零矩阵 ⟹ 该物体速度退化，不污染别的像素）
+		const uint32_t curOff = skin.paletteOffset;
+		if (curOff + skin.jointCount > kVelocityHistoryPaletteCapacity)
+			return std::unexpected(Error{ErrorCode::Unknown,
+				"velocity: prev palette 重排越界（paletteOffset + jointCount > 2048）"});
+		std::memcpy(dst + static_cast<size_t>(curOff) * kVelocityHistoryPaletteStride,
+			sd.prevJointPalettes.data() + prevOff,
+			static_cast<size_t>(skin.jointCount) * kVelocityHistoryPaletteStride);
+	}
+	// matrix 区：上一帧对象矩阵按 objectSlot 直写，容量守卫同场景表。
+	const auto matricesBytes = sd.prevObjectMatrices.size() * kVelocityHistoryMatrixStride;
+	if (matricesBytes > kVelocityHistoryMatrixCapacity * kVelocityHistoryMatrixStride)
+		return std::unexpected(Error{ErrorCode::Unknown,
+			"velocity: prevObjectMatrices exceeds capacity (same contract as objectMatrices)"});
+	if (matricesBytes > 0)
+		std::memcpy(dst + kVelocityHistoryMatrixOffset, sd.prevObjectMatrices.data(), matricesBytes);
+	// 毒值哨兵（memset 之后重新写回；两区尾元素各自 = 容量下标那一格）。
+	const uint32_t poison[4]{kVelocityHistorySentinelWord, kVelocityHistorySentinelWord,
+		kVelocityHistorySentinelWord, kVelocityHistorySentinelWord};
+	std::memcpy(dst + static_cast<size_t>(kVelocityHistoryPaletteCapacity)
+		* kVelocityHistoryPaletteStride, poison, sizeof(poison));
+	std::memcpy(dst + kVelocityHistoryMatrixOffset
+		+ static_cast<size_t>(kVelocityHistoryMatrixCapacity) * kVelocityHistoryMatrixStride,
+		poison, sizeof(poison));
+	vmaFlushAllocation(staging.allocatorBlock->handle, staging.allocation, 0, kVelocityHistoryBytes);
 	return {};
 }
 
@@ -324,6 +407,9 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 	// 一个字段都不碰（buffer 也根本没分配）。消费者 = deferred `light` pass binding 57；
 	// 这里保证它读到的是**本帧**的灯表（不是上一帧残值）。
 	if (auto updated = updateDiLightsIfEnabled(list, frameSlot); !updated)
+		return updated;
+	// D 批：门开 = 把上一帧调色板/矩阵写进独立历史 staging（门关首行早退、零命令）。
+	if (auto updated = writeVelocityHistoryIfEnabled(list, frameSlot); !updated)
 		return updated;
 	return {};
 }

@@ -1840,6 +1840,18 @@ int cmdDiffBlock(const std::string& aPath, const std::string& bPath, int radius,
 int cmdMeanDiff(const std::string& aPath, const std::string& bPath, double core, double gain,
     const std::string& outPath);
 
+/**
+ * `imgqa attachment-stats`（D 批 / 债-35 ②）：读一张速度附件 raw 容器（rgba16_sfloat 的
+ * `.bin`）+ 一张掩膜 PNG（或直接用速度的 .w 覆盖标记），输出掩膜内的速度中位/分位。
+ * report-only（退出码 0 = 量到了）；口径与掩膜契约见 `attachment_stats.h` 头注。
+ * @param velPath  速度附件 raw .bin 路径
+ * @param maskPath 掩膜 PNG 路径；空 = 用速度 .w > 0.5
+ * @param threshold 掩膜 PNG 灰度阈值（0..1，默认 0.5）
+ * @param jsonPath  可选 JSON 输出路径；空 = 不写
+ */
+int cmdAttachmentStats(const std::string& velPath, const std::string& maskPath,
+    double threshold, const std::string& jsonPath);
+
 /// `imgqa ssim`：两图**变化检测**（同图=1.0 / PNG 与 raw `.bin` 两种装载 / 域与网格两道守卫）。
 /// 用途边界（不是画质评判）与阈值标定依据 → `tools/imgqa/ssim.cpp` 头注释与
 /// `data/judgments.lua` 的 `ssim-similarity`。退出码 PASS=0 / FAIL=1（要能进 just 脚本当闸门）。

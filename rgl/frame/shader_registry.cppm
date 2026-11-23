@@ -32,7 +32,10 @@ namespace RGL {
 export enum class ClonePurpose : uint8_t {
 	picking = 0,    // 批 10.5：写 objectIndex+1 进 r32ui object_id（回读取 id）
 	highlight = 1,  // 批 10.7：菲涅尔边缘发光 alpha 混合叠加 scene_hdr（视觉高亮）
-	kCount = 2,     // 用途计数（remap 表第一维长度；非有效用途）
+	// D 批（债-35 ②）：蒙皮速度 prepass。与上面两条同属「model 族条目重放」，但 mesh **也换**
+	// （多输出 prevClip varying）+ bindings 追加 binding 60/61（上一帧历史 buffer）。
+	velocitySkinned = 2,
+	kCount = 3,     // 用途计数（remap 表第一维长度；非有效用途）
 };
 
 /**
@@ -235,6 +238,16 @@ export class ShaderRegistry {
 	 * @throws std::runtime_error 克隆 frag / model mesh SPV 读失败（装配期 fail-fast）
 	 */
 	void addCloneEntries(ClonePurpose purpose, const std::string& fragSpvPath);
+
+	/**
+	 * D 批（债-35 ②）：model 族条目的**蒙皮速度 prepass** 克隆（ClonePurpose::velocitySkinned）。
+	 * 与 addCloneEntries 同构，但 mesh SPV 也换（独立入口 velocity_skinned.mesh，多输出 prevClip），
+	 * 且每条克隆的 bindings 在 model 族原 bindings 上**追加两枚** storage 描述符：
+	 * binding 60 = 上一帧调色板（paletteSlot）、binding 61 = 上一帧对象矩阵（matrixSlot）。
+	 * 门关 = 装配层根本不调 ⟹ 零条目零命令。调用时序 = 模型注册完成后、light 等杂项条目之前
+	 * （同 addCloneEntries 的 remap 下标稳定性契约）。
+	 */
+	void addVelocitySkinnedEntries(uint32_t paletteSlot, uint32_t matrixSlot);
 
 	/**
 	 * 克隆条目反查（执行器 picking / highlight 重放路逐 draw 调用）。
@@ -886,7 +899,9 @@ export class ShaderRegistry {
 		// contact_shadow（债-178 接触阴影，2026-11-07）：表长 15 → **17**（同上）。**两档各一条**
 		// spec（`_ss` / `_rt`），共用条目名 "contact_shadow"——加第二条时表长 +1，别以为改过了。
 		// point_shadow（前向点光硬阴影，2026-11-21）：表长 17 → **18**（同上，纯追加，不改既有行）。
-		static const std::array<RGL::PipelineSpec, 18> kTailSpecs{{
+		// D 批（债-35 ②）velocity_skinned（表长 18 → **19**，纯追加不动既有行 ⟹ 门关选的还是
+		// 今天那份 SPV / 那条条目，出厂锚逐位不变）：独立 mesh + frag，不是 model.mesh 的变体。
+		static const std::array<RGL::PipelineSpec, 19> kTailSpecs{{
 			{"tonemap", "generated_shaders/light.mesh.spv",
 				"generated_shaders/tonemap.frag.spv"},  // mesh 复用全屏大三角（Phase 8 ①）
 			{"shadow", "generated_shaders/shadow.mesh.spv", "generated_shaders/shadow.frag.spv"},
@@ -971,6 +986,8 @@ export class ShaderRegistry {
 				"generated_shaders/ssr_trace.frag.spv"},  // 批 15.3-B：SSR march（同复用大三角）
 			{"ssr", "generated_shaders/light.mesh.spv",
 				"generated_shaders/ssr_apply.frag.spv"},  // 批 15.3-B：SSR 模糊+合成（同复用大三角）
+			{"velocity_skinned", "generated_shaders/velocity_skinned.mesh.spv",
+				"generated_shaders/velocity_skinned.frag.spv"},  // D 批：蒙皮速度 prepass（独立入口）
 		}};
 		for (const auto& s : kTailSpecs)
 			if (std::strcmp(s.name.c_str(), name) == 0)

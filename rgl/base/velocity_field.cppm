@@ -49,6 +49,28 @@ import rlstd;
 
 namespace RGL {
 
+// ── D 批上一帧历史 buffer 的容量契约（单一真相源；scene_data 与 vk_resources 两侧都 import 本处）──
+// 直接镜像 scene data 的两张表容量（kSceneDataJointPaletteCapacity = 2048、
+// kSceneMatrixCapacity = 4096），各多留 1 枚毒化哨兵。改这里必须同步 scene_data 的
+// static_assert（那里有交叉断言钉住两边一致）。
+export inline constexpr uint32_t kVelocityHistoryPaletteCapacity = 2048u;
+export inline constexpr uint32_t kVelocityHistoryMatrixCapacity = 4096u;
+export inline constexpr uint32_t kVelocityHistoryPaletteStride = 64u;  // sizeof(glm::mat4) / ObjectMatrix
+export inline constexpr uint32_t kVelocityHistoryMatrixStride = 64u;
+/** prev palette 子区 = (2048+1)×64 = 131136 B。 */
+export inline constexpr uint32_t kVelocityHistoryPaletteBytes =
+	(kVelocityHistoryPaletteCapacity + 1u) * kVelocityHistoryPaletteStride;
+/** prev 对象矩阵子区 = (4096+1)×64 = 262208 B。 */
+export inline constexpr uint32_t kVelocityHistoryMatrixBytes =
+	(kVelocityHistoryMatrixCapacity + 1u) * kVelocityHistoryMatrixStride;
+/** 独立 buffer 总容量 = 393344 B（384.1 KiB），布局 = [palette 区][matrix 区]。 */
+export inline constexpr uint32_t kVelocityHistoryBytes =
+	kVelocityHistoryPaletteBytes + kVelocityHistoryMatrixBytes;
+/** 对象矩阵子区在 buffer 内的起点（shader 侧由两个独立描述符承载，这里给 staging 写端）。 */
+export inline constexpr uint32_t kVelocityHistoryMatrixOffset = kVelocityHistoryPaletteBytes;
+/** 毒值（与 scene_data::kSceneSentinelWord 同值；越界索引读到 poison 必炸）。 */
+export inline constexpr uint32_t kVelocityHistorySentinelWord = 0xFFC00000u;
+
 /**
  * 一帧内所有像素共用的量（每帧构造一次，逐像素调用 `pixelVelocity`）。
  *

@@ -1710,6 +1710,16 @@ export bool decorateDdgiPasses(RgGraphDesc& desc, const DdgiVolumeDesc& volume);
 export bool decorateVelocityPass(RgGraphDesc& desc);
 
 /**
+ * D 批（债-35 ②）蒙皮速度 prepass 装饰（实现见 `render_graph_decorate.cppm`）：
+ * 在全屏 `velocity` pass **之后**插一条 `drawMesh` pass（state = "velocity_skinned"，
+ * drawSource = "opaque"，执行器按 objectSkin 过滤到只有蒙皮对象），写同一张 velocity 附件
+ * （loadOp = load ⟹ 非蒙皮像素保留全屏 pass 的值）并把 depth 当 depth-stencil 附件做 EQUAL 测试
+ * （depthWrite = false ⟹ 深度缓冲逐位不变）。必须在 `rtgi_nrd_pack` 之前（它读速度场）。
+ * @return true = 已装饰；false = 图里没有 velocity pass（门关 / velocity 未落图），图不变。
+ */
+export bool decorateVelocitySkinnedPass(RgGraphDesc& desc);
+
+/**
  * 债-178 **接触阴影**图装饰（契约见实现段头 `render_graph_decorate.cppm`）：
  * 加一张 `contact_shadow` 附件（r8_unorm）+ 一条全屏 `state="contact_shadow"` pass
  * （读 `gbuffer_position` + `gbuffer_normal`，`wantsDepthInput` 为真时再读 depth，写可见度），

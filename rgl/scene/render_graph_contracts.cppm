@@ -133,6 +133,14 @@ export inline constexpr std::string_view kTaaCommitPassName = "taa_commit";
 export inline constexpr std::string_view kVelocityName = "velocity";
 export inline constexpr std::string_view kVelocityFormat = "rgba16_sfloat";
 export inline constexpr std::string_view kVelocityPassName = "velocity";
+/**
+ * D 批（债-35 ②）：蒙皮对象速度 prepass 的契约（单一真相源）。
+ * 写同一张 `velocity` 附件（loadOp = load：非蒙皮像素保留全屏 pass 的相机/自旋速度），
+ * depth 附件以 EQUAL 测试、不写深度（StateKit::velocitySkinnedState）。图序 =
+ * 全屏 velocity **之后**、`rtgi_nrd_pack` 之前；state 名 = spec 名 = 条目名 = 本常量。
+ * 门 `velocity.object_motion` 关 = 装饰器根本不落这条 pass（逐位不变是结构性的）。
+ */
+export inline constexpr std::string_view kVelocitySkinnedPassName = "velocity_skinned";
 
 /**
  * Phase 14 批 14.5 第三批：**AO 施加专用 pass** 的附件契约（单一真相源）。

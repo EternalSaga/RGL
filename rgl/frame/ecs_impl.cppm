@@ -147,17 +147,27 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 			L.position = lightSteppedPosition(L.position, *L.step, clock.frameIndex);
 	});
 
+	const auto* tlasSnapshot = rg.ctx().find<RtgiTlasSnapshot>();
+	const bool rtPositionsNeeded = tlasSnapshot != nullptr && tlasSnapshot->refitActive;
+	const uint32_t slotCount = rg.ctx().get<NextObjectSlot>().next;
+	auto* anim = rg.ctx().find<SceneAnimation>();
+	// D 批（债-35 ②）：在清空**之前**把上一帧调色板/偏移搬到 prev*，并快照对象矩阵。
+	// 本函数位于 animation 相位、renderListSystem 位于其后的 renderlist 相位 ⟹ 此刻
+	// state.matrices / jointPalettes / paletteOffsetBySlot 里还装着**上一帧**的值，正是 prepass
+	// 要的"上一帧"形态。palette 走 swap（O(1)、零新分配），矩阵一次 assign（仅门开）。
+	// 门关（默认）= 三件不碰、保持空 ⟹ 零分配零命令（逐位不变的构造性保证）。
+	if (anim != nullptr && anim->enabled && anim->velocityObjectMotion) {
+		state.prevJointPalettes.swap(state.jointPalettes);
+		state.prevPaletteOffsetBySlot.swap(state.paletteOffsetBySlot);
+		state.prevMatrices = state.matrices;
+	}
 	// 骨骼动画 B1b：本帧调色板状态每帧清空/重填。门关（无 SceneAnimation ctx / enabled=false）
 	// 只做清空 ⟹ 写端把整区清 0、ObjectSkin.jointCount 保持 0，逐位不变。
 	state.jointPalettes.clear();
 	// C1：CPU 蒙皮 position 列表每帧清空；只有「动画门开 ∧ TLAS refit 在场」才有消费者，
 	// 门关/无蒙皮 = 空 vector，零分配（逐位不变的构造性保证，同 jointPalettes 的纪律）。
 	state.skinnedPositions.clear();
-	const auto* tlasSnapshot = rg.ctx().find<RtgiTlasSnapshot>();
-	const bool rtPositionsNeeded = tlasSnapshot != nullptr && tlasSnapshot->refitActive;
-	const uint32_t slotCount = rg.ctx().get<NextObjectSlot>().next;
 	state.paletteOffsetBySlot.assign(slotCount, RGL::kNoPaletteOffset);
-	auto* anim = rg.ctx().find<SceneAnimation>();
 	if (anim == nullptr || !anim->enabled)
 		return;
 

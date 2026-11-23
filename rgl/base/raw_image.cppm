@@ -173,11 +173,16 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵（那里还把每一枚声明的**格式**与
  * `rawBytesPerPixel` 的认识表对账 ⟹ "加了名字但容器不认这格式、跑到落盘才抛"也被堵在编译期）。
  */
-export inline constexpr std::array<std::string_view, 14> kRawReadbackOptionalAttachments{
+// 🔴 **第十五枚 `velocity`（D 批 / 债-35 ②，2026-11-23）** = 逐像素运动矢量附件（rgba16_sfloat，
+//   .xy = prev−cur 像素、.z = 有效位、.w = 蒙皮 prepass 覆盖标记）。/readback 交回的 `.bin` 是
+//   **精确 FP16 字节**（判据只吃它）；同帧 PNG 走 log 拉伸那档，只是人眼观察，负值会被压黑，
+//   不可当数值判据。velocity 只在 aa="fsr"（或 rtgi.nrd_shape）的图里存在，点了名而图里没有
+//   = 回读层 unresolved ⟹ 404 点名（与其余 debug 附件同一纪律）。
+export inline constexpr std::array<std::string_view, 15> kRawReadbackOptionalAttachments{
 	"rtgi_fixed", "rtgi_fixed2", "rtgi_nrd_radiance", "rtgi_nrd_accum",
 	"rtgi_diffuse", "rtgi_diffuse_full", "rtgi_signal", "rtgi_hitdist",
 	"gbuffer_metalrough", "gbuffer_albedo", "rtgi_nrd_guides0",
-	"rtgi_nrd_len", "rtgi_nrd_accum2", "rtgi_fixed_variance"};
+	"rtgi_nrd_len", "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"};
 
 /** 名字在 debug 白名单里吗（顺序契约与 PNG 映射档都由它决定，见上一条）。 */
 export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {

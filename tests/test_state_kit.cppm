@@ -323,7 +323,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
     // 计数写死 = 加/减一个状态必须是显式决定（历史上 izb_mask 落地时本文件名单少一名，
     // 各处口径同时变谎言行）。名字名单本身不在本文件抄写 = kAllNames 派生自词表。
-    CHECK(kAllNames.size() == 17);  // "skybox" 随 forward 删除（刀②.2）；2026-11-06 加 "rtao"；2026-11-07 加 "contact_shadow"；2026-11-21 加 "point_shadow"
+    CHECK(kAllNames.size() == 18);  // "skybox" 随 forward 删除（刀②.2）；2026-11-06 加 "rtao"；2026-11-07 加 "contact_shadow"；2026-11-21 加 "point_shadow"；2026-11-23 D 批加 "velocity_skinned"
     // internal 档（izb_mask）**不走图但必须能被 stateFor 解析**：执行器有硬编码录制
     // 路径直接按名取它（vkrenderer_passrec 的 IZB mask）。它的独有形态是 conservative
     // =true（FTIZB 保守覆盖命门）——全表里只有它有，正反两面一起钉。
@@ -336,7 +336,7 @@ TEST_CASE("词表每个名字都能解析（派生口径 + internal 段也在 st
     }
 }
 
-TEST_CASE("十六名实际只有五种形态（分组如实记录，防有人悄悄加一段而静默扩面）") {
+TEST_CASE("十七名实际只有六种形态（分组如实记录，防有人悄悄加一段而静默扩面）") {
     // 文件头那份分组表就是从这条断言的期望反推出来的。分组数若变化，说明有人动过
     // 某段的状态——那时**先问是不是有意的**，再改这条。
     const StateKit kit{true};
@@ -344,7 +344,11 @@ TEST_CASE("十六名实际只有五种形态（分组如实记录，防有人悄
     for (const auto n : kAllNames)
         sigs.insert(fingerprint(kit.stateFor(n)));
     INFO("实际形态数 = " << sigs.size());
-    CHECK(sigs.size() == 5);
+    // D 批 velocity_skinned 是新形态（depth EQUAL + 测深 + 不写 + 不混 + 不剔），故 5 → 6。
+    CHECK(sigs.size() == 6);
+    CHECK(kit.stateFor("velocity_skinned").depthTest == true);
+    CHECK(kit.stateFor("velocity_skinned").depthWrite == false);
+    CHECK(kit.stateFor("velocity_skinned").depthCompareOp == vk::CompareOp::eEqual);
     // 逐组点名，避免"数量对了但分组错了"（数量相同的前提下）
     CHECK(fingerprint(kit.stateFor("opaque")) == fingerprint(kit.stateFor("shadow")));
     CHECK(fingerprint(kit.stateFor("light")) == fingerprint(kit.stateFor("tonemap")));

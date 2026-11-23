@@ -353,6 +353,13 @@ void Renderer::recordFixedDataPath(vk::raii::CommandBuffer& cmd, const FrameDraw
 	if (resources->recordDiLightCopy(cmd, diLightStaging[frameSlot]))
 		fixedCmds += 3;  // 前 barrier + vkCmdCopyBuffer + 后 barrier
 
+	// ⑥.7 D 批：上一帧历史 staging → device buffer（门 velocity.object_motion；门关 = 裸指针
+	// nullptr 首行早退、零命令）。同样在 pass 循环之前，prepass 的 binding 60/61 才读得到本帧
+	// 写入的上一帧调色板/矩阵。
+	if (velocityHistory != nullptr
+		&& resources->recordVelocityHistoryCopy(cmd, velocityHistoryStaging[frameSlot]))
+		fixedCmds += 3;  // 前 barrier + vkCmdCopyBuffer + 后 barrier
+
 	// ⑦ 把两个 descriptor heap 绑定到命令缓冲（必须在 beginRendering 之前）
 	bindDescriptorHeaps(cmd);
 	profilerAddCommands(fixedCmds + 2);  // 批 9.5：+2 = bindResourceHeapEXT + bindSamplerHeapEXT

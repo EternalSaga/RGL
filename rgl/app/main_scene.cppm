@@ -806,6 +806,12 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// Renderer::writeSceneStaging。
 	if (diMode.di)
 		orThrow(resources.ensureDiLightSlot(), "rtgi.di 灯 buffer 槽分配失败");
+	// D 批（债-35 ②）：上一帧历史 buffer，门 velocity.object_motion（默认 false = 出厂逐位不变）。
+	// 门开才领槽/分配（393344B + 两枚描述符），门关 = 本行不进 ⟹ 零分配零槽零命令。
+	// 判据源 = 装配前 wireStartupContexts 已 emplace 的 SceneAnimation（与 animationSystem 同一枚位）。
+	const bool velocityObjectMotion = registry.ctx().get<SceneAnimation>().velocityObjectMotion;
+	if (velocityObjectMotion)
+		orThrow(resources.ensureVelocityHistorySlots(), "velocity 历史 buffer 槽分配失败");
 	// 批 14.5 第二批：FSR 生效判据在装配层一次算完（判据本体见 computeFsrUsable）。
 	const bool fsrUsable = computeFsrUsable(device, graphResult.graph, fsrEnabled,
 		velocityDecorated, taaDecorated);
@@ -885,7 +891,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。
 			// B2-5：highlight 的装饰申报单（门开 = 登记成可撤回；门关 = 留作「从零插上它」的
 			// 配方）。原值只在装饰前问得到，所以只能由编译期这条链带进来。
-			fsrUsable, temporal, std::move(graphResult.highlightPlan), diMode.di)};
+			fsrUsable, temporal, std::move(graphResult.highlightPlan), diMode.di,
+			velocityObjectMotion)};
 }
 
 }  // namespace RGL

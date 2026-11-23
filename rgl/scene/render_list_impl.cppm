@@ -21,6 +21,7 @@ import env_sh;      // applyShBandGain（债-175 量具：三带增益的**唯�
                     // ——见 scene_context.cppm `SceneEnv::shBandGain` 头注释）
 import asset_table;
 import scene_context;
+import velocity_oracle;  // D 批：诊断用闭式 oracle 读数采集（从本文件拆出，纯值/span）
 import camera;
 import render_graph;  // shadowAtlasColumns（图集列数，与装饰 extent 同源）
 import evssm_shadow;  // kEvssmMipLevels（矩链级数；scene data w 从常量导出，禁双源写死）
@@ -696,6 +697,11 @@ void mirrorObjectTables(FrameDrawList& out, entt::registry& rg, const RenderList
 	// 门关 = 空 span ⟹ 写端把整区清 0，画面逐位不变（构造性旁路，不靠"算了但值相同"）。
 	out.sceneData.objectSkins = std::span<const ObjectSkin>{state.skins};
 	out.sceneData.jointPalettes = std::span<const glm::mat4>{state.jointPalettes};
+	// D 批：上一帧三件快照（animationSystem 在 animation 相位清空前换出；门关 = 全空 span）。
+	out.sceneData.prevJointPalettes = std::span<const glm::mat4>{state.prevJointPalettes};
+	out.sceneData.prevPaletteOffsetBySlot =
+		std::span<const uint32_t>{state.prevPaletteOffsetBySlot};
+	out.sceneData.prevObjectMatrices = std::span<const glm::mat4>{state.prevMatrices};
 	if (const auto* ranges = rg.ctx().find<ClusterRangeTable>(); ranges != nullptr)
 		out.sceneData.clusterRanges = std::span<const ObjectClusterRange>{ranges->bySlot};
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）：本帧实例描述 = 启动那份遍历 + **本帧 spin**。
@@ -769,6 +775,20 @@ std::optional<MdiShadowEmitContext> makeMdiShadowContext(const entt::registry& r
 		.segments = &state.mdiSegments,
 		.pushArgs = &state.shadowMeshletMdiArgs,
 	};
+}
+
+/** D 批：把速度场诊断元数据填进 FrameDrawList 并打闭式 oracle 读数。
+ *  拆出 renderListSystem 的判据 = 职责：它只做「每帧相机/速度相关元数据」这一件事，
+ *  与「实体遍历 + draw 装配」的失效形态不重叠（前者错了是判据读数错，后者错了是画面错）。 */
+static void fillVelocityOracleMetadata(FrameDrawList& fresh, const RenderListState& state,
+	const ViewProjection& viewProj, const TaaState& taa, entt::registry& rg) {
+	if (const auto* anim = rg.ctx().find<SceneAnimation>())
+		logVelocityOracleIfEnabled(anim->enabled && anim->velocityObjectMotion, anim->frameIndex,
+			fresh.sceneData.objectSkins, state.prevJointPalettes, state.prevPaletteOffsetBySlot,
+			state.jointPalettes, state.prevMatrices, state.matrices,
+			taa.payloadPrevViewProj, viewProj.proj * viewProj.view,
+			glm::vec2{fresh.sceneData.taaParams.z, fresh.sceneData.taaParams.w},
+			glm::vec2{fresh.sceneData.taaPrevContentShift.x, fresh.sceneData.taaPrevContentShift.y});
 }
 
 void renderListSystem(entt::registry& rg, RGL::Resources&,
@@ -1021,6 +1041,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	// 四张 per-objectSlot 表（矩阵/MVP/ObjectDraw/簇区间）一次镜像，见 mirrorObjectTables。
 	// 前三张住在 state（本 system 每帧填），第四张住在 ctx（装配层启动期填）。
 	mirrorObjectTables(fresh, rg, state);
+	fillVelocityOracleMetadata(fresh, state, viewProj, taa, rg);  // D 批：闭式 oracle 诊断读数
 	fresh.cullArgs = std::move(cullArgs);
 
 	// Phase 7b：GPU culling 每帧输入（与上方 CPU 剔除同源同值——planes = 同一 frustum

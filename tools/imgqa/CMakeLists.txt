@@ -32,6 +32,11 @@ add_executable(imgqa
     cli_table_transparent_gi.cpp
     # `readback` 的 spec 段（同 transparent-gi 段的拆法：主表撞 500 行，缝按仪器切）。
     cli_table_readback.cpp
+    # `attachment-stats` 段 + 它的纯度量层 / CLI 实现 / selftest（D 批 / 债-35 ②，缝按仪器切）。
+    cli_table_attachment_stats.cpp
+    attachment_stats.cpp
+    attachment_stats_cmd.cpp
+    selftest_velocity.cpp
     # `rawdiff` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切；债-199）。
     cli_table_rawdiff.cpp
     # `ao-gt` 的 spec 段（同 readback 段的拆法：主表撞 500 行，缝按仪器切）。

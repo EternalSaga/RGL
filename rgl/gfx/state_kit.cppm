@@ -104,6 +104,14 @@ export class StateKit {
 		velocityState.depthTest = false;
 		velocityState.depthWrite = false;
 		velocityState.cullMode = vk::CullModeFlagBits::eNone;
+		// D 批（债-35 ②）：蒙皮速度 prepass。与 picking 同形（复用 scene depth 做可见性测试、
+		// 不写深度），但比较算符用 **EQUAL**（严格命中已写深度的蒙皮像素，避免 less 让被遮住的
+		// 背面也写速度）；cull none（与 model.mesh 一致，绕序是资产数据契约）。
+		// 🔴 depthWrite = false 是红线：下游 IZB / EVSM / 接触阴影读到的深度必须逐位不变。
+		velocitySkinnedState.depthTest = true;
+		velocitySkinnedState.depthWrite = false;
+		velocitySkinnedState.depthCompareOp = vk::CompareOp::eEqual;
+		velocitySkinnedState.cullMode = vk::CullModeFlagBits::eNone;
 		// Phase 10 批 10.5：picking pass —— depth **只测不写**（复用 scene depth 得可见层，
 		// 不污染后续 transparent 段）；其余 = opaque 同（cull 后端面剔与 opaque 一致即可，
 		// id 归属 = 可见前表面）
@@ -193,6 +201,7 @@ export class StateKit {
 	RenderState contactShadowState{};  // 2026-11-07 债-178：接触阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState pointShadowState{};     // 2026-11-21：前向点光硬阴影全屏终图（与 ao 同形，见 ctor 注）
 	RenderState velocityState{};    // 批 14.4：逐像素速度场 pass（与 ao 同形，见 ctor 注）
+	RenderState velocitySkinnedState{};  // D 批：蒙皮速度 prepass（depth EQUAL / 不写深度，见 ctor 注）
 	RenderState taaState{};         // 批 12.6：TAA 全屏 pass（与 ao 同形，见 ctor 注）
 	RenderState aoApplyState{};     // 批 14.5：AO 施加专用全屏 pass（与 ao 同形，见 ctor 注）
 	RenderState ssrTraceState{};    // 批 15.3-B：半分辨率 SSR march pass（与 ao 同形，见 ctor 注）
@@ -227,6 +236,7 @@ export class StateKit {
 		{"contact_shadow", &StateKit::contactShadowState},
 		{"point_shadow", &StateKit::pointShadowState},
 		{"velocity", &StateKit::velocityState},
+		{"velocity_skinned", &StateKit::velocitySkinnedState},
 		{"taa", &StateKit::taaState},
 		{"ao_apply", &StateKit::aoApplyState},
 		{"ssr_trace", &StateKit::ssrTraceState},

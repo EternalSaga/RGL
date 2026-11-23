@@ -167,7 +167,8 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* vkGpuCull, RGL::DgcCommands* vkDgc, RGL::DgcStaticCommands* vkDgcStatic,
-		bool fsrEnabled, bool fsrTemporal, RGL::RgHighlightPlan highlightPlan, bool rtgiDi)
+		bool fsrEnabled, bool fsrTemporal, RGL::RgHighlightPlan highlightPlan, bool rtgiDi,
+		bool velocityObjectMotion)
 	: // B2-5：图外工作在册表 = 静态申报表（规范序的唯一出处）的**运行期投影**；此刻全部
 	  // 在场，pass 级开关会在安全点撤掉挂在被撤 pass 上的那些。
 	  // ⚠ 排最前不是随手：成员**声明序**里 offGraphWorks 在 vkDevice 之前（-Werror=reorder-ctor
@@ -267,6 +268,9 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 					"pipeline entry (main must build it: addLightEntry / addAoEntry / "
 					"addTonemapEntry, per state)",
 					gap->state));  // 原三元式只认 light/tonemap 两名，ao 缺条目会误报 Tonemap
+		// D 批（债-35 ②）：裸指针门必须在 createSceneStaging **之前**立好——staging ring 的分配
+		// 读这枚指针。非空 ⟺ 装配层已在 velocity.object_motion 门开时领了历史 buffer 的槽。
+		velocityHistory = velocityObjectMotion ? &vkResources : nullptr;
 		createSceneStaging(vkResources);  // 同步对象/命令缓冲已随手术 4 迁 FrameSession ctor
 	}
 // （captureBpp / Renderer::ensureCaptureStaging 已随手术 2 迁 frame_capture_impl.cppm）

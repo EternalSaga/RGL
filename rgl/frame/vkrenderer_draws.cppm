@@ -176,6 +176,31 @@ void Renderer::replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawLis
 	profilerAddDraws(clonedDraws);  // 批 9.5：picking/highlight 克隆重放段（门默认关 = 0）
 }
 
+void Renderer::replayVelocitySkinnedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list) {
+	// D 批（债-35 ②）：只重放有蒙皮数据的对象。非动画对象（jointCount=0）一条 draw 都不发
+	// ⟹ 它们的像素在速度附件里仍是全屏 pass 写下的相机/自旋值，逐字节不变。
+	const auto seg = segmentSpan("opaque", list);
+	const auto& skins = list.sceneData.objectSkins;
+	uint32_t skinnedDraws = 0;
+	for (const auto& call : seg) {
+		const auto* args = reinterpret_cast<const RGL::DrawArgs*>(call.pushData.data());
+		if (args == nullptr || args->objectIndex >= skins.size())
+			continue;
+		if (skins[args->objectIndex].jointCount == 0u)
+			continue;
+		auto clone = registry.cloneEntryFor(ClonePurpose::velocitySkinned, call.pipeline);
+		if (!clone)
+			continue;  // 非 model 族无克隆（天空/光），跳过而非造空 draw
+		const auto& entry = registry.entry(*clone);
+		cmd.pushDataEXT(vk::PushDataInfoEXT(entry.pushDataSet,
+			vk::HostAddressRangeConstEXT(call.pushData.data(), call.pushData.size())));
+		entry.pipeline.bindShaders(cmd);
+		cmd.drawMeshTasksEXT(call.groupCount, 1, 1);
+		++skinnedDraws;
+	}
+	profilerAddDraws(skinnedDraws);
+}
+
 // pass draw 三路分发：drawLight 固定全屏单 group（无 push constant）/ opaque 段 GPU culling（DGC execute 或读回重放，能力位自动切换）/ 普通段逐 draw。
 // Phase 10 批 10.5/10.7：picking 与 highlight pass 走第〇分支 = 克隆管线重放（见函数体注）。
 void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -186,6 +211,10 @@ void Renderer::executePassDraws(vk::raii::CommandBuffer& cmd, const RgPassPlan& 
 		// per-draw 只差 push 的 DrawArgs(objectIndex)。不走 cull/DGC（遮挡由 depth
 		// 测试保证，点选正确性与剔除无关）；非 model 族 draw（天空盒/光）无克隆 = 跳过。
 		replayClonedPass(cmd, list, ClonePurpose::picking, kNoMaterialFilter);
+	} else if (pass.state == "velocity_skinned") {
+		// D 批（债-35 ②）：蒙皮对象速度 prepass。只重放有蒙皮数据的 draw（非动画对象零 draw），
+		// 走 velocitySkinned 克隆管线（binding 60/61 读上一帧历史 buffer）。门关 = 图里没这条 pass。
+		replayVelocitySkinnedPass(cmd, list);
 	} else if (pass.state == "highlight") {
 		// 点选高亮（批 10.7）：与 picking 同机制，但**按材质过滤**——只重放选中材质的
 		// draw，故同材质全部实体一起发光（材质是共享资产，见 scene_context SelectedObject）。

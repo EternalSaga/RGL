@@ -247,6 +247,51 @@ namespace RGL {
 				fragSpvPath);
 	}
 
+	// D 批（债-35 ②）：model 族条目的蒙皮速度 prepass 克隆。与 addCloneEntries 同机制，三处差别：
+	// ① mesh SPV 换成 velocity_skinned.mesh（多输出 prevClip）；② frag 固定 velocity_skinned.frag；
+	// ③ 每条克隆的 bindings 追加 binding 60/61 两枚历史 buffer 描述符（原 model bindings 原样，
+	//    缺的由批 M 的 SPV 声明过滤裁掉）。门关 = 本函数根本不调 ⟹ 零条目零命令。
+	void ShaderRegistry::addVelocitySkinnedEntries(uint32_t paletteSlot, uint32_t matrixSlot) {
+		constexpr auto purpose = ClonePurpose::velocitySkinned;
+		const size_t purposeIdx = static_cast<size_t>(purpose);
+		if (cloneRemap.size() <= purposeIdx)
+			cloneRemap.resize(purposeIdx + 1);
+		std::vector<uint32_t>& remap = cloneRemap[purposeIdx];
+		remap.assign(entries.size(), kNoClone);
+		auto meshResult = RGL::loadShaderSpv("generated_shaders/velocity_skinned.mesh.spv");
+		if (!meshResult)
+			throw std::runtime_error(fmt::format("velocity_skinned mesh SPV load failed: {}",
+				meshResult.error().describe()));
+		auto fragResult = RGL::loadShaderSpv("generated_shaders/velocity_skinned.frag.spv");
+		if (!fragResult)
+			throw std::runtime_error(fmt::format("velocity_skinned frag SPV load failed: {}",
+				fragResult.error().describe()));
+		uint32_t clones = 0;
+		for (uint32_t i = 0; i < entries.size(); ++i) {
+			if (!entries[i].modelEntry)
+				continue;  // 非 model 族（天空/光）= mesh 输出接口不兼容，重放路跳过
+			RGL::PipelineBindings b = entries[i].bindings;
+			b.extra.push_back({.binding = 60, .sampler = false, .heapSlot = paletteSlot});
+			b.extra.push_back({.binding = 61, .sampler = false, .heapSlot = matrixSlot});
+			const std::string name = fmt::format("{}.velocity_skinned", entries[i].name);
+			auto clone = PipelineEntry{
+				.name = name,
+				.pipeline = RGL::RenderPipeline(device.getDevice(),
+					RGL::ShaderEffect{.meshStageSpv = *meshResult, .fragStageSpv = *fragResult},
+					b, name),
+				.spec = RGL::PipelineSpec{.name = "velocity_skinned",
+					.meshSpv = "generated_shaders/velocity_skinned.mesh.spv",
+					.fragSpv = "generated_shaders/velocity_skinned.frag.spv"},
+				.bindings = b};
+			remap[i] = static_cast<uint32_t>(entries.size());
+			entries.push_back(std::move(clone));
+			++clones;
+		}
+		if (auto* logger = RLLogger::getInstance())
+			logger->info("clone[velocity_skinned]: {} 条管线克隆（hist slots {}/{}）",
+				clones, paletteSlot, matrixSlot);
+	}
+
 	// 簇化轴 ★1-a1ii-α：簇路径叠加条目（契约见接口注释）。与 addModelEntry 的三处差别：
 	// mesh SPV 换 meshlet.mesh（按 variant 选 base/DEBUG_OFFSET/TINT 变体）、去重键去顶点
 	// slot 加变体位、追加 4 个固定 binding（17-20）。材质绑定段与 addModelEntry 逐条同值

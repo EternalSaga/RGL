@@ -136,7 +136,8 @@ export class Renderer {
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* gpuCull, RGL::DgcCommands* dgc, RGL::DgcStaticCommands* dgcStatic = nullptr,
 		bool fsrEnabled = false, bool fsrTemporal = false,
-		RGL::RgHighlightPlan highlightPlan = {}, bool rtgiDi = false);
+		RGL::RgHighlightPlan highlightPlan = {}, bool rtgiDi = false,
+		bool velocityObjectMotion = false);
 	/** @return 交换链层引用（extent / recreate / 后缓冲）。 */
 	RGL::Swapchain& getSwapchainRef() const { return *swapchain; }
 	/** @return 资源层引用（深度图 / descriptor heap / RT 缓存）。 */
@@ -323,6 +324,17 @@ export class Renderer {
 	void setSkinnedBlasService(RtAssembly* assembly) { skinnedBlas = assembly; }
 
 	/**
+	 * D 批（债-35 ②）：上一帧动画历史 buffer 的执行器侧**裸指针门**（同 setSkinnedBlasService
+	 * 惯例）。非空 ⟺ 装配层在 `velocity.object_motion = true` 时真的领了槽、建了 buffer；nullptr
+	 * = 出厂态 ⟹ `createSceneStaging` 不建历史 staging、`writeVelocityHistoryIfEnabled` 首行早退、
+	 * `recordFixedDataPath` 的 copy 也不发 ⟹ 门关零分配零命令逐位不变。
+	 * 采集侧（`animationSystem` 的快照）读同一份 RuntimeConfig 位经 SceneAnimation ctx 传下去，
+	 * 两格由装配层相邻两行写（同 RtgiTlasSnapshot::refitActive 的单一判据点纪律）。
+	 * @param service 资源层（nullptr = 门关）
+	 */
+	void setVelocityHistoryService(RGL::Resources* service) { velocityHistory = service; }
+
+	/**
 	 * device-lost 时 dump 阴影 MDI 条目**全部** heap 槽的内容（债-140 夜间批）。
 	 *
 	 * 🔴 为什么值得在崩溃路径上做：devcoredump 只给"fault @ VA 0x0"，**从不说是哪条 binding**
@@ -481,6 +493,14 @@ export class Renderer {
 	 * @param frameSlot 本帧槽（DI staging ring 索引；device buffer 的写入在 recordFixedDataPath）
 	 */
 	[[nodiscard]] std::expected<void, Error> updateDiLightsIfEnabled(const FrameDrawList& list,
+		uint32_t frameSlot);
+	/**
+	 * D 批：门开时把 `prevJointPalettes` / `prevPaletteOffsetBySlot` / `prevObjectMatrices` 写进
+	 * 本帧槽历史 staging（前两件按本帧 ObjectSkin.paletteOffset 重排，保证 shader 用同一下标读
+	 * 两帧）。门关 = `velocityHistory == nullptr` 首行早退、零分配零命令。device buffer 由
+	 * recordFixedDataPath 的 vkCmdCopyBuffer 写（同 DI 灯）。
+	 */
+	[[nodiscard]] std::expected<void, Error> writeVelocityHistoryIfEnabled(const FrameDrawList& list,
 		uint32_t frameSlot);
 	/**
 	 * ④⑥⑥.5⑦ 数据通路固定段（Phase 6 起不入图——非 attachment 状态同步）：heap barrier
@@ -661,6 +681,12 @@ export class Renderer {
 	 */
 	void replayClonedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list,
 		ClonePurpose purpose, uint32_t materialFilter);
+	/**
+	 * D 批（债-35 ②）：蒙皮速度 prepass 的克隆重放。逐 opaque 段 draw，只重放
+	 * `objectSkins[objectIndex].jointCount > 0` 的蒙皮实例（非动画对象**零 draw** ⟹ 逐字节不变），
+	 * 用 velocitySkinned 克隆管线（含 binding 60/61 历史 buffer）。门关 = 本函数不被调用。
+	 */
+	void replayVelocitySkinnedPass(vk::raii::CommandBuffer& cmd, const FrameDrawList& list);
 	/**
 	 * ⑪.6 帧末扩展段（drawFrame 仅 hook 非空时调用；契约见 setFrameEndHook）：
 	 * swapchain 任意帧末布局（直渲 = CAO / blit 变体 = TransferDst / 捕获帧 = TransferSrc）
@@ -1086,6 +1112,10 @@ export class Renderer {
 	// DI 灯 staging ring（门 rtgi.di 开才分配；每帧槽一份 ⟹ CPU 写本帧槽时上一帧 GPU
 	// 读的还是另一份。device buffer 的写入 = recordFixedDataPath 的 vkCmdCopyBuffer）。
 	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> diLightStaging;
+	// D 批：上一帧历史 staging ring（门 velocity.object_motion 开才分配；每帧槽一份）。
+	// device buffer 由 Resources 持有，本类只持裸指针门 velocityHistory（见 setVelocityHistoryService）。
+	std::array<RGL::VmaBuffer, FrameSession::kFramesInFlight> velocityHistoryStaging;
+	RGL::Resources* velocityHistory = nullptr;  ///< 门关 = 恒 nullptr（零命令零分配判据）
 	// 双缓冲游标 / 帧计数 / noPresent / 四套同步对象 / 每帧命令缓冲（原
 	// MAX_FRAMES_IN_FLIGHT/currentFrame/frameCount/noPresent/graphicsQueue/
 	// imageAvailableSemaphores/renderFinishedSemaphores/inFlightFences/presentFences/

@@ -61,7 +61,7 @@ export struct RgStateName {
  * Lua 配置侧与文档不再各自抄名单（写错的启动报错会列出合法值）。
  * （"skybox" 条目已随 forward 绘制机制删除，2026-10-18 图变体收敛刀②.2。）
  */
-export inline constexpr std::array<RgStateName, 17> kAllPassStates{{
+export inline constexpr std::array<RgStateName, 18> kAllPassStates{{
 	{"opaque", RgStateScope::meshPass},
 	{"transparent", RgStateScope::meshPass},
 	{"picking", RgStateScope::meshPass},       // 批 10.5：id pass 重放 opaque 段
@@ -76,6 +76,9 @@ export inline constexpr std::array<RgStateName, 17> kAllPassStates{{
 	// 2026-11-21 前向点光硬阴影：只乘点光分支（contact_shadow 只乘定向光，两者互不覆盖）。
 	{"point_shadow", RgStateScope::fullscreenPass},
 	{"velocity", RgStateScope::fullscreenPass},  // 批 14.4：逐像素速度场（FSR 输入，与 ao 同形）
+	// D 批（债-35 ②）：蒙皮速度 prepass（drawMesh 段重放，复用 scene depth 做 EQUAL 可见性测试，
+	// 不写深度）——**不是** fullscreenPass：它按 objectSkin 过滤 draw、走 mesh 管线。
+	{"velocity_skinned", RgStateScope::meshPass},
 	{"taa", RgStateScope::fullscreenPass},      // 批 12.6：时域滤波全屏 pass（与 ao 同形）
 	{"ao_apply", RgStateScope::fullscreenPass},  // 批 14.5：AO 施加点独立 pass（与 ao/taa 同形）
 	{"ssr_trace", RgStateScope::fullscreenPass},  // 批 15.3B：SSR march 本体（半分辨率，与 ao/taa 同形）

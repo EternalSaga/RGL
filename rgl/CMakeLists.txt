@@ -146,6 +146,11 @@ rgl_shader(contact_shadow_rt.frag CONTACT_SHADOW_RT_FRAG_SPV scene material_clas
 # readRtgiParams）+ lights（readLightCount / readGpuLight，binding 24 灯位）。
 rgl_shader(point_shadow.frag POINT_SHADOW_FRAG_SPV scene lights material_class)
 rgl_shader(velocity.frag VELOCITY_FRAG_SPV scene material_class)   # 批 14.4：逐像素速度场（全屏 pass，消费 scene data 既有槽位）
+# D 批（债-35 ②）：蒙皮对象速度 prepass（独立入口，不动 skinning.slang）。mesh 用上一帧调色板/
+# 对象矩阵算 prevClip（binding 60/61 来自独立历史 buffer）；frag 按 velocity.frag 同式算基空间速度
+# 并把 .w 置 1 作蒙皮覆盖标记。DEP 与 model.mesh 同集（多读两张历史表，不新开契约类型）。
+rgl_shader(velocity_skinned.mesh VELOCITY_SKINNED_MESH_SPV model material scene scene_tables material_class skinning)
+rgl_shader(velocity_skinned.frag VELOCITY_SKINNED_FRAG_SPV scene material_class)
 # 批 12.6 TAA：时域滤波 frag（mesh 复用 light.mesh.spv；import scene 读 @64 invViewProj
 # + TAA 尾区 @723456；binding 4 本帧色 / 5 历史 / 6 深度 / 7 线性 sampler / 8 point sampler）
 # 批 14.5 第三批：AO 施加专用全屏 pass（把「AO 乘在时域滤波之前」从 taa.frag 里抽出来，
@@ -606,6 +611,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（Stage 2：容量 kDiLightMaxLights=16 的 host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 Stage 3 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface / :ddgi 同形
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_ddgi.cppm"  # vk_resources 的 DDGI 分区 :ddgi（M1-B：探针数据 buffer + binding 55 的描述符。住 Resources 只因为 binding 55 在 light/transparent 的 SPV 里恒声明 = 描述符必须随管线条目，而 buffer 必须比条目活得久 = AGENTS 生命周期红线；两张图集不在这里——它们是图属附件，归 RenderTargetCache）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow.cppm"        # 批 11.3-1d：FTIZB IZB 数据层（图外 compute，门控构造）
@@ -696,6 +702,7 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script.cppm"      # 刚体物理的脚本 system：lua_cpp embed::State 装载 Lua，on_start/on_frame 经 FFI 调批量 kernel（脚本只编排，不逐实体跨界）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/physics_script_impl.cppm" # 同上（实现分区单元；Lua 类型只在本分区，接口侧零 lua.embed）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/velocity_oracle.cppm"  # D 批：诊断用闭式 oracle 读数采集（从 renderListSystem 拆出；纯值/span，零设备，缝 = "draw list 装配" vs "阳性锚闭式参照"）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_mdi.cppm"    # ★M-1b（§19.2 D4）：真 MDI 阴影段采集机械室（partition render_list:mdi）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_list_scene_tail.cppm"  # 2026-11-07 拆区：scene data 尾区填充七枚（fillFsr*/fillTaa*/fillSsr*/fillWet*/fillRtgi*/fillTuningTail）的实现分区 render_list:scene_tail。拆的判据 = 数据流方向：「每帧 ctx/配置调参 → SceneFrameData 尾区字节」这条边（失效 = 某后处理 pass 拿错参数），与 :impl 的 draw 采集/级联几何（失效 = 画错对象、候选序对账 MISMATCH）不同轴；七枚不依赖 :impl 任何私有助手 ⟹ 无需第三个共享分区，:impl 单向 import :scene_tail 无环。触发点 = :impl 实测 469/500 代码行贴线。纯搬移（搬移块 201 行逐字节相同，唯一新增是三行指针注释 = 0 代码行；出厂截图锚逐位不变）；实现分区不 export ⟹ 公开面零增长。先例 = render_list:mdi

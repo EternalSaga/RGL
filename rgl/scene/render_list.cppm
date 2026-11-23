@@ -64,6 +64,14 @@ export struct RenderListState {
 	// 只读 mirror 进 scene data，**不 resize 掉**（resize 由 animationSystem 负责）。
 	std::vector<glm::mat4> jointPalettes;
 	std::vector<uint32_t> paletteOffsetBySlot;
+	// D 批（债-35 ②）：上一帧调色板/偏移/对象矩阵的快照。animationSystem 在清空本帧三件**之前**
+	// 从本帧三件 swap/copy 过来（本帧三件此刻还装着上一帧的值——animation 相位早于 renderlist）。
+	// 门 `velocity.object_motion` 关 = 三件保持空、零分配（同 jointPalettes 的纪律）。
+	// 生命周期：renderListSystem 把它们镜进 FrameDrawList::prevPalette 供 staging 上传，span 活到
+	// 录制结束；palette 用 swap（O(1) 无分配），矩阵用 assign（每帧一次，仅门开）。
+	std::vector<glm::mat4> prevJointPalettes;
+	std::vector<uint32_t> prevPaletteOffsetBySlot;
+	std::vector<glm::mat4> prevMatrices;
 	// 骨骼动画 C1：本帧 CPU 蒙皮后的 position（逐蒙皮实例一条，带 objectSlot）。
 	// animationSystem（animation 相位）在算完 palette 后填充；门关 / 无蒙皮 = 空、零分配。
 	// 生命周期同 matrices：renderListSystem 只把它镜进 FrameDrawList 的 span（span 活到录制结束）。

@@ -596,6 +596,7 @@ void wireStartupContexts(entt::registry& registry, StartupConfigs& configs,
 	animation.speed = configs.runtime.animationSpeed;
 	animation.frameDriven = configs.runtime.animationFrameDriven;
 	animation.frameSeconds = configs.runtime.animationFrameSeconds;
+	animation.velocityObjectMotion = configs.runtime.velocityObjectMotion;
 	registry.ctx().emplace<SceneBounds>();
 	registry.ctx().emplace<ViewProjection>();
 	registry.ctx().emplace<FrameDrawList>();
@@ -679,6 +680,22 @@ void enableAftermath() {
 		rglAftermathDumpCb, nullptr, nullptr, nullptr, nullptr);
 }
 #endif
+
+/**
+ * D 批（债-35 ②）：上一帧历史 buffer + 蒙皮速度 prepass 克隆条目的装配（从 main() 拆出）。
+ * 拆的判据 = 职责边界：main() 管「按什么顺序装配各子系统」，本函数只管「门 velocity.object_motion
+ * 这一个子系统」的资源与条目，失败形态 = 槽分配/克隆条目缺位，与其余装配阶段不重叠。
+ * 门关 = 一次都不调 ⟹ 零分配、零条目、零命令（逐位不变是结构性的）。
+ * 调用序契约 = 模型条目注册完成后、light 等杂项条目之前（remap 下标稳定性，同克隆段纪律）。
+ */
+static void wireVelocityHistory(ShaderRegistry& shaderRegistry, Resources& vkResources,
+	bool enabled) {
+	if (!enabled)
+		return;
+	auto slots = orThrow(vkResources.ensureVelocityHistorySlots(),
+		"velocity 历史 buffer 槽分配失败");
+	shaderRegistry.addVelocitySkinnedEntries(slots.paletteSlot, slots.matrixSlot);
+}
 
 /**
  * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
@@ -878,6 +895,7 @@ int main() {
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
+		wireVelocityHistory(shaderRegistry, vkResources, configs.runtime.velocityObjectMotion);
 		// 簇化轴 ★1-a1ii-α：影子叠加装配（描述符接线 + 条目烘焙，顺序契约内聚在 helper）。
 		// 时序 = 克隆段之后（picking/highlight 重放天然跳过）且先于 assembleBackEnd（GpuCull
 		// 条目数快照 = 容量语义，多几条无害）。门关 = 两步各自首行早退（零条目零日志）。

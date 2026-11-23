@@ -535,6 +535,8 @@ void runCoreChecks(Checker& c)
     testReadbackProjection(c);
     testReadbackContainer(c);
     testReadbackAoAndRegistration(c);
+    // D 批：速度附件掩膜内中位/分位（纯度量层自检，合成 cv::Mat，不启引擎）。
+    testAttachmentStats(c);
     // `rawdiff`（债-199）：确定性锚 → 1 ULP 最小复现 → 抖动地板两侧 → 前置抛 → 解码器闭式锚
     // （顺序 = 依赖序：compare/解码器口径错了，后面 judge 与前置的数不可解释）。
     testRawdiffDeterministic(c);

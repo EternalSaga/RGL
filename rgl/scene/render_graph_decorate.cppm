@@ -518,6 +518,52 @@ bool decorateVelocityPass(RgGraphDesc& desc) {
 	return true;
 }
 
+/** D 批（债-35 ②）蒙皮速度 prepass 装饰（契约见 render_graph.cppm 的同名声明）：
+ *  在全屏 velocity 之后插一条 load+store / depth EQUAL / 不写深度的 drawMesh pass。
+ *  @return true = 已装饰；false = 图里没有 velocity pass（门关 / velocity 未落图），图不变。 */
+bool decorateVelocitySkinnedPass(RgGraphDesc& desc) {
+	// 次序护栏（链装饰器共用判据，同 decorateVelocityPass）：taa / ao_apply 已进图说明本装饰器
+	// 被调用得太晚——本 pass 会夹在时域滤波与 tonemap 之间、吃不到滤波，而图 compile 照样过、
+	// 无 hazard、画面静默错。挪错的症状必须变成可观测的"装饰器拒落 + 启动拒"。
+	if (graphDecoratedTooLate(desc))
+		return false;
+	// 锚点 = 全屏 velocity pass（decorateVelocityPass 刚插的）。找不到 = velocity 未落图（门关 /
+	// aa=off 且无 nrd_shape）⟹ 本 prepass 也不落，图逐位不变（构造性门关）。
+	const auto velIt = std::ranges::find_if(desc.passes, [](const RgPassDesc& p) {
+		return p.state == kVelocityPassName;
+	});
+	if (velIt == desc.passes.end())
+		return false;
+	const size_t velIdx = static_cast<size_t>(velIt - desc.passes.begin());
+	// depth 名从 velocity 之前最后一个写 depth 的 pass 反查（同 decorateVelocityPass 纪律；
+	// 借不到就引用规范名，交 compile 硬拒，不静默少一条边）。
+	const auto depthAtt = borrowDepthFromPriorWriter(desc, velIdx);
+	const std::string depthName = depthAtt.value_or(std::string{kDepthName});
+	// 插在 velocity **紧后**：全屏 pass 先 clear + 写全部像素的相机速度，本 pass 再 load + 只覆盖
+	// 蒙皮像素。nrd_pack 在 velocity 之后，故本 pass 也在它之前（它读本帧速度场）。
+	desc.passes.insert(desc.passes.begin() + static_cast<long>(velIdx + 1), RgPassDesc{
+		.name = std::string{kVelocitySkinnedPassName}, .kind = RgPassKind::drawMesh,
+		.state = std::string{kVelocitySkinnedPassName}, .drawSource = "opaque",
+		.outputs = {
+			RgPassAttachment{.attachment = std::string{kVelocityName},
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+			// depth 作**渲染附件**（不是 sampleRead）才有深度测试；loadOp = load 保留几何 pass
+			// 写好的深度，depthWrite = false（StateKit）保证它逐位不变。
+			RgPassAttachment{.attachment = depthName,
+				.usage = RgUsage::depthWrite, .loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store},
+		}});
+	// 布局交接：本 pass 把 depth 留在 DepthStencilAttachmentOptimal，而 FSR（图外，挂在最终上屏
+	// 消费者 tonemap 上）要求它进到 ShaderReadOnlyOptimal。给那个消费者**追加**一条 depth 的
+	// sampleRead 输入，让图在它之前插回布局转换（同 decorateSsrPass / contact_shadow 往下游
+	// pass 追加 sampleRead 的先例）。depthWrite=false ⟹ 这一步只改布局，不改深度字节。
+	if (const auto consumerIdx = swapchainColorConsumerIndex(desc)) {
+		desc.passes[*consumerIdx].inputs.push_back(RgPassAttachment{
+			.attachment = depthName, .usage = RgUsage::sampleRead,
+			.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store});
+	}
+	return true;
+}
+
 /**
  * decorateSsrPass 定义（契约见 render_graph.cppm 接口注释：次序契约 + 跳过条件）。
  *

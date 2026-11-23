@@ -725,8 +725,8 @@ TEST_CASE("blit 变体：swapchainWaitStage = Transfer，blit 两端被解析成
 // 那是刻意的——名单变动必须是有意识的决定。
 // "skybox" 段名已随 forward 绘制机制删除（2026-10-18 图变体收敛刀②.2）——删除的名单面
 // 由下方「kAllDrawSources」用例里的 CHECK_FALSE 钉住，不许静默回流。
-constexpr std::array<std::string_view, 5> kExpectMesh{"opaque", "transparent",
-    "picking", "highlight", "shadow"};
+constexpr std::array<std::string_view, 6> kExpectMesh{"opaque", "transparent",
+    "picking", "highlight", "shadow", "velocity_skinned"};  // D 批：蒙皮速度 prepass（drawMesh 段重放，depth EQUAL/不写深度）
 constexpr std::array<std::string_view, 11> kExpectFullscreen{"light", "ao", "rtao",
     "contact_shadow", "point_shadow", "taa",
     "tonemap", "velocity", "ao_apply", "ssr_trace", "ssr"};  // 批 14.4 加 velocity（逐像素速度场）；批 14.5 加 ao_apply（AO 施加专用）；
@@ -750,14 +750,15 @@ std::set<std::string_view> namesInInternal() {
     return out;
 }
 
-TEST_CASE("kAllPassStates = 十七名、无重复、每名恰属一档") {
+TEST_CASE("kAllPassStates = 十八名、无重复、每名恰属一档") {
     // 计数写死 = 「加一个状态」必须是显式决定（本项目的口径漂移正是从多一个名字
     // 而四处口径没人改开始的：izb_mask 落地时单测/Lua 头注释/AGENTS 三处都没跟）。
     // "skybox" 一条已随 forward 绘制机制删除（2026-10-18 刀②.2），15 → 14；
     // 2026-11-06 AO 双通道重构加 "rtao"（与 "ao" 互斥的另一条完整通道），14 → 15；
     // 2026-11-07 债-178 加 "contact_shadow"（施加点 = 直接光，与两条 AO 通道不互斥），15 → 16；
     // 2026-11-21 加 "point_shadow"（前向点光硬阴影，只乘点光分支），16 → 17。
-    REQUIRE(kAllPassStates.size() == 17);
+    // 2026-11-23 D 批加 "velocity_skinned"（蒙皮速度 prepass，drawMesh 档），17 → 18。
+    REQUIRE(kAllPassStates.size() == 18);
     // 无重复 + 每名都能被自己那一档承认（档判据与表自洽）。
     for (const auto& e : kAllPassStates) {
         INFO("state = " << e.name);
@@ -780,8 +781,8 @@ TEST_CASE("kFullscreenPassStates 恰含 light / ao / rtao / contact_shadow / poi
     CHECK(toSet(kFullscreenPassStates) == toSet(kExpectFullscreen));
 }
 
-TEST_CASE("kMeshPassStates 恰含五个（两主段 + picking / highlight / shadow）") {
-    REQUIRE(kMeshPassStates.size() == 5);
+TEST_CASE("kMeshPassStates 恰含六个（两主段 + picking / highlight / shadow / velocity_skinned）") {
+    REQUIRE(kMeshPassStates.size() == 6);
     CHECK(toSet(kMeshPassStates) == toSet(kExpectMesh));
 }
 

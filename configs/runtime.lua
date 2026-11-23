@@ -22,6 +22,13 @@ return {
         frame_seconds = 0.016666666666666666,
     },
 
+    -- D 批（债-35 ②）：逐物体/骨骼运动矢量 prepass。默认 false = 出厂逐位不变；
+    -- 开 = 上一帧调色板/对象矩阵独立 buffer + velocity_skinned prepass（写同一张 velocity 附件，
+    -- depth EQUAL / 不写深度）。需要 aa="fsr"（或 rtgi.nrd_shape）才有速度附件可写。
+    velocity = {
+        object_motion = false,
+    },
+
     -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）
     headless = false,
     headless_size = { 1280, 720 },

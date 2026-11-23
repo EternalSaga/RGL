@@ -53,6 +53,8 @@
     "rgl/shaders/stream_fanout.comp.slang": 0,
     "rgl/shaders/taa.frag.slang": 0,
     "rgl/shaders/tonemap.frag.slang": 0,
-    "rgl/shaders/velocity.frag.slang": 0
+    "rgl/shaders/velocity.frag.slang": 0,
+    "rgl/shaders/velocity_skinned.mesh.slang": 2,
+    "rgl/shaders/velocity_skinned.frag.slang": 0
   }
 }

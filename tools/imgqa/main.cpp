@@ -273,6 +273,10 @@ int dispatch(const std::string& cmd, const Args& P)
              return cmdMeanDiff(a.get("--a"), a.get("--b"), a.number("--core"), a.number("--gain"),
                  a.get("--out"));
          } },
+        { "attachment-stats", +[](const Args& a) {
+             return cmdAttachmentStats(a.get("--vel"), a.get("--mask"), a.number("--threshold"),
+                 a.get("--json"));
+          } },
         { "diffblock", +[](const Args& a) {
              return cmdDiffBlock(a.get("--a"), a.get("--b"), a.integer("--r"), a.number("--tau"),
                  a.integer("--top"), a.get("--json"));

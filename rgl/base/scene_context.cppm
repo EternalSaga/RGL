@@ -843,6 +843,10 @@ export struct SceneAnimation {
 	float frameSeconds = 1.0f / 60.0f;///< 帧驱动路径每帧的秒数
 	float time = 0.0f;                ///< 当前时间（秒）；每帧由 animationSystem 推进
 	uint32_t frameIndex = 0;          ///< 帧驱动门每运行一次 +1（先加后用 ⟹ 首帧 = frameSeconds）
+	/** D 批：velocity.object_motion 门。开 = animationSystem 在清空前把本帧调色板/偏移换到 prev
+	 *  并快照对象矩阵；关 = 一行不碰（零分配）。与执行器侧 Renderer::velocityHistory 裸指针由
+	 *  装配层**相邻两行**从同一个 RuntimeConfig 位写（同 RtgiTlasSnapshot::refitActive 惯例）。 */
+	bool velocityObjectMotion = false;
 };
 
 /**

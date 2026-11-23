@@ -307,6 +307,19 @@ static void readAnimationBlock(const LuaTable& root, RuntimeConfig& cfg, Runtime
 }
 
 /**
+ * `velocity` 嵌套块（D 批）：仅一枚创建期布尔门 `object_motion`（缺块/缺键 = 默认 false）。
+ * 形状同 readAnimationBlock 的嵌套块 + readBoolKey；键表已登记 `velocity.object_motion`
+ * ⟹ 块内拼错的键由 lintUnknownRuntimeKeys 出 warn。
+ */
+static void readVelocityBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("velocity.object_motion");
+	const LuaTable velocity = root.getTable("velocity");
+	if (!velocity.valid())
+		return;
+	readBoolKey(velocity, "object_motion", cfg.velocityObjectMotion);
+}
+
+/**
  * `rtgi` 嵌套块解析：一枚**设备创建期**布尔门 `enabled`（缺块 / 缺键 = 保持结构体默认
  * `rtgiEnabled = false` = 门关）+ 刀 5 的 `grid` 子表（SH9 探针网格参数，缺子表 = 保持
  * 成员默认）。形态先例 = readCoordinateBlock（嵌套块 + readBoolKey，无扁平键双读兼容——
@@ -536,6 +549,8 @@ static void deriveVelocityField(RuntimeConfig& cfg) {
 		// 骨骼动画 B1b（animation.enabled，缺块/缺键 = false = 门关，绑定姿态也不算）——
 		// 创建期量，main 启动期经 wireStartupContexts emplace SceneAnimation ctx。
 		readAnimationBlock(root, cfg, *trace);
+		// D 批：velocity.object_motion（嵌套块，缺块/缺键 = false = 门关）
+		readVelocityBlock(root, cfg, *trace);
 		// RTGI 设备创建期门（rtgi.enabled，缺块/缺键 = false = 一个 RT 扩展都不启用；门开还要
 		// 设备能力齐备，判定见 features.cppm 的 rtgiSupported；理由 → readRtgiBlock 注释）
 		readRtgiBlock(root, cfg, *trace);

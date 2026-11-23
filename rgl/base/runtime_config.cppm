@@ -1011,6 +1011,16 @@ export struct RuntimeConfig {
 	float animationFrameSeconds = 1.0f / 60.0f;
 
 	/**
+	 * D 批（债-35 ②）逐物体/骨骼运动矢量 prepass 的总门（configs/runtime.lua 顶层 `velocity`
+	 * 块的 `object_motion`，**默认 false = 出厂逐位不变**）。
+	 * 开 = 领上一帧调色板/对象矩阵 buffer（393344 B）+ 在图里插 `velocity_skinned` pass；
+	 * 关 = buffer 不分配、图里没有那条 pass、每帧零命令零分配（裸指针门的执行器侧判据 =
+	 * Renderer::velocityHistory != nullptr，装配层只在门开时挂）。门开但 animation.enabled=false
+	 * ⟹ 没有蒙皮对象，prepass 零 draw（阳性锚必须同时开 animation）。
+	 */
+	bool velocityObjectMotion = false;
+
+	/**
 	 * RTGI **离线参考路径追踪（GT）**的设备侧门（configs/runtime.lua `rtgi.reference`，
 	 * RTGI GT 刀 6-A，默认 false）。开 = 额外启用 `VK_KHR_ray_tracing_pipeline` 扩展 +
 	 * `rayTracingPipeline` 特性，允许创建 ray tracing pipeline（GT 的独立派发路径）。

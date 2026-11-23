@@ -157,6 +157,13 @@ export struct SceneFrameData {
 	// 骨骼动画 B1a：关节调色板区（scene data @kSceneDataJointPaletteOffset，mat4 列主序，
 	// 资产局部空间 jointWorld·inverseBind）。**本批恒空 span** ⟹ 写端把整区清 0；B1b 才产数据。
 	std::span<const glm::mat4> jointPalettes;
+	// D 批（债-35 ②）：上一帧调色板/每槽偏移/对象矩阵快照（animationSystem 在清空前换出，
+	// mirrorObjectTables 镜成 span）。门 velocity.object_motion 关 = 三件全空 ⟹ 执行器零命令。
+	// 与 objectSkins 配套：写端按本帧 ObjectSkin.paletteOffset 把 prev palette 重排到同一下标，
+	// 使 shader 用同一个 paletteOffset 读本帧与上一帧调色板。
+	std::span<const glm::mat4> prevJointPalettes;
+	std::span<const uint32_t> prevPaletteOffsetBySlot;
+	std::span<const glm::mat4> prevObjectMatrices;
 	// Phase 7 D3：多灯数组（scene data 尾区 kSceneDataLightArrayOffset，4B count@base +
 	// GpuLight[count]@base+16，契约见 lights.slang / lights_schema.lua）。lightCount=0 时
 	// 该区不写。scene data 头 @0 单灯（eyePos/ambient 共享项）与之独立填，消费方见

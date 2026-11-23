@@ -1,7 +1,7 @@
 # 在飞帧资源与后续三批（I → 债-194 → D）
 
 > **状态**：现行 · **I 批已落地（2026-11-23）**；债-194 的 confidence 半停在两个待裁决岔口
->（§3.2，需用户拍板）；D 批两个 spike 已裁决、闭式 oracle 已落地，prepass 本体待下一轮（§4.1）。
+>（§3.2，需用户拍板）；D 批 prepass 本体已落地实测，门关/非动画/回读地板全绿，阳性锚口径待拍板（§4.1.3）。
 > 顺序由用户拍板：**先修跨帧在飞（I）→ 再做债-194 的 confidence 链 → 最后做 D 逐物体运动矢量**。
 > 前一项不完成不进下一项：194 和 D 都读上一帧资源，I 没修就等于在竞态上盖楼。
 > 相关：`docs/骨骼动画_plan.md` §6（C1/C2a/C2b 已落地）· 台账债-194 / 债-35 / 债-209。
@@ -689,51 +689,72 @@ DI 灯同型。常驻显存 = 393344 B（设备 buffer）+ 2 × 393344 B（帧�
 - 顺带产出：`imgqa` 若没有「读一张附件 + 掩膜内中位/分位」的子命令，按 skill `rgl-diag`
   先给它加一条，别在临时目录里写一次性 Python。
 
-#### 4.1.2 本轮落地：闭式 oracle（`velocity_field.cppm`）
+#### 4.1.2 已落地（2026-11-23，本轮）
 
-- 新增 `ObjectVelocityFrame` + `objectPointVelocityPx(局部点, frame)`：同一局部点用两帧各自
-  model 矩阵搬进各自渲染空间，各自投影，输出与 `pixelVelocity + toBaseSpace` 同口径的
-  prev−cur 基空间像素位移。这就是阳性锚的闭式解产地（根节点局部原点 → 根节点屏幕位移）。
-- `tests/test_velocity_field.cppm` +3 用例：静止物体 + 抖动变化 ⟹ 基空间 0（反向锚：抹掉
-  内容位移后抖动伪影 > 0.1 px）；物体横移 ⟹ 与独立 `RefCamera` 投影的闭式对拍（< 1e-3
-  相对误差，反向锚：漏 prevModel 快照塌到 0）；移动原点 + 静止物体 ⟹ 0（两种错法各偏
-  −ΔO / +ΔO 侧，速度 > 20 px 且互为反向）。
-- 读数（`just test`，2026-11-23）：1409 → **1412** 用例、535595 → **535620** 断言，全过。
-- 变异验证：把 `objectPointVelocityPx` 的 `prevModel` 改成 `curModel`（= 漏上一帧快照）→
-  2 用例 / 4 断言红；`cp` 还原后重跑全绿。日志 `/tmp/opencode/vf_mutation_test.log` /
-  `/tmp/opencode/vf_restore_test.log`。
+**历史 buffer 与快照**：`vk_resources:velocity_history` 领 393344 B 独立 storage buffer +
+两枚描述符（binding 60 = prev palette / 61 = prev 对象矩阵），每帧槽 staging 环 +
+`recordVelocityHistoryCopy`（DI 灯同型）；`animationSystem` 在清空**之前**把
+`jointPalettes`/`paletteOffsetBySlot` 换到 `prev*`，并快照 `state.matrices` → `prevMatrices`
+（animation 相位早于 renderlist，此刻两份都还装着上一帧的值）。`renderListSystem` 把它们
+镜进 `FrameDrawList::sceneData.prev*`，staging 写端按**本帧** `ObjectSkin.paletteOffset`
+把 prev palette 重排到同一下标（实例增删导致 offset 漂移也不会读错位）。
 
-#### 4.1.3 阳性锚容差的推导（不是可调旋钮）
+**prepass**：`velocity_skinned.mesh/frag`（独立入口，`skinning.slang` 一字未动）。mesh 用当前
+调色板 + `readObjectMvp` 算 `SV_Position`（与写深度那份逐位一致 ⟹ depth EQUAL 命中），用
+上一帧调色板 + 上一帧对象矩阵 + `readTaaPrevViewProj` 算 `prevClip`；frag 按 `velocity.frag`
+同式算基空间速度，`.w = 1` 作蒙皮覆盖标记（全屏 pass 写 0，故掩膜随几何来、不用第二张图）。
+`StateKit::velocitySkinnedState` = depth EQUAL / 不写深度 / 不剔。执行器按 `ObjectSkin.jointCount`
+过滤 draw，非蒙皮对象零 draw。
 
-闭式解与附件回读之间的容差由三处**量化误差**相加，逐项算而非拍脑袋：
+**图内最终顺序**（装饰器 `decorateVelocitySkinnedPass` 实测插入位置）：
+`geometry → full-screen velocity（clear+store）→ velocity_skinned（load+store，depth EQUAL，
+只覆盖蒙皮像素）→ rtgi_nrd_pack → taa/fsr/ao_apply → tonemap`。
+🔴 **发现的约束与处置**：本 pass 把 depth 留在 `DepthStencilAttachmentOptimal`，而 FSR（图外，
+挂在 tonemap）要求 `ShaderReadOnlyOptimal`；首跑实测 78 条 `fsr: 深度附件布局漂移` VVL 错。
+修法 = 给 tonemap（swapchain 消费者）**追加一条 depth sampleRead 输入**，让图在它之前插回
+布局转换（同 SSR/contact_shadow 往下游追加 sampleRead 的先例）；depthWrite=false ⟹ 只改布局、
+不改深度字节。修后 gate-on 冒烟 errors=0。
 
-| 来源 | 量级 | 推导 |
+**门**：`runtime.lua velocity.object_motion`（默认 false）。执行器侧是
+`Renderer::velocityHistory` 裸指针（同 `setSkinnedBlasService`），非空 ⟺ 装配层领了槽；
+采集侧 `SceneAnimation::velocityObjectMotion` 由装配层相邻两行从同一配置位写。门关 = 不建
+buffer、不建克隆条目、图里没有这条 pass。
+
+**量具**：`imgqa attachment-stats --vel <raw.bin> [--mask <png>] [--threshold 0.5] [--json …]`，
+走既有 CLI 表 + `selftest`（+6 断言 / +1 测试）+ `check`；判据只吃 `/readback` 的精确 FP16
+`.bin`，掩膜二选一（PNG 灰度阈值 / 速度 `.w`）。`velocity` 已加入 raw 回读白名单（第 15 枚，
+`.bin` 是判据、同帧 log 拉伸 PNG 只供人眼）。
+
+#### 4.1.3 实测读数（本机 RADV STRIX_HALO，1280×720，`--start-frame 64`，gate on/off 同源配置）
+
+| 项 | 读数 | 落盘物 |
 |---|---|---|
-| RGBA16F 附件存储 | ≤ 0.049% × 速度幅值 | fp16 尾数 10 位 + 隐含 1 ⟹ 相对 ulp ∈ [2⁻¹¹, 2⁻¹⁰]；Fox 本锚位移 ≤ 10 px ⟹ ≤ 0.005 px |
-| float32 矩阵链 + 投影 | ≤ 1e-3 px | NDC 相对误差 ~1e-6 × (W/2 = 640) ；与 `test_velocity_field` 既有 `kNoisePx = 1e-2` 同量级 |
-| 像素中心 / 重心插值 | ≤ 1e-2 px | 局部点在三角形内透视校正插值，像素中心重建误差 < 半个纹素的万分之一 |
-| **合计（判据阈值）** | **0.02 px** | 三项保守求和；骨骼形变造成的**分布宽度**不计入阈值，另报 IQR |
+| 门关出厂锚 | `python3 tools/smoke.py shot --name anchor_d2 --start-frame 64` → **649ede97e5f6d2f7** 逐位不变 | `build/rgl/screenshots/anchor_d2.png` |
+| 门开冒烟 | errors=0 / warnings=2，velocity 1280×720 = 渲染网格 | `build/rgl/d2_engine.log`（最后一跑） |
+| 非动画对象逐字节 | 按速度 `.w` 分区：非蒙皮 **890695 px** 两臂 sha 同为 `29baa25ae7f461b0…`（**逐位相同**）；蒙皮 **30905 px** sha `40ac93ca…` ≠ `6578545e…` | `build/rgl/velocity_qa_{on,off}/vel_velocity.bin` |
+| 回读地板 | 两个独立进程、同帧 64、同配置：velocity `.bin` sha 同为 **a4e94c88943e22d…**（**逐位相同**）⟹ 地板 = 0（≤ 0.02 px 设计阈值） | `build/rgl/velocity_qa_on1/` 与 `velocity_qa_on/` |
+| 掩膜内中位数（gate on） | maskPx=30905；vel.x median **0.885254**、vel.y median **−3.242188**；\|v\| p10 **1.167235** / p50 **4.185606** / p90 **11.818384** px | `imgqa attachment-stats`（`/tmp/opencode/d2_on*.json`） |
+| 闭式 oracle（同帧日志） | 根关节 `_rootJoint`/`b_Root` 的 palette 平移恰 0，dUv=(0.0006348,0.0004629)，cCur=(−0.4375,−0.38889)、cPrev=(0.375,−0.05556) ⟹ 期望 ≈ (0,0) px；`b_Hip_01` dUv=(0.0034996,0.0019082) ⟹ 期望 ≈ (3.67,1.04) px、\|v\|≈3.81 px | `VELOCITY_ORACLE frame=64` in `build/rgl/d2_engine.log` |
 
-⚠ 上面三行的量级是**设计推导**（还没跑出附件读数，故不是实测）；等 prepass 落地、回读通了
-之后，要用同一帧两次独立进程的附件逐位相等来验证地板确实 ≤ 0.02 px，再锁死该阈值。
-骨内形变像素不进入中位数判据，只报 p25/p50/p75 与 IQR（`rgl-diag` 的「重尾看尾部」）。
+🔴 **阳性锚未达标（如实记账）**：掩膜内中位数 (0.885, −3.242) / \|v\| p50 4.186 与「根节点
+屏幕位移」闭式（≈0 px，或髋骨 ≈3.67/1.04 px）在 0.02 px 容差内**对不上**。回读地板已证明
+是 0，所以差异不是测量噪声。归因：判据假设"根节点位移"支配掩膜内速度（刚性运动），而本激励
+是 Fox 的 Walk **骨骼形变**——24 根关节的逐顶点速度与单一根节点闭式本就不同（\|v\| p50 4.19
+与髋骨闭式 3.81 量级接近但方向分布不同）。这是**判据/激励口径不匹配**，不是 prepass 没生效
+（门开/门关在蒙皮像素上的 sha 已分开、非蒙皮像素逐位相同）。下一步二选一需拍板：① 换成含
+节点级平移的刚性激励（例如 anim_fox 对象 Transform 按帧驱动横移）再套 0.02 px 阈值；② 保留
+Walk 激励，判据改为「掩膜内 \|v\| 分布 vs 逐顶点闭式分布」的分位对照（量具已能出 p10/p50/p90）。
+**本轮没有为了让它变绿而放宽容差。**
 
-#### 4.1.4 切到哪、下一步（本轮为何停）
+采集脚本 `/tmp/opencode/d2_readback.py`（一次性采集/裁图，判据由 imgqa 出，不计入交付）。
 
-本轮只落**闭式 oracle + 两个 spike 的裁决**；**prepass 本体、上一帧调色板 buffer、门控、
-附件回读、imgqa 子命令都还没落**。原因：prepass 是新 `drawMesh` pass + 新 mesh 管线 +
-克隆/绘制路径 + 动态状态（depth EQUAL / no depth write）+ 描述符 + 同步账，是一条完整的
-渲染链改动；把这条链做一半再跑门禁，只会得到一堆没法归因的红。按「保留部分进展」，
-本轮先落可独立验证的闭式层，下一步按下列顺序继续：
+#### 4.1.4 门禁
 
-1. `Resources` 加 393344 B 独立 buffer + staging 环 + `recordPrevPaletteCopy`（照
-   `vkresources_di_lights.cppm`），在 `animationSystem` 清空前把 `jointPalettes` /
-   `paletteOffsetBySlot` 换到 `prev*`，并快照 `state.matrices` → `prevMatrices`。
-2. `velocity_skinned.mesh/frag` + `cmake/RglReflection.cmake` 登记 + `just reflect`。
-3. 图装饰器登记新 pass（loadOp=load / depth EQUAL / depthWrite=false）+ `StateKit` 新档 +
-   `addVelocitySkinnedEntry` 绑定 + `render_graph_contracts` 新契约名 + `docs/架构.md` 模块表。
-4. `velocity.object_motion` 配置门（默认 false；裸指针门，门关零命令零分配）→ 门关锚
-   `649ede97…` + 非动画对象分区逐位对拍 → 阳性锚 + imgqa 子命令 → 五步门禁。
+`just reflect` / `just build` / `just test`（1412 例 / 535658 断言全过）/ `just checks --strict`
+（0 警告）逐条 RC=0，`just gates` 五步全绿。`imgqa selftest` 0 失败。
+
+下一步（承 §4.1.3 的未达标项）：按上表两个候选口径之一补一轮，把阳性锚从"分布读数"升级为
+可判的闭式匹配；其余（骨内分布、图顺序、门关/非动画逐位）已闭环。
 
 ## 5. 顺序、门与停止条件
 
