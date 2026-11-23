@@ -63,6 +63,7 @@
 //  13 = gbuffer_albedo                14 = gbuffer_metalrough
 //  15 = RW surface material —— `(albedo.rgb, 12+12 bit packed metallic/roughness)`，无效写 -1
 //  22 = `scene.slang` 的 `sceneHeader`（worldFromDepth 吃它的 skyInvVP）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
 //
 // 🔴 **13/14 是规格 target 的材质来源**（2026-11-11 这一刀加的）。为什么本 pass **必须**读材质
 // 而不能只让 resolve 读：target 是**选择权重**，"哪个候选值得留下"这件事就发生在 init 把 K 个
@@ -77,6 +78,7 @@ import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ddgi_trace 
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
 import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）
+                         // + sceneToRtSpace（射线起点/样本位置进 RT 空间，binding 35）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -203,6 +205,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     // uv 取**所读 depth 纹素自己的中心**（不是半分辨率像素中心，理由 → trace 文件头对齐口径）。
     const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
     const float3 P = worldFromDepth(uv, d);
+    // 接收面 P 本身住渲染空间（surface 历史与 sceneViewDepth 要用它）；只有与 RT 样本混算
+    // 的方向/target 判据才吃 P_rt（债-210 空间契约 → restir_gi.slang 文件头）。
+    const float3 P_rt = sceneToRtSpace(P);
     const float3 N = octDecode(g_normal.Load(int3(gpix, 0)).xy);
 
     // ── 本帧 primary 接收面（第 2.5 段）──
@@ -260,7 +265,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     for (uint k = 0u; k < push.candidates; ++k)
     {
         RayDesc rd;
-        rd.Origin = P;      // 不自交地板靠 TMin，不靠沿法向抬原点（同 trace/烘焙）
+        // 渲染相对点 → 冻结 TLAS 的 RT 空间（债-210）；方向量不加平移。
+        rd.Origin = P_rt;   // 不自交地板靠 TMin，不靠沿法向抬原点（同 trace/烘焙）
         rd.Direction = cosineHemiDir(N, pixelIndex, push.frameIndex * push.candidates + k);
         rd.TMin = kTraceTMin;
         rd.TMax = push.tMax;
@@ -280,7 +286,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         q.Proceed();
 
         // 本候选的次级表面三元组 (position, normal, radiance)。
-        float3 hitPos = P + rd.Direction * push.tMax;
+        // 天空假点也住 RT 空间：拿渲染空间 P 起算会让 samplePos − receiver 混两个空间。
+        float3 hitPos = rd.Origin + rd.Direction * push.tMax;
         float3 hitNrm = -rd.Direction;
         float3 L = float3(0.0, 0.0, 0.0);
         // 本候选是不是"命中几何"（不是天空）。🔴 只在这里问一次 RayQuery，下面 skyFlag 复用
@@ -316,8 +323,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         // 辐亮度有多散"，与某个候选有没有被选中无关。反过来，若只统计被选中的那个，方差就
         // 退化成 0（一个样本没有散布），à-trous 的 σ_l 又回到 eps —— 正是本刀要治的病。
         // 🔴 方向走 `restirGiSampleDir`（与 target 同一条口径：天空样本还原自存储法向，
-        // 几何样本是 `normalize(hitPos − P)`），不要自己另写一个 normalize。
-        const float3 sampleDir = restirGiSampleDir(hitPos, hitNrm, !hitGeometry, P);
+        // 几何样本是 `normalize(hitPos − P_rt)`，两侧都在 RT 空间），不要自己另写一个 normalize。
+        const float3 sampleDir = restirGiSampleDir(hitPos, hitNrm, !hitGeometry, P_rt);
         const float3 outgoingSample = restirGiBrdfTimesNoL(N, V, sampleDir, material) * L;
         restirGiVarAccum(variance, outgoingSample);
 
@@ -330,7 +337,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   存储位置），两处都从同一个接收面法向来，差 float 舍入（相对 ~1e-7）。
         //   红线不是"必须是同一个变量"，而是"必须是同一个测度"—— 一边除 π 一边不除都会坏
         //   （推导 → restir_gi.slang 文件头）。
-        const float targetPdf = restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N, V,
+        const float targetPdf = restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P_rt, N, V,
             material);
         // 随机数走整数哈希的另一路（不吃 GPU 随机数设备 ⟹ 逐位确定）。偏移 +2 是因为
         // `cosineHemiDir` 已经占了 pixelIndex*2 与 pixelIndex*2+1 两路，不能撞同一个流。

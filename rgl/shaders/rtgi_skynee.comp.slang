@@ -55,12 +55,14 @@
 //   3 = gbuffer_normal（RG16_SNORM oct 法线）
 //   4 = `RWTexture2D<float4>` 输出 `rtgi_signal_nee`（半分辨率 RGBA16F，STORAGE usage）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
 //
 // 🔴 **为什么输入是 signal 而不是「重做一遍 trace 的活」**：本 pass 只补 A 那一格，其余全部照抄
 // signal。它不重新采样、不读天空表 ⟹ 与 trace 的差别严格等于「加了一根射线的那一项」，
 // A/B 读数才可归因。
 
 import scene;       // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
+                    // + sceneToRtSpace（阴影射线起点搬进 TLAS 空间，binding 35）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点，π 的唯一出处）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
@@ -154,7 +156,8 @@ void main(uint3 tid : SV_DispatchThreadID)
             const float3 P = worldFromDepth(uv, d);
 
             RayDesc rd;
-            rd.Origin = P;                      // 不自交地板靠 TMin（同 trace/烘焙），不靠沿法向抬原点
+            // 渲染相对点 → 冻结 TLAS 所在的 RT 原点空间（债-210）；方向量不加平移。
+            rd.Origin = sceneToRtSpace(P);      // 不自交地板靠 TMin（同 trace/烘焙），不靠沿法向抬原点
             rd.Direction = sunDir;              // 逐像素同一个方向 ⟹ 确定性是本 pass 的定义而非要求
             rd.TMin = kNeeTMin;
             rd.TMax = push.tMax;

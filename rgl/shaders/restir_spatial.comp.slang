@@ -144,6 +144,8 @@
 //     ⚠ 12 号此前**空着**（邻居表的号是上一刀指定的 13，描述符按**变量名**烘，号不连续不报错）；
 //       2026-11-11 这一刀把 metalrough 放进那个空号，**没有**改邻居表的 13。
 //       改号要连 `tests/test_compute_bindings.cppm` 的 `want` 表一起改。
+//  22 / 35 = sceneHeader / rtgiParams（`sceneToRtSpace` 的 ddgiShift，债-210；Basic 不追射线，
+//            但 Jacobian / target 仍要把渲染空间接收面搬到样本所在的 RT 空间）。
 //
 // ⚠ 输入是 temporal 的输出而**不是** init 的：本段合并的是"已经过时域复用"的那一份候选，
 //   与规格 §6.1 的 pass 顺序（temporal → spatial）一致。本臂 M=0 时两者逐位相同
@@ -153,7 +155,7 @@
 import rtgi_hemi;   // hashU / u01（确定性随机数，与 init/temporal 同哈希不同偏移，不撞流）
 import restir_gi;   // reservoir 代数 + Jacobian + 表面匹配 + 元数据契约
 import restir_gi_offsets;  // RestirNeighborOffset（binding 13 那张表的元素契约，布局两侧同源）
-import scene;       // worldFromDepth(22) / octDecode / readSceneEyePos
+import scene;       // worldFromDepth(22) / octDecode / readSceneEyePos + sceneToRtSpace(35)
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -430,7 +432,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     RestirGiStream stream = {};
     bool selectedSky = restirGiUnpackSkyFlag(selfMeta);
     float selectedTargetPdf = restirGiTargetPdf(self.hit.point, self.est.incidence,
-        self.hit.facing, selectedSky, cur.pos, cur.nrm, viewDir, cur.material);
+        self.hit.facing, selectedSky, sceneToRtSpace(cur.pos), cur.nrm, viewDir, cur.material);
     stream.PushNormalized(self, selectedTargetPdf, 0.5);
     const uint selfM = self.est.pooled;
 
@@ -497,7 +499,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   退化（两侧至少一侧背对样本 / 恰切向 / 非有限）时三个字段都返回 **0**，被下面的
         //   `restirGiKeepJacobian`（两条带 `[1/9, 9]` 都不含 0）丢弃，
         //   而不是返回 1 把"测度比算不出来"当成"测度比是 1"。
-        RestirGiJacobian j = restirGiJacobian(cur.pos, ns.pos, r.hit.point, r.hit.facing);
+        // 样本 r.hit.point 住 RT 空间，两个接收面（本像素 / 邻居）住渲染空间 ⟹ 都搬一次
+        // （债-210，空间契约 → restir_gi.slang 文件头）；距离/朝向是平移不变量，两侧同搬等价。
+        RestirGiJacobian j = restirGiJacobian(sceneToRtSpace(cur.pos), sceneToRtSpace(ns.pos),
+            r.hit.point, r.hit.facing);
         if (!restirGiKeepJacobian(j))
             continue;
 
@@ -510,7 +515,7 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   那是第二个偏置，而画面照动、不报错、VVL 照静默。
         //   （邻居的 `ns.material` 只喂给上面那条**材质相似判据**，两个用途别混。）
         const float targetNew = restirGiTargetPdf(r.hit.point, r.est.incidence, r.hit.facing, sky,
-            cur.pos, cur.nrm, viewDir, cur.material);
+            sceneToRtSpace(cur.pos), cur.nrm, viewDir, cur.material);
         r.est.weight *= j.value;
         cached |= 1u << i;
         if (stream.PushNormalized(r, targetNew, u01(hashU(salt + i + 29u))))
@@ -550,7 +555,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         //   是真拿不到：历史图只有几何），而是"两处各写一份材质来源 = 两条 pass 的接受率
         //   不可比"，而可比性是这一整段论证的地基。台账 → docs/restir_standard_adoption.md §2。
         const float ps = restirGiTargetPdf(stream.acc.hit.point, stream.acc.est.incidence,
-            stream.acc.hit.facing, selectedSky, ns.pos, ns.nrm, viewDir, cur.material);
+            stream.acc.hit.facing, selectedSky, sceneToRtSpace(ns.pos), ns.nrm, viewDir,
+            cur.material);
         if (selected == int(i))
             pi = ps;
         piSum += ps * float(r.est.pooled);

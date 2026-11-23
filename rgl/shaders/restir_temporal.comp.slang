@@ -159,6 +159,7 @@
 import rtgi_hemi;   // hashU / u01（确定性随机数，与 init 同一个哈希、不同偏移，不撞流）
 import restir_gi;   // reservoir 代数 + 三件时域 helper + 存储/元数据契约
 import scene;       // worldFromDepth(22) / octDecode / readTaaPrevViewProj + mulM(30) / readSceneEyePos
+                    // + sceneToRtSpace(35)：只有与 RT 样本混算的接收面才搬，重投影仍吃渲染空间
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -192,6 +193,7 @@ struct RestirTemporalPush
 //   17..18 = gbuffer_albedo / gbuffer_metalrough（target 的材质，2026-11-11 加）
 //   19 = **历史** primary 接收面的材质（`(albedo.rgb, 12+12 bit packed metallic/roughness)`，
 //        2026-11-12 加；通道契约 → `restir_gi.slang` 的「primary 接收面的三张图」段）
+//  22 / 30 / 35 = sceneHeader / sceneTaa / rtgiParams（`sceneToRtSpace` 的 ddgiShift，债-210）。
 // 节点体只映射 SPV 真声明的那些（先例 = `RtgiUpsample` / `restir_resolve` 那两段注释）。
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
 [[vk::binding(1, 0)]] Texture2D<float2> g_normal;
@@ -630,8 +632,11 @@ bool acceptHistory(inout HistoryCandidate hc, const TemporalSurface cur, uint hi
     uint ageLimit)
 {
     // ① Jacobian（两条失配轴：距离比 / 朝向比，各自的界见 `restir_gi.slang` 那四枚常量）。
-    RestirGiJacobian j =
-        restirGiJacobian(cur.pos, hc.surface.pos, hc.r.hit.point, hc.r.hit.facing);
+    // 样本 `hc.r.hit.point` 住 RT 空间（TLAS 命中点跨帧冻结）；两个接收面来自 surface 历史
+    // （渲染空间）⟹ 进 Jacobian 前都过 sceneToRtSpace，纯平移不变量两侧同搬一次（债-210）。
+    // ⚠ 重投影（reprojectToHalf）仍吃渲染空间 cur0.pos，两件事互不混。
+    RestirGiJacobian j = restirGiJacobian(sceneToRtSpace(cur.pos),
+        sceneToRtSpace(hc.surface.pos), hc.r.hit.point, hc.r.hit.facing);
     if (!restirGiKeepJacobian(j))
         return false;
     // ② M 截断 + 变老。窗长 0 ⟹ M 归零 ⟹ `risWeight = t̂·weight·0 = 0` ⟹ 历史**权重**为 0
@@ -698,7 +703,7 @@ TemporalResult temporalResample(uint3 tid)
     // fresh 分支的 target：在**本像素这个接收面**上算（`cur` 是 init 刚写的、已归一化的
     // reservoir，它的 t̂ 也是同一个函数在同一个面 + 同一份材质上算的 ⟹ 两处**逐位相同**）。
     float selectedTargetPdf = restirGiTargetPdf(cur.hit.point, cur.est.incidence, cur.hit.facing,
-        selectedSky, cur0.pos, cur0.nrm, viewDir, cur0.material);
+        selectedSky, sceneToRtSpace(cur0.pos), cur0.nrm, viewDir, cur0.material);
     stream.PushNormalized(cur, selectedTargetPdf, 0.5);
     const uint freshM = cur.est.pooled;
 
@@ -735,7 +740,8 @@ TemporalResult temporalResample(uint3 tid)
             // 历史样本在**当前**接收面上的 target（现算，🔴 不改写 `est.incidence`；材质也吃**当前**
             // 那份 `cur0.material`，理由见上面 `viewDir` 那段）。
             const float targetNew = restirGiTargetPdf(hc.r.hit.point, hc.r.est.incidence,
-                hc.r.hit.facing, hc.sky, cur0.pos, cur0.nrm, viewDir, cur0.material);
+                hc.r.hit.facing, hc.sky, sceneToRtSpace(cur0.pos), cur0.nrm, viewDir,
+                cur0.material);
             selectedPrevious = stream.PushNormalized(hc.r, targetNew, u01(hashU(salt + 6u)));
             if (selectedPrevious)
             {
@@ -772,7 +778,8 @@ TemporalResult temporalResample(uint3 tid)
         //   静态机位下历史面 == 当前面，这一处与旧写法逐位等价（判据 1 覆盖的就是这一档）。
         const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);
         const float temporalP = restirGiTargetPdf(stream.acc.hit.point, stream.acc.est.incidence,
-            stream.acc.hit.facing, selectedSky, hist.pos, hist.nrm, histViewDir, hist.material);
+            stream.acc.hit.facing, selectedSky, sceneToRtSpace(hist.pos), hist.nrm, histViewDir,
+            hist.material);
         pi = selectedPrevious ? temporalP : pi;
         piSum += temporalP * float(histM);
     }

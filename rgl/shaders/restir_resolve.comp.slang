@@ -150,7 +150,8 @@
 // `:decorate_rtgi` 头注释那两条臂）。所以尾存在时 `rtgi_trace` 不可能当写者。
 //
 // 换成 `restir_resolve` 之后**一个字节都不用多追**：final 那一步为了 final visibility 已经拿着
-// 被选中样本的世界位置，`length(reservoir.hit.point − P)` 就是同一个距离（本刀之前它只在
+// 被选中样本的世界位置，`length(reservoir.hit.point − P_rt)` 就是同一个距离（P_rt = P 搬进
+// 样本所在的 RT 空间，债-210；本刀之前它只在
 // `splitSpecular` 那一支里算过一次，见文件末尾）。语义差异也说清：trace 的 t 是"这条射线打到哪"，
 // 本 pass 交的是"**RIS 选中的那条**候选打到哪"—— 对下游（NRD 把 `.w` 读成"这一格 L 来自多远"）
 // 后者才是对的口径，前者是逐候选的、还要再平均一次才能用。
@@ -180,10 +181,13 @@
 //      🔴 与 15 同形：SPV 无条件声明，`push.splitTail == 0` 时**一次都不写**，节点体把描述符
 //         **别名**到 `rtgi_fixed2` 的 storage 槽。存在理由（为什么不能让 `g_out2` 继续装矩）
 //         → `kRtgiFixedVarianceName` 声明处与 `docs/denoiser_replay_plan.md` §4。
+//  22 / 35 = sceneHeader / rtgiParams（`sceneToRtSpace`：visibility 阴影射线起点 + final 方向
+//            的接收面搬到样本所在的 RT 空间，债-210；V/N 是方向量，不搬）。
 
 import restir_gi;   // RestirGiReservoir / restirGiUnpack / restirGiShade / restirGiFinalReflectedRadiance / restirGiIsValid
 import rtgi_nrd_shape;  // nrdNormHitDist（REBLUR 的命中距离归一化，单一来源）
 import scene;       // worldFromDepth（binding 22 头区）+ octDecode + readSceneEyePos（GGX 的 V）
+                    // + sceneToRtSpace（binding 35；与 RT 样本混算时才搬接收面）
 import rtgi_units;  // toRadiance（E→L 的唯一换算点）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
@@ -367,6 +371,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float2 uv = (float2(gpix) + 0.5) / float2(float(push.fullW), float(push.fullH));
     const float3 N = octDecode(g_normal.Load(int3(gpix, 0)).xy);
     const float3 P = worldFromDepth(uv, d);
+    // 接收面 P 住渲染空间（V / sceneViewDepth 要它）；与 reservoir 的 RT 样本相减/作射线
+    // 起点时一律用 P_rt（债-210，空间契约 → restir_gi.slang 文件头）。
+    const float3 P_rt = sceneToRtSpace(P);
     // binding 6 = temporal 透传的元数据图：`.x` 方差、`.z` sky flag。
     const float4 meta = g_variance.Load(int3(px, 0));
     // 材质与 V（GGX 的两条新入参）。材质取**与 P/N 同一个纹素**（块左上），口径逐字同
@@ -394,7 +401,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     //   的位置。BRDF 对 radiance 线性，与"算完再乘"逐式等价，但规格是前者，照它写。
     float visibility = 1.0;
     RayDesc visRd;
-    if (restirGiSampleRay(P, reservoir.hit.point, reservoir.hit.facing, sky, kFinalVisTMin,
+    if (restirGiSampleRay(P_rt, reservoir.hit.point, reservoir.hit.facing, sky, kFinalVisTMin,
             push.tMax, visRd))
     {
         RayQuery<RAY_FLAG_NONE> vq;
@@ -418,9 +425,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     if (initialValid)
     {
         const float3 finalDir = restirGiSampleDir(
-            reservoir.hit.point, reservoir.hit.facing, sky, P);
+            reservoir.hit.point, reservoir.hit.facing, sky, P_rt);
         const float3 initialDir = restirGiSampleDir(
-            initial.hit.point, initial.hit.facing, initialSky, P);
+            initial.hit.point, initial.hit.facing, initialSky, P_rt);
         const RestirGiBrdfSplit finalTrue = restirGiBrdfSplit(N, V, finalDir, material);
         const RestirGiBrdfSplit initialTrue = restirGiBrdfSplit(N, V, initialDir, material);
         RestirGiMaterial roughMaterial = material;
@@ -453,14 +460,14 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (push.splitSpecular != 0u || push.splitTail != 0u)
         {
             const RestirGiBrdfSplit split = restirGiFinalReflectedSplit(
-                reservoir, visibility, sky, P, N, V, material);
+                reservoir, visibility, sky, P_rt, N, V, material);
             diffuseO = split.diffuse;
             specularO = split.specular;
             O = split.diffuse * diffuseScale + specularO;
         }
         else
         {
-            O = restirGiFinalReflectedRadiance(reservoir, visibility, sky, P, N, V, material);
+            O = restirGiFinalReflectedRadiance(reservoir, visibility, sky, P_rt, N, V, material);
             specularO = float3(0.0, 0.0, 0.0);
         }
     }
@@ -477,7 +484,8 @@ void main(uint3 tid : SV_DispatchThreadID)
         if (cosTheta > 0.0)
         {
             RayDesc rd;
-            rd.Origin = P;            // 不自交地板靠 TMin，不靠沿法向抬原点（逐字同 skynee）
+            rd.Origin = P_rt;         // 渲染相对点 → 冻结 TLAS 的 RT 空间（债-210）；
+                                      // 不自交地板靠 TMin，不靠沿法向抬原点（逐字同 skynee）
             rd.Direction = sunDir;    // 逐像素同一个方向 ⟹ 确定性是本项的定义而非要求
             rd.TMin = kNeeTMin;
             rd.TMax = push.tMax;
@@ -551,7 +559,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     // **必须**是同一个 `length(...)`，否则两条尾对撞时差里会掺进"两处算术不同"这一项。
     // 逐位性：`sky ? push.tMax : length(...)` 这个式子本身一字未动，只是求值点从门内移到门外。
     // 代价 = 门关档多算一次 `length`（每像素一次，无分支），换来的是两臂同一条距离。
-    const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P);
+    // 命中距离 = RT 样本 − RT 接收面（债-210；混用渲染空间 P 会偏一个 ddgiShift）。
+    const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P_rt);
     // P1 第三处写点：`.x` = 米制、`.gba` = 0（半分辨率 RGBA16F；写四格是为了与另外两张输出同形，
     // 而不是留两格未定义）。天空/未命中已经在两处早退里写同一枚哨兵。
     if (push.outHitDist != 0u)

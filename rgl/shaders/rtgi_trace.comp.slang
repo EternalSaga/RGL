@@ -52,6 +52,7 @@
 //   5 = `RWTexture2D<float4>` 输出 `rtgi_signal`（半分辨率 RGBA16F，STORAGE usage）
 //   6 = `RtgiSkyBaseFace` 天空基面表（`rtgi.bake.skybase`，两级查表第一级）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
 //
 // 🔴 **6 号是本刀对任务单的偏离**：任务单推荐「把 `skyCellOf` 抽成 `rtgi_probe_grid.slang` 的共享
 // 纯函数给两家用」（而非在 trace 里抄第二份查表），而那张两级查表**必须**有基面表才能保持与
@@ -65,6 +66,7 @@
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（2026-11-08 抽给两条生产链共用的叶子模块）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
+                         // + sceneToRtSpace（射线起点搬进 TLAS 空间，binding 35）
 import rtgi_signal_grid;  // 信号网格 ↔ 渲染网格的换算本体（倍数不在本文件写死）
 
 /// push constant（compute-push 反射管线提取，C++ 侧 = compute_push_types_generated 同名 struct）。
@@ -175,7 +177,8 @@ void main(uint3 tid : SV_DispatchThreadID)
     for (uint r = 0u; r < kRaysPerPixel; ++r)
     {
         RayDesc rd;
-        rd.Origin = P;                    // 不自交地板靠 TMin（同烘焙），不靠沿法向抬原点
+        // 渲染相对点 → 冻结 TLAS 所在的 RT 原点空间（债-210）；方向量不加平移。
+        rd.Origin = sceneToRtSpace(P);    // 不自交地板靠 TMin（同烘焙），不靠沿法向抬原点
         rd.Direction = cosineHemiDir(N, pixelIndex,
             push.frameIndex * kRaysPerPixel + r);
         rd.TMin = kTraceTMin;

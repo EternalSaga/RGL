@@ -15,6 +15,30 @@
 // 所以通道号只住在本文件，两个消费者一律走 `restirGiPackPoint / PackFacing / PackIncidence`
 // 与 `restirGiUnpack`。
 //
+// ## 空间契约（债-210，2026-11-23；全族必须一致，逐站点对账）
+//
+// 两套坐标各住一处，**只在混算的那一侧转换**，转换函数唯一 = `scene.slang::sceneToRtSpace`：
+//  · **射线几何与 reservoir 样本位置住 RT 空间**（启动期冻结的 `rtOrigin`）：`rd.Origin`、
+//    `rd.Origin + T·dir` 的 TLAS 命中点、天空假点 `P_rt + dir·tMax` 全在这个空间。TLAS 实例
+//    矩阵就住这里，所以射线起点不搬会随相机平移整片滑走；命中样本天然是 RT 空间。
+//  · **primary 接收面（surface0/1/2 的 `RestirGiSurface::pos`）保持渲染相对空间**：它来自
+//    `worldFromDepth`，而 `sceneViewDepth` / `prevViewProj` 重投影 / `readSceneEyePos` 的视线
+//    方向全是渲染空间口径。重投影那件事绝不吃 RT 点（两种空间两帧原点不同）。
+//  · 本文件的纯函数（`restirGiSampleDir` / `restirGiJacobian` / `restirGiTargetPdf` /
+//    `restirGiSampleRay` / `restirGiFinal*`）约定 **samplePos 与 receiverPos 同空间**；调用点
+//    传进来的接收面是渲染空间的，所以调用前必须过 `sceneToRtSpace(receiverPos)` 把接收面搬到
+//    RT，再与 reservoir 里的 RT 样本相减。方向/距离是纯平移不变量，两侧同搬一次结果不变。
+//
+// 存/取站点逐点清单（每个存点一个取点，禁止跨空间直连）：
+//  ① init `rd.Origin` = `sceneToRtSpace(P)`；② init 天空假点 = `rd.Origin + dir·tMax`（RT）、
+//     命中点 `rd.Origin + dir·T`（RT）；③ init `stream.Push(hitPos, …)` 存 RT 样本；
+//  ④ init 写 `g_outSurfacePos` = **渲染空间** P（surface 历史，不搬）；
+//  ⑤ temporal `historySurfaceAt` / `currentSurfaceAt` 读渲染空间 surface（重投影照旧）；
+//  ⑥ temporal/spatial 的 Jacobian / target 取样本时把 receiver 过 `sceneToRtSpace`；
+//  ⑦ resolve 的 visibility 射线 / final 方向取样本时同样把 P 过 `sceneToRtSpace`；
+//  ⑧ spatial 不追射线，只做上面的 ⑥（Basic 档）。本文件保持纯数学、不 import scene，
+//     否则所有 import 它的 pass（含 DI 族）都会被动声明 binding 35。
+//
 // ## 单位契约（本文件存在的最重要理由，读这段再读代码）
 //
 // 🔴 **2026-11-11 这一刀起：本链的线上数据产品是「出射 radiance」**，口径 = 规格 §3.4 的
@@ -827,13 +851,13 @@ struct RestirGiJacobian
 /// 从一个接收面换算到另一个，而 `weightSum = 1/p` 必须**带 sr**这个乘法才成立。p 取无量纲
 /// `cos` 时，这一乘就失去承接者（文件头「为什么密度必须是真立体角密度」那条是这件事的唯一论述处）。
 ///
-/// @param currentPrimaryPos 当前帧主表面点（新接收面）
-/// @param prevPrimaryPos    上一帧主表面点（旧接收面）。🔴 第 2.5 段起它**读自上一帧 G-buffer
+/// @param currentPrimaryPos 当前帧主表面点（新接收面），🔴 RT 空间（调用点过 `sceneToRtSpace`）
+/// @param prevPrimaryPos    上一帧主表面点（旧接收面，同样过 `sceneToRtSpace`）。🔴 第 2.5 段起它**读自上一帧 G-buffer
 ///                          历史**（`restir_temporal.comp.slang::historySurfaceAt`），不再是
 ///                          "当前 G-buffer 在重投影像素处"那个近似 —— 后者让 J 拿到的是同一块
 ///                          表面的另一个点，`J·pr ≠ 1` 的偏置以 83% 权重压进来（读数留档
 ///                          → 那份文件头）。
-/// @param samplePos         reservoir 里的次级表面点
+/// @param samplePos         reservoir 里的次级表面点（**RT 空间**，TLAS 命中点）
 /// @param sampleNormal      次级表面法向（天空样本存的是 `-dir`，见 `restirGiSkyDir`）
 /// @return 两因子 + 合成值。**退化时三个字段全 0**：退化 = 至少一侧的 cos ≤ 0（该接收面在样本
 ///         法向的**背面**或恰在切平面里）/ 任何一步算出 NaN 或 Inf，与规格 §3.2「J 非有限
@@ -933,9 +957,10 @@ float3 restirGiSkyDir(float3 storedNormal)
 /// 这条函数是「方向」这一件事的**唯一**出口：余弦（`restirGiSamplePdf`）、target
 /// （`restirGiTargetPdf`）、final（`restirGiBrdfReflectedRadiance`）三条都从它取方向，
 /// 于是"哪一侧把天空样本当成了有限距离的点"这种错在结构上写不出来。
-/// @param samplePos 样本的世界位置（天空时不参与方向计算，方向来自存储法向）
+/// @param samplePos 样本的 **RT 空间**位置（TLAS 命中点；天空时不参与方向，方向来自存储法向）
 /// @param storedNormal reservoir 的 `hit.facing`（天空 = −dir，几何 = 命中面法向）
 /// @param sky 该样本是不是天空方向（元数据图 `.z`）
+/// @param primaryPos 接收面位置，🔴 **必须与 samplePos 同空间**（调用点过 `sceneToRtSpace`，债-210）
 float3 restirGiSampleDir(float3 samplePos, float3 storedNormal, bool sky, float3 primaryPos)
 {
     return sky ? restirGiSkyDir(storedNormal)
@@ -1070,6 +1095,9 @@ bool restirGiSameReceiverSurface(float3 ourNormal, float3 theirNormal, float our
 //  ③ **退化区间返回 false**（样本几乎就在接收面上，没有可追的区间）：调用点把它读成
 //    "可见"。写成"追一根 TMax < TMin 的射线"在 SPIR-V 里是未定义行为，不是"追不到"。
 //
+// 🔴 空间契约（债-210）：`P` 与 `samplePos` **都必须是 RT 空间**的点。samplePos 来自 TLAS
+//   命中（天然 RT），调用点的接收面 P 本来是渲染空间，必须先过 `sceneToRtSpace(P)` 再传进来；
+//   否则 `samplePos − P` 混两个空间，射线起点也偏一个 ddgiShift（相机一动整片错）。
 // @param tMin 自交地板（两条 pass 传同一个 1mm，见各自文件头）
 // @param tMax 天空样本的远界（🔴 必须与 init 建那条样本时用的 tMax 同一个值，装配层给）
 // @return false = 退化，没有可追的区间（调用点按可见处理）

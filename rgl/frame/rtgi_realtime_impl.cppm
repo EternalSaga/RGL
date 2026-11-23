@@ -72,8 +72,9 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 			"实时 trace 复用烘焙持有的 TLAS/颜色表/天空表，烘焙不在场则本 pass 无从装配）");
 
 	// ── ③ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真声明的 8 条。`import scene` 还声明了 27/28/29/30/31/32/35 六枚 ConstantBuffer，
-	// 但未被引用即被死代码消除（实测 spirv-dis 只有 0..6 + 22）⟹ 不给它们烘 mapping
+	// 只映射 SPV 真声明的 9 条（0..6 + sceneHeader(22) + rtgiParams(35)）。债-210：本 shader
+	// 的射线起点过 `sceneToRtSpace`，35 真被引用；`import scene` 随带的 27/28/29/30/31/32
+	// 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
 	// （先例逐字 = gpu_cull_impl 的"scene.slang 随 import 带进来的其余声明未被引用、不进 SPV"）。
 	// 🔴 `g_skyCells` 绑哪张表 = 烘焙那**一次**划分判据（`skyNee.enabled`）单点决定：
 	//  · 门开且确有集中亮源 → 绑 **B-only 表**（A 格的 meanRGB 已被零掉）——trace 的余弦采样因此
@@ -92,6 +93,7 @@ RtgiRealtime::RtgiRealtime(DeviceContext& device, Resources& resources,
 		{"g_out", HeapSlot{outSlot}},
 		{"g_skyBase", HeapSlot{slots->skyBase}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_trace.comp.spv", bindings,
@@ -193,9 +195,10 @@ RtgiSkyNee::RtgiSkyNee(DeviceContext& device, Resources& resources, RenderTarget
 	tMax = kRtgiTraceTMaxPlaceholder;
 
 	// ── ④ shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真引用的 6 条（g_tlas / g_signal / g_depth / g_normal / g_out / sceneHeader）。
-	// `import scene` 还声明了 27/28/29/30/31/32/35 等 ConstantBuffer，未被引用即被死代码消除
-	// ⟹ 不给它们烘 mapping（逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
+	// 只映射 SPV 真引用的 7 条（g_tlas / g_signal / g_depth / g_normal / g_out / sceneHeader /
+	// rtgiParams）。债-210：A 格阴影射线的起点过 `sceneToRtSpace`，35 真被引用；`import scene`
+	// 还声明的 27/28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
+	// （逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_tlas", HeapSlot{slots->tlas}},
 		{"g_signal", HeapSlot{signalTarget->sampled}},
@@ -203,6 +206,7 @@ RtgiSkyNee::RtgiSkyNee(DeviceContext& device, Resources& resources, RenderTarget
 		{"g_normal", HeapSlot{normalSlot}},
 		{"g_out", HeapSlot{neeTarget->storage}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/rtgi_skynee.comp.spv", bindings,

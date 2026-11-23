@@ -227,8 +227,9 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		kRestirSurfaceImageNames);
 
 	// ── shader object：binding **变量名** → 堆槽（号查构建期接口表，不手抄）──
-	// 只映射 SPV 真引用的 17 条（g_tlas..g_outSurfaceMat + sceneHeader）。`import scene` 还声明了
-	// 27/28/29/30/31/32/35 等 ConstantBuffer，未被引用即被死代码消除 ⟹ 不给它们烘 mapping
+	// 只映射 SPV 真引用的 18 条（g_tlas..g_outSurfaceMat + sceneHeader + rtgiParams）。债-210：
+	// 候选射线起点过 `sceneToRtSpace`、天空假点也在 RT 空间，35 真被引用。`import scene` 还声明
+	// 的 27/28/29/30/31/32 未被引用即被死代码消除 ⟹ 不给它们烘 mapping
 	// （逐字同 `RtgiRealtime` 那段，理由与实测口径在那边）。
 	// ── 天空表绑哪一张：门 `rtgi.sky_nee` 的启动期判定（第 5 刀起本臂也吃这条划分）──
 	//  · `skyNee.enabled` = 门开**且**确有集中亮源 → 绑 **B-only 表**（A 格 meanRGB 已被零掉）
@@ -261,6 +262,7 @@ RtgiRestirInit::RtgiRestirInit(DeviceContext& device, Resources& resources,
 		{"g_albedo", HeapSlot{albedoSlot}},
 		{"g_metalrough", HeapSlot{metalroughSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_init.comp.spv", bindings,
@@ -384,9 +386,10 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 	momentsSlot = momentsAux.storage;
 
 	// ── shader object ──
-	// 只映射 SPV 真声明的 7 条。⚠ 本 shader **没有** `sceneHeader`：它不重建世界点、不解法向
-	// （色度已在 reservoir.radiance 里，不需要方向），连 `import scene` 都没有
-	// ⟹ 反射里没有 ConstantBuffer 要消（先例 = `RtgiUpsample` 那段"只映射 SPV 真声明的 4 条"）。
+	// 只映射 SPV 真声明的 19 条（0..16 + sceneHeader(22) + rtgiParams(35)）。⚠ 旧注释这里说
+	// "本 shader 没有 sceneHeader / 只有 7 条"是过期的：final 要重建 P、旋转相机时 final
+	// visibility 与 A 格阴影射线的起点必须过 `sceneToRtSpace`（债-210）⟹ 22/35 都真被引用。
+	// `import scene` 随带的 24/27/28/29/30/31/32 未被引用即被死代码消除，不烘 mapping。
 	// A 格 → push 标量的**唯一**映射点（对照臂的 `RtgiSkyNee` 吃同一个函数）。
 	sun = skyNeeSunPayload(skyNee);
 	// 🔴 g_normal / g_tlas / sceneHeader **恒绑**，不按 `skyNee.enabled` 分叉。理由：
@@ -421,6 +424,7 @@ RtgiRestirResolve::RtgiRestirResolve(DeviceContext& device, Resources& resources
 		{"g_initial2", HeapSlot{initialSampled[2]}},
 		{"g_initialMeta", HeapSlot{initialSampled[3]}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_resolve.comp.spv", bindings,
@@ -556,15 +560,17 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		kRestirTemporalImageNames);
 
 	// ── shader object ──
-	// 只映射 SPV 真声明的 21 条（`spirv-dis restir_temporal.comp.spv` 的 Binding 清单）。
+	// 只映射 SPV 真声明的 22 条（`spirv-dis restir_temporal.comp.spv` 的 Binding 清单）。
 	// 🔴 2026-11-14 起这里**没有** `g_tlas`：Basic 档一根射线都不追，那枚 TLAS 在 SPV 里是
 	//   纯死资源（shader 侧的声明也一起删了，见 `restir_temporal.comp.slang` 的绑定面注释）。
 	// 🔴 本 shader **同时**吃 sceneHeader(22) 与 sceneTaa(30)：前者是 `worldFromDepth` 的
 	// skyInvVP（重建当前/重投影处的世界点），后者是 `readTaaPrevViewProj`（重投影本体）。
 	// 与 `RtgiRealtime` 的 temporal 是同一份 TAA 区 ⟹ 两条链吃的 prevViewProj 逐字相同，
 	// A/B 差里不会混进「重投影矩阵换了」。
-	// ⚠ `import scene` 还声明了 24/27/28/29/31/32/35 等 ConstantBuffer，未被引用即被死代码
+	// ⚠ `import scene` 还声明了 24/27/28/29/31/32 等 ConstantBuffer，未被引用即被死代码
 	//   消除 ⟹ 不给它们烘 mapping（理由与实测口径逐字同 `RtgiRealtime` 那段）。
+	// 🔴 35 号 rtgiParams 债-210 起真被引用（Jacobian / target 把渲染空间接收面搬进样本所在的
+	//   RT 空间），必须映射；重投影仍吃 30 号 prevViewProj，两件事不混。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_depth", HeapSlot{depthSlot}},
 		{"g_normal", HeapSlot{normalSlot}},
@@ -588,6 +594,7 @@ RtgiRestirTemporal::RtgiRestirTemporal(DeviceContext& device, Resources& resourc
 		{"g_metalrough", HeapSlot{metalroughSlot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
 		{"sceneTaa", HeapSlot{sceneData.taaSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_temporal.comp.spv", bindings,
@@ -713,10 +720,11 @@ RtgiRestirSpatial::RtgiRestirSpatial(DeviceContext& device, Resources& resources
 	neighborOffsets = createRestirNeighborOffsetTable(device, resources);
 
 	// ── shader object ──
-	// 只映射 SPV 真声明的 15 条（`spirv-dis restir_spatial.comp.spv` 的 Binding 清单）。
+	// 只映射 SPV 真声明的 16 条（`spirv-dis restir_spatial.comp.spv` 的 Binding 清单）。
 	// 🔴 **没有 sceneTaa(30)**：本段不重投影（同帧邻居不需要上一帧矩阵），SPV 里只有
-	//   sceneHeader(22)。多映射一条没声明的描述符 = VVL 报布局不符（先例 = resolve 那段
-	//   "只映射 SPV 真声明的 7 条"）。
+	//   sceneHeader(22) + rtgiParams(35)。35 债-210 起真被引用（Jacobian / target 把渲染空间
+	//   接收面搬进样本所在的 RT 空间）。多映射一条没声明的描述符 = VVL 报布局不符
+	//   （先例 = resolve 那段"只映射 SPV 真声明的 19 条"）。
 	const std::vector<std::pair<std::string_view, RGL::HeapSlot>> bindings{
 		{"g_depth", HeapSlot{depthSlot}},
 		{"g_normal", HeapSlot{normalSlot}},
@@ -734,6 +742,7 @@ RtgiRestirSpatial::RtgiRestirSpatial(DeviceContext& device, Resources& resources
 		{"g_tlas", HeapSlot{slots.tlas}},
 		{"g_neighborOffsets", HeapSlot{neighborOffsets.slot}},
 		{"sceneHeader", HeapSlot{sceneData.headerSlot()}},
+		{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}},
 	};
 	shader.emplace(makeMappedCompute(device.getDevice(),
 		"generated_shaders/restir_spatial.comp.spv", bindings,

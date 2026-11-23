@@ -3810,7 +3810,9 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 🔴 visibility 必须**喂进** final（参数位），而不是乘在 final 的结果上、更不是干脆没乘。
 	// 判"作为实参出现在那一条调用里"这个形状：`restirGiFinalReflectedRadiance(reservoir, visibility, ...)`。
 	CHECK(resolve.find("restirGiFinalReflectedSplit(") != std::string::npos);
-	CHECK(resolve.find("reservoir, visibility, sky, P, N, V, material)") != std::string::npos);
+	// 债-210：final 的接收面传的是 P_rt = sceneToRtSpace(P)（与 RT 样本同空间），不是渲染空间 P。
+	CHECK(resolve.find("reservoir, visibility, sky, P_rt, N, V, material)") != std::string::npos);
+	CHECK(resolve.find("const float3 P_rt = sceneToRtSpace(P);") != std::string::npos);
 	// 反向半边：A 格那一项**也要过 BRDF**（本 pass 的产物是出射 radiance，消费者不再乘）。
 	// 写成 `O += toRadiance(E)` = 那一格少乘一个 BRDF，而画面照动、不报错。
 	CHECK(resolve.find("const RestirGiBrdfSplit sunBrdf = restirGiBrdfSplit(N, V, sunDir, material);")
@@ -3824,7 +3826,8 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	// 域错了的症状 = σ_l 系统性偏小 = 该混的没混掉，数值上只表现为"糊/噪比例不对"，
 	// 分不开"滤波器本来就这样" ⟹ 只能在源码上逐字钉。
 	CHECK(init.find("restirGiVarAccum(variance, outgoingSample)") != std::string::npos);
-	CHECK(init.find("const float3 sampleDir = restirGiSampleDir(hitPos, hitNrm, !hitGeometry, P);")
+	// 债-210：hitPos 是 RT 空间的 TLAS 命中点，接收面也必须先搬进 RT 空间（P_rt）。
+	CHECK(init.find("const float3 sampleDir = restirGiSampleDir(hitPos, hitNrm, !hitGeometry, P_rt);")
 		!= std::string::npos);
 	CHECK(init.find(
 		"const float3 outgoingSample = restirGiBrdfTimesNoL(N, V, sampleDir, material) * L;")
@@ -3846,7 +3849,7 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(init.find("stream.Push(hitPos, hitNrm, L, pdf, targetPdf, random)")
 		!= std::string::npos);
 	CHECK(init.find("stream.Push(hitPos, hitNrm, L * pdf, pdf") == std::string::npos);
-	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P, N, V,")
+	CHECK(init.find("restirGiTargetPdf(hitPos, L, hitNrm, !hitGeometry, P_rt, N, V,")
 		!= std::string::npos);
 	// 🔴 反向半边（本刀新增）：target 的**旧六参形态**（没有 V、没有 material）不许回来。
 	// 它编译得过吗？编不过——但"改调用点去迁就旧签名"编得过，而那条判据就是这里：
@@ -4135,7 +4138,10 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find(
 		"const float3 histViewDir = normalize(readSceneEyePos() - hist.pos);")
 		!= std::string::npos);
-	CHECK(temporal.find("hist.nrm, histViewDir, hist.material)") != std::string::npos);
+	// 债-210：历史接收面来自 surface 图（渲染空间），进 target 前过 sceneToRtSpace；
+	// 视线方向仍从渲染空间 hist.pos 算（两件事不混）。
+	CHECK(temporal.find("sceneToRtSpace(hist.pos), hist.nrm, histViewDir,") != std::string::npos);
+	CHECK(temporal.find("hist.nrm, histViewDir, hist.material)") == std::string::npos);
 	CHECK(temporal.find("hist.nrm, viewDir, material)") == std::string::npos);
 
 	// ── 第 3 段：**同帧空间重采样**的算式必须逐字在那份文件里 ──────────────────────────────
@@ -7270,8 +7276,11 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	}
 	// 哨兵 = `push.tMax`（两处早退），且米制距离只算**一次**（提到 splitSpecular 之外，
 	// 两支共用同一个 length(...) —— 外部尾的归一化值与自研尾的米制值必须来自同一条算式）。
-	CHECK_MESSAGE(countAll(resolve, "sky ? push.tMax : length(reservoir.hit.point - P)") == 1,
+	// 债-210：RT 样本与渲染空间 P 相减会偏一个 ddgiShift，米制距离必须吃 P_rt。
+	CHECK_MESSAGE(countAll(resolve,
+		"sky ? push.tMax : length(reservoir.hit.point - P_rt)") == 1,
 		"hitDist 的算式不再是**唯一**一处（两支各算一份 = 两尾对撞时差里掺进算术之差）");
+	CHECK(resolve.find("length(reservoir.hit.point - P)") == std::string::npos);
 	CHECK_MESSAGE(countAll(resolve, "float4(push.tMax, 0.0, 0.0, 0.0)") == 2,
 		"天空 / 空 reservoir 两处早退不再写同一枚哨兵");
 	// ③④ pack 侧：读 `.x`、归一化走单一来源、视深是**线性**的那个（sceneViewDepth）。

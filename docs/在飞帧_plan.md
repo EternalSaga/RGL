@@ -419,12 +419,47 @@ VUID 当场炸，所以 shader 与 C++ 必须同改）。
 
 目检：菱形淡影消失（修后图与冷启动图肉眼一致）。
 
-🔴 **同一个根因在别的射线消费者里还在**（DI 之外的 pre-existing 债）：`rtao.frag`、
-`restir_init/resolve/spatial`（含 `restir_gi.slang` 的样本可见性——它连 `samplePos − P` 都是
-两个空间混算）、`rtgi_trace.comp`、`rtgi_skynee.comp` 都是 `rd.Origin = P` 不过 `ddgiShift`。
-它们在 headless（机位 = 启动机位）下全部看不出来，窗口模式相机一动就会让 AO/GI 跟着漂。
-记账 **债-210**；修法与本条同形（一行换算 + 一条映射），但会动到出厂锚（AO/GI 在出厂图里），
-要连同三枚门关锚一起换代并走 SSIM 对照。
+### 3.3.6f 债-210 收尾：同一根因的**剩余消费者已扫**（2026-11-23）
+
+**范围与约定**：`rtao.frag`（AO 起点 = `sceneToRtSpace(P) + N·lift`）、`rtgi_trace.comp` /
+`rtgi_skynee.comp`（起点过 `sceneToRtSpace(P)`）、ReSTIR 四条 pass + `restir_gi.slang`。
+ReSTIR 的**空间约定**写进 `restir_gi.slang` 文件头并逐站点对账：射线几何与 reservoir 样本
+位置住 RT 空间（TLAS 命中点天然在此，天空假点 = `P_rt + dir·tMax`）；primary 接收面
+（surface0/1/2）保持渲染空间（`sceneViewDepth` / `prevViewProj` 重投影要它）；纯函数在取样本
+时把接收面过 `sceneToRtSpace` 再相减——`restirGiSampleRay` / `SampleDir` / `Jacobian` /
+`TargetPdf` / `Final*` 的 receiverPos 全部吃 RT 点。这样修的不只是 `rd.Origin`：样本可见性、
+天空方向、Jacobian 测度比、final MIS 的 BRDF 与 `hitDist = |sample − P_rt|` 同时回到一个空间。
+七枚 SPV（rtao + trace + skynee + restir 四条 + init）都新增 binding 35，C++ 绑定表逐条补
+`{"rtgiParams", HeapSlot{sceneData.rtgiSlot()}}`（rtao 本来就由 `fillSceneRegionSlots` 恒带）。
+
+**读数**（全部 headless，bistro 出厂场景，`ao.mode=rtao` / `ao.strength=0.5` 经启动日志确证；
+`rtgi.di=false` 隔离 DI；第 1800 帧钉帧；相机从配置机位 (110,75,105) 分 30 步平移 +3m 到
+(113,75,105)，对照臂以该机位冷启动。`imgqa meandiff` 亮区 = B 的最亮 5%；控制组两次冷启动
+逐位相同）：
+
+| 档 | 全图平均 Δ | 亮区平均 Δ | diffstruct 差分像素 | \|Δ\| p90 |
+|---|---|---|---|---|
+| 修前：会话内移机位 vs 冷启动 | **+5.00%** | −0.01% | 228542（24.80%） | 0.122 |
+| 修后：同一对 | **−0.00%** | 0.00% | 300（0.03%） | 0.0024 |
+| 控制 ①：两次冷启动同机位（修前 / 修后） | 0.00% / 0.00% | 0.00% / 0.00% | 0 / 0 | — |
+| 控制 ②：同会话同机位隔 600 帧（修前 / 修后） | −0.00% / −0.00% | 0.00% / 0.00% | — | — |
+
+修后核心臂的 300 个差分像素就是「会话内移动 + 冷启动」残余的 TAA 历史差，与噪声地板同量级；
+修前的 24.8% 全幅差是 AO 随相机滑走的直接证据。采集脚本 `/tmp/opencode/ps_bistro_headless.py`
+（单进程串行、每臂后 `pkill -x rgl` 并确认 0），原始读数 `/tmp/opencode/pre_readings.txt` /
+`post_readings.txt`，启动日志 `/tmp/opencode/ps_bh_{pre,post}_*.log`。
+
+**出厂锚没有换代——上一版文档在这里的猜测被实测推翻**：`--start-frame 64` 的
+sha256 前 16 位修前/修后同为 `649ede97e5f6d2f7`。原因是出厂 bistro 的启动日志
+「TLAS/光栅对账」明写渲染原点 == RT 原点 == (110,75,105)，`ddgiShift` 恰为 0，
+`p + 0` 逐位等于 `p`；所以这七枚 SPV 的改动在出厂图上构造性地是 no-op，
+不需要换锚、也不需要 `just regress ab` 的 SSIM 换代证据。
+
+**判过但决定不改**（启动期烘焙类）：`rt_gt_*.trace.slang`、`rt_gt_sky.trace.slang`、
+`rtgi_probe*.comp.slang`、`rtgi_surface_probe.comp.slang`、`ddgi_relocate.comp.slang` 的
+起点来自 CPU 传的记录（`r.origin*` / `p`）或 `centerRt`，C++ 装配层已用 `toRelative(·, rtOrigin)`
+搬进 RT 空间，不再过 `sceneToRtSpace`（否则会重复平移）；`ddgi_trace.comp` / 接触阴影 rt 档 /
+`point_shadow` 上一轮已经改对，保持原样。
 
 ⚠ `light_swing_repro.lua` 是这条复现用的**固定机位版**（相机 = 用户抓 bug 时那台），
 不是新激励场景；验收仍用 `light_swing` / `light_orbit_static*`。

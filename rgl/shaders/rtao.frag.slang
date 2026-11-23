@@ -48,6 +48,8 @@
 //       号与来源都在 `scene.slang` 里，本文件不抄偏移；C++ 侧 `fillSceneRegionSlots` 恒带
 //       binding 31 的堆槽，SPV 不声明时由批 M 过滤自动裁掉（本文件声明了它，故真占一条）。
 //       ⚠ 借的是 SSR 那**颗球**，不是 SSR 的任何调参系数（`ssr` 块的旋钮一个都不读）。
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）。
+//       C++ 侧 `fillSceneRegionSlots` 恒带 binding 35 的堆槽，批 M 按 SPV 真声明保留。
 //
 // 🔴 6 号是本通道对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，rtao 通道要多一条
 // `gbuffer_normal` 的 sampleRead（否则采样一张从未被转到 SHADER_READ_ONLY 的图 = VVL 报错）。
@@ -56,6 +58,7 @@
 
 import scene;  // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法线解码单一来源）
                 // + readAoStrength（施加强度，0 = 逐位旁路）+ readSsrParams().x（尺度锚点，binding 31）
+                // + sceneToRtSpace（射线起点搬进 TLAS 空间，binding 35）
 
 [[vk::binding(4, 0)]] Texture2D<float> depthTex;
 [[vk::binding(5, 0)]] SamplerState pointSampler;
@@ -199,7 +202,10 @@ float main(AoInput input) : SV_Target
     const float sceneRadius = readSsrParams().x;
     const float tRange = kAoTRangeRadii * sceneRadius;
     const float tFloor = tRange * kAoTMinFraction;
-    const float3 origin = P + N * (kAoLiftRadii * sceneRadius);
+    // 🔴 P 住渲染相对空间，而本 pass 追的是启动期那枚冻结在 rtOrigin 的 TLAS
+    // （债-210）：起点必须先过 sceneToRtSpace，否则相机一离开启动机位，AO 的遮蔽
+    // 图整体跟着相机滑一个「渲染原点 − RT 原点」。N 是方向量，平移不变，不加。
+    const float3 origin = sceneToRtSpace(P) + N * (kAoLiftRadii * sceneRadius);
 
     // 二值命中计数：命中 = 该方向在 tRange 内有几何 ⟹ 遮蔽。出口翻成**可见度**
     // （1 = 通透），与 ao.frag 同一条语义（写成遮蔽量会被 tonemap 当乘数把开阔处压成黑）。
