@@ -741,8 +741,12 @@ buffer、不建克隆条目、图里没有这条 pass。
 `updateRigidMotions` 按帧号纯函数重算，不累加）；骨骼姿态由 `animation.speed=0` 冻结在 t=0
 ⟹ 形变速度恒 0、每个顶点世界位移相同。新场景档 `configs/scenes/rigid_fox.lua` 与 anim_fox
 同资产同机位，只多这一条 motion。旧场景缺该键 = 不挂组件 = 逐位不变。
-**没有做方案 (b)**（泛化 prepass 到"矩阵变化的非蒙皮槽"）：激励需要单实体平移，(a) 已经提供，
-(b) 还要额外检测矩阵变化并扩 draw 过滤，收益不抵改动面。
+**没有做方案 (b)**（泛化 prepass 到「矩阵变化的非蒙皮槽」）：本轮激励用单实体平移，(a) 已经够，
+(b) 还要额外检测矩阵变化并扩 draw 过滤。🔴 **这是一个真实缺口，不是「可选优化」**：现在
+`replayVelocitySkinnedPass` 按 `objectSkins[slot].jointCount > 0` 过滤（`vkrenderer_draws.cppm:189`），
+所以**被刚性搬动的非蒙皮对象**（物理球、脚本挪的箱子、以后带动画但没骨骼的资产）**仍然只有相机速度**
+⟹ TAA/FSR/NRD 在它们身上照样拖影。记账 **债-212**；重开条件 = 用户在窗口里看到「非骨骼的动东西拖影」
+（最省的重开激励 = 给 `proc_wall` / 盒子一条 `motion` 键，闭式 oracle 与容差推导这条链直接复用）。
 
 **对象掩膜**：`/shotburst {"attachment":"object_id","start_frame":64}`，按 `id=1`（Fox，
 `objectIndex+1`）取 26726 px；非动画区域 = 其余像素（地面 id=2 + 背景 id=0）。
