@@ -1274,10 +1274,10 @@ FSR / DI / AO / 接触阴影全无关（见上表）。
 多远"：Walk ≈ 1 cm/帧（贴在 1 cm 容差边界）、物理球远大于它 ⟹ 历史可能被全拒 = 把腿白换成角色
 身上的 GI 噪声。必须量完再算结案。
 
-**装置**：`halo7_movcost_capture.py`（端口 8911–8914、headless、只按自己 PID 收尸），
+**装置**：一次性脚本 halo7_movcost_capture.py（在 /tmp/opencode 下，端口 8911–8914、headless、只按自己 PID 收尸），
 `rtgi_diffuse_full` + `object_id` 两张附件各一次 48 帧 burst、**同绝对帧同机位同场景**；
 修前 = `kRestirHistorySamePointTexels=1e9`（判据恒不触发的等价代理，腿框 A=197.5 与提交前逐位同），
-修后 = k=0.5。统计 = `halo7_movcost_analyze.py`，口径照 `halo5_flicker.py`（bytes 域 Rec.709 luma），
+修后 = k=0.5。统计 = 一次性脚本 halo7_movcost_analyze.py，口径照 halo5_flicker.py（bytes 域 Rec.709 luma），
 "掩膜内" = object_id 选目标 id（狐狸 id=1 / 动态球 id=2），相邻帧差取相邻两帧掩膜交集、
 p99/块 max 取全序列掩膜交集。落盘 `build/rgl/screenshots/MOVCOST_{pre,post}_*`。
 
