@@ -3980,8 +3980,18 @@ TEST_CASE("restir gi 源树契约：π 出处 / 共享采样 / 绑定面") {
 	CHECK(temporal.find("uint  historyWindow;") != std::string::npos);          // push 字段
 	CHECK(temporal.find(", uint historyWindow,") != std::string::npos);         // 形参
 	CHECK(temporal.find("uint ageLimit)") != std::string::npos);               // age 上限形参
-	CHECK(temporal.find("acceptHistory(hc, cur0, push.historyWindow, ageLimit)")
+	// 2026-11-24：调用点不再直接透传 `push.historyWindow`，而是先按**逐像素重投影位移**
+	// 选 `pixelWindow`（≥1 px 时压到 1，否则用 push 的全局窗）。两条都钉：push 的值仍进入
+	// 选择算式；进 acceptHistory 的是选择结果。少前者 = 配置没生效，少后者 = 逐像素窗没接。
+	CHECK(temporal.find("min(push.historyWindow, kRestirPixelMotionWindow)")
 		!= std::string::npos);
+	CHECK(temporal.find("acceptHistory(hc, cur0, pixelWindow, ageLimit)")
+		!= std::string::npos);
+	CHECK(temporal.find("kRestirPixelMotionWindow = 1u") != std::string::npos);
+	// 2026-11-24 第二输入：逐像素深度相对变化（halo2 的中心像素屏幕位移 <1 px 但仍糊）。
+	// 两条都钉：常量在场 + 它真的进了 `pixelMoving` 的判据（少后一条 = 常量没接线）。
+	CHECK(temporal.find("kRestirPixelDepthRelWindow = 0.002f") != std::string::npos);
+	CHECK(temporal.find("depthRel >= kRestirPixelDepthRelWindow") != std::string::npos);
 	CHECK(temporal.find("++hc.r.est.tenure") != std::string::npos);
 	CHECK(temporal.find("kMaxReservoirAge = 30u") != std::string::npos);
 	CHECK(temporal.find("ageLimit") != std::string::npos);

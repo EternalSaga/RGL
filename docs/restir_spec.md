@@ -1334,6 +1334,8 @@ spatial 的 `neighborCount` / `neighborRadius` / 两枚阈值 / `biasCorrectionM
 | 34 | delta 灯 target 的 `/ solidAnglePdf` 分母 | 规格 §1.1 把 DI 的 target 写成 `luminance(BRDF·cos·sample) / solidAnglePdf`（§4.1 的 `MISBlend` 收尾同样除 `lightSolidAnglePdf`）；而 §2.6 已把 delta 灯（点光 / 方向光）的 `solidAnglePdf` 钉成 **1** | 本仓只送 delta 灯：三条构造路径（`diSamplePointLight` / `diSampleDirectionalLight` / initial 里的 `selectedSample`）都把 `solidAnglePdf` 写成 `1.0`，`diLightTargetPdf` 因此**不除**这个分母——该字段在算术里一次都不读（`x / 1.0` 与 `x` 逐位等价） | **等价**（分母按 §2.6 恒为 1，所以"不写那次除法"不是偏离）。⚠ 接**面光**（`solidAnglePdf` 由灯面立体角给）时必须恢复 `/ max(solidAnglePdf, 1e-8)`；恢复点写在 `diLightTargetPdf` 的头注释里，字段本身就是那条锚 | `rtgi_di_light.slang::diLightTargetPdf`、`rtgi_di_initial.comp.slang` |
 | 35 | 两条链的选中判据（比较符） | 规格 §1.2：`u · (W + w_i) < w_i` 用**严格小于**，两条链同一条规定 ⟹ 边界相等**不换**样本（零权重候选既不进累加器、也不把已选中的样本换掉；唯一可达的并列点是 `w_i = 0 ∧ u = 0`） | GI 的 `RestirGiStream::Push` / `PushNormalized` 与 DI 的 `DiReservoirStream::Absorb` 是同一条式子（乘完再比：`random · W < w_i`），边界相等都不换样本。GI 侧 2026-11-14 之前写的是 `≤`，本轮统一到 `<`，§1.2 随之只留一条规定 | **一致**（登记这一行是为了留住"为什么必须是严格小于"的理由与判据，不是登记偏离） | `restir_gi.slang::RestirGiStream`、`rtgi_di_reservoir.slang::DiReservoirStream::Absorb`；判据 = `tests/test_restir_gi_algebra.cppm` 的「Combine 边界并列」+ Make `pdf=0` / `pdf<0` 三条用例（改回 `<=` 实测红 27 条断言） |
 
+| 36 | 逐像素历史窗（本仓自定，2026-11-24） | 规格 §3.2 只给全局 M 上限；参考实现没有逐像素启发式 | 每个像素用**屏幕位移 ≥0.25 px** 或 **`|ΔviewZ|/viewZ ≥0.002`** 时把 M 压到 1，否则用全局窗（静止 = 8）。参考 uv 取块左上全分辨率纹素中心（与 `samePointTol` 同源） | **多余机制（保留）**：全局 rh1 会把静止像素历史一起压短、静态锚会变；本仓读数 wallhalo2 9.62→1.47、精确帧 60 静态锚与默认逐位相同 `1f451ec5…`；删它要接受推拉墙面光晕 | `restir_temporal.comp.slang::kRestirPixelMotionWindowPx` / `kRestirPixelDepthRelWindow`；读数 → `docs/在飞帧_plan.md` §4.2.12 |
+
 ---
 
 ## 10. 输入 / 输出对照表（施工图）

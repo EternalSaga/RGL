@@ -137,6 +137,9 @@ NVIDIA 卡）都可能翻盘。**别把「默认是 5090」当常量**；每次�
 - 离屏验证（隐藏窗 + RPC，不截屏）：NVIDIA 5090、同机位 HDR vs SDR，`/shot` 的
   mean 79.757/79.786、p50 57.67/57.67、p95 227.33/227.33、mean\|Δ\|=**0.276 LSB**、p99=2。
   启动日志现场：`HDR metadata: scRGB ...` + `tonemap: HDR scRGB variant ... selected`。
+- **用户目检（2026-11-24）**：窗口 HDR 已基本正常，不再灰蒙蒙一片；剩余是亮度/对比的**调参**，
+  不是输出变换缺失。调参入口 = metadata 的 1000/400 与 shader 的 203/80 常量（改它们要同步
+  `vk_hdr_metadata.cppm` 与 `tonemap.frag.slang`）。
 - 复现 HDR 状态：
 
 ```bash

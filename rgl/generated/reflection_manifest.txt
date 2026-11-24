@@ -65,7 +65,7 @@ dcc66a91f3405bc1f89ae06eea9ad90d19bb13d3  rgl/shaders/rtgi_di_initial.comp.slang
 31fdb665a845b9ebf592097b5f690a88efdc9286  rgl/shaders/rtgi_di_final.comp.slang
 aa35584ef3cc03e986825aecf2373dc3a511d4ce  rgl/shaders/restir_init.comp.slang
 822c8be451e4e9c6b885dd46a41fca9fc355d410  rgl/shaders/restir_resolve.comp.slang
-584ab8a2600f248ea66050b230effccb3aa7bf8b  rgl/shaders/restir_temporal.comp.slang
+2339c07a0f287a69b4af7051cdd8acd04c4cb629  rgl/shaders/restir_temporal.comp.slang
 16d2b7115bdb191b6610024838067509ca158cf6  rgl/shaders/restir_spatial.comp.slang
 e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
 53f32219c65a6d41a30536d72cad31309b90b388  rgl/shaders/ao.frag.slang
@@ -167,7 +167,7 @@ dcc66a91f3405bc1f89ae06eea9ad90d19bb13d3  rgl/shaders/rtgi_di_initial.comp.slang
 31fdb665a845b9ebf592097b5f690a88efdc9286  rgl/shaders/rtgi_di_final.comp.slang
 aa35584ef3cc03e986825aecf2373dc3a511d4ce  rgl/shaders/restir_init.comp.slang
 822c8be451e4e9c6b885dd46a41fca9fc355d410  rgl/shaders/restir_resolve.comp.slang
-584ab8a2600f248ea66050b230effccb3aa7bf8b  rgl/shaders/restir_temporal.comp.slang
+2339c07a0f287a69b4af7051cdd8acd04c4cb629  rgl/shaders/restir_temporal.comp.slang
 16d2b7115bdb191b6610024838067509ca158cf6  rgl/shaders/restir_spatial.comp.slang
 e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
 53f32219c65a6d41a30536d72cad31309b90b388  rgl/shaders/ao.frag.slang
@@ -290,7 +290,7 @@ cb5b0325508591111b0bf1dda03c9a78ef1fdab4  rgl/shaders/restir_gi.slang
 aa35584ef3cc03e986825aecf2373dc3a511d4ce  rgl/shaders/restir_init.comp.slang
 822c8be451e4e9c6b885dd46a41fca9fc355d410  rgl/shaders/restir_resolve.comp.slang
 16d2b7115bdb191b6610024838067509ca158cf6  rgl/shaders/restir_spatial.comp.slang
-584ab8a2600f248ea66050b230effccb3aa7bf8b  rgl/shaders/restir_temporal.comp.slang
+2339c07a0f287a69b4af7051cdd8acd04c4cb629  rgl/shaders/restir_temporal.comp.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
 fc46dec3963d12e01172d5df4ca31e30b5ce19e6  rgl/shaders/rtao.frag.slang
 7eb903a9e8e1751f1f973fdfd550c25d04ddc05a  rgl/shaders/rtgi.slang
@@ -392,7 +392,7 @@ cb5b0325508591111b0bf1dda03c9a78ef1fdab4  rgl/shaders/restir_gi.slang
 aa35584ef3cc03e986825aecf2373dc3a511d4ce  rgl/shaders/restir_init.comp.slang
 822c8be451e4e9c6b885dd46a41fca9fc355d410  rgl/shaders/restir_resolve.comp.slang
 16d2b7115bdb191b6610024838067509ca158cf6  rgl/shaders/restir_spatial.comp.slang
-584ab8a2600f248ea66050b230effccb3aa7bf8b  rgl/shaders/restir_temporal.comp.slang
+2339c07a0f287a69b4af7051cdd8acd04c4cb629  rgl/shaders/restir_temporal.comp.slang
 ae4798b0c9c31e3cf40cc05b77382b09078049e1  rgl/shaders/rt_gt_sky.slang
 fc46dec3963d12e01172d5df4ca31e30b5ce19e6  rgl/shaders/rtao.frag.slang
 7eb903a9e8e1751f1f973fdfd550c25d04ddc05a  rgl/shaders/rtgi.slang
@@ -477,7 +477,7 @@ dcc66a91f3405bc1f89ae06eea9ad90d19bb13d3  rgl/shaders/rtgi_di_initial.comp.slang
 31fdb665a845b9ebf592097b5f690a88efdc9286  rgl/shaders/rtgi_di_final.comp.slang
 aa35584ef3cc03e986825aecf2373dc3a511d4ce  rgl/shaders/restir_init.comp.slang
 822c8be451e4e9c6b885dd46a41fca9fc355d410  rgl/shaders/restir_resolve.comp.slang
-584ab8a2600f248ea66050b230effccb3aa7bf8b  rgl/shaders/restir_temporal.comp.slang
+2339c07a0f287a69b4af7051cdd8acd04c4cb629  rgl/shaders/restir_temporal.comp.slang
 16d2b7115bdb191b6610024838067509ca158cf6  rgl/shaders/restir_spatial.comp.slang
 e6d97f4113c2520a0fe0b5eb08d511e3a4012ab9  rgl/shaders/stream_fanout.comp.slang
 53f32219c65a6d41a30536d72cad31309b90b388  rgl/shaders/ao.frag.slang

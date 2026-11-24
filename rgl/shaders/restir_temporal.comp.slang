@@ -258,6 +258,17 @@ static const float kDepthThreshold = 0.1;
 /// 敏感度：kTexels = 1（采纳）vs 2 各测一次，读数见 §4.2.9 收账段。
 static const float kRestirHistorySamePointTexels = 0.5;
 
+/// 逐像素运动窗（2026-11-24 原型）：本像素的重投影位移 ≥ 本值时，把 M 上限压到 1。
+/// 为什么不是全帧一个窗：wallhalo 速度扫描（0.005→0.667 m/帧）显示光晕从 ≈1.6 px/帧
+/// 开始抬头，而同一帧里远处墙面只有亚像素位移；全帧窗会把远处也一起压短（拿噪声换光晕），
+/// 逐像素窗只压真正在动的像素。
+static const float kRestirPixelMotionWindowPx = 0.25f;
+/// 第二输入：**逐像素深度相对变化**。halo2（视深 ~23 m）实测：屏幕位移 <0.25 px 的中心
+/// 像素仍会被历史糊亮，而 `|ΔviewZ|/viewZ ≈ 0.7%`（0.1667 m/帧）。单看屏幕位移是全局参数
+/// 思维；深度项把「前向推进但屏幕几乎不动」的像素也纳入。静止机位两项都 0 ⟹ 仍保留 8。
+static const float kRestirPixelDepthRelWindow = 0.002f;
+static const uint kRestirPixelMotionWindow = 1u;
+
 // ── 年龄上限（= 规格 §5.2 的 `maxReservoirAge`）──────────────────────────────────────────
 // ⚠ 这里**没有** M 上限（maxHistoryLength）那枚常量：它是运行期值 `push.historyWindow`
 //   （配置 `rtgi.restir_history`），理由见上面 push 结构里那条。窗长的物理含义照旧：
@@ -394,6 +405,7 @@ TemporalSurface historySurfaceAt(int2 hp)
 struct Reprojection
 {
     int2  texel;          ///< 上一帧的半分辨率纹素（`neighborhoodUsable` 为假时是画外的无意义下标）
+    float2 prevUv;        ///< 上一帧的归一化屏幕坐标（逐像素运动窗用；与 texel 同一路投影）
     float prevViewDepth;  ///< 规格 §3.2 的 `expectedPrevViewDepth` = `prevViewProj · P` 的 `.w`
                           ///  （= 本点在**上一帧**的线性视深，与历史图里的 `sceneViewDepth` 同测度）
     bool  neighborhoodUsable;  ///< 落在画面内 ⟹ 可以拿 `texel` 当圆心展开邻域
@@ -414,6 +426,7 @@ Reprojection reprojectToHalf(float3 worldPos)
     const float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
     Reprojection r;
     r.prevViewDepth = prevClip.w;
+    r.prevUv = prevUv;
     r.depthRefUsable = prevClip.w > 0.0;
     r.neighborhoodUsable = r.depthRefUsable && prevUv.x >= 0.0 && prevUv.x <= 1.0
         && prevUv.y >= 0.0 && prevUv.y <= 1.0;
@@ -778,8 +791,19 @@ TemporalResult temporalResample(uint3 tid)
         const uint ageLimit = ageLimitAtPixel(px);
         HistoryCandidate hc;
         found = gatherHistory(px, reproj, discPhase, cur0, samePointTol, hc);
+        // 本像素重投影位移（全分辨率像素）：**与 samePointTol 同一个 curUv**（块左上全
+        // 分辨率纹素中心）。不要换半分辨率像素中心——cur0.pos 对应的是块左上点，两者差
+        // ~0.5 全像素，静止机位会被误判成运动、静态锚当场漂（2026-11-24 实测）。
+        const float pixelMotionPx = length((reproj.prevUv - curUv)
+            * float2(float(push.fullW), float(push.fullH)));
+        const float depthRel = abs(reproj.prevViewDepth - cur0.viewDepth)
+            / max(cur0.viewDepth, 1e-6);
+        const bool pixelMoving = pixelMotionPx >= kRestirPixelMotionWindowPx
+            || depthRel >= kRestirPixelDepthRelWindow;
+        const uint pixelWindow = pixelMoving
+            ? min(push.historyWindow, kRestirPixelMotionWindow) : push.historyWindow;
         if (found)
-            found = acceptHistory(hc, cur0, push.historyWindow, ageLimit);
+            found = acceptHistory(hc, cur0, pixelWindow, ageLimit);
         if (found)
         {
             histM = hc.r.est.pooled;
