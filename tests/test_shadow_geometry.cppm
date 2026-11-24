@@ -235,7 +235,7 @@ TEST_CASE("frustumBoundingSphere 覆盖性：8 角点必在球内（4 参真值�
 		INFO("i=" << i << " fov=" << pp.fovYDeg << " aspect=" << pp.aspect << " near=" << pp.nearZ
 				 << " far=" << pp.farZ);
 		REQUIRE(b.radius > 0.0f);
-		const glm::vec3 centerEye = glm::vec3(view * glm::vec4(b.center, 1.0f));
+		const glm::vec3 centerEye = glm::vec3(view * glm::vec4(glm::vec3(b.center), 1.0f));
 		const double tanHalf = std::tan(glm::radians(pp.fovYDeg) * 0.5);
 		for (const glm::vec3& corner :
 			testing::frustumCornersEye(pp.nearZ, pp.farZ, tanHalf, pp.aspect)) {
@@ -352,7 +352,7 @@ TEST_CASE("frustumBoundingSphere 极值参数：大 fov + 大 near/far 比不炸
 		const auto proj = makeProj({e.fovYDeg, e.aspect, e.nearZ, e.farZ});
 		const Bounds b = frustumBoundingSphere(view, proj);
 		REQUIRE(b.radius > 0.0f);
-		const glm::vec3 centerEye = glm::vec3(view * glm::vec4(b.center, 1.0f));
+		const glm::vec3 centerEye = glm::vec3(view * glm::vec4(glm::vec3(b.center), 1.0f));
 		const double tanHalf = std::tan(glm::radians(e.fovYDeg) * 0.5);
 		for (const glm::vec3& corner :
 			testing::frustumCornersEye(e.nearZ, e.farZ, tanHalf, e.aspect))
@@ -684,7 +684,7 @@ TEST_CASE("buildShadowVolume 覆盖性：投影体 AABB 沿光轴的支撑点必
 			const double t = static_cast<double>(v.tMin) + v.eyeOffset + 0.0;
 			(void)t;
 			// 直接用球心-锚定的等价式：corner 在盒内 ⟺ 其光轴坐标 ∈ [tMin,tMax]
-			const double axis = glm::dot(p - slice.center, d) - (v.tMin + v.eyeOffset);
+			const double axis = glm::dot(p - glm::vec3(slice.center), d) - (v.tMin + v.eyeOffset);
 			INFO(corner << " " << axis << " " << v.tMin << " " << v.tMax);
 			// 注意 buildShadowVolume 的吸附会把中心挪 ≤半 texel，故留 pad 余量
 			CHECK(axis >= v.tMin - 1e-2 * v.xyRadius);
@@ -710,7 +710,7 @@ TEST_CASE("buildShadowVolume support function：d.y<0 时远角必须 y 取 max�
 	const glm::vec3 far = supportPoint(tall, d);
 	INFO(far.x << " " << far.y << " " << far.z);
 	// 塔顶必须被盒装下：否则它整批被近平面裁掉（5a-8b 的实际后果）
-	const double towerTop = glm::dot(far - slice.center, d) - (v.tMin + v.eyeOffset);
+	const double towerTop = glm::dot(far - glm::vec3(slice.center), d) - (v.tMin + v.eyeOffset);
 	CHECK(towerTop <= v.tMax);
 	// 反向锚点：若实现误用 casterMin 当远角，tMax 会被 lo.y 支配 → 塔顶远超出
 	CHECK(towerTop > v.tMin);
@@ -732,7 +732,7 @@ TEST_CASE("buildShadowVolume d.y>0（太阳朝上）同样正确 —— support 
 	const Aabb box{glm::vec3{-4.0f, -3.0f, -5.0f}, glm::vec3{3.0f, 40.0f, 2.0f}};
 	const ShadowVolume v = buildShadowVolume(sunUp, slice, box.lo, box.hi, 1024, kNoOrigin);
 	const glm::vec3 d = glm::normalize(sunUp.direction);
-	const double top = glm::dot(supportPoint(box, d) - slice.center, d) - (v.tMin + v.eyeOffset);
+	const double top = glm::dot(supportPoint(box, d) - glm::vec3(slice.center), d) - (v.tMin + v.eyeOffset);
 	INFO(v.tMin << " " << v.tMax << " " << top);
 	CHECK(top <= v.tMax);
 	// 上下颠倒的塔：d.y>0 时"近"端是 lo.y 那一侧，盒的深度下界必须被它拉低
@@ -740,7 +740,7 @@ TEST_CASE("buildShadowVolume d.y>0（太阳朝上）同样正确 —— support 
 }
 
 TEST_CASE("buildShadowVolume：退化输入返回零半径体（谁都不进得来 = 明确的失败而非随机行为）") {
-	const Bounds zero{glm::vec3{0.0f}, 0.0f};
+	const Bounds zero{glm::dvec3{0.0}, 0.0f};
 	const ShadowVolume v = buildShadowVolume(kSunDown, zero, glm::vec3{-1.0f}, glm::vec3{1.0f}, 1024, kNoOrigin);
 	expectNear(v.xyRadius, 0.0, 0.0, 0.0);
 	expectNear(v.tMin, 0.0, 0.0, 0.0);
@@ -858,8 +858,8 @@ TEST_CASE("buildShadowVolume：texel 吸附世界锚定且真实发生（批 12.
 	// view 平移全额错开 0.147（≈420 倍容差）——旧版"同参调两次"检测不到这一形态。
 	const glm::dvec3 gA = snapGrid(glm::dvec3(sA.center));
 	const glm::dvec3 off = (s + u + d) * (0.45 * texel);
-	const Bounds c1{glm::vec3(gA + off), sA.radius};
-	const Bounds c2{glm::vec3(gA - off), sA.radius};
+	const Bounds c1{glm::dvec3(gA + off), sA.radius};
+	const Bounds c2{glm::dvec3(gA - off), sA.radius};
 	// 非退化 sanity：两路输入必须真的不同（否则本判据退化为旧版的同参自比）
 	REQUIRE(glm::length(c1.center - c2.center) > 1.0f * static_cast<float>(texel));
 	const ShadowVolume v1 = buildShadowVolume(kSunDown, c1, tower.lo, tower.hi, mapSize, kNoOrigin);
@@ -889,8 +889,8 @@ TEST_CASE("casterInShadowVolume：盒内显著物体必进（阳性锚点）") {
 	REQUIRE(v.xyRadius > 0.0f);
 	// 切片球心附近的物体（正对光轴中段）必进
 	INFO(v.xyRadius << " " << v.tMin << " " << v.tMax << " " << v.eyeOffset);
-	CHECK(casterInShadowVolume(v, slice.center, 1.0f));
-	CHECK(casterInShadowVolume(v, slice.center, v.xyRadius));
+	CHECK(casterInShadowVolume(v, glm::vec3(slice.center), 1.0f));
+	CHECK(casterInShadowVolume(v, glm::vec3(slice.center), v.xyRadius));
 }
 
 TEST_CASE("casterInShadowVolume：盒外远处物体必出（反向锚点，治『整体返回 true』）") {

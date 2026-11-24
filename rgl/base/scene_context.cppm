@@ -146,24 +146,34 @@ export struct SelectedObject {
  * 聚合进 SceneBounds 由 boundsSystem 完成（ecs.cppm）。
  */
 export struct Bounds {
-	glm::vec3 center{0.0f};
+	/**
+	 * 球心（2026-11-24 类型升 double，债-219）。
+	 * 🔴 空间由**生产点**决定，字段本身不带身份：`registerScene` 写绝对层；
+	 * `frustumBoundingSphere` 写**渲染相对层**（view 减过 RenderOrigin，`buildShadowVolume`
+	 * 再用 origin 把它抬回绝对层）——这正是债-219 要类型化的那类混用。
+	 * ⚠ 生产路径仍先收窄成 float 再落库、`buildShadowVolume` 也先回读成 float，是为了保住
+	 * 出厂逐位不变；数值上的 double 化是另一笔账，别把"字段是 double"读成"精度已经拿到"。
+	 */
+	glm::dvec3 center{0.0};
 	float radius{0.0f};
 	/** 默认构造：空球（center 原点，radius 0）。 */
 	Bounds() = default;
 	/**
 	 * 由球心与半径构造包围球。
-	 * @param c 球心
+	 * @param c 球心（空间由调用方决定；只有 float 时先显式收窄）
 	 * @param r 半径
 	 */
-	Bounds(glm::vec3 c, float r) : center(c), radius(r) {}
+	Bounds(glm::dvec3 c, float r) : center(c), radius(r) {}
 };
 
 /**
  * 场景内容聚合包围球（registry context，boundsSystem 每帧由全部 Bounds 组件 union 推导；
  * radius=0 = 空场景）。projectionSystem 据此自适应推导投影 near/far（ecs.cppm）。
+ *
+ * center 已升 double（2026-11-24，债-219）；union 仍按旧 float 路径算以保出厂逐位。
  */
 export struct SceneBounds {
-	glm::vec3 center{0.0f};
+	glm::dvec3 center{0.0};
 	float radius{0.0f};
 };
 
@@ -372,11 +382,11 @@ export inline Bounds frustumBoundingSphere(const glm::mat4& view, const glm::mat
 	// 半径恒 0 → 全体积单位阵 → 小物件阴影全灭（恒等阵伪影还姿态无关，把对拍指标全骗过）。
 	// 正确退化 = 正交（w 行非 −1）或反推 near/far 不成序（含 A=−1 除零 → far=∞ 被序判挡下）。
 	if (proj[2][3] != -1.0f || B >= 0.0 || A >= 0.0)
-		return Bounds{glm::vec3{0.0f}, 0.0f};
+		return Bounds{glm::dvec3{0.0}, 0.0f};
 	const double nearPlane = B / A;
 	const double farPlane = B / (1.0 + A);
 	if (!(farPlane > nearPlane) || !(nearPlane > 0.0))
-		return Bounds{glm::vec3{0.0f}, 0.0f};
+		return Bounds{glm::dvec3{0.0}, 0.0f};
 	return frustumBoundingSphere(view, proj, static_cast<float>(nearPlane),
 		static_cast<float>(farPlane));
 }
@@ -405,9 +415,9 @@ export inline Bounds frustumBoundingSphere(const glm::mat4& view, const glm::mat
 	float nearPlane, float farPlane) {
 	// 透视性判定仍看矩阵的 w 行（proj 的固有性质，与 near/far 反解无关）
 	if (proj[2][3] != -1.0f)
-		return Bounds{glm::vec3{0.0f}, 0.0f};
+		return Bounds{glm::dvec3{0.0}, 0.0f};
 	if (!(farPlane > nearPlane) || !(nearPlane > 0.0f))
-		return Bounds{glm::vec3{0.0f}, 0.0f};
+		return Bounds{glm::dvec3{0.0}, 0.0f};
 	const double n = nearPlane, f = farPlane;
 	const double tanHalf = 1.0 / static_cast<double>(proj[1][1]);
 	const double aspect = static_cast<double>(proj[1][1]) / static_cast<double>(proj[0][0]);
@@ -420,7 +430,8 @@ export inline Bounds frustumBoundingSphere(const glm::mat4& view, const glm::mat
 	// near/far 已是真值，这个余量不必再承担"盖反解相消误差"的职责。
 	const float radius = static_cast<float>(std::sqrt((f - zc) * (f - zc) + rf * rf) * 1.001);
 	const glm::vec4 center = glm::inverse(view) * glm::vec4(0.0f, 0.0f, static_cast<float>(-zc), 1.0f);
-	return Bounds{glm::vec3{center} / center.w, radius};
+	// 🔴 先按旧 float 式算、再无损升 double：字段升 double 不改出厂逐位（债-219 的类型半）。
+	return Bounds{glm::dvec3(glm::vec3{center} / center.w), radius};
 }
 
 /**
@@ -646,6 +657,10 @@ export inline ShadowVolume buildShadowVolume(const Light& light, const Bounds& s
 	const float r = slice.radius;
 	if (r <= 0.0f)
 		return ShadowVolume{glm::mat4{1.0f}, glm::mat4{1.0f}, 0.0f, 0.0f, 0.0f, 0.0f};
+	// Bounds::center 已升 double（债-219），但本函数的吸附与光空间盒仍按旧 float 路径算：
+	// centerF 是"升 double 前那份 vec3 球心"的精确回读（float→double→float 无损），
+	// 下面两分支的表达式因此与改前逐位相同。数值 double 化另开，别在这里顺手改算式。
+	const glm::vec3 centerF = glm::vec3(slice.center);
 	const glm::vec3 d = glm::normalize(light.direction);
 	const glm::vec3 up = (d.y > 0.99f || d.y < -0.99f) ? glm::vec3{0.0f, 0.0f, 1.0f}
 							   : glm::vec3{0.0f, 1.0f, 0.0f};
@@ -658,11 +673,11 @@ export inline ShadowVolume buildShadowVolume(const Light& light, const Bounds& s
 	// 与 motionWithOriginShift 的早退同形（−0.0 走原式也逐位正确，原式本就不含原点）。
 	if (origin.x == 0.0 && origin.y == 0.0 && origin.z == 0.0) {
 		// 三轴 round 到格点，位移 ≤ 半 texel（±pad r·0.02 远大于它，覆盖性不破）。
-		// 🔴 下面三行是**改动前的原式，逐字未动**（含 `slice.center` 直接取用、不做局部量）：
-		// 「门关逐位不变」这条判据钉的就是它，任何"顺手整理"都会让那条判据失去意义。
-		snappedCenter = slice.center + s * (std::round(glm::dot(slice.center, s) / texel) * texel - glm::dot(slice.center, s))
-			+ u * (std::round(glm::dot(slice.center, u) / texel) * texel - glm::dot(slice.center, u))
-			+ d * (std::round(glm::dot(slice.center, d) / texel) * texel - glm::dot(slice.center, d));
+		// 🔴 下面三行是**改动前的原式，逐字未动**（只把球心换成 `centerF` = 旧 float 球心的
+		// 精确回读）：「门关逐位不变」这条判据钉的就是它，任何"顺手整理"都会让那条判据失去意义。
+		snappedCenter = centerF + s * (std::round(glm::dot(centerF, s) / texel) * texel - glm::dot(centerF, s))
+			+ u * (std::round(glm::dot(centerF, u) / texel) * texel - glm::dot(centerF, u))
+			+ d * (std::round(glm::dot(centerF, d) / texel) * texel - glm::dot(centerF, d));
 	} else {
 		// 门开：三根光基轴**各**吸到格点、各减掉 dot(origin, a)（🔴 一根都不能漏——漏掉的那
 		// 一轴图集坐标仍随原点滑；主 agent 独立验红用的「只漏 d 轴」这条弱化变异实测红 4 条）。
@@ -676,7 +691,7 @@ export inline ShadowVolume buildShadowVolume(const Light& light, const Bounds& s
 		// float32 的 ULP = 0.0625 m = 123 个纹素 ⟹ float 域连「吸到哪条格线」都表示不出
 		// （落点硬界实测 double 0.483 / float 141.3 纹素 → tests/test_shadow_texel_absolute.cppm）。
 		const glm::dvec3 axes[3] = {glm::dvec3{s}, glm::dvec3{u}, glm::dvec3{d}};
-		const glm::dvec3 cAbs{glm::dvec3{slice.center} + origin};
+		const glm::dvec3 cAbs{glm::dvec3{centerF} + origin};
 		const double g = static_cast<double>(texel);
 		glm::dvec3 center{0.0, 0.0, 0.0};
 		for (const glm::dvec3& a : axes)

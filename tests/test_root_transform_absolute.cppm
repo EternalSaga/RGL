@@ -41,8 +41,9 @@ module;
  *     钉死；本文件只喂它精确的原点，故意不重复钉——重复一遍 = 多一个会漂的副本）
  *
  * ## 射程（不覆盖什么，如实报）
- *  - `Transform::world` 仍是 float、`Bounds::center` 仍是 `glm::vec3`：本批不动它们，本文件只
- *    钉「world 是 absolute 的收窄派生」这条既有契约，并把它们**各自还吞掉的精度**读成断言
+ *  - `Transform::world` 仍是 float；`Bounds::center` 字段已于 2026-11-24 升 `glm::dvec3`
+ *    （债-219），但生产路径仍先收窄 float。本文件只钉「world 是 absolute 的收窄派生」这条
+ *    既有契约，并把它们**各自还吞掉的精度**读成断言
  *    （两枚 1000000.3125f，改前改后都绿）。
  *  - 逐图元复合（`rootTransform · local`）住在 `registerScene`，它要 `Resources&` 才能调用
  *    （设备级），不在 `just test` 的无设备子集里；那条链由截图锚 + imgqa 仪器守

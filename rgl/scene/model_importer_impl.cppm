@@ -462,9 +462,11 @@ entt::entity registerScene(entt::registry& rg, const RGL::GltfModel& model,
 		rg.emplace<RigidMotion>(sceneRoot, RigidMotion{.deltaPerFrame = motionPerFrame,
 			.baseAbsolute = rootTf.absolute});
 	const float rootScale = glm::length(glm::vec3(glm::dvec3(rootTransform[0])));
-	// Bounds::center 仍是 `glm::vec3`（本批不动它的类型）：改的是「在哪一域乘」，不是它的分辨率。
-	const glm::vec3 boundsCenter = glm::vec3(rootTransform *
-		glm::dvec4(glm::dvec3(model.bounds.center), 1.0));
+	// Bounds::center 字段已升 double（2026-11-24，债-219）；但本行仍先收窄到 float 再落库，
+	// 保持出厂逐位不变（float→double 是无损上转）。数值 double 化会动 near/far 与阴影视图，
+	// 须重立截图锚，另开一刀。
+	const glm::dvec3 boundsCenter = glm::dvec3(glm::vec3(
+		rootTransform * glm::dvec4(glm::dvec3(model.bounds.center), 1.0)));
 	rg.emplace<Bounds>(sceneRoot, boundsCenter, model.bounds.radius * rootScale);
 
 	const size_t n = model.primitives.size();

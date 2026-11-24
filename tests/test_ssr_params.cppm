@@ -138,7 +138,7 @@ TEST_CASE("SSR 两个 vec4 字段布局：整块写、基址 + 手抄字段偏�
 	// 非退化输入：radius 取靶实测值量级；center **非零且各分量不同**——它不该出现在
 	// 任何字节里（center 混进上传区 = 第二真相源，变异②的判据前提）。
 	SceneBounds bounds;
-	bounds.center = glm::vec3(1.5f, -2.5f, 3.5f);
+	bounds.center = glm::dvec3(1.5, -2.5, 3.5);
 	bounds.radius = 31.064859f;
 	const SsrTuning tuning = distinctTuning();
 
@@ -168,7 +168,7 @@ TEST_CASE("SSR 两个 vec4 字段布局：整块写、基址 + 手抄字段偏�
 
 TEST_CASE("fillSsrParams：四个系数逐位落槽（批 15.1 参数面契约变更，接替原「yzw = 0」）") {
 	SceneBounds bounds;
-	bounds.center = glm::vec3(1.5f, -2.5f, 3.5f);
+	bounds.center = glm::dvec3(1.5, -2.5, 3.5);
 	bounds.radius = 31.064859f;
 	const SsrTuning tuning = distinctTuning();
 

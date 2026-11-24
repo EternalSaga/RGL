@@ -249,12 +249,17 @@ void animationSystem(entt::registry& rg, float dt, const RGL::AssetTable& assets
 SceneBounds unionSphere(const SceneBounds& a, const SceneBounds& b) {
 	if (a.radius == 0.0f) return b;
 	if (b.radius == 0.0f) return a;
-	const float d = glm::length(b.center - a.center);
+	// center 字段已升 double（债-219），但本函数仍按旧 float 路径算：先回读成 vec3，
+	// 公式与舍入和改前逐位相同；SceneBounds 里存的 dvec3 是那个 float 结果的无损上转。
+	// 数值上的 double 化是另一笔账（会动 near/far 的 float ULP，须重立截图锚）。
+	const glm::vec3 ac = glm::vec3(a.center);
+	const glm::vec3 bc = glm::vec3(b.center);
+	const float d = glm::length(bc - ac);
 	if (a.radius >= d + b.radius) return a;
 	if (b.radius >= d + a.radius) return b;
 	const float r = 0.5f * (a.radius + b.radius + d);
 	const float t = (d + r) > 0.0f ? a.radius / (d + r) : 0.0f;
-	return SceneBounds{a.center + (b.center - a.center) * t, r};
+	return SceneBounds{glm::dvec3(ac + (bc - ac) * t), r};
 }
 
 /**
@@ -296,17 +301,17 @@ void projectionSystem(entt::registry& rg) {
 	//（债-151 同族，2026-10-26）：`camera.position` 是绝对层 double，旧写法先把它收窄成
 	// float32 再减 `sceneBounds.center` ⟹ 一个几米长的距离被掺进 0.0625 m 的量化误差
 	//（|p| = 1e6 处 float32 的 ULP），而 near/far 正是要**贴着**场景包围球收的。
-	// ⚠ 本条只能修到「不再额外收窄」，修不到「绝对层真 double」：`Bounds::center` 本身就是
-	//   float 存的绝对层量（1e6 处同样 ULP 0.0625 m），把它的生产链 double 化 = 相对坐标计划
-	//   批 3 第二刀那笔没做的账，本批不做。
+	// ⚠ `SceneBounds::center` 字段已于 2026-11-24 升 double（债-219），但它的生产路径
+	//   （`registerScene` → `unionSphere`）仍先收窄 float 再落库 ⟹ 这里减的是"精确上转的
+	//   float 值"，不是真 double 世界坐标。数值 double 化会动 near/far 的 float ULP、
+	//   须重立截图锚，另开一刀；本条只保证距离运算本身不再额外收窄。
 	// 🔴 两项都是**绝对量**、rebase 根本不碰它们 ⟹ 开/关两态 near/far 逐位相同
 	// （裁决与凭据 → docs/相对坐标地基_plan.md §3 批 4「裁决一」；不许顺手减原点，
 	//  反向半边由 tests/test_view_light_rebase.cppm 的 near/far 不变性断言守着）。
 	float nearPlane = camera.nearPlane;
 	float farPlane = camera.farPlane;
 	if (sceneBounds.radius > 0.0f) {
-		const double dist = glm::length(
-			camera.position - glm::dvec3(sceneBounds.center));
+		const double dist = glm::length(camera.position - sceneBounds.center);
 		// 🔴 **下限 = 5 m，是旧世界物理值的 ×100**（2026-11-17 世界归一到米 + 实测修正，
 		//    `docs/world_units_plan.md` §6.3）。旧 1:100 微缩世界里 `0.05 单位` 的实际近平面
 		//    就是 **5 m**，而那一档的深度精度是整条 GI 链的调参基准；归一后先按"5 cm 本意"留

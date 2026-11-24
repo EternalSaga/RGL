@@ -328,7 +328,7 @@ TEST_CASE("🔴 projectionSystem 接线：view 吃**本帧刚生产的** RenderO
 	camera.position = glm::dvec3{1.0e6 + 0.1, -2.0e6 + 0.3, 3.0e6 + 0.7};
 	camera.mode = CameraMode::Fps;
 	auto& bounds = rg.ctx().emplace<SceneBounds>();
-	bounds.center = glm::vec3{0.0f, 0.0f, 0.0f};
+	bounds.center = glm::dvec3{0.0, 0.0, 0.0};
 	bounds.radius = 50.0f;  // 非空场景 = 自适应 near/far 分支生效
 	auto& viewProj = rg.ctx().emplace<ViewProjection>();
 	auto& origin = rg.ctx().emplace<RenderOrigin>();

@@ -147,7 +147,7 @@ void setFactoryPose(Rig& rig) {
 	rig.camera.position = glm::dvec3{1.1, 0.75, 1.05};
 	rig.camera.target = glm::dvec3{0.14, 0.12, 0.02};
 	rig.camera.mode = CameraMode::Trackball;
-	rig.bounds.center = glm::vec3{0.0f, 0.4f, 0.0f};
+	rig.bounds.center = glm::dvec3{0.0, 0.4, 0.0};
 	rig.bounds.radius = 0.9f;  // ⟹ 自适应 near/far 分支生效（与出厂实机同一形态）
 }
 
@@ -243,7 +243,7 @@ TEST_CASE("🔴 门开原点：非零 + 每分量落在 G 的格上 + == snapOri
 			const glm::dvec3 shift{1.0e6, 2.5e5, -7.5e5};
 			rig.camera.position += shift;
 			rig.camera.target += shift;
-			rig.bounds.center += glm::vec3{shift};
+			rig.bounds.center += glm::dvec3{shift};
 		}
 		rig.origin.enabled = true;
 		const glm::dvec3 desired = rig.camera.position;
@@ -284,7 +284,7 @@ TEST_CASE("🔴 门开的精度收益（不是「非零」就算数）：|camera
 	const glm::dvec3 shift{1.0e6, 2.5e5, -7.5e5};
 	rig.camera.position += shift;
 	rig.camera.target += shift;
-	rig.bounds.center += glm::vec3{shift};
+	rig.bounds.center += glm::dvec3{shift};
 	rig.origin.enabled = true;
 	const glm::dvec3 absolute = rig.camera.position;
 

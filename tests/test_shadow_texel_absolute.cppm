@@ -2,6 +2,10 @@ module;
 /**
  * test_shadow_texel_absolute —— 相对坐标批 5 第 0.5 刀：**只测量，零生产改动**
  *
+ * ⚠ 2026-11-24：`Bounds::center` 字段已升 `glm::dvec3`（债-219）。本文件以下所有
+ *    「center 是 float」都指**生产路径仍先收窄 float**（`registerScene` 那一行），
+ *    不是字段类型；判据与读数不变。
+ *
  * ## 本文件要回答的唯一问题
  * 把 `buildShadowVolume` 的 texel 吸附输入从**相对**切片球心换成**绝对**切片球心（下称 H3），
  * 能不能把「渲染原点每跨一格 → 四级阴影图集同时错位最多 0.4586 纹素」压到 0？
@@ -23,7 +27,7 @@ module;
  *
  * ## 🔴 口径：`|O| ≈ 1e6` 处必须换成「跨格」口径（本批跑出来的，不是先验设计的）
  * 上一刀的口径是「原点从 0 变成 O」。在出厂工作点那等价（0 = 门关态，就是要对比的对象）。
- * 但在 1e6 工作点，**门关态自己的切片球心 `Bounds::center` 是一个 float 存的 1e6 大数**
+ * 但在 1e6 工作点，**门关态自己的切片球心 `Bounds::center` 经生产路径收窄后是一个 float 存的 1e6 大数**
  * （ULP = 0.0625 m = 123 个最细级纹素）⟹ 「0 → O」量到的是**门关态的 float 缺陷**，
  * 不是 H3 的跳变（实测：H3-double 在该口径下读出 0.46 纹素 + 吸附项 123 纹素，全是假信号）。
  * ⟹ 测 3 与阈值推导改用**「原点从 O₁ 跨到 O₂ = O₁ + 一格」**这个口径 —— 它恰好也是
@@ -427,7 +431,7 @@ Frame buildFrame(const AbsoluteScene& scene, const glm::dvec3& origin, SnapMode 
 			continue;
 		}
 		glm::dvec3 qAbs;
-		const glm::vec3 center = snapCenter(ax, frame.slices[c].center, frame.texels[c], origin,
+		const glm::vec3 center = snapCenter(ax, glm::vec3(frame.slices[c].center), frame.texels[c], origin,
 		                                   mode, frame.hasQAbs ? &qAbs : nullptr);
 		if (frame.hasQAbs)
 			frame.qAbs[c] = qAbs;
@@ -1089,7 +1093,7 @@ TEST_CASE("🔴 测 1 的吸附项单独测：固定绝对球心、只换原点�
 	int checked = 0, bitwiseStable = 0;
 	for (int i = 0; i < 24; ++i) {
 		// 🔴 固定的量是**绝对**球心；每个原点对应的相对球心由它减出来（并落 float，
-		//    因为生产里 `Bounds::center` 就是 float —— 这一道收窄正是残余的唯一可能来源）
+		//    因为生产路径仍把 `Bounds::center` 收窄成 float —— 这一道收窄正是残余的唯一可能来源）
 		const glm::dvec3 cAbs{rng.uniform(-1.5, 1.5), rng.uniform(-0.5, 0.5), rng.uniform(-1.5, 1.5)};
 		const float texel = base.texels[static_cast<size_t>(i) % kActiveShadowCascades];
 		std::vector<glm::dvec3> qPerOrigin;
@@ -1205,7 +1209,7 @@ TEST_CASE("🔴 测 1 的比较算子有区分力：同帧逐位相同 / 注入�
 	const LightAxes ax = lightAxesOf(kSun);
 	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
 		const double g = static_cast<double>(base.texels[c]);
-		const glm::vec3 center0 = base.slices[c].center;
+		const glm::vec3 center0 = glm::vec3(base.slices[c].center);
 		const ShadowVolume v0 = buildVolumeFromCenter(ax, center0, base.slices[c].radius, cmin, cmax);
 		const ShadowVolume v1 =
 		    buildVolumeFromCenter(ax, center0 + ax.s * static_cast<float>(0.0005 * g),
@@ -1258,7 +1262,7 @@ TEST_CASE("🔴 测 2 姿态不变性：H3 的盒心逐位落在格点上且随�
 			const Frame f = yawPitchFrame(kFactoryScene, origin, SnapMode::AbsoluteDouble, yaw, pitch);
 			REQUIRE(f.hasQAbs);
 			glm::dvec3 q;
-			snapCenter(ax, f.slices[c].center, f.texels[c], origin, SnapMode::AbsoluteDouble, &q);
+			snapCenter(ax, glm::vec3(f.slices[c].center), f.texels[c], origin, SnapMode::AbsoluteDouble, &q);
 			// ① 逐位落在格点上（round 的像必是格点）
 			for (int a = 0; a < 3; ++a)
 				CHECK(std::round(q[a] / g) * g == q[a]);
@@ -1306,7 +1310,7 @@ TEST_CASE("🔴 测 2 姿态不变性：H3 的盒心逐位落在格点上且随�
 		for (const auto& [yaw, pitch] : perturbations) {
 			const Frame f = yawPitchFrame(kFactoryScene, origin, SnapMode::NoSnap, yaw, pitch);
 			glm::dvec3 q;
-			snapCenter(ax, f.slices[c].center, f.texels[c], origin, SnapMode::NoSnap, &q);
+			snapCenter(ax, glm::vec3(f.slices[c].center), f.texels[c], origin, SnapMode::NoSnap, &q);
 			raw.push_back(q);
 			for (int a = 0; a < 3; ++a)
 				if (std::round(q[a] / g) * g != q[a])
@@ -1337,7 +1341,8 @@ TEST_CASE("🔴 测 2 姿态不变性：H3 的盒心逐位落在格点上且随�
  * H3 就做不到，批 5 的依赖要重排（往「绝对层本来就该是 double」上追，即批 3 第二刀那笔账）。
  *
  * 🔴 口径 = **原点跨一格**（O₁ → O₁ + G·x̂），不是「0 → O」。理由见文件头：门关态自己的
- * `Bounds::center` 是一个 float 存的 1e6 大数，「0 → O」量到的是那个缺陷而不是 H3。
+ * 生产路径把 `Bounds::center` 收窄成 float，在 1e6 处是一个 ULP=0.0625 m 的大数；
+ * 「0 → O」量到的是那个缺陷而不是 H3。
  * 本用例把两种口径都跑出来，好让读者看见差别本身（读数 ④）。
  */
 TEST_CASE("🔴 测 3 精度前提：|O| ≈ 1e6 下 H3 的 double 形态跨格仍成立、float 形态彻底崩") {
@@ -1447,7 +1452,7 @@ TEST_CASE("🔴 测 3 精度前提：|O| ≈ 1e6 下 H3 的 double 形态跨格�
 	MESSAGE("【读数】口径陷阱对照：同一个 H3-double 用「0 → O」口径读出最大有效错位 = "
 	        << hdClosedCaliber.maxEffective << " 纹素、吸附项残余 = "
 	        << hdClosedCaliber.snapResidual << " 个纹素 —— 全部来自门关态的 "
-	        << "Bounds::center 是 float 存的 1e6 大数（ULP = 0.0625 m），不是 H3 的跳变");
+	        << "生产路径把 Bounds::center 收窄成 float，1e6 处 ULP = 0.0625 m，不是 H3 的跳变");
 	CHECK(hdClosedCaliber.snapResidual > 1.0);  // 门关态球心精度不够的直接读数
 }
 
@@ -1564,7 +1569,7 @@ TEST_CASE("测 5 取舍表：H3 与 H2 的跳变 / 盒放大倍数 / 门关态�
 	double h2Cost = 1.0;
 	for (uint32_t c = 0; c < kActiveShadowCascades; ++c) {
 		const ShadowVolume raisedVolume = buildVolumeFromCenter(
-		    axH2, base.slices[c].center, radii[c], cmin0, cmax0);
+		    axH2, glm::vec3(base.slices[c].center), radii[c], cmin0, cmax0);
 		const double ratio =
 		    static_cast<double>(raisedVolume.xyRadius) / static_cast<double>(base.volumes[c].xyRadius);
 		h2Cost = std::max(h2Cost, ratio);

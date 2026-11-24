@@ -52,7 +52,7 @@ export void updateRestirWindowLive(entt::registry& rg, uint64_t frame, bool diag
 	// SceneBounds::center 是绝对层，view/proj 吃的是渲染相对空间（cameraView 的口径）；
 	// 换算走 coordinate_rebase::toRelative —— 全仓唯一的「绝对 → 相对」入口，
 	// 不在这里写第二份减法（原点跳变帧的第二份减法就是债-215 那类偏置的温床）。
-	const glm::vec3 centerRel = toRelative(glm::dvec3(bounds.center), origin.position);
+	const glm::vec3 centerRel = toRelative(bounds.center, origin.position);
 	const glm::mat4 curVP = vp.projUnjittered * vp.view;
 	const glm::mat4 prevVP = taa.prevProjUnjittered * taa.prevView;
 	live.reprojectionPx = reprojectionDisplacementPx(curVP, prevVP, taa.payloadMotion,

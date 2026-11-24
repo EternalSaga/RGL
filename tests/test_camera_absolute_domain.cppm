@@ -64,7 +64,7 @@ module;
 //  M5 `applyMovement` 的 trackball 缩放落库改回先收窄后加：
 //     `camera.position = glm::dvec3(glm::vec3(camera.target) + radius * (1.0f - clamped * camera.zoomSpeed));`
 //     → 组 3-A 红
-//  M6 `projectionSystem` 的 dist 改回 `glm::length(glm::vec3(camera.position) - sceneBounds.center)`
+//  M6 `projectionSystem` 的 dist 改回 `glm::length(glm::vec3(camera.position) - glm::vec3(sceneBounds.center))`
 //     → 组 4-A（逐位平移不变）+ 组 4-B（闭式单重舍入）**两条独立红**
 //  M7 `cameraAimAt` 的退化守卫从 `<= 1e-6` 改成 `<= 0.0`（恒不触发）
 //     → 组 1-D 红（反向半边：退化时朝向必须逐位不动）
@@ -549,12 +549,13 @@ TEST_CASE("组 3-B 滚轮 = 0 的反向半边：早退分支不动位置") {
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST_CASE("组 4-A near/far 对「相机与包围球一起平移」逐位不变（M6）") {
-	// center 住 float（Bounds 是 float 落库），所以两侧都取 **0.0625 的整数倍**：这样 center
-	// 在 1e6 量级也精确可表示，残差只可能来自相机那一侧的收窄。机位仍取 2^-20 整数倍。
+	// Bounds::center 字段已升 double（债-219），但生产路径仍先收窄 float；两侧仍取
+	// **0.0625 的整数倍**，这样 1e6 量级下两侧的球心都精确可表示，残差只可能来自相机
+	// 那一侧的收窄。机位仍取 2^-20 整数倍。
 	const glm::dvec3 eye = tickPose(1153434, 838861, 1101005);
-	const glm::vec3 center{0.125f, 0.5f, 0.25f};
+	const glm::dvec3 center{0.125, 0.5, 0.25};
 	constexpr float kRadius = 0.5f;
-	CHECK(narrowThenSubtractSensitivity(eye, glm::dvec3(center), kDelta) == 3);
+	CHECK(narrowThenSubtractSensitivity(eye, center, kDelta) == 3);
 
 	ProjRig a, b;
 	a.camera.position = eye;
@@ -563,7 +564,7 @@ TEST_CASE("组 4-A near/far 对「相机与包围球一起平移」逐位不变�
 	projectionSystem(a.rg);
 
 	b.camera.position = eye + kDelta;
-	b.bounds.center = center + glm::vec3(1e6f, 2e6f, 3e6f);
+	b.bounds.center = center + glm::dvec3(1e6, 2e6, 3e6);
 	b.bounds.radius = kRadius;
 	projectionSystem(b.rg);
 
@@ -583,7 +584,7 @@ TEST_CASE("组 4-B near/far 与闭式解之差 = 一次 float 舍入（十进制
 	// 出厂 SceneBounds 的实测量级（2026-10-26 实机日志 center≈(0.1437,0.0856,0.0298)、
 	// r≈1.1626），整机推到 1e6。闭式期望 = long double 的 |p − c| 再 ± r，**各只舍一次 float**。
 	const glm::dvec3 eye{1000000.3, 0.75, 1.05};
-	const glm::vec3 center{1000000.0f, 0.0f, 0.0f};
+	const glm::dvec3 center{1000000.0, 0.0, 0.0};
 	constexpr float kRadius = 0.4f;
 
 	ProjRig rig;
@@ -617,7 +618,7 @@ TEST_CASE("组 4-B near/far 与闭式解之差 = 一次 float 舍入（十进制
 	CHECK(std::fabs(static_cast<double>(nearGot) - nearWant) <= 2.0 * nearUlp);
 	// 分辨力锚点：先收窄形态在同一输入上把 1000000.3 舍成 1000000.3125（float 在 1e6 处
 	// ULP = 0.0625）⟹ 距离多算 0.0125 m —— 比上面的界大 4 个数量级
-	const float narrowDist = glm::length(glm::vec3(eye) - center);
+	const float narrowDist = glm::length(glm::vec3(eye) - glm::vec3(center));
 	CHECK_MESSAGE(std::fabs(narrowDist + kRadius - farWant) > 1e-3,
 		"分辨力锚点失效：先收窄形态与闭式几乎相同，本用例抓不到东西");
 }
@@ -625,7 +626,7 @@ TEST_CASE("组 4-B near/far 与闭式解之差 = 一次 float 舍入（十进制
 TEST_CASE("组 4-C 反向半边：radius = 0 时 near/far 用配置值（自适应分支不是恒开）") {
 	ProjRig rig;
 	rig.camera.position = kDelta;
-	rig.bounds.center = glm::vec3{0.0f};
+	rig.bounds.center = glm::dvec3{0.0};
 	rig.bounds.radius = 0.0f;
 	rig.camera.nearPlane = 0.1f;
 	rig.camera.farPlane = 10.0f;
