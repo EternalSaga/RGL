@@ -73,6 +73,8 @@ inline constexpr std::array<char, 8> kGiGtProbeFileMagic{'R', 'G', 'L', 'G', 'T'
 inline constexpr uint32_t kGiGtProbeFileVersion = 1u;
 inline constexpr size_t kGiGtProbeHeaderBytes = 32u;
 /// 每对的 float 数：E_sky RGB + E_bounce RGB（总 E = 相加，本层现算）。
+/// @parallel_group gt_probe_file_contract —— 与 `rgl/base/rt_gt_probe_math.cppm` 的
+/// `kGtProbeFloatsPerPair` 刻意平行：本层是独立读侧，与引擎写侧互不 import（文件头第 37 行）。
 inline constexpr uint32_t kGiGtProbeFloatsPerPair = 6u;
 
 /// 一份解析完成的同探针 direct 文件（payload 已展开）。

@@ -206,10 +206,10 @@ GiGtProbeArm giGtRunProbeArm(const GiGtProbeFile& file, std::span<const uint8_t>
     arm.comparable = accTotal.n;
     arm.total = giGtPairFinish(accTotal);
     arm.sky = giGtPairFinish(accSky);
-    arm.directLumaP5 = giGtPercentile(directLuma, 5.0);
-    arm.directLumaP95 = giGtPercentile(directLuma, 95.0);
-    arm.gtLumaP5 = giGtPercentile(gtLuma, 5.0);
-    arm.gtLumaP95 = giGtPercentile(gtLuma, 95.0);
+    arm.directLumaP5 = percentile100Of(directLuma, 5.0, "gi-gt");
+    arm.directLumaP95 = percentile100Of(directLuma, 95.0, "gi-gt");
+    arm.gtLumaP5 = percentile100Of(gtLuma, 5.0, "gi-gt");
+    arm.gtLumaP95 = percentile100Of(gtLuma, 95.0, "gi-gt");
     // J2：阳性锚点（direct 与 GT SH9 都有空间变化 + 可比 ≥ 90%）。阈值与 bistro 逐像素段同源
     //（kGiGtSpreadFloor / kGiGtComparableFloor），不另立第二套。
     std::string j2;

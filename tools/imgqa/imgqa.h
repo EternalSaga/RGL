@@ -897,6 +897,11 @@ struct Attribution {
 /// 「无分位数」必须与「分位数是 0」可区分——0 是合法读数，占不了这个位置。
 [[nodiscard]] double percentile100(const std::vector<double>& sorted, double q);
 
+/// 复制入参 → 排序 → 取百分位（`q` 同 `percentile100`，**0..100**）。空集**抛**，消息前缀 = `who`。
+/// 为什么要 `who`：同一把尺子被多台仪器（`ao-gt` / `gi-gt`）共用，空集时得从消息里读得出
+/// 是**哪台量具**的输入为空，而不是两条一模一样的「百分比没有」。
+[[nodiscard]] double percentile100Of(std::vector<double> values, double q, const char* who);
+
 // ═══════════════════════════════════════════ 判据 + 反模式 + 台账
 
 struct Verdict {

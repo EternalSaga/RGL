@@ -178,14 +178,6 @@ void giGtAccumulate(GiGtAccumulator& acc, const GiGtPixelSample& sample)
     acc.gtLuma.push_back((sample.eGt[0] + sample.eGt[1] + sample.eGt[2]) / 3.0);
 }
 
-double giGtPercentile(std::vector<double> values, double q)
-{
-    if (values.empty())
-        throw std::runtime_error("gi-gt: 空集没有分位数（可比像素为 0？）");
-    std::sort(values.begin(), values.end());
-    return percentile100(values, q);
-}
-
 GiGtStats giGtFinish(GiGtAccumulator& acc)
 {
     if (acc.comparable == 0)
@@ -209,15 +201,15 @@ GiGtStats giGtFinish(GiGtAccumulator& acc)
             ? std::sqrt(acc.bandDeltaSq[band] / acc.bandGtSq[band])
             : 0.0;
 
-    s.relP50 = giGtPercentile(acc.pixelRel, 50.0);
-    s.relP95 = giGtPercentile(acc.pixelRel, 95.0);
-    s.relMax = giGtPercentile(acc.pixelRel, 100.0);
-    s.surfRelP95 = giGtPercentile(acc.pixelSurfRel, 95.0);
-    s.surfRelMax = giGtPercentile(acc.pixelSurfRel, 100.0);
-    s.bakeLumaP5 = giGtPercentile(acc.rtLuma, 5.0);
-    s.bakeLumaP95 = giGtPercentile(acc.rtLuma, 95.0);
-    s.gtLumaP5 = giGtPercentile(acc.gtLuma, 5.0);
-    s.gtLumaP95 = giGtPercentile(acc.gtLuma, 95.0);
+    s.relP50 = percentile100Of(acc.pixelRel, 50.0, "gi-gt");
+    s.relP95 = percentile100Of(acc.pixelRel, 95.0, "gi-gt");
+    s.relMax = percentile100Of(acc.pixelRel, 100.0, "gi-gt");
+    s.surfRelP95 = percentile100Of(acc.pixelSurfRel, 95.0, "gi-gt");
+    s.surfRelMax = percentile100Of(acc.pixelSurfRel, 100.0, "gi-gt");
+    s.bakeLumaP5 = percentile100Of(acc.rtLuma, 5.0, "gi-gt");
+    s.bakeLumaP95 = percentile100Of(acc.rtLuma, 95.0, "gi-gt");
+    s.gtLumaP5 = percentile100Of(acc.gtLuma, 5.0, "gi-gt");
+    s.gtLumaP95 = percentile100Of(acc.gtLuma, 95.0, "gi-gt");
     s.bakeLumaMean = std::accumulate(acc.rtLuma.begin(), acc.rtLuma.end(), 0.0) / n;
     s.gtLumaMean = std::accumulate(acc.gtLuma.begin(), acc.gtLuma.end(), 0.0) / n;
     return s;

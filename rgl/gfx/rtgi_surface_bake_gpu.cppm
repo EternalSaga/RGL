@@ -102,6 +102,8 @@ export std::expected<VmaBuffer, Error> makeSurfaceBakeBuffer(const vk::raii::Dev
 /**
  * 往 descriptor heap 的某槽写一条描述符（AS 与 storage buffer 同路；AS 走 pAddressRange、
  * 256 对齐红线与 VVL 实录 → rtgi_probe_impl::writeHeapDesc，出处在那边，不重述）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_bake_gpu.cppm::writeBakeDesc` 刻意平行（同一段堆槽
+ * 写入 plumbing；重复的是 plumbing，不是事实）。
  */
 export std::expected<void, Error> writeSurfaceBakeDesc(Resources& resources,
 	const vk::raii::Device& dev, uint32_t slot, vk::DescriptorType type, uint64_t addr,
@@ -120,7 +122,9 @@ export std::expected<void, Error> writeSurfaceBakeDesc(Resources& resources,
 	return {};
 }
 
-/** 单条 sync2 memory barrier（本 pass 每条 CB 的三段同步共用；自发 barrier，不碰渲染图）。 */
+/** 单条 sync2 memory barrier（本 pass 每条 CB 的三段同步共用；自发 barrier，不碰渲染图）。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_probe_impl.cppm::emitSurfaceBarrier`
+ * 刻意平行（同一条 sync2 录音 plumbing）。 */
 export void emitSurfaceBakeBarrier(vk::raii::CommandBuffer& cmd, vk::PipelineStageFlags2 srcStage,
 	vk::AccessFlags2 srcAccess, vk::PipelineStageFlags2 dstStage, vk::AccessFlags2 dstAccess) {
 	vk::MemoryBarrier2 barrier{};

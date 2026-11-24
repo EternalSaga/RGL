@@ -569,12 +569,17 @@ export class RtgiBake {
 	 * 只存引用与门位，**不碰设备**（门关态零 Vulkan 调用的落点）。
 	 * @param device 设备层（raii device、图形队列与命令池经它取；门位 `rtgiEnabled()`）
 	 * @param resources 资源层（VMA 分配器 + descriptor heap + compute 访问日志经它取）
+	 * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_bake.cppm::RtgiSurfaceBake` 的构造刻意
+	 * 平行（表面探针/烘焙是同一套装配的两条路径）；合并会跨模块改接口面，理由见
+	 * `rtgi_surface_bake_gpu.cppm` 头注释「重复的是 plumbing，不是事实」。
 	 */
 	RtgiBake(RGL::DeviceContext& device, RGL::Resources& resources);
-	/** 销毁 buffer / 纹理 / shader object（描述符槽随 Resources 生命周期，本类不归还）。 */
+	/** 销毁 buffer / 纹理 / shader object（描述符槽随 Resources 生命周期，本类不归还）。
+	 * @parallel_group rtgi_surface_mirror —— 与 `RtgiSurfaceBake` 的析构刻意平行。 */
 	~RtgiBake();
 
-	/** 禁拷贝：持有独占 GPU buffer/纹理与 raii shader object。 */
+	/** 禁拷贝：持有独占 GPU buffer/纹理与 raii shader object。
+	 * @parallel_group rtgi_surface_mirror —— 与 `RtgiSurfaceBake` 的禁拷贝声明刻意平行。 */
 	RtgiBake(const RtgiBake&) = delete;
 	/** 拷贝赋值删除：同上。 */
 	RtgiBake& operator=(const RtgiBake&) = delete;

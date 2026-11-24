@@ -30,6 +30,8 @@ namespace RGL {
  * 描述符槽**不归还**：Resources 的槽号终身稳定契约（管线条目 bake 同纪律），探针的 3 枚 Runtime 槽
  * 随进程结束由 heap 整体销毁回收。⟹ 槽号**不另存成员**：没有任何读者，而归因走的是 `allocSlot`
  * 挂号的那个名字（债-31 台账），不是数字。
+ * @parallel_group rtgi_surface_mirror —— 与 `rtgi_surface_probe_impl.cppm::RtgiSurfaceProbe::Impl`
+ * 刻意平行（同一套成员顺序契约，表面版只多一块实例表）。
  */
 struct RtgiProbe::Impl {
 	/** 设备层（raii device、图形队列与命令池、门位经它取）。 */

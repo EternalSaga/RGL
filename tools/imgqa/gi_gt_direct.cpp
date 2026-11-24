@@ -316,9 +316,9 @@ GiGtPairStats giGtPairFinish(GiGtPairAccumulator& acc)
     s.absMean = acc.sumAbs / (n * 3.0);
     for (int ch = 0; ch < 3; ++ch)
         s.chRelRms[ch] = std::sqrt(acc.chRelSq[ch] / n);
-    s.relP50 = giGtPercentile(acc.pixelRel, 50.0);
-    s.relP95 = giGtPercentile(acc.pixelRel, 95.0);
-    s.relMax = giGtPercentile(acc.pixelRel, 100.0);
+    s.relP50 = percentile100Of(acc.pixelRel, 50.0, "gi-gt");
+    s.relP95 = percentile100Of(acc.pixelRel, 95.0, "gi-gt");
+    s.relMax = percentile100Of(acc.pixelRel, 100.0, "gi-gt");
     return s;
 }
 

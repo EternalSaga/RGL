@@ -182,10 +182,10 @@ GiGtSurfaceProbeArm giGtRunSurfaceProbeArm(const GiGtProbeFile& direct,
         throw std::runtime_error("gi-gt[surface]: 参与统计的对数为 0（SH9 求值全非有限？）");
     arm.comparable = accTotal.n;
     arm.total = giGtPairFinish(accTotal);
-    arm.directLumaP5 = giGtPercentile(directLuma, 5.0);
-    arm.directLumaP95 = giGtPercentile(directLuma, 95.0);
-    arm.gtLumaP5 = giGtPercentile(gtLuma, 5.0);
-    arm.gtLumaP95 = giGtPercentile(gtLuma, 95.0);
+    arm.directLumaP5 = percentile100Of(directLuma, 5.0, "gi-gt");
+    arm.directLumaP95 = percentile100Of(directLuma, 95.0, "gi-gt");
+    arm.gtLumaP5 = percentile100Of(gtLuma, 5.0, "gi-gt");
+    arm.gtLumaP95 = percentile100Of(gtLuma, 95.0, "gi-gt");
     // J2：阳性锚点（阈值与体探针臂同源，不另立第二套）。
     arm.j2Ok = probeBothAlive(arm, arm.j2Why);
     arm.ran = true;
