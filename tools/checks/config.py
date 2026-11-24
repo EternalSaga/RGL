@@ -264,6 +264,41 @@ RT_BOUND_TOKENS = frozenset({
     "vkCmdPushConstants", "pushConstants(",
 })
 
+# ─── 裸 Vulkan 资源生命周期 C API：只允许在 VAM 包装层（§19）───────────────────
+# 与 FORBIDDEN_VULKAN_APIS 的分工：那条管**旧式管线模型**（descriptor pool/set、pipeline、
+# render pass、vertex input），本条管**资源生命周期**（VkBuffer/VkDeviceMemory 的
+# create/destroy/allocate/free/map/bind 与 VMA 的 create/destroy）。两份名单不重叠，
+# 同一处调用只会被其中一条报（自检锚点会钉住这一点）。
+#
+# 🔴 豁免 = **精确文件名**，不是后缀通配，也不是"include 了 vk_mem_alloc.h"——后者在本仓
+# 有 40+ 个文件（多数只为 usage 宏），拿它当判据等于没有判据。名单每扩一格必须在 diff 里
+# 站得住：新文件真的持有 VmaAllocator 并对外提供 RAII 包装，不是"想少写几行 wrapper"。
+VAM_WRAPPER_FILES = frozenset({"rgl/gfx/VmaBuffer.cppm", "rgl/vam_impl.cpp"})
+
+# 只列**生命周期**函数：拿资源、释放资源、映射/绑定资源。不列 vmaFlushAllocation /
+# vmaCalculateStatistics / vmaBuildStatsString 这类查询与刷新函数——它们命中 40+ 文件，
+# 塞进来只会把基线撑大、把真正的"谁在裸管资源"信号淹掉（盲区写进 docs/风格检查规则.md §19）。
+RAW_VULKAN_RESOURCE_APIS = (
+    "vkCreateBuffer", "vkDestroyBuffer",
+    "vkCreateImage", "vkDestroyImage",
+    "vkAllocateMemory", "vkFreeMemory",
+    "vkMapMemory", "vkUnmapMemory",
+    "vkBindBufferMemory", "vkBindImageMemory",
+    "vmaCreateBuffer", "vmaDestroyBuffer",
+    "vmaCreateImage", "vmaDestroyImage",
+    "vmaCreateAllocator", "vmaDestroyAllocator",
+)
+RAW_VULKAN_MSG = ("资源生命周期 C API 只允许在 VAM 包装层（VmaBuffer.cppm / vam_impl.cpp）调用"
+                  "——其余位置走 RAII（VmaBuffer / VmaImage / vk::raii::*）")
+RAW_VULKAN_BASELINE_FILE = "tools/checks/raw_vulkan_baseline.json"
+RAW_VULKAN_UPDATE_CMD = "python3 tools/checks/main.py --update-raw-vulkan-baseline"
+RAW_VULKAN_BASELINE_COMMENT = (
+    "裸 Vulkan 资源生命周期 C API 的存量棘轮基线（§19：剥注释后、标识符边界匹配的命中条数，"
+    "按文件记）。这些是存量，只准降不准升：新增一条 = 有人绕开 RAII 直接管 VkBuffer/VkDeviceMemory，"
+    "代价是生命周期错误编译器一个字都不报。处置是把调用点改成 VmaBuffer / vk::raii::*，"
+    f"清完一批后用 `{RAW_VULKAN_UPDATE_CMD}` 收账。"
+    "豁免名单 VAM_WRAPPER_FILES 与判据参数 → tools/checks/config.py；提示 → skill rgl-vulkan。")
+
 # C++ 头仅 Vulkan 包装层可 include（其余走 import rlvk；vulkan.h/vulkan_core.h 仍允许）
 VULKAN_HPP_INCLUDE_FILES = {"rgl/gfx/rlvk.cppm"}
 

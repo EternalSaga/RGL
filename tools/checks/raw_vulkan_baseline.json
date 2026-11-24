@@ -1,0 +1,7 @@
+{
+  "_comment": "裸 Vulkan 资源生命周期 C API 的存量棘轮基线（§19：剥注释后、标识符边界匹配的命中条数，按文件记）。这些是存量，只准降不准升：新增一条 = 有人绕开 RAII 直接管 VkBuffer/VkDeviceMemory，代价是生命周期错误编译器一个字都不报。处置是把调用点改成 VmaBuffer / vk::raii::*，清完一批后用 `python3 tools/checks/main.py --update-raw-vulkan-baseline` 收账。豁免名单 VAM_WRAPPER_FILES 与判据参数 → tools/checks/config.py；提示 → skill rgl-vulkan。",
+  "total": 14,
+  "files": {
+    "rgl/frame/vk_indirect_commands_impl.cppm": 14
+  }
+}
