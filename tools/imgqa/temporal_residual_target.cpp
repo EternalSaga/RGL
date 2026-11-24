@@ -253,7 +253,7 @@ int runWindowSweep(const std::string& root, int periods, double warmMult,
 
     // 🔴 标签曾名 `temporal-residual-static-boost`（批 13.7 起）。批 13.14b 删 boost 后长窗档
     // 改由显式 `--long-feedback` 给出，标签同步换成中性名——**机器可读的身份里不许留已删机制**
-    // （`qa/log/imgqa_calls.jsonl` 是只增历史：旧条目保留旧标签，那正是它们当时的真相；
+    // （`qa/log/` 是只增历史：旧条目保留旧标签，那正是它们当时的真相；
     //  分界 = 本 commit，跨分界按标签查数要知道这里换过名）。键 `floor` 同步 → `longFeedback`。
     logCall("temporal-residual-window",
         {{"periods", std::to_string(periods)}, {"warmMult", d4(warmMult)},
