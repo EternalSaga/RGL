@@ -29,6 +29,12 @@ description: Vulkan 写法规范——资源生命周期只用 RAII（VmaBuffer 
 - `rgl/vam_impl.cpp` 是 VMA 单头 C 库的实现单元，只有它和 `VmaBuffer.cppm` 能碰
   `VmaAllocator` 本体；其他文件即使要 VMA 的 usage 宏，也只 `#include <vk_mem_alloc.h>`
   取宏，不调 `vma*` 函数。
+- 上面两份文件不是"只有它们允许写对"：如果你要在业务文件里写一个局部 RAII 包装
+  （例如析构里调 `vkDestroyBuffer` 的 `ScopeBuffer`），那本来就是正确做法，别为了让检查
+  闭嘴而改成手写配对。正确处置是二选一——把包装挪进 `VmaBuffer.cppm`，或者把你的文件
+  加进 `config.py` 的 `VAM_WRAPPER_FILES` 并在提交说明里写清它管什么资源、为什么不能
+  住进 `VmaBuffer.cppm`。**扩名单是正当操作，不是绕过检查**；规则拦的是绕开 RAII，
+  不是在其他文件里做 RAII。
 - 存量在 `tools/checks/raw_vulkan_baseline.json` 里按文件记数，只准降不准升。
   清掉一批之后用 `python3 tools/checks/main.py --update-raw-vulkan-baseline` 收账；
   新代码里再出现裸调用会报 `[style-check-ERROR]`。

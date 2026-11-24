@@ -273,6 +273,10 @@ RT_BOUND_TOKENS = frozenset({
 # 🔴 豁免 = **精确文件名**，不是后缀通配，也不是"include 了 vk_mem_alloc.h"——后者在本仓
 # 有 40+ 个文件（多数只为 usage 宏），拿它当判据等于没有判据。名单每扩一格必须在 diff 里
 # 站得住：新文件真的持有 VmaAllocator 并对外提供 RAII 包装，不是"想少写几行 wrapper"。
+# 🟢 反过来，**新增一个真正的 RAII 包装层时把它加进名单是正当操作，不是绕过门禁**——本条
+# 拦的是"绕过 RAII 自己管资源"，不是"在别的文件里做 RAII"。最容易被误伤的形态是业务文件
+# 里一个局部 ScopeBuffer（析构里 vkDestroyBuffer）：那恰恰做对了，此时处置是扩名单（并在
+# commit 里说明它管什么资源、为什么不能住进 VmaBuffer.cppm），不是删规则或登记基线额度。
 VAM_WRAPPER_FILES = frozenset({"rgl/gfx/VmaBuffer.cppm", "rgl/vam_impl.cpp"})
 
 # 只列**生命周期**函数：拿资源、释放资源、映射/绑定资源。不列 vmaFlushAllocation /
