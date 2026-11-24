@@ -377,11 +377,11 @@ ao_有效强度 = strength × (1 − confidence × keep)
   （进渲染图、有帧时间预算），那部分**不作废、不改写**：离线 GT 没有帧预算、不进交付路径，
   本机带宽论证对它不适用。两者的边界表 → 该文件 §1。
 - **不引入 `VK_NV_cluster_acceleration_structure` / `VK_EXT_ray_tracing_invocation_reorder` 等**：
-  `docs/vulkan_extensions_2025_调研.md` 判"与本项目 mesh+shader-object+descriptor-heap 路线无接缝"。
-  ⚠ 原注"本文获批须重评"——**2026-10-27 该重评已有答案**：这族收益是 **pipeline 侧专属**
-  （本地 spec 克隆里门禁 VUID 全挂 `vkCmdTraceRaysKHR`；query 能否吃到 cluster 收益待核 EXT 版
-  spec，如实挂账），而 pipeline 已随拍板 ⑤ 推迟 ⟹ 本条**随形式 2 的升级触发一并重评**，
-  不再单独挂"须重评"。
+  逐条实测与失效条件 → `docs/vulkan_extensions_2025_调研.md` §14（2026-11-24 按 RT 现状重评）。
+  两条收益各归各的失效条件：invocation reorder 在 raygen，实时链是 query ⟹ 随拍板 ⑤ 的形式 2
+  重评；cluster / partitioned AS 的收益是**动态几何的构建时间**，而 BLAS 静态一次构建、实例
+  1591 远低于 4096 上限 ⟹ 零收益。cluster BLAS 可被 ray query 命中（已核 spec，不存在"query
+  吃不到"的问题）。
 - **不做 DXR 互操作 / Dozen 方向**：没有需求方。
 - 🔴 **bistro 暂不进 RT**（2026-10-27 用户裁：先开程序化验证，资产问题接下来慢慢修）。此前它记在
   §2「已经就位的前置」里，那句已就地作废。失效条件 = §9 那三条前置各自有解法并落地。

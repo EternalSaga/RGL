@@ -91,7 +91,7 @@
 
 **ML / AI / 张量**：`VK_ARM_tensors`(1.4.317) `VK_ARM_data_graph`(1.4.319) `VK_ARM_data_graph_optical_flow`(1.4.349) `VK_ARM_data_graph_neural_accelerator_statistics`(1.4.350) `VK_ARM_graph_instruction_set_tosa`(1.4.348) `VK_ARM_format_pack`(1.4.316) `VK_ARM_tensor_controls`(1.4.355) `VK_ARM_shader_instrumentation`(1.4.345) `VK_ARM_scheduling_controls`(1.4.348, rev2) `VK_ARM_performance_counters_by_region`(1.4.331) `VK_EXT_shader_float8`(1.4.317) `VK_EXT_shader_ocp_microscaling_types`(1.4.356) `VK_EXT_shader_long_vector`(1.4.337) `VK_EXT_shader_64bit_indexing`(1.4.330) `VK_EXT_shader_uniform_buffer_unsized_array`(1.4.330) `VK_QCOM_cooperative_matrix_conversion`(1.4.342) `VK_NV_cooperative_matrix_decode_vector`(1.4.352) `VK_EXT_cooperative_matrix_maintenance1`(1.4.359)
 
-**光追**（项目无 RT 路线）：`VK_KHR_opacity_micromap`(1.4.351) `VK_ARM_pipeline_opacity_micromap`(1.4.305) `VK_NV_cluster_acceleration_structure`(1.4.307) `VK_NV_partitioned_acceleration_structure`(1.4.307) `VK_NV_ray_tracing_linear_swept_spheres`(1.4.307) `VK_EXT_ray_tracing_invocation_reorder`(1.4.333)
+**光追**（RT 已深度使用；本族 2026-11-24 重评 → §14）：`VK_KHR_opacity_micromap`(1.4.351) `VK_ARM_pipeline_opacity_micromap`(1.4.305) `VK_NV_cluster_acceleration_structure`(1.4.307) `VK_NV_partitioned_acceleration_structure`(1.4.307) `VK_NV_ray_tracing_linear_swept_spheres`(1.4.307) `VK_EXT_ray_tracing_invocation_reorder`(1.4.333)
 
 **移动 / 其他厂商**：`VK_QCOM_tile_shading`(1.4.312) `VK_QCOM_tile_memory_heap`(1.4.313) `VK_QCOM_data_graph_model`(1.4.332) `VK_QCOM_queue_perf_hint`(1.4.348) `VK_QCOM_elapsed_timer_query`(1.4.351) `VK_QCOM_image_processing3`(1.4.351) `VK_QCOM_shader_multiple_wait_queues`(1.4.351) `VK_OHOS_surface`(1.4.318) `VK_OHOS_native_buffer`(1.4.330) `VK_OHOS_external_memory`(1.4.331) `VK_SEC_ubm_surface`(1.4.343) `VK_SEC_throttle_hint`(1.4.350) `VK_SEC_pipeline_cache_incremental_mode`(1.4.321) `VK_VALVE_fragment_density_map_layered`(1.4.318) `VK_VALVE_shader_mixed_float_dot_product`(1.4.344) `VK_IMG_filter_linear_2d`(1.4.354)
 
@@ -323,12 +323,13 @@
 | **近期评估（内存卫生批次）** | `zero_initialize_device_memory` · `robustness2` | 正确性 | UAF/越界史防御；低成本 feature 链。**2026-09-04：robustness2 已引入（§13.3）；zero_init 回退维持（§12.3/§13.1）** |
 | **近期评估（小 win）** | `depth_clamp_zero_one` | depth 约定 | 替代软件 zero-to-one；验证天空盒交互 |
 | **近期评估（上传优化）** | `host_image_copy` | 纹理上传 | 4K 大纹理省 staging 峰值内存；A/B 实测 |
+| **近期评估（RT 取点）** | `VK_KHR_ray_tracing_position_fetch` | RT 单一真相源 | 五台设备 feature 一致；先量 `ALLOW_DATA_ACCESS` 的显存/构建代价 → §14.3 |
 | **Phase 6 前探测** | `unified_image_layouts` | RenderGraph | 驱动支持是关键；支持则简化多 pass 同步 |
 | **Phase 7 G-buffer** | `custom_resolve` · `color_write_enable` · `load_store_op_none` · maint10 resolve transfer fn | 多 pass | MSAA/带宽优化；依赖 MSAA 决策 |
 | **Phase 7 GPU-driven** | `copy_memory_indirect` · `subgroup_partitioned` · `device_generated_commands`(既有) · `subgroup_size_control` | compute/culling | GPU culling 栈；NVIDIA/RADV 双路 |
 | **观察** | `internally_synchronized_queues` · `memory_decompression` · `full_screen_exclusive` · `workgroup_memory_explicit_layout` | 按需 | 需求未现或资产管线依赖（**2026-09-02：`extended_dynamic_state3` / `headless_surface` 已落地，见 §12.1 D/E；2026-09-08 headless 转 `runtime.lua` 配置**） |
 | **厂商可选** | `AMD_gpa_interface` · `NV_present_metering` · `NV_compute_occupancy_priority` · `AMDX_dense_geometry_format` | 厂商 | 探测可用则启用，no-op 降级 |
-| **不引入** | T4 全部（ML/ARM/QCOM/OHOS/SEC/VALVE/光追/视频/边际 shader 特性） | — | 与项目路线无接缝 |
+| **不引入** | T4 全部（ML/ARM/QCOM/OHOS/SEC/VALVE/光追/视频/边际 shader 特性） | — | 与项目路线无接缝（光追族按 RT 现状重评 → §14，结论不变） |
 
 > 落地总原则：**可选化设计**——所有新扩展走"探测可用则启用、不可用则 no-op"（同 git:docs/archive/present_timing_research.md §3.4 的 feature 链尾追加做类成员 + 可选清单模式），保双/三 GPU 运行不破坏。
 
@@ -438,3 +439,72 @@
 - 设计立场：`nullDescriptor` 与 bindless 契合（未写槽采样返回零而非 UB）；不影响 gpu_canary（canary 防坏 VA 解引用，与 null 描述符正交）；`noRobustAccess` 不开（无从要求非鲁棒访问）。
 - 跨驱动：optional 化后 NV/anv 不支持 = 自动 no-op，不破坏启动。
 - 验证：`just reflect` + `just build` 干净；headless 冒烟 0 `[error]`、日志 `VK_KHR_robustness2` 进扩展表、`robustBufferAccess2=true nullDescriptor=true`。
+
+---
+
+## 十四、光追族重评（2026-11-24）：前提失效、结论不变
+
+> 状态：`现行`。§2.5 把光追整族判为 T4 的理由是「项目无 RT 路线」——**该前提已失效**
+> （RTGI / RTAO / DDGI / ReSTIR DI / 点光阴影 / 接触阴影 / GT 参考路径追踪均已落地）。
+> 本节按新前提重测本机三卡，并给每一项定失效条件（何时才该再看）。
+> 机器 = `docs/机器档案/gentoo-9950x.md`；探测 = `vulkaninfo` + `vkGetPhysicalDeviceFeatures2`
+> （headers v363，本地 spec v1.4.365）。
+
+### 14.1 驱动实测
+
+| 扩展 | 注册状态 | RADV Raphael | RTX 5090 | Arc Pro B50 |
+|---|---|---|---|---|
+| `VK_KHR_opacity_micromap` | R（`VK_EXT_opacity_micromap` 的 promotedto，依赖 `VK_KHR_device_address_commands`） | ❌ | ✅ `micromap=TRUE` | ❌ |
+| `VK_EXT_ray_tracing_invocation_reorder` | R rev2 | ❌ | ✅ hint=`REORDER` | ❌ |
+| `VK_NV_cluster_acceleration_structure` | NV rev4 | ❌ | ✅ | ❌ |
+| `VK_NV_partitioned_acceleration_structure` | NV rev1 | ❌ | ✅ | ❌ |
+| `VK_NV_ray_tracing_linear_swept_spheres` | NV rev1 | ❌ | ✅ `spheres` / `linearSweptSpheres` | ❌ |
+| `VK_ARM_pipeline_opacity_micromap` | ARM rev1 | ❌ | ❌ | ❌ |
+
+六项**全部只在一块卡上**，而 `run-igpu` / `run-intel` 是常跑路径 ⟹ 每项都必须"不支持时干净
+no-op"（§九 总原则），不能把收益只记在 5090 上还指望跨卡一致。
+
+> **2026-11-24 追加实测**（→ `docs/机器档案/strixhalo-gentoo.md`）：RDNA3.5（Radeon 8060S /
+> gfx1151）同样六项全无——**OMM 在 RDNA3.5 上不存在，不是驱动开关**。另测 `robin-nas` 的
+> RTX 5060 Ti（Windows 610.88）：六项里除 ARM 那条全有，但 OMM 只到 `VK_EXT`（KHR 版缺席）。
+
+### 14.2 逐条裁决
+
+| 扩展 | 与现役 RT 的接缝 | 裁决 + 失效条件 |
+|---|---|---|
+| OMM | 命中处 alpha-test：`docs/rtgi_plan.md` §9.4 登记为缺机制。KHR 版 spec 明确覆盖 **ray query**（`OpRayQueryGetIntersectionCandidateAABBOpaqueKHR`） | **暂缓，顺序定死**：先做 portable cutout（取 alpha → `ignoreHit`；AMD/Intel 没有 OMM，这条路无论如何要写），OMM 只作 NV 快路径。失效条件 = MASK 资产进实时 RT（bistro 是唯一有 10 个 MASK 的资产，尚未进 RT）+ cutout 已落地 + any-hit 成本实测进预算 |
+| invocation reorder | 重排发生在 ray tracing pipeline 的 raygen（compute + ray query 没有入口） | **不引入**。失效条件 = 形式 2（RT pipeline 进实时链），随 `docs/rtgi_plan.md` §6 一并重评 |
+| cluster AS | cluster BLAS 是 BLAS 变体，TLAS 引用后可被 ray query 命中（已核 spec，无"query 吃不到"问题）；收益 = 动态几何 BLAS 构建时间 | **不引入**：BLAS 静态一次构建（1591 条 / 471 MiB），零构建时间可省；且需集群生成工具链。失效条件 = 蒙皮/形变几何进 RT 且 BLAS 构建进帧预算 |
+| partitioned AS | PTLAS 对 shader 等价 TLAS；收益 = 海量实例增量更新 | **不引入**：1591 实例 / 上限 4096，TLAS 1.85–4.74 ms 主要花在 CPU 直写 + 一次 GPU 往返（`docs/rtgi批2_场景TLAS.md` §1.5），分区不治这个。失效条件 = 实例数逼近上限且每帧重建进预算 |
+| linear swept spheres | 头发/曲线几何 | **无接缝**（无曲线资产） |
+| ARM pipeline OMM | 管线级"禁用 OMM"的性能提示，方向相反 | **不引入** |
+
+### 14.3 计划：`VK_KHR_ray_tracing_position_fetch`（2026-11-24 立项）
+
+> 不属于上表六项（2023 ratified，本文件 Part B 时代），但它是**今天就能上、且跨机一致**的 RT
+> 扩展：9950x 三卡 + `strixhalo-gentoo` + `robin-nas` 的 5060 Ti 共五台设备 feature 全 `TRUE`
+> （`rayTracingPositionFetch`），项目未启用。
+
+**要解决什么**：`rgl/shaders/rtgi_hit.slang` 从实例表的顶点 BDA 手动解 `primitiveIndex·3·stride`
+读三顶点算几何法向。这是**第二份真相源**——实例表的 `vertexAddress/vertexStride` 必须与 BLAS
+几何保持一致，错了不报错（GI 是低频项，画面"看着还行"）。position fetch 的
+`OpRayQueryGetIntersectionTriangleVertexPositionsKHR` 由加速结构直接给 object-space 三顶点，
+这条不变量随之消失。
+
+**硬前置**：BLAS 必须带 `VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR`
+（`VUID-RuntimeSpirv-flags-08761`），现役只给 `ePreferFastTrace`（`rgl/gfx/rt_assembly_impl.cppm:79`）。
+
+**批次切法（顺序不能换）**：
+
+1. **先量代价**：BLAS 加 `ALLOW_DATA_ACCESS` 重建，读数 = 显存 / 构建时间 / 冒烟帧时间，对比
+   现役 471 MiB / 316–320 ms。涨到不可接受就停在这一步——三卡都支持 ⟹ 没有 no-op 借口，
+   涨了三卡一起涨。
+2. **再验 intrinsic**：Slang 是否暴露该取点入口（stdlib 是编译模块，grep 不到）。编不过 =
+   inline SPIR-V 或不做，不允许退回"手抄偏移"。
+3. **换取点**：`rtgi_hit` 改吃加速结构顶点，删掉实例表顶点 BDA 在这条消费路径上的使用。
+
+**判据**：DDGI 臂逐位锚（`rtgi_hit.slang` 头注释的 `665c16…`，`--start-frame 64`）——纯取点替换
+应逐位相同；不同就是取法/矩阵变了，先归因再继续。
+
+**收益口径**：记"少一条跨侧不变量 + 每命中少 3 次 strided load"，**不记 fps**（法向数学、o2w、
+退化三角形护栏一样要写）。
