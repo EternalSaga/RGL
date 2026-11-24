@@ -212,7 +212,11 @@ export class SDLWindow {
 			logger->info("[SDL3] diagnostics no_hdr=true: forcing SDR format");
 		}
 		std::vector<vk::SurfaceFormatKHR> preferredHdrFormats = {
-			{vk::Format::eR16G16B16A16Sfloat, vk::ColorSpaceKHR::eExtendedSrgbLinearEXT},
+			{vk::Format::eR16G16B16A16Sfloat, vk::ColorSpaceKHR::eExtendedSrgbLinearEXT}};
+		// HDR10/PQ 单独列出：**当前不选**。tonemap 只实现了 scRGB 的线性输出刻度；
+		// A2B10G10R10 + HDR10_ST2084 需要 PQ 编码 + Rec.2020 矩阵，接了半套比回落 SDR
+		// 更糟（画面会按错误的传递函数显示）。等 PQ 输出变换落地再把它加回偏好表。
+		std::vector<vk::SurfaceFormatKHR> hdr10Formats = {
 			{vk::Format::eA2B10G10R10UnormPack32, vk::ColorSpaceKHR::eHdr10St2084EXT}};
 
 		std::vector<vk::SurfaceFormatKHR> preferredSdrFormats = {
@@ -225,7 +229,11 @@ export class SDLWindow {
 				logger->info("[Vulkan] HDR format matched: {}", vk::to_string(hdrMatch->format));
 				return *hdrMatch;
 			}
-			logger->info("[Vulkan] No HDR format found, falling back to SDR.");
+			if (matchSurfaceFormat(hdr10Formats, availableFormats))
+				logger->warn("[Vulkan] HDR10/PQ surface available but the PQ output transform is "
+					"not implemented; falling back to SDR (scRGB is the supported HDR path).");
+			else
+				logger->info("[Vulkan] No HDR format found, falling back to SDR.");
 		}
 
 		if (const auto sdrMatch = matchSurfaceFormat(preferredSdrFormats, availableFormats))

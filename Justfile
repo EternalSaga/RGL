@@ -15,6 +15,9 @@ LLVM_DIR := `python -c "import os; print(os.environ.get('LLVM_DIR') or ('C:/Prog
 NPROC := `python -c "import os; print(os.cpu_count() or 4)"`
 # vcpkg 自带 ninja 的路径随 VCPKG_ROOT 走（同根派生，不另设第二个硬编码）；找不到落回 PATH 上的 ninja（原语义）
 NINJA_EXE := `python -c "import os; root=os.environ.get('VCPKG_ROOT') or 'E:/program/vcpkg'; p=os.path.join(root,'downloads','tools','ninja','1.13.1-windows','ninja.exe'); print(p if os.path.isfile(p) else 'ninja')"`
+# Vulkan WSI Layer（NVIDIA 上伪造 VK_EXT_headless_surface；源码 vendored，MIT）
+WSI_LAYER_SRC := WORKSPACE / "third_party" / "vulkan-wsi-layer"
+WSI_LAYER_BUILD := BUILD / "wsi-layer"
 
 # ─── CMake 配置 ───────────────────────────────────────────────────────────────
 # 用法:
@@ -559,6 +562,38 @@ smoke *ARGS="":
 
 shot *ARGS="":
     @python tools/smoke.py shot {{ ARGS }}
+
+# 构建 NVIDIA headless surface 用的 Vulkan WSI Layer（vendored，MIT；仅 Linux）。
+# NVIDIA Linux 驱动不 advertise VK_EXT_headless_surface；NVIDIA 官方说明该扩展只经 layer
+# 实现。本层伪造 headless surface + swapchain，使 headless 的 WSI/acquire/present 路径与
+# AMD/Intel 一致（性能/时序测量用），产物在 build/wsi-layer/ 下，**不装系统 implicit 层**。
+wsi-layer:
+    cmake -S "{{ WSI_LAYER_SRC }}" -B "{{ WSI_LAYER_BUILD }}" \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_WSI_HEADLESS=ON \
+        -DBUILD_WSI_WAYLAND=OFF -DBUILD_WSI_DISPLAY=OFF
+    cmake --build "{{ WSI_LAYER_BUILD }}" -j "{{ NPROC }}"
+
+# 在 NVIDIA 上走 WSI Layer 的 headless surface 路径（先 `just wsi-layer`）。
+# 与 `just smoke` 的区别只在环境：单 NVIDIA ICD + 显式启用 WSI 层；其余参数原样透传。
+smoke-dgpu-wsi *ARGS="":
+    @NV_ICD=$(ls /usr/share/vulkan/icd.d/nvidia_icd*.json /etc/vulkan/icd.d/nvidia_icd*.json 2>/dev/null | head -1); \
+    if [ -z "$NV_ICD" ]; then echo "Error: nvidia ICD json not found"; exit 1; fi; \
+    if [ ! -f "{{ WSI_LAYER_BUILD }}/libVkLayer_window_system_integration.so" ]; then \
+        echo "Error: WSI layer not built; run 'just wsi-layer' first"; exit 1; fi; \
+    VK_DRIVER_FILES="$NV_ICD" \
+    VK_ADD_LAYER_PATH="{{ WSI_LAYER_BUILD }}" \
+    VK_INSTANCE_LAYERS=VK_LAYER_window_system_integration \
+    python tools/smoke.py smoke {{ ARGS }}
+
+shot-dgpu-wsi *ARGS="":
+    @NV_ICD=$(ls /usr/share/vulkan/icd.d/nvidia_icd*.json /etc/vulkan/icd.d/nvidia_icd*.json 2>/dev/null | head -1); \
+    if [ -z "$NV_ICD" ]; then echo "Error: nvidia ICD json not found"; exit 1; fi; \
+    if [ ! -f "{{ WSI_LAYER_BUILD }}/libVkLayer_window_system_integration.so" ]; then \
+        echo "Error: WSI layer not built; run 'just wsi-layer' first"; exit 1; fi; \
+    VK_DRIVER_FILES="$NV_ICD" \
+    VK_ADD_LAYER_PATH="{{ WSI_LAYER_BUILD }}" \
+    VK_INSTANCE_LAYERS=VK_LAYER_window_system_integration \
+    python tools/smoke.py shot {{ ARGS }}
 
 # 回归工具（债-09 + 债-46）。🔴 比对算子 2026-11-17 换过一次：判定 = **SSIM ≥ 标定档**，逐位哈希
 # 照旧打印但只作旁证（门关档同构建同落帧能出 3–5 种 `.bin` 哈希而 PNG 的 SSIM 恰 1.0 ⟹ 逐位在

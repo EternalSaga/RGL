@@ -112,7 +112,12 @@ rgl_shader_defined(shadow_meshlet.task SHADOW_MESHLET_TASK_SELFCHECK_SPV SHADOW_
 # 的 -DMDI_DIRECT 产物。行号走 SV_GroupID.x + gcX 早退，执行器发直派（不经 MDI 间接命令）。
 rgl_shader_defined(shadow_meshlet.task SHADOW_MESHLET_TASK_DIRECT_SPV MDI_DIRECT)
 # Phase 8 批次 ①：HDR tonemap frag（mesh 复用 light.mesh.spv；import scene 读 @56 曝光）
-rgl_shader(tonemap.frag TONEMAP_FRAG_SPV scene material_class)
+# 输出刻度是**泛型特化**（2026-11-22 起的变体机制；不是 -D 宏）：
+#   · TonemapSdr   → tonemap.frag.spv（交付态，恒等，指令流与原版一致）
+#   · TonemapScRgb → tonemap.frag_HDR_SCRGB.spv（ACES 后乘 203/80；KWin scRGB 债-201）
+rgl_shader_specialize(tonemap.frag TONEMAP_FRAG_SPV TonemapSdr tonemap.frag scene material_class)
+rgl_shader_specialize(tonemap.frag TONEMAP_HDR_SCRGB_FRAG_SPV TonemapScRgb tonemap.frag_HDR_SCRGB
+    scene material_class)
 # Phase 11 批 11.4：SSAO frag（mesh 复用 light.mesh.spv 全屏大三角；import scene 读
 # @12 eyePos + @64 invViewProj 做深度↔世界坐标重建；binding 4 深度图 / 5 point sampler）
 rgl_shader(ao.frag AO_FRAG_SPV scene material_class)
@@ -608,6 +613,8 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/device_fault.cppm"      # GPU fault 诊断通路（要 VkDevice → rlgfx；纯旁路）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/device_fault_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkswapchain.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk_offscreen.cppm"  # surface-less 的格式/伪 caps/内存类型（从 vkswapchain 拆出守 500 行护栏）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vk_hdr_metadata.cppm"  # HDR 输出刻度 + VK_EXT_hdr_metadata（债-201；常量也被 /shot 回读复用；从 vkswapchain 拆出守 500 行护栏）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线

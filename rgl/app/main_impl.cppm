@@ -738,7 +738,7 @@ int main() {
 		// → wireStartupContexts 注释。
 		wireStartupContexts(registry, configs, pre);
 
-		AppContext vkInstance(pre.window.get(), pre.headless);
+		AppContext vkInstance(pre.window.get(), pre.headless, configs.runtime.headlessBackend);
 		// 第二参 = diagnostics.fault_poll（masked fault 轮询门）。🔴 传的是**门**不是"驱动支持"：
 		// 启用 deviceFaultReportMasked 后驱动可以内部恢复故障而不报 device lost，默认不开。
 		// 第三参 = runtime.rtgi.enabled（RTGI 设备创建期门）。同样🔴 传的是**门**不是"驱动支持"：
@@ -821,7 +821,7 @@ int main() {
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
 		// addModelEntry、天空盒/光源条目各自前提满足时建。
 		// 先于 Renderer 构造（Renderer 持引用）
-		ShaderRegistry shaderRegistry(vkDevice, vkResources, sceneData, env, assetTable, configs.scene.pipelines);
+		ShaderRegistry shaderRegistry(vkDevice, vkResources, sceneData, env, assetTable, configs.scene.pipelines, vkSwapchain.isScRgb());
 		// Phase 6 批次 3：渲染意图图 = configs/render_graph.lua（选路见下）；
 		// compileRenderGraph 校验 + barrier 布局链推导，任何图错误启动期
 		// 报错退出（Renderer 构造校验器兜底执行器可解析性）。

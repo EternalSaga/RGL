@@ -41,6 +41,7 @@ using vk::ArrayProxy;
 using vk::AttachmentLoadOp;
 using vk::AttachmentStoreOp;
 using vk::BindHeapInfoEXT;
+using vk::BindImageMemoryInfo;  // surface-less headless：raii Device::bindImageMemory2 的入参
 using vk::Bool32;
 using vk::BorderColor;
 using vk::Buffer;
@@ -130,6 +131,8 @@ using vk::FrontFace;
 using vk::GeometryFlagBitsKHR;  // RTGI 刀 5b：eOpaque（几何不参与相交判定）
 using vk::GeometryTypeKHR;      // RTGI 刀 5b：eTriangles
 using vk::GraphicsPipelineCreateInfo;  // 批 11.3-1b：测试侧传统管线（mesh + 保守光栅状态）
+using vk::HeadlessSurfaceCreateInfoEXT;  // headless surface（vkswapchain 的 raii 创建路径）
+using vk::HdrMetadataEXT;               // HDR 输出元数据（scRGB 80-nit 截断修复）
 using vk::HostAddressRangeConstEXT;
 using vk::HostAddressRangeEXT;
 using vk::Image;
@@ -271,6 +274,7 @@ using vk::SurfaceCapabilities2KHR;            // Phase 9.3 caps2 查询输出
 using vk::SurfaceCapabilitiesKHR;
 using vk::SurfaceFormatKHR;
 using vk::SurfacePresentModeKHR;              // Phase 9.3 caps2 查询输入（按 present 模式过滤）
+using vk::SurfaceTransformFlagBitsKHR;        // surface-less headless：伪 caps 的 identity 变换取值
 using vk::SwapchainCalibratedTimestampInfoEXT;  // Phase 9.3 时间域校准 pNext
 using vk::SwapchainCreateFlagBitsKHR;         // Phase 9.3 ePresentTimingEXT 创建 flag
 using vk::SwapchainCreateInfoKHR;
@@ -286,6 +290,7 @@ using vk::TransformMatrixKHR;  // RTGI 批 2 刀 3：3×4 行主序（48B，尺�
 using vk::Viewport;
 using vk::WriteDescriptorSet;
 using vk::WriteDescriptorSetAccelerationStructureKHR;  // GT 刀 6-A：经典 AS 描述符的 pNext 载荷（句柄数组）
+using vk::XYColorEXT;  // HDR metadata 的色度坐标（HdrMetadataEXT 的四个 primary/white 字段）
 }
 
 export namespace vk::raii {

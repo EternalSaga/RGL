@@ -134,10 +134,20 @@ export class FrameSession {
 	 */
 	[[nodiscard]] std::expected<void, Error> recreateSwapchainAndDepth(const char* context);
 
+	/**
+	 * 取本帧后缓冲（beginFrame 的 ②）：surface-less 直接按帧槽选自建图像；窗口/WSI
+	 * 走 acquireNextImage（100ms 超时、out-of-date 重建）。抽出来守 beginFrame 的认知
+	 * 复杂度红线，语义与内联版逐条一致。
+	 * @return began = 可开始录制；skipped = acquire 超时；recreated = 已重建、本帧跳过；
+	 *   Error = 硬错误
+	 */
+	[[nodiscard]] std::expected<FrameStart, Error> acquireBackbuffer();
+
 	RGL::DeviceContext& device;
 	RGL::Swapchain* swapchain;
 	RGL::Resources* resources;
 	bool noPresent;
+	bool surfaceLess;  // headless 且无 surface（自建后缓冲）：跳过 acquire/present、不 wait/signal 相关信号量
 	RGL::PresentTiming presentTiming;  // Phase 9.3 present_timing 会话（激活门在 vkswapchain；本对象随帧会话生命周期）
 	uint32_t currentFrame = 0;        // 当前帧 slot（0/1；advance() 模 kFramesInFlight 推进）
 	uint32_t acquiredImageIndex = 0;  // 本帧 acquire 的后缓冲下标

@@ -145,6 +145,10 @@ add_executable(imgqa
     #                            `engine_lua_edit.h`，其余定位件留在本 TU 匿名 namespace）
     #   · engine_profile.cpp   = **配置语义**——把 ProfileOpts 翻译成 lua（交付侧逐键覆写 /
     #                            合成侧整份写出），`makeProfile` 按配置域切小函数
+    #   · engine_profile_camera.cpp = **场景档机位写入**（camera.lua 无机位时按 scene_profile
+    #                            写进 scenes/<name>.lua；2026-11-24 场景档迁移兼容，护栏逼的一刀）
+    #   · engine_profile_copy.cpp = **交付配置基底的目录拷贝**（scenes/ 子目录 + 自递归守卫；
+    #                            同上护栏逼的一刀）
     #   · engine_profile_gates.cpp = **例外门**（第 4..8 枚：写盘后的 read-modify-write +
     #                            写后读回自检；护栏逼的一刀——加第 8 枚门后 521 代码行 > 500。
     #                            共同契约「门闭 = 逐位不变」与调用顺序语义见其头注）
@@ -152,6 +156,8 @@ add_executable(imgqa
     # 依赖只向下：会话层不认识任何一份 lua 文件的名字，配置层不 fork 进程。
     engine_lua_edit.cpp
     engine_profile.cpp
+    engine_profile_camera.cpp
+    engine_profile_copy.cpp
     engine_profile_gates.cpp
     # SPV 新鲜度守卫（从 engine.cpp 拆出的第四层缝：engine.cpp 加 /readback 回包后 514 代码行
     # 顶到 500 上限）。它只比 spv 与它自己的源闭包 mtime，不 fork、不碰 RPC、不认识 profile。

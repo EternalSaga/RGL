@@ -76,6 +76,32 @@ static const float3x3 kACESOutput = {
     { -0.07367, -0.00605,  1.07602 },
 };
 
+// ── 输出刻度变体（泛型特化）────────────────────────────────────────────────────
+// scRGB（VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT）的数值语义 = 线性光，**1.0 = 80 nits**
+// （IEC 61966-2-2 / Windows scRGB）。本 shader 的 ACES 输出是 SDR 相对刻度（1.0 = SDR 白），
+// 参考白按 HDR 标准取 **203 nits** ⟹ 写进 scRGB 表面必须乘 203/80。
+// 不做这一步的后果（KWin 实测）：SDR 白只落在 80 nits，整体发灰发暗；同时缺 HDR metadata
+// 时 KWin 把 80 nits 当内容上限，高光被压平（本机三卡验收 → 债-201）。
+// 变体由 `rgl_shader_specialize` 编译（不是 -D 宏）：SDR 交付态 = 恒等函数，指令流不变。
+// 🔴 数值与 C++ `vkswapchain.cppm` 的 kScRgbOutputScale / kScRgbCaptureScale 同源；
+//    shader 不能 import C++ 模块，改一处必须同步改另一处。
+interface ITonemapOutput
+{
+    float3 encode(float3 mapped);
+}
+
+/// 交付态（SDR sRGB surface）：ACES 输出已是 SDR 相对刻度，恒等。
+struct TonemapSdr : ITonemapOutput
+{
+    float3 encode(float3 mapped) { return mapped; }
+}
+
+/// scRGB 档：SDR 白 → 203 nits（scRGB 1.0 = 80 nits）。
+struct TonemapScRgb : ITonemapOutput
+{
+    float3 encode(float3 mapped) { return mapped * (203.0 / 80.0); }
+}
+
 float3 acesTonemap(float3 x)
 {
     float3 v = mul(x, kACESInput);
@@ -91,8 +117,9 @@ struct TonemapInput
 };
 
 [shader("fragment")]
-float4 main(TonemapInput input) : SV_Target
+float4 main<V : ITonemapOutput>(TonemapInput input) : SV_Target
 {
+    V variant;  // 空结构、无状态；特化后 encode 内联成恒等或 203/80 乘法
     // 采样坐标 = **朴素 input.uv**（批 13.5：taa_out 已在 taa pass 输入侧落回基空间，
     // 本 pass 不再偏移；此处再加偏移 = 双重 un-jitter，见文件头）。
     // ⚠ sceneHdrTex 与 aoTex 自批 13.5 起**不同空间**（差 c_t ≤0.5px），刻意不补偏移，
@@ -119,5 +146,5 @@ float4 main(TonemapInput input) : SV_Target
     const float aoApplied = max(readAoAppliedPreTemporal(), readAoMode() >= 1.0 ? 1.0 : 0.0);
     hdr *= lerp(lerp(1.0, ao, readAoStrength()), 1.0, aoApplied);
     float3 mapped = acesTonemap(hdr * readExposure());
-    return float4(mapped, 1.0);
+    return float4(variant.encode(mapped), 1.0);
 }

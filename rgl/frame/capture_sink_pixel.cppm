@@ -154,11 +154,13 @@ void convA2B10G10R10(const uint8_t* src, uint8_t* out, size_t px) {
  * alpha = **raw8 直出**（数据不是颜色，与 convR32Uint/convR8Unorm 同纪律）：交付路径
  * alpha 恒 1.0 → 255 = 与旧行为（out 预填 255）逐字节相同，PNG 哈希不受影响；
  * taa_out 的拒收诊断码（`taa.diag_reject`）住在 alpha，raw 直出才可精确解码。 */
-void convRgba16Half(const uint8_t* src, uint8_t* out, size_t px, bool gbufRaw) {
+void convRgba16Half(const uint8_t* src, uint8_t* out, size_t px, bool gbufRaw,
+	float linearToSdrScale = 1.0f) {
 	for (size_t i = 0; i < px; ++i) {
 		for (int c = 0; c < 3; ++c) {
 			const float v = halfToFloat(
-				static_cast<uint16_t>(src[i * 8 + c * 2] | (src[i * 8 + c * 2 + 1] << 8)));
+				static_cast<uint16_t>(src[i * 8 + c * 2] | (src[i * 8 + c * 2 + 1] << 8)))
+				* linearToSdrScale;
 			out[i * 4 + c] = gbufRaw ? raw8(v) : toSrgb(v);
 		}
 		out[i * 4 + 3] = raw8(halfToFloat(static_cast<uint16_t>(
@@ -294,7 +296,7 @@ std::vector<uint8_t> toRgba8(const Renderer::FrameCapture& cap, bool gbufRaw) {
 			convA2B10G10R10(src, out.data(), px);
 			return out;
 		case vk::Format::eR16G16B16A16Sfloat:  // HDR：half→float，clamp（旧 UNORM RT 同近似）
-			convRgba16Half(src, out.data(), px, gbufRaw);
+			convRgba16Half(src, out.data(), px, gbufRaw, cap.linearToSdrScale);
 			return out;
 		case vk::Format::eR16G16Snorm:  // GB normal：oct 编码 (x,y)∈[-1,1] → 中点 0.5 展开
 			convRg16Snorm(src, out.data(), px);

@@ -727,4 +727,36 @@ export [[nodiscard]] std::optional<std::string> applyPresentModeKey(const LuaTab
 	return std::nullopt;
 }
 
+/**
+ * `headless_backend` 键解析：字符串 → `HeadlessBackend`。
+ *
+ * 缺键 = `autoSelect`（结构体默认：有 WSI 就走、没有退 surface-less）；未知值 = 返回错误
+ * 消息由调用方 fail-fast——与 `present_mode` / `aa` 同一条纪律：静默回落会让「我以为在
+ * 验证 WSI headless，其实跑的是 surface-less」变成看不出来的假绿。
+ * @param root runtime.lua 顶层表
+ * @param cfg 写入目标（仅在键存在且合法时被写）
+ * @param path 仅用于错误消息
+ * @param trace 键轨迹（缺键也记）
+ * @return nullopt = 合法（含缺键）；有值 = 错误消息
+ */
+export [[nodiscard]] std::optional<std::string> applyHeadlessBackendKey(const LuaTable& root,
+	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
+	trace.read.emplace_back("headless_backend");
+	std::optional<std::string> backend = root["headless_backend"].asString();
+	if (!backend)
+		return std::nullopt;
+	if (*backend == "auto")
+		cfg.headlessBackend = HeadlessBackend::autoSelect;
+	else if (*backend == "surface")
+		cfg.headlessBackend = HeadlessBackend::surface;
+	else if (*backend == "offscreen")
+		cfg.headlessBackend = HeadlessBackend::offscreen;
+	else
+		return fmt::format(
+			"runtime config ({}): headless_backend must be \"auto\", \"surface\" or "
+			"\"offscreen\", got \"{}\"",
+			path, *backend);
+	return std::nullopt;
+}
+
 }  // namespace RGL

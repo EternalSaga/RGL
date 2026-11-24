@@ -162,17 +162,26 @@ export class ShaderRegistry {
 	 * @param env 环境服务（env 槽/sky sampler binding 4/5 烘焙，架构债务续账步骤 3）
 	 * @param specs 管线规格（scene.lua pipelines 表，name → SPV 路径；缺条目时
 	 *   findSpec 回落默认路径）
+	 * @param hdrScRgb true = swapchain 为 scRGB（tonemap 换 `TonemapScRgb` 泛型特化，
+	 *   ACES 后乘 203/80；SDR 路径仍用 `TonemapSdr` 原版 SPV）
 	 */
 	ShaderRegistry(RGL::DeviceContext& device, RGL::Resources& res,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::AssetTable& assets,
-		std::span<const RGL::PipelineSpec> specs)
+		std::span<const RGL::PipelineSpec> specs, bool hdrScRgb = false)
 		: device(device),
 		  res(res),
 		  sceneData(sceneData),
 		  env(env),
-		  assets(assets) {
+		  assets(assets),
+		  hdrScRgb(hdrScRgb),
+		  tonemapHdrSpec{"tonemap", "generated_shaders/light.mesh.spv",
+		      "generated_shaders/tonemap.frag_HDR_SCRGB.spv"} {
 		for (const auto& spec : specs)
 			styles[spec.name] = spec;
+		if (hdrScRgb) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->info("tonemap: HDR scRGB variant (ACES * 203/80) selected");
+		}
 	}
 
 	/**
@@ -877,6 +886,10 @@ export class ShaderRegistry {
 	 *  contact_shadow）；
 	 *  不含 PCSS 变体替换。forward 规格与 skybox 的回落条目已随刀②.2 删除）。 */
 	const RGL::PipelineSpec* findSpecBase(const char* name) const {
+		// HDR/scRGB：tonemap 换 `TonemapScRgb` 泛型特化（203/80 输出刻度）。放在 styles 之前：
+		// 这是输出变换的正确性项，不允许自定义图把 tonemap 覆盖回 SDR 刻度（静默发灰）。
+		if (hdrScRgb && std::string_view(name) == "tonemap")
+			return &tonemapHdrSpec;
 		auto it = styles.find(name);
 		if (it != styles.end())
 			return &it->second;
@@ -1000,6 +1013,10 @@ export class ShaderRegistry {
 	RGL::SceneDataService& sceneData;  // scene data 服务引用（各子范围槽烘焙；架构债务续账步骤 1）
 	RGL::Environment& env;  // 环境服务引用（env 槽 + sky sampler binding 4/5 烘焙；架构债务续账步骤 3）
 	RGL::AssetTable& assets;  // 资产表引用（bindPipelineToAsset 回写；F 拆出）
+	// HDR/scRGB 输出：tonemap 换成 `TonemapScRgb` 泛型特化（ACES 后乘 203/80）。SDR 路径
+	// 仍走原版 `tonemap.frag.spv` ⟹ 出厂逐位锚不受影响。
+	bool hdrScRgb;
+	RGL::PipelineSpec tonemapHdrSpec;
 	std::map<std::string, RGL::PipelineSpec> styles;          // 规格名 → SPV 规格（scene.lua pipelines 表；成员名沿用历史）
 	std::map<std::string, uint32_t> indexByName;              // 条目名 → 下标（启动期 name 解析）
 	std::map<std::tuple<std::string, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, uint32_t> modelEntryBySlot;  // 模型条目去重表：(规格名, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) → 下标

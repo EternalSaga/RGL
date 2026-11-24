@@ -543,6 +543,9 @@ static void deriveVelocityObjectMotion(RuntimeConfig& cfg, bool explicitValue) {
 
 		trace->read.emplace_back("headless");
 		readBoolKey(root, "headless", cfg.headless);
+		// headless 后端选路（auto/surface/offscreen）：未知值 = 启动失败（与 present_mode 同级）。
+		if (auto err = applyHeadlessBackendKey(root, cfg, path, *trace); err)
+			return std::unexpected(Error{ErrorCode::ConfigLoadFailed, *err});
 		// 数组形尺寸表（{w, h}）无字段键名 ⟹ 键轨迹只记表名一个键（口径见 kRuntimeKeys 注释）
 		trace->read.emplace_back("headless_size");
 		trace->read.emplace_back("win_size");

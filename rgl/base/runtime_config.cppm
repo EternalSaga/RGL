@@ -314,6 +314,28 @@ export enum class PresentModePref {
 };
 
 /**
+ * headless 后端选路（configs/runtime.lua 的 `headless_backend`，仅 `headless=true` 时有意义）。
+ *
+ * 公开实践（Khronos WSI 文档 / 常见 headless Vulkan 教程）：**不需要 WSI 的离屏渲染不要建
+ * surface/swapchain**，直接渲染到自建 `VkImage` 再回读；`VK_EXT_headless_surface` 的用途是
+ * “保留完整 present/acquire 路径的 CI/soak”。NVIDIA Linux 驱动不原生 advertise 该扩展，
+ * 但官方论坛明确它**只经 Vulkan Layer 实现**——Mesa `vulkan-wsi-layer`（MIT）可在 NVIDIA
+ * 上提供 headless surface + swapchain（本机实测可建 surface/swapchain）。由此三档：
+ *
+ * - `auto`（默认）：instance 能看到 `VK_EXT_headless_surface`（驱动原生或 WSI Layer）就用
+ *   surface 路径；看不到就退 surface-less。三卡在装好 layer 后走同一条 WSI 链；没装也不挡
+ *   自动化离屏。
+ * - `surface`：显式要求 WSI（性能/时序测量用）；驱动与 layer 都没有该扩展 = 启动失败并点名，
+ *   不静默换路。
+ * - `offscreen`：显式 surface-less（纯渲染路径，不受 compositor/present 影响）。
+ */
+export enum class HeadlessBackend {
+	autoSelect,  // 默认：有 headless surface（驱动或 WSI Layer）就走 WSI，否则 surface-less
+	surface,     // 显式 WSI：VK_EXT_headless_surface（缺扩展 = 启动失败）
+	offscreen,   // 显式 surface-less：自建后缓冲 + present no-op
+};
+
+/**
  * 抗锯齿选路（configs/runtime.lua 的 `aa` 键，批 14.6）：**三态互斥**，不是两个布尔。
  *
  * 为什么必须是 enum（用户拍板的理由，写下来防"顺手加个布尔"）：两个布尔
@@ -612,6 +634,12 @@ export inline RenderSize computeRenderSize(uint32_t baseWidth, uint32_t baseHeig
  */
 export struct RuntimeConfig {
 	bool headless = false;            // VK_EXT_headless_surface 脱 SDL/compositor（CI/agent 冒烟）
+	/**
+	 * headless 后端（仅 headless=true 消费）：auto = 有 headless surface（驱动原生或 WSI Layer）
+	 * 就走 WSI，否则 surface-less；surface = 强制 WSI（缺扩展 = 启动失败）；offscreen = 强制
+	 * surface-less。解析 = fail-fast，未知值启动报错；普通窗口路径不读它。
+	 */
+	HeadlessBackend headlessBackend = HeadlessBackend::autoSelect;
 	uint32_t headlessWidth = 1280;
 	uint32_t headlessHeight = 720;
 	uint32_t winWidth = 800;          // 交互窗尺寸（headless 下由 headless_size 取代）

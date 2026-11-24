@@ -69,6 +69,7 @@
     "optional_extensions": [
         {"field": "calibratedTimestamps", "extension": "VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"},
         {"field": "calibratedTimestampsKhr", "extension": "VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME"},
-        {"field": "deferredHostOperations", "extension": "VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME"}
+        {"field": "deferredHostOperations", "extension": "VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME"},
+        {"field": "hdrMetadata", "extension": "VK_EXT_HDR_METADATA_EXTENSION_NAME"}
     ]
 }

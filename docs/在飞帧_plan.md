@@ -1373,6 +1373,43 @@ velocity binding，需新增附件 + `just reflect`，且该门默认关（开 =
    还原；仓库只留三份确定性场景档与本文档更正。诊断证据落 `/tmp/opencode/t212_*.log/json`
    与 `build/rgl/.t212*/`。
 
+### 4.2.11 三卡 NVIDIA 复测：wallhalo 机位推拉时墙面散落光晕（2026-11-24，只测量未改渲染）
+
+**背景**：用户在三卡机（RTX 5090 + Arc Pro B50 + Raphael iGPU）窗口/HDR 下报「直接往前推摄像机，
+墙上出现散落的光晕」。新机位入 `kBistroCams`：`wallhalo = pos(57.108686, 8.618424, 35.591082)
+target(5.907354, 4.988186, 16.528036) fov 45`（`tools/imgqa/temporal_residual.h`）。
+
+**装置（全离屏，不动屏幕）**：交付配置 + `frame_dolly = 0.1666667 m/帧`（≈10 m/s@60fps），
+`/shot --start-frame 40` 采动态帧；静止参考 = 同一位姿、`frame_dolly=0`、从第 0 帧跑到第 40 帧
+的图。两图位姿逐位相同（fps/off，无 TAA 抖动），差值只剩时域历史。指标 = 逐像素 RGB 最大
+差（LSB）。
+
+| 臂（N=40，推进 6.67 m） | mean\|Δ\| | >8 LSB 像素 | p99 | max |
+|---|---:|---:|---:|---:|
+| 当前默认（运动窗 2） | **3.00** | **54,880** | 24 | 82 |
+| `restir_history=0`（k4n） | 0.69 | 753 | 3 | 63 |
+| `restir_history=1` | **1.23** | **998** | 5 | 93 |
+| `restir=false` + `nrd_shape=false` + `nrd_split_tail=false`（旧 EMA 尾） | 1.01 | 16,701 | 12 | 66 |
+| `nrd_split_tail=false`（其余默认） | 3.99 | 87,761 | 33 | 218 |
+
+**判定**：残余来源 = **ReSTIR temporal history 复用**（`restir_history=0` 塌到地板；关 ReSTIR
+换旧 EMA 尾降 2.9×）。**不是** NRD split tail（关它反而更差）、不是狐狸白脚候选 B 引入的回归
+——候选 B 修的是「2×2 代表面换面」，墙面是连续表面，同点判据正确放行；剩下的是 reservoir
+历史本身的运动偏差。`rtgi-dolly`（jump-settle）本机位 A/A 全绿，但它的动态行在 dwell 之后采，
+抓不到连续运动；本表用 frame_dolly 才是对的口径。
+
+**候选（本批不落）**：全局运动窗 2→1 在本机位把残差降 **2.4×**，同次 `rtgi-dolly` 的
+全屏 spN 5.2304（rh1） vs 5.2401（rh2）不升、边缘 spN 29.5595 vs 29.5599 不升。但用户拍板
+**不直接改全局默认**（怕按下葫芦浮起瓢；昨天刚在程序化场景测了骨骼动画/物理）。下一步 =
+先在 `anim_fox` / `ball_bounce` / `rigid_fox` 同一装置上补读数；若全局不可取，改成**逐像素**
+运动窗（用每像素重投影位移选 1/2，而不是全帧一个 `reprojectionPx`），把改动限制在真正动的
+像素上。
+
+**产物**：`/tmp/opencode/halo_f*.png`、`halo_true_static*.png`、`halo_rh0_*` / `halo_rh1_*`、
+`/tmp/opencode/halo_dolly*`；本机离屏走 `just smoke`（NVIDIA surface-less）。复现：
+`just shot --config-base <把 wallhalo 机位写进 scenes/bistro_exterior.lua 的副本>
+--start-frame 40 --set 'camera:frame_dolly=0.1666667'`。
+
 ## 4.3 D 批收尾（2026-11-24，本批只做三件事）
 
 用户拍板 D 批到此收尾。本批范围 = ① `velocity.object_motion` 默认语义「由 aa 蕴含」；

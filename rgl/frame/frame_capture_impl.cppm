@@ -265,7 +265,7 @@ bool FrameCapturer::ensureCaptureStaging(VkDeviceSize bytes) {
 
 void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 		vk::Extent2D swapchainExtent, vk::Format swapchainFormat,
-		std::vector<vk::ImageLayout>& layouts) {
+		std::vector<vk::ImageLayout>& layouts, float swapchainLinearToSdrScale) {
 	// ⑪.5 帧内捕获（RPC 截图回读，frame_capture 契约）：请求帧在 presentTransition
 	// 前插回读拷贝（布局推进语义见接口 record 注释）。
 	// acquire 超时跳帧的 return 在本段之前 = 请求保持 pending 至真正录制的帧。
@@ -346,8 +346,11 @@ void FrameCapturer::record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 			            : vk::AccessFlagBits2::eColorAttachmentWrite,
 			vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
 		if (copyOut(swapchainImage, swapchainExtent.width, swapchainExtent.height,
-		        swapchainFormat, -1, {}))
+		        swapchainFormat, -1, {})) {
+			// scRGB 后缓冲：PNG 转换前先折回 SDR 相对刻度（与 shader 的 203/80 互逆）
+			captureInFlight.linearToSdrScale = swapchainLinearToSdrScale;
 			layouts[swapchainSlot] = vk::ImageLayout::eTransferSrcOptimal;
+		}
 	};
 	// 具名附件分支（captureRequestName 非空，批 12.2）：QA 层的 object_id 全分辨率 dump。
 	// 与 G-buffer 分支的差别在**依赖覆盖**——G-buffer 附件帧末必被 light pass 采样过

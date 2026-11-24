@@ -9,6 +9,8 @@
 
 #include "imgqa.h"
 #include "engine_lua_edit.h"
+#include "engine_profile_camera.h"
+#include "engine_profile_copy.h"
 #include "engine_profile_gates.h"
 
 #include <cstdio>
@@ -324,7 +326,12 @@ void injectFrameDriveKey(std::string& cam, const char* key, double value)
 }  // namespace
 
 /**
- * 机位 + 两枚帧驱动激励（`frame_yaw` / `frame_dolly`）写进 camera.lua（**两条路径共用一份实现**）。
+ * 机位 + 两枚帧驱动激励（`frame_yaw` / `frame_dolly`）写进配置（**两条路径共用一份实现**）。
+ *
+ * 2026-11-21 场景档迁移后：`configs/camera.lua` 只剩光学/速度，机位在 `scenes/<name>.lua`
+ * 的 camera 块。因此机位写入分两路：camera.lua 有未注释 position/target（qa 合成档）就写它；
+ * 没有就按 `scene.lua` 的 `scene_profile` 写进 `scenes/<name>.lua`。`fovDegrees` 恒在
+ * camera.lua（场景档只拥有 mode/position/target）。
  *
  * 为什么必须共用：此前只有交付分支写，合成 profile 根本不产出 camera.lua
  * ⟹ `ProfileOpts::hasCamera` 在合成路径上**静默失效**——`temporal.cpp` 的注释一直声称
@@ -344,11 +351,17 @@ void applyCameraLua(const std::string& outDir, const ProfileOpts& o)
             s << "{ " << a[0] << ", " << a[1] << ", " << a[2] << " }";
             return s.str();
         };
+        const std::string pos = vec(o.cameraPosition);
+        const std::string target = vec(o.cameraTarget);
         std::ostringstream fov;
         fov.precision(9);
         fov << o.cameraFov;
-        subLuaLine(cam, "position", vec(o.cameraPosition), "camera.lua");
-        subLuaLine(cam, "target", vec(o.cameraTarget), "camera.lua");
+        if (hasTopLevelKey(cam, "position") && hasTopLevelKey(cam, "target")) {
+            subLuaLine(cam, "position", pos, "camera.lua");
+            subLuaLine(cam, "target", target, "camera.lua");
+        } else {
+            writeCameraIntoSceneProfile(outDir, pos, target);
+        }
         subLuaLine(cam, "fovDegrees", fov.str(), "camera.lua");
     }
     // 两枚帧驱动激励各写各的键（选路与历史 → `injectFrameDriveKey`）：值为 0 = 不写 = 引擎默认
@@ -419,26 +432,6 @@ namespace {
 // 切法 = 配置域（一个域一个函数、一份 lua 文件一次写盘），不是按行数切。理由：这些函数
 // 唯一的价值是「覆写顺序 + 默认态不写键」，按域切之后每个函数自己就能被读完，而
 // `makeProfile` 退化成一张能一眼读完的顺序表。函数体逐字搬自原 `makeProfile`。
-
-/// 交付配置模式的基底：把 `deliveryConfigDir` 里的 .lua/.json 全量拷进 profile 目录。
-/// 本函数一个键都不覆写——覆写按域拆在下面各函数里（`makeProfile` 只留调用顺序）。
-void copyDeliveryConfig(const std::string& outDir, const ProfileOpts& o)
-{
-    std::error_code ec;
-    int copied = 0;
-    for (fs::directory_iterator it(o.deliveryConfigDir, ec), e; it != e; it.increment(ec)) {
-        if (!it->is_regular_file(ec))
-            continue;
-        const std::string ext = it->path().extension().string();
-        if (ext != ".lua" && ext != ".json")
-            continue;
-        fs::copy_file(it->path(), fs::path(outDir) / it->path().filename(),
-            fs::copy_options::overwrite_existing);
-        ++copied;
-    }
-    if (copied == 0)
-        throw std::runtime_error("交付配置目录里没有 .lua/.json: " + o.deliveryConfigDir);
-}
 
 /// 交付配置模式 · runtime.lua 域：headless / 可选尺寸覆写 / 升频与 aa 键。
 /// 从 `makeProfile` 原样搬出，覆写顺序一字未动。

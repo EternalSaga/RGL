@@ -23,8 +23,13 @@ namespace RGL {
 
 FrameSession::FrameSession(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain,
 		RGL::Resources& vkResources, bool noPresent_, bool gpuFrameOverlap_)
-	: device(vkDevice), swapchain(&vkSwapchain), resources(&vkResources), noPresent(noPresent_),
+	: device(vkDevice), swapchain(&vkSwapchain), resources(&vkResources),
+	  // surface-less 没有 present 可做 ⟹ 与 no_present 同一条 fence/present 早退路径
+	  noPresent(noPresent_ || vkSwapchain.isSurfaceLess()),
+	  surfaceLess(vkSwapchain.isSurfaceLess()),
 	  presentTiming(vkDevice, vkSwapchain), gpuFrameOverlap(gpuFrameOverlap_) {
+	if (surfaceLess && vkSwapchain.getImages().size() < kFramesInFlight)
+		throw std::runtime_error("surface-less headless: fewer images than frames in flight");
 	createSyncObjects();
 	allocateCommandBuffers();
 }
@@ -104,7 +109,7 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 	// waitAll=VK_TRUE + 无限超时。正常时 fence 保证在超时内信号；device reset/lost 时
 	// fence 永不信号 → 返回 eErrorDeviceLost/Reset（非无限自旋，报错退出帧循环）
 	// DIAG（diagnostics.lua no_present）：不 present → presentFence 永不 signal，只等 inFlight
-	// Phase 9 拦截点 3（phase9_plan §2.3）：本段 = CPU 等 GPU（帧相里最长的嫌疑段）
+	// （surface-less 也走这条：构造期已把 noPresent 置真，理由 = 没有 present 消费它）
 	{
 		auto z = zone("fenceWait");
 		const vk::Result waitResult = noPresent
@@ -135,27 +140,11 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 	// Phase 9：acquire zone 含 ③ CB reset+begin（录制准备，量级同段）
 	{
 		auto z = zone("acquire");
-		auto [acquireResult, imageIndex] = swapchain->getSwapchain().acquireNextImage(
-			100'000'000,
-			*imageAvailableSemaphores[currentFrame], nullptr);
-
-		// eTimeout：无可用后缓冲——本帧不渲染，事件/system 下一轮照常
-		if (acquireResult == vk::Result::eTimeout)
-			return FrameStart::skipped;
-
-		// eErrorOutOfDateKHR：swapchain 已失效（如 surface 尺寸变化），必须重建
-		if (acquireResult == vk::Result::eErrorOutOfDateKHR) {
-			if (auto result = recreateSwapchainAndDepth("acquire out-of-date"); !result)
-				return std::unexpected(std::move(result).error());
-			return FrameStart::recreated;
-		}
-		// eSuboptimalKHR：图像仍可用，只是非最优（如尺寸不匹配），可继续渲染
-		if (acquireResult != vk::Result::eSuccess &&
-			acquireResult != vk::Result::eSuboptimalKHR) {
-			return std::unexpected(Error{ErrorCode::SwapchainAcquireFailed,
-				"Failed to acquire swapchain image!"});
-		}
-		acquiredImageIndex = imageIndex;
+		auto start = acquireBackbuffer();
+		if (!start)
+			return std::unexpected(std::move(start).error());
+		if (*start != FrameStart::began)
+			return *start;
 
 		// ③ 开始录制：reset() 清除上一次录制状态（command buffer 每帧重用，
 		// 重新录制前必须 reset）
@@ -164,6 +153,36 @@ std::expected<FrameSession::FrameStart, Error> FrameSession::beginFrame() {
 		commandBuffers[currentFrame].begin(
 			vk::CommandBufferBeginInfo{});
 	}
+	return FrameStart::began;
+}
+
+std::expected<FrameSession::FrameStart, Error> FrameSession::acquireBackbuffer() {
+	if (surfaceLess) {
+		// surface-less：没有 acquire 可做。后缓冲下标 = 当前帧槽（图像数 = 帧槽数，
+		// 槽 N 的 inFlight fence 保证该图像上一轮已读完）；imageAvailable 不 signal、
+		// submit 也不 wait（见 submit 的 waitCount 派生）。
+		acquiredImageIndex = currentFrame % static_cast<uint32_t>(swapchain->getImages().size());
+		return FrameStart::began;
+	}
+	// ② 从 swapchain 取一张后缓冲：成功时驱动信号 imageAvailableSemaphores
+	//（queueSubmit 的等待对象），imageIndex 为取到的图像下标。
+	// 100ms 超时（非无限）：compositor 停发 present（如 Wayland 息屏）时限时返回
+	// eTimeout，跳过本帧保住帧循环存活；正常 vsync 节奏下在超时前返回。
+	auto [acquireResult, imageIndex] = swapchain->getSwapchain().acquireNextImage(
+		100'000'000, *imageAvailableSemaphores[currentFrame], nullptr);
+	if (acquireResult == vk::Result::eTimeout)
+		return FrameStart::skipped;
+	if (acquireResult == vk::Result::eErrorOutOfDateKHR) {
+		if (auto result = recreateSwapchainAndDepth("acquire out-of-date"); !result)
+			return std::unexpected(std::move(result).error());
+		return FrameStart::recreated;
+	}
+	if (acquireResult != vk::Result::eSuccess &&
+		acquireResult != vk::Result::eSuboptimalKHR) {
+		return std::unexpected(Error{ErrorCode::SwapchainAcquireFailed,
+			"Failed to acquire swapchain image!"});
+	}
+	acquiredImageIndex = imageIndex;
 	return FrameStart::began;
 }
 
@@ -176,35 +195,50 @@ std::expected<void, Error> FrameSession::submit(vk::PipelineStageFlags2 waitStag
 	// blit 上屏图 = Transfer；现值均在 stage1 32 位范围内，截断安全）。
 	// signal：renderFinished 信号量（presentKHR 的等待对象）；
 	// fence：inFlightFence，命令缓冲执行完时信号。
-	VkSemaphore waitSem = *imageAvailableSemaphores[currentFrame];
-	const VkPipelineStageFlags stage1 = static_cast<VkPipelineStageFlags>(
-		static_cast<VkPipelineStageFlags2>(waitStage));
 	VkCommandBuffer cb = *commandBuffers[currentFrame];
-	VkSemaphore signalSem = *renderFinishedSemaphores[currentFrame];
 	VkFence rawFence = *inFlightFences[currentFrame];
+	const VkPipelineStageFlags imageAvailableStage = static_cast<VkPipelineStageFlags>(
+		static_cast<VkPipelineStageFlags2>(waitStage));
 
 	// GPU 单飞档：本帧提交等上一帧的 timeline 值完成（ALL_COMMANDS = 上一帧所有读写都结束），
 	// 再信号 timelineValue+1。等待放在队列上而不是 CPU 上 ⟹ CPU 仍能在 GPU 跑上一帧时录本帧。
-	VkSemaphore waitSems[2] = {waitSem, VK_NULL_HANDLE};
-	VkPipelineStageFlags waitStages[2] = {stage1, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
-	uint64_t waitValues[2] = {0, 0};
-	VkSemaphore signalSems[2] = {signalSem, VK_NULL_HANDLE};
-	uint64_t signalValues[2] = {0, 0};
-	uint32_t waitCount = 1;
-	uint32_t signalCount = 1;
+	//
+	// surface-less：没有 acquire 信号可等、没有 present 会消费 renderFinished ⟹ 两者都
+	// **不入队**（binary semaphore 不能在仍 signaled 时再次 signal；不 present 就没人 reset 它）。
+	VkSemaphore waitSems[2] = {};
+	VkPipelineStageFlags waitStages[2] = {};
+	uint64_t waitValues[2] = {};
+	VkSemaphore signalSems[2] = {};
+	uint64_t signalValues[2] = {};
+	uint32_t waitCount = 0;
+	uint32_t signalCount = 0;
+	if (!surfaceLess) {
+		waitSems[waitCount] = *imageAvailableSemaphores[currentFrame];
+		waitStages[waitCount] = imageAvailableStage;
+		++waitCount;
+	}
 	VkTimelineSemaphoreSubmitInfo timelineSubmit{};
 	if (!gpuFrameOverlap) {
-		waitSems[1] = frameWaitSemaphore();
-		waitValues[1] = timelineValue;
-		signalSems[1] = frameWaitSemaphore();
-		signalValues[1] = timelineValue + 1;
-		waitCount = 2;
-		signalCount = 2;
+		waitSems[waitCount] = frameWaitSemaphore();
+		waitStages[waitCount] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		waitValues[waitCount] = timelineValue;
+		++waitCount;
+		signalSems[signalCount] = frameWaitSemaphore();
+		signalValues[signalCount] = timelineValue + 1;
+		++signalCount;
 		timelineSubmit.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
-		timelineSubmit.waitSemaphoreValueCount = waitCount;
 		timelineSubmit.pWaitSemaphoreValues = waitValues;
-		timelineSubmit.signalSemaphoreValueCount = signalCount;
 		timelineSubmit.pSignalSemaphoreValues = signalValues;
+	}
+	if (!surfaceLess) {
+		signalSems[signalCount] = *renderFinishedSemaphores[currentFrame];
+		++signalCount;
+	}
+	// 🔴 计数必须在**所有** wait/signal 都入表之后再写：timeline 先入、renderFinished 后入，
+	// 提前写会让 signalSemaphoreValueCount(1) ≠ signalSemaphoreCount(2)（VUID 实测）。
+	if (!gpuFrameOverlap) {
+		timelineSubmit.waitSemaphoreValueCount = waitCount;
+		timelineSubmit.signalSemaphoreValueCount = signalCount;
 	}
 
 	VkSubmitInfo rawSubmitInfo{};
@@ -286,7 +320,8 @@ std::expected<void, Error> FrameSession::present() {
 	// SwapchainPresentFenceInfoEXT（KHR/EXT 为 typedef 别名，sType 相同）链到
 	// presentInfo.pNext：present 完成时信号 presentFence，实现 present 端完成
 	// 追踪（VK_KHR_swapchain_maintenance1，见 docs/vulkan概念.md 的"PresentFenceInfoKHR"）
-	// DIAG（diagnostics.lua no_present）：跳 present——buffer 不出进程，KWin 不 import dmabuf
+	// DIAG（diagnostics.lua no_present）：跳 present——buffer 不出进程，KWin 不 import dmabuf。
+	// surface-less 在构造期已把 noPresent 置真（没有 present 可做，后缓冲由帧槽 fence 保证复用安全）。
 	if (noPresent)
 		return {};
 	// 批 9.3：本帧先回收上一批结果（合成器反馈有数帧滞后），再决定是否挂 timing 链
@@ -340,6 +375,13 @@ std::expected<void, Error> FrameSession::present() {
 void FrameSession::advance() {
 	// ⑮ 推进到下一个帧 slot（双缓冲）
 	currentFrame = (currentFrame + 1) % kFramesInFlight;
+	// surface-less 没有 present 节拍，帧循环会跑到 GPU/CPU 吞吐上限（本机实测 RPC 刚起来
+	// 就已过 195 帧）⟹ 工具按绝对帧号钉 64/512 的请求会 409。这里给 4 ms/帧的**启动配速**
+	// （≈250 fps 上限；实测 RPC 从起进程到发出第一个钉帧请求约 85 ms ⟹ 帧号仍在 ~21，
+	// 钉 64 可达）：帧内容仍是帧号的纯函数（不受墙钟影响），只是让 RPC 锚点在到达前
+	// 来得及登记；真窗口的 present 节拍不受影响。不是性能读数路径（surface-less 不量帧率）。
+	if (surfaceLess)
+		std::this_thread::sleep_for(std::chrono::milliseconds(4));
 }
 
 }  // namespace RGL

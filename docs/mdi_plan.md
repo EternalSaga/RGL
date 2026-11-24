@@ -2185,6 +2185,9 @@ decorations with Task and Mesh shader stages"）；`maxDrawIndirectCount = 42949
   ExtensionNotPresent；3-ICD 清单里那条来自 Mesa）⟹ **5090 上离屏冒烟不可用，验证只能上屏**
   （WAYLAND_DISPLAY=wayland-0 的隐藏窗 + 当时的一次性截图路实测可起跑）；test-gpu 则靠多 ICD 并集过 instance、
   评分器仍选 5090（score=1024810）。
+  > **2026-11-24 更新**：以上结论对当时的构建成立；现在 `headless_backend="auto"` 会退
+  > surface-less、`just smoke-dgpu-wsi` 用 vendored Mesa WSI Layer 伪造 headless surface。
+  > 两条 NV 离屏路的 `/shot` 逐位相同 → `docs/机器档案/gentoo-9950x.md`。
 - **NV 的 DGC `graphicsIndirect=true`**（三机唯一，RADV/ANV 均 false）⟹ ★M-2 execute 路的前提成立，
   但被本节的 256 线程墙压在后面。
 

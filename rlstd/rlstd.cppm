@@ -240,3 +240,13 @@ using std::ranges::sort;
 using std::ranges::transform;
 }  // namespace ranges
 }  // namespace std
+
+// surface-less headless 的启动配速（frame_session_impl.cppm 用；缺名补这里，调用点不加头）。
+export namespace std {
+namespace this_thread {
+using std::this_thread::sleep_for;
+}  // namespace this_thread
+namespace chrono {
+using std::chrono::milliseconds;
+}  // namespace chrono
+}  // namespace std

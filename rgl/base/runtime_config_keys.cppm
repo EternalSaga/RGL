@@ -70,6 +70,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"velocity.object_motion",   // D 批收尾：逐物体/骨骼运动矢量 prepass 门（未配置 = 由 aa 蕴含）
 	"headless",
 	"headless_size",
+	"headless_backend",
 	"win_size",
 	"render_scale",
 	"aa",

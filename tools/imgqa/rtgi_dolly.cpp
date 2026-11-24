@@ -172,7 +172,10 @@ void collectDynLeg(Engine& eng, const std::string& dir, const BistroCam& base,
         uint32_t anchor = planned;
         const double dist = rtgiDollyDistance(i, plan.step);
         const bool out = plan.roundtrip && k > static_cast<size_t>(plan.hops);
-        arm.dyn.push_back(captureRow(eng, dir, out ? "dyo" : "dyi", rpcAttachment(plan),
+        // 前缀带行号：每次 shotBurstAt 都从 000 起编号，同前缀会**覆盖上一行**的 PNG
+        // （视觉归因要逐档看图，不能只剩最后一张）。
+        const std::string prefix = (out ? "dyo" : "dyi") + std::to_string(k);
+        arm.dyn.push_back(captureRow(eng, dir, prefix, rpcAttachment(plan),
             rtgiDollyPose(base, dist), anchor, plan.dwell, static_cast<int>(k), i,
             out ? RtgiDollyLeg::Out : RtgiDollyLeg::In, dist, prev));
         if (anchor != planned)
@@ -196,7 +199,8 @@ void collectRefLeg(Engine& eng, const std::string& dir, const BistroCam& base,
     for (size_t j = 0; j < poses.size(); ++j) {
         const int i = poses[j];
         const double dist = rtgiDollyDistance(i, plan.step);
-        arm.ref.push_back(captureRow(eng, dir, "rf", rpcAttachment(plan),
+        const std::string prefix = "rf" + std::to_string(j);  // 同前缀会覆盖上一档，理由同动态腿
+        arm.ref.push_back(captureRow(eng, dir, prefix, rpcAttachment(plan),
             rtgiDollyPose(base, dist), anchor, std::max(plan.refWarm, kRtgiDollyPostMargin),
             static_cast<int>(arm.dyn.size() + j), i, RtgiDollyLeg::Static, dist,
             arm.ref.empty() ? last : arm.ref.back().anchor));

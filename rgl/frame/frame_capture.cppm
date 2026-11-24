@@ -22,6 +22,7 @@ export struct FrameCapture {
 	uint32_t height = 0;
 	vk::Format format = vk::Format::eUndefined;
 	int gbufChannel = -1;          // >=0 = G-buffer 直读（RPC `/shot` 的 gbuf）；-1 = 后缓冲
+	float linearToSdrScale = 1.0f;  // 后缓冲 scRGB 回读用：half * 本值 → SDR 相对线性（80/203）
 	std::string attachmentName;    // 非空 = 按附件名捕获（object_id）；空 = 后缓冲 / G-buffer
 	std::string formatName;        // 图里的格式字符串（raw 通路必填；其余通路留空）
 	VkDeviceSize bytes = 0;
@@ -282,7 +283,7 @@ export class FrameCapturer {
 	 */
 	void record(vk::raii::CommandBuffer& cmd, VkImage swapchainImage,
 		vk::Extent2D swapchainExtent, vk::Format swapchainFormat,
-		std::vector<vk::ImageLayout>& layouts);
+		std::vector<vk::ImageLayout>& layouts, float swapchainLinearToSdrScale = 1.0f);
 
 	/**
 	 * 捕获收口（⑬ submit 后调用）：同步等本帧命令（含回读拷贝）完成，把 mapped 字节

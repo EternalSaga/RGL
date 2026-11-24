@@ -45,6 +45,7 @@ export struct OptionalFeatureSupport {
     bool calibratedTimestamps = false;
     bool calibratedTimestampsKhr = false;
     bool deferredHostOperations = false;
+    bool hdrMetadata = false;
 };
 
 namespace {
@@ -131,6 +132,7 @@ export OptionalFeatureSupport queryOptionalFeatures(const vk::raii::PhysicalDevi
     s.calibratedTimestamps = extensionAvailable(device, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     s.calibratedTimestampsKhr = extensionAvailable(device, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     s.deferredHostOperations = extensionAvailable(device, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+    s.hdrMetadata = extensionAvailable(device, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     return s;
 }
 

@@ -37,8 +37,20 @@ return {
         object_motion = nil,
     },
 
-    -- headless：VK_EXT_headless_surface，脱 SDL/compositor（CI/agent 冒烟/截图）
+    -- headless：脱离 SDL/compositor（CI/agent 冒烟/截图）
     headless = false,
+    -- headless 后端选路（仅 headless=true 时有意义；普通窗口路径不读）：
+    --   "auto"      = 默认。instance 能看到 VK_EXT_headless_surface（驱动原生，或加载了
+    --                 Vulkan WSI Layer——NVIDIA 官方说明该扩展只经 layer 实现，Mesa
+    --                 `vulkan-wsi-layer` 可在 NVIDIA 上伪造 headless surface+swapchain）
+    --                 → 走完整 WSI 路径（acquire/present 照跑，性能/时序可测）；
+    --                 看不到 → 退 **surface-less**（自建后缓冲、present no-op，仅渲染+回读）。
+    --   "surface"   = 强制 WSI；驱动与 layer 都没有该扩展 = 启动失败并点名，
+    --                 **不静默改走 surface-less**（防止「以为在测 present 路径」的假绿）。
+    --   "offscreen" = 强制 surface-less；用于纯渲染路径对照（不受 compositor/present 影响）。
+    -- 未知值 = 启动失败（与 present_mode / aa 同一纪律，不静默回落）。
+    -- 生效现场看启动日志 "Headless backend: ..." 行。
+    headless_backend = "auto",
     headless_size = { 1280, 720 },
 
     -- 交互窗尺寸（headless 用 headless_size，此值不参与）

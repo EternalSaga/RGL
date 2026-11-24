@@ -234,6 +234,8 @@ export std::vector<const char*> getDeviceExtensions(const OptionalFeatureSupport
 		extensions.push_back(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME);
 	if (opt.calibratedTimestamps)  // Phase 9.2 GPU 时间戳：设备↔CLOCK_MONOTONIC 校准
 		extensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);  //（无 feature 结构，纯扩展启用）
+	if (opt.hdrMetadata)  // HDR 输出元数据（scRGB 的 80-nit 截断修复；纯扩展启用）
+		extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 	if (presentTimingSupported(opt)) {  // Phase 9.3 present_timing：三扩展全有才整组启用
 		extensions.push_back(VK_EXT_PRESENT_TIMING_EXTENSION_NAME);
 		extensions.push_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);

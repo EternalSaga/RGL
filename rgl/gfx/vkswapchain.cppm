@@ -10,12 +10,31 @@ import vulkan_utils;
 import vulkan_window;
 import vk_instance;
 import vk_device;
+import vk_hdr_metadata;  // HDR 输出刻度 + VK_EXT_hdr_metadata（债-201）
+import vk_offscreen;     // surface-less 的格式/伪 caps/内存类型
 import vkerror;
 import runtime_config;  // PresentModePref（窗口 present 模式偏好，批 9.3 双模式开关）
 import features;        // presentTimingSupported 设备组门（批 9.3）
 import diagnostics;     // diagnostics().profiler（批 9.3 激活门：默认 0 = 零行为变化）
 
 namespace RGL {
+
+/**
+ * 构造期一次解析出的 surface 相关值（Swapchain 构造函数的成员初始化来源）。
+ *
+ * 为什么要有这个结构：窗口/headless-surface/surface-less 三条路的 format/presentMode/caps/
+ * extent/imageCount 选择是同一组嵌套条件；全塞进构造函数初始化列表会把认知复杂度推过
+ * ERROR 线（实测 31>30）。拆成 `makeSurfaceSetup()` 后，构造函数只剩取值与两处布尔分派。
+ * `surface` 随后被 move 进 Swapchain 成员，因此本结构的实例只用于初始化。
+ */
+struct SwapchainSurfaceSetup {
+	vk::raii::SurfaceKHR surface{nullptr};
+	vk::SurfaceFormatKHR format{};
+	vk::PresentModeKHR presentMode = vk::PresentModeKHR::eFifo;
+	vk::SurfaceCapabilitiesKHR caps{};
+	vk::Extent2D extent{};
+	uint32_t imageCount = 0;
+};
 
 /**
  * 交换链层（main.cpp 初始化层构造顺序第 3 站：AppContext→DeviceContext→
@@ -76,41 +95,42 @@ export class Swapchain {
 		: vkDevice(vkDevice),
 		  window(window),
 		  headlessMode(headless),
+		  // 无 surface 的 headless（NVIDIA 无 VK_EXT_headless_surface，或该扩展在 instance 层
+		  // 可见但选中设备不支持——多 ICD 并集常有）：探测在本类做，因为 instance 扩展表
+		  // 是各 ICD 的并集，不能代表 `pickPhysicalDevice` 选中的那一台。
+		  surfaceLessHeadless(headless && resolveSurfaceLess(vkDevice)),
 		  // B2-4③′：headless 的「SDL 替身」= 这个请求尺寸（requestHeadlessExtent 改它，
 		  // recreate() 读它）；初值 = 构造尺寸 → 没人请求就 recreate() 判 unchanged。
 		  headlessRequestedExtent(headless ? vk::Extent2D{headlessWidth, headlessHeight}
 		                                   : vk::Extent2D{}),
-		  surface(headless ? createHeadlessSurface(vkDevice.getVkInstance().getInstance())
-		                   : createSurface(vkDevice.getVkInstance().getInstance(), *window)),
-		  format(headless ? selectHeadlessFormat(vkDevice.getPhysicalDevice().getSurfaceFormatsKHR(*surface))
-		                  : window->selectFormat(vkDevice.getPhysicalDevice().getSurfaceFormatsKHR(*surface))),
+		  surfaceSetup(makeSurfaceSetup(vkDevice, window, headless, surfaceLessHeadless,
+		      presentModePref, vk::Extent2D{headlessWidth, headlessHeight})),
+		  surface(std::move(surfaceSetup.surface)),
+		  format(surfaceSetup.format),
 		  presentModePref(presentModePref),
-		  presentMode(headless ? selectHeadlessPresentMode(vkDevice.getPhysicalDevice().getSurfacePresentModesKHR(*surface))
-		                      : createPresentMode(vkDevice, surface, presentModePref)),
-		  presentTiming(probePresentTiming(vkDevice, surface, presentMode)),
-		  surfaceCapabilities(vkDevice.getPhysicalDevice().getSurfaceCapabilitiesKHR(*surface)),
-		  extent(headless ? vk::Extent2D{headlessWidth, headlessHeight}
-		                 : window->getSwapchainExtend(surfaceCapabilities)),
+		  presentMode(surfaceSetup.presentMode),
+		  presentTiming(surfaceLessHeadless ? PresentTimingSupport{}
+		                                    : probePresentTiming(vkDevice, surface, presentMode)),
+		  surfaceCapabilities(surfaceSetup.caps),
+		  extent(surfaceSetup.extent),
 		  renderScale(clampRenderScale(renderScaleIn)),
 		  // 读上面两个成员：声明顺序保证它们已初始化（见成员块注释）
 		  renderExtent(toExtent(computeRenderSize(extent.width, extent.height, renderScale))),
-		  imageCount(headless ? surfaceCapabilities.minImageCount
-		                     : window->getImageCount(surfaceCapabilities.minImageCount, surfaceCapabilities.maxImageCount)),
-		  swapchain(vkDevice.getDevice(), buildSwapchainCreateInfo()),
-		  swapchainImages(swapchain.getImages()),
-		  swapchainImageViews(createImageViews(vkDevice.getDevice(), swapchainImages, format.format)) {
-		auto result = vkDevice.getQueueManager().checkPresentAbility(surface);
-		if (!result) {
-			throw std::runtime_error(result.error().describe());
-		}
-		// 双模式验证证据（批 9.3：窗口 FIFO/eImmediate 对比跑要能看到实际选中项）
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("Swapchain present mode: {}{}", vk::to_string(presentMode),
-				headless ? " (headless)" : "");
+		  imageCount(surfaceSetup.imageCount),
+		  swapchain(surfaceLessHeadless
+		                ? vk::raii::SwapchainKHR{nullptr}
+		                : vk::raii::SwapchainKHR(vkDevice.getDevice(), buildSwapchainCreateInfo())),
+		  swapchainImages(surfaceLessHeadless ? std::vector<vk::Image>{}
+		                                      : swapchain.getImages()),
+		  swapchainImageViews() {
+		initImages();
+		logSwapchain();
 		// 渲染网格保真度可观测（2026-10-03，机制与踩坑见 logRenderGridFidelity 注释）
 		logRenderGridFidelity(headless, window, extent);
 		// 批 9.3：激活时设结果队列容量 + 打激活日志（未激活 = no-op，零噪声）
 		setupPresentTiming();
+		// 债-201：HDR swapchain 的元数据（KWin scRGB 缺 metadata 时按 80 nits 截断 ⟹ 整帧灰蒙）
+		applyHdrMetadata();
 	}
 
 	/** @return raii surface const 引用（headless = vkCreateHeadlessSurfaceEXT，否则
@@ -138,8 +158,16 @@ export class Swapchain {
 	/** @return 交换链格式（format + colorSpace）；offscreen RT "inherit" 格式经它解析
 	 * （Renderer），管线颜色格式同源。 */
 	vk::SurfaceFormatKHR getFormat() const { return format; }
+	/** @return true = scRGB 颜色空间（HDR 输出；tonemap 用 203/80 特化，`/shot` 用 80/203 折回）。 */
+	bool isScRgb() const { return format.colorSpace == vk::ColorSpaceKHR::eExtendedSrgbLinearEXT; }
 	/** @return 交换链 present 模式（headless 优先 eFifo；窗口路径按 presentModePref，默认 eImmediate）。 */
 	vk::PresentModeKHR getPresentMode() const { return presentMode; }
+	/**
+	 * @return true = headless 且没有 VkSurfaceKHR（NVIDIA 兜底）。帧会话据此跳过
+	 *   acquire/present、按帧槽轮流使用自建后缓冲；渲染图据此跳过 PresentSrc 转换
+	 *   （ePresentSrcKHR 只对真实交换链图像合法）。
+	 */
+	bool isSurfaceLess() const { return surfaceLessHeadless; }
 	/** @return 批 9.3 present_timing 是否激活（探测三条件全过；false = 帧会话不挂 timing pNext 链）。 */
 	bool isPresentTimingActive() const { return presentTiming.active; }
 	/** @return 激活时的 stage 查询掩码（VK_PRESENT_STAGE_* 位集；present_timing attach 逐项填
@@ -184,6 +212,20 @@ export class Swapchain {
 	 *   OUT_OF_DATE·SUBOPTIMAL）/ RPC /resize（headless，B2-4③′）
 	 */
 	[[nodiscard]] bool recreate() {
+		// surface-less headless：没有 surface 可重查，format/presentMode 恒固定，只有 extent
+		// （RPC /resize 的请求值）会变。变了 = 等空闲 → 重派生并重建自建后缓冲。
+		if (surfaceLessHeadless) {
+			const vk::Extent2D newExtent = headlessRequestedExtent;
+			if (newExtent.width == extent.width && newExtent.height == extent.height)
+				return false;
+			vkDevice.getDevice().waitIdle();
+			extent = newExtent;
+			surfaceCapabilities = offscreenCapabilities(newExtent, kOffscreenImageCount);
+			renderExtent = toExtent(computeRenderSize(extent.width, extent.height, renderScale));
+			imageCount = kOffscreenImageCount;
+			buildOffscreenImages();
+			return true;
+		}
 		const auto newCaps = vkDevice.getPhysicalDevice().getSurfaceCapabilitiesKHR(*surface);
 		// B2-4③′（resize 冒烟）：headless 无 SDL 窗口——format/presentMode 走构造期同款
 		// 静态选择器，extent 取 requestHeadlessExtent 的请求值（没请求过 = 现值 →
@@ -198,6 +240,15 @@ export class Swapchain {
 		const auto newPresentTiming = probePresentTiming(vkDevice, surface, newPresentMode);
 		const vk::Extent2D newExtent = headlessMode ? headlessRequestedExtent
 		                                            : window->getSwapchainExtend(newCaps);
+
+		// HDR 开关在运行期翻转 ⟹ swapchain 格式会换，但 tonemap 的泛型特化是启动期选的
+		// （`ShaderRegistry::hdrScRgb`）⟹ 本进程只有重启后才能正确输出。这里出声，避免
+		// 「切了 HDR、画面发灰/发暗」被读成渲染 bug。
+		if ((newFormat.colorSpace == vk::ColorSpaceKHR::eExtendedSrgbLinearEXT) != isScRgb()) {
+			if (auto* logger = RLLogger::getInstance())
+				logger->warn("HDR color space changed at runtime; tonemap shader variant is fixed "
+					"at startup -- restart required for correct output");
+		}
 
 		const bool changed =
 			newExtent.width != extent.width || newExtent.height != extent.height ||
@@ -229,6 +280,7 @@ export class Swapchain {
 		                                surfaceCapabilities.maxImageCount);
 		swapchain = vk::raii::SwapchainKHR(vkDevice.getDevice(), buildSwapchainCreateInfo());
 		setupPresentTiming();  // 批 9.3：新链重设结果队列容量（未激活 = no-op）
+		applyHdrMetadata();    // 债-201：新链重新发 metadata（HDR 元数据按 swapchain 句柄生效）
 		swapchainImages = swapchain.getImages();
 		swapchainImageViews = createImageViews(vkDevice.getDevice(), swapchainImages, format.format);
 		return true;
@@ -259,19 +311,182 @@ export class Swapchain {
 	 * no-op（无真实显示），swapchain image 可回读（离屏渲染/CI 截图）。
 	 * @param instance surface 绑定的实例（其扩展须已启用 VK_KHR_surface +
 	 *   VK_EXT_headless_surface，见 vkinstance.cppm）
+	 * @param log true = 打 "Headless surface created"；探测（一次性）传 false 避免噪声
 	 * @return 创建好的 raii surface
-	 * @note vkCreateHeadlessSurfaceEXT 失败抛 std::runtime_error；成功打 info 日志
+	 * @note vkCreateHeadlessSurfaceEXT 失败抛 std::runtime_error；成功按 log 打 info 日志
 	 */
-	static vk::raii::SurfaceKHR createHeadlessSurface(vk::raii::Instance& instance) {
-		VkHeadlessSurfaceCreateInfoEXT createInfo{};
-		createInfo.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
-		VkSurfaceKHR surface = VK_NULL_HANDLE;
-		if (vkCreateHeadlessSurfaceEXT(*instance, &createInfo, nullptr, &surface) != VK_SUCCESS) {
+	static vk::raii::SurfaceKHR createHeadlessSurface(vk::raii::Instance& instance, bool log = true) {
+		vk::HeadlessSurfaceCreateInfoEXT createInfo{};
+		try {
+			vk::raii::SurfaceKHR surface = instance.createHeadlessSurfaceEXT(createInfo);
+			if (log) {
+				if (auto* logger = RLLogger::getInstance())
+					logger->info("Headless surface created (VK_EXT_headless_surface)");
+			}
+			return surface;
+		} catch (const vk::SystemError&) {
 			throw std::runtime_error("Failed to create headless surface (vkCreateHeadlessSurfaceEXT)");
 		}
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("Headless surface created (VK_EXT_headless_surface)");
-		return vk::raii::SurfaceKHR(instance, surface);
+	}
+
+	/**
+	 * 探测 `VK_EXT_headless_surface` 对**当前选中物理设备**是否真的可用。
+	 *
+	 * 为什么不能只看 instance 扩展表：`VK_EXT_headless_surface` 是 instance 级扩展，多 ICD
+	 * 系统里 loader 报的是各 ICD 的**并集**；本机三卡下 Mesa 提供它、NVIDIA 不提供，而选中的
+	 * 是 NVIDIA ⟹ 建得出 surface 句柄，但 `vkGetPhysicalDeviceSurfaceFormatsKHR` 报 "surface
+	 * is not supported by the physicalDevice"（实测 2026-11-24）。
+	 * 做法 = 临时建一个 surface，用选中设备查 `getSurfaceSupportKHR` + formats，用完即毁。
+	 * @return true = 选中设备可用；false = 不可用（异常/不支持/空格式表都算不可用）
+	 */
+	static bool headlessSurfaceUsable(RGL::DeviceContext& vkDevice) {
+		try {
+			auto probe = createHeadlessSurface(vkDevice.getVkInstance().getInstance(), false);
+			const auto& physicalDevice = vkDevice.getPhysicalDevice();
+			if (!physicalDevice.getSurfaceSupportKHR(vkDevice.getGraphicsQueueFamily(), *probe))
+				return false;
+			return !physicalDevice.getSurfaceFormatsKHR(*probe).empty();
+		} catch (const std::exception&) {
+			return false;
+		}
+	}
+
+	/**
+	 * 解析本交换链是否走 surface-less（仅在 headless=true 时调用）。
+	 *
+	 * 三档：`offscreen` 恒 true；`surface` 要求选中设备可用（否则抛错并点名，不静默换路）；
+	 * `autoSelect` = 可用就走 WSI、不可用退 surface-less 并打 warn（本机三卡在没装 WSI
+	 * Layer 时 NVIDIA 走这条）。
+	 * @return true = 自建后缓冲（无 VkSurfaceKHR）
+	 * @throws std::runtime_error 显式 surface 档但选中设备不支持 headless surface
+	 */
+	static bool resolveSurfaceLess(RGL::DeviceContext& vkDevice) {
+		const HeadlessBackend backend = vkDevice.getVkInstance().getHeadlessBackend();
+		auto* logger = RLLogger::getInstance();
+		if (backend == HeadlessBackend::offscreen)
+			return true;
+		const std::string deviceName =
+			vkDevice.getPhysicalDevice().getProperties().deviceName.data();
+		if (!vkDevice.getVkInstance().usesHeadlessSurface()) {
+			if (backend == HeadlessBackend::surface)
+				throw std::runtime_error(
+					"headless_backend=\"surface\" but VK_EXT_headless_surface is not advertised; "
+					"on NVIDIA enable the Vulkan WSI layer (VK_LAYER_window_system_integration)");
+			if (logger)
+				logger->warn("Headless: VK_EXT_headless_surface absent -> surface-less fallback");
+			return true;
+		}
+		if (!headlessSurfaceUsable(vkDevice)) {
+			if (backend == HeadlessBackend::surface)
+				throw std::runtime_error(std::string(
+					"headless_backend=\"surface\" but VK_EXT_headless_surface is not usable on the "
+					"selected device (") + deviceName +
+					"); the extension may come from another ICD in a multi-GPU instance -- enable "
+					"the Vulkan WSI layer for NVIDIA");
+			if (logger)
+				logger->warn("Headless: VK_EXT_headless_surface advertised but unusable on selected "
+					"device '{}' (multi-ICD) -> surface-less fallback", deviceName);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * 构造期一次解析 surface/format/presentMode/caps/extent/imageCount（三条路的差异都收在这里）。
+	 * 拆出构造函数是为了守认知复杂度 ERROR 线；语义与逐项内联版一致。
+	 * @param vkDevice 设备层（取 instance/physicalDevice/queue）
+	 * @param window SDL 窗口（非 headless 必非空）
+	 * @param headless 是否 headless
+	 * @param surfaceLess 是否 surface-less（由 resolveSurfaceLess 判定）
+	 * @param pref 窗口 present 模式偏好（headless 忽略）
+	 * @param requested headless 请求尺寸（窗口路径不用）
+	 * @return 填好的初始化值（surface 之后被 move 进 Swapchain 成员）
+	 */
+	static SwapchainSurfaceSetup makeSurfaceSetup(RGL::DeviceContext& vkDevice, RGL::SDLWindow* window,
+		bool headless, bool surfaceLess, PresentModePref pref, vk::Extent2D requested) {
+		SwapchainSurfaceSetup setup{};
+		if (surfaceLess) {
+			setup.format = offscreenFormat();
+			setup.caps = offscreenCapabilities(requested, kOffscreenImageCount);
+			setup.extent = requested;
+			setup.imageCount = kOffscreenImageCount;
+			return setup;
+		}
+		setup.surface = headless ? createHeadlessSurface(vkDevice.getVkInstance().getInstance())
+		                         : createSurface(vkDevice.getVkInstance().getInstance(), *window);
+		const auto& physicalDevice = vkDevice.getPhysicalDevice();
+		setup.format = headless
+			? selectHeadlessFormat(physicalDevice.getSurfaceFormatsKHR(*setup.surface))
+			: window->selectFormat(physicalDevice.getSurfaceFormatsKHR(*setup.surface));
+		setup.presentMode = headless
+			? selectHeadlessPresentMode(physicalDevice.getSurfacePresentModesKHR(*setup.surface))
+			: createPresentMode(vkDevice, setup.surface, pref);
+		setup.caps = physicalDevice.getSurfaceCapabilitiesKHR(*setup.surface);
+		setup.extent = headless ? requested : window->getSwapchainExtend(setup.caps);
+		setup.imageCount = headless
+			? setup.caps.minImageCount
+			: window->getImageCount(setup.caps.minImageCount, setup.caps.maxImageCount);
+		return setup;
+	}
+
+	/**
+	 * surface-less headless 的后缓冲数。**必须与 `FrameSession::kFramesInFlight` 同值**：
+	 * 帧会话按「当前帧槽 = 图像下标」轮流使用（槽 N 的 inFlight fence 保证该图像上一轮
+	 * 已读完），所以图像数 < 帧槽数会让两张在飞帧撞同一张图。改成 3 之前先看那边。
+	 */
+	static constexpr uint32_t kOffscreenImageCount = 2;
+
+	/**
+	 * 建 surface-less 后缓冲 + view（构造期与 recreate() 共用）：先拆 view（引用图像）→
+	 * 再拆图像/内存 → 重建。调用方保证 GPU 空闲（构造期天然空闲；recreate 已 waitIdle）。
+	 * 图像与内存都由本类持有（`offscreenImages` / `offscreenImageMemories`），
+	 * `swapchainImages` 只是裸句柄快照（与真实交换链同一契约）。
+	 */
+	void buildOffscreenImages() {
+		swapchainImageViews.clear();
+		offscreenImages.clear();
+		offscreenImageMemories.clear();
+		swapchainImages.clear();
+
+		auto& device = vkDevice.getDevice();
+		const auto& physicalDevice = vkDevice.getPhysicalDevice();
+		const auto formatProps = physicalDevice.getFormatProperties(format.format);
+		if (!(formatProps.optimalTilingFeatures & vk::FormatFeatureFlagBits::eColorAttachment))
+			throw std::runtime_error("surface-less headless: swapchain format is not color-attachment capable");
+
+		vk::ImageCreateInfo info{};
+		info.imageType = vk::ImageType::e2D;
+		info.format = format.format;
+		info.extent = vk::Extent3D{extent.width, extent.height, 1};
+		info.mipLevels = 1;
+		info.arrayLayers = 1;
+		info.samples = vk::SampleCountFlagBits::e1;
+		info.tiling = vk::ImageTiling::eOptimal;
+		info.usage = vk::ImageUsageFlagBits::eColorAttachment |
+			vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst;
+		info.sharingMode = vk::SharingMode::eExclusive;
+		info.initialLayout = vk::ImageLayout::eUndefined;
+
+		swapchainImages.reserve(kOffscreenImageCount);
+		offscreenImages.reserve(kOffscreenImageCount);
+		offscreenImageMemories.reserve(kOffscreenImageCount);
+		for (uint32_t i = 0; i < kOffscreenImageCount; ++i) {
+			vk::raii::Image image(device, info);
+			const auto requirements = image.getMemoryRequirements();
+			vk::MemoryAllocateInfo alloc{};
+			alloc.allocationSize = requirements.size;
+			alloc.memoryTypeIndex = RGL::findDeviceLocalMemoryType(physicalDevice, requirements.memoryTypeBits);
+			vk::raii::DeviceMemory memory(device, alloc);
+			// RAII/hpp 绑定（不用裸 vkBindImageMemory）：失败由 hpp 抛异常
+			device.bindImageMemory2(vk::BindImageMemoryInfo{}
+				.setImage(*image)
+				.setMemory(*memory)
+				.setMemoryOffset(0));
+			swapchainImages.push_back(*image);
+			offscreenImages.push_back(std::move(image));
+			offscreenImageMemories.push_back(std::move(memory));
+		}
+		swapchainImageViews = createImageViews(device, swapchainImages, format.format);
 	}
 
 	/**
@@ -400,6 +615,43 @@ export class Swapchain {
 		if (!(stages & vk::PresentStageFlagBitsEXT::eQueueOperationsEnd))
 			return {};
 		return PresentTimingSupport{true, stages};
+	}
+
+	/**
+	 * 构造期图像初始化（从构造函数体抽出守认知复杂度）：surface-less 自建后缓冲；
+	 * 真实交换链则校验 present 能力 + 建 view。
+	 */
+	void initImages() {
+		if (surfaceLessHeadless) {
+			// surface-less：自建 kOffscreenImageCount 张后缓冲（VkSurfaceKHR/VkSwapchainKHR 都不存在）
+			buildOffscreenImages();
+			return;
+		}
+		auto result = vkDevice.getQueueManager().checkPresentAbility(surface);
+		if (!result)
+			throw std::runtime_error(result.error().describe());
+		swapchainImageViews = createImageViews(vkDevice.getDevice(), swapchainImages, format.format);
+	}
+
+	/** 双模式验证证据（批 9.3：窗口 FIFO/eImmediate 对比跑要能看到实际选中项）。 */
+	void logSwapchain() const {
+		auto* logger = RLLogger::getInstance();
+		if (!logger)
+			return;
+		logger->info("Swapchain present mode: {}{}", vk::to_string(presentMode),
+			surfaceLessHeadless ? " (surface-less headless)" : headlessMode ? " (headless)" : "");
+		if (surfaceLessHeadless)
+			logger->info("Swapchain: surface-less headless, format={}, images={} "
+				"(no VkSurfaceKHR / no VkSwapchainKHR)", vk::to_string(format.format), imageCount);
+	}
+
+	/**
+	 * HDR swapchain 元数据（`VK_EXT_hdr_metadata`，债-201）：实现在 `vk_hdr_metadata` 模块
+	 * （常量也被 `/shot` 回读复用）。surface-less 没有真实 swapchain，不调用。
+	 */
+	void applyHdrMetadata() {
+		if (!surfaceLessHeadless)
+			RGL::applySurfaceHdrMetadata(vkDevice, *swapchain, format);
 	}
 
 	/**
@@ -588,7 +840,13 @@ export class Swapchain {
 	// B2-4③′（resize 冒烟）：headless 标志 + 请求尺寸（headless 无 SDL，recreate() 的
 	// extent/format 重查需要非 SDL 来源；requestHeadlessExtent 就是这个来源）
 	bool headlessMode;
+	/** true = headless 但没有 surface（NVIDIA 兜底）：surface/swapchain 句柄为 null，后缓冲自建。 */
+	bool surfaceLessHeadless;
+	// surface-less 后缓冲的所有权：内存先声明、图像后声明（析构反序 = 先毁图像再放内存）。
+	std::vector<vk::raii::DeviceMemory> offscreenImageMemories;
+	std::vector<vk::raii::Image> offscreenImages;
 	vk::Extent2D headlessRequestedExtent{};
+	SwapchainSurfaceSetup surfaceSetup;  // 构造期解析（surface 随后 move 进成员；本对象只用于初始化）
 	vk::raii::SurfaceKHR surface;  // raii surface（GPU 成员中先于 format/presentMode/caps 初始化——后三者经它查询）
 	vk::SurfaceFormatKHR format;  // 交换链格式（headless 优先 B8G8R8A8Srgb/eSrgbNonlinear；窗口路径 = SDLWindow::selectFormat）
 	PresentModePref presentModePref;  // 窗口 present 模式偏好（runtime.lua present_mode；headless 忽略；recreate() 复选用）

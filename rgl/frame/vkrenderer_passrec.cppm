@@ -13,6 +13,7 @@ import rlvk;
 import rllogger;
 import vkerror;
 import vk_swapchain;
+import vk_hdr_metadata;  // kScRgbCaptureScale（HDR 后缓冲回读的 80/203 折回）
 import vk_resources;
 import scene_data;  // kSceneData* 布局常量 + SceneDataService
 import render_target_cache;  // RenderTargetCache/RtAttachment
@@ -678,8 +679,9 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// acquire 超时跳帧的 return 在本段之前 = 请求保持 pending 至真正录制的帧。
 	// 批 9.5：zone "drawFrame.capture" / "drawFrame.collect" 分别在 FrameCapturer::record /
 	// ::collect 首行（collect 内含本帧 fence 等待 = 真截图帧才有的大段）。
+	const float captureScale = swapchain->isScRgb() ? kScRgbCaptureScale : 1.0f;
 	capturer.record(cmd, swapchainImage, swapchainExtent,
-		swapchain->getFormat().format, attachmentLayouts);
+		swapchain->getFormat().format, attachmentLayouts, captureScale);
 
 	// picking 回读（Phase 10 批 10.5）：请求帧录 object_id RT 1-texel → staging
 	//（布局推进/未装饰图 warn/nullptr 早退语义见方法体与 picking.cppm）
@@ -696,7 +698,9 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// SlotResolver::emitPresentBarrier 补上那次 Transfer 读（理由写在那儿）。
 	{
 		auto z = zone("drawFrame.cmdEnd");  // 批 9.5：present barrier + gpu.frame 收口 + CB end
-		if (renderGraph.presentTransition)
+		// surface-less：没有真实交换链图像，ePresentSrcKHR 对自建 VkImage 非法，跳过这次转换
+		// （下一帧首写仍走 oldLayoutDiscard=undefined，布局追踪不受影响）。
+		if (renderGraph.presentTransition && !swapchain->isSurfaceLess())
 			slots.emitPresentBarrier(*renderGraph.presentTransition);
 
 		gpuProfilerEnd(cmd);  // Phase 9.2：gpu.frame 收口（终点 eAllCommands = 全命令完成）
