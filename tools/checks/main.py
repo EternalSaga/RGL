@@ -86,6 +86,10 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         jargon_counts, jargon_ratchet_checks, jargon_readout,
                         judgments_pointer_checks,
                         forbidden_vulkan_checks, rt_exemption_scope_checks,
+                        load_raw_vulkan_baseline, raw_vulkan_counts,
+                        raw_vulkan_readout, raw_vulkan_resource_checks,
+                        raw_vulkan_scan, raw_vulkan_scope_checks,
+                        write_raw_vulkan_baseline,
                         rg_enum_vocab_checks, rg_enum_vocab_readout,
                         retired_config_key_checks, retired_config_key_readout,
                         slang_load_bitcast_checks, meshlet_spec_checks,
@@ -204,6 +208,10 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--update-jargon-baseline", action="store_true",
                     help="用当前「对话黑话」条数重写 jargon_baseline.json（§16 存量棘轮收账；"
                          "上升时**不要**用它，处置是把那句隐喻改写成白话 → skill rgl-glossary）")
+    ap.add_argument("--update-raw-vulkan-baseline", action="store_true",
+                    help="用当前裸 Vulkan 资源生命周期 C API 命中条数重写 "
+                         "raw_vulkan_baseline.json（§19 存量棘轮收账；上升时**不要**用它，"
+                         "处置是把调用点改成 VmaBuffer / vk::raii::*）")
     return ap.parse_args()
 
 
@@ -321,6 +329,25 @@ def main() -> None:
         # 护栏的护栏：RT 豁免的射程锚（合成输入喂规则本体，秒级）。它红 = 上面那条规则真的坏了，
         # 而"0 警告"当时会被读成"没人偷偷用旧式 API"——理由 → rules_text.rt_exemption_scope_checks。
         warnings.extend(rt_exemption_scope_checks())
+        # 裸 Vulkan C API 棘轮收账（§19：先扫拿计数 → 重写基线 → 正式跑与新基线比对）
+        if args.update_raw_vulkan_baseline:
+            raw_vulkan_scan()
+            if not raw_vulkan_readout():
+                print("[style-check-ERROR] 裸 Vulkan 基线**未重写**：本次扫描面未运行"
+                      "（覆盖面读数为空）——先修规则，别把「没数」写进基线", file=sys.stderr)
+                sys.exit(2)
+            old_raw = load_raw_vulkan_baseline()[0]
+            merged_raw = {k: v for k, v in raw_vulkan_counts().items() if v > 0}
+            path = write_raw_vulkan_baseline(merged_raw)
+            print(f"[style-check] 裸 Vulkan C API 基线已重写: {sum(old_raw.values())} → "
+                  f"{sum(merged_raw.values())} 条 / {len(old_raw)} → "
+                  f"{len(merged_raw)} 个文件 → {path}")
+        warnings.extend(raw_vulkan_resource_checks())
+        print(f"[style-check] 裸 Vulkan C API: {raw_vulkan_readout()} / "
+              f"命中 {sum(raw_vulkan_counts().values())} 条 / "
+              f"基线 {sum(load_raw_vulkan_baseline()[0].values())} 条")
+        # 护栏的护栏：豁免名单与名单宽度靠合成输入钉住（理由同 RT 豁免锚）
+        warnings.extend(raw_vulkan_scope_checks())
         warnings.extend(slang_load_bitcast_checks())
         warnings.extend(meshlet_spec_checks())
         warnings.extend(modern_cpp_checks())

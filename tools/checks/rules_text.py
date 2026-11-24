@@ -48,6 +48,9 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     JARGON_UPDATE_CMD,
                     MODERN_BANNED,
                     NEW_DELETE_EXEMPT,
+                    RAW_VULKAN_BASELINE_COMMENT, RAW_VULKAN_BASELINE_FILE,
+                    RAW_VULKAN_MSG, RAW_VULKAN_RESOURCE_APIS,
+                    RAW_VULKAN_UPDATE_CMD, VAM_WRAPPER_FILES,
                     RETIRED_CONFIG_KEYS, RETIRED_DOC_NAMES,
                     RETIRED_KEY_CMD_PREFIXES, RETIRED_KEY_COMMENT_PREFIXES,
                     RETIRED_KEY_EXAMPLE_FILES, RETIRED_KEY_EXCLUDE_DIRS,
@@ -984,6 +987,165 @@ def rt_exemption_scope_checks() -> list[Warning]:
             out.append(Warning("tools/checks/config.py", 0,
                 f"RT 豁免射程锚点失效：「{name}」误报 {want_absent} —— 豁免窄了，"
                 "会把正确的模块拆分判成违规（后果是有人拿抑制注释绕过去）", "error"))
+    return out
+
+
+# ─── 纯文本：裸 Vulkan 资源生命周期 C API 仅 VAM 包装层（§19）───────────────────
+
+_RAW_VULKAN_REGEXES = tuple(
+    (tok, re.compile(rf"(?<!\w){re.escape(tok)}(?!\w)"))
+    for tok in RAW_VULKAN_RESOURCE_APIS
+)
+
+# 最近一次扫描的覆盖面读数与逐文件命中（收账命令自检用；空读数 = 扫描面没跑起来）
+RAW_VULKAN_SCAN_NOTES: dict[str, int] = {}
+RAW_VULKAN_LAST_COUNTS: dict[str, int] = {}
+
+
+def _scan_raw_vulkan(files: dict[str, str], exempt: frozenset[str]) -> dict[str, list[tuple[int, str]]]:
+    """剥注释后按标识符边界扫一份源码表 → {文件: [(行号, token)]}。"""
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for rel, src in files.items():
+        if rel in exempt:
+            continue
+        found = [(i, tok) for i, line in enumerate(strip_comments(src).splitlines(), 1)
+                 for tok, rx in _RAW_VULKAN_REGEXES if rx.search(line)]
+        if found:
+            hits[rel] = found
+    return hits
+
+
+def raw_vulkan_scan() -> dict[str, list[tuple[int, str]]]:
+    """扫 rgl/*.cppm（减 VAM 包装层与 EXCLUDE_FILES）→ 命中表；记读数与计数。"""
+    all_cppm = rgl_cppm_files()
+    paths = [f for f in all_cppm
+             if f not in VAM_WRAPPER_FILES and f not in EXCLUDE_FILES]
+    RAW_VULKAN_SCAN_NOTES["files"] = len(paths)
+    RAW_VULKAN_SCAN_NOTES["vam_excluded"] = sum(f in VAM_WRAPPER_FILES for f in all_cppm)
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    hits = _scan_raw_vulkan(files, VAM_WRAPPER_FILES)
+    RAW_VULKAN_LAST_COUNTS.clear()
+    RAW_VULKAN_LAST_COUNTS.update({rel: len(v) for rel, v in hits.items()})
+    return hits
+
+
+def raw_vulkan_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来（收账命令据此拒绝落笔）。"""
+    n = RAW_VULKAN_SCAN_NOTES.get("files", 0)
+    return (f"{n} 个 .cppm（减 {RAW_VULKAN_SCAN_NOTES.get('vam_excluded', 0)} 个 VAM 包装层）"
+            if n else "")
+
+
+def raw_vulkan_counts() -> dict[str, int]:
+    """最近一次执行逐文件命中条数（收账命令的输入）。"""
+    return dict(RAW_VULKAN_LAST_COUNTS)
+
+
+def load_raw_vulkan_baseline() -> tuple[dict[str, int], str | None]:
+    """读棘轮基线 → ({文件: 允许条数}, 不可用原因)；空表 / 坏格式不当零额度用。"""
+    path = Path(ROOT) / RAW_VULKAN_BASELINE_FILE
+    if not path.is_file():
+        return {}, f"基线文件不存在：{RAW_VULKAN_BASELINE_FILE}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {}, f"基线文件读不出来：{RAW_VULKAN_BASELINE_FILE}（{type(e).__name__}: {e}）"
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+        return {}, f"基线顶层或缺 `files` 对象（格式不符）：{RAW_VULKAN_BASELINE_FILE}"
+    bad = sorted(str(k) for k, v in data["files"].items()
+                 if isinstance(v, bool) or not isinstance(v, int))
+    if bad:
+        return {}, f"基线 `files` 有非整数条数：{RAW_VULKAN_BASELINE_FILE} 的 {bad[:3]}"
+    return {str(k): int(v) for k, v in data["files"].items()}, None
+
+
+def write_raw_vulkan_baseline(counts: dict[str, int]) -> str:
+    """按当前条数重写棘轮基线（收账）；返回写入路径。"""
+    files = {k: int(v) for k, v in sorted(counts.items())}
+    path = Path(ROOT) / RAW_VULKAN_BASELINE_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(
+        {"_comment": RAW_VULKAN_BASELINE_COMMENT,
+         "total": sum(files.values()), "files": files},
+        ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return RAW_VULKAN_BASELINE_FILE
+
+
+def _raw_vulkan_warnings(hits: dict[str, list[tuple[int, str]]],
+                         baseline: dict[str, int]) -> list[Warning]:
+    """命中数 > 基线的文件逐条点名；等于 / 低于基线 = 存量，不报。"""
+    warnings: list[Warning] = []
+    for rel, found in sorted(hits.items()):
+        allowed = baseline.get(rel, 0)
+        if len(found) <= allowed:
+            continue
+        extra = len(found) - allowed
+        for lineno, tok in found:
+            warnings.append(Warning(rel, lineno,
+                f"{tok}——{RAW_VULKAN_MSG}"
+                f"（本文件基线 {allowed} 条，现 {len(found)} 条，新增 {extra} 条）", "error"))
+    return warnings
+
+
+def raw_vulkan_resource_checks() -> list[Warning]:
+    """§19：裸资源生命周期 C API 只允许在 VAM 包装层；新增命中即 error 高亮。
+
+    失效必须出声：基线读不到 / 扫描面为空 ⟹ 一条 error 明写"本次未执行"，
+    绝不把"没数"读成"没人绕开 RAII"（同 §1.7 / §16 的纪律）。
+    """
+    baseline, err = load_raw_vulkan_baseline()
+    if err:
+        return [Warning(RAW_VULKAN_BASELINE_FILE, 0,
+            f"裸 Vulkan C API 检查**未执行**（{err}）——这不是「没有新增」；"
+            f"用 `{RAW_VULKAN_UPDATE_CMD}` 重建基线", "error")]
+    hits = raw_vulkan_scan()
+    if not raw_vulkan_readout():
+        return [Warning(RAW_VULKAN_BASELINE_FILE, 0,
+            "裸 Vulkan C API 检查**未执行**：扫描面为空——这不是「没有新增」", "error")]
+    return _raw_vulkan_warnings(hits, baseline)
+
+
+_RAW_VK_PROBE = "void f() { vkCreateBuffer(dev, &info, nullptr, &buf); }\n"
+
+# 锚点形如 (名字, {路径: 源码}, 豁免集, 基线, 必须报出的 token / None = 必须不报)
+_RAW_VK_ANCHORS: tuple[tuple[str, dict[str, str], frozenset[str], dict[str, int], str | None], ...] = (
+    ("非 VAM 文件裸调必须报", {"rgl/frame/probe.cppm": _RAW_VK_PROBE},
+     frozenset(), {}, "vkCreateBuffer"),
+    ("VAM 包装层放行", {"rgl/gfx/VmaBuffer.cppm": _RAW_VK_PROBE},
+     VAM_WRAPPER_FILES, {}, None),
+    ("注释里的 token 不算命中",
+     {"rgl/frame/probe.cppm": "// vkCreateBuffer(dev, &info, nullptr, &buf);\n"},
+     frozenset(), {}, None),
+    ("旧式 API 归上一条规则管，本条不重复报",
+     {"rgl/frame/probe.cppm": "void g() { VkDescriptorPool p; vkCmdBindDescriptorSets(c); }\n"},
+     frozenset(), {}, None),
+    ("名单不许放宽到任意 vkCreate*",
+     {"rgl/frame/probe.cppm": "void f() { vkCreateShaderModule(d, &i, nullptr, &m); }\n"},
+     frozenset(), {}, None),
+    ("命中数 == 基线 = 存量，不报", {"rgl/frame/probe.cppm": _RAW_VK_PROBE},
+     frozenset(), {"rgl/frame/probe.cppm": 1}, None),
+)
+
+
+def raw_vulkan_scope_checks() -> list[Warning]:
+    """钉住 §19 规则的边界：豁免没被放宽、名单没被拓宽、棘轮没变成恒真。
+
+    阳性对照 = 第一条；少了它，后面几条「没报」无法与「规则根本没跑」区分（同
+    rt_exemption_scope_checks 的理由）。本锚吃的是规则本体（_scan_raw_vulkan +
+    _raw_vulkan_warnings），所以它红 = 规则真的坏了，不是锚与规则漂移。
+    """
+    out: list[Warning] = []
+    for name, files, exempt, baseline, want in _RAW_VK_ANCHORS:
+        ws = _raw_vulkan_warnings(_scan_raw_vulkan(files, exempt), baseline)
+        hit = want is not None and any(want in w.msg for w in ws)
+        if want is not None and not hit:
+            out.append(Warning(RAW_VULKAN_BASELINE_FILE, 0,
+                f"裸 Vulkan C API 锚点失效：「{name}」没报出 {want}"
+                "——豁免被放宽，或规则静默失效", "error"))
+        if want is None and ws:
+            out.append(Warning(RAW_VULKAN_BASELINE_FILE, 0,
+                f"裸 Vulkan C API 锚点失效：「{name}」误报 {ws[0].msg.split('——')[0]}"
+                "——名单、豁免或剥注释被改坏，会把正确写法判成违规", "error"))
     return out
 
 
