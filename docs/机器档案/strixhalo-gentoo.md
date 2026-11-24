@@ -1,4 +1,4 @@
-# 机器档案：strixhalo-gentoo（单卡 UMA）
+# 机器档案：strixhalo-gentoo（单卡 APU，BIOS 切 32 GiB 作 VRAM）
 
 > 索引与刷新命令 → `docs/机器档案/README.md`。**数字会漂**——怀疑过期就按 README 的现读
 > 命令重测，不要从别处抄。最后一次实测：2026-11-24。
@@ -10,7 +10,7 @@
 | hostname | `strixhalo-gentoo` |
 | 发行版 / 内核 | Gentoo 2.18 / `7.3.5-lto-sound-fix` |
 | CPU | AMD Ryzen AI MAX+ 392（12C/24T，max 5.06 GHz；SSH 下 idle 缩放 22–34%） |
-| 内存 | 30 GiB（整机 UMA，CPU/GPU 共享） |
+| 内存 | 物理 64 GiB：**BIOS 硬保留 32 GiB 作 GPU VRAM**（UMA carve-out，`BAR=32768M`），Linux 只见 ~31 GiB（MemTotal 32,492,980 kB，`free` 显示 30 GiB）；GTT ≈15.5 GiB（约为系统 RAM 一半） |
 | 工具链 | clang 23.1.6 · CMake 4.3.4 · Ninja 1.13.2 · Release |
 | 仓库 | `~/program/RGL`（2026-11-24 在架；开工前先 `git pull` 对齐本机 HEAD） |
 | 构建目录 | `build/`（同其它机器，CWD = `build/rgl/`） |
@@ -19,15 +19,17 @@
 
 | # | 设备 | PCI | 驱动 | 显存 / 内存堆 | DRI | 显示输出 |
 |---|---|---|---|---|---|---|
-| 0 | AMD Radeon 8060S（RDNA3.5 / gfx1151，`1002:1586`） | `65:00.0` | RADV · Mesa 26.3.1 · Vulkan **1.4.363**（conformance 1.4.5.3） | heap[1] **31.66 GiB `DEVICE_LOCAL`**；heap[0] 15.83 GiB 非 device-local | `card0` / `renderD128` | **是**：`card0-eDP-1` 已连（DP-1…7、HDMI 全 disconnected） |
+| 0 | AMD Radeon 8060S（RDNA3.5 / gfx1151，`1002:1586`） | `65:00.0` | RADV · Mesa 26.3.1 · Vulkan **1.4.363**（conformance 1.4.5.3） | heap[1] **31.66 GiB `DEVICE_LOCAL`**（= BIOS 切走的 32 GiB VRAM）；heap[0] 15.83 GiB 非 device-local（GTT，`mem_info_gtt_total` ≈15.5 GiB） | `card0` / `renderD128` | **是**：`card0-eDP-1` 已连（DP-1…7、HDMI 全 disconnected） |
 
 - 单卡、无竞争：打分器必选它（iGPU 类型分 +200）。`just run` 与 `just run-igpu`
   （`VK_DRIVER_FILES=radeon_icd.*.json`）落到同一块卡。
 - SSH 会话里 `XDG_SESSION_TYPE=tty`，但本机有活跃图形会话（`/run/user/1001/wayland-1`
   存在，`loginctl` 会话 2 在 `tty1`）；**缩放 / HDR 未在 SSH 下测**，要写进读数时按
   README 的 `kscreen-doctor` 在会话内现读。
-- UMA 口径：`free` 的 30 GiB 是整机；Vulkan 两个堆是同一份物理内存的两种分配路径，
-  **不要把 31.66 + 15.83 当独立显存**。heap 大小是驱动报的上限，不是可用物理内存。
+- **不是"共享 UMA"口径**：BIOS 把 32 GiB 从物理内存里硬切给 GPU（dmesg `VRAM: 32768M`、
+  `BAR=32768M`、`mem_info_vis_vram_total=32 GiB`），Linux 只剩 ~31 GiB。⟹ 对引擎来说它更像
+  **一块 32 GiB 独显 + 15.5 GiB GTT 窗口**：CPU 侧资产和 GPU 侧资产是两份，峰值要分别算，
+  没有"同一份物理内存两边都能用"的省内存路径。
 
 ## Headless（离屏）能力
 
@@ -69,10 +71,18 @@
 
 ## 本机注意
 
-- 30 GiB UMA：cottage 257 MB 资产 + 471 MiB BLAS 这类峰值要按"整机共享"看，不按独显口径。
+- 内存是"32 GiB 专属 VRAM + ~31 GiB 系统 RAM"两块：cottage 257 MB 资产要 CPU 读一遍、GPU
+  再存一份，峰值按独显口径算（别按共享 UMA 省一份）。
 - 无 NVIDIA / Intel ICD：`just run-dgpu` / `just run-intel` 在本机必然失败，别照抄 9950x 的命令。
 - `VK_EXT_headless_surface` 在 instance 层可见，headless 截图路径可用；RPC 端口沿用 `8788`。
 
 ## 现读命令
 
-统一在 `docs/机器档案/README.md`（含建档五组命令），本档案不复制第二份。
+统一在 `docs/机器档案/README.md`（含建档五组命令），本档案不复制第二份。本机多一条内存口径现读
+（判断"UMA 切走多少"只看这三个数，不看 `free`）：
+
+```bash
+cat /sys/class/drm/card0/device/mem_info_vram_total   # 34,359,738,368 = 32 GiB（BIOS 切走）
+cat /sys/class/drm/card0/device/mem_info_gtt_total    # 16,636,403,712 ≈ 15.5 GiB
+grep MemTotal /proc/meminfo                           # 32,492,980 kB ≈ 31 GiB（Linux 可见）
+```
