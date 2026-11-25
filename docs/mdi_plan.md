@@ -220,7 +220,7 @@ NV 驱动那个"push 字节数 × 序列数挂死"的红线（`material.slang` �
 >
 > 🔴 **状态列 2026-10-14 补齐**（此前 ★0/★1/A/D 全落地了、表上还写"计划内"，读的人会以为
 > 一条都没开工）。**"已交付" ≠ "出厂开着"**：出厂档逐行标在表里，键与默认值真相源 =
-> `rgl/runtime_config.cppm` 的 meshlet 块；逐批交付记录 → §10.5（簇化轴）/ §19.x（命令数轴）。
+> `rgl/base/runtime_config.cppm` 的 meshlet 块；逐批交付记录 → §10.5（簇化轴）/ §19.x（命令数轴）。
 
 | 阶段 | 内容 | 牵动面 |
 |---|---|---|
@@ -563,9 +563,9 @@ kyoto / cottage 同理，所以形态 = 通用离线工具 + 新资产格式（b
 | 批次 | 内容 | 判据（入账条件） | 渲染风险 |
 |---|---|---|---|
 | **★0-a 打包器** ✅ **已交付**（2026-10-12） | vcpkg 加 `meshoptimizer`；`third_party/meshoptimizer/`（vendored `clusterlod.h` + LICENSE + PATCHES.md）；`tools/meshlet_pack/`（glb → 簇产物 + 统计表 + `--verify`）；CMake 与 `just build-tools` 接入 | ① `just build-tools` 与 `just build` 双绿，且**引擎链接面无 meshoptimizer**（`nm -C build/rgl/rgl \| grep -c meshopt` = **0**，工具二进制 = 101）；② bistro 统计表与 §7.2 **逐项对拍**（配置钉死 = `clodDefaultConfig(128)` 全默认：max_vertices/max_triangles=128、min_triangles=42、partition_size=16、simplify_ratio=0.5、threshold=0.85、permissive=true）；③ `--verify` 四条自检绿 | **零**（不碰运行时） |
-| **★0-b1 读取侧** ✅ **已交付**（2026-10-12） | `rgl/meshlet_asset.cppm` + `_impl`（rlbase，**纯 CPU 无设备**）：产物字节流 → 经校验的只读视图；门 `runtime.lua meshlet.enable` **默认 false**（⚠ 本行是**当批**交付记录；🔴 现行默认 = **true**，★18-C 于 2026-10-12 翻的 → §18.11）；`tests/test_meshlet_asset.cppm` 24 用例 | `just test` 304 全绿（无设备）；21 条反向用例**错误串两两不同**（可归因）；主 agent 独立变异两条（8bit 契约判据、段对齐判据）各红 2 条且归因干净；**端到端实测：真读取器读真 184MB 产物通过**（61,518 簇 / 7,596 group / 8,699 节点 / 12 级，临时用例验完即删） | 零（不接渲染路径） |
+| **★0-b1 读取侧** ✅ **已交付**（2026-10-12） | `rgl/base/meshlet_asset.cppm` + `_impl`（rlbase，**纯 CPU 无设备**）：产物字节流 → 经校验的只读视图；门 `runtime.lua meshlet.enable` **默认 false**（⚠ 本行是**当批**交付记录；🔴 现行默认 = **true**，★18-C 于 2026-10-12 翻的 → §18.11）；`tests/test_meshlet_asset.cppm` 24 用例 | `just test` 304 全绿（无设备）；21 条反向用例**错误串两两不同**（可归因）；主 agent 独立变异两条（8bit 契约判据、段对齐判据）各红 2 条且归因干净；**端到端实测：真读取器读真 184MB 产物通过**（61,518 簇 / 7,596 group / 8,699 节点 / 12 级，临时用例验完即删） | 零（不接渲染路径） |
 | **★0-b2 构建期接入** ✅ **已交付**（2026-10-12） | `cmake/RglMeshlets.cmake`（构建期生成，清单驱动，configure 期 git-lfs 防御）+ 装配层加载（`MeshletAssetStore` 与 `AssetTable` 同层） | 门关截图 = 基线锚 `54e40665…`；**门开（真加载 184MB 产物，日志实证门是开的）= 同一哈希** ⟹ 加载路径惰性；第二次 `just build` 不重跑；坏产物 WARNING 回落不砖引擎 | 零（门关 = 一行都不走） |
-| **★0.5-a CPU 参考剔除器** ✅ **已交付**（2026-10-12） | `rgl/meshlet_cull.cppm`（rlbase 纯函数）：**线性扫描**全部簇的视锥剔除（故意与 GPU 层级遍历算法不同 = 独立第二实现）+ 21 条契约用例 | 六面各自独立负责（含"摘掉该面就复活"反向锚点）、保守边界取等号、半径缩放三轴各一臂、三角合计 ≠ 条数；主 agent 质检变异 MC（球心乘法次序）**注入时全绿 → 暴露真覆盖缺口 → 补两条含旋转用例后红**；**统计锚：真产物交付机位 1.08% vs spike 1.30%（两条独立实现互证）** | 零 |
+| **★0.5-a CPU 参考剔除器** ✅ **已交付**（2026-10-12） | `rgl/base/meshlet_cull.cppm`（rlbase 纯函数）：**线性扫描**全部簇的视锥剔除（故意与 GPU 层级遍历算法不同 = 独立第二实现）+ 21 条契约用例 | 六面各自独立负责（含"摘掉该面就复活"反向锚点）、保守边界取等号、半径缩放三轴各一臂、三角合计 ≠ 条数；主 agent 质检变异 MC（球心乘法次序）**注入时全绿 → 暴露真覆盖缺口 → 补两条含旋转用例后红**；**统计锚：真产物交付机位 1.08% vs spike 1.30%（两条独立实现互证）** | 零 |
 | **★0.5-b 图像侧仪器** ✅ **已交付**（2026-10-12；b1 = imgqa `diffblock` 形态判据、b2 = 共面双臂判据，双臂当场抓出 §15 那个 packer 切线 bug） | 簇路径 vs 现行路径的**图像对拍模式** + 差异统计与**统计地板**（类比 `regress floor`：后续批次的差异必须 ⊆ 地板才可归因）+ imgqa 可见性归因接入 | 地板在"门开不剔 + 恒 L0"档建立；人为剔掉一块可见几何必须红（变异红线） | 零 |
 | **★1-a 簇路径 + 簇剔除** ✅ **已交付**（2026-10-12/13，拆成 ★1-a0…a2-i 六步逐批入账 → §10.5） | 新 mesh shader（读簇描述 → ≤128 顶点 → 变换）+ GPU 层级遍历 + 逐簇可见性 + 压紧；**选级恒 L0** | 用 ★0.5 仪器判；G-buffer 提交几何应落到 §7.3 的 **1.08-1.30%** 量级（离线模拟 + 引擎 CPU 参考剔除器两个数，作对照不作硬判据）。⚠ 实际交付形态与本页原写**不同**：没做压紧（★1-a2-i 定案走标志位早退，§17.2），且"逐 prim 提交"改成了**原位取代**（§16） | 中，可逐块归因 |
 | **★1-b 阴影段接入** ✅ **已交付**（2026-10-12，走 ★18 线 → §18.8 / §18.9） | 阴影 mesh 走簇路径（**只 CSM 档**，P6） | 阴影段 GPU 时间对照 6.28ms 基线；**非默认 cull 档（`gpu_sync`/`gpu_lagged`）单独冒烟 + syncval**（AGENTS 红线：默认档不提交 cull CB） | 中高 |
@@ -645,7 +645,7 @@ GPU 版必须继承：视锥 = 复用 `extractFrustum`/`sphereInFrustum`（保�
    而 `w=1` 向量在两种乘法次序下都取第 3 列 ⟹ 恒等（glm 一般矩阵下确实不同，已探针验证）。
    补两条含旋转用例后 MC 红。**先问"输入有没有这个维度"，再问"判据是不是松"。**
 
-**★1-a0 交付记录（2026-10-12，子 agent 实现 + 主 agent 亲验）**：`rgl/meshlet_geometry.cppm`(+`_impl`，
+**★1-a0 交付记录（2026-10-12，子 agent 实现 + 主 agent 亲验）**：`rgl/gfx/meshlet_geometry.cppm`(+`_impl`，
 **rlgfx**——要 VkDevice，且与 `Resources`/描述符堆一概无关，放 rlscene 会把"要设备"读成"要场景层"）。
 四段（顶点池/簇表/Tris/Remap）各一个 storage buffer，**Groups/Nodes/PrimTable 本批不上传**（选级与
 层级遍历才要，§10.5 定死的交付面不多做）。门 `meshlet.enable` 关 = 一行不执行。
@@ -708,7 +708,7 @@ MC 类"门失效"变异只能靠它，图像看不见）；门开 INFO 报 `prim
 （prim 数 / material 身份）住在 app 模块**不在单测面**，护栏只有"启动日志无 WARNING"；
 ③ `writeClusterRangeRegion` 不校验 `staging.size() >= kSceneDataBytes`（本区是尾区，越界写 buffer 外）。
 
-**★0.5-c 交付记录（2026-10-12，子 agent 实现 + 主 agent 亲验）**：`rgl/meshlet_hand.cppm`(+`_impl`，
+**★0.5-c 交付记录（2026-10-12，子 agent 实现 + 主 agent 亲验）**：`rgl/base/meshlet_hand.cppm`(+`_impl`，
 rlbase) = **★1-a1ii 那两件"错了不报错、只是图像静默错"的事的 CPU 对账伙伴**：① 沿簇寻址三角形
 （`簇 → Tris[triOffset+3k]` 8bit 局部索引 `→ Remap[remapOffset+局部] →` 全局顶点池）；
 ② 逐三角重算 UV 手性（`gltf_loader_impl.cppm:365` 同式，`det < 0 → −1`，含 `det == 0`/NaN 走 +1）。
@@ -805,7 +805,7 @@ rlbase) = **★1-a1ii 那两件"错了不报错、只是图像静默错"的事�
 
 > **状态列是 2026-10-14 补的**（此前只有 a0/a1i 打了 ✅，后面四步全落地了表格却没改，
 > 读的人会以为 ★1 还没开工）。🔴 **出厂档位一并写在这里**——本线的"已交付"和"出厂开着"
-> 是两件事，键与默认值的唯一真相源 = `rgl/runtime_config.cppm` 的 meshlet 块。
+> 是两件事，键与默认值的唯一真相源 = `rgl/base/runtime_config.cppm` 的 meshlet 块。
 
 | 步 | 内容 | 判据 |
 |---|---|---|
@@ -1434,7 +1434,7 @@ LOD 不剔几何、**换粗一级**，不受包含性限制。
   ⚠ 这张表原本是**调研单次实测**。2026-10-12 用**独立第二实现**（Python 直接读产物本体，不 import
   任何被测码）逐行复算：**全部逐项相等**，含 maxdepth 直方图（`D=5 deepest` 的选中级直方图
   `[561,219,224,93,115,379,0×6]` ⟹ 停在 L0 的 561、maxdepth<4 的 561+219+224+93 = **1097**，
-  与旧读数逐位吻合）。`rgl/meshlet_lod.cppm` 的 `costTable` 是它的**常驻机器版**（启动日志打，
+  与旧读数逐位吻合）。`rgl/base/meshlet_lod.cppm` 的 `costTable` 是它的**常驻机器版**（启动日志打，
   §18.6 判据 6），不再停在一次性读数。
 
 ### 18.3 可寻址性：能，且第一刀不用扩任何表
@@ -1531,7 +1531,7 @@ LOD（bistro 104 prim；植物那 5 个材质本来就 doubleSided、早被上�
 
 ### 18.8 ★18-A 交付记录（2026-10-12，子 agent 实现 + 主 agent 亲验）
 
-交付 = `rgl/meshlet_lod.cppm`(+`_impl`，**rlbase** 纯 CPU)：`scanMeshletLod(asset, ranges, D,
+交付 = `rgl/base/meshlet_lod.cppm`(+`_impl`，**rlbase** 纯 CPU)：`scanMeshletLod(asset, ranges, D,
 fallback)` → 逐 prim `(start, count, level, triangles)` + 聚合锚 + **`costTable`（§18.2 那张表的
 常驻机器版）**。`start` 是**相对 `MeshletPrimRange::base` 的偏移**（批 B 原样进 push，shader 侧
 `cluster = base + start + (groupID.x>>1)`）。🔴 本模块**不乘 task 槽数**——`2×` 的唯一真相源是
@@ -1850,7 +1850,7 @@ spike 未覆盖两处之一 = "探针走经典 descriptor set + `vkCmdPushConsta
 
 | 批次 | 内容 | 判据（入账条件） | 渲染风险 |
 |---|---|---|---|
-| **★M-0 行表构建器** | `rgl/mdi_rows.cppm`(+`_impl`，**rlbase** 纯 CPU)：候选 + LOD 选级 + 逐级可见性 → 24B 行数组 + 聚合锚（Σ行 / Σtask / 空行数）；门 `meshlet.mdi_shadow`（默认 false）；**零消费者** | `just test` 全绿；行大小与"前 12B 恰是 `VkDrawMeshTasksIndirectCommandEXT`"由 `static_assert` + 用例**双钉**；stride 合法性（4 的倍数 ≥12）成断言；行序 = 候选序（打乱输入必须红）；不可见行 `gcX=0` **且其余字段照写**（否则红了无法定位是哪一行）；出厂/门关两锚不变（本批不碰渲染） | **零** |
+| **★M-0 行表构建器** | `rgl/base/mdi_rows.cppm`(+`_impl`，**rlbase** 纯 CPU)：候选 + LOD 选级 + 逐级可见性 → 24B 行数组 + 聚合锚（Σ行 / Σtask / 空行数）；门 `meshlet.mdi_shadow`（默认 false）；**零消费者** | `just test` 全绿；行大小与"前 12B 恰是 `VkDrawMeshTasksIndirectCommandEXT`"由 `static_assert` + 用例**双钉**；stride 合法性（4 的倍数 ≥12）成断言；行序 = 候选序（打乱输入必须红）；不可见行 `gcX=0` **且其余字段照写**（否则红了无法定位是哪一行）；出厂/门关两锚不变（本批不碰渲染） | **零** |
 | **★M-1 GPU 载体 + shader 变体 + 执行器** | `MeshletShadowArgsService`（rlscene，ring×2 + heap 槽）；`shadow_meshlet.mesh.slang` 的 `MDI_SHADOW` 变体（binding 22 读行 + `SV_DrawIndex`）；`addShadowMeshletMdiEntry`（多烘一槽）；`DrawCall` 两字段 + `drawOne` MDI 分支；`emitShadowCasters` 每级联改发 1 条 MDI；profiler 新口径 | A1 门关 = `54e40665…`；A2 出厂默认 = `95edc8cc…`；🔴 **A3 主判据 = `mdi_shadow=true` vs 不给，终图逐位相同**；A4 阳性对照（强制全剔 ⟹ c1..c3 影子消失）；A5 收益判据（`mdi.count` = 生效级联数、`mdi.rows` = 启动对账给的闭式锚、`vkcmd.count` 相应下降）；A6 `cull_replay` 三档 + `--sync` syncval errors=0；A7 build/test/test-all/checks --strict/reflect 全绿。🔴 **A3 在 STRIX 上本批不可达**（§19.9 毒化），由插队的 ★M-3T-a 转绿 → §19.16 | 中（门关构造性不动） |
 | **★M-2 三机结案** | 换 NVIDIA / Intel anv 各跑一遍 ★M-1 判据 + 债-81 剩余半 | 三机 `just test-gpu` 绿 + A3 逐位；台账债-81 改"三机已验" | 零 |
 | **★M-3T-a task 化**（✅ **已落地 §19.16**，2026-10-13） | 为绕 §19.9 的 gfx1151 毒化而插队：`SV_DrawIndex` 声明处从 mesh 搬进 task + `shadow_meshlet.task.slang` 纯中继（payload 转交 drawID/slot）+ 引擎侧可选 task stage（`PipelineSpec::taskSpv` / `RenderPipeline` 第三句柄 / `NO_TASK_SHADER_BIT` 条件化）。🔴 `gcX` **单位**变 task 数、**数值不变** ⟹ 行表/执行器/采集侧/A5 锚零改动 | **A3 在出事机由红转绿**（门开 = 门关 = `95edc8cc…`）；门关 mesh SPV 与 HEAD 重编逐字节同；task 产物两 builtin 计数 = 2；A5/A6/A7 全中；shader 侧两条变异各落在 §19.15 已记锚上；`TEST: tests/test_shader_mapping.cppm` | 中（门关构造性不动，已 `cmp` 钉住） |
@@ -1909,7 +1909,7 @@ MDI 变体是另一次编译，位级不漂移是"实测出来的"。若 A3 红�
 
 ### 19.6 ★M-0 交付记录（2026-10-13，子 agent 实现 + 主 agent 亲验）
 
-交付 = `rgl/mdi_rows.cppm`(+`_impl`，**rlbase**) + `tests/test_mdi_rows.cppm`（10 条用例）+
+交付 = `rgl/base/mdi_rows.cppm`(+`_impl`，**rlbase**) + `tests/test_mdi_rows.cppm`（10 条用例）+
 `runtime_config` 门 `meshlet.mdi_shadow`（默认 false）+ `configs/runtime.lua` + 两处 CMake 登记。
 🔴 **零消费者、渲染路径零改动**（`rgl/shaders` / `render_list` / `vkrenderer` / `frame_draw_list` 一行未动）。
 
@@ -2011,7 +2011,7 @@ MDI 变体是另一次编译，位级不漂移是"实测出来的"。若 A3 红�
 
 ### 19.8 ★M-1a 交付记录（2026-10-13，子 agent 实现 + 主 agent 亲验）
 
-交付 = `rgl/meshlet_shadow_args.cppm`(+`_impl`，**rlscene**) 环层 + 服务层两格 + `mdi_rows.cppm` 补四个纯算式
+交付 = `rgl/scene/meshlet_shadow_args.cppm`(+`_impl`，**rlscene**) 环层 + 服务层两格 + `mdi_rows.cppm` 补四个纯算式
 （`mdiShadowSliceBytes` / `ArgsCapacityBytes` / `TailBytes` / `RangeFits` / 🔴 `RowLocation` = 同源 pair 唯一产地）
 + 设备用例 5 条（`TEST_SUITE("gpu")`）+ 测试专用 SPV `tests/shaders/mdi_shadow_rows.mesh.slang`
 + 装配层 `MeshletAssembly` 两格持有者。**零消费者**：一条 draw 都没接。
@@ -2208,7 +2208,7 @@ decorations with Task and Mesh shader stages"）；`maxDrawIndirectCount = 42949
 
 > 🔴 **能力列（mesh/task 上限、granularity、`graphicsIndirect`）的唯一现读口** =
 > `python3 tools/smoke.py smoke` 摘要里的 `设备规格` 行（本体 = 启动日志
-> `Mesh/task device caps:`，`rgl/utils.cppm::logMeshTaskDeviceCaps`：选完设备**无条件**打、
+> `Mesh/task device caps:`，`rgl/gfx/utils.cppm::logMeshTaskDeviceCaps`：选完设备**无条件**打、
 > 与配置门无关，描述引擎**实际选中**的那台）。下表是 2026-10-13 各机快照，**别拿它当权威**
 > ——这类数字换机器就漂（三机轮换 + `run-igpu/dgpu/intel`），漂了还会被下一个会话平铺直叙地读。
 
@@ -2386,11 +2386,11 @@ task **恒发 1 个 mesh group、不读行表**；mesh 变体**不声明** `Draw
    与 registry 侧路径拼接约定一致，见 `cmake/RglSlang.cmake:110-125`）。
    这样 shader 侧只需把入口那段的条件从 `#ifdef MDI_SHADOW` 改成
    `#if defined(MDI_SHADOW) && !defined(MDI_SHADOW_TASK)`，行表读取块两档共用，改动面最小。
-4. `rgl/scene_config.cppm::PipelineSpec`（:19）：`+ std::string taskSpv;`（**空 = 无 task stage**，
+4. `rgl/base/scene_config.cppm::PipelineSpec`（:19）：`+ std::string taskSpv;`（**空 = 无 task stage**，
    其余条目零影响）。
-5. `rgl/shader.cppm::ShaderEffect`：`+ std::vector<uint32_t> taskStageSpv;`；`loadShaderEffect`
+5. `rgl/gfx/shader.cppm::ShaderEffect`：`+ std::vector<uint32_t> taskStageSpv;`；`loadShaderEffect`
    按 `spec.taskSpv` 非空可选读入。
-6. `rgl/shader.cppm::RenderPipeline` 构造（:593-628）——**本探针真正的成本所在**：
+6. `rgl/gfx/shader.cppm::RenderPipeline` 构造（:593-628）——**本探针真正的成本所在**：
    - `VK_SHADER_CREATE_NO_TASK_SHADER_BIT_EXT`（:598 现无条件带）**改为条件**：有 task stage 时**不能带**
      （VUID-…-08695 的反向要求；`tests/test_mdi_drawindex.cppm` 的 shader-object 变体注释记过这条，
      漏 flag 的历史代价 = NVIDIA Xid 13，见 `docs/nvidia_compatibility_report.md` §十）。
@@ -2400,7 +2400,7 @@ task **恒发 1 个 mesh group、不读行表**；mesh 变体**不声明** `Draw
      （照 mesh 那份写，binding 映射是条目级的，不分 stage）。
    - `bindShaders` 第 5 槽（`eTaskEXT`）从 `nullptr` 换成 task 句柄。
    - `stats.handles += 2`（:622 注释"mesh + frag"）要跟着变——**否则 shader object 句柄计数从此是假的**。
-7. `rgl/shader_registry_shadow.cppm`：探针期**只改一行**——`addShadowMeshletMdiEntry` 里
+7. `rgl/frame/shader_registry_shadow.cppm`：探针期**只改一行**——`addShadowMeshletMdiEntry` 里
    `findSpec("shadow_meshlet_mdi")` → `"shadow_meshlet_mdi_task"`（spec 表新增该条：
    `meshSpv` 指向 `_MDI_SHADOW_TASK` 产物、`taskSpv` 指向新 task 产物、`fragSpv` 复用 `shadow.frag`）。
 
@@ -2564,7 +2564,7 @@ DMI、NO_TASK 反向 VUID、nextStage 链）全部落在 §19.14 + 本节，那�
 `wireMeshletSwitch` 的门关早退**之后** ⟹ 门关就查不到；task 侧上限与两个 granularity 全仓从未查询。
 （`graphicsIndirect` 反倒是够的——`DGC path:` 三条分支都带，只是 smoke 摘要没打这个字段。）
 
-落地 = `rgl/utils.cppm::MeshTaskDeviceCaps` + `logMeshTaskDeviceCaps`，紧跟
+落地 = `rgl/gfx/utils.cppm::MeshTaskDeviceCaps` + `logMeshTaskDeviceCaps`，紧跟
 `Selected rendering GPU` **无条件**打一行；smoke 摘要多一行 `设备规格`（含从 `DGC path:` 行拼来的
 `graphicsIndirect`）。**现读口 = `python3 tools/smoke.py smoke` 的 `设备规格` 行。**
 

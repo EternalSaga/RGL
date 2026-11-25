@@ -169,7 +169,7 @@
 | 项 | 实测 |
 |---|---|
 | vendor 树 | `third_party/fsr/vendor/` = `c6efa6b`（tag v1.1.4）的 **include 闭包裁剪版**，95 文件 / 1.8 MiB（原 `sdk/` 13 MiB）。闭包由传递性解析 `#include` 算出 |
-| 排列产物 | `tools/gen_ffx_shader_blobs.py`（stdlib-only）→ `blobs/` 41 个头，**80 个唯一 SPIR-V 模块 / 1.7 MiB**。`just fsr-blobs` 重生成，`just fsr-check` 比对 38 输入 / 41 产物 SHA1 |
+| 排列产物 | `third_party/fsr/tools/gen_ffx_shader_blobs.py`（stdlib-only）→ `blobs/` 41 个头，**80 个唯一 SPIR-V 模块 / 1.7 MiB**。`just fsr-blobs` 重生成，`just fsr-check` 比对 38 输入 / 41 产物 SHA1 |
 | 静态库 | `ffx_fsr3upscaler_vk`，Linux/clang 22 + libc++ 干净通过。**全量编译 1.3 s**（-j16），故留在 `just build` 里当"vendor 还编得过"的闸门，成本可忽略 |
 | 冒烟 | `just fsr-smoke` = 最小 device + 2 帧 `ffxFsr3UpscalerContextDispatch`，**AMD Radeon 8060S Graphics (RADV STRIX_HALO) / Mesa 26.2.3**，dispatched + executed，VVL **白名单外 0 条** |
 | vendor 改动 | **P1–P10**，逐条根因 → `third_party/fsr/PATCHES.md`。P1–P6 编译期（MSVC vs clang/libc++）、P7 链接期、**P8–P10 运行期**，其中 P9/P10 **只在 `-O2` 暴露** |
@@ -295,7 +295,7 @@ taa.frag.slang:530-540   depth = depthTex.Load(像素)
 （它不接受"你在 shader 内部自己算"）；② per-entity 动画的硬前置。
 判据 ④ 照跑，但**结论预期为否**，且那是**信息论事实**不是实现缺陷。
 
-#### 本批已落地：纯函数层（`rgl/velocity_field.cppm`，rlbase）+ 9 用例
+#### 本批已落地：纯函数层（`rgl/base/velocity_field.cppm`，rlbase）+ 9 用例
 
 - 口径四条（framebuffer uv / Vulkan 深度 / 像素·prev−cur·Y向下 / 两帧矩阵同口径成对）
   逐条有用例；FSR 侧口径出处 = `docs/FSR输入契约.md`。
@@ -1220,24 +1220,12 @@ EASU 的 un-jitter 开始起作用；修复前那个更高的边缘值是**错�
 
 ### 四、地面真值仪器（申报值的裁决依据，**不再靠推**）
 
-在**输出图**上量位移是无效仪器（契约「一个无效仪器的记录」）。正确观测点 = 回读 **`scene_hdr`**
-（mesh pass 写完、`ao_apply`/FSR/tonemap **之前**，几何未经任何重建环节）。两档对拍：FSR 开 +
-抖动关 vs FSR 开 + 抖动开 + 相位冻结。⚠ **FSR 不能关**：`env.fsrJitter = fsrUsable && fsrJitter`
-（`main_scene.cppm:86`）⟹ 关 FSR 后抖动根本不注入（实测两图 md5 逐位相同）。
+仪器本体、观测点（回读 `scene_hdr`，在被测环节**之前**）、阳性锚点/反向用例、预滤波前提，
+以及那三行冻结相位读数 —— 全部以 **`docs/FSR输入契约.md` §地面真值实测** 为权威，本节不再复述。
+⚠ 只记一条本批踩到的坑：观测点必须在被测环节之前；`env.fsrJitter = fsrUsable && fsrJitter`
+（`main_scene.cppm:86`）⟹ **FSR 不能关**，关了抖动根本不注入（实测两图 md5 逐位相同）。
 
-估计器 = **预滤波去走样 + Lucas-Kanade 闭式解**。仪器自检（缺了读数就不可信）：
-**阳性锚点** = 傅里叶平移造人造位移 `(−0.125, +0.278)` 测回 `(−0.133, +0.295)`，残差 **0.019**；
-**反向用例** = 同图自比 `(0.0000, 0.0000)`。⚠ **预滤波是判据成立的前提**：不滤波时同一锚点被
-高估到 **1.55×**（走样破坏 LK 的亮度恒定假设）——自检当场拦下了这一版仪器。
-
-冻结相位引擎实报 `jitterPx = (−0.125, −0.2778)`：
-
-| 候选 | 期望 | 对实测 `c=(−0.0995, +0.2648)` 的残差 |
-|---|---|---|
-| `contentShiftPx` 声称 `(jx, −jy)` | (−0.125, **+0.278**) | **0.029** ✅ |
-| 曾申报的原始 `(jx, jy)` | (−0.125, **−0.278**) | **0.543** ❌ |
-
-残差差 **19 倍**，不是仪器精度能含混的量级。
+本批读数：两个候选的残差差 **19 倍**（0.029 vs 0.543），不是仪器精度能含混的量级。
 
 **为什么"验过符号"还是漏了**：此前两次"验证"都在**输出图**上做（契约自己标为无效仪器的那条路），
 所以验不出。而 `docs/FSR输入契约.md` §3 与 `frame_draw_list.cppm` 的注释**两份权威文档都在
@@ -1490,7 +1478,7 @@ FSR 的 velocity 护栏（改前）：转换块把 barrier 的 `newLayout` 与�
   与 `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`（清单里仍在、标
   DEPRECATED）。⟹ **开关名查本机清单，别抄 SDK 文档。**
  - ✅ **一开 syncval 引擎必崩**（本批发现**并已修**，2026-10-09）：VVL 回调 `vulkanDebugCallback`
-   （`rgl/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`RLLogger::log` 里的 `fmt::runtime`
+   （`rgl/gfx/utils.cppm`）曾把 `pMessage` 直接当 **fmt 格式串**——`RLLogger::log` 里的 `fmt::runtime`
    只绕开编译期检查、运行时照旧解析花括号——而 syncval 的消息体带 `pImageMemoryBarriers[6]: {`
    ⟹ `std::runtime_error("invalid format string")` 直接 terminate（实测崩在**第一条** syncval
    消息：`what(): invalid format string [Vulkan-Validation(0)]`）。**任何含花括号的 VVL 消息都会

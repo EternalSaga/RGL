@@ -29,7 +29,7 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
 - ray query 提交命中后 `CommittedInstanceIndex()` 返回的是**TLAS 实例数组下标**，
   **不是** `instanceCustomIndex`（分辨器：把 customIndex 写成 0xAA/0xAB，读数落在 {0,1}）
   → `docs/rtgi批1_加速结构装配.md` §2 **Q3**。
-- 槽位由 `NextObjectSlot` 单调领取（`rgl/model_importer_impl.cppm` 里
+- 槽位由 `NextObjectSlot` 单调领取（`rgl/scene/model_importer_impl.cppm` 里
   `meshRef.objectSlot = rg.ctx().get<NextObjectSlot>().next++`；原内建几何那处已随 cube 删除）⟹
   天然稠密 `0..M-1`。
 
@@ -41,7 +41,7 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
 "与光栅那份对账"的运行时检查，不许把"两者相等"当假设。**
 - 静态真相源 = `Transform::absolute`（double，唯一被写的世界矩阵；运行期无 system 改写它）。
 - 光栅每帧吃的是 `RenderListState::matrices[slot]` = `spin.matrix × toRelativeModel(tf.absolute)`
-  （`rgl/render_list_impl.cppm` 里 `state.matrices[meshRef.objectSlot] = toRelativeModel(...)` 那行）。
+  （`rgl/scene/render_list_impl.cppm` 里 `state.matrices[meshRef.objectSlot] = toRelativeModel(...)` 那行）。
 - 两份的空间**不同**（2026-10-28 原文；**债-164 已改**：TLAS 现在也住减过 RT 原点的相对空间，
   现行事实 → §1.6；下面这段作为当时"TLAS 绝对 / 光栅相对"的取证记录保留）：TLAS 住**绝对空间**，
   光栅住**减过渲染原点的相对空间**（`coordinate.rebase`
@@ -76,19 +76,19 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
 | 事实 | 出处 |
 |---|---|
 | 引擎侧**从未调用过** `vkGetAccelerationStructureDeviceAddressKHR`（全 `rgl/` 零命中，只有测试夹具用） | 调研（grep 全仓）⟹ 本刀要补一条"逐资产 AS 设备地址"出口 |
-| `RtAssembly::Impl::entries` 是私有 `std::vector<BlasEntry>`，**无访问器**；`BlasEntry{backing, acceleration}` 成员声明序是**功能性的**（逆序析构 = 先毁句柄再毁 buffer） | `rgl/rt_assembly_impl.cppm` 的 `BlasEntry` 与 `Impl::entries` |
+| `RtAssembly::Impl::entries` 是私有 `std::vector<BlasEntry>`，**无访问器**；`BlasEntry{backing, acceleration}` 成员声明序是**功能性的**（逆序析构 = 先毁句柄再毁 buffer） | `rgl/gfx/rt_assembly_impl.cppm` 的 `BlasEntry` 与 `Impl::entries` |
 | raii 入口名**去掉了 `Device`**：`getAccelerationStructureAddressKHR(AccelerationStructureDeviceAddressInfoKHR)`，走 hpp dispatcher，**不必手写 PFN 表** | `vulkan_raii.hpp:5248`、`:23258-23268` |
 | `VkTransformMatrixKHR` = `float matrix[3][4]`（**3×4 行主序 48B**），而对象矩阵表是 4×vec4 列主序 64B ⟹ **不能 memcpy**，转置式 `matrix[r][c] = m[c][r]`（已实测，A1 变异担保） | `vulkan_core.h:17823-17825`、`docs/rtgi批1_加速结构装配.md` §1「对象矩阵表不能直接喂 TLAS」条 + §2 **Q4** |
 | **没有 `instanceIndex` 这个字段**；位域是 `instanceCustomIndex:24 / mask:8 / instanceShaderBindingTableRecordOffset:24 / flags:8`，加 `accelerationStructureReference:u64`，整枚 64B | `vulkan_core.h:17840-17847`、`vulkan_structs.hpp:4893-4900` |
 | TLAS 构建：`geometryType` **必须** `eInstances`、`geometryCount` **必须** 1、`primitiveCount` = 实例个数 | `Vulkan-Docs/chapters/accelstructures.adoc:844-850`、`:2413-2421` |
-| 实例数组来源 buffer 的 usage：`ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR`（`VUID-…-geometry-03673`，同一条 VUID 也管 `instances.data`）+ `SHADER_DEVICE_ADDRESS`；`arrayOfPointers=FALSE` 要 **16B 对齐**（VMA 基址已实测只落 64/128 ⟹ **天然满足**，不像 scratch 那次要手动 `alignUp`） | `…/build_acceleration_structure_device_common.adoc:29-37`、`:121-136`；VMA 对齐实录 → `rgl/rt_assembly_impl.cppm` 里 `queryScratchAlignment` 的调用点注释 |
+| 实例数组来源 buffer 的 usage：`ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR`（`VUID-…-geometry-03673`，同一条 VUID 也管 `instances.data`）+ `SHADER_DEVICE_ADDRESS`；`arrayOfPointers=FALSE` 要 **16B 对齐**（VMA 基址已实测只落 64/128 ⟹ **天然满足**，不像 scratch 那次要手动 `alignUp`） | `…/build_acceleration_structure_device_common.adoc:29-37`、`:121-136`；VMA 对齐实录 → `rgl/gfx/rt_assembly_impl.cppm` 里 `queryScratchAlignment` 的调用点注释 |
 | 每个 `accelerationStructureReference` 必须是 0 或 `vkGetAccelerationStructureDeviceAddressKHR` 对合法 BLAS 的返回值 | `…device_common.adoc:143-150`（`-pInfos-12281`） |
 | 夹具已跑通过的 TLAS 形态与尺寸账：2 实例 `as=704B`、1 实例 `448B` | `tests/test_rt_assembly.cppm` 的 `buildTlas`、`docs/rtgi批1_加速结构装配.md` §2 **Q1** |
 | 三条设备上限 `maxInstanceCount` / `maxGeometryCount` / `maxPrimitiveCount` **本仓零落盘读数**（规范里没有 `maxAccelerationStructureInstanceCount` 这个名字） | 调研（全仓 grep）⟹ 本刀首次读数 |
-| 现成的取属性路：`device.getPhysicalDevice().getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>()`（scratch 对齐那步已经在这么干，**不用动设备创建期 pNext**） | `rgl/rt_assembly_impl.cppm` 的 `queryAsProperties`（刀 3 起它是唯一属性查询口，scratch 对齐与三条上限同源；原名 `queryScratchAlignment`）|
-| `rlvk.cppm` **缺**这些导出，按字典序补 `export using`（不要在业务文件 `#include` Vulkan 头）：`AccelerationStructureInstanceKHR`、`TransformMatrixKHR`、`AccelerationStructureDeviceAddressInfoKHR`、`AccelerationStructureGeometryInstancesDataKHR` —— 交付时补了这四条；🔴 **`GeometryInstanceFlagBitsKHR` 没补**：实例级 flags 恒 0（不覆盖任何行为），代码里不出现这个枚举名，而 rlvk 自己的维护规矩是"导出名单 = 全代码库实际用词"，以后真要 `eForceOpaque` 时再补 | `rgl/rlvk.cppm` 现有 AS 相关 `export using` 那三段 |
-| 现成的分配路 `allocateGpuBuffer(device, resources, bytes, usage, name)`；CPU 写回用 `VmaBuffer::getMappedData()` | `rgl/rt_assembly_impl.cppm` 的 `allocateGpuBuffer`、`rgl/VmaBuffer.cppm` 的 `getMappedData` |
-| 实例数天花板：`kSceneMatrixCapacity = 4096`（出厂 bistro 已用 39%）。`docs/rtgi_plan.md` §3.2 明确登记"RT 的 instance 表顶到同一堵墙"，且**用户那条"表够用"裁决的作用域不含 RT** | `rgl/scene_data.cppm` 的 `kSceneMatrixCapacity` |
+| 现成的取属性路：`device.getPhysicalDevice().getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>()`（scratch 对齐那步已经在这么干，**不用动设备创建期 pNext**） | `rgl/gfx/rt_assembly_impl.cppm` 的 `queryAsProperties`（刀 3 起它是唯一属性查询口，scratch 对齐与三条上限同源；原名 `queryScratchAlignment`）|
+| `rlvk.cppm` **缺**这些导出，按字典序补 `export using`（不要在业务文件 `#include` Vulkan 头）：`AccelerationStructureInstanceKHR`、`TransformMatrixKHR`、`AccelerationStructureDeviceAddressInfoKHR`、`AccelerationStructureGeometryInstancesDataKHR` —— 交付时补了这四条；🔴 **`GeometryInstanceFlagBitsKHR` 没补**：实例级 flags 恒 0（不覆盖任何行为），代码里不出现这个枚举名，而 rlvk 自己的维护规矩是"导出名单 = 全代码库实际用词"，以后真要 `eForceOpaque` 时再补 | `rgl/gfx/rlvk.cppm` 现有 AS 相关 `export using` 那三段 |
+| 现成的分配路 `allocateGpuBuffer(device, resources, bytes, usage, name)`；CPU 写回用 `VmaBuffer::getMappedData()` | `rgl/gfx/rt_assembly_impl.cppm` 的 `allocateGpuBuffer`、`rgl/gfx/VmaBuffer.cppm` 的 `getMappedData` |
+| 实例数天花板：`kSceneMatrixCapacity = 4096`（出厂 bistro 已用 39%）。`docs/rtgi_plan.md` §3.2 明确登记"RT 的 instance 表顶到同一堵墙"，且**用户那条"表够用"裁决的作用域不含 RT** | `rgl/scene/scene_data.cppm` 的 `kSceneMatrixCapacity` |
 
 ### 1.3 要做什么
 
@@ -101,7 +101,7 @@ ray query 只能对 **TLAS** 发射（`traceRayEXT` 的入参是 TLAS 句柄）�
    - 汇总日志一行：**实例数、TLAS backing 字节、实例数组字节、耗时 ms、三条设备上限读数**。
      这行是本刀主要可观测产物，也是 §3.2 那笔"TLAS 多少字节"的**首次结账**。
    - `maxInstanceCount < 实例数` ⟹ 返回 Error（不是静默截断）。
-2. **接线**（`rgl/main_impl.cppm`）：门开、且 `buildSceneBlas` 成功之后，扫
+2. **接线**（`rgl/app/main_impl.cppm`）：门开、且 `buildSceneBlas` 成功之后，扫
    `registry.view<MeshRef, Transform>()` 建实例数组（`MeshRef.asset` → 哪枚 BLAS，
    `MeshRef.objectSlot` → 数组下标），调 `buildTlas`。门关一行不执行。
    ⚠ 时序：`MeshRef` 在实体注册期才成形（`main.cppm:613` 已写明），**晚于** `uploadModelAssets`。
@@ -225,14 +225,14 @@ barrier 仍必须由模块自己发（图只拿计划和校验，不代发 barri
 | shader 侧要不要为 heap 改语法 | ❌ 不要。同一份 SPV 被经典 set 与 heap 两条通路吃 | `tests/shaders/rt_hit.comp.slang` + 两条 run 路径 |
 | slang 编 ray query 要不要加 `-capability` | ❌ 不要。测试侧用的就是引擎那套 `compile_slang` 与同一组参数（`-target spirv -capability spvDescriptorHeapEXT -profile sm_6_6+spirv_1_6 -fvk-use-scalar-layout`）；slang 自己发 `OpCapability RayQueryKHR` | `cmake/RglSlang.cmake`、`tests/CMakeLists.txt` 编 `rt_hit.comp` 那行 |
 | 🔴 **R7 闸门** | 新增 `ByteAddressBuffer` / `RWByteAddressBuffer` **声明即 ERROR**，而"命中事实输出 buffer"正是它点名的头号温床。唯一出路 = 契约 struct 住**可 import 的 `.slang`** + schema 登记 + 两侧吃反射生成物（样板 `rgl/shaders/cull_tables.slang`）。⚠ `tests/shaders/` 不在扫描面内，夹具当年用 `StructuredBuffer` 没撞上 ≠ 引擎侧能撞 | `tools/check_shader_deps.py` 的 R7 段 + `tools/checks/byte_address_baseline.json` |
-| 🔴 `RtAssembly` 现在**拿不出 TLAS** | 公开面只有 `blasDeviceAddresses()` / `tlasWorldMatrices()`；TLAS 是 `Impl::tlas`（私有 `std::optional<TlasEntry>`）。且 **TLAS 的设备地址全仓从未查过**（`getAccelerationStructureAddressKHR` 只在 `buildBlas` 里给 BLAS 用过一次）⟹ 本刀要自己加出口 | `rgl/rt_assembly.cppm`、`rgl/rt_assembly_impl.cppm` |
-| 🔴 barrier 的 dst 阶段 | **必须 `COMPUTE_SHADER`，不能写 `RAY_TRACING_SHADER`**（`VUID-VkMemoryBarrier2-dstStageMask-07946` 要 `rayTracingPipeline` 特性，本路线只开 ray query）。注释原话："这条会咬每一个照抄 pipeline 版示例的人" | `docs/rtgi批1_加速结构装配.md` §2b、`rgl/rt_assembly.cppm` 头 |
+| 🔴 `RtAssembly` 现在**拿不出 TLAS** | 公开面只有 `blasDeviceAddresses()` / `tlasWorldMatrices()`；TLAS 是 `Impl::tlas`（私有 `std::optional<TlasEntry>`）。且 **TLAS 的设备地址全仓从未查过**（`getAccelerationStructureAddressKHR` 只在 `buildBlas` 里给 BLAS 用过一次）⟹ 本刀要自己加出口 | `rgl/gfx/rt_assembly.cppm`、`rgl/gfx/rt_assembly_impl.cppm` |
+| 🔴 barrier 的 dst 阶段 | **必须 `COMPUTE_SHADER`，不能写 `RAY_TRACING_SHADER`**（`VUID-VkMemoryBarrier2-dstStageMask-07946` 要 `rayTracingPipeline` 特性，本路线只开 ray query）。注释原话："这条会咬每一个照抄 pipeline 版示例的人" | `docs/rtgi批1_加速结构装配.md` §2b、`rgl/gfx/rt_assembly.cppm` 头 |
 | 🔴 ray flags 的权威值 | `VkRayFlagsKHR` **在本环境的 Vulkan 头里根本不声明**（vcpkg 357 / 系统 363 都零命中）。权威值只能从 slang 侧实测：`NONE=0 / FORCE_OPAQUE=1 / CULL_FRONT=0x20 / CULL_BACK=0x10`。**写错成 `0x1` 的症状是剔除完全没发生、不报错不出声** | `docs/rtgi批1_加速结构装配.md` §2b |
 | hazard 判据对 AS 是否盲 | 🟢 不盲。`reflection_tool compute-access` 认 `RaytracingAccelerationStructure`，实测产物 `{"param":"g_tlas","access":"read"}` | `docs/rtgi批1_加速结构装配.md` §4 |
 | 射线生成的现成件 | **不是 SSR**（SSR 是"世界→屏幕"做 DDA，方向相反）。可抄的是 `readSkyInvViewProj()`（scene data @64，抖动后、与深度缓冲同口径）+ `skyClipToWorld()`，以及 `shadow.slang` 里那三行提 forward 的式子（`camRight=invVP.c0.xyz`、`camUp=invVP.c1.xyz`、`forward=cross(camUp,camRight)`）——**它有独立判据**（`tests/test_shadow_forward.cppm`，500 随机姿态 + 两种错误形态各验红）。⚠ 同处注释记着实测坑：曾用 `invVP.c2.xyz` 取反当 forward，`w=7.76≠0`，与真 forward 点积 −0.43，症状是"远处整片没影子且影边随相机前移" | `rgl/shaders/scene.slang`、`sky.slang`、`shadow.slang` |
-| 🔴 渲染原点**没有任何 GPU 侧副本** | `RenderOrigin` 是纯 CPU 的 entt context；`rgl/shaders/` 全目录 grep `origin` 只命中**一行注释**，而那行注释说的恰恰是"为什么不能把原点加回去"。scene data 头区 @112..127 那 16B 是对齐填充（写侧不写、读侧不读），要塞要同时改 `scene.slang` + schema + `static_assert` 并 `just reflect` | `rgl/scene_context.cppm` 的 `RenderOrigin`、`rgl/shaders/scene.slang`、`rgl/scene_data.cppm` 头区 |
+| 🔴 渲染原点**没有任何 GPU 侧副本** | `RenderOrigin` 是纯 CPU 的 entt context；`rgl/shaders/` 全目录 grep `origin` 只命中**一行注释**，而那行注释说的恰恰是"为什么不能把原点加回去"。scene data 头区 @112..127 那 16B 是对齐填充（写侧不写、读侧不读），要塞要同时改 `scene.slang` + schema + `static_assert` 并 `just reflect` | `rgl/base/scene_context.cppm` 的 `RenderOrigin`、`rgl/shaders/scene.slang`、`rgl/scene/scene_data.cppm` 头区 |
 | 但**本刀绕开了这个加法** | 探针是启动期一次性、且**射线由我们自己生成**——当时（2026-10-28）直接按**绝对空间**造射线，不做"相对→绝对"那次加法。🔴 **债-164 起已改**：TLAS 与射线一起搬进 RT 原点空间（射线减 `rtOrigin`），"加回原点"这条路不再存在 → §1.6 | 本文 §1.6 |
-| ⚠ 引擎 heap 统一步长公式**不含 AS** | 公式是 `max(bufferDescriptorSize, imageDescriptorSize)`。本机 32B ≥ AS 16B 装得下；换一台"AS 比 image 还宽"的机器 TC6 会红，那时 `createDescriptorHeap` 要把 AS 宽度也算进 max | `rgl/vkresources_impl.cppm` 的步长计算 + TC6 |
+| ⚠ 引擎 heap 统一步长公式**不含 AS** | 公式是 `max(bufferDescriptorSize, imageDescriptorSize)`。本机 32B ≥ AS 16B 装得下；换一台"AS 比 image 还宽"的机器 TC6 会红，那时 `createDescriptorHeap` 要把 AS 宽度也算进 max | `rgl/gfx/vkresources_impl.cppm` 的步长计算 + TC6 |
 
 #### 1.7.4 判据（本刀的成败在这）
 
@@ -363,13 +363,13 @@ z=−4.95 / x=−3.95**。照我那句写闭式判据会当场红。
 | 需要的量 | 现在住在哪 | 闭式侧能不能拿 |
 |---|---|---|
 | 实体摆位 `position/scale/rotation` | `qa/configs/proc_scene/scene.lua` | ✅ 解析 lua（数据，不是引擎代码） |
-| 预设半轴 / 半径 / 面数 | 🔴 `rgl/procedural_presets.cppm` 的 **C++ constexpr** | ❌ 拿不到 |
+| 预设半轴 / 半径 / 面数 | 🔴 `rgl/base/procedural_presets.cppm` 的 **C++ constexpr** | ❌ 拿不到 |
 
 拿不到的原因是一条**有真理由的**约束：`tools/imgqa/CMakeLists.txt` 里明写
 「闭式解 `analytic.cpp` 仍**不得** import 引擎——那条边界有真理由，别照本行推广」。
 闭式解的价值就是"独立第二实现"，import 引擎 ⟹ 退化成引擎自己的那份副本。
 
-**本仓现有的绕法是手抄 + 绊线**（`tools/imgqa/aa_coverage.h`：「与 `rgl/aa_target.cppm`
+**本仓现有的绕法是手抄 + 绊线**（`tools/imgqa/aa_coverage.h`：「与 `rgl/base/aa_target.cppm`
 namespace aaTarget 逐字同值；绊线见文件头」）。**本刀不走这条路**，理由：
 AGENTS 项目哲学第 1 条——「单一来源不承重，**访问路径必须消费那个来源**才承重」。
 绊线能拦"抄错了"，拦不住"改一处没改另一处后绊线本身也跟着改错"，而且它天然长成
@@ -445,10 +445,10 @@ AGENTS 项目哲学第 1 条——「单一来源不承重，**访问路径必�
 | 文件 | 是什么 |
 |---|---|
 | `rgl/data/procedural_presets.lua` | **参数本体**（四枚预设的 type / key / role / 几何 / 外观）。源码树里的数据档，**不进 `configs/`**；构建期由 `rgl_copy_files` 拷到 `build/rgl/data/`（第二轮返工，见下） |
-| `rgl/procedural_preset_types.cppm`(+`_impl`) | 内存形态 + **判据本体**（阈值 / 值域判据 / 可用性判据）。零解析依赖 ⟹ 谓词自身能不碰磁盘被单测 |
-| `rgl/procedural_preset_parse.cppm`(+`_impl`) | **解析与校验**（一个路径 → 一张校验过的表：沙箱执行 / 段读取 / 逐条解析 / 几何继承 / 结构判据 / 值域判据）。终态二次拆，见下 |
-| `rgl/procedural_preset_data.cppm`(+`_impl`) | **装载生命周期**（按哪条路径装载 / `proc_` 惰性 / 进程内一份 `procPresets()` / 失败即抛 / 装载日志） |
-| `rgl/procedural_presets.cppm` | 只剩「加载参数 → 网格 → 模型 → 外观」；**本文件里一个参数都不写死** |
+| `rgl/base/procedural_preset_types.cppm`(+`_impl`) | 内存形态 + **判据本体**（阈值 / 值域判据 / 可用性判据）。零解析依赖 ⟹ 谓词自身能不碰磁盘被单测 |
+| `rgl/base/procedural_preset_parse.cppm`(+`_impl`) | **解析与校验**（一个路径 → 一张校验过的表：沙箱执行 / 段读取 / 逐条解析 / 几何继承 / 结构判据 / 值域判据）。终态二次拆，见下 |
+| `rgl/base/procedural_preset_data.cppm`(+`_impl`) | **装载生命周期**（按哪条路径装载 / `proc_` 惰性 / 进程内一份 `procPresets()` / 失败即抛 / 装载日志） |
+| `rgl/base/procedural_presets.cppm` | 只剩「加载参数 → 网格 → 模型 → 外观」；**本文件里一个参数都不写死** |
 | `tools/proc_preset_data.py` | 工具侧**独立解析**的读数（stdlib-only，无第三方依赖） |
 | `tests/test_procedural_preset_data.cppm` | 新增：装载器 + 三条谓词的正反两半（非法输入必须炸 / 合法档装得上） |
 | `tests/test_procedural_presets.cppm` | 三条判据改吃加载值；`test_scene_config.cppm` 的白名单绊线改**遍历加载表** |
@@ -622,7 +622,7 @@ owner 实测出现象（不是推断）：把 `rgl/data/procedural_presets.lua` 
 
 1. 🔴 **`procedural_preset_data_impl.cppm` 被 §9 R-EC4 点名"namespace 作用域可变变量 1 条"。**
    第一版为了观测"惰性到底有没有装载"，写了 `g_presetTable` / `g_presetDataOverride` 两个 namespace
-   作用域全局。基线里只有 `rgl/profiler.cppm` 一处存量、**只准降不准升**，⟹ 处置是搬走，不是登记。
+   作用域全局。基线里只有 `rgl/base/profiler.cppm` 一处存量、**只准降不准升**，⟹ 处置是搬走，不是登记。
    形态取"函数内 `static`"（`presetState()`，C++11 起线程安全初始化）：这两样确实要跨调用活着
    （一个是进程级路径覆盖、一个是首装旗），但**没有 VkDevice、也不属于场景状态**，
    既进不了 registry context（装载发生在 ECS 之前）也不该挂到某个类上（本模块无类）。
@@ -1075,7 +1075,7 @@ Var(cell) = N·Var(f) = N·(4π/N)²·Var(w) = 16π²·Var(w)/N
 
 - `configs/runtime.lua:308` 出厂态是 `grid = {}`（**空表**）；
 - `runtime_config_impl.cppm` 的口径是「缺块/缺键 = **保持成员默认**」⟹ 出厂烘焙吃的 AABB =
-  `RtgiGridParams` 的默认值 `[-4,0.5,-4]..[4,4.5,4]`（`rgl/rtgi_bake.cppm:75-76`，8×4×8 m）；
+  `RtgiGridParams` 的默认值 `[-4,0.5,-4]..[4,4.5,4]`（`rgl/gfx/rtgi_bake.cppm:75-76`，8×4×8 m）；
 - bistro 实测包围球 = `center=(14.37,8.56,2.98) r=116.26`（`assets/bistro_exterior.rgl.lua:33`，
   含 glb 根子节点变换）⟹ **默认盒体积只占场景包围球的 0.35%**。
 
@@ -1184,7 +1184,7 @@ weak-direction   ‖l=1‖/‖l=0‖ = 1.410110（阈值 1e-3；l=0 能量 3.380
 
 ##### 变异 ③′（浅臂唯一抓「落盘 ≠ 声明」的牙）
 
-注入点 = `rgl/rtgi_bake_impl.cppm:608` 的日志回显 `hitsB + 1u`（落盘 `hits.bin` 不动）：
+注入点 = `rgl/gfx/rtgi_bake_impl.cppm:608` 的日志回显 `hitsB + 1u`（落盘 `hits.bin` 不动）：
 
 ```
 FAIL [rtgi-grid-weak-hits] hits 1959/262144 …；日志回显 1960
@@ -1334,9 +1334,9 @@ python3 tools/smoke.py shot --name gi_rig \
 | 原债文列为成本的东西 | 现在的状态 | 出处 |
 |---|---|---|
 | BLAS 要加 UV/tangent 属性 | **不需要**——UV 从顶点池取（硬件重心坐标插值） | `rgl/shaders/rtgi_probe_grid.comp.slang:218-224` |
-| 命中处要接纹理采样 | **已有**——bindless 纹理数组按纹理段 id 取，`NonUniformResourceIndex` 已标 | 同文件 `:82`、`:248-255`；绑定 = 纹理段首槽 → `rgl/rtgi_bake_impl.cppm:357-359` |
-| 需要「材质 → baseColorTexture」映射 | **不需要第二张表**——`g_masks[*].textureId` 对**所有**材质（不只 MASK）填的就是 baseColorTexture id | `rgl/main_rtgi.cppm:103-105`、`:128-136` |
-| sRGB 解码 | **不用手写**——Vulkan 的 `Load` 走 Texel Decode，sRGB 视图读出即线性 | `Vulkan-Docs/chapters/images.adoc` §Texel Decode；上传格式策略 = `rgl/texture_upload_impl.cppm:127-140`（sRGB 优先 / 不支持采样回落 UNORM / DIAG 强制 UNORM） |
+| 命中处要接纹理采样 | **已有**——bindless 纹理数组按纹理段 id 取，`NonUniformResourceIndex` 已标 | 同文件 `:82`、`:248-255`；绑定 = 纹理段首槽 → `rgl/gfx/rtgi_bake_impl.cppm:357-359` |
+| 需要「材质 → baseColorTexture」映射 | **不需要第二张表**——`g_masks[*].textureId` 对**所有**材质（不只 MASK）填的就是 baseColorTexture id | `rgl/app/main_rtgi.cppm:103-105`、`:128-136` |
+| sRGB 解码 | **不用手写**——Vulkan 的 `Load` 走 Texel Decode，sRGB 视图读出即线性 | `Vulkan-Docs/chapters/images.adoc` §Texel Decode；上传格式策略 = `rgl/scene/texture_upload_impl.cppm:127-140`（sRGB 优先 / 不支持采样回落 UNORM / DIAG 强制 UNORM） |
 
 ⟹ **烘焙侧的成本 = 命中分支里几行**：`factor × g_textures[NonUniformResourceIndex(m.textureId)].Load(pix)`，
 wrap/clamp 直接抄 MASK 那段。⚠ 例外 = 采样不支持时的 UNORM 回落档与 DIAG `texture_force_unorm` 对照档（那两种形态读出的是未解码值）。

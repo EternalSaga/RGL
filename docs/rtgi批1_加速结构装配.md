@@ -48,7 +48,7 @@
   是合取），两个都得显式加。
 - **BLAS 可以直吃现有顶点 buffer**：`ModelVertex` 交错 48B（硬事实 =
   `rgl/generated/model_types_generated.cppm` 的 `sizeof`/逐字段 `offsetof`），glTF 加载期已去索引
-  展开 ⟹ `pIndexData = nullptr` + `stride = 48`。⚠ `rgl/gltf_loader.cppm:18` 与
+  展开 ⟹ `pIndexData = nullptr` + `stride = 48`。⚠ `rgl/base/gltf_loader.cppm:18` 与
   `rgl/shaders/model.mesh.slang:14` 的注释仍写"packed 32B"，**已过期**，别照它写。
 - **对象矩阵表不能直接喂 TLAS**：`scene_data.cppm` 那张表是 4×vec4 **列主序 64B**，而
   `VkTransformMatrixKHR` 是 `float matrix[3][4]`（**3×4 行主序 48B**）⟹ 必须逐实例压缩转置，
@@ -136,8 +136,8 @@ B1/B2 同时红 TC4+TC5，B3 只红 TC5。B4（null AS 描述符）**未做**—
 | 事实 | 读数 | 出处（当年三处互证；内建几何源码已删，现由测试夹具保留口径） |
 |---|---|---|
 | 索引元素类型 | **`uint32_t`** | 现由 `tests/test_rt_assembly.cppm` 的 `kQuadIndices`（`uint32_t`）夹具承载；当年三处互证 = 数据源（36 个索引）/ 上传按 `sizeof(uint32_t)` 算字节 / 消费侧从 `ByteAddressBuffer` 按 `*4` 的**字节**步长 Load |
-| 索引 buffer 的 usage | `eShaderDeviceAddress \| eStorageBuffer` —— 索引**不是**光栅管线的顶点输入，而是 mesh shader 自己读、自己 gather 顶点的普通 storage buffer（全仓 `rgl/*.cppm` grep 不到 `eIndexBuffer`） | 当年内建几何的 `makeGeometryBuffer` 只给这两个 usage；绑定面 `rgl/shader.cppm:553`（`slotIndex` = binding 1）+ 当年 cube 条目的索引槽回填；相关源码已随 cube 删除 |
-| indexed mesh 的 `triangleCount` 口径 | **索引数 / 3**（当年 cube：36 → 12 三角形）。`indexBuffer` / `indexHeapSlot` 仍是 `std::optional`，模型那两条恒 `nullopt` | `rgl/gltf_loader.cppm:20`（模型侧 `triangleCount = vertices.size() / 3`，同一个"除以 3"口径）；带索引上传路径已随 cube 删除 |
+| 索引 buffer 的 usage | `eShaderDeviceAddress \| eStorageBuffer` —— 索引**不是**光栅管线的顶点输入，而是 mesh shader 自己读、自己 gather 顶点的普通 storage buffer（全仓 `rgl/*.cppm` grep 不到 `eIndexBuffer`） | 当年内建几何的 `makeGeometryBuffer` 只给这两个 usage；绑定面 `rgl/gfx/shader.cppm:553`（`slotIndex` = binding 1）+ 当年 cube 条目的索引槽回填；相关源码已随 cube 删除 |
+| indexed mesh 的 `triangleCount` 口径 | **索引数 / 3**（当年 cube：36 → 12 三角形）。`indexBuffer` / `indexHeapSlot` 仍是 `std::optional`，模型那两条恒 `nullopt` | `rgl/base/gltf_loader.cppm:20`（模型侧 `triangleCount = vertices.size() / 3`，同一个"除以 3"口径）；带索引上传路径已随 cube 删除 |
 | 内建几何一共几枚 | **0 枚**（cube 已删除）：现网实体一律走模型 / proc_* 预设的去索引路；当年的 8 顶点 / 36 索引 / 12 三角形几何仅作为 `tests/test_procedural_geometry.cppm` 的朝内阳性锚点内联保留 | 夹具内联于测试文件 |
 
 探针侧的读数（`tests/test_rt_assembly.cppm` TC7；4 个不同顶点 + 6 个 `uint32` 索引摆出的两个三角形，
@@ -287,7 +287,7 @@ VVL error 行数 = 0**。
 
 ## 4c. 刀 5：程序化几何生成器（§9.5 排期的第一步，2026-10-27）
 
-`rgl/procedural_geometry.cppm` + `_impl.cppm`（rlbase，纯 CPU 零设备）+ `tests/test_procedural_geometry.cppm`。
+`rgl/base/procedural_geometry.cppm` + `_impl.cppm`（rlbase，纯 CPU 零设备）+ `tests/test_procedural_geometry.cppm`。
 它存在的唯一理由是把"程序化"三个字相对于扫描资产的**全部优势**变成可判定的三条性质，每条闭式、
 每条对应 §9 的一条资产侧障碍：
 
@@ -498,7 +498,7 @@ SIGSEGV，另见 `135` = SIGABRT）。本机已撞 **3 次**：`test_camera_abso
 | 3 | 五条阳性锚点变异实测（A1 转置 / A2 步长 / A3 忽略 flags / A4 该删的没删 / A5 参考实现不乘变换） | 测试文件头的变异声明块 | ✅ **五条全红** |
 | 4 | 刀 2：heap + shader object 通路（引擎真正形态） | 同测试文件 TC4/TC5/TC6 | ✅ 6 用例 823 断言、VVL 零 error、三条变异（B1/B2/B3）全红 |
 | 5a | **创建期门**（配置 → 设备形态，门关不启用任何 RT 扩展） | `features.cppm` `rtgiSupported` + `vkdevice.cppm` `rtgiOn` + `runtime.lua rtgi.enabled` | ✅ 门关三锚逐位不变；门开 20 扩展（含 3 条 RT）errors=0 |
-| 5b | 引擎模块 + 启动期真建 BLAS（**M3 由此焊死**）。反射登记本刀**不需要**：不新增 shader，而 `reflection_tool` 认 AS 参数这件事早在刀 3 第一件事就量过（→ §4）。🔴 验证场景 = 程序化场景，不是 bistro（→ §4b） | `rgl/rt_assembly.cppm` + `_impl.cppm`（rlgfx，pImpl 薄接口）+ `main_impl.cppm::buildSceneBlas` | ✅ **门开态 1591 条 BLAS 真建出来、VVL errors=0**；门关态零 BLAS 零分配、三枚截图锚各连跑两次逐位命中。**M3 变异亲验**：把 AS 特性位改成 FALSE ⟹ 冒烟 `FAIL errors=60`（40 条 `accelerationStructure feature was not enabled`），还原后复绿——这条缺口从「单测绿 + 冒烟绿」变成会红。⚠ **实测代价（重要，影响批 2 的取舍）**：AS backing **471 MiB**（≈ 顶点数据 448 MB 的 105%，`PREFER_FAST_TRACE`）/ scratch 峰值 9.98 MiB / 整段 **315 ms** ⟹ **开 RT 约等于把几何显存翻倍** |
+| 5b | 引擎模块 + 启动期真建 BLAS（**M3 由此焊死**）。反射登记本刀**不需要**：不新增 shader，而 `reflection_tool` 认 AS 参数这件事早在刀 3 第一件事就量过（→ §4）。🔴 验证场景 = 程序化场景，不是 bistro（→ §4b） | `rgl/gfx/rt_assembly.cppm` + `_impl.cppm`（rlgfx，pImpl 薄接口）+ `main_impl.cppm::buildSceneBlas` | ✅ **门开态 1591 条 BLAS 真建出来、VVL errors=0**；门关态零 BLAS 零分配、三枚截图锚各连跑两次逐位命中。**M3 变异亲验**：把 AS 特性位改成 FALSE ⟹ 冒烟 `FAIL errors=60`（40 条 `accelerationStructure feature was not enabled`），还原后复绿——这条缺口从「单测绿 + 冒烟绿」变成会红。⚠ **实测代价（重要，影响批 2 的取舍）**：AS backing **471 MiB**（≈ 顶点数据 448 MB 的 105%，`PREFER_FAST_TRACE`）/ scratch 峰值 9.98 MiB / 整段 **315 ms** ⟹ **开 RT 约等于把几何显存翻倍** |
 | 6 | 顺带修 heap 步长 → **改为「有判据、暂不改」**：本机 AS 16B ≤ 步长 32B，公式现在没错；字段名归错的订正见 §1 | 判据 = `tests/test_rt_assembly.cppm` TC6 | ✅ 订正完毕，不动公式 |
 | 7 | 顺带修：`gltf_loader.cppm:18` / `model.mesh.slang:14` 的"packed 32B"过期注释 | 两处就地改 | ✅ 权威值 = **48B**（`model_schema.lua` vertexLayouts：position@0/normal@12/uv@24/tangent@32，生成物 `static_assert(sizeof(ModelVertex) == 48)` 守着）。⚠ 改 `.slang` 注释会触发反射 SHA1 护栏 FATAL ⟹ 必须 `just reflect`（只有清单变，产物不变） |
 | 8 | 刀 3b-0：索引化几何那条路（引擎内建 cube 同型：`uint32` 索引 + 48B 交错顶点） | 同测试文件 TC7 + 本文件 §2d | ✅ 出厂态 7 用例 1355 断言、VVL 零 error；三条变异（C1 索引宽度声明错 / C2 索引置换 / C3 少建一个三角形）全红且**只红 TC7**。射线集从 10 条增到 11 条（新增那条打"实例 1 的第二个三角形"，原来 6 个命中里 `primitiveIndex == 1` 只有 1 条、实例 1 的第二个三角形一次都没打到），故上面 1 / 4 两行的 419 与 823 是各自收账时的读数，不是当前值 |
@@ -551,6 +551,6 @@ enabled —— 出处 `Vulkan-Docs/chapters/accelstructures.adoc:476`，本机�
 发生在 `vkCreateDevice` **之前**，与 presentTiming 等每一条既有 optional 位同价）。
 **设备本身**零 RT 扩展、零 RT 特性结构——这条验收的真正口径（设备形态与"RT 代码不存在"相同）
 成立；要连探测也省掉，得把配置门穿进生成的 `queryOptionalFeatures`，那是设计改动，本批没做。
-| 9 | 刀 5：程序化几何生成器（盒 / UV 球）+ 三条光追依赖性质的闭式判据 | `rgl/procedural_geometry.cppm` + `tests/test_procedural_geometry.cppm` | ✅ 9 用例 999 断言全绿；六条变异 D1…D6 全红；判据 ③ 抓到生成器自己的接缝翻号 bug（18/288） |
+| 9 | 刀 5：程序化几何生成器（盒 / UV 球）+ 三条光追依赖性质的闭式判据 | `rgl/base/procedural_geometry.cppm` + `tests/test_procedural_geometry.cppm` | ✅ 9 用例 999 断言全绿；六条变异 D1…D6 全红；判据 ③ 抓到生成器自己的接缝翻号 bug（18/288） |
 | 9b | 刀 6b：Q7 退化三角形（TC8，纯增量，未碰 TC1…TC7 夹具） | `tests/test_rt_assembly.cppm` TC8 | ✅ 0/4 命中 + 规范保证 + 近退化不豁免这条反向结论；变异 F1/F2/F3 全红，并记下一条方法学：**变异红了要读是哪一行红**（F1/F2 撞在前提自检上，主判据的活性靠 F3 单独证） |
-| 10 | 刀 6：解析球判据（内接 + 封闭）+ 结案 §4d 悬案 + 修掉接缝 1e-7 裂缝 | `tests/test_procedural_geometry.cppm` 判据 ④a…④d + `rgl/procedural_geometry_impl.cppm` 接缝焊接 | ✅ 13 用例 1288 断言全绿；C++/Python 两套实现互验到 6 位有效数字；两条根因定性（解析式漏平方 + 改了没重建）；变异 E1…E6 含**两条如实负结果**（E4 首版绿 ⟹ 护栏未被证明有牙；E6 绿 ⟹ 变异不在采样射线上） |
+| 10 | 刀 6：解析球判据（内接 + 封闭）+ 结案 §4d 悬案 + 修掉接缝 1e-7 裂缝 | `tests/test_procedural_geometry.cppm` 判据 ④a…④d + `rgl/base/procedural_geometry_impl.cppm` 接缝焊接 | ✅ 13 用例 1288 断言全绿；C++/Python 两套实现互验到 6 位有效数字；两条根因定性（解析式漏平方 + 改了没重建）；变异 E1…E6 含**两条如实负结果**（E4 首版绿 ⟹ 护栏未被证明有牙；E6 绿 ⟹ 变异不在采样射线上） |

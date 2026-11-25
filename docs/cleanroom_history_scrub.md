@@ -72,7 +72,7 @@ LFS 全部重传）绝大部分花在**没碰过这些路径的 1276 个提交**
 - 🔴 **D 单独达不到"零命中"，这一点必须写在推荐里**（2026-11-13 用修好的量具实测）：
   `blob 11640 个 / 含被禁词的 blob 401 个 / 452 处命中`，其中一大块**不在** ReSTIR 路径上，
   而在**共享文件的旧快照**里——`rgl/app/main.cppm`、`rgl/CMakeLists.txt`、`rgl/render_graph.cppm`、
-  `rgl/runtime_config_keys.cppm`、`tests/test_render_graph.cppm`、`docs/技术概念.md` 都各有一批。
+  `rgl/base/runtime_config_keys.cppm`、`tests/test_render_graph.cppm`、`docs/技术概念.md` 都各有一批。
   那些提交改的是别的功能，只是**当时那个文件里带着痕迹**。删路径删不掉它们（删了就把无关历史
   一起删了），只能靠词面替换（路线 A）在**剩下的 blob** 上补一刀。
 - 所以完整形态是 **D → A**：D 让子系统的历史整块消失（结构与叙述层干净），A 收掉共享文件旧
@@ -134,13 +134,9 @@ git push --force github master
 
 ### 2.3 远端
 
-- **Gitea**：force push 之后在服务端跑一次 GC（管理员面板或 `gitea admin`），否则旧对象还在
-  磁盘上。
-- **GitHub**：force push 只改 ref；旧对象在服务端仍然可以被**已知 SHA** 直接取到，而且
-  缓存的视图/PR 引用不随 force push 消失。私有单人仓库最省事的做法是**删库重建**；
-  不删就得提 support 请求清 dangling objects，且无法自行验证是否清完。
-- **LFS 服务端**：`git lfs prune` 只清本地；服务端对象要按仓库删除或重建 LFS 存储
-  （路线 C 等于重新上传，正好绕开这个问题）。
+→ **§5.5.5**（Gitea 要服务端 GC、GitHub force push 不删旧对象且缓存视图不消失、LFS 服务端
+对象不随重写删除 —— 三条与本清单同一条，本节不复述）。本清单只多一句：路线 C（删库重建）
+天然绕开"旧对象还留在服务端"这个问题。
 
 ### 2.4 其它机器
 
@@ -389,7 +385,7 @@ git reflog expire --expire=now --all && git gc --prune=now --aggressive
 #### 5.6.5 之后
 
 另外两台轮换机器必须**重新 clone**（`pull` 会把旧历史带回来或直接冲突）。服务端若还有
-旧对象（force push 只是换了 ref），要按 §2.3 的远端处置再走一遍。
+旧对象（force push 只是换了 ref），要按 §5.5.5 的远端处置再走一遍。
 
 ## 6. 这件事证明不了什么
 

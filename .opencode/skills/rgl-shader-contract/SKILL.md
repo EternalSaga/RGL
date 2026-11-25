@@ -34,7 +34,7 @@ description: 修改 Slang 着色器契约与反射管线——just reflect、sca
 - `GLM_FORCE_RADIANS` 让 `glm::radians()` 退化成恒等函数（配置字段叫 `fovDegrees`，须手动换算）。
 - `GLM_FORCE_DEPTH_ZERO_TO_ONE` 让 clip z ∈ `[0,1]`（线性深度重建 / shadow 比较口径）。
 
-细则以 `rgl/camera.cppm` / `rgl/scene_context.cppm` 头注释为准；回归 = `tests/test_camera.cppm`。
+细则以 `rgl/base/camera.cppm` / `rgl/base/scene_context.cppm` 头注释为准；回归 = `tests/test_camera.cppm`。
 
 ## 关键文件
 
@@ -49,5 +49,5 @@ description: 修改 Slang 着色器契约与反射管线——just reflect、sca
 | `shaders/deferred_geometry.frag` + `light.mesh/frag` | deferred G-buffer 写入 + 全屏逐灯 GGX + skybox |
 | `shaders/model_schema.lua` `constants` | 契约常量真相源；`HeapSlotGeometryBase` = 用户槽区起点 |
 | `shaders/meshlet_cull.slang` + schema | 逐簇剔除契约，compute 走反射的首个样板 |
-| `shaders/cull.comp.slang` + `rgl/gpu_cull.cppm` | 🔴 遗留形态勿效仿；DGC 序列契约见 `vk_indirect_commands.cppm` |
+| `shaders/cull.comp.slang` + `rgl/frame/gpu_cull.cppm` | 🔴 遗留形态勿效仿；DGC 序列契约见 `vk_indirect_commands.cppm` |
 | `configs/*.lua` | 运行时配置（luacpp 沙箱）；与 `shaders/*_schema.lua`（build 时契约）是两套机制 |

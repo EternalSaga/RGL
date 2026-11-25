@@ -29,7 +29,7 @@ RPC 产物顶得住逐位判据。⚠ 这条结论**只覆盖静态档**：带�
 2. **`blend_lit` 也要迁**，§3 的三台仪器名单漏了它（改动 88 行 = `git diff --stat -- tools/imgqa/blend_lit.cpp`）。
 3. **模块最终是改名 `capture_sink`，不是"删掉配置语义后保留原名"**：用户 2026-11-06 拍板
    「这个名字不必保留——RPC 通道是更平凡、能干更多事的名字」。§3 那句「建议改名为 capture-sink
-   一类」因此落地为 `rgl/capture_sink.cppm` + `rgl/capture_sink_impl.cppm`（日志前缀同步），
+   一类」因此落地为 `rgl/frame/capture_sink.cppm` + `rgl/frame/capture_sink_impl.cppm`（日志前缀同步），
    而 `LlmDebugConfig` 这个"只装 file 的参数袋"随模式一起删除。
 
 ## 0. 一句话

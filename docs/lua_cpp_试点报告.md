@@ -27,8 +27,8 @@
 | **imgqa CLI 表** | 21 个 TU、2308 行，纯数据（子命令/flag/默认值/help） | 高，但 `-h`/`args` 输出要逐字节对账 | 下一候选（预计再省 ~14.5 秒 CPU） |
 | **imgqa 判据阈值** | 散在各命令的 `constexpr`，与实测读数绑定 | 中：能外置，但「阈值 + 理由 + 变异判据」要一起搬，不能只搬数 | 暂缓，先定 schema |
 | **单元测试** | 124 个 TU、517587 断言，运行仅 ~2 秒 | 纯数学/数据表类可迁；entt/JSON/设备类要 C++ 场景适配器 | `已删除的探针体积单测` 是干净的首发候选（24 例、纯 CPU、~2 秒 TU） |
-| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/lua_config.cppm`）；procedural preset 已是 Lua 数据；`physics_script` 是首个 typed FFI + 宿主回调消费者 | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位 | 阶梯 5（热重载 / 指令预算）仍未做；不要为「测 FFI」硬造消费者 |
-| **gate lint 规则表** | `rgl/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
+| **rgl 核心动态面** | 配置层已跑 lua_cpp（`rgl/base/lua_config.cppm`）；procedural preset 已是 Lua 数据；`physics_script` 是首个 typed FFI + 宿主回调消费者 | 配置读取、`LuaFunction`/`State::call`、extern context、严格全局都已就位 | 阶梯 5（热重载 / 指令预算）仍未做；不要为「测 FFI」硬造消费者 |
+| **gate lint 规则表** | `rgl/scene/gate_lint.cppm` 的 C++ 谓词表 | 低：规则是 C++ 谓词，Lua 只能读数据、不能回调 C++ | 不是当前候选 |
 | **imgqa selftest** | 1234 条断言、多个 TU | 中：适合把**数据表**外置，不适合把 `cv::Mat` 合成场景搬进 Lua | 与 CLI 表同批评估 |
 
 ### 为什么先选判据表，而不是测试

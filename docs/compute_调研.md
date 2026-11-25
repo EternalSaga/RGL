@@ -14,9 +14,9 @@
 |---|---|---|
 | 引擎 compute 全集 | `ls rgl/shaders/*.comp.slang` | 9 枚 |
 | 提交落点全集 | `grep -rn vkQueueSubmit rgl/*.cppm` | 14 处，**全部** `getGraphicsQueue()` |
-| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`rgl/render_graph.cppm`） | 见 §2 |
+| 图能表达什么 | `RgAttachmentKind` / `RgUsage` / `RgPassKind` 三个枚举本体（`rgl/scene/render_graph.cppm`） | 见 §2 |
 | 队列族现场 | `vulkaninfo \| grep -E "queueFlags\|queueCount"` | 见 §3 |
-| 图外同步的对账管辖面 | `rgl/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
+| 图外同步的对账管辖面 | `rgl/gfx/offgraph_sync_impl.cppm` 的 `kComputeHazardEdges` + `kAttachmentSyncEdges` 两张表本体（**别信任何"已对账/零对账"的摘要**） | 快照 2026-10-15：compute↔compute 5 条 + 图附件 1 条已进机器管辖，其余归人工（管辖面与四类残留 = 债-119 行；原债-75 已结案） |
 | 图属 transient 资源的生命周期机器在哪 | `RenderTargetCache` 本体（`ensure` 幂等 / `generation` 漂移 / `heapSlot` 跨 resize 复用三条语义看它，别信摘要）+ `pending_evictions`（延迟逐出台账） | 已建好，**RT 缓存只管 image**（§2.1）；buffer 附件的资源归模块、图侧只有按名注册的字节数（§7.17） |
 
 ---
@@ -459,7 +459,7 @@ B 档否决理由③：**barrier 改由图发 ⟹ 模块无从返回真实布局
 
 ### 7.1 B1 第一刀已落地（2026-10-14）：挂点从注释变成断言
 
-**做了什么**（新模块 `rgl/offgraph_contract.cppm` + `_impl.cppm`，住 rlscene，判据在
+**做了什么**（新模块 `rgl/scene/offgraph_contract.cppm` + `_impl.cppm`，住 rlscene，判据在
 `tests/test_offgraph_contract.cppm`；接线在 `vk_renderer:offgraph` 与 `drawFrame`）：
 
 - **申报表** = `Renderer::offGraphWorkDecls()`（唯一真相源，四项：`meshlet_cull` / `izb_mask` /
@@ -585,7 +585,7 @@ stage/access，只能拿 `AllCommands/MemoryWrite` 兜底（IZB 4 条）；EVSSM
 | L3 外部工具拦截 | — | — | — | **不做** |
 
 **L2 的数据源现在不存在**（三处实测，别再找第二遍）：`rgl/generated/*_types_generated.cppm`
-只有**类型布局**；`PipelineBindings`（`rgl/shader.cppm`）的 binding→槽是 C++ **手拼**、无方向字段；
+只有**类型布局**；`PipelineBindings`（`rgl/gfx/shader.cppm`）的 binding→槽是 C++ **手拼**、无方向字段；
 `spvDeclaredBindings`（同文件）只采"带 Binding 装饰的 OpVariable 的号"。
 可行路径 = 扩既有 SPV 骨架（`spvSplit` + decoration 采集）去采 storage class 与
 `NonWritable`/`Coherent`，或扫该变量上的 `OpStore`/`OpAtomicStore`。**读写方向从码流里读出来
@@ -624,7 +624,7 @@ error 分档"方案，也偏离用户"可开可关"的字面要求；推翻理�
 
 ### 7.4 B1b 第一刀已落地（2026-10-14）：EVSSM 的 9 条 barrier 换成 3 个边名
 
-**做了什么**（新模块 `rgl/offgraph_sync.cppm` + `_impl.cppm`，住 **rlgfx**——判据核零设备，
+**做了什么**（新模块 `rgl/gfx/offgraph_sync.cppm` + `_impl.cppm`，住 **rlgfx**——判据核零设备，
 但 `emit` 要 `CommandBuffer`，按"需不需要 VkDevice"的分流它属设备层；接线在 `EvssmShadow`
 与 `vkrenderer_*`）：
 
@@ -788,7 +788,7 @@ cull CB 与主 CB 都提交到 `getGraphicsQueue()`，且 cull CB 先提交 ⟹ 
 
 **`size` 等价性**（接口决策的现场核对）：scene data 那两条原本写 `size = kSceneDataBytes`
 而非 `VK_WHOLE_SIZE`，而 `emit` 的 buffer 重载刻意不留 size 参数。等价性出处 =
-`rgl/scene_data.cppm` 里 buffer 创建处 `info.size = kSceneDataBytes`（buffer 恰好等于该长度
+`rgl/scene/scene_data.cppm` 里 buffer 创建处 `info.size = kSceneDataBytes`（buffer 恰好等于该长度
 ⟹ 两者逐字节等价）。**若哪天 buffer 变大，`VK_WHOLE_SIZE` 只会更宽 = 过度同步，不是漏同步**
 ——错的方向是安全的，这一点写进了发射点注释。
 
@@ -1088,7 +1088,7 @@ shader 里没有）——按 §7.12 判据那才是真第二来源。
 
 #### B2-1″ 定案形态（用户拍板：**暂时不值得为 shader 做全面运行时反射**）
 
-`rgl/shader.cppm` 的 `makeMappedCompute` **已经是那个容器**（9 个调用点覆盖 7/9 枚），错的只是
+`rgl/gfx/shader.cppm` 的 `makeMappedCompute` **已经是那个容器**（9 个调用点覆盖 7/9 枚），错的只是
 键的类型：
 
 ```cpp
@@ -1851,9 +1851,9 @@ L3 外部工具拦截（§7.3）、给 L1 检查加严重度档（§7.3）、跨
 ## 10. 相关指针（别处已承载，本篇不重述）
 
 - **债-75**（buffer 侧同步零对账）与两条否决原文 → `docs/还债总账.md` §2 / §3
-- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `rgl/izb_shadow_impl.cppm`
+- **A 档 vs B 档完整判据** → `docs/phase14_plan.md` §1.21 六；IZB A 档护栏原型 → `rgl/gfx/izb_shadow_impl.cppm`
 - **图外编舞分区**（`recordMeshletCullDispatch` / `izbLightPassPre` / `evssmLightPassPre` /
-  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `rgl/vkrenderer_offgraph.cppm`
-- **pass 循环（图内盲消费）** → `rgl/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
+  `fsrTonemapPassPre` / `transitionAndTrack` / `layoutDrift` 调用点）→ `rgl/frame/vkrenderer_offgraph.cppm`
+- **pass 循环（图内盲消费）** → `rgl/frame/vkrenderer_passrec.cppm` 的 `Renderer::drawFrame`
 - **图编译判据形态（新 kind 的用例落点）** → `tests/test_render_graph.cppm`
 - **验证流程与并行红线** → skill `rgl-verify`；**写测试硬纪律** → skill `rgl-test-discipline`

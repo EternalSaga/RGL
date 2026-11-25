@@ -207,12 +207,7 @@ cmd.endRendering();
 
 ---
 
-## 六、StructuredBuffer Stride 问题（🔴 本节旧结论已被实测推翻，2026-10-12 改写）
-
-**本节原来写的是**：「HLSL/Slang 的 `StructuredBuffer` 要求元素 stride 是 16 字节的倍数
-（最小 16B）」+「修复：C++ 和 shader 端同时补齐到 32 字节」+「4 字节数据不要用
-StructuredBuffer，`StructuredBuffer<uint>` stride = 16B」。**三条都不成立**，且第二条
-（补 `float _padding[2]` 凑 32）正是 git:调试历史「灰屏」(2026-06-24) 条目里点名的那个**陷阱**。
+## 六、StructuredBuffer Stride 问题（2026-10-12 实测改写）
 
 **实测**（本机 slangc + 项目原 flags，`struct Vertex { float3 pos; float3 color; }`，
 C++ `sizeof` = 24；完整表 → `git:docs/archive/constantbuffer_迁移计划.md` §8.5）：
@@ -224,16 +219,16 @@ C++ `sizeof` = 24；完整表 → `git:docs/archive/constantbuffer_迁移计划.
 
 `StructuredBuffer<uint>` 在 scalar layout 下 `ArrayStride` = **4**（不是 16）。
 
-**所以坑 10 / 坑 11 的现行形态是**：
+**现行形态**：
 
-- **坑 10（改写后）**：stride 静默错位的**发生条件是布局口径**，不是载体本身。项目全量带
+- **坑 10**：stride 静默错位的**发生条件是布局口径**，不是载体本身。项目全量带
   `-fvk-use-scalar-layout`（`cmake/RglSlang.cmake` 的 `SLANG_FLAGS` 唯一声明点）⟹
   `ArrayStride` 就是 `sizeof`。**真正的红线**是：`StructuredBuffer<T>` 的 `T` 必须是反射
   契约类型（`R3`），且 `ArrayStride == sizeof` 由 `R4`（`tools/check_spirv_stride.py`，
   每次 `just build`）+ 设备端往返（`just test-gpu -tc="*stride*"`，stride 8 / 44）对账。
   **掉 `-fvk-use-scalar-layout` 会立刻被 `R4` 抓**（实测：MeshletClusterHeader 44→64、
   ModelVertex 48→64、MeshletCullPush 100→112，4 条 ERROR）——这条坑现在由护栏守，不靠注释。
-- **坑 11（作废）**：`StructuredBuffer<uint>` 的 stride 是 4B，不存在"4 字节数据浪费到 16B"。
+- **坑 11**：`StructuredBuffer<uint>` 的 stride 是 4B，不存在"4 字节数据浪费到 16B"。
   按字节切仍然该用 `ByteAddressBuffer`，但理由是**异构区段需要基址**，不是 stride 对齐。
 
 ---

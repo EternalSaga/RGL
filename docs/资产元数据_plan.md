@@ -18,7 +18,7 @@
 
 1. **通用配置里住资产固有值**（`configs/scene.lua`）：
    - `material_styles` 材质名 pattern → 风格路由（`Emissive`/`Foliage`）——bistro 的命名习惯，
-     消费点 = `resolvePipelineSpecName`（`rgl/scene_config.cppm`）。注释自认是 `light.frag`
+     消费点 = `resolvePipelineSpecName`（`rgl/base/scene_config.cppm`）。注释自认是 `light.frag`
      光源分支的唯一入口。"靠全局字符串猜测给某个资产分类" = 第二真相源形态（项目哲学 1）。
    - `entities` 里 `scale = 0.01` —— bistro 厘米单位的**单位修正**，被写成实例变换。
    - 注释里抄各模型包围球/primitive 数/纹理数 —— 纯资产元数据没地方放。
@@ -29,7 +29,7 @@
 3. **工具链口径隐式绑模型**：`tools/bistro_pack.py` 为 bistro 烘 Lengyel 平滑切线；
    `tools/meshlet_pack` 的 `--must-l0-diag` 等门槛是对着这份资产调的，住命令行。
 
-顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`rgl/texture_pool.cppm`
+顺带解掉的既有痛点：引擎直读 glb **不支持多 buffer / 外部贴图**（`rgl/scene/texture_pool.cppm`
 warn + 回落白纹理）。产物路线走通后该限制随"运行时不再直读 glb"消失——这是 A4 的搭车收益，不是前置。
 
 ## 2. 分家判据（一句话测试）
@@ -130,8 +130,8 @@ return {
 
 ## 7. 指针
 
-- 消费点：`rgl/scene_config.cppm`（`resolvePipelineSpecName`）· `rgl/main_assets.cppm`
-  （`bakePipelineEntries`）· `rgl/asset_table.cppm`（`MaterialAsset`）· `rgl/gltf_loader.cppm`
+- 消费点：`rgl/base/scene_config.cppm`（`resolvePipelineSpecName`）· `rgl/app/main_assets.cppm`
+  （`bakePipelineEntries`）· `rgl/gfx/asset_table.cppm`（`MaterialAsset`）· `rgl/base/gltf_loader.cppm`
 - 工具侧：`tools/meshlet_pack/format.h`（版本纪律真相源）· `tools/bistro_pack.py`
 - 关联账：债-161（本计划挂号）· 债-131（取值已裁，勿重开）
-- 先例形态：`rgl/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）
+- 先例形态：`rgl/base/meshlet_asset.cppm`（自有格式的读取侧校验样板）· `docs/mdi_plan.md`（可行性定案文档的写法样板）

@@ -13,7 +13,7 @@
 
 本仓灯模型：`rgl/shaders/lights.slang`（`GpuLight` / `kMaxLights = 8`）、
 `rgl/shaders/pbr.slang`（直接光多灯循环、点光线性衰减）、
-`rgl/render_list_impl.cppm` 的 `fillLightData`（灯 entity → `GpuLight`）。
+`rgl/scene/render_list_impl.cppm` 的 `fillLightData`（灯 entity → `GpuLight`）。
 
 ## 1. 标准默认值（逐条读自规格 §5.1）
 
@@ -185,7 +185,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
   `writeGpuLight` 一个点（含 `toRelative` 与 direction 归一化）。
 - **前向不动**：`kMaxLights = 8`、`lightArray`、scene data 布局一个字节都不改；DI 是
   **独立 buffer**。
-- **buffer 的实现位置**：分区 `rgl/vkresources_di_lights.cppm`（`module vk_resources:di_lights;`）：
+- **buffer 的实现位置**：分区 `rgl/gfx/vkresources_di_lights.cppm`（`module vk_resources:di_lights;`）：
   · `Resources::ensureDiLightSlot()`：领 `SlotSegment::Runtime` 槽，分配
     `16 × sizeof(GpuLight) = 1024B` 的 `CPU_TO_GPU + mapped` storage buffer
     （`eStorageBuffer | eShaderDeviceAddress`），写 `eStorageBuffer` 地址区间描述符，初始清零；

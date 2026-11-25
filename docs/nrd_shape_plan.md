@@ -922,12 +922,12 @@ A/B/A 三台对照（同一台机器、同一会话、串行；日志见 §6.1.0
 
 - 本文件 §2.5（FSR/velocity）、§4（假数据）、§5（风险）、§6.1.0/§6.1.0.0（读数）。
 - `rgl/shaders/rtgi_nrd_pack.comp.slang` / `rtgi_nrd_temporal.comp.slang`（真/假数据边界在文件头）。
-- `rgl/rtgi_nrd.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/rtgi_realtime_denoise.cppm`
+- `rgl/frame/rtgi_nrd.cppm` / `_impl.cppm`（pack/temporal/unpack 节点体）、`rgl/frame/rtgi_realtime_denoise.cppm`
   （à-trous/upsample 选槽）、rgl/rtgi_nrd_external.cppm / `_impl.cppm`（adapter/external/unpack）、
-  `rgl/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
-- `rgl/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
-- `rgl/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
-  `rgl/render_graph_decorate_rtgi_nrd.cppm`（NRD 尾的图声明）。
+  `rgl/frame/rtgi_restir.cppm` / `_impl.cppm`（resolve 的 splitSpecular）。
+- `rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（附件/ pass / commit 的唯一图声明）。
+- `rgl/scene/render_graph_contracts.cppm`（纯契约常量分区；主接口 350 行）、
+  `rgl/scene/render_graph_decorate_rtgi_nrd.cppm`（NRD 尾的图声明）。
 
 ### 文档分工（本次规划各写在哪）
 
@@ -982,8 +982,8 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 - 输入 = `rtgi_fixed`（L）、`rtgi_fixed2`（L²+方差）、depth、gbuffer_normal；
 - 输出 = A/B/`rtgi_diffuse`，再由 `rtgi_upsample` 写全分辨率 `rtgi_diffuse_full`；
 - 只有入射 L / diffuse，没有 specular、viewZ、normal+roughness 合并图、MV、hitDist、confidence。
-- 接线表单一真相源 = `rgl/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
-  `rtgi_fixed`/`rtgi_fixed2`（`rgl/rtgi_realtime_impl.cppm:531-541`）。shader 文件头仍写
+- 接线表单一真相源 = `rgl/scene/render_graph.cppm` 的 `kRtgiAtrousStages`；节点体实际吃
+  `rtgi_fixed`/`rtgi_fixed2`（`rgl/frame/rtgi_realtime_impl.cppm:531-541`）。shader 文件头仍写
   `rtgi_accum/accum2`，是过期注释。
 
 ## 2.5 FSR / velocity 依赖（为什么 MV 现在还是假 0）
@@ -991,7 +991,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 本仓有 **`aa` 三态**（`RuntimeConfig::AaMode`：`off` / `fsr` / `taa`），`velocityField` 是
 **派生件**，不是独立配置键：
 
-- `deriveVelocityField`（`rgl/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
+- `deriveVelocityField`（`rgl/base/runtime_config_impl.cppm`，所有键解析完后调一次）今天有**两条**
   来源：`aa = "fsr"` **或**（`rtgi.enabled && rtgi.nrd_shape`）。旧的 `velocity_field` lua 键已撤并。
 - 图侧 `decorateVelocityOrThrow(desc, runtime.velocityField)` 只在它为真时插 `velocity` pass；
   装配层 `assembleHdrAoChain` 也只在 `velocityDecorated` 时创建 velocity RT/条目。
@@ -1273,7 +1273,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
 
 1. **NRD 许可**：proprietary；真接库前需要用户明确同意分发条款。
 2. **Slang 编 NRD HLSL**：只有 `__SLANG__` 分支，未实机编译。
-3. **两个 descriptor space**：RGL 当前写死 `descriptorSet=0`（`rgl/shader.cppm:142`）。
+3. **两个 descriptor space**：RGL 当前写死 `descriptorSet=0`（`rgl/gfx/shader.cppm:142`）。
 4. **`VK_KHR_compute_shader_derivatives`**：RADV STRIX_HALO 未验；不可用则 quad intrinsics 关档。
 5. **hitT 语义**：NRD 对 ReSTIR 选中样本的 hitT 有“in-lobe/概率性接受”要求
    （`NRD/README.md:521-522`）；本仓 `length(reservoir.position−P)` 是否满足**未验**。
@@ -5063,18 +5063,8 @@ python3 $H/wstats.py stS001 W 256 0.01   # 自研臂（cfg_N0ref 系）的 .w �
 
 ### 6.1.0.24 P3：真 mvZ + 历史置信度 + 置信度驱动的慢历史帽（2026-11-18；门默认关；**矩阵裁决 extra=0**；读数落 `/home/robin/program/p3/`）
 
-- **真 mvZ（替掉假 0）**：pack 用 `readTaaPrevViewProj()` 把当前世界点投回上一帧，
-  `prevViewZExpected = (prevViewProj·P).w`、`mvZ = prevViewZExpected − sceneViewDepth(P)`。
-  独立于历史（相机矩阵给），不是 `h.a − viewZ` 的循环定义；三档都写 `motion.z`。
-- **历史置信度（替掉假 1.0）**：`nrdHistoryConfidence(prevZ, prevViewZExpected, normalDot)` =
-  `((1 − |prevZ−prev|/(tol·max(|prev|,eps))) · (dot−0.9)/0.1)^4`，只吃几何量，不读辐射
-  （空间梯度 / `|h−cur|` 两族已被读数否决，见 §6.1.0.5）。四枚阈值搬进 `rtgi_nrd_shape.slang`
-  作唯一来源；pack 写 `guides0.z`（门关/外部档仍 1.0）。
-- **per-path 深度判据**：门关档旧欧氏式逐字冻结；diffuse 走 mvZ 预测（Lambertian 视角无关）；
-  specular 走旧式形状的**线性测度**（GGX 视角相关，不把旧视角反射拖到新视角）。spec 的拖影
-  风险另由 `confidence_extra_spec` 默认 0 守。
-- **帽**：`slowCap = slow_history + confidence_extra·conf`，`historyLen = min(prevLen+1, slowCap)`；
-  `alpha = 1/historyLen` 未动。两枚配置键默认 0，单位 = 帧；`extra=0` 时帽逐位等于 `slow_history`。
+机制四条（真 mvZ / 历史置信度的闭式 / per-path 深度判据 / 帽只改帽不改 alpha）→
+**`docs/denoiser_replay_plan.md` §4 P3**，本节不复述；本节只留读数与裁决。
 - **逐位**：门关 `93be0118c4c7dadf`（A/B 各 3 跑、跨构建 0 像素差）、出厂 `20438743003f38ac`；
   分通道档 `extra=0` 静态 W/SP 与 P2b 归档 **18/18 件逐位相同**；六道门禁全绿
   （`test` 1274 例 / `test-gpu` 80 例含 op27 / `checks --strict` 0 警告 / `smoke` errors=0）。

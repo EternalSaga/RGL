@@ -137,27 +137,27 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 
 | 文件 | 关键符号 / 行 | 作用 |
 |---|---|---|
-| `rgl/rt_gt.cppm` | 105/130 `RtGtInput`/`RtGt`；175/214 `RtGtSkyInput`/`RtGtSky`；266/293 `RtGtBounceInput`/`RtGtBounce` | 接口 + 生命周期注释 |
-| `rgl/rt_gt_impl.cppm` | 476 `RtGt::run`；250–470 分配/描述符/SBT/trace | 6-A 相机主射线 |
-| `rgl/rt_gt_pipeline.cppm` | 115 `queryGtSbtGeometry`；146 `makeGtSetLayoutImpl`；176/190 sky/bounce layout；240–258 shader module；303–329 SBT | 管线/SBT 构建 |
-| `rgl/rt_gt_shared.cppm` | 46 `makeGtBuffer`；82 `gtBindingNumber`；101 `emitBarrier` | 两路共用原语 |
-| `rgl/rt_gt_sky.cppm` | 61 `Impl`；417 `buildGtSkyCpuInputs`；466 `RtGtSky::run` | 天空项 |
-| `rgl/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
-| `rgl/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
-| `rgl/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
+| `rgl/gfx/rt_gt.cppm` | 105/130 `RtGtInput`/`RtGt`；175/214 `RtGtSkyInput`/`RtGtSky`；266/293 `RtGtBounceInput`/`RtGtBounce` | 接口 + 生命周期注释 |
+| `rgl/gfx/rt_gt_impl.cppm` | 476 `RtGt::run`；250–470 分配/描述符/SBT/trace | 6-A 相机主射线 |
+| `rgl/gfx/rt_gt_pipeline.cppm` | 115 `queryGtSbtGeometry`；146 `makeGtSetLayoutImpl`；176/190 sky/bounce layout；240–258 shader module；303–329 SBT | 管线/SBT 构建 |
+| `rgl/gfx/rt_gt_shared.cppm` | 46 `makeGtBuffer`；82 `gtBindingNumber`；101 `emitBarrier` | 两路共用原语 |
+| `rgl/gfx/rt_gt_sky.cppm` | 61 `Impl`；417 `buildGtSkyCpuInputs`；466 `RtGtSky::run` | 天空项 |
+| `rgl/gfx/rt_gt_bounce.cppm` | 54 `Impl`；375 `buildGtBounceCpuInputs`；410 `RtGtBounce::run` | 命中面项 |
+| `rgl/gfx/rt_gt_dump.cppm` | 155/211 sky dump/log；276/310 bounce dump/log | 落盘 + 汇总 |
+| `rgl/gfx/rt_gt_sky_math.cppm` | 44 `gtSkyCellFloats`；55/70/251/265 打包；97 求积误差；212/340 重放；383 求和 | 纯数学（可测） |
 | `rgl/shaders/rtgi.slang` | 绑定 36–45；`rtgiIrradiance` / `rtgiGridReady` / `rtgiDiffuse` | GI 取样面（不透明 + 透明共用同一份） |
 | `rgl/shaders/light.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点；AO + GI 相加 | 不透明段 GI 消费 + SSAO 施加点 |
 | `rgl/shaders/transparent.frag.slang` | `rtgiGridReady` / `rtgiDiffuse` 调用点（shadeAmbient 之后、shadeLights 之前） | 透明段 GI 消费（2026-11-02） |
 | `rgl/shaders/scene.slang` | 354 `sh9Irradiance`（唯一卷积式）；690–720 `RtgiParamsBlock` / `readAoInLighting` | 参数契约 + 共享卷积 |
-| `rgl/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
-| `rgl/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
-| `rgl/rtgi_bake.cppm` / `_impl.cppm` | `consumable()`（接口 292）；装槽在 `copyPlanesToImages` 收尾 | 烘焙可用性 + 接线 |
-| `rgl/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
-| `rgl/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
-| `rgl/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
-| `rgl/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
-| `rgl/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
-| `rgl/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
+| `rgl/gfx/vkresources.cppm` / `_impl.cppm` | `ensureRtgiGridSlots`（界面 325 / 实现 342）；`installRtgiGridImages`（424） | 9 枚采样槽 + 占位/装槽 |
+| `rgl/scene/scene_data.cppm` | 715 `kSceneDataRtgiOffset`（@790016，64B） | 参数尾区 |
+| `rgl/gfx/rtgi_bake.cppm` / `_impl.cppm` | `consumable()`（接口 292）；装槽在 `copyPlanesToImages` 收尾 | 烘焙可用性 + 接线 |
+| `rgl/base/scene_context.cppm` | 937 `RtgiGridTuning`；`SceneEnv::aoInLighting` | 装配 → system 的参数 |
+| `rgl/scene/render_list_impl.cppm` | 625 `fillRtgiParams`（绝对 AABB − 渲染原点） | 每帧参数 |
+| `rgl/scene/render_graph_builtin.cppm` | 125–132 pass 序 `geometry→ao→light→transparent→tonemap` | AO 提前到 light 前 |
+| `rgl/frame/shader_registry_impl.cppm` | `addModelEntry` / `addLightEntry`：binding 36–45 + 共享 sampler | light + model（透明）条目映射 |
+| `rgl/base/scene_config_impl.cppm` | 598–604 `ao.in_lighting` 解析 | 配置面 |
+| `rgl/base/env_sh.cppm` | 76 `shBasis`；97 `projectRadianceSH9`；385 `skyStratifiedSamples`；480 `skySamplesToSH9` | 天空 SH/采样 |
 | `rgl/shaders/rt_gt.trace.slang` | 34/44 push/payload；52–54 bindings；68/79/93 入口 | 6-A 三入口 |
 | `rgl/shaders/rt_gt_sky.trace.slang` | 32 push；44–49 bindings；57 payload；63/71/95 入口 | 天空项 |
 | `rgl/shaders/rt_gt_bounce.trace.slang` | 32 push；44–49 bindings；53 payload；59/66/89 入口 | 命中面项 |
@@ -167,8 +167,8 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
 | `tools/imgqa/rtgi_grid_l1.cpp` | 196 `rtgiIrradianceAt`；208 `rtgiFitBandGain`；232 `reportGtL1` | L1/IBL 读数 |
 | `tools/imgqa/rtgi_grid.cpp` | 325 `judgeGtSky` 调用；340 `reportGtL1`；60–100 读 GT 三件 | 仪器编排 |
 | `tools/imgqa/data/judgments.lua` | 87 `rtgi-grid-gt-sky-visibility` | 判据表 |
-| `rgl/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
-| `rgl/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
+| `rgl/app/main_impl.cppm` | 219 `buildSceneTlas`；244 `runRtgiProbe`；268 `collectRtgiInstanceColors`；299 `gridParamsFrom`；325 `runRtGt`；390 `runRtgiGridBake` | 启动装配 |
+| `rgl/gfx/rtgi_bake.cppm` / `_impl.cppm` | 261 `RtgiBake`；`_impl:66` `gridImages`；`_impl:97` planes→9 张 3D 纹理 | 静态烘焙（**当前出厂 GI 的消费源**；表面探针为离线臂） |
 | `rgl/shaders/pbr.slang` / `scene.slang` | `pbr:110` `shadeAmbient`；`scene:354` `irradianceSH` | 实时 IBL |
 | `rgl/shaders/ao_apply.frag.slang` | 72 整图后乘 AO | 当前 SSAO 组合 |
 | `qa/configs/proc_scene/runtime.lua` | 32–56 rtgi 块；38 `reference`；50–55 `grid` | 一期场景 |
@@ -194,7 +194,7 @@ GT 追光，输出**每枚探针的 SH9 辐照度**，用来回答两个问题�
   （`6a3f48b0` / 门关三脚 `7ab9c6b6` / 湿面消融 `2fee04a3`）上，是「翻默认只改了施加点」
   的机器证据。
 - **AO 附件回读**（已存在的独立通道）：RPC `POST /shot {"attachment":"ao"}` → PNG；
-  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/capture_sink_impl.cppm` 的 r8 分支。
+  r8_unorm 原字节直接灌进 RGB（不过 gamma），见 `rgl/frame/capture_sink_impl.cppm` 的 r8 分支。
 
 ## 5. 下一步（按依赖序）
 

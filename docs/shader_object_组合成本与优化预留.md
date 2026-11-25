@@ -283,15 +283,15 @@ PUSH_DATA token 需 +12B。两个分支：
 
 | 内容 | 位置 |
 |---|---|
-| 顶点 16MB 分块 | `rgl/model_importer_impl.cppm:116-140` |
-| doubleSided 背面副本（顶点 ×2） | `rgl/gltf_loader_impl.cppm:469-485` |
-| 纹理四通道独立去重 | `rgl/texture_pool.cppm:220-289` |
-| 六元组去重 + 条目名 + 逐条日志 | `rgl/shader_registry_impl.cppm:22-78` |
-| 去重表成员（六元组） | `rgl/shader_registry.cppm:352`（过期"五元组"注释 :58-59） |
-| spec 派生 + per-primitive 建条目 | `rgl/main_scene.cppm:149-180` |
-| mapping 烘焙（constant offset） | `rgl/shader.cppm:236-319` |
+| 顶点 16MB 分块 | `rgl/scene/model_importer_impl.cppm:116-140` |
+| doubleSided 背面副本（顶点 ×2） | `rgl/base/gltf_loader_impl.cppm:469-485` |
+| 纹理四通道独立去重 | `rgl/scene/texture_pool.cppm:220-289` |
+| 六元组去重 + 条目名 + 逐条日志 | `rgl/frame/shader_registry_impl.cppm:22-78` |
+| 去重表成员（六元组） | `rgl/frame/shader_registry.cppm:352`（过期"五元组"注释 :58-59） |
+| spec 派生 + per-primitive 建条目 | `rgl/app/main_scene.cppm:149-180` |
+| mapping 烘焙（constant offset） | `rgl/gfx/shader.cppm:236-319` |
 | 帧首绑 heap + draw 3 命令 | `rgl/vkrenderer_impl.cppm:376-398, 424-430` |
-| DGC 容量 2×条目 | `rgl/vk_indirect_commands.cppm:38-39` |
+| DGC 容量 2×条目 | `rgl/frame/vk_indirect_commands.cppm:38-39` |
 | 材质风格规则 | `configs/scene.lua`（`material_styles` / `styles`） |
 | 基准日志 | `build/rgl/logs/gllog.txt`（2026-09-28 19:57 运行；build 侧 picking 临时开） |
 
@@ -299,15 +299,15 @@ PUSH_DATA token 需 +12B。两个分支：
 
 | 符号 | 位置 | 动什么 |
 |---|---|---|
-| `bakeBindingMappings` | `rgl/shader.cppm` | 五个 binding 的 `m.source` 与 `sourceData`（constant offset → indirect index，共用 pushOffset、各带 addressOffset） |
-| `PipelineBindings` + `b.extra`（binding 6/7/8） | `rgl/shader.cppm` / `shader_registry_impl.cppm:81-83` | per-draw 槽字段从"身份"降为"表字段引用" |
-| `addModelEntry` 六元组去重 + 条目名 | `rgl/shader_registry_impl.cppm:43,102-103` | key 塌成 `specName`；条目名退化为 spec |
-| `addCloneEntries` | `rgl/shader_registry_impl.cppm` | 每 model 条目克隆 → 每 spec 一条 |
-| `izbMaskEntryFor(vertexSlot)` | `rgl/shader_registry.cppm` | 键从顶点槽改 spec |
+| `bakeBindingMappings` | `rgl/gfx/shader.cppm` | 五个 binding 的 `m.source` 与 `sourceData`（constant offset → indirect index，共用 pushOffset、各带 addressOffset） |
+| `PipelineBindings` + `b.extra`（binding 6/7/8） | `rgl/gfx/shader.cppm` / `shader_registry_impl.cppm:81-83` | per-draw 槽字段从"身份"降为"表字段引用" |
+| `addModelEntry` 六元组去重 + 条目名 | `rgl/frame/shader_registry_impl.cppm:43,102-103` | key 塌成 `specName`；条目名退化为 spec |
+| `addCloneEntries` | `rgl/frame/shader_registry_impl.cppm` | 每 model 条目克隆 → 每 spec 一条 |
+| `izbMaskEntryFor(vertexSlot)` | `rgl/frame/shader_registry.cppm` | 键从顶点槽改 spec |
 | `DrawArgs`（push data 4B） | `rgl/generated/material_types_generated.cppm` + 各 emit 点 | 4B → 16B（`@8` 索引表地址）；mip_gen/env_prefilter 侧不变（它们仍用 push-index，`kPushIndexByte = 20`） |
 | `objectDraws`（binding 26） | `scene_data` 子范围载体 | 每对象 +5 uint 索引列 |
-| DGC 序列 stride + PUSH_DATA token | `rgl/vk_indirect_commands.cppm:26`（`@8` 4B → 16B，`DRAW_MESH_TASKS` 后移） | NV 路；fanout 把地址写进流 |
-| `logStartupBaseline` 读数 | `rgl/shader.cppm`（`ShaderObjectStats`） | ②⑤ 的验收数字（条目 / 句柄 / mappings / createTotal） |
+| DGC 序列 stride + PUSH_DATA token | `rgl/frame/vk_indirect_commands.cppm:26`（`@8` 4B → 16B，`DRAW_MESH_TASKS` 后移） | NV 路；fanout 把地址写进流 |
+| `logStartupBaseline` 读数 | `rgl/gfx/shader.cppm`（`ShaderObjectStats`） | ②⑤ 的验收数字（条目 / 句柄 / mappings / createTotal） |
 | spec 公式与 VUID | `Vulkan-Docs/chapters/descriptorheaps.adoc`（indirect-index 节：11260/11261/11262 + "值在飞行中保持静态"段） | 定案依据；别靠记忆写参数 |
 
 ## 附录 A：312 的独立复现（raw glb + 项目算法，2026-09-28 逐项吻合）

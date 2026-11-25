@@ -69,9 +69,9 @@ float32，ULP 一分不少（债-85 ①）。所以：
 | 抖动量级表（\|camera\| 625 → 4.1e-4 px；1e5 → 6.6e-2；**0.5px 可见爬行触发点 ≈ 7.6e5**） | 债-85 行内表 |
 | 「决定抖动的是相机离原点多远，不是地图多大」 | 债-85 |
 | 全仓引擎侧 `dmat4`/`dvec3` 零命中、`shaderFloat64` 未启用 | 债-84 |
-| 级联 0 的姿态无关前提与 `kShadowNearFloor` | `rgl/render_list_impl.cppm` `computeCascadeSpheres` 头注释 |
+| 级联 0 的姿态无关前提与 `kShadowNearFloor` | `rgl/scene/render_list_impl.cppm` `computeCascadeSpheres` 头注释 |
 | 世界坐标 GPU 侧住户（`eyePos` / `skyInvVP` / 阴影 VP / taa / ssr 矩阵） | `rgl/shaders/scene.slang` |
-| CPU 镜像须与 GPU 同空间 | `rgl/velocity_field.cppm` 文件头 |
+| CPU 镜像须与 GPU 同空间 | `rgl/base/velocity_field.cppm` 文件头 |
 | 纹素吸附的世界锚定测试仍在守 | `tests/test_shadow_geometry.cppm` 的 TEST_CASE「buildShadowVolume：texel 吸附世界锚定且真实发生」。**批 12.3d 重写**：旧版「同参调两次比逐位相同」是恒真断言（任何纯函数都满足），现版从 `eyeOffset`/`tMin` 反推吸附后中心来验「吸附格不含 eye/视锥中心项」。⚠ 债-139 引的 `:574` 已漂到 `:743` |
 
 ⚠ 台账里两条 `file:line` 指针**已漂**（`render_list_impl.cppm:491` → 现为 `state.mvps[...]` 那行、
@@ -150,14 +150,14 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
 ### 批 0 · 顺手收（随任一批提交，不单开）
 
 1. 修 §1 末那两条漂行号（台账债-84 / 债-85 行的 `出处` 列，改成符号名指针）。
-2. **`readVec3` 三副本收敛成一份**：`rgl/scene_config_impl.cppm` 的具名 `readVec3`、
-   `rgl/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
+2. **`readVec3` 三副本收敛成一份**：`rgl/base/scene_config_impl.cppm` 的具名 `readVec3`、
+   `rgl/base/camera_config_impl.cppm` 的 `readCameraPlacement` 内同名 lambda（逐行同构）、
    `tools/imgqa/engine_lua_edit.cpp` 的 `parseLuaVec3`（已是 `std::array<double,3>`，工具侧手撕字符串）。
    引擎侧两份合一（放 `rlstd` 或配置层公共模块，归属由 `rgl/CMakeLists.txt` 五份清单的
    configure 期归属闸门裁决）；工具侧那份**不动**（它不吃任何 Lua VM，是手撕字符串，且已是 double）。
    🔴 必须在批 2 之前或同批做：批 2 要改这个函数的返回类型，**三份各改一遍 = 亲手制造三份新漂移**。
 3. 同族顺手项（**只在批 2 真碰到时收，不单独开工**）：`worldScaleOf` 的算式在
-   `rgl/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 写了一遍单列版
+   `rgl/base/meshlet_cull.cppm` 被原样重抄三行未调函数、在 `model_importer_impl.cppm` 写了一遍单列版
    （原内建几何那处已随 cube 删除）。
 
 ### 批 1 · 护栏（本文主交付物）
@@ -186,7 +186,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
   一落地就撞上它，而不是让它自己发明一套粒度。零消费者的合法性 = 它自己就是判据（有阳性锚点、
   有反向用例、能变异红），与「死字段」的区别在于**它能出声**。
 
-**✅ 批 1 落地记录（2026-10-25）**：`rgl/coordinate_rebase.cppm`（rlbase，五个导出物）+
+**✅ 批 1 落地记录（2026-10-25）**：`rgl/base/coordinate_rebase.cppm`（rlbase，五个导出物）+
 `tests/test_coordinate_rebase.cppm`（16 用例 / 2175 断言）。主 agent 独立做了三条**与 worker
 所验形态不同**的变异并全部验红：删 `if (step == 0.0f) continue;`（→ 0 撞非法判据变整组 NaN）、
 标定常数数量级误改 `7.6e5 → 7.6e4`（→ 3 条用例红）、原点特例弱化 `== 0 → <= 0`（→ 负距离被
@@ -200,7 +200,7 @@ owner 的理由成立（消费者越多越贵）。但要看清**哪些**未来�
 
 **真消费者 = 相机位置的 dt 累加漂移**（这是**现在就存在**的缺陷，不是为字段找借口）：
 
-`rgl/camera.cppm` 的 `applyMovement` 走 `camera.position += (...) * (fpsSpeed * dt)`——
+`rgl/base/camera.cppm` 的 `applyMovement` 走 `camera.position += (...) * (fpsSpeed * dt)`——
 float32 逐帧累加。同一文件里 `frameDrivenCameraYaw` 与 `scene_context.cppm` 的
 `frameDrivenSpinAngle` 已经为**角度**做过改造，理由写得很清楚：「dt 累积随帧时长漂 = 对齐根本不存在」。
 **位置这一半没人改**。⟹ 批 2 修它，字段当场有消费者。
@@ -375,7 +375,7 @@ imgqa temporal-motion 跨进程 A/B 的地基），若 spin 的枢轴随相机�
 | 消费者 | 位置 | 为什么难 |
 |---|---|---|
 | **TAA 跨帧** | `TaaState::prevViewProj` / `payloadMotion`、`scene.slang` 的 `TaaParamsBlock` | 上一帧的「世界」与这一帧**不是同一个空间** ⟹ 必须把 ΔO 精确编进 motion。静止相机 + 移动原点 = 世界坐标每帧变而画面不变 ⟹ 所有「世界差 = 运动」的判据被骗 |
-| **velocity → FSR** | `rgl/velocity_field.cppm`（CPU 镜像，须与 shader 同空间）、`velocity.frag.slang` | 🔴 **velocity 图不吃 `historyValid`**，每帧照算照输出给 FSR ⟹ 重定位当帧不能留假运动，必须精确补偿 |
+| **velocity → FSR** | `rgl/base/velocity_field.cppm`（CPU 镜像，须与 shader 同空间）、`velocity.frag.slang` | 🔴 **velocity 图不吃 `historyValid`**，每帧照算照输出给 FSR ⟹ 重定位当帧不能留假运动，必须精确补偿 |
 | **阴影 snap** | `buildShadowVolume` 的世界锚定吸附 | 必须走 `rebaseSnapGranularity`（债-85 ②），锚到绝对层，否则纹素格跟相机滑 = 游动回来 |
 | 实例矩阵生产 | `render_list_impl.cppm` 的 `spin.matrix * tf.world` | 世界矩阵唯一生产点，改动本身小 |
 | view 矩阵 | `camera.cppm` 的 `cameraView` | 平移分量归属哪一层要定死 |
@@ -1126,7 +1126,7 @@ CPU 侧下发 `params.x = W / 级 0 跨度` ⟹ `.slang` 与 `rgl/generated/` �
 
 ## 🔴 下一批必须先拆的两个文件（不是「记一笔」，已排下一批）
 
-`rgl/ecs_impl.cppm` **497 / 500**、`rgl/runtime_config_impl.cppm` **481 / 500**。
+`rgl/frame/ecs_impl.cppm` **497 / 500**、`rgl/base/runtime_config_impl.cppm` **481 / 500**。
 本批对这两个文件**只改注释与一条 throw 字符串、加 0 行代码**（逐文件对 HEAD 核过非注释行数），
 理由是**归因纯度**：拆它们是纯搬移，会把「图像差异只能归因到 A/B 两件事」这个本批唯一交付物污染掉。
 ⚠ 这与第 6 刀被批评的「记成已知地雷」不同——**区别在于下一批的第一个动作就是拆**，
@@ -1380,5 +1380,5 @@ gates 四道全绿，**全部标注了是谁跑的**。
   量级表与两条约束**原文保留**（它们没被推翻，被推翻的只是「所以不做」那个推论）。
 - **债-146 新立**：相机位置 float32 逐帧 dt 累加漂移 = 批 2 的真消费者（也是批 2「不许造死字段」
   那条前提的兑现）。
-- **批 1 已落地**：`rgl/coordinate_rebase.cppm` + `tests/test_coordinate_rebase.cppm`，
+- **批 1 已落地**：`rgl/base/coordinate_rebase.cppm` + `tests/test_coordinate_rebase.cppm`，
   落地记录与质检发现见 §3 批 1 末。

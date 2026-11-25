@@ -269,7 +269,7 @@ structure（深度）图上找命中，命中后从 **`sampler0_ssr` = 上一帧
 
 ### 2.1 形态 = post-lighting 全屏 pass（这是唯一无环的形态）
 
-`light` pass 写 `scene_hdr`（`rgl/render_graph_builtin.cppm` 的 `deferredRenderGraphDesc`），
+`light` pass 写 `scene_hdr`（`rgl/scene/render_graph_builtin.cppm` 的 `deferredRenderGraphDesc`），
 所以 `light` **不可能**读同帧的 SSR 结果——图内成环。ray march `scene_hdr` 是唯一无环形态，
 也正好是工业主流（Filament 用历史取色是它的 pass 位置逼的，不是算法要求）。
 
@@ -278,11 +278,11 @@ structure（深度）图上找命中，命中后从 **`sampler0_ssr` = 上一帧
 `ssr_applied`。
 
 现成模板两处（**照抄这两个，别自己发明**）：
-- `decorateVelocityPass`（`rgl/render_graph_decorate.cppm`）= 纯增量装饰器，门关 = 装饰器不被
+- `decorateVelocityPass`（`rgl/scene/render_graph_decorate.cppm`）= 纯增量装饰器，门关 = 装饰器不被
   调用 = 图里根本没有这个 pass，**结构性**旁路（不是运行时分支）。
 - `decorateAoApplyPass`（同文件）= 插 pass + 把消费者输入换成新附件。
 
-换烘焙槽那一处 = `rgl/main_scene.cppm` 的色输入优先级链（现 `FSR > ao_applied > taa_out >
+换烘焙槽那一处 = `rgl/app/main_scene.cppm` 的色输入优先级链（现 `FSR > ao_applied > taa_out >
 scene_hdr`），加一档。**图上的输入名改写只管 barrier，真正把"读哪张图"换掉的是换烘进管线条目
 的堆槽**——两条通道必须同时换，漏一条 = 采到没转布局的图（该文件注释已写死这条教训）。
 
@@ -310,7 +310,7 @@ uv 精度直接进采样位置）／**追加尾区放本帧抖动后 proj·view*
 
 ### 2.3 加一个 `drawLight` 档 pass 的同步面
 
-词表与管线的必须同步位置以 `rgl/pass_vocabulary.cppm` 头注释 + `tests/test_render_graph.cppm`
+词表与管线的必须同步位置以 `rgl/base/pass_vocabulary.cppm` 头注释 + `tests/test_render_graph.cppm`
 写死的名单为准（**本文不抄清单**——抄一次漂一次，AGENTS 的抄名单反模式）。要点：两档词表
 （`meshPass` / `fullscreenPass`）**不可并成扁平表**；StateKit 有 `static_assert` 拦漏实现；
 shader 构建登记在 `rgl/CMakeLists.txt` 的 `rgl_shader(...)`。
@@ -322,7 +322,7 @@ shader 构建登记在 `rgl/CMakeLists.txt` 的 `rgl_shader(...)`。
 是本 phase 调研的实质产出之一。
 
 走 ObjectDraw 扩列的真实代价：stride 48 → 64，而 draw 表尾**推导**出辐照度区基址
-（`rgl/scene_data.cppm` 的 `kSceneDataIrradianceOffset`），`rgl/shaders/scene.slang` 与
+（`rgl/scene/scene_data.cppm` 的 `kSceneDataIrradianceOffset`），`rgl/shaders/scene.slang` 与
 `rgl/shaders/light.frag.slang` 里 `721552 / 721696 / 721952 / 722016 / 722256` 一串手写
 字面量全部后移（shader 侧无编译期反射通道，靠 `static_assert` + 纪律同步）。爆炸半径远大于收益。
 
@@ -351,7 +351,7 @@ shader 构建登记在 `rgl/CMakeLists.txt` 的 `rgl_shader(...)`。
 | 批 | 内容 | 判据 / 红线 |
 |---|---|---|
 | **15.0** | **判据与靶先行（零渲染改动）** ✅ **已落地**（落地形态与计划的偏差见 §3.1） | 红线 = `just regress ab` 逐位不变（**已实测：逐位相同**）；判据 = 闭式预测表本身要有**反向用例**（柱不存在时预测区间必须为空，已做成 `ssr_rig_empty` 变体 + 构建期断言 A3） |
-| **15.1** | **镜面 SSR 最小可用**（**前半 ✅** = `ssr` pass 管道 + 门 + 占位拷贝；**后半主体 ✅** = 真 DDA ray march，落地记录 + 四条 DDA 缺陷 + 方法学教训 → §3.2；**余下** = ~~参数进配置面~~ ✅（批 15.1 参数面，扫描表 → §3.2）+ ~~§1.1 命中率读数~~ ✅（36%，见下））：`ssr.frag.slang` 全分辨率 DDA ray march（§1.3 算法面），反射源 = `scene_hdr`，权重全从 G-buffer 现成量算（Schlick fresnel 与 `light.frag` 同式、roughness 门控、背面/边界 fade）。§2.2 的 viewProj 尾区 + 互逆护栏。门走 `configs/runtime.lua` 新块，与 `aa` 三态键**正交**。**末尾必做（§6 风险 1 的量具）**：在 bistro 交付机位上出 SSR 开/关差分覆盖率 = 命中率读数，写进 §1.1 表；过低即触发 §6 的降级路径。⚠ 该读数**必须在参数面之后出**——常量还是米制而 bistro 是 `scale=0.01`，现在量出来的数不可解读 | 红线 = 门关逐位 = **红线 A `5ff793bf…`**（权威载体 = `docs/还债总账.md` 的红线声明块；**必须用基线配置**。⚠ 本计划立项时写的是 `fdece9d0`，那个锚 2026-10-10 已因债-76 退役，批 15.0 的 `just regress ab` 实测跑出的就是 `5ff793bf`）；VVL + syncval 零 hazard（新 pass 的布局链，先例债-32）；判据 = **`just ssr-check`**（闭式靶两条：凸包内覆盖率 + 凸包外逐位）+ `imgqa switch`（门关影响域**必须恰为 0**）+ `imgqa attribution` + **`aa` 三档各测一次 SSR 开/关差分**（✅ 已实测，缺口 1 闭合）与**装配后 `ssr` pass 下标 < `taa` pass 下标**（后者由 `decorateSsrPass` 的时序判据结构性接管，见 §3.2） |
+| **15.1** | **镜面 SSR 最小可用**（**前半 ✅** = `ssr` pass 管道 + 门 + 占位拷贝；**后半主体 ✅** = 真 DDA ray march，落地记录 + 四条 DDA 缺陷 + 方法学教训 → §3.2；**余下** = ~~参数进配置面~~ ✅（批 15.1 参数面，扫描表 → §3.2）+ ~~§1.1 命中率读数~~ ✅（36%，见下））：`ssr_trace.frag.slang` 全分辨率 DDA ray march（§1.3 算法面），反射源 = `scene_hdr`，权重全从 G-buffer 现成量算（Schlick fresnel 与 `light.frag` 同式、roughness 门控、背面/边界 fade）。§2.2 的 viewProj 尾区 + 互逆护栏。门走 `configs/runtime.lua` 新块，与 `aa` 三态键**正交**。**末尾必做（§6 风险 1 的量具）**：在 bistro 交付机位上出 SSR 开/关差分覆盖率 = 命中率读数，写进 §1.1 表；过低即触发 §6 的降级路径。⚠ 该读数**必须在参数面之后出**——常量还是米制而 bistro 是 `scale=0.01`，现在量出来的数不可解读 | 红线 = 门关逐位 = **红线 A `5ff793bf…`**（权威载体 = `docs/还债总账.md` 的红线声明块；**必须用基线配置**。⚠ 本计划立项时写的是 `fdece9d0`，那个锚 2026-10-10 已因债-76 退役，批 15.0 的 `just regress ab` 实测跑出的就是 `5ff793bf`）；VVL + syncval 零 hazard（新 pass 的布局链，先例债-32）；判据 = **`just ssr-check`**（闭式靶两条：凸包内覆盖率 + 凸包外逐位）+ `imgqa switch`（门关影响域**必须恰为 0**）+ `imgqa attribution` + **`aa` 三档各测一次 SSR 开/关差分**（✅ 已实测，缺口 1 闭合）与**装配后 `ssr` pass 下标 < `taa` pass 下标**（后者由 `decorateSsrPass` 的时序判据结构性接管，见 §3.2） |
 | **15.2** | **✅ 结案（2026-10-10，子步 A/B/C/D1/D2 全落地）**。**子步 B ✅ 已落地（2026-10-10）**：湿面三项进 deferred_geometry = **G-buffer 调制**（粗糙度空间变化 / 水膜法线扰动 / albedo 压暗），**默认开**，红线 A 重立 `54e40665`（落地记录 + 判据读数 → §3.3）。**子步 C ✅ 已落地（2026-10-10）** = 命中处减 IBL specular（置信度混合 `hdr + weight·(F·reflected − iblSpec)`，「顺带还」那笔债就地还清 → §3.3 子步 C）。**子步 D1 ✅ 已落地（2026-10-10）** = 验收工具化（`imgqa diffstruct` 常驻算子 + `smoke.py --set [FILE:]KEY=VALUE` 注入通路 → §3.3 子步 D1）。**子步 D2 ✅ 已落地（2026-10-10）** = 湿面六旋钮扫描表 `tools/wet_scan.py`（13 臂全出数、阳性锚点 12/12 PASS）+ 结构对照收账（p90/p10 湿开 20.75 > 湿关 19.21 → §3.3 子步 D2）。原计划：**湿面消费 SSR**（= 原课题「bistro 水膜」三项）：湿区 albedo 压暗 ×0.5–0.7、水洼粗糙度（洼 ≈0.05 / 湿石 0.3–0.5）、水膜法线扰动。wetness **身份**走 roughness 通道（§2.4 已修正：资产已标定，别猜）、**空间变化**走程序化；~~顺带还"命中处不减 IBL specular"那笔债~~ ✅（子步 C）。🔴 **动手前先读 §1.2 末「SSR 落地后效果差的归因」**——四条备选假设（贡献弱/无结构/反射源错/射线预算不够）**全部实测排除**，主因确认 = 反射加在满强度干漫反射之上 ⟹ **本批的压暗就是让已有 SSR 变可见的那一步** | ✅**判据已拍板（2026-10-10 用户）= 「反射结构的对比度」**：纯 Δ 图（SSR 开/关差，线性亮度域）的 **p90/p10 比值 + 湿区内 Δ<0（变暗）像素占比 > 0**（后者 = 「命中处减 IBL specular」生效的机器可验阳性锚点）；「Δ 大小」降级为报告值不作判据（§1.2 实测现状 Δ 已不小，沿用会让「还是不像水」蒙混过关）。湿面效果**默认开**亦同批拍板（红线 A 已重立 `54e40665`）。原定判据保留：结案 AGENTS.md「湿面只加高光不压暗」那条已知边界（就地删该条，**AGENTS 结案句由主 agent 处理，D2 未碰 AGENTS.md**）；`imgqa faces` 闭式逐面预测；`imgqa switch --allow-piece ground` 限定湿区影响域。**结案时补（磁盘事实）**：faces/switch 是 manifest 驱动（`loadManifest` 只认 `build/rgl/models/*.manifest.json`，bistro 无 manifest）⟹ 对 15.2 的 bistro 场景**不适用**，本批实际执行的可执行判据 = `diffstruct`（已执行，读数 → §3.3 子步 D2） |
 | **15.3** | **粗糙度感知模糊 + 伪影治理**：**子步 B ✅ 已落地（2026-10-11）** = 拆半分辨率 march + 全分辨率 apply（落地记录 / 全部验收读数 / 两条方法学教训 → §3.5）；~~反射图走 mip chain~~ **偏差** = 实际 用粗糙度感知黄金角螺旋 taps（门控封顶了所需半径，mip 在小半径下不划算；🔴 失效条件与推翻实验 → §3.5，§1.3 抄 Filament 这条**只在门控放宽时才回来**）；治深度间隙断裂、屏幕边界淡出、firefly（`docs/还债总账.md` 债-40 那条 HDR firefly 对 SSR 同样成立）。**子步 C ✅ 已落地（2026-10-11，→ §3.6）＝ 15.3 结案** = 伪影三项全带数收账：M3 治理**改默认 thickness_px 6→12**（窗口跟住半分辨率网格；+9.67pp 命中、靶泄漏仍 0、反向消融红）+ 断裂带/边缘淡出/firefly 三项**实测无现象不加码**（缝性度量成片=0、环带硬边密度 1/12、firefly k=2 计 65）。**登记的两条残留（不阻塞结案）**：① §3.2 ③ 两端行带复测**未收敛**（总量 2.8→1.47% 但分布比 180×，就地改写为「掠射端真边界」边界项）；② 15.2 D2 的 p90/p10 湿开>湿关排序在 B 形态下**反转**（32.07 vs 32.63，−1.7% = 模糊把 p10 压到 ε 地板、比值失去区分力 ⟹ **Δ<0 锚点仍是硬判据，p90/p10 降级为报告值**，主 agent 复核确认独立复测逐项吻合） | 每条伪影要有**反向用例**，不许"看着好了"收账（✅ 三项全有：靶消融/扫描消融/selftest 合成锚点）；per-pass 读数进 §1.1 表（✅ 常驻臂 `ssr-on`/`ssr-on-t6`；当时 GPU 时间戳全灭 = 债-87，**已还** ⟹ 真数 `ssr_trace` 0.092 + `ssr` 0.031 = 0.123ms 已补进 §1.1 末） |
 
@@ -510,7 +510,7 @@ ssr_applied > scene_hdr`**（FSR 仍整条顶掉）。装饰器**可复合性**�
 
 **已完成子步：真 DDA ray march 替换占位拷贝（批 15.1 后半主体）**
 
-算法两处**刻意偏离**参考实现（理由在 `ssr.frag.slang` 文件头）：① 沿**投影精确**的
+算法两处**刻意偏离**参考实现（理由在 `ssr_trace.frag.slang` 文件头）：① 沿**投影精确**的
 `clip(t) = C0 + t·Cd` 参数化，不做线性屏幕插值——线性插值会让"沿射线的 t"与世界距离
 脱钩，闭式靶量到系统性偏差；② 命中判据用世界空间沿射线有符号距离
 `along(t) = dot(Q(s(t)) − P, R) − t`，使 `thickness / bias / maxDistance` 天然是**世界
@@ -870,7 +870,7 @@ patch_lua，键唯一性护栏原样继承；作用在具名旗标之后）= §3
 
 **子步 C：命中处减 IBL specular（置信度混合），还 §3.2 未还账① ✅（2026-10-10）**
 
-落地形态 = `ssr.frag.slang` 最终 return 从「只加」`hdr + F·weight·reflected` 改成
+落地形态 = `ssr_trace.frag.slang` 最终 return 从「只加」`hdr + F·weight·reflected` 改成
 `hdr + weight·(F·reflected − iblSpec)`；`iblSpec` = light.frag 加进 scene_hdr 那一项
 （light.frag:218-226 env.mipRange>0 分支）的**逐式镜像重算**（post-lighting pass 拿不到
 light 的中间量；重算比加 RT 便宜且无新附件）。相消条件逐条对齐（行号 = light.frag，
@@ -1047,7 +1047,7 @@ SSR 一点光没加**（`gbuf 3` 身份 × 开关差分交叉；射线预算已�
 未分家：**(a) 反射内容不在屏幕内**（SSR 固有边界，治不了）vs **(b) 反射到了本来就暗的东西**
 （加光 ≈ 0）。
 
-**方法** = 一次性诊断档：临时改 `rgl/shaders/ssr.frag.slang`（`kDiagnose` + `kDiagMode`
+**方法** = 一次性诊断档：临时改 `rgl/shaders/ssr_trace.frag.slang`（`kDiagnose` + `kDiagMode`
 两个编译期常量，**不进配置面**——⑥ 裁决「别做成常驻门」），在过门控像素（roughGate>0 ∧
 非天空）上把「SSR 没加光的原因」编码成阈值色（每通道一个二值掩码，只写端点 0 / 4.0），
 **3 次构建出 3 张图**覆盖 6 类 + 分母 + 敏感性带；机位 = SSR 参考机位 + `--ssr`（湿面默认
@@ -1340,7 +1340,7 @@ nearest-rank p90 = 最大值；floor 排除近黑处 1 LSB 噪声放大）。**k
   **⚠ 本条已被 pass 级直接读数取代（债-87 还账，2026-10-11）**：真数 = `ssr_trace` 0.092 +
   `ssr`(apply) 0.031 = **0.123ms**（代理口径系统性偏高，多出来的是帧预算与主机等待）→ §1.1 末表。
 
-**文件清单**：`rgl/runtime_config.cppm`（thicknessPx 默认 12.0 + 理由）· `configs/runtime.lua`
+**文件清单**：`rgl/base/runtime_config.cppm`（thicknessPx 默认 12.0 + 理由）· `configs/runtime.lua`
 · `qa/configs/ssr_rig/runtime.lua` · `tests/test_ssr_params.cppm` / `tests/test_scene_config.cppm`
 （默认值字面量）· `tools/ssr_artifacts.py`（新）· `tools/ssr_hull_check.py`（`--row-bands`）·
 `tools/cpu_baseline.py`（`ssr-on` / `ssr-on-t6` 两臂）· 本文。

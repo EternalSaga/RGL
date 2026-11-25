@@ -55,7 +55,7 @@ return {
 
 ### 3.1 N6a 落地实况（2026-10-09，只记与 §2 定案的差异 + 符号名）
 
-**符号面**（`rgl/shadow_config.cppm` 接口 + `rgl/shadow_config_impl.cppm` 实现，均登记
+**符号面**（`rgl/base/shadow_config.cppm` 接口 + `rgl/base/shadow_config_impl.cppm` 实现，均登记
 `RGL_BASE_MODULE_SOURCES`）：`ShadowMode` / `shadowModeName` / `parseShadowMode`（未知值
 error 并列出四合法值，`cullReplayName` 同口径）/ `ShadowTuning` / `ShadowConfig` /
 `ShadowKeyTrace` / `shadowConfigEchoKeys`（回显表 `kShadowEcho` = 键名单一真相源，
@@ -211,15 +211,12 @@ bug 的受害者，而 §5.2 的 EVSSM 终局裁决拿它当**分母** → 该�
 - 太阳角 0° 与 0.53° 全图只差 **1245 / 921600 像素**（>8LSB 仅 105 像素）⟹ 半影项不承重。
 - 搜索半径与半影上限提到 64/64 **逐位不变** ⟹ 两个键在默认配置下根本不承重。
 
-**成因（闭式，两条互锁）**：
-
-1. `evssm_moments.comp.slang` 只写 `(z, z², −1/z, 1/z²)` ⟹ mip0 处 `m2 − m1² ≡ 0`，方差只剩地板
-   `ε·pw²`（ε = 0.002，与 Filament 同值）。`pMax > lbr(0.1)` 要求 `exp(2c·Δ) > 0.866`
-   ⟹ **遮挡体必须落在本级联归一化深度 1.31% 以内**，否则判全亮。级联 0 深度跨度 ~10m
-   ⟹ 13cm 以外全亮 = **只交付接触影**。这就是覆盖率 9.72%→5.87% 的成因。
-2. 抬 mip 的唯一入口是半影：`penumbraTexels = Δz·tan(θ/2)/texelWorld`，θ=0.53° 时要
-   Δz > 215×texelWorld（本场景 ≈4.3m）才够 1 纹素。而 4.3m 早已越过第 1 条的亮区
-   ⟹ **中间那段既不被半影软化、也不被 EVSM 判成影 = 直接丢影**。
+**成因（2026-10-09 三实验归因；本小节最初那版闭式推导已被推翻，见下）**：根因 = **矩的滤波
+footprint 跨深度断崖被污染** —— 污染抬 μ ⟹ 快路判全亮 = 漏光；污染抬 Var ⟹ Cantelli 塌 0 = 痤疮。
+三个单点变异读数与完整推导 → 本文 §4.2；机制侧收敛版 → `docs/evssm_plan.md` §6.3。
+⚠ 本小节原先写的两条闭式（「mip0 处 `m2 − m1² ≡ 0` ⟹ 只交付接触影」与「中间段既不被半影软化
+也不被判影」）**方向是错的，已删**，别再按它排查（`chebyshevUpperBound` 返回的是受光量，
+零方差时 `pMax → 0` = 判全暗，与实测覆盖率偏低的症状相反）。
 
 **推翻一条写在 shader 头注里的前提**：`shadow.slang` 的 `EVSSM_SOFT` 头注称「解析方差**不加**——
 矩在 compute 侧生成无导数可用」。**compute 读邻 texel 做中心差分就是解析方差**，Filament 用
@@ -229,8 +226,9 @@ bug 的受害者，而 §5.2 的 EVSSM 终局裁决拿它当**分母** → 该�
 
 - **确证 A（大 Δz 直接不产影）**：自建「上下两层岛板、上层下缘距下层地板 88m」的合成靶
   （理论半影 ~10m）实测 `none` vs `evssm` **逐位相同**、`none` vs `pcss` 亦逐位相同
-  ⟹ 大 Δz 下软影两档**完全不产影**。这不是"半影算错了"，是 §4 成因①的**直接显形**：
-  遮挡体落在本级联归一化深度窗外 = 判全亮。**覆盖率丢到 0 而不是丢到"糊"** = 窗函数而非衰减。
+  ⟹ 大 Δz 下软影两档**完全不产影**。这不是"半影算错了"，是 §4.2 那条根的**直接显形**：
+  遮挡体落在该级归一化深度窗外 = 判全亮（footprint 跨断崖 + 快路判全亮）。
+  **覆盖率丢到 0 而不是丢到"糊"** = 窗函数而非衰减。
 - **确证 B（软影档的覆盖率怎么跟 CSM 比，取决于分母对不对）**：交付场景同机位六臂（1280×720 /
   deferred / `izb=false`）**修复 ⑥ 抽头单位错之后**的影覆盖：`csm` **6.88%** ≈ `pcss@0.53°`
   **6.89%** < `pcss@5°` **7.46%** ≈ `evssm` **7.24%**。两条结论：
@@ -482,8 +480,8 @@ split0 范围 = 近场 IZB，HFTS 分区留阶段 2」⟹ IZB 只管 **cascade-0
 
 **护栏**：`gate_lint` 对 `izb = true` 出 **warn**，消息里带上面两个读数 + 本节指针（实测启动
 日志会打出来）。IZB 代码路径**一律保留**（`mode` 与 `izb` 正交，开回来仍可用），warn 的作用是
-让"顺手打开"的人先看见数。落点：`rgl/shadow_config.cppm`（默认值 + 整段理由注释）、
-`configs/shadow.lua`、`rgl/gate_lint_impl.cppm`。
+让"顺手打开"的人先看见数。落点：`rgl/base/shadow_config.cppm`（默认值 + 整段理由注释）、
+`configs/shadow.lua`、`rgl/scene/gate_lint_impl.cppm`。
 
 **顺带结案一条旧悬案**：`imgqa faces --shadow` 长期 FAIL（观测簇 0.1273/0.1936 vs 预测
 0.2376/0.2885）**与 IZB 无关**——faces 走合成 profile，`ProfileOpts::izbShadow` 恒 false。
