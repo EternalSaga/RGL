@@ -35,6 +35,7 @@ import profiler;         // zone（IZB / EVSSM 帧首段观测）
 import frame_draw_list;  // segmentSpan（mask 重放段名 → draw 序列）
 import scene_context;    // shadowDrawSource（段名单一来源，批 11.3-1d）
 import render_graph;     // RgAttachmentKind（重放后布局回正）+ B2-4③′：registerBufferAttachment / checkBufferWriteBound
+import pass_vocabulary;  // S4b-3b：kMeshletCullState（终图里图首 cull pass 的判据名）
 import dynamic_render_graph;  // B2-4③′：graph 成员类型（syncIzbGraphAttachments 调 declareBufferProductions）
 import vulkan_utils;     // layoutDrift（图外布局对账的判定 + 值可读化，批 14.4b 步 2）
 import izb_shadow;
@@ -138,24 +139,32 @@ void Renderer::syncIzbGraphAttachments() {
 // 对图可见，并由 declareBufferConsumptions 落账前的附件↔边对账机器核对（缺边 = 下面的
 // throw 在装配现场，消息点名附件 + 两侧 pass + 表名）。两条声明都**不产任何命令**
 // （buffer 档 storage usage 结构性不进 barrier / beginRendering），逐位不变量不受影响。
+//
+// S4b-3b：终图已含图首 `meshlet_cull` pass，它自己在 plan 里就声明了 visibleFlags 的
+// storageWrite 生产者——此时**不再重复 declareBufferProductions**（同名 pass 追加同名输出是
+// 幂等，但「谁声明了生产者」这件事必须只有一个真相源：图 plan 优先）。opaque 的 consumption
+// 仍在这里声明（plan 只声明 cull pass 自己的读写，不碰别的 pass）。早图路径（门关 / 服务缺位
+// 时 graph 里没有 cull pass）保留原生产者锚点 = 图首 pass，行为逐字不变。
 void Renderer::syncMeshletGraphAttachments() {
 	const auto& passes = graph.desc().passes;  // desc = 真相源（初始图已在 main 装饰并编译）
 	if (passes.empty())
 		throw std::runtime_error("Renderer: meshlet 图声明失败——desc 里没有 pass（装配错）");
-	// 生产者锚点 = 图首 pass（cull dispatch 在帧首 prologue = 一切 pass 之前；图能表达的
-	// 最强事实是「先于一切消费者」，shadow 级 0 无条件前插 = 任何形态的 pass 0）。
-	const std::string producerPass = passes.front().name;
 	const auto consumer = std::ranges::find_if(passes, [](const RgPassDesc& p) {
 		return p.kind == RgPassKind::drawMesh && p.drawSource == "opaque";
 	});
 	if (consumer == passes.end())
 		throw std::runtime_error("Renderer: meshlet 图声明失败——图里没有 drawSource=opaque 的 "
 		                         "drawMesh pass（meshlet 取代段无处落点，装配错）");
-	if (auto r = graph.declareBufferProductions(producerPass,
-			{ std::string{kMeshletVisibleFlagsAttachment} });
-		!r)
-		throw std::runtime_error(fmt::format("Renderer: meshlet 标志表生产者声明失败：{}",
-			r.error().describe()));
+	const bool cullPassInGraph = std::ranges::any_of(passes, [](const RgPassDesc& p) {
+		return p.name == kMeshletCullState;
+	});
+	if (!cullPassInGraph) {
+		// 早图路径（cull 未纳图）：生产者锚点 = 图首 pass（一切消费者之前）。
+		if (auto r = graph.declareBufferProductions(passes.front().name,
+				{ std::string{kMeshletVisibleFlagsAttachment} }); !r)
+			throw std::runtime_error(fmt::format("Renderer: meshlet 标志表生产者声明失败：{}",
+				r.error().describe()));
+	}
 	if (auto r = graph.declareBufferConsumptions(consumer->name,
 			{ std::string{kMeshletVisibleFlagsAttachment} });
 		!r)
@@ -462,23 +471,10 @@ void Renderer::logFirstFrameMemory() {
 	resources->logMemoryStats("first_frame");
 }
 
-// 簇化轴 ★1-a2-i：逐簇视锥剔除的帧首 dispatch（位置契约三条 → vkrenderer.cppm 声明注释；
-// barrier 与 push 的内容全在 MeshletCullService::recordDispatch 里，本函数只做门控与计数）。
-// 门关 = 恒 nullptr = 一次指针判空、**零命令**（逐位不变的构造性保证：判据是「有没有指针」，
-// 不是「dispatch 了但标志全是 1」）。
-void Renderer::recordMeshletCullDispatch(vk::raii::CommandBuffer& cmd, const FrameDrawList& list) {
-	if (meshletCull == nullptr)
-		return;
-	auto z = zone("drawFrame.meshletCull");
-	// 批次 B1：位置契约从注释变成断言——本函数被挪到 pass 循环之内/之后，帧末对账之前就会
-	// error 出声（申报相位 = 帧首段，见 offGraphWorkDecls）。
-	offGraphEnter(kWorkMeshletCull);
-	meshletCull->recordDispatch(cmd, list.cullInput.planes, offGraphSync);
-	// vkcmd.count 口径：3 条 pipelineBarrier2（B2-4② 起一条边一条命令，原先是一条装三条）
-	// + bindShadersEXT + pushDataEXT + dispatch + 1 条 pipelineBarrier2 = 7。
-	// 改 MeshletCullService::recordDispatch 的命令流必须同步改这里（同 recordFixedDataPath 的纪律）。
-	profilerAddCommands(7);
-}
+// S4b-3b：Renderer::recordMeshletCullDispatch 已删除——剔除 dispatch 现在是图首 compute pass
+// 的 bodyOwned 节点体（MeshletCullBody::record）录的，位置契约由图保证（图首 = 一切图形
+// consumer 之前）。本文件仍保留 `meshletCull` 裸指针（供帧末发射账读 itemCount）与四条
+// OffGraphSync buffer 边——B1b 的发射对账不依赖工作项覆盖，工作项申报已随纳图退役。
 
 // 骨骼动画 C1：逐帧 CPU 蒙皮位置上传 + 动态 BLAS refit（门 = 启动期建出动态 BLAS）。
 // 位置契约 = recordTlasUpdate 之前（同帧首段、render pass 之外）。门关 = 一次判空、零命令。

@@ -50,6 +50,9 @@ import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（r
 import rtgi_restir;    // ReSTIR GI 第 1 段（门 `rtgi.restir`）：RtgiRestirInit / RtgiRestirResolve
                        // （对照臂 `registerRtgiLegacyProduction` 的那四条在这里被这两条替换掉）
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
+import meshlet_cull_body;  // S4b-3b：图首 meshlet_cull 的 bodyOwned 节点体
+import meshlet_cull_service;  // S4b-3b：节点体借用的剔除服务（所有权在装配层）
+import pass_vocabulary;   // S4b-3b：kMeshletCullState（compute 档 state = 注册表条目名）
 import offgraph_sync;     // OffGraphSync（图外同步发射账，本函数造、Renderer 用）
 import rtgi_bake;         // 同上：RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import gpu_cull;
@@ -730,7 +733,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  bool rtgiNrdShape, const RtgiDiModeConfig& diMode,
 							  std::optional<uint32_t> rtaoTlasSlot,
 							  const PostBakeTlasSlots& postBakeSlots,
-							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail) {
+							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail,
+							  MeshletCullService* meshletCullService) {
 	const bool deferredMode = graphResult.deferredMode;
 	const bool taaDecorated = graphResult.taaDecorated;
 	const bool velocityDecorated = graphResult.velocityDecorated;
@@ -884,6 +888,13 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 	// 同一条理由（跨 move 地址稳定）。
 	auto sync = std::make_unique<OffGraphSync>();
 	auto* syncRaw = sync.get();
+	// S4b-3b：meshlet_cull 节点体登记（bodyOwned）。服务非空 = 终图里有图首 cull pass（终图
+	// 判据在 main:meshlet_graph 已核对），缺条目 = Renderer 构造期 throw 点名 state。
+	// 服务/发射账的所有权都在本函数之外的装配层（meshletAssembly / 本函数的 unique_ptr），
+	// 节点体只持非拥有引用；重名 add 会当场抛（两个模块抢同一 state 名 = 装配错）。
+	if (meshletCullService != nullptr)
+		computeRegistryRaw->add(std::make_unique<MeshletCullBody>(*meshletCullService, *syncRaw),
+			std::string{kMeshletCullState});
 	// ReSTIR DI Stage 4b 的节点体登记已抽进 main:gi 的 `registerDiChain`（判据 = 被测对象是不是
 	// GI 的时域语义，与本函数的后端装配顺序不同轴；门关 = 注册表里那条链缺席，图里也没有对应 pass）。
 	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,

@@ -157,6 +157,7 @@ set(RGL_TEST_SOURCES
     test_render_graph_features.cppm  # S0 特性层：目录自洽 + 配置→意图 + resolve 确定性/不降级 + override 不越权 + provenance 每 pass 有主 + 申报 provides == 实际产出
     test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
     test_render_graph_feature_rtgi_plan.cppm  # S3a RTGI plan 桥：diffPlans 支持面逐 op + 三组门组合与旧装饰器逐字段等价 + adoptFeature/compileFeatures skip/A→B→A
+    test_meshlet_cull_graph.cppm       # S4b-3b：图首 bodyOwned cull plan 合成图编译/幂等 + 两段图图像 slot 兼容核对 + 正交特性/关档映射（纯 CPU）
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
     test_attachment_buffer.cppm  # 批次 B2-3 本体：buffer 档按名注册拒绝面 + storage×kind 双向规则
                                  # + plan-only 做成类型（buffer 不进 barrier 计划/渲染条目）+ Lua 词表

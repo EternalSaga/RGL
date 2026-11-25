@@ -9,7 +9,9 @@ namespace RGL {
 // S4a：五个图外工作的申报名归位到这里（原本住在 vk_renderer:offgraph_declare）。
 // 申报表（Renderer + 特性目录）与各 `offGraphEnter` 调用点共用这批常量：名字两处各写一份
 // 字面量时拼错的那份会退化成「未申报」运行期报错，而不是启动期/编译期发现。
-export constexpr std::string_view kWorkMeshletCull = "meshlet_cull";       ///< 逐簇剔除（引擎拥有）
+// S4b-3b：meshlet_cull 已纳图，本常量不再是活跃工作项申报名——保留只因 OffGraphSchedule 的
+// 机制用例拿它当「帧首段工作项」样例；Renderer 申报/门位/覆盖表已不再含它。
+export constexpr std::string_view kWorkMeshletCull = "meshlet_cull";       ///< 逐簇剔除（已退役的图外名）
 export constexpr std::string_view kWorkIzbMask = "izb_mask";              ///< IZB 硬影 mask（shadow.izb）
 export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";   ///< EVSSM 矩图（shadow.evssm）
 export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";       ///< FSR 上采样（aa.fsr）

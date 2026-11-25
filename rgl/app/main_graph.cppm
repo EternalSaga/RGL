@@ -128,6 +128,18 @@ void logFeatureResolution(const RgResolutionReport& resolution) {
 }
 
 /**
+ * S4b-3b：早图里把 `meshlet_cull` 这枚正交特性关掉（builtinIntent 按配置请求了它，但早图
+ * 只服务 C1，而剔除服务/items 要等 C1 之后才建）。这里改的是**意图快照的副本**——纯值操作，
+ * 不改配置单例；终图调用不进本函数，于是同一份配置在两个阶段解析出不同的图形态。
+ * @param state 刚由 builtinIntent 算出的意图（原地改这一枚 feature）
+ */
+void suppressMeshletCullForEarlyGraph(RgGraphState& state) {
+	for (auto& feature : state.orthogonal)
+		if (feature.id == "meshlet_cull")
+			feature.enabled = false;
+}
+
+/**
  * 加载 configs/render_graph.lua + `compileRenderGraph`（校验 + barrier 布局链推导）+
  * 按**图事实**求值 `deferredMode`（2026-10-18 刀②：原按配置层 variant，那枚枚举已删——
  * 装配路径消费图事实 `graphHasDeferredLight`，自定义图手写 light pass 也照样拿到装配）。
@@ -147,7 +159,7 @@ void logFeatureResolution(const RgResolutionReport& resolution) {
  * @return 编译图 + 各装饰是否落图（`CompiledGraphResult`；抛异常时调用方拿不到它）
  */
 CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
-	const RgCapability& capability) {
+	const RgCapability& capability, bool includeMeshletCull) {
 	// 图形态开关的单一真相源仍是 RuntimeConfig：`builtinIntent` 把它们折成语义档，
 	// 本函数不再逐项推导 bool（迁移后由 `compileFeatures` 从意图重算）。
 	auto graphConfig = loadRenderGraphConfig(path);
@@ -162,9 +174,14 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	const RgFeatureCatalog featureCatalog = builtinFeatureCatalog();
 	// 诊断开关是进程级注入（不落盘），但图内归属/报告需要它进 state 的两枚正交项。
 	const RgGraphState featureState = builtinIntent(runtime, shadowConfig(), diagnostics().picking);
+	// S4b-3b 两段编译：早图（C1 用）不含 cull pass；终图才让这枚特性参与 compileFeatures。
+	// 早图保持存活到 main 的 slot 兼容核对通过（核对之前绝不 move/覆盖）。
+	RgGraphState effectiveState = featureState;
+	if (!includeMeshletCull)
+		suppressMeshletCullForEarlyGraph(effectiveState);
 	// S1b：早取一份只读解析报告，只为下面 picking 的原位 adopt；compileFeatures 内部仍会
 	// 再 resolve 一次（纯函数、同输入同结果，可接受）。
-	const RgResolutionReport featureResolution = resolve(featureState, featureCatalog, capability);
+	const RgResolutionReport featureResolution = resolve(effectiveState, featureCatalog, capability);
 	// 🔴 债-129 S3-C：装饰失败**不再出声了事**，改成抛 std::runtime_error 拒启动（与下面
 	// compileRenderGraph 失败同一形态、同一层级——都在启动期、都不进帧循环）。理由：装饰器返回
 	// false 的图 compile **照样编得过**（能力没落图不是布局错误），warn + 继续跑 = 配了能力却静默
@@ -179,7 +196,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// 一起收进统一排序。失败出口仍是拒启动，锚点/附件判据由 plan 的 missingAnchor/missingRole
 	// 给（消息点名「opaque + depth」与怎么修），这里只抬成异常。
 	if (diagnostics().picking) {
-		if (const RgRefusal refusal = adoptFeature(desc, featureCatalog, featureState,
+		if (const RgRefusal refusal = adoptFeature(desc, featureCatalog, effectiveState,
 				featureResolution, "diagnostics.picking"); refusal.refused())
 			throw featureRefused("diagnostics.picking = true", refusal);
 	}
@@ -212,7 +229,7 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// velocity 之前，DI 跟在 trace 之后），main 只负责解析状态与统一落图，不再手写调用序。
 	// S1b：picking 已在 highlight 之前原位 adopt 落图；skip 防止二次插 picking/object_id。
 	const RgFeatureCompileResult featureCompile = compileFeatures(desc, featureCatalog,
-		featureState, capability, {}, {"diagnostics.picking"});
+		effectiveState, capability, {}, {"diagnostics.picking"});
 	logFeatureResolution(featureCompile.resolution);
 	if (featureCompile.refusal.refused())
 		throw featureRefused("render graph features", featureCompile.refusal);
@@ -244,6 +261,11 @@ CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& r
 	// S4a：特性拥有的图外工作申报按目录序带出（不按 active 过滤，门位仍在 Renderer）；
 	// Renderer 自己的两项在装配时合并。相位/覆盖机制完全不动。
 	auto offGraphWork = offGraphWorkDecls(featureCatalog);
+	// 图规模观测自 main() 原位搬来（main() 顶在 120 代码行红线，S4b-3b 还要加终图收口）。
+	// 纯搬移：日志内容与相对次序不变（仍在 runGateLint 之前）。
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("RenderGraph: {} attachments / {} passes compiled",
+			compiledGraph->attachments.size(), compiledGraph->passes.size());
 	return CompiledGraphResult{std::move(*compiledGraph), std::move(desc),
 		deferredMode, taaDecorated, velocityDecorated, aoApplyDecorated, ssrDecorated,
 		rtgiTraceDecorated, rtgiDiDecorated, rtaoDecorated, contactShadowDecorated,

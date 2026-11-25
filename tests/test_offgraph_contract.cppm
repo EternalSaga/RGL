@@ -852,16 +852,15 @@ TEST_CASE("offscreen 形态（无 tonemap）：fsr_upscale 不可调度而 meshl
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// S4a / S4b-1：引擎一项 + 目录四项的合并表（机制不动，只换申报来源）
+// S4a / S4b-1 / S4b-3b：目录四项的合并表（meshlet_cull 纳图后引擎-owned 归零）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("S4b-1 合并五项：引擎 meshlet_cull + 目录四项，仍能被 OffGraphSchedule 建表") {
+TEST_CASE("S4b-3b 目录四项：meshlet_cull 退役后表 = 四项，仍能被 OffGraphSchedule 建表") {
 	const auto featureWorks = offGraphWorkDecls(builtinFeatureCatalog());
-	REQUIRE(featureWorks.size() == 4);
-	// 与 Renderer::offGraphWorkDecls 同一条合并链：引擎-owned 只剩 meshlet_cull。
-	std::vector<RgOffGraphWorkDecl> merged{prologueWork(std::string{kWorkMeshletCull})};
-	merged.insert(merged.end(), featureWorks.begin(), featureWorks.end());
-	REQUIRE(merged.size() == 5);
+	// 与 Renderer::offGraphWorkDecls 同一条链：S4b-3b 起它原样返回目录四项
+	// （原引擎-owned 的 meshlet_cull 已迁进图，kOffGraphWorkCount 同步 5→4）。
+	std::vector<RgOffGraphWorkDecl> merged = featureWorks;
+	REQUIRE(merged.size() == 4);
 	for (size_t i = 0; i < merged.size(); ++i)
 		for (size_t j = 0; j < i; ++j)
 			CHECK(merged[i].name != merged[j].name);
@@ -869,15 +868,14 @@ TEST_CASE("S4b-1 合并五项：引擎 meshlet_cull + 目录四项，仍能被 O
 	OffGraphWorkTable table(merged);  // 与 Renderer 同一条「表 → 在场列表 → 建表」链
 	auto built = OffGraphSchedule::build(table.activeDecls(), builtinLikePasses());
 	REQUIRE(built.has_value());
-	CHECK(built->workCount() == 5);
+	CHECK(built->workCount() == 4);
 	const auto all = table.all();
-	REQUIRE(all.size() == 5);
-	CHECK(all[0].name == kWorkMeshletCull);
-	// 后四项按目录序（evssm → fsr → izb → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
-	CHECK(all[1].name == kWorkEvssmMoments);
-	CHECK(all[2].name == kWorkFsrUpscale);
-	CHECK(all[3].name == kWorkIzbMask);
-	CHECK(all[4].name == kWorkTlasRefit);
+	REQUIRE(all.size() == 4);
+	// 目录序（evssm → fsr → izb → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
+	CHECK(all[0].name == kWorkEvssmMoments);
+	CHECK(all[1].name == kWorkFsrUpscale);
+	CHECK(all[2].name == kWorkIzbMask);
+	CHECK(all[3].name == kWorkTlasRefit);
 	CHECK(built->isSchedulable(kWorkIzbMask));
 	CHECK(built->isSchedulable(kWorkFsrUpscale));
 	CHECK(built->isSchedulable(kWorkTlasRefit));

@@ -294,6 +294,21 @@ void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
 }
 
 /**
+ * S4b-3b：逐簇视锥剔除的正交特性。它与五个图外申报项**不同轴**——本特性拥有的是**图内**
+ * 图首 buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems 定），所以没有
+ * `offGraphWork`；两张 buffer 的名字直接吃 `pass_vocabulary` 的单一真相源（不抄字面量）。
+ * 关档 = 状态里没有这枚 active 特性 ⟹ 没有 pass、没有附件、没有 dispatch（逐位不变）。
+ */
+void addMeshletCullImplementation(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "meshlet_cull",
+		.executionMode = RgExecutionMode::graphPass, .switchCost = RgSwitchCost::graph,
+		.runtimeEditable = false,
+		.providesPasses = {std::string{kMeshletCullState}},
+		.providesAttachments = {std::string{kMeshletCullItemsAttachment},
+			std::string{kMeshletVisibleFlagsAttachment}}});
+}
+
+/**
  * S1b 节点参数 schema 第一版：只收有真实配置来源的节点。
  * 默认值从配置结构体的默认实例读（不抄数字：抄一次漂一次）；GI 有跨参数约束、
  * tonemap 没有 base-node 存储，两族等后续刀再做。
@@ -373,6 +388,7 @@ RgFeatureCatalog builtinFeatureCatalog() {
 	addAoGiImplementations(catalog);
 	addShadowVisibilityImplementations(catalog);
 	addOrthogonalImplementations(catalog);
+	addMeshletCullImplementation(catalog);
 	addNodeParamSchemas(catalog);
 	return catalog;
 }
@@ -433,6 +449,10 @@ RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& sha
 	feature("rtgi.bake", runtime.rtgiEnabled);
 	feature("rtgi.di", runtime.rtgiDi);
 	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
+	// S4b-3b：meshlet 资产与逐簇剔除两道门都开才请求图内 cull pass（单项开 = 无消费者 /
+	// 无产物，状态里这枚 active 特性不出现）。终图还叠加「服务在场且 itemCount>0」的运行期
+	// 事实（见 main:meshlet_graph）——这里只映射配置意图，不做设备/装配裁决。
+	feature("meshlet_cull", runtime.meshletAssets && runtime.meshletCull);
 	// S3a：五个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
 	feature("rtgi.restir", runtime.rtgiRestir);
 	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);

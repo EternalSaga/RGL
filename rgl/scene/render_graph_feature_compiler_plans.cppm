@@ -6,6 +6,7 @@ import render_graph_feature_compiler;
 import :helpers;
 import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一个分区
 import :plans_picking;  // S1b：诊断 picking（唯一原位 adopt，与链上简单特性失效形态不同轴）
+import :plans_meshlet;  // S4b-3b：图首 buffer-only compute pass（与图形 pass 的布局链职责不同轴）
 import rlstd;
 import render_graph;
 import render_graph_features;
@@ -421,6 +422,8 @@ RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
 		return planRtgiDi;  // S3b：同一条 diffPlans 桥；蕴含由 computeFeatureActivation 判
 	if (featureId == "diagnostics.picking")
 		return planDiagnosticsPicking;  // S1b：显式 ops，main 原位 adopt
+	if (featureId == "meshlet_cull")
+		return planMeshletCull;  // S4b-3b：图首 bodyOwned compute pass
 	// shadow.* / diagnostics.highlight 永远没有 plan（S1b：行为性档 / 只登记归属）
 	return nullptr;
 }

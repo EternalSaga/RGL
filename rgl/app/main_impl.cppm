@@ -783,11 +783,10 @@ int main() {
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
 		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
 		// 不 import DeviceContext。resolver 用它判断替换项可不可用（不静默降级）。
-		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability);
-		// 图来源/规模观测（排"配置没生效"类问题：pass 数与 configs/render_graph.lua 对账）
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("RenderGraph: {} attachments / {} passes compiled",
-				graphResult.graph.attachments.size(), graphResult.graph.passes.size());
+		// S4b-3b：早图（includeMeshletCull=false）——cull 服务/items 要等 C1 之后才有，终图在
+		// wireMeshletPostRegistration 之后由 finalizeMeshletCullGraph 替换（slot 兼容核对通过才换）。
+		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability, false);
+		// 图规模日志已随本刀原位搬进 compileGraphOrThrow（main() 120 代码行红线，见其函数尾）。
 		// 门组合自检（gate_lint 批，git:docs/archive/gate_lint_plan.md §3-C）
 		runGateLint(configs.runtime, vkDevice, graphResult);
 		// Renderer 构造下移至 deferred G-buffer RT / light 管线就绪之后（deferred 模式需在构造前
@@ -867,6 +866,10 @@ int main() {
 		// ★M-1a：第四步就地建 MDI 行表载体（容量读的是本函数 emplace 的选级表 = 生效事实）。
 		wireMeshletPostRegistration(registry, assets, meshletAssets, assetTable, shaderRegistry,
 			vkResources, configs.runtime, vkDevice, meshletAssembly);
+		// S4b-3b 两段编译收口：items 已上传、buffer 已登记、取代生效事实已在 registry ctx；
+		// 此时才重编含图首 cull pass 的终图并核对早图图像 slot（门关 = 原地不动）。
+		finalizeMeshletCullGraph(configs.runtime, graphCapability, registry,
+			meshletAssembly.cullService.get(), graphResult);
 
 		// 启动期**光追离线 pass 的依赖序**（TLAS 装配 → 探针 → 网格烘焙 → GT → 表面探针
 		// 阶段 1/2/3 → GT 表面档）。自本函数搬出：`main()` 实测 120/120 代码行贴线，而这一串
@@ -947,7 +950,10 @@ int main() {
 			// 自研尾分通道档门（`rtgi.nrd_split_tail`，P2a）。🔴 排在**最末**而不是插进上面那串
 			// bool：那串全是 bool，中间插一格而漏改一处调用点 = 编译器不响、`rtgiDi` 拿到本门的值
 			// （理由 → 声明处那条 ⚠）。与图侧 decorateRtgiTracePass 的末实参同一个配置源。
-			configs.runtime.rtgiNrdSplitTail);
+			configs.runtime.rtgiNrdSplitTail,
+			// S4b-3b：meshlet_cull 节点体的服务来源；所有权仍在 meshletAssembly（声明序先于
+			// backEnd），这里只借裸指针在 ComputeRegistry 注册 bodyOwned 节点体。
+			meshletAssembly.cullService.get());
 
 		// 簇化轴 ★0.5-b2 / ★1-a2-i / ★M-1b：「Renderer 装配后挂」三连（coplanar 双臂 INFO +
 		// 逐簇剔除生效档 + MDI 行表载体指针；顺序契约与各自早退口径 → main:meshlets 定义处）。

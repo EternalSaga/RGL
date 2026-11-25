@@ -1024,7 +1024,8 @@ TEST_CASE("S4b-1 offGraphWorkDecls：恰好四项、名字唯一、与目录实�
 		else
 			CHECK(impl.offGraphWork.empty());
 	}
-	// S4b-1 起引擎-owned 只剩 meshlet_cull；它不在目录里（纳图等 S4b-2/3）。
+	// S4b-3b 起 meshlet_cull 已纳图（图首 compute pass），引擎-owned 归零——既不进
+	// 图外申报目录，也不在 Renderer 的合并表里（kOffGraphWorkCount 4）。
 	const auto noneOf = [&](std::string_view name) {
 		return std::ranges::find_if(works, [&](const RgOffGraphWorkDecl& work) {
 			return work.name == name;

@@ -550,9 +550,9 @@ void wireMeshletCull(Renderer& renderer, entt::registry& registry, const Runtime
 	}
 	renderer.setMeshletCullService(cullService);
 	if (logger)
-		logger->info("meshlet: 逐簇视锥剔除生效档 = gpu —— 帧首（recordFixedDataPath 之后、pass "
-					 "循环之前）dispatch meshlet_cull.comp，标志表 {} 条；mesh 侧按 cullBase+簇内序"
-					 "早退（SetMeshOutputCounts(0,0)）",
+		logger->info("meshlet: 逐簇视锥剔除生效档 = gpu —— S4b-3b 起在图首 meshlet_cull compute "
+					 "pass（bodyOwned 节点体）dispatch meshlet_cull.comp，标志表 {} 条；mesh 侧按 "
+					 "cullBase+簇内序早退（SetMeshOutputCounts(0,0)）",
 			cullService->itemCount());
 }
 

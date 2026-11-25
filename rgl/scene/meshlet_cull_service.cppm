@@ -10,22 +10,20 @@ import vk_device;
 import vk_resources;
 import scene_data;  // SceneDataService（barrier 要 scene data buffer 句柄）+ kSceneDataBytes
 import offgraph_sync;  // OffGraphSync（B2-4②：barrier 参数由 usage 词表物化，本模块只发边名）
+import pass_vocabulary;  // S4b-3b：两张 buffer 附件名的单一真相源（与特性目录/计划分区共用）
 import VmaRaii;
 import meshlet_cull_types_generated;  // MeshletCullItem / MeshletCullPush（反射单一真相源）
 
 namespace RGL {
 
-/**
- * 两张 buffer 在 `render_graph` **按名注册表**里的登记名（B2-3 的 buffer 附件名，单一来源）。
- *
- * 名字是这条链上唯一的连接件：图侧 `kind=buffer` 的附件、注册表的键、对账的入参三处都吃它，
- * 拼错一个字母不会编译失败，只会让 barrier 挂在一个不存在的资源上（`registerAttachment` 的
- * 拒绝面因此存在）。住在这里而不是注册表侧：本模块是这两张 buffer 的**所有者**，名字应当跟
- * 资源一起走；注册表刻意零模块知识（同 `OffGraphSync` 的口径）。
- */
-export inline constexpr std::string_view kMeshletCullItemsAttachment = "meshletCullItems";
-/** @see kMeshletCullItemsAttachment */
-export inline constexpr std::string_view kMeshletVisibleFlagsAttachment = "meshletVisibleFlags";
+// S4b-3b：两张 buffer 的附件名已从本模块**搬到 pass_vocabulary**（rlbase 叶子模块）。
+// 原在这里定义时，特性目录/计划分区要拿它就得以某种方式吃 rlscene → 设备依赖；搬走后三方
+// 共用一份常量，模块自己是所有者这一点由「服务构造/上传时按这两个名字 registerBufferAttachment」
+// 体现（见 impl），而不是靠常量住在哪个模块。下面原样再导出，旧消费者（offgraph_sync_impl /
+// vkrenderer_offgraph / test_attachment_sync）的 import 面零改动。
+export using ::RGL::kMeshletCullItemsAttachment;
+/** @see kMeshletCullItemsAttachment（可见标志 buffer 的注册名，原位再导出） */
+export using ::RGL::kMeshletVisibleFlagsAttachment;
 
 /**
  * meshlet_cull_service —— **逐簇视锥剔除的 GPU 侧载体**（簇化轴 ★1-a2-i，rlscene）。
@@ -120,7 +118,8 @@ export class MeshletCullService {
 	 * 🔴 批次 B2-4② 起 barrier **不再由本函数手抄掩码**：四条边各调一次 `OffGraphSync::emit`，
 	 * 参数由 `offgraph_sync` 的 usage 词表物化（申报即发射）。代价 = 原本"一条命令装三条 barrier"
 	 * 变成三条命令（不变式「一条边 = 一条命令」，见边表行注释），命令数 5→7，
-	 * `recordMeshletCullDispatch` 的 `profilerAddCommands` 必须同步。
+	 * S4b-3b 起 `MeshletCullBody::record` 的 `profilerAddCommands(7)` 是这份口径的消费方
+	 * （原 `Renderer::recordMeshletCullDispatch` 已随纳图退役）。
 	 *
 	 * 🔴 调用位置契约 = `recordFixedDataPath` **之后**（heap 已绑定、scene data 已拷完）、
 	 * pass 循环**之前**（还在 `gpu.frame` 内、任何 render pass 外；eHost stage 不能在 pass 内）。

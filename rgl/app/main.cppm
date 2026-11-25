@@ -255,10 +255,30 @@ export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs);
  * @param runtime 已解析的 runtime 配置（四个图形态开关的唯一来源）
  * @param capability 设备/装配能力快照（resolver 用；不读设备）
  * @return 编译图 + 各装饰是否落图（`CompiledGraphResult`；抛异常时调用方拿不到它）
+ * @param includeMeshletCull S4b-3b 两段编译开关：false = 早图（C1 用，不含 cull pass）；
+ *        true = 终图（cull 服务/items 就绪后重编，含图首 cull compute pass）。默认 false 保持
+ *        旧调用语义，但唯一生产调用点必须**显式**传值。
  * @note 任何图错误、或任何「配置请求了本图接不了的能力」→ 抛 std::runtime_error
  */
 export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
-	const RgCapability& capability);
+	const RgCapability& capability, bool includeMeshletCull = false);
+
+/**
+ * S4b-3b：两段图编译的**终图收口**（定义在 main:meshlet_graph，调用点在 wireMeshletPostRegistration
+ * 之后、assembleBackEnd 之前）。早图已给 C1 用过；这里在剔除服务与 items buffer 就绪后重编一张
+ * 含图首 `meshlet_cull` compute pass 的终图，并对早图的**图像**附件名→slot 做跨图核对——终图只
+ * 允许追加 buffer 附件 + 图首 compute pass，任何图像 slot 漂移/附件消失 = 抛并点名。
+ * 门关 / 服务缺位 / 无剔除项 = 原地不动（早图即终图，四枚锚逐位不变）。
+ * @param runtime 运行配置（meshlet 两道门的唯一来源）
+ * @param capability 与早图共用的能力快照（终图解析同输入同结果）
+ * @param registry 场景 registry（读 `MeshletSwitchOn` 生效事实：无消费者不插 cull pass）
+ * @param cullService 剔除服务（装配层持有，可空）
+ * @param graphResult 早图产物；成功时原地替换为终图（早图在核对前保持存活）
+ * @throw std::runtime_error 终图编译失败或图像 slot 不兼容
+ */
+export void finalizeMeshletCullGraph(const RuntimeConfig& runtime,
+	const RgCapability& capability, entt::registry& registry,
+	const MeshletCullService* cullService, CompiledGraphResult& graphResult);
 
 /**
  * S3d：启动期把 `shadow.quality` 的解析结果写成装配事实（在 ShaderRegistry 之前调用一次）。
@@ -1444,7 +1464,11 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 //    **不是**"可以省略本参数"：唯一调用点必须显式传
 									 //    `configs.runtime.rtgiDenoise`，省略 = 量的是默认档。
 									 RtgiDenoiseTuning rtgiDenoise = {},
-									 bool rtgiNrdSplitTail = false);
+									 bool rtgiNrdSplitTail = false,
+								 // S4b-3b：`meshlet_cull` 节点体的服务来源（来自 meshletAssembly）。
+								 // 🔴 排在默认值尾巴之后，唯一调用点必须显式传；所有权仍在装配层，
+								 // 这里只用它注册 bodyOwned 节点体，Renderer 不持该指针。
+								 MeshletCullService* meshletCullService = nullptr);
 
 /**
  * 配置热重载装配（Phase 10 批 10.3；git:docs/archive/phase10_plan.md §5）。门 =

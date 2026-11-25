@@ -170,6 +170,27 @@ export inline constexpr std::string_view kRtaoState = "rtao";
 export inline constexpr std::string_view kContactShadowState = "contact_shadow";
 
 /**
+ * 逐簇视锥剔除 compute pass 的 state 名（S4b-3b，纳图）。它同时是 `ComputeRegistry` 的条目名
+ * （compute 档词表 `kComputePassStates`）与 meshlet cull 特性 id / pass 名——三处同名是`验证`
+ * 「图里有 pass ↔ 注册表里有节点体」这条核对成立的前提，不写字面量。
+ * ⚠ 与 `kWorkMeshletCull`（图外工作申报名）**刻意同字符串但不同职责**：后者已从图外申报面退役，
+ * 仅作历史名字常量留在 `offgraph_contract`（S4b-3b）；本常量是图内 compute state。
+ */
+export inline constexpr std::string_view kMeshletCullState = "meshlet_cull";
+
+/**
+ * meshlet cull 的两张 buffer 在 `render_graph` 按名注册表里的附件名（S4b-3b，单一真相源）。
+ *
+ * 住在本叶子模块而不是 `meshlet_cull_service`：特性目录（`render_graph_features`）/ 计划分区
+ * / 服务本体（rlscene）三方都要吃这两个名字，而服务 import 设备层会让目录那侧跟着吃设备依赖。
+ * 名字漂一处的失效形态 = 「图说写 A、描述符指 B」那类静默错（同 `render_graph:contracts` 的
+ * 常量纪律），所以只在此处定义一次，服务侧 `export using` 原样再导出给旧消费者。
+ */
+export inline constexpr std::string_view kMeshletCullItemsAttachment = "meshletCullItems";
+/** @see kMeshletCullItemsAttachment（逐簇可见标志 buffer 的注册名） */
+export inline constexpr std::string_view kMeshletVisibleFlagsAttachment = "meshletVisibleFlags";
+
+/**
  * 前向点光硬阴影 pass 的 state 名（2026-11-21）。与 `kContactShadowState` 同因升为具名常量：
  * 比较侧 = `decoratePointShadowPass`（它写这条 pass 的 name/state）与单测，构造侧 = 装饰器写入的
  * 那两行。⚠ 它同时是 ShaderRegistry 的固定全屏**条目名**（词表注释：state 名 = 条目名）。
@@ -298,13 +319,17 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 材质，写 spatial）；`rtgi_di_final` = 从 spatial reservoir 重建直出 + 一根 final visibility。
 // 登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期 throw）；只在门开时在图里，门关时
 // 这四个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 19> kComputePassStates{{
+// ── 逐簇视锥剔除（门 `meshlet.cull`，S4b-3b 纳图）一条 ──
+// `meshlet_cull` 是**图首** buffer-only compute pass（dispatch=bodyOwned，组数由节点体按 nItems
+// 决定）。登记理由与 RTGI 那族逐字相同：图里有 pass 而表里无条目 = 执行器构造期 throw 点名
+// state；它只在 meshlet.cull 开且剔除服务有项时在图里，门关时这个名字不被任何人查。
+export inline constexpr std::array<std::string_view, 20> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
 	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee",
 	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
-	"rtgi_di_spatial", "rtgi_di_final"}};
+	"rtgi_di_spatial", "rtgi_di_final", "meshlet_cull"}};
 
 /**
  * compute pass 的 state 合法性判据（scope = compute 档成员；与 mesh/fullscreen 两档**分表**，
@@ -336,6 +361,10 @@ static_assert(isKnownStateName(kContactShadowState)
 		&& isFullscreenPassState(kContactShadowState),
 	"kContactShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 // 前向点光硬阴影同一条绑定：改名 = 编译不过，而不是留下恒假的死判据。
+// meshlet_cull 走 compute 档（不是 StateKit 那一档，理由见 kComputePassStates 头注释）。绑定
+// 同名常量与词表：改名或删表条目 = 编译不过，而不是留下一个恒假的静默死判据。
+static_assert(isComputePassState(kMeshletCullState),
+	"kMeshletCullState 必须在 kComputePassStates 里（compute 档 state = ComputeRegistry 条目名）");
 static_assert(isKnownStateName(kPointShadowState) && isFullscreenPassState(kPointShadowState),
 	"kPointShadowState 必须是 kAllPassStates 里的 fullscreenPass 档状态名");
 

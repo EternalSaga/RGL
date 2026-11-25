@@ -8,7 +8,7 @@ export module vk_renderer:offgraph_declare;
  * ## 这条缝按什么切（不是"offgraph 满了找一块搬"）
  * `vk_renderer:offgraph` = 各**图外客户**（IZB / EVSSM / FSR / 逐簇剔除 / TLAS 逐帧 refit）的
  * 录制编舞：它的失效形态是**画面错**（少一条 dispatch、barrier 挡错 mask）。本分区 = 那套
- * **护栏机制**在 Renderer 侧的胶水：引擎-owned 申报项（S4b-1 起只剩 meshlet_cull）、门位规则、
+ * **护栏机制**在 Renderer 侧的胶水：门位规则（S4b-3b 起引擎-owned 申报项归零，目录四项）、
  * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned 四项
  * （izb_mask / evssm_moments / fsr_upscale 于 S4a，rtgi_tlas_refit 于 S4b-1）的申报已归位到
  * `render_graph_features` 目录；五个申报名常量统一住 `offgraph_contract`。
@@ -54,21 +54,12 @@ export void reportOffGraphViolation(const Error& err) {
 std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls(
 	const std::vector<RgOffGraphWorkDecl>& featureWork) {
 	// 顺序 = 帧末门位数组的顺序（offGraphEndFrame），项数 = kOffGraphWorkCount（构造期核对）。
-	// S4b-1：引擎-owned 只剩 meshlet_cull（纳图要等 S4b-2/3 的 buffer-only compute + 显式
-	// dispatch 组数）；其余四项的申报与债-128 可缺席理由都归位到特性目录
-	// （render_graph_features_catalog）：izb_mask / evssm_moments / fsr_upscale 于 S4a，
-	// rtgi_tlas_refit 于 S4b-1。按目录序从 featureWork 追加；相位/门位/覆盖机制完全不动
-	// （仍按名字求值）。
-	// 锚点用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
+	// S4b-3b：meshlet_cull 已纳图（图首 bodyOwned compute pass），引擎-owned 申报归零——
+	// 本表从此**原样**返回目录四项（izb_mask / evssm_moments / fsr_upscale / rtgi_tlas_refit）。
+	// 锚点仍用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
 	// 而原先写在 C++ 里的字符串比较会静默失配（判据 = 启动期 throw，不是画面悄悄不对）。
-	std::vector<RgOffGraphWorkDecl> decls{
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkMeshletCull},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
-		},
-	};
-	decls.insert(decls.end(), featureWork.begin(), featureWork.end());
-	return decls;
+	// 相位/门位/覆盖机制完全不动（仍按名字求值）；kOffGraphWorkCount 5→4 与之同步。
+	return featureWork;
 }
 
 void Renderer::offGraphEnter(std::string_view name) {
@@ -80,8 +71,8 @@ void Renderer::offGraphEnter(std::string_view name) {
 // ——后者让覆盖对账自证。名字常量与 offGraphWorkDecls 同源，不写字面量）。
 std::optional<bool> Renderer::offGraphGateActive(
 	std::string_view name, const FrameDrawList& /*list*/) {
-	if (name == kWorkMeshletCull)
-		return meshletCull != nullptr;
+	// S4b-3b：kWorkMeshletCull 的门位规则随工作项一起退役——它不再是图外工作项。
+	// meshletCull 指针仍被帧末**发射账**（syncActive）读取，四道 buffer 边的对账口径不变。
 	if (name == kWorkTlasRefit)
 		// S4b-1：申报归目录，门位规则仍在这里（名字同源，不写字面量）；tlasRefit 指针由
 		// 装配期 wireRtgiDynamicTlas 挂上，目录/resolver 只挡前置不满足的配置。

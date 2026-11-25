@@ -122,6 +122,17 @@ export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& des
 	const RgPlanInput& input);
 
 /**
+ * 逐簇剔除的计划函数（S4b-3b）：图首追加一条 bodyOwned buffer-only compute pass + 两张 buffer
+ * 附件，替换掉原图外帧首 dispatch。服务缺位 / 关档时不被 adopt（判据在 main:meshlet_graph），
+ * 本函数本身是纯图编辑，不入设备/注册表。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；已接过 = 空 ops
+ */
+export [[nodiscard]] RgFeaturePlan planMeshletCull(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
  * 查某实现的计划函数。
  * @param featureId 实现 id（例："velocity" / "point_shadows.rt"）
  * @return 计划函数；nullptr = 还没迁移到 plan/ops（`legacyNotPlanned`）

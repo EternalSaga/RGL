@@ -127,8 +127,8 @@ export class Renderer {
 	 *   不支持 = `applicable = false`，本参数整体空转）。非空即登记为「可动态撤回」——
 	 *   原值只在装饰前问得到，所以必须由装配层带进来，不能在 Renderer 里重算。
 	 * @param featureOffGraphWork S4a：特性目录声明的图外工作（编译产物带出）；S4b-1 起是四项
-	 *   （含 rtgi_tlas_refit）。与 Renderer 自己的 meshlet_cull 合并成 kOffGraphWorkCount 项，
-	 *   相位/门位机制不变。
+	 *   （含 rtgi_tlas_refit）。S4b-3b 起 meshlet_cull 已纳图，不再有引擎-owned 合并项——
+	 *   本表即 kOffGraphWorkCount 项，相位/门位机制不变。
 	 */
 	Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
@@ -272,17 +272,18 @@ export class Renderer {
 	 * 簇化轴 ★1-a2-i：逐簇视锥剔除服务（main 在 assembleBackEnd 之后装配，接线 =
 	 * `wireMeshletCull`；同 setMeshletOverlayDepthCompareOp 的「装配后挂」惯例）。
 	 *
-	 * 🔴 nullptr（默认 = 门关 / 服务未装配）⟹ 帧首**一条命令都不发**（连 barrier 都不发）。
+	 * 🔴 nullptr（默认 = 门关 / 服务未装配）⟹ 帧首与图首**一条命令都不发**（连 barrier 都不发）。
 	 * 「门关逐位不变」的构造性保证在这里：判据是「有没有这个指针」，不是「dispatch 了但标志
-	 * 全是 1」。门开时它在每帧 `recordFixedDataPath` 之后、pass 循环之前录一次 compute
-	 * dispatch（见 `recordMeshletCullDispatch`）。
+	 * 全是 1」。S4b-3b 起门开时 compute dispatch 由**图首 cull pass 的节点体**在 pass 循环内
+	 * 录（见 `MeshletCullBody`）；本指针只供帧末发射账读 itemCount，不再触发帧首录制。
 	 * @param service 剔除服务（装配层持有所有权；本类只持裸指针，声明序保证它比 Renderer 长寿）
 	 */
 	void setMeshletCullService(MeshletCullService* service) {
 		meshletCull = service;
-		// B2-4④′：服务在场 = 「标志表被图内 mesh draw 读」成为事实 → 把这份共享声明进图
-		// （生产者 + 消费者双声明 + 附件↔边对账，见 syncMeshletGraphAttachments）。
-		// 门关（nullptr）= 零声明零日志，图里永远没有这个附件（逐位不变的构造性保证）。
+		// B2-4④′ / S4b-3b：服务在场 = 「标志表被图内 mesh draw 读」成为事实 → 把这份共享
+		// 声明进图（消费者声明 + 附件↔边对账；终图已含 cull pass 时生产者由 plan 声明，
+		// 见 syncMeshletGraphAttachments）。门关（nullptr）= 零声明零日志，图里永远没有
+		// 这个附件（逐位不变的构造性保证）。
 		if (service)
 			syncMeshletGraphAttachments();
 	}
@@ -764,18 +765,10 @@ export class Renderer {
 	 */
 	void fsrTonemapPassPre(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 		const FrameDrawList& list);
-	/**
-	 * 簇化轴 ★1-a2-i：帧首录一次**逐簇视锥剔除** compute（图外 compute，定义在 :offgraph）。
-	 *
-	 * 位置契约 = `recordFixedDataPath` **之后**（heap 已绑定、scene data 已拷完）、pass 循环
-	 * **之前**（还在 `gpu.frame` 时间戳内、任何 render pass 外——barrier 的 eHost stage 不能在
-	 * pass 内）。消费方 = meshlet.mesh.slang binding 21 的早退，它在随后的 geometry pass 里。
-	 *
-	 * 门关 = `meshletCull` 恒 nullptr ⟹ 本函数一次指针判空、零命令（逐位不变的构造性保证）。
-	 * @param cmd 本帧主命令缓冲（录制期）
-	 * @param list 每帧绘制列表（cullInput.planes = 与 CPU 剔除同源同值的视锥 6 面）
-	 */
-	void recordMeshletCullDispatch(vk::raii::CommandBuffer& cmd, const FrameDrawList& list);
+	// S4b-3b：recordMeshletCullDispatch 已退役——剔除现在是图首 bodyOwned compute pass，
+	// dispatch 由 MeshletCullBody 在 pass 循环内调用 MeshletCullService::recordDispatch 录制。
+	// 图外申报 kWorkMeshletCull 同步退役（kOffGraphWorkCount 5→4），但 OffGraphSync 的四条
+	// meshlet buffer/依赖边**保留**（B1b 的发射账不依赖工作项覆盖，见 offGraphEndFrame）。
 	/**
 	 * RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`；定义在 :offgraph）。
 	 *
@@ -901,7 +894,8 @@ export class Renderer {
 	 *
 	 * 三处之一改动而另两处没跟上 ⟹ 构造期 throw（不是每帧一条 error，也不是静默漏对账）。
 	 */
-	static constexpr uint32_t kOffGraphWorkCount = 5;
+	// S4b-3b：meshlet_cull 纳图后引擎-owned 申报归零，合并表只剩目录四项（izb/evssm/fsr/tlas）。
+	static constexpr uint32_t kOffGraphWorkCount = 4;
 	/**
 	 * 相位表（构造期对着**编译图**建，锚点解析不到即 throw）。
 	 *

@@ -639,16 +639,13 @@ std::expected<void, Error> Renderer::drawFrame(const FrameDrawList& list) {
 	// 私有方法，命令流逐条不变）
 	// 批 9.5：zone "drawFrame.dataPath" 在 recordFixedDataPath 首行
 	recordFixedDataPath(cmd, list, frameSlot);
-	// 批次 B1：进入「帧首段」相位——meshlet_cull 的申报挂点就在这里（它必须在 heap 已绑定、
-	// scene data 已拷完，且任何 render pass 之外）。
+	// 批次 B1：进入「帧首段」相位——帧首图外工作（TLAS refit / IZB / EVSSM / FSR）的申报挂点
+	// 就在这里（heap 已绑定、scene data 已拷完，且任何 render pass 之外）。
+	// S4b-3b：逐簇剔除已纳图（图首 bodyOwned compute pass，节点体在 pass 循环内录 dispatch），
+	// 帧首不再有 recordMeshletCullDispatch 调用、也不再 offGraphEnter(kWorkMeshletCull)。
+	// 位置契约仍成立：图首 compute pass 在 recordFixedDataPath 之后、geometry pass 之前；
+	// buffer barrier 仍由 MeshletCullService 经 OffGraphSync 发（图只发图像 barrier）。
 	offGraph.advanceTo(offGraph.prologuePhase());
-
-	// 簇化轴 ★1-a2-i 逐簇视锥剔除（图外 compute，定义在 :offgraph）。位置三条硬约束：
-	// ① 必须在 recordFixedDataPath **之后**——heap 已绑定、scene data 已拷完（剔除要读对象矩阵
-	//    表 @128）；② 必须在 pass 循环**之前**——还在 gpu.frame 内、任何 render pass 外（barrier
-	//    的 eHost stage 不能在 pass 内），且 geometry pass 的 mesh shader 是本 dispatch 的消费者；
-	// ③ 门关 = meshletCull 恒 nullptr ⟹ 一次指针判空、**零新命令**（逐位不变的构造性保证）。
-	recordMeshletCullDispatch(cmd, list);
 
 	// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`，定义在 :offgraph）。与上一条**同相位**，多两条
 	// 自己的硬约束：① 必须在 `rtgi_trace`（pass 循环内的 compute pass）之前——它追的就是本帧这次
