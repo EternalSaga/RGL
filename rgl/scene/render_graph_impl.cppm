@@ -9,6 +9,8 @@ import vkerror;
 import vulkan_utils;  // createImageBarrier（物化用）
 import pass_vocabulary;  // kDeferredLightState
 import :usage;  // usageInfo / isWriteUsage / isReadUsage + 四个 kind 谓词（兄弟分区，B2-3 拆出）
+import :precheck;  // precheckPass：pass 申报合法性（兄弟分区，S2c 拆出解 478/500 贴线）
+import :external;  // planExternalReads / validateExternalConsumers（图外声明解析层）
 import :compute;  // precheckComputePass / validateStorageUsageMatch（兄弟分区，compute pass 档第一刀拆出）
 
 namespace RGL {
@@ -249,117 +251,6 @@ std::expected<void, Error> registerAttachments(const RgGraphDesc& desc, CompileC
 	return {};
 }
 
-/**
- * pass 输入侧的 usage 白名单（drawMesh 与 drawLight 两档**同一条**规则：只准采样读或
- * storage 读）。批次 B2-3 给两边各加了一个 `|| storageRead`，加完两处的认知复杂度都过线；
- * 抽成共享函数既降复杂度，也堵住"以后只改一边"的漂移面（两个 pass 形态的输入规则本来
- * 就是同一句话，写两遍才是问题）。
- * @param pass  所属 pass（错误信息用）
- * @param kindLabel 错误信息里的 pass 形态名（"draw" / "light"，逐字沿用原两条文案）
- * @return 失败带 Error（首个非法输入）
- */
-std::expected<void, Error> precheckReadUsages(
-	const RgPassDesc& pass, std::string_view kindLabel) {
-	for (const auto& a : pass.inputs)
-		if (a.usage != RgUsage::sampleRead && a.usage != RgUsage::storageRead)
-			return std::unexpected(rgError(fmt::format(
-				"render_graph: {} pass '{}' input '{}' must be sampleRead or storageRead",
-				kindLabel, pass.name, a.attachment)));
-	return {};
-}
-
-/** drawMesh pass 预检：state/drawSource 必填、至少一个写附件（color 或 depth）、depthWrite ≤1、读只 sampleRead、写只渲染类。 */
-std::expected<void, Error> precheckDrawPass(const RgPassDesc& pass) {
-	if (pass.state.empty() || pass.drawSource.empty())
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: draw pass '{}' requires non-empty state and drawSource", pass.name)));
-	const bool hasColor = std::ranges::any_of(
-		pass.outputs, [](const auto& a) { return a.usage == RgUsage::colorWrite; });
-	uint32_t depthWrites = 0;
-	for (const auto& a : pass.outputs)
-		if (a.usage == RgUsage::depthWrite) ++depthWrites;
-	// 原规则是"必须有 colorWrite"，把 **depth-only pass 整个挡在门外**（阴影深度 pass
-	// 只写深度、不写色，批 11.2 硬阻塞 B1，见 git:docs/archive/phase11_plan.md §10.1）。放宽为
-	// "至少一个写附件"，并保留对偶校验：一个写都没有 = 空 pass，没有可渲染对象，
-	// 让它在这里报错而不是到 GPU 上静默跑一趟 begin/endRendering。
-	if (!hasColor && depthWrites == 0)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: draw pass '{}' has no write output (need colorWrite or depthWrite)",
-			pass.name)));
-	if (depthWrites > 1)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: draw pass '{}' has {} depthWrite outputs (max 1)", pass.name,
-			depthWrites)));
-	if (auto r = precheckReadUsages(pass, "draw"); !r)
-		return std::unexpected(std::move(r).error());
-	for (const auto& a : pass.outputs)
-		if (!isWriteUsage(a.usage))
-			return std::unexpected(rgError(fmt::format(
-				"render_graph: draw pass '{}' output '{}' must be a write usage", pass.name,
-				a.attachment)));
-	if (std::ranges::any_of(pass.outputs,
-		    [](const auto& a) { return a.usage == RgUsage::transferWrite; }))
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: draw pass '{}' cannot declare transferWrite outputs (blit pass only)",
-			pass.name)));
-	return {};
-}
-
-/** drawLight pass 预检（Phase 8 ①泛化：state ∈ kFullscreenPassStates）：恰一 colorWrite、无 depth、读只 sampleRead。 */
-std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
-	if (pass.state.empty())
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: light pass '{}' requires non-empty state", pass.name)));
-	uint32_t colorWrites = 0, depthWrites = 0;
-	for (const auto& a : pass.outputs) {
-		if (a.usage == RgUsage::colorWrite)
-			++colorWrites;
-		else if (a.usage == RgUsage::depthWrite)
-			++depthWrites;
-		else if (a.usage == RgUsage::storageWrite)
-			;  // buffer 附件的写（批次 B2-3）：不占 color/depth 名额，"恰一 colorWrite"那条判据
-			   // 因此仍然只数真正的颜色附件——storageWrite 混进来不会把它挤掉
-		else
-			return std::unexpected(rgError(fmt::format(
-				"render_graph: light pass '{}' output '{}' must be colorWrite", pass.name,
-				a.attachment)));
-	}
-	if (colorWrites != 1)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: light pass '{}' must have exactly one colorWrite output (got {})",
-			pass.name, colorWrites)));
-	if (depthWrites != 0)
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: light pass '{}' must have no depth output", pass.name)));
-	return precheckReadUsages(pass, "light");
-}
-
-/**
- * ② 逐 pass 预检分派。🔴 **穷尽 switch、不写 default**（AGENTS 红线四「让错的东西编不过」）：
- * 加一个 RgPassKind 而这里没回答「它怎么预检」= 编译不过。此前 blit 是隐式兜底档（if 链的
- * else），compute pass 档一加进去，兜底就会把 compute 当 blit 拒——正是"新档静默走错链"
- * 的形态，随本次改造一并拆掉。
- */
-std::expected<void, Error> precheckPass(const RgPassDesc& pass, uint32_t passIdx) {
-	if (pass.name.empty())
-		return std::unexpected(rgError(fmt::format(
-			"render_graph: pass #{} has empty name", passIdx)));
-	switch (pass.kind) {
-		case RgPassKind::drawMesh: return precheckDrawPass(pass);
-		case RgPassKind::drawLight: return precheckFullscreenPass(pass);
-		// compute 预检本体住兄弟分区 :compute（拆分区理由与三条规则逐条见该文件头）
-		case RgPassKind::compute: return precheckComputePass(pass);
-		case RgPassKind::blit:
-			if (pass.outputs.size() != 1 || pass.inputs.size() != 1
-			    || pass.outputs[0].usage != RgUsage::transferWrite
-			    || pass.inputs[0].usage != RgUsage::transferRead)
-				return std::unexpected(rgError(fmt::format(
-					"render_graph: blit pass '{}' must have exactly one transferWrite output and "
-					"one transferRead input", pass.name)));
-			return {};
-	}
-	return {};  // 不可达（穷尽），消 -Wreturn-type
-}
 
 /** ③ 单引用解析与合法性校验：未注册 / 同 pass 多角色（feedback 一并拒）/ usage-kind 匹配（depth↔depthWrite 双向）/ 读前置（本帧未写不可读）/ blit 两端不得 depth。检查顺序即原循环体相对顺序（保首个报错定位）。@return 解析出的 slot，失败带 Error */
 std::expected<RgAttachmentSlot, Error> validatePassRef(const RgPassDesc& pass,
@@ -542,6 +433,38 @@ std::expected<void, Error> checkPriorWriteStore(const CompiledRenderGraph& graph
 	return {};
 }
 
+/**
+ * S2c 落盘：把 `:external` 解析出的注入请求变成锚点 pass 前的 barrier + 游标推进。
+ * 🔴 **与图内读同一条 store 完整性判据**：先走 `checkPriorWriteStore`，失败原样返回
+ * （消息已点名 attachment 与前驱 pass），再发 barrier / 推进游标——顺序不可倒：
+ * 外部消费者没有自己的 `thisPassUses`，不会经过 `advanceCursors`，少了这一句就等于
+ * 读了一张前驱 DontCare 的附件却编译通过（内容已丢，只有像素层面看得见）。
+ * 图**代发这一条图像布局转换**（外部消费者没有自己的 barrier 发射点），但只发图像——
+ * 走的是与图内 sampleRead 边同一个 `planBarrier`，所以 buffer/AS 的 plan-only 红线不变。
+ * @param passIdx 锚点 pass 下标（store 完整性判据要用）
+ * @param requests 解析层产出的请求（按声明序）
+ * @param ctx 编译上下文
+ * @param plan 锚点 pass 的计划
+ */
+std::expected<void, Error> applyExternalReadRequests(uint32_t passIdx,
+	const std::vector<RgExternalReadRequest>& requests, CompileCtx& ctx, RgPassPlan& plan) {
+	for (const auto& request : requests) {
+		if (auto r = checkPriorWriteStore(ctx.graph, ctx.slots[request.slot], passIdx,
+			    request.slot);
+			!r)
+			return std::unexpected(std::move(r).error());
+		if (request.needsBarrier) {
+			const RgPassAttachment read{
+				.attachment = request.attachment, .usage = RgUsage::sampleRead};
+			planBarrier(read, request.slot, ctx.graph.attachments[request.slot],
+				usageInfo(RgUsage::sampleRead), ctx.slots[request.slot], plan);
+		}
+		ctx.slots[request.slot].lastUse = RgUsage::sampleRead;
+		++ctx.slots[request.slot].useCount;
+	}
+	return {};
+}
+
 /** 游标推进 + store 完整性延后校验（先 checkPriorWriteStore 后推进游标，保原检查顺序：报错先于写更新）。 */
 std::expected<void, Error> advanceCursors(const CompiledRenderGraph& graph,
 	std::vector<SlotState>& slots, uint32_t passIdx,
@@ -612,42 +535,96 @@ std::expected<void, Error> finishPresent(CompileCtx& ctx) {
 	return {};
 }
 
+/**
+ * 在某条 pass 上落「以它为锚点」的全部图外消费者声明（无声明 = 空操作）。
+ * @param passIdx 当前 pass 下标（与锚点表比对）
+ * @param pass 当前 pass 声明（色输入解析要读它）
+ * @param consumers 消费者声明表
+ * @param anchors 各声明的锚点下标（与 consumers 同序）
+ * @param ctx 编译上下文
+ * @param plan 当前 pass 的计划
+ */
+std::expected<void, Error> injectConsumersAt(uint32_t passIdx, const RgPassDesc& pass,
+	std::span<const RgExternalConsumer> consumers, const std::vector<uint32_t>& anchors,
+	CompileCtx& ctx, RgPassPlan& plan) {
+	for (size_t ci = 0; ci < consumers.size(); ++ci) {
+		if (anchors[ci] != passIdx)
+			continue;
+		// 游标用读函数透传（零拷贝、与主循环同源；不用 span<派生>避免指针算术错 slot）。
+		auto requests = planExternalReads(consumers[ci], pass, ctx.graph, ctx.nameToSlot,
+			[&](RgAttachmentSlot slot) { return ctx.slots[slot].lastUse; },
+			[&](RgAttachmentSlot slot) { return ctx.slots[slot].everWritten; });
+		if (!requests)
+			return std::unexpected(std::move(requests).error());
+		if (auto r = applyExternalReadRequests(passIdx, *requests, ctx, plan); !r)
+			return std::unexpected(std::move(r).error());
+	}
+	return {};
+}
+
+/**
+ * 单 pass 的编译：预检 → 建计划 → 外部消费者注入 → planPassUses → push + 推进游标。
+ * 抽成 helper 是为了让 `compileRenderGraph` 保持五步骨架（ cognitive 不顶线），
+ * 而不是把 pass 级细节与主流程判据混在一个函数里。
+ */
+std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& desc,
+	std::span<const RgExternalConsumer> consumers, const std::vector<uint32_t>& anchors,
+	CompileCtx& ctx) {
+	const auto& pass = desc.passes[passIdx];
+	if (auto r = precheckPass(pass, passIdx); !r)
+		return std::unexpected(std::move(r).error());
+
+	RgPassPlan plan;
+	plan.name = pass.name;
+	plan.kind = pass.kind;
+	plan.state = pass.state;
+	plan.drawSource = pass.drawSource;
+	plan.viewport = pass.viewport;  // Phase 11 批 11.2：图集分块子矩形（默认全零 = 跟随）
+	if (pass.kind == RgPassKind::compute) {
+		// compute 声明块透传（第一刀）：workgroup 原样带进编译产物；sizeFrom 解析成 slot。
+		// 解析**不会**在这里失败：precheckComputePass 已要求 sizeFrom 命中本 pass 的一个
+		// storageImageWrite 输出，而该输出若不在附件表里，planPassUses 的
+		// "references unknown attachment" 先一步拒（本行在其后跑）。
+		plan.computeWorkgroup = pass.compute.workgroup;
+		plan.computeSizeSource = ctx.resolve(pass.compute.sizeFrom);
+		// S4b-2：显式组数原样透传；显式档 sizeFrom 为空 ⟹ resolve("") = kRgNoAttachment。
+		plan.computeGroups = pass.compute.groups;
+	}
+	// 🔴 必须在 planPassUses **之前**：外部消费者先把 lastUse 推进到 sampleRead，锚点 pass
+	// 自己的 sampleRead 边随后会看到同布局读→读而跳过，不重复发 barrier（幂等）。
+	if (auto r = injectConsumersAt(passIdx, pass, consumers, anchors, ctx, plan); !r)
+		return std::unexpected(std::move(r).error());
+
+	std::vector<std::pair<RgAttachmentSlot, RgUsage>> thisPassUses;
+	if (auto r = planPassUses(pass, ctx, plan, thisPassUses); !r)
+		return std::unexpected(std::move(r).error());
+	ctx.graph.passes.push_back(std::move(plan));
+	if (auto r = advanceCursors(ctx.graph, ctx.slots, passIdx, thisPassUses); !r)
+		return std::unexpected(std::move(r).error());
+	return {};
+}
+
 }  // namespace
 
-/** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②precheckPass ③④planPassUses（barrier + beginRendering 条目）+ advanceCursors（游标/store 完整性）⑤finishPresent。 */
-std::expected<CompiledRenderGraph, Error> compileRenderGraph(const RgGraphDesc& desc) {
+/** compileRenderGraph 定义（接口注释见 render_graph.cppm）：五步 = ①registerAttachments ②逐 pass 编译（含 S2c 外部消费者注入）③④⑤历史完整性 / 帧末 present。 */
+std::expected<CompiledRenderGraph, Error> compileRenderGraph(
+	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers) {
 	CompileCtx ctx;
 	if (auto r = registerAttachments(desc, ctx); !r)
 		return std::unexpected(std::move(r).error());
 
-	for (uint32_t passIdx = 0; passIdx < desc.passes.size(); ++passIdx) {
-		const auto& pass = desc.passes[passIdx];
-		if (auto r = precheckPass(pass, passIdx); !r)
-			return std::unexpected(std::move(r).error());
-
-		RgPassPlan plan;
-		plan.name = pass.name;
-		plan.kind = pass.kind;
-		plan.state = pass.state;
-		plan.drawSource = pass.drawSource;
-		plan.viewport = pass.viewport;  // Phase 11 批 11.2：图集分块子矩形（默认全零 = 跟随）
-		if (pass.kind == RgPassKind::compute) {
-			// compute 声明块透传（第一刀）：workgroup 原样带进编译产物；sizeFrom 解析成 slot。
-			// 解析**不会**在这里失败：precheckComputePass 已要求 sizeFrom 命中本 pass 的一个
-			// storageImageWrite 输出，而该输出若不在附件表里，planPassUses 的
-			// "references unknown attachment" 先一步拒（本行在其后跑）。
-			plan.computeWorkgroup = pass.compute.workgroup;
-			plan.computeSizeSource = ctx.resolve(pass.compute.sizeFrom);
-		}
-
-		std::vector<std::pair<RgAttachmentSlot, RgUsage>> thisPassUses;
-		if (auto r = planPassUses(pass, ctx, plan, thisPassUses); !r)
-			return std::unexpected(std::move(r).error());
-		ctx.graph.passes.push_back(std::move(plan));
-
-		if (auto r = advanceCursors(ctx.graph, ctx.slots, passIdx, thisPassUses); !r)
-			return std::unexpected(std::move(r).error());
+	// S2c：声明先整体校验一次（锚点唯一命中），再把每条声明归到它的锚点 pass 下标。
+	std::vector<uint32_t> externalAnchors;
+	if (!externalConsumers.empty()) {
+		auto anchors = validateExternalConsumers(desc, externalConsumers);
+		if (!anchors)
+			return std::unexpected(std::move(anchors).error());
+		externalAnchors = std::move(*anchors);
 	}
+
+	for (uint32_t passIdx = 0; passIdx < desc.passes.size(); ++passIdx)
+		if (auto r = compileOnePass(passIdx, desc, externalConsumers, externalAnchors, ctx); !r)
+			return std::unexpected(std::move(r).error());
 
 	if (auto r = checkHistoryAttachmentsWritten(ctx); !r)
 		return std::unexpected(std::move(r).error());

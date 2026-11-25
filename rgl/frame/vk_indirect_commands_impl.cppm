@@ -50,12 +50,19 @@ DgcCommands::DgcCommands(RGL::DeviceContext& vkDevice, const RGL::ShaderRegistry
 			capacity, dgc.maxIndirectShaderObjectCount));
 
 	createLayout();
-	createExecutionSet(registry, candidates, capacity);
-	createPreprocessBuffer(vkDevice, framesInFlight);
-	if (auto logger = RLLogger::getInstance())
-		logger->info("dgc: layout + execution set (capacity {} / candidates {}) + preprocess buffer "
-			"({}B ×{} slots) ready",
-			capacity, candidates.size(), preprocessSize, preprocessSlots);
+	try {
+		createExecutionSet(registry, candidates, capacity);
+		createPreprocessBuffer(vkDevice, framesInFlight);
+		if (auto logger = RLLogger::getInstance())
+			logger->info("dgc: layout + execution set (capacity {} / candidates {}) + preprocess buffer "
+				"({}B ×{} slots) ready",
+				capacity, candidates.size(), preprocessSize, preprocessSlots);
+	} catch (...) {
+		// 半构造对象不会走析构：OOM 等构造期失败时必须把已建句柄清掉再抛，否则回落读回
+		// 重放后设备销毁会报 "leaked VkIndirectCommandsLayoutEXT"（2026-11-25 实跑命中）。
+		release();
+		throw;
+	}
 }
 
 void DgcCommands::createLayout() {
@@ -267,6 +274,10 @@ void DgcCommands::createPreprocessBuffer(const RGL::DeviceContext& vkDevice, uin
 }
 
 DgcCommands::~DgcCommands() {
+	release();
+}
+
+void DgcCommands::release() noexcept {
 	if (preprocessBuffer != VK_NULL_HANDLE) {
 		vkDestroyBuffer(device, preprocessBuffer, nullptr);
 		preprocessBuffer = VK_NULL_HANDLE;
@@ -342,32 +353,46 @@ DgcStaticCommands::DgcStaticCommands(RGL::DeviceContext& vkDevice, const RGL::Sh
 		entryShaders.push_back({entries[j].pipeline.fragShaderHandle(),
 			entries[j].pipeline.meshShaderHandle()});
 
-	// ① layout（2 token，对比 NV IES 路去 @0 EXECUTION_SET；VU-11091：shaderStages
-	// 只要求 ⊆ supportedIndirectCommandsShaderStages **全集**——RADV 14 stage 含 MESH）
-	VkIndirectCommandsPushConstantTokenEXT pushToken{};
-	// VU-11333 同 NV：updateRange 描述目标 shader push 区落点（DrawArgs shader 侧 @0）
-	pushToken.updateRange = {VK_SHADER_STAGE_ALL, 0, static_cast<uint32_t>(sizeof(RGL::DrawArgs))};
-	VkIndirectCommandsLayoutTokenEXT tokens[2]{};
-	tokens[0].sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT;
-	tokens[0].type = VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_DATA_EXT;
-	tokens[0].data.pPushConstant = &pushToken;
-	tokens[0].offset = static_cast<uint32_t>(offsetof(RGL::CullSequence, drawArgs));
-	// DrawArgs（descriptor heap push 区，4B）
-	tokens[1].sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT;
-	tokens[1].type = VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_EXT;
-	tokens[1].offset = static_cast<uint32_t>(offsetof(RGL::CullSequence, meshCmdX));
-	// VkDrawMeshTasksIndirectCommandEXT 12B
-	VkIndirectCommandsLayoutCreateInfoEXT layoutInfo{};
-	layoutInfo.sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_CREATE_INFO_EXT;
-	layoutInfo.flags = 0;
-	layoutInfo.shaderStages = VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT;
-	layoutInfo.indirectStride = static_cast<uint32_t>(sizeof(RGL::CullSequence));
-	layoutInfo.pipelineLayout = VK_NULL_HANDLE;  // descriptor heap 模式允许 null
-	layoutInfo.tokenCount = 2;
-	layoutInfo.pTokens = tokens;
-	if (pfnCreateLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS)
-		throw std::runtime_error("DgcStaticCommands: vkCreateIndirectCommandsLayoutEXT failed");
+	try {
+		// ① layout（2 token，对比 NV IES 路去 @0 EXECUTION_SET；VU-11091：shaderStages
+		// 只要求 ⊆ supportedIndirectCommandsShaderStages **全集**——RADV 14 stage 含 MESH）
+		VkIndirectCommandsPushConstantTokenEXT pushToken{};
+		// VU-11333 同 NV：updateRange 描述目标 shader push 区落点（DrawArgs shader 侧 @0）
+		pushToken.updateRange = {VK_SHADER_STAGE_ALL, 0, static_cast<uint32_t>(sizeof(RGL::DrawArgs))};
+		VkIndirectCommandsLayoutTokenEXT tokens[2]{};
+		tokens[0].sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT;
+		tokens[0].type = VK_INDIRECT_COMMANDS_TOKEN_TYPE_PUSH_DATA_EXT;
+		tokens[0].data.pPushConstant = &pushToken;
+		tokens[0].offset = static_cast<uint32_t>(offsetof(RGL::CullSequence, drawArgs));
+		// DrawArgs（descriptor heap push 区，4B）
+		tokens[1].sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_TOKEN_EXT;
+		tokens[1].type = VK_INDIRECT_COMMANDS_TOKEN_TYPE_DRAW_MESH_TASKS_EXT;
+		tokens[1].offset = static_cast<uint32_t>(offsetof(RGL::CullSequence, meshCmdX));
+		// VkDrawMeshTasksIndirectCommandEXT 12B
+		VkIndirectCommandsLayoutCreateInfoEXT layoutInfo{};
+		layoutInfo.sType = VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_CREATE_INFO_EXT;
+		layoutInfo.flags = 0;
+		layoutInfo.shaderStages = VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT;
+		layoutInfo.indirectStride = static_cast<uint32_t>(sizeof(RGL::CullSequence));
+		layoutInfo.pipelineLayout = VK_NULL_HANDLE;  // descriptor heap 模式允许 null
+		layoutInfo.tokenCount = 2;
+		layoutInfo.pTokens = tokens;
+		if (pfnCreateLayout(device, &layoutInfo, nullptr, &layout) != VK_SUCCESS)
+			throw std::runtime_error("DgcStaticCommands: vkCreateIndirectCommandsLayoutEXT failed");
 
+		createPreprocessBuffer(vkDevice, vkEntryCount, framesInFlight);
+		if (auto logger = RLLogger::getInstance())
+			logger->info("dgc static: layout (2 token) + preprocess buffer ({}B ×{} slots = {} entries ×{} frames) ready",
+				preprocessSize, preprocessSlots, vkEntryCount, framesInFlight);
+	} catch (...) {
+		// 半构造对象不会走析构（同 DgcCommands）：layout 之后的失败必须自清再抛。
+		release();
+		throw;
+	}
+}
+
+void DgcStaticCommands::createPreprocessBuffer(const RGL::DeviceContext& vkDevice,
+	uint32_t entryCount, uint32_t framesInFlight) {
 	// ② preprocess 内存需求（IES=NULL + pNext 条目 0 ShaderInfo——VU-11012 对查询生效；
 	// 逐条目 layout 相同、尺寸一致，取条目 0 的查询值）
 	VkGeneratedCommandsShaderInfoEXT memShaderInfo{};
@@ -390,7 +415,7 @@ DgcStaticCommands::DgcStaticCommands(RGL::DeviceContext& vkDevice, const RGL::Sh
 	const VkDeviceSize align = std::max(req.memoryRequirements.alignment, VkDeviceSize(1));
 	preprocessSlotStride = (preprocessSize + align - 1) / align * align;
 	framesPerEntry = framesInFlight == 0 ? 1 : framesInFlight;
-	preprocessSlots = vkEntryCount * framesPerEntry;
+	preprocessSlots = entryCount * framesPerEntry;
 	const VkDeviceSize totalPreprocessSize = preprocessSlotStride * preprocessSlots;
 	// VU-11064：内存必须来自 memReq.memoryTypeBits（VMA 自动选型不保证 → 原生分配，
 	// DgcCommands 同款）
@@ -423,12 +448,13 @@ DgcStaticCommands::DgcStaticCommands(RGL::DeviceContext& vkDevice, const RGL::Sh
 	const VkBufferDeviceAddressInfo bda{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
 		nullptr, preprocessBuffer};
 	preprocessAddress = vkGetBufferDeviceAddress(device, &bda);
-	if (auto logger = RLLogger::getInstance())
-		logger->info("dgc static: layout (2 token) + preprocess buffer ({}B ×{} slots = {} entries ×{} frames) ready",
-			preprocessSize, preprocessSlots, vkEntryCount, framesInFlight);
 }
 
 DgcStaticCommands::~DgcStaticCommands() {
+	release();
+}
+
+void DgcStaticCommands::release() noexcept {
 	if (preprocessBuffer != VK_NULL_HANDLE) {
 		vkDestroyBuffer(device, preprocessBuffer, nullptr);
 		preprocessBuffer = VK_NULL_HANDLE;

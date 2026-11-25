@@ -1136,11 +1136,11 @@ export struct RtgiGridTuning {
 	bool surfaceConsume = false;
 	/// **RT 原点**（= `RtAssembly::rtOrigin()`，启动期冻结的 double）。🔴 **债-187 起：由
 	/// `buildSceneTlas` 在 TLAS 建成后无条件写**，与 `surfaceConsume` 无关——它是 scene data
-	/// `ddgiShift` 的输入，而 `ddgiShift` 的消费者（DDGI sample/trace + `contact_shadow` 的 rt 档）
-	/// 与这道门正交。**零值只在「没有 TLAS」（门关）时合法**；门开而零值 = `ddgiShift` 退化成
+	/// `rtgiGridShift` 的输入，而 `rtgiGridShift` 的消费者（接触阴影 rt 档 / RTAO / 点光阴影 / RTGI trace）
+	/// 与这道门正交。**零值只在「没有 TLAS」（门关）时合法**；门开而零值 = `rtgiGridShift` 退化成
 	/// 渲染原点本身 ⟹ 射线原点偏一整枚 rtOrigin（实测 2.4–4.5 m，见 债-187）。
 	/// `fillRtgiParams` 每帧算 `渲染原点 − rtOrigin`：写进 `surfaceParams.yzw` 的那份**仍由
-	/// `surfaceConsume` 门控**（门关写 0 是它有单测钉的既有契约），写进 `ddgiShift` 的那份**不门控**。
+	/// `surfaceConsume` 门控**（门关写 0 是它有单测钉的既有契约），写进 `rtgiGridShift` 的那份**不门控**。
 	glm::dvec3 rtOrigin{0.0, 0.0, 0.0};
 	// ── 实时单帧消费（门 rtgi.realtime，默认关 = 逐位不变）──
 	/// 🔴 实时 GI 可消费（= **图事实** `CompiledGraphResult::rtgiTraceDecorated`：`rtgi_trace`
@@ -1172,20 +1172,6 @@ export struct RtgiGridTuning {
 	/// shader 采一张没人写的 `rtgi_di_out`（binding 57 的 1×1 占位），点光无声变黑。
 	/// 生产者 = main:impl（`wirePreBakeConsumerSlots`，在 `graphResult` 可用之后）。
 	bool diConsume = false;
-	// ── DDGI 采样（M1-B，选路键 rtgi.gi_source，默认 sh9 = 逐位不变）──
-	/// 🔴 DDGI 体积可消费（= **图事实** `CompiledGraphResult::ddgiDecorated`：三条 `ddgi_*`
-	/// compute pass 真的落图了）。每帧经 `fillRtgiParams` 写 scene data `ddgiParams.x`，
-	/// 读取面唯一 = `ddgi_sample.slang::ddgiVolumeReady`。
-	///
-	/// 为什么是**图事实**而不是配置意图 `rtgi.giSource`：与上面 `realtimeConsume` 逐字同一条理由
-	/// ——门开而装饰没落图 = shader 去采两张没人写的图集（门关 fallback 的 1×1 图），GI 无声变黑。
-	/// 生产者 = main:impl。
-	bool ddgiConsume = false;
-	/// 两张图集的 tile 铺法（辐照度边长/interior、距离边长/interior）。出处 = `ddgi_volume.cppm`
-	/// 的四个 constexpr；装配层从 `DdgiVolumeDesc` 一次性灌进来，每帧只搬值。
-	glm::vec4 ddgiTexels{0.0f};
-	/// 采样偏移（沿法向、沿相机→表面）与距离 slab（本段未用，恒 0）。同上，出处是命名常量。
-	glm::vec3 ddgiBiases{0.0f};
 };
 
 }  // namespace RGL

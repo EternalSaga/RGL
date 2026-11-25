@@ -25,7 +25,7 @@ import velocity_oracle;  // D 批：诊断用闭式 oracle 读数采集（从本
 import camera;
 import render_graph;  // shadowAtlasColumns（图集列数，与装饰 extent 同源）
 import evssm_shadow;  // kEvssmMipLevels（矩链级数；scene data w 从常量导出，禁双源写死）
-import shadow_config;  // shadowConfig() / shadowFormPlan()（阴影形态：画不画图集 + 逐档调参）
+import shadow_config;  // shadowConfig() / activeShadowFormPlan()（阴影形态：画不画图集 + 逐档调参）
 import runtime_config;  // SsrTuning / WetTuning（批 15.1 参数面 + 批 15.2A 湿面参数，fill*Params 入参）
 import taa_jitter;    // contentShiftPx（内容位移口径唯一出处；批 13.5 起 fillTaaData 要用）
 import meshlet_ranges;  // ClusterRangeTable（★1-a1i 簇区间表的 registry ctx，装配层写、本层只搬 span）
@@ -311,7 +311,7 @@ void collectShadowCasters(const RGL::MeshAsset& asset, const RGL::MaterialAsset&
     const glm::vec3& worldCenter, float worldRadius, uint32_t objectSlot,
     const MeshletShadowLodTable* lodTable, const ShadowProxyTable* proxyTable, float worldScale,
     std::vector<ShadowCandidate>& out) {
-    if (!shadowFormPlan(shadowConfig()).drawAtlas
+    if (!activeShadowFormPlan().drawAtlas
         || asset.shadowPipelineIndex == kInvalidPipelineIndex || mat.alphaModeBlend)
         return;
     ShadowCandidate cand{worldCenter, worldRadius, objectSlot,
@@ -1048,7 +1048,7 @@ void renderListSystem(entt::registry& rg, RGL::Resources&,
 	fillTaaData(fresh, viewProj, env, taa);
 	fillNrdCamera(fresh, viewProj, taa);  // 去噪尾的未抖矩阵 + 独立 jitter（门关也写，纯 CPU 字段）
 	fillShadowData(fresh, shadowNear, shadowFar, shadowVolumes,
-		shadowFormPlan(shadowConfig()).drawAtlas,
+		activeShadowFormPlan().drawAtlas,
 		shadowConfig().csm.forceCascade);  // 诊断键（csm.force_cascade）；-1 = 关 = splits 逐位不变
 	// 四张 per-objectSlot 表（矩阵/MVP/ObjectDraw/簇区间）一次镜像，见 mirrorObjectTables。
 	// 前三张住在 state（本 system 每帧填），第四张住在 ctx（装配层启动期填）。

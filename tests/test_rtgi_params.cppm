@@ -3,7 +3,7 @@ module;
  * test_rtgi_params —— RTGI 探针网格参数区（scene data 尾区 @806400，9×vec4 = 144B）
  * + fillRtgiParams 填值契约 + writeRtgiRegion 写侧（纯 CPU、无设备）。
  * 阶段 3 起本区多第五个 vec4 = surfaceParams（x = 表面探针消费门，yzw = 渲染原点 − RT 原点）；
- * M1-B 起再多三条 = DDGI 采样面（ddgiParams / ddgiTexels / ddgiShift，第 80..127 字节）；
+ * M1-B 起再多三条 = 两条布局占位（reservedGi0/reservedGi1）+ rtgiGridShift（第 80..127 字节）；
  * 标准 BRDF final 起再多第九条 = finalParams（x = 「final 已是出射辐亮度」门，第 128..143 字节）。
  *
  * ## 钉什么
@@ -21,8 +21,8 @@ module;
  *     grid.x 早退，res/origin 不参与物理含义，但保持可读）。
  * (e) **写侧**（M1-B 补，见下面那两条用例前的说明块）：`writeRtgiRegion` 把 (b) 填进
  *     `SceneFrameData` 的九条 vec4 搬到 staging 的哪 144 个字节 —— 逐格落点 + 区外不动。
- *     🔴 (a)–(d) 全绿而 (e) 缺失，正是 M1-B 现场那次「`gi_source="ddgi"` 静默失效、
- *     两臂成片逐位相同」的完整成因；本区现在测的是**真实**写侧函数本体，不是复刻。
+ *     🔴 (a)–(d) 全绿而 (e) 缺失，正是 M1-B 现场那次「填值对了、字节没写出去」的完整成因；
+ *     本区现在测的是**真实**写侧函数本体，不是复刻。
  *
  * ## 变异红线声明（哪个变异让我红）
  *
@@ -49,15 +49,15 @@ module;
  *   ⑨ 写侧越界（把长度写成 `kSceneDataBytes − offset` 之类）→ 「区外一字节都不许动」红
  *      （往前越界写进簇区间表，往后越界写 staging 之外）。
  *   ⑩ 🔴 **写侧漏掉某一条字段**（就是 M1-B 现场那颗雷：拼块列表停在旧的五条 / 整块拷贝的
- *      源宽算小）→ 「逐 16B 落点」第 5/6/7 格红 + 「只写 ddgiParams」的门位断言当场红。
+ *      源宽算小）→ 「逐 16B 落点」第 5/6/7 格红 + 「只写 reservedGi0」的落点断言当场红。
  *      旧写法（逐字段聚合初始化）下这条**编译期不出声**：没列出的字段被静默零初始化。
  *      现在的整块 memcpy 把它抬成编译期 static_assert（`SceneFrameData` 九条不连续/宽度不等
  *      即红），本用例因此是**第二道**（它同时抓"宽度对但源指针错"这类 static_assert 抓不到的）。
- *   ⑪ 🔴 **债-187 一族**：把 `ddgiShift` 也按 `surfaceConsume` 门控（写成
- *      `surfaceConsume ? origin − rtOrigin : 0` 这种"与 surfaceParams 对称"的形态）→ 「ddgiShift
+ *   ⑪ 🔴 **债-187 一族**：把 `rtgiGridShift` 也按 `surfaceConsume` 门控（写成
+ *      `surfaceConsume ? origin − rtOrigin : 0` 这种"与 surfaceParams 对称"的形态）→ 「rtgiGridShift
  *      不受 surfaceConsume 门控」用例的①臂红。把减法去掉（直接写 `origin`）→ ①②④臂红
  *      （③臂恰好同值，正是它存在的理由：它钉的是退化形态，不是正确形态）。先在 float 里做差
- *      → ④臂（1e6 远工作点）红。让 `ddgiShift` 与 `surfaceParams.yzw` 各减一次原点 → ②臂红。
+ *      → ④臂（1e6 远工作点）红。让 `rtgiGridShift` 与 `surfaceParams.yzw` 各减一次原点 → ②臂红。
  *      ⚠ **本文件测不到真根因**：债-187 坏在装配层（`buildSceneTlas` 没把 RT 原点灌进
  *      `RtgiGridTuning::rtOrigin`），而 `buildSceneTlas` 住 module `main`（可执行文件，测试链不到）
  *      ⟹ 那一层的判据是实机读数（`docs/contact_shadow_plan.md` §7.2b 的因果 A/B）+ 本条③臂的
@@ -104,10 +104,10 @@ constexpr uint32_t kSlangOriginFieldOffset = 16u;
 constexpr uint32_t kSlangExtentFieldOffset = 32u;
 constexpr uint32_t kSlangAoParamsFieldOffset = 48u;
 constexpr uint32_t kSlangSurfaceParamsFieldOffset = 64u;
-// DDGI 采样面三条（M1-B）：手抄镜像与生成物/scene.slang 声明序对账（同上面五条一条判据）。
-constexpr uint32_t kSlangDdgiParamsFieldOffset = 80u;
-constexpr uint32_t kSlangDdgiTexelsFieldOffset = 96u;
-constexpr uint32_t kSlangDdgiShiftFieldOffset = 112u;
+// 两条布局占位 + 共享平移（M1-B 追加的三条）：手抄镜像与生成物对账（同上面五条一条判据）。
+constexpr uint32_t kSlangReservedGi0FieldOffset = 80u;
+constexpr uint32_t kSlangReservedGi1FieldOffset = 96u;
+constexpr uint32_t kSlangRtgiGridShiftFieldOffset = 112u;
 // 第九条（标准 BRDF final）：final 侧「reservoir 里已是出射辐亮度」的门位。手抄镜像同样与
 // 生成物对账——它和上面八条是**一条判据**（声明序换了就红），不是「顺手多写一行」。
 constexpr uint32_t kSlangFinalParamsFieldOffset = 128u;
@@ -122,18 +122,18 @@ static_assert(kSlangAoParamsFieldOffset == offsetof(RtgiParamsBlock, aoParams),
 	"scene.slang RtgiParamsBlock.aoParams offset drifted from hand-copied mirror");
 static_assert(kSlangSurfaceParamsFieldOffset == offsetof(RtgiParamsBlock, surfaceParams),
 	"scene.slang RtgiParamsBlock.surfaceParams offset drifted from hand-copied mirror");
-static_assert(kSlangDdgiParamsFieldOffset == offsetof(RtgiParamsBlock, ddgiParams),
-	"scene.slang RtgiParamsBlock.ddgiParams offset drifted from hand-copied mirror");
-static_assert(kSlangDdgiTexelsFieldOffset == offsetof(RtgiParamsBlock, ddgiTexels),
-	"scene.slang RtgiParamsBlock.ddgiTexels offset drifted from hand-copied mirror");
-static_assert(kSlangDdgiShiftFieldOffset == offsetof(RtgiParamsBlock, ddgiShift),
-	"scene.slang RtgiParamsBlock.ddgiShift offset drifted from hand-copied mirror");
+static_assert(kSlangReservedGi0FieldOffset == offsetof(RtgiParamsBlock, reservedGi0),
+	"scene.slang RtgiParamsBlock.reservedGi0 offset drifted from hand-copied mirror");
+static_assert(kSlangReservedGi1FieldOffset == offsetof(RtgiParamsBlock, reservedGi1),
+	"scene.slang RtgiParamsBlock.reservedGi1 offset drifted from hand-copied mirror");
+static_assert(kSlangRtgiGridShiftFieldOffset == offsetof(RtgiParamsBlock, rtgiGridShift),
+	"scene.slang RtgiParamsBlock.rtgiGridShift offset drifted from hand-copied mirror");
 static_assert(kSlangFinalParamsFieldOffset == offsetof(RtgiParamsBlock, finalParams),
 	"scene.slang RtgiParamsBlock.finalParams offset drifted from hand-copied mirror");
 static_assert(sizeof(RtgiParamsBlock) == kSceneDataRtgiBytes,
 	"RtgiParamsBlock width drifted from kSceneDataRtgiBytes (sub-range descriptor range)");
 static_assert(kSceneDataRtgiBytes == 9u * sizeof(glm::vec4),
-	"RTGI region must be exactly 9×vec4（阶段 3 起含 surfaceParams、M1-B 起含 DDGI 三条、"
+	"RTGI region must be exactly 9×vec4（阶段 3 起含 surfaceParams、M1-B 起含三个后续 vec4、"
 	"标准 BRDF final 起含 finalParams）");
 // 尾区相邻不变式：RTGI 区 = 簇区间表尾按 256 取整后的下一格；B1a 起其后还有
 // ObjectSkin 表与关节调色板区，故 RTGI 区不再是 buffer 尾（buffer 尾 = 调色板区尾）。
@@ -167,13 +167,13 @@ TEST_CASE("RTGI 参数区：Contract 布局 / 区宽 / 尾区相邻关系（变�
 	CHECK(offsetof(RtgiParamsBlock, extent) == 32u);
 	CHECK(offsetof(RtgiParamsBlock, aoParams) == 48u);
 	CHECK(offsetof(RtgiParamsBlock, surfaceParams) == 64u);
-	// DDGI 采样面三条（M1-B）：区宽从 80B 长到 128B，尾区随之从 790096 长到 790144。
-	// 🔴 这两条读数就是任务书问的「扩了哪个字节」的答案：**第 80..127 字节**（三个新 vec4
-	//  各 16B，接在 surfaceParams 之后）。既有五条的偏移一个都没动 ⟹ 出厂 sh9 路径读的字节
-	//  逐位不变（像素逐位不变的充分条件，出厂锚 a7f66306a94ffb6e 实测两次）。
-	CHECK(offsetof(RtgiParamsBlock, ddgiParams) == 80u);
-	CHECK(offsetof(RtgiParamsBlock, ddgiTexels) == 96u);
-	CHECK(offsetof(RtgiParamsBlock, ddgiShift) == 112u);
+	// M1-B 追加的三条：区宽从 80B 长到 128B，尾区随之从 790096 长到 790144。
+	// 🔴 这三条读数就是任务书问的「扩了哪个字节」的答案：**第 80..127 字节**（三个新 vec4
+	//  各 16B，接在 surfaceParams 之后）。既有五条的偏移一个都没动 ⟹ 出厂路径读的字节
+	//  逐位不变（像素逐位不变的充分条件）。
+	CHECK(offsetof(RtgiParamsBlock, reservedGi0) == 80u);
+	CHECK(offsetof(RtgiParamsBlock, reservedGi1) == 96u);
+	CHECK(offsetof(RtgiParamsBlock, rtgiGridShift) == 112u);
 	// 第九条（标准 BRDF final）：区宽从 128B 长到 144B，尾区随之从 790144 长到 790160。
 	// 🔴 既有八条的偏移一个都没动 ⟹ 出厂（rtgi.restir=false）路径读的字节逐位不变——这是
 	// 「出厂锚仍逐位」的**结构**理由（像素理由 = 门位 finalParams.x = 0，见下面那条用例）。
@@ -337,19 +337,19 @@ TEST_CASE("fillRtgiParams：surfaceParams 门关写零 / 门开 yzw = 渲染原�
 	CHECK(far.sceneData.rtgiAoParams == glm::vec4{1.0f, 0.0f, 0.0f, kRtgiSignalScale});
 }
 
-TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受 surfaceConsume 门控**（债-187，变异⑪）") {
+TEST_CASE("fillRtgiParams：rtgiGridShift = 渲染原点 − RT 原点，且**不受 surfaceConsume 门控**（债-187，变异⑪）") {
 	// 为什么单独一条（不是把 surfaceParams 那条复制一遍）：这两枚 vec4 装的是**同一个差**，
 	// 但门不同——`surfaceParams.yzw` 由 `surfaceConsume` 门控（门关写 0 是它有单测钉的既有契约），
-	// `ddgiShift` **不门控**（消费者 = DDGI sample/trace + `contact_shadow` 的 rt 档，与那道门正交）。
+	// `rtgiGridShift` **不门控**（消费者 = 接触阴影 rt 档 / RTAO / 点光阴影 / RTGI trace，与那道门正交）。
 	// 🔴 债-187 的实际失效不在本函数，而在**装配层**：`RtgiGridTuning::rtOrigin` 以前只在
 	// `runRtgiSurfaceConsume`（门 `rtgi.surface_probes_consume`，出厂关）里写 ⟹ 出厂态它是零值
 	// 哨兵 ⟹ 本函数算出的"差"静默退化成渲染原点本身 ⟹ 射线原点偏一整枚 rtOrigin（实机 2.4–4.5 m）。
-	// 本条因此钉两件事：① 这个差不许被别人的门吃掉（把 `ddgiShift` 也写成
+	// 本条因此钉两件事：① 这个差不许被别人的门吃掉（把 `rtgiGridShift` 也写成
 	// `surfaceConsume ? … : 0` 这个"看起来对称"的变异当场红）；② 零值 rtOrigin 的形态是**可观察**
 	// 的（第三臂），这样"装配层忘了灌 rtOrigin"在图像判据之外至少留下一条可跑的读数。
 	constexpr glm::dvec3 kOrigin{1.25, 0.75, -0.5};
 	constexpr glm::dvec3 kRtOrigin{0.5, -0.25, 2.0};
-	// ① 门关臂（surfaceConsume = false）：surfaceParams 整枚为 0，而 ddgiShift **照写差**。
+	// ① 门关臂（surfaceConsume = false）：surfaceParams 整枚为 0，而 rtgiGridShift **照写差**。
 	FrameDrawList gateOff;
 	{
 		auto t = probeTuning(true);
@@ -358,7 +358,7 @@ TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受
 		fillRtgiParams(gateOff, t, kOrigin, 1.0f, false);
 	}
 	CHECK(gateOff.sceneData.rtgiSurfaceParams == glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
-	CHECK(gateOff.sceneData.ddgiShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});  // 期望闭式手算
+	CHECK(gateOff.sceneData.rtgiGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});  // 期望闭式手算
 	// ② 门开臂（surfaceConsume = true）：两枚字段必须**逐位相等**（同一个差的两个投影；
 	// 任何一边自己减一次原点 / 少减一次，这一条就红——它钉的是"没有第二个真相源"）。
 	FrameDrawList gateOn;
@@ -368,11 +368,11 @@ TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受
 		t.rtOrigin = kRtOrigin;
 		fillRtgiParams(gateOn, t, kOrigin, 1.0f, false);
 	}
-	CHECK(gateOn.sceneData.ddgiShift.x == gateOn.sceneData.rtgiSurfaceParams.y);
-	CHECK(gateOn.sceneData.ddgiShift.y == gateOn.sceneData.rtgiSurfaceParams.z);
-	CHECK(gateOn.sceneData.ddgiShift.z == gateOn.sceneData.rtgiSurfaceParams.w);
-	CHECK(gateOn.sceneData.ddgiShift.w == 0.0f);  // 保留位恒 0（不是 -0，也不是脏值）
-	// ③ 债-187 形态的读数：rtOrigin = 0 而渲染原点非零 ⟹ ddgiShift **等于渲染原点本身**
+	CHECK(gateOn.sceneData.rtgiGridShift.x == gateOn.sceneData.rtgiSurfaceParams.y);
+	CHECK(gateOn.sceneData.rtgiGridShift.y == gateOn.sceneData.rtgiSurfaceParams.z);
+	CHECK(gateOn.sceneData.rtgiGridShift.z == gateOn.sceneData.rtgiSurfaceParams.w);
+	CHECK(gateOn.sceneData.rtgiGridShift.w == 0.0f);  // 保留位恒 0（不是 -0，也不是脏值）
+	// ③ 债-187 形态的读数：rtOrigin = 0 而渲染原点非零 ⟹ rtgiGridShift **等于渲染原点本身**
 	// （不是 0、也不是差）。装配层因此必须保证「门开时 rtOrigin 非零」，本条只钉住退化形态可观察。
 	FrameDrawList sentinel;
 	{
@@ -381,8 +381,8 @@ TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受
 		t.rtOrigin = glm::dvec3{0.0, 0.0, 0.0};
 		fillRtgiParams(sentinel, t, kOrigin, 1.0f, false);
 	}
-	CHECK(sentinel.sceneData.ddgiShift == glm::vec4{1.25f, 0.75f, -0.5f, 0.0f});
-	CHECK(sentinel.sceneData.ddgiShift != glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
+	CHECK(sentinel.sceneData.rtgiGridShift == glm::vec4{1.25f, 0.75f, -0.5f, 0.0f});
+	CHECK(sentinel.sceneData.rtgiGridShift != glm::vec4{0.0f, 0.0f, 0.0f, 0.0f});
 	// ④ 远工作点（变异④同族）：差是小量、先在 float 里做差会被吃光。
 	// 🔴 工作点必须选在 **float32 表示不了这个偏移**的地方，否则这条臂是摆设：
 	// 1e6 处 ulp = 2^-3 ≈ 0.125，1e6+0.5 精确可表示 ⟹ 「先在 float 里减」与「double 里减」
@@ -396,18 +396,15 @@ TEST_CASE("fillRtgiParams：ddgiShift = 渲染原点 − RT 原点，且**不受
 		fillRtgiParams(far, t,
 			glm::dvec3{10'000'000.5, 10'000'000.25, 9'999'999.5}, 1.0f, false);
 	}
-	CHECK(far.sceneData.ddgiShift == glm::vec4{0.5f, 0.25f, -0.5f, 0.0f});
-	// ⑤ 串位对照：ddgiShift 与 ddgiParams / ddgiTexels 互不侵犯（三条 DDGI 字段各写各的）。
+	CHECK(far.sceneData.rtgiGridShift == glm::vec4{0.5f, 0.25f, -0.5f, 0.0f});
+	// ⑤ 串位对照：rtgiGridShift 与两条布局占位互不侵犯（各写各的）。
 	auto t5 = probeTuning(true);
-	t5.ddgiConsume = true;
-	t5.ddgiTexels = glm::vec4{3.0f, 4.0f, 5.0f, 6.0f};
-	t5.ddgiBiases = glm::vec3{0.125f, 0.25f, 0.5f};
 	t5.rtOrigin = kRtOrigin;
 	FrameDrawList mix;
 	fillRtgiParams(mix, t5, kOrigin, 1.0f, false);
-	CHECK(mix.sceneData.ddgiParams == glm::vec4{1.0f, 0.125f, 0.25f, 0.5f});
-	CHECK(mix.sceneData.ddgiTexels == glm::vec4{3.0f, 4.0f, 5.0f, 6.0f});
-	CHECK(mix.sceneData.ddgiShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
+	CHECK(mix.sceneData.reservedGi0 == glm::vec4{0.0f});
+	CHECK(mix.sceneData.reservedGi1 == glm::vec4{0.0f});
+	CHECK(mix.sceneData.rtgiGridShift == glm::vec4{0.75f, 1.0f, -2.5f, 0.0f});
 }
 
 TEST_CASE("fillRtgiParams：finalParams.x = 标准 BRDF final 门（图事实），门关整枚写零（变异⑫）") {
@@ -492,10 +489,9 @@ TEST_CASE("RTGI 网格采样坐标：含两端点格点 → 3D 纹理纹素中�
 // ─── 写侧（序列化）：SceneFrameData 的九条 vec4 → scene data 尾区那 144 字节 ──────────────
 //
 // 🔴 这一整段是**事后补的**，因为它本来能挡住 M1-B 现场那颗雷，而它当时不存在：
-// `fillRtgiParams` 把 DDGI 三条写进了 `SceneFrameData`（本文件早就在测这一层，全绿），
+// `fillRtgiParams` 把三条字段写进了 `SceneFrameData`（本文件早就在测这一层，全绿），
 // 而 vkrenderer 把 `SceneFrameData` 拼成 `RtgiParamsBlock` 的**聚合初始化列表**停在旧的五条
-// ⟹ 没列出来的三条被**静默零初始化** ⟹ shader 读到 `ddgiParams.x = 0` ⟹ DDGI 分支一次都不进
-// ⟹ `gi_source="ddgi"` 与 `"sh9"` 的成片**逐位相同**，而 errors=0、VVL 0、反射 0 问题、
+// ⟹ 没列出来的三条被**静默零初始化** ⟹ shader 读到全零，而 errors=0、VVL 0、反射 0 问题、
 // 本文件上面全部用例绿。「填值对了、写字节漏了」这一段以前**没有任何判据**——(a) 钉的是布局，
 // (b)(c)(d) 钉的是填值，中间那一跳（结构体 → staging 字节）没人看。
 // 现在的写法是整块 memcpy（漏字段变成编译期 static_assert 红），本段钉的是它剩下的两半：
@@ -515,9 +511,9 @@ RtgiSentinels makeSentinels() {
 		glm::vec4{9.5f, 10.5f, 11.5f, 12.5f},   // extent
 		glm::vec4{13.5f, 14.5f, 15.5f, 16.5f},  // aoParams
 		glm::vec4{-17.5f, -18.5f, -19.5f, -20.5f},  // surfaceParams
-		glm::vec4{21.5f, 22.5f, 23.5f, 24.5f},  // ddgiParams
-		glm::vec4{8.0f, 6.0f, 16.0f, 14.0f},    // ddgiTexels
-		glm::vec4{-25.5f, -26.5f, -27.5f, 0.0f},  // ddgiShift（w 恒 0，与生产侧一致）
+		glm::vec4{21.5f, 22.5f, 23.5f, 24.5f},  // reservedGi0
+		glm::vec4{8.0f, 6.0f, 16.0f, 14.0f},    // reservedGi1
+		glm::vec4{-25.5f, -26.5f, -27.5f, 0.0f},  // rtgiGridShift（w 恒 0，与生产侧一致）
 		glm::vec4{27.5f, 28.5f, -29.5f, 30.5f},  // finalParams（哨兵写满四格：本条测的是落点，
 		                                          //   不是「生产侧 yzw 恒 0」——那是填值用例钉的）
 	}};
@@ -530,9 +526,9 @@ void fillSentinels(SceneFrameData& sd, const RtgiSentinels& s) {
 	sd.rtgiExtent = s.values[2];
 	sd.rtgiAoParams = s.values[3];
 	sd.rtgiSurfaceParams = s.values[4];
-	sd.ddgiParams = s.values[5];
-	sd.ddgiTexels = s.values[6];
-	sd.ddgiShift = s.values[7];
+	sd.reservedGi0 = s.values[5];
+	sd.reservedGi1 = s.values[6];
+	sd.rtgiGridShift = s.values[7];
 	sd.rtgiFinalParams = s.values[8];
 }
 
@@ -547,7 +543,7 @@ glm::vec4 readVec4At(const std::vector<std::byte>& staging, uint32_t byteOffset)
 
 TEST_CASE("writeRtgiRegion：九条各填不同哨兵 ⟹ 逐 16B 落点 + 区外不动（⑧⑨ 红点）") {
 	// 期望值出处 = scene.slang `RtgiParamsBlock` 的**声明序**（本文件上面那九条手抄偏移镜像
-	// 已经把序钉死：grid/origin/extent/aoParams/surfaceParams/ddgiParams/ddgiTexels/ddgiShift）。
+	// 已经把序钉死：grid/origin/extent/aoParams/surfaceParams/reservedGi0/reservedGi1/rtgiGridShift）。
 	const RtgiSentinels s = makeSentinels();
 	SceneFrameData sd;
 	fillSentinels(sd, s);
@@ -568,29 +564,28 @@ TEST_CASE("writeRtgiRegion：九条各填不同哨兵 ⟹ 逐 16B 落点 + 区�
 		staging.end(), [](const std::byte b) { return b == std::byte {0}; }));
 }
 
-TEST_CASE("🔴 回归锚：只写 ddgiParams（其余全零）⟹ 第 80..95 字节必须非零（⑩ = M1-B 那颗雷）") {
-	// 这一条把上面那条的通用判据**收窄成现场那次失效的形状**：门位在 ddgiParams.x，
-	// 它落在尾区的第 80 字节。旧写法（逐字段拼聚合初始化）漏列这一条时，
-	// 上面那条也会红，但红在"第 5 条对不上"这种一般形态；本条直接问"门位到没到 GPU"，
-	// 失败信息一眼指向 `gi_source` 静默失效。
+TEST_CASE("🔴 回归锚：只写 reservedGi0（其余全零）⟹ 第 80..95 字节必须非零（⑩ = M1-B 那颗雷）") {
+	// 这一条把上面那条的通用判据**收窄成现场那次失效的形状**：那条字段落在尾区的第 80 字节。
+	// 旧写法（逐字段拼聚合初始化）漏列这一条时，上面那条也会红，但红在"第 5 条对不上"这种
+	// 一般形态；本条直接问"那 16B 到没到 GPU"，失败信息一眼指向漏写字段。
 	SceneFrameData sd;
-	sd.ddgiParams = glm::vec4 {1.0f, 0.1f, 0.1f, 0.0f};  // x = 门（图事实 ddgiConsume）
+	sd.reservedGi0 = glm::vec4 {1.0f, 0.1f, 0.1f, 0.0f};
 	std::vector<std::byte> staging(kSceneDataBytes, std::byte {0});
 	writeRtgiRegion(staging, sd);
 
-	const glm::vec4 gate = readVec4At(staging, kSceneDataRtgiOffset + kSlangDdgiParamsFieldOffset);
-	CHECK(gate.x == 1.0f);  // 门到不了 shader ⟹ DDGI 分支一次都不进，两臂逐位相同
+	const glm::vec4 gate = readVec4At(staging, kSceneDataRtgiOffset + kSlangReservedGi0FieldOffset);
+	CHECK(gate.x == 1.0f);  // 落点错了 = 写侧漏字段，shader 读到的全零无法区分于合法态
 	CHECK(gate.y == 0.1f);
 	CHECK(gate.z == 0.1f);
 	// 反向半边：其余八条此刻必须仍是 0（整块拷贝若把源指针算错到隔壁字段，这里先红）
 	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangGridFieldOffset) == glm::vec4 {0.0f});
 	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangSurfaceParamsFieldOffset)
 		== glm::vec4 {0.0f});
-	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangDdgiTexelsFieldOffset)
+	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangReservedGi1FieldOffset)
 		== glm::vec4 {0.0f});
-	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangDdgiShiftFieldOffset)
+	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangRtgiGridShiftFieldOffset)
 		== glm::vec4 {0.0f});
-	// 第九条（标准 BRDF final 门）也在「其余」里：它落在 ddgiShift 之后紧邻的 16B，
+	// 第九条（标准 BRDF final 门）也在「其余」里：它落在 rtgiGridShift 之后紧邻的 16B，
 	// 源指针算偏一格正好写进它——本条就是那格的哨兵。
 	CHECK(readVec4At(staging, kSceneDataRtgiOffset + kSlangFinalParamsFieldOffset)
 		== glm::vec4 {0.0f});

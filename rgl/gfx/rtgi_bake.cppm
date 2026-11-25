@@ -27,7 +27,11 @@ export import :mask;
  * 交付：一张 `resX×resY×resZ` 的三维探针网格，每探针 9 个 **radiance 投影系数**（SH9，基函数
  * = `shaders/sh9.slang`，与 `scene.slang::irradianceSH` / `env_sh.cppm::shBasis` 同一约定——
  * 决定 A），由 ray query 追 TLAS 烘出，落盘供 `imgqa rtgi-grid` 闭式对拍。
- * 🔴 **消费者一个都没有**：不接光照、不改任何 frag、不动渲染图（§4.2 + §1.11.1）。
+ * 🔴 **它不逐帧、不进渲染图，但并非零消费者**：烘出的 9 枚 SH9 3D 图由
+ * `Resources::installRtgiGridImages` 装进 `light.frag` 的 GI 采样槽（binding 36..44），
+ * 是 GI 的**共享 provider**：`gi = baked` 直接消费它，`gi = realtime` 把它当
+ * `rtgi_history_fix` 的先验。两条路径共用同一份 bake，切换不重烘、不重启
+ * （见 `docs/渲染图装饰层级_讨论稿.md` §4.13.3）。
  *
  * ## 为什么不是"图外第 5 个逐帧客户"（§1.11.1 的红字，别读漂）
  *
@@ -377,7 +381,7 @@ export inline constexpr glm::vec3 kSkyLumaCoeffs{0.2126f, 0.7152f, 0.0722f};
 export inline constexpr float kSkyNeeMinFluxFraction = 0.10f;
 
 /**
- * 实时 trace（`rtgi_trace` 计算 pass）与 **DDGI trace**（`ddgi_trace`）需要的**烘焙已持有**的
+ * 实时 trace（`rtgi_trace` 计算 pass）需要的**烘焙已持有**的
  * 描述符堆槽（M1-C 起从四枚扩到五枚 + 一枚计数，见 `instances` / `instanceCount` 的声明注释）。
  *
  * 🔴 这四枚槽的**归属是烘焙**：TLAS 是 `RtAssembly` 建的、烘焙领了它的 AS 描述符槽
@@ -435,9 +439,8 @@ export struct RtgiTraceSlots {
 	RtgiSkyNeeSelection skyNee;
 	/**
 	 * 实例几何表（`RtgiProbeGridInstance`，storage buffer，烘焙 slotSpecs[11]）——M1-C 加。
-	 * 为什么 DDGI 的 trace 需要它而实时链 `rtgi_trace` 不需要：后者只要颜色（常数发射面），
-	 * 而 DDGI M1-C 要算**命中点的几何法向**（直接光的 `N·L` 与阴影射线的起点抬升都要它），
-	 * 顶点池的 BDA/步长只在这张表里。同 `colors` 一条理由：不另建第二份表。
+	 * 实时链 `rtgi_trace` 用它算**命中点的几何法向**（阴影射线起点抬升要它），顶点池的
+	 * BDA/步长只在这张表里。同 `colors` 一条理由：不另建第二份表。
 	 */
 	uint32_t instances = 0;
 	/**

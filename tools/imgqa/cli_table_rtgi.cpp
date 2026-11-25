@@ -166,7 +166,7 @@ std::vector<const char*> rtgiMotionHelp()
                 "粉饰）：平台窗退化 / 过渡过浅（平台差 < 12 LSB）/ 过零点不唯一 / **触量化端点**（8-bit "
                 "交付链上平台中位数 ≤ 0 是压黑、≥ 254 是削顶，而平台差正是 10–90% 的分母，那种分母算出来"
                 "的宽度是假数）。⚠ **数据源是 PNG 字节域，不是线性 raw**：`/readback` 只认引擎侧常量名单 "
-                "`kRawReadbackCandidates`（ao / gbuffer_position / gbuffer_normal + 条件 ddgi_irradiance），"
+                "`kRawReadbackCandidates`（ao / gbuffer_position / gbuffer_normal），"
                 "`rtgi_diffuse_full` 不在名单里，且 raw 通路一次一帧、与 `/shotburst` 抢同一个回读槽——本"
                 "量具的复现性全押在绝对帧锚连拍上，逐帧发 `/readback` 等于换一条采集时序去对一张锚点表；"
                 "补 raw 要改引擎与 RPC 协议，不在「只做工具」这一轮。sRGB 编码单调 ⟹ 过零**次序**不变但"

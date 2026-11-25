@@ -618,60 +618,6 @@ std::expected<RtgiHistoryTarget, Error> ensureRtgiDiHistorySlot(
 	return ensureRtgiHistoryTarget(rtCache, attName, renderExtent, format);
 }
 
-// ── DDGI（M1-B）────────────────────────────────────────────────────────────────────────────
-//
-// 与上面 rtgi 那族的**唯一**结构差别 = extent 由体积派生（独立档，不跟随渲染网格），
-// 因此这两个函数收的是各图自己的 extent，而不是 renderExtent + scale。
-// 规格复用 `rtgiStorageSpec`：「compute 写的图」这条规格与尺寸来源无关，两处各写一份规格
-// 才是漂移的入口（`checkSpec` 项数对账那条红线的成因就是两份规格）。
-
-/**
- * ensureDdgiStorageSlot 定义（契约见 render_graph.cppm 接口注释：门关退 1×1 占位、
- * 规格复用 `rtgiStorageSpec`、storage 槽在关档填 0）。
- */
-std::expected<RtgiStorageTarget, Error> ensureDdgiStorageSlot(
-		RenderTargetCache& rtCache, std::string_view attName, std::string_view fallbackName,
-		vk::Extent2D extent, std::string_view formatName, bool enabled) {
-	const vk::Format format = resolveRgFormat(std::string{formatName}, vk::Format::eUndefined);
-	if (!enabled) {
-		// 门关 fallback：1×1，只为让恒声明的 binding 有一枚合法描述符（门位 0 一次都不读）。
-		const std::string name{fallbackName};
-		auto rt = rtCache.ensure(name, vk::Extent2D{1u, 1u}, format);
-		if (!rt)
-			return std::unexpected(std::move(rt).error());
-		auto slot = rtCache.heapSlot(name);
-		if (!slot)
-			return std::unexpected(Error{ErrorCode::Unknown,
-				fmt::format("{} RT has no sample descriptor slot", fallbackName)});
-		if (auto* logger = RLLogger::getInstance())
-			logger->info("ddgi {} fallback: 1x1 {} slot {}（rtgi.gi_source = sh9，消费者 binding 的占位）",
-				fallbackName, formatName, *slot);
-		// storage 槽填 0：占位图没有任何 compute 写者。
-		return RtgiStorageTarget{*slot, 0u, (*rt)->generation};
-	}
-	const std::string name{attName};
-	auto target = ensureRtgiStorageTarget(rtCache, name, extent, format);
-	if (!target)
-		return target;
-	if (auto* logger = RLLogger::getInstance())
-		logger->info("ddgi {} ({}): {}x{} sample slot {} / storage slot {}", attName, formatName,
-			extent.width, extent.height, target->sampled, target->storage);
-	return target;
-}
-
-/**
- * ensureDdgiHistorySlot 定义（契约见 render_graph.cppm 接口注释）。本函数只是
- * `ensureRtgiHistoryTarget` 的**格式名解析**薄壳：两条历史附件的规格逐字相同（默认 sampled 档、
- * 无 storage），差别只在 extent 由体积派生。独立成一条是为了让 DDGI 的调用点不自己去
- * `resolveRgFormat`（那会把「格式名 → vk::Format」这件事散到第二个模块）。
- */
-std::expected<RtgiHistoryTarget, Error> ensureDdgiHistorySlot(
-		RenderTargetCache& rtCache, std::string_view attName, vk::Extent2D extent,
-		std::string_view formatName) {
-	const vk::Format format = resolveRgFormat(std::string{formatName}, vk::Format::eUndefined);
-	return ensureRtgiHistoryTarget(rtCache, attName, extent, format);
-}
-
 /**
  * Phase 11 批 11.2（接口注释见 render_graph.cppm ensureShadowMapSlot）：阴影图 RT + 采样堆槽。
  * 尺寸 = 2·mapSize（候逇 4 级 2×2 图集；当前 kActiveShadowCascades=1 时也只用左上那一块，

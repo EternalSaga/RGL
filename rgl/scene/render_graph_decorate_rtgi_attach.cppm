@@ -208,13 +208,13 @@ void appendRestirAttachments(RgGraphDesc& desc, bool spatial) {
  *               （结构性旁路，不是"落了但没人写"）。
  *               🔴 实验臂**不读**它：`restir_init` 自己沿半球追射线查天空表，没有"signal 的
  *               NEE 版本"这个中间量，所以两门同时开在图上是接不起来的 —— 那条互斥的判点在
- *               `decorateRtgiTraceOrThrow`（本装饰器不读配置，第二个读配置的地方 = 两条路径
+ *               `planRtgiTrace`（本装饰器不读配置，plan 输入是第二个读门的地方 = 两条路径
  *               可以各自认为该自己上）。
  * @param restir 门 `rtgi.restir`：true = 装实验臂那三张 reservoir 附件，**不**装对照臂的五张。
  * @param nrdShape 门 `rtgi.nrd_shape`：true 且 `restir` = 多装 NRD 形状尾那一整批附件（条数与格式
  *                 全在那两张表里，本文件不抄数字——抄一次漂一次；P1 加 `rtgi_hitdist` 时表涨了一行，
  *                 这里一个字没动）。🔴 判点是 `restir && nrdShape` 而**不是** `nrdShape` 单独：本门
- *                 蕴含 `restir`（判点在 `decorateRtgiTraceOrThrow`，不满足即拒启动），但装饰器
+ *                 蕴含 `restir`（判点在 `computeFeatureActivation`，不满足即拒启动），但装饰器
  *                 **不依赖它没漏判**——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条
  *                 分支根本不读 skyNee）。规格与「门关不申报」的理由 → `:decorate_rtgi_nrd` 的
  *                 `appendRtgiNrdAttachments`。
@@ -281,7 +281,7 @@ void appendRtgiAttachments(RgGraphDesc& desc, bool skyNee, bool restir, bool spa
 	// 规格与「门关不申报」这条判据的逐条理由住在 `:decorate_rtgi_nrd` 的
 	// `appendRtgiNrdAttachments` 与 `kRtgiNrd*Name` 那族常量的声明处，本处只留折点。
 	// 🔴 判点是 `restir && nrdShape` 而**不是** `nrdShape` 单独：本门蕴含 `restir`
-	// （判点在 `decorateRtgiTraceOrThrow`，不满足即拒启动），但装饰器**不依赖它没漏判**
+	// （判点在 `computeFeatureActivation`，不满足即拒启动），但装饰器**不依赖它没漏判**
 	// ——与 `skyNee && !restir` 那条同一条纪律（`if (restir)` 那条分支根本不读 skyNee）。
 	if (restir && nrdShape)
 		appendRtgiNrdAttachments(desc, splitTail);

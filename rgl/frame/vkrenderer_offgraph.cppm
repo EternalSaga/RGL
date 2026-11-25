@@ -30,7 +30,7 @@ import rllogger;
 import vk_swapchain;     // izbPreFrame 按渲染 extent 重建 mask（批 14.3）
 import vk_resources;
 import frame_session;    // B2-4③′ 债-124：kFramesInFlight（RT 退役 due 帧计算）
-import shadow_config;    // shadowConfig() / shadowFormPlan()（IZB 与 EVSSM 两扇图外门，批 N6b）
+import shadow_config;    // shadowConfig() / activeShadowFormPlan()（IZB 与 EVSSM 两扇图外门，批 N6b）
 import profiler;         // zone（IZB / EVSSM 帧首段观测）
 import frame_draw_list;  // segmentSpan（mask 重放段名 → draw 序列）
 import scene_context;    // shadowDrawSource（段名单一来源，批 11.3-1d）
@@ -43,6 +43,7 @@ import fsr_upscaler;
 import meshlet_cull_service;  // ★1-a2-i：逐簇视锥剔除（帧首图外 compute）
 import rt_assembly;            // RTGI 逐帧 refit：updateTlasInstances / recordTlasBuild
 import offgraph_sync;    // C1：首帧一次性读 skinned 三条边的实发次数（帧末对账的可观测读数）
+import offgraph_contract;  // S4a：五个申报名常量的唯一主人（本分区的 offGraphEnter 调用点）
 import pass_vocabulary;  // kTonemapState（批 14.5 FSR 认 tonemap pass）
 import taa_jitter;        // contentShiftPx（批 14.5 第七批：申报给 FSR 的是内容位移，非投影注入量）
 
@@ -80,7 +81,7 @@ void Renderer::izbPreFrame() {
 	++izbFrameNo;
 	// ⚠ 构造判据**只有** `consumeIzbMask`（= configs/shadow.lua 的 `izb`），刻意不掺
 	// drawAtlas：mask 每帧无条件清零是债-32 的收口，掺第二个判据就把它拆了。
-	if (!shadowFormPlan(shadowConfig()).consumeIzbMask)
+	if (!activeShadowFormPlan().consumeIzbMask)
 		return;
 	const bool deferred = graphHasDeferredLight(renderGraph.passes);
 	// 深度按 **kind** 查（IZB 要的是「那张深度附件」，与它叫什么无关）——与 FSR 的按名查
@@ -225,7 +226,7 @@ void Renderer::evssmPreFrame() {
 	// N6b：判据收成形态决策表一项（= 旧 `shadow_evssm && shadow_pass`，等价性见
 	// shadowFormPlan 的注释）。**注意不要把 buildEvssmMoments 换成 drawAtlas**：
 	// mode==pcss 时图集照画但不建矩图。
-	if (evssmShadow || !shadowFormPlan(shadowConfig()).buildEvssmMoments)
+	if (evssmShadow || !activeShadowFormPlan().buildEvssmMoments)
 		return;
 	// 非 deferred 组合由 gate_lint 启动期 error（规则按门名 `mode` 的 evssm 档登记，
 	// 2026-10-02 从这里的 warn-once 迁走——不走到这一帧就永远不喊的病灶收口）；

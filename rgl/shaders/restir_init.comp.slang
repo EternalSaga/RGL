@@ -39,7 +39,7 @@
 // ## 比 trace 多要的一件事：命中点的**世界法向**
 //
 // trace 只用 baseColor（它不需要法向），而 reservoir 要存次级表面法向（第 2 段按它算 target PDF）。
-// 取法走 `rtgi_hit.slang::rtgiHitNormal`（从 `ddgi_trace` 抽出的共享实现，**不是**再抄一份——
+// 取法走 `rtgi_hit.slang::rtgiHitNormal`（共享实现，**不是**再抄一份——
 // 那份的符号与 o2w 线性部分两个自由度错了都不报错，理由逐字在那个字模块文件头）。
 //
 // ## 确定性（判据的前提）
@@ -63,7 +63,7 @@
 //  13 = gbuffer_albedo                14 = gbuffer_metalrough
 //  15 = RW surface material —— `(albedo.rgb, 12+12 bit packed metallic/roughness)`，无效写 -1
 //  22 = `scene.slang` 的 `sceneHeader`（worldFromDepth 吃它的 skyInvVP）
-//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `rtgiGridShift.xyz`，债-210）
 //
 // 🔴 **13/14 是规格 target 的材质来源**（2026-11-11 这一刀加的）。为什么本 pass **必须**读材质
 // 而不能只让 resolve 读：target 是**选择权重**，"哪个候选值得留下"这件事就发生在 init 把 K 个
@@ -74,7 +74,7 @@
 
 import rtgi_probe_grid;  // RtgiProbeGridColor / RtgiSkyBaseFace / RtgiSkyCell / RtgiProbeGridInstance / skyCellOf / kSkyLocateMiss
 import rtgi_hemi;        // cosineHemiDir / hashU / u01（与 rtgi_trace **同一份**方向序列）
-import rtgi_hit;         // rtgiHitNormal（命中几何法向，与 ddgi_trace 同一份实现）
+import rtgi_hit;         // rtgiHitNormal（命中几何法向，共享实现）
 import restir_gi;        // RestirGiStream（Push / PushNormalized / Close）+ 存储契约 + BRDF/target
 import rtgi_units;       // cosToSolidAnglePdf（π 的唯一出处；本文件不许出现 π 字面量）
 import scene;            // worldFromDepth（binding 22 头区）+ octDecode（G-buffer 法向解码单一来源）

@@ -535,8 +535,7 @@ export RgPassDesc rtgiNrdUnpackPassDesc(bool splitTail) {
  * 两端各自的格式解释那 16 位——所以下面那条「每条 commit 源/目的同格式」的 static_assert 是这条
  * 错位唯一的机器判据（len 与 hist2 分属 signal / moment 两档，一错就红）。
  *
- * 🔴 **blit 档不进 pass 词表**（与 `rtgi_commit` / `rtgi_commit2` / `restir_commit*` /
- * `ddgi_commit_*` 同一条纪律）：词表管的是 compute/draw 的 state 名，blit 不查它。
+ * 🔴 **blit 档不进 pass 词表**（与 `rtgi_commit` / `rtgi_commit2` / `restir_commit*` 同一条纪律）：词表管的是 compute/draw 的 state 名，blit 不查它。
  */
 constexpr std::array<RgHistoryCommit, 5> kRtgiNrdCommits{{
 	{kRtgiNrdCommitPassName, rtgiNrdRecursionOutName(), kRtgiNrdHistName},

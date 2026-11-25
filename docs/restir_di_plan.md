@@ -215,7 +215,7 @@ initial sampling → temporal（**无**沸腾过滤：合并产物直接写盘�
 - 🔴 **没有 reservoir / temporal / spatial / pairwise MIS**（Stage 3b）；`rtgi_di_out` 本刀
   **没有任何消费者**，不写 `rtgi_fixed` / GI 附件。
 - 依赖与拒绝：`rtgi.di=true` 必须 `rtgi.enabled=true`（TLAS 由它建）且图里有 deferred light +
-  完整 G-buffer 契约；不满足 = 拒启动并点名（`decorateRtgiDiOrThrow`），不静默回落。
+  完整 G-buffer 契约；不满足 = 拒启动并点名（`computeFeatureActivation`），不静默回落。
 - 门关 = 装饰器不调 ⟹ 附件/pass 不落图；节点体构造首行早退 ⟹ 零分配/零 shader object。
 - 验收：`just test` 的图声明用例（插入位置/输入 4 条/格式/scale/跳过条件两态、`expectCompileOk`）
   + 源树契约（灯采样契约/RIS/TLAS/直出，反向禁止 reservoir/GI 附件）+ 门开 shot 非全零 +

@@ -280,7 +280,7 @@ TEST_CASE("raw_image: debug 白名单十五枚与图侧附件名常量/契约表
 	// 反向：白名单外必须认不出来（含固定三项与"图里真有但落盘侧不认识"的名字）
 	for (const std::string_view name : {std::string_view{"ao"},
 		 std::string_view{"gbuffer_position"}, std::string_view{"gbuffer_normal"},
-		 std::string_view{"ddgi_irradiance"}, std::string_view{"swapchain"},
+		 std::string_view{"probe_irradiance"}, std::string_view{"swapchain"},
 		 std::string_view{"scene_hdr"}, std::string_view{"rtgi_fixed_full"},
 		 std::string_view{"RTGI_FIXED"}, std::string_view{}}) {
 		CHECK_FALSE(RGL::isRawReadbackOptionalAttachment(name));
@@ -342,14 +342,12 @@ TEST_CASE("raw_image: debug 附件的 PNG 映射档逐枚点名（含白名单�
 		 "rtgi_nrd_accum2", "rtgi_fixed_variance", "velocity"})
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kFloatRadianceLog,
 			"这枚是浮点面，不该走字节直存档：" << name);
-	// 🔴 白名单**外**也是答案的一种：固定三项 + 条件追加项必须走那条从没变过的交付外观档。
+	// 🔴 白名单**外**也是答案的一种：固定三项必须走那条从没变过的交付外观档。
 	//   （`ao` = `r8_unorm`、`gbuffer_position`/`gbuffer_normal` 是 G-buffer 几何两枚：
 	//    它们的 PNG 是 `imgqa readback` J2 的对拍对象，落进任何一档 debug 映射都是拆判据。）
 	for (const auto name : RGL::kRawReadbackAttachments)
 		CHECK_MESSAGE(RGL::rawReadbackPngMapping(name) == RawPngMapping::kDeliveryAppearance,
 			"固定三项被送进 debug 映射档了（这就是实机 500 的那条路）：" << name);
-	CHECK(RGL::rawReadbackPngMapping(RGL::kRawReadbackDdgiAttachment)
-		== RawPngMapping::kDeliveryAppearance);
 	// 🔴 覆盖性（不写死枚数比对，写"名单里每一枚都出现在上面两组的并集里"）：
 	//   加了成员忘了归档 = 它会落到函数末尾的默认档，而默认档也在这两组里 ⟹ 这条要吃的
 	//   是"点名清单与名单**条数相等**"，否则默认值把漏档藏起来。
@@ -385,12 +383,12 @@ TEST_CASE("raw_image: 点名的 debug 附件只追加在末尾（前三项下标
 	const auto merged = RGL::mergeRawReadbackCandidates(requested);
 	REQUIRE(merged.has_value());
 	REQUIRE(merged->size() == RGL::kRawReadbackCandidates.size() + 2);
-	// 前三项（含条件追加项）逐字在前，顺序 = 候选名单
+	// 固定三项逐字在前，顺序 = 候选名单
 	for (std::size_t i = 0; i < RGL::kRawReadbackCandidates.size(); ++i)
 		CHECK((*merged)[i] == RGL::kRawReadbackCandidates[i]);
 	// 追加段 = 点名顺序（不是字典序、不是图里顺序：客户端按自己点的顺序读回包）
-	CHECK((*merged)[4] == "rtgi_diffuse_full");
-	CHECK((*merged)[5] == "rtgi_fixed");
+	CHECK((*merged)[3] == "rtgi_diffuse_full");
+	CHECK((*merged)[4] == "rtgi_fixed");
 	// 反向半边：把同一个名字点两次必须拒，而不是产出两份同名 .bin（后者覆盖前者）
 	const std::array<std::string_view, 2> dup{"rtgi_fixed", "rtgi_fixed"};
 	const auto bad = RGL::mergeRawReadbackCandidates(dup);

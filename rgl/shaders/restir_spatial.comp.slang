@@ -144,7 +144,7 @@
 //     ⚠ 12 号此前**空着**（邻居表的号是上一刀指定的 13，描述符按**变量名**烘，号不连续不报错）；
 //       2026-11-11 这一刀把 metalrough 放进那个空号，**没有**改邻居表的 13。
 //       改号要连 `tests/test_compute_bindings.cppm` 的 `want` 表一起改。
-//  22 / 35 = sceneHeader / rtgiParams（`sceneToRtSpace` 的 ddgiShift，债-210；Basic 不追射线，
+//  22 / 35 = sceneHeader / rtgiParams（`sceneToRtSpace` 的 rtgiGridShift，债-210；Basic 不追射线，
 //            但 Jacobian / target 仍要把渲染空间接收面搬到样本所在的 RT 空间）。
 //
 // ⚠ 输入是 temporal 的输出而**不是** init 的：本段合并的是"已经过时域复用"的那一份候选，

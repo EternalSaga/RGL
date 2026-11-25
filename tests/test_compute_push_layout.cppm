@@ -260,7 +260,7 @@ TEST_CASE("compute push struct 名单：sizeof 与逐字段 offsetof（期望值
 	CHECK(offsetof(RtGtProbeDirectPush, tMax) == 20);
 }
 
-TEST_CASE("数量锚点：生成物里恰好 37 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
+TEST_CASE("数量锚点：生成物里恰好 33 个 struct（漏登记一枚 shader / 漏一枚 push 契约都红）") {
 	// 🔴 先钉"读到了真文件"，再钉总数——空文本上的 count==8 是假绿，而"文件读不到"恰恰是
 	// 路径写错、生成物被删这类真事故的样子。
 	const std::string text = readProduct();
@@ -278,21 +278,15 @@ TEST_CASE("数量锚点：生成物里恰好 37 个 struct（漏登记一枚 sha
 	//  第 19 枚 = rtgi_atrous.comp.slang 的 RtgiAtrousPush（实时链去噪第一刀，à-trous 三轮共用），
 	//  第 20 枚 = rtgi_upsample.comp.slang 的 RtgiUpsamplePush（实时链全分辨率联合双边上采样），
 	//  第 21 枚 = rtgi_history_fix.comp.slang 的 RtgiHistoryFixPush（实时链探针先验），
-	//  第 22/23/24 枚 = ddgi_trace / ddgi_blend_irradiance / ddgi_blend_distance 三枚
-	//  （DDGI M1-B 的三条图内 compute pass；旋转四元数与 hysteresis 等调参全部经 push 流入，
-	//   shader 里不写死 —— 所以这三枚的布局 assert 就是「CPU 常量真的进了 GPU」的唯一编译期守卫）。
-	//  第 25 枚 = ddgi_relocate.comp.slang 的 DdgiRelocatePush（DDGI M3 启动期 relocation；
-	//   🔴 它不在图里，但 push 的**布局风险一模一样**——体积中心/spacing/counts 十三格全是
-	//   同宽标量，串一位就是「探针按错的网格挪」，而画面只会表现为「relocation 没效果」）。
-	//  第 26 枚 = rtgi_skynee.comp.slang 的 RtgiSkyNeePush（sky 亮单元显式采样；十三格里
+	//  第 22 枚 = rtgi_skynee.comp.slang 的 RtgiSkyNeePush（sky 亮单元显式采样；十三格里
 	//   方向三分量与辐亮度三分量**同宽且相邻**，串一位 = 拿辐亮度当方向归一化）。
-	//  第 27 枚 = restir_init.comp.slang 的 RestirInitPush（ReSTIR GI 第 1 段建 reservoir；九格里
+	//  第 23 枚 = restir_init.comp.slang 的 RestirInitPush（ReSTIR GI 第 1 段建 reservoir；九格里
 	//   `frameIndex`/尺寸四枚/`tMax`/两枚天空表形状/`instanceCount` —— 尺寸与 tMax **同宽相邻**，
 	//   串一位 = 拿像素数当米用，症状是"GI 只在画面一部分有效"）。
-	//  第 28 枚 = restir_resolve.comp.slang 的 RestirResolvePush（final shading；第 5 刀起 13 格 + 2026-11-11 splitSpecular = 14 格：
+	//  第 24 枚 = restir_resolve.comp.slang 的 RestirResolvePush（final shading；第 5 刀起 13 格 + 2026-11-11 splitSpecular = 14 格：
 	//   四枚尺寸 + tMax + A 格七格。前四格与加长之前逐字同偏移（`sunEnabled=0` 时算术逐位相同
 	//   的全部依据），后九格与 `RtgiSkyNeePush` 逐格同偏移（同一个划分的两个消费者）。
-	//  第 29 枚 = restir_temporal.comp.slang 的 RestirTemporalPush（ReSTIR GI 第 2 段时域复用；
+	//  第 25 枚 = restir_temporal.comp.slang 的 RestirTemporalPush（ReSTIR GI 第 2 段时域复用；
 	//   前六格与 `RtgiTemporalPush` **同序同义**（帧号/四枚尺寸/historyValid），末两格是本臂独有：
 	//   `tMax`（天空样本可见性射线的远界）+ `historyWindow`（时域窗长），共 8 格 = 32B。
 	//   ⚠ 原本末尾还有沸腾过滤两格（`boilingEnabled`/`boilingStrength`，40B）——2026-11-13 随
@@ -301,7 +295,7 @@ TEST_CASE("数量锚点：生成物里恰好 37 个 struct（漏登记一枚 sha
 	//   串一位 = 把 1 当 1.4e-45 用（历史永远"有效"）或把 1000.0f 的位模式当 uint 用（窗长
 	//   天文数字），两种都不报错。下面那组逐字段 offsetof 与「与 RtgiTemporalPush 前六格同偏移」
 	//   的交叉断言是它的守卫）。
-	//  第 30 枚 = restir_spatial.comp.slang 的 RestirSpatialPush（ReSTIR GI 第 3 段同帧空间
+	//  第 26 枚 = restir_spatial.comp.slang 的 RestirSpatialPush（ReSTIR GI 第 3 段同帧空间
 	//   重采样；八格 = 帧号/四枚尺寸/tMax + 邻居图案两格）。🔴 它比 `RestirTemporalPush` **少一格
 	//   `historyValid`**（本段没有跨帧状态），于是 `tMax` 的偏移从 24 变成 20 —— 而两枚 struct
 	//   的前五格**同名同序**。照抄 temporal 的构造体 = 把 tMax 写到 24 号偏移、
@@ -314,7 +308,7 @@ TEST_CASE("数量锚点：生成物里恰好 37 个 struct（漏登记一枚 sha
 	//   本枚到这里与 temporal **同偏移、不同名、且两对都不同型**（那边 @24 是 `tMax`(float)、
 	//   @28 是 `historyWindow`(uint)）——照抄填不过编译，而"两枚到这里已经分家"由下面那组
 	//   交叉断言钉住。
-	//  第 31/33 枚 = rtgi_nrd_pack / rtgi_nrd_temporal / rtgi_nrd_unpack 的三枚 push
+	//  第 27/29 枚 = rtgi_nrd_pack / rtgi_nrd_temporal / rtgi_nrd_unpack 的三枚 push
 	//   （NRD 形状去噪尾；各四格、各 16B）。第二刀起**三枚不再同形**：
 	//   · pack 的 @8/@12 从 pad0/pad1 **换名成 fullW/fullH**（本 pass 要读全分辨率 G-buffer，
 	//     「按哪张图 dispatch」与「G-buffer 有多大」是两件事）；
@@ -326,28 +320,28 @@ TEST_CASE("数量锚点：生成物里恰好 37 个 struct（漏登记一枚 sha
 	//   offsetof 的用例就是这三把锁。
 	// ⚠ 序号注：原第 34/35 枚是 vendor 真 NRD 尾的 adapter / external_unpack 两枚 push，
 	//   该路径 2026-11-20 已删除（`just reflect` 后生成物少两枚），下面序号相应前移两格。
-	// 第 34 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
-	// 四格全 uint；第 37 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush
+	// 第 30 枚 = rtgi_di_initial.comp.slang 的 RtgiDiInitialPush（ReSTIR DI Stage 4b）：
+	// 四格全 uint；第 33 枚 = rtgi_di_temporal.comp.slang 的 RtgiDiTemporalPush
 	// （fullW/fullH/frameIndex/maxHistoryLength/historyValid —— @12 与 initial 的 maxLights
 	// 同格不同义，@16 是换代判据的布尔；⚠ 原本末尾还有三格，都已随各自的机制删除：
 	// 沸腾过滤两格（2026-11-13）与 Stage 4c-3a 追加的 `enablePermutationSampling`
 	// （2026-11-14：字段从来没有消费者 ⟹ 反向锚点在 `tests/test_restir_gi.cppm`，
-	// shader / 节点体 / 生成物三处都不许再出现这个名字）。32B → 24B → **20B**）；第 36 枚 =
+	// shader / 节点体 / 生成物三处都不许再出现这个名字）。32B → 24B → **20B**）；第 32 枚 =
 	// rtgi_di_spatial.comp.slang 的
 	// RtgiDiSpatialPush（fullW/fullH/frameIndex/neighborCount + **float neighborRadius** 在 @16
 	// + **biasCorrectionMode** 在 @20 —— 与 temporal 的 @12/@16 同格不同义，串一位 = 半径恒 0 /
 	// mode 恒 Basic；24B）。⚠ 2026-11-13 删掉 disocclusion boost / discountNaiveSamples 三条
 	// 字段后**布局真的变了**：biasCorrectionMode 从 @32 前移到 @20，尺寸 36B → 24B（生成物的
-	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 37 枚 =
+	// static_assert 跟着 `just reflect` 走；这里只记"为什么"）。第 33 枚 =
 	// rtgi_di_final.comp.slang 的 RtgiDiFinalPush（fullW/fullH 两格；8B）。⚠ 2026-11-13
 	// 删掉 `enableVisibilityShortcut` 一格后 12B → 8B（生成物的 static_assert 跟着
 	// `just reflect` 走；这里只记"为什么"）。
 	// "少登记/漏编译"会让节点体按名查不到 push 布局。
 	// 变异红线 ②：那条名单少一行 → 这里少一 → 红。
-	CHECK(countOccurrences(text, "export struct ") == 37);
+	CHECK(countOccurrences(text, "export struct ") == 33);
 	// 每个 struct 都得带尺寸 assert（模板按 size>0 才发；一条 size 静默变 0 = 那一枚的布局
 	// 从此没有编译期守卫，而总数仍是 10）。
-	CHECK(countOccurrences(text, "static_assert(sizeof(") == 37);
+	CHECK(countOccurrences(text, "static_assert(sizeof(") == 33);
 }
 
 TEST_CASE("RtgiAtrousPush 布局：末格之后零 padding，step 在第 5 格（与 trace/temporal 的第 6 格分家）") {

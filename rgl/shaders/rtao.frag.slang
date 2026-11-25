@@ -48,7 +48,7 @@
 //       号与来源都在 `scene.slang` 里，本文件不抄偏移；C++ 侧 `fillSceneRegionSlots` 恒带
 //       binding 31 的堆槽，SPV 不声明时由批 M 过滤自动裁掉（本文件声明了它，故真占一条）。
 //       ⚠ 借的是 SSR 那**颗球**，不是 SSR 的任何调参系数（`ssr` 块的旋钮一个都不读）。
-//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）。
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `rtgiGridShift.xyz`，债-210）。
 //       C++ 侧 `fillSceneRegionSlots` 恒带 binding 35 的堆槽，批 M 按 SPV 真声明保留。
 //
 // 🔴 6 号是本通道对图的一处**依赖**：`ao` pass 原先只声明 depth 输入，rtao 通道要多一条

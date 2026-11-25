@@ -18,11 +18,12 @@ import restir_window;       // RestirHistoryLive（债-215 运动自适应窗的
 import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferSlotsAndLightEntry / assembleBackEnd 入参）
 import vulkan_window;       // SDLWindow
 import render_graph;        // CompiledRenderGraph
+import render_graph_features;  // RgCapability（compileGraphOrThrow 的能力快照入参）
+import offgraph_contract;  // RgOffGraphWorkDecl（CompiledGraphResult 带出的特性图外申报）
 import vk_device;           // DeviceContext
 import rlvk;               // vk::raii::PhysicalDevice（checkMeshletDeviceFit 入参）
 import vk_swapchain;        // Swapchain
-import vk_resources;        // Resources / DdgiConsumerSlots（binding 53/54/55 三枚消费者堆槽）
-import ddgi_volume;         // DdgiVolumeDesc（assembleBackEnd 的 DDGI 体积参数，rlbase 纯值类型）
+import vk_resources;        // Resources
 import scene_data;          // SceneDataService（架构债务续账步骤 1）
 import sampler_library;    // SamplerLibrary（架构债务续账步骤 4a/4b）
 import environment;        // Environment（架构债务续账步骤 3）
@@ -47,7 +48,7 @@ import meshlet_cull_service;  // MeshletCullService（★1-a2-i 逐簇剔除的 
 import meshlet_shadow_args;   // MeshletShadowArgsService（★M-1a 真 MDI 行表的 GPU 载体，装配层持有）
 import vk_indirect_commands;  // DgcCommands / DgcStaticCommands
 import compute_registry;       // ComputeRegistry（compute pass 档第一刀：RenderBackEnd 持有，先于 Renderer 构造）
-import offgraph_sync;           // OffGraphSync（DDGI M3 起同 computeRegistry：装配层持有，Renderer 持引用）
+import offgraph_sync;           // OffGraphSync（图外同步发射账：装配层持有，Renderer 持引用）
 import picking;              // PickingService（wirePicking 签名，Phase 10 批 10.5）
 import shutdown_ledger;      // ShutdownLedger（registerDiagnosticReporters 签名，债-140 第四击 ③）
 import vk_renderer;         // Renderer
@@ -170,11 +171,6 @@ export struct CompiledGraphResult {
 	/// 而 ssao 那条 pass 又没被建条目 = Renderer 构造期 throw 点名 state。今天装饰器返回 false
 	/// 会先拒启动，所以两者**暂时**等价；带出图形态 = 把"暂时等价"变成"结构上不可能不等价"。
 	bool rtaoDecorated = false;
-	/// DDGI（M1-B）三条 `ddgi_*` compute pass 是否落图（`rtgi.gi_source = "ddgi"` **且**图里有
-	/// deferred 光照 pass + 完整 G-buffer 契约）。装配层据此决定三条节点体是否构造并登记。
-	/// 🔴 与 `rtgiTraceDecorated` 同一条「带出**实际图形态**而非配置意图」的纪律，理由逐字同
-	/// 上面那条（少注册一条 = `Renderer` 构造期 throw 点名缺的那条 state）。
-	bool ddgiDecorated = false;
 	/// 债-178 **接触阴影**（门 configs/shadow.lua 顶层 `contact_shadow`，三档 off/ss/rt）是否落图
 	/// （档 != off **且**图里有 deferred 光照 pass **且** G-buffer 契约表齐）。落图 = 图里多了一条
 	/// `contact_shadow` 全屏 pass + 一张 R8 附件，且 light 多了一条 sampleRead 输入。装配层据此决定：
@@ -205,6 +201,12 @@ export struct CompiledGraphResult {
 	 * 于是「启动期装饰」与「运行期插拔」吃的是同一张单子，A→B→A′ 往返判据不是自证。
 	 */
 	RgHighlightPlan highlightPlan;
+	/**
+	 * S4a：特性目录声明的图外工作项；S4b-1 起是四项（含 rtgi_tlas_refit）。
+	 * 申报集稳定、不按 active 过滤；Renderer 构造时与自己的 meshlet_cull 合并，
+	 * 相位/覆盖/门位机制完全沿用既有实现。
+	 */
+	std::vector<RgOffGraphWorkDecl> offGraphWork;
 };
 
 /**
@@ -251,10 +253,21 @@ export std::optional<PreWindow> prepareWindow(const StartupConfigs& configs);
  * 完整理由写在该定义处注释，搬动这条链前先读它。
  * @param path   render_graph.lua 的路径（调用点给 `configPath(...)`）
  * @param runtime 已解析的 runtime 配置（四个图形态开关的唯一来源）
+ * @param capability 设备/装配能力快照（resolver 用；不读设备）
  * @return 编译图 + 各装饰是否落图（`CompiledGraphResult`；抛异常时调用方拿不到它）
  * @note 任何图错误、或任何「配置请求了本图接不了的能力」→ 抛 std::runtime_error
  */
-export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime);
+export CompiledGraphResult compileGraphOrThrow(const char* path, const RuntimeConfig& runtime,
+	const RgCapability& capability);
+
+/**
+ * S3d：启动期把 `shadow.quality` 的解析结果写成装配事实（在 ShaderRegistry 之前调用一次）。
+ * @param capability 与 compileGraphOrThrow 共用的能力快照
+ * @param runtime 已解析的 runtime 配置
+ * @throw std::runtime_error：槽未解析 / 目录实现漏声明 shadowMode（不静默换档）
+ */
+export void setResolvedShadowModeFromAssembly(const RgCapability& capability,
+	const RuntimeConfig& runtime);
 
 /**
  * push data 容量契约（Phase 5）：shader object + descriptor heap 模式无 pipeline
@@ -708,7 +721,7 @@ export void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& sce
 								ShaderRegistry& pipelines, Resources& resources,
 								SamplerLibrary& samplers, AssetTable& assets,
 								RenderTargetCache& rtCache, uint32_t rtgiDiffuseSlot,
-								uint32_t aoSlot, const DdgiConsumerSlots& ddgi);
+								uint32_t aoSlot);
 
 /**
  * 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight，门 = `diagnostics.picking`
@@ -752,7 +765,7 @@ export std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
-	const DdgiConsumerSlots& ddgi, ContactShadowMode contactShadow = ContactShadowMode::off,
+	ContactShadowMode contactShadow = ContactShadowMode::off,
 	uint32_t contactShadowSlot = 0, std::optional<uint32_t> contactTlasSlot = {},
 	PointShadowMode pointShadows = PointShadowMode::off,
 	std::optional<uint32_t> pointTlasSlot = {});
@@ -784,15 +797,14 @@ export PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
 	const RtgiBake& bake);
 
 /**
- * ReSTIR DI + DDGI 两条 compute 链的节点体登记（定义住分区 main:gi，与那两条链的其他登记同族）。
- * 抽的判据 = "被测对象是 GI 的时域/探针语义"（与 assembleBackEnd 的后端装配顺序不同轴）；
+ * ReSTIR DI 链的节点体登记（定义住分区 main:gi，与那条链的其它登记同族）。
+ * 抽的判据 = "被测对象是 GI 的时域语义"（与 assembleBackEnd 的后端装配顺序不同轴）；
  * 同时把 assembleBackEnd 的函数体压回接口瘦身阈值内。
  */
-export void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& device,
+export void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
-	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
-	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
+	Swapchain& swapchain, RtgiBake* diBake,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, bool diDecorated,
 	bool rtgiDiPairwise, bool rtgiDiRaytraced);
 
 /**
@@ -1240,30 +1252,12 @@ export struct RenderBackEnd {
 	// 成员逆序毁：renderer → computeRegistry → dgcStatic → dgc → cull（renderer 先于它引用的
 	// 注册表毁，这条本来就有）。
 	std::unique_ptr<ComputeRegistry> computeRegistry;
-	// DDGI M3：图外同步发射账的所有权从 `Renderer` 上移到本 struct（缝 = 生命周期，不是风格）。
-	// 直接触发条件 = 启动期 probe relocation 要在 `Renderer` **构造之前**发一条申报的边
-	// （`ddgi_relocate.cppm`），值成员在那个时刻还不存在。声明在 `renderer` 之前 ⟹ 逆序析构
-	// 时 sync 晚于 renderer 毁，`Renderer::offGraphSync` 那个引用不会悬空。
+	// 图外同步发射账的所有权在装配层（Renderer 持引用），声明在 renderer 之前 ⟹ 逆序析构时
+	// sync 晚于 renderer 毁，引用不会悬空。
 	std::unique_ptr<OffGraphSync> sync;
 	Renderer renderer;
 };
 
-/**
- * 由 runtime 配置造 DDGI 体积描述（`rtgi.grid` 的三份参数，**不新增网格参数**）。
- *
- * ## 为什么是 main 的一条 helper 而不是 `ddgi_volume.cppm` 的成员
- * `makeDdgiVolumeDesc` 收的是三份**裸参数**（aabbMin/aabbMax/res），本函数只做「从
- * `RuntimeConfig` 的三组 `std::array` 搬进 `glm::dvec3`/`ivec3`」这一件装配层的事。
- * 把它并进 ddgi_volume 要让 rlbase 的纯算术模块 import `runtime_config`（Lua 解析那一坨），
- * 那条依赖会把配置层拖进 `just test` 的每一个纯逻辑用例。
- *
- * ## 🔴 全进程只调一次（调用点 = main:impl 的装配段），产物往下传
- * 两处各调一次 = 两个 `rtgi.grid` 的解析点；尺寸漂移不报错，只会让「装饰器建的图集」与
- * 「节点体烘的图集」尺寸不同（AGENTS 项目哲学第 1 条点名的形态）。
- * 非法输入（res 每维 < 2 / aabb 反向 / 探针数超上限）由 `makeDdgiVolumeDesc` 抛
- * `std::invalid_argument` 并点名是哪一项、为什么，本函数不包一层。
- */
-export DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime);
 
 // ── GI 链装配的两个入口（定义在分区实现单元 main:gi / main_gi.cppm）──────────────────────
 // 按 main:assets 的先例：接口单元只放声明，函数体在分区里。这两个是 `assembleBackEnd`
@@ -1311,15 +1305,6 @@ export void assembleRtgiDi(ComputeRegistry& computeRegistry, DeviceContext& devi
 	uint32_t metalroughSlot, uint32_t diLightSlot, vk::Extent2D renderExtent,
 	bool pairwise, bool raytraced, bool enabled);
 
-/**
- * DDGI 探针链的节点体登记（含启动期一次性 relocation 的发射账）。
- * 蕴含关系的判点在 `ddgiCheckEnabled`（门开而烘焙无产物 = 拒启动，不静默回落）。
- */
-export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
-	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	RGL::RtgiBake* rtgiBake, const DdgiConsumerSlots& ddgiSlots,
-	const DdgiVolumeDesc& volume, entt::registry& registry, OffGraphSync& sync,
-	bool ddgiDecorated);
 
 /**
  * C3+deferred+HDR+DGC+Renderer 装配（时序关键；运行期辅助 heap 槽走运行时段）：GPU culling
@@ -1351,15 +1336,14 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 🔴 它必须与图侧 `decorateRtgiTracePass` 插 pass / 挂输入边时吃的是**同一个** bool
  *                 （调用点 = `configs.runtime.rtgiSkyNee` 一处取）：两处不同源 = 描述符指一张图而
  *                 barrier 布局按另一张图转（VVL 报布局不符），或门开却没注册节点体（执行器构造期
- *                 throw）。蕴含与互斥判据（`rtgi.realtime`、与 `gi_source="ddgi"` 互斥）在图侧
- *                 `decorateRtgiTraceOrThrow` 已经拒过，本函数不重复判（第二个判定点 = 两处可以各自
+ *                 throw）。蕴含判据（`rtgi.realtime`）在图侧
+ *                 `computeFeatureActivation` 已经拒过，本函数不重复判（第二个判定点 = 两处可以各自
  *                 认为该自己上）。
  * @param rtgiRestir 实时链的 **ReSTIR GI 第 1 段**门（`rtgi.restir`，默认 false）。透给
  *                 `assembleRtgiTrace`，决定生产段登记哪两条节点体（`restir_init` + `restir_resolve`
  *                 还是 `rtgi_trace` + `rtgi_skynee` + `rtgi_temporal` + `rtgi_history_fix`）。
  *                 🔴 与图侧同源的理由逐字同 `rtgiSkyNee` 那条（登记与插 pass 不同源 = 图里有 pass
- *                 而注册表空 = 执行器构造期 throw）。三条准入判据（蕴含 realtime、与 sky_nee 互斥、
- *                 与 ddgi 互斥）在 `decorateRtgiTraceOrThrow` 已拒过，本函数不重复判。
+ *                 而注册表空 = 执行器构造期 throw）。蕴含判据（蕴含 realtime）在 `computeFeatureActivation` 已拒过，本函数不重复判。
  * @param rtgiRestirCandidates ReSTIR 初始候选数 K（`rtgi.restir_candidates`，默认 4）。透给
  *                 `assembleRtgiTrace` → `RtgiRestirInit` 的 push。🔴 合法域 1..8 的判点在
  *                 **那个构造函数**（唯一消费点），本函数与配置层都不校验 —— 理由逐字在
@@ -1370,7 +1354,7 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *                 `decorateRtgiTracePass` 的第三个入参同源（配置一处取）：注册与插 pass 不同源 =
  *                 图里有 pass 而注册表空 = 执行器构造期 throw；resolve 的名单不同源 = 本仓实测过
  *                 的那条静默错（描述符指 temporal 而图边指 spatial）。
- *                 蕴含判据（`restir_spatial` 而 `restir` 关）在 `decorateRtgiTraceOrThrow` 已拒过。
+ *                 蕴含判据（`restir_spatial` 而 `restir` 关）在 `computeFeatureActivation` 已拒过。
   * @param rtgiRestirSpatialSamples / rtgiRestirSpatialRadius spatial 的**邻居图案**两枚参数
   *                 （`rtgi.restir_spatial_samples` / `rtgi.restir_spatial_radius`，默认
   *                 **2 / 32** = 规格 §5.2 的默认档）。
@@ -1394,21 +1378,14 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
 	 *                 `assembleRtgiTrace` → `RtgiRestirResolve` 的 push 位与 `rtgi_fixed_variance`
 	 *                 的领槽判点。🔴 与图侧 `decorateRtgiTracePass` 的末实参**同一个配置源**。
 	 *                 蕴含 `restir && nrd_shape`，判点在 `main_graph.cppm`
-	 *                 的 `requireNrdSplitTailRelations`（跑在本函数之前），本函数不重复判。
+	 *                 的 `computeFeatureActivation`（跑在本函数之前），本函数不重复判。
  *                 绑槽不同源 = 描述符指一张图而 barrier 布局按另一张图转。蕴含判据
- *                 （`nrd_shape` 而 `restir` 关）在 `decorateRtgiTraceOrThrow` 已拒过，本函数不重复判。
+ *                 （`nrd_shape` 而 `restir` 关）在 `computeFeatureActivation` 已拒过，本函数不重复判。
  * @param rtaoTlasSlot `ao.mode = "rtao"` 的 TLAS 堆槽（透给 `assembleHdrAoChain` 选 AO 通道：
  *                 有值 = 建 `rtao` 条目，nullopt = 建 `ao`（SSAO）条目，逐位不变）。来源唯一 =
  *                 `RtgiBake::traceSlots()->tlas`，判点 = `rtaoTlasSlotOrThrow`（蕴含关系不满足
  *                 即抛，不静默回落）。🔴 它必须在 `std::move(graphResult)` **之前**算好落局部量：
  *                 同一个调用里再读 `graphResult.rtaoDecorated` = 吃「实参求值序未指定」。
- * @param ddgiBake DDGI 三条 pass 要追的那枚 TLAS 的来源（`RtgiBake`，nullptr = `rtgi.enabled` 关）。
- *                 🔴 **与 `rtgiBake` 是两个入参，不是一个**：那一个的门是 `rtgi.realtime`
- *                 （它同时被 `assembleRtgiTrace` 当门关早退用），而这一个的门是 `rtgi.enabled`
- *                 ——DDGI 只要烘焙产物，不要实时链。合成一个指针的代价实测踩过：
- *                 `rtgi.realtime=false` + `gi_source="ddgi"` 会拒启动并说"rtgi.enabled=false"，
- *                 而配置里它是 true、烘焙日志也在（消息指错门 = 排查方向被带走）。
- *                 生命周期同 `rtgiBake`（指向的对象必须比返回的 RenderBackEnd 活得久）。
  * @param diBake ReSTIR DI 的 TLAS 来源（`rtgi.enabled` 的烘焙；nullptr = 门关或未烘焙）。
  *              DI initial sampling 与 `rtgi.realtime` 无关，只要求 `rtgi.enabled`。
  * @param rtgiDi 门 `rtgi.di`（ReSTIR DI Stage 2/3a）：true = 装配期领独立灯 buffer 槽
@@ -1417,7 +1394,7 @@ export void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& 
  *               前向 `kMaxLights = 8` 不动（点光由 `fillLightData(pointLightsViaDi=true)`
  *               从前向数组移进 DI 数组，方向光仍走 `shadeLights`）。
  * @param postBakeSlots 烘焙后一次查完的两档阴影档位 + 三枚 TLAS 堆槽（rtao / 接触阴影 /
- *                 前向点光硬阴影）。档位来自 `shadowFormPlan(shadowConfig())`，本函数把每一档
+ *                 前向点光硬阴影）。档位来自 `activeShadowFormPlan()`，本函数把每一档
  *                 与对应图事实（`contactShadowDecorated` / `pointShadowDecorated`）做**合取**后
  *                 往下传（图事实决定「有没有」，档位决定「哪一份 SPV / 建不建条目」）。蕴含
  *                 判点在 `main:shadow_slots::*TlasSlotOrThrow`，不满足即抛、不静默回落。
@@ -1459,10 +1436,6 @@ export RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain
 									 bool rtgiNrdShape = false,
 									 const RtgiDiModeConfig& diMode = {},
 									 std::optional<uint32_t> rtaoTlasSlot = {},
-									 RGL::RtgiBake* ddgiBake = nullptr,
-									 const DdgiConsumerSlots& ddgiSlots = {},
-									 const DdgiVolumeDesc& ddgiVolume = {},
-									 bool ddgiDecorated = false,
 									 const PostBakeTlasSlots& postBakeSlots = {},
 									 // 降噪尾可调常数：追加在**默认值尾巴之后**而不是插进 rtgi 那一串
 									 // ——本函数的 30 枚参数是位置传递，中间插一格要求三处同步改序

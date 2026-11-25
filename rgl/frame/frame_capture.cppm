@@ -179,10 +179,9 @@ export class FrameCapturer {
 	 * 同一个 staging 缓冲与同一个 inFlight 槽，两个请求并存只会有一边的元数据被覆盖，
 	 * 而消费方拿到的产物看起来仍然"成功"——这正是要避免的静默错配。
 	 *
-	 * 名单的唯一来源 = `kRawReadbackAttachments` + 条件追加的 `kRawReadbackDdgiAttachment`
-	 * （raw_image 模块）。本方法不校验名单内容，只按名字查图/查 RT；固定项名字不在图里 =
-	 * unresolved，条件追加项不在图里 = 静默不追加（见 recordRawAttachments）。
-	 * @param names 附件名列表（顺序 = 产物顺序；固定项在前，条件追加项只准在末尾）
+	 * 名单的唯一来源 = `kRawReadbackAttachments`（raw_image 模块）。本方法不校验名单内容，
+	 * 只按名字查图/查 RT；名字不在图里 = unresolved。
+	 * @param names 附件名列表（顺序 = 产物顺序）
 	 */
 	void requestRawAttachments(std::span<const std::string_view> names) {
 		rawRequestNames.assign(names.begin(), names.end());
@@ -309,10 +308,8 @@ export class FrameCapturer {
 	 * 同帧多附件原始回读的录制段（从 record 拆出：record 已贴着函数行数红线）。
 	 *
 	 * 逐个名字查图 → 查 RT（未命中复用 captureRtMisses + classifyCaptureMiss 的限次
-	 * 重试）→ 取格式串/bpp/字节数 → 算 staging 偏移 → 逐件 barrier + copy。任一**固定项**
-	 * 名字解析失败 = 整批不录（置 captureFailure，绝不交付半批产物）；**条件追加项**
-	 * （`kRawReadbackDdgiAttachment` = DDGI 辐照度）不在编译图里 = 跳过不追加，
-	 * 于是产物与 manifest 只含实际捕获的那几项、顺序仍是名单顺序。
+	 * 重试）→ 取格式串/bpp/字节数 → 算 staging 偏移 → 逐件 barrier + copy。任一名字解析
+	 * 失败 = 整批不录（置 captureFailure，绝不交付半批产物）。
 	 * @param cmd 主命令缓冲（录制期）
 	 * @param layouts 附件布局追踪表（读 from，拷贝后恢复原值）
 	 */

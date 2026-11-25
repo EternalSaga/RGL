@@ -230,7 +230,7 @@ const GateRule kGateRules[]{
 	// 每一次不依赖 RT 的正常运行里喊一声假警，而假警的长期代价是把真警淹掉。
 	// （2026-11-07 曾把本档改名 `rt-experimental` 并拒绝旧名，理由「向阳侧方向错误 → 债-186
 	//   的 TLAS 几何」；**归因已推翻**：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让
-	//   `ddgiShift` 退化，射线原点偏一整枚 RT 原点 → 债-187。配置名已恢复 `"rt"`。）
+	//   `rtgiGridShift` 退化，射线原点偏一整枚 RT 原点 → 债-187。配置名已恢复 `"rt"`。）
 	// ⚠ 同样刻意**不**判 `mode == "none"`：接触阴影是一条独立的光照遮挡源，阴影图不画时太阳照旧、
 	// 物体根部那一圈照样缺（判据本体 → shadowFormPlan 的 contactShadow 那条注释）。
 	{"contact_shadow", GateSeverity::warn,

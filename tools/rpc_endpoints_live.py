@@ -370,18 +370,15 @@ def main() -> int:
             rb_man = json.loads(rb_manifest.read_text(encoding="utf-8")) \
                 if rb_manifest.is_file() else {}
             rb_names = [a.get("name") for a in rb_man.get("attachments", [])]
-            # 名单口径 = **固定三项在前 + DDGI 门开时末尾追加 ddgi_irradiance**（长度 3 或 4）。
+            # 名单口径 = 固定三项（debug 附件只有在请求里点名时才追加在末尾）。
             # 判据钉三条：① 前三项的名字与下标恒定（消费方按它定位字节，漂一位就是静默读错
             # 附件）；② 追加项只准出现在末尾；③ files / pngs / manifest 三者长度一致。
-            # 长度本身**不在这里放宽**：本脚本跑**工厂配置**（gi_source=sh9，DDGI 附件根本
-            # 不在编译图里）⟹ 必须恰好 3 条，多一条就是门漂了。门开时的 4 条由
-            # tools/../临时量具单独验（读数见 ddgi_plan 的固定探针记录）。
+            # 本脚本不发 attachments ⟹ 必须恰好 3 条，多一条就是名单漂了。
             check("/readback files/pngs/manifest 长度一致且工厂图恰好 3 项",
                   [len(rb_files), len(rb_pngs), len(rb_names)], [3, 3, 3])
             check("/readback 前三项名字与顺序恒定",
                   rb_names[:3], ["ao", "gbuffer_position", "gbuffer_normal"])
-            check("/readback 第 4 项（若有）必须是末尾追加的 ddgi_irradiance",
-                  rb_names[3:], [] if len(rb_names) == 3 else ["ddgi_irradiance"])
+            check("/readback 固定三项之后没有未请求的追加项", rb_names[3:], [])
             check("/readback files 每条路径都存在",
                   [p.is_file() for p in rb_files], [True] * len(rb_files))
             check("/readback pngs 每条路径都存在",

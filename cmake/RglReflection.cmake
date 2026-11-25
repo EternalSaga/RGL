@@ -187,10 +187,6 @@ rgl_reflect_slang(shaders/rtgi_surface_probe.slang shaders/rtgi_surface_probe_sc
 # RTGI GT 刀 6-B：探针天空项的两张 buffer 元素契约（RtGtSkySample / RtGtSkyProbe）。
 # 同上：采样表与探针坐标的布局必须两侧同源（CPU 打包 / GPU raygen 读取），不许手抄 24B/12B。
 rgl_reflect_slang(shaders/rt_gt_sky.slang shaders/rt_gt_sky_schema.lua rt_gt_sky_types_generated)
-# DDGI M1-B：探针数据 buffer 的元素契约（DdgiProbeData，16B）。R4 闸门要求 StructuredBuffer 的
-# 元素类型在反射契约集合内，而 `StructuredBuffer<float4>` 没有 C++ 侧 sizeof 可对账 ⟹ 必须进
-# schema（三条先例逐字见 rtgi_probe_grid.slang 那段【三条"标量记录也要进 schema"的契约】）。
-rgl_reflect_slang(shaders/ddgi_probe_data.slang shaders/ddgi_probe_data_schema.lua ddgi_probe_data_types_generated)
 # ReSTIR GI spatial 的邻居偏移表元素契约（RestirNeighborOffset，8B = 2×float）。同上一条的形态：
 # R4 闸门要求 StructuredBuffer 的元素类型在反射契约集合内，而 `StructuredBuffer<float2>` 没有
 # C++ 侧 sizeof 可对账 ⟹ 必须进 schema。这张表是 spatial 那一段**唯一**的跨侧布局事实
@@ -202,10 +198,6 @@ rgl_reflect_slang(shaders/restir_gi_offsets.slang shaders/restir_gi_offsets_sche
 # 九枚按名字典序列出，与产物的 shaders 段同序（产物自己也会排一遍，这里同序只为 diff 好读）。
 rgl_reflect_compute_access(compute_access.json compute_bindings_generated
     shaders/cull.comp.slang
-    shaders/ddgi_blend_distance.comp.slang
-    shaders/ddgi_blend_irradiance.comp.slang
-    shaders/ddgi_relocate.comp.slang
-    shaders/ddgi_trace.comp.slang
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang
     shaders/evssm_moments.comp.slang
@@ -280,10 +272,6 @@ rgl_reflect_compute_access(rt_gt_access.json rt_gt_bindings_generated
 # rgl_reflect_compute_access 那条**有** `-stage`，所以 rt_gt 在那儿必须单开一条。
 rgl_reflect_compute_push(compute_push_types_generated
     shaders/cull.comp.slang
-    shaders/ddgi_blend_distance.comp.slang
-    shaders/ddgi_blend_irradiance.comp.slang
-    shaders/ddgi_relocate.comp.slang
-    shaders/ddgi_trace.comp.slang
     shaders/env_prefilter.comp.slang
     shaders/evssm_downsample.comp.slang
     shaders/evssm_moments.comp.slang

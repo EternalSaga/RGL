@@ -1,5 +1,4 @@
 module;
-#include <entt/entt.hpp>  // entt::registry（assembleDdgiPasses 的探针重定位入参）
 #include <glm/glm.hpp>      // dvec3 的 operator==（视口原点比较，装配层裸用）
 #include <fmt/format.h>
 
@@ -13,8 +12,7 @@ module;
 // **本来就存在**的缝：
 //
 //   · 本单元 = **GI 生产段与探针链**：两条臂（对照臂 rtgi_trace/skynee/temporal/history_fix、
-//     实验臂 restir_init/temporal/spatial/resolve）的节点体登记，加上 DDGI 那条独立探针链
-//     （含启动期一次性 relocation 的发射账）。它们回答的是"**GI 这一束 pass 的节点体怎么装、
+//     实验臂 restir_init/temporal/spatial/resolve）的节点体登记。它们回答的是"**GI 这一束 pass 的节点体怎么装、
 //     装错要怎么响亮地死**"。
 //   · main:scene = 场景实体注册、HDR/AO 后处理链、FSR 可用性判定、剔除候选表、Renderer
 //     构造。它回答的是"**渲染后端怎么拼起来**"。
@@ -22,12 +20,12 @@ module;
 //     （`rtgi.realtime` ⇒ `rtgi.enabled`、图里有 pass ⇒ 注册表有条目），而 main:scene 里的
 //     每一个 throw 都在判后端装配顺序。两类失败没有一条重合。
 //
-// 顺带一条真实收益：`assembleRtgiTrace` 与 `assembleDdgiPasses` 的入参表（各 9~11 项）
+// 顺带一条真实收益：`assembleRtgiTrace` 与 `assembleRtgiDi` 的入参表（各 9~11 项）
 // 以前和 `assembleBackEnd` 挤在同一份文件里，改一条臂的人要在 1000 行里翻；现在它们
 // 与两条 `register*Production` 同屏。
 //
 // 🔴 **纯搬移的无损判据**：搬前后对「非注释非空行」做多重集差，被搬的四条函数体一字未改
-// （含全部注释与判据）。跨分区的两条入口（`assembleRtgiTrace` / `assembleDdgiPasses`）
+// （含全部注释与判据）。跨分区的两条入口（`assembleRtgiTrace` / `assembleRtgiDi`）
 // 按 main:assets 的先例在 main.cppm 里加声明，调用点（`assembleBackEnd`）一个字未改。
 module main:gi;
 
@@ -37,19 +35,13 @@ import vk_device;
 import vk_resources;
 import vk_swapchain;
 import scene_data;      // SceneDataService
-import scene_context;  // RenderOrigin（DDGI 探针重定位的视口原点来源）
 import render_target_cache;  // RenderTargetCache
-import shader_registry;      // ShaderRegistry（DDGI 的管线条目）
 import compute_registry;     // ComputeRegistry（节点体的登记处）
 import rtgi_realtime;        // RtgiRealtime / RtgiHistoryFix（对照臂生产段节点体）
 import rtgi_di;              // RtgiDiInitial/Temporal/Spatial/Final（Stage 4b：DI 四条 pass）
 import rtgi_restir;          // RtgiRestirInit / Temporal / Resolve（实验臂生产段节点体）
 import rtgi_nrd;             // RtgiNrdPack / RtgiNrdTemporal / RtgiNrdUnpack（门 `rtgi.nrd_shape` 的三条节点体）
 import rtgi_bake;            // RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
-import ddgi_passes;          // DdgiTrace / DdgiBlendIrradiance / DdgiBlendDistance
-import ddgi_volume;          // DdgiVolumeDesc + ddgiCheckEnabled（蕴含关系判点）
-import ddgi_relocate;        // runDdgiRelocation（启动期一次性，不在图内）
-import offgraph_sync;        // OffGraphSync（DDGI relocation 那条边的发射账）
 import render_graph;         // 图事实谓词与 pass 名常量
 import diagnostics;          // 诊断门（日志与状态）
 import runtime_config;       // RtgiDenoiseLive（`rtgi.denoise` 九枚调参的**活值**载体：本分区
@@ -400,7 +392,7 @@ void registerAtrousStages(ComputeRegistry& computeRegistry, DeviceContext& devic
  * `RtgiAtrous` / `RtgiUpsample` / `registerRestirProduction` 三处吃的是同一个局部量：
  * 三处各折一次 = 任一处漏 `restir` 就会让描述符指一张图而图边指另一张（VVL 报布局不符），
  * 而门关路径上它还会把两条不在图里的 pass 注册进表（不红，只是白建）。
- * 蕴含判据（`nrd_shape` 而 `restir` 关 = 拒启动）在 `decorateRtgiTraceOrThrow` 已拒过，
+ * 蕴含判据（`nrd_shape` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation` 已拒过，
  * 本函数不重复判——但也不依赖它没漏判：折点写的是合取，不是 `rtgiNrdShape` 单独。
  */
 void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
@@ -506,132 +498,15 @@ void assembleRtgiTrace(ComputeRegistry& computeRegistry, DeviceContext& device,
 }
 
 /**
- * DDGI（M1-B）三条 compute pass 的**节点体**：构造并登记进 compute 注册表；登记之前先跑一次
- * 启动期 probe relocation（M3，图外，见 `ddgi_relocate.cppm`）。
- *
- * ## 为什么与 `assembleRtgiTrace` 是两个函数（而不是往那个函数里加三段）
- *
- * 那个函数的三条失败判据全部关于**屏幕空间**链（G-buffer 槽、depth 采样槽、烘焙 trace 槽），
- * 本函数一条都不读——DDGI 三条 pass 一条 G-buffer 输入都没有（探针摆在哪由 `rtgi.grid` 决定）。
- * 合在一起会让「装配 rtgi 时为什么要求 gbSlots」这类注释要同时解释两条链，而它们唯一的共同点
- * 是都借烘焙那三枚槽。拆的判据 = 哪条链，与 `ddgi_passes.cppm` 头注释那条同源。
- *
- * ## 三条失败判据（全部硬失败，无静默回落）
- *
- *  1. `rtgiBake == nullptr` 而 `ddgiDecorated` 为真 —— 这条**可达**（M1-B 接线实测后改准）：
- *     调用方按 `rtgi.enabled` 给指针，而 `ddgiDecorated` 只要求图里有那三条 pass，
- *     两者之间没有蕴含 ⟹ `rtgi.enabled=false` + `gi_source="ddgi"` 走到这里就是 nullptr。
- *     它不由本判据单独报错，而是由下面第 2 条（`ddgiCheckEnabled` 的 `rtgi.enabled` 那一条）
- *     报出**点名配置键**的消息 —— 这才是"拒启动且说清缺什么"的形态。
- *     ⚠ 本函数**不许**改回吃实时链那个指针：那个的门是 `rtgi.realtime`，
- *     读错门 = `rtgi.realtime=false` 时把"烘焙在场"误报成"rtgi.enabled=false"（实测踩过）。
- *  2. `ddgiCheckEnabled` 拒绝 —— `gi_source = "ddgi"` 而 `rtgi.enabled=false`，或烘焙没跑成。
- *     这是任务书点名的**蕴含关系判点**（M1-A 那条「本刀不存在」的账在这里收）：回落 = 图看起来
- *     正常而 GI 来源不明。实机验收 = `just smoke --set gi_source='"ddgi"' --set rtgi.enabled=false`
- *     非零退出且日志点名。
- *  3. 消费者三枚槽不在场（`ddgiSlots.allocated()` 为假）—— `wireDdgiConsume` 没跑或跑在本函数
- *     之后。图集 storage 槽取不到 = 规格漂了（`checkSpec` 那条红线的成因）。
- *  4. `RenderOrigin` / `RtgiGridTuning` 有一枚不在 registry ctx 里 —— 启动期 relocation 的
- *     `centerRt` 要吃这一对原点，缺省按 0 算的失败形态与债-187 同形（静默偏一整枚原点），
- *     所以当场拒。
- *
- * @throw std::runtime_error 上面四条之一，或三个节点体构造自身抛（RT ensure / makeMappedCompute），
- *        或启动期 relocation 提交失败（`runDdgiRelocation`）
+ * ReSTIR DI Stage 4b 节点体登记的入口（从 assembleBackEnd 抽出；判据见文件头）。
+ * 与实时 GI 链**独立**：它只要求 `rtgi.enabled` 的 TLAS（由调用方的 `diBake` 指针体现），
+ * 门关 = 整段不进 = 注册表里那些条目缺席，而图里也没有那几条 pass（装饰器同吃图事实）
+ * ⟹ 执行器构造期那条「图里有 compute pass 而表里无条目即 throw」的核对不会误红。
  */
-void assembleDdgiPasses(ComputeRegistry& computeRegistry, DeviceContext& device,
+void registerDiChain(ComputeRegistry& computeRegistry, DeviceContext& device,
 	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	RGL::RtgiBake* rtgiBake, const DdgiConsumerSlots& ddgiSlots,
-	const DdgiVolumeDesc& volume, entt::registry& registry, OffGraphSync& sync,
-	bool ddgiDecorated) {
-	// 门关：调用方传 ddgiDecorated = false。这里**不查图**——判「该不该装」的权力在调用方
-	// （它同时拿着 graphResult 与配置），本函数只负责「要装则必须装成」。逐字同上那个函数。
-	if (!ddgiDecorated)
-		return;
-	if (const auto check = ddgiCheckEnabled(/*giSourceIsDdgi=*/true, rtgiBake != nullptr,
-			rtgiBake != nullptr && rtgiBake->traceSlots().has_value()); !check.enabled)
-		throw std::runtime_error(std::string{"rtgi.gi_source = \"ddgi\" 装配被拒："} + check.refusal);
-	if (!ddgiSlots.allocated())
-		throw std::runtime_error(
-			"ddgi 消费者三枚堆槽不在场（binding 53/54/55）——wireDdgiConsume 必须早于管线条目烘焙，"
-			"而本函数用的必须是它与本函数共用的那一份；对不上 = 装配接线被改过");
-
-	// 五张图的槽：三张可写图（ray_data / irradiance / distance）走与执行器逐帧装配**同一个**
-	// ensure（规格唯一落点 = render_graph:rtslot，两处各写一份 = checkSpec 项数对账报漂移）；
-	// 两张历史走 sampled 档（写者是帧末 commit blit，不是 compute）。
-	const vk::Extent2D rayExtent{static_cast<uint32_t>(ddgiRayDataTexels(volume).x),
-		static_cast<uint32_t>(ddgiRayDataTexels(volume).y)};
-	const vk::Extent2D irrExtent{static_cast<uint32_t>(volume.irradianceAtlas.x),
-		static_cast<uint32_t>(volume.irradianceAtlas.y)};
-	const vk::Extent2D distExtent{static_cast<uint32_t>(volume.distanceAtlas.x),
-		static_cast<uint32_t>(volume.distanceAtlas.y)};
-	const uint32_t probeSlot = ddgiSlots.probeData;
-	const uint32_t raySampled = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiRayDataName,
-		kDdgiRayDataName, rayExtent, kDdgiRayDataFormat, /*enabled=*/true),
-		"ddgi_ray_data RT 创建失败").sampled;
-	const uint32_t rayStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiRayDataName,
-		kDdgiRayDataName, rayExtent, kDdgiRayDataFormat, /*enabled=*/true),
-		"ddgi_ray_data RT 创建失败").storage;
-	const uint32_t irrStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiIrradianceName,
-		kDdgiIrradianceFallbackName, irrExtent, kDdgiIrradianceFormat, /*enabled=*/true),
-		"ddgi_irradiance RT 创建失败").storage;
-	const uint32_t distStorage = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiDistanceName,
-		kDdgiDistanceFallbackName, distExtent, kDdgiDistanceFormat, /*enabled=*/true),
-		"ddgi_distance RT 创建失败").storage;
-	const auto irrHist = orThrow(ensureDdgiHistorySlot(rtCache, kDdgiIrradianceHistName,
-		irrExtent, kDdgiIrradianceFormat), "ddgi_irradiance_hist RT 创建失败");
-	const auto distHist = orThrow(ensureDdgiHistorySlot(rtCache, kDdgiDistanceHistName,
-		distExtent, kDdgiDistanceFormat), "ddgi_distance_hist RT 创建失败");
-
-	// 🔴 **启动期 probe relocation**（M3）。跑在三条 pass 注册之前：它写的那张探针表是三条 pass
-	// 与采样面的共同输入，而它自己是一次性同步提交（内部 submit + waitIdle，返回即已完成）。
-	//
-	// centerRt = 体积中心（渲染相对）+ (渲染原点 − RT 原点)，与每帧 scene data 的 `ddgiShift`
-	// **逐字同源**（`render_list_scene_tail.cppm` 那条）。两枚原点用 `find` 取而**不是**缺省按 0：
-	// 按 0 算 = 探针整体偏一整枚原点去追射线，症状与债-187 那次 `ddgiShift` 退化完全同形
-	// （实测偏 0.15 单位 ≈ 4.5 m 才发现），所以这里当场拒启动，不留一个编译器与 VVL 都不出声的错。
-	const auto slots = rtgiBake->traceSlots();
-	const auto* renderOrigin = registry.ctx().find<RenderOrigin>();
-	const auto* tuning = registry.ctx().find<RtgiGridTuning>();
-	if (renderOrigin == nullptr || tuning == nullptr)
-		throw std::runtime_error("ddgi: 启动期 relocation 缺原点——RenderOrigin / RtgiGridTuning"
-			" 有一枚不在 registry ctx 里（前者由坐标重定基接线写、后者由 buildSceneTlas 写）。"
-			"缺省按 0 算会让探针整体偏一整枚原点去追射线，症状与债-187 的 ddgiShift 退化同形，"
-			"故拒启动而不是静默继续");
-	const auto relocated = orThrow(runDdgiRelocation(device, resources, volume,
-		volume.origin + (renderOrigin->position - tuning->rtOrigin), slots->tlas, probeSlot, sync),
-		"ddgi: 启动期 probe relocation 失败");
-	if (auto* logger = RLLogger::getInstance())
-		// 这行是「relocation 到底动了没有」的唯一直接读数：moved 恒 0 = 偏移没生效或椭球上限
-		// 把所有移动都拒了；inactive 异常大 = 原点接错（探针全在几何体外打空）。
-		logger->info("ddgi: relocation 探针 {} / 偏移非零 {} / INACTIVE {}",
-			relocated.probeCount, relocated.movedCount, relocated.inactiveCount);
-
-	// 顺序不敏感（注册表按 state 名查），按图里的先后写，读起来不用回头查图。少注册任何一条 =
-	// `Renderer` 构造期 throw 点名缺的那条 state（compute pass 档第一刀立的那条核对）。
-	computeRegistry.add(std::make_unique<DdgiTrace>(device, resources, *rtgiBake, rtCache,
-		sceneData, rayStorage, probeSlot, irrHist, distHist, volume, /*enabled=*/true),
-		std::string{kDdgiTracePassName});
-	computeRegistry.add(std::make_unique<DdgiBlendIrradiance>(device, resources, rtCache,
-		sceneData, raySampled, probeSlot, irrStorage, irrHist, volume, /*enabled=*/true),
-		std::string{kDdgiBlendIrradiancePassName});
-	computeRegistry.add(std::make_unique<DdgiBlendDistance>(device, resources, rtCache,
-		sceneData, raySampled, probeSlot, distStorage, distHist, volume, /*enabled=*/true),
-		std::string{kDdgiBlendDistancePassName});
-}
-
-/**
- * ReSTIR DI + DDGI 两条 compute 链的节点体登记（从 assembleBackEnd 抽出，判据见文件头与本段）。
- *
- * DI 与实时 GI **独立**：它只要求 `rtgi.enabled` 的 TLAS（由调用方给的 `diBake` 指针体现），
- * 不吃 `rtgiBake` 那个兼任实时链门的指针。DDGI 同理吃 `ddgiBake`。两者门关 = 整段不进 =
- * 注册表里那些条目缺席，而图里也没有那几条 pass（装饰器同吃图事实）⟹ 执行器构造期那条
- * 「图里有 compute pass 而表里无条目即 throw」的核对不会误红，出厂锚逐位不变。
- */
-void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& device,
-	Resources& resources, RenderTargetCache& rtCache, SceneDataService& sceneData,
-	Swapchain& swapchain, entt::registry& registry, RtgiBake* diBake, RtgiBake* ddgiBake,
-	const std::optional<std::array<uint32_t, 5>>& gbSlots, const DdgiConsumerSlots& ddgiSlots,
-	const DdgiVolumeDesc& ddgiVolume, OffGraphSync& sync, bool diDecorated, bool ddgiDecorated,
+	Swapchain& swapchain, RtgiBake* diBake,
+	const std::optional<std::array<uint32_t, 5>>& gbSlots, bool diDecorated,
 	bool rtgiDiPairwise, bool rtgiDiRaytraced) {
 	if (diDecorated) {
 		if (!diBake || !gbSlots)
@@ -648,8 +523,6 @@ void registerDiAndDdgiChains(ComputeRegistry& computeRegistry, DeviceContext& de
 			diDepthSlot, (*gbSlots)[1], (*gbSlots)[0], (*gbSlots)[3], diLights,
 			swapchain.getRenderExtent(), rtgiDiPairwise, rtgiDiRaytraced, /*enabled=*/true);
 	}
-	assembleDdgiPasses(computeRegistry, device, resources, rtCache, sceneData, ddgiBake,
-		ddgiSlots, ddgiVolume, registry, sync, ddgiDecorated);
 }
 
 }  // namespace RGL

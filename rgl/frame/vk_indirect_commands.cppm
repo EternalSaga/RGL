@@ -105,6 +105,11 @@ export class DgcCommands {
 		std::span<const RGL::CullEntry> candidates, uint32_t capacity);
 	/** ③ 按 memReq 严格匹配 memoryType 分配 preprocess buffer（×framesInFlight 槽）。 */
 	void createPreprocessBuffer(const RGL::DeviceContext& vkDevice, uint32_t framesInFlight);
+	/**
+	 * 释放已创建句柄（析构与构造失败共用；半构造对象不会走析构，构造期 throw 必须自己清）。
+	 * 全部句柄 in-place 置空，可重复调用。
+	 */
+	void release() noexcept;
 
 	// DGC 入口点运行时解析（loader 不导出设备级扩展全局符号——texture_upload
 	// writeResourceDescriptorsEXT 同款先例：vkGetDeviceProcAddr；构造期一次性；
@@ -196,6 +201,10 @@ export class DgcStaticCommands {
 		uint32_t frameSlot) const;
 
    private:
+	/** ② 按 memReq 严格匹配 memoryType 分配 preprocess buffer（×framesInFlight 槽）。 */
+	void createPreprocessBuffer(const RGL::DeviceContext& vkDevice, uint32_t entryCount,
+		uint32_t framesInFlight);
+
 	// DGC 入口点（同 DgcCommands：loader 不导出设备级扩展符号，vkGetDeviceProcAddr；
 	// 静态路无 execution set → 4 个）
 	PFN_vkCreateIndirectCommandsLayoutEXT pfnCreateLayout = nullptr;
@@ -214,6 +223,8 @@ export class DgcStaticCommands {
 	uint32_t preprocessSlots = 1;   // = entryCount × framesPerEntry
 	uint32_t framesPerEntry = 1;    // preprocess 槽步长维（= framesInFlight；槽号 = entry×此值+frameSlot）
 	uint32_t seqCapacity = 0;
+	/** 释放已创建句柄（析构与构造失败共用；半构造对象不会走析构，构造期 throw 必须自己清）。 */
+	void release() noexcept;
 };
 
 }  // namespace RGL

@@ -22,7 +22,7 @@ import rlstd;
 // ## 为什么是**接口分区**（`export module`）而不是实现分区
 //
 // 逐字先例 = `render_graph:usage`：`decorateRtgiTracePass` 的**声明**（对外契约）住主接口
-// `render_graph.cppm`（外部消费者 = main:graph 的 decorateRtgiTraceOrThrow），本分区只带它的
+// `render_graph.cppm`（外部消费者 = 特性层的 planRtgiTrace），本分区只带它的
 // **定义**；分区本身不被主接口 `export import` ⟹ 公开面一个名字都没多。
 //
 // ## 附件申报住在隔壁分区（`:decorate_rtgi_attach`，2026-11-16 拆出）
@@ -63,7 +63,7 @@ import rlstd;
 //
 // 🔴 **两门同时开是接不起来的**：`rtgi.sky_nee` 补的是「trace 的本帧 L 里少算的那一格天空」，
 // 而 `restir_init` 自己沿半球追射线查天空表、没有 signal 这个中间量。互斥判点在
-// `decorateRtgiTraceOrThrow`（那里同时拿着三枚门），本装饰器不读配置、也不依赖它没漏判 ——
+// `planRtgiTrace`（plan 输入里同时拿着几枚门），本装饰器不读配置、也不依赖它没漏判 ——
 // `if (restir)` 那条分支根本不读 `skyNee`。
 //
 // à-trous 三轮是**表驱动**的（`render_graph.cppm` 的 `kRtgiAtrousStages`：接线 = 数据，
@@ -890,18 +890,18 @@ size_t insertRestirPasses(RgGraphDesc& desc, size_t lightIdx, const std::string&
  * 其余（history_fix / à-trous ×3 / upsample / 消费者边 / 帧末两条 commit）**一个字不改**——这正是
  * A/B 读数可归因的前提：换的只有「本帧 L 里有没有那一格天空的显式贡献」，时域/空间滤波/上采样/
  * 消费者四处逐字同图。
- * @param skyNee 门 `rtgi.sky_nee`（由 `decorateRtgiTraceOrThrow` 从配置透传；装饰器本体**不读配置**
+ * @param skyNee 门 `rtgi.sky_nee`（由 `planRtgiTrace` 从 plan 输入透传；装饰器本体**不读配置**
  *               ——第二个读配置的地方 = 两条路径可以各自认为该自己上）
  * @param restir 门 `rtgi.restir`（ReSTIR GI 第 1 段，同样由调用方透传）。开 = 生产段换成
  *               `restir_init → restir_resolve` 两条，**且** `skyNee` 被忽略（两条臂互斥，
- *               判点在 `decorateRtgiTraceOrThrow`；本函数不重复判，但也不依赖它没漏判 ——
+ *               判点在 `computeFeatureActivation`；本函数不重复判，但也不依赖它没漏判 ——
  *               见下面 `if (restir)` 那条分支根本不读 skyNee）。
  * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**，同样由调用方透传）。只在 `restir`
  *               为真时生效（`restir && nrdShape` 的合取各在附件申报与去噪尾里折一次，两处同形）：
  *               开 = 三轮 à-trous 之前插 pack + temporal、之后插 unpack，并把 `g_m1` / upsample
  *               的 `g_diffuse` 换读那两张新图，帧末补一条 `rtgi_nrd_commit`；关 = 去噪尾**逐字**
  *               保持原样（对照臂那条调用把实参写死 false，见函数体末尾那条 🔴）。蕴含判据
- *               （`nrd_shape` 而 `restir` 关 = 拒启动）在 `decorateRtgiTraceOrThrow`。
+ *               （`nrd_shape` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation`。
  *               🔴 第二刀起本门**不再**是「换图不换数值」：temporal 有跨帧状态，门开的画面与门关
  *               **不**逐位相同（那条锚随 pack 换成四张输出而失效，判据改走统计读数
  *               → `shaders/rtgi_nrd_temporal.comp.slang` 文件头「确定性」那节）。

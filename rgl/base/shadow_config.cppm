@@ -286,7 +286,7 @@ export struct ShadowConfig {
 	 *
 	 * 🔴 **`"rt"` 是有效档**（2026-11-07 恢复原名）。它一度被改名 `"rt-experimental"` 并拒绝旧名，
 	 * 理由「把接触阴影加在向阳侧，根因是 TLAS/BLAS 几何」——**归因错了**：真根因是
-	 * `RtgiGridTuning::rtOrigin` 的零值哨兵让 `ddgiShift` 退化，射线原点偏一整枚 RT 原点
+	 * `RtgiGridTuning::rtOrigin` 的零值哨兵让 `rtgiGridShift` 退化，射线原点偏一整枚 RT 原点
 	 * （债-187，实测 2.4–4.5 m）。BLAS/TLAS 几何逐字段核对通过（债-186 改判）。
 	 * 两档的取舍现在是**画质边界**而非对错：rt 看得见屏幕外的遮挡体、0.037 ms；
 	 * ss 看不见屏幕外、0.070 ms。翻默认（off → ss 或 rt）**都要重立截图锚**，等用户按帧预算
@@ -361,6 +361,15 @@ export struct ShadowFormPlan {
 export ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg);
 
 /**
+ * 形态决策表（纯函数重载）：`mode` 来自特性层解析结果，覆盖 `cfg.mode`；
+ * `izb / contactShadow / pointShadows` 仍直通 cfg。
+ * @param cfg 阴影配置（调参块与直通字段来源）
+ * @param mode 装配实际采用的 ShadowMode
+ * @return 本形态的四件事 + 本档调参
+ */
+export ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg, ShadowMode mode);
+
+/**
  * 单例访问器（main setShadowConfig 后，深栈点 shadowConfig() 只读）。
  * 与 `diagnostics()` 同一条理由：消费点散在 render_list / shader_registry / Renderer /
  * main_scene 深处，给这一串签名加参数不值当（AGENTS「单例承载诊断/形态门」范式）。
@@ -373,6 +382,23 @@ export ShadowConfig& shadowConfig();
  * @param cfg 解析好的阴影配置
  */
 export void setShadowConfig(const ShadowConfig& cfg);
+
+/**
+ * S3d：写入解析出的 ShadowMode（进程级装配事实，main 在 ShaderRegistry 之前设一次）。
+ * 换 base 配置（setShadowConfig）会 reset，旧解析不作废留到下一档。
+ * @param mode 由 `shadowModeOfResolution` 得到的变体
+ */
+export void setResolvedShadowMode(ShadowMode mode);
+
+/** S3d：当前解析出的装配变体（未设置 = nullopt）。 */
+export [[nodiscard]] std::optional<ShadowMode> resolvedShadowMode();
+
+/**
+ * S3d：所有生产消费点的唯一入口 = `shadowFormPlan(shadowConfig(), resolved.value_or(cfg.mode))`。
+ * 未设置时回落 cfg.mode 只服务测试/早期调用；main 必须在 ShaderRegistry 之前显式设置，
+ * 否则那条快捷回落不是装配路径的合法状态（启动期会拒，见 main_impl）。
+ */
+export [[nodiscard]] ShadowFormPlan activeShadowFormPlan();
 
 /**
  * 解析器键轨迹（同 `DiagnosticsKeyTrace` 的用途：回显覆盖率护栏 + 未知键 lint 输入）。

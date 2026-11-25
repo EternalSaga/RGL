@@ -49,11 +49,8 @@ import shader_registry;
 import rtgi_realtime;  // 实时链 compute pass 档第三刀：RtgiRealtime（rtgi_trace 的节点体）
 import rtgi_restir;    // ReSTIR GI 第 1 段（门 `rtgi.restir`）：RtgiRestirInit / RtgiRestirResolve
                        // （对照臂 `registerRtgiLegacyProduction` 的那四条在这里被这两条替换掉）
-import ddgi_passes;    // DDGI M1-B：DdgiTrace / DdgiBlendIrradiance / DdgiBlendDistance 三条节点体
-import ddgi_volume;    // DdgiVolumeDesc + ddgiCheckEnabled（蕴含关系判点）+ 尺寸/铺法常量
-import ddgi_relocate;  // DDGI M3：runDdgiRelocation（启动期一次性，不在图内）
 import compute_registry;  // 同上：ComputeRegistry（节点体的登记处）
-import offgraph_sync;     // OffGraphSync（DDGI M3：启动期 relocation 那条边的发射账，本函数造、Renderer 用）
+import offgraph_sync;     // OffGraphSync（图外同步发射账，本函数造、Renderer 用）
 import rtgi_bake;         // 同上：RtgiBake::traceSlots（TLAS / 颜色表 / 天空表的槽位来源）
 import gpu_cull;
 import vk_indirect_commands;
@@ -732,9 +729,6 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 							  uint32_t rtgiRestirHistory,
 							  bool rtgiNrdShape, const RtgiDiModeConfig& diMode,
 							  std::optional<uint32_t> rtaoTlasSlot,
-							  RGL::RtgiBake* ddgiBake,
-							  const DdgiConsumerSlots& ddgiSlots,
-							  const DdgiVolumeDesc& ddgiVolume, bool ddgiDecorated,
 							  const PostBakeTlasSlots& postBakeSlots,
 							  RtgiDenoiseTuning rtgiDenoise, bool rtgiNrdSplitTail) {
 	const bool deferredMode = graphResult.deferredMode;
@@ -753,7 +747,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		? postBakeSlots.contactShadow : ContactShadowMode::off;
 	// 前向点光硬阴影：同样的「档位与图事实合取」。图里没落那条 pass 就折成 off，于是下游
 	// gBufferSlotsAndLightEntry 只需一个值、不可能出现「有条目没 pass」。档位来源 =
-	// shadowFormPlan(shadowConfig()).pointShadows（与图装饰同一份决策表，由 main_impl 传入）。
+	// activeShadowFormPlan().pointShadows（与图装饰同一份决策表，由 main_impl 传入）。
 	const PointShadowMode pointMode = graphResult.pointShadowDecorated
 		? postBakeSlots.pointShadows : PointShadowMode::off;
 	// 批 13.6：AO 施加点标志 = **实际图形态**（`decorateTaaPass` 结果），**不是**配置推导值
@@ -802,7 +796,7 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		contactShadowSlot = orThrow(ensureContactShadowSlot(rtCache, swapchain),
 			"contact_shadow RT 创建失败");
 	const auto gbSlots = gBufferSlotsAndLightEntry(resources, samplers, rtCache, swapchain,
-		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot, ddgiSlots,
+		pipelines, assets, deferredMode, ssrDecorated, rtgiAccumSlot, rtgiDiOutSlot,
 		contactMode, contactShadowSlot, postBakeSlots.contact, pointMode, postBakeSlots.point);
 	// ReSTIR DI Stage 2：门开 = 领独立灯 buffer 的槽 + 分配（容量 16，覆盖 bistro 12 盏）。
 	// 门关 = **根本不调** ⟹ 零分配/零槽/零 descriptor 写（构造性保证）。shader 消费者 =
@@ -886,17 +880,14 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 		rtgiRestirSpatial, rtgiRestirSpatialSamples, rtgiRestirSpatialRadius,
 		rtgiRestirHistory, rtgiNrdShape, rtgiNrdSplitTail,
 		denoiseLive, restirWindowLive);
-	// DDGI M3 的图外同步发射账：所有权在本函数（不在 Renderer），判据 = 发射点的时序——启动期
-	// relocation 那条申报的边必须在三条 pass 注册之前发出去，而 Renderer 要到下面聚合初始化才
-	// 存在。堆分配 + 裸指针捕获与 computeRegistry 同一条理由（跨 move 地址稳定）。
+	// 图外同步发射账：所有权在本函数（不在 Renderer），堆分配 + 裸指针捕获与 computeRegistry
+	// 同一条理由（跨 move 地址稳定）。
 	auto sync = std::make_unique<OffGraphSync>();
 	auto* syncRaw = sync.get();
-	// ReSTIR DI Stage 4b + DDGI（M1-B）compute 链的节点体登记已抽进 main:gi 的
-	// `registerDiAndDdgiChains`（判据 = 被测对象是不是 GI 的时域/探针语义，与本函数的后端装配
-	// 顺序不同轴；门关路径逐字不变：两条链在注册表里缺席，图里也没有对应 pass）。
-	registerDiAndDdgiChains(*computeRegistryRaw, device, resources, rtCache, sceneData,
-		swapchain, registry, diBake, ddgiBake, gbSlots, ddgiSlots, ddgiVolume, *syncRaw,
-		graphResult.rtgiDiDecorated, ddgiDecorated, diMode.pairwise, diMode.raytraced);
+	// ReSTIR DI Stage 4b 的节点体登记已抽进 main:gi 的 `registerDiChain`（判据 = 被测对象是不是
+	// GI 的时域语义，与本函数的后端装配顺序不同轴；门关 = 注册表里那条链缺席，图里也没有对应 pass）。
+	registerDiChain(*computeRegistryRaw, device, resources, rtCache, sceneData,
+		swapchain, diBake, gbSlots, graphResult.rtgiDiDecorated, diMode.pairwise, diMode.raytraced);
 	// 批 14.5 第七批：TAA 与 FSR 时域互斥（判据与理由见 `resolveFsrTemporal`）。
 	const bool temporal = resolveFsrTemporal(fsrUsable, fsrTemporal, taaDecorated);
 	return RenderBackEnd{std::move(cull), std::move(dgc), std::move(dgcStatic),
@@ -908,8 +899,8 @@ RenderBackEnd assembleBackEnd(DeviceContext& device, Swapchain& swapchain, Resou
 			// 输入就是那张图；装饰失败时本键自动失效。取实际图形态的先例 = AO 施加点）。
 			// B2-5：highlight 的装饰申报单（门开 = 登记成可撤回；门关 = 留作「从零插上它」的
 			// 配方）。原值只在装饰前问得到，所以只能由编译期这条链带进来。
-			fsrUsable, temporal, std::move(graphResult.highlightPlan), diMode.di,
-			velocityObjectMotion)};
+			fsrUsable, temporal, std::move(graphResult.highlightPlan),
+			std::move(graphResult.offGraphWork), diMode.di, velocityObjectMotion)};
 }
 
 }  // namespace RGL

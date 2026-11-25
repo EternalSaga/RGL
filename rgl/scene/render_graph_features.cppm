@@ -1,0 +1,630 @@
+export module render_graph_features;
+
+import rlstd;
+import render_graph;  // RgGraphDesc / deferredRenderGraphDesc：provenance 吃编译前的图声明
+import runtime_config;  // RuntimeConfig / AaMode / AoMode / GiSource（builtinIntent 的配置映射）
+import shadow_config;  // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
+import offgraph_contract;  // RgOffGraphWorkDecl + 五个申报名常量（S4a：特性目录申报图外工作）
+
+// 渲染图特性层（S0 地基）——艺术意图 ↔ 能力绑定 ↔ 执行意图的三份值类型。
+//
+// 本模块**不改任何渲染行为**，也不 import 设备：它只回答三件事：
+//   ① 场景配置想表达什么（builtinIntent：语义槽 + 正交特性）；
+//   ② 这台机器能把它解析成哪个实现（resolve：纯函数 + 确定性 stateHash）；
+//   ③ 编译图里的每个 pass / 附件归谁（buildProvenance：base 还是某枚特性）。
+//
+// 分层要点（docs/渲染图装饰层级_讨论稿.md §1.4 / §4.13 / §4.14）：
+//   · **艺术意图不含实现 id**：RgGraphState 只存语义档（shadow.quality = soft）与参数，
+//     不存 evssm / fsr 这类实现名；实现名只出现在 resolve 的产物 RgResolution 里。
+//   · **组内互斥**：RgImplementationSlot 是技术层的实现组（shadow.soft / aa / ao / gi /
+//     contact_shadow / point_shadows），恰好一个替代项生效。场景配置到一个语义档的映射
+//     住 RgIntentChoice；resolver 先按语义档取候选实现，再按能力挑一个。
+//   · **共享 provider 不属于替代项**：GI 烘焙（rtgi_bake）是 `gi` 两个替代项的共享资源，
+//     不出现在 provides 里，也不会随组切换销毁（§4.13.3）。
+//
+// S0 的 catalog 只覆盖现有装饰器中**名字可枚举**的那部分；RTGI 链先按前缀（rtgi_ / restir_）
+// 归属并标 legacy，S3 迁移时换成逐名 provides。自定义 base 图暂不支持（seams/roles 在 S1）。
+
+namespace RGL {
+
+/**
+ * 切换代价档（docs §4.13.4）。面板必须显示它，不能把所有切换都画成“瞬切”。
+ * - hot：只改 uniform/参数，不碰图拓扑；
+ * - graph：设备资源已常驻，只改 desc/pass，安全点重编译；
+ * - device：要构造/销毁模块或描述符条目，等 in-flight、旧模块延迟销毁；
+ * - reload：改的是 base 图/启动期 provider，运行期拒绝。
+ */
+export enum class RgSwitchCost : uint8_t {
+	hot,     ///< 即时生效，不重编译
+	graph,   ///< 安全点重编译
+	device,  ///< 安全点 + 等 fence + 模块交换
+	reload,  ///< 运行期不可改，提示保存/重载
+};
+
+/** 执行方式（只影响谁录命令/谁发屏障，不影响能不能在面板里开关）。 */
+export enum class RgExecutionMode : uint8_t {
+	graphPass,     ///< 图内 pass（图像 barrier 图发）
+	offGraphWork,  ///< 图外工作项（模块录、模块发；图做位置/布局契约）
+	external,      ///< vendor / 独立 CB（图只做归属与输入契约）
+	startupBake,   ///< 启动期一次性（不逐帧；只作某条替代路的 provider）
+};
+
+/** 参数类型（节点参数 schema 的类型词表）。 */
+export enum class RgParamType : uint8_t {
+	boolean,      ///< 布尔开关
+	integer,      ///< 整数
+	floating,     ///< 浮点
+	enumeration,  ///< 枚举串
+};
+
+/** 参数生效档：编辑器按它决定“拖一下即时生效”还是“会重编译/要重启”。 */
+export enum class RgParamEffect : uint8_t {
+	hot,     ///< 只改 uniform/参数
+	graph,   ///< 走安全点重编译
+	device,  ///< 需要模块/资源交换
+	reload,  ///< 运行期拒绝，保存后重载
+};
+
+/**
+ * 能力键 = **设备/装配事实**，不来自艺术编辑器。
+ * S0 只收 resolver 今天真正要读的几项；新增一项必须同时有消费者（不建装饰性枚举）。
+ */
+export enum class RgCapabilityKey : uint8_t {
+	rayTracing = 0,          ///< RT pipeline / ray query 可用
+	accelerationStructure,   ///< TLAS/BLAS 已在场
+	rtgiBake,                ///< SH9 探针场烘焙产物在场
+	fsrUpscaler,             ///< FSR 3.1 上采样模块可用
+	// S3d：evssmShadow 已删——EVSSM 是 shader 变体，全仓没有该能力生产者；留着会让
+	// shadow.quality=very_soft 恒 unavailable（幽灵键）。加新键必须同时有装配层生产者。
+	count,                   ///< 哨兵（数组长度；不是能力）
+};
+
+/** 能力键个数（RgCapability 的定长数组长度）。 */
+export inline constexpr size_t kRgCapabilityKeyCount =
+	static_cast<size_t>(RgCapabilityKey::count);
+
+/**
+ * 能力的**可快照值类型**。resolver 只读它，不读 DeviceContext / 配置 / 全局单例；
+ * 装配层在启动期把设备扩展、限额、烘焙产物在场位填进来（S5 的 RgCapability 序列化面）。
+ */
+export struct RgCapability {
+	std::array<bool, kRgCapabilityKeyCount> available{};
+
+	/**
+	 * 置位/清零一项能力。
+	 * @param key 能力键
+	 * @param value true = 可用
+	 */
+	void set(RgCapabilityKey key, bool value = true) {
+		available[static_cast<size_t>(key)] = value;
+	}
+
+	/**
+	 * 查询一项能力。
+	 * @param key 能力键
+	 * @return 是否可用
+	 */
+	[[nodiscard]] bool has(RgCapabilityKey key) const {
+		return available[static_cast<size_t>(key)];
+	}
+};
+
+/** 拒绝码（S0 只收 resolver / 编辑事务今天真的会产出的码；装饰器锚点码随 S1/S2 迁移）。 */
+export enum class RgRefusalCode : uint8_t {
+	none = 0,             ///< 未拒绝
+	unknownSlot,          ///< 意图槽 id 不在目录
+	unknownChoice,        ///< 语义档不在该槽的 choices
+	unknownFeature,       ///< 正交特性 id 不在目录
+	capabilityMissing,    ///< 候选实现需要的能力不齐
+	missingFeature,       ///< 候选实现依赖的正交特性没开
+	invalidEdit,          ///< 该编辑方式对这个对象不合法（例：直接 enable 组替代项）
+	overrideRejected,     ///< 会话 override 越权（不在候选/不可用/代价档不允许）
+	notRuntimeEditable,   ///< 该对象运行期不可改（reload 档）
+	missingAnchor,        ///< 计划要的锚点 pass / 附件不在图里
+	ambiguousAnchor,      ///< 锚点命中多个（图形态不唯一）
+	missingRole,          ///< 计划要的语义资源没解析到（例：场景色消费者）
+	nameCollision,        ///< 计划要加的 pass/附件名已存在
+	orderConflict,        ///< 装饰太晚 / 次序不满足
+	providesMismatch,     ///< 计划实际产出的 pass/附件与目录申报不等
+	featureNotActive,     ///< 想 adopt 一个当前未生效的特性
+	legacyNotPlanned,     ///< 该特性还没迁移到 plan/ops
+	unknownParam,         ///< 节点参数名不在 schema 里（setNodeParam 的拒绝）
+	count,                ///< 哨兵（不是拒绝码）
+};
+
+/**
+ * 结构化拒绝（与启动期 `decorationRefused` 同一个结果类型；没有 “warn + 继续跑” 档）。
+ */
+export struct RgRefusal {
+	RgRefusalCode code = RgRefusalCode::none;  ///< 拒绝码
+	std::string feature;                       ///< 哪个特性/槽
+	std::string anchor;                        ///< 哪个能力/依赖没命中
+	std::string message;                       ///< 一句人话 + 怎么修
+
+	/**
+	 * 是否真的拒绝了。
+	 * @return code != none
+	 */
+	[[nodiscard]] bool refused() const { return code != RgRefusalCode::none; }
+};
+
+/** 一个节点/槽参数的声明（名字、类型、范围、默认值、生效档）。 */
+export struct RgParamDesc {
+	std::string name;                              ///< 参数名
+	RgParamType type = RgParamType::floating;      ///< 类型
+	double minValue = 0.0;                         ///< 下界（integer/floating）
+	double maxValue = 0.0;                         ///< 上界（integer/floating）
+	double defaultValue = 0.0;                     ///< 默认值（integer/floating）
+	RgParamEffect effect = RgParamEffect::hot;     ///< 生效档
+	std::string unit;                              ///< 单位（可空）
+	bool bounded = false;                          ///< min/max 是否参与校验（false = 只校验类型）
+	std::string defaultText;                       ///< enumeration 的默认值
+	bool defaultBoolean = false;                   ///< boolean 的默认值（defaultValue 不参与）
+	std::vector<std::string> choices;              ///< enumeration 的合法值（第一版为空）
+};
+
+/** 参数值（S0 只作意图载体；number/boolean/text 按 RgParamType 恰好一项有意义）。 */
+export struct RgParamValue {
+	std::string name;    ///< 参数名
+	double number = 0.0; ///< integer/floating 值
+	bool boolean = false;///< boolean 值
+	std::string text;    ///< enumeration 值
+
+	/** 值相等（事务/测试比较用）。 */
+	bool operator==(const RgParamValue&) const = default;
+};
+
+/** 节点/端口参数 schema：参数属于节点/语义槽，不属于某个具体实现。 */
+export struct RgNodeParamSchema {
+	std::string node;                    ///< pass 名或 seam/role
+	std::string slot;                    ///< 可空：属于哪个语义槽
+	std::vector<RgParamDesc> params;     ///< 参数声明
+	RgParamEffect effect = RgParamEffect::hot;  ///< 本节点默认生效档
+};
+
+/** 艺术语义档 → 候选实现 id（按优先序）。项目文件只存左边，右边是目录派生的。 */
+export struct RgIntentChoice {
+	std::string choice;                      ///< 语义档名（艺术编辑器可见）
+	std::vector<std::string> implementations;///< 候选实现 id（按优先序）
+};
+
+/** 艺术语义槽（例：shadow.quality = none/hard/soft/very_soft）。 */
+export struct RgIntentSlot {
+	std::string id;                            ///< 语义槽 id
+	std::string implementationSlot;            ///< 对应的技术实现组 id
+	std::vector<RgIntentChoice> choices;       ///< 语义档与候选实现
+	std::string defaultChoice;                 ///< 启动缺省
+	bool required = true;                      ///< 是否必须恰好一个
+};
+
+/** 持久意图里的一条语义槽状态（**不含实现 id**）。 */
+export struct RgIntentSlotState {
+	std::string slot;                    ///< 语义槽 id
+	std::string choice;                  ///< 语义档
+	std::vector<RgParamValue> params;    ///< 节点/槽参数值
+
+	/** 值相等（事务/测试比较用）。 */
+	bool operator==(const RgIntentSlotState&) const = default;
+};
+
+/** 持久意图里的一条正交特性状态（例：ssr / velocity / shadow.izb）。 */
+export struct RgFeatureState {
+	std::string id;                      ///< 正交特性 id
+	bool enabled = false;                ///< 开关
+	std::vector<RgParamValue> params;    ///< 参数值
+
+	/** 值相等（事务/测试比较用）。 */
+	bool operator==(const RgFeatureState&) const = default;
+};
+
+/**
+ * 艺术意图（项目文件/场景档存这一份）。**只含语义档 + 参数 + 正交开关**，不含实现 id，
+ * 换机器重新解析。
+ */
+export struct RgGraphState {
+	std::string preset = "builtin.deferred";  ///< base 预设名（空 = 自定义 base）
+	std::vector<RgIntentSlotState> intent;    ///< 语义槽状态（持久）
+	// 🔴 `orthogonal` 里 `diagnostics.*` 是**进程级注入、不落盘**（S1b）：序列化按 id 前缀过滤；
+	// 其余项才是项目文件里的持久开关。
+	std::vector<RgFeatureState> orthogonal;   ///< 正交特性状态（持久；`diagnostics.*` 例外）
+
+	/** 值相等（事务/测试比较用）。 */
+	bool operator==(const RgGraphState&) const = default;
+};
+
+/** 技术实现组（检视器视图；组内替代项互斥，恰好一个生效）。 */
+export struct RgImplementationSlot {
+	std::string id;                        ///< 实现组 id（shadow.soft / aa / ao / gi ...）
+	std::vector<std::string> alternatives; ///< 替代项 feature id（按显示序）
+	bool required = true;                  ///< true = 恰好一个；false = 可全关
+	std::string defaultAlternative;        ///< 启动缺省
+};
+
+/** 具体实现（技术层；艺术意图里不出现它）。 */
+export struct RgImplementationDesc {
+	std::string id;                                  ///< 实现 id（csm / evssm / fsr / rtgi ...）
+	std::string implementationSlot;                  ///< 所属实现组；空 = 正交特性
+	RgExecutionMode executionMode = RgExecutionMode::graphPass;  ///< 执行方式
+	RgSwitchCost switchCost = RgSwitchCost::hot;     ///< 切换代价
+	bool structural = true;                          ///< true = 关 = 不在图里；false = 图常驻、行为性关闭
+	bool runtimeEditable = true;                     ///< 运行期可编辑
+	bool legacy = false;                             ///< 尚未迁移到逐名 provides（S0 的 RTGI 前缀档）
+	std::vector<RgCapabilityKey> requiresCapabilities;  ///< 设备/装配前置
+	std::vector<std::string> requiresFeatures;       ///< 图内特性前置（例：aa.fsr 要 velocity）
+	std::vector<std::string> after;                  ///< 显式次序：本特性排在这些之后
+	std::vector<std::string> before;                 ///< 显式次序：本特性排在这些之前
+	// 图外图像消费者的边界声明（S2c / 债-213）：本实现 active 时，compileFeatures 把它收进
+	// RgFeatureCompileResult::externalConsumers，交给 compileRenderGraph 在挂点前补布局转换。
+	// 第一版只有 aa.fsr 声明（depth + 锚点色输入）；IZB / EVSSM 仍模块自转，不在这里声明。
+	std::vector<RgExternalConsumer> externalConsumers;
+	std::vector<std::string> providesPasses;         ///< 逐名申报的 pass
+	std::vector<std::string> providesPassPrefixes;   ///< 前缀申报（legacy 档；S3 换逐名）
+	std::vector<std::string> providesAttachments;    ///< 逐名申报的附件
+	std::vector<std::string> providesAttachmentPrefixes;  ///< 前缀申报（legacy 档）
+	// S3d：行为性实现的装配变体（仅 shadow.* 填；plan/ops 不消费）。解析结果经
+	// shadowModeOfResolution 取它，main 在 ShaderRegistry 之前写进 activeShadowFormPlan。
+	std::optional<ShadowMode> shadowMode;
+	// S4a：本实现声明的图外工作项（不由 plan 落图）。申报集稳定、不按 active 过滤；
+	// 启用与否仍由 Renderer 的门位数组表达，相位/覆盖机制完全不动。
+	std::vector<RgOffGraphWorkDecl> offGraphWork;
+};
+
+/**
+ * 特性目录：语义槽 + 实现组 + 实现 + base 的 pass/附件名。
+ * 编译/provenance 只吃这份声明，不 import 具体装饰器。
+ */
+export struct RgFeatureCatalog {
+	std::string basePreset;                          ///< base 预设名
+	std::vector<std::string> basePasses;             ///< base 自有的 pass 名
+	std::vector<std::string> baseAttachments;        ///< base 自有的附件名
+	std::vector<RgIntentSlot> intentSlots;           ///< 艺术语义槽
+	std::vector<RgImplementationSlot> implementationSlots;  ///< 技术实现组
+	std::vector<RgImplementationDesc> implementations;      ///< 具体实现 + 正交特性
+	std::vector<RgNodeParamSchema> nodeParams;              ///< S1b 节点参数 schema（第一版 = shadow / aa / ao / ssr）
+
+	/**
+	 * 按 id 查语义槽。
+	 * @param id 语义槽 id
+	 * @return 命中指针；未命中 null
+	 */
+	[[nodiscard]] const RgIntentSlot* intentSlot(std::string_view id) const;
+
+	/**
+	 * 按 id 查技术实现组。
+	 * @param id 实现组 id
+	 * @return 命中指针；未命中 null
+	 */
+	[[nodiscard]] const RgImplementationSlot* implementationSlot(std::string_view id) const;
+
+	/**
+	 * 按 id 查具体实现/正交特性。
+	 * @param id 实现 id
+	 * @return 命中指针；未命中 null
+	 */
+	[[nodiscard]] const RgImplementationDesc* implementation(std::string_view id) const;
+
+	/**
+	 * 按节点/槽 id 查参数 schema。
+	 * @param node schema.node（语义槽 id 或正交特性 id）
+	 * @return 命中指针；未命中 null
+	 */
+	[[nodiscard]] const RgNodeParamSchema* nodeParamSchema(std::string_view node) const;
+};
+
+/** 解析状态：resolved = 有实现；unavailable = 这台机器/这次装配没有可用实现。 */
+export enum class RgResolutionStatus : uint8_t {
+	resolved = 0,  ///< 已解析到实现
+	unavailable,   ///< 没有可用实现（带 refusal）
+};
+
+/** 一条实现组的解析结果（**派生件**，不写回 RgGraphState）。 */
+export struct RgResolution {
+	std::string intentSlot;          ///< 来源语义槽
+	std::string implementationSlot;  ///< 实现组 id
+	std::string implementation;      ///< 解析出的实现 id；unavailable 时为空
+	RgResolutionStatus status = RgResolutionStatus::unavailable;  ///< 状态
+	RgSwitchCost switchCost = RgSwitchCost::hot;  ///< 该实现的切换代价
+	RgRefusal refusal;               ///< 为什么不可用
+	RgRefusal overrideRefusal;       ///< 会话 override 被拒的原因（无 override = none）
+};
+
+/** 一次解析的完整报告（按 catalog 的语义槽序；确定性）。 */
+export struct RgResolutionReport {
+	std::vector<RgResolution> resolutions;  ///< 每个语义槽一条
+	// S3c：生效集与第一条非法选择，一次解析算完（plan / 报告 / provenance 共用，零第二口径）。
+	std::vector<std::string> activeFeatures;  ///< 满足前置闭包后的生效 id（组实现 + 正交）
+	RgRefusal selectionRefusal;               ///< enabled 但能力/前置不满足的第一条（none = 合法）
+	std::string stateHash;                  ///< (意图 + 能力 + 解析结果) 的确定性哈希
+
+	/**
+	 * 按语义槽 id 查解析结果。
+	 * @param intentSlot 语义槽 id
+	 * @return 命中指针；未命中 null
+	 */
+	[[nodiscard]] const RgResolution* find(std::string_view intentSlot) const;
+};
+
+/**
+ * 会话 override（运行期检视器写，**不落盘**）：只改这次进程的解析选择，
+ * 不写 RgGraphState；换场景/重载时清空。
+ */
+export struct RgResolutionOverride {
+	std::string implementationSlot;  ///< 实现组 id
+	std::string implementation;      ///< 想切的实现 id
+};
+
+/** 特性报告状态（面板用：active / 灰掉 / 不可用 / 未知）。 */
+export enum class RgFeatureStatus : uint8_t {
+	active = 0,   ///< 当前生效
+	inactive,     ///< 在目录里但未选中
+	unavailable,  ///< 选中了但能力/前置不满足
+	unknown,      ///< 状态里有、目录里没有（非法意图）
+};
+
+/** 特性报告条目。 */
+export struct RgFeatureReportEntry {
+	std::string id;                               ///< 特性/实现 id
+	RgFeatureStatus status = RgFeatureStatus::inactive;  ///< 状态
+	bool legacy = false;                          ///< 尚未迁移到逐名 provides
+	RgRefusal refusal;                            ///< 不可用原因
+};
+
+/** 特性报告（面板/日志的数据源；不是第二份图状态）。 */
+export struct RgFeatureReport {
+	std::vector<RgFeatureReportEntry> entries;  ///< 按目录序 + 未知项（排序后）
+};
+
+/** provenance 的归属种类。 */
+export enum class RgProvenanceOwnerKind : uint8_t {
+	base = 0,  ///< base 图自有
+	feature,   ///< 某枚特性产出
+	unknown,   ///< 没有任何声明认领（= 有路径绕过特性层，测试红）
+};
+
+/** 一个 pass/附件的归属。 */
+export struct RgProvenanceEntry {
+	std::string name;                              ///< pass / 附件名
+	RgProvenanceOwnerKind owner = RgProvenanceOwnerKind::unknown;  ///< 归属种类
+	std::string feature;                           ///< owner = feature 时的特性 id
+};
+
+/** 编译前图声明的归属表（每个 pass/附件都要有主）。 */
+export struct RgProvenance {
+	std::vector<RgProvenanceEntry> passes;         ///< 按图的 pass 序
+	std::vector<RgProvenanceEntry> attachments;    ///< 按图的附件序
+
+	/**
+	 * 没有任何声明认领的条目数（判据：必须为 0）。
+	 * @return unknown 的 pass + 附件数
+	 */
+	[[nodiscard]] size_t unknownCount() const {
+		size_t n = 0;
+		for (const auto& p : passes) n += p.owner == RgProvenanceOwnerKind::unknown ? 1 : 0;
+		for (const auto& a : attachments) n += a.owner == RgProvenanceOwnerKind::unknown ? 1 : 0;
+		return n;
+	}
+};
+
+/** 运行期编辑事务的封闭词汇（S0 只有状态编辑；图形态 op 随 S1 的 plan/ops 进场）。 */
+export enum class RgGraphEditKind : uint8_t {
+	setIntentChoice = 0,  ///< 改语义档（组切换 = 一次事务）
+	setFeatureEnabled,    ///< 开关正交特性
+	setNodeParam,         ///< 写节点参数（先类型/范围/生效档校验，失败不改 state）
+};
+
+/** 一条运行期编辑。 */
+export struct RgGraphEdit {
+	RgGraphEditKind kind = RgGraphEditKind::setIntentChoice;  ///< op
+	std::string slot;    ///< setIntentChoice：语义槽 id
+	std::string choice;  ///< setIntentChoice：语义档
+	std::string feature; ///< setFeatureEnabled：正交特性 id
+	bool enabled = false;///< setFeatureEnabled：目标状态
+	std::string node;    ///< setNodeParam：schema.node（槽 id 或正交特性 id）
+	std::string param;   ///< setNodeParam：参数名
+	RgParamValue value;  ///< setNodeParam：新值
+};
+
+/**
+ * 内建 deferred 预设的 S0 目录（语义槽 / 实现组 / 实现 / base 名字）。
+ * base pass/附件名从 `deferredRenderGraphDesc` + 无条件 `decorateShadowPass` 现取，
+ * 不另抄一份名单。
+ * @return 目录值（纯数据）
+ */
+export RgFeatureCatalog builtinFeatureCatalog();
+
+/**
+ * S4a：按目录序收集所有实现的图外工作申报（`RgImplementationDesc::offGraphWork`）。
+ * 🔴 不按 active 过滤：申报集要稳定，启用与否由 Renderer 现有门位数组表达（OffGraphWorkTable
+ * 的既有语义）。Renderer 自己的两项（meshlet_cull / rtgi_tlas_refit）不在这里。
+ * @param catalog 特性目录
+ * @return 特性拥有的三项申报（izb_mask / evssm_moments / fsr_upscale）
+ */
+export [[nodiscard]] std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
+	const RgFeatureCatalog& catalog);
+
+/**
+ * 把已解析的 RuntimeConfig / ShadowConfig 折叠成**艺术意图**（不含实现 id）。
+ * 配置层已是单一真相源；本函数只做“枚举 → 语义档”的映射，不做能力裁决。
+ * @param runtime runtime.lua 解析结果
+ * @param shadow shadow.lua 解析结果
+ * @param diagnosticsPicking 进程级诊断门（不落盘；两枚 diagnostics.* 都按它置 enabled）
+ * @return 内建预设的持久意图
+ */
+export RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
+	bool diagnosticsPicking = false);
+
+/**
+ * 纯函数解析：语义档 + 能力 + 会话 override → 每个实现组选一个实现。
+ * 同一 (state, catalog, capability, overrides) ⟹ 同一 report + 同一 stateHash。
+ * **不降级语义档**：某个档无实现 = unavailable，不会偷偷换成另一个档。
+ * @param state 艺术意图
+ * @param catalog 特性目录
+ * @param capability 设备/装配能力快照
+ * @param overrides 会话 override（不落盘；可空）
+ * @return 解析报告（含确定性 stateHash）
+ */
+export [[nodiscard]] RgResolutionReport resolve(const RgGraphState& state,
+	const RgFeatureCatalog& catalog, const RgCapability& capability,
+	std::span<const RgResolutionOverride> overrides = {});
+
+/**
+ * 应用一条运行期状态编辑（不重编译、不碰设备）。失败时 state 不变。
+ * `reload` 档与“直接 enable 组替代项”在这里就拒绝，不留给渲染侧祈祷。
+ * @param state 目标状态（失败时不改）
+ * @param catalog 特性目录
+ * @param edit 编辑 op
+ * @return 结构化拒绝；`refused()` 为 false = 已应用
+ */
+export [[nodiscard]] RgRefusal applyGraphEdit(RgGraphState& state,
+	const RgFeatureCatalog& catalog, const RgGraphEdit& edit);
+
+/**
+ * `setNodeParam` 的实现（S1b，住 `:params` 分区）；`applyGraphEdit` 的 switch 只做转发。
+ * 先全量校验（schema / 类型 / 范围 / 生效档），全部通过后才创建槽/正交条目并写值。
+ * @param state 目标状态（失败时不改）
+ * @param catalog 特性目录
+ * @param edit setNodeParam 编辑
+ * @return 结构化拒绝；`refused()` 为 false = 已写入
+ */
+export [[nodiscard]] RgRefusal setNodeParamEdit(RgGraphState& state,
+	const RgFeatureCatalog& catalog, const RgGraphEdit& edit);
+
+/**
+ * 读一个节点参数的当前值（S1b）：有存值取存值，否则返回 schema 默认值；未知参数 = nullopt。
+ * @param state 艺术意图
+ * @param schema 参数 schema
+ * @param param 参数名
+ * @return 参数值；nullopt = 不在 schema 里
+ */
+export [[nodiscard]] std::optional<RgParamValue> nodeParamValue(const RgGraphState& state,
+	const RgNodeParamSchema& schema, std::string_view param);
+
+/**
+ * 生效集 + 第一条非法选择（S3c）：只看「目录存在 + 能力齐 + requiresFeatures 全在已满足集」。
+ * 🔴 前置按已满足集迭代到不动点；环 = 永不满足（不假装生效）。顺序 = 候选序（组解析序 +
+ * 状态序），与满足先后无关。`resolve` 算一次写进 `RgResolutionReport`，后面所有消费者共享。
+ */
+export struct RgFeatureActivation {
+	std::vector<std::string> active;  ///< 满足前置闭包后的生效 id（组实现 + 正交）
+	RgRefusal refusal;                ///< 第一条 enabled 但能力/前置不满足的拒绝（none = 合法）
+};
+
+/**
+ * 算生效集与第一条非法正交选择（纯函数；`resolve` 在组解析后调一次）。
+ * @param state 艺术意图
+ * @param catalog 特性目录
+ * @param capability 能力快照
+ * @param report 组解析报告（只读 resolutions）
+ * @return 生效闭包 + 拒绝
+ */
+export [[nodiscard]] RgFeatureActivation computeFeatureActivation(
+	const RgGraphState& state, const RgFeatureCatalog& catalog,
+	const RgCapability& capability, const RgResolutionReport& report);
+
+/**
+ * 某实现不可用时的**唯一原因**口径：缺能力优先（anchor = capabilityKeyName），其次缺前置
+ * （anchor = 第一个不满足的 required id）。正交项的 `rtgi.di` 缺 rtgiBake 会点名
+ * `rtgi.enabled=false`。resolver / 报告 / 生效集共用，不各写一套。
+ * @param impl 实现描述
+ * @param capability 能力快照
+ * @param required 第一个不满足的前置 id（空串 = 前置全满足）
+ * @return 结构化拒绝
+ */
+export [[nodiscard]] RgRefusal featureRefusalFor(const RgImplementationDesc& impl,
+	const RgCapability& capability, std::string_view required);
+
+/**
+ * 当前生效特性 id（S3c 起只读 `report.activeFeatures`；不再按 enabled 现算）。
+ * 🔴 单一来源：resolver 的前置/拒绝判定与 `RgPlanInput::activeFeatures` 吃同一份口径。
+ * @param state 艺术意图（签名保留，内容忽略）
+ * @param report 解析报告
+ * @return 生效 id（组序 + 状态序，确定）
+ */
+export [[nodiscard]] std::vector<std::string> activeFeatureIds(const RgGraphState& state,
+	const RgResolutionReport& report);
+
+/**
+ * S3d：从 `shadow.quality` 的解析结果取装配变体 `RgImplementationDesc::shadowMode`。
+ * 🔴 未 resolved / 实现不在目录 / 目录没声明变体 = nullopt（启动期拒绝，不静默换档）。
+ * @param catalog 特性目录
+ * @param report 解析报告
+ * @return 装配应使用的 ShadowMode；nullopt = 解析链不完整
+ */
+export [[nodiscard]] std::optional<ShadowMode> shadowModeOfResolution(
+	const RgFeatureCatalog& catalog, const RgResolutionReport& report);
+
+/**
+ * 生成特性报告（每个实现 + 正交特性的 active/inactive/unavailable）。
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param capability 能力快照（正交特性的能力前置要在这里判）
+ * @param report 解析报告
+ * @return 面板/日志可读的报告
+ */
+export [[nodiscard]] RgFeatureReport buildFeatureReport(const RgFeatureCatalog& catalog,
+	const RgGraphState& state, const RgCapability& capability,
+	const RgResolutionReport& report);
+
+/**
+ * 给编译前的图声明打归属：每个 pass / 附件必须是 base 或某枚生效特性。
+ * 精确名字优先；legacy 实现按最长前缀匹配（S0 的 RTGI 链）。
+ * 前提：desc 已按 `resolve` 的生效集装饰——不可用特性不会落图（落图路径会在启动期拒）。
+ * @param desc 当前工作图（base + 已落图的装饰）
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param report 解析报告
+ * @return 归属表（unknown = 有路径绕过特性层）
+ */
+export [[nodiscard]] RgProvenance buildProvenance(const RgGraphDesc& desc,
+	const RgFeatureCatalog& catalog, const RgGraphState& state,
+	const RgResolutionReport& report);
+
+/**
+ * 确定性状态哈希（FNV-1a 64 位，16 位十六进制）。输入按目录序/能力键序规范化，
+ * 与 state 里的向量顺序无关；同一进程/跨进程同输入同哈希。
+ * @param state 艺术意图
+ * @param capability 能力快照
+ * @param report 解析结果（本函数忽略其 stateHash 字段）
+ * @return 16 位十六进制串
+ */
+export [[nodiscard]] std::string rgStateHash(const RgGraphState& state,
+	const RgCapability& capability, const RgResolutionReport& report);
+
+/**
+ * 能力键的可读名（报错归因用；穷尽 switch，加键必须编译不过）。
+ * @param key 能力键
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view capabilityKeyName(RgCapabilityKey key);
+
+/**
+ * 候选实现缺的第一项能力（全齐 = nullopt）。
+ * @param impl 实现描述
+ * @param capability 能力快照
+ * @return 缺的第一项；nullopt = 可用
+ */
+export [[nodiscard]] std::optional<RgCapabilityKey> missingCapability(
+	const RgImplementationDesc& impl, const RgCapability& capability);
+
+/**
+ * 切换代价档的可读名（日志/报错共用）。
+ * @param cost 档位
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view switchCostName(RgSwitchCost cost);
+
+/**
+ * 拒绝码的可读名（日志/报错共用）。
+ * @param code 拒绝码
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view refusalCodeName(RgRefusalCode code);
+
+/**
+ * 特性状态的可读名（日志/报错共用）。
+ * @param status 状态
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view featureStatusName(RgFeatureStatus status);
+
+}  // namespace RGL

@@ -216,7 +216,7 @@ float diPrevFaceClear(float3 prevP, DiLightSample sample, uint lightType) {
     RayDesc rd;
     // 起点搬进 TLAS 空间（见 scene.slang::sceneToRtSpace 头注释）；方向平移不变。
     // ⚠ `prevP` 是**上一帧**渲染相对空间的点：渲染原点若在这一帧之间换过格点，本式用的是
-    // 当前 `ddgiShift`，会残留一个「原点跳变步长」（≈ 级联纹素粒度，亚米级、单帧）；
+    // 当前 `rtgiGridShift`，会残留一个「原点跳变步长」（≈ 级联纹素粒度，亚米级、单帧）；
     // 与"完全不加"相比那是小量，真正的修法要在 push 里带上一帧原点（DEBT）。
     rd.Origin = sceneToRtSpace(prevP);
     rd.Direction = dir;

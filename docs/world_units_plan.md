@@ -24,7 +24,7 @@
 
 | 位置 | 注释宣称 | 微缩世界里的实际含义 |
 |---|---|---|
-| `rtgi_trace` / `restir_init` / `ddgi_*` 的 `tMin = 0.001` | 1 mm | **10 cm** |
+| `rtgi_trace` / `restir_init` / `探针GI_*` 的 `tMin = 0.001` | 1 mm | **10 cm** |
 | 自适应近平面下限 `0.05` | 5 cm | **5 m** |
 | `kShadowDepthBiasWorld = 0.005854`「米」 | 5.854 mm | **58.5 cm** |
 | `ao.frag kRadius = 0.5`「Bistro = 真实米」 | 0.5 m | **50 m**（SSAO 在出厂档本就不生效，所以没炸） |
@@ -68,12 +68,12 @@
   ⚠ `trackball.zoom` **不动**（无量纲比例，×100 = 每格滚轮 300%，一滚穿到相机背后）；
   `qa/` 与 `/tmp` 里的机位 manifest ×100（或写一个 `poseScale` 换算函数，只留一份）。
 - 世界长度绝对常数逐个审：
-  - `rtgi_trace` / `restir_init` / `ddgi_trace` / `ddgi_relocate` 的 `tMin = 0.001` ⟹ 现在是 1 mm，
+  - `rtgi_trace` / `restir_init` / `探针追踪 pass` / `探针 GI 重定位` 的 `tMin = 0.001` ⟹ 现在是 1 mm，
     **必须重测自交**（太小会出黑点/漏光；必要时改回 1 cm 或改成场景半径比例）。
   - `tMax = 1000` ⟹ 现在是 1 km，覆盖 174 m 场景，保留。
   - `kShadowDepthBiasWorld` ⟹ 现在才是真的 5.854 mm；阴影级联跨度 ×100 后 NDC 偏置会小 100 倍，
     **必须重测痤疮**，必要时抬 bias 或收紧级联。
-  - 阴影 `normalOffsetScale`、contact shadow 的半径/厚度、DDGI 体积与重定位阈值、
+  - 阴影 `normalOffsetScale`、contact shadow 的半径/厚度、探针 GI（已删除） 体积与重定位阈值、
     `ao.frag` 的 `kRadius/kDepthBias`、任何 `kSkySqEps` 这类"平方距离"常数（×100²）。
   - `rtao` 的三枚半径系数本来就是 `SceneBounds.radius` 的比例 ⟹ 视觉应不变（这是它的设计）。
 - `imgqa` 区域表/距离分带：核实结论 = 默认距离带是**每帧几何实算的三分位**（`tertileCuts`），
@@ -130,7 +130,7 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 | `configs/camera.lua` | `sensitivity`（两模式） | 角度 rad/px | 不动 |
 | `configs/camera.lua` | `near 0.1` / `far 8000` | 米 | 不动（有 SceneBounds 时被自适应覆盖，出厂路径不读；归一后 0.1 m / 8 km 才有意义） |
 | `rgl/frame/ecs_impl.cppm` | 自适应近平面下限 | 米 | **改成场景半径比例 0.043R（bistro = 5 m）**。旧世界 0.05 单位的物理值就是 5 m；先按"5 cm 本意"留 0.05 实测**深度精度掉 100 倍**（W 交付面 GI 的 dcr 0.0182→0.0021，−88%），恢复 5 m 后回到 0.0088、再配 tMin 10 cm 回到 0.0183 ⟹ **不是可选项**。比例化是为了不让半径 <5 m 的合成场景 near>far（`test_render_origin` 当场红） |
-| tMin 族 **10 枚**（`rtgi_trace`/`restir_init`/`rtgi_probe`/`rtgi_probe_grid`/`rtgi_skynee`/`restir_resolve`×2/`ddgi_trace`/`ddgi_relocate`/`ddgi_volume`） | `0.001 → 0.1` | 米 | **改成 0.1 m（10 cm）**。旧世界 `0.001 单位` 的物理值是 10 cm，而那一档的 GI 读数是调参基准；先按"1 mm 本意"留 0.001 实测**自交**：W 进尾前 dcr 0.020236→0.004809（−76%）、均值 −19%；回 1 cm 只回一半（0.008666），回 10 cm 才逐项回到基线（0.020058/0.018334，均值 −2.3%）⟹ **1 mm 在 174 m 场景的 float32 精度下挡不住自交**。权威裁决与推导 → `rtgi_probe.comp.slang::kProbeTMin` |
+| tMin 族 **10 枚**（`rtgi_trace`/`restir_init`/`rtgi_probe`/`rtgi_probe_grid`/`rtgi_skynee`/`restir_resolve`×2/`探针追踪 pass`/`探针 GI 重定位`/`探针体积模块`） | `0.001 → 0.1` | 米 | **改成 0.1 m（10 cm）**。旧世界 `0.001 单位` 的物理值是 10 cm，而那一档的 GI 读数是调参基准；先按"1 mm 本意"留 0.001 实测**自交**：W 进尾前 dcr 0.020236→0.004809（−76%）、均值 −19%；回 1 cm 只回一半（0.008666），回 10 cm 才逐项回到基线（0.020058/0.018334，均值 −2.3%）⟹ **1 mm 在 174 m 场景的 float32 精度下挡不住自交**。权威裁决与推导 → `rtgi_probe.comp.slang::kProbeTMin` |
 | `scene_data.cppm` | `kShadowDepthBiasWorld 0.0058543543` | 米 | 不动 ⟹ **验收差异源之一**。消费点除以**本帧**级 0 跨度 ⟹ 跨度 ×100 自动跟上（这正是债-150 搬到世界域的目的）；旧 = 58.5 cm、新 = 真 5.854 mm ⟹ 影子更贴地 |
 | `scene_data.cppm` | `kShadowNormalOffsetScale 1.5` | 图集纹素数 | 不动。`texelSizes[c]` 每帧现算 ⟹ 物理外推随世界 **×100**，与上一条**反向**（一贴地一回撤）⟹ 归因时两条合起来看 |
 | `scene_data.cppm` | `kShadowDepthBiasRefSpan 3.90290284` | 米（历史标定对） | 不动（只服务那条 `static_assert`） |
@@ -143,8 +143,8 @@ SP `squarepatch`（= `/home/robin/program/nrd_run/poseW`，§6.1.0.20/22 量湿�
 | 同上 | `thickness_px 12.0`、`bias_px 0.6` | 像素 | 不动。⚠ 核实"SSR 三枚都是半径比例"的说法：**只有 `maxDistance` 是**，另两枚是像素，三枚不同族 |
 | `contact_shadow_{rt,ss}.frag` | `kContactRangeRadii/LiftRadii/ThicknessRadii/TMinFraction/FadeStart` | 半径比例 / 比例 | 不动（出厂 `contact_shadow="off"`） |
 | 同上 | `kSkySqEps 1e-12` | 无量纲数值零判据 | 不动；**删掉注释里"≈0.3 mm"那种按微缩世界换算出来的假物理读数** |
-| `ddgi_relocate.maxOffsetSq`、`ddgi_volume.kDistanceTruncationScale` | — | spacing 比例 | 不动（spacing 由 AABB 推，自动跟上） |
-| `ddgi_volume.cppm` | `kShadowNormalBias 0.01→1.0`、`kNormalBias/kSurfaceBias 0.1→10.0`、`kShadowRayTMin 0.001→0.1` | 米 | **全部 ×100，保留旧物理行为**。旧物理值 = 1 m / 10 m / 10 m / 10 cm；本批没有 DDGI 判据臂（出厂 `gi_source="sh9"`），所以不借机"修正"成更物理的数——那会是无判据调参。接 DDGI 时按米制重标（判据 = 自阴影条纹 + 薄几何漏光） |
+| `探针 GI 重定位.maxOffsetSq`、`探针体积模块.kDistanceTruncationScale` | — | spacing 比例 | 不动（spacing 由 AABB 推，自动跟上） |
+| 探针体积模块.cppm | `kShadowNormalBias 0.01→1.0`、`kNormalBias/kSurfaceBias 0.1→10.0`、`kShadowRayTMin 0.001→0.1` | 米 | **全部 ×100，保留旧物理行为**。旧物理值 = 1 m / 10 m / 10 m / 10 cm；本批没有 探针 GI（已删除） 判据臂（出厂 `旧 GI 来源选路键（已删除）="sh9"`），所以不借机"修正"成更物理的数——那会是无判据调参。接 探针 GI（已删除） 时按米制重标（判据 = 自阴影条纹 + 薄几何漏光） |
 | `tools/imgqa/temporal_residual.h` | `kBistroCams` 六枚 position/target | 米 | **×100**（原值留行尾注释做溯源）。不 ×100 = 相机埋进放大 100 倍的场景里，**无报错**、只是取景不对 |
 | `tools/imgqa/region_bands.{h,cpp}` | 距离带切点 | 数据驱动三分位 | **不动**——核实结论：区域表默认 `tertileCuts(本帧有效几何像素距离)`，**没有写死的 viewZ 阈值**，随世界自动缩；只有 `--band-thresholds a,b` 覆盖档才是米（本批没用覆盖档） |
 | sidecar `pack.mustL0Diag` / `cmake/RglMeshlets.cmake` / `meshlet_pack --must-l0-diag` / `shadow_proxy_probe.py --glb-scale` | `100` / `0.01` | **源 glb 单位** | 值不动、**注释与 help 全部改正**。pack 只读 POSITION accessor、不套 node transform、不认 `unitScale` ⟹ 与运行时尺度**无因果关系**（改 unitScale 不必重打包 184MB 产物）。物理口径实测 = `100 × 0.016 = 1.6 m`，旧注释"100 × 0.01 = 世界 1m"**两道都错**（① 错把 unitScale 当换算、pack 看不到它；② 那时"1 世界单位"≈100 m 不是 1 m），两个错叠一起刚好蒙出"1m" |
@@ -205,13 +205,13 @@ A 机位（doorframe）改后 v1（5 cm 近平面）右下角多出一个**巨�
 近平面整根裁掉。恢复 5 m 后与旧图一致。这说明「打开近平面」不是免费的：它是**产品取舍**，
 不是世界单位归一能顺手做的事（需要 reversed-Z + 近场道具的构图确认）。
 
-### 6.4 原先"不敢判定"的那条：DDGI 偏置（已按 ×100 收口）
+### 6.4 原先"不敢判定"的那条：探针 GI（已删除） 偏置（已按 ×100 收口）
 
-- `rgl/base/ddgi_volume.cppm::kShadowNormalBias 0.01→1.0`、`kNormalBias/kSurfaceBias 0.1→10.0`、
+- `已删除的探针体积模块::kShadowNormalBias 0.01→1.0`、`kNormalBias/kSurfaceBias 0.1→10.0`、
   `kShadowRayTMin 0.001→0.1`。旧世界的物理值分别是 1 m / 10 m / 10 m / 10 cm；本批按**保留旧物理
-  行为**统一 ×100。**不借机改成"更物理"的数**：DDGI 出厂关（`gi_source="sh9"`），本批没有 DDGI
-  判据臂，改数就是无判据调参。接 DDGI 时按米制重标（判据 = 自阴影条纹 acne + 薄几何漏光）。
-- 这条同时解释了 `test_ddgi_volume` 里 `kShadowNormalBias < kNormalBias` 那条跨常数关系为什么
+  行为**统一 ×100。**不借机改成"更物理"的数**：探针 GI（已删除） 出厂关（`旧 GI 来源选路键（已删除）="sh9"`），本批没有 探针 GI（已删除）
+  判据臂，改数就是无判据调参。接 探针 GI（已删除） 时按米制重标（判据 = 自阴影条纹 acne + 薄几何漏光）。
+- 这条同时解释了 已删除的探针体积单测 里 `kShadowNormalBias < kNormalBias` 那条跨常数关系为什么
   仍然成立（1 < 10）；它原本是"数量级护栏"，不是物理定律，别把它当调参依据。
 
 ### 6.5 锚与验收线（本批是**有意**改画面）

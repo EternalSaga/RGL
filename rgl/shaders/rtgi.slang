@@ -43,7 +43,7 @@
 //     消费那一刀的），因为余弦加权 1 spp 的**无偏**辐照度估计是 `E = π·mean(L)`，而 π 属于
 //     **合成公式**（`lambertOutgoing` 的 `E/π·albedo·(1−metallic)`）。线性域里两边各乘一次
 //     = 亮 π 倍、都不乘 = 暗 π 倍；
-//     🔴 **这条「乘 π → E」只对旧路径成立**（对照臂 trace / 探针 / DDGI / direct-GT）。
+//     🔴 **这条「乘 π → E」只对旧路径成立**（对照臂 trace / 探针 / direct-GT）。
 //     🔴 **ReSTIR 出射口径那一支（`rtgiRealtimeRadiance`，门 `readRtgiFinalBrdf`）完全不碰 π**：
 //     `restir_resolve` 已经把 BRDF 与 visibility 乘进去了，那张图里的数**就是**出射 radiance，
 //     再乘 π 或再乘 albedo/π 都是双乘。两支选哪一支由 scene data `finalParams.x` 决定，
@@ -78,7 +78,6 @@ import scene;
 import rtgi_surface_probe;  // RtgiSurfaceProbeRecord / CellEntry / GridMeta / FallbackStat
 import rtgi_units;          // toIrradiance(L) / lambertOutgoing(E)：π 的唯一出处
 import rtgi_volume_field;   // 体探针场取值（与 history-fix 共用同一份 9 图采样 + binding 36..45）
-import ddgi_sample;         // DDGI 体积采样面（binding 53..56 + ddgiSampleIrradiance / ddgiVolumeReady）
 
 // ── 表面探针消费端（阶段 3；binding 48..51，声明与门无关——门关 = fallback 零 buffer，
 //    surfaceParams.x = 0 一次读都不发；VVL 静态活性 = 恒绑定，同 36..45 纪律）──
@@ -292,16 +291,6 @@ bool rtgiSurfaceIrradiance(float3 P, float3 N, out float3 E)
  */
 float3 rtgiIrradiance(float3 P, float3 N, float2 pixel)
 {
-    // DDGI 体积（选路键 `rtgi.gi_source = "ddgi"` → scene data `ddgiParams.x`）。
-    // 🔴 **排在实时分支之前**，且是**三选一变四选一**里优先级最高的一档：GI 来源是互斥选路
-    // （`GiSource` 是 enum 而不是布尔，理由 → runtime_config.cppm 那条），而 DDGI 是今天唯一
-    // 一个「世界空间 + 逐帧射线」的来源，选它就是要它说话。若把它排在实时分支之后，
-    // 出厂 `rtgi.realtime = true` 会让 `gi_source = "ddgi"` 静默失效 = 申报与生效分家，
-    // 而 DDGI 臂的全部判据都建立在「这一臂的 GI 来自探针网格」上。
-    // 门关（出厂默认 sh9）：`ddgiParams.x = 0` ⟹ 本分支一次都不进，下面三条路径的算式与
-    // 浮点序**一个 bit 不动**（出厂锚 a7f66306a94ffb6e 逐位不变由这条构造性保证）。
-    if (ddgiVolumeReady())
-        return ddgiSampleIrradiance(P, N, normalize(P - readSceneEyePos()));
     // 实时消费（门 `readRtgiRealtime`，默认关；采的是 `rtgi_diffuse_full` = 时域累积 +
     // à-trous 空间滤波 + **全分辨率联合双边上采样**后的 L）。四条口径：
     //  ① 🔴 **π 只在这一行乘**（文件头那条契约）。链上所有生产者（`rtgi_trace` 写本帧 L、

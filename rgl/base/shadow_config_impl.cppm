@@ -29,18 +29,18 @@ namespace RGL {
  * @param cfg 阴影配置（返回值引用其调参块，见接口生命周期条）
  * @return 本形态的四件事 + 本档调参
  */
-ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg) {
+ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg, ShadowMode mode) {
 	std::string_view suffix;
-	switch (cfg.mode) {
+	switch (mode) {  // S3d：变体来自解析结果，不再读 cfg.mode（一参重载才读它）
 		case ShadowMode::none: break;  // 原版 SPV（门关红线：零后缀 = 零变体）
 		case ShadowMode::csm: break;   // 同上：CSM 就是原版 4 抽头 PCF
 		case ShadowMode::pcss: suffix = "_PCSS_SOFT"; break;
 		case ShadowMode::evssm: suffix = "_EVSSM_SOFT"; break;
 	}
 	return ShadowFormPlan{
-		.drawAtlas = cfg.mode != ShadowMode::none,
+		.drawAtlas = mode != ShadowMode::none,
 		.spvSuffix = suffix,
-		.buildEvssmMoments = cfg.mode == ShadowMode::evssm,
+		.buildEvssmMoments = mode == ShadowMode::evssm,
 		.consumeIzbMask = cfg.izb,
 		// 债-178 接触阴影：**直通**，刻意**不**掺 drawAtlas。理由逐字同上面 consumeIzbMask
 		// 那一条（IZB 的构造判据今天就只有 izbShadow，掺了就把它拆的东西重新立一遍）。
@@ -55,6 +55,11 @@ ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg) {
 	};
 }
 
+/** 一参重载（测试/兼容）：cfg 自带 mode，等价于纯函数的显式两参形态。 */
+ShadowFormPlan shadowFormPlan(const ShadowConfig& cfg) {
+	return shadowFormPlan(cfg, cfg.mode);
+}
+
 /**
  * shadowConfig 定义：单例存储（进程级，main setShadowConfig 一次，此后只读）。
  * 默认构造 = 交付形态（mode=csm、izb=false，2026-10-10 换红线）⟹ 未接线的调用方（如
@@ -66,8 +71,32 @@ ShadowConfig& shadowConfig() {
 	return instance;
 }
 
-/** setShadowConfig 定义：整体赋值到单例。 */
-void setShadowConfig(const ShadowConfig& cfg) { shadowConfig() = cfg; }
+/**
+ * 进程级装配变体的**函数内静态**（与 shadowConfig() 同一范式）：main 在 ShaderRegistry
+ * 之前写一次，之后所有消费点只读；不构成场景状态，也不需要进 baseline。
+ */
+std::optional<ShadowMode>& resolvedShadowModeStorage() {
+	static std::optional<ShadowMode> value;
+	return value;
+}
+
+/** setShadowConfig 定义：整体赋值到单例，同时清掉旧解析变体（换配置 = 旧解析失效）。 */
+void setShadowConfig(const ShadowConfig& cfg) {
+	shadowConfig() = cfg;
+	resolvedShadowModeStorage().reset();  // 换配置 = 旧解析失效
+}
+
+/** setResolvedShadowMode 定义（声明见主接口）。 */
+void setResolvedShadowMode(ShadowMode mode) { resolvedShadowModeStorage() = mode; }
+
+/** resolvedShadowMode 定义（声明见主接口）。 */
+std::optional<ShadowMode> resolvedShadowMode() { return resolvedShadowModeStorage(); }
+
+/** 装配消费点唯一入口（声明见主接口）：已设置用解析值，未设置回落 cfg.mode。 */
+ShadowFormPlan activeShadowFormPlan() {
+	const ShadowConfig& cfg = shadowConfig();
+	return shadowFormPlan(cfg, resolvedShadowMode().value_or(cfg.mode));
+}
 
 /**
  * shadowModeName 定义：四态 ↔ `mode` 配置名的唯一映射（回显与告警共用）。
@@ -137,7 +166,7 @@ std::expected<ContactShadowMode, Error> parseContactShadowMode(std::string_view 
 	// 🔴 `"rt"` 是**有效档**（2026-11-07 恢复）。它一度被改名成 `"rt-experimental"` 并显式拒绝
 	// 旧名，理由是「实测把接触阴影加在向阳侧，物理方向错误，根因挂债-186 的 TLAS/BLAS 几何」——
 	// **那个归因是错的**。真根因 = `RtgiGridTuning::rtOrigin` 只在 `surface_probes_consume` 门开时
-	// 才被赋值，出厂态是零值哨兵 ⟹ scene data 的 `ddgiShift` 退化成渲染原点 ⟹ 射线原点偏一整枚
+	// 才被赋值，出厂态是零值哨兵 ⟹ scene data 的 `rtgiGridShift` 退化成渲染原点 ⟹ 射线原点偏一整枚
 	// RT 原点（用户机位 2 偏 2.4 m、旧机位偏 4.5 m）。修好后（债-187）向阳侧暗块归零、旧机位从
 	// 0 命中变成命中正确实例。BLAS/TLAS 几何与光栅逐字段核对通过（1591/1591），不是它坏的。
 	// 读数与因果 A/B → `docs/contact_shadow_plan.md` §7.2b。

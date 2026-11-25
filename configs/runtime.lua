@@ -469,9 +469,8 @@ return {
         -- （L×Ω，bistro 出厂 env 约占四成天空通量、约 0.3% 立体角），把它从 trace 的余弦采样里拿掉
         -- （trace 改绑 B-only 天空表），改由这一条 pass 发**一根确定性阴影射线**补回。那一格的逐帧
         -- 方差恒为 0 ⟹ 治的是大面积平墙上「随时间流动的低频波纹」，不是颗粒噪声。
-        -- 🔴 蕴含 `realtime`（本 pass 是插进实时链的，链不在图里就没有上下游可接）**且**与
-        --   `gi_source = "ddgi"` **互斥**（两条 GI 来源不能同时消费）。两条判点都在图侧
-        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        -- 🔴 蕴含 `realtime`（本 pass 是插进实时链的，链不在图里就没有上下游可接）。
+        --   判点在 `computeFeatureActivation`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 装饰器既不插 pass 也不落附件，trace 仍绑原天空表 ⟹ 出厂四枚锚逐位不变。
         -- ⚠ 第 6 刀：本门**不再是**天空亮格划分的唯一开关 —— `rtgi.restir = true` 也点亮它
         --   （ReSTIR 分支自己补 A 格）。本门此后只决定对照臂那条 `rtgi_skynee` pass 在不在图里。
@@ -487,8 +486,8 @@ return {
         -- 第 1 段**只**做「K=4 余弦候选建初始 reservoir + final shading」：无时间复用、无空间复用、
         -- 无 final visibility、无 MIS。目的 = 钉住 reservoir 的数学/单位/能量，**不是**消波纹
         -- （没有时域复用，噪声只会更高，那是预期）。
-        -- 🔴 蕴含 `realtime`；与 `gi_source = "ddgi"` **互斥**。两条判点都在图侧
-        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        -- 🔴 蕴含 `realtime`。判点在 `computeFeatureActivation`，不满足 = 启动期硬失败并点名，
+        --   不静默回落。
         -- ⚠ 本臂**自带**天空亮格 NEE（第 6 刀）：开本门就点亮天空亮格划分（init 绑 B-only 表 +
         --   `restir_resolve` 那根确定性阴影射线），**不需要**也**不受** `rtgi.sky_nee` 控制。
         --   原来这里写的"与 `sky_nee` 互斥"是第 1 段的限制，那条 pass 在本臂确实没有输入输出，
@@ -517,7 +516,7 @@ return {
         --   单独否证的那一刀"对齐。第 3 段的读数已把它否证（交付面 p99 47.3 LSB vs 不加 spatial
         --   的 6.39，推拉瞬态 13.5 vs 2.95）→ `build/rgl/restir_gi/stage3/stage3.md`。
         -- 🔴 蕴含 `restir`（本门只合并 temporal 的输出，restir 关时它没有输入也没有读者），
-        --   判点在图侧 `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名。
+        --   判点在特性层 `computeFeatureActivation`，不满足 = 启动期硬失败并点名。
         -- 全文 → runtime_config.cppm `rtgiRestirSpatial` 声明处。
         restir_spatial = false,
         -- spatial 的**邻居样本数**（默认 **2** = 规格 §5.2 的默认档；合法域 **1..8**；只在
@@ -564,7 +563,7 @@ return {
         -- 为什么先做两条**恒等** pass：要验的第一件事是"换图不换数值"，判据 = 把 à-trous/upsample
         --   的输入切到新图之后**不接滤波时逐位不变**。真滤波器是后面几刀，届时它有自己的画质判据。
         -- 🔴 蕴含 `rtgi.restir`（两条 pass 夹的是 ReSTIR 臂的去噪尾），判点在图侧
-        --   `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，不静默回落。
+        --   `computeFeatureActivation`，不满足 = 启动期硬失败并点名，不静默回落。
         -- 门关 = 旧 à-trous 尾**逐位不变**（装饰器既不落两张新附件也不插两条 pass，节点体也不注册）。
         -- 全文 → runtime_config.cppm `rtgiNrdShape` 声明处。
         nrd_shape = true,
@@ -697,26 +696,6 @@ return {
         -- 没有"无从判断，而本门的判据正是 TLAS/光栅对账的 WARN 从有到无）。
         -- 判据与读数 → `docs/rtgi批2_场景TLAS.md`；全文 → runtime_config.cppm `rtgiDynamicTlas`。
         dynamic_tlas = false,
-        -- **GI 来源选路**（DDGI 移植 M1-A）：两档**互斥**，回答的是「间接漫反射的 E 从哪来」。
-        -- 为什么是一枚枚举而不是两个布尔（`ao.mode` / `aa` 同一条理由）：两布尔的失效形态 =
-        --   「两个都开、引擎静默关掉一个」，申报值与生效值分家；一个槽位只有一个值，那种写法不存在。
-        -- "sh9"  🔴 **出厂态** = 现有 3D SH9 探针场（`shaders/rtgi_volume_field.slang` 的 9 图采样，
-        --   由 `rtgi.enabled` 那套启动期烘焙产出）。四枚截图锚与 `qa/configs/` 各靶的判据画面
-        --   全按这一档标定。
-        -- "ddgi" = 世界空间探针网格 + 逐帧射线更新（`docs/ddgi_plan.md`）。两条路径返回的都是
-        --   **辐照度 E**，π 契约不变（π 的唯一出处仍是 `rtgi_units.slang`）。
-        -- 🔴 **M1-A 本键零消费者**：本刀只落地地基（枚举 + fail-fast 解析 + 八面体/铺法纯函数 +
-        --   CPU 侧尺寸真相源 `rgl/ddgi_volume.cppm`），**一条 pass 都不接** ⟹ 写 "ddgi" 今天不改变
-        --   任何一帧。接消费者 = M1-B（届时补「ddgi 而探针网格资源不在场 = 启动期硬失败并点名」的
-        --   蕴含判点，判点在装配层，照 `ao.mode` 的 `rtaoTlasSlotOrThrow` 先例）。
-        -- 🔴 **没有 "off" 档**（写了 = 未知值 = 启动报错）：关掉 GI 的逐位口径是 `rtgi.enabled =
-        --   false` 那条既有路径，本键只选来源、不选要不要。
-        -- 未知值 = 启动 fail-fast（aa/ao.mode 纪律：静默回落 = DDGI 臂根本没跑而截图判据全绿）。
-        -- 选路在**装配期**（运行时 flag 挡不住 slang 的浮点重排）⟹ **改它要走重启**。
-        -- 回落值唯一真相源 = RuntimeConfig::giSource 成员初始化（rgl/runtime_config.cppm，仍是 sh9）；
-        --   🔴 成员默认刻意不动、本文件写的也是同一个值，与 `rtgi.enabled` / `ao.mode` 同一条裁决
-        --   （`qa/configs/` 不写本键 = 按出厂档标定，翻成员默认会把它们一并翻掉）。
-        gi_source = "sh9",
         -- SH9 探针网格烘焙参数（RTGI 批 2 刀 5，决定 F）：**没有自己的门**——烘焙与探针同档
         -- （enabled 开才跑），本块只给参数。默认值唯一真相源 = RuntimeConfig::rtgiGrid* 成员
         -- 初始化（rgl/runtime_config.cppm），本文件不写 fallback；缺子表 = 全用那份默认。

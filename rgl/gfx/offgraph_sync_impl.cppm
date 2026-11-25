@@ -164,7 +164,7 @@ namespace {
  * 顺序无意义（查表是线性扫 + 无序对比较），但每条都写**为什么这条边覆盖它**：红了要能就地判断
  * 是「漏申报」还是「这条 hazard 本就不该存在」，而不是再去读一遍两个模块的录制代码。
  */
-constexpr std::array<RgComputeHazardEdge, 8> kComputeHazardEdges = {
+constexpr std::array<RgComputeHazardEdge, 5> kComputeHazardEdges = {
 	// EVSSM 矩链第一跳：moments dispatch 把矩写进 mip0（mipSlots[0]，storage image），
 	// 第一级 downsample 的 mipSrc 读同一个槽。覆盖边 = evssm_moments_chain：recordFrame 的
 	// ③ 循环在**每次** downsample dispatch 之前发它一次，第一条正好夹在 moments 写之后；
@@ -215,31 +215,6 @@ constexpr std::array<RgComputeHazardEdge, 8> kComputeHazardEdges = {
 		.readerShader = "stream_fanout.comp.slang",
 		.readerParam = "sequences",
 		.edge = RgSyncEdgeId::cullSeqFanoutChain,
-	},
-	// —— DDGI M3：启动期 probe relocation 写探针表，三条逐帧 pass 读**同一枚** heap 槽
-	// （`Resources::ensureDdgiProbeSlot` 那枚，binding 55）。三条分开列而不是并成一条：
-	// 与 izb head/nodes 那两条同一取舍（分开列，红的时候直接点名是哪个消费者没申报）。
-	// 覆盖边只有一条（同一次写、同一个发射点），理由见 `ddgi_probe_relocate_to_trace` 行注释。
-	RgComputeHazardEdge{
-		.writerShader = "ddgi_relocate.comp.slang",
-		.writerParam = "g_probeData",
-		.readerShader = "ddgi_trace.comp.slang",
-		.readerParam = "g_probeData",
-		.edge = RgSyncEdgeId::ddgiProbeRelocateToTrace,
-	},
-	RgComputeHazardEdge{
-		.writerShader = "ddgi_relocate.comp.slang",
-		.writerParam = "g_probeData",
-		.readerShader = "ddgi_blend_irradiance.comp.slang",
-		.readerParam = "g_probeData",
-		.edge = RgSyncEdgeId::ddgiProbeRelocateToTrace,
-	},
-	RgComputeHazardEdge{
-		.writerShader = "ddgi_relocate.comp.slang",
-		.writerParam = "g_probeData",
-		.readerShader = "ddgi_blend_distance.comp.slang",
-		.readerParam = "g_probeData",
-		.edge = RgSyncEdgeId::ddgiProbeRelocateToTrace,
 	},
 };
 

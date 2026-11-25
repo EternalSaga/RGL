@@ -19,7 +19,7 @@ export module rtgi_restir;
  *  ① **图 vs 节点体**：与 `rtgi_realtime` 同一条（图管位置/附件/布局/校验，模块管 shader object
  *    /push/dispatch）。先例逐字在那个字模块文件头。
  *  ② **臂 vs 臂**：对照臂（trace/temporal/history_fix）与实验臂（init/resolve）的生产段
- *    **没有一行共享**，而两条臂的准入判据（`decorateRtgiTraceOrThrow`）保证它们永不同时在场。
+ *    **没有一行共享**，而两条臂的准入判据（`computeFeatureActivation`）保证它们永不同时在场。
  *    混进 `rtgi_realtime.cppm` 会让那个 500+ 行的接口 unit 再长一截，更要紧的是让「对照臂的
  *    出厂锚」与「实验臂的读数」共用一份文件头 —— 两份契约互相解释不清。
  *  ③ **reservoir 的存储面**：本模块是 C++ 侧唯一知道「一个 reservoir = 三张 RGBA32F 图、

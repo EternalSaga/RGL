@@ -96,11 +96,11 @@ consteval std::string_view gbufferFormatOf(std::string_view name) {
 
 // ── 编译期对账拆成四道，一道钉一份名单的一类事实 ──────────────────────────────────────────
 //
-// 拆的判据 = **名单不同 + 事实种类不同**（不是"函数太长"）：回读通路上一共三份名单
-// （固定三项 / DDGI 条件追加项 / debug 白名单），而白名单自己还要对两类事实（名字同源、
+// 拆的判据 = **名单不同 + 事实种类不同**（不是"函数太长"）：回读通路上一共两份名单
+// （固定三项 / debug 白名单），而白名单自己还要对两类事实（名字同源、
 // 格式被容器认识）。原来挤在一个函数里，加一枚白名单成员就得往中间插一段，
 // 认知复杂度到 22（红线 15）；拆开之后每道只回答一个问题，红的时候也直接点名是哪份名单漂了。
-// 四道由 `rawAttachmentNamesBound()` 合取，`static_assert` 仍是**一条**（消费方口径不变）。
+// 三道由 `rawAttachmentNamesBound()` 合取，`static_assert` 仍是**一条**（消费方口径不变）。
 
 /** ① 固定三项：`ao` + G-buffer 的 position / normal（前三项下标是消费方的顺序契约）。 */
 consteval bool fixedAttachmentsBound() {
@@ -118,20 +118,7 @@ consteval bool fixedAttachmentsBound() {
 }
 
 /**
- * ② 条件追加第四项（债-74 收口）。`raw_image` 归 rlbase、`kDdgiIrradianceName` 住 rlscene，
- * 依赖只向下 ⟹ rlbase 里那份字面量**没法靠 import 对账**，只能做在 rlframe 这一层
- * （本文件两个模块都 import 得到）。绑两条：名字 == 图里的附件名，且它的格式串正是容器
- * 认识的那个（`rawImageFormatBytes` 里 `rgba16_sfloat → 8u`）。任一处改名/换格式 = 编译不过，
- * 而不是静默落一份解不出来的 .bin。
- */
-consteval bool ddgiCandidateBound() {
-	if (kRawReadbackDdgiAttachment != kDdgiIrradianceName)
-		return false;
-	return kDdgiIrradianceFormat == "rgba16_sfloat";
-}
-
-/**
- * ③ debug 白名单十六枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
+ * ② debug 白名单十六枚的**名字同源**（P0 读回通路 + P4 驱动量预飞行 + 矩对失配批，
  * `docs/denoiser_completion_plan.md` §2 / `docs/denoiser_replay_plan.md` §5.5 /
  * `docs/nrd_shape_math_review.md` F4）。白名单住
  * rlbase（名单常量在那边，理由见 raw_image 文件头），而名字的真相源是这里的 `kRtgi*Name`。
@@ -202,15 +189,14 @@ consteval bool debugWhitelistFormatsBound() {
 
 /** raw 回读名单与引擎常量/契约表的编译期绑定（改名 = 编译不过，不留静默死判据）。 */
 consteval bool rawAttachmentNamesBound() {
-	return fixedAttachmentsBound() && ddgiCandidateBound()
-		&& debugWhitelistNamesBound() && debugWhitelistFormatsBound();
+	return fixedAttachmentsBound() && debugWhitelistNamesBound()
+		&& debugWhitelistFormatsBound();
 }
 
 }  // namespace
 
 static_assert(rawAttachmentNamesBound(),
 	"kRawReadbackAttachments 必须与 kAoName / kGBufferAttachments 的 position、normal 绑定，"
-	"kRawReadbackDdgiAttachment 必须与 kDdgiIrradianceName / kDdgiIrradianceFormat 绑定，"
 	"而 kRawReadbackOptionalAttachments 的每一枚都必须能在图侧常量（kRtgi*Name）或"
 	"kGBufferAttachments 表里找到同一行、且它声明的格式被容器认识"
 	"（改任一处的名字或格式 = 编译不过，而不是留下会漂的第二份名单，"
@@ -436,7 +422,7 @@ struct RawResolveResult {
  * @param rts offscreen RT 缓存（名字 → 真实 extent 与 VkFormat）
  * @param names 请求名单（顺序 = 产物顺序）
  * @param rtMisses 「图里有、RT 没建」的连续帧数（限次预算，**就地累加**）
- * @return 解析结果；`entries` 只含实际要录的项（未开门的条件追加项已被过滤）
+ * @return 解析结果；`entries` 只含实际要录的项
  */
 RawResolveResult resolveRawAttachments(const RGL::CompiledRenderGraph& graph,
 	RGL::RenderTargetCache& rts, const std::vector<std::string>& names, uint32_t& rtMisses) {
@@ -445,14 +431,8 @@ RawResolveResult resolveRawAttachments(const RGL::CompiledRenderGraph& graph,
 	for (const auto& name : names) {
 		const auto slot = graphAttachmentSlot(graph.attachments, name);
 		if (!slot.has_value()) {
-			// 🔴 **条件追加项按图事实过滤**（工厂 3 项 / DDGI 门开 4 项）：`ddgi_irradiance`
-			//   在工厂图里**本来就不存在**（门未开 = 图里没这枚附件），那不是失败而是
-			//   「不追加」——跳过它，`entries` / `rawInFlight` / manifest 就都只有实际捕获的
-			//   那几项，且**顺序仍是名单顺序**（前三项在前）。
-			//   前三项**不放宽**：少一项就会让消费方按固定下标读到错位的附件（那正是
-			//   「看起来成功、实际读错字节」的形态），照旧整批 unresolved。
-			if (name == kRawReadbackDdgiAttachment)
-				continue;
+			// 🔴 名单里的每一项都不放宽：少一项就会让消费方按固定下标读到错位的附件
+			//   （那正是「看起来成功、实际读错字节」的形态），照旧整批 unresolved。
 			res.failure = fmt::format(
 				"raw attachment '{}' is not in the compiled render graph", name);
 			return res;

@@ -52,7 +52,7 @@
 //   5 = `RWTexture2D<float4>` 输出 `rtgi_signal`（半分辨率 RGBA16F，STORAGE usage）
 //   6 = `RtgiSkyBaseFace` 天空基面表（`rtgi.bake.skybase`，两级查表第一级）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
-//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `rtgiGridShift.xyz`，债-210）
 //
 // 🔴 **6 号是本刀对任务单的偏离**：任务单推荐「把 `skyCellOf` 抽成 `rtgi_probe_grid.slang` 的共享
 // 纯函数给两家用」（而非在 trace 里抄第二份查表），而那张两级查表**必须**有基面表才能保持与

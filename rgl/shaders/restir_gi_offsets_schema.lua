@@ -14,7 +14,7 @@
 --
 -- 为什么必须走反射管线（而不是手写字节 + static_assert）：R4 闸门要求 StructuredBuffer 的
 -- 元素类型在反射生成契约集合内，而 R7 禁新 ByteAddressBuffer ⟹ 进 schema 是唯一合法形态。
--- 完整理由 → restir_gi_offsets.slang 文件头（先例逐字 = ddgi_probe_data_schema.lua）。
+-- 完整理由 → restir_gi_offsets.slang 文件头（先例 = rtgi_surface_probe_schema.lua）。
 return {
     vertexLayouts = {
         -- 一项邻居偏移：8B = 2×float，4B 对齐零 padding。分量口径（单位圆盘坐标、

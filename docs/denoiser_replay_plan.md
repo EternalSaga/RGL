@@ -99,7 +99,7 @@
   + 附件 `rtgi_fixed_moments`（第 2 步改名 `rtgi_fixed_variance`；`kRtgiMomentFormat` + 半分辨率 + storage）+ `restir_resolve` 的
   **第四条**输出边 + push 末格 `splitTail` + shader 的 `g_out3`（binding 16，门关档别名到
   `rtgi_fixed2` 的槽且一次都不写）。合取折点：图侧 `decorateRtgiTracePass::splitTailArm`、
-  装配侧 `main_gi.cppm::splitTailArm`，两边同形；蕴含/互斥判点 = `requireNrdSplitTailRelations`
+  装配侧 `main_gi.cppm::splitTailArm`，两边同形；蕴含/互斥判点 = `computeFeatureActivation`
   （`nrd_external` 同时开 = 拒启动，实测两条消息各点名自己那一半）。
   ⚠ **本步的已知状态：那张图当前没有任何读者**（`g_out`/`g_out2` 的通道语义仍是旧的，
   门开档 `g_out3` 与 `g_out2` 内容重复）。第 2 步把 pack 的矩输入与 temporal 的 `g_moments`

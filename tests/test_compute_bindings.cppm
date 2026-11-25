@@ -618,7 +618,7 @@ TEST_CASE("rtgi_nrd_pack / rtgi_nrd_temporal 的绑定面：22 键 / 15 键，�
 	CHECK(historyCount == 4);
 }
 
-TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚非空、按号升序") {
+TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 30 枚 shader，逐枚非空、按号升序") {
 	const auto shaders = computeShaderNames();
 	// 🔴 先断非空再遍历：空集合上的 for 断言恒真（假绿）。这条同时是"管线整条没跑"的探针。
 	REQUIRE_FALSE(shaders.empty());
@@ -638,17 +638,9 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚�
 	// `RtgiUpsample` 烘映射时查的）；
 	// rtgi_history_fix = 实时链探针先验（第 17 枚，**第五枚住渲染图里的**，键同时是
 	// `RtgiHistoryFix` 烘映射时查的）。
-	// ddgi_trace / ddgi_blend_irradiance / ddgi_blend_distance = DDGI M1-B 的三条图内 compute
-	// pass（第 18/19/20 枚，**第六到八枚住渲染图里的**）。键同时是 `DdgiTrace` /
-	// `DdgiBlendIrradiance` / `DdgiBlendDistance` 烘映射时查的键。
-	// ddgi_relocate = DDGI M3 的启动期 probe relocation（第 21 枚）。🔴 **它不在图里**（图预检
-	// 要求每条 compute pass 至少写一张 image，而它只写 buffer），但键同样是 `runDdgiRelocation`
-	// 里 `makeMappedCompute` 烘映射时查的键 ⟹ 摘掉登记 = 启动期抛"shader 不在接口表里"。
-	// rtgi_skynee = sky 亮单元显式采样（第 22 枚，**第九枚住渲染图里的**）。只在 rtgi.sky_nee=true
-	// 时进图，但登记与门无关（门关时它是"登记了但没人调"，与 ddgi_relocate 同侧）。
 	// restir_init / restir_resolve = ReSTIR GI 第 1 段（门 `rtgi.restir`）的两条，第 23/24 枚，
 	// 也是**第十/十一枚住渲染图里的**。只在门开时进图，但登记与门无关（门关时"登记了但没人调"，
-	// 与 ddgi_relocate / rtgi_skynee 同侧）。
+	// 与 rtgi_skynee 同侧）。
 	// restir_temporal = ReSTIR GI 第 2 段（**同一扇门**）的时域复用，第 25 枚、第十二枚住渲染图里。
 	// 🔴 它与那两条同生同死（同一扇门、同一条准入判据），所以它的登记**不可能**被单独忘在门关
 	// 之外——但接口表登记与门无关，漏一行 = 门开时启动期抛"shader 不在接口表里"（响亮），
@@ -666,7 +658,7 @@ TEST_CASE("空集合守卫 + 覆盖锚点：表里恰好 34 枚 shader，逐枚�
 	// rtgi_di_initial / rtgi_di_temporal / rtgi_di_spatial / rtgi_di_final = ReSTIR DI Stage 4b
 	// 的四条 pass（门 `rtgi.di`），第 30/31/32/33 枚；同样要 access 表（节点体按变量名烘 mapping）。
 	// 摘掉一枚 → 这里红（变异 ③）；产品侧同时抛"shader 不在接口表里"。
-	CHECK(shaders.size() == 33);
+	CHECK(shaders.size() == 29);
 
 	std::string joined;
 	for (unsigned i = 0; i < shaders.size(); ++i) {

@@ -4030,4 +4030,46 @@ return {
 	fs::remove(dir);
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// S3d：解析 mode 覆盖配置 mode（装配事实只设一次）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("S3d shadowFormPlan(cfg, mode) 覆盖 cfg.mode；active 回落/覆盖/复位") {
+	setShadowConfig(ShadowConfig{});
+	CHECK_FALSE(resolvedShadowMode().has_value());  // 前置自证：单例干净
+
+	ShadowConfig cfg{.mode = ShadowMode::csm};
+	const auto pcss = shadowFormPlan(cfg, ShadowMode::pcss);
+	CHECK(pcss.drawAtlas);
+	CHECK(pcss.spvSuffix == "_PCSS_SOFT");
+	CHECK_FALSE(pcss.buildEvssmMoments);
+	const auto evssm = shadowFormPlan(cfg, ShadowMode::evssm);
+	CHECK(evssm.spvSuffix == "_EVSSM_SOFT");
+	CHECK(evssm.buildEvssmMoments);
+	const auto none = shadowFormPlan(cfg, ShadowMode::none);
+	CHECK_FALSE(none.drawAtlas);
+	CHECK(none.spvSuffix.empty());
+	// izb / contactShadow / pointShadows 仍直通 cfg（override 只改 mode 那三件事）
+	cfg.izb = true;
+	cfg.contactShadow = ContactShadowMode::rayTraced;
+	cfg.pointShadows = PointShadowMode::rt;
+	const auto direct = shadowFormPlan(cfg, ShadowMode::pcss);
+	CHECK(direct.consumeIzbMask);
+	CHECK(direct.contactShadow == ContactShadowMode::rayTraced);
+	CHECK(direct.pointShadows == PointShadowMode::rt);
+
+	// active：未设置回落 cfg.mode；设置后用解析档；换 base 配置复位回落到新 cfg.mode
+	setShadowConfig(ShadowConfig{.mode = ShadowMode::pcss});
+	CHECK(activeShadowFormPlan().spvSuffix == "_PCSS_SOFT");
+	setResolvedShadowMode(ShadowMode::evssm);
+	CHECK(activeShadowFormPlan().spvSuffix == "_EVSSM_SOFT");
+	REQUIRE(resolvedShadowMode().has_value());
+	CHECK(*resolvedShadowMode() == ShadowMode::evssm);
+	setShadowConfig(ShadowConfig{});
+	CHECK_FALSE(resolvedShadowMode().has_value());
+	CHECK(activeShadowFormPlan().drawAtlas);  // 回落出厂 csm
+	CHECK(activeShadowFormPlan().spvSuffix.empty());
+	setShadowConfig(ShadowConfig{});  // 收尾恢复出厂形态，免得串到别的用例
+}
+
 }  // namespace RGL

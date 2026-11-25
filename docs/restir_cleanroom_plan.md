@@ -681,7 +681,7 @@ NRD 臂的 A/A 逐字节比对红：子 agent 首跑 7026 px / 主 agent 复跑 
   gmax 为零。**触量化端点**是本列独有的守卫：8-bit 路径上平台中位数碰到 0 或 254 就不给数，
   因为 10–90% 的分母已经不可信。
 - 数据源：**退回 PNG 8-bit**。raw 通路（`/readback` 的 `rgba16_sfloat`）只认引擎侧常量名单
-  （ao / gbuffer_position / gbuffer_normal + 条件 ddgi_irradiance），不接受自定义附件名，
+  （ao / gbuffer_position / gbuffer_normal + 条件 探针辐照度图集），不接受自定义附件名，
   也没有"绝对帧锚连拍"——补齐要改引擎与 RPC。这正是 **债-74** 的剩余半边（"其他带符号附件
   的 GPU 逐像素对拍仍未接"）在本轮再次显形。
 - 读数（推拉 `--dolly 0.001 --burst 16 --warm 0`，A = 默认 / B = `rtgi.restir`）：

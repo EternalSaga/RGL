@@ -31,7 +31,7 @@
 // `/readback` 现在能点名几枚 **debug 附件**（白名单 = `raw_image::kRawReadbackOptionalAttachments`，
 // 枚数与内容只有那一个来源，本注释**不抄名单**——抄一次漂一次），它们**只会追加在固定三项与条件项之后**。
 // 本仪器**不发**该字段 ⟹
-// 产物恒为固定三项（工厂配置下 DDGI 不在图里），四条判据的下标定位与条数断言
+// 产物恒为固定三项（本仪器不点名 debug 附件），四条判据的下标定位与条数断言
 // （`requireBundleFiles` / `requireManifestDocument` 都按 `kRawReadbackAttachments.size()` 数）
 // **一字未改仍然成立**。
 //

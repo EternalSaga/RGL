@@ -37,6 +37,7 @@ import lights_types_generated;
 import material_types_generated;  // DrawArgs（GPU culling 对账经 objectIndex 映射 CPU draw）
 import features;
 import render_graph;
+import offgraph_contract;  // S4a：RgOffGraphWorkDecl（Renderer 构造参数）
 import dynamic_render_graph;  // B2-4③′：DynamicRenderGraph / carryOverPerSlot（recompileGraphIfNeeded）
 
 namespace RGL {
@@ -167,14 +168,15 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		RGL::CompiledRenderGraph renderGraph,
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* vkGpuCull, RGL::DgcCommands* vkDgc, RGL::DgcStaticCommands* vkDgcStatic,
-		bool fsrEnabled, bool fsrTemporal, RGL::RgHighlightPlan highlightPlan, bool rtgiDi,
+		bool fsrEnabled, bool fsrTemporal, RGL::RgHighlightPlan highlightPlan,
+		std::vector<RgOffGraphWorkDecl> featureOffGraphWork, bool rtgiDi,
 		bool velocityObjectMotion)
-	: // B2-5：图外工作在册表 = 静态申报表（规范序的唯一出处）的**运行期投影**；此刻全部
-	  // 在场，pass 级开关会在安全点撤掉挂在被撤 pass 上的那些。
+	: // B2-5：图外工作在册表 = **引擎-owned 一项 + 特性目录四项**合并申报表（规范序）的
+	  // 运行期投影；此刻全部在场，pass 级开关会在安全点撤掉挂在被撤 pass 上的那些。
 	  // ⚠ 排最前不是随手：成员**声明序**里 offGraphWorks 在 vkDevice 之前（-Werror=reorder-ctor
 	  // 逐字管这件事）；要改这里的顺序，得先挪 vkrenderer.cppm 里的声明。
-	  offGraphWorks(offGraphWorkDecls()),
-	  // DDGI M3：本成员从值改成引用（所有权在 `RenderBackEnd::sync`，理由见声明处注释）。
+	  offGraphWorks(offGraphWorkDecls(featureOffGraphWork)),
+	  // 本成员从值改成引用（所有权在 `RenderBackEnd::sync`，理由见声明处注释）。
 	  // 初始化位置按**声明序**排在 offGraphWorks 之后、vkDevice 之前（-Werror=reorder-ctor 逐字管）。
 	  offGraphSync(offGraphSync),
 	  vkDevice(vkDevice),

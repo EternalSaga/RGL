@@ -394,11 +394,11 @@ static std::expected<void, Error> writeSceneBulkRegions(std::byte* stage, const 
 			ErrorCode::Unknown,
 			"scene clusterRanges exceeds capacity (same contract as objectDraws)" });
 	// RTGI 探针网格参数区（尾区 @790016，144B = 9×vec4）：light.frag 的 GI 项（9 均 3D 纹理 +
-	// 本块；surfaceParams = 阶段 3 表面探针消费门 + RT 原点平移；DDGI 三条 = M1-B 采样面）。
+	// 本块；surfaceParams = 阶段 3 表面探针消费门 + RT 原点平移；后三条 = 布局占位 + 共享平移 + final 门）。
 	// 无条件写（同尾区纪律：门关 = consume 0，shader 早退，不读采样坐标的物理含义）。
 	// 🔴 写入本体在 `frame_draw_list::writeRtgiRegion`（**整块拷贝**，不在这里逐字段拼
 	// `RtgiParamsBlock`）——这里曾经就是那个拼块列表，M1-B 加了三条字段而它没跟上，
-	// 结果 `gi_source="ddgi"` 静默失效、两臂逐位相同。为什么必须整块 + 判据在哪 → 那个函数头。
+	// 结果那条 GI 分支静默失效而画面照出。为什么必须整块 + 判据在哪 → 那个函数头。
 	writeRtgiRegion(std::span<std::byte> {stage, kSceneDataBytes}, list.sceneData);
 	// 表/数组类区（容量闸门 + 抛错口径 → writeSceneBulkRegions 头注）
 	if (auto written = writeSceneBulkRegions(stage, list.sceneData); !written)

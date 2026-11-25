@@ -40,9 +40,25 @@ Error rgComputeError(std::string message) {
 	return Error{ErrorCode::RenderGraphInvalid, std::move(message)};
 }
 
+/** dispatch 来源档位（S4b-2）：全 0 = 旧档（sizeFrom 驱动），全 >0 = 显式组数，其余 = 混用。 */
+enum class DispatchMode { legacy, explicitGroups, mixed };
+
+/** 三轴归档：只看 groups，不猜"哪个轴可省"——部分 0 必然是两个来源混用。 */
+DispatchMode dispatchMode(const RgComputeDesc& compute) {
+	const bool z0 = compute.groups[0] == 0u;
+	const bool z1 = compute.groups[1] == 0u;
+	const bool z2 = compute.groups[2] == 0u;
+	if (z0 && z1 && z2)
+		return DispatchMode::legacy;
+	if (!z0 && !z1 && !z2)
+		return DispatchMode::explicitGroups;
+	return DispatchMode::mixed;
+}
+
 /**
  * compute pass 申报块本体形状预检：state 必填（= ComputeEntry 名）、drawSource **必须为空**
- * （compute 不消费绘制段）、workgroup 三维 ≥1、sizeFrom 非空。
+ * （compute 不消费绘制段）、workgroup 三维 ≥1（显式档也查，schema 一致性）、
+ * groups 全 0 或全 >0（部分 0 = 混用），旧档 sizeFrom 非空 / 显式档 sizeFrom 为空。
  * @param pass 待预检的 pass 声明
  * @return 失败带定位 Error（消息点名 pass 与违例字段）
  */
@@ -60,25 +76,44 @@ std::expected<void, Error> precheckComputeShape(const RgPassDesc& pass) {
 			return std::unexpected(rgComputeError(fmt::format(
 				"render_graph: compute pass '{}' workgroup axis {} is 0 (dispatch groups would be "
 				"undefined; every axis must be >= 1)", pass.name, axis)));
-	if (pass.compute.sizeFrom.empty())
+	const auto mode = dispatchMode(pass.compute);
+	if (mode == DispatchMode::mixed)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' compute.groups must be all 0 or all >0 (partial "
+			"axes mix compile-time groups with sizeFrom-driven dispatch)", pass.name)));
+	if (mode == DispatchMode::explicitGroups) {
+		// 显式档：组数已由编译期给定，sizeFrom 再非空就是两个来源同时说话（执行器只认一个）。
+		if (!pass.compute.sizeFrom.empty())
+			return std::unexpected(rgComputeError(fmt::format(
+				"render_graph: compute pass '{}' declares explicit compute.groups but also sets "
+				"size_from '{}' (two dispatch sources cannot be mixed; explicit groups require "
+				"sizeFrom empty)", pass.name, pass.compute.sizeFrom)));
+	}
+	else if (pass.compute.sizeFrom.empty()) {
+		// 旧档消息逐字不变（tests/test_compute_pass.cppm 的拒绝面⑧钉着它）。
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: compute pass '{}' needs compute.size_from (the storageImageWrite output "
 			"whose extent drives dispatch — the graph never guesses a dispatch size)",
 			pass.name)));
+	}
 	return {};
 }
 
 /**
- * compute pass 输出侧预检：只准 storageImageWrite / storageWrite（buffer 写）；至少一个
- * storageImageWrite（纯 buffer 写的 compute 是图外工作的形态，不该进图）；sizeFrom 必须
- * **命中本 pass 的一个 storageImageWrite 输出**（指向输入 / 指向别人的附件都在这里拒）。
- * @param pass 待预检的 pass 声明（sizeFrom 非空已由 precheckComputeShape 把过）
+ * compute pass 输出侧预检：只准 storageImageWrite / storageWrite（buffer 写）——两档相同。
+ * 旧档（groups 全 0）：至少一张 storageImageWrite + sizeFrom 命中本 pass 的图像写（指向输入 /
+ * 指向别人的附件都在这里拒），两条消息逐字不变。
+ * 显式档（groups 全 >0）：不要求图像（buffer-only 合法），但至少一条输出；sizeFrom 为空已由
+ * precheckComputeShape 保证，这里不再要求它命中任何东西。
+ * @param pass 待预检的 pass 声明
  * @return 失败带定位 Error（消息点名 pass、非法附件名与期望的 usage）
  */
 std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
 	uint32_t imageWrites = 0;
+	uint32_t outputs = 0;
 	bool sizeFromHitsImageWrite = false;
 	for (const auto& a : pass.outputs) {
+		++outputs;
 		if (a.usage == RgUsage::storageImageWrite) {
 			++imageWrites;
 			if (a.attachment == pass.compute.sizeFrom)
@@ -89,6 +124,13 @@ std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
 				"render_graph: compute pass '{}' output '{}' must be storageImageWrite or "
 				"storageWrite (colorWrite/depthWrite/transfer* belong to rendering passes — a "
 				"compute pass never calls beginRendering)", pass.name, a.attachment)));
+	}
+	if (dispatchMode(pass.compute) == DispatchMode::explicitGroups) {
+		if (outputs == 0u)
+			return std::unexpected(rgComputeError(fmt::format(
+				"render_graph: compute pass '{}' declares explicit compute.groups but has no "
+				"output (at least one storageWrite or storageImageWrite required)", pass.name)));
+		return {};
 	}
 	if (imageWrites == 0u)
 		return std::unexpected(rgComputeError(fmt::format(
@@ -122,7 +164,8 @@ std::expected<void, Error> precheckComputeInputs(const RgPassDesc& pass) {
 
 /**
  * compute pass 预检（precheckPass 按 kind 分派到本函数）：申报块形状 → 输出侧 → 输入侧。
- * 三条规则各配单测（tests/test_compute_pass.cppm 的拒绝面组）。
+ * 三道预检各配单测（tests/test_compute_pass.cppm 的拒绝面组）；S4b-2 起前两道按
+ * dispatchMode 分旧档 / 显式档，输入侧两档相同。
  * @param pass 待预检的 pass 声明（name 非空已由调用方把过）
  * @return 失败带定位 Error（首个违例）
  */

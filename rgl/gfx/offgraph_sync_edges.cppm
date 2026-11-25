@@ -343,20 +343,6 @@ constexpr std::array<RgSyncEdgeDesc, static_cast<size_t>(RgSyncEdgeId::count)> k
 		.dst = RgSyncUsage::computeReadAs,
 		.gate = RgSyncGate::skinnedBlas,
 	},
-	// DDGI M3：启动期 relocation 写探针表 → 逐帧 trace/blend 读同一枚 heap 槽。
-	// 🔴 `expectedPerFrame = 0` 的**唯一**一条，口径与它为什么只能是 0 逐字写在枚举项注释
-	// （`RgSyncEdgeId::ddgiProbeRelocateToTrace`）——那里也写了「动态 relocation 落地时要改成 1」。
-	// mask 用最窄的一对（computeWrite → computeRead）：本条要挡的是「探针表的写」对「探针表的读」，
-	// 不涉及 heap（heap 的 host→compute 序在 `ddgi_relocate.cppm` 里另发，先例 = rtgi_bake 的
-	// `emitGridBarrier` 同段，那条不在 hazard 表的射程内：两侧不是两个 compute dispatch）。
-	RgSyncEdgeDesc{
-		.name = "ddgi_probe_relocate_to_trace",
-		.scope = RgSyncScope::executionOrder,
-		.src = RgSyncUsage::computeWrite,
-		.dst = RgSyncUsage::computeRead,
-		.gate = RgSyncGate::ddgi,
-		.expectedPerFrame = 0,
-	},
 };  // kEdgeTable
 
 }  // namespace

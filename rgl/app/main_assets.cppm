@@ -62,7 +62,7 @@ import meshlet_asset;  // ★0-b2：loadMeshletAsset（产物读取侧，纯 CPU
 import meshlet_geometry;  // ★1-a0：uploadMeshletGeometry（簇产物 4 段的 GPU 侧持有者，rlgfx）
 import render_graph;
 import diagnostics;
-import shadow_config;  // shadowConfig() + shadowFormPlan()（IZB mask 条目门，批 N6b）
+import shadow_config;  // shadowConfig() + activeShadowFormPlan()（IZB mask 条目门，批 N6b）
 import rllogger;
 
 namespace RGL {
@@ -242,7 +242,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 	Resources& resources, SamplerLibrary& samplers, RenderTargetCache& rtCache,
 	Swapchain& swapchain, ShaderRegistry& pipelines, AssetTable& assets, bool deferredMode,
 	bool ssrDecorated, uint32_t rtgiAccumSlot, uint32_t rtgiDiOutSlot,
-	const DdgiConsumerSlots& ddgi, ContactShadowMode contactShadow, uint32_t contactShadowSlot,
+	ContactShadowMode contactShadow, uint32_t contactShadowSlot,
 	std::optional<uint32_t> contactTlasSlot, PointShadowMode pointShadows,
 	std::optional<uint32_t> pointTlasSlot) {
 	std::optional<std::array<uint32_t, 5>> gbSlots;
@@ -290,7 +290,7 @@ std::optional<std::array<uint32_t, 5>> gBufferSlotsAndLightEntry(
 		[[maybe_unused]] auto lightIdx = pipelines.addLightEntry(
 			(*gbSlots)[0], (*gbSlots)[1], (*gbSlots)[2], (*gbSlots)[3], (*gbSlots)[4],
 			samplers.ensureShared(), deferredShadowSlotOf(rtCache), samplers.ensurePointSampler(),
-			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, rtgiDiOutSlot, ddgi,
+			evssmSlot, aoSlot, directGtSlot, rtgiAccumSlot, rtgiDiOutSlot,
 			contactShadowSlot, pointShadowSlot);
 	}
 	return gbSlots;
@@ -515,8 +515,7 @@ std::string resolvePrimitiveSpecName(const SceneConfig& scene, const GltfPrimiti
 void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						 ShaderRegistry& pipelines, Resources& resources, SamplerLibrary& samplers,
 						 AssetTable& assetTable, RenderTargetCache& rtCache,
-						 uint32_t rtgiAccumSlot, uint32_t aoSlot,
-						 const DdgiConsumerSlots& ddgi) {
+						 uint32_t rtgiAccumSlot, uint32_t aoSlot) {
 	const uint32_t samplerSlot = samplers.ensureShared();
 	// Phase 11 批 11.2：阴影图槽必须在**模型条目烘焙之前**领掉（堆槽号由 ensure 时分配，
 	// 烘焙后再拿到就太晚）。与 env 槽同轴（AGENTS：环境上传 = A2 后、addModelEntry 前）。
@@ -555,7 +554,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 				assetTable.getTexture(texIds.orm[i]).heapSlot,
 				assetTable.getTexture(texIds.emissive[i]).heapSlot,
 				samplerSlot, shadowSlot, samplers.ensurePointSampler(), evssmSlot,
-				rtgiAccumSlot, aoSlot, ddgi);
+				rtgiAccumSlot, aoSlot);
 			pipelines.bindToAsset(id, entryIdx);
 			// Phase 11 批 11.2：阴影 depth-only 管线条目。按 vertexSlot 去重（addShadowEntry
 			// 内部有表）——bistro 1591 个 primitive 共用约 8 个拼接块槽 → 仅 8 条目。
@@ -572,7 +571,7 @@ void bakePipelineEntries(UploadedAssets& uploaded, const SceneConfig& scene,
 						assetTable.getTexture(texIds.base[i]).heapSlot, samplerSlot));
 			// 批 11.3-1d 后半：IZB mask 条目（门关零创建；重放点经 vertexSlot 反查，
 			// 不挂资产——同 vertexSlot 去重）。门 = shadow.lua 的 izb.on（N6b）
-			if (shadowFormPlan(shadowConfig()).consumeIzbMask)
+			if (activeShadowFormPlan().consumeIzbMask)
 				static_cast<void>(pipelines.addIzbMaskEntry(assetTable.get(id).heapSlot));
 		};
 		// DIAG（configs/diagnostics.lua style_dist；Phase 4 批次 3 风格分布核查）：

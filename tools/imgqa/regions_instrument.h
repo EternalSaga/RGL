@@ -55,8 +55,8 @@ namespace RGL::imgqa {
 /**
  * 一个臂帧目录（`<arm>/frame<N>/`）的 manifest 判据所需字段。
  * 🔴 附件**按名字认，不按位置猜**：固定三项的下标契约（`kRawReadbackAttachments`）仍然成立，
- * 但末尾可以追加条件项（`ddgi_irradiance`，在不在由编译后的图决定）与点名的 debug 附件 ——
- * 按下标猜「第 4 个就是 rtgi_fixed」会在 DDGI 门开的配置上静默串道（把辐照度图集当 GI 链尾量）。
+ * 但末尾可以按请求点名追加 debug 附件 —— 按下标猜「第 4 个就是 rtgi_fixed」会在点名时
+ * 静默串道（把别的附件当 GI 链尾量）。
  */
 struct FrameManifest {
     int64_t frame = -1;

@@ -117,8 +117,8 @@ export std::string rpcParseReadbackAttachments(const nlohmann::json& body,
 /**
  * POST /readback：登记同帧原始多附件回读（应答跨帧兑现）。
  *
- * 名单 = `kRawReadbackCandidates`（固定三项 + 末尾**条件追加**的 DDGI 辐照度）；请求给了
- * `attachments` 时把点名的 debug 附件**再追加在它后面**（`rpcParseReadbackAttachments`）。
+ * 名单 = `kRawReadbackCandidates`（固定三项）；请求给了 `attachments` 时把点名的 debug
+ * 附件**追加在它后面**（`rpcParseReadbackAttachments`）。
  * 🔴 「追加在末尾、固定三项下标不动」是本端点能被当判据用的前提（`imgqa readback` 的 J1
  * 按前三项定位字节），所以这里没有"整份名单由客户端给"的口子；能点名的只有
  * `kRawReadbackOptionalAttachments` 那几枚，理由（白名单管语义不管能力）在 raw_image 头注。
@@ -171,9 +171,8 @@ export void rpcHandleReadback(ReadbackSession& session, bool shotPending,
 	views.reserve(session.captureNames.size());
 	for (const auto& name : session.captureNames)
 		views.push_back(name);
-	// 交**候选**全量：不在图里的那一项（工厂配置下的 `ddgi_irradiance`）由 capture 层按图事实
-	// 过滤掉 ⟹ 工厂仍回 3 项、DDGI 门开回 4 项，本端点不必知道门的状态（门的真相只有一份，
-	// 住编译后的图里）。点名的 debug 附件**不放宽**：图里没有 = unresolved ⟹ 404 点名。
+	// 交**候选**全量（固定三项 + 点名的 debug 附件）。点名的 debug 附件**不放宽**：图里没有
+	// = unresolved ⟹ 404 点名。
 	// armedAnchor > 0 = 锚未到：这里**不登记**，帧首钩子等到锚点帧才登记（与 /shotburst 同拍）。
 	if (armed == 0)
 		renderer.requestRawFrameCapture(views);

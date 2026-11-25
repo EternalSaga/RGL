@@ -83,6 +83,7 @@ export module test_offgraph_contract;
 import rlstd;
 import offgraph_contract;
 import render_graph;  // RgPassPlan / RgPassKind（建表的输入）
+import render_graph_features;  // S4a/S4b-1：offGraphWorkDecls(catalog)（目录四项特性申报）
 import vkerror;       // Error（expected 的失败侧）
 
 namespace RGL {
@@ -848,6 +849,38 @@ TEST_CASE("offscreen 形态（无 tonemap）：fsr_upscale 不可调度而 meshl
 	REQUIRE(noLight.has_value());
 	CHECK(noLight->isSchedulable("fsr_upscale"));
 	CHECK_FALSE(noLight->isSchedulable("izb_mask"));  // 本图有 tonemap、没有 light：两半各归各
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// S4a / S4b-1：引擎一项 + 目录四项的合并表（机制不动，只换申报来源）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("S4b-1 合并五项：引擎 meshlet_cull + 目录四项，仍能被 OffGraphSchedule 建表") {
+	const auto featureWorks = offGraphWorkDecls(builtinFeatureCatalog());
+	REQUIRE(featureWorks.size() == 4);
+	// 与 Renderer::offGraphWorkDecls 同一条合并链：引擎-owned 只剩 meshlet_cull。
+	std::vector<RgOffGraphWorkDecl> merged{prologueWork(std::string{kWorkMeshletCull})};
+	merged.insert(merged.end(), featureWorks.begin(), featureWorks.end());
+	REQUIRE(merged.size() == 5);
+	for (size_t i = 0; i < merged.size(); ++i)
+		for (size_t j = 0; j < i; ++j)
+			CHECK(merged[i].name != merged[j].name);
+
+	OffGraphWorkTable table(merged);  // 与 Renderer 同一条「表 → 在场列表 → 建表」链
+	auto built = OffGraphSchedule::build(table.activeDecls(), builtinLikePasses());
+	REQUIRE(built.has_value());
+	CHECK(built->workCount() == 5);
+	const auto all = table.all();
+	REQUIRE(all.size() == 5);
+	CHECK(all[0].name == kWorkMeshletCull);
+	// 后四项按目录序（evssm → fsr → izb → tlas_refit）；门位按名字求值，行为与旧表逐条一致。
+	CHECK(all[1].name == kWorkEvssmMoments);
+	CHECK(all[2].name == kWorkFsrUpscale);
+	CHECK(all[3].name == kWorkIzbMask);
+	CHECK(all[4].name == kWorkTlasRefit);
+	CHECK(built->isSchedulable(kWorkIzbMask));
+	CHECK(built->isSchedulable(kWorkFsrUpscale));
+	CHECK(built->isSchedulable(kWorkTlasRefit));
 }
 
 }  // namespace RGL

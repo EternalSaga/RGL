@@ -57,34 +57,10 @@ namespace RGL {
 				.heapSlot = (*surfaceSlots)[i]});
 	}
 
-	// DDGI 采样面（M1-B）：binding 53/54/55 三枚（辐照度图集 / 距离图集 / 探针数据）+ binding 56
-	// 的双线性 sampler。🔴 **两个条目同一组追加**（与 48..51 同一条红线）：`ddgi_sample.slang`
-	// 被 `rtgi.slang` 无条件 import ⟹ 四条 binding 恒进 SPV 资源接口，而 vkCreateShadersEXT
-	// 看的是接口而不是运行时分支（实测删 mapping = 启动期 VUID-VkShaderCreateInfoEXT-flags-11292）。
-	// 不看 `gi_source`：门关 = 三枚槽指 1×1 占位图 / 零 buffer，shader 门位 0 一次都不读。
-	// binding 56 **复用本条目已有的共享 LINEAR sampler**（与 binding 16/45 同一手法）：
-	// 不复用 `rtgiGridSampler`（binding 45）那个**变量名**，是为了让 ddgi_sample.slang 不必
-	// import `rtgi_volume_field`——sh9 的 9 图采样面不该是 DDGI 采样面的编译前置。
-	// 槽号必须在条目生成之前存在（mapping 烘后不能换槽）→ `wireDdgiConsume`（C1 之前）。
-	void ShaderRegistry::appendDdgiConsumerSlots(RGL::PipelineBindings& b,
-		const DdgiConsumerSlots& ddgi, uint32_t samplerSlot, const char* who) {
-		if (!ddgi.allocated())
-			throw std::runtime_error(std::string(who)
-				+ ": ddgi consumer slots 未发放——wireDdgiConsume 必须早于管线条目烘焙"
-				  "（mapping 烘后不能换槽，与 binding 46/47/52 同一条时序契约）");
-		b.extra.push_back({.binding = 53, .sampler = false, .heapSlot = ddgi.irradiance});
-		b.extra.push_back({.binding = 54, .sampler = false, .heapSlot = ddgi.distance});
-		b.extra.push_back({.binding = 55, .sampler = false, .heapSlot = ddgi.probeData});
-		b.extra.push_back({.binding = 56, .sampler = true,
-			.samplerHeapOffset = static_cast<vk::DeviceSize>(samplerSlot)
-				* res.getSamplerHeap().getDescriptorSize()});
-	}
-
 	uint32_t ShaderRegistry::addModelEntry(const std::string& specName, uint32_t vertexSlot,
 			uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot,
-			const DdgiConsumerSlots& ddgi) {
+			uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot) {
 		const auto key = std::make_tuple(specName, vertexSlot, textureSlot, normalSlot, ormSlot, emissiveSlot);
 		// 按 (规格, 顶点 slot, base 纹理 slot, normal slot, orm slot, emissive slot) 六元组组合
 		// 去重：同组合返回既有条目（不重复建 shader object）
@@ -174,8 +150,6 @@ namespace RGL {
 		// `rtgi.realtime`；门关 = 槽指向 1×1 fallback，shader 门位 0 一次都不读。采样器复用
 		// binding 45 那条（本函数上面已烘）。槽号来源 = 装配层的 ensureRtgiDiffuseFullSlot（早于本条目）。
 		b.extra.push_back({.binding = 52, .sampler = false, .heapSlot = rtgiDiffuseSlot});
-		// DDGI 采样面（binding 53..56），与 addLightEntry **成对追加**（细则 → appendDdgiConsumerSlots）。
-		appendDdgiConsumerSlots(b, ddgi, samplerSlot, "model entry");
 		// 条目名先落局部（批 M：RenderPipeline 的 warn/throw 消息要带条目名定位）
 		const std::string entryName = fmt::format("{}.v{}.t{}.n{}.o{}.e{}", specName, vertexSlot,
 			textureSlot, normalSlot, ormSlot, emissiveSlot);
@@ -404,14 +378,14 @@ namespace RGL {
 			uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 			uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 			uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot,
-			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi,
+			uint32_t rtgiDiffuseSlot, uint32_t rtgiDiOutSlot,
 			uint32_t contactShadowSlot, uint32_t pointShadowSlot) {
 		if (auto idx = pipelineIndex("light"))
 			return *idx;
 		// 批 11.3-1e 红线终态：门 = 选 spec 变体（IZB 消费版 frag SPV），不是运行时 flag 分支
 		// ——slang 对源码差异的 fp 重排会让「门关 flag=0」也逐位漂移（2026-10-02 实测教训）。
 		// 批 N6b：判据来自形态决策表的 `consumeIzbMask`（= configs/shadow.lua 的 `izb`）。
-		const bool izbGate = shadowFormPlan(shadowConfig()).consumeIzbMask;
+		const bool izbGate = activeShadowFormPlan().consumeIzbMask;
 		const RGL::PipelineSpec* spec = findSpec(izbGate ? "light_izb" : "light");
 		if (!spec)
 			throw std::runtime_error("pipeline spec not found: light");
@@ -507,8 +481,6 @@ namespace RGL {
 		// 1×1 fallback；shader 门位 `readRtgiDiConsume` 为 0 时一次都不读。与 binding 52 同一
 		// 条「声明了未绑 = VVL」纪律，槽号必须在本条目生成之前存在。
 		b.extra.push_back({.binding = 57, .sampler = false, .heapSlot = rtgiDiOutSlot});
-		// DDGI 采样面（binding 53..56），与 addModelEntry **成对追加**（细则 → appendDdgiConsumerSlots）。
-		appendDdgiConsumerSlots(b, ddgi, samplerSlot, "light entry");
 		// 批 11.3-1e：IZB mask 位图 14（仅门开变体声明该 binding = VVL 静态活性须绑；
 		// 门关原版 frag 无 binding 14 = 不占槽不绑定）。门关也预写 16B 零 fallback 于
 		// 发号处（Resources::ensureIzbSlots），防门开首帧 IzbShadow 构造前的时序坑。
@@ -577,7 +549,7 @@ void ShaderRegistry::bindPipelineToAsset(const char* name, uint32_t assetId) {
 const RGL::PipelineSpec* ShaderRegistry::softShadowVariantSpec(const RGL::PipelineSpec* base) const {
 	if (!base)
 		return base;
-	const auto plan = shadowFormPlan(shadowConfig());
+	const auto plan = activeShadowFormPlan();
 	if (plan.spvSuffix.empty())
 		return base;
 	const std::string_view path{base->fragSpv};

@@ -145,10 +145,9 @@ void buildSceneTlas(RtAssembly& rtAssembly, entt::registry& rg, bool enablePrevi
 		.origin = rtAssembly.rtOrigin(),
 	});
 	// 🔴 **债-187**：TLAS 一建成，就把那枚 RT 原点**无条件**交给每帧的 scene data 生产者。
-	// `fillRtgiParams` 每帧算 `ddgiShift = 渲染原点 − tuning.rtOrigin`，而 `ddgiShift` 是
-	// **无条件写、按门读**的：消费者 = DDGI 的 sample/trace/irradiance（门 `rtgi.gi_source`）与
-	// `contact_shadow` 的 rt 档。本行以前**只**在 `runRtgiSurfaceConsume`（门
-	// `rtgi.surface_probes_consume`，出厂关）里写 ⟹ 出厂态下它是零值哨兵 ⟹ `ddgiShift` 静默
+	// `fillRtgiParams` 每帧算 `rtgiGridShift = 渲染原点 − tuning.rtOrigin`，而 `rtgiGridShift` 是
+	// **无条件写、按门读**的：消费者 = RTAO / 点光阴影 / 接触阴影 rt 档 / RTGI trace。本行以前**只**在 `runRtgiSurfaceConsume`（门
+	// `rtgi.surface_probes_consume`，出厂关）里写 ⟹ 出厂态下它是零值哨兵 ⟹ `rtgiGridShift` 静默
 	// 退化成**渲染原点本身** ⟹ 所有吃它的射线原点偏一整枚 `rtOrigin`（实测：用户机位 2 偏
 	// 0.0804 单位 ≈ 2.4 m、旧机位偏 0.1523 单位 ≈ 4.5 m）。症状读数与因果 A/B →
 	// `docs/contact_shadow_plan.md` §7.2b、台账 债-187。
@@ -615,9 +614,9 @@ void runRtgiSurfaceBake(std::optional<RtgiSurfaceBake>& bake, std::optional<Rtgi
  * 从 .bin 读回 = 第二个真相源（两侧文件头红线）。
  *
  * 🔴 **本函数不碰 `RtgiGridTuning::rtOrigin`**（债-187）：那枚原点由 `buildSceneTlas` 无条件
- * 提供。它一度住在这里（`tuning.rtOrigin = rtAssembly.rtOrigin()`），于是「DDGI 与接触阴影
+ * 提供。它一度住在这里（`tuning.rtOrigin = rtAssembly.rtOrigin()`），于是「接触阴影
  * rt 档的射线原点是否正确」被挂到了 `rtgi.surface_probes_consume` 这道**与它们无关**的门上——
- * 出厂关态下 `rtOrigin` 留零值哨兵 ⟹ `ddgiShift` 退化成渲染原点 ⟹ 射线原点偏一整枚 rtOrigin。
+ * 出厂关态下 `rtOrigin` 留零值哨兵 ⟹ `rtgiGridShift` 退化成渲染原点 ⟹ 射线原点偏一整枚 rtOrigin。
  * 参数 `rtAssembly` 因此一并删除（留着就是一条"这里还该读它"的假线索）。
  */
 void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources,
@@ -662,7 +661,7 @@ void runRtgiSurfaceConsume(RGL::DeviceContext& device, RGL::Resources& resources
 		throw std::runtime_error(fmt::format("rtgi: 表面探针查找表装表失败：{}",
 			installed.error().describe()));
 	// 点亮每帧消费位（surfaceConsume）。🔴 **不再在这里写 `tuning.rtOrigin`**（债-187）：那枚原点
-	// 由 `buildSceneTlas` 无条件提供，写在这里等于让「DDGI / 接触阴影 rt 档的射线原点正确性」
+	// 由 `buildSceneTlas` 无条件提供，写在这里等于让「接触阴影 rt 档的射线原点正确性」
 	// 挂在这道门（`surface_probes_consume`，出厂关）上——那正是 债-187 的根因形态。
 	auto& tuning = rg.ctx().get<RtgiGridTuning>();
 	tuning.surfaceConsume = true;

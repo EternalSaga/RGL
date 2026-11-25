@@ -465,7 +465,12 @@ void Renderer::pickingRecord(vk::raii::CommandBuffer& cmd) {
 // 发的，dispatch 始终由模块发出）。
 void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 	vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const {
-	const auto groups = computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
+	// S4b-2：显式档三轴全 >0（预检已保证全 0 或全 >0，不会半途混用）⟹ 直接用编译期
+	// 组数，不再调 computeDispatchGroups，sizeExtent 此时只是 renderExtent、不是 dispatch 源。
+	const bool explicitGroups = pass.computeGroups[0] != 0u || pass.computeGroups[1] != 0u
+	                            || pass.computeGroups[2] != 0u;
+	const auto groups = explicitGroups ? pass.computeGroups
+	                                   : computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
 	auto* body = computeRegistry.find(pass.state);
 	if (body == nullptr)
 		throw std::runtime_error(fmt::format(
@@ -513,10 +518,12 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		}
 		// compute pass（渲染图 compute pass 档第一刀）：与 blit 同形——barrier 已发射、节点体
 		// 录完即 continue；**不调** renderRectFor / beginRendering / applyDynamicState
-		//（compute 无图形动态状态，dispatch 尺寸来自 sizeFrom 附件自己的 extent）。
+		//（compute 无图形动态状态）。旧档 dispatch 尺寸来自 sizeFrom 附件自己的 extent；
+		// 显式档没有图像源，sizeExtent 回落 renderExtent（执行器不拿它算组数）。
 		if (pass.kind == RgPassKind::compute) {
-			recordComputePass(cmd, pass, slots.extentForSlot(pass.computeSizeSource),
-				slots.renderExtent);
+			const auto sizeExtent = pass.computeSizeSource == kRgNoAttachment
+			                        ? slots.renderExtent : slots.extentForSlot(pass.computeSizeSource);
+			recordComputePass(cmd, pass, sizeExtent, slots.renderExtent);
 			gpuProfilerEnd(cmd);  // compute 无渲染段，pass 时间戳就地收口
 			continue;
 		}

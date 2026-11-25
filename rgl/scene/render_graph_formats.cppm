@@ -27,8 +27,6 @@ const std::array<std::pair<std::string_view, vk::Format>, 17>& rgFormatTable() {
 		std::pair{"rgb8_srgb", vk::Format::eR8G8B8Srgb},
 		std::pair{"rg16_snorm", vk::Format::eR16G16Snorm},
 		std::pair{"rg16_unorm", vk::Format::eR16G16Unorm},
-		// DDGI 距离图集（`kDdgiDistanceFormat`）：R = mean、G = mean²，两个矩都是**世界距离量级**
-		// （米，本场景 <100），fp16 的 11 位尾数给 ~0.01m 分辨率，够用且比 RG32F 省一半。
 		std::pair{"rg16_sfloat", vk::Format::eR16G16Sfloat},
 		std::pair{"rgba16_sfloat", vk::Format::eR16G16B16A16Sfloat},
 		std::pair{"rgb16_sfloat", vk::Format::eR16G16B16Sfloat},

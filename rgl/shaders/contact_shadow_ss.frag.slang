@@ -69,7 +69,7 @@
 // 🔴 图侧前提 = `decorateContactShadowPass(desc, /*wantsDepthInput=*/true)` 给这条 pass 声明了
 // depth 的 sampleRead。少了那条声明，布局保证就来自「没人中途写它」的巧合而不是图
 // （`decorateSsrPass` 记的「延迟引信」同因），VVL 直接报布局不符。
-// 🔴 本档**不**读 `ddgiShift`：屏幕空间法全程住**渲染相对空间**（G-buffer 与深度缓冲的原生
+// 🔴 本档**不**读 `rtgiGridShift`：屏幕空间法全程住**渲染相对空间**（G-buffer 与深度缓冲的原生
 // 空间），不做「渲染原点 → RT 原点」那次平移——那是 rt 档追 TLAS 才需要的事。
 
 import scene;  // readSceneLight（binding 22 头区，取 direction 与 eyePos）+ worldFromDepth

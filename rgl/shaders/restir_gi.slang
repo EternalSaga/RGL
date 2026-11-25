@@ -48,7 +48,7 @@
 // 这一刀**之前**（方案 B′）reservoir 存的也是裸入射 L，但 target 只吃 `lum(L)·cos/π`、
 // final 只乘一个 p̂，出射口径那一乘留给消费者 `rtgi.slang::rtgiDiffuse`。那一版把"BRDF 不在
 // 选择里"这件事同时写进了 target 与 final，代价是：① 选择密度与被估函数不匹配（金属面与
-// 暗墙在重采样眼里一样重要）；② 消费者必须知道"这一张图是入射 L"，而探针 / DDGI / 旧路径
+// 暗墙在重采样眼里一样重要）；② 消费者必须知道"这一张图是入射 L"，而探针 / 旧路径
 // 三条消费者要的口径各不相同。现在两侧都过同一条 `restirGiBrdfTimesNoL`，消费者只认一个数。
 //
 // reservoir 存的东西**没变**（还是裸入射 L），变的只有 target 与 final 两处怎么用它：
@@ -150,9 +150,8 @@
 // 的源树对账那条。
 import rtgi_units;  // cosToSolidAnglePdf(cosθ) = cosθ/π（真立体角密度，sr⁻¹）+ brdfPi()
 
-// Rec.709 亮度系数。⚠ 与 `rtgi_atrous.comp.slang::kLumaCoef`、`ddgi_blend_irradiance.comp.slang::
-// kLuma` 同一组数（那两处已各自有一份，本文件是第三份 —— 收成一枚共享常数是**另一笔债**，
-// 不在本刀范围，因为改那两个文件会动出厂锚的验证面）。三处必须同值：reservoir 的**选择权重**、
+// Rec.709 亮度系数。⚠ 与 `rtgi_atrous.comp.slang::kLumaCoef` 同一组数（两份各自持有，
+// 收成一枚共享常数是**另一笔债**，不在本刀范围）。两处必须同值：reservoir 的**选择权重**、
 // à-trous 的**边缘停止**、验收**读数**三者要在同一个"亮度"定义上，否则判据互相看不见。
 static const float3 kRestirGiLuma = float3(0.2126, 0.7152, 0.0722);
 
@@ -576,7 +575,7 @@ float3 restirGiFinalReflectedRadiance(const RestirGiReservoir reservoir, float v
 //
 // 🔴 **为什么是 storage image 而不是 structured buffer**（这是被机器逼出来的选择，不是偏好）：
 // `render_graph_compute.cppm` 的 `precheckComputeOutputs` 要求**图内**每条 compute pass 至少写
-// 一张 image —— "buffer-only production is off-graph work"（`ddgi_relocate` 正因为只写 buffer
+// 一张 image —— "buffer-only production is off-graph work"（启动期探针重定位正因为只写 buffer
 // 而进不了图）。reservoir 若走 structured buffer，`restir_init` 就没有任何 image 输出 ⟹ 它
 // 根本不能是图内 pass，也就拿不到图的 barrier / 位置 / 校验，而本刀要的就是"替换图里那三条"。
 // 三张 RGBA32F 正好装下 12 个 float，不需要打包位运算，也不需要新引一套 buffer 附件。
@@ -1097,7 +1096,7 @@ bool restirGiSameReceiverSurface(float3 ourNormal, float3 theirNormal, float our
 //
 // 🔴 空间契约（债-210）：`P` 与 `samplePos` **都必须是 RT 空间**的点。samplePos 来自 TLAS
 //   命中（天然 RT），调用点的接收面 P 本来是渲染空间，必须先过 `sceneToRtSpace(P)` 再传进来；
-//   否则 `samplePos − P` 混两个空间，射线起点也偏一个 ddgiShift（相机一动整片错）。
+//   否则 `samplePos − P` 混两个空间，射线起点也偏一个 rtgiGridShift（相机一动整片错）。
 // @param tMin 自交地板（两条 pass 传同一个 1mm，见各自文件头）
 // @param tMax 天空样本的远界（🔴 必须与 init 建那条样本时用的 tMax 同一个值，装配层给）
 // @return false = 退化，没有可追的区间（调用点按可见处理）

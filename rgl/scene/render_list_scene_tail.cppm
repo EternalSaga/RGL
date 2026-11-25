@@ -228,29 +228,22 @@ void fillRtgiParams(FrameDrawList& out, const RtgiGridTuning& tuning, const glm:
 	out.sceneData.rtgiSurfaceParams = {tuning.surfaceConsume ? 1.0f : 0.0f,
 		static_cast<float>(surfaceShift.x), static_cast<float>(surfaceShift.y),
 		static_cast<float>(surfaceShift.z)};
-	// ── DDGI 采样面（M1-B）──
-	// 🔴 **无条件写**（同上面 grid/extent 那三条尾区纪律：不按门分支、门关只是没人读）。
-	// ddgiParams.x = 图事实 `ddgiConsume`（不是配置意图，理由 → RtgiGridTuning::ddgiConsume）；
-	// yz = 两个采样偏移，出处 = `ddgi_volume.cppm` 的命名常量，经装配层灌进 ctx 后这里只搬值。
-	out.sceneData.ddgiParams = {tuning.ddgiConsume ? 1.0f : 0.0f, tuning.ddgiBiases.x,
-		tuning.ddgiBiases.y, tuning.ddgiBiases.z};
-	// tile 铺法四个数：送进来而不是让 shader 用 GetDimensions 反推（= 在 shader 里再实现一遍
-	// 铺法公式）。门关也写真实值：门位 0 ⟹ 一次都不读，而写 0 会让「门关时 shader 读到什么」
-	// 变成不可推导的态（对照上面 aoParams.w 那条「门关路径的尾区字节仍可预测」的同一条理由）。
-	out.sceneData.ddgiTexels = tuning.ddgiTexels;
+	// ── 布局占位（两个 vec4，恒 0；保留以免改动 RtgiParamsBlock 的 144B 布局）──
+	out.sceneData.reservedGi0 = glm::vec4{0.0f};
+	out.sceneData.reservedGi1 = glm::vec4{0.0f};
 	// xyz = 渲染原点 − RT 原点。与 surfaceParams.yzw 是**同一个差**，但 surfaceParams 的门是
-	// surfaceConsume（门关写 0 是它有单测钉的既有契约），故 DDGI 自带一份，两扇门不共享字节。
+	// surfaceConsume（门关写 0 是它有单测钉的既有契约），故本向量自带一份，两扇门不共享字节。
 	// 🔴 减法在 double 域做、最后一步才收窄（同上面 lo 那条：两个大数先在 float 里做差 =
 	// 远工作点上小偏移被吃光，GI 整体平移而读数"看着像对的"）。
 	// 🔴 **「无条件写」≠「无条件正确」**（债-187）：本行的正确性完全取决于 `tuning.rtOrigin`
 	// 是不是**真**原点。它由 `buildSceneTlas` 在 TLAS 建成后无条件灌（以前只在
 	// `runRtgiSurfaceConsume` 里写 ⟹ 出厂态拿零值哨兵 ⟹ 这里算出的差静默退化成 `origin` 本身
-	// ⟹ DDGI 与接触阴影 rt 档的射线原点偏一整枚 rtOrigin）。门关（没有 TLAS）时 rtOrigin 恒零、
-	// 本行退化成 `origin`，但那条路上**没有任何消费者**（`ddgiConsume` 与 rt 档都进不了图）；
+	// ⟹ 接触阴影 rt 档的射线原点偏一整枚 rtOrigin）。门关（没有 TLAS）时 rtOrigin 恒零、
+	// 本行退化成 `origin`，但那条路上**没有任何消费者**（接触 rt 档进不了图）；
 	// 门开而 rtOrigin 为零 = bug 形态，不是合法尾区。判据 = `tests/test_rtgi_params.cppm`。
-	const glm::dvec3 ddgiShift = origin - tuning.rtOrigin;
-	out.sceneData.ddgiShift = {static_cast<float>(ddgiShift.x), static_cast<float>(ddgiShift.y),
-		static_cast<float>(ddgiShift.z), 0.0f};
+	const glm::dvec3 rtgiGridShift = origin - tuning.rtOrigin;
+	out.sceneData.rtgiGridShift = {static_cast<float>(rtgiGridShift.x), static_cast<float>(rtgiGridShift.y),
+		static_cast<float>(rtgiGridShift.z), 0.0f};
 	// finalParams（2026-11-11 标准 BRDF final）：x = tuning.restirFinalBrdf（**图事实**
 	// `rtgiTraceDecorated && rtgi.restir`，装配层收敛成一枚位，见 RtgiGridTuning 那条）；
 	// y = tuning.diConsume（DI 点光源直出门）；zw 保留。

@@ -6,6 +6,15 @@ import render_graph;
 
 namespace RGL {
 
+// S4a：五个图外工作的申报名归位到这里（原本住在 vk_renderer:offgraph_declare）。
+// 申报表（Renderer + 特性目录）与各 `offGraphEnter` 调用点共用这批常量：名字两处各写一份
+// 字面量时拼错的那份会退化成「未申报」运行期报错，而不是启动期/编译期发现。
+export constexpr std::string_view kWorkMeshletCull = "meshlet_cull";       ///< 逐簇剔除（引擎拥有）
+export constexpr std::string_view kWorkIzbMask = "izb_mask";              ///< IZB 硬影 mask（shadow.izb）
+export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";   ///< EVSSM 矩图（shadow.evssm）
+export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";       ///< FSR 上采样（aa.fsr）
+export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";    ///< TLAS 逐帧 refit（rtgi.dynamic_tlas，S4b-1 起归特性目录）
+
 /**
  * **图外工作申报面**（批次 B1 第一刀 → `docs/compute_调研.md` §7）。
  *

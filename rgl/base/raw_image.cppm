@@ -37,10 +37,9 @@ import rlstd;
 // 的**唯一**附件名单。引擎侧有 static_assert 把它绑到 `kAoName` / `kGBufferAttachments`，
 // 改名 = 编译不过，而不是留下两份会漂的字面量。
 //
-// 名单是「**三项固定 + 一项条件追加 (+ 点名的 debug 附件追加在末尾)**」：前三项永远按
-// `kRawReadbackAttachments` 的顺序落盘，`kRawReadbackDdgiAttachment` 只在编译后的图里真有那枚
-// 附件（= DDGI 门开）时才追加到**末尾**，请求显式点名的 debug 附件（见
-// `kRawReadbackOptionalAttachments`）再追加在它后面。这样「前三项的下标与顺序」在任何配置、
+// 名单是「**三项固定 + 点名的 debug 附件追加在末尾**」：前三项永远按
+// `kRawReadbackAttachments` 的顺序落盘，请求显式点名的 debug 附件（见
+// `kRawReadbackOptionalAttachments`）追加在它后面。这样「前三项的下标与顺序」在任何配置、
 // 任何请求下都是稳定判据，而多出来的项无需客户端猜——`manifest.attachments` 写的就是实际
 // 捕获的那几项、同序。
 //
@@ -72,38 +71,18 @@ export inline constexpr std::string_view kRawImageMagic = "RGLRAW01";
  * 消费方自己加）。
  *
  * 🔴 **本数组的长度与顺序是判据**：消费方（imgqa / RPC 自检）按「前三项固定」定位字节。
- * 条件追加的那一项住下面 `kRawReadbackDdgiAttachment`，**不在本数组里**，别把它俩混读成一份。
  */
 export inline constexpr std::array<std::string_view, 3> kRawReadbackAttachments{
 	"ao", "gbuffer_position", "gbuffer_normal"};
 
 /**
- * **条件追加**的第四项：DDGI 辐照度图集（`rgba16_sfloat`，逐 texel 的 SH 辐照度，**带符号**）。
- *
- * 为什么需要它（债-74 的收口）：`/shot` 的 PNG 路对 HDR 走 `convRgba16Half`，那里
- * `std::clamp(v, 0, 1)` 把**负值压成 0、>1 压成 255、NaN 送进 `static_cast<uint8_t>`（UB）**
- * ⟹ 「图集里到底有没有负辐照度」这个问题在 8-bit 出口上**结构上不可答**（债-189 的
- * 负值环就卡在这）。原始 `.bin` 路不经那次转换，才是判据本体。
- *
- * 为什么是常量字面量而不是 `import render_graph` 拿 `kDdgiIrradianceName`：本模块归
- * `RGL_BASE_MODULE_SOURCES`（rlbase，纯 stdlib 零 Vulkan），而附件名常量住 rlscene 的
- * `render_graph.cppm`——依赖只向下，rlbase 不许 import rlscene。**改名漂移的风险因此不能靠
- * import 堵，改由 rlframe 的 `frame_capture_impl.cppm` 里那条 `static_assert` 堵**
- * （那一层两个模块都 import 得到，绑得住）。
- */
-export inline constexpr std::string_view kRawReadbackDdgiAttachment = "ddgi_irradiance";
-
-/**
- * 交给 capture 层的**候选**名单 = 固定三项 + 条件追加项（在末尾）。
+ * 交给 capture 层的**候选**名单 = 固定三项（debug 附件由请求的白名单在末尾追加）。
  *
  * 元素从 `kRawReadbackAttachments` 逐个取而**不是重抄字面量**：名单的唯一来源只能有一份，
  * 抄一遍就得到两份会各自漂的真相（本项目「单一来源不承重、访问路径必须消费那个来源」那条）。
- * 实际落盘几项由**编译后的图**决定：工厂 3 项、DDGI 门开 4 项（过滤点见
- * `frame_capture_impl.cppm` 的 `recordRawAttachments`）。
  */
-export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
-	kRawReadbackAttachments[0], kRawReadbackAttachments[1], kRawReadbackAttachments[2],
-	kRawReadbackDdgiAttachment};
+export inline constexpr std::array<std::string_view, 3> kRawReadbackCandidates{
+	kRawReadbackAttachments[0], kRawReadbackAttachments[1], kRawReadbackAttachments[2]};
 
 /**
  * `/readback` 的 **debug 附件白名单**（`attachments` 字段只收这里的名字；全部**追加在末尾**）。
@@ -168,7 +147,7 @@ export inline constexpr std::array<std::string_view, 4> kRawReadbackCandidates{
  *   （`rtgi.nrd_split_tail`）申报，`rtgi_nrd_accum2` 只在去噪尾存在时申报；点了名而图里没有
  *   = 回读层 unresolved ⟹ 404 点名。
  *
- * 与 `kRawReadbackDdgiAttachment` 同理，这里是**字面量**而不是 `import render_graph` 拿
+ * 与 `kRawReadbackAttachments` 同理，这里是**字面量**而不是 `import render_graph` 拿
  * `kRtgi*Name`（本模块归 rlbase，依赖只向下），改名漂移由 `frame_capture_impl.cppm` 里
  * `rawAttachmentNamesBound()` 的那组 `static_assert` 堵（那里还把每一枚声明的**格式**与
  * `rawBytesPerPixel` 的认识表对账 ⟹ "加了名字但容器不认这格式、跑到落盘才抛"也被堵在编译期）。
@@ -203,7 +182,7 @@ export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
  *   switch 于是穷尽三档、少写一档 `-Wswitch` + `-Werror` 当场编不过（本仓不写 `default`）。
  *
  * 三档判据 = **这枚附件的数值域是什么**，与它属于哪条链无关：
- *   · `kDeliveryAppearance` = 白名单外（固定三项 + 条件追加项）→ 交付外观档，字节口径与
+ *   · `kDeliveryAppearance` = 白名单外（固定三项 + 追加的 debug 附件）→ 交付外观档，字节口径与
  *     P4 之前**逐字不变**（那是 `imgqa readback` J2 对拍的对象）；
  *   · `kFloatRadianceLog` = 线性浮点辐亮度/距离场族（值域跨多个数量级、可能 NaN）
  *     → 逐通道 log2 定尺度拉伸，并把裁顶底/NaN 计数写进 manifest 的 `pngViz`；
@@ -213,7 +192,7 @@ export constexpr bool isRawReadbackOptionalAttachment(std::string_view name) {
  * 新增一枚而忘了归档 = 那里红，不是拿到一张猜出来的图。
  */
 export enum class RawPngMapping {
-	kDeliveryAppearance,  ///< 交付外观档（白名单外：固定三项 + 条件追加项，口径与 P4 之前逐字不变）
+	kDeliveryAppearance,  ///< 交付外观档（白名单外：固定三项 + 追加的 debug 附件，口径与 P4 之前逐字不变）
 	kFloatRadianceLog,    ///< log2 定尺度拉伸 + 诚实标注（辐亮度/距离场族）
 	kChannelBytes,        ///< 8-bit 通道字节直存（G-buffer 材质两枚；无 gamma、无 log）
 };
@@ -291,9 +270,6 @@ constexpr std::optional<uint32_t> rawBytesPerPixel(std::string_view tag) {
 		return 1u;
 	if (tag == "rg16_snorm")
 		return 4u;
-	// ⚠ `rg16_snorm`（G-buffer 法线，oct 编码）与下一行的 `rg16_sfloat`（DDGI 距离图集）
-	//   **一字之差、字节数相同**：抄成 snorm 不会崩也不会报错，只会把 half 当 snorm 解出
-	//   一堆 [-1,1) 的假数。两条各自点名格式串，别合并成 tag.substr(0, 4) 那类前缀判断。
 	if (tag == "rg16_sfloat")
 		return 4u;
 	if (tag == "rgba32_sfloat")

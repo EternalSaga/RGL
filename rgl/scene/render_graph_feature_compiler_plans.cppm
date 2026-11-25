@@ -1,0 +1,428 @@
+module;
+#include <fmt/format.h>
+module render_graph_feature_compiler:plans;
+
+import render_graph_feature_compiler;
+import :helpers;
+import :plans_rtgi;     // S3a：RTGI 桥（planRtgiTrace）按职责另住一个分区
+import :plans_picking;  // S1b：诊断 picking（唯一原位 adopt，与链上简单特性失效形态不同轴）
+import rlstd;
+import render_graph;
+import render_graph_features;
+import pass_vocabulary;  // kContactShadowState / kPointShadowState
+
+// S1 简单特性的 plan 函数：只读当前工作图，返回 `RgEditOp` 列表。不碰任何设备/全局单例。
+// S1b 起含 diagnostics.picking：它是唯一保留 main 原位 adopt 的特性，因为 highlight 的
+// `priorDepthWriter` 配方依赖 picking 成为当时的 depth 写者（次序一挪就换补丁目标，见 §4.18）。
+
+namespace RGL {
+
+namespace {
+
+/** velocity：一个附件 + 一条全屏 pass（必要时把前驱 depth 的 storeOp 补成 store）。 */
+RgFeaturePlan planVelocity(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	// S3c：次序由目录 after/before + checkAdoptionOrder 守，这里不再硬编码 taa/ao_apply 早退。
+	const auto consumerIdx = swapchainColorConsumerIndex(desc);
+	if (!consumerIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "velocity", "sceneColor",
+			"图里没有「写 swapchain 且 sampleRead 色附件」的 pass（速度场无处落点）");
+		return plan;
+	}
+	size_t insertIdx = *consumerIdx;
+	if (const auto packIdx = findPassIndexByState(desc, kRtgiNrdPackPassName))
+		insertIdx = *packIdx;
+	std::string depthName{std::string{kDepthName}};
+	if (const auto prior = priorDepthWriter(desc, insertIdx)) {
+		depthName = prior->second;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = desc.passes[prior->first].name,
+			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.storeOp = RgStoreOp::store});
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kVelocityName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kVelocityFormat}}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = RgPassDesc{.name = std::string{kVelocityPassName},
+			.kind = RgPassKind::drawLight, .state = "velocity",
+			.outputs = {RgPassAttachment{.attachment = std::string{kVelocityName},
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store}},
+			.inputs = {RgPassAttachment{.attachment = depthName,
+				.usage = RgUsage::sampleRead}}},
+		.anchor = desc.passes[insertIdx].name});
+	return plan;
+}
+
+/** velocity_skinned：velocity 之后一条 load+store 的蒙皮 prepass。 */
+RgFeaturePlan planVelocitySkinned(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	// S3c：次序由目录的 requiresFeatures/after + checkAdoptionOrder 守（同 velocity）。
+	const auto velocityIdx = findPassIndexByState(desc, kVelocityPassName);
+	if (!velocityIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingFeature, "velocity_skinned",
+			"velocity", "velocity pass 不在图里（prepass 写的就是它）");
+		return plan;
+	}
+	std::string depthName{std::string{kDepthName}};
+	if (const auto prior = priorDepthWriter(desc, *velocityIdx))
+		depthName = prior->second;
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassAfter,
+		.pass = RgPassDesc{.name = std::string{kVelocitySkinnedPassName},
+			.kind = RgPassKind::drawMesh,
+			.state = std::string{kVelocitySkinnedPassName}, .drawSource = "opaque",
+			.outputs = {
+				RgPassAttachment{.attachment = std::string{kVelocityName},
+					.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::load,
+					.storeOp = RgStoreOp::store},
+				RgPassAttachment{.attachment = depthName, .usage = RgUsage::depthWrite,
+					.loadOp = RgLoadOp::load, .storeOp = RgStoreOp::store}}},
+		.anchor = desc.passes[*velocityIdx].name});
+	if (const auto consumerIdx = swapchainColorConsumerIndex(desc))
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+			.targetPass = desc.passes[*consumerIdx].name,
+			.input = RgPassAttachment{.attachment = depthName,
+				.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+				.storeOp = RgStoreOp::store}});
+	return plan;
+}
+
+/** 接触阴影的共用前半：锚点 + G-buffer 契约。 */
+std::optional<size_t> contactShadowAnchor(const RgGraphDesc& desc, RgFeaturePlan& plan,
+	std::string_view feature) {
+	const auto lightIdx = deferredLightIndex(desc);
+	if (!lightIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, std::string{feature},
+			std::string{kDeferredLightState},
+			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
+		return std::nullopt;
+	}
+	if (!gBufferContractHeld(desc)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, std::string{feature},
+			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
+		return std::nullopt;
+	}
+	return lightIdx;
+}
+
+/** contact_shadow 的共用尾巴：附件 + pass + light 输入。 */
+void appendContactShadowOps(RgFeaturePlan& plan, size_t lightIdx, const RgGraphDesc& desc,
+	std::optional<std::pair<size_t, std::string>> prior) {
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kContactShadowName},
+			.kind = RgAttachmentKind::offscreen,
+			.format = std::string{kContactShadowFormat}}});
+	RgPassDesc pass{.name = std::string{kContactShadowPassName},
+		.kind = RgPassKind::drawLight, .state = std::string{kContactShadowState},
+		.outputs = {RgPassAttachment{.attachment = std::string{kContactShadowName},
+			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+			.storeOp = RgStoreOp::store,
+			.clear = RgClearValue{{1.0f, 1.0f, 1.0f, 1.0f}, 1.0f}}},
+		.inputs = {
+			RgPassAttachment{.attachment = std::string{kGBufferPositionName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+				.usage = RgUsage::sampleRead}}};
+	if (prior)
+		pass.inputs.push_back(RgPassAttachment{.attachment = prior->second,
+			.usage = RgUsage::sampleRead});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = std::move(pass), .anchor = desc.passes[lightIdx].name});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+		.targetPass = desc.passes[lightIdx].name,
+		.input = RgPassAttachment{.attachment = std::string{kContactShadowName},
+			.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+			.storeOp = RgStoreOp::store}});
+}
+
+/** contact_shadow = ss：读 depth；反查前驱 depth 并补 store。 */
+RgFeaturePlan planContactShadowSs(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	if (hasPass(desc, kContactShadowPassName))
+		return plan;  // 幂等：已接好 = 成功，无 op
+	const auto lightIdx = contactShadowAnchor(desc, plan, "contact_shadow.ss");
+	if (!lightIdx)
+		return plan;
+	const auto prior = priorDepthWriter(desc, *lightIdx);
+	if (prior)
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = desc.passes[prior->first].name,
+			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.storeOp = RgStoreOp::store});
+	appendContactShadowOps(plan, *lightIdx, desc, prior);
+	return plan;
+}
+
+/** contact_shadow = rt：不读 depth，纯增量。 */
+RgFeaturePlan planContactShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	if (hasPass(desc, kContactShadowPassName))
+		return plan;  // 幂等
+	const auto lightIdx = contactShadowAnchor(desc, plan, "contact_shadow.rt");
+	if (!lightIdx)
+		return plan;
+	appendContactShadowOps(plan, *lightIdx, desc, std::nullopt);
+	return plan;
+}
+
+/** point_shadows = rt：一附件 + 一全屏 pass + light 输入。 */
+RgFeaturePlan planPointShadowRt(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	if (hasPass(desc, kPointShadowPassName))
+		return plan;  // 幂等：已接好 = 成功，无 op
+	const auto lightIdx = deferredLightIndex(desc);
+	if (!lightIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "point_shadows.rt",
+			std::string{kDeferredLightState},
+			"图里没有 deferred 光照 pass（kind=drawLight 且 state=light）");
+		return plan;
+	}
+	if (!gBufferContractHeld(desc)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "point_shadows.rt",
+			"gbuffer", "G-buffer 契约表不齐（这张图不是 deferred 图）");
+		return plan;
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kPointShadowName},
+			.kind = RgAttachmentKind::offscreen,
+			.format = std::string{kPointShadowFormat}}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = RgPassDesc{.name = std::string{kPointShadowPassName},
+			.kind = RgPassKind::drawLight, .state = std::string{kPointShadowState},
+			.outputs = {RgPassAttachment{.attachment = std::string{kPointShadowName},
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store,
+				.clear = RgClearValue{{1.0f, 1.0f, 1.0f, 1.0f}, 1.0f}}},
+			.inputs = {
+				RgPassAttachment{.attachment = std::string{kGBufferPositionName},
+					.usage = RgUsage::sampleRead},
+				RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+					.usage = RgUsage::sampleRead}}},
+		.anchor = desc.passes[*lightIdx].name});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+		.targetPass = desc.passes[*lightIdx].name,
+		.input = RgPassAttachment{.attachment = std::string{kPointShadowName},
+			.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+			.storeOp = RgStoreOp::store}});
+	return plan;
+}
+
+/** SSR：trace + apply 两条 pass + 两张附件 + 改 tonemap 的色输入。 */
+RgFeaturePlan planSsr(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	// S3c：次序由目录 after/before + checkAdoptionOrder 守，这里不再硬编码 taa/ao_apply 早退。
+	const auto consumerIdx = swapchainColorConsumerIndex(desc);
+	if (!consumerIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "ssr", "sceneColor",
+			"图里没有「写 swapchain 且 sampleRead 色附件」的 pass（SSR 无处落点）");
+		return plan;
+	}
+	if (!gBufferContractHeld(desc)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "ssr", "gbuffer",
+			"G-buffer 契约表不齐（这张图不是 deferred 图）");
+		return plan;
+	}
+	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
+	std::string depthName{std::string{kDepthName}};
+	if (const auto prior = priorDepthWriter(desc, *consumerIdx)) {
+		depthName = prior->second;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = desc.passes[prior->first].name,
+			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.storeOp = RgStoreOp::store});
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kSsrTraceName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kSsrTraceFormat},
+			.extentScale = kSsrTraceScale}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kSsrAppliedName},
+			.kind = RgAttachmentKind::offscreen,
+			.format = std::string{kSsrAppliedFormat}}});
+
+	RgPassDesc trace{.name = std::string{kSsrTracePassName},
+		.kind = RgPassKind::drawLight, .state = std::string{kSsrTracePassName},
+		.outputs = {RgPassAttachment{.attachment = std::string{kSsrTraceName},
+			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+			.storeOp = RgStoreOp::store,
+			.clear = RgClearValue{{0.0f, 0.0f, 0.0f, 0.0f}, 1.0f}}},
+		.inputs = {RgPassAttachment{.attachment = colorAtt,
+			.usage = RgUsage::sampleRead}}};
+	for (const auto& gb : kGBufferAttachments)
+		if (gb.name != kGBufferEmissiveName)
+			trace.inputs.push_back(RgPassAttachment{.attachment = std::string{gb.name},
+				.usage = RgUsage::sampleRead});
+	trace.inputs.push_back(RgPassAttachment{.attachment = depthName,
+		.usage = RgUsage::sampleRead, .loadOp = RgLoadOp::load,
+		.storeOp = RgStoreOp::store});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = std::move(trace), .anchor = desc.passes[*consumerIdx].name});
+
+	RgPassDesc apply{.name = std::string{kSsrPassName},
+		.kind = RgPassKind::drawLight, .state = std::string{kSsrPassName},
+		.outputs = {RgPassAttachment{.attachment = std::string{kSsrAppliedName},
+			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+			.storeOp = RgStoreOp::store}},
+		.inputs = {
+			RgPassAttachment{.attachment = colorAtt, .usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kSsrTraceName},
+				.usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = std::string{kGBufferMetalRoughName},
+				.usage = RgUsage::sampleRead}}};
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = std::move(apply), .anchor = desc.passes[*consumerIdx].name});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
+		.targetPass = desc.passes[*consumerIdx].name, .fromAttachment = colorAtt,
+		.toAttachment = std::string{kSsrAppliedName}, .usage = RgUsage::sampleRead});
+	return plan;
+}
+
+/** TAA：两附件 + 一条历史 pass + 帧末 commit + 改 tonemap 的色输入。 */
+RgFeaturePlan planTaa(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	const auto consumerIdx = swapchainColorConsumerIndex(desc);
+	if (!consumerIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "aa.taa", "sceneColor",
+			"图里没有「写 swapchain 且 sampleRead 色附件」的 pass（TAA 无处落点）");
+		return plan;
+	}
+	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
+	std::string depthName{std::string{kDepthName}};
+	if (const auto prior = priorDepthWriter(desc, *consumerIdx)) {
+		depthName = prior->second;
+		plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::patchStoreOp,
+			.targetPass = desc.passes[prior->first].name,
+			.targetAttachment = prior->second, .usage = RgUsage::depthWrite,
+			.storeOp = RgStoreOp::store});
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kTaaOutName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kTaaFormat}}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kTaaHistName},
+			.kind = RgAttachmentKind::offscreen, .format = std::string{kTaaFormat},
+			.history = true}});
+	RgPassDesc pass{.name = std::string{kTaaPassName},
+		.kind = RgPassKind::drawLight, .state = "taa",
+		.outputs = {RgPassAttachment{.attachment = std::string{kTaaOutName},
+			.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+			.storeOp = RgStoreOp::store}},
+		.inputs = {
+			RgPassAttachment{.attachment = colorAtt, .usage = RgUsage::sampleRead},
+			RgPassAttachment{.attachment = depthName, .usage = RgUsage::sampleRead}}};
+	if (hasAttachment(desc, kAoName))
+		pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kAoName},
+			.usage = RgUsage::sampleRead});
+	pass.inputs.push_back(RgPassAttachment{.attachment = std::string{kTaaHistName},
+		.usage = RgUsage::sampleRead});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = std::move(pass), .anchor = desc.passes[*consumerIdx].name});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
+		.targetPass = desc.passes[*consumerIdx].name, .fromAttachment = colorAtt,
+		.toAttachment = std::string{kTaaOutName}, .usage = RgUsage::sampleRead});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendPass,
+		.pass = RgPassDesc{.name = std::string{kTaaCommitPassName},
+			.kind = RgPassKind::blit,
+			.outputs = {RgPassAttachment{.attachment = std::string{kTaaHistName},
+				.usage = RgUsage::transferWrite}},
+			.inputs = {RgPassAttachment{.attachment = std::string{kTaaOutName},
+				.usage = RgUsage::transferRead}}}});
+	return plan;
+}
+
+/** AO 施加专用 pass（FSR 档）：一附件 + 一 pass + 改 tonemap 的色输入。 */
+RgFeaturePlan planAoApply(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	if (hasPass(desc, kTaaPassName)) {
+		plan.refusal = featureRefusal(RgRefusalCode::orderConflict, "ao_apply", "aa.taa",
+			"AO 施加点只能有一个（TAA 已在图里）");
+		return plan;
+	}
+	const auto consumerIdx = swapchainColorConsumerIndex(desc);
+	if (!consumerIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "ao_apply", "sceneColor",
+			"图里没有「写 swapchain 且 sampleRead 色附件」的 pass（AO 施加点无处落点）");
+		return plan;
+	}
+	const std::string colorAtt = sampledColorName(desc, desc.passes[*consumerIdx]).value();
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendAttachment,
+		.attachment = RgAttachmentDesc{.name = std::string{kAoAppliedName},
+			.kind = RgAttachmentKind::offscreen,
+			.format = std::string{kAoAppliedFormat}}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::insertPassBefore,
+		.pass = RgPassDesc{.name = std::string{kAoApplyPassName},
+			.kind = RgPassKind::drawLight, .state = std::string{kAoApplyPassName},
+			.outputs = {RgPassAttachment{.attachment = std::string{kAoAppliedName},
+				.usage = RgUsage::colorWrite, .loadOp = RgLoadOp::clear,
+				.storeOp = RgStoreOp::store}},
+			.inputs = {
+				RgPassAttachment{.attachment = colorAtt, .usage = RgUsage::sampleRead},
+				RgPassAttachment{.attachment = std::string{kAoName},
+					.usage = RgUsage::sampleRead}}},
+		.anchor = desc.passes[*consumerIdx].name});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::redirectInput,
+		.targetPass = desc.passes[*consumerIdx].name, .fromAttachment = colorAtt,
+		.toAttachment = std::string{kAoAppliedName}, .usage = RgUsage::sampleRead});
+	return plan;
+}
+
+/** RTAO：把既有 ao pass 的身份换成 rtao，并追加 gbuffer_normal 读边。 */
+RgFeaturePlan planRtao(const RgGraphDesc& desc, const RgPlanInput&) {
+	RgFeaturePlan plan;
+	if (findPassIndexByState(desc, kRtaoState))
+		return plan;  // 幂等：已经接过
+	const auto aoIdx = findPassIndexByState(desc, kAoState);
+	if (!aoIdx) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingAnchor, "ao.rtao",
+			std::string{kAoState}, "图里没有 state=ao 的 pass（RTAO 改的就是它）");
+		return plan;
+	}
+	if (!hasAttachment(desc, kGBufferNormalName)) {
+		plan.refusal = featureRefusal(RgRefusalCode::missingRole, "ao.rtao",
+			std::string{kGBufferNormalName}, "图里没有 gbuffer_normal（RTAO 的法向来源）");
+		return plan;
+	}
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::replacePassIdentity,
+		.targetPass = desc.passes[*aoIdx].name, .newName = std::string{kRtaoState},
+		.newState = std::string{kRtaoState}});
+	plan.ops.push_back(RgEditOp{.kind = RgEditOpKind::appendInput,
+		.targetPass = std::string{kRtaoState},
+		.input = RgPassAttachment{.attachment = std::string{kGBufferNormalName},
+			.usage = RgUsage::sampleRead}});
+	return plan;
+}
+
+}  // namespace
+
+/** 计划函数查表（声明与契约见主接口）。 */
+RgFeaturePlanFn featurePlanFunction(std::string_view featureId) {
+	if (featureId == "velocity")
+		return planVelocity;
+	if (featureId == "velocity_skinned")
+		return planVelocitySkinned;
+	if (featureId == "ssr")
+		return planSsr;
+	if (featureId == "aa.taa")
+		return planTaa;
+	if (featureId == "ao_apply")
+		return planAoApply;
+	if (featureId == "ao.rtao")
+		return planRtao;
+	if (featureId == "contact_shadow.ss")
+		return planContactShadowSs;
+	if (featureId == "contact_shadow.rt")
+		return planContactShadowRt;
+	if (featureId == "point_shadows.rt")
+		return planPointShadowRt;
+	if (featureId == "gi.realtime")
+		return planRtgiTrace;
+	if (featureId == "rtgi.di")
+		return planRtgiDi;  // S3b：同一条 diffPlans 桥；蕴含由 computeFeatureActivation 判
+	if (featureId == "diagnostics.picking")
+		return planDiagnosticsPicking;  // S1b：显式 ops，main 原位 adopt
+	// shadow.* / diagnostics.highlight 永远没有 plan（S1b：行为性档 / 只登记归属）
+	return nullptr;
+}
+
+}  // namespace RGL

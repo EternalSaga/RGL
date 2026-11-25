@@ -19,6 +19,7 @@ module main:impl;
 import main;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
 import :animation;  // 启动期动画预检（容量 + clip 存在性；本文件顶到 500 行代码上限后拆出）
 import :rtgi;  // RTGI 装配数据准备分区（实例颜色/几何表；2026-11-01 M1 拆出）
+import :shadow_resolve;  // S3d：启动期 shadow 解析 → 装配事实（在 ShaderRegistry 之前调用）
 import rlstd;
 import rlvk;  // vk::raii::CommandBuffer 等（imgui hook lambda 形参类型）
 import vulkan_window;
@@ -45,7 +46,7 @@ import shader;  // 批 9.5：shaderObjectStats()（条目/句柄/创建耗时启
 import vk_renderer;
 import frame_draw_list;
 import render_graph;
-import ddgi_volume;  // DDGI M1-B：DdgiVolumeDesc / makeDdgiVolumeDesc / 四个 tile 常量
+import render_graph_features;  // RgCapability（图编译的能力快照；S1 起 resolver 吃它）
 import render_graph_config;
 import gate_lint;  // 门组合自检（启动期一次，git:docs/archive/gate_lint_plan.md §3-C）
 import scene_config;
@@ -357,67 +358,8 @@ uint32_t wireRtgiRealtimeConsume(RenderTargetCache& rtCache, const Swapchain& sw
 }
 
 /**
- * 由 runtime 配置造 DDGI 体积描述（`rtgi.grid` 的三份参数，**不新增网格参数**）。
- * 非法输入（res 每维 < 2 / aabb 反向 / 探针数超上限）由 `makeDdgiVolumeDesc` 抛
- * `std::invalid_argument` 并点名具体是哪一项、为什么——本函数不包一层，消息已经够可归因。
- */
-DdgiVolumeDesc ddgiVolumeFromRuntime(const RuntimeConfig& runtime) {
-	return makeDdgiVolumeDesc(
-		{runtime.rtgiGridAabbMin[0], runtime.rtgiGridAabbMin[1], runtime.rtgiGridAabbMin[2]},
-		{runtime.rtgiGridAabbMax[0], runtime.rtgiGridAabbMax[1], runtime.rtgiGridAabbMax[2]},
-		{static_cast<int32_t>(runtime.rtgiGridRes[0]), static_cast<int32_t>(runtime.rtgiGridRes[1]),
-			static_cast<int32_t>(runtime.rtgiGridRes[2])});
-}
-
-/**
- * DDGI 消费者侧的**装配期三件事**（一次调用，返回 binding 53/54/55 的三枚堆槽）：
- *  ① 把「三条 `ddgi_*` pass 到底落图没有」这个**图事实**灌进 `RtgiGridTuning::ddgiConsume`
- *     （每帧由 `fillRtgiParams` 搬进 scene data `ddgiParams.x`，读取面唯一 =
- *     `ddgi_sample.slang::ddgiVolumeReady`）；顺手把 tile 铺法与两个采样偏移灌进同一个 ctx；
- *  ② 领两张图集的 **SAMPLED_IMAGE** 堆槽（门关 = 1×1 占位图，逐字同 binding 52 那条纪律）；
- *  ③ 领探针数据 buffer 的 storage 堆槽（门关也要——binding 55 恒声明）。
- *
- * 🔴 时序契约 = `bakePipelineEntries` **之前**（transparent 与 light 两个条目都要烘这三枚槽，
- * 而 mapping 一经烘进 descriptor set 就不能换槽）。与 binding 46/47/52 同一条既有纪律。
- * 🔴 门位取**图事实** `ddgiDecorated` 而不是配置意图 `runtime.giSource`：装饰器还多两条判据
- * （图里有没有 deferred 光照 pass、G-buffer 契约表齐不齐），取错源 = shader 去采两张
- * 没有生产者的图集（GI 无声变黑）。逐字同 `wireRtgiRealtimeConsume`。
- *
- * 门关（出厂 `gi_source = "sh9"`）：`ddgiConsume = false` + 两枚 1×1 占位 + 一枚 16B 零 buffer。
- * 这是门关路径**唯一**的新分配，shader 门位 0 一次都不读它们。
- * @throw std::runtime_error 任一槽领取失败
- */
-DdgiConsumerSlots wireDdgiConsume(RenderTargetCache& rtCache, Resources& resources,
-	entt::registry& registry, const DdgiVolumeDesc& volume, bool ddgiDecorated) {
-	auto& tuning = registry.ctx().get<RtgiGridTuning>();
-	tuning.ddgiConsume = ddgiDecorated;
-	tuning.ddgiTexels = {static_cast<float>(kIrradianceTexels),
-		static_cast<float>(kIrradianceInterior), static_cast<float>(kDistanceTexels),
-		static_cast<float>(kDistanceInterior)};
-	tuning.ddgiBiases = {kNormalBias, kSurfaceBias, 0.0f};
-	const DdgiConsumerSlots slots{
-		.irradiance = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiIrradianceName,
-			kDdgiIrradianceFallbackName,
-			{static_cast<uint32_t>(volume.irradianceAtlas.x),
-				static_cast<uint32_t>(volume.irradianceAtlas.y)},
-			kDdgiIrradianceFormat, ddgiDecorated),
-			"ddgi_irradiance 采样槽（binding 53）领取失败").sampled,
-		.distance = orThrow(ensureDdgiStorageSlot(rtCache, kDdgiDistanceName,
-			kDdgiDistanceFallbackName,
-			{static_cast<uint32_t>(volume.distanceAtlas.x),
-				static_cast<uint32_t>(volume.distanceAtlas.y)},
-			kDdgiDistanceFormat, ddgiDecorated),
-			"ddgi_distance 采样槽（binding 54）领取失败").sampled,
-		.probeData = orThrow(resources.ensureDdgiProbeSlot(
-			static_cast<vk::DeviceSize>(volume.probeCount * 16)),
-			"ddgi 探针数据槽（binding 55）领取失败"),
-	};
-	return slots;
-}
-
-/**
- * 管线烘焙（C1）之前必须领完的**四组消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
- * 七枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
+ * 管线烘焙（C1）之前必须领完的**消费者堆槽**（`wirePreBakeConsumerSlots` 的返回载体）。
+ * 四枚值共享同一条时序契约，理由全文 → 那个函数的注释块。
  */
 struct PreBakeConsumerSlots {
 	/** 图事实「实时链是否落图」（🔴 必须在调用方 move 走 graphResult **之前**读，见契约 ②）。 */
@@ -426,44 +368,34 @@ struct PreBakeConsumerSlots {
 	uint32_t rtgiDiffuseSlot = 0u;
 	/** ReSTIR DI 直出的 binding 57 采样槽（门关 = 复用 fallback 槽，shader 门位 0 不读）。 */
 	uint32_t rtgiDiOutSlot = 0u;
-	/** DDGI 体积描述（`rtgi.grid` 的**唯一**一次解析，尺寸往下与消费者槽共用同一份）。 */
-	DdgiVolumeDesc ddgiVolume;
-	/** 图事实「DDGI 是否落图」（同契约 ②）。 */
-	bool ddgiDecorated = false;
-	/** DDGI 消费者三枚堆槽（binding 53/54/55）。 */
-	DdgiConsumerSlots ddgiSlots;
 	/** AO 可见度槽（binding 46）。 */
 	uint32_t aoSlot = 0u;
 };
 
 /**
- * C1（`bakePipelineEntries`）之前的四组消费者堆槽（一次领完）。
+ * C1（`bakePipelineEntries`）之前的消费者堆槽（一次领完）。
  *
- * ## 为什么这七枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
+ * ## 为什么这四枚是一句（拆的判据 = 一条共享的时序契约，不是 main() 的行数余量）
  *
  * 三段代码在搬之前各自带一条注释，而三条说的是**同一句话**（原文在两处出现：
  * 「🔴 **必须在 C1 之前领**，与上面 binding 52 同一条时序契约」）：
- *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/53/54/55/57 是在 C1 由
+ *  ① 消费者 `transparent.frag` / `light.frag` 的 binding 46/52/57 是在 C1 由
  *    `addModelEntry` **烘进 mapping** 的，而 mapping 烘后不能换槽 ⟹ 槽号必须先于 C1 落定；
  *    领晚了不报错，只是条目里指的是另一张图（`ensureAoSlot` 按名缓存，同尺寸/格式返回同槽，
  *    所以"漂"的现场是拿到**不同规格**的那张，静默）。
- *  ② 两枚**图事实**（`rtgiTraceDecorated` / `ddgiDecorated`）必须在这里落成局部量：
+ *  ② 图事实 `rtgiTraceDecorated` 必须在这里落成局部量：
  *    `assembleBackEnd` 的实参里有 `std::move(graphResult)`，同一个调用里再读它的成员
  *    = 吃「实参求值序未指定」（那条红线的原文在下面的调用点）。
- *  ③ `ddgiVolume` 全进程只解析**一次**（两处各调 `ddgiVolumeFromRuntime` = 两个 `rtgi.grid`
- *    的解析点，尺寸漂移不响，装配出的图集与消费者槽就会差一档）。
- * 收进一个函数体 = 这三条从"三段必须同时读对的注释"变成"一个调用点的位置"：后来人挪其中
+ * 收进一个函数体 = 这两条从"两段必须同时读对的注释"变成"一个调用点的位置"：后来人挪其中
  * 一枚而漏另一枚的机会没了（要挪就得整段一起挪）。形态先例 = `main:shadow_slots::wirePostBakeTlasSlots`
  * （同一条「main() 贴 120 代码行上限 + 这几行是同一个生命周期阶段」的裁决，定义已搬到那个分区）。
  *
  * @param graph 编译图产物（🔴 必须在调用方 move 走它**之前**调，见契约 ②）
  * @throw std::runtime_error `ao` RT 创建失败（逐字同搬移之前的 `orThrow`，消息一字未改）
  */
-PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache, Resources& resources,
+PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache,
 	Swapchain& swapchain, entt::registry& registry, const CompiledGraphResult& graph,
 	const RuntimeConfig& runtime) {
-	// 顺序逐字照搬搬移之前的三段（rtgi → ddgi → ao）：三段之间无数据依赖，但 `ddgiSlots` 要读
-	// 本函数刚算出的 `ddgiVolume`（契约 ③），而 ao 那枚在最末（它在日志里排在两组之后）。
 	PreBakeConsumerSlots out;
 	out.rtgiTraceDecorated = graph.rtgiTraceDecorated;
 	out.rtgiDiffuseSlot = wireRtgiRealtimeConsume(rtCache, swapchain, registry,
@@ -484,12 +416,24 @@ PreBakeConsumerSlots wirePreBakeConsumerSlots(RenderTargetCache& rtCache, Resour
 	} else {
 		out.rtgiDiOutSlot = out.rtgiDiffuseSlot;
 	}
-	out.ddgiVolume = ddgiVolumeFromRuntime(runtime);
-	out.ddgiDecorated = graph.ddgiDecorated;
-	out.ddgiSlots = wireDdgiConsume(rtCache, resources, registry, out.ddgiVolume,
-		out.ddgiDecorated);
 	out.aoSlot = orThrow(ensureAoSlot(rtCache, swapchain), "ao RT 创建失败");
 	return out;
+}
+
+/**
+ * 图编译的**能力快照**（装配事实 → 值类型；resolver 不读设备）。
+ * S1 只填今天有消费者的四项：RT 门、加速结构、GI 烘焙在场位、FSR 请求。
+ * @param device 设备上下文（rtgiEnabled = 配置门 × 设备能力）
+ * @param runtime runtime.lua 产物（rtgi.enabled / aa 三态）
+ * @return 只读能力快照
+ */
+RgCapability graphCapabilityOf(const DeviceContext& device, const RuntimeConfig& runtime) {
+	RgCapability capability;
+	capability.set(RgCapabilityKey::rayTracing, device.rtgiEnabled());
+	capability.set(RgCapabilityKey::accelerationStructure, device.rtgiEnabled());
+	capability.set(RgCapabilityKey::rtgiBake, runtime.rtgiEnabled);
+	capability.set(RgCapabilityKey::fsrUpscaler, runtime.aaWantsFsr());
+	return capability;
 }
 
 /**
@@ -817,6 +761,11 @@ int main() {
 		// 周期红线要求其作用域覆盖到渲染结束；🔴 声明序同 rtgiProbe：在 rtAssembly **之后**（描述符引用
 		// TLAS 设备地址），且在 rtgiSurfaceProbe **之后**（读它的内存表——析构逆序 = 先毁烘焙器再毁播种器）。
 		std::optional<RtgiSurfaceBake> rtgiSurfaceBake;
+		// S3d：shadow 是行为性实现（没有 plan，图拓扑不变），它的效果住在 ShadowFormPlan。
+		// ShaderRegistry 构造期就会读这张表，所以必须在它之前把解析结果变成装配事实
+		// （具体判据/日志在 :shadow_resolve）；同一份能力快照也给下面的 compileGraphOrThrow。
+		const RgCapability graphCapability = graphCapabilityOf(vkDevice, configs.runtime);
+		setResolvedShadowModeFromAssembly(graphCapability, configs.runtime);
 		// 管线表（Phase 4 批次 2：ShaderRegistry，零 entt）：规格来自 configs/scene.lua；
 		// 条目全按需建（画不画 = entity 有无，数据驱动）——模型 / proc_* 预设条目 C1 期
 		// addModelEntry、天空盒/光源条目各自前提满足时建。
@@ -832,7 +781,9 @@ int main() {
 		// （`aa=fsr` 或 `rtgi.nrd_shape`，两条来源）。
 		// 批 15.1 前半：四个图形态开关（taa/velocity/fsr/ssr）改由 configs.runtime 一次传入
 		// （派生点搬进 compileGraphOrThrow，见其函数头注释）。
-		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime);
+		// S1：特性层的能力快照 = **装配事实**（设备 RT 门 + 配置门），图侧只读这份值类型，
+		// 不 import DeviceContext。resolver 用它判断替换项可不可用（不静默降级）。
+		auto graphResult = compileGraphOrThrow(configPath("render_graph.lua").c_str(), configs.runtime, graphCapability);
 		// 图来源/规模观测（排"配置没生效"类问题：pass 数与 configs/render_graph.lua 对账）
 		if (auto* logger = RLLogger::getInstance())
 			logger->info("RenderGraph: {} attachments / {} passes compiled",
@@ -879,19 +830,16 @@ int main() {
 		// 透明混合管线刀2：BLEND 图元的装配期对账（两条不过即拒启动）。🔴 **必须在 C1 之前**：
 		// env 缺失时的真实崩溃点就是 C1 的 vkCreateShadersEXT（实测放在 C3 的对账根本没跑到）。
 		validateBlendSupport(assets, env, graphResult.graph);
-		// C1 之前必须领完的三组**消费者堆槽**（实时 RTGI binding 52 / DDGI binding 53-54-55 /
-		// AO binding 46）+ 两枚图事实 + DDGI 体积描述。三条时序契约（① 早于 C1 的 mapping 烘焙、
-		// ② 图事实必须先于 `std::move(graphResult)` 落局部、③ `rtgi.grid` 全进程只解析一次）
-		// 的完整论述在 `wirePreBakeConsumerSlots` 文件头（本段自 `main()` 抽出：`main()` 贴
-		// 120 代码行上限，而这几行是同一个生命周期阶段，先例 = 下面 `main:shadow_slots::wirePostBakeTlasSlots`
-		// 那条同一条理由）。门关档各枚的回落形态（1×1 占位图 / 零 buffer）也在那边。
-		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, ddgiVolume,
-			ddgiDecorated, ddgiSlots, aoSlot] = wirePreBakeConsumerSlots(rtCache, vkResources,
-				vkSwapchain, registry, graphResult, configs.runtime);
+		// C1 之前必须领完的**消费者堆槽**（实时 RTGI binding 52 / DI binding 57 / AO binding 46）
+		// + 图事实。两条时序契约（① 早于 C1 的 mapping 烘焙、② 图事实必须先于
+		// `std::move(graphResult)` 落局部）的完整论述在 `wirePreBakeConsumerSlots` 文件头。
+		const auto [rtgiTraceDecorated, rtgiDiffuseSlot, rtgiDiOutSlot, aoSlot] =
+			wirePreBakeConsumerSlots(rtCache, vkSwapchain, registry, graphResult,
+				configs.runtime);
 		// C1：管线条目烘焙（per **unique 模型**——instancing 共享条目；addModelEntry
 		// 按 (规格,顶点 slot,纹理 slot) 组合去重兜底）
 		bakePipelineEntries(assets, configs.scene, shaderRegistry, vkResources, samplers,
-			assetTable, rtCache, rtgiDiffuseSlot, aoSlot, ddgiSlots);
+			assetTable, rtCache, rtgiDiffuseSlot, aoSlot);
 		// 克隆管线条目（Phase 10 批 10.5 picking / 10.7 highlight）：契约与门控见 helper
 		// 注释；自 main() 抽出（★0-b2 装配层行数预算，纯代码搬移零行为变化）。
 		addDiagnosticCloneEntries(shaderRegistry);
@@ -943,7 +891,7 @@ int main() {
 		// （见上面 `RtgiBake rtgiBake` 那行的生命周期红线注释），逆序析构因此是"先毁 backEnd
 		// （含 computeRegistry 含节点体）、后毁烘焙"，正是 `RtgiRealtime` 要求的方向。
 		// 这里传的是**配置门**（rtgiRealtime），而"图里到底有没有这条 pass"由 graphResult 带出
-		// （`rtgiTraceDecorated`）——两者不一致时装饰器早就拒启动了（decorateRtgiTraceOrThrow），
+		// （`rtgiTraceDecorated`）——两者不一致时装饰器早就拒启动了（computeFeatureActivation），
 		// 所以到得了本行的只有"门关"与"门开且已落图"两种。
 		auto backEnd = assembleBackEnd(vkDevice, vkSwapchain, vkResources, sceneData, samplers, env, rtCache, assetTable, shaderRegistry,
 			std::move(graphResult), registry,
@@ -952,7 +900,7 @@ int main() {
 			rtgiTraceDecorated ? &rtgiBake : nullptr,
 			// ReSTIR DI Stage 4b 的 TLAS 来源：门是 **rtgi.enabled**（不是 rtgiTraceDecorated）。
 			// DI 与实时 GI 两条子系统独立；`rtgi.di=true` 而 `rtgi.enabled=false` 已在
-			// `decorateRtgiDiOrThrow` 拒启动，这里再传 nullptr = 装配缺陷（assembleRtgiDi 会抛）。
+			// `compileFeatures` 拒启动，这里再传 nullptr = 装配缺陷（assembleRtgiDi 会抛）。
 			configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
 			// 实时 RTGI 的 binding 52 采样槽（与 bakePipelineEntries 同一个槽号——light 与
 			// transparent 条目吃同一组堆槽，36..45 / 48..51 同先例）
@@ -961,10 +909,10 @@ int main() {
 			// rtgiDiffuseSlot 的 1×1 fallback，shader 门位 0 不读）
 			rtgiDiOutSlot,
 			configs.runtime.rtgiHistoryFix, configs.runtime.rtgiSkyNee,
-			// ReSTIR GI 第 1 段门（与图侧 decorateRtgiTraceOrThrow 同一个配置源）+ 候选数 K
+			// ReSTIR GI 第 1 段门（与 planRtgiTrace 的 plan 输入同源）+ 候选数 K
 			//（合法域判点在 RtgiRestirInit，这里只透传）。
 			configs.runtime.rtgiRestir, configs.runtime.rtgiRestirCandidates,
-			// 第 3 段（同帧空间重采样）门 + 时域窗长。🔴 与图侧 decorateRtgiTraceOrThrow 吃的
+			// 第 3 段（同帧空间重采样）门 + 时域窗长。🔴 与 planRtgiTrace 的 plan 输入吃的
 			// 是同一份配置（各读各的 = 两条路可以各自认为该自己上）；窗长的合法域判点在
 			// RtgiRestirTemporal，这里只透传。
 			configs.runtime.rtgiRestirSpatial,
@@ -974,7 +922,7 @@ int main() {
 			// 8/1 配回来（归一化表乘 1 全部截成 0），理由 → `rtgiRestirSpatialSamples` 声明处。
 			configs.runtime.rtgiRestirSpatialSamples, configs.runtime.rtgiRestirSpatialRadius,
 			configs.runtime.rtgiRestirHistory,
-			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 decorateRtgiTraceOrThrow /
+			// NRD 形状去噪尾门（`rtgi.nrd_shape`）。🔴 同上：与图侧 computeFeatureActivation /
 			// decorateRtgiTracePass 吃同一份配置，注册与插 pass 不同源 = 执行器构造期 throw。
 			configs.runtime.rtgiNrdShape,
 			// DI 档位三元组：门 + 两个非默认 mode 的读取收敛在 diModeFromConfig 一处。
@@ -983,15 +931,6 @@ int main() {
 			// 🔴 上面那个 `std::move(graphResult)` 之后**不许**再读 graphResult 的成员（实参求值
 			// 序未指定），所以本参数用上面落好的局部量算出的 `postBakeSlots.rtao`，不在这里现取图事实。
 			postBakeSlots.rtao,
-			// DDGI 要读的烘焙产物（TLAS / 颜色表 / 天空表）。🔴 门是 **`rtgi.enabled`**，不是上面
-			// 那个 `rtgiTraceDecorated`（实时链的门 = `rtgi.realtime`）：两条蕴含不同，共用一个
-			// 指针会让 `rtgi.realtime=false` + `gi_source="ddgi"` 被拒启动并**指错门**（实测：
-			// 消息说 rtgi.enabled=false，而配置里它是 true、烘焙日志也在）。逐字同上面
-			// rtaoTlasSlot 那条「实参求值序」的理由——本行读的也是先落好的配置量，不读 graphResult。
-			configs.runtime.rtgiEnabled ? &rtgiBake : nullptr,
-			// DDGI（M1-B）三件套：消费者堆槽 + 体积描述 + 图事实。三者都在 `std::move(graphResult)`
-			// **之前**落好的局部量里（同上面 `postBakeSlots.rtao` 那条实参求值序的理由）。
-			ddgiSlots, ddgiVolume, ddgiDecorated,
 			// 烘焙后一次查完的**两档阴影档位 + 三枚 TLAS 堆槽**（rtao / 接触阴影 / 前向点光
 			// 硬阴影）。求值序的理由逐字同上面 `postBakeSlots.rtao` 那一条：读的是 move 之前
 			// 落好的局部量，不在这里现读 graphResult 的成员。门关 = 对应档 off + 槽 nullopt

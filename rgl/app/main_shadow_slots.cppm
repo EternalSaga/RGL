@@ -14,12 +14,12 @@ module main:shadow_slots;
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import rlstd;
 import rtgi_bake;      // RtgiBake / RtgiTraceSlots（TLAS 槽的唯一来源 = traceSlots()）
-import shadow_config;  // ContactShadowMode / PointShadowMode / shadowFormPlan / shadowConfig()
+import shadow_config;  // ContactShadowMode / PointShadowMode / activeShadowFormPlan / shadowConfig()
 
 namespace RGL {
 
 /**
- * `ao.mode = "rtao"` 的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateRtaoOrThrow`）：
+ * `ao.mode = "rtao"` 的**蕴含关系判点**（装配侧那一半；图侧一半在 `render_graph_feature_compiler` 的 `planRtao` / `adoptIntentSlot("ao")`）：
  * 图事实 `rtaoDecorated` 为真时，RTAO 的射线要有 TLAS 可追，而那枚 TLAS **只有一条来路** =
  * `RtgiBake::traceSlots()->tlas`（烘焙持有的那枚，与 `rtgi_trace` 同一枚）。不另建第二枚
  * （逐帧 refit 打进同一句柄，第二枚 = 第二个真相源、只在被追时读旧几何）。
@@ -40,7 +40,8 @@ std::optional<uint32_t> rtaoTlasSlotOrThrow(bool rtaoDecorated, const RtgiBake& 
 }
 
 /**
- * 接触阴影的**蕴含关系判点**（装配侧那一半；图侧一半在 `main:graph::decorateContactShadowOrThrow`）：
+ * 接触阴影的**蕴含关系判点**（装配侧那一半；图侧一半在 `render_graph_feature_compiler` 的
+ * `planContactShadowRt` / `adoptIntentSlot("contact_shadow")`）：
  * 只有光追档 `"rt"` 要 TLAS；`"ss"` 读本帧深度，`rtgi.enabled=false` 是它的正常用法 ⟹ 返回
  * nullopt 而不抛。TLAS 只有一条来路 = `RtgiBake::traceSlots()->tlas`，不另建（同 rtao 那条）。
  * @throw std::runtime_error `"rt"` 档而 TLAS 不在场。消息点名四种来源（门住在 shadow.lua，与
@@ -66,7 +67,7 @@ std::optional<uint32_t> contactTlasSlotOrThrow(ContactShadowMode mode,
 
 /**
  * 前向点光硬阴影的**蕴含关系判点**（`"rt"` 档蕴含 `rtgi.enabled`）：TLAS 只有一条来路 =
- * `RtgiBake::traceSlots()->tlas`（与 rtao / contact shadow / DDGI 同一枚，不另建）。门关/off
+ * `RtgiBake::traceSlots()->tlas`（与 rtao / contact shadow / 点光阴影同一枚，不另建）。门关/off
  * = nullopt、零设备调用。与 contact shadow 那条同形，但**消息点名的是 `shadow.point_shadows`**，
  * 不复用那条（指错门 = 排查方向被带走，这正是拆出两个 helper 的理由）。
  */
@@ -122,9 +123,10 @@ struct PostBakeTlasSlots {
 PostBakeTlasSlots wirePostBakeTlasSlots(const CompiledGraphResult& graph,
 	const RtgiBake& bake) {
 	PostBakeTlasSlots slots{.rtao = rtaoTlasSlotOrThrow(graph.rtaoDecorated, bake)};
-	slots.contactShadow = shadowFormPlan(shadowConfig()).contactShadow;
+	const auto shadowPlan = activeShadowFormPlan();  // 一份装配事实，两处消费不各读一遍
+	slots.contactShadow = shadowPlan.contactShadow;
 	slots.contact = contactTlasSlotOrThrow(slots.contactShadow, &bake);
-	slots.pointShadows = shadowFormPlan(shadowConfig()).pointShadows;
+	slots.pointShadows = shadowPlan.pointShadows;
 	slots.point = pointShadowTlasSlotOrThrow(slots.pointShadows, &bake);
 	return slots;
 }

@@ -193,7 +193,7 @@ struct RestirTemporalPush
 //   17..18 = gbuffer_albedo / gbuffer_metalrough（target 的材质，2026-11-11 加）
 //   19 = **历史** primary 接收面的材质（`(albedo.rgb, 12+12 bit packed metallic/roughness)`，
 //        2026-11-12 加；通道契约 → `restir_gi.slang` 的「primary 接收面的三张图」段）
-//  22 / 30 / 35 = sceneHeader / sceneTaa / rtgiParams（`sceneToRtSpace` 的 ddgiShift，债-210）。
+//  22 / 30 / 35 = sceneHeader / sceneTaa / rtgiParams（`sceneToRtSpace` 的 rtgiGridShift，债-210）。
 // 节点体只映射 SPV 真声明的那些（先例 = `RtgiUpsample` / `restir_resolve` 那两段注释）。
 [[vk::binding(0, 0)]] Texture2D<float> g_depth;
 [[vk::binding(1, 0)]] Texture2D<float2> g_normal;

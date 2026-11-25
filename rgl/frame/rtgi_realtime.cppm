@@ -154,7 +154,7 @@ private:
  * ## 为什么从 `rtgi_realtime:impl` 的匿名 namespace 提出来（现在是导出常量）
  *
  * ReSTIR 臂（门 `rtgi.restir`）的 `restir_init` 要**同一个数**。它今天不是"运行期一致性"问题
- * （两条臂不同时在场，`decorateRtgiTraceOrThrow` 拒掉了那种组合），而是**A/B 可归因性**问题：
+ * （两条臂不同时在场，`computeFeatureActivation` 拒掉了那种组合），而是**A/B 可归因性**问题：
  * 两个模块各写一份 `1000.0f`，将来一侧改成场景包围半径，「ReSTIR vs trace」的读数差里就混进
  * 「远界也换了」这一项 —— 而 miss 射线的远界直接决定天空候选的 `position`（第 2 段的
  * Jacobian 要吃它）。一个常量两个消费者 = 单一真相源，先例 = `kRtgiSignalScale` 那族。

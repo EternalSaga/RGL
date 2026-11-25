@@ -61,10 +61,10 @@
 //
 //   6 = `gbuffer_position`（RGBA32F，**渲染相对空间**，`Load` 直取不占 sampler）
 //   7 = `gbuffer_normal`（RG16_SNORM oct 法线，`Load` 直取）
-//   8 = TLAS（`RtgiBake::traceSlots()->tlas` 槽，烘焙持有，与 RTAO / DDGI 同一枚，**不另建**）
+//   8 = TLAS（`RtgiBake::traceSlots()->tlas` 槽，烘焙持有，与 RTAO / 点光阴影同一枚，**不另建**）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出：`readSceneLight().direction`）
 //  31 = `scene.slang` 的 `sceneSsr`（**只取 `.x` = `SceneBounds.radius` 这一枚尺度锚点**）
-//  35 = `scene.slang` 的 `rtgiParams`（只取 `ddgiShift.xyz` = 渲染原点 → RT 原点的平移）
+//  35 = `scene.slang` 的 `rtgiParams`（只取 `rtgiGridShift.xyz` = 渲染原点 → RT 原点的平移）
 //
 // 🔴 **6/7/8 这三个号是 ss 档与 rt 档的公共号段**（ss 档另用 4 = depth / 5 = point sampler，
 // 本档两者都不声明）。为什么两档要共用 6/7：装配层 `addContactShadowEntry` 一次把**并集**
@@ -94,7 +94,7 @@
 
 import scene;  // readSceneLight（binding 22 头区，取 direction）+ readSsrParams（binding 31，
               // 只取 .x = SceneBounds.radius 当尺度锚点）+ readRtgiParams（binding 35，只取
-              // ddgiShift.xyz 做「渲染相对 → RT 原点」平移）+ octDecode（G-buffer 法线解码单一来源）
+              // rtgiGridShift.xyz 做「渲染相对 → RT 原点」平移）+ octDecode（G-buffer 法线解码单一来源）
 
 [[vk::binding(6, 0)]] Texture2D<float4> positionTex;
 [[vk::binding(7, 0)]] Texture2D<float2> normalTex;
@@ -174,12 +174,12 @@ float main(ContactShadowInput input) : SV_Target
         return 1.0;
 
     // 射线要在 **RT 原点空间**追（TLAS 的实例矩阵住那个空间，烘焙时冻结的那枚原点），
-    // 而 P 住**渲染相对**空间 ⟹ 平移 `ddgiShift.xyz`（= 渲染原点 − RT 原点）。
-    // 🔴 用 `ddgiShift` 而**不是** `surfaceParams.yzw`：那三个分量装的是**同一个差**，
+    // 而 P 住**渲染相对**空间 ⟹ 平移 `rtgiGridShift.xyz`（= 渲染原点 − RT 原点）。
+    // 🔴 用 `rtgiGridShift` 而**不是** `surfaceParams.yzw`：那三个分量装的是**同一个差**，
     // 但它的门是 `surfaceConsume`（门关**写 0** 是它有单测钉的既有契约，见
-    // render_list_scene_tail.cppm 的 surfaceParams 段）；`ddgiShift.xyz` 是**无条件写**的
+    // render_list_scene_tail.cppm 的 surfaceParams 段）；`rtgiGridShift.xyz` 是**无条件写**的
     // （同文件 :245）。拿 `surfaceParams.yzw` = 让接触阴影的正确性挂在别人家的门上。
-    const float3 P_rt = P + readRtgiParams().ddgiShift.xyz;
+    const float3 P_rt = P + readRtgiParams().rtgiGridShift.xyz;
 
     // 法向解码走 `scene.slang::octDecode` **单一来源**（light.frag / ssr_trace / rtgi_trace /
     // rtao 都吃它）。自己猜一份（例如 z = sqrt(1-dot(n,n))）在半个球面上是翻转的。

@@ -450,7 +450,7 @@ static_assert(kSceneDataTaaOffset == 739840,
  * `z = 0` ⟹ taa pass 不在图里，tonemap 照旧施加（TAA 关时的唯一施加点）。
  * 写入方 = `fillTaaData`，取值 = **实际图形态**（`decorateTaaPass` 的返回值，经
  * `SceneEnv::aoAppliedPreTemporal`），**不是配置键 `taa.enabled`**——自定义 blit 上屏图配置开了 TAA
- * 也会装饰失败（`decorateTaaOrThrow` 返回 false），拿配置派生就会「taa pass 不存在 + tonemap
+ * 也会装饰失败（`planTaa` / `adoptFeature("aa.taa")` 返回拒绝），拿配置派生就会「taa pass 不存在 + tonemap
  * 又跳过」= AO 一次都不施加。两个分支位精确（`lerp(x,1,1) ≡ 1.0`、`lerp(x,1,0) ≡ x`）
  * ⟹ TAA 关时 tonemap 逐位不变（门红线）。
  */
@@ -733,8 +733,8 @@ static_assert(kSceneDataClusterRangeCapacity == kSceneMatrixCapacity,
  *  空间**）、`extent` = AABB 边长、`aoParams.x` = SSAO 是否在 light pass 施加、
  *  `surfaceParams` = 表面探针消费（x = 门，yzw = 渲染原点 − RT 原点；阶段 3 追加的第五个
  *  vec4——与 grid/aoParams 同帧同生产者，新开区域 = 给同一族配置造第二个载体）、
- *  `ddgiParams`/`ddgiTexels`/`ddgiShift` = DDGI 采样面（M1-B 追加的三条，与上面同帧同生产者，
- *  理由逐字同 surfaceParams 那一条）、
+ *  `reservedGi0`/`reservedGi1` = 探针 GI 删除后留下的布局占位（恒 0、无消费者，保持 144B）；
+ *  `rtgiGridShift` = 共享坐标平移（渲染原点 − RT 原点，接触阴影 rt / RTAO / 点光阴影 / RTGI 消费）、
  *  `finalParams` = ReSTIR final 口径门（2026-11-11 追加的第九条：x = 出射 radiance 门，
  *  由**图形态**决定、与 AO 档正交，故不复用 aoParams 的保留位）。字段语义与
  *  采样坐标换算 → `scene.slang` 的 `RtgiParamsBlock` 注释（单一真相源）。
@@ -748,8 +748,8 @@ export inline constexpr uint32_t kSceneDataRtgiOffset =
 	alignUp(kSceneDataClusterRangeOffset + kSceneDataClusterRangeBytes, kSceneRegionAlign);
 export inline constexpr uint32_t kSceneDataRtgiBytes = sizeof(RtgiParamsBlock);
 static_assert(kSceneDataRtgiBytes == 144,
-	"RtgiParamsBlock 应为 9×vec4 = 144B（grid/origin/extent/aoParams/surfaceParams + DDGI 三条"
-	" + finalParams）");
+	"RtgiParamsBlock 应为 9×vec4 = 144B（grid/origin/extent/aoParams/surfaceParams + 两个布局占位"
+	" + rtgiGridShift + finalParams）");
 static_assert(kSceneDataRtgiOffset == 806400,
 	"RTGI 区基址漂了（= 簇区间表末端 806144 按 256 取整后的下一格）");
 

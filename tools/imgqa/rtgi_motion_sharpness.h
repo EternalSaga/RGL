@@ -23,8 +23,8 @@
 // `FrameCapturer` 的 raw 槽）确实认 `rgba16_sfloat`，float 域没有削顶、没有 tonemap。但两件事
 // 把它挡在本轮之外：
 //  ① **名单是引擎侧常量**：`/readback` 只回读 `kRawReadbackCandidates`
-//     （`rgl/base/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal + 条件追加
-//     ddgi_irradiance），端点注释明写「不接受自定义附件名」（manifest 的**顺序**是 J1 判据）。
+//     （`rgl/base/raw_image.cppm`：ao / gbuffer_position / gbuffer_normal），端点注释明写
+//     「只接受白名单里的 debug 附件名追加在末尾」（manifest 的**顺序**是 J1 判据）。
 //     `rtgi_diffuse_full` 不在名单里 ⟹ 要它就得改引擎。
 //  ② **raw 通路没有连拍**：`/readback` 一次请求 = 一帧结算，且与 `/shotburst` 抢同一个回读槽
 //     （三者互斥、在途 409）。本量具的可复现性全押在绝对帧锚的连拍上（债-89），逐帧发

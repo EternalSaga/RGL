@@ -954,7 +954,7 @@ python3 build/rgl/restir_gi/tools/burst_measure.py --tag nrd_on --start-frame 12
   --set 'camera:mode="fps"' \
   --set 'camera:position={ 0.628196, 0.174497, 0.305885 }' \
   --set 'camera:target={ 0.267147, 0.016088, -0.103488 }' \
-  --set 'camera:fovDegrees=45' --set 'rtgi.gi_source="sh9"' \
+  --set 'camera:fovDegrees=45' --set '旧 GI 来源选路键（已删除）="sh9"' \
   --set 'rtgi.realtime=true' --set 'rtgi.restir=true' \
   --set 'rtgi.restir_history=8' --set 'rtgi.restir_spatial=false' \
   --set 'rtgi.nrd_shape=true' --set 'rtgi.sky_nee=true'
@@ -2785,7 +2785,7 @@ SPV 只被 `arm_restir.sh:46-47` 那两条"SPV 必须比两份源都新"的新�
 | 命中时怎么压 | — | **等比**缩放（`tap × limit / luma`）：三通道同乘 ⟹ 色相不动。**不是**逐通道 `min`（那会把高饱和火点削成灰，还把"亮度上限"与"通道上限"混成一件事） |
 | 未命中时 | — | **原样返回**（直接 `return tapLinear`，不乘 1.0）⟹ 门开了但不该动的格子逐位不变（探针按喂进去的原值**逐位**判这一条） |
 | 门 | `pad0 = 0u` | `fireflyClampOn = fireflyClampOn ? 1u : 0u`，成员在构造期 = `nrdShape`（**不新开配置键**：一条尾的输入口径与它的邻居钳位不该有两个开关，两个门就有四种组合、其中两种没人量过） |
-| 亮度系数 | `rtgi_atrous` 自己写一份 Rec.709 | 数值搬进 `rtgi_nrd_shape.slang::kNrdLumaCoef`，`rtgi_atrous` 的 `kLumaCoef` 改成它的**别名**（边缘停止与上限必须同一个"亮度"）。⚠ `restir_gi.slang::kRestirGiLuma` 与 `ddgi_blend_irradiance::kLuma` 那两份同值系数**本刀不并**：那两处不在去噪尾的读路径上，并它要给它们添 import 边 = 第二个自由度 |
+| 亮度系数 | `rtgi_atrous` 自己写一份 Rec.709 | 数值搬进 `rtgi_nrd_shape.slang::kNrdLumaCoef`，`rtgi_atrous` 的 `kLumaCoef` 改成它的**别名**（边缘停止与上限必须同一个"亮度"）。⚠ `restir_gi.slang::kRestirGiLuma` 与 `探针 GI 辐照度混合::kLuma` 那两份同值系数**本刀不并**：那两处不在去噪尾的读路径上，并它要给它们添 import 边 = 第二个自由度 |
 | 核形 / 轮数 / step / 方差来源 / 四项阈值 / `upsample` / `pack` / `temporal` / `resolve` | 5×5、3 轮、`1/2/4`、`m2−m1²`、`0.001/0.05/1.0/0.001` | **一字未改**（源树锚点 ⑤ 反向钉；另有 DEP 一条：à-trous 的 `rgl_shader` 多列了 `rtgi_nrd_shape`） |
 
 #### 量具先自证：门开在谁身上（不靠读代码下结论）
@@ -3828,7 +3828,7 @@ C **0.9888** / A 0.9783 / B 0.9824 ⟹ 在**已被去噪抹平**的图面上再�
 | 改在哪 | 改动 |
 |---|---|
 | `rgl/shaders/rtgi_nrd_shape.slang` | 新增四条**零绑定纯函数**：`nrdHalfTapGrid` / `nrdHalfTapBase` / `nrdHalfTapFrac`（样本点格网上的 2×2 左下角与亚格位置）与 `nrdTapWeight(spatialW, inside, depthOk, normalOk)`（缺一枚有效位 ⟹ 权重恰为 0）。**为什么住 shape**：① 那个"先减样本偏移 `0.5 / kNrdHalfDownscale`"是 §「半分辨率对齐口径」那一刀修出来的口径，抄进消费者 = 第二份真相，而且错位**只在运动时**看得见 ⟹ 静态锚一条都不会红；② 有效位判断住在这里才有数值判据（探针 import shape，import 不到入口单元）——与 `nrdChanStatsAdd` 的"闸门不许挪到调用点 `continue`"是同一条纪律。 |
-| `rgl/shaders/rtgi_nrd_temporal.comp.slang` | ① 三枚阈值 `kReprojDepthRelTol = 0.01` / `kReprojNormalCos = 0.95` / `kReprojWeightFloor = 0.01`，**旧的单格两枚（`kDepthRelTol = 0.1` / `kNormalThreshold = 0.9`）整条删掉**（留着 = 两份真相，读代码的人不知道谁生效）；② 新增 `struct NrdReprojTaps` + `nrdReprojGather(...)`：两档（2×2 双线性 → 3×3 等权）、逐格三判据、一次读满五张图；③ main 里三条历史（慢颜色 / 二阶矩 / 快颜色）改为吃**同一次**加权结果、只归一化一次（`1.0 / rp.sum`）。纹理作函数参数的先例 = legacy 尾 `bilerpHist`、`ddgiBilinearLoad`。 |
+| `rgl/shaders/rtgi_nrd_temporal.comp.slang` | ① 三枚阈值 `kReprojDepthRelTol = 0.01` / `kReprojNormalCos = 0.95` / `kReprojWeightFloor = 0.01`，**旧的单格两枚（`kDepthRelTol = 0.1` / `kNormalThreshold = 0.9`）整条删掉**（留着 = 两份真相，读代码的人不知道谁生效）；② 新增 `struct NrdReprojTaps` + `nrdReprojGather(...)`：两档（2×2 双线性 → 3×3 等权）、逐格三判据、一次读满五张图；③ main 里三条历史（慢颜色 / 二阶矩 / 快颜色）改为吃**同一次**加权结果、只归一化一次（`1.0 / rp.sum`）。纹理作函数参数的先例 = legacy 尾 `bilerpHist`、`探针GIBilinearLoad`。 |
 
 **一条刻意没跟着改的东西**（承重，不是遗漏）：**只有帧数**仍读最近格 `prevPx` —— `g_historyLen.r`
 与快历史的 `.a` 都不吃加权，界那 3×3 的中心也仍是 `prevPx`。理由是**计数不是信号**：加权会造出

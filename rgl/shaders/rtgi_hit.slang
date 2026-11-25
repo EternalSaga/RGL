@@ -3,9 +3,8 @@
 // ## 为什么现在抽（不是"顺手抽个函数"，是收一笔已登记的债）
 //
 // 同一种取法在本仓原本有**三处**：`rtgi_surface_probe.comp.slang:85-103`、
-// `rtgi_probe_grid.comp.slang` M1a 读 UV、`ddgi_trace.comp.slang::ddgiHitNormal`。
-// 第三处的文件头逐字写着「这是全仓第三处同种取法…抽共享的账挂 docs/ddgi_plan.md §9
-// （M1-C 未做清单）」—— 当时不抽的理由是「纯搬移要逐位证明无损，而那一刀已经带着一条渲染
+// `rtgi_probe_grid.comp.slang` M1a 读 UV、探针 trace 的命中法向求法（该文件已随探针 GI 删除）。
+// 当时不抽的理由是「纯搬移要逐位证明无损，而那一刀已经带着一条渲染
 // 语义变更，两件事混在一起红了分不清是谁」。那个理由在它自己的刀里成立，但它**不**能外推成
 // 「以后再加一处就再抄一遍」：ReSTIR 的第 1 段需要命中法向（reservoir 要存次级表面法向，
 // 第 2 段的时间/空间重采样按它算 target PDF），那就是第四处。
@@ -15,12 +14,12 @@
 //     画面"看起来还行"，只是次级表面全在错误的半球上采样）；
 //  ② **只吃 o2w 的线性部分**（把平移也乘进去 = 法向被实例位移污染，非单位长度后 `dot(N,L)`
 //     越界，遮挡判据静默失效）。
-// 这两条正是 AGENTS 项目哲学第 1 条点名的"像已完工的半吊子"。判据 = 本文件的 DDGI 臂逐位锚
+// 这两条正是 AGENTS 项目哲学第 1 条点名的"像已完工的半吊子"。判据 = 本文件的逐位锚
 // （见下面那条无损性证据），不是"看起来一样"。
 //
 // ## 无损性证据（纯搬移，一个算术 bit 未动）
 //
-// DDGI 臂（`rtgi.gi_source="ddgi"`，`--start-frame 64`）搬移前后逐位相同：
+// 搬移前后探针 GI 臂逐位相同：
 // 搬移前 `665c167ee9f6fd0238e5810a5a83654fd960cab64ec7a64c65ff483931f0f022`，
 // 搬移后同值（两次独立进程）。锚红 = 搬错，**不许**重立锚。
 //
@@ -46,7 +45,7 @@ import rtgi_probe_grid;  // RtgiProbeGridInstance（顶点 BDA / stride 的布�
 /// @param o2w           命中实例的 object→world，调用点从 `CommittedObjectToWorld3x4()` 取好传入。
 /// @return 退化三角形（叉积 = 0）或奇异实例矩阵时返回 (0,0,0)：`normalize` 出 NaN 会顺着
 ///         `N·L` 把整条射线的辐亮度变成 NaN，而 NaN 不进 VVL —— 它会把下游整块污染
-///         （DDGI 那边是一枚探针的图集格子，本链是一个 reservoir）。返回 0 让这一条候选
+///         （探针 GI 那边是一枚探针的图集格子，本链是一个 reservoir）。返回 0 让这一条候选
 ///         整项为 0，是「这一条不贡献」而不是「整枚坏掉」。
 float3 rtgiHitNormal(StructuredBuffer<RtgiProbeGridInstance> instances, uint instanceCount,
     uint instanceIndex, uint primitiveIndex, float3 rayDir, float3x4 o2w)

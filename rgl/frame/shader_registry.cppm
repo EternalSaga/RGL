@@ -323,8 +323,7 @@ export class ShaderRegistry {
 	[[nodiscard]] uint32_t addModelEntry(const std::string& specName, uint32_t vertexSlot,
 		uint32_t textureSlot, uint32_t normalSlot, uint32_t ormSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
-		uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot,
-		const DdgiConsumerSlots& ddgi);
+		uint32_t evssmMapSlot, uint32_t rtgiDiffuseSlot, uint32_t aoSlot);
 
 	/**
 	 * 簇化轴 ★1-a1ii-α：簇路径**影子叠加**管线条目（docs/mdi_plan.md §10.2）。
@@ -427,8 +426,7 @@ export class ShaderRegistry {
 		uint32_t positionSlot, uint32_t metalRoughSlot, uint32_t emissiveSlot,
 		uint32_t samplerSlot, uint32_t shadowMapSlot, uint32_t shadowSamplerSlot,
 		uint32_t evssmMapSlot, uint32_t aoSlot, uint32_t directGtSlot, uint32_t rtgiDiffuseSlot,
-		uint32_t rtgiDiOutSlot, const DdgiConsumerSlots& ddgi, uint32_t contactShadowSlot,
-		uint32_t pointShadowSlot);
+		uint32_t rtgiDiOutSlot, uint32_t contactShadowSlot, uint32_t pointShadowSlot);
 
 	/**
 	 * Phase 8 批次 ①：tonemap pass 管线条目（单条目，仿 addLightEntry）。spec = "tonemap"
@@ -840,16 +838,6 @@ export class ShaderRegistry {
 	 * @param who 条目名（抛错消息定位用："light entry" / "model entry"）
 	 */
 	void appendRtgiSurfaceSlots(RGL::PipelineBindings& b, const char* who);
-
-	/**
-	 * DDGI 采样面的 binding 53..56 追加（M1-B）。🔴 与 `appendRtgiSurfaceSlots` 同一条
-	 * 「两个条目同一组追加、恒绑定、不看门」纪律，细则住定义处（shader_registry_impl）。
-	 * @param ddgi 三枚消费者堆槽（来源 = 装配层 `wireDdgiConsume`，须先于本条目）
-	 * @param samplerSlot 本条目已有的共享 LINEAR sampler 槽（binding 56 复用它，不新发号）
-	 * @throw std::runtime_error 三槽未发放（装配时序错，mapping 烘后不能换槽）
-	 */
-	void appendDdgiConsumerSlots(RGL::PipelineBindings& b, const DdgiConsumerSlots& ddgi,
-		uint32_t samplerSlot, const char* who);
 
 	/**
 	 * 把一条 pipeline 规格对应的 mesh/fragment SPV 载入 ShaderEffect（SPV 路径来自 SceneConfig）。

@@ -256,10 +256,6 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // `rtgi_history_fix` = 探针先验（§6 刀 6 后半）：一条 pass 一个条目，读 accum/accum2 + 探针场
 // 写 fixed/fixed2。登记理由同上。
 //
-// ── DDGI 三条（docs/ddgi_plan.md §4，M1-B）──
-// `ddgi_trace` / `ddgi_blend_irradiance` / `ddgi_blend_distance`：世界空间探针网格的逐帧更新链。
-// 三条各自登记的理由与上面完全同一条（按名查、缺条目 = 执行器构造期 throw 点名 state）。
-// 两条帧末 `ddgi_commit_*` 是 **blit** 档，不进本表（blit 不查词表，逐字同 `rtgi_commit`）。
 // ── 天空亮格显式采样（门 `rtgi.sky_nee`）一条 ──
 // `rtgi_skynee` = 实时链生产段的第四条 pass（插在 trace 之后、temporal 之前）：读 trace 的本帧 L +
 // depth/normal，对启动期挑出的那一格天空发一根确定性阴影射线。登记理由与上面 rtgi 那族逐字相同
@@ -302,10 +298,10 @@ export constexpr bool isFullscreenPassState(std::string_view name) {
 // 材质，写 spatial）；`rtgi_di_final` = 从 spatial reservoir 重建直出 + 一根 final visibility。
 // 登记理由与上面逐字相同（按名查、缺条目 = 执行器构造期 throw）；只在门开时在图里，门关时
 // 这四个名字不被任何人查。
-export inline constexpr std::array<std::string_view, 22> kComputePassStates{{
+export inline constexpr std::array<std::string_view, 19> kComputePassStates{{
 	"rtgi_trace", "rtgi_temporal", "rtgi_history_fix", "rtgi_atrous0", "rtgi_atrous1",
-	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee", "ddgi_trace", "ddgi_blend_irradiance",
-	"ddgi_blend_distance", "restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
+	"rtgi_atrous2", "rtgi_upsample", "rtgi_skynee",
+	"restir_init", "restir_temporal", "restir_spatial", "restir_resolve",
 	"rtgi_nrd_pack", "rtgi_nrd_temporal", "rtgi_nrd_unpack",
 	"rtgi_di_initial", "rtgi_di_temporal",
 	"rtgi_di_spatial", "rtgi_di_final"}};

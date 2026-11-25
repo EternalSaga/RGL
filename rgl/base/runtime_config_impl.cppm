@@ -406,12 +406,12 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// 逐帧 refit TLAS 门（拍板 ⑥ 的一小步）：默认 false。语义与"为什么蕴含 enabled && realtime
 	// 且失败即抛、不静默回落"→ runtime_config.cppm `rtgiDynamicTlas` 声明处。
 	readBoolKey(rtgi, "dynamic_tlas", cfg.rtgiDynamicTlas);
-	// 天空亮格显式采样门：默认 false。语义与"为什么蕴含 realtime、与 gi_source=ddgi 互斥，且失败即
-	// 抛不静默回落"→ runtime_config.cppm `rtgiSkyNee` 声明处。判点在图侧 decorateRtgiTraceOrThrow。
+	// 天空亮格显式采样门：默认 false。语义与"为什么蕴含 realtime、且失败即抛不静默回落"→
+	// runtime_config.cppm `rtgiSkyNee` 声明处。判点在图侧 computeFeatureActivation。
 	readBoolKey(rtgi, "sky_nee", cfg.rtgiSkyNee);
-	// ReSTIR GI 第 1 段门：默认 false。语义与"为什么蕴含 realtime、与 sky_nee 及 gi_source=ddgi
-	// 互斥，且失败即抛不静默回落"→ runtime_config.cppm `rtgiRestir` 声明处。判点在图侧
-	// decorateRtgiTraceOrThrow（与 sky_nee 同一条：装饰器不读配置，第二个读配置的地方 = 两条路径
+	// ReSTIR GI 第 1 段门：默认 false。语义与"为什么蕴含 realtime、且失败即抛不静默回落"→
+	// runtime_config.cppm `rtgiRestir` 声明处。判点在图侧
+	// computeFeatureActivation（与 sky_nee 同一条：装饰器不读配置，第二个读配置的地方 = 两条路径
 	// 可以各自认为该自己上）。
 	readBoolKey(rtgi, "restir", cfg.rtgiRestir);
 	// ReSTIR 初始候选数 K：默认 4。缺键/非整数 = 保持成员默认（逐字同上面 `rays_per_probe`
@@ -422,7 +422,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 		cfg.rtgiRestirCandidates = *k;
 	// ReSTIR 第 3 段（同帧空间重采样）门：默认 false。为什么必须与 `restir` 分家（用户实测
 	// 满屏黄色大斑块 = 开 restir 被动拿到了 spatial）→ runtime_config.cppm `rtgiRestirSpatial`
-	// 声明处。蕴含判点在图侧 decorateRtgiTraceOrThrow。
+	// 声明处。蕴含判点在图侧 computeFeatureActivation。
 	readBoolKey(rtgi, "restir_spatial", cfg.rtgiRestirSpatial);
 	// spatial 的**邻居图案**两枚（样本数 + 半径）：默认 **2 / 32** = 规格 §5.2 的
 	// 空间复用组，不是本仓调出来的数。
@@ -446,7 +446,7 @@ static void readRtgiBlock(const LuaTable& root, RuntimeConfig& cfg, RuntimeKeyTr
 	// `gate_lint` 的未知键 lint 会报出来（`trace.read` 不再登记它，`runtimeConfigKnownKeys()`
 	// 也没有它）。
 	// NRD 形状去噪尾门：默认 false。图侧两条恒等 pass 与蕴含判点已接好（`rtgi.nrd_shape`
-	// 而 `restir` 关 = `decorateRtgiTraceOrThrow` 拒启动），本处只解析。
+	// 而 `restir` 关 = `computeFeatureActivation` 拒启动），本处只解析。
 	// 语义与"为什么承载形状而不是 NRD 库 / 为什么蕴含 restir / 门关为什么逐位不变"→
 	// runtime_config.cppm `rtgiNrdShape` 声明处。
 	readBoolKey(rtgi, "nrd_shape", cfg.rtgiNrdShape);

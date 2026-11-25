@@ -76,9 +76,9 @@ namespace RGL {
         glm::vec4 extent;
         glm::vec4 aoParams;
         glm::vec4 surfaceParams;
-        glm::vec4 ddgiParams;
-        glm::vec4 ddgiTexels;
-        glm::vec4 ddgiShift;
+        glm::vec4 reservedGi0;
+        glm::vec4 reservedGi1;
+        glm::vec4 rtgiGridShift;
         glm::vec4 finalParams;
     };
     static_assert(sizeof(RtgiParamsBlock) == 144, "Size of C++ struct RtgiParamsBlock does not match shader reflection!");
@@ -86,9 +86,9 @@ namespace RGL {
     static_assert(offsetof(RtgiParamsBlock, extent) == 32, "Field RtgiParamsBlock.extent offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, aoParams) == 48, "Field RtgiParamsBlock.aoParams offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, surfaceParams) == 64, "Field RtgiParamsBlock.surfaceParams offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiParamsBlock, ddgiParams) == 80, "Field RtgiParamsBlock.ddgiParams offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiParamsBlock, ddgiTexels) == 96, "Field RtgiParamsBlock.ddgiTexels offset does not match shader reflection (scalar layout drift!)");
-    static_assert(offsetof(RtgiParamsBlock, ddgiShift) == 112, "Field RtgiParamsBlock.ddgiShift offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiParamsBlock, reservedGi0) == 80, "Field RtgiParamsBlock.reservedGi0 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiParamsBlock, reservedGi1) == 96, "Field RtgiParamsBlock.reservedGi1 offset does not match shader reflection (scalar layout drift!)");
+    static_assert(offsetof(RtgiParamsBlock, rtgiGridShift) == 112, "Field RtgiParamsBlock.rtgiGridShift offset does not match shader reflection (scalar layout drift!)");
     static_assert(offsetof(RtgiParamsBlock, finalParams) == 128, "Field RtgiParamsBlock.finalParams offset does not match shader reflection (scalar layout drift!)");
 
     export struct ObjectMatrix {

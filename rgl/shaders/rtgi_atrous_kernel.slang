@@ -59,8 +59,7 @@ static const float kSigmaNormal = 0.05;
 // Rec.709 亮度系数。**P4b（2026-11-19）从 `rtgi_atrous.comp.slang` 搬进来**（纯搬移、同一个数），
 // 理由是"一个亮度定义、多个消费者"：à-trous 的亮度边缘停止吃它；P4b 的湿面火点判式曾经也吃
 // 同一份（那条 pass 已随债-204 删除，函数 `rtgiLuma` 仍留在本层因为它现在还服务 atrous）。
-// ⚠ `rgl/shaders/ddgi_blend_irradiance.comp.slang` 里还有一份同名系数（`kLuma`，DDGI 那条链
-//   自己用）；本层不去"统一全仓"（那是另一刀的射程），只保证**本链**消费者同源。
+// ⚠ 历史上探针 GI 那条链另有一份同名系数；那一条已随探针 GI 删除，本层只保证**本链**消费者同源。
 static const float3 kLumaCoef = float3(0.2126, 0.7152, 0.0722);
 
 /// Rec.709 亮度（与量具脚本 `rtgi_tools/rtgi_temporal_arm.py`（build 目录，未入库）的

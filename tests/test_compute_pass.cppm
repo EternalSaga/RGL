@@ -15,6 +15,9 @@ module;
  *     改窄 = compute 采样 image 的 barrier 静默漏同步（VVL syncval 实测盲区）。
  *  4. dispatch 尺寸 = 「sizeFrom 附件自己的 extent 逐轴 ceil ÷ workgroup，任何轴至少 1」，
  *     口径唯一落点 = `computeDispatchGroups`（执行器与单测吃同一个闭式）。
+ *  5.（S4b-2）`RgComputeDesc::groups` 三轴全 >0 = 显式档（sizeFrom 必须空、可只写 buffer），
+ *     全 0 = 旧档（逐字不变），部分 0 = 两个来源混用、编译期拒；显式档经 `RgPassPlan::
+ *     computeGroups` 原样透传，执行器不再按 extent 算组数。
  *
  * ## 期望值出处（不抄实现返回值）
  *
@@ -55,6 +58,10 @@ module;
  *  M15. `validateAttachmentStorageImage` 删 kind 检查 / 删 inherit 检查 → 组 1b 两条
  *       反向用例各自红（depth 用 storageImage 被放行 / storage view 指向不保证 STORAGE
  *       的后缓冲格式，错误推迟到 vkCreateImageView）。
+ *  M16. `precheckComputeShape` 删「显式档 sizeFrom 必须为空」一条 → 组 3.2 的混用拒绝红
+ *       （两个 dispatch 来源同时说话，执行器只读其中一个）。
+ *  M17. `compileOnePass` 删 `plan.computeGroups = pass.compute.groups` → 组 3.2 的
+ *       两条正例在「computeGroups 三轴透传」处红（显式组数在编译器与执行器之间丢失）。
  *
  * 🔴 **本文件测不到的**：执行器 dispatch 分支的端到端（recordComputePass → ComputeEntry
  * 真录命令）——本刀不接生产 pass、无真 shader，判据 = `just gates` 门开冒烟逐位不变 +
@@ -432,6 +439,77 @@ TEST_CASE("三方匹配拒绝面：draw pass 用 storageImageWrite / buffer 附�
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 组 3.2：S4b-2 显式组数档 —— buffer-only 放行 / 图像放行 / 混用与部分 0 拒
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；sizeFrom 混用、三轴部分 0 被拒") {
+	const std::array<uint32_t, 3> groups{1u, 2u, 3u};
+	const std::string buf = "rtmpCompExplicitBuf";
+	registerBufferAttachment(buf, [] { return vk::DeviceSize{64}; });
+
+	// ① 正例（变异 M17 的靶子，buffer-only）：显式组数 + 只写 buffer + sizeFrom 空。
+	// 同一形态在旧档必须红（组 3①，M6 语义不丢）；显式档放行是为 meshlet_cull 纳图铺路。
+	auto explicitBuf = computeGraph();
+	explicitBuf.attachments.push_back(
+		RgAttachmentDesc{.name = buf, .kind = RgAttachmentKind::buffer});
+	explicitBuf.passes[1].compute.groups = groups;
+	explicitBuf.passes[1].compute.sizeFrom.clear();
+	explicitBuf.passes[1].outputs = {RgPassAttachment{.attachment = buf,
+		.usage = RgUsage::storageWrite}};
+	explicitBuf.passes[1].inputs.clear();  // 无图像读写 ⟹ 本 pass 不产生任何图像 barrier
+	const auto gb = compileRenderGraph(explicitBuf);
+	REQUIRE_MESSAGE(gb.has_value(), errOfBuild(explicitBuf).c_str());
+	const auto* plan = passNamed(*gb, "rtgi");
+	REQUIRE(plan != nullptr);
+	CHECK(plan->computeGroups == groups);
+	CHECK(plan->computeSizeSource == kRgNoAttachment);
+	// 🔴 显式档不产生图像 barrier：buffer 档 usage 无布局（plan-only 护栏在 planBarrier），
+	// 若有人让显式档也走 sizeFrom 解析，这条会因 kRgNoAttachment 被解析成真实 slot 而红。
+	CHECK(plan->barriers.empty());
+	// 旧档 barrier 语义不改（组 1 已逐字段钉三元组）：组数恒默认 0、sizeSource 仍是图像写。
+	const auto legacy = computeGraph();
+	const auto gl = compileRenderGraph(legacy);
+	REQUIRE_MESSAGE(gl.has_value(), errOfBuild(legacy).c_str());
+	const auto* legacyPlan = passNamed(*gl, "rtgi");
+	REQUIRE(legacyPlan != nullptr);
+	CHECK(legacyPlan->computeGroups == (std::array<uint32_t, 3>{0u, 0u, 0u}));
+	CHECK(legacyPlan->computeSizeSource != kRgNoAttachment);
+
+	// ② 正例：显式组数 + 图像输出（sizeFrom 空也合法，不要求它命中本 pass 的图像写）。
+	auto explicitImg = computeGraph();
+	explicitImg.passes[1].compute.groups = groups;
+	explicitImg.passes[1].compute.sizeFrom.clear();
+	const auto gi = compileRenderGraph(explicitImg);
+	REQUIRE_MESSAGE(gi.has_value(), errOfBuild(explicitImg).c_str());
+	const auto* imgPlan = passNamed(*gi, "rtgi");
+	REQUIRE(imgPlan != nullptr);
+	CHECK(imgPlan->computeGroups == groups);
+	CHECK(imgPlan->computeSizeSource == kRgNoAttachment);
+	// 图像写仍产 barrier（显式档只换组数来源，不换布局链；判据口径复用组 1）。
+	CHECK(barrierAt(*imgPlan, 2u) != nullptr);
+
+	// ③ 拒绝（变异 M16 的靶子）：显式组数 + sizeFrom 非空 = 两个来源同时说话。
+	{
+		auto d = computeGraph();
+		d.passes[1].compute.groups = groups;
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("two dispatch sources cannot be mixed") != std::string::npos);
+		CHECK(msg.find("size_from 'rt'") != std::string::npos);
+	}
+
+	// ④ 拒绝：三轴部分 0（x/y/z 各一条，只钉一个轴会让另两种坏法溜过去）。
+	for (const auto bad : {std::array<uint32_t, 3>{0u, 1u, 1u},
+		                      std::array<uint32_t, 3>{1u, 0u, 1u},
+		                      std::array<uint32_t, 3>{1u, 1u, 0u}}) {
+		auto d = computeGraph();
+		d.passes[1].compute.groups = bad;
+		const auto msg = errOfBuild(d);
+		CHECK_MESSAGE(msg.find("compute.groups must be all 0 or all >0") != std::string::npos,
+			msg.c_str());
+	}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 组 3.5：history 附件 × compute（rtgi 时域链的 commit 形态）
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -549,7 +627,7 @@ TEST_CASE("kComputePassStates 独立于 kAllPassStates：九条 rtgi state 在 c
 	CHECK_FALSE(isComputePassState("rtgi_nrd"));
 	CHECK_FALSE(isComputePassState("rtgi_nrd_pack_unpack"));
 	// 🔴 帧末那条 `rtgi_nrd_commit` 是 **blit** 档，**不进**本表（逐字同 `rtgi_commit` /
-	// `restir_commit*` / `ddgi_commit_*`：blit 不查 compute 词表）。它回来时这里必须红一条。
+	// `restir_commit*`：blit 不查 compute 词表）。它回来时这里必须红一条。
 	CHECK_FALSE(isComputePassState("rtgi_nrd_commit"));
 	// 🔴 分表判据（变异 M11 的靶子）：两条 rtgi state **都不在** StateKit 绑定的 kAllPassStates 里
 	// ——并进那张表会绑架 StateKit::stateNamesCoverAll 的 static_assert，逼着给 compute 造

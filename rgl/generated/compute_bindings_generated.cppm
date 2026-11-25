@@ -55,66 +55,6 @@ namespace RGL {
 		{"rtgiParams", 35, false, false},
 	}};
 
-	// ddgi_blend_distance.comp.slang（12 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 12> kComputeBindings_ddgi_blend_distance_comp_slang{{
-		{"g_rays", 0, false, true},
-		{"g_probeData", 1, false, true},
-		{"g_hist", 2, false, true},
-		{"g_out", 3, true, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
-	// ddgi_blend_irradiance.comp.slang（12 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 12> kComputeBindings_ddgi_blend_irradiance_comp_slang{{
-		{"g_rays", 0, false, true},
-		{"g_probeData", 1, false, true},
-		{"g_hist", 2, false, true},
-		{"g_out", 3, true, true},
-		{"sceneHeader", 22, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
-	// ddgi_relocate.comp.slang（2 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 2> kComputeBindings_ddgi_relocate_comp_slang{{
-		{"g_tlas", 0, false, true},
-		{"g_probeData", 1, true, true},
-	}};
-
-	// ddgi_trace.comp.slang（18 个 descriptor-table-slot 参数）
-	inline constexpr std::array<RgComputeBinding, 18> kComputeBindings_ddgi_trace_comp_slang{{
-		{"g_tlas", 0, false, true},
-		{"g_colors", 1, false, true},
-		{"g_skyCells", 2, false, true},
-		{"g_skyBase", 3, false, true},
-		{"g_out", 4, true, true},
-		{"g_instances", 5, false, true},
-		{"g_irrHist", 6, false, true},
-		{"g_distHist", 7, false, true},
-		{"g_probeData", 8, false, true},
-		{"sceneHeader", 22, false, false},
-		{"lightArray", 24, false, false},
-		{"sceneIrradiance", 27, false, false},
-		{"sceneShadowViewProj", 28, false, false},
-		{"sceneShadowParams", 29, false, false},
-		{"sceneTaa", 30, false, false},
-		{"sceneSsr", 31, false, false},
-		{"sceneWet", 32, false, false},
-		{"rtgiParams", 35, false, false},
-	}};
-
 	// env_prefilter.comp.slang（3 个 descriptor-table-slot 参数）
 	inline constexpr std::array<RgComputeBinding, 3> kComputeBindings_env_prefilter_comp_slang{{
 		{"srcEnv", 0, false, true},
@@ -607,12 +547,8 @@ namespace RGL {
 
 	// 全部 compute 的接口表，按 shader 名升序（确定性排序：产物是已提交文件，
 	// 假 diff 教人跳过 diff，护栏就废了）。
-	inline constexpr std::array<RgComputeShaderBindings, 33> kComputeBindingTables{{
+	inline constexpr std::array<RgComputeShaderBindings, 29> kComputeBindingTables{{
 		{"cull.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_cull_comp_slang)},
-		{"ddgi_blend_distance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_distance_comp_slang)},
-		{"ddgi_blend_irradiance.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_blend_irradiance_comp_slang)},
-		{"ddgi_relocate.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_relocate_comp_slang)},
-		{"ddgi_trace.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_ddgi_trace_comp_slang)},
 		{"env_prefilter.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_env_prefilter_comp_slang)},
 		{"evssm_downsample.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_downsample_comp_slang)},
 		{"evssm_moments.comp.slang", std::span<const RgComputeBinding>(kComputeBindings_evssm_moments_comp_slang)},

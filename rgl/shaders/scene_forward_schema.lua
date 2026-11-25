@@ -86,11 +86,11 @@ return {
                 -- 阶段 3（表面探针消费）：x = 消费门、yzw = 渲染原点 − RT 原点（每帧收窄）。
                 -- 字段语义 → scene.slang RtgiParamsBlock::surfaceParams 注释。
                 { name = "surfaceParams", type = "vec4", offset = 64 },
-                -- DDGI 采样面（M1-B）：门 + 采样偏移 / 两张图集的 tile 铺法 / RT 原点平移。
-                -- 字段语义 → scene.slang RtgiParamsBlock::ddgi* 三条注释。
-                { name = "ddgiParams", type = "vec4", offset = 80 },
-                { name = "ddgiTexels", type = "vec4", offset = 96 },
-                { name = "ddgiShift", type = "vec4", offset = 112 },
+                -- 布局占位：探针 GI 删除后保留的两格（恒 0、无消费者），不动 144B 布局。
+                { name = "reservedGi0", type = "vec4", offset = 80 },
+                { name = "reservedGi1", type = "vec4", offset = 96 },
+                -- 共享坐标数学：渲染原点 − RT 原点；消费者 = 接触阴影 rt / RTAO / 点光阴影 / RTGI。
+                { name = "rtgiGridShift", type = "vec4", offset = 112 },
                 -- ReSTIR final 口径门（2026-11-11 标准 BRDF final）：x = 出射 radiance 门。
                 -- 加这一格把本区从 128B 撑到 144B ⟹ kSceneDataRtgiBytes / kSceneDataBytes
                 -- 与 tests/test_rtgi_params 的偏移镜像同步跟改。字段语义 → scene.slang 注释。

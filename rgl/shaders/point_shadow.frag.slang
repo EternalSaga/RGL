@@ -45,14 +45,14 @@
 //  22 = `scene.slang` 的 `sceneHeader`（本文件不读灯头，import scene 带出）
 //  24 = `lights.slang` 的 `LightArrayBlock`（`readLightCount` / `readGpuLight`，本 pass 的灯位）
 //  31 = `scene.slang` 的 `sceneSsr`（本文件不读，import scene 带出）
-//  35 = `scene.slang` 的 `rtgiParams`（只取 `ddgiShift.xyz` = 渲染原点 → RT 原点的平移）
+//  35 = `scene.slang` 的 `rtgiParams`（只取 `rtgiGridShift.xyz` = 渲染原点 → RT 原点的平移）
 //
 // 🔴 6/7/8 与 contact_shadow_rt 同号：两者都是各自 pass 的私有绑定，descriptor heap 按
 // 条目映射，不冲突；号若 C++ 侧与 shader 侧不一致，mapping 按 SPV 真声明裁掉 ⟹ 启动期
 // `VUID-VkShaderCreateInfoEXT-flags-11292` 当场炸（响亮），不是静默读错堆槽。
 
 import scene;   // octDecode（G-buffer 法线解码单一来源）+ readRtgiParams（binding 35，
-                // 只取 ddgiShift.xyz 做「渲染相对 → RT 原点」平移）
+                // 只取 rtgiGridShift.xyz 做「渲染相对 → RT 原点」平移）
 import lights;  // GpuLight / readLightCount / readGpuLight（binding 24，本 pass 的灯位）
 
 [[vk::binding(6, 0)]] Texture2D<float4> positionTex;
@@ -106,10 +106,10 @@ float4 main(PointShadowInput input) : SV_Target0
         return visibility;
 
     // 射线要在 **RT 原点空间**追（TLAS 的实例矩阵住那个空间，烘焙时冻结的那枚原点），
-    // 而 P 住**渲染相对**空间 ⟹ 平移 ddgiShift.xyz（= 渲染原点 − RT 原点）。
-    // 🔴 用 ddgiShift 而不是 surfaceParams.yzw：后者门关写 0 是它有单测钉的既有契约；
-    // ddgiShift.xyz 无条件写（同 contact_shadow_rt 那条注释）。
-    const float3 P_rt = P + readRtgiParams().ddgiShift.xyz;
+    // 而 P 住**渲染相对**空间 ⟹ 平移 rtgiGridShift.xyz（= 渲染原点 − RT 原点）。
+    // 🔴 用 rtgiGridShift 而不是 surfaceParams.yzw：后者门关写 0 是它有单测钉的既有契约；
+    // rtgiGridShift.xyz 无条件写（同 contact_shadow_rt 那条注释）。
+    const float3 P_rt = P + readRtgiParams().rtgiGridShift.xyz;
     const float3 N = octDecode(normalTex.Load(int3(px, 0)).xy);
 
     const uint n = readLightCount();

@@ -304,7 +304,7 @@ ReadbackBundle Engine::readback(const std::string& dir, const std::string& prefi
     b.manifest = out.at("manifest").get<std::string>();
     // 协议形状在这里钉死：附件名单固有三条（kRawReadbackAttachments），**少一条 = 采集不完整**，
     // 绝不拿缺附件的结果去出判据。点名 debug 附件时追加项在末尾，所以下界 = 3 + 点名数
-    // （为什么不是恰好相等 → `imgqa.h` 的 ⚠：条件追加的 ddgi 枚数由编译后的图决定）。
+    // （为什么不是恰好相等 → `imgqa.h` 的 ⚠：点名的 debug 枚数由请求决定）。
     // 名字与顺序由调用侧按 manifest 对账（`readback.cpp` 的 J1 是既有那一条）。
     const size_t floorCount = RGL::kRawReadbackAttachments.size() + attachments.size();
     if (b.files.size() < floorCount || b.pngs.size() < floorCount)

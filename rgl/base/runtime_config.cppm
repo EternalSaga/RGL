@@ -396,39 +396,6 @@ export constexpr float aoModeSceneValue(AoMode mode) {
 }
 
 /**
- * **GI 来源选路**（configs/runtime.lua `rtgi.gi_source`，DDGI 移植 M1-A）：**两态互斥**，
- * 不是「SH9 布尔 × DDGI 布尔」，也**没有**第三态「两个都开」。
- *
- * ## 为什么必须是 enum（`AaMode` / `AoMode` 同一条理由，此处逐字成立）
- * 两布尔的失效形态 = 「两个都开然后引擎静默关掉一个」，申报值与生效值分家，看配置会以为跑的是
- * DDGI 而实际跑的是 SH9。一个槽位只有一个值 ⟹ 那种写法**根本不存在**。而本键的失效尤其贵：
- * DDGI 臂的全部判据（能量一致性 / 静止稳定性 / 收敛速度，→ docs/ddgi_plan.md §6 表）都建立在
- * 「这一臂的 GI 来自探针网格」上，来源错了读数就只是另一臂的读数。
- *
- * ## 两档各是什么（口径 = docs/ddgi_plan.md §4 末「消费者加一枚枚举选路」）
- *  · `sh9`（默认）= 现有 3D SH9 探针场（`shaders/rtgi_volume_field.slang` 的 9 图采样，出厂态）。
- *  · `ddgi`       = 世界空间探针网格 + 逐帧射线更新（采样面那份 `.slang` 属 M1-B，本刀不存在）。
- * 两条路径返回的都是**辐照度 E**，π 契约不变（π 的唯一出处仍是 `rtgi_units.slang`）。
- *
- * ## 为什么默认 `sh9`（红线）
- * 出厂画面与四枚截图锚必须**逐位不变**。M1-A 只落地地基（配置枚举 + 纯函数 + CPU 真相源），
- * 一个 pass 都不接 ⟹ 本键今天**零消费者**，写 `"ddgi"` 也不会改变任何一帧。
- *
- * ## 选路发生在**装配期**，不是 shader 里的运行期 if
- * 与 `AoMode` 同一条裁决：运行时 flag 挡不住 slang 对源码差异的浮点重排（教训原文在
- * `shaders/light.frag.slang` 的 IZB_CONSUME 注释，2026-10-02 实测 105401 像素漂移）。
- * ⟹ **改它要走重启**（RuntimeConfig 只在启动期读一次，装配完就定死走哪条 GI 路）。
- *
- * ## 🔴 未知值 = 启动期硬失败并点名（`AaMode` / `AoMode` 同纪律）
- * 静默回落 = 「DDGI 臂根本没跑而截图判据全绿」= 整批假绿。判点 = `runtime_config:failfast` 的
- * `applyGiSourceKey`，错误文案直接给可写的两个值。
- */
-export enum class GiSource : uint8_t {
-	sh9 = 0,   ///< 默认 = 出厂态：3D SH9 探针场（四枚截图锚的构造性前提）
-	ddgi = 1,  ///< DDGI 世界空间探针网格（M1-A 零消费者；接消费者 = M1-B）
-};
-
-/**
  * 簇路径叠加的**共面双臂**深度比较档（configs/runtime.lua `meshlet.coplanar` 键，★0.5-b2）。
  *
  * 为什么必须是 enum + fail-fast（同 `AaMode` / `present_mode` 纪律，本批尤其致命）：
@@ -712,7 +679,7 @@ export struct RuntimeConfig {
 	 * 与 `aa` 三态键**正交**（拍板记录 → `docs/phase15_plan.md` §3 批 15.1）：`aa` 管
 	 * 「谁做抗锯齿」（TAA/FSR），SSR 是独立特性，两键可任意组合（SSR 开 × aa 三档都要冒烟）。
 	 * deferred-only：内建 deferred 图之外的自定义图若缺 kGBufferAttachments 契约表任一通道，
-	 * `decorateSsrOrThrow` 直接拒启动（债-129 S3-C，旧「warn + 跳过」已废；D1 对等豁免 →
+	 * `planSsr` / `adoptFeature("ssr")` 直接拒启动（债-129 S3-C，旧「warn + 跳过」已废；D1 对等豁免 →
 	 * `docs/phase15_plan.md` §0.1）。
 	 */
 	bool ssrEnabled = false;
@@ -1200,7 +1167,7 @@ export struct RuntimeConfig {
 	 *
 	 * 本门**蕴含** `rtgi.enabled`（trace 追的是烘焙持有的那枚 TLAS，并复用它的颜色表 / 天空表
 	 * 堆槽）。两枚判定点各自抛并点名缺什么：
-	 *  - 图侧：`decorateRtgiTraceOrThrow`（门开但锚点/G-buffer 契约未过 = 拒启动）；
+	 *  - 特性层：`computeFeatureActivation`（蕴含裁决）+ `planRtgiTrace`（锚点/G-buffer 契约未过 = 拒启动）；
 	 *  - 装配侧：`assembleBackEnd`（门开但 `RtgiBake::traceSlots()` 无值 = 抛，消息点名
 	 *    「rtgi.enabled 没开 / 烘焙没跑 / 烘焙失败」三种来源）。
 	 * 回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态（对照
@@ -1250,10 +1217,7 @@ export struct RuntimeConfig {
 	 * ## 蕴含与互斥 = 启动期硬失败，不静默回落
 	 *  - **蕴含** `rtgi.realtime`：本 pass 是**插进**实时链的（trace 之后、temporal 之前），实时链整条
 	 *    不在图里时它没有任何上下游可接。
-	 *  - 与 `rtgi.gi_source = "ddgi"` **互斥**：DDGI 是另一条 GI 来源（世界空间探针），它与本链都往
-	 *    light/transparent 挂 GI 输入边。两个来源同时消费 = 交付画面的间接漫反射到底来自哪条链没有
-	 *    任何地方说过，而本门的全部判据都建立在「这一臂的 GI 来自屏幕空间实时链」上。
-	 *  两条判点都在 `decorateRtgiTraceOrThrow`（图侧唯一同时拿着这几枚配置的地方），不满足 = 抛并
+	 *  两条判点都在特性层（门由 `computeFeatureActivation` 裁、图形状由 `planRtgiTrace` 判），不满足 = 抛并
 	 *  点名缺哪一枚 / 撞了哪一条。静默回落 = 图看起来正常而 GI 来源不明，正是本仓反复登记的假绿形态
 	 *  （同 `rtgiRealtime` / `rtgiSurfaceProbesConsume` / `rtgiDynamicTlas` 三条同族裁决）。
 	 *
@@ -1269,7 +1233,7 @@ export struct RuntimeConfig {
 	 * （判点 = `main_rtgi_boot.cppm` 的烘焙输入，安全不变式的证明写在那条注释里），因为
 	 * ReSTIR 分支自己就是 A 格的另一个消费者（`restir_init` 绑 B-only + `restir_resolve` 补 A）。
 	 * 本门此后**只**决定对照臂要不要插 `rtgi_skynee` 那条 pass 与那张 `rtgi_signal_nee` 附件
-	 * （判点 `skyNee && !restir`）。上面「蕴含 realtime / 与 ddgi 互斥」两条判据不变；
+	 * （判点 `skyNee && !restir`）。「蕴含 realtime」判据不变；
 	 * 出厂路径（`restir = false`）里 `rtgiSkyNee || false == rtgiSkyNee` ⟹ 逐字不变。
 	 */
 	bool rtgiSkyNee = false;
@@ -1292,10 +1256,9 @@ export struct RuntimeConfig {
 	 * 同一个单位、同一个能量。**波纹不在本段的判据里**（没有时域复用，噪声只会更高，那是预期的）。
 	 * 单位契约与闭式解 L = L̂·mean(lum Lᵢ)/lum(L̂) 的推导 → `shaders/restir_gi.slang` 文件头。
 	 *
-	 * ## 两条准入判据（全在图侧 `decorateRtgiTraceOrThrow`，不满足 = 抛并点名，不静默回落）
+	 * ## 一条准入判据（特性层 `computeFeatureActivation`，不满足 = 抛并点名，不静默回落）
 	 *
 	 *  ① 蕴含 `rtgi.realtime`（本臂是**替换**实时链生产段的，链不在图里就没有下游可接）；
-	 *  ② 与 `rtgi.gi_source = "ddgi"` **互斥**（两条 GI 链都往 light/transparent 挂输入边）。
 	 *
 	 * ## 本臂**自带**天空亮格 NEE（第 6 刀；`rtgi.sky_nee` 对它无效，也不再与它互斥）
 	 *
@@ -1365,7 +1328,7 @@ export struct RuntimeConfig {
 	 *      本仓实测过只改一边的现场：spatial 每帧照跑、VVL 零错、交付面与"根本没有 spatial"
 	 *      逐位相同 —— 症状是"没有症状"，而图侧的输入边断言全绿（它判的是声明面）。
 	 *
-	 * ## 准入判据（图侧 `decorateRtgiTraceOrThrow`，不满足 = 抛并点名，不静默回落）
+	 * ## 准入判据（特性层 `computeFeatureActivation`，不满足 = 抛并点名，不静默回落）
 	 *
 	 * 蕴含 `rtgi.restir`：本门只是把 temporal 的输出再合并一次同帧邻居。`restir` 关时实时链
 	 * 生产段是 trace/temporal/history_fix 那四条，spatial 既没有输入（temporal 四张不在图里）
@@ -1490,12 +1453,12 @@ export struct RuntimeConfig {
 	 * 一旦接错，锚当场红，而不是留到"画面有点糊"那一层去归因。真滤波器是后面几刀的事，
 	 * 而那一刀自己的判据是画质读数（对 GT / 对 EMA 臂），**不能复用**今天这条恒等锚。
 	 *
-	 * ## 蕴含关系（判点在图侧 `decorateRtgiTraceOrThrow`）
+	 * ## 蕴含关系（判点在特性层 `computeFeatureActivation`）
 	 *
 	 * 本门**蕴含** `rtgi.restir`：两条 pass 夹的是 ReSTIR 臂的去噪尾（pack 读的 `rtgi_fixed` 由
 	 * `restir_resolve` 写），`restir` 关时生产段是 trace/temporal/history_fix，pack 的输入虽然
 	 * 也在图里，但本线的读数口径（对 ReSTIR 交付面）整条不成立。判点与 `rtgiRestirSpatial` 同族
-	 * = 图侧 `decorateRtgiTraceOrThrow`，不满足 = 启动期硬失败并点名，**不静默回落**。
+	 * = 特性层 `computeFeatureActivation`，不满足 = 启动期硬失败并点名，**不静默回落**。
 	 * ⚠ 为什么判点不能只靠图侧的 `restir && nrdShape` 合取：合取会让"配了 nrd_shape 而 restir 关"
 	 *   走成一次静默的什么都不发生（两条 pass 不插、两张附件不申报），而漏判的现场**不报错**——
 	 *   正是本仓反复登记的那类假绿形态，所以当场拒。
@@ -1531,7 +1494,7 @@ export struct RuntimeConfig {
 	 * 交付里（单镜面估计器），那条链的读者为 0。
 	 *
 	 * 🔴 **蕴含** `rtgi.restir` 与 `rtgi.nrd_shape`。判点 = `main_graph.cppm` 的
-	 *   `requireNrdSplitTailRelations`（启动期 throw，不钳制：钳制 = 静默换档；跑在
+	 *   `computeFeatureActivation`（启动期 throw，不钳制：钳制 = 静默换档；跑在
 	 *   `assembleBackEnd` **之前**，所以节点体那侧不必重复判），图侧另有同名合取兜形状
 	 *   （`decorateRtgiTracePass` 的 `splitTailArm`，两边各折一次的纪律 → `rtgiFixedVarianceName`）。
 	 * ⚠ 本档今天的射程 = 矩的独立落点 + unpack 出射重建；spec 那一路（temporal / 三轮 à-trous /
@@ -1612,24 +1575,6 @@ export struct RuntimeConfig {
 	 * 而本门的判据（TLAS/光栅对账的 WARN 从有到无）恰恰要求知道它跑没跑。
 	 */
 	bool rtgiDynamicTlas = false;
-
-	/**
-	 * **GI 来源选路**（configs/runtime.lua `rtgi.gi_source`，默认 `"sh9"` = 出厂态）。语义展开、
-	 * 「为什么必须是 enum 而不是两布尔」、以及「为什么选路在装配期 ⟹ 改它要走重启」→
-	 * `GiSource` 声明处。
-	 *
-	 * ## 🔴 成员默认刻意不动、只翻 configs/runtime.lua —— 与 `rtgi.enabled` / `aoMode` 同一条裁决
-	 * `qa/configs/` 各靶目录不写本键，翻**成员**默认会把它们一并翻成 `ddgi`，而那些判据的画面与
-	 * 阈值是按出厂 GI 路标定的。本刀更硬：M1-A **零消费者**，成员默认翻成 `ddgi` 只会造出
-	 * 「配置说跑 DDGI、实际一帧都没变」的申报/生效分家——正是本键用 enum 要消灭的那个形态。
-	 *
-	 * ## 蕴含关系（M1-B 落地时补判点，本刀**不**判）
-	 * `ddgi` 要探针网格资源在场，而资源由 DDGI 那组 compute pass 持有 ⟹ 与 `rtgi.enabled`
-	 * 同族。判点必须在装配层（那里才看得见资源在场），配置层看不见设备——分工逐字照
-	 * `aoMode` 的 `rtaoTlasSlotOrThrow` 先例。M1-A 不建这个判点：没有消费者可判，建了就是
-	 * 一条恒真的检查。
-	 */
-	GiSource giSource = GiSource::sh9;
 
 	/**
 	 * **AO 通道选路**（configs/runtime.lua `ao.mode`，默认 `"ssao"` = 出厂态）。语义展开、

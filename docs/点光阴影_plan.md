@@ -38,7 +38,7 @@
 ## 4. 射线
 
 `P = positionTex.Load(px)`；天空（dot(P,P) < 1e-12）= 1.0；
-`N = octDecode(normalTex.Load(px))`；`P_rt = P + readRtgiParams().ddgiShift.xyz`。
+`N = octDecode(normalTex.Load(px))`；`P_rt = P + readRtgiParams().rtgiGridShift.xyz`。
 对 slot i = 1..3：若 `i < readLightCount()` 且 `readGpuLight(i).params.y > 0.5`（点光）且
 color 非零，追一条 `Origin = P_rt + N·1e-3`、`TMin = 1e-4`、`TMax = dist − 1e-3` 的射线；
 committed triangle hit = 0.0、否则 1.0。**1e-3 抬升 / 1e-4 tmin 是米制常数**（项目世界单位

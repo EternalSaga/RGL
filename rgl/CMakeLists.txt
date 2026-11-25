@@ -47,8 +47,8 @@ rgl_shader(deferred_geometry.frag DEFERRED_GEOM_FRAG_SPV model material scene no
 # 逐物体 od.materialClass）+ unlit 特化 `TransparentUnlit`（早退折成死码，见 shader 里的接口注释）。
 # 2026-11-22 起 unlit 不再是 `#define` + `#include` 的 wrapper 文件，产物名沿用 `transparent_unlit.frag.spv`
 # ⟹ registry / configs / 测试一字不改。
-rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
-rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader_specialize(transparent.frag TRANSPARENT_FRAG_SPV TransparentLit transparent.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
+rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnlit transparent_unlit.frag model material scene scene_tables normalmap env lights shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
 # Phase 7 D1：light pass（全屏大三角 mesh + 采样 G-buffer 的 deferred 光照 frag）。
 # DEP 里的 pbr = 共享着色核（2026-10-18 透明混合管线刀0 抽出，docs/透明混合管线_plan.md §1-2）：
 # 改 pbr.slang 必须触发 light.frag **全部六个变体**重编译（漏一个 = 该变体吃陈旧 SPV，
@@ -56,7 +56,7 @@ rgl_shader_specialize(transparent.frag TRANSPARENT_UNLIT_FRAG_SPV TransparentUnl
 # 要求（light.frag → pbr → lights），不是本文件直接 import。rtgi = GI 取样面（2026-11-02 自
 # 本文件抽出，透明段同吃）：改它必须触发 light.frag 六个变体 + 四个 transparent 变体重编译。
 rgl_shader(light.mesh LIGHT_MESH_SPV)
-rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe ddgi_sample ddgi_irradiance_core ddgi_volume ddgi_octahedral ddgi_probe_data material_class)
+rgl_shader(light.frag LIGHT_FRAG_SPV scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe material_class)
 # 批 11.3-1e：IZB 消费变体（-DIZB_CONSUME；门关选原版 = 逐位红线构造性保证，见 RglSlang.cmake）
 rgl_shader_defined(light.frag LIGHT_IZB_FRAG_SPV IZB_CONSUME scene lights sky shadow pbr rtgi rtgi_units rtgi_volume_field rtgi_surface_probe)
 # 批 11.5：PCSS 接触硬化软阴影变体（-DPCSS_SOFT；阴影采样 frag = light.frag 一族——
@@ -220,12 +220,12 @@ rgl_shader(rtgi_trace.comp RTGI_TRACE_SPV rtgi_probe_grid rtgi_hemi scene rtgi_s
 # `rtgi_units` / `rtgi_probe_grid` 的待遇）：
 #  · `restir_gi.slang` = reservoir 数学与存储契约的**唯一真相源**（自实现，按规格 §2/§3 的
 #    数学与数据契约书写）。它被下面两条 pass import，通道号在两处各出现一次 ⟹ 必须只有一份。
-#  · `rtgi_hit.slang`  = 命中几何法向（2026-11-08 自 `ddgi_trace` 抽出的共享实现，收的是那份
-#    文件头自己登记的债）。判据 = DDGI 臂逐位锚搬移前后同值 `665c167e…`。
+#  · `rtgi_hit.slang`  = 命中几何法向（2026-11-08 自探针 trace 抽出的共享实现，收的是那份
+#    文件头自己登记的债）。判据 = 搬移前后命中法向逐位同值。
 # restir_init：K=4 余弦候选 → MakeGIReservoir/Combine/Finalize → 三张 reservoir 图。
 # DEP 六份：rtgi_probe_grid（颜色表/两张天空表/实例几何表类型 + skyCellOf 唯一实现）、
 # rtgi_hemi（与 rtgi_trace **同一条**低差异序列，两家必须同一份实现，否则读数差里混着
-# "换了方向集"这一项）、rtgi_hit（命中法向，与 ddgi_trace 同一份）、restir_gi（reservoir 数学）、
+# "换了方向集"这一项）、rtgi_hit（命中法向，共享实现）、restir_gi（reservoir 数学）、
 # rtgi_units（π 的唯一出处：本 pass 的采样密度 `p = cosθ/π` 必须经 `cosToSolidAnglePdf`，
 # 与 `restirGiTargetPdf` / resolve 的 p̂ 同一个测度）、scene（worldFromDepth 的 binding 22 头区
 # + octDecode 法向解码单一来源）。
@@ -262,18 +262,6 @@ rgl_shader(restir_spatial.comp RTGI_RESTIR_SPATIAL_SPV rtgi_hemi restir_gi rtgi_
 # 🔴 契约必须列 DEP（R1：漏登 = 改契约不触发本 SPV 重编译，而 oct 口径一漂，阴影射线就在读另一种
 # 法向编码，画面"能动"只是遮挡判据反了）。
 rgl_shader(rtgi_skynee.comp RTGI_SKYNEE_SPV scene rtgi_units rtgi_signal_grid material_class)
-# DDGI M1-B 三条 compute pass（docs/ddgi_plan.md §4）。🔴 契约必须列 DEP（R1：漏登 = 改契约
-# 不触发本 SPV 重编译）：三份都 import ddgi_rays（**同一份**射线方向集）+ ddgi_volume /
-# ddgi_octahedral（M1-A 那两份纯函数），trace 另 import rtgi_probe_grid（颜色表 + 天空两级查表
-# 的唯一实现，与烘焙同源）与 scene（binding 35 的体积参数 = 探针摆在哪的唯一来源）。
-rgl_shader(ddgi_trace.comp DDGI_TRACE_SPV rtgi_probe_grid rtgi_hit scene lights ddgi_irradiance_core ddgi_probe_data ddgi_volume ddgi_octahedral ddgi_rays material_class)
-rgl_shader(ddgi_blend_irradiance.comp DDGI_BLEND_IRR_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data material_class)
-rgl_shader(ddgi_blend_distance.comp DDGI_BLEND_DIST_SPV scene ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data material_class)
-# DDGI M3：启动期一次性 probe relocation（🔴 **不在图内**，理由见该文件头那条「为什么不做成图内
-# pass」）。DEP 同两条 blend（方向集 + 体积数学 + 探针契约），但**不 import scene**：体积参数走
-# push，因为「启动期 scene data 的 rtgi 段是否已写好」不是本 pass 能假设的前提（依赖顺序一旦
-# 反过来，探针会静默按 centerRt=0 挪 —— 那种错不报错，只在画面上表现为「relocation 没效果」）。
-rgl_shader(ddgi_relocate.comp DDGI_RELOCATE_SPV ddgi_volume ddgi_octahedral ddgi_rays ddgi_probe_data)
 # 实时链时域累积（§6 刀 4 前半）：把 trace 的本帧 L 与上一帧累积结果按历史长度做指数混合。
 # DEP 列 scene（`worldFromDepth` 的 binding 22 头区 + `readTaaPrevViewProj` 的 binding 30 TAA 区，
 # 两者都是 `scene.slang` 随 import 带出的声明）与 rtgi_atrous_kernel（世界距离代理
@@ -388,7 +376,7 @@ rgl_shader(rt_gt_probe_direct.trace RT_GT_PROBE_DIRECT_TRACE_SPV rt_gt_sky rtgi_
 #
 # main.cppm（主接口：启动流 helper 声明 + 轻量 struct）+ main_scene.cppm（module
 # main:scene; 场景实体注册 + 后端装配）+ main_assets.cppm（module main:assets; 资产上传与
-# 管线条目烘焙）+ main_gi.cppm（module main:gi; GI 两条臂 + DDGI 的节点体登记与装配）
+# 管线条目烘焙）+ main_gi.cppm（module main:gi; GI 两条臂的节点体登记与装配）
 # + main_physics.cppm（module main:physics; 刚体世界 + 脚本 system 的启动期装配）
 # + main_wiring.cppm（module main:wiring; 诊断/热重载挂点装配）
 # + main_impl.cppm（module main:impl; 轻函数 + main()）
@@ -497,7 +485,6 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/restir_window.cppm"  # 债-215：ReSTIR 时域窗的**运动自适应裁决**纯函数层（未抖矩阵 + taaMotion 补偿后的代表点重投影位移 → 8/2 两档阶跃）+ 单一真相源载体 RestirHistoryLive。为什么从 rtgi_restir_impl 拆出（拆的判据 = 数据流方向 + 生命周期阶段，不是文件余量）：① 输入是两帧矩阵 + 一个代表点，输出只有一个 uint32，零设备零 entt ⟹ `just test` 可闭式测；② 写活值的 tick 住 rlframe、消费的节点体住 rtgi_restir_impl，判据只在这里有一份；③ 阈值 1.0 px 的推导与 0.5/1.0 敏感度都绑本模块文件头，不放进节点体那 800 行注释里。判据 = tests/test_restir_window.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_pixel_math.cppm"   # GT 逐像素 direct：readback 字节 → RT 空间像素输入（oct 法线解码 + double 域减 RT 原点）+ 落盘头/统计。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_pixel.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rt_gt_probe_math.cppm"   # GT 同探针 direct 的落盘头（RGLGTP1，32B）+ payload 编码 + 健康读数。纯算术零设备 ⟹ rlbase（判据 = tests/test_rt_gt_probe.cppm；工具侧读入守卫 = tools/imgqa/gi_gt_probe_direct.cpp）
-    "${CMAKE_CURRENT_SOURCE_DIR}/base/ddgi_volume.cppm"  # DDGI M1-A：探针体积的 **CPU 侧唯一真相源**（origin/spacing/counts/两类图集尺寸/射线条数 + 三条参数校验 + 八面体与铺法的 CPU 对账伙伴）。分层判据照旧一条：**需不需要 VkDevice**——零 Vulkan 类型、零描述符、图集尺寸只是个 ivec2 而不是 VkImage ⟹ rlbase（资源**分配**要设备，属 M1-B 的消费者模块，届时它 import 本模块拿尺寸，不自己再算一份）。**为什么不并进 rtgi_bake**：bake 的判据是「一次性烘焙产物对不对」，本模块是「逐帧存储布局对不对」，失效形态/消费者/验收命令都不同（先例 = rtgi_bake 与 rtgi_surface_bake 当年为此拆开）。着色器侧对偶 = shaders/ddgi_volume.slang + shaders/ddgi_octahedral.slang（两侧同式，shader 零常数）。判据 = tests/test_ddgi_volume.cppm；规格 = docs/ddgi_plan.md §2/§3
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rtgi_l1_normals.cppm"    # RTGI L1 的 10 个固定法向（±轴 + 四面体斜向）——**数值唯一出处**：引擎 `rt_gt:probe` 填 g_normals、工具 `rtgiL1Normals()` 薄包装、同探针 payload 的行序契约三处消费同一份。零设备 constexpr ⟹ rlbase（判据 = tests/test_rtgi_l1_normals.cppm）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/rtgi_tlas_desc.cppm"  # 一枚 TLAS 实例的**输入描述**（objectSlot / assetId / 绝对空间 dmat4，三个字段，零设备零 Vulkan 零 entt ⟹ rlbase）。为什么从 rt_assembly 搬出来：`frame_draw_list` 要把它装进逐帧绘制契约（RTGI 逐帧 refit，门 rtgi.dynamic_tlas），而那个模块的立身之本写在它自己文件头——「import 它即可表达契约，不必拖入整个 Renderer」；为一个纯值 struct 去 import 装配表 = 把 rlvk + VmaRaii + vk_device + offgraph_sync + coordinate_rebase 塞进每个 import 绘制契约的 TU（含全部 tests/）。分层判据本身也站这边：它不需要 VkDevice 就能跑。rt_assembly 用 `export import` 重新导出，既有调用点零改动
     "${CMAKE_CURRENT_SOURCE_DIR}/base/env_sh.cppm"
@@ -585,7 +572,6 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/compute_bindings_generated.cppm"    # compute binding 名 → 号 接口表（makeMappedCompute 的查表对象；纯查表无设备 ⟹ rlbase）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_bindings_generated.cppm"      # GT 刀 6-A：RT raygen 入口的 binding 名 → 号 表（**单独一条 compute-access 管线**，STAGE=raygeneration；与 compute 那份互不 ODR——模块附着名不同）。GT 的**经典**描述符集布局由它填，号不手抄
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rt_gt_sky_types_generated.cppm"     # GT 刀 6-B：探针天空项的采样表/探针坐标元素契约（两侧同源布局）
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/ddgi_probe_data_types_generated.cppm"  # DDGI M1-B：探针数据 buffer 的元素契约 DdgiProbeData（16B：xyz = relocation 偏移/spacing、w = 状态）。R4 闸门要求 StructuredBuffer 元素类型在反射契约集合内 ⟹ 进 schema 生成物，CPU 分配侧与 GPU 三处消费者共用一份布局（契约原文 → shaders/ddgi_probe_data.slang）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/restir_gi_offsets_types_generated.cppm"  # ReSTIR GI spatial 的邻居偏移表元素契约 RestirNeighborOffset（8B = 2×float 归一化圆盘坐标）。同上一条的形态：R4 闸门要求 StructuredBuffer 元素类型在反射契约集合内 ⟹ 进 schema。CPU 侧（`rtgi_restir_offsets.cppm::makeRestirNeighborOffsets` 生成 8192 项 + 按 sizeof 算 buffer 尺寸）与 GPU 侧（`restir_spatial.comp.slang` 的 binding 13）共用一份布局（契约原文 → shaders/restir_gi_offsets.slang）
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/param_semantics_generated.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/rpc_schema_generated.cppm"  # RPC 路由表（rpc_schema.lua 的生成物；纯查表零设备 ⟹ rlbase）
@@ -620,8 +606,7 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_direct_gt.cppm"  # vk_resources 的 direct-GT 屏幕纹理分区 :direct_gt（🔴 debug-only 门 rtgi.direct_gt：RGBA32F 纹理创建/布局/逐像素 out buffer 拷贝三成员函数定义）——缝 = 职责边界（「这张调试纹理的布局与内容」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；纹理随 Resources 只因生命周期红线），先例 rtgi_bake:dump；拆的直接触发条件 = 加完本通路后 :impl 499 代码行贴 500 红线
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_rtgi_surface.cppm"  # vk_resources 的 RTGI 表面探针消费端分区 :rtgi_surface（阶段 3：binding 48..51 两段式发号/装表 + 回退计数 buffer + 退出汇总 reporter）——缝 = 职责边界（「这套查找 buffer 的槽号/描述符/计数账」vs「Resources 本体：allocator/heap/深度图/显存账」，失效形态与排查路径不重叠；buffer 随 Resources 只因生命周期红线，light/transparent 条目每帧绑这些描述符），先例 vk_resources:direct_gt 同形同法
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_velocity_history.cppm"  # vk_resources 的上一帧动画历史 buffer 分区 :velocity_history（D 批：prev palette + prev 对象矩阵，容量 393344B；缝 = 职责边界「历史表 buffer 的槽/分配/每帧拷贝」vs「Resources 本体」，失效形态不重叠；先例 :di_lights 同型。门 velocity.object_motion 关 = 本分区零分配零命令）
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（Stage 2：容量 kDiLightMaxLights=16 的 host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 Stage 3 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface / :ddgi 同形
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_ddgi.cppm"  # vk_resources 的 DDGI 分区 :ddgi（M1-B：探针数据 buffer + binding 55 的描述符。住 Resources 只因为 binding 55 在 light/transparent 的 SPV 里恒声明 = 描述符必须随管线条目，而 buffer 必须比条目活得久 = AGENTS 生命周期红线；两张图集不在这里——它们是图属附件，归 RenderTargetCache）
+    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/vkresources_di_lights.cppm"  # vk_resources 的 ReSTIR DI 独立灯 buffer 分区 :di_lights（Stage 2：容量 kDiLightMaxLights=16 的 host-visible StructuredBuffer<GpuLight> + Runtime 槽 + 每帧 update）。缝 = 职责边界（「DI 灯表 buffer 的槽/分配/每帧写」vs「Resources 本体：allocator/heap/显存账」，失效形态不重叠）；buffer 随 Resources 只因 Stage 3 管线条目会烘这枚槽 = AGENTS 生命周期红线。门 rtgi.di 关 = 本分区零分配，先例 vk_resources:rtgi_surface 同形
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow.cppm"        # 批 11.3-1d：FTIZB IZB 数据层（图外 compute，门控构造）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/izb_shadow_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/evssm_shadow.cppm"      # 批 11.6d-1：EVSSM 矩图数据层（图外 compute，门控构造）
@@ -653,7 +638,6 @@ set(RGL_GFX_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_probe_impl.cppm"  # 同上：buffer/描述符/shader object/dispatch/读回/去重/落盘全在实现分区（pImpl 的缝）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake.cppm"    # RTGI 表面探针（阶段 2）：给阶段 1 的**内存**探针表烘 SH9（**复用** rtgi_probe_grid.comp.spv，零 shader 改动——缝在 rays buffer 的内容不在累加数学），落盘 rtgi_surface_probe_cells.bin（32B 头 RGLSPC1 + count×108B）。新模块的缝 = 职责边界：「探针从哪来」（阶段 1，判覆盖度）vs「给定位置集怎么烘 SH9」（本模块，判分位对照/逐位确定性）——失效形态与验收命令都不同；rtgi_bake:impl 499 代码行贴 500 红线是**症状**，"两种探针位置集各背一套输入/落盘契约塞进同一家"才是病因。先例 = 每个图外 compute 消费者各一个模块。要 VkDevice/TLAS → rlgfx。判据 = tests/test_rtgi_surface_bake.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_gpu.cppm"  # 同上：GPU 装配 plumbing 分区 :gpu（buffer 分配/描述符/屏障/写映射/字节数表）——缝 = 职责边界（"GPU 资源怎么装配"失效在 VMA/方向/VUID vs "烘焙怎么编排执行"失效在 barrier/提交/落盘口径），先例 rtgi_bake:gpu 同名同形；拆的直接触发条件 = 加完本 pass 后 :impl 485 代码行贴 500 红线
-    "${CMAKE_CURRENT_SOURCE_DIR}/gfx/ddgi_relocate.cppm"  # DDGI M3：启动期一次性 **probe relocation + 简化 classification** 的执行器（算法与契约在 `shaders/ddgi_relocate.comp.slang`）。缝 = 职责边界：`ddgi_passes` 那三条是「每帧在图里的 compute pass」（失效形态 = 逐帧时序 / 历史换代 / 附件布局），本模块是「启动期跑一次、自带 CB + waitIdle、结果写进一张后续只读的 buffer」（失效形态 = 提交 / barrier / 两枚原点接线），与 rtgi_bake / rtgi_surface_bake 同一条「图外 compute 消费者各占一个模块」的先例。要 VkDevice + descriptor heap → rlgfx；**不** import scene_data / compute_registry ⟹ 比 rlframe 的 ddgi_passes 低一层。🔴 不做成图内 pass 的理由 = 图预检要求每条 compute pass 至少写一张 image，而本 pass 只写 buffer（做成图内要么骗过预检、要么为它白造一张图）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_bake_impl.cppm"  # 同上：描述符表/shader object/分批 dispatch/读回/落盘/汇总在实现分区（pImpl 的缝；分批约束显存——rays/hitInst/uvDebug 随探针数线性增长，单发 4827×1024 ≈ 220MB，一线程一探针 ⟹ 批边界不改确定性）
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rtgi_surface_consume.cppm"    # RTGI 表面探针（阶段 3，消费端）：「探针表 + 均匀哈希格」确定性建表 + shader 查找的 CPU 镜像 + 启动期覆盖自检（全纯函数，零设备调用）。层位跟输入走：SurfaceProbe 住 rtgi_surface_probe（rlgfx）⟹ 本模块同层（rlbase 逆向 import 不了它）。GPU 上传/描述符安装不住这里（失效形态不同：建表算术/序 vs 分配/VUID/两段式时序）→ vk_resources:rtgi_surface。判据 = tests/test_rtgi_surface_consume.cppm
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/rt_gt.cppm"             # RTGI GT 刀 6-A：RT pipeline 骨架 + 启动期一次性追射线（要 VkDevice → rlgfx；接口 unit 不含 vk 类型，同 rtgi_probe 那条缝）
@@ -672,7 +656,7 @@ set(RGL_SCENE_MODULE_SOURCES
     # ── 场景数据 / 渲染图 / 环境 / 纹理 / 模型 / draw list ──
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene_data.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph.cppm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/nrd/ddgi/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_contracts.cppm"  # 2026-11-10 纯结构拆分：把 render_graph 主接口的**契约常量**（TAA/commit/rtgi/restir/nrd/ssr/shadow 各族的 inline constexpr 名字·格式·缩放·pass/state 名 + 自带 static_assert）抽成**接口分区** :contracts。缝 = 职责边界：本分区只装「单一真相源」的纯名字/格式数据（失效形态 = 名字漂一处 = 「图说写 A、描述符指 B」那类静默错），与主接口吃 RgGraphDesc / 吐编译产物的图编译器逻辑（失效形态 = 布局链推错 / barrier 计划错）不同轴；先例 = :usage / :compute / :decorate 那几次按职责拆。触发点 = 主接口实测 485/500 代码行贴线、连续三刀都要往这里加契约常量——按职责拆，不压行数不找空位。与 :usage/:compute 的**唯一形态差别**：这里的名字本就是 render_graph 的公开 API（装饰器 / 节点体 / 执行器 / 测试全经 `import render_graph` 拿它们）⟹ 主接口 `export import :contracts;` 重新导出，消费方零改动（先例 = rtgi_bake:mask，分区**不** import 主接口以断环）。与类型强耦合的常量（RgHistoryCommit / RtgiAtrousStage 及其 kRestirCommits* / kRtgiAtrousStages / restirCommits / restirResolveImageNames）**刻意留主接口**——搬进本分区会逼它反过来 import 主接口而成环。**纯搬移**（非注释行多重集差 0，逐字不动）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph.cppm"  # B2-4③′：脏驱动的图派生件（D5 第一刀，纯逻辑可 just test）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/dynamic_render_graph_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_impl.cppm"
@@ -680,6 +664,9 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_formats.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_usage.cppm"  # B2-3：usage 推导表 + 四个 kind 谓词（解 impl 的 500 代码行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_compute.cppm"  # compute pass 档第一刀：compute 预检 + storage 三方匹配（:compute 接口分区；拆的判据 = 职责边界「compute 申报合法性」vs「布局链推导主循环」，触发点 = 加 storageImage 两档后 :impl 实测 462/500 贴线再 +55 破线；先例 = :usage/:decorate/:rtslot 三次同款）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_precheck.cppm"  # S2c 边界布局开工前置：drawMesh/drawLight/blit 三档的 pass 申报合法性预检抽成 :precheck 接口分区。缝 = 职责边界：本分区只读 RgPassDesc、只产 Error，不碰游标/不产 barrier/不产 beginRendering 条目（那四件事 = :impl 的布局链推导主循环，失效形态不同轴：漏判 = 坏图放行到执行器 vs 主循环错 = 全图布局错）；与 :compute 同型（那枚是 compute 档预检）。触发点 = 本刀要往 :impl 加「外部消费者锚点解析 + 布局注入」约 +85 代码行，而 :impl 实测 478/500 贴线（tools/checks/main.py --only style 现算）。纯搬移：四个函数体与注释逐字搬，非注释行多重集差 = 唯一新增的 export 前缀
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_external.cppm"  # S2c 债-213 图外消费者边界声明的**解析层** :external。缝 = 数据流方向：输入是图外的 RgExternalConsumer 声明 + 已编译附件表/名字表，输出是「读哪个 slot、要不要补图像布局转换」的注入请求；只读游标、不写图、不发 barrier（落盘与游标推进仍归 :impl 的布局链主循环）。失效形态也不同轴：声明解析错 = 编译期拒绝 vs 主循环错 = 运行期布局错。触发点 = 整段算法先住 :impl 实测 516/500 代码行（现算），按职责拆出解析层，不压行数不找空位
+
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_buffers.cppm"  # B2-3 本体：buffer 附件的按名注册表（拒绝面 + 写上界对账的数据面）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_builtin.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate.cppm"
@@ -688,10 +675,20 @@ set(RGL_SCENE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_rtgi_attach.cppm"  # 2026-11-16 σ_l 逐像素 1/√A 开工前置：把 `:decorate_rtgi` 的**附件申报**整段抽成接口分区 `:decorate_rtgi_attach`（三个函数 + 全部注释逐字搬，非注释行多重集差 0，证明见该文件头与 `/tmp/opencode/sqrtA/`）。缝 = 职责边界：本分区只往 `desc.attachments` push（这张图存在吗、什么规格、storage/history 哪一档），一条 pass 都不发；`:decorate_rtgi` 只往 `desc.passes` insert 与追加输入边（谁读谁写、插在第几格）。失效形态也不同轴：前者 = `checkSpec` 项数对账红 / VVL usage 红 / 白分配一张图加一条 `never used by any pass` 警告，后者 = 读前置编译期拒 / 消费者采错图——这条分家**本来就写在** `appendRtgiAttachments` 的原头注释里，本刀只是把它从函数级抬到文件级。触发点 = `:decorate_rtgi` 实测 495/500 代码行，本刀要往 `rtgiAtrousPassDesc`（à-trous 多一条 `rtgi_nrd_len` 读边）与 `RtgiDenoiseTailNames` 各加一条，混住即超线。先例 = `:decorate_di` 那次拆分的触发理由正是"本文件 495/500 贴线"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_di.cppm"  # ReSTIR DI Stage 4b 的图装饰分区 :decorate_di（`decorateRtgiDiPass`：在 light 之前插 full-res `initial → temporal → spatial → final` 四条 pass + 13 张附件 + 4 条历史提交）。缝 = 职责边界：DI 不读写 GI 的任何附件，失效形态（灯采样/RIS 输出）与 :decorate_rtgi 的（reservoir/去噪链/插入下标）不重叠；:decorate_rtgi 已 495/500 代码行贴线，按职责拆而不是压行数
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_rtgi_nrd.cppm"  # 2026-11-10 RELAX-like 去噪尾第二刀：NRD 形状尾（门 `rtgi.nrd_shape`）的**图声明**抽成**接口分区** :decorate_rtgi_nrd（七个契约常量仍住主接口，本分区只带「怎么落图」）。缝 = 三条职责边界：① 整分区住在同一个合取 `restir && nrdShape` 之下（门关 = 两个调用点一次都不发生），而 :decorate_rtgi 剩下的是无条件图骨架；② 它是一条**有自己历史闭环**的自洽子链（rtgi_nrd_hist 的写者/读者都在本分区内），与两条臂各自的历史闭环并列（每条链的历史闭环各占一处 = 本模块既有形态）；③ 失效形态只有「接错图」与「历史闭环断了」两类，与 :decorate_rtgi 的「插入下标漂了 / 臂选错」不同轴。触发点 = 本刀要再加 5 附件 + 2 pass + 1 commit（≈ +50 代码行），而 :decorate_rtgi 实测 463/500 贴线。**非纯搬移**（pack 从一入一出变一入四出 + 三张 G-buffer，并新增 temporal 与 commit），搬移部分在分区头点名
-    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_decorate_ddgi.cppm"  # DDGI M1-B：decorateDdgiPasses 的**接口分区** :decorate_ddgi（声明住主接口，本分区只带定义，公开面一个名字都没多）。为什么不并进 :decorate_rtgi：那条链每条 pass 都锚 depth/gbuffer_normal 且历史是逐像素重投影，本链一条 G-buffer 输入都没有、历史是逐 texel hysteresis，失效形态不同轴（拖影/鬼影 vs GI 平移/相邻探针互相污染）。先例 = :decorate / :decorate_rtgi 那次拆分
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_rtslot.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_config.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_config_impl.cppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features.cppm"  # S0 特性层地基：艺术意图/能力绑定/实现解析 + provenance（纯值 + 纯函数，零设备）；不改渲染行为
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_catalog.cppm"  # 目录与配置映射（数据面）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_impl.cppm"    # resolver / 编辑 / 归属（判定面）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_active.cppm"  # S3a 生效 id 的唯一口径（:active 实现分区，与 resolver/plan 两侧解耦；缝 = 只读两个值吐 id 串，失效形态不同轴）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_features_params.cppm"  # S1b 节点参数（:params 实现分区：schema 查找/默认值/setNodeParam 校验落值；缝 = 只改 RgGraphState.params，失效形态与解析/归属不同轴，触发点 = :impl 459/500 贴线）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler.cppm"  # S1 特性契约：RgEditOp / RgFeaturePlan / adoptFeature / adoptIntentSlot
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_helpers.cppm"  # 共享原语（:helpers 接口分区，只被本模块两个实现分区分消费）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans.cppm"    # 简单特性的 plan 函数（:plans）
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_rtgi.cppm"  # S3a RTGI plan 桥（:plans_rtgi）：diffPlans 通用差 + planRtgiTrace。缝 = 职责边界：本分区答「旧装饰器对这张图做了哪些开放的 edit」，与 :plans 的「按契约直接写死某几枚特性形状」失效形态不同轴；手抄 970 行 ops 会漂，复制 desc → 旧装饰器 → 逐字段求差不会。无法表达 = 拒绝，绝不返回半份
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_plans_picking.cppm"  # S1b 诊断 picking（:plans_picking）：显式 ops，与旧 decoratePickingPass 逐字段等价。缝 = 生命周期阶段：S3c 后唯一在 main 原位 adopt 的特性（highlight 的 priorDepthWriter 依赖 picking 成为 depth 写者），失效形态与链上简单特性不同轴；触发点 = :plans 432/500 代码行贴线，按职责拆不压行数
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/render_graph_feature_compiler_impl.cppm"     # 唯一写者 + 生效判定 + 申报对账（:impl）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract.cppm"    # 批次 B1：图外工作申报面（挂点/读写面 → 数据；零设备调用 → just test 可测）
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/offgraph_contract_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/gate_lint.cppm"
@@ -778,8 +775,6 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_restir_offsets.cppm"  # 同上：ReSTIR GI spatial 的**邻居偏移表**（图案定义 + 本模块唯一一枚自有 GPU 资源）自 `rtgi_restir` 拆出。拆的判据 = 所有权方向 + 生命周期阶段，不是文件余量（虽然 `rtgi_restir_impl` 拆前 487/500 代码行也是事实）：① 其余四条 pass 节点体只**借**槽号（烘焙 traceSlots / RT 缓存 / 装配层采样槽），析构各只毁一枚 shader object，而本单元**创建并持有** VmaBuffer —— 那份文件头原本写的「零自有 GPU 资源」被规格 §2.7 邻居图案那一刀打破了，"借"和"有"混在一个文件头里，那条生命周期红线就只能对一半读者说话；② 本单元全部工作在构造期一次做完（生成 → memcpy → 写描述符），之后逐帧只读，节点体是每帧 record 的执行体，失效形态不同轴（图案/地址错 vs 合并代数错）；③ `makeRestirNeighborOffsets` 是纯函数（按 AGENTS 那条唯一判据今天就能在 `just test` 里测），`createRestirNeighborOffsetTable` 必须吃 device + resources —— 拆开之后"哪一半可测"由 import 面说，不再靠注释说。元素契约不在这里定义（住 `shaders/restir_gi_offsets.slang` → 生成物），本模块只消费
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd.cppm"        # NRD 形状去噪尾（门 `rtgi.nrd_shape`）三条 pass 的节点体：`rtgi_nrd_pack`（一入四出）+ `rtgi_nrd_temporal`（两出七入，第三刀起一阶矩与二阶矩共用同一条 EMA）+ `rtgi_nrd_unpack`（恒等出口）。为什么不并进 rtgi_realtime（拆的判据 = 门 + 失效形态，不是文件余量）：① 本模块**不引用 RtgiBake**，那个文件头承载的「必须先于 RtgiBake 析构」红线在这里根本不存在，抄进来就是让一条不适用的红线去解释这三个类；② 失效形态不同轴——其余节点错 = 画面糊/噪/拖影/平移半像素，本模块的错法是**接错图**（描述符指 A 而图边指 B，画面照动、compile 照过、VVL 照静默）与**历史闭环断了**（换代帧把已作废的旧图混进来）；③ 触发拆分的实测读数 = rtgi_realtime_impl.cppm 拆前 449/500 代码行，两条节点体约 80 行，混住即超线（先例 = 上面 rtgi_restir 那次按「臂」拆）。资源全是借来的槽号（fixed/fixed2 采样槽、nrd 各图的存储槽、两张历史都归 RT 缓存）⟹ 零自有 GPU 资源、无生命周期红线
      "${CMAKE_CURRENT_SOURCE_DIR}/frame/rtgi_nrd_impl.cppm"    # 同上：装配体（各 2 条 binding 映射 + 两条 record 的三行命令流）留在实现分区，接口 unit 不拉进 shader 工厂的整套声明。🔴 两枚 push 只吃 `resolvedRtExtent(..., kRtgiSignalScale, ...)` 这一对尺寸，与 à-trous / upsample **同一个口径**——不同口径的话尾部一列/一行静默留在上一帧值里，而本门的恒等锚不会红在正确的位置
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ddgi_passes.cppm"        # DDGI M1-B：三条 compute pass（trace / blend_irradiance / blend_distance）的**节点体**。为什么不并进 rtgi_realtime：两条链的失效形态不同轴（屏幕空间重投影 vs 世界空间探针定位），而那个文件已住到接口+实现两个 unit。资源全是借来的槽号（TLAS/颜色表/天空表归烘焙、五张图归 RT 缓存、探针数据归 Resources）⟹ 零自有 GPU 资源；DdgiTrace 有一条「必须先于 RtgiBake 析构」红线（逐字同 RtgiRealtime）
-    "${CMAKE_CURRENT_SOURCE_DIR}/frame/ddgi_passes_impl.cppm"    # 同上：装配体（makeMappedCompute + 按 binding 变量名烘堆槽 + 每帧 push 打包）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/shader_hot_reload_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/ecs.cppm"
@@ -799,6 +794,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_animation.cppm"  # 启动期动画预检分区（容量 + clip 存在性），自 main:impl 拆出（B2 加入 clip 预检后 main:impl 515 > 500、main() 123 > 120；判据 = 生命周期阶段「实体注册之后、帧循环之前」+ 输入输出「registry+资产+配置 → 抛或 INFO」，与 main:impl 的「装配顺序/悬空指针」失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_slots.cppm"  # 烘焙后光追槽解析分区（rtao / contact_shadow / point_shadow 三枚 TLAS 蕴含判点 + 一次查完的打包），自 main:impl 拆出（该文件实测 489/500 代码行，本刀加第三枚蕴含判点会顶破；判据 = 生命周期阶段「烘焙之后、Renderer 装配之前」+ 输入输出类型「吃图事实/档位 + 烘焙产物，吐 TLAS 槽或异常」，与 main:impl 的主启动流失效形态不重叠 → 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_shadow_resolve.cppm"  # S3d 启动期 shadow 解析→装配事实（:shadow_resolve）：吃能力快照/runtime，写解析 mode；缝 = 生命周期阶段「ShaderRegistry 构造之前」+ 输入输出类型，与 main:graph / main:impl 帧循环骨架不重叠；触发点 = main() 142/120 代码行、认知 22/15
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi.cppm"  # RTGI 装配数据准备分区（实例颜色/几何表），自 main:impl 拆出（该文件顶到 500 行代码上限；判据 = 只吃 registry/AssetTable 吐烘焙输入，不碰启动流）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_rtgi_boot.cppm"  # RTGI **启动期驱动**分区（buildSceneBlas/Tlas + 探针/烘焙/GT 的门开驱动），自 main:impl 拆出（债-164 加 RT 原点后 main:impl 508 > 500；判据 = 生命周期阶段「门开时按固定时序驱动四个 RTGI 模块」+ fail-fast，与 main:rtgi 的"数据整形"、main:impl 的"主启动流"失效形态互不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_skinned_boot.cppm"  # 骨骼动画 C1 动态 BLAS 启动装配分区（逐蒙皮实例建 BLAS + animation/rtgi/dynamic_tlas 准入合同），自 main:rtgi_boot 拆出（加本函数后 499/500 贴线；判据 = 生命周期阶段「实体注册后、TLAS 前，只产动态 BLAS」+ 输入输出「registry+AssetTable+RtAssembly → 抛或 BLAS」，与 rtgi_boot 的「驱动 TLAS/探针/烘焙/GT 那串」失效形态不重叠 → 文件头）
@@ -807,7 +803,7 @@ set(RGL_APP_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_scene.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_physics.cppm"  # 物理启动期装配分区（刚体世界 + 脚本 system 的 on_start），自 main:impl 拆出（合并 restir-standard 后 main:impl 508 > 500；判据 = 生命周期阶段「实体注册之后、后端装配之前把 ECS 事实交给 Jolt」，与 main:impl 的主启动流、main:scene 的实体注册/后端装配失效形态不重叠 → 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_assets.cppm"  # 资产上传 + 逐资产/逐光源管线条目烘焙分区（A0/A1/A2 + env + C1 + 克隆 + light 条目），自 main:scene 拆出（该文件已顶到 500 行代码上限，实测 500/500；缝在"资产驱动 vs 图形态驱动"的数据流上，判据 → main_assets.cppm 文件头）
-    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条 / DDGI 三条 + 启动期 relocation 发射账），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/main_gi.cppm"  # GI 链节点体登记与装配分区（对照臂四条 / 实验臂 restir 四条），自 main:scene 拆出（该文件 465/500，而 ReSTIR 第 3 段要往 registerRestirProduction 再加一条节点体登记；缝 = **被测对象是不是 GI 的时域/探针语义**——本单元每个 throw 都判 GI 的蕴含关系，main:scene 的每个 throw 判后端装配顺序，两类失败无一条重合；判据 → main_gi.cppm 文件头）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_wiring.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlets.cppm"   # ★1-a1i：簇区间表装配（★1-a1 挂号 ①：装配接线不再塞 main_scene）
     "${CMAKE_CURRENT_SOURCE_DIR}/app/main_meshlet_mdi.cppm"   # ★M-1a/b：阴影段真 MDI 行表的接线分区（行表 GPU buffer 分配 + 条目烘焙与回填），自 main:meshlets 拆出（拆前 main:meshlets 460/500；判据 = 源码里 ★M-1a 那条分隔线本就把这块自成一段，四个函数不引用该分区任何文件内符号，与「簇 buffer 环 + 逐簇条目」的事实面不重叠）

@@ -4500,9 +4500,19 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	// ④ 反向半边的另一半：**legacy 那一侧必须仍只吃配置 `rtgiSkyNee`**。放宽的是"划分算不算"，
 	// 不是"对照臂那条 pass 插不插"——后者一旦也跟着 restir 开，就会在实验臂图里插一条
 	// 没有输入也没有输出的 pass（第 1 段那条互斥理由说的就是这个现场）。
-	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
-	CHECK(graph.find("decorateRtgiTracePass(desc, runtime.rtgiSkyNee, runtime.rtgiRestir,")
+	// ⚠ S3a 起所有权搬进特性层：`builtinIntent` 把配置门折成正交特性，`planRtgiTrace` 从
+	//   plan 输入读五个门再喂旧装饰器。两个读点必须同时在，且 main_graph 不再直接调装饰器；
+	//   只钉旧位置会让"门在搬运中丢了"这种现场恰好被绿掉（判据搬家，不是删判据）。
+	const std::string catalogSrc = stripComments(
+		readRepoFile("rgl/render_graph_features_catalog.cppm"));
+	CHECK(catalogSrc.find("feature(\"rtgi.sky_nee\", runtime.rtgiSkyNee);")
 		!= std::string::npos);
+	const std::string planSrc = stripComments(
+		readRepoFile("rgl/render_graph_feature_compiler_plans_rtgi.cppm"));
+	CHECK(planSrc.find("decorateRtgiTracePass(copy, skyNee, restir, spatial, nrdShape, nrdSplitTail)")
+		!= std::string::npos);
+	const std::string graph = stripComments(readRepoFile("rgl/main_graph.cppm"));
+	CHECK(graph.find("decorateRtgiTracePass(") == std::string::npos);
 	// 附件/插 pass 的按臂判据仍是 `skyNee && !restir`（第 5 刀立的），本刀没动它。
 	// ⚠ 2026-11-16 这条判据所在的整段**附件申报**搬进了 `render_graph:decorate_rtgi_attach`
 	//   分区（缝 = "申报资源"与"接线 pass"两条职责，触发点 = 宿主文件 495/500 代码行贴线）；
@@ -4521,12 +4531,18 @@ TEST_CASE("默认档对账：restir=true 出厂即「带时域 + 带天空 NEE�
 	//   · 蕴含判点缺席 ⟹ "配了 nrd_shape 而 restir 关"静默什么都不发生（本仓登记的假绿形态）；
 	//   · 图侧折点写成 `nrdShape` 单独 ⟹ 对照臂的去噪尾上会插两条 pass；
 	//   · 装配侧折点缺席 ⟹ 图里有 pass 而注册表空 = 执行器构造期 throw（响亮，但要真设备才看见）。
-	const std::string& graphNrd = graph;  // 上面 ④ 已把 main_graph.cppm 剥好注释读进来了
-	CHECK(graphNrd.find("if (runtime.rtgiNrdShape && !runtime.rtgiRestir)") != std::string::npos);
-	CHECK(graphNrd.find("runtime.rtgiRestirSpatial, runtime.rtgiNrdShape,")
+	// S3c：蕴含判点从 main 的 `if (runtime.rtgiNrdShape && !runtime.rtgiRestir)` 搬进目录的
+	// `requiresFeatures`，由 `computeFeatureActivation` 裁决；判据搬家，不是删判据。
+	CHECK(catalogSrc.find(".id = \"rtgi.nrd_shape\",\n\t\t.switchCost = RgSwitchCost::graph, "
+		".requiresFeatures = {\"rtgi.restir\"}") != std::string::npos);
+	// S3a：三个配置位从 main 的装饰器实参搬进 `builtinIntent` 的正交特性表；plan 侧那行
+	// `decorateRtgiTracePass(copy, ... spatial, nrdShape, nrdSplitTail)` 已在 ④ 钉住。
+	CHECK(catalogSrc.find("feature(\"rtgi.restir_spatial\", runtime.rtgiRestirSpatial);")
 		!= std::string::npos);
-	// 债-204：wet spec 门随整条链删除；分通道档配置位仍是图侧装饰的末实参。
-	CHECK(graphNrd.find("runtime.rtgiNrdSplitTail))") != std::string::npos);
+	CHECK(catalogSrc.find("feature(\"rtgi.nrd_shape\", runtime.rtgiNrdShape);")
+		!= std::string::npos);
+	CHECK(catalogSrc.find("feature(\"rtgi.nrd_split_tail\", runtime.rtgiNrdSplitTail);")
+		!= std::string::npos);
 	CHECK(deco.find("const bool nrdTail = restir && nrdShape;") != std::string::npos);
 	const std::string gi = stripComments(readRepoFile("rgl/main_gi.cppm"));
 	CHECK(gi.find("const bool nrdTail = rtgiRestir && rtgiNrdShape;") != std::string::npos);
@@ -7291,7 +7307,7 @@ TEST_CASE("真 hitDist 源树契约：写者=resolve / 三处写点全在门内 
 	}
 	// 哨兵 = `push.tMax`（两处早退），且米制距离只算**一次**（提到 splitSpecular 之外，
 	// 两支共用同一个 length(...) —— 外部尾的归一化值与自研尾的米制值必须来自同一条算式）。
-	// 债-210：RT 样本与渲染空间 P 相减会偏一个 ddgiShift，米制距离必须吃 P_rt。
+	// 债-210：RT 样本与渲染空间 P 相减会偏一个 rtgiGridShift，米制距离必须吃 P_rt。
 	CHECK_MESSAGE(countAll(resolve,
 		"sky ? push.tMax : length(reservoir.hit.point - P_rt)") == 1,
 		"hitDist 的算式不再是**唯一**一处（两支各算一份 = 两尾对撞时差里掺进算术之差）");

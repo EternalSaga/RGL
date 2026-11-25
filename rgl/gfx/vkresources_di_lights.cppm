@@ -11,7 +11,7 @@ module vk_resources:di_lights;
  * `:impl` 回答的是「Resources 本体：allocator / 两座 heap / 深度图 / 显存账」——
  * 失效形态与排查路径不重叠（前者 = DI 灯表错/陈旧；后者 = 显存/描述符基础设施）。buffer
  * 住 Resources 只因为生命周期：Stage 3 的 DI 管线条目会烘这枚槽，描述符必须比条目活得久
- * （AGENTS 生命周期红线）。先例 = `vk_resources:rtgi_surface` / `:ddgi` 同形同法。
+ * （AGENTS 生命周期红线）。先例 = `vk_resources:rtgi_surface` 同形同法。
  *
  * ## 门关零分配（构造性保证）
  * `ensureDiLightSlot` 只在 `rtgi.di = true` 的装配分支被调用；门关时本文件一个函数都不进

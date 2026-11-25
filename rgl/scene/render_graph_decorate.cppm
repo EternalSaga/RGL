@@ -886,7 +886,7 @@ bool decoratePointShadowPass(RgGraphDesc& desc) {
  * 住本分区而不是 `:decorate_rtgi` 的判据 = **它不新增 pass/附件**：那一份装饰器新增 pass/附件并锚
  * deferred light，本函数只改一条**既有** pass 的身份并给它追加一条输入，锚点是
  * `state == kAoState`，与本片六个装饰器同属「在既有图上接边」。
- * 选对档才调用（调用点 `main:graph::decorateRtaoOrThrow`），ssao 档 = 本函数根本不跑 = 图逐位不变。
+ * 选对档才调用（调用点 `adoptIntentSlot("ao")` / `planRtao`），ssao 档 = 本函数根本不跑 = 图逐位不变。
  */
 bool applyRtaoChannel(RgGraphDesc& desc) {
 	// 幂等 / 已装饰：state 已经是 "rtao" = 本通道已经接过（重复调用不再改任何东西）。

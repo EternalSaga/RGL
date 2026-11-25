@@ -22,6 +22,7 @@ module;
 #include <fstream>
 #include <functional>
 #include <future>
+#include <initializer_list>  // std::initializer_list（S3a：compileFeatures 的 skip 参数用）
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -98,6 +99,7 @@ using std::byte;
 using std::fstream;
 using std::function;
 using std::future;
+using std::initializer_list;
 using std::future_error;
 using std::future_status;
 using std::floor;

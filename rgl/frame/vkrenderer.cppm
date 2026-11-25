@@ -114,8 +114,7 @@ export class Renderer {
 	 * @param computeRegistry compute 条注册表（compute pass 档第一刀；main 先于 Renderer 构造，
 	 *   构造期核对「图里有 compute pass 而表内无条目 = 装配错，抛」，同 drawLight 缺管线条目
 	 *   的口径）
-	 * @param offGraphSync 图外同步发射账（DDGI M3 起由装配层持有：启动期 relocation 那条边的
-	 *   发射点在本类构造之前，见成员注释）
+	 * @param offGraphSync 图外同步发射账（由装配层持有：部分发射点在本类构造之前，见成员注释）
 	 * @param renderGraph 编译渲染图（首编译产物；重编译经 graph 派生后按名结转替换）
 	 * @param graphDesc 图描述（move 进 DynamicRenderGraph；重编译的真相源）
 	 * @param gpuCull GPU culling 子系统（Phase 7b；main 先于 Renderer 构造。inactive
@@ -127,6 +126,9 @@ export class Renderer {
 	 * @param highlightPlan 批 B2-5：highlight 装饰**实际落图的那张申报单**（门没开 / 图形态
 	 *   不支持 = `applicable = false`，本参数整体空转）。非空即登记为「可动态撤回」——
 	 *   原值只在装饰前问得到，所以必须由装配层带进来，不能在 Renderer 里重算。
+	 * @param featureOffGraphWork S4a：特性目录声明的图外工作（编译产物带出）；S4b-1 起是四项
+	 *   （含 rtgi_tlas_refit）。与 Renderer 自己的 meshlet_cull 合并成 kOffGraphWorkCount 项，
+	 *   相位/门位机制不变。
 	 */
 	Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RGL::Resources& vkResources,
 		RGL::SceneDataService& sceneData, RGL::Environment& env, RGL::RenderTargetCache& rtCache,
@@ -136,7 +138,8 @@ export class Renderer {
 		RGL::RgGraphDesc graphDesc,
 		RGL::GpuCull* gpuCull, RGL::DgcCommands* dgc, RGL::DgcStaticCommands* dgcStatic = nullptr,
 		bool fsrEnabled = false, bool fsrTemporal = false,
-		RGL::RgHighlightPlan highlightPlan = {}, bool rtgiDi = false,
+		RGL::RgHighlightPlan highlightPlan = {},
+		std::vector<RgOffGraphWorkDecl> featureOffGraphWork = {}, bool rtgiDi = false,
 		bool velocityObjectMotion = false);
 	/** @return 交换链层引用（extent / recreate / 后缓冲）。 */
 	RGL::Swapchain& getSwapchainRef() const { return *swapchain; }
@@ -613,14 +616,16 @@ export class Renderer {
 	/**
 	 * 图内 compute 节点的录制（compute pass 档第一刀；drawFrame pass 循环在
 	 * `emitBarriers` 之后、`beginPassRendering` 之前调，录完 continue——与 blit 分支同形）。
-	 * 做三件事：按 sizeFrom slot 的 extent 算逐轴组数（口径 = `computeDispatchGroups`，
-	 * 唯一落点不在这里抄）→ 按 state 名取节点体 → `record`。
+	 * 做三件事：定组数 → 按 state 名取节点体 → `record`。旧档按 sizeFrom slot 的 extent
+	 * 算逐轴组数（口径 = `computeDispatchGroups`，唯一落点不在这里抄）；S4b-2 显式档直接
+	 * 用 `RgPassPlan::computeGroups`，sizeExtent 只是 renderExtent、不参与组数计算。
 	 * 🔴 条目缺失 = **到这里为止都不可达**（构造期与安全点重编译各核对一次，缺条目当场
 	 * throw/重编译失败出声）；这里仍留一条 throw 兜底：nullptr 解引用是 UB，而 throw 点名
 	 * state——「不可达」是论证不是护栏，护栏写出来比论证便宜。
 	 * @param cmd 本帧命令缓冲（录制期，任何 render pass 之外）
-	 * @param pass 编译 pass 计划（computeWorkgroup/computeSizeSource 已由编译器透传）
-	 * @param sizeExtent sizeFrom 附件自己的 extent（半分辨率 RT 的 dispatch 天然跟随）
+	 * @param pass 编译 pass 计划（computeWorkgroup/computeSizeSource/computeGroups 已由编译器透传）
+	 * @param sizeExtent 旧档 = sizeFrom 附件自己的 extent（半分辨率 RT 的 dispatch 天然跟随）；
+	 *                   显式档 = renderExtent（**不是** dispatch 来源）
 	 * @param renderExtent 本帧渲染网格（节点体做半→全纹素换算/uv 归一化的基准；resize 后每帧变）
 	 */
 	void recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
@@ -778,7 +783,7 @@ export class Renderer {
 		uint32_t frameSlot);
 	// ── 批次 B1：图外工作申报面（定案与批次 → `docs/compute_调研.md` §6/§7）──────────
 	/**
-	 * 图外工作申报表（**唯一真相源**，实现在 `:offgraph`）。
+	 * 图外工作申报表（引擎-owned 一项 + 特性目录四项；实现在 `:offgraph`）。
 	 *
 	 * 它替代的是原先散在 C++ 里的两类东西：① 挂点判据（`pass.kind == drawLight &&
 	 * pass.state == "light"` 这类字符串比较）；② 只活在注释里的位置契约
@@ -786,8 +791,12 @@ export class Renderer {
 	 *
 	 * 🔴 **新增图外录制点必须在这里挂号**：没挂号的 `offGraphEnter` 会报「未申报」，
 	 * 挂号了却没录的会在帧末报「静默旁路」。
+	 * S4b-1：引擎-owned 只剩 meshlet_cull，特性-owned 四项由构造参数 featureOffGraphWork
+	 * 提供（含 S4b-1 归位的 rtgi_tlas_refit）；返回顺序 = 引擎项 + 特性项（= 帧末门位数组序）。
+	 * @param featureWork 特性目录按序声明的四项
 	 */
-	static std::vector<RgOffGraphWorkDecl> offGraphWorkDecls();
+	static std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(
+		const std::vector<RgOffGraphWorkDecl>& featureWork);
 	/**
 	 * 图外工作开录：查位置契约（当前相位是否 = 申报相位）。
 	 *
@@ -868,7 +877,7 @@ export class Renderer {
 	 */
 	std::optional<FsrInputs> fsrInputs();
 	/**
-	 * 申报表项数（= `offGraphWorkDecls()` 的长度 = `offGraphEndFrame` 门位数组的长度）。
+	 * 申报表项数（= `offGraphWorkDecls(featureWork)` 合并后的长度 = `offGraphEndFrame` 门位数组的长度）。
 	 *
 	 * 三处之一改动而另两处没跟上 ⟹ 构造期 throw（不是每帧一条 error，也不是静默漏对账）。
 	 */
@@ -912,9 +921,8 @@ export class Renderer {
 	 * （barrier 参数由 usage 词表物化，模块不写 mask 字面量），帧末 `offGraphEndFrame` 对账
 	 * 实发次数 vs 应发次数。
 	 *
-	 * 🔴 DDGI M3 起本成员从**值**改成**引用**，所有权上移到 `RenderBackEnd::sync`。理由不是
-	 * 风格：发射点里出现了一条**装配期**的边（启动期 probe relocation，`ddgi_relocate.cppm`），
-	 * 而 `assembleDdgiPasses` 跑在本类构造之前 ⟹ 值成员在那个时刻还不存在。与
+	 * 🔴 本成员从**值**改成**引用**，所有权上移到 `RenderBackEnd::sync`。理由不是
+	 * 风格：装配期就要发申报的边，而本类那时还没构造 ⟹ 值成员尚不存在。与
 	 * `computeRegistry` 同一条先例（那张表也是「main 先于 Renderer 构造 + Renderer 持引用」）。
 	 * 只有一个实例这件事是判据的一部分：两个实例 = 帧末对账读的是另一本账。
 	 */

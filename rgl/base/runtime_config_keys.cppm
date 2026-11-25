@@ -109,11 +109,11 @@ constexpr std::string_view kRuntimeKeys[]{
 	// 实时链的探针先验门（history-fix 后半，默认 true；A/B 对照臂写 false）。
 	// 全文 → `RuntimeConfig::rtgiHistoryFix` 声明处。
 	"rtgi.history_fix",
-	// 天空亮格显式采样门（rtgi_skynee pass，默认 false）。蕴含 realtime、与 gi_source="ddgi" 互斥，
-	// 不满足 = 启动期硬失败并点名。全文 → `RuntimeConfig::rtgiSkyNee` 声明处。
+	// 天空亮格显式采样门（rtgi_skynee pass，默认 false）。蕴含 realtime，不满足 = 启动期硬失败
+	// 并点名。全文 → `RuntimeConfig::rtgiSkyNee` 声明处。
 	"rtgi.sky_nee",
-	// ReSTIR GI 第 1 段门（restir_init + restir_resolve，默认 false）。蕴含 realtime，与 sky_nee、
-	// 与 gi_source="ddgi" 都互斥。全文 → `RuntimeConfig::rtgiRestir` 声明处。
+	// ReSTIR GI 第 1 段门（restir_init + restir_resolve，默认 false）。蕴含 realtime。
+	// 全文 → `RuntimeConfig::rtgiRestir` 声明处。
 	"rtgi.restir",
 	// ReSTIR 初始候选数 K（默认 4，合法域 1..8；判点在唯一消费点 RtgiRestirInit，非法拒启动）。
 	// 全文 → `RuntimeConfig::rtgiRestirCandidates` 声明处。
@@ -132,7 +132,7 @@ constexpr std::string_view kRuntimeKeys[]{
 	"rtgi.restir_history",
 	// 键 `rtgi.boiling_filter` / `rtgi.boiling_filter_strength` 已删除（2026-11-13）；如需再引入，
 	// 走新的自研判据（理由 → `RuntimeConfig` 里那条同名注）。
-	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.restir（判点在 `decorateRtgiTraceOrThrow`，
+	// NRD 形状去噪尾门（默认 false）。蕴含 rtgi.restir（判点在 `computeFeatureActivation`，
 	// 不满足 = 启动期硬失败并点名）。全文 → `RuntimeConfig::rtgiNrdShape` 声明处
 	// （含"承载形状、不是 NRD 库"那条 🔴）。
 	"rtgi.nrd_shape",
@@ -193,10 +193,6 @@ constexpr std::string_view kRuntimeKeys[]{
 	// = 四枚截图锚逐位不变；未知值 = 解析期硬失败；"rtao" **蕴含** rtgi.enabled（判点在装配层）。
 	// 全文 → `AoMode` / `RuntimeConfig::aoMode`。
 	"ao.mode",
-	// GI 来源选路（DDGI 移植 M1-A）：两档互斥（"sh9" = 出厂 3D SH9 探针场 / "ddgi" = 世界空间
-	// 探针网格）。默认 "sh9" = 四枚截图锚逐位不变；未知值 = 解析期硬失败；选路在装配期 ⟹ 改它
-	// 要走重启。⚠ M1-A 本键**零消费者**（只落地地基，不接 pass），全文 → `GiSource` 声明处。
-	"rtgi.gi_source",
 	// rtgi.grid = 刀 5 的网格参数子表。**表名本身入表**（表形态块的键 = 表名一条 +
 	// `表.子键` 各一条）；子键入表 ⟹ 下钻两层的 present 采集能抓 `rtgi.grid` 内
 	// 拼错的键（collectPresentKeys 头注释）。

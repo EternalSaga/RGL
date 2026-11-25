@@ -55,7 +55,7 @@
 //   3 = gbuffer_normal（RG16_SNORM oct 法线）
 //   4 = `RWTexture2D<float4>` 输出 `rtgi_signal_nee`（半分辨率 RGBA16F，STORAGE usage）
 //  22 = `scene.slang` 的 `sceneHeader`（`import scene` 带出，`worldFromDepth` 吃它的 skyInvVP）
-//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `ddgiShift.xyz`，债-210）
+//  35 = `scene.slang` 的 `rtgiParams`（`sceneToRtSpace` 吃 `rtgiGridShift.xyz`，债-210）
 //
 // 🔴 **为什么输入是 signal 而不是「重做一遍 trace 的活」**：本 pass 只补 A 那一格，其余全部照抄
 // signal。它不重新采样、不读天空表 ⟹ 与 trace 的差别严格等于「加了一根射线的那一项」，

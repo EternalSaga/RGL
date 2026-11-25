@@ -145,7 +145,7 @@
 //
 // 去噪尾（`rtgi_nrd_pack`）的 `.w` 要真命中距离，而它自己不追射线 ⟹ 得有人把米制距离交到图上。
 // 任务单写的是"`rtgi_trace` 的 RayQuery 已经知道命中 t" —— 这句话在**对照臂**成立，但尾与对照臂
-// **互斥**：`rtgi.nrd_shape` 蕴含 `rtgi.restir`（`decorateRtgiTraceOrThrow` 拒启动），而 restir 臂
+// **互斥**：`rtgi.nrd_shape` 蕴含 `rtgi.restir`（`computeFeatureActivation` 判、`compileFeatures` 拒启动），而 restir 臂
 // **替换掉整条生产段**（trace / skynee / temporal / history_fix 四条 pass 根本不在图里，见
 // `:decorate_rtgi` 头注释那两条臂）。所以尾存在时 `rtgi_trace` 不可能当写者。
 //
@@ -531,8 +531,9 @@ void main(uint3 tid : SV_DispatchThreadID)
     const float3 F0 = lerp(float3(0.04, 0.04, 0.04), material.albedo, material.metallic);
     const float3 specularDemod = specularO / max(F0, float3(0.01, 0.01, 0.01));
     // 🔴 三档而不是两档（P2a 第 2 步）：外部臂（`splitSpecular`）与自研分通道档（`splitTail`）
-    //   都要 `g_out = diffuseDemod`，但 `g_out2` / `g_out3` 的语义不同（见下面那两段）。两枚门
-    //   同时为 1 的形态在装配前置就被拒启动（`main_graph.cppm::requireNrdSplitTailRelations`）。
+    //   都要 `g_out = diffuseDemod`，但 `g_out2` / `g_out3` 的语义不同（见下面那两段）。
+    //   `splitSpecular` 的驱动门（vendor 真 NRD 尾）已于 2026-11-20 删除，装配层恒传 false
+    //   （`main_gi.cppm`），所以今天不会与 `splitTail` 同时为 1；push 位保留只为 layout。
     g_out[px] = (push.splitSpecular != 0u || push.splitTail != 0u)
         ? float4(diffuseO, 0.0) : float4(O, 0.0);
     // ── 二阶矩 = O² + var·weightSum² ──
@@ -559,7 +560,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // **必须**是同一个 `length(...)`，否则两条尾对撞时差里会掺进"两处算术不同"这一项。
     // 逐位性：`sky ? push.tMax : length(...)` 这个式子本身一字未动，只是求值点从门内移到门外。
     // 代价 = 门关档多算一次 `length`（每像素一次，无分支），换来的是两臂同一条距离。
-    // 命中距离 = RT 样本 − RT 接收面（债-210；混用渲染空间 P 会偏一个 ddgiShift）。
+    // 命中距离 = RT 样本 − RT 接收面（债-210；混用渲染空间 P 会偏一个 rtgiGridShift）。
     const float hitDist = sky ? push.tMax : length(reservoir.hit.point - P_rt);
     // P1 第三处写点：`.x` = 米制、`.gba` = 0（半分辨率 RGBA16F；写四格是为了与另外两张输出同形，
     // 而不是留两格未定义）。天空/未命中已经在两处早退里写同一枚哨兵。

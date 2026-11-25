@@ -399,11 +399,11 @@ M 钳制之后、合并之前 `hist.M *= clamp(historyWeight, 0, 1)`；C++ 侧�
 
 **根因**（读码 + 像素证据）：`worldFromDepth` 给的是**渲染相对空间**的点，而 `g_tlas` 的实例
 矩阵住在 `rtOrigin`（启动机位）空间。全仓只有 `contact_shadow_rt` / `point_shadow` /
-`ddgi_trace` 三处加了 `ddgiShift`；DI 的四处**样本有效性 / final visibility / 邻居 / 上一帧面**
-射线都是 `rd.Origin = P`（少了 `ddgiShift`）。静止机位下 `ddgiShift` 只有几厘米（原点吸附
+`探针追踪 pass` 三处加了 `rtgiGridShift`；DI 的四处**样本有效性 / final visibility / 邻居 / 上一帧面**
+射线都是 `rd.Origin = P`（少了 `rtgiGridShift`）。静止机位下 `rtgiGridShift` 只有几厘米（原点吸附
 粒度），所以一切读数看起来都对；相机离开启动机位 X 米，射线起点就偏 X 米。
 
-**修法**：`scene.slang` 新增唯一换算函数 `sceneToRtSpace(p) = p + readRtgiParams().ddgiShift.xyz`
+**修法**：`scene.slang` 新增唯一换算函数 `sceneToRtSpace(p) = p + readRtgiParams().rtgiGridShift.xyz`
 （方向量平移不变，**只搬起点**）；`rtgi_di_initial/final/spatial/temporal` 的 `rd.Origin` 全部
 过它；四条管线的绑定表补 `{"rtgiParams", sceneData.rtgiSlot()}`（声明了不映射 = 启动期
 VUID 当场炸，所以 shader 与 C++ 必须同改）。
@@ -451,14 +451,14 @@ ReSTIR 的**空间约定**写进 `restir_gi.slang` 文件头并逐站点对账�
 
 **出厂锚没有换代——上一版文档在这里的猜测被实测推翻**：`--start-frame 64` 的
 sha256 前 16 位修前/修后同为 `649ede97e5f6d2f7`。原因是出厂 bistro 的启动日志
-「TLAS/光栅对账」明写渲染原点 == RT 原点 == (110,75,105)，`ddgiShift` 恰为 0，
+「TLAS/光栅对账」明写渲染原点 == RT 原点 == (110,75,105)，`rtgiGridShift` 恰为 0，
 `p + 0` 逐位等于 `p`；所以这七枚 SPV 的改动在出厂图上构造性地是 no-op，
 不需要换锚、也不需要 `just regress ab` 的 SSIM 换代证据。
 
 **判过但决定不改**（启动期烘焙类）：`rt_gt_*.trace.slang`、`rt_gt_sky.trace.slang`、
-`rtgi_probe*.comp.slang`、`rtgi_surface_probe.comp.slang`、`ddgi_relocate.comp.slang` 的
+`rtgi_probe*.comp.slang`、`rtgi_surface_probe.comp.slang`、探针 GI 重定位.comp.slang 的
 起点来自 CPU 传的记录（`r.origin*` / `p`）或 `centerRt`，C++ 装配层已用 `toRelative(·, rtOrigin)`
-搬进 RT 空间，不再过 `sceneToRtSpace`（否则会重复平移）；`ddgi_trace.comp` / 接触阴影 rt 档 /
+搬进 RT 空间，不再过 `sceneToRtSpace`（否则会重复平移）；已删除的探针追踪着色器 / 接触阴影 rt 档 /
 `point_shadow` 上一轮已经改对，保持原样。
 
 ⚠ `light_swing_repro.lua` 是这条复现用的**固定机位版**（相机 = 用户抓 bug 时那台），
@@ -535,7 +535,7 @@ halo_pair2.py 与 halo_crop_pair2.py（ports 8822/8823，只按自己 Popen 的 
 
 **台账**：本刀修的四点是"漏乘 ΔO"，已结案；**剩余的一小格记 债-211** —— 上一帧表面历史点
 （`restir_temporal` 的 `sceneToRtSpace(hc.surface.pos)`、`rtgi_di_temporal` 的
-`sceneToRtSpace(prevP)`）用的是**当前** `ddgiShift`，在原点跳变帧差一个跳变步长（本场景
+`sceneToRtSpace(prevP)`）用的是**当前** `rtgiGridShift`，在原点跳变帧差一个跳变步长（本场景
 6.25 cm）。它只影响那几帧的历史样本几何判据，肉眼不可见；正解要在 GPU 侧带一枚「上一帧
 渲染原点」。细节 → 台账 债-211。
 

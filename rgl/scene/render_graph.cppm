@@ -6,8 +6,6 @@ import pass_vocabulary;  // 下面 à-trous 接线表的 static_assert（state �
 import vkerror;
 import vk_swapchain;  // Swapchain&（rtslot 装配分区取 extent，架构债务续账步骤 2）
 import render_target_cache;  // RenderTargetCache&（G-buffer/scene_hdr 装配，架构债务续账步骤 2）
-import ddgi_volume;  // DdgiVolumeDesc（decorateDdgiPasses 的 extent 来源——rlbase 的纯值类型，
-                     // 依赖只向下；装饰器**不自己算第二份图集尺寸**，见那个函数的参数注释）
 
 // G-buffer 契约表转出口：表本体住在叶子模块 gbuffer_contract（纯 constexpr，无 Vulkan
 // 类型），本模块 `export import` 转出，使既有消费方（render_graph_* 分区 /
@@ -816,6 +814,9 @@ export struct RgComputeDesc {
 	// extentForSlot）——半分辨率 RT（extentScale=0.5）的 dispatch 天然跟着走，
 	// 图不猜、模块不重复算（同 scaleRtExtent 的「两处各写一份 = 两个真相源」教训）。
 	std::string sizeFrom;
+	// S4b-2：三轴全 0 = 旧档（sizeFrom 驱动）；三轴全 >0 = 显式 dispatch 组数，
+	// 此时 sizeFrom 必须为空。部分 0 = precheck 拒绝（两个来源混用）。
+	std::array<uint32_t, 3> groups{0u, 0u, 0u};
 };
 
 /**
@@ -920,6 +921,40 @@ export struct RgGraphDesc {
 	std::vector<RgPassDesc> passes;
 };
 
+/**
+ * 图外消费者的一条**读声明**（S2c / 债-213）：外部读者在挂点声明「读哪个附件、要什么布局」。
+ *
+ * 🔴 为什么它必须落到图上而不是靠某条图内 pass 的副作用：FSR 在 tonemap 之前读 depth/色，
+ * 而图里最后一条 depth 写把布局留在 `DepthStencilAttachmentOptimal`；此前靠
+ * `velocity_skinned` 顺手给 tonemap 加一条 depth sampleRead 把布局转回
+ * `ShaderReadOnlyOptimal`——那是**依赖另一条 pass 的副作用**（关掉 object_motion 就复现）。
+ * 声明挂在实现描述上（`aa.fsr`），由 `compileFeatures` 收集，`compileRenderGraph` 吞回不变量
+ * 与转换：图代发这一条**图像**布局转换，buffer / AS 的 barrier 仍由模块发（plan-only 红线）。
+ *
+ * @note 第一版 `usage` 只接受 `sampleRead`；其余档编译期拒。
+ */
+export struct RgExternalRead {
+	std::string attachment;              // 显式附件名；空 = 用锚点 pass 的首个 sampleRead 色输入
+	RgUsage usage = RgUsage::sampleRead; // 第一版只允许 sampleRead（→ eShaderReadOnlyOptimal）
+};
+
+/**
+ * 一个图外图像消费者在**图内挂点**的边界声明（S2c / 债-213）。
+ *
+ * 挂点 = `(anchorKind, anchorState)` 必须**恰好命中一个** pass；0 个或多个都是编译期错误，
+ * 不静默挑一个（与 `OffGraphSchedule::build` 的锚点口径一致）。`reads` 与
+ * `readAnchorColorInput` 至少给一项，否则消费者没有读需求，声明没有意义。
+ *
+ * @note 名字非空且全局唯一；`compileFeatures` 按 active 项收集时也会查重。
+ */
+export struct RgExternalConsumer {
+	std::string name;                    // "fsr_upscale"
+	RgPassKind anchorKind = RgPassKind::drawLight;
+	std::string anchorState;             // kTonemapState
+	std::vector<RgExternalRead> reads;
+	bool readAnchorColorInput = false;   // 锚点 pass 的首个 sampleRead 色输入
+};
+
 export using RgAttachmentSlot = uint32_t;
 export constexpr RgAttachmentSlot kRgNoAttachment = 0xFFFFFFFFu;
 
@@ -987,8 +1022,8 @@ export struct RgAttachmentPlan {
  * depthWrite 条目；blitSource/blitTarget = blit pass 的 transferRead/transferWrite
  * 两端（仅 kind=blit 有值；**storageImageWrite 不进 blitTarget**——compute 不调
  * beginRendering，它的输出只产 barrier，见 planBeginRenderingEntry）；
- * computeWorkgroup/computeSizeSource = compute pass 的 dispatch 参数（仅 kind=compute
- * 非零，其余档 = 默认值）。
+ * computeWorkgroup/computeSizeSource/computeGroups = compute pass 的 dispatch 参数
+ *（仅 kind=compute 有值，其余档 = 默认值）。
  */
 export struct RgPassPlan {
 	std::string name;
@@ -1003,9 +1038,15 @@ export struct RgPassPlan {
 	std::optional<RgAttachmentSlot> blitTarget;
 	// compute 档透传（渲染图 compute pass 档第一刀）：workgroup = RgComputeDesc::workgroup
 	// 原样；sizeSource = sizeFrom 解析出的 slot（执行器按它现取 extent，图不猜尺寸）。
-	// 非 compute pass 恒 {0,0,0} / kRgNoAttachment（判据 = 出厂图逐位不变 + 单测）。
+	// S4b-2 三档互斥，由 precheckComputePass 保证，执行器只读不判：
+	//  ① 旧档（groups 全 0）：sizeSource 指向 sizeFrom 的图像写，workgroup 生效；
+	//  ② 显式档（groups 全 >0）：computeGroups = 编译期组数、sizeSource =
+	//     kRgNoAttachment，workgroup 仅为 schema 一致性透传、执行器不消费；
+	//  ③ 非 compute pass：三者恒 {0,0,0} / kRgNoAttachment / {0,0,0}
+	//     （判据 = 出厂图逐位不变 + 单测）。
 	std::array<uint32_t, 3> computeWorkgroup{0u, 0u, 0u};
 	RgAttachmentSlot computeSizeSource = kRgNoAttachment;
+	std::array<uint32_t, 3> computeGroups{0u, 0u, 0u};  // 0 = 旧档；非 0 = 显式组数
 };
 
 /**
@@ -1204,10 +1245,16 @@ export vk::ImageMemoryBarrier2 materializeBarrier(const RgBarrierPlan& plan, VkI
  * 校验 + 布局链推导 + barrier 计划生成（RgGraphDesc → CompiledRenderGraph）。
  * 失败返回带定位信息的 RenderGraphInvalid Error（名字引用、同 pass 读写冲突、
  * 读先于写、后续使用的写丢 store、swapchain 永不写等，见 impl）。
+ *
+ * `externalConsumers` = S2c 的**图外图像消费者声明**（第一版只有 `aa.fsr`）：编译器在每条
+ * 声明的锚点 pass 之前补必要的 `sampleRead` 图像布局转换（缺声明 = 不补，缺锚点/缺附件 =
+ * 编译期拒绝）。默认空 = 既有调用点行为逐位不变。
  * @param desc 渲染意图声明
+ * @param externalConsumers 图外消费者边界声明（可空）
  * @return 编译产物；校验失败返回 Error
  */
-export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(const RgGraphDesc& desc);
+export [[nodiscard]] std::expected<CompiledRenderGraph, Error> compileRenderGraph(
+	const RgGraphDesc& desc, std::span<const RgExternalConsumer> externalConsumers = {});
 
 /** 缺省图 = forward HDR 链（defaultRenderGraph / defaultRenderGraphDesc）已删
  *  （2026-10-18 图变体收敛刀②.2，`git:docs/archive/图变体收敛_plan.md` §5：选路只剩「文件有
@@ -1461,7 +1508,7 @@ export bool decorateAoApplyPass(RgGraphDesc& desc);
  * 是「首个 sampleRead **色**附件」，而本装饰追加的正是色附件，插首位会让下游 taa / ao_apply
  * 装饰认错场景色（ssr 那条「色恒排首位」纪律的反面）。
  *
- * ## 两条判据（任一不过返回 false，图不动；调用方 `decorateRtaoOrThrow` 抛并拒启动）
+ * ## 两条判据（任一不过返回 false，图不动；调用方 `adoptIntentSlot("ao")` / `planRtao` 抛并拒启动）
  *  1. 图里没有 `state == "ao"` 的 pass —— 自定义图没写 AO pass，rtao 通道没有可改的对象；
  *  2. 图里没有 `kGBufferNormalName` 附件 —— 这张图不是 deferred 图（RTAO 与 SSR / 实时 GI
  *     同一条 deferred-only 边界）。**这条 compile 不替你拒**：gbuffer_normal 在自定义图里
@@ -1585,7 +1632,7 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  * @param desc   图声明（原地修改）
  * @param skyNee 门 `rtgi.sky_nee`（对照臂内部的分支：生产段多一条 `rtgi_skynee`）。
  *               🔴 `restir = true` 时本参数**被忽略**（实验臂不读它）——两门同时开的互斥判点在
- *               `decorateRtgiTraceOrThrow`，本函数不重复判，但结构上也不依赖它没漏判。
+ *               `computeFeatureActivation`，本函数不重复判，但结构上也不依赖它没漏判。
  * @param restir 门 `rtgi.restir`（ReSTIR GI 第 1 段）。true = 生产段换成
  *               `restir_init → restir_resolve` 两条 + 三张 reservoir 附件，**不**申报
  *               signal/accum/accum2/hist/hist2、**不**发帧末两条 `rtgi_commit*`；
@@ -1605,9 +1652,9 @@ export bool decorateSsrPass(RgGraphDesc& desc);
  *           + 每帧一条"never used by any pass"警告，实测出现过）；
  *        ② `restir_spatial` 那条 pass 插不插；
  *        ③ `restir_resolve` 的四张输入名（走 `restirResolveImageNames`，节点体同源）。
- *        蕴含判据（`restir_spatial` 而 `restir` 关 = 拒启动）在 `decorateRtgiTraceOrThrow`。
+ *        蕴含判据（`restir_spatial` 而 `restir` 关 = 拒启动）在 `computeFeatureActivation`。
  * @param nrdShape 门 `rtgi.nrd_shape`（**NRD 形状去噪尾**：两条恒等 pass 夹住 à-trous 三轮）。
- *        🔴 同样只在 `restir` 为真时被读（本门蕴含 `restir`，判点在 `decorateRtgiTraceOrThrow`；
+ *        🔴 同样只在 `restir` 为真时被读（本门蕴含 `restir`，判点在 `computeFeatureActivation`；
  *        对照臂那条调用传的是 `false`，与 `spatial` 同形）。它为真时决定三件事，三件同进同退：
  *        ① `rtgi_nrd_radiance` / `rtgi_nrd_diffuse` 两张附件申报与否；
  *        ② `rtgi_nrd_pack`（à-trous 之前）与 `rtgi_nrd_unpack`（à-trous 之后、upsample 之前）
@@ -1644,37 +1691,6 @@ export bool decorateRtgiTracePass(RgGraphDesc& desc, bool skyNee, bool restir, b
  * @return true = 已插 pass + 附件 + commit；false = 上面任一条跳过条件命中。
  */
 export bool decorateRtgiDiPass(RgGraphDesc& desc);
-
-/**
- * DDGI（docs/ddgi_plan.md §4，M1-B）的图装饰：5 附件 + 3 条 compute pass + 2 条帧末提交 blit，
- * 外加给 light / transparent **追加**两条 sampleRead（辐照度图集 + 距离图集）。
- *
- * ## 为什么这是一条缝（拆的判据 = 职责边界，不是文件余量）
- *
- * `render_graph:decorate_rtgi` 住的是**屏幕空间**实时链：每条 pass 都锚 depth/gbuffer_normal，
- * 位置契约是「geometry 之后、light 之前」，历史是逐像素的重投影。本分区住的是**世界空间**链：
- * 三条 pass 一条都不读 G-buffer（探针摆在哪由 `rtgi.grid` 决定，与屏幕无关），附件尺寸与窗口
- * 分辨率**无关**（固定 extent），历史是逐 texel 的 hysteresis。两者的失效形态也不同轴：
- * 实时链错 = 重投影/遮挡判据错（拖影、鬼影）；DDGI 错 = 探针定位或图集铺法错（GI 整体平移、
- * 相邻探针互相污染）。共用一个装饰器会让两套位置契约挤进一个函数体，而它们唯一的共同点
- * 只是「都插在 light 之前」。先例 = `:decorate` / `:decorate_rtgi` / `:decorate_helpers` 那次拆分。
- *
- * ## 位置 = light 之前（与实时链同一相位，但理由不同）
- *
- * 实时链必须在 geometry 之后是因为 trace 要读 G-buffer；DDGI **不依赖屏幕空间**，它只需要
- * 在 light 之前写完图集。放在 light 之前 = 布局链「blend 写(eGeneral) → light 读(SRO)」成立，
- * 这是它唯一的位置契约。
- *
- * ## 跳过条件（两条，逐字同 `decorateRtgiTracePass`，理由也逐字同）
- *  1. 图里没有 deferred 光照 pass（锚点未命中）；
- *  2. `kGBufferAttachments` 契约表不齐（deferred-only 边界）。
- *
- * @param desc   图声明（原地修改）
- * @param volume 体积描述（`makeDdgiVolumeDesc` 的产物，五张图的 extent 全部由它派生——
- *               装饰器**不自己算第二份尺寸**，AGENTS 哲学第 1 条）
- * @return true = 已装饰；false = 两条判据之一未过（图不变）
- */
-export bool decorateDdgiPasses(RgGraphDesc& desc, const DdgiVolumeDesc& volume);
 
 /**
  * Phase 14 批 14.4 速度场装饰（契约见本函数实现段头）：加 `velocity` 附件 + 一个
@@ -2207,32 +2223,6 @@ export std::expected<RtgiStorageTarget, Error> ensureRtgiNrdMomentSlot(
 export std::expected<RtgiStorageTarget, Error> ensureRtgiNrdAuxSlot(
 	RenderTargetCache& rtCache, vk::Extent2D renderExtent, std::string_view attName,
 	std::string_view formatName);
-
-// ── DDGI（M1-B）的 RT 装配 ────────────────────────────────────────────────────────────────
-//
-// 三条与 `rtgi_*` 那族的**唯一**结构差别：extent 是**独立**的（由 `DdgiVolumeDesc` 派生），
-// 不跟随渲染网格 ⟹ 这些函数**不**收 renderExtent，收的是各图自己的 extent。
-// 规格本身复用 `rtgiStorageSpec`（aspect eColor + storageImage + 一个全图 SAMPLED_IMAGE 项），
-// 因为「compute 写的图」这条规格与图的尺寸来源无关——两处各写一份规格才是漂移的入口。
-
-/**
- * DDGI 三张可写图（ray_data / irradiance / distance）的采样 + storage 槽。
- * `enabled = false` 时退 1×1 占位（binding 53/54 恒声明 ⟹ 恒要合法描述符；
- * 逐字同 `ensureRtgiDiffuseFullSlot` 的关档分支，那条纪律的实测出处在它文件头）。
- * @param fallbackName 门关档的 1×1 占位图名（门开档不读这个参数）
- */
-export std::expected<RtgiStorageTarget, Error> ensureDdgiStorageSlot(
-	RenderTargetCache& rtCache, std::string_view name, std::string_view fallbackName,
-	vk::Extent2D extent, std::string_view format, bool enabled);
-
-/**
- * DDGI 的两条历史附件（`ddgi_irradiance_hist` / `ddgi_distance_hist`）：采样槽 + generation。
- * 规格 = 默认 sampled 档（无 storage，写者是帧末 commit blit），逐字同 `ensureRtgiHistoryTarget`；
- * 独立成一条只因为 extent 的来源不同（体积派生，不是渲染网格派生）。
- */
-export std::expected<RtgiHistoryTarget, Error> ensureDdgiHistorySlot(
-	RenderTargetCache& rtCache, std::string_view name, vk::Extent2D extent,
-	std::string_view format);
 
 /**
  * Phase 14 批 14.4：确保逐像素速度场 RT（名字/格式 = kVelocityName/kVelocityFormat

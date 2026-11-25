@@ -257,8 +257,8 @@ std::expected<nlohmann::json, Error> writeRawAttachmentPng(const Renderer::Frame
 		case RawPngMapping::kFloatRadianceLog:
 			return writeRawVizPng(cap, pngPath);
 		case RawPngMapping::kDeliveryAppearance:
-			// 白名单外（固定三项 `ao`/`gbuffer_position`/`gbuffer_normal` + 条件追加的
-			// `ddgi_irradiance`）：**原来那条路**，一个字节都不变。
+			// 白名单外（固定三项 `ao`/`gbuffer_position`/`gbuffer_normal`）：**原来那条路**，
+			// 一个字节都不变。
 			// ⚠ 第一版没写这一档，把"白名单外"当成了"落到数据档"，实机 `/readback` 立刻 500
 			//   （`no debug view mapping for attachment 'ao' (format 9)`）—— `ao` 是 `r8_unorm`，
 			//   数据档的映射表里从来没有它。枚举里没有这个值，函数签名就答不完"这张 PNG 怎么画"。

@@ -174,7 +174,7 @@ ARMS: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
         "同一张附件、同一个施加点，只是遮挡来自启动期烘焙那枚 TLAS 的一条短射线）× no-vvl：与 "
         "contact-ss 臂之差 = **两种遮挡来源的帧时间差**（两臂各读自己那行的 gpu= 列）。"
         "2026-11-07 它一度被改名 \"rt-experimental\"（理由「向阳侧方向错误，根因挂 TLAS 几何」），"
-        "归因已推翻并恢复原名：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让 ddgiShift 退化，"
+        "归因已推翻并恢复原名：真根因 = `RtgiGridTuning::rtOrigin` 零值哨兵让 rtgiGridShift 退化，"
         "射线原点偏一整枚 RT 原点（债-187）。⚠ 本臂蕴含 rtgi.enabled（出厂已开；缺它 = "
         "启动期硬失败并点名四种来源）",
         [("diagnostics.lua", "no_vvl", "true"),

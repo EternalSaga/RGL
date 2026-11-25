@@ -120,43 +120,6 @@ namespace RGL {
 }
 
 /**
- * `rtgi.gi_source` 两态字符串键解析（DDGI 移植 M1-A；形态先例 = `applyAoModeKey`，逐字同形）。
- *
- * 缺键 / 缺块 = 保持默认 `sh9`（= 出厂态 = 四枚截图锚的构造性前提）。**未知值 = 返回错误消息
- * 由调用方 fail-fast 并点名全部合法值**，不静默回落（`aa` / `ao.mode` 的既有纪律：选路位被静默
- * 回落 = DDGI 臂根本没跑而截图判据全绿 = 整批假绿）。
- * 🔴 **没有** `"off"` 档，写了就是未知值：关掉 GI 的逐位口径是 `rtgi.enabled = false` 那条既有
- * 路径（`rtgiIrradiance` 的 `grid.x < 0.5` 早退写精确 0），本键只选「GI 从哪来」，不选「要不要 GI」。
- * 这里**不**判「ddgi 而 rtgi.enabled=false」——那是**蕴含关系**，判点在装配层（M1-B 建，那里才
- * 看得见探针网格资源在场），配置层看不见设备；两处各判一份 = 两个真相源（分工逐字照
- * `applyAoModeKey` 的 `rtaoTlasSlotOrThrow` 那条）。
- * @param root runtime.lua 顶层表
- * @param cfg  写入目标（仅在键存在且合法时被写）
- * @param path 仅用于错误消息（与 aa/ao.mode 同口径带配置文件路径）
- * @param trace 键轨迹（缺键也记 = 解析器读过它，覆盖率护栏的输入）
- * @return nullopt = 合法（含缺键）；有值 = 错误消息
- */
-[[nodiscard]] static std::optional<std::string> applyGiSourceKey(const LuaTable& root,
-	RuntimeConfig& cfg, std::string_view path, RuntimeKeyTrace& trace) {
-	trace.read.emplace_back("rtgi.gi_source");
-	const LuaTable rtgi = root.getTable("rtgi");
-	if (!rtgi.valid())
-		return std::nullopt;  // 缺块 = 默认档（sh9），四枚锚逐位不变
-	std::optional<std::string> raw = rtgi["gi_source"].asString();
-	if (!raw)
-		return std::nullopt;
-	if (*raw == "sh9")
-		cfg.giSource = GiSource::sh9;
-	else if (*raw == "ddgi")
-		cfg.giSource = GiSource::ddgi;
-	else
-		return fmt::format(
-			"runtime config ({}): rtgi.gi_source must be \"sh9\" or \"ddgi\", got \"{}\"",
-			path, *raw);
-	return std::nullopt;
-}
-
-/**
  * `meshlet.coplanar` 三态字符串键解析（★0.5-b2 共面双臂；形态先例 = `applyAaKey`）。
  *
  * 缺键 = 保持默认 `off`（= 不碰动态状态 = 门关/off 动态状态序列逐 bit 不变，A1 构造性
@@ -688,11 +651,7 @@ export [[nodiscard]] std::optional<std::string> applyFailFastKeys(const LuaTable
 	// AO 通道选路（ao.mode 两态，2026-11-06 双通道重构；与 aa 同为「选路位」，同一条 fail-fast 契约）
 	if (auto err = applyAoModeKey(root, cfg, path, trace))
 		return err;
-	// GI 来源选路（rtgi.gi_source 两态，DDGI 移植 M1-A；同为「选路位」，同一条 fail-fast 契约。
-	// 键轨迹由该函数自己记，🔴 **不**在 readRtgiBlock 里重复记——覆盖率护栏要求每枚键恰好读一遍）
-	if (auto err = applyGiSourceKey(root, cfg, path, trace))
-		return err;
-	// 降噪尾那一族调参（`rtgi.denoise` 块，2026-11-17 起）。它与 `rtgi.gi_source` 同属 rtgi
+	// 降噪尾那一族调参（`rtgi.denoise` 块，2026-11-17 起）。它与其它 rtgi 选路位同属 rtgi
 	// 块、同一条"笔误不静默回落"契约，所以也住本分区；`readRtgiBlock`（`:impl`）读的是同块里
 	// 那些**宽容**的键，两侧各记各的键轨迹、互不重复（覆盖率护栏要求每枚恰好读一遍）。
 	if (auto err = readRtgiDenoiseBlock(root, cfg, path, trace))

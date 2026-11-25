@@ -1,0 +1,219 @@
+export module render_graph_feature_compiler;
+
+import rlstd;
+import render_graph;            // RgGraphDesc / RgAttachmentDesc / RgPassDesc
+import render_graph_features;  // RgFeatureCatalog / RgGraphState / RgResolutionReport / RgRefusal
+
+// S1 特性契约（docs/渲染图装饰层级_讨论稿.md §4.2 / §4.4）：
+// 特性只**声明**一份小而封闭的编辑操作（`RgEditOp`），不碰 `RgGraphDesc&`；落图、锚点校验、
+// 名字冲突、申报对账都由本模块的唯一写者 `applyFeaturePlan` 做。
+//
+// S1 只把**简单特性**（velocity / velocity_skinned / contact_shadow / point_shadows）迁到
+// plan/ops；其余特性仍走旧装饰器，`adoptFeature` 对它们返回 `legacyNotPlanned`。
+// 这不是缺口，是切片边界：每迁一枚，旧装饰器就少一个调用点。
+
+namespace RGL {
+
+/** plan/ops 的封闭词汇（只收今天有真实消费者的操作；加一种必须同时有 plan 用）。 */
+export enum class RgEditOpKind : uint8_t {
+	appendAttachment = 0,  ///< 往图末追加附件
+	insertPassBefore,      ///< 按锚点 pass 名前插一条 pass
+	insertPassAfter,       ///< 按锚点 pass 名后插一条 pass
+	appendPass,            ///< 追加到图末
+	redirectInput,         ///< 把某 pass 的一条输入从 A 改到 B
+	appendInput,           ///< 给某 pass 追加一条读边
+	patchStoreOp,          ///< 改别的 pass 的 storeOp
+	replacePassIdentity,   ///< 改既有 pass 的 name/state
+};
+
+/**
+ * 一条编辑操作。**平铺结构**而不是 variant：词汇小而封闭，每个 op 只用其中几个字段；
+ * 字段含义按 `kind` 解释（见各字段注释），`applyFeaturePlan` 对它做校验。
+ */
+export struct RgEditOp {
+	RgEditOpKind kind = RgEditOpKind::appendAttachment;  ///< 操作种类
+
+	RgAttachmentDesc attachment;  ///< appendAttachment：要追加的附件
+	RgPassDesc pass;              ///< insert/appendPass：要插入的 pass
+	std::string anchor;           ///< insertPassBefore/After：锚点 pass 名
+	std::string targetPass;       ///< 被改的 pass 名（redirectInput/appendInput/patchStoreOp/replacePassIdentity）
+	std::string targetAttachment; ///< patchStoreOp：被改的那条 output 附件名
+	std::string fromAttachment;   ///< redirectInput：旧输入附件名
+	std::string toAttachment;     ///< redirectInput：新输入附件名
+	RgUsage usage = RgUsage::sampleRead;  ///< redirectInput/patchStoreOp：限定哪条 usage
+	RgPassAttachment input;       ///< appendInput：要追加的读边
+	RgStoreOp storeOp = RgStoreOp::store;  ///< patchStoreOp：改成什么
+	std::string newName;          ///< replacePassIdentity：新 pass 名
+	std::string newState;         ///< replacePassIdentity：新 state 名
+};
+
+/** 一份特性计划：只读 `const RgGraphDesc&` 算出来的编辑操作；不直接改图。 */
+export struct RgFeaturePlan {
+	std::vector<RgEditOp> ops;  ///< 落图操作（按计划序应用；锚点用名字，不按下标）
+	RgRefusal refusal;          ///< 非 none = 这条计划拒绝落图
+};
+
+/**
+ * 计划只读输入（S3a 结构 / S3c 口径）：显式区分「本实现的参数」与「全图 active 项」。
+ *
+ * 🔴 `activeFeatures` 不是从 `params` 里再抄一份 bool，也不是「enabled 就算 active」：它是
+ * `computeFeatureActivation` 满足前置闭包后的生效集（`RgResolutionReport::activeFeatures`），
+ * 无 plan 的 gate 标志只有在蕴含成立时才在里面。RTGI 五个分支门据此读，旧装饰器本体只吃
+ * 裸 bool（diffPlans 桥的形状源）。
+ */
+export struct RgPlanInput {
+	std::span<const RgParamValue> params;       ///< 本实现的节点/槽参数
+	std::span<const std::string> activeFeatures;  ///< 满足前置闭包后的生效集（S3c）
+};
+
+/**
+ * 特性计划函数（纯函数）：只读当前工作图 + 计划输入，返回计划。
+ * 例：`planVelocity` / `planContactShadowSs` / `planRtgiTrace` / `planRtgiDi`。
+ */
+export using RgFeaturePlanFn = RgFeaturePlan (*)(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * 两张图之间求最小开放编辑集（S3a 通用桥，S3b 的 DI 也吃它）：`planRtgiTrace` / `planRtgiDi`
+ * 复制 desc → 调旧装饰器 →
+ * 由本函数把「旧装饰器做了什么」翻成 `RgEditOp`，避免手抄显式 ops。
+ *
+ * 支持面 = 追加附件 / 前插新 pass / 图末追加 pass / 既有 pass 追加输入 / 同 usage 的输入
+ * 换附件 / 既有 output 改 storeOp。**无法表达的修改一律拒绝**（不返回半份 ops）：删附件、
+ * 改已有附件字段、删/重排 pass、改既有 pass 的身份/种类/状态/compute、删输入、改已有输入
+ * 的 load/store、给既有 pass 加 output。
+ * @param before 起始图（只读）
+ * @param after 目标图（只读）
+ * @return 按应用序排列的 ops；失败 = `invalidEdit` 拒绝，消息点名 pass/附件
+ */
+export [[nodiscard]] std::expected<std::vector<RgEditOp>, RgRefusal> diffPlans(
+	const RgGraphDesc& before, const RgGraphDesc& after);
+
+/**
+ * RTGI trace 的计划函数（S3a）：纯函数，不碰入参。复制 desc → 旧 `decorateRtgiTracePass`
+ * → `diffPlans`。门从 `RgPlanInput::activeFeatures` 读。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（五个 gate 标志在 `activeFeatures` 里）
+ * @return 编辑 ops；锚点/G-buffer 契约未过 = 拒绝
+ */
+export [[nodiscard]] RgFeaturePlan planRtgiTrace(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * ReSTIR DI 的计划函数（S3b）：纯函数，不碰入参。复制 desc → 旧 `decorateRtgiDiPass` →
+ * 同一条 `diffPlans` 桥。DI 不读分支门（`RgPlanInput` 仅保持 plan 签名一致）；`rtgi.di` 的
+ * 蕴含/启用检查由 `computeFeatureActivation` + `adoptFeature` 裁决（S3c）。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；锚点/G-buffer 契约未过 = 拒绝
+ */
+export [[nodiscard]] RgFeaturePlan planRtgiDi(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * 诊断拾取的计划函数（S1b）：显式两条 op（object_id 附件 + picking pass），与旧
+ * `decoratePickingPass` 逐字段等价。唯一保留在 main 原位 adopt 的特性（highlight 配方依赖
+ * 它成为 depth 写者，见 docs/渲染图装饰层级_讨论稿.md §4.18）。
+ * @param desc 当前工作图（只读）
+ * @param input 计划输入（本计划忽略）
+ * @return 编辑 ops；无 opaque+depth 锚点 / depth 附件名不可得 = 拒绝
+ */
+export [[nodiscard]] RgFeaturePlan planDiagnosticsPicking(const RgGraphDesc& desc,
+	const RgPlanInput& input);
+
+/**
+ * 查某实现的计划函数。
+ * @param featureId 实现 id（例："velocity" / "point_shadows.rt"）
+ * @return 计划函数；nullptr = 还没迁移到 plan/ops（`legacyNotPlanned`）
+ */
+export [[nodiscard]] RgFeaturePlanFn featurePlanFunction(std::string_view featureId);
+
+/**
+ * 应用一份计划（**唯一写者**）。每条 op 当场校验锚点/名字/引用；任一失败 = 整份计划不落
+ * （返回 refusal，`desc` 可能已被前面的 op 改过——调用方必须拿**副本**试算/提交）。
+ * @param desc 目标图（原地修改；失败时调用方应丢弃）
+ * @param plan 计划
+ * @return 结构化拒绝；`refused()` 为 false = 全部 op 已应用
+ */
+export [[nodiscard]] RgRefusal applyFeaturePlan(RgGraphDesc& desc, const RgFeaturePlan& plan);
+
+/**
+ * 把一枚**已生效**的特性落到图上：查计划函数 → 应用 → 核对目录申报的 provides。
+ * 未生效 / 没迁移 / 计划拒绝 / 申报不等 = 结构化拒绝，不静默跳过。
+ * @param desc 目标图
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param report 解析报告（判断该实现在当前是否生效）
+ * @param featureId 要落的实现 id
+ * @param params 节点/槽参数（S1 的简单特性不用；留给 S2）
+ * @return 结构化拒绝；`refused()` 为 false = 已落图且申报对上
+ */
+export [[nodiscard]] RgRefusal adoptFeature(RgGraphDesc& desc, const RgFeatureCatalog& catalog,
+	const RgGraphState& state, const RgResolutionReport& report, std::string_view featureId,
+	std::span<const RgParamValue> params = {});
+
+/**
+ * 按语义槽落图：取该槽当前解析出的实现，再走 `adoptFeature`。
+ * 组切换（`contact_shadow` / `point_shadows`）因此只需要换意图，不需要换调用点。
+ * @param desc 目标图
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param report 解析报告
+ * @param intentSlot 语义槽 id（例："contact_shadow"）
+ * @param params 节点/槽参数
+ * @return 结构化拒绝；`refused()` 为 false = 已落图
+ */
+export [[nodiscard]] RgRefusal adoptIntentSlot(RgGraphDesc& desc,
+	const RgFeatureCatalog& catalog, const RgGraphState& state,
+	const RgResolutionReport& report, std::string_view intentSlot,
+	std::span<const RgParamValue> params = {});
+
+/**
+ * 一次全量特性编译：从 base 图出发，按 `after`/`before` 拓扑排序应用**所有已迁移到
+ * plan/ops 且当前生效**的特性。没迁移的特性（RTGI / IBL 等）跳过——它们仍由
+ * 旧装饰器链落图。
+ *
+ * 这是 A→B→A 的落点：`withdraw` 不是反向补丁，而是拿同一份 base + 新状态重算一遍。
+ * @param base 起始图（base + 已落图的旧装饰器）
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param capability 能力快照
+ * @param overrides 会话 override（不落盘）
+ * @return 新图 + 解析/报告/provenance + 实际应用序；拒绝时 `desc` = base（不改半态）
+ */
+export struct RgFeatureCompileResult {
+	RgGraphDesc desc;                 ///< 新图（失败时 = base）
+	RgResolutionReport resolution;    ///< 解析报告
+	RgFeatureReport report;           ///< 特性状态报告
+	RgProvenance provenance;          ///< 归属表
+	std::vector<std::string> applied; ///< 实际应用的实现 id（拓扑序）
+	// S2c / 债-213：从 report 中 active 的实现收集来的图外消费者声明。
+	// 🔴 不能只从 applied / plannedActiveOrder 收集：aa.fsr 是 external 档、**没有 plan**，
+	// 它不在那两张表里（按 report 的 active 项收才是它的真实生效口径）。
+	std::vector<RgExternalConsumer> externalConsumers;
+	RgRefusal refusal;                ///< 非 none = 整份编译拒绝
+};
+
+/**
+ * 全量特性编译（plan/ops 子集）。
+ * @param base 起始图
+ * @param catalog 特性目录
+ * @param state 艺术意图
+ * @param capability 能力快照
+ * @param overrides 会话 override
+ * @param skip 本次跳过不落图的 id（S3a：`gi.realtime` 已在原位 `adoptFeature`，避免重复落图）
+ * @return 编译结果（失败时不动 base，`refusal` 带结构化原因）
+ */
+export [[nodiscard]] RgFeatureCompileResult compileFeatures(const RgGraphDesc& base,
+	const RgFeatureCatalog& catalog, const RgGraphState& state,
+	const RgCapability& capability, std::span<const RgResolutionOverride> overrides = {},
+	std::initializer_list<std::string_view> skip = {});
+
+/**
+ * 编辑操作种类的可读名（日志/报错共用）。
+ * @param kind 操作种类
+ * @return 与枚举一一对应的字符串
+ */
+export std::string_view editOpName(RgEditOpKind kind);
+
+}  // namespace RGL

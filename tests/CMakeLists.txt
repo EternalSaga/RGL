@@ -154,6 +154,9 @@ set(RGL_TEST_SOURCES
                                      # + 三条可用性谓词（色度可辨 / 地面压暗 / 薄板）各自的正反两半与弱化形态
     test_state_kit.cppm         # 十段 RenderState 表 + stateFor 分派（纯逻辑）
     test_render_graph.cppm       # 图编译：校验 / barrier 推导 / 装饰 / RT slot
+    test_render_graph_features.cppm  # S0 特性层：目录自洽 + 配置→意图 + resolve 确定性/不降级 + override 不越权 + provenance 每 pass 有主 + 申报 provides == 实际产出
+    test_render_graph_feature_compiler.cppm  # S1 特性契约：plan/ops 与旧装饰器逐字段等价（velocity / velocity_skinned / contact_shadow / point_shadows）+ adoptFeature/adoptIntentSlot 拒绝面 + 每种 edit op 的校验
+    test_render_graph_feature_rtgi_plan.cppm  # S3a RTGI plan 桥：diffPlans 支持面逐 op + 三组门组合与旧装饰器逐字段等价 + adoptFeature/compileFeatures skip/A→B→A
     test_attachment_kind.cppm   # RgAttachmentKind 分派点穷尽性：kindName 拼写 + 四 validator 消息逐字节
     test_attachment_buffer.cppm  # 批次 B2-3 本体：buffer 档按名注册拒绝面 + storage×kind 双向规则
                                  # + plan-only 做成类型（buffer 不进 barrier 计划/渲染条目）+ Lua 词表
@@ -225,8 +228,6 @@ set(RGL_TEST_SOURCES
     test_mdi_direct_emu.cppm     # 债-140 §27 直派模拟（gfx1151 workaround，Mesa#16670）：三态裁决全表 + 保守上界网格 + 容量边界 + 组号→行号同源对账 + 空组早退 + 配置键
     test_ao_mode.cppm            # 2026-11-06 AO 双通道重构：ao.mode 两态键（缺块保默认 / 两值命中 / 未知值 fail-fast 点名 / "off" 也是未知值）+ aoModeSceneValue 线上编码（1/2、非 0、两值可分）+ 出厂默认 = ssao（四枚截图锚的地基）
     test_restir_di_stage2.cppm   # ReSTIR DI Stage 2：`rtgi.di` 默认/解析（显式 true / false / 缺块 / 空块，且不蕴含 restir/nrd）+ 容量契约 kDiLightMaxLights=16 / GpuLight stride=64 / 前向 kMaxLights=8 不动。**本刀无 shader 消费者** ⟹ 没有任何图像判据测得到它，这条是唯一机器判据
-    test_gi_source.cppm          # DDGI 移植 M1-A：rtgi.gi_source 两态键（缺块保默认 / 两值各自命中 / 非字符串=缺键 / 无扁平键双读 / 未知值 fail-fast 且点名两枚合法值 / "off" 也是未知值）+ 出厂默认 = sh9。**M1-A 本键零消费者** ⟹ 没有任何图像判据测得到它，这条是唯一的机器判据
-    test_ddgi_volume.cppm        # DDGI 移植 M1-A（**纯 CPU**，零设备）：八面体往返（±轴/对角/32 条 LCG 固定种子）+ 解析锚点（±Z 落中心/角点、(1,1,1)→(1/3,1/3)、缩放不变）+ 逐 texel 划分 + 体积参数手算（origin/spacing/probeCount/两类图集尺寸）+ 角探针 = AABB 八角 + 三线性（alpha 逐位、base+1 恒在体积内）+ 三条校验各自抛且点名（各配合法下界的反向半边）+ **非对称网格钉死 tile 铺法轴向**（出厂 16×8×16 转置测不出来）+ UV 永不跨进隔壁 tile（含 interior↔numTexels 的反向半边）
                                  # + ★M-1a（§19.5）尺寸/偏移算术：🔴 argsOffset 与 rowBase 同源 + 07089/07090 合一闭式边界 + 容量少 1 字节必红
     test_shader_mapping.cppm     # ★M-3T-a（§19.16）批 M mapping 过滤契约：🔴 无 task stage 不得判成解析失败（实踩：479 条误退全烘而终图逐位不变）+ task 声明进并集 + 三侧坏码流各触发 nullopt + 消费者侧条数与 running index 序
     test_shader_output_sig.cppm  # VUID-11148 判据面（2026-10-21 DGC execution set 修复）：fragment 输出签名只收 Output+Location + 声明序无关 + depth-only 空签名 + 坏码流哨兵 + 单/五输出必不同（合成 SPV，不读构建产物）

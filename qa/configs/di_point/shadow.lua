@@ -63,7 +63,7 @@ return {
     --           2026-11-07 它一度被改名 "rt-experimental" 并拒绝旧名，理由「实测把接触阴影加在
     --           **向阳侧**、且中景黑桩/路灯底座 0 命中，根因挂 TLAS/BLAS 几何」——**归因已推翻**：
     --           真根因 = `RtgiGridTuning::rtOrigin` 只在 rtgi.surface_probes_consume 门开时才赋值，
-    --           出厂态是零值哨兵 ⟹ scene data 的 ddgiShift 退化成渲染原点 ⟹ 射线原点偏一整枚
+    --           出厂态是零值哨兵 ⟹ scene data 的 rtgiGridShift 退化成渲染原点 ⟹ 射线原点偏一整枚
     --           RT 原点（用户机位 2 偏 2.4 m、旧机位偏 4.5 m）。修好后向阳侧暗块归零、旧机位
     --           从 0 命中变成命中正确实例（BLAS/TLAS 几何逐字段核对 1591/1591 通过）。
     --           ⟹ 本档是**有效档**，与 ss 的差别只剩画质边界与代价：rt 看得见屏幕外的遮挡体、

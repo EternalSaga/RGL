@@ -786,25 +786,17 @@ struct RtgiParamsBlock
     //    「GI 来源怎么选 + 在哪个空间查」的每帧量，同帧同生产者（fillRtgiParams）写入；
     //    新开区域 = 给同一族配置造第二个载体（先例裁决 → scene_data.cppm RTGI 区注释）。
     float4 surfaceParams;
-    // ── DDGI 采样面（M1-B，configs/runtime.lua `rtgi.gi_source`）──
-    // x = **GI 来源门**（0 = sh9 探针场 / 1 = DDGI 体积）：> 0.5 ⟹ `rtgiIrradiance` 改走
-    //   `ddgi_sample.slang`（读取面唯一 = 那里的 `ddgiVolumeReady`）。编码 0/1 而**不是** 1/2
-    //   （与上面 aoParams.x 相反）：这里「没写过」（0）与「sh9 档」是**同一个语义**——出厂默认
-    //   就是 sh9，零值即正确回落，不需要 aoParams.x 那种「区分未初始化」的偏移编码。
-    // yz = 采样偏移（沿法向 / 沿相机→表面），数值出处 = `ddgi_volume.cppm::kNormalBias`/
-    //   `kSurfaceBias`。w = 距离 slab（本段采样面未用，留给 M2 调参；写 0）。
-    float4 ddgiParams;
-    // 两张图集的 tile 铺法（texel 数）：x/y = 辐照度 tile 边长 / interior，z/w = 距离的。
-    // 🔴 为什么把 8/6/16/14 送进 scene data 而不是让 shader 自己 `GetDimensions / counts`：
-    //   后者是**在 shader 里再实现一遍铺法公式**（AGENTS 项目哲学第 1 条点名的正是这种
-    //   「算得出、看起来同源」的推导），而送四个数进来，shader 吃的是 CPU 那份命名常量本身。
-    float4 ddgiTexels;
+    // ── 布局占位（探针 GI 删除后保留的两个 vec4，offset 80/96）──
+    // 这两格已无消费者：留着是为了不改动 RtgiParamsBlock 的 144B 布局与其后各 scene data
+    // 区的基址（出厂逐位不变的构造性前提）。CPU 侧恒写 0，shader 侧不读。
+    float4 reservedGi0;
+    float4 reservedGi1;
     // xyz = **渲染原点 − RT 原点**（小偏移，double 域做差后收窄）：探针位置与 TLAS 住 RT 原点
     //   空间（烘焙那枚冻结原点），而 G-buffer 的 P 住渲染原点相对空间 ⟹ 查询点要平移。
     //   与上面 surfaceParams.yzw 是**同一个差**，但刻意不复用那三个分量：那三个的门是
     //   `surfaceConsume`（门关写 0 是它的既有契约，有单测钉），复用 = 让两扇互不相干的门
     //   共享一份字节。w = 0（未用）。
-    float4 ddgiShift;
+    float4 rtgiGridShift;
     // ── ReSTIR GI 的 final 口径门（2026-11-11 标准 BRDF final 那一刀加的，第 9 个 vec4）──
     // x = **ReSTIR final 出射 radiance 门**：1 ⟹ `rtgi_diffuse_full` 里装的是**出射 radiance**
     //   （`restir_resolve` 已经乘过 BRDF 与 visibility），消费者 `light.frag` / `transparent.frag`
@@ -813,8 +805,8 @@ struct RtgiParamsBlock
     //   `rtgi.slang::readRtgiFinalBrdf`。
     //   🔴 CPU 侧真值 = **图事实** `rtgiTraceDecorated && rtgi.restir`（不是配置意图
     //   `rtgi.restir` 单独一个）：装饰没落图而 shader 去按出射口径消费一张没人写的图 = 无声黑 GI，
-    //   与 `aoParams.z` / `ddgiParams.x` 是同一条既有纪律。
-    //   0 = 走旧的 `rtgiDiffuse`（探针 / DDGI / 对照臂 trace 三条路照旧，出厂逐位不变）。
+    //   与 `aoParams.z` 是同一条既有纪律。
+    //   0 = 走旧的 `rtgiDiffuse`（探针 / 对照臂 trace 两条路照旧，出厂逐位不变）。
     // y = **ReSTIR DI 点光源直出门**（图事实 `rtgiDiDecorated`，读取面唯一 =
     //   `rtgi.slang::readRtgiDiConsume`）：1 ⟹ light.frag 采 binding 57 的 `rtgi_di_out`
     //   并直接加（出射 radiance）；0 = 不读。zw = 保留（恒 0）。
@@ -822,7 +814,7 @@ struct RtgiParamsBlock
     //    复用 aoParams"看似矛盾，差别在门归谁）：aoParams 的四格是「AO/GI 如何组合」这一个配置面，
     //    而本位是「ReSTIR 这条 pass 的产物是什么量」—— 它由**图形态**决定，与 AO 档正交
     //    （ssao 档与 rtao 档下它都要能是 1）。复用 = 让两扇互不相干的门共享字节，
-    //    先例裁决同 ddgiShift 与 surfaceParams.yzw 那一对。
+    //    先例裁决同 rtgiGridShift 与 surfaceParams.yzw 那一对。
     // 🔴 加这一格 = `RtgiParamsBlock` 从 128B（8×vec4）长到 **144B**（9×vec4）⟹
     //    `kSceneDataRtgiBytes` / `kSceneDataBytes` 两处 static_assert 与 `tests/test_rtgi_params`
     //    的偏移镜像同步跟改（那是这条布局面的守卫）。
@@ -837,9 +829,9 @@ RtgiParamsBlock readRtgiParams()
     return rtgiParams;
 }
 
-/// 渲染相对点 → **RT 原点空间**（TLAS 实例矩阵与 DDGI 探针所在的那个冻结空间）。
+/// 渲染相对点 → **RT 原点空间**（TLAS 实例矩阵所在的那个冻结空间）。
 ///
-/// `ddgiShift.xyz = 渲染原点 − RT 原点`；G-buffer 位置、`worldFromDepth`、灯位置都在渲染
+/// `rtgiGridShift.xyz = 渲染原点 − RT 原点`；G-buffer 位置、`worldFromDepth`、灯位置都在渲染
 /// 相对空间，而 `TraceRayInline` 打的 TLAS 在 RT 原点空间 ⟹ **凡是拿渲染相对点当射线起点
 /// 的地方都必须过本函数**。不过的后果不是"略有偏差"：射线起点整体偏一个「当前渲染原点 −
 /// 启动机位」，静止机位下只差几厘米（看不出），相机一走，阴影/遮挡就整片跟着相机滑。
@@ -847,7 +839,7 @@ RtgiParamsBlock readRtgiParams()
 /// 🔴 只作用在**起点**上：方向量（`toLight` / 采样方向）平移不变，别顺手也加一遍。
 float3 sceneToRtSpace(float3 p)
 {
-    return p + readRtgiParams().ddgiShift.xyz;
+    return p + readRtgiParams().rtgiGridShift.xyz;
 }
 
 /// 走的是哪条 AO 通道：**1 = SSAO**（AO 乘 IBL 漫反射）、**2 = RTAO**（AO 乘 GI 间接漫反射）。

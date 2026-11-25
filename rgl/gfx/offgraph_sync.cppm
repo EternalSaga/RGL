@@ -149,7 +149,6 @@ export enum class RgSyncGate : uint8_t {
 	cullFanout,     ///< 且静态 DGC 流已建（`GpuCull::entryStreamsEnabled()`）——条件边挂自己的门
 	meshlet,        ///< 逐簇剔除本档要录（服务在场 **且** 有剔除项；两个半边都是门/输入，见下方注释）
 	tlasRefit,      ///< TLAS 逐帧 refit 在场（`Renderer::tlasRefit` 非空 = 门 `rtgi.dynamic_tlas` 开且已装配）
-	ddgi,           ///< DDGI 三条 compute pass 在场（compute 注册表里有 `ddgi_trace` 条目 = `rtgi.gi_source="ddgi"` 且已装配）
 	skinnedBlas,    ///< 骨骼动画 C1：动态 BLAS 服务在场（`Renderer::skinnedBlas` 非空 = 动画门开 && RTGI 门开 && dynamic_tlas）
 };
 
@@ -168,7 +167,7 @@ export enum class RgSyncGate : uint8_t {
  * 正确形态 = 四条边全挂父门 + else 侧无条件 `error` 日志点名根因：帧末读数此时是**症状**、
  * 那条日志是**根因**，两个都要出声，而不是让前者替后者消音。
  */
-export constexpr uint32_t kSyncGateCount = 10;
+export constexpr uint32_t kSyncGateCount = 9;
 
 /** 已登记的同步边（顺序 = 内部计数数组下标）。 */
 export enum class RgSyncEdgeId : uint8_t {
@@ -230,17 +229,6 @@ export enum class RgSyncEdgeId : uint8_t {
 	skinnedPosHostToBuild,     ///< ① host 直写蒙皮 positions → AS 构建读它（与 tlasInstancesHostToBuild 同型）
 	skinnedBlasScratchPrior,   ///< ② 跨帧 scratch / dst AS 复用（上一帧 UPDATE → 本帧 UPDATE）
 	skinnedBlasBuildToCompute, ///< ③ 本帧 UPDATE 写 BLAS → ray query / 后续 TLAS 构建读它
-	// —— 以下 1 条 = DDGI M3 启动期 probe relocation（`ddgi_relocate.cppm`）。
-	// 🔴 **全表唯一一条 `expectedPerFrame = 0` 的边**，理由是它的发射点不在帧里：启动期一次性
-	// dispatch 写探针表，逐帧的 trace/blend 读同一枚 heap 槽。帧末对账比的是「本帧实发 vs 本帧
-	// 应发」，而本条的实发发生在第一次 `beginFrame` 清零之前 ⟹ 应发只能是 0。
-	// ⚠ 它**不是**「不需要边」的豁免位（那张表的契约注释明令不许预留那种形状）：mask 由 usage
-	// 词表物化、发射点真发一条命令。但要说清它买到什么、没买到什么：真正的跨提交排序来自
-	// `submitCmdBufferAndWait`（fence + 同一枚队列），而帧末对账**看不见**这条边的发射
-	// （`test_compute_hazard.cppm` 文件头那条「测不到边是否真的发了」的限制在这里同样成立）。
-	// ⟹ 动态 relocation 落地时（已知债），本条要改成逐帧发射 + `expectedPerFrame = 1`，
-	//    那时它才真的有账。
-	ddgiProbeRelocateToTrace,  ///< 启动期 relocation 写探针表 → 逐帧 trace/blend 读同一枚 heap 槽
 	count,
 };
 

@@ -8,8 +8,11 @@ export module vk_renderer:offgraph_declare;
  * ## 这条缝按什么切（不是"offgraph 满了找一块搬"）
  * `vk_renderer:offgraph` = 各**图外客户**（IZB / EVSSM / FSR / 逐簇剔除 / TLAS 逐帧 refit）的
  * 录制编舞：它的失效形态是**画面错**（少一条 dispatch、barrier 挡错 mask）。本分区 = 那套
- * **护栏机制**在 Renderer 侧的胶水：申报名、申报表、门位规则、帧末两条对账（覆盖 = 工作项
- * 有没有在挂点录 / 发射 = barrier 有没有发够）。它的失效形态是**判据静默失效而画面全对**
+ * **护栏机制**在 Renderer 侧的胶水：引擎-owned 申报项（S4b-1 起只剩 meshlet_cull）、门位规则、
+ * 帧末两条对账（覆盖 = 工作项有没有在挂点录 / 发射 = barrier 有没有发够）。特性-owned 四项
+ * （izb_mask / evssm_moments / fsr_upscale 于 S4a，rtgi_tlas_refit 于 S4b-1）的申报已归位到
+ * `render_graph_features` 目录；五个申报名常量统一住 `offgraph_contract`。
+ * 它的失效形态是**判据静默失效而画面全对**
  * ——「在册却没有门位规则」那一行 error 就是为这一格准备的。两类东西对账方式不同、修复位置
  * 不同，混在一个文件里时"加一个图外客户"要同时改两件事，最容易漏的恰好是后者。
  *
@@ -18,8 +21,8 @@ export module vk_renderer:offgraph_declare;
  * 先例 = `rt_assembly:core`（共享内核分区，兄弟分区 import 它取自由函数）。
  *
  * ## 为什么是**接口**分区（`export module`）而不是实现分区
- * 两块内容被 `:offgraph` 反向消费：五个申报名常量（各客户的 `offGraphEnter` 调用点）与
- * `reportOffGraphViolation`（RT 退役、布局漂移等处的出声口径）。匿名 namespace 是 TU 内部
+ * `reportOffGraphViolation` 被 `:offgraph` 反向消费（RT 退役、布局漂移等处的出声口径）；
+ * 五个申报名常量已移到 `offgraph_contract`，两边 import 同一份。匿名 namespace 是 TU 内部
  * 链接，兄弟分区看不见 ⟹ 它们必须改挂 `namespace RGL` + `export`（module 链接），
  * 这正是 `rt_assembly:core` 文件头点名的那一步。
  */
@@ -37,18 +40,8 @@ import offgraph_sync;     // RgSyncGate / kSyncGateCount / 发射账对账
 
 namespace RGL {
 
-/**
- * 五个图外工作的**申报名**（批次 B1）。
- *
- * 申报表（`Renderer::offGraphWorkDecls`）与各 `offGraphEnter` 调用点共用这批常量：
- * 名字一旦两处各写一份字面量，拼错的那一份会退化成「未申报」运行期报错，
- * 而不是编译期或启动期发现。
- */
-export constexpr std::string_view kWorkMeshletCull = "meshlet_cull";
-export constexpr std::string_view kWorkIzbMask = "izb_mask";
-export constexpr std::string_view kWorkEvssmMoments = "evssm_moments";
-export constexpr std::string_view kWorkFsrUpscale = "fsr_upscale";
-export constexpr std::string_view kWorkTlasRefit = "rtgi_tlas_refit";
+// S4a：五个申报名已归位到 `offgraph_contract`（本分区 continue 从那里 import，见文件头）；
+// 这里不再定义第二份常量。特性目录与 Renderer 都从同一个模块取名字。
 
 /** 违规出声（A 档口径：只点名不改行为，交付路径命令流逐位不变）。 */
 export void reportOffGraphViolation(const Error& err) {
@@ -58,75 +51,24 @@ export void reportOffGraphViolation(const Error& err) {
 
 // ── 批次 B1：图外工作申报面接线（定案 → docs/compute_调研.md §6 D1；批次与判据 → §7）──
 
-std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls() {
+std::vector<RgOffGraphWorkDecl> Renderer::offGraphWorkDecls(
+	const std::vector<RgOffGraphWorkDecl>& featureWork) {
 	// 顺序 = 帧末门位数组的顺序（offGraphEndFrame），项数 = kOffGraphWorkCount（构造期核对）。
+	// S4b-1：引擎-owned 只剩 meshlet_cull（纳图要等 S4b-2/3 的 buffer-only compute + 显式
+	// dispatch 组数）；其余四项的申报与债-128 可缺席理由都归位到特性目录
+	// （render_graph_features_catalog）：izb_mask / evssm_moments / fsr_upscale 于 S4a，
+	// rtgi_tlas_refit 于 S4b-1。按目录序从 featureWork 追加；相位/门位/覆盖机制完全不动
+	// （仍按名字求值）。
 	// 锚点用 pass_vocabulary 的状态名常量，不用字面量：状态名一旦改名，这里跟着走，
 	// 而原先写在 C++ 里的字符串比较会静默失配（判据 = 启动期 throw，不是画面悄悄不对）。
-	// 🔴 三条 beforePass 全部标了 mayBeAbsent（债-128：申报集不随图形态缩小——无光照的自定义图
-	// 没有 drawLight "light"（内建 forward 图曾是其生产者，刀②.2 已删），blit 上屏的自定义图没有
-	// tonemap），meshlet_cull 挂帧首段恒可解析（且
-	// framePrologue + mayBeAbsent 被 build 拒）。容忍仍是**逐条显式**：每条自带理由与兜底
-	// （见各条注释），新申报默认必须命中 ⟹「state 改名 = 装配错」的启动期护栏对所有未标
-	// 项活着（单元红点 = tests 债-128 段 ④；扩到第四条的读数 → §7.21 M-d/M-e）。
-	return {
+	std::vector<RgOffGraphWorkDecl> decls{
 		RgOffGraphWorkDecl{
 			.name = std::string{kWorkMeshletCull},
 			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
 		},
-		RgOffGraphWorkDecl{
-			// RTGI 逐帧 refit TLAS（门 `rtgi.dynamic_tlas`）。锚点与 meshlet_cull **同为帧首段**：
-			// 它录的是一条 AS 构建命令，必须在 heap 已绑定之后、任何 render pass 之外（barrier 的
-			// eHost stage 不能在 pass 内），且必须早于消费它的 `rtgi_trace`（在 pass 循环里）。
-			// 不标 mayBeAbsent：帧首段恒可解析（标了会被 build 拒，见上面那段）。
-			.name = std::string{kWorkTlasRefit},
-			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkIzbMask},
-			// 债-128：自定义图可以没有 drawLight "light" ⟹ 锚点**可缺席**（= 本图不可调度）。
-			// 「izb 在无 light pass 的图上被静默打开」不会发生：gate_lint 门名 `izb` 的启动期 error
-			// 拦配置（配了却必然无效），izbPreFrame 的非 deferred 早退保证 izbShadow 恒空
-			// = 门恒关 = 帧末对账不响。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState},
-				.mayBeAbsent = true,
-			},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkEvssmMoments},
-			// 债-128：同 izb_mask（gate_lint 门名 `mode` 的 evssm 规则 + evssmPreFrame 的
-			// deferred 判据保证无 light pass 的图上 evssmShadow 恒空）。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kDeferredLightState},
-				.mayBeAbsent = true,
-			},
-		},
-		RgOffGraphWorkDecl{
-			.name = std::string{kWorkFsrUpscale},
-			// 债-128 第二刀：无 tonemap pass 的图（原 offscreen 内建图，2026-10-18 刀①已删，
-			// 该形态现仅自定义 blit 上屏图可写）⟹ FSR 在该图本无落点。**拿什么换了什么**：
-			// 换掉的 = 本条申报「锚点命中 0 = 启动期 throw」；换回的 = 该形态能起跑（带 tonemap
-			// pass 的图——如原 forward 图形态，其本体已随刀②.2 删除——该形态下本条**仍可调度**，
-			// 单测钉住）。残余风险（输入齐备却没有
-			// tonemap pass）不静默，三条兜底：
-			// ① kTonemapState 是编译期常量——状态名改名走编译，不是运行期静默改名；
-			// ② computeFsrUsable（main_scene）启动期 warn 点名原因位（velocityDecorated /
-			//    shader16 / 输入齐备），输入不齐 = 不构造 fsr = 门恒关（Renderer::initFsr
-			//    是同一判据的另一半，不一致即抛）；
-			// ③ 输入齐备**且**无 tonemap pass = 门开而无锚点 ⟹ 帧末对账每帧点名
-			//    「门开着却整帧没录 = 静默旁路」——响亮的位置从启动期挪到帧末，归因不变。
-			.anchor = RgOffGraphAnchor{
-				.kind = RgOffGraphAnchor::Kind::beforePass,
-				.passKind = RgPassKind::drawLight,
-				.passState = std::string{kTonemapState},
-				.mayBeAbsent = true,
-			},
-		},
 	};
+	decls.insert(decls.end(), featureWork.begin(), featureWork.end());
+	return decls;
 }
 
 void Renderer::offGraphEnter(std::string_view name) {
@@ -141,6 +83,8 @@ std::optional<bool> Renderer::offGraphGateActive(
 	if (name == kWorkMeshletCull)
 		return meshletCull != nullptr;
 	if (name == kWorkTlasRefit)
+		// S4b-1：申报归目录，门位规则仍在这里（名字同源，不写字面量）；tlasRefit 指针由
+		// 装配期 wireRtgiDynamicTlas 挂上，目录/resolver 只挡前置不满足的配置。
 		return tlasRefit != nullptr;
 	if (name == kWorkIzbMask)
 		return izbShadow != nullptr;
@@ -206,12 +150,6 @@ void Renderer::offGraphEndFrame(const FrameDrawList& list) {
 		// CPU 半边失败时 `recordTlasUpdate` 一条 barrier 都不发 ⟹ 这里读到 0 次 ⟹ 与那条 error
 		// 一起出声：日志是根因、这条对账是症状（口径同 RgSyncGate::meshlet 那条裁决）。
 		tlasRefit != nullptr,
-		// DDGI 的门 = 注册表里有 `ddgi_trace` 条目（**不另开一个 bool 成员**：那张表本身就是
-		// 「DDGI 三条 pass 在不在场」的唯一真相源，Renderer 构造期还拿它核对过图事实）。
-		// 本门位目前只服务一条 `expectedPerFrame = 0` 的边（启动期 relocation），所以它对帧末
-		// 读数的影响是恒真的；它真正生效的那天是动态/temporal relocation 把那条边改成逐帧发射
-		// （口径见 `RgSyncEdgeId::ddgiProbeRelocateToTrace` 的枚举注释）。
-		computeRegistry.contains(std::string{kDdgiTracePassName}),
 		// C1 动态 BLAS 的门 = 服务在场（启动期"动画门 ∧ RTGI 门 ∧ dynamic_tlas"三项合取后
 		// 真的建出动态 BLAS 才非空）。与 tlasRefit 分开判，避免"refit 开着但无蒙皮实例"时
 		// 帧末假阳性；CPU 半边失败时同帧 barrier 0 次 ⟹ 日志是根因、这条对账是症状。

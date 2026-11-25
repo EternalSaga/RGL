@@ -31,7 +31,7 @@ import rlstd;
 //
 // ## 搬移无损
 //
-// 逐字搬移（非注释行多重集差 0）：TAA / commit / rtgi / restir / nrd / ddgi / ssr / shadow 各族的
+// 逐字搬移（非注释行多重集差 0）：TAA / commit / rtgi / restir / nrd / ssr / shadow 各族的
 // inline constexpr 名字、格式、缩放、pass/state 名，以及它们自带的 static_assert 与文档注释。
 
 namespace RGL {
@@ -682,7 +682,7 @@ export inline constexpr std::string_view kRtgiSkyNeePassName = "rtgi_skynee";
 //
 // 🔴 **为什么是 storage image 而不是 structured buffer**：`render_graph_compute.cppm` 的
 // `precheckComputeOutputs` 要求图内每条 compute pass 至少写一张 image（"buffer-only production
-// is off-graph work"，`ddgi_relocate` 正因只写 buffer 而进不了图）。完整理由与三张图的对应关系
+// is off-graph work"，启动期探针重定位正因只写 buffer 而进不了图）。完整理由与三张图的对应关系
 // 逐字写在 `restir_gi.slang` 的「存储契约」段，这里不重述。
 //
 // 🔴 **门开时不再申报** `rtgi_signal` / `rtgi_accum` / `rtgi_accum2` / `rtgi_hist` / `rtgi_hist2`
@@ -881,59 +881,6 @@ export inline constexpr std::string_view kRestirSpatialPassName = "restir_spatia
 export inline constexpr float kRestirScale = kRtgiSignalScale;
 static_assert(isExactIntegerSignalTier(kRestirScale, kRtgiSignalDownscale),
 	"restir 三张图与 rtgi_signal 共用同一个整数倍换算（档位非 1/N ⟹ 上面的派生会静默换档）");
-
-// ── DDGI（docs/ddgi_plan.md §3/§4，M1-B）的附件 + pass 契约（单一真相源）──────────────────
-//
-// 与上面 `kRtgi*` 那族完全同列的消费方：装饰器 `decorateDdgiPasses`（图声明）、节点体
-// `DdgiTrace`/`DdgiBlendIrradiance`/`DdgiBlendDistance`（启动期 ensure + 烘槽）、
-// 执行器逐帧 `ensureOffscreenAttachments`（吃编译产物透传的位）。名字漂一处 =
-// 「图说写 A、描述符指 B」那类静默错。
-//
-// 🔴 **尺寸不在这里**：五张图的 extent 由 `rtgi.grid`（AABB/res）经 `ddgi_volume.cppm` 的
-// `makeDdgiVolumeDesc` 推出（出厂 16×8×16 ⟹ 射线数据 64×2048、辐照度 128×1024、距离 256×2048），
-// 是**运行期配置**而不是编译期常量。装饰器与节点体都从同一个 `DdgiVolumeDesc` 现取
-// （`ddgiRayDataTexels` / `irradianceAtlas` / `distanceAtlas`），所以尺寸不可能两处各算一份。
-// 格式与缩放才是本族常量的职责（缩放不适用：DDGI 的图集与世界网格分辨率无关）。
-
-/// 射线数据（trace 写、两条 blend 读）。🔴 为什么是图像而不是 `StructuredBuffer`：
-/// 渲染图对图内 compute pass 的预检要求「至少写一张图」（`precheckComputeOutputs`），
-/// 逐条理由与字节数不变的说明 → `ddgi_volume.cppm::ddgiRayDataTexels`。
-/// 格式必须是 32 位浮点：miss 哨兵 1e27 与背面命中的负 hitT 都要装得下（fp16 上限 65504）。
-export inline constexpr std::string_view kDdgiRayDataName = "ddgi_ray_data";
-export inline constexpr std::string_view kDdgiRayDataFormat = "rgba32_sfloat";
-/// 辐照度图集（blend_irradiance 写、light/transparent 采 binding 53）。RGBA16F **线性**
-/// ——docs/ddgi_plan.md §1 差异表：不做 gamma(5) 编码（本仓直接存线性值），省掉两个补偿常数。
-export inline constexpr std::string_view kDdgiIrradianceName = "ddgi_irradiance";
-export inline constexpr std::string_view kDdgiIrradianceFormat = "rgba16_sfloat";
-/// 距离图集（blend_distance 写、light/transparent 采 binding 54）。RG16F：R = mean、G = mean²，
-/// **存原始矩**（不存 mean/2，本仓口径；采样侧也就不乘 2）。
-export inline constexpr std::string_view kDdgiDistanceName = "ddgi_distance";
-/// 🔴 `rg16_sfloat` 是本刀**新开**的格式，挂号三处逐条过：
-///  ① `render_graph_formats` 词表（本名 → `vk::Format::eR16G16Sfloat`）；
-///  ② `frame_capture` 的 `captureBpp`：走 default 分支 = 4B/像素，与 RG16F 实际字节数**相同**，
-///     不需要新分支（那条规则的红线是「漏 1B 分支会把 staging 按 4B 算多」，这里不多不少）；
-///  ③ 截图落盘的通道转换器：`/readback` 按名点到的附件才走它，本图不在默认名单里，
-///     被显式点名时按 4B/通道的通用路径处理。
-export inline constexpr std::string_view kDdgiDistanceFormat = "rg16_sfloat";
-/// 两条历史附件（hysteresis 读上一帧）。为什么不用 UAV 自读、以及本机的
-/// `GENERAL_READ` 实测读数 → `ddgi_blend_irradiance.comp.slang` 文件头那条 🔴。
-/// 形态逐字照 `rtgi_hist`/`rtgi_hist2`：`history=true` + 不给 storage 档（写者是帧末 blit）。
-export inline constexpr std::string_view kDdgiIrradianceHistName = "ddgi_irradiance_hist";
-export inline constexpr std::string_view kDdgiDistanceHistName = "ddgi_distance_hist";
-/// 三条 compute pass 的 pass/state 名（state 名 = `ComputeRegistry` 条目名，词表 =
-/// `pass_vocabulary::kComputePassStates`）。
-export inline constexpr std::string_view kDdgiTracePassName = "ddgi_trace";
-export inline constexpr std::string_view kDdgiBlendIrradiancePassName = "ddgi_blend_irradiance";
-export inline constexpr std::string_view kDdgiBlendDistancePassName = "ddgi_blend_distance";
-/// 两条帧末提交 blit（irradiance→hist、distance→hist2）。blit 档无 state 名（同
-/// `kRtgiCommitPassName` 那条），放图末的理由也逐字相同：本帧所有对图集的读都先于提交。
-export inline constexpr std::string_view kDdgiCommitIrradiancePassName = "ddgi_commit_irradiance";
-export inline constexpr std::string_view kDdgiCommitDistancePassName = "ddgi_commit_distance";
-/// 门关（`gi_source = "sh9"`）时 binding 53/54 的 1×1 占位图名。恒绑定纪律与
-/// `kRtgiDiffuseFullFallbackName` 同一条：SPV 恒声明 ⟹ mapping 恒要合法描述符，
-/// 而门位 0 一次采样都不发（占位图不参与任何像素）。
-export inline constexpr std::string_view kDdgiIrradianceFallbackName = "ddgi_irradiance_fallback";
-export inline constexpr std::string_view kDdgiDistanceFallbackName = "ddgi_distance_fallback";
 
 /** apply pass 名（**沿用 15.1 的 "ssr"**——消费者链 / 日志 / smoke 判据吃的名字零改动；
  *  批 2 起判据锚的是能力段附件名 ssr_applied 与 pass 名，不再是启动日志文案）与 state 名同源。 */

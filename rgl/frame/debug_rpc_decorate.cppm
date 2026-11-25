@@ -84,7 +84,7 @@ export enum class DecorateGateKind {
 	picking,    ///< diagnostics.picking（highlight 与 picking 两个特征同门：装配共用一条门）
 	aaTaa,      ///< runtime.lua `aa == "taa"`（RuntimeConfig::aaWantsTaa）
 	velocity,   ///< runtime.lua velocityField（由 aa == "fsr" 派生，不再是独立键）
-	aaFsr,      ///< runtime.lua `aa == "fsr"`（ao_apply 的门 = FSR 门，见 decorateAoApplyOrThrow）
+	aaFsr,      ///< runtime.lua `aa == "fsr"`（ao_apply 的门 = FSR 门，见 planAoApply / ao_apply 特性）
 	ssrEnabled, ///< runtime.lua ssr.enabled
 	none,       ///< 无门：启动期无条件装饰（shadow 就是这一档）
 };

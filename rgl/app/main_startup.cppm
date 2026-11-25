@@ -121,7 +121,7 @@ std::optional<StartupConfigs> loadAllConfigs() {
 	setDiagnostics(*diagResult);
 	// 批 N6a（docs/shadow_routes_plan.md §3）建文件、**N6b 回灌**：configs/shadow.lua 的
 	// 阴影路线枚举（枚举 mode + 正交 izb）。setShadowConfig 之后 6 处消费点经
-	// shadowConfig() / shadowFormPlan() 读它；diagnostics 侧九个旧字段已删。
+	// shadowConfig() / activeShadowFormPlan() 读它；diagnostics 侧九个旧字段已删。
 	// 失败口径与其余配置一致 = 启动失败。
 	auto shadowResult = loadConfigChecked(loadShadowConfig(configPath("shadow.lua").c_str()));
 	if (!shadowResult)

@@ -1,0 +1,497 @@
+module render_graph_features:catalog;
+
+import render_graph_features;  // clang 不给 partition impl unit 隐式 import 主接口——必须显式
+import rlstd;
+import render_graph;      // deferredRenderGraphDesc + decorateShadowPass + kDepthName（base 名字与附件名现取）
+import pass_vocabulary;   // kTonemapState（aa.fsr 的图外消费者挂点 state）
+import runtime_config;    // RuntimeConfig / AaMode / AoMode / SsrTuning（节点参数默认值）
+import shadow_config;     // ShadowConfig / ShadowMode / ContactShadowMode / PointShadowMode
+import scene_config;      // SceneConfig（aa / ao 节点参数默认值，不抄数字）
+
+// S0 目录与配置映射：这两块是**数据**，与 resolver 的判定逻辑分开住（失效形态不同轴：
+// 这里错 = 目录/映射漂了；:impl 错 = 同一份数据解析出不同实现/哈希）。
+
+namespace RGL {
+
+namespace {
+
+/** base pass/附件名现取：deferred 图 + **无条件** shadow 装饰（不另抄一份名单）。 */
+void addBaseNames(RgFeatureCatalog& catalog) {
+	RgGraphDesc base = deferredRenderGraphDesc();
+	decorateShadowPass(base, 4096u);
+	for (const auto& pass : base.passes)
+		catalog.basePasses.push_back(pass.name);
+	for (const auto& att : base.attachments)
+		catalog.baseAttachments.push_back(att.name);
+}
+
+/** 艺术语义槽：项目文件只存这里的 choice，不存实现 id。 */
+void addIntentSlots(RgFeatureCatalog& catalog) {
+	catalog.intentSlots = {
+		RgIntentSlot{
+			.id = "shadow.quality",
+			.implementationSlot = "shadow.soft",
+			.choices = {
+				RgIntentChoice{.choice = "none", .implementations = {"shadow.none"}},
+				RgIntentChoice{.choice = "hard", .implementations = {"shadow.csm"}},
+				RgIntentChoice{.choice = "soft", .implementations = {"shadow.pcss"}},
+				RgIntentChoice{.choice = "very_soft", .implementations = {"shadow.evssm"}},
+			},
+			.defaultChoice = "hard",
+		},
+		RgIntentSlot{
+			.id = "aa",
+			.implementationSlot = "aa",
+			.choices = {
+				RgIntentChoice{.choice = "off", .implementations = {"aa.off"}},
+				RgIntentChoice{.choice = "aa", .implementations = {"aa.taa"}},
+				RgIntentChoice{.choice = "upscale", .implementations = {"aa.fsr"}},
+			},
+			.defaultChoice = "off",
+		},
+		RgIntentSlot{
+			.id = "ao",
+			.implementationSlot = "ao",
+			.choices = {
+				RgIntentChoice{.choice = "screen", .implementations = {"ao.ssao"}},
+				RgIntentChoice{.choice = "ray", .implementations = {"ao.rtao"}},
+			},
+			.defaultChoice = "screen",
+		},
+		RgIntentSlot{
+			.id = "gi",
+			.implementationSlot = "gi",
+			.choices = {
+				RgIntentChoice{.choice = "baked", .implementations = {"gi.baked"}},
+				RgIntentChoice{.choice = "realtime", .implementations = {"gi.realtime"}},
+			},
+			.defaultChoice = "baked",
+		},
+		RgIntentSlot{
+			.id = "contact_shadow",
+			.implementationSlot = "contact_shadow",
+			.choices = {
+				RgIntentChoice{.choice = "off", .implementations = {"contact_shadow.off"}},
+				RgIntentChoice{.choice = "screen", .implementations = {"contact_shadow.ss"}},
+				RgIntentChoice{.choice = "ray", .implementations = {"contact_shadow.rt"}},
+			},
+			.defaultChoice = "off",
+		},
+		RgIntentSlot{
+			.id = "point_shadows",
+			.implementationSlot = "point_shadows",
+			.choices = {
+				RgIntentChoice{.choice = "off", .implementations = {"point_shadows.off"}},
+				RgIntentChoice{.choice = "ray", .implementations = {"point_shadows.rt"}},
+			},
+			.defaultChoice = "off",
+		},
+	};
+}
+
+/** 技术实现组：组内互斥，恰好一个替代项。 */
+void addImplementationSlots(RgFeatureCatalog& catalog) {
+	catalog.implementationSlots = {
+		RgImplementationSlot{.id = "shadow.soft",
+			.alternatives = {"shadow.none", "shadow.csm", "shadow.pcss", "shadow.evssm"},
+			.defaultAlternative = "shadow.csm"},
+		RgImplementationSlot{.id = "aa",
+			.alternatives = {"aa.off", "aa.taa", "aa.fsr"}, .defaultAlternative = "aa.off"},
+		RgImplementationSlot{.id = "ao",
+			.alternatives = {"ao.ssao", "ao.rtao"}, .defaultAlternative = "ao.ssao"},
+		RgImplementationSlot{.id = "gi",
+			.alternatives = {"gi.baked", "gi.realtime"}, .defaultAlternative = "gi.baked"},
+		RgImplementationSlot{.id = "contact_shadow",
+			.alternatives = {"contact_shadow.off", "contact_shadow.ss", "contact_shadow.rt"},
+			.defaultAlternative = "contact_shadow.off"},
+		RgImplementationSlot{.id = "point_shadows",
+			.alternatives = {"point_shadows.off", "point_shadows.rt"},
+			.defaultAlternative = "point_shadows.off"},
+	};
+}
+
+// ── shadow.soft：行为性档，shadow pass 由 base 无条件持有；四档只改 SPV / 零 draw ──
+/** shadow.soft 的四档实现。 */
+void addShadowImplementations(RgFeatureCatalog& catalog) {
+	// S3d：四档都带 `shadowMode`（装配变体，plan/ops 不消费）。EVSSM 是 shader 变体，
+	// 没有设备能力门；旧 `evssmShadow` 幽灵键已删，否则 very_soft 在这台机器上恒 unavailable。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.none",
+		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::hot,
+		.structural = false, .shadowMode = ShadowMode::none});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.csm",
+		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::hot,
+		.structural = false, .shadowMode = ShadowMode::csm});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.pcss",
+		.implementationSlot = "shadow.soft", .switchCost = RgSwitchCost::graph,
+		.structural = false, .shadowMode = ShadowMode::pcss});
+	// S4a：EVSSM 矩图是图外工作（drawLight "light" 之前，可缺席）；锚点照抄 Renderer 旧表。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.evssm",
+		.implementationSlot = "shadow.soft", .executionMode = RgExecutionMode::offGraphWork,
+		.switchCost = RgSwitchCost::device, .structural = false,
+		.shadowMode = ShadowMode::evssm,
+		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkEvssmMoments},
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
+				.passKind = RgPassKind::drawLight,
+				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}}});
+}
+
+/** aa 三档：off / 自研 TAA / FSR 外部上采样。 */
+void addAaImplementations(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.off",
+		.implementationSlot = "aa", .switchCost = RgSwitchCost::graph});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.taa",
+		.implementationSlot = "aa", .switchCost = RgSwitchCost::graph,
+		.after = {"ssr", "velocity", "velocity_skinned"},
+		.providesPasses = {"taa", "taa_commit"},
+		.providesAttachments = {"taa_out", "taa_hist"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "aa.fsr",
+		.implementationSlot = "aa", .executionMode = RgExecutionMode::external,
+		.switchCost = RgSwitchCost::device,
+		.requiresCapabilities = {RgCapabilityKey::fsrUpscaler},
+		.requiresFeatures = {"velocity"},
+		// S2c / 债-213：FSR 在图外读 depth + 锚点 pass 的色输入。以前这条 depth→SRO 靠
+		// velocity_skinned 顺手给 tonemap 加边，关掉 object_motion 就复现债-213；现在由声明驱动。
+		.externalConsumers = {RgExternalConsumer{
+			.name = "fsr_upscale",
+			.anchorKind = RgPassKind::drawLight,
+			.anchorState = std::string{kTonemapState},
+			.reads = {RgExternalRead{.attachment = std::string{kDepthName}}},
+			.readAnchorColorInput = true,
+		}},
+		// S4a：FSR 的图外 compute 申报（锚点照抄 Renderer 旧表，mayBeAbsent 保留债-128 理由）。
+		// 与上面 S2c 的 externalConsumers 是两条独立边：那条管图像布局转换，这条管工作项位置。
+		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkFsrUpscale},
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
+				.passKind = RgPassKind::drawLight, .passState = std::string{kTonemapState},
+				.mayBeAbsent = true}}},
+	});
+}
+
+// ── ao：base 持 ao pass；rtao 是它的通道身份替换（不新增 pass） ──
+// ── gi：两条**最终 GI 路径**共用 rtgi_bake（共享 provider，不属于替代项） ──
+/** ao 两档 + gi 两档。 */
+void addAoGiImplementations(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.ssao",
+		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
+		.structural = false});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "ao.rtao",
+		.implementationSlot = "ao", .switchCost = RgSwitchCost::device,
+		.structural = false,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"rtao"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.baked",
+		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph,
+		.structural = false, .requiresCapabilities = {RgCapabilityKey::rtgiBake}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "gi.realtime",
+		.implementationSlot = "gi", .switchCost = RgSwitchCost::graph, .legacy = true,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
+		.providesPassPrefixes = {"rtgi_", "restir_"},
+		.providesAttachmentPrefixes = {"rtgi_", "restir_"}});
+}
+
+/** contact_shadow / point_shadows：各一条全屏 pass + 一张可见度附件。 */
+void addShadowVisibilityImplementations(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "contact_shadow.off",
+		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::hot});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "contact_shadow.ss",
+		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::graph,
+		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "contact_shadow.rt",
+		.implementationSlot = "contact_shadow", .switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"contact_shadow"}, .providesAttachments = {"contact_shadow"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.off",
+		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::hot});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "point_shadows.rt",
+		.implementationSlot = "point_shadows", .switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure},
+		.providesPasses = {"point_shadow"}, .providesAttachments = {"point_shadow"}});
+}
+
+/** 正交特性（不进组，独立开关）。 */
+void addOrthogonalImplementations(RgFeatureCatalog& catalog) {
+	catalog.implementations.push_back(RgImplementationDesc{.id = "ssr",
+		.switchCost = RgSwitchCost::graph, .providesPasses = {"ssr_trace", "ssr"},
+		.providesAttachments = {"ssr_trace", "ssr_applied"}});
+	// S3c：velocity 必须排在 gi.realtime 之后——`rtgi_nrd_pack` 读 velocity，而 trace 的
+	// nrd_pack 插在 light 之前、velocity 插在成片消费者之前；反过来先插 velocity，nrd_pack
+	// 就会读到一个「未来才写」的附件（编译期不报、画面对不上）。ssr 仍是原链上的前驱。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "velocity",
+		.switchCost = RgSwitchCost::graph, .after = {"ssr", "gi.realtime"},
+		.providesPasses = {"velocity"}, .providesAttachments = {"velocity"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "velocity_skinned",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"velocity"},
+		.after = {"velocity"}, .providesPasses = {"velocity_skinned"}});
+	// FSR 的 AO 施加点（aa=fsr 时把 AO 乘进成片，tonemap 不再自己乘）：一条 pass + 一张附件。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "ao_apply",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"aa.fsr"},
+		.after = {"ssr", "velocity", "velocity_skinned"},
+		.providesPasses = {"ao_apply"},
+		.providesAttachments = {"ao_applied"}});
+	// IZB 是光空间硬影 mask 的 SPV 变体 + 图外 compute（不改图形态，只换 light 条目）。
+	// S4a：IZB mask 的图外 compute 申报（锚点照抄 Renderer 旧表，mayBeAbsent 保留债-128 理由）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "shadow.izb",
+		.executionMode = RgExecutionMode::offGraphWork,
+		.switchCost = RgSwitchCost::device, .structural = false,
+		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkIzbMask},
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::beforePass,
+				.passKind = RgPassKind::drawLight,
+				.passState = std::string{kDeferredLightState}, .mayBeAbsent = true}}}});
+	// GI 烘焙是 `gi` 两个替代项的**共享 provider**：启动期一次性，不是替代项。
+	// 这里登记它是为了让面板能显示“bake 在不在场”；它不参与组切换（reload 档、不可编辑）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.bake",
+		.executionMode = RgExecutionMode::startupBake,
+		.switchCost = RgSwitchCost::reload, .structural = false,
+		.runtimeEditable = false});
+	// S3c：DI 蕴含**烘焙**（初始可见性射线要 TLAS），由 `rtgiBake` 能力承载；它**不**蕴含
+	// `gi.realtime`（`qa/configs/di_point` 就是 realtime=false + di=true 的合法档）。
+	// `after = {gi.realtime}` 只管落图次序，不是前置：两条链可独立生效。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.di",
+		.switchCost = RgSwitchCost::graph,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
+		.after = {"gi.realtime"},
+		.providesPassPrefixes = {"rtgi_di_"},
+		.providesAttachmentPrefixes = {"rtgi_di_"}});
+	// S4b-1：TLAS 逐帧 refit 的帧首段申报归位（旧表由 Renderer 硬编码）。它蕴含 rtgi.enabled
+	// （rtgiBake 能力）与 rtgi.realtime（gi.realtime 前置）：前置不满足现在由 resolver /
+	// compileFeatures 结构化拒绝；装配期 `wireRtgiDynamicTlas` 仍做设备/装配事实的硬失败，
+	// 两者职责不同（前者挡配置，后者挡设备）。装配期挂 `tlasRefit` 指针，运行期不换。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.dynamic_tlas",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.requiresCapabilities = {RgCapabilityKey::rayTracing,
+			RgCapabilityKey::accelerationStructure, RgCapabilityKey::rtgiBake},
+		.requiresFeatures = {"gi.realtime"},
+		.offGraphWork = {RgOffGraphWorkDecl{.name = std::string{kWorkTlasRefit},
+			.anchor = RgOffGraphAnchor{.kind = RgOffGraphAnchor::Kind::framePrologue}}}});
+	// 五个 RTGI trace 分支门是**正交特性**（无 plan、无 provides）：它们不改申报归属，只进
+	// `RgPlanInput::activeFeatures` 供 `planRtgiTrace` 读。S3c 起 requiresFeatures 由
+	// `computeFeatureActivation` 的前置闭包真正裁决，非法组合在 resolver/compileFeatures 拒绝。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.restir_spatial",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_shape",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"rtgi.restir"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.nrd_split_tail",
+		.switchCost = RgSwitchCost::graph,
+		.requiresFeatures = {"rtgi.restir", "rtgi.nrd_shape"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "rtgi.sky_nee",
+		.switchCost = RgSwitchCost::graph, .requiresFeatures = {"gi.realtime"}});
+	// S1b：两枚诊断特性。picking 迁到 plan/ops（main 原位 adopt，理由见 §4.18）；highlight
+	// 只把 pass 申报进目录让报告/provenance 认识它，apply 仍走 planHighlightDecoration
+	// （动态撤回要 RgStoreOpPatch::originalStoreOp，通用 plan/ops 会丢掉那个原值）。
+	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.picking",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.providesPasses = {"picking"}, .providesAttachments = {"object_id"}});
+	catalog.implementations.push_back(RgImplementationDesc{.id = "diagnostics.highlight",
+		.switchCost = RgSwitchCost::graph, .runtimeEditable = false,
+		.providesPasses = {"highlight"}});
+}
+
+/**
+ * S1b 节点参数 schema 第一版：只收有真实配置来源的节点。
+ * 默认值从配置结构体的默认实例读（不抄数字：抄一次漂一次）；GI 有跨参数约束、
+ * tonemap 没有 base-node 存储，两族等后续刀再做。
+ */
+void addNodeParamSchemas(RgFeatureCatalog& catalog) {
+	const ShadowConfig shadowDefaults;
+	const SceneConfig sceneDefaults;
+	const RuntimeConfig runtimeDefaults;
+	const auto numeric = [](std::string name, RgParamType type, double min, double max,
+			double value, bool bounded, std::string unit, RgParamEffect effect) {
+		return RgParamDesc{.name = std::move(name), .type = type, .minValue = min,
+			.maxValue = max, .defaultValue = value, .effect = effect,
+			.unit = std::move(unit), .bounded = bounded};
+	};
+	const auto boolean = [](std::string name, bool value, RgParamEffect effect) {
+		return RgParamDesc{.name = std::move(name), .type = RgParamType::boolean,
+			.effect = effect, .defaultBoolean = value};
+	};
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "shadow.quality",
+		.slot = "shadow.quality",
+		.params = {
+			numeric("soft.sun_degrees", RgParamType::floating, 0.0, 5.0,
+				shadowDefaults.pcss.sunDegrees, true, "°", RgParamEffect::reload),
+			numeric("soft.search_radius", RgParamType::floating, 1.0, 64.0,
+				shadowDefaults.pcss.searchRadius, true, "atlas texels", RgParamEffect::reload),
+			numeric("soft.max_penumbra", RgParamType::floating, 1.0, 64.0,
+				shadowDefaults.pcss.maxPenumbra, true, "atlas texels", RgParamEffect::reload),
+			numeric("soft.min_footprint_texels", RgParamType::floating, 0.0, 64.0,
+				shadowDefaults.pcss.minFootprintTexels, true, "atlas texels",
+				RgParamEffect::reload),
+			numeric("izb.grid", RgParamType::integer, 64.0, 2048.0,
+				static_cast<double>(shadowDefaults.izbGrid), true, "cells",
+				RgParamEffect::reload)},
+		.effect = RgParamEffect::reload});
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "aa", .slot = "aa",
+		.params = {
+			numeric("temporal.feedback", RgParamType::floating, 0.0, 0.0,
+				sceneDefaults.taaFeedback, false, "", RgParamEffect::hot),
+			numeric("temporal.jitter_scale", RgParamType::floating, 0.0, 0.0,
+				sceneDefaults.taaJitterScale, false, "", RgParamEffect::hot),
+			boolean("temporal.base_space", sceneDefaults.taaBaseSpace, RgParamEffect::hot),
+			boolean("temporal.reprojection", sceneDefaults.taaReprojection, RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "ao", .slot = "ao",
+		.params = {numeric("strength", RgParamType::floating, 0.0, 0.0,
+			sceneDefaults.aoStrength, false, "", RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+
+	// ssr 是正交实现（没有语义槽）：按实现 id 存进 RgFeatureState.params。
+	catalog.nodeParams.push_back(RgNodeParamSchema{.node = "ssr", .slot = "",
+		.params = {
+			numeric("max_distance_radii", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.maxDistanceRadii, false, "scene radii", RgParamEffect::hot),
+			numeric("thickness_px", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.thicknessPx, false, "px", RgParamEffect::hot),
+			numeric("bias_px", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.biasPx, false, "px", RgParamEffect::hot),
+			numeric("blur_scale", RgParamType::floating, 0.0, 0.0,
+				runtimeDefaults.ssr.blurScale, false, "px", RgParamEffect::hot)},
+		.effect = RgParamEffect::hot});
+}
+
+}  // namespace
+
+/** 内建 deferred 预设的 S0 目录（声明与契约见主接口）。 */
+RgFeatureCatalog builtinFeatureCatalog() {
+	RgFeatureCatalog catalog;
+	catalog.basePreset = "builtin.deferred";
+	addBaseNames(catalog);
+	addIntentSlots(catalog);
+	addImplementationSlots(catalog);
+	addShadowImplementations(catalog);
+	addAaImplementations(catalog);
+	addAoGiImplementations(catalog);
+	addShadowVisibilityImplementations(catalog);
+	addOrthogonalImplementations(catalog);
+	addNodeParamSchemas(catalog);
+	return catalog;
+}
+
+/** 图外工作申报的收集（声明/契约见主接口）：目录序、不按 active 过滤。 */
+std::vector<RgOffGraphWorkDecl> offGraphWorkDecls(const RgFeatureCatalog& catalog) {
+	std::vector<RgOffGraphWorkDecl> out;
+	for (const auto& impl : catalog.implementations)
+		for (const auto& work : impl.offGraphWork)
+			out.push_back(work);
+	return out;
+}
+
+/** 配置枚举 → 语义档的映射（声明与契约见主接口）。 */
+RgGraphState builtinIntent(const RuntimeConfig& runtime, const ShadowConfig& shadow,
+	bool diagnosticsPicking) {
+	RgGraphState state;
+	state.preset = "builtin.deferred";
+	auto intent = [&](std::string slot, std::string choice) {
+		state.intent.push_back(
+			RgIntentSlotState{.slot = std::move(slot), .choice = std::move(choice)});
+	};
+	auto feature = [&](std::string id, bool enabled) {
+		state.orthogonal.push_back(RgFeatureState{.id = std::move(id), .enabled = enabled});
+	};
+
+	switch (shadow.mode) {
+		case ShadowMode::none: intent("shadow.quality", "none"); break;
+		case ShadowMode::csm: intent("shadow.quality", "hard"); break;
+		case ShadowMode::pcss: intent("shadow.quality", "soft"); break;
+		case ShadowMode::evssm: intent("shadow.quality", "very_soft"); break;
+	}
+	switch (runtime.aa) {
+		case AaMode::off: intent("aa", "off"); break;
+		case AaMode::taa: intent("aa", "aa"); break;
+		case AaMode::fsr: intent("aa", "upscale"); break;
+	}
+	switch (runtime.aoMode) {
+		case AoMode::ssao: intent("ao", "screen"); break;
+		case AoMode::rtao: intent("ao", "ray"); break;
+	}
+	intent("gi", runtime.rtgiRealtime ? "realtime" : "baked");
+	switch (shadow.contactShadow) {
+		case ContactShadowMode::off: intent("contact_shadow", "off"); break;
+		case ContactShadowMode::screenSpace: intent("contact_shadow", "screen"); break;
+		case ContactShadowMode::rayTraced: intent("contact_shadow", "ray"); break;
+	}
+	switch (shadow.pointShadows) {
+		case PointShadowMode::off: intent("point_shadows", "off"); break;
+		case PointShadowMode::rt: intent("point_shadows", "ray"); break;
+	}
+
+	feature("ssr", runtime.ssrEnabled);
+	feature("velocity", runtime.velocityField);
+	feature("velocity_skinned", runtime.velocityObjectMotion);
+	feature("ao_apply", runtime.aaWantsFsr());
+	feature("shadow.izb", shadow.izb);
+	feature("rtgi.bake", runtime.rtgiEnabled);
+	feature("rtgi.di", runtime.rtgiDi);
+	feature("rtgi.dynamic_tlas", runtime.rtgiDynamicTlas);  // S4b-1：正交开关同族映射
+	// S3a：五个分支门进正交状态（无 plan，只作 `planRtgiTrace` 的输入）。
+	feature("rtgi.restir", runtime.rtgiRestir);
+	feature("rtgi.restir_spatial", runtime.rtgiRestirSpatial);
+	feature("rtgi.nrd_shape", runtime.rtgiNrdShape);
+	feature("rtgi.nrd_split_tail", runtime.rtgiNrdSplitTail);
+	feature("rtgi.sky_nee", runtime.rtgiSkyNee);
+	// S1b：诊断开关不是艺术意图（进程级注入、不落盘），但图内归属/报告需要两枚正交项在 state
+	// 里，所以无论开关真假都追加；highlight 也跟着 picking 同门（两者今天共用 diagnostics.picking）。
+	feature("diagnostics.picking", diagnosticsPicking);
+	feature("diagnostics.highlight", diagnosticsPicking);
+	return state;
+}
+
+/** 切换代价档名字（声明与契约见主接口）。 */
+std::string_view switchCostName(RgSwitchCost cost) {
+	switch (cost) {
+		case RgSwitchCost::hot: return "hot";
+		case RgSwitchCost::graph: return "graph";
+		case RgSwitchCost::device: return "device";
+		case RgSwitchCost::reload: return "reload";
+	}
+	return "?";
+}
+
+/** 拒绝码名字（声明与契约见主接口）。 */
+std::string_view refusalCodeName(RgRefusalCode code) {
+	switch (code) {
+		case RgRefusalCode::none: return "none";
+		case RgRefusalCode::unknownSlot: return "unknown-slot";
+		case RgRefusalCode::unknownChoice: return "unknown-choice";
+		case RgRefusalCode::unknownFeature: return "unknown-feature";
+		case RgRefusalCode::capabilityMissing: return "capability-missing";
+		case RgRefusalCode::missingFeature: return "missing-feature";
+		case RgRefusalCode::invalidEdit: return "invalid-edit";
+		case RgRefusalCode::overrideRejected: return "override-rejected";
+		case RgRefusalCode::notRuntimeEditable: return "not-runtime-editable";
+		case RgRefusalCode::missingAnchor: return "missing-anchor";
+		case RgRefusalCode::ambiguousAnchor: return "ambiguous-anchor";
+		case RgRefusalCode::missingRole: return "missing-role";
+		case RgRefusalCode::nameCollision: return "name-collision";
+		case RgRefusalCode::orderConflict: return "order-conflict";
+		case RgRefusalCode::providesMismatch: return "provides-mismatch";
+		case RgRefusalCode::featureNotActive: return "feature-not-active";
+		case RgRefusalCode::legacyNotPlanned: return "legacy-not-planned";
+		case RgRefusalCode::unknownParam: return "unknown-param";
+		case RgRefusalCode::count: return "count";
+	}
+	return "?";
+}
+
+/** 特性状态名字（声明与契约见主接口）。 */
+std::string_view featureStatusName(RgFeatureStatus status) {
+	switch (status) {
+		case RgFeatureStatus::active: return "active";
+		case RgFeatureStatus::inactive: return "inactive";
+		case RgFeatureStatus::unavailable: return "unavailable";
+		case RgFeatureStatus::unknown: return "unknown";
+	}
+	return "?";
+}
+
+}  // namespace RGL

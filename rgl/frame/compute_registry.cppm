@@ -43,8 +43,9 @@ namespace RGL {
  * compute pass 的**节点体**（模块实现并注册；执行器在 pass 循环的 compute 分支调用）。
  *
  * 实现方契约：`record` 内只准绑自己的 shader object / push / 描述符并发 dispatch；
- * `groups` 是执行器按 `RgPassPlan::computeSizeSource` 的 extent 与 `computeWorkgroup`
- * 算好的逐轴组数（口径 = `computeDispatchGroups`，实现方**不要**再算一遍）。
+ * `groups` 是执行器算好的逐轴组数（旧档按 `RgPassPlan::computeSizeSource` 的 extent 与
+ * `computeWorkgroup`，口径 = `computeDispatchGroups`；S4b-2 显式档直接取
+ * `RgPassPlan::computeGroups`），实现方**不要**再算一遍。
  */
 export class ComputePassBody {
 public:
@@ -55,8 +56,10 @@ public:
 	 * @param cmd     本帧命令缓冲（录制期）
 	 * @param pass    编译 pass 计划（name/state/barriers 只读；实现方按 name/state 归因日志）
 	 * @param groups  逐轴 dispatch 组数 {x, y, z}（执行器现算，见类头契约）
-	 * @param sizeExtent   dispatch 尺寸来源附件**本帧**的 extent（= 执行器算 groups 的那一份；
-	 *                     窗口 resize 后每帧都会变，节点体**不许**缓存启动期的尺寸）
+	 * @param sizeExtent   旧档 = dispatch 尺寸来源附件**本帧**的 extent（= 执行器算 groups
+	 *                     的那一份；窗口 resize 后每帧都会变，节点体**不许**缓存启动期的尺寸）。
+	 *                     S4b-2 显式档 = renderExtent，**不是** dispatch 来源；节点体在该档
+	 *                     不得拿它算组数（组数已由执行器从 compile-time groups 给出）。
 	 * @param renderExtent 本帧渲染网格（全分辨率；半→全纹素换算/uv 归一化的基准，同样逐帧变）
 	 */
 	virtual void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,

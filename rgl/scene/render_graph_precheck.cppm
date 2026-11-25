@@ -1,0 +1,159 @@
+module;
+#include <fmt/format.h>
+export module render_graph:precheck;
+
+import render_graph;  // clang 不给 partition 单元隐式 import 主接口——必须显式
+import rlstd;
+import rlvk;
+import vkerror;
+import :usage;  // isWriteUsage（drawMesh 的写角色白名单）
+import :compute;  // precheckComputePass（compute 档预检，已先一步拆出）
+
+// pass 声明的**合法性预检**（S2c 外部消费者边界布局开工前置；2026-11-25）。
+//
+// ## 为什么这是一条缝（判据 = 职责边界，不是文件余量）
+//
+// 本分区只回答「这一条 pass **申报**合不合法」：输入只有 `RgPassDesc` + 与 pass 无关的
+// usage 角色谓词，输出只有一个 Error。它**不碰游标、不产 barrier、不产 beginRendering
+// 条目、不写编译图**——那四件事都是 `:impl` 的「布局链推导主循环」，失效形态也不同轴：
+//   ① 本分区漏判 = 坏图被放行到执行器深处（VVL 或静默错）；
+//   ② 主循环错 = 全图 barrier / 布局链错（每条边都错）。
+// 与此前 `:compute` 的拆法同型（那里是「compute 这一档的申报合法性」），只不过这里收的是
+// drawMesh / drawLight / blit 三档的公共预检。
+//
+// ## 触发点
+//
+// 本刀要往 `:impl` 加 S2c 的「外部消费者锚点解析 + 布局注入」（约 +85 代码行），
+// 而 `:impl` 实测 **478/500** 代码行贴线（读数是本次 `tools/checks/main.py --only style`
+// 现算，不是缓存）。按职责拆，不压行数、不找空位。
+//
+// ## 纯搬移说明
+//
+// 下面四个函数的函数体与注释逐字搬自 `:impl`（`rgError` 同名同形，落在自己的匿名命名空间，
+// 与 `:impl` 的那一份互不可见）；唯一文本差异是 `precheckPass` 定义前多一个 `export`，
+// 让兄弟分区能调到它。非注释行多重集差 = 那一个 `export` 前缀。
+
+namespace RGL {
+
+namespace {
+
+/** 统一错误构造：ErrorCode::RenderGraphInvalid + message（与 :impl 的 rgError 同口径）。 */
+Error rgError(std::string message) {
+	return Error{ErrorCode::RenderGraphInvalid, std::move(message)};
+}
+
+/**
+ * pass 输入侧的 usage 白名单（drawMesh 与 drawLight 两档**同一条**规则：只准采样读或
+ * storage 读）。批次 B2-3 给两边各加了一个 `|| storageRead`，加完两处的认知复杂度都过线；
+ * 抽成共享函数既降复杂度，也堵住"以后只改一边"的漂移面（两个 pass 形态的输入规则本来
+ * 就是同一句话，写两遍才是问题）。
+ * @param pass  所属 pass（错误信息用）
+ * @param kindLabel 错误信息里的 pass 形态名（"draw" / "light"，逐字沿用原两条文案）
+ * @return 失败带 Error（首个非法输入）
+ */
+std::expected<void, Error> precheckReadUsages(
+	const RgPassDesc& pass, std::string_view kindLabel) {
+	for (const auto& a : pass.inputs)
+		if (a.usage != RgUsage::sampleRead && a.usage != RgUsage::storageRead)
+			return std::unexpected(rgError(fmt::format(
+				"render_graph: {} pass '{}' input '{}' must be sampleRead or storageRead",
+				kindLabel, pass.name, a.attachment)));
+	return {};
+}
+
+/** drawMesh pass 预检：state/drawSource 必填、至少一个写附件（color 或 depth）、depthWrite ≤1、读只 sampleRead、写只渲染类。 */
+std::expected<void, Error> precheckDrawPass(const RgPassDesc& pass) {
+	if (pass.state.empty() || pass.drawSource.empty())
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: draw pass '{}' requires non-empty state and drawSource", pass.name)));
+	const bool hasColor = std::ranges::any_of(
+		pass.outputs, [](const auto& a) { return a.usage == RgUsage::colorWrite; });
+	uint32_t depthWrites = 0;
+	for (const auto& a : pass.outputs)
+		if (a.usage == RgUsage::depthWrite) ++depthWrites;
+	// 原规则是"必须有 colorWrite"，把 **depth-only pass 整个挡在门外**（阴影深度 pass
+	// 只写深度、不写色，批 11.2 硬阻塞 B1，见 git:docs/archive/phase11_plan.md §10.1）。放宽为
+	// "至少一个写附件"，并保留对偶校验：一个写都没有 = 空 pass，没有可渲染对象，
+	// 让它在这里报错而不是到 GPU 上静默跑一趟 begin/endRendering。
+	if (!hasColor && depthWrites == 0)
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: draw pass '{}' has no write output (need colorWrite or depthWrite)",
+			pass.name)));
+	if (depthWrites > 1)
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: draw pass '{}' has {} depthWrite outputs (max 1)", pass.name,
+			depthWrites)));
+	if (auto r = precheckReadUsages(pass, "draw"); !r)
+		return std::unexpected(std::move(r).error());
+	for (const auto& a : pass.outputs)
+		if (!isWriteUsage(a.usage))
+			return std::unexpected(rgError(fmt::format(
+				"render_graph: draw pass '{}' output '{}' must be a write usage", pass.name,
+				a.attachment)));
+	if (std::ranges::any_of(pass.outputs,
+		    [](const auto& a) { return a.usage == RgUsage::transferWrite; }))
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: draw pass '{}' cannot declare transferWrite outputs (blit pass only)",
+			pass.name)));
+	return {};
+}
+
+/** drawLight pass 预检（Phase 8 ①泛化：state ∈ kFullscreenPassStates）：恰一 colorWrite、无 depth、读只 sampleRead。 */
+std::expected<void, Error> precheckFullscreenPass(const RgPassDesc& pass) {
+	if (pass.state.empty())
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: light pass '{}' requires non-empty state", pass.name)));
+	uint32_t colorWrites = 0, depthWrites = 0;
+	for (const auto& a : pass.outputs) {
+		if (a.usage == RgUsage::colorWrite)
+			++colorWrites;
+		else if (a.usage == RgUsage::depthWrite)
+			++depthWrites;
+		else if (a.usage == RgUsage::storageWrite)
+			;  // buffer 附件的写（批次 B2-3）：不占 color/depth 名额，"恰一 colorWrite"那条判据
+			   // 因此仍然只数真正的颜色附件——storageWrite 混进来不会把它挤掉
+		else
+			return std::unexpected(rgError(fmt::format(
+				"render_graph: light pass '{}' output '{}' must be colorWrite", pass.name,
+				a.attachment)));
+	}
+	if (colorWrites != 1)
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: light pass '{}' must have exactly one colorWrite output (got {})",
+			pass.name, colorWrites)));
+	if (depthWrites != 0)
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: light pass '{}' must have no depth output", pass.name)));
+	return precheckReadUsages(pass, "light");
+}
+
+}  // namespace
+
+/**
+ * ② 逐 pass 预检分派。🔴 **穷尽 switch、不写 default**（AGENTS 红线四「让错的东西编不过」）：
+ * 加一个 RgPassKind 而这里没回答「它怎么预检」= 编译不过。此前 blit 是隐式兜底档（if 链的
+ * else），compute pass 档一加进去，兜底就会把 compute 当 blit 拒——正是"新档静默走错链"
+ * 的形态，随本次改造一并拆掉。
+ */
+export std::expected<void, Error> precheckPass(const RgPassDesc& pass, uint32_t passIdx) {
+	if (pass.name.empty())
+		return std::unexpected(rgError(fmt::format(
+			"render_graph: pass #{} has empty name", passIdx)));
+	switch (pass.kind) {
+		case RgPassKind::drawMesh: return precheckDrawPass(pass);
+		case RgPassKind::drawLight: return precheckFullscreenPass(pass);
+		// compute 预检本体住兄弟分区 :compute（拆分区理由与三条规则逐条见该文件头）
+		case RgPassKind::compute: return precheckComputePass(pass);
+		case RgPassKind::blit:
+			if (pass.outputs.size() != 1 || pass.inputs.size() != 1
+			    || pass.outputs[0].usage != RgUsage::transferWrite
+			    || pass.inputs[0].usage != RgUsage::transferRead)
+				return std::unexpected(rgError(fmt::format(
+					"render_graph: blit pass '{}' must have exactly one transferWrite output and "
+					"one transferRead input", pass.name)));
+			return {};
+	}
+	return {};  // 不可达（穷尽），消 -Wreturn-type
+}
+
+}  // namespace RGL
