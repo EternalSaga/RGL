@@ -581,13 +581,14 @@ std::expected<void, Error> compileOnePass(uint32_t passIdx, const RgGraphDesc& d
 	plan.drawSource = pass.drawSource;
 	plan.viewport = pass.viewport;  // Phase 11 批 11.2：图集分块子矩形（默认全零 = 跟随）
 	if (pass.kind == RgPassKind::compute) {
-		// compute 声明块透传（第一刀）：workgroup 原样带进编译产物；sizeFrom 解析成 slot。
-		// 解析**不会**在这里失败：precheckComputePass 已要求 sizeFrom 命中本 pass 的一个
-		// storageImageWrite 输出，而该输出若不在附件表里，planPassUses 的
-		// "references unknown attachment" 先一步拒（本行在其后跑）。
+		// compute 声明块透传（第一刀）：档位 + workgroup 原样带进编译产物；sizeFrom 解析成 slot。
+		// 解析**不会**在这里失败：imageExtent 档的 precheckComputePass 已要求 sizeFrom 命中本
+		// pass 的一个 storageImageWrite 输出，而该输出若不在附件表里，planPassUses 的
+		// "references unknown attachment" 先一步拒（本行在其后跑）；其余两档 sizeFrom 必空
+		// ⟹ resolve("") = kRgNoAttachment。
+		plan.computeDispatch = pass.compute.dispatch;  // 显式档位透传，执行器按它三分支
 		plan.computeWorkgroup = pass.compute.workgroup;
 		plan.computeSizeSource = ctx.resolve(pass.compute.sizeFrom);
-		// S4b-2：显式组数原样透传；显式档 sizeFrom 为空 ⟹ resolve("") = kRgNoAttachment。
 		plan.computeGroups = pass.compute.groups;
 	}
 	// 🔴 必须在 planPassUses **之前**：外部消费者先把 lastUse 推进到 sampleRead，锚点 pass

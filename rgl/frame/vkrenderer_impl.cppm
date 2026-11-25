@@ -37,6 +37,7 @@ import lights_types_generated;
 import material_types_generated;  // DrawArgs（GPU culling 对账经 objectIndex 映射 CPU draw）
 import features;
 import render_graph;
+import compute_registry;  // S4b-3a：bodyOwnsDispatchFor（构造期 bodyOwned 契约核对的单一判据）
 import offgraph_contract;  // S4a：RgOffGraphWorkDecl（Renderer 构造参数）
 import dynamic_render_graph;  // B2-4③′：DynamicRenderGraph / carryOverPerSlot（recompileGraphIfNeeded）
 
@@ -139,17 +140,59 @@ void validateRenderGraphForExecutor(const RGL::CompiledRenderGraph& graph) {
 }
 
 /**
+ * 构造期 / 安全点重编译共用的「图与条目错配」消息（按 kind 穷尽分派、无 default）。
+ * 两处前缀不同（Renderer / dynamic graph），用参数区分；旧两档正文逐字不动，新增 bodyOwned
+ * 档消息点名 state 与 ownsDispatch() 契约。
+ */
+std::string Renderer::entryGapMessage(const GraphEntryGap& gap, bool recompile) {
+	switch (gap.kind) {
+	case GraphEntryGapKind::drawLightEntry:
+		return recompile
+			? fmt::format("dynamic graph: 新图含 drawLight pass (state '{}') 但管线表无对应条目",
+				gap.state)
+			: fmt::format(
+				"Renderer: render graph has drawLight pass (state '{}') but no matching "
+				"pipeline entry (main must build it: addLightEntry / addAoEntry / "
+				"addTonemapEntry, per state)", gap.state);
+	case GraphEntryGapKind::computeEntry:
+		return recompile
+			? fmt::format("dynamic graph: 新图含 compute pass (state '{}') 但 compute 注册表无对应条目",
+				gap.state)
+			: fmt::format(
+				"Renderer: render graph has compute pass (state '{}') but no matching entry "
+				"in the compute registry (the owning module must register a ComputePassBody "
+				"under that state name before Renderer construction — see rgl/"
+				"compute_registry.cppm)", gap.state);
+	case GraphEntryGapKind::bodyOwnedDispatch:
+		return recompile
+			? fmt::format("dynamic graph: 新图含 bodyOwned compute pass (state '{}') 但注册 body "
+				"未声明 ownsDispatch()==true", gap.state)
+			: fmt::format(
+				"Renderer: compute pass (state '{}') is bodyOwned but its registered "
+				"ComputePassBody does not override ownsDispatch()==true (graph/body contract "
+				"mismatch — the body must own its dispatch and buffer/AS barriers)", gap.state);
+	}
+	return {};  // 不可达（穷尽），消 -Wreturn-type
+}
+
+/**
  * findMissingGraphEntry 定义（接口注释见 vkrenderer.cppm）：drawLight 查
- * fullscreenPipelineIdx（构造期从 ShaderRegistry 按词表名取齐），compute 查
- * ComputeRegistry。返回**首条**缺口即停（报错现场点名一条就够归因）。
+ * fullscreenPipelineIdx（构造期从 ShaderRegistry 按词表名取齐），compute 查 ComputeRegistry
+ * 并核档位能力（bodyOwned 的 body 必须 ownsDispatch()==true，与执行器共用 bodyOwnsDispatchFor）。
+ * 返回**首条**缺口即停（报错现场点名一条就够归因）。
  */
 std::optional<Renderer::GraphEntryGap> Renderer::findMissingGraphEntry(
 	const std::vector<RgPassPlan>& passes) const {
 	for (const auto& p : passes) {
 		if (p.kind == RgPassKind::drawLight && !fullscreenPipelineIdx.contains(p.state))
-			return GraphEntryGap{.compute = false, .state = p.state};
-		if (p.kind == RgPassKind::compute && !computeRegistry.contains(p.state))
-			return GraphEntryGap{.compute = true, .state = p.state};
+			return GraphEntryGap{.kind = GraphEntryGapKind::drawLightEntry, .state = p.state};
+		if (p.kind == RgPassKind::compute) {
+			auto* body = computeRegistry.find(p.state);
+			if (body == nullptr)
+				return GraphEntryGap{.kind = GraphEntryGapKind::computeEntry, .state = p.state};
+			if (!bodyOwnsDispatchFor(p, *body))
+				return GraphEntryGap{.kind = GraphEntryGapKind::bodyOwnedDispatch, .state = p.state};
+		}
 	}
 	return std::nullopt;
 }
@@ -253,23 +296,13 @@ Renderer::Renderer(RGL::DeviceContext& vkDevice, RGL::Swapchain& vkSwapchain, RG
 		for (const auto name : kFullscreenPassStates)
 			if (auto idx = shaderRegistry.pipelineIndex(name))
 				fullscreenPipelineIdx.emplace(std::string{name}, *idx);
-		// 图里有 pass 而条目缺席 = 装配错（drawLight 缺管线条目 / compute 缺 ComputeEntry，
-		// 判据函数同款口径：「图与模块的错配没有『运行期才知道』的理由」）。出厂图无 compute
-		// pass ⟹ compute 半边恒空转 = 逐位不变；rtgi_trace 的 ComputeEntry 随下一刀落地，
-		// 在那之前用它 = 这里 throw 点名 state（pass_vocabulary 词表注释同口径）。
+		// 图里有 pass 而条目缺席 / 能力不匹配 = 装配错（drawLight 缺管线条目 / compute 缺
+		// ComputeEntry / bodyOwned 的 body 不 own dispatch）——判据函数同款口径：「图与模块
+		// 的错配没有『运行期才知道』的理由」。出厂图无 compute pass ⟹ compute 半边恒空转
+		// = 逐位不变；rtgi_trace 的 ComputeEntry 随下一刀落地，在那之前用它 = 这里 throw
+		// 点名 state（pass_vocabulary 词表注释同口径）。
 		if (auto gap = findMissingGraphEntry(this->renderGraph.passes); gap)
-			throw std::runtime_error(gap->compute
-				? fmt::format(
-					"Renderer: render graph has compute pass (state '{}') but no matching entry "
-					"in the compute registry (the owning module must register a ComputePassBody "
-					"under that state name before Renderer construction — see rgl/"
-					"compute_registry.cppm)",
-					gap->state)
-				: fmt::format(
-					"Renderer: render graph has drawLight pass (state '{}') but no matching "
-					"pipeline entry (main must build it: addLightEntry / addAoEntry / "
-					"addTonemapEntry, per state)",
-					gap->state));  // 原三元式只认 light/tonemap 两名，ao 缺条目会误报 Tonemap
+			throw std::runtime_error(entryGapMessage(*gap, false));
 		// D 批（债-35 ②）：裸指针门必须在 createSceneStaging **之前**立好——staging ring 的分配
 		// 读这枚指针。非空 ⟺ 装配层已在 velocity.object_motion 门开时领了历史 buffer 的槽。
 		velocityHistory = velocityObjectMotion ? &vkResources : nullptr;
@@ -337,15 +370,12 @@ void Renderer::recompileGraphIfNeeded() {
 		reportRecompileFailure(schedule.error());
 		return;
 	}
-	// ④ 条目在场核对（与 ctor 同判据函数：drawLight 缺管线条目 / compute 缺 ComputeEntry，
-	// 新图引入任一缺口都是装配错——**不许**换出一张「有节点没节点体」的新图，旧图原样、
-	// 脏位保留下帧重试）。
+	// ④ 条目在场 / 能力核对（与 ctor 同判据函数：drawLight 缺管线条目 / compute 缺 ComputeEntry /
+	// bodyOwned 的 body 不 own dispatch；新图引入任一缺口都是装配错——**不许**换出一张
+	// 「有节点没节点体 / 节点体接不住 dispatch」的新图，旧图原样、脏位保留下帧重试）。
 	if (auto gap = findMissingGraphEntry(fresh->passes); gap) {
-		reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid, gap->compute
-			? fmt::format("dynamic graph: 新图含 compute pass (state '{}') 但 compute 注册表无对应条目",
-				gap->state)
-			: fmt::format("dynamic graph: 新图含 drawLight pass (state '{}') 但管线表无对应条目",
-				gap->state)});
+		reportRecompileFailure(Error{ErrorCode::RenderGraphInvalid,
+			entryGapMessage(*gap, true)});
 		return;
 	}
 	// —— 从这里起不再有任何可失败步骤：换图 + 按名结转 + 换相位表 ——

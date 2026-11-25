@@ -16,8 +16,12 @@ module;
  *  4. dispatch 尺寸 = 「sizeFrom 附件自己的 extent 逐轴 ceil ÷ workgroup，任何轴至少 1」，
  *     口径唯一落点 = `computeDispatchGroups`（执行器与单测吃同一个闭式）。
  *  5.（S4b-2）`RgComputeDesc::groups` 三轴全 >0 = 显式档（sizeFrom 必须空、可只写 buffer），
- *     全 0 = 旧档（逐字不变），部分 0 = 两个来源混用、编译期拒；显式档经 `RgPassPlan::
- *     computeGroups` 原样透传，执行器不再按 extent 算组数。
+ *     部分 0 = 两个来源混用、编译期拒；显式档经 `RgPassPlan::computeGroups` 原样透传。
+ *  6.（S4b-3a）档位是显式字段 `RgComputeDesc::dispatch`（imageExtent / explicitGroups /
+ *     bodyOwned），**不从 sizeFrom/groups 反推**——缺 sizeFrom 在默认 imageExtent 档仍是编译期
+ *     拒绝（组 3 恢复的拒绝用例钉着它）。bodyOwned：至少一条输出即可（buffer-only 合法），
+ *     plan 的 computeDispatch 原样透传，组数由节点体决定且其 ownsDispatch() 必须为 true；
+ *     执行器每次 record 前经 `setFrameContext` 注入本帧 FrameDrawList。
  *
  * ## 期望值出处（不抄实现返回值）
  *
@@ -62,6 +66,14 @@ module;
  *       （两个 dispatch 来源同时说话，执行器只读其中一个）。
  *  M17. `compileOnePass` 删 `plan.computeGroups = pass.compute.groups` → 组 3.2 的
  *       两条正例在「computeGroups 三轴透传」处红（显式组数在编译器与执行器之间丢失）。
+ *  M18. `checkComputeHasOutput` 让 bodyOwned 跳过「至少一条输出」→ 组 3.3③ 无输出用例红
+ *       （零输出的 compute pass 被放行 = 图里挂了个不写任何东西的节点）。
+ *  M19. `dispatchMode` 改回按 sizeFrom/groups 反推（不读显式档位）→ 组 3 恢复的
+ *       「imageExtent 缺 sizeFrom」拒绝红（同一字段形状被误判成 bodyOwned 放行）。
+ *  M20. `checkImageExtentFields` 删「sizeFrom 必填」→ 同 M19 的红，恢复用例就是这枚
+ *       阳性锚点（判据退化的直接靶子）。
+ *  M21. `bodyOwnsDispatchFor` 改成恒 true（吞掉 ownsDispatch 检查）→ 组 4.5 的 false
+ *       负例红（bodyOwned 交给不 own dispatch 的旧节点体 = 静默 dispatch 0 组）。
  *
  * 🔴 **本文件测不到的**：执行器 dispatch 分支的端到端（recordComputePass → ComputeEntry
  * 真录命令）——本刀不接生产 pass、无真 shader，判据 = `just gates` 门开冒烟逐位不变 +
@@ -83,6 +95,7 @@ import render_graph;
 import render_graph_config;  // loadRenderGraphConfig（Lua 词表那组的入口）
 import pass_vocabulary;      // kComputePassStates 与 StateKit 词表的**分表**判据
 import compute_registry;     // ComputeRegistry（fake body 的 add/find/重名拒绝）
+import frame_draw_list;      // S4b-3a：fake body 验证 setFrameContext 收到本帧 FrameDrawList
 import vkerror;
 
 namespace RGL {
@@ -177,6 +190,27 @@ public:
 	uint32_t calls = 0;
 };
 
+/**
+ * 记录帧上下文注入的假 body（S4b-3a）：只断言「收到哪一份 FrameDrawList、收了几次」，
+ * 不碰 Vulkan。`record` 沿用 FakeBody 的空实现——执行器每次 record 前注入这一条是契约。
+ */
+class ContextAwareBody final : public ComputePassBody {
+public:
+	// 这枚 fake 模拟 bodyOwned 节点体：接手 dispatch，必须显式声明 ownsDispatch()==true。
+	bool ownsDispatch() const override { return true; }
+	void setFrameContext(const FrameDrawList& list) override {
+		seen = &list;  // 引用只在本次 record 有效；这里只存指针供同帧断言，不跨帧持有
+		++contextCalls;
+	}
+	void record(vk::raii::CommandBuffer&, const RgPassPlan&,
+		const std::array<uint32_t, 3>&, vk::Extent2D, vk::Extent2D) override {
+		++calls;
+	}
+	const FrameDrawList* seen = nullptr;
+	uint32_t contextCalls = 0;
+	uint32_t calls = 0;
+};
+
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -225,15 +259,17 @@ TEST_CASE("compute pass：输出转 eGeneral/Compute、不产 colors/depth/blitT
 	CHECK_MESSAGE(!plan->blitTarget.has_value(),
 		"compute 输出被误记成 blitTarget（planBeginRenderingEntry 的兜底 else 没收窄）");
 
-	// dispatch 透传：workgroup 原样、sizeSource 指向 sizeFrom 解析出的 slot（= rt，下标 2）。
+	// dispatch 透传：档位显式、workgroup 原样、sizeSource 指向 sizeFrom 解析出的 slot（= rt，下标 2）。
+	CHECK(plan->computeDispatch == RgComputeDispatch::imageExtent);
 	CHECK(plan->computeWorkgroup == (std::array<uint32_t, 3>{8u, 8u, 1u}));
 	CHECK(rtSlot == 2u);
 	CHECK(g->attachments[rtSlot].name == "rt");
 
 	// 非 compute pass 的 compute 字段恒默认值（透传不是全局赋值；执行器按 kind 分派，
-	// 默认值让"读错档"是显式的 0/kRgNoAttachment 而不是别的 pass 的真值）。
+	// 默认值让"读错档"是显式的默认档/kRgNoAttachment 而不是别的 pass 的真值）。
 	const auto* geo = passNamed(*g, "geometry");
 	REQUIRE(geo != nullptr);
+	CHECK(geo->computeDispatch == RgComputeDispatch::imageExtent);
 	CHECK(geo->computeWorkgroup == (std::array<uint32_t, 3>{0u, 0u, 0u}));
 	CHECK(geo->computeSizeSource == kRgNoAttachment);
 }
@@ -298,7 +334,9 @@ TEST_CASE("computeDispatchGroups：逐轴 ceil、z 按 1 层、任何轴至少 1
 // 组 3：拒绝面（每条消息点名 pass + 附件/字段 + 期望；逐条与"合法形态"成对）
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWrite 输出 / 带 draws / workgroup 0 / 缺 state / 缺 size_from") {
+// ⑧「缺 size_from」在 S4b-3a 显式档位下**恢复**为编译期拒绝（imageExtent 档必填）；
+// 同一字段形状改成 bodyOwned 档即放行——这对正/反用例证明判据读的是显式档位而非字段推断。
+TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWrite 输出 / 带 draws / workgroup 0 / 缺 state / imageExtent 缺 size_from") {
 	// 阳性锚点（本组的一半价值）：基准图**必须**编译得过，否则下面的红可能只是"compute
 	// 档整个编不过"。
 	CHECK_MESSAGE(compileRenderGraph(computeGraph()).has_value(),
@@ -367,12 +405,18 @@ TEST_CASE("compute 预检拒绝面：无图像写 / sizeFrom 不命中 / colorWr
 		CHECK(msg.find("compute pass 'rtgi' requires non-empty state") != std::string::npos);
 	}
 
-	// ⑧ size_from 缺（图不猜 dispatch 尺寸）。
+	// ⑧（判据退化阳性锚，M19/M20 的靶子）：imageExtent 档缺 sizeFrom → 必须拒（原消息逐字）。
+	// 正/反对偶：同一份图只把档位改成 bodyOwned 就必须放行——证明档位是承重字段。
 	{
 		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::imageExtent;
 		d.passes[1].compute.sizeFrom = "";
 		const auto msg = errOfBuild(d);
 		CHECK(msg.find("needs compute.size_from") != std::string::npos);
+
+		auto owned = d;
+		owned.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+		CHECK_MESSAGE(compileRenderGraph(owned).has_value(), errOfBuild(owned).c_str());
 	}
 
 	// ⑨ 输入侧非法 usage（transferRead 对 compute pass 无意义——blit 两端才用它）。
@@ -452,6 +496,7 @@ TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；s
 	auto explicitBuf = computeGraph();
 	explicitBuf.attachments.push_back(
 		RgAttachmentDesc{.name = buf, .kind = RgAttachmentKind::buffer});
+	explicitBuf.passes[1].compute.dispatch = RgComputeDispatch::explicitGroups;
 	explicitBuf.passes[1].compute.groups = groups;
 	explicitBuf.passes[1].compute.sizeFrom.clear();
 	explicitBuf.passes[1].outputs = {RgPassAttachment{.attachment = buf,
@@ -461,6 +506,7 @@ TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；s
 	REQUIRE_MESSAGE(gb.has_value(), errOfBuild(explicitBuf).c_str());
 	const auto* plan = passNamed(*gb, "rtgi");
 	REQUIRE(plan != nullptr);
+	CHECK(plan->computeDispatch == RgComputeDispatch::explicitGroups);
 	CHECK(plan->computeGroups == groups);
 	CHECK(plan->computeSizeSource == kRgNoAttachment);
 	// 🔴 显式档不产生图像 barrier：buffer 档 usage 无布局（plan-only 护栏在 planBarrier），
@@ -472,17 +518,20 @@ TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；s
 	REQUIRE_MESSAGE(gl.has_value(), errOfBuild(legacy).c_str());
 	const auto* legacyPlan = passNamed(*gl, "rtgi");
 	REQUIRE(legacyPlan != nullptr);
+	CHECK(legacyPlan->computeDispatch == RgComputeDispatch::imageExtent);
 	CHECK(legacyPlan->computeGroups == (std::array<uint32_t, 3>{0u, 0u, 0u}));
 	CHECK(legacyPlan->computeSizeSource != kRgNoAttachment);
 
 	// ② 正例：显式组数 + 图像输出（sizeFrom 空也合法，不要求它命中本 pass 的图像写）。
 	auto explicitImg = computeGraph();
+	explicitImg.passes[1].compute.dispatch = RgComputeDispatch::explicitGroups;
 	explicitImg.passes[1].compute.groups = groups;
 	explicitImg.passes[1].compute.sizeFrom.clear();
 	const auto gi = compileRenderGraph(explicitImg);
 	REQUIRE_MESSAGE(gi.has_value(), errOfBuild(explicitImg).c_str());
 	const auto* imgPlan = passNamed(*gi, "rtgi");
 	REQUIRE(imgPlan != nullptr);
+	CHECK(imgPlan->computeDispatch == RgComputeDispatch::explicitGroups);
 	CHECK(imgPlan->computeGroups == groups);
 	CHECK(imgPlan->computeSizeSource == kRgNoAttachment);
 	// 图像写仍产 barrier（显式档只换组数来源，不换布局链；判据口径复用组 1）。
@@ -491,6 +540,7 @@ TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；s
 	// ③ 拒绝（变异 M16 的靶子）：显式组数 + sizeFrom 非空 = 两个来源同时说话。
 	{
 		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::explicitGroups;
 		d.passes[1].compute.groups = groups;
 		const auto msg = errOfBuild(d);
 		CHECK(msg.find("two dispatch sources cannot be mixed") != std::string::npos);
@@ -502,10 +552,101 @@ TEST_CASE("compute 显式组数档：buffer-only 与图像输出均可编译；s
 		                      std::array<uint32_t, 3>{1u, 0u, 1u},
 		                      std::array<uint32_t, 3>{1u, 1u, 0u}}) {
 		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::explicitGroups;
 		d.passes[1].compute.groups = bad;
 		const auto msg = errOfBuild(d);
 		CHECK_MESSAGE(msg.find("compute.groups must be all 0 or all >0") != std::string::npos,
 			msg.c_str());
+	}
+
+	// ⑤ 拒绝（档位-字段不匹配）：声明 explicitGroups 却 groups 全 0（且 sizeFrom 已清空）。
+	{
+		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::explicitGroups;
+		d.passes[1].compute.sizeFrom.clear();
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("dispatch=explicitGroups requires compute.groups all >0")
+			!= std::string::npos);
+	}
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 3.3：S4b-3a bodyOwned 档 —— 显式档位，sizeFrom 空 + groups 全 0，组数归节点体
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("compute bodyOwned 档：buffer-only 与图像输出均可编译、plan 透传档位；无输出/带 groups/带 sizeFrom/workgroup 0 被拒") {
+	const std::string buf = "rtmpCompBodyBuf";
+	registerBufferAttachment(buf, [] { return vk::DeviceSize{64}; });
+
+	// ① 正例：显式 bodyOwned + 只写 buffer，sizeFrom 空、groups 全 0。
+	// 同一形态在默认 imageExtent 档必须红（组 3⑧，判据退化阳性锚）；bodyOwned 是为 meshlet_cull 铺路。
+	auto bodyBuf = computeGraph();
+	bodyBuf.attachments.push_back(
+		RgAttachmentDesc{.name = buf, .kind = RgAttachmentKind::buffer});
+	bodyBuf.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+	bodyBuf.passes[1].compute.sizeFrom.clear();
+	bodyBuf.passes[1].outputs = {RgPassAttachment{.attachment = buf,
+		.usage = RgUsage::storageWrite}};
+	bodyBuf.passes[1].inputs.clear();  // 无图像读写 ⟹ 本 pass 不产生任何图像 barrier
+	const auto gbuf = compileRenderGraph(bodyBuf);
+	REQUIRE_MESSAGE(gbuf.has_value(), errOfBuild(bodyBuf).c_str());
+	const auto* plan = passNamed(*gbuf, "rtgi");
+	REQUIRE(plan != nullptr);
+	// 🔴 档位显式透传（不加字段推断）：plan 的 computeDispatch 就是 bodyOwned。
+	CHECK(plan->computeDispatch == RgComputeDispatch::bodyOwned);
+	CHECK(plan->computeGroups == (std::array<uint32_t, 3>{0u, 0u, 0u}));
+	CHECK(plan->computeSizeSource == kRgNoAttachment);
+	CHECK(plan->barriers.empty());
+
+	// ② 正例：显式 bodyOwned + 图像输出。图像 barrier 仍由图发（只换组数来源，不换布局链）。
+	auto bodyImg = computeGraph();
+	bodyImg.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+	bodyImg.passes[1].compute.sizeFrom.clear();
+	const auto gimg = compileRenderGraph(bodyImg);
+	REQUIRE_MESSAGE(gimg.has_value(), errOfBuild(bodyImg).c_str());
+	const auto* imgPlan = passNamed(*gimg, "rtgi");
+	REQUIRE(imgPlan != nullptr);
+	CHECK(imgPlan->computeDispatch == RgComputeDispatch::bodyOwned);
+	CHECK(imgPlan->computeGroups == (std::array<uint32_t, 3>{0u, 0u, 0u}));
+	CHECK(imgPlan->computeSizeSource == kRgNoAttachment);
+	CHECK(barrierAt(*imgPlan, 2u) != nullptr);
+
+	// ③ 拒绝（变异 M18 的靶子）：bodyOwned 至少要一条输出。
+	{
+		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+		d.passes[1].compute.sizeFrom.clear();
+		d.passes[1].outputs.clear();
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("is bodyOwned (no size_from and no groups) but has no output")
+			!= std::string::npos);
+	}
+
+	// ④ 拒绝（档位-字段不匹配）：bodyOwned 带显式 groups。
+	{
+		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+		d.passes[1].compute.sizeFrom.clear();
+		d.passes[1].compute.groups = {1u, 2u, 3u};
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("dispatch=bodyOwned requires compute.groups all 0") != std::string::npos);
+	}
+
+	// ⑤ 拒绝（档位-字段不匹配）：bodyOwned 带 sizeFrom（图不该存 dispatch 尺寸来源）。
+	{
+		auto d = computeGraph();
+		d.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("dispatch=bodyOwned requires size_from empty") != std::string::npos);
+	}
+
+	// ⑥ 拒绝：bodyOwned 仍查 workgroup 三轴 ≥1（schema 一致性，bodyOwned 不消费但要合法）。
+	{
+		auto d = computeGraph({8u, 0u, 1u});
+		d.passes[1].compute.dispatch = RgComputeDispatch::bodyOwned;
+		d.passes[1].compute.sizeFrom.clear();
+		const auto msg = errOfBuild(d);
+		CHECK(msg.find("compute pass 'rtgi' workgroup axis 1 is 0") != std::string::npos);
 	}
 }
 
@@ -593,6 +734,47 @@ TEST_CASE("ComputeRegistry：add/find/contains 成对；重名与 null body 拒�
 	// null body = 装配错（登记一个"有名字没有身体"的条目 = 录制期 nullptr 解引用）。
 	CHECK_THROWS_AS(registry.add(nullptr, "rtgi_null"), std::invalid_argument);
 	CHECK_FALSE(registry.contains("rtgi_null"));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 组 4.5：ComputePassBody 的帧上下文注入 + ownsDispatch 契约（S4b-3a）
+// ═══════════════════════════════════════════════════════════════════════════
+
+TEST_CASE("ComputePassBody：setFrameContext 默认空不破坏旧 body、override 收到每次注入；ownsDispatch 正负例") {
+	FrameDrawList list;
+	FrameDrawList other;
+
+	// 默认实现（旧节点体不覆盖）：接口可调用、不改动可观测状态、不触发 record。
+	FakeBody plain;
+	plain.setFrameContext(list);
+	CHECK(plain.calls == 0);
+
+	// override：注入的是**同一份**引用（不是拷贝/默认构造的另一张），且每次 record 前都注入。
+	ContextAwareBody aware;
+	CHECK(aware.seen == nullptr);
+	CHECK(aware.contextCalls == 0);
+	aware.setFrameContext(list);
+	CHECK(aware.seen == &list);
+	CHECK(aware.contextCalls == 1);
+	aware.setFrameContext(other);
+	CHECK(aware.seen == &other);
+	CHECK(aware.contextCalls == 2);
+
+	// ownsDispatch 契约（纯判据，构造期核对与执行器兜底共用 bodyOwnsDispatchFor）：
+	// 旧体默认 false、bodyOwned 体必须 override true；负例（M21 靶子）钉住判据退化。
+	RgPassPlan ownedPlan;
+	ownedPlan.computeDispatch = RgComputeDispatch::bodyOwned;
+	CHECK_FALSE(plain.ownsDispatch());
+	CHECK(aware.ownsDispatch());
+	CHECK_FALSE(bodyOwnsDispatchFor(ownedPlan, plain));
+	CHECK(bodyOwnsDispatchFor(ownedPlan, aware));
+	// 非 bodyOwned 档不要求 ownsDispatch（默认 false 仍合法，旧档/显式档零改动）。
+	RgPassPlan legacyPlan;
+	legacyPlan.computeDispatch = RgComputeDispatch::imageExtent;
+	CHECK(bodyOwnsDispatchFor(legacyPlan, plain));
+	RgPassPlan explicitPlan;
+	explicitPlan.computeDispatch = RgComputeDispatch::explicitGroups;
+	CHECK(bodyOwnsDispatchFor(explicitPlan, plain));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

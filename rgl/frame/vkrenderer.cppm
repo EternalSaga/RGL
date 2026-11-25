@@ -566,22 +566,37 @@ export class Renderer {
 	 */
 	void recompileGraphIfNeeded();
 	/**
-	 * 「图里有 pass 但条目缺席」的核对结果（drawLight → ShaderRegistry 固定全屏表、
-	 * compute → ComputeRegistry；compute pass 档第一刀与 drawLight 收成**同一条**判据函数，
-	 * 两处调用点（ctor / 安全点重编译）不再各抄两遍——抄四遍的历史就在本文件）。
+	 * 「图与条目错配」的核对档位（drawLight → ShaderRegistry 固定全屏表、compute →
+	 * ComputeRegistry；compute pass 档第一刀与 drawLight 收成**同一条**判据函数，两处调用点
+	 * （ctor / 安全点重编译）不再各抄两遍——抄四遍的历史就在本文件）。
 	 */
+	enum class GraphEntryGapKind : uint8_t {
+		drawLightEntry,     ///< drawLight pass 缺全屏管线条目
+		computeEntry,       ///< compute pass 缺 ComputeEntry
+		bodyOwnedDispatch,  ///< bodyOwned pass 的注册 body 未声明 ownsDispatch()==true
+	};
+	/** 首条错配的载体：kind 决定消息分派，state 点名出错的 pass（消息逐字钉在 entryGapMessage）。 */
 	struct GraphEntryGap {
-		bool compute = false;  ///< true = compute pass 缺 ComputeEntry；false = drawLight 缺管线条目
-		std::string state;     ///< 缺席条目的 state 名（消息点名用）
+		GraphEntryGapKind kind = GraphEntryGapKind::drawLightEntry;  ///< 缺口档位（消息分派用）
+		std::string state;  ///< 缺席/错配条目的 state 名（消息点名用）
 	};
 	/**
-	 * 逐 pass 找第一枚「有 pass 无条目」的缺口（词表合法性归 validateRenderGraphForExecutor，
-	 * 本函数只问**条目是否在场**——两问不同轴，见 ctor 内注释）。
+	 * 逐 pass 找第一枚「图与条目错配」的缺口（词表合法性归 validateRenderGraphForExecutor，
+	 * 本函数只问**条目是否在场、能力是否匹配**——两问不同轴，见 ctor 内注释）。
+	 * bodyOwned 档额外核 `ownsDispatch()`：判据与执行器兜底共用 `bodyOwnsDispatchFor`，
+	 * 在构造期/安全点就出声，不等到帧内 dispatch 0 组（判据退化修复）。
 	 * @param passes 编译图 pass 序列（首编译产物或重编译新图）
-	 * @return nullopt = 全在场；否则首条缺口
+	 * @return nullopt = 全在场且能力匹配；否则首条缺口
 	 */
 	[[nodiscard]] std::optional<GraphEntryGap> findMissingGraphEntry(
 		const std::vector<RgPassPlan>& passes) const;
+	/**
+	 * 构造期 / 安全点重编译共用的缺口消息（按 kind 穷尽分派、无 default；旧两档正文逐字不动）。
+	 * 收成成员是为了能读私有的 GraphEntryGap / GraphEntryGapKind，两处调用点不再各抄一段三元式。
+	 * @param gap 缺口（kind + state）
+	 * @param recompile true = 重编译口径（dynamic graph: ...）；false = 构造期（Renderer: ...）
+	 */
+	[[nodiscard]] static std::string entryGapMessage(const GraphEntryGap& gap, bool recompile);
 	/**
 	 * IZB buffer 附件的图侧同步（B2-4③′ 迁入；izbPreFrame 构造/重建后调）：
 	 * 注册 head/nodes 字节（同名替换 = extent 漂移的正常路径）→ 写上界对账
@@ -616,20 +631,25 @@ export class Renderer {
 	/**
 	 * 图内 compute 节点的录制（compute pass 档第一刀；drawFrame pass 循环在
 	 * `emitBarriers` 之后、`beginPassRendering` 之前调，录完 continue——与 blit 分支同形）。
-	 * 做三件事：定组数 → 按 state 名取节点体 → `record`。旧档按 sizeFrom slot 的 extent
-	 * 算逐轴组数（口径 = `computeDispatchGroups`，唯一落点不在这里抄）；S4b-2 显式档直接
-	 * 用 `RgPassPlan::computeGroups`，sizeExtent 只是 renderExtent、不参与组数计算。
+	 * 做四件事：按 state 名取节点体 → 按 `RgPassPlan::computeDispatch` 定组数 → 注入帧上下文
+	 * → `record`。三档由编译器透传的显式档位分派，**不按字段反推**：
+	 *  - imageExtent：按 sizeFrom slot 的 extent 算逐轴组数（口径 = `computeDispatchGroups`，
+	 *    唯一落点不在这里抄）；
+	 *  - explicitGroups：直接用 `RgPassPlan::computeGroups`，sizeExtent 只是 renderExtent；
+	 *  - bodyOwned：传 `{0,0,0}` 占位，组数由节点体定；`body->ownsDispatch()` 必须为 true，
+	 *    否则 throw 点名 pass/state（构造期已用同一判据核过一次）。
 	 * 🔴 条目缺失 = **到这里为止都不可达**（构造期与安全点重编译各核对一次，缺条目当场
 	 * throw/重编译失败出声）；这里仍留一条 throw 兜底：nullptr 解引用是 UB，而 throw 点名
 	 * state——「不可达」是论证不是护栏，护栏写出来比论证便宜。
 	 * @param cmd 本帧命令缓冲（录制期，任何 render pass 之外）
 	 * @param pass 编译 pass 计划（computeWorkgroup/computeSizeSource/computeGroups 已由编译器透传）
+	 * @param list 本帧绘制列表（在 `record` 前经 `setFrameContext` 注入节点体；bodyOwned 用）
 	 * @param sizeExtent 旧档 = sizeFrom 附件自己的 extent（半分辨率 RT 的 dispatch 天然跟随）；
-	 *                   显式档 = renderExtent（**不是** dispatch 来源）
+	 *                   显式档 / bodyOwned = renderExtent（**不是** dispatch 来源）
 	 * @param renderExtent 本帧渲染网格（节点体做半→全纹素换算/uv 归一化的基准；resize 后每帧变）
 	 */
 	void recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-		vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const;
+		const FrameDrawList& list, vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const;
 	/**
 	 * 簇化轴 ★1-a1ii-α：影子叠加段盲执行（executePassDraws 通用分支在 opaque 段之后
 	 * 调用；口径全在调用点注释）。空向量 = 零 draw 零开销。

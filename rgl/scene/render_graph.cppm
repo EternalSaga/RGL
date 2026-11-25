@@ -796,12 +796,26 @@ export constexpr auto rtgiNrdHistNames() -> std::span<const std::string_view> {
 }
 
 /**
+ * compute pass 的 **dispatch 档位**（S4b-3a 显式档位，不由 sizeFrom/groups 反推）。
+ *
+ * 🔴 为什么必须显式：若靠「sizeFrom 空 + groups 全 0」推断 bodyOwned，则一个**忘了写
+ * sizeFrom 的旧 compute pass**会静默变成 bodyOwned，执行器传 groups={0,0,0} 而旧节点体
+ * 仍按原逻辑 dispatch 0 组 = 静默不画。显式档位让「缺 sizeFrom」在默认 imageExtent 档
+ * 重新成为编译期错误（原「needs compute.size_from」拒绝用例即这枚阳性锚点）。
+ */
+export enum class RgComputeDispatch : uint8_t {
+	imageExtent = 0,  ///< sizeFrom 驱动（旧档；缺 sizeFrom = 拒）
+	explicitGroups,   ///< groups 三轴 >0 显式组数
+	bodyOwned,        ///< 组数/dispatch 由节点体在录制时决定
+};
+
+/**
  * compute pass 的**声明块**（渲染图 compute pass 档第一刀）。
  *
- * 图只登记两件事：工作组尺寸 + 「dispatch 从哪个附件取尺寸」。图**不知道**也不该知道
- * shader 本体、描述符、push 布局——那些全在模块的 ComputeEntry 里（compute_registry 模块，
- * `docs/rtgi_realtime_plan.md` §3.2 第 7 条：图负责节点的位置/附件/布局转换/校验，回调只
- * 负责绑 shader object、填 push、发 dispatch）。
+ * 图只登记三件事：工作组尺寸、「dispatch 从哪个附件取尺寸 / 是否显式组数 / 是否交回节点体」。
+ * 图**不知道**也不该知道 shader 本体、描述符、push 布局——那些全在模块的 ComputeEntry 里
+ * （compute_registry 模块，`docs/rtgi_realtime_plan.md` §3.2 第 7 条：图负责节点的位置/
+ * 附件/布局转换/校验，回调只负责绑 shader object、填 push、发 dispatch）。
  *
  * ⚠ 指定初始化（AGENTS 红线二）。
  */
@@ -813,9 +827,12 @@ export struct RgComputeDesc {
 	// （precheckComputePass 拒其余形态）。取该附件自己的 extent（SlotResolver::
 	// extentForSlot）——半分辨率 RT（extentScale=0.5）的 dispatch 天然跟着走，
 	// 图不猜、模块不重复算（同 scaleRtExtent 的「两处各写一份 = 两个真相源」教训）。
+	// 档位（默认 imageExtent = 既有全部配置的语义，零行为变化）。档位与下面两字段的匹配
+	// 由 precheckComputePass 逐档硬判，不靠字段组合反推（反推会吞掉「缺 sizeFrom」这个错误）。
+	RgComputeDispatch dispatch = RgComputeDispatch::imageExtent;
+	// sizeFrom：imageExtent 档必填（须命中本 pass 的 storageImageWrite）；其余两档必须为空。
 	std::string sizeFrom;
-	// S4b-2：三轴全 0 = 旧档（sizeFrom 驱动）；三轴全 >0 = 显式 dispatch 组数，
-	// 此时 sizeFrom 必须为空。部分 0 = precheck 拒绝（两个来源混用）。
+	// groups：imageExtent / bodyOwned 档必须全 0；explicitGroups 档必须全 >0（部分 0 = 混用拒）。
 	std::array<uint32_t, 3> groups{0u, 0u, 0u};
 };
 
@@ -1038,15 +1055,18 @@ export struct RgPassPlan {
 	std::optional<RgAttachmentSlot> blitTarget;
 	// compute 档透传（渲染图 compute pass 档第一刀）：workgroup = RgComputeDesc::workgroup
 	// 原样；sizeSource = sizeFrom 解析出的 slot（执行器按它现取 extent，图不猜尺寸）。
-	// S4b-2 三档互斥，由 precheckComputePass 保证，执行器只读不判：
-	//  ① 旧档（groups 全 0）：sizeSource 指向 sizeFrom 的图像写，workgroup 生效；
-	//  ② 显式档（groups 全 >0）：computeGroups = 编译期组数、sizeSource =
-	//     kRgNoAttachment，workgroup 仅为 schema 一致性透传、执行器不消费；
-	//  ③ 非 compute pass：三者恒 {0,0,0} / kRgNoAttachment / {0,0,0}
-	//     （判据 = 出厂图逐位不变 + 单测）。
+	// 档位由 RgComputeDesc::dispatch 原样透传，执行器按它三分支（不再按字段反推）：
+	//  ① imageExtent：sizeSource 指向 sizeFrom 的图像写、computeGroups 全 0、workgroup 生效；
+	//  ② explicitGroups：computeGroups = 编译期组数、sizeSource = kRgNoAttachment，
+	//     workgroup 仅为 schema 一致性透传、执行器不消费；
+	//  ③ bodyOwned：computeGroups = {0,0,0}、sizeSource = kRgNoAttachment，执行器传占位组数，
+	//     组数/dispatch 由节点体决定（body 须 ownsDispatch()==true），图像 barrier 仍由图发。
+	//  非 compute pass：四者恒 imageExtent / {0,0,0} / kRgNoAttachment / {0,0,0}
+	//  （判据 = 出厂图逐位不变 + 单测）。
+	RgComputeDispatch computeDispatch = RgComputeDispatch::imageExtent;
 	std::array<uint32_t, 3> computeWorkgroup{0u, 0u, 0u};
 	RgAttachmentSlot computeSizeSource = kRgNoAttachment;
-	std::array<uint32_t, 3> computeGroups{0u, 0u, 0u};  // 0 = 旧档；非 0 = 显式组数
+	std::array<uint32_t, 3> computeGroups{0u, 0u, 0u};
 };
 
 /**

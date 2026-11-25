@@ -464,19 +464,34 @@ void Renderer::pickingRecord(vk::raii::CommandBuffer& cmd) {
 // 全在模块的 ComputePassBody::record 里（plan-only 边界的 image 侧形态：barrier 是图本来就
 // 发的，dispatch 始终由模块发出）。
 void Renderer::recordComputePass(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
-	vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const {
-	// S4b-2：显式档三轴全 >0（预检已保证全 0 或全 >0，不会半途混用）⟹ 直接用编译期
-	// 组数，不再调 computeDispatchGroups，sizeExtent 此时只是 renderExtent、不是 dispatch 源。
-	const bool explicitGroups = pass.computeGroups[0] != 0u || pass.computeGroups[1] != 0u
-	                            || pass.computeGroups[2] != 0u;
-	const auto groups = explicitGroups ? pass.computeGroups
-	                                   : computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
+	const FrameDrawList& list, vk::Extent2D sizeExtent, vk::Extent2D renderExtent) const {
 	auto* body = computeRegistry.find(pass.state);
 	if (body == nullptr)
 		throw std::runtime_error(fmt::format(
 			"Renderer: compute pass '{}' (state '{}') has no ComputePassBody at record time "
 			"(ctor / recompile entry checks should have rejected this graph — if you see this, "
 			"an entry was withdrawn behind the graph's back)", pass.name, pass.state));
+	// 档位由编译器透传（RgPassPlan::computeDispatch），执行器只读不按字段反推——反推会吞掉
+	// 「imageExtent 忘了 sizeFrom」的编译期错误，让旧节点体静默 dispatch 0 组。
+	std::array<uint32_t, 3> groups{0u, 0u, 0u};
+	switch (pass.computeDispatch) {
+	case RgComputeDispatch::imageExtent:
+		// 按本帧 extent 现算组数（口径 = computeDispatchGroups，唯一落点不在这里抄）。
+		groups = computeDispatchGroups(sizeExtent, pass.computeWorkgroup);
+		break;
+	case RgComputeDispatch::explicitGroups:
+		groups = pass.computeGroups;  // 编译期组数，sizeExtent 只是 renderExtent
+		break;
+	case RgComputeDispatch::bodyOwned:
+		// 图给占位组数；节点体必须声明接手 dispatch，否则帧内显式失败（构造期也已核对同一判据）。
+		if (!bodyOwnsDispatchFor(pass, *body))
+			throw std::runtime_error(fmt::format(
+				"Renderer: compute pass '{}' (state '{}') is bodyOwned but its ComputePassBody "
+				"does not override ownsDispatch()==true — graph/body contract mismatch (the body "
+				"must own its dispatch and buffer/AS barriers)", pass.name, pass.state));
+		break;
+	}
+	body->setFrameContext(list);  // 每次 record 前注入；引用仅本次 record 有效（默认空不伤旧体）
 	body->record(cmd, pass, groups, sizeExtent, renderExtent);
 }
 
@@ -519,11 +534,11 @@ void Renderer::recordPassLoop(vk::raii::CommandBuffer& cmd,
 		// compute pass（渲染图 compute pass 档第一刀）：与 blit 同形——barrier 已发射、节点体
 		// 录完即 continue；**不调** renderRectFor / beginRendering / applyDynamicState
 		//（compute 无图形动态状态）。旧档 dispatch 尺寸来自 sizeFrom 附件自己的 extent；
-		// 显式档没有图像源，sizeExtent 回落 renderExtent（执行器不拿它算组数）。
+		// 显式档 / bodyOwned 没有图像源，sizeExtent 回落 renderExtent（执行器不拿它算组数）。
 		if (pass.kind == RgPassKind::compute) {
 			const auto sizeExtent = pass.computeSizeSource == kRgNoAttachment
 			                        ? slots.renderExtent : slots.extentForSlot(pass.computeSizeSource);
-			recordComputePass(cmd, pass, sizeExtent, slots.renderExtent);
+			recordComputePass(cmd, pass, list, sizeExtent, slots.renderExtent);
 			gpuProfilerEnd(cmd);  // compute 无渲染段，pass 时间戳就地收口
 			continue;
 		}

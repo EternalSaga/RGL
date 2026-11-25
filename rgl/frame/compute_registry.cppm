@@ -5,6 +5,7 @@ export module compute_registry;
 import rlstd;
 import rlvk;
 import render_graph;
+import frame_draw_list;  // S4b-3a：bodyOwned 节点体的逐帧录制上下文（rlframe → rlscene 单向，无环）
 
 // compute 条注册表（渲染图 compute pass 档第一刀；设计出处 = docs/rtgi_realtime_plan.md §3.2
 // 第 7 条 + docs/compute_调研.md §6 D1 定案第 2 条「节点体仍由模块录」）。
@@ -42,30 +43,63 @@ namespace RGL {
 /**
  * compute pass 的**节点体**（模块实现并注册；执行器在 pass 循环的 compute 分支调用）。
  *
- * 实现方契约：`record` 内只准绑自己的 shader object / push / 描述符并发 dispatch；
- * `groups` 是执行器算好的逐轴组数（旧档按 `RgPassPlan::computeSizeSource` 的 extent 与
- * `computeWorkgroup`，口径 = `computeDispatchGroups`；S4b-2 显式档直接取
- * `RgPassPlan::computeGroups`），实现方**不要**再算一遍。
+ * 实现方契约：`record` 内只准绑自己的 shader object / push / 描述符并发 dispatch。
+ * 图与节点体在 dispatch 组数上分三档（档位 = `RgComputeDesc::dispatch` 显式字段）：
+ *  - 旧档（sizeFrom 非空）：`groups` 由执行器按 `RgPassPlan::computeSizeSource` 的 extent 与
+ *    `computeWorkgroup` 算好（口径 = `computeDispatchGroups`），实现方**不要**再算一遍；
+ *  - 显式档（groups 全 >0）：`groups` = `RgPassPlan::computeGroups` 编译期组数，同样现成；
+ *  - bodyOwned（`dispatch=bodyOwned`）：`groups = {0,0,0}` 只是占位，节点体**自己决定**
+ *    组数并 `vkCmdDispatch`。图仍拥有 pass 位置 / 附件 / 图像 barrier，节点体拥有 shader /
+ *    push / dispatch 与 buffer / AS barrier。
  */
 export class ComputePassBody {
 public:
 	/** 虚析构：节点体经 `std::unique_ptr<ComputePassBody>` 持有，删除器必须经基类正确析构。 */
 	virtual ~ComputePassBody() = default;
 	/**
+	 * 注入本帧绘制上下文（S4b-3a）：执行器在**每次** `record` 之前调用，bodyOwned 节点体可
+	 * 据此取逐帧输入（如 meshlet cull 的 `cullInput.planes`）并当场决定组数。
+	 * 默认空实现——旧节点体不覆盖，逐字不受影响。
+	 * 🔴 引用只在本次 `record` 期间有效：允许保存指针/引用当帧用，**不许**留到下一帧。
+	 * @param list 本帧绘制列表（执行器持有，生命周期盖住本次 `record`）
+	 */
+	virtual void setFrameContext(const FrameDrawList&) {}
+	/**
+	 * 本节点体是否自己拥有 dispatch（S4b-3a）：默认 false，旧节点体一行不动。
+	 * 🔴 bodyOwned 节点体**必须** override 返回 true——图把组数交回节点体时，它同时接手
+	 * `vkCmdDispatch` 与自己的 buffer/AS barrier；忘了 override = 图与节点体契约不一致，
+	 * 构造期核对与执行器兜底都要显式拒绝，绝不能让它静默 dispatch 0 组。
+	 */
+	virtual bool ownsDispatch() const { return false; }
+	/**
 	 * 录制一次 dispatch（pass 循环内、任何 render pass 之外；图属附件的 barrier 已在此之前发射）。
 	 * @param cmd     本帧命令缓冲（录制期）
 	 * @param pass    编译 pass 计划（name/state/barriers 只读；实现方按 name/state 归因日志）
-	 * @param groups  逐轴 dispatch 组数 {x, y, z}（执行器现算，见类头契约）
+	 * @param groups  逐轴 dispatch 组数 {x, y, z}：旧档/显式档由执行器算好直接用；bodyOwned
+	 *                档 = {0,0,0} 占位，节点体自定组数（见类头三档说明）
 	 * @param sizeExtent   旧档 = dispatch 尺寸来源附件**本帧**的 extent（= 执行器算 groups
 	 *                     的那一份；窗口 resize 后每帧都会变，节点体**不许**缓存启动期的尺寸）。
-	 *                     S4b-2 显式档 = renderExtent，**不是** dispatch 来源；节点体在该档
-	 *                     不得拿它算组数（组数已由执行器从 compile-time groups 给出）。
+	 *                     S4b-2 显式档 / S4b-3a bodyOwned = renderExtent，**不是** dispatch 来源；
+	 *                     节点体在这两档不得拿它算组数（显式档组数已由编译期给出，bodyOwned 由自己定）。
 	 * @param renderExtent 本帧渲染网格（全分辨率；半→全纹素换算/uv 归一化的基准，同样逐帧变）
 	 */
 	virtual void record(vk::raii::CommandBuffer& cmd, const RgPassPlan& pass,
 		const std::array<uint32_t, 3>& groups, vk::Extent2D sizeExtent,
 		vk::Extent2D renderExtent) = 0;
 };
+
+/**
+ * 图-节点体的 dispatch 所有权契约（纯判据、零设备依赖）：bodyOwned pass 必须由
+ * `ownsDispatch()==true` 的 body 接；imageExtent / explicitGroups 两档不要求。
+ * 🔴 抽成单一落点是为了让构造期核对、执行器兜底与无设备单测吃同一份判据——三处各抄一遍
+ * 时改了一处另外两处就静默失守，正是本项目反复登记的判据退化形态。
+ * @param pass 编译 pass 计划（只读 computeDispatch）
+ * @param body 已解析的节点体（调用方保证非空；缺条目由 ComputeRegistry 核对另行报错）
+ * @return true = 契约成立；false = 档位与节点体能力不匹配
+ */
+export inline bool bodyOwnsDispatchFor(const RgPassPlan& pass, const ComputePassBody& body) {
+	return pass.computeDispatch != RgComputeDispatch::bodyOwned || body.ownsDispatch();
+}
 
 /**
  * 一条登记：state 名 → 节点体所有权。

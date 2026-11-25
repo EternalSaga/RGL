@@ -40,25 +40,78 @@ Error rgComputeError(std::string message) {
 	return Error{ErrorCode::RenderGraphInvalid, std::move(message)};
 }
 
-/** dispatch 来源档位（S4b-2）：全 0 = 旧档（sizeFrom 驱动），全 >0 = 显式组数，其余 = 混用。 */
-enum class DispatchMode { legacy, explicitGroups, mixed };
+/**
+ * 档位单一读点：直接读申报的显式档位（S4b-3a 判据退化修复），不再从 sizeFrom/groups 反推。
+ * 🔴 反推会让「旧档忘了写 sizeFrom」静默变成 bodyOwned（groups 全 0 ⟹ 执行器传
+ * groups={0,0,0}，旧节点体仍按原逻辑 dispatch 0 组 = 静默不画）。
+ */
+RgComputeDispatch dispatchMode(const RgComputeDesc& compute) {
+	return compute.dispatch;
+}
 
-/** 三轴归档：只看 groups，不猜"哪个轴可省"——部分 0 必然是两个来源混用。 */
-DispatchMode dispatchMode(const RgComputeDesc& compute) {
+/** groups 三轴形状：只用于字段-档位匹配，不猜"哪个轴可省"。 */
+struct GroupAxisShape {
+	bool allZero;
+	bool allNonZero;
+};
+
+/** groups 三轴 → {全 0, 全 >0}：字段-档位匹配的唯一计数落点（不猜哪轴可省）。 */
+GroupAxisShape groupAxisShape(const RgComputeDesc& compute) {
 	const bool z0 = compute.groups[0] == 0u;
 	const bool z1 = compute.groups[1] == 0u;
 	const bool z2 = compute.groups[2] == 0u;
-	if (z0 && z1 && z2)
-		return DispatchMode::legacy;
-	if (!z0 && !z1 && !z2)
-		return DispatchMode::explicitGroups;
-	return DispatchMode::mixed;
+	return {z0 && z1 && z2, !z0 && !z1 && !z2};
+}
+
+/** imageExtent 档字段匹配：groups 全 0 + sizeFrom 必填（后者消息逐字不变，是阳性锚点）。 */
+std::expected<void, Error> checkImageExtentFields(const RgPassDesc& pass, GroupAxisShape shape) {
+	if (!shape.allZero)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' dispatch=imageExtent requires compute.groups all 0 "
+			"(got explicit groups — set dispatch=explicitGroups instead)", pass.name)));
+	if (pass.compute.sizeFrom.empty())
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' needs compute.size_from (the storageImageWrite output "
+			"whose extent drives dispatch — the graph never guesses a dispatch size)", pass.name)));
+	return {};
+}
+
+/** explicitGroups 档字段匹配：保留 S4b-2 的混用 / sizeFrom 两条消息逐字不变。 */
+std::expected<void, Error> checkExplicitGroupsFields(const RgPassDesc& pass, GroupAxisShape shape) {
+	if (shape.allZero)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' dispatch=explicitGroups requires compute.groups all >0 "
+			"(got all 0 — set dispatch=imageExtent or bodyOwned instead)", pass.name)));
+	if (!shape.allNonZero)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' compute.groups must be all 0 or all >0 (partial "
+			"axes mix compile-time groups with sizeFrom-driven dispatch)", pass.name)));
+	if (!pass.compute.sizeFrom.empty())
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' declares explicit compute.groups but also sets "
+			"size_from '{}' (two dispatch sources cannot be mixed; explicit groups require "
+			"sizeFrom empty)", pass.name, pass.compute.sizeFrom)));
+	return {};
+}
+
+/** bodyOwned 档字段匹配：groups 全 0 + sizeFrom 必须空（图不存组数也不存尺寸来源）。 */
+std::expected<void, Error> checkBodyOwnedFields(const RgPassDesc& pass, GroupAxisShape shape) {
+	if (!shape.allZero)
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' dispatch=bodyOwned requires compute.groups all 0 "
+			"(got explicit groups — set dispatch=explicitGroups instead)", pass.name)));
+	if (!pass.compute.sizeFrom.empty())
+		return std::unexpected(rgComputeError(fmt::format(
+			"render_graph: compute pass '{}' dispatch=bodyOwned requires size_from empty (got '{}' "
+			"— dispatch extent comes from the node body, not an image attachment)", pass.name,
+			pass.compute.sizeFrom)));
+	return {};
 }
 
 /**
  * compute pass 申报块本体形状预检：state 必填（= ComputeEntry 名）、drawSource **必须为空**
- * （compute 不消费绘制段）、workgroup 三维 ≥1（显式档也查，schema 一致性）、
- * groups 全 0 或全 >0（部分 0 = 混用），旧档 sizeFrom 非空 / 显式档 sizeFrom 为空。
+ * （compute 不消费绘制段）、workgroup 三维 ≥1（三档都查，schema 一致性），然后按显式档位
+ * 分派到逐档字段匹配——档位与字段不匹配一律拒，消息点名档位与字段（不再靠反推）。
  * @param pass 待预检的 pass 声明
  * @return 失败带定位 Error（消息点名 pass 与违例字段）
  */
@@ -76,42 +129,31 @@ std::expected<void, Error> precheckComputeShape(const RgPassDesc& pass) {
 			return std::unexpected(rgComputeError(fmt::format(
 				"render_graph: compute pass '{}' workgroup axis {} is 0 (dispatch groups would be "
 				"undefined; every axis must be >= 1)", pass.name, axis)));
-	const auto mode = dispatchMode(pass.compute);
-	if (mode == DispatchMode::mixed)
-		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: compute pass '{}' compute.groups must be all 0 or all >0 (partial "
-			"axes mix compile-time groups with sizeFrom-driven dispatch)", pass.name)));
-	if (mode == DispatchMode::explicitGroups) {
-		// 显式档：组数已由编译期给定，sizeFrom 再非空就是两个来源同时说话（执行器只认一个）。
-		if (!pass.compute.sizeFrom.empty())
-			return std::unexpected(rgComputeError(fmt::format(
-				"render_graph: compute pass '{}' declares explicit compute.groups but also sets "
-				"size_from '{}' (two dispatch sources cannot be mixed; explicit groups require "
-				"sizeFrom empty)", pass.name, pass.compute.sizeFrom)));
+	const auto shape = groupAxisShape(pass.compute);
+	switch (dispatchMode(pass.compute)) {
+	case RgComputeDispatch::imageExtent:
+		return checkImageExtentFields(pass, shape);
+	case RgComputeDispatch::explicitGroups:
+		return checkExplicitGroupsFields(pass, shape);
+	case RgComputeDispatch::bodyOwned:
+		return checkBodyOwnedFields(pass, shape);
 	}
-	else if (pass.compute.sizeFrom.empty()) {
-		// 旧档消息逐字不变（tests/test_compute_pass.cppm 的拒绝面⑧钉着它）。
-		return std::unexpected(rgComputeError(fmt::format(
-			"render_graph: compute pass '{}' needs compute.size_from (the storageImageWrite output "
-			"whose extent drives dispatch — the graph never guesses a dispatch size)",
-			pass.name)));
-	}
-	return {};
+	return {};  // 不可达（穷尽），消 -Wreturn-type
 }
 
 /**
- * compute pass 输出侧预检：只准 storageImageWrite / storageWrite（buffer 写）——两档相同。
- * 旧档（groups 全 0）：至少一张 storageImageWrite + sizeFrom 命中本 pass 的图像写（指向输入 /
- * 指向别人的附件都在这里拒），两条消息逐字不变。
- * 显式档（groups 全 >0）：不要求图像（buffer-only 合法），但至少一条输出；sizeFrom 为空已由
- * precheckComputeShape 保证，这里不再要求它命中任何东西。
+ * 扫一遍 compute pass 的输出：累加总条数 / 图像写条数 / sizeFrom 是否命中图像写，
+ * 并在第一条非 storageWrite / storageImageWrite 处拒（消息逐字不变，三档共用）。
+ * 拆的判据 = 职责边界：本 helper 只做「逐条输出的 usage 白名单 + 计数」这一件事，
+ * 档位判据与「旧档必须写图像」留在调用方；触发点 = S4b-3a 加档后本函数认知复杂度 16>15。
  * @param pass 待预检的 pass 声明
- * @return 失败带定位 Error（消息点名 pass、非法附件名与期望的 usage）
+ * @param sizeFromHitsImageWrite [out] sizeFrom 是否命中本 pass 的一条 storageImageWrite
+ * @return {输出条数, 图像写条数}；非法 usage 带定位 Error
  */
-std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
+std::expected<std::pair<uint32_t, uint32_t>, Error> scanComputeOutputs(const RgPassDesc& pass,
+	bool& sizeFromHitsImageWrite) {
 	uint32_t imageWrites = 0;
 	uint32_t outputs = 0;
-	bool sizeFromHitsImageWrite = false;
 	for (const auto& a : pass.outputs) {
 		++outputs;
 		if (a.usage == RgUsage::storageImageWrite) {
@@ -125,13 +167,47 @@ std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
 				"storageWrite (colorWrite/depthWrite/transfer* belong to rendering passes — a "
 				"compute pass never calls beginRendering)", pass.name, a.attachment)));
 	}
-	if (dispatchMode(pass.compute) == DispatchMode::explicitGroups) {
-		if (outputs == 0u)
-			return std::unexpected(rgComputeError(fmt::format(
-				"render_graph: compute pass '{}' declares explicit compute.groups but has no "
-				"output (at least one storageWrite or storageImageWrite required)", pass.name)));
+	return std::pair<uint32_t, uint32_t>{outputs, imageWrites};
+}
+
+/**
+ * 显式档 / bodyOwned 的「至少一条输出」判据：显式档消息逐字不变，bodyOwned 只换归因词。
+ * @param pass    待预检的 pass 声明
+ * @param mode    显式档或 bodyOwned
+ * @param outputs 输出条数
+ * @return 至少一条 = 放行；零条 = 带定位 Error
+ */
+std::expected<void, Error> checkComputeHasOutput(const RgPassDesc& pass, RgComputeDispatch mode,
+	uint32_t outputs) {
+	if (outputs != 0u)
 		return {};
-	}
+	const char* why = mode == RgComputeDispatch::bodyOwned
+		? "is bodyOwned (no size_from and no groups)"
+		: "declares explicit compute.groups";
+	return std::unexpected(rgComputeError(fmt::format(
+		"render_graph: compute pass '{}' {} but has no output (at least one storageWrite or "
+		"storageImageWrite required)", pass.name, why)));
+}
+
+/**
+ * compute pass 输出侧预检：只准 storageImageWrite / storageWrite（buffer 写）——三档相同。
+ * imageExtent 档：至少一张 storageImageWrite + sizeFrom 命中本 pass 的图像写（指向输入 /
+ * 指向别人的附件都在这里拒），两条消息逐字不变。
+ * explicitGroups / bodyOwned 档：不要求图像（buffer-only 合法），但至少一条输出；sizeFrom
+ * 为空已由逐档字段匹配保证。
+ * @param pass 待预检的 pass 声明
+ * @return 失败带定位 Error（消息点名 pass、非法附件名与期望的 usage）
+ */
+std::expected<void, Error> precheckComputeOutputs(const RgPassDesc& pass) {
+	bool sizeFromHitsImageWrite = false;
+	auto counted = scanComputeOutputs(pass, sizeFromHitsImageWrite);
+	if (!counted)
+		return std::unexpected(std::move(counted).error());
+	const auto [outputs, imageWrites] = *counted;
+	const auto mode = dispatchMode(pass.compute);
+	if (mode == RgComputeDispatch::explicitGroups || mode == RgComputeDispatch::bodyOwned)
+		return checkComputeHasOutput(pass, mode, outputs);
+	// imageExtent 档：两条消息逐字不变（tests/test_compute_pass.cppm 的组 3①②钉着它们）。
 	if (imageWrites == 0u)
 		return std::unexpected(rgComputeError(fmt::format(
 			"render_graph: compute pass '{}' has no storageImageWrite output (a compute pass in "
@@ -164,8 +240,8 @@ std::expected<void, Error> precheckComputeInputs(const RgPassDesc& pass) {
 
 /**
  * compute pass 预检（precheckPass 按 kind 分派到本函数）：申报块形状 → 输出侧 → 输入侧。
- * 三道预检各配单测（tests/test_compute_pass.cppm 的拒绝面组）；S4b-2 起前两道按
- * dispatchMode 分旧档 / 显式档，输入侧两档相同。
+ * 三道预检各配单测（tests/test_compute_pass.cppm 的拒绝面组）；前两道按显式档位
+ * imageExtent / explicitGroups / bodyOwned 分（S4b-3a），输入侧三档相同。
  * @param pass 待预检的 pass 声明（name 非空已由调用方把过）
  * @return 失败带定位 Error（首个违例）
  */
