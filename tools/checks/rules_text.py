@@ -21,6 +21,7 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     DOC_POINTER_BARE_EXTS, DOC_POINTER_BASELINE_COMMENT,
                     DOC_POINTER_BASELINE_FILE, DOC_POINTER_EXAMPLE_FILES,
                     DOC_POINTER_IMGQA_CLI_TABLE, DOC_POINTER_JUSTFILE,
+                    DOC_POINTER_MOVED_KEY,
                     DOC_POINTER_PATH_EXTS, DOC_POINTER_PATH_ROOTS,
                     DOC_POINTER_REF_ROOTS, DOC_POINTER_UPDATE_CMD,
                     EXCLUDE_FILES,
@@ -408,6 +409,7 @@ _CMD_PLACEHOLDER = ("-", "[", "<", "(", '"', "“", "…", "|", "*", "$")
 SCAN_BACKTICK: dict[str, int] = {}
 # 最近一次执行逐文件命中的条数（`--update-doc-pointer-baseline` 收账时的输入）
 LAST_BACKTICK_COUNTS: dict[str, int] = {}
+LAST_MOVED_COUNTS: dict[str, int] = {}
 
 
 def doc_pointer_readout() -> str:
@@ -420,6 +422,11 @@ def doc_pointer_readout() -> str:
 def doc_pointer_counts() -> dict[str, int]:
     """最近一次执行逐文件命中的条数（收账命令的输入；未跑过 = 空表）。"""
     return dict(LAST_BACKTICK_COUNTS)
+
+
+def doc_moved_counts() -> dict[str, int]:
+    """最近一次执行"目录搬迁口径"的逐文件条数（与悬空分开计数，收账时一并写回）。"""
+    return dict(LAST_MOVED_COUNTS)
 
 
 # 「基名 → 仓库内全部相对路径」索引，一次扫描多处共用（裸名判据 + 斜杠路径的搬迁容忍）。
@@ -468,6 +475,27 @@ def _rel_path_exists(s: str) -> bool:
     return len(hits) == 1
 
 
+def _moved_target(s: str) -> str | None:
+    """字面不存在的斜杠路径 → **唯一**搬迁目标的相对路径；零/多命中 → None。
+
+    与 `_rel_path_exists` 的第③层同一条判据，只是把"命中"本身交出来：存在性判断只需要
+    bool，而棘轮要报"现在在哪"。两条口径必须同源，否则会出现"判据说可导航、棘轮说没命中"
+    的分裂——所以这里复用 `_repo_path_index`，不另建索引。
+    """
+    if (Path(ROOT) / s).exists():
+        return None
+    if any((Path(ROOT) / (s + e)).exists() for e in DOC_POINTER_PATH_EXTS):
+        return None
+    segs = s.split("/")
+    if len(segs) < 2 or segs[0] not in DOC_POINTER_PATH_ROOTS:
+        return None
+    tail = segs[-1]
+    names = {tail} | {tail + e for e in DOC_POINTER_PATH_EXTS if "." not in tail}
+    hits = {h for n in names for h in _repo_path_index().get(n, ())
+            if h.split("/")[0] == segs[0]}
+    return next(iter(hits)) if len(hits) == 1 else None
+
+
 def _basename_index() -> set[str]:
     """裸名判据的存在性索引 = 各仓库根目录下所有文件的基名（不含 build/ 与 .git/）。
 
@@ -480,8 +508,11 @@ def _basename_index() -> set[str]:
     return out
 
 
-def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None]:
-    """反引号片段 → (是不是**路径候选**, 磁盘上不存在的判定串或 None)。
+def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None, str | None]:
+    """反引号片段 → (是不是**路径候选**, 磁盘上不存在的判定串或 None, 规范化后的路径或 None)。
+
+    第三项是给「目录搬迁口径」棘轮用的（`_moved_target` 要知道写死的那个串长什么样）。
+    它只在**斜杠路径候选**上非空；裸名分支恒 None。
 
     反引号里绝大多数内容不是路径（实测 24933 个片段里只有约 1500 个像路径），判据必须收窄。
     **排除形态**（逐条都有实测误报作依据，别当保守删掉）：
@@ -502,26 +533,26 @@ def _bad_backtick_path(span: str, names: set[str]) -> tuple[bool, str | None]:
     """
     s = span.strip()
     if s.startswith("git:"):
-        return False, None
+        return False, None, None
     if not s or any(c in s for c in _MODE_CHARS) or "=" in s:
-        return False, None
+        return False, None, None
     if any(c.isspace() for c in s):
-        return False, None
+        return False, None, None
     s = _SUFFIX_RX.split(s, maxsplit=1)[0]
     if not s or "xxx" in s.lower() or "yyy" in s.lower():
-        return False, None
+        return False, None, None
     if "/" in s:
         segs = s.split("/")
         if any("." in seg for seg in segs[:-1]):
-            return False, None
+            return False, None, None
         if segs[0] not in DOC_POINTER_PATH_ROOTS:
-            return False, None
+            return False, None, None
         # 存在性 + 搬迁容忍 + 无扩展名补全（`tests/test_scene_config` 指的就是
         # test_scene_config.cppm）全部走 _rel_path_exists，别在这里各抄一遍口径
-        return (True, None) if _rel_path_exists(s) else (True, s)
+        return (True, None, s) if _rel_path_exists(s) else (True, s, s)
     if s.startswith(("_", ".")) or Path(s).suffix.lower() not in DOC_POINTER_BARE_EXTS:
-        return False, None
-    return (True, None) if s in names else (True, s)
+        return False, None, None
+    return ((True, None, None) if s in names else (True, s, None))
 
 
 def _bad_backtick_command(span: str, recipes: set[str], subs: set[str]) -> tuple[bool, str | None]:
@@ -576,14 +607,42 @@ def load_doc_pointer_baseline() -> tuple[dict[str, int], str | None]:
     return {str(k): int(v) for k, v in files.items()}, None
 
 
-def write_doc_pointer_baseline(counts: dict[str, int]) -> str:
-    """按当前条数重写棘轮基线（收账）；返回写入路径。"""
+def load_doc_pointer_moved_baseline() -> tuple[dict[str, int], str | None]:
+    """读"目录搬迁口径"棘轮段（同一基线文件的 `moved`）。缺失 = 未登记，不是零。"""
+    path = Path(ROOT) / DOC_POINTER_BASELINE_FILE
+    if not path.is_file():
+        return {}, f"基线文件不存在：{DOC_POINTER_BASELINE_FILE}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {}, f"基线文件读不出来：{DOC_POINTER_BASELINE_FILE}（{type(e).__name__}: {e}）"
+    moved = data.get(DOC_POINTER_MOVED_KEY) if isinstance(data, dict) else None
+    if not isinstance(moved, dict):
+        return {}, (f"基线缺 `{DOC_POINTER_MOVED_KEY}` 段（格式不符）："
+                    f"{DOC_POINTER_BASELINE_FILE}——用 `{DOC_POINTER_UPDATE_CMD}` 重建")
+    bad = sorted(str(k) for k, v in moved.items()
+                 if isinstance(v, bool) or not isinstance(v, int))
+    if bad:
+        return {}, (f"基线 `{DOC_POINTER_MOVED_KEY}` 有非整数条数："
+                    f"{DOC_POINTER_BASELINE_FILE} 的 {bad[:3]}")
+    return {str(k): int(v) for k, v in moved.items()}, None
+
+
+def write_doc_pointer_baseline(counts: dict[str, int],
+                               moved: dict[str, int] | None = None) -> str:
+    """按当前条数重写棘轮基线（收账）；返回写入路径。
+
+    `moved` = 「目录搬迁口径」那一档（指针写的是搬家前目录、基名唯一命中）。两档都写，
+    否则收账只降价不降搬迁口径，下一次又会喊"可下调"。
+    """
     files = {k: int(v) for k, v in sorted(counts.items())}
+    moved_files = {k: int(v) for k, v in sorted((moved or {}).items()) if v > 0}
     path = Path(ROOT) / DOC_POINTER_BASELINE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(
         {"_comment": DOC_POINTER_BASELINE_COMMENT,
-         "total": sum(files.values()), "files": files},
+         "total": sum(files.values()), "files": files,
+         DOC_POINTER_MOVED_KEY: moved_files},
         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return DOC_POINTER_BASELINE_FILE
 
@@ -627,6 +686,8 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
 
     counts: dict[str, int] = {}
     hits: dict[str, list[tuple[int, str]]] = {}
+    moved_counts: dict[str, int] = {}
+    moved_hits: dict[str, list[tuple[int, str]]] = {}
     spans = paths = cmds = 0
     for rel in files:
         if rel in DOC_POINTER_EXAMPLE_FILES:
@@ -638,11 +699,12 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             spans += 1
             span = m.group(1)
             line = src[:m.start()].count("\n") + 1
-            cand, bad = _bad_backtick_path(span, names)
+            cand, bad, pth = _bad_backtick_path(span, names)
             kind = "项目路径"
             if not cand and not cmd_off:
                 cand, bad = _bad_backtick_command(span, recipes, subs)
                 kind = "命令"
+                pth = None
             if not cand:
                 continue
             if kind == "项目路径":
@@ -650,6 +712,12 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             else:
                 cmds += 1
             if bad is None:
+                mv = _moved_target(pth) if pth else None
+                if mv:
+                    moved_counts[rel] = moved_counts.get(rel, 0) + 1
+                    moved_hits.setdefault(rel, []).append((line,
+                        f"指针写的是搬迁前的目录 {pth}（现为 {mv}）——存在性判据容忍搬迁，"
+                        "但读的人看不出它旧；处置是改成现位置，不是来登记额度"))
                 continue
             why = (f"反引号里的{kind} {bad} 磁盘上不存在——凭记忆写的指针（先 ls / grep 再写）"
                    if kind == "项目路径" else
@@ -660,11 +728,14 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
     base_total = sum(counts.values())
     LAST_BACKTICK_COUNTS.clear()
     LAST_BACKTICK_COUNTS.update(counts)
+    LAST_MOVED_COUNTS.clear()
+    LAST_MOVED_COUNTS.update(moved_counts)
     baseline, bad_base = load_doc_pointer_baseline()
     SCAN_BACKTICK.update({"文件": len(files) - len(DOC_POINTER_EXAMPLE_FILES),
                           "反例豁免": len(DOC_POINTER_EXAMPLE_FILES),
                           "反引号": spans, "路径候选": paths,
                           "命令候选": cmds, "命中": base_total,
+                          "搬迁口径": sum(moved_counts.values()),
                           "基线": sum(baseline.values()) if not bad_base else 0})
     # 🔴 三条"规则空转"失效：扫描面非空却一个反引号都没抓到（正则坏了）、真相源解析出 0 条、
     # 基线不可用。任何一种都不许把"零警告"读成"已对账"。
@@ -712,6 +783,33 @@ def _backtick_pointer_checks(files: list[str]) -> list[Warning]:
             warnings.append(Warning(rel, 0,
                 f"反引号指针可下调 {cur} < {base}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"
                 "（悄悄漂移等于没有基线）"))
+
+    # ── 判定 ③ 的第二档：「目录搬迁口径」棘轮 ──
+    # 判据③ 刻意容忍搬迁（`_rel_path_exists` 第③层），代价是指针旧了没人知道、再搬一次
+    # 就成悬空。这里把"容忍下来的那些"单独计数、只准降：新写一条旧口径即红。
+    moved_base, bad_moved = load_doc_pointer_moved_baseline()
+    if bad_moved:
+        warnings.append(Warning(DOC_POINTER_BASELINE_FILE, 1,
+            f"搬迁口径棘轮**本次未做任何对账**：{bad_moved}"
+            f"（当前 {sum(moved_counts.values())} 条未比对）", "error"))
+        return warnings
+    for rel in sorted(set(moved_counts) | set(moved_base)):
+        cur, base = moved_counts.get(rel, 0), moved_base.get(rel, 0)
+        if rel not in moved_counts:
+            if base > 0:
+                warnings.append(Warning(rel, 0,
+                    f"搬迁口径基线仍记 {base} 条但该文件已清零/不在扫描面——"
+                    f"用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
+            continue
+        if cur > base:
+            for line, why in moved_hits[rel]:
+                warnings.append(Warning(rel, line, why, "error"))
+            warnings.append(Warning(rel, 0,
+                f"搬迁口径条数上升 {cur} > {base}——新写指针直接写现位置，基线只准降"
+                f"（确实清了才用 `{DOC_POINTER_UPDATE_CMD}`）", "error"))
+        elif cur < base:
+            warnings.append(Warning(rel, 0,
+                f"搬迁口径可下调 {cur} < {base}——用 `{DOC_POINTER_UPDATE_CMD}` 收账"))
     return warnings
 
 

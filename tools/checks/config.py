@@ -375,12 +375,19 @@ DOC_POINTER_JUSTFILE = "Justfile"
 DOC_POINTER_IMGQA_CLI_TABLE = "tools/imgqa/cli_table*.cpp"
 # 存量棘轮基线（机制先例 = tool_baseline.py / byte_offset_baseline.json；只准降不准升）
 DOC_POINTER_BASELINE_FILE = "tools/checks/doc_pointer_baseline.json"
+# 判定 ③ 的「目录搬迁口径」棘轮段（同一基线文件里的 `moved`）：指针写的是**搬家前**的目录，
+# 基名在同一个根下唯一命中所以导航得到，但字面路径已经不存在。存在性判据**刻意容忍**搬迁
+# （2026-11-12 分层搬迁时用户拍板"不改文档"，351 处指针一次性放行），容忍的代价 = 读的人
+# 看不出这条指针旧了、搬第二次就成悬空。故单独计数、只准降：新写一条旧口径即红。
+DOC_POINTER_MOVED_KEY = "moved"
 DOC_POINTER_UPDATE_CMD = "python3 tools/checks/main.py --update-doc-pointer-baseline"
 DOC_POINTER_BASELINE_COMMENT = (
     "反引号指针棘轮基线（§1.7 判定 ③④：反引号里写成项目路径 / `just 配方` / `imgqa 子命令`"
     "却磁盘上不存在或不在真相源里的条数，按文件记）。这些是**存量**——历史台账里写过的已删工具、"
     "上游文件、计划中未落地的文件名；只准降不准升：新增一条 = 有人凭记忆写了不存在的指针，"
     f"处置是改指针，不是来这里登记额度。确实清掉一批后用 `{DOC_POINTER_UPDATE_CMD}` 收账。"
+    f"`{DOC_POINTER_MOVED_KEY}` 段 = 判定 ⑤「目录搬迁口径」（指针写的是搬家前的目录、基名唯一命中），"
+    "同样只准降——它单独计数的理由见 config 里 DOC_POINTER_MOVED_KEY 的注释。"
     "判据与排除形态 → docs/风格检查规则.md §1.7。")
 
 # 退役文档：文件名（含后缀）→ 退役理由 + 现在的归宿。名字**再次出现**即 error——

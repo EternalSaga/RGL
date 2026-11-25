@@ -77,7 +77,7 @@ from rules_reflection import reflection_contract_checks, scan_readout
 from rules_rpc import rpc_schema_checks, rpc_schema_readout
 from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         decoration_order_predicate_checks, decoration_order_readout,
-                        doc_pointer_checks,
+                        doc_moved_counts, doc_pointer_checks,
                         doc_pointer_counts, doc_pointer_readout,
                         generated_init_checks, generated_init_counts,
                         generated_init_readout,
@@ -392,9 +392,11 @@ def main() -> None:
             # 收账命令自己造出一个它要求你去收的账。
             old = load_doc_pointer_baseline()[0]
             merged = {k: v for k, v in doc_pointer_counts().items() if v > 0}
-            path = write_doc_pointer_baseline(merged)
-            print(f"[style-check] 反引号指针基线已重写: {sum(old.values())} → "
-                  f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件 → {path}")
+            moved = {k: v for k, v in doc_moved_counts().items() if v > 0}
+            path = write_doc_pointer_baseline(merged, moved)
+            print(f"[style-check] 反引号指针基线已重写: 悬空 {sum(old.values())} → "
+                  f"{sum(merged.values())} 条 / {len(old)} → {len(merged)} 个文件；"
+                  f"搬迁口径 {sum(moved.values())} 条 / {len(moved)} 个文件 → {path}")
         warnings.extend(doc_pointer_checks())
         warnings.extend(judgments_pointer_checks())
         # 已退役配置键的「可执行配方」对账（§1.10）：§1.7 只认路径、不认符号名，删掉的配置键
