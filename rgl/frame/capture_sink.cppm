@@ -36,6 +36,10 @@ writeCapturePng(RGL::Renderer& renderer, std::string_view file);
  *
  * `renderOrigin` 是**绝对层** double：gbuffer_position 的像素是渲染相对空间坐标，
  * 绝对 = 回读 position + renderOrigin；消费方自己加，落盘方不改像素。
+ *
+ * `stepIndex` / `simHash` 是**模拟侧**记账（确定性 T1b-2a）：帧首结算时 registry 仍是产物帧
+ * 的 systems 产物，读 `SceneLightClock`（缺 = 0）的步号并算摘要后写进 manifest；它们不是
+ * 相机 / TAA 那类图像状态，写盘方原样转发，不重算、不改 RPC 回包形状。
  */
 export struct RawCaptureMeta {
 	std::string dir;                       ///< 输出目录（相对 CWD）
@@ -45,6 +49,8 @@ export struct RawCaptureMeta {
 	std::array<double, 3> cameraTarget{};
 	double cameraFovDegrees = 0.0;
 	uint64_t frame = 0;                    ///< 实际落帧
+	uint64_t stepIndex = 0;                ///< 产物帧的模拟步号（SceneLightClock，缺 = 0）
+	std::string simHash;                   ///< 产物帧模拟状态摘要（sim_hash，16 位小写 hex）
 };
 
 /** 一次原始回读落盘的产物路径（绝对路径）+ 供 `/gt-direct` 直接消费的 payload。 */
@@ -68,7 +74,7 @@ export struct RawCaptureOutput {
 /**
  * 把 `renderer.takeRawFrameCapture()` 的同一帧多附件产物落盘：每个附件一份原始 `.bin`
  * （容器 = raw_image 模块的 encodeRawImage）+ 同帧 8-bit PNG（人眼查看 / 投影片对拍）+
- * 一份 manifest.json（渲染原点 / 相机 / 帧号 / 每附件元数据）。
+ * 一份 manifest.json（渲染原点 / 相机 / 帧号 / 模拟步号与 simHash / 每附件元数据）。
  *
  * 顺序 = 捕获顺序 = `kRawReadbackAttachments`；`files` / `pngs` / manifest 的 attachments
  * 必须同序（判据靠它把字节对回附件名）。`formatName` 为空 = Error（不猜格式）。

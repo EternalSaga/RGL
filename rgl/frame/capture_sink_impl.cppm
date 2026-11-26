@@ -17,7 +17,9 @@ import raw_image;  // 原始回读容器 encode + 头字段回读（bpp 进 mani
 
 namespace RGL {
 
-// 本分区 = 回读产物的**落盘编排**：目录 / 文件名 / 容器编码 / PNG 写盘 / manifest 拼装。
+// 本分区 = 回读产物的**落盘编排**：目录 / 文件名 / 容器编码 / PNG 写盘 / manifest 拼装
+// （manifest 的 stepIndex / simHash 由 RPC 侧从 registry 算出后随 RawCaptureMeta 传入，
+// 这里只写字段，不读 registry——模拟状态摘要的计算归 sim_hash，不归落盘层）。
 // 「这枚附件的原字节该画成 8-bit 什么样」不在这里回答——那是兄弟分区 `capture_sink:pixel`
 // 的两条映射档（交付外观档 `toRgba8` / 数据观察档 `toRgba8Viz`）；为什么必须是两条、以及
 // 为什么这是一条缝，写在 `:pixel` 的文件头（一句话：一个管字节到像素的规则，一个管产物落盘，
@@ -355,9 +357,14 @@ std::expected<RawCaptureOutput, Error> writeRawCapture(RGL::Renderer& renderer,
 		attachments.push_back(std::move(*entry));
 	}
 	const std::filesystem::path manifestPath = dir / "manifest.json";
+	// manifest = 渲染侧（帧号 / 原点 / 相机）+ 模拟侧（步号 / simHash）+ 逐附件元数据。
+	// stepIndex 用 JSON 数字、simHash 用 16 位小写 hex 字符串；写盘方只转发 RPC 侧算好的值，
+	// 不在这里读 registry、不重算摘要（职责边界见 RawCaptureMeta 注释）。
 	const nlohmann::json manifest{
 		{"version", 1},
 		{"frame", meta.frame},
+		{"stepIndex", meta.stepIndex},
+		{"simHash", meta.simHash},
 		{"renderOrigin", {meta.renderOrigin[0], meta.renderOrigin[1], meta.renderOrigin[2]}},
 		{"camera", {{"position", {meta.cameraPosition[0], meta.cameraPosition[1],
 				meta.cameraPosition[2]}},

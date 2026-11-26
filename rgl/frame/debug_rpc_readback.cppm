@@ -13,8 +13,9 @@ import rpc_schema_generated;   // rpc_field::readback
 import vk_renderer;            // Renderer（raw 帧捕获 + 落盘）
 import capture_sink;              // RawCaptureMeta / writeRawCapture
 import raw_image;              // kRawReadbackAttachments（唯一附件名单）
-import scene_context;          // RenderOrigin
+import scene_context;          // RenderOrigin / SceneLightClock
 import camera;                 // Camera
+import sim_hash;               // simStateHash（产物帧模拟状态摘要，只读 registry）
 
 // /readback 的会话状态与两个跨帧步骤。
 //
@@ -39,6 +40,12 @@ import camera;                 // Camera
 // N。锚已过 = 409 点名，绝不静默退回相对；锚帧被 acquire 跳帧 = 500 响亮拒，绝不交下一帧
 // 冒充。判据本体在 `debug_rpc_burst::resolveFrameAnchor`（中性共享），这里只管会话状态。
 // 引擎侧没有单测：锚点落帧由 `just regress raw` 真实采集的 `manifest.frame` 自证。
+//
+// ## 模拟状态摘要（T1b-2a）
+//
+// 结算时顺手把 `stepIndex`（SceneLightClock，缺 = 0）与 `simStateHash` 写进 manifest，
+// 供回放对账「同一模拟状态」；不动 `/readback` 回包字段（manifest 路径已够），
+// `/shot` 本轮也不加字段（避免 RPC schema + 反射契约变更）。
 
 namespace RGL {
 
@@ -277,6 +284,12 @@ export void rpcSettleReadback(ReadbackSession& session, entt::registry& registry
 	meta.cameraTarget = {cam.target.x, cam.target.y, cam.target.z};
 	meta.cameraFovDegrees = glm::degrees(static_cast<double>(cam.fov));
 	meta.frame = productFrame;  // 产物 = 上一帧 drawFrame 画的（同 /shotburst 的落帧口径）
+	// 产物帧 = 上一帧 drawFrame；本函数是**帧首钩子**结算，registry 仍是那一帧 systems 的产物
+	// （下一帧的 camera / animation 尚未跑），所以此刻读到的步号与变换/灯位正对应 manifest.frame。
+	// find 而不是 get：某些嵌入调用 / 单测没装 SceneLightClock，缺失按 0，不抛。
+	const auto* lightClock = registry.ctx().find<SceneLightClock>();
+	meta.stepIndex = lightClock ? lightClock->stepIndex : 0ull;
+	meta.simHash = simStateHash(registry, meta.stepIndex);
 	auto out = writeRawCapture(renderer, meta);
 	if (!out) {
 		rpcReject(responder, 500, out.error().message);
