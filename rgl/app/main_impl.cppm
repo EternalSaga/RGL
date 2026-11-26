@@ -714,9 +714,23 @@ void settleGraphEditsOnShutdown(const std::shared_ptr<RgGraphEditorService>& ser
 }
 
 /**
+ * 帧循环失败出口：把渲染循环的 Error 记成与其余启动失败逐字相同的日志，并给 shell -1。
+ * 拆的判据 = 职责边界（错误归因/退出码 ↔ 启动编排）：main() 加上 sim 传参后正好顶到
+ * 120 行函数上限，按职责把这一格搬出来，不靠合并语句或删注释压行。
+ * @param error renderSystem 返回的错误
+ * @return 固定 -1（调用点直接 return 本函数）
+ */
+int reportRenderError(const Error& error) {
+	auto* logger = RLLogger::getInstance();
+	if (logger)
+		logger->error("错误: {}", error.describe());
+	return -1;
+}
+
+/**
  * 启动流主函数（逐段契约见体内块注释；全景对照 AGENTS.md "main 启动流" 节 /
  * docs/架构.md §main 启动流）：
- * 加载四配置（camera/scene/runtime/diagnostics；setDiagnostics 必须先于一切 GPU
+ * 加载六份配置（camera/scene/runtime/diagnostics/shadow/sim；setDiagnostics 必须先于一切 GPU
  * 对象构造）→ renderGraphSelfCheck（纯 CPU 图算法回归守卫）→ 读 headless 与窗口尺寸 →
  * 建窗（headless 不建 SDL 窗，surface 走 vkCreateHeadlessSurfaceEXT）→ try 内：entt::registry（全部
  * 每帧 context）→ 初始化层 AppContext→DeviceContext（push data 容量契约检查）→
@@ -930,7 +944,7 @@ int main() {
 		// 生命周期随 registry（无 GPU 资源）。时序三条 → wirePhysicsScene 头注释。
 		// 旧场景（无 physics 段）连 PhysicsWorld 都不 emplace ⟹ 帧循环里的两个 physics
 		// system 首行早退，零行为变化。
-		wirePhysicsScene(registry, configs.scene);
+		wirePhysicsScene(registry, configs.scene, configs.sim);
 		// 簇化轴 ★1-a1i + ★1-a1ii-β-1：簇区间表装配 + 原位取代开关落地（**必须在实体注册之后**——
 		// 两步都读 MeshRef，且开关的逐资产对账要读区间表；顺序契约内聚在 helper）。门关 = 两步
 		// 各自首行返回，ctx 不建条目 ⟹ scene data 尾区 @724224 全 0（逐位不变）。
@@ -1077,13 +1091,11 @@ int main() {
 		// 动机与口径见 logStartupBaseline 注释（纯读统计，不改任何状态）。
 		logStartupBaseline(vkResources, shaderRegistry, assetTable);
 
-		auto renderResult = RGL::renderSystem(registry, backEnd.renderer, assetTable, onFrame);
+		auto renderResult = RGL::renderSystem(registry, backEnd.renderer, assetTable,
+			configs.sim, onFrame);
 		exitDiagnostics();
-		if (!renderResult) {
-			auto* logger = RLLogger::getInstance();
-			if (logger) logger->error("错误: {}", renderResult.error().describe());
-			return -1;
-		}
+		if (!renderResult)
+			return reportRenderError(renderResult.error());
 		// 帧循环正常退出后、debugRpc 析构前的唯一一次停机收口：未执行的 edit 全标 cancelled，
 		// 让每个 ticket 恰好兑现一次（成功/拒绝/取消三选一，见计划 §7.2）。
 		settleGraphEditsOnShutdown(frameServices.graphEditor);

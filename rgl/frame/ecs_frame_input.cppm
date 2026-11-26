@@ -22,9 +22,10 @@ export module ecs:frame_input;
  *    InputFilter/ConfigReloadHook/PickingHook 钩子为空、探针帧号 0）。
  *
  * 可机械复核的推论（两条都验过）：本分区**不出现** ViewProjection / RenderOrigin /
- * FrameDrawList / SceneBounds（几何侧的输入输出全在 `:impl`）；SDL 事件队列的**读取点**
- * `SDL_PollEvent` 只在本分区——`:impl` 里只剩 `SDL_PushEvent`（脚本化探针往队列里
- * **注入**事件，是同一根管子的另一头，跟着探针 tick 留在调用点）。
+ * FrameDrawList / SceneBounds（几何侧的输入输出全在 `:impl`）；SDL 事件队列的两端都在
+ * 本分区：`SDL_PollEvent` 读取外部事件，`SDL_PushEvent` 注入脚本化探针的合成事件
+ * （2026-11-26 T1a 从 `:impl` 纯搬入 `tickInputProbes`——两者是同一根管子的读写两头，
+ * 且同为「帧首外部源 → registry/事件队列」这一拍）。
  *
  * ## 为什么不再往下切一刀
  *
@@ -33,7 +34,7 @@ export module ecs:frame_input;
  *
  * ## 可见性
  *
- * 本分区是 `ecs` 的**接口分区**，四个函数用 `export` 只为让 `:impl`（renderSystem 与
+ * 本分区是 `ecs` 的**接口分区**，五个函数用 `export` 只为让 `:impl`（renderSystem 与
  * resizeChecked）看见；主接口 `ecs` 不 `export import` 本分区 ⟹ 模块外不可见（等价于
  * 拆行之前的文件内可见性）。其余五个只被本分区内部调用，保持不导出。
  * 先例 = `ecs_frame_diag.cppm`（批 14.3 自 :impl 拆出，同款接口分区）。
@@ -53,6 +54,7 @@ import diagnostics;     // pickingProbeTick 的脚本化点选探针门（config
 import param_registry;   // DebugPanelState（批 10.7 点选跳页请求位）
 import scene_context;   // SelectedObject / MeshRef / MaterialRef（applyPickedSlot）
 import camera;          // InputEvent / InputEvents（eventSystem 产出的事件流类型）
+import input_probe;     // ProbeEvent / ProbeEventSink + uiClickProbeTick / cameraProbeTick
 import rllogger;
 
 namespace RGL {
@@ -363,6 +365,41 @@ void applyPickedSlot(entt::registry& rg, uint32_t slot) {
 		logger->info("picking: objectSlot {} → entity {}{}", slot,
 			static_cast<std::uint32_t>(sel.entity),
 			hit ? "" : "（无匹配 MeshRef，选中保持空）");
+}
+
+/**
+ * 脚本化输入探针 tick（2026-09-28 输入链回归护栏；配置门控，默认关 = 早退零开销）。
+ *
+ * 拆的判据 = 生命周期阶段 + 数据流方向：与 eventSystem / pickingTick 同属「帧首外部源
+ * → registry / 事件队列」这一拍；债-27 的 `input_probe` 住 rlbase 不认识 SDL，合成事件
+ * 在这里适配成 SDL_Event 入队（SDL3 include 面归属 = 拥有该 TU 的库层）。
+ * 调用点在 `:impl` 的 pickingTick 之后、advanceFrame 之前，纯搬移不改帧内顺序。
+ */
+export void tickInputProbes(entt::registry& rg) {
+	auto pushProbeEvent = [](const ProbeEvent& e) {
+		SDL_Event ev{};
+		switch (e.kind) {
+			case ProbeEventKind::KeyDown:
+				ev.type = SDL_EVENT_KEY_DOWN;
+				ev.key.key = e.key;
+				break;
+			case ProbeEventKind::KeyUp:
+				ev.type = SDL_EVENT_KEY_UP;
+				ev.key.key = e.key;
+				break;
+			case ProbeEventKind::MouseLeftDown:
+			case ProbeEventKind::MouseLeftUp:
+				ev.type = e.kind == ProbeEventKind::MouseLeftDown
+					? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+				ev.button.button = SDL_BUTTON_LEFT;
+				ev.button.x = static_cast<Sint32>(e.x);
+				ev.button.y = static_cast<Sint32>(e.y);
+				break;
+		}
+		SDL_PushEvent(&ev);
+	};
+	uiClickProbeTick(pushProbeEvent);
+	cameraProbeTick(rg, pushProbeEvent);
 }
 
 }  // namespace RGL

@@ -7,6 +7,7 @@ import rlstd;
 import vkerror;
 import vk_renderer;
 import asset_table;  // AssetTable（renderSystem 参数；F 拆出）
+import sim_config;   // SimTuning（renderSystem 参数；T1a 帧循环 dt 限幅来源）
 import frame_draw_list;
 
 namespace RGL {
@@ -198,13 +199,14 @@ export void taaSystem(entt::registry& rg);
  *   SceneSpin/SceneBounds/ViewProjection/FrameDrawList）
  * @param renderer 执行器（resize/drawFrame；swapchain/resources 引用经它取）
  * @param assets 资产表（renderListSystem/texelCanaryCheck 消费；F 拆出不再经内核取）
+ * @param sim    时间参数（sim.lua；其 frame_delta_clamp_seconds 填入 FrameClock）
  * @param onFrame （DIAG，可空）每帧 drawFrame 完成后回调（帧号从 0 起）——可见窗
  *   GPUVM fault 排查用（runtime.lua show_after：隐藏窗启动、第 N 帧后显示，隔离"分配期
  *   状态"与"present 期状态"）；默认空 = 无回调，正常路径零变化
  * @return void；resize/drawFrame 失败 → Error（正常 AppExit 退出 = 成功）
  */
 export std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
-	const RGL::AssetTable& assets,
+	const RGL::AssetTable& assets, const RGL::SimTuning& sim,
 	std::function<void(uint32_t)> onFrame = {});
 
 }  // namespace RGL

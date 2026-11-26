@@ -13,6 +13,7 @@ export module main;
 import rlstd;
 import camera_config;       // CameraConfig
 import scene_config;        // SceneConfig
+import sim_config;          // SimTuning（T1a 时间参数包）
 import runtime_config;      // RuntimeConfig
 import restir_window;       // RestirHistoryLive（债-215 运动自适应窗的单一真相源载体；assembleRtgiTrace 入参）
 import shadow_config;       // ContactShadowMode（接触阴影三档：gBufferSlotsAndLightEntry / assembleBackEnd 入参）
@@ -83,11 +84,12 @@ auto orThrow(Exp&& result, const char* what) {
 
 }  // export
 
-/** 启动四配置包（camera/scene/runtime 按值持有；diagnostics 在 loadAllConfigs 内 setDiagnostics 应用）。 */
+/** 启动配置包（camera/scene/runtime/sim 按值持有；diagnostics 在 loadAllConfigs 内 setDiagnostics 应用）。 */
 export struct StartupConfigs {
 	CameraConfig camera;
 	SceneConfig scene;
 	RuntimeConfig runtime;
+	SimTuning sim;  ///< T1a：sim.lua 的解析结果，装配物理/帧循环的唯一来源
 };
 
 /**
@@ -112,7 +114,7 @@ export std::string configDir();
 export std::string configPath(const char* fileName);
 
 /**
- * 加载四份启动配置（camera/scene/runtime/diagnostics）并应用诊断单例（setDiagnostics
+ * 加载六份启动配置（camera/scene/runtime/diagnostics/shadow/sim）并应用诊断单例（setDiagnostics
  * 必须先于一切 GPU 对象构造——vkinstance 建 instance 时读 no_vvl）。
  * @return 空 optional = 任一配置加载失败（错误已在本函数内日志）
  */
@@ -873,9 +875,11 @@ export void registerSceneEntities(entt::registry& registry, const UploadedAssets
  *
  * @param registry 场景 registry（写 PhysicsWorld / 球池 / PhysicsActions / PhysicsScript ctx）
  * @param scene    场景配置（只读 `entities[].physics` 与 `physics.script` 判门）
+ * @param sim      sim.lua 的解析结果（固定步 / 追步上限，T1a 必填）
  * @note 脚本点名了却装载/执行失败 → 抛 std::runtime_error（启动期 fail-fast，不静默少一座塔）
  */
-export void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene);
+export void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene,
+	const SimTuning& sim);
 
 /**
  * 簇化轴 ★1-a1ii-α：4 个簇 buffer 的 descriptor heap 槽号（装配层启动期领号一次，

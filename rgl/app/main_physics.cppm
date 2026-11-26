@@ -24,6 +24,7 @@ module main:physics;
 import main;  // 分区 impl 单元显式 import 主接口（clang 不给隐式）
 import rlstd;
 import frame_hooks;     // 两个通用帧槽（本分区是出厂唯一填写方）
+import sim_config;      // SimTuning（T1a 时间参数；唯一来源 = sim.lua）
 import physics;         // PhysicsWorld（刚体世界；纯 CPU，registry ctx 持有）
 import physics_scene;   // registerPhysicsBodies / physicsInputSystem / physicsSystem
 import physics_script;  // PhysicsScript（scene.lua 的 physics.script；lua_cpp FFI 脚本 system）
@@ -45,8 +46,10 @@ namespace RGL {
  *
  * @param registry 场景 registry（写 PhysicsWorld / 球池 / PhysicsActions / FrameHooks ctx）
  * @param scene    场景配置（只读 `entities[].physics` 判门）
+ * @param sim      sim.lua 解析结果（固定步 = 1/fixed_hz，追步上限 = max_sub_steps）
  */
-void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene) {
+void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene,
+	const SimTuning& sim) {
 	bool sceneHasPhysics = false;
 	for (const auto& ent : scene.entities) {
 		if (ent.physics) {
@@ -56,7 +59,8 @@ void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene) {
 	}
 	if (!sceneHasPhysics)
 		return;
-	auto& physicsWorld = registry.ctx().emplace<PhysicsWorld>();
+	auto& physicsWorld = registry.ctx().emplace<PhysicsWorld>(4096,
+		PhysicsTuning{sim.fixedStepSeconds(), sim.maxSubSteps});
 	const uint32_t bodyCount = registerPhysicsBodies(registry, physicsWorld);
 	if (bodyCount == 0) {
 		registry.ctx().erase<PhysicsWorld>(); // 全部创建失败 = 门关，不留空世界

@@ -5,8 +5,8 @@ export module frame_time;
 import rlstd;  // uint32_t / std::clamp 的唯一出口（GMF 不引 STL 头，纪律见 checks）
 
 /**
- * frame_time —— 渲染帧时间的**单一入口**（确定性议题二 T0；设计见
- * docs/确定性_讨论稿.md §2 T0）
+ * frame_time —— 渲染帧时间的**单一入口**（确定性议题二 T0，T1a 把限幅值改成数据参数；
+ * 设计见 docs/确定性_讨论稿.md §2 T0 / T1 参数面）
  *
  * ## 为什么纯函数住 rlbase
  *
@@ -19,7 +19,7 @@ import rlstd;  // uint32_t / std::clamp 的唯一出口（GMF 不引 STL 头，�
  * ## 为什么保持 float
  *
  * 算式逐字搬自 `ecs_impl.cppm` 原来的帧循环（`(now - prev) / 1000.0f` 后 clamp 到
- * `[0, 0.1f]`），全程 float 域、运算顺序不变。换成 double 中间量会改变末位，
+ * `[0, maxDeltaSeconds]`），全程 float 域、运算顺序不变。换成 double 中间量会改变末位，
  * 也就改变了 `dtSeconds` 的数值序列 —— 本刀要求同配置下画面与读数逐位不变。
  *
  * ## frameId 的语义
@@ -31,19 +31,23 @@ import rlstd;  // uint32_t / std::clamp 的唯一出口（GMF 不引 STL 头，�
 
 namespace RGL {
 
-/** 帧间 dt 上限（秒）：窗口卡顿 / 切后台回来时防止相机瞬移。 */
-export inline constexpr float kMaxFrameDeltaSeconds = 0.1f;
-
 /** 本帧唯一的时间输入：system 只拿到它的 const 引用，拿不到墙钟。 */
 export struct FrameTime {
 	uint32_t frameId = 0;      // 当前渲染帧，0 起
 	float dtSeconds = 0.0f;    // 墙钟间隔，已限幅，与改前同一个值
 };
 
-/** 推进器状态：由帧循环持有，模块本身不采样、不 I/O。 */
+/**
+ * 推进器状态：由帧循环持有，模块本身不采样、不 I/O。
+ *
+ * `maxDeltaSeconds` 无初始化器（T1a）：唯一来源 = sim.lua 的
+ * `frame_delta_clamp_seconds`，由 `renderSystem` 在构造后从 `SimTuning` 填入。
+ * 留 C++ 默认值会让「配置没读到」静默跑成 0.1，正是本刀要消掉的双真相源。
+ */
 export struct FrameClock {
 	float prevTicksMs = 0.0f;
 	uint32_t nextFrameId = 0;
+	float maxDeltaSeconds;  ///< 帧间 dt 上限（秒；组合根填，不在此处兜底）
 };
 
 /**
@@ -53,7 +57,7 @@ export struct FrameClock {
  */
 export FrameTime advanceFrame(FrameClock& clock, float nowTicksMs) {
 	const float dt = std::clamp((nowTicksMs - clock.prevTicksMs) / 1000.0f,
-		0.0f, kMaxFrameDeltaSeconds);
+		0.0f, clock.maxDeltaSeconds);
 	clock.prevTicksMs = nowTicksMs;
 	FrameTime ft{clock.nextFrameId, dt};
 	clock.nextFrameId += 1;

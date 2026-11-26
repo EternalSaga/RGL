@@ -3,7 +3,8 @@ module;
 
 // 入口模块 main 的分区实现单元（module main:startup;）——**启动前置**这一族：在 registry 与
 // 任何 Vulkan 对象存在**之前**把进程需要的输入备好。产出两个接口层就已在 main.cppm 里命名的
-// 阶段产物：`StartupConfigs`（四份 lua）与 `PreWindow`（自检 + 尺寸契约 + 窗口 + 派生量）。
+// 阶段产物：`StartupConfigs`（camera/scene/runtime/sim 四份按值 lua + 两份单例应用）与
+// `PreWindow`（自检 + 尺寸契约 + 窗口 + 派生量）。
 //
 // 【为什么从 main:impl 拆出来】main:impl 拆掉渲染图那一族（→ main:graph）之后仍在 408/500，
 // 而 `main()` 单函数顶到 120 行上限（下一个启动步骤加不进去）。把 main() 按阶段抽 helper 时，
@@ -35,6 +36,8 @@ import vkerror;         // Error（loadConfigChecked 的 expected 形参类型�
 import runtime_config;  // loadRuntimeConfig + RuntimeConfig（窗口/headless 尺寸键）
 import diagnostics;     // loadDiagnosticsConfig + setDiagnostics（启动期单例唯一写入点）
 import shadow_config;   // loadShadowConfig + setShadowConfig（批 N6b 回灌）
+import sim_config;      // SimTuning / parseSimTuning（确定性 T1a 时间参数）
+import lua_config;      // loadLuaConfigFile（sim.lua 的文件读取点）
 import rllogger;
 
 namespace RGL {
@@ -55,9 +58,9 @@ std::string configPath(const char* fileName) {
 }
 
 /**
- * 五份配置的公共「加载失败即日志并返回空」外壳。抽出的理由 = 同一段 if(!r){if(logger)...}
- * 写五遍，每遍给 loadAllConfigs 加 3 点认知复杂度（嵌套 if），实测把它顶过 15 的护栏；
- * 而「失败要响亮、不能静默用默认」这条语义只有一处，写五遍才有五个漂移机会。
+ * 各份配置的公共「加载失败即日志并返回空」外壳。抽出的理由 = 同一段 if(!r){if(logger)...}
+ * 写多遍，每遍给 loadAllConfigs 加 3 点认知复杂度（嵌套 if），实测把它顶过 15 的护栏；
+ * 而「失败要响亮、不能静默用默认」这条语义只有一处，写多遍才有多个漂移机会。
  */
 template <typename T>
 std::optional<T> loadConfigChecked(std::expected<T, Error> result) {
@@ -69,9 +72,18 @@ std::optional<T> loadConfigChecked(std::expected<T, Error> result) {
 	return std::move(*result);
 }
 
+/** sim.lua 的文件读取 + 严格解析（唯一装载点；缺文件/非法键都是启动失败，无 C++ 兜底）。 */
+std::expected<SimTuning, Error> loadSimConfig(std::string_view path) {
+	auto loaded = loadLuaConfigFile(path);
+	if (!loaded)
+		return std::unexpected(Error{ErrorCode::ConfigLoadFailed,
+			fmt::format("sim config ({}): {}", path, loaded.error())});
+	return parseSimTuning(*loaded);
+}
+
 /**
  * 场景档机位的应用（启动期一次；plan §3.5）。抽成独立函数的理由 = 职责缝：
- * `loadAllConfigs` 只管「按顺序读五份配置」，本函数只管「场景档机位与 camera.lua 能不能共存、
+ * `loadAllConfigs` 只管「按顺序读六份配置」，本函数只管「场景档机位与 camera.lua 能不能共存、
  * 怎么落到 Camera」——两者的失效形态不同轴（前者漏读一份配置，后者把机位悄悄套错）。
  * @return nullopt = 成功；有值 = 错误消息（调用方日志 + 启动失败，点名两个来源）
  */
@@ -127,8 +139,18 @@ std::optional<StartupConfigs> loadAllConfigs() {
 	if (!shadowResult)
 		return std::nullopt;
 	setShadowConfig(*shadowResult);
+	// 确定性 T1a：sim.lua 三键必填。缺文件 / 未知键 / 类型错 / 越界 = 启动失败并点名，
+	// 不在这里写 60/4/0.1 兜底——那会让「配置没读到」变成一个跑得很安静的错世界。
+	auto simResult = loadConfigChecked(loadSimConfig(configPath("sim.lua")));
+	if (!simResult)
+		return std::nullopt;
+	// 「这个值真的从数据来了」的可见判据：在任何世界创建之前点名生效值。
+	if (auto* logger = RLLogger::getInstance())
+		logger->info("sim: fixed_hz={} max_sub_steps={} frame_delta_clamp={:.3f}s",
+			static_cast<int>(simResult->fixedHz), simResult->maxSubSteps,
+			simResult->frameDeltaClampSeconds);
 	return StartupConfigs{std::move(*cameraResult), std::move(*sceneResult),
-		std::move(*runtimeResult)};
+		std::move(*runtimeResult), std::move(*simResult)};
 }
 
 /** 建交互窗（headless = nullptr + 日志；show_after ≥ 0 = 隐藏窗启动；建窗失败抛错）。 */

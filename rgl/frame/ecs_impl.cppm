@@ -15,12 +15,12 @@ import vkerror;
 import vk_swapchain;
 import vk_resources;
 import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
+import sim_config;   // SimTuning（T1a：帧 dt 限幅的唯一来源）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
 import frame_hooks;     // 两个通用帧槽（preCamera / postCamera）+ 帧相顺序唯一真相源（本分区不认识物理）
 import diagnostics;     // texel_canary 诊断单例（configs/diagnostics.lua）
-import input_probe;     // 脚本化输入探针（2026-09-28 输入链回归护栏，帧循环 tick）
 import profiler;        // Phase 9 帧相 zone（frameBegin + 帧循环拦截点，git:docs/archive/phase9_plan.md）
 import gpu_canary;
 import device_fault;  // GPU fault masked 轮询（diagnostics.fault_poll 门，默认关 = 零调用）
@@ -837,7 +837,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 // 帧号钟标定诊断已搬进 `ecs:frame_diag`（观测旁路，判据与理由在那里）；本单元只调用。
 
 std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& renderer,
-	const RGL::AssetTable& assets,
+	const RGL::AssetTable& assets, const RGL::SimTuning& sim,
 	std::function<void(uint32_t)> onFrame) {
 	auto& swapchain = renderer.getSwapchainRef();
 	auto& resources = renderer.getResourcesRef();
@@ -848,6 +848,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// T0：帧号与 dt 的唯一来源。墙钟只在这里采一次基准，之后每帧只在下面采一次并交给
 	// advanceFrame；system / onFrame / 金丝雀 / 对账日志吃同一枚 FrameTime 的 frameId。
 	FrameClock frameClock;
+	// T1a：限幅值唯一来源 = sim.lua；没有 C++ 默认值兜底（FrameClock 字段无初始化器）
+	frameClock.maxDeltaSeconds = sim.frameDeltaClampSeconds;
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -882,33 +884,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// picking 结果帧边界（Phase 10 批 10.5）：消费上帧回读 → 反查 entity → ctx
 		pickingTick(rg);
 
-		// 脚本化输入探针（2026-09-28 输入链回归护栏；配置门控，默认关 = 早退零开销）
-		// 债-27：input_probe 住 rlbase 不认识 SDL，合成事件在此适配成 SDL_Event 入队
-		// （SDL3 include 面归属 = 拥有该 TU 的库层，见 rgl/CMakeLists.txt 头注释）
-		auto pushProbeEvent = [](const ProbeEvent& e) {
-			SDL_Event ev{};
-			switch (e.kind) {
-				case ProbeEventKind::KeyDown:
-					ev.type = SDL_EVENT_KEY_DOWN;
-					ev.key.key = e.key;
-					break;
-				case ProbeEventKind::KeyUp:
-					ev.type = SDL_EVENT_KEY_UP;
-					ev.key.key = e.key;
-					break;
-				case ProbeEventKind::MouseLeftDown:
-				case ProbeEventKind::MouseLeftUp:
-					ev.type = e.kind == ProbeEventKind::MouseLeftDown
-						? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-					ev.button.button = SDL_BUTTON_LEFT;
-					ev.button.x = static_cast<Sint32>(e.x);
-					ev.button.y = static_cast<Sint32>(e.y);
-					break;
-			}
-			SDL_PushEvent(&ev);
-		};
-		uiClickProbeTick(pushProbeEvent);
-		cameraProbeTick(rg, pushProbeEvent);
+		// 脚本化输入探针：整段帧首外部源逻辑已按职责搬进 :frame_input::tickInputProbes
+		// （SDL 事件队列读写两头同住那一分区）；调用点与改前逐字同位置、顺序不变。
+		tickInputProbes(rg);
 
 		// 唯一的墙钟采样点 + 唯一的帧号推进点（算式逐字搬自原帧循环，见 frame_time 文件头）
 		const FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
