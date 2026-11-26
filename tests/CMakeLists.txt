@@ -92,6 +92,7 @@ set(RGL_TEST_SOURCES
     test_frame_time.cppm        # 确定性 T0/T1a：advanceFrame 单入口（正常 / 上限恰好 / 负增量夹 0 / 帧号 0 起单调连续）+ 显式 maxDeltaSeconds（0.1 与 0.05 两档）+ 阳性锚点先钉初值；四条变异红线（去掉上/下限 clamp、返回前自增帧号、硬编码 0.1）
     test_sim_config.cppm        # 确定性 T1a/T1b-1：configs/sim.lua 严格解析（四键必填 / 未知键 fail-fast / 类型错 / 三范围两端接受与越界拒绝 / mode 闭集合 / fixedStepSeconds 逐位 + 120Hz 派生）+ 阳性锚点先解析字段再派生；变异红线 M3（忽略未知键）/ 删范围检查 / 硬编码 1/60
     test_sim_clock.cppm         # 确定性 T1b-1：advanceSim 调度（deterministic 1 步/帧 + 步号 1..10 + 不碰累积器；realtime 逐字复刻累积器：60/120Hz、上限 1 vs 4 丢 5 vs 2、夹 0.01 vs 0.1、负/零 dt、u64 跨帧累加） + M1–M3 变异红线
+    test_sim_control.cppm       # 确定性 T2a：会话控制纯逻辑 + advanceSim 消费（pause 0 步/dt=0/不动累积器；step(3) 排队逐帧 1 步；恢复清 pending；step+paused=false 互斥拒绝；step/speed 会话边界；deterministic 拒 speed!=1；空 edit 只读；realtime speed=2 步数与 dt 翻倍；speed<=0 不崩） + M1–M4 变异红线
     test_sim_schedule.cppm      # 确定性 T1b-2b：sim_schedule 环形缓冲（空快照/初始 total+mode 阳性锚点、连续 3 条逐字段、kCapacity+5 覆盖顺序首条第 6/末条第 517、dropped 交错累加、mode+total）+ M1–M5 变异红线
     test_sim_hash.cppm          # 确定性 T1b-2a：sim_hash 摘要（阳性锚点先回读 16 位小写 hex / 同状态同哈希；步号与三处 ctx 相位、Transform.absolute、灯 position/intensity 各自承重；不同插入序同哈希且先自证 view 序不同；空 registry 稳定；相机不进摘要）+ M1–M4 变异红线
     test_shadow_geometry.cppm   # 级联拟合球/切分/光空间盒/剔除（5a-3→5a-9 回归链）
