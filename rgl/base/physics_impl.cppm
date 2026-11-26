@@ -56,7 +56,9 @@ RglPhysicsVec3 toC(const glm::vec3& v) {
 } // namespace
 
 struct PhysicsWorld::Impl {
-	explicit Impl(uint32_t maxBodies) : world(rglPhysicsWorldCreate(maxBodies)) {}
+	explicit Impl(uint32_t maxBodies, PhysicsTuning tuning)
+		: world(rglPhysicsWorldCreate(maxBodies, tuning.fixedStepSeconds,
+			tuning.maxSubSteps)) {}
 	~Impl() {
 		if (world)
 			rglPhysicsWorldDestroy(world);
@@ -67,8 +69,8 @@ struct PhysicsWorld::Impl {
 	RglPhysicsWorld* world = nullptr;
 };
 
-PhysicsWorld::PhysicsWorld(uint32_t maxBodies)
-	: impl(std::make_unique<Impl>(maxBodies)) {}
+PhysicsWorld::PhysicsWorld(uint32_t maxBodies, PhysicsTuning tuning)
+	: impl(std::make_unique<Impl>(maxBodies, tuning)) {}
 
 PhysicsWorld::~PhysicsWorld() = default;
 

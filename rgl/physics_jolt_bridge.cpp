@@ -29,9 +29,6 @@ constexpr JPH::ObjectLayer kLayerMoving = 1;
 constexpr JPH::BroadPhaseLayer kBroadPhaseNonMoving(0);
 constexpr JPH::BroadPhaseLayer kBroadPhaseMoving(1);
 
-/** 固定步长（与 physics.cppm 的 kPhysicsFixedStep 同值；C ABI 边界两侧各一份是刻意的）。 */
-constexpr float kFixedStep = 1.0f / 60.0f;
-constexpr uint32_t kMaxSubSteps = 4;
 constexpr uint32_t kMaxBodyPairsPerBody = 4;
 constexpr uint32_t kMaxContactConstraintsPerBody = 4;
 
@@ -90,7 +87,10 @@ struct JoltBootstrap {
 } // namespace
 
 struct RglPhysicsWorld : private JoltBootstrap {
-	explicit RglPhysicsWorld(uint32_t maxBodies) : maxBodies(maxBodies) {
+	explicit RglPhysicsWorld(uint32_t maxBodies, float fixedStepSeconds,
+		uint32_t maxSubSteps)
+		: maxBodies(maxBodies), fixedStepSeconds(fixedStepSeconds),
+		  maxSubSteps(maxSubSteps) {
 		// 三张层表必须**先配置、再构造派生表**（派生表构造时读映射与对撞表）。
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerNonMoving, kBroadPhaseNonMoving);
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerMoving, kBroadPhaseMoving);
@@ -122,11 +122,18 @@ struct RglPhysicsWorld : private JoltBootstrap {
 	std::vector<BodySlot> slots;
 	float accumulator = 0.0f;
 	uint32_t maxBodies = 4096;
+	float fixedStepSeconds;
+	uint32_t maxSubSteps;
 };
 
-extern "C" RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies) {
+extern "C" RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies,
+	float fixed_step_seconds, uint32_t max_sub_steps) {
+	// 构造期守卫：非法时间参数直接失败，绝不静默回落 60Hz / 4 步（那会把配置错误
+	// 变成「看起来在跑但跑的是另一套时间」）。调用方已有 NULL 检查。
+	if (!(fixed_step_seconds > 0.0f) || max_sub_steps == 0u)
+		return nullptr;
 	try {
-		return new RglPhysicsWorld(max_bodies);
+		return new RglPhysicsWorld(max_bodies, fixed_step_seconds, max_sub_steps);
 	} catch (...) {
 		return nullptr;
 	}
@@ -218,12 +225,13 @@ extern "C" void rglPhysicsWorldStep(RglPhysicsWorld* world, float dt_seconds) {
 		return;
 	world->accumulator += std::min(dt_seconds, 0.1f);
 	uint32_t steps = 0;
-	while (world->accumulator >= kFixedStep && steps < kMaxSubSteps) {
-		world->system.Update(kFixedStep, 1, &world->tempAllocator, &world->jobSystem);
-		world->accumulator -= kFixedStep;
+	const float step = world->fixedStepSeconds;
+	while (world->accumulator >= step && steps < world->maxSubSteps) {
+		world->system.Update(step, 1, &world->tempAllocator, &world->jobSystem);
+		world->accumulator -= step;
 		++steps;
 	}
-	if (steps == kMaxSubSteps && world->accumulator >= kFixedStep)
+	if (steps == world->maxSubSteps && world->accumulator >= step)
 		world->accumulator = 0.0f;
 }
 

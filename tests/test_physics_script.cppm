@@ -56,6 +56,9 @@ using namespace RGL;
 
 namespace {
 
+/** 显式测试时间参数（T1a 起 PhysicsWorld 构造必填；值取手算 1/60 与 4）。 */
+constexpr PhysicsTuning kTestTuning{1.0f / 60.0f, 4u};
+
 /** 临时脚本文件（析构即删；路径活到作用域结束）。 */
 class TempScript {
   public:
@@ -95,7 +98,7 @@ TEST_CASE("physics_script：真实脚本装载并按帧调用（入口表 + loca
 		!= std::string_view::npos);
 	entt::registry rg;
 	rg.ctx().emplace<Camera>(); // 有动作的帧会走 camera_position / physics_throw
-	PhysicsWorld world{64};
+	PhysicsWorld world{64, kTestTuning};
 	PhysicsScript script;
 	std::string error;
 
@@ -125,7 +128,7 @@ local function on_frame(action_throw, action_push, action_reset, frame, dt) end
 )";
 	constexpr std::string_view kTail = "\nreturn { on_start = on_start, on_frame = on_frame }\n";
 	entt::registry rg;
-	PhysicsWorld world{64};
+	PhysicsWorld world{64, kTestTuning};
 	{
 		TempScript ok("ok", std::string(kHead) + std::string(kTail));
 		PhysicsScript script;
@@ -148,7 +151,7 @@ TEST_CASE("physics_script：入口表缺 on_frame = 装载期点名失败（不�
 	TempScript missing("missing_on_frame",
 		"local function on_start() end\nreturn { on_start = on_start }\n");
 	entt::registry rg;
-	PhysicsWorld world{64};
+	PhysicsWorld world{64, kTestTuning};
 	PhysicsScript script;
 	std::string error;
 	CHECK_FALSE(script.load(missing.pathStr(), rg, world, error));
@@ -219,7 +222,7 @@ TEST_CASE("physics_script：热重载先拆旧脚本的实体/刚体再跑新 on
 	// 非脚本实体先占一个槽：回卷只准回卷脚本自己的尾段，不许碰它。
 	const entt::entity placeholder = rg.create();
 	rg.emplace<MeshRef>(placeholder).objectSlot = rg.ctx().get<NextObjectSlot>().next++;
-	PhysicsWorld world{16};
+	PhysicsWorld world{16, kTestTuning};
 
 	constexpr std::string_view kFrame =
 		"local function on_frame(action_throw, action_push, action_reset, frame, dt) end\n"

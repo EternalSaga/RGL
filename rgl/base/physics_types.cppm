@@ -36,6 +36,18 @@ import rlstd;
 
 namespace RGL {
 
+/**
+ * 物理时间参数（构造 `PhysicsWorld` 时必填；数据档 sim.lua 的下游值类型）。
+ *
+ * 两个字段都没有默认值：固定步与追步上限的唯一来源是 `sim.lua`，C++ 侧不再留
+ * 「60Hz / 4 步」的常量或兜底。`fixedStepSeconds` = 1 / fixed_hz（由
+ * `SimTuning::fixedStepSeconds()` 一处派生），`maxSubSteps` = 单帧螺旋保护上限。
+ */
+export struct PhysicsTuning {
+	float fixedStepSeconds;  ///< 固定物理步长（秒，> 0）
+	uint32_t maxSubSteps;    ///< 单帧最多追的步数（> 0）
+};
+
 /** 刚体的运动类型（Jolt 的 `EMotionType` 在实现分区映射；这里不暴露第三方枚举）。 */
 export enum class PhysicsMotion : uint8_t {
 	staticBody = 0,  ///< 静态：不受重力/冲量影响，碰撞响应里当无限质量

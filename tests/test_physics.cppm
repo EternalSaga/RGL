@@ -24,7 +24,12 @@ module;
  * - `addImpulseAt` 退化成 `addImpulse`（丢掉作用点）→ 「偏离质心产生转动」那条红；
  * - `matrixOfPose` 的四元数构造序写错（w/x 互换）→ `poseOfMatrix / matrixOfPose` 往返红；
  * - 地面 body 的运动类型从 static 写成 dynamic → 地面在落体测试里跟着掉，静止高度红；
- * - `setLinearVelocity` 的符号取反 → 速度积分方向红。
+ * - `setLinearVelocity` 的符号取反 → 速度积分方向红；
+ * - **桥接层忽略传入的 `fixed_step_seconds`、硬编码 1/60** → 「固定步承重」用例红：
+ *   120Hz 世界本该在 dt=1/120 内走一步，硬编码后两步都没动，落点差归零。
+ *
+ * 期望值出处：1/60 与 1/120 是手算的闭式频率，不从被测实现读取；test 显式构造
+ * `PhysicsTuning`（无默认值），不依赖 sim.lua（那是解析层的判据，见 test_sim_config）。
  *
  * ## 已知边界（不是判据）
  *
@@ -41,6 +46,12 @@ namespace RGL {
 namespace {
 
 using testing::expectNear;
+
+/** 显式测试常量（手算，不抄实现；旧 kPhysicsFixedStep 常量已删）。 */
+constexpr float kTestStep60 = 1.0f / 60.0f;
+constexpr float kTestStep120 = 1.0f / 120.0f;
+constexpr uint32_t kTestMaxSubSteps = 4;
+constexpr PhysicsTuning kTuning60{kTestStep60, kTestMaxSubSteps};
 
 /** 动态盒（默认 mass 1 / friction 0.5 / restitution 0）。 */
 uint32_t addBox(PhysicsWorld& world, const glm::dvec3& position, float halfExtent,
@@ -67,7 +78,7 @@ uint32_t addStaticBox(PhysicsWorld& world, const glm::dvec3& position,
 /** 按固定步长推进 n 步（每步恰好一个 1/60s 子步；不依赖墙钟）。 */
 void stepFixed(PhysicsWorld& world, uint32_t n) {
 	for (uint32_t i = 0; i < n; ++i)
-		world.step(kPhysicsFixedStep);
+		world.step(kTestStep60);
 }
 
 /** 四元数绕轴转角（弧度；用 |w| 消掉 q 与 -q 的双覆盖）。 */
@@ -96,7 +107,7 @@ TEST_CASE("physics：poseOfMatrix / matrixOfPose 往返（平移 + 90° 绕 Y）
 }
 
 TEST_CASE("physics：动态盒落到地面并停在半高处；静态地面不动（重力只作用于动态体）") {
-	PhysicsWorld world(64);
+	PhysicsWorld world(64, kTuning60);
 	world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
 	const uint32_t ground = addStaticBox(world, {0.0, -0.5, 0.0}, {10.0f, 0.5f, 10.0f});
 	const uint32_t box = addBox(world, {0.0, 3.0, 0.0}, 0.5f);
@@ -120,7 +131,7 @@ TEST_CASE("physics：动态盒落到地面并停在半高处；静态地面不�
 }
 
 TEST_CASE("physics：自由落体方向（无地面 ⟹ 动态盒下降；静态盒不动）") {
-	PhysicsWorld dynamicWorld(16);
+	PhysicsWorld dynamicWorld(16, kTuning60);
 	dynamicWorld.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
 	const uint32_t box = addBox(dynamicWorld, {0.0, 5.0, 0.0}, 0.5f);
 	REQUIRE(box != 0u);
@@ -128,7 +139,7 @@ TEST_CASE("physics：自由落体方向（无地面 ⟹ 动态盒下降；静态
 	stepFixed(dynamicWorld, 60);
 	CHECK(dynamicWorld.pose(box).position.y < 4.0); // 方向：必须下降（不写精确值，避免绑定积分格式）
 
-	PhysicsWorld staticWorld(16);
+	PhysicsWorld staticWorld(16, kTuning60);
 	staticWorld.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
 	const uint32_t fixed = addStaticBox(staticWorld, {0.0, 5.0, 0.0}, {0.5f, 0.5f, 0.5f});
 	REQUIRE(fixed != 0u);
@@ -137,7 +148,7 @@ TEST_CASE("physics：自由落体方向（无地面 ⟹ 动态盒下降；静态
 }
 
 TEST_CASE("physics：线速度积分（+x 速度 ⟹ x 增大；零速度 ⟹ 不动）") {
-	PhysicsWorld world(16);
+	PhysicsWorld world(16, kTuning60);
 	world.setGravity(glm::vec3(0.0f));
 	const uint32_t moving = addBox(world, {0.0, 0.0, 0.0}, 0.5f);
 	const uint32_t still = addBox(world, {0.0, 2.0, 0.0}, 0.5f);
@@ -150,7 +161,7 @@ TEST_CASE("physics：线速度积分（+x 速度 ⟹ x 增大；零速度 ⟹ �
 }
 
 TEST_CASE("physics：质心冲量不转，偏离质心的同向冲量必须转（扭矩路径）") {
-	PhysicsWorld centerWorld(16);
+	PhysicsWorld centerWorld(16, kTuning60);
 	centerWorld.setGravity(glm::vec3(0.0f)); // 无重力/无地面：只看冲量产生的角运动
 	const uint32_t center = addBox(centerWorld, {0.0, 0.0, 0.0}, 0.5f, 1.0f);
 	REQUIRE(center != 0u);
@@ -158,7 +169,7 @@ TEST_CASE("physics：质心冲量不转，偏离质心的同向冲量必须转�
 	stepFixed(centerWorld, 60);
 	CHECK(rotationAngle(centerWorld.pose(center).rotation) < 0.02);
 
-	PhysicsWorld offsetWorld(16);
+	PhysicsWorld offsetWorld(16, kTuning60);
 	offsetWorld.setGravity(glm::vec3(0.0f));
 	const uint32_t offset = addBox(offsetWorld, {0.0, 0.0, 0.0}, 0.5f, 1.0f);
 	REQUIRE(offset != 0u);
@@ -169,7 +180,7 @@ TEST_CASE("physics：质心冲量不转，偏离质心的同向冲量必须转�
 }
 
 TEST_CASE("physics：两箱悬空落稳（底 0.5 / 顶 1.5；掉穿 = 红）") {
-	PhysicsWorld world(64);
+	PhysicsWorld world(64, kTuning60);
 	world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
 	const uint32_t ground = addStaticBox(world, {0.0, -0.5, 0.0}, {10.0f, 0.5f, 10.0f});
 	const uint32_t bottom = addBox(world, {0.0, 1.2, 0.0}, 0.5f);
@@ -193,8 +204,8 @@ TEST_CASE("physics：确定性（同初始状态 + 同固定步数 ⟹ 逐体位
 		(void)addBox(world, {-0.3, 3.0, 0.4}, 0.4f);
 		(void)addBox(world, {0.5, 4.0, 0.1}, 0.3f);
 	};
-	PhysicsWorld a(64);
-	PhysicsWorld b(64);
+	PhysicsWorld a(64, kTuning60);
+	PhysicsWorld b(64, kTuning60);
 	setup(a);
 	setup(b);
 	stepFixed(a, 300);
@@ -220,7 +231,7 @@ TEST_CASE("physics：推塔（顶箱抬高点冲量 ⟹ 明显移动；对照组
 		stepFixed(world, 120); // 先落稳（初始就是恰好叠放，这 120 步是让接触约束收敛）
 	};
 
-	PhysicsWorld pushed(64);
+	PhysicsWorld pushed(64, kTuning60);
 	uint32_t pushedTop = 0;
 	setupTower(pushed, pushedTop);
 	const PhysicsPose before = pushed.pose(pushedTop);
@@ -228,7 +239,7 @@ TEST_CASE("physics：推塔（顶箱抬高点冲量 ⟹ 明显移动；对照组
 		before.position + glm::dvec3(0.0, 0.4, 0.0));
 	stepFixed(pushed, 180);
 
-	PhysicsWorld control(64);
+	PhysicsWorld control(64, kTuning60);
 	uint32_t controlTop = 0;
 	setupTower(control, controlTop);
 	const PhysicsPose controlBefore = control.pose(controlTop);
@@ -240,7 +251,7 @@ TEST_CASE("physics：推塔（顶箱抬高点冲量 ⟹ 明显移动；对照组
 }
 
 TEST_CASE("physics：无效句柄安全（0 / 已删除）") {
-	PhysicsWorld world(8);
+	PhysicsWorld world(8, kTuning60);
 	CHECK_FALSE(world.hasBody(0));
 	CHECK_FALSE(world.hasBody(1));
 	world.setPose(0, PhysicsPose{});
@@ -254,6 +265,28 @@ TEST_CASE("physics：无效句柄安全（0 / 已删除）") {
 	CHECK(world.bodyCount() == 0u);
 	// 删除后 step 不崩（空世界推进是合法路径）
 	stepFixed(world, 10);
+}
+
+TEST_CASE("physics：固定步真的承重（同一 dt=1/120，60Hz 走 0 步 / 120Hz 走 1 步）") {
+	PhysicsWorld hz60(16, kTuning60);
+	PhysicsWorld hz120(16, PhysicsTuning{kTestStep120, kTestMaxSubSteps});
+	auto setup = [](PhysicsWorld& world) {
+		world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
+		REQUIRE(addBox(world, {0.0, 5.0, 0.0}, 0.5f) != 0u);
+		// 阳性锚点：落之前确实在 5m（否则「落点差」可能只是两份世界初始就不同）
+		expectNear(world.pose(1).position.y, 5.0, 0.0, 1e-6);
+	};
+	setup(hz60);
+	setup(hz120);
+
+	hz60.step(kTestStep120);
+	hz120.step(kTestStep120);
+	const double y60 = hz60.pose(1).position.y;
+	const double y120 = hz120.pose(1).position.y;
+	// 闭式：1/120 < 1/60 ⟹ 60Hz 累积器不够一步、一动不动；120Hz 恰好一步、已经下落
+	expectNear(y60, 5.0, 0.0, 1e-9);
+	CHECK(y120 < 5.0 - 1e-4);
+	CHECK(y60 - y120 > 1e-4);  // 两种频率落点差可测 = 传入值真被消费
 }
 
 } // namespace RGL
