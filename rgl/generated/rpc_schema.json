@@ -1050,6 +1050,48 @@
       "timeout_ms": 5000
     },
     {
+      "id": "simSchedule",
+      "method": "GET",
+      "path": "/sim/schedule",
+      "response": {
+        "fields": [
+          {
+            "kind": "boolean",
+            "name": "ok",
+            "note": "恒 true"
+          },
+          {
+            "kind": "string",
+            "name": "mode",
+            "note": "sim.lua 的时钟策略：realtime | deterministic"
+          },
+          {
+            "kind": "uint32",
+            "name": "capacity",
+            "note": "环形容量（超过则覆盖最旧）"
+          },
+          {
+            "kind": "number",
+            "name": "total",
+            "note": "累计记录帧数（可 > capacity）"
+          },
+          {
+            "kind": "number",
+            "name": "droppedTicks",
+            "note": "累计丢掉整步数"
+          },
+          {
+            "kind": "object[]",
+            "name": "entries",
+            "note": "旧→新；每条的 stepIndex 是本帧执行完后的已步数，steps=0 表示本帧没跨步",
+            "shape": "simScheduleEntry"
+          }
+        ]
+      },
+      "summary": "最近 N 帧的模拟调度环（frameId / stepIndex / steps / dropped）",
+      "timeout_ms": 2000
+    },
+    {
       "id": "quit",
       "method": "POST",
       "path": "/quit",
@@ -1073,6 +1115,32 @@
   ],
   "module_name": "rpc_schema_generated",
   "shapes": [
+    {
+      "fields": [
+        {
+          "kind": "uint32",
+          "name": "frame",
+          "note": "绝对帧号（0 起，与 /shot manifest 的 frame 同口径）"
+        },
+        {
+          "kind": "number",
+          "name": "stepIndex",
+          "note": "u64：本帧执行完后的已步数；JSON number 承载，消费方按 64 位整数读，勿当浮点"
+        },
+        {
+          "kind": "uint32",
+          "name": "steps",
+          "note": "本帧实际执行的固定步数（0 = 没跨步）"
+        },
+        {
+          "kind": "uint32",
+          "name": "dropped",
+          "note": "本帧丢掉的整步（realtime 超追步上限才非 0）"
+        }
+      ],
+      "name": "simScheduleEntry",
+      "note": "一帧的调度记录。时间线的步区间 = stepIndex - steps + 1 .. stepIndex（steps=0 时为空区间）"
+    },
     {
       "fields": [
         {

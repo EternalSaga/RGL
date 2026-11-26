@@ -503,6 +503,21 @@ return {
             } },
         },
         {
+            id = "simSchedule", method = "GET", path = "/sim/schedule", timeout_ms = 2000,
+            summary = "最近 N 帧的模拟调度环（frameId / stepIndex / steps / dropped）",
+            -- 回包本体 = rpcHandleSimSchedule（frame/debug_rpc_sim.cppm）：只读 registry ctx
+            -- 里那枚 SimSchedule，不碰 /state 等既有字段。u64 走 number 档（词表无 uint64）。
+            response = { fields = {
+                { name = "ok", kind = "boolean", note = "恒 true" },
+                { name = "mode", kind = "string", note = "sim.lua 的时钟策略：realtime | deterministic" },
+                { name = "capacity", kind = "uint32", note = "环形容量（超过则覆盖最旧）" },
+                { name = "total", kind = "number", note = "累计记录帧数（可 > capacity）" },
+                { name = "droppedTicks", kind = "number", note = "累计丢掉整步数" },
+                { name = "entries", kind = "object[]", shape = "simScheduleEntry",
+                  note = "旧→新；每条的 stepIndex 是本帧执行完后的已步数，steps=0 表示本帧没跨步" },
+            } },
+        },
+        {
             id = "quit", method = "POST", path = "/quit", timeout_ms = 2000,
             summary = "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）",
             -- 无 request 段 = **一个字段都不收**：POST 带任何键都算未知字段 → 400。
@@ -519,6 +534,17 @@ return {
     -- 字段清单出处 = 拼装该结构的函数本体（camera → rpcCameraJson，
     -- statePage/stateRender/stateGraph → rpcHandleState + rpcEntriesJson）。
     shapes = {
+        {
+            name = "simScheduleEntry",
+            note = "一帧的调度记录。时间线的步区间 = stepIndex - steps + 1 .. stepIndex（steps=0 时为空区间）",
+            fields = {
+                { name = "frame", kind = "uint32", note = "绝对帧号（0 起，与 /shot manifest 的 frame 同口径）" },
+                { name = "stepIndex", kind = "number",
+                  note = "u64：本帧执行完后的已步数；JSON number 承载，消费方按 64 位整数读，勿当浮点" },
+                { name = "steps", kind = "uint32", note = "本帧实际执行的固定步数（0 = 没跨步）" },
+                { name = "dropped", kind = "uint32", note = "本帧丢掉的整步（realtime 超追步上限才非 0）" },
+            },
+        },
         {
             name = "camera",
             note = "相机姿态快照（rpcCameraJson）。角度一律度（同 camera.lua 的 fovDegrees 语义）。生效字段随 mode 而异：trackball 看 position/target/up，fps 看 position/yaw/pitch，另一组照样回显（fps 下 target 经 cameraAimAt 与 yaw/pitch 保持一致）",

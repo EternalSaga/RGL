@@ -46,6 +46,7 @@ export enum class RpcRouteId {
     graphStatePreview,
     graphOverridesPut,
     graphOverridesDelete,
+    simSchedule,
     quit,
 };
 
@@ -335,6 +336,10 @@ inline constexpr std::array<RpcFieldDef, 1> kRequestFields_graphOverridesDelete{
     RpcFieldDef{.name = rpc_field::graphOverridesDelete::baseRevision, },
 };
 
+/** `/sim/schedule` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
+inline constexpr std::array<RpcFieldDef, 0> kRequestFields_simSchedule{
+};
+
 /** `/quit` 的请求字段表（顺序 = schema 书写顺序 = 检查顺序；空表 = 一个字段都不收）。 */
 inline constexpr std::array<RpcFieldDef, 0> kRequestFields_quit{
 };
@@ -352,7 +357,7 @@ export struct RpcRouteDef {
 };
 
 /** 全部端点（注册顺序与 `GET /` 回包顺序 = 本表顺序 = schema 记录顺序）。 */
-export inline constexpr std::array<RpcRouteDef, 18> kRpcRoutes{
+export inline constexpr std::array<RpcRouteDef, 19> kRpcRoutes{
     RpcRouteDef{RpcRouteId::routes, RpcRouteMethod::GET, "GET", "/", "路由与能力发现（frame = 装配态帧计数，纯观测）", 2000u, false, kRequestFields_routes},
     RpcRouteDef{RpcRouteId::state, RpcRouteMethod::GET, "GET", "/state", "相机姿态 + 全部参数页 + 渲染/图/能力段快照（label 发现面）", 2000u, false, kRequestFields_state},
     RpcRouteDef{RpcRouteId::camera, RpcRouteMethod::POST, "POST", "/camera", "写相机姿态（任意子集，缺字段不改；角度一律度）", 2000u, false, kRequestFields_camera},
@@ -370,11 +375,12 @@ export inline constexpr std::array<RpcRouteDef, 18> kRpcRoutes{
     RpcRouteDef{RpcRouteId::graphStatePreview, RpcRouteMethod::POST, "POST", "/graph/state/preview", "同一份 body 只试算，不换图；well-formed 请求恒 200（拒绝走 ok:false）", 5000u, true, kRequestFields_graphStatePreview},
     RpcRouteDef{RpcRouteId::graphOverridesPut, RpcRouteMethod::PUT, "PUT", "/graph/overrides", "整份 override 列表替换（等价于用当前 state + 新 overrides 提交一次）", 5000u, true, kRequestFields_graphOverridesPut},
     RpcRouteDef{RpcRouteId::graphOverridesDelete, RpcRouteMethod::Delete, "DELETE", "/graph/overrides", "清空会话 override（等价于 overrides = [] 再提交一次；baseRevision 必填）", 5000u, true, kRequestFields_graphOverridesDelete},
+    RpcRouteDef{RpcRouteId::simSchedule, RpcRouteMethod::GET, "GET", "/sim/schedule", "最近 N 帧的模拟调度环（frameId / stepIndex / steps / dropped）", 2000u, false, kRequestFields_simSchedule},
     RpcRouteDef{RpcRouteId::quit, RpcRouteMethod::POST, "POST", "/quit", "置 AppExit = 下个帧边界干净退出（自动化测试收尾用）", 2000u, false, kRequestFields_quit},
 };
 
 /** 端点条数（消费 = 注册循环的日志读数与单测的覆盖锚）。 */
-export inline constexpr size_t kRpcRouteCount = 18;
+export inline constexpr size_t kRpcRouteCount = 19;
 
 /**
  * 按 (路径, 方法) 查路由身份。

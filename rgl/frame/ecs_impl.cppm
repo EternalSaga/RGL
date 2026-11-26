@@ -36,6 +36,7 @@ import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧�
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
 import camera;
 import frame_time;  // 唯一帧时间入口（T0：帧号 + 限幅 dt，墙钟只在本文件采样一次）
+import sim_schedule;  // T1b-2b：每帧调度环（随 registry ctx 存活，RPC 读面的数据源）
 import rllogger;
 
 namespace RGL {
@@ -864,6 +865,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	// T1b-1：调度状态与丢步日志节流由帧循环持有，解析本体在 :frame_sim 分区。
 	SimClockState simClock;
 	SimDropLogThrottle dropThrottle;
+	// T1b-2b：调度环随 registry 存活（GET /sim/schedule 从同一枚 ctx 读）；先 find 再建，
+	// 反复调用 renderSystem 不重复 emplace。只多一次 O(1) 写入，不改模拟/渲染行为。
+	if (rg.ctx().find<SimSchedule>() == nullptr)
+		rg.ctx().emplace<SimSchedule>(sim.mode);
+	auto& simSchedule = rg.ctx().get<SimSchedule>();
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -907,6 +913,9 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 
 		// T1b-1：本帧步号与丢步记账（调度旁路，判据与拆分理由 → :frame_sim 头注释）
 		resolveFrameSim(ft, simClock, sim, logger, dropThrottle);
+
+		// T1b-2b：调度流水账——ft 已含步号/步数/丢步，一次 O(1) 写进环；无 I/O、无墙钟。
+		simSchedule.push(ft);
 
 		{
 			auto z = zone("resize");  // swapchain/深度重建（罕见路径，触发时单列）

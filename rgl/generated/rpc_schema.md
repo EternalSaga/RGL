@@ -315,6 +315,20 @@ DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/
   - `activeFeatures`（string[]）试算的生效 id（被拒时空数组）
   - `snapshot`（object，见共享结构 `rgSnapshot`）committed 快照（preview 不改它；含 currentRevision 供下次 baseRevision）
 
+### `GET /sim/schedule`
+
+最近 N 帧的模拟调度环（frameId / stepIndex / steps / dropped）
+
+- 超时：2000 ms
+- 请求：无 body（GET）
+- 成功回包字段：
+  - `ok`（boolean）恒 true
+  - `mode`（string）sim.lua 的时钟策略：realtime | deterministic
+  - `capacity`（uint32）环形容量（超过则覆盖最旧）
+  - `total`（number）累计记录帧数（可 > capacity）
+  - `droppedTicks`（number）累计丢掉整步数
+  - `entries`（object[]，见共享结构 `simScheduleEntry`）旧→新；每条的 stepIndex 是本帧执行完后的已步数，steps=0 表示本帧没跨步
+
 ### `POST /quit`
 
 置 AppExit = 下个帧边界干净退出（自动化测试收尾用）
@@ -327,6 +341,16 @@ DEBUG-ONLY 能力探针（不是编辑路径；特性开关验收走 PUT /graph/
 
 
 ## 共享响应子结构
+
+### `simScheduleEntry`
+
+一帧的调度记录。时间线的步区间 = stepIndex - steps + 1 .. stepIndex（steps=0 时为空区间）
+
+- `frame`（uint32）——绝对帧号（0 起，与 /shot manifest 的 frame 同口径）
+- `stepIndex`（number）——u64：本帧执行完后的已步数；JSON number 承载，消费方按 64 位整数读，勿当浮点
+- `steps`（uint32）——本帧实际执行的固定步数（0 = 没跨步）
+- `dropped`（uint32）——本帧丢掉的整步（realtime 超追步上限才非 0）
+
 
 ### `camera`
 

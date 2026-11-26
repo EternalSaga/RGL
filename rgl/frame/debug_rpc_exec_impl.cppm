@@ -35,6 +35,7 @@ import vk_swapchain;  // B2-4③′：/resize 经 Renderer::getSwapchainRef 调 
 import capture_sink;    // writeCapturePng（/shot 与 /shotburst 的截图落盘出口）
 import runtime_config;  // RuntimeConfig（/decorate 探针的配置门读数）
 import debug_rpc_readback;  // /readback 会话 + 跨帧两步（拆出 = 分发宿主的行数红线）
+import debug_rpc_sim;       // T1b-2b：/sim/schedule 只读投影（拆出 = 分发宿主的职责缝）
 import debug_rpc_gt_direct;  // /gt-direct 会话 + 帧边界执行（读 /readback 缓存，渲染线程跑 RT）
 import rt_gt;                // GtDirectService（registry ctx 的非拥有服务指针）
 
@@ -573,6 +574,9 @@ void rpcDispatch(RpcWiring& w, const RpcRequest& request, RpcResponder responder
 		case RpcRouteId::graphOverridesPut:
 		case RpcRouteId::graphOverridesDelete:
 			dispatchGraphRoute(w, route, body, responder);
+			return;
+		case RpcRouteId::simSchedule:  // GET，无 body；只读 registry ctx 的调度环
+			reply(rpcHandleSimSchedule(w.registry));
 			return;
 		case RpcRouteId::quit:  // body 恒可解析（上面已兜 400），本端点无参
 			reply(rpcHandleQuit(w));

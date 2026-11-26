@@ -771,6 +771,7 @@ set(RGL_FRAME_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_exec_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_claim.cppm"  # 请求认领阶段（查表 + 方法核对 + 形状闸）自 debug_rpc_exec_impl 拆出：它是纯分类前半段（无运行期状态），与分发/跨帧编排不同职责；拆前分发宿主被 /readback 一条路由顶过 500 行红线
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_camera.cppm"  # 相机协议（姿态 JSON + /camera 套用）：/state 与 /camera 共用一份编码；拆的判据 = 只吃 Camera/请求体，不碰 Renderer 与 pending 会话
+    "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_sim.cppm"  # T1b-2b：GET /sim/schedule 的只读投影（把 registry ctx 里 SimSchedule 的快照翻成 JSON；零设备零 I/O）。拆的判据 = 职责边界与输入输出类型：分发宿主负责协议装配/跨帧会话编排（409/500 代码行，再加端点贴 500 行护栏），本模块只回答「这一枚调度环怎么投影」，与相机/readback 等兄弟端点同先例；不碰 /state /shot /readback 既有字段。消费方 = T3 录制数据源
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_readback.cppm"  # /readback 会话 + 跨帧两步（拆的判据 = 生命周期只在收单→帧边界，且四种职责挤进分发宿主会顶破 500 行红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_gt_direct.cppm"  # /gt-direct 会话 + 帧边界执行（读上一次 /readback 缓存 → 渲染线程跑 RtGtPixel；HTTP 线程不碰 Vulkan）
     "${CMAKE_CURRENT_SOURCE_DIR}/frame/debug_rpc_capabilities.cppm"  # 能力观测批 1：/state.capabilities 纯函数（编译图 + rtBuilt → JSON，零设备可测）
