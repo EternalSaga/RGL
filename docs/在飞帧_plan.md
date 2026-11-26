@@ -1537,7 +1537,8 @@ aa=fsr + 1400×1050 + no_vvl，只差一枚显式 `velocity.object_motion`）。
   取 `/readback` 的 velocity raw 与 `/shotburst` 的 object_id（同一 endpoint 的绝对帧锚已过就
   409 拒、两 endpoint 互斥，所以必须两进程；帧号驱动保证跨进程同帧逐位同）；量具只认
   `imgqa attachment-stats --vel … --mask … --mask-id 2 --json …` 的 medY。
-- **判据不是「跑通就算过」**：期望值取同帧 `MOVED_ORACLE frame=64 slot=1` 的闭式
+- **判据不是「跑通就算过」**：期望值取同帧 `MOVED_ORACLE step=64 slot=1` 的闭式（T1b-1 起
+  `stepIndex` 是激励的唯一自变量；QA deterministic 档 1 步/帧，与旧 `frame=64` 读数逐位一致）
   `vy = dUv.y·H + (cCur.y − cPrev.y)`（H=720），PASS 条件 = |medY − vy| ≤ **0.98 px**，
   包络出处 §4.2.4（球视深 z∈[9.2,10.2] m、f=869.12 px、Δ≈0.125 m/帧的全视深跨度）。
 - 实测（`/tmp/opencode/d_velocity_check_final.log`）：maskPx=6963 / validPx=6963，
