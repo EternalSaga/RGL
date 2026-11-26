@@ -154,7 +154,8 @@ TEST_CASE("接线对账：位移只有一个生产点，节点体只读载体（
 	CHECK(tick.find("reprojectionDisplacementPx(curVP, prevVP") != std::string::npos);
 	CHECK(impl.find("reprojectionDisplacementPx") == std::string::npos);  // 渲染器不算位移
 	CHECK(impl.find("selectRestirHistoryWindow(restirWindowLive->reprojectionPx") != std::string::npos);
-	CHECK(ecs.find("updateRestirWindowLive(rg, frame") != std::string::npos);
+	// T0 后帧号来自唯一 FrameTime：锚点跟着生产点改（仍钉「帧循环是唯一生产点」）
+	CHECK(ecs.find("updateRestirWindowLive(rg, ft.frameId") != std::string::npos);
 	// 构造期常量不许再原样进 push（那样自适应就是死的）。
 	CHECK(impl.find(".historyWindow = historyWindow,") == std::string::npos);
 }

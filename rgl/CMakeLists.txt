@@ -552,6 +552,7 @@ set(RGL_BASE_MODULE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/base/blackbox.cppm"           # 债-140 A1/A2：黑匣子编码 + A2 自证谓词 CPU 镜像（纯 CPU 无设备，`just test` 可钉）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/blackbox_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/timing_util.cppm"      # 时间戳/时间统计纯函数层（自 profiler / present_timing / gpu_profiler 三处收敛）
+    "${CMAKE_CURRENT_SOURCE_DIR}/base/frame_time.cppm"  # 确定性 T0：帧号 + 限幅 dt 的单一入口（advanceFrame 纯函数，零 SDL / 零设备 ⟹ rlbase）。算式逐字搬自 ecs_impl 原帧循环，保持 float 域以保逐位不变；墙钟采样仍住 rlframe 的唯一入口。判据 = tests/test_frame_time.cppm（正常 / 上限 / 负增量 / 帧号单调 + 阳性锚点 + 三条变异红线）
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/profiler_impl.cppm"
     "${CMAKE_CURRENT_SOURCE_DIR}/base/hot_reload.cppm"

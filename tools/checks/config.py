@@ -751,3 +751,33 @@ HOT_RELOAD_BASELINE_COMMENT = (
     "（派生量 / 决定图形态 / 已有别的实时调节面）。**新增字段先想接不接进回调**，接不进去才"
     "来这里登记理由；登记了却不写理由 = error。收账用 "
     f"`{HOT_RELOAD_UPDATE_CMD}`（它会拒绝空理由）。")
+
+# ─── 墙钟读取允许名单（确定性 T0；判定 = rules_text.wallclock_checks）────────────
+# 把「谁在读墙钟」从注释变成机器可枚举的清单：rgl/ 下 .cppm 剥注释后的代码命中
+# WALLCLOCK_TOKENS、且文件不在 WALLCLOCK_ALLOWED_FILES 里 = error。
+# 🔴 这是**允许名单，不是基线额度**：名单外新增一处就红；名单内的存量不按条数放行。
+WALLCLOCK_TOKENS = ("SDL_GetTicks", "SDL_GetTicksNS", "steady_clock",
+                    "system_clock", "high_resolution_clock")
+WALLCLOCK_DOC_ANCHOR = "docs/风格检查规则.md §20"
+WALLCLOCK_MSG = (
+    "墙钟读取未在允许名单登记——确定性 T0 规定业务 system 只能消费 frame_time 产出的 "
+    "FrameTime，墙钟只在 ecs_impl 单点采样；合法读者（帧统计 / profiler / IO 命名 / "
+    "UI 节流 / GPU timestamp 校准等）见 docs/风格检查规则.md §20，登记前先确认它不进模拟状态")
+WALLCLOCK_ALLOWED_FILES = {
+    "rgl/frame/ecs_impl.cppm": "帧循环唯一采样点（循环前基准 + 每帧 advanceFrame 入参）；T0 单一时间入口",
+    "rgl/frame/ecs_frame_diag.cppm": "FrameStatsTracker 帧尾时刻（SDL_GetTicksNS），只进帧时长统计",
+    "rgl/frame/imgui_layer_impl.cppm": "ImGui UI 刷新节流，不进画面/模拟决策",
+    "rgl/frame/capture_sink_impl.cppm": "system_clock 只用于截图落盘文件名去重（IO 命名）",
+    "rgl/frame/shader_hot_reload_impl.cppm": "steady_clock 只做临时目录唯一后缀（文件名防碰撞）",
+    "rgl/base/profiler.cppm": "profile zone 的时间单位是 steady_clock ns（观测通道的类型注释）",
+    "rgl/base/profiler_impl.cppm": "CPU zone 计时 + dump 文件命名（观测/IO，不进模拟）",
+    "rgl/base/blackbox.cppm": "黑匣子事件时间戳的单位/格式契约（观测通道）",
+    "rgl/base/blackbox_impl.cppm": "黑匣子事件时间戳采样（诊断旁路，不进画面）",
+    "rgl/base/timing_util.cppm": "单调时钟 ns 基元（VK_EXT_calibrated_timestamps 的 mono 域换算）",
+    "rgl/gfx/fsr_upscaler_impl.cppm": "FSR vendor 要求的 frameTimeDelta 标量（帧间墙钟，进画面参数；确定性档另案）",
+    "rgl/gfx/gpu_profiler.cppm": "GPU timestamp ↔ steady 域的仿射换算（观测通道）",
+    "rgl/gfx/gpu_profiler_impl.cppm": "双读 steady_clock 夹取 GPU 读回时刻求偏移（观测通道）",
+    "rgl/gfx/shader.cppm": "shader 编译耗时日志（诊断旁路）",
+    "rgl/scene/texture_pool.cppm": "纹理解码耗时日志（诊断旁路）",
+    "rgl/scene/render_graph_editor_service_impl.cppm": "RgEdit trial 的 CPU 耗时统计（trialNs，只进性能读数，不进画面/模拟决策）",
+}

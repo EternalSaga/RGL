@@ -97,7 +97,8 @@ from rules_text import (agents_doc_index_checks, agents_index_status_checks,
                         load_jargon_baseline, write_jargon_baseline,
                         write_doc_pointer_baseline, write_generated_init_baseline,
                         hot_reload_coverage_checks, SCAN_HOT_RELOAD,
-                        write_hot_reload_baseline)
+                        write_hot_reload_baseline, wallclock_checks,
+                         wallclock_readout, wallclock_scope_checks)
 from models import Thresholds, Warning
 from tool_baseline import compare as compare_baseline
 from tool_baseline import load_baseline, write_baseline
@@ -351,6 +352,9 @@ def main() -> None:
         warnings.extend(slang_load_bitcast_checks())
         warnings.extend(meshlet_spec_checks())
         warnings.extend(modern_cpp_checks())
+        # 确定性 T0：墙钟读取面 = 允许名单（名单外新增一处就红），锚点吃规则本体防静默失效
+        warnings.extend(wallclock_checks())
+        warnings.extend(wallclock_scope_checks())
         warnings.extend(agents_doc_index_checks())
         warnings.extend(agents_index_status_checks())
         # 对话黑话棘轮收账（§16）：先扫一遍拿计数 → 重写基线 → 下面正式跑时与**新**基线比对。
@@ -579,6 +583,9 @@ def main() -> None:
               + (order_readout if order_readout else "**本次未执行**（规则没跑到）"))
         # 生成物聚合初始化的读数（债-118）：名单条数 + 命中数 + 位置初始化数 + 基线——
         # 「没有位置初始化」与「名单解析出 0 个类型所以什么都没对」必须一眼可分。
+        wc_readout = wallclock_readout()
+        print("[style-check] 墙钟读取面: "
+              + (wc_readout if wc_readout else "**本次未执行**（规则没跑到）"))
         gen_readout = generated_init_readout()
         print("[style-check] 生成物聚合初始化: "
               + (gen_readout if gen_readout else "**本次未执行**（规则没跑到）"))

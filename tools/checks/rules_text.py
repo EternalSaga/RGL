@@ -53,6 +53,8 @@ from config import (ALLOWED_CPP, AGENTS_DOC_INDEX_SECTION, AGENTS_FILE,
                     RAW_VULKAN_BASELINE_COMMENT, RAW_VULKAN_BASELINE_FILE,
                     RAW_VULKAN_MSG, RAW_VULKAN_RESOURCE_APIS,
                     RAW_VULKAN_UPDATE_CMD, VAM_WRAPPER_FILES,
+                     WALLCLOCK_ALLOWED_FILES, WALLCLOCK_DOC_ANCHOR,
+                     WALLCLOCK_MSG, WALLCLOCK_TOKENS,
                     RETIRED_CONFIG_KEYS, RETIRED_DOC_NAMES,
                     RETIRED_KEY_CMD_PREFIXES, RETIRED_KEY_COMMENT_PREFIXES,
                     RETIRED_KEY_EXAMPLE_FILES, RETIRED_KEY_EXCLUDE_DIRS,
@@ -2891,3 +2893,113 @@ def write_hot_reload_baseline() -> tuple[int, str]:
         return len(data), ("这些字段每帧被读却没接进热重载回调，已**拒绝**替你登记（理由得你写）："
                            f"{missing}")
     return len(data), "ok"
+
+
+# ─── 纯文本：墙钟读取面 = 允许名单（确定性 T0；docs/风格检查规则.md §20）─────────
+
+_WALLCLOCK_REGEXES = tuple(
+    (tok, re.compile(rf"(?<!\w){re.escape(tok)}(?!\w)"))
+    for tok in WALLCLOCK_TOKENS
+)
+# 最近一次扫描的覆盖面读数与逐文件命中（读数不空 = 规则确实跑过）
+WALLCLOCK_SCAN_NOTES: dict[str, int] = {}
+WALLCLOCK_LAST_COUNTS: dict[str, int] = {}
+
+
+def _scan_wallclock(files: dict[str, str]) -> dict[str, list[tuple[int, str]]]:
+    """规则本体：吃 {仓库相对路径: 源码}，剥注释后按标识符边界命中 → {文件: [(行号, token)]}。
+
+    🔴 不碰磁盘，所以射程锚点（`wallclock_scope_checks`）能直接喂合成输入进来——
+    锚与规则因此共用同一份实现，锚不可能验的是一条已经没人走的路径。
+    """
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for rel, src in files.items():
+        found = [(i, tok) for i, line in enumerate(strip_comments(src).splitlines(), 1)
+                 for tok, rx in _WALLCLOCK_REGEXES if rx.search(line)]
+        if found:
+            hits[rel] = found
+    return hits
+
+
+def wallclock_checks() -> list[Warning]:
+    """§20：墙钟 token 只允许在 `config.WALLCLOCK_ALLOWED_FILES` 里出现；新增即 error。
+
+    与棘轮（§16/§19）的根本区别：这不是额度表，名单里的文件**不按条数放行**——
+    T0 要的是「谁在读墙钟」可枚举，名单外多一处就红。文件必须实际存在才可进名单：
+    名单里的旧路径若被删掉，读数会把"允许 N 个文件"印成 N，但扫描面只会命中 N-1 个，
+    这个差额本身就是审计线索（与规则失效一起看）。
+    """
+    paths = rgl_cppm_files()
+    files = {rel: src for rel in paths if (src := read_text(Path(ROOT) / rel)) is not None}
+    hits = _scan_wallclock(files)
+    allowed_hits = sum(len(v) for rel, v in hits.items() if rel in WALLCLOCK_ALLOWED_FILES)
+    outside = sum(len(v) for rel, v in hits.items() if rel not in WALLCLOCK_ALLOWED_FILES)
+    WALLCLOCK_SCAN_NOTES.clear()
+    WALLCLOCK_SCAN_NOTES.update({
+        "文件": len(files),
+        "允许": len(WALLCLOCK_ALLOWED_FILES),
+        "命中": sum(len(v) for v in hits.values()),
+        "允许命中": allowed_hits,
+        "名单外": outside,
+    })
+    WALLCLOCK_LAST_COUNTS.clear()
+    WALLCLOCK_LAST_COUNTS.update({rel: len(v) for rel, v in hits.items()})
+    warnings: list[Warning] = []
+    # 失效必须出声：扫描面为空 / 名单为空 / 名单里一个命中都没有，都不能被读成"干净"
+    if not files:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "墙钟读取面检查**未执行**：扫描面为空——这不是「名单外 0 条」", "error"))
+    if not WALLCLOCK_ALLOWED_FILES:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            "墙钟读取面检查**未执行**：允许名单为空——这不是「没有合法读者」", "error"))
+    if files and not allowed_hits:
+        warnings.append(Warning("tools/checks/config.py", 0,
+            f"墙钟读取面检查**未执行**：扫了 {len(files)} 个 .cppm，允许名单里一个命中都没有"
+            "（名单路径写错 / 规则静默失效？），别把「名单外 N 条」读成「只有新增在报」", "error"))
+    for rel, found in sorted(hits.items()):
+        if rel in WALLCLOCK_ALLOWED_FILES:
+            continue
+        for lineno, tok in found:
+            warnings.append(Warning(rel, lineno,
+                f"{tok}——{WALLCLOCK_MSG}（完整名单与理由见 {WALLCLOCK_DOC_ANCHOR}）", "error"))
+    return warnings
+
+
+def wallclock_readout() -> str:
+    """覆盖面读数；空串 = 扫描面没跑起来（main 据此印「本次未执行」）。"""
+    n = WALLCLOCK_SCAN_NOTES.get("文件", 0)
+    if not n:
+        return ""
+    return (f"允许 {WALLCLOCK_SCAN_NOTES['允许']} 个文件 / "
+            f"命中 {WALLCLOCK_SCAN_NOTES['命中']} 条 / "
+            f"名单外 {WALLCLOCK_SCAN_NOTES['名单外']} 条")
+
+
+# 锚点形如 (名字, {路径: 源码}, 是否必须报)。第一条 = 规则自身的阳性对照。
+_WALLCLOCK_ANCHORS: tuple[tuple[str, dict[str, str], bool], ...] = (
+    ("名单外文件读墙钟必须报（阳性对照）",
+     {"rgl/scene/probe.cppm": "void f() { SDL_GetTicks(); }\n"}, True),
+    ("唯一采样入口放行",
+     {"rgl/frame/ecs_impl.cppm": "void f() { SDL_GetTicks(); }\n"}, False),
+    ("其他合法读者放行",
+     {"rgl/base/profiler_impl.cppm": "void f() { std::chrono::steady_clock::now(); }\n"}, False),
+    ("注释里的 token 不算（剥注释生效）",
+     {"rgl/scene/probe.cppm": "// SDL_GetTicks();\n/* steady_clock */\n"}, False),
+    ("名单不许放宽到任意 *Ticks 名",
+     {"rgl/scene/probe.cppm": "void f() { SDL_GetTicksXYZ(); }\n"}, False),
+)
+
+
+def wallclock_scope_checks() -> list[Warning]:
+    """§20 护栏的护栏：名单没被放宽、token 边界与剥注释没被改坏（合成输入喂规则本体）。"""
+    out: list[Warning] = []
+    for name, files, want in _WALLCLOCK_ANCHORS:
+        bad = {rel for rel in _scan_wallclock(files)
+               if rel not in WALLCLOCK_ALLOWED_FILES}
+        if want and not bad:
+            out.append(Warning(WALLCLOCK_DOC_ANCHOR, 0,
+                f"墙钟读取面锚点失效：「{name}」没报——名单被放宽或规则静默失效", "error"))
+        if not want and bad:
+            out.append(Warning(WALLCLOCK_DOC_ANCHOR, 0,
+                f"墙钟读取面锚点失效：「{name}」误报——名单或剥注释被改坏", "error"))
+    return out

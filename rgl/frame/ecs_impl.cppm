@@ -34,6 +34,7 @@ import taa_jitter;  // 批 12.6 TAA：halton 抖动 / jitter→投影 / 跳切�
 import coordinate_rebase;  // 批 4 第一刀：motionWithOriginShift（跨帧原点差复合）
 import restir_window_tick;  // 债-215：帧循环唯一的重投影位移生产点（systems 链后写活值载体）
 import camera;
+import frame_time;  // 唯一帧时间入口（T0：帧号 + 限幅 dt，墙钟只在本文件采样一次）
 import rllogger;
 
 namespace RGL {
@@ -543,7 +544,8 @@ void taaSystem(entt::registry& rg) {
  */
 struct FrameSystem {
 	std::string_view name;  // profiler zone 标签（可选 system 的名字取自 hook 的 name，不写死在本文件）
-	std::function<void(entt::registry&, float dt)> fn;
+	// T0：system 收到的是本帧唯一的、不可变的 FrameTime，不再各自收一个裸 dt
+	std::function<void(entt::registry&, const RGL::FrameTime&)> fn;
 };
 
 namespace {
@@ -773,41 +775,51 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 		case FramePhase::preCamera:
 			// 每次调用现读槽（不快照）：组合根在帧循环期间换掉 fn，下一帧即生效。
 			// 调之前再判一次 hasPreCamera（槽被清空 = no-op，不解引用空 optional）。
+			// preCamera 钩子本来无 dt（签名不动），不吃 ft 的任何字段。
 			systems.push_back({hooks->preCamera->name,
-				[hooks](entt::registry& rg, float) {
+				[hooks](entt::registry& rg, const RGL::FrameTime&) {
 					if (hooks->hasPreCamera())
 						hooks->preCamera->fn(rg);
 				}});
 			break;
 		case FramePhase::camera:
-			systems.push_back({"camera", [](entt::registry& rg, float dt) { cameraSystem(rg, dt); }});
+			systems.push_back({"camera", [](entt::registry& rg, const RGL::FrameTime& ft) {
+				cameraSystem(rg, ft.dtSeconds);
+			}});
 			break;
 		case FramePhase::postCamera:
 			systems.push_back({hooks->postCamera->name,
-				[hooks](entt::registry& rg, float dt) {
+				[hooks](entt::registry& rg, const RGL::FrameTime& ft) {
 					if (hooks->hasPostCamera())
-						hooks->postCamera->fn(rg, dt);
+						hooks->postCamera->fn(rg, ft.dtSeconds);
 				}});
 			break;
 		case FramePhase::animation:
-			systems.push_back({"animation", [&assets, &renderListState](entt::registry& rg, float dt) {
-				animationSystem(rg, dt, assets, renderListState);
+			systems.push_back({"animation", [&assets, &renderListState](entt::registry& rg,
+					const RGL::FrameTime& ft) {
+				animationSystem(rg, ft.dtSeconds, assets, renderListState);
 			}});
 			break;
 		case FramePhase::bounds:
-			systems.push_back({"bounds", [](entt::registry& rg, float) { boundsSystem(rg); }});
+			systems.push_back({"bounds", [](entt::registry& rg, const RGL::FrameTime&) {
+				boundsSystem(rg);
+			}});
 			break;
 		case FramePhase::projection:
-			systems.push_back({"projection", [](entt::registry& rg, float) { projectionSystem(rg); }});
+			systems.push_back({"projection", [](entt::registry& rg, const RGL::FrameTime&) {
+				projectionSystem(rg);
+			}});
 			break;
 		case FramePhase::taa:
-			systems.push_back({"taa", [](entt::registry& rg, float) { taaSystem(rg); }});
+			systems.push_back({"taa", [](entt::registry& rg, const RGL::FrameTime&) { taaSystem(rg); }});
 			break;
 		case FramePhase::renderlist:
-			systems.push_back({"renderlist", [&](entt::registry& rg, float) { renderListSystem(rg, resources, renderer.getEnvironmentRef(), assets, renderListState,
+			systems.push_back({"renderlist", [&](entt::registry& rg, const RGL::FrameTime&) {
+				renderListSystem(rg, resources, renderer.getEnvironmentRef(), assets, renderListState,
 				// ★M-1b：本帧录制槽（drawFrame **之前**取；slot 只在 drawFrame 末尾 advance ⟹
 				// 采集期与录制期同值，执行器 prepareMdiShadowRows 有机器核对，失配 = 抛）
-				renderer.currentFrameSlot()); }});
+				renderer.currentFrameSlot());
+			}});
 			break;
 		}
 	}
@@ -818,7 +830,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 
 /** 实现流水（语义/契约见接口声明）：按 `framePhaseOrder` 构建显式 system 列表
  * （preCamera?→camera→postCamera?→animation→bounds→projection→taa→renderlist）→
- * 主循环：eventSystem → AppExit 判定 → dt clamp [0, 0.1s]
+ * 主循环：eventSystem → AppExit 判定 → advanceFrame（墙钟单点采样 + dt 限幅 + 帧号推进）
  * → resizeSystem（失败 = waitForIdle 后退出循环返回 Error）→ system 链 →
  * texel 金丝雀（帧 N 一次性，drawFrame 前）→ drawFrame（失败 = 记录 lastError 退出循环）
  * → onFrame 回调 → 循环外 waitForIdle 后返回 lastError（若有）。 */
@@ -833,7 +845,10 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	std::optional<Error> lastError;
 
 	RenderListState renderListState;
-	uint32_t frame = 0;  // 每帧无条件计数（onFrame DIAG 回调用；帧号从 0 起）
+	// T0：帧号与 dt 的唯一来源。墙钟只在这里采一次基准，之后每帧只在下面采一次并交给
+	// advanceFrame；system / onFrame / 金丝雀 / 对账日志吃同一枚 FrameTime 的 frameId。
+	FrameClock frameClock;
+	frameClock.prevTicksMs = static_cast<float>(SDL_GetTicks());
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -848,8 +863,6 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 
 	// system 表由 `buildFrameSystems` 按 `framePhaseOrder` 生成（顺序真相源与注释 → 该函数）
 	std::vector<FrameSystem> systems = buildFrameSystems(rg, resources, renderer, assets, renderListState);
-
-	float prevTicks = static_cast<float>(SDL_GetTicks());
 
 	while (true) {
 		profilerFrameBegin();  // Phase 9：帧槽推进 + 帧墙钟基准（off = 早退）
@@ -895,10 +908,8 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		uiClickProbeTick(pushProbeEvent);
 		cameraProbeTick(rg, pushProbeEvent);
 
-		float ticks = static_cast<float>(SDL_GetTicks());
-		// dt 限幅：窗口卡顿/切后台回来时防止相机瞬移
-		float dt = std::clamp((ticks - prevTicks) / 1000.0f, 0.0f, 0.1f);
-		prevTicks = ticks;
+		// 唯一的墙钟采样点 + 唯一的帧号推进点（算式逐字搬自原帧循环，见 frame_time 文件头）
+		const FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
 
 		{
 			auto z = zone("resize");  // swapchain/深度重建（罕见路径，触发时单列）
@@ -911,23 +922,23 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 
 		for (auto& system : systems) {
 			auto z = zone(system.name);  // 拦截点 1 核心：显式 system 列表全量计时
-			system.fn(rg, dt);
+			system.fn(rg, ft);
 		}
 
 		// 债-215：systems 链之后、drawFrame 之前——此刻本帧 ViewProjection 与 TaaState 的
 		// prev* 簿记同在，是算「本帧重投影位移」的唯一合法时点（判据与阈值 → restir_window）。
 		// 门关（载体不在 ctx）时该函数零写入；静止机位位移恒 0 ⟹ 节点体选回出厂窗长。
-		updateRestirWindowLive(rg, frame, stats.n > 0);
+		updateRestirWindowLive(rg, ft.frameId, stats.n > 0);
 
 		// texel 金丝雀（本帧 drawFrame 前，waitForIdle 已在函数内排空 in-flight）
-		texelCanaryOnce(canaryFired, canaryFrame, frame, renderer, assets);
+		texelCanaryOnce(canaryFired, canaryFrame, ft.frameId, renderer, assets);
 
 		// GPU fault masked 轮询（默认关；判据与"为什么在 drawFrame 前"→ faultPollTick 注释）
 		faultPollTick(renderer, faultPoll);
 
 		{
 			auto z = zone("drawFrame");  // CPU 命令录制主段（vs 9.2 GPU 跨度对比）
-			if (auto drawError = drawFrameChecked(renderer, rg, logger, frame)) {
+			if (auto drawError = drawFrameChecked(renderer, rg, logger, ft.frameId)) {
 				lastError = std::move(drawError);
 				break;
 			}
@@ -937,12 +948,14 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		// TLAS vs 本帧光栅"，spin 开时残差恒非零 ⟹ 那条 WARN 永远消不掉（而它正是本刀的主判据）。
 		// systems 链之后这个前提仍成立：matrices 是 renderListSystem 写的、drawFrame 不改它。
 		// 门关 = ctx 不存在 = 零输出零分配；refit 关 = 一辈子一次（函数内部收）。
-		rtgiTlasReconcile(tlasReconcileFrames, frame, rg, logger);
+		rtgiTlasReconcile(tlasReconcileFrames, ft.frameId, rg, logger);
 		if (onFrame)
-			onFrame(frame);
-		++frame;
+			onFrame(ft.frameId);
 
-		logFrameClock(rg, frame, stats.n > 0);
+		// 🔴 零行为变化：改前 `++frame` 就在 logFrameClock **之前**，故这条诊断行看到的
+		// 一直是「本帧 frameId + 1」（第 60 帧打的是 frameId=59 那一拍）。删除 ++frame 后
+		// 由 advanceFrame 承担推进，这里显式 +1 保住原读数与触发时机。
+		logFrameClock(rg, ft.frameId + 1, stats.n > 0);
 		stats.tick();
 	}
 
