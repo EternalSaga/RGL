@@ -30,6 +30,7 @@ module;
 export module frame_hooks;
 
 import rlstd;
+import frame_time;  // FrameTime（postCamera 钩子收本帧步号/步数，不再收裸 dt）
 
 namespace RGL {
 
@@ -68,8 +69,9 @@ export struct PreCameraHook {
  * @see PreCameraHook（`name` 的静态存储期契约同一条）
  */
 export struct PostCameraHook {
-	std::string_view name;                            ///< 标签（出厂唯一用法 = "physics"）
-	std::function<void(entt::registry&, float)> fn;   ///< 本帧动作（dt = 已限幅的帧间隔；可空 = 视同槽未填）
+	std::string_view name;  ///< 标签（出厂唯一用法 = "physics"）
+	/** 本帧动作（收不可变 FrameTime：物理按 stepsThisFrame 跑固定步；可空 = 视同槽未填）。 */
+	std::function<void(entt::registry&, const FrameTime&)> fn;
 };
 
 /**

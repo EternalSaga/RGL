@@ -11,15 +11,16 @@ module;
  * 对外只暴露 `physics_types` 的值类型；这样 import `physics` 的 TU（含全部测试）
  * 不会被 Jolt 的 BMI 污染。
  *
- * ## 固定步长（T1a 起由数据档给定）
+ * ## 固定步长（T1b-1 起调度搬进 sim_clock）
  *
- * `step(dt)` 内部把墙钟 dt 累积成构造时传入的 `PhysicsTuning::fixedStepSeconds`
- * 的整数倍再交给 Jolt，每帧最多追 `maxSubSteps` 步（防止卡顿后一次性补几十步
- * 把整帧吃掉）；入参墙钟 dt 先按 `maxDeltaSeconds` 限幅。剩余时间留在累加器里，
- * 下一帧继续——这是「物理步长与渲染帧率解耦」的最小实现，也是单元测试能复现
- * 「同初始状态 + 同步数 = 同结果」的前提。三个值都来自 `configs/sim.lua`，本模块
- * 不保留同名常量、不提供默认值；C ABI 桥接层也吃同一组值（旧版在边界两侧各抄
- * 一份，已删）。
+ * 本模块只**执行**固定步：`stepFixed(n)` 调用 C ABI 桥连跑 n 次
+ * `system.Update(fixedStepSeconds, ...)`。`fixedStepSeconds` 来自
+ * `configs/sim.lua`（经 `SimTuning::fixedStepSeconds()` 一处派生），本模块不保留
+ * 同名常量、不提供默认值。
+ *
+ * 「这一帧跑几步」（累积器 / 追步上限 / dt 限幅 / 超限丢步）已搬到 rlbase 的
+ * `sim_clock::advanceSim`——那是可测、可记账的策略层；物理世界不再拥有调度状态。
+ * 因此「同初始状态 + 同步数 = 同结果」在本层直接成立，不再掺墙钟。
  *
  * ## 已知边界（第一版）
  *
@@ -46,7 +47,7 @@ export class PhysicsWorld {
 	/**
 	 * @param maxBodies 本世界最多容纳的刚体数（决定 Jolt 的 broadphase / 岛容量；
 	 *        超额时 `addBody` 返回 0）
-	 * @param tuning 固定步、追步上限与单帧安全夹，**必填**（唯一来源 = sim.lua；不给默认值）
+	 * @param tuning 固定步长，**必填**（唯一来源 = sim.lua；不给默认值）
 	 */
 	explicit PhysicsWorld(uint32_t maxBodies, PhysicsTuning tuning);
 	/** 销毁本世界的全部刚体与 Jolt 子系统（全局类型注册保留）。 */
@@ -82,11 +83,10 @@ export class PhysicsWorld {
 	[[nodiscard]] bool hasBody(uint32_t handle) const;
 
 	/**
-	 * 推进世界（固定步长累积；见文件头）。
-	 * @param dtSeconds 墙钟帧间隔（秒；<= 0 = no-op；桥接层安全夹也来自
-	 *        tuning.maxDeltaSeconds，即 sim.lua 的 frame_delta_clamp_seconds）
+	 * 执行 n 次固定步（调度由 `sim_clock::advanceSim` 决定，本层只执行）。
+	 * @param steps 本帧要跑的固定步数（0 = no-op；来自 FrameTime::stepsThisFrame）
 	 */
-	void step(float dtSeconds);
+	void stepFixed(uint32_t steps);
 
 	/**
 	 * 读当前位姿（最后一次固定步之后；绝对层）。

@@ -5,8 +5,8 @@ export module frame_time;
 import rlstd;  // uint32_t / std::clamp 的唯一出口（GMF 不引 STL 头，纪律见 checks）
 
 /**
- * frame_time —— 渲染帧时间的**单一入口**（确定性议题二 T0，T1a 把限幅值改成数据参数；
- * 设计见 docs/确定性_讨论稿.md §2 T0 / T1 参数面）
+ * frame_time —— 渲染帧时间的**单一入口**（确定性议题二 T0，T1a 把限幅值改成数据参数，
+ * T1b-1 增步号三字段；设计见 docs/确定性_讨论稿.md §2 T0 / T1 参数面 / T1b）
  *
  * ## 为什么纯函数住 rlbase
  *
@@ -26,15 +26,24 @@ import rlstd;  // uint32_t / std::clamp 的唯一出口（GMF 不引 STL 头，�
  *
  * `frameId` 从 0 起、每渲染帧 +1，与 `/shot` / `/readback` 的**绝对帧锚**同义：
  * `/shot start_frame=N` 的产物 `manifest.frame == N` 读的就是这枚计数。
- * 子系统自己的计数器（spin / 灯钟 / 动画 / TAA）本刀不动，见设计 §2 T0 第 3 条。
+ *
+ * ## 步号三字段（T1b-1）
+ *
+ * `stepIndex` = 本帧**执行完之后**的已步数（1 步/帧时首帧 = 1，对齐今天灯/动画先自增
+ * 后用），是动画 / 灯轨 / `motion=` 刚体激励的唯一自变量；`stepsThisFrame` 交给物理
+ * 执行固定步；`droppedThisFrame` 是本帧丢掉的整步（只进日志，T1b-2 再进时间线）。
+ * 三枚都由帧循环用 `advanceSim` 填进同一个不可变 `FrameTime`，其它 system 只读。
  */
 
 namespace RGL {
 
 /** 本帧唯一的时间输入：system 只拿到它的 const 引用，拿不到墙钟。 */
 export struct FrameTime {
-	uint32_t frameId = 0;      // 当前渲染帧，0 起
-	float dtSeconds = 0.0f;    // 墙钟间隔，已限幅，与改前同一个值
+	uint32_t frameId = 0;         // 当前渲染帧，0 起
+	float dtSeconds = 0.0f;       // 墙钟间隔，已限幅（deterministic 档改为固定步长）
+	uint64_t stepIndex = 0;       // 本帧执行完后的已步数（1 步/帧首帧 = 1）
+	uint32_t stepsThisFrame = 0;  // 本帧交给物理的固定步数
+	uint32_t droppedThisFrame = 0;// 本帧丢掉的整步（realtime 超追步上限才非 0）
 };
 
 /**

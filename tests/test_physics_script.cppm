@@ -57,7 +57,7 @@ using namespace RGL;
 namespace {
 
 /** 显式测试时间参数（T1a 起 PhysicsWorld 构造必填；手算 1/60、4 步、0.1s 夹）。 */
-constexpr PhysicsTuning kTestTuning{1.0f / 60.0f, 4u, 0.1f};
+constexpr PhysicsTuning kTestTuning{1.0f / 60.0f};  // T1b-1：调度归 sim_clock，桥只收步长
 
 /** 临时脚本文件（析构即删；路径活到作用域结束）。 */
 class TempScript {

@@ -32,6 +32,7 @@ module;
 export module physics_scene;
 
 import rlstd;
+import frame_time;  // FrameTime（stepsThisFrame = 本帧固定步数；T1b-1 调度搬进 sim_clock）
 import physics;
 import physics_scene_types;  // PhysicsActions / PhysicsBallPool / PhysicsBallTemplate（物理自己的场景契约）
 import scene_context;
@@ -63,15 +64,17 @@ export void physicsInputSystem(entt::registry& rg);
 
 /**
  * 每帧物理推进（必须在 `cameraSystem` 之后、`renderListSystem` 之前调用）：
- * 固定步长推进 Jolt → 执行 `PhysicsActions` → 把动态刚体位姿写回 `Transform`。
+ * 执行 `ft.stepsThisFrame` 个固定步 → 执行 `PhysicsActions` → 把动态刚体位姿写回 `Transform`。
+ * 调度（几步）由 `sim_clock::advanceSim` 决定，本入口只消费步数；脚本的 `on_frame`
+ * 仍吃 `ft.dtSeconds`（表现层时间，与步数无关）。
  *
  * 门关（没有 `PhysicsWorld` ctx）= 首行早退零开销；球池/模板缺失时投球键静默无效
  * （启动日志已点名"没有动态球模板"）。
  *
  * @param rg 场景 registry（读写 Transform；读 PhysicsWorld/PhysicsActions/Camera/球池）
- * @param dtSeconds 本帧墙钟间隔（秒；物理内部按 1/60 固定步累积）
+ * @param ft 本帧唯一时间输入（读 stepsThisFrame / dtSeconds）
  */
-export void physicsSystem(entt::registry& rg, float dtSeconds);
+export void physicsSystem(entt::registry& rg, const FrameTime& ft);
 
 /**
  * F 键的批量 kernel（从相机位置沿视线投出一枚球池里的球）。

@@ -15,22 +15,23 @@ module;
  * - **自由落体方向**：动态盒在无地面时 y 必须下降；静态盒必须不动（重力只作用于动态体）；
  * - **冲量方向**：+x 冲量 ⟹ x 增大；中心冲量不产生角速度，偏离质心的同向冲量必须产生Rotation；
  * - **确定性**：同初始状态、同固定步数 ⟹ 两份世界逐体位置差 < 1e-5（Jolt 单线程 + 固定步）；
+ * - **固定步被消费**：同一枚动态盒，1/60 世界 stepFixed(1) 比 1/120 世界 stepFixed(1)
+ *   下落更多（步长真的来自传入值，不是抄了 60Hz）；
  * - **堆塔**：三箱从悬空开始落稳后，底/顶中心分别在 0.5 / 2.5；给顶箱一个抬高的 +x 冲量后
  *   顶箱 x 明显移动，而对照组（同世界不施冲量）顶箱 x 仍在噪声内。
  *
  * ## 变异红线声明（哪条变异让我红）
  *
- * - `PhysicsWorld::step` 删掉 `system.Update(...)` 调用 → 全部运动类断言红（落体/堆塔/冲量）；
+ * - `PhysicsWorld::stepFixed` 删掉 `system.Update(...)` 调用 → 全部运动类断言红（落体/堆塔/冲量）；
  * - `addImpulseAt` 退化成 `addImpulse`（丢掉作用点）→ 「偏离质心产生转动」那条红；
  * - `matrixOfPose` 的四元数构造序写错（w/x 互换）→ `poseOfMatrix / matrixOfPose` 往返红；
  * - 地面 body 的运动类型从 static 写成 dynamic → 地面在落体测试里跟着掉，静止高度红；
  * - `setLinearVelocity` 的符号取反 → 速度积分方向红；
- * - **桥接层忽略传入的 `fixed_step_seconds`、硬编码 1/60** → 「固定步承重」用例红：
- *   120Hz 世界本该在 dt=1/120 内走一步，硬编码后两步都没动，高度差归零。
- * - **桥接层把 `maxSubSteps` 硬编码成 4**（M5）→ 「追步上限承重」用例红：
- *   上限 1 与 4 的世界走同样步数，同一高度起始的两个刚体最后高度相同。
- * - **桥接层把单帧安全夹硬编码成 0.1**（M4）→ 「安全夹承重」用例红：
- *   夹值 0.01 的世界本该一步不走，硬编码后也走 4 步、明显下落。
+ * - **桥接层忽略传入的 `fixed_step_seconds`、硬编码 1/60** → 「固定步被消费」用例红：
+ *   1/120 世界 stepFixed(1) 本该只下落一点，硬编码后按 1/60 走一大步、高度差不符。
+ *
+ * 追步上限 / 安全夹 / 每帧跑几步的调度判据已搬进 tests/test_sim_clock.cppm（T1b-1）：
+ * 它们测的是调度而非物理。这里只留「物理按传入的固定步执行了一步」这一条。
  *
  * 期望值出处：1/60 与 1/120 是手算的闭式频率，不从被测实现读取；test 显式构造
  * `PhysicsTuning`（无默认值），不依赖 sim.lua（那是解析层的判据，见 test_sim_config）。
@@ -54,9 +55,7 @@ using testing::expectNear;
 /** 显式测试常量（手算，不抄实现；旧 kPhysicsFixedStep 常量已删）。 */
 constexpr float kTestStep60 = 1.0f / 60.0f;
 constexpr float kTestStep120 = 1.0f / 120.0f;
-constexpr uint32_t kTestMaxSubSteps = 4;
-constexpr float kTestClamp = 0.1f;
-constexpr PhysicsTuning kTuning60{kTestStep60, kTestMaxSubSteps, kTestClamp};
+constexpr PhysicsTuning kTuning60{kTestStep60};
 
 /** 动态盒（默认 mass 1 / friction 0.5 / restitution 0）。 */
 uint32_t addBox(PhysicsWorld& world, const glm::dvec3& position, float halfExtent,
@@ -80,10 +79,9 @@ uint32_t addStaticBox(PhysicsWorld& world, const glm::dvec3& position,
 	return world.addBody(desc, PhysicsPose{position, glm::quat{1.0f, 0.0f, 0.0f, 0.0f}});
 }
 
-/** 按固定步长推进 n 步（每步恰好一个 1/60s 子步；不依赖墙钟）。 */
+/** 按固定步长推进 n 步（调度是调用方的事；本 helper 只发 n，不依赖墙钟）。 */
 void stepFixed(PhysicsWorld& world, uint32_t n) {
-	for (uint32_t i = 0; i < n; ++i)
-		world.step(kTestStep60);
+	world.stepFixed(n);
 }
 
 /** 四元数绕轴转角（弧度；用 |w| 消掉 q 与 -q 的双覆盖）。 */
@@ -272,9 +270,11 @@ TEST_CASE("physics：无效句柄安全（0 / 已删除）") {
 	stepFixed(world, 10);
 }
 
-TEST_CASE("physics：固定步真的承重（同一 dt=1/120，60Hz 走 0 步 / 120Hz 走 1 步）") {
+TEST_CASE("physics：固定步真的被消费（stepFixed(1)：1/60 落点比 1/120 更低）") {
+	// 调度（跑几步）归 sim_clock；本条只钉「物理按传入的固定步执行了一步」。
+	// 用同一个 helper 各发 1 步，两份世界的步长不同 ⟹ 落点必然不同。
 	PhysicsWorld hz60(16, kTuning60);
-	PhysicsWorld hz120(16, PhysicsTuning{kTestStep120, kTestMaxSubSteps, kTestClamp});
+	PhysicsWorld hz120(16, PhysicsTuning{kTestStep120});
 	auto setup = [](PhysicsWorld& world) {
 		world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
 		REQUIRE(addBox(world, {0.0, 5.0, 0.0}, 0.5f) != 0u);
@@ -284,62 +284,14 @@ TEST_CASE("physics：固定步真的承重（同一 dt=1/120，60Hz 走 0 步 / 
 	setup(hz60);
 	setup(hz120);
 
-	hz60.step(kTestStep120);
-	hz120.step(kTestStep120);
+	stepFixed(hz60, 1);
+	stepFixed(hz120, 1);
 	const double y60 = hz60.pose(1).position.y;
 	const double y120 = hz120.pose(1).position.y;
-	// 闭式：1/120 < 1/60 ⟹ 60Hz 累积器不够一步、一动不动；120Hz 恰好一步、已经下落
-	expectNear(y60, 5.0, 0.0, 1e-9);
-	CHECK(y120 < 5.0 - 1e-4);
-	CHECK(y60 - y120 > 1e-4);  // 两种频率落点差可测 = 传入值真被消费
-}
-
-TEST_CASE("physics：追步上限真的承重（maxSubSteps=1 vs 4，同一 dt=0.1s）") {
-	PhysicsWorld one(16, PhysicsTuning{kTestStep60, 1u, kTestClamp});
-	PhysicsWorld four(16, PhysicsTuning{kTestStep60, 4u, kTestClamp});
-	auto setup = [](PhysicsWorld& world) {
-		world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
-		REQUIRE(addBox(world, {0.0, 5.0, 0.0}, 0.5f) != 0u);
-		expectNear(world.pose(1).position.y, 5.0, 0.0, 1e-6);
-	};
-	setup(one);
-	setup(four);
-	// 阳性锚点：两份世界推进前高度逐位相同，否则「走几步」不可归因
-	const double initialGap = one.pose(1).position.y - four.pose(1).position.y;
-	expectNear(initialGap, 0.0, 0.0, 1e-9);
-
-	one.step(0.1f);
-	four.step(0.1f);
-	const double y1 = one.pose(1).position.y;
-	const double y4 = four.pose(1).position.y;
-	// 闭式：0.1s = 6 个 1/60 步 > 两个上限；上限 1 只走一步、上限 4 走四步
-	CHECK(y1 > y4);
-	CHECK(y1 < 5.0);
-	CHECK(y4 < y1 - 1e-3);
-}
-
-TEST_CASE("physics：桥接层单帧安全夹真的承重（0.01s vs 0.1s，输入 dt=0.5s）") {
-	PhysicsWorld small(16, PhysicsTuning{kTestStep60, kTestMaxSubSteps, 0.01f});
-	PhysicsWorld normal(16, kTuning60);
-	auto setup = [](PhysicsWorld& world) {
-		world.setGravity(glm::vec3(0.0f, -10.0f, 0.0f));
-		REQUIRE(addBox(world, {0.0, 5.0, 0.0}, 0.5f) != 0u);
-		expectNear(world.pose(1).position.y, 5.0, 0.0, 1e-6);
-	};
-	setup(small);
-	setup(normal);
-	const double initialGap = small.pose(1).position.y - normal.pose(1).position.y;
-	expectNear(initialGap, 0.0, 0.0, 1e-9);
-
-	small.step(0.5f);
-	normal.step(0.5f);
-	const double ySmall = small.pose(1).position.y;
-	const double yNormal = normal.pose(1).position.y;
-	// 闭式：小夹把 0.5s 收到 0.01s < 1/60 ⟹ 累积器不足一步，刚体一动不动；
-	// 0.1s 夹收到恰好 4 步上限 ⟹ 明显下落。
-	expectNear(ySmall, 5.0, 0.0, 1e-9);
-	CHECK(yNormal < 5.0 - 1e-3);
-	CHECK(ySmall - yNormal > 1e-3);
+	// 闭式：自由落体 Δy = ½·g·Δt²；1/60 的步长是 1/120 的两倍 ⟹ y60 更低。
+	CHECK(y60 < 5.0 - 1e-4);
+	CHECK(y120 < 5.0 - 1e-5);
+	CHECK(y60 < y120 - 1e-4);  // 两种步长落点差可测 = 传入值真被消费
 }
 
 } // namespace RGL

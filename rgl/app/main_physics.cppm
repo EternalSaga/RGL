@@ -46,7 +46,7 @@ namespace RGL {
  *
  * @param registry 场景 registry（写 PhysicsWorld / 球池 / PhysicsActions / FrameHooks ctx）
  * @param scene    场景配置（只读 `entities[].physics` 判门）
- * @param sim      sim.lua 解析结果（固定步 = 1/fixed_hz，追步上限 = max_sub_steps）
+ * @param sim      sim.lua 解析结果（固定步 = 1/fixed_hz；调度归 sim_clock，桥只收步长）
  */
 void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene,
 	const SimTuning& sim) {
@@ -60,8 +60,7 @@ void wirePhysicsScene(entt::registry& registry, const SceneConfig& scene,
 	if (!sceneHasPhysics)
 		return;
 	auto& physicsWorld = registry.ctx().emplace<PhysicsWorld>(4096,
-		PhysicsTuning{sim.fixedStepSeconds(), sim.maxSubSteps,
-			sim.frameDeltaClampSeconds});
+		PhysicsTuning{sim.fixedStepSeconds()});
 	const uint32_t bodyCount = registerPhysicsBodies(registry, physicsWorld);
 	if (bodyCount == 0) {
 		registry.ctx().erase<PhysicsWorld>(); // 全部创建失败 = 门关，不留空世界

@@ -48,6 +48,7 @@ module;
 export module test_frame_hooks;
 
 import rlstd;
+import frame_time;   // FrameTime（postCamera 钩子新签名）
 import frame_hooks;
 
 namespace RGL {
@@ -111,12 +112,17 @@ std::size_t indexOf(const std::vector<FramePhase>& phases, FramePhase phase) {
 	return std::string_view::npos;
 }
 
-/* 帧槽动作桩：只记「我被调过几次 + 最后一次 dt」，不碰 registry（本文件零设备零场景）。 */
+/* 帧槽动作桩：只记「我被调过几次 + 最后一次步号/步数」，不碰 registry（本文件零设备零场景）。 */
 int preCalls = 0;
 int postCalls = 0;
-float lastDt = -1.0f;
+uint64_t lastStepIndex = 0u;
+uint32_t lastStepsThisFrame = 0u;
 void touchPre(entt::registry&) { ++preCalls; }
-void touchPost(entt::registry&, float dt) { ++postCalls; lastDt = dt; }
+void touchPost(entt::registry&, const FrameTime& ft) {
+	++postCalls;
+	lastStepIndex = ft.stepIndex;
+	lastStepsThisFrame = ft.stepsThisFrame;
+}
 /** 动作可调用性用例里的"非空动作"（内容无所谓，`static_cast<bool>(fn)` 只问存不存在）。 */
 
 }  // namespace
@@ -220,12 +226,15 @@ TEST_CASE("ensureFrameHooks 幂等：同一 registry 两次取到同一对象，
 	// 两个模块各填各的槽之后，两份动作都在（多个填写方互不覆盖的实际后果）
 	CHECK(second.hasPreCamera());
 	CHECK(second.hasPostCamera());
-	// 槽里的动作真能调，且 dt 原样透传（postCamera 的 float 参数不是摆设）
+	// 槽里的动作真能调，且步号/步数原样透传（postCamera 的 FrameTime 不是摆设）
 	second.preCamera->fn(rg);
-	second.postCamera->fn(rg, 0.016f);
+	const FrameTime ft{.frameId = 7u, .dtSeconds = 0.016f, .stepIndex = 11u,
+		.stepsThisFrame = 2u, .droppedThisFrame = 0u};
+	second.postCamera->fn(rg, ft);
 	CHECK(preCalls == 1);
 	CHECK(postCalls == 1);
-	CHECK(lastDt == doctest::Approx(0.016f));
+	CHECK(lastStepIndex == 11u);
+	CHECK(lastStepsThisFrame == 2u);
 }
 
 TEST_CASE("ensureFrameHooks 按 registry 隔离：两个 registry 各自一份容器") {

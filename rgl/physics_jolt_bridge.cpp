@@ -87,10 +87,8 @@ struct JoltBootstrap {
 } // namespace
 
 struct RglPhysicsWorld : private JoltBootstrap {
-	explicit RglPhysicsWorld(uint32_t maxBodies, float fixedStepSeconds,
-		uint32_t maxSubSteps, float maxDeltaSeconds)
-		: maxBodies(maxBodies), fixedStepSeconds(fixedStepSeconds),
-		  maxSubSteps(maxSubSteps), maxDeltaSeconds(maxDeltaSeconds) {
+	explicit RglPhysicsWorld(uint32_t maxBodies, float fixedStepSeconds)
+		: maxBodies(maxBodies), fixedStepSeconds(fixedStepSeconds) {
 		// 三张层表必须**先配置、再构造派生表**（派生表构造时读映射与对撞表）。
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerNonMoving, kBroadPhaseNonMoving);
 		broadPhaseLayerInterface.MapObjectToBroadPhaseLayer(kLayerMoving, kBroadPhaseMoving);
@@ -120,23 +118,20 @@ struct RglPhysicsWorld : private JoltBootstrap {
 	JPH::BroadPhaseLayerInterfaceTable broadPhaseLayerInterface{2, 2};
 	std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> objectVsBroadPhaseLayerFilter;
 	std::vector<BodySlot> slots;
-	float accumulator = 0.0f;
+	// T1b-1：累积器 / maxSubSteps / maxDeltaSeconds 已搬进 rlbase 的 sim_clock。
+	// 桥只持有固定步长，只执行「跑几步」，不再拥有任何调度状态。
 	uint32_t maxBodies = 4096;
 	float fixedStepSeconds;
-	uint32_t maxSubSteps;
-	float maxDeltaSeconds;
 };
 
 extern "C" RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies,
-	float fixed_step_seconds, uint32_t max_sub_steps, float max_delta_seconds) {
-	// 构造期守卫：非法时间参数直接失败，绝不静默回落 60Hz / 4 步 / 0.1s（那会把
-	// 配置错误变成「看起来在跑但跑的是另一套时间」）。调用方已有 NULL 检查。
-	if (!(fixed_step_seconds > 0.0f) || max_sub_steps == 0u
-		|| !(max_delta_seconds > 0.0f))
+	float fixed_step_seconds) {
+	// 构造期守卫：非法固定步直接失败，绝不静默回落 60Hz（那会把配置错误变成
+	// 「看起来在跑但跑的是另一套时间」）。调用方已有 NULL 检查。
+	if (!(fixed_step_seconds > 0.0f))
 		return nullptr;
 	try {
-		return new RglPhysicsWorld(max_bodies, fixed_step_seconds, max_sub_steps,
-			max_delta_seconds);
+		return new RglPhysicsWorld(max_bodies, fixed_step_seconds);
 	} catch (...) {
 		return nullptr;
 	}
@@ -223,19 +218,14 @@ extern "C" int rglPhysicsWorldHasBody(const RglPhysicsWorld* world, uint32_t han
 		&& !world->slots[handle - 1].id.IsInvalid();
 }
 
-extern "C" void rglPhysicsWorldStep(RglPhysicsWorld* world, float dt_seconds) {
-	if (world == nullptr || dt_seconds <= 0.0f)
+extern "C" void rglPhysicsWorldStepFixed(RglPhysicsWorld* world, uint32_t steps) {
+	if (world == nullptr)
 		return;
-	world->accumulator += std::min(dt_seconds, world->maxDeltaSeconds);
-	uint32_t steps = 0;
-	const float step = world->fixedStepSeconds;
-	while (world->accumulator >= step && steps < world->maxSubSteps) {
-		world->system.Update(step, 1, &world->tempAllocator, &world->jobSystem);
-		world->accumulator -= step;
-		++steps;
-	}
-	if (steps == world->maxSubSteps && world->accumulator >= step)
-		world->accumulator = 0.0f;
+	// 固定步执行：步数由 sim_clock::advanceSim 给出，步长是本世界唯一的物理参数。
+	// 每步一次 Update，与旧桥 while 循环体内那一行逐字相同（保实时档落点）。
+	for (uint32_t i = 0u; i < steps; ++i)
+		world->system.Update(world->fixedStepSeconds, 1, &world->tempAllocator,
+			&world->jobSystem);
 }
 
 extern "C" RglPhysicsPose rglPhysicsWorldPose(const RglPhysicsWorld* world, uint32_t handle) {

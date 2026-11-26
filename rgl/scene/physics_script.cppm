@@ -106,7 +106,9 @@ export class PhysicsScript {
 
 	/**
 	 * 每帧调用 `on_frame(action_throw, action_push, action_reset, frame, dt)`（在
-	 * `PhysicsWorld::step` **之前**；脚本里的冲量/传送因此作用于本帧的物理求解）。
+	 * `PhysicsWorld::stepFixed` **之前**；脚本里的冲量/传送因此作用于本帧的物理求解）。
+	 * `dt` 是表现层时间（T1b-1 起由帧循环传 `FrameTime::dtSeconds`）；默认 1/60 只给
+	 * 不跑帧循环的独立测试用，不是运行期兜底。
 	 *
 	 * 实参是**类型化**的（`bool/bool/bool/int64/double`），不再写脚本全局；动作的
 	 * 逐刚体执行走 FFI 批量 kernel。
@@ -114,10 +116,11 @@ export class PhysicsScript {
 	 * @param world 刚体世界
 	 * @param actions 本帧输入请求（脚本消费；调用方随后清空）
 	 * @param error 失败消息（Lua 运行期错误）
+	 * @param dtSeconds 本帧表现层时间（默认 1/60 仅供无帧循环的独立测试）
 	 * @return true = 本帧脚本跑完；false = 错误（调用方记日志，不崩帧循环）
 	 */
 	[[nodiscard]] bool frame(entt::registry& rg, PhysicsWorld& world, PhysicsActions& actions,
-		std::string& error);
+		std::string& error, float dtSeconds = 1.0f / 60.0f);
 
 	/** @return `load` 是否成功过（false = `frame` no-op）。 */
 	[[nodiscard]] bool loaded() const;

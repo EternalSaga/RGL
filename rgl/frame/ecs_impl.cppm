@@ -15,7 +15,8 @@ import vkerror;
 import vk_swapchain;
 import vk_resources;
 import asset_table;  // AssetTable（renderSystem 参数透传；F 拆出）
-import sim_config;   // SimTuning（T1a：帧 dt 限幅的唯一来源）
+import sim_config;   // SimTuning（T1a：帧 dt 限幅的唯一来源；T1b-1 增 mode）
+import sim_clock;    // SimClockState / advanceSim（T1b-1：每帧步数的唯一解析层）
 import vk_renderer;
 import frame_draw_list;
 import render_list;
@@ -791,7 +792,7 @@ std::vector<FrameSystem> buildFrameSystems(entt::registry& rg, RGL::Resources& r
 			systems.push_back({hooks->postCamera->name,
 				[hooks](entt::registry& rg, const RGL::FrameTime& ft) {
 					if (hooks->hasPostCamera())
-						hooks->postCamera->fn(rg, ft.dtSeconds);
+						hooks->postCamera->fn(rg, ft);
 				}});
 			break;
 		case FramePhase::animation:
@@ -850,6 +851,11 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 	FrameClock frameClock;
 	// T1a：限幅值唯一来源 = sim.lua；没有 C++ 默认值兜底（FrameClock 字段无初始化器）
 	frameClock.maxDeltaSeconds = sim.frameDeltaClampSeconds;
+	// T1b-1：调度状态由帧循环持有，advanceSim 是唯一写者；物理桥只消费本帧步数。
+	SimClockState simClock;
+	// 丢步日志限频：首次 + 每 600 帧一次；点名本帧与累计丢步（不每帧刷屏）。
+	bool droppedEverLogged = false;
+	uint32_t lastDroppedLogFrame = 0u;
 	// texel 回读金丝雀：帧号门控 + 单次触发标记（触发逻辑见 texelCanaryOnce）
 	const uint64_t canaryFrame = diagnostics().texelCanary;
 	bool canaryFired = false;
@@ -889,7 +895,25 @@ std::expected<void, Error> renderSystem(entt::registry& rg, RGL::Renderer& rende
 		tickInputProbes(rg);
 
 		// 唯一的墙钟采样点 + 唯一的帧号推进点（算式逐字搬自原帧循环，见 frame_time 文件头）
-		const FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
+		FrameTime ft = advanceFrame(frameClock, static_cast<float>(SDL_GetTicks()));
+
+		// T1b-1：解析本帧步数并发步号。deterministic 档把 dtSeconds 改成固定步长
+		// （相机 / 动画也走模拟时间，否则同一帧在不同帧率下速度不同）；realtime 保持墙钟 dt。
+		const SimStepPlan plan = advanceSim(simClock, sim, ft.dtSeconds);
+		if (sim.mode == SimMode::deterministic)
+			ft.dtSeconds = sim.fixedStepSeconds();
+		ft.stepIndex = plan.stepIndex;
+		ft.stepsThisFrame = plan.stepsThisFrame;
+		ft.droppedThisFrame = plan.droppedThisFrame;
+		if (ft.droppedThisFrame > 0u && logger &&
+			(!droppedEverLogged || ft.frameId - lastDroppedLogFrame >= 600u)) {
+			logger->warn("sim clock: frame {} dropped {} whole tick(s) this frame "
+				"(total {}, mode={}); realtime 追步上限触发，重放需记账",
+				ft.frameId, ft.droppedThisFrame, simClock.droppedTicks,
+				simModeName(sim.mode));
+			droppedEverLogged = true;
+			lastDroppedLogFrame = ft.frameId;
+		}
 
 		{
 			auto z = zone("resize");  // swapchain/深度重建（罕见路径，触发时单列）

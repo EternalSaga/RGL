@@ -296,7 +296,7 @@ void physicsInputSystem(entt::registry& rg) {
  * `on_frame`，脚本消费后由本函数清空（无论脚本成功与否——避免失败帧把按键状态粘到下一帧）。
  * @return true = 本帧由脚本接管；false = 没有脚本（调用方走 C++ 内置 F/G/R 路径）
  */
-bool runPhysicsScript(entt::registry& rg, PhysicsWorld& world, float dtSeconds) {
+bool runPhysicsScript(entt::registry& rg, PhysicsWorld& world, const FrameTime& ft) {
 	auto* script = rg.ctx().find<PhysicsScript>();
 	if (!script)
 		return false;
@@ -304,26 +304,26 @@ bool runPhysicsScript(entt::registry& rg, PhysicsWorld& world, float dtSeconds) 
 	if (const auto* actions = rg.ctx().find<PhysicsActions>())
 		local = *actions;
 	std::string error;
-	if (!script->frame(rg, world, local, error)) {
+	if (!script->frame(rg, world, local, error, ft.dtSeconds)) {
 		if (auto* logger = RLLogger::getInstance())
 			logger->error("physics script: {}", error);
 	}
 	if (auto* actions = rg.ctx().find<PhysicsActions>())
 		*actions = PhysicsActions{};
-	world.step(dtSeconds);
+	world.stepFixed(ft.stepsThisFrame);
 	syncDynamicTransforms(rg, world);
 	return true;
 }
 
-void physicsSystem(entt::registry& rg, float dtSeconds) {
+void physicsSystem(entt::registry& rg, const FrameTime& ft) {
 	auto* world = rg.ctx().find<PhysicsWorld>();
 	if (!world)
 		return;
-	if (runPhysicsScript(rg, *world, dtSeconds))
+	if (runPhysicsScript(rg, *world, ft))
 		return;
 
 	// 无脚本 = C++ 内置 F/G/R 演示路径（旧场景逐位不变）。
-	world->step(dtSeconds);
+	world->stepFixed(ft.stepsThisFrame);
 	auto* actions = rg.ctx().find<PhysicsActions>();
 	if (actions) {
 		const auto* camera = rg.ctx().find<Camera>();

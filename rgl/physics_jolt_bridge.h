@@ -65,13 +65,9 @@ typedef struct RglPhysicsBodyDesc {
  * 建世界（Jolt 全局类型注册进程内一次）。
  * @param max_bodies 容量
  * @param fixed_step_seconds 固定步秒数（> 0；由 sim.lua 的 fixed_hz 派生，C ABI 侧不抄常量）
- * @param max_sub_steps 单帧追步上限（> 0）
- * @param max_delta_seconds 单帧墙钟安全夹（> 0；与帧循环共用 sim.lua 的
- *        frame_delta_clamp_seconds，C ABI 侧不写死 0.1）
  * @return 世界句柄；参数非法或构造失败 = NULL（调用方已有 NULL 检查）
  */
-RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies, float fixed_step_seconds,
-	uint32_t max_sub_steps, float max_delta_seconds);
+RglPhysicsWorld* rglPhysicsWorldCreate(uint32_t max_bodies, float fixed_step_seconds);
 /** 销毁世界（先销毁全部刚体；Jolt 全局注册保留）。 */
 void rglPhysicsWorldDestroy(RglPhysicsWorld* world);
 
@@ -83,8 +79,8 @@ void rglPhysicsWorldRemoveBody(RglPhysicsWorld* world, uint32_t handle);
 /** 句柄是否仍活着。 */
 int rglPhysicsWorldHasBody(const RglPhysicsWorld* world, uint32_t handle);
 
-/** 固定步长推进（步长与追步上限来自建世界时的参数，不在此处抄默认值）。 */
-void rglPhysicsWorldStep(RglPhysicsWorld* world, float dt_seconds);
+/** 执行 n 次固定步（步长来自建世界参数；「跑几步」由 sim_clock 决定，桥不持有累积器）。 */
+void rglPhysicsWorldStepFixed(RglPhysicsWorld* world, uint32_t steps);
 /** 读位姿；无效句柄 = 单位位姿。 */
 RglPhysicsPose rglPhysicsWorldPose(const RglPhysicsWorld* world, uint32_t handle);
 /** 传送并激活。 */

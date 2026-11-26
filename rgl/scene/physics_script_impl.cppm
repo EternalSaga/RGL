@@ -567,7 +567,7 @@ std::string_view PhysicsScript::path() const {
 }
 
 bool PhysicsScript::frame(entt::registry& rg, PhysicsWorld& world, PhysicsActions& actions,
-	std::string& error) {
+	std::string& error, float dtSeconds) {
 	if (!impl || !impl->loaded)
 		return false;
 	impl->context.rg = &rg;
@@ -577,7 +577,7 @@ bool PhysicsScript::frame(entt::registry& rg, PhysicsWorld& world, PhysicsAction
 	// `bool` / `int64_t` / `double` 是 CallArg 的白名单类型（`int` 会 int64/double 两义，
 	// 编译期就失败——这是刻意的摩擦）。
 	const auto result = impl->state->call(impl->onFrame, actions.throwBall, actions.pushTower,
-		actions.reset, impl->frameIndex, 1.0 / 60.0);
+		actions.reset, impl->frameIndex, static_cast<double>(dtSeconds));
 	if (!result.outcome.ok) {
 		error = result.outcome.message;
 		return false;

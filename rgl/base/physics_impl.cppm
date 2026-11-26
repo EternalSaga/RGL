@@ -57,8 +57,7 @@ RglPhysicsVec3 toC(const glm::vec3& v) {
 
 struct PhysicsWorld::Impl {
 	explicit Impl(uint32_t maxBodies, PhysicsTuning tuning)
-		: world(rglPhysicsWorldCreate(maxBodies, tuning.fixedStepSeconds,
-			tuning.maxSubSteps, tuning.maxDeltaSeconds)) {}
+		: world(rglPhysicsWorldCreate(maxBodies, tuning.fixedStepSeconds)) {}
 	~Impl() {
 		if (world)
 			rglPhysicsWorldDestroy(world);
@@ -103,9 +102,9 @@ bool PhysicsWorld::hasBody(uint32_t handle) const {
 	return impl && impl->world && rglPhysicsWorldHasBody(impl->world, handle) != 0;
 }
 
-void PhysicsWorld::step(float dtSeconds) {
+void PhysicsWorld::stepFixed(uint32_t steps) {
 	if (impl && impl->world)
-		rglPhysicsWorldStep(impl->world, dtSeconds);
+		rglPhysicsWorldStepFixed(impl->world, steps);
 }
 
 PhysicsPose PhysicsWorld::pose(uint32_t handle) const {
